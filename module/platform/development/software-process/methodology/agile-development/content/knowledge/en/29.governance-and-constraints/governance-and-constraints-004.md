@@ -1,391 +1,391 @@
-# Xử lý thời hạn bắt buộc và phạm vi có thể thương lượng
+# Handling Hard Deadlines and Negotiable Scope
 
-Một nhóm Agile xây dựng nền tảng học tập có lịch mở đăng ký workshop vào **ngày 15 tháng 12** theo cam kết với đối tác. Còn ba tuần, nhiều chức năng vẫn chưa hoàn tất: đăng ký giữ chỗ, xem trạng thái, email xác nhận, tìm kiếm nâng cao, xuất báo cáo và giao diện lịch tháng. Stakeholder yêu cầu “phải xong hết đúng ngày”; Developers lo kiểm thử đồng thời và phân quyền chưa đầy đủ; Product Owner cần quyết định điều gì thật sự phải có khi mở đăng ký. Nếu nhóm chỉ đáp lại “Agile nên linh hoạt deadline”, họ có thể bỏ qua một cam kết thật. Nếu nhóm cố giao mọi thứ bằng cách bỏ kiểm thử, họ có thể giao **một hệ thống không đáng tin** đúng ngày.
+An Agile team building a learning platform has a partner-committed launch to open workshop registration on **December 15**. Three weeks remain, and several capabilities are incomplete: seat reservation, status lookup, confirmation emails, advanced search, report exports, and a monthly calendar view. Stakeholders insist "everything must finish on that date"; Developers worry concurrency testing and access checks are unfinished; the Product Owner must decide what truly has to work on launch day. If the team merely replies "Agile means flexible deadlines," they risk breaking a real commitment. If they try to ship everything by skipping tests, they risk delivering **an unreliable system** on time.
 
-**Xử lý thời hạn bắt buộc và phạm vi có thể thương lượng** là nghệ thuật **làm rõ những ràng buộc không thể vi phạm, đưa ra lựa chọn về phạm vi và phương án triển khai, duy trì chất lượng, đồng thời dự báo trung thực với người có thẩm quyền**. Agile không hứa rằng mọi khối lượng công việc đều vừa trong một thời hạn. Agile cung cấp cách **nhận phản hồi sớm, giảm kích thước lô công việc và thích ứng với bằng chứng thực tế** để tạo giá trị cao nhất trong các giới hạn đã biết.
+**Handling hard deadlines and negotiable scope** is the craft of **clarifying non-negotiable constraints, offering scope and implementation options, protecting quality, and forecasting honestly to authorized decision-makers**. Agile never promises that any arbitrary pile of work fits inside any deadline. Agile provides ways to **get feedback early, shrink batch sizes, and adapt to real evidence** to maximize value within known limits.
 
-Bài thuộc chương **Quản trị và ràng buộc** của module **AGILE_DEVELOPMENT**. Nội dung liên kết giá trị và nguyên tắc Agile với **Product Backlog, user story, Scrum, Kanban, XP, dòng công việc, chất lượng liên tục và phát hành tăng dần**. Bài dùng một bối cảnh workshop giả định xuyên suốt, kèm công cụ phân loại ràng buộc, mẫu quyết định, ví dụ dự báo, sơ đồ và bài tập.
+This lesson belongs to the **Governance and Constraints** chapter of **AGILE_DEVELOPMENT**. It links Agile values and principles with **Product Backlog, user stories, Scrum, Kanban, XP, workflow, continuous quality, and incremental release**. It uses a consistent workshop scenario alongside constraint classifiers, decision templates, forecasting examples, diagrams, and exercises.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt **deadline thực sự bắt buộc**, mốc kế hoạch, mục tiêu mong muốn và giả định cần xác minh.
-2. Nhận diện các loại ràng buộc: **thời gian, pháp lý/hợp đồng, ngân sách, chất lượng, bảo mật, năng lực, phụ thuộc, vận hành**.
-3. Tách **outcome bắt buộc** khỏi danh sách tính năng được mong muốn, xác định **phạm vi tối thiểu an toàn và có giá trị**.
-4. Thương lượng phạm vi theo bằng chứng, nêu rõ **phần giữ lại, hoãn, thay thế hoặc bỏ** và hệ quả của từng lựa chọn.
-5. Dự báo bằng năng lực và dữ liệu dòng công việc, thể hiện **bất định, giả định, rủi ro và mốc quyết định** thay vì cam kết giả.
-6. Phân biệt **Sprint Goal, Sprint Backlog, Product Goal và Definition of Done** khi có thay đổi gần mốc bắt buộc.
-7. Lập kế hoạch kiểm chứng, tích hợp, phát hành và khôi phục theo giai đoạn mà **không đánh đổi tiêu chuẩn chất lượng**.
-8. Thiết lập cơ chế quản trị và đường ra quyết định cho trường hợp mâu thuẫn giữa deadline, phạm vi và an toàn.
-9. Áp dụng ví dụ workshop, bảng trade-off và checklist để hướng dẫn một cuộc trao đổi khó với stakeholder.
+1. Distinguish **truly mandatory deadlines**, planning milestones, target wishes, and assumptions requiring verification.
+2. Identify constraint types: **time, legal/contractual, budget, quality, security, capacity, dependencies, and operations**.
+3. Separate **mandatory outcomes** from desired feature lists, defining a **minimum safe, valuable scope**.
+4. Negotiate scope using evidence, stating explicitly **what stays, defers, changes, or drops** and the consequences of each option.
+5. Forecast using capacity and flow data, expressing **uncertainty, assumptions, risks, and decision gates** instead of false commitments.
+6. Distinguish **Sprint Goal, Sprint Backlog, Product Goal, and Definition of Done** when changes hit near a hard milestone.
+7. Plan verification, integration, phased rollout, and recovery **without trading away quality standards**.
+8. Establish governance and decision paths when deadlines, scope, and safety collide.
+9. Apply the workshop example, trade-off tables, and checklists to guide tough stakeholder conversations.
 
-## 2. Agile không có nghĩa mọi thứ đều có thể linh hoạt
+## 2. Agile Does Not Mean Everything Is Flexible
 
-Agile nhấn mạnh **phản ứng với thay đổi hơn là bám theo kế hoạch**, nhưng không nói rằng đội ngũ có thể tự ý bỏ qua hợp đồng, nghĩa vụ an toàn, giới hạn ngân sách hay sự kiện khách hàng không thể dời. Một số ràng buộc đến từ môi trường thực:
+Agile values **responding to change over following a plan**, yet never claims teams can ignore contracts, safety duties, budget caps, or immovable customer events. Real constraints come from external reality:
 
-- **Sự kiện theo lịch:** Cổng đăng ký phải sẵn sàng trước ngày khai giảng hoặc hội nghị.
-- **Cam kết hợp đồng:** Phải bàn giao một năng lực đã được mô tả vào mốc đã thỏa thuận.
-- **Quy định/kiểm toán:** Cần cung cấp hồ sơ, bằng chứng hoặc kiểm soát theo thời hạn có hiệu lực.
-- **Phụ thuộc đối tác:** API cũ ngừng hỗ trợ hoặc nhà cung cấp đóng cửa sổ chuyển đổi.
-- **Giới hạn tài chính:** Không có ngân sách không giới hạn để kéo dài dự án.
-- **An toàn và chất lượng:** Không được để dữ liệu người dùng bị lộ hoặc giao dịch ghi sai chỉ để giao nhanh.
+- **Scheduled events:** Registration portals must be live before orientation or a conference.
+- **Contractual obligations:** A specified capability must be delivered by an agreed date.
+- **Regulations / audits:** Records, evidence, or controls must be ready by effective dates.
+- **Partner dependencies:** Legacy APIs sunset or vendors close migration windows.
+- **Financial limits:** Budgets are capped rather than infinitely extendable.
+- **Safety and quality:** User data cannot be exposed or transactions corrupted just to ship fast.
 
-**Điều Agile giúp làm tốt là nhìn thấy lựa chọn và rủi ro sớm hơn**, không biến giới hạn thành không tồn tại.
+**What Agile does well is expose options and risks sooner**, not pretend limits do not exist.
 
-### 2.1. Cần phân biệt “bắt buộc” ở mức nào
+### 2.1. Distinguish How "Hard" a Deadline Really Is
 
-Hai câu sau có thể cùng được gọi là “deadline cứng” nhưng ý nghĩa khác nhau:
+Both statements below get called "hard deadlines," yet mean very different things:
 
-1. “Đối tác sẽ ngừng nhận giao dịch qua API cũ vào ngày D; sau mốc đó hệ thống hiện tại không hoạt động.” → Có **sự kiện phụ thuộc bên ngoài** cần xác minh và ứng phó.
-2. “Tôi muốn có giao diện lịch tháng vào ngày D để báo cáo đẹp.” → Có **mục tiêu quản trị hoặc mong muốn**, không tự động là điều kiện không thể thương lượng.
+1. "Our partner stops accepting legacy API traffic on date D; after that, the current system breaks." → An **external dependency event** requiring verification and response.
+2. "I want a monthly calendar view by date D so reports look nice." → A **management target or wish**, not automatically non-negotiable.
 
-Ngay cả trong tình huống thứ nhất, **ngày có thể cố định nhưng giải pháp không nhất thiết cố định**. Có thể chọn tích hợp tối thiểu, tuyến xử lý thủ công được kiểm soát, giảm phạm vi phục vụ hoặc phương án chuyển tiếp khác nếu hợp lệ và an toàn.
+Even in the first case, **the date may be fixed while the solution is not**. Teams may choose minimal integration, controlled manual fallback, narrower service scope, or another valid, safe transition path.
 
-### 2.2. Không biến Agile thành lý do thất hứa
+### 2.2. Do Not Use Agile as an Excuse for Broken Promises
 
-Nếu nhóm đã biết sớm rằng phạm vi vượt năng lực, nhưng giữ im lặng đến sát mốc rồi mới nói “Agile không cam kết”, đó là **thiếu minh bạch**, không phải thích ứng tốt. Một kế hoạch có trách nhiệm cần **đánh giá lại thường xuyên, nêu rủi ro khi còn lựa chọn và báo đúng người có quyền quyết định**.
+If a team knows early that scope exceeds capacity yet stays silent until right before the milestone and says "Agile doesn't commit," that is **a lack of transparency**, not smart adaptation. Responsible planning **re-evaluates frequently, surfaces risk while options still exist, and informs authorized deciders**.
 
-## 3. Bốn câu hỏi mở đầu khi có deadline bắt buộc
+## 3. Four Opening Questions When Facing a Hard Deadline
 
-Trước khi tăng tốc hoặc cắt tính năng, hãy làm rõ:
+Before rushing or cutting features, clarify:
 
-| Câu hỏi | Mục đích | Ví dụ workshop |
+| Question | Purpose | Workshop Example |
 | --- | --- | --- |
-| **Vì sao mốc này tồn tại?** | Phân biệt ràng buộc thực với mong muốn | Đối tác tổ chức workshop đã công bố ngày đăng ký |
-| **Điều gì phải đúng vào mốc đó?** | Xác định outcome và điều kiện nghiệm thu | Học viên đủ điều kiện giữ được chỗ đúng, biết trạng thái |
-| **Điều gì vẫn có thể chọn?** | Tìm biên thương lượng về phạm vi/cách triển khai | Email nhắc, lịch tháng, lọc nâng cao có thể đến sau |
-| **Ai có quyền quyết định?** | Tránh tự tiện đổi hợp đồng, chất lượng hoặc ưu tiên | Product Owner, người đại diện hợp đồng, bộ phận bảo mật/vận hành theo chính sách |
+| **Why does this date exist?** | Separate real constraints from wishes | Event partner publicly announced registration opening |
+| **What must be true on that date?** | Identify required outcomes and acceptance rules | Eligible learners reserve seats accurately and see status |
+| **What choices remain open?** | Find negotiation space in scope or implementation | Reminder emails, monthly calendar, advanced filters can come later |
+| **Who holds decision authority?** | Prevent unauthorized changes to contracts, quality, or priorities | Product Owner, contract rep, security/ops per policy |
 
-Một mốc không thể dời không tự động làm mọi tính năng, mọi giả định và mọi cách triển khai trở thành bất biến.
+An immovable date does not freeze every feature, assumption, or implementation detail.
 
-## 4. Bảng phân loại ràng buộc: cố định, có điều kiện, có thể thương lượng
+## 4. Constraint Classification: Fixed, Conditional, Negotiable
 
-Không nên dùng hai nhãn “cứng/mềm” rồi bỏ qua sắc thái. Một ràng buộc có thể **cố định trong một phạm vi cụ thể** nhưng **có phương án tuân thủ khác**.
+Avoid simplistic "hard/soft" labels that hide nuance. A constraint can be **fixed within a specific scope** while allowing **alternative ways to comply**.
 
-| Nhóm ràng buộc | Ví dụ | Câu hỏi kiểm tra | Lựa chọn khả dĩ |
+| Constraint Category | Example | Verification Questions | Viable Options |
 | --- | --- | --- | --- |
-| **Ngày bên ngoài đã xác thực** | API đối tác ngừng hỗ trợ phiên bản cũ ngày D | Có thông báo/hợp đồng chính thức? Phạm vi ảnh hưởng? | Chuyển đường tích hợp, giảm chức năng phụ, phương án cầu nối được chấp thuận |
-| **Nghĩa vụ an toàn/tuân thủ** | Quyền truy cập và dữ liệu phải được bảo vệ | Tiêu chuẩn nào áp dụng? Ai xác nhận? | Giữ kiểm soát, chọn triển khai hẹp hoặc chưa mở tính năng |
-| **Ngân sách tối đa** | Giới hạn chi phí nhà cung cấp và nhân lực | Ngân sách cho phạm vi nào, ai duyệt thay đổi? | Cắt phạm vi, thay phương án, trình quyết định đầu tư |
-| **Năng lực nhóm** | Chỉ có một chuyên gia dữ liệu trong ba tuần | Có dự phòng, việc khác, thời gian chờ? | Giảm WIP, ưu tiên bottleneck, pairing, điều chỉnh phạm vi |
-| **Phụ thuộc** | Đối tác cần hoàn tất kiểm thử hợp đồng trước mở đăng ký | Đầu vào nào, đến khi nào, có SLA? | Spike sớm, mock/contract test, chuẩn bị đường dự phòng |
-| **Mong muốn sản phẩm** | Lịch tháng, bộ lọc nâng cao | Có bắt buộc để đạt outcome ban đầu? | Hoãn, chia lát cắt, loại khỏi lần phát hành đầu |
-| **Mốc nội bộ** | Muốn demo toàn bộ ở Sprint Review | Là yêu cầu minh bạch hay điều kiện hợp đồng? | Demo Increment Done, nêu trung thực phần chưa xong |
+| **Verified external date** | Partner API retires legacy version on date D | Official notice/contract? Exact impacted scope? | Switch integration path, drop secondary features, approved bridge |
+| **Safety / compliance duty** | Access control and data protection mandatory | Which standard applies? Who confirms? | Preserve controls, narrow scope, or keep feature disabled |
+| **Maximum budget** | Cap on vendor spend and staffing | Which scope is funded; who approves changes? | Trim scope, change approach, escalate funding decision |
+| **Team capacity** | Only one data specialist available for three weeks | Any backup, competing work, wait times? | Cut WIP, prioritize bottleneck, pairing, adjust scope |
+| **Dependencies** | Partner must finish contract tests before opening | Exact input needed, by when, any SLA? | Early spike, mock/contract tests, fallback plan |
+| **Product wishes** | Monthly calendar, advanced filters | Required for initial outcome? | Defer, slice, drop from first release |
+| **Internal milestones** | Want full demo at Sprint Review | Transparency check or contract condition? | Demo Done Increment; honestly note unfinished items |
 
-### 4.1. Đừng tự nhận mình biết một nghĩa vụ pháp lý
+### 4.1. Never Guess Legal Obligations
 
-Nếu có thời hạn theo luật, hợp đồng hoặc kiểm toán, nhóm kỹ thuật cần **xác định nguồn quy định có hiệu lực và phối hợp người có chuyên môn/thẩm quyền phù hợp**. Không nên suy rằng “pháp luật yêu cầu tất cả chức năng hoàn chỉnh ngày D” chỉ từ một lời truyền miệng.
+For statutory, contractual, or audit deadlines, engineering teams must **identify authoritative sources and involve qualified domain/legal authorities**. Never infer "the law requires all features complete on date D" from hearsay.
 
-### 4.2. Một ràng buộc có thể đổi sau quyết định chính thức
+### 4.2. Constraints Can Shift After Formal Decisions
 
-“Không thể dời” đôi khi nghĩa là **nhóm kỹ thuật không có quyền dời**, chứ không phải không ai có quyền đàm phán lại. Nếu muốn sửa hợp đồng, phạm vi pháp lý hoặc lịch công bố, hãy **đưa phương án và hệ quả tới người có thẩm quyền**; không tự ý điều chỉnh hoặc tự giả định chắc được chấp thuận.
+"Cannot move" sometimes means **engineering lacks authority to move it**, not that nobody can renegotiate. If contracts, compliance scope, or launch dates need revision, **bring options and impact to authorized owners**; never alter them unilaterally or assume sign-off.
 
-## 5. Ghi ràng buộc thành thông tin có thể kiểm chứng
+## 5. Recording Constraints as Verifiable Facts
 
-Khi deadline chỉ xuất hiện dưới dạng câu “phải xong trước ngày D”, nhóm thiếu thông tin để dự báo và quản trị rủi ro.
+When a deadline arrives only as "must finish before date D," the team lacks data to forecast and manage risk.
 
-### 5.1. Mẫu constraint record
+### 5.1. Constraint Record Template
 
 ~~~text
-TEN RANG BUOC:
-NGUON: Hop dong / su kien / quy dinh / quyet dinh noi bo / phu thuoc
-MO TA DIEU BAT BUOC:
-NGAY / MOC / MUI GIO VA DIEU KIEN HIEU LUC:
-TAI LIEU HOAC BANG CHUNG GOC:
-NGUOI CO THAM QUYEN XAC NHAN:
-DOI TUONG VA HE THONG BI ANH HUONG:
-TIEU CHI DAT / KHONG DAT:
-NHUNG GIA DINH CAN XAC MINH:
-RUI RO NEU KHONG DAT:
-NHUNG DIEU CO THE THUONG LUONG:
-PHU THUOC / MOC KIEM TRA TRUOC:
-CAC PHUONG AN GIAI QUYET:
-QUYET DINH HIEN TAI / NGUOI CHIU TRACH NHIEM:
-NGAY XEM LAI:
+CONSTRAINT NAME:
+SOURCE: Contract / event / regulation / internal decision / dependency
+MANDATORY REQUIREMENT:
+DATE / MILESTONE / TIMEZONE AND EFFECTIVE CONDITIONS:
+SOURCE DOCUMENT OR EVIDENCE:
+AUTHORITY TO CONFIRM:
+AFFECTED USERS AND SYSTEMS:
+PASS / FAIL CRITERIA:
+ASSUMPTIONS NEEDING VERIFICATION:
+RISK IF MISSED:
+NEGOTIABLE ELEMENTS:
+DEPENDENCIES / PRIOR CHECKPOINTS:
+MITIGATION OPTIONS:
+CURRENT DECISION / OWNER:
+REVIEW DATE:
 ~~~
 
-Mẫu là **công cụ học tập**, không phải artifact chính thức bắt buộc của Scrum. Mức chi tiết phải tương xứng rủi ro.
+This template is a **learning tool**, not a mandatory Scrum artifact. Keep detail proportional to risk.
 
-### 5.2. Ví dụ bản ghi cho sự kiện mở đăng ký
+### 5.2. Example Record for Registration Opening
 
-| Trường | Giá trị giả định |
+| Field | Illustrative Value |
 | --- | --- |
-| Ràng buộc | Mở nhận đăng ký vào ngày 15/12 theo lịch đối tác |
-| Điều bắt buộc | Có cách đăng ký hợp lệ, kiểm soát sức chứa và trạng thái đáng tin |
-| Mốc | 15/12, thời điểm cụ thể và múi giờ phải được xác nhận |
-| Bằng chứng | Lịch sự kiện và cam kết đã được người có thẩm quyền xác minh |
-| Phần có thể thay | Hình thức giao diện, email nhắc, bộ lọc nâng cao, thời điểm mở cho từng nhóm |
-| Không được đánh đổi | Bảo vệ dữ liệu, phân quyền, tính đúng của xác nhận |
-| Phụ thuộc | Thử nghiệm tải, danh sách workshop chính xác, quyền vận hành |
-| Người quyết định | Product Owner với phạm vi sản phẩm; chủ cam kết/pháp lý và vận hành theo thẩm quyền |
-| Mốc xem lại | Sau kiểm thử tích hợp/đánh giá rủi ro ở thời điểm đã định |
+| Constraint | Open registration on Dec 15 per partner schedule |
+| Mandatory | Valid registration path, capacity control, trustworthy status |
+| Milestone | Dec 15; exact hour and timezone must be confirmed |
+| Evidence | Event schedule and commitment verified by authorized owner |
+| Negotiable parts | UI polish, reminder emails, advanced filters, staged cohort timing |
+| Non-negotiable | Data protection, authorization, confirmation accuracy |
+| Dependencies | Load testing, verified workshop catalog, ops access |
+| Decision makers | Product Owner for product scope; contract/legal and ops owners per mandate |
+| Review point | After integration test / risk review at scheduled date |
 
-Ví dụ **không khẳng định có nghĩa vụ pháp lý cụ thể** và ngày chỉ phục vụ tình huống học tập.
+This example **asserts no specific legal duty**, and dates serve purely for learning.
 
-## 6. Giữ cố định outcome cần có, thương lượng giải pháp và phạm vi
+## 6. Fix the Required Outcome, Negotiate Solution and Scope
 
-Khi deadline không đổi, việc đầu tiên không phải “chọn những story ngắn nhất để làm”. Cần hỏi **“người dùng hoặc bên nhận kết quả phải có khả năng gì vào đúng ngày đó?”**
+When a date is fixed, the first move is not "grab the shortest stories." Ask: **"What must users or recipients be able to do on that day?"**
 
-### 6.1. Ví dụ phân rã một yêu cầu lớn
+### 6.1. Breaking Down a Large Request
 
-Stakeholder nói:
+Stakeholder says:
 
-> “Ngày 15/12 phải có đầy đủ hệ thống workshop: đăng ký, email, bộ lọc, lịch tháng, hủy, báo cáo, dashboard và tích hợp ngoài.”
+> "On Dec 15 we must have the full workshop system: registration, emails, filters, monthly calendar, cancellations, reports, dashboards, and external integration."
 
-Nhóm làm rõ:
+The team clarifies:
 
-| Khả năng | Có cần cho lần mở đăng ký an toàn? | Lý do hoặc điều kiện |
+| Capability | Needed for Safe Launch? | Rationale or Condition |
 | --- | --- | --- |
-| Xem workshop có chỗ và điều kiện tham dự | **Có** | Người học phải chọn đúng chương trình phù hợp |
-| Đăng ký đúng một chỗ và nhận trạng thái rõ | **Có** | Là hành vi cốt lõi, cần tính nhất quán và phân quyền |
-| Xem lại đăng ký của chính mình | **Thường cần** | Giảm trạng thái mơ hồ, hỗ trợ đối soát |
-| Cách hỗ trợ khi lỗi/đăng ký thất bại | **Có ở mức phù hợp** | Có đường xử lý người dùng bị ảnh hưởng |
-| Email nhắc trước ngày học | Có thể hoãn | Chỉ bắt buộc nếu cam kết/điều kiện sản phẩm yêu cầu |
-| Lịch tháng nhiều lớp | Có thể hoãn | Không phải điều kiện để đăng ký hợp lệ nếu giao diện đơn giản đủ dùng |
-| Bộ lọc nâng cao | Có thể hoãn | Danh sách phù hợp có thể thay bằng cách đơn giản |
-| Dashboard báo cáo đầy đủ | Có thể chia | Báo cáo bắt buộc cần xác minh; phần phân tích nâng cao có thể đến sau |
-| Cơ chế hủy chỗ | Phải làm rõ | Có thể là nghĩa vụ nghiệp vụ; không mặc định bỏ được |
+| View eligible workshops with open seats | **Yes** | Learners must pick the right session |
+| Reserve exactly one seat and see clear status | **Yes** | Core behavior; needs consistency and authorization |
+| View one's own registrations | **Usually needed** | Cuts ambiguity, aids reconciliation |
+| Support path when errors/failures occur | **Yes, appropriately** | Route to assist affected learners |
+| Pre-session reminder emails | Deferrable | Mandatory only if contract/product terms require |
+| Multi-layer monthly calendar | Deferrable | Not needed for valid registration if simple list works |
+| Advanced filtering | Deferrable | Simple curated list can substitute initially |
+| Full analytics dashboard | Splittable | Verify mandatory reports; advanced analytics come later |
+| Cancellation mechanism | Must clarify | May be a business obligation; never drop by default |
 
-**Các nhãn là giả định của ví dụ**, không phải quy tắc cố định cho mọi sản phẩm. Nếu hợp đồng yêu cầu email hoặc chính sách bắt buộc có hủy chỗ ngay khi mở đăng ký, các phần ấy phải được đưa vào phạm vi bắt buộc.
+**These labels are example assumptions**, not fixed rules for every product. If contracts mandate email or immediate self-service cancellation on launch day, they belong in mandatory scope.
 
-### 6.2. Minimum Viable Scope khác “làm thiếu rồi gọi MVP”
+### 6.2. Minimum Viable Scope vs. "Ship Broken Work and Call It MVP"
 
-**Phạm vi tối thiểu khả thi** trong thời hạn bắt buộc phải:
+**Minimum viable scope** under a hard deadline must:
 
-1. Tạo ra hành vi có giá trị hoặc đáp ứng nghĩa vụ.
-2. Đáp ứng **điều kiện chấp nhận và chất lượng** tương ứng.
-3. Có thể kiểm chứng/tích hợp và vận hành với giới hạn rõ.
-4. Có cách xử lý trường hợp lỗi hoặc ngoại lệ cần thiết.
-5. Không dựa trên một chức năng phụ **chưa sẵn sàng** mà không có phương án được chấp thuận.
+1. Deliver valuable behavior or satisfy obligations.
+2. Meet corresponding **acceptance and quality criteria**.
+3. Be verifiable, integrated, and operable within explicit limits.
+4. Handle essential failure and edge cases.
+5. Never rely on an unready secondary feature lacking an approved workaround.
 
-**Minimum** nói về số khả năng được chọn, **không nói được phép giảm mức an toàn tối thiểu**.
+**Minimum** refers to the number of capabilities chosen, **not permission to lower minimum safety**.
 
-### 6.3. Giữ một lõi hoàn chỉnh thay vì nhiều mảnh dở
+### 6.3. Keep One Complete Core Rather Than Many Half-Built Pieces
 
-Một hệ thống có UI đăng ký, API dở dang và email đẹp nhưng database chưa kiểm chứng **không phải một lát cắt giá trị hoàn chỉnh**. Một luồng “xem còn chỗ → giữ một chỗ → xác nhận đúng → xem lại trạng thái” đơn giản, có test và vận hành phù hợp, thường đáng tin hơn.
+A system with a registration UI, half-finished APIs, and pretty emails over an untested database is **not a complete value slice**. A simple "view open seats → reserve one seat → confirm accurately → check status" flow—tested and operable—is far more trustworthy.
 
-## 7. Phân biệt “must-have”, “should-have”, “could-have” và “won't-now”
+## 7. Separating "Must-Have," "Should-Have," "Could-Have," and "Won't-Now"
 
-Một kỹ thuật trao đổi phạm vi là chia hạng mục theo mức cần thiết cho **một mốc cụ thể**. Ví dụ cách gọi gần với MoSCoW:
+One scope-negotiation tool classifies items by necessity for **a specific milestone**, similar to MoSCoW:
 
-| Nhóm | Ý nghĩa trong một mốc cụ thể | Ví dụ workshop |
+| Tier | Meaning for This Milestone | Workshop Example |
 | --- | --- | --- |
-| **Must** | Không có thì không đạt outcome/nghĩa vụ hoặc không thể vận hành an toàn | Xác nhận chỗ đúng; quyền truy cập; trạng thái có thể đối soát |
-| **Should** | Giá trị cao nhưng có phương án tạm/hoãn được chấp thuận | Email xác nhận nếu trạng thái đã được xem rõ trong ứng dụng và không có ràng buộc khác |
-| **Could** | Có ích khi còn năng lực, không làm hại phần bắt buộc | Bộ lọc nâng cao, tiện ích chia sẻ |
-| **Won't now** | Không đưa vào lần phát hành đang xét; có thể xem lại | Lịch tháng phức tạp, cá nhân hóa sâu |
+| **Must** | Without it, the outcome/obligation fails or cannot operate safely | Accurate seat confirmation; access control; reconcilable state |
+| **Should** | High value, yet an approved temporary workaround/delay exists | Confirmation email if in-app status is clear and no other constraint binds |
+| **Could** | Helpful if capacity permits, without harming Must items | Advanced filters, sharing widgets |
+| **Won't now** | Excluded from this release; open for future review | Complex monthly calendar, deep personalization |
 
-### 7.1. “Must” phải có lý do
+### 7.1. "Must" Demands Justification
 
-Nếu mọi hạng mục đều được gọi Must thì **không còn khả năng ưu tiên**. Với mỗi Must, hỏi:
+If everything is labeled Must, **prioritization disappears**. For each Must, ask:
 
-- Nếu thiếu, **outcome bắt buộc** nào bị phá?
-- Có yêu cầu pháp lý/hợp đồng hoặc rủi ro cụ thể nào?
-- Có phương án tối thiểu khác vẫn đáp ứng điều kiện không?
-- Ai có thẩm quyền xác nhận Must?
-- Nếu không thể hoàn tất, **kế hoạch thay thế** là gì?
+- If missing, which **mandatory outcome** breaks?
+- Is there a specific legal/contractual requirement or concrete risk?
+- Does a simpler option still satisfy the condition?
+- Who holds authority to confirm it as Must?
+- If it cannot finish, what is the **fallback plan**?
 
-### 7.2. Ưu tiên không phải cuộc bỏ phiếu đơn giản
+### 7.2. Prioritization Is Not a Simple Vote
 
-Product Owner chịu trách nhiệm tối đa hóa giá trị và thứ tự Product Backlog trong Scrum. Nhưng với nghĩa vụ tuân thủ, quyền vận hành và cam kết ngoài phạm vi Product Owner, **các bên có thẩm quyền liên quan phải tham gia**. Không bỏ yêu cầu bảo mật chỉ vì số phiếu chọn Could nhiều hơn.
+In Scrum, the Product Owner is accountable for maximizing value and ordering the Product Backlog. Yet for compliance obligations, operational readiness, and commitments outside PO scope, **relevant authorities must participate**. Never drop security controls just because Could items get more votes.
 
-## 8. Ba đòn bẩy hợp lệ khi thời gian thực sự cố định
+## 8. Three Valid Levers When Time Is Truly Fixed
 
-Khi thời hạn được giữ, nhóm cần lựa chọn trong những biến có thể đổi mà **không giả vờ chất lượng là phần tùy chọn**.
+When the date holds, choose among valid variables without **pretending quality is optional**.
 
-### 8.1. Đòn bẩy 1 — Phạm vi
+### 8.1. Lever 1 — Scope
 
-- Hoãn chức năng ít cần thiết.
-- Giảm số đường đi nghiệp vụ chỉ khi vẫn hợp lệ.
-- Hạn chế số biến thể trải nghiệm ở lần phát hành đầu.
-- Thay chức năng đầy đủ bằng quy trình đơn giản hơn **được chấp thuận và kiểm chứng**.
-- Chia giai đoạn mà người dùng vẫn nhận được một kết quả hoàn chỉnh.
+- Defer lower-need capabilities.
+- Reduce business variants only when still valid.
+- Limit experience variants in the initial release.
+- Replace full automation with a simpler workflow **that is approved and verified**.
+- Stage phases so users still get a complete result at each step.
 
-### 8.2. Đòn bẩy 2 — Phương án thực hiện
+### 8.2. Lever 2 — Implementation Approach
 
-- Chọn giải pháp kỹ thuật đơn giản hơn trong phạm vi chấp nhận được.
-- Tích hợp/thử nghiệm sớm để giảm rủi ro.
-- Dùng contract test để phát hiện sai lệch phụ thuộc trước môi trường thật, nhưng **không tuyên bố đã kiểm chứng tích hợp thật** nếu chưa có.
-- Tăng phối hợp trên nút thắt: review sớm, pairing, cùng giải quyết blocker.
-- Tự động hóa thao tác lặp để giữ nhịp phản hồi.
+- Pick simpler technical designs within acceptable bounds.
+- Integrate and test early to retire risk.
+- Use contract tests to catch dependency drift early, yet **never claim real integration is verified** until tested against real systems.
+- Swarm on bottlenecks: early reviews, pairing, joint blocker removal.
+- Automate repetitive steps to preserve feedback cadence.
 
-### 8.3. Đòn bẩy 3 — Kế hoạch tiếp cận người dùng
+### 8.3. Lever 3 — User Rollout Plan
 
-- Mở cho một nhóm hợp lệ trước rồi mở rộng khi guardrail đạt.
-- Dùng feature flag hoặc release theo pha khi phù hợp.
-- Chuẩn bị quy trình hỗ trợ/giảm tải trong giai đoạn đầu.
-- Thỏa thuận thay đổi đối tượng hoặc phạm vi phục vụ **nếu cam kết cho phép**.
-- Chuẩn bị hướng thông báo trung thực nếu một chức năng chưa sẵn sàng.
+- Open to one eligible group first, expanding as guardrails pass.
+- Use feature flags or phased release where valid.
+- Prepare support/load-relief processes for launch window.
+- Negotiate target-audience or service-scope limits **if commitments allow**.
+- Prepare honest messaging if a capability is not yet enabled.
 
-### 8.4. Những đòn bẩy không được dùng như “mẹo”
+### 8.4. Levers Never to Use as "Shortcuts"
 
-- Bỏ kiểm thử dữ liệu/phân quyền quan trọng.
-- Đánh dấu Done cho PBI chưa đạt Definition of Done.
-- Sửa số liệu tiến độ hoặc che lỗi còn mở.
-- Bắt mọi người làm thêm giờ kéo dài như giả định năng lực cố định.
-- Triển khai code chưa được kiểm chứng rồi hy vọng production sẽ tìm lỗi.
-- Tự ý đổi nghĩa vụ hợp đồng hoặc quyền của người dùng.
-- Tăng số người ở phút cuối mà không tính chi phí phối hợp và onboarding.
+- Skipping critical data or authorization tests.
+- Marking PBIs Done before meeting Definition of Done.
+- Fudging progress numbers or hiding open defects.
+- Assuming sustained overtime acts as fixed extra capacity.
+- Deploying untested code hoping production catches bugs.
+- Unilaterally altering contractual duties or user rights.
+- Throwing extra people in at the last minute without accounting for coordination and onboarding cost.
 
-## 9. Giữ chất lượng không đồng nghĩa cố định mọi chi tiết kỹ thuật
+## 9. Protecting Quality Does Not Mean Freezing Every Technical Detail
 
-**Chất lượng** gồm những đặc tính mà Increment phải có để đáng tin và phù hợp mục đích. Một phần là **điều kiện bắt buộc**; phần khác có thể được điều chỉnh theo rủi ro và sử dụng thực tế.
+**Quality** covers attributes an Increment needs to be trustworthy and fit for purpose. Part is **mandatory**; other parts can adapt to real risk and usage.
 
-| Thành phần | Điều cần bảo vệ | Điều có thể thiết kế khác |
+| Dimension | What Must Be Protected | What Can Be Designed Differently |
 | --- | --- | --- |
-| Tính đúng của đăng ký | Không xác nhận vượt sức chứa hoặc tạo dữ liệu mâu thuẫn | Cơ chế giao dịch/khóa/ràng buộc sau khi đánh giá phù hợp |
-| Phân quyền | Không xem/sửa dữ liệu người khác trái phép | Cách tổ chức module hoặc framework xác thực |
-| Phản hồi người dùng | Trạng thái đúng, có thể hiểu | Giao diện tối giản thay lịch tháng phong phú |
-| Khả năng vận hành | Phát hiện lỗi quan trọng, ứng phó và khôi phục | Chọn mức tự động hóa/phân tầng theo rủi ro |
-| Kiểm thử | Bằng chứng đủ cho hành vi rủi ro cao | Kết hợp test nhanh, integration và thẩm định theo loại lỗi |
-| Bảo trì | Không tạo rủi ro không kiểm soát được cho thay đổi tiếp | Có thể hoãn tối ưu kiến trúc không cần thiết |
+| Registration accuracy | Never overbook capacity or create conflicting records | Choice of transaction, locking, or constraint mechanism after review |
+| Authorization | No unauthorized viewing/editing of others' data | Module structure or auth library choice |
+| User feedback | Accurate, understandable status | Minimalist list instead of rich monthly calendar |
+| Operability | Detect, respond to, and recover from major errors | Automation depth and tiering matched to risk |
+| Testing | Sufficient evidence for high-risk behaviors | Mix of fast unit, integration, and exploratory tests by defect type |
+| Maintainability | Avoid uncontrolled risk to future changes | Defer non-essential architectural optimizations |
 
-### 9.1. “Bỏ polish” khác “bỏ an toàn”
+### 9.1. "Cutting Polish" Differs from "Cutting Safety"
 
-Nhóm có thể bỏ animation, tối ưu giao diện không cốt lõi hoặc giảm số biến thể thiết kế. Nhưng không nên gọi việc bỏ audit, kiểm soát quyền hoặc cơ chế chống ghi trùng là “cắt polish”.
+Teams can cut animations, non-core UI styling, or extra theme variants. Never call dropping audit logs, access checks, or duplicate prevention "cutting polish."
 
-### 9.2. Không dùng ngưỡng kiểm thử tùy tiện để khẳng định an toàn
+### 9.2. Do Not Treat Arbitrary Test Thresholds as Proof of Safety
 
-“Coverage 90%” không tự chứng minh giao dịch đồng thời đúng; “pipeline xanh” chỉ cho biết **những bước đã cấu hình** đạt. Nhóm cần dựa vào **rủi ro sản phẩm và bằng chứng kiểm chứng thích hợp**.
+"90% coverage" does not prove concurrent transactions work; "green pipeline" only confirms **configured checks** passed. Ground verification in **product risk and appropriate evidence**.
 
-## 10. Backlog là công cụ ra quyết định phạm vi
+## 10. Using the Backlog as a Scope-Decision Tool
 
-**Product Backlog** là danh sách có thứ tự những gì cần cải thiện sản phẩm. Khi có hạn bắt buộc, nhóm nên làm rõ từng hạng mục liên hệ thế nào tới outcome, rủi ro và phụ thuộc.
+The **Product Backlog** is an ordered list of what is needed to improve the product. Under a hard deadline, clarify how each item connects to outcomes, risks, and dependencies.
 
-### 10.1. Bảng ra quyết định Product Backlog
+### 10.1. Product Backlog Decision Table
 
-| PBI | Outcome/nghĩa vụ hỗ trợ | Rủi ro/phụ thuộc | Trạng thái bằng chứng | Quyết định mốc đầu |
+| PBI | Supported Outcome / Duty | Risk / Dependency | Evidence Status | First-Milestone Decision |
 | --- | --- | --- | --- | --- |
-| Xem workshop phù hợp | Người học chọn đúng buổi | Dữ liệu lịch/sức chứa | Đã thử luồng cơ bản | Giữ |
-| Đăng ký chỗ cuối | Giao dịch cốt lõi | Đồng thời, dữ liệu, quyền | Test đồng thời chưa đạt | Giữ và ưu tiên kiểm chứng |
-| Xem đăng ký của mình | Trạng thái rõ | Quyền xem dữ liệu | API đang review | Giữ theo phạm vi tối thiểu |
-| Email nhắc lịch | Tiện ích sau đăng ký | Dịch vụ email đối tác | Chưa có contract test | Hoãn nếu không là nghĩa vụ |
-| Bộ lọc nâng cao | Tiện sử dụng | Tương tác UI | Chưa có bằng chứng thiết yếu | Hoãn |
-| Xuất báo cáo bắt buộc | Phục vụ cam kết báo cáo | Cần xác minh định dạng/thời điểm | Chưa làm rõ yêu cầu | **Làm rõ ngay** trước khi quyết định |
+| View eligible workshops | Learners pick right session | Schedule/capacity data | Basic flow tested | Keep |
+| Reserve last open seat | Core transaction | Concurrency, data, permissions | Concurrency test failing | Keep and prioritize verification |
+| View own registration | Clear status | Data access rights | API in review | Keep in minimal scope |
+| Reminder email | Post-registration convenience | Partner email service | No contract test yet | Defer if non-mandatory |
+| Advanced filters | Browsing convenience | UI interactions | No essential evidence | Defer |
+| Mandatory report export | Reporting commitment | Format/timing unconfirmed | Requirements unclear | **Clarify immediately** before deciding |
 
-### 10.2. Không ưu tiên dựa trên điểm số máy móc
+### 10.2. Avoid Mechanical Scoring
 
-Một ma trận giá trị/chi phí có thể hỗ trợ trao đổi, nhưng **điều kiện pháp lý và an toàn không nên bị loại chỉ vì “giá trị kinh doanh” của chúng khó định lượng**. Những ràng buộc bắt buộc phải được nêu rõ ở tầng quyết định trước khi tối ưu thứ tự.
+Value/cost matrices help discussion, yet **legal and safety duties must not lose out simply because their "business value" is hard to score**. Mandatory constraints sit at the decision boundary before ranking discretionary value.
 
-### 10.3. “Defer” cần nghĩa thực tế
+### 10.3. "Defer" Must Be Concrete
 
-Hoãn một hạng mục có nghĩa:
+Deferring an item means:
 
-- Không đưa nó vào cam kết lần giao đang xét.
-- Ghi lý do, giả định và ảnh hưởng đối với người dùng.
-- Nêu ai được quyền quyết định thứ tự làm tiếp.
-- Cập nhật thông tin đối với stakeholder có liên quan.
-- Không để phụ thuộc ẩn của hạng mục Must trông như đã được giải quyết.
+- Removing it from the current delivery commitment.
+- Documenting the reason, assumptions, and user impact.
+- Naming who holds authority to re-order it later.
+- Updating relevant stakeholders.
+- Checking that no hidden Must dependency looks falsely resolved.
 
-Không nên gọi một phần **bắt buộc về an toàn** là “sẽ làm ở Sprint sau” nếu điều đó khiến lần phát hành này không đủ điều kiện.
+Never label a **mandatory safety item** as "next Sprint" if doing so leaves the current release unfit.
 
-## 11. Chia lát cắt dọc để đạt giá trị sớm
+## 11. Vertical Slicing for Early Value
 
-Một deadline cứng càng làm lộ nhược điểm của việc xây theo các đợt **“xong toàn bộ backend → xong UI → cuối cùng test”**.
+Hard deadlines quickly expose the flaw of **"finish all backend → finish UI → test at the end."**
 
-### 11.1. Ví dụ chia thành lát cắt có thể kiểm chứng
+### 11.1. Example Verifiable Slices
 
-| Lát cắt | Giá trị hoàn chỉnh | Kiểm chứng cần thiết |
+| Slice | Complete Value | Required Verification |
 | --- | --- | --- |
-| A. Xem danh sách workshop phù hợp | Người học thấy buổi có điều kiện tham dự và chỗ trống | Dữ liệu, hiển thị và quyền phù hợp |
-| B. Đăng ký workshop còn chỗ | Một yêu cầu hợp lệ được xác nhận đúng | Quy tắc, giao dịch, đồng thời, lỗi và trạng thái |
-| C. Xem đăng ký của mình | Người học xác minh kết quả | Phân quyền và tính nhất quán dữ liệu |
-| D. Hủy theo chính sách | Người học giải phóng chỗ đúng cách | Thời hạn hủy, trạng thái, quyền và dữ liệu |
-| E. Nhắc lịch | Người học ít bỏ lỡ | Contract email, trạng thái gửi và quyền dữ liệu |
+| A. View eligible workshops | Learners see sessions they qualify for with open seats | Data, display, and access rules |
+| B. Register in open workshop | Valid request confirmed accurately | Rules, transactions, concurrency, errors, status |
+| C. View own registration | Learners verify outcome | Authorization and data consistency |
+| D. Cancel per policy | Learners release seats cleanly | Cutoff rules, status, access, data |
+| E. Reminder emails | Learners miss fewer sessions | Email contract, send status, data rights |
 
-Nếu mốc đầu chỉ cần A+B+C, nhóm có thể đạt một **luồng từ đầu tới cuối**, còn D/E được quyết định theo nghĩa vụ và ưu tiên thật.
+If the first milestone only needs A+B+C, the team achieves an **end-to-end flow**, deciding D and E by actual obligation and priority.
 
-### 11.2. Task kỹ thuật không đồng nghĩa Increment
+### 11.2. Technical Tasks Do Not Equal an Increment
 
-Các task “tạo bảng database”, “viết controller” và “dựng giao diện” có thể cần thiết, nhưng **từng task đơn lẻ chưa chắc tạo giá trị sử dụng được**. Một lát cắt dọc phải được **tích hợp và đáp ứng tiêu chuẩn hoàn tất**.
+Tasks like "create DB table," "write controller," and "build UI" may be needed, yet **individual tasks rarely yield usable value**. A vertical slice must be **integrated and meet completion standards**.
 
-### 11.3. Kết nối với feedback sớm
+### 11.3. Connect to Early Feedback
 
-Khi A có bản chạy được, nhóm có thể kiểm tra người học hiểu điều kiện workshop. Khi B sẵn sàng, có thể thực hiện integration test và thẩm định luồng giao dịch. Khi C xong, có thể thử hành trình người dùng. **Không phải chờ tất cả Could đều hoàn tất mới nhận phản hồi**.
+Once A runs, check if learners grasp workshop eligibility. Once B is ready, run integration tests and verify transaction paths. Once C finishes, test the user journey. **Never wait for all Could items to finish before gathering feedback.**
 
-## 12. Scrum: giữ Sprint Goal, thương lượng phạm vi Sprint Backlog
+## 12. Scrum: Hold the Sprint Goal, Negotiate Sprint Backlog Scope
 
-Trong Scrum, **Product Goal** là mục tiêu dài hạn của sản phẩm; **Sprint Goal** là một mục tiêu đơn nhất cho Sprint; **Sprint Backlog** gồm Sprint Goal, các PBI được chọn và kế hoạch thực hiện do Developers quản lý.
+In Scrum, the **Product Goal** is the product's long-term objective; the **Sprint Goal** is the single objective for a Sprint; the **Sprint Backlog** comprises the Sprint Goal, selected PBIs, and Developers' execution plan.
 
-### 12.1. Điều gì có thể đổi trong Sprint?
+### 12.1. What Can Change Mid-Sprint?
 
-Scrum Guide 2020 quy định trong Sprint:
+Scrum Guide 2020 specifies during a Sprint:
 
-- **Không có thay đổi làm nguy hại Sprint Goal.**
-- **Chất lượng không được giảm.**
-- Product Backlog được **refine khi cần**.
-- Phạm vi có thể được **làm rõ và thương lượng với Product Owner** khi nhóm học được thêm.
+- **No changes are made that would endanger the Sprint Goal.**
+- **Quality does not decrease.**
+- The Product Backlog is **refined as needed**.
+- Scope may be **clarified and renegotiated with the Product Owner** as more is learned.
 
-Vì vậy, nếu một PBI phụ không còn vừa năng lực, Developers có thể trao đổi Product Owner để điều chỉnh phạm vi mà **vẫn giữ Sprint Goal và DoD**. Không nên bí mật xóa một tiêu chí nghiệm thu cần thiết để giữ biểu đồ burndown đẹp.
+Thus, if a secondary PBI exceeds capacity, Developers can negotiate scope with the Product Owner while **preserving the Sprint Goal and DoD**. Never quietly delete an acceptance criterion to keep a burndown chart looking tidy.
 
-### 12.2. Sprint Goal không phải danh sách toàn bộ tính năng
+### 12.2. A Sprint Goal Is Not a Complete Feature List
 
-Ví dụ Sprint Goal:
+Example Sprint Goal:
 
-> “Học viên đủ điều kiện có thể đăng ký workshop còn chỗ và nhận trạng thái đáng tin.”
+> "Eligible learners can register for an open workshop and receive trustworthy status."
 
-Các PBI email nhắc hoặc lịch tháng có thể là tùy chọn đối với Sprint Goal **nếu đã xác minh không có nghĩa vụ khác ràng buộc**. Nếu phát hiện luồng đăng ký chỉ đúng khi có cơ chế hủy hoặc báo cáo nào đó, nhóm cần làm rõ điều kiện trước khi cắt.
+Reminder emails or monthly calendars may be optional relative to this Sprint Goal **once confirmed free of binding obligations**. If registration turns out to rely on a cancellation or reporting rule, clarify before cutting.
 
-### 12.3. Khi Sprint Goal trở nên lỗi thời
+### 12.3. When the Sprint Goal Becomes Obsolete
 
-**Hủy Sprint** trong Scrum chỉ khi **Sprint Goal trở nên lỗi thời**; **chỉ Product Owner có thẩm quyền hủy Sprint**. Deadline đến gần hoặc một PBI chưa hoàn tất **không tự động là lý do hủy Sprint**. Nếu vẫn có thể đạt Sprint Goal bằng cách thương lượng phạm vi trong điều kiện chất lượng giữ nguyên, nhóm nên ưu tiên thích ứng kế hoạch.
+**Canceling a Sprint** happens only if **the Sprint Goal becomes obsolete**; **only the Product Owner holds authority to cancel a Sprint**. An approaching deadline or one unfinished PBI **does not automatically warrant Sprint cancellation**. When the Sprint Goal stays achievable by adjusting scope without dropping quality, favor adapting the plan.
 
-### 12.4. Definition of Done không phải nút giảm độ khó
+### 12.4. Definition of Done Is Not a Difficulty Slider
 
-Nếu PBI chưa đạt Definition of Done, nó **không được tính là Increment Done**. Khi hết Sprint, phần chưa hoàn tất được trả về Product Backlog để xem xét lại; không tự động kéo Sprint dài thêm hoặc mặc định phải vào Sprint sau.
+If a PBI misses Definition of Done, it **cannot be counted as an Increment Done**. At Sprint end, unfinished work returns to the Product Backlog for reconsideration; never extend the Sprint or assume it rolls into the next Sprint automatically.
 
-Deadline của một release bên ngoài **không làm mất ý nghĩa của DoD**; nếu cần phương án tạm, nó vẫn phải đáp ứng tiêu chuẩn chất lượng và nghĩa vụ tương ứng với phạm vi đã thỏa thuận.
+External release deadlines **do not void DoD**; temporary workarounds must still meet quality standards and obligations matching agreed scope.
 
-## 13. Kanban: nhìn năng lực dòng công việc thay vì số người “bận”
+## 13. Kanban: Manage Flow Capacity Instead of Counting "Busy" People
 
-Một nhóm có thể có nhiều Developers đang viết mã, nhưng mọi PBI đều chờ một người review dữ liệu hoặc môi trường test. **Tăng số việc đang làm không làm tăng khả năng hoàn tất**.
+A team can have every Developer coding while every PBI queues behind one data reviewer or test environment. **Starting more work never raises completion capacity.**
 
-### 13.1. Bảng ví dụ
+### 13.1. Example Board
 
-| Ready | Developing | Waiting for review | Testing/integration | Done |
+| Ready | Developing | Waiting for review | Testing / integration | Done |
 | --- | --- | --- | --- | --- |
-| Bộ lọc nâng cao | Đăng ký chỗ cuối | Xem đăng ký của mình | Danh sách workshop | Thông tin workshop |
+| Advanced filters | Last-seat registration | View own registration | Workshop list | Workshop details |
 
-Nếu deadline còn ngắn, bảng phải làm hiện rõ **phần nào đang chờ**, không chỉ số thẻ được mở.
+With little time left, the board must expose **what is waiting**, not just open cards.
 
-### 13.2. Bốn chỉ số có ích
+### 13.2. Four Useful Metrics
 
-| Chỉ số | Dùng để hiểu điều gì? | Cách tránh lạm dụng |
+| Metric | What It Reveals | How to Prevent Misuse |
 | --- | --- | --- |
-| **WIP** | Có quá nhiều item mở cùng lúc không? | Không lấy WIP từng người làm bảng năng suất |
-| **Throughput** | Hệ thống thật sự hoàn tất bao nhiêu item theo chính sách Done? | Không đếm task “dev xong” như Increment |
-| **Work item age** | Item nào đang già đi trước khi Done? | Hỏi về blocker và hỗ trợ, không quy chậm trễ cho tác giả |
-| **Cycle time** | Item hoàn tất mất bao lâu trong luồng đã định nghĩa? | Nhìn phân phối/loại việc, không dùng một trung bình như cam kết |
+| **WIP** | Are too many items open simultaneously? | Never turn per-person WIP into productivity scorecards |
+| **Throughput** | How many items truly finish per Done policy? | Never count "dev complete" tasks as Increments |
+| **Work item age** | Which open items are aging before Done? | Ask about blockers and support, never blame authors |
+| **Cycle time** | How long completed items take in defined flow? | Inspect distributions/work types; never treat an average as a guarantee |
 
-### 13.3. Một giới hạn WIP minh họa
+### 13.3. An Illustrative WIP Limit
 
-Giả sử nhóm thử giới hạn **3 PBI đang phát triển** và **2 PBI chờ/đang review**. Khi vùng review đầy, Developers có thể hỗ trợ làm rõ test, chuẩn bị môi trường hoặc cùng giải quyết một blocker thay vì mở một PBI Could khác.
+Suppose the team trials a limit of **3 PBIs in Developing** and **2 PBIs in Review**. When Review hits capacity, Developers help clarify tests, prep environments, or clear blockers instead of pulling another Could item.
 
-Các con số **chỉ minh họa**, không phải mức WIP chuẩn cho mọi nhóm. Quy tắc phải được xem lại theo dữ liệu và tính chất công việc.
+These numbers are **illustrative only**, not universal WIP standards. Review limits against real data and work nature.
 
-## 14. Dự báo: nói về khoảng khả thi, không hứa ngày giả
+## 14. Forecasting: Give Feasible Ranges, Not Fake Date Promises
 
-Khi deadline cố định, dự báo giúp trả lời câu hỏi:
+With a fixed date, forecasting asks:
 
-> “Với năng lực, dữ liệu và điều kiện hiện tại, chúng ta có thể hoàn tất **phần Must** tới mức nào, với những bất định nào?”
+> "Given current capacity, data, and conditions, how much of **Must scope** can finish, and with what uncertainties?"
 
-Không nên bắt đầu bằng việc cộng mọi số ước lượng rồi buộc người thực hiện làm đủ.
+Never start by adding optimistic estimates and demanding people hit the sum.
 
-### 14.1. Dữ liệu hữu ích
+### 14.1. Useful Forecasting Inputs
 
-- Throughput/cycle time của **các PBI tương tự và cùng chính sách Done**.
-- Năng lực thực tế: nghỉ phép, on-call, sự cố, công việc hỗ trợ và phụ thuộc.
-- Kích thước, mức mới lạ và rủi ro của những PBI còn lại.
-- Thời gian cần cho review, kiểm thử tích hợp, bảo mật và vận hành.
-- Sự sẵn sàng của đối tác và môi trường kiểm chứng.
-- Lịch sử thay đổi yêu cầu và tỷ lệ phải làm lại.
+- Throughput/cycle time of **comparable PBIs under the same Done policy**.
+- Real net capacity: PTO, on-call, incidents, support load, dependencies.
+- Size, novelty, and risk of remaining PBIs.
+- Time required for reviews, integration testing, security, and ops readiness.
+- Readiness of partners and test environments.
+- History of requirement churn and rework rates.
 
-### 14.2. Ví dụ năng lực theo dữ liệu
+### 14.2. Data-Based Capacity Example
 
-Giả sử trong sáu tuần gần đây, nhóm hoàn tất số PBI tương đối đồng đều:
+Suppose over six recent weeks, a team finished relatively comparable PBIs:
 
-| Tuần | PBI đạt Done |
+| Week | PBIs Done |
 | --- | ---: |
 | 1 | 4 |
 | 2 | 5 |
@@ -394,751 +394,751 @@ Giả sử trong sáu tuần gần đây, nhóm hoàn tất số PBI tương đ�
 | 5 | 6 |
 | 6 | 2 |
 
-Trung bình:
+Mean:
 
 \[
-\bar{t}=\frac{4+5+3+4+6+2}{6}=4\ \text{PBI/tuần}.
+\bar{t}=\frac{4+5+3+4+6+2}{6}=4\ \text{PBIs/week}.
 \]
 
-Nếu còn ba tuần, phép tính sơ bộ **12 PBI** có thể tạo một điểm thảo luận. Nhưng **không được suy ra chắc chắn sẽ giao 12 PBI**: những PBI còn lại có thể lớn hơn, phụ thuộc hơn, và tuần thứ sáu chỉ đạt hai item có thể phản ánh rủi ro đang tiếp diễn.
+With three weeks left, rough arithmetic of **12 PBIs** frames discussion. Yet **never conclude 12 PBIs are guaranteed**: remaining items may be larger or more coupled, and week six dropping to two items may signal active risk.
 
-### 14.3. Tách Must và Could trong dự báo
+### 14.3. Separate Must and Could in Forecasts
 
-Giả sử còn:
+Suppose remaining work includes:
 
-- 6 PBI Must, trong đó 2 PBI có rủi ro dữ liệu cao.
-- 4 PBI Should.
-- 8 PBI Could.
+- 6 Must PBIs, 2 carrying high data risk.
+- 4 Should PBIs.
+- 8 Could PBIs.
 
-Phép tính **6 + 4 + 8 = 18 PBI** so với mức trung bình sơ bộ 12 đã chỉ ra toàn bộ phạm vi khó phù hợp nếu độ lớn tương tự. Nhưng ngay cả **6 Must** cũng chưa chắc khả thi nếu rủi ro tích hợp lớn. Cần **đánh giá chi tiết phần bắt buộc, thực hiện thử nghiệm rủi ro sớm, cập nhật dự báo**.
+Comparing **6 + 4 + 8 = 18 PBIs** against a rough average of 12 immediately shows full scope won't fit at similar sizing. Even **6 Must** is not automatically safe if integration risks run deep. **Assess mandatory items closely, test high risks early, and update forecasts.**
 
-### 14.4. Cập nhật dự báo khi có sự thật mới
+### 14.4. Update Forecasts When New Facts Emerge
 
-Nếu một integration test phát hiện lỗi đồng thời, dự báo phải **thay đổi minh bạch**. Không nên giữ ngày nội bộ và vẫn công bố “đúng tiến độ” bằng cách đổi nhãn Done trước khi kiểm chứng.
+If integration tests uncover a concurrency bug, the forecast must **shift transparently**. Never keep an internal date and report "on track" by loosening Done ahead of testing.
 
-### 14.5. Không so sánh dự báo với năng suất cá nhân
+### 14.5. Never Convert Forecasts into Individual Quotas
 
-Throughput là đặc tính của **luồng công việc**, không phải “mỗi Developer phải đóng bốn PBI”. Năng lực của nhóm phụ thuộc phối hợp, hàng đợi, review, test và rủi ro, không thể quy đổi đều cho mỗi người.
+Throughput is a property of the **workflow system**, not "each Developer must close four PBIs." Team capacity depends on collaboration, queues, reviews, testing, and risk—never divisible evenly per head.
 
-## 15. Dự báo xác suất và phân phối: khi nào hữu ích?
+## 15. Probabilistic and Distribution Forecasting: When Is It Useful?
 
-Một đường trung bình có thể che biến động. Nếu dự án có dữ liệu phù hợp, nhóm có thể dùng **mô phỏng dự báo theo throughput lịch sử** để xem phân phối kết quả khả dĩ.
+A single average hides variance. With suitable data, teams can run **throughput-based simulations** to see distributions of likely outcomes.
 
-### 15.1. Cách mô tả kết quả có trách nhiệm
+### 15.1. Communicating Results Responsibly
 
-Thay vì:
+Instead of:
 
-> “Chắc chắn hoàn tất 10 PBI vào ngày D.”
+> "Guaranteed 10 PBIs finished on date D."
 
-Hãy nói:
+Say:
 
-> “Dựa trên dữ liệu lịch sử của nhóm PBI tương tự và những giả định đang giữ, có các kịch bản hoàn tất khác nhau. Mức khả thi của phạm vi Must cần được xác nhận lại sau kiểm thử tích hợp ngày X; những phụ thuộc còn mở có thể làm dự báo thay đổi.”
+> "Based on historical data for similar PBIs and current assumptions, completion scenarios span a range. Feasibility of Must scope requires reconfirmation after integration testing on date X; open dependencies could shift the forecast."
 
-Nếu đưa ra phần trăm xác suất, cần giải thích **phương pháp, dữ liệu, giả định và giới hạn**. Không tạo con số **“85% tự tin”** từ trực giác rồi trình bày như kết quả thống kê.
+If quoting confidence percentages, explain **method, data, assumptions, and limits**. Never invent **"85% confident"** from intuition and present it as statistics.
 
-### 15.2. Khi không nên làm mô phỏng phức tạp
+### 15.2. When Complex Simulation Adds Little
 
-- Mẫu lịch sử quá nhỏ hoặc điều kiện hiện tại rất khác.
-- PBI còn lại có tính chất khác hẳn những item đã làm.
-- Ranh giới Done thay đổi giữa các chu kỳ.
-- Phụ thuộc bên ngoài quyết định gần hết tiến độ.
-- Người ra quyết định cần biết trước một rủi ro Must rất rõ.
+- Historical sample is tiny or current conditions shifted sharply.
+- Remaining PBIs differ radically from completed ones.
+- Definition of Done shifted across periods.
+- External dependencies dominate almost all lead time.
+- Decision-makers need an answer on one obvious Must risk first.
 
-Trong các trường hợp này, **bản đồ phụ thuộc, lát cắt thử sớm và dự báo theo kịch bản có thể hữu ích hơn một đồ thị xác suất đẹp nhưng thiếu căn cứ**.
+In such cases, **dependency maps, early risk slices, and scenario forecasts beat pretty probability charts built on weak inputs**.
 
-## 16. Nhận diện và xử lý phụ thuộc trước khi thành đường găng
+## 16. Surfacing and Handling Dependencies Before They Become the Critical Path
 
-Deadline cứng thường bị đe dọa bởi công việc **không nằm hoàn toàn trong tay nhóm**.
+Hard deadlines are frequently derailed by work **outside the team's direct control**.
 
-| Phụ thuộc | Rủi ro | Hành động sớm |
+| Dependency | Risk | Early Action |
 | --- | --- | --- |
-| API đối tác | Contract khác dự kiến, token/test account đến muộn | Thử contract, đặt mốc tích hợp, kênh escalation |
-| Database/schema | Migration cần kiểm chứng dữ liệu hoặc downtime | Thử trên dữ liệu phù hợp, xác định rollback và người phê duyệt |
-| Bảo mật/quyền | Chưa xong review cho dữ liệu người học | Mời chuyên môn từ đầu, chốt tiêu chí và lịch review |
-| Hạ tầng/CI | Môi trường test không ổn định | Xử lý độ tin cậy, chuẩn bị fixture/runner |
-| Thiết kế nghiệp vụ | Chưa rõ trường hợp hủy/đăng ký trùng | Làm rõ bằng ví dụ trước khi code |
-| Người review chuyên sâu | Chỉ một người biết cơ chế dữ liệu | Pairing, review sớm, giảm WIP, dự phòng có kỹ năng |
-| Kênh hỗ trợ/vận hành | Chưa có người xử lý khi mở đăng ký | Runbook, quyền, lịch trực và đường liên hệ |
+| Partner API | Contract differs from expectations, tokens/test accounts arrive late | Verify contracts, set integration checkpoints, escalation path |
+| Database / schema | Migration needs data validation or downtime | Test on representative data, confirm rollback and approvers |
+| Security / access | Learner data review incomplete | Engage specialists early; lock criteria and review dates |
+| Infra / CI | Unstable test environments | Fix reliability, prepare fixtures and runners |
+| Business design | Unclear duplicate/cancellation rules | Clarify with examples before coding |
+| Specialized reviewers | Single expert knows data mechanics | Pairing, early reviews, lower WIP, skilled backup |
+| Support / operations | No one ready to handle launch issues | Runbooks, access, on-call roster, escalation path |
 
-### 16.1. Không đợi “xong phần mình”
+### 16.1. Do Not Wait Until "Our Side Is Finished"
 
-Nếu một phụ thuộc phải có trước ngày D, nhóm nên **thử hoặc xác nhận nó sớm**, ngay cả khi toàn bộ tính năng chưa được xây. Ví dụ gọi endpoint đối tác bằng một hợp đồng tối thiểu trong môi trường thử trước khi viết cả module.
+If a dependency is needed before date D, **test or verify it early**, even before building the full feature—such as calling a partner endpoint with a minimal contract in staging before writing the whole module.
 
-### 16.2. Mock không thay thế bằng chứng tích hợp thật
+### 16.2. Mocks Do Not Replace Real Integration Proof
 
-Mock hoặc stub có thể giảm phụ thuộc khi phát triển, nhưng chỉ kiểm chứng **giả định của nhóm**. Trước khi gọi là hoàn tất theo chất lượng cần thiết, phải thực hiện những kiểm chứng thật phù hợp và ghi rõ giới hạn nếu chưa thực hiện được.
+Mocks or stubs reduce dev blocking, yet only test **the team's own assumptions**. Before claiming required quality completion, run real integration checks and state limits explicitly if any remain pending.
 
-### 16.3. Có phương án dự phòng hợp lệ
+### 16.3. Prepare Valid Fallback Plans
 
-Nếu đối tác không kịp cung cấp API:
+If the partner misses the API date:
 
-- Phần nào có thể chạy độc lập?
-- Có cách tiếp nhận đăng ký tạm thời an toàn, được phép và có khả năng đối soát không?
-- Có nên giới hạn nhóm người dùng hoặc tạm chưa mở chức năng phụ thuộc?
-- Ai chấp thuận thay đổi cam kết hoặc thông báo cho khách hàng?
+- Which parts can run independently?
+- Is there a safe, permitted, reconcilable temporary intake option?
+- Should we limit user cohorts or keep the dependent feature off?
+- Who approves commitment changes or customer communications?
 
-**Không tự dựng một đường xử lý thủ công thiếu kiểm soát dữ liệu chỉ để tuyên bố đã kịp deadline.**
+**Never invent an uncontrolled manual workaround lacking data safeguards just to claim the deadline was met.**
 
-## 17. Vòng ra quyết định khi deadline và phạm vi xung đột
+## 17. Decision Loop When Deadline and Scope Collide
 
-Một flow thực dụng giúp nhóm không quay vòng tranh luận “cần thêm người” hay “bỏ QA”.
+A practical flow keeps teams out of circular debates over "add people" vs. "skip QA."
 
 ~~~mermaid
 flowchart TD
-    A["Có yêu cầu hoàn thành trước mốc D"] --> B["Xác minh nguồn và quyền quyết định"]
-    B --> C{"Mốc và outcome thực sự bắt buộc?"}
-    C -->|"Chưa rõ"| D["Làm rõ cam kết, tiêu chí đạt, rủi ro"]
+    A["Request to finish before date D"] --> B["Verify source and decision authority"]
+    B --> C{"Are milestone and outcome truly mandatory?"}
+    C -->|"Unclear"| D["Clarify commitment, pass criteria, risks"]
     D --> B
-    C -->|"Có"| E["Tách Must/Should/Could và chất lượng tối thiểu"]
-    E --> F["Kiểm tra năng lực, phụ thuộc, dữ liệu, môi trường"]
-    F --> G{"Must có đường khả thi?"}
-    G -->|"Có, còn rủi ro"| H["Chọn lát cắt, giảm WIP, kiểm chứng sớm"]
-    H --> I["Đo tiến độ tới Done và guardrail"]
-    I --> J{"Bằng chứng có đổi?"}
-    J -->|"Có"| F
-    J -->|"Không"| K["Release có kiểm soát theo điều kiện"]
-    G -->|"Chưa"| L["Đề xuất phương án: giảm phạm vi, thay giải pháp, mở theo pha, đàm phán"]
-    L --> M["Đưa người có thẩm quyền quyết định"]
-    M --> N{"Phương án được chấp thuận?"}
-    N -->|"Có"| H
-    N -->|"Không"| O["Báo rủi ro không đáp ứng; chọn cách bảo vệ người dùng/tuân thủ"]
+    C -->|"Yes"| E["Separate Must/Should/Could and minimum quality"]
+    E --> F["Check capacity, dependencies, data, environments"]
+    F --> G{"Viable path for Must scope?"}
+    G -->|"Yes, with risks"| H["Pick slices, cut WIP, verify early"]
+    H --> I["Track progress to Done and guardrails"]
+    I --> J{"Did evidence shift?"}
+    J -->|"Yes"| F
+    J -->|"No"| K["Controlled release per criteria"]
+    G -->|"No"| L["Propose options: cut scope, alt solution, phased launch, renegotiate"]
+    L --> M["Escalate to authorized decider"]
+    M --> N{"Option approved?"}
+    N -->|"Yes"| H
+    N -->|"No"| O["Report unmet risk; protect users and compliance"]
 ~~~
 
-### 17.1. “Không khả thi” là dữ kiện cần quản trị
+### 17.1. "Unfeasible" Is a Fact to Govern
 
-Nếu những điều kiện bắt buộc **không thể hoàn tất an toàn trong thời gian và ngân sách còn lại**, nhóm phải nói rõ điều đó sớm. Không thể giải bài toán bằng việc yêu cầu **vừa giữ mọi scope, vừa giữ deadline, vừa giữ chất lượng** khi năng lực và phụ thuộc không cho phép.
+If mandatory conditions **cannot finish safely within remaining time and budget**, state so early. You cannot solve an overconstrained problem by demanding **all scope, fixed deadline, and full quality** when capacity and dependencies forbid it.
 
-### 17.2. Người kỹ thuật không tự tuyên bố đã thương lượng thành công
+### 17.2. Engineers Do Not Declare Negotiations Complete Alone
 
-Một đề xuất như “chỉ mở đăng ký cho 100 học viên” có thể phù hợp kỹ thuật nhưng **chưa chắc đáp ứng hợp đồng hoặc nghĩa vụ đối với người dùng**. Nó phải được đánh giá và chấp thuận bởi bên có quyền.
+A proposal like "only open registration to 100 learners" may work technically yet **fail contractual or user obligations**. Authorized owners must review and approve it.
 
-## 18. Quản trị quyết định: rõ ai chịu trách nhiệm và ai có quyền
+## 18. Decision Governance: Clear Accountability and Authority
 
-Khi có thời hạn bắt buộc, một quyết định có thể chạm tới **giá trị sản phẩm, cam kết thương mại, rủi ro an toàn, khả năng vận hành và chi phí**. Nếu không làm rõ ranh giới quyền, nhóm dễ mắc hai thái cực:
+Near hard dates, decisions touch **product value, commercial commitments, safety risks, operability, and cost**. Unclear authority triggers two extremes:
 
-- **Tự ý quyết:** Developers cắt một điều kiện hợp đồng hoặc bật tính năng khi chưa đủ kiểm chứng.
-- **Chờ vô hạn:** Mọi lựa chọn nhỏ đều phải qua nhiều cấp phê duyệt dù nằm trong quyền tự quản của nhóm.
+- **Rogue action:** Developers drop a contractual rule or enable an under-tested feature.
+- **Endless waiting:** Minor choices stall in multi-tier approvals despite sitting inside team self-management.
 
-### 18.1. Bản đồ trách nhiệm theo loại quyết định
+### 18.1. Responsibility Map by Decision Type
 
-| Quyết định | Người/chức năng thường chịu trách nhiệm chính | Người cần phối hợp |
+| Decision | Typical Primary Owner / Function | Parties to Coordinate |
 | --- | --- | --- |
-| Thứ tự Product Backlog, tối đa hóa giá trị | **Product Owner** trong Scrum | Developers, stakeholder, người hiểu nghiệp vụ |
-| Kế hoạch kỹ thuật, cách tạo Increment và dự báo năng lực | **Developers** trong Scrum | Product Owner và các chuyên môn cần thiết |
-| Làm rõ Sprint Goal và điều chỉnh phạm vi trong Sprint | **Scrum Team**, với thương lượng scope giữa Developers và Product Owner | Stakeholder khi có tác động quan trọng |
-| Xác minh và thay đổi cam kết/hợp đồng | Chủ sở hữu cam kết/người được ủy quyền theo tổ chức | Product Owner, pháp lý/thương mại, khách hàng |
-| Chấp nhận rủi ro bảo mật hoặc tuân thủ | Chủ thể có thẩm quyền theo chính sách | Bảo mật, quản trị rủi ro, kỹ thuật, sản phẩm |
-| Quyết định go/no-go phát hành | Vai trò hoặc hội đồng được ủy quyền tùy tổ chức/rủi ro | Product, kỹ thuật, bảo mật, vận hành |
-| Ứng phó sự cố khẩn | Incident commander/đầu mối được trao quyền theo quy trình | Vận hành, kỹ thuật, bảo mật, hỗ trợ |
-| Cải thiện hiệu quả áp dụng Scrum | Scrum Team; Scrum Master chịu trách nhiệm về hiệu quả của Scrum Team | Các bộ phận gây hoặc tháo trở ngại |
+| Product Backlog ordering, value maximization | **Product Owner** in Scrum | Developers, stakeholders, domain experts |
+| Technical plan, Increment creation, capacity forecast | **Developers** in Scrum | Product Owner and needed specialists |
+| Clarifying Sprint Goal and in-Sprint scope adjustments | **Scrum Team**, scope negotiated between Developers and PO | Stakeholders when impact is major |
+| Verifying and amending contracts/commitments | Commitment owner / org delegate | Product Owner, legal/commercial, customer |
+| Accepting security or compliance risk | Policy-designated authority | Security, risk governance, engineering, product |
+| Release go/no-go decision | Delegated role or board per org/risk | Product, engineering, security, operations |
+| Emergency incident response | Incident commander/lead per process | Operations, engineering, security, support |
+| Improving Scrum effectiveness | Scrum Team; Scrum Master owns team effectiveness | Groups causing or clearing impediments |
 
-**Bảng là mẫu phân quyền tham khảo, không phải RACI cố định của Scrum.** Một tổ chức có thể kết hợp trách nhiệm, nhưng quyền ra quyết định về nghĩa vụ bên ngoài hoặc an toàn phải được thiết lập rõ.
+**This table is a reference pattern, not a rigid Scrum RACI.** Organizations may combine roles, yet authority over external obligations and safety must stay explicit.
 
-### 18.2. Product Owner không phải người bỏ mọi kiểm soát
+### 18.2. Product Owner Is Not Authorized to Override All Controls
 
-Product Owner có quyền ưu tiên giá trị và quản lý Product Backlog. Điều đó không tự cấp quyền **bỏ quy định bảo mật, thay hợp đồng hoặc cho phép deploy production ngoài chính sách**.
+The Product Owner owns value ordering and Product Backlog management. That never confers power to **waive security rules, rewrite contracts, or push production releases outside policy**.
 
-Ngược lại, một quy trình phê duyệt an toàn cũng không nên biến Product Owner thành người chỉ nhận yêu cầu bị chia sẵn và không thể đưa ra lựa chọn giá trị.
+Conversely, safety approvals must not strip the Product Owner into a passive order-taker unable to make value trade-offs.
 
-### 18.3. Người quyết định cần được cung cấp phương án, không chỉ vấn đề
+### 18.3. Bring Options to Decision-Makers, Not Just Problems
 
-Thay vì gửi:
+Instead of sending:
 
-> “Chúng tôi không thể làm kịp. Xin chỉ đạo.”
+> "We can't make it. Please advise."
 
-Hãy gửi:
+Send:
 
-> “Mốc mở đăng ký ngày D vẫn giữ theo cam kết. Hiện A+B+C là đường tối thiểu đạt outcome; D và E có thể hoãn nếu bên chủ cam kết xác nhận. Rủi ro chỗ cuối đã được phát hiện trong test và cần xử lý trước release. Chúng tôi đề nghị phương án 1, kèm điều kiện quyết định trước ngày X; nếu không có phương án được chấp thuận, không thể xác nhận hệ thống đủ điều kiện mở toàn bộ.”
+> "The date-D registration launch stays as committed. A+B+C forms the minimum path to the outcome; D and E can defer if the commitment owner confirms. A last-seat concurrency bug surfaced in testing and must be fixed before release. We recommend Option 1, needing a decision by date X; without an approved option, we cannot certify full launch readiness."
 
-**Dữ liệu, phương án, trade-off và hạn quyết định** giúp quản trị thực sự giảm rủi ro thay vì chỉ đẩy trách nhiệm.
+**Data, options, trade-offs, and decision deadlines** actively reduce risk rather than passing the buck.
 
-## 19. Mẫu trao đổi thương lượng phạm vi với stakeholder
+## 19. Dialogue Pattern for Negotiating Scope with Stakeholders
 
-Một cuộc thương lượng có ích không bắt đầu bằng “bỏ cái gì?” mà bằng **giữ outcome, nêu ràng buộc và lựa chọn cụ thể**.
+Productive negotiation opens not with "what do we cut?" but by **anchoring the outcome, constraints, and concrete options**.
 
-### 19.1. Kịch bản hội thoại
+### 19.1. Conversation Script
 
-> **Stakeholder:** “Ngày 15/12 bắt buộc phải có cả lịch tháng, email, hủy và đăng ký.”
+> **Stakeholder:** "Dec 15 must have monthly calendar, emails, cancellations, and registration."
 >
-> **Product Owner:** “Tôi muốn xác nhận điều kiện thành công của ngày đó. Cam kết bên ngoài là học viên có thể đăng ký hợp lệ, hay hợp đồng đã liệt kê mọi chức năng vừa nêu?”
+> **Product Owner:** "I want to verify our success bar for that day. Is the external commitment that learners can register accurately, or did the contract enumerate every feature listed?"
 >
-> **Người quản lý cam kết:** “Hợp đồng yêu cầu cổng đăng ký, trạng thái xác nhận và quy trình hỗ trợ; chưa bắt buộc lịch tháng.”
+> **Commitment manager:** "The contract requires the registration portal, confirmation status, and support workflow; monthly calendar isn't mandated."
 >
-> **Developers:** “Luồng giữ chỗ và quyền đang trong kiểm thử tích hợp. Theo năng lực hiện tại, lịch tháng sẽ cạnh tranh với việc hoàn tất luồng cốt lõi. Chúng tôi có thể giao giao diện danh sách đơn giản đã kiểm chứng và tạm hoãn lịch tháng.”
+> **Developers:** "Seat reservation and permissions are in integration testing now. Given current capacity, the monthly calendar competes with finishing the core flow. We can ship a verified simple list view and defer the calendar."
 >
-> **Stakeholder:** “Nhưng email xác nhận giúp người học yên tâm.”
+> **Stakeholder:** "But confirmation emails reassure learners."
 >
-> **Product Owner:** “Đúng, đó là giá trị cao. Ta có thể chọn thông báo trong ứng dụng và mục xem lại trạng thái cho mốc đầu, đồng thời xác minh với bên cam kết xem email có phải điều kiện bắt buộc. Nếu bắt buộc, ta sẽ điều chỉnh phần khác, không cắt kiểm thử dữ liệu.”
+> **Product Owner:** "True—that's high value. We can provide clear in-app confirmation and status lookup for launch while confirming with the commitment owner whether email is mandatory. If mandatory, we'll adjust elsewhere rather than cutting data tests."
 >
-> **Người quản lý cam kết:** “Tôi sẽ xác nhận bằng văn bản trước ngày X.”
+> **Commitment manager:** "I'll confirm in writing before date X."
 
-Cuộc trao đổi có **vấn đề, bằng chứng, quyền xác nhận và thời điểm trả lời**, không phải “Developer phản đối yêu cầu” hay “stakeholder ép người khác làm việc nhiều hơn”.
+This conversation relies on **facts, evidence, confirmation rights, and deadlines**—not "Developers pushing back" or "stakeholders forcing extra hours."
 
-### 19.2. Các câu cần tránh và câu thay thế
+### 19.2. Phrases to Avoid vs. Decision-Oriented Alternatives
 
-| Câu dễ gây tranh luận | Cách nói giúp ra quyết định |
+| Friction-Prone Statement | Decision-Enabling Statement |
 | --- | --- |
-| “Agile nên chúng tôi không cam kết.” | “Chúng tôi giữ cam kết đã xác nhận và sẽ cập nhật dự báo dựa trên bằng chứng cùng các phương án phạm vi.” |
-| “Tất cả đều quan trọng như nhau.” | “Hãy xác định điều nào làm mốc này thất bại nếu thiếu và điều nào có thể triển khai sau.” |
-| “Thêm người thì chắc chắn nhanh.” | “Nút thắt nằm ở đâu, người mới có thể giúp trong thời gian còn lại hay cần onboarding?” |
-| “QA cản tiến độ.” | “Kiểm thử đã phát hiện rủi ro nào? Làm sao đưa kiểm chứng sớm hơn?” |
-| “Không kịp thì cứ release rồi sửa.” | “Rủi ro nào được phép tồn dư, ai có quyền chấp nhận, điều gì không thể release khi chưa đáp ứng?” |
-| “Deadline này vô lý.” | “Nguồn của mốc, điều kiện thành công và phương án có thể thương lượng là gì?” |
+| "We're Agile so we don't commit." | "We honor confirmed commitments and update forecasts from evidence alongside scope options." |
+| "Everything is equally critical." | "Let's identify what causes the milestone to fail if missing vs. what can follow." |
+| "Adding people will make it faster." | "Where is the bottleneck—can newcomers help in time left, or will onboarding slow us?" |
+| "QA is slowing delivery." | "What risks did testing uncover? How do we pull verification earlier?" |
+| "If late, just release and fix later." | "Which residual risks are allowed, who accepts them, and what blocks release?" |
+| "This deadline is unreasonable." | "What is the date's source, success criteria, and negotiable space?" |
 
-### 19.3. Không nhầm đàm phán với làm mờ thông tin
+### 19.3. Never Confuse Negotiation with Obscuring Facts
 
-Một quyết định hoãn email chỉ hợp lệ khi **đã ghi rõ ai bị ảnh hưởng, có phương án thông báo trạng thái nào và người có thẩm quyền đã đồng ý**. Đừng làm một scope nhỏ hơn trên giấy nhưng để stakeholder nghĩ vẫn đang nhận toàn bộ hệ thống.
+Deferring email is only valid when **affected users, substitute status mechanisms, and authorized sign-off are recorded**. Never shrink scope silently while letting stakeholders believe the full suite is shipping.
 
-## 20. Bảng so sánh phương án: trade-off có bằng chứng
+## 20. Option Comparison Table: Evidence-Based Trade-Offs
 
-Khi khó quyết định, hãy đưa ít nhất hai hoặc ba phương án có **tác động tới giá trị, chất lượng, chi phí và rủi ro**.
+For tough calls, present two or three options showing **impact on value, quality, cost, and risk**.
 
-| Phương án giả định | Nội dung tại mốc D | Lợi ích | Rủi ro/giới hạn | Điều kiện để chọn |
+| Illustrative Option | Content at Date D | Benefits | Risks / Limits | Conditions to Choose |
 | --- | --- | --- | --- | --- |
-| **A. Lát cắt cốt lõi** | Xem workshop, đăng ký đúng chỗ, xem trạng thái, hỗ trợ tối thiểu | Giữ outcome và tập trung chất lượng | Thiếu email/lịch nâng cao | Cam kết cho phép, test và vận hành đạt |
-| **B. Cốt lõi + email** | A và thông báo email đã kiểm chứng | Trải nghiệm đầy đủ hơn | Phụ thuộc dịch vụ email, rủi ro timeout/lặp gửi | Có đủ thời gian tích hợp và xử lý lỗi |
-| **C. Mở theo pha** | Nhóm đầu hợp lệ có thể dùng luồng cốt lõi, mở rộng khi guardrail đạt | Giới hạn tác động nếu có vấn đề chưa lường trước | Có thể chưa đáp ứng mốc “mở cho toàn bộ” | Được bên có quyền chấp thuận và đáp ứng nghĩa vụ |
-| **D. Thỏa thuận lại mốc/phạm vi** | Điều chỉnh cam kết chính thức | Tránh giao thiếu an toàn | Ảnh hưởng thương mại, danh tiếng, kế hoạch đối tác | Người có thẩm quyền đàm phán và phê duyệt |
-| **E. Không mở cho người dùng khi chưa an toàn** | Ngừng/hoãn release rủi ro | Bảo vệ người dùng và dữ liệu | Chưa đạt ngày mục tiêu; cần xử lý hệ quả | Khi không có phương án release đáp ứng điều kiện tối thiểu |
+| **A. Core slice** | View workshops, reserve seat accurately, view status, basic support | Protects outcome and quality focus | Lacks email / rich calendar | Commitments permit; tests and ops pass |
+| **B. Core + email** | A plus verified email alerts | More complete UX | Vendor dependency, timeout/duplicate risk | Enough time to integrate and test faults |
+| **C. Phased opening** | Early eligible cohort gets core flow; expand as guardrails hold | Caps blast radius of unforeseen issues | May not satisfy "open to all" milestone | Approved by authority and compliant |
+| **D. Renegotiate date / scope** | Formally revise commitment | Prevents unsafe delivery | Commercial, reputational, partner impact | Authorized owners negotiate and approve |
+| **E. Hold release until safe** | Pause/delay unsafe launch | Protects users and data | Misses target date; manage fallout | No release option meets minimum safety |
 
-**Không tồn tại phương án A luôn đúng.** Nếu nghĩa vụ bắt buộc yêu cầu email thì A không đủ; nếu hệ thống chưa bảo đảm không ghi vượt sức chứa thì cả A/B/C chưa thể coi là an toàn.
+**Option A is not universally right.** If mandatory terms require email, A falls short; if the system still risks overbooking capacity, A, B, and C are all unsafe.
 
-### 20.1. Mỗi phương án cần điểm quyết định
+### 20.1. Every Option Needs Decision Gates
 
-Ví dụ:
+Example:
 
-- Ngày X: Bên hợp đồng xác nhận email bắt buộc hay không.
-- Ngày Y: Chạy integration test và kiểm tra dữ liệu.
-- Ngày Z: Quyết định có mở rộng hay kích hoạt phương án khác.
+- Date X: Contract owner confirms whether email is mandatory.
+- Date Y: Run integration tests and verify data.
+- Date Z: Decide to expand or trigger fallback.
 
-Các mốc X/Y/Z phải được **lên lịch theo thực tế dự án**, không giả định chỉ cần “trước ngày release một ngày”.
+Schedule dates X, Y, and Z against **project reality**, not assuming "one day before release" works.
 
-## 21. Phát hành theo pha: giảm rủi ro mà không thay nghĩa vụ
+## 21. Phased Releases: Lower Risk Without Changing Obligations
 
-**Deploy** là đưa mã/cấu hình tới môi trường; **release** là cho phép người dùng sử dụng khả năng; **exposure** là lúc người dùng thật sự tiếp cận tính năng. Ba việc có thể tách nhau.
+**Deploy** places code/config into an environment; **release** enables users to use a capability; **exposure** occurs when users actually interact with it. These three can be decoupled.
 
-### 21.1. Các phương án có thể cân nhắc
+### 21.1. Options to Consider
 
-- **Internal pilot:** Nhân sự hoặc nhóm thử được phép thực hiện hành trình trong môi trường phù hợp.
-- **Limited release:** Mở cho một nhóm nhỏ với điều kiện an toàn và chấp thuận rõ.
-- **Canary rollout:** Theo dõi tín hiệu sản phẩm/vận hành khi mở dần một bản mới.
-- **Feature flag:** Giữ tính năng mới tắt hoặc bật theo đối tượng có kiểm soát.
-- **Phát hành lõi trước:** Những khả năng Must đạt Done được mở, các phần Could đến sau.
-- **Phương án thủ công có kiểm soát:** Chỉ khi được phép, có năng lực, audit và đối soát dữ liệu phù hợp.
+- **Internal pilot:** Staff or authorized testers run the journey in a suitable environment.
+- **Limited release:** Open to a small group with clear safety criteria and consent.
+- **Canary rollout:** Watch product/operational signals while ramping traffic.
+- **Feature flag:** Keep new behavior dark or scoped per control rules.
+- **Core first:** Ship Must capabilities meeting DoD; Could items follow later.
+- **Controlled manual fallback:** Only when authorized, staffed, auditable, and data-reconcilable.
 
-### 21.2. Feature flag không miễn trừ kiểm thử
+### 21.2. Feature Flags Do Not Waive Testing
 
-Nếu một luồng chưa kiểm chứng phân quyền, không nên nói **“cứ bật cho 5% người dùng để test”**. Phát hành hẹp giúp hạn chế phạm vi ảnh hưởng của **rủi ro chưa lường trước**, không hợp thức hóa việc biết rõ có nguy cơ gây hại.
+If an authorization check is untested, never say **"enable for 5% of users to test."** Narrow release limits blast radius of **unforeseen risks**, never legitimizes exposing users to known hazards.
 
-### 21.3. Rollback không tự đảo ngược dữ liệu
+### 21.3. Rollback Does Not Undo Data Mutations
 
-Nếu ứng dụng đã ghi hai xác nhận cho một chỗ, rollback code có thể **không xóa xung đột dữ liệu đã phát sinh**. Kế hoạch cần có:
+If the app already confirmed two bookings for one seat, reverting code **will not erase conflicting records**. Plans need:
 
-- Cách xác định người dùng/giao dịch bị ảnh hưởng.
-- Quy trình giảm tác động, đối soát và khắc phục với thẩm quyền phù hợp.
-- Liên hệ Support và thông báo theo nghĩa vụ.
-- Kiểm chứng sau khôi phục bằng nguồn sự thật.
-- Bài học đưa về test, pipeline và runbook.
+- How to identify affected users and transactions.
+- Remediation, reconciliation, and cleanup procedures under authority.
+- Support coordination and required notifications.
+- Post-recovery verification against authoritative data.
+- Lessons fed back into tests, pipelines, and runbooks.
 
-### 21.4. Không coi release theo pha là cách “lách deadline”
+### 21.4. Do Not Use Phased Release to "Game Deadlines"
 
-Nếu hợp đồng yêu cầu mọi học viên đủ điều kiện có thể đăng ký ngày D, chỉ mở cho 5% người dùng **có thể vi phạm cam kết**. Phương án pha phải được **xác minh ý nghĩa pháp lý/thương mại với chủ cam kết** trước khi chọn.
+If contracts guarantee registration for all eligible learners on date D, opening to 5% **may breach commitments**. Verify legal/commercial acceptability of phased plans with commitment owners beforehand.
 
-## 22. Quality gate và điểm “go/no-go” trước mốc bắt buộc
+## 22. Quality Gates and "Go/No-Go" Before a Hard Milestone
 
-**Quality gate** là bộ điều kiện kiểm chứng trước một quyết định như merge, tạo artifact hoặc mở tính năng. **Go/no-go** là quyết định có thẩm quyền về việc phát hành trong bối cảnh toàn bộ bằng chứng/rủi ro.
+A **quality gate** checks verification rules before merging, packaging, or enabling a feature. **Go/no-go** is an authorized release decision weighing full evidence and risk.
 
-### 22.1. Ví dụ quality gate cho đăng ký workshop
+### 22.1. Example Quality Gate for Workshop Registration
 
-| Điều kiện | Bằng chứng | Nếu chưa đạt |
+| Condition | Evidence | If Unmet |
 | --- | --- | --- |
-| Build và kiểm thử bắt buộc đạt | Pipeline trên đúng commit/artifact | Sửa, điều tra hoặc áp quy trình ngoại lệ có căn cứ |
-| Không vượt sức chứa | Test transaction/concurrency trên cơ chế phù hợp | Không mở luồng có rủi ro ghi sai |
-| Không xem/sửa dữ liệu trái phép | Test phân quyền, review phù hợp | Không phát hành chức năng quyền chưa được kiểm chứng |
-| Luồng trạng thái rõ và đúng | Acceptance tests/kiểm tra hành trình | Thu hẹp giải pháp hoặc hoàn tất kiểm chứng |
-| Có hỗ trợ khi lỗi quan trọng | Runbook, theo dõi và kênh Support | Bổ sung trước khi mở phạm vi cần thiết |
-| Phụ thuộc đối tác đã xác nhận | Contract test và tích hợp phù hợp | Kích hoạt phương án có thẩm quyền hoặc không mở |
-| Phương án khôi phục được hiểu | Hướng dẫn/diễn tập phù hợp rủi ro | Điều tra giới hạn trước khi release |
-| Cam kết đã được xác minh | Xác nhận scope/time/đối tượng | Chưa tuyên bố mốc đã đáp ứng |
+| Build and mandatory checks pass | Pipeline on exact commit/artifact | Fix, investigate, or run justified exception process |
+| Zero overbooking | Transaction/concurrency tests on real mechanism | Do not enable flow with corruption risk |
+| Zero unauthorized data access | Authorization tests and peer review | Never release unverified access logic |
+| Clear, accurate status flow | Acceptance tests / journey checks | Narrow scope or finish verification |
+| Support ready for severe errors | Runbook, telemetry, Support channel | Complete before opening needed scope |
+| Partner dependencies verified | Contract and integration tests | Trigger approved fallback or hold release |
+| Recovery plan understood | Procedures/drills suited to risk | Investigate bounds prior to release |
+| Commitments verified | Confirmed scope/time/audience | Do not declare milestone met |
 
-### 22.2. Gate kỹ thuật không thay thế quyết định quản trị
+### 22.2. Technical Gates Do Not Replace Governance Decisions
 
-Pipeline xanh chỉ biết những check được cấu hình đã đạt. Nó không tự xác nhận **đúng phạm vi hợp đồng, đúng đối tượng, nghĩa vụ thông báo hoặc tác động kinh doanh**.
+A green pipeline confirms configured checks passed. It cannot verify **contractual scope, target audience, notice duties, or business impact**.
 
-Ngược lại, một người quản lý quyết định “go” **không làm biến mất rủi ro chưa kiểm chứng**; nếu có điều kiện an toàn bắt buộc chưa đạt, phải nêu rõ thiếu gì và phương án nào còn hợp lệ.
+Conversely, a manager saying "Go" **never erases unverified risk**; if mandatory safety conditions fail, state explicitly what is missing and what valid options remain.
 
-### 22.3. Biết dừng khi không đủ điều kiện
+### 22.3. Know When to Stop
 
-**No-go** có thể là một quyết định có trách nhiệm khi không còn phương án giao an toàn. Điều đó không tự phủ nhận nỗ lực của nhóm; cần ghi **rủi ro, tác động, người được thông báo và kế hoạch hành động**, đồng thời cập nhật cam kết theo đúng quyền.
+**No-go** is a responsible decision when no safe delivery option exists. It does not invalidate team effort; log **risks, impacts, notified parties, and action plans**, updating commitments via proper authority.
 
-## 23. Kết hợp backlog, release plan và bảng rủi ro
+## 23. Integrating Backlog, Release Plan, and Risk Board
 
-Product Backlog trả lời **“còn gì cần cho sản phẩm?”**, Sprint Backlog trả lời **“Developers lập kế hoạch gì để đạt Sprint Goal?”**, còn kế hoạch phát hành/rủi ro giúp các bên biết **“điều kiện để cung cấp một khả năng vào mốc bên ngoài là gì?”**
+The Product Backlog answers **"what else does the product need?"**, the Sprint Backlog answers **"what do Developers plan to hit the Sprint Goal?"**, and release/risk tracking answers **"what conditions must hold to deliver safely at an external milestone?"**
 
-### 23.1. Bảng theo dõi quyết định sát deadline
+### 23.1. Pre-Deadline Decision Tracker
 
-| Hạng mục/điều kiện | Mức cần cho mốc | Tình trạng | Rủi ro | Bước tiếp | Người quyết định |
+| Item / Condition | Milestone Tier | Status | Risk | Next Step | Decision Owner |
 | --- | --- | --- | --- | --- | --- |
-| Đăng ký chỗ cuối | Must | Đang sửa lỗi concurrency | Dữ liệu sai | Sửa, test lại, đánh giá rủi ro | Developers + thẩm quyền release |
-| Xem đăng ký của mình | Must nếu trạng thái không có phương án hợp lệ khác | Chờ review phân quyền | Lộ thông tin | Review + test hai tài khoản | Developers/chuyên môn bảo mật |
-| Tích hợp email | Should hoặc Must tùy cam kết | Phụ thuộc đối tác | Chậm hoặc gửi sai | Xác minh nghĩa vụ và contract | PO/chủ cam kết |
-| Lịch tháng | Could | Chưa triển khai | Chiếm năng lực lõi | Hoãn nếu có đồng thuận | PO |
-| Khả năng Support tiếp nhận lỗi | Must theo mức phù hợp | Còn thiếu runbook | Người dùng không được hỗ trợ | Chuẩn bị quy trình và diễn tập | Vận hành/Support |
-| Xác nhận phạm vi hợp đồng | Must | Chờ trả lời | Chọn sai phạm vi | Escalate đúng người, đặt hạn | Chủ cam kết |
+| Reserve last seat | Must | Fixing concurrency bug | Corrupt data | Fix, retest, assess risk | Developers + release authority |
+| View own registration | Must unless alt status exists | Awaiting auth review | Data leak | Review + two-account test | Developers / security specialist |
+| Email integration | Should or Must per contract | Partner dependency | Slow or mis-sent | Verify duty and contract | PO / commitment owner |
+| Monthly calendar | Could | Not started | Starves core capacity | Defer by agreement | PO |
+| Support error intake | Must at baseline level | Missing runbook | Users unsupported | Draft runbook and rehearse | Operations / Support |
+| Confirm contract scope | Must | Awaiting reply | Wrong scope | Escalate to owner, set deadline | Commitment owner |
 
-### 23.2. Dùng trạng thái rõ và thật
+### 23.2. Use Honest, Explicit Statuses
 
-**“Đang code”**, **“chờ test”**, **“đang review”**, **“blocked”**, **“Done”** cần quy tắc. Không đổi nhãn để biểu đồ đẹp; nhiều PBI đã “dev xong” nhưng đang chờ kiểm thử vẫn là **WIP chưa giao giá trị**.
+**"Coding," "awaiting test," "in review," "blocked," and "Done"** need clear rules. Never relabel statuses to flatter charts; PBIs marked "dev done" waiting in test remain **unshipped WIP**.
 
-### 23.3. Mỗi rủi ro quan trọng cần chủ sở hữu hành động
+### 23.3. Major Risks Need Action Owners
 
-Một ô “risk: high” không đủ. Nó cần:
+A cell saying "risk: high" is useless alone. Specify:
 
-- Dấu hiệu hoặc điều kiện khiến rủi ro xảy ra.
-- Ảnh hưởng tới outcome, người dùng và deadline.
-- Hành động giảm rủi ro trước ngày D.
-- Người phối hợp và quyền quyết định.
-- Bằng chứng xác nhận và thời điểm xem lại.
+- Triggers or conditions causing the risk.
+- Impact on outcomes, users, and milestone.
+- Mitigation before date D.
+- Collaborators and decision authority.
+- Verification evidence and review date.
 
-## 24. Làm sao tránh ép thêm giờ và làm nhiều việc cùng lúc?
+## 24. Avoiding Overtime Pressure and Multitasking Traps
 
-Khi thời gian cố định, áp lực dễ biến thành **mệnh lệnh tăng năng suất 30%**. Tuy nhiên:
+When dates stay fixed, pressure easily turns into **"boost output 30%."** Yet:
 
-- Mọi người có giới hạn tập trung và thời gian.
-- Công việc tích hợp/review/test có nút thắt.
-- Thêm người vào cuối dự án tốn thời gian onboarding và phối hợp.
-- Làm thêm giờ kéo dài có thể tăng lỗi, giảm khả năng phản ứng sự cố.
-- Chuyển ngữ cảnh giữa nhiều PBI làm giảm thời gian tập trung.
+- Focus and daily hours have limits.
+- Integration, review, and testing form real bottlenecks.
+- Late staffing incurs onboarding and coordination drag.
+- Sustained overtime raises defects and impairs incident response.
+- Context switching across many PBIs destroys deep focus.
 
-### 24.1. Những cách tăng khả năng hoàn tất hợp lý hơn
+### 24.1. Sensible Ways to Increase Completion Odds
 
-1. **Ngừng mở việc Could** khi Must đang bị chặn.
-2. **Swarming có mục tiêu:** Người có kỹ năng cùng tháo blocker quan trọng.
-3. **Review sớm:** Không chờ một lô PR lớn sát ngày.
-4. **Giữ CI đáng tin:** Nhìn lỗi tích hợp khi thay đổi còn nhỏ.
-5. **Chuẩn bị test/môi trường ngay từ lúc làm rõ**.
-6. **Tách lát cắt có giá trị**, kiểm tra mỗi phần đã đạt DoD.
-7. **Làm rõ quyết định kịp thời** để tránh chờ Product Owner/đối tác.
-8. **Cập nhật dự báo**, không cố giữ một chỉ tiêu đã mất điều kiện.
+1. **Stop pulling Could items** while Must items sit blocked.
+2. **Targeted swarming:** Skilled members clear top blockers together.
+3. **Review early:** Avoid dumping huge PRs right before the date.
+4. **Keep CI trustworthy:** Catch integration bugs while changes stay small.
+5. **Prep tests and environments during refinement.**
+6. **Slice usable increments** and verify DoD piece by piece.
+7. **Resolve open decisions promptly** so teams don't stall waiting on PO or partners.
+8. **Update forecasts** rather than defending obsolete targets.
 
-### 24.2. Nhân sự bổ sung có khi nào giúp?
+### 24.2. When Does Adding Staff Help?
 
-Có thể giúp nếu công việc **độc lập, người mới có kỹ năng phù hợp, hạ tầng/onboarding sẵn sàng và điểm nghẽn thực sự nằm ở năng lực thiếu**. Không nên xem số người tăng là công thức tuyến tính “thêm hai người thì tốc độ gấp đôi”.
+Only when work is **independent, newcomers already hold needed skills, environments/onboarding are ready, and raw headcount is truly the bottleneck**. Never assume linear scaling ("two more people doubles speed").
 
-## 25. Kết nối deadline với quản trị thay đổi và truyền thông
+## 25. Connecting Deadlines to Change Governance and Communication
 
-Một rủi ro lớn thường không phải thiếu giải pháp, mà là **các bên tiếp tục dùng kỳ vọng phạm vi khác nhau**.
+Often the biggest risk isn't missing solutions—it's **stakeholders operating under mismatched scope expectations**.
 
-### 25.1. Điều cần truyền đạt khi thay scope
+### 25.1. What to Communicate When Scope Changes
 
-- **Điều không đổi:** Ngày, outcome hoặc nghĩa vụ đã được xác minh.
-- **Điều thay:** Hạng mục nào hoãn, thay cách triển khai hoặc mở theo pha.
-- **Tại sao:** Giá trị, rủi ro, phụ thuộc, năng lực và dữ liệu mới.
-- **Ảnh hưởng:** Người dùng/đối tác, hỗ trợ, vận hành, báo cáo.
-- **Bằng chứng:** Test, dự báo, tình trạng Done, xác minh hợp đồng.
-- **Người quyết định:** Ai đồng ý trong phạm vi thẩm quyền?
-- **Mốc xem lại:** Khi nào có kết quả mới, điều gì có thể làm đổi quyết định?
+- **Unchanged:** Verified date, outcome, or obligation.
+- **Changed:** Items deferred, redesigned, or phased.
+- **Why:** Value, risk, dependency, capacity, and fresh data.
+- **Impact:** Users/partners, support, operations, reporting.
+- **Evidence:** Tests, forecasts, Done status, contract checks.
+- **Decision makers:** Who approved within authority?
+- **Review point:** When new data arrives and what might shift the call?
 
-### 25.2. Mẫu thông báo phạm vi
+### 25.2. Scope Notice Template
 
 ~~~text
-CHU DE: Dieu chinh pham vi mo dang ky workshop tai moc D
-MOC GOC / NGUON CAM KET:
-OUTCOME VA DIEU KIEN KHONG THAY DOI:
+SUBJECT: Scope adjustment for workshop launch at milestone D
+ORIGINAL MILESTONE / COMMITMENT SOURCE:
+UNCHANGED OUTCOMES AND CONDITIONS:
 
-PHAM VI GIU TAI MOC:
-- Dang ky hop le, khong vuot suc chua
-- Xem trang thai dang ky dung quyen
-- Duong ho tro/van hanh phu hop
+SCOPE RETAINED AT MILESTONE:
+- Accurate registration without overbooking
+- Authorized registration status lookup
+- Appropriate support/ops path
 
-PHAM VI DE NGHI HOAN / THAY:
-- Lich thang nang cao -> sau moc
-- Bo loc nang cao -> sau moc
-- Email -> cho xac nhan co la nghia vu Must hay khong
+SCOPE PROPOSED TO DEFER / ADJUST:
+- Advanced monthly calendar -> post-milestone
+- Advanced filters -> post-milestone
+- Email -> awaiting confirmation whether Must obligation
 
-BANG CHUNG:
-- Nang luc/dong viec:
-- Tinh trang DoD, integration/security tests:
-- Phu thuoc va rui ro:
+EVIDENCE:
+- Capacity / flow:
+- DoD, integration/security test status:
+- Dependencies and risks:
 
-CAC PHUONG AN CAN QUYET:
-- A: Pham vi loi day du an toan
-- B: Mo theo pha neu duoc phe duyet
-- C: Dam phan lai cam ket neu A/B khong dat
+OPTIONS NEEDING DECISION:
+- A: Full safe core scope
+- B: Phased rollout if approved
+- C: Renegotiate commitment if A/B unfeasible
 
-NGUOI CO THAM QUYEN / HAN QUYET DINH:
-ANH HUONG DEN NGUOI DUNG VA TRUYEN THONG:
-LAN CAP NHAT TIEP THEO:
+DECISION AUTHORITY / DECISION DEADLINE:
+USER AND COMMUNICATIONS IMPACT:
+NEXT UPDATE:
 ~~~
 
-**Thông báo không tự làm thay đổi hợp đồng**. Nếu cần văn bản hoặc thủ tục theo chính sách, phải hoàn tất với bên có quyền trước khi coi phạm vi mới đã được chấp thuận.
+**Sending a notice does not amend a contract.** Complete formal change procedures with authorized roles before treating revised scope as approved.
 
-### 25.3. Không đợi có “tin tốt” mới cập nhật
+### 25.3. Never Wait for "Good News" to Update
 
-Một dự báo xấu nhưng tới sớm cho phép nhiều lựa chọn: đổi phạm vi, thay hướng, hỗ trợ phụ thuộc, đàm phán. Một dự báo được làm đẹp cho tới ngày D có thể **làm mất hết thời gian phản ứng** của stakeholder.
+An early warning forecast preserves options: trim scope, pivot, unblock dependencies, or renegotiate. Smoothing forecasts until date D **steals stakeholders' reaction window**.
 
-## 26. Tình huống xuyên suốt: nền tảng workshop có mốc 15/12
+## 26. End-to-End Scenario: Workshop Platform with Dec 15 Date
 
-**Giả định học tập:** Một đối tác đã công bố ngày mở đăng ký **15/12**, và cam kết đã được xác minh là học viên đủ điều kiện phải **có cách đăng ký đúng, nhận trạng thái đáng tin và được hỗ trợ khi phát sinh vấn đề**. Những tiện ích như lịch tháng nâng cao **không nằm trong nghĩa vụ đã xác minh**.
+**Educational premise:** A partner announced **Dec 15** registration launch, and confirmed obligations require eligible learners to **register accurately, see trustworthy status, and access support if issues occur**. Extras like an advanced monthly calendar **are not confirmed obligations**.
 
-Nhóm có ba tuần, một Product Owner, các Developers với kỹ năng khác nhau và hỗ trợ chuyên môn về bảo mật/vận hành. Có một nhà cung cấp email bên ngoài.
+The team has three weeks, one Product Owner, Developers with varied skills, and security/ops support, plus an external email vendor.
 
-### 26.1. Phạm vi ban đầu
+### 26.1. Initial Scope
 
-| Mã PBI | Khả năng | Nhận định ban đầu | Điểm chưa chắc |
+| PBI ID | Capability | Initial View | Open Questions |
 | --- | --- | --- | --- |
-| W1 | Xem workshop phù hợp | Must | Dữ liệu số chỗ cập nhật ra sao? |
-| W2 | Đăng ký giữ chỗ đúng | Must | Concurrency và rollback giao dịch |
-| W3 | Xem trạng thái của mình | Must | Quyền xem và tính nhất quán |
-| W4 | Hủy đăng ký | Cần xác minh | Chính sách hủy bắt buộc ngay hay sau? |
-| W5 | Email xác nhận | Should | Đối tác có yêu cầu email không? |
-| W6 | Lịch tháng | Could | Có cần cho mục tiêu mở đăng ký? |
-| W7 | Bộ lọc nâng cao | Could | Có giá trị hơn luồng cốt lõi? |
-| W8 | Dashboard báo cáo | Tách phần Must/Should | Báo cáo nào phải có khi mở? |
-| W9 | Runbook/giám sát tối thiểu | Must theo rủi ro | Đã có người xử lý khi lỗi? |
+| W1 | View eligible workshops | Must | How does seat-count data refresh? |
+| W2 | Reserve seat accurately | Must | Concurrency and transaction rollback |
+| W3 | View own status | Must | Access permissions and consistency |
+| W4 | Cancel registration | Needs check | Mandatory at launch or later? |
+| W5 | Confirmation email | Should | Does partner mandate email? |
+| W6 | Monthly calendar | Could | Needed for launch outcome? |
+| W7 | Advanced filters | Could | More valuable than core flow? |
+| W8 | Reporting dashboard | Split Must/Should | Which reports must exist at launch? |
+| W9 | Minimal runbook/monitoring | Risk-driven Must | Is error responder assigned? |
 
-### 26.2. Kết quả xác minh cam kết
+### 26.2. Commitment Verification Results
 
-Nhóm nhận được ba kết luận có chứng cứ:
+The team obtains three evidenced answers:
 
-1. **Ngày mở 15/12** chưa được thay theo cơ chế hiện có.
-2. Cần **luồng đăng ký đúng, trạng thái đáng tin và hỗ trợ** ở mốc đó.
-3. **Email nhắc, lịch tháng và bộ lọc nâng cao** chưa được xác nhận là điều kiện phải giao vào ngày 15/12.
+1. **Dec 15 launch date** stays fixed under current mechanisms.
+2. Core needs at that date are **accurate registration, trustworthy status, and support**.
+3. **Reminder emails, monthly calendar, and advanced filters** are unconfirmed as Dec 15 mandates.
 
-Ngoài ra, quy tắc hủy và báo cáo đang được **người có thẩm quyền làm rõ**, nên chưa tự động coi chúng là Could.
+Meanwhile, cancellation and reporting rules are being **clarified by authorities**, so they are not assumed Could.
 
-### 26.3. Bằng chứng kỹ thuật ngày đầu
+### 26.3. Day-One Technical Evidence
 
-- W1 gần Done.
-- W2 đã có API, nhưng test đồng thời cho chỗ cuối thất bại.
-- W3 đang chờ review quyền truy cập.
-- Dịch vụ email chưa có contract test thật.
-- Môi trường staging chậm và một job CI flaky.
-- Nút thắt là người review giao dịch và hạ tầng test, không phải thiếu task để Developer bắt đầu.
+- W1 is nearly Done.
+- W2 has an API, yet last-seat concurrency tests fail.
+- W3 awaits access-control review.
+- Email service lacks real contract tests.
+- Staging is slow and one CI job is flaky.
+- The bottleneck is transaction reviewers and test infra—not a shortage of coding tasks.
 
-**Điều cần làm trước tiên:** Không mở thêm W6/W7, làm rõ W4/W8, ưu tiên test và sửa W2/W3, khôi phục môi trường kiểm chứng và chuẩn bị Support.
+**Immediate priorities:** Stop starting W6/W7, clarify W4/W8, prioritize fixing/testing W2/W3, stabilize verification infra, and prep Support.
 
-### 26.4. Kế hoạch lựa chọn theo từng tuần
+### 26.4. Week-by-Week Options Plan
 
-| Tuần | Trọng tâm | Bằng chứng muốn có |
+| Week | Focus | Evidence Desired |
 | --- | --- | --- |
-| **Tuần 1** | Xác minh phạm vi Must; spike rủi ro đồng thời; làm rõ hủy/báo cáo; đưa test/CI vào luồng | Rủi ro lớn xuất hiện sớm; quyết định và phụ thuộc rõ |
-| **Tuần 2** | Hoàn tất lát cắt W1–W3, kiểm chứng quyền/giao dịch; runbook tối thiểu; kiểm tra cùng Support | Increment cốt lõi đạt DoD hoặc biết chính xác điều còn thiếu |
-| **Tuần 3** | Kiểm chứng phát hành, thử nghiệm người dùng/đối tác phù hợp, go/no-go theo điều kiện; chỉ nhận thêm Should khi an toàn | Quyết định release có thẩm quyền; thông báo và khôi phục sẵn sàng |
+| **Week 1** | Confirm Must scope; concurrency spike; clarify W4/W8; stabilize tests/CI | Major risks surfaced early; clear decisions and dependencies |
+| **Week 2** | Complete W1–W3 slices, verify permissions/transactions; minimal runbook; review with Support | Core Increment meets DoD or gaps are exact |
+| **Week 3** | Release checks, user/partner trials, conditional go/no-go; add Should only if safe | Authorized release decision; comms and recovery ready |
 
-Bảng chỉ là **lộ trình giả định**; khi có thông tin mới, phải kiểm tra và thích ứng. Không đẩy mọi tích hợp sang ngày cuối của tuần 3.
+This table is an **illustrative roadmap**; inspect and adapt as facts evolve. Never push all integration to the last day of week 3.
 
-### 26.5. Tại sao không dùng “70% chức năng hoàn thành”?
+### 26.5. Why Avoid "70% of Features Complete"?
 
-Nếu bảy trong chín PBI đã xong nhưng W2 chưa chống được xác nhận vượt sức chứa, **outcome bắt buộc vẫn có thể chưa đạt**. Ngược lại, nếu W1/W2/W3/W9 đạt DoD và các nghĩa vụ W4/W8 đã được xử lý thỏa đáng, lần mở đầu có thể tạo giá trị dù nhiều tiện ích Could chưa làm.
+If seven of nine PBIs finish while W2 still allows overbooking, **mandatory outcomes still fail**. Conversely, if W1/W2/W3/W9 meet DoD and W4/W8 duties are handled properly, launch can deliver value even without Could bells and whistles.
 
-**Đếm số tính năng Done** chỉ hỗ trợ quản lý; nó không thay điều kiện an toàn và giá trị.
+**Counting Done features** aids tracking yet never substitutes for safety and value gates.
 
-### 26.6. Các lựa chọn trước ngày quyết định
+### 26.6. Options Before Decision Day
 
-**Tình huống A — Must đạt:** Giữ ngày 15/12 với phạm vi cốt lõi đã phê duyệt; phát hành và theo dõi guardrail.
+**Scenario A — Must passes:** Hit Dec 15 with approved core scope; release and monitor guardrails.
 
-**Tình huống B — phần tiện ích chưa đạt:** Hoãn W5/W6/W7 và một số nâng cao theo thỏa thuận; không hạ DoD để làm xong tất cả.
+**Scenario B — Extras lag:** Defer W5/W6/W7 and extras by agreement; never weaken DoD to force everything in.
 
-**Tình huống C — test W2 vẫn thất bại:** Không mở luồng có rủi ro ghi sai. Đưa phương án hẹp/khác tới người có quyền; nếu không có phương án an toàn phù hợp cam kết, báo **không thể đáp ứng đầy đủ mốc** và kích hoạt điều chỉnh cam kết/chăm sóc người dùng thích hợp.
+**Scenario C — W2 tests still fail:** Never launch a data-corruption path. Present narrow/alt options to authorities; if no safe option fits commitments, report **unable to meet full milestone** and trigger commitment adjustment and user care.
 
-**Tình huống D — đối tác đòi mở cho mọi người:** Không tự biến một lần pilot 5% thành tuyên bố đã đáp ứng nghĩa vụ. Cần xác minh phạm vi phục vụ bắt buộc và thực hiện phương án được phê duyệt.
+**Scenario D — Partner demands full-audience access:** Never pretend a 5% pilot fulfills an all-users contract. Verify mandatory service scope and execute approved plans.
 
-## 27. Một ví dụ định lượng về trade-off phạm vi
+## 27. Quantitative Example of Scope Trade-Offs
 
-Giả sử còn **15 ngày làm việc** tới mốc, nhóm có năng lực làm việc thực tế đã tính nghỉ phép, hỗ trợ và vận hành. Sau khi kiểm tra phụ thuộc, nhóm đưa ra **các khoảng nỗ lực minh họa**:
+Suppose **15 working days** remain, with net team capacity adjusted for PTO, support, and operations. Checking dependencies, the team estimates **illustrative effort ranges**:
 
-| Hạng mục | Khoảng ngày công nhóm giả định | Nhận xét |
+| Item | Illustrative Team-Day Range | Notes |
 | --- | ---: | --- |
-| Kiểm chứng và sửa luồng giữ chỗ | 5–9 | Rủi ro dữ liệu, test đồng thời |
-| Xem trạng thái + phân quyền | 3–5 | Review quyền và test |
-| Chuẩn bị phát hành/runbook/hỗ trợ | 2–4 | Không phải “việc ngoài dự án” |
-| Email xác nhận | 3–6 | Phụ thuộc đối tác |
-| Lịch tháng/bộ lọc nâng cao | 5–9 | Không thuộc outcome tối thiểu |
+| Verify and fix reservation flow | 5–9 | Data risk, concurrency tests |
+| Status lookup + authorization | 3–5 | Access review and tests |
+| Release prep / runbook / support | 2–4 | Not "non-project overhead" |
+| Confirmation email | 3–6 | Partner dependency |
+| Monthly calendar / advanced filters | 5–9 | Outside minimum outcome |
 
-Các khoảng là **dữ liệu giả định**, không phải ước lượng cho dự án thực. Chúng không được cộng như giờ của cùng một người và có thể có việc song song hoặc phụ thuộc nối tiếp.
+Ranges are **fictionalized data**, not real project estimates. They do not sum linearly like single-person hours and involve parallel paths and sequential dependencies.
 
-### 27.1. Tổng ngày công không bằng lịch hoàn thành
+### 27.1. Total Effort Days Differ from Calendar Completion
 
-Tổng khoảng cho ba phần cốt lõi đầu là:
+The rough sum for the first three core items is:
 
 \[
-(5+3+2)\text{ đến }(9+5+4)=10\text{ đến }18
+(5+3+2)\text{ to }(9+5+4)=10\text{ to }18
 \]
 
-ngày công nhóm, **không có nghĩa chắc chắn hoàn tất trong 10–18 ngày lịch**. Năng lực song song, thứ tự phụ thuộc, thời gian chờ kiểm thử và người chuyên môn có thể làm lịch khác xa phép cộng.
+team-days, **which never guarantees 10–18 calendar days**. Parallelism, dependency order, test queues, and specialist bottlenecks make calendar time diverge from arithmetic sums.
 
-Nếu cố thêm email và lịch nâng cao, khoảng nỗ lực thô tăng thêm **8–15 ngày công nhóm**, làm độ bất định và cạnh tranh năng lực lớn hơn.
+Forcing email and calendar adds **8–15 team-days**, amplifying uncertainty and capacity contention.
 
-### 27.2. Quyết định dựa trên khoảng và rủi ro
+### 27.2. Deciding on Ranges and Risk
 
-Một quyết định thận trọng là **ưu tiên ba phần cốt lõi và kiểm chứng phụ thuộc sớm**, không phân bổ toàn bộ thời gian còn lại cho các tiện ích Should/Could. Nếu W2 khó hơn dự kiến, nhóm còn khả năng xử lý thay vì bị kẹt với nhiều hạng mục mở.
+A prudent choice is **prioritizing the three core parts and verifying dependencies early**, rather than filling remaining days with Should/Could extras. If W2 proves harder, the team retains margin instead of getting trapped in half-finished WIP.
 
-### 27.3. Đừng giả định “cứ làm thêm giờ là có thêm năng lực tương ứng”
+### 27.3. Never Assume Overtime Yields Linear Capacity
 
-Một Developer làm 12 giờ/ngày trong tuần cuối có thể mệt mỏi và gây lỗi; người review bảo mật hoặc môi trường test vẫn có thể là nút thắt. Tăng giờ làm **không loại bỏ phụ thuộc và độ bất định**.
+A Developer working 12-hour days in the final week grows fatigued and error-prone; security reviewers or test environments stay bottlenecked. Extra hours **do not remove dependencies or uncertainty**.
 
-## 28. Theo dõi rủi ro bằng mốc kiểm chứng thay vì chỉ ngày hoàn thành
+## 28. Tracking Risk via Verification Milestones, Not Just End Dates
 
-Một kế hoạch chỉ có “hoàn thành W2 ngày 10/12” thường báo vấn đề khi đã quá muộn. Cần **leading signals** về điều kiện hoàn tất.
+A plan saying only "finish W2 on Dec 10" warns too late. Track **leading signals** of readiness.
 
-### 28.1. Ví dụ các cổng thông tin sớm
+### 28.1. Example Early Information Gates
 
-| Mốc | Câu hỏi kiểm chứng | Quyết định nếu không đạt |
+| Gate | Verification Question | Decision If Unmet |
 | --- | --- | --- |
-| Trước khi code sâu | Có thống nhất quy tắc đồng thời, trạng thái và quyền? | Làm rõ/giảm phạm vi, không đoán |
-| Sau lát cắt thử đầu | Có test tái hiện được rủi ro chỗ cuối? | Điều chỉnh thiết kế/gắn chuyên môn |
-| Trước khi mở rộng tích hợp | Contract đối tác được xác nhận? | Thử đường khác hoặc hoãn hạng mục phụ thuộc |
-| Trước release candidate | Must đã đạt DoD trên artifact tương ứng? | Không tự gọi là hoàn tất |
-| Trước khi mở người dùng | Có bằng chứng an toàn, quyền, Support và khôi phục? | Go/no-go theo thẩm quyền |
-| Sau release | Guardrail và outcome có đúng kỳ vọng? | Dừng mở rộng/sửa/điều chỉnh backlog |
+| Before deep coding | Agreed on concurrency, status, and access rules? | Clarify or narrow scope; don't guess |
+| After first test slice | Can tests reproduce the last-seat race? | Adjust design / bring in specialist |
+| Before wide integration | Is partner contract verified? | Try alternative path or defer dependent item |
+| Before release candidate | Does Must scope meet DoD on target artifact? | Do not report complete |
+| Before user enablement | Evidence for safety, access, Support, recovery? | Go/no-go per authority |
+| Post-release | Are guardrails and outcomes as expected? | Halt expansion / fix / adapt backlog |
 
-### 28.2. Tần suất cập nhật phải phù hợp rủi ro
+### 28.2. Update Cadence Should Match Risk
 
-Có thể trao đổi hằng ngày khi sát mốc và rủi ro lớn, nhưng **không biến Daily Scrum thành cuộc họp báo cáo số giờ cho quản lý**. Developers kiểm tra tiến độ tới Sprint Goal và thích ứng kế hoạch; stakeholder cần báo cáo quyết định/rủi ro riêng ở mức phù hợp.
+Daily syncs make sense near high-risk dates, yet **never turn Daily Scrum into a management hour-reporting call**. Developers inspect Sprint Goal progress and adapt plans; stakeholders receive separate decision/risk updates at the right level.
 
-## 29. Bài học khi kế hoạch không còn khả thi
+## 29. Lessons When a Plan Is No Longer Feasible
 
-Có lúc mọi nỗ lực hợp lý vẫn không tạo phương án **đúng ngày, đúng nghĩa vụ và đủ an toàn**. Nhóm cần thừa nhận **tam giác lựa chọn**:
+Sometimes reasonable effort still yields no option that is **on time, compliant, and safe**. Acknowledge the **trade-off triangle**:
 
-- **Giữ ngày + giữ chất lượng:** Phải điều chỉnh phạm vi hoặc phương án trong giới hạn được phép.
-- **Giữ phạm vi + giữ chất lượng:** Cần nguồn lực/điều kiện khác hoặc thay đổi ngày nếu có quyền và khả thi.
-- **Giữ ngày + giữ phạm vi bất chấp mọi thứ:** Nếu năng lực/phụ thuộc không đáp ứng, đây là **mong muốn**, không phải kế hoạch đáng tin; giảm chất lượng không phải đòn bẩy mặc định.
+- **Hold date + hold quality:** Adjust scope or implementation within permitted limits.
+- **Hold scope + hold quality:** Add valid resources/conditions or adjust date if authorized and feasible.
+- **Hold date + hold scope at all costs:** When capacity/dependencies forbid it, that is a **wish**, not a plan; cutting quality is never the default lever.
 
-### 29.1. Khi nghĩa vụ không thể thay đổi
+### 29.1. When Obligations Truly Cannot Shift
 
-Nếu deadline, nội dung nghĩa vụ và điều kiện chất lượng đều thực sự cố định, nhưng năng lực/điều kiện còn lại không đủ, nhóm phải **escalate sớm với bằng chứng**, xem phương án thay thế hợp lệ và xử lý hệ quả hợp đồng/vận hành theo thẩm quyền.
+If deadline, scope duties, and quality bars are genuinely immovable yet capacity falls short, **escalate early with evidence**, explore valid workarounds, and manage contractual/operational consequences under authority.
 
-**Không có framework Agile nào biến một bài toán bất khả thi thành khả thi bằng cách đổi tên công việc.**
+**No Agile framework turns an impossible math problem into a feasible one by renaming tasks.**
 
-### 29.2. Phương án “không phát hành” cũng cần kế hoạch
+### 29.2. "Do Not Release" Also Needs a Plan
 
-Nếu không thể mở đăng ký an toàn:
+If registration cannot open safely:
 
-- Ai quyết định không mở và theo quy trình nào?
-- Ai thông báo cho đối tác/người dùng?
-- Có kênh hỗ trợ hoặc biện pháp thay thế được phép không?
-- Các giao dịch/dữ liệu đang tồn tại được bảo vệ ra sao?
-- Khi nào kiểm chứng lại điều kiện go?
-- Những nguyên nhân lập kế hoạch cần được cải tiến thế nào?
+- Who decides no-go and under which process?
+- Who notifies partners and users?
+- Are authorized support channels or temporary alternatives available?
+- How are existing transactions and data protected?
+- When are go conditions re-verified?
+- What planning causes require improvement?
 
-Không phát hành là **một lựa chọn quản trị cần chuẩn bị**, không phải bỏ mặc hệ thống.
+Holding a release is a **governed choice requiring preparation**, not abandoning the system.
 
-## 30. Các sai lầm thường gặp
+## 30. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách điều chỉnh |
+| Mistake | Why Dangerous | Correction |
 | --- | --- | --- |
-| “Agile nên không cần giữ deadline” | Bỏ qua nghĩa vụ và niềm tin đối tác | Xác minh ràng buộc, quản trị sớm |
-| “Deadline cố định thì mọi scope cũng cố định” | Không còn lựa chọn hợp lệ | Tách outcome bắt buộc khỏi giải pháp |
-| “Stakeholder nói Must nên chắc là Must” | Ưu tiên mất ý nghĩa | Yêu cầu lý do, nguồn và người có quyền |
-| “Nếu chưa có văn bản, cứ bỏ qua” | Có thể tồn tại nghĩa vụ thật chưa được tìm | Xác minh với chủ cam kết |
-| “Minimum scope nghĩa là bỏ kiểm thử” | Đẩy lỗi sang người dùng | Giảm số khả năng, không hạ chất lượng |
-| “Chia mọi thứ thành task nhỏ là xong” | Nhiều task Done nhưng không có Increment | Lát cắt dọc có giá trị và DoD |
-| “Đếm PBI Done là phần trăm nghĩa vụ hoàn tất” | Một Must quan trọng có thể chưa xong | Theo dõi điều kiện thành công và rủi ro |
-| “Thêm người phút cuối chắc chắn tăng tốc” | Onboarding, phối hợp và bottleneck | Đánh giá loại việc, kỹ năng và phụ thuộc |
-| “Làm thêm giờ là nguồn lực miễn phí” | Tăng lỗi và giảm nhịp bền vững | Điều chỉnh phạm vi/WIP và phối hợp |
-| “Pipeline xanh nên có thể release” | Check chưa bao phủ hợp đồng/giá trị | Go/no-go kết hợp kỹ thuật và quản trị |
-| “Rollback sẽ xóa mọi hậu quả” | Dữ liệu đã ghi hoặc thông báo đã gửi có thể còn | Đối soát, giảm tác động, khôi phục phù hợp |
-| “Pilot 5% tự động đáp ứng cam kết toàn bộ” | Có thể vi phạm nghĩa vụ phạm vi phục vụ | Xin chấp thuận theo quyền |
-| “QA làm chậm nên chuyển test sang sau release” | Lỗi quan trọng lọt tới người dùng | Test theo rủi ro trong từng lát cắt |
-| “Mock chạy được nghĩa là tích hợp đối tác xong” | Chưa kiểm chứng hợp đồng và môi trường thật | Contract/integration test thích hợp |
-| “Burndown đẹp chứng minh Sprint Goal đạt” | Số điểm không chứng minh Increment Done | Xem Sprint Goal và DoD |
-| “Phát hiện khó khăn mới thì cứ giữ dự báo cũ” | Bỏ lỡ thời điểm điều chỉnh | Cập nhật dự báo cùng bằng chứng |
-| “Nếu PO ưu tiên thì có thể bỏ mọi kiểm soát” | Sai ranh giới quyền an toàn/hợp đồng | Phân biệt Product Backlog và thẩm quyền khác |
-| “Mọi quyết định đều phải chờ cấp cao” | Chậm thích ứng trong phạm vi tự quản | Làm rõ quyền quyết định |
-| “Hủy Sprint khi một PBI trễ” | Sai điều kiện Scrum, bỏ cơ hội thích ứng | Chỉ PO hủy khi Sprint Goal lỗi thời |
-| “PBI chưa Done vẫn có thể tính Increment” | Mất minh bạch, phát hành thiếu chất lượng | Không tính phần chưa đạt DoD |
-| “Gọi No-go là thất bại cá nhân” | Khuyến khích che rủi ro | Quản trị và học từ điều kiện hệ thống |
-| “Không truyền thông scope thay đổi” | Stakeholder dùng kỳ vọng cũ | Ghi quyết định, ảnh hưởng và thông báo |
-| “Tất cả số ước lượng là ngày lịch” | Phụ thuộc và năng lực bị hiểu sai | Phân biệt effort, elapsed time và uncertainty |
-| “Mọi bug phải sửa trước deadline bất kể tác động” | Lệch ưu tiên và không dựa rủi ro | Triage theo DoD, mức nghiêm trọng và nghĩa vụ |
-| “Lỗi nghiêm trọng có thể hoãn vì là việc ngoài Sprint” | Gây hại người dùng | Ứng phó theo quy trình sự cố ngay |
+| "Agile doesn't keep deadlines" | Breaks obligations and partner trust | Verify constraints, govern early |
+| "Fixed deadline means fixed full scope" | Eliminates valid options | Separate mandatory outcomes from solutions |
+| "Stakeholder said Must so it's Must" | Destroys prioritization | Require rationale, source, and authority |
+| "No document found, so ignore it" | Real obligations may still exist | Verify with commitment owners |
+| "Minimum scope means skipping tests" | Ships bugs to users | Cut capabilities, never cut quality |
+| "Split everything into small tasks" | Many tasks Done, zero Increments | Valuable vertical slices and DoD |
+| "Percent of Done PBIs equals obligation readiness" | One key Must may still fail | Track success conditions and risks |
+| "Late hiring guarantees speedup" | Onboarding, coordination, bottlenecks | Assess work type, skills, dependencies |
+| "Overtime is free capacity" | Raises bugs, breaks sustainable pace | Adjust scope/WIP and collaboration |
+| "Green pipeline means safe to release" | Checks miss contracts and business value | Combine tech gates and governance |
+| "Rollback erases all effects" | Written data and sent alerts persist | Reconcile, mitigate, recover properly |
+| "5% pilot fulfills full commitment" | May breach service-scope obligations | Get authorized approval first |
+| "QA slows us down; test post-release" | Severe defects hit users | Risk-based testing in every slice |
+| "Mock passes mean partner integration works" | Unverified real contract and environment | Appropriate contract/integration tests |
+| "Tidy burndown proves Sprint Goal met" | Points never prove Done Increments | Inspect Sprint Goal and DoD |
+| "Keep old forecast despite new blockers" | Misses window to adapt | Update forecasts with evidence |
+| "PO prioritization overrides all controls" | Breaches safety/contract authority | Separate Product Backlog from other authorities |
+| "Every small choice needs senior approval" | Slows adaptation inside self-management | Clarify decision rights |
+| "Cancel Sprint if one PBI slips" | Misuses Scrum, loses adaptation | Only PO cancels if Sprint Goal obsolete |
+| "Count nearly-done PBIs as Increments" | Destroys transparency, ships defects | Exclude work failing DoD |
+| "Treat No-go as personal failure" | Encourages hiding risks | Govern and fix systemic causes |
+| "Change scope without telling stakeholders" | Stakeholders hold stale expectations | Document decisions, impact, and notify |
+| "Treat effort estimates as calendar days" | Misreads dependencies and capacity | Distinguish effort, elapsed time, uncertainty |
+| "Fix every minor bug before deadline" | Misaligns priorities without risk lens | Triage by DoD, severity, and obligations |
+| "Defer critical bugs as out-of-Sprint work" | Harms live users | Trigger incident response immediately |
 
-## 31. Checklist lập kế hoạch dưới deadline bắt buộc
+## 31. Planning Checklist Under Hard Deadlines
 
-Đây là **mẫu thực hành**, không phải văn bản quản trị bắt buộc của một framework Agile.
+This is a **practice template**, not a mandatory governance form of any Agile framework.
 
 ~~~text
-XAC MINH RANG BUOC
-[ ] Deadline co nguon/nguoi xac nhan?
-[ ] Moc co gio, mui gio va dieu kien hieu luc?
-[ ] Co phan biet ngay, outcome, chat luong va pham vi?
-[ ] Co nghia vu phap ly/hop dong can tham dinh chuyen mon?
-[ ] Co nguoi co tham quyen doi cam ket/chap nhan phuong an?
+VERIFY CONSTRAINTS
+[ ] Deadline has a confirmed source and owner?
+[ ] Milestone specifies exact date, timezone, and effective terms?
+[ ] Date, outcome, quality, and scope are distinguished?
+[ ] Legal/contractual duties checked with qualified specialists?
+[ ] Authorized owner identified to adjust commitments or approve options?
 
-CHON PHAM VI
-[ ] Outcome toi thieu duoc mo ta bang hanh vi nguoi dung?
-[ ] Moi Must co ly do va bang chung?
-[ ] Should/Could/Won't now duoc thong nhat va ghi ro?
-[ ] Cac phu thuoc an giua Must va Should da duoc kiem tra?
-[ ] Lat cat dau tien co the dung va dat Done?
+SELECT SCOPE
+[ ] Minimum outcome described as observable user behavior?
+[ ] Every Must backed by rationale and evidence?
+[ ] Should/Could/Won't-now agreed and documented?
+[ ] Hidden dependencies between Must and Should checked?
+[ ] First slice is usable and meets Done?
 
-DU BAO VA DONG CONG VIEC
-[ ] Nang luc thuc te, on-call, nghi phep, phu thuoc duoc xem xet?
-[ ] Du lieu lich su co tuong dong va ran gioi Done nhat quan?
-[ ] Ranh gioi cua uoc luong/dieu chua chac duoc neu ro?
-[ ] WIP, work item age va blocker co duoc nhin thay?
-[ ] Co moc kiem chung som cho rui ro lon?
-[ ] Co phuong an neu du bao khong con phu hop?
+FORECAST AND FLOW
+[ ] Net capacity, on-call, PTO, and dependencies accounted for?
+[ ] Historical data matches item nature and Done boundaries?
+[ ] Estimate ranges and uncertainties stated clearly?
+[ ] WIP, work item age, and blockers visible?
+[ ] Early verification gates set for major risks?
+[ ] Contingency ready if forecasts no longer hold?
 
-CHAT LUONG / PHAT HANH
-[ ] DoD va quality gate khong bi ha chi de du kip?
-[ ] Test nghiep vu, dong thoi, phan quyen theo rui ro phu hop?
-[ ] Da kiem chung phu thuoc va moi truong quan trong?
-[ ] Co release plan, monitoring, Support va phuc hoi?
-[ ] Go/no-go va nguoi quyet dinh da ro?
-[ ] Phuong an theo pha duoc xac minh khong trai cam ket?
+QUALITY / RELEASE
+[ ] DoD and quality gates never lowered just to make the date?
+[ ] Business, concurrency, and authorization tests match risk?
+[ ] Critical dependencies and environments verified?
+[ ] Release plan, monitoring, Support, and recovery ready?
+[ ] Go/no-go criteria and decision-maker clear?
+[ ] Phased options confirmed compliant with commitments?
 
-QUAN TRI / TRUYEN THONG
-[ ] Ai so huu Product Backlog, ai so huu hop dong, ai quyet release?
-[ ] Phuong an co loi ich, rui ro, anh huong va dieu kien ro?
-[ ] Scope de nghi thay da duoc chap thuan dung tham quyen?
-[ ] Stakeholder va nguoi dung lien quan duoc cap nhat trung thuc?
-[ ] Co thoi diem xem lai, khong doi den ngay cuoi?
+GOVERNANCE / COMMUNICATION
+[ ] Backlog owner, contract owner, and release authority distinct and clear?
+[ ] Options state benefits, risks, impacts, and prerequisites?
+[ ] Proposed scope changes approved by proper authority?
+[ ] Stakeholders and users updated honestly?
+[ ] Early review checkpoints set instead of waiting until final day?
 
-CAI TIEN
-[ ] Ket qua release/No-go duoc kiem chung bang evidence?
-[ ] Bai hoc duoc dua vao backlog, test, runbook va retrospective?
-[ ] Khong dung metric de phat nguoi noi som ve rui ro?
+IMPROVEMENT
+[ ] Release / No-go outcomes verified with evidence?
+[ ] Lessons fed back into backlog, tests, runbooks, and retrospectives?
+[ ] Metrics never punish people for surfacing risk early?
 ~~~
 
-Không cần biến từng ô thành giấy ký mỗi ngày. Mục tiêu là **không quên điều kiện quyết định quan trọng**, đặc biệt khi áp lực thời hạn làm các bên dễ tối ưu số lượng đầu ra thay vì chất lượng thực.
+Do not turn checkboxes into daily signature rituals. The goal is **never overlooking critical decision conditions** when deadline pressure tempts trading real quality for output counts.
 
-## 32. Bài tập 1 — Phân loại ràng buộc trước khi thương lượng
+## 32. Exercise 1 — Classify Constraints Before Negotiating
 
-**Bối cảnh:** Một nền tảng đào tạo dự kiến mở đăng ký ngày 15/12. Trong cuộc họp, các bên đưa ra tuyên bố:
+**Context:** A training platform plans to launch registration on Dec 15. In a meeting, participants state:
 
-1. “Đối tác đã công bố ngày, không thể đổi.”
-2. “Phải có lịch tháng vì người dùng thích nhìn lịch.”
-3. “Không được lộ dữ liệu đăng ký của học viên.”
-4. “Cần email xác nhận vì chúng tôi thường gửi email.”
-5. “Nhà cung cấp sẽ đóng API cũ cuối tháng.”
-6. “Đợt này không thể vượt ngân sách đã được duyệt.”
-7. “Nếu chưa có test đồng thời, có thể bật cho 100 người trước.”
-8. “Phải có báo cáo theo đúng định dạng đã cam kết.”
+1. "Our partner published the date; it cannot change."
+2. "We must have a monthly calendar because users like calendars."
+3. "Learner registration data must never leak."
+4. "Confirmation emails are needed because we usually send emails."
+5. "The vendor shuts down the legacy API at month end."
+6. "This phase cannot exceed the approved budget."
+7. "If concurrency tests aren't ready, open to 100 people first."
+8. "Reports must match the committed format."
 
-### Câu hỏi
+### Questions
 
-1. Với từng câu, điều gì là **ràng buộc đã có bằng chứng**, điều gì là **mong muốn**, và điều gì **cần xác minh**?
-2. Ràng buộc nào cần người có chuyên môn về hợp đồng/pháp lý xác nhận?
-3. Vì sao “bật cho 100 người” không phải phương án an toàn khi đã biết nguy cơ xác nhận vượt sức chứa?
-4. Mỗi ràng buộc cần ghi thêm nguồn, mốc, phạm vi hay quyền quyết định nào?
-5. Đề xuất một khả năng Should/Could có thể hoãn mà không làm sai outcome.
-6. Viết một câu hỏi giúp làm rõ liệu email là nhu cầu giá trị hay nghĩa vụ.
+1. For each statement, what is an **evidenced constraint**, a **wish**, and an **item needing verification**?
+2. Which constraints require contract/legal specialist confirmation?
+3. Why isn't "open to 100 people" safe when overbooking risk is already known?
+4. What source, date, scope, or decision right should be logged for each?
+5. Propose one Should/Could item deferrable without breaking the outcome.
+6. Write one question clarifying whether email is a value need or a binding obligation.
 
-### Gợi ý hướng giải
+### Solution Guidance
 
-Đừng chấp nhận tất cả nhãn “phải” như đã được chứng minh. **Bảo vệ dữ liệu** là điều kiện chất lượng/rủi ro cần giữ; **API ngừng hỗ trợ** có thể là ràng buộc bên ngoài cần đối chiếu thông báo chính thức; **lịch tháng** thường là lựa chọn giải pháp cần kiểm chứng giá trị; **báo cáo đúng định dạng** có thể là Must nếu cam kết đã xác nhận.
+Do not accept every "must" as proven fact. **Data protection** is a core quality/risk boundary; **API retirement** is an external constraint needing official notice verification; **monthly calendar** is usually a solution wish needing value validation; **report format** may be Must if contractually confirmed.
 
-Mở hẹp không thay thế kiểm thử một lỗi nguy hiểm đã biết. Nhóm cần có giải pháp an toàn và quyết định theo thẩm quyền trước khi cho người dùng sử dụng.
+Limited rollout never replaces fixing a known hazardous bug. Secure safe behavior and authorized sign-off before user exposure.
 
-## 33. Bài tập 2 — Chọn phạm vi tối thiểu an toàn
+## 33. Exercise 2 — Pick a Minimum Safe Scope
 
-**Đề bài:** Nhóm có ba tuần. Lát cắt A (xem workshop) đã Done; B (đăng ký giữ chỗ) còn lỗi đồng thời; C (xem trạng thái) đang chờ review phân quyền; D (email) chưa có integration test; E (bộ lọc) đã code nhưng chưa Done; F (runbook) chưa thử.
+**Prompt:** Three weeks remain. Slice A (view workshops) is Done; B (reserve seat) fails concurrency tests; C (view status) awaits access review; D (email) lacks integration tests; E (filters) is coded but not Done; F (runbook) is untested.
 
-Stakeholder yêu cầu demo A–F vào ngày cuối. Cam kết đã xác minh chỉ bắt buộc **đăng ký hợp lệ, trạng thái đúng, kênh hỗ trợ và bảo vệ dữ liệu**.
+Stakeholders demand demoing A–F on the final day. Verified obligations only require **valid registration, accurate status, support channel, and data protection**.
 
-### Yêu cầu
+### Tasks
 
-1. Xếp A–F thành Must/Should/Could cho mốc đầu và nêu điều kiện.
-2. Việc gì cần **hoàn tất trước khi mở thêm PBI mới**?
-3. Vì sao E “đã code xong” không được tính là Increment nếu chưa đạt DoD?
-4. B và C cần loại kiểm chứng nào?
-5. F có giá trị gì trong một deadline cứng?
-6. Có nên tập trung hoàn tất D trước B vì D dễ hơn không?
-7. Nếu hết Sprint B chưa Done, xử lý Scrum như thế nào?
-8. Viết một thông báo phạm vi ngắn cho stakeholder.
+1. Classify A–F as Must/Should/Could for the first milestone with conditions.
+2. What must **finish before pulling any new PBIs**?
+3. Why doesn't E ("code complete") count as an Increment without DoD?
+4. What verification do B and C require?
+5. Why does F matter under a hard deadline?
+6. Should the team finish D before B because D is easier?
+7. If B misses Done at Sprint end, how does Scrum handle it?
+8. Write a brief scope update for stakeholders.
 
-### Gợi ý hướng giải
+### Solution Guidance
 
-**A** đã Done. **B/C** là phần cốt lõi nhưng chưa đủ điều kiện; ưu tiên sửa và kiểm chứng đúng rủi ro. **F** góp phần bảo đảm khả năng hỗ trợ vận hành khi mở; mức hoàn thiện phụ thuộc rủi ro và chính sách. **D/E** có thể hoãn nếu không có nghĩa vụ khác. “Code xong” không tương đương Done; phần chưa đạt DoD không trở thành Increment nhờ đổi nhãn.
+**A** is Done. **B/C** are core yet unverified; prioritize fixing and testing their specific risks. **F** underpins operational support at launch; polish depends on risk and policy. **D/E** can defer absent other duties. "Code complete" is not Done; renaming never turns unverified work into an Increment.
 
-Trong Scrum, phần chưa hoàn tất được xem lại trong Product Backlog; không tự kéo dài Sprint để hoàn tất mọi thứ. Sprint Goal và kế hoạch cần được thích ứng trong phạm vi quy tắc Scrum.
+In Scrum, unfinished work returns to the Product Backlog for review; never extend Sprints to finish everything. Adapt the Sprint Goal and plan within Scrum rules.
 
-## 34. Bài tập 3 — Ra quyết định khi không thể giao đủ Must
+## 34. Exercise 3 — Deciding When Must Scope Cannot All Ship
 
-**Bối cảnh:** Còn bốn ngày trước mốc mở đăng ký. Integration test cho thấy hai học viên có thể cùng xác nhận chỗ cuối. Người có chuyên môn dữ liệu đề xuất sửa có kiểm chứng nhưng cần thêm thời gian. Đối tác vẫn muốn giữ ngày. Một quản lý đề xuất:
+**Context:** Four days before launch, integration tests show two learners can both claim the last seat. A data specialist offers a tested fix needing more time. The partner insists on keeping the date. A manager proposes:
 
-> “Tắt test đó trong CI, chỉ mở cho 10% người dùng trước. Nếu có vấn đề thì rollback. Đánh dấu PBI Done để kịp báo cáo.”
+> "Disable that CI test, open to 10% of users first. If issues occur, roll back. Mark the PBI Done for the status report."
 
-### Câu hỏi
+### Questions
 
-1. Những điều nào trong đề xuất đang **đánh đổi chất lượng không hợp lệ**?
-2. Vì sao giới hạn 10% người dùng không làm bug đồng thời trở nên an toàn?
-3. Vì sao rollback code có thể không khôi phục đầy đủ trạng thái dữ liệu?
-4. Những phương án nào có thể đề xuất tới chủ cam kết? Cần kiểm chứng điều gì?
-5. Ai được quyền quyết định thay đổi hợp đồng, ai chịu trách nhiệm xác minh test và ai quyết định release?
-6. Nếu không có phương án khả thi, thông báo no-go cần chứa những thông tin nào?
-7. Khi Sprint Goal vẫn có giá trị, chỉ một PBI chưa xong có phải lý do hủy Sprint không?
-8. Viết một bản ghi ngắn về rủi ro và hành động tiếp theo, không đổ lỗi cá nhân.
+1. Which parts of the proposal are **invalid quality shortcuts**?
+2. Why doesn't capping at 10% make a concurrency bug safe?
+3. Why might code rollback fail to restore clean data state?
+4. Which options can be proposed to the commitment owner, and what must be checked?
+5. Who holds authority over contract changes, test verification, and release?
+6. If no viable path exists, what must a no-go notice contain?
+7. When the Sprint Goal stays valuable, does one unfinished PBI justify canceling the Sprint?
+8. Write a brief, blameless risk and next-action note.
 
-### Gợi ý hướng giải
+### Solution Guidance
 
-Không bỏ test để che lỗi, không đánh dấu Done giả và không đưa lỗi dữ liệu đã biết vào production chỉ vì phạm vi người dùng nhỏ. Cần **ưu tiên sửa/kiểm chứng**, đánh giá phương án xử lý thay thế an toàn và **đưa quyết định phạm vi/mốc tới người có quyền**. Nếu không có lựa chọn đáp ứng chất lượng và nghĩa vụ, nêu rõ không thể xác nhận go. **Sprint chỉ bị hủy khi Sprint Goal trở nên lỗi thời và chỉ Product Owner có quyền hủy**, không vì “PBI này trễ bốn ngày”.
+Never disable tests to hide defects, fake Done status, or push known data-corruption flaws to production behind small cohorts. **Prioritize fixing/testing**, evaluate safe workarounds, and **escalate scope/date choices to authorized owners**. If no option satisfies quality and duties, declare unable to certify go. **A Sprint is canceled only when the Sprint Goal becomes obsolete, and only by the Product Owner**—not because one PBI is four days behind.
 
-## 35. Bài tập 4 — Dùng dự báo mà không ép năng suất
+## 35. Exercise 4 — Forecasting Without Forcing Productivity
 
-**Đề bài:** Throughput sáu tuần là **4, 5, 3, 4, 6, 2 PBI/tuần**. Còn ba tuần, 6 PBI Must và 12 PBI Should/Could. Hai PBI Must có rủi ro tích hợp; một người review chính sắp nghỉ phép.
+**Prompt:** Six-week throughput is **4, 5, 3, 4, 6, 2 PBIs/week**. Three weeks left, 6 Must PBIs and 12 Should/Could PBIs remain. Two Must PBIs have integration risk; the main reviewer leaves on PTO soon.
 
-### Câu hỏi
+### Questions
 
-1. Tính throughput trung bình lịch sử.
-2. Nếu dùng số trung bình để tính “12 PBI trong ba tuần”, giả định nào đang bị ẩn?
-3. Vì sao có thể vẫn không hoàn tất 6 Must dù tổng số 6 nhỏ hơn 12?
-4. Nên kiểm chứng phụ thuộc và năng lực review từ lúc nào?
-5. Bạn đề xuất một giới hạn WIP hoặc hành động swarming ra sao?
-6. Chọn ba guardrail cần giữ khi giảm cycle time.
-7. Phương pháp dự báo theo kịch bản có ưu điểm gì hơn một lời hứa cố định?
-8. Khi phát hiện rủi ro mới, cần báo stakeholder thế nào?
+1. Calculate historical average throughput.
+2. What hidden assumptions lie behind "12 PBIs in three weeks"?
+3. Why could even 6 Must PBIs miss despite 6 < 12?
+4. When should dependencies and review capacity be checked?
+5. Propose a WIP limit or swarming action.
+6. Choose three guardrails to keep while cutting cycle time.
+7. Why do scenario forecasts outperform a fixed promise?
+8. How should newly discovered risk be reported to stakeholders?
 
-### Gợi ý hướng giải
+### Solution Guidance
 
-Throughput trung bình là **4 PBI/tuần** trong mẫu quan sát, nhưng item khác nhau về độ khó, chính sách Done và phụ thuộc. Tồn tại người review duy nhất nghỉ phép có thể khiến vài Must bị chặn, bất kể tổng số item.
+Mean throughput is **4 PBIs/week** in the sample, yet items vary in complexity, Done effort, and dependencies. One sole reviewer going on PTO can stall multiple Must items regardless of total count.
 
-Cách làm tốt hơn là **phân tích nhóm Must, thử tích hợp sớm, giảm WIP, bố trí dự phòng và cập nhật dự báo theo bằng chứng**, kèm guardrail về dữ liệu, phân quyền và ổn định vận hành. Không chuyển “4 PBI/tuần” thành chỉ tiêu điểm của mỗi Developer.
+Better to **inspect Must items closely, test integrations early, lower WIP, assign backup reviewers, and update forecasts from evidence**, upholding data, authorization, and stability guardrails. Never turn "4 PBIs/week" into per-Developer quotas.
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-1. Vì sao một deadline bên ngoài có thể cố định trong khi phạm vi giải pháp vẫn có lựa chọn?
-2. Phân biệt ràng buộc đã xác minh, giả định, mục tiêu nội bộ và mong muốn stakeholder.
-3. Điều gì cần ghi trong một constraint record để tránh tranh luận mơ hồ?
-4. “Outcome bắt buộc” khác danh sách tính năng ban đầu ở đâu?
-5. Khi nào một tính năng Should có thể trở thành Must?
-6. Minimum viable scope khác “giảm chất lượng để đủ ngày” như thế nào?
-7. Những phần nào là đòn bẩy hợp lệ khi thời gian cố định?
-8. Vì sao tăng người hoặc tăng giờ làm không bảo đảm tăng tốc tuyến tính?
-9. PBI code complete nhưng chưa đạt DoD có được tính là Increment không?
-10. Sprint Goal khác Product Goal và danh sách PBI trong Sprint Backlog thế nào?
-11. Trong Sprint, phạm vi có thể thương lượng với ai và giới hạn gì không được vi phạm?
-12. Điều kiện hủy Sprint trong Scrum là gì? Ai có thẩm quyền?
-13. Bốn Kanban flow metrics giúp nhận diện rủi ro sát deadline thế nào?
-14. Dự báo throughput trung bình cần những giả định gì?
-15. Vì sao effort không thể quy đổi trực tiếp thành elapsed time?
-16. Mock API đối tác có thể giúp gì và chưa chứng minh điều gì?
-17. Ai có quyền xác nhận thay đổi nghĩa vụ hợp đồng hoặc rủi ro tuân thủ?
-18. Feature flag và canary giúp giảm những rủi ro gì, không giảm được rủi ro nào?
-19. Vì sao rollback code không giải quyết hết hậu quả dữ liệu?
-20. Một bảng go/no-go cần những loại bằng chứng nào?
-21. Khi một điều Must không khả thi, phải trình bày những lựa chọn nào?
-22. Vì sao thay scope mà không thông báo có thể làm hỏng niềm tin?
-23. Một bản cập nhật dự báo xấu có thể giúp stakeholder quyết định sớm ra sao?
-24. Nếu vẫn không có phương án release an toàn đúng ngày, cách hành động có trách nhiệm là gì?
+1. Why can an external deadline stay fixed while solution scope retains options?
+2. Distinguish verified constraint, assumption, internal target, and stakeholder wish.
+3. What belongs in a constraint record to prevent vague debates?
+4. How does a "mandatory outcome" differ from an initial feature list?
+5. When can a Should feature become a Must?
+6. How does minimum viable scope differ from "cutting quality to hit the date"?
+7. Which levers are legitimate when time is fixed?
+8. Why do adding people or overtime fail to speed work linearly?
+9. Does a code-complete PBI failing DoD count as an Increment?
+10. How does the Sprint Goal differ from the Product Goal and Sprint Backlog items?
+11. During a Sprint, with whom is scope negotiated and what limits remain inviolable?
+12. What triggers Sprint cancellation in Scrum, and who holds authority?
+13. How do the four Kanban flow metrics expose risk near a deadline?
+14. What assumptions underlie average-throughput forecasting?
+15. Why don't effort-days equal calendar elapsed days?
+16. What do partner API mocks help prove, and what do they leave unproven?
+17. Who holds authority over contractual changes or compliance risk acceptance?
+18. Which risks do feature flags and canaries reduce, and which do they not?
+19. Why does code rollback fail to undo all data consequences?
+20. What evidence categories belong in a go/no-go check?
+21. When a Must item proves unfeasible, what options must be presented?
+22. Why does uncommunicated scope change destroy trust?
+23. How can an early bad-news forecast help stakeholders decide sooner?
+24. If no safe release path exists on launch day, what is the responsible action?
 
-## 37. Ghi nhớ: bảo vệ điều không thể đánh đổi, thương lượng điều có thể đổi
+## 37. Remember: Protect Non-Negotiables, Negotiate What Can Move
 
-**Xử lý thời hạn bắt buộc và phạm vi có thể thương lượng** không có nghĩa chọn giữa **“giữ lời hứa bằng mọi giá”** và **“Agile nên bỏ deadline”**. Cách tiếp cận có trách nhiệm là xác minh **nguồn của ràng buộc, điều kiện thành công, quyền quyết định, năng lực và những rủi ro cần bảo vệ**; từ đó đề xuất phạm vi hoặc phương án thực hiện có thể kiểm chứng.
+**Handling hard deadlines and negotiable scope** never means choosing between **"keep the promise at any price"** and **"Agile ignores deadlines."** Responsible practice verifies **constraint sources, success bars, decision rights, capacity, and risks to protect**—then proposes verifiable scope or delivery alternatives.
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **Xác thực deadline và nghĩa vụ:** Phân biệt ngày thực, mục tiêu nội bộ và giả định chưa có chứng cứ.
-2. **Giữ outcome, không đóng băng mọi giải pháp:** Một lát cắt nhỏ, hoàn chỉnh có thể đạt giá trị hơn nhiều tính năng dở.
-3. **Thương lượng phạm vi minh bạch:** Must/Should/Could được quyết định trên lý do, quyền và ảnh hưởng thật.
-4. **Không dùng chất lượng làm biến điều chỉnh tùy tiện:** Bảo vệ dữ liệu, phân quyền, DoD và kiểm chứng rủi ro.
-5. **Ưu tiên dòng công việc hoàn tất:** Giảm WIP, tháo blocker, tích hợp và kiểm thử sớm.
-6. **Dự báo với bất định:** Nêu dữ liệu, giả định, phương án và mốc kiểm chứng; không tạo cam kết giả.
-7. **Phân biệt quyền quyết định:** Product Owner, Developers, chủ cam kết, bảo mật và vận hành có vai trò khác nhau.
-8. **Phát hành theo pha chỉ khi hợp lệ:** Pilot/canary/feature flag không thay thế kiểm thử hoặc tự điều chỉnh hợp đồng.
-9. **Báo sớm khi không khả thi:** Đưa trade-off đúng người, không che rủi ro bằng biểu đồ hay nhãn Done.
-10. **Học từ kết quả:** Kiểm tra outcome và guardrail sau release hoặc no-go; cải tiến cách chọn scope và nhận phản hồi.
+1. **Validate dates and obligations:** Separate real dates, internal targets, and unverified assumptions.
+2. **Hold outcomes, not frozen solutions:** One small, complete slice beats many broken features.
+3. **Negotiate scope transparently:** Decide Must/Should/Could via rationale, authority, and real impact.
+4. **Never use quality as a slush fund:** Protect data, authorization, DoD, and risk verification.
+5. **Prioritize flow to completion:** Lower WIP, clear blockers, integrate and test early.
+6. **Forecast with uncertainty:** Share data, assumptions, options, and gates; avoid false promises.
+7. **Separate decision rights:** Product Owner, Developers, commitment owners, security, and ops hold distinct mandates.
+8. **Use phased releases only when valid:** Pilots, canaries, and flags never replace tests or unilaterally alter contracts.
+9. **Escalate unfeasibility early:** Present trade-offs to authorized owners; never hide risk behind charts or fake Done labels.
+10. **Learn from outcomes:** Inspect outcomes and guardrails after release or no-go; improve scoping and feedback loops.
 
-Trước khi nhận thêm một hạng mục sát deadline, hãy hỏi: **“Điều gì bắt buộc phải đúng vào mốc này, ai xác nhận điều ấy, chúng ta còn quyền thay đổi phần nào và bằng chứng nào cho thấy lát cắt được chọn đã đủ chất lượng để giao?”** Trả lời được câu hỏi đó giúp nhóm Agile **giữ cam kết có trách nhiệm, giao giá trị tăng dần và thích ứng theo thực tế mà không đánh đổi sự an toàn hoặc lòng tin của người dùng**.
+Before accepting one more item near a deadline, ask: **"What must be true on this date, who confirms it, what choices remain open, and what evidence proves the chosen slice is fit to ship?"** Answering that enables Agile teams to **honor commitments responsibly, deliver incremental value, and adapt to reality without trading away safety or user trust**.

@@ -1,78 +1,78 @@
-# Ghi hợp đồng, bất biến và trường hợp lỗi
+# Documenting Contracts, Invariants, and Failure Cases
 
-Một phương thức Java tên `reserve()` trông rất dễ hiểu. Nhưng khi hết hàng, nó trả `false`, ném ngoại lệ hay tạo yêu cầu chờ? Nếu hai luồng cùng gọi, liệu có giữ quá số hàng đang có? Sau một lỗi, trạng thái tồn kho có thay đổi một phần không? Chỉ nhìn tên phương thức hoặc một vài câu lệnh thường không đủ để trả lời.
+A Java method named `reserve()` looks straightforward. Yet when stock runs out, does it return `false`, throw an exception, or create a waitlist request? If two threads call it concurrently, could it reserve more items than are available? After an error, is inventory state partially mutated? Just looking at the method name or a few statements is rarely enough to answer.
 
-Trong chương **Tài liệu** của module **CODE_QUALITY_FUNDAMENTALS**, tài liệu có giá trị khi giải thích **những bảo đảm mà bên gọi được phép dựa vào**. Tài liệu tốt góp phần giúp mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi: người dùng API biết gọi thế nào, người sửa mã biết điều gì không được phá vỡ, người kiểm thử biết kỳ vọng nào cần xác minh.
+In the **Documentation** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, documentation adds value when it explains **the guarantees callers are allowed to rely upon**. Good documentation helps make code reliable, understandable, and easy to change: API users know how to call it, code modifiers know what must not be broken, and testers know which expectations to verify.
 
-Trọng tâm của bài là **hợp đồng**, **bất biến** và **trường hợp lỗi**. Đây không phải ba kiểu chú thích để điền cho đủ biểu mẫu; chúng là những thành phần bổ sung nhau để làm rõ hành vi.
+This lesson focuses on **contracts**, **invariants**, and **failure cases**. These are not three comment styles to fill out for form's sake; they are complementary elements that clarify behavior.
 
-## 1. Hợp đồng, bất biến và trường hợp lỗi khác nhau thế nào?
+## 1. How Do Contracts, Invariants, and Failure Cases Differ?
 
-| Thành phần | Câu hỏi trọng tâm | Ví dụ với hệ thống giữ chỗ |
+| Element | Core Question | Example in a Seat Reservation System |
 | --- | --- | --- |
-| **Hợp đồng (contract)** | Đầu vào nào được chấp nhận? Khi hoàn tất, bên gọi nhận gì và được dựa vào điều gì? | `hold(2)` trả `true` khi giữ thành công hai chỗ |
-| **Bất biến (invariant)** | Quan hệ trạng thái nào phải giữ tại những ranh giới đã xác định? | `available >= 0` và `available + held == capacity` |
-| **Trường hợp lỗi (failure case)** | Khi không hoàn tất như mong muốn, điều gì được báo và trạng thái còn lại ra sao? | Thiếu chỗ: trả `false`, không thay đổi hai bộ đếm |
+| **Contract** | Which inputs are accepted? Upon completion, what does the caller receive and rely on? | `hold(2)` returns `true` when two seats are successfully held |
+| **Invariant** | Which state relationships must hold at defined boundaries? | `available >= 0` and `available + held == capacity` |
+| **Failure case** | When it cannot complete as desired, what is reported and what state remains? | Insufficient seats: returns `false`, leaves both counters unchanged |
 
-Các khái niệm thường đi kèm:
+Common accompanying concepts:
 
-- **Tiền điều kiện** (*precondition*) là điều kiện mà bên gọi phải thỏa hoặc API sẽ chủ động kiểm tra trước thao tác. Ví dụ, số chỗ xin giữ phải dương.
-- **Hậu điều kiện** (*postcondition*) nêu kết quả và thay đổi trạng thái được bảo đảm sau một nhánh kết thúc. Ví dụ, giữ thành công làm số chỗ trống giảm đúng số lượng yêu cầu.
-- **Bất biến lớp** thường đúng sau khi khởi tạo và tại ranh giới các thao tác công khai. Nó không nhất thiết đúng ở mọi lệnh trung gian nếu dữ liệu được bảo vệ khỏi việc quan sát trong lúc cập nhật.
-- **Hành vi khi thất bại** nói rõ việc từ chối là kết quả nghiệp vụ dự kiến, ngoại lệ của lời gọi không hợp lệ, lỗi kỹ thuật hay trạng thái chưa thể xác nhận.
+- **Precondition:** a condition the caller must satisfy or the API actively checks before executing. For example, the requested seat count must be positive.
+- **Postcondition:** states the guaranteed result and state changes after a termination path. For example, a successful hold reduces available seats by the exact requested count.
+- **Class invariant:** generally holds after construction and at public operation boundaries. It does not necessarily hold at every intermediate statement if data is protected from observation during updates.
+- **Failure behavior:** clarifies whether rejection is an expected business result, an invalid-call exception, a technical error, or an unconfirmed state.
 
-Một tài liệu API chỉ ghi “có thể ném ngoại lệ” là chưa đủ, vì bên gọi chưa biết **ngoại lệ nào**, **khi nào**, **phần việc nào có thể đã diễn ra** và **có an toàn khi thử lại hay không**.
+API documentation that merely says "may throw an exception" is insufficient, because the caller still does not know **which exception**, **when**, **what partial work may have happened**, and **whether retrying is safe**.
 
-### 1.1. Đặt hợp đồng ở góc nhìn người sử dụng
+### 1.1. Frame the Contract From the Consumer's Perspective
 
-Trước khi viết tài liệu, hãy thử trả lời:
+Before writing documentation, try answering:
 
-1. Ai là người gọi và họ cần biết loại dữ liệu nào?
-2. Đầu vào hợp lệ có đơn vị, biên, `null` hoặc ràng buộc giữa các trường không?
-3. Khi thành công, giá trị trả về, dữ liệu và tác dụng phụ nào được cam kết?
-4. Khi không thành công, kết quả nào được trả và trạng thái nào được giữ?
-5. Bất biến nào phải đúng trước/sau lời gọi, và ai sở hữu chúng?
-6. Phạm vi bảo đảm nằm trong một đối tượng, một giao dịch DB hay cả một luồng nhiều dịch vụ?
-7. Đồng thời, timeout và retry có thể làm thay đổi cách hiểu kết quả không?
+1. Who is the caller and what kind of data do they need to know?
+2. Do valid inputs have units, boundaries, `null` rules, or cross-field constraints?
+3. On success, what return value, data, and side effects are promised?
+4. On failure, what result is returned and what state is preserved?
+5. Which invariants must hold before/after the call, and who owns them?
+6. Is the guarantee scoped to one object, one DB transaction, or an entire multi-service workflow?
+7. Can concurrency, timeouts, and retries alter how the result is interpreted?
 
-Một hợp đồng có thể ngắn nếu quy tắc đơn giản. Nhưng một lời gọi thu tiền hoặc ghi dữ liệu quan trọng thường cần nhiều hơn một dòng chú thích.
+A contract can be short if the rules are simple. However, a call that collects payment or writes critical data usually requires more than a one-line comment.
 
-## 2. Tài liệu cần mô tả lời hứa, không chỉ diễn giải mã
+## 2. Documentation Should Describe Promises, Not Just Narrate Code
 
-So sánh hai lời chú thích:
-
-```java
-// Kiểm tra số lượng rồi giảm số chỗ.
-```
-
-và:
+Compare two comments:
 
 ```java
-// Nếu còn đủ chỗ, giữ đúng count chỗ và trả true.
-// Nếu thiếu chỗ, trả false và giữ nguyên trạng thái.
-// count <= 0 bị từ chối bằng IllegalArgumentException.
+// Check count then decrease available seats.
 ```
 
-Câu đầu lặp lại **cách triển khai**, có thể lỗi thời khi thuật toán được thay. Câu sau mô tả **hành vi có thể kiểm chứng** và thường vẫn đúng sau một lần refactor giữ nguyên hợp đồng.
+and:
 
-| Chú thích ít hữu ích | Chú thích mang thông tin hợp đồng |
+```java
+// If enough seats are available, hold exactly count seats and return true.
+// If insufficient seats, return false and leave state unchanged.
+// count <= 0 is rejected with IllegalArgumentException.
+```
+
+The first repeats **how it is implemented**, which can go stale when the algorithm changes. The second describes **verifiable behavior** and usually stays true across a contract-preserving refactor.
+
+| Less Helpful Comment | Contract-Carrying Comment |
 | --- | --- |
-| “Hàm dùng vòng lặp để tính tổng.” | “Kết quả là tổng các phần tử hợp lệ; đầu vào `null` bị từ chối.” |
-| “Gọi repository để lưu đơn.” | “Khi trả thành công, lệnh lưu đơn đã được repository xác nhận theo hợp đồng của nó.” |
-| “Ném lỗi nếu sai.” | “Khi `count <= 0`, ném `IllegalArgumentException` và không đổi trạng thái.” |
-| “Hàm có `synchronized`.” | “Các thao tác trên cùng instance không xen kẽ; `snapshot()` không quan sát trạng thái dở dang.” |
+| "Function uses a loop to compute sum." | "Result is the sum of valid elements; `null` input is rejected." |
+| "Calls repository to save order." | "Upon returning successfully, order persistence has been acknowledged by the repository per its contract." |
+| "Throws error if invalid." | "When `count <= 0`, throws `IllegalArgumentException` without mutating state." |
+| "Method is `synchronized`." | "Operations on the same instance do not interleave; `snapshot()` never observes intermediate state." |
 
-Chú thích giải thích **vì sao** phải dùng một kỹ thuật cũng có giá trị, đặc biệt với quyết định không hiển nhiên. Tuy nhiên, tài liệu không nên hứa khả năng mà kỹ thuật thực tế không cung cấp: `synchronized` trên một object không tự làm cho dữ liệu chung giữa nhiều JVM được đồng bộ.
+Comments explaining **why** a technique must be used are also valuable, especially for non-obvious decisions. However, documentation must not promise capabilities the actual technique does not provide: `synchronized` on a single object does not synchronize shared data across multiple JVMs.
 
-## 3. Tình huống xuyên suốt: kho chỗ của một lớp học
+## 3. End-to-End Scenario: Seat Inventory for a Classroom
 
-Xét một đối tượng giữ chỗ đơn giản với ba đại lượng:
+Consider a simple seat-holding object with three quantities:
 
-- `capacity`: sức chứa cố định, không âm.
-- `available`: số chỗ còn có thể giữ.
-- `held`: số chỗ đã giữ nhưng chưa giải phóng.
+- `capacity`: fixed non-negative capacity.
+- `available`: seats still available to hold.
+- `held`: seats held and not yet released.
 
-Bất biến mong muốn:
+Desired invariants:
 
 ```text
 capacity >= 0
@@ -81,41 +81,41 @@ held >= 0
 available + held == capacity
 ```
 
-Đối tượng chỉ quản lý **số lượng chỗ**, chưa quản lý danh tính học viên, mã reservation, thanh toán, cơ sở dữ liệu hoặc nhiều máy chủ. Việc ghi rõ phạm vi này giúp người đọc không tự suy diễn rằng `release(1)` đã kiểm tra quyền sở hữu chỗ.
+The object only manages **seat counts**; it does not yet manage student identities, reservation IDs, payments, a database, or multiple servers. Explicitly stating this scope prevents readers from assuming `release(1)` checks seat ownership.
 
-### 3.1. Viết bảng hợp đồng trước khi cài đặt
+### 3.1. Write the Contract Table Before Implementing
 
-| Thao tác và điều kiện | Kết quả | Hậu điều kiện |
+| Operation and Condition | Result | Postcondition |
 | --- | --- | --- |
-| Khởi tạo với `capacity >= 0` | Tạo đối tượng | `available = capacity`; `held = 0` |
-| Khởi tạo với `capacity < 0` | `IllegalArgumentException` | Không tạo đối tượng hợp lệ |
-| `hold(count)` với `count <= 0` | `IllegalArgumentException` | Trạng thái không đổi |
-| `hold(count)` với `0 < count <= available` | `true` | `available -= count`; `held += count` |
-| `hold(count)` với `count > available` | `false` | Trạng thái không đổi |
-| `release(count)` với `count <= 0` | `IllegalArgumentException` | Trạng thái không đổi |
-| `release(count)` với `count > held` | `IllegalStateException` | Trạng thái không đổi |
-| `release(count)` với `0 < count <= held` | Kết thúc bình thường | `available += count`; `held -= count` |
-| `snapshot()` | Bản chụp ba đại lượng | Không thay đổi trạng thái |
+| Construct with `capacity >= 0` | Creates object | `available = capacity`; `held = 0` |
+| Construct with `capacity < 0` | `IllegalArgumentException` | No valid object created |
+| `hold(count)` with `count <= 0` | `IllegalArgumentException` | State unchanged |
+| `hold(count)` with `0 < count <= available` | `true` | `available -= count`; `held += count` |
+| `hold(count)` with `count > available` | `false` | State unchanged |
+| `release(count)` with `count <= 0` | `IllegalArgumentException` | State unchanged |
+| `release(count)` with `count > held` | `IllegalStateException` | State unchanged |
+| `release(count)` with `0 < count <= held` | Completes normally | `available += count`; `held -= count` |
+| `snapshot()` | Snapshot of the three values | Does not mutate state |
 
-**Thiếu chỗ** là một trường hợp từ chối nghiệp vụ được biểu diễn bằng `false`. **Số lượng không dương** là đầu vào không hợp lệ, nên được biểu diễn bằng ngoại lệ. Nếu hai trường hợp bị trộn lẫn vào cùng một giá trị `false`, bên gọi khó đưa ra thông báo và quyết định đúng.
+**Insufficient seats** is a business rejection represented by `false`. **Non-positive count** is an invalid input, so it is represented by an exception. Mixing both cases into a single `false` makes it hard for callers to show accurate messages and make right decisions.
 
-### 3.2. Biểu diễn tại API Java bằng Javadoc
+### 3.2. Expressing This in Java API via Javadoc
 
-Ví dụ dưới đây dùng Java 17, tệp `SeatInventory.java`:
+The example below uses Java 17, file `SeatInventory.java`:
 
 ```java
 package com.example.documentation;
 
 /**
- * Quản lý số chỗ trống và đã giữ trong một đối tượng.
+ * Manages available and held seat counts within a single object.
  *
- * <p>Bất biến tại ranh giới các thao tác công khai:
+ * <p>Invariants at public operation boundaries:
  * capacity >= 0; available >= 0; held >= 0;
  * available + held == capacity.
  *
- * <p>Các thao tác công khai trên cùng instance được đồng bộ.
- * Không bảo đảm nhất quán giữa nhiều JVM hoặc một database.
- * Không theo dõi người sở hữu của từng chỗ đã giữ.
+ * <p>Public operations on the same instance are synchronized.
+ * Does not guarantee consistency across multiple JVMs or a database.
+ * Does not track the owner of individual held seats.
  */
 public final class SeatInventory {
     private final int capacity;
@@ -123,10 +123,10 @@ public final class SeatInventory {
     private int held;
 
     /**
-     * Khởi tạo kho với toàn bộ chỗ ở trạng thái trống.
+     * Initializes the inventory with all seats available.
      *
-     * @param capacity sức chứa không âm
-     * @throws IllegalArgumentException nếu capacity âm
+     * @param capacity non-negative capacity
+     * @throws IllegalArgumentException if capacity is negative
      */
     public SeatInventory(int capacity) {
         if (capacity < 0) {
@@ -139,16 +139,16 @@ public final class SeatInventory {
     }
 
     /**
-     * Thử giữ thêm số chỗ được yêu cầu.
+     * Attempts to hold the requested number of seats.
      *
-     * <p>Khi thành công, available giảm đúng count và held
-     * tăng đúng count. Khi thiếu chỗ, trả false và không
-     * thay đổi trạng thái. Các nhánh giữ nguyên bất biến lớp.
+     * <p>On success, available decreases by count and held increases
+     * by count. When insufficient seats exist, returns false without
+     * mutating state. All paths preserve class invariants.
      *
-     * @param count số chỗ muốn giữ; bắt buộc dương
-     * @return true khi giữ thành công, false nếu thiếu chỗ
-     * @throws IllegalArgumentException khi count không dương;
-     *         trạng thái không đổi
+     * @param count number of seats to hold; must be positive
+     * @return true if held successfully, false if insufficient seats
+     * @throws IllegalArgumentException if count is not positive;
+     *         state remains unchanged
      */
     public synchronized boolean hold(int count) {
         if (count <= 0) {
@@ -165,15 +165,14 @@ public final class SeatInventory {
     }
 
     /**
-     * Giải phóng số chỗ đang được giữ.
+     * Releases held seats.
      *
-     * <p>Khi thành công, available tăng đúng count,
-     * held giảm đúng count. Nếu bị từ chối, trạng thái
-     * không thay đổi.
+     * <p>On success, available increases by count and held decreases
+     * by count. If rejected, state remains unchanged.
      *
-     * @param count số chỗ muốn giải phóng; bắt buộc dương
-     * @throws IllegalArgumentException khi count không dương
-     * @throws IllegalStateException khi count lớn hơn held
+     * @param count number of seats to release; must be positive
+     * @throws IllegalArgumentException if count is not positive
+     * @throws IllegalStateException if count exceeds held
      */
     public synchronized void release(int count) {
         if (count <= 0) {
@@ -189,123 +188,123 @@ public final class SeatInventory {
         available += count;
     }
 
-    /** Trả bản chụp nhất quán, không thay đổi kho chỗ. */
+    /** Returns a consistent snapshot without mutating the inventory. */
     public synchronized Snapshot snapshot() {
         return new Snapshot(capacity, available, held);
     }
 
-    /** Kết quả bất biến chỉ chứa giá trị, không lộ trạng thái nội bộ. */
+    /** Immutable value-only result that does not expose internal state. */
     public record Snapshot(int capacity, int available, int held) {}
 }
 ```
 
-Tại sao đoạn mã phù hợp với hợp đồng?
+Why does the code match the contract?
 
-1. Constructor không tạo đối tượng hợp lệ với sức chứa âm.
-2. `hold` chỉ cập nhật khi `0 < count <= available`. Vì `held + count <= capacity`, phép cộng không vượt `Integer.MAX_VALUE`, và phép trừ không cho giá trị âm.
-3. `release` chỉ cập nhật khi `0 < count <= held`. Vì `available + count <= capacity`, kết quả vẫn trong miền số nguyên.
-4. Các trường hợp lỗi được phát hiện **trước khi gán trạng thái**, nên bảo đảm “không đổi” cho những lỗi được nêu.
-5. Ba phương thức `synchronized` sử dụng cùng khóa của instance. Việc đọc bằng `snapshot()` không quan sát hai phép gán ở giữa một lời gọi `hold` hoặc `release` trên cùng đối tượng.
+1. The constructor does not create a valid object with negative capacity.
+2. `hold` only updates when `0 < count <= available`. Because `held + count <= capacity`, addition cannot exceed `Integer.MAX_VALUE`, and subtraction yields no negative value.
+3. `release` only updates when `0 < count <= held`. Because `available + count <= capacity`, the result stays within integer bounds.
+4. Error cases are detected **before mutating state**, guaranteeing "unchanged" state for the specified errors.
+5. All three `synchronized` methods use the same instance lock. Reading via `snapshot()` cannot observe the two assignments mid-way through a `hold` or `release` call on the same object.
 
-Bất biến `available + held == capacity` có thể **tạm thời sai giữa hai phép gán bên trong** `hold` hay `release`; điều được cam kết là nó đúng tại ranh giới thao tác công khai quan sát được trong mô hình trên. Không được thay câu này bằng “bất biến luôn đúng ở mọi dòng mã” nếu triển khai không thực sự có đặc tính đó.
+The invariant `available + held == capacity` may **temporarily fail between the two internal assignments** in `hold` or `release`; what is guaranteed is that it holds at observable public operation boundaries in the model above. Do not replace this statement with "the invariant holds on every line of code" if the implementation does not actually have that property.
 
-### 3.3. Tài liệu phải nói cả điều không được bảo đảm
+### 3.3. Documentation Must Also State What Is Not Guaranteed
 
-`SeatInventory` không hứa:
+`SeatInventory` does not promise:
 
-- Dữ liệu tồn tại sau khi tiến trình kết thúc.
-- Hai server có thể giữ chỗ trên cùng một kho mà không xảy ra tranh chấp.
-- Mỗi lời gọi `hold(1)` tự động có định danh chống lặp.
-- Người gọi `release(1)` là chủ sở hữu hợp lệ của một chỗ đã giữ.
-- Có thông báo, ghi DB hay thanh toán sau khi giữ thành công.
+- Data survives after the process terminates.
+- Two servers can hold seats from the same inventory without conflicts.
+- Each `hold(1)` call automatically has a deduplication identifier.
+- The caller of `release(1)` is the rightful owner of a held seat.
+- Notifications, DB writes, or payments happen after a successful hold.
 
-Những bảo đảm này phải xuất hiện trong **hợp đồng của thành phần cao hơn** nếu sản phẩm cần. Nói rõ giới hạn thường có ích hơn một tuyên bố chung chung như “lớp này hoàn toàn thread-safe trong mọi tình huống”.
+These guarantees must appear in the **contract of a higher-level component** if the product needs them. Explicitly stating limits is usually far more useful than a sweeping claim like "this class is completely thread-safe in all situations".
 
-## 4. Bất biến nên được ghi ở đúng cấp sở hữu
+## 4. Invariants Should Be Recorded at the Right Ownership Level
 
-Bất biến không chỉ dành cho lớp Java. Nó có thể áp dụng cho một giá trị, tập bản ghi hoặc toàn bộ quy trình nghiệp vụ.
+Invariants are not only for Java classes. They can apply to a value, a set of records, or an entire business workflow.
 
-| Cấp độ | Ví dụ | Nơi thể hiện và kiểm chứng |
+| Level | Example | Where Expressed and Verified |
 | --- | --- | --- |
-| Giá trị | `discountAmountVnd >= 0`; `discount <= subtotal` | Hợp đồng kiểu dữ liệu, validation và unit test |
-| Đối tượng | `available + held == capacity` | Javadoc lớp, mã quản lý trạng thái và unit test |
-| Cơ sở dữ liệu | Mỗi học viên chỉ có một đăng ký còn hiệu lực cho một lớp | Quy tắc nghiệp vụ, unique constraint và integration test |
-| Luồng nghiệp vụ | Không thu tiền hai lần cho cùng một `paymentRequestId` | API contract, thiết kế idempotency và kiểm thử cạnh tranh |
-| Nhiều dịch vụ | Khoản thu đã xác nhận phải có trạng thái đối soát tương ứng | Đặc tả trạng thái, runbook, sự kiện và kiểm thử hồi phục |
+| Value | `discountAmountVnd >= 0`; `discount <= subtotal` | Data type contract, validation, and unit tests |
+| Object | `available + held == capacity` | Class Javadoc, state management code, and unit tests |
+| Database | Each student has at most one active enrollment per class | Business rules, unique constraints, and integration tests |
+| Business flow | Do not charge twice for the same `paymentRequestId` | API contract, idempotency design, and concurrency tests |
+| Multi-service | Confirmed charges must have a corresponding reconciliation state | State specs, runbooks, events, and recovery tests |
 
-Một bản mô tả bất biến đầy đủ nên có **định danh**, **điều kiện**, **phạm vi**, **thời điểm cam kết**, **người sở hữu** và **bằng chứng kiểm tra**:
+A complete invariant description should include **identifier**, **condition**, **scope**, **guarantee timing**, **owner**, and **verification evidence**:
 
 ```text
 Invariant I-01
-Điều kiện: 0 <= available, 0 <= held,
+Condition: 0 <= available, 0 <= held,
            available + held == capacity.
-Phạm vi: một instance SeatInventory trong một JVM.
-Thời điểm: sau khởi tạo thành công và sau mỗi lời gọi
-           công khai hoàn tất/bị từ chối như hợp đồng.
-Chủ sở hữu: SeatInventory.
-Thao tác được phép đổi trạng thái: hold(), release().
-Bằng chứng: unit test trạng thái và kiểm thử đồng thời.
+Scope: a single SeatInventory instance within one JVM.
+Timing: after successful construction and after each public call
+        completes or is rejected per contract.
+Owner: SeatInventory.
+Allowed mutating operations: hold(), release().
+Evidence: state unit tests and concurrency tests.
 ```
 
-Ví dụ này tách **mô tả điều cần giữ** khỏi chi tiết mã đang dùng `synchronized`. Nếu triển khai sau này đổi thành một cấu trúc khác nhưng vẫn giữ cùng hợp đồng, bất biến và kiểm thử vẫn có thể dùng làm chuẩn.
+This example separates **describing what must hold** from code details currently using `synchronized`. If the implementation later changes to a different construct while keeping the same contract, the invariant and tests can still serve as the baseline.
 
-### 4.1. Ranh giới bất biến trong hệ thống phân tán
+### 4.1. Invariant Boundaries in Distributed Systems
 
-Một transaction trong một database có thể giữ quan hệ giữa các bản ghi thuộc transaction ấy, nhưng không tự bảo vệ trạng thái ở một nhà cung cấp thanh toán ngoài hệ thống. Tương tự, khóa trong JVM chỉ bảo vệ truy cập qua cùng khóa đó, không tự bảo vệ hai instance ở hai server.
+A transaction within one database can maintain relationships among records in that transaction, yet cannot automatically protect state at an external payment provider. Similarly, a JVM lock only guards access through that lock, not two instances across two servers.
 
-Vì vậy nên phân biệt:
+Therefore, distinguish:
 
-- **Bất biến cục bộ:** được đảm bảo bởi một kiểu, đối tượng hay giao dịch.
-- **Bất biến xuyên thành phần:** cần hợp đồng liên kết giữa nhiều thành phần.
-- **Điều kiện cuối cùng (*eventual condition*):** có thể tạm thời chưa đúng trong khi một quy trình bất đồng bộ đang phục hồi, nhưng phải được khôi phục trong phạm vi/thời hạn đã quy định.
+- **Local invariant:** guaranteed by a single type, object, or transaction.
+- **Cross-component invariant:** requires linked contracts across multiple components.
+- **Eventual condition:** may temporarily not hold while an asynchronous process is recovering, but must be restored within a defined scope/timeframe.
 
-Nếu một bất biến có thể tạm thời bị vi phạm, tài liệu cần nêu **trạng thái trung gian nào được phép**, ai phục hồi và cách phát hiện việc không phục hồi.
+If an invariant can be temporarily violated, documentation must state **which intermediate states are permitted**, who performs recovery, and how failure to recover is detected.
 
-## 5. Ghi trường hợp lỗi dưới dạng ma trận hành vi
+## 5. Documenting Failure Cases as a Behavior Matrix
 
-Một bảng lỗi hữu ích cần trả lời bốn điều: **kích hoạt khi nào**, **báo thế nào**, **để lại trạng thái gì**, **người gọi nên làm gì**.
+A useful error table needs to answer four things: **when triggered**, **how reported**, **what state remains**, and **what the caller should do**.
 
-### 5.1. Ma trận lỗi của `SeatInventory`
+### 5.1. Failure Matrix for `SeatInventory`
 
-| Mã | Trường hợp | Kết quả được công bố | Trạng thái sau lỗi | Hành động tiếp theo |
+| Code | Case | Published Result | State After Failure | Next Action |
 | --- | --- | --- | --- | --- |
-| F-01 | Sức chứa âm khi khởi tạo | `IllegalArgumentException` | Không tạo đối tượng hợp lệ | Sửa cấu hình |
-| F-02 | `hold(count)` với `count <= 0` | `IllegalArgumentException` | Không đổi | Sửa dữ liệu gọi |
-| F-03 | `hold(count)` khi thiếu chỗ | `false` | Không đổi | Thông báo hết chỗ hoặc chọn số lượng khác |
-| F-04 | `release(count)` với `count <= 0` | `IllegalArgumentException` | Không đổi | Sửa số lượng |
-| F-05 | `release(count)` vượt số đã giữ | `IllegalStateException` | Không đổi | Kiểm tra trạng thái trước khi giải phóng |
+| F-01 | Negative capacity at construction | `IllegalArgumentException` | No valid object created | Fix configuration |
+| F-02 | `hold(count)` with `count <= 0` | `IllegalArgumentException` | Unchanged | Fix caller input |
+| F-03 | `hold(count)` when seats insufficient | `false` | Unchanged | Inform out of seats or choose another count |
+| F-04 | `release(count)` with `count <= 0` | `IllegalArgumentException` | Unchanged | Fix count |
+| F-05 | `release(count)` exceeds held seats | `IllegalStateException` | Unchanged | Check state before releasing |
 
-Bảng nói rõ một kết quả `false` **không phải** lỗi mạng, ngoại lệ hay trạng thái không chắc chắn. Điều này quan trọng khi một lớp được dùng trong API: tầng HTTP có thể ánh xạ thiếu chỗ sang một phản hồi từ chối nghiệp vụ phù hợp mà không nhầm với lỗi hạ tầng.
+The table clarifies that a `false` return **is not** a network error, exception, or uncertain state. This matters when a class is used in an API: the HTTP layer can map insufficient seats to an appropriate business rejection response without mistaking it for an infrastructure failure.
 
-### 5.2. Không mặc định mọi ngoại lệ có nghĩa “không làm gì”
+### 5.2. Do Not Assume Every Exception Means "Nothing Happened"
 
-Hãy xét API đặt hàng gọi thêm DB, dịch vụ kho và email. Nếu kết nối bị mất sau khi database đã commit, client có thể nhận timeout dù đơn đã được tạo. Tài liệu cần phân biệt:
+Consider an ordering API that also calls a DB, an inventory service, and an email service. If the connection drops after the database commits, the client may receive a timeout even though the order was created. Documentation must distinguish:
 
-| Tình huống | Có thể bảo đảm gì? | Cần làm rõ với client |
+| Scenario | What Can Be Guaranteed? | What Must Be Clarified to the Client |
 | --- | --- | --- |
-| Dữ liệu sai trước khi bắt đầu xử lý | Không tạo đơn theo hợp đồng | Trả lỗi và sửa đầu vào |
-| Hết hàng, chưa tạo đơn | Đã xác nhận từ chối, không áp dụng tác dụng phụ đã cam kết | Có thể thay lựa chọn hoặc thử lại theo chính sách |
-| Giao dịch DB rollback thành công | Những thay đổi trong transaction được hoàn nguyên | Side effect ngoài DB được xử lý riêng |
-| DB commit xong nhưng phản hồi bị mất | Có thể đã tạo đơn dù client không biết | Tra trạng thái bằng mã yêu cầu |
-| Email lỗi sau khi tạo đơn | Đơn có thể đã tồn tại, email chưa được xác nhận | Gửi lại thông báo theo chính sách, không tạo đơn mới |
+| Invalid data before processing starts | Order not created per contract | Return error and fix input |
+| Out of stock, order not created | Rejection confirmed, committed side effects not applied | Can change selection or retry per policy |
+| DB transaction rolled back cleanly | Changes within the transaction are reverted | Side effects outside the DB handled separately |
+| DB committed but response lost | Order may have been created without client knowing | Query status by request ID |
+| Email fails after order creation | Order may exist, email unconfirmed | Resend notification per policy; do not create a new order |
 
-Mỗi tình huống phải có **phạm vi bảo đảm**. “Rollback DB” không có nghĩa email đã gửi sẽ bị thu hồi. “Timeout” không đồng nghĩa yêu cầu chắc chắn thất bại. Khi không biết kết quả, trạng thái `PENDING` hoặc `UNKNOWN` có thể phù hợp hơn việc trả “chưa có gì xảy ra”.
+Every scenario must have a **guarantee scope**. "DB rollback" does not mean already-sent emails are recalled. "Timeout" does not mean the request definitely failed. When the outcome is unknown, a `PENDING` or `UNKNOWN` status may be more accurate than reporting "nothing happened".
 
-### 5.3. Bảo đảm mạnh, cơ bản và thành công một phần
+### 5.3. Strong, Basic, and Partial-Success Guarantees
 
-Có thể mô tả các bảo đảm khi lỗi:
+Failure guarantees can be described as:
 
-- **Bảo đảm mạnh (*strong guarantee*):** lỗi thuộc phạm vi đã nêu để trạng thái quan sát được giống trước lời gọi. `hold` và `release` trong ví dụ cung cấp bảo đảm này cho các trường hợp từ chối đã định nghĩa.
-- **Bảo đảm cơ bản (*basic guarantee*):** bất biến vẫn được giữ, nhưng một phần tác dụng phụ có thể đã diễn ra. Ví dụ nhập được 7/10 bản ghi và báo rõ ba bản ghi thất bại.
-- **Trạng thái chưa rõ:** bên gọi không thể biết thao tác đã áp dụng hay chưa, thường do mất phản hồi qua mạng. Phải có cơ chế truy vấn hoặc đối soát.
+- **Strong guarantee:** errors within the stated scope leave observable state identical to before the call. `hold` and `release` in the example provide this guarantee for their defined rejection cases.
+- **Basic guarantee:** invariants still hold, though partial side effects may have occurred. For example, 7/10 records imported and the 3 failed records clearly reported.
+- **Unknown state:** the caller cannot tell whether the operation applied, typically due to lost network responses. There must be a query or reconciliation mechanism.
 
-Không nên hứa “mọi Throwable đều để nguyên trạng thái” khi mới chỉ kiểm tra `IllegalArgumentException`. Lỗi nghiêm trọng như tiến trình bị dừng hoặc `OutOfMemoryError` có thể nằm ngoài mô hình bảo đảm.
+Do not promise "every `Throwable` leaves state untouched" when you have only checked `IllegalArgumentException`. Severe errors like process termination or `OutOfMemoryError` may fall outside the guarantee model.
 
-## 6. Chuyển hợp đồng thành kiểm thử có thể truy vết
+## 6. Turning Contracts Into Traceable Tests
 
-Tài liệu cần có bằng chứng để phát hiện triển khai sai. Nhưng vài assertion không thay thế được một định nghĩa dễ hiểu: người dùng API vẫn cần biết **vì sao** và **trong phạm vi nào** điều kiện đúng.
+Documentation needs evidence to catch broken implementations. Yet a few assertions do not replace an understandable definition: API users still need to know **why** and **under what scope** a condition holds.
 
-Ví dụ JUnit 5, tệp `SeatInventoryTest.java` cùng package:
+JUnit 5 example, file `SeatInventoryTest.java` in the same package:
 
 ```java
 package com.example.documentation;
@@ -377,151 +376,151 @@ class SeatInventoryTest {
 }
 ```
 
-Bảng truy vết có thể rất nhỏ:
+A traceability table can be very compact:
 
-| Yêu cầu trong tài liệu | Ví dụ kiểm thử |
+| Requirement in Docs | Test Example |
 | --- | --- |
-| Giữ thành công thay đổi đúng hai đại lượng | `successfulHoldUpdatesBothCounters` |
-| F-03: thiếu chỗ không thay đổi trạng thái | `insufficientCapacityLeavesStateUnchanged` |
-| F-02/F-04: đầu vào sai bị từ chối | `invalidCountDoesNotMutateInventory` |
-| F-05: giải phóng quá mức không thay đổi trạng thái | `overReleaseIsRejectedWithoutPartialChange` |
-| Giải phóng thành công giữ bất biến tổng | `releaseRestoresAvailableCapacity` |
+| Successful hold updates both counters accurately | `successfulHoldUpdatesBothCounters` |
+| F-03: insufficient capacity leaves state unchanged | `insufficientCapacityLeavesStateUnchanged` |
+| F-02/F-04: invalid input is rejected | `invalidCountDoesNotMutateInventory` |
+| F-05: over-release makes no partial change | `overReleaseIsRejectedWithoutPartialChange` |
+| Successful release preserves sum invariant | `releaseRestoresAvailableCapacity` |
 
-**Giới hạn bằng chứng:** đây là mã minh họa, chưa phải báo cáo đã chạy JUnit. Các kiểm thử này chưa bao phủ mọi đầu vào, mọi lịch xen kẽ đồng thời hoặc một adapter DB. Khi phạm vi hợp đồng mở rộng, cần kiểm thử tương ứng. Một test xanh chứng minh các trường hợp đã quan sát, không chứng minh tuyệt đối mọi tình huống chưa thử.
+**Evidence limit:** this is illustrative code, not a report of executed JUnit runs. These tests do not yet cover all inputs, all concurrent interleavings, or a DB adapter. When contract scope expands, matching tests are needed. A passing test proves the observed cases, not an absolute proof of all untested scenarios.
 
-## 7. Đặt tài liệu ở nơi người sử dụng có thể tìm được
+## 7. Place Documentation Where Consumers Can Find It
 
-Không phải mọi thông tin đều nên nằm trong cùng một `README` hay một khối Javadoc dài. Nên phân biệt **nguồn chuẩn** và nơi cần tóm tắt/đường dẫn:
+Not every detail belongs in a single `README` or one long Javadoc block. Distinguish the **canonical source** from places needing summaries/links:
 
-| Nội dung | Nơi thường phù hợp | Người sử dụng chính |
+| Content | Usually Appropriate Location | Primary Consumers |
 | --- | --- | --- |
-| Mục tiêu và quy tắc nghiệp vụ | Đặc tả, acceptance criteria | Product owner, QA, lập trình viên |
-| Hợp đồng lớp/phương thức Java | Javadoc ở type, interface, public method | Người gọi thư viện và người bảo trì |
-| Hợp đồng HTTP, schema, mã lỗi | OpenAPI hoặc tài liệu API có phiên bản | Client API, backend |
-| Bất biến dữ liệu và sở hữu cập nhật | Tài liệu mô hình, ràng buộc schema, mã bảo vệ | Người thiết kế dữ liệu, lập trình viên |
-| Quyết định kiến trúc khó thay đổi | ADR (*Architecture Decision Record*) | Nhóm thay đổi kiến trúc |
-| Quy trình khôi phục sau lỗi | Runbook và sơ đồ trạng thái | Người vận hành và ứng trực |
-| Bằng chứng triển khai đáp ứng hợp đồng | Unit, integration, contract, end-to-end tests | Nhóm phát triển, reviewer |
+| Business purpose and rules | Specification, acceptance criteria | Product owner, QA, developers |
+| Java class/method contract | Javadoc on types, interfaces, public methods | Library callers and maintainers |
+| HTTP contract, schemas, error codes | OpenAPI or versioned API docs | API clients, backend |
+| Data invariants and update ownership | Data model docs, schema constraints, guard code | Data designers, developers |
+| Hard-to-reverse architectural decisions | ADR (*Architecture Decision Record*) | Architecture change teams |
+| Failure recovery procedures | Runbooks and state diagrams | Operations and on-call responders |
+| Evidence implementation satisfies contract | Unit, integration, contract, end-to-end tests | Development team, reviewers |
 
-Tài liệu có thể **liên kết** tới quy tắc chuẩn thay vì sao chép nguyên văn nhiều nơi. Tuy nhiên, Javadoc của một API công khai vẫn nên nói đủ những điều bên gọi cần ngay lúc sử dụng, nhất là tiền điều kiện, loại kết quả, hậu quả khi lỗi và giới hạn đồng thời.
+Documentation can **link** to canonical rules instead of copying them verbatim in multiple places. Still, Javadoc on a public API should state enough of what callers need right at the point of use, especially preconditions, result types, failure consequences, and concurrency limits.
 
-### 7.1. Ghi quyết định và lý do, không chỉ mô tả hiện trạng
+### 7.1. Record Decisions and Rationale, Not Just Current State
 
-Ví dụ một API cũ trả `PENDING_REVIEW` cho đơn đã được duyệt nhưng chưa phát hành chứng từ. Tên trạng thái nghe không trực quan, nhưng có thể tồn tại vì client phiên bản cũ đang phụ thuộc vào nó. Một ghi chú hữu ích là:
+For example, a legacy API returns `PENDING_REVIEW` for orders that are approved but have not yet had documents issued. The status name sounds unintuitive, yet may exist because older client versions depend on it. A helpful note is:
 
 ```text
-Quy tắc tương thích C-12:
-API v1 tiếp tục trả PENDING_REVIEW khi đơn đã được duyệt
-nhưng chưa phát hành chứng từ.
+Compatibility Rule C-12:
+API v1 continues to return PENDING_REVIEW when an order is approved
+but documents have not yet been issued.
 
-Lý do: giữ tương thích với client v1.
-Phạm vi hiệu lực: chỉ API v1.
-Điểm xem lại: khi kết thúc hỗ trợ v1.
-Nguồn quyết định: tài liệu đã được phê duyệt.
+Reason: maintain compatibility with v1 clients.
+Effective scope: API v1 only.
+Revisit trigger: when v1 support ends.
+Decision source: approved documentation.
 ```
 
-Đây là **ví dụ giả định về cách ghi một quyết định**, không khẳng định có hệ thống thực nào đã duyệt quy tắc này. Nội dung quan trọng là **vì sao khác biệt tồn tại**, **ở đâu nó áp dụng** và **khi nào được thay**.
+This is a **hypothetical example of how to record a decision**, not a claim that any real system has approved this rule. What matters is **why the quirk exists**, **where it applies**, and **when it may be changed**.
 
-### 7.2. Không ép mọi hàm phải có chú thích dài
+### 7.2. Do Not Force Every Method to Have Long Comments
 
-Một hàm private nhỏ có tên chính xác và hợp đồng đã hiển nhiên trong ngữ cảnh thường không cần khối tài liệu dài hơn thân hàm. Ngược lại, một lệnh thu tiền công khai, một thao tác thay đổi dữ liệu hay một API được nhiều client dùng cần có hợp đồng đủ để người gọi quyết định an toàn.
+A small private method with a precise name and an obvious contract within context rarely needs a doc block longer than its body. Conversely, a public payment-capture command, a data-mutating operation, or an API shared across many clients needs enough contract detail for callers to make safe decisions.
 
-Nên ưu tiên tài liệu cho những phần có **ngữ nghĩa nghiệp vụ, điều kiện biên, trạng thái, tác dụng phụ, yêu cầu đồng thời và rủi ro tương thích**. Tài liệu phải giảm công sức suy đoán, không tạo thêm văn bản phải đọc mà không có thông tin mới.
+Prioritize documentation for areas with **business semantics, boundary conditions, states, side effects, concurrency requirements, and compatibility risks**. Documentation should reduce guesswork, not create extra text to read that carries no new information.
 
-## 8. Tránh những lời hứa không được kiểm chứng
+## 8. Avoid Unverified Promises
 
-### 8.1. Viết mốc biên chính xác
+### 8.1. State Boundary Values Precisely
 
-“Đơn lớn hơn 500.000 VND” và “đơn từ 500.000 VND” dẫn đến hai phép so sánh khác nhau. Nếu quy tắc chính thức là `amountDueVnd >= 500_000`, ghi rõ **đúng 500.000 cũng hợp lệ**, và số tiền đang được đo trước hay sau giảm giá.
+"Orders greater than 500,000 VND" and "orders from 500,000 VND" lead to two different comparisons. If the official rule is `amountDueVnd >= 500_000`, explicitly state **exactly 500,000 is also valid**, and whether the amount is measured before or after discounts.
 
-### 8.2. Đừng suy ngược đặc tả từ mã đang chạy
+### 8.2. Do Not Reverse-Engineer Specs From Running Code
 
-Nếu triển khai hiện dùng `>`, không nên chép nguyên hành vi đó vào Javadoc rồi coi là bằng chứng yêu cầu nghiệp vụ đúng. Cần xác nhận từ nguồn có thẩm quyền. Tài liệu phản ánh **hợp đồng đã được quyết định**, không chỉ phản ánh trạng thái tạm thời của code.
+If the current implementation uses `>`, do not copy that behavior straight into Javadoc and treat it as proof of the right business requirement. Confirm with an authoritative source. Documentation reflects **the decided contract**, not just a temporary state of the code.
 
-### 8.3. Tuyên bố đồng thời phải có phạm vi
+### 8.3. Concurrency Claims Must Be Scoped
 
-Câu “thread-safe” thường chưa đủ. Nên ghi “các phương thức của cùng instance được đồng bộ” hoặc “thao tác cập nhật trong transaction DB bảo vệ cập nhật có điều kiện” nếu đúng. Ngay cả nhiều phương thức thread-safe cũng không tự bảo đảm rằng **chuỗi hai lời gọi riêng lẻ** là nguyên tử.
+Saying "thread-safe" is rarely enough. State "methods on the same instance are synchronized" or "updates inside a DB transaction guard conditional writes" if true. Even multiple thread-safe methods do not automatically guarantee that **a sequence of two separate calls** is atomic.
 
-### 8.4. Ngoại lệ không tự giải thích tác dụng phụ
+### 8.4. Exceptions Do Not Automatically Explain Side Effects
 
-Một `IOException` có thể xuất hiện sau khi đã ghi một phần dữ liệu. Một timeout có thể xuất hiện sau khi server đã commit. Cần ghi trạng thái và cách phục hồi hoặc tra cứu, không chỉ danh sách tên exception.
+An `IOException` may occur after partially writing data. A timeout may occur after the server has committed. Document remaining state and how to recover or query, not just a list of exception names.
 
-### 8.5. Ghi điều kiện thay đổi tài liệu
+### 8.5. Note Conditions That Change Documentation
 
-Khi đổi ý nghĩa `false` thành ngoại lệ, đổi field JSON hoặc thay all-or-nothing bằng kết quả một phần, đó là thay đổi hợp đồng dù tên phương thức giữ nguyên. Cần xem xét versioning, tương thích client, tài liệu và kiểm thử hồi quy.
+Changing `false` to an exception, altering a JSON field, or replacing all-or-nothing with partial results are all contract changes even if the method name stays the same. Review versioning, client compatibility, documentation, and regression tests.
 
-## 9. Quy trình cập nhật tài liệu cùng code
+## 9. Process for Updating Documentation Alongside Code
 
 ```mermaid
 flowchart TD
-    A["Phát hiện yêu cầu hoặc lỗi"] --> B["Xác định quy tắc và người sở hữu"]
-    B --> C{"Đặc tả đã rõ và nhất quán?"}
-    C -- "Chưa" --> D["Chốt biên, trạng thái và đường lỗi"]
-    C -- "Rồi" --> E["Cập nhật hợp đồng nguồn"]
+    A["Requirement or bug discovered"] --> B["Identify rule and owner"]
+    B --> C{"Is the spec clear and consistent?"}
+    C -- "No" --> D["Finalize boundaries, states, and failure paths"]
+    C -- "Yes" --> E["Update canonical contract"]
     D --> E
-    E --> F["Đồng bộ Javadoc / API / mô hình liên quan"]
-    F --> G["Sửa mã và kiểm thử hành vi"]
-    G --> H["Review bất biến, thất bại và tương thích"]
-    H --> I["Lưu quyết định và bằng chứng"]
+    E --> F["Sync Javadoc / API / related models"]
+    F --> G["Update code and behavioral tests"]
+    G --> H["Review invariants, failures, and compatibility"]
+    H --> I["Save decision and evidence"]
 ```
 
-**Bước 1 — Xác định thay đổi về nghĩa.** Chỉ đổi tên helper nội bộ có thể không làm đổi API; đổi loại ngoại lệ, thêm trạng thái trung gian hoặc thay phạm vi tác dụng phụ có thể buộc cập nhật hợp đồng.
+**Step 1 — Identify semantic changes.** Merely renaming an internal helper may not change the API; changing exception types, adding intermediate states, or altering side-effect scope may require contract updates.
 
-**Bước 2 — Chốt trường hợp chưa rõ.** Hỏi người phụ trách nghiệp vụ về ngưỡng, đơn vị, tính hợp lệ, tình huống từ chối và kết quả khi lỗi. Tránh tự điền khoảng trống bằng suy đoán.
+**Step 2 — Resolve ambiguities.** Ask the business owner about thresholds, units, validity, rejection cases, and failure outcomes. Avoid filling gaps with guesswork.
 
-**Bước 3 — Sửa tại nguồn chuẩn và ranh giới sử dụng.** Cập nhật đặc tả, Javadoc, OpenAPI hoặc schema ở nơi cần thiết. Với tệp được sinh tự động, sửa nguồn đầu vào thay vì sửa tay tệp sinh ra.
+**Step 3 — Edit at the canonical source and usage boundaries.** Update specs, Javadoc, OpenAPI, or schemas where needed. For auto-generated files, edit the input source rather than hand-editing generated output.
 
-**Bước 4 — Bổ sung kiểm thử theo hợp đồng.** Mỗi quy tắc quan trọng nên có ca thành công, biên, từ chối và trạng thái sau lỗi. Nếu liên quan DB/mạng, bổ sung kiểm thử tích hợp và đối soát tương ứng.
+**Step 4 — Add contract-based tests.** Every key rule should have success, boundary, rejection, and post-failure state cases. If DB/network is involved, add corresponding integration and reconciliation tests.
 
-**Bước 5 — Kiểm tra tương thích.** Đổi từ `false` sang ném `IllegalStateException` có thể làm client cũ lỗi, dù nội bộ trông “sạch hơn”. Cần quyết định có cần phiên bản, deprecation hoặc giai đoạn chuyển đổi.
+**Step 5 — Check compatibility.** Changing from `false` to throwing `IllegalStateException` can break old clients, even if internals look "cleaner". Decide whether versioning, deprecation, or a migration phase is needed.
 
-### 9.1. Checklist review một API công khai
+### 9.1. Review Checklist for a Public API
 
-| Câu hỏi | Đã đủ rõ khi... |
+| Question | Clear Enough When... |
 | --- | --- |
-| Ý nghĩa và đơn vị | Người đọc hiểu đầu vào/đầu ra đại diện gì |
-| Tiền điều kiện | Miền hợp lệ, `null` và ràng buộc giữa tham số được nêu |
-| Hậu điều kiện thành công | Viết được assertion từ lời hứa |
-| Bất biến | Có điều kiện, phạm vi, chủ sở hữu, điểm bảo đảm |
-| Đường từ chối | Phân biệt dữ liệu sai, thiếu điều kiện và lỗi hệ thống |
-| Trạng thái sau lỗi | Biết còn nguyên, thành công một phần hay chưa rõ |
-| Đồng thời và retry | Phạm vi atomicity, thread safety và idempotency minh bạch |
-| Tác dụng phụ | Nêu điều kiện ghi DB, gửi mạng, email và sự kiện |
-| Giới hạn | Ghi điều API **không** hứa nếu dễ gây hiểu lầm |
-| Truy vết | Có nguồn yêu cầu và kiểm thử tương ứng |
-| Vòng đời tài liệu | Biết nơi cần cập nhật khi quy tắc thay đổi |
+| Meaning and units | Readers understand what inputs/outputs represent |
+| Preconditions | Valid ranges, `null` handling, and cross-parameter constraints are stated |
+| Success postconditions | Assertions can be written directly from the promise |
+| Invariants | Has condition, scope, owner, and guarantee points |
+| Rejection paths | Distinguishes bad data, unmet conditions, and system failures |
+| State after failure | Clear whether intact, partially succeeded, or unknown |
+| Concurrency and retry | Atomicity scope, thread safety, and idempotency are transparent |
+| Side effects | States DB writes, network calls, emails, and event emissions |
+| Limits | Notes what the API does **not** promise if easily misunderstood |
+| Traceability | Links to requirement source and corresponding tests |
+| Document lifecycle | Clear where to update when rules change |
 
-Checklist giúp review có hệ thống chứ không yêu cầu mọi getter phải có hàng chục dòng Javadoc.
+The checklist structures reviews systematically rather than demanding dozens of Javadoc lines on every getter.
 
-## 10. Bài tập vận dụng
+## 10. Applied Exercise
 
-Một ví điểm thưởng cung cấp API `redeem(customerId, points, requestId)` với quy tắc giả định đã được xác nhận:
+A loyalty points wallet provides the API `redeem(customerId, points, requestId)` with confirmed hypothetical rules:
 
-- `customerId` phải tồn tại, `points > 0`.
-- Điểm khả dụng phải đủ để đổi; số dư điểm không âm.
-- Khi thành công, điểm khả dụng giảm đúng `points` và tạo bản ghi đổi quà.
-- Khi không đủ điểm, không tạo bản ghi đổi quà, không trừ điểm.
-- Cùng `requestId` với cùng nội dung không được thực hiện tác dụng phụ hai lần.
-- Client có thể mất phản hồi sau khi server commit.
+- `customerId` must exist, `points > 0`.
+- Available points must be sufficient to redeem; point balance must be non-negative.
+- On success, available points decrease by `points` and a redemption record is created.
+- When points are insufficient, no redemption record is created and no points are deducted.
+- The same `requestId` with the same payload must not apply side effects twice.
+- The client may lose the response after the server commits.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết hợp đồng gồm đầu vào, hậu điều kiện thành công, kết quả không đủ điểm và hành vi với đầu vào không hợp lệ.
-2. Đề xuất **hai bất biến**: một về số dư, một về tính duy nhất của yêu cầu đổi điểm. Nêu nơi sở hữu và phạm vi.
-3. Lập ma trận ít nhất **sáu trường hợp**: thành công, thiếu điểm, `points = 0`, khách không tồn tại, hai yêu cầu tranh chấp số điểm cuối, timeout sau commit.
-4. Với từng trường hợp, ghi phản hồi có ý nghĩa, trạng thái còn lại và hành động tiếp theo an toàn của client.
-5. Đặt tên ít nhất ba unit test và hai integration/contract test để chứng minh quy tắc dưới DB và nhiều lời gọi đồng thời.
-6. Nếu API cũ ném `IllegalStateException` khi thiếu điểm, API mới muốn trả `INSUFFICIENT_POINTS`, hãy mô tả ảnh hưởng tới hợp đồng và khả năng tương thích.
+1. Write the contract including inputs, success postconditions, insufficient-points outcome, and behavior for invalid inputs.
+2. Propose **two invariants**: one on balance, one on redemption request uniqueness. State owner and scope.
+3. Build a matrix of at least **six cases**: success, insufficient points, `points = 0`, non-existent customer, two requests competing for the last points, timeout after commit.
+4. For each case, record a meaningful response, remaining state, and safe client next action.
+5. Name at least three unit tests and two integration/contract tests to prove the rules under a DB and concurrent calls.
+6. If the old API threw `IllegalStateException` on insufficient points and the new API wants to return `INSUFFICIENT_POINTS`, describe the impact on the contract and compatibility.
 
-**Hướng tự đối chiếu:** thiếu điểm là từ chối đã biết, trạng thái phải giữ nguyên theo hợp đồng; timeout sau commit là **chưa biết từ phía client**, không được tự suy thành từ chối. Tính duy nhất theo `requestId` cần được bảo vệ bằng cơ chế bền vững và cập nhật nguyên tử thích hợp. Một `if` trong Java trước lệnh ghi DB không tự bảo đảm hai yêu cầu cạnh tranh không cùng đổi số điểm cuối.
+**Self-check guidance:** insufficient points is a known rejection where state must stay unchanged per contract; timeout after commit is **unknown from the client's side** and must not be assumed to be a rejection. Uniqueness by `requestId` must be protected by durable persistence and an appropriate atomic update. A Java `if` before a DB write does not by itself prevent two competing requests from spending the same remaining points.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Hợp đồng** cho biết điều bên gọi được phép dựa vào: đầu vào, kết quả, hậu điều kiện và tác dụng phụ.
-- **Bất biến** nêu quan hệ phải giữ, thời điểm, phạm vi và thành phần chịu trách nhiệm.
-- **Trường hợp lỗi** cần điều kiện, kết quả, trạng thái sau lỗi và cách xử lý tiếp; tên exception đơn thuần chưa đủ.
-- **Javadoc, tài liệu nghiệp vụ, OpenAPI và kiểm thử có vai trò khác nhau** nhưng cần cùng diễn đạt một ý nghĩa.
-- **Tài liệu tốt diễn đạt lời hứa và lý do**, không phải chép lại mọi dòng mã.
-- **Thay đổi hành vi công khai đòi hỏi kiểm tra tài liệu và tương thích**, ngay cả khi tên phương thức không đổi.
+- **Contracts** state what callers may rely on: inputs, results, postconditions, and side effects.
+- **Invariants** specify relationships that must hold, timing, scope, and the responsible component.
+- **Failure cases** require conditions, results, post-failure state, and follow-up handling; exception names alone are not enough.
+- **Javadoc, business specs, OpenAPI, and tests have distinct roles** yet must express the same meaning.
+- **Good documentation expresses promises and rationale**, not a transcription of every line of code.
+- **Public behavior changes require checking documentation and compatibility**, even when the method name stays the same.
 
-Mục tiêu của tài liệu không phải hứa phần mềm sẽ không bao giờ gặp lỗi. Mục tiêu là để người đọc biết **đâu là điều được bảo đảm, đâu là giới hạn của bảo đảm và phải làm gì khi thao tác không hoàn tất như mong muốn**. Khi các quy tắc ấy được ghi rõ và giữ đồng bộ với kiểm thử, mã nguồn trở nên dễ sử dụng đúng và dễ thay đổi an toàn hơn.
+The goal of documentation is not to promise the software will never fail. The goal is for readers to know **what is guaranteed, where the guarantees end, and what to do when an operation does not complete as intended**. When those rules are stated clearly and kept in sync with tests, source code becomes easier to use properly and safer to change.

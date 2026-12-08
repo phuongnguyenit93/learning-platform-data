@@ -1,65 +1,65 @@
-# Điều tiết client chậm khi phát thông điệp tới nhiều kết nối WebSocket trong Netty
+# Throttling Slow Clients When Broadcasting Messages to Many WebSocket Connections in Netty
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong hệ thống WebSocket, một máy chủ thường **phát cùng một sự kiện tới hàng trăm hoặc hàng nghìn kết nối**: bảng giá, trạng thái trận đấu, log theo thời gian thực, thông báo hoặc dữ liệu của dashboard. Các client không tiêu thụ dữ liệu với cùng tốc độ. Một thiết bị có mạng yếu, tab trình duyệt bị treo hoặc kết nối TCP tạm nghẽn có thể nhận chậm hơn tốc độ phát của server.
+In WebSocket systems, a server frequently **broadcasts the same event to hundreds or thousands of connections**: price feeds, match state, real-time logs, notifications, or dashboard updates. Clients do not consume data at the same speed. A device on a weak network, a frozen browser tab, or a temporarily congested TCP connection can read slower than the server's broadcast rate.
 
-Nếu ứng dụng tiếp tục `writeAndFlush()` không giới hạn, các thông điệp dành cho client chậm sẽ tích lũy trong hàng đợi outbound, làm tăng bộ nhớ, độ trễ và nguy cơ ảnh hưởng các kết nối khác.
+If the application keeps calling `writeAndFlush()` without bounds, messages destined for slow clients pile up in outbound queues, raising memory usage, latency, and the risk of impacting other connections.
 
-Bài này thuộc chương **WebSocket** của module **RUNTIME_NETWORK_ENGINE_NETTY**: xây dựng client/server mạng bất đồng bộ bằng Netty, vận dụng `Channel`, `EventLoop`, `ByteBuf`, reference counting, backpressure, pipeline và kiểm thử. Sau bài học, bạn có thể:
+This lesson belongs to the **WebSocket** chapter of the **`RUNTIME_NETWORK_ENGINE_NETTY`** module: building asynchronous network clients/servers with Netty using `Channel`, `EventLoop`, `ByteBuf`, reference counting, backpressure, pipelines, and testing. After this lesson, you will be able to:
 
-- Giải thích dòng dữ liệu từ một producer tới nhiều kết nối WebSocket và nơi backlog phát sinh.
-- Dùng `Channel.isWritable()`, `WriteBufferWaterMark` và sự kiện `channelWritabilityChanged()` đúng mục đích.
-- Thiết kế hàng đợi có giới hạn cho **từng client**, với chính sách rõ ràng khi một client quá chậm.
-- Phát message bất đồng bộ, giữ thứ tự trên từng kết nối, không chặn `EventLoop` và không rò `ByteBuf`.
-- Phân biệt việc ghi được vào Netty, ghi tới socket và việc ứng dụng ở phía client thực sự xử lý thành công.
-- Kiểm thử/giám sát backpressure và tính toán ngân sách bộ nhớ toàn dịch vụ.
+- Explain the data flow from one producer to many WebSocket connections and where backlogs form.
+- Use `Channel.isWritable()`, `WriteBufferWaterMark`, and the `channelWritabilityChanged()` event for their intended purpose.
+- Design a **per-client bounded queue** with an explicit policy when a client becomes too slow.
+- Broadcast messages asynchronously while preserving per-connection order, avoiding blocking the `EventLoop`, and preventing `ByteBuf` leaks.
+- Distinguish writing into Netty, writing to the socket, and the client application actually processing the message successfully.
+- Test/monitor backpressure and compute service-wide memory budgets.
 
-## 2. Vì sao một client chậm có thể gây hại?
+## 2. Why Can a Single Slow Client Cause Harm?
 
-Giả sử một server nhận dữ liệu mới 100 lần/giây và mỗi lần tạo một WebSocket message 8 KiB để phát cho 5.000 client.
+Suppose a server receives new updates 100 times/second and builds an 8 KiB WebSocket message each time to broadcast to 5,000 clients.
 
-Nếu một client chỉ tiêu thụ được 100 KiB/giây, trong khi server cố gửi tới client đó khoảng 800 KiB/giây, tốc độ tồn đọng xấp xỉ:
+If one client can only consume 100 KiB/second while the server attempts to send ~800 KiB/second to it, the backlog growth rate is roughly:
 
 ```text
-Tốc độ backlog ≈ 800 KiB/s − 100 KiB/s = 700 KiB/s
+Backlog rate ≈ 800 KiB/s − 100 KiB/s = 700 KiB/s
 
-Sau 60 giây ≈ 42.000 KiB ≈ 41 MiB
+After 60 seconds ≈ 42,000 KiB ≈ 41 MiB
 ```
 
-Đây mới là một client. Khi nhiều client chậm đồng thời, tổng bộ nhớ có thể tăng nhanh. Việc server gọi `writeAndFlush()` thành công **không chứng minh rằng client đọc kịp**: lệnh ghi bất đồng bộ có thể được đưa vào bộ đệm trước khi dữ liệu rời khỏi máy chủ.
+That is just a single client. When many clients slow down together, total memory can climb rapidly. A server's `writeAndFlush()` succeeding **does not prove the client is keeping up**: asynchronous writes can be buffered locally before data ever leaves the host.
 
 ```mermaid
 flowchart LR
-    P[Producer sự kiện] --> F[Fanout/Broadcaster]
-    F --> A[Channel A - nhanh]
-    F --> B[Channel B - chậm]
-    F --> C[Channel C - mất kết nối]
-    A --> OA[Backlog thấp]
-    B --> OB[Backlog tăng]
-    C --> OC[Phát hiện lỗi/đóng]
-    OB --> D[Giới hạn queue và chính sách slow client]
+    P[Event producer] --> F[Fanout/Broadcaster]
+    F --> A[Channel A - fast]
+    F --> B[Channel B - slow]
+    F --> C[Channel C - disconnected]
+    A --> OA[Low backlog]
+    B --> OB[Growing backlog]
+    C --> OC[Error/close detected]
+    OB --> D[Queue cap & slow-client policy]
 ```
 
-**Nguyên tắc thiết kế:** mỗi kết nối có trạng thái và giới hạn outbound riêng, để client B không giữ vô hạn dữ liệu hoặc khiến client A phải chờ.
+**Design principle:** each connection maintains its own outbound state and limits, so client B neither buffers data unboundedly nor forces client A to wait.
 
-### 2.1. Các lớp bộ đệm khác nhau
+### 2.1. Distinct Buffer Layers
 
-| Lớp | Có thể chứa gì? | Ai điều khiển? |
+| Layer | What can it hold? | Who controls it? |
 | --- | --- | --- |
-| Nguồn sự kiện | Sự kiện mới chưa fanout | Producer, broker, stream processor |
-| Hàng đợi ứng dụng theo client | Message đang chờ quyền ghi vào `Channel` | Ứng dụng; phải đặt giới hạn |
-| Netty outbound buffer | Các write đã nhận nhưng chưa được xử lý hết bởi transport | Netty; theo dõi qua writability/watermark |
-| TLS, encoder và tầng vận chuyển | Dữ liệu sau xử lý giao thức, có thể có buffer riêng | Pipeline và transport |
-| TCP send buffer/đường truyền | Byte chờ OS và mạng chuyển đi | TCP/OS |
+| Event source | New events before fanout | Producer, broker, stream processor |
+| Per-client application queue | Messages awaiting permission to write to `Channel` | Application; must enforce limits |
+| Netty outbound buffer | Writes accepted yet not fully drained by transport | Netty; observed via writability/watermarks |
+| TLS, encoder, and transport | Protocol-processed data, potentially with own buffers | Pipeline and transport |
+| TCP send buffer / wire | Bytes awaiting OS and network transmission | TCP/OS |
 
-Một giới hạn ở Netty **không tự giới hạn** queue do ứng dụng tạo, số tác vụ đang chờ trong `EventLoop` hoặc mọi bộ đệm bên ngoài Netty.
+A limit inside Netty **does not automatically bound** application-created queues, pending tasks queued on an `EventLoop`, or buffers outside Netty.
 
-## 3. Cơ chế backpressure outbound của Netty
+## 3. Netty's Outbound Backpressure Mechanism
 
-Netty cung cấp `WriteBufferWaterMark` gồm hai mốc: `low` và `high`. Khi lượng byte đang chờ ghi trong outbound buffer tăng vượt mốc cao, `Channel.isWritable()` có thể chuyển thành `false`. Khi lượng byte giảm xuống dưới mốc thấp, channel có thể trở về `true`, đồng thời pipeline nhận sự kiện thay đổi khả năng ghi.
+Netty provides `WriteBufferWaterMark` with two thresholds: `low` and `high`. When pending bytes in the outbound buffer exceed the high mark, `Channel.isWritable()` can flip to `false`. When pending bytes drop below the low mark, the channel can return to `true`, and the pipeline receives a writability-changed event.
 
-Ví dụ:
+Example:
 
 ```java
 import io.netty.channel.WriteBufferWaterMark;
@@ -69,71 +69,71 @@ channel.config().setWriteBufferWaterMark(
 );
 ```
 
-- `low = 32 KiB`: mốc để khôi phục khả năng ghi sau thời gian bị chặn.
-- `high = 128 KiB`: mốc cảnh báo backlog outbound đang cao.
-- Hai mốc tạo **hysteresis**, tránh chuyển trạng thái liên tục khi số byte dao động sát một ngưỡng.
+- `low = 32 KiB`: threshold to resume writability after being blocked.
+- `high = 128 KiB`: warning threshold that outbound backlog is high.
+- The two thresholds create **hysteresis**, preventing rapid state flapping when byte counts hover near one mark.
 
-`WriteBufferWaterMark` là **ngưỡng điều tiết**, không phải giới hạn cứng toàn bộ bộ nhớ. Một message lớn hoặc dữ liệu ở các tầng khác vẫn có thể khiến mức sử dụng thực tế vượt ngưỡng.
+`WriteBufferWaterMark` is a **throttling signal**, not a hard cap on all memory. A single huge message or data sitting in other layers can still push actual usage beyond the watermark.
 
-Các API cần nhớ:
+Key APIs to remember:
 
-| API/sự kiện | Cách dùng |
+| API / event | Usage |
 | --- | --- |
-| `channel.isWritable()` | Có nên tiếp tục đưa thêm data frame vào outbound buffer lúc này? |
-| `channelWritabilityChanged(ctx)` | Nhận tín hiệu channel có thể ghi lại để tiếp tục drain queue |
-| `channel.bytesBeforeUnwritable()` | Tham khảo dung lượng outbound còn lại trước khi chạm ngưỡng không ghi được |
-| `channel.bytesBeforeWritable()` | Tham khảo số byte cần giải phóng trước khi có thể ghi lại |
-| `ChannelFuture` của `write()/writeAndFlush()` | Nhận kết quả bất đồng bộ của thao tác ghi trong Netty |
-| `channel.config().setAutoRead(false)` | Tạm ngừng đọc inbound; **không** giải quyết riêng backlog outbound khi broadcast |
+| `channel.isWritable()` | Should we continue pushing more data frames into the outbound buffer right now? |
+| `channelWritabilityChanged(ctx)` | Signals that the channel is writable again so queue draining can resume |
+| `channel.bytesBeforeUnwritable()` | Advisory remaining outbound capacity before hitting unwritable threshold |
+| `channel.bytesBeforeWritable()` | Advisory bytes needing to drain before becoming writable again |
+| `ChannelFuture` from `write()/writeAndFlush()` | Receives the asynchronous outcome of the Netty write operation |
+| `channel.config().setAutoRead(false)` | Pauses inbound reads; does **not** solve outbound broadcast backlogs on its own |
 
-Khi `isWritable() == false`, `write()` **không tự bị từ chối**. Nếu tiếp tục ghi bất chấp trạng thái này, ứng dụng vẫn có thể làm bộ đệm tăng lên. Vì vậy phải tự đặt chính sách điều tiết.
+When `isWritable() == false`, `write()` **is not automatically rejected**. If the application keeps writing anyway, buffers will continue growing. You must enforce your own throttling policy.
 
-### 3.1. Đừng chờ `ChannelFuture` theo kiểu blocking
+### 3.1. Do Not Wait Synchronously on ChannelFuture
 
-Sai trong `EventLoop`:
+Wrong inside an `EventLoop`:
 
 ```java
-// KHÔNG thực hiện trong handler Netty:
+// DO NOT do this inside a Netty handler:
 channel.writeAndFlush(frame).sync();
 ```
 
-Thao tác đồng bộ như `sync()`/`await()` trong EventLoop có thể gây deadlock hoặc chặn luồng xử lý của nhiều kết nối. Thay vào đó:
+Blocking operations like `sync()`/`await()` on the EventLoop can deadlock or stall the thread serving many connections. Instead:
 
 ```java
 channel.writeAndFlush(frame)
        .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ```
 
-`ChannelFuture` hoàn tất thành công nghĩa là thao tác ghi đã hoàn thành ở mức Netty/transport tương ứng. Nó **không phải xác nhận ứng dụng client đã đọc, hiển thị hoặc lưu message**. Nếu cần bảo đảm xử lý nghiệp vụ, thiết kế cơ chế ACK và replay riêng ở tầng ứng dụng.
+`ChannelFuture` completing successfully means the write succeeded at the corresponding Netty/transport layer. It **is not confirmation that the client application read, displayed, or persisted the message**. If business delivery guarantees are needed, design separate application-layer ACKs and replay mechanisms.
 
-## 4. Chọn chính sách cho client chậm trước khi viết code
+## 4. Choose a Slow-Client Policy Before Writing Code
 
-Không phải mọi luồng WebSocket đều cần cùng một mức bảo đảm giao hàng.
+Not every WebSocket stream requires the same delivery guarantees.
 
-| Dữ liệu | Chính sách phù hợp | Lý do |
+| Data | Appropriate policy | Rationale |
 | --- | --- | --- |
-| Giá thị trường hoặc trạng thái dashboard chỉ cần giá trị mới nhất | Gộp các cập nhật theo key, thay bản cũ bằng bản mới | Tránh gửi thông tin đã hết giá trị |
-| Telemetry/biểu đồ thời gian thực mang tính best-effort | Bỏ cập nhật cũ hoặc lấy mẫu, có đếm số lần bỏ | Giữ độ trễ thấp, kiểm soát bộ nhớ |
-| Chat, trạng thái đặt hàng, thông báo quan trọng | Giới hạn queue; nếu quá tải thì đóng kết nối, yêu cầu đồng bộ lại | Không được âm thầm làm mất một phần lịch sử có thứ tự |
-| Dữ liệu bắt buộc giao đủ | Lưu bền vững, offset/sequence, ACK, reconnect/replay | WebSocket/TCP tự nó không xác nhận xử lý tại ứng dụng |
+| Market prices or dashboard state needing only latest value | Coalesce updates by key, replacing stale entries with newest | Avoids sending obsolete data |
+| Best-effort real-time telemetry/charts | Drop older updates or sample, counting drops | Keeps latency low, bounds memory |
+| Chat, order status, critical notifications | Bound queue; on overflow, close connection and require resync | Must not silently drop pieces of an ordered history |
+| Mandatory guaranteed delivery | Durable storage, offset/sequence, ACK, reconnect/replay | WebSocket/TCP alone does not confirm app processing |
 
-Trong ví dụ triển khai bên dưới, ta chọn chính sách **đóng client quá chậm** khi queue chạm giới hạn. Chính sách này dễ kiểm tra, bảo vệ các client khác và tránh gây nhầm lẫn về thứ tự message. Khi đóng, client có thể kết nối lại và lấy trạng thái mới hoặc replay theo thiết kế ứng dụng.
+In the implementation example below, we choose the **close overly slow clients** policy when the queue hits its cap. This policy is easy to test, protects healthy clients, and avoids message-ordering ambiguity. Upon closure, the client can reconnect and fetch current state or replay per application design.
 
-Nếu chọn drop/coalesce, phải làm trên **message nghiệp vụ hoàn chỉnh**, không tùy ý bỏ một `ContinuationWebSocketFrame` giữa chuỗi frame đã phát. Bỏ mảnh giữa có thể làm hỏng một WebSocket message.
+If choosing drop/coalesce, operate on **complete business messages**—never drop a random `ContinuationWebSocketFrame` mid-sequence. Dropping a middle fragment corrupts the WebSocket message.
 
-## 5. Kiến trúc fanout có giới hạn cho từng kết nối
+## 5. Bounded Per-Connection Fanout Architecture
 
-Một broadcaster tin cậy nên có ba tầng:
+A reliable broadcaster should have three layers:
 
-1. **Producer/fanout:** chuẩn bị payload một lần, chuyển tới từng subscriber mà không gọi I/O blocking.
-2. **Hàng đợi theo client:** giữ các message chờ, đếm cả **byte và số message**; từ chối quá tải trước khi tạo thêm frame/`ByteBuf`.
-3. **Outbound Netty:** chỉ `write` khi channel còn writable; `flush` theo lô; tiếp tục khi có `channelWritabilityChanged`.
+1. **Producer/fanout:** prepare the payload once and dispatch to subscribers without blocking I/O.
+2. **Per-client queue:** buffer pending messages while counting **both bytes and message count**; reject overload before allocating more frames/`ByteBuf`s.
+3. **Netty outbound:** `write` only while the channel is writable; `flush` in batches; resume on `channelWritabilityChanged`.
 
-Điểm tinh tế là producer có thể chạy trên luồng **khác** `EventLoop`. Nếu chỉ kiểm tra và thêm queue sau khi đã gửi `eventLoop().execute()`, hàng triệu tác vụ đang chờ có thể tích lũy **trước** khi bộ đếm queue được cập nhật. Giải pháp: **đặt chỗ quota ngay tại thời điểm nhận message**, rồi mới lập lịch thao tác trên EventLoop.
+A subtle pitfall is that the producer may run on a thread **other than** the `EventLoop`. If you only check and enqueue after submitting `eventLoop().execute()`, millions of pending runnables can pile up **before** queue counters update. Solution: **reserve quota at message submission time**, then schedule the EventLoop task.
 
-### 5.1. Quản lý quota của một client
+### 5.1. Managing One Client's Quota
 
-Ví dụ Netty 4.1 sau giới hạn: payload tối đa 32 KiB, tối đa 256 KiB hoặc 128 message đang chờ xử lý theo client. Kích thước và hạn mức chỉ là giá trị minh họa, cần đo theo lưu lượng thực tế.
+The Netty 4.1 example below limits: max payload 32 KiB, max 256 KiB or 128 pending messages per client. Sizes and limits are illustrative and must be tuned against real traffic.
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -165,7 +165,7 @@ final class ClientMailbox {
         this.channel = channel;
     }
 
-    // Có thể được gọi từ producer thread bất kỳ.
+    // May be called from any producer thread.
     void offer(byte[] immutableUtf8) {
         if (immutableUtf8.length > MAX_MESSAGE_BYTES) {
             throw new IllegalArgumentException("Message exceeds limit");
@@ -195,7 +195,7 @@ final class ClientMailbox {
                     return;
                 }
 
-                // Chỉ EventLoop sở hữu và sửa queue này.
+                // Only the EventLoop owns and mutates this queue.
                 queue.addLast(immutableUtf8);
                 drain();
             });
@@ -205,7 +205,7 @@ final class ClientMailbox {
         }
     }
 
-    // Chỉ gọi trên EventLoop của channel.
+    // Call only on the channel's EventLoop.
     void drain() {
         if (closed || !channel.isActive()) {
             clearQueue();
@@ -219,36 +219,36 @@ final class ClientMailbox {
 
             byte[] payload = queue.removeFirst();
 
-            // Mỗi channel có ByteBuf riêng. Netty sở hữu frame
-            // sau khi write(); không tự release frame đã write.
+            // Each channel gets its own ByteBuf. Netty owns the frame
+            // after write(); do not release a written frame manually.
             TextWebSocketFrame frame = new TextWebSocketFrame(
                 true, 0, Unpooled.copiedBuffer(payload));
 
             channel.write(frame)
                    .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 
-            // Message đã chuyển sang outbound buffer của Netty.
+            // Message moved into Netty's outbound buffer.
             releaseQuota(payload);
             writes++;
         }
 
         if (writes > 0) channel.flush();
 
-        // Nhường EventLoop xử lý tác vụ khác sau mỗi lô.
+        // Yield EventLoop for other tasks after each batch.
         if (!queue.isEmpty() && channel.isWritable()) {
             channel.eventLoop().execute(this::drain);
         }
-        // Nếu chưa writable, chờ channelWritabilityChanged().
+        // If unwritable, wait for channelWritabilityChanged().
     }
 
     void onWritable() {
-        // Gọi từ handler trên cùng EventLoop.
+        // Called from handler on the same EventLoop.
         if (channel.isWritable()) drain();
     }
 
     void onDisconnected() {
-        // Gọi từ handler trên EventLoop; tác vụ offer tới sau
-        // sẽ thấy closed và tự hoàn quota đã đặt chỗ.
+        // Called from handler on EventLoop; late offer tasks
+        // will see closed and return their reserved quota.
         closed = true;
         clearQueue();
     }
@@ -269,28 +269,28 @@ final class ClientMailbox {
 
     private void closeSlowClient() {
         closed = true;
-        // close() an toàn khi gọi từ thread khác EventLoop:
-        // Netty sẽ điều phối thao tác với channel.
+        // close() is safe from non-EventLoop threads:
+        // Netty marshals the operation onto the channel.
         channel.close();
     }
 }
 ```
 
-Giải thích các lựa chọn trong code:
+Design notes on the code:
 
-- `quotaLock` chỉ khóa việc tăng/giảm **bộ đếm ngắn hạn**; không khóa network I/O. Việc kiểm tra **cả byte và số message** tránh trường hợp hàng loạt message rỗng hoặc cực nhỏ vượt giới hạn đếm.
-- `stagedBytes/stagedMessages` bao gồm message **đã được chấp nhận nhưng tác vụ chưa chạy** và message đang nằm trong `queue`. Khi chuyển vào Netty qua `write()`, quota được trả lại; phần đã chuyển tiếp được điều tiết bằng outbound watermarks.
-- Mọi thao tác trên `ArrayDeque` xảy ra ở **EventLoop của chính channel**, không cần đồng bộ bổ sung cho queue.
-- `MAX_WRITES_PER_DRAIN` tránh xử lý hàng nghìn message trong một callback duy nhất. Nếu channel tiếp tục writable, lượt drain tiếp theo được xếp vào EventLoop.
-- `channel.write()` được gom rồi gọi `channel.flush()` một lần cho mỗi lô. Gọi `writeAndFlush()` trên từng message có thể tạo quá nhiều lần flush khi broadcast dày đặc.
-- `Unpooled.copiedBuffer(payload)` tạo dữ liệu outbound riêng cho mỗi client; chuỗi byte `immutableUtf8` chia sẻ giữa các subscriber chỉ được **đọc**, không bị sửa. Khi tối ưu zero-copy phải hiểu rõ reference counting, `retainedDuplicate()` và quyền sở hữu buffer.
-- `ChannelFutureListener.CLOSE_ON_FAILURE` đóng kết nối khi ghi lỗi. Các frame đã giao cho Netty được xử lý/release theo vòng đời outbound của channel. Các payload còn trong queue ứng dụng được dọn qua `onDisconnected()`.
+- `quotaLock` guards only short counter increments/decrements; it never locks around network I/O. Checking **both bytes and message count** stops floods of empty or tiny messages from bypassing limits.
+- `stagedBytes`/`stagedMessages` cover messages **admitted whose task has not yet run** as well as messages sitting in `queue`. Once handed to Netty via `write()`, quota is released; downstream bytes are then governed by outbound watermarks.
+- All operations on `ArrayDeque` run on the **channel's own EventLoop**, needing no extra queue synchronization.
+- `MAX_WRITES_PER_DRAIN` avoids writing thousands of messages in one callback. If the channel stays writable, the next drain batch is scheduled on the EventLoop.
+- `channel.write()` calls are batched and flushed once via `channel.flush()`. Calling `writeAndFlush()` per message can create excessive flushes during dense broadcasts.
+- `Unpooled.copiedBuffer(payload)` gives each client its own outbound data; the `immutableUtf8` array shared across subscribers is **read-only** and never mutated. Zero-copy optimizations require clear mastery of reference counting, `retainedDuplicate()`, and buffer ownership.
+- `ChannelFutureListener.CLOSE_ON_FAILURE` closes the connection on write errors. Frames already handed to Netty are processed/released by the channel's outbound lifecycle. Payloads still in the app queue are cleared in `onDisconnected()`.
 
-**Giới hạn của ví dụ:** queue riêng mới bảo vệ từng client. Hệ thống production còn phải có quota tổng cho toàn máy chủ, chỉ số giám sát, nguồn dữ liệu bền vững nếu cần replay, chính sách lỗi/đóng rõ ràng và kiểm thử race/đứt kết nối. Với payload rất lớn, cần điều tiết ngay ở producer và cân nhắc chia thông điệp hoặc thiết kế streaming.
+**Example limitations:** per-client queues protect only individual connections. Production systems also need node-wide global quotas, observability metrics, durable storage if replay is required, clear error/close policies, and tests for disconnect races. For very large payloads, throttle at the producer and consider message splitting or streaming designs.
 
-### 5.2. Fanout và tích hợp vào pipeline
+### 5.2. Fanout and Pipeline Integration
 
-Một hub lưu danh sách mailbox của các client đã hoàn thành WebSocket handshake:
+A hub maintains the set of mailboxes for clients that completed the WebSocket handshake:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -323,9 +323,9 @@ final class FanoutHub {
 }
 ```
 
-Mỗi lần `broadcast()` chỉ mã hóa UTF-8 một lần. Từng mailbox tạo `TextWebSocketFrame` và `ByteBuf` của mình khi có quyền gửi, tiết kiệm bộ nhớ cho các message đang chờ so với việc tạo toàn bộ outbound frame từ trước.
+Each `broadcast()` encodes UTF-8 once. Each mailbox creates its own `TextWebSocketFrame` and `ByteBuf` only when permitted to send, saving memory on queued messages compared to pre-allocating all outbound frames upfront.
 
-Handler phía server chỉ đăng ký client **sau khi WebSocket handshake thành công**; sự kiện TCP `channelActive()` chưa có nghĩa là kết nối đã được nâng cấp lên WebSocket:
+The server handler registers the client **only after the WebSocket handshake completes**; TCP `channelActive()` does not mean the connection has upgraded to WebSocket:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -378,9 +378,9 @@ final class SubscriberHandler extends ChannelInboundHandlerAdapter {
 }
 ```
 
-Đặt handler này **sau** `WebSocketServerProtocolHandler` để nhận sự kiện handshake. Mỗi `Channel` phải nhận **một instance `SubscriberHandler` riêng**, vì handler giữ field `mailbox`; không dùng `@Sharable` cho handler dạng này.
+Place this handler **after** `WebSocketServerProtocolHandler` so it receives the handshake event. Each `Channel` must receive **a separate `SubscriberHandler` instance**, since it holds the `mailbox` field; never use `@Sharable` on handlers like this.
 
-Ví dụ khởi tạo pipeline ở server:
+Server pipeline initialization example:
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -412,155 +412,155 @@ final class WsInitializer extends ChannelInitializer<SocketChannel> {
 }
 ```
 
-`HttpObjectAggregator` ở đây chỉ gom **HTTP request trước handshake**. Nếu ứng dụng cần ghép các WebSocket data fragment đi vào từ client, phải cấu hình xử lý inbound tương ứng; điều đó là một vấn đề khác với việc điều tiết fanout outbound.
+`HttpObjectAggregator` here only aggregates the **HTTP request before handshake**. If the application needs to reassemble inbound fragmented WebSocket data from clients, configure inbound handling accordingly; that is separate from outbound fanout throttling.
 
-### 5.3. Dòng thời gian của một client chậm
+### 5.3. Timeline of a Slow Client
 
 ```text
 t0: Channel writable=true
-    → producer gửi A, B, C; mailbox chuyển sang channel.write()
+    → producer sends A, B, C; mailbox forwards to channel.write()
 
-t1: outbound buffer vượt high watermark
-    → Netty báo channelWritabilityChanged; isWritable=false
+t1: outbound buffer exceeds high watermark
+    → Netty fires channelWritabilityChanged; isWritable=false
 
-t2: producer tiếp tục phát D, E, F...
-    → mailbox giữ message trong queue có quota hữu hạn
-    → không tiếp tục write vào channel đang unwritable
+t2: producer continues emitting D, E, F...
+    → mailbox buffers messages in finite-quota queue
+    → stops writing to the unwritable channel
 
-t3: TCP/Netty tiêu thụ bớt outbound, thấp hơn low watermark
+t3: TCP/Netty drains outbound below low watermark
     → isWritable=true; channelWritabilityChanged
-    → mailbox.drain() phát một lô, rồi flush()
+    → mailbox.drain() writes a batch, then flush()
 
-t4: queue ứng dụng vượt giới hạn trước khi client hồi phục
-    → từ chối thêm dữ liệu, đóng client theo chính sách
-    → các client khác tiếp tục nhận bình thường
+t4: application queue hits limit before client recovers
+    → rejects further data, closes client per policy
+    → other clients continue receiving normally
 ```
 
-## 6. Điểm cần cảnh giác khi fanout song song
+## 6. Pitfalls During Parallel Fanout
 
-### 6.1. Thứ tự message trên từng kết nối
+### 6.1. Message Ordering per Connection
 
-WebSocket/TCP giữ thứ tự **các frame đã thực sự được ghi vào cùng một Channel**. Nhưng nếu hai producer đồng thời gọi `broadcast(A)` và `broadcast(B)`, thứ tự hai lời gọi ở các luồng khác nhau không mặc nhiên tạo ra một thứ tự nghiệp vụ duy nhất trên toàn hệ thống.
+WebSocket/TCP preserves the order of **frames actually written into the same Channel**. However, if two producers concurrently invoke `broadcast(A)` and `broadcast(B)` from different threads, those calls do not automatically produce one globally consistent business order across all connections.
 
-Nếu mọi client phải thấy sự kiện theo thứ tự xác định, hãy gán `sequenceId` ở nguồn và tuần tự hóa sự kiện qua một dispatcher/broker trước bước fanout. Client cần có quy tắc khử trùng lặp, phát hiện khoảng trống và đồng bộ lại nếu có reconnect.
+If every client must observe events in a deterministic order, assign a `sequenceId` at the source and serialize events through a dispatcher/broker ahead of fanout. Clients need deduplication, gap detection, and resync rules on reconnect.
 
-### 6.2. Không để client chậm chiếm EventLoop
+### 6.2. Do Not Let Slow Clients Starve the EventLoop
 
-Nhiều channel có thể dùng chung một `EventLoop`. Khi một handler chạy tính toán nặng hoặc I/O đồng bộ, tất cả channel gắn vào EventLoop đó bị ảnh hưởng. `drain()` nên ngắn, có ngân sách mỗi lượt và chỉ thực hiện thao tác Netty bất đồng bộ.
+Multiple channels share a single `EventLoop`. When a handler executes heavy computation or synchronous I/O, every channel bound to that EventLoop suffers. `drain()` should stay brief, run within a per-turn budget, and perform only asynchronous Netty operations.
 
-Các việc tốn tài nguyên như serialize JSON lớn, nén ứng dụng, truy vấn database, ghi file hoặc đọc broker blocking nên được xử lý trước fanout hoặc chuyển sang executor phù hợp. Tuy nhiên, chuyển sang executor cũng phải có **hàng đợi hữu hạn**, tránh dời backlog sang nơi khác.
+Expensive tasks such as large JSON serialization, application compression, database queries, file writes, or blocking broker reads should happen ahead of fanout or on an appropriate executor. Still, offloading to an executor must also enforce **bounded queues** rather than shifting the backlog elsewhere.
 
-### 6.3. Những API dễ bị hiểu nhầm
+### 6.3. Commonly Misunderstood APIs
 
-- `ChannelGroup.writeAndFlush(...)` thuận tiện để broadcast, nhưng nếu cần queue quota, coalesce, chính sách disconnect và số liệu theo từng client, vẫn cần điều phối riêng; một thao tác broadcast đơn giản không tự cung cấp slow-client policy.
-- `AUTO_READ=false` giảm **dữ liệu inbound được đọc từ socket**; nó không ngăn một broadcaster khác liên tục ghi outbound tới client này.
-- `ChannelTrafficShapingHandler` có thể hạn chế tốc độ traffic nhưng không thay thế ngân sách hàng đợi và chính sách khi downstream quá chậm.
-- `writeAndFlush()` được gọi mà không kiểm tra `isWritable()` có thể tiếp tục làm backlog tăng.
-- `writeBufferWaterMark` đo pending bytes theo cơ chế Netty, không là giới hạn cứng trên RAM, và không thể thay cho quota cấp ứng dụng.
+- `ChannelGroup.writeAndFlush(...)` is convenient for broadcasting, yet if you need per-client queue quotas, coalescing, disconnect policies, and metrics, you still need custom coordination; a bare broadcast call provides no slow-client policy.
+- `AUTO_READ=false` throttles **inbound data read from the socket**; it does not stop another broadcaster from pushing outbound writes to this client.
+- `ChannelTrafficShapingHandler` paces traffic rate, yet does not replace queue budgets and policies when downstream falls severely behind.
+- Calling `writeAndFlush()` without checking `isWritable()` will continue growing backlogs.
+- `writeBufferWaterMark` tracks pending bytes via Netty accounting; it is neither a hard RAM cap nor a substitute for application-level quotas.
 
-## 7. Tính ngân sách bộ nhớ và tải hệ thống
+## 7. Memory Budgeting and System Load Calculation
 
-Giả sử cấu hình minh họa:
+Assume an illustrative configuration:
 
-| Tham số | Giá trị |
+| Parameter | Value |
 | --- | ---: |
-| Queue ứng dụng tối đa mỗi client | 256 KiB |
-| High watermark mỗi channel | 128 KiB |
-| Message tối đa mỗi lần broadcast | 32 KiB |
-| Số kết nối đồng thời | 10.000 |
+| Max app queue per client | 256 KiB |
+| High watermark per channel | 128 KiB |
+| Max message per broadcast | 32 KiB |
+| Concurrent connections | 10,000 |
 
-Nếu mọi client cùng chậm, chỉ hai lớp đầu đã có quy mô lý thuyết khoảng:
+If every client becomes slow at once, just the first two layers represent a theoretical scale around:
 
 ```text
-10.000 × (256 + 128) KiB
-= 3.840.000 KiB
-≈ 3,66 GiB
+10,000 × (256 + 128) KiB
+= 3,840,000 KiB
+≈ 3.66 GiB
 ```
 
-Đây **không phải upper bound chính xác**: outbound buffer có thể vượt high watermark, encoder/TLS/OS và đối tượng Java còn tốn tài nguyên khác. Quan trọng là giới hạn theo client **không đủ**; cần kiểm tra thêm ngân sách tổng cấp node và quy mô deploy.
+This is **not a strict upper bound**: outbound buffers can overshoot the high watermark, and encoders/TLS/OS/Java objects consume additional resources. Crucially, per-client limits alone are **not enough**; you must also verify node-wide total budgets and deployment sizing.
 
-Đặt ngưỡng dựa trên:
+Choose thresholds based on:
 
-- Kích thước và tốc độ event thực tế, đỉnh burst, độ trễ chấp nhận được.
-- Số kết nối mỗi node và ngân sách RAM.
-- Chính sách replay/khả năng chịu mất message của từng loại dữ liệu.
-- Đặc điểm RTT, băng thông, TCP congestion và tỷ lệ client có mạng yếu.
+- Actual event sizes and rates, burst peaks, and acceptable latency.
+- Connections per node and RAM budget.
+- Replay policies / loss tolerance for each data stream.
+- RTT profiles, bandwidth, TCP congestion, and fraction of weak-network clients.
 
-Ví dụ nếu dashboard chỉ cần trạng thái mới nhất, gửi 50 bản cập nhật cũ cho client vừa hồi phục thường kém hữu ích hơn gửi **snapshot mới nhất**, sau đó tiếp tục delta.
+For example, if a dashboard needs only the latest state, flushing 50 stale updates to a recovering client is usually worse than sending the **latest snapshot** and resuming deltas.
 
-## 8. Quan sát hệ thống và kiểm thử
+## 8. System Observability and Testing
 
-Một dashboard giám sát nên theo dõi ít nhất:
+A monitoring dashboard should track at minimum:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số channel đang kết nối | Quy mô fanout |
-| Số channel `isWritable()=false` | Tỷ lệ client đang gặp backpressure |
-| Queue message/byte mỗi client, p95/p99 và giá trị lớn nhất | Mức độ tồn đọng và client bất thường |
-| Số lần đóng vì slow client | Tác động của chính sách bảo vệ |
-| Số message drop/coalesce, nếu áp dụng | Độ mất mát dữ liệu best-effort |
-| Thời gian từ khi publish tới khi message được đưa vào outbound | Độ trễ queue ứng dụng |
-| Kết quả `ChannelFuture`, lỗi write và reset kết nối | Sức khỏe đường gửi |
-| EventLoop task delay, CPU và RAM của node | Liệu fanout đang quá tải tài nguyên chung |
+| Connected channel count | Fanout scale |
+| Channels with `isWritable()=false` | Fraction of clients experiencing backpressure |
+| Per-client queued messages/bytes, p95/p99, and max | Backlog severity and outlier clients |
+| Closes due to slow client | Impact of protective disconnect policy |
+| Dropped/coalesced message count, if applicable | Best-effort data loss |
+| Time from publish to outbound write submission | Application queue latency |
+| `ChannelFuture` outcomes, write errors, and connection resets | Outbound path health |
+| EventLoop task delay, node CPU, and RAM | Whether fanout is overloading shared resources |
 
-Khi đọc metric, cần phân biệt thời điểm `write` hoàn tất với thời điểm client xử lý message. Không đặt tên một số liệu `deliveryLatency` nếu thực chất chỉ đo đến `ChannelFuture`.
+When reading metrics, distinguish when `write` finishes from when the client processes the message. Never name a metric `deliveryLatency` if it actually only measures up to `ChannelFuture` completion.
 
-### 8.1. Các bài kiểm thử cần có
+### 8.1. Essential Test Cases
 
-| Kịch bản | Điều phải xác nhận |
+| Scenario | What must be verified |
 | --- | --- |
-| 10 client nhanh, 1 client chậm | Client nhanh tiếp tục nhận; backlog client chậm bị giới hạn |
-| Client chậm rồi hồi phục | Nhận tiếp các message theo thứ tự sau sự kiện writable |
-| Client không bao giờ hồi phục | Queue chạm quota, kết nối được đóng, bộ nhớ được thu hồi |
-| Producer gửi đồng thời trên nhiều thread | Quota vẫn đúng, không lỗi dữ liệu; thứ tự nghiệp vụ được thiết kế rõ |
-| 128 message rỗng hoặc cực nhỏ | Vẫn bị chặn bởi giới hạn **số message** |
-| Message vượt 32 KiB | Producer nhận lỗi xác thực kích thước trước khi fanout |
-| Disconnect khi còn tác vụ chờ trong EventLoop | Không leak reservation hoặc buffer, tác vụ đến muộn không ghi |
-| Ghi thất bại | Listener đóng channel, cleanup chạy đúng |
-| Nhiều channel cùng vượt watermark | RAM tổng của node vẫn trong ngân sách |
-| Tốc độ producer lớn hơn tốc độ mạng trong thời gian dài | Policy được kích hoạt, không tăng bộ nhớ vô hạn |
+| 10 fast clients, 1 slow client | Fast clients keep receiving; slow client backlog is bounded |
+| Slow client recovers | Continues receiving remaining messages in order after writable event |
+| Client never recovers | Queue hits quota, connection closes, memory is reclaimed |
+| Producers sending concurrently across threads | Quotas stay accurate, no data corruption; business order clearly defined |
+| 128 empty or tiny messages | Still caught by the **message count** limit |
+| Message exceeding 32 KiB | Producer rejects size before fanout |
+| Disconnect while EventLoop tasks are pending | No leaked reservations or buffers; late tasks do not write |
+| Write failure | Listener closes channel and cleanup runs cleanly |
+| Many channels cross watermark together | Total node RAM stays within budget |
+| Sustained producer rate > network rate | Policy triggers without unbounded memory growth |
 
-`EmbeddedChannel` hữu ích để kiểm tra logic pipeline, writability và vòng đời message trong phạm vi Netty. Để kiểm tra client thực sự chậm, cần thêm **integration/load test qua socket thật** (có thể dùng network shaping để giảm băng thông và tăng RTT), vì `EmbeddedChannel` không tái hiện đầy đủ TCP send buffer, TLS và các tác động của mạng.
+`EmbeddedChannel` is great for testing pipeline logic, writability, and message lifecycles within Netty. To test genuinely slow clients, add **real-socket integration/load tests** (optionally using network shaping to throttle bandwidth and raise RTT), because `EmbeddedChannel` does not faithfully model kernel TCP send buffers, TLS, or real network effects.
 
-Một phép thử tải có ích: phát đều 100 message/giây, cho một nhóm client ngừng đọc socket trong một khoảng thời gian, đo queue p99, số channel unwritable, bộ nhớ, sự hồi phục của nhóm client nhanh và thời gian đóng slow client.
+A useful load test: emit steadily at 100 messages/second, pause socket reads on a subset of clients for a period, and measure p99 queue depth, unwritable channels, memory, fast-client continuity, and time to disconnect slow clients.
 
-## 9. Những lỗi phổ biến và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `writeAndFlush()` liên tục tới mọi client | Một số kết nối tích lũy outbound bytes | Kiểm tra writable, thêm queue quota/client |
-| Tạo task EventLoop trước rồi mới tính quota | Task queue phình ra dù queue dữ liệu còn nhỏ | Đặt chỗ quota **trước** khi schedule |
-| Chỉ giới hạn byte, không giới hạn count | Message rất nhỏ/rỗng tạo quá nhiều đối tượng | Giới hạn cả byte và số message |
-| Lưu một `WebSocketFrame` rồi gửi lại cho nhiều channel | Sai ownership/reference count hoặc double release | Tạo frame riêng hoặc dùng retain/duplicate đúng cách |
-| Dùng `sync()` trong handler | Chặn EventLoop, có thể gây deadlock | Dùng listener bất đồng bộ |
-| Drop các fragment ngẫu nhiên | Hỏng message WebSocket | Coalesce/drop theo đơn vị message nghiệp vụ |
-| Coi write future là ACK client | Tưởng giao thành công dù client chưa xử lý | Sequence, ACK, replay ở tầng ứng dụng |
-| Không dọn queue khi disconnect | Giữ payload và reservation lâu hơn cần thiết | Cleanup khi `channelInactive()/handlerRemoved()` |
-| Không đo tổng quota của node | Hàng nghìn queue “nhỏ” vẫn tốn nhiều GiB | Giới hạn toàn node, scale và kiểm thử tải |
+| Unconditional `writeAndFlush()` to every client | Slow connections pile up outbound bytes | Check writability, add per-client queue quotas |
+| Scheduling EventLoop task before checking quota | Task queue explodes while data queue looks small | Reserve quota **before** scheduling |
+| Bounding bytes without bounding message count | Tiny/empty messages create huge object overhead | Bound both bytes and message count |
+| Reusing one `WebSocketFrame` across multiple channels | Broken ownership/refcounts or double release | Create per-channel frames or use retain/duplicate properly |
+| Calling `sync()` inside handlers | Blocks EventLoop, risks deadlocks | Use async listeners |
+| Dropping arbitrary fragments | Corrupts WebSocket messages | Coalesce/drop by complete business messages |
+| Treating write future as client ACK | Assumes delivery when client hasn't processed | Add sequences, ACKs, replay at application layer |
+| Failing to clear queues on disconnect | Holds payloads and reservations too long | Clean up in `channelInactive()`/`handlerRemoved()` |
+| Ignoring node-wide total budget | Thousands of "small" queues still consume GiBs | Enforce node-wide limits, scale, and load-test |
 
-## 10. Checklist triển khai và câu hỏi ôn tập
+## 10. Implementation Checklist and Review Questions
 
-Trước khi đưa fanout WebSocket vào vận hành, hãy bảo đảm:
+Before taking WebSocket fanout into production, verify:
 
-1. Payload có kích thước tối đa và chính sách dữ liệu rõ ràng (lossless, best-effort, latest-state).
-2. Mỗi channel có queue riêng, giới hạn theo byte **và** số message; producer không thể enqueue vô hạn tác vụ.
-3. Watermarks phù hợp với RAM và số connection; `channelWritabilityChanged` kích hoạt drain trở lại.
-4. Công việc gửi bất đồng bộ, không chặn EventLoop; `write`/`flush` được gom thành lô hợp lý.
-5. Message và `ByteBuf` có quyền sở hữu rõ; disconnect hoặc lỗi ghi đều dọn tài nguyên.
-6. Có metric và test cho client chậm, ngắt kết nối, burst, nhiều producer, race và giới hạn tổng.
+1. Payloads have a max size and an explicit data policy (lossless, best-effort, latest-state).
+2. Each channel has an isolated queue bounded by both bytes **and** message count; producers cannot enqueue tasks unboundedly.
+3. Watermarks align with RAM and connection count; `channelWritabilityChanged` triggers draining again.
+4. Sending is asynchronous and never blocks the EventLoop; `write`/`flush` are batched sensibly.
+5. Messages and `ByteBuf`s have clear ownership; disconnects and write errors clean up all resources.
+6. Metrics and tests cover slow clients, disconnects, bursts, concurrent producers, races, and global limits.
 
-Tự trả lời:
+Test yourself:
 
-- Vì sao `isWritable() == false` không ngăn `channel.write()` tiếp tục nhận thêm dữ liệu?
-- Vì sao đặt quota sau `eventLoop().execute()` là không đủ khi producer phát rất nhanh?
-- Hệ thống bảng giá nên làm gì khác hệ thống chat khi client chậm?
-- Đóng một client quá chậm có bảo đảm message đã được xử lý ở phía client chưa?
-- Đặt `high=128 KiB` có nghĩa mỗi client chắc chắn không bao giờ tiêu thụ quá 128 KiB RAM không?
-- `setAutoRead(false)` có giải quyết được một subscriber nhận outbound chậm không?
+- Why does `isWritable() == false` not stop `channel.write()` from accepting more data?
+- Why is checking quota inside `eventLoop().execute()` insufficient when producers emit very rapidly?
+- How should a stock-quote feed behave differently from a chat server when a client is slow?
+- Does closing an overly slow client guarantee earlier messages were processed by the client?
+- Does setting `high=128 KiB` guarantee a client never consumes more than 128 KiB of RAM?
+- Does `setAutoRead(false)` solve a subscriber reading outbound broadcasts slowly?
 
-### Tài liệu tham khảo
+### References
 
 - **Netty 4.1 API:** `Channel.isWritable()`, `Channel.bytesBeforeUnwritable()`, `Channel.bytesBeforeWritable()`, `ChannelInboundHandler.channelWritabilityChanged()`, `ChannelConfig.setWriteBufferWaterMark()`, `WriteBufferWaterMark`.
-- **Netty 4.1 API:** `ChannelFuture`, `ChannelFutureListener`, `WebSocketServerProtocolHandler.HandshakeComplete`, `TextWebSocketFrame` và `ByteBuf`.
-- **RFC 6455:** WebSocket frame, fragmentation, control frames, close handshake. 
-- **Lưu ý triển khai:** số liệu, hạn mức và chính sách trong bài là ví dụ để học; chọn thông số production bằng đo đạc tải thực tế của dịch vụ.
+- **Netty 4.1 API:** `ChannelFuture`, `ChannelFutureListener`, `WebSocketServerProtocolHandler.HandshakeComplete`, `TextWebSocketFrame`, and `ByteBuf`.
+- **RFC 6455:** WebSocket frames, fragmentation, control frames, close handshake.
+- **Implementation note:** figures, limits, and policies in this lesson are learning examples; determine production parameters by measuring actual service load.

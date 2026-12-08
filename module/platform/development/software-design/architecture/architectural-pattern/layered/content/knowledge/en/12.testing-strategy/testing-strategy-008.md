@@ -1,64 +1,64 @@
-# Chiến lược kiểm thử
+# Testing Strategy
 
-## Kiểm thử tích hợp xuyên tầng cho các ca sử dụng quan trọng
+## Cross-Layer Integration Testing for Critical Use Cases
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — **Học tổ chức phần mềm theo kiến trúc phân tầng** — một ca sử dụng quan trọng thường đi qua nhiều ranh giới: HTTP controller tiếp nhận yêu cầu, application service điều phối, domain model áp dụng quy tắc, repository lưu dữ liệu và adapter giao tiếp với hệ thống bên ngoài. Kiểm thử từng class riêng lẻ không chứng minh được toàn bộ các phần này phối hợp đúng khi được lắp ghép.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — **Learning to Organize Software with Layered Architecture** — a critical use case typically traverses multiple boundaries: an HTTP controller accepts the request, an application service orchestrates, a domain model applies rules, a repository persists data, and adapters communicate with external systems. Testing each class in isolation does not prove all these parts work together properly when assembled.
 
-**Kiểm thử tích hợp xuyên tầng** xác minh một luồng nghiệp vụ thực tế đi qua những thành phần và ranh giới quan trọng của ứng dụng. Mục tiêu là phát hiện lỗi ở wiring, mapping, transaction, truy vấn, bảo mật và hợp đồng giữa các tầng — những lỗi có thể không xuất hiện khi từng thành phần được kiểm thử độc lập.
+**Cross-layer integration testing** verifies a realistic business flow passing through the application's major components and boundaries. The goal is to catch defects in wiring, mapping, transactions, queries, security, and contracts between layers — defects that may not appear when components are tested individually.
 
-Bài học dùng ví dụ đặt hàng trong Java/Spring. Chiến lược phù hợp không phải là khởi động mọi hệ thống phụ thuộc trong mọi test; cần chọn phạm vi tích hợp đủ rộng để kiểm chứng rủi ro của ca sử dụng, đồng thời giữ dữ liệu và các dịch vụ ngoài trong trạng thái có thể kiểm soát.
+This lesson uses an ordering example in Java/Spring. The right strategy is not starting every dependent system in every test; you must choose an integration scope wide enough to test the use case's risks while keeping data and external services controllable.
 
-## 1. Vì sao cần kiểm thử xuyên tầng?
+## 1. Why is cross-layer testing needed?
 
-Một bộ unit test có thể xác nhận `Order` tính tổng tiền đúng, `PlaceOrderService` gọi repository và controller ánh xạ response. Nhưng các test đó có thể vẫn xanh nếu:
+A unit test suite might verify that `Order` calculates totals correctly, `PlaceOrderService` calls the repository, and the controller maps responses. Yet those tests can still pass even when:
 
-- Spring không tạo được bean hoặc inject nhầm implementation.
-- Controller ánh xạ sai trường JSON sang command.
-- Repository query sai tên cột, sai quan hệ hoặc không tương thích dialect của database.
-- JPA mapping làm mất giá trị khi lưu rồi đọc lại.
-- Transaction không bao trùm các thao tác cần commit/rollback cùng nhau.
-- Exception bị chuyển thành HTTP status hoặc response body không đúng hợp đồng.
-- Adapter ngoài gửi sai payload, timeout hoặc lỗi được xử lý sai.
-- Security filter, method security hoặc cấu hình serialization làm thay đổi kết quả thực tế.
+- Spring fails to create a bean or injects the wrong implementation.
+- The controller maps the wrong JSON field into the command.
+- A repository query uses the wrong column name, wrong relationship, or is incompatible with the database dialect.
+- JPA mapping drops values when saving and reloading.
+- A transaction fails to span operations that must commit/roll back together.
+- An exception translates into an HTTP status or response body violating the contract.
+- An external adapter sends the wrong payload, or timeouts/errors are mishandled.
+- Security filters, method security, or serialization settings alter the actual outcome.
 
-Kiểm thử tích hợp tạo bằng chứng rằng những thành phần liên quan hoạt động cùng nhau qua một luồng cụ thể. Nó bổ sung cho unit test và kiểm thử adapter riêng, không thay thế chúng.
+Integration tests provide evidence that collaborating components work together along a specific flow. They complement unit tests and isolated adapter tests rather than replacing them.
 
-### Phân biệt các phạm vi kiểm thử
+### Distinguishing test scopes
 
-| Loại kiểm thử | Phạm vi thường gặp | Câu hỏi chính |
+| Test type | Typical scope | Primary question |
 | --- | --- | --- |
-| Unit test | Một class hoặc mô hình nhỏ, phụ thuộc được thay bằng fake/mock | Quy tắc hoặc thuật toán có đúng không? |
-| Integration test của adapter | Repository với database, HTTP client với stub server, serializer với schema | Hai thành phần kỹ thuật có giao tiếp đúng không? |
-| Kiểm thử tích hợp xuyên tầng | Nhiều tầng của một ca sử dụng, thường qua controller tới database | Các tầng có phối hợp đúng và giữ đúng hợp đồng không? |
-| End-to-end test | Ứng dụng được chạy gần môi trường triển khai, có thể gồm nhiều tiến trình/dịch vụ | Hệ thống hoàn chỉnh có đáp ứng hành trình người dùng không? |
+| Unit test | A single class or small model; dependencies replaced with fakes/mocks | Are the rules or algorithms correct? |
+| Adapter integration test | Repository with database, HTTP client with stub server, serializer with schema | Do two technical components communicate accurately? |
+| Cross-layer integration test | Multiple layers of a use case, typically controller to database | Do the layers coordinate properly and uphold contracts? |
+| End-to-end test | Application running close to deployment environment, possibly multiple processes/services | Does the complete system fulfill the user journey? |
 
-Ranh giới giữa các loại có thể thay đổi theo tổ chức. Một test `@SpringBootTest` với MockMvc và database thật thường được gọi là integration test; nó chưa nhất thiết là end-to-end nếu chưa chạy qua mạng, gateway hoặc các dịch vụ production-like.
+Boundaries between types vary by organization. A `@SpringBootTest` with MockMvc and a real database is usually called an integration test; it is not necessarily end-to-end if it does not traverse real networks, gateways, or production-like services.
 
-## 2. Chọn ca sử dụng cần kiểm thử
+## 2. Selecting use cases to test
 
-Không phải mọi phương thức đều cần một bài kiểm thử xuyên tầng. Hãy ưu tiên ca sử dụng có tác động lớn nếu sai, nhiều ranh giới hoặc rủi ro tích hợp cao:
+Not every method needs a cross-layer integration test. Prioritize use cases with high impact if wrong, many boundaries, or high integration risk:
 
-- Tạo đơn, thanh toán, hoàn tiền, hủy đơn hoặc xác nhận đặt chỗ.
-- Cập nhật dữ liệu có nhiều bước cần cùng commit hoặc rollback.
-- Luồng phụ thuộc vào quyền truy cập, trạng thái và dữ liệu của người dùng.
-- Luồng đọc/ghi có truy vấn phức tạp, phân trang, khóa hoặc cạnh tranh đồng thời.
-- Luồng gọi hệ thống ngoài, phát sự kiện hoặc cập nhật outbox.
-- Luồng có hợp đồng API hoặc thông điệp được nhiều bên sử dụng.
+- Order placement, payment, refunds, cancellations, or booking confirmations.
+- Multi-step data updates that must commit or roll back together.
+- Flows depending on access permissions, user state, and user data.
+- Read/write flows with complex queries, pagination, locking, or concurrency contention.
+- Flows calling external systems, emitting events, or updating an outbox.
+- Flows with API or message contracts used by multiple consumers.
 
-Với mỗi ca sử dụng, mô tả rõ:
+For each use case, clearly describe:
 
-1. Đầu vào và điểm vào của luồng, chẳng hạn `POST /orders`.
-2. Kết quả thành công mà người gọi quan sát được.
-3. Bất biến nghiệp vụ cần giữ sau khi thực thi.
-4. Những dữ liệu phải được ghi hoặc không được ghi khi thất bại.
-5. Các adapter và dịch vụ ngoài tham gia.
-6. Các lỗi quan trọng cần được chuyển thành kết quả có thể dự đoán.
+1. Inputs and entry point of the flow, such as `POST /orders`.
+2. Success outcome observable by the caller.
+3. Business invariants to preserve after execution.
+4. Data that must be written or must not be written upon failure.
+5. Participating adapters and external services.
+6. Important errors that must map to predictable outcomes.
 
-Mô tả này trở thành cơ sở để thiết kế fixture, assertion và phạm vi tích hợp.
+This description forms the basis for designing fixtures, assertions, and integration scope.
 
-## 3. Chọn phạm vi tích hợp phù hợp
+## 3. Choosing the right integration scope
 
-Một test xuyên tầng thường nên dùng các thành phần thật của ứng dụng ở những ranh giới mà nó muốn kiểm tra. Với luồng tạo đơn, phạm vi có thể gồm:
+A cross-layer test should generally use real application components across the boundaries it aims to verify. For an order-creation flow, the scope might look like:
 
 ```text
 HTTP request
@@ -84,21 +84,21 @@ PlaceOrderService ----> Payment adapter ----> Stub payment server
                      +--> Outbox repository --> Database
 ```
 
-Đối với test tập trung vào mapping và transaction, có thể dùng:
+For tests focused on mapping and transactions, you can use:
 
-- Spring application context thật để kiểm tra cấu hình bean và proxy.
-- Controller thật thông qua MockMvc hoặc HTTP thật.
-- Application service, domain model và repository thật.
-- Cơ sở dữ liệu cùng loại hoặc tương thích chặt với môi trường chạy.
-- Stub server cho hệ thống ngoài để kiểm soát response, timeout và lỗi.
+- A real Spring application context to verify bean wiring and proxies.
+- The real controller via MockMvc or real HTTP.
+- Real application service, domain model, and repository.
+- A database of the same type or strictly compatible with runtime.
+- A stub server for external systems to control responses, timeouts, and errors.
 
-Không nên mock `PlaceOrderService` hoặc `OrderRepository` trong một test được thiết kế để kiểm tra chính luồng controller → application → database. Mock ở những ranh giới bên ngoài hệ thống đang kiểm tra, chẳng hạn cổng thanh toán, hãng vận chuyển hoặc dịch vụ định danh từ xa. Nếu mục tiêu của test là kiểm tra một adapter riêng, phạm vi có thể hẹp hơn.
+Do not mock `PlaceOrderService` or `OrderRepository` in a test designed to verify the controller → application → database flow itself. Mock at boundaries external to the system under test, such as payment gateways, shipping carriers, or remote identity providers. If the test goal is verifying a single adapter, the scope can be narrower.
 
-## 4. Dùng Spring Boot Test và database thật
+## 4. Using Spring Boot Test and a real database
 
-`@SpringBootTest` khởi tạo application context theo cấu hình Spring Boot. `@AutoConfigureMockMvc` cung cấp MockMvc để gửi request qua Spring MVC mà không cần mở cổng HTTP. Với database, Testcontainers có thể khởi chạy một instance tạm thời của cùng hệ quản trị mà ứng dụng sử dụng.
+`@SpringBootTest` initializes the application context per Spring Boot configuration. `@AutoConfigureMockMvc` provides MockMvc to send requests through Spring MVC without opening an HTTP port. For the database, Testcontainers can launch an ephemeral instance of the same DBMS the application uses.
 
-Ví dụ cấu hình test với PostgreSQL:
+Example test setup with PostgreSQL:
 
 ```java
 @Testcontainers
@@ -122,19 +122,19 @@ class PlaceOrderIntegrationTest {
 }
 ```
 
-Đây là khung minh họa; cần thêm dependency test phù hợp với phiên bản Spring Boot, JUnit, Testcontainers và driver PostgreSQL của dự án. Nếu dùng Spring Boot phiên bản hỗ trợ `@ServiceConnection`, có thể cấu hình kết nối container theo cách đó thay cho `@DynamicPropertySource`.
+This is an illustrative skeleton; add test dependencies matching your project's Spring Boot, JUnit, Testcontainers, and PostgreSQL driver versions. On Spring Boot versions supporting `@ServiceConnection`, you can configure the container connection that way instead of `@DynamicPropertySource`.
 
-Database thật giúp kiểm tra dialect, constraint, kiểu dữ liệu, locking, transaction và hành vi query gần production hơn. H2 có thể hữu ích cho một số test nhanh, nhưng không nên giả định H2 tương đương PostgreSQL hoặc MySQL về SQL, isolation, sequence, index, constraint và locking.
+A real database verifies dialects, constraints, data types, locking, transactions, and query behavior closer to production. H2 can help for quick tests, but do not assume H2 matches PostgreSQL or MySQL in SQL, isolation, sequences, indexes, constraints, and locking.
 
-### Chuẩn bị schema và dữ liệu nền
+### Preparing schema and baseline data
 
-Kiểm thử tích hợp nên dùng schema được tạo bằng cùng cơ chế migration mà ứng dụng triển khai, ví dụ Flyway hoặc Liquibase. Điều này phát hiện lỗi migration, sai tên cột và khác biệt giữa schema test với schema production.
+Integration tests should use schemas built by the same migration tool the application deploys, such as Flyway or Liquibase. This catches migration errors, mismatched column names, and differences between test and production schemas.
 
-Fixture nên nhỏ, tường minh và độc lập giữa các test. Có thể tạo sản phẩm, khách hàng và tồn kho bằng builder hoặc helper có tên rõ ràng; không nên phụ thuộc vào dữ liệu còn sót lại từ một test khác. Dùng ID xác định hoặc lưu ID trả về từ bước chuẩn bị để assertion không dựa trên thứ tự bản ghi.
+Fixtures should be small, explicit, and independent across tests. Create products, customers, and inventory using clearly named builders or helpers; avoid relying on leftover data from another test. Use deterministic IDs or capture IDs returned by setup steps so assertions do not rely on record ordering.
 
-## 5. Kiểm thử luồng thành công từ HTTP tới database
+## 5. Testing the happy path from HTTP to database
 
-Một test đặt hàng thành công cần xác minh cả phản hồi bên ngoài lẫn trạng thái bền vững:
+A successful order-placement test should verify both the external response and persisted state:
 
 ```java
 @Test
@@ -174,38 +174,38 @@ void createsOrderAndPersistsItsItems() throws Exception {
 }
 ```
 
-Các helper `insertProduct`, `insertCustomer` và `insertInventory` đại diện cho bước chuẩn bị fixture; trong dự án thật có thể dùng repository test helper hoặc SQL script. Cấu trúc JSON, tên bảng và response là ví dụ, cần khớp với API thực tế.
+Helpers `insertProduct`, `insertCustomer`, and `insertInventory` represent fixture setup; real projects can use repository test helpers or SQL scripts. JSON structure, table names, and responses are examples and must match the actual API.
 
-Test này đi qua controller, application service, domain và persistence adapter. Assertion trên database chứng minh dữ liệu được ghi thực sự, thay vì chỉ kiểm tra một mock repository đã nhận lời gọi. Nếu use case còn tạo outbox record hoặc gọi adapter thanh toán, hãy xác minh các tác động đó ở đúng ranh giới.
+This test flows through controller, application service, domain, and persistence adapter. Database assertions prove data was actually written, rather than merely checking that a mock repository received a call. If the use case also creates an outbox record or calls a payment adapter, verify those side effects at their proper boundaries.
 
-### Assertion nên kiểm tra điều gì?
+### What should assertions check?
 
-- HTTP status, content type và các trường response công khai.
-- Định danh hoặc correlation cần thiết để truy vấn kết quả.
-- Dữ liệu aggregate và các hàng liên quan được lưu đúng.
-- Giá trị tiền, số lượng, trạng thái và timestamp giữ đúng ý nghĩa.
-- Tồn kho hoặc số dư thay đổi theo bất biến.
-- Event/outbox record được tạo đúng nếu ca sử dụng yêu cầu.
-- Không có hàng hoặc tác dụng phụ thừa.
+- HTTP status, content type, and public response fields.
+- Identifiers or correlations needed to query results.
+- Aggregate data and related rows persisted properly.
+- Monetary values, quantities, statuses, and timestamps preserving their meaning.
+- Inventory or balances adjusted according to invariants.
+- Event/outbox records created accurately if required by the use case.
+- No extra rows or unintended side effects.
 
-Đừng chỉ kiểm tra HTTP 201. Một response thành công nhưng thiếu order item hoặc không cập nhật tồn kho vẫn là lỗi tích hợp.
+Do not check only HTTP 201. A success response missing order items or failing to update inventory is still an integration bug.
 
-## 6. Kiểm thử lỗi và rollback xuyên tầng
+## 6. Testing errors and cross-layer rollbacks
 
-Một ca sử dụng quan trọng cần xác nhận dữ liệu không ở trạng thái nửa chừng khi một bước thất bại. Ví dụ, nếu tạo đơn cần ghi order, order items và reservation trong cùng database transaction, lỗi khi ghi item phải rollback các thay đổi thuộc transaction đó.
+A critical use case must verify data is never left half-written when a step fails. For example, if creating an order must write the order, order items, and reservation in the same database transaction, a failure writing items must roll back all changes belonging to that transaction.
 
-Các trường hợp nên có:
+Cases to consider:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Request sai định dạng | HTTP 400; không tạo order hoặc thay đổi tồn kho |
-| Sản phẩm không tồn tại | Lỗi nghiệp vụ được ánh xạ đúng; không có order dở dang |
-| Số lượng không hợp lệ hoặc không đủ hàng | Không ghi đơn thành công; tồn kho không âm |
-| Repository gặp lỗi constraint | Transaction rollback theo chính sách; response không báo thành công |
-| Adapter ngoài từ chối thanh toán | Trạng thái order và reservation tuân theo quy trình đã thiết kế |
-| Người gọi không đủ quyền | HTTP 401/403 phù hợp; không có thay đổi dữ liệu |
+| Malformed request | HTTP 400; no order created or inventory changed |
+| Product does not exist | Business error mapped accurately; no partial order |
+| Invalid quantity or insufficient stock | No order persisted as successful; inventory non-negative |
+| Repository constraint error | Transaction rolls back per policy; response does not report success |
+| External adapter rejects payment | Order and reservation statuses follow the designed workflow |
+| Caller lacks permission | Appropriate HTTP 401/403; no data mutated |
 
-Ví dụ kiểm tra request không đủ hàng:
+Example testing an insufficient-stock request:
 
 ```java
 @Test
@@ -224,21 +224,21 @@ void rejectsOrderWhenInventoryIsInsufficient() throws Exception {
 }
 ```
 
-HTTP 409 chỉ là lựa chọn minh họa; hợp đồng API có thể dùng status khác. Điều quan trọng là assertion phù hợp với chính sách đã định và dữ liệu không bị ghi sai.
+HTTP 409 is only an illustrative choice; the API contract may use another status. What matters is that assertions match the defined policy and no invalid data is persisted.
 
-### Lưu ý về transaction của test
+### Note on test transactions
 
-Spring Test có thể mở transaction cho test và rollback sau khi test kết thúc. Điều này thuận tiện khi request được thực hiện đồng bộ trong cùng thread, ví dụ MockMvc thông thường, và các service tham gia transaction hiện tại. Nhưng không được mặc định mọi test HTTP đều nằm trong transaction test:
+Spring Test can open a transaction for a test and roll it back when the test finishes. This is convenient when requests execute synchronously in the same thread, such as standard MockMvc, and services join the current transaction. However, never assume all HTTP tests run inside the test transaction:
 
-- Khi chạy server thật với `RANDOM_PORT`, request được xử lý ở thread khác và transaction của test không bao quanh transaction phía server.
-- `REQUIRES_NEW`, tác vụ bất đồng bộ, message listener hoặc transaction độc lập có thể commit ngoài transaction của test.
-- Các thao tác bulk SQL hoặc dữ liệu được ghi bởi tiến trình khác cũng không nhất thiết được rollback cùng test transaction.
+- When running a real server with `RANDOM_PORT`, requests execute on a separate thread and the test transaction does not wrap the server-side transaction.
+- `REQUIRES_NEW`, async tasks, message listeners, or independent transactions can commit outside the test transaction.
+- Bulk SQL operations or data written by separate processes do not necessarily roll back with the test transaction either.
 
-Vì vậy, test dùng server thật hoặc async nên có chiến lược dọn dữ liệu rõ ràng: tạo schema/database riêng theo test suite, truncate bảng theo thứ tự phụ thuộc, dùng transaction cleanup phù hợp hoặc xóa fixture theo ID. Không để test xanh chỉ vì rollback một transaction khác với transaction thật của request.
+Therefore, tests using a real server or async execution need an explicit data cleanup strategy: dedicated schemas/databases per test suite, dependency-ordered table truncation, suitable cleanup transactions, or deleting fixtures by ID. Never let a test pass merely because it rolled back a different transaction from the request's actual transaction.
 
-## 7. Kiểm thử adapter bên ngoài mà vẫn giữ luồng xuyên tầng
+## 7. Testing external adapters while keeping the cross-layer flow
 
-Một ca sử dụng có thể gọi payment gateway, shipping provider hoặc identity service. Để test lặp lại được, thay endpoint bên ngoài bằng stub server có thể điều khiển. Ví dụ, WireMock có thể trả về kết quả thanh toán thành công, bị từ chối, timeout hoặc payload sai.
+A use case may call a payment gateway, shipping provider, or identity service. For repeatable tests, replace external endpoints with a controllable stub server. For example, WireMock can return approved payments, declines, timeouts, or malformed payloads.
 
 ```java
 stubFor(post(urlEqualTo("/payments/authorizations"))
@@ -250,68 +250,67 @@ stubFor(post(urlEqualTo("/payments/authorizations"))
             """)));
 ```
 
-Sau khi gửi request qua controller, kiểm tra stub đã nhận đúng payload và hệ thống đã lưu trạng thái phù hợp. Với lỗi timeout hoặc 5xx, xác minh retry có giới hạn, idempotency và trạng thái cuối cùng. Stub kiểm soát hợp đồng HTTP nhưng không chứng minh dịch vụ ngoài thật hoạt động; contract test hoặc kiểm thử trên sandbox của nhà cung cấp có thể bổ sung bằng chứng ở giai đoạn phù hợp.
+After sending the request through the controller, verify the stub received the expected payload and the system saved the appropriate state. For timeouts or 5xx responses, verify bounded retries, idempotency, and final state. Stubs verify HTTP contract handling, not that the real external service is operational; contract tests or provider sandbox checks can add evidence at an appropriate stage.
 
-Nếu use case dùng transactional outbox, test nên xác minh bản ghi outbox được ghi cùng transaction với order. Việc worker gửi message thành công là một luồng khác, có thể kiểm thử riêng bằng integration test của publisher/consumer. Không cần buộc test đặt hàng phải chờ email thật được gửi.
+If the use case uses a transactional outbox, the test should verify the outbox record is written in the same transaction as the order. Whether a worker successfully dispatches the message is a separate flow, testable via publisher/consumer integration tests. Do not force order-placement tests to wait for real emails to be delivered.
 
-## 8. Kiểm thử bảo mật và hợp đồng giữa các tầng
+## 8. Testing security and contracts between layers
 
-Kiểm thử xuyên tầng cũng nên xác minh những ranh giới không chỉ liên quan database:
+Cross-layer tests should also verify non-database boundaries:
 
-- Request DTO được validate trước khi application service chạy.
-- Người chưa xác thực bị từ chối; người đã xác thực nhưng thiếu quyền bị từ chối theo chính sách.
-- Người dùng không thể truy cập dữ liệu của người khác chỉ bằng cách thay ID trong URL.
-- Domain exception được chuyển thành HTTP response nhất quán, không lộ stack trace hoặc chi tiết SQL.
-- Response DTO không làm lộ persistence entity, trường nội bộ hoặc dữ liệu nhạy cảm.
-- Mapping command/result và persistence giữ đúng đơn vị tiền, định danh, trạng thái và timezone.
+- Request DTOs are validated before the application service runs.
+- Unauthenticated callers are rejected; authenticated callers lacking permissions are rejected per policy.
+- Users cannot access another user's data simply by swapping an ID in the URL.
+- Domain exceptions translate into consistent HTTP responses without leaking stack traces or SQL details.
+- Response DTOs do not expose persistence entities, internal fields, or sensitive data.
+- Command/result and persistence mappings preserve currency units, identifiers, statuses, and timezones.
 
-Đối với test bảo mật, dùng cấu hình Spring Security thực tế của ứng dụng và thiết lập principal/authority qua test support phù hợp. Nếu tắt filter hoặc mock toàn bộ security chain trong test, test đó không thể chứng minh cấu hình bảo mật đang chạy thật hoạt động đúng.
+For security tests, use the application's real Spring Security configuration and supply principals/authorities via appropriate test support. Disabling filters or mocking the entire security chain prevents the test from proving real security configuration works properly.
 
-## 9. Kiểm thử cạnh tranh và nhất quán dữ liệu
+## 9. Testing concurrency and data consistency
 
-Nếu use case đọc, kiểm tra rồi cập nhật dữ liệu có thể bị gọi đồng thời, cần ít nhất một test với nhiều transaction/connection độc lập. Ví dụ, chỉ còn 3 đơn vị hàng nhưng nhiều request cùng đặt số lượng 1; tổng số request thành công không được vượt quá 3 và tồn kho cuối cùng không được âm.
+If a use case reads, checks, and updates data that may be invoked concurrently, include at least one test with multiple independent transactions/connections. For instance, with only 3 units left and multiple requests ordering quantity 1 simultaneously, total successful requests must not exceed 3 and final inventory must never go negative.
 
-Test cần điều khiển thời điểm để tái tạo cạnh tranh bằng barrier/latch hoặc gửi nhiều request đồng thời. Xác nhận cả dữ liệu cuối cùng và cách ứng dụng xử lý conflict: cập nhật có điều kiện, optimistic locking, pessimistic locking hoặc serialization failure. Không dựa vào một test tuần tự để kết luận luồng đồng thời an toàn.
+Tests must control timing to reproduce contention using barriers/latches or concurrent requests. Verify both final data and how the application handles conflicts: conditional updates, optimistic locking, pessimistic locking, or serialization failures. Never rely on a sequential test to conclude a concurrent flow is safe.
 
-Các test này nên chạy trên cùng loại database với production vì semantics của MVCC, lock, isolation và constraint có thể khác giữa các engine. Nếu test concurrency chậm hoặc dễ dao động, hãy giữ số lượng test nhỏ, đồng bộ bằng cơ chế rõ ràng và không dùng `Thread.sleep` như cách duy nhất để tạo thứ tự.
+Run these tests on the same database type as production because MVCC, locks, isolation, and constraint semantics vary across engines. If concurrency tests are slow or sensitive, keep their count small, synchronize cleanly, and avoid using `Thread.sleep` as the sole ordering mechanism.
 
-## 10. Giữ test nhanh, ổn định và dễ chẩn đoán
+## 10. Keeping tests fast, stable, and diagnosable
 
-Kiểm thử tích hợp tốn tài nguyên hơn unit test. Một số nguyên tắc giúp kiểm soát chi phí:
+Integration tests consume more resources than unit tests. Several principles help control cost:
 
-- Chỉ khởi tạo các bean và dịch vụ ngoài cần cho ca sử dụng; không kéo cả hệ thống vào một test nếu không cần.
-- Dùng một container database dùng chung cho test suite khi an toàn, nhưng cô lập dữ liệu giữa các test.
-- Dùng fixture builder có tên nghiệp vụ, tránh SQL chuẩn bị dữ liệu lặp lại khó hiểu.
-- Không phụ thuộc thứ tự chạy test, dữ liệu dùng chung hoặc thời gian thực.
-- Dùng clock cố định, stub server và ID xác định khi cần kết quả lặp lại.
-- Assertion lỗi nên chỉ ra tầng hoặc hợp đồng bị vi phạm, thay vì chỉ kiểm tra một thông báo tổng quát.
-- Chạy các test quan trọng trong CI cùng migration và cấu hình tương thích với môi trường triển khai.
+- Boot only the beans and external services needed for the use case; avoid pulling in the whole system unnecessarily.
+- Share one database container across a test suite when safe, while isolating data between tests.
+- Use business-named fixture builders, avoiding repetitive hard-to-read SQL setup.
+- Never depend on test order, shared mutable data, or wall-clock time.
+- Use fixed clocks, stub servers, and deterministic IDs when repeatable results are required.
+- Failure assertions should indicate which layer or contract broke rather than only asserting a generic message.
+- Run critical tests in CI with migrations and configuration compatible with deployment.
 
-Khi test thất bại, ghi lại request, response, ID fixture và trạng thái database liên quan để có thể tái hiện. Tránh log token, thông tin cá nhân hoặc dữ liệu nhạy cảm trong output của test.
+When a test fails, capture the request, response, fixture IDs, and relevant database state for reproduction. Avoid logging tokens, personal data, or sensitive information in test output.
 
-## 11. Checklist thiết kế một test xuyên tầng
+## 11. Checklist for designing a cross-layer test
 
-Trước khi viết test cho một use case, hãy xác nhận:
+Before writing a test for a use case, confirm:
 
-1. Mục tiêu nghiệp vụ và bất biến cần giữ đã được mô tả rõ chưa?
-2. Test bắt đầu ở ranh giới phù hợp — controller, message handler hay application service — chưa?
-3. Những tầng và adapter nào cần dùng implementation thật để kiểm chứng?
-4. Database có cùng engine/dialect và chạy migration như môi trường mục tiêu không?
-5. Dữ liệu fixture có độc lập và được dọn đúng cách không?
-6. Test có kiểm tra cả response lẫn trạng thái bền vững và tác dụng phụ quan trọng không?
-7. Các đường lỗi có xác nhận rollback hoặc trạng thái bù trừ đúng không?
-8. Dịch vụ ngoài có được stub ở ranh giới có kiểm soát không?
-9. Test có thực sự đi qua security, transaction và proxy mà ứng dụng sử dụng không?
-10. Với luồng đồng thời, test có dùng transaction/connection độc lập và xác nhận bất biến cuối cùng không?
+1. Are the business goal and invariants to preserve clearly described?
+2. Does the test start at the right boundary — controller, message handler, or application service?
+3. Which layers and adapters must use real implementations to verify the flow?
+4. Does the database match the target engine/dialect and run production migrations?
+5. Is fixture data isolated and cleaned up properly?
+6. Does the test check both responses and persisted state as well as important side effects?
+7. Do error paths confirm proper rollback or compensating state?
+8. Are external services stubbed at a controlled boundary?
+9. Does the test actually pass through the security, transactions, and proxies used by the application?
+10. For concurrent flows, does the test use independent transactions/connections and verify final invariants?
 
-Một bộ test xuyên tầng tốt không cần mô phỏng mọi tổ hợp có thể xảy ra. Nó cần bao phủ những đường đi quan trọng nhất, kiểm chứng các hợp đồng giữa tầng và bảo vệ những bất biến mà người dùng hoặc hệ thống phụ thuộc vào.
+A good cross-layer test suite does not need to simulate every possible combination. It covers the most critical paths, validates contracts between layers, and protects invariants that users and downstream systems depend on.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao test đặt hàng xuyên tầng nên dùng repository và database thật thay vì mock `OrderRepository`?
-2. Khi nào MockMvc đủ để kiểm tra luồng controller và khi nào cần chạy server thật?
-3. Vì sao `@Transactional` trên test không đảm bảo rollback dữ liệu của request chạy trên server thread khác?
-4. Nên stub payment gateway ở đâu và cần kiểm tra những gì sau request?
-5. Làm thế nào để xác minh một lỗi ở bước cuối không để lại order hoặc reservation dở dang?
-6. Vì sao test concurrency cần database engine gần production và nhiều transaction độc lập?
-
+1. Why should a cross-layer order placement test use a real repository and database instead of mocking `OrderRepository`?
+2. When is MockMvc sufficient to test controller flows, and when is running a real server needed?
+3. Why does `@Transactional` on a test not guarantee rollback of data modified by a request running on a separate server thread?
+4. Where should the payment gateway be stubbed, and what should be verified after the request?
+5. How can you verify that a failure in the final step leaves no partial order or reservation behind?
+6. Why do concurrency tests require a production-like database engine and multiple independent transactions?

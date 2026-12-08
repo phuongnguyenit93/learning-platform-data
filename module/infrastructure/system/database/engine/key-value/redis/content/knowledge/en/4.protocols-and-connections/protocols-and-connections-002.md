@@ -1,141 +1,141 @@
-# Mở phiên làm việc với AUTH, HELLO và SELECT
+# Opening a Session with AUTH, HELLO, and SELECT
 
-## 1. Phiên làm việc Redis bắt đầu như thế nào?
+## 1. How does a Redis session start?
 
-Redis là hệ thống dữ liệu khóa–giá trị thường được truy cập qua kết nối TCP hoặc Unix domain socket. Một ứng dụng có thể dùng Redis để đọc/ghi String, Hash, Set, Sorted Set và Streams, thiết lập TTL, thực hiện giao dịch hoặc tương tác với các cơ chế replication và clustering. Trước khi gửi các lệnh nghiệp vụ đó, ứng dụng cần hiểu **phiên làm việc trên một kết nối Redis** được thiết lập ra sao.
+Redis is a key-value data system typically accessed over a TCP connection or Unix domain socket. An application can use Redis to read/write Strings, Hashes, Sets, Sorted Sets, and Streams, set TTLs, execute transactions, or interact with replication and clustering mechanisms. Before sending those business commands, the application needs to understand how **a session on a Redis connection** is established.
 
-Ba lệnh quan trọng trong giai đoạn khởi tạo là:
+Three key commands during the initialization phase are:
 
-| Lệnh | Mục đích | Tác động đến |
+| Command | Purpose | Affects |
 |---|---|---|
-| `AUTH` | Xác thực người dùng hoặc tài khoản ACL với Redis | Danh tính và quyền được áp dụng cho kết nối |
-| `HELLO` | Thỏa thuận phiên bản giao thức RESP; có thể đồng thời xác thực và đặt tên client | Phiên bản giao thức cùng thông tin phiên của kết nối |
-| `SELECT` | Chọn logical database theo số chỉ mục | Ngữ cảnh tra cứu khóa trên kết nối hiện tại |
+| `AUTH` | Authenticates a user or ACL account with Redis | Identity and permissions applied to the connection |
+| `HELLO` | Negotiates the RESP protocol version; can simultaneously authenticate and set a client name | Protocol version along with session information of the connection |
+| `SELECT` | Selects a logical database by index number | Key lookup context on the current connection |
 
-Ba lệnh phục vụ **ba nhu cầu khác nhau**: danh tính, định dạng giao tiếp và không gian khóa logic. Không lệnh nào tự thiết lập TLS hoặc biến nhiều lệnh Redis thành một giao dịch nguyên tử.
+The three commands serve **three distinct needs**: identity, communication format, and logical keyspace. None of these commands sets up TLS on its own or turns multiple Redis commands into an atomic transaction.
 
-### Phân biệt các lớp
+### Distinguishing the layers
 
 ~~~text
-Ứng dụng Java / redis-cli
+Java Application / redis-cli
            |
-           |  TCP hoặc Unix socket
+           |  TCP or Unix socket
            v
-  [Kết nối tới Redis server]
+  [Connection to Redis server]
            |
-           |  TLS nếu client và server cấu hình
+           |  TLS if configured on client and server
            v
-  [AUTH hoặc HELLO ... AUTH]
-           |  Danh tính ACL, quyền lệnh/khóa
+  [AUTH or HELLO ... AUTH]
+           |  ACL identity, command/key permissions
            v
   [HELLO 2 / HELLO 3]
-           |  RESP2 hoặc RESP3
+           |  RESP2 or RESP3
            v
-  [SELECT <db-index>]           (chỉ khi deployment hỗ trợ)
-           |  Logical DB đang hoạt động
+  [SELECT <db-index>]           (only when deployment supports it)
+           |  Active logical DB
            v
   [GET / SET / HGET / XADD ...]
 ~~~
 
-Sơ đồ thể hiện các **khái niệm**, không buộc phải có đúng thứ tự riêng biệt: `HELLO 3 AUTH user password` có thể thực hiện đàm phán giao thức và xác thực trong một lệnh. TLS, nếu dùng, được thỏa thuận ở tầng truyền tải **trước** các lệnh Redis.
+The diagram illustrates the **concepts** and does not require strictly separate sequential steps: `HELLO 3 AUTH user password` can perform protocol negotiation and authentication in a single command. TLS, if used, is negotiated at the transport layer **before** Redis commands.
 
-Kết thúc bài, người học cần có khả năng mở một phiên bằng `redis-cli`, phân biệt tài khoản ACL với logical database, chọn RESP2/RESP3, hiểu cách Java client tái kết nối, và giải thích vì sao `SELECT` không thích hợp làm ranh giới bảo mật.
+By the end of this lesson, you should be able to open a session with `redis-cli`, distinguish ACL accounts from logical databases, choose RESP2/RESP3, understand how Java clients reconnect, and explain why `SELECT` is unsuitable as a security boundary.
 
-## 2. Kết nối mạng không đồng nghĩa đã sẵn sàng thao tác
+## 2. Network connection does not mean ready for operations
 
-Một Redis client thường trải qua các bước:
+A Redis client typically goes through these steps:
 
-1. **Định vị đích:** hostname, port, Unix socket hoặc địa chỉ do hệ thống service discovery cung cấp.
-2. **Thiết lập transport:** TCP; nếu bật TLS thì thực hiện TLS handshake và xác minh chứng chỉ theo cấu hình.
-3. **Xác thực:** kết nối có thể cần `AUTH` hoặc `HELLO ... AUTH`, tùy cấu hình Redis và client.
-4. **Đàm phán giao thức:** chọn RESP2 hoặc RESP3 nếu client cần, thường bằng `HELLO`.
-5. **Chọn logical database:** `SELECT` nếu đang dùng Redis standalone/Sentinel và cần DB khác `0`.
-6. **Gửi lệnh:** thao tác dữ liệu hoặc kiểm tra phiên; phản hồi được giải mã theo phiên bản RESP đã chọn.
+1. **Locate the target:** hostname, port, Unix socket, or address provided by service discovery.
+2. **Establish transport:** TCP; if TLS is enabled, perform the TLS handshake and verify certificates according to configuration.
+3. **Authenticate:** the connection may require `AUTH` or `HELLO ... AUTH`, depending on Redis and client configuration.
+4. **Negotiate protocol:** choose RESP2 or RESP3 if the client needs it, typically via `HELLO`.
+5. **Select logical database:** `SELECT` if using Redis standalone/Sentinel and needing a DB other than `0`.
+6. **Send commands:** operate on data or inspect the session; replies are decoded according to the selected RESP version.
 
-Không phải instance nào cũng yêu cầu password. Một Redis cục bộ với cấu hình mặc định thích hợp cho lab có thể chấp nhận lệnh ngay sau khi kết nối. Ngược lại, Redis được cấu hình ACL có thể trả:
+Not every instance requires a password. A local Redis with default settings suitable for a lab may accept commands immediately after connecting. Conversely, a Redis instance configured with ACLs may return:
 
 ~~~text
 (error) NOAUTH Authentication required.
 ~~~
 
-Điều này cho biết Redis đã nhận kết nối nhưng chưa chấp nhận thao tác cần xác thực. Việc TCP kết nối thành công chỉ chứng minh đích mạng có thể truy cập; **không chứng minh** người dùng có quyền chạy `GET`, `SET` hoặc `SELECT`.
+This indicates that Redis accepted the connection but does not yet allow operations requiring authentication. A successful TCP connection only proves the network target is reachable; it **does not prove** the user has permission to run `GET`, `SET`, or `SELECT`.
 
-### Kiểm tra nhanh với redis-cli
+### Quick check with redis-cli
 
-Ví dụ trên máy có Redis phục vụ ở loopback:
+Example on a machine running Redis on loopback:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379
 ~~~
 
-Trong giao diện tương tác:
+In the interactive prompt:
 
 ~~~redis
 PING
-# PONG nếu phiên được phép chạy PING
+# PONG if the session is permitted to run PING
 ~~~
 
-Nếu server yêu cầu xác thực, hãy đăng nhập bằng cách phù hợp ở phần sau. Không sử dụng một phản hồi `PONG` để suy luận rằng kết nối đang được mã hóa hoặc có quyền truy cập tất cả khóa.
+If the server requires authentication, log in using the appropriate method shown later. Do not use a `PONG` reply to infer that the connection is encrypted or has access to all keys.
 
-## 3. AUTH: xác thực danh tính trên kết nối
+## 3. AUTH: authenticating identity on a connection
 
-Redis hỗ trợ xác thực qua ACL (*Access Control Lists*) từ Redis 6. ACL cho phép định nghĩa user, password và quyền đối với nhóm lệnh, khóa và những tài nguyên được hỗ trợ. Lệnh `AUTH` có hai cách dùng thường gặp:
+Redis supports authentication via ACLs (*Access Control Lists*) since Redis 6. ACLs allow defining users, passwords, and permissions for command groups, keys, and supported resources. The `AUTH` command has two common forms:
 
 ~~~redis
 AUTH <password>
 AUTH <username> <password>
 ~~~
 
-**Đây là cú pháp với placeholder**: thay `<username>` và `<password>` bằng thông tin của môi trường kiểm thử; không nhập dấu ngoặc nhọn hay dấu nhỏ hơn/lớn hơn như một phần của mật khẩu.
+**This syntax uses placeholders**: replace `<username>` and `<password>` with credentials from your test environment; do not enter angle brackets as part of the password.
 
-- `AUTH <password>` dùng để xác thực với tài khoản `default`, phù hợp một số cấu hình dùng password truyền thống.
-- `AUTH <username> <password>` xác thực một tài khoản ACL cụ thể, là lựa chọn phù hợp khi các dịch vụ dùng danh tính và quyền riêng.
-- Khi thành công, Redis trả `OK`. Nếu sai username/password, có thể nhận lỗi `WRONGPASS` hoặc lỗi xác thực tương đương tùy tình huống.
+- `AUTH <password>` authenticates against the `default` account, suited to certain configurations using a traditional password.
+- `AUTH <username> <password>` authenticates a specific ACL account, which is the right choice when services use dedicated identities and permissions.
+- On success, Redis returns `OK`. If the username/password is wrong, you may receive a `WRONGPASS` error or an equivalent authentication error depending on the situation.
 
-Trong Redis 6+, `requirepass` là cấu hình tương thích với cách xác thực truyền thống thông qua user `default`; mô hình ACL rõ ràng thường phù hợp hơn khi cần giới hạn quyền cho từng ứng dụng.
+In Redis 6+, `requirepass` is a configuration compatible with traditional authentication through the `default` user; an explicit ACL model is generally better suited when restricting permissions per application.
 
-### AUTH và phân quyền là hai bước logic
+### AUTH and authorization are two logical steps
 
-Xác thực đúng trả lời câu hỏi **“Bạn là ai?”**, nhưng không tự trả lời **“Bạn được thao tác gì?”**.
+Proper authentication answers **"Who are you?"**, but does not automatically answer **"What are you allowed to do?"**.
 
-Ví dụ, tài khoản `analytics_reader` có thể được phép đọc khóa `metrics:*` nhưng không được sửa chúng. Sau khi `AUTH` thành công:
+For example, the `analytics_reader` account may be allowed to read `metrics:*` keys but not modify them. After `AUTH` succeeds:
 
 ~~~redis
 GET metrics:requests
-# Có thể trả giá trị nếu được cấp quyền đọc khóa này
+# Can return the value if granted read permission for this key
 
 SET metrics:requests 10
-# Có thể trả NOPERM nếu user không được cấp quyền ghi
+# Can return NOPERM if the user is not granted write permission
 ~~~
 
-`NOPERM` là lỗi **thiếu quyền**, khác với `NOAUTH` là chưa được xác thực. Quyền được áp dụng theo ACL của user, không dựa chỉ vào database index mà kết nối chọn.
+`NOPERM` is an **insufficient permissions** error, different from `NOAUTH`, which means unauthenticated. Permissions are enforced according to the user's ACL, not solely based on the database index selected by the connection.
 
-### Tránh lộ mật khẩu khi đăng nhập
+### Avoiding password exposure when logging in
 
-Nếu truyền password trực tiếp trong dòng lệnh, URL chứa credentials hoặc lệnh nhập ở terminal, bí mật có thể bị lưu trong shell history, lộ qua tham số tiến trình, công cụ ghi màn hình hay log vận hành. Với `redis-cli`, có thể yêu cầu chương trình hỏi password:
+If you pass a password directly on the command line, in URLs containing credentials, or in commands typed into a terminal, the secret can be saved in shell history, exposed via process arguments, screen-recording tools, or operational logs. With `redis-cli`, you can have the program prompt for the password:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 --user app_rw --askpass
 ~~~
 
-Lệnh trên giả định Redis đã có user ACL tên `app_rw`. Client sẽ yêu cầu nhập password và thực hiện xác thực bằng thông tin được cung cấp. Không cần gõ một lệnh `AUTH` chứa mật khẩu thật vào phần lịch sử của phiên tương tác.
+The command above assumes Redis already has an ACL user named `app_rw`. The client will prompt for the password and authenticate using the provided credentials. You do not need to type an `AUTH` command containing the actual password into the interactive session history.
 
-Trong hệ thống thực tế, lấy credentials từ secret manager hoặc cơ chế cấp phát bí mật theo môi trường; tránh commit password vào mã nguồn hay file cấu hình công khai. Xác thực bằng password qua TCP **không tự mã hóa** đường truyền; dùng TLS hoặc kênh truyền tin cậy theo kiến trúc triển khai.
+In real systems, fetch credentials from a secret manager or environment-based secret provisioning mechanism; avoid committing passwords into source code or public configuration files. Password authentication over TCP **does not automatically encrypt** traffic in transit; use TLS or a trusted transport channel per your deployment architecture.
 
-## 4. HELLO: chọn RESP2 hoặc RESP3 và nhận thông tin kết nối
+## 4. HELLO: choosing RESP2 or RESP3 and retrieving connection info
 
-RESP (*Redis Serialization Protocol*) là định dạng thông điệp giữa Redis server và client. RESP2 được nhiều ứng dụng sử dụng lâu năm; RESP3 bổ sung các kiểu dữ liệu phản hồi phong phú hơn như map, set, boolean và null tường minh.
+RESP (*Redis Serialization Protocol*) is the message format between a Redis server and client. RESP2 has been used by many applications for years; RESP3 adds richer reply data types such as maps, sets, booleans, and explicit nulls.
 
-Từ Redis 6, `HELLO` cho phép đàm phán phiên bản RESP:
+Since Redis 6, `HELLO` enables negotiating the RESP version:
 
 ~~~redis
 HELLO 2
 HELLO 3
 ~~~
 
-Sau `HELLO 3` thành công, client cần **giải mã phản hồi theo RESP3** cho các lệnh tiếp theo trên cùng kết nối. Chẳng hạn phản hồi kiểu map/set có thể khác cách biểu diễn ở RESP2. Một số lệnh vẫn cho kết quả ý nghĩa tương đương, nhưng thư viện client phải xử lý đúng kiểu dữ liệu ở mức giao thức.
+After `HELLO 3` succeeds, the client must **decode replies in RESP3** for subsequent commands on the same connection. For example, map/set replies can differ from their RESP2 representation. Some commands still yield semantically equivalent results, but the client library must handle the protocol-level data types properly.
 
-`HELLO` cũng trả thông tin nhận diện server và phiên như tên server, phiên bản, giao thức đã chọn, ID client, chế độ triển khai và vai trò node. Ví dụ minh họa về **trường dữ liệu**, không cam kết từng phiên bản có chính xác cùng định dạng hiển thị:
+`HELLO` also returns server and session identification details such as server name, version, selected protocol, client ID, deployment mode, and node role. Here is an illustrative example of the **data fields**, without guaranteeing every version has the exact same display format:
 
 ~~~text
 server: redis
@@ -147,47 +147,47 @@ role: master
 modules: ...
 ~~~
 
-Khi `HELLO` đổi giao thức, nội dung phản hồi có thể được hiển thị khác nhau giữa `redis-cli` và thư viện Java do các công cụ trình bày kiểu RESP theo cách riêng.
+When `HELLO` switches the protocol, reply contents may be displayed differently between `redis-cli` and a Java library because tools present RESP types in their own ways.
 
-### HELLO kết hợp AUTH và SETNAME
+### HELLO combined with AUTH and SETNAME
 
-Cú pháp đầy đủ thường dùng:
+Common full syntax:
 
 ~~~redis
 HELLO 3 AUTH <username> <password> SETNAME <client-name>
 ~~~
 
-Một lệnh như vậy có thể:
+Such a command can:
 
-1. Xác thực bằng user/password ACL.
-2. Chuyển kết nối sang RESP3.
-3. Đặt tên cho kết nối để việc quan sát client dễ hơn.
+1. Authenticate with an ACL username/password.
+2. Switch the connection to RESP3.
+3. Set a name for the connection to make observing clients easier.
 
-`SETNAME` trong `HELLO` tương đương về mục đích với thao tác đặt tên client, ví dụ:
+`SETNAME` inside `HELLO` is equivalent in purpose to setting the client name explicitly, for example:
 
 ~~~redis
 CLIENT SETNAME order-service-01
 CLIENT GETNAME
 ~~~
 
-Tên client là thông tin chẩn đoán, **không phải user ACL** và không tạo quyền. Quyền gọi các lệnh quan sát/đặt tên phụ thuộc cấu hình ACL hiện hành.
+The client name is diagnostic information, **not an ACL user**, and grants no permissions. Permission to call client inspection/naming commands depends on the active ACL configuration.
 
-Nếu cần tương thích với client chưa hỗ trợ RESP3, chọn RESP2 hoặc dùng phiên bản giao thức do thư viện client hỗ trợ. Không nên bật RESP3 chỉ để “cải thiện hiệu năng” khi chưa xác minh định dạng phản hồi mà client đang xử lý.
+If you need compatibility with a client that does not yet support RESP3, choose RESP2 or use the protocol version supported by your client library. Do not enable RESP3 just to "improve performance" without verifying the reply formats your client handles.
 
-## 5. Ba cách bắt đầu một phiên hợp lệ
+## 5. Three ways to start a valid session
 
-Tùy môi trường và thư viện, có thể gặp các cách khởi tạo sau.
+Depending on the environment and library, you may encounter the following initialization patterns.
 
-### Cách A: Server lab không bật xác thực
+### Pattern A: Lab server without authentication enabled
 
 ~~~redis
 HELLO 3
 PING
 ~~~
 
-Giả định server cho phép kết nối chưa xác thực. `HELLO` chuyển giao thức; `PING` xác nhận giao tiếp hoạt động. `SELECT` chỉ cần khi muốn dùng logical database khác DB `0` trên deployment hỗ trợ.
+Assumes the server permits unauthenticated connections. `HELLO` switches the protocol; `PING` confirms communication works. `SELECT` is only needed when you want to use a logical database other than DB `0` on a supporting deployment.
 
-### Cách B: AUTH trước, HELLO sau
+### Pattern B: AUTH first, HELLO second
 
 ~~~redis
 AUTH app_rw <PASSWORD>
@@ -196,15 +196,15 @@ SELECT 1
 PING
 ~~~
 
-Đây là ví dụ dạng sơ đồ lệnh, với password placeholder và điều kiện:
+This is a command-sequence example with a placeholder password and the following conditions:
 
-- User `app_rw` đã được quản trị viên cấu hình và có quyền dùng các lệnh liên quan.
-- Server chấp nhận RESP3.
-- Redis là standalone/Sentinel và có logical database `1`.
+- User `app_rw` has been configured by an administrator and has permission for the relevant commands.
+- The server accepts RESP3.
+- Redis is standalone/Sentinel and has logical database `1`.
 
-Thứ tự giúp dễ thấy riêng phần xác thực, đàm phán giao thức và chọn database.
+This order makes the authentication, protocol negotiation, and database selection steps individually visible.
 
-### Cách C: HELLO kết hợp xác thực
+### Pattern C: HELLO combined with authentication
 
 ~~~redis
 HELLO 3 AUTH app_rw <PASSWORD> SETNAME inventory-worker-1
@@ -212,13 +212,13 @@ SELECT 1
 PING
 ~~~
 
-Trong cách này, `AUTH` là tham số của `HELLO`, vì vậy không cần gửi riêng một lệnh `AUTH`. Nhiều thư viện client hiện đại thực hiện handshake tương đương ở bên trong mà ứng dụng chỉ cần cấu hình username/password, protocol và database.
+In this pattern, `AUTH` is an argument to `HELLO`, so a separate `AUTH` command is unnecessary. Many modern client libraries perform an equivalent handshake internally while the application simply configures the username/password, protocol, and database.
 
-**Không được suy luận** rằng một chuỗi lệnh trong ví dụ luôn chạy được trên mọi Redis deployment: cấu hình ACL, phiên bản server, giao thức client và giới hạn Redis Cluster có thể khác nhau.
+**Do not assume** that an example command sequence always runs on every Redis deployment: ACL configuration, server version, client protocol, and Redis Cluster restrictions may differ.
 
-## 6. SELECT: chọn logical database trong Redis
+## 6. SELECT: selecting a logical database in Redis
 
-Redis standalone hỗ trợ các **logical database** được đánh số nguyên bắt đầu từ `0`. Kết nối mới thường bắt đầu ở DB `0`. Số DB khả dụng phụ thuộc cấu hình `databases`; nhiều bản cài mặc định có `16` database, tức các index `0` đến `15`, nhưng cần kiểm tra môi trường thực tế.
+Standalone Redis supports **logical databases** numbered as integers starting from `0`. New connections typically start on DB `0`. The number of available DBs depends on the `databases` setting; many default installations have `16` databases, i.e., indexes `0` through `15`, though you should check the actual environment.
 
 ~~~redis
 SELECT 0
@@ -226,7 +226,7 @@ SET lab:greeting "from-db0"
 
 SELECT 1
 GET lab:greeting
-# (nil), nếu DB 1 chưa có khóa này
+# (nil), if DB 1 does not yet have this key
 SET lab:greeting "from-db1"
 
 SELECT 0
@@ -238,77 +238,77 @@ GET lab:greeting
 # "from-db1"
 ~~~
 
-Trong ví dụ, cùng tên khóa `lab:greeting` tồn tại độc lập trong DB `0` và DB `1`. Dữ liệu **không bị chuyển** từ DB này sang DB khác khi gọi `SELECT`; lệnh chỉ đổi ngữ cảnh của kết nối để các lệnh tiếp theo thao tác trên database khác.
+In the example, the same key name `lab:greeting` exists independently in DB `0` and DB `1`. Data **is not moved** from one DB to another when calling `SELECT`; the command only switches the connection's context so subsequent commands operate on a different database.
 
-### SELECT là trạng thái của kết nối, không phải một tham số của GET/SET
+### SELECT is connection state, not a parameter to GET/SET
 
 ~~~text
 Connection A: SELECT 1 -> SET item A -> GET item
 Connection B: SELECT 0 -> SET item B -> GET item
 ~~~
 
-Hai connection có thể chọn DB khác nhau cùng lúc. `SELECT 1` trên connection A **không đổi** database đang dùng của connection B.
+Two connections can select different DBs at the same time. `SELECT 1` on connection A **does not change** the active database of connection B.
 
-Lệnh `SELECT` trả `OK` khi thành công. Các lệnh sau đó trên **chính connection ấy** sử dụng DB đã chọn cho tới khi connection chọn DB khác hoặc bị đóng. Khi tạo connection mới, ứng dụng phải khởi tạo lại DB mong muốn hoặc để thư viện client làm việc đó.
+The `SELECT` command returns `OK` on success. Subsequent commands on **that same connection** use the selected DB until the connection selects another DB or is closed. When creating a new connection, the application must reinitialize the desired DB or have the client library do so.
 
-### Cách xem DB đang hoạt động
+### How to check the active DB
 
-Sau khi chọn DB, có thể kiểm tra số lượng khóa bằng:
+After selecting a DB, you can check the key count using:
 
 ~~~redis
 DBSIZE
 ~~~
 
-`DBSIZE` trả số khóa của **database hiện đang chọn**, không phải tổng số khóa của toàn Redis server. Với quyền phù hợp, lệnh `CLIENT INFO` hoặc thông tin trong `CLIENT LIST` có thể hiển thị database index của connection. Không nên dùng `KEYS *` trên dữ liệu lớn chỉ để xác nhận DB.
+`DBSIZE` returns the number of keys in the **currently selected database**, not the total number of keys across the entire Redis server. With appropriate permissions, `CLIENT INFO` or fields in `CLIENT LIST` can display a connection's database index. Do not use `KEYS *` on large datasets just to confirm the DB.
 
-## 7. Giới hạn quan trọng: SELECT không được dùng trong Redis Cluster
+## 7. Important limitation: SELECT is not used in Redis Cluster
 
-Redis Cluster phân phối dữ liệu theo **hash slot** trên các shard và chỉ hỗ trợ logical database `0`. Lệnh `SELECT` không được dùng để chuyển sang DB `1`, `2` hoặc một DB khác trong Redis Cluster; client cần làm việc theo quy tắc định tuyến slot của cluster.
+Redis Cluster distributes data by **hash slots** across shards and only supports logical database `0`. `SELECT` cannot be used to switch to DB `1`, `2`, or another DB in Redis Cluster; clients must follow cluster slot routing rules.
 
-Nếu ứng dụng chạy trên standalone:
+If an application running on standalone issues:
 
 ~~~redis
 SELECT 1
 ~~~
 
-có thể thành công; nhưng cùng yêu cầu trên Redis Cluster thường trả lỗi như:
+it may succeed; however, the same request on Redis Cluster typically returns an error like:
 
 ~~~text
 (error) ERR SELECT is not allowed in cluster mode
 ~~~
 
-Đây là khác biệt kiến trúc, **không phải lỗi password**. Nếu hệ thống cần tách khóa giữa nhiều dịch vụ khi sử dụng Redis Cluster, hãy đặt tên khóa rõ ràng (ví dụ `orders:...`, `sessions:...`), dùng chính sách ACL phù hợp và tách deployment nếu cần cách ly thực sự.
+This is an architectural difference, **not a password error**. If a system needs to separate keys across multiple services when using Redis Cluster, use clear key naming conventions (for example `orders:...`, `sessions:...`), apply appropriate ACL policies, and separate deployments if true isolation is required.
 
-Đặc biệt với Java client:
+Specifically for Java clients:
 
-- Cấu hình `database=1` có thể phù hợp với Redis standalone nhưng không phù hợp với Redis Cluster.
-- Không dựa vào URL kết nối chứa chỉ mục DB khác `0` khi chuyển từ standalone sang cluster.
-- Các thao tác nhiều khóa trong cluster còn chịu ràng buộc hash slot; logical DB không giải quyết được bài toán giao dịch xuyên shard.
+- Configuring `database=1` may work with standalone Redis but not with Redis Cluster.
+- Do not rely on connection URLs containing a DB index other than `0` when migrating from standalone to cluster.
+- Multi-key operations in cluster mode are also subject to hash slot constraints; logical DBs do not solve cross-shard transaction needs.
 
-Redis Sentinel dùng để giám sát/failover một mô hình primary–replica; nó **không tự biến** Redis standalone thành Redis Cluster, nên cần phân biệt hai kiến trúc khi bàn về `SELECT`.
+Redis Sentinel monitors and fails over a primary–replica topology; it **does not automatically turn** standalone Redis into Redis Cluster, so distinguish between these two architectures when discussing `SELECT`.
 
-## 8. Logical database không phải ranh giới bảo mật
+## 8. Logical databases are not a security boundary
 
-Một nhầm lẫn thường gặp là nghĩ:
+A common misconception is thinking:
 
-> “DB 0 dành cho ứng dụng A, DB 1 dành cho ứng dụng B, vậy hai ứng dụng đã được cách ly an toàn.”
+> "DB 0 is for app A, DB 1 is for app B, so the two apps are safely isolated."
 
-Điều đó không đúng nếu chỉ dựa vào `SELECT`. Logical DB chủ yếu là cách tổ chức không gian khóa, **không phải cơ chế tạo tài khoản, giới hạn quyền tài nguyên hay cách ly hiệu năng**.
+That is incorrect if relying solely on `SELECT`. Logical DBs are primarily a way to organize keyspaces, **not a mechanism for creating accounts, enforcing resource quotas, or isolating performance**.
 
-| Vấn đề | SELECT có giải quyết? | Cách xử lý phù hợp |
+| Problem | Does SELECT solve it? | Appropriate solution |
 |---|---|---|
-| Hai DB có cùng tên khóa nhưng dữ liệu riêng | Có, trên standalone hỗ trợ nhiều DB | `SELECT` khi thật sự cần |
-| Tài khoản A không được sửa khóa của B | Không chỉ bằng SELECT | ACL giới hạn lệnh/khóa; tách instance nếu cần |
-| Hạn mức RAM và CPU riêng cho từng ứng dụng | Không | Tách deployment/instance, hạn mức và giám sát |
-| Persistence và failover tách biệt theo từng DB | Không | Thiết kế hạ tầng và backup theo ranh giới dữ liệu |
-| Dữ liệu trên các shard của Redis Cluster | Không | Hash slot, định tuyến cluster và thiết kế khóa |
-| Tenant cần tách biệt chặt về bảo mật | Không | Ranh giới dịch vụ/deployment và kiểm soát truy cập |
+| Two DBs have the same key names with separate data | Yes, on standalone supporting multiple DBs | `SELECT` when genuinely needed |
+| Account A must not modify keys belonging to B | Not with SELECT alone | ACL command/key restrictions; separate instances if needed |
+| Separate RAM and CPU quotas per application | No | Separate deployments/instances, quotas, and monitoring |
+| Separate persistence and failover per DB | No | Design infrastructure and backups around data boundaries |
+| Data across shards in Redis Cluster | No | Hash slots, cluster routing, and key design |
+| Tenants requiring strict security isolation | No | Service/deployment boundaries and access control |
 
-ACL thường sử dụng **mẫu tên khóa** (key patterns), không dùng số logical DB làm ranh giới cấp phép. Một user có quyền trên pattern `app:*` có thể truy cập những khóa phù hợp với pattern trong logical DB mà user đang chọn, tùy quyền lệnh và cơ chế triển khai. Đặt prefix giúp quản lý dữ liệu nhưng **không thay thế** cách ly tenant có yêu cầu bảo mật cao.
+ACLs typically use **key patterns**, not logical DB numbers, as authorization boundaries. A user with permissions on the `app:*` pattern can access keys matching that pattern in whichever logical DB the user selects, subject to command permissions and deployment configuration. Using prefixes helps organize data, **not replace** isolation for tenants with high security requirements.
 
-## 9. AUTH, HELLO và SELECT tương tác thế nào trong một kết nối?
+## 9. How do AUTH, HELLO, and SELECT interact within a connection?
 
-Trạng thái một kết nối có thể được mô tả bằng ba thuộc tính:
+A connection's state can be described using three properties:
 
 ~~~text
 Connection {
@@ -318,58 +318,58 @@ Connection {
 }
 ~~~
 
-Đây là **mô hình khái niệm**, không phải cấu trúc dữ liệu mà ứng dụng được phép đọc trực tiếp từ server.
+This is a **conceptual model**, not a data structure that applications can read directly from the server.
 
-| Thao tác | Điều gì thay đổi? | Điều gì không tự thay đổi? |
+| Operation | What changes? | What does not automatically change? |
 |---|---|---|
-| `AUTH app_rw ...` | Danh tính/xác thực trên connection | Không tự chuyển DB hay bật TLS |
-| `HELLO 3` | Giao thức RESP của connection | Không tự chọn DB khác và không mở rộng quyền ACL |
-| `HELLO 3 AUTH ... SETNAME ...` | Giao thức, xác thực, tên client | Không thay chọn DB nếu không có `SELECT` |
-| `SELECT 1` | Logical database của connection | Không đổi user ACL hoặc protocol RESP |
-| Đóng connection và kết nối lại | Tạo phiên connection mới | Không nên giả định trạng thái thủ công còn nguyên |
+| `AUTH app_rw ...` | Identity/authentication on the connection | Does not switch DB or enable TLS |
+| `HELLO 3` | RESP protocol of the connection | Does not select another DB or expand ACL permissions |
+| `HELLO 3 AUTH ... SETNAME ...` | Protocol, authentication, client name | Does not change selected DB without `SELECT` |
+| `SELECT 1` | Logical database of the connection | Does not change ACL user or RESP protocol |
+| Closing and reconnecting | Creates a new connection session | Manual state must not be assumed to persist |
 
-Khi client bị rớt mạng và tự kết nối lại, trạng thái từ kết nối cũ không thể được coi là còn nguyên một cách tự động. Thư viện Redis phù hợp thường có cơ chế thiết lập lại **AUTH/HELLO/SELECT** từ cấu hình khi reconnect; ứng dụng phải kiểm tra hành vi và phiên bản thư viện đang dùng.
+When a client drops its network connection and reconnects automatically, state from the old connection cannot be assumed to remain intact automatically. Suitable Redis libraries typically have mechanisms to re-apply **AUTH/HELLO/SELECT** from configuration upon reconnect; applications must check the behavior and version of the library in use.
 
-### Chú ý khi dùng connection pool hoặc multiplexing
+### Caution when using connection pools or multiplexing
 
-Nếu ứng dụng Java chia sẻ kết nối giữa nhiều tác vụ:
+If a Java application shares a connection across multiple tasks:
 
 ~~~text
 Request A: SELECT 1
 Request B: GET user:42
 ~~~
 
-Request B có thể đọc ở **DB 1**, dù tác vụ B vốn kỳ vọng DB 0. Điều này không phải lỗi nguyên tử của `GET` mà là **rò rỉ trạng thái connection dùng chung**.
+Request B may read from **DB 1**, even though task B expected DB 0. This is not an atomicity bug in `GET`, but rather **state leakage on a shared connection**.
 
-Thực hành tốt là gắn database vào cấu hình connection hoặc connection pool khi tạo kết nối, không đổi database bằng `SELECT` tùy ý trong từng HTTP request. Tương tự, không đổi danh tính bằng `AUTH` hoặc giao thức bằng `HELLO` giữa các tác vụ đang chia sẻ cùng một connection.
+Best practice is to bind the database in the connection or connection pool configuration when creating connections, rather than arbitrarily changing databases via `SELECT` inside individual HTTP requests. Similarly, do not switch identities via `AUTH` or protocols via `HELLO` between tasks sharing the same connection.
 
-## 10. Các phản hồi lỗi cần nhận biết
+## 10. Error replies to recognize
 
-| Phản hồi / hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Reply / symptom | Common cause | How to handle |
 |---|---|---|
-| `NOAUTH Authentication required` | Chưa xác thực mà đã gửi lệnh cần quyền | Cung cấp thông tin ACL đúng hoặc dùng `HELLO ... AUTH` |
-| `WRONGPASS ...` | Username/password không hợp lệ hoặc user bị khóa | Xác minh secret, tên user và cấu hình ACL; tránh in secret |
-| `NOPERM ...` | Đã xác thực nhưng thiếu quyền lệnh/khóa/channel | Đối chiếu ACL với tác vụ được cấp phép; không mở `+@all` tùy tiện |
-| `ERR DB index is out of range` | `SELECT` một index không có trong cấu hình | Chọn DB hợp lệ hoặc cập nhật thiết kế/config có kiểm soát |
-| `ERR SELECT is not allowed in cluster mode` | Đang kết nối Redis Cluster | Dùng DB 0 và tên khóa/định tuyến cluster |
-| `NOPROTO ...` hoặc lỗi protocol version | Server/client không hỗ trợ phiên bản RESP yêu cầu | Xem phiên bản Redis/client, chọn RESP tương thích |
-| Cùng khóa nhưng `GET` trả nil ở kết nối khác | Kết nối đang chọn DB khác, khóa đã hết hạn hoặc kết nối tới instance khác | Kiểm tra đúng host, DB, prefix, TTL và topology |
-| Đọc được nhưng không ghi được | ACL chỉ cho phép đọc hoặc lệnh cụ thể bị chặn | Xem quyền của user, kiểm tra `NOPERM` |
-| Lệnh đọc lỗi khi kết nối lại | Client reconnect nhưng chưa hoàn tất handshake, credential hết hiệu lực hoặc config sai | Kiểm tra log handshake và cách client khôi phục AUTH/HELLO/SELECT |
+| `NOAUTH Authentication required` | Sent a command requiring permissions before authenticating | Provide valid ACL credentials or use `HELLO ... AUTH` |
+| `WRONGPASS ...` | Invalid username/password or user is disabled | Verify secret, username, and ACL config; avoid printing secrets |
+| `NOPERM ...` | Authenticated, but missing permission for command/key/channel | Check ACL against permitted operations; do not arbitrarily grant `+@all` |
+| `ERR DB index is out of range` | `SELECT`ed an index not present in configuration | Choose a valid DB or update design/config in a controlled way |
+| `ERR SELECT is not allowed in cluster mode` | Connected to Redis Cluster | Use DB 0 and key naming/cluster routing |
+| `NOPROTO ...` or protocol version error | Server/client does not support requested RESP version | Check Redis/client versions and pick a compatible RESP version |
+| Same key, but `GET` returns nil on another connection | Connection has a different DB selected, key expired, or connected to a different instance | Verify exact host, DB, prefix, TTL, and topology |
+| Reads work but writes fail | ACL allows read-only or specific command is blocked | Check user permissions and inspect `NOPERM` |
+| Commands fail on reconnect | Client reconnected without completing handshake, expired credentials, or misconfiguration | Check handshake logs and how the client restores AUTH/HELLO/SELECT |
 
-**Đừng xử lý mọi lỗi bằng cách chạy lại `AUTH`.** Lỗi `NOPERM` cần điều chỉnh quyền đúng nghiệp vụ; lỗi `SELECT` trong cluster cần thay thiết kế; lỗi kết nối/TLS cần kiểm tra transport.
+**Do not handle every error by re-running `AUTH`.** `NOPERM` errors require adjusting permissions appropriately for the business need; `SELECT` errors in cluster mode require a design change; connection/TLS errors require checking the transport layer.
 
-## 11. Thực hành có kiểm soát với redis-cli
+## 11. Controlled practice with redis-cli
 
-Các ví dụ dưới đây dùng khóa `lab:` và dành cho Redis thử nghiệm. Nếu Redis yêu cầu xác thực, nên mở CLI bằng `--user ... --askpass` như đã hướng dẫn. Các câu lệnh chỉ hoạt động nếu ACL của phiên cho phép.
+The examples below use `lab:` keys and are intended for a test Redis instance. If Redis requires authentication, open the CLI using `--user ... --askpass` as shown earlier. Commands only work if the session's ACL permits them.
 
-### Bài A: Kiểm tra RESP2 và RESP3
+### Lab A: Testing RESP2 and RESP3
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379
 ~~~
 
-Trong phiên CLI:
+In the CLI session:
 
 ~~~redis
 HELLO 2
@@ -379,19 +379,19 @@ PING
 HELLO 2
 ~~~
 
-**Quan sát:** `HELLO` trả thông tin server/client, `PING` vẫn có ý nghĩa “server đang trả lời”. Phản hồi từ các lệnh khác có thể được mã hóa theo kiểu RESP khác khi chuyển phiên bản. Công cụ hiển thị có thể chuyển đổi kiểu dữ liệu trước khi in ra màn hình.
+**Observation:** `HELLO` returns server/client info, and `PING` still means "the server is responding." Replies from other commands may be encoded in different RESP types when switching versions. Display tools may convert data types before printing to the screen.
 
-Thay vì gửi `HELLO` thủ công, có thể yêu cầu CLI bắt đầu bằng RESP3:
+Instead of sending `HELLO` manually, you can ask the CLI to start in RESP3:
 
 ~~~bash
 redis-cli -3 -h 127.0.0.1 -p 6379
 ~~~
 
-Tùy cách cài đặt, tên option và tính năng của `redis-cli` phụ thuộc phiên bản công cụ; sử dụng Redis CLI phù hợp server.
+Depending on installation, `redis-cli` option names and features depend on the tool version; use a Redis CLI matching the server.
 
-### Bài B: Kiểm tra logical DB
+### Lab B: Testing logical DBs
 
-Chỉ thực hiện trên Redis standalone có ít nhất hai logical database:
+Perform only on a standalone Redis with at least two logical databases:
 
 ~~~redis
 SELECT 0
@@ -405,7 +405,7 @@ SELECT 1
 GET lab:dbtest
 ~~~
 
-**Kỳ vọng:** lần đọc ở DB 1 trước khi ghi trả nil; lần đọc ở DB 0 trả `value-from-0`; lần cuối ở DB 1 trả `value-from-1`. Để dọn dữ liệu, xóa đúng khóa lab trên cả hai DB:
+**Expected:** the read on DB 1 before writing returns nil; the read on DB 0 returns `value-from-0`; the final read on DB 1 returns `value-from-1`. To clean up, delete the exact lab key in both DBs:
 
 ~~~redis
 SELECT 0
@@ -415,31 +415,31 @@ DEL lab:dbtest
 SELECT 0
 ~~~
 
-Không dùng `FLUSHALL` cho bài này: lệnh đó xóa dữ liệu khỏi các database và không phù hợp với lab có thể chia sẻ.
+Do not use `FLUSHALL` for this exercise: that command wipes data from all databases and is inappropriate on a potentially shared lab.
 
-### Bài C: So sánh trạng thái của hai connection
+### Lab C: Comparing the state of two connections
 
-Mở hai terminal Redis CLI cùng kết nối tới **một Redis standalone**:
+Open two Redis CLI terminals both connected to **the same standalone Redis**:
 
 ~~~text
 Terminal A: SELECT 1
 Terminal B: SELECT 0
 Terminal A: SET lab:state A
-Terminal B: GET lab:state      # nil nếu DB 0 chưa có khóa
+Terminal B: GET lab:state      # nil if DB 0 does not have the key
 Terminal A: GET lab:state      # "A"
 ~~~
 
-**Giải thích:** Redis quản lý selected database theo từng connection. Terminal B không tự đổi sang DB 1 khi terminal A dùng `SELECT 1`.
+**Explanation:** Redis manages the selected database per connection. Terminal B does not automatically switch to DB 1 when terminal A runs `SELECT 1`.
 
-### Bài D: Quan sát xác thực và quyền ACL
+### Lab D: Observing authentication and ACL permissions
 
-Nếu quản trị viên lab đã cung cấp một user đọc được khóa `lab:*`:
+If the lab administrator provided a user that can read `lab:*` keys:
 
 ~~~bash
 redis-cli --user lab_reader --askpass -h 127.0.0.1 -p 6379
 ~~~
 
-Thử:
+Try:
 
 ~~~redis
 PING
@@ -447,11 +447,11 @@ GET lab:sample
 SET lab:sample "new-value"
 ~~~
 
-**Quan sát:** phiên có thể xác thực thành công, đọc được khóa nhưng bị từ chối ghi bằng `NOPERM`, tùy ACL. Không thay đổi user production hoặc ghi lộ password chỉ để chứng minh một lỗi.
+**Observation:** the session can authenticate successfully and read keys, yet be denied writes with `NOPERM`, depending on the ACL. Do not alter production users or expose passwords just to reproduce an error.
 
-### Bài E: Bài tập dự đoán lỗi
+### Lab E: Error prediction exercise
 
-Cho một ứng dụng cấu hình:
+Given an application configured with:
 
 ~~~text
 Redis Cluster
@@ -461,19 +461,19 @@ Database index: 2
 Key: orders:1001
 ~~~
 
-Hỏi:
+Questions:
 
-1. Nếu user/password hợp lệ, bước nào vẫn có thể thất bại?
-2. Nếu `GET orders:1001` trả `NOPERM`, có thể kết luận đã đăng nhập sai không?
-3. Nếu chuyển sang DB `0`, đã giải quyết mọi vấn đề chưa?
+1. If the username/password are valid, which step can still fail?
+2. If `GET orders:1001` returns `NOPERM`, can we conclude the login failed?
+3. If we switch to DB `0`, are all problems solved?
 
-**Đáp án:** (1) Chọn DB `2` không phù hợp Redis Cluster. (2) Chưa chắc: có thể đã xác thực thành công nhưng thiếu quyền đọc khóa/lệnh. (3) Chưa: vẫn cần xác minh quyền ACL, RESP3 được client hỗ trợ, kết nối đúng node/topology và chính sách bảo mật.
+**Answers:** (1) Selecting DB `2` is incompatible with Redis Cluster. (2) Not necessarily: authentication may have succeeded, but the user lacks permission to read the key/command. (3) No: you still need to verify ACL permissions, client RESP3 support, connecting to the right node/topology, and security policies.
 
-## 12. Ví dụ Java với Lettuce: cấu hình phiên ngay từ lúc tạo kết nối
+## 12. Java example with Lettuce: configuring the session at connection creation
 
-Với Java, thư viện như Lettuce thường tự thực hiện handshake khi khởi tạo/reconnect. Ứng dụng nên truyền username, secret và logical DB vào cấu hình client, thay vì rải các lệnh `AUTH` và `SELECT` trong từng phương thức nghiệp vụ.
+In Java, libraries like Lettuce usually handle the handshake automatically during initialization/reconnection. Applications should pass the username, secret, and logical DB into client configuration instead of scattering `AUTH` and `SELECT` commands throughout business methods.
 
-Ví dụ **Redis standalone** dùng Lettuce với ACL user và DB `1`:
+Example for **standalone Redis** using Lettuce with an ACL user and DB `1`:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -506,36 +506,36 @@ public class RedisSessionExample {
 }
 ~~~
 
-Đây là ví dụ học tập cho một Redis instance có user `app_rw` và DB `1` hợp lệ. Với Redis Cluster, không cấu hình database `1`; cần dùng cluster client và thiết kế khóa theo hash slot.
+This is an educational example for a Redis instance where user `app_rw` and DB `1` are valid. With Redis Cluster, do not configure database `1`; use a cluster client and design keys around hash slots.
 
-Một số phiên bản Lettuce hỗ trợ lựa chọn RESP3 qua client options, ví dụ:
+Some versions of Lettuce support choosing RESP3 through client options, for example:
 
 ~~~java
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.protocol.ProtocolVersion;
 
-// Áp dụng cho RedisClient trước khi tạo connection:
+// Apply to RedisClient before creating connections:
 client.setOptions(ClientOptions.builder()
     .protocolVersion(ProtocolVersion.RESP3)
     .build());
 ~~~
 
-Đây là **đoạn cấu hình bổ sung**, không phải chương trình Java độc lập. Cần kiểm tra phiên bản Lettuce/Redis và các option hiện có trong ứng dụng, vì thay `ClientOptions` nguyên khối có thể làm mất những thiết lập khác đã cấu hình. Thư viện chịu trách nhiệm handshake giao thức, xác thực và chọn DB theo cơ chế kết nối của nó.
+This is an **additional configuration snippet**, not a standalone Java program. Verify the Lettuce/Redis versions and existing options in your application, as replacing `ClientOptions` wholesale can discard other configured settings. The library takes responsibility for protocol handshakes, authentication, and DB selection according to its connection mechanism.
 
-Không chia sẻ một connection rồi gọi `SELECT` theo từng request. Redis connection có trạng thái; khi nhiều luồng cùng dùng, việc đổi DB có thể ảnh hưởng những lệnh khác trên connection đó. Nếu ứng dụng thực sự cần nhiều logical DB, hãy tổ chức các client/connection với cấu hình DB ổn định và quản lý việc đóng kết nối.
+Do not share one connection and call `SELECT` per request. A Redis connection is stateful; when multiple threads share it, changing the DB can affect other commands on that connection. If an application genuinely needs multiple logical DBs, organize clients/connections with fixed DB configurations and manage closing connections properly.
 
-## 13. Bảo mật khi mở phiên Redis
+## 13. Security when opening a Redis session
 
-Quy trình kết nối đúng không chỉ là nhận `OK` từ `AUTH`. Các thực hành thiết yếu gồm:
+A proper connection process is not just receiving `OK` from `AUTH`. Essential practices include:
 
-- **Giới hạn mạng:** chỉ mở Redis cho ứng dụng, mạng hoặc socket cần thiết; tránh công khai cổng Redis cho Internet.
-- **Bảo vệ kênh truyền:** nếu kết nối qua mạng không tin cậy, dùng TLS với xác minh chứng chỉ khi Redis deployment hỗ trợ. TLS được thiết lập trước các lệnh Redis, không phải thông qua `AUTH`.
-- **ACL theo vai trò:** ứng dụng chỉ nên có quyền lệnh, khóa và channel cần thiết; tách user cho ứng dụng đọc và ứng dụng ghi khi phù hợp.
-- **Giữ bí mật an toàn:** lấy password từ môi trường quản lý bí mật; cân nhắc luân chuyển và thu hồi thông tin xác thực.
-- **Quan sát kết nối:** đặt tên client dễ nhận diện, giám sát kết nối và lỗi xác thực mà không in password vào log.
-- **Tái kết nối:** bảo đảm client thực hiện lại authentication, protocol negotiation và DB selection sau khi mở connection mới.
+- **Network restriction:** expose Redis only to required applications, networks, or sockets; avoid exposing Redis ports to the public Internet.
+- **Transport protection:** if connecting over untrusted networks, use TLS with certificate verification when supported by the Redis deployment. TLS is established before Redis commands, not via `AUTH`.
+- **Role-based ACLs:** applications should only have permissions for needed commands, keys, and channels; separate users for read-only and read-write applications where appropriate.
+- **Keep secrets safe:** pull passwords from secret management environments; consider credential rotation and revocation.
+- **Observe connections:** assign identifiable client names, monitor connections and authentication errors without logging passwords.
+- **Reconnection:** ensure the client re-runs authentication, protocol negotiation, and DB selection after opening a new connection.
 
-Ví dụ với Redis CLI có TLS (giả định server đã cấu hình TLS, CA hợp lệ và user ACL được cấp):
+Example with Redis CLI using TLS (assuming the server is configured for TLS, a valid CA, and an authorized ACL user):
 
 ~~~bash
 redis-cli --tls --cacert /path/to/ca.crt \
@@ -543,54 +543,54 @@ redis-cli --tls --cacert /path/to/ca.crt \
   -h redis.internal.example -p 6379
 ~~~
 
-Đây là **cú pháp minh họa**: cổng TLS và đường dẫn chứng chỉ phải lấy từ deployment thực. Không được mặc định mọi server sử dụng port `6379` cho TLS, cũng không bỏ qua kiểm tra CA/chứng chỉ chỉ để kết nối thành công.
+This is an **illustrative syntax**: the TLS port and certificate path must come from your actual deployment. Do not assume every server uses port `6379` for TLS, and do not skip CA/certificate checks just to make a connection succeed.
 
-## 14. Hiểu phản hồi HELLO và trạng thái kết nối khi chẩn đoán
+## 14. Understanding HELLO replies and connection state during diagnostics
 
-Thông tin phiên do Redis trả giúp nhận diện các vấn đề cụ thể:
+Session info returned by Redis helps identify specific issues:
 
-| Trường / kiểm tra | Thông tin có thể rút ra | Giới hạn cần nhớ |
+| Field / check | Information you can gather | Limitations to remember |
 |---|---|---|
-| `proto` trong `HELLO` | Client đang dùng RESP2/RESP3 | Không nói TLS đang bật hay tắt |
-| `mode` | Server báo standalone/sentinel/cluster tùy ngữ cảnh | Không thay thế kiểm tra topology thực tế |
-| `role` | Vai trò node Redis đang kết nối | Vai trò có thể thay đổi sau failover |
-| `id` | ID của client connection tại server | ID khác khi connection được tạo mới |
-| `ACL WHOAMI` | User ACL hiện tại nếu được phép gọi | Không liệt kê mọi quyền đã được cấp |
-| `CLIENT GETNAME` | Tên client đang dùng | Tên chỉ phục vụ quan sát, không phải danh tính xác thực |
-| `DBSIZE` | Số khóa trong logical DB hiện chọn | Không phải tổng mọi DB của toàn server |
-| `PING` | Lệnh được server phản hồi | Không chứng minh persistence, quyền ghi hoặc độ bền |
+| `proto` in `HELLO` | Client is using RESP2/RESP3 | Does not tell whether TLS is enabled or disabled |
+| `mode` | Server reports standalone/sentinel/cluster depending on context | Does not replace verifying actual topology |
+| `role` | Role of the connected Redis node | Role may change after failover |
+| `id` | ID of the client connection on the server | ID changes when a new connection is created |
+| `ACL WHOAMI` | Current ACL user if allowed to call | Does not list all granted permissions |
+| `CLIENT GETNAME` | Current client name | Name is for observability only, not an authenticated identity |
+| `DBSIZE` | Number of keys in the currently selected logical DB | Not the total across all DBs on the entire server |
+| `PING` | Command responded to by the server | Does not prove persistence, write permission, or durability |
 
-Khi ứng dụng báo “đã kết nối nhưng không tìm thấy khóa”, cần đối chiếu **host/port, topology, user ACL, logical DB, tên khóa và TTL**. Khác logical DB hay khác server thường khiến dữ liệu “biến mất” từ góc nhìn client dù bản ghi vẫn nằm ở nơi khác.
+When an application reports "connected but cannot find the key," check **host/port, topology, ACL user, logical DB, key name, and TTL**. A different logical DB or a different server often makes data seem to "disappear" from the client's perspective even though the record exists elsewhere.
 
-Trong mô hình replication, việc mở phiên trên một replica và đọc dữ liệu có thể cho kết quả khác primary do độ trễ sao chép. `AUTH`, `HELLO` hay `SELECT` không tự bảo đảm dữ liệu đã đồng bộ giữa các node.
+In a replication setup, opening a session on a replica and reading data may yield different results from the primary due to replication lag. `AUTH`, `HELLO`, or `SELECT` do not automatically guarantee data is synchronized across nodes.
 
-## 15. Các sai lầm cần tránh
+## 15. Mistakes to avoid
 
-**“Kết nối TCP thành công là đăng nhập Redis thành công.”** Không đúng. Server có thể chấp nhận transport nhưng trả `NOAUTH` cho lệnh nếu chưa xác thực.
+**"TCP connection succeeded means Redis login succeeded."** Incorrect. The server may accept transport yet return `NOAUTH` for commands if unauthenticated.
 
-**“AUTH bảo vệ được mật khẩu trên đường truyền.”** Không đúng. `AUTH` xác thực ở tầng giao thức Redis; cần TLS hoặc môi trường truyền tin bảo vệ để bảo mật khi truyền.
+**"AUTH protects the password in transit."** Incorrect. `AUTH` authenticates at the Redis protocol layer; TLS or a protected transport environment is required for security in transit.
 
-**“HELLO 3 có nghĩa Redis đang chạy phiên bản 3.”** Không đúng. Số `3` là **phiên bản giao thức RESP**, không phải phiên bản Redis server.
+**"HELLO 3 means Redis is running version 3."** Incorrect. The number `3` is the **RESP protocol version**, not the Redis server version.
 
-**“SELECT 1 tạo database mới.”** Không đúng. Nó chọn một logical database có index hợp lệ; không tạo một instance mới, không cấp CPU/RAM riêng, không tách quyền.
+**"SELECT 1 creates a new database."** Incorrect. It selects a logical database with a valid index; it does not create a new instance, allocate separate CPU/RAM, or isolate permissions.
 
-**“Mỗi lần GET phải gửi AUTH và SELECT trước.”** Không đúng. Hai trạng thái này thường tồn tại trên connection hiện tại; client nên thiết lập chúng khi mở/reconnect, tránh gửi liên tục không cần thiết.
+**"Every GET must send AUTH and SELECT beforehand."** Incorrect. Both states normally persist on the current connection; clients should establish them on connect/reconnect rather than sending them repeatedly without reason.
 
-**“Đổi SELECT trong một connection dùng chung là an toàn cho mọi request.”** Không đúng. SELECT thay đổi ngữ cảnh của chính connection và có thể khiến request khác đọc/ghi sai DB.
+**"Changing SELECT on a shared connection is safe for all requests."** Incorrect. `SELECT` changes the context of the connection itself and can cause other requests to read/write the wrong DB.
 
-**“Redis Cluster hỗ trợ nhiều logical DB như standalone.”** Không đúng. Cluster chỉ hỗ trợ DB `0`, dữ liệu được phân phối bằng hash slot.
+**"Redis Cluster supports multiple logical DBs like standalone."** Incorrect. Cluster only supports DB `0`, with data distributed by hash slots.
 
-**“Password đúng thì có đủ quyền.”** Không đúng. ACL có thể giới hạn user tới một nhóm lệnh hoặc key pattern nhất định; `NOPERM` không đồng nghĩa `WRONGPASS`.
+**"A correct password grants full permissions."** Incorrect. ACLs can restrict a user to a specific subset of commands or key patterns; `NOPERM` is not equivalent to `WRONGPASS`.
 
-## 16. Tóm tắt quy tắc thiết kế phiên làm việc
+## 16. Summary of session design rules
 
-Khi triển khai Redis trong ứng dụng Java hoặc dùng `redis-cli` để vận hành, hãy xác định **trước khi gửi lệnh dữ liệu**:
+When deploying Redis in a Java application or operating with `redis-cli`, determine **before sending data commands**:
 
-1. **Kết nối tới đâu?** Host/port/socket, TLS và node/topology nào.
-2. **Xác thực với ai?** User ACL, nguồn cấp credentials và quyền tối thiểu.
-3. **Dùng giao thức nào?** RESP2/RESP3 được server lẫn client hỗ trợ; `HELLO` chỉ đàm phán giao thức.
-4. **Đang ở logical DB nào?** Mặc định thường là `0`; `SELECT` chỉ dành cho deployment hỗ trợ nhiều DB, không dùng để phân quyền.
-5. **Khi reconnect sẽ ra sao?** Client cần thiết lập lại các trạng thái cần thiết của connection mới.
-6. **Có chia sẻ kết nối không?** Tránh đổi user/DB/protocol giữa các tác vụ dùng chung một connection.
+1. **Where to connect?** Which host/port/socket, TLS settings, and node/topology.
+2. **Who to authenticate as?** ACL user, credential source, and least-privilege permissions.
+3. **Which protocol to use?** RESP2/RESP3 supported by both server and client; `HELLO` only negotiates the protocol.
+4. **Which logical DB is active?** Default is usually `0`; `SELECT` is only for deployments supporting multiple DBs and is not for authorization.
+5. **What happens on reconnect?** The client must re-establish necessary state for the new connection.
+6. **Is the connection shared?** Avoid switching user/DB/protocol between tasks sharing a single connection.
 
-Hiểu đúng `AUTH`, `HELLO` và `SELECT` giúp giảm lỗi `NOAUTH`/`NOPERM`, tránh đọc nhầm logical DB và xây dựng kết nối ổn định khi làm việc với TTL, String, Hash, Sorted Set, Streams, cache và giao dịch. Đây cũng là nền tảng để mở rộng sang Redis replication, Sentinel, Cluster và các Java client trong các bài học tiếp theo.
+Understanding `AUTH`, `HELLO`, and `SELECT` properly helps reduce `NOAUTH`/`NOPERM` errors, avoid reading the wrong logical DB, and build stable connections when working with TTLs, Strings, Hashes, Sorted Sets, Streams, caches, and transactions. This also serves as the foundation for scaling into Redis replication, Sentinel, Cluster, and Java clients in subsequent lessons.

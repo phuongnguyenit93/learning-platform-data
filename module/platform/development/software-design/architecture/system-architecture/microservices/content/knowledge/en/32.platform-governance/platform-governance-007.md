@@ -1,36 +1,36 @@
-# Phân biệt năng lực nền tảng với logic nghiệp vụ dùng chung
+# Distinguishing Platform Capabilities from Shared Business Logic
 
-Trong kiến trúc microservices, các đội thường muốn tái sử dụng những thứ “giống nhau” giữa các dịch vụ. Logging, tracing, quản lý secret, CI/CD, định tuyến request, xác minh danh tính, kiểm thử hợp đồng, gửi sự kiện và quy tắc tính phí đều có thể xuất hiện trong nhiều repository. Tuy nhiên, **xuất hiện ở nhiều nơi không đồng nghĩa với việc thuộc cùng một nền tảng**. Nếu đặt mọi thứ “dùng chung” vào một platform hoặc common library, tổ chức rất dễ tạo thành một monolith phân tán: một thay đổi của Order hoặc Payment buộc nhiều service phải cập nhật đồng thời, đội nền tảng trở thành nút cổ chai và trách nhiệm đúng/sai của nghiệp vụ bị mờ.
+In a microservices architecture, teams frequently want to reuse things that look "similar" across services. Logging, tracing, secret management, CI/CD, request routing, identity verification, contract testing, event publishing, and fee-calculation rules can all appear in multiple repositories. However, **appearing in multiple places does not mean belonging to the same platform**. Putting everything "shared" into one platform or common library easily builds a distributed monolith: a change to Order or Payment forces multiple services to update in lockstep, the platform team becomes a bottleneck, and accountability for business correctness blurs.
 
-Một ranh giới cơ bản:
+A foundational boundary:
 
-- **Năng lực nền tảng (platform capability):** khả năng kỹ thuật tự phục vụ, có hợp đồng và mức dịch vụ rõ, giúp nhiều đội xây dựng, triển khai và vận hành phần mềm với ít công việc lặp lại hơn. Ví dụ: tạo service mới, pipeline build, secrets delivery, quan sát hệ thống, broker provisioning, policy enforcement, developer portal.
-- **Logic nghiệp vụ (domain/business logic):** các quy tắc, trạng thái và quyết định thể hiện cách một doanh nghiệp tạo giá trị hoặc thực hiện cam kết với người dùng. Ví dụ: điều kiện được hoàn tiền, cách phân bổ tồn kho, công thức tính giá, điều kiện duyệt hạn mức, quyền phê duyệt đơn hàng.
-- **Logic nghiệp vụ dùng chung:** quy tắc thực sự được dùng ở nhiều luồng sản phẩm, nhưng vẫn có **người sở hữu trong miền nghiệp vụ**. Nó có thể được cung cấp qua một domain service hoặc contract có phiên bản, chứ không mặc nhiên thuộc quyền quyết định của Platform Team.
+- **Platform capability:** a self-service technical capability with a clear contract and service level, enabling multiple teams to build, deploy, and operate software with less repetitive toil. Examples: creating new services, build pipelines, secret delivery, observability, broker provisioning, policy enforcement, developer portals.
+- **Business/domain logic:** rules, states, and decisions expressing how an enterprise creates value or fulfills user commitments. Examples: refund eligibility, inventory allocation rules, pricing formulas, credit limit approvals, order approval workflows.
+- **Shared business logic:** rules genuinely used across multiple product flows, yet still having **a clear owner inside a business domain**. It can be exposed via a domain service or versioned contract rather than falling by default under the Platform Team's authority.
 
-Câu hỏi cốt lõi không phải “bao nhiêu service đang dùng đoạn code này?”, mà là: **Ai có thẩm quyền quyết định ý nghĩa của nó, ai chịu trách nhiệm khi hành vi sai, nó cần thay đổi theo nhịp kỹ thuật hay nhịp nghiệp vụ, và consumer có được nâng cấp độc lập không?**
+The core question is not "how many services use this snippet?" but rather: **Who has the authority to define its meaning, who is accountable when behavior is wrong, does it change on a technical cadence or a business cadence, and can consumers upgrade independently?**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt platform capability, technical shared library, domain shared capability và business rule.
-2. Phân loại một thành phần bằng các tiêu chí: thẩm quyền quyết định, phạm vi thay đổi, dữ liệu sở hữu, tương thích, mức độ tự phục vụ và failure mode.
-3. Giải thích vì sao đẩy business rules vào common-core hoặc platform starter làm tăng coupling và làm giảm khả năng triển khai độc lập.
-4. Thiết kế ranh giới giữa authentication, authorization enforcement, business authorization, feature flags, event infrastructure và domain events.
-5. Lựa chọn giữa thư viện dùng chung, dịch vụ nghiệp vụ có API, dữ liệu tham chiếu versioned, contract/schema và quy tắc nằm riêng trong mỗi bounded context.
-6. Xây dựng platform “như sản phẩm nội bộ” có golden path, self-service, API, SLO, owner, compatibility và kênh hỗ trợ.
-7. Thiết kế cơ chế quản trị chung mà không biến Platform Team thành người quyết định logic giá, kho, thanh toán và quy trình duyệt.
-8. Lập phương án tách một shared module lớn để các service nâng cấp theo lịch riêng.
+1. Distinguish platform capabilities, technical shared libraries, domain shared capabilities, and business rules.
+2. Classify a component using decision authority, change scope, owned data, compatibility, self-service level, and failure modes.
+3. Explain why pushing business rules into `common-core` or a platform starter increases coupling and erodes independent deployability.
+4. Design boundaries across authentication, authorization enforcement, business authorization, feature flags, event infrastructure, and domain events.
+5. Choose among shared libraries, API-backed business services, versioned reference data, contracts/schemas, and rules kept local within each bounded context.
+6. Build a platform "as an internal product" with golden paths, self-service, APIs, SLOs, owners, compatibility, and support channels.
+7. Design shared governance without turning the Platform Team into the decision maker for pricing, inventory, payments, and approval flows.
+8. Plan how to decompose an oversized shared module so services can upgrade on independent schedules.
 
-## 2. Bốn lớp thường bị trộn lẫn
+## 2. Four Layers Frequently Conflated
 
-Hãy xem sơ đồ khái niệm:
+Consider this conceptual diagram:
 
 ~~~text
-                       SẢN PHẨM / NGƯỜI DÙNG
+                        PRODUCT / USERS
                                 |
-                  Hành trình, cam kết và chính sách
+              Journeys, commitments, and policies
                                 |
            +--------------------+-------------------+
            |                                        |
@@ -43,176 +43,176 @@ Hãy xem sơ đồ khái niệm:
            |                                        |
            +--------------------+-------------------+
                                 |
-                       HẠ TẦNG / RUNTIME
+                     INFRASTRUCTURE / RUNTIME
 ~~~
 
-Trong thực tế nên phân biệt ít nhất bốn lớp:
+In practice, distinguish at least four layers:
 
-| Lớp | Câu hỏi trách nhiệm | Ví dụ |
+| Layer | Accountability question | Examples |
 |---|---|---|
-| Hạ tầng cơ sở | Có tài nguyên an toàn, hoạt động và được vận hành không? | Compute, network, storage, managed database |
-| Năng lực nền tảng | Các đội có thể tiêu thụ hạ tầng/chuẩn kỹ thuật qua giao diện nhất quán và tự phục vụ không? | Deploy pipeline, service catalog, telemetry SDK, secret broker |
-| Năng lực miền nghiệp vụ dùng chung | Quy tắc hoặc thực thể nghiệp vụ nào cần một nguồn có thẩm quyền chung? | Customer identity profile, pricing decision, loyalty points |
-| Ứng dụng/ngữ cảnh nghiệp vụ | Hành trình này áp dụng quy tắc như thế nào? | Order checkout, cancel flow, payment capture |
+| Base infrastructure | Are resources secure, healthy, and operated? | Compute, network, storage, managed databases |
+| Platform capabilities | Can teams consume infra/technical standards via consistent self-service interfaces? | Deploy pipelines, service catalog, telemetry SDK, secret broker |
+| Shared business domain capabilities | Which business rules or entities require a single authoritative source? | Customer identity profile, pricing decisions, loyalty points |
+| Business application/context | How does this user journey apply the rules? | Order checkout, cancel flow, payment capture |
 
-Các lớp có thể sử dụng lẫn nhau, nhưng **quyền sở hữu ý nghĩa** không nên thay đổi chỉ vì có code hoặc dữ liệu dùng chung. Ví dụ Platform Team cung cấp khả năng lưu secret; Payment Team quyết định secret nào dùng để gọi payment provider, rotation window và khi nào credential cũ hết hiệu lực trong luồng thanh toán.
+Layers consume one another, yet **ownership of meaning** must not shift just because code or data is shared. For instance, the Platform Team provides secret storage; the Payment Team decides which secret calls the payment provider, its rotation window, and when legacy credentials expire in the payment flow.
 
-## 3. Nền tảng là một sản phẩm nội bộ, không phải “thư mục common”
+## 3. A Platform Is an Internal Product, Not a "Common Folder"
 
-Platform capability có khách hàng trực tiếp là **các đội phát triển và vận hành service**. Giá trị chính của nó là giảm gánh nặng nhận thức và thao tác lặp lại để product team tập trung vào nghiệp vụ. Một năng lực nền tảng tốt thường có:
+A platform capability's direct customers are **the teams building and operating services**. Its primary value is reducing cognitive load and repetitive work so product teams focus on the business. A sound platform capability typically features:
 
-- **Giao diện tự phục vụ:** API, CLI, template, portal hoặc khai báo cấu hình được hỗ trợ.
-- **Owner rõ:** đội có trách nhiệm về tính ổn định, an toàn, thay đổi và hỗ trợ.
-- **Hợp đồng:** mô tả đầu vào, đầu ra, giới hạn, lỗi, quyền và phiên bản.
-- **SLO và support model:** mức khả dụng, thời gian provisioning, incident escalation.
-- **Golden path:** đường mặc định dễ dùng và an toàn; ngoại lệ được xử lý có kiểm soát.
-- **Ranh giới kỹ thuật:** không cần hiểu chi tiết cách tính đơn hàng để cấp một namespace.
-- **Quản trị vòng đời:** deprecation, compatibility, cost, quota và documentation.
+- **Self-service interface:** supported API, CLI, template, portal, or declarative configuration.
+- **Clear owner:** a team accountable for stability, security, evolution, and support.
+- **Contract:** documented inputs, outputs, limits, errors, permissions, and versioning.
+- **SLOs and support model:** availability targets, provisioning times, incident escalation.
+- **Golden path:** an easy, safe default route; exceptions handled with governance.
+- **Technical boundary:** no need to understand order pricing logic just to provision a namespace.
+- **Lifecycle governance:** deprecation, compatibility, cost, quotas, and documentation.
 
-Nếu Platform Team chỉ nhận ticket “hãy sửa file YAML của service A”, “hãy deploy service B”, “hãy tạo topic C” bằng thao tác thủ công, đó chưa phải self-service tốt dù công việc được gọi là “platform”.
+If the Platform Team merely takes tickets to manually "edit service A's YAML," "deploy service B," or "create topic C," that is not true self-service—even if the team is called "platform".
 
-Ngược lại, một thư viện Java chứa hàm tính khuyến mãi được 12 service dùng không biến hàm đó thành platform. Nó vẫn là **một domain policy có owner và rủi ro nghiệp vụ**.
+Conversely, a Java library containing a discount formula used by 12 services does not turn that formula into a platform capability. It remains **a domain policy with a business owner and business risk**.
 
-## 4. Shared technical primitive khác shared business decision
+## 4. Shared Technical Primitives vs. Shared Business Decisions
 
-Xét hai đoạn yêu cầu:
+Compare two requirements:
 
-**Yêu cầu 1:** “Mọi request cần correlation ID để trace qua các microservice.”
+**Requirement 1:** "Every request needs a correlation ID to trace across microservices."
 
-Đây là nhu cầu kỹ thuật xuyên service. Platform có thể cung cấp SDK/agent, quy tắc propagation và collector. Order Team quyết định span nào biểu diễn thao tác nghiệp vụ của Order, nhưng không cần tự xây collector mới.
+This is a cross-service technical need. The platform can supply the SDK/agent, propagation rules, and collector. The Order Team decides which spans represent Order's business operations without building a custom collector.
 
-**Yêu cầu 2:** “Mọi đơn có voucher GOLD được giảm 12%, trừ sản phẩm thuộc campaign BLACKOUT.”
+**Requirement 2:** "Any order with voucher `GOLD` receives 12% off, excluding items in campaign `BLACKOUT`."
 
-Đây là quyết định nghiệp vụ. Nó có thể được sử dụng bởi Checkout, Order và Billing nhưng cần được sở hữu bởi Pricing/Promotion domain. Platform không nên tự nhận quyền thay đổi điều kiện chiết khấu vì nó xuất hiện ở nhiều service.
+This is a business decision. Checkout, Order, and Billing may all use it, yet it must be owned by the Pricing/Promotion domain. Platform must not claim authority to edit discount rules simply because multiple services invoke them.
 
-Một phép thử nhanh:
+A quick litmus test:
 
-> Nếu thay đổi kết quả mà một khách hàng phải trả tiền, được xét duyệt, được hoàn tiền, nhận hàng hoặc bị từ chối, thì đây thường là một quyết định nghiệp vụ, dù implementation là hàm nhỏ trong thư viện.
+> If changing the outcome alters what a customer pays, gets approved for, gets refunded, receives, or is denied, it is usually a business decision—even if implemented as a small utility function in a library.
 
-Vẫn có trường hợp platform cung cấp **công cụ thực thi** business rules (rule engine, workflow engine, policy evaluator). Công cụ đó thuộc nền tảng; **nội dung rule, version, phê duyệt và trách nhiệm đúng/sai** vẫn thuộc miền nghiệp vụ.
+The platform may still provide an **execution engine** for business rules (rule engine, workflow engine, policy evaluator). The engine belongs to the platform; **rule contents, versions, approvals, and correctness accountability** stay with the business domain.
 
-## 5. Ma trận phân loại những thành phần thường gặp
+## 5. Classification Matrix for Common Components
 
-| Thành phần | Phần thuộc platform | Phần thuộc domain/service owner |
+| Component | Platform part | Domain/service owner part |
 |---|---|---|
-| Logging | Collector, format envelope, trace propagation, retention pipeline | Log gì, dữ liệu nào được phép ghi, nghĩa của sự kiện nghiệp vụ |
-| Metrics/tracing | SDK, collector, dashboards framework, sampling tooling | SLI, span quan trọng, metric business outcome |
-| API Gateway | TLS termination, routing, rate-limit primitives, identity integration | Route behavior, contract API, business error semantics |
-| Authentication | Xác minh danh tính, token validation, machine identity | Chính sách quyền sử dụng một nghiệp vụ cụ thể |
-| Authorization | Enforcement framework và policy infrastructure | Ai được hoàn tiền, duyệt đơn hoặc xem dữ liệu thuộc domain |
-| Feature flag | Flag store, evaluation SDK, rollout controls, audit | Khi nào bật giá/luồng mới, đối tượng nào nhận behavior mới |
-| Secrets | Secret manager, delivery, rotation tooling, IAM integration | Credential nào cần, tác động của rotation lên quy trình |
-| Message broker | Cluster, topic provisioning, encryption, quota, ACL primitives | Event schema, partition key, retention theo hợp đồng, consumer semantics |
-| Database | Cluster provision, backup platform, encryption và engine patching | Schema logic, business invariants, query/migration semantics |
-| CI/CD | Template, artifact signing, deployment tooling, policy gates | Release readiness, canary criteria, rollback compatibility |
-| Policy-as-code | Engine, rule distribution, audit, enforcement | Ý nghĩa business policy và người phê duyệt thay đổi |
-| Pricing | Runtime/hosting nếu platform cung cấp | Công thức giá, promotion precedence, tax/business decisions |
-| Payments | Credential plumbing, observability, generic resilience | Capture/refund/idempotency ledger, provider semantics |
-| Notification | Message delivery infrastructure chung nếu phù hợp | Nội dung thông báo, trigger, consent, điều kiện gửi |
-| Service catalog | Portal, metadata schema, search | Owner, SLO, API, data classification đúng của từng service |
+| Logging | Collectors, envelope formats, trace propagation, retention pipelines | What to log, allowed fields, business event semantics |
+| Metrics/tracing | SDKs, collectors, dashboard frameworks, sampling tooling | SLIs, key spans, business outcome metrics |
+| API Gateway | TLS termination, routing, rate-limit primitives, identity integration | Route behavior, API contracts, business error semantics |
+| Authentication | Identity verification, token validation, machine identity | Policies governing who may access a business capability |
+| Authorization | Enforcement frameworks and policy infrastructure | Who may refund, approve orders, or view domain data |
+| Feature flags | Flag stores, evaluation SDKs, rollout controls, audits | When to toggle pricing/new flows, which cohorts receive changes |
+| Secrets | Secret managers, delivery, rotation tooling, IAM integration | Which credentials are needed, impact of rotation on flows |
+| Message brokers | Clusters, topic provisioning, encryption, quotas, ACL primitives | Event schemas, partition keys, contract retention, consumer semantics |
+| Databases | Cluster provisioning, backup platforms, encryption, engine patching | Logical schemas, business invariants, query/migration semantics |
+| CI/CD | Templates, artifact signing, deployment tooling, policy gates | Release readiness, canary criteria, rollback compatibility |
+| Policy-as-code | Engines, rule distribution, auditing, enforcement | Meaning of business policies and change approvers |
+| Pricing | Runtime/hosting if platform-provided | Pricing formulas, promotion precedence, tax/business decisions |
+| Payments | Credential plumbing, observability, generic resilience | Capture/refund/idempotency ledgers, provider semantics |
+| Notifications | Shared message delivery infrastructure if appropriate | Message copy, triggers, consent, sending conditions |
+| Service catalog | Portal, metadata schemas, search | Accurate owners, SLOs, APIs, data classifications per service |
 
-Không phải cột nào cũng yêu cầu hai đội cùng sửa một file. Mô hình tốt là **platform làm phần generic thành API ổn định**, domain quyết định và cấu hình hành vi nghiệp vụ trong giới hạn đã hỗ trợ.
+No row requires both teams to co-edit the same file. A clean model lets the **platform expose generic mechanisms as stable APIs**, while domains configure and own business behavior within supported limits.
 
-## 6. Câu hỏi quyết định ownership
+## 6. Ownership Decision Questions
 
-Khi có một thành phần “dùng chung”, hãy đi qua các câu hỏi theo thứ tự:
+When evaluating a "shared" component, walk through these questions in order:
 
-1. **Ý nghĩa:** đây là cơ chế kỹ thuật hay quyết định nghiệp vụ?
-2. **Nguồn có thẩm quyền:** ai được phép quyết định nó đúng hay sai?
-3. **Dữ liệu:** nó sở hữu dữ liệu nghiệp vụ, hay chỉ vận chuyển/lưu trữ dữ liệu cho người khác?
-4. **Nhịp thay đổi:** nó thay đổi khi nâng runtime/SDK, hay khi có campaign/sản phẩm/chính sách mới?
-5. **Mức khác biệt:** các bounded context có thật sự cần một quy tắc duy nhất không?
-6. **Ràng buộc triển khai:** nếu thay đổi thành phần này, bao nhiêu service buộc phải nâng cùng ngày?
-7. **Failure behavior:** khi nó lỗi, ai ra quyết định fallback và ai chịu rủi ro?
-8. **Độ trưởng thành:** có đủ người duy trì hợp đồng, test, versioning và support window không?
-9. **Trải nghiệm tiêu thụ:** người dùng nội bộ cần API tự phục vụ, một SDK, một dịch vụ có endpoint, hay chỉ tài liệu hướng dẫn?
-10. **Bảo mật/pháp lý:** ai có quyền phê duyệt rule và kiểm toán tác động?
+1. **Meaning:** is this a technical mechanism or a business decision?
+2. **Authoritative source:** who has authority to say whether it is right or wrong?
+3. **Data:** does it own business data, or merely transport/store data for others?
+4. **Change cadence:** does it change on runtime/SDK upgrades, or on new campaigns, products, or policies?
+5. **Divergence:** do different bounded contexts genuinely require one identical rule?
+6. **Deployment coupling:** if this changes, how many services must upgrade the same day?
+7. **Failure behavior:** when it fails, who chooses the fallback and bears the risk?
+8. **Maturity:** is there capacity to maintain contracts, tests, versioning, and support windows?
+9. **Consumption UX:** do internal users need a self-service API, an SDK, an endpoint-backed service, or just documentation?
+10. **Security/compliance:** who approves rules and audits impact?
 
-Có thể quyết định theo logic:
+Decision logic:
 
 ~~~text
-Thành phần có đưa ra quyết định nghiệp vụ không?
+Does the component make a business decision?
     |
-    +-- Có -> Domain/Product owner
-    |          |
-    |          +-- Nhiều context cùng một sự thật?
-    |                |
-    |                +-- Có -> Domain service/contract/data product
-    |                +-- Không -> Giữ rule trong từng context
+    +-- Yes -> Domain/Product owner
+    |            |
+    |            +-- Multiple contexts share one truth?
+    |                  |
+    |                  +-- Yes -> Domain service/contract/data product
+    |                  +-- No  -> Keep rule local to each context
     |
-    +-- Không -> Có tạo năng lực kỹ thuật xuyên nhóm?
+    +-- No  -> Does it build a cross-team technical capability?
                  |
-                 +-- Có -> Platform capability hoặc technical library
-                 +-- Không -> Implementation nội bộ của service
+                 +-- Yes -> Platform capability or technical library
+                 +-- No  -> Service-internal implementation
 ~~~
 
-Sơ đồ là heuristic, không phải máy phân loại tuyệt đối. Ví dụ một hệ thống identity có cả năng lực hạ tầng (xác thực token) và logic sản phẩm (gói tài khoản được quyền sử dụng tính năng). Cần tách hai phần thay vì đẩy cả identity vào một nhãn duy nhất.
+This diagram is a heuristic, not an absolute classifier. For example, an identity system has both infrastructure capabilities (token verification) and product logic (which account tier unlocks a feature). Separate those two parts rather than forcing all of identity under a single label.
 
-## 7. Bounded context: cùng từ ngữ chưa chắc cùng quy tắc
+## 7. Bounded Contexts: Same Word, Not Necessarily Same Rule
 
-Trong Domain-Driven Design, một thuật ngữ có thể mang ý nghĩa khác nhau ở các bounded context.
+In Domain-Driven Design, one term can carry distinct meanings across bounded contexts.
 
-Ví dụ "Customer":
+Example: "Customer":
 
-- Billing nhìn Customer qua thông tin thanh toán, công nợ, hóa đơn.
-- Support nhìn Customer qua ticket, quyền hỗ trợ, lịch sử khiếu nại.
-- Loyalty nhìn Customer qua điểm thưởng và cấp thành viên.
-- Identity nhìn User/Principal qua đăng nhập và thông tin xác thực.
+- Billing views Customer through payment methods, balances, and invoices.
+- Support views Customer through tickets, support entitlements, and complaint history.
+- Loyalty views Customer through reward points and membership tiers.
+- Identity views User/Principal through logins and credentials.
 
-Việc tất cả cùng có một trường customerId không đòi một class CustomerEntity chung với mọi field. Một “common-customer-model.jar” thường là điểm bùng nổ phụ thuộc khi mỗi nhóm thêm field hoặc constraint.
+Sharing a `customerId` field does not call for a single shared `CustomerEntity` class holding every field. A `common-customer-model.jar` quickly becomes a dependency explosion as every team adds fields or constraints.
 
-Giải pháp là:
+Solutions:
 
-- Mỗi bounded context có model nội bộ phù hợp mục đích.
-- Một hoặc vài nguồn dữ liệu authoritative được công bố rõ cho những thuộc tính thực sự có chủ.
-- Dịch vụ tiêu thụ dùng API, event, read model hoặc contract versioned.
-- Data mapping/anti-corruption layer giúp giữ sự độc lập về ý nghĩa.
-- Không chia sẻ quyền ghi database xuyên service nếu muốn giữ ownership.
+- Each bounded context keeps a purpose-built internal model.
+- Publish clear authoritative sources for genuinely owned attributes.
+- Consuming services integrate via APIs, events, read models, or versioned contracts.
+- Data mapping/anti-corruption layers preserve semantic independence.
+- Prohibit cross-service database writes to preserve ownership.
 
-**Tái sử dụng tri thức miền** có thể cần contract và phối hợp product, nhưng không nhất thiết cần chia sẻ entity runtime.
+**Reusing domain knowledge** may require contracts and product alignment, not sharing runtime entity classes.
 
-## 8. Khi nào logic nghiệp vụ thực sự cần dùng chung?
+## 8. When Does Business Logic Truly Need to Be Shared?
 
-Không phải cứ có nhiều consumer là phải tạo một domain service mới. Có ít nhất bốn trường hợp:
+Having multiple consumers does not automatically require spinning up a new domain service. Consider at least four cases:
 
-**Trường hợp A — Một nguồn quyết định duy nhất.** Pricing phải tính giá chính thức để người mua, Order và Billing không mâu thuẫn. Pricing Service có thể là nguồn authoritative; các consumer gọi API hoặc nhận quote đã ký/định danh theo contract.
+**Case A — Single authoritative decision source.** Pricing calculates official totals so shoppers, Order, and Billing never disagree. Pricing Service can serve as the authority; consumers call its API or receive signed/identified quotes per contract.
 
-**Trường hợp B — Quy tắc thống nhất nhưng offline/local evaluation được phép.** Một policy tính thuế hoặc phân loại sản phẩm có thể được xuất bản thành rule package/snapshot versioned, có owner nghiệp vụ, effective date và compatibility. Đây là artifact domain; platform chỉ cung cấp engine/distribution.
+**Case B — Uniform rules where offline/local evaluation is permitted.** Tax or product-classification rules can ship as versioned rule packages/snapshots with a business owner, effective dates, and compatibility tests. This remains a domain artifact; the platform provides only the engine/distribution.
 
-**Trường hợp C — Tên giống nhưng quy tắc khác.** Payment và Order có hai phép kiểm tra “valid status”, song lifecycle khác nhau. Cố tạo một ValidStatus utility chung dễ làm mất ranh giới; để mỗi context tự sở hữu rule.
+**Case C — Same name, different rules.** Payment and Order both validate "valid status", yet have distinct lifecycles. Forcing a shared `ValidStatus` utility blurs boundaries; keep each rule inside its own context.
 
-**Trường hợp D — Mã kỹ thuật trùng lặp nhỏ.** Hai service cùng có helper parse UUID hoặc retry-after parser. Có thể dùng technical library ổn định nếu chi phí duy trì thấp; không cần dựng một service RPC chỉ để thay một function.
+**Case D — Minor technical code duplication.** Two services both parse UUIDs or `Retry-After` headers. Use a small stable technical library if maintenance is cheap; never build an RPC service just to replace one helper function.
 
-Khi phân tích, cần xác định **mức nhất quán cần có**: một quyết định giá được quote tại thời điểm checkout có thể cần được lưu lại cùng order để audit; không nên tính lại dựa trên campaign mới khi xuất hóa đơn mà không có hợp đồng.
+Analyze the **required consistency guarantees**: a checkout quote may need to be persisted with the order for auditing rather than recalculated under a new campaign when invoicing without contractual agreement.
 
-## 9. Quyết định giữa library, API và event
+## 9. Choosing Between a Library, an API, and an Event
 
-Ba cách tái sử dụng có trade-off khác nhau:
+Different reuse mechanisms carry distinct tradeoffs:
 
-| Cách | Phù hợp | Ưu điểm | Rủi ro |
+| Mechanism | Best fit | Advantages | Risks |
 |---|---|---|---|
-| Shared library | Hàm kỹ thuật nhỏ, ổn định; rule domain có version nếu thật sự cần local | Không thêm network hop, latency thấp | Coupling build/runtime, nhiều bản logic cùng tồn tại |
-| Domain service/API | Một nguồn quyết định, trạng thái và quyền sở hữu rõ | Thay logic tập trung, audit một nơi | Dependency runtime, latency, availability, throughput |
-| Event/contract | Phát thông tin thay đổi để consumer xây read model | Loose coupling theo thời gian, phản ứng bất đồng bộ | Eventual consistency, duplicate, ordering, schema evolution |
-| Rule package/data product | Quy tắc cần dùng offline, phân phối theo snapshot version | Không gọi API mỗi lần, có effective date | Độ trễ update, version skew, trách nhiệm giải thích decision |
-| Code trong từng service | Quy tắc khác nhau theo context | Độc lập hoàn toàn | Lặp mã có thể nhiều, nguy cơ drift nếu thật ra là cùng rule |
+| Shared library | Small, stable technical helpers; versioned domain rules if local eval is truly required | Zero network hop, low latency | Build/runtime coupling, multiple rule versions live simultaneously |
+| Domain service/API | Single decision authority, clear state and ownership | Centralized logic updates, single audit point | Runtime dependency, latency, availability, throughput |
+| Event/contract | Broadcasting state changes so consumers build read models | Temporal decoupling, async reactivity | Eventual consistency, duplicates, ordering, schema evolution |
+| Rule package/data product | Offline-capable rules distributed as versioned snapshots | No per-call RPC, explicit effective dates | Propagation lag, version skew, decision explainability burden |
+| Code per service | Rules varying by context | Total independence | Possible code duplication, drift if rules were actually meant to match |
 
-Ví dụ: tính giá chính thức có thể do Pricing cung cấp Quote với quoteId, version, expiresAt và monetary breakdown. Checkout lưu quote đã duyệt, Order không phải lấy phiên bản package Pricing mới nhất để tính lại. Cách này ưu tiên **một hợp đồng quyết định** hơn là chia sẻ toàn bộ implementation.
+For example, Pricing can issue a `Quote` carrying `quoteId`, `version`, `expiresAt`, and a monetary breakdown. Checkout stores the approved quote so Order doesn't have to pull the latest Pricing package to recompute totals. This prioritizes **a decision contract** over sharing raw implementation code.
 
-### Không nâng thư viện và API cùng lúc vì thuận tiện
+### Never Upgrade Libraries and APIs Simultaneously Out of Convenience
 
-Nếu shared rule library được nâng ở 20 service cùng ngày, rollback khó phân biệt tác động. Có thể để các service pin version trong support window, dùng compatibility matrix và release độc lập. Nếu nghiệp vụ bắt buộc mọi consumer dùng rule mới cùng thời điểm vì pháp lý, đó là **business migration có kế hoạch**, không phải thói quen của infrastructure platform.
+If a shared rule library upgrades across 20 services on the same day, rollbacks cannot isolate root causes. Let services pin versions within a support window using a compatibility matrix and independent releases. If legal mandates require every consumer to switch rules simultaneously, treat it as a **planned business migration**, not a routine platform infrastructure push.
 
-## 10. Ví dụ: Authentication không đồng nghĩa Authorization nghiệp vụ
+## 10. Example: Authentication Does Not Equal Business Authorization
 
-Một platform identity service có thể:
+A platform identity service can:
 
-- Cấp/kiểm tra token và chứng minh người gọi là ai.
-- Cung cấp workload identity, key rotation, JWKS, certificate và session primitives.
-- Chuẩn hóa cách dịch vụ kiểm tra chữ ký, expiry, issuer, audience.
-- Ghi audit về việc cấp danh tính và kiểm soát secret.
+- Issue/validate tokens and prove caller identity.
+- Provide workload identities, key rotation, JWKS, certificates, and session primitives.
+- Standardize how services verify signatures, expiry, issuers, and audiences.
+- Audit identity issuance and secret access.
 
-Nhưng việc “người dùng này được hoàn tiền cho order O17 không?” thuộc miền Order/Payment và chính sách sản phẩm tương ứng.
+Yet deciding "can this user refund order O17?" belongs to the Order/Payment domain and its product policies.
 
 ~~~text
 Caller -> Gateway/Identity capability
@@ -224,45 +224,45 @@ Caller -> Gateway/Identity capability
        Refund API (Payment domain)
                  |
                  v
-  Kiểm tra order/ownership/status/amount
+  Check order/ownership/status/amount
                  |
                  v
          Allow / deny / review
 ~~~
 
-Các bước cần phân biệt:
+Distinguish four steps:
 
-1. **Authentication:** kiểm tra danh tính/kênh/certificate.
-2. **Technical authorization:** có quyền gọi resource/service này theo IAM/scope chung?
-3. **Business authorization:** trạng thái đơn, số tiền, vai trò trong tổ chức, giới hạn hoàn tiền và rule compliance có cho phép thao tác không?
-4. **Audit:** lưu vì sao quyết định được đưa ra, ở version policy nào, ai yêu cầu.
+1. **Authentication:** verify identity/channel/certificate.
+2. **Technical authorization:** is the caller allowed to invoke this resource/service per IAM/scopes?
+3. **Business authorization:** do order status, amount, org role, refund limits, and compliance rules allow the operation?
+4. **Audit:** record why the decision was made, under which policy version, and by whom.
 
-Platform có thể cung cấp policy evaluation engine và token scopes; **người sở hữu refund business policy** phải có quyền định nghĩa và kiểm tra rule. Không đưa bảng RefundLimitByCustomerTier vào common-auth-starter chỉ vì cần authorization.
+Platform supplies policy evaluation engines and token scopes; **the owner of refund business policies** defines and tests the rules. Never cram a `RefundLimitByCustomerTier` table into `common-auth-starter` just because it relates to authorization.
 
-## 11. Ví dụ: API Gateway và business orchestration
+## 11. Example: API Gateways and Business Orchestration
 
-Một gateway thường làm tốt:
+A gateway excels at:
 
-- TLS termination và routing.
-- Authentication integration và giới hạn request theo policy.
-- Request ID, tracing propagation, access logs.
-- Traffic shaping, canary routing và backend health ở mức network.
-- Quota có tính kỹ thuật, size limit và circuit protection.
+- TLS termination and routing.
+- Authentication integration and policy-driven rate limiting.
+- Request IDs, trace propagation, and access logs.
+- Traffic shaping, canary routing, and network-level health checks.
+- Technical quotas, payload size limits, and circuit protection.
 
-Gateway không nên trở thành nơi thực hiện toàn bộ business orchestration:
+A gateway must not become the home of full business orchestration:
 
 ~~~text
 Anti-pattern:
 Gateway:
-  Nếu khách VIP -> kiểm tra tồn kho
-  -> tính voucher
-  -> chọn payment provider
-  -> tạo đơn -> gửi email
+  If VIP customer -> check inventory
+  -> calculate voucher
+  -> pick payment provider
+  -> create order -> send email
 ~~~
 
-Khi đó Gateway release gắn với quy tắc nghiệp vụ của nhiều nhóm, khó test và trở thành shared runtime failure point.
+That binds gateway releases to multiple teams' business rules, complicates testing, and turns the gateway into a shared runtime failure point.
 
-Một mô hình phù hợp hơn:
+A cleaner model:
 
 ~~~text
 Gateway [routing/auth primitives]
@@ -276,64 +276,64 @@ Checkout API / BFF [product orchestration]
   [domain]        [domain]
 ~~~
 
-BFF (Backend for Frontend) hoặc orchestration service có thể thuộc product team nếu nó quyết định luồng người dùng. Gateway vẫn cung cấp “đường vào an toàn” dùng chung.
+A BFF (Backend for Frontend) or orchestration service belongs to product teams when it shapes user flows. The gateway remains a shared "secure front door".
 
-## 12. Ví dụ: Event broker và event contract
+## 12. Example: Event Brokers and Event Contracts
 
-Platform Team có thể vận hành broker với:
+The Platform Team can operate the broker with:
 
-- Provision topic/queue và quota.
-- TLS, encryption, ACL, network policy.
-- Cluster replication, backup/DR, capacity và failover.
-- Tooling cho retry/DLQ, monitoring và schema registry.
-- Guidelines về partitioning, retention và producer/consumer compatibility.
+- Topic/queue provisioning and quotas.
+- TLS, encryption, ACLs, and network policies.
+- Cluster replication, backups/DR, capacity, and failovers.
+- Retry/DLQ tooling, monitoring, and schema registries.
+- Guidelines for partitioning, retention, and producer/consumer compatibility.
 
-Nhưng domain producer phải quyết định:
+Yet domain producers must decide:
 
-- Event nào là sự thật nghiệp vụ có thể phát công khai.
-- Ý nghĩa của OrderConfirmed, PaymentCaptured hoặc InventoryReserved.
-- Schema, optional fields, versioning, deprecation và idempotency key.
-- Ordering theo aggregate nào thực sự cần.
-- Retention tối thiểu theo hợp đồng người tiêu thụ và data policy.
-- Khi nào phát, payload chứa dữ liệu nhạy cảm nào.
+- Which events represent public business facts.
+- The meaning of `OrderConfirmed`, `PaymentCaptured`, or `InventoryReserved`.
+- Schemas, optional fields, versioning, deprecation, and idempotency keys.
+- Which aggregate genuinely needs strict ordering.
+- Minimum retention per consumer contracts and data policies.
+- When to publish and which sensitive fields are allowed in payloads.
 
-Ví dụ:
+Example:
 
 ~~~text
 Platform:
-  Tạo topic payment-events, cấu hình quota và ACL.
+  Provisions topic payment-events, configures quotas and ACLs.
 
 Payment Team:
-  Định nghĩa PaymentCaptured.v2 và những bất biến
-  như providerChargeId, amount, currency, paymentAttemptId.
+  Defines PaymentCaptured.v2 and invariants such as
+  providerChargeId, amount, currency, paymentAttemptId.
 
 Order Team:
-  Consumer contract + xử lý duplicate/out-of-order.
+  Consumer contract + handling duplicates/out-of-order events.
 ~~~
 
-Nếu một thay đổi schema nghiệp vụ phải do Platform Team approve từng field dù không ảnh hưởng hạ tầng hay guardrails, platform trở thành nút cổ chai. Nếu Platform Team không áp rule security/retention nào, owner có thể vô tình làm hạ tầng mất an toàn. Hợp đồng hai phía giải quyết được cả hai vấn đề.
+If every business schema field edit requires Platform Team approval despite zero infra or guardrail impact, the platform becomes a bottleneck. Conversely, if Platform enforces zero security/retention rules, owners may unintentionally compromise infrastructure. A two-sided contract solves both.
 
-## 13. Ví dụ: Database platform và data ownership
+## 13. Example: Database Platforms and Data Ownership
 
-Một đội Database Platform có thể sở hữu:
+A Database Platform team can own:
 
-- Database-as-a-service provisioning.
-- Engine patching, storage, backup/PITR, monitoring cluster.
-- Credential/role lifecycle và encryption.
-- Guardrails cho connection pool, query limits, network.
-- Công cụ migration, policy về schema và operational support.
+- Database-as-a-Service provisioning.
+- Engine patching, storage, backups/PITR, and cluster monitoring.
+- Credential/role lifecycles and encryption.
+- Connection pool, query limit, and network guardrails.
+- Migration tooling, schema policies, and operational support.
 
-Nhóm Order vẫn sở hữu:
+The Order Team still owns:
 
-- Ý nghĩa bảng orders và trạng thái của đơn.
-- Unique business keys, transactional invariant.
-- Schema migrations của Order trong giới hạn công cụ.
-- Chất lượng query, index logic, retention thuộc sản phẩm.
-- Quy tắc sửa trạng thái, idempotency và reconciliation.
+- The meaning of the `orders` table and order statuses.
+- Unique business keys and transactional invariants.
+- Order's schema migrations within tooling guardrails.
+- Query quality, logical indexing, and product-level retention.
+- State-repair rules, idempotency, and reconciliation.
 
-**Managed database không đồng nghĩa dữ liệu thuộc platform.** Tương tự, Platform sở hữu object storage không có nghĩa được thay business rule xác định file nào hợp lệ cho một hợp đồng.
+**A managed database does not mean the platform owns the data.** Likewise, Platform owning object storage does not mean it defines which uploaded files satisfy a business contract.
 
-### Tránh shared database vì tiện
+### Avoid a "Shared Database" for Convenience
 
 ~~~text
 Order service  ----\
@@ -341,69 +341,69 @@ Payment service ----> shared commerce database
 Inventory service -/
 ~~~
 
-Nếu mỗi service trực tiếp ghi bảng của nhau, một migration có thể buộc tất cả deploy cùng ngày, mọi nhóm có quyền quá rộng và incident khó xác định owner. Có thể cùng dùng một database server/cluster về vật lý nhưng **schema/permission và owner logic** nên tách rõ theo bounded context; tránh shared writes khi có thể.
+If services write directly to each other's tables, a single migration forces lockstep deployments, every team holds overly broad privileges, and incident ownership vanishes. Physical database clusters may be shared if needed, but **schemas, permissions, and logical ownership** must stay cleanly isolated per bounded context; avoid shared writes.
 
-## 14. Ví dụ: Feature flags
+## 14. Example: Feature Flags
 
-Platform có thể cung cấp:
+Platform can supply:
 
-- Flag store và evaluation SDK.
-- Percentage rollout, targeting primitives, audit history.
-- Cache, fallback semantics và propagation.
-- Kill-switch/flag lifecycle, permissions và dashboard.
-- SLO của flag evaluation và incident escalation.
+- Flag store and evaluation SDKs.
+- Percentage rollouts, targeting primitives, and audit history.
+- Caching, fallback semantics, and propagation.
+- Kill-switch/flag lifecycle, permissions, and dashboards.
+- Flag evaluation SLOs and incident escalation.
 
-Domain team quyết định:
+Domain teams decide:
 
-- Bật thử nghiệm giá mới ở cohort nào, với chấp thuận product nào.
-- Quy tắc eligibility của campaign là gì.
-- Điều gì xảy ra nếu flag service không truy cập được.
-- Những trạng thái dữ liệu hoặc side effect nào đã phát sinh.
-- Khi nào xóa flag và nợ kỹ thuật tương ứng.
+- Which cohorts get a pricing experiment, with what product sign-off.
+- Campaign eligibility rules.
+- Behavior when the flag service is unreachable.
+- Which data states or side effects were triggered.
+- When to clean up flags and retire related technical debt.
 
-Ví dụ Platform cung cấp khả năng evaluate boolean, nhưng một flag "allowRefundWithoutReview" không nên tự động được Platform Team bật cho toàn công ty chỉ vì một rollout template.
+Platform supplies boolean evaluation, yet Platform must never flip an `allowRefundWithoutReview` flag company-wide merely because of a rollout template.
 
-**Không gộp flag với quyền truy cập bảo mật.** Nếu một tính năng có yêu cầu authorization, backend vẫn phải kiểm tra business permission; tắt/ẩn nút bằng flag ở frontend không phải là biện pháp kiểm soát quyền đáng tin.
+**Never conflate feature flags with security access control.** If a feature requires authorization, the backend must still enforce business permissions; hiding a UI button via a frontend flag is not reliable access control.
 
-## 15. Ví dụ: Policy engine và policy content
+## 15. Example: Policy Engines and Policy Content
 
-Một OPA-like engine hoặc policy decision point có thể được Platform Team triển khai như một năng lực kỹ thuật:
+An OPA-like engine or policy decision point can be operated by Platform as a technical capability:
 
 ~~~text
 Input attributes + policy bundle -> Evaluate -> Allow/Deny/Metadata
 ~~~
 
-Nhưng nội dung policy phải có source và owner:
+Yet policy content requires clear sources and owners:
 
-| Policy | Thường thuộc |
+| Policy | Typical owner |
 |---|---|
-| Không chạy container privileged trong namespace production | Platform/Security guardrail |
-| Artifact phải có chữ ký đáng tin trước khi deploy | Platform/Security |
-| API service-to-service chỉ cho phép identity nhất định | Owner service phối hợp Security |
-| Đơn có tổng tiền lớn cần kiểm tra gian lận bổ sung | Fraud/Payment domain |
-| Đơn trả hàng quá 30 ngày không được hoàn tiền | Return/Refund domain |
-| Quản lý dữ liệu nhạy cảm theo retention bắt buộc | Data governance/Security cùng domain data owner |
+| Disallow privileged containers in production namespaces | Platform/Security guardrail |
+| Artifacts must carry trusted signatures before deploy | Platform/Security |
+| Service-to-service API allows only specific identities | Service owner coordinating with Security |
+| High-value orders require extra fraud screening | Fraud/Payment domain |
+| Returns past 30 days cannot be refunded | Return/Refund domain |
+| Sensitive data managed under mandatory retention | Data governance/Security with domain data owner |
 
-Một policy engine có thể chạy mọi loại rule; điều đó **không làm tất cả rule thuộc một người sở hữu**. Nội dung rule cần version, audit, test với case nghiệp vụ, quyền phê duyệt và khả năng rollback riêng.
+One policy engine can evaluate many rule types; that **does not mean one team owns all rules**. Rule definitions need versioning, auditing, business-case tests, approval rights, and independent rollbacks.
 
-## 16. Ví dụ: Workflow engine
+## 16. Example: Workflow Engines
 
-Platform Team có thể cung cấp workflow orchestration infrastructure: queue, timer, persistence, retry engine và UI quan sát. Nhưng workflow "duyệt yêu cầu vay", "xác nhận thanh toán", "hoàn đơn" thuộc đội sản phẩm tương ứng.
+Platform Team can provide workflow orchestration infrastructure: queues, timers, persistence, retry engines, and operational UIs. Yet workflows like "loan approval," "payment confirmation," or "order return" belong to their respective product teams.
 
-Nếu một workflow dùng chung giữa nhiều domain:
+When a workflow spans domains:
 
-- Tách **engine/runtime** khỏi **workflow definition**.
-- Ghi owner và phiên bản cho workflow.
-- Xác định state transition và business invariants.
-- Xác định backward compatibility cho các workflow đang chạy dở.
-- Không migrate state cũ một cách mù khi thay definition.
-- Có cơ chế kiểm tra tác động tới external side effect.
+- Separate the **engine/runtime** from **workflow definitions**.
+- Record an owner and version for each workflow.
+- Define state transitions and business invariants.
+- Define backward compatibility for in-flight workflows.
+- Never blindly migrate old in-flight states when updating definitions.
+- Guard against unintended external side effects.
 
-Một thay đổi retry framework do Platform phát hành không được âm thầm khiến payment capture có thêm nhiều lần thử mà không bảo vệ idempotency.
+A retry framework change shipped by Platform must never silently cause payment captures to execute extra attempts without idempotency protection.
 
-## 17. Logging/observability: generic envelope và semantic ownership
+## 17. Logging/Observability: Generic Envelopes and Semantic Ownership
 
-Một platform telemetry có thể thống nhất thông tin kỹ thuật:
+A telemetry platform can standardize technical envelopes:
 
 ~~~json
 {
@@ -420,41 +420,41 @@ Một platform telemetry có thể thống nhất thông tin kỹ thuật:
 }
 ~~~
 
-Platform sở hữu khả năng thu thập/giữ/tra cứu dữ liệu và quy tắc bảo mật. Payment Team chịu trách nhiệm tên event biểu diễn nghiệp vụ gì, điều kiện phát event, dữ liệu nào được phép log, và cách SLI correctness được tính.
+Platform owns collection, retention, querying, and security redaction rules. The Payment Team owns what `payment.capture.completed` signifies, when it fires, which fields are safe to log, and how correctness SLIs are computed.
 
-Sai lầm phổ biến là tạo một shared enum BusinessEventType chứa mọi event của Order, Payment, Inventory. Khi một domain đổi event, toàn bộ library cần phát hành; team khác có thể kéo version mới chỉ vì cùng import enum. Tốt hơn là schema/event catalog có owner riêng từng domain và một envelope kỹ thuật ổn định ở platform.
+A common mistake is putting every event across Order, Payment, and Inventory into one shared `BusinessEventType` enum. Whenever one domain adds an event, the whole library releases; unrelated teams pull new versions just for importing that enum. Far better is per-domain schema/event catalogs paired with a stable platform technical envelope.
 
-### Tránh metric cardinality không kiểm soát
+### Avoiding Unbounded Metric Cardinality
 
-Platform cung cấp SDK/guardrail về metric labels và sampling, còn từng service quyết định metric nghiệp vụ nào cần đo. Không nên để productId/orderId thẳng vào Prometheus label cho mọi request chỉ vì platform SDK có hỗ trợ thêm attributes.
+Platform provides SDKs and guardrails on metric labels and sampling, while each service decides which business metrics to emit. Never dump `productId` or `orderId` into Prometheus labels on every request simply because the platform SDK supports custom attributes.
 
-## 18. Retry, timeout và circuit breaker: chung cơ chế, riêng chính sách
+## 18. Retries, Timeouts, and Circuit Breakers: Shared Mechanisms, Separate Policies
 
-Một resilience library có thể cung cấp:
+A resilience library can provide:
 
-- Backoff/jitter utility.
+- Backoff/jitter utilities.
 - Deadline propagation.
-- Circuit breaker implementation.
-- Token bucket và concurrency limiter.
-- Metrics, trace integration và config schema.
+- Circuit breaker implementations.
+- Token buckets and concurrency limiters.
+- Metrics, trace hooks, and config schemas.
 
-Nhưng **retry có hợp lệ không và retry bao nhiêu lần** phụ thuộc nghiệp vụ.
+Yet **whether retrying is valid and how many times** depends on the business domain.
 
-| Thao tác | Phải xem xét |
+| Operation | Considerations |
 |---|---|
-| GET catalog | Có thể retry khi idempotent, có giới hạn deadline |
-| Create order | Cần idempotency key, tránh tạo đơn trùng |
-| Capture payment | Unknown outcome phải query/reconcile; không tạo charge mới mù |
-| Send email | Có thể retry nhưng cần delivery ledger/dedup theo mức contract |
-| Reserve inventory | Phải giữ invariant, xử lý token/transaction an toàn |
+| `GET` catalog | Safe to retry if idempotent within deadline budget |
+| Create order | Requires idempotency key to avoid duplicate orders |
+| Capture payment | Unknown outcomes require querying/reconciling; never blindly issue new charges |
+| Send email | Retryable with a delivery ledger/deduplication per contract |
+| Reserve inventory | Must uphold invariants and handle tokens/transactions safely |
 
-Nếu Platform Team đổi default "mọi POST retry 3 lần" cho một starter dùng toàn công ty, đó là thay đổi hành vi nghiệp vụ rất nguy hiểm. Mô hình tốt: platform cung cấp primitive, **service owner chủ động chọn policy** theo contract và kiểm thử lỗi timeout/retry.
+If Platform changes a company-wide starter default to "retry every `POST` 3 times," that is a dangerous business behavior shift. Good model: platform supplies primitives; **service owners explicitly select policies** matching contracts and test timeout/retry failures.
 
-## 19. Business capability thật sự xuyên nhiều service
+## 19. Business Capabilities That Truly Span Services
 
-Giả sử Pricing đưa ra giá có hiệu lực cho một giỏ hàng. Checkout, Order, Billing và Analytics đều cần kết quả này.
+Suppose Pricing calculates authoritative prices for a cart. Checkout, Order, Billing, and Analytics all consume the result.
 
-Một giải pháp sai:
+A flawed approach:
 
 ~~~text
 common-business.jar
@@ -464,12 +464,12 @@ common-business.jar
   CustomerTierRule
   RefundRule
 
-Mọi service cùng nâng bản khi thay một campaign.
+Every service upgrades in lockstep whenever a campaign changes.
 ~~~
 
-Các service sẽ khó biết bản rule nào được áp tại thời điểm nào; cùng một class có thể sinh kết quả khác giữa các thời điểm deploy.
+Services struggle to tell which rule version ran at any instant; identical classes yield different totals across deploy windows.
 
-Một thiết kế có thẩm quyền:
+An authoritative design:
 
 ~~~text
                      Pricing Team
@@ -484,10 +484,10 @@ Một thiết kế có thẩm quyền:
            |             |             |
        quoteId        priceSnap     invoiceSnap
            |             |             |
-           +--- lưu version/effective date ---+
+           +--- persist version/effective date ---+
 ~~~
 
-Dữ liệu mẫu:
+Sample payload:
 
 ~~~json
 {
@@ -499,17 +499,17 @@ Dữ liệu mẫu:
 }
 ~~~
 
-Đây là một model minh họa, không đủ thành đặc tả tính thuế/giá chính thức. Bản chất là **source of truth và audit trail** cho một quyết định có giá trị nghiệp vụ, thay vì phát tán quy tắc vào mọi service rồi hy vọng tất cả luôn nâng đúng lúc.
+This is an illustrative model, not a complete tax/pricing spec. Its essence is maintaining a **source of truth and audit trail** for high-value business decisions instead of scattering rules across services and hoping everyone upgrades on time.
 
-### Nếu dịch vụ Pricing lỗi?
+### What If the Pricing Service Fails?
 
-Cần hợp đồng rõ: Checkout có thể dùng quote còn hiệu lực không? Có cho phép đặt đơn với giá lưu trước không? Khi nào phải từ chối? Những quyết định này thuộc Pricing/Checkout/Product, không thể để generic platform cache tự quyết.
+Define explicit contracts: can Checkout honor an unexpired quote? Can orders proceed using cached prices? When must Checkout reject? These are Pricing/Checkout/Product decisions—never let a generic platform cache decide them automatically.
 
-## 20. Những quy tắc nên nằm cục bộ trong mỗi bounded context
+## 20. Rules That Should Stay Local to Each Bounded Context
 
-Đôi khi việc lặp mã không gây nguy hiểm bằng việc đồng bộ ngữ nghĩa sai.
+Sometimes code duplication is far safer than forced semantic coupling.
 
-Ví dụ cùng một trường status:
+Consider a `status` field:
 
 ~~~text
 OrderStatus:
@@ -522,34 +522,34 @@ InventoryReservationStatus:
   REQUESTED, RESERVED, RELEASED, EXPIRED
 ~~~
 
-Các trạng thái đều có concept "PENDING" hoặc "CANCELLED", nhưng transition và quyền thay đổi rất khác nhau. Không tạo CommonStatus enum với mọi giá trị rồi buộc service dùng chung.
+All three share concepts like "PENDING" or "CANCELLED", yet state transitions and permissions differ completely. Never merge them into one `CommonStatus` enum forced across services.
 
-Các nguyên tắc:
+Principles:
 
-1. Mỗi aggregate có invariant riêng và owner cụ thể.
-2. Mapping giữa context là một trách nhiệm integration/anti-corruption layer.
-3. Chỉ công bố những trạng thái cần cho consumer qua contract đã định nghĩa.
-4. Cho phép nội bộ thay đổi khi external contract còn tương thích.
-5. Khi có quy tắc thật sự đồng nhất, xác định ai là source of truth và cơ chế đồng bộ phù hợp.
+1. Each aggregate owns its own invariants and accountable owner.
+2. Cross-context mapping belongs to integration/anti-corruption layers.
+3. Expose only consumer-needed states via explicit contracts.
+4. Keep internals free to evolve as long as external contracts stay compatible.
+5. Where a rule truly must stay uniform, designate a single source of truth and explicit sync mechanism.
 
-**DRY (Don't Repeat Yourself)** không có nghĩa mọi đoạn code giống nhau đều phải trừu tượng hóa ngay. Cần phân biệt **trùng implementation** với **trùng tri thức được sở hữu chung**.
+**DRY (Don't Repeat Yourself)** does not mean abstracting every similar-looking snippet immediately. Distinguish **accidental implementation similarity** from **shared authoritative knowledge**.
 
-## 21. Common library: chỉ ổn khi public contract ổn định
+## 21. Common Libraries Work Only When Public Contracts Are Stable
 
-Một thư viện kỹ thuật dùng chung có thể hữu ích: trace context, serialization adapter, HTTP helper hoặc test fixtures. Nhưng không phải version nào cũng nên buộc mọi service nâng cấp.
+Shared technical libraries help with trace context, serialization adapters, HTTP helpers, or test fixtures. Yet not every release should compel all services to upgrade.
 
-Quy tắc đề xuất:
+Recommended rules:
 
-- Thư viện có public API và semantic versioning/compatibility policy rõ.
-- Artifact được phát hành bất biến vào registry.
-- Consumer pin version riêng và nâng theo release cycle của mình.
-- Breaking change cần major release, migration guide hoặc deprecation window.
-- Không đổi default gây side effect mà không thông báo.
-- Tách core và framework-specific adapter nếu chúng có nhịp nâng khác.
-- Có test source/binary/behavior compatibility theo mức rủi ro.
-- Không ghép 20 năng lực độc lập vào một mega-starter chỉ để cài đặt tiện.
+- Clear public APIs and semantic versioning/compatibility policies.
+- Artifacts published immutably to registries.
+- Consumers pin versions independently and upgrade on their own schedules.
+- Breaking changes require major bumps, migration guides, and deprecation windows.
+- Never alter side-effecting defaults without clear notice.
+- Separate core logic from framework-specific adapters if they evolve at different rates.
+- Test source, binary, and behavioral compatibility proportionally to risk.
+- Avoid bundling 20 unrelated features into one mega-starter for convenience.
 
-### Gradle ví dụ
+### Gradle Example
 
 ~~~groovy
 // order-service/build.gradle
@@ -563,9 +563,9 @@ dependencies {
 }
 ~~~
 
-Hai service có thể sử dụng phiên bản khác nhau, miễn mỗi classpath riêng và hợp đồng network vẫn tương thích. Khi thư viện là **domain rules package**, owner phát hành phải là domain team và release notes phải giải thích ý nghĩa quy tắc, không chỉ mô tả code diff.
+Two services can run different versions as long as classpaths stay isolated and network contracts remain compatible. When a package distributes **domain rules**, the domain team owns releases and release notes must explain rule changes—not just code diffs.
 
-## 22. Tránh mega-starter ôm cả platform và business
+## 22. Avoiding Mega-Starters That Mix Platform and Business
 
 Anti-pattern:
 
@@ -582,15 +582,15 @@ company-spring-starter
   - payment integration
 ~~~
 
-Một thay đổi nhỏ về telemetry có thể kéo theo:
+A tiny telemetry tweak can inadvertently drag in:
 
-- Nâng Spring Boot/JDK major.
-- Đổi default retry của payment.
-- Thay bean graph, security filters hoặc transaction behavior.
-- Thay rule giảm giá và điều kiện hoàn tiền.
-- Buộc mọi dịch vụ nâng trong cùng một đợt.
+- Spring Boot/JDK major upgrades.
+- Altered payment retry defaults.
+- Modified bean graphs, security filters, or transaction behavior.
+- Updated discount rules and refund eligibility.
+- Forced fleet-wide upgrades in lockstep.
 
-Một hướng tách:
+A cleaner split:
 
 ~~~text
 Platform artifacts:
@@ -607,11 +607,11 @@ Domain-owned contracts:
   refund-policy-contract
 ~~~
 
-Không phải artifact nào cũng cần thành microservice riêng. Mục tiêu là **version, owner và compatibility boundary** rõ, giúp các service không phải sửa/triển khai đồng loạt.
+Not every artifact needs to become a standalone microservice. The goal is clear **versioning, ownership, and compatibility boundaries** so services never have to change or deploy in lockstep.
 
-## 23. Code ví dụ: tách technical capability và business policy
+## 23. Code Example: Separating Technical Capabilities from Business Policies
 
-Giả sử Checkout cần ghi audit mỗi khi quyết định refund. Năng lực audit có thể cung cấp một giao diện kỹ thuật trung lập:
+Suppose Checkout must log an audit record on every refund decision. Audit capability can expose a neutral technical interface:
 
 ~~~java
 public interface AuditSink {
@@ -627,7 +627,7 @@ public record AuditRecord(
 ) {}
 ~~~
 
-Ví dụ ở lớp domain:
+Domain-layer usage:
 
 ~~~java
 public final class RefundService {
@@ -654,9 +654,9 @@ public final class RefundService {
 }
 ~~~
 
-RefundPolicy và RefundDecision ở đây là khái niệm domain, có thể là interface/record thuộc Refund context. AuditSink **không được tự quyết** khách có được hoàn tiền hay không; nó chỉ lưu một audit event theo hợp đồng. Ví dụ rút gọn chưa bao phủ atomic persistence, fail-closed audit, privacy redaction hay delivery guarantees.
+`RefundPolicy` and `RefundDecision` are domain concepts belonging to the Refund context. `AuditSink` **never decides** whether a customer qualifies for a refund; it solely records an audit event per contract. This simplified example omits atomic persistence, fail-closed auditing, privacy redaction, and delivery guarantees.
 
-Một biến thể lỗi:
+A flawed variant:
 
 ~~~java
 public final class PlatformAuditService {
@@ -666,15 +666,15 @@ public final class PlatformAuditService {
 }
 ~~~
 
-Nếu method này thuộc platform audit library, platform đã vô tình trở thành owner của một chính sách hoàn tiền. Cần chuyển rule về Refund domain, dùng một audit primitive riêng, và kiểm thử business policy tại đúng nơi.
+If this method lives in a platform audit library, Platform has accidentally taken ownership of a refund policy. Move the rule back to the Refund domain, keep the audit primitive clean, and test business policies in the proper place.
 
-### Một lưu ý về Java package
+### A Note on Java Packages
 
-Tên package không quyết định kiến trúc. Một lớp nằm trong package com.company.common vẫn có thể là domain policy; một lớp nằm trong package com.company.platform nhưng gọi Pricing DB để quyết định voucher không còn thuần platform. Phải xem **hành vi và quyền sở hữu**, không chỉ folder structure.
+Package names do not define architecture. A class in `com.company.common` can still be a domain policy; a class in `com.company.platform` querying Pricing's DB to pick vouchers is no longer pure platform. Examine **behavior and ownership**, not just folder names.
 
-## 24. Ranh giới interface giúp thay implementation kỹ thuật
+## 24. Interface Boundaries Enable Swapping Technical Implementations
 
-Một service có thể phụ thuộc vào các port/capability interfaces thay vì trực tiếp gắn với SDK hạ tầng:
+A service can depend on port/capability interfaces instead of coupling directly to infrastructure SDKs:
 
 ~~~java
 public interface EventPublisher {
@@ -686,38 +686,38 @@ public interface SecretProvider {
 }
 ~~~
 
-Platform cung cấp adapter dùng broker hoặc secret manager cụ thể. Domain vẫn quyết định **topic/event nào**, payload semantics, khi nào phát và secret dùng cho mục đích nào.
+Platform provides adapters targeting the concrete broker or secret manager. Domains still decide **which topic/event**, payload semantics, publishing timing, and secret usage purpose.
 
-Tuy nhiên interface quá generic cũng có nguy cơ che các semantics quan trọng: publish có transaction không, ACK nghĩa gì, secret reload thế nào, timeout ra sao? Public contract cần làm rõ delivery guarantees, security, error behavior và versioning. Tránh tạo abstraction chỉ vì muốn giấu tên Kafka hoặc Vault mà làm consumer không thể lý giải lỗi.
+However, overly generic interfaces risk hiding crucial semantics: is publishing transactional, what does ACK guarantee, how do secrets reload, what are the timeouts? Public contracts must clarify delivery guarantees, security, error behavior, and versioning. Avoid creating abstractions solely to hide names like Kafka or Vault if they blind consumers when troubleshooting errors.
 
-## 25. Golden path không phải một business framework toàn quyền
+## 25. A Golden Path Is Not an All-Powerful Business Framework
 
-Golden path cho service Java có thể cung cấp:
+A Java golden path can provide:
 
-- Repository template và Gradle/Maven baseline.
-- Logging/tracing/metrics starter.
-- Container build và SBOM/signing.
-- Security/dependency scan.
-- Deployment template, readiness/liveness conventions.
+- Repository templates and Gradle/Maven baselines.
+- Logging/tracing/metrics starters.
+- Container builds and SBOMs/signing.
+- Security/dependency scans.
+- Deployment templates and readiness/liveness conventions.
 - Service catalog registration.
-- Secret wiring, CI/CD và policy enforcement.
-- Ví dụ integration test và contract test.
-- Runbook, on-call và release checklist mẫu.
+- Secret wiring, CI/CD, and policy enforcement.
+- Sample integration and contract tests.
+- Runbook, on-call, and release checklist templates.
 
-Nó không nên mặc định cung cấp:
+It must not prescribe by default:
 
-- Quy tắc tính phí áp dụng cho mọi sản phẩm.
-- State machine cho mọi order/payment.
-- Một entity Customer dùng chung bắt buộc.
-- Tự động retry mọi POST không xét idempotency.
-- Một schema DB chung mà mọi service phải dùng.
-- Một ngày duy nhất buộc tất cả service nâng dependency.
+- One fee-calculation rule for every product.
+- One state machine for all orders and payments.
+- One mandatory shared `Customer` entity.
+- Automatic retries on every `POST` regardless of idempotency.
+- One shared DB schema forced on every service.
+- One single upgrade day forcing all services to bump dependencies.
 
-Một golden path tốt **đưa ra mặc định hợp lý** nhưng không xóa quyền quyết định thuộc domain. Nếu workload cần cấu hình khác vì rủi ro đã biết, có thể có cơ chế exception có owner, audit và tiêu chí kiểm soát.
+A sound golden path **supplies sensible defaults** without stripping domains of decision authority. When a workload needs different settings due to known risks, use a governed exception workflow with an owner, audit trail, and clear review criteria.
 
-## 26. Platform team nên cung cấp API thay vì danh sách ticket
+## 26. Platform Teams Should Offer APIs Rather Than Ticket Queues
 
-Một năng lực nền tảng có thể trình bày bằng một giao diện khai báo:
+A platform capability can expose a declarative interface:
 
 ~~~yaml
 apiVersion: platform.example/v1
@@ -741,93 +741,93 @@ spec:
     type: internal-api
 ~~~
 
-Đây là **schema minh họa**, không phải CRD sẵn có hoặc một Kubernetes manifest hoàn chỉnh. Platform có thể validate và triển khai thành resource phù hợp, áp policy/guardrails và trả về trạng thái.
+This is an **illustrative schema**, not an out-of-the-box CRD or complete Kubernetes manifest. The platform validates and provisions underlying resources, enforces policy/guardrails, and reports status.
 
-Điều người dùng nội bộ nên nhận:
+Internal users should receive:
 
-- Cách yêu cầu capability với input/output rõ.
-- Thời gian provisioning và failure status có thể truy vết.
-- Khả năng xem quota, cost và ownership.
-- Cách rollback/update/cancel resource.
-- Link docs/support và SLO của platform API.
-- Versioning và deprecation để service không bị ép cập nhật đồng thời.
+- Clear inputs/outputs to request capabilities.
+- Traceable provisioning times and failure statuses.
+- Visibility into quotas, costs, and ownership.
+- Paths to roll back, update, or cancel resources.
+- Links to docs/support and platform API SLOs.
+- Versioning and deprecation so services are not forced into simultaneous updates.
 
-**Platform làm tốt phần cơ chế**, còn Order Team lựa chọn product behavior và kiểm chứng API/order semantics khi sử dụng runtime này.
+**Platform handles the mechanics well**, while Order Team chooses product behavior and verifies API/order semantics on top of this runtime.
 
-## 27. Platform as a Product và trải nghiệm người phát triển
+## 27. Platform as a Product and Developer Experience
 
-Một đội nền tảng không nên chỉ đo số lượng cluster, thư viện hoặc template đã tạo. Nên đo các kết quả mà các đội sử dụng nền tảng thực sự nhận được:
+A platform team should not merely count clusters, libraries, or templates built. Measure the outcomes teams consuming the platform actually achieve:
 
-| Khía cạnh | Câu hỏi | Ví dụ tín hiệu |
+| Aspect | Question | Example signals |
 |---|---|---|
-| Onboarding | Một service mới vào production nhanh và an toàn không? | Lead time từ repo đến staging |
-| Self-service | Có cần ticket thủ công cho hoạt động thông thường không? | Tỷ lệ provisioning không cần người can thiệp |
-| Deploy | Pipeline hoạt động ổn và dễ rollback không? | Deployment success, mean recovery time |
-| Observability | Owner có tìm được trace, dashboard và SLO không? | Time to diagnose |
-| Security | Guardrails phát hiện vi phạm trước production không? | Policy violations/remediation latency |
-| Compatibility | Cập nhật platform có buộc consumer nâng đồng loạt? | Tỷ lệ breaking changes, số migration |
-| Reliability | Năng lực nền tảng có đáp ứng SLO? | Availability, latency, provisioning time |
-| Cognitive load | Người dùng có hiểu và sử dụng được API không? | Feedback, docs adoption, support demand |
-| Cost | Nền tảng giúp tối ưu tiêu thụ mà vẫn đạt SLO? | Cost per workload/business unit |
+| Onboarding | Can a new service reach production quickly and safely? | Lead time from repo creation to staging |
+| Self-service | Are manual tickets needed for routine tasks? | % of provisioning without human intervention |
+| Deploy | Are pipelines reliable and easy to roll back? | Deployment success, mean recovery time |
+| Observability | Can owners locate traces, dashboards, and SLOs? | Time to diagnose |
+| Security | Do guardrails catch violations before production? | Policy violations/remediation latency |
+| Compatibility | Do platform updates force lockstep consumer upgrades? | Breaking change rate, migration counts |
+| Reliability | Do platform capabilities meet their SLOs? | Availability, latency, provisioning time |
+| Cognitive load | Can users understand and use the APIs? | Feedback, docs adoption, support load |
+| Cost | Does the platform optimize spend while hitting SLOs? | Cost per workload/business unit |
 
-Không nên dùng một metric riêng lẻ để xếp hạng team. Ví dụ ít ticket có thể do portal tốt, nhưng cũng có thể do developer bỏ cuộc không dùng platform. Cần feedback trực tiếp và quan sát hành trình thực tế.
+Never rank teams using a single metric. Fewer tickets might reflect a great portal—or frustrated developers giving up on the platform. Combine direct feedback with observing actual developer journeys.
 
-## 28. Ownership mapping cho Platform và domain
+## 28. Ownership Mapping Across Platform and Domains
 
-Một mô hình minh họa:
+An illustrative model:
 
-| Nhiệm vụ | Platform Team | Domain Team | Security/Compliance | Product |
+| Task | Platform Team | Domain Team | Security/Compliance | Product |
 |---|---|---|---|---|
-| Cấp container runtime | Accountable/Responsible | Consumer | Consulted theo policy | Informed |
-| Tạo event broker infrastructure | Accountable/Responsible | Định nghĩa nhu cầu topic | Consulted khi cần | Informed |
-| Định nghĩa OrderCreated event schema | Tooling/standards | Accountable/Responsible | Consulted về dữ liệu nhạy cảm | Informed |
-| Đặt rule chiết khấu | Không quyết định | Accountable/Responsible (Pricing) | Consulted nếu có rủi ro | Tham gia business approval |
-| SLO của Pricing API | Cung cấp observability | Accountable cùng định nghĩa chất lượng | Consulted nếu yêu cầu pháp lý | Đồng thuận kỳ vọng |
-| CI signing/admission | Cung cấp và vận hành | Sử dụng, sửa vi phạm artifact | Policy owner | Informed |
-| Refund correctness | Không quyết định | Accountable/Responsible (Refund/Payment) | Consulted theo policy | Đồng thuận nghiệp vụ |
-| Điều tra platform outage | Accountable/Responsible | Đánh giá tác động service | Tham gia khi security incident | Nhận thông tin |
-| Điều tra Order API outage | Hỗ trợ dependency | Accountable/Responsible (Order) | Tham gia khi cần | Đánh giá người dùng |
+| Provision container runtime | Accountable/Responsible | Consumer | Consulted per policy | Informed |
+| Create event broker infra | Accountable/Responsible | Defines topic needs | Consulted when needed | Informed |
+| Define `OrderCreated` event schema | Tooling/standards | Accountable/Responsible | Consulted on sensitive data | Informed |
+| Set discount rules | No decision authority | Accountable/Responsible (Pricing) | Consulted if risky | Participates in business approval |
+| Pricing API SLOs | Provides observability | Accountable for quality definition | Consulted if regulated | Aligns on expectations |
+| CI signing/admission | Provides and operates | Consumes, fixes artifact violations | Policy owner | Informed |
+| Refund correctness | No decision authority | Accountable/Responsible (Refund/Payment) | Consulted per policy | Business sign-off |
+| Investigate platform outage | Accountable/Responsible | Assesses service impact | Joins if security incident | Informed |
+| Investigate Order API outage | Dependency support | Accountable/Responsible (Order) | Joins when needed | Assesses user impact |
 
-RACI trong mỗi tổ chức có thể khác. Quan trọng là **một owner quyết định cho từng hành vi**, không biến thẩm quyền thành chuyện ai đang có quyền ghi vào repository.
+RACI layouts vary by organization. What matters is **one clear decision owner per behavior**, never letting write access to a repository dictate authority.
 
-## 29. Governance: chuẩn kỹ thuật chung nhưng không duyệt mọi thay đổi domain
+## 29. Governance: Shared Technical Standards Without Approving Every Domain Change
 
-Nền tảng và quản trị cần bảo vệ tổ chức trước rủi ro hệ thống: dữ liệu nhạy cảm bị lộ, dependency không được vá, không có audit, không có backup hoặc deployment thiếu nguồn gốc.
+Platform and governance protect the org against systemic risks: leaked sensitive data, unpatched dependencies, missing audits, missing backups, and untraceable deployments.
 
-Governance tốt tập trung vào **guardrails tự động**:
+Effective governance focuses on **automated guardrails**:
 
-- Identity/IAM theo quyền tối thiểu.
-- Image provenance, vulnerability scanning và artifact signing.
-- Network policies, encryption, secret handling.
-- Service catalog có owner, data classification và on-call.
-- Backup/DR, retention và compliance standards.
-- API/event contract policy và kiểm tra breaking changes.
-- CI policy gates và quy trình exception có audit.
-- Quy tắc SLO/incident response cho dịch vụ quan trọng.
+- Least-privilege Identity/IAM.
+- Image provenance, vulnerability scanning, and artifact signing.
+- Network policies, encryption, and secret handling.
+- Service catalog with owners, data classifications, and on-call.
+- Backups/DR, retention, and compliance baselines.
+- API/event contract policies and breaking-change checks.
+- CI policy gates and audited exception workflows.
+- SLO/incident response standards for critical services.
 
-Governance không nên:
+Governance must not:
 
-- Bắt Platform Team review mọi phép tính giá nhỏ.
-- Yêu cầu tất cả service dùng một entity class chung.
-- Buộc triển khai đồng thời chỉ vì thư viện common mới ra phiên bản.
-- Chặn mọi release bằng một ticket thủ công ngay cả khi policy đã được chứng minh.
-- Dùng generic templates để thay thế domain modeling.
+- Force Platform Team to review every minor pricing calculation.
+- Require all services to share one entity class.
+- Mandate simultaneous deployments just because a common library released a new version.
+- Gate every release on a manual ticket even when policy checks passed.
+- Replace domain modeling with generic templates.
 
-### Cách diễn đạt guardrail
+### Phrasing Guardrails Properly
 
-Không nói: “Mọi service phải chạy đúng code của Pricing Team để được deploy.”
+Don't say: "Every service must run Pricing Team's exact code to deploy."
 
-Thay vào đó, có thể nói: “Service nào xuất hóa đơn phải sử dụng một quyết định giá có nguồn xác nhận, version, audit trail và quy tắc làm tròn đã được phê duyệt theo contract.” Pricing/Finance sở hữu tiêu chuẩn nghiệp vụ; Platform có thể giúp thực thi metadata, logging và policy gates.
+Instead say: "Any invoicing service must use a pricing decision carrying a verified source, version, audit trail, and contract-approved rounding rules." Pricing/Finance owns the business standard; Platform enforces metadata, logging, and policy gates.
 
-## 30. Policy-as-code và quyền thay đổi rule
+## 30. Policy-as-Code and Rule Modification Rights
 
-Policy-as-code đem lại lợi ích khi quản lý thay đổi rõ:
+Policy-as-code pays off when change management is clear:
 
 ~~~text
 Rule source
    |
    v
-Review bởi đúng owner
+Reviewed by true owner
    |
    v
 Unit/contract/impact tests
@@ -839,47 +839,47 @@ Versioned policy artifact
 Distribution / Evaluation engine
    |
    v
-Audit decision + monitoring
+Audit decisions + monitoring
 ~~~
 
-Với technical guardrail, owner có thể là Security/Platform. Với refund limits, owner phải là Refund/Product và bộ phận kiểm soát phù hợp. Engine chung không xóa yêu cầu phải có **nguồn gốc và lịch sử phê duyệt của chính rule**.
+For technical guardrails, Security/Platform may own the rules. For refund limits, Refund/Product and designated risk controls own them. Sharing an execution engine never removes the need for **rule provenance and approval history**.
 
-Các thành phần cần lưu:
+Record:
 
-- Policy ID và version.
-- EffectiveFrom/EffectiveTo nếu có.
-- Người phê duyệt và lý do.
-- Input data contract và missing-data behavior.
-- Tập test cases, edge cases và expected decisions.
-- Rollback plan cho policy mới.
-- Những quyết định đã xảy ra theo policy version cũ.
+- Policy ID and version.
+- `EffectiveFrom`/`EffectiveTo` where applicable.
+- Approvers and rationale.
+- Input data contract and missing-data behavior.
+- Test cases, edge cases, and expected decisions.
+- Rollback plan for policy updates.
+- Historical decisions evaluated under prior policy versions.
 
-Không nên thay đổi một rule có hiệu lực với giao dịch lịch sử rồi tính lại kết quả theo bản mới mà không có policy và audit rõ.
+Never retroactively mutate a rule over historical transactions and recompute outcomes without explicit policy and audit records.
 
-## 31. Versioning của platform capability
+## 31. Versioning Platform Capabilities
 
-Mục tiêu của platform là giúp các đội **tiêu thụ khả năng** mà không buộc mọi ứng dụng nâng version đồng thời.
+The platform's goal is letting teams **consume capabilities** without forcing fleet-wide simultaneous upgrades.
 
-Các cơ chế:
+Mechanisms:
 
-1. Semantic versioning cho thư viện và API đã xác định public contract.
-2. Additive API changes, giữ compatibility window.
-3. Support policy cho phiên bản cũ.
-4. Feature flags/opt-in cho thay đổi hành vi.
-5. Compatibility matrix theo Java/Spring/SDK/runtime.
-6. Deprecation và migration guide thay vì xóa đột ngột.
-7. Canary để xem tác động trên một nhóm consumer trước.
-8. Pin artifact version/digest để build có thể tái lập.
-9. Consumer contract tests hoặc thử upgrade theo service.
-10. Emergency security deadlines có đánh giá rủi ro và lộ trình riêng.
+1. Semantic versioning for libraries and APIs with defined public contracts.
+2. Additive API changes preserving compatibility windows.
+3. Support policies for prior versions.
+4. Feature flags/opt-in toggles for behavioral changes.
+5. Compatibility matrices across Java/Spring/SDK/runtimes.
+6. Deprecation notices and migration guides instead of abrupt removals.
+7. Canaries checking impact on a small consumer cohort first.
+8. Pinned artifact versions/digests for reproducible builds.
+9. Consumer contract tests or per-service upgrade trials.
+10. Emergency security deadlines with explicit risk assessments and paths.
 
-Ví dụ Order vẫn dùng telemetry-core 1.4 trong khi Payment dùng 1.6. Nếu library không thay network contract, đây là chuyện bình thường. Trái lại, nếu một phiên bản thư viện tự đổi retry default của Payment từ 1 lên 5, cần đánh giá **behavior compatibility** chứ không coi đây là thay đổi vô hại.
+For instance, Order can stay on `telemetry-core` 1.4 while Payment moves to 1.6. If the library leaves network contracts unchanged, that is completely normal. Conversely, if a library update silently flips Payment's default retries from 1 to 5, treat it as a **behavioral compatibility** concern rather than a harmless bump.
 
-## 32. Versioning của domain capability
+## 32. Versioning Domain Capabilities
 
-Một domain service thường phải bảo vệ cả API contract, schema/event, semantics và dữ liệu lịch sử.
+A domain service must protect API contracts, schemas/events, semantics, and historical data.
 
-Ví dụ Pricing Quote v1 và v2:
+Example Pricing Quote v1 and v2:
 
 ~~~text
 Pricing Quote v1:
@@ -889,39 +889,39 @@ Pricing Quote v2:
   total, currency, quoteId, taxBreakdown, policyVersion
 ~~~
 
-Nếu thêm field optional và client cũ được thiết kế bỏ qua unknown fields, v2 có thể tương thích với client cũ. Nhưng không thể kết luận chỉ từ việc "thêm field": parser, business meaning và behavior phải được kiểm thử.
+If adding optional fields and old clients ignore unknown fields, v2 can remain compatible with existing clients. Still, never assume safety from "just adding a field": test parsers, business meanings, and runtime behaviors.
 
-Một thay đổi về **ý nghĩa** có thể breaking dù JSON schema giữ nguyên. Chẳng hạn field total trước đây gồm phí vận chuyển, sau đó không còn gồm phí vận chuyển. Vì vậy domain owner phải công bố semantic contract và migration path.
+A **semantic** change can break consumers even when the JSON schema is unchanged—for instance, if `total` previously included shipping and later excludes it. Domain owners must publish semantic contracts and migration paths.
 
-Platform schema registry chỉ bảo vệ một số đặc tính tương thích kỹ thuật. Nó không tự biết field "total" đang có ý nghĩa tài chính như thế nào.
+Platform schema registries enforce technical structural rules; they cannot tell what financial meaning the field `total` carries.
 
-## 33. Shared data và nguồn sự thật
+## 33. Shared Data and Sources of Truth
 
-Nhiều team dùng cùng customer tier, currency rates hoặc danh mục sản phẩm. Cần xác định mô hình chia sẻ dữ liệu:
+Many teams rely on customer tiers, currency exchange rates, or product catalogs. Choose explicit data-sharing patterns:
 
-- **Authoritative service:** một miền sở hữu dữ liệu và API thay đổi/đọc.
-- **Reference data snapshot:** bản dữ liệu versioned được phân phối tới các consumer.
-- **Event-driven projection:** các consumer tự tạo read model từ event.
-- **Cache:** bản sao tạm của dữ liệu có quy tắc freshness và invalidation.
-- **Federated query:** phục vụ phân tích hoặc tổng hợp khi phù hợp, không tự tạo quyền ghi xuyên miền.
+- **Authoritative service:** one domain owns the data and its read/write APIs.
+- **Reference data snapshot:** versioned dataset distributed to consumers.
+- **Event-driven projection:** consumers build local read models from domain events.
+- **Cache:** temporary data copy governed by freshness and invalidation rules.
+- **Federated query:** analytics or aggregation where suitable, never granting cross-domain write rights.
 
-Điểm phân biệt: Platform cung cấp broker/cache/data pipeline; domain owner quyết định dữ liệu nào đúng, những thay đổi nào hợp lệ, thời gian hiệu lực và ranh giới nhất quán.
+Key distinction: Platform provides brokers, caches, and data pipelines; domain owners decide data correctness, valid mutations, effective windows, and consistency boundaries.
 
-### Tránh việc “common database” thành cách tích hợp
+### Avoid "Common Databases" as an Integration Pattern
 
-Khi Pricing và Checkout cùng update bảng promotion_rule, không ai rõ ai là nguồn quyết định. Tốt hơn là định nghĩa Pricing API/event với hợp đồng, dù đọc qua cache hoặc read model để giảm runtime coupling.
+When Pricing and Checkout both update a `promotion_rule` table, neither holds clear decision authority. Define a Pricing API/event contract instead, even if consumers read via caches or projections to avoid tight runtime coupling.
 
-## 34. Cơ chế điều phối chung và orchestration riêng sản phẩm
+## 34. Shared Execution Mechanics vs. Product-Specific Orchestration
 
-Một workflow scheduler hoặc job platform có thể:
+A workflow scheduler or job platform can:
 
-- Chạy job theo lịch, retry một task kỹ thuật.
-- Lưu trạng thái tác vụ, limit concurrency và tạo log.
-- Cấp queue/worker và observability.
+- Trigger scheduled jobs and execute technical retries.
+- Persist task state, cap concurrency, and emit logs.
+- Provision queues/workers and observability.
 
-Nhưng rule “đơn nào được hủy”, “bước nào bắt buộc để hoàn tiền”, “khi nào gửi cảnh báo gian lận” thuộc domain.
+Yet rules like "which orders can cancel," "required steps for refunds," or "when to flag fraud" belong to domains.
 
-Ví dụ một saga giữa Order, Inventory, Payment:
+Example saga across Order, Inventory, and Payment:
 
 ~~~text
 OrderCreated
@@ -937,80 +937,80 @@ AuthorizePayment
    +-- failure --> ReleaseInventory
 ~~~
 
-Platform có thể cung cấp saga framework hoặc durable execution engine; **Order/Checkout Team** quyết định thứ tự, failure compensation, deadline và điều kiện transition. Việc có retry engine chung không làm platform trở thành owner của logic hoàn đơn.
+Platform can supply a saga framework or durable execution engine; the **Order/Checkout Team** decides ordering, failure compensation, deadlines, and transition conditions. Having a shared retry engine does not make Platform the owner of order cancellation logic.
 
-## 35. Quản lý vòng đời của platform capability
+## 35. Lifecycle Management for Platform Capabilities
 
-Một platform API hoặc runtime có vòng đời:
+A platform API or runtime follows a lifecycle:
 
-1. **Discovery:** các đội gặp cùng một đau điểm kỹ thuật; thu thập nhu cầu và cost of toil.
-2. **Pilot:** một vài service dùng thử, đo hiệu quả và failure modes.
-3. **Productize:** định nghĩa API/contract, security model, docs, SLO và support.
-4. **Adopt:** hướng dẫn migration, template, compatibility và self-service.
-5. **Operate:** theo dõi availability, reliability, cost, support load và usage.
-6. **Evolve:** thay đổi version không gây breaking bất ngờ; nhận feedback.
-7. **Deprecate:** thông báo, support window, kế hoạch thay thế.
-8. **Retire:** chứng minh không còn consumer hoặc có migration phù hợp.
+1. **Discovery:** teams share a recurring technical pain point; measure demand and cost of toil.
+2. **Pilot:** a few services trial it, measuring effectiveness and failure modes.
+3. **Productize:** formalize API/contracts, security model, docs, SLOs, and support.
+4. **Adopt:** provide migration guides, templates, compatibility, and self-service.
+5. **Operate:** monitor availability, reliability, costs, support load, and usage.
+6. **Evolve:** ship version updates without unexpected breakage; gather feedback.
+7. **Deprecate:** announce timelines, support windows, and replacement paths.
+8. **Retire:** verify zero remaining consumers or completed migrations.
 
-Đừng áp platform cho toàn công ty chỉ sau một prototype thành công trên service ít rủi ro. Một library phù hợp cho Catalog chưa chắc phù hợp cho Payment với invariant tài chính.
+Never mandate a platform tool company-wide after one prototype succeeds on a low-risk service. A library fitting Catalog may break Payment's strict financial invariants.
 
-### Quy trình exception
+### Exception Process
 
-Đội service có thể cần đi ngoài golden path vì latency cực thấp, compliance, edge runtime hoặc mô hình dữ liệu đặc biệt. Exception nên ghi:
+A service team may need to step off the golden path for ultra-low latency, compliance, edge runtimes, or specialized data models. Exceptions should record:
 
-- Lý do và thời hạn.
-- Rủi ro bổ sung và owner.
-- Bằng chứng kiểm soát an toàn tương đương.
-- Ngày review và điều kiện quay lại supported path.
+- Rationale and expiration date.
+- Added risk and accountable owner.
+- Evidence of equivalent compensating safety controls.
+- Review date and conditions for returning to the supported path.
 
-Đây không phải tự do không kiểm soát; đó là cách tránh biến platform thành trở ngại đối với yêu cầu chính đáng của sản phẩm.
+This is not unbridled freedom; it prevents the platform from obstructing legitimate product requirements.
 
-## 36. Team topology và cognitive load
+## 36. Team Topologies and Cognitive Load
 
-Một nhóm sản phẩm không nên phải hiểu sâu toàn bộ Kubernetes, storage driver, mTLS, Kafka internals, metrics collector và key management để sửa một business rule. Platform giúp giảm cognitive load bằng giao diện đã đóng gói.
+A product team should not have to master all of Kubernetes, storage drivers, mTLS, Kafka internals, metrics collectors, and key management just to update a business rule. Platforms cut cognitive load through packaged interfaces.
 
-Ngược lại, nếu Platform Team sở hữu luôn business rules của mọi service, cognitive load của platform cũng bùng nổ:
+Conversely, if the Platform Team owns every service's business rules, platform cognitive load explodes:
 
 ~~~text
-Platform Team cần biết:
-  Order states + Inventory quota + Pricing campaign
+Platform Team must know:
+  Order states + Inventory quota + Pricing campaigns
   + Payment compliance + Fraud heuristics + Loyalty tiers
   + Kubernetes + IAM + CI/CD + Tracing ...
 ~~~
 
-Đây là dấu hiệu sai ranh giới. Mục tiêu là:
+That signals misplaced boundaries. Aim for:
 
-- Stream-aligned/domain teams tập trung năng lực tạo giá trị.
-- Platform team tập trung developer experience và kỹ thuật lặp lại.
-- Enabling/specialist teams hỗ trợ tạm thời khi cần kỹ năng sâu.
-- Ownership của service/platform được ghi rõ, có escalation và cơ chế incident response chung.
+- Stream-aligned/domain teams focused on value delivery.
+- Platform team focused on developer experience and repetitive technical plumbing.
+- Enabling/specialist teams offering temporary deep-skill support.
+- Documented ownership across services/platforms with clear escalation and shared incident workflows.
 
-Không có quy tắc một team = một microservice. Một team có thể sở hữu nhiều service thuộc cùng bounded context. Điều cần giảm là những đường phối hợp bắt buộc cho thay đổi thông thường.
+There is no rule equating one team to one microservice. One team can own multiple services within a bounded context. What needs minimizing is mandatory cross-team coordination for routine changes.
 
-## 37. Kinh tế của abstraction: lúc nào đáng chia sẻ?
+## 37. Economics of Abstraction: When Is Sharing Worth It?
 
-Một shared component tạo ra cả lợi ích và chi phí:
+Every shared component carries both benefits and costs:
 
-**Lợi ích có thể có:**
+**Potential benefits:**
 
-- Giảm công việc lặp lại giữa các team.
-- Chuẩn hóa bảo mật/quan sát và cách sử dụng kỹ thuật.
-- Tạo khả năng cập nhật hạ tầng đồng nhất trong phạm vi hợp đồng.
-- Tăng tốc onboarding và giảm sai lầm phổ biến.
-- Tập trung chuyên môn khi điều đó thật sự tạo giá trị.
+- Reduced duplicate work across teams.
+- Standardized security, observability, and technical usage.
+- Uniform infrastructure updates within contract bounds.
+- Faster onboarding and fewer common errors.
+- Concentrated deep expertise where it creates real leverage.
 
-**Chi phí có thể có:**
+**Potential costs:**
 
-- Versioning, compatibility và support của nhiều consumer.
-- Thời gian review/approval và phối hợp thay đổi.
-- Network dependency hoặc SDK dependency.
-- Chi phí migration và rollback khi breaking.
-- Thêm failure domain tập trung.
-- Vấn đề ownership khi thành phần chứa tri thức của nhiều domain.
+- Versioning, compatibility, and multi-consumer support.
+- Review/approval cycles and change coordination.
+- Runtime network or SDK dependencies.
+- Migration and rollback overhead on breaking changes.
+- Introducing a centralized failure domain.
+- Blurred ownership when mixing multi-domain knowledge.
 
-Một abstraction tốt giảm tổng chi phí nhiều hơn chi phí nó tạo ra. Nếu hai service chỉ có vài dòng code tương tự nhưng business semantics khác nhau, duplicate có chủ đích có thể rẻ hơn “shared domain library” kéo theo hàng chục consumer.
+A good abstraction reduces total cost far more than the overhead it introduces. If two services share a few lines of similar code with diverging business semantics, intentional duplication is often cheaper than a "shared domain library" dragging along dozens of consumers.
 
-## 38. Anti-pattern 1: Common-core chứa toàn bộ domain
+## 38. Anti-Pattern 1: `common-core` Containing All Domains
 
 ~~~text
 common-core:
@@ -1025,128 +1025,128 @@ common-core:
   LoggingUtils
 ~~~
 
-Mỗi domain thêm một field làm tăng version common-core, khiến nhiều service thay đổi dependency dù không liên quan. Shared entity còn có thể ép database schema và persistence model giống nhau.
+Every field added by one domain bumps `common-core`, forcing unrelated services to update dependencies. Shared entities also lock teams into identical database schemas and persistence models.
 
-Cách giải quyết:
+Remediation:
 
-1. Xác định chủ sở hữu và ý nghĩa từng class.
-2. Đưa domain entity/rule về bounded context phù hợp.
-3. Công bố API/event/schema contract cho dữ liệu được chia sẻ thật sự.
-4. Giữ technical primitives ổn định trong library nhỏ.
-5. Cung cấp migration adapter để consumer chuyển từng bước.
-6. Không cắt bỏ class cũ ngay khi còn service chưa thể nâng.
+1. Identify the true owner and semantic meaning of every class.
+2. Move domain entities/rules back into their bounded contexts.
+3. Publish API/event/schema contracts for genuinely shared data.
+4. Keep stable technical primitives in small, focused libraries.
+5. Supply migration adapters so consumers transition incrementally.
+6. Never drop legacy classes before consumers can upgrade.
 
-## 39. Anti-pattern 2: Platform vừa cung cấp engine vừa quyết định policy
+## 39. Anti-Pattern 2: Platform Owning Both the Engine and Policy Decisions
 
-Ví dụ platform cung cấp một rule engine cho chiết khấu và cũng tự thay rule “VIP được giảm 15%” theo yêu cầu từ nhiều bên không rõ owner.
+Suppose Platform runs a discount rule engine and also edits "VIP gets 15% off" upon ad-hoc requests without a clear business owner.
 
-Hệ quả:
+Consequences:
 
-- Không ai đứng ra chịu trách nhiệm khi doanh thu sai.
-- Một thay đổi technical runtime có thể đổi business outcomes.
-- Product không có audit của những rule đã dùng.
-- Service khác được yêu cầu deploy theo policy không rõ hiệu lực.
-- Khi lỗi xảy ra, Platform Team thiếu context để chọn compensation.
+- Nobody is accountable when revenue numbers go wrong.
+- A technical runtime tweak alters business outcomes.
+- Product lacks an audit trail of active business rules.
+- Other services face forced deploys around unclear policy schedules.
+- During failures, the Platform Team lacks context to design compensations.
 
-Cách giải quyết là tách:
+Fix by separating:
 
 ~~~text
 Policy engine/runtime --> Platform owner
 Rule definitions ------> Pricing/Promotion owner
-Business approval -----> Product/Finance theo quy trình
-Evaluation audit ------> Cơ chế chung + domain event/decision ID
+Business approval -----> Product/Finance per process
+Evaluation audit ------> Shared mechanism + domain event/decision ID
 ~~~
 
-Khi có tranh chấp kết quả, owner của rule có thể kiểm tra policyVersion/effectiveAt; Platform chịu trách nhiệm engine thực thi đúng contract.
+When an outcome is disputed, the rule owner inspects `policyVersion`/`effectiveAt`; Platform ensures the engine executes per contract.
 
-## 40. Anti-pattern 3: Shared adapter lộ nghiệp vụ của provider
+## 40. Anti-Pattern 3: Shared Adapter Leaking Provider Business Logic
 
-Một payment SDK dùng chung có thể ban đầu chỉ giúp HTTP/auth. Dần dần nó chứa:
+A shared payment SDK may start out wrapping HTTP/auth. Over time it absorbs:
 
-- Logic quyết định provider cho mỗi loại đơn.
-- Công thức thu phí và hoàn tiền.
-- Retry capture tự động.
-- Hợp đồng idempotency và transition state.
-- Rule chống gian lận.
+- Provider selection logic per order type.
+- Fee and refund formulas.
+- Automatic capture retries.
+- Idempotency contracts and state transitions.
+- Fraud-prevention rules.
 
-Nếu SDK nằm trong platform mà không có Payment owner, nhiều service sẽ tự triển khai các quyết định payment khác nhau. Nên phân tách:
+If that SDK sits under Platform without a Payment owner, multiple services end up running inconsistent payment logic. Separate:
 
-- Technical HTTP client/resilience/identity primitives: nền tảng hoặc library kỹ thuật.
-- Payment API client và domain schema: Payment owner.
-- Provider selection, capture/refund correctness và ledger: Payment domain service.
+- Technical HTTP client/resilience/identity primitives: platform or technical library.
+- Payment API client and domain schemas: Payment owner.
+- Provider routing, capture/refund correctness, and ledgers: Payment domain service.
 - Authentication/secret delivery mechanism: platform.
-- External provider credential policy: Payment phối hợp Security/Platform.
+- External provider credential policies: Payment with Security/Platform.
 
-Không phải mọi phần Payment đều cần đi qua service call đồng bộ; có thể dùng event/contract theo yêu cầu latency và consistency. Nhưng quyền quyết định nghiệp vụ phải rõ.
+Not everything in Payment must be a synchronous service call; use events/contracts matching latency and consistency needs. Yet business decision authority must remain explicit.
 
-## 41. Anti-pattern 4: Platform thành điểm phê duyệt tất cả
+## 41. Anti-Pattern 4: Platform Becoming the Approval Gate for Everything
 
-Nếu mọi API đổi field đều phải chờ Platform Team review thủ công, mỗi deploy phải có ticket và mọi database migration đều được một nhóm trung tâm chạy bằng tay, các service có ranh giới source nhưng không còn độc lập delivery.
+If every API field edit waits on manual Platform review, every deploy needs a ticket, and every DB migration is executed manually by a central team, services retain separate repos while losing independent delivery.
 
-Giải pháp:
+Solutions:
 
-- Chuẩn hóa policy thành automated checks.
-- Cung cấp self-service provisioning và deployment.
-- Hợp đồng rõ API/schema và test compatibility ở producer/consumer.
-- Quyền thay đổi theo guardrails, audit và separation of duties khi cần.
-- Escalation cho trường hợp rủi ro cao hoặc ngoại lệ.
-- SLO của platform provisioning/CI/CD và support time.
+- Codify policies into automated checks.
+- Provide self-service provisioning and deployments.
+- Establish clear API/schema contracts and producer/consumer compatibility tests.
+- Grant change permissions within guardrails, auditing, and separation of duties where needed.
+- Escalate only high-risk changes or exceptions.
+- Track SLOs for platform provisioning, CI/CD, and support response times.
 
-Mục tiêu không phải bỏ mọi kiểm soát, mà chuyển kiểm soát thông thường từ hàng đợi con người sang cơ chế có thể kiểm chứng, được version và theo dõi.
+The goal is not removing controls, but moving routine checks from human queues to verifiable, versioned, monitored automation.
 
-## 42. Incident response: lỗi platform khác lỗi domain
+## 42. Incident Response: Platform Failures vs. Domain Failures
 
-Ví dụ Checkout SLO giảm đột ngột.
+Suppose Checkout SLO drops suddenly:
 
 ~~~text
-Checkout user journey thất bại
+Checkout user journey failing
             |
             v
-Checkout owner nhận/điều phối impact
+Checkout owner receives/coordinates impact
             |
      +------+----------------+
      |                       |
-Sai business state        Broker cluster outage
+Wrong business state      Broker cluster outage
      |                       |
      v                       v
 Order/Payment team        Platform/Broker team
-điều tra rule/ledger      phục hồi hạ tầng
+investigates rules/ledger restores infrastructure
      |                       |
      +-----------+-----------+
                  |
                  v
-Reconcile, smoke test, mở traffic an toàn
+Reconcile, smoke test, safely reopen traffic
 ~~~
 
-Trách nhiệm không nên phân chia theo “lỗi ở class của ai?”. Một lỗi infrastructure có thể gây duplicate payment sau khi broker phục hồi; broker owner khôi phục log, Payment owner kiểm tra idempotency và reconciles external provider, Checkout owner giám sát hành trình người dùng.
+Accountability does not split by "whose class threw the exception?" An infrastructure glitch can cause duplicate payments once the broker recovers; the broker owner restores logs, Payment checks idempotency and reconciles with the external provider, and Checkout monitors the end-to-end user journey.
 
-Incident commander có thể điều phối nhiều nhóm. **Không tranh cãi ownership trước khi giảm thiệt hại cho người dùng**; sau sự cố mới điều chỉnh ranh giới và runbook khi thấy khoảng trống.
+An incident commander coordinates across teams. **Never argue over ownership before mitigating customer harm**; clarify boundaries and runbooks post-incident wherever gaps appeared.
 
-## 43. Platform SLO và service SLO
+## 43. Platform SLOs vs. Service SLOs
 
-Một platform capability cần metric của chính nó:
+Every platform capability needs its own metrics:
 
-| Platform capability | SLI minh họa | Không nên nhầm với |
+| Platform capability | Illustrative SLI | Not to be confused with |
 |---|---|---|
-| Deployment platform | Tỷ lệ deployment requests hoàn thành theo contract | Tỷ lệ checkout của sản phẩm |
-| Secret manager | Tỷ lệ đọc/rotate secret hợp lệ đúng thời hạn | Quyết định cấp quyền hoàn tiền |
-| Broker platform | Availability, produce/fetch latency, replication lag | Correctness khi xử lý PaymentCompleted |
-| Service catalog | Tỷ lệ lookup thành công và độ mới metadata | Việc service thực sự có owner hành động được |
-| Telemetry pipeline | Tỷ lệ ingest không mất/đến đúng hạn | Tính đúng đắn của metric business SLI |
-| Database platform | Failover/backup restore success và latency provisioning | Quy tắc update tồn kho |
-| CI/CD | Pipeline success và thời gian phục hồi khi lỗi platform | Một release nghiệp vụ có đúng hay không |
+| Deployment platform | % of deploy requests completing per contract | Product checkout completion rate |
+| Secret manager | % of valid secret reads/rotations within deadline | Authority to approve refunds |
+| Broker platform | Availability, produce/fetch latency, replication lag | Correctness of `PaymentCompleted` processing |
+| Service catalog | Lookup success rate and metadata freshness | Whether a service actually has an actionable owner |
+| Telemetry pipeline | % ingested without loss/within lag | Accuracy of business SLI definitions |
+| Database platform | Failover/backup restore success and provisioning latency | Inventory update business rules |
+| CI/CD | Pipeline availability and recovery time on platform faults | Whether a business release is functionally sound |
 
-Service owner và Product nên cùng định nghĩa SLO end-to-end cho hành trình. Platform SLO giúp xác định dependency nền tảng có đáp ứng nghĩa vụ và phối hợp triage, nhưng không thay thế phép đo trải nghiệm khách hàng.
+Service owners and Product jointly define end-to-end journey SLOs. Platform SLOs verify infrastructure dependencies meet commitments and help triage, without replacing customer-experience metrics.
 
-## 44. Migration: từ common monolith thành ranh giới có owner
+## 44. Migration: Turning a Common Monolith into Owned Boundaries
 
-Giả sử tổ chức có module common.jar đang được 30 service dùng. Nó chứa Logger, AuthVerifier, DiscountRule, RefundPolicy, InventoryDTO và RetryInterceptor.
+Suppose 30 services import `common.jar`, which contains `Logger`, `AuthVerifier`, `DiscountRule`, `RefundPolicy`, `InventoryDTO`, and `RetryInterceptor`.
 
-### Bước 1 — Inventory phụ thuộc
+### Step 1 — Inventory Dependencies
 
-Liệt kê class/API, service consumer, version đang dùng, public surface, runtime dependency và những thay đổi thường làm consumer gãy. Không sửa mọi service ngay trong một PR.
+List every class/API, consuming services, active versions, public surfaces, runtime dependencies, and frequent breakage points. Do not edit all 30 services in one massive PR.
 
-### Bước 2 — Phân nhóm theo ý nghĩa
+### Step 2 — Group by Meaning
 
 ~~~text
 Telemetry/Logger ----------> platform-telemetry
@@ -1157,161 +1157,161 @@ RefundPolicy --------------> Refund/Payment domain
 InventoryDTO --------------> Inventory public contract
 ~~~
 
-### Bước 3 — Chỉ định owner và hợp đồng
+### Step 3 — Assign Owners and Contracts
 
-Mỗi artifact/capability có owner, SLO nếu là runtime service, version policy, API/schema contract và support window. Pricing/Refund cần Product approval cho business rule; platform cần compatibility và security requirements.
+Each artifact/capability receives an owner, SLOs if runtime-hosted, version policies, API/schema contracts, and support windows. Pricing/Refund require Product approval for business rules; platform requires compatibility and security baselines.
 
-### Bước 4 — Tách code theo hướng additive
+### Step 4 — Extract Additively
 
-Tạo các artifact mới; giữ adapter hoặc deprecated facade trong common.jar một giai đoạn. Tránh xóa class mà consumer chưa thể thay. Test source/binary/behavior compatibility theo rủi ro.
+Publish the new artifacts while keeping temporary adapters or deprecated facades in `common.jar`. Avoid deleting classes before consumers can migrate. Test source, binary, and behavioral compatibility proportionally to risk.
 
-### Bước 5 — Chuyển consumer dần
+### Step 5 — Migrate Consumers Incrementally
 
-Mỗi service nâng theo lịch của owner: Order trước, Payment sau, Notification sau nữa. Nếu chuyển rule sang API mới, có thể dùng strangler/adapter hoặc data snapshot để tránh bắt mọi service deploy cùng ngày.
+Services upgrade on their own owners' schedules: Order first, Payment next, Notification later. When moving rules behind APIs, use strangler/adapter patterns or data snapshots to avoid forcing simultaneous fleet deployments.
 
-### Bước 6 — Kiểm chứng runtime mixed versions
+### Step 6 — Verify Mixed-Version Runtimes
 
-Các consumer cũ và mới có thể hoạt động cùng nhau, đặc biệt khi event schemas, retry policy và domain decisions có thể khác version. Với Pricing, phải định nghĩa effective date và quote version để không làm giá lịch sử thay đổi.
+Old and new consumers must coexist smoothly, especially across event schemas, retry policies, and rule versions. For Pricing, track effective dates and quote versions so historical prices never silently mutate.
 
-### Bước 7 — Decommission common facade
+### Step 7 — Decommission the Common Facade
 
-Khi đã kiểm chứng không còn consumer phụ thuộc, kết thúc support theo chính sách, archive artifact và cập nhật docs/catalog. Không xóa artifact cũ khỏi registry khi nó còn cần cho rollback, audit hoặc rebuild được phép.
+Once verified zero consumers depend on it, end support per policy, archive artifacts, and update docs/catalogs. Never delete old artifacts from registries while still needed for rollbacks, audits, or permitted rebuilds.
 
-## 45. Kịch bản thực hành: Order, Pricing và Platform
+## 45. Practical Scenario: Order, Pricing, and Platform
 
-Một team đề xuất đưa tất cả quy tắc tính giá, membership tier và HTTP retry vào company-platform-starter để các service “dùng chung cho chuẩn”.
+A team proposes putting all pricing rules, membership tiers, and HTTP retries into `company-platform-starter` so every service "shares consistent standards."
 
-Hãy phân tích:
+Analysis:
 
-**Phần phù hợp cho platform:**
+**Belongs to Platform:**
 
-- Config-driven timeout, bounded retry primitives.
+- Config-driven timeouts and bounded retry primitives.
 - Tracing/logging, identity, credential delivery.
 - Artifact publishing, CI/CD, deployment templates.
-- Registry schema/tooling và kiểm tra compatibility.
-- SLO/cost của các năng lực nền tảng.
+- Schema registry/tooling and compatibility checks.
+- Platform capability SLOs and cost tracking.
 
-**Phần cần domain owner:**
+**Needs Domain Owners:**
 
-- Chính sách giảm giá, stacking/coupon precedence.
-- Membership eligibility và effective time.
-- Quote semantics, tax/currency rounding theo hợp đồng.
-- Khi nào retry một thao tác tạo payment/order; idempotency key và unknown outcome.
-- Quy tắc giá đã xác nhận không được thay sau khi checkout.
+- Discount rules, stacking/coupon precedence.
+- Membership eligibility and effective windows.
+- Quote semantics, tax/currency rounding per contract.
+- When to retry payment/order creation; idempotency keys and unknown outcomes.
+- Rules ensuring confirmed checkout prices stay immutable afterward.
 
-**Thiết kế đề xuất:**
+**Proposed Design:**
 
-1. Pricing Team công bố Quote API versioned.
-2. Order lưu quoteId, policyVersion và total được phê duyệt.
-3. Platform cung cấp HTTP client, identity, telemetry và resilience primitives, không chọn chính sách nghiệp vụ.
-4. Checkout/Order owner chọn timeout/retry theo contract và test end-to-end.
-5. Các đội triển khai độc lập, có contract tests và support window.
-6. Những rule đổi theo luật hoặc chiến dịch có approval/effective date do domain điều phối.
+1. Pricing Team publishes a versioned Quote API.
+2. Order persists `quoteId`, `policyVersion`, and approved total.
+3. Platform supplies HTTP client, identity, telemetry, and resilience primitives without dictating business policies.
+4. Checkout/Order owners select timeouts/retries per contract and test end-to-end.
+5. Teams deploy independently with contract tests and support windows.
+6. Rules changing by law or marketing campaign carry domain-managed approvals and effective dates.
 
-## 46. Một bảng quyết định tái sử dụng nhanh
+## 46. Quick Reuse Decision Table
 
-| Tình huống | Giải pháp nên cân nhắc |
+| Scenario | Approach to consider |
 |---|---|
-| Nhiều service cần trace ID | Platform telemetry SDK/envelope |
-| Nhiều service cần một nơi quản lý secret | Platform secret management service |
-| Nhiều service cần tính giá chính thức | Pricing domain service hoặc versioned quote contract |
-| Nhiều service có phép validate tên khác nhau | Giữ trong context nếu semantic khác |
-| Một rule thống nhất cần đánh giá offline | Domain-owned versioned rule package |
-| Nhiều service cùng cần HTTP retry | Technical primitive + consumer-specific policy |
-| Nhiều service đọc customer tier | Customer/Loyalty authoritative source + cache/read model |
-| Các service cùng phát event qua Kafka | Broker platform + domain-owned event schemas |
-| Mỗi team muốn tạo database mới | DB provisioning self-service + team-owned schemas |
-| Một service cần chạy approval workflow | Platform execution engine + domain-owned workflow definition |
-| Nhiều service dùng cùng customer JPA entity | Tránh; tách model và dùng API/event contract |
-| Tất cả service cần policy ngăn image không ký | Platform/Security admission guardrail |
-| Refund policy thay đổi theo sản phẩm | Refund domain, không đặt trong generic IAM library |
+| Multiple services need trace IDs | Platform telemetry SDK/envelope |
+| Multiple services need centralized secret management | Platform secret management service |
+| Multiple services need official price calculation | Pricing domain service or versioned quote contract |
+| Multiple services validate names differently | Keep inside each context if semantics differ |
+| One uniform rule requires offline evaluation | Domain-owned versioned rule package |
+| Multiple services need HTTP retries | Technical primitive + consumer-specific policy |
+| Multiple services read customer tier | Customer/Loyalty authoritative source + cache/read model |
+| Services publish events over Kafka | Broker platform + domain-owned event schemas |
+| Every team needs new databases | Self-service DB provisioning + team-owned schemas |
+| A service needs an approval workflow | Platform execution engine + domain-owned workflow definition |
+| Multiple services share a customer JPA entity | Avoid; separate models and use API/event contracts |
+| All services need unsigned-image blocking | Platform/Security admission guardrail |
+| Refund policy varies by product | Refund domain, never inside a generic IAM library |
 
-Không có lựa chọn hoàn hảo cho mọi hệ thống; ranh giới nên phản ánh cách tổ chức vận hành, chi phí giao tiếp và yêu cầu nhất quán thật sự.
+No single pattern fits every system; boundaries should reflect organizational operations, coordination costs, and true consistency requirements.
 
-## 47. Checklist review một thành phần “dùng chung”
+## 47. Review Checklist for Any "Shared" Component
 
-Trước khi đưa nó vào platform hoặc common library, hãy hỏi:
+Before placing something into the platform or a common library, ask:
 
-1. Thành phần giải quyết vấn đề kỹ thuật lặp lại hay business decision?
-2. Ai chịu trách nhiệm nếu kết quả trả về sai đối với người dùng?
-3. Ai có quyền thay đổi rule/contract và khi nào phải hỏi Product?
-4. Có state/dữ liệu nghiệp vụ được sở hữu bên trong không?
-5. Nếu thay logic, consumer có bị ép triển khai đồng loạt không?
-6. Nếu là library, có public API, versioning và support window không?
-7. Nếu là runtime service, SLO/owner/DR/escalation đã rõ chưa?
-8. Platform có thể cung cấp primitive thay vì ôm policy content không?
-9. Đã cân nhắc giữ code riêng nếu semantics khác nhau chưa?
-10. Consumer cần local evaluation, API đồng bộ hay event bất đồng bộ?
-11. Có data freshness/consistency contract nếu dùng cache/read model?
-12. Có kiểm thử source/binary/behavior/wire compatibility?
-13. Có thể rollback mà không tính lại dữ liệu nghiệp vụ lịch sử sai không?
-14. Nguồn sự thật và identity/version của mỗi quyết định nghiệp vụ đã rõ?
-15. Ai quản lý secrets, IAM, quota, audit và những trường hợp ngoại lệ?
-16. Hệ thống có giảm hay tăng cognitive load của các nhóm?
-17. Có phát sinh single point of failure và dependency runtime mới không?
-18. Các quyết định security và compliance nằm đúng quyền phê duyệt?
-19. Có documentation, sample, migration guide, dashboard và support?
-20. Đội platform có thực sự coi developer là người dùng sản phẩm nội bộ?
-21. Đội domain có đủ quyền tự deploy/rollback trong guardrails?
-22. Đã xác định phạm vi chi phí và thời hạn duy trì nhiều version chưa?
-23. Trường hợp cần thay đổi khẩn vì bảo mật/luật, ai điều phối?
-24. Có thể chứng minh mixed-version deployment an toàn không?
-25. Nếu deprecate, ai chịu trách nhiệm consumer migration và cleanup?
+1. Does it solve a repetitive technical problem or make a business decision?
+2. Who is accountable if the output harms or misleads an end user?
+3. Who can change the rule/contract, and when is Product approval required?
+4. Does it hold internal business state or domain data?
+5. If its logic changes, are consumers forced into lockstep deployments?
+6. If it is a library, does it have a public API, versioning, and support window?
+7. If it is a runtime service, are SLOs/owner/DR/escalation clear?
+8. Can the platform supply the primitive without owning the policy content?
+9. Did we consider keeping code separate when semantics diverge?
+10. Do consumers need local evaluation, synchronous APIs, or async events?
+11. Are data freshness/consistency contracts defined for caches/read models?
+12. Are source, binary, behavioral, and wire compatibility tested?
+13. Can we roll back without retroactively corrupting historical business data?
+14. Are the source of truth and decision identity/version explicit?
+15. Who manages secrets, IAM, quotas, audits, and exceptions?
+16. Does it reduce or increase teams' cognitive load?
+17. Does it introduce a new single point of failure or runtime dependency?
+18. Do security and compliance decisions sit with the right approvers?
+19. Are documentation, samples, migration guides, dashboards, and support ready?
+20. Does the platform team genuinely treat developers as internal product users?
+21. Do domain teams retain autonomy to deploy/roll back within guardrails?
+22. Are costs and support windows for maintaining parallel versions budgeted?
+23. When urgent security/legal updates strike, who coordinates?
+24. Can safe mixed-version deployments be proven?
+25. Upon deprecation, who drives consumer migration and cleanup?
 
-## 48. Bài tập tự luyện
+## 48. Self-Study Exercises
 
-### Bài A — Phân loại 12 năng lực
+### Exercise A — Classify 12 Capabilities
 
-Cho danh sách: TraceCollector, KafkaCluster, PaymentRefundPolicy, DatabaseBackupService, PricingCalculator, OrderStateMachine, FeatureFlagService, CampaignEligibility, SecretManager, AuthTokenVerifier, InventoryReservationRule, BuildPipeline. Hãy phân loại nền tảng/miền/kết hợp và ghi owner cho từng phần.
+Given: `TraceCollector`, `KafkaCluster`, `PaymentRefundPolicy`, `DatabaseBackupService`, `PricingCalculator`, `OrderStateMachine`, `FeatureFlagService`, `CampaignEligibility`, `SecretManager`, `AuthTokenVerifier`, `InventoryReservationRule`, `BuildPipeline`. Classify each as platform, domain, or hybrid, naming the owner for each part.
 
-### Bài B — Tách authorization
+### Exercise B — Decouple Authorization
 
-Một common-security SDK hiện chứa JWT verification và rule "người VIP được hoàn tiền trong 45 ngày". Hãy thiết kế phương án tách technical identity khỏi Refund policy, nêu API/contract và test cần có để chuyển dần consumer.
+A `common-security` SDK currently mixes JWT verification with the rule "VIP customers get 45-day refunds." Design a split separating technical identity from Refund policy, listing APIs/contracts and tests needed for incremental consumer migration.
 
-### Bài C — Tách mega-starter
+### Exercise C — Split a Mega-Starter
 
-Company starter chứa 15 module và mọi lần nâng làm Checkout/Payment cùng thay code. Hãy chọn module kỹ thuật nên tách, public API, versioning/deprecation policy và cách rollout từng service.
+A company starter bundles 15 modules, causing Checkout and Payment code to churn on every bump. Select which technical modules to extract, define public APIs, versioning/deprecation policies, and a per-service rollout plan.
 
-### Bài D — Chọn API hoặc rule package
+### Exercise D — API vs. Rule Package
 
-Một thuật toán phí vận chuyển được Checkout và Billing dùng. Kết quả phải audit được, và khi phát hóa đơn phải dùng phiên bản quy tắc tại lúc đặt hàng. Hãy so sánh ShippingQuote API với versioned rule package và cách lưu policy version.
+A shipping fee algorithm is used by both Checkout and Billing. Results must be auditable, and invoicing must use the rule version active at order placement. Compare a `ShippingQuote` API against a versioned rule package and specify how to persist `policyVersion`.
 
-### Bài E — Policy engine
+### Exercise E — Policy Engine
 
-Platform Team cung cấp rule engine. Pricing muốn thay discount stacking rules; Security muốn thêm admission policy cho image chưa ký. Hãy xác định ai review, ai deploy, ai quản lý engine, ai bảo trì rollback và audit decision.
+Platform Team provides a rule engine. Pricing wants to change discount stacking rules; Security wants to add an admission policy blocking unsigned images. Identify who reviews, deploys, operates the engine, handles rollbacks, and audits decisions.
 
-### Bài F — Event ownership
+### Exercise F — Event Ownership
 
-Kafka platform có sự cố; PaymentCompleted bị phát lại gây gửi email trùng. Hãy xác định trách nhiệm broker owner, Payment producer, Notification consumer, hành động idempotency và kịch bản reconciliation.
+The Kafka platform suffers an outage; `PaymentCompleted` replays and sends duplicate emails. Assign responsibilities across the broker owner, Payment producer, Notification consumer, idempotency controls, and reconciliation workflow.
 
-### Bài G — DB ownership
+### Exercise G — DB Ownership
 
-Order và Payment cùng ghi bảng customer_payment trong một shared database. Hãy đề xuất kế hoạch chuyển dần sang domain data ownership mà vẫn giữ API compatibility và khả năng rollback.
+Order and Payment both write to `customer_payment` in a shared database. Propose an incremental transition to domain data ownership while preserving API compatibility and rollback safety.
 
-### Bài H — Golden path với ngoại lệ
+### Exercise H — Golden Path with Exceptions
 
-Platform template chuẩn chạy JVM 21/Spring Boot. Một service latency cực thấp cần native binary. Hãy thiết kế cơ chế exception với guardrails, owner, test, security và support thay vì ép đúng một template.
+The standard platform template runs JVM 21/Spring Boot. An ultra-low-latency service requires a native binary. Design an exception workflow covering guardrails, ownership, testing, security, and support instead of forcing one template.
 
-### Bài I — Tính tổng chi phí abstraction
+### Exercise I — Total Cost of Abstraction
 
-Ba team cùng có 20 dòng xử lý UUID; một team muốn dựng common service có API để tránh lặp code. Hãy đánh giá chi phí network, SLO, support, team coordination so với dùng library nhỏ hoặc giữ riêng code.
+Three teams share 20 lines of UUID handling; one team proposes building a common API service to avoid duplication. Evaluate network, SLO, support, and coordination costs versus a tiny library or keeping local copies.
 
-### Bài J — Migration từ common.jar
+### Exercise J — Migrating Off `common.jar`
 
-Có 30 consumer, 6 rule nghiệp vụ và 4 helper kỹ thuật trong một artifact. Hãy chia chúng theo ownership, xây version policy, thiết kế adapter và tiến độ migration sao cho không có một ngày big-bang bắt buộc.
+One artifact holds 30 consumers, 6 business rules, and 4 technical helpers. Group them by ownership, define version policies, design adapters, and schedule a phased migration avoiding any forced big-bang cutover.
 
-### Bài K — SLO
+### Exercise K — SLOs
 
-Platform secret manager đạt 99,99% availability nhưng Checkout SLO vi phạm vì secret rotation không tương thích cấu hình Payment. Hãy xác định trách nhiệm shared incident, cách thiết kế contract và phép thử rotation.
+The platform secret manager hits 99.99% availability, yet Checkout's SLO breaches because a secret rotation broke Payment's config. Define shared incident responsibilities, contract improvements, and rotation tests.
 
-### Bài L — Dữ liệu tham chiếu
+### Exercise L — Reference Data
 
-Một CustomerTier field được dùng bởi Loyalty, Billing và Support, nhưng mỗi team diễn giải GOLD khác nhau. Hãy xác định source of truth, bounded context mapping, contract và những rule nào không nên đặt trong common model.
+`CustomerTier` is used by Loyalty, Billing, and Support, yet each interprets `GOLD` differently. Establish the source of truth, bounded-context mappings, contracts, and which rules do not belong in a common model.
 
-## 49. Kết luận
+## 49. Conclusion
 
-**Năng lực nền tảng** là cơ chế kỹ thuật có thể tiêu thụ rộng rãi, đáng tin cậy và tự phục vụ; **logic nghiệp vụ dùng chung** là tri thức và quyết định của một miền nghiệp vụ, dù nhiều service cùng cần kết quả. Hai thứ có thể dùng cùng công cụ triển khai, cùng CI/CD, cùng broker hoặc cùng policy engine, nhưng không nên nhập chung quyền sở hữu.
+**Platform capabilities** are broadly consumable, reliable, self-service technical mechanisms; **shared business logic** is the knowledge and decision authority of a business domain, even when many services consume its outputs. Both may share deployment tooling, CI/CD, brokers, or policy engines without merging ownership.
 
-Cách phân biệt hiệu quả nhất là hỏi: **ai có thẩm quyền định nghĩa “đúng”**, thành phần **có dữ liệu và quyết định nghiệp vụ không**, và **nó thay đổi theo nhịp nào**. Platform Team nên tạo công cụ, guardrails, API và golden path giúp product teams độc lập; domain teams giữ business meaning, data ownership, invariants và hợp đồng consumer.
+The sharpest distinction comes from asking: **who holds authority to define "correct," does the component own business data and decisions, and on what cadence does it change?** Platform Teams build tools, guardrails, APIs, and golden paths that make product teams independent; domain teams retain business semantics, data ownership, invariants, and consumer contracts.
 
-Khi ranh giới rõ, các nhóm có thể tái sử dụng kỹ thuật mà không nhân bản cơ sở hạ tầng, đồng thời phát hành đổi mới nghiệp vụ theo lịch riêng. Đó là nền tảng để microservices mở rộng cả về **kiến trúc, tổ chức, khả năng vận hành và tốc độ tạo giá trị**, mà không tạo một common-core hoặc platform team trở thành điểm nghẽn của toàn hệ thống.
+With clear boundaries, teams reuse technical foundations without duplicating infrastructure while shipping business innovations on independent schedules. That is how microservices scale across **architecture, organization, operability, and value delivery**, without turning a `common-core` library or platform team into a system-wide bottleneck.

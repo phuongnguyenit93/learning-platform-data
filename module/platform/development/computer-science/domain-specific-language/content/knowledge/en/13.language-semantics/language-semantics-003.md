@@ -1,44 +1,44 @@
-# Ngữ nghĩa chỉ định
+# Denotational Semantics
 
-Trong thiết kế một **Domain-Specific Language (DSL)**, ngữ pháp cho biết chương trình nào có cấu trúc hợp lệ, còn ngữ nghĩa xác định chương trình đó có ý nghĩa gì. **Ngữ nghĩa chỉ định (denotational semantics)** mô tả ý nghĩa của mỗi cấu trúc ngôn ngữ bằng cách ánh xạ nó tới một đối tượng toán học trong một miền ngữ nghĩa (semantic domain).
+When designing a **Domain-Specific Language (DSL)**, syntax tells us which programs are structurally valid, whereas semantics determines what those programs mean. **Denotational semantics** describes the meaning of each language construct by mapping it to a mathematical object in a semantic domain.
 
-Thay vì mô tả từng bước máy tính phải thực hiện, cách tiếp cận này trả lời câu hỏi: “Cấu trúc DSL này biểu thị giá trị, trạng thái, hàm, tập kết quả hoặc mô hình nào?”. Ví dụ, một biểu thức `price * quantity` có thể được ánh xạ thành giá trị số thu được khi nhân hai giá trị của các biến; một khai báo pipeline có thể được ánh xạ thành đồ thị các bước và quan hệ phụ thuộc; một câu lệnh cập nhật có thể được ánh xạ thành hàm biến đổi trạng thái.
+Instead of describing step by step what the machine must execute, this approach answers the question: "Which value, state, function, result set, or model does this DSL construct denote?". For example, an expression `price * quantity` can be mapped to the numeric value obtained by multiplying the values of the two variables; a pipeline declaration can be mapped to a graph of steps and dependency relations; an update statement can be mapped to a state-transformation function.
 
-Ngữ nghĩa chỉ định đặc biệt hữu ích khi DSL cần có quy tắc chính xác, nhất quán và có thể suy luận. Nó giúp định nghĩa hành vi của ngôn ngữ độc lập với parser hoặc nền tảng thực thi, đồng thời tạo cơ sở để chứng minh tính đúng đắn của compiler, tối ưu hóa và các phép biến đổi chương trình.
+Denotational semantics is especially useful when a DSL requires precise, consistent rules that can be reasoned about. It helps define language behavior independently of the parser or execution platform, while establishing a foundation for proving compiler correctness, optimizations, and program transformations.
 
-## 1. Ngữ nghĩa chỉ định là gì?
+## 1. What Is Denotational Semantics?
 
-Ngữ nghĩa chỉ định là phương pháp định nghĩa ý nghĩa của chương trình bằng một ánh xạ từ cấu trúc cú pháp sang các giá trị hoặc đối tượng toán học. Ánh xạ này thường được gọi là **hàm ngữ nghĩa (semantic function)** hoặc **denotation function**.
+Denotational semantics is a method of defining program meaning via a mapping from syntactic constructs to mathematical values or objects. This mapping is commonly called the **semantic function** or **denotation function**.
 
-Ký hiệu hai dấu ngoặc vuông thường dùng để biểu diễn ý nghĩa của một biểu thức. Ví dụ:
+Double-bracket notation is commonly used to represent the meaning of an expression. For example:
 
 \[
 \llbracket e \rrbracket : Env \rightarrow Value
 \]
 
-Biểu thức (e) được ánh xạ thành một hàm nhận môi trường `Env` và trả về một giá trị `Value`. Môi trường chứa giá trị hiện tại của các tên biến hoặc định danh mà biểu thức sử dụng.
+Expression `e` is mapped to a function taking an environment `Env` and returning a `Value`. The environment holds the current values of the variable names or identifiers used by the expression.
 
-Nếu môi trường gán `x = 4` và `y = 3`, thì:
+If the environment binds `x = 4` and `y = 3`, then:
 
 \[
 \llbracket x + y \rrbracket(\rho) = 4 + 3 = 7
 \]
 
-Trong đó (\rho) là môi trường có ánh xạ `x` tới 4 và `y` tới 3. Công thức này định nghĩa ý nghĩa của biểu thức mà không cần chỉ ra CPU đọc token, tạo stack frame hay thực hiện lệnh máy nào.
+Here \(\rho\) is the environment mapping `x` to `4` and `y` to `3`. This formula defines the expression's meaning without specifying how a CPU reads tokens, allocates stack frames, or executes machine instructions.
 
-Một định nghĩa ngữ nghĩa đầy đủ thường cần xác định:
+A complete semantic definition typically needs to specify:
 
-- Các miền giá trị mà chương trình có thể biểu diễn.
-- Cách tên biến và tên tài nguyên được ánh xạ tới giá trị.
-- Ý nghĩa của từng loại biểu thức, câu lệnh và khai báo.
-- Cách xử lý lỗi, giá trị không xác định hoặc tính toán không kết thúc.
-- Cách các thành phần nhỏ kết hợp thành ý nghĩa của cấu trúc lớn.
+- The value domains the program can represent.
+- How variable names and resource names map to values.
+- The meaning of each expression, statement, and declaration kind.
+- How errors, undefined values, or non-terminating computations are handled.
+- How smaller components combine into the meaning of larger constructs.
 
-## 2. Cú pháp trừu tượng và miền ngữ nghĩa
+## 2. Abstract Syntax and Semantic Domains
 
-Để định nghĩa ngữ nghĩa, trước hết cần xác định DSL có những cấu trúc nào và chúng được biểu diễn ra sao sau khi parse. Thông thường, ta dùng **cú pháp trừu tượng (abstract syntax)** hoặc AST để mô tả các dạng cấu trúc của chương trình.
+To define semantics, we first identify which constructs the DSL has and how they are represented after parsing. Typically, **abstract syntax** or an AST is used to describe the structural forms of a program.
 
-Ví dụ, một DSL biểu thức số học có thể có cú pháp trừu tượng:
+For example, an arithmetic expression DSL might have the abstract syntax:
 
 ```text
 Expr ::= Integer(n)
@@ -47,7 +47,7 @@ Expr ::= Integer(n)
        | Multiply(left, right)
 ```
 
-AST của `x + 2 * y` có thể được biểu diễn:
+The AST for `x + 2 * y` can be represented as:
 
 ```text
 Add(
@@ -56,57 +56,57 @@ Add(
 )
 ```
 
-AST đã bỏ đi một số chi tiết bề mặt như khoảng trắng hoặc cách viết dấu ngoặc khi chúng không cần thiết để biểu diễn cấu trúc. Nó giữ lại quan hệ toán hạng và toán tử mà ngữ nghĩa cần xử lý.
+The AST discards surface details such as whitespace or parentheses when they are unnecessary to represent structure. It preserves the operand-operator relationships that semantics must interpret.
 
-**Miền ngữ nghĩa (semantic domain)** là tập hợp toán học dùng để biểu diễn ý nghĩa. Với DSL số học, miền giá trị có thể là số nguyên:
+A **semantic domain** is the mathematical set used to represent meaning. For an arithmetic DSL, the value domain may be the integers:
 
 \[
 Value = \mathbb{Z}
 \]
 
-Với DSL hỗ trợ số nguyên, số thực và boolean, miền có thể là hợp rời:
+For a DSL supporting integers, reals, and booleans, the domain can be a disjoint union:
 
 \[
 Value = Integer + Real + Boolean
 \]
 
-Ký hiệu (+) ở đây biểu thị hợp các loại giá trị có phân biệt kiểu. Một hệ thống thực tế có thể cần thêm chuỗi, ngày giờ, danh sách, bản ghi, tài nguyên hoặc giá trị lỗi.
+The `+` symbol here denotes a tagged union of value types. A real-world system may also require strings, datetimes, lists, records, resources, or error values.
 
-### 2.1. Môi trường (environment)
+### 2.1. Environment
 
-Môi trường là một ánh xạ từ tên định danh tới giá trị:
+An environment is a mapping from identifiers to values:
 
 \[
 Env = Identifier \rightarrow Value
 \]
 
-Ví dụ:
+Example:
 
 \[
 \rho = \{x \mapsto 4,\ y \mapsto 3\}
 \]
 
-Khi cần cập nhật một ánh xạ, có thể dùng ký hiệu (\rho[x \mapsto v]), nghĩa là một môi trường mới giống (\rho), ngoại trừ tên `x` được ánh xạ tới giá trị (v).
+When a mapping needs to be updated, the notation \(\rho[x \mapsto v]\) can be used, meaning a new environment identical to \(\rho\) except that `x` maps to value \(v\).
 
-Môi trường thường dùng để biểu diễn phạm vi tên và giá trị có thể đọc được tại một vị trí trong chương trình. Trong DSL cấu hình, nó có thể ánh xạ tên biến tới giá trị cấu hình; trong DSL quy trình, nó có thể ánh xạ tên bước hoặc tham số tới mô hình tương ứng.
+Environments are typically used to represent name scopes and values readable at a point in a program. In a configuration DSL, it may map variable names to configuration values; in a workflow DSL, it may map step names or parameters to corresponding models.
 
-### 2.2. Trạng thái (store)
+### 2.2. Store
 
-Môi trường và trạng thái có thể phục vụ hai mục đích khác nhau. Môi trường thường biểu diễn cách phân giải tên; trạng thái lưu giá trị có thể thay đổi trong quá trình thực thi.
+Environment and store can serve two distinct purposes. The environment typically represents name resolution; the store holds values that can change during execution.
 
 \[
 Store = Location \rightarrow Value
 \]
 
-Ví dụ, môi trường ánh xạ `balance` tới vị trí bộ nhớ (\ell_1), còn store ánh xạ (\ell_1) tới số dư 100. Khi một lệnh gửi tiền cập nhật số dư, store thay đổi trong khi môi trường có thể giữ nguyên.
+For example, the environment maps `balance` to memory location \(\ell_1\), while the store maps \(\ell_1\) to a balance of `100`. When a deposit command updates the balance, the store changes while the environment can remain unchanged.
 
-Không phải DSL nào cũng cần store có thể thay đổi. Một DSL khai báo cấu hình bất biến có thể chỉ cần môi trường hoặc mô hình dữ liệu. DSL mô tả quy trình, giao dịch hay chương trình có trạng thái thường cần một miền trạng thái rõ ràng.
+Not every DSL needs a mutable store. An immutable configuration declaration DSL may only need an environment or data model. DSLs describing processes, transactions, or stateful programs usually require an explicit state domain.
 
-## 3. Hàm ngữ nghĩa và tính hợp thành
+## 3. Semantic Functions and Compositionality
 
-Một đặc điểm quan trọng của ngữ nghĩa chỉ định là **tính hợp thành (compositionality)**: ý nghĩa của cấu trúc lớn được xác định từ ý nghĩa của các thành phần nhỏ hơn cùng với cách chúng được kết hợp.
+A key characteristic of denotational semantics is **compositionality**: the meaning of a larger construct is determined from the meanings of its smaller components together with how they are combined.
 
-Với biểu thức `Add(left, right)`, ý nghĩa được định nghĩa dựa trên ý nghĩa của `left` và `right`:
+For `Add(left, right)`, the meaning is defined in terms of the meanings of `left` and `right`:
 
 \[
 \llbracket Add(e_1,e_2) \rrbracket(\rho)
@@ -114,7 +114,7 @@ Với biểu thức `Add(left, right)`, ý nghĩa được định nghĩa dựa 
 + \llbracket e_2 \rrbracket(\rho)
 \]
 
-Với `Multiply`:
+For `Multiply`:
 
 \[
 \llbracket Multiply(e_1,e_2) \rrbracket(\rho)
@@ -122,21 +122,21 @@ Với `Multiply`:
 \times \llbracket e_2 \rrbracket(\rho)
 \]
 
-Vì vậy, để hiểu `x + 2 * y`, không cần định nghĩa riêng một trường hợp đặc biệt cho toàn bộ biểu thức. Ta định nghĩa ý nghĩa của số nguyên, biến, phép cộng và phép nhân; sau đó kết hợp chúng theo AST.
+Thus, to understand `x + 2 * y`, there is no need to define a special rule for the entire expression. We define the meanings of integers, variables, addition, and multiplication, and then combine them according to the AST.
 
-Tính hợp thành mang lại một số lợi ích:
+Compositionality offers several benefits:
 
-- Mỗi cấu trúc ngôn ngữ có thể được định nghĩa và giải thích độc lập.
-- Khi thêm một cấu trúc mới, thường chỉ cần định nghĩa ý nghĩa của cấu trúc đó dựa trên các thành phần đã có.
-- Có thể suy luận về chương trình lớn bằng cách suy luận về các phần nhỏ.
-- Dễ so sánh hai chương trình hoặc hai biểu thức có cùng ý nghĩa.
-- Tạo cơ sở cho tối ưu hóa và kiểm chứng phép biến đổi.
+- Each language construct can be defined and explained independently.
+- When adding a new construct, one usually only needs to define its meaning in terms of existing components.
+- One can reason about large programs by reasoning about small parts.
+- It is straightforward to compare two programs or expressions for identical meaning.
+- It provides a basis for optimization and transformation verification.
 
-Tính hợp thành không có nghĩa mọi chi tiết đều độc lập. Một biểu thức có thể phụ thuộc vào môi trường, trạng thái, ngoại lệ hoặc hiệu ứng. Điều quan trọng là các phụ thuộc đó được đưa vào miền và chữ ký của hàm ngữ nghĩa một cách tường minh.
+Compositionality does not imply that every detail is isolated. An expression may depend on an environment, state, exceptions, or effects. What matters is that those dependencies are incorporated explicitly into the semantic domains and the signatures of semantic functions.
 
-## 4. Định nghĩa ngữ nghĩa cho biểu thức
+## 4. Defining Semantics for Expressions
 
-Xét DSL số học đơn giản:
+Consider a simple arithmetic DSL:
 
 ```text
 expression ::= integer
@@ -145,7 +145,7 @@ expression ::= integer
              | expression "*" expression
 ```
 
-Ta định nghĩa miền giá trị và hàm ngữ nghĩa:
+We define the value domain and semantic function:
 
 \[
 Value = \mathbb{Z}
@@ -155,35 +155,35 @@ Value = \mathbb{Z}
 \mathcal{E}: Expr \rightarrow (Env \rightarrow Value)
 \]
 
-Các quy tắc:
+Rules:
 
-**Số nguyên**
+**Integer**
 
 \[
 \mathcal{E}(Integer(n))(\rho) = n
 \]
 
-**Biến**
+**Variable**
 
 \[
 \mathcal{E}(Variable(x))(\rho) = \rho(x)
 \]
 
-**Phép cộng**
+**Addition**
 
 \[
 \mathcal{E}(Add(e_1,e_2))(\rho)
 = \mathcal{E}(e_1)(\rho) + \mathcal{E}(e_2)(\rho)
 \]
 
-**Phép nhân**
+**Multiplication**
 
 \[
 \mathcal{E}(Multiply(e_1,e_2))(\rho)
 = \mathcal{E}(e_1)(\rho) \times \mathcal{E}(e_2)(\rho)
 \]
 
-Với môi trường (\rho = \{x \mapsto 4, y \mapsto 3\}):
+Given the environment \(\rho = \{x \mapsto 4, y \mapsto 3\}\):
 
 \[
 \begin{aligned}
@@ -195,17 +195,17 @@ Với môi trường (\rho = \{x \mapsto 4, y \mapsto 3\}):
 \end{aligned}
 \]
 
-Định nghĩa trên làm rõ cả thứ tự nhóm phép toán lẫn cách tra cứu biến. Độ ưu tiên của `*` so với `+` thường được phản ánh trong grammar/AST; hàm ngữ nghĩa sau đó diễn giải cấu trúc AST đã được xác định.
+The definition above clarifies both operator grouping order and variable lookup. The precedence of `*` over `+` is typically reflected in the grammar/AST; the semantic function then interprets the resolved AST structure.
 
-## 5. Định nghĩa ngữ nghĩa cho biểu thức boolean
+## 5. Defining Semantics for Boolean Expressions
 
-DSL thường cần biểu thức điều kiện để mô tả quy tắc hoặc nhánh thực thi. Ta có thể mở rộng miền giá trị:
+DSLs often require conditional expressions to describe rules or execution branches. We can extend the value domain:
 
 \[
 Value = Integer + Boolean
 \]
 
-Và định nghĩa các node:
+And define the nodes:
 
 ```text
 BoolExpr ::= BooleanLiteral(value)
@@ -215,7 +215,7 @@ BoolExpr ::= BooleanLiteral(value)
            | Not(expression)
 ```
 
-Ví dụ:
+Examples:
 
 \[
 \mathcal{B}(BooleanLiteral(b))(\rho) = b
@@ -230,45 +230,45 @@ Ví dụ:
 \mathcal{B}(Not(b))(\rho) = \neg \mathcal{B}(b)(\rho)
 \]
 
-Với phép `And`, cần quyết định DSL dùng logic boolean thuần hay có short-circuit. Nếu biểu thức chỉ có giá trị thuần và không có hiệu ứng, có thể định nghĩa:
+For `And`, one must decide whether the DSL uses pure boolean logic or short-circuiting. If expressions are pure values without effects, one can define:
 
 \[
 \mathcal{B}(And(b_1,b_2))(\rho)
 = \mathcal{B}(b_1)(\rho) \land \mathcal{B}(b_2)(\rho)
 \]
 
-Nếu vế phải có thể gây lỗi hoặc có hiệu ứng, thứ tự đánh giá và short-circuit cần được mô hình hóa rõ. Chẳng hạn, `false and (1 / 0 == 2)` có thể trả về `false` mà không đánh giá vế phải nếu DSL quy định short-circuit; nếu DSL đánh giá cả hai vế, phép chia cho không có thể gây lỗi.
+If the right-hand side can raise an error or produce effects, evaluation order and short-circuiting must be modeled explicitly. For instance, `false and (1 / 0 == 2)` may return `false` without evaluating the right-hand side if the DSL specifies short-circuiting; if the DSL evaluates both sides, division by zero may cause an error.
 
-## 6. Ngữ nghĩa của câu lệnh và phép biến đổi trạng thái
+## 6. Semantics of Statements and State Transformations
 
-Biểu thức thường trả về giá trị. Câu lệnh có thể thay đổi trạng thái. Vì vậy, hàm ngữ nghĩa của câu lệnh thường có dạng:
+Expressions typically return values. Statements can change state. Accordingly, the semantic function of a statement typically has the form:
 
 \[
 \mathcal{C}: Command \rightarrow (Store \rightarrow Store)
 \]
 
-Một câu lệnh được diễn giải thành hàm nhận trạng thái hiện tại và trả về trạng thái mới.
+A statement is interpreted as a function taking the current state and returning a new state.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 balance = balance + amount
 ```
 
-Nếu môi trường ánh xạ `balance` tới vị trí (\ell_b), `amount` tới vị trí (\ell_a), ngữ nghĩa của phép gán có thể cập nhật store tại (\ell_b):
+If the environment maps `balance` to location \(\ell_b\) and `amount` to location \(\ell_a\), the semantics of assignment can update the store at \(\ell_b\):
 
 \[
 \mathcal{C}(Assign(x,e))(\sigma)
 = \sigma[\rho(x) \mapsto \mathcal{E}(e)(\rho)]
 \]
 
-Trong công thức này, (\rho) là môi trường phân giải tên và (\sigma) là store. Phép gán tính giá trị biểu thức trong môi trường hiện tại rồi tạo store mới với vị trí của `x` được cập nhật.
+In this formula, \(\rho\) is the name-resolution environment and \(\sigma\) is the store. Assignment evaluates the expression in the current environment and produces a new store with the location of `x` updated.
 
-Một DSL khai báo có thể không có phép gán. Khi đó, câu lệnh có thể được ánh xạ thành một mô hình mới thay vì hàm biến đổi store. Chữ ký của hàm ngữ nghĩa phải phản ánh đúng bản chất của miền.
+A declarative DSL might have no assignment statements. In that case, statements can be mapped to a new model instead of a store-transforming function. The semantic function signature must accurately reflect the nature of the domain.
 
-## 7. Ngữ nghĩa của cấu trúc điều kiện
+## 7. Semantics of Conditional Constructs
 
-Xét câu lệnh:
+Consider the statement:
 
 ```text
 if condition {
@@ -278,7 +278,7 @@ if condition {
 }
 ```
 
-Với ngữ nghĩa trạng thái, có thể định nghĩa:
+Under state semantics, it can be defined as:
 
 \[
 \mathcal{C}(If(b,c_1,c_2))(\sigma)
@@ -288,19 +288,19 @@ Với ngữ nghĩa trạng thái, có thể định nghĩa:
 \end{cases}
 \]
 
-Trong đó (\rho_\sigma) là môi trường hoặc ngữ cảnh đọc giá trị tại trạng thái (\sigma). Công thức cho biết ý nghĩa của `if` là chọn kết quả ngữ nghĩa của nhánh tương ứng với giá trị điều kiện.
+Here \(\rho_\sigma\) is the environment or context reading values in state \(\sigma\). The formula states that the meaning of `if` is to select the semantic outcome of the branch corresponding to the condition's value.
 
-Nếu DSL không có nhánh `else`, có thể định nghĩa nhánh vắng mặt là câu lệnh không làm thay đổi trạng thái:
+If the DSL omits the `else` branch, the absent branch can be defined as a no-op command that leaves state unchanged:
 
 \[
 \mathcal{C}(Skip)(\sigma)=\sigma
 \]
 
-Như vậy, `if condition { body }` có thể được hiểu là `If(condition, body, Skip)`.
+Thus, `if condition { body }` can be understood as `If(condition, body, Skip)`.
 
-## 8. Ngữ nghĩa của vòng lặp và điểm bất động
+## 8. Semantics of Loops and Fixed Points
 
-Vòng lặp là cấu trúc phức tạp hơn vì số lần thực hiện phụ thuộc vào trạng thái và điều kiện. Xét:
+Loops are more complex because the number of iterations depends on state and the condition. Consider:
 
 ```text
 while condition {
@@ -308,9 +308,9 @@ while condition {
 }
 ```
 
-Về mặt ý nghĩa, vòng lặp tiếp tục áp dụng ngữ nghĩa của `body` khi điều kiện đúng và kết thúc khi điều kiện sai. Một cách định nghĩa toán học sử dụng **điểm bất động (fixed point)**.
+Conceptually, the loop keeps applying the semantics of `body` while the condition holds and terminates when it becomes false. One mathematical way to define this uses a **fixed point**.
 
-Đặt (F) là hàm biến đổi trên các hàm trạng thái:
+Let \(F\) be a transformer over state functions:
 
 \[
 F(g)(\sigma) =
@@ -320,39 +320,39 @@ g(\mathcal{C}(body)(\sigma)), & \mathcal{B}(condition)(\rho_\sigma)=true \\
 \end{cases}
 \]
 
-Ngữ nghĩa của vòng lặp được mô tả bằng một điểm bất động của (F):
+The loop's semantics is described by a fixed point of \(F\):
 
 \[
 \mathcal{C}(While(condition,body)) = fix(F)
 \]
 
-Trực giác là kết quả của vòng lặp phải nhất quán với quy tắc: nếu điều kiện còn đúng thì thực hiện thân vòng lặp rồi tiếp tục; nếu sai thì giữ trạng thái và kết thúc.
+Intuitively, the loop's outcome must satisfy the rule: if the condition still holds, execute the loop body and continue; if false, keep the state and terminate.
 
-Trong lý thuyết miền (domain theory), thường dùng **điểm bất động nhỏ nhất (least fixed point)** để chọn nghiệm phù hợp, đặc biệt khi cần biểu diễn tính không xác định hoặc vòng lặp không kết thúc. Ký hiệu (fix(F)) cần được hiểu trong miền toán học thích hợp; không phải mọi hàm tùy ý đều có điểm bất động nhỏ nhất nếu chưa xác định các điều kiện cần thiết.
+In domain theory, the **least fixed point** is usually chosen to select the appropriate solution, especially when representing undefinedness or non-terminating loops. The notation \(fix(F)\) must be understood within an appropriate mathematical domain; not every arbitrary function has a least fixed point unless the requisite conditions are established.
 
-Với DSL chỉ mô tả cấu hình, có thể không có vòng lặp runtime. Nhưng DSL workflow có thể có bước lặp, retry hoặc polling. Khi đó, ngữ nghĩa cần xác định điều kiện dừng, giới hạn số lần, thời gian chờ và cách xử lý lỗi để hành vi không mơ hồ.
+A configuration-only DSL may have no runtime loops. However, a workflow DSL may have loop, retry, or polling steps. In such cases, semantics must specify stopping conditions, iteration limits, wait intervals, and error handling so behavior is unambiguous.
 
-## 9. Ngữ nghĩa của khai báo và phạm vi tên
+## 9. Semantics of Declarations and Name Scope
 
-Một DSL thường cho phép khai báo biến, tài nguyên, pipeline hoặc quy tắc. Ý nghĩa của khai báo có thể là mở rộng môi trường hoặc tạo một mô hình miền.
+A DSL typically allows declaring variables, resources, pipelines, or rules. The meaning of a declaration may be to extend an environment or construct a domain model.
 
-Ví dụ:
+Example:
 
 ```text
 let taxRate = 0.1
 let total = subtotal * (1 + taxRate)
 ```
 
-Một môi trường có thể được mở rộng khi xử lý khai báo:
+An environment can be extended when processing a declaration:
 
 \[
 \mathcal{D}(Let(x,e))(\rho)
 = \rho[x \mapsto \mathcal{E}(e)(\rho)]
 \]
 
-Nếu DSL có phạm vi lồng nhau, mỗi khối có thể tạo một môi trường con. Khi rời khối, môi trường bên ngoài được khôi phục. Cần xác định quy tắc shadowing: một khai báo bên trong có được phép dùng lại tên đã khai báo bên ngoài hay không.
+If the DSL has nested scopes, each block can create a child environment. Upon leaving the block, the outer environment is restored. Shadowing rules must be defined: whether an inner declaration is permitted to reuse a name declared outside.
 
-Ví dụ:
+Example:
 
 ```text
 let limit = 10
@@ -365,21 +365,21 @@ scope {
 use limit
 ```
 
-Nếu DSL dùng lexical scoping, `use limit` bên trong khối đọc giá trị 5; câu lệnh bên ngoài khối đọc giá trị 10. Ngữ nghĩa chỉ định có thể biểu diễn điều này bằng cách định nghĩa cách tạo và tra cứu môi trường con.
+If the DSL uses lexical scoping, `use limit` inside the block reads `5`; the statement outside the block reads `10`. Denotational semantics represents this by defining how child environments are created and queried.
 
-## 10. Ngữ nghĩa cho DSL khai báo và DSL quy trình
+## 10. Semantics for Declarative and Workflow DSLs
 
-Không phải DSL nào cũng biểu diễn chương trình tính toán số học. Miền ngữ nghĩa nên phản ánh lĩnh vực mà DSL mô tả.
+Not every DSL represents numeric computation programs. The semantic domain should reflect the domain the DSL describes.
 
-### 10.1. DSL cấu hình
+### 10.1. Configuration DSLs
 
-Một DSL cấu hình có thể ánh xạ file nguồn thành một cấu hình chuẩn:
+A configuration DSL can map source files to a canonical configuration:
 
 \[
 \mathcal{D}: ConfigSource \rightarrow ConfigurationModel
 \]
 
-Ví dụ:
+Example:
 
 ```text
 service "orders-api" {
@@ -388,7 +388,7 @@ service "orders-api" {
 }
 ```
 
-Denotation của chương trình có thể là một record:
+The program's denotation can be a record:
 
 ```text
 ServiceConfig {
@@ -398,17 +398,17 @@ ServiceConfig {
 }
 ```
 
-Ngữ nghĩa cần quy định giá trị mặc định, cách hợp nhất cấu hình từ nhiều file, kế thừa theo môi trường và xử lý thuộc tính xung đột. Nếu cùng một cấu hình có thể được viết theo nhiều cách cú pháp, các cách đó nên ánh xạ tới cùng mô hình khi chúng có cùng ý nghĩa.
+Semantics must specify default values, how configurations from multiple files merge, environment-based inheritance, and handling of conflicting properties. If the same configuration can be written in multiple syntactic ways, those forms should map to the same model when they have the same meaning.
 
-### 10.2. DSL workflow
+### 10.2. Workflow DSLs
 
-Một DSL workflow có thể ánh xạ chương trình thành đồ thị có hướng:
+A workflow DSL can map a program to a directed graph:
 
 \[
 \mathcal{W}: WorkflowSource \rightarrow (Steps, Dependencies)
 \]
 
-Ví dụ:
+Example:
 
 ```text
 step build { command "gradle build" }
@@ -416,7 +416,7 @@ step test  { command "gradle test" after build }
 step pack  { command "gradle jar" after test }
 ```
 
-Denotation có thể là đồ thị:
+The denotation can be a graph:
 
 ```mermaid
 flowchart LR
@@ -424,17 +424,17 @@ flowchart LR
     B --> C[pack]
 ```
 
-Ngữ nghĩa cần xác định `after build` có nghĩa là `test` chỉ được chạy sau khi `build` hoàn tất thành công hay chỉ sau khi nó kết thúc bất kể kết quả. Cần quy định cách xử lý dependency không tồn tại, chu trình, bước thất bại, retry và nhiều bước có thể chạy song song.
+Semantics must define whether `after build` means `test` runs only after `build` succeeds or simply after it finishes regardless of outcome. It must also define handling for missing dependencies, cycles, failed steps, retries, and steps eligible to run in parallel.
 
-### 10.3. DSL quy tắc nghiệp vụ
+### 10.3. Business Rule DSLs
 
-Một DSL quy tắc có thể ánh xạ mỗi rule thành một hàm từ ngữ cảnh sang quyết định:
+A rule DSL can map each rule to a function from context to decision:
 
 \[
 \mathcal{R}: Rule \rightarrow (Context \rightarrow Decision)
 \]
 
-Ví dụ:
+Example:
 
 ```text
 rule "priority-customer" {
@@ -443,25 +443,25 @@ rule "priority-customer" {
 }
 ```
 
-Denotation của rule có thể là một hàm nhận thông tin khách hàng và trả về quyết định hoặc tập hành động. Nếu rule có hiệu ứng, miền kết quả cần mô tả các hiệu ứng đó thay vì chỉ trả về boolean.
+The rule's denotation can be a function taking customer information and returning a decision or set of actions. If rules have effects, the result domain must describe those effects rather than returning just a boolean.
 
-## 11. Giá trị lỗi, không xác định và tính không kết thúc
+## 11. Error Values, Undefinedness, and Non-Termination
 
-Các định nghĩa ngữ nghĩa đơn giản thường giả định mọi biểu thức đều trả về một giá trị. Trong ngôn ngữ thực tế, biểu thức có thể lỗi, tham chiếu biến chưa khai báo hoặc không kết thúc.
+Simple semantic definitions often assume every expression returns a value. In real languages, expressions can fail, reference undeclared variables, or fail to terminate.
 
-Một cách mở rộng miền kết quả:
+One way to extend the result domain:
 
 \[
 Result(Value) = Value + Error
 \]
 
-Hàm ngữ nghĩa có thể trả về `Result<Value>` thay vì chỉ `Value`:
+The semantic function can return `Result<Value>` instead of just `Value`:
 
 \[
 \mathcal{E}: Expr \rightarrow (Env \rightarrow Result(Value))
 \]
 
-Ví dụ, phép chia có thể được định nghĩa:
+For example, division can be defined as:
 
 \[
 \mathcal{E}(Divide(e_1,e_2))(\rho) =
@@ -471,47 +471,47 @@ Error(DivisionByZero), & \mathcal{E}(e_2)(\rho)=0 \\
 \end{cases}
 \]
 
-Đây là dạng minh họa; định nghĩa thực tế cần xử lý trường hợp chính các biểu thức con đã lỗi và kiểu dữ liệu không hợp lệ.
+This is an illustrative form; a real definition must also handle subexpressions that have already errored and invalid data types.
 
-Với tính không kết thúc, lý thuyết ngữ nghĩa có thể bổ sung phần tử (\bot) (bottom) biểu diễn kết quả không xác định hoặc phép tính không có kết quả hữu hạn:
+For non-termination, semantic theory can add a \(\bot\) (bottom) element representing an undefined result or a computation without a finite result:
 
 \[
 Value_\bot = Value \cup \{\bot\}
 \]
 
-Trong miền ngữ nghĩa, (\bot) thường là phần tử nhỏ nhất theo một thứ tự thông tin. Nó không đơn giản luôn đồng nghĩa với `null`, `false` hay một lỗi nghiệp vụ. Cần phân biệt rõ lỗi có thể quan sát được với tính không kết thúc hoặc thiếu thông tin.
+In the semantic domain, \(\bot\) is typically the least element under an information ordering. It is not simply synonymous with `null`, `false`, or a business error. Observable errors must be clearly distinguished from non-termination or missing information.
 
-## 12. Ngữ nghĩa có hiệu ứng và trạng thái
+## 12. Semantics with Effects and State
 
-Một số DSL mô tả thao tác có tác dụng phụ như ghi file, gửi thông điệp, cập nhật database hoặc triển khai dịch vụ. Nếu chỉ ánh xạ câu lệnh thành một giá trị, định nghĩa sẽ không mô tả đủ hành vi.
+Some DSLs describe operations with side effects such as writing files, sending messages, updating databases, or deploying services. Mapping statements solely to a value does not fully describe their behavior.
 
-Có thể mở rộng miền kết quả để chứa trạng thái và hiệu ứng:
+The result domain can be extended to include state and effects:
 
 \[
 \mathcal{C}: Command \rightarrow (State \rightarrow Result(State, Output))
 \]
 
-Trong đó:
+Where:
 
-- `State` là trạng thái miền hoặc trạng thái runtime.
-- `Result` biểu diễn thành công hoặc lỗi.
-- `Output` có thể chứa sự kiện, log, yêu cầu gọi dịch vụ hoặc các hiệu ứng được mô hình hóa.
+- `State` is the domain state or runtime state.
+- `Result` represents success or error.
+- `Output` may contain events, logs, service invocation requests, or modeled effects.
 
-Ví dụ, một lệnh `emit OrderPlaced` có thể được định nghĩa là thêm sự kiện `OrderPlaced` vào danh sách output của quá trình xử lý. Một lệnh `writeFile` có thể trả về trạng thái mới cùng hiệu ứng ghi file, thay vì thực hiện I/O trực tiếp trong hàm toán học.
+For instance, a command `emit OrderPlaced` can be defined as appending the `OrderPlaced` event to the processing output list. A `writeFile` command can return a new state along with a file-write effect, rather than performing direct I/O inside the mathematical function.
 
-Việc biểu diễn hiệu ứng tường minh giúp ngữ nghĩa dễ suy luận hơn. Nó cũng cho phép phân biệt phần tính toán thuần với phần thực thi có tác động bên ngoài. Runtime sau đó chịu trách nhiệm diễn giải các hiệu ứng theo môi trường cụ thể.
+Representing effects explicitly makes semantics easier to reason about. It also separates pure computation from externally impactful execution. The runtime is then responsible for interpreting effects in the concrete environment.
 
-## 13. Ngữ nghĩa chỉ định và các phương pháp ngữ nghĩa khác
+## 13. Denotational Semantics and Other Semantic Approaches
 
-Ba phương pháp thường được giới thiệu trong lý thuyết ngôn ngữ lập trình là ngữ nghĩa chỉ định, ngữ nghĩa thao tác và ngữ nghĩa tiên đề.
+Three approaches are commonly introduced in programming language theory: denotational semantics, operational semantics, and axiomatic semantics.
 
-### 13.1. Ngữ nghĩa chỉ định (denotational semantics)
+### 13.1. Denotational Semantics
 
-Định nghĩa ý nghĩa bằng cách ánh xạ cấu trúc ngôn ngữ sang đối tượng toán học như giá trị, hàm, trạng thái hoặc đồ thị. Trọng tâm là ý nghĩa trừu tượng của chương trình.
+Defines meaning by mapping language constructs to mathematical objects such as values, functions, states, or graphs. The focus is the abstract meaning of the program.
 
-### 13.2. Ngữ nghĩa thao tác (operational semantics)
+### 13.2. Operational Semantics
 
-Định nghĩa ý nghĩa bằng các bước chuyển trạng thái hoặc cấu hình thực thi. Ví dụ, quy tắc chuyển:
+Defines meaning via state transition steps or execution configurations. For example, the transition rule:
 
 \[
 \langle x := x + 1,\ \sigma \rangle
@@ -519,122 +519,122 @@ Ba phương pháp thường được giới thiệu trong lý thuyết ngôn ng�
 \langle skip,\ \sigma[x \mapsto \sigma(x)+1] \rangle
 \]
 
-cho biết một lệnh gán được thực hiện như thế nào trên trạng thái. Cách này gần với mô hình máy trừu tượng và hữu ích để mô tả thứ tự đánh giá hoặc hành vi từng bước.
+shows how an assignment statement executes on the state. This approach is close to an abstract machine model and useful for specifying evaluation order or step-by-step behavior.
 
-### 13.3. Ngữ nghĩa tiên đề (axiomatic semantics)
+### 13.3. Axiomatic Semantics
 
-Định nghĩa ý nghĩa thông qua các mệnh đề logic về điều kiện trước và sau. Một dạng phổ biến là Hoare triple:
+Defines meaning through logical assertions about pre- and postconditions. A common form is the Hoare triple:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-Nó diễn đạt rằng nếu điều kiện trước (P) đúng và lệnh (C) kết thúc, thì điều kiện sau (Q) đúng.
+It states that if precondition \(P\) holds and statement \(C\) terminates, then postcondition \(Q\) holds.
 
-| Phương pháp | Cách mô tả ý nghĩa | Trọng tâm |
+| Approach | How Meaning Is Described | Primary Focus |
 |---|---|---|
-| Chỉ định | Ánh xạ sang miền toán học | Kết quả hoặc ý nghĩa trừu tượng |
-| Thao tác | Quy tắc chuyển trạng thái | Các bước thực hiện |
-| Tiên đề | Mệnh đề logic và quy tắc suy luận | Tính đúng đắn của chương trình |
+| Denotational | Mapping to a mathematical domain | Abstract outcome or meaning |
+| Operational | State transition rules | Execution steps |
+| Axiomatic | Logical assertions and inference rules | Program correctness |
 
-Các phương pháp này bổ sung cho nhau. Một DSL có thể được định nghĩa bằng ngữ nghĩa chỉ định để nêu rõ ý nghĩa, dùng ngữ nghĩa thao tác để mô phỏng runtime và dùng Hoare logic để chứng minh các thuộc tính an toàn.
+These approaches complement each other. A DSL can be defined using denotational semantics to clarify meaning, operational semantics to model the runtime, and Hoare logic to prove safety properties.
 
-## 14. Ngữ nghĩa chỉ định trong thiết kế DSL
+## 14. Denotational Semantics in DSL Design
 
-Khi thiết kế DSL, không nhất thiết phải viết một định nghĩa toán học đầy đủ cho mọi cấu trúc ngay từ đầu. Tuy nhiên, tư duy chỉ định giúp nhóm làm rõ ý nghĩa của các khai báo và tránh để hành vi phụ thuộc vào chi tiết triển khai.
+When designing a DSL, it is not necessary to write a full mathematical definition for every construct from the start. However, denotational thinking helps the team clarify declaration meanings and avoid letting behavior depend on implementation details.
 
-Một quy trình có thể gồm:
+A workflow can include:
 
-1. **Xác định cú pháp trừu tượng**: liệt kê node hoặc loại khai báo mà DSL hỗ trợ.
-2. **Xác định miền ngữ nghĩa**: giá trị, trạng thái, tài nguyên, sự kiện hoặc mô hình nào biểu diễn ý nghĩa.
-3. **Xác định ngữ cảnh**: môi trường, trạng thái hoặc tham số nào ảnh hưởng đến cách diễn giải.
-4. **Định nghĩa hàm ngữ nghĩa**: mỗi cấu trúc cú pháp được ánh xạ thành giá trị hoặc hàm nào.
-5. **Định nghĩa trường hợp biên**: lỗi, giá trị thiếu, tham chiếu không hợp lệ, hiệu ứng và không kết thúc.
-6. **Kiểm tra tính hợp thành**: ý nghĩa của cấu trúc lớn có thể suy ra từ các thành phần con không?
-7. **Đối chiếu với triển khai**: interpreter hoặc compiler có thực hiện đúng denotation đã định nghĩa không?
-8. **Viết ví dụ và thuộc tính**: đưa ra chương trình mẫu, kết quả mong đợi và các quy tắc có thể kiểm chứng.
+1. **Define abstract syntax**: list the nodes or declaration kinds the DSL supports.
+2. **Define semantic domains**: which values, states, resources, events, or models represent meaning.
+3. **Define context**: which environment, state, or parameters influence interpretation.
+4. **Define semantic functions**: which value or function each syntactic construct maps to.
+5. **Define edge cases**: errors, missing values, invalid references, effects, and non-termination.
+6. **Verify compositionality**: can the meaning of a larger construct be derived from its subcomponents?
+7. **Cross-check against implementation**: does the interpreter or compiler realize the defined denotation?
+8. **Write examples and properties**: provide sample programs, expected results, and verifiable rules.
 
-Với DSL cấu hình, có thể bắt đầu bằng việc định nghĩa một hàm ánh xạ source model sang configuration model. Với DSL workflow, xác định denotation là đồ thị bước và dependency. Với DSL biểu thức, định nghĩa miền giá trị, môi trường và hàm đánh giá biểu thức.
+For a configuration DSL, one can begin by defining a mapping function from source model to configuration model. For a workflow DSL, define the denotation as a graph of steps and dependencies. For an expression DSL, define value domains, environments, and evaluation functions.
 
-## 15. Tính tương đương ngữ nghĩa và tối ưu hóa
+## 15. Semantic Equivalence and Optimization
 
-Hai chương trình có thể có cú pháp khác nhau nhưng cùng ý nghĩa. Ta nói chúng **tương đương ngữ nghĩa (semantically equivalent)** nếu denotation của chúng giống nhau trong mọi ngữ cảnh được xét.
+Two programs can differ in syntax yet have the same meaning. We say they are **semantically equivalent** if their denotations are equal across all contexts under consideration.
 
 \[
 P_1 \equiv P_2
-\quad \text{nếu} \quad
+\quad \text{if} \quad
 \llbracket P_1 \rrbracket = \llbracket P_2 \rrbracket
 \]
 
-Ví dụ, nếu DSL quy định phép cộng số nguyên thuần và không có hiệu ứng, `x + 0` có thể tương đương với `x`:
+For example, if a DSL specifies pure integer addition with no effects, `x + 0` may be equivalent to `x`:
 
 \[
 \llbracket x + 0 \rrbracket(\rho)
 = \llbracket x \rrbracket(\rho)
 \]
 
-Compiler có thể dùng tính chất này để tối ưu biểu thức. Tuy nhiên, phép biến đổi chỉ hợp lệ khi các giả định của miền được thỏa mãn. Nếu biểu thức có thể gây lỗi, đọc biến có thể có hiệu ứng hoặc số học có overflow theo quy tắc đặc biệt, cần xem xét những hành vi quan sát được đó.
+Compilers can use this property to optimize expressions. However, the transformation is valid only when domain assumptions hold. If the expression can error, variable reads can have effects, or arithmetic has special overflow rules, those observable behaviors must be taken into account.
 
-Ví dụ với workflow, hai cách khai báo có thể tạo cùng đồ thị dependency dù thứ tự viết các khai báo khác nhau. Nếu thứ tự source không mang ý nghĩa, compiler có thể chuẩn hóa hoặc sắp xếp mô hình. Nếu thứ tự khai báo quyết định thứ tự thực thi, phép sắp xếp có thể làm thay đổi denotation và không được phép.
+In a workflow, for instance, two declarations can yield the same dependency graph even if written in different source orders. If source order carries no meaning, the compiler can normalize or sort the model. If declaration order determines execution order, reordering can alter the denotation and is disallowed.
 
-Ngữ nghĩa chỉ định cung cấp một tiêu chuẩn để đánh giá tối ưu hóa: phép biến đổi có giữ nguyên ý nghĩa được định nghĩa hay không?
+Denotational semantics provides a standard for judging optimizations: does the transformation preserve the defined meaning?
 
-## 16. Bảo toàn ngữ nghĩa khi biên dịch
+## 16. Semantic Preservation During Compilation
 
-Khi DSL được biên dịch sang ngôn ngữ hoặc nền tảng khác, cần bảo đảm chương trình đích thể hiện cùng ý nghĩa với chương trình nguồn. Gọi:
+When a DSL is compiled to another language or platform, the target program must exhibit the same meaning as the source program. Let:
 
-- (\llbracket P \rrbracket_S) là ý nghĩa của chương trình DSL nguồn.
-- (Compile(P)) là chương trình đích được sinh ra.
-- (\llbracket Compile(P) \rrbracket_T) là ý nghĩa của chương trình đích.
+- \(\llbracket P \rrbracket_S\) be the meaning of the source DSL program.
+- \(Compile(P)\) be the generated target program.
+- \(\llbracket Compile(P) \rrbracket_T\) be the meaning of the target program.
 
-Mục tiêu bảo toàn ngữ nghĩa có thể viết:
+The semantic preservation goal can be written:
 
 \[
 \llbracket P \rrbracket_S
 = \llbracket Compile(P) \rrbracket_T
 \]
 
-Trong hệ thống thực tế, có thể cần một quan hệ tương đương hoặc ánh xạ giữa miền kết quả nguồn và đích thay vì đòi hỏi hai miền giống hệt nhau.
+In real systems, an equivalence relation or mapping between source and target result domains may be required rather than demanding identical domains.
 
-Ví dụ, DSL workflow được biên dịch thành cấu hình CI. Nếu DSL quy định bước `test` chỉ chạy sau khi `compile` thành công, cấu hình đích phải bảo toàn điều kiện đó. Chỉ tạo ra hai job có cùng tên là chưa đủ; quan hệ phụ thuộc và chính sách khi job thất bại cũng phải tương ứng.
+For example, a workflow DSL is compiled into a CI configuration. If the DSL specifies that `test` only runs after `compile` succeeds, the target configuration must preserve that condition. Merely generating two jobs with the same names is insufficient; dependency relationships and failure policies must also correspond.
 
-## 17. Lỗi thường gặp khi định nghĩa ngữ nghĩa chỉ định
+## 17. Common Pitfalls When Defining Denotational Semantics
 
-| Vấn đề | Hệ quả | Cách khắc phục |
+| Issue | Consequence | Remedy |
 |---|---|---|
-| Không định nghĩa miền giá trị | Không rõ biểu thức có thể trả về kiểu nào | Xác định semantic domains và kiểu dữ liệu |
-| Hàm ngữ nghĩa bỏ qua môi trường | Không thể diễn giải biến hoặc phạm vi tên | Đưa environment vào chữ ký hàm khi cần |
-| Trộn môi trường với trạng thái mutable | Quy tắc cập nhật và tra cứu tên khó hiểu | Phân biệt environment và store |
-| Chỉ định nghĩa trường hợp thành công | Hành vi lỗi hoặc giá trị thiếu mơ hồ | Mở rộng miền kết quả để mô tả lỗi/undefined |
-| Không làm rõ thứ tự đánh giá | Các biểu thức có hiệu ứng có thể cho kết quả khác nhau | Định nghĩa evaluation order và effects |
-| Ngữ nghĩa của cấu trúc lớn được viết độc lập với cấu trúc con | Mất tính hợp thành, khó mở rộng | Định nghĩa bằng denotation của các thành phần |
-| Dùng công thức nhưng không giải thích ký hiệu | Người triển khai hiểu khác nhau | Định nghĩa từng miền, hàm và giả định |
-| Tối ưu dựa trên giả định không được nêu | Compiler có thể đổi hành vi chương trình | Chứng minh hoặc kiểm tra bảo toàn ngữ nghĩa |
-| Định nghĩa vòng lặp mà không xét không kết thúc | Mô hình không thể biểu diễn mọi hành vi | Dùng miền có bottom hoặc fixed-point semantics khi cần |
+| Omitting value domain definitions | Unclear what types expressions can return | Define semantic domains and data types |
+| Semantic function omits environment | Cannot interpret variables or name scope | Include environment in function signature where needed |
+| Mixing environment with mutable state | Update and lookup rules become confusing | Separate environment and store |
+| Defining only success cases | Error or missing-value behavior becomes ambiguous | Extend result domain to describe errors/undefined |
+| Leaving evaluation order unspecified | Effectful expressions may yield different results | Define evaluation order and effects |
+| Defining large constructs independently of subconstructs | Loses compositionality, hard to extend | Define via denotations of components |
+| Using notation without explaining symbols | Implementers interpret differently | Define every domain, function, and assumption |
+| Optimizing on unstated assumptions | Compiler may alter program behavior | Prove or test semantic preservation |
+| Defining loops without non-termination | Model cannot represent all behaviors | Use domains with bottom or fixed-point semantics when needed |
 
-## 18. Kiểm chứng và kiểm thử dựa trên ngữ nghĩa
+## 18. Verification and Testing Based on Semantics
 
-Ngữ nghĩa chỉ định có thể được dùng làm chuẩn tham chiếu cho triển khai. Một số cách kiểm tra:
+Denotational semantics can serve as a reference specification for implementations. Verification techniques include:
 
-- **Ví dụ tính tay**: chọn môi trường cụ thể và tính denotation của biểu thức hoặc chương trình.
-- **Kiểm thử theo bảng ngữ nghĩa**: với mỗi node AST, tạo đầu vào và kết quả mong đợi.
-- **Kiểm thử tính hợp thành**: xác nhận denotation của cấu trúc lớn bằng cách kết hợp denotation của các thành phần.
-- **Differential testing**: so sánh kết quả interpreter tham chiếu với compiler hoặc runtime tối ưu.
-- **Kiểm tra tương đương**: xác nhận các phép biến đổi được cho là bảo toàn ý nghĩa trong những điều kiện xác định.
-- **Property-based testing**: sinh nhiều AST và môi trường, kiểm tra các tính chất như `x + 0` tương đương `x` khi các giả định phù hợp.
+- **Hand-worked examples**: choose concrete environments and compute denotations of expressions or programs.
+- **Semantic-table testing**: for each AST node, construct inputs and expected outputs.
+- **Compositionality testing**: verify the denotation of a larger construct by composing the denotations of its parts.
+- **Differential testing**: compare results of a reference interpreter with an optimizing compiler or runtime.
+- **Equivalence checking**: verify transformations claimed to be meaning-preserving under specified conditions.
+- **Property-based testing**: generate diverse ASTs and environments, checking properties like `x + 0` equivalent to `x` when assumptions hold.
 
-Ví dụ, nếu `Add` được định nghĩa trên số nguyên không có overflow, có thể kiểm tra tính giao hoán:
+For instance, if `Add` is defined over overflow-free integers, one can verify commutativity:
 
 \[
 \mathcal{E}(Add(e_1,e_2))(\rho)
 = \mathcal{E}(Add(e_2,e_1))(\rho)
 \]
 
-Nhưng nếu DSL hỗ trợ chuỗi và toán tử `+` có nghĩa nối chuỗi, hoặc có hiệu ứng khi đánh giá vế, thuộc tính trên có thể không đúng. Mọi tính chất kiểm thử phải dựa trên đúng miền và giả định ngữ nghĩa đã định nghĩa.
+However, if the DSL supports strings and `+` means string concatenation, or operand evaluation has effects, the property above may not hold. Every tested property must align with the exact domain and semantic assumptions defined.
 
-## 19. Ví dụ tổng hợp: định nghĩa ngữ nghĩa cho DSL tính giá đơn hàng
+## 19. Comprehensive Example: Defining Semantics for an Order-Pricing DSL
 
-Giả sử DSL cho phép khai báo:
+Suppose a DSL allows declarations:
 
 ```text
 price = unitPrice * quantity
@@ -642,7 +642,7 @@ discountedPrice = price * (1 - discountRate)
 eligible = quantity > 0 and customerActive
 ```
 
-Mô hình trừu tượng có thể gồm:
+The abstract model might consist of:
 
 ```text
 Expr ::= Number(value)
@@ -656,19 +656,19 @@ Expr ::= Number(value)
 Declaration ::= Let(name, expression)
 ```
 
-Miền giá trị:
+Value domain:
 
 \[
 Value = Decimal + Integer + Boolean
 \]
 
-Môi trường:
+Environment:
 
 \[
 Env = Identifier \rightarrow Value
 \]
 
-Hàm đánh giá số:
+Numeric evaluation functions:
 
 \[
 \mathcal{E}(Number(n))(\rho)=n
@@ -688,21 +688,21 @@ Hàm đánh giá số:
 =\mathcal{E}(a)(\rho)-\mathcal{E}(b)(\rho)
 \]
 
-Hàm đánh giá so sánh:
+Comparison evaluation function:
 
 \[
 \mathcal{B}(GreaterThan(a,b))(\rho)
 =\mathcal{E}(a)(\rho)>\mathcal{E}(b)(\rho)
 \]
 
-Hàm xử lý khai báo:
+Declaration processing function:
 
 \[
 \mathcal{D}(Let(x,e))(\rho)
 =\rho[x\mapsto\mathcal{E}(e)(\rho)]
 \]
 
-Với môi trường đầu vào:
+Given input environment:
 
 \[
 \rho_0 = \{
@@ -713,7 +713,7 @@ customerActive\mapsto true
 \}
 \]
 
-Ta có:
+We obtain:
 
 \[
 price = 120000\times 2 = 240000
@@ -723,16 +723,16 @@ price = 120000\times 2 = 240000
 discountedPrice = 240000\times(1-0.1)=216000
 \]
 
-Và:
+And:
 
 \[
 eligible = (2>0)\land true = true
 \]
 
-Ví dụ này cho thấy một DSL có thể được định nghĩa bằng các hàm toán học nhỏ, sau đó ghép lại để xác định ý nghĩa của toàn bộ khai báo. Trong triển khai thật, cần quy định kiểu decimal, độ chính xác, làm tròn, đơn vị tiền tệ, giá trị thiếu và lỗi kiểu dữ liệu.
+This example demonstrates how a DSL can be defined using small mathematical functions and then composed to specify the meaning of an entire set of declarations. In a real implementation, one must also specify decimal types, precision, rounding, currency units, missing values, and type errors.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Ngữ nghĩa chỉ định mô tả ý nghĩa của DSL bằng cách ánh xạ cấu trúc cú pháp sang miền toán học như giá trị, hàm, trạng thái, đồ thị hoặc quyết định nghiệp vụ. Cách tiếp cận này nhấn mạnh tính hợp thành: ý nghĩa của cấu trúc lớn được xây dựng từ ý nghĩa của các thành phần nhỏ cùng với quy tắc kết hợp.
+Denotational semantics describes the meaning of a DSL by mapping syntactic constructs to mathematical domains such as values, functions, states, graphs, or business decisions. This approach emphasizes compositionality: the meaning of a larger construct is built from the meanings of smaller components together with combination rules.
 
-Để định nghĩa tốt, cần xác định rõ cú pháp trừu tượng, miền giá trị, môi trường, trạng thái và hàm ngữ nghĩa. Những trường hợp lỗi, hiệu ứng, vòng lặp và không kết thúc cũng cần được mô hình hóa khi chúng thuộc phạm vi của DSL. Khi có định nghĩa ngữ nghĩa rõ ràng, nhóm phát triển có thể triển khai interpreter hoặc compiler nhất quán, kiểm tra các phép tối ưu hóa và trao đổi chính xác về hành vi của ngôn ngữ.
+For a sound definition, clearly specify abstract syntax, value domains, environments, stores, and semantic functions. Error cases, effects, loops, and non-termination must also be modeled when they fall within the DSL's scope. With a clear semantic definition, development teams can build consistent interpreters or compilers, validate optimizations, and communicate accurately about language behavior.

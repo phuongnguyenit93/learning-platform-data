@@ -1,14 +1,14 @@
-﻿# Phạm vi tên
+﻿# Name Scope
 
-Trong ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), tên được dùng để nhận diện biến, thuộc tính, hàm, kiểu, dịch vụ, quy tắc, tác vụ hoặc những đối tượng khác trong mô hình miền. **Phạm vi tên (name scope)** xác định nơi một khai báo có thể được nhìn thấy và sử dụng. Phạm vi rõ ràng giúp người viết DSL tổ chức chương trình thành các phần độc lập, tránh xung đột tên và làm cho việc phân giải tên (name resolution) có kết quả nhất quán.
+In a Domain-Specific Language (DSL), names are used to identify variables, properties, functions, types, services, rules, tasks, or other objects in the domain model. **Name scope** determines where a declaration can be seen and used. Clear scoping helps DSL authors organize programs into independent parts, avoid name conflicts, and ensure consistent name resolution results.
 
-Khi parser gặp một tên như `customer`, nó mới chỉ biết đây là một token định danh. Hệ thống cần xác định tên đó tham chiếu đến khai báo nào, khai báo có hiển thị ở vị trí hiện tại hay không và có đúng loại đối tượng mà ngữ cảnh yêu cầu không. Quy tắc phạm vi cung cấp nền tảng cho quá trình này. Nếu DSL không quy định rõ phạm vi, một tên có thể trỏ đến nhiều đối tượng, phụ thuộc vào thứ tự tải tệp hoặc vô tình truy cập dữ liệu không được phép.
+When a parser encounters a name such as `customer`, it only knows that it is an identifier token. The system must determine which declaration that name refers to, whether the declaration is visible at the current location, and whether it is the right kind of object required by the context. Scoping rules provide the foundation for this process. If a DSL does not clearly define scoping, a name could point to multiple objects, depend on file loading order, or inadvertently access unauthorized data.
 
-## 1. Tên, khai báo và liên kết tên
+## 1. Names, Declarations, and Name Binding
 
-Tên (name) là ký hiệu mà người viết sử dụng để gọi một đối tượng hoặc thành phần trong chương trình. Khai báo (declaration) tạo ra một tên và liên kết tên đó với một thực thể, kiểu hoặc giá trị.
+A name is a symbol that an author uses to refer to an object or component in a program. A declaration creates a name and associates that name with an entity, type, or value.
 
-Ví dụ:
+For example:
 
 ```text
 workflow "release" {
@@ -19,28 +19,28 @@ workflow "release" {
 }
 ```
 
-Trong ví dụ, `release`, `compile` và `test` là tên được khai báo trong một cấu trúc workflow. Chuỗi `"compile"` trong danh sách `depends_on` là một tham chiếu đến task đã khai báo. Bộ phân giải cần xác định tên đó có tồn tại trong phạm vi workflow hay không và liên kết tham chiếu với đúng task.
+In this example, `release`, `compile`, and `test` are names declared within a workflow structure. The string `"compile"` in the `depends_on` list is a reference to a declared task. The resolver must determine whether that name exists in the workflow scope and bind the reference to the right task.
 
-Có thể phân biệt ba khái niệm:
+Three concepts can be distinguished:
 
-- **Khai báo:** tạo ra một tên, ví dụ khai báo `task "compile"`.
-- **Phạm vi:** xác định nơi tên đó có thể được nhìn thấy, ví dụ chỉ bên trong workflow chứa task.
-- **Liên kết (binding):** kết nối một lần sử dụng tên với khai báo cụ thể, ví dụ tham chiếu `"compile"` trong `depends_on` được liên kết với task đã khai báo.
+- **Declaration:** creates a name, such as the declaration `task "compile"`.
+- **Scope:** determines where that name can be seen, for example only inside the workflow containing the task.
+- **Binding:** connects a usage of a name to a specific declaration, for example binding the reference `"compile"` in `depends_on` to the declared task.
 
-Một tên có thể được khai báo nhưng không nhìn thấy từ một vị trí khác. Ngược lại, một tên có thể nhìn thấy nhưng vẫn không hợp lệ vì sai kiểu hoặc không phù hợp với ngữ cảnh sử dụng. Phạm vi là điều kiện cần cho việc phân giải, không thay thế kiểm tra kiểu và quy tắc miền.
+A name can be declared yet not visible from another location. Conversely, a name can be visible yet still invalid because of a wrong type or unsuitability for the usage context. Scope is a prerequisite for resolution, not a replacement for type checking and domain rules.
 
-## 2. Phạm vi tên là gì?
+## 2. What Is a Name Scope?
 
-Phạm vi là vùng chương trình mà một khai báo có hiệu lực về mặt tên. Trong DSL, phạm vi có thể được tạo bởi:
+A scope is the region of a program in which a declaration is effective by name. In a DSL, scopes can be created by:
 
-- Toàn bộ tài liệu hoặc chương trình.
-- Module hoặc namespace.
-- Khối lệnh, workflow hoặc cấu hình lồng nhau.
-- Hàm, biểu thức lambda hoặc quy tắc.
-- Một cấu trúc miền như service, schema, entity hoặc pipeline.
-- Phạm vi nhập (import) từ thư viện hoặc tệp khác.
+- An entire document or program.
+- A module or namespace.
+- A block, workflow, or nested configuration.
+- A function, lambda expression, or rule.
+- A domain construct such as a service, schema, entity, or pipeline.
+- An import scope from a library or another file.
 
-Ví dụ:
+For example:
 
 ```text
 let region = "asia"
@@ -54,19 +54,19 @@ workflow "release" {
 }
 ```
 
-Nếu DSL dùng phạm vi từ vựng theo khối, `region` được khai báo ở cấp tài liệu nên có thể được nhìn thấy trong workflow và task. `retries` chỉ có hiệu lực trong workflow `release` và các phạm vi con của nó. `timeout` có thể chỉ thuộc phạm vi cấu hình của task `compile`, tùy quy tắc DSL.
+If the DSL uses block-based lexical scoping, `region` is declared at the document level and can therefore be seen inside workflows and tasks. `retries` is only effective within the `release` workflow and its child scopes. `timeout` may belong only to the configuration scope of the `compile` task, depending on DSL rules.
 
-Phạm vi không nhất thiết giống với thời gian tồn tại của giá trị trong runtime. Một khai báo có thể nhìn thấy trong toàn bộ module dù đối tượng chỉ được khởi tạo khi chạy. Ngược lại, một giá trị runtime có thể tiếp tục tồn tại sau khi phạm vi tên nơi nó được tạo đã kết thúc, chẳng hạn giá trị được giữ trong closure. DSL cần phân biệt khả năng nhìn thấy tên với vòng đời dữ liệu nếu cả hai khái niệm có liên quan.
+Scope is not necessarily identical to the runtime lifetime of a value. A declaration can be visible throughout an entire module even if the object is only instantiated at runtime. Conversely, a runtime value can continue to exist after the name scope in which it was created has ended, such as a value captured in a closure. A DSL should distinguish name visibility from data lifetime if both concepts are relevant.
 
-## 3. Phạm vi từ vựng và phạm vi động
+## 3. Lexical Scope and Dynamic Scope
 
-Hai mô hình phạm vi thường được nhắc đến là phạm vi từ vựng và phạm vi động.
+Two commonly discussed scoping models are lexical scope and dynamic scope.
 
-### 3.1. Phạm vi từ vựng
+### 3.1. Lexical Scope
 
-Phạm vi từ vựng (lexical scope hoặc static scope) được xác định bởi cấu trúc văn bản của chương trình. Một tham chiếu thường được phân giải dựa trên vị trí khai báo và các phạm vi bao quanh tại nơi tham chiếu xuất hiện.
+Lexical scope (or static scope) is determined by the textual structure of the program. A reference is typically resolved based on the declaration location and the enclosing scopes at the point where the reference appears.
 
-Ví dụ:
+For example:
 
 ```text
 let environment = "production"
@@ -78,34 +78,34 @@ workflow "deploy" {
 }
 ```
 
-Nếu DSL dùng lexical scope, `environment` được tìm thấy trong phạm vi bên ngoài workflow. Kết quả không phụ thuộc vào task nào đang chạy tại thời điểm đánh giá.
+If the DSL uses lexical scope, `environment` is found in the scope outside the workflow. The result does not depend on which task is running at evaluation time.
 
-Phạm vi từ vựng thường dễ hiểu, dễ phân tích tĩnh và phù hợp với DSL khai báo. IDE có thể xác định nơi một tên được khai báo, tìm mọi tham chiếu và cảnh báo lỗi trước khi thực thi.
+Lexical scope is usually easy to understand, easy to analyze statically, and well suited for declarative DSLs. An IDE can determine where a name is declared, find all references, and report errors before execution.
 
-### 3.2. Phạm vi động
+### 3.2. Dynamic Scope
 
-Phạm vi động (dynamic scope) xác định tên dựa trên ngữ cảnh gọi hoặc ngăn xếp thực thi tại runtime. Một tên có thể được tìm trong môi trường đang hoạt động thay vì theo cấu trúc văn bản nơi biểu thức được định nghĩa.
+Dynamic scope determines names based on the calling context or execution stack at runtime. A name may be looked up in the active environment rather than according to the textual structure where the expression was defined.
 
-Mô hình này có thể hữu ích cho một số hệ thống template, quy tắc hoặc môi trường đánh giá biểu thức, nhưng thường làm việc phân tích tĩnh và dự đoán hành vi khó hơn. Cùng một biểu thức có thể nhận giá trị khác nhau tùy đường gọi.
+This model can be useful for certain template systems, rules, or expression evaluation environments, but it typically makes static analysis and predicting behavior harder. The same expression can receive different values depending on the call path.
 
-Nếu DSL chọn dynamic scope, cần ghi rõ thứ tự tìm kiếm môi trường, cách xử lý tên không tồn tại và cách tránh phụ thuộc ngầm vào caller. Với DSL cấu hình hoặc nghiệp vụ, lexical scope thường dễ bảo trì hơn vì tham chiếu có thể được hiểu từ cấu trúc tài liệu.
+If a DSL chooses dynamic scope, it must specify the environment search order, how to handle missing names, and how to avoid implicit dependencies on the caller. For configuration or business DSLs, lexical scope is generally easier to maintain because references can be understood from the document structure.
 
-## 4. Các loại phạm vi thường gặp
+## 4. Common Types of Scope
 
-### 4.1. Phạm vi toàn cục
+### 4.1. Global Scope
 
-Phạm vi toàn cục (global scope) chứa các tên có thể được sử dụng từ nhiều phần của chương trình. Ví dụ, một DSL có thể định nghĩa các hằng số chung:
+Global scope contains names that can be used from many parts of a program. For example, a DSL can define shared constants:
 
 ```text
 const DEFAULT_TIMEOUT = 30
 const DEFAULT_REGION = "asia"
 ```
 
-Tên toàn cục thuận tiện cho cấu hình dùng chung, nhưng nếu có quá nhiều tên ở cấp này, chúng dễ xung đột và làm chương trình khó hiểu. Nên giới hạn số lượng khai báo toàn cục và gom các tên liên quan vào module hoặc namespace.
+Global names are convenient for shared configuration, but if there are too many names at this level, they easily conflict and make the program hard to understand. The number of global declarations should be limited, and related names should be grouped into modules or namespaces.
 
-### 4.2. Phạm vi module
+### 4.2. Module Scope
 
-Module scope giới hạn tên trong một module hoặc tệp logic. Module có thể công khai một số khai báo và giữ những khai báo khác ở chế độ nội bộ.
+Module scope limits names to a module or logical file. A module can expose some declarations publicly and keep other declarations internal.
 
 ```text
 module billing {
@@ -114,11 +114,11 @@ module billing {
 }
 ```
 
-Nếu module khác nhập `billing`, nó có thể sử dụng `calculate-tax` nhưng không thể tham chiếu trực tiếp đến `TAX_TABLE_VERSION`. Phạm vi module giúp chia DSL lớn thành các phần có trách nhiệm riêng và kiểm soát giao diện công khai.
+If another module imports `billing`, it can use `calculate-tax` but cannot directly reference `TAX_TABLE_VERSION`. Module scope helps split a large DSL into parts with separate responsibilities and control the public interface.
 
-### 4.3. Phạm vi khối
+### 4.3. Block Scope
 
-Phạm vi khối (block scope) được tạo bởi một cấu trúc như `{ ... }`, một khối `begin/end` hoặc một khối lồng nhau theo thụt lề.
+Block scope is created by a construct such as `{ ... }`, a `begin/end` block, or an indentation-based nested block.
 
 ```text
 workflow "release" {
@@ -131,11 +131,11 @@ workflow "release" {
 }
 ```
 
-Trong ví dụ, `destination` có thể chỉ nhìn thấy trong task `publish`, còn `artifact` được nhìn thấy trong task con nếu DSL cho phép tra cứu tên ở phạm vi cha.
+In the example, `destination` may be visible only within the `publish` task, while `artifact` is visible in child tasks if the DSL allows looking up names in parent scopes.
 
-### 4.4. Phạm vi hàm và lambda
+### 4.4. Function and Lambda Scope
 
-Tham số và biến cục bộ của hàm thường có phạm vi trong thân hàm. Lambda cũng có thể tạo phạm vi riêng:
+Parameters and local variables of a function usually have scope within the function body. Lambdas can also create their own scopes:
 
 ```text
 let eligibleOrders = orders.filter(order -> {
@@ -144,17 +144,17 @@ let eligibleOrders = orders.filter(order -> {
 })
 ```
 
-Tên `order` là tham số lambda; `total` là biến cục bộ trong thân lambda. Nếu DSL hỗ trợ closure, biểu thức lambda có thể sử dụng tên từ phạm vi bên ngoài theo quy tắc capture đã định nghĩa.
+The name `order` is the lambda parameter; `total` is a local variable inside the lambda body. If the DSL supports closures, a lambda expression can use names from outer scopes according to defined capture rules.
 
-### 4.5. Phạm vi miền
+### 4.5. Domain Scope
 
-Một DSL có thể tạo phạm vi theo đối tượng miền thay vì chỉ theo khối cú pháp. Ví dụ, bên trong `service "catalog"`, tên `port` có thể là thuộc tính của service hiện tại. Trong một khối `database`, cùng tên `port` có thể là thuộc tính của kết nối cơ sở dữ liệu.
+A DSL can create scopes around domain objects rather than only syntactic blocks. For example, inside `service "catalog"`, the name `port` might be a property of the current service. Inside a `database` block, the same name `port` might be a property of the database connection.
 
-Phạm vi miền làm cú pháp gần với ngôn ngữ chuyên môn, nhưng cần tránh việc một tên có quá nhiều ý nghĩa phụ thuộc ngữ cảnh. Cần quy định cách phân giải tên tương đối và cách tham chiếu tường minh khi có nhiều đối tượng cùng loại.
+Domain scope brings syntax closer to domain terminology, but one must avoid giving a single name too many context-dependent meanings. It is necessary to specify how relative names are resolved and how to reference explicitly when multiple objects of the same kind exist.
 
-## 5. Phạm vi lồng nhau và quy tắc tìm kiếm
+## 5. Nested Scopes and Lookup Rules
 
-Các phạm vi có thể lồng nhau. Khi một tên được sử dụng, một quy tắc phổ biến là tìm trong phạm vi hiện tại trước, sau đó lần lượt tìm ở các phạm vi cha cho đến phạm vi gốc.
+Scopes can be nested. When a name is used, a common rule is to search in the current scope first, then sequentially in parent scopes up to the root scope.
 
 ```mermaid
 flowchart TD
@@ -163,21 +163,21 @@ flowchart TD
     C --> D[Task: publish]
 ```
 
-Giả sử `region` được khai báo ở global scope, `timeout` ở workflow scope và `registry` ở task scope. Trong task `publish`, quá trình tìm kiếm có thể là:
+Suppose `region` is declared in global scope, `timeout` in workflow scope, and `registry` in task scope. Within the `publish` task, the lookup process can be:
 
-1. Tìm trong scope `publish`.
-2. Nếu không có, tìm trong scope `release`.
-3. Nếu vẫn không có, tìm trong module `deployment`.
-4. Cuối cùng tìm trong global scope.
-5. Nếu không tìm thấy ở bất kỳ nơi nào, báo lỗi tên chưa được khai báo.
+1. Search in the `publish` scope.
+2. If not found, search in the `release` scope.
+3. If still not found, search in the `deployment` module.
+4. Finally, search in the global scope.
+5. If not found anywhere, report an undeclared name error.
 
-Đây là quy tắc lexical lookup theo chuỗi phạm vi cha. DSL có thể dùng mô hình khác, nhưng cần xác định thứ tự tra cứu một cách ổn định.
+This is the lexical lookup rule along the parent scope chain. A DSL may use another model, but it must define a deterministic lookup order.
 
-## 6. Che khuất tên (shadowing)
+## 6. Name Shadowing
 
-Shadowing xảy ra khi một khai báo ở phạm vi trong có cùng tên với khai báo ở phạm vi ngoài. Khi đó, tên trong phạm vi trong che khuất tên ngoài tại những vị trí thuộc phạm vi trong.
+Shadowing occurs when a declaration in an inner scope has the same name as a declaration in an outer scope. When that happens, the name in the inner scope hides the outer name at locations within the inner scope.
 
-Ví dụ:
+For example:
 
 ```text
 let region = "asia"
@@ -190,36 +190,36 @@ workflow "deploy" {
 }
 ```
 
-Nếu DSL cho phép shadowing theo lexical scope, `targetRegion` nhận giá trị từ khai báo `region` bên trong workflow, tức `"europe"`.
+If the DSL allows shadowing under lexical scope, `targetRegion` receives its value from the `region` declaration inside the workflow, namely `"europe"`.
 
-Shadowing có thể hữu ích khi một phạm vi con cần giá trị cục bộ cùng tên với giá trị mặc định bên ngoài. Tuy nhiên, nó cũng dễ gây lỗi vì người đọc có thể không nhận ra tên nào đang được sử dụng.
+Shadowing can be useful when a child scope needs a local value with the same name as an outer default value. However, it is also error-prone because readers may not realize which name is being used.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Cho phép shadowing và quy định rõ phạm vi trong luôn được ưu tiên.
-- Cấm khai báo trùng tên trong các phạm vi lồng nhau.
-- Cho phép shadowing nhưng yêu cầu cảnh báo hoặc quy tắc đặt tên.
-- Cung cấp cú pháp tham chiếu tường minh đến tên ngoài, chẳng hạn `outer.region` hoặc `global.region`.
+- Allow shadowing and clearly specify that inner scopes always take precedence.
+- Forbid duplicate names across nested scopes.
+- Allow shadowing but require warnings or naming conventions.
+- Provide explicit syntax to reference outer names, such as `outer.region` or `global.region`.
 
-Không nên để hành vi shadowing khác nhau giữa parser, IDE và runtime. Nếu DSL cấm shadowing, lỗi nên chỉ ra cả vị trí khai báo mới và khai báo đang bị trùng.
+Shadowing behavior should not differ between the parser, IDE, and runtime. If the DSL forbids shadowing, errors should point to both the new declaration location and the conflicting declaration.
 
-## 7. Phân biệt khai báo trùng và shadowing
+## 7. Distinguishing Duplicate Declarations and Shadowing
 
-Khai báo trùng (duplicate declaration) và shadowing là hai trường hợp khác nhau.
+Duplicate declaration and shadowing are two different cases.
 
-- **Khai báo trùng:** hai khai báo cùng tên trong một phạm vi mà DSL yêu cầu tên phải duy nhất.
-- **Shadowing:** hai khai báo cùng tên nhưng nằm ở các phạm vi lồng nhau, khai báo trong che khuất khai báo ngoài.
+- **Duplicate declaration:** two declarations with the same name in a single scope where the DSL requires names to be unique.
+- **Shadowing:** two declarations with the same name but located in nested scopes, where the inner declaration hides the outer declaration.
 
-Ví dụ khai báo trùng:
+Example of a duplicate declaration:
 
 ```text
 module inventory {
     let stockLimit = 100
-    let stockLimit = 200  # trùng trong cùng phạm vi
+    let stockLimit = 200  # duplicate in the same scope
 }
 ```
 
-Ví dụ shadowing:
+Example of shadowing:
 
 ```text
 let stockLimit = 100
@@ -229,11 +229,11 @@ workflow "restock" {
 }
 ```
 
-Một DSL có thể cho phép trường hợp thứ hai nhưng từ chối trường hợp thứ nhất. Bộ phân giải cần lưu phạm vi của từng khai báo để phân biệt chính xác.
+A DSL may allow the second case while rejecting the first. The resolver needs to store the scope of each declaration to distinguish them accurately.
 
-## 8. Namespace và tên định danh đầy đủ
+## 8. Namespaces and Qualified Names
 
-Namespace là cơ chế nhóm các tên để tránh xung đột và tổ chức giao diện. Ví dụ:
+A namespace is a mechanism for grouping names to avoid conflicts and organize interfaces. For example:
 
 ```text
 module sales {
@@ -245,22 +245,22 @@ module support {
 }
 ```
 
-Hai module đều có `Customer`, nhưng tên đầy đủ (qualified name) khác nhau:
+Both modules have `Customer`, but their qualified names differ:
 
 ```text
 sales.Customer
 support.Customer
 ```
 
-Tên đầy đủ giúp tham chiếu chính xác khi có nhiều khai báo cùng tên ở các module khác nhau. DSL cần quy định dấu phân cách namespace, cách lồng namespace và việc tên có phân biệt chữ hoa/chữ thường hay không.
+Qualified names enable precise references when multiple declarations share the same name in different modules. The DSL must specify the namespace separator, how namespaces nest, and whether names are case-sensitive.
 
-Tên ngắn có thể được dùng khi chỉ có một ứng viên trong phạm vi hiện tại. Nếu có nhiều ứng viên, parser hoặc semantic analyzer nên báo mơ hồ và yêu cầu tên đầy đủ, thay vì tự chọn một module theo thứ tự tải.
+A short name can be used when there is only one candidate in the current scope. If there are multiple candidates, the parser or semantic analyzer should report ambiguity and require a qualified name, rather than automatically picking one module based on load order.
 
-## 9. Import và phạm vi nhập
+## 9. Imports and Import Scopes
 
-Import cho phép một module sử dụng khai báo được công khai bởi module khác.
+Imports allow a module to use declarations exposed publicly by another module.
 
-Ví dụ:
+For example:
 
 ```text
 import sales.Customer
@@ -272,15 +272,15 @@ entity Invoice {
 }
 ```
 
-DSL cần định nghĩa import có các dạng nào:
+The DSL needs to define what forms of import exist:
 
-- **Import một tên:** chỉ đưa một khai báo vào phạm vi hiện tại.
-- **Import cả namespace:** cho phép dùng tên đầy đủ hoặc tên rút gọn theo quy tắc.
-- **Import có alias:** đổi tên khi nhập để tránh xung đột.
-- **Import có chọn lọc:** chỉ nhập những khai báo được liệt kê.
-- **Re-export:** module hiện tại công khai lại một tên đã nhập.
+- **Single-name import:** brings only one declaration into the current scope.
+- **Namespace import:** allows using qualified names or shortened names according to rules.
+- **Aliased import:** renames on import to avoid conflicts.
+- **Selective import:** imports only the listed declarations.
+- **Re-export:** the current module re-exposes an imported name publicly.
 
-Ví dụ alias:
+Example with aliases:
 
 ```text
 import sales.Customer as SalesCustomer
@@ -290,20 +290,20 @@ let buyer: SalesCustomer
 let helpContact: SupportCustomer
 ```
 
-Alias giúp phân biệt hai kiểu cùng tên ngắn. Cần xác định alias chỉ có hiệu lực trong module hiện tại hay có thể được truyền qua các module phụ thuộc.
+Aliases help distinguish two types that share the same short name. It must be determined whether an alias is effective only in the current module or can be passed through dependent modules.
 
-Import cũng đặt ra vấn đề phụ thuộc vòng. Nếu module A nhập B và B nhập A, hệ thống cần quy định có cho phép hay không, và nếu có thì tên được phân giải ở giai đoạn nào. Với DSL cấu hình, hạn chế phụ thuộc vòng thường giúp việc tải và kiểm tra mô hình dễ dự đoán hơn.
+Imports also raise the issue of circular dependencies. If module A imports B and B imports A, the system must define whether that is allowed, and if so, at which phase names are resolved. For configuration DSLs, restricting circular dependencies usually makes loading and checking the model more predictable.
 
-## 10. Phạm vi và khả năng hiển thị (visibility)
+## 10. Scope and Visibility
 
-Phạm vi trả lời tên có thể được tìm thấy ở đâu; visibility trả lời khai báo nào được phép truy cập từ bên ngoài cấu trúc sở hữu nó. Một DSL có thể dùng các mức như:
+Scope answers where a name can be found; visibility answers which declarations are allowed to be accessed from outside their owning structure. A DSL may use levels such as:
 
-- `public` hoặc `export`: có thể được module khác nhập và sử dụng.
-- `internal`: chỉ dùng trong một module hoặc package.
-- `private`: chỉ dùng trong cấu trúc khai báo hoặc phạm vi sở hữu.
-- `protected`: chỉ dùng trong một hệ thống có quan hệ kế thừa hoặc mở rộng, nếu DSL hỗ trợ.
+- `public` or `export`: can be imported and used by other modules.
+- `internal`: used only within a module or package.
+- `private`: used only within the declaring structure or owning scope.
+- `protected`: used only within an inheritance or extension hierarchy, if the DSL supports it.
 
-Ví dụ:
+For example:
 
 ```text
 module payments {
@@ -312,28 +312,28 @@ module payments {
 }
 ```
 
-Module khác có thể gọi quy tắc công khai nhưng không truy cập trực tiếp hằng số nội bộ. Điều này giúp module thay đổi cách triển khai mà không phá vỡ người dùng phụ thuộc vào giao diện công khai.
+Other modules can invoke the public rule but cannot directly access the internal constant. This allows a module to change its implementation without breaking users who depend on the public interface.
 
-Không nên nhầm visibility với bảo mật runtime. Một tên không hiển thị trong DSL không tự động bảo vệ dữ liệu hoặc ngăn truy cập hệ thống bên ngoài. Quyền truy cập tài nguyên vẫn cần được kiểm tra ở tầng thực thi và tích hợp.
+Visibility should not be confused with runtime security. A name that is not visible in the DSL does not automatically protect data or prevent access to external systems. Resource access permissions must still be checked at the execution and integration layers.
 
-## 11. Thời điểm khai báo và quy tắc nhìn thấy tên
+## 11. Declaration Timing and Name Visibility Rules
 
-DSL cần quyết định tên có thể được sử dụng trước khi khai báo hay không.
+A DSL must decide whether a name can be used before it is declared.
 
-### 11.1. Khai báo trước khi dùng
+### 11.1. Declare-Before-Use
 
-Một quy tắc đơn giản là tên phải được khai báo trước vị trí sử dụng:
+A simple rule is that a name must be declared before its usage site:
 
 ```text
 let region = "asia"
 use region
 ```
 
-Nếu viết `use region` trước `let region`, bộ phân giải báo lỗi chưa khai báo. Cách này dễ triển khai và dễ hiểu, nhưng không thuận tiện cho các cấu trúc có tham chiếu lẫn nhau.
+If `use region` is written before `let region`, the resolver reports an undeclared error. This approach is easy to implement and easy to understand, but inconvenient for mutually referencing structures.
 
-### 11.2. Khai báo được thu thập trước
+### 11.2. Pre-Collected Declarations
 
-Một số DSL thu thập tất cả khai báo trong module trước khi phân giải tham chiếu. Khi đó, một task có thể phụ thuộc vào task được viết phía dưới:
+Some DSLs collect all declarations in a module before resolving references. In that case, a task can depend on a task written below it:
 
 ```text
 workflow "release" {
@@ -345,27 +345,27 @@ workflow "release" {
 }
 ```
 
-Điều này hữu ích cho khai báo khai báo (declarative), nơi thứ tự văn bản không nhất thiết là thứ tự thực thi. Tuy nhiên, hệ thống cần xử lý khai báo trùng và tham chiếu không tồn tại sau khi đã thu thập toàn bộ symbol.
+This is useful for declarative specifications, where textual order is not necessarily execution order. However, the system must handle duplicate declarations and non-existent references after collecting all symbols.
 
-### 11.3. Tham chiếu tiến về trước
+### 11.3. Forward References
 
-Forward reference là tham chiếu đến khai báo xuất hiện sau vị trí sử dụng. DSL có thể cho phép forward reference trong module, nhưng giới hạn trong một số loại khai báo. Ví dụ, tên task có thể được tham chiếu trước, còn biến cục bộ trong biểu thức phải khai báo trước.
+A forward reference is a reference to a declaration that appears after the usage site. A DSL may allow forward references within a module, but restrict them to certain kinds of declarations. For example, task names might be referenced forward, whereas local variables in expressions must be declared first.
 
-Quy tắc cần được công bố theo từng loại tên để tránh người dùng suy luận rằng mọi tên đều có cùng hành vi.
+Rules should be published per name kind to prevent users from assuming all names behave the same way.
 
-## 12. Symbol table và biểu diễn phạm vi
+## 12. Symbol Tables and Scope Representation
 
-Bộ phân giải thường dùng bảng ký hiệu (symbol table) để lưu khai báo và quan hệ phạm vi. Một symbol có thể chứa:
+A resolver typically uses a symbol table to store declarations and scope relationships. A symbol can contain:
 
-- Tên và loại tên.
-- Kiểu hoặc loại đối tượng miền.
-- Phạm vi sở hữu.
-- Vị trí khai báo trong tệp nguồn.
-- Visibility và trạng thái export.
-- Liên kết đến nút AST hoặc đối tượng miền.
-- Thông tin phiên bản hoặc module chứa khai báo.
+- Name and name kind.
+- Type or domain object kind.
+- Owning scope.
+- Declaration location in the source file.
+- Visibility and export status.
+- Link to the AST node or domain object.
+- Version or containing module information.
 
-Một cách triển khai đơn giản là mỗi phạm vi có một bảng tên riêng và một liên kết đến phạm vi cha:
+A simple implementation gives each scope its own name table and a link to its parent scope:
 
 ```java
 import java.util.HashMap;
@@ -399,48 +399,48 @@ final class Scope {
 }
 ```
 
-`Symbol` là kiểu dữ liệu minh họa, có thể chứa thông tin khai báo. `resolve` tìm trong phạm vi hiện tại trước, sau đó đi lên phạm vi cha. Triển khai thực tế cần thêm loại tên, visibility, namespace, vị trí nguồn, import và chính sách shadowing.
+`Symbol` is an illustrative data type that can hold declaration information. `resolve` searches in the current scope first, then walks up to parent scopes. A real implementation must add name kind, visibility, namespaces, source location, imports, and shadowing policies.
 
-Với DSL lớn, symbol table có thể được xây dựng thành scope graph (đồ thị phạm vi), trong đó các quan hệ không chỉ là cha-con mà còn gồm import, export, namespace và liên kết module. Mô hình đồ thị giúp biểu diễn những quy tắc tra cứu phức tạp hơn.
+For large DSLs, the symbol table can be structured as a scope graph, where relationships are not just parent-child but also include imports, exports, namespaces, and module links. A graph model helps represent more complex lookup rules.
 
-## 13. Phân giải tên theo loại biểu tượng
+## 13. Name Resolution by Symbol Kind
 
-Không phải mọi tên đều thuộc cùng một không gian tên. DSL có thể có các loại tên:
+Not all names belong to the same namespace. A DSL may have name kinds such as:
 
-- Tên biến hoặc hằng số.
-- Tên kiểu hoặc entity.
-- Tên hàm hoặc thao tác.
-- Tên module hoặc namespace.
-- Tên trường hoặc thuộc tính miền.
-- Tên sự kiện, trạng thái, quy tắc hoặc tác vụ.
+- Variable or constant names.
+- Type or entity names.
+- Function or operation names.
+- Module or namespace names.
+- Domain field or property names.
+- Event, state, rule, or task names.
 
-Có hai cách tổ chức phổ biến:
+There are two common ways to organize them:
 
-1. **Một không gian tên chung:** mọi khai báo phải có tên duy nhất trong phạm vi, bất kể loại.
-2. **Nhiều không gian tên:** tên kiểu, tên biến và tên hàm có thể trùng nhau vì được tra cứu theo ngữ cảnh riêng.
+1. **A single unified namespace:** every declaration must have a unique name within a scope, regardless of kind.
+2. **Multiple namespaces:** type names, variable names, and function names can coincide because they are looked up according to their specific context.
 
-Ví dụ, một DSL có thể cho phép kiểu `Order` và biến `Order` cùng tồn tại nếu parser và semantic analyzer biết vị trí nào cần kiểu, vị trí nào cần giá trị. Tuy nhiên, điều này có thể gây khó hiểu cho người viết. Dù chọn mô hình nào, cần xác định cách tra cứu theo ngữ cảnh và thông báo lỗi khi có nhiều ứng viên.
+For example, a DSL might allow a type `Order` and a variable `Order` to coexist if the parser and semantic analyzer know which positions require a type and which require a value. However, this can be confusing for authors. Regardless of which model is chosen, context-based lookup and error messages when multiple candidates exist must be defined.
 
-## 14. Tên thuộc tính và phạm vi miền
+## 14. Property Names and Domain Scopes
 
-Trong DSL hướng miền, cú pháp truy cập thuộc tính như `order.total` kết hợp hai bước: phân giải tên đối tượng `order`, sau đó tìm thuộc tính `total` trên kiểu của đối tượng.
+In domain-oriented DSLs, property access syntax such as `order.total` combines two steps: resolving the object name `order`, then looking up the property `total` on the object's type.
 
 ```text
 let order = currentOrder
 let amount = order.total
 ```
 
-Bộ phân giải trước tiên tìm `order` trong phạm vi tên hiện tại. Khi biết kiểu của nó là `Order`, bộ kiểm tra kiểu xác nhận `total` là thuộc tính hợp lệ của `Order` và trả về kiểu `Money`.
+The resolver first looks up `order` in the current name scope. Once its type is known to be `Order`, the type checker confirms that `total` is a valid property of `Order` and returns the type `Money`.
 
-Một tên thuộc tính có thể không cần được đưa vào symbol table cùng phạm vi với biến cục bộ. Nó thường được phân giải thông qua mô hình kiểu hoặc metadata của đối tượng. Việc tách hai cơ chế này giúp tránh nhầm giữa biến có tên `total` và thuộc tính `total` của một entity.
+A property name does not necessarily need to be placed into the symbol table in the same scope as local variables. It is usually resolved through the type model or object metadata. Separating these two mechanisms avoids confusing a variable named `total` with the `total` property of an entity.
 
-Nếu DSL hỗ trợ truy cập ngầm định, ví dụ chỉ viết `total` bên trong một khối `order`, cần quy định đối tượng mặc định (`self`, `this` hoặc context object) và thứ tự tìm kiếm. Cú pháp rút gọn nên có cách tham chiếu tường minh khi tên trùng hoặc khi có nhiều đối tượng trong ngữ cảnh.
+If the DSL supports implicit access, such as writing simply `total` inside an `order` block, it must define the default object (`self`, `this`, or context object) and lookup order. Shorthand syntax should have an explicit reference form when names conflict or when multiple objects are in context.
 
-## 15. Phạm vi của biến và closure
+## 15. Variable Scope and Closures
 
-Nếu DSL hỗ trợ hàm hoặc lambda, cần xác định cách tên từ phạm vi bên ngoài được sử dụng bên trong hàm.
+If a DSL supports functions or lambdas, it must determine how names from outer scopes are used inside functions.
 
-Ví dụ:
+For example:
 
 ```text
 let minimum = 1000
@@ -450,17 +450,17 @@ let eligible = orders.filter(order -> {
 })
 ```
 
-Lambda sử dụng tham số `order` trong phạm vi riêng và tham chiếu `minimum` từ phạm vi bên ngoài. Nếu DSL dùng lexical scope, tham chiếu `minimum` được liên kết với khai báo tại nơi lambda được viết, không phụ thuộc vào nơi lambda được gọi.
+The lambda uses the parameter `order` in its own scope and references `minimum` from the outer scope. If the DSL uses lexical scope, the reference `minimum` is bound to the declaration where the lambda is written, independent of where the lambda is called.
 
-Closure là hàm kèm theo môi trường các biến được capture. DSL cần quy định biến được capture theo giá trị hay theo tham chiếu, có được thay đổi bên trong lambda hay không và điều gì xảy ra nếu môi trường bên ngoài thay đổi sau khi closure được tạo.
+A closure is a function together with an environment of captured variables. The DSL must specify whether variables are captured by value or by reference, whether they can be mutated inside the lambda, and what happens if the outer environment changes after the closure is created.
 
-Với DSL khai báo hoặc quy tắc nghiệp vụ, capture bất biến thường dễ dự đoán hơn. Nếu cho phép capture biến có thể thay đổi, cần cân nhắc tác động đến tính xác định và khả năng thực thi song song.
+For declarative or business-rule DSLs, immutable capture is usually more predictable. If mutable variable capture is allowed, its impact on determinism and parallel execution capability must be considered.
 
-## 16. Phạm vi trong module và nhiều tệp
+## 16. Scopes Across Modules and Multiple Files
 
-Một dự án DSL có thể gồm nhiều tệp. Phạm vi module và import quyết định cách tên được chia sẻ giữa các tệp.
+A DSL project can consist of multiple files. Module scopes and imports determine how names are shared across files.
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ```text
 project/
@@ -471,113 +471,113 @@ project/
   main.dsl
 ```
 
-Tệp `sales.dsl` có thể export `Customer`; `billing.dsl` import kiểu đó để khai báo `Invoice`; `main.dsl` import các module cần thiết để kết hợp quy trình.
+The file `sales.dsl` may export `Customer`; `billing.dsl` imports that type to declare `Invoice`; `main.dsl` imports the required modules to assemble the workflow.
 
-Bộ nạp module cần xác định:
+The module loader must determine:
 
-- Cách tìm tệp module và cách định danh module.
-- Tên export có thể được import trực tiếp hay phải dùng qualified name.
-- Cách xử lý import trùng hoặc alias trùng.
-- Cách phát hiện module không tồn tại.
-- Cách xử lý phụ thuộc vòng.
-- Thứ tự phân tích và phân giải tên giữa các module.
-- Quy tắc visibility và re-export.
+- How to locate module files and how to identify modules.
+- Whether exported names can be imported directly or require qualified names.
+- How to handle duplicate imports or duplicate aliases.
+- How to detect missing modules.
+- How to handle circular dependencies.
+- The order of parsing and name resolution across modules.
+- Visibility and re-export rules.
 
-Không nên phụ thuộc vào thứ tự duyệt tệp của hệ điều hành hoặc thứ tự tình cờ mà người dùng mở tệp. Kết quả phân giải cần xác định từ các khai báo và quan hệ import được mô tả trong dự án.
+Resolution should not depend on the operating system's file traversal order or the accidental order in which a user opens files. Resolution results must be deterministic from the declarations and import relationships described in the project.
 
-## 17. Tên động và truy cập theo chuỗi
+## 17. Dynamic Names and String-Based Access
 
-Một số DSL cho phép truy cập tên được xác định tại runtime, ví dụ:
+Some DSLs allow accessing names determined at runtime, for example:
 
 ```text
 fieldName = input.selectedField
 value = record[fieldName]
 ```
 
-Truy cập `record[fieldName]` khác với truy cập tĩnh `record.total`: tên trường chỉ được biết khi chạy. Điều này làm giảm khả năng kiểm tra tĩnh và có thể tạo lỗi nếu trường không tồn tại.
+Accessing `record[fieldName]` differs from static access `record.total`: the field name is known only at runtime. This reduces static checking capability and can cause errors if the field does not exist.
 
-Nếu DSL hỗ trợ tên động, nên giới hạn nơi được phép dùng, xác định hành vi khi không tìm thấy trường và cung cấp API hoặc hàm kiểm tra an toàn. Với các trường quan trọng, truy cập tĩnh thường tốt hơn vì parser và semantic analyzer có thể xác nhận tên cùng kiểu trước khi chạy.
+If the DSL supports dynamic names, where they are permitted should be restricted, behavior when a field is not found must be defined, and safe checking APIs or functions should be provided. For important fields, static access is generally better because the parser and semantic analyzer can verify both the name and type before execution.
 
-Tên động cũng cần được kiểm soát khi có quyền truy cập dữ liệu. Không nên cho phép chuỗi do người dùng nhập tự động truy cập mọi thuộc tính hoặc tài nguyên nội bộ nếu DSL không có chính sách cho phép rõ ràng.
+Dynamic names must also be controlled when data access permissions are involved. User-supplied strings should not automatically be allowed to access all internal properties or resources unless the DSL has an explicit allowance policy.
 
-## 18. Thông báo lỗi phân giải tên
+## 18. Name Resolution Error Messages
 
-Khi không tìm thấy tên, thông báo nên giúp người viết xác định nguyên nhân và cách sửa.
+When a name is not found, the message should help the author determine the cause and how to fix it.
 
-Ví dụ không hữu ích:
+Unhelpful example:
 
 ```text
 Unknown symbol
 ```
 
-Thông báo tốt hơn:
+Better message:
 
 ```text
-Không tìm thấy task "test" trong workflow "release".
-Tham chiếu xuất hiện tại dòng 8, cột 22.
-Các task hiện có: "compile", "package".
+Task "test" not found in workflow "release".
+Reference occurs at line 8, column 22.
+Available tasks: "compile", "package".
 ```
 
-Các trường hợp lỗi thường gặp:
+Common error cases:
 
-- Tên chưa được khai báo.
-- Tên nằm ngoài phạm vi hiện tại.
-- Tên không được export hoặc không có quyền truy cập.
-- Import trỏ đến module không tồn tại.
-- Alias hoặc tên đầy đủ không hợp lệ.
-- Có nhiều khai báo cùng tên gây mơ hồ.
-- Khai báo bị shadowing ngoài ý muốn.
-- Tên tồn tại nhưng sai loại, ví dụ dùng tên biến ở vị trí cần kiểu.
+- Undeclared name.
+- Name outside the current scope.
+- Name not exported or lacking access permission.
+- Import pointing to a non-existent module.
+- Invalid alias or qualified name.
+- Multiple declarations with the same name causing ambiguity.
+- Unintentional declaration shadowing.
+- Name exists but has the wrong kind, such as using a variable name where a type is required.
 
-Thông báo nên gắn với vị trí tham chiếu và, khi hữu ích, vị trí khai báo. Nếu có các tên gần giống, hệ thống có thể gợi ý tên phù hợp, nhưng không nên tự sửa nếu việc thay đổi có thể làm chương trình mang ý nghĩa khác.
+Messages should attach to the reference location and, when helpful, the declaration location. If similar names exist, the system can suggest matching names, but should not auto-fix if the change could give the program a different meaning.
 
-## 19. Phạm vi tên và bảo mật
+## 19. Name Scope and Security
 
-Phạm vi tên giúp tổ chức khả năng nhìn thấy khai báo, nhưng không phải cơ chế bảo mật đầy đủ. Một khai báo `private` có thể không xuất hiện trong giao diện DSL, nhưng nếu runtime vẫn cho phép gọi API bên ngoài không giới hạn thì dữ liệu vẫn có thể bị truy cập.
+Name scope organizes declaration visibility, but it is not a complete security mechanism. A `private` declaration may not appear in the DSL interface, yet if the runtime still allows unrestricted external API calls, data can still be accessed.
 
-Khi DSL cho phép tham chiếu tài nguyên như file, database, secret hoặc service, cần tách:
+When a DSL allows referencing resources such as files, databases, secrets, or services, separate:
 
-- **Name visibility:** tên có được phân giải từ vị trí hiện tại hay không.
-- **Authorization:** người dùng hoặc tiến trình có quyền thực hiện hành động trên tài nguyên hay không.
-- **Capability:** môi trường thực thi có cung cấp quyền hoặc đối tượng cần thiết hay không.
+- **Name visibility:** whether a name can be resolved from the current location.
+- **Authorization:** whether the user or process has permission to perform the action on the resource.
+- **Capability:** whether the execution environment provides the necessary permission or object.
 
-Ví dụ, tên `productionDatabase` có thể được import vào một module, nhưng runtime vẫn cần xác thực người thực thi có quyền truy cập cơ sở dữ liệu production. Không nên xem việc tên phân giải thành công là bằng chứng thao tác được phép.
+For example, the name `productionDatabase` can be imported into a module, yet the runtime still needs to verify that the executor has permission to access the production database. Successful name resolution should not be treated as proof that an operation is authorized.
 
-## 20. Nguyên tắc thiết kế phạm vi tên
+## 20. Design Principles for Name Scope
 
-Một DSL dễ hiểu nên có quy tắc phạm vi nhất quán và có thể giải thích. Những nguyên tắc sau thường hữu ích:
+An understandable DSL should have consistent and explainable scoping rules. The following principles are often helpful:
 
-- **Ưu tiên lexical scope:** nếu không có yêu cầu đặc biệt, phạm vi theo cấu trúc văn bản dễ phân tích và dự đoán.
-- **Giới hạn phạm vi toàn cục:** gom tên liên quan vào module hoặc namespace.
-- **Định nghĩa shadowing rõ ràng:** cho phép, cấm hoặc cảnh báo theo một chính sách thống nhất.
-- **Phân biệt khai báo trùng và shadowing:** hai lỗi này cần thông báo khác nhau.
-- **Dùng qualified name khi cần:** giải quyết xung đột giữa các module và kiểu cùng tên.
-- **Công bố quy tắc import/export:** xác định tên nào được chia sẻ và cách alias hoạt động.
-- **Quy định forward reference:** xác định loại khai báo nào có thể được tham chiếu trước.
-- **Tách tên thuộc tính khỏi tên biến:** tra cứu thuộc tính theo kiểu của đối tượng.
-- **Giữ thông tin nguồn:** liên kết symbol với vị trí khai báo và vị trí tham chiếu để hỗ trợ IDE và chẩn đoán.
-- **Không nhầm phạm vi với quyền:** kiểm tra authorization ở runtime đối với tài nguyên nhạy cảm.
-- **Bảo đảm kết quả xác định:** cùng một dự án và cùng phiên bản phải tạo cùng kết quả phân giải, không phụ thuộc thứ tự tải ngẫu nhiên.
+- **Prefer lexical scope:** unless there are special requirements, text-structured scoping is easy to analyze and predict.
+- **Limit global scope:** group related names into modules or namespaces.
+- **Define shadowing clearly:** allow, forbid, or warn according to a consistent policy.
+- **Distinguish duplicate declarations from shadowing:** these two errors need different messages.
+- **Use qualified names when needed:** resolve conflicts between modules and same-named types.
+- **Publish import/export rules:** define which names are shared and how aliases behave.
+- **Specify forward references:** define which kinds of declarations can be referenced ahead of their definition.
+- **Separate property names from variable names:** look up properties according to the object's type.
+- **Preserve source information:** link symbols with declaration and reference locations to support IDE features and diagnostics.
+- **Do not confuse scope with permissions:** check authorization at runtime for sensitive resources.
+- **Ensure deterministic results:** the same project and same version must produce identical resolution results, independent of arbitrary load order.
 
-## 21. Quy trình xây dựng bộ phân giải tên
+## 21. Process for Building a Name Resolver
 
-Có thể triển khai name resolution theo các bước:
+Name resolution can be implemented in the following steps:
 
-1. **Tạo cấu trúc phạm vi:** xây dựng scope cho chương trình, module, khối, hàm và cấu trúc miền.
-2. **Thu thập khai báo:** ghi nhận tên, loại symbol, kiểu, visibility và vị trí nguồn.
-3. **Kiểm tra khai báo trùng:** phát hiện xung đột trong cùng phạm vi theo chính sách DSL.
-4. **Thiết lập quan hệ phạm vi:** liên kết phạm vi con với phạm vi cha, module với namespace và import với module được nhập.
-5. **Phân giải tham chiếu:** tìm tên theo thứ tự tra cứu đã định nghĩa.
-6. **Xử lý shadowing và qualified name:** chọn khai báo phù hợp hoặc báo mơ hồ.
-7. **Kiểm tra loại symbol và kiểu:** xác nhận tên được dùng đúng ngữ cảnh.
-8. **Ghi liên kết vào AST/mô hình:** tham chiếu được liên kết với symbol hoặc đối tượng miền cụ thể.
-9. **Phát sinh chẩn đoán:** báo lỗi tại vị trí nguồn và cung cấp thông tin khai báo liên quan.
+1. **Create scope structures:** build scopes for the program, modules, blocks, functions, and domain constructs.
+2. **Collect declarations:** record name, symbol kind, type, visibility, and source location.
+3. **Check duplicate declarations:** detect conflicts within the same scope according to DSL policy.
+4. **Establish scope relationships:** link child scopes to parent scopes, modules to namespaces, and imports to imported modules.
+5. **Resolve references:** search names according to the defined lookup order.
+6. **Handle shadowing and qualified names:** select the appropriate declaration or report ambiguity.
+7. **Check symbol kind and type:** confirm the name is used in the right context.
+8. **Record bindings in the AST/model:** references are linked to concrete symbols or domain objects.
+9. **Emit diagnostics:** report errors at source locations and provide related declaration information.
 
-Một số DSL cần hai lượt xử lý: lượt đầu thu thập tất cả khai báo trong module; lượt sau phân giải tham chiếu. Cách này hỗ trợ forward reference. DSL đơn giản có thể phân giải ngay khi đọc tuần tự nếu quy tắc yêu cầu khai báo trước khi dùng.
+Some DSLs require two passes: the first pass collects all declarations in a module; the second pass resolves references. This approach supports forward references. Simpler DSLs can resolve immediately during sequential reading if the rules require declare-before-use.
 
-## 22. Ví dụ tổng hợp: phạm vi trong DSL triển khai
+## 22. Comprehensive Example: Scope in a Deployment DSL
 
-Xét một dự án triển khai có hằng số toàn cục, module và workflow:
+Consider a deployment project with a global constant, a module, and a workflow:
 
 ```text
 const DEFAULT_REGION = "asia"
@@ -601,33 +601,33 @@ module deployment {
 }
 ```
 
-Nếu DSL dùng lexical scope và cho phép shadowing:
+If the DSL uses lexical scope and allows shadowing:
 
-- `DEFAULT_REGION` được tìm ở phạm vi toàn cục.
-- `DEFAULT_TIMEOUT` được tìm trong module `deployment` từ các cấu trúc con.
-- `region` ở workflow có giá trị mặc định `"asia"`.
-- `region` ở task `publish` che khuất `region` của workflow trong phạm vi task đó.
-- `targetRegion` trong task `publish` tham chiếu đến `region` cục bộ, tức `"europe"`.
-- `"compile"` trong `depends_on` được phân giải thành task `compile` trong cùng workflow.
+- `DEFAULT_REGION` is found in the global scope.
+- `DEFAULT_TIMEOUT` is found in the `deployment` module from child constructs.
+- `region` in the workflow has the default value `"asia"`.
+- `region` in the `publish` task shadows the workflow's `region` within that task's scope.
+- `targetRegion` in the `publish` task references the local `region`, namely `"europe"`.
+- `"compile"` in `depends_on` resolves to the `compile` task in the same workflow.
 
-Nếu một module khác muốn sử dụng `DEFAULT_TIMEOUT`, nó cần import module `deployment` và chỉ được truy cập tên nếu khai báo đó được export. Việc truy cập thành công vẫn không tự cấp quyền triển khai tài nguyên production; runtime phải kiểm tra quyền riêng.
+If another module wants to use `DEFAULT_TIMEOUT`, it needs to import the `deployment` module and can only access the name if that declaration is exported. Successful access still does not automatically grant permission to deploy production resources; the runtime must check permissions separately.
 
-## 23. Kiểm thử phạm vi và phân giải tên
+## 23. Testing Scope and Name Resolution
 
-Bộ kiểm thử cần xác nhận cả trường hợp hợp lệ và lỗi:
+The test suite should verify both valid cases and error cases:
 
-- Tên trong phạm vi hiện tại được ưu tiên hơn tên ở phạm vi cha.
-- Tên ở phạm vi cha được tìm thấy khi không có khai báo cục bộ.
-- Tên ở phạm vi con không bị nhìn thấy từ phạm vi bên ngoài.
-- Khai báo trùng trong cùng phạm vi được xử lý theo chính sách.
-- Shadowing được cho phép, cảnh báo hoặc từ chối đúng như đặc tả.
-- Qualified name trỏ đến đúng module và symbol.
-- Import và alias không tạo xung đột ngoài dự kiến.
-- Forward reference hoạt động đúng với các loại khai báo được hỗ trợ.
-- Tên thuộc tính được kiểm tra theo kiểu đối tượng.
-- Tên không tồn tại hoặc sai visibility tạo thông báo có vị trí rõ ràng.
-- Kết quả không thay đổi khi thứ tự nạp module không liên quan thay đổi.
+- A name in the current scope takes precedence over a name in a parent scope.
+- A name in a parent scope is found when there is no local declaration.
+- A name in a child scope is not visible from an outer scope.
+- Duplicate declarations in the same scope are handled according to policy.
+- Shadowing is allowed, warned, or rejected as specified.
+- Qualified names point to the correct module and symbol.
+- Imports and aliases do not create unexpected conflicts.
+- Forward references work properly for supported declaration kinds.
+- Property names are checked against the object's type.
+- Missing names or incorrect visibility produce messages with clear locations.
+- Results do not change when the loading order of unrelated modules changes.
 
-Ngoài kiểm thử đơn vị cho symbol table, nên có kiểm thử tích hợp trên tài liệu DSL hoàn chỉnh. Các ví dụ này giúp xác nhận parser, name resolver, semantic analyzer và IDE dùng chung quy tắc phạm vi.
+In addition to unit tests for the symbol table, there should be integration tests on complete DSL documents. These examples help confirm that the parser, name resolver, semantic analyzer, and IDE share the same scoping rules.
 
-Phạm vi tên xác định nơi một khai báo có thể được nhìn thấy và cách một lần sử dụng tên được liên kết với khai báo đó. Khi DSL quy định rõ phạm vi toàn cục, module, khối và miền; cách tra cứu qua phạm vi cha; shadowing; namespace; import/export và forward reference, quá trình phân giải tên trở nên xác định và dễ giải thích. Kết hợp symbol table với thông tin nguồn và kiểm tra kiểu giúp DSL phát hiện lỗi sớm, hỗ trợ công cụ phát triển và giữ cho các tham chiếu trong mô hình miền nhất quán.
+Name scope determines where a declaration can be seen and how a name usage is bound to that declaration. When a DSL clearly defines global, module, block, and domain scopes; parent-scope lookup; shadowing; namespaces; import/export; and forward references, name resolution becomes deterministic and explainable. Combining a symbol table with source information and type checking helps a DSL catch errors early, support developer tooling, and keep references within the domain model consistent.

@@ -1,66 +1,66 @@
-# Client không được dùng lỗi để bỏ qua kiểm soát
+# Clients Must Not Use Errors to Bypass Controls
 
-API trả lỗi khi request không thể được xử lý, nhưng cách client phản ứng với lỗi cũng có thể tạo ra lỗ hổng. Ví dụ, một ứng dụng nhận `403 Forbidden` rồi tự gọi endpoint legacy ít bảo vệ hơn; nhận timeout từ authorization service rồi mặc định cho phép thao tác; hoặc nhận lỗi validation rồi gửi lại payload đã bỏ field kiểm soát. Khi hệ thống dựa vào việc client sẽ dừng đúng lúc, attacker có thể sửa client, gọi API trực tiếp hoặc giả lập một luồng xử lý khác để bỏ qua kiểm soát.
+APIs return errors when a request cannot be processed, yet how a client reacts to errors can also introduce vulnerabilities. For example, an application receives `403 Forbidden` and automatically calls a less-protected legacy endpoint; encounters a timeout from the authorization service and defaults to allowing the operation; or receives a validation error and resends the payload with the controlled field removed. When a system relies on the client stopping at the right moment, an attacker can modify the client, call the API directly, or simulate an alternate execution flow to bypass controls.
 
-Nguyên tắc cốt lõi là **server phải tự thực thi mọi kiểm soát bảo mật ở mỗi request và mỗi side effect**. Client có thể hiển thị thông báo, yêu cầu đăng nhập lại, hướng dẫn sửa dữ liệu hoặc retry một thao tác an toàn. Client không phải ranh giới tin cậy để quyết định caller có quyền hay không. Một lỗi, một response bị thiếu hoặc một dependency không phản hồi không được biến thành lý do để server mặc định cho phép hành động.
+The core principle is that **the server must independently enforce every security control on every request and every side effect**. Clients can display messages, prompt for re-authentication, guide input fixes, or retry safe operations. The client is not a trust boundary deciding whether the caller has permissions. An error, a missing response, or an unresponsive dependency must never become a reason for the server to allow an action by default.
 
-Trong phạm vi `SECURITY_API_SECURITY`, lỗi API cần được thiết kế theo endpoint, object và luồng nghiệp vụ. Cần phân biệt lỗi authentication, authorization, validation, conflict, quota và lỗi hạ tầng; đồng thời bảo đảm mọi nhánh xử lý, fallback, retry và phục hồi đều giữ nguyên invariant bảo mật.
+Within `SECURITY_API_SECURITY`, API errors must be designed across endpoints, objects, and business workflows. Authentication, authorization, validation, conflict, quota, and infrastructure errors must be distinguished; simultaneously, every execution path, fallback, retry, and recovery must uphold security invariants.
 
-## 1. Vì sao error handling có thể trở thành đường bypass?
+## 1. Why Can Error Handling Become a Bypass Path?
 
-Lỗi thường xảy ra ở ranh giới giữa nhiều thành phần: frontend, API gateway, authentication service, authorization service, database, message broker và downstream API. Nếu một thành phần hiểu lỗi theo cách khác, hệ thống có thể chuyển sang một đường xử lý yếu hơn.
+Errors often occur at boundaries between multiple components: frontends, API gateways, authentication services, authorization services, databases, message brokers, and downstream APIs. If one component interprets an error differently, the system may fall into a weaker processing path.
 
-Các tình huống điển hình:
+Typical scenarios:
 
-- Client nhận `403` rồi gọi endpoint cũ hoặc endpoint dự phòng không kiểm tra cùng permission.
-- Authorization service timeout; API coi không có câu trả lời là không có lệnh cấm và cho phép request.
-- Token introspection lỗi; gateway bỏ qua bước kiểm tra để giữ availability.
-- Validation service không phản hồi; backend bỏ qua validation hoặc dùng dữ liệu mặc định quá rộng.
-- Rate limiter lỗi; API tiếp tục cho phép mọi request và làm cạn tài nguyên.
-- API trả `404` cho object ngoài tenant; client dùng endpoint search/export khác để tìm dữ liệu đó.
-- Client hiểu `401` và `403` giống nhau, tự refresh token hoặc chuyển sang anonymous mode rồi tiếp tục thao tác.
-- Lỗi parse response khiến client bỏ qua kiểm tra trạng thái và vẫn hiển thị hoặc thực hiện bước tiếp theo.
-- Retry không giới hạn làm request có side effect được thực hiện nhiều lần.
-- GraphQL trả HTTP `200` kèm `errors`; client chỉ nhìn status và xử lý partial data như thành công hoàn toàn.
+- The client receives `403` and calls an older or fallback endpoint that does not check the same permission.
+- The authorization service times out; the API treats the absence of a response as no denial and allows the request.
+- Token introspection fails; the gateway skips the check to preserve availability.
+- The validation service is unresponsive; the backend skips validation or falls back to overly permissive defaults.
+- The rate limiter fails; the API continues allowing all requests and exhausts resources.
+- The API returns `404` for a cross-tenant object; the client uses another search/export endpoint to locate that data.
+- The client treats `401` and `403` identically, refreshes tokens automatically, or switches to anonymous mode and continues the operation.
+- Response parsing errors cause the client to skip status checks and still display or proceed to the next step.
+- Unbounded retries cause requests with side effects to execute multiple times.
+- GraphQL returns HTTP `200` with `errors`; the client only checks HTTP status and treats partial data as complete success.
 
-Trong các trường hợp này, vấn đề không nằm ở việc có trả lỗi hay không. Vấn đề là một nhánh lỗi đã làm mất một kiểm soát mà nhánh thành công vẫn phải tuân thủ.
+In these cases, the issue is not whether an error was returned. The issue is that an error branch dropped a control that the success branch is required to enforce.
 
-## 2. Server là nơi có thẩm quyền quyết định
+## 2. The Server Is the Authoritative Decision Point
 
-Client không thể là điểm thực thi cuối cùng cho authentication, authorization, tenant isolation hoặc business invariant. Người dùng có thể sửa JavaScript, thay mobile binary, gửi request bằng curl, gọi API từ script hoặc bỏ qua giao diện hoàn toàn.
+The client cannot be the final enforcement point for authentication, authorization, tenant isolation, or business invariants. Users can modify JavaScript, patch mobile binaries, send requests with curl, invoke APIs from scripts, or bypass the UI entirely.
 
-Server cần tự kiểm tra tối thiểu:
+At a minimum, the server must independently verify:
 
-1. Credential có hợp lệ, đúng issuer/audience và chưa hết hạn hoặc bị thu hồi không?
-2. Principal đã xác thực có được phép gọi function/action này không?
-3. Object có thuộc tenant và phạm vi dữ liệu của principal không?
-4. Field được đọc hoặc cập nhật có nằm trong quyền được cấp không?
-5. Input có hợp lệ và thỏa business rule không?
-6. Trạng thái hiện tại có cho phép side effect không?
-7. Quota, concurrency và các giới hạn tài nguyên có còn đủ không?
-8. Nếu dependency phục vụ quyết định bảo mật bị lỗi, hành động có được dừng an toàn không?
+1. Are credentials valid, from the right issuer/audience, and neither expired nor revoked?
+2. Is the authenticated principal permitted to invoke this function/action?
+3. Does the object belong to the principal's tenant and data scope?
+4. Are the fields being read or updated within granted permissions?
+5. Is the input valid and compliant with business rules?
+6. Does the current state permit the side effect?
+7. Are quotas, concurrency, and resource limits still within bounds?
+8. If a dependency serving security decisions fails, is the action safely halted?
 
-Việc client ẩn nút, disable form hoặc hiển thị “Access denied” chỉ cải thiện trải nghiệm. Endpoint vẫn phải kiểm tra quyền khi request đến. Tương tự, client không thể tự biến một response lỗi thành bằng chứng rằng thao tác đã được chấp nhận.
+Hiding buttons, disabling forms, or showing "Access denied" on the client only improves UX. Endpoints must still verify permissions when requests arrive. Similarly, clients cannot turn an error response into proof that an operation was accepted.
 
-### 2.1. Kiểm tra tại mọi entry point
+### 2.1. Checking at Every Entry Point
 
-Nếu cùng một nghiệp vụ có REST endpoint, GraphQL resolver, message consumer, admin route và background job, mỗi entry point phải đi qua policy tương đương. Không được bảo vệ endpoint chính nhưng để endpoint export, batch, legacy hoặc worker tin rằng request đã được kiểm tra ở client.
+If the same business capability has a REST endpoint, GraphQL resolver, message consumer, admin route, and background job, every entry point must pass through an equivalent policy. Never protect the main endpoint while letting export, batch, legacy, or worker endpoints assume the request was already checked on the client.
 
-Đối với service-to-service, caller identity và delegation context phải được xác minh ở service nhận. Không tin một header như `X-User-Role`, `X-Tenant-Id` hoặc `X-Authorization-Result` nếu nó không được tạo và bảo vệ qua một trust channel đã xác định.
+For service-to-service calls, caller identity and delegation context must be verified at the receiving service. Do not trust headers like `X-User-Role`, `X-Tenant-Id`, or `X-Authorization-Result` unless created and protected over an established trust channel.
 
-## 3. Fail-open và fail-closed
+## 3. Fail-Open and Fail-Closed
 
-Khi một thành phần cần thiết để ra quyết định bị lỗi, hệ thống phải có policy rõ ràng. Hai cách xử lý thường được gọi là fail-open và fail-closed.
+When a component required for decision-making fails, the system must have an explicit policy. Two common modes are fail-open and fail-closed.
 
-| Cách xử lý | Hành vi | Rủi ro/chỗ dùng phù hợp |
+| Handling | Behavior | Risk / appropriate usage |
 |---|---|---|
-| Fail-open | Cho phép tiếp tục khi dependency không trả lời | Có thể bỏ qua kiểm soát; chỉ cân nhắc cho chức năng không nhạy cảm với fallback giới hạn rõ |
-| Fail-closed | Từ chối hoặc tạm dừng khi không thể xác minh | Bảo vệ quyền và dữ liệu; có thể giảm availability |
-| Safe degraded mode | Chỉ cho phép tập hành động đã chứng minh an toàn khi dependency lỗi | Cần thiết kế và test kỹ; không được biến thành bypass tổng quát |
+| Fail-open | Allow continuation when dependency fails to respond | Can bypass controls; consider only for non-sensitive functions with clearly bounded fallbacks |
+| Fail-closed | Deny or halt when verification is impossible | Protects permissions and data; may reduce availability |
+| Safe degraded mode | Allow only a proven-safe subset of actions when dependency fails | Requires careful design and testing; must never become a blanket bypass |
 
-Với authorization, token verification, tenant isolation, signature verification và quyết định có side effect nhạy cảm, mặc định phải fail-closed. Nếu không thể xác định caller có quyền, không thực hiện hành động.
+For authorization, token verification, tenant isolation, signature verification, and decisions with sensitive side effects, fail-closed must be the default. If caller authorization cannot be determined, do not execute the action.
 
-Ví dụ:
+Example:
 
 ```java
 AuthorizationDecision decision;
@@ -78,36 +78,36 @@ if (!decision.isAllowed()) {
 performSensitiveOperation();
 ```
 
-Đoạn code chỉ minh họa nguyên tắc: dependency không trả quyết định không đồng nghĩa `allowed=true`. Tùy hợp đồng API, lỗi dependency có thể được trả dưới dạng `503 Service Unavailable`, còn quyết định deny rõ ràng thường là `403` hoặc `404` theo chính sách che giấu object.
+This snippet illustrates the principle: a dependency failing to return a decision does not mean `allowed=true`. Depending on the API contract, dependency failures can be returned as `503 Service Unavailable`, while explicit deny decisions are typically `403` or `404` per object concealment policy.
 
-### 3.1. Safe degraded mode cần có ranh giới
+### 3.1. Safe Degraded Mode Requires Boundaries
 
-Một số chức năng có thể tiếp tục ở chế độ giới hạn khi dependency không khả dụng. Ví dụ, trang đọc dữ liệu public có thể dùng cache đã được xác định là public; dashboard không nhạy cảm có thể hiển thị dữ liệu stale kèm nhãn thời gian. Nhưng không dùng cache cũ để quyết định quyền trên dữ liệu riêng tư nếu cache không có cơ chế thu hồi và freshness phù hợp.
+Some functions can continue in a limited mode when dependencies are unavailable. For example, public read pages can serve caches explicitly marked public; non-sensitive dashboards can show stale data with a timestamp label. However, never use stale caches to make permission decisions on private data if the cache lacks proper revocation and freshness mechanisms.
 
-Một safe degraded mode phải nêu rõ:
+A safe degraded mode must explicitly define:
 
-- Action nào được tiếp tục và action nào bị dừng.
-- Dữ liệu nào được dùng, độ cũ tối đa và cách cô lập tenant.
-- Có cho phép side effect không.
-- Khi nào quay lại chế độ bình thường.
-- Ai có quyền bật/tắt và mọi thay đổi có được audit không.
-- Giới hạn rate/concurrency trong lúc degraded.
+- Which actions continue and which actions are halted.
+- Which data is used, maximum staleness, and tenant isolation guarantees.
+- Whether side effects are permitted.
+- When normal mode resumes.
+- Who has authority to enable/disable it and whether all changes are audited.
+- Rate/concurrency limits while degraded.
 
-Không dùng cờ cấu hình chung kiểu `ignoreAuthorizationErrors=true` hoặc `skipValidationOnFailure=true` để giữ toàn bộ API hoạt động.
+Never use blanket configuration flags like `ignoreAuthorizationErrors=true` or `skipValidationOnFailure=true` just to keep the entire API running.
 
-## 4. Không dùng client fallback để né 401/403
+## 4. Do Not Use Client Fallbacks to Evade 401/403
 
-`401 Unauthorized` và `403 Forbidden` có ý nghĩa khác nhau theo HTTP:
+`401 Unauthorized` and `403 Forbidden` have distinct meanings in HTTP:
 
-- `401` thường chỉ ra request thiếu credential hợp lệ hoặc credential không được chấp nhận; server thường kèm challenge phù hợp.
-- `403` chỉ ra server hiểu request nhưng từ chối hành động theo policy hiện tại.
-- `404` đôi khi được dùng thay cho `403` để không tiết lộ object có tồn tại hay không.
+- `401` usually indicates missing or rejected valid credentials; the server typically includes an appropriate challenge.
+- `403` indicates the server understood the request yet denies the action under current policy.
+- `404` is sometimes used instead of `403` to avoid disclosing whether an object exists.
 
-Client có thể xử lý `401` bằng cách yêu cầu đăng nhập hoặc thực hiện một lần refresh token theo flow đã thiết kế. Khi refresh thất bại, client phải dừng và yêu cầu người dùng xác thực lại. Client không được bỏ token rồi gửi lại cùng thao tác ở chế độ anonymous nếu thao tác đó cần xác thực.
+Clients can handle `401` by prompting for login or executing a single designed token refresh flow. When refresh fails, the client must stop and require the user to re-authenticate. Clients must never drop the token and resend the same operation anonymously if that operation requires authentication.
 
-Với `403`, refresh token thường không giải quyết vấn đề vì caller đã được xác thực nhưng thiếu quyền. Client nên hiển thị thông báo phù hợp hoặc hướng dẫn yêu cầu quyền. Không tự động gọi endpoint legacy, đổi user context, dùng API key dự phòng hoặc thử một role rộng hơn.
+For `403`, refreshing tokens usually does not resolve the issue because the caller is already authenticated yet lacks permission. Clients should show an appropriate message or guidance to request permissions. Do not automatically call legacy endpoints, switch user context, use fallback API keys, or try a broader role.
 
-Ví dụ logic client an toàn:
+Safe client logic example:
 
 ```javascript
 async function updateOrder(orderId, body) {
@@ -130,60 +130,60 @@ async function updateOrder(orderId, body) {
 }
 ```
 
-Đây chỉ là xử lý trải nghiệm phía client. Server vẫn phải kiểm tra token, permission và object scope. Không đưa logic authorization vào client rồi coi đoạn code này là lớp bảo vệ.
+This is purely client-side UX handling. The server must still verify tokens, permissions, and object scope. Never place authorization logic on the client and treat code like this as a protection layer.
 
-## 5. Không biến lỗi dependency thành quyền mặc định
+## 5. Do Not Turn Dependency Errors into Default Permissions
 
-Các dependency có thể tham gia quyết định bảo mật:
+Dependencies that may participate in security decisions include:
 
-- Authorization/policy decision point.
-- Token introspection hoặc key/JWKS retrieval.
-- Tenant/account status service.
-- Fraud/risk engine.
-- Consent/approval service.
-- Signature/key registry cho webhook.
-- Quota/rate-limit service.
-- Schema/validation service hoặc service xác minh dữ liệu ngoài.
+- Authorization/policy decision points.
+- Token introspection or key/JWKS retrieval.
+- Tenant/account status services.
+- Fraud/risk engines.
+- Consent/approval services.
+- Signature/key registries for webhooks.
+- Quota/rate-limit services.
+- Schema/validation services or external verification services.
 
-Với mỗi dependency, xác định lỗi nào là deny, lỗi nào có thể retry, lỗi nào được dùng cache và cache có thể stale tối đa bao lâu.
+For each dependency, define which errors deny, which can be retried, which may use caches, and maximum allowed cache staleness.
 
-| Dependency | Khi không khả dụng | Hành vi an toàn tham khảo |
+| Dependency | When unavailable | Reference safe behavior |
 |---|---|---|
-| Token verifier/introspection | Không xác minh được token | Không chấp nhận token chưa xác minh; có thể dùng local verification nếu trust/key còn hợp lệ |
-| Authorization service | Không có quyết định quyền | Từ chối hoặc trả `503`; không mặc định allow |
-| Tenant status/entitlement | Không biết tenant có bị khóa không | Dừng action nhạy cảm; cache chỉ dùng nếu policy freshness cho phép |
-| Fraud/risk engine | Không có risk decision | Áp policy dự phòng đã phê duyệt; không tự động bỏ step-up cho giao dịch rủi ro cao |
-| Rate limiter | Không kiểm tra được quota | Dùng emergency cap cục bộ hoặc từ chối action tốn chi phí; không mở vô hạn |
-| Signature key registry | Không lấy được key cần xác minh | Không xử lý webhook/message chưa xác minh |
-| Audit sink | Không ghi được audit event bắt buộc | Với action nhạy cảm, có thể dừng trước commit hoặc dùng durable local outbox |
+| Token verifier/introspection | Cannot verify token | Do not accept unverified tokens; local verification allowed if trust/keys remain valid |
+| Authorization service | No permission decision | Deny or return `503`; never allow by default |
+| Tenant status/entitlement | Unknown if tenant is locked | Halt sensitive actions; use cache only if freshness policy permits |
+| Fraud/risk engine | No risk decision | Apply approved fallback policy; do not auto-skip step-up for high-risk transactions |
+| Rate limiter | Cannot check quota | Apply local emergency cap or reject expensive actions; do not open indefinitely |
+| Signature key registry | Cannot fetch verification key | Do not process unverified webhooks/messages |
+| Audit sink | Cannot write mandatory audit event | For sensitive actions, halt before commit or use a durable local outbox |
 
-Không phải mọi dependency đều cần fail-closed tuyệt đối. Điều quan trọng là phân loại theo tác động: nếu lỗi có thể làm lộ dữ liệu, cấp quyền hoặc tạo side effect không thể đảo ngược, phải dừng hoặc dùng cơ chế dự phòng đã chứng minh an toàn.
+Not every dependency requires strict fail-closed behavior. What matters is classifying by impact: if a failure can leak data, grant unauthorized permissions, or cause irreversible side effects, halt or use a proven-safe fallback mechanism.
 
-### 5.1. Cache authorization decision
+### 5.1. Caching Authorization Decisions
 
-Cache có thể giảm latency nhưng cũng làm quyết định cũ tiếp tục hiệu lực sau khi quyền bị thu hồi. Cần xác định key cache gồm principal, action, resource, tenant và policy version phù hợp; TTL ngắn theo rủi ro; invalidation khi role/permission thay đổi; và hành vi khi cache miss hoặc backend lỗi.
+Caching can reduce latency, yet also allows stale decisions to remain active after permissions are revoked. Define cache keys containing principal, action, resource, tenant, and policy version appropriately; keep TTLs short relative to risk; invalidate when roles/permissions change; and define behavior on cache misses or backend errors.
 
-Không dùng một cache key chỉ gồm `userId` cho mọi object. Không để decision `ALLOW` của resource A được tái sử dụng cho resource B. Với action nhạy cảm, cần kiểm tra lại quyền gần thời điểm side effect và xử lý race condition khi quyền bị thu hồi.
+Do not use a cache key containing only `userId` across all objects. Never let an `ALLOW` decision for resource A be reused for resource B. For sensitive actions, re-verify permissions close to the side effect and handle race conditions when permissions are revoked.
 
-### 5.2. Local token verification không phải bypass
+### 5.2. Local Token Verification Is Not a Bypass
 
-Nếu introspection service tạm lỗi, một resource server có thể xác minh JWT cục bộ khi có signing key tin cậy, kiểm tra thuật toán, issuer, audience, expiry và các claim bắt buộc. Đây là một cơ chế xác minh khác đã được thiết kế trước, không phải bỏ qua authentication. Với opaque token không thể xác minh cục bộ, không tự coi token là hợp lệ chỉ vì introspection timeout.
+If the introspection service is temporarily failing, a resource server can verify JWTs locally when it holds trusted signing keys, validating algorithm, issuer, audience, expiry, and required claims. This is a pre-designed alternate verification mechanism, not skipping authentication. For opaque tokens that cannot be verified locally, never assume a token is valid simply because introspection timed out.
 
-## 6. Validation error không có nghĩa bỏ qua validation
+## 6. Validation Errors Do Not Mean Skipping Validation
 
-Client không được diễn giải lỗi validation như chỉ dẫn để bỏ field bảo vệ hoặc gửi payload rộng hơn. Server phải validate mọi request độc lập với frontend.
+Clients must not interpret validation errors as cues to drop protective fields or send broader payloads. The server must validate every request independently of the frontend.
 
-Các lỗi dễ tạo bypass:
+Errors prone to creating bypasses:
 
-- Validation thất bại ở một field nên client bỏ toàn bộ field đó rồi gửi lại; field đó thực chất là `tenantId`, `ownerId` hoặc `role` do server quản lý.
-- Backend không parse được request nên fallback sang DTO/entity khác ít ràng buộc hơn.
-- Một version cũ chấp nhận field bị cấm trong version mới.
-- Lỗi kiểm tra object reference khiến code bỏ qua object authorization để tiếp tục cập nhật.
-- Validation service lỗi nên API nhận dữ liệu nguyên bản.
+- Validation fails on a field, so the client strips that field and resends; that field was actually server-managed `tenantId`, `ownerId`, or `role`.
+- The backend fails to parse the request and falls back to a less constrained DTO/entity.
+- An older version accepts fields prohibited in the newer version.
+- Object reference check errors cause code to skip object authorization and proceed with updates.
+- Validation service fails, so the API accepts raw data.
 
-Server nên dùng DTO allowlist, reject unknown/sensitive fields theo contract và kiểm tra business rule trước side effect. Nếu field không hợp lệ, trả public error code ổn định; không tự xóa field rồi tiếp tục thao tác nhạy cảm.
+The server should use DTO allowlists, reject unknown/sensitive fields per contract, and verify business rules prior to side effects. If a field is invalid, return a stable public error code; do not silently strip the field and proceed with sensitive operations.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 try {
@@ -194,7 +194,7 @@ try {
 service.update(request);
 ```
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```java
 Set<ConstraintViolation<UpdateRequest>> violations =
@@ -208,29 +208,29 @@ authorization.requireCanUpdate(actor, resource);
 service.update(request);
 ```
 
-Thứ tự cụ thể giữa validation và authorization có thể được điều chỉnh để tránh tiết lộ object ngoài quyền, nhưng cả hai phải hoàn tất trước side effect. Không được bắt exception rồi tiếp tục bằng input chưa được kiểm tra.
+The specific order between validation and authorization can be adjusted to avoid exposing out-of-scope objects, yet both must complete prior to side effects. Never catch an exception and continue processing unvalidated input.
 
-## 7. Error response không được trở thành oracle
+## 7. Error Responses Must Not Become Oracles
 
-Khác biệt về lỗi có thể tiết lộ account, object, tenant, permission hoặc trạng thái nội bộ. Attacker có thể dùng endpoint lỗi để dò dữ liệu rồi chọn đường bypass phù hợp.
+Discrepancies in errors can expose accounts, objects, tenants, permissions, or internal states. Attackers can use error endpoints to probe data and pick suitable bypass paths.
 
-Ví dụ:
+Examples:
 
-- `404 Order not found` cho ID không tồn tại nhưng `403 Order belongs to another tenant` cho ID có thật.
-- `EMAIL_NOT_REGISTERED` cho email chưa có account và `INVALID_PASSWORD` cho email tồn tại.
-- `API_KEY_REVOKED` khác `API_KEY_UNKNOWN`, giúp dò key prefix.
-- `Validation failed: internal field isAdmin is supported` tiết lộ model và field quyền.
-- Error response trả tên policy rule hoặc tên role khiến attacker điều chỉnh request.
+- `404 Order not found` for non-existent IDs, but `403 Order belongs to another tenant` for real IDs.
+- `EMAIL_NOT_REGISTERED` for unregistered emails and `INVALID_PASSWORD` for existing emails.
+- `API_KEY_REVOKED` distinct from `API_KEY_UNKNOWN`, aiding key prefix probing.
+- `Validation failed: internal field isAdmin is supported` exposes the model and permission fields.
+- Error responses returning policy rule names or role names allowing attackers to tune requests.
 
-Theo threat model, có thể dùng response masking để các trường hợp không nên phân biệt trả cùng status/code/message. Ví dụ object ngoài tenant có thể trả `404` giống object không tồn tại. Tuy nhiên, vẫn ghi reason chi tiết trong audit/log nội bộ có kiểm soát.
+Based on the threat model, response masking can return the same status/code/message for cases that should not be distinguishable. For example, cross-tenant objects can return `404` identically to non-existent objects. Nonetheless, record detailed reasons in controlled internal audits/logs.
 
-Không chỉ so sánh body. Timing, response size, header, retry behavior và side effect khác nhau cũng có thể tạo oracle. Không cần làm mọi nhánh có thời gian tuyệt đối bằng nhau, nhưng tránh khác biệt lớn không cần thiết làm lộ trạng thái.
+Do not compare bodies alone. Differing timing, response sizes, headers, retry behaviors, and side effects can also create oracles. Execution times do not need to be strictly identical across all branches, yet avoid large unnecessary discrepancies that expose state.
 
-### 7.1. Không trả implementation detail
+### 7.1. Do Not Return Implementation Details
 
-Không đưa stack trace, SQL, table/column name, filesystem path, framework exception, rejected value, token hoặc raw upstream body vào response. Client cần `code` ổn định và thông tin có thể hành động; đội vận hành cần correlation ID để tra log nội bộ đã redact.
+Do not include stack traces, SQL, table/column names, filesystem paths, framework exceptions, rejected values, tokens, or raw upstream bodies in responses. Clients need a stable `code` and actionable information; operations needs a correlation ID to look up redacted internal logs.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -242,121 +242,121 @@ Ví dụ:
 }
 ```
 
-Thông điệp public có thể chung hơn reason nội bộ. Không dùng trace ID làm token truy cập log hoặc tài nguyên.
+Public messages can be more generic than internal reasons. Never use the trace ID as a token to access logs or resources.
 
-## 8. Retry không được lặp side effect hoặc vượt quota
+## 8. Retries Must Not Duplicate Side Effects or Exceed Quotas
 
-Client và service thường retry khi gặp timeout, `429`, `502`, `503` hoặc `504`. Retry sai có thể biến một lỗi tạm thời thành nhiều side effect hoặc làm quá tải dependency.
+Clients and services commonly retry on timeouts, `429`, `502`, `503`, or `504`. Improper retries can turn a transient failure into multiple side effects or overload dependencies.
 
-### 8.1. Chỉ retry lỗi phù hợp
+### 8.1. Retry Only Appropriate Errors
 
-- Lỗi validation `400/422`: sửa request trước khi gửi lại; không retry cùng payload liên tục.
-- `401`: thực hiện flow refresh/re-authentication đã thiết kế, giới hạn số lần; không chuyển sang anonymous fallback.
-- `403`: không retry bằng credential/endpoint rộng hơn; cần permission phù hợp.
-- `404`: không suy luận object có thể được truy cập qua endpoint khác.
-- `409`: đọc trạng thái mới hoặc giải quyết conflict theo contract; không lặp thao tác mù quáng.
-- `429`: tôn trọng `Retry-After`, backoff và quota; không xoay IP/key để né giới hạn.
-- `5xx`/timeout: chỉ retry thao tác có semantics an toàn hoặc có idempotency key.
+- Validation errors `400/422`: fix the request before resending; do not retry the same payload repeatedly.
+- `401`: execute the designed refresh/re-authentication flow with bounded attempts; never fall back to anonymous mode.
+- `403`: do not retry with broader credentials/endpoints; proper permissions are needed.
+- `404`: do not assume the object can be accessed via another endpoint.
+- `409`: read the latest state or resolve the conflict per contract; do not blindly repeat the operation.
+- `429`: respect `Retry-After`, backoff, and quotas; do not rotate IPs/keys to evade limits.
+- `5xx`/timeout: retry only operations with safe semantics or an idempotency key.
 
-### 8.2. Idempotency cho thao tác có side effect
+### 8.2. Idempotency for Operations with Side Effects
 
-Với tạo payment, refund, gửi thông báo, tạo export job hoặc thay đổi trạng thái, dùng idempotency key/operation ID ổn định qua retry. Server phải lưu kết quả hoặc trạng thái operation để cùng key không tạo side effect lần nữa. Key cần scope theo principal/tenant và action; cùng key nhưng payload khác phải bị từ chối theo contract.
+For creating payments, refunds, sending notifications, creating export jobs, or mutating state, use a stable idempotency key/operation ID across retries. The server must store the operation result or state so the same key never repeats side effects. Keys must be scoped by principal/tenant and action; reusing the same key with a different payload must be rejected per contract.
 
-Timeout không chứng minh thao tác chưa xảy ra. Server có thể đã commit database hoặc gọi provider trước khi response bị mất. Client nên truy vấn operation status hoặc retry cùng idempotency key, không tạo request mới với key khác để “thử lại”.
+A timeout does not prove the operation did not happen. The server may have committed to the database or called the provider before the response was lost. Clients should query operation status or retry with the same idempotency key, never generate a new request with a different key to "try again."
 
-### 8.3. Không retry bằng endpoint yếu hơn
+### 8.3. Do Not Retry Using a Weaker Endpoint
 
-Một số client có fallback như:
+Some clients have fallbacks like:
 
 ```text
 POST /v2/payments/{id}/refund -> 403
 POST /v1/payments/{id}/cancel -> 200
 ```
 
-Nếu v1 không kiểm tra permission tương đương, fallback đã trở thành bypass. Provider phải bảo đảm policy trên mọi version; client phải dừng khi bị từ chối thay vì tự dò endpoint khác.
+If v1 does not check equivalent permissions, the fallback becomes a bypass. Providers must enforce policies across all versions; clients must stop when denied rather than probing alternate endpoints.
 
-## 9. Circuit breaker và fallback an toàn
+## 9. Circuit Breakers and Safe Fallbacks
 
-Circuit breaker có thể mở khi dependency lỗi liên tục. Nó ngăn request tiếp tục làm quá tải dependency, nhưng không quyết định rằng nghiệp vụ được phép bỏ qua dependency.
+Circuit breakers open when a dependency fails repeatedly. They stop requests from continuing to overload the dependency, yet do not decide that business logic may skip the dependency.
 
-Ví dụ:
+Examples:
 
-- Authorization circuit mở: trả `503` hoặc từ chối action nhạy cảm.
-- Recommendation service circuit mở: có thể trả nội dung không cá nhân hóa nếu không ảnh hưởng quyền hoặc dữ liệu riêng tư.
-- Fraud engine circuit mở: áp policy dự phòng đã phê duyệt, ví dụ yêu cầu step-up hoặc giữ giao dịch ở trạng thái pending; không tự động bỏ kiểm tra với mọi giao dịch.
-- Audit sink circuit mở: dùng durable outbox/local buffer có giới hạn nếu policy cho phép; không âm thầm bỏ audit bắt buộc.
+- Authorization circuit opens: return `503` or deny sensitive actions.
+- Recommendation service circuit opens: can return non-personalized content if it does not affect permissions or private data.
+- Fraud engine circuit opens: apply an approved fallback policy, such as requiring step-up verification or holding transactions in pending state; never automatically skip checks for all transactions.
+- Audit sink circuit opens: use a bounded durable outbox/local buffer if policy permits; never silently drop mandatory audits.
 
-Fallback cần được review như một nhánh bảo mật riêng. Kiểm tra rằng fallback không thay đổi tenant, actor, permission, dữ liệu được trả về hoặc side effect. Ghi metric mỗi lần fallback được kích hoạt và alert khi vượt ngưỡng.
+Fallbacks must be reviewed as separate security branches. Verify that fallbacks do not alter tenant, actor, permissions, returned data, or side effects. Emit metrics every time a fallback activates and alert when thresholds are exceeded.
 
-## 10. Lỗi giữa các service và propagation của security context
+## 10. Inter-Service Errors and Security Context Propagation
 
-Trong hệ thống nhiều service, service A có thể gọi service B để kiểm tra hoặc thực hiện action. Nếu B trả lỗi, A không được tự giả định request đã được B chấp thuận.
+In multi-service systems, service A may call service B to check or execute an action. If B returns an error, A must never assume the request was approved by B.
 
-Các nguyên tắc:
+Principles:
 
-- Truyền identity/delegation context đã được ký hoặc xác minh qua trust channel.
-- Mỗi service xác minh audience, issuer, expiry và scope phù hợp.
-- Không tin header role/tenant do caller bên ngoài tự khai.
-- Propagate correlation ID để điều tra, nhưng correlation ID không cấp quyền.
-- Nếu downstream authorization từ chối, upstream không được đổi sang service account rộng hơn để thực hiện thay caller.
-- Nếu downstream timeout, không ghi nhận action thành công hoặc phát event “completed” khi chưa có kết quả xác nhận.
-- Với thao tác bất đồng bộ, message consumer vẫn kiểm tra producer, tenant, authorization và business state.
+- Propagate signed or verified identity/delegation context over trust channels.
+- Each service verifies audience, issuer, expiry, and appropriate scopes.
+- Never trust self-asserted role/tenant headers from external callers.
+- Propagate correlation IDs for investigation, yet correlation IDs grant no permissions.
+- If downstream authorization denies, upstream must not switch to a broader service account to execute on the caller's behalf.
+- If downstream times out, do not record the action as succeeded or emit a "completed" event without confirmation.
+- For asynchronous operations, message consumers still verify producer, tenant, authorization, and business state.
 
-Một service account có quyền rộng có thể làm mất attribution nếu dùng thay user mà không có delegation. Nếu service được phép thực hiện action thay mặt user, phải ghi rõ `actor`, `subject`, `caller` và delegation proof theo audit model.
+A broad-privilege service account can break attribution if used instead of the user without delegation. If a service is permitted to act on a user's behalf, explicitly record `actor`, `subject`, `caller`, and delegation proof per the audit model.
 
-## 11. GraphQL, batch API và partial errors
+## 11. GraphQL, Batch APIs, and Partial Errors
 
-Một số giao thức không thể hiện lỗi giống REST. GraphQL thường có thể trả HTTP `200` cùng trường `errors`, và `data` có thể là partial result. Client chỉ kiểm tra `response.ok` rồi dùng `data` có thể bỏ qua lỗi ở resolver nhạy cảm.
+Some protocols do not represent errors like REST. GraphQL can commonly return HTTP `200` alongside an `errors` field, and `data` may be a partial result. Clients checking only `response.ok` and consuming `data` may ignore errors in sensitive resolvers.
 
-Server phải áp dụng authorization tại từng resolver/field và object, không dựa vào client có đọc `errors` hay không. Nếu một field bị cấm, resolver không trả dữ liệu nhạy cảm dù client bỏ qua lỗi.
+The server must enforce authorization at every resolver/field and object, regardless of whether the client reads `errors`. If a field is forbidden, the resolver returns no sensitive data even if the client ignores errors.
 
-Với batch API:
+For batch APIs:
 
-- Mỗi item phải được authorize và validate độc lập.
-- Không để lỗi một item làm hệ thống bỏ kiểm tra cho các item còn lại.
-- Response phải phân biệt item thành công, bị từ chối và chưa xử lý.
-- Retry batch cần operation/item ID để tránh lặp side effect của item đã thành công.
-- Không trả partial success nếu trạng thái transaction thực tế là unknown.
+- Each item must be authorized and validated independently.
+- Never let one item's error skip checks for remaining items.
+- Responses must distinguish succeeded, denied, and unprocessed items.
+- Batch retries require operation/item IDs to avoid repeating side effects for already-succeeded items.
+- Never return partial success when the actual transaction state is unknown.
 
-Với gRPC, message queue hoặc RPC khác, status code có thể khác HTTP nhưng nguyên tắc giữ nguyên: status `UNAVAILABLE` không có nghĩa authorization được cho phép; `PERMISSION_DENIED` không được xử lý bằng fallback quyền rộng hơn; retry cần idempotency.
+For gRPC, message queues, or other RPCs, status codes differ from HTTP yet the principles hold: `UNAVAILABLE` does not mean authorization is granted; `PERMISSION_DENIED` must not trigger a broader-privilege fallback; retries require idempotency.
 
-## 12. Error handling ở frontend: trách nhiệm đúng phạm vi
+## 12. Frontend Error Handling: Right-Sized Responsibility
 
-Client nên xử lý lỗi để hướng dẫn người dùng và giữ trải nghiệm nhất quán:
+Clients should handle errors to guide users and maintain a consistent experience:
 
-| Error | Hành vi client phù hợp | Điều client không được làm |
+| Error | Appropriate client behavior | What the client must not do |
 |---|---|---|
-| `400/422` | Hiển thị field error, yêu cầu sửa input | Bỏ field bị cấm rồi gửi tiếp request nhạy cảm |
-| `401` | Refresh token theo flow giới hạn hoặc yêu cầu login lại | Bỏ credential rồi tiếp tục action cần auth |
-| `403` | Hiển thị không đủ quyền, cung cấp đường yêu cầu access | Dò endpoint legacy hoặc role rộng hơn |
-| `404` | Hiển thị không tìm thấy/không khả dụng theo contract | Thử ID/tenant khác để enumerate |
-| `409` | Hiển thị conflict và tải lại state nếu phù hợp | Lặp side effect mù quáng |
-| `429` | Backoff và tôn trọng `Retry-After` | Xoay IP, API key hoặc account để né quota |
-| `5xx`/timeout | Báo lỗi tạm thời, retry có giới hạn khi an toàn | Giả định thao tác thất bại và tạo operation mới |
+| `400/422` | Show field errors, prompt to fix input | Strip rejected fields and resend sensitive requests |
+| `401` | Refresh token within bounded flow or prompt re-login | Drop credentials and continue auth-required actions |
+| `403` | Show insufficient permissions, offer access request path | Probe legacy endpoints or broader roles |
+| `404` | Show not found/unavailable per contract | Probe other IDs/tenants to enumerate |
+| `409` | Show conflict and reload state if appropriate | Blindly repeat side effects |
+| `429` | Backoff and respect `Retry-After` | Rotate IPs, API keys, or accounts to evade quotas |
+| `5xx`/timeout | Report transient error, retry safely with limits | Assume failure and create a brand-new operation |
 
-Không lưu error response nhạy cảm vào analytics hoặc client log công khai. Không hiển thị raw `detail` nếu server contract không đảm bảo nội dung an toàn; ưu tiên map `code` sang thông điệp đã kiểm soát ở client.
+Do not store sensitive error responses in analytics or public client logs. Do not display raw `detail` unless the server contract guarantees safe content; prefer mapping `code` to client-controlled messages.
 
-## 13. Không để error path bỏ qua audit và data protection
+## 13. Do Not Let Error Paths Bypass Auditing and Data Protection
 
-Một request bị từ chối cũng có thể cần audit, đặc biệt với action nhạy cảm hoặc pattern abuse. Tuy nhiên, audit log phải có giới hạn và không ghi secret.
+Rejected requests may also require auditing, especially for sensitive actions or abuse patterns. However, audit logs must be bounded and never record secrets.
 
-Ghi nhận phù hợp:
+Appropriate fields to record:
 
-- Principal/service identity, tenant và endpoint/action.
-- Object reference đã được chuẩn hóa hoặc pseudonymized khi cần.
-- Decision: allow, deny, unavailable, validation failure hoặc fallback.
-- Public error code và internal reason code riêng.
-- Correlation/operation ID và thời điểm.
-- Dependency/circuit breaker state nếu liên quan.
-- Có thực hiện side effect hay không và trạng thái transaction.
+- Principal/service identity, tenant, and endpoint/action.
+- Standardized or pseudonymized object reference when needed.
+- Decision: allow, deny, unavailable, validation failure, or fallback.
+- Public error code and separate internal reason code.
+- Correlation/operation ID and timestamp.
+- Dependency/circuit breaker state if relevant.
+- Whether side effects occurred and transaction state.
 
-Không ghi password, token, API key, cookie, private key, full request body hoặc rejected value nhạy cảm. Dùng structured logging, redaction, access control và retention rõ ràng. Tránh log injection từ chuỗi lỗi hoặc dữ liệu client.
+Never log passwords, tokens, API keys, cookies, private keys, full request bodies, or sensitive rejected values. Use structured logging, redaction, explicit access control, and retention. Prevent log injection from error strings or client data.
 
-Nếu audit bắt buộc là một phần của kiểm soát, không được bỏ audit chỉ vì audit service lỗi. Có thể dùng transactional outbox hoặc durable local queue có giới hạn; nếu không thể bảo đảm ghi nhận, dừng action có rủi ro cao theo policy.
+If mandatory auditing is part of the control, do not drop audits merely because the audit service fails. Use a transactional outbox or bounded durable local queue; if recording cannot be guaranteed, halt high-risk actions per policy.
 
-## 14. Thiết kế error contract nhất quán
+## 14. Designing a Consistent Error Contract
 
-Error response nên có public code ổn định, HTTP status đúng semantics và trace ID để support tra cứu. Ví dụ:
+Error responses should have a stable public code, semantically accurate HTTP status, and a trace ID for support lookup. Example:
 
 ```json
 {
@@ -369,123 +369,123 @@ Error response nên có public code ổn định, HTTP status đúng semantics v
 }
 ```
 
-Không trả `ALLOW` hoặc `DENY` giả định khi policy engine không có kết quả. Không dùng HTTP `200` cho một thao tác thất bại nếu client có thể hiểu nhầm là đã hoàn thành. Nếu API có async operation, trả trạng thái `PENDING` chỉ khi operation thực sự đã được ghi bền vững và có operation ID để truy vấn.
+Never return an assumed `ALLOW` or `DENY` when the policy engine has no result. Never use HTTP `200` for a failed operation if the client could mistake it for completed. If the API uses async operations, return `PENDING` only after the operation is durably persisted and has a queryable operation ID.
 
-### 14.1. Phân biệt public code và internal reason
+### 14.1. Distinguishing Public Codes and Internal Reasons
 
-Ví dụ:
+Example:
 
-| Internal reason | Public code/status có thể dùng |
+| Internal reason | Potential public code/status |
 |---|---|
 | Token expired/invalid | `AUTHENTICATION_REQUIRED` / `401` |
 | Permission denied | `ACCESS_DENIED` / `403` |
-| Object ngoài tenant và policy che giấu | `RESOURCE_NOT_AVAILABLE` / `404` |
+| Cross-tenant object under concealment policy | `RESOURCE_NOT_AVAILABLE` / `404` |
 | Policy service timeout | `AUTHORIZATION_UNAVAILABLE` / `503` |
-| Validation rule fail | `VALIDATION_FAILED` / `400` hoặc `422` |
-| State transition không hợp lệ | `STATE_CONFLICT` / `409` |
-| Quota vượt | `RATE_LIMITED` / `429` |
-| Dependency lỗi không liên quan quyền | `UPSTREAM_UNAVAILABLE` / `503` hoặc status phù hợp |
+| Validation rule failed | `VALIDATION_FAILED` / `400` or `422` |
+| Invalid state transition | `STATE_CONFLICT` / `409` |
+| Quota exceeded | `RATE_LIMITED` / `429` |
+| Non-permission dependency error | `UPSTREAM_UNAVAILABLE` / `503` or contract status |
 
-Mapping phải nhất quán và được tài liệu hóa. Không gộp mọi lỗi thành `500`, vì client sẽ khó xử lý; cũng không biến lỗi nội bộ thành `4xx` để tránh phải điều tra server.
+Mappings must be consistent and documented. Do not lump every error into `500`, which makes client handling difficult; likewise do not turn internal errors into `4xx` to avoid server investigation.
 
-## 15. Kiểm thử error path như một phần của security test
+## 15. Testing Error Paths as Part of Security Testing
 
-Happy-path test không đủ. Với mỗi kiểm soát quan trọng, cần kiểm thử cả khi nó từ chối, timeout, trả dữ liệu không hợp lệ hoặc bị bypass ở client.
+Happy-path testing is insufficient. For every critical control, test what happens when it denies, times out, returns invalid data, or is bypassed on the client.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| User thiếu permission nhận `403` | Không có side effect; endpoint khác cũng kiểm tra cùng policy |
-| Client bỏ qua UI và gọi API trực tiếp | Server vẫn từ chối theo authorization |
-| Authorization service timeout | Action nhạy cảm fail-closed hoặc safe degraded theo policy đã duyệt |
-| Token introspection lỗi | Không chấp nhận token chưa xác minh |
-| Authorization cache stale sau revoke | Quyền bị thu hồi có hiệu lực theo SLA/policy; không dùng cache vô hạn |
-| Validation service lỗi | Input không được xử lý như hợp lệ mặc định |
-| Client thử endpoint legacy sau `403` | Legacy endpoint cũng từ chối theo policy hiện hành |
-| Client đổi tenant/header sau `404` | Không đọc được object ngoài tenant |
-| Rate limiter unavailable | Emergency cap hoặc reject; không mở quota vô hạn |
-| `429` được retry | Backoff, tôn trọng `Retry-After`, không tạo request storm |
-| Timeout sau khi payment đã commit | Cùng idempotency key không capture/refund lần hai |
-| Retry `401` | Refresh flow giới hạn; không fallback anonymous |
-| Retry `403` | Không dùng role/API key rộng hơn |
-| GraphQL partial error | Field nhạy cảm không bị trả; client xử lý errors/data đúng contract |
-| Batch có một item bị cấm | Item bị cấm không side effect; item khác theo policy độc lập |
-| Audit sink lỗi | Durable audit fallback hoặc action nhạy cảm bị dừng |
-| Error body có internal exception | Response không lộ stack trace/SQL/secret |
-| Object tồn tại khác tenant và không tồn tại | Response masking theo policy, không có enumeration oracle rõ ràng |
-| Fallback/circuit breaker kích hoạt | Không thay đổi actor, tenant, permission hoặc data scope |
-| Message consumer gặp authorization error | Message bị quarantine/DLQ theo policy; không áp dụng side effect |
+| User lacking permission gets `403` | No side effects; other endpoints enforce the same policy |
+| Client bypasses UI and calls API directly | Server still denies per authorization |
+| Authorization service times out | Sensitive action fails closed or enters approved safe degraded mode |
+| Token introspection fails | Unverified tokens are not accepted |
+| Authorization cache stale after revocation | Revoked access takes effect within SLA/policy; no infinite cache |
+| Validation service fails | Input is not treated as valid by default |
+| Client tries legacy endpoint after `403` | Legacy endpoint also denies under current policy |
+| Client swaps tenant/headers after `404` | Cannot read cross-tenant objects |
+| Rate limiter unavailable | Emergency cap or reject; quota does not open indefinitely |
+| `429` retried | Backoff, respects `Retry-After`, no request storm |
+| Timeout after payment commit | Same idempotency key does not capture/refund twice |
+| Retry `401` | Bounded refresh flow; no anonymous fallback |
+| Retry `403` | Does not switch to broader role/API key |
+| GraphQL partial error | Sensitive fields omitted; client handles errors/data per contract |
+| Batch contains one forbidden item | Forbidden item has no side effect; other items follow independent policy |
+| Audit sink fails | Durable audit fallback engages or sensitive action halts |
+| Error body has internal exception | Response leaks no stack traces/SQL/secrets |
+| Existing cross-tenant vs. non-existent object | Response masking per policy, no obvious enumeration oracle |
+| Fallback/circuit breaker triggers | Does not alter actor, tenant, permissions, or data scope |
+| Message consumer hits authorization error | Message quarantined/DLQ per policy; no side effects applied |
 
-### 15.1. Fault injection
+### 15.1. Fault Injection
 
-Trong môi trường test, chủ động làm authorization service, token introspection, rate limiter, audit sink và downstream provider timeout hoặc trả lỗi. Xác minh API không chuyển sang allow mặc định. Kiểm tra cả crash window trước/sau transaction commit và retry của client.
+In test environments, deliberately make the authorization service, token introspection, rate limiter, audit sink, and downstream providers time out or return errors. Verify the API never switches to allow-by-default. Also test crash windows before/after transaction commits and client retries.
 
-### 15.2. Test mọi phiên bản và entry point
+### 15.2. Testing All Versions and Entry Points
 
-Chạy negative authorization tests cho REST v1/v2, GraphQL, batch, webhook, message consumer và admin API. Đảm bảo không có một phiên bản hoặc đường xử lý lỗi cũ hơn bỏ qua kiểm soát mới.
+Run negative authorization tests across REST v1/v2, GraphQL, batch, webhooks, message consumers, and admin APIs. Ensure no older version or alternate error path skips newer controls.
 
-### 15.3. Kiểm tra side effect
+### 15.3. Verifying Side Effects
 
-Không chỉ assert status code. Kiểm tra database, outbox, queue, payment sandbox, email sink hoặc audit record để xác minh request bị từ chối không thay đổi dữ liệu. Với timeout, xác minh operation state để biết đã commit hay chưa.
+Do not assert status codes alone. Inspect the database, outbox, queues, payment sandbox, email sink, or audit records to verify denied requests did not mutate data. On timeouts, check operation state to know whether it committed.
 
-## 16. Giám sát và xử lý sự cố
+## 16. Monitoring and Incident Handling
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ `401`, `403`, `404`, `409`, `429` và `5xx` theo endpoint/client/tenant.
-- Authorization dependency timeout, error và circuit breaker state.
-- Số lần fail-closed, safe degraded và fallback activation.
-- Client retry count, refresh-token loop và request trùng.
-- Idempotency hit/conflict và duplicate side effect bị ngăn.
-- Request gọi legacy endpoint sau khi version mới trả deny.
-- Error response có kích thước bất thường hoặc internal reason lặp lại.
-- Audit write failure và outbox backlog.
-- GraphQL partial errors và batch partial success.
+- Rates of `401`, `403`, `404`, `409`, `429`, and `5xx` per endpoint/client/tenant.
+- Authorization dependency timeouts, errors, and circuit breaker states.
+- Counts of fail-closed, safe degraded, and fallback activations.
+- Client retry counts, refresh-token loops, and duplicate requests.
+- Idempotency hits/conflicts and prevented duplicate side effects.
+- Requests hitting legacy endpoints right after a newer version returns a denial.
+- Abnormally sized error responses or repeated internal reasons.
+- Audit write failures and outbox backlogs.
+- GraphQL partial errors and batch partial successes.
 
-Alert khi một dependency bảo mật bị lỗi kéo dài, fallback tăng đột biến, một client liên tục thử endpoint khác sau `403`, retry storm xuất hiện hoặc có side effect sau một quyết định deny. Dashboard nên phân biệt public code và internal reason để điều tra mà không lộ reason chi tiết cho caller.
+Alert when a security dependency suffers prolonged failures, fallbacks spike, a client repeatedly probes other endpoints after `403`, retry storms appear, or side effects occur after a deny decision. Dashboards should separate public codes from internal reasons for investigation without exposing detailed reasons to callers.
 
-Runbook xử lý:
+Incident runbook:
 
-1. Xác định endpoint, actor, tenant, operation ID và dependency lỗi.
-2. Kiểm tra action có được thực hiện hay không, dựa trên transaction/audit state.
-3. Giữ fail-closed cho action nhạy cảm; không bật bypass chung để khôi phục availability.
-4. Nếu cần degraded mode, giới hạn rõ action, tenant, thời gian và người phê duyệt.
-5. Đối soát các request timeout có thể đã commit side effect.
-6. Khôi phục dependency, kiểm tra retry backlog và replay an toàn.
-7. Thu hồi mọi credential hoặc cấu hình tạm thời được dùng trong incident.
-8. Ghi audit, root cause và regression test để ngăn tái diễn.
+1. Identify endpoint, actor, tenant, operation ID, and failing dependency.
+2. Check whether the action executed based on transaction/audit state.
+3. Keep fail-closed active for sensitive actions; never toggle a blanket bypass to restore availability.
+4. If degraded mode is required, explicitly bound actions, tenants, duration, and approvers.
+5. Reconcile timed-out requests that may have committed side effects.
+6. Recover the dependency, check retry backlogs, and replay safely.
+7. Revoke any temporary credentials or configurations used during the incident.
+8. Document audit, root cause, and regression tests to prevent recurrence.
 
-## 17. Những lỗi triển khai thường gặp
+## 17. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Client là nơi duy nhất kiểm tra quyền | Gọi API trực tiếp bỏ qua UI | Server-side authorization ở mọi endpoint |
-| Authorization timeout thì allow | Dependency outage thành quyền truy cập | Fail-closed hoặc safe degraded có giới hạn |
-| `403` thì gọi endpoint legacy | Bypass policy mới | Áp policy nhất quán qua mọi version |
-| `401` thì bỏ token và tiếp tục | Anonymous fallback thực hiện action cần auth | Re-authenticate hoặc dừng |
-| Validation exception bị catch rồi tiếp tục | Input chưa kiểm tra vẫn tạo side effect | Reject request và dừng flow |
-| Rate limiter lỗi thì bỏ giới hạn | Abuse và chi phí tăng không kiểm soát | Emergency cap hoặc reject |
-| Retry timeout với operation ID mới | Side effect bị thực hiện nhiều lần | Stable idempotency key và operation status |
-| GraphQL HTTP 200 bị coi là thành công toàn phần | Partial error che giấu field thất bại | Kiểm tra `errors` và authorize ở resolver |
-| Audit lỗi thì bỏ audit | Mất dấu vết action nhạy cảm | Durable outbox hoặc fail-closed theo policy |
-| Error body tiết lộ object/permission | Enumeration và policy discovery | Public code masking, internal reason trong log |
-| Fallback dùng service account rộng | Mất user attribution và privilege escalation | Verified delegation và least privilege |
+| Client is sole permission check | Direct API calls bypass UI | Server-side authorization on every endpoint |
+| Allow on authorization timeout | Dependency outage grants access | Fail-closed or strictly bounded safe degraded mode |
+| Fall back to legacy endpoint on `403` | Bypasses newer policy | Apply consistent policies across all versions |
+| Drop token and continue on `401` | Anonymous fallback performs auth-required action | Re-authenticate or halt |
+| Catch validation exception and proceed | Unchecked input causes side effects | Reject request and stop flow |
+| Drop limits when rate limiter fails | Uncontrolled abuse and costs | Emergency cap or reject |
+| Retry timeout with new operation ID | Side effect executed multiple times | Stable idempotency key and operation status |
+| Treat GraphQL HTTP 200 as full success | Partial errors mask failed fields | Inspect `errors` and authorize in resolvers |
+| Drop audits when audit sink fails | Loses trail of sensitive actions | Durable outbox or fail-closed per policy |
+| Error body exposes object/permission | Enumeration and policy discovery | Public code masking, internal reasons in logs |
+| Fallback uses broad service account | Loses user attribution and privilege escalation | Verified delegation and least privilege |
 
-## 18. Checklist review: client không được dùng lỗi để bỏ qua kiểm soát
+## 18. Review Checklist: Clients Must Not Use Errors to Bypass Controls
 
-- [ ] Authentication, authorization và tenant isolation được thực thi tại server cho mọi request.
-- [ ] UI/client validation chỉ là hỗ trợ trải nghiệm, không phải security boundary.
-- [ ] Dependency phục vụ quyết định quyền/token/signature không thể lỗi rồi mặc định allow.
-- [ ] Safe degraded mode có action scope, data scope, TTL, owner, audit và test.
-- [ ] `401`, `403`, `404`, `409`, `429` và `5xx` có semantics/documentation rõ.
-- [ ] Client không fallback sang endpoint/version/credential yếu hơn sau lỗi bảo mật.
-- [ ] Validation failure không bị catch rồi tiếp tục xử lý input chưa được kiểm tra.
-- [ ] Retry có budget, backoff, `Retry-After` và idempotency cho side effect.
-- [ ] Timeout được xem là trạng thái operation chưa chắc chắn; có operation status/reconciliation.
-- [ ] Authorization cache có key theo principal/action/resource/tenant, TTL và invalidation.
-- [ ] Error response không tạo account/object/permission oracle và không lộ implementation detail.
-- [ ] GraphQL, batch, message consumer, webhook và admin path có kiểm soát tương đương.
-- [ ] Audit failure có durable fallback hoặc policy dừng action nhạy cảm.
-- [ ] Test fault injection, direct API call, legacy fallback, cross-tenant và side effect state.
-- [ ] Monitoring phát hiện fail-open, fallback, retry storm, deny bypass và audit backlog.
+- [ ] Authentication, authorization, and tenant isolation are enforced server-side for every request.
+- [ ] UI/client validation is strictly UX assistance, not a security boundary.
+- [ ] Dependencies supporting permission/token/signature decisions cannot fail and default to allow.
+- [ ] Safe degraded modes have defined action scope, data scope, TTL, owner, auditing, and tests.
+- [ ] `401`, `403`, `404`, `409`, `429`, and `5xx` have clear semantics/documentation.
+- [ ] Clients do not fall back to weaker endpoints/versions/credentials after security errors.
+- [ ] Validation failures are not caught to continue processing unchecked input.
+- [ ] Retries have budgets, backoff, `Retry-After`, and idempotency for side effects.
+- [ ] Timeouts are treated as uncertain operation state; operation status/reconciliation exists.
+- [ ] Authorization caches are keyed by principal/action/resource/tenant with TTL and invalidation.
+- [ ] Error responses do not create account/object/permission oracles or leak implementation details.
+- [ ] GraphQL, batch, message consumers, webhooks, and admin paths have equivalent controls.
+- [ ] Audit failures have durable fallbacks or halt sensitive actions per policy.
+- [ ] Tests cover fault injection, direct API calls, legacy fallbacks, cross-tenant, and side-effect state.
+- [ ] Monitoring detects fail-open, fallbacks, retry storms, denial bypasses, and audit backlogs.
 
-Client có thể dùng lỗi để quyết định nên hiển thị thông báo gì, yêu cầu đăng nhập lại hay thử lại một operation an toàn. Client không được dùng lỗi làm lý do bỏ authentication, authorization, validation, quota hoặc business invariant. Server phải giữ các kiểm soát đó trên mọi endpoint và mọi nhánh thực thi, kể cả khi dependency timeout, response không đầy đủ, client retry hoặc hệ thống đang ở chế độ phục hồi. Khi error contract rõ ràng, fallback có giới hạn và side effect được kiểm tra transactionally, lỗi sẽ giúp hệ thống phục hồi mà không trở thành đường vòng để vượt qua bảo mật.
+Clients may use errors to decide what message to display, whether to prompt for re-login, or when to retry a safe operation. Clients must not use errors as grounds to bypass authentication, authorization, validation, quotas, or business invariants. The server must uphold those controls across every endpoint and execution branch—even when dependencies time out, responses are incomplete, clients retry, or the system is in recovery mode. With clear error contracts, bounded fallbacks, and transactionally verified side effects, errors aid recovery without becoming bypass routes around security.

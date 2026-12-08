@@ -1,14 +1,14 @@
-# Phân biệt tổng hợp mô-đun với kế thừa cấu hình
+# Distinguishing Module Aggregation from Configuration Inheritance
 
-Trong một dự án Gradle nhiều mô-đun, các module thường cần được build cùng nhau, chia sẻ một số quy ước và có thể phụ thuộc vào output của nhau. Những nhu cầu này dễ khiến người mới nhầm rằng module con tự động kế thừa toàn bộ cấu hình từ project gốc. Thực tế, việc đưa các project vào cùng một build, việc nối task để tổng hợp công việc và việc chia sẻ cấu hình là những quan hệ khác nhau.
+In a multi-module Gradle project, modules often need to be built together, share certain conventions, and depend on one another's outputs. These needs easily lead beginners to mistakenly believe that child modules automatically inherit all configuration from the root project. In reality, bringing projects into the same build, wiring tasks to aggregate work, and sharing configuration are distinct relationships.
 
-Gradle dùng settings file để xác định các project thuộc một multi-project build. Task dependency và project dependency mô tả công việc hoặc artifact cần dùng giữa các project. Cấu hình dùng chung có thể được áp dụng qua convention plugin hoặc các khối cấu hình nhiều project. Riêng `Configuration.extendsFrom` mô tả quan hệ kế thừa dependency giữa các configuration trong cùng mô hình dependency. Hiểu rõ từng cơ chế giúp build có cấu trúc rõ ràng và tránh phụ thuộc ngầm.
+Gradle uses the settings file to determine which projects belong to a multi-project build. Task dependencies and project dependencies describe work or artifacts needed across projects. Shared configuration can be applied via convention plugins or multi-project configuration blocks. Meanwhile, `Configuration.extendsFrom` describes dependency inheritance relationships between configurations within the same dependency model. Understanding each mechanism clearly keeps the build well-structured and avoids implicit dependencies.
 
-## 1. Một multi-project build gồm những gì?
+## 1. What Does a Multi-Project Build Consist Of?
 
-Gradle multi-project build là một build gồm root project và một hoặc nhiều subproject. Settings file xác định tên build và những project nào tham gia.
+A Gradle multi-project build is a build consisting of a root project and one or more subprojects. The settings file defines the build name and which projects participate.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 shop-platform/
@@ -30,7 +30,7 @@ rootProject.name = 'shop-platform'
 include 'app', 'catalog', 'pricing'
 ```
 
-Khai báo `include` làm cho các project `:app`, `:catalog` và `:pricing` trở thành thành viên của build. Gradle tạo một project hierarchy:
+The `include` declaration makes `:app`, `:catalog`, and `:pricing` members of the build. Gradle creates a project hierarchy:
 
 ```mermaid
 flowchart TD
@@ -40,22 +40,22 @@ flowchart TD
     R --> P[:pricing]
 ```
 
-Project path là định danh trong build. Root project có path `:`, còn các subproject có path như `:app` hoặc `:catalog`. Có thể xem các project bằng task `projects`:
+A project path is an identifier within the build. The root project has path `:`, while subprojects have paths such as `:app` or `:catalog`. You can view the projects using the `projects` task:
 
 ```bash
 ./gradlew projects
 ```
 
-Việc `include` một project chỉ xác định project đó thuộc build. Nó không tự động tạo mọi quan hệ dependency giữa các project, không tự nối tất cả task và cũng không có nghĩa build script của root được kế thừa nguyên vẹn bởi từng subproject.
+Calling `include` on a project only declares that the project belongs to the build. It does not automatically create dependency relationships between projects, automatically wire all tasks together, or mean that the root's build script is inherited verbatim by every subproject.
 
-## 2. Tổng hợp mô-đun (aggregation) là gì?
+## 2. What Is Module Aggregation?
 
-Tổng hợp mô-đun là tổ chức nhiều project thành một build có thể được điều phối từ một điểm chung. Root project thường là nơi đặt các task cấp build như kiểm tra tổng thể, tạo báo cáo hợp nhất hoặc gọi các tác vụ build của các module.
+Module aggregation is organizing multiple projects into a build that can be orchestrated from a common point. The root project is typically where build-level tasks live, such as running overall checks, generating consolidated reports, or invoking build tasks across modules.
 
-Ví dụ, một nhóm muốn có task `buildAll` để build tất cả module:
+For example, suppose a team wants a `buildAll` task to build every module:
 
 ```groovy
-// build.gradle ở root project
+// build.gradle in the root project
 tasks.register('buildAll') {
     group = 'build'
     description = 'Builds all application modules.'
@@ -63,15 +63,15 @@ tasks.register('buildAll') {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew buildAll
 ```
 
-Gradle đưa task `build` của các project được liệt kê vào task graph. Mỗi task đó lại kéo theo các dependency task của module tương ứng, ví dụ compile, test và assemble theo plugin đã áp dụng.
+Gradle adds the `build` tasks of the listed projects to the task graph. Each of those tasks in turn pulls in the task dependencies of its respective module, such as compiling, testing, and assembling according to the plugins applied.
 
-Một task tổng hợp có thể điều phối nhiều loại công việc:
+An aggregate task can coordinate multiple kinds of work:
 
 ```groovy
 tasks.register('verifyAllModules') {
@@ -81,16 +81,16 @@ tasks.register('verifyAllModules') {
 }
 ```
 
-Task tổng hợp thường không cần tự biên dịch mã hoặc xử lý file. Vai trò của nó là nối các task có sẵn thành một điểm gọi chung. Nếu một module chưa có task `check` vì không áp dụng plugin phù hợp, task path đó cần được điều chỉnh theo cấu trúc thực tế.
+An aggregate task usually does not need to compile code or process files itself. Its role is to wire existing tasks into a common entry point. If a module does not have a `check` task because it has not applied a suitable plugin, that task path must be adjusted to match the actual structure.
 
-### 2.1. Aggregation không đồng nghĩa với project dependency
+### 2.1. Aggregation Does Not Mean Project Dependency
 
-Có hai nhu cầu khác nhau:
+There are two different needs:
 
-- **Aggregation:** muốn một lệnh gọi nhiều task ở nhiều module.
-- **Project dependency:** một module cần sử dụng artifact hoặc output của module khác.
+- **Aggregation:** wanting a single command to invoke multiple tasks across multiple modules.
+- **Project dependency:** one module needing to consume an artifact or output produced by another module.
 
-Ví dụ `app` sử dụng code từ `catalog`:
+For example, `app` uses code from `catalog`:
 
 ```groovy
 // app/build.gradle
@@ -100,23 +100,23 @@ dependencies {
 }
 ```
 
-Quan hệ này cho Gradle biết `app` cần component do `catalog` và `pricing` cung cấp. Gradle chọn variant phù hợp và nối task producer cần thiết vào graph để tạo artifact được tiêu thụ.
+This relationship tells Gradle that `app` needs components provided by `catalog` and `pricing`. Gradle selects the appropriate variants and wires the necessary producer tasks into the graph to generate the consumed artifacts.
 
-Đây không có nghĩa `app` phụ thuộc vào toàn bộ task của `catalog`. Nó phụ thuộc vào component/variant cần dùng. Chẳng hạn, để biên dịch `app`, Gradle cần output tương ứng của `catalog`; nó không nhất thiết phải chạy mọi task kiểm tra, tài liệu hoặc publish của `catalog`.
+This does not mean `app` depends on every task in `catalog`. It depends on the required components/variants. For example, to compile `app`, Gradle needs the corresponding output from `catalog`; it does not necessarily have to run every verification, documentation, or publishing task in `catalog`.
 
-### 2.2. Root project không tự động là aggregator cho mọi công việc
+### 2.2. The Root Project Is Not Automatically an Aggregator for Everything
 
-Root project là project gốc trong cấu trúc build. Việc nó có task tổng hợp nào phụ thuộc vào plugin và build logic đã áp dụng. Có thể định nghĩa task riêng để thể hiện rõ phạm vi tổng hợp thay vì dựa vào tên task trùng nhau.
+The root project is the top-level project in the build structure. Which aggregate tasks it has depends on the applied plugins and build logic. You can define dedicated tasks to clearly express the aggregation scope instead of relying on matching task names.
 
-Gradle hỗ trợ task path tuyệt đối như `:catalog:test` để gọi chính xác task trong một project. Khi chạy task name không kèm path, Gradle có cơ chế task name matching trong project hierarchy; điều đó có thể khiến task cùng tên ở nhiều project được chọn. Tuy nhiên, task name matching không thay thế một task aggregate có ý nghĩa nghiệp vụ rõ ràng. Với pipeline cần một hợp đồng ổn định, nên định nghĩa task tổng hợp bằng dependency tường minh hoặc convention plugin.
+Gradle supports absolute task paths like `:catalog:test` to invoke a task precisely in one project. When running a task name without a path, Gradle uses task name matching across the project hierarchy, which can select tasks with the same name in multiple projects. However, task name matching does not replace an aggregate task with clear domain meaning. For pipelines that need a stable contract, define aggregate tasks using explicit dependencies or convention plugins.
 
-## 3. Kế thừa cấu hình không tự phát sinh từ project hierarchy
+## 3. Configuration Inheritance Does Not Arise Automatically from Project Hierarchy
 
-Một hiểu nhầm phổ biến là vì `:app` và `:catalog` nằm dưới root project nên chúng tự nhận `repositories`, `dependencies`, plugin hoặc mọi thuộc tính trong `build.gradle` của root.
+A common misconception is that because `:app` and `:catalog` sit under the root project, they automatically receive `repositories`, `dependencies`, plugins, or every property from the root's `build.gradle`.
 
-Gradle không áp dụng cơ chế kế thừa build script kiểu parent POM chỉ vì project là subproject. Mỗi project có build script và plugin riêng. Cấu hình root chỉ tác động đến subproject nếu build logic chủ động áp dụng hoặc cấu hình nó.
+Gradle does not apply parent-POM-style build script inheritance merely because a project is a subproject. Each project has its own build script and plugins. Root configuration only affects subprojects if build logic actively applies or configures it.
 
-Ví dụ:
+For example:
 
 ```groovy
 // Root build.gradle
@@ -129,18 +129,18 @@ repositories {
 }
 ```
 
-Block `repositories` trên chỉ cấu hình repository handler của root project. Nó không tự động khai báo repository cho từng subproject. Tương tự, plugin `base` được áp dụng ở root không tự áp dụng Java Plugin cho `:app`, `:catalog` hoặc `:pricing`.
+The `repositories` block above only configures the root project's repository handler. It does not automatically declare repositories for each subproject. Similarly, the `base` plugin applied at the root does not automatically apply the Java Plugin to `:app`, `:catalog`, or `:pricing`.
 
-Nếu muốn chia sẻ cấu hình, phải chọn cơ chế phù hợp và thể hiện rõ phạm vi.
+If you want to share configuration, you must choose an appropriate mechanism and make its scope explicit.
 
-## 4. Chia sẻ cấu hình bằng `allprojects` và `subprojects`
+## 4. Sharing Configuration with `allprojects` and `subprojects`
 
-Gradle cung cấp các block tiện dụng trong root build script:
+Gradle provides convenience blocks in the root build script:
 
-- `allprojects { ... }` cấu hình root project và tất cả subproject.
-- `subprojects { ... }` cấu hình tất cả subproject, không gồm root project.
+- `allprojects { ... }` configures the root project and all subprojects.
+- `subprojects { ... }` configures all subprojects, excluding the root project.
 
-Ví dụ:
+For example:
 
 ```groovy
 allprojects {
@@ -155,11 +155,11 @@ subprojects {
 }
 ```
 
-Ở đây, mọi project nhận cùng `group` và `version`; mọi subproject được cấu hình repository Maven Central. Đây là cấu hình được root build script áp dụng vào các project khác, không phải việc subproject kế thừa build script của root theo một quan hệ cha-con tự động.
+Here, every project receives the same `group` and `version`; every subproject is configured with the Maven Central repository. This is configuration applied by the root build script onto other projects, not subprojects inheriting the root's build script through an automatic parent-child relationship.
 
-### 4.1. Áp dụng cấu hình có điều kiện theo plugin
+### 4.1. Applying Configuration Conditionally by Plugin
 
-Không phải subproject nào cũng là Java project. Có thể cấu hình các project sau khi chúng áp dụng Java Plugin:
+Not every subproject is a Java project. You can configure projects only after they apply the Java Plugin:
 
 ```groovy
 subprojects {
@@ -171,25 +171,25 @@ subprojects {
 }
 ```
 
-`plugins.withId` đăng ký cấu hình khi plugin tương ứng đã được áp dụng. Cách này tránh giả định mọi subproject đều có task `JavaCompile` hoặc Java extension.
+`plugins.withId` registers configuration once the corresponding plugin has been applied. This avoids assuming every subproject has a `JavaCompile` task or the Java extension.
 
-### 4.2. Giới hạn của cấu hình chéo project
+### 4.2. Limitations of Cross-Project Configuration
 
-`allprojects` và `subprojects` có thể hữu ích cho build nhỏ hoặc cấu hình đơn giản. Khi dự án lớn, chúng dễ tạo ra một số vấn đề:
+`allprojects` and `subprojects` can be useful for small builds or simple settings. As projects grow, they easily introduce several issues:
 
-- Build script root biết quá nhiều chi tiết của từng subproject.
-- Cấu hình bị phân tán giữa root và module, khó xác định nơi một giá trị được đặt.
-- Một module vô tình nhận cấu hình không phù hợp với vai trò của nó.
-- Thứ tự áp dụng plugin và cấu hình có thể làm logic khó đọc.
-- Cấu hình chéo project có thể gây khó khăn cho configuration cache và khả năng bảo trì.
+- The root build script knows too many details about each subproject.
+- Configuration becomes scattered between the root and modules, making it hard to tell where a value is set.
+- A module accidentally receives configuration inappropriate for its role.
+- The order in which plugins and configuration are applied can make logic hard to read.
+- Cross-project configuration can hinder the configuration cache and maintainability.
 
-Vì vậy, với quy ước dùng chung lâu dài, convention plugin thường là lựa chọn rõ ràng hơn.
+Therefore, for long-lived shared conventions, convention plugins are usually a clearer choice.
 
-## 5. Convention plugin cho cấu hình dùng chung
+## 5. Convention Plugins for Shared Configuration
 
-Convention plugin đóng gói quy ước build của tổ chức hoặc repository thành plugin có thể tái sử dụng. Module chỉ cần áp dụng plugin để nhận cấu hình đã được chuẩn hóa.
+A convention plugin packages an organization's or repository's build conventions into a reusable plugin. A module simply applies the plugin to receive standardized configuration.
 
-Một cấu trúc thường gặp:
+A common structure:
 
 ```text
 shop-platform/
@@ -206,7 +206,7 @@ shop-platform/
     └── build.gradle
 ```
 
-Root settings có thể đưa `build-logic` vào build bằng included build:
+Root settings can bring `build-logic` into the build as an included build:
 
 ```groovy
 // settings.gradle
@@ -218,7 +218,7 @@ rootProject.name = 'shop-platform'
 include 'app', 'catalog', 'pricing'
 ```
 
-Trong `build-logic/build.gradle`:
+In `build-logic/build.gradle`:
 
 ```groovy
 plugins {
@@ -226,7 +226,7 @@ plugins {
 }
 ```
 
-Convention plugin có thể được đặt trong `build-logic/src/main/groovy`, ví dụ `shop.java-conventions.gradle`:
+A convention plugin can be placed in `build-logic/src/main/groovy`, for example `shop.java-conventions.gradle`:
 
 ```groovy
 plugins {
@@ -253,7 +253,7 @@ dependencies {
 }
 ```
 
-Module cần dùng quy ước chỉ cần áp dụng:
+Modules that want these conventions simply apply:
 
 ```groovy
 plugins {
@@ -261,40 +261,40 @@ plugins {
 }
 ```
 
-Như vậy, Java toolchain, encoding, release target và cấu hình test được đóng gói trong một nơi. Khi nâng phiên bản Java hoặc thay quy tắc test, nhóm cập nhật convention plugin thay vì sửa từng module.
+Thus, the Java toolchain, encoding, release target, and test setup are encapsulated in one place. When upgrading the Java version or changing test rules, the team updates the convention plugin instead of editing every module.
 
-### 5.1. Tách convention theo vai trò module
+### 5.1. Splitting Conventions by Module Role
 
-Không nên ép mọi module dùng cùng một convention nếu chúng có vai trò khác nhau. Có thể định nghĩa:
+Do not force every module to use the same convention if they play different roles. You can define:
 
-- `shop.java-library-conventions` cho thư viện dùng `java-library`.
-- `shop.application-conventions` cho ứng dụng có main class và application plugin.
-- `shop.integration-test-conventions` cho source set/task kiểm thử tích hợp.
-- `shop.publishing-conventions` cho module cần publish artifact.
+- `shop.java-library-conventions` for libraries using `java-library`.
+- `shop.application-conventions` for applications with a main class and the application plugin.
+- `shop.integration-test-conventions` for integration test source sets/tasks.
+- `shop.publishing-conventions` for modules that need to publish artifacts.
 
-Module `catalog` có thể áp dụng library convention; module `app` áp dụng application convention; module chỉ chứa cấu hình hoặc tài liệu không cần áp dụng Java convention.
+The `catalog` module can apply the library convention; the `app` module applies the application convention; a module containing only configuration or documentation does not need to apply a Java convention.
 
-## 6. Phân biệt ba loại quan hệ giữa các module
+## 6. Distinguishing Three Types of Relationships Between Modules
 
-Trong Gradle, một build nhiều module có thể chứa nhiều quan hệ cùng lúc. Cần gọi đúng tên để tránh cấu hình quá rộng.
+In Gradle, a multi-module build can contain several relationships simultaneously. Name them accurately to avoid overly broad configuration.
 
-| Quan hệ | Cơ chế thường dùng | Mục đích |
+| Relationship | Common Mechanism | Purpose |
 |---|---|---|
-| Thành viên của cùng build | `include` trong settings | Khai báo project thuộc multi-project build. |
-| Module tiêu thụ module khác | `implementation project(':catalog')`, `api project(':shared')` | Dùng artifact/variant của project khác và nối task producer cần thiết. |
-| Điều phối nhiều module | Root aggregate task với `dependsOn` | Chạy một tập task trên nhiều project từ một điểm gọi. |
-| Chia sẻ quy ước build | Convention plugin, hoặc `subprojects`/`allprojects` | Áp dụng cấu hình build thống nhất cho nhóm module. |
-| Kế thừa dependency giữa configuration | `extendsFrom` | Một configuration nhận dependency được khai báo trong configuration khác. |
+| Member of the same build | `include` in settings | Declares that a project belongs to the multi-project build. |
+| Module consuming another module | `implementation project(':catalog')`, `api project(':shared')` | Uses artifacts/variants of another project and wires required producer tasks. |
+| Coordinating multiple modules | Root aggregate task with `dependsOn` | Runs a set of tasks across multiple projects from one entry point. |
+| Sharing build conventions | Convention plugins, or `subprojects`/`allprojects` | Applies consistent build configuration across a group of modules. |
+| Dependency inheritance between configurations | `extendsFrom` | One configuration inherits dependencies declared in another configuration. |
 
-Các quan hệ này có thể phối hợp nhưng không thay thế nhau. Ví dụ, `include 'catalog'` không khiến `app` tự có dependency vào `catalog`; `implementation project(':catalog')` không tự biến `app` thành aggregator cho mọi task của `catalog`; convention plugin không tự thêm project dependency nếu plugin không khai báo điều đó.
+These relationships can work together, but they do not replace one another. For instance, `include 'catalog'` does not automatically give `app` a dependency on `catalog`; `implementation project(':catalog')` does not turn `app` into an aggregator for every task in `catalog`; a convention plugin does not automatically add project dependencies unless the plugin declares them.
 
-## 7. Configuration trong Gradle là gì?
+## 7. What Is a Configuration in Gradle?
 
-Configuration là một tập dependency và thuộc tính được dùng cho một mục đích resolve cụ thể. Ví dụ Java Plugin tạo các configuration như `implementation`, `compileClasspath`, `runtimeClasspath`, `testImplementation` và `testRuntimeOnly`.
+A configuration is a set of dependencies and properties used for a specific resolution purpose. For example, the Java Plugin creates configurations such as `implementation`, `compileClasspath`, `runtimeClasspath`, `testImplementation`, and `testRuntimeOnly`.
 
-Các configuration có thể có quan hệ kế thừa dependency thông qua `extendsFrom`. Khi configuration A extends configuration B, dependency được khai báo trong B cũng được xem xét trong A theo quy tắc của configuration. Đây là kế thừa dependency giữa các configuration, không phải kế thừa project hoặc build script.
+Configurations can have dependency inheritance relationships via `extendsFrom`. When configuration A extends configuration B, dependencies declared in B are also considered in A according to configuration rules. This is dependency inheritance between configurations, not project or build script inheritance.
 
-Ví dụ tạo configuration dùng cho integration test:
+Example creating configurations for integration tests:
 
 ```groovy
 sourceSets {
@@ -310,44 +310,44 @@ configurations {
 }
 ```
 
-Source set `integrationTest` tạo các configuration tương ứng. `integrationTestImplementation` nhận các dependency đã khai báo trong `testImplementation`; `integrationTestRuntimeOnly` nhận dependency từ `testRuntimeOnly`. Việc này giúp integration test dùng lại JUnit hoặc thư viện test mà không phải khai báo lại từng dependency.
+The `integrationTest` source set creates the corresponding configurations. `integrationTestImplementation` receives dependencies declared in `testImplementation`; `integrationTestRuntimeOnly` receives dependencies from `testRuntimeOnly`. This lets integration tests reuse JUnit or test libraries without redeclaring each dependency.
 
-### 7.1. `extendsFrom` không sao chép toàn bộ cấu hình task
+### 7.1. `extendsFrom` Does Not Copy All Task Configuration
 
-`extendsFrom` tác động đến dependency của configuration. Nó không tự sao chép:
+`extendsFrom` affects configuration dependencies. It does not automatically copy:
 
-- Plugin đã áp dụng.
-- Task và task action.
-- Java toolchain hoặc compiler option.
-- Repository handler của project.
-- Task dependency hoặc project hierarchy.
-- Mọi thuộc tính tùy ý trong build script.
+- Applied plugins.
+- Tasks and task actions.
+- Java toolchains or compiler options.
+- A project's repository handler.
+- Task dependencies or project hierarchy.
+- Arbitrary properties in a build script.
 
-Nếu muốn integration test dùng cùng encoding hoặc compiler option với main/test, cần cấu hình task hoặc convention plugin tương ứng. Nếu muốn module khác dùng chung dependency policy, cần platform, version catalog, convention plugin hoặc cơ chế dependency management phù hợp.
+If you want integration tests to use the same encoding or compiler options as main/test, configure the corresponding tasks or convention plugin. If you want other modules to share dependency policy, use a platform, version catalog, convention plugin, or suitable dependency management mechanism.
 
-### 7.2. Quan hệ extendsFrom có hướng
+### 7.2. The `extendsFrom` Relationship Is Directional
 
-Khi `integrationTestImplementation.extendsFrom(testImplementation)`, dependency của `testImplementation` được kế thừa vào `integrationTestImplementation`. Điều đó không có nghĩa dependency chỉ có trong `integrationTestImplementation` sẽ chảy ngược về `testImplementation`.
+When `integrationTestImplementation.extendsFrom(testImplementation)`, dependencies of `testImplementation` are inherited into `integrationTestImplementation`. That does not mean dependencies present only in `integrationTestImplementation` flow backward into `testImplementation`.
 
 ```mermaid
 flowchart TD
-    A[testImplementation] -->|dependency được kế thừa| B[integrationTestImplementation]
-    C[testRuntimeOnly] -->|dependency được kế thừa| D[integrationTestRuntimeOnly]
+    A[testImplementation] -->|inherited dependencies| B[integrationTestImplementation]
+    C[testRuntimeOnly] -->|inherited dependencies| D[integrationTestRuntimeOnly]
 ```
 
-Đây là quan hệ một chiều từ parent configuration sang configuration extends nó. Nếu cần nhiều nhóm dependency dùng chung, hãy thiết kế quan hệ rõ ràng thay vì nối mọi configuration với nhau.
+This is a one-way relationship from a parent configuration to a configuration that extends it. If multiple dependency groups need to be shared, design explicit relationships rather than chaining every configuration together.
 
-## 8. Phân biệt `extendsFrom` với project dependency và task dependency
+## 8. Distinguishing `extendsFrom` from Project Dependencies and Task Dependencies
 
-Ba cơ chế sau thường bị nhầm vì đều có từ “dependency”:
+The following three mechanisms are often confused because all involve the word "dependency":
 
-| Cơ chế | Ví dụ | Nó nối điều gì? |
+| Mechanism | Example | What does it connect? |
 |---|---|---|
-| Configuration inheritance | `integrationTestImplementation.extendsFrom(testImplementation)` | Tập dependency giữa các configuration. |
-| Project dependency | `implementation project(':catalog')` | Consumer project với component/variant của producer project. |
-| Task dependency | `dependsOn(':catalog:check')` | Task graph: một task cần task khác hoàn tất trước. |
+| Configuration inheritance | `integrationTestImplementation.extendsFrom(testImplementation)` | Dependency sets between configurations. |
+| Project dependency | `implementation project(':catalog')` | A consumer project with components/variants of a producer project. |
+| Task dependency | `dependsOn(':catalog:check')` | The task graph: one task requires another task to finish first. |
 
-Ví dụ, `app` có thể cần thư viện `catalog` để compile:
+For example, `app` may need the `catalog` library to compile:
 
 ```groovy
 dependencies {
@@ -355,7 +355,7 @@ dependencies {
 }
 ```
 
-Nếu root cần chạy kiểm tra tất cả module:
+If the root needs to run checks for all modules:
 
 ```groovy
 tasks.register('checkAll') {
@@ -363,7 +363,7 @@ tasks.register('checkAll') {
 }
 ```
 
-Nếu integration test cần kế thừa dependency test:
+If integration tests need to inherit test dependencies:
 
 ```groovy
 configurations {
@@ -371,15 +371,15 @@ configurations {
 }
 ```
 
-Ba khai báo giải quyết ba nhu cầu khác nhau. Dùng `extendsFrom` để cố nối project là sai tầng; dùng `dependsOn` để chia sẻ dependency cũng sai mục đích; dùng project dependency chỉ để ép chạy mọi task của module producer là quá rộng.
+These three declarations solve three different needs. Using `extendsFrom` to try to connect projects is the wrong layer; using `dependsOn` to share dependencies is also the wrong tool; using a project dependency just to force every task in a producer module to run is overly broad.
 
-## 9. Ví dụ tổng hợp: ứng dụng, thư viện và cấu hình dùng chung
+## 9. Comprehensive Example: Application, Libraries, and Shared Configuration
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- `:app`: ứng dụng khởi chạy.
-- `:catalog`: thư viện danh mục sản phẩm.
-- `:pricing`: thư viện tính giá.
+- `:app`: runnable application.
+- `:catalog`: product catalog library.
+- `:pricing`: pricing library.
 
 Settings:
 
@@ -388,7 +388,7 @@ rootProject.name = 'shop-platform'
 include 'app', 'catalog', 'pricing'
 ```
 
-Trong `catalog/build.gradle` và `pricing/build.gradle`, áp dụng convention plugin thư viện:
+In `catalog/build.gradle` and `pricing/build.gradle`, apply the library convention plugin:
 
 ```groovy
 plugins {
@@ -396,7 +396,7 @@ plugins {
 }
 ```
 
-Trong `app/build.gradle`:
+In `app/build.gradle`:
 
 ```groovy
 plugins {
@@ -409,7 +409,7 @@ dependencies {
 }
 ```
 
-Trong root `build.gradle`, định nghĩa task tổng hợp:
+In the root `build.gradle`, define the aggregate task:
 
 ```groovy
 tasks.register('verifyPlatform') {
@@ -419,7 +419,7 @@ tasks.register('verifyPlatform') {
 }
 ```
 
-Các quan hệ có thể hình dung:
+The relationships can be visualized as:
 
 ```mermaid
 flowchart TD
@@ -434,57 +434,57 @@ flowchart TD
     K -. applies shared build rules .-> P
 ```
 
-Khi chạy `verifyPlatform`, các task check của ba module được điều phối. Khi compile `app`, project dependency khiến Gradle xây dựng component cần thiết của `catalog` và `pricing`. Convention plugin áp dụng quy ước Java cho module tương ứng. Không cơ chế nào trong ba cơ chế thay thế hai cơ chế còn lại.
+When running `verifyPlatform`, the `check` tasks of the three modules are orchestrated. When compiling `app`, project dependencies cause Gradle to build the necessary components of `catalog` and `pricing`. The convention plugin applies Java conventions to the respective modules. None of these three mechanisms replaces the other two.
 
-## 10. So sánh với Maven aggregator và parent POM
+## 10. Comparison with Maven Aggregator and Parent POMs
 
-Nếu đã biết Maven, có thể dùng hai khái niệm Maven để hiểu sự phân biệt này:
+If you are familiar with Maven, you can use two Maven concepts to understand this distinction:
 
-- **Aggregator POM** liệt kê các module trong phần tử `<modules>` để Maven reactor xây dựng chúng cùng nhau.
-- **Parent POM** cung cấp cấu hình, dependency management, plugin management hoặc thuộc tính để POM con kế thừa khi khai báo `<parent>`.
+- An **Aggregator POM** lists modules in the `<modules>` element so the Maven reactor builds them together.
+- A **Parent POM** provides configuration, dependency management, plugin management, or properties for child POMs to inherit when declaring `<parent>`.
 
-Một POM có thể vừa là aggregator vừa là parent, nhưng hai vai trò là khác nhau. Việc một module được liệt kê trong `<modules>` không tự nó là cơ chế kế thừa cấu hình; phần tử `<parent>` mới diễn tả quan hệ parent-child của POM.
+A single POM can be both an aggregator and a parent, but the two roles are distinct. Listing a module in `<modules>` is not itself a configuration inheritance mechanism; the `<parent>` element expresses the POM parent-child relationship.
 
-Trong Gradle, `include` trong settings gần với việc khai báo các project tham gia build/reactor. Nó không tạo ra cơ chế kế thừa build script tương tự parent POM. Muốn chia sẻ quy ước, Gradle thường dùng convention plugin, settings plugin, version catalog hoặc cấu hình chéo project có kiểm soát.
+In Gradle, `include` in settings is close to declaring which projects participate in the build/reactor. It does not create a build script inheritance mechanism akin to a parent POM. To share conventions, Gradle typically uses convention plugins, settings plugins, version catalogs, or controlled cross-project configuration.
 
-| Nhu cầu | Maven | Gradle |
+| Need | Maven | Gradle |
 |---|---|---|
-| Đưa module vào cùng build | `<modules>` trong aggregator POM | `include` trong settings. |
-| Chia sẻ cấu hình từ parent | `<parent>` và cấu hình kế thừa trong POM | Convention plugin hoặc cấu hình được áp dụng có chủ đích. |
-| Quản lý version dependency tập trung | `dependencyManagement`/BOM | Platform/BOM, dependency constraints, version catalog. |
-| Điều phối task/module | Maven reactor và lifecycle | Task graph, project dependency và aggregate task. |
+| Include modules in the same build | `<modules>` in aggregator POM | `include` in settings. |
+| Share configuration from parent | `<parent>` and inherited POM configuration | Convention plugins or deliberately applied configuration. |
+| Centralize dependency version management | `dependencyManagement`/BOM | Platform/BOM, dependency constraints, version catalog. |
+| Coordinate tasks/modules | Maven reactor and lifecycle | Task graph, project dependencies, and aggregate tasks. |
 
-Sự tương đồng này chỉ giúp định hướng tư duy. Cơ chế thực thi và mô hình cấu hình của Maven và Gradle không giống nhau hoàn toàn.
+This analogy is only meant to orient your mental model. The execution mechanics and configuration models of Maven and Gradle are not identical.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### 11.1. Nghĩ rằng root repository tự áp dụng cho subproject
+### 11.1. Assuming Root Repositories Apply Automatically to Subprojects
 
-Kết quả là subproject không resolve được thư viện dù root build script có `mavenCentral()`. Cách xử lý là cấu hình repository tại từng project, hoặc tập trung trong `dependencyResolutionManagement` của settings theo chính sách dự án.
+The result is that subprojects fail to resolve libraries even though the root build script has `mavenCentral()`. The fix is to configure repositories in each project, or centrally in `dependencyResolutionManagement` in settings according to project policy.
 
-### 11.2. Nghĩ rằng plugin ở root tự áp dụng cho mọi module
+### 11.2. Assuming Plugins at the Root Apply Automatically to All Modules
 
-Nếu chỉ khai báo `plugins { id 'java' }` trong root build script, các subproject không tự động có Java Plugin. Hãy áp dụng plugin trong từng module hoặc dùng convention plugin phù hợp.
+If you only declare `plugins { id 'java' }` in the root build script, subprojects do not automatically get the Java Plugin. Apply plugins in each module or use appropriate convention plugins.
 
-### 11.3. Dùng `allprojects` để ép mọi module nhận mọi dependency
+### 11.3. Using `allprojects` to Force Every Module to Receive Every Dependency
 
-Điều này làm classpath của các module phình to, tăng nguy cơ version conflict và làm mờ ranh giới module. Hãy khai báo dependency ở module thực sự cần dùng; dùng platform hoặc version catalog để thống nhất version, không dùng cấu hình chéo project để đưa mọi thư viện vào mọi nơi.
+This bloats module classpaths, increases version conflict risk, and blurs module boundaries. Declare dependencies in the modules that actually need them; use a platform or version catalog to align versions, not cross-project configuration to push every library everywhere.
 
-### 11.4. Dùng `dependsOn` thay cho project dependency
+### 11.4. Using `dependsOn` Instead of a Project Dependency
 
-`dependsOn(':catalog:build')` có thể làm catalog build trước app, nhưng không mô tả artifact/variant mà app tiêu thụ. Nếu app cần thư viện catalog, hãy khai báo `implementation project(':catalog')`. Nếu cần chạy kiểm tra catalog, hãy dùng task dependency riêng.
+`dependsOn(':catalog:build')` may cause `catalog` to build before `app`, but it does not describe the artifact/variant that `app` consumes. If `app` needs the `catalog` library, declare `implementation project(':catalog')`. If you need to run `catalog`'s checks, use a separate task dependency.
 
-### 11.5. Dùng `extendsFrom` để nối dependency giữa project
+### 11.5. Using `extendsFrom` to Wire Dependencies Between Projects
 
-`extendsFrom` chỉ nối dependency giữa configuration trong mô hình configuration của project. Nó không thay thế `implementation project(':catalog')` và không làm một module kế thừa build script của module khác.
+`extendsFrom` only connects dependencies between configurations within a project's configuration model. It does not replace `implementation project(':catalog')` and does not make one module inherit another module's build script.
 
-### 11.6. Định nghĩa aggregate task quá rộng
+### 11.6. Defining Overly Broad Aggregate Tasks
 
-Một task tổng hợp có thể vô tình gọi publish, deploy hoặc tác vụ có side effect khi nhóm chỉ muốn compile/test. Hãy đặt tên và mô tả task theo mục tiêu, ví dụ `verifyAll` cho kiểm tra và `publishAll` cho phát hành. Chỉ nối các task cần thiết.
+An aggregate task can accidentally invoke `publish`, `deploy`, or side-effecting tasks when the team only wanted compile/test. Name and describe tasks by their intent—for example, `verifyAll` for checks and `publishAll` for releases. Wire only the necessary tasks.
 
-## 12. Cách kiểm tra cấu trúc và quan hệ trong build
+## 12. How to Inspect Structure and Relationships in a Build
 
-Một số lệnh giúp quan sát multi-project build:
+Several commands help observe a multi-project build:
 
 ```bash
 ./gradlew projects
@@ -494,27 +494,27 @@ Một số lệnh giúp quan sát multi-project build:
 ./gradlew verifyPlatform --dry-run
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `projects` hiển thị project hierarchy và project path.
-- `tasks --all` cho biết task nào được đăng ký ở build.
-- `:app:tasks --all` tập trung vào task của project `app`.
-- `:app:dependencies` cho biết dependency graph của configuration trong `app`.
-- `--dry-run` hiển thị task graph dự kiến cho task tổng hợp mà không thực thi action.
+- `projects` displays the project hierarchy and project paths.
+- `tasks --all` shows which tasks are registered in the build.
+- `:app:tasks --all` focuses on tasks in the `app` project.
+- `:app:dependencies` shows the dependency graph of a configuration in `app`.
+- `--dry-run` displays the planned task graph for an aggregate task without executing actions.
 
-Khi task aggregate không chạy module mong đợi, kiểm tra dependency path được khai báo. Khi một module không nhận cấu hình chung, kiểm tra plugin đã áp dụng, convention plugin có được resolve không và cấu hình `subprojects`/`allprojects` có phạm vi đúng không. Khi dependency test không xuất hiện trong integration test, kiểm tra quan hệ `extendsFrom` của đúng configuration.
+When an aggregate task does not run an expected module, check the declared dependency paths. When a module does not receive shared configuration, check which plugins are applied, whether convention plugins resolve, and whether `subprojects`/`allprojects` configuration has the right scope. When test dependencies do not appear in integration tests, check the `extendsFrom` relationship on the right configurations.
 
-## 13. Nguyên tắc tổ chức multi-project build
+## 13. Principles for Organizing a Multi-Project Build
 
-- Dùng `include` để khai báo project thành viên trong settings.
-- Dùng project dependency khi một module thực sự tiêu thụ component của module khác.
-- Dùng task dependency hoặc aggregate task để điều phối công việc nhiều module.
-- Dùng convention plugin để chia sẻ quy ước build và giữ cấu hình gần với vai trò module.
-- Chỉ dùng `allprojects`/`subprojects` cho cấu hình chéo project đơn giản, có phạm vi rõ ràng.
-- Dùng `Configuration.extendsFrom` để chia sẻ dependency giữa các configuration, chẳng hạn test và integration test.
-- Dùng platform/BOM hoặc version catalog để quản lý version tập trung; không nhầm chúng với project aggregation.
-- Không giả định root build script tự được kế thừa bởi subproject.
-- Giữ task aggregate có mục tiêu rõ ràng, tránh kéo theo publish/deploy ngoài ý muốn.
-- Dùng task path đầy đủ khi cần điều khiển chính xác project và task.
+- Use `include` to declare member projects in settings.
+- Use project dependencies when a module genuinely consumes a component of another module.
+- Use task dependencies or aggregate tasks to orchestrate work across multiple modules.
+- Use convention plugins to share build conventions and keep configuration aligned with module roles.
+- Use `allprojects`/`subprojects` only for simple, clearly scoped cross-project configuration.
+- Use `Configuration.extendsFrom` to share dependencies between configurations, such as test and integration test.
+- Use platforms/BOMs or version catalogs for centralized version management; do not confuse them with project aggregation.
+- Do not assume the root build script is automatically inherited by subprojects.
+- Keep aggregate tasks focused on clear goals, avoiding unintended publish/deploy triggers.
+- Use full task paths when precise control over project and task is needed.
 
-Tổng hợp mô-đun xác định những project nào được điều phối trong cùng build và những task nào được gọi từ một điểm chung. Kế thừa cấu hình là cách chia sẻ quy ước hoặc dependency theo một cơ chế cụ thể. Trong Gradle, project hierarchy, project dependency, task dependency, convention plugin và `Configuration.extendsFrom` là những công cụ khác nhau. Khi chọn đúng công cụ cho đúng quan hệ, multi-project build dễ hiểu, dễ mở rộng và ít phụ thuộc vào cấu hình ngầm hơn.
+Module aggregation determines which projects are coordinated within the same build and which tasks are invoked from a common entry point. Configuration inheritance is how conventions or dependencies are shared through a specific mechanism. In Gradle, project hierarchy, project dependencies, task dependencies, convention plugins, and `Configuration.extendsFrom` are distinct tools. When you pick the right tool for each relationship, a multi-project build stays clear, extensible, and less reliant on implicit configuration.

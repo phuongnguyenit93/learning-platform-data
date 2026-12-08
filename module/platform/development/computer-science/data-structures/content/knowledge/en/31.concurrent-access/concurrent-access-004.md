@@ -1,76 +1,76 @@
-# Vì sao từng phép toán an toàn chưa đủ cho một chuỗi kiểm tra–cập nhật
+# Why Individually Safe Operations Are Not Enough for a Check-Then-Update Sequence
 
-Một cấu trúc dữ liệu có thể bảo đảm từng thao tác riêng lẻ như đọc, ghi, thêm hoặc xóa đều an toàn khi nhiều luồng cùng truy cập. Nhưng nếu chương trình thực hiện một **chuỗi kiểm tra–cập nhật** gồm nhiều thao tác, trạng thái có thể thay đổi giữa lúc kiểm tra và lúc cập nhật. Hai luồng có thể cùng đọc một điều kiện đúng, rồi cả hai cùng hành động dựa trên kết quả đã lỗi thời. Kết quả là mất cập nhật, tạo dữ liệu trùng, vượt giới hạn hoặc phá vỡ bất biến của cấu trúc.
+A data structure may guarantee that each individual operation such as reading, writing, adding, or removing is safe when accessed concurrently by multiple threads. However, if the program performs a **check-then-update sequence** consisting of multiple operations, the state can change between the check and the update. Two threads can both read a condition as true and then both act on stale results. The outcome is lost updates, duplicate data, exceeded limits, or broken structural invariants.
 
-Ví dụ, một kho hàng có số lượng 1. Hai yêu cầu cùng kiểm tra rằng số lượng lớn hơn 0. Mỗi lần đọc và ghi số lượng đều được bảo vệ an toàn, nhưng nếu cả hai yêu cầu cùng đọc giá trị 1 trước khi một yêu cầu ghi lại, cả hai đều có thể bán một sản phẩm. Không thao tác đơn lẻ nào bị xé đôi, nhưng quy tắc nghiệp vụ “không bán quá số hàng còn lại” đã bị vi phạm.
+For example, an inventory has a quantity of 1. Two requests both check that the quantity is greater than 0. Each read and write of the quantity is safely protected, yet if both requests read the value 1 before either writes back, both may sell one item. No individual operation is torn, yet the business rule "do not sell more than the remaining stock" is violated.
 
-Bài thuộc chương **Truy cập đồng thời** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời phân tích bất biến, thao tác và độ phức tạp thời gian/bộ nhớ. Bài này giải thích race condition, check-then-act, TOCTOU, lost update, tính nguyên tử của thao tác ghép, linearizability, khóa, compare-and-swap và transaction. Mục tiêu là xác định đúng ranh giới cần đồng bộ: toàn bộ chuỗi thao tác phải bảo vệ bất biến chung, không chỉ từng lệnh riêng lẻ.
+This lesson belongs to the **Concurrent Access** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds the foundation of data structures across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while analyzing invariants, operations, and time/space complexity. This lesson explains race conditions, check-then-act, TOCTOU, lost updates, atomicity of compound operations, linearizability, locks, compare-and-swap, and transactions. The goal is to identify the right synchronization boundary: the entire sequence of operations must protect the shared invariant, not just individual instructions.
 
-## 1. Thao tác an toàn và chuỗi thao tác an toàn là hai bảo đảm khác nhau
+## 1. Safe Operations and Safe Operation Sequences Are Two Different Guarantees
 
-Giả sử một map hỗ trợ các thao tác riêng lẻ:
-- get(key) đọc giá trị mà không làm hỏng cấu trúc nội bộ.
-- put(key, value) cập nhật một entry mà không làm hỏng bucket hoặc bảng băm.
-- remove(key) xóa một entry và giữ các liên kết nội bộ hợp lệ.
+Suppose a map supports individual operations:
+- `get(key)` reads a value without corrupting internal structure.
+- `put(key, value)` updates an entry without corrupting buckets or the hash table.
+- `remove(key)` removes an entry while keeping internal links valid.
 
-Điều đó chỉ nói mỗi thao tác riêng lẻ có thể chạy an toàn khi có truy cập đồng thời. Nó không tự tạo ra một giao dịch bao trọn nhiều thao tác.
+That only means each individual operation can run safely under concurrent access. It does not automatically create a transaction spanning multiple operations.
 
-Xét đoạn logic:
+Consider the logic:
 
 ~~~python
 if key not in shared_map:
     shared_map[key] = create_value()
 ~~~
 
-Hai lệnh kiểm tra và ghi có thể được thực thi bởi hai luồng khác nhau. Dù phép kiểm tra membership và phép ghi đều được triển khai an toàn, cả hai luồng vẫn có thể cùng thấy key chưa tồn tại rồi cùng tạo giá trị.
+The two statements—check and write—can be executed by two different threads. Even if both membership testing and writing are implemented safely, both threads can still see that `key` does not exist and both create a value.
 
-Một API an toàn cho từng thao tác không mặc nhiên cung cấp API nguyên tử cho cả chuỗi. Cần hỏi: điều kiện được kiểm tra có còn đúng tại thời điểm cập nhật không, và các thao tác có được thực hiện như một đơn vị không thể chen ngang hay không?
+An API that is safe for individual operations does not inherently provide an atomic API for an entire sequence. One must ask: will the checked condition still hold at the moment of the update, and are the operations executed as an uninterruptible unit?
 
-## 2. Interleaving: cách hai luồng chen các bước vào nhau
+## 2. Interleaving: How Two Threads Weave Steps Together
 
-Một interleaving là thứ tự xen kẽ các bước của nhiều luồng. Mỗi luồng có thể đúng khi chạy riêng, nhưng thứ tự xen kẽ có thể tạo kết quả không mong muốn.
+An interleaving is an alternating order of steps across multiple threads. Each thread may be correct when run in isolation, yet an interleaved order can produce unintended results.
 
-Ví dụ biến counter ban đầu bằng 10, hai luồng cùng tăng một đơn vị:
+For example, a `counter` variable starts at 10, and two threads both increment it by one:
 
 ~~~text
-Luồng A                 Luồng B
--------                 -------
-đọc counter = 10
-                        đọc counter = 10
-tính 10 + 1 = 11
-                        tính 10 + 1 = 11
-ghi counter = 11
-                        ghi counter = 11
+Thread A                 Thread B
+--------                 --------
+read counter = 10
+                         read counter = 10
+compute 10 + 1 = 11
+                         compute 10 + 1 = 11
+write counter = 11
+                         write counter = 11
 
-Kết quả cuối: 11
-Kết quả mong đợi: 12
+Final result: 11
+Expected result: 12
 ~~~
 
-Mỗi lần đọc và ghi có thể là thao tác nguyên vẹn, nhưng chuỗi read-modify-write không nguyên tử. Cập nhật của A bị ghi đè bởi B; đây là **lost update**.
+Each read and write may be an intact operation, yet the read-modify-write sequence is not atomic. Thread A's update is overwritten by B; this is a **lost update**.
 
-Nếu hai luồng chạy tuần tự, kết quả là 12. Vấn đề xuất hiện vì lịch thực thi đồng thời cho phép cả hai đọc cùng một phiên bản cũ.
+If the two threads ran sequentially, the result would be 12. The problem arises because concurrent execution schedules allow both to read the same stale version.
 
-## 3. Check-then-act và TOCTOU
+## 3. Check-Then-Act and TOCTOU
 
-Mẫu **check-then-act** gồm hai pha:
-1. Kiểm tra một điều kiện.
-2. Thực hiện hành động dựa trên kết quả kiểm tra.
+The **check-then-act** pattern consists of two phases:
+1. Check a condition.
+2. Perform an action based on the check's result.
 
-TOCTOU là viết tắt của **Time Of Check To Time Of Use**: trạng thái có thể thay đổi giữa thời điểm kiểm tra và thời điểm sử dụng kết quả kiểm tra.
+TOCTOU stands for **Time Of Check To Time Of Use**: the state can change between the time of checking and the time of using the check result.
 
-Ví dụ:
-- Kiểm tra file tồn tại, sau đó mở file.
-- Kiểm tra tài khoản còn số dư, sau đó trừ tiền.
-- Kiểm tra hàng còn trong kho, sau đó giảm tồn kho.
-- Kiểm tra khóa chưa có trong map, sau đó chèn khóa.
-- Kiểm tra queue không rỗng, sau đó lấy phần tử.
-- Kiểm tra node chưa bị xóa, sau đó cập nhật node.
+Examples:
+- Checking if a file exists, then opening the file.
+- Checking if an account has sufficient balance, then deducting funds.
+- Checking if stock remains in inventory, then decrementing stock.
+- Checking if a key is absent from a map, then inserting the key.
+- Checking if a queue is non-empty, then popping an element.
+- Checking if a node has not been deleted, then updating the node.
 
-Khoảng thời gian giữa check và act càng lớn, cơ hội bị luồng khác thay đổi trạng thái càng rõ. Nhưng ngay cả khi hai lệnh nằm sát nhau, scheduler hoặc một lời gọi có thể nhường CPU khiến race vẫn xảy ra.
+The larger the gap between check and act, the more obvious the chance for another thread to mutate the state. Yet even when two statements sit adjacent, the scheduler or a call can yield the CPU and still allow a race to occur.
 
-## 4. Ví dụ: kiểm tra tồn kho rồi giảm số lượng
+## 4. Example: Checking Inventory Then Decrementing Quantity
 
-Giả sử stock = 1 và hai yêu cầu A, B cùng mua một đơn vị. Logic không đồng bộ:
+Suppose `stock = 1` and two requests A and B both purchase one unit. Unsynchronized logic:
 
 ~~~python
 def purchase(inventory, item_id):
@@ -80,50 +80,50 @@ def purchase(inventory, item_id):
     return False
 ~~~
 
-Một lịch thực thi có thể là:
+A possible execution schedule is:
 
 ~~~text
-A: đọc stock = 1, điều kiện đúng
-B: đọc stock = 1, điều kiện đúng
-A: ghi stock = 0, trả về thành công
-B: ghi stock = 0, trả về thành công
+A: read stock = 1, condition is true
+B: read stock = 1, condition is true
+A: write stock = 0, return success
+B: write stock = 0, return success
 
-Hai đơn thành công, nhưng chỉ có một đơn vị hàng.
+Two orders succeed, yet only one unit of stock existed.
 ~~~
 
-Giá trị cuối bằng 0 trông có vẻ hợp lệ. Chỉ nhìn trạng thái cuối có thể không phát hiện lỗi; phải kiểm tra cả số lần hành động thành công và bất biến nghiệp vụ.
+The final value of 0 looks valid on the surface. Inspecting only the final state may miss the bug; one must inspect both the count of successful actions and business invariants.
 
-Bất biến cần giữ là:
+The invariant to preserve is:
 
 \[
 0\le stock\le capacity
 \]
 
-và tổng số lần bán thành công không được vượt lượng hàng ban đầu cộng lượng nhập thêm. Cả kiểm tra stock > 0 và thao tác giảm stock phải nằm trong cùng một vùng nguyên tử.
+and the total number of successful sales must not exceed initial stock plus restocked quantities. Both checking `stock > 0` and decrementing `stock` must lie within the same atomic region.
 
-## 5. Bất biến liên quan đến nhiều thao tác
+## 5. Invariants Involving Multiple Operations
 
-Một bất biến là điều kiện phải đúng trước và sau mỗi thao tác logic được công bố cho bên ngoài. Trong hệ thống đồng thời, bất biến thường liên quan nhiều biến hoặc nhiều node.
+An invariant is a condition that must hold before and after every externally visible logical operation. In concurrent systems, invariants often span multiple variables or multiple nodes.
 
-Ví dụ:
-- Số dư tài khoản không được âm.
-- Kích thước queue bằng số node có thể lấy ra.
-- Một ID chỉ xuất hiện một lần trong index.
-- Tổng số ghế đã đặt không vượt sức chứa.
-- Với map phụ, mỗi entry trong forward map phải có entry tương ứng trong reverse map.
-- Trong heap, mỗi node cha phải thỏa quan hệ thứ tự với node con.
+Examples:
+- Account balance must not be negative.
+- Queue size equals the number of extractable nodes.
+- An ID appears only once in an index.
+- Total reserved seats do not exceed capacity.
+- For a bidirectional index map, every entry in the forward map must have a corresponding entry in the reverse map.
+- In a heap, each parent node must satisfy the ordering relationship with its child nodes.
 
-Nếu cập nhật nhiều trường mà luồng khác có thể quan sát trạng thái ở giữa, luồng đó có thể nhìn thấy trạng thái tạm thời vi phạm invariant. Vì vậy, critical section cần bao trọn tất cả đọc/ghi liên quan đến invariant, không chỉ lệnh cuối cùng.
+If updating multiple fields lets another thread observe an intermediate state, that thread may see a temporary state violating the invariant. Therefore, a critical section must cover all reads and writes involved in the invariant, not just the final instruction.
 
-## 6. Atomicity: biến chuỗi thành một đơn vị không thể chen ngang
+## 6. Atomicity: Turning a Sequence into an Uninterruptible Unit
 
-Một thao tác ghép là **atomic** khi các luồng khác không thể quan sát hoặc chen vào trạng thái dở dang của nó. Với check-then-act, cần một cơ chế khiến check và act cùng thuộc một đơn vị nguyên tử.
+A compound operation is **atomic** when other threads cannot observe or intrude upon its incomplete intermediate state. For check-then-act, a mechanism is needed that places both check and act inside one atomic unit.
 
 ~~~text
-Không đồng bộ:
-check ---- luồng khác có thể chen ---- act
+Unsynchronized:
+check ---- another thread can interleave ---- act
 
-Đồng bộ đúng:
+Properly synchronized:
 +------------------------------------+
 | lock                               |
 |   check                            |
@@ -132,24 +132,24 @@ check ---- luồng khác có thể chen ---- act
 unlock
 ~~~
 
-Atomicity không có nghĩa CPU chỉ chạy một lệnh máy. Nó là bảo đảm ở mức trừu tượng: thao tác được quan sát như thể xảy ra trọn vẹn tại một thời điểm giữa lúc bắt đầu và kết thúc.
+Atomicity does not mean the CPU executes only a single machine instruction. It is an abstraction-level guarantee: the operation is observed as if it took place completely at a single point in time between start and finish.
 
-Có thể đạt atomicity bằng mutex/lock, transaction, compare-and-swap hoặc một API cấu trúc dữ liệu cung cấp thao tác ghép nguyên tử.
+Atomicity can be achieved with mutexes/locks, transactions, compare-and-swap, or a data structure API that provides atomic compound operations.
 
-## 7. Linearizability: mỗi thao tác đồng thời có một điểm hiệu lực
+## 7. Linearizability: Each Concurrent Operation Has One Effective Point
 
-**Linearizability** là điều kiện mạnh cho concurrent object. Mỗi thao tác được xem như có một **linearization point** nằm giữa thời điểm gọi và thời điểm trả về. Tất cả thao tác phải tương đương với một thứ tự tuần tự tôn trọng quan hệ thời gian thực: nếu thao tác A hoàn tất trước khi B bắt đầu, A phải đứng trước B trong thứ tự đó.
+**Linearizability** is a strong condition for a concurrent object. Each operation is treated as having a single **linearization point** lying between its invocation time and its return time. All operations must be equivalent to a sequential order that respects real-time ordering: if operation A completes before B begins, A must precede B in that order.
 
-Ví dụ một queue linearizable:
-- enqueue(x) có một điểm mà x được xem là đã vào queue.
-- dequeue() có một điểm mà phần tử đầu được lấy ra.
-- Mọi luồng quan sát được một lịch tương đương với một thứ tự FIFO tuần tự hợp lệ.
+Example of a linearizable queue:
+- `enqueue(x)` has a point at which `x` is considered to have entered the queue.
+- `dequeue()` has a point at which the head element is removed.
+- Every thread observes a history equivalent to a valid sequential FIFO order.
 
-Linearizability của từng phương thức enqueue/dequeue không tự làm cho chuỗi kiểm tra queue không rỗng rồi lấy phần tử trở thành nguyên tử. Luồng khác có thể lấy phần tử sau khi phép kiểm tra trả false nhưng trước khi dequeue chạy. Nếu API có try_dequeue() vừa kiểm tra vừa lấy, đó là thao tác ghép cần dùng.
+Linearizability of individual `enqueue`/`dequeue` methods does not automatically make a sequence of checking queue non-emptiness and then popping atomic. Another thread can pop the element after the check returns false but before `dequeue` executes. If the API provides `try_dequeue()` that both checks and removes, that is the compound operation to use.
 
-## 8. Vì sao thread-safe method không tự ghép thành transaction?
+## 8. Why Thread-Safe Methods Do Not Automatically Compose into Transactions
 
-Giả sử một concurrent map bảo đảm get và put riêng lẻ đều thread-safe. Đoạn sau vẫn có race:
+Suppose a concurrent map guarantees that `get` and `put` are individually thread-safe. The following code still has a race:
 
 ~~~python
 current = concurrent_map.get(key)
@@ -157,25 +157,25 @@ if current is None:
     concurrent_map.put(key, build_value())
 ~~~
 
-Một luồng khác có thể put key sau get nhưng trước put của luồng hiện tại. Kết quả có thể là tạo trùng đối tượng, ghi đè giá trị hoặc chạy side effect hai lần.
+Another thread can `put` `key` after `get` but before the current thread's `put`. The result may be creating duplicate objects, overwriting values, or running side effects twice.
 
-Để giải quyết, cấu trúc dữ liệu cần API có ngữ nghĩa rõ ràng như:
-- put_if_absent(key, value).
-- compute_if_absent(key, factory).
-- compare_and_set(key, expected, replacement).
-- update(key, atomic_function).
+To solve this, the data structure needs APIs with clear semantics such as:
+- `put_if_absent(key, value)`.
+- `compute_if_absent(key, factory)`.
+- `compare_and_set(key, expected, replacement)`.
+- `update(key, atomic_function)`.
 
-Các API này đóng gói điều kiện và cập nhật thành một thao tác đồng bộ. Cần đọc hợp đồng của API: factory có thể được gọi nhiều lần hay chỉ một lần, side effect có được phép hay không, và thao tác có linearizable hay chỉ eventual consistency.
+These APIs encapsulate the condition and the update into a single synchronized operation. Read the API's contract carefully: whether `factory` can be invoked multiple times or only once, whether side effects are permitted, and whether the operation is linearizable or only eventually consistent.
 
-## 9. Mutex và critical section
+## 9. Mutexes and Critical Sections
 
-Mutex cho phép một luồng tại một thời điểm sở hữu khóa. Mọi luồng muốn truy cập vùng dữ liệu được bảo vệ phải lấy cùng mutex.
+A mutex allows one thread at a time to own a lock. Any thread wishing to access the protected data region must acquire the same mutex.
 
-Quy trình:
+Procedure:
 1. Acquire lock.
-2. Đọc các trường cần kiểm tra.
-3. Kiểm tra invariant và điều kiện nghiệp vụ.
-4. Cập nhật tất cả trường liên quan.
+2. Read the fields to be checked.
+3. Check invariants and business conditions.
+4. Update all related fields.
 5. Release lock.
 
 ~~~python
@@ -199,60 +199,60 @@ class Inventory:
             return self._stock
 ~~~
 
-Khóa phải bao trọn check và decrement. Chỉ khóa lệnh đọc hoặc chỉ khóa lệnh ghi vẫn để lại khoảng chen ngang.
+The lock must span both the check and the decrement. Locking only the read or only the write still leaves an interleaving window.
 
-Mọi đường truy cập có thể thay đổi hoặc phụ thuộc invariant của stock phải tuân thủ cùng giao thức khóa. Nếu một phương thức bỏ qua lock, bảo đảm đồng bộ có thể mất.
+All access paths that can mutate or depend on the stock invariant must follow the same locking protocol. If one method bypasses the lock, synchronization guarantees can be lost.
 
-## 10. Lock granularity và hiệu năng
+## 10. Lock Granularity and Performance
 
-**Lock granularity** là phạm vi dữ liệu được bảo vệ bởi một khóa.
+**Lock granularity** is the scope of data protected by a single lock.
 
-- Một global lock bảo vệ toàn bộ cấu trúc: đơn giản, dễ giữ invariant nhưng giảm song song.
-- Lock theo bucket/shard: cho phép thao tác trên các vùng độc lập chạy đồng thời, nhưng thao tác chạm nhiều vùng cần thứ tự khóa nhất quán.
-- Lock theo node: tăng song song nhưng phức tạp khi liên kết, xóa hoặc tái cân bằng cấu trúc.
+- A single global lock protecting the entire structure: simple, easy to preserve invariants, but reduces parallelism.
+- Per-bucket/shard locks: allow operations on independent regions to run concurrently, though operations touching multiple regions require a consistent lock order.
+- Per-node locks: increase parallelism, but complicate linking, deletion, or structural rebalancing.
 
-Khóa quá rộng làm tăng contention. Khóa quá hẹp có thể không bảo vệ đầy đủ invariant xuyên nhiều trường hoặc nhiều node.
+Locks that are too broad increase contention. Locks that are too narrow may fail to adequately protect invariants spanning multiple fields or nodes.
 
-Khi chọn granularity, hãy xác định đơn vị invariant trước, rồi chọn khóa bao phủ toàn bộ đơn vị đó. Chỉ tối ưu lock sau khi đã có mô hình đúng và số liệu contention.
+When choosing granularity, identify the invariant unit first, then pick locks covering that entire unit. Only optimize locks after establishing a correct model and collecting contention metrics.
 
-## 11. Deadlock và thứ tự lấy khóa
+## 11. Deadlock and Lock Acquisition Ordering
 
-Deadlock xảy ra khi các luồng chờ nhau theo chu trình.
+Deadlock happens when threads wait on each other in a cycle.
 
 ~~~text
-Luồng A giữ Lock 1, chờ Lock 2
-Luồng B giữ Lock 2, chờ Lock 1
+Thread A holds Lock 1, waits for Lock 2
+Thread B holds Lock 2, waits for Lock 1
 
-A không thể tiến, B cũng không thể tiến.
+A cannot proceed, and B cannot proceed either.
 ~~~
 
-Một cách phổ biến để tránh deadlock là quy định thứ tự toàn cục khi lấy nhiều khóa. Ví dụ luôn lấy Lock 1 trước Lock 2, bất kể luồng đang cập nhật đối tượng nào.
+A common way to avoid deadlock is establishing a global order when acquiring multiple locks. For example, always acquire Lock 1 before Lock 2, regardless of which objects a thread is updating.
 
-Các nguyên tắc khác:
-- Giữ critical section ngắn.
-- Không gọi callback không kiểm soát hoặc thực hiện I/O chậm khi đang giữ lock nếu có thể tránh.
-- Dùng try-lock/timeout khi phù hợp và xử lý thất bại rõ ràng.
-- Luôn release lock bằng context manager hoặc finally.
-- Ghi nhận thứ tự khóa trong thiết kế để review.
+Other principles:
+- Keep critical sections short.
+- Avoid invoking uncontrolled callbacks or slow I/O while holding a lock whenever possible.
+- Use try-lock/timeout where appropriate and handle failure explicitly.
+- Always release locks via context managers or `finally`.
+- Document lock ordering in the design for code reviews.
 
-Không phải mọi chương trình cần nhiều lock; một lock duy nhất thường là lựa chọn tốt để bắt đầu nếu workload cho phép.
+Not every program needs multiple locks; a single lock is often a good starting point if the workload allows.
 
-## 12. Compare-and-swap và vòng lặp optimistic update
+## 12. Compare-and-Swap and Optimistic Update Loops
 
-**Compare-and-swap (CAS)** nhận ba giá trị: vị trí, giá trị kỳ vọng và giá trị mới. Nó chỉ ghi giá trị mới nếu giá trị hiện tại vẫn bằng giá trị kỳ vọng; phép so sánh và ghi được thực hiện nguyên tử.
+**Compare-and-swap (CAS)** takes three arguments: a location, an expected value, and a new value. It writes the new value only if the current value still equals the expected value; the comparison and write are executed atomically.
 
 ~~~text
 CAS(location, expected, new_value)
 
-Nếu location == expected:
+If location == expected:
     location = new_value
-    trả về thành công
-Ngược lại:
-    không đổi location
-    trả về thất bại
+    return success
+Else:
+    do not change location
+    return failure
 ~~~
 
-Một vòng lặp tăng counter bằng CAS:
+A counter increment loop using CAS:
 
 ~~~text
 repeat:
@@ -261,32 +261,32 @@ repeat:
 until compare_and_swap(counter, old, new) succeeds
 ~~~
 
-Nếu luồng khác cập nhật counter sau atomic_load, CAS thất bại. Luồng phải đọc lại giá trị mới và tính lại. Cách này là optimistic: không khóa độc quyền toàn bộ thời gian, nhưng có thể phải thử lại nhiều lần khi contention cao.
+If another thread updates `counter` after `atomic_load`, CAS fails. The thread must reload the new value and recompute. This approach is optimistic: it does not hold an exclusive lock the entire time, though it may retry many times under high contention.
 
-CAS chỉ giải quyết đúng phần trạng thái được so sánh. Nếu invariant liên quan nhiều biến, một CAS trên một biến không đủ trừ khi toàn bộ trạng thái được đóng gói trong một representation có thể thay thế nguyên tử.
+CAS resolves only the exact piece of state being compared. If an invariant spans multiple variables, a CAS on one variable is insufficient unless the entire state is packed into a representation that can be swapped atomically.
 
-## 13. ABA problem và version tags
+## 13. The ABA Problem and Version Tags
 
-CAS có thể gặp **ABA problem**:
-1. Luồng A đọc giá trị X.
-2. Luồng B đổi X thành Y.
-3. Luồng B đổi Y trở lại X.
-4. Luồng A CAS kỳ vọng X thành Z thành công.
+CAS can suffer from the **ABA problem**:
+1. Thread A reads value X.
+2. Thread B changes X to Y.
+3. Thread B changes Y back to X.
+4. Thread A's CAS expecting X succeeds in replacing it with Z.
 
-A thấy giá trị bằng X và tưởng trạng thái chưa đổi, nhưng thực tế nó đã trải qua X → Y → X. Điều này quan trọng trong lock-free stack, linked list và cấu trúc có thể thu hồi node.
+A sees the value equal to X and assumes the state has not changed, whereas in reality it went through X → Y → X. This matters in lock-free stacks, linked lists, and structures that reclaim nodes.
 
-Một cách giảm rủi ro là gắn version counter/tag với giá trị:
-- Đọc cặp (value, version).
-- Mỗi lần cập nhật tăng version.
-- CAS so sánh cả value và version.
+One way to mitigate this risk is attaching a version counter/tag to the value:
+- Read the pair `(value, version)`.
+- Increment `version` on each update.
+- CAS compares both `value` and `version`.
 
-Các kỹ thuật khác gồm hazard pointers, epoch-based reclamation hoặc garbage collection để tránh node bị thu hồi rồi tái sử dụng khi luồng khác vẫn giữ tham chiếu. Version tag không tự giải quyết mọi vấn đề về overflow hoặc reclamation; thiết kế phải xét cả vòng đời bộ nhớ.
+Other techniques include hazard pointers, epoch-based reclamation, or garbage collection to avoid reclaiming and reusing nodes while another thread still holds references. Version tags do not automatically solve every overflow or reclamation issue; the design must account for memory lifecycles as well.
 
-## 14. Transaction: gom nhiều thao tác thành một đơn vị
+## 14. Transactions: Grouping Multiple Operations into One Unit
 
-Database transaction gom một chuỗi đọc/ghi thành đơn vị có ngữ nghĩa commit hoặc rollback. Nếu transaction thực hiện kiểm tra số dư và trừ tiền, các thao tác liên quan phải được cô lập với transaction cạnh tranh theo isolation level phù hợp.
+A database transaction groups a sequence of reads/writes into a unit with commit or rollback semantics. If a transaction checks a balance and deducts funds, the related operations must be isolated from competing transactions at an appropriate isolation level.
 
-Ví dụ SQL có thể dùng một câu lệnh điều kiện:
+For example, SQL can use a single conditional statement:
 
 ~~~sql
 UPDATE inventory
@@ -294,22 +294,22 @@ SET stock = stock - 1
 WHERE item_id = ? AND stock > 0;
 ~~~
 
-Ứng dụng kiểm tra số hàng bị ảnh hưởng:
-- Một hàng được cập nhật: mua thành công.
-- Không hàng nào được cập nhật: không còn hàng hoặc item không tồn tại.
+The application checks the number of affected rows:
+- One row updated: purchase succeeded.
+- Zero rows updated: out of stock or item does not exist.
 
-Một lệnh SQL đơn có thể được thực thi nguyên tử theo semantics của database. Nếu quy trình gồm nhiều câu lệnh, dùng transaction và constraint phù hợp. Chỉ bọc BEGIN/COMMIT chưa đủ nếu isolation level cho phép anomaly mà nghiệp vụ không chấp nhận.
+A single SQL statement can execute atomically under the database's semantics. If a workflow consists of multiple statements, use transactions and appropriate constraints. Merely wrapping with `BEGIN`/`COMMIT` is insufficient if the isolation level permits anomalies unacceptable to the business logic.
 
-## 15. Isolation level, lost update và optimistic version
+## 15. Isolation Levels, Lost Updates, and Optimistic Versioning
 
-Database có nhiều mức cô lập. Tên gọi và bảo đảm cụ thể phụ thuộc hệ quản trị, nhưng các anomaly thường gặp gồm:
-- Dirty read: đọc dữ liệu chưa commit.
-- Non-repeatable read: cùng một hàng đọc hai lần cho kết quả khác.
-- Phantom: truy vấn điều kiện trả thêm/bớt hàng do transaction khác chèn/xóa.
-- Lost update: cập nhật của một transaction bị transaction khác ghi đè.
-- Write skew: hai transaction đọc cùng snapshot rồi cập nhật các hàng khác nhau, khiến invariant tổng thể bị phá.
+Databases offer multiple isolation levels. Exact names and guarantees depend on the DBMS, though common anomalies include:
+- Dirty read: reading uncommitted data.
+- Non-repeatable read: reading the same row twice yields different results.
+- Phantom: a conditional query returns extra/fewer rows due to concurrent inserts/deletes by another transaction.
+- Lost update: one transaction's update is overwritten by another transaction.
+- Write skew: two transactions read the same snapshot and update different rows, breaking an overall invariant.
 
-Một cách optimistic là thêm cột version:
+An optimistic approach is adding a version column:
 
 ~~~sql
 UPDATE accounts
@@ -317,35 +317,35 @@ SET balance = ?, version = version + 1
 WHERE account_id = ? AND version = ?;
 ~~~
 
-Nếu số hàng cập nhật bằng 0, version đã đổi từ lần đọc; ứng dụng phải đọc lại, kiểm tra điều kiện và thử lại hoặc báo conflict.
+If the updated row count is 0, the version changed since the read; the application must re-read, recheck conditions, and retry or report a conflict.
 
-Version check ngăn ghi đè bản cũ nhưng chỉ đủ khi invariant có thể được bảo vệ bởi các hàng/version đang kiểm tra. Invariant xuyên nhiều hàng có thể cần constraint, row/predicate lock hoặc isolation mạnh hơn.
+Version checks prevent overwriting stale versions, but suffice only when the invariant is protected by the checked rows/versions. Invariants spanning multiple rows may require constraints, row/predicate locks, or stronger isolation.
 
-## 16. Cấu trúc dữ liệu đồng thời cần API theo ngữ nghĩa
+## 16. Concurrent Data Structures Need Semantic APIs
 
-Khi chọn concurrent data structure, hãy xem API cung cấp những thao tác nguyên tử nào.
+When choosing a concurrent data structure, check which atomic operations the API offers.
 
-| Nhu cầu | API nên tìm |
+| Need | API to look for |
 | --- | --- |
-| Chỉ chèn nếu khóa chưa tồn tại | put_if_absent |
-| Lấy và xóa phần tử đầu queue | try_dequeue |
-| Tăng counter | fetch_add hoặc atomic increment |
-| Thay giá trị nếu chưa đổi | compare_and_set |
-| Tạo giá trị một lần theo khóa | compute_if_absent với hợp đồng rõ |
-| Đọc snapshot nhất quán | snapshot/version API |
-| Cập nhật nhiều trường | transaction hoặc lock bao invariant |
+| Insert only if key does not exist | `put_if_absent` |
+| Retrieve and remove queue head | `try_dequeue` |
+| Increment counter | `fetch_add` or atomic increment |
+| Replace value if unchanged | `compare_and_set` |
+| Create value once per key | `compute_if_absent` with clear contract |
+| Read consistent snapshot | snapshot/version API |
+| Update multiple fields | transaction or lock spanning invariant |
 
-Không nên ghép các method riêng lẻ thành một giao dịch nếu thư viện không cam kết điều đó. Tên method “thread-safe” có thể chỉ bảo vệ tính toàn vẹn nội bộ, không bảo đảm nghiệp vụ của caller.
+Do not stitch individual methods together into a transaction if the library does not guarantee it. A method labeled "thread-safe" may protect only internal integrity, not the caller's business logic.
 
-## 17. Python: GIL không làm chuỗi kiểm tra–cập nhật an toàn
+## 17. Python: The GIL Does Not Make Check-Then-Update Sequences Safe
 
-Trong CPython truyền thống, Global Interpreter Lock (GIL) giới hạn việc thực thi bytecode Python của nhiều thread tại cùng một thời điểm trong một interpreter. Tuy nhiên, không nên dựa vào GIL để bảo vệ invariant của ứng dụng:
-- Một chuỗi gồm nhiều thao tác có thể bị chuyển lịch giữa các bước.
-- Extension hoặc I/O có thể nhả GIL.
-- Các phiên bản/runtime Python khác có thể có mô hình thực thi khác, bao gồm build free-threaded.
-- Thread-safe nội bộ của một container không biến nhiều lời gọi thành một transaction.
+In traditional CPython, the Global Interpreter Lock (GIL) restricts execution of Python bytecode across multiple threads at the same time within one interpreter. However, one should not rely on the GIL to protect application invariants:
+- A sequence of multiple operations can be context-switched between steps.
+- Extensions or I/O can release the GIL.
+- Other Python versions/runtimes may have different execution models, including free-threaded builds.
+- Internal thread-safety of a container does not turn multiple calls into a single transaction.
 
-Ví dụ, tăng một thuộc tính bằng phép đọc rồi ghi vẫn nên được bảo vệ bằng Lock nếu nhiều thread cùng cập nhật và tính đúng đắn phụ thuộc vào giá trị không bị thay đổi giữa hai bước.
+For instance, incrementing an attribute via read-then-write should still be protected with a `Lock` if multiple threads update concurrently and correctness depends on the value not changing between the two steps.
 
 ~~~python
 from threading import Lock, Thread
@@ -382,78 +382,77 @@ for thread in threads:
 assert counter.value() == 40000
 ~~~
 
-Lock bảo vệ read-modify-write của counter. Ví dụ không dựa vào việc một phép gán hoặc bytecode cụ thể tình cờ không bị ngắt.
+The lock protects the counter's read-modify-write. The example does not rely on a particular assignment or bytecode happening not to be interrupted.
 
-## 18. Kiểm thử race condition và invariant
+## 18. Testing Race Conditions and Invariants
 
-Race condition có thể hiếm và phụ thuộc lịch thực thi. Một lần chạy thành công không chứng minh chương trình an toàn.
+Race conditions can be rare and schedule-dependent. One successful run does not prove a program is safe.
 
-Các cách kiểm thử:
-- Dùng nhiều worker và lặp lại thao tác với contention cao.
-- Dùng barrier/event để ép hai luồng dừng tại ranh giới giữa check và act.
-- So sánh kết quả với mô hình tuần tự tham chiếu.
-- Kiểm tra invariant sau mỗi batch hoặc sau khi mọi luồng kết thúc.
-- Dùng stress test, randomized schedule hoặc concurrency testing tool nếu nền tảng hỗ trợ.
-- Ghi lại lịch gọi/trả về để kiểm tra có thể sắp xếp thành thứ tự linearizable hay không.
+Testing techniques:
+- Use multiple workers and repeat operations under high contention.
+- Use barriers/events to force two threads to pause right at the boundary between check and act.
+- Compare results against a sequential reference model.
+- Verify invariants after each batch or after all threads finish.
+- Use stress tests, randomized schedules, or concurrency testing tools if supported by the platform.
+- Record invocation/return histories to check whether they can be ordered into a linearizable sequence.
 
-Ví dụ test kho hàng nên xác nhận:
-- Số lần purchase thành công không vượt stock ban đầu.
-- Stock không âm.
-- Stock cuối bằng stock đầu trừ số lần mua thành công.
-- Không có hai giao dịch nhận cùng một đơn vị định danh duy nhất.
+For example, an inventory test should confirm:
+- Successful purchases do not exceed initial stock.
+- Stock is never negative.
+- Final stock equals initial stock minus successful purchases.
+- No two transactions receive the same unique unit identifier.
 
-Test phải quan sát cả kết quả và invariant, không chỉ kiểm tra chương trình không crash.
+Tests must verify both outputs and invariants, not merely check that the program does not crash.
 
-## 19. Lỗi thường gặp và quy tắc thiết kế
+## 19. Common Mistakes and Design Rules
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Cho rằng mỗi method thread-safe thì chuỗi method cũng thread-safe | Check-then-act race | Dùng atomic compound API hoặc lock bao toàn chuỗi |
-| Khóa riêng phép đọc và phép ghi | Luồng khác chen giữa check và act | Một critical section bảo vệ invariant |
-| Chỉ bảo vệ một đường truy cập | Đường khác sửa dữ liệu ngoài lock | Tất cả access path tuân thủ cùng protocol |
-| Kiểm tra queue không rỗng rồi mới pop | Luồng khác lấy mất phần tử | Dùng try_dequeue nguyên tử |
-| Nghĩ GIL bảo vệ nghiệp vụ | Lost update hoặc invariant violation | Dùng lock/atomic API rõ ràng |
-| CAS một trường nhưng invariant gồm nhiều trường | Trạng thái có thể nửa cũ nửa mới | Dùng transaction, lock hoặc đóng gói state |
-| Bỏ qua ABA | CAS thành công trên trạng thái đã thay đổi vòng đời | Version tag và memory reclamation phù hợp |
-| Lấy nhiều lock không có thứ tự | Deadlock | Thứ tự khóa toàn cục |
-| Dùng lock quá rộng mãi mãi | Contention và throughput thấp | Đo trước, sau đó cân nhắc sharding |
-| Test chỉ một lần | Không bắt được lịch hiếm | Stress, barrier và kiểm tra invariant |
+| Assuming thread-safe methods make a method sequence thread-safe | Check-then-act race | Use atomic compound APIs or a lock covering the entire sequence |
+| Locking reads and writes separately | Another thread interleaves between check and act | One critical section protecting the invariant |
+| Protecting only one access path | Other paths mutate data outside the lock | All access paths follow the same protocol |
+| Checking queue non-empty then popping | Another thread steals the element | Use atomic `try_dequeue` |
+| Thinking the GIL protects business logic | Lost update or invariant violation | Use explicit lock/atomic APIs |
+| CAS on one field when invariant spans multiple fields | State can become half-old, half-new | Use transactions, locks, or packed state |
+| Ignoring ABA | CAS succeeds on a recycled lifecycle state | Version tags and proper memory reclamation |
+| Acquiring multiple locks without an order | Deadlock | Global lock ordering |
+| Holding broad locks forever | Contention and low throughput | Measure first, then consider sharding |
+| Testing only once | Misses rare schedules | Stress testing, barriers, and invariant checks |
 
-Quy tắc cốt lõi: xác định invariant, xác định tất cả thao tác có thể thay đổi invariant, rồi đặt ranh giới đồng bộ bao trọn chúng. Chọn cơ chế đơn giản nhất đáp ứng được semantics cần thiết.
+Core rule: identify the invariant, identify every operation that can change the invariant, and place a synchronization boundary encompassing all of them. Choose the simplest mechanism that satisfies the required semantics.
 
-## 20. Quy trình chọn cơ chế và câu hỏi tự kiểm tra
+## 20. Mechanism Selection Process and Self-Check Questions
 
-### Quy trình thiết kế
+### Design Process
 
-1. **Viết invariant:** điều kiện nào phải đúng sau mỗi thao tác logic?
-2. **Xác định chuỗi check–act:** dữ liệu được đọc ở đâu và cập nhật ở đâu?
-3. **Liệt kê interleaving nguy hiểm:** luồng khác có thể thay đổi điều gì giữa hai bước?
-4. **Tìm API ghép nguyên tử:** put-if-absent, fetch-add, try-pop, compare-and-set hoặc transaction.
-5. **Nếu không có API phù hợp, dùng lock:** giữ lock từ trước check đến sau update.
-6. **Bảo vệ mọi đường truy cập:** không cho một method bỏ qua cùng giao thức.
-7. **Xác định mức bảo đảm:** atomicity, linearizability, isolation hay eventual consistency.
-8. **Xử lý nhiều lock:** đặt thứ tự lấy khóa để tránh deadlock.
-9. **Kiểm thử cạnh tranh:** dùng barrier/stress test và so sánh với mô hình tuần tự.
-10. **Đo hiệu năng:** chỉ tinh chỉnh lock granularity sau khi invariant đã được bảo vệ đúng.
+1. **Write down invariants:** what conditions must hold after every logical operation?
+2. **Identify check–act sequences:** where is data read and where is it updated?
+3. **List dangerous interleavings:** what can another thread alter between two steps?
+4. **Look for atomic compound APIs:** put-if-absent, fetch-add, try-pop, compare-and-set, or transactions.
+5. **If no suitable API exists, use a lock:** hold the lock from before the check until after the update.
+6. **Protect every access path:** do not allow any method to bypass the same protocol.
+7. **Determine the guarantee level:** atomicity, linearizability, isolation, or eventual consistency.
+8. **Handle multiple locks:** establish a lock acquisition order to prevent deadlock.
+9. **Test concurrency:** use barriers/stress tests and compare against a sequential model.
+10. **Measure performance:** tune lock granularity only after invariants are properly protected.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một map có get và put thread-safe vẫn có thể gặp race trong check-then-act?
-2. Interleaving là gì? Hãy mô tả lịch tạo lost update.
-3. TOCTOU mô tả khoảng thời gian nguy hiểm nào?
-4. Vì sao khóa riêng từng lệnh không bảo vệ invariant của cả chuỗi?
-5. Atomicity có nghĩa gì ở mức thao tác logic?
-6. Linearizability yêu cầu điều gì về linearization point và thứ tự thời gian thực?
-7. Vì sao empty rồi dequeue không tương đương một thao tác try_dequeue nguyên tử?
-8. Critical section phải bao gồm những bước nào của thao tác mua hàng?
-9. Lock granularity ảnh hưởng contention và tính đúng đắn ra sao?
-10. Deadlock có thể được tránh bằng quy tắc thứ tự khóa như thế nào?
-11. CAS hoạt động ra sao và khi nào vòng lặp optimistic phải thử lại?
-12. ABA problem xảy ra thế nào trong cấu trúc lock-free?
-13. Vì sao một transaction cần isolation phù hợp ngoài commit/rollback?
-14. Version column giúp phát hiện lost update ra sao?
-15. Vì sao không nên dựa vào GIL để bảo vệ chuỗi check-update?
-16. Những invariant nào nên kiểm tra trong stress test?
+1. Why can a map with thread-safe `get` and `put` still suffer races during check-then-act?
+2. What is interleaving? Describe a schedule that produces a lost update.
+3. What dangerous time window does TOCTOU describe?
+4. Why does locking individual statements separately fail to protect the invariant of an entire sequence?
+5. What does atomicity mean at the logical operation level?
+6. What does linearizability require regarding linearization points and real-time order?
+7. Why is checking `empty` followed by `dequeue` not equivalent to an atomic `try_dequeue` operation?
+8. Which steps of a purchase operation must a critical section encompass?
+9. How does lock granularity affect contention and correctness?
+10. How can deadlock be avoided using a lock-ordering rule?
+11. How does CAS work, and when must an optimistic loop retry?
+12. How does the ABA problem occur in lock-free structures?
+13. Why does a transaction need proper isolation in addition to commit/rollback?
+14. How does a version column help detect lost updates?
+15. Why should one not rely on the GIL to protect check-update sequences?
+16. Which invariants should be verified in a stress test?
 
-**Ghi nhớ:** Từng phép toán an toàn chỉ bảo vệ thao tác riêng lẻ. Một chuỗi kiểm tra–cập nhật vẫn có thể bị luồng khác chen giữa, dẫn đến TOCTOU, lost update hoặc vi phạm invariant. Hãy dùng API ghép nguyên tử, lock bao trọn critical section, CAS cho cập nhật có thể thử lại, hoặc transaction với isolation phù hợp. Bảo đảm phải được chọn theo invariant của bài toán; không suy ra tính nguyên tử của cả chuỗi từ nhãn thread-safe của từng method.
-
+**Takeaway:** Individually safe operations protect only single operations. A check-then-update sequence can still be interleaved by another thread, leading to TOCTOU, lost updates, or invariant violations. Use atomic compound APIs, locks spanning the entire critical section, CAS for retryable updates, or transactions with appropriate isolation. Guarantees must be chosen based on the problem's invariants; never infer atomicity of an entire sequence from thread-safe labels on individual methods.

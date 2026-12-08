@@ -1,40 +1,40 @@
-# Thiết kế replica theo vùng lỗi và tránh điểm lỗi đơn
+# Designing Replicas by Failure Domain and Avoiding Single Points of Failure
 
-Một Elasticsearch cluster chỉ thực sự sẵn sàng cao khi dữ liệu, khả năng điều phối cluster và đường truy cập của ứng dụng đều chịu được những sự cố đã dự kiến. Tạo thêm replica giúp bảo vệ shard khi một node hỏng, nhưng nếu primary và replica cùng nằm trong một rack hoặc một availability zone thì một sự cố hạ tầng có thể làm mất cả hai bản sao.
+An Elasticsearch cluster is truly highly available only when its data, cluster coordination, and application access paths can all withstand anticipated failures. Adding replicas helps protect shards when a node fails, but if both the primary and replica reside in the same rack or the same availability zone, an infrastructure outage can wipe out both copies.
 
-Bài này tập trung vào high availability cho Elasticsearch trong phạm vi module DATABASE_ENGINE_SEARCH_ELASTICSEARCH: xác định failure domain, phân phối primary/replica, cấu hình shard allocation awareness, bố trí master-eligible nodes, phân phối client traffic và kiểm thử khi mất node hoặc cả vùng. Phần cuối mở rộng sang snapshot và cross-cluster replication để xử lý sự cố ở cấp data center hoặc region.
+This lesson focuses on high availability for Elasticsearch within the scope of the DATABASE_ENGINE_SEARCH_ELASTICSEARCH module: identifying failure domains, distributing primaries/replicas, configuring shard allocation awareness, placing master-eligible nodes, distributing client traffic, and testing node or full-zone loss. The final part extends to snapshots and cross-cluster replication to handle failures at the data center or region level.
 
-## 1. Availability, redundancy và disaster recovery
+## 1. Availability, redundancy, and disaster recovery
 
-Ba khái niệm này liên quan nhưng giải quyết các tình huống khác nhau:
+These three concepts are related but address different scenarios:
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Goal | Example |
 |---|---|---|
-| Redundancy | Có thành phần dự phòng để một bản sao thay thế bản bị lỗi | Một primary shard có một replica trên node khác |
-| High availability (HA) | Duy trì khả năng phục vụ khi một hoặc nhiều thành phần gặp sự cố | Mất một node hoặc một availability zone nhưng cluster vẫn phục vụ |
-| Disaster recovery (DR) | Khôi phục hoặc chuyển dịch vụ sang môi trường độc lập sau sự cố lớn | Mất toàn bộ data center hoặc region |
+| Redundancy | Have spare components so one copy can replace a failed one | A primary shard has a replica on another node |
+| High availability (HA) | Maintain service availability when one or more components fail | Losing one node or one availability zone while the cluster keeps serving |
+| Disaster recovery (DR) | Restore or fail over the service to an independent environment after a major outage | Losing an entire data center or region |
 
-**Replica không phải bản backup.** Một thao tác xóa document hoặc cập nhật sai được sao chép sang các replica. Replica giúp chịu lỗi node và tăng khả năng phục vụ search; snapshot giúp khôi phục dữ liệu về một thời điểm trước đó. Khi cần chịu lỗi cả data center hoặc region, nên xem xét một cluster DR độc lập.
+**A replica is not a backup.** An accidental document deletion or faulty update is replicated to the replicas. Replicas provide node fault tolerance and scale search capacity; snapshots restore data to an earlier point in time. When you need to survive an entire data center or region outage, consider an independent DR cluster.
 
 ### Failure domain
 
-Failure domain là phạm vi mà một sự cố hạ tầng có thể làm nhiều thành phần ngừng hoạt động cùng lúc.
+A failure domain is the scope within which a single infrastructure failure can take multiple components offline at the same time.
 
-| Cấp độ | Sự cố có thể xảy ra | Cách giảm rủi ro |
+| Level | Possible failures | Risk mitigation |
 |---|---|---|
-| Process | JVM crash, Elasticsearch process dừng | Restart có kiểm soát, node khác nhận shard |
-| Host | Server, RAM, nguồn hoặc ổ đĩa hỏng | Đặt shard copies trên các host khác nhau |
-| Rack | Switch, PDU hoặc uplink của rack hỏng | Phân bố node và shard qua các rack |
-| Availability zone | Mất điện, mạng hoặc hạ tầng của một AZ | Đặt data và master-eligible nodes ở nhiều AZ |
-| Data center/region | Sự cố diện rộng, mất kết nối liên vùng | Cluster DR riêng, snapshot hoặc CCR |
+| Process | JVM crash, Elasticsearch process stops | Controlled restart, another node takes over shards |
+| Host | Server, RAM, power supply, or disk failure | Place shard copies on different hosts |
+| Rack | Rack switch, PDU, or uplink failure | Distribute nodes and shards across racks |
+| Availability zone | Power, network, or infrastructure outage in one AZ | Place data and master-eligible nodes across multiple AZs |
+| Data center/region | Widespread outage, inter-region connectivity loss | Dedicated DR cluster, snapshots, or CCR |
 
-Các node nằm ở hai máy khác nhau nhưng dùng chung một switch, PDU hoặc storage array vẫn có thể thuộc cùng failure domain. Khi thiết kế, hãy phân loại theo hạ tầng thực tế chứ không chỉ theo tên node.
+Nodes on two different machines that share the same switch, PDU, or storage array may still belong to the same failure domain. When designing, classify according to physical infrastructure rather than node names alone.
 
-## 2. Primary shard và replica shard bảo vệ dữ liệu như thế nào?
+## 2. How do primary shards and replica shards protect data?
 
-Mỗi shard của một index có một primary và có thể có một hoặc nhiều replica. Elasticsearch phân phối các shard copies trên các node đủ điều kiện. Một shard copy không được đặt cùng node với một copy khác của chính shard đó, nhưng nếu không cấu hình awareness, primary và replica vẫn có thể nằm trên các node thuộc cùng rack hoặc zone.
+Each shard of an index has one primary and may have one or more replicas. Elasticsearch distributes shard copies across eligible nodes. A shard copy is never placed on the same node as another copy of that same shard, but without awareness configured, the primary and replica can still end up on nodes in the same rack or zone.
 
-Ví dụ index có một primary và một replica:
+Example of an index with one primary and one replica:
 
 ~~~text
 Index: orders
@@ -45,9 +45,9 @@ Primary shard 1  -> node-c
 Replica shard 1  -> node-d
 ~~~
 
-Nếu node-a hỏng, replica của shard 0 có thể được promote thành primary khi cluster xác nhận bản sao còn lại hợp lệ. Ứng dụng tiếp tục đọc/ghi qua primary mới sau khi cluster hoàn tất chuyển trạng thái cần thiết.
+If node-a fails, the replica of shard 0 can be promoted to primary once the cluster confirms the remaining copy is valid. The application continues reading/writing through the new primary after the cluster completes the necessary state transition.
 
-Số replica được đặt ở cấp index:
+The number of replicas is set at the index level:
 
 ~~~http
 PUT /orders-000001/_settings
@@ -58,7 +58,7 @@ PUT /orders-000001/_settings
 }
 ~~~
 
-Để áp dụng mặc định cho các index được tạo sau này, khai báo trong index template:
+To apply this by default to future indices, declare it in an index template:
 
 ~~~http
 PUT /_index_template/orders-ha
@@ -72,33 +72,33 @@ PUT /_index_template/orders-ha
 }
 ~~~
 
-Kiểm tra cả index template lẫn setting thực tế của index. Một template khác có độ ưu tiên cao hơn có thể ghi đè số replica dự kiến.
+Check both the index template and the actual index settings. Another template with higher priority can override the expected replica count.
 
-### Chọn số replica theo số vùng lỗi
+### Choosing the replica count by number of failure domains
 
-Số shard copies bằng:
+The number of shard copies equals:
 
 ~~~text
 shard_copies = 1 + number_of_replicas
 ~~~
 
-Với ba availability zone, có thể cân nhắc:
+With three availability zones, you can consider:
 
-| Replica | Số copies | Cách phân bố minh họa | Ý nghĩa |
+| Replicas | Copies | Illustrative distribution | Meaning |
 |---:|---:|---|---|
-| 0 | 1 | AZ-A | Không có bản sao dự phòng; mất zone chứa shard có thể làm mất shard khả dụng |
-| 1 | 2 | AZ-A và AZ-B | Có hai bản sao ở hai zone khác nhau; chịu được sự cố một trong hai zone chứa bản sao |
-| 2 | 3 | AZ-A, AZ-B và AZ-C | Có một bản sao ở mỗi zone; còn hai bản sao nếu một zone mất |
+| 0 | 1 | AZ-A | No spare copy; losing the zone hosting the shard can make the shard unavailable |
+| 1 | 2 | AZ-A and AZ-B | Two copies in two different zones; survives the failure of either zone hosting a copy |
+| 2 | 3 | AZ-A, AZ-B, and AZ-C | One copy in each zone; two copies remain if one zone goes down |
 
-Một replica thường là điểm khởi đầu hợp lý để chịu lỗi một node hoặc một zone. Hai replica trên ba zone tạo một bản sao ở mỗi zone, tăng khả năng phục vụ search và khả năng chịu lỗi nhưng cũng tăng dung lượng, network traffic và chi phí ghi. Số replica phù hợp phụ thuộc vào mức độ quan trọng của dữ liệu, yêu cầu RTO/RPO, tải search và ngân sách.
+One replica is usually a reasonable starting point to tolerate the loss of a single node or a single zone. Two replicas across three zones place one copy in each zone, increasing search capacity and fault tolerance, but also increasing storage, network traffic, and write overhead. The appropriate replica count depends on data criticality, RTO/RPO requirements, search load, and budget.
 
-Khi có nhiều replica hơn số node hoặc số zone, Elasticsearch vẫn phải tuân thủ các ràng buộc phân bổ. Đừng tăng replica chỉ để làm health status xanh; hãy xác định rõ sự cố nào cần chịu được và tài nguyên nào sẽ còn lại sau sự cố đó.
+When there are more replicas than nodes or zones, Elasticsearch still must obey allocation constraints. Do not increase replicas just to make the health status green; clearly identify which failures must be tolerated and what resources will remain afterward.
 
-## 3. Shard Allocation Awareness theo rack hoặc availability zone
+## 3. Shard Allocation Awareness by rack or availability zone
 
-Shard allocation awareness cho Elasticsearch biết node thuộc vị trí hạ tầng nào. Khi allocator chọn nơi đặt shard, nó dùng thuộc tính đó để phân phối primary và replica qua các vị trí khác nhau.
+Shard allocation awareness tells Elasticsearch which infrastructure location a node belongs to. When the allocator chooses where to place shards, it uses that attribute to spread primary and replica shards across different locations.
 
-Với self-managed cluster, mỗi node cần có một node attribute. Ví dụ các data node ở ba AZ:
+For a self-managed cluster, each node needs a node attribute. Example of data nodes across three AZs:
 
 **AZ-A — elasticsearch.yml**
 
@@ -124,9 +124,9 @@ node.attr.zone: az-c
 node.roles: [ data ]
 ~~~
 
-Thuộc tính zone phải phản ánh đúng failure domain của node. Nếu một node ở AZ-B nhưng gán nhầm thành az-a, Elasticsearch có thể đặt hai bản sao của cùng shard vào cùng AZ vật lý dù nhìn trên cấu hình chúng có vẻ khác nhau.
+The zone attribute must accurately reflect the node's failure domain. If a node is in AZ-B but is mistakenly assigned `az-a`, Elasticsearch may place two copies of the same shard in the same physical AZ even though they appear separate in configuration.
 
-Sau khi các node có thuộc tính, bật awareness ở cấp cluster:
+Once nodes have the attribute, enable awareness at the cluster level:
 
 ~~~http
 PUT /_cluster/settings
@@ -137,15 +137,15 @@ PUT /_cluster/settings
 }
 ~~~
 
-Có thể dùng nhiều thuộc tính, ví dụ rack_id,zone, để mô tả nhiều cấp failure domain. Khi đó cần thiết kế và kiểm tra từng thuộc tính riêng, tránh gán giá trị thiếu hoặc không nhất quán giữa các node.
+Multiple attributes can be used, such as `rack_id,zone`, to describe multiple failure domain tiers. In that case, design and verify each attribute separately, avoiding missing or inconsistent values across nodes.
 
-Phần cấu hình node attribute ở trên áp dụng cho self-managed cluster. Elastic Cloud Hosted và Elastic Cloud Enterprise quản lý zone awareness thông qua cấu hình deployment; không thể tự đặt custom node attributes theo cách self-managed. Với ECK, nên dùng cơ chế zone awareness của operator nếu phiên bản đang triển khai hỗ trợ, để lịch scheduling của Kubernetes và phân bổ shard của Elasticsearch cùng phản ánh một failure domain.
+The node attribute configuration above applies to self-managed clusters. Elastic Cloud Hosted and Elastic Cloud Enterprise manage zone awareness through deployment configuration; custom node attributes cannot be set manually in the self-managed way. With ECK, use the operator's zone awareness mechanism if your deployed version supports it, so that Kubernetes scheduling and Elasticsearch shard allocation reflect the same failure domain.
 
-Khi awareness được bật, Elasticsearch phân phối shard copies dựa trên các giá trị thuộc tính đang tồn tại. Nếu số node giữa các zone mất cân bằng hoặc có nhiều replica, một số replica có thể chưa được gán vì allocator đang tuân thủ giới hạn phân bố. Kiểm tra trạng thái thực tế bằng /_cat/shards và allocation explain thay vì chỉ nhìn số node.
+When awareness is enabled, Elasticsearch distributes shard copies based on existing attribute values. If node counts across zones are unbalanced or there are many replicas, some replicas may remain unassigned because the allocator is enforcing distribution limits. Verify the actual state with `/_cat/shards` and allocation explain rather than looking only at node counts.
 
-### Minh họa phân phối shard
+### Shard distribution illustration
 
-Với một primary và một replica, hai bản sao của mỗi shard được đặt ở hai zone khác nhau:
+With one primary and one replica, the two copies of each shard are placed in two different zones:
 
 ~~~mermaid
 flowchart TB
@@ -159,20 +159,20 @@ flowchart TB
     end
     subgraph C["AZ-C"]
       C1["Data node C1"]
-      C2["Các shard khác / capacity dự phòng"]
+      C2["Other shards / spare capacity"]
     end
     A2 <-->|"Replication"| B2
 ~~~
 
-Trong ví dụ, shard 0 có hai copies ở AZ-A và AZ-B. AZ-C không nhất thiết phải chứa copy của shard 0 khi index chỉ có một replica. Tuy nhiên, nếu AZ-A hoặc AZ-B mất, một copy vẫn còn. Với hai replica, awareness có thể phân bố ba copies qua cả ba zone.
+In this example, shard 0 has two copies in AZ-A and AZ-B. AZ-C does not necessarily hold a copy of shard 0 when the index has only one replica. However, if AZ-A or AZ-B goes down, one copy remains. With two replicas, awareness can distribute three copies across all three zones.
 
-## 4. Forced Awareness và hành vi khi mất cả một zone
+## 4. Forced Awareness and behavior when an entire zone is lost
 
-Awareness thông thường cố gắng phân phối shard trên các zone hiện có. Nếu một zone biến mất, Elasticsearch có thể cấp phát lại replica bị mất vào những zone còn lại. Điều này giúp khôi phục số copies hoạt động, nhưng có thể làm các zone sống sót phải gánh thêm dung lượng và tải I/O.
+Standard awareness tries to distribute shards across currently available zones. If a zone disappears, Elasticsearch may reallocate the lost replicas into the remaining zones. This restores the active copy count, but can force surviving zones to shoulder additional storage and I/O load.
 
-Forced awareness cho phép khai báo các zone được kỳ vọng tồn tại. Khi một zone không còn node, Elasticsearch có thể để replica ở trạng thái unassigned thay vì dồn tất cả shard copies vào các zone còn lại.
+Forced awareness lets you declare the zones expected to exist. When a zone no longer has any nodes, Elasticsearch can leave replicas unassigned instead of piling all shard copies onto the remaining zones.
 
-Ví dụ cluster có ba zone:
+Example of a three-zone cluster:
 
 ~~~http
 PUT /_cluster/settings
@@ -184,55 +184,55 @@ PUT /_cluster/settings
 }
 ~~~
 
-Khai báo đầy đủ các giá trị zone dự kiến. Khi bổ sung hoặc thay đổi zone, cập nhật danh sách tương ứng theo kế hoạch triển khai.
+Declare the full list of expected zone values. When adding or changing zones, update the list accordingly per your deployment plan.
 
-### So sánh hai chế độ
+### Comparison of the two modes
 
-| Tình huống | Awareness thông thường | Forced awareness |
+| Scenario | Standard awareness | Forced awareness |
 |---|---|---|
-| Tất cả zone hoạt động | Phân phối copies theo zone | Phân phối copies theo zone |
-| Một zone mất | Có thể cấp phát copies bị mất vào zone còn lại | Có thể giữ một số replica ở trạng thái unassigned |
-| Tài nguyên zone còn lại | Có thể phải gánh thêm copies | Tránh dồn copies vượt kế hoạch |
-| Health sau sự cố | Có thể xanh sau khi cấp phát lại, nhưng mất phân tán zone | Thường vàng nếu replica cần thiết chưa thể đặt ở zone dự kiến |
-| Khi zone trở lại | Rebalance theo awareness | Replica có thể được cấp phát lại ở zone đó |
+| All zones operational | Distributes copies across zones | Distributes copies across zones |
+| One zone lost | May allocate lost copies into remaining zones | May keep some replicas unassigned |
+| Remaining zone resources | May have to absorb extra copies | Avoids overloading copies beyond plan |
+| Post-incident health | Can turn green after reallocation, but loses zone spread | Usually yellow if needed replicas cannot be placed in the expected zone |
+| When the zone returns | Rebalances according to awareness | Replicas can be allocated back in that zone |
 
-Với forced awareness, trạng thái **yellow** sau khi mất một zone có thể là kết quả được thiết kế trước. Các primary vẫn hoạt động và một số replica vẫn có thể phục vụ đọc, trong khi replica chưa được đặt đúng zone sẽ chờ hạ tầng quay lại. Đây là lựa chọn giữa duy trì số bản sao ở vùng còn sống và giữ phân tán failure domain theo thiết kế.
+With forced awareness, a **yellow** state after losing a zone can be an intentional outcome by design. Primaries remain active and some replicas can still serve reads, while replicas that cannot be placed in the proper zone wait for the infrastructure to return. This is a trade-off between preserving copy count in surviving regions and preserving the designed failure domain separation.
 
-Không nhầm yellow với mất dữ liệu. Hãy kiểm tra từng shard: nếu primary còn active thì shard vẫn có bản sao chính để phục vụ; nếu primary unassigned thì shard đó không thể phục vụ bình thường và cluster có thể chuyển sang **red**.
+Do not confuse yellow with data loss. Inspect each shard: if the primary is still active, the shard still has its primary copy to serve traffic; if a primary is unassigned, that shard cannot serve normally and the cluster may transition to **red**.
 
-Forced awareness không thay thế capacity planning. Nếu muốn cluster tiếp tục đủ hiệu năng sau khi mất một zone, phải có đủ CPU, RAM, disk và network ở các zone còn lại. Nếu không đủ tài nguyên, hệ thống có thể vẫn hoạt động nhưng throughput giảm, search latency tăng hoặc recovery kéo dài.
+Forced awareness does not replace capacity planning. If you want the cluster to maintain sufficient performance after losing a zone, the remaining zones must have enough CPU, RAM, disk, and network headroom. Without sufficient resources, the system may stay operational but suffer reduced throughput, higher search latency, or prolonged recovery.
 
-## 5. Thiết kế master-eligible nodes và quorum
+## 5. Designing master-eligible nodes and quorum
 
-Shard replicas bảo vệ dữ liệu. Master-eligible nodes bảo vệ khả năng điều phối cluster: bầu master, cập nhật cluster state, tạo index, thay đổi mapping và quản lý allocation.
+Shard replicas protect data. Master-eligible nodes protect cluster coordination: electing a master, updating cluster state, creating indices, changing mappings, and managing allocation.
 
-Elasticsearch dùng quorum để tránh split brain. Một quyết định chỉ được thông qua khi có phản hồi từ **hơn một nửa** số node trong voting configuration.
+Elasticsearch uses a quorum to prevent split brain. A decision is approved only with responses from **more than half** of the nodes in the voting configuration.
 
 ~~~text
 quorum = floor(voting_nodes / 2) + 1
 ~~~
 
-Với ba voting nodes, cần hai phiếu. Nếu một node mất, hai node còn lại vẫn có thể bầu master và cập nhật cluster state. Nếu mất từ một nửa số node trong voting configuration trở lên cùng lúc, cluster có thể không còn quorum và không thể tiếp tục các quyết định cần master.
+With three voting nodes, two votes are required. If one node is lost, the remaining two nodes can still elect a master and update cluster state. If half or more of the nodes in the voting configuration are lost simultaneously, the cluster may lose quorum and cannot continue making master-required decisions.
 
-Một cluster HA cần ít nhất ba master-eligible nodes, trong đó ít nhất hai node không phải voting-only. Voting configuration được Elasticsearch điều chỉnh khi node tham gia hoặc rời cluster; khi bảo trì hoặc xóa node, hãy chờ quá trình cập nhật voting configuration hoàn tất trước khi tiếp tục loại bỏ node khác.
+An HA cluster needs at least three master-eligible nodes, of which at least two must not be voting-only. Elasticsearch adjusts the voting configuration as nodes join or leave the cluster; during maintenance or node removal, wait for the voting configuration update to finish before removing another node.
 
-Có thể xem voting configuration hiện tại:
+You can inspect the current voting configuration:
 
 ~~~http
 GET /_cluster/state?filter_path=metadata.cluster_coordination.last_committed_config
 ~~~
 
-### Bố trí master node theo số zone
+### Placing master nodes by zone count
 
-**Ba zone:** đặt một master-eligible node trong mỗi zone. Nếu một zone mất, hai node còn lại vẫn có thể tạo majority. Với cluster lớn, dùng dedicated master nodes để tránh search/indexing workload làm ảnh hưởng việc điều phối cluster.
+**Three zones:** place one master-eligible node in each zone. If one zone goes down, the remaining two nodes can still form a majority. For large clusters, use dedicated master nodes to prevent search/indexing workloads from impacting cluster coordination.
 
-**Hai zone:** ba master-eligible nodes có thể đặt hai node ở zone-A và một node ở zone-B. Thiết kế này chịu được việc mất zone-B, nơi chỉ có một node; nó không chịu được việc mất zone-A, nơi có hai node vì phần còn lại không có majority. Không đặt số master-eligible nodes bằng nhau ở hai zone nếu mục tiêu là giữ quorum sau khi mất zone.
+**Two zones:** three master-eligible nodes can be placed with two nodes in zone-A and one node in zone-B. This design tolerates losing zone-B, which holds only one node; it does not tolerate losing zone-A, which holds two nodes, because the remainder lacks a majority. Never place an equal number of master-eligible nodes across two zones if the goal is to maintain quorum after losing either zone.
 
-Nếu cần chịu được việc mất một trong hai zone, thêm một voting-only master-eligible node ở một failure domain thứ ba độc lập. Khi đó có một master-eligible node tại mỗi trong hai zone chính và một dedicated tiebreaker ở zone thứ ba. Tiebreaker không được nhận client traffic và không được dùng làm data node.
+If you need to tolerate losing either of the two zones, add a voting-only master-eligible node in an independent third failure domain. You then have one master-eligible node in each of the two primary zones and one dedicated tiebreaker in the third zone. The tiebreaker must not receive client traffic and must not be used as a data node.
 
-**Nhiều hơn ba zone:** chọn ba zone để đặt ba master-eligible nodes, thường một node trong mỗi zone. Không cần tăng số master-eligible nodes theo số data node; master node có vai trò điều phối và voting configuration cần được giữ nhỏ, ổn định.
+**More than three zones:** choose three zones to host three master-eligible nodes, typically one node per zone. There is no need to scale the number of master-eligible nodes with the number of data nodes; master nodes handle coordination, and the voting configuration should remain small and stable.
 
-### Ví dụ topology ba zone
+### Three-zone topology example
 
 ~~~mermaid
 flowchart TB
@@ -258,22 +258,22 @@ flowchart TB
     DB <-->|"Shard copies"| DC
 ~~~
 
-Các role phục vụ workload như data, ingest, machine learning và coordinating cũng cần được phân bố qua nhiều zone nếu ứng dụng phụ thuộc vào chúng. Có ba master node nhưng chỉ có một ingest node ở AZ-A vẫn tạo điểm lỗi đơn cho đường ingest.
+Workload-serving roles such as data, ingest, machine learning, and coordinating also need to be distributed across multiple zones if applications depend on them. Having three master nodes but only one ingest node in AZ-A still creates a single point of failure for the ingest path.
 
-## 6. Phân phối client traffic và các thành phần phụ trợ
+## 6. Distributing client traffic and supporting components
 
-Một cluster có đủ primary, replica và master nodes vẫn có thể ngừng phục vụ ứng dụng nếu mọi request đều đi qua một endpoint đơn lẻ.
+A cluster with enough primaries, replicas, and master nodes can still stop serving applications if every request flows through a single endpoint.
 
-### Tránh một node làm cổng vào duy nhất
+### Avoiding a single node as the sole gateway
 
-Có thể cấu hình Elasticsearch client với nhiều node address hoặc dùng load balancer/reverse proxy có khả năng failover. Nếu dùng dedicated coordinating nodes, cần có nhiều node và phân phối chúng qua nhiều zone. Không gửi client request vào dedicated master hoặc voting-only node chỉ để tận dụng địa chỉ có sẵn.
+You can configure the Elasticsearch client with multiple node addresses or use a failover-capable load balancer/reverse proxy. If using dedicated coordinating nodes, deploy multiple nodes and spread them across multiple zones. Never send client requests to dedicated master or voting-only nodes just to reuse available addresses.
 
-Ví dụ sơ đồ truy cập:
+Example access diagram:
 
 ~~~mermaid
 flowchart TB
-    APP["Ứng dụng / Kibana / Logstash"]
-    LB["Load balancer HA"]
+    APP["Application / Kibana / Logstash"]
+    LB["HA Load Balancer"]
     subgraph A["AZ-A"]
       C1["Coordinating / data node A"]
     end
@@ -289,29 +289,29 @@ flowchart TB
     LB --> C3
 ~~~
 
-Load balancer cũng phải có tính sẵn sàng cao. Một load balancer duy nhất, một DNS resolver, một NAT gateway hoặc một firewall duy nhất có thể trở thành SPOF ở bên ngoài Elasticsearch. Dùng dịch vụ managed hoặc cặp thiết bị/instance dự phòng trải qua các failure domain; cấu hình health check để loại endpoint không khỏe và phục hồi endpoint khi node hoạt động trở lại.
+The load balancer itself must also be highly available. A single load balancer, single DNS resolver, single NAT gateway, or single firewall can become a SPOF outside Elasticsearch. Use managed services or redundant appliances/instances spanning failure domains; configure health checks to remove unhealthy endpoints and restore them once the node recovers.
 
-### Duy trì redundancy cho các node role
+### Maintaining redundancy across node roles
 
-| Thành phần | Rủi ro nếu chỉ có một | Thiết kế dự phòng |
+| Component | Risk if only one exists | Redundant design |
 |---|---|---|
-| Master-eligible | Không thể bầu master khi node duy nhất mất | Ít nhất ba voting members theo quorum |
-| Data | Shard có thể mất bản sao khả dụng | Nhiều data nodes, primary/replica ở zone khác |
-| Ingest | Pipeline hoặc ingest endpoint dừng | Ingest nodes ở nhiều zone hoặc để data nodes đảm nhiệm |
-| Coordinating | Client không có node nhận request | Nhiều coordinating nodes hoặc gửi đến nhiều node |
-| Machine learning/transform | Job không chạy hoặc chậm khi node mất | Bố trí node và capacity theo yêu cầu feature |
-| Load balancer | Request không đến được cluster | Endpoint hoặc LB có failover |
-| Ingest source/queue | Không có dữ liệu mới dù Elasticsearch vẫn khỏe | Replicate queue, checkpoint và consumer group theo nền tảng |
-| Snapshot repository | Không thể khôi phục từ backup | Repository ngoài cluster, storage có redundancy |
-| DNS, secret, certificate | Client không phân giải hoặc xác thực được | Dự phòng dịch vụ và kiểm thử vòng đời credential |
+| Master-eligible | Cannot elect a master when the single node is lost | At least three voting members per quorum |
+| Data | Shards may lose available copies | Multiple data nodes, primary/replica in different zones |
+| Ingest | Pipelines or ingest endpoints stop | Ingest nodes across multiple zones, or let data nodes handle it |
+| Coordinating | Clients have no node to accept requests | Multiple coordinating nodes or send to multiple nodes |
+| Machine learning/transform | Jobs stop running or slow down when a node is lost | Place nodes and capacity according to feature requirements |
+| Load balancer | Requests cannot reach the cluster | Failover-capable endpoint or LB |
+| Ingest source/queue | No new data even while Elasticsearch is healthy | Replicate queues, checkpoints, and consumer groups per platform |
+| Snapshot repository | Cannot restore from backup | External repository, redundant storage |
+| DNS, secrets, certificates | Clients cannot resolve or authenticate | Redundant services and credential lifecycle testing |
 
-Nếu tự khai báo node.roles, hãy liệt kê đầy đủ các role mà node cần. Cross-cluster search và cross-cluster replication cần remote_cluster_client; ingest pipeline cần ingest. Khi tách role, đừng để một role quan trọng chỉ còn một node hoặc chỉ tồn tại trong một zone.
+If you explicitly declare `node.roles`, list all roles the node needs. Cross-cluster search and cross-cluster replication require `remote_cluster_client`; ingest pipelines require `ingest`. When separating roles, never leave a critical role with only a single node or confined to a single zone.
 
-## 7. Điều khiển mức sẵn sàng của shard khi ghi
+## 7. Controlling shard availability on writes
 
-Theo mặc định, thao tác ghi chỉ chờ primary shard active trước khi tiếp tục. Điều này cho phép ghi tiếp tục trong một số tình huống replica chưa được cấp phát, nhưng mức redundancy tại thời điểm ghi thấp hơn cấu hình mong muốn.
+By default, a write operation waits only for the primary shard to be active before proceeding. This allows writes to continue in situations where replicas are not yet allocated, though redundancy at write time is lower than configured.
 
-Có thể yêu cầu một số shard copies active trước khi thực hiện write:
+You can require a certain number of shard copies to be active before executing a write:
 
 ~~~http
 PUT /orders-000001/_doc/order-1001?wait_for_active_shards=all
@@ -322,40 +322,40 @@ PUT /orders-000001/_doc/order-1001?wait_for_active_shards=all
 }
 ~~~
 
-Giá trị có thể là 1, một số nguyên dương không vượt quá tổng số copies, hoặc all. Có thể đặt mặc định qua index setting index.write.wait_for_active_shards, hoặc ghi đè ở từng request.
+The value can be `1`, a positive integer not exceeding the total number of copies, or `all`. You can set a default via the index setting `index.write.wait_for_active_shards`, or override it per request.
 
-Cần hiểu giới hạn của setting này:
+Understand the limitations of this setting:
 
-- wait_for_active_shards kiểm tra số copies đang active **trước khi** thao tác ghi bắt đầu.
-- Nếu thiếu copies, request sẽ chờ và retry cho đến khi copies active hoặc timeout.
-- Setting này giảm khả năng ghi khi chỉ còn một bản sao, nhưng không bảo đảm mọi replica đều ghi thành công sau khi thao tác đã bắt đầu.
-- Phần _shards trong response cho biết số shard copies mà thao tác replication thành công hoặc thất bại.
+- `wait_for_active_shards` checks the number of active copies **before** the write operation begins.
+- If copies are missing, the request waits and retries until copies become active or it times out.
+- This setting reduces write availability when only one copy remains, but does not guarantee every replica succeeds in writing after the operation has started.
+- The `_shards` section in the response indicates how many shard copies succeeded or failed replication.
 
-Dùng all có thể khiến ghi bị chờ hoặc timeout trong thời gian một zone mất và replica chưa được phục hồi. Đây là trade-off giữa write availability và yêu cầu số bản sao active trước khi ghi. Chọn theo nghiệp vụ: dữ liệu có thể chấp nhận ghi khi chỉ primary active hay phải chờ đủ copies mới cho phép tiếp tục.
+Using `all` can cause writes to wait or time out while a zone is down and replicas have not yet recovered. This is a trade-off between write availability and requiring active copies before writing. Choose based on business requirements: whether data can tolerate writes with only the primary active or must wait for all copies before proceeding.
 
-## 8. Snapshot và Cross-Cluster Replication cho DR
+## 8. Snapshots and Cross-Cluster Replication for DR
 
-### Snapshot: khôi phục về một thời điểm
+### Snapshots: point-in-time recovery
 
-Snapshot là bản backup của cluster được lưu ở repository ngoài cluster. Snapshot có thể khôi phục index sau khi xóa nhầm, lỗi phần cứng hoặc sự cố diện rộng. Nên lưu repository ở storage độc lập với data path của cluster để tránh cùng một sự cố làm mất cả dữ liệu lẫn backup.
+A snapshot is a cluster backup stored in a repository external to the cluster. Snapshots can restore indices after accidental deletion, hardware failure, or a widespread outage. Store the repository on storage independent of the cluster's data path to avoid having a single failure destroy both live data and backups.
 
-Ví dụ workflow:
+Example workflow:
 
-1. Đăng ký snapshot repository trên storage độc lập.
-2. Tạo Snapshot Lifecycle Management (SLM) policy để backup tự động.
-3. Theo dõi trạng thái snapshot và retention.
-4. Kiểm thử restore vào cluster khác hoặc môi trường cô lập.
-5. Ghi nhận thời gian backup/restore và dữ liệu có thể phục hồi.
+1. Register a snapshot repository on independent storage.
+2. Create a Snapshot Lifecycle Management (SLM) policy for automated backups.
+3. Monitor snapshot status and retention.
+4. Test restores into another cluster or an isolated environment.
+5. Record backup/restore times and recoverable data.
 
-Snapshot không phải cơ chế failover tức thời. Khi restore, cần thời gian chuyển dữ liệu và khôi phục cluster state. Snapshot cũng không tự động backup các file cấu hình node, transient cluster settings, security configuration files hoặc registered repository definitions. Kiểm tra feature states và cluster settings cần thiết trong kế hoạch DR.
+Snapshots are not an instant failover mechanism. Restoring takes time to transfer data and rebuild cluster state. Snapshots also do not automatically back up node configuration files, transient cluster settings, security configuration files, or registered repository definitions. Verify required feature states and cluster settings in your DR plan.
 
-### Cross-cluster replication: cluster dự phòng độc lập
+### Cross-cluster replication: independent standby cluster
 
-Nếu cần chịu lỗi data center hoặc region, có thể triển khai hai cluster độc lập và dùng Cross-Cluster Replication (CCR):
+If you need to tolerate data center or region failures, you can deploy two independent clusters and use Cross-Cluster Replication (CCR):
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng ghi dữ liệu"]
+    APP["Application writing data"]
     subgraph DC1["Data center / Region A"]
       LEADER["Leader index"]
       CA["Cluster A"]
@@ -368,21 +368,21 @@ flowchart LR
     CA --> LEADER
     LEADER -->|"CCR: replicate operations"| FOLLOWER
     FOLLOWER --> CB
-    CLIENT["Client khi failover"] --> CB
+    CLIENT["Client on failover"] --> CB
 ~~~
 
-CCR dùng mô hình leader/follower. Ứng dụng ghi vào leader index; follower pull các thay đổi từ leader và ở chế độ read-only. Cách này phù hợp khi kết nối giữa các data center có độ trễ cao hơn hoặc kém tin cậy hơn mạng giữa các node trong cùng cluster.
+CCR uses a leader/follower model. Applications write to the leader index; the follower pulls changes from the leader and stays read-only. This approach fits when connectivity between data centers has higher latency or lower reliability than intra-cluster node networking.
 
-Trong failover một chiều, nếu cluster A mất:
+In unidirectional failover, if cluster A goes down:
 
-1. Xác định follower index ở cluster B đã theo kịp đến mức nào.
-2. Trên cluster B, pause following của follower index.
-3. Close follower index, gọi unfollow, sau đó mở index lại để chuyển nó thành regular index có thể ghi.
-4. Chuyển ingest và search traffic sang cluster B; cập nhật client, Logstash, Beats hoặc Elastic Agent theo runbook.
-5. Kiểm tra alias, index template, policy, quyền truy cập và ứng dụng trước khi mở tải.
-6. Khi cluster A trở lại, thực hiện failback theo runbook để cluster A theo leader mới.
+1. Determine how caught up the follower index in cluster B is.
+2. On cluster B, pause following on the follower index.
+3. Close the follower index, call unfollow, and then reopen the index to convert it into a writable regular index.
+4. Shift ingest and search traffic to cluster B; update clients, Logstash, Beats, or Elastic Agent per the runbook.
+5. Verify aliases, index templates, policies, permissions, and applications before opening traffic.
+6. When cluster A returns, execute failback per the runbook so cluster A follows the new leader.
 
-Chuỗi thao tác minh họa trên follower index:
+Illustrative operation sequence on the follower index:
 
 ~~~http
 POST /orders/_ccr/pause_follow
@@ -391,25 +391,25 @@ POST /orders/_ccr/unfollow
 POST /orders/_open
 ~~~
 
-Follower index không nhận ghi trực tiếp trước khi promote. CCR cũng không tự sao chép system indices, security settings, ILM/SLM policies, snapshot repository settings hoặc toàn bộ cấu hình cluster. Cần đồng bộ các thành phần này bằng cơ chế quản lý cấu hình và snapshot phù hợp.
+A follower index does not accept direct writes before promotion. CCR also does not automatically replicate system indices, security settings, ILM/SLM policies, snapshot repository settings, or full cluster configuration. Synchronize these components through appropriate configuration management and snapshots.
 
-Theo dõi replication lag để biết RPO thực tế. Nếu leader mất trước khi follower nhận hết thay đổi, dữ liệu mới nhất có thể chưa có ở cluster dự phòng. CCR không thay thế snapshot: hãy dùng cả replication cho failover nhanh và snapshot để khôi phục dữ liệu/feature state.
+Monitor replication lag to understand your actual RPO. If the leader fails before the follower receives all changes, the newest data may be absent from the standby cluster. CCR does not replace snapshots: use both replication for fast failover and snapshots to restore data/feature states.
 
-### Chọn stretched cluster hay nhiều cluster?
+### Choosing a stretched cluster or multiple clusters?
 
-| Nhu cầu | Hướng thiết kế |
+| Need | Design direction |
 |---|---|
-| Chịu lỗi host/rack | Replica và awareness theo rack |
-| Chịu lỗi một AZ | Một cluster nhiều AZ, awareness, quorum và client routing qua nhiều AZ |
-| Chịu lỗi data center gần nhau, mạng ổn định | Có thể cân nhắc một cluster trải qua các site nếu latency/bandwidth đáp ứng |
-| Chịu lỗi region xa nhau hoặc mạng liên vùng không ổn định | Cluster độc lập ở mỗi region, dùng CCR/CCS theo nhu cầu |
-| Khôi phục dữ liệu đã xóa hoặc bị sửa sai | Snapshot repository độc lập và quy trình restore |
+| Host/rack fault tolerance | Replicas and rack awareness |
+| Single AZ fault tolerance | One multi-AZ cluster, awareness, quorum, and multi-AZ client routing |
+| Close data centers, stable network | May consider a single cluster stretched across sites if latency/bandwidth suffice |
+| Distant regions or unstable inter-region network | Independent clusters per region, using CCR/CCS as needed |
+| Recovering deleted or corrupted data | Independent snapshot repository and restore procedure |
 
-Một cluster trải dài qua các site phụ thuộc mạnh vào kết nối node-to-node có latency thấp, ổn định và đủ băng thông. Nếu các site xa nhau hoặc liên kết mạng không đáng tin cậy, tách thành các cluster độc lập rồi kết nối bằng CCS/CCR thường phù hợp hơn.
+A single cluster stretched across sites depends heavily on low-latency, stable node-to-node connectivity with sufficient bandwidth. If sites are far apart or network links are unreliable, separating into independent clusters connected via CCS/CCR is usually more appropriate.
 
-## 9. Giám sát phân phối shard và quorum
+## 9. Monitoring shard distribution and quorum
 
-Sau khi cấu hình, hãy kiểm tra cả trạng thái tổng thể lẫn vị trí thực tế của từng shard.
+After configuration, inspect both overall health and the actual placement of every shard.
 
 ### Cluster health
 
@@ -417,15 +417,15 @@ Sau khi cấu hình, hãy kiểm tra cả trạng thái tổng thể lẫn vị 
 GET /_cluster/health?level=shards
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- **green**: tất cả primary và replica shard được cấp phát.
-- **yellow**: tất cả primary active nhưng còn replica unassigned.
-- **red**: có ít nhất một primary shard chưa được cấp phát.
+- **green**: all primary and replica shards are allocated.
+- **yellow**: all primaries are active, but some replicas are unassigned.
+- **red**: at least one primary shard is unassigned.
 
-Sau khi mất một zone và bật forced awareness, cluster có thể ở trạng thái yellow có chủ đích. Cần xác nhận primary còn active, các shard quan trọng vẫn phục vụ được và replica unassigned đúng do zone thiếu. Nếu red, xác định shard primary bị mất và nguyên nhân allocation.
+After losing a zone with forced awareness enabled, the cluster may intentionally stay in the yellow state. Confirm that primaries remain active, critical shards are still serving, and unassigned replicas match the missing zone. If red, identify the missing primary shard and the allocation reason.
 
-### Xem node và shard placement
+### Inspecting node and shard placement
 
 ~~~http
 GET /_cat/nodes?v&h=name,ip,node.role,master
@@ -433,17 +433,17 @@ GET /_cat/shards?v&h=index,shard,prirep,state,node
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Dùng các API này để xác nhận:
+Use these APIs to verify:
 
-- Node thuộc đúng zone theo cấu hình hạ tầng.
-- Primary và replica của cùng shard không nằm chung failure domain.
-- Số replica thực tế đúng với index/template.
-- Awareness và forced awareness đang được bật với các giá trị zone dự kiến.
-- Master node còn đủ quorum.
+- Nodes belong to the right zones per physical infrastructure.
+- Primary and replica of the same shard do not reside in the same failure domain.
+- Actual replica counts match indices/templates.
+- Awareness and forced awareness are enabled with the expected zone values.
+- Master nodes still have sufficient quorum.
 
-### Tìm lý do shard không được cấp phát
+### Finding why a shard is not allocated
 
-Khi một replica unassigned, gọi allocation explain:
+When a replica is unassigned, call allocation explain:
 
 ~~~http
 POST /_cluster/allocation/explain
@@ -454,98 +454,98 @@ POST /_cluster/allocation/explain
 }
 ~~~
 
-Response cung cấp quyết định allocation và các decider liên quan, ví dụ awareness, disk watermark, allocation filter hoặc thiếu node phù hợp. Đừng tự động tăng replica hoặc tắt awareness chỉ để làm cluster xanh khi chưa hiểu nguyên nhân.
+The response provides the allocation decision and relevant deciders, such as awareness, disk watermarks, allocation filters, or lack of eligible nodes. Do not automatically increase replicas or disable awareness just to turn the cluster green without understanding the cause.
 
-### Theo dõi replication và recovery
+### Monitoring replication and recovery
 
-Ngoài health, theo dõi:
+Beyond health, monitor:
 
-- Số shard đang initializing, relocating và unassigned.
-- Recovery time, số byte còn phải sao chép và network throughput.
-- Disk usage theo từng node/zone, không chỉ tổng dung lượng cluster.
-- CPU, heap/GC, indexing pressure và write/search latency.
-- Số request lỗi hoặc timeout trong lúc promote primary và recovery.
-- CCR follower lag và trạng thái snapshot/SLM.
+- Count of initializing, relocating, and unassigned shards.
+- Recovery time, remaining bytes to copy, and network throughput.
+- Disk usage per node/zone, not just total cluster capacity.
+- CPU, heap/GC, indexing pressure, and write/search latency.
+- Count of failed or timed-out requests during primary promotion and recovery.
+- CCR follower lag and snapshot/SLM status.
 
-Sau một sự cố, cluster có thể vẫn phục vụ nhưng năng lực giảm. Rebalance và recovery tạo thêm tải disk/network; capacity còn lại phải đủ để xử lý workload và đồng thời phục hồi redundancy.
+After an incident, the cluster may remain operational but with reduced capacity. Rebalancing and recovery create extra disk/network load; remaining capacity must be enough to handle workload while simultaneously restoring redundancy.
 
-## 10. Kiểm thử các kịch bản lỗi
+## 10. Testing failure scenarios
 
-Không thể xác nhận HA chỉ bằng cách xem cấu hình. Hãy chạy failure drill trong môi trường thử nghiệm hoặc theo kế hoạch bảo trì đã phê duyệt, với dữ liệu và tải đại diện.
+HA cannot be verified solely by reading configuration files. Run failure drills in a staging environment or during an approved maintenance window, using representative data and traffic.
 
-Trước khi thử mất node hoặc zone, xác nhận cluster đang ở trạng thái green, mỗi index quan trọng có ít nhất một replica, primary/replica được phân phối qua các zone và client traffic có đường đến nhiều zone. Nếu baseline đã yellow hoặc có primary/replica unassigned, kết quả failure drill sẽ không đại diện cho topology HA dự kiến.
+Before simulating node or zone loss, confirm the cluster is green, every critical index has at least one replica, primaries/replicas are spread across zones, and client traffic has paths to multiple zones. If the baseline is already yellow or has unassigned primaries/replicas, failure drill results will not represent the intended HA topology.
 
-| Kịch bản | Kết quả mong đợi | Điều cần đo |
+| Scenario | Expected outcome | What to measure |
 |---|---|---|
-| Một data node dừng | Replica được promote nếu cần; shard vẫn khả dụng | Thời gian chuyển primary, request errors, recovery time |
-| Một AZ mất | Mỗi shard còn ít nhất một copy ở zone sống sót; master quorum còn đủ | Health, p95/p99, throughput, disk headroom |
-| Master-eligible node dừng | Hai voting members còn lại giữ quorum trong cluster ba voting nodes | Master election time, cluster state updates |
-| Một ingest node dừng | Ingest traffic được chuyển đến node còn lại | Queue, throughput, pipeline errors |
-| Một coordinating node dừng | Client retry hoặc LB chuyển request đến node khác | Connection failures, request retry, latency |
-| Load balancer endpoint lỗi | Endpoint dự phòng tiếp tục nhận traffic | DNS/LB failover time, client reconnect |
-| Mất kết nối liên AZ | Cluster tránh split brain; có thể giảm availability cho tới khi quorum rõ ràng | Master logs, voting configuration, shard availability |
-| Mất cả data center | Cluster DR được promote và client được chuyển hướng theo runbook | RPO, RTO, replication lag, missing configuration |
+| One data node stops | Replica is promoted if needed; shard remains available | Primary promotion time, request errors, recovery time |
+| One AZ is lost | Every shard retains at least one copy in surviving zones; master quorum remains | Health, p95/p99, throughput, disk headroom |
+| Master-eligible node stops | Remaining two voting members keep quorum in a three-voting-node cluster | Master election time, cluster state updates |
+| One ingest node stops | Ingest traffic shifts to remaining nodes | Queue, throughput, pipeline errors |
+| One coordinating node stops | Client retries or LB routes requests to other nodes | Connection failures, request retries, latency |
+| Load balancer endpoint fails | Backup endpoint continues receiving traffic | DNS/LB failover time, client reconnect |
+| Inter-AZ network partition | Cluster avoids split brain; availability may drop until quorum is clear | Master logs, voting configuration, shard availability |
+| Entire data center lost | DR cluster is promoted and clients are rerouted per runbook | RPO, RTO, replication lag, missing configuration |
 
-### Runbook khi mất một zone
+### Runbook when losing a zone
 
-Một quy trình xử lý sự cố nên có thứ tự rõ ràng:
+An incident response procedure should follow a clear order:
 
-1. Xác nhận phạm vi sự cố: node, rack, AZ hay lỗi mạng liên vùng.
-2. Kiểm tra master đã được bầu và cluster có quorum.
-3. Kiểm tra primary shard còn active hoặc replica nào được promote.
-4. Xác nhận các shard unassigned có đúng là replica bị giữ lại do forced awareness.
-5. Kiểm tra capacity của các zone còn lại, disk watermark, CPU, heap và network.
-6. Kiểm tra client traffic đã được phân phối sang endpoint còn hoạt động.
-7. Giảm tải hoặc giới hạn các tác vụ nền nếu recovery ảnh hưởng đến SLO.
-8. Khi zone trở lại, theo dõi shard recovery, relocation và trạng thái redundancy cho đến khi cluster ổn định.
+1. Confirm the scope of the outage: node, rack, AZ, or inter-region network failure.
+2. Verify a master has been elected and the cluster has quorum.
+3. Check that primary shards are active or which replicas were promoted.
+4. Confirm unassigned shards are indeed replicas held back by forced awareness.
+5. Check remaining zones' capacity, disk watermarks, CPU, heap, and network.
+6. Verify client traffic has shifted to healthy endpoints.
+7. Shed load or throttle background tasks if recovery impacts SLOs.
+8. When the zone returns, monitor shard recovery, relocation, and redundancy status until the cluster stabilizes.
 
-Không ép allocate stale primary hoặc xóa dữ liệu để làm cluster xanh khi chưa xác định bản sao nào có dữ liệu mới nhất. Với sự cố mất primary không có bản sao hợp lệ, thực hiện quy trình phục hồi dữ liệu theo snapshot/DR policy.
+Never force-allocate a stale primary or delete data just to turn the cluster green before determining which copy holds the latest data. For primary loss with no valid copy, execute data restoration according to the snapshot/DR policy.
 
-### Định nghĩa và kiểm tra RTO/RPO
+### Defining and testing RTO/RPO
 
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để dịch vụ khôi phục sau sự cố.
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường biểu diễn bằng thời gian dữ liệu.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service after an outage.
+- **RPO (Recovery Point Objective):** maximum acceptable amount of data loss, usually expressed in data time.
 
-Replica promotion trong cùng cluster thường xử lý lỗi node nhanh hơn restore snapshot, nhưng thời gian thực tế phụ thuộc vào failure detection, master election, shard promotion và client retry. CCR có thể giảm RTO ở cấp data center, nhưng RPO phụ thuộc replication lag tại thời điểm sự cố. Snapshot RPO phụ thuộc lịch backup và RTO phụ thuộc dung lượng cần restore.
+Intra-cluster replica promotion usually handles node failures faster than snapshot restores, but actual duration depends on failure detection, master election, shard promotion, and client retries. CCR can reduce RTO at the data center level, but RPO depends on replication lag at the moment of outage. Snapshot RPO depends on backup schedule, and RTO depends on data volume to restore.
 
-Hãy đặt mục tiêu theo nghiệp vụ và đo bằng failure drill; không suy ra RTO/RPO từ số replica.
+Set targets based on business requirements and measure them via failure drills; do not infer RTO/RPO from the replica count alone.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-- Đặt primary và replica trên các node khác nhau nhưng cùng rack hoặc cùng AZ.
-- Bật awareness nhưng gán sai hoặc thiếu node attribute trên một số data node.
-- Dùng forced awareness nhưng không khai báo đủ zone values.
-- Tạo hai zone có số master-eligible nodes bằng nhau rồi kỳ vọng mất zone nào cũng giữ được quorum.
-- Dùng ba master nodes nhưng đặt cả ba trong cùng một AZ.
-- Có nhiều data nodes nhưng chỉ một ingest node hoặc một coordinating endpoint.
-- Dùng một load balancer đơn lẻ làm cổng truy cập duy nhất.
-- Tăng replica mà không tính disk, network, recovery và write overhead.
-- Dùng wait_for_active_shards=all mà không hiểu request có thể chờ/timeout khi một zone mất.
-- Nhầm yellow do replica unassigned với red do primary unassigned.
-- Coi replica là backup và không có snapshot độc lập.
-- Coi CCR là đồng bộ tức thời, không theo dõi lag và chưa có failover/failback runbook.
-- Chỉ thử dừng một node, không thử mất cả failure domain hoặc đường client traffic.
+- Placing primary and replica on different nodes that are in the same rack or the same AZ.
+- Enabling awareness with incorrect or missing node attributes on some data nodes.
+- Using forced awareness without declaring all zone values.
+- Creating two zones with equal numbers of master-eligible nodes and expecting either zone loss to retain quorum.
+- Deploying three master nodes but placing all three in the same AZ.
+- Having multiple data nodes but only one ingest node or one coordinating endpoint.
+- Using a single load balancer as the sole entry point.
+- Increasing replicas without accounting for disk, network, recovery, and write overhead.
+- Using `wait_for_active_shards=all` without realizing requests may wait or time out when a zone is lost.
+- Confusing yellow from unassigned replicas with red from unassigned primaries.
+- Treating replicas as backups and having no independent snapshots.
+- Treating CCR as synchronous, failing to monitor lag, and lacking a failover/failback runbook.
+- Testing only single-node stops without testing full failure-domain loss or client traffic paths.
 
-## 12. Checklist thiết kế HA
+## 12. HA design checklist
 
-- [ ] Xác định các failure domain thực tế: host, rack, AZ, data center và region.
-- [ ] Chọn số replica theo số zone, yêu cầu dữ liệu và ngân sách.
-- [ ] Đặt node.attr.zone chính xác trên từng node phù hợp.
-- [ ] Bật cluster.routing.allocation.awareness.attributes.
-- [ ] Quyết định có dùng forced awareness để giữ capacity cho zone phục hồi hay không.
-- [ ] Kiểm tra primary/replica placement bằng _cat/shards.
-- [ ] Có ít nhất ba master-eligible nodes cho HA và bố trí theo quorum/failure domain.
-- [ ] Không đặt quá nửa voting configuration vào một zone nếu muốn chịu được việc mất zone đó.
-- [ ] Phân phối ingest, coordinating và các role cần thiết qua nhiều zone.
-- [ ] Cấu hình client dùng nhiều node hoặc load balancer có HA.
-- [ ] Kiểm tra DNS, secret, certificate, network và snapshot repository không tạo SPOF.
-- [ ] Chọn wait_for_active_shards theo yêu cầu write availability và redundancy.
-- [ ] Có snapshot ngoài cluster và kiểm thử restore định kỳ.
-- [ ] Nếu dùng CCR, theo dõi lag và có runbook promote/failback.
-- [ ] Kiểm thử mất node, mất AZ, mất master, mất endpoint và DR cluster.
-- [ ] Ghi nhận RTO/RPO đo được, resource headroom và các giới hạn còn tồn tại.
+- [ ] Identify real failure domains: host, rack, AZ, data center, and region.
+- [ ] Choose replica count based on zone count, data requirements, and budget.
+- [ ] Set `node.attr.zone` accurately on each appropriate node.
+- [ ] Enable `cluster.routing.allocation.awareness.attributes`.
+- [ ] Decide whether to use forced awareness to preserve capacity for zone recovery.
+- [ ] Verify primary/replica placement using `_cat/shards`.
+- [ ] Have at least three master-eligible nodes for HA and place them according to quorum/failure domains.
+- [ ] Never place more than half of the voting configuration in one zone if you want to survive losing that zone.
+- [ ] Distribute ingest, coordinating, and other required roles across multiple zones.
+- [ ] Configure clients to use multiple nodes or an HA load balancer.
+- [ ] Verify DNS, secrets, certificates, network, and snapshot repository do not create SPOFs.
+- [ ] Choose `wait_for_active_shards` based on write availability and redundancy requirements.
+- [ ] Maintain external snapshots and regularly test restores.
+- [ ] If using CCR, monitor lag and maintain promote/failback runbooks.
+- [ ] Test node loss, AZ loss, master loss, endpoint loss, and DR cluster failover.
+- [ ] Record measured RTO/RPO, resource headroom, and remaining limitations.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic: Design for resilience](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience)
 - [Elastic: Resilience in small clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-small-clusters)
@@ -558,4 +558,3 @@ Hãy đặt mục tiêu theo nghiệp vụ và đo bằng failure drill; không 
 - [Elastic: Cross-cluster replication](https://www.elastic.co/docs/deploy-manage/tools/cross-cluster-replication)
 - [Elastic: Uni-directional disaster recovery](https://www.elastic.co/docs/deploy-manage/tools/cross-cluster-replication/uni-directional-disaster-recovery)
 - [Elastic: Uni-directional recovery — failover when clusterA is down](https://www.elastic.co/docs/deploy-manage/tools/cross-cluster-replication/_failover_when_clustera_is_down)
-

@@ -1,35 +1,35 @@
-# Hợp đồng đầu vào và đầu ra của một bước build tùy chỉnh
+# The Input and Output Contract of a Custom Build Step
 
-Một bước build tùy chỉnh là công việc do dự án hoặc plugin bổ sung vào quy trình build, chẳng hạn sinh mã nguồn, tạo chỉ mục tài liệu, chuyển đổi file cấu hình, kiểm tra quy ước, tạo báo cáo hoặc chuẩn bị tài nguyên trước khi đóng gói. Để bước đó hoạt động ổn định, build tool cần biết nó đọc dữ liệu nào, tạo ra kết quả nào và phải chạy trước hay sau những công việc nào.
+A custom build step is work added to the build pipeline by a project or plugin—such as generating source code, building a documentation index, transforming configuration files, checking conventions, generating reports, or preparing resources prior to packaging. For that step to operate reliably, the build tool needs to know which data it reads, which results it produces, and which steps it must run before or after.
 
-Tập hợp những thông tin này tạo thành **hợp đồng đầu vào và đầu ra** của bước build. Hợp đồng mô tả điều kiện để công việc có thể chạy đúng và để build tool xác định khi nào cần chạy lại, khi nào có thể dùng lại kết quả, cũng như bước nào có thể tiêu thụ kết quả đó.
+Together, these details form the **input and output contract** of the build step. The contract describes the conditions required for the work to run correctly and enables the build tool to decide when to re-run, when outputs can be reused, and which downstream steps can consume those outputs.
 
-Một hợp đồng rõ ràng thường trả lời được các câu hỏi:
+A clear contract typically answers:
 
-- Bước build đọc những file, thư mục, dependency, tham số và cấu hình nào?
-- Giá trị nào có thể làm thay đổi kết quả?
-- Bước build tạo ra những file hoặc dữ liệu nào, và chúng nằm ở đâu?
-- Bước build cần những kết quả nào từ các bước trước?
-- Những bước nào cần chờ kết quả này?
-- Nếu đầu vào không đổi thì có thể bỏ qua công việc hoặc tái sử dụng output không?
-- Nếu thực thi thất bại giữa chừng, làm thế nào tránh để lại output dở dang?
+- Which files, directories, dependencies, parameters, and configuration does the build step read?
+- Which values can alter its output?
+- Which files or data does the build step produce, and where do they live?
+- Which results from prior steps does the build step need?
+- Which downstream steps must wait for these results?
+- If inputs have not changed, can the work be skipped or outputs reused?
+- If execution fails midway, how do we avoid leaving half-written outputs behind?
 
-Khi học build tool, cần phân biệt ba việc thường bị gộp làm một: **khai báo đầu vào/đầu ra**, **khai báo quan hệ phụ thuộc giữa các bước**, và **thực thi công việc**. Một bước có thể biết nó cần file nào nhưng chưa chắc build tool biết bước nào tạo file đó. Một bước có thể được đặt chạy sau bước khác nhưng build tool vẫn chưa biết đầu ra nào cần được theo dõi để kiểm tra tính hợp lệ hoặc tối ưu incremental build.
+When learning build tools, separate three concerns that are often conflated: **declaring inputs and outputs**, **declaring dependencies between steps**, and **executing the work**. A step may know which file it needs without the build tool knowing which step creates it. A step may be ordered after another step while the build tool still does not know which outputs to track for validity checks or incremental build optimization.
 
-## 1. Hợp đồng của một bước build gồm những gì?
+## 1. What Does a Build Step's Contract Include?
 
-Hãy xem một bước tạo chỉ mục từ các file Markdown trong thư mục `src/catalog` và ghi kết quả vào `build/generated/catalog/catalog.md`.
+Consider a step that builds an index from Markdown files in `src/catalog` and writes the result to `build/generated/catalog/catalog.md`.
 
-| Thành phần | Ví dụ trong bước tạo chỉ mục | Vì sao cần khai báo |
+| Component | Example in index-generation step | Why it must be declared |
 |---|---|---|
-| Đầu vào dạng file | Các file `*.md` trong `src/catalog` | Thay đổi nội dung hoặc thêm/xóa file có thể làm output thay đổi |
-| Đầu vào dạng giá trị | Tiêu đề `Catalog` hoặc ngôn ngữ đầu ra | Thay đổi cấu hình có thể làm output thay đổi dù file nguồn không đổi |
-| Đầu vào môi trường | Phiên bản formatter, locale hoặc toolchain nếu công việc phụ thuộc vào chúng | Giúp xác định điều kiện thực thi và khả năng tái lập |
-| Đầu ra | `build/generated/catalog/catalog.md` | Build tool biết file nào được tạo và bước sau có thể sử dụng file đó |
-| Quan hệ phụ thuộc | Bước tạo chỉ mục phải hoàn thành trước bước đóng gói tài liệu | Xác định thứ tự thực thi chính xác |
-| Quy tắc thực thi lại | Chạy lại khi file nguồn, tiêu đề hoặc công cụ liên quan thay đổi | Tránh dùng kết quả cũ khi đầu vào đã khác |
+| File inputs | `*.md` files in `src/catalog` | Changing contents or adding/deleting files can alter the output |
+| Value inputs | Title `Catalog` or output language | Changing configuration can alter the output even if source files are unchanged |
+| Environment inputs | Formatter version, locale, or toolchain if the work depends on them | Helps define execution conditions and reproducibility |
+| Outputs | `build/generated/catalog/catalog.md` | Tells the build tool which file is produced so downstream steps can consume it |
+| Dependencies | Index generation must complete before packaging docs | Establishes the correct execution order |
+| Re-run rules | Re-run when source files, title, or relevant tools change | Prevents using stale results when inputs differ |
 
-Một cách mô tả ngắn gọn là:
+A concise representation is:
 
 ```text
 generateCatalog(
@@ -38,187 +38,187 @@ generateCatalog(
 )
 ```
 
-Đây là ký hiệu mô tả, không phải cú pháp chung của Maven, Gradle hay Ant. Mỗi công cụ có cách khai báo riêng.
+This is descriptive notation, not common syntax across Maven, Gradle, or Ant. Each tool has its own declaration mechanisms.
 
-### 1.1. Đầu vào không chỉ là file
+### 1.1. Inputs Are More Than Just Files
 
-Đầu vào là mọi thông tin có thể ảnh hưởng đến kết quả của bước build. Ngoài file, đầu vào có thể gồm:
+Inputs include all information that can influence a build step's output. Beyond files, inputs can include:
 
-- chuỗi, số, cờ bật/tắt hoặc danh sách tùy chọn;
-- phiên bản ngôn ngữ, JDK, compiler hoặc formatter;
-- classpath hoặc tập dependency;
-- cấu hình được đọc từ file properties;
-- schema, template hoặc file cấu hình được công cụ tham chiếu;
-- biến môi trường hoặc thông tin hệ thống nếu thuật toán thực sự phụ thuộc vào chúng.
+- strings, numbers, boolean flags, or lists of options;
+- language level, JDK, compiler, or formatter versions;
+- classpaths or dependency sets;
+- configuration read from properties files;
+- schemas, templates, or config files referenced by a tool;
+- environment variables or system properties if the algorithm genuinely depends on them.
 
-Ví dụ, nếu bước tạo mã sinh ra khác nhau theo phiên bản schema, `schemaVersion` phải được xem là đầu vào. Nếu bước định dạng văn bản phụ thuộc vào locale, locale cũng ảnh hưởng kết quả. Nếu bỏ sót một yếu tố có ảnh hưởng, build tool có thể cho rằng đầu vào không đổi và tái sử dụng output cũ dù kết quả đúng ra phải khác.
+For example, if a code-generation step emits different code depending on schema version, `schemaVersion` must be treated as an input. If a text-formatting step depends on locale, locale also affects the output. Omitting an influential factor may cause the build tool to assume inputs are unchanged and reuse stale outputs when the outcome should differ.
 
-Không nên khai báo mọi thông tin máy tính như một đầu vào một cách tùy tiện. Chỉ đưa vào hợp đồng những yếu tố có ý nghĩa đối với kết quả hoặc điều kiện chạy. Mục tiêu là mô tả đúng sự phụ thuộc thực tế.
+Do not arbitrarily dump every machine detail into inputs. Include in the contract only factors that meaningfully affect the result or execution conditions. The goal is to model real dependencies accurately.
 
-### 1.2. Đầu ra phải xác định được
+### 1.2. Outputs Must Be Identifiable
 
-Đầu ra là file hoặc thư mục mà bước build chịu trách nhiệm tạo hay cập nhật. Ví dụ:
+Outputs are files or directories that the build step is responsible for creating or updating. Examples:
 
-- file mã nguồn Java được sinh ra;
-- file resource đã chuyển đổi;
-- JAR/WAR hoặc gói phân phối;
-- báo cáo kiểm thử hoặc báo cáo phân tích;
-- chỉ mục, manifest hay metadata;
-- thư mục chứa nhiều file được sinh tự động.
+- generated Java source files;
+- transformed resource files;
+- JAR/WAR archives or distribution packages;
+- test reports or analysis reports;
+- indexes, manifests, or metadata;
+- directories containing multiple auto-generated files.
 
-Nên đặt output trong thư mục build dành riêng cho công cụ, chẳng hạn `build/generated`, `target/generated-sources` hoặc `target/generated-resources`. Thư mục này có thể được xóa và tạo lại khi clean build. Tránh ghi file sinh ra vào thư mục mã nguồn do lập trình viên quản lý, vì output cũ có thể bị commit nhầm, gây xung đột hoặc che khuất việc công cụ không sinh lại file.
+Place outputs in tool-managed build directories such as `build/generated`, `target/generated-sources`, or `target/generated-resources`. These directories can be deleted and regenerated on a clean build. Avoid writing generated files into developer-managed source directories, as stale outputs can accidentally be committed, cause conflicts, or mask cases where the tool failed to regenerate a file.
 
-Đầu ra cần có chủ sở hữu rõ ràng. Nếu hai task cùng ghi một file, build có thể chạy sai khi thực thi song song hoặc khi một task bị bỏ qua nhờ cache. Một output nên thuộc về một bước tạo duy nhất; các bước khác chỉ đọc nó.
+Outputs must have a clear owner. If two tasks write to the same file, the build can fail under parallel execution or when one task is skipped via cache. Each output should belong to a single producing step; other steps should only read it.
 
-### 1.3. Đầu vào, đầu ra và dependency là ba quan hệ khác nhau
+### 1.3. Inputs, Outputs, and Dependencies Are Three Distinct Relationships
 
-Giả sử task `generateCatalog` đọc Markdown và tạo file chỉ mục; task `packageDocs` đóng gói file chỉ mục vào ZIP.
+Suppose `generateCatalog` reads Markdown and writes an index file; `packageDocs` packages that index file into a ZIP.
 
-- Quan hệ đầu vào/đầu ra của `generateCatalog` nói rằng Markdown là đầu vào và file chỉ mục là đầu ra.
-- Quan hệ phụ thuộc nói rằng `packageDocs` cần kết quả của `generateCatalog`.
-- Mã thực thi nói cách đọc Markdown, tạo nội dung và ghi file chỉ mục.
+- The input/output relationship of `generateCatalog` states that Markdown files are inputs and the index file is the output.
+- The dependency relationship states that `packageDocs` requires the result of `generateCatalog`.
+- The execution code defines how Markdown is read, content constructed, and the index file written.
 
-Nếu chỉ đặt `packageDocs` chạy sau `generateCatalog` bằng một thứ tự cố định, build tool có thể vẫn không biết file nào được tạo. Nếu chỉ khai báo `packageDocs` đọc file chỉ mục mà không nối nó với task tạo file, build có thể chạy khi file chưa tồn tại. Cần mô tả cả dữ liệu được truyền và quan hệ thực thi.
+If you merely schedule `packageDocs` after `generateCatalog` via fixed ordering, the build tool may still not know which file is produced. If you merely declare that `packageDocs` reads the index file without wiring it to the producing task, the build might run before the file exists. Both data flow and execution dependencies must be modeled.
 
-## 2. Vì sao hợp đồng đầu vào/đầu ra quan trọng?
+## 2. Why Does the Input/Output Contract Matter?
 
-### 2.1. Xác định khi nào phải chạy lại
+### 2.1. Determining When to Re-Run
 
-Build tool cần biết đầu vào của một bước để nhận ra kết quả trước đó còn dùng được hay không. Nếu nội dung file nguồn thay đổi, output có thể đã cũ. Nếu chỉ một file không liên quan trong repository thay đổi, bước đó có thể không cần chạy lại.
+A build tool needs a step's inputs to judge whether prior results are still usable. If source file contents change, outputs may be stale. If only an unrelated file in the repository changes, that step does not need to re-run.
 
-Ví dụ:
+Example:
 
-| Thay đổi | Bước tạo chỉ mục có cần chạy lại không? | Lý do |
+| Change | Does index generation need to re-run? | Reason |
 |---|---|---|
-| Sửa một file Markdown trong `src/catalog` | Có | Nội dung nguồn thay đổi |
-| Thêm file Markdown mới trong thư mục nguồn | Có | Tập file đầu vào thay đổi |
-| Xóa file Markdown đã được đưa vào chỉ mục | Có | Kết quả phải loại bỏ nội dung cũ |
-| Đổi tiêu đề của chỉ mục | Có | Tham số đầu vào thay đổi |
-| Sửa file Java không liên quan | Thường không | Không thuộc đầu vào đã khai báo |
-| Xóa output do task tạo | Có | Kết quả cần được tạo lại |
+| Edit a Markdown file in `src/catalog` | Yes | Source contents changed |
+| Add a new Markdown file in source directory | Yes | Input file set changed |
+| Delete a previously indexed Markdown file | Yes | Output must drop stale content |
+| Change the index title | Yes | Input parameter changed |
+| Edit an unrelated Java file | Usually no | Not part of declared inputs |
+| Delete the task's output file | Yes | Result must be regenerated |
 
-Khả năng đưa ra quyết định chính xác phụ thuộc vào mức độ đầy đủ của hợp đồng. Khai báo thiếu đầu vào có thể tạo ra output cũ. Khai báo thừa đầu vào có thể khiến task chạy lại quá thường xuyên và làm build chậm.
+Making accurate decisions depends on contract completeness. Under-declaring inputs can yield stale outputs. Over-declaring inputs causes unnecessary re-runs and slows down builds.
 
-### 2.2. Cho phép build theo phần thay đổi
+### 2.2. Enabling Incremental Builds
 
-Trong dự án lớn, không phải mỗi thay đổi đều cần chạy lại toàn bộ quy trình. Nếu các bước khai báo đúng đầu vào, đầu ra và quan hệ phụ thuộc, build tool có thể chỉ thực hiện phần công việc chịu ảnh hưởng.
+In large projects, not every change warrants re-running the entire pipeline. When steps accurately declare inputs, outputs, and dependencies, the build tool can execute only the affected portion of work.
 
-Ví dụ, thay đổi một file tài liệu chỉ cần tạo lại chỉ mục tài liệu và gói tài liệu. Không nhất thiết phải biên dịch toàn bộ mã Java nếu các bước đó không phụ thuộc vào tài liệu.
+For example, changing a documentation file only requires rebuilding the documentation index and docs bundle. It should not require recompiling all Java code if those steps do not depend on documentation.
 
-### 2.3. Hỗ trợ thực thi song song
+### 2.3. Supporting Parallel Execution
 
-Build tool có thể chạy đồng thời những bước không phụ thuộc lẫn nhau. Hợp đồng rõ giúp xác định những task nào đọc dữ liệu nào và ghi output ở đâu. Nếu hai task ghi cùng một file hoặc một task đọc output khi task tạo nó chưa hoàn tất, build song song có thể dẫn đến kết quả không xác định.
+Build tools can run independent steps concurrently. Clear contracts clarify which tasks read which data and where each writes its outputs. If two tasks write to the same file, or one reads an output before its producer finishes, parallel builds can yield non-deterministic results.
 
-Không nên dùng thứ tự tình cờ của các task để che giấu một dependency còn thiếu. Hãy khai báo quan hệ dữ liệu hoặc dependency thực sự để build tool có thể lập lịch an toàn.
+Never rely on accidental task execution order to hide a missing dependency. Declare true data relationships or dependencies so the build tool can schedule work safely.
 
-### 2.4. Hỗ trợ cache và tái lập build
+### 2.4. Supporting Caching and Reproducible Builds
 
-Khi đầu vào được khai báo đầy đủ và công việc có tính xác định, build tool có thể tái sử dụng kết quả đã tạo trước đó. Với build cache, kết quả có thể được lấy từ cache cục bộ hoặc cache dùng chung nếu khóa đầu vào phù hợp và task được đánh dấu hỗ trợ cache.
+When inputs are fully declared and the work is deterministic, the build tool can reuse previously generated outputs. With a build cache, results can be pulled from local or shared caches if the input key matches and the task is marked cacheable.
 
-Điều này chỉ an toàn khi output thực sự phụ thuộc vào các đầu vào đã khai báo. Nếu task âm thầm đọc file ngoài danh sách, dùng thời gian hiện tại, gọi dịch vụ mạng hoặc phụ thuộc vào một biến môi trường không được mô tả, cache có thể trả về kết quả không còn đúng.
+This is safe only when outputs truly depend solely on declared inputs. If a task quietly reads unlisted files, uses current time, calls network services, or depends on an undeclared environment variable, the cache can return invalid results.
 
-## 3. Thiết kế hợp đồng trước khi viết mã thực thi
+## 3. Design the Contract Before Writing Implementation Code
 
-Trước khi tạo task hoặc plugin goal, hãy viết hợp đồng bằng ngôn ngữ đơn giản. Với ví dụ tạo chỉ mục Markdown:
+Before creating a task or plugin goal, write out the contract in plain language. For the Markdown index example:
 
-**Mục đích:** tạo một file chỉ mục từ tất cả file Markdown trong thư mục nguồn.
+**Purpose:** generate a single index file from all Markdown files in a source directory.
 
-**Đầu vào:**
+**Inputs:**
 
-- thư mục nguồn `src/catalog` và nội dung các file Markdown bên trong;
-- tiêu đề do cấu hình `catalogTitle` cung cấp;
-- quy tắc mã hóa UTF-8;
-- phiên bản hoặc quy tắc định dạng nếu có sử dụng formatter ngoài.
+- source directory `src/catalog` and the contents of the Markdown files inside it;
+- title supplied by configuration `catalogTitle`;
+- UTF-8 encoding rule;
+- formatter version or formatting rules if an external formatter is used.
 
-**Đầu ra:**
+**Outputs:**
 
-- một file `build/generated/catalog/catalog.md`;
-- nội dung file có thứ tự ổn định theo đường dẫn tương đối;
-- file luôn được ghi bằng UTF-8.
+- one file `build/generated/catalog/catalog.md`;
+- deterministic file contents ordered by relative path;
+- file always written in UTF-8.
 
-**Điều kiện chạy lại:**
+**Re-run conditions:**
 
-- file nguồn được thêm, sửa hoặc xóa;
-- tiêu đề thay đổi;
-- quy tắc định dạng hoặc phiên bản công cụ ảnh hưởng kết quả thay đổi;
-- file output bị xóa.
+- source files are added, modified, or deleted;
+- title changes;
+- formatting rules or tool versions affecting the output change;
+- output file is deleted.
 
-**Điều kiện hoàn thành:**
+**Completion criteria:**
 
-- tất cả đầu vào được đọc thành công;
-- output được ghi đầy đủ;
-- nếu có lỗi, task trả lỗi rõ ràng và không để lại file output có vẻ hợp lệ nhưng thực chất bị ghi dở.
+- all inputs are read successfully;
+- output is written completely;
+- on error, the task fails clearly without leaving a partial file that looks valid.
 
-Việc mô tả này giúp chọn đúng loại thuộc tính trong build tool. Nếu đầu ra là một file, khai báo output file. Nếu là một tập file có cấu trúc, khai báo output directory. Nếu một tham số là giá trị cấu hình, khai báo input dạng scalar. Nếu đầu vào là classpath, dùng kiểu đầu vào chuyên biệt để build tool xử lý đúng ngữ nghĩa dependency.
+Writing this out helps choose the right property types in your build tool. If the output is a single file, declare an output file. If it is a structured set of files, declare an output directory. If a parameter is a config value, declare a scalar input. If an input is a classpath, use a specialized classpath input type so the build tool handles dependency semantics properly.
 
-## 4. Thiết kế đầu vào tốt
+## 4. Designing Good Inputs
 
-### 4.1. Khai báo toàn bộ dữ liệu ảnh hưởng kết quả
+### 4.1. Declare All Data Affecting the Outcome
 
-Một bước build không nên tự tìm thêm đầu vào ở những vị trí không được mô tả. Nếu công việc cần template, schema hoặc file cấu hình, hãy đưa chúng vào hợp đồng. Nếu công việc cần đọc một thư mục, khai báo thư mục đó hoặc tập file bên trong.
+A build step should never hunt for extra inputs in undocumented places. If the work needs templates, schemas, or config files, put them in the contract. If it reads a directory, declare that directory or the file collection inside it.
 
-Ví dụ, task tạo mã nguồn từ schema có thể có:
+For example, a schema-to-code generation task might have:
 
-| Đầu vào | Ví dụ |
+| Input | Example |
 |---|---|
 | Schema | `src/main/schema/customer.yaml` |
 | Template | `src/main/templates/model.tpl` |
-| Phiên bản generator | `generatorVersion = 2.4` |
-| Package đích | `com.example.generated` |
-| Ngôn ngữ đầu ra | `java` |
+| Generator version | `generatorVersion = 2.4` |
+| Target package | `com.example.generated` |
+| Output language | `java` |
 
-Nếu generator thay đổi cách sinh mã giữa phiên bản 2.3 và 2.4, phiên bản generator có ảnh hưởng đến kết quả. Nếu nó được cập nhật nhưng không được phản ánh trong đầu vào, build tool có thể tái sử dụng mã sinh từ phiên bản cũ.
+If the generator changes code output between versions 2.3 and 2.4, the generator version affects the result. If it is upgraded without being reflected in the inputs, the build tool may reuse code generated by the old version.
 
-### 4.2. Phân biệt file đơn, tập file và thư mục
+### 4.2. Distinguish Single Files, File Collections, and Directories
 
-Các công cụ thường có loại khai báo khác nhau cho:
+Build tools typically offer distinct declarations for:
 
-- một file cụ thể;
-- nhiều file hoặc một file collection;
-- một thư mục đầu vào;
-- classpath hoặc tập artifact;
-- một giá trị đơn như chuỗi, số hoặc boolean.
+- a single specific file;
+- multiple files or a file collection;
+- an input directory;
+- a classpath or artifact set;
+- a scalar value such as a string, number, or boolean.
 
-Chọn loại khai báo sát với ý nghĩa dữ liệu. Ví dụ, classpath không chỉ là danh sách file thông thường: thứ tự và nội dung artifact có thể ảnh hưởng cách compiler phân giải lớp. Build tool có thể có loại input chuyên biệt để chuẩn hóa cách tính fingerprint.
+Choose the declaration matching the data's semantics. For example, a classpath is not just a generic list of files: artifact ordering and contents can affect how the compiler resolves classes. Build tools may provide specialized input types to normalize fingerprint calculation appropriately.
 
-### 4.3. Xác định cách so sánh đường dẫn
+### 4.3. Specify Path Comparison Semantics
 
-Đối với đầu vào dạng file, đường dẫn cũng có thể ảnh hưởng kết quả. Có ít nhất ba cách nhìn phổ biến:
+For file inputs, file paths can also influence outputs. There are at least three common views:
 
-- **Đường dẫn tương đối:** chỉ xét vị trí file bên trong thư mục gốc đầu vào. Phù hợp khi output chứa đường dẫn tương đối và build có thể chuyển sang thư mục checkout khác.
-- **Đường dẫn tuyệt đối:** đường dẫn đầy đủ là một phần của đầu vào. Chỉ dùng khi vị trí tuyệt đối thực sự ảnh hưởng kết quả.
-- **Chỉ tên file:** chỉ tên file được quan tâm, còn thư mục cha không ảnh hưởng. Cách này phù hợp với một số tác vụ, nhưng có thể gây trùng tên nếu nhiều thư mục có file cùng tên.
+- **Relative path:** considers only a file's position within the input root directory. Suitable when outputs contain relative paths and builds may run in different checkout directories.
+- **Absolute path:** the full path is part of the input. Use only when absolute location actually affects the output.
+- **File name only:** only filenames matter; parent directories do not affect fingerprinting. Useful for certain tasks, though name collisions can happen if multiple directories hold files with the same name.
 
-Khai báo đường dẫn không phù hợp có thể làm cache mất khả năng dùng lại giữa các máy hoặc làm bỏ sót thay đổi có ý nghĩa. Nếu output chỉ chứa đường dẫn tương đối, thường nên dùng cách fingerprint theo đường dẫn tương đối.
+Choosing the wrong path sensitivity can prevent cache sharing across machines or miss meaningful changes. If outputs contain only relative paths, relative path fingerprinting is usually appropriate.
 
-### 4.4. Không giấu đầu vào trong môi trường
+### 4.4. Do Not Hide Inputs in the Environment
 
-Các ví dụ sau dễ làm task khó tái lập:
+The following practices easily make tasks hard to reproduce:
 
-- đọc `System.getenv("BUILD_MODE")` nhưng không khai báo giá trị này;
-- lấy thời gian hiện tại để ghi timestamp vào file;
-- đọc một file cấu hình trong thư mục home của người dùng;
-- gọi HTTP API để lấy dữ liệu mới nhất;
-- sử dụng phiên bản công cụ được cài toàn cục mà không khóa hoặc ghi nhận phiên bản;
-- dùng locale hoặc timezone mặc định của máy mà không xác định.
+- reading `System.getenv("BUILD_MODE")` without declaring that value;
+- taking the current time to write a timestamp into a file;
+- reading a configuration file in the user's home directory;
+- calling an HTTP API to fetch the latest data;
+- using a globally installed tool version without pinning or recording its version;
+- relying on the machine's default locale or timezone without specifying them.
 
-Nếu yếu tố đó thực sự cần thiết, hãy đưa nó vào hợp đồng hoặc thiết kế bước theo cách không phụ thuộc vào nó. Với dữ liệu mạng thay đổi, thường nên tải dữ liệu thành một artifact đầu vào được quản lý riêng, sau đó để bước build xử lý artifact đó như file bình thường.
+If such a factor is genuinely required, include it in the contract or redesign the step to avoid depending on it. For changing network data, download the data as a separately managed versioned/checksummed input artifact first, then let the build step process that artifact like a normal file.
 
-### 4.5. Xử lý đầu vào tùy chọn
+### 4.5. Handling Optional Inputs
 
-Một số đầu vào có thể không tồn tại. Hãy phân biệt:
+Some inputs may not exist. Distinguish among:
 
-- đầu vào bắt buộc: thiếu thì task phải báo lỗi;
-- đầu vào tùy chọn: thiếu thì dùng hành vi mặc định đã mô tả;
-- tập đầu vào có thể rỗng: không có file nào vẫn là trạng thái hợp lệ và phải có quy tắc output tương ứng.
+- required inputs: if missing, the task must fail;
+- optional inputs: if missing, apply documented default behavior;
+- potentially empty input sets: zero files is still a valid state and must have a defined output rule.
 
-Không nên âm thầm bỏ qua file bắt buộc bị thiếu. Một task tạo báo cáo có thể tạo báo cáo rỗng khi không có dữ liệu; một task biên dịch schema có thể phải dừng vì schema không tồn tại. Hành vi phải được quyết định theo mục đích của bước build.
+Do not silently ignore a missing required file. A report-generating task might emit an empty report when there is no data; a schema-compiling task should fail if the schema is missing. Behavior must be decided based on the step's purpose.
 
-## 5. Thiết kế đầu ra tốt
+## 5. Designing Good Outputs
 
-### 5.1. Mỗi output có một nơi sở hữu
+### 5.1. Every Output Has an Owned Location
 
-Chọn một thư mục riêng cho output của task. Ví dụ:
+Choose a dedicated directory for task outputs. Example:
 
 ```text
 project/
@@ -233,72 +233,72 @@ project/
             └── catalog.md
 ```
 
-Thư mục `build/` là output có thể tái tạo. Người dùng có thể xóa thư mục này rồi build lại. Không đặt output cạnh file nguồn nếu không có lý do rõ ràng.
+`build/` holds regenerable outputs. Users can delete this directory and rebuild. Avoid placing outputs alongside source files without a compelling reason.
 
-### 5.2. Tránh ghi đè đầu vào
+### 5.2. Avoid Overwriting Inputs
 
-Một task chuyển đổi file không nên ghi kết quả lên chính file nguồn, trừ khi công việc được thiết kế rõ ràng là sửa file tại chỗ và build tool có thể xử lý an toàn. Nếu ghi đè đầu vào, task có thể phá hủy dữ liệu, khiến lần chạy sau đọc kết quả đã biến đổi thay vì dữ liệu gốc, hoặc tạo vòng lặp khó đoán.
+A file-transformation task should not overwrite its own source files unless the work is explicitly designed for in-place modification and the build tool can handle it safely. Overwriting inputs risks destroying data, making the next run read already-transformed output instead of original input, or creating unpredictable loops.
 
-Mẫu an toàn thường là:
+A safe pattern is typically:
 
-1. đọc đầu vào;
-2. tạo nội dung hoàn chỉnh trong bộ nhớ hoặc file tạm;
-3. kiểm tra kết quả;
-4. ghi vào output riêng;
-5. thay thế output cũ sau khi ghi thành công.
+1. read inputs;
+2. build complete contents in memory or a temporary file;
+3. validate results;
+4. write to a separate output;
+5. replace the previous output once writing succeeds.
 
-Với file lớn, có thể ghi vào file tạm cùng filesystem rồi đổi tên sang output cuối cùng. Cách này giảm khả năng để lại output nửa chừng khi tiến trình bị lỗi.
+For large files, write to a temporary file on the same filesystem and rename it to the final output. This reduces the risk of leaving half-written outputs if the process fails.
 
-### 5.3. Output file và output directory
+### 5.3. Output Files vs. Output Directories
 
-Nếu task tạo đúng một file, khai báo output file cụ thể. Nếu task tạo nhiều file với tên hoặc cấu trúc thay đổi theo đầu vào, khai báo output directory. Đừng khai báo một thư mục quá rộng như toàn bộ `build/` nếu task chỉ sở hữu một thư mục con; làm vậy có thể khiến nhiều task tranh chấp quyền sở hữu và ảnh hưởng đến cache.
+If a task produces a single file, declare an explicit output file. If a task creates multiple files whose names or structure vary with inputs, declare an output directory. Do not declare an overly broad directory such as all of `build/` when the task only owns a subdirectory; doing so causes ownership conflicts across tasks and hurts caching.
 
-Nếu task tạo nhiều output file cố định, hãy khai báo tất cả. Nếu output có số lượng thay đổi, một output directory riêng thường phù hợp hơn.
+If a task produces a fixed set of multiple output files, declare them all. If the output count varies, a dedicated output directory is usually better.
 
-### 5.4. Xử lý output cũ khi đầu vào bị xóa
+### 5.4. Cleaning Stale Outputs When Inputs Are Deleted
 
-Giả sử lần đầu thư mục nguồn có ba file và task tạo ba phần trong output. Sau đó một file nguồn bị xóa. Lần build tiếp theo phải loại bỏ nội dung tương ứng khỏi kết quả.
+Suppose on the first run a source directory has three files and the task generates three output parts. Later, one source file is deleted. The next build must remove the corresponding content from the output.
 
-Nếu task chỉ ghi thêm hoặc cập nhật file mới mà không dọn output cũ, artifact có thể giữ lại dữ liệu đã bị xóa. Với output directory, task thường nên quản lý toàn bộ thư mục do nó sở hữu và tạo lại nội dung cần thiết một cách nhất quán. Không xóa thư mục mà task khác cũng đang sử dụng.
+If a task only appends or updates new files without pruning stale outputs, artifacts can retain deleted data. With an output directory, a task should generally own the entire directory and regenerate its contents consistently. Never delete a directory that other tasks also write to.
 
-### 5.5. Không dùng output làm nơi lưu trạng thái bí mật
+### 5.5. Never Use Outputs to Store Secrets
 
-Output là artifact có thể được lưu trong build cache hoặc chia sẻ giữa các máy. Không ghi token, mật khẩu, khóa riêng hay dữ liệu nhạy cảm vào output hoặc log. Nếu task cần secret để truy cập dịch vụ, phải đánh giá kỹ việc cache, phạm vi truy cập và khả năng rò rỉ qua fingerprint hoặc output. Task phụ thuộc secret thường không phù hợp để cache theo cách thông thường.
+Outputs are artifacts that may be stored in a build cache or shared across machines. Never write tokens, passwords, private keys, or sensitive data into outputs or logs. If a task needs a secret to access a service, carefully evaluate caching, access scope, and leakage risks via fingerprints or outputs. Tasks depending on secrets are generally unsuitable for normal caching.
 
-## 6. Tính xác định và khả năng tái lập
+## 6. Determinism and Reproducibility
 
-Một bước build có tính xác định khi cùng một tập đầu vào và cùng môi trường được mô tả sẽ tạo ra cùng kết quả. Đây là điều kiện quan trọng để build incremental và build cache hoạt động đáng tin cậy.
+A build step is deterministic when the same set of inputs and documented environment yield the same output. This is essential for incremental builds and the build cache to work reliably.
 
-Các nguồn gây kết quả không xác định thường gặp:
+Common sources of non-determinism include:
 
-- duyệt file theo thứ tự không được kiểm soát;
-- đưa timestamp hiện tại vào output;
-- dùng số ngẫu nhiên mà không có seed được khai báo;
-- ghi đường dẫn tuyệt đối của máy lập trình viên vào file sinh ra;
-- phụ thuộc locale, timezone hoặc encoding mặc định;
-- tải nội dung thay đổi từ Internet;
-- đọc biến môi trường hoặc file ngoài hợp đồng;
-- dùng phiên bản dependency không được khóa;
-- ghi output từ nhiều task đồng thời.
+- traversing files in an uncontrolled order;
+- embedding current timestamps into outputs;
+- using random numbers without a declared seed;
+- writing developer-machine absolute paths into generated files;
+- relying on default locale, timezone, or encoding;
+- fetching mutable content from the internet;
+- reading environment variables or files outside the contract;
+- using unlocked dependency versions;
+- writing outputs from multiple tasks concurrently.
 
-Để tăng khả năng tái lập:
+To improve reproducibility:
 
-1. sắp xếp danh sách file theo quy tắc rõ ràng;
-2. chọn encoding cụ thể như UTF-8;
-3. xác định định dạng ngày giờ hoặc loại bỏ timestamp nếu không cần;
-4. cố định phiên bản generator và dependency;
-5. dùng đường dẫn tương đối khi phù hợp;
-6. khai báo mọi cấu hình ảnh hưởng kết quả;
-7. tránh truy cập mạng trực tiếp trong task có mục tiêu tái lập;
-8. bảo đảm một output không bị nhiều bước ghi đồng thời.
+1. sort file lists using a deterministic rule;
+2. specify an explicit encoding such as UTF-8;
+3. define a fixed date/time format or omit timestamps if unnecessary;
+4. pin generator and dependency versions;
+5. use relative paths where appropriate;
+6. declare all configuration affecting the result;
+7. avoid direct network access inside tasks meant to be reproducible;
+8. ensure no output is written concurrently by multiple steps.
 
-Không phải mọi task đều cần được cache. Nếu một task gửi dữ liệu lên dịch vụ từ xa, tạo bản phát hành có side effect hoặc phụ thuộc vào trạng thái bên ngoài, việc chạy lại và cache cần được cân nhắc riêng. Khai báo hợp đồng rõ vẫn hữu ích ngay cả khi task không bật cache.
+Not every task needs to be cached. If a task pushes data to a remote service, creates a release with side effects, or depends on external state, re-running and caching need separate consideration. A clear contract remains valuable even when caching is disabled.
 
-## 7. Quan hệ phụ thuộc giữa các bước build
+## 7. Dependencies Between Build Steps
 
-Đầu vào và đầu ra cho biết dữ liệu đi đâu. Dependency cho biết khi nào công việc được phép chạy.
+Inputs and outputs tell you where data flows. Dependencies tell you when work is allowed to execute.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -310,48 +310,48 @@ flowchart TD
     F --> G
 ```
 
-`generateCatalog` phụ thuộc vào file Markdown và tiêu đề. `packageDocs` tiêu thụ output của task đó. `packageApplication` có thể chạy độc lập với việc tạo chỉ mục tài liệu. `assembleDistribution` chờ cả hai artifact.
+`generateCatalog` depends on Markdown files and the title. `packageDocs` consumes that task's output. `packageApplication` can run independently of generating the documentation index. `assembleDistribution` waits for both artifacts.
 
-Một build graph tốt thể hiện đúng quan hệ dữ liệu. Nếu task B đọc file do task A tạo, hãy nối B với output của A bằng cơ chế mà build tool hiểu được. Đừng chỉ dựa vào việc người dùng thường gọi task A trước task B.
+A good build graph expresses true data relationships. If task B reads a file produced by task A, connect B to A's output using a mechanism the build tool understands. Do not rely on users remembering to run task A before task B.
 
-### 7.1. Quan hệ dữ liệu và quan hệ thứ tự
+### 7.1. Data Relationships vs. Ordering Relationships
 
-Một số build tool cho phép khai báo phụ thuộc trực tiếp theo tên task hoặc target. Cách này diễn đạt thứ tự. Một số cơ chế còn cho phép truyền output của bước trước làm input của bước sau. Cách truyền output thường tốt hơn vì vừa biểu diễn dữ liệu, vừa giúp build tool suy ra quan hệ thực thi.
+Some build tools allow declaring dependencies directly by task or target name. That expresses ordering. Some mechanisms also allow passing the previous step's output directly as the next step's input. Passing outputs is generally superior because it both represents data flow and lets the build tool infer execution order.
 
-Nếu một task chỉ cần chạy sau task khác vì có side effect, hãy khai báo dependency theo cơ chế phù hợp và xem xét liệu side effect đó có thể được chuyển thành artifact rõ ràng hay không. Artifact tường minh thường dễ kiểm tra, lưu cache và tái sử dụng hơn.
+If a task only needs to run after another task due to a side effect, declare the dependency with the appropriate mechanism and consider whether that side effect can be turned into an explicit artifact. Explicit artifacts are usually easier to verify, cache, and reuse.
 
-### 7.2. Không tạo dependency giả
+### 7.2. Do Not Create Artificial Dependencies
 
-Nếu hai task không dùng chung dữ liệu và không cần thứ tự, đừng buộc task này phụ thuộc task kia chỉ để log trông có vẻ tuần tự. Dependency thừa làm giảm khả năng chạy song song và khiến build graph khó hiểu.
+If two tasks share no data and do not require ordering, do not force one to depend on the other merely to make logs look sequential. Unnecessary dependencies reduce parallelism and complicate the build graph.
 
-Ngược lại, nếu có dữ liệu được tạo bởi task khác, không được bỏ qua dependency chỉ vì file thường đã tồn tại trên máy lập trình viên. Build sạch hoặc CI mới có thể không có file đó.
+Conversely, if data is produced by another task, never omit the dependency simply because the file usually already exists on a developer's machine. A clean build or fresh CI runner will not have that file.
 
-## 8. Gradle: khai báo hợp đồng trực tiếp trên task
+## 8. Gradle: Declaring Contracts Directly on Tasks
 
-Gradle có mô hình task với các thuộc tính input và output. Task type có thể khai báo loại dữ liệu bằng annotation để Gradle kiểm tra, theo dõi thay đổi và hỗ trợ incremental execution hoặc build cache.
+Gradle has a task model with typed input and output properties. A task type can declare data categories with annotations so Gradle can validate them, track changes, and support incremental execution or the build cache.
 
-### 8.1. Các annotation thường gặp
+### 8.1. Common Annotations
 
-| Annotation hoặc loại thuộc tính | Ý nghĩa | Ví dụ |
+| Annotation or property type | Meaning | Examples |
 |---|---|---|
-| `@Input` | Một giá trị đơn ảnh hưởng kết quả | Tiêu đề, chế độ, phiên bản generator |
-| `@InputFile` | Một file đầu vào | Một schema hoặc template |
-| `@InputFiles` | Tập file đầu vào | Nhiều file nguồn |
-| `@InputDirectory` | Thư mục đầu vào | Thư mục chứa schema hoặc tài liệu |
-| `@Classpath` | Classpath đầu vào | Các JAR dùng bởi compiler hoặc processor |
-| `@CompileClasspath` | Classpath dùng trong ngữ cảnh compile | API lớp cần để biên dịch |
-| `@Nested` | Một object có các thuộc tính đầu vào lồng nhau | Cấu hình có nhiều trường được khai báo |
-| `@OutputFile` | Một file do task tạo | File chỉ mục |
-| `@OutputFiles` | Một tập file output | Nhiều file sinh ra có đường dẫn xác định |
-| `@OutputDirectory` | Thư mục output do task quản lý | Thư mục mã nguồn được sinh |
-| `@Internal` | Thuộc tính cần cho implementation nhưng không tham gia fingerprint | Một tham chiếu nội bộ đã được suy ra từ input khác |
-| `@LocalState` | Trạng thái cục bộ không phải output có thể chia sẻ | Dữ liệu tạm phục vụ incremental execution |
+| `@Input` | Scalar value affecting the outcome | Title, mode, generator version |
+| `@InputFile` | A single input file | A schema or template |
+| `@InputFiles` | A collection of input files | Multiple source files |
+| `@InputDirectory` | An input directory | Directory containing schemas or docs |
+| `@Classpath` | Input classpath | JARs used by a compiler or processor |
+| `@CompileClasspath` | Classpath used in a compilation context | Class APIs needed to compile |
+| `@Nested` | An object with nested input properties | Configuration object with declared fields |
+| `@OutputFile` | A single file created by the task | Index file |
+| `@OutputFiles` | A set of output files | Multiple generated files with fixed paths |
+| `@OutputDirectory` | Output directory managed by the task | Generated source directory |
+| `@Internal` | Property needed by implementation but excluded from fingerprint | Internal reference derived from another input |
+| `@LocalState` | Local state that is not a shareable output | Scratch data supporting incremental execution |
 
-Annotation cần phản ánh đúng ý nghĩa. Không dùng `@Internal` để che giấu dữ liệu thực sự ảnh hưởng output. Nếu một thuộc tính cần thiết cho kết quả nhưng không được khai báo, Gradle có thể không nhận ra khi nào task phải chạy lại.
+Annotations must reflect true semantics. Never use `@Internal` to hide data that genuinely affects output. If a property is needed for the result yet left undeclared, Gradle may fail to detect when the task must re-run.
 
-### 8.2. Ví dụ task type tạo chỉ mục
+### 8.2. Example Task Type Generating an Index
 
-Ví dụ dưới đây định nghĩa một task type Kotlin. Có thể đặt lớp task trong `build-logic` hoặc `buildSrc`, sau đó áp dụng vào build. Task đọc các file Markdown trong một thư mục, sắp xếp theo đường dẫn tương đối và tạo một file chỉ mục.
+The example below defines a Kotlin task type. You can place the task class in `build-logic` or `buildSrc`, then apply it in the build. The task reads Markdown files in a directory, sorts them by relative path, and generates an index file.
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -403,16 +403,16 @@ abstract class GenerateCatalog : DefaultTask() {
 }
 ```
 
-Trong task này:
+In this task:
 
-- `sourceDirectory` là đầu vào dạng thư mục. `@PathSensitive(PathSensitivity.RELATIVE)` nói rằng đường dẫn tương đối bên trong thư mục có ý nghĩa, còn vị trí tuyệt đối của checkout không cần là một phần của fingerprint.
-- `title` là đầu vào scalar. Đổi tiêu đề sẽ làm task cần chạy lại.
-- `outputFile` là file do task sở hữu.
-- Danh sách file được sắp xếp theo đường dẫn tương đối để kết quả có thứ tự ổn định.
-- Encoding được đặt rõ là UTF-8.
-- `@CacheableTask` cho phép task tham gia build cache khi implementation thực sự đáp ứng điều kiện cache an toàn.
+- `sourceDirectory` is a directory input. `@PathSensitive(PathSensitivity.RELATIVE)` states that relative paths inside the directory matter, while the absolute checkout path does not belong in the fingerprint.
+- `title` is a scalar input. Changing the title requires the task to re-run.
+- `outputFile` is the file owned by the task.
+- The file list is sorted by relative path so the output order is stable.
+- Encoding is explicitly set to UTF-8.
+- `@CacheableTask` lets the task participate in the build cache when its implementation truly satisfies safe caching conditions.
 
-Đăng ký task trong `build.gradle.kts`:
+Registering the task in `build.gradle.kts`:
 
 ```kotlin
 tasks.register<GenerateCatalog>("generateCatalog") {
@@ -422,17 +422,17 @@ tasks.register<GenerateCatalog>("generateCatalog") {
 }
 ```
 
-Task có thể được gọi bằng:
+The task can be invoked with:
 
 ```bash
 ./gradlew generateCatalog
 ```
 
-Đường dẫn output nằm dưới `build/`, do đó có thể tái tạo sau khi chạy `clean`. Giá trị `catalogTitle` có thể được truyền qua Gradle property, ví dụ `-PcatalogTitle="Product Catalog"`; vì nó được nối vào thuộc tính `@Input`, thay đổi giá trị sẽ ảnh hưởng fingerprint.
+The output path sits under `build/`, so it can be regenerated after running `clean`. `catalogTitle` can be passed via a Gradle property, such as `-PcatalogTitle="Product Catalog"`; because it is wired to an `@Input` property, changing its value alters the fingerprint.
 
-### 8.3. Nối output với task tiêu thụ
+### 8.3. Wiring Outputs to Consuming Tasks
 
-Giả sử một task khác cần đóng gói file chỉ mục. Hãy để task tiêu thụ nhận provider output từ task tạo, thay vì chỉ viết lại đường dẫn file ở hai nơi.
+Suppose another task needs to package the index file. Have the consuming task accept the output provider from the producing task rather than duplicating the raw file path in two places.
 
 ```kotlin
 val generateCatalog = tasks.named<GenerateCatalog>("generateCatalog")
@@ -444,46 +444,46 @@ tasks.register<Zip>("packageCatalog") {
 }
 ```
 
-Khi output của task được nối qua provider như trên, Gradle có thể suy ra task tạo output là dependency cần thực hiện trước. Task `packageCatalog` sẽ sử dụng đúng file do `generateCatalog` cung cấp.
+When a task's output is wired through a provider as shown above, Gradle infers that the producing task is a prerequisite dependency. `packageCatalog` receives the exact file supplied by `generateCatalog`.
 
-Nếu chỉ viết `from(layout.buildDirectory.file("generated/catalog/catalog.md"))` mà không nối với task tạo file, Gradle có thể không biết cần chạy `generateCatalog` trước. File có thể tình cờ tồn tại trên máy cá nhân, nhưng build sạch hoặc CI có thể thất bại.
+If you write only `from(layout.buildDirectory.file("generated/catalog/catalog.md"))` without connecting to the producing task, Gradle may not know it needs to run `generateCatalog` first. The file might happen to exist on a developer's machine, yet a clean build or CI run will fail.
 
-### 8.4. Incremental execution và build cache
+### 8.4. Incremental Execution and the Build Cache
 
-Gradle theo dõi trạng thái task dựa trên các input và output đã khai báo. Khi input không đổi và output vẫn hợp lệ, task có thể được đánh dấu `UP-TO-DATE`. Khi build cache được bật và task phù hợp, kết quả có thể được lấy từ cache thay vì chạy lại action.
+Gradle tracks task state based on declared inputs and outputs. When inputs are unchanged and outputs remain valid, the task can be marked `UP-TO-DATE`. When the build cache is enabled and the task is eligible, outputs can be loaded from cache instead of executing the action again.
 
-`@CacheableTask` là cam kết từ người viết task rằng cùng một tập input đã khai báo sẽ tạo ra output có thể tái sử dụng. Không nên thêm annotation này chỉ để build chạy nhanh hơn. Trước tiên phải bảo đảm:
+`@CacheableTask` is a promise by the task author that identical declared inputs produce reusable outputs. Never add this annotation merely to make builds faster. First verify that:
 
-- mọi yếu tố ảnh hưởng output đều được khai báo;
-- task không phụ thuộc trạng thái ngầm của máy;
-- output được ghi vào vị trí do task sở hữu;
-- thứ tự xử lý ổn định;
-- task không có side effect bên ngoài cần xảy ra mỗi lần chạy;
-- output không chứa secret hoặc dữ liệu phụ thuộc người dùng mà cache có thể chia sẻ sai phạm vi.
+- all factors affecting output are declared;
+- the task does not rely on hidden machine state;
+- outputs are written to a location owned by the task;
+- processing order is deterministic;
+- the task has no external side effects that must occur on every run;
+- outputs contain no secrets or user-specific data that a cache could share inappropriately.
 
-Nếu task không đáp ứng điều kiện, hãy để task chạy theo cơ chế phù hợp và không bật cache. Có thể dùng `@DisableCachingByDefault` với lý do cụ thể cho task type không nên cache mặc định.
+If a task does not satisfy these conditions, let it run appropriately without enabling caching. You can use `@DisableCachingByDefault` with a specific reason on task types that should not be cached by default.
 
-### 8.5. Các lỗi khai báo thường gặp trong Gradle
+### 8.5. Common Declaration Mistakes in Gradle
 
-| Lỗi | Hậu quả có thể gặp | Cách xử lý |
+| Mistake | Potential consequence | How to fix |
 |---|---|---|
-| Đọc file nhưng không khai báo input | Task có thể bị đánh dấu `UP-TO-DATE` dù file đã đổi | Khai báo file hoặc thư mục bằng annotation phù hợp |
-| Dùng `@Internal` cho giá trị ảnh hưởng output | Thay đổi giá trị không làm fingerprint thay đổi | Dùng `@Input`, `@InputFile` hoặc loại thích hợp |
-| Ghi file ngoài output directory | Gradle không quản lý được file đó như output của task | Chuyển file vào output đã khai báo |
-| Hai task cùng ghi một file | Race condition hoặc kết quả phụ thuộc thứ tự | Chỉ định một task sở hữu file; task khác đọc qua provider |
-| Bật cache cho task đọc thời gian hiện tại | Cache có thể trả về kết quả không đúng thời điểm | Loại bỏ phụ thuộc thời gian hoặc khai báo và thiết kế lại hành vi |
-| Dùng đường dẫn tuyệt đối không cần thiết | Cache khó dùng lại giữa các checkout | Chọn `PathSensitivity.RELATIVE` nếu phù hợp |
-| Không xử lý file nguồn bị xóa | Output directory còn file cũ | Task quản lý toàn bộ output directory và dọn nội dung cũ đúng phạm vi |
+| Reading a file without declaring an input | Task may be marked `UP-TO-DATE` even when the file changed | Declare the file or directory using the appropriate annotation |
+| Using `@Internal` on a value affecting output | Changing the value does not alter the fingerprint | Use `@Input`, `@InputFile`, or the appropriate type |
+| Writing files outside the output directory | Gradle cannot manage those files as task outputs | Move files into declared outputs |
+| Two tasks writing the same file | Race condition or order-dependent output | Assign a single task to own the file; other tasks read via provider |
+| Enabling cache on a task reading current time | Cache may return stale results for a different time | Remove time dependency or declare and redesign behavior |
+| Using unnecessary absolute paths | Cache cannot be shared across checkouts | Use `PathSensitivity.RELATIVE` when appropriate |
+| Failing to handle deleted source files | Output directory retains stale files | Manage the entire output directory and prune stale contents within scope |
 
-## 9. Maven: mô tả hợp đồng qua plugin goal
+## 9. Maven: Describing Contracts Through Plugin Goals
 
-Maven tổ chức công việc thông qua lifecycle phase và plugin goal. Một bước tùy chỉnh thường được đóng gói thành một goal của Maven plugin. Goal có tham số cấu hình, biết vị trí project và có thể tạo output trong thư mục build.
+Maven organizes work via lifecycle phases and plugin goals. A custom step is usually packaged as a Maven plugin goal. Goals accept configuration parameters, know the project layout, and can write outputs into the build directory.
 
-Khác với Gradle task, Maven plugin không dùng cùng hệ annotation input/output tổng quát để tự động fingerprint từng file. Người viết plugin cần thiết kế tham số, quy tắc output và hành vi incremental phù hợp. Việc goal được gắn vào phase giúp xác định thời điểm chạy trong lifecycle; điều đó tự nó không mô tả đầy đủ mọi file mà goal đọc hoặc tạo.
+Unlike Gradle tasks, Maven plugins do not share a universal input/output annotation system that automatically fingerprints every file. Plugin authors must design parameters, output rules, and incremental behavior themselves. Binding a goal to a phase determines when it runs in the lifecycle; by itself, it does not declare every file the goal reads or writes.
 
-### 9.1. Khai báo tham số của Mojo
+### 9.1. Declaring Mojo Parameters
 
-Một goal tùy chỉnh được triển khai bằng một lớp Mojo. Ví dụ rút gọn dưới đây minh họa các tham số chính cho bước tạo chỉ mục. Đoạn mã giả định plugin được phát triển bằng Maven Plugin API và dùng Java 11 trở lên.
+A custom goal is implemented as a Mojo class. The condensed example below shows key parameters for the index-generation step. The snippet assumes the plugin is built with the Maven Plugin API and targets Java 11 or later.
 
 ```java
 @Mojo(name = "generate-catalog", defaultPhase = LifecyclePhase.GENERATE_RESOURCES)
@@ -544,20 +544,20 @@ public class GenerateCatalogMojo extends AbstractMojo {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `sourceDirectory` và `title` là đầu vào;
-- `outputFile` là đầu ra;
-- `defaultPhase` xác định phase mặc định khi goal được gắn vào lifecycle;
-- thư mục nguồn được kiểm tra trước khi xử lý;
-- file được sắp xếp theo đường dẫn tương đối;
-- lỗi I/O được chuyển thành `MojoExecutionException` để Maven báo build thất bại.
+- `sourceDirectory` and `title` are inputs;
+- `outputFile` is the output;
+- `defaultPhase` specifies the default phase when the goal is bound to a lifecycle;
+- the source directory is validated before processing;
+- files are sorted by relative path;
+- I/O errors are wrapped in `MojoExecutionException` so Maven fails the build.
 
-Đây là ví dụ về cách tổ chức tham số và output. Plugin sản xuất cần bổ sung kiểm tra đầu vào, xử lý trường hợp thư mục rỗng, ghi output an toàn và kiểm soát mọi tham số khác có ảnh hưởng đến kết quả.
+This illustrates parameter and output structure. A production plugin should also add thorough input validation, handle empty directories, write outputs safely, and control all other parameters affecting the result.
 
-### 9.2. Gắn goal vào lifecycle
+### 9.2. Binding a Goal to the Lifecycle
 
-Trong POM của dự án sử dụng plugin, có thể cấu hình:
+In the POM of a project using the plugin, configure:
 
 ```xml
 <plugin>
@@ -581,33 +581,33 @@ Trong POM của dự án sử dụng plugin, có thể cấu hình:
 </plugin>
 ```
 
-Khi Maven chạy tới phase `generate-resources`, goal được gắn vào phase sẽ được thực thi. Nếu output là tài nguyên cần đưa vào artifact, plugin còn phải đăng ký thư mục resource được sinh với project hoặc dùng cơ chế phù hợp của Maven để các phase sau biết cách sử dụng nó. Chỉ ghi file vào `target/` không tự động làm file đó trở thành resource được đóng gói.
+When Maven reaches the `generate-resources` phase, the bound goal executes. If the output is a resource meant to be packaged into the artifact, the plugin must also register the generated resource directory with the project or use Maven's appropriate mechanism so subsequent phases know how to include it. Simply writing a file under `target/` does not automatically make it a packaged resource.
 
-### 9.3. Phân biệt phase với input/output
+### 9.3. Distinguishing Phases from Inputs/Outputs
 
-`generate-resources` trả lời câu hỏi “goal chạy ở giai đoạn nào của lifecycle?”. `sourceDirectory`, `title` và `outputFile` mô tả một phần hợp đồng dữ liệu. Hai việc bổ sung cho nhau.
+`generate-resources` answers "at which stage of the lifecycle does the goal run?" `sourceDirectory`, `title`, and `outputFile` describe part of the data contract. The two complement each other.
 
-Maven lifecycle giúp chuẩn hóa thứ tự các công việc như `validate`, `compile`, `test`, `package` và `verify`. Plugin goal có thể được gắn vào phase phù hợp. Tuy nhiên, Maven không tự suy ra toàn bộ dependency file-level chỉ từ tên phase. Plugin cần tự bảo đảm output được tạo đúng lúc và được công bố cho các bước sau.
+Maven lifecycles standardize task ordering such as `validate`, `compile`, `test`, `package`, and `verify`. Plugin goals can be bound to appropriate phases. However, Maven does not automatically infer all file-level dependencies from phase names alone. Plugins must ensure outputs are produced on time and exposed to downstream steps.
 
-### 9.4. Incremental behavior trong Maven plugin
+### 9.4. Incremental Behavior in Maven Plugins
 
-Một plugin Maven có thể kiểm tra timestamp hoặc fingerprint của đầu vào để bỏ qua công việc khi output còn mới. Tuy nhiên, việc này phải được thiết kế cẩn thận:
+A Maven plugin can check timestamps or input fingerprints to skip work when outputs are up-to-date. However, this must be designed carefully:
 
-- kiểm tra tất cả file đầu vào, kể cả file mới được thêm hoặc xóa;
-- tính đến mọi tham số cấu hình ảnh hưởng output;
-- tính đến phiên bản generator hoặc formatter;
-- bảo đảm output tồn tại và còn hợp lệ;
-- không chỉ so sánh timestamp nếu hệ thống có thể giữ timestamp không phản ánh nội dung thay đổi.
+- check all input files, including newly added or deleted files;
+- account for all configuration parameters affecting output;
+- account for generator or formatter versions;
+- verify that the output exists and remains valid;
+- do not rely solely on timestamps if systems preserve timestamps that do not reflect content changes.
 
-Một cách đơn giản là luôn tạo lại output khi goal chạy. Cách này có thể tốn thời gian hơn nhưng dễ hiểu và ít nguy cơ dùng kết quả cũ sai. Chỉ tối ưu bỏ qua công việc khi đã mô tả được hợp đồng đầy đủ.
+A simpler approach is to regenerate outputs whenever the goal runs. That may take more time, yet is straightforward and carries less risk of reusing stale results. Only optimize by skipping work once the full contract is modeled.
 
-## 10. Ant: target điều phối task, hợp đồng do người viết mô tả
+## 10. Ant: Targets Orchestrate Tasks, Contracts Are Author-Managed
 
-Apache Ant tổ chức build bằng target và task. Target gom các công việc có tên; target có thể khai báo phụ thuộc vào target khác. Task là hành động cụ thể như tạo thư mục, copy file, compile, zip hoặc gọi công cụ ngoài.
+Apache Ant organizes builds around targets and tasks. A target groups named units of work and can declare dependencies on other targets. A task is a concrete action such as creating directories, copying files, compiling, zipping, or invoking external tools.
 
-Ant không có mô hình task input/output khai báo tường minh và fingerprint tự động giống Gradle. Người viết build file phải tự xác định các file đầu vào, output, thứ tự và cách kiểm tra output đã cũ hay chưa.
+Ant has no explicit task input/output declaration model or automatic fingerprinting like Gradle. Build file authors must manually specify input files, outputs, ordering, and how to check whether outputs are stale.
 
-### 10.1. Ví dụ target tạo chỉ mục
+### 10.1. Example Target Generating an Index
 
 ```xml
 <project name="catalog-build" default="build">
@@ -635,18 +635,18 @@ Ant không có mô hình task input/output khai báo tường minh và fingerpri
 </project>
 ```
 
-Ví dụ cho thấy:
+This example shows:
 
-- `catalog.source` là thư mục nguồn;
-- `catalog.title` là giá trị cấu hình;
-- `catalog.output` là file được tạo;
-- `package-docs` phụ thuộc `generate-catalog`, vì nó cần file chỉ mục trước khi đóng gói.
+- `catalog.source` is the source directory;
+- `catalog.title` is a configuration value;
+- `catalog.output` is the generated file;
+- `package-docs` depends on `generate-catalog` because it needs the index file before packaging.
 
-Với yêu cầu output có thứ tự hoàn toàn ổn định giữa các hệ điều hành, nên dùng task tùy chỉnh hoặc bước chuẩn hóa danh sách file để sắp xếp rõ ràng theo đường dẫn tương đối. Khi chỉ dùng một `fileset`, không nên giả định thứ tự liệt kê luôn phản ánh đúng quy tắc nghiệp vụ mà dự án cần.
+If output order must be completely deterministic across operating systems, use a custom task or normalization step that explicitly sorts files by relative path. When using a plain `fileset`, do not assume iteration order always matches project requirements.
 
-### 10.2. Ant không tự suy ra input/output từ target
+### 10.2. Ant Does Not Infer Inputs/Outputs from Targets
 
-Thuộc tính `depends` mô tả thứ tự target, không phải danh sách file đầu vào hoặc output theo kiểu Gradle. Nếu muốn tránh chạy lại khi output còn mới, có thể dùng task như `uptodate`, `available` hoặc logic riêng để kiểm tra. Ví dụ:
+The `depends` attribute expresses target ordering, not a Gradle-style list of input or output files. To avoid re-running when outputs are still current, you can use tasks like `uptodate`, `available`, or custom logic. Example:
 
 ```xml
 <target name="check-catalog">
@@ -667,140 +667,140 @@ Thuộc tính `depends` mô tả thứ tự target, không phải danh sách fil
 </target>
 ```
 
-Đây chỉ là kiểm tra timestamp cơ bản. Nó chưa tính đến thay đổi `catalog.title`, phiên bản công cụ hoặc mọi cấu hình khác. Nếu những yếu tố đó thay đổi output, cần bổ sung logic kiểm tra tương ứng hoặc luôn chạy lại task. Ví dụ này minh họa rằng incremental behavior trong Ant thường do người viết build file chịu trách nhiệm.
+This is only a basic timestamp check. It does not account for changes to `catalog.title`, tool versions, or other configuration. If those factors alter outputs, add corresponding check logic or always re-run the task. This example demonstrates that incremental behavior in Ant is typically the build file author's responsibility.
 
-## 11. So sánh cách ba công cụ biểu diễn hợp đồng
+## 11. Comparing How the Three Tools Express Contracts
 
-| Khía cạnh | Gradle | Maven | Ant |
+| Aspect | Gradle | Maven | Ant |
 |---|---|---|---|
-| Đơn vị công việc | Task | Plugin goal gắn vào lifecycle phase hoặc gọi trực tiếp | Task bên trong target |
-| Đầu vào | Thuộc tính task với annotation như `@Input`, `@InputFiles`, `@Classpath` | Tham số Mojo và các đối tượng Maven được inject | Property, fileset, path và thuộc tính task |
-| Đầu ra | Thuộc tính như `@OutputFile`, `@OutputDirectory` | File/thư mục do plugin tạo; plugin cần quản lý và công bố output | File/thư mục do task tạo; build file hoặc task tự quản lý |
-| Dependency | Task dependency và provider nối output/input | Lifecycle phase, execution order và cơ chế plugin/project | Target `depends` và thứ tự task |
-| Incremental | Có mô hình theo dõi input/output tích hợp cho task | Plugin thường tự triển khai kiểm tra khi cần | Người viết build file/task tự triển khai |
-| Build cache | Hỗ trợ task phù hợp khi khai báo đúng và cache an toàn | Không có mô hình task cache tổng quát tương đương Gradle trong Maven core | Không có task cache tổng quát tích hợp tương đương Gradle |
-| Trách nhiệm của người viết | Khai báo thuộc tính chính xác và bảo đảm implementation tuân thủ | Khai báo tham số, output, lifecycle binding và logic incremental phù hợp | Mô tả file, property, thứ tự và logic up-to-date rõ ràng |
+| Unit of work | Task | Plugin goal bound to lifecycle phase or invoked directly | Task inside a target |
+| Inputs | Task properties with annotations such as `@Input`, `@InputFiles`, `@Classpath` | Mojo parameters and injected Maven objects | Properties, filesets, paths, and task attributes |
+| Outputs | Properties such as `@OutputFile`, `@OutputDirectory` | Files/directories created by plugins; plugins must manage and expose outputs | Files/directories created by tasks; managed by build file or task |
+| Dependencies | Task dependencies and output-to-input provider wiring | Lifecycle phases, execution order, and plugin/project mechanisms | Target `depends` and task order |
+| Incremental | Built-in input/output tracking model for tasks | Plugins typically implement checks themselves when needed | Build file or task author implements checks |
+| Build cache | Supported for eligible tasks with accurate declarations and safe caching | No general task cache model equivalent to Gradle in Maven core | No built-in general task cache equivalent to Gradle |
+| Author responsibility | Declare properties accurately and ensure implementation complies | Declare parameters, outputs, lifecycle binding, and incremental logic | Explicitly describe files, properties, ordering, and up-to-date logic |
 
-Không nên kết luận một công cụ luôn nhanh hơn công cụ khác chỉ từ bảng này. Hiệu năng phụ thuộc loại công việc, plugin, cách khai báo và cấu trúc dự án. Điều cần nhớ là mỗi công cụ đặt mức trách nhiệm khác nhau lên người viết build step.
+Do not conclude from this table alone that one tool is always faster than another. Performance depends on workload type, plugins, declarations, and project structure. What matters is recognizing that each tool places a different level of responsibility on the build step author.
 
-## 12. Các lỗi thiết kế hợp đồng thường gặp
+## 12. Common Contract Design Mistakes
 
-### 12.1. Đọc file không được khai báo
+### 12.1. Reading Undeclared Files
 
-Task đọc thêm một file cấu hình ở thư mục home nhưng chỉ khai báo thư mục nguồn. Khi file cấu hình đổi, build tool không nhận ra. Kết quả cũ có thể tiếp tục được dùng.
+A task reads an extra configuration file in the home directory while declaring only the source directory. When the configuration file changes, the build tool does not detect it, and stale outputs may be reused.
 
-**Cách xử lý:** đưa file cấu hình vào input hoặc chuyển cấu hình thành tham số được khai báo rõ. Nếu đó là dữ liệu riêng của máy, cân nhắc thiết kế lại để build không phụ thuộc vào nó.
+**How to fix:** add the configuration file as an input or turn the settings into explicitly declared parameters. If it is machine-specific data, consider redesigning the build to eliminate that dependency.
 
-### 12.2. Đầu vào khai báo quá rộng
+### 12.2. Declaring Overly Broad Inputs
 
-Task chỉ cần file trong `src/catalog`, nhưng lại khai báo toàn bộ repository làm input. Mọi thay đổi không liên quan đều khiến task chạy lại.
+A task only needs files under `src/catalog`, yet declares the entire repository as its input. Every unrelated change triggers a task re-run.
 
-**Cách xử lý:** thu hẹp input về đúng file, thư mục, classpath hoặc tham số mà task thực sự sử dụng.
+**How to fix:** narrow inputs to the exact files, directories, classpaths, or parameters the task actually uses.
 
-### 12.3. Output không được khai báo hoặc nằm ngoài thư mục quản lý
+### 12.3. Undeclared Outputs or Outputs Outside Managed Directories
 
-Task ghi file vào thư mục tạm hoặc thư mục nguồn nhưng build tool không biết đó là output. Clean build có thể không dọn file; task sau có thể vô tình đọc file cũ.
+A task writes files into a temporary directory or source directory without the build tool knowing they are outputs. Clean builds may fail to remove them; downstream tasks may accidentally read stale files.
 
-**Cách xử lý:** đặt output trong thư mục build chuyên biệt và khai báo chính xác file hoặc thư mục đó.
+**How to fix:** place outputs inside dedicated build directories and declare those exact files or directories.
 
-### 12.4. Hai task cùng sở hữu một output
+### 12.4. Two Tasks Sharing Ownership of One Output
 
-Task A và task B cùng ghi `build/generated/config.json`. Khi chạy song song, task nào hoàn thành sau có thể ghi đè kết quả của task còn lại.
+Task A and task B both write `build/generated/config.json`. Under parallel execution, whichever task finishes last can overwrite the other's result.
 
-**Cách xử lý:** tách output theo task hoặc tạo một task duy nhất sở hữu file. Nếu hai bước cần biến đổi tuần tự, tạo output trung gian riêng cho từng bước.
+**How to fix:** separate outputs per task or designate a single task to own the file. If two steps must transform sequentially, give each step its own intermediate output.
 
-### 12.5. Dùng output cũ khi file nguồn bị xóa
+### 12.5. Retaining Stale Outputs When Source Files Are Deleted
 
-Task tạo output bằng cách ghi thêm vào thư mục cũ nhưng không xóa file đã bị loại khỏi tập nguồn. Build thành công nhưng artifact chứa dữ liệu lỗi thời.
+A task generates output by writing into an old directory without removing files dropped from the source set. The build succeeds, yet the artifact contains obsolete data.
 
-**Cách xử lý:** làm cho task sở hữu toàn bộ output directory, dọn hoặc tạo lại nội dung của thư mục đó theo tập đầu vào hiện tại.
+**How to fix:** make the task own the entire output directory, cleaning or regenerating its contents strictly from the current input set.
 
-### 12.6. Dùng thời gian hiện tại nhưng không khai báo
+### 12.6. Using Current Time Without Declaring It
 
-Task thêm timestamp vào báo cáo. Hai lần chạy với cùng file nguồn tạo kết quả khác nhau, nhưng build cache có thể coi đầu vào giống nhau.
+A task injects a timestamp into a report. Two runs with identical source files produce different outputs, while the build cache considers the inputs identical.
 
-**Cách xử lý:** nếu timestamp không cần thiết, bỏ nó. Nếu thời điểm là một phần yêu cầu nghiệp vụ, hãy truyền giá trị thời điểm vào một cách tường minh và quyết định task có thể cache hay không.
+**How to fix:** omit the timestamp if unneeded. If time is a business requirement, pass the timestamp explicitly as an input and evaluate whether the task should be cacheable.
 
-### 12.7. Phụ thuộc vào mạng trong task có cache
+### 12.7. Network Dependencies in Cacheable Tasks
 
-Task gọi API lấy danh sách mới nhất nhưng chỉ khai báo URL. Nội dung API thay đổi mà URL không đổi, vì thế fingerprint không phản ánh dữ liệu mới.
+A task calls an API to fetch the latest list while declaring only the URL. API contents change while the URL stays constant, so the fingerprint misses new data.
 
-**Cách xử lý:** tải dữ liệu thành artifact đầu vào có phiên bản hoặc checksum được quản lý, rồi chạy bước chuyển đổi trên artifact đó. Nếu bắt buộc truy cập mạng trực tiếp, phải thiết kế lại chính sách cache và tính tái lập.
+**How to fix:** download data into a managed input artifact with a version or checksum, then run the transformation step on that artifact. If direct network access is unavoidable, redesign caching and reproducibility policies.
 
-### 12.8. Không xử lý lỗi ghi file
+### 12.8. Failing to Handle Write Errors
 
-Task mở output rồi gặp lỗi khi đọc file nguồn thứ ba. Output cũ bị ghi đè một phần nhưng build dừng giữa chừng. Lần sau một bước khác có thể đọc file không hoàn chỉnh.
+A task opens the output file and then fails while reading the third source file. The old output is partially overwritten as the build aborts midway. Next time, another step may read the incomplete file.
 
-**Cách xử lý:** tạo nội dung ở file tạm, kiểm tra hoàn tất rồi thay thế output cuối cùng. Báo lỗi với thông tin đủ để xác định file hoặc thao tác thất bại.
+**How to fix:** assemble contents in a temporary file, validate completion, and then replace the final output. Report errors with enough detail to identify the failing file or operation.
 
-## 13. Quy trình xây dựng một bước build tùy chỉnh
+## 13. Process for Building a Custom Build Step
 
-Có thể áp dụng trình tự sau khi thêm công việc mới vào dự án:
+Follow this sequence when adding new build work to a project:
 
-1. **Xác định mục đích:** viết một câu mô tả task tạo ra giá trị gì cho quy trình build.
-2. **Liệt kê đầu vào:** ghi tất cả file, thư mục, tham số, dependency và yếu tố môi trường ảnh hưởng kết quả.
-3. **Liệt kê đầu ra:** xác định file hoặc thư mục do task sở hữu, vị trí và định dạng.
-4. **Xác định điều kiện lỗi:** đầu vào nào bắt buộc, trường hợp rỗng nào hợp lệ, lỗi nào phải dừng build.
-5. **Nối dependency:** xác định task nào tạo đầu vào và task nào tiêu thụ output.
-6. **Viết implementation:** đọc đầu vào, xử lý theo quy tắc ổn định và ghi output an toàn.
-7. **Quyết định incremental/cache:** chỉ bật khi hợp đồng đầy đủ và output có thể tái sử dụng an toàn.
-8. **Xác định cách clean:** bảo đảm output có thể được xóa và tạo lại mà không ảnh hưởng file nguồn hoặc output của task khác.
-9. **Chạy trong build sạch:** xác nhận task không dựa vào file sinh ra thủ công từ lần chạy trước.
-10. **Chạy lại sau khi thay đổi từng đầu vào:** xác nhận thay đổi cần thiết làm task chạy lại và thay đổi không liên quan không gây thực thi thừa khi công cụ hỗ trợ theo dõi.
+1. **Define the purpose:** write one sentence describing what value the task produces for the build.
+2. **List all inputs:** record every file, directory, parameter, dependency, and environmental factor affecting the outcome.
+3. **List all outputs:** specify the files or directories owned by the task, their locations, and formats.
+4. **Define error conditions:** which inputs are required, which empty cases are valid, and which errors must halt the build.
+5. **Wire dependencies:** determine which tasks produce the inputs and which tasks consume the outputs.
+6. **Write the implementation:** read inputs, process deterministically, and write outputs safely.
+7. **Decide incremental/cache behavior:** enable only when the contract is complete and outputs are safe to reuse.
+8. **Define cleanup:** ensure outputs can be deleted and regenerated without affecting sources or other tasks' outputs.
+9. **Test in a clean build:** confirm the task does not rely on leftover generated files from prior runs.
+10. **Re-run after changing each input:** verify that relevant changes re-trigger the task while unrelated changes do not cause unnecessary execution when tracked by the tool.
 
-Trình tự này giúp tránh viết task trước rồi mới phát hiện không rõ output thuộc về ai, dữ liệu nào làm thay đổi kết quả hoặc task sau cần chờ điều gì.
+This sequence prevents writing a task first only to discover later that output ownership is unclear, influential inputs were missed, or downstream tasks do not know what to wait on.
 
-## 14. Ví dụ phân tích một bước build thực tế
+## 14. Example Analysis of a Real Build Step
 
-Giả sử dự án có bước sinh lớp Java từ file schema YAML. Các lớp được dùng trong bước compile chính.
+Suppose a project has a step generating Java classes from YAML schema files. Those classes are used during main compilation.
 
-**Hợp đồng cần xác định:**
+**Contract to define:**
 
-| Mục | Thiết kế |
+| Item | Design |
 |---|---|
-| Input file | `src/main/schema/**/*.yaml` |
-| Input file khác | Các template trong `src/main/templates` |
-| Input scalar | Package đích, chế độ nullable, phiên bản generator |
-| Input tool | Phiên bản generator và JDK cần để chạy generator nếu ảnh hưởng output |
+| Input files | `src/main/schema/**/*.yaml` |
+| Other input files | Templates in `src/main/templates` |
+| Scalar inputs | Target package, nullable mode, generator version |
+| Tool inputs | Generator version and JDK needed to run the generator if they affect output |
 | Output | `build/generated/sources/schema/main` |
 | Consumer | Java compile task |
-| Thứ tự | Generator chạy trước compile |
-| Clean | Xóa output directory do generator sở hữu |
-| Incremental | Chạy lại khi schema, template hoặc cấu hình generator đổi |
+| Ordering | Generator runs before compilation |
+| Clean | Delete the output directory owned by the generator |
+| Incremental | Re-run when schemas, templates, or generator configuration change |
 
-Trong Gradle, task generator khai báo `@InputFiles` cho schema/template, `@Input` cho package và phiên bản, `@OutputDirectory` cho thư mục mã sinh ra. Source set Java cần nhận thư mục output này, và compile task phải phụ thuộc vào output provider của generator.
+In Gradle, the generator task declares `@InputFiles` for schemas/templates, `@Input` for package and version, and `@OutputDirectory` for the generated code directory. The Java source set must include this output directory, and the compile task must depend on the generator's output provider.
 
-Trong Maven, plugin goal được gắn vào phase thích hợp trước `compile`, ghi mã nguồn vào `target/generated-sources/...` và đăng ký compile source root với Maven project để compiler plugin biết thư mục đó. Nếu chỉ ghi file vào `target/` mà không đăng ký source root, mã sinh ra có thể không được compile.
+In Maven, the plugin goal binds to an appropriate phase before `compile`, writes sources to `target/generated-sources/...`, and registers the compile source root with the Maven project so the compiler plugin sees that directory. Writing files to `target/` alone without registering the source root means generated code may not be compiled.
 
-Trong Ant, target sinh mã cần chạy trước target compile. Target compile cần đưa thư mục mã sinh ra vào `srcdir` hoặc path tương ứng. Người viết build file phải duy trì đúng danh sách source directory và kiểm soát output cũ khi schema bị xóa.
+In Ant, the code-generation target must run before the compile target. The compile target must include the generated source directory in `srcdir` or the corresponding path. The build file author must maintain the source directory list properly and clean stale outputs when schemas are deleted.
 
-Ví dụ này cho thấy output có giá trị khi được nối với bước tiêu thụ. Chỉ tạo file thành công chưa đủ; build graph phải biết cách sử dụng nó.
+This example illustrates that outputs have value only when connected to their consumer. Generating a file successfully is not enough; the build graph must know how to use it.
 
-## 15. Bảo đảm output được tiêu thụ đúng cách
+## 15. Ensuring Outputs Are Consumed Properly
 
-Output của task thường có một trong ba vai trò:
+A task's output typically plays one of three roles:
 
-- **Artifact cuối:** được lưu trữ, publish hoặc triển khai.
-- **Output trung gian:** được task khác đọc để tiếp tục chuyển đổi.
-- **Generated source/resource:** được compiler, test runtime hoặc packaging sử dụng như đầu vào mới.
+- **Final artifact:** archived, published, or deployed.
+- **Intermediate output:** read by another task for further transformation.
+- **Generated source/resource:** consumed by the compiler, test runtime, or packaging as new inputs.
 
-Với output trung gian, hãy nối provider hoặc dependency rõ ràng. Với generated source/resource, cần đăng ký thư mục đó vào source set, compile source root hoặc resource root tương ứng. Với artifact cuối, hãy bảo đảm packaging hoặc publishing nhận đúng file được tạo.
+For intermediate outputs, wire providers or dependencies explicitly. For generated sources/resources, register the directory into the corresponding source set, compile source root, or resource root. For final artifacts, verify that packaging or publishing picks up the exact generated file.
 
-Không nên dựa vào việc file output đã tồn tại từ lần build trước. Một build sạch phải có khả năng tạo lại toàn bộ chuỗi artifact cần thiết từ source và cấu hình được quản lý.
+Never rely on output files lingering from a previous build. A clean build must be capable of regenerating the entire chain of required artifacts from managed sources and configuration.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Hợp đồng đầu vào/đầu ra của một bước build cần mô tả những thành phần nào?
-2. Vì sao một tham số như phiên bản generator cũng có thể là input?
-3. Khai báo output khác khai báo task dependency ở điểm nào?
-4. Vì sao hai task không nên cùng ghi một output file?
-5. Điều gì có thể xảy ra nếu task âm thầm đọc file ngoài danh sách input?
-6. Vì sao cần sắp xếp file và xác định encoding khi muốn output tái lập?
-7. Khi một file nguồn bị xóa, task tạo output directory cần xử lý ra sao?
-8. Gradle dùng annotation nào cho input scalar, input file và output directory?
-9. Vì sao `@CacheableTask` là một cam kết về tính đúng đắn của task?
-10. Maven plugin goal được gắn vào lifecycle phase có tự động khai báo toàn bộ input/output file-level không?
-11. Ant target `depends` mô tả điều gì và không tự mô tả điều gì?
-12. Nếu task tạo Java source, cần làm gì để compile task sử dụng được mã sinh ra?
+1. Which components should the input/output contract of a build step describe?
+2. Why can a parameter such as generator version also be an input?
+3. How does declaring an output differ from declaring a task dependency?
+4. Why should two tasks never write to the same output file?
+5. What can happen if a task quietly reads a file outside its declared input list?
+6. Why is it necessary to sort files and specify an encoding when reproducible outputs are desired?
+7. When a source file is deleted, how should a task producing an output directory handle it?
+8. Which Gradle annotations are used for scalar inputs, input files, and output directories?
+9. Why is `@CacheableTask` a commitment regarding a task's correctness?
+10. Does binding a Maven plugin goal to a lifecycle phase automatically declare all file-level inputs and outputs?
+11. What does Ant target `depends` describe, and what does it not automatically describe?
+12. If a task generates Java sources, what must be done so the compile task uses the generated code?
 
-Khi có thể trả lời các câu hỏi này, bạn đã có nền tảng để thiết kế một bước build tùy chỉnh có thể chạy đúng trên máy lập trình viên và CI, có output rõ ràng, dễ làm sạch, dễ chẩn đoán và có thể tận dụng incremental build hoặc cache khi phù hợp.
+Once you can answer these questions, you have the foundation to design custom build steps that run reliably on developer machines and CI, produce clear outputs, clean cleanly, are easy to diagnose, and can safely leverage incremental builds and caching where appropriate.

@@ -1,64 +1,64 @@
-# Snapshot Lifecycle Management và chính sách lưu giữ
+# Snapshot Lifecycle Management and Retention Policies
 
-Snapshot Lifecycle Management (SLM) tự động hóa việc tạo snapshot của Elasticsearch theo lịch và quản lý thời hạn lưu giữ. Thay vì chờ đến khi có sự cố mới tạo bản sao lưu, quản trị viên định nghĩa snapshot repository, lịch chạy, phạm vi dữ liệu và retention policy. Elasticsearch thực hiện snapshot định kỳ, ghi nhận trạng thái thành công/thất bại và xóa các snapshot hết hạn theo chính sách.
+Snapshot Lifecycle Management (SLM) automates scheduled Elasticsearch snapshot creation and manages retention periods. Instead of waiting until an incident occurs to create a backup, administrators define the snapshot repository, schedule, data scope, and retention policy. Elasticsearch executes snapshots periodically, records success/failure status, and deletes expired snapshots according to the policy.
 
-SLM là một phần của chiến lược backup/recovery. Nó không thay thế việc kiểm tra khả năng restore, quản lý credential của repository hay lập kế hoạch Recovery Point Objective (RPO) và Recovery Time Objective (RTO). Một policy chạy xanh mỗi ngày vẫn chưa đủ nếu repository không thể truy cập trong thảm họa hoặc bản snapshot chưa từng được thử khôi phục.
+SLM is one part of a backup/recovery strategy. It does not replace restore testing, repository credential management, or planning Recovery Point Objective (RPO) and Recovery Time Objective (RTO). A policy showing green every day is still insufficient if the repository is unreachable during a disaster or the snapshots have never been test-restored.
 
-## 1. Snapshot, repository và SLM
+## 1. Snapshots, repositories, and SLM
 
-Snapshot là bản sao lưu nhất quán của một hoặc nhiều index, data stream và các phần cluster state được chọn. Snapshot được lưu trong **snapshot repository**, thường là shared filesystem hoặc object storage như S3. Elasticsearch tổ chức snapshot theo cách incremental: các snapshot sau tái sử dụng segment đã có và chỉ lưu phần dữ liệu mới cần thiết. Vì vậy, snapshot hằng ngày không có nghĩa mỗi ngày phải sao chép toàn bộ dữ liệu.
+A snapshot is a consistent backup of one or more indices, data streams, and selected portions of cluster state. Snapshots are stored in a **snapshot repository**, typically a shared filesystem or object storage such as S3. Elasticsearch organizes snapshots incrementally: subsequent snapshots reuse existing segments and only write necessary new data. Therefore, daily snapshots do not mean copying all data every day.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Snapshot repository | Lưu dữ liệu snapshot và metadata của repository | Shared filesystem, S3 bucket |
-| Snapshot | Một điểm sao lưu được tạo tại một thời điểm | `orders-daily-2026.11.29` |
-| Snapshot Lifecycle Management | Lập lịch tạo snapshot và áp dụng retention policy | Snapshot mỗi ngày, giữ trong 30 ngày |
+| Snapshot repository | Stores snapshot data and repository metadata | Shared filesystem, S3 bucket |
+| Snapshot | A backup point created at a specific point in time | `orders-daily-2026.11.29` |
+| Snapshot Lifecycle Management | Schedules snapshot creation and applies retention policies | Daily snapshot, retain for 30 days |
 
-SLM quản lý vòng đời snapshot; Index Lifecycle Management (ILM) quản lý vòng đời index. Hai cơ chế có thể hoạt động cùng lúc nhưng xử lý hai loại tài nguyên khác nhau:
+SLM manages snapshot lifecycles; Index Lifecycle Management (ILM) manages index lifecycles. Both mechanisms can operate simultaneously, but they handle two different resource types:
 
-| Cơ chế | Quản lý | Ví dụ hành động |
+| Mechanism | Manages | Example actions |
 |---|---|---|
-| ILM | Index và data stream backing index | Rollover, shrink, migrate tier, delete index |
-| SLM | Snapshot trong repository | Tạo snapshot theo lịch, xóa snapshot hết hạn |
+| ILM | Indices and data stream backing indices | Rollover, shrink, migrate tier, delete index |
+| SLM | Snapshots in a repository | Create scheduled snapshots, delete expired snapshots |
 
-Xóa index bằng ILM không tự động xóa snapshot đã lưu trong repository. Ngược lại, retention của SLM không xóa index đang chạy trong cluster. Cần thiết kế riêng cả retention dữ liệu online lẫn retention bản backup.
+Deleting an index via ILM does not automatically delete snapshots stored in a repository. Conversely, SLM retention does not delete live indices in the cluster. Both online data retention and backup retention must be designed separately.
 
-## 2. Xác định RPO, RTO và phạm vi sao lưu
+## 2. Defining RPO, RTO, and backup scope
 
-Trước khi tạo policy, cần xác định mức mất dữ liệu và thời gian gián đoạn mà ứng dụng có thể chấp nhận:
+Before creating a policy, determine how much data loss and downtime the application can tolerate:
 
-- **RPO (Recovery Point Objective):** khoảng dữ liệu tối đa có thể mất, tính từ thời điểm backup gần nhất có thể sử dụng.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ về trạng thái đáp ứng nghiệp vụ.
+- **RPO (Recovery Point Objective):** the maximum period of data that can be lost, measured from the latest usable backup point.
+- **RTO (Recovery Time Objective):** the target time to restore the service to a state that meets business requirements.
 
-Ví dụ, nếu RPO là 24 giờ, snapshot hằng ngày có thể là điểm khởi đầu, nhưng cần tính cả thời gian snapshot thất bại hoặc chạy kéo dài. Nếu RPO là 15 phút, snapshot mỗi ngày không đáp ứng yêu cầu; cần kiến trúc bổ sung như replication hoặc pipeline có khả năng phát lại dữ liệu.
+For example, if RPO is 24 hours, daily snapshots can be a starting point, but you must also account for failed or long-running snapshots. If RPO is 15 minutes, daily snapshots do not meet the requirement; additional architecture such as replication or replay-capable pipelines is required.
 
-RPO/RTO cần được xác định theo từng nhóm dữ liệu:
+RPO/RTO should be defined per data group:
 
-| Nhóm dữ liệu | RPO tham khảo | Yêu cầu restore |
+| Data group | Reference RPO | Restore requirements |
 |---|---|---|
-| Index giao dịch quan trọng | Ngắn, theo yêu cầu nghiệp vụ | Ưu tiên khôi phục nhanh, kiểm tra tính toàn vẹn và mapping |
-| Log/metric vận hành | Có thể chấp nhận theo chu kỳ backup dài hơn | Khôi phục theo khoảng thời gian hoặc index cụ thể |
-| Dữ liệu lịch sử phục vụ audit | Theo chính sách tuân thủ | Giữ bản backup dài hạn, kiểm tra khả năng đọc lại |
-| Cấu hình cluster và security | Theo tần suất thay đổi cấu hình | Có quy trình khôi phục templates, settings, feature state và quyền truy cập |
+| Critical transactional indices | Short, per business requirements | Prioritize fast recovery, verify integrity and mappings |
+| Operational logs/metrics | Can tolerate longer backup intervals | Restore by time range or specific indices |
+| Historical data for audit | Per compliance policy | Long-term backup retention, verify readability |
+| Cluster and security configuration | Per configuration change frequency | Procedures to restore templates, settings, feature states, and access permissions |
 
-Phạm vi snapshot phải bao gồm đúng index, data stream, feature state và cluster metadata mà hệ thống cần để hoạt động. Chỉ sao lưu index dữ liệu có thể chưa đủ nếu việc khôi phục còn cần mapping template, ingest pipeline, lifecycle policy hoặc cấu hình bảo mật.
+The snapshot scope must include the exact indices, data streams, feature states, and cluster metadata the system needs to operate. Backing up data indices alone may be insufficient if restoration also requires mapping templates, ingest pipelines, lifecycle policies, or security configurations.
 
-## 3. Chuẩn bị snapshot repository
+## 3. Preparing the snapshot repository
 
-SLM chỉ có thể tạo snapshot vào repository đã được đăng ký và xác minh. Repository phải được cấu hình trước khi tạo policy.
+SLM can only create snapshots in a registered and verified repository. The repository must be configured before creating a policy.
 
 ### Shared filesystem repository
 
-Với repository kiểu `fs`, đường dẫn lưu snapshot phải nằm trong `path.repo` và được mount giống nhau trên các node phù hợp. Ví dụ trong `elasticsearch.yml` của các node liên quan:
+For `fs` repositories, the snapshot storage path must be within `path.repo` and mounted identically across eligible nodes. Example in `elasticsearch.yml` on relevant nodes:
 
 ```yaml
 path.repo:
   - /mnt/es-snapshots
 ```
 
-Sau khi cập nhật cấu hình cần restart node theo quy trình triển khai. Đăng ký repository:
+After updating configuration, restart nodes according to the deployment procedure. Register the repository:
 
 ```http
 PUT _snapshot/production-fs
@@ -71,11 +71,11 @@ PUT _snapshot/production-fs
 }
 ```
 
-Đường dẫn cần tồn tại và có quyền đọc/ghi phù hợp với user chạy Elasticsearch. Với cluster nhiều node, tất cả node có thể tham gia snapshot/restore phải nhìn thấy cùng một repository thực sự dùng chung. Nếu mỗi node trỏ đến một thư mục local khác nhau nhưng cùng tên, repository sẽ không hoạt động đúng.
+The path must exist and have appropriate read/write permissions for the user running Elasticsearch. In a multi-node cluster, all nodes that may participate in snapshot/restore must see the exact same truly shared repository. If each node points to a different local directory with the same name, the repository will not work properly.
 
 ### Object storage repository
 
-Với dữ liệu production, object storage thường thuận tiện hơn vì có thể tách vòng đời backup khỏi máy chủ Elasticsearch. Ví dụ đăng ký S3 repository:
+For production data, object storage is often more convenient because it decouples the backup lifecycle from Elasticsearch servers. Example registering an S3 repository:
 
 ```http
 PUT _snapshot/production-s3
@@ -89,27 +89,27 @@ PUT _snapshot/production-s3
 }
 ```
 
-Credential của S3 client được lưu trong Elasticsearch keystore trên các node cần truy cập repository, ví dụ `s3.client.default.access_key`, `s3.client.default.secret_key` hoặc session token tương ứng. Không ghi access key và secret key vào request đăng ký repository, YAML trong Git hoặc log triển khai. Plugin/repository client và quyền truy cập bucket phải được chuẩn bị theo đúng phiên bản và nền tảng.
+S3 client credentials are stored in the Elasticsearch keystore on nodes needing repository access, such as `s3.client.default.access_key`, `s3.client.default.secret_key`, or the corresponding session token. Do not write access keys and secret keys into repository registration requests, YAML files in Git, or deployment logs. Repository plugins/clients and bucket access permissions must be prepared according to the running version and platform.
 
-### Xác minh repository
+### Verifying the repository
 
-Sau khi đăng ký, chạy verify:
+After registration, run verify:
 
 ```http
 POST _snapshot/production-s3/_verify
 ```
 
-Kiểm tra repository đã đăng ký:
+Inspect the registered repository:
 
 ```http
 GET _snapshot/production-s3
 ```
 
-Verify giúp xác nhận các node có thể truy cập repository theo cấu hình hiện tại. Nó không chứng minh rằng snapshot đã được tạo, retention chạy đúng hoặc restore sẽ đáp ứng RTO. Những điều đó cần được kiểm tra bằng snapshot thử và restore diễn tập.
+Verification confirms nodes can access the repository under the current configuration. It does not prove that snapshots have been created, retention runs properly, or restores will meet RTO. Those must be validated via test snapshots and restore drills.
 
-## 4. Tạo snapshot policy với SLM
+## 4. Creating a snapshot policy with SLM
 
-Một SLM policy gồm lịch chạy, tên snapshot, repository, cấu hình phạm vi snapshot và retention policy. Ví dụ sau tạo snapshot mỗi ngày lúc 01:30 UTC, lấy các index log và đơn hàng, không đưa global cluster state vào snapshot và giữ bản backup theo giới hạn đã định:
+An SLM policy consists of a schedule, snapshot name, repository, snapshot scope configuration, and retention policy. The following example creates a snapshot daily at 01:30 UTC, includes log and order indices, excludes global cluster state, and retains backups within defined limits:
 
 ```http
 PUT _slm/policy/production-daily
@@ -134,117 +134,117 @@ PUT _slm/policy/production-daily
 }
 ```
 
-Trong ví dụ, biểu thức lịch dùng cú pháp cron của Elasticsearch với trường giây ở đầu. Tên snapshot dùng date math để mỗi lần chạy tạo tên khác nhau theo ngày. Hãy chọn múi giờ và thời điểm chạy phù hợp với cửa sổ backup, tải ingest và thời gian bảo trì của hệ thống.
+In this example, the schedule expression uses Elasticsearch cron syntax with the seconds field first. The snapshot name uses date math so each run generates a distinct name by date. Choose a timezone and run time suited to the backup window, ingest load, and system maintenance hours.
 
-`indices` nhận tên index, wildcard hoặc data stream phù hợp với cấu hình. `ignore_unavailable: true` cho phép snapshot tiếp tục khi một mục trong danh sách không tồn tại hoặc không khả dụng; cần cân nhắc nếu mọi index đều bắt buộc phải có trong backup. Nếu đặt `false`, lỗi với index không khả dụng có thể khiến snapshot không hoàn tất như mong muốn.
+`indices` accepts index names, wildcards, or data streams per configuration. `ignore_unavailable: true` allows the snapshot to continue when an item in the list does not exist or is unavailable; consider carefully if every index is mandatory in the backup. If set to `false`, errors with unavailable indices can prevent the snapshot from completing as desired.
 
-`include_global_state: false` phù hợp khi chỉ muốn backup dữ liệu được chọn và không muốn restore ghi đè global cluster state của cluster đích. Nếu cần bảo vệ cấu hình cluster hoặc feature state, phải thiết kế phạm vi snapshot phù hợp và kiểm tra cách khôi phục riêng cho từng feature. Không mặc định rằng một snapshot chỉ chứa index dữ liệu đã đủ để dựng lại toàn bộ môi trường.
+`include_global_state: false` is appropriate when you only want to back up selected data and do not want restores to overwrite the target cluster's global cluster state. If you need to protect cluster configurations or feature states, design an appropriate snapshot scope and verify restore procedures separately for each feature. Do not assume a snapshot containing only data indices is sufficient to rebuild the entire environment.
 
-### Chạy policy ngay để kiểm thử
+### Running the policy immediately to test
 
-Không cần đợi đến lịch chạy mới kiểm tra policy. Có thể yêu cầu thực thi:
+You do not need to wait for the scheduled run to test a policy. You can trigger execution directly:
 
 ```http
 POST _slm/policy/production-daily/_execute
 ```
 
-API trả về thông tin snapshot được khởi chạy. Snapshot có thể mất thời gian để hoàn thành; theo dõi trạng thái bằng các API ở phần giám sát.
+The API returns details of the initiated snapshot. The snapshot may take time to complete; monitor status using the APIs in the monitoring section.
 
-## 5. Thiết kế retention policy
+## 5. Designing retention policies
 
-Retention policy quyết định snapshot nào được giữ lại và snapshot nào có thể xóa. SLM hỗ trợ ba giới hạn thường dùng:
+A retention policy determines which snapshots are kept and which can be deleted. SLM supports three commonly used limits:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 |---|---|---|
-| `expire_after` | Tuổi tối đa của snapshot trước khi đủ điều kiện xóa | `30d` |
-| `min_count` | Số snapshot tối thiểu cần giữ lại | `7` |
-| `max_count` | Số snapshot tối đa được giữ | `60` |
+| `expire_after` | Maximum age of a snapshot before becoming eligible for deletion | `30d` |
+| `min_count` | Minimum number of snapshots to retain | `7` |
+| `max_count` | Maximum number of snapshots to retain | `60` |
 
-Các điều kiện phối hợp để retention giữ lại số bản tối thiểu, đồng thời loại snapshot đã quá tuổi hoặc vượt giới hạn số lượng theo policy. Ví dụ `expire_after: 30d`, `min_count: 7` nghĩa là các snapshot trong ít nhất bảy lần gần nhất được bảo vệ khỏi việc xóa chỉ vì tuổi; nếu lịch snapshot bị gián đoạn, các bản gần nhất vẫn có thể được giữ lại. `max_count` giới hạn số bản được tích lũy khi policy chạy đều.
+These conditions work together so retention keeps a minimum number of snapshots while removing snapshots that exceed the age or count limits set by the policy. For example, `expire_after: 30d`, `min_count: 7` means at least the seven most recent snapshots are protected from age-based deletion; if the snapshot schedule is interrupted, the most recent copies can still be preserved. `max_count` caps the number of copies accumulated when the policy runs regularly.
 
-Chọn retention theo RPO/RTO, yêu cầu audit, dung lượng repository và khả năng phục hồi. Không chọn `max_count` quá thấp nếu cần giữ nhiều điểm khôi phục trong thời gian dài. Cũng không đặt `min_count` lớn hơn mức dung lượng có thể duy trì hoặc kỳ vọng số snapshot sẽ có nếu policy mới chạy.
+Choose retention based on RPO/RTO, audit requirements, repository capacity, and restorability. Do not set `max_count` too low if many recovery points are needed over a long period. Also do not set `min_count` higher than sustainable capacity or expected snapshot count if the policy has just started running.
 
-### Ví dụ retention theo nhiều cấp
+### Multi-tier retention example
 
-Một hệ thống có thể dùng hai policy riêng:
+A system can use two separate policies:
 
-| Policy | Lịch | Retention tham khảo | Mục đích |
+| Policy | Schedule | Reference retention | Purpose |
 |---|---|---|---|
-| Daily | Mỗi ngày | 30 ngày, tối thiểu 7 bản | Khôi phục vận hành gần đây |
-| Weekly | Mỗi tuần | 180 ngày, tối thiểu 8 bản | Khôi phục dài hạn và audit |
+| Daily | Every day | 30 days, minimum 7 copies | Recent operational recovery |
+| Weekly | Every week | 180 days, minimum 8 copies | Long-term recovery and audit |
 
-Hai policy có thể cùng dùng một repository nhưng cần tên snapshot khác nhau và phạm vi index được xác định rõ. Dữ liệu snapshot là incremental trong repository, nên chi phí lưu trữ thực tế phụ thuộc vào số segment còn được snapshot tham chiếu, không chỉ tổng dung lượng từng snapshot hiển thị riêng lẻ.
+Both policies can share the same repository, but they need distinct snapshot names and clearly defined index scopes. Snapshot data is incremental in the repository, so actual storage cost depends on the number of segments still referenced by snapshots, not merely the sum of individual snapshot sizes displayed.
 
-### Retention không thay thế chính sách lưu trữ của object storage
+### Retention does not replace object storage lifecycle policies
 
-Không tự đặt lifecycle rule của S3 hoặc công cụ bên ngoài để xóa object trong thư mục repository theo tuổi. Repository snapshot quản lý metadata và các blob có thể được nhiều snapshot cùng tham chiếu. Xóa object trực tiếp ngoài Elasticsearch có thể làm hỏng repository và khiến snapshot không restore được.
+Do not configure S3 lifecycle rules or external tools to delete objects in the repository folder by age. A snapshot repository manages metadata and blobs that may be referenced by multiple snapshots simultaneously. Deleting objects directly outside Elasticsearch can corrupt the repository and make snapshots unrestorable.
 
-Hãy để SLM xóa snapshot theo retention. Nếu dùng lifecycle/immutability policy của object storage, phải thiết kế tương thích với thời hạn giữ snapshot, quy trình xóa của SLM và tài liệu chính thức của repository type. Không để một lifecycle rule xóa các object mà Elasticsearch vẫn cần.
+Let SLM delete snapshots according to retention. If using object storage lifecycle/immutability policies, design them to be compatible with snapshot retention periods, SLM deletion workflows, and the official documentation for the repository type. Never let a lifecycle rule delete objects Elasticsearch still needs.
 
-## 6. Giám sát trạng thái và lịch sử SLM
+## 6. Monitoring SLM status and history
 
-SLM cần được giám sát như một job production. Một policy tồn tại không có nghĩa snapshot đã chạy thành công. Cần theo dõi operation mode, lần chạy gần nhất, snapshot thành công/thất bại và retention failure.
+SLM must be monitored like a production job. An existing policy does not mean snapshots have succeeded. Monitor the operation mode, last run, successful/failed snapshots, and retention failures.
 
-Kiểm tra trạng thái chung:
+Check overall status:
 
 ```http
 GET _slm/status
 ```
 
-Liệt kê policy:
+List policies:
 
 ```http
 GET _slm/policy
 ```
 
-Kiểm tra trạng thái một policy:
+Check status of a single policy:
 
 ```http
 GET _slm/policy/production-daily/_status
 ```
 
-Xem thống kê SLM:
+View SLM statistics:
 
 ```http
 GET _slm/stats
 ```
 
-Liệt kê snapshot trong repository:
+List snapshots in a repository:
 
 ```http
 GET _snapshot/production-s3/_all
 ```
 
-Xem trạng thái một snapshot đang chạy hoặc đã hoàn tất:
+Check status of a running or completed snapshot:
 
 ```http
 GET _snapshot/production-s3/production-daily-2026.11.29/_status
 ```
 
-Các dấu hiệu cần theo dõi:
+Signals to monitor:
 
-- Policy bị stop hoặc SLM không ở operation mode mong muốn.
-- `last_success` quá cũ so với lịch chạy.
-- `last_failure` thay đổi hoặc snapshot liên tiếp thất bại.
-- Thời gian snapshot tăng bất thường và chồng lấn với lịch kế tiếp.
-- Retention execution thất bại hoặc số snapshot tăng vượt dự kiến.
-- Repository không truy cập được, credential hết hạn hoặc dung lượng/quota object storage gần giới hạn.
+- Policy is stopped or SLM is not in the expected operation mode.
+- `last_success` is too old relative to the schedule.
+- `last_failure` changes or consecutive snapshots fail.
+- Snapshot duration increases unusually and overlaps with the next scheduled run.
+- Retention execution fails or snapshot count grows beyond expectations.
+- Repository is unreachable, credentials expire, or object storage capacity/quota nears its limit.
 
-Hãy đặt cảnh báo theo thời gian kể từ snapshot thành công gần nhất, không chỉ theo log lỗi. Ví dụ, nếu policy chạy mỗi ngày nhưng `last_success` đã cách 48 giờ, cảnh báo nên được phát ra dù scheduler hiện không báo lỗi rõ ràng.
+Alert based on time elapsed since the latest successful snapshot, not only on error logs. For example, if a policy runs daily but `last_success` is 48 hours old, an alert should fire even if the scheduler is not reporting an explicit error.
 
-## 7. Xử lý lỗi snapshot và retention
+## 7. Troubleshooting snapshot and retention failures
 
-Khi snapshot thất bại, kiểm tra lỗi theo thứ tự:
+When a snapshot fails, check errors in order:
 
-1. Repository có đăng ký và verify thành công không?
-2. Tất cả node liên quan có thể truy cập filesystem/object storage không?
-3. Credential còn hiệu lực và có quyền đọc/ghi/list/delete cần thiết không?
-4. Các index/data stream được chọn có tồn tại, mở và khả dụng không?
-5. Cluster có shard failed, node rời cluster hoặc recovery kéo dài không?
-6. Repository có quota, dung lượng, throttling hoặc lỗi mạng không?
-7. Snapshot trước đó có còn chạy, khiến lần kế tiếp bị trễ hoặc bỏ qua không?
+1. Is the repository registered and verified successfully?
+2. Can all relevant nodes access the filesystem/object storage?
+3. Are credentials valid with required read/write/list/delete permissions?
+4. Do selected indices/data streams exist, and are they open and available?
+5. Does the cluster have failed shards, departing nodes, or prolonged recovery?
+6. Is the repository hitting quota, capacity, throttling, or network errors?
+7. Is a previous snapshot still running, causing the next run to be delayed or skipped?
 
-Xem trạng thái snapshot và thông tin lỗi:
+Inspect snapshot status and error details:
 
 ```http
 GET _snapshot/production-s3/_all
@@ -252,24 +252,24 @@ GET _slm/stats
 GET _cluster/health?pretty
 ```
 
-Nếu retention không chạy, kiểm tra SLM status, lịch retention, quyền xóa trong repository và lỗi ghi nhận trong SLM stats. Không xóa object bằng tay để giảm dung lượng. Khi repository bị lỗi, khôi phục quyền truy cập và kiểm tra repository trước khi tiếp tục snapshot hoặc retention.
+If retention is not running, check SLM status, retention schedule, delete permissions in the repository, and errors recorded in SLM stats. Do not manually delete objects to free space. If the repository is broken, restore access and verify the repository before resuming snapshots or retention.
 
-## 8. Restore snapshot và kiểm tra khả năng khôi phục
+## 8. Restoring snapshots and verifying restorability
 
-Snapshot chỉ có giá trị khi có thể restore. Trước khi khôi phục production, nên dùng cluster test hoặc index đích có tên khác để xác minh snapshot và quy trình ứng dụng.
+A snapshot is only valuable if it can be restored. Before a production recovery, use a test cluster or a differently named target index to verify the snapshot and application workflow.
 
-### Liệt kê và xem snapshot
+### Listing and inspecting snapshots
 
 ```http
 GET _snapshot/production-s3/_all
 GET _snapshot/production-s3/production-daily-2026.11.29
 ```
 
-Xem các index/data stream và trạng thái snapshot, kiểm tra thời gian tạo, phiên bản Elasticsearch, số shard thành công/thất bại và phạm vi dữ liệu.
+Inspect included indices/data streams and snapshot status, checking creation time, Elasticsearch version, successful/failed shard counts, and data scope.
 
-### Restore vào index tên khác
+### Restoring to a different index name
 
-Nếu index gốc vẫn tồn tại, không thể restore đè trực tiếp lên index đang mở. Có thể đổi tên index trong lúc restore để kiểm tra:
+If the original index still exists, you cannot restore directly over an open index. You can rename indices during restore for verification:
 
 ```http
 POST _snapshot/production-s3/production-daily-2026.11.29/_restore
@@ -281,7 +281,7 @@ POST _snapshot/production-s3/production-daily-2026.11.29/_restore
 }
 ```
 
-Sau khi restore, kiểm tra index mới:
+After restoring, inspect the new indices:
 
 ```http
 GET _cat/indices/restore-*?v
@@ -289,35 +289,35 @@ GET restore-orders-*/_count
 GET restore-orders-*/_mapping
 ```
 
-So sánh số document, mapping, settings, dữ liệu theo khoảng thời gian và truy vấn nghiệp vụ. Với data stream hoặc feature state, dùng quy trình restore tương ứng và kiểm tra template/metadata cần thiết.
+Compare document counts, mappings, settings, data over time ranges, and business queries. For data streams or feature states, use the corresponding restore procedures and verify required templates/metadata.
 
-### Restore để thay thế index hiện có
+### Restoring to replace an existing index
 
-Nếu cần khôi phục lại tên index cũ trong cùng cluster, quy trình phổ biến là:
+If you need to restore back to the original index name in the same cluster, the typical workflow is:
 
-1. Dừng hoặc chuyển writer để không phát sinh thay đổi trong lúc khôi phục.
-2. Đổi alias hoặc bảo đảm ứng dụng không ghi vào index đang được thay thế.
-3. Đóng hoặc xóa index đích theo kế hoạch đã kiểm chứng; restore không ghi đè index đang mở.
-4. Gọi restore với tên index mong muốn và chờ shard recovery.
-5. Kiểm tra mapping, settings, document count, alias và truy vấn nghiệp vụ.
-6. Mở lại traffic và theo dõi indexing/search error.
+1. Stop or redirect writers so no changes occur during restoration.
+2. Switch aliases or ensure the application does not write to the index being replaced.
+3. Close or delete the target index according to a validated plan; restore does not overwrite open indices.
+4. Call restore with the desired index name and wait for shard recovery.
+5. Verify mappings, settings, document counts, aliases, and business queries.
+6. Re-enable traffic and monitor indexing/search errors.
 
-Không xóa index hiện tại trước khi xác nhận snapshot đúng, repository có thể đọc và phương án rollback đã sẵn sàng. Nếu restore sang cluster khác, bảo đảm phiên bản đích tương thích; snapshot được tạo bởi phiên bản mới hơn không thể restore vào phiên bản Elasticsearch cũ hơn.
+Do not delete the current index before confirming the snapshot is valid, the repository is readable, and a rollback plan is ready. If restoring to another cluster, ensure target version compatibility; a snapshot created by a newer version cannot be restored to an older Elasticsearch version.
 
-## 9. Global state, feature state và khôi phục cluster
+## 9. Global state, feature states, and cluster recovery
 
-Snapshot có thể chứa global cluster state và các feature state tùy cấu hình. Global state có thể bao gồm cấu hình cluster và metadata cần thiết để dựng lại môi trường; feature state lưu dữ liệu thuộc một số tính năng của Elastic Stack. Khi restore, việc đưa global state vào cluster đang chạy có thể tác động đến settings, templates hoặc metadata hiện có.
+A snapshot can contain global cluster state and feature states depending on configuration. Global state can include cluster settings and metadata needed to rebuild an environment; feature states store data belonging to specific Elastic Stack features. During restore, applying global state to a running cluster can affect existing settings, templates, or metadata.
 
-Vì vậy, cần chọn rõ một trong hai mục tiêu:
+Therefore, explicitly choose one of two goals:
 
-- **Khôi phục dữ liệu index:** restore các index/data stream cần thiết, thường đặt `include_global_state: false` để hạn chế tác động lên cluster đích.
-- **Khôi phục môi trường/cluster state:** sử dụng snapshot có chứa thành phần metadata/feature state cần thiết và thực hiện trên cluster đích theo quy trình phù hợp, sau khi đánh giá xung đột và quyền truy cập.
+- **Restoring index data:** restore needed indices/data streams, typically setting `include_global_state: false` to limit impact on the target cluster.
+- **Restoring environment/cluster state:** use a snapshot containing the necessary metadata/feature state components and execute on the target cluster per proper procedures after evaluating conflicts and access permissions.
 
-Không giả định snapshot index pattern sẽ tự khôi phục mọi cấu hình ứng dụng, security realm, API key, ingest pipeline hoặc lifecycle policy. Hãy lập danh sách những thành phần cần backup và kiểm tra cách snapshot/restore được hỗ trợ cho từng feature ở phiên bản đang chạy.
+Do not assume an index-pattern snapshot automatically restores all application configurations, security realms, API keys, ingest pipelines, or lifecycle policies. Inventory the components needing backup and verify how snapshot/restore is supported for each feature in the running version.
 
-## 10. Repository dùng chung và cluster disaster recovery
+## 10. Shared repositories and disaster recovery clusters
 
-Một snapshot repository có thể được đăng ký trên cluster khác để phục vụ disaster recovery. Tuy nhiên, không để nhiều cluster cùng ghi vào một repository. Mô hình an toàn phổ biến là cluster chính ghi snapshot, còn cluster DR đăng ký repository ở chế độ read-only:
+A snapshot repository can be registered on another cluster for disaster recovery. However, never allow multiple clusters to write to the same repository. A common safe pattern is for the primary cluster to write snapshots while the DR cluster registers the repository in read-only mode:
 
 ```http
 PUT _snapshot/production-s3-dr
@@ -332,37 +332,37 @@ PUT _snapshot/production-s3-dr
 }
 ```
 
-Cluster DR chỉ đọc repository để liệt kê và restore. Không cho cluster DR chạy SLM policy ghi vào cùng repository. Nếu cần backup độc lập từ DR, dùng repository khác với quyền ghi và kế hoạch riêng.
+The DR cluster only reads the repository to list and restore snapshots. Do not let the DR cluster run an SLM policy writing to the same repository. If independent backups from DR are needed, use a separate repository with separate write permissions and plans.
 
-Snapshot repository không phải cơ chế đồng bộ realtime. Thời điểm snapshot gần nhất xác định giới hạn RPO của phương án restore từ backup. Nếu yêu cầu RPO thấp hơn khoảng snapshot, cần kết hợp nguồn dữ liệu có thể phát lại, replication hoặc một kiến trúc recovery bổ sung.
+A snapshot repository is not a real-time synchronization mechanism. The timestamp of the latest snapshot defines the RPO boundary for backup-based restores. If the required RPO is shorter than the snapshot interval, combine replayable data sources, replication, or an additional recovery architecture.
 
-## 11. Diễn tập restore và đo RTO
+## 11. Restore drills and measuring RTO
 
-Một policy chỉ được xem là đáng tin cậy khi tổ chức đã thử khôi phục. Lập lịch diễn tập định kỳ trên môi trường cách ly:
+A policy is only considered reliable once the organization has tested restoration. Schedule periodic drills in an isolated environment:
 
-1. Chọn snapshot gần nhất và một snapshot cũ theo yêu cầu retention.
-2. Đăng ký repository trên cluster thử nghiệm ở chế độ read-only nếu dùng chung repository.
-3. Xác minh repository và liệt kê snapshot có thể restore.
-4. Restore index vào tên mới hoặc cluster thử nghiệm.
-5. Kiểm tra shard health, mapping, số document, dữ liệu mẫu và truy vấn nghiệp vụ.
-6. Ghi lại thời gian từ lúc bắt đầu đến khi ứng dụng có thể sử dụng dữ liệu; đây là số liệu thực tế để so với RTO.
-7. Xóa dữ liệu thử nghiệm theo quy trình, không tác động đến repository backup gốc.
+1. Select the latest snapshot and an older snapshot according to retention requirements.
+2. Register the repository on a test cluster in read-only mode if sharing a repository.
+3. Verify the repository and list restorable snapshots.
+4. Restore indices under a new name or into the test cluster.
+5. Verify shard health, mappings, document counts, sample data, and business queries.
+6. Record the time from start until the application can use the data; this is the actual metric to compare against RTO.
+7. Clean up test data per procedure without touching the original backup repository.
 
-Đo riêng thời gian truyền dữ liệu, shard recovery, khởi tạo template/alias và thời gian kiểm thử ứng dụng. Một snapshot có thể restore thành công về mặt Elasticsearch nhưng ứng dụng vẫn chưa sẵn sàng nếu thiếu secret, template, pipeline hoặc cấu hình bên ngoài.
+Measure data transfer time, shard recovery, template/alias initialization, and application testing time separately. A snapshot may restore cleanly from Elasticsearch's perspective while the application remains unready if secrets, templates, pipelines, or external configurations are missing.
 
-## 12. Checklist xây dựng SLM production
+## 12. Production SLM build checklist
 
-- [ ] Đã xác định RPO, RTO, phạm vi index/data stream và yêu cầu backup cluster/feature state.
-- [ ] Đã đăng ký repository với storage bền vững, credential và quyền truy cập phù hợp.
-- [ ] Đã chạy repository verify trên cluster.
-- [ ] Đã tạo SLM policy với lịch, tên snapshot duy nhất và phạm vi dữ liệu rõ ràng.
-- [ ] Đã cấu hình `expire_after`, `min_count`, `max_count` theo retention và dung lượng.
-- [ ] Đã thực thi policy thử và xác nhận snapshot hoàn tất.
-- [ ] Đã giám sát last success, failure, duration, SLM stats và repository capacity.
-- [ ] Đã cấu hình cảnh báo khi snapshot thành công gần nhất quá cũ.
-- [ ] Không dùng lifecycle rule bên ngoài để xóa object trực tiếp trong repository.
-- [ ] Đã thử restore định kỳ và đo RTO thực tế.
-- [ ] Đã kiểm tra repository dùng chung ở chế độ read-only trên cluster DR.
-- [ ] Đã lưu runbook khôi phục, quyền truy cập, credential và người chịu trách nhiệm.
+- [ ] RPO, RTO, index/data stream scope, and cluster/feature state backup requirements are defined.
+- [ ] Repository is registered with durable storage, credentials, and proper access permissions.
+- [ ] Repository verify has been run on the cluster.
+- [ ] SLM policy is created with schedule, unique snapshot name, and clear data scope.
+- [ ] `expire_after`, `min_count`, and `max_count` are configured per retention and capacity.
+- [ ] Policy has been manually executed as a test and snapshot completion confirmed.
+- [ ] Last success, failures, duration, SLM stats, and repository capacity are monitored.
+- [ ] Alerts are configured when the latest successful snapshot becomes too old.
+- [ ] No external lifecycle rules delete objects directly inside the repository.
+- [ ] Periodic restore tests are performed and actual RTO is measured.
+- [ ] Shared repository is verified in read-only mode on the DR cluster.
+- [ ] Recovery runbooks, access permissions, credentials, and owners are documented.
 
-SLM giúp tự động hóa lịch snapshot và retention, nhưng độ tin cậy của backup còn phụ thuộc repository, phạm vi dữ liệu, credential, giám sát và khả năng restore. Khi RPO/RTO được xác định rõ, policy được kiểm tra bằng snapshot thực tế và restore được diễn tập định kỳ, snapshot mới trở thành một phần có thể tin cậy của kế hoạch phục hồi Elasticsearch.
+SLM helps automate snapshot schedules and retention, yet backup reliability also depends on the repository, data scope, credentials, monitoring, and restorability. Only when RPO/RTO are clearly defined, policies are validated with actual snapshots, and restores are drilled regularly do snapshots become a trustworthy part of an Elasticsearch recovery plan.

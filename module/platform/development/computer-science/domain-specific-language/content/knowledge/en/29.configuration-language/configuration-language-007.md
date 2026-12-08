@@ -1,8 +1,8 @@
-# Schema và validation
+# Schemas and Validation
 
-Trong một DSL cấu hình (*configuration Domain-Specific Language*), **schema** mô tả cấu trúc và quy tắc của dữ liệu cấu hình; **validation** là quá trình kiểm tra dữ liệu thực tế có tuân theo schema và các quy tắc miền hay không. Hai khái niệm này giúp một cấu hình không chỉ đúng cú pháp mà còn có kiểu, giá trị và quan hệ hợp lệ để hệ thống có thể sử dụng an toàn.
+In a configuration DSL (*configuration Domain-Specific Language*), a **schema** describes the structure and rules of configuration data; **validation** is the process of checking whether concrete data conforms to the schema and domain rules. Together, these two concepts ensure that a configuration is not only syntactically valid, but also carries valid types, values, and relationships so the system can safely consume it.
 
-Ví dụ, một DSL cấu hình dịch vụ có thể cho phép:
+For example, a service configuration DSL might allow:
 
 ~~~text
 service "catalog" {
@@ -12,32 +12,32 @@ service "catalog" {
 }
 ~~~
 
-Schema của service có thể quy định:
+The service schema may specify:
 
-- replicas là số nguyên, bắt buộc và lớn hơn 0.
-- region là chuỗi thuộc một tập vùng được hỗ trợ.
-- image là chuỗi có định dạng image reference hợp lệ.
-- Tên dịch vụ phải duy nhất trong project.
+- `replicas` is an integer, required, and greater than `0`.
+- `region` is a string belonging to a supported set of regions.
+- `image` is a string matching a valid image reference format.
+- Service names must be unique across the project.
 
-Parser có thể chấp nhận được các ký tự và cấu trúc block của ví dụ, nhưng validation mới xác định replicas bằng 0 có hợp lệ hay không, vùng có được hỗ trợ hay không và tên image có đúng định dạng hay không.
+The parser can accept the characters and block structure of the example, while validation determines whether `replicas` equal to `0` is valid, whether the region is supported, and whether the image name has a valid format.
 
-Schema và validation là nền tảng của DSL cấu hình vì chúng giúp phát hiện lỗi sớm, tạo thông báo dễ hiểu, hỗ trợ editor, sinh tài liệu và giữ dữ liệu cấu hình nhất quán giữa các môi trường.
+Schemas and validation form the backbone of configuration DSLs because they catch errors early, produce clear messages, power editor tooling, generate documentation, and keep configuration data consistent across environments.
 
-## 1. Schema là gì?
+## 1. What Is a Schema?
 
-Schema là mô tả có cấu trúc về dữ liệu được phép xuất hiện. Một schema thường định nghĩa:
+A schema is a structured description of permitted data. A schema typically defines:
 
-- Tên và loại của object hoặc resource.
-- Các thuộc tính và kiểu dữ liệu.
-- Thuộc tính bắt buộc hay tùy chọn.
-- Giá trị mặc định.
-- Giới hạn và constraint.
-- Kiểu lồng nhau và collection.
-- Enum hoặc tập giá trị được phép.
-- Quan hệ tham chiếu giữa các object.
-- Quy tắc version và khả năng mở rộng.
+- Names and kinds of objects or resources.
+- Attributes and data types.
+- Required vs. optional attributes.
+- Default values.
+- Bounds and constraints.
+- Nested types and collections.
+- Enums or sets of permitted values.
+- Reference relationships between objects.
+- Versioning and extensibility rules.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ~~~text
 schema Service {
@@ -49,7 +49,7 @@ schema Service {
 }
 ~~~
 
-Schema này mô tả hình dạng dữ liệu của một Service. Một cấu hình cụ thể là một instance của schema:
+This schema describes the data shape of a `Service`. A concrete configuration is an instance of the schema:
 
 ~~~text
 Service {
@@ -60,37 +60,37 @@ Service {
 }
 ~~~
 
-### 1.1. Schema như một hợp đồng
+### 1.1. Schema as a Contract
 
-Schema là hợp đồng giữa người viết cấu hình và hệ thống đọc cấu hình. Người viết biết thuộc tính nào được phép dùng, còn compiler hoặc runtime biết dữ liệu nào có thể tin cậy sau khi validation thành công.
+A schema is a contract between configuration authors and the systems reading configuration. Authors know which attributes are permitted, while the compiler or runtime knows which data can be trusted once validation succeeds.
 
-Hợp đồng này có thể được dùng ở nhiều nơi:
+This contract can be shared across multiple places:
 
-- Parser và semantic analyzer.
-- CLI validation command.
-- IDE completion, hover và diagnostics.
-- Code generator.
-- Runtime configuration loader.
-- Documentation generator.
-- Schema registry và công cụ migration.
+- Parser and semantic analyzer.
+- CLI validation commands.
+- IDE completion, hover, and diagnostics.
+- Code generators.
+- Runtime configuration loaders.
+- Documentation generators.
+- Schema registries and migration tools.
 
-Nếu mỗi thành phần tự định nghĩa quy tắc riêng, cùng một cấu hình có thể hợp lệ trong IDE nhưng thất bại khi chạy. Một schema model dùng chung giúp giảm sự sai khác này.
+If each component defines its own rules independently, the same configuration might appear valid in the IDE yet fail at runtime. A single shared schema model eliminates this discrepancy.
 
-### 1.2. Schema khác cú pháp
+### 1.2. Schema vs. Syntax
 
-Cú pháp mô tả cách viết chương trình; schema mô tả dữ liệu và ràng buộc được phép.
+Syntax describes how a program is written; schema describes permitted data and constraints.
 
-Ví dụ, grammar có thể chấp nhận:
+For example, the grammar may accept:
 
 ~~~text
 replicas = "many"
 ~~~
 
-Vì đây là một assignment hợp lệ về mặt cú pháp. Nhưng nếu schema yêu cầu replicas là Integer, validation sẽ báo lỗi kiểu.
+Because it is syntactically a valid assignment. However, if the schema requires `replicas` to be an `Integer`, validation reports a type error.
 
-### 1.3. Schema khác dữ liệu
+### 1.3. Schema vs. Data
 
-Schema là mô tả; dữ liệu là giá trị cụ thể. Một schema có thể được áp dụng cho nhiều file cấu hình hoặc nhiều môi trường:
+Schema is the specification; data is the concrete values. One schema can govern multiple configuration files or multiple environments:
 
 ~~~text
 config/
@@ -99,13 +99,13 @@ config/
 └── service.prod.dsl
 ~~~
 
-Cả ba file có thể tuân theo cùng một schema Service, nhưng giá trị khác nhau.
+All three files can conform to the same `Service` schema while holding different values.
 
-## 2. Validation là gì?
+## 2. What Is Validation?
 
-Validation là quá trình kiểm tra dữ liệu đầu vào so với schema và các quy tắc nghiệp vụ. Kết quả thường là tập diagnostics, trạng thái hợp lệ và có thể là một cấu trúc dữ liệu đã được chuẩn hóa.
+Validation is the process of checking input data against the schema and domain rules. The output is typically a set of diagnostics, a validity status, and potentially a normalized data structure.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "catalog" {
@@ -114,18 +114,18 @@ service "catalog" {
 }
 ~~~
 
-Validator có thể phát hiện:
+The validator can detect:
 
 ~~~text
 error: replicas must be greater than or equal to 1
 error: region "moon-base" is not supported
 ~~~
 
-Validation không chỉ kiểm tra một giá trị riêng lẻ. Nó có thể kiểm tra quan hệ giữa nhiều thuộc tính, tham chiếu sang resource khác, uniqueness toàn project hoặc điều kiện phụ thuộc môi trường.
+Validation checks more than isolated values. It can verify relationships across attributes, references to other resources, project-wide uniqueness, or environment-dependent conditions.
 
-### 2.1. Validation và parsing
+### 2.1. Validation vs. Parsing
 
-Parsing kiểm tra cấu trúc văn bản có tuân theo grammar không và tạo AST. Validation kiểm tra AST hoặc dữ liệu đã parse có thỏa các quy tắc schema và miền không.
+Parsing checks whether text follows the grammar and constructs an AST. Validation checks whether the AST or parsed data satisfies schema and domain rules.
 
 ~~~text
 Source text
@@ -143,19 +143,19 @@ Schema validation
 Validated model
 ~~~
 
-Ví dụ, biểu thức gán thiếu giá trị có thể là lỗi cú pháp. Gán chuỗi vào trường Integer có thể parse được nhưng sai kiểu. Gán số 0 vào trường có minimum bằng 1 có thể đúng kiểu nhưng vi phạm constraint.
+For instance, an assignment missing a right-hand value is a syntax error. Assigning a string to an `Integer` field parses cleanly but fails type validation. Assigning `0` to a field with minimum `1` has the right type yet violates a constraint.
 
-### 2.2. Validation và execution
+### 2.2. Validation vs. Execution
 
-Validation thường xảy ra trước khi cấu hình được áp dụng. Một hệ thống có thể từ chối thực thi khi còn lỗi nghiêm trọng. Một số cảnh báo vẫn cho phép chạy nếu policy cho phép.
+Validation normally runs before configuration is applied. A system may refuse execution while severe errors remain. Warnings may still permit execution if policy allows.
 
-### 2.3. Validation không tự sửa dữ liệu
+### 2.3. Validation Does Not Silently Rewrite Data
 
-Validator nên báo vấn đề và có thể gợi ý cách sửa. Việc tự thay đổi giá trị là một thao tác riêng, thường gọi là normalization, migration hoặc autofix. Cần phân biệt rõ kiểm tra với ghi sửa.
+A validator should report issues and optionally suggest fixes. Modifying values is a separate operation, typically called normalization, migration, or autofix. Keep checking clearly separated from mutating.
 
-## 3. Các lớp validation
+## 3. Layers of Validation
 
-Một hệ thống DSL thường kiểm tra dữ liệu qua nhiều lớp. Mỗi lớp phát hiện một loại lỗi khác nhau.
+A DSL system typically validates data across multiple layers, each catching a different class of errors.
 
 ~~~text
 Raw source
@@ -182,48 +182,48 @@ Raw source
 7. Environment / runtime preflight
 ~~~
 
-Không phải DSL nào cũng có đủ các bước trên. Thứ tự cũng có thể thay đổi tùy cách compiler tổ chức pipeline.
+Not every DSL needs all steps above. Ordering may also vary depending on how the compiler structures its pipeline.
 
-### 3.1. Syntax validation
+### 3.1. Syntax Validation
 
-Kiểm tra token, dấu ngoặc, block, assignment và grammar.
+Checks tokens, braces, blocks, assignments, and grammar.
 
 ~~~text
 service "catalog" {
     replicas = 3
 ~~~
 
-Nếu thiếu dấu đóng block, parser có thể báo lỗi cú pháp.
+If a closing brace is missing, the parser reports a syntax error.
 
-### 3.2. Structural validation
+### 3.2. Structural Validation
 
-Kiểm tra object có đúng loại, field có được phép xuất hiện và cấu trúc lồng nhau có đúng không.
+Checks whether objects have valid kinds, fields are permitted in context, and nesting is valid.
 
-Ví dụ replicas không được đặt ở root nếu schema chỉ cho phép nó trong service.
+For example, `replicas` cannot appear at root if the schema permits it only inside `service`.
 
-### 3.3. Type validation
+### 3.3. Type Validation
 
-Kiểm tra kiểu của giá trị có tương thích với kiểu schema hay không.
+Checks whether value types are compatible with schema types.
 
 ~~~text
 replicas = "three"
 ~~~
 
-Nếu schema yêu cầu Integer, chuỗi three không hợp lệ.
+If the schema requires `Integer`, the string `"three"` is invalid.
 
-### 3.4. Constraint validation
+### 3.4. Constraint Validation
 
-Kiểm tra giới hạn như min/max, pattern, length, range, format hoặc tập giá trị.
+Checks bounds such as min/max, patterns, lengths, ranges, formats, or allowed value sets.
 
 ~~~text
 replicas = 0
 ~~~
 
-Giá trị có kiểu Integer nhưng có thể vi phạm minimum bằng 1.
+The value is of type `Integer` yet violates a minimum of `1`.
 
-### 3.5. Reference validation
+### 3.5. Reference Validation
 
-Kiểm tra tham chiếu đến resource, module, secret, network hoặc symbol khác có tồn tại và có thể truy cập không.
+Checks whether referenced resources, modules, secrets, networks, or other symbols exist and are accessible.
 
 ~~~text
 service "catalog" {
@@ -231,83 +231,83 @@ service "catalog" {
 }
 ~~~
 
-Nếu network.private không tồn tại hoặc không được export, validator phát diagnostic.
+If `network.private` does not exist or is not exported, the validator emits a diagnostic.
 
-### 3.6. Cross-field validation
+### 3.6. Cross-Field Validation
 
-Kiểm tra quan hệ giữa nhiều trường. Ví dụ, nếu tls bằng true, thuộc tính certificate phải được khai báo. Nếu mode bằng managed, người dùng không được đồng thời cung cấp manualAddress.
+Checks relationships across fields. For instance, if `tls` is `true`, a `certificate` attribute must be declared. If `mode` is `managed`, the user must not simultaneously supply `manualAddress`.
 
-### 3.7. Domain validation
+### 3.7. Domain Validation
 
-Kiểm tra quy tắc nghiệp vụ cụ thể của miền. Ví dụ, database replica count không thể lớn hơn giới hạn của service tier, hoặc một loại resource không được dùng trong region nhất định.
+Checks domain-specific business rules. For example, database replica count cannot exceed a service tier limit, or a resource type cannot be provisioned in a certain region.
 
-### 3.8. Environment validation
+### 3.8. Environment Validation
 
-Một số điều kiện chỉ có thể xác định trong môi trường thực tế: credential có quyền truy cập không, endpoint có reachable không, quota có đủ không. Những kiểm tra này thường thuộc preflight hoặc runtime validation, không nên trộn tất cả vào parser.
+Some conditions can only be verified in the live environment: whether credentials have permissions, endpoints are reachable, or quotas suffice. These checks belong in preflight or runtime validation rather than being mixed into the parser.
 
-## 4. Kiểu dữ liệu trong schema
+## 4. Data Types in Schemas
 
-Schema cần có hệ thống kiểu rõ ràng để validator biết giá trị nào được phép.
+Schemas need a clear type system so validators know which values are permitted.
 
-### 4.1. Primitive types
+### 4.1. Primitive Types
 
-Các kiểu cơ bản thường gồm:
+Common basic types include:
 
-| Kiểu | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| String | "catalog" | Văn bản |
-| Integer | 3 | Số nguyên |
-| Decimal | 12.50 | Số thập phân |
-| Boolean | true | Đúng hoặc sai |
-| Duration | 30s | Khoảng thời gian |
-| Size | 512MB | Kích thước |
-| Date | 2026-11-15 | Ngày |
-| Timestamp | 2026-11-15T10:00:00Z | Thời điểm |
-| Identifier | service.catalog | Định danh |
+| String | "catalog" | Text |
+| Integer | 3 | Whole number |
+| Decimal | 12.50 | Decimal number |
+| Boolean | true | True or false |
+| Duration | 30s | Time interval |
+| Size | 512MB | Capacity/size |
+| Date | 2026-11-15 | Calendar date |
+| Timestamp | 2026-11-15T10:00:00Z | Point in time |
+| Identifier | service.catalog | Identifier |
 
-Một DSL có thể có thêm kiểu miền như IPAddress, URL, ImageReference, Port, CPU hoặc Memory.
+A DSL may add domain types such as `IPAddress`, `URL`, `ImageReference`, `Port`, `CPU`, or `Memory`.
 
-### 4.2. Integer và Decimal
+### 4.2. Integer and Decimal
 
-Không nên tùy tiện chuyển Decimal sang Integer nếu việc đó làm mất phần thập phân. Nếu schema yêu cầu Integer, giá trị 3.5 cần bị từ chối hoặc chuyển đổi theo quy tắc tường minh.
+Do not arbitrarily convert `Decimal` to `Integer` if doing so truncates fractional parts. If the schema requires `Integer`, `3.5` should be rejected or converted only under explicit rules.
 
-Với giá trị tài chính, Decimal thường phù hợp hơn floating point nhị phân vì tránh một số sai số biểu diễn.
+For financial values, `Decimal` is usually more suitable than binary floating point to avoid representation inaccuracies.
 
 ### 4.3. Boolean
 
-Boolean nên phân biệt rõ true và false. Không nên tự coi chuỗi "false" là false nếu DSL không định nghĩa coercion như vậy.
+Booleans should clearly distinguish `true` and `false`. Do not automatically treat the string `"false"` as `false` unless the DSL defines such coercion.
 
-### 4.4. Kiểu có đơn vị
+### 4.4. Unit-Bearing Types
 
-Một kiểu như Duration có thể cho phép:
+A type like `Duration` may allow:
 
 ~~~text
 timeout = 30s
 retryDelay = 500ms
 ~~~
 
-Validator cần kiểm tra cú pháp đơn vị, giá trị âm, giới hạn và khả năng chuyển đổi. 30s và 30000ms có thể tương đương về giá trị nhưng vẫn cần chuẩn hóa về một representation thống nhất.
+Validators must check unit syntax, negative values, bounds, and conversion compatibility. `30s` and `30000ms` may be equivalent in value while needing normalization into a single canonical representation.
 
-### 4.5. Kiểu miền
+### 4.5. Domain Types
 
-Kiểu miền đóng gói quy tắc của một khái niệm:
+Domain types encapsulate concept-specific rules:
 
 ~~~text
 type Port = Integer where value >= 1 and value <= 65535
 type EmailAddress = String where matches(EMAIL_PATTERN)
 ~~~
 
-Kiểu miền giúp tái sử dụng validation và làm schema diễn đạt rõ ý nghĩa hơn kiểu primitive chung.
+Domain types make validations reusable and allow schemas to express intent more clearly than generic primitives.
 
-## 5. Required, optional và nullable
+## 5. Required, Optional, and Nullable
 
-Ba khái niệm này cần được phân biệt.
+These three concepts must be distinguished.
 
-- **Required:** thuộc tính phải xuất hiện.
-- **Optional:** thuộc tính có thể không xuất hiện.
-- **Nullable:** thuộc tính có thể xuất hiện với giá trị null.
+- **Required:** the attribute must appear.
+- **Optional:** the attribute may be omitted.
+- **Nullable:** the attribute may appear with the value `null`.
 
-Ví dụ:
+For example:
 
 ~~~text
 schema User {
@@ -317,45 +317,45 @@ schema User {
 }
 ~~~
 
-Ngữ nghĩa cụ thể của optional và nullable phụ thuộc DSL. Có thể có trường vừa optional vừa nullable.
+Exact semantics of optional and nullable depend on the DSL. A field can be both optional and nullable.
 
-### 5.1. Absent khác null
+### 5.1. Absent vs. Null
 
-Trong cấu hình dạng object:
+In an object configuration:
 
 ~~~json
 {}
 ~~~
 
-không có thuộc tính middleName.
+does not contain the `middleName` attribute.
 
 ~~~json
 { "middleName": null }
 ~~~
 
-có thuộc tính nhưng giá trị null.
+contains the attribute with value `null`.
 
-Validator cần biết schema cho phép trường hợp nào. Default thường được áp dụng khi field absent; có thể không áp dụng khi field explicit null.
+The validator needs to know which cases the schema allows. Defaults usually apply when a field is absent and may not apply when a field is explicitly `null`.
 
-### 5.2. Required có default
+### 5.2. Required with Default
 
-Một trường có default có thể không cần xuất hiện trong source:
+A field with a default may not need to appear in source:
 
 ~~~text
 enabled: Boolean default(true)
 ~~~
 
-Sau khi áp dụng default, validated model có thể chứa enabled bằng true dù source không khai báo.
+After applying defaults, the validated model can contain `enabled = true` even when omitted from source.
 
-Tuy nhiên, schema phải định nghĩa default có được materialize vào output hay chỉ là giá trị ngầm định khi đọc.
+However, the schema must define whether defaults are materialized into outputs or serve only as implicit values when reading.
 
-### 5.3. Optional field trong API
+### 5.3. Optional Fields in APIs
 
-Với cấu hình được truyền qua API, absent có thể nghĩa là giữ giá trị hiện tại, còn null có thể nghĩa là xóa giá trị. Hai trạng thái có tác động khác nhau và không nên bị gộp nếu API dựa vào chúng.
+For configurations passed through APIs, `absent` may mean keeping the current value while `null` means clearing it. These two states carry different effects and must not be merged when the API relies on the distinction.
 
-## 6. Object và nested schema
+## 6. Objects and Nested Schemas
 
-Schema thường mô tả object gồm nhiều thuộc tính.
+Schemas typically describe objects composed of multiple attributes.
 
 ~~~text
 schema Database {
@@ -370,7 +370,7 @@ schema StorageConfig {
 }
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~text
 database "orders" {
@@ -381,11 +381,11 @@ database "orders" {
 }
 ~~~
 
-Validator cần đi sâu vào object lồng nhau và gắn lỗi vào đúng vị trí của thuộc tính sai.
+The validator must descend into nested objects and attach errors to the exact location of the offending attribute.
 
-### 6.1. Nested object
+### 6.1. Nested Objects
 
-Nested object giúp nhóm các thuộc tính có quan hệ:
+Nested objects group related attributes:
 
 ~~~text
 service "api" {
@@ -396,23 +396,23 @@ service "api" {
 }
 ~~~
 
-Schema có thể yêu cầu resources là object có cpu và memory, mỗi trường có kiểu và constraint riêng.
+The schema can require `resources` to be an object containing `cpu` and `memory`, each with its own type and constraints.
 
-### 6.2. List
+### 6.2. Lists
 
 ~~~text
 ports = [8080, 8443]
 ~~~
 
-Schema có thể quy định:
+The schema can specify:
 
 ~~~text
 ports: List<Port> minItems(1) uniqueItems
 ~~~
 
-Validator kiểm tra từng phần tử, số lượng và tính duy nhất.
+The validator checks each element, item count, and uniqueness.
 
-### 6.3. Map
+### 6.3. Maps
 
 ~~~text
 labels = {
@@ -421,21 +421,21 @@ labels = {
 }
 ~~~
 
-Schema có thể quy định key là String và value cũng là String, hoặc có pattern cho key.
+The schema can require keys to be `String` and values to be `String`, or enforce a pattern on keys.
 
-### 6.4. Tuple
+### 6.4. Tuples
 
-Tuple có số phần tử và kiểu theo vị trí:
+Tuples have fixed element counts and positional types:
 
 ~~~text
 coordinates: Tuple<Decimal, Decimal>
 ~~~
 
-Khác với list đồng nhất, tuple có thể yêu cầu phần tử thứ nhất và thứ hai mang kiểu hoặc ý nghĩa khác nhau.
+Unlike homogeneous lists, tuples can require the first and second elements to carry distinct types or meanings.
 
-## 7. Enum và tập giá trị cho phép
+## 7. Enums and Allowed Value Sets
 
-Enum giới hạn một thuộc tính vào các giá trị đã biết.
+Enums restrict an attribute to a set of known values.
 
 ~~~text
 enum Environment {
@@ -449,31 +449,31 @@ schema Deployment {
 }
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~text
 environment = PRODUCTION
 ~~~
 
-Giá trị TESTING sẽ không hợp lệ nếu enum chưa định nghĩa thành viên đó.
+The value `TESTING` will be invalid if the enum does not define that member.
 
-### 7.1. Enum dạng string
+### 7.1. String-Backed Enums
 
-Một DSL có thể cho phép:
+A DSL may allow:
 
 ~~~text
 environment = "production"
 ~~~
 
-Schema phải xác định casing, alias và quy tắc phân biệt chữ hoa/thường.
+The schema must define casing, aliases, and case-sensitivity rules.
 
-### 7.2. Unknown enum value
+### 7.2. Unknown Enum Values
 
-Với dữ liệu đến từ hệ thống khác, có thể gặp giá trị enum mới hơn. Validator cần policy: reject, giữ raw value, ánh xạ sang UNKNOWN hoặc cảnh báo. Chọn cách nào phụ thuộc yêu cầu an toàn và khả năng tương thích.
+For data coming from external systems, newer enum values may appear. The validator needs a policy: reject, preserve the raw value, map to `UNKNOWN`, or warn. The choice depends on safety and compatibility requirements.
 
-### 7.3. Enum có metadata
+### 7.3. Enums with Metadata
 
-Enum member có thể có mô tả, alias hoặc trạng thái deprecated:
+Enum members can carry descriptions, aliases, or deprecation status:
 
 ~~~text
 enum Environment {
@@ -485,19 +485,19 @@ enum Environment {
 }
 ~~~
 
-Metadata này có thể hỗ trợ validation, completion và documentation.
+This metadata supports validation, completion, and documentation.
 
 ## 8. Constraints
 
-Constraint là điều kiện bổ sung mà giá trị phải thỏa ngoài kiểu dữ liệu.
+Constraints are additional conditions a value must satisfy beyond its data type.
 
-### 8.1. Minimum và maximum
+### 8.1. Minimum and Maximum
 
 ~~~text
 replicas: Integer min(1) max(100)
 ~~~
 
-Validator kiểm tra giá trị nằm trong khoảng cho phép.
+The validator verifies that the value falls within the permitted interval.
 
 ### 8.2. Length
 
@@ -505,7 +505,7 @@ Validator kiểm tra giá trị nằm trong khoảng cho phép.
 name: String minLength(1) maxLength(64)
 ~~~
 
-Length có thể được tính theo code point, grapheme cluster hoặc đơn vị khác. DSL nên quy định rõ nếu giới hạn này quan trọng với Unicode.
+Length may be measured in code points, grapheme clusters, or another unit. The DSL should specify clearly if length limits matter for Unicode.
 
 ### 8.3. Pattern
 
@@ -513,7 +513,7 @@ Length có thể được tính theo code point, grapheme cluster hoặc đơn v
 resourceName: String pattern("^[a-z][a-z0-9-]*$")
 ~~~
 
-Pattern thường dùng regular expression. Cần quy định regex dialect, xử lý Unicode và giới hạn độ phức tạp để tránh biểu thức gây backtracking quá mức.
+Patterns typically use regular expressions. Specify the regex dialect, Unicode handling, and complexity limits to guard against excessive backtracking.
 
 ### 8.4. Format
 
@@ -523,7 +523,7 @@ email: EmailAddress
 createdAt: Timestamp
 ~~~
 
-Format validator kiểm tra hình dạng dữ liệu. Một URL hợp lệ về cú pháp chưa chắc endpoint có thể truy cập; đó là một loại kiểm tra khác.
+Format validators check structural shape. A syntactically valid URL does not guarantee the endpoint is reachable; that is a separate check.
 
 ### 8.5. Unique
 
@@ -531,27 +531,27 @@ Format validator kiểm tra hình dạng dữ liệu. Một URL hợp lệ về 
 ports: List<Port> uniqueItems
 ~~~
 
-Constraint unique yêu cầu các phần tử không trùng theo quy tắc equality đã định nghĩa.
+The `unique` constraint requires elements not to repeat under a defined equality rule.
 
-### 8.6. Multiple-of
+### 8.6. Multiple-Of
 
 ~~~text
 memory: Size multipleOf(256MB)
 ~~~
 
-Constraint này có thể yêu cầu dung lượng là bội số của đơn vị cấp phát.
+This constraint can require capacities to be multiples of an allocation unit.
 
-### 8.7. Allowed và forbidden values
+### 8.7. Allowed and Forbidden Values
 
 ~~~text
 region: String allowed("asia-east1", "asia-southeast1")
 ~~~
 
-Có thể dùng forbidden hoặc not để loại trừ một tập giá trị. Cần tránh để constraint phủ định chồng chéo khó hiểu.
+`forbidden` or `not` can exclude specific value sets. Avoid overlapping negative constraints that become hard to reason about.
 
-## 9. Default values
+## 9. Default Values
 
-Default là giá trị được dùng khi người viết không cung cấp thuộc tính theo quy tắc schema.
+A default is the value used when the author does not supply an attribute according to schema rules.
 
 ~~~text
 schema Service {
@@ -561,37 +561,37 @@ schema Service {
 }
 ~~~
 
-### 9.1. Khi áp dụng default
+### 9.1. When Defaults Apply
 
-Default có thể được áp dụng khi parse object, trong bước schema normalization, khi tạo validated model hoặc khi runtime đọc cấu hình. Thời điểm áp dụng cần nhất quán vì nó ảnh hưởng diagnostics, serialization và cách phân biệt source với giá trị hiệu lực.
+Defaults may be applied during object parsing, schema normalization, validated model construction, or runtime reads. Timing must be consistent because it affects diagnostics, serialization, and distinguishing source values from effective values.
 
-### 9.2. Default tĩnh và default động
+### 9.2. Static vs. Dynamic Defaults
 
-Default tĩnh là giá trị cố định như 1 hoặc true. Default động có thể phụ thuộc môi trường hoặc biến khác.
+Static defaults are fixed values like `1` or `true`. Dynamic defaults may depend on the environment or other variables.
 
 ~~~text
 region: Region default(environment.defaultRegion)
 ~~~
 
-Default động cần được kiểm soát dependency và thời điểm đánh giá. Nếu nó phụ thuộc network hoặc secret store, validation có thể cần phân biệt phần tĩnh với preflight.
+Dynamic defaults must have controlled dependencies and evaluation timing. If they depend on networking or secret stores, validation may need to separate static checks from preflight checks.
 
-### 9.3. Default không thay thế constraint
+### 9.3. Defaults Do Not Bypass Constraints
 
-Nếu default của replicas là 0 nhưng constraint yêu cầu tối thiểu 1, schema tự mâu thuẫn. Schema compiler nên phát hiện lỗi thiết kế này.
+If `replicas` defaults to `0` while its constraint requires minimum `1`, the schema is self-contradictory. Schema compilers should catch this design error.
 
-### 9.4. Hiển thị giá trị hiệu lực
+### 9.4. Displaying Effective Values
 
-CLI có thể cung cấp lệnh inspect để hiển thị cấu hình sau khi áp dụng default:
+A CLI can provide an inspect command to show configuration after defaults are applied:
 
 ~~~bash
 dsl config show --effective project.dslproj
 ~~~
 
-Nên phân biệt giá trị được viết trong source với giá trị được suy ra từ default.
+Distinguish values written in source from values derived from defaults.
 
-## 10. Unknown fields và strictness
+## 10. Unknown Fields and Strictness
 
-Khi cấu hình chứa một thuộc tính không có trong schema, validator cần policy rõ ràng.
+When configuration contains an attribute absent from the schema, the validator needs a clear policy.
 
 ~~~text
 service "catalog" {
@@ -599,23 +599,23 @@ service "catalog" {
 }
 ~~~
 
-Nếu schema dùng replicas, thuộc tính replica có thể là lỗi đánh máy.
+If the schema defines `replicas`, the attribute `replica` may be a typo.
 
-### 10.1. Strict mode
+### 10.1. Strict Mode
 
-Trong strict mode, unknown field thường là error:
+In strict mode, unknown fields are typically errors:
 
 ~~~bash
 dsl check --strict project.dslproj
 ~~~
 
-### 10.2. Permissive mode
+### 10.2. Permissive Mode
 
-Trong một số DSL mở rộng, unknown field có thể được giữ lại hoặc bỏ qua để hỗ trợ plugin. Tuy nhiên, bỏ qua âm thầm dễ che lỗi chính tả.
+In extensible DSLs, unknown fields may be retained or ignored to support plugins. However, silently ignoring them easily masks typos.
 
-### 10.3. Extension namespace
+### 10.3. Extension Namespaces
 
-Một cách cân bằng là yêu cầu trường mở rộng có namespace rõ:
+A balanced approach requires extension fields to use an explicit namespace:
 
 ~~~text
 service "catalog" {
@@ -624,15 +624,15 @@ service "catalog" {
 }
 ~~~
 
-Schema có thể cho phép prefix x- hoặc namespace plugin đã đăng ký, trong khi vẫn reject typo ở thuộc tính chuẩn.
+Schemas can permit an `x-` prefix or registered plugin namespaces while still rejecting typos on standard attributes.
 
-### 10.4. Gợi ý tên gần đúng
+### 10.4. Suggesting Close Names
 
-Nếu gặp replica, validator có thể gợi ý replicas khi độ tương đồng cao. Gợi ý không nên tự sửa dữ liệu nếu người dùng chưa yêu cầu.
+When encountering `replica`, the validator can suggest `replicas` if similarity is high. Suggestions should not auto-edit data without user request.
 
-## 11. Reference và quan hệ giữa resource
+## 11. References and Relationships Between Resources
 
-Một cấu hình thường định nghĩa nhiều resource liên kết với nhau.
+Configurations often define multiple interconnected resources.
 
 ~~~text
 network "private" {
@@ -644,19 +644,19 @@ service "catalog" {
 }
 ~~~
 
-Validator cần kiểm tra resource được tham chiếu có tồn tại, có đúng loại, nằm trong scope nhìn thấy được, có quyền tham chiếu nếu DSL có access control và không tạo vòng phụ thuộc bị cấm.
+The validator must confirm that the referenced resource exists, has the right type, lies within visible scope, is authorized if the DSL enforces access control, and does not create forbidden dependency cycles.
 
-### 11.1. Name resolution
+### 11.1. Name Resolution
 
-Tên tham chiếu có thể là tên cục bộ, qualified name hoặc symbol được import. Validator nên dùng cùng cơ chế name resolution với các phần khác của compiler.
+Reference names can be local names, qualified names, or imported symbols. The validator should reuse the same name-resolution mechanism as the rest of the compiler.
 
-### 11.2. Type-safe reference
+### 11.2. Type-Safe References
 
-Nếu thuộc tính yêu cầu Network, tham chiếu đến Database phải bị từ chối dù resource đó tồn tại.
+If an attribute expects a `Network`, referencing a `Database` must be rejected even if that resource exists.
 
-### 11.3. Dependency graph
+### 11.3. Dependency Graphs
 
-Các reference có thể tạo đồ thị phụ thuộc:
+References can form a dependency graph:
 
 ~~~text
 service.catalog ---> network.private
@@ -664,17 +664,17 @@ service.catalog ---> secret.api-key
 database.orders ---> network.private
 ~~~
 
-Đồ thị giúp phát hiện tham chiếu thiếu, chu trình và thứ tự tạo resource.
+The graph helps detect missing references, cycles, and resource creation order.
 
-### 11.4. Circular reference
+### 11.4. Circular References
 
-Một số quan hệ vòng có thể hợp lệ, nhưng nhiều DSL không cho phép resource phụ thuộc trực tiếp hoặc gián tiếp vào chính nó. Validator cần xác định loại cạnh nào được phép tạo chu trình.
+Certain circular relationships may be valid, though most DSLs forbid a resource from depending directly or indirectly on itself. Validators must specify which edge types are permitted to form cycles.
 
-## 12. Cross-field validation
+## 12. Cross-Field Validation
 
-Một thuộc tính có thể hợp lệ khi đứng riêng nhưng không hợp lệ trong tổ hợp với thuộc tính khác.
+An attribute may be valid in isolation yet invalid in combination with another attribute.
 
-Ví dụ:
+For example:
 
 ~~~text
 database "orders" {
@@ -683,29 +683,29 @@ database "orders" {
 }
 ~~~
 
-Quy tắc có thể yêu cầu encryptionKey khi encryption bằng true.
+Rules may require `encryptionKey` whenever `encryption` is `true`.
 
-### 12.1. Required-if
+### 12.1. Required-If
 
 ~~~text
 if tls == true then certificate is required
 ~~~
 
-### 12.2. Mutually exclusive
+### 12.2. Mutually Exclusive
 
 ~~~text
 exactlyOne(publicEndpoint, privateEndpoint)
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 notBoth(manualAddress, automaticAddress)
 ~~~
 
-### 12.3. Dependent range
+### 12.3. Dependent Ranges
 
-Ví dụ maxReplicas phải lớn hơn hoặc bằng minReplicas.
+For instance, `maxReplicas` must be greater than or equal to `minReplicas`.
 
 ~~~text
 scaling {
@@ -714,9 +714,9 @@ scaling {
 }
 ~~~
 
-### 12.4. Validation ở cấp object
+### 12.4. Object-Level Validation
 
-Một object validator có thể nhận toàn bộ object thay vì chỉ một giá trị:
+An object validator can inspect the whole object rather than a single value:
 
 ~~~text
 validateScaling(config):
@@ -724,27 +724,27 @@ validateScaling(config):
     require config.maxReplicas >= config.minReplicas
 ~~~
 
-Diagnostics nên gắn với trường gây lỗi hoặc với cả hai trường liên quan.
+Diagnostics should attach to the offending field or both related fields.
 
-## 13. Domain validation
+## 13. Domain Validation
 
-Domain validation kiểm tra quy tắc đặc thù của miền mà kiểu và constraint tổng quát không diễn tả đủ.
+Domain validation enforces domain-specific rules that generic types and primitive constraints cannot adequately express.
 
-Ví dụ trong DSL triển khai dịch vụ:
+Examples in a service deployment DSL:
 
-- Một region không hỗ trợ loại instance được chọn.
-- Replicas vượt quota của subscription.
-- Một storage class không hỗ trợ encryption mode.
-- Hai resource yêu cầu cùng một địa chỉ IP.
-- Một policy không cho phép public endpoint ở production.
+- A region does not support the chosen instance type.
+- Replicas exceed the subscription quota.
+- A storage class does not support the encryption mode.
+- Two resources request the same IP address.
+- A policy forbids public endpoints in production.
 
-### 13.1. Tách quy tắc tĩnh và quy tắc môi trường
+### 13.1. Separating Static Rules from Environment Rules
 
-Quy tắc tĩnh có thể kiểm tra từ schema và project, chẳng hạn production không được bật debug. Quy tắc môi trường cần truy cập trạng thái bên ngoài, chẳng hạn quota còn lại.
+Static rules can be checked from the schema and project alone, such as prohibiting `debug` in production. Environment rules require querying external state, such as remaining quota.
 
-Nên tách validation tĩnh khỏi preflight có network để lệnh check vẫn nhanh và có thể chạy offline.
+Separate static validation from network-dependent preflight checks so `check` stays fast and runs offline.
 
-### 13.2. Policy theo môi trường
+### 13.2. Per-Environment Policies
 
 ~~~text
 policy production {
@@ -754,17 +754,17 @@ policy production {
 }
 ~~~
 
-Validator cần xác định environment nào đang được chọn và policy nào áp dụng.
+The validator must determine which environment is active and which policies apply.
 
-### 13.3. Policy conflict
+### 13.3. Policy Conflicts
 
-Nếu hai policy đưa ra yêu cầu mâu thuẫn, compiler hoặc policy engine nên phát lỗi cấu hình policy thay vì tùy tiện chọn một bên.
+If two policies impose contradictory requirements, the compiler or policy engine should report a policy configuration error rather than arbitrarily picking one side.
 
-## 14. Schema composition và reuse
+## 14. Schema Composition and Reuse
 
-Schema lớn thường được xây dựng từ các phần nhỏ có thể tái sử dụng.
+Large schemas are usually built from smaller reusable parts.
 
-### 14.1. Reusable schema
+### 14.1. Reusable Schemas
 
 ~~~text
 schema Metadata {
@@ -780,17 +780,17 @@ schema Service {
 
 ### 14.2. Composition
 
-Một schema có thể kết hợp nhiều schema:
+A schema can compose multiple schemas:
 
 ~~~text
 schema Deployable = Metadata + NetworkConfig + ResourceLimits
 ~~~
 
-Phép composition cần quy định xử lý field trùng tên, constraint xung đột và default khác nhau.
+Composition must specify how to handle duplicate field names, conflicting constraints, and differing defaults.
 
 ### 14.3. Inheritance
 
-Một DSL có thể hỗ trợ schema kế thừa:
+A DSL may support schema inheritance:
 
 ~~~text
 schema BaseService {
@@ -803,11 +803,11 @@ schema WebService extends BaseService {
 }
 ~~~
 
-Khi kế thừa, cần quy định subclass có được nới lỏng constraint của base hay không. Thường schema con không nên làm mất những bảo đảm mà consumer của schema cha dựa vào.
+When inheriting, specify whether subclasses may relax base constraints. Generally, child schemas should not weaken guarantees relied upon by consumers of the parent schema.
 
-### 14.4. Union và discriminated union
+### 14.4. Unions and Discriminated Unions
 
-Một thuộc tính có thể nhận một trong nhiều cấu trúc:
+An attribute may accept one of several structures:
 
 ~~~text
 storage =
@@ -815,17 +815,17 @@ storage =
   | CloudStorage { bucket = "catalog-data" }
 ~~~
 
-Discriminator như kind bằng local giúp validator xác định nhánh schema áp dụng.
+A discriminator such as `kind = local` helps the validator determine which schema branch applies.
 
-### 14.5. Composition conflict
+### 14.5. Composition Conflicts
 
-Nếu hai schema cùng khai báo timeout nhưng kiểu hoặc default khác nhau, cần báo conflict hoặc yêu cầu override tường minh. Không nên âm thầm dùng định nghĩa được nạp sau cùng.
+If two schemas both declare `timeout` with different types or defaults, report a conflict or require an explicit override. Never silently take whichever definition loaded last.
 
-## 15. Schema và JSON Schema
+## 15. Schemas and JSON Schema
 
-JSON Schema là định dạng phổ biến để mô tả và kiểm tra dữ liệu JSON. Một DSL cấu hình có thể dùng schema nội bộ rồi sinh JSON Schema để tích hợp với editor hoặc công cụ khác.
+JSON Schema is a widely used format for describing and validating JSON data. A configuration DSL can maintain an internal schema and generate JSON Schema to integrate with editors or external tools.
 
-Ví dụ JSON Schema:
+JSON Schema example:
 
 ~~~json
 {
@@ -851,27 +851,27 @@ Ví dụ JSON Schema:
 }
 ~~~
 
-### 15.1. Ánh xạ DSL schema sang JSON Schema
+### 15.1. Mapping DSL Schemas to JSON Schema
 
-Các khái niệm như object, required, type, enum, minimum và pattern thường có thể ánh xạ tương đối trực tiếp.
+Concepts like objects, `required`, types, `enum`, `minimum`, and `pattern` usually map fairly directly.
 
-Một số quy tắc miền phức tạp như tham chiếu resource, kiểm tra quota hoặc truy vấn môi trường có thể không biểu diễn đầy đủ trong JSON Schema. Khi đó cần validator riêng.
+Complex domain rules such as resource references, quota checks, or environment queries cannot be fully expressed in JSON Schema. A custom validator is required for those.
 
-### 15.2. Schema dialect
+### 15.2. Schema Dialects
 
-JSON Schema có nhiều dialect/version. Generator cần khai báo dialect đích và chỉ sinh keyword được hỗ trợ.
+JSON Schema has multiple dialects/versions. Generators must declare the target dialect and emit only supported keywords.
 
-### 15.3. additionalProperties
+### 15.3. `additionalProperties`
 
-Thiết lập này kiểm soát thuộc tính không được khai báo. false giúp phát hiện typo; schema mở có thể cho phép extension. Lựa chọn phụ thuộc thiết kế DSL.
+This setting controls undeclared properties. `false` catches typos; open schemas may allow extensions. The choice depends on DSL design.
 
-### 15.4. Default trong JSON Schema
+### 15.4. Defaults in JSON Schema
 
-Keyword default chủ yếu mô tả metadata; validator không nhất thiết tự điền giá trị. Nếu DSL cần materialize default, phải có bước normalization riêng.
+The `default` keyword is primarily descriptive metadata; validators do not automatically populate values. If the DSL needs materialized defaults, a separate normalization pass is required.
 
-## 16. Validation pipeline trong compiler
+## 16. Validation Pipeline in a Compiler
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~text
 Source files
@@ -904,37 +904,37 @@ Normalized validated model
 Code generation / execution
 ~~~
 
-### 16.1. Load schema
+### 16.1. Load Schema
 
-Schema có thể được tích hợp sẵn, import từ module hoặc tải từ package. Cần resolve version và dependency trước khi validation.
+Schemas may be built in, imported from modules, or fetched from packages. Resolve versions and dependencies before validating.
 
-### 16.2. Build model
+### 16.2. Build Model
 
-Parser tạo AST. Compiler có thể chuyển AST sang một model có kiểu rõ ràng để validator xử lý.
+The parser produces an AST. The compiler can transform the AST into a strongly typed model for the validator to inspect.
 
-### 16.3. Resolve references
+### 16.3. Resolve References
 
-Tên resource và symbol được phân giải thành identity cụ thể. Bước này cần thông tin về scope, module và visibility.
+Resource names and symbols resolve to concrete identities. This step needs scope, module, and visibility information.
 
-### 16.4. Type check
+### 16.4. Type Check
 
-Kiểm tra giá trị và expression có phù hợp kiểu thuộc tính. Có thể có type inference hoặc coercion nếu DSL cho phép.
+Check that values and expressions match attribute types. Type inference or coercion may occur if permitted by the DSL.
 
-### 16.5. Constraints và domain rules
+### 16.5. Constraints and Domain Rules
 
-Chạy các predicate, cross-field rules và policy.
+Run predicates, cross-field rules, and policies.
 
 ### 16.6. Normalization
 
-Áp dụng default, chuẩn hóa đơn vị, canonicalize tên hoặc tạo representation thống nhất. Cần giữ source provenance để diagnostics và tooling biết giá trị nào do người dùng viết, giá trị nào được sinh.
+Apply defaults, standardize units, canonicalize names, or build a uniform representation. Preserve source provenance so diagnostics and tooling know which values were authored vs. synthesized.
 
-### 16.7. Tạo validated model
+### 16.7. Produce Validated Model
 
-Chỉ khi các lỗi nghiêm trọng đã được xử lý, compiler mới tạo model được đánh dấu validated để các giai đoạn sau sử dụng. Không nên để code generator nhận object nửa hợp lệ mà không biết trạng thái.
+Only once severe errors are cleared should the compiler produce a model marked `validated` for downstream stages. Never pass half-valid objects to code generators without explicit status tracking.
 
-## 17. Diagnostics của validation
+## 17. Validation Diagnostics
 
-Một validator hữu ích cần chỉ rõ điều gì sai, ở đâu, vì sao sai và cách sửa.
+A helpful validator clearly states what is wrong, where, why, and how to fix it.
 
 ~~~text
 service.dsl:4:16: error DSL-SCHEMA-0012:
@@ -945,48 +945,48 @@ replicas must be at least 1; found 0
 Hint: set replicas to a positive integer.
 ~~~
 
-### 17.1. Thành phần của diagnostic
+### 17.1. Components of a Diagnostic
 
-Một diagnostic có thể gồm:
+A diagnostic may contain:
 
-- Code ổn định.
+- Stable code.
 - Severity.
 - Message.
 - Source range.
 - Related locations.
-- Hint hoặc documentation link.
-- Data bổ sung cho code action.
+- Hint or documentation link.
+- Additional payload for code actions.
 
 ### 17.2. Severity
 
-Thông thường:
+Common levels:
 
-- Error: cấu hình không thể được chấp nhận.
-- Warning: cấu hình có thể chạy nhưng có rủi ro hoặc dùng tính năng deprecated.
-- Information: thông tin hữu ích.
-- Hint: gợi ý cải thiện.
+- Error: configuration cannot be accepted.
+- Warning: configuration can run but carries risk or uses deprecated features.
+- Information: helpful informational note.
+- Hint: improvement suggestion.
 
-### 17.3. Mã lỗi ổn định
+### 17.3. Stable Error Codes
 
-Mã như DSL-SCHEMA-0012 giúp người dùng tìm tài liệu, lọc diagnostics và viết test. Không nên đổi mã tùy tiện nếu script hoặc editor phụ thuộc vào nó.
+Codes like `DSL-SCHEMA-0012` help users look up documentation, filter diagnostics, and write tests. Never change codes arbitrarily if scripts or editors rely on them.
 
-### 17.4. Source range
+### 17.4. Source Ranges
 
-Validator nên gắn lỗi với trường hoặc giá trị liên quan. Nếu lỗi là quan hệ giữa hai trường, có thể dùng primary location và related location để chỉ cả hai.
+Attach errors to the specific field or value involved. When an error spans two fields, use a primary location plus a related location pointing to both.
 
-### 17.5. Gợi ý sửa
+### 17.5. Fix Suggestions
 
-Hint nên cụ thể và không giả định dữ liệu mà validator không biết. Gợi ý replicas lớn hơn hoặc bằng 1 là rõ; tự chọn giá trị 3 có thể không phù hợp nghiệp vụ.
+Hints should be concrete without guessing unknown business data. Suggesting `replicas` must be at least `1` is clear; guessing `3` might not fit business requirements.
 
-### 17.6. Gom nhóm lỗi
+### 17.6. Error Grouping and Cascading Suppression
 
-Một lỗi có thể gây ra nhiều lỗi dây chuyền. Validator nên tránh phát hàng trăm diagnostics vô ích sau khi một schema hoặc reference gốc không resolve được.
+One error can trigger many cascading errors. Validators should avoid emitting hundreds of unhelpful diagnostics after a root schema or reference fails to resolve.
 
-## 18. Validation khi source chưa hoàn chỉnh
+## 18. Validation on Incomplete Source
 
-Trong editor, người dùng thường đang gõ dở. Validator cần phân biệt lỗi chắc chắn với lỗi tạm thời do source chưa hoàn chỉnh.
+In an editor, users are frequently mid-typing. Validators must distinguish definite errors from transient errors caused by incomplete source.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "catalog" {
@@ -994,49 +994,49 @@ service "catalog" {
 }
 ~~~
 
-Parser có thể tạo error node. Semantic analyzer không nên phát thêm nhiều lỗi kiểu giả định như replicas có unknown type nếu nguyên nhân là biểu thức chưa được nhập.
+The parser can emit an error node. The semantic analyzer should not emit extra speculative type errors like "`replicas` has unknown type" when the root cause is simply a missing expression.
 
-### 18.1. Error recovery
+### 18.1. Error Recovery
 
-Parser có thể tạo AST một phần và tiếp tục phân tích các vùng khác. Validator nên bỏ qua hoặc giảm severity cho những kiểm tra phụ thuộc node lỗi.
+Parsers can construct a partial AST and keep analyzing subsequent regions. Validators should skip or downgrade severity on checks depending on error nodes.
 
-### 18.2. Incomplete value
+### 18.2. Incomplete Values
 
-Nếu một trường đang có giá trị một phần, editor có thể hiển thị completion hoặc hint thay vì error cuối cùng.
+When a field has a partial value, the editor can surface completion or hints rather than a final validation error.
 
-### 18.3. Validation theo snapshot
+### 18.3. Snapshot-Scoped Validation
 
-Kết quả validation nên gắn với document/workspace version. Khi source thay đổi, diagnostics cũ cần được thay thế hoặc invalidated.
+Validation results should be tied to a document/workspace version. When source changes, stale diagnostics must be replaced or invalidated.
 
-## 19. Validation ở CLI và IDE
+## 19. Validation in CLI and IDE
 
-Schema và validator có thể phục vụ cả command line và editor.
+Schemas and validators can serve both the command line and editors.
 
-### 19.1. CLI validation
+### 19.1. CLI Validation
 
 ~~~bash
 dsl check project.dslproj
 ~~~
 
-CLI thường kiểm tra toàn project và trả exit code. Có thể hỗ trợ JSON hoặc SARIF cho CI.
+The CLI typically checks the entire project and returns an exit code. It may output JSON or SARIF for CI.
 
-### 19.2. IDE validation
+### 19.2. IDE Validation
 
-IDE thường kiểm tra file đang mở theo incremental update. Diagnostics xuất hiện ngay khi người dùng gõ.
+IDEs typically validate open files via incremental updates. Diagnostics appear as the user types.
 
-### 19.3. Dùng chung validation service
+### 19.3. Sharing Validation Services
 
-CLI và IDE nên dùng chung schema resolver, type checker và domain validator. Khác biệt chủ yếu nằm ở cách nhận input, thời điểm chạy và cách hiển thị kết quả.
+CLI and IDE should share the exact same schema resolver, type checker, and domain validator. Differences should be limited to input delivery, execution timing, and presentation.
 
-### 19.4. Full validation và incremental validation
+### 19.4. Full Validation vs. Incremental Validation
 
-Full validation kiểm tra toàn bộ project. Incremental validation chỉ tính lại phần bị ảnh hưởng bởi thay đổi, dựa trên dependency graph và snapshot.
+Full validation checks the whole project. Incremental validation recomputes only areas affected by edits using dependency graphs and snapshots.
 
-Kết quả incremental cần tương đương với full validation cho cùng source version.
+Incremental results must match full validation for the same source version.
 
-## 20. Validation và external dependencies
+## 20. Validation and External Dependencies
 
-Schema có thể phụ thuộc module hoặc package ngoài project.
+Schemas may depend on external modules or packages outside the project.
 
 ~~~text
 import cloud.compute.v2
@@ -1046,25 +1046,25 @@ service "catalog" {
 }
 ~~~
 
-Validator cần biết dependency đã được resolve chưa, version nào đang được sử dụng, schema package có tương thích với compiler không, symbol có được export không và package có đáng tin cậy theo policy không.
+The validator needs to know whether dependencies resolved, which version is active, whether the schema package is compiler-compatible, whether symbols are exported, and whether the package is trusted by policy.
 
-### 20.1. Lockfile
+### 20.1. Lockfiles
 
-Lockfile giúp cố định version dependency để validation có kết quả tái hiện.
+Lockfiles pin dependency versions so validation yields reproducible results.
 
-### 20.2. Offline validation
+### 20.2. Offline Validation
 
-Nếu dependency đã được cache, validator có thể chạy offline. Nếu thiếu schema package, cần báo rõ thay vì âm thầm bỏ qua rule.
+If dependencies are cached, the validator can run offline. If a schema package is missing, report it explicitly rather than silently skipping rules.
 
-### 20.3. Remote schema
+### 20.3. Remote Schemas
 
-Nếu schema được tải từ remote registry, cần cache, version pinning, timeout và xác minh nguồn. Không nên tải lại schema không kiểm soát trong mỗi lần gõ hoặc mỗi lần validate.
+If schemas are fetched from a remote registry, require caching, version pinning, timeouts, and source verification. Never re-download schemas uncontrollably on every keystroke or every validation run.
 
-## 21. Schema evolution và versioning
+## 21. Schema Evolution and Versioning
 
-Schema thay đổi theo thời gian khi DSL thêm thuộc tính hoặc thay đổi quy tắc. Cần có chính sách tương thích.
+Schemas evolve over time as DSLs add attributes or revise rules. Compatibility policies are essential.
 
-### 21.1. Thêm optional field
+### 21.1. Adding Optional Fields
 
 ~~~text
 schema Service {
@@ -1074,34 +1074,34 @@ schema Service {
 }
 ~~~
 
-Thêm trường tùy chọn thường dễ tương thích nếu reader mới chấp nhận cấu hình cũ thiếu description.
+Adding optional fields is usually backward compatible if newer readers accept older configs omitting `description`.
 
-### 21.2. Thêm required field
+### 21.2. Adding Required Fields
 
-Thêm trường bắt buộc có thể khiến cấu hình cũ không hợp lệ. Cần default có ý nghĩa, migration hoặc giai đoạn chuyển tiếp.
+Adding required fields can invalidate existing configurations. Meaningful defaults, migrations, or transition periods are needed.
 
-### 21.3. Đổi tên field
+### 21.3. Renaming Fields
 
-Đổi tên field có thể tương đương xóa field cũ và thêm field mới đối với dữ liệu đã lưu. Có thể cần alias hoặc migration.
+Renaming a field effectively deletes the old field and adds a new one for persisted data. Aliases or migrations may be required.
 
-### 21.4. Đổi kiểu
+### 21.4. Changing Types
 
-Đổi kiểu cần kiểm tra dữ liệu hiện có, khả năng chuyển đổi và semantics. Parse được không có nghĩa là diễn giải đúng.
+Changing types requires checking existing data, convertibility, and semantics. Parseability alone does not guarantee preserved meaning.
 
 ### 21.5. Deprecation
 
-Một field có thể được đánh dấu deprecated trước khi xóa:
+A field can be marked deprecated prior to removal:
 
 ~~~text
 @deprecated(since = "2.1", replacement = "replicas")
 instanceCount: Integer
 ~~~
 
-Validator có thể phát warning và tài liệu hóa thời điểm dự kiến loại bỏ.
+The validator can emit warnings and document the planned removal timeline.
 
-### 21.6. Schema version
+### 21.6. Schema Versions
 
-Có thể gắn version vào schema hoặc project:
+Schemas or projects can carry explicit version numbers:
 
 ~~~text
 schema Service version 2 {
@@ -1110,15 +1110,15 @@ schema Service version 2 {
 }
 ~~~
 
-Compiler cần xác định schema version nào được hỗ trợ và cách nâng cấp dữ liệu cũ.
+The compiler must know which schema versions are supported and how older data is upgraded.
 
-## 22. Schema migration và normalization
+## 22. Schema Migration and Normalization
 
-Migration chuyển dữ liệu từ schema cũ sang schema mới. Normalization chuyển dữ liệu hợp lệ sang representation chuẩn hóa.
+Migration converts data from an older schema to a newer schema. Normalization transforms valid data into a canonical representation.
 
 ### 22.1. Migration
 
-Ví dụ đổi instanceCount thành replicas:
+For example, renaming `instanceCount` to `replicas`:
 
 ~~~text
 migration Service_v1_to_v2 {
@@ -1126,87 +1126,87 @@ migration Service_v1_to_v2 {
 }
 ~~~
 
-Migration cần xác định xử lý khi cả hai trường cùng tồn tại hoặc dữ liệu cũ thiếu trường.
+Migrations must specify behavior when both fields appear or when legacy data lacks the field.
 
 ### 22.2. Normalization
 
-Ví dụ chuẩn hóa region về lowercase:
+For example, normalizing `region` to lowercase:
 
 ~~~text
 region = "ASIA-SOUTHEAST1"
 ~~~
 
-Validated model có thể lưu canonical value asia-southeast1 nếu DSL quy định case-insensitive. Cần giữ source mapping để editor vẫn trỏ được về giá trị gốc.
+The validated model can store canonical `asia-southeast1` if the DSL specifies case-insensitivity. Retain source mappings so editors still point back to the original text.
 
-### 22.3. Validation trước và sau migration
+### 22.3. Pre- and Post-Migration Validation
 
-Migration nên kiểm tra dữ liệu đầu vào theo schema cũ, chuyển đổi, rồi validate theo schema mới. Nếu có bản ghi không thể chuyển đổi, cần báo và có chính sách tiếp tục/dừng.
+Migrations should validate input against the old schema, transform it, and then validate against the new schema. If any record cannot be migrated, report it under an explicit continue/abort policy.
 
-### 22.4. Không âm thầm sửa lỗi
+### 22.4. Never Silently Fix Errors
 
-Normalization không nên biến dữ liệu sai thành dữ liệu khác mà không có quy tắc được công bố. Tự động trim chuỗi hoặc đổi đơn vị có thể làm mất ý nghĩa nếu không được schema cho phép.
+Normalization should not rewrite invalid data into different data without a published rule. Automatically trimming strings or changing units can silently alter meaning unless authorized by schema.
 
-## 23. Validation và security
+## 23. Validation and Security
 
-Configuration có thể điều khiển tài nguyên, quyền truy cập, network, secret và process. Validation là một lớp bảo vệ nhưng không thay thế authorization hoặc runtime security.
+Configuration can govern resources, access permissions, networking, secrets, and processes. Validation is an important defense layer, though it does not replace authorization or runtime security.
 
-### 23.1. Path traversal
+### 23.1. Path Traversal
 
 ~~~text
 output = "../../sensitive"
 ~~~
 
-Nếu command chỉ được phép ghi trong project root, cần resolve canonical path và kiểm tra boundary trước khi ghi. Kiểm tra chuỗi ../ đơn giản có thể không đủ khi có symlink.
+If a command may write only inside the project root, resolve canonical paths and check boundaries before writing. Simple checks for `../` substrings can fail when symlinks exist.
 
-### 23.2. URL và network target
+### 23.2. URLs and Network Targets
 
-Kiểm tra URL syntax không đảm bảo endpoint an toàn. Nếu DSL cho phép gọi URL, cần policy về scheme, host, redirect và network boundary ở lớp thực thi.
+Syntax-checking a URL does not guarantee an endpoint is safe. If the DSL fetches URLs, enforce scheme, host, redirect, and network boundary policies at execution time.
 
-### 23.3. Secret values
+### 23.3. Secret Values
 
 ~~~text
 apiKey: Secret required
 ~~~
 
-Validator không nên in raw secret trong diagnostic, log hoặc normalized config output. Có thể hiển thị trạng thái đã khai báo/thiếu mà không tiết lộ giá trị.
+Validators must never print raw secrets in diagnostics, logs, or normalized config output. Report declared/missing status without disclosing values.
 
-### 23.4. Regex và expression constraints
+### 23.4. Regex and Expression Constraints
 
-Nếu schema cho phép biểu thức validation do người dùng cung cấp, cần giới hạn thời gian, độ phức tạp và quyền thực thi để tránh denial of service hoặc thực thi mã không mong muốn.
+If schemas allow user-supplied validation expressions, bound execution time, complexity, and privileges to prevent denial of service or unintended code execution.
 
-### 23.5. Resource limits
+### 23.5. Resource Limits
 
-Schema validation cũng cần giới hạn kích thước file, độ sâu object, số lượng phần tử và độ dài chuỗi nếu dữ liệu đến từ nguồn không tin cậy.
+Schema validation should also cap file size, object depth, element counts, and string lengths when validating untrusted inputs.
 
-## 24. Hiệu năng validation
+## 24. Validation Performance
 
-Project lớn có thể có hàng nghìn resource và nhiều dependency. Validation cần hiệu quả mà vẫn giữ kết quả chính xác.
+Large projects may contain thousands of resources and complex dependencies. Validation must stay fast while preserving accuracy.
 
-### 24.1. Validate theo tầng
+### 24.1. Tiered Validation
 
-Chạy các kiểm tra rẻ trước như syntax, field existence và primitive type. Những kiểm tra tốn kém như network preflight chỉ chạy khi cần hoặc theo command riêng.
+Run cheap checks first—syntax, field presence, and primitive types. Run expensive checks like network preflight only when requested or via dedicated commands.
 
-### 24.2. Cache schema
+### 24.2. Schema Caching
 
-Schema package đã resolve có thể được cache theo version và content hash.
+Resolved schema packages can be cached by version and content hash.
 
-### 24.3. Cache kết quả
+### 24.3. Result Caching
 
-Kết quả validation có thể được cache theo input hash, schema version, dependency graph và policy config. Cache key thiếu một dependency sẽ gây stale result.
+Validation results can be cached by input hash, schema version, dependency graph, and policy configuration. Missing any dependency in the cache key causes stale results.
 
-### 24.4. Incremental validation
+### 24.4. Incremental Validation
 
-Khi một field thay đổi, chỉ những rule phụ thuộc vào field đó và các resource liên quan cần được tính lại. Cần theo dõi dependency giữa giá trị và validation rule.
+When one field changes, recompute only rules depending on that field and related resources. Track dependencies between values and validation rules.
 
-### 24.5. Giới hạn diagnostics
+### 24.5. Diagnostic Caps
 
-Một lỗi gốc có thể gây ra nhiều lỗi dây chuyền. Có thể giới hạn số diagnostics, nhưng cần thông báo rằng kết quả đã bị cắt và không được coi là validation đầy đủ.
+One root error can trigger many downstream errors. You may cap total diagnostics, provided the output warns that results were truncated and validation is incomplete.
 
-## 25. Kiểm thử schema và validator
+## 25. Testing Schemas and Validators
 
-Schema và validation cần được kiểm thử bằng cả dữ liệu hợp lệ và không hợp lệ.
+Schemas and validation must be tested with both valid and invalid inputs.
 
-### 25.1. Positive cases
+### 25.1. Positive Cases
 
 ~~~text
 service "catalog" {
@@ -1215,9 +1215,9 @@ service "catalog" {
 }
 ~~~
 
-Các cấu hình đúng schema phải được chấp nhận.
+Schema-compliant configurations must be accepted.
 
-### 25.2. Negative cases
+### 25.2. Negative Cases
 
 ~~~text
 service "catalog" {
@@ -1226,40 +1226,40 @@ service "catalog" {
 }
 ~~~
 
-Kiểm tra sai kiểu, thiếu trường, unknown field và constraint.
+Test type errors, missing fields, unknown fields, and constraints.
 
-### 25.3. Boundary tests
+### 25.3. Boundary Tests
 
-Nếu replicas có range 1..100, cần thử:
+If `replicas` has range `1..100`, test:
 
-- 0: dưới min.
-- 1: đúng min.
-- 100: đúng max.
-- 101: vượt max.
+- `0`: below minimum.
+- `1`: exact minimum.
+- `100`: exact maximum.
+- `101`: above maximum.
 
-### 25.4. Cross-field tests
+### 25.4. Cross-Field Tests
 
-Kiểm tra các tổ hợp field, không chỉ từng field riêng. Ví dụ TLS bật nhưng thiếu certificate; minReplicas lớn hơn maxReplicas.
+Test field combinations, not just individual fields—such as TLS enabled without a certificate, or `minReplicas` exceeding `maxReplicas`.
 
-### 25.5. Reference tests
+### 25.5. Reference Tests
 
-Kiểm tra reference tồn tại, sai loại, không visible, bị cycle và dependency chưa resolve.
+Test valid references, wrong-type references, invisible references, cyclic references, and unresolved dependencies.
 
-### 25.6. Property-based tests
+### 25.6. Property-Based Tests
 
-Có thể sinh nhiều dữ liệu ngẫu nhiên theo schema và xác nhận validator chấp nhận dữ liệu hợp lệ, từ chối dữ liệu vi phạm invariant.
+Generate randomized inputs matching the schema and verify the validator accepts valid inputs and rejects invariant violations.
 
-### 25.7. Snapshot diagnostics
+### 25.7. Diagnostic Snapshots
 
-Snapshot test có thể giữ output diagnostics để phát hiện thay đổi không chủ ý về message, code và source range. Khi cập nhật snapshot, cần hiểu thay đổi trước khi chấp nhận.
+Snapshot tests capture diagnostic outputs to detect unintended regressions in messages, error codes, and source ranges. Understand every change before updating snapshots.
 
-### 25.8. Compatibility tests
+### 25.8. Compatibility Tests
 
-Kiểm tra schema version mới với các fixture cấu hình cũ để bảo đảm migration và backward compatibility theo policy.
+Test new schema versions against legacy configuration fixtures to confirm migrations and backward compatibility adhere to policy.
 
-## 26. Ví dụ tổng hợp: schema cho service
+## 26. Comprehensive Example: Service Schema
 
-Giả sử DSL định nghĩa schema:
+Suppose a DSL defines the schema:
 
 ~~~text
 enum Region {
@@ -1282,7 +1282,7 @@ schema Service {
 }
 ~~~
 
-Cấu hình hợp lệ:
+Valid configuration:
 
 ~~~text
 service "catalog" {
@@ -1297,7 +1297,7 @@ service "catalog" {
 }
 ~~~
 
-Cấu hình sai:
+Invalid configuration:
 
 ~~~text
 service "Catalog API" {
@@ -1312,11 +1312,11 @@ service "Catalog API" {
 }
 ~~~
 
-Validator có thể phát hiện tên không khớp pattern, replicas nhỏ hơn minimum, enum region không tồn tại, image reference sai format, CPU nhỏ hơn minimum và memory nhỏ hơn minimum.
+The validator detects the pattern mismatch on `name`, `replicas` below minimum, non-existent `region` enum value, malformed image reference, `cpu` below minimum, and `memory` below minimum.
 
-Nếu resources là object bắt buộc, việc thiếu block này cũng là lỗi. Sau validation, compiler có thể áp dụng default cho enabled và replicas nếu source không khai báo.
+Because `resources` is a required object, omitting that block is also an error. After validation, the compiler can apply defaults for `enabled` and `replicas` if omitted in source.
 
-## 27. Ví dụ schema cho database
+## 27. Example Schema for a Database
 
 ~~~text
 enum DatabaseEngine {
@@ -1339,7 +1339,7 @@ validate Database {
 }
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~text
 database "orders" {
@@ -1349,11 +1349,11 @@ database "orders" {
 }
 ~~~
 
-Schema validator kiểm tra kiểu và range. Domain validator kiểm tra version có được hỗ trợ và policy production có được tuân thủ. encrypted và backupRetentionDays có thể nhận default.
+The schema validator checks types and ranges. The domain validator verifies the version is supported and production policy is satisfied. `encrypted` and `backupRetentionDays` receive their defaults.
 
-## 28. Kết quả validation và validated model
+## 28. Validation Results and Validated Models
 
-Một kiến trúc tốt có thể biểu diễn kết quả validation riêng với AST nguồn:
+A clean architecture separates validation results from the source AST:
 
 ~~~text
 ValidationResult {
@@ -1363,7 +1363,7 @@ ValidationResult {
 }
 ~~~
 
-Khi không có error, ValidatedModel chứa giá trị đã resolve và chuẩn hóa. Ví dụ:
+When no errors occur, `ValidatedModel` holds resolved and normalized values. For example:
 
 ~~~text
 Source:
@@ -1377,99 +1377,99 @@ Validated model:
 
 ### 28.1. Provenance
 
-Mỗi giá trị trong validated model có thể lưu nguồn gốc: được viết trực tiếp, lấy từ default, sinh bởi migration hay suy ra từ expression. Provenance giúp diagnostics và công cụ inspect giải thích vì sao giá trị hiệu lực có được.
+Each value in the validated model can retain its provenance: authored directly, derived from a default, migrated, or computed from an expression. Provenance enables diagnostics and inspection tools to explain effective values.
 
-### 28.2. Không dùng model invalid như model hợp lệ
+### 28.2. Never Treat Invalid Models as Valid
 
-Nếu validation thất bại, downstream stage cần biết trạng thái. Code generator không nên giả định mọi thuộc tính đã có giá trị hoặc mọi reference đã resolve.
+If validation fails, downstream stages must know the status. Code generators should never assume all attributes are populated or all references are resolved.
 
-### 28.3. Partial result
+### 28.3. Partial Results
 
-Editor có thể cần partial semantic model để tiếp tục completion và hover dù file có lỗi. Partial result cần được đánh dấu rõ, khác với validated model dùng cho execution.
+Editors may need a partial semantic model to provide completion and hover even while files contain errors. Mark partial results explicitly to distinguish them from validated models used for execution.
 
-## 29. Tích hợp schema với editor
+## 29. Integrating Schemas with Editors
 
-Schema có thể cung cấp dữ liệu cho trải nghiệm soạn thảo:
+Schemas power rich authoring experiences:
 
-- Completion đề xuất field hợp lệ trong context.
-- Hover hiển thị type, default và description.
-- Diagnostics báo field lạ hoặc giá trị sai.
-- Go to definition mở nơi khai báo schema.
-- Rename cập nhật reference theo symbol identity.
-- Documentation generator tạo reference guide.
+- Completion suggesting valid fields in context.
+- Hover showing types, defaults, and descriptions.
+- Diagnostics flagging unknown fields or invalid values.
+- Go to definition jumping to schema declarations.
+- Rename updating references by symbol identity.
+- Documentation generators producing reference guides.
 
-### 29.1. Completion theo schema
+### 29.1. Schema-Driven Completion
 
-Trong một block service rỗng, editor có thể đề xuất name, replicas, region, image và resources, đồng thời loại bỏ field đã khai báo nếu schema không cho phép lặp.
+Inside an empty `service` block, the editor can suggest `name`, `replicas`, `region`, `image`, and `resources`, while excluding already-declared fields if the schema forbids duplicates.
 
-### 29.2. Hover metadata
+### 29.2. Hover Metadata
 
-Hover trên replicas có thể hiển thị kiểu Integer, default 1, range 1..50 và mô tả.
+Hovering over `replicas` can display type `Integer`, default `1`, range `1..50`, and description.
 
-### 29.3. Diagnostics nhất quán
+### 29.3. Consistent Diagnostics
 
-IDE và CLI nên dùng chung validation code và error code để cùng một cấu hình không có kết quả mâu thuẫn.
+IDEs and CLIs should share validation and error codes so the same configuration never yields conflicting outcomes.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-**Đồng nhất parsing với validation.** Một cấu trúc parse được vẫn có thể sai kiểu hoặc vi phạm rule.
+**Equating parsing with validation.** A syntactically valid structure can still fail type checking or domain rules.
 
-**Chỉ kiểm tra kiểu primitive.** Cấu hình còn có constraint, reference, cross-field rule và semantics miền.
+**Checking only primitive types.** Configurations also involve constraints, references, cross-field rules, and domain semantics.
 
-**Nhầm absent với null.** Hai trạng thái có thể có ý nghĩa khác nhau và ảnh hưởng default.
+**Confusing absent with null.** Those two states can carry distinct meanings and affect defaults.
 
-**Cho phép unknown field mà không policy rõ.** Điều này có thể che typo và làm cấu hình sai được chấp nhận.
+**Permitting unknown fields without policy.** This hides typos and allows broken configurations through.
 
-**Áp dụng default không nhất quán.** CLI, IDE và runtime có thể diễn giải cùng cấu hình theo cách khác nhau.
+**Applying defaults inconsistently.** CLI, IDE, and runtime may interpret the same configuration differently.
 
-**Dùng validation tĩnh để khẳng định trạng thái bên ngoài.** URL đúng format không có nghĩa service đang reachable hoặc người dùng có quyền.
+**Using static validation to assert external state.** A well-formed URL does not prove the service is reachable or the user has access.
 
-**Không gắn diagnostic với source range.** Người dùng khó tìm đúng trường gây lỗi.
+**Failing to attach diagnostics to source ranges.** Users struggle to locate the offending field.
 
-**Phát quá nhiều lỗi dây chuyền.** Một reference không resolve có thể tạo nhiều lỗi phụ không hữu ích.
+**Emitting excessive cascading errors.** A single unresolved reference can flood users with unhelpful secondary errors.
 
-**Tải schema từ xa không kiểm soát.** Build có thể chậm hoặc cho kết quả khác nhau theo thời điểm.
+**Fetching remote schemas without control.** Builds slow down or yield varying results over time.
 
-**Không quản lý schema version.** Cấu hình cũ có thể bị đọc bằng quy tắc mới mà không có migration.
+**Ignoring schema versioning.** Legacy configurations may be parsed under new rules without migrations.
 
-**Tự sửa dữ liệu trong validation.** Việc thay đổi giá trị cần là normalization hoặc migration được định nghĩa riêng.
+**Mutating data inside validation.** Value changes belong in explicit normalization or migration steps.
 
-**Cho code generation dùng dữ liệu chưa validated mà không có trạng thái.** Backend có thể tạo artifact sai hoặc gặp lỗi khó hiểu.
+**Feeding unvalidated data to code generation without status tracking.** Backends may generate broken artifacts or fail obscurely.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- Schema mô tả cấu trúc, kiểu, thuộc tính, default và constraint của dữ liệu cấu hình.
-- Validation kiểm tra dữ liệu có tuân theo schema và quy tắc miền hay không.
-- Parsing kiểm tra grammar; validation kiểm tra cấu trúc, kiểu, constraint, reference và semantics.
-- Primitive type, domain type, collection, enum và nested object giúp mô hình hóa dữ liệu rõ ràng.
-- Required, optional, nullable, absent và default cần có semantics tường minh.
-- Constraint có thể kiểm tra range, length, pattern, format, uniqueness và allowed values.
-- Cross-field và domain validation kiểm tra quan hệ giữa nhiều thuộc tính hoặc resource.
-- Reference validation cần name resolution, visibility và dependency graph.
-- Validation pipeline nên tách các bước tĩnh với preflight cần môi trường hoặc network.
-- Diagnostics cần code ổn định, severity, message, source range và hint hữu ích.
-- CLI và IDE nên dùng chung schema resolver và validation service.
-- Schema versioning, migration và deprecation giúp cấu hình tiến hóa có kiểm soát.
-- Validated model cần phân biệt với AST nguồn và partial model của editor.
-- Validation là một lớp bảo vệ; security và authorization vẫn cần được kiểm tra ở nơi thực thi.
+- Schemas describe the structure, types, attributes, defaults, and constraints of configuration data.
+- Validation verifies whether data conforms to the schema and domain rules.
+- Parsing checks grammar; validation checks structure, types, constraints, references, and semantics.
+- Primitive types, domain types, collections, enums, and nested objects model data clearly.
+- Required, optional, nullable, absent, and default require explicit semantics.
+- Constraints verify ranges, lengths, patterns, formats, uniqueness, and allowed values.
+- Cross-field and domain validation enforce relationships across attributes or resources.
+- Reference validation requires name resolution, visibility checks, and dependency graphs.
+- Validation pipelines should separate static checks from environment- or network-dependent preflight checks.
+- Diagnostics need stable codes, severities, messages, source ranges, and helpful hints.
+- CLIs and IDEs should share the same schema resolver and validation service.
+- Schema versioning, migrations, and deprecation allow controlled evolution.
+- Validated models should be kept distinct from source ASTs and editor partial models.
+- Validation is a defensive layer; security and authorization must still be enforced at execution time.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. Schema là gì và nó đóng vai trò hợp đồng như thế nào trong DSL cấu hình?
-2. Phân biệt schema, dữ liệu, grammar và validation.
-3. Vì sao một chương trình có thể parse thành công nhưng validation thất bại?
-4. Phân biệt syntax, structural, type, constraint, reference và domain validation.
-5. Required, optional và nullable khác nhau như thế nào?
-6. Absent và explicit null có thể ảnh hưởng default ra sao?
-7. Nêu ví dụ về constraint range, pattern, uniqueness và allowed values.
-8. Cross-field validation kiểm tra những quan hệ nào?
-9. Vì sao reference validation cần symbol resolution và dependency graph?
-10. Strict mode và permissive mode xử lý unknown fields khác nhau ra sao?
-11. JSON Schema có thể biểu diễn loại rule nào và loại rule nào cần validator riêng?
-12. Một validation pipeline điển hình gồm những bước nào?
-13. Vì sao IDE cần partial validation khi source chưa hoàn chỉnh?
-14. Làm thế nào để CLI và IDE cho kết quả validation nhất quán?
-15. Schema migration và normalization khác nhau như thế nào?
-16. Vì sao validator không nên tự ý sửa dữ liệu?
-17. Những rủi ro bảo mật nào liên quan đến path, URL, secret và expression constraints?
-18. Hãy thiết kế schema và cross-field rules cho một service có TLS, replicas, region và certificate.
+1. What is a schema and how does it serve as a contract in a configuration DSL?
+2. Distinguish schema, data, grammar, and validation.
+3. Why can a program parse successfully yet fail validation?
+4. Distinguish syntax, structural, type, constraint, reference, and domain validation.
+5. How do required, optional, and nullable differ?
+6. How do absent and explicit `null` affect default values?
+7. Give examples of range, pattern, uniqueness, and allowed-value constraints.
+8. Which relationships does cross-field validation inspect?
+9. Why does reference validation require symbol resolution and dependency graphs?
+10. How do strict mode and permissive mode handle unknown fields differently?
+11. Which rules can JSON Schema express, and which require a custom validator?
+12. What steps make up a typical validation pipeline?
+13. Why do IDEs need partial validation on incomplete source?
+14. How do you ensure consistent validation outcomes between CLI and IDE?
+15. How do schema migration and normalization differ?
+16. Why should validators never silently mutate input data?
+17. What security risks relate to paths, URLs, secrets, and expression constraints?
+18. Design a schema and cross-field rules for a service with TLS, replicas, region, and a certificate.

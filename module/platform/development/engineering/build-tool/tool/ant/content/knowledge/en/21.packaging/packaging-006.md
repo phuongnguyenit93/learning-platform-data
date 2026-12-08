@@ -1,14 +1,14 @@
-# Gộp thư viện vào JAR và xử lý tài nguyên trùng, service descriptor, chữ ký
+# Merging Libraries into a JAR and Handling Duplicate Resources, Service Descriptors, and Signatures
 
-Một ứng dụng Java có thể phụ thuộc vào nhiều thư viện JAR. Khi phát hành, đôi khi cần gom class của ứng dụng và class của các dependency vào một file duy nhất, thường gọi là **fat JAR** hoặc **uber JAR**. Người dùng khi đó có thể chạy ứng dụng bằng một artifact thay vì phải tự chuẩn bị cả thư mục thư viện.
+A Java application may depend on many JAR libraries. When releasing, it is sometimes desirable to combine application classes and dependency classes into a single file, commonly called a **fat JAR** or **uber JAR**. Users can then run the application with a single artifact instead of preparing an entire directory of libraries.
 
-Việc gộp JAR không chỉ là giải nén mọi dependency rồi nén lại. Các JAR có thể chứa file trùng tên, cấu hình cần hợp nhất, service descriptor cần nối nội dung, manifest riêng và metadata chữ ký. Nếu xử lý không đúng, ứng dụng có thể mất provider của `ServiceLoader`, nạp nhầm resource, không khởi động được hoặc báo lỗi chữ ký.
+Merging JARs is not simply extracting every dependency and recompressing them. JARs may contain identically named files, configurations that need merging, service descriptors requiring concatenation, individual manifests, and signature metadata. If handled improperly, the application may lose `ServiceLoader` providers, load the wrong resource, fail to start, or throw signature errors.
 
-Apache Ant cung cấp task `<jar>`, `<zipgroupfileset>`, `<unzip>`, `<copy>` và `<concat>` để xây dựng quy trình đóng gói. Với những quy tắc đặc thù, cần bổ sung task hoặc script xử lý resource trước khi tạo archive cuối cùng.
+Apache Ant provides `<jar>`, `<zipgroupfileset>`, `<unzip>`, `<copy>`, and `<concat>` tasks to build packaging pipelines. For specialized rules, additional tasks or scripts are needed to process resources before creating the final archive.
 
-## 1. Fat JAR hoạt động như thế nào?
+## 1. How Does a Fat JAR Work?
 
-Thông thường, một ứng dụng được phân phối theo cấu trúc:
+Normally, an application is distributed with this layout:
 
 ```text
 app/
@@ -19,7 +19,7 @@ app/
     └── logging.jar
 ```
 
-JVM cần cả `app.jar` và các thư viện trong classpath. Với fat JAR, nội dung của những thư viện cần thiết được đưa vào cùng archive:
+The JVM requires both `app.jar` and the libraries on the classpath. With a fat JAR, the contents of the necessary libraries are combined into the same archive:
 
 ```text
 app-all.jar
@@ -29,31 +29,31 @@ app-all.jar
 └── org/example/logging/Logger.class
 ```
 
-Khi chạy bằng `java -jar app-all.jar`, JVM tìm lớp chính qua manifest và các class/dependency đều nằm trong cùng archive.
+When run with `java -jar app-all.jar`, the JVM locates the main class via the manifest and all application/dependency classes reside within the same archive.
 
-Fat JAR phù hợp với ứng dụng cần phân phối đơn giản, chạy trong container hoặc triển khai qua một bước CI/CD. Tuy nhiên, không phải thư viện nào cũng có thể ghép một cách an toàn. Một số thư viện phụ thuộc vào resource, service provider, native library, package sealing hoặc metadata riêng.
+A fat JAR suits applications requiring simple distribution, running in containers, or deploying via a single CI/CD step. However, not every library can be safely merged. Some libraries rely on resources, service providers, native libraries, package sealing, or specific metadata.
 
-## 2. Những loại nội dung có thể xuất hiện trong dependency JAR
+## 2. Types of Contents That Can Appear in Dependency JARs
 
-Một JAR không chỉ có file `.class`. Khi giải nén, có thể gặp:
+A JAR contains more than `.class` files. When extracted, you may encounter:
 
-| Nội dung | Ví dụ | Cách xử lý khi gộp |
+| Content | Example | How to Handle When Merging |
 |---|---|---|
-| Class | `com/example/Codec.class` | Giữ class; phát hiện xung đột tên class |
-| Resource | `config/defaults.properties` | Chọn bản có chủ đích hoặc hợp nhất theo định dạng |
-| Service descriptor | `META-INF/services/com.example.spi.Codec` | Nối danh sách provider từ các dependency |
-| Manifest | `META-INF/MANIFEST.MF` | Tạo manifest mới cho fat JAR |
-| Chữ ký JAR | `META-INF/DEPENDENCY.SF`, `.RSA`, `.DSA`, `.EC` | Loại chữ ký cũ vì nội dung archive đã thay đổi; ký lại nếu cần |
-| JAR index | `META-INF/INDEX.LIST` | Thường loại bỏ vì index cũ không còn đúng với archive mới |
-| License/notice | `META-INF/LICENSE`, `META-INF/NOTICE` | Giữ lại; hợp nhất hoặc đổi tên khi trùng |
-| Module descriptor | `module-info.class` | Xử lý riêng; fat JAR thường được dùng trên classpath |
-| Multi-release entries | `META-INF/versions/9/...` | Giữ đúng cấu trúc và manifest `Multi-Release: true` nếu cần |
+| Classes | `com/example/Codec.class` | Keep classes; detect class name conflicts |
+| Resources | `config/defaults.properties` | Choose a copy deliberately or merge according to format |
+| Service descriptors | `META-INF/services/com.example.spi.Codec` | Concatenate provider lists from dependencies |
+| Manifest | `META-INF/MANIFEST.MF` | Create a new manifest for the fat JAR |
+| JAR signatures | `META-INF/DEPENDENCY.SF`, `.RSA`, `.DSA`, `.EC` | Strip old signatures because archive contents changed; re-sign if needed |
+| JAR index | `META-INF/INDEX.LIST` | Usually remove because the old index is inaccurate for the new archive |
+| Licenses/notices | `META-INF/LICENSE`, `META-INF/NOTICE` | Preserve; merge or rename on collision |
+| Module descriptors | `module-info.class` | Handle separately; fat JARs are normally used on the classpath |
+| Multi-release entries | `META-INF/versions/9/...` | Preserve structure and manifest `Multi-Release: true` if needed |
 
-Trước khi gộp, nên biết dependency nào chứa resource đặc biệt. Không nên mặc định rằng tất cả file trong `META-INF` đều có thể xóa; license, notice và một số cấu hình runtime cần được giữ lại.
+Before merging, identify which dependencies contain special resources. Do not assume all files in `META-INF` can be deleted; licenses, notices, and certain runtime configurations must be preserved.
 
-## 3. Cách nhanh bằng zipgroupfileset
+## 3. Quick Approach with `zipgroupfileset`
 
-Ant có nested element `<zipgroupfileset>` để đưa nội dung của nhiều archive vào archive đích. Ví dụ đơn giản:
+Ant provides the nested `<zipgroupfileset>` element to pull contents from multiple archives into the target archive. Simple example:
 
 ```xml
 <target name="fat-jar-simple">
@@ -71,17 +71,17 @@ Ant có nested element `<zipgroupfileset>` để đưa nội dung của nhiều 
 </target>
 ```
 
-`fileset` thêm nội dung ứng dụng đã biên dịch. `zipgroupfileset` chọn các JAR trong thư mục `lib` và đưa nội dung bên trong chúng vào archive đích. `manifest` khai báo lớp chính để chạy bằng `java -jar`.
+`fileset` adds the compiled application contents. `zipgroupfileset` selects JARs in `lib` and pulls their contents into the destination archive. `manifest` declares the main class for running via `java -jar`.
 
-Đây là cách gọn khi các dependency đã được chuẩn bị, không có xung đột resource cần xử lý và không cần biến đổi metadata bên trong từng JAR. Nó không tự hiểu cách hợp nhất mọi resource đặc biệt. Nếu nhiều JAR cùng chứa `META-INF/services/...`, file cấu hình hoặc chữ ký, chỉ gom archive có thể tạo kết quả không mong muốn.
+This is a concise approach when dependencies are prepared, have no resource conflicts to resolve, and need no transformations of internal metadata. It does not understand how to merge special resources automatically. If multiple JARs share `META-INF/services/...`, configuration files, or signatures, simply bundling archives can yield unexpected results.
 
-Khi cần loại chữ ký, lọc manifest, hợp nhất service descriptor hoặc kiểm soát xung đột, nên giải nén dependency vào các thư mục riêng trước khi đóng gói. Cách này cho phép chọn chính xác nội dung nào được đưa vào JAR cuối.
+When you need to strip signatures, filter manifests, merge service descriptors, or control conflicts, unpack dependencies into separate directories before packaging. This allows selecting precisely what goes into the final JAR.
 
-## 4. Hiểu xung đột entry trong JAR
+## 4. Understanding Entry Conflicts in a JAR
 
-JAR là ZIP archive. Mỗi file bên trong có một entry name, ví dụ `com/example/Codec.class` hoặc `META-INF/services/com.example.spi.Codec`. Hai dependency có thể cùng chứa một entry name.
+A JAR is a ZIP archive. Every file inside has an entry name, such as `com/example/Codec.class` or `META-INF/services/com.example.spi.Codec`. Two dependencies may share the same entry name.
 
-Ví dụ:
+Example:
 
 ```text
 codec-json.jar
@@ -91,35 +91,35 @@ codec-xml.jar
 └── META-INF/services/com.example.spi.Codec
 ```
 
-Hai file có cùng đường dẫn nhưng nội dung khác nhau. Nếu chỉ gộp archive, một số công cụ có thể giữ cả hai entry, bỏ một entry hoặc báo lỗi tùy chính sách xử lý duplicate. Việc có nhiều entry cùng tên trong một ZIP không phải cách đáng tin cậy để biểu diễn dữ liệu cần hợp nhất.
+Two files share the same path but have different contents. Simply combining archives may cause tools to keep both entries, drop one, or error depending on the duplicate policy. Having multiple entries with the same name inside a ZIP is not a reliable way to represent data that needs merging.
 
-Task ZIP/JAR của Ant có thuộc tính `duplicate` với các lựa chọn thường dùng:
+Ant's ZIP/JAR tasks have the `duplicate` attribute with common options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `add` | Thêm entry trùng vào archive; đây là hành vi mặc định của task ZIP |
-| `preserve` | Giữ entry đã có và bỏ qua entry trùng tiếp theo |
-| `fail` | Báo lỗi khi gặp entry trùng |
+| `add` | Adds duplicate entries to the archive; this is the ZIP task default |
+| `preserve` | Keeps the first entry and ignores subsequent duplicates |
+| `fail` | Errors out when encountering a duplicate entry |
 
-Với fat JAR, `duplicate="fail"` thường là chính sách an toàn để phát hiện xung đột chưa được giải quyết. Nó khiến build báo lỗi thay vì âm thầm tạo archive có nội dung khó đoán.
+For fat JARs, `duplicate="fail"` is typically the safest policy to catch unresolved conflicts. It forces the build to fail rather than silently producing an archive with unpredictable contents.
 
-Không nên chọn `preserve` như một cách giải quyết chung. Nó chỉ chọn một bản theo thứ tự xử lý, không biết bản nào đúng theo ngữ nghĩa của ứng dụng. Cũng không nên để nhiều bản class cùng tên rồi hy vọng JVM chọn đúng.
+Do not pick `preserve` as a general solution. It simply picks whichever comes first in processing order without knowing which is semantically right for the application. Likewise, do not leave multiple copies of identically named classes hoping the JVM picks the right one.
 
-## 5. Phân loại duplicate trước khi đóng gói
+## 5. Classifying Duplicates Before Packaging
 
-Không phải mọi entry trùng đều cần xử lý giống nhau:
+Not all duplicate entries should be handled the same way:
 
-1. **Class trùng tên:** thường là xung đột dependency hoặc nhiều phiên bản của cùng thư viện. Cần loại bỏ một dependency hoặc giải quyết phiên bản; không nên ghi đè class tùy tiện.
-2. **Resource cấu hình:** có thể cần chọn một nguồn ưu tiên hoặc hợp nhất theo định dạng, chẳng hạn properties, YAML hay HOCON.
-3. **Service descriptor:** cần hợp nhất danh sách provider thay vì chỉ giữ một file.
-4. **License/notice:** cần giữ thông tin của tất cả thư viện, có thể đặt thành các file riêng hoặc tạo bản tổng hợp.
-5. **Manifest, signature và index:** cần loại bỏ metadata của JAR thành phần và tạo metadata phù hợp cho archive cuối.
+1. **Duplicate class names:** usually indicates a dependency conflict or multiple versions of the same library. Eliminate one dependency or resolve the version; never overwrite classes arbitrarily.
+2. **Configuration resources:** may require choosing a prioritized source or merging by format, such as properties, YAML, or HOCON.
+3. **Service descriptors:** require merging provider lists rather than keeping just one file.
+4. **Licenses/notices:** must preserve information from all libraries, either as separate files or a combined file.
+5. **Manifests, signatures, and indexes:** must strip component JAR metadata and generate appropriate metadata for the final archive.
 
-Đặt `duplicate="fail"` trong bước tạo archive cuối để những xung đột chưa có chính sách rõ ràng được phát hiện. Với những entry đã được xử lý, loại chúng khỏi fileset nguồn và thêm bản kết quả đã hợp nhất.
+Set `duplicate="fail"` on the final archive step so any conflict without an explicit policy is caught. For entries already handled, exclude them from source filesets and add the merged result instead.
 
-## 6. Giải nén dependency vào thư mục riêng
+## 6. Unpacking Dependencies into Separate Directories
 
-Giải nén mỗi dependency vào một thư mục khác nhau giúp giữ lại nguồn gốc của file và tránh ghi đè ngay trong lúc chuẩn bị:
+Unpacking each dependency into its own directory preserves file provenance and prevents overwrites during preparation:
 
 ```xml
 <property name="unpack.dir" location="${basedir}/build/unpacked"/>
@@ -136,7 +136,7 @@ Giải nén mỗi dependency vào một thư mục khác nhau giúp giữ lại 
 </target>
 ```
 
-Sau target này, nội dung từng JAR nằm trong thư mục riêng:
+After this target runs, each JAR's contents reside in its own directory:
 
 ```text
 build/unpacked/
@@ -145,13 +145,13 @@ build/unpacked/
 └── codec-xml/
 ```
 
-Không giải nén tất cả dependency vào cùng một thư mục nếu chưa có quy tắc duplicate. Làm như vậy có thể khiến file cùng tên ghi đè lẫn nhau trước khi bước tạo JAR có cơ hội phát hiện xung đột.
+Do not unpack all dependencies into the same directory without duplicate rules. Doing so can cause identically named files to overwrite each other before the JAR task gets a chance to detect conflicts.
 
-## 7. Loại manifest, chữ ký và index cũ
+## 7. Removing Old Manifests, Signatures, and Indexes
 
-Mỗi dependency có thể chứa manifest riêng tại `META-INF/MANIFEST.MF`. Khi gộp nhiều JAR, không nên đưa nguyên manifest của từng dependency vào archive cuối. Fat JAR cần một manifest mới do build chính quản lý.
+Each dependency may contain its own manifest at `META-INF/MANIFEST.MF`. When combining multiple JARs, do not copy individual dependency manifests verbatim into the final archive. The fat JAR needs a fresh manifest managed by the main build.
 
-Chữ ký của JAR thành phần cũng không còn hợp lệ sau khi các entry được lấy ra và đóng gói vào archive khác. Những file chữ ký thường nằm trong `META-INF`:
+Component JAR signatures also become invalid once entries are extracted and repackaged into another archive. Signature files typically live in `META-INF`:
 
 ```text
 META-INF/DEPENDENCY.SF
@@ -161,11 +161,11 @@ META-INF/DEPENDENCY.EC
 META-INF/SIG-ABC
 ```
 
-Chữ ký được tính trên nội dung entry của JAR đã ký. Khi gộp, thay đổi manifest hoặc hợp nhất resource, nội dung archive không còn khớp với chữ ký cũ. Vì vậy phải loại các file chữ ký của dependency. Nếu cần phân phối artifact có chữ ký, hãy ký lại fat JAR sau khi tạo xong.
+Signatures are computed over the entry contents of the signed JAR. When merging, changing the manifest, or combining resources, archive contents no longer match old signatures. Therefore, dependency signature files must be removed. If you need to distribute a signed artifact, re-sign the fat JAR after building it.
 
-`META-INF/INDEX.LIST` là index của archive cũ. Sau khi gộp thêm hoặc bỏ entry, index có thể không còn chính xác, vì vậy thường nên loại bỏ và để công cụ tạo archive cuối không mang index cũ.
+`META-INF/INDEX.LIST` is the index of the old archive. After adding or removing entries, the old index is inaccurate, so it should generally be excluded to prevent carrying stale index data into the final archive.
 
-Fileset có thể loại các entry này:
+Filesets can exclude these entries:
 
 ```xml
 <fileset dir="build/unpacked/codec-json" casesensitive="false">
@@ -179,52 +179,52 @@ Fileset có thể loại các entry này:
 </fileset>
 ```
 
-Đặt `casesensitive="false"` để quy tắc loại bỏ không phụ thuộc chữ hoa/chữ thường trong tên entry. Áp dụng cùng nhóm exclude cho từng dependency. Không loại toàn bộ `META-INF/**`, vì có thể làm mất service descriptor, license, notice hoặc cấu hình mà ứng dụng cần.
+Set `casesensitive="false"` so exclusion rules do not depend on entry name casing. Apply the same exclude group to each dependency. Do not exclude all of `META-INF/**`, as that can drop service descriptors, licenses, notices, or configurations needed by the application.
 
-## 8. Hợp nhất service descriptor trong META-INF/services
+## 8. Merging Service Descriptors in `META-INF/services`
 
-Java Service Provider Interface (SPI) cho phép một thư viện cung cấp implementation cho interface hoặc abstract service. Provider được đăng ký bằng file văn bản có tên là binary name của service, nằm trong:
+Java Service Provider Interface (SPI) allows libraries to provide implementations for an interface or abstract service. Providers are registered via a text file named after the service's binary name, located in:
 
 ```text
 META-INF/services/<fully.qualified.ServiceName>
 ```
 
-Ví dụ service `com.example.spi.Codec` có hai provider:
+For example, service `com.example.spi.Codec` has two providers:
 
 ```text
 # codec-json.jar
 META-INF/services/com.example.spi.Codec
 ```
 
-Nội dung:
+Content:
 
 ```text
 com.example.codec.json.JsonCodec
 ```
 
-Trong `codec-xml.jar`, cùng file có thể chứa:
+In `codec-xml.jar`, the same file may contain:
 
 ```text
 com.example.codec.xml.XmlCodec
 ```
 
-Nếu fat JAR chỉ giữ một trong hai file, một provider sẽ biến mất khỏi danh sách đăng ký. Khi ứng dụng gọi `ServiceLoader.load(Codec.class)`, provider bị mất sẽ không được phát hiện.
+If the fat JAR keeps only one of the two files, one provider disappears from the registration list. When the application calls `ServiceLoader.load(Codec.class)`, the lost provider will not be discovered.
 
-### 8.1. Quy tắc hợp nhất
+### 8.1. Merging Rules
 
-Đối với service descriptor dạng dòng:
+For line-oriented service descriptors:
 
-- Giữ tất cả provider hợp lệ từ các dependency và từ chính ứng dụng.
-- Giữ comment nếu muốn bảo toàn thông tin nguồn; dòng bắt đầu bằng `#` là comment theo định dạng provider configuration.
-- Đảm bảo mỗi provider nằm trên một dòng riêng.
-- Tránh tạo file rỗng nếu không có dependency nào đăng ký service đó.
-- Nếu cần loại dòng trùng, thực hiện deduplicate theo tên provider trước khi đóng gói.
+- Retain all valid providers from dependencies and from the application itself.
+- Keep comments if preserving source attribution; lines starting with `#` are comments under provider configuration format.
+- Ensure each provider sits on its own line.
+- Avoid creating empty files if no dependency registers that service.
+- If duplicate lines must be removed, deduplicate by provider name before packaging.
 
-Task `<concat>` của Ant có thể nối các file descriptor đã giải nén thành một file duy nhất. Nó không tự hiểu cú pháp SPI và không tự loại provider trùng; việc kiểm tra hoặc deduplicate cần một bước riêng nếu dự án yêu cầu.
+Ant's `<concat>` task can concatenate unpacked descriptor files into a single file. It does not inherently understand SPI syntax or deduplicate providers; validation or deduplication requires a separate step if needed by the project.
 
-### 8.2. Ví dụ nối descriptor đã biết
+### 8.2. Example Concatenating Known Descriptors
 
-Giả sử ba nguồn `codec-api`, `codec-json`, `codec-xml` và ứng dụng đều có thể đăng ký `com.example.spi.Codec`. Tạo thư mục chứa kết quả hợp nhất:
+Suppose three sources `codec-api`, `codec-json`, `codec-xml`, and the application can all register `com.example.spi.Codec`. Create a directory for the merged result:
 
 ```xml
 <property name="services.dir" location="${basedir}/build/merged-services"/>
@@ -256,14 +256,14 @@ Giả sử ba nguồn `codec-api`, `codec-json`, `codec-xml` và ứng dụng đ
 </target>
 ```
 
-`fixlastline="true"` giúp bảo đảm nội dung của mỗi nguồn được ngăn cách đúng khi file trước đó không kết thúc bằng ký tự xuống dòng. `erroronmissingdir="false"` cho phép một dependency không có thư mục service descriptor mà không làm bước gom file thất bại. Ví dụ giả định có ít nhất một descriptor đầu vào cho service này.
+`fixlastline="true"` ensures contents from each source are properly separated when a preceding file lacks a trailing newline. `erroronmissingdir="false"` allows a dependency without a service descriptor directory without failing the step. The example assumes at least one input descriptor exists for this service.
 
-Trong archive cuối, loại các file `META-INF/services/**` gốc khỏi fileset dependency và thêm thư mục kết quả hợp nhất:
+In the final archive, exclude the original `META-INF/services/**` files from dependency filesets and include the merged output directory:
 
 ```xml
 <fileset dir="${unpack.dir}/codec-json">
     <exclude name="META-INF/services/**"/>
-    <!-- Các exclude metadata khác được khai báo ở bước đóng gói. -->
+    <!-- Other metadata excludes are declared at the packaging step. -->
 </fileset>
 
 <fileset dir="${services.dir}">
@@ -271,48 +271,48 @@ Trong archive cuối, loại các file `META-INF/services/**` gốc khỏi files
 </fileset>
 ```
 
-Nếu dự án có nhiều service interface, tạo một file hợp nhất cho từng tên service. Có thể dùng script hoặc custom task để tìm mọi file trong `META-INF/services`, nhóm theo tên service và nối nội dung tự động. Ant core không cung cấp một transformer tổng quát hiểu và hợp nhất mọi descriptor theo ngữ nghĩa SPI.
+If the project has multiple service interfaces, generate one merged file per service name. You can use a script or custom task to scan all files in `META-INF/services`, group by service name, and concatenate contents automatically. Ant core does not provide a generic transformer that understands and merges all descriptors according to SPI semantics.
 
-## 9. Xử lý tài nguyên trùng ngoài service descriptor
+## 9. Handling Duplicate Resources Beyond Service Descriptors
 
-Service descriptor chỉ là một trường hợp. Các thư viện có thể cùng cung cấp resource với cùng đường dẫn, nhưng cách hợp nhất phụ thuộc định dạng.
+Service descriptors are only one case. Libraries can provide resources at identical paths, where the merging strategy depends on the format.
 
-| Resource | Vấn đề | Hướng xử lý |
+| Resource | Issue | Resolution Strategy |
 |---|---|---|
-| `application.properties` | Nhiều thư viện có thể có cùng tên nhưng ý nghĩa khác nhau | Đổi tên/đặt vào namespace riêng hoặc chọn một nguồn rõ ràng |
-| `META-INF/services/*` | Danh sách provider từ nhiều JAR | Nối nội dung theo từng service |
-| `META-INF/spring.factories` | Nhiều dependency đăng ký cùng loại extension | Dùng transformer tương thích với phiên bản Spring; không chỉ chọn một file |
-| `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | Danh sách auto-configuration của Spring Boot | Hợp nhất các dòng từ mọi dependency |
-| `META-INF/native-image/**` | Metadata native-image có thể cần kết hợp theo cấu trúc | Dùng quy tắc merge riêng cho từng loại file |
-| `reference.conf` | Cấu hình HOCON có quy tắc fallback/merge | Giữ hoặc hợp nhất theo cú pháp HOCON và thứ tự ưu tiên |
-| `META-INF/LICENSE`, `META-INF/NOTICE` | Nhiều thư viện có thông báo bản quyền | Giữ riêng theo thư viện hoặc tạo bản tổng hợp đầy đủ |
-| Class cùng tên | Hai dependency cung cấp cùng binary name | Giải quyết dependency/version; không âm thầm ghi đè |
+| `application.properties` | Multiple libraries may share the name with different meanings | Rename/namespace separately or select an explicit source |
+| `META-INF/services/*` | Provider lists from multiple JARs | Concatenate contents per service |
+| `META-INF/spring.factories` | Multiple dependencies register extensions of the same type | Use a transformer compatible with the Spring version; do not pick just one file |
+| `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | Spring Boot auto-configuration list | Merge lines across all dependencies |
+| `META-INF/native-image/**` | Native-image metadata may require structural merging | Apply format-specific merge rules per file type |
+| `reference.conf` | HOCON configuration has fallback/merge rules | Preserve or merge according to HOCON syntax and precedence |
+| `META-INF/LICENSE`, `META-INF/NOTICE` | Multiple libraries carry copyright notices | Keep per library or produce a complete combined notice |
+| Identically named classes | Two dependencies supply the same binary name | Resolve dependencies/versions; do not silently overwrite |
 
-Không có một chính sách `duplicate` nào đúng cho mọi resource. `preserve` chọn một entry; `add` có thể tạo nhiều entry cùng tên; `fail` phát hiện xung đột. Với resource có định dạng đặc biệt, cần transformer hiểu cấu trúc của nó.
+No single `duplicate` policy works for every resource. `preserve` picks one entry; `add` can create multiple entries with the same name; `fail` detects conflicts. Resources with specialized formats require transformers that understand their structure.
 
-### 9.1. Chọn một resource có chủ đích
+### 9.1. Choosing One Resource Intentionally
 
-Nếu hai thư viện có cùng một file cấu hình và dự án muốn chọn bản của dependency cụ thể, loại file đó khỏi fileset còn lại rồi thêm đúng bản được chọn. Ví dụ:
+If two libraries share a configuration file and the project wants the copy from a specific dependency, exclude that file from the other filesets and include only the chosen copy. Example:
 
 ```xml
 <fileset dir="${unpack.dir}/codec-api">
     <exclude name="config/codec-defaults.properties"/>
-    <!-- Các exclude metadata khác. -->
+    <!-- Other metadata excludes. -->
 </fileset>
 
 <fileset dir="${unpack.dir}/codec-json">
     <include name="config/codec-defaults.properties"/>
-    <!-- Các exclude metadata khác. -->
+    <!-- Other metadata excludes. -->
 </fileset>
 ```
 
-Đây là lựa chọn có chủ đích cho một đường dẫn đã biết. Không nên áp dụng quy tắc này cho class cùng tên hoặc cho một nhóm resource chưa hiểu rõ ý nghĩa.
+This is an intentional selection for a known path. Do not apply this pattern to identically named classes or groups of resources whose semantics are not fully understood.
 
-### 9.2. Giữ license và notice
+### 9.2. Preserving Licenses and Notices
 
-Không loại mọi file có tên `LICENSE` hoặc `NOTICE` chỉ để tránh duplicate. Thông tin bản quyền và license của dependency cần được bảo toàn theo nghĩa vụ phân phối của dự án.
+Do not drop all files named `LICENSE` or `NOTICE` just to avoid duplicates. Dependency copyright and license information must be preserved per your project's distribution obligations.
 
-Một cách rõ ràng là đặt mỗi file vào một đường dẫn riêng, ví dụ:
+A clean approach is placing each file at a distinct path, for example:
 
 ```text
 META-INF/licenses/codec-api-LICENSE.txt
@@ -320,20 +320,20 @@ META-INF/licenses/codec-json-LICENSE.txt
 META-INF/licenses/codec-xml-LICENSE.txt
 ```
 
-Có thể dùng task `<copy>` để chuẩn bị các file này vào staging directory với tên đích riêng, rồi thêm staging directory vào JAR. Nếu tạo một `NOTICE` tổng hợp, hãy đảm bảo không bỏ sót thông tin của bất kỳ dependency nào.
+You can use `<copy>` to stage these files with distinct target names into a staging directory, then include that directory in the JAR. If creating a combined `NOTICE`, make sure no dependency's attribution is omitted.
 
-## 10. Đóng gói với duplicate=fail sau khi đã xử lý xung đột
+## 10. Packaging with `duplicate=fail` After Resolving Conflicts
 
-Khi dependency đã được giải nén riêng, service descriptor đã hợp nhất và các metadata cần loại đã được lọc, có thể tạo JAR cuối bằng nhiều fileset. `duplicate="fail"` giúp phát hiện những entry còn trùng ngoài các trường hợp đã chủ động xử lý.
+Once dependencies are unpacked separately, service descriptors merged, and unwanted metadata filtered out, build the final JAR from multiple filesets. `duplicate="fail"` catches any remaining duplicates outside those explicitly handled.
 
-Ví dụ khung đóng gói:
+Example packaging skeleton:
 
 ```xml
 <target name="fat-jar" depends="merge-codec-service">
     <mkdir dir="dist"/>
 
     <jar destfile="dist/app-all.jar" duplicate="fail">
-        <!-- Class và resource của ứng dụng. -->
+        <!-- Application classes and resources. -->
         <fileset dir="build/classes" casesensitive="false">
             <exclude name="META-INF/MANIFEST.MF"/>
             <exclude name="META-INF/INDEX.LIST"/>
@@ -341,7 +341,7 @@ Ví dụ khung đóng gói:
             <exclude name="**/module-info.class"/>
         </fileset>
 
-        <!-- Nội dung dependency thứ nhất. -->
+        <!-- Contents of first dependency. -->
         <fileset dir="build/unpacked/codec-api" casesensitive="false">
             <exclude name="META-INF/MANIFEST.MF"/>
             <exclude name="META-INF/INDEX.LIST"/>
@@ -354,7 +354,7 @@ Ví dụ khung đóng gói:
             <exclude name="**/module-info.class"/>
         </fileset>
 
-        <!-- Nội dung dependency thứ hai. -->
+        <!-- Contents of second dependency. -->
         <fileset dir="build/unpacked/codec-json" casesensitive="false">
             <exclude name="META-INF/MANIFEST.MF"/>
             <exclude name="META-INF/INDEX.LIST"/>
@@ -367,7 +367,7 @@ Ví dụ khung đóng gói:
             <exclude name="**/module-info.class"/>
         </fileset>
 
-        <!-- Service descriptor đã được nối thành một file. -->
+        <!-- Service descriptors concatenated into one file. -->
         <fileset dir="build/merged-services">
             <include name="META-INF/services/**"/>
         </fileset>
@@ -379,18 +379,18 @@ Ví dụ khung đóng gói:
 </target>
 ```
 
-Đây là ví dụ minh họa cho hai dependency; thêm fileset tương tự cho các dependency còn lại. `duplicate="fail"` khiến build dừng nếu hai nguồn vẫn cung cấp cùng một entry name, kể cả class hoặc resource mà dự án chưa có chính sách giải quyết.
+This illustrates two dependencies; add similar filesets for remaining dependencies. `duplicate="fail"` stops the build if two sources still contribute the same entry name, including classes or resources without an established resolution policy.
 
-Trong ví dụ, `META-INF/services/**` bị loại khỏi các nguồn ban đầu để file đã hợp nhất là nguồn duy nhất. Manifest mới chỉ khai báo `Main-Class`; nếu ứng dụng cần thuộc tính manifest khác, hãy thêm chúng một cách có chủ đích.
+In the example, `META-INF/services/**` is excluded from original sources so the merged file is the single source of truth. The new manifest declares only `Main-Class`; if the application requires other manifest attributes, add them intentionally.
 
-## 11. Ví dụ build hoàn chỉnh với hai dependency và một service
+## 11. Complete Build Example with Two Dependencies and One Service
 
-Ví dụ dưới đây kết hợp compile ứng dụng, giải nén hai thư viện, hợp nhất service descriptor đã biết và tạo fat JAR. Giả định:
+The example below combines compiling the application, unpacking two libraries, merging a known service descriptor, and creating a fat JAR. Assumptions:
 
-- `lib/codec-api.jar` và `lib/codec-json.jar` tồn tại.
-- Cả hai dependency có thể chứa descriptor `com.example.spi.Codec`.
-- `build/classes` chứa class ứng dụng và resource của ứng dụng.
-- Lớp chính là `com.example.app.Main`.
+- `lib/codec-api.jar` and `lib/codec-json.jar` exist.
+- Both dependencies may contain the `com.example.spi.Codec` descriptor.
+- `build/classes` holds application classes and resources.
+- The main class is `com.example.app.Main`.
 
 ```xml
 <project name="fat-app" default="package" basedir=".">
@@ -507,25 +507,25 @@ Ví dụ dưới đây kết hợp compile ứng dụng, giải nén hai thư vi
 </project>
 ```
 
-Ví dụ giả định thư mục `src/main/resources` tồn tại. Nếu không có resource, bỏ bước copy. Nếu các dependency có thêm service interface khác, tạo một lần `<concat>` riêng cho từng descriptor hoặc dùng một transformer tổng quát. Nếu descriptor không tồn tại ở bất kỳ nguồn nào, không cần tạo file rỗng tương ứng.
+The example assumes `src/main/resources` exists. If there are no resources, omit the copy step. If dependencies introduce additional service interfaces, add a separate `<concat>` per descriptor or use a general transformer. If a descriptor does not exist in any source, do not create an empty file for it.
 
-`<concat>` nối nội dung, không tự loại dòng provider trùng. Nếu cùng provider xuất hiện nhiều lần và dự án muốn danh sách duy nhất, hãy thêm bước chuẩn hóa/deduplicate trước khi tạo archive.
+`<concat>` appends contents without removing duplicate provider lines. If the same provider appears multiple times and the project needs a unique list, add a normalization/deduplication step before creating the archive.
 
-## 12. Vì sao phải loại chữ ký cũ và ký lại fat JAR?
+## 12. Why Strip Old Signatures and Re-Sign the Fat JAR?
 
-Khi một JAR được ký, công cụ ký tạo metadata trong `META-INF` để xác minh nội dung archive. Quá trình gộp thay đổi tập entry, có thể thay manifest, đổi resource hoặc hợp nhất file. Chữ ký của JAR thành phần không còn mô tả đúng nội dung fat JAR.
+When a JAR is signed, the signing tool generates metadata in `META-INF` to verify archive contents. Merging alters the entry set and may change the manifest, modify resources, or merge files. Signatures from component JARs no longer accurately describe the fat JAR's contents.
 
-Do đó quy trình đúng là:
+Therefore, the proper sequence is:
 
-1. Giải nén dependency.
-2. Loại manifest và file chữ ký của từng dependency khỏi tập nội dung được gộp.
-3. Hợp nhất resource và tạo fat JAR cuối.
-4. Nếu chính sách phát hành yêu cầu chữ ký, ký fat JAR cuối cùng bằng khóa phát hành của dự án.
-5. Phát hành artifact và thông tin kiểm tra tương ứng.
+1. Unpack dependencies.
+2. Exclude each dependency's manifest and signature files from merged contents.
+3. Merge resources and build the final fat JAR.
+4. If release policy requires signing, sign the final fat JAR with the project's release key.
+5. Publish the artifact and corresponding verification info.
 
-Không nên giữ các file `.SF`, `.RSA`, `.DSA` hoặc `.EC` từ dependency trong fat JAR. Chúng không còn xác minh được archive mới và có thể làm JVM hoặc công cụ bảo mật báo lỗi chữ ký.
+Do not retain `.SF`, `.RSA`, `.DSA`, or `.EC` files from dependencies in the fat JAR. They can no longer verify the new archive and may cause the JVM or security tools to throw signature errors.
 
-Nếu ứng dụng không yêu cầu ký JAR, vẫn phải loại chữ ký cũ. Nếu cần ký, dùng công cụ như `jarsigner` sau khi gộp:
+Even if the application does not require signing the JAR, old signatures must still be stripped. If signing is required, use a tool such as `jarsigner` after merging:
 
 ```bash
 jarsigner -keystore release-keystore.p12 \
@@ -533,11 +533,11 @@ jarsigner -keystore release-keystore.p12 \
           dist/app-all.jar release-key
 ```
 
-Đây chỉ là minh họa cú pháp. Quản lý khóa và mật khẩu phải dùng cơ chế secret an toàn của môi trường phát hành; không ghi mật khẩu trực tiếp vào `build.xml`, dòng lệnh được lưu log hoặc repository.
+This only illustrates syntax. Key and password management must use secure secret mechanisms of your release environment; never hardcode passwords in `build.xml`, logged command lines, or the repository.
 
-## 13. Manifest của fat JAR
+## 13. Fat JAR Manifest
 
-JAR chạy bằng `java -jar` cần manifest khai báo lớp chính:
+A JAR run with `java -jar` needs a manifest declaring the main class:
 
 ```xml
 <manifest>
@@ -545,53 +545,53 @@ JAR chạy bằng `java -jar` cần manifest khai báo lớp chính:
 </manifest>
 ```
 
-Không sao chép nguyên manifest của các dependency vào fat JAR. Manifest thành phần có thể chứa `Main-Class`, `Class-Path`, package sealing hoặc thuộc tính riêng của thư viện. Fat JAR cần manifest được tạo theo ứng dụng phát hành.
+Do not copy dependency manifests verbatim into the fat JAR. Component manifests may carry `Main-Class`, `Class-Path`, package sealing, or library-specific attributes. The fat JAR needs a manifest tailored to the released application.
 
-Nếu fat JAR chứa các entry từ multi-release JAR, cần giữ đúng cấu trúc `META-INF/versions/<n>/...` và đặt thuộc tính:
+If the fat JAR contains entries from multi-release JARs, preserve the `META-INF/versions/<n>/...` structure and set the attribute:
 
 ```xml
 <attribute name="Multi-Release" value="true"/>
 ```
 
-Chỉ đặt `Multi-Release: true` khi archive cuối thực sự chứa các phiên bản class/resource theo cấu trúc multi-release hợp lệ. Không đặt chỉ vì một dependency có manifest ghi thuộc tính này mà các entry tương ứng đã bị loại.
+Only set `Multi-Release: true` when the final archive actually contains multi-release versioned classes/resources in a valid structure. Do not set it simply because one dependency's manifest had it if those entries were excluded.
 
-Các manifest section theo package, ví dụ `Sealed: true`, cũng cần xem xét riêng. Gộp nhiều thư viện có thể làm thay đổi ranh giới package và ảnh hưởng package sealing. Không mang nguyên các section của dependency vào manifest mới nếu chưa xác định chúng còn hợp lệ.
+Package-level manifest sections, such as `Sealed: true`, also require separate review. Merging multiple libraries can alter package boundaries and affect package sealing. Do not carry over dependency sections into the new manifest without confirming they remain valid.
 
-## 14. Module descriptor và giới hạn của fat JAR
+## 14. Module Descriptors and Fat JAR Limitations
 
-Một thư viện modular có thể chứa `module-info.class`. Khi ghép nhiều module thành một JAR, không thể giữ đồng thời nhiều module descriptor ở cùng vị trí. Fat JAR truyền thống thường được dùng trên classpath và không đại diện cho một module JPMS hợp nhất.
+A modular library may contain `module-info.class`. When merging multiple modules into one JAR, multiple module descriptors cannot coexist at the same location. Traditional fat JARs are normally run on the classpath and do not represent a unified JPMS module.
 
-Ví dụ trong fileset đóng gói loại:
+The packaging fileset example excludes:
 
 ```xml
 <exclude name="**/module-info.class"/>
 ```
 
-Mẫu này cũng loại module descriptor nằm trong cây `META-INF/versions` nếu có. Nếu cần chạy trên module path, phải thiết kế module descriptor mới cho ứng dụng hợp nhất và kiểm tra các yêu cầu encapsulation, package export, service use/provide cùng dependency. Đây là một bài toán modularization riêng, không chỉ là gộp file.
+This pattern also excludes module descriptors inside `META-INF/versions` trees if present. If running on the module path is required, you must design a new module descriptor for the combined application and verify encapsulation, package exports, service uses/provides, and dependencies. That is a separate modularization task, not just file merging.
 
-## 15. Kiểm tra fat JAR sau khi tạo
+## 15. Inspecting the Fat JAR After Creation
 
-Không nên chỉ kiểm tra rằng file JAR tồn tại. Cần xác nhận archive có class ứng dụng, dependency, manifest và service descriptor cần thiết.
+Do not merely check that the JAR file exists. Verify that the archive contains the required application classes, dependencies, manifest, and service descriptors.
 
-Liệt kê nội dung:
+List contents:
 
 ```bash
 jar tf dist/app-all.jar
 ```
 
-Kiểm tra manifest:
+Check the manifest:
 
 ```bash
 jar xf dist/app-all.jar META-INF/MANIFEST.MF
 ```
 
-Mở `META-INF/MANIFEST.MF` và xác nhận `Main-Class` đúng. Khi chạy trong thư mục thử nghiệm, kiểm tra:
+Open `META-INF/MANIFEST.MF` and verify `Main-Class` is correct. When running in a test directory, check:
 
 ```bash
 java -jar dist/app-all.jar
 ```
 
-Nếu ứng dụng dùng SPI, thêm một test tích hợp gọi `ServiceLoader`:
+If the application uses SPI, add an integration test invoking `ServiceLoader`:
 
 ```java
 ServiceLoader<Codec> codecs = ServiceLoader.load(Codec.class);
@@ -600,45 +600,45 @@ for (Codec codec : codecs) {
 }
 ```
 
-Kết quả cần liệt kê tất cả provider dự kiến. Nếu chỉ có một provider, kiểm tra nội dung `META-INF/services/com.example.spi.Codec` trong fat JAR.
+The output must list every expected provider. If only one provider appears, inspect the contents of `META-INF/services/com.example.spi.Codec` inside the fat JAR.
 
-Nếu JAR được ký lại, kiểm tra chữ ký bằng:
+If the JAR was re-signed, verify the signature with:
 
 ```bash
 jarsigner -verify -verbose -certs dist/app-all.jar
 ```
 
-Nếu không ký artifact, không nên còn các file chữ ký cũ từ dependency. Có thể liệt kê `META-INF` trong JAR để xác nhận.
+If the artifact is unsigned, no old signature files from dependencies should remain. You can list `META-INF` inside the JAR to confirm.
 
-## 16. Những lỗi thường gặp
+## 16. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `java -jar` không tìm thấy main class | Manifest thiếu hoặc sai `Main-Class` | Tạo manifest mới cho fat JAR |
-| Một provider SPI biến mất | Chỉ giữ một `META-INF/services` trùng tên | Hợp nhất descriptor từ tất cả dependency và ứng dụng |
-| JVM báo lỗi chữ ký | Giữ file `.SF`, `.RSA`, `.DSA` hoặc `.EC` cũ | Loại chữ ký dependency; ký lại fat JAR nếu cần |
-| Archive có nhiều entry cùng tên | Dùng chính sách `add` hoặc chưa xử lý duplicate | Dùng `duplicate="fail"` để phát hiện và xử lý từng xung đột |
-| Resource cấu hình bị mất | `preserve` giữ nhầm bản hoặc một file ghi đè file khác | Xác định nguồn ưu tiên hoặc merge theo định dạng |
-| Build fail do LICENSE/NOTICE trùng | Nhiều dependency dùng cùng đường dẫn metadata | Đổi tên/đặt riêng hoặc tạo notice tổng hợp, vẫn giữ nội dung cần thiết |
-| JAR có `INDEX.LIST` không đúng | Mang index từ dependency vào archive mới | Loại index cũ và tạo lại nếu thực sự cần |
-| Ứng dụng modular không chạy trên module path | Nhiều `module-info.class` không thể gộp nguyên trạng | Thiết kế module descriptor mới hoặc phát hành modular artifacts riêng |
-| Spring/Log4j plugin không được phát hiện | Resource metadata đặc thù bị ghi đè | Dùng transformer phù hợp với framework và phiên bản |
+| `java -jar` cannot find main class | Manifest missing or has wrong `Main-Class` | Create a new manifest for the fat JAR |
+| An SPI provider disappears | Only one `META-INF/services` file kept on collision | Merge descriptors across all dependencies and the application |
+| JVM throws signature error | Retained old `.SF`, `.RSA`, `.DSA`, or `.EC` files | Strip dependency signatures; re-sign the fat JAR if needed |
+| Archive has multiple entries with same name | Used `add` policy or duplicates unhandled | Use `duplicate="fail"` to detect and resolve each conflict |
+| Configuration resource lost | `preserve` kept wrong copy or one file overwrote another | Designate source precedence or merge according to format |
+| Build fails on duplicate LICENSE/NOTICE | Multiple dependencies share the same metadata path | Rename/separate or build a combined notice while keeping required texts |
+| JAR has invalid `INDEX.LIST` | Carried old index from dependency into new archive | Remove old index and regenerate only if actually needed |
+| Modular app fails on module path | Multiple `module-info.class` files cannot be merged as-is | Design a new module descriptor or distribute separate modular artifacts |
+| Spring/Log4j plugins not discovered | Specialized metadata resource overwritten | Use a transformer compatible with the framework and version |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Tạo hai thư viện JAR nhỏ, mỗi thư viện có một class và một resource cấu hình cùng đường dẫn.
-2. Dùng `<unzip>` giải nén mỗi dependency vào thư mục riêng.
-3. Tạo fat JAR bằng các fileset và bật `duplicate="fail"`; quan sát build phát hiện resource trùng.
-4. Quyết định resource nào được giữ hoặc tạo quy tắc merge phù hợp, rồi chạy lại.
-5. Tạo hai provider cho cùng một service interface và thêm descriptor `META-INF/services` vào mỗi JAR.
-6. Dùng `<concat>` tạo descriptor hợp nhất, đóng gói lại và kiểm tra bằng `ServiceLoader`.
-7. Thêm file chữ ký giả lập hoặc kiểm tra một dependency đã ký; bảo đảm các signature metadata không được đưa vào fat JAR.
-8. Tạo manifest mới có `Main-Class` và chạy bằng `java -jar`.
-9. Thêm một resource trùng khác như `META-INF/NOTICE`, sau đó lưu nội dung của cả hai thư viện theo quy tắc riêng.
-10. Kiểm tra nội dung cuối bằng `jar tf`, test SPI và chạy ứng dụng trong môi trường gần với production.
+1. Create two small JAR libraries, each containing a class and a configuration resource at the same path.
+2. Use `<unzip>` to unpack each dependency into a separate directory.
+3. Build a fat JAR using filesets with `duplicate="fail"` enabled; observe the build catching the duplicate resource.
+4. Decide which resource to keep or create an appropriate merge rule, then rerun.
+5. Create two providers for the same service interface and add a `META-INF/services` descriptor to each JAR.
+6. Use `<concat>` to produce a merged descriptor, repackage, and verify with `ServiceLoader`.
+7. Add dummy signature files or inspect a signed dependency; ensure signature metadata is excluded from the fat JAR.
+8. Create a new manifest with `Main-Class` and run via `java -jar`.
+9. Add another duplicate resource such as `META-INF/NOTICE`, then preserve contents from both libraries using explicit rules.
+10. Inspect final contents with `jar tf`, test SPI, and run the application in a production-like environment.
 
-## 18. Nguyên tắc thiết kế quy trình gộp JAR
+## 18. Principles for Designing a JAR Merging Pipeline
 
-Hãy giữ dependency ở các thư mục giải nén riêng cho đến khi đã quyết định cách xử lý từng loại entry. Loại manifest, signature và index cũ; tạo manifest mới cho ứng dụng. Hợp nhất service descriptor theo từng service interface. Với resource khác, chọn hoặc biến đổi theo định dạng thay vì dựa vào thứ tự ghi file. Giữ license/notice và dùng `duplicate="fail"` để phát hiện xung đột còn sót.
+Keep dependencies in separate unpacked directories until you have decided how to handle each entry type. Strip old manifests, signatures, and indexes; create a fresh manifest for the application. Merge service descriptors per service interface. For other resources, select or transform according to format rather than relying on file write order. Preserve licenses/notices and use `duplicate="fail"` to catch remaining conflicts.
 
-Fat JAR chỉ đáng tin cậy khi nội dung bên trong được hợp nhất theo đúng ngữ nghĩa của từng loại file. Một archive tạo thành công chưa chắc đã chạy đúng; cần kiểm tra manifest, SPI, resource, chữ ký và hành vi runtime trước khi phát hành.
+A fat JAR is reliable only when internal contents are merged according to the semantics of each file type. An archive built without errors is not guaranteed to run properly; verify the manifest, SPI, resources, signatures, and runtime behavior before releasing.

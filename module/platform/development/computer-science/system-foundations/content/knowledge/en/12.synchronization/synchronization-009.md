@@ -1,134 +1,134 @@
-# Starvation, livelock, đảo ngược ưu tiên và chuyển giao ưu tiên
+# Starvation, Livelock, Priority Inversion, and Priority Inheritance
 
-Trong hệ thống đa luồng, việc bảo vệ dữ liệu dùng chung mới chỉ giải quyết một phần bài toán đồng bộ. Một chương trình còn phải bảo đảm các luồng có cơ hội tiến triển, tài nguyên được phân phối hợp lý và tác vụ quan trọng có thể hoàn thành đúng hạn. Một khóa có thể bảo vệ dữ liệu hoàn toàn chính xác nhưng vẫn khiến một luồng chờ vô hạn. Hai luồng có thể liên tục nhường nhau nhưng không luồng nào hoàn thành công việc. Một tác vụ ưu tiên cao có thể bị trì hoãn bởi tác vụ ưu tiên thấp đang giữ khóa.
+In multithreaded systems, protecting shared data solves only part of the synchronization problem. A program must also ensure threads have a chance to progress, resources are distributed fairly, and critical tasks can finish on time. A lock can protect data completely correctly yet still cause a thread to wait indefinitely. Two threads can repeatedly yield to each other without either completing work. A high-priority task can be delayed by a low-priority task holding a lock.
 
-Bài học này tập trung vào bốn hiện tượng liên quan đến tiến triển và lập lịch:
+This lesson focuses on four phenomena related to liveness and scheduling:
 
-- **Starvation (đói tài nguyên):** một tác vụ liên tục bị từ chối CPU hoặc tài nguyên cần thiết trong khi hệ thống và các tác vụ khác vẫn tiến triển.
-- **Livelock (khóa sống):** các tác vụ vẫn hoạt động, thay đổi trạng thái hoặc phản ứng với nhau nhưng không tạo ra tiến triển hữu ích.
-- **Priority inversion (đảo ngược ưu tiên):** tác vụ ưu tiên cao phải chờ tài nguyên do tác vụ ưu tiên thấp giữ, và có thể bị tác vụ ưu tiên trung bình trì hoãn thêm.
-- **Priority inheritance (chuyển giao ưu tiên):** cơ chế tạm nâng ưu tiên của tác vụ đang giữ tài nguyên để nó có thể giải phóng tài nguyên sớm hơn cho tác vụ ưu tiên cao đang chờ.
+- **Starvation:** a task is repeatedly denied CPU or needed resources while the system and other tasks continue progressing.
+- **Livelock:** tasks stay active, changing state or reacting to one another, yet make no useful progress.
+- **Priority inversion:** a high-priority task must wait for a resource held by a low-priority task, and may be further delayed by medium-priority tasks.
+- **Priority inheritance:** a mechanism temporarily raising the priority of a resource-holding task so it can release the resource sooner for a waiting high-priority task.
 
-Các hiện tượng này xuất hiện trong hệ điều hành, máy chủ đa luồng, hệ thống nhúng, hệ thống thời gian thực và cả các dịch vụ phân tán. Chúng liên quan đến tính tiến triển (liveness), chính sách lập lịch, quản lý khóa và độ tin cậy của hệ thống.
+These phenomena occur in operating systems, multithreaded servers, embedded systems, real-time systems, and distributed services. They relate to liveness, scheduling policies, lock management, and system reliability.
 
-## 1. Phân biệt an toàn và tiến triển
+## 1. Distinguishing Safety and Liveness
 
-Một chương trình đồng thời cần đáp ứng hai nhóm thuộc tính:
+A concurrent program must satisfy two classes of properties:
 
-- **Safety (tính an toàn):** điều xấu không xảy ra. Ví dụ, hai luồng không đồng thời ghi vào một cấu trúc dữ liệu theo cách làm hỏng bất biến của nó.
-- **Liveness (tính tiến triển):** điều tốt cuối cùng xảy ra. Ví dụ, một yêu cầu được xử lý, một luồng đang chờ cuối cùng nhận được khóa hoặc một tác vụ hoàn thành trước hạn.
+- **Safety:** bad things do not happen. For instance, two threads do not concurrently write to a data structure in a way that corrupts its invariants.
+- **Liveness:** good things eventually happen. For instance, a request gets processed, a waiting thread eventually receives a lock, or a task finishes before its deadline.
 
-Mutex có thể bảo đảm mutual exclusion để bảo vệ vùng tới hạn. Tuy nhiên, mutual exclusion tự nó không bảo đảm công bằng hoặc thời gian chờ hữu hạn. Nếu chính sách cấp khóa cho phép một luồng liên tục lấy khóa trước các luồng khác, hệ thống vẫn an toàn nhưng một số luồng có thể bị starvation.
+A mutex can guarantee mutual exclusion to protect a critical section. However, mutual exclusion alone does not guarantee fairness or bounded waiting time. If the lock-granting policy allows one thread to continually acquire the lock ahead of others, the system remains safe, yet some threads can suffer starvation.
 
-Ba hiện tượng starvation, livelock và priority inversion đều có thể làm giảm tiến triển, nhưng nguyên nhân khác nhau:
+Starvation, livelock, and priority inversion can all degrade liveness, though their causes differ:
 
-| Hiện tượng | Điều đang xảy ra | Dấu hiệu nổi bật |
+| Phenomenon | What is happening | Prominent symptom |
 |---|---|---|
-| Starvation | Một tác vụ không được cấp tài nguyên hoặc CPU đủ để tiến lên | Tác vụ chờ rất lâu trong khi tác vụ khác vẫn hoàn thành |
-| Livelock | Các tác vụ liên tục phản ứng hoặc thử lại nhưng không hoàn thành công việc | CPU hoặc hoạt động hệ thống vẫn có, nhưng trạng thái hữu ích không thay đổi |
-| Priority inversion | Tác vụ ưu tiên cao bị chặn bởi tài nguyên do tác vụ ưu tiên thấp giữ | Độ trễ của tác vụ quan trọng phụ thuộc vào tác vụ có ưu tiên thấp hơn |
+| Starvation | A task is not granted enough resources or CPU to move forward | The task waits very long while other tasks still finish |
+| Livelock | Tasks keep reacting or retrying without completing work | CPU or system activity continues, yet useful state does not advance |
+| Priority inversion | A high-priority task is blocked by a resource held by a low-priority task | Latency of a critical task depends on lower-priority tasks |
 
-Để tránh nhầm lẫn, cần phân biệt chúng với deadlock. Trong deadlock, một nhóm tác vụ chờ lẫn nhau theo chu trình phụ thuộc và không tác vụ nào trong nhóm có thể tiếp tục. Trong starvation, hệ thống vẫn có thể hoàn thành nhiều công việc khác. Trong livelock, các tác vụ vẫn thay đổi trạng thái nhưng hành động của chúng không đưa hệ thống đến kết quả mong muốn.
+To avoid confusion, distinguish them from deadlock. In deadlock, a group of tasks waits on each other in a dependency cycle and none in the group can continue. In starvation, the system can still finish plenty of other work. In livelock, tasks keep changing state, yet their actions fail to move the system toward the desired outcome.
 
-## 2. Starvation: một tác vụ bị bỏ đói
+## 2. Starvation: A Task Left Unserved
 
-### 2.1. Khái niệm và nguyên nhân
+### 2.1. Concept and Causes
 
-Starvation xảy ra khi một tác vụ không nhận được tài nguyên cần thiết trong thời gian không giới hạn hoặc vượt quá giới hạn chấp nhận được, dù tài nguyên vẫn được cấp cho tác vụ khác.
+Starvation occurs when a task fails to receive a needed resource for an unbounded time or beyond acceptable bounds, even though resources continue being granted to other tasks.
 
-Tài nguyên bị thiếu có thể là:
+The scarce resource can be:
 
-- **CPU:** bộ lập lịch luôn chọn các luồng ưu tiên cao hơn, khiến luồng ưu tiên thấp không được chạy.
-- **Khóa:** một luồng liên tục giành được mutex trước luồng đang chờ lâu hơn.
-- **Quyền truy cập dữ liệu:** chính sách reader-writer lock ưu tiên reader có thể khiến writer liên tục bị trì hoãn khi reader mới vẫn được phép vào.
-- **I/O hoặc hàng đợi:** các yêu cầu có mức ưu tiên cao liên tục chen trước một yêu cầu cũ.
-- **Kết nối hoặc worker:** một nhóm yêu cầu chiếm hết pool trong khi một loại yêu cầu khác không có cơ hội được phục vụ.
+- **CPU:** the scheduler always picks higher-priority threads, preventing low-priority threads from running.
+- **Locks:** one thread repeatedly wins a mutex ahead of a thread waiting longer.
+- **Data access rights:** a reader-preferring reader-writer lock policy can indefinitely delay writers while new readers keep entering.
+- **I/O or queues:** higher-priority requests continually jump ahead of an older request.
+- **Connections or workers:** one request group consumes the entire pool while another request type gets no chance to be served.
 
-Starvation không nhất thiết do lỗi trong thuật toán khóa. Nó có thể xuất phát từ chính sách lập lịch hoặc chính sách phân phối tài nguyên được thiết kế để tối đa hóa thông lượng cho một nhóm tác vụ.
+Starvation is not necessarily caused by a bug in the lock algorithm. It can stem from scheduling or resource-distribution policies designed to maximize throughput for one class of tasks.
 
-### 2.2. Ví dụ: writer bị starvation trong reader-writer lock
+### 2.2. Example: Writer Starvation in a Reader-Writer Lock
 
-Giả sử một cấu trúc dữ liệu cho phép nhiều reader đọc đồng thời nhưng writer cần quyền truy cập độc quyền. Với chính sách ưu tiên reader, khi một writer đang chờ, reader mới vẫn có thể được phép vào nếu còn reader đang hoạt động.
+Suppose a data structure allows multiple readers to read concurrently while writers need exclusive access. Under a reader-preferring policy, while a writer waits, newly arriving readers are still allowed in as long as an active reader remains.
 
-Nếu luồng reader liên tục đến, số reader đang giữ khóa có thể không bao giờ về 0. Writer phải chờ vô hạn dù mỗi reader chỉ giữ khóa trong thời gian ngắn.
+If reader threads arrive continuously, the active reader count may never drop to 0. The writer waits indefinitely even if each reader holds the lock only briefly.
 
-Tình huống minh họa:
+Illustrative scenario:
 
-1. Reader A lấy read lock.
-2. Writer W đến và chờ write lock.
-3. Reader B đến; chính sách cho phép B lấy read lock vì A vẫn đang đọc.
-4. Reader A hoàn thành, nhưng Reader C đến và tiếp tục được phép đọc.
-5. Chuỗi reader mới liên tục thay thế reader cũ, khiến W không có khoảng trống để lấy write lock.
+1. Reader A acquires the read lock.
+2. Writer W arrives and waits for the write lock.
+3. Reader B arrives; the policy lets B take the read lock because A is still reading.
+4. Reader A finishes, but Reader C arrives and is permitted to read.
+5. A continuous stream of new readers replaces old ones, leaving W no gap to acquire the write lock.
 
-Một chính sách ưu tiên writer có thể ngăn tình huống này bằng cách không cho reader mới vào khi writer đang chờ. Tuy nhiên, nếu writer đến liên tục, reader cũng có thể bị starvation. Vì vậy, lựa chọn chính sách cần dựa vào yêu cầu của hệ thống, chẳng hạn độ trễ tối đa cho từng loại yêu cầu.
+A writer-preferring policy prevents this by blocking new readers once a writer is waiting. However, if writers arrive continuously, readers can suffer starvation instead. Therefore, policy selection must reflect system requirements, such as maximum latency bounds per request type.
 
-### 2.3. Công bằng và giới hạn thời gian chờ
+### 2.3. Fairness and Bounded Wait Times
 
-Một cơ chế đồng bộ được gọi là công bằng theo FIFO khi các tác vụ được phục vụ theo thứ tự vào hàng đợi, trong phạm vi các điều kiện và quy tắc hủy đã xác định. Một số mutex không cam kết FIFO; luồng vừa thức dậy có thể phải cạnh tranh lại với luồng mới đến. Hiện tượng này được gọi là barging.
+A synchronization mechanism is called FIFO-fair when tasks are served in queue arrival order, within defined conditions and cancellation rules. Some mutexes do not promise FIFO; a newly woken thread may have to contend again against newly arriving threads. This phenomenon is called barging.
 
-Các khái niệm thường dùng để đánh giá công bằng:
+Common concepts used to evaluate fairness:
 
-- **Bounded waiting:** sau khi một tác vụ bắt đầu chờ, số lần tác vụ khác được đi trước nó bị giới hạn.
-- **FIFO fairness:** các tác vụ được phục vụ theo thứ tự xếp hàng.
-- **Aging:** mức ưu tiên của tác vụ tăng dần theo thời gian chờ để giảm nguy cơ bị bỏ đói.
-- **Quota hoặc fair scheduling:** mỗi nhóm tác vụ được cấp một phần tài nguyên theo trọng số hoặc ngân sách đã định.
+- **Bounded waiting:** after a task starts waiting, the number of times other tasks can go ahead of it is bounded.
+- **FIFO fairness:** tasks are served in queuing order.
+- **Aging:** a task's priority gradually increases with wait time to reduce starvation risk.
+- **Quotas or fair scheduling:** each task group receives a share of resources according to defined weights or budgets.
 
-Công bằng tuyệt đối không phải lúc nào cũng là mục tiêu tối ưu. FIFO có thể giảm thông lượng nếu một yêu cầu đầu hàng đợi bị chặn lâu và giữ các yêu cầu nhanh phía sau. Ngược lại, chính sách ưu tiên thông lượng có thể khiến một số tác vụ chờ lâu. Hệ thống cần xác định rõ mức chờ tối đa, yêu cầu thời gian thực và mức công bằng cần thiết.
+Strict fairness is not always optimal. FIFO can reduce throughput if a head-of-line request blocks for a long time and stalls fast requests behind it. Conversely, throughput-maximizing policies can make some tasks wait long. Systems must specify maximum wait bounds, real-time needs, and required fairness levels.
 
-### 2.4. Cách giảm starvation
+### 2.4. Ways to Reduce Starvation
 
-Một số biện pháp thường dùng:
+Common measures include:
 
-1. **Dùng hàng đợi công bằng khi cần bảo đảm thứ tự.** Ticket lock hoặc queue lock như MCS có thể giúp các luồng xếp hàng theo thứ tự rõ ràng. Cần cân nhắc chi phí và đặc tính nền tảng.
-2. **Áp dụng aging cho scheduler hoặc hàng đợi ưu tiên.** Tác vụ chờ lâu dần được tăng ưu tiên để cuối cùng có cơ hội chạy.
-3. **Giới hạn thời gian giữ khóa.** Giữ critical section ngắn, tránh thực hiện I/O, chờ mạng hoặc thao tác có thời gian không xác định trong khi đang giữ khóa.
-4. **Thiết kế chính sách reader-writer rõ ràng.** Có thể ưu tiên writer đang chờ hoặc dùng hàng đợi luân phiên để cả reader và writer đều có cơ hội.
-5. **Phân chia ngân sách tài nguyên.** Dùng quota, admission control hoặc pool riêng cho những nhóm công việc cần mức dịch vụ khác nhau.
-6. **Đo phân bố thời gian chờ.** Theo dõi cả median, p95, p99 và giá trị lớn nhất; chỉ nhìn thời gian chờ trung bình có thể che giấu một số tác vụ bị bỏ đói.
+1. **Use fair queues when ordering guarantees are required.** Ticket locks or queue locks such as MCS let threads line up in a clear order. Weigh overhead and platform traits.
+2. **Apply aging to schedulers or priority queues.** Long-waiting tasks gradually gain priority so they eventually run.
+3. **Limit lock hold durations.** Keep critical sections short; avoid I/O, network waits, or unbounded operations while holding locks.
+4. **Design explicit reader-writer policies.** Prioritize waiting writers or alternate turns so both readers and writers get opportunities.
+5. **Partition resource budgets.** Use quotas, admission control, or separate pools for workloads needing distinct service levels.
+6. **Measure wait-time distributions.** Track median, p95, p99, and maximum values; looking only at average wait time can mask starved tasks.
 
-## 3. Livelock: hoạt động liên tục nhưng không tiến triển
+## 3. Livelock: Continuous Activity Without Progress
 
-### 3.1. Khái niệm
+### 3.1. Concept
 
-Livelock xảy ra khi các tác vụ vẫn chạy và phản ứng với nhau, nhưng hành động của chúng khiến công việc không thể hoàn tất. Khác với deadlock, các tác vụ không nhất thiết đứng yên trong trạng thái chờ. Chúng có thể liên tục nhả khóa, đổi trạng thái, thử lại hoặc nhường quyền.
+Livelock occurs when tasks keep running and reacting to one another, yet their actions prevent work from completing. Unlike deadlock, tasks are not necessarily idle in a waiting state. They may continually release locks, alter state, retry, or yield.
 
-Một ví dụ đời thường là hai người đi ngược chiều trong hành lang hẹp. Người thứ nhất bước sang trái để nhường đường, người thứ hai cũng bước sang trái. Cả hai cùng đổi hướng sang phải, rồi lại tiếp tục cản nhau. Họ đều đang hành động, nhưng không ai đi qua được.
+An everyday analogy is two people walking toward each other in a narrow hallway. The first steps left to give way; the second also steps left. Both switch right together, continuing to block each other. Both are actively moving, yet neither gets past.
 
-Trong chương trình đồng thời, livelock thường xuất hiện khi các luồng cố gắng tránh deadlock bằng cách nhả tài nguyên và thử lại, nhưng cùng áp dụng một quy tắc phản ứng nên luôn va chạm lại.
+In concurrent programs, livelock typically emerges when threads attempt to avoid deadlock by releasing resources and retrying, yet apply identical reaction rules and repeatedly collide.
 
-### 3.2. Ví dụ: hai luồng liên tục nhường khóa
+### 3.2. Example: Two Threads Repeatedly Yielding Locks
 
-Giả sử hai luồng cần lấy hai khóa A và B. Để tránh deadlock do lấy khóa theo thứ tự khác nhau, mỗi luồng thử lấy cả hai khóa không chờ. Nếu không lấy được khóa thứ hai, luồng nhả khóa thứ nhất rồi thử lại ngay.
+Suppose two threads need locks A and B. To avoid deadlock from differing lock orders, each tries acquiring both locks without blocking. If the second lock fails, the thread releases the first and retries immediately.
 
-Nếu hai luồng chạy gần như đồng bộ, chúng có thể lặp lại chuỗi sau:
+If both threads run nearly in sync, they may repeat this sequence:
 
-1. Luồng T1 lấy được khóa A; luồng T2 lấy được khóa B.
-2. T1 không lấy được B nên nhả A.
-3. T2 không lấy được A nên nhả B.
-4. Cả hai lập tức thử lại cùng lúc.
-5. T1 lại lấy A và T2 lại lấy B; chu kỳ lặp lại.
+1. Thread T1 acquires lock A; Thread T2 acquires lock B.
+2. T1 fails to get B, so it releases A.
+3. T2 fails to get A, so it releases B.
+4. Both immediately retry at the same time.
+5. T1 gets A again and T2 gets B again; the cycle repeats.
 
-Không luồng nào bị khóa cứng, nhưng cũng không luồng nào hoàn thành công việc. CPU có thể tăng do vòng thử lại liên tục.
+Neither thread is hard-blocked, yet neither completes its work. CPU usage can spike from the continuous retry loop.
 
-### 3.3. Phân biệt livelock với busy waiting
+### 3.3. Distinguishing Livelock from Busy Waiting
 
-Busy waiting là cách một luồng liên tục kiểm tra điều kiện thay vì ngủ hoặc bị chặn. Busy waiting có thể lãng phí CPU, nhưng không tự động là livelock.
+Busy waiting is a waiting strategy where a thread repeatedly polls a condition instead of sleeping or blocking. Busy waiting can waste CPU, yet is not automatically livelock.
 
-Ví dụ, spinlock có thể dùng busy waiting trong thời gian rất ngắn khi luồng giữ khóa dự kiến sắp giải phóng. Nếu luồng chờ cuối cùng lấy được khóa, hệ thống vẫn tiến triển. Nếu nhiều luồng liên tục đổi trạng thái và cản trở lẫn nhau khiến không tác vụ nào hoàn thành, đó mới là livelock.
+For example, a spinlock uses busy waiting briefly when the lock holder is expected to release soon. If the waiting thread eventually acquires the lock, the system progresses. Only when multiple threads continually change state and obstruct one another so no task finishes is it livelock.
 
-Cần theo dõi tiến triển ở cấp công việc: số request hoàn thành, số giao dịch commit, số lần thử lại và trạng thái cuối cùng. CPU utilization cao không đủ để kết luận có livelock.
+Monitor progress at the work level: completed requests, committed transactions, retry counts, and final outcomes. High CPU utilization alone does not prove livelock.
 
-### 3.4. Biện pháp tránh livelock
+### 3.4. Measures to Avoid Livelock
 
-- **Backoff:** sau mỗi lần thất bại, chờ một khoảng thời gian trước khi thử lại.
-- **Jitter ngẫu nhiên:** thêm độ lệch ngẫu nhiên vào thời gian chờ để các luồng không đồng bộ hóa và va chạm lặp lại.
-- **Exponential backoff có giới hạn:** tăng dần thời gian chờ sau mỗi lần thất bại, nhưng giới hạn mức chờ tối đa để không tạo độ trễ không kiểm soát.
-- **Quy tắc phân xử ổn định:** chọn một luồng hoặc yêu cầu làm bên được ưu tiên trong tình huống xung đột, dựa trên ID, thứ tự hoặc token.
-- **Đặt giới hạn retry và deadline:** khi không thể hoàn thành trong ngân sách thời gian, dừng thử lại và trả lỗi có thể xử lý.
-- **Dùng reservation hoặc coordinator:** khi nhiều bên liên tục tranh chấp, một cơ chế điều phối có thể cấp quyền thực hiện theo lượt.
-- **Giữ thao tác retry an toàn:** trong hệ phân tán, cần idempotency key hoặc cơ chế chống thực hiện trùng để retry không gây tác dụng phụ lặp lại.
+- **Backoff:** after each failure, wait for an interval before retrying.
+- **Random jitter:** add random variance to wait durations so threads desynchronize and avoid repeated collisions.
+- **Bounded exponential backoff:** progressively increase wait time after failures while capping maximum wait to avoid unbounded latency.
+- **Deterministic tie-breaking:** designate one thread or request as preferred during conflicts based on ID, ordering, or token.
+- **Set retry limits and deadlines:** if unable to finish within the time budget, stop retrying and return a handleable error.
+- **Use reservations or a coordinator:** when multiple sides repeatedly contend, a coordinator can grant execution turns sequentially.
+- **Keep retries idempotent:** in distributed systems, use idempotency keys or deduplication so retries do not duplicate side effects.
 
-Ví dụ giả mã cho retry có backoff và jitter:
+Pseudocode example for retry with backoff and jitter:
 
     delay = initial_delay
 
@@ -144,106 +144,106 @@ Ví dụ giả mã cho retry có backoff và jitter:
 
     return TIMEOUT
 
-Đoạn mã chỉ minh họa chiến lược. Trong triển khai thực tế, cần dùng đồng hồ monotonic để tính deadline, bảo đảm mọi tài nguyên đã lấy được đều được giải phóng, và xử lý cancellation trong thời gian chờ. Không nên retry vô hạn vì điều đó có thể biến một xung đột tạm thời thành livelock kéo dài.
+This snippet illustrates the strategy. In production implementations, use a monotonic clock for deadlines, ensure all acquired resources are released, and handle cancellation while waiting. Never retry infinitely, as that can turn transient conflicts into prolonged livelock.
 
-## 4. Priority inversion: đảo ngược ưu tiên
+## 4. Priority Inversion
 
-### 4.1. Khái niệm
+### 4.1. Concept
 
-Priority inversion xảy ra khi một tác vụ có mức ưu tiên cao phải chờ một tài nguyên đang được giữ bởi tác vụ có mức ưu tiên thấp hơn. Trong lúc tác vụ ưu tiên cao chờ, một tác vụ ưu tiên trung bình có thể chiếm CPU và ngăn tác vụ ưu tiên thấp chạy để giải phóng tài nguyên.
+Priority inversion occurs when a high-priority task must wait for a resource held by a lower-priority task. While the high-priority task waits, a medium-priority task can occupy the CPU and prevent the low-priority task from running to release the resource.
 
-Tên gọi “đảo ngược ưu tiên” mô tả tình huống mà thứ tự ưu tiên không còn phản ánh thứ tự tiến triển thực tế. Tác vụ ưu tiên cao có thể bị trì hoãn bởi tác vụ có ưu tiên thấp hơn, thậm chí bởi nhiều tác vụ trung bình không liên quan trực tiếp đến tài nguyên nó cần.
+The name "priority inversion" describes a scenario where priorities no longer reflect actual execution progress. A high-priority task can be delayed by lower-priority tasks, or even by multiple medium-priority tasks unrelated to the needed resource.
 
-Hiện tượng này đặc biệt quan trọng trong hệ thống thời gian thực. Một tác vụ điều khiển có deadline ngắn có thể bỏ lỡ deadline dù CPU vẫn có đủ năng lực xử lý tổng thể, chỉ vì nó chờ khóa do một tác vụ ít quan trọng hơn giữ.
+This phenomenon is especially critical in real-time systems. A control task with a tight deadline can miss its deadline even when overall CPU capacity is ample, simply because it waits on a lock held by a less critical task.
 
-### 4.2. Ví dụ kinh điển với ba tác vụ
+### 4.2. Classic Three-Task Example
 
-Giả sử có ba tác vụ:
+Suppose there are three tasks:
 
-- **L:** ưu tiên thấp, đang giữ mutex M.
-- **H:** ưu tiên cao, cần mutex M.
-- **M:** ưu tiên trung bình, không cần mutex M nhưng có thể chạy trên CPU.
+- **L:** low priority, currently holding mutex M.
+- **H:** high priority, needing mutex M.
+- **M:** medium priority, not needing mutex M, yet runnable on the CPU.
 
-Trình tự:
+Sequence:
 
-1. L chạy trước và lấy mutex M.
-2. H trở nên sẵn sàng, được lập lịch chạy và yêu cầu mutex M. Vì L đang giữ khóa, H bị chặn.
-3. M trở nên sẵn sàng. Do ưu tiên cao hơn L, scheduler chọn M chạy.
-4. M tiếp tục chiếm CPU. L không được chạy để hoàn thành critical section và nhả mutex.
-5. H vẫn phải chờ dù có ưu tiên cao nhất.
+1. L runs first and acquires mutex M.
+2. H becomes ready, is scheduled, and requests mutex M. Because L holds the lock, H blocks.
+3. M becomes ready. Because M has higher priority than L, the scheduler chooses M to run.
+4. M keeps occupying the CPU. L cannot run to finish its critical section and release the mutex.
+5. H remains waiting despite having the highest priority.
 
-Nếu M liên tục có việc, H có thể bị chặn rất lâu. Đây là priority inversion không giới hạn bởi thời gian critical section của L.
+If M continuously has work, H can be blocked indefinitely. This is unbounded priority inversion relative to L's critical section duration.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
-    H (ưu tiên cao)  ---- chờ mutex M ----+
-                                          |
-    L (ưu tiên thấp) ---- đang giữ M -----+---- L phải chạy để nhả khóa
-                                          |
-    M (ưu tiên trung bình) ---- chiếm CPU, trì hoãn L
+    H (high priority)  ---- waits for mutex M ----+
+                                                  |
+    L (low priority)   ---- holds mutex M --------+---- L must run to unlock
+                                                  |
+    M (medium priority) ---- occupies CPU, delays L
 
-Điểm quan trọng là H không cần mutex để chạy M. Tuy nhiên, M gián tiếp trì hoãn H bằng cách ngăn L giải phóng mutex.
+The key point is that H does not need the mutex to run M. Yet M indirectly delays H by preventing L from releasing the mutex.
 
-### 4.3. Priority inversion khác deadlock như thế nào?
+### 4.3. How Does Priority Inversion Differ from Deadlock?
 
-Trong ví dụ trên, không có chu trình chờ khóa giữa H, L và M. L vẫn có thể tiếp tục nếu được cấp CPU; M có thể hoàn thành và nhường CPU; sau đó L nhả khóa và H chạy tiếp. Vì vậy, đây không phải deadlock.
+In the example above, there is no lock-wait cycle among H, L, and M. L can still proceed if given CPU; M can finish and yield CPU; then L unlocks and H continues. Hence, this is not deadlock.
 
-Priority inversion có thể chỉ kéo dài trong một khoảng ngắn, nhưng trong hệ thống thời gian thực, một lần trì hoãn vượt deadline cũng có thể là lỗi nghiêm trọng. Mức độ nguy hiểm phụ thuộc vào deadline, tần suất xảy ra và khả năng giới hạn thời gian chờ.
+Priority inversion might last briefly, yet in real-time systems, a single delay past a deadline can be a serious failure. Severity depends on deadlines, occurrence frequency, and ability to bound wait times.
 
-### 4.4. Các nguyên nhân thường gặp
+### 4.4. Common Causes
 
-- Tác vụ ưu tiên thấp giữ mutex lâu trong khi tác vụ ưu tiên cao cần cùng mutex.
-- Tác vụ trung bình có workload liên tục, làm tác vụ giữ khóa không được chạy.
-- Critical section chứa I/O, cấp phát bộ nhớ chậm hoặc chờ một sự kiện khác.
-- Chuỗi khóa lồng nhau tạo ra phụ thuộc ưu tiên qua nhiều tác vụ.
-- Một primitive đồng bộ không hỗ trợ priority inheritance hoặc ceiling protocol trong môi trường cần bảo đảm thời gian thực.
-- Cấu hình scheduler và mức ưu tiên không phù hợp với thời gian giữ tài nguyên.
+- Low-priority task holds a mutex for a long time while a high-priority task needs the same mutex.
+- Medium-priority tasks have continuous workloads, starving the lock-holding task of CPU.
+- Critical sections perform I/O, slow memory allocation, or wait on another event.
+- Nested lock chains create priority dependencies across multiple tasks.
+- A synchronization primitive lacks priority inheritance or ceiling protocol support where real-time guarantees are required.
+- Scheduler configuration and priority levels mismatch resource hold times.
 
-Không phải mọi lần tác vụ ưu tiên cao chờ mutex đều là priority inversion nghiêm trọng. Nếu tác vụ giữ khóa được chạy ngay và giải phóng khóa trong thời gian ngắn đã biết, độ trễ có thể nằm trong ngân sách thiết kế. Điều cần kiểm tra là liệu tác vụ trung bình hoặc chính sách scheduler có làm thời gian chờ tăng ngoài giới hạn dự kiến hay không.
+Not every time a high-priority task waits on a mutex is severe priority inversion. If the lock holder runs promptly and unlocks within a short, known bound, the delay may fit within design budgets. What must be verified is whether medium-priority tasks or scheduling policies push wait times past expected bounds.
 
-## 5. Priority inheritance: chuyển giao ưu tiên
+## 5. Priority Inheritance
 
-### 5.1. Nguyên tắc
+### 5.1. Principle
 
-Priority inheritance là giao thức giúp giảm priority inversion. Khi một tác vụ ưu tiên cao bị chặn vì mutex do tác vụ ưu tiên thấp giữ, hệ thống tạm thời nâng mức ưu tiên hiệu dụng của tác vụ đang giữ mutex lên ít nhất bằng mức ưu tiên của tác vụ đang chờ.
+Priority inheritance is a protocol that mitigates priority inversion. When a high-priority task is blocked on a mutex held by a low-priority task, the system temporarily boosts the effective priority of the mutex holder to at least the priority of the waiting task.
 
-Khi tác vụ giữ mutex được nâng ưu tiên, scheduler có thể cho nó chạy trước các tác vụ trung bình. Nó hoàn tất critical section, nhả mutex và cho tác vụ ưu tiên cao tiếp tục. Sau khi không còn waiter cần mức ưu tiên được kế thừa, mức ưu tiên hiệu dụng của tác vụ giữ khóa được khôi phục theo quy tắc của giao thức.
+Once boosted, the scheduler can run the lock holder ahead of medium-priority tasks. It finishes its critical section, unlocks the mutex, and lets the high-priority task proceed. When no waiters remain requiring the inherited priority, the lock holder's effective priority is restored per protocol rules.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Base priority:** mức ưu tiên gốc được cấu hình cho tác vụ.
-- **Effective priority:** mức ưu tiên thực tế được scheduler dùng tại thời điểm đó, có thể cao hơn base priority do inheritance hoặc cơ chế khác.
+- **Base priority:** the original priority configured for the task.
+- **Effective priority:** the actual priority used by the scheduler at that moment, which may exceed base priority due to inheritance or other mechanisms.
 
-Priority inheritance không làm tác vụ ưu tiên thấp trở thành tác vụ ưu tiên cao vĩnh viễn. Nó chỉ nâng ưu tiên tạm thời để giải phóng tài nguyên đang cản trở tác vụ có mức ưu tiên cao hơn.
+Priority inheritance does not turn a low-priority task into a permanently high-priority task. It boosts priority only temporarily to free the resource blocking a higher-priority task.
 
-### 5.2. Diễn tiến khi có priority inheritance
+### 5.2. Progression with Priority Inheritance
 
-Vẫn dùng ba tác vụ L, M và H:
+Using the same three tasks L, M, and H:
 
-1. L lấy mutex M.
-2. H yêu cầu mutex M và bị chặn.
-3. Kernel nhận biết H đang chờ mutex do L giữ, nên nâng effective priority của L lên mức của H.
-4. L có thể được scheduler chọn chạy trước M.
-5. L hoàn tất critical section và nhả mutex.
-6. H nhận mutex và tiếp tục công việc.
-7. L được khôi phục mức ưu tiên theo trạng thái waiter còn lại và quy tắc của giao thức.
+1. L acquires mutex M.
+2. H requests mutex M and blocks.
+3. The kernel sees H waiting on the mutex held by L, so it raises L's effective priority to H's level.
+4. L can now be scheduled ahead of M.
+5. L completes its critical section and releases the mutex.
+6. H receives the mutex and resumes work.
+7. L's priority is restored according to remaining waiters and protocol rules.
 
-Cơ chế này loại bỏ phần trì hoãn do tác vụ trung bình chen vào trước tác vụ đang giữ mutex cần thiết cho H. H vẫn phải chờ phần critical section còn lại của L, nên thời gian giữ khóa vẫn cần được giới hạn.
+This eliminates the delay caused by medium-priority tasks preempting the holder of the mutex H needs. H must still wait for the remainder of L's critical section, so lock hold times still need to be bounded.
 
-### 5.3. Inheritance bắc cầu
+### 5.3. Transitive Inheritance
 
-Priority inversion có thể xảy ra qua nhiều mutex. Giả sử:
+Priority inversion can span multiple mutexes. Suppose:
 
-- H chờ mutex A do L1 giữ.
-- L1 lại chờ mutex B do L2 giữ.
+- H waits for mutex A held by L1.
+- L1 waits for mutex B held by L2.
 
-Nếu hệ thống hỗ trợ transitive priority inheritance, mức ưu tiên của H có thể được truyền qua L1 đến L2. L2 được nâng ưu tiên để giải phóng B; L1 tiếp tục và giải phóng A; sau đó H mới chạy.
+If the system supports transitive priority inheritance, H's priority propagates through L1 to L2. L2 is boosted to release B; L1 continues and releases A; then H runs.
 
-Nếu giao thức chỉ nâng tác vụ giữ khóa trực tiếp mà không truyền qua chuỗi phụ thuộc, một tác vụ trung gian vẫn có thể bị trì hoãn và kéo dài thời gian chờ của H. Vì vậy, khi thiết kế hệ thống dùng khóa lồng nhau, cần kiểm tra giao thức và mức hỗ trợ inheritance của nền tảng.
+If the protocol only boosts the direct lock holder without propagating through dependency chains, an intermediate task can still be delayed and prolong H's wait. Thus, when designing systems with nested locks, verify the platform's inheritance protocol and propagation support.
 
-### 5.4. Dùng priority inheritance với POSIX mutex
+### 5.4. Using Priority Inheritance with POSIX Mutexes
 
-POSIX Threads định nghĩa giao thức mutex có thể yêu cầu priority inheritance thông qua thuộc tính mutex. Ví dụ C dưới đây minh họa cách cấu hình:
+POSIX Threads defines mutex protocols that can request priority inheritance via mutex attributes. The C example below illustrates configuration:
 
     pthread_mutexattr_t attr;
     pthread_mutex_t lock;
@@ -253,167 +253,166 @@ POSIX Threads định nghĩa giao thức mutex có thể yêu cầu priority inh
     pthread_mutex_init(&lock, &attr);
     pthread_mutexattr_destroy(&attr);
 
-    /* Các luồng dùng lock để bảo vệ vùng dữ liệu dùng chung. */
+    /* Threads use lock to protect shared data regions. */
 
-Đây là ví dụ khái niệm. Mã sản xuất cần kiểm tra giá trị trả về của từng hàm, xử lý trường hợp nền tảng không hỗ trợ giao thức được yêu cầu và hủy mutex đúng vòng đời. Việc chọn chính sách scheduler, quyền thiết lập ưu tiên và cấu hình hệ thống cũng ảnh hưởng đến hành vi thời gian thực.
+This is a conceptual example. Production code must check return values of every call, handle platforms that do not support the requested protocol, and destroy the mutex cleanly in its lifecycle. Scheduler policy selection, priority privileges, and system configuration also affect real-time behavior.
 
-Không phải mọi mutex mặc định đều bật priority inheritance. Cần cấu hình rõ ràng và xác nhận hệ điều hành thực sự hỗ trợ giao thức trong môi trường triển khai.
+Not all mutexes enable priority inheritance by default. Configure explicitly and verify the OS genuinely supports the protocol in the deployment environment.
 
-## 6. Priority ceiling protocol
+## 6. Priority Ceiling Protocol
 
-### 6.1. Khái niệm trần ưu tiên
+### 6.1. Concept of Priority Ceilings
 
-Priority ceiling protocol là một nhóm giao thức dùng để kiểm soát truy cập tài nguyên trong hệ thống có ưu tiên. Mỗi tài nguyên được gán một **priority ceiling**, thường là mức ưu tiên cao nhất của bất kỳ tác vụ nào có thể sử dụng tài nguyên đó.
+The priority ceiling protocol is a family of protocols for controlling resource access in prioritized systems. Each resource is assigned a **priority ceiling**, typically the highest priority of any task that may use that resource.
 
-Ý tưởng là điều chỉnh ưu tiên hoặc quyền lấy khóa ngay khi một tác vụ lấy tài nguyên, nhằm ngăn tác vụ khác tạo ra chuỗi chặn khó dự đoán. Các biến thể phổ biến gồm:
+The idea is to adjust priority or locking eligibility as soon as a task acquires a resource, preventing other tasks from forming unpredictable blocking chains. Common variants include:
 
-- **Original Priority Ceiling Protocol (PCP):** dùng system ceiling để quyết định một tác vụ có được phép khóa tài nguyên tiếp theo hay không; việc cấp khóa phụ thuộc các tài nguyên đang bị khóa và mức ưu tiên của tác vụ yêu cầu.
-- **Immediate Ceiling Priority Protocol (ICPP), còn gọi là ceiling emulation:** khi tác vụ lấy tài nguyên, effective priority của nó được nâng ngay lên ceiling của tài nguyên đó.
+- **Original Priority Ceiling Protocol (PCP):** uses a system ceiling to decide whether a task is permitted to lock the next resource; granting locks depends on currently locked resources and the requesting task's priority.
+- **Immediate Ceiling Priority Protocol (ICPP), also called ceiling emulation:** when a task acquires a resource, its effective priority immediately rises to that resource's ceiling.
 
-Chi tiết điều kiện chặn và cách nâng ưu tiên khác nhau giữa các biến thể. Khi phân tích hệ thống thời gian thực, cần dùng đúng định nghĩa giao thức mà kernel hoặc thư viện triển khai.
+Specific blocking conditions and priority-boosting mechanics differ across variants. When analyzing real-time systems, use the exact protocol definition implemented by the kernel or library.
 
-### 6.2. Vì sao dùng ceiling?
+### 6.2. Why Use Ceilings?
 
-Ceiling protocol có thể mang lại các lợi ích:
+Ceiling protocols can offer several benefits:
 
-- Giới hạn số lần một tác vụ ưu tiên cao bị chặn bởi critical section của tác vụ ưu tiên thấp.
-- Ngăn một số dạng deadlock do khóa lồng nhau khi các điều kiện giao thức được tuân thủ.
-- Giúp phân tích thời gian chặn trong bài toán lập lịch thời gian thực.
-- Nâng ưu tiên của tác vụ giữ tài nguyên sớm hơn, tránh để tác vụ trung bình chen vào trong khoảng thời gian quan trọng.
+- Limit how many times a high-priority task can be blocked by low-priority critical sections.
+- Prevent certain forms of deadlock from nested locks when protocol conditions are followed.
+- Aid worst-case blocking time analysis in real-time scheduling.
+- Boost resource holders earlier, preventing medium-priority tasks from preempting during critical windows.
 
-Đổi lại, ceiling cần biết trước tập tác vụ có thể sử dụng tài nguyên và mức ưu tiên tương ứng. Nếu cấu hình ceiling sai hoặc một tác vụ truy cập tài nguyên ngoài mô hình, các bảo đảm phân tích có thể không còn đúng.
+In return, ceilings require knowing upfront the set of tasks that may use each resource and their priorities. If a ceiling is misconfigured or a task accesses a resource outside the model, analytical guarantees may no longer hold.
 
-### 6.3. So sánh inheritance và ceiling
+### 6.3. Comparing Inheritance and Ceiling
 
-| Tiêu chí | Priority inheritance | Priority ceiling |
+| Criterion | Priority inheritance | Priority ceiling |
 |---|---|---|
-| Thời điểm nâng ưu tiên | Khi có tác vụ ưu tiên cao bị chặn bởi mutex | Theo quy tắc ceiling khi tác vụ lấy tài nguyên hoặc khi kiểm tra quyền khóa |
-| Thông tin cần biết trước | Quan hệ waiter và owner tại thời điểm chạy | Mức ưu tiên cao nhất của các tác vụ có thể dùng từng tài nguyên |
-| Mục tiêu | Giúp owner giải phóng mutex cho waiter ưu tiên cao | Kiểm soát chặn và hỗ trợ phân tích lập lịch có giới hạn |
-| Khóa lồng nhau | Cần hỗ trợ inheritance bắc cầu để truyền qua chuỗi owner | Các biến thể PCP có quy tắc phối hợp tài nguyên lồng nhau |
-| Chi phí thiết kế | Có thể áp dụng linh hoạt theo tranh chấp thực tế | Cần mô hình tài nguyên và cấu hình ceiling chính xác |
+| When priority rises | When a high-priority task blocks on the mutex | Per ceiling rules when a task acquires the resource or passes lock checks |
+| Upfront knowledge needed | Runtime waiter and owner relationships | Maximum priority among tasks that may use each resource |
+| Objective | Help owner release mutex for high-priority waiter | Control blocking and support bounded scheduling analysis |
+| Nested locks | Needs transitive inheritance support along owner chains | PCP variants define rules coordinating nested resources |
+| Design cost | Applies flexibly to actual contention | Needs accurate resource modeling and ceiling configuration |
 
-Không có giao thức nào tự sửa được critical section quá dài hoặc thiết kế khóa không hợp lý. Chúng giúp kiểm soát tác động của ưu tiên lên thời gian chờ; nhà phát triển vẫn cần giới hạn thời gian giữ tài nguyên và xác minh hành vi trên nền tảng thực tế.
+No protocol automatically fixes overly long critical sections or poor lock design. They help control priority effects on wait times; developers must still bound resource hold times and verify behavior on target platforms.
 
-## 7. Thiết kế đồng bộ để bảo đảm tiến triển
+## 7. Designing Synchronization to Guarantee Liveness
 
-### 7.1. Chọn primitive theo yêu cầu công bằng
+### 7.1. Choose Primitives Matching Fairness Requirements
 
-Mutex đơn giản phù hợp khi chỉ cần mutual exclusion và nền tảng cung cấp chính sách chờ đáp ứng yêu cầu. Khi cần FIFO hoặc bounded waiting, hãy chọn primitive có bảo đảm công bằng được tài liệu hóa hoặc xây dựng hàng đợi rõ ràng.
+Simple mutexes suffice when only mutual exclusion is needed and the platform's wait policy meets requirements. When FIFO or bounded waiting is required, pick a primitive with documented fairness guarantees or build an explicit queue.
 
-Ticket lock dùng bộ đếm phát số thứ tự và bộ đếm phục vụ. Mỗi luồng lấy một ticket rồi chờ đến lượt của mình. MCS lock cho mỗi luồng chờ trên một node riêng và được đánh thức theo hàng đợi. Các cơ chế này có thể giảm starvation và tranh chấp cache trong một số workload, nhưng có chi phí và hành vi khác nhau theo số lõi, NUMA và thời gian critical section.
+Ticket locks use a ticket-issuing counter and a serving counter. Each thread takes a ticket and waits its turn. MCS locks have each thread spin on its own node and wake up sequentially in queue order. These mechanisms can reduce starvation and cache contention in some workloads, yet carry different overhead and behavior depending on core count, NUMA topology, and critical section duration.
 
-Không nên tự xây dựng lock phức tạp nếu mutex của nền tảng đã đáp ứng yêu cầu. Hãy xác định trước cần FIFO, bounded waiting, low latency hay throughput để chọn đúng cơ chế.
+Do not build custom complex locks if platform mutexes already meet requirements. Determine upfront whether FIFO, bounded waiting, low latency, or throughput is needed to pick the right mechanism.
 
-### 7.2. Giữ critical section ngắn và có giới hạn
+### 7.2. Keep Critical Sections Short and Bounded
 
-Một critical section dài làm tăng thời gian chờ của mọi luồng khác. Nếu đang giữ mutex, tránh:
+Long critical sections inflate wait times for all other threads. While holding a mutex, avoid:
 
-- Gọi mạng hoặc đọc/ghi tệp có thời gian không xác định.
-- Chờ condition variable hoặc semaphore khác theo cách tạo chuỗi phụ thuộc khó kiểm soát.
-- Thực hiện cấp phát bộ nhớ có thể chặn lâu.
-- Gọi callback của mã bên ngoài mà không biết callback có lấy thêm khóa hay không.
-- Chạy vòng lặp xử lý lượng dữ liệu không giới hạn.
+- Network calls or file I/O with unbounded durations.
+- Waiting on other condition variables or semaphores in ways creating hard-to-control dependency chains.
+- Memory allocations that may block for long durations.
+- Invoking external callbacks without knowing whether they acquire additional locks.
+- Running loops over unbounded amounts of data.
 
-Có thể chụp trạng thái cần thiết dưới khóa, nhả khóa, thực hiện công việc chậm bên ngoài, rồi lấy khóa lại để cập nhật nếu cần. Khi làm vậy, phải kiểm tra phiên bản hoặc điều kiện để bảo đảm dữ liệu không thay đổi theo cách làm kết quả cũ mất hiệu lực.
+You can snapshot needed data under lock, release the lock, do slow work outside, and reacquire the lock to update if needed. When doing so, verify versions or conditions to ensure data did not change in ways invalidating the stale result.
 
-### 7.3. Thiết kế retry có tiến triển
+### 7.3. Design Retries That Progress
 
-Một retry loop cần có điều kiện kết thúc và cách giảm tranh chấp. Hãy dùng deadline monotonic, giới hạn số lần retry, backoff và jitter khi phù hợp. Nếu thao tác có thể được thực hiện nhiều lần, cần bảo đảm tính idempotent hoặc có cơ chế nhận diện yêu cầu trùng.
+A retry loop needs termination conditions and contention-reduction strategies. Use monotonic deadlines, retry count caps, backoff, and jitter where appropriate. If an operation may execute multiple times, ensure idempotency or duplicate-request detection.
 
-Trong hệ phân tán, nhiều client cùng retry theo chu kỳ cố định có thể đồng bộ hóa và tạo livelock hoặc thundering herd. Backoff ngẫu nhiên và retry budget giúp giảm khả năng các client tiếp tục va chạm cùng thời điểm.
+In distributed systems, many clients retrying on fixed intervals can synchronize and cause livelock or thundering herds. Randomized backoff and retry budgets reduce the chance clients repeatedly collide at the same instant.
 
-### 7.4. Phân tích thứ tự khóa và ưu tiên
+### 7.4. Analyze Lock Ordering and Priorities
 
-Đặt quy tắc lấy khóa nhất quán giúp giảm deadlock. Tuy nhiên, thứ tự khóa nhất quán không tự loại bỏ priority inversion. Trong hệ thống có deadline, cần bổ sung phân tích mức ưu tiên, thời gian giữ khóa và giao thức PI/ceiling.
+Enforcing consistent lock ordering reduces deadlocks. However, consistent lock ordering does not automatically eliminate priority inversion. In systems with deadlines, additionally analyze priority levels, lock hold times, and PI/ceiling protocols.
 
-Một số nguyên tắc:
+Key principles:
 
-- Ghi lại tập khóa mà mỗi tác vụ có thể lấy.
-- Xác định các cặp tác vụ có thể chờ cùng một tài nguyên.
-- Đo thời gian critical section trong điều kiện tải cực đại.
-- Tránh để tác vụ ưu tiên cao chờ khóa của tác vụ không có giới hạn thời gian chạy.
-- Nếu dùng khóa lồng nhau, xác nhận giao thức inheritance có truyền ưu tiên qua toàn bộ chuỗi.
-- Đặt ceiling đúng theo tập tác vụ được phép sử dụng tài nguyên khi dùng PCP/ICPP.
+- Record the set of locks each task may acquire.
+- Identify pairs of tasks that may wait on the same resource.
+- Measure critical-section durations under peak load.
+- Avoid making high-priority tasks wait on locks held by tasks with unbounded runtime.
+- If using nested locks, confirm the inheritance protocol propagates priority through the entire chain.
+- Set ceilings accurately for the tasks permitted to use a resource when using PCP/ICPP.
 
-## 8. Chẩn đoán trong hệ thống đang chạy
+## 8. Diagnosing in Running Systems
 
-### 8.1. Dữ liệu nên thu thập
+### 8.1. Data to Collect
 
-Chỉ số CPU tổng thể không đủ để nhận biết starvation, livelock hoặc priority inversion. Cần đo ở cấp tác vụ, hàng đợi và tài nguyên:
+Aggregate CPU metrics are insufficient to spot starvation, livelock, or priority inversion. Measure at the task, queue, and resource levels:
 
-- Thời gian chờ lấy từng mutex, semaphore hoặc slot trong pool.
-- Phân bố thời gian chờ: p50, p95, p99, maximum và số lần vượt ngưỡng.
-- Số lần thử khóa thất bại, retry, yield và backoff.
-- Số tác vụ được nhận, đang chờ, hoàn thành, hủy và timeout.
-- Độ sâu hàng đợi, thời gian ở đầu hàng đợi và số lần một yêu cầu bị vượt qua.
-- Base priority, effective priority, trạng thái chạy/chờ và TID của owner/waiter.
-- Thời gian giữ khóa và chuỗi khóa đang được giữ.
-- Deadline miss, thời gian phản hồi và thông lượng theo từng lớp ưu tiên.
+- Wait time to acquire each mutex, semaphore, or pool slot.
+- Wait-time distributions: p50, p95, p99, maximum, and threshold-breach counts.
+- Failed lock attempts, retries, yields, and backoffs.
+- Counts of accepted, waiting, completed, canceled, and timed-out tasks.
+- Queue depth, head-of-line wait time, and how many times a request was bypassed.
+- Base priority, effective priority, running/waiting state, and owner/waiter TIDs.
+- Lock hold duration and currently held lock chains.
+- Deadline misses, response times, and throughput per priority class.
 
-Log nên ghi timestamp từ đồng hồ monotonic, ID tác vụ, ID tài nguyên, trạng thái và nguyên nhân chờ. Không nên ghi quá nhiều log đồng bộ ngay trong critical section vì chính hoạt động quan sát có thể làm thay đổi timing.
+Logs should record monotonic clock timestamps, task IDs, resource IDs, states, and wait reasons. Avoid excessive synchronous logging inside critical sections because observation itself alters timing.
 
-### 8.2. Dấu hiệu phân biệt
+### 8.2. Distinguishing Symptoms
 
-| Quan sát | Khả năng cần kiểm tra | Bằng chứng tiếp theo |
+| Observation | Possibility to check | Further evidence |
 |---|---|---|
-| Một luồng chờ khóa rất lâu, các luồng khác vẫn hoàn thành | Starvation hoặc chính sách fairness | Thứ tự cấp khóa, số lần bị vượt qua, thời gian chờ tối đa |
-| CPU cao, retry tăng, số giao dịch hoàn thành đứng yên | Livelock | Trạng thái retry, cặp tác vụ va chạm, số lần commit |
-| Tác vụ ưu tiên cao chờ mutex do tác vụ thấp giữ; tác vụ trung bình chạy | Priority inversion | Owner, waiter, effective priority và thời gian giữ khóa |
-| Một nhóm yêu cầu luôn đứng cuối hàng đợi | Starvation do admission hoặc queue policy | Chính sách ưu tiên, quota, tuổi yêu cầu và lịch sử dispatch |
-| Thời gian chờ tăng mạnh khi tải tăng | Tranh chấp hoặc quá tải | Queue depth, utilization, lock hold time và arrival rate |
+| One thread waits on a lock very long while others finish | Starvation or fairness policy | Lock grant order, bypass count, maximum wait time |
+| High CPU, rising retries, flat completed transactions | Livelock | Retry states, colliding task pairs, commit count |
+| High-priority task waits on low-held mutex; medium task runs | Priority inversion | Owner, waiter, effective priority, and lock hold time |
+| One request group stays at queue tail | Admission or queue policy starvation | Priority policy, quotas, request age, dispatch history |
+| Wait time spikes steeply as load grows | Contention or overload | Queue depth, utilization, lock hold time, arrival rate |
 
-### 8.3. Quy trình điều tra
+### 8.3. Investigation Process
 
-1. **Xác định tác vụ không tiến triển.** Dùng request ID, TID hoặc ID giao dịch để theo dõi một công việc cụ thể từ lúc bắt đầu đến lúc hoàn thành.
-2. **Xác định tài nguyên hoặc bước đang chờ.** Phân biệt chờ CPU, mutex, I/O, worker pool, kết nối hay phản hồi từ dịch vụ khác.
-3. **Tìm chủ sở hữu tài nguyên.** Nếu chờ mutex, xác định luồng đang giữ khóa và các khóa khác mà luồng đó đang chờ.
-4. **So sánh ưu tiên và thời gian chạy.** Kiểm tra base priority, effective priority, trạng thái runnable và tác vụ nào đang chiếm CPU.
-5. **Kiểm tra tiến triển thực tế.** Theo dõi số công việc hoàn thành và trạng thái commit, không chỉ số lần luồng thức dậy hoặc số lần retry.
-6. **Tạo workload tái hiện.** Dùng tải reader/writer, tác vụ ưu tiên cao/thấp và luồng nền để tái hiện thứ tự sự kiện.
-7. **Thay đổi một chính sách.** Thử fairness, backoff, priority inheritance hoặc ceiling trong môi trường kiểm thử; đo lại thời gian chờ và deadline.
-8. **Kiểm tra tác động phụ.** Đánh giá throughput, CPU, độ trễ của các lớp tác vụ khác và khả năng xuất hiện starvation ở nhóm khác.
+1. **Identify non-progressing tasks.** Use request IDs, TIDs, or transaction IDs to trace a specific job from start to finish.
+2. **Identify the awaited resource or step.** Distinguish waiting on CPU, mutex, I/O, worker pool, connections, or external service replies.
+3. **Find resource owners.** If waiting on a mutex, identify the lock-holding thread and any other locks that thread waits on.
+4. **Compare priorities and runtime.** Check base priority, effective priority, runnable state, and which tasks occupy the CPU.
+5. **Check actual progress.** Track completed jobs and commit states, not merely thread wakeups or retry counts.
+6. **Build a reproducing workload.** Use reader/writer loads, high/low-priority tasks, and background threads to reproduce the event sequence.
+7. **Change one policy.** Test fairness, backoff, priority inheritance, or ceilings in a test environment; re-measure wait times and deadlines.
+8. **Check side effects.** Evaluate throughput, CPU, latency of other task classes, and potential starvation elsewhere.
 
-### 8.4. Kiểm thử có chủ đích
+### 8.4. Intentional Testing
 
-Để kiểm tra starvation, tạo một luồng chờ lâu trong khi các luồng khác liên tục yêu cầu cùng tài nguyên. Ghi số lần các luồng khác được phục vụ trước và thời gian chờ lớn nhất.
+To test for starvation, keep one thread waiting long while other threads continuously request the same resource. Record how many times others are served first and the maximum wait time.
 
-Để kiểm tra livelock, tạo hai tác vụ cùng tranh chấp hai tài nguyên và dùng cùng một chiến lược retry. Đếm số lần thử lại so với số giao dịch hoàn thành. Một hệ thống có hàng triệu lần retry nhưng rất ít commit là dấu hiệu cần điều tra.
+To test for livelock, create two tasks contending for two resources using the same retry strategy. Count retries relative to completed transactions. Millions of retries with few commits warrant investigation.
 
-Để kiểm tra priority inversion, tạo tác vụ L giữ mutex trong một critical section có thời gian xác định; sau đó cho H yêu cầu mutex và M chạy liên tục. So sánh thời gian H bị chặn khi tắt và bật priority inheritance trên nền tảng hỗ trợ. Thí nghiệm cần dùng scheduler và mức ưu tiên được cấu hình rõ ràng; kết quả trên máy phát triển không thay thế phân tích deadline trên hệ thống đích.
+To test for priority inversion, have task L hold a mutex for a measured critical section, then have H request the mutex while M runs continuously. Compare how long H is blocked with priority inheritance disabled vs. enabled on supported platforms. Tests require explicitly configured schedulers and priorities; results on a dev machine do not replace deadline analysis on the target system.
 
-## 9. Tình huống ứng dụng
+## 9. Application Scenarios
 
-### 9.1. Luồng điều khiển thời gian thực chờ luồng ghi log
+### 9.1. Real-Time Control Thread Waiting on a Logging Thread
 
-Một thiết bị có luồng điều khiển ưu tiên cao cần đọc trạng thái dùng chung. Luồng ghi log ưu tiên thấp lấy mutex để cập nhật bộ đệm. Khi luồng điều khiển cần cùng mutex, nó bị chặn. Nếu các luồng xử lý giao diện hoặc truyền thông ưu tiên trung bình liên tục chạy, luồng ghi log có thể không được chạy để nhả khóa.
+A device has a high-priority control thread needing to read shared state. A low-priority logging thread acquires a mutex to update a buffer. When the control thread needs the same mutex, it blocks. If medium-priority UI or communication threads run continuously, the logging thread may not get CPU time to unlock.
 
-Đây là priority inversion. Có thể dùng mutex hỗ trợ priority inheritance hoặc ceiling, đồng thời tách thao tác ghi log chậm khỏi critical section. Một thiết kế tốt hơn có thể sao chép dữ liệu cần ghi vào hàng đợi không chặn hoặc buffer riêng trong khoảng khóa ngắn, rồi để luồng ghi log xử lý sau.
+This is priority inversion. Use a mutex supporting priority inheritance or ceiling, while moving slow log writes out of the critical section. An even better design copies log data into a non-blocking queue or separate buffer during a brief lock, letting the logging thread process it later.
 
-### 9.2. Máy chủ có writer bị chờ vô hạn
+### 9.2. Server with Indefinitely Waiting Writers
 
-Một máy chủ đọc cấu hình thường xuyên và chỉ cập nhật cấu hình khi có writer. Nếu read-write lock ưu tiên reader, lượng reader liên tục có thể khiến writer không bao giờ lấy được khóa.
+A server reads configuration frequently and updates it only when a writer arrives. Under a reader-preferring read-write lock, a steady stream of readers can prevent writers from ever acquiring the lock.
 
-Giải pháp có thể là dùng chính sách ưu tiên writer đang chờ, hàng đợi luân phiên hoặc cập nhật cấu hình bằng immutable snapshot rồi hoán đổi con trỏ nguyên tử. Lựa chọn phụ thuộc vào tần suất cập nhật, yêu cầu nhất quán và độ trễ đọc.
+Solutions include using a waiting-writer-preferring policy, alternating queues, or updating configuration via immutable snapshots swapped with an atomic pointer. The choice depends on update frequency, consistency needs, and read latency.
 
-### 9.3. Nhiều client retry cùng lúc
+### 9.3. Many Clients Retrying Simultaneously
 
-Một dịch vụ phụ trợ tạm thời quá tải. Nhiều client gửi request, nhận lỗi và retry sau đúng một khoảng thời gian cố định. Các client lại đến cùng lúc, gây tải đột biến, tiếp tục thất bại rồi cùng retry thêm lần nữa.
+A downstream service becomes temporarily overloaded. Many clients send requests, get errors, and retry after the exact same fixed delay. Clients arrive together again, causing load spikes, failing again, and retrying together once more.
 
-Đây có thể tạo vòng lặp không tiến triển ở cấp hệ thống. Backoff có jitter, retry budget, circuit breaker và giới hạn concurrency giúp phân tán thời điểm retry và giảm tải. Cần bảo đảm request có idempotency key nếu retry có thể lặp lại thao tác ghi.
+This can create a system-wide non-progress loop. Backoff with jitter, retry budgets, circuit breakers, and concurrency limits spread retry times and ease load. Ensure requests carry idempotency keys if retries can repeat write operations.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao mutual exclusion không tự bảo đảm bounded waiting?
-2. Một writer có thể bị starvation trong reader-writer lock ưu tiên reader như thế nào?
-3. Livelock khác deadlock và busy waiting ở điểm nào?
-4. Vì sao hai luồng cùng nhả khóa rồi retry ngay có thể liên tục va chạm?
-5. Trong ví dụ priority inversion, vì sao tác vụ ưu tiên trung bình có thể trì hoãn tác vụ ưu tiên cao?
-6. Priority inheritance thay đổi base priority hay effective priority?
-7. Vì sao inheritance bắc cầu quan trọng khi dùng khóa lồng nhau?
-8. Priority ceiling khác priority inheritance ở thời điểm và cách nâng ưu tiên như thế nào?
-9. Vì sao chỉ đo CPU utilization không đủ để phát hiện starvation?
-10. Cần theo dõi chỉ số nào để xác nhận retry có tạo ra tiến triển hữu ích?
+1. Why does mutual exclusion not automatically guarantee bounded waiting?
+2. How can a writer suffer starvation in a reader-preferring reader-writer lock?
+3. How does livelock differ from deadlock and busy waiting?
+4. Why can two threads releasing locks and retrying immediately continue colliding?
+5. In the priority inversion example, why can a medium-priority task delay a high-priority task?
+6. Does priority inheritance change base priority or effective priority?
+7. Why is transitive inheritance important when using nested locks?
+8. How do priority ceiling and priority inheritance differ in when and how priority rises?
+9. Why is measuring CPU utilization alone insufficient to detect starvation?
+10. Which metrics should be tracked to verify retries produce useful progress?
 
-Người học nắm vững các hiện tượng này có thể đánh giá một cơ chế đồng bộ không chỉ qua việc nó bảo vệ dữ liệu đúng hay sai, mà còn qua khả năng bảo đảm các tác vụ được phục vụ, hoàn thành công việc và đáp ứng giới hạn thời gian trong điều kiện tranh chấp thực tế.
-
+Learners who master these phenomena can evaluate a synchronization mechanism not only by whether it protects data correctly, but also by its ability to ensure tasks are served, complete their work, and meet time bounds under realistic contention.

@@ -1,150 +1,150 @@
 # Import rollback
 
-## 1. Rollback khi import bảo vệ điều gì?
+## 1. What does import rollback protect?
 
-Một chức năng import thường nhận tệp CSV hoặc Excel rồi tạo, cập nhật hoặc liên kết nhiều đối tượng nghiệp vụ. Dù đầu vào là một tệp, tác động có thể trải qua nhiều transaction, nhiều bảng dữ liệu và cả dịch vụ bên ngoài. Vì vậy, “có nút hoàn tác” chưa đủ để chứng minh import an toàn.
+An import feature often takes a CSV or Excel file and creates, updates, or links multiple business objects. Although the input is a single file, the impact can span multiple transactions, multiple database tables, and external services. Therefore, “having an undo button” is not enough to prove an import is safe.
 
-Trong bảo mật logic nghiệp vụ, import rollback phải bảo vệ các quy tắc như:
+In business logic security, import rollback must protect rules such as:
 
-- Không để lộ một phần bảng giá mới nếu chính sách yêu cầu áp dụng cả đợt.
-- Không để người thuộc tenant A hoàn tác dữ liệu của tenant B bằng cách thay `jobId`.
-- Không dùng hoàn tác để xóa thay đổi hợp lệ được thực hiện sau lần import.
-- Không cho phép một lần import gây trừ kho, cấp quyền hoặc ghi nhận giao dịch nhiều lần do retry.
-- Không coi trạng thái `FAILED` của job là bằng chứng rằng mọi thay đổi đã biến mất.
-- Không dùng đường dẫn hoàn tác để bỏ qua phê duyệt vốn được yêu cầu khi sửa dữ liệu trực tiếp.
+- Never exposing half of a new price list if policy requires deploying the whole batch together.
+- Never allowing a user in tenant A to undo tenant B's data by swapping `jobId`.
+- Never letting an undo erase legitimate changes made after the import.
+- Never allowing an import to deduct stock, grant permissions, or record transactions multiple times on retries.
+- Never treating a `FAILED` job status as proof that all changes have disappeared.
+- Never using an undo path to bypass approvals required when modifying data directly.
 
-Ví dụ xuyên suốt: nhân viên nhập bảng giá gồm 10.000 sản phẩm cho một doanh nghiệp. Giá không được âm, một số mức giảm cần phê duyệt và người import chỉ được sửa sản phẩm trong phạm vi được giao. Nếu dòng thứ 7.000 sai, yêu cầu nghiệp vụ có thể là “không giá nào thay đổi”. Nếu bảng giá đã được công bố và có đơn hàng sử dụng giá đó, yêu cầu “hoàn tác” lại là một nghiệp vụ khác, có giới hạn và có thể cần phê duyệt.
+Running example: an employee imports a price list of 10,000 products for an enterprise. Prices must not be negative, certain discount tiers require approval, and the importer may only edit products within their assigned scope. If row 7,000 fails, the business requirement may be “no prices change.” If the price list has already been published and orders have used those prices, an “undo” request is a separate business operation with its own constraints and potential approval requirements.
 
-Điểm bắt đầu luôn là xác định **đơn vị nguyên tử**: một dòng, một nhóm dòng, toàn bộ tệp hay một phiên bản dữ liệu được công bố cùng lúc. Đây là cam kết của sản phẩm, không phải chi tiết do kích thước batch vô tình quyết định.
+The starting point is always defining the **atomic unit**: one row, a group of rows, the entire file, or a published data version. This is a product commitment, not an accidental artifact of batch size.
 
-## 2. Phân biệt rollback, hủy và hoàn tác sau commit
+## 2. Distinguishing rollback, cancellation, and post-commit undo
 
-| Cơ chế | Thời điểm | Tác dụng thực tế | Giới hạn cần nói rõ |
+| Mechanism | Timing | Actual effect | Limitations to state clearly |
 |---|---|---|---|
-| Rollback transaction | Transaction chưa commit | Hủy các thay đổi thuộc transaction đó trong cơ sở dữ liệu | Không hủy các transaction đã commit hoặc tác động bên ngoài |
-| Hủy job | Job đang chờ hoặc đang chạy | Ngăn job tiếp tục ở một ranh giới được kiểm soát | Không tự khôi phục phần đã commit |
-| Hủy dữ liệu staging | Dữ liệu mới chưa được công bố | Loại bỏ ứng viên chưa được sử dụng làm dữ liệu chính thức | Chỉ an toàn nếu staging chưa gây tác động nghiệp vụ khác |
-| Hoàn tác bằng bù trừ | Dữ liệu đã commit | Thực hiện một thay đổi nghiệp vụ mới để bù cho thay đổi trước | Có thể gặp xung đột, cần retry hoặc không thể đảo ngược hoàn toàn |
-| Khôi phục bản sao lưu | Sự cố vận hành diện rộng | Khôi phục dữ liệu theo phạm vi và thời điểm của bản sao lưu | Có thể làm mất thay đổi hợp lệ không liên quan; không thay thế API hoàn tác một job |
+| Transaction rollback | Transaction uncommitted | Cancels changes within that database transaction | Does not undo already-committed transactions or external effects |
+| Job cancellation | Job queued or running | Stops the job from proceeding at a controlled boundary | Does not automatically restore already-committed portions |
+| Discarding staging data | New data not yet published | Discards candidates not yet used as official data | Safe only if staging has not caused other business effects |
+| Compensation undo | Committed data | Executes a new business change to offset the prior change | Can hit conflicts, require retries, or be partially irreversible |
+| Backup restoration | Broad operational incident | Restores data per backup scope and point in time | Can lose unrelated legitimate changes; does not replace a job undo API |
 
-Không gọi một lần cập nhật ngược sau commit là “rollback transaction”. Cách đặt tên chính xác giúp người vận hành hiểu liệu dữ liệu đã được phục hồi, đang được bù trừ hay còn cần xử lý thủ công.
+Never call a post-commit reverse update a “transaction rollback.” Accurate terminology helps operators understand whether data was rolled back, is being compensated, or still requires manual intervention.
 
-Một email đã gửi không thể được thu hồi bằng rollback cơ sở dữ liệu. Một đơn hàng đã chốt theo giá mới cũng không tự đổi giá vì bảng giá nguồn được khôi phục. Hệ thống cần mô hình riêng cho thông báo đính chính, điều chỉnh đơn hàng hoặc các nghiệp vụ bù trừ liên quan.
+A sent email cannot be recalled via a database rollback. An order finalized at a new price does not automatically re-price when the source price list is restored. The system needs separate models for correction notices, order adjustments, or related compensation workflows.
 
-## 3. Xác định invariants và ranh giới tin cậy
+## 3. Defining invariants and trust boundaries
 
-### 3.1. Các quy tắc phải giữ trước, trong và sau import
+### 3.1. Rules that must hold before, during, and after import
 
-Với ví dụ bảng giá, có thể định nghĩa các invariant sau:
+For the price list example, we can define these invariants:
 
-1. Mọi đối tượng được đọc hoặc ghi phải thuộc tenant đang được xác thực.
-2. Mọi giá được công bố phải hợp lệ và đã có phê duyệt nếu chính sách yêu cầu.
-3. Nếu áp dụng toàn bộ tệp, người đọc chỉ thấy phiên bản cũ hoặc phiên bản mới đã hoàn chỉnh.
-4. Retry cùng một thao tác không tạo thêm tác động nghiệp vụ.
-5. Hoàn tác chỉ ghi đè dữ liệu khi chứng minh được trạng thái hiện tại vẫn phù hợp với điều kiện hoàn tác.
-6. Trạng thái cuối của job phải phản ánh tác động đã commit và tình trạng bù trừ thực tế.
-7. Bằng chứng về import và hoàn tác phải còn để truy vết sau khi dữ liệu nghiệp vụ được phục hồi.
+1. Every object read or written must belong to the authenticated tenant.
+2. Every published price must be valid and approved if policy requires.
+3. If applying whole-file atomicity, readers observe only the old version or the complete new version.
+4. Retrying the same operation produces no additional business effects.
+5. Undo overwrites data only when proving current state still satisfies undo conditions.
+6. Final job status must reflect committed effects and actual compensation progress.
+7. Evidence of the import and undo must remain traceable after business data is restored.
 
-Quyền import, quyền yêu cầu hủy, quyền phê duyệt và quyền hoàn tác có thể khác nhau. Sở hữu một job không mặc nhiên cho phép khôi phục mọi đối tượng mà job từng chạm tới. Chính sách có thể cấp quyền hoàn tác ở cấp job, nhưng phạm vi đó phải được định nghĩa rõ và kiểm tra ở phía máy chủ.
+Import permission, cancel request permission, approval permission, and undo permission may differ. Owning a job does not automatically grant permission to restore every object the job touched. Policy may grant undo rights at the job level, but that scope must be explicitly defined and enforced on the server.
 
-### 3.2. Tệp import không phải nguồn có thẩm quyền
+### 3.2. Import files are not authoritative sources
 
-Các trường như `tenant_id`, `approved`, `owner_id`, `previous_price`, `rollback_token` hoặc `job_status` trong tệp không được quyết định quyền truy cập, phê duyệt hoặc nội dung khôi phục.
+Fields such as `tenant_id`, `approved`, `owner_id`, `previous_price`, `rollback_token`, or `job_status` inside the file must never determine access rights, approvals, or restoration payloads.
 
-Máy chủ phải tự xác định:
+The server must determine on its own:
 
-- Tenant và người thực hiện từ ngữ cảnh xác thực.
-- Đối tượng được phép thay đổi qua truy vấn có điều kiện phạm vi.
-- Phê duyệt gắn với đúng nội dung hoặc đúng phiên bản ứng viên.
-- Giá trị trước thay đổi từ dữ liệu tin cậy trong cơ sở dữ liệu.
-- Trạng thái job và điều kiện chuyển trạng thái từ bản ghi do hệ thống quản lý.
+- Tenant and actor from the authentication context.
+- Permitted target objects via scope-filtered queries.
+- Approval bound to the exact content or exact candidate version.
+- Pre-change values from trusted data in the database.
+- Job status and state transition conditions from system-managed records.
 
-Nếu cho phép người dùng truyền “giá cũ” vào API hoàn tác, kẻ tấn công có thể dùng API này để đặt một giá tùy ý. Hoàn tác khi đó trở thành một đường cập nhật dữ liệu vượt quyền.
+If users are allowed to pass “old prices” to the undo API, an attacker can use that API to set arbitrary prices. Undo then becomes an unauthorized data update path.
 
-### 3.3. Validation trước không loại bỏ kiểm tra tại thời điểm áp dụng
+### 3.3. Pre-validation does not eliminate apply-time checks
 
-Một tệp có thể hợp lệ lúc kiểm tra nhưng không còn hợp lệ lúc commit: quyền đã bị thu hồi, sản phẩm đã bị khóa hoặc bảng giá hiện hành đã thay đổi.
+A file can be valid at validation time yet invalid at commit time: permissions were revoked, products were locked, or the active price list changed.
 
-Kết quả preview nên gắn với nội dung đã chuẩn hóa, phiên bản quy tắc và các điều kiện nền cần thiết. Khi áp dụng, máy chủ phải kiểm tra lại các điều kiện còn có thể thay đổi. Nếu một trong các điều kiện nền không còn đúng, cần dừng, kiểm tra lại hoặc yêu cầu phê duyệt lại theo chính sách. Không tin cờ `validated=true` do client gửi.
+Preview results should bind to normalized content, rule versions, and necessary baseline conditions. At apply time, the server must re-verify mutable conditions. If any baseline condition no longer holds, stop, re-validate, or require re-approval per policy. Never trust a client-sent `validated=true` flag.
 
-## 4. Chọn chiến lược rollback phù hợp
+## 4. Choosing an appropriate rollback strategy
 
-| Chiến lược | Phù hợp khi | Bảo đảm cần thiết | Rủi ro cần quản lý |
+| Strategy | Best suited when | Required guarantees | Risks to manage |
 |---|---|---|---|
-| Một transaction cho toàn bộ import | Khối lượng và thời gian xử lý đủ nhỏ | Tất cả ghi cùng commit hoặc cùng rollback | Transaction dài, giữ khóa lâu, tranh chấp tài nguyên |
-| Staging rồi công bố nguyên tử | Tệp lớn, dữ liệu có thể biểu diễn theo phiên bản | Chỉ công bố phiên bản đã kiểm tra hoàn chỉnh | Đọc lẫn phiên bản, phê duyệt lỗi thời, công bố đè một lần công bố mới hơn |
-| Commit theo chunk, bù trừ nếu cần | Nghiệp vụ chấp nhận trạng thái trung gian hoặc có mô hình bù trừ | Mỗi chunk có checkpoint, dấu vết và khả năng xử lý lại | Người dùng có thể thấy dữ liệu dở dang; bù trừ có thể xung đột |
+| Single transaction for the whole import | Volume and processing time are small enough | All writes commit or roll back together | Long transactions, extended locks, resource contention |
+| Staging followed by atomic publish | Large files, versionable data | Publish only a fully validated version | Mixed-version reads, stale approvals, overwriting a newer publish |
+| Chunked commit with compensation if needed | Business tolerates intermediate state or has a compensation model | Each chunk has checkpoints, trails, and retryability | Users may observe partial data; compensation can conflict |
 
-Nếu yêu cầu là “không ai được thấy bất kỳ giá mới nào trước khi toàn bộ tệp hợp lệ”, commit theo chunk trực tiếp vào bảng giá đang dùng không đáp ứng yêu cầu đó. Bù trừ sau cùng không xóa được khoảng thời gian người dùng đã nhìn thấy hoặc sử dụng giá mới.
+If the requirement is “no one sees any new price until the entire file is valid,” committing chunks directly into the live price table does not satisfy that requirement. Eventual compensation cannot erase the window during which users saw or used new prices.
 
-Đừng chọn một transaction khổng lồ chỉ để có từ “atomic”. Hãy chọn mô hình dữ liệu và ranh giới công bố phù hợp với quy mô xử lý.
+Do not pick a giant transaction just to claim the word “atomic.” Choose a data model and publication boundary matched to processing scale.
 
-## 5. Import trong một transaction
+## 5. Importing in a single transaction
 
-### 5.1. Ranh giới transaction phải bao trùm tác động cần nguyên tử
+### 5.1. Transaction boundaries must encompass effects needing atomicity
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-đọc và chuẩn hóa tệp thành ứng viên có giới hạn kích thước
-kiểm tra định dạng, dòng trùng, quy tắc có thể kiểm tra trước
+read and normalize file into size-bounded candidates
+validate format, duplicates, and pre-checkable rules
 
-bắt đầu transaction
-    nạp job theo tenant và jobId; giành quyền xử lý hợp lệ
-    kiểm tra quyền hiện tại và phê duyệt của đúng ứng viên
-    kiểm tra trạng thái/phiên bản đối tượng cần thiết
-    áp dụng mọi dòng trong cùng transaction
-    ghi change log và outbox liên quan trong cùng transaction
-    cập nhật job thành APPLIED trong cùng transaction
+begin transaction
+    load job by tenant and jobId; acquire valid processing ownership
+    check current permissions and approval for the exact candidate
+    check required object states/versions
+    apply all rows in the same transaction
+    write change log and related outbox in the same transaction
+    update job to APPLIED in the same transaction
 commit
 
-nếu transaction thất bại
-    rollback transaction
-    sau khi biết kết quả rollback, ghi nhận thất bại bằng giao dịch riêng
+if transaction fails
+    roll back transaction
+    after confirming rollback, record failure in a separate transaction
 ```
 
-Đây là mã giả, không phụ thuộc framework. Khi hiện thực bằng Java, cần kiểm tra ranh giới transaction thực tế của ứng dụng. Không được bắt lỗi một dòng, bỏ qua lỗi rồi để phần còn lại commit nếu hợp đồng là toàn bộ tệp cùng thành công hoặc cùng thất bại. Lỗi khi flush hoặc commit cũng phải được xử lý; vòng lặp chạy xong chưa chứng minh dữ liệu đã được commit.
+This is framework-agnostic pseudocode. When implementing in Java, verify the application's actual transaction boundaries. Never catch a single-row error, ignore it, and let the rest commit if the contract is whole-file all-or-nothing. Errors during flush or commit must also be handled; finishing a loop does not prove data committed.
 
-Nếu việc ghi trạng thái thất bại cũng nằm trong transaction bị rollback, thông tin đó có thể biến mất. Có thể ghi nhận thất bại sau rollback bằng một giao dịch riêng, với điều kiện trạng thái và phiên bản job còn cho phép. Không được ghi đè `APPLIED` chỉ vì một worker cũ báo lỗi muộn.
+If writing the failure status sits inside the rolled-back transaction, that record can vanish. Record failures post-rollback in a separate transaction, provided current job state and version allow it. Never overwrite `APPLIED` simply because an old worker reported a late error.
 
-### 5.2. Mất kết nối sau commit là kết quả chưa xác định
+### 5.2. Lost connection after commit is an uncertain outcome
 
-Tình huống quan trọng:
+Critical scenario:
 
-1. Cơ sở dữ liệu commit thành công.
-2. Kết nối bị ngắt trước khi worker nhận xác nhận.
-3. Worker hoặc client coi đây là lỗi và gửi lại yêu cầu.
+1. Database commits successfully.
+2. Connection drops before the worker receives acknowledgment.
+3. Worker or client treats this as an error and resends the request.
 
-Lỗi mạng không chứng minh transaction đã rollback. Hệ thống phải tra cứu kết quả bằng định danh thao tác và dữ liệu trạng thái bền vững. Nếu chưa xác định được kết quả, giữ trạng thái cần đối soát, không vội chạy import lần nữa hoặc đánh dấu “đã hoàn tác”.
+A network error does not prove the transaction rolled back. The system must look up the outcome using the operation identifier and durable state records. If the outcome remains undetermined, hold a reconciliation-required state rather than rushing to rerun the import or marking it “rolled back.”
 
-### 5.3. Savepoint chỉ có phạm vi trong transaction hiện tại
+### 5.3. Savepoints are scoped only to the current transaction
 
-Savepoint có thể giúp hoàn tác một phần trong transaction chưa commit, nhưng không hủy những chunk đã commit trước đó. Nếu chính sách cho phép bỏ qua dòng lỗi thì đó là import một phần; cần phản ánh rõ số dòng áp dụng, số dòng bị từ chối và tác động liên quan. Không trình bày chính sách này như một import nguyên tử toàn tệp.
+Savepoints can roll back part of an uncommitted transaction, but they cannot undo previously committed chunks. If policy permits skipping failing rows, that is a partial import; clearly report applied counts, rejected counts, and related effects. Never present that policy as a whole-file atomic import.
 
-## 6. Staging và công bố một phiên bản hoàn chỉnh
+## 6. Staging and publishing a complete version
 
-Với bảng giá lớn, có thể tách quá trình xây dựng ứng viên khỏi thời điểm công bố:
+For large price lists, separate candidate construction from publication time:
 
 ```mermaid
 flowchart LR
-    A[Tệp đã nhận] --> B[Chuẩn hóa vào staging]
-    B --> C[Kiểm tra toàn bộ ứng viên]
-    C --> D[Phê duyệt đúng phiên bản]
-    D --> E[Transaction công bố]
-    E --> F[Phiên bản mới có hiệu lực]
-    B --> G[Hủy ứng viên chưa công bố]
+    A[Received file] --> B[Normalize into staging]
+    B --> C[Validate complete candidate]
+    C --> D[Approve exact version]
+    D --> E[Publish transaction]
+    E --> F[New version active]
+    B --> G[Discard unpublished candidate]
     C --> G
 ```
 
-Một thiết kế đơn giản gồm:
+A simple design consists of:
 
-- `price_list_version`: phiên bản, tenant, trạng thái kiểm tra và định danh nội dung.
-- `price_list_item`: giá từng sản phẩm thuộc một phiên bản.
-- `active_price_list`: con trỏ tới phiên bản có hiệu lực của từng tenant.
+- `price_list_version`: version, tenant, validation status, and content identifier.
+- `price_list_item`: per-product price belonging to a version.
+- `active_price_list`: pointer to each tenant's active version.
 
-Các chunk ghi vào một phiên bản chưa có hiệu lực. Transaction công bố kiểm tra ứng viên đã hoàn tất, phê duyệt còn hợp lệ, phiên bản hiện hành vẫn đúng điều kiện nền, rồi chuyển con trỏ và ghi trạng thái job cùng nhau.
+Chunks write into an inactive version. The publish transaction verifies the candidate is complete, approval remains valid, the current version still meets baseline conditions, then switches the pointer and updates job status together.
 
-Ví dụ SQL minh họa một thao tác kiểm tra và đổi con trỏ:
+Illustrative SQL checking and swapping the pointer:
 
 ```sql
 UPDATE active_price_list
@@ -155,49 +155,49 @@ WHERE tenant_id = :trusted_tenant
   AND revision = :expected_revision;
 ```
 
-Nếu số dòng cập nhật khác 1, quá trình công bố phải dừng trong transaction và xử lý xung đột. Không tự bỏ điều kiện phiên bản rồi thử ghi lại. Các bước kiểm tra ứng viên, quyền, phê duyệt và cập nhật trạng thái job cũng thuộc giao thức công bố; câu SQL này chỉ minh họa việc ngăn một thao tác cũ ghi đè thay đổi mới hơn.
+If affected row count is not 1, publishing must abort inside the transaction and handle the conflict. Never drop the version condition and retry blindly. Verifying the candidate, permissions, approval, and updating job status also belong to the publish protocol; this SQL snippet merely illustrates preventing an older operation from overwriting a newer change.
 
-Tính nguyên tử của con trỏ chỉ có ý nghĩa nếu đường đọc sử dụng nó đúng cách. Một yêu cầu tính giá cần giữ một phiên bản nhất quán trong suốt lần xử lý. Nếu mỗi truy vấn tự lấy lại con trỏ, yêu cầu có thể trộn giá cũ và mới. Cache, chỉ mục tìm kiếm và bản sao đọc cũng cần chính sách đồng bộ phù hợp với cam kết công bố.
+Pointer atomicity only matters if read paths use it properly. A pricing request must pin one consistent version throughout its execution. If each query re-reads the pointer, a request can mix old and new prices. Caches, search indexes, and read replicas also need synchronization policies aligned with the publish guarantee.
 
-Trước công bố, hủy ứng viên thường chỉ cần ngăn ứng viên đó được công bố và dọn staging theo chính sách. Sau công bố, chuyển con trỏ trở lại phiên bản cũ là một thao tác mới, phải kiểm tra quyền, phiên bản hiện hành và các thay đổi phụ thuộc. Nó không tự sửa đơn hàng đã được tạo theo phiên bản mới.
+Before publishing, discarding a candidate usually only requires preventing publication and cleaning up staging per policy. After publishing, switching the pointer back to an older version is a new operation that must check permissions, current version, and dependent changes. It does not automatically alter orders already created under the newer version.
 
-## 7. Import theo chunk và hoàn tác bằng bù trừ
+## 7. Chunked imports and compensation-based undo
 
-### 7.1. Không suy ra trạng thái dữ liệu từ trạng thái job
+### 7.1. Do not infer data state from job status
 
-Giả sử job có 10 chunk, mỗi chunk có 1.000 dòng. Chunk 1 đến 6 đã commit; chunk 7 thất bại. Dữ liệu của 6 chunk đầu vẫn tồn tại dù job được đánh dấu `FAILED`.
+Suppose a job has 10 chunks of 1,000 rows each. Chunks 1 through 6 committed; chunk 7 failed. Data from the first 6 chunks still exists even though the job is marked `FAILED`.
 
-Nếu cần hoàn tác các chunk đã áp dụng, mỗi chunk phải ghi trong cùng transaction:
+If undoing applied chunks is required, each chunk must persist in the same transaction:
 
-1. Thay đổi nghiệp vụ của chunk.
-2. Dấu vết đủ để bù trừ từng thay đổi.
-3. Checkpoint hoặc ledger xác nhận chunk đã commit.
-4. Outbox phát sinh từ chunk, nếu có.
+1. The chunk's business changes.
+2. Sufficient trail to compensate each change.
+3. A checkpoint or ledger confirming the chunk committed.
+4. Outbox events produced by the chunk, if any.
 
-Nếu checkpoint được ghi trước thay đổi, worker có thể bỏ qua dữ liệu chưa áp dụng. Nếu checkpoint được ghi sau bằng transaction khác, worker có thể áp dụng lại một chunk đã commit. Ghi cùng transaction giúp hai thông tin có cùng số phận.
+If checkpoints are written before changes, workers can skip unapplied data. If checkpoints are written afterward in a separate transaction, workers can reapply an already-committed chunk. Writing them in the same transaction gives both the same fate.
 
-Checkpoint phải thuộc đúng tenant, job, phiên bản nội dung và chunk đã chuẩn hóa. Nếu nội dung tệp có thể thay đổi giữa các lần retry, một số thứ tự chunk giống nhau không đủ chứng minh đó là cùng công việc.
+Checkpoints must belong to the exact tenant, job, content version, and normalized chunk. If file content can change across retries, matching chunk numbers alone does not prove it is the same work.
 
-### 7.2. Change log phải được tạo từ phía máy chủ
+### 7.2. Change logs must be generated server-side
 
-Bản ghi thay đổi có thể gồm:
+Change records can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `tenant_id`, `job_id`, `change_id` | Xác định phạm vi và định danh duy nhất của thay đổi |
-| `entity_type`, `entity_id`, `operation` | Biết đối tượng và loại tác động: tạo, sửa hoặc thao tác nghiệp vụ khác |
-| `before_fields` | Các trường được phép khôi phục, lấy từ dữ liệu tin cậy trước khi sửa |
-| `after_revision` | Phiên bản đối tượng ngay sau khi import thay đổi nó |
-| `sequence_no` hoặc quan hệ phụ thuộc | Xác định thứ tự bù trừ khi cần |
-| `compensation_status` | Ghi tiến độ bù trừ để hỗ trợ retry |
+| `tenant_id`, `job_id`, `change_id` | Identifies scope and unique identifier of the change |
+| `entity_type`, `entity_id`, `operation` | Identifies target object and action type: create, update, or other business operation |
+| `before_fields` | Restorable fields captured from trusted pre-change data |
+| `after_revision` | Object version immediately after import modified it |
+| `sequence_no` or dependencies | Determines compensation order when needed |
+| `compensation_status` | Tracks compensation progress to support retries |
 
-Không nhất thiết lưu toàn bộ bản ghi nếu chỉ thay đổi vài trường. Lưu đủ thông tin cần thiết, hạn chế dữ liệu nhạy cảm và bảo vệ change log khỏi sửa đổi trái phép. Với invariant trải nhiều bảng, nhật ký phải thể hiện cả nhóm tác động cần bù trừ, không chỉ một giá trị đơn lẻ.
+It is not necessary to snapshot the entire record if only a few fields change. Store just enough data, minimize sensitive data, and protect change logs from unauthorized edits. For invariants spanning multiple tables, the log must capture the whole group of effects needing compensation, not just a single isolated value.
 
-### 7.3. Không ghi đè thay đổi mới
+### 7.3. Do not overwrite newer changes
 
-Giả sử import đổi giá sản phẩm từ 100.000 thành 80.000 ở revision 12. Sau đó nhân viên được phép đổi giá thành 90.000 ở revision 13. Hoàn tác bằng câu lệnh chỉ lọc `product_id` sẽ phục hồi 100.000 và xóa mất thay đổi hợp lệ của nhân viên.
+Suppose an import changes a product price from 100,000 to 80,000 at revision 12. Later, an authorized employee updates the price to 90,000 at revision 13. Undoing with a query filtering only by `product_id` restores 100,000 and wipes out the employee's valid change.
 
-Một cách kiểm soát là chỉ khôi phục nếu revision vẫn là revision do import tạo ra:
+One control is restoring only if the revision is still the revision produced by the import:
 
 ```sql
 UPDATE product_price
@@ -208,213 +208,213 @@ WHERE tenant_id = :trusted_tenant
   AND revision = :recorded_after_revision;
 ```
 
-Số dòng cập nhật bằng 0 là xung đột, đối tượng đã bị xóa hoặc điều kiện phạm vi không còn đúng. Không được xóa điều kiện revision để “cố hoàn tác cho xong”. Việc cập nhật giá và đánh dấu change log đã bù trừ phải nằm trong cùng transaction.
+An affected row count of 0 signals a conflict, a deleted object, or invalid scope conditions. Never remove the revision check just to “force the undo through.” Updating the price and marking the change log compensated must reside in the same transaction.
 
-Cơ chế này yêu cầu mọi đường ghi liên quan đều cập nhật revision đúng cách. So sánh riêng giá hiện tại với giá sau import không đủ: giá có thể đã bị sửa rồi được đặt lại đúng giá cũ, trong khi lịch sử và các phụ thuộc đã khác.
+This mechanism requires every related write path to increment revisions properly. Comparing only current price against post-import price is insufficient: the price could have been changed and set back to the old value while history and dependencies changed.
 
-Revision cấp đối tượng có thể từ chối cả trường hợp một trường không liên quan vừa thay đổi. Đây là lựa chọn bảo thủ. Nếu cần độ chi tiết cao hơn, phải thiết kế điều kiện xung đột theo trường và kiểm tra các invariant liên quan; không đơn giản bỏ kiểm tra phiên bản.
+Object-level revisions may reject even cases where an unrelated field changed. That is a conservative choice. If finer granularity is needed, design field-level conflict rules and verify related invariants; never simply drop version checks.
 
-### 7.4. Tạo mới, xóa và dữ liệu phụ thuộc
+### 7.4. Creates, deletes, and dependent data
 
-- **Bản ghi do import tạo mới:** chỉ xóa khi có bằng chứng nó thuộc job, chưa bị thay đổi ngoài điều kiện cho phép và chưa được đối tượng khác sử dụng. Tránh xóa theo danh sách ID do client cung cấp hoặc theo một khoảng thời gian tạo.
-- **Bản ghi đã sửa:** khôi phục đúng trường thuộc thay đổi của job, kèm điều kiện phiên bản và các ràng buộc nghiệp vụ hiện tại.
-- **Bản ghi đã xóa:** việc tái tạo có thể gặp xung đột khóa, định danh hoặc quan hệ. Cân nhắc dùng trạng thái ngừng hoạt động có kiểm soát nếu nghiệp vụ cho phép; không mặc định mọi thao tác xóa đều đảo ngược được.
-- **Bản ghi đã có phụ thuộc mới:** cần đánh giá chính sách riêng. Ví dụ sản phẩm mới đã xuất hiện trong đơn hàng thì xóa sản phẩm để hoàn tác import có thể phá vỡ dữ liệu kinh doanh.
+- **Import-created records:** delete only when proving they belong to the job, were not modified outside allowed conditions, and are not referenced by other objects. Avoid deleting by client-provided ID lists or creation timestamp ranges.
+- **Modified records:** restore exact fields changed by the job, subject to version conditions and current business constraints.
+- **Deleted records:** recreation may hit key, identifier, or relationship conflicts. Consider controlled inactive states if business rules permit; never assume every delete is reversible.
+- **Records with new dependencies:** evaluate dedicated policies. For instance, if a newly imported product already appears in orders, deleting it to undo the import can corrupt business data.
 
-Thứ tự ngược với thứ tự áp dụng thường hữu ích khi có phụ thuộc, nhưng không phải quy tắc đủ cho mọi miền nghiệp vụ. Nếu nhiều dòng cùng sửa một đối tượng, chuỗi revision sau các lần bù trừ phải được tính toán đúng. Cách đơn giản hơn là từ chối dòng trùng hoặc gộp chúng thành một thay đổi chuẩn hóa trước khi import.
+Reverse application order is often useful for dependencies, though not sufficient for every business domain. If multiple rows edited the same object, calculate the revision chain across compensation steps properly. A simpler approach is rejecting duplicate rows or merging them into one canonical change prior to import.
 
-### 7.5. Chọn chính sách khi bù trừ gặp xung đột
+### 7.5. Choosing a policy when compensation hits conflicts
 
-Cần công bố rõ một trong các chính sách phù hợp:
+Publish one of the suitable policies clearly:
 
-- Hoàn tác tất cả trong một transaction đủ nhỏ; gặp xung đột thì rollback toàn bộ lần bù trừ đó.
-- Hoàn tác các phần độc lập, ghi rõ phần đã bù trừ và phần bị chặn.
-- Dừng tại xung đột và chuyển sang xử lý thủ công theo quy trình có kiểm soát.
+- Undo everything in a sufficiently small transaction; roll back the entire undo on any conflict.
+- Undo independent parts, recording what was compensated and what was blocked.
+- Halt at the conflict and route to manual resolution under a controlled workflow.
 
-Không đánh dấu `COMPENSATED` khi vẫn còn thay đổi chưa được bù trừ theo phạm vi đã cam kết. Kiểm tra trước toàn bộ xung đột rồi bù trừ qua nhiều transaction cũng không bảo đảm tất cả cùng thành công: dữ liệu có thể đổi giữa các bước. Muốn bảo đảm mạnh hơn cần một ranh giới transaction hoặc cơ chế phối hợp phù hợp với mô hình dữ liệu.
+Never mark `COMPENSATED` while changes within the promised scope remain uncompensated. Pre-checking all conflicts and then compensating across multiple transactions also does not guarantee all steps succeed: data can change between steps. Stronger guarantees require a transaction boundary or coordination mechanism suited to the data model.
 
-## 8. State machine: phối hợp import, hủy và hoàn tác
+## 8. State machine: coordinating import, cancellation, and undo
 
-Một state machine minh họa cho luồng import theo chunk có bù trừ:
+An illustrative state machine for a chunked import with compensation:
 
 ```mermaid
 stateDiagram-v2
     [*] --> VALIDATING
-    VALIDATING --> REJECTED: Tệp hoặc quy tắc không hợp lệ
-    VALIDATING --> READY: Ứng viên hợp lệ và đủ phê duyệt
-    READY --> CANCELLED: Hủy trước khi áp dụng
-    READY --> APPLYING: Worker giành quyền xử lý
-    APPLYING --> APPLIED: Hoàn tất các tác động đã cam kết
-    APPLYING --> CANCEL_REQUESTED: Nhận yêu cầu hủy
-    APPLYING --> FAILED_NO_EFFECT: Thất bại, xác minh không còn tác động
-    APPLYING --> COMPENSATING: Thất bại, đã có chunk commit
-    CANCEL_REQUESTED --> CANCELLED: Đã dừng, xác minh không có tác động
-    CANCEL_REQUESTED --> COMPENSATING: Đã dừng, cần bù trừ phần commit
-    APPLIED --> COMPENSATING: Yêu cầu hoàn tác hợp lệ
-    COMPENSATING --> COMPENSATED: Hoàn tất phạm vi bù trừ
-    COMPENSATING --> MANUAL_REVIEW: Xung đột hoặc tác động cần xử lý riêng
+    VALIDATING --> REJECTED: File or rules invalid
+    VALIDATING --> READY: Valid candidate with required approvals
+    READY --> CANCELLED: Cancelled before apply
+    READY --> APPLYING: Worker acquires processing authority
+    APPLYING --> APPLIED: Promised effects completed
+    APPLYING --> CANCEL_REQUESTED: Cancellation requested
+    APPLYING --> FAILED_NO_EFFECT: Failed, verified zero effects
+    APPLYING --> COMPENSATING: Failed after chunk commits
+    CANCEL_REQUESTED --> CANCELLED: Stopped, verified zero effects
+    CANCEL_REQUESTED --> COMPENSATING: Stopped, needs compensation for commits
+    APPLIED --> COMPENSATING: Valid undo request
+    COMPENSATING --> COMPENSATED: Compensation scope complete
+    COMPENSATING --> MANUAL_REVIEW: Conflicts or effects need separate handling
 ```
 
-Tên trạng thái có thể khác giữa các hệ thống. Điều quan trọng là mỗi chuyển trạng thái có điều kiện, quyền hạn và bằng chứng tác động tương ứng. Khi chưa biết transaction đã commit hay chưa, cần trạng thái đối soát riêng; không ép kết quả chưa xác định vào `FAILED_NO_EFFECT`.
+State names may vary across systems. What matters is that every state transition has corresponding preconditions, authorization, and effect evidence. When uncertain whether a transaction committed, use a dedicated reconciliation state; never force unknown outcomes into `FAILED_NO_EFFECT`.
 
-`CANCEL_REQUESTED` chỉ xác nhận hệ thống đã nhận yêu cầu dừng. Nó không có nghĩa là dữ liệu đã được phục hồi. API phải phân biệt “đã nhận yêu cầu”, “đã dừng xử lý” và “đã hoàn tác xong”.
+`CANCEL_REQUESTED` only confirms the system received a stop request. It does not mean data has been restored. APIs must distinguish “request received,” “processing stopped,” and “undo complete.”
 
-### 8.1. Race giữa hủy và commit chunk
+### 8.1. Races between cancellation and chunk commits
 
-Một worker có thể kiểm tra “chưa có yêu cầu hủy”, sau đó một request khác yêu cầu hủy ngay trước khi worker commit. Cần một giao thức đồng bộ chung giữa điểm bắt đầu chunk, yêu cầu hủy và checkpoint.
+A worker may check “no cancel requested,” and then another request cancels right before the worker commits. A shared synchronization protocol is needed across chunk start, cancel requests, and checkpoints.
 
-Ví dụ: cả worker lẫn yêu cầu hủy cùng khóa bản ghi job trong transaction khi quyết định chuyển trạng thái. Nếu worker đã giành quyền áp dụng chunk, chunk đó có thể hoàn tất trước khi yêu cầu hủy được ghi nhận. Sau khi yêu cầu hủy đã commit, không chunk mới nào được phép bắt đầu theo giao thức này. Phần đã commit được xử lý theo chính sách bù trừ.
+For example, both the worker and the cancel request lock the job record in a transaction when deciding state transitions. If the worker already acquired authority to apply a chunk, that chunk can finish before cancellation is recorded. Once cancellation commits, no new chunk may start under this protocol. Committed portions are handled per the compensation policy.
 
-Nếu dùng lease cho worker chạy nền, hết lease không tự bảo đảm worker cũ đã dừng. Có thể cần một số thứ tự quyền xử lý tăng dần và kiểm tra nó khi ghi, để worker đã mất quyền không tiếp tục commit tác động. Chỉ ghi cột `worker_id` mà không kiểm tra quyền sở hữu ở các điểm ghi không ngăn được hai worker cùng xử lý.
+If using leases for background workers, lease expiration alone does not guarantee the old worker stopped. A monotonically increasing processing authority sequence number checked on writes may be needed so a revoked worker cannot keep committing effects. Recording a `worker_id` column without checking ownership at write points does not prevent two workers from processing simultaneously.
 
-### 8.2. Không cho job cũ ghi đè kết quả mới
+### 8.2. Prevent old jobs from overwriting new outcomes
 
-Mọi cập nhật trạng thái phải kiểm tra trạng thái trước, phiên bản job hoặc quyền xử lý hiện tại. Callback cũ không được đổi `COMPENSATED` thành `APPLIED`, cũng không được đánh dấu job mới là thất bại chỉ vì một lần chạy cũ hết thời gian chờ.
+All state updates must check previous state, job version, or current processing authority. Old callbacks must never flip `COMPENSATED` back to `APPLIED`, nor mark a newer run failed simply because an old run timed out.
 
-## 9. Idempotency cho cả import và hoàn tác
+## 9. Idempotency for both import and undo
 
-Import và hoàn tác là hai loại thao tác khác nhau, nhưng cả hai đều phải chịu được retry.
+Import and undo are two distinct operation types, yet both must tolerate retries.
 
-Một thiết kế định danh thao tác có thể dùng khóa duy nhất theo phạm vi:
+An operation identifier design can use a scoped unique key:
 
 ```text
 (tenant_id, operation_type, idempotency_key)
 ```
 
-Máy chủ gắn định danh này với hash nội dung yêu cầu đã chuẩn hóa và kết quả bền vững. Khóa chỉ là định danh thao tác, không phải bằng chứng quyền truy cập.
+The server binds this key to a normalized request content hash and durable outcome. The key is only an operation identifier, not proof of access permission.
 
-- Cùng khóa, cùng nội dung: trả lại thao tác đang chạy hoặc kết quả đã ghi nhận.
-- Cùng khóa, khác nội dung: từ chối vì khóa đã gắn với một yêu cầu khác.
-- Hai request đồng thời: ràng buộc duy nhất và transaction phải phân xử; kiểm tra tồn tại bằng mã ứng dụng rồi mới insert không đủ.
-- Request retry sau timeout: tra cứu trạng thái thao tác; không mặc định bắt đầu lại từ đầu.
+- Same key, same content: return the in-progress operation or recorded outcome.
+- Same key, different content: reject because the key is already bound to a different request.
+- Two concurrent requests: unique constraints and transactions must arbitrate; application-level existence checks followed by inserts are insufficient.
+- Request retried after timeout: look up operation state; never blindly restart from scratch.
 
-Hash tệp không thay thế hoàn toàn định danh thao tác. Cùng một tệp có thể được import có chủ ý ở một thời điểm khác với điều kiện nền khác. Ngược lại, người dùng đổi tên tệp không được làm mất khả năng nhận diện một lần retry.
+File hashes do not fully replace operation identifiers. The same file may be intentionally imported at a different time under different baseline conditions. Conversely, a user renaming a file must not defeat recognition of a retry.
 
-Ở cấp chunk và cấp bù trừ cũng cần định danh bền vững. Ví dụ, mỗi thay đổi có một `change_id` và chỉ một kết quả bù trừ hoàn tất cho thay đổi đó. Trong transaction bù trừ, hệ thống kiểm tra trạng thái change log, áp dụng thay đổi ngược có điều kiện, rồi đánh dấu hoàn tất.
+At the chunk and compensation levels, durable identifiers are also needed. For instance, each change has a `change_id` and at most one completed compensation outcome for that change. Inside the compensation transaction, the system checks change log state, applies the reverse change conditionally, and marks completion.
 
-Nếu worker chết sau commit nhưng trước khi xác nhận công việc, worker tiếp theo phải nhận ra bước đã hoàn tất. Không cộng hoặc trừ số lượng ngược lần nữa. Với dữ liệu như tồn kho hoặc sổ giao dịch, nên dùng bút toán bù trừ có định danh duy nhất theo nghiệp vụ thay vì tùy tiện đặt lại một số dư tổng.
+If a worker crashes after commit but before acknowledging the work, the next worker must recognize the step already completed. Never add or subtract reverse quantities twice. For data like inventory or transaction ledgers, use compensating journal entries with unique business identifiers rather than arbitrarily resetting an aggregate balance.
 
-Thời gian lưu định danh retry và change log phải phù hợp với cửa sổ retry, thời hạn hoàn tác và chính sách lưu trữ. Nếu lịch sử đã hết hạn, hệ thống phải từ chối hoặc đưa vào quy trình khôi phục được kiểm soát; không đoán giá trị cũ.
+Retention periods for retry identifiers and change logs must align with retry windows, undo deadlines, and retention policies. If history has expired, the system must reject or route to a controlled recovery workflow; never guess old values.
 
-## 10. Tác động bên ngoài và transactional outbox
+## 10. External side effects and transactional outbox
 
-Import có thể gửi email, phát sự kiện, đồng bộ tồn kho hoặc yêu cầu một dịch vụ khác thực hiện hành động. Nếu gọi dịch vụ bên ngoài trước khi transaction dữ liệu commit, dịch vụ đó có thể đã xử lý dù dữ liệu cục bộ bị rollback.
+Imports can send emails, emit events, sync inventory, or trigger external services. Calling external services before the data transaction commits means those services may act even if local data rolls back.
 
-Transactional outbox giải quyết việc ghi nhận ý định phát sự kiện cùng transaction với thay đổi dữ liệu:
+A transactional outbox resolves this by recording event emission intents in the same transaction as data changes:
 
 ```text
-transaction của chunk hoặc lần công bố
-    ghi thay đổi dữ liệu nghiệp vụ
-    ghi change log và checkpoint
-    ghi sự kiện vào outbox
+chunk or publish transaction
+    write business data changes
+    write change log and checkpoint
+    write event to outbox
 commit
 
-dispatcher đọc outbox và gửi sau commit
-consumer xử lý theo eventId hoặc operationId có tính idempotent
+dispatcher reads outbox and sends post-commit
+consumer processes idempotently by eventId or operationId
 ```
 
-Outbox không tạo rollback xuyên hệ thống và không bảo đảm một sự kiện chỉ được gửi đúng một lần. Dispatcher có thể gửi thành công rồi chết trước khi đánh dấu đã gửi, vì vậy phía nhận phải xử lý được sự kiện trùng.
+An outbox does not create cross-system rollbacks and does not guarantee exactly-once delivery. A dispatcher can send successfully and crash before marking sent, so receivers must handle duplicate events.
 
-Khi hoàn tác:
+When undoing:
 
-- Sự kiện chưa được lấy để gửi chỉ có thể bị hủy nếu giao thức giữa hủy và dispatcher bảo đảm không có lần gửi đang chạy hoặc sẽ chạy từ bản sao đã nhận.
-- Sự kiện đã gửi, đã được lấy để gửi hoặc chưa rõ kết quả cần đối soát hoặc một hành động bù trừ theo nghiệp vụ.
-- Việc bù trừ dữ liệu cục bộ và ghi ý định bù trừ ra outbox cũng cần chung transaction khi chúng phải nhất quán.
-- Sự kiện bù trừ cần định danh riêng, liên kết với sự kiện gốc và điều kiện xử lý. Nếu sự kiện gốc và bù trừ có thể đến sai thứ tự, phía nhận phải dùng cơ chế sắp thứ tự hoặc phiên bản phù hợp.
+- Events not yet picked up for dispatch can only be cancelled if the protocol between cancel and dispatcher guarantees no send is running or queued from an already-read copy.
+- Events already sent, picked up, or with unknown outcomes require reconciliation or a business-level compensation action.
+- Local data compensation and writing compensation intents to the outbox must also share a transaction when consistency is required.
+- Compensation events need distinct identifiers, links to original events, and processing conditions. If original and compensation events can arrive out of order, receivers must apply ordering or versioning mechanisms.
 
-Xóa dòng outbox không thể “thu hồi” thông điệp mà dispatcher đã đọc hoặc consumer đã xử lý. Với tác động khó đảo ngược, nên trì hoãn đến sau khi ứng viên đã được công bố hoặc sau bước phê duyệt cuối cùng theo chính sách nghiệp vụ.
+Deleting an outbox row cannot “recall” a message the dispatcher already read or the consumer already processed. For hard-to-reverse effects, defer emission until after the candidate is published or final approval completes per business policy.
 
-## 11. Quyền, phê duyệt và audit của thao tác hoàn tác
+## 11. Permissions, approvals, and auditing of undo operations
 
-Một API hoàn tác cần kiểm tra tối thiểu:
+An undo API must check at minimum:
 
-1. Người gọi đã được xác thực và có quyền hoàn tác ở phạm vi thích hợp.
-2. Job thuộc tenant được xác định từ ngữ cảnh tin cậy.
-3. Phạm vi đối tượng và tác động của job thuộc quyền cho phép hiện tại hoặc một quyền quản trị được định nghĩa rõ.
-4. Job ở trạng thái cho phép yêu cầu hoàn tác; chưa có thao tác cạnh tranh đang sở hữu nó.
-5. Thời hạn hoàn tác, điều kiện phê duyệt và điều kiện xung đột còn thỏa mãn.
-6. Nội dung yêu cầu được gắn với định danh idempotency trước khi được xử lý.
+1. The caller is authenticated and holds undo permission in the appropriate scope.
+2. The job belongs to the tenant established from trusted context.
+3. The job's target objects and effects fall within current allowed permissions or a clearly defined administrative permission.
+4. The job is in a state allowing undo requests; no competing operation currently owns it.
+5. Undo deadlines, approval conditions, and conflict conditions remain satisfied.
+6. Request content is bound to an idempotency identifier before processing.
 
-Phê duyệt import không mặc nhiên là phê duyệt hoàn tác. Ví dụ, quay về bảng giá cũ có thể làm giá giảm sâu hơn chính sách hiện tại hoặc khôi phục một quyền đã bị thu hồi. Khi đó cần đánh giá lại invariant hiện tại và áp dụng quy trình phê duyệt tương ứng. “Trước đây dữ liệu từng như vậy” không đủ chứng minh bây giờ có thể phục hồi nó.
+Import approval does not automatically equal undo approval. For example, reverting to an old price list might drop prices below current policy floors or restore a revoked permission. Current invariants must be re-evaluated and corresponding approval workflows applied. “The data used to look like that” does not prove it may be restored now.
 
-Audit cần lưu người yêu cầu, người phê duyệt nếu có, tenant, job, định danh thao tác, thời điểm, trạng thái trước/sau, số tác động đã commit, đã bù trừ và xung đột còn lại. Không xóa dấu vết import chỉ vì nghiệp vụ đã được hoàn tác.
+Audits should record requester, approver if any, tenant, job, operation identifier, timestamp, before/after states, committed effect counts, compensated counts, and remaining conflicts. Never delete import trails simply because the business action was undone.
 
-Phân biệt hai loại bằng chứng:
+Distinguish two kinds of evidence:
 
-- Bằng chứng về thay đổi đã commit được ghi cùng transaction với thay đổi đó.
-- Bằng chứng về một lần thử thất bại phải được ghi qua cơ chế bền vững phù hợp sau khi xác định kết quả, vì bản ghi trong transaction bị rollback cũng có thể biến mất.
+- Evidence of committed changes is written inside the same transaction as those changes.
+- Evidence of failed attempts must be written via an appropriate durable mechanism after determining the outcome, because rows written inside a rolled-back transaction vanish too.
 
-Tệp gốc và dữ liệu trước thay đổi có thể chứa thông tin nhạy cảm. Cần kiểm soát quyền đọc, giới hạn thời gian lưu và tránh đưa toàn bộ nội dung vào log hoặc phản hồi lỗi. Báo cáo xung đột cũng phải lọc theo quyền, không làm lộ đối tượng thuộc tenant khác.
+Original files and pre-change data may contain sensitive information. Control read access, limit retention, and avoid dumping full contents into logs or error responses. Conflict reports must also be permission-filtered so they never expose objects belonging to another tenant.
 
-## 12. Những cách triển khai dễ bị lạm dụng
+## 12. Implementation patterns prone to abuse
 
-| Cách làm | Tình huống lạm dụng hoặc lỗi | Cách kiểm soát |
+| Practice | Abuse scenario or bug | Control |
 |---|---|---|
-| Xóa mọi dòng có `created_at` sau lúc bắt đầu import | Xóa cả dữ liệu do người khác tạo cùng thời điểm | Theo dõi chính xác tác động của job và kiểm tra phụ thuộc |
-| Dùng `tenant_id` trong tệp hoặc request làm phạm vi tin cậy | Hoàn tác xuyên tenant | Lấy tenant từ ngữ cảnh xác thực và áp dụng điều kiện phạm vi ở các truy vấn |
-| Phục hồi nguyên một bản ghi cũ, không kiểm tra revision | Ghi đè thay đổi hợp lệ hoặc khôi phục quyền đã bị thu hồi | Khôi phục đúng trường, kiểm tra phiên bản và invariant hiện tại |
-| Gắn `FAILED` sau khi một chunk lỗi | Người dùng tin rằng không có dữ liệu mới dù các chunk trước đã commit | Ghi ledger các tác động đã commit và trạng thái bù trừ riêng |
-| Nhận `previous_price` từ client | Dùng hoàn tác để đặt giá tùy ý | Lấy dữ liệu khôi phục từ change log tin cậy |
-| Bỏ điều kiện xung đột khi retry | Cố hoàn tác thành công bằng cách ghi đè dữ liệu mới | Retry đúng bước chưa hoàn tất; đưa xung đột vào quy trình xử lý |
-| Dùng lại phê duyệt cho tệp đã bị đổi | Công bố nội dung chưa được phê duyệt | Gắn phê duyệt với nội dung và phiên bản ứng viên bất biến |
-| Gửi email hoặc gọi dịch vụ ngay trong vòng lặp import | Tạo tác động bên ngoài dù transaction cuối cùng rollback | Ghi outbox và thiết kế bù trừ theo từng tác động |
-| Chỉ kiểm tra quyền trên giao diện | Gọi trực tiếp API hoàn tác để vượt quyền | Kiểm tra quyền và chuyển trạng thái ở phía máy chủ |
+| Deleting all rows with `created_at` after import start | Deletes data created concurrently by others | Track exact job effects and check dependencies |
+| Using `tenant_id` in file or request as trusted scope | Cross-tenant undo | Derive tenant from auth context and apply scope filters on queries |
+| Restoring an entire old record without checking revision | Overwrites valid edits or restores revoked privileges | Restore exact fields, check version and current invariants |
+| Marking `FAILED` after one chunk fails | Users assume no new data exists even though earlier chunks committed | Record ledger of committed effects and separate compensation state |
+| Accepting `previous_price` from client | Using undo to set arbitrary prices | Read restoration data from trusted change logs |
+| Dropping conflict checks on retry | Forcing undo to succeed by overwriting newer data | Retry only incomplete steps; route conflicts to resolution workflow |
+| Reusing approval for a modified file | Publishing unapproved content | Bind approval to immutable content and candidate version |
+| Sending emails or calling services inside import loop | Creates external effects even when transaction rolls back | Write outbox and design per-effect compensation |
+| Checking permissions only in the UI | Calling undo API directly to bypass authorization | Enforce authorization and state transitions server-side |
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Testing logic attack scenarios
 
-Kiểm thử rollback phải xác nhận trạng thái dữ liệu và invariant, không chỉ mã HTTP hoặc thông báo “thành công”. Với kiểm thử đồng thời, nên điều khiển các điểm dừng trước commit, sau commit và trước xác nhận để tái tạo lịch chạy cụ thể.
+Rollback tests must verify data states and invariants, not merely HTTP status codes or “success” messages. For concurrency tests, control pause points before commit, after commit, and before acknowledgment to reproduce specific schedules.
 
-| Kịch bản | Cách tạo tình huống | Điều phải xác nhận |
+| Scenario | How to induce | What to verify |
 |---|---|---|
-| Một dòng giữa tệp vi phạm quy tắc | Chèn giá âm hoặc mức giảm thiếu phê duyệt | Trong chế độ nguyên tử, không có giá mới nào có hiệu lực |
-| Lỗi ở commit | Gây lỗi ràng buộc hoặc xung đột tại ranh giới commit | Không báo thành công chỉ vì vòng lặp đã kết thúc |
-| Lỗi sau nhiều chunk | Dừng ở chunk 7 sau khi 6 chunk đã commit | Ledger phản ánh đúng phần đã áp dụng; bù trừ xử lý đúng phạm vi |
-| Mất phản hồi sau commit | Ngắt kết nối sau commit rồi gửi lại cùng khóa | Tra cứu được thao tác cũ, không áp dụng lại dữ liệu |
-| Hai worker xử lý một job | Cho cả hai đi tới bước giành quyền | Chỉ worker có quyền hợp lệ được commit tác động |
-| Lease hết hạn nhưng worker cũ còn chạy | Cho worker mới nhận việc trước khi worker cũ ghi | Worker cũ không ghi được sau khi quyền đã chuyển |
-| Hủy cạnh tranh với chunk | Gửi hủy đúng lúc worker chuẩn bị commit | Kết quả phù hợp giao thức; không có chunk mới sau ranh giới dừng đã cam kết |
-| Hoàn tác sau sửa trực tiếp | Import ở revision 12, sửa trực tiếp ở revision 13 | Không ghi đè revision 13; báo xung đột theo chính sách |
-| Hai job cùng sửa một đối tượng | Job A áp dụng rồi job B thay đổi tiếp | Hoàn tác A không xóa tác động B; xử lý đúng quan hệ phụ thuộc |
-| Đổi `jobId` sang tenant khác | Gọi API bằng tài khoản không thuộc tenant sở hữu | Không thay đổi dữ liệu và không làm lộ chi tiết nhạy cảm |
-| Giả mạo giá trị trước thay đổi | Gửi `before_fields` hoặc `previous_price` tùy ý | API từ chối hoặc bỏ qua theo hợp đồng; không dùng chúng làm nguồn khôi phục |
-| Thu hồi quyền sau preview | Preview hợp lệ, sau đó thu hồi quyền rồi áp dụng | Không sử dụng kết quả preview để vượt quyền hiện tại |
-| Đổi nội dung sau phê duyệt | Giữ mã phê duyệt nhưng thay ứng viên | Không công bố nội dung chưa được phê duyệt |
-| Retry thao tác bù trừ | Cho worker chết sau khi bù trừ đã commit | Không bù trừ lần hai; tiếp tục từ bước chưa hoàn tất |
-| Bản ghi tạo mới đã được sử dụng | Tạo đơn hàng tham chiếu sản phẩm import | Không xóa mù bản ghi đang có phụ thuộc |
-| Outbox gửi trùng hoặc sai thứ tự | Gửi lại sự kiện gốc và đảo thứ tự với sự kiện bù trừ | Consumer giữ invariant nhờ định danh và cơ chế thứ tự/phiên bản |
-| Change log hết hạn hoặc thiếu | Yêu cầu hoàn tác ngoài thời hạn hỗ trợ | Không đoán dữ liệu cũ và không báo hoàn tác hoàn tất |
+| Mid-file row violates rules | Insert negative price or discount lacking approval | In atomic mode, no new prices take effect |
+| Error at commit | Trigger constraint violation or conflict at commit boundary | Never report success just because loop finished |
+| Failure after multiple chunks | Fail at chunk 7 after 6 chunks committed | Ledger reflects applied portion; compensation covers exact scope |
+| Lost response after commit | Drop connection after commit and resend with same key | Finds prior operation, does not reapply data |
+| Two workers handle one job | Advance both to authority acquisition step | Only worker with valid authority commits effects |
+| Lease expires while old worker still running | Let new worker claim before old worker writes | Old worker cannot write after authority transferred |
+| Cancellation races with chunk | Send cancel right as worker prepares commit | Outcome obeys protocol; no new chunks after effective stop boundary |
+| Undo after direct edit | Import at revision 12, edit directly to revision 13 | Does not overwrite revision 13; reports conflict per policy |
+| Two jobs edit the same object | Job A applies, then job B modifies further | Undoing A does not erase B's effect; dependencies handled properly |
+| Swapping `jobId` to another tenant | Call API with account outside owning tenant | Modifies no data and leaks no sensitive details |
+| Spoofing pre-change values | Send arbitrary `before_fields` or `previous_price` | API rejects or ignores per contract; never uses them as restoration source |
+| Permission revoked after preview | Preview succeeds, then revoke permission and apply | Preview result cannot bypass current permissions |
+| Content changed after approval | Keep approval ID but swap candidate | Unapproved content cannot be published |
+| Retrying compensation operation | Crash worker after compensation commits | Does not compensate twice; resumes incomplete steps |
+| Newly created record already in use | Create order referencing imported product | Never blindly deletes records with active dependencies |
+| Duplicate or out-of-order outbox events | Redeliver original event and invert order with compensation event | Consumer preserves invariants via identifiers and ordering/versioning |
+| Expired or missing change log | Request undo beyond retention window | Never guesses old data or reports undo complete |
 
-Các điểm gây lỗi hữu ích gồm: trước ghi dữ liệu, giữa ghi dữ liệu và checkpoint trong cùng transaction, sau commit trước xác nhận, sau phát sự kiện trước đánh dấu đã gửi, và giữa hai bước bù trừ. Chỉ đo trạng thái cuối cùng chưa đủ cho yêu cầu công bố nguyên tử; cần kiểm tra cả những gì người đọc có thể thấy trong quá trình xử lý.
+Useful fault-injection points include: before data writes, between data writes and checkpoint inside the same transaction, after commit before ack, after emitting events before marking sent, and between two compensation steps. Measuring final state alone is insufficient for atomic-publish requirements; also test what concurrent readers can observe during processing.
 
-## 14. Ví dụ quyết định thiết kế
+## 14. Example design decisions
 
-### Trường hợp A: bảng giá phải cùng có hiệu lực
+### Case A: price list must take effect together
 
-Yêu cầu: 10.000 giá phải cùng được công bố, không được để đơn hàng dùng bảng giá mới chưa hoàn chỉnh.
+Requirement: 10,000 prices must go live simultaneously; orders must never use a partially complete new price list.
 
-Thiết kế phù hợp là staging theo phiên bản. Các chunk xây dựng ứng viên chưa có hiệu lực; phê duyệt gắn với ứng viên hoàn chỉnh; transaction công bố kiểm tra revision của phiên bản hiện hành trước khi đổi con trỏ. Mỗi lần tính giá dùng một phiên bản nhất quán. Lỗi trước công bố khiến ứng viên bị từ chối hoặc hủy, còn dữ liệu đang có hiệu lực giữ nguyên.
+The appropriate design is versioned staging. Chunks build an inactive candidate; approval binds to the complete candidate; the publish transaction checks the current version's revision before switching the pointer. Each price calculation pins one consistent version. Errors before publishing reject or discard the candidate while leaving active data untouched.
 
-Sau công bố, hoàn tác là một lần công bố mới có điều kiện. Nếu một phiên bản khác đã được công bố hoặc đã có đơn hàng dùng bảng giá mới, hệ thống kiểm tra các phụ thuộc đó theo chính sách. Không tự sửa các đơn hàng đã chốt bằng cách đổi con trỏ bảng giá.
+After publishing, undoing is a new conditional publish. If another version has since been published or orders already used the new price list, the system checks those dependencies per policy. Never silently alter finalized orders simply by swapping the price list pointer.
 
-### Trường hợp B: cập nhật nhãn sản phẩm độc lập
+### Case B: independent product tag updates
 
-Yêu cầu: cho phép áp dụng từng phần, người dùng nhìn thấy tiến độ, từng sản phẩm có thể phục hồi nếu chưa bị sửa tiếp.
+Requirement: allow partial application, show progress to users, and allow per-product restoration if not subsequently edited.
 
-Có thể dùng chunk với change log và checkpoint cùng transaction. Bù trừ kiểm tra revision từng đối tượng, ghi trạng thái hoàn tất từng thay đổi và dừng hoặc tách phần xung đột theo chính sách đã công bố. Màn hình hiển thị rõ số sản phẩm đã áp dụng, đã bù trừ và còn cần xử lý.
+Chunks with change logs and checkpoints in the same transaction can be used. Compensation checks per-object revisions, marks completion per change, and halts or isolates conflicts per published policy. The UI clearly displays applied, compensated, and pending counts.
 
-Nếu một nhãn ảnh hưởng tới quyền truy cập hoặc định tuyến nghiệp vụ, nó không còn là thay đổi độc lập đơn giản. Thiết kế phải xét cả tác động phụ của nhãn trước khi chọn bù trừ theo từng dòng.
+If a tag affects access permissions or business routing, it is no longer a simple independent change. The design must evaluate side effects of the tag before choosing per-row compensation.
 
-## 15. Các câu hỏi cần trả lời trước khi triển khai
+## 15. Questions to answer before implementation
 
-- Đơn vị nguyên tử là gì, và người đọc có thể thấy dữ liệu trung gian nào?
-- Lỗi trước commit, sau commit và mất xác nhận commit được phân biệt ra sao?
-- Khi chạy theo chunk, bằng chứng nào xác nhận chính xác từng tác động đã commit?
-- Dữ liệu dùng để hoàn tác có nguồn tin cậy, thời hạn lưu và phạm vi truy cập nào?
-- Điều kiện nào ngăn hoàn tác ghi đè thay đổi của người dùng hoặc job khác?
-- Import, hủy, phê duyệt và hoàn tác cần những quyền nào ở thời điểm thực hiện?
-- Hai worker, hai request retry hoặc một yêu cầu hủy cạnh tranh được phân xử thế nào?
-- Tác động bên ngoài nào có thể bù trừ, tác động nào cần trì hoãn hoặc xử lý riêng?
-- Khi gặp xung đột, hệ thống dừng toàn bộ, xử lý phần độc lập hay chuyển xử lý thủ công?
-- Bằng chứng nào cho phép hiển thị “đã hoàn tác xong” mà không che giấu tác động còn tồn tại?
+- What is the atomic unit, and what intermediate data can readers observe?
+- How are pre-commit errors, post-commit errors, and lost commit acknowledgments distinguished?
+- When running in chunks, what evidence confirms each exact committed effect?
+- What is the trusted source, retention period, and access scope for data used in undo?
+- What conditions prevent undo from overwriting edits by other users or jobs?
+- Which permissions are required at execution time for import, cancellation, approval, and undo?
+- How are two workers, two retry requests, or a concurrent cancellation arbitrated?
+- Which external effects can be compensated, and which must be deferred or handled separately?
+- On conflict, does the system halt completely, process independent parts, or route to manual handling?
+- What evidence authorizes displaying “undo complete” without hiding lingering effects?
 
-Một cơ chế import rollback đáng tin cậy cần bảo vệ invariant ở cả ranh giới commit lẫn quá trình phục hồi. Chọn rõ đơn vị nguyên tử, lưu dấu vết đủ dùng, kiểm tra quyền và phiên bản khi bù trừ, rồi kiểm thử các lịch chạy cạnh tranh sẽ giúp thao tác hoàn tác giữ đúng ý nghĩa nghiệp vụ mà người dùng kỳ vọng.
+A reliable import rollback mechanism must protect invariants at both commit boundaries and recovery flows. Explicitly selecting the atomic unit, preserving sufficient audit trails, checking permissions and versions during compensation, and testing concurrent execution schedules ensure undo preserves the exact business meaning users expect.

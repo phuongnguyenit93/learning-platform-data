@@ -1,83 +1,83 @@
-# Đo lường và telemetry
+# Instrumentation and Telemetry
 
-## Vai trò của telemetry trong Language Server
+## Role of telemetry in a Language Server
 
-Language Server là dịch vụ cung cấp khả năng hiểu ngôn ngữ cho trình soạn thảo thông qua Language Server Protocol (LSP) hoặc một giao thức tương tự. Nó có thể phân tích cú pháp, phân giải tên, cung cấp diagnostics, hoàn thành mã, điều hướng đến khai báo, hiển thị thông tin kiểu, hỗ trợ refactoring và cập nhật kết quả khi tài liệu thay đổi.
+A Language Server is a service that delivers language intelligence to an editor via the Language Server Protocol (LSP) or a similar protocol. It can parse syntax, resolve names, provide diagnostics, code completion, go to declaration, type information, refactoring support, and update results as documents change.
 
-Các tính năng này được gọi từ nhiều editor và chạy trên những workspace có kích thước, cấu hình và môi trường khác nhau. Một language server có thể hoạt động tốt trên file nhỏ nhưng chậm khi workspace lớn; có thể trả diagnostics chính xác nhưng tiêu thụ nhiều bộ nhớ; hoặc chỉ gặp lỗi khi người dùng hủy request trong lúc parser đang chạy.
+These features are invoked from diverse editors and run across workspaces of varying sizes, configurations, and environments. A language server may perform smoothly on small files yet slow down on large workspaces; return accurate diagnostics while consuming excessive memory; or crash only when a user cancels a request mid-parse.
 
-**Đo lường và telemetry** giúp nhóm phát triển quan sát hoạt động của language server trong quá trình sử dụng. Mục tiêu là hiểu hệ thống đang làm gì, phản hồi nhanh đến đâu, tài nguyên được sử dụng ra sao, lỗi xuất hiện ở giai đoạn nào và thay đổi trong một phiên bản có cải thiện trải nghiệm hay không.
+**Instrumentation and telemetry** give engineering teams visibility into how the language server behaves in real usage. The goal is to understand what the system is doing, how fast it responds, how resources are consumed, where errors occur, and whether changes in a new release actually improve the experience.
 
-Telemetry trong language server thường gồm:
+Telemetry in a language server typically comprises:
 
-- **Metrics:** số liệu tổng hợp như thời gian xử lý request, số diagnostics, tỷ lệ lỗi và mức sử dụng bộ nhớ.
-- **Logs:** bản ghi có cấu trúc về sự kiện, lỗi và trạng thái quan trọng.
-- **Traces:** dấu vết cho thấy một request đi qua những thành phần nào và mất bao lâu ở mỗi bước.
-- **Events:** sự kiện có ý nghĩa vận hành, chẳng hạn workspace đã được index hoặc cache bị invalidation.
-- **Profiling:** dữ liệu chi tiết về CPU, allocation, garbage collection, lock contention hoặc call stack khi cần điều tra sâu.
+- **Metrics:** aggregated measurements such as request durations, diagnostic counts, error rates, and memory usage.
+- **Logs:** structured records of significant events, errors, and states.
+- **Traces:** execution paths showing which components a request traversed and how long each step took.
+- **Events:** operationally meaningful occurrences, such as workspace indexing completion or cache invalidation.
+- **Profiling:** detailed CPU, memory allocation, garbage collection, lock contention, or call stack data for deep investigations.
 
-Những dữ liệu này giúp trả lời các câu hỏi thực tế:
+This data helps answer practical questions:
 
-- Vì sao completion mất hơn một giây trong workspace lớn?
-- Request nào thường bị hủy trước khi hoàn tất?
-- Parser hay semantic analysis đang chiếm phần lớn thời gian?
-- Một thay đổi grammar có làm tăng số lỗi nội bộ không?
-- Cache có thực sự giảm thời gian phản hồi?
-- Language server có tăng bộ nhớ theo thời gian mà không giải phóng không?
-- Một phiên bản mới có làm tăng tỷ lệ timeout hoặc crash?
-- Editor nào, phiên bản giao thức nào hoặc loại project nào gặp vấn đề?
+- Why does completion take over a second in large workspaces?
+- Which requests are most frequently cancelled before finishing?
+- Is parsing or semantic analysis dominating execution time?
+- Did a grammar change increase internal error rates?
+- Are caches actually lowering response times?
+- Is the language server leaking memory over time without releasing it?
+- Did a new release increase timeouts or crashes?
+- Which editors, protocol versions, or project types are experiencing issues?
 
-Telemetry không phải là nội dung DSL mà người dùng viết. Nó là dữ liệu về hoạt động của dịch vụ và trải nghiệm tương tác với dịch vụ. Cần thiết kế telemetry để cung cấp thông tin đủ hữu ích nhưng không thu thập source code, tên dự án, đường dẫn riêng tư hoặc dữ liệu nghiệp vụ khi không cần thiết.
+Telemetry is not the DSL content users write. It is data about service operation and interaction quality. Design telemetry to provide actionable insight without collecting source code, project names, private paths, or business data unnecessarily.
 
-## Vì sao language server cần observability?
+## Why does a language server need observability?
 
-Language server thường chạy nền và được editor khởi động tự động. Người dùng có thể chỉ nhận thấy editor chậm, gợi ý biến mất hoặc diagnostics cập nhật trễ mà không biết nguyên nhân nằm ở client, giao thức, parser, indexer hay một dịch vụ bên ngoài.
+A language server typically runs in the background, launched automatically by the editor. Users may notice only that the editor feels sluggish, suggestions disappear, or diagnostics update late without knowing whether the root cause sits in the client, protocol, parser, indexer, or an external service.
 
-Nếu chỉ có thông báo lỗi cuối cùng, nhóm phát triển khó xác định phần nào gây ra vấn đề. Observability cho phép kết hợp metrics, logs và traces để hiểu hành vi hệ thống từ nhiều góc nhìn.
+With only a final error message, engineering teams struggle to pinpoint the bottleneck. Observability combines metrics, logs, and traces to illuminate system behavior from multiple angles.
 
-### Theo dõi độ trễ và độ phản hồi
+### Tracking latency and responsiveness
 
-Các tính năng như completion, hover và signature help thường được gọi khi người dùng đang gõ. Độ trễ của chúng ảnh hưởng trực tiếp đến cảm giác sử dụng.
+Features like completion, hover, and signature help are invoked continuously while typing. Their latency directly shapes user experience.
 
-Một request completion mất 40 ms có thể không đáng chú ý. Nếu thường xuyên mất 700 ms, editor có thể hiển thị kết quả muộn hoặc khiến người dùng phải chờ. Trung bình đơn thuần có thể che giấu vấn đề vì phần lớn request nhanh trong khi một nhóm nhỏ cực kỳ chậm. Do đó, cần xem phân phối thời gian và percentile như p50, p95, p99.
+A 40 ms completion request goes unnoticed. If it frequently takes 700 ms, the editor shows stale popups or stalls the user. Simple averages hide problems when most requests are fast while a small tail is extremely slow. Inspect distributions and percentiles such as p50, p95, and p99.
 
-### Phát hiện lỗi trước khi người dùng báo cáo
+### Catching regressions before users report them
 
-Metrics có thể cho thấy tỷ lệ request lỗi tăng sau một bản phát hành. Logs giúp xác định exception hoặc trạng thái bất thường. Traces cho biết request lỗi ở bước nào.
+Metrics can reveal rising request error rates right after a release. Logs pinpoint exceptions or abnormal states. Traces reveal which pipeline step failed.
 
-Khi có telemetry, nhóm có thể phát hiện regression ở parser hoặc resolver trước khi nó trở thành nhiều ticket hỗ trợ.
+With telemetry, teams catch regressions in the parser or resolver before they snowball into support tickets.
 
-### Hiểu hành vi của workspace
+### Understanding workspace behavior
 
-Chi phí xử lý phụ thuộc vào số file, số token, số symbol, dependency graph, số module được import và trạng thái cache. Telemetry tổng hợp giúp phân biệt vấn đề ở project lớn với vấn đề xảy ra trên mọi project.
+Processing cost depends on file counts, token counts, symbol counts, dependency graphs, imported modules, and cache states. Aggregated telemetry separates issues specific to large projects from issues affecting all projects.
 
-Không cần thu thập nội dung từng file để hiểu những đặc điểm vận hành này. Có thể ghi số lượng file, kích thước theo bucket, số node hoặc thời gian index theo nhóm kích thước.
+You do not need to collect file contents to understand these operational characteristics. Recording file counts, size buckets, node counts, or indexing durations by size tier is sufficient.
 
-### Quản lý tài nguyên
+### Managing resources
 
-Language server có thể chạy nhiều giờ trong một phiên editor. Memory leak, cache tăng không giới hạn, task bị giữ lại hoặc thread pool quá tải có thể chỉ xuất hiện sau thời gian dài.
+A language server can stay running for hours across an editor session. Memory leaks, unbounded caches, lingering tasks, or saturated thread pools may surface only after extended uptime.
 
-Theo dõi heap, resident memory, số task đang chạy, hàng đợi, cache size và số worker giúp nhận diện xu hướng bất thường.
+Tracking heap, resident memory, active tasks, queue depth, cache sizes, and worker counts exposes abnormal trends early.
 
-### Đánh giá chất lượng phát hành
+### Evaluating release quality
 
-Khi thay đổi parser, incremental analysis, completion engine hoặc protocol layer, nhóm cần biết thay đổi đó có cải thiện trải nghiệm thật hay không. Metrics trước và sau phát hành hỗ trợ đánh giá thay vì chỉ dựa vào benchmark nhỏ.
+When changing the parser, incremental analysis, completion engine, or protocol layer, teams need to verify whether the change genuinely improved real-world experience. Pre- and post-release metrics validate impact beyond microbenchmarks.
 
-## Metrics, logs, traces, events và profiling
+## Metrics, logs, traces, events, and profiling
 
-Các loại dữ liệu observability bổ sung cho nhau. Không nên cố nhét mọi thông tin vào một loại.
+Observability signals complement each other. Do not try to cram every detail into a single signal type.
 
-| Loại dữ liệu | Trả lời câu hỏi | Ví dụ |
+| Data type | Question answered | Example |
 |---|---|---|
-| Metrics | Điều gì đang xảy ra ở quy mô tổng thể? | p95 completion latency, request error rate |
-| Logs | Sự kiện hoặc lỗi cụ thể đã xảy ra là gì? | Parser thất bại tại một stage |
-| Traces | Một request đi qua những bước nào? | completion, document lookup, analysis, filtering |
-| Events | Một thay đổi trạng thái quan trọng đã xảy ra? | Workspace indexing completed |
-| Profiling | CPU hoặc bộ nhớ được dùng cụ thể ở đâu? | Hot method, allocation hotspot |
+| Metrics | What is happening in aggregate? | p95 completion latency, request error rate |
+| Logs | What specific event or error occurred? | Parser failed at a specific stage |
+| Traces | Which steps did a request traverse? | completion, document lookup, analysis, filtering |
+| Events | Did a notable state transition happen? | Workspace indexing completed |
+| Profiling | Where specifically are CPU or memory spent? | Hot methods, allocation hotspots |
 
 ### Metrics
 
-Metrics là số liệu được tổng hợp theo thời gian. Chúng phù hợp với dashboard, alert và phân tích xu hướng.
+Metrics are numerical measurements aggregated over time. They suit dashboards, alerts, and trend analysis.
 
 ~~~text
 language_server_requests_total{
@@ -94,11 +94,11 @@ language_server_workspace_index_duration_seconds
 language_server_memory_bytes
 ~~~
 
-Một metric thường có tên, kiểu, giá trị, thời điểm và một số label có giới hạn.
+A metric typically has a name, type, value, timestamp, and a bounded set of labels.
 
 ### Logs
 
-Logs ghi sự kiện có ngữ cảnh. Một log có cấu trúc có thể chứa timestamp, severity, component, method, error code và request correlation ID.
+Logs record contextual events. A structured log entry can contain timestamp, severity, component, method, error code, and request correlation ID.
 
 ~~~json
 {
@@ -111,11 +111,11 @@ Logs ghi sự kiện có ngữ cảnh. Một log có cấu trúc có thể chứ
 }
 ~~~
 
-Log nên mô tả sự kiện vận hành, không ghi toàn bộ source text hoặc nội dung nhạy cảm theo mặc định.
+Logs should describe operational events, never dumping full source text or sensitive content by default.
 
 ### Traces
 
-Trace biểu diễn một hoạt động qua nhiều thành phần. Một request completion có thể tạo span cho protocol dispatch, document snapshot lookup, parse, name resolution, completion provider và response serialization.
+A trace represents an operation flowing across components. A completion request can produce spans for protocol dispatch, document snapshot lookup, parsing, name resolution, completion provider, and response serialization.
 
 ~~~text
 textDocument/completion
@@ -135,11 +135,11 @@ textDocument/completion
   +-- serialize response
 ~~~
 
-Trace cho biết thời gian của từng bước và mối quan hệ giữa các hoạt động. Nó đặc biệt hữu ích khi tổng latency cao nhưng chưa rõ stage nào là nguyên nhân.
+Traces show how long each step takes and how operations relate. They are especially valuable when overall latency spikes and the guilty stage is unclear.
 
 ### Events
 
-Event ghi nhận một sự kiện có ý nghĩa, ví dụ:
+Events capture significant milestones, such as:
 
 - Workspace initialization completed.
 - Background index refresh completed.
@@ -148,17 +148,17 @@ Event ghi nhận một sự kiện có ý nghĩa, ví dụ:
 - Language server entered degraded mode.
 - A project module failed to load.
 
-Event không nên thay thế metric. Nếu cần biết số lần cache invalidation theo giờ, hãy tạo counter; nếu cần điều tra một lần invalidation cụ thể, hãy ghi event có ngữ cảnh phù hợp.
+Events should not replace metrics. If you need hourly cache invalidation counts, use a counter; if investigating a specific invalidation, emit an event with context.
 
 ### Profiling
 
-Profiling thu thập dữ liệu sâu hơn về CPU, memory allocation, garbage collection, lock contention hoặc call stack. Đây thường là công cụ điều tra khi metrics và traces đã chỉ ra vùng nghi vấn.
+Profiling gathers deep details on CPU, memory allocations, garbage collection, lock contention, or call stacks. It is typically an investigative tool once metrics and traces narrow down the suspect area.
 
-Không nên bật profiling nặng liên tục trên mọi phiên làm việc nếu chi phí ảnh hưởng đến trải nghiệm hoặc tạo dữ liệu quá lớn. Có thể dùng sampling hoặc bật theo yêu cầu trong môi trường debug.
+Avoid running heavy continuous profiling on every user session if overhead hurts responsiveness or generates excessive data. Use sampling or enable on demand in debug environments.
 
-## Kiến trúc telemetry cho language server
+## Telemetry architecture for a language server
 
-Telemetry thường đi qua nhiều lớp: client, protocol transport, language server, instrumentation library và telemetry backend.
+Telemetry typically spans multiple layers: client, protocol transport, language server, instrumentation library, and telemetry backend.
 
 ~~~text
 Editor / LSP Client
@@ -190,40 +190,40 @@ Language Services                 Telemetry Instrumentation
                                   - Log search
 ~~~
 
-Instrumentation nên nằm ở ranh giới phù hợp để đo được cả tổng thời gian request lẫn thời gian từng stage. Nếu chỉ đo bên trong parser, nhóm sẽ không biết thời gian chờ hàng đợi hoặc serialize response. Nếu chỉ đo toàn request, sẽ không biết parser hay resolver là bottleneck.
+Instrumentation should sit at proper boundaries to capture both total request latency and per-stage durations. Measuring only inside the parser hides queue wait or response serialization time. Measuring only the whole request hides whether parsing or resolution is the bottleneck.
 
-### Client-side và server-side telemetry
+### Client-side vs. server-side telemetry
 
-Client có thể đo thời gian từ lúc người dùng thực hiện thao tác đến khi giao diện nhận và hiển thị kết quả. Server đo thời gian xử lý request và các stage nội bộ.
+The client measures from when the user triggers an action until the UI receives and renders results. The server measures request handling and internal stages.
 
-Hai số liệu có thể khác nhau:
+The two numbers can differ:
 
-- Client latency bao gồm thời gian gửi request, transport, chờ server, nhận response và xử lý ở UI.
-- Server duration chỉ bao gồm khoảng thời gian server ghi nhận request đang xử lý.
-- End-to-end interaction latency có thể bao gồm debounce trước khi gửi request và thời gian render kết quả.
+- Client latency includes sending the request, transport, server wait, receiving the response, and UI rendering.
+- Server duration covers only the interval the server tracks the request as active.
+- End-to-end interaction latency may also include client debouncing before dispatch and UI rendering time.
 
-Cần ghi rõ định nghĩa mỗi metric. Nếu so sánh client và server mà không thống nhất điểm bắt đầu/kết thúc, nhóm có thể kết luận sai về bottleneck.
+Document the exact definition of each metric. Comparing client and server metrics without agreeing on start/end boundaries leads to wrong conclusions about bottlenecks.
 
-### Telemetry nội bộ và telemetry gửi đi
+### Local telemetry vs. exported telemetry
 
-Language server có thể ghi metrics/logs cục bộ để phục vụ debug. Việc gửi telemetry ra ngoài là một quyết định riêng, liên quan đến consent, privacy, retention và chính sách sản phẩm.
+A language server can write metrics/logs locally for debugging. Exporting telemetry externally is a separate decision governed by user consent, privacy, retention, and product policy.
 
-Có thể hỗ trợ nhiều chế độ:
+Multiple modes can be supported:
 
-- Disabled: không gửi telemetry từ người dùng.
-- Local diagnostics: chỉ lưu dữ liệu cục bộ theo cấu hình.
-- Anonymous operational telemetry: gửi số liệu tổng hợp đã loại bỏ nội dung và định danh trực tiếp.
-- Debug mode: thu thập chi tiết hơn theo lựa chọn rõ ràng và thời hạn giới hạn.
+- Disabled: no telemetry exported from users.
+- Local diagnostics: stored strictly locally per configuration.
+- Anonymous operational telemetry: exports aggregate metrics stripped of content and direct identifiers.
+- Debug mode: collects richer diagnostics via explicit opt-in for a bounded duration.
 
-Không nên coi việc bật logging để debug là đồng nghĩa với cho phép gửi dữ liệu ra dịch vụ bên ngoài.
+Never treat enabling local debug logs as permission to export data to external services.
 
-## Đo lường vòng đời request và notification
+## Instrumenting request and notification lifecycles
 
-LSP có request và notification. Request có response tương ứng; notification không yêu cầu response. Hai loại cần được đo theo cách phù hợp.
+LSP defines requests and notifications. Requests expect responses; notifications do not. Both need appropriate instrumentation.
 
 ### Request lifecycle
 
-Một request thường đi qua các trạng thái:
+A request typically transitions through:
 
 ~~~text
 Received
@@ -246,75 +246,75 @@ Running
    +----> Timed out
 ~~~
 
-Metrics cơ bản:
+Core metrics:
 
-- Số request nhận được.
-- Số request hoàn tất.
-- Số request thất bại.
-- Số request bị hủy.
-- Số request timeout.
-- Thời gian chờ hàng đợi.
-- Thời gian thực thi.
-- Tổng thời gian từ nhận đến response.
-- Số request đang chạy và đang chờ.
+- Requests received.
+- Requests completed.
+- Requests failed.
+- Requests cancelled.
+- Requests timed out.
+- Queue wait duration.
+- Execution duration.
+- Total duration from receipt to response.
+- In-flight and queued request counts.
 
-Cancellation không nên mặc định được tính là lỗi. Người dùng thường tiếp tục gõ khiến completion request cũ không còn cần thiết. Hủy đúng cách là một phần của hành vi bình thường.
+Cancellation should not be counted as an error by default. Users regularly type ahead, rendering older completion requests obsolete. Clean cancellation is expected normal behavior.
 
 ### Notification lifecycle
 
-Notification như didOpen, didChange, didClose hoặc workspace configuration update có thể kích hoạt công việc nền. Vì không có response trực tiếp, cần đo:
+Notifications such as `didOpen`, `didChange`, `didClose`, or workspace configuration updates can trigger background work. Since they have no direct response, measure:
 
-- Số notification theo method.
-- Thời gian dispatch.
-- Số task nền được tạo.
-- Số task bị thay thế hoặc hủy.
-- Thời gian xử lý cập nhật document.
-- Độ trễ đến khi diagnostics mới được publish.
+- Notification counts by method.
+- Dispatch duration.
+- Background tasks spawned.
+- Tasks superseded or cancelled.
+- Document update handling duration.
+- Delay until fresh diagnostics are published.
 
-Ví dụ, didChange có thể được xử lý nhanh để cập nhật text snapshot, trong khi parse và indexing tiếp tục ở background. Cần phân biệt thời gian xử lý notification với thời gian hoàn tất công việc phát sinh từ notification.
+For example, `didChange` may quickly update a text snapshot while parsing and indexing proceed in the background. Distinguish notification handling time from completion time of triggered background work.
 
-### Method và outcome
+### Method and outcome
 
-Có thể phân loại theo LSP method và outcome:
+Categorize by LSP method and outcome:
 
-| Nhóm | Ví dụ method |
+| Group | Example methods |
 |---|---|
-| Lifecycle | initialize, initialized, shutdown, exit |
-| Document sync | didOpen, didChange, didClose |
-| Completion | textDocument/completion |
-| Navigation | definition, references, implementation |
-| Information | hover, signatureHelp, documentSymbol |
-| Diagnostics | publishDiagnostics, documentDiagnostic |
-| Editing | codeAction, rename, formatting |
-| Workspace | workspace/symbol, executeCommand |
+| Lifecycle | `initialize`, `initialized`, `shutdown`, `exit` |
+| Document sync | `didOpen`, `didChange`, `didClose` |
+| Completion | `textDocument/completion` |
+| Navigation | `definition`, `references`, `implementation` |
+| Information | `hover`, `signatureHelp`, `documentSymbol` |
+| Diagnostics | `publishDiagnostics`, `documentDiagnostic` |
+| Editing | `codeAction`, `rename`, `formatting` |
+| Workspace | `workspace/symbol`, `executeCommand` |
 
-Method name nên là label có tập giá trị hữu hạn. Không đưa request ID, URI, symbol name hoặc chuỗi tùy ý từ client vào metric label vì làm cardinality tăng không kiểm soát.
+Method names should be bounded label values. Never put request IDs, URIs, symbol names, or arbitrary client strings into metric labels, as that explodes cardinality uncontrollably.
 
-## Bộ metrics cốt lõi
+## Core metric set
 
-Một language server không cần hàng trăm metrics ngay từ đầu. Nên bắt đầu với bộ số liệu phản ánh latency, throughput, reliability và resource usage.
+A language server does not need hundreds of metrics from day one. Start with a core set capturing latency, throughput, reliability, and resource usage.
 
-### Request count và throughput
+### Request count and throughput
 
-Counter đếm tổng số request theo method và outcome:
+Counter tracking total requests by method and outcome:
 
 ~~~text
 language_server_requests_total
 ~~~
 
-Từ counter có thể tính request rate trong một khoảng thời gian. Cần phân biệt request nhận được với request hoàn tất; nếu chỉ đếm response thành công, các request đang chờ hoặc bị hủy sẽ không được thể hiện đầy đủ.
+From this counter, request rate over a time window can be derived. Distinguish requests received from requests completed; counting only successful responses misses queued or cancelled requests.
 
 ### Request duration
 
-Histogram đo thời gian request:
+Histogram measuring request durations:
 
 ~~~text
 language_server_request_duration_seconds
 ~~~
 
-Có thể phân tích p50, p90, p95 và p99. Với các thao tác tương tác, percentile cao thường quan trọng hơn average vì một số request chậm có thể khiến editor bị giật.
+Analyze p50, p90, p95, and p99. For interactive actions, upper percentiles matter more than averages because occasional slow requests cause visible editor stutter.
 
-Nên có metric riêng cho queue wait và execution duration nếu hệ thống dùng scheduler hoặc worker pool:
+Track separate metrics for queue wait and execution time when using a scheduler or worker pool:
 
 ~~~text
 language_server_queue_wait_seconds
@@ -323,7 +323,7 @@ language_server_execution_duration_seconds
 
 ### Error rate
 
-Counter lỗi nên phân loại theo nhóm ổn định:
+Error counters should group into stable categories:
 
 - Internal exception.
 - Invalid request.
@@ -333,18 +333,18 @@ Counter lỗi nên phân loại theo nhóm ổn định:
 - Serialization failure.
 - Background task failure.
 
-Không nên đưa error message tùy ý làm label. Error code hoặc error category ổn định giúp nhóm tổng hợp và alert.
+Never put raw error messages into labels. Stable error codes or categories support aggregation and alerting.
 
-### Cancellation và timeout
+### Cancellation and timeouts
 
 ~~~text
 language_server_requests_cancelled_total
 language_server_requests_timed_out_total
 ~~~
 
-Cancellation rate cao có thể phản ánh người dùng gõ nhanh, debounce chưa phù hợp, server xử lý quá chậm hoặc client gửi nhiều request trùng. Cần kết hợp với method và duration để hiểu nguyên nhân.
+High cancellation rates can reflect fast typing, insufficient debouncing, slow server execution, or duplicate client requests. Combine with method and duration to diagnose root causes.
 
-### Concurrency và queue
+### Concurrency and queues
 
 ~~~text
 language_server_requests_in_flight
@@ -352,11 +352,11 @@ language_server_worker_queue_depth
 language_server_background_tasks
 ~~~
 
-Queue depth tăng liên tục trong khi throughput không tăng có thể là dấu hiệu worker pool bão hòa. Số request đang chạy cần được đo bằng gauge, không phải counter.
+Growing queue depth alongside flat throughput signals worker pool saturation. Active request counts must use gauges, not counters.
 
-### Workspace và document
+### Workspaces and documents
 
-Các metrics hữu ích:
+Useful metrics:
 
 ~~~text
 language_server_workspace_files
@@ -367,7 +367,7 @@ language_server_index_duration_seconds
 language_server_parse_duration_seconds
 ~~~
 
-Kích thước document nên có thể được bucket hoặc histogram. Tránh dùng path làm label. Nếu cần phân nhóm, dùng các bucket kích thước như small, medium, large thay vì URI cụ thể.
+Document sizes can use buckets or histograms. Avoid paths as labels. If grouping is needed, use size buckets like `small`, `medium`, `large` rather than specific URIs.
 
 ### Diagnostics
 
@@ -378,9 +378,9 @@ language_server_diagnostic_compute_duration_seconds
 language_server_diagnostic_publish_delay_seconds
 ~~~
 
-Số diagnostics tăng có thể do source thay đổi, schema thay đổi hoặc bug tạo lỗi lặp. Metric cần được hiểu trong ngữ cảnh, không coi nhiều diagnostics luôn là chất lượng thấp.
+Rising diagnostic counts can stem from source edits, schema changes, or bugs producing duplicate errors. Interpret in context rather than treating high diagnostic counts as inherently bad server quality.
 
-### Cache
+### Caching
 
 ~~~text
 language_server_cache_hits_total
@@ -390,100 +390,100 @@ language_server_cache_entries
 language_server_cache_memory_bytes
 ~~~
 
-Hit ratio giúp đánh giá cache có hiệu quả không. Tuy nhiên, hit ratio cao không đảm bảo latency thấp nếu cache lookup tốn thời gian hoặc dữ liệu cache quá lớn.
+Hit ratios measure cache effectiveness. However, a high hit ratio does not guarantee low latency if cache lookups are expensive or cached entries are oversized.
 
 ### Resource usage
 
-Tùy runtime, có thể đo:
+Depending on runtime, measure:
 
-- Heap used và committed.
+- Heap used and committed.
 - Resident memory.
-- CPU utilization hoặc CPU time.
-- Garbage collection count và pause duration.
-- Thread/worker count.
-- File descriptor hoặc handle count.
-- Network request và bytes nếu có dependency bên ngoài.
+- CPU utilization or CPU time.
+- Garbage collection count and pause duration.
+- Thread/worker counts.
+- File descriptor or handle counts.
+- Network requests and bytes if calling external dependencies.
 - Disk cache size.
 
-Không phải runtime nào cũng cung cấp mọi metric. Cần chọn số liệu có định nghĩa rõ và tránh suy diễn từ một chỉ số không tương đương.
+Not all runtimes expose every metric. Pick clearly defined metrics and avoid drawing conclusions from non-equivalent indicators.
 
-## Đo latency theo từng tính năng language server
+## Measuring latency per language server feature
 
-Một request completion và một request workspace symbol có workload khác nhau. Không nên gộp mọi request thành một metric duy nhất rồi kết luận server nhanh hay chậm.
+A completion request and a workspace symbol request have very different workloads. Never lump all requests into one metric to declare the server fast or slow.
 
 ### Completion
 
-Completion thường được gọi nhiều lần khi người dùng gõ. Các giai đoạn có thể đo:
+Completion is invoked repeatedly during typing. Measurable stages include:
 
-1. Nhận request và kiểm tra position.
-2. Lấy document snapshot đúng version.
-3. Xác định cú pháp tại cursor.
-4. Lấy scope và symbol index.
-5. Tạo candidate.
-6. Tính relevance hoặc ranking.
-7. Lọc theo context và client capability.
-8. Serialize CompletionList.
+1. Receiving the request and validating position.
+2. Acquiring the document snapshot at the right version.
+3. Determining syntax context at the cursor.
+4. Reading scope and symbol indexes.
+5. Generating candidates.
+6. Computing relevance or ranking.
+7. Filtering by context and client capabilities.
+8. Serializing `CompletionList`.
 
-Metrics riêng có thể gồm candidate count, thời gian semantic lookup, thời gian ranking, cache hit và số request bị hủy.
+Feature-specific metrics can track candidate counts, semantic lookup time, ranking time, cache hits, and cancelled requests.
 
-Một completion request nhanh nhưng trả hàng nghìn candidate cũng có thể gây chậm ở client. Nếu cần đo response size, nên ghi số lượng item hoặc byte size theo bucket, không ghi label có giá trị tùy ý.
+A fast server response returning thousands of candidates can still stall the client. When measuring response sizes, log item count or byte size buckets rather than arbitrary string labels.
 
-### Hover và signature help
+### Hover and signature help
 
-Hover thường cần resolve symbol và lấy documentation. Signature help cần xác định function call, argument index và overload phù hợp.
+Hover resolves symbols and fetches documentation. Signature help identifies function calls, argument indices, and matching overloads.
 
-Có thể đo:
+Measurable aspects:
 
-- Thời gian resolve symbol.
-- Số overload được xét.
-- Thời gian lấy documentation.
-- Số lần không tìm thấy symbol.
-- Số response rỗng.
+- Symbol resolution time.
+- Overloads evaluated.
+- Documentation retrieval time.
+- Symbol-not-found counts.
+- Empty response counts.
 - Response serialization time.
 
-Không nên ghi nội dung documentation hoặc biểu thức người dùng đang hover vào telemetry mặc định.
+Never log documentation contents or hovered expressions into default telemetry.
 
-### Go to definition và references
+### Go to definition and references
 
-Definition thường cần tra symbol index và map đến source location. References có thể cần duyệt index hoặc nhiều module.
+Definition looks up the symbol index and maps to source locations. References may scan indexes or multiple modules.
 
-Metrics có thể gồm:
+Metrics can include:
 
-- Số symbol lookup.
-- Số file được tìm.
-- Số reference trả về.
+- Symbol lookup counts.
+- Files searched.
+- References returned.
 - Index lookup duration.
-- Fallback full-scan count.
-- Số kết quả bị giới hạn theo policy.
+- Fallback full-scan counts.
+- Results capped by policy.
 
-Nếu references chậm, trace có thể cho thấy index chưa sẵn sàng, query không được cache hoặc fallback scan đang chạy.
+If references are slow, traces reveal whether the index was unready, queries lacked caching, or fallback full scans ran.
 
 ### Diagnostics
 
-Diagnostics thường được tính sau document change, save hoặc workspace update. Đo thời gian parse, semantic analysis, validation, diagnostic aggregation và publish.
+Diagnostics are computed after document changes, saves, or workspace updates. Measure parsing, semantic analysis, validation, diagnostic aggregation, and publishing durations.
 
-Cần đo cả publish delay: khoảng thời gian từ khi document version mới được nhận đến khi diagnostics tương ứng được gửi. Đây thường là chỉ số gần với trải nghiệm người dùng hơn thời gian của riêng validator.
+Also track publish delay: elapsed time from receiving a new document version until corresponding diagnostics are sent. This reflects user-perceived responsiveness far better than standalone validator duration.
 
-### Rename và code action
+### Rename and code actions
 
-Rename và code action có thể cần kiểm tra nhiều reference, xây workspace edit và xác nhận không có xung đột.
+Rename and code actions inspect references, construct workspace edits, and verify absence of conflicts.
 
-Metrics hữu ích:
+Useful metrics:
 
-- Số file bị ảnh hưởng.
-- Số edit được tạo.
-- Thời gian tìm references.
-- Thời gian xây WorkspaceEdit.
-- Số request bị từ chối vì ambiguity hoặc validation.
-- Số lỗi khi client áp dụng edit nếu có phản hồi quan sát được.
+- Affected file counts.
+- Generated edit counts.
+- Reference lookup duration.
+- `WorkspaceEdit` construction duration.
+- Requests rejected due to ambiguity or validation.
+- Client edit application failures if observable feedback exists.
 
-Không nên gửi tên symbol hoặc nội dung edit ra telemetry. Có thể ghi số lượng và loại thao tác.
+Never send symbol names or edit contents to telemetry. Record counts and operation types instead.
 
-## Tracing request qua các thành phần nội bộ
+## Tracing requests across internal components
 
-Trace giúp xác định stage nào chiếm thời gian và request nào gây ra công việc nền.
+Traces show which stage dominates latency and which requests trigger background work.
 
-Một trace cho completion có thể có cấu trúc:
+A completion trace might look like:
 
 ~~~text
 Span: lsp.request completion
@@ -497,39 +497,39 @@ Span: lsp.request completion
   Span: response serialization
 ~~~
 
-Mỗi span có start time, duration, status và một số attribute có giới hạn.
+Each span records start time, duration, status, and bounded attributes.
 
-### Correlation ID
+### Correlation IDs
 
-Request ID của giao thức có thể giúp ghép request với response trong một connection. Tuy nhiên, request ID không nên dùng làm metric label. Trong logs và traces, có thể dùng correlation ID hoặc trace ID để liên kết các sự kiện của cùng một request.
+Protocol request IDs match requests to responses on a single connection, yet must never serve as metric labels. In logs and traces, correlation IDs or trace IDs link events belonging to one request.
 
-Với công việc nền phát sinh từ didChange, có thể gắn document version và một operation ID nội bộ. Nếu một request bị thay thế bởi request mới, trace cần cho thấy quan hệ parent/child hoặc nguyên nhân cancellation.
+For background work triggered by `didChange`, attach the document version and an internal operation ID. When a request is superseded by a newer one, traces should reflect parent/child links or cancellation causes.
 
 ### Context propagation
 
-Khi request gọi parser, resolver và completion provider, trace context cần được truyền qua các thành phần. Nếu mỗi thành phần tự tạo trace độc lập, rất khó nối chúng lại.
+As a request invokes the parser, resolver, and completion provider, trace context must flow across components. If each component creates disconnected traces, assembling the full picture becomes difficult.
 
-Có thể dùng OpenTelemetry hoặc một abstraction nội bộ để tạo span và propagate context. Instrumentation nên tránh tạo span cho từng node AST nếu chi phí quá lớn; có thể tạo span theo stage hoặc sampling.
+OpenTelemetry or an internal abstraction can manage spans and context propagation. Avoid creating spans per AST node when overhead is high; instrument by stage or use sampling.
 
-### Tracing công việc bất đồng bộ
+### Tracing asynchronous work
 
-Language server thường dùng background worker. Request có thể kết thúc trước khi task indexing hoàn tất hoặc một task có thể phục vụ nhiều request.
+Language servers rely heavily on background workers. A request may finish before an indexing task completes, or one task may serve multiple requests.
 
-Cần mô hình hóa quan hệ:
+Model the relationships cleanly:
 
-- Request khởi tạo task.
-- Task được queue.
-- Task bị hủy hoặc superseded.
-- Task cập nhật index.
-- Request khác sử dụng kết quả index.
+- Request triggers task.
+- Task is queued.
+- Task is cancelled or superseded.
+- Task updates index.
+- Subsequent requests consume the index result.
 
-Không phải task nền nào cũng là child span đồng bộ của request ban đầu. Có thể dùng link giữa trace hoặc operation context riêng để biểu diễn mối liên hệ mà không kéo dài sai thời gian request.
+Not every background task is a synchronous child span of the originating request. Use trace links or separate operation contexts to express relationships without inflating request span durations artificially.
 
-## Logs có cấu trúc cho language server
+## Structured logs for a language server
 
-Logs hữu ích khi cần điều tra một sự kiện cụ thể hoặc một lỗi hiếm. Log nên có schema ổn định để có thể lọc và phân tích tự động.
+Logs help investigate specific events or rare bugs. Logs should follow a stable schema for automated filtering and analysis.
 
-Một log record có thể chứa:
+A log record might look like:
 
 ~~~json
 {
@@ -547,66 +547,66 @@ Một log record có thể chứa:
 
 ### Severity
 
-Có thể dùng các mức:
+Standard levels include:
 
-- TRACE: thông tin cực kỳ chi tiết, thường chỉ bật trong debug.
-- DEBUG: chi tiết phục vụ phát triển và điều tra.
-- INFO: trạng thái bình thường có ý nghĩa vận hành.
-- WARN: tình trạng bất thường nhưng dịch vụ vẫn tiếp tục.
-- ERROR: thao tác thất bại hoặc một chức năng không thể hoàn thành.
-- FATAL: lỗi khiến tiến trình không thể tiếp tục.
+- `TRACE`: ultra-detailed diagnostics, typically enabled only while debugging.
+- `DEBUG`: details aiding development and investigation.
+- `INFO`: normal operationally significant state transitions.
+- `WARN`: abnormal situation where the service keeps running.
+- `ERROR`: failed operation or feature unable to complete.
+- `FATAL`: error preventing the process from continuing.
 
-Tên mức cụ thể phụ thuộc logging framework. Điều quan trọng là dùng nhất quán. Không nên ghi mọi request completion thành INFO nếu tần suất rất cao; điều đó có thể tạo lượng log lớn mà ít giá trị.
+Exact level names depend on the logging framework; consistency matters most. Never log every high-frequency completion request at `INFO`, as it generates large log volume with minimal value.
 
-### Log event thay vì log câu văn tùy ý
+### Log events instead of arbitrary prose
 
-Log có cấu trúc nên có event name và field ổn định. Ví dụ event analysis-deferred với reason document-version-changed dễ tổng hợp hơn câu văn tự do thay đổi theo từng phiên bản.
+Structured logs should carry stable event names and typed fields. For instance, event `analysis-deferred` with reason `document-version-changed` aggregates cleanly across releases, unlike freeform prose that changes wording over time.
 
-Message vẫn có thể được tạo cho người đọc, nhưng dữ liệu phân tích nên dựa trên field có kiểu.
+Human-readable messages can still be included, while analytics rely on typed fields.
 
-### Tránh log quá nhiều
+### Avoid excessive logging
 
-Một language server có thể nhận hàng chục request mỗi giây. Ghi một log cho từng bước nhỏ sẽ làm tăng I/O, kích thước log và chi phí xử lý.
+A language server can receive dozens of requests per second. Logging every minor step inflates I/O, log size, and CPU overhead.
 
-Có thể:
+You can:
 
-- Dùng DEBUG cho sự kiện chi tiết.
-- Ghi một summary cho request chậm.
-- Sampling log thành công.
-- Luôn giữ error và một số warning quan trọng.
-- Giới hạn kích thước field.
-- Dùng rate limit cho lỗi lặp.
-- Gộp sự kiện nền tương tự trong một khoảng thời gian.
+- Use `DEBUG` for fine-grained events.
+- Log summaries for slow requests.
+- Sample success logs.
+- Always retain errors and key warnings.
+- Bound field sizes.
+- Rate-limit repetitive errors.
+- Aggregate similar background events over time windows.
 
-### Không dùng log làm database
+### Do not treat logs as a database
 
-Logs có thể bị rotate, sampling hoặc expire. Nếu cần số liệu tổng hợp chính xác, hãy dùng metrics. Nếu cần trạng thái hiện tại như số worker đang chạy, hãy dùng gauge hoặc endpoint trạng thái được kiểm soát.
+Logs can be rotated, sampled, or expired. Use metrics for accurate aggregate numbers. Use gauges or controlled status endpoints for live state such as active worker counts.
 
-## Đo lường hoạt động parser, indexer và semantic engine
+## Instrumenting parser, indexer, and semantic engine
 
-Language server phụ thuộc vào các thành phần xử lý ngôn ngữ. Đo ở cấp request là chưa đủ nếu muốn biết nguyên nhân bên trong.
+Language servers depend on core language-processing engines. Request-level metrics alone cannot reveal internal causes.
 
 ### Parser
 
-Metrics có thể gồm:
+Measurable metrics:
 
 - Parse duration.
-- Số token.
-- Số AST node.
+- Token count.
+- AST node count.
 - Parse error count.
 - Partial parse count.
 - Incremental parse reuse ratio.
 - Full reparse count.
-- Parse depth hoặc nesting bucket.
+- Parse depth or nesting bucket.
 - Parser recovery count.
 
-Nếu số lần full reparse tăng sau một thay đổi, incremental parser có thể không nhận được edit range đúng hoặc grammar mới làm invalidation quá rộng.
+If full reparse counts spike after a change, the incremental parser might be miscalculating edit ranges or a grammar change might be invalidating too broadly.
 
-Không nên ghi token text hoặc AST content vào telemetry. Các số đếm tổng hợp thường đủ để nhận biết workload và hiệu năng.
+Never log token text or AST contents in telemetry. Aggregate counts are sufficient to understand workload and performance.
 
 ### Workspace indexer
 
-Indexer có thể đo:
+The indexer can track:
 
 - File discovery duration.
 - Files scanned.
@@ -619,33 +619,33 @@ Indexer có thể đo:
 - Index memory size.
 - Dependency graph size.
 
-Cần phân biệt cold indexing lần đầu với incremental update sau khi thay đổi một file. Hai workload có chi phí khác nhau và cần được quan sát riêng.
+Distinguish initial cold indexing from incremental updates after editing a file. Both workloads have distinct cost profiles and require separate observation.
 
-### Name resolver và type checker
+### Name resolver and type checker
 
-Các metrics hữu ích:
+Useful metrics:
 
 - Symbol lookup duration.
 - Unresolved reference count.
 - Type check duration.
-- Number of constraints evaluated.
+- Constraints evaluated.
 - Dependency traversal count.
 - Resolution cache hit/miss.
 - Ambiguous reference count.
 
-Một resolver chậm có thể do scope chain sâu, import graph lớn, cache miss hoặc query index không hiệu quả. Trace stage và counter giúp phân biệt các trường hợp.
+A slow resolver can point to deep scope chains, large import graphs, cache misses, or inefficient index queries. Stage traces and counters help differentiate these cases.
 
 ### Diagnostics engine
 
-Đo thời gian theo nhóm validator hoặc diagnostic category, số diagnostics tạo ra, số diagnostics bị loại do document version cũ và số lần publish. Cần tránh đưa message hoặc source range cụ thể vào metric label.
+Measure durations per validator group or diagnostic category, emitted diagnostic counts, diagnostics dropped due to stale document versions, and publish counts. Avoid putting messages or specific source ranges into metric labels.
 
-## Telemetry cho document synchronization và incremental analysis
+## Telemetry for document synchronization and incremental analysis
 
-Một language server thường nhận document change liên tục. Mỗi edit có thể làm thay đổi parse tree, symbol table, diagnostics và completion context.
+A language server receives continuous document changes. Each edit can affect parse trees, symbol tables, diagnostics, and completion contexts.
 
-### Độ trễ từ edit đến kết quả
+### Edit-to-result latency
 
-Một metric có giá trị là thời gian từ khi nhận document version mới đến khi kết quả phân tích tương ứng được publish.
+A valuable metric is elapsed time from receiving a new document version until corresponding analysis outputs are published.
 
 ~~~text
 didChange received
@@ -663,35 +663,35 @@ Semantic analysis
 Diagnostics published
 ~~~
 
-Nếu chỉ đo thời gian parse, nhóm có thể bỏ qua thời gian queue, semantic analysis hoặc chờ worker.
+Measuring only parse time overlooks queueing, semantic analysis, or worker contention.
 
 ### Superseded work
 
-Người dùng gõ liên tục có thể tạo nhiều version. Một task cho version cũ có thể bị hủy vì version mới đã đến.
+Rapid typing produces successive versions. Tasks for older versions get cancelled as newer versions arrive.
 
-Đo:
+Measure:
 
-- Số task được supersede.
-- Số task bị hủy.
-- Thời gian đã tiêu tốn trước khi bị hủy.
-- Số task hoàn tất nhưng kết quả đã stale.
-- Số lần full recompute do edit pattern.
+- Tasks superseded.
+- Tasks cancelled.
+- Time spent before cancellation.
+- Tasks completed whose results were already stale.
+- Full recomputations triggered by edit patterns.
 
-Cancellation là bình thường, nhưng nếu nhiều công việc bị hủy sau khi đã tiêu tốn phần lớn CPU, debounce, scheduling hoặc incremental algorithm có thể cần cải thiện.
+Cancellation is normal, yet if tasks consistently burn significant CPU before cancellation, debouncing, scheduling, or incremental algorithms need tuning.
 
 ### Document version correctness
 
-Kết quả diagnostics hoặc completion phải gắn với đúng document snapshot. Telemetry có thể ghi số lần kết quả stale bị loại bỏ và số lần version mismatch xảy ra.
+Diagnostics and completions must align with exact document snapshots. Telemetry can track discarded stale results and version mismatches.
 
-Không ghi URI hoặc source content vào metric. Có thể dùng document type hoặc size bucket nếu được định nghĩa và không tạo định danh ngược.
+Never record URIs or source content in metrics. Document types or size buckets work well if well-bounded and non-identifying.
 
-## Đo resource usage và sức khỏe tiến trình
+## Measuring resource usage and process health
 
-Language server thường chạy cùng editor trên máy người dùng. Một memory leak hoặc CPU spike có thể ảnh hưởng toàn bộ trải nghiệm desktop.
+Language servers typically run alongside the editor on the user's machine. Memory leaks or CPU spikes degrade the entire desktop experience.
 
 ### Memory
 
-Các chỉ số có thể gồm:
+Trackable indicators:
 
 - Heap used.
 - Heap committed.
@@ -700,30 +700,30 @@ Các chỉ số có thể gồm:
 - Garbage collection count.
 - GC pause duration.
 - Cache memory.
-- Số object hoặc node được giữ nếu runtime cung cấp.
+- Retained object or node counts if exposed by runtime.
 
-Một snapshot đơn lẻ không đủ để kết luận leak. Cần theo dõi xu hướng qua thời gian hoặc qua chu kỳ mở/đóng workspace và document.
+A single snapshot never proves a leak. Observe trends over time or across open/close cycles of workspaces and documents.
 
-### CPU và scheduling
+### CPU and scheduling
 
-Theo dõi CPU time, worker utilization, queue depth, task duration và số thread. Nếu worker pool luôn đầy và queue tăng, server có thể đang quá tải.
+Track CPU time, worker utilization, queue depth, task duration, and thread counts. Saturated worker pools paired with growing queues indicate server overload.
 
-### File và network resources
+### File and network resources
 
-Nếu language server truy cập filesystem hoặc service ngoài, có thể đo:
+If the language server touches the filesystem or external services, measure:
 
-- File read/write count.
-- File watch event rate.
+- File read/write counts.
+- File watch event rates.
 - File descriptor usage.
-- Network request duration.
-- Retry count.
-- Dependency failure count.
+- Network request durations.
+- Retry counts.
+- Dependency failure counts.
 
-Không nên ghi đường dẫn hoặc endpoint có chứa thông tin riêng tư vào telemetry mặc định. Có thể ghi loại resource và outcome.
+Never log private paths or endpoints into default telemetry. Record resource kinds and outcomes instead.
 
 ### Health state
 
-Một health state có thể phân biệt:
+Health states can distinguish:
 
 - Starting.
 - Initializing.
@@ -733,27 +733,27 @@ Một health state có thể phân biệt:
 - Shutting down.
 - Failed.
 
-Health state hữu ích cho log và status command. Không nên gửi notification liên tục mỗi khi state chuyển đổi nhỏ; có thể ghi event khi vào trạng thái degraded hoặc khi recovery hoàn tất.
+Health states aid logs and status commands. Avoid spamming notifications on minor transitions; log events when entering degraded state or completing recovery.
 
-## Thiết kế metric: counter, gauge, histogram và summary
+## Metric design: counters, gauges, histograms, and summaries
 
-Chọn đúng kiểu metric rất quan trọng để số liệu có ý nghĩa.
+Choosing the right metric type ensures measurements remain meaningful.
 
 ### Counter
 
-Counter chỉ tăng hoặc reset khi tiến trình khởi động lại. Dùng cho tổng request, lỗi, cancellation, cache hit và event count.
+Counters only increase or reset on process restart. Use for total requests, errors, cancellations, cache hits, and event counts.
 
-Ví dụ:
+Example:
 
 ~~~text
 requests_total{method="hover", outcome="success"} 12450
 ~~~
 
-Tốc độ tăng của counter có thể được tính trong một khoảng thời gian. Không nên dùng counter cho giá trị hiện tại như số request đang chạy.
+Rates can be derived over time windows. Never use counters for instantaneous values like currently running requests.
 
 ### Gauge
 
-Gauge có thể tăng hoặc giảm. Dùng cho open documents, active workers, queue depth, memory hiện tại hoặc cache entries.
+Gauges can move up or down. Use for open documents, active workers, queue depth, current memory, or cache entries.
 
 ~~~text
 active_documents 8
@@ -762,7 +762,7 @@ worker_queue_depth 3
 
 ### Histogram
 
-Histogram chia giá trị quan sát thành các bucket, thường dùng cho latency, payload size hoặc số candidate. Nó hỗ trợ tính percentile và phân phối.
+Histograms bucket observations, commonly used for latencies, payload sizes, or candidate counts. They support percentiles and distributions.
 
 ~~~text
 request_duration_seconds_bucket{
@@ -771,48 +771,48 @@ request_duration_seconds_bucket{
 } 820
 ~~~
 
-Bucket cần được chọn theo ngưỡng phù hợp với use case. Nếu completion mục tiêu dưới 100 ms, bucket chỉ có 1, 5 và 30 giây sẽ không đủ chi tiết.
+Pick bucket boundaries suited to the use case. If completion targets under 100 ms, buckets at 1, 5, and 30 seconds lack sufficient resolution.
 
 ### Summary
 
-Một số hệ thống hỗ trợ summary tính quantile tại client hoặc process. Summary có trade-off về khả năng tổng hợp giữa nhiều instance. Nếu cần tổng hợp percentile qua nhiều language server, histogram thường phù hợp hơn trong hệ thống metrics tập trung.
+Some systems offer summaries computing quantiles client-side or in-process. Summaries carry trade-offs when aggregating across instances. To aggregate percentiles across multiple language server processes, histograms are generally preferable in centralized metrics backends.
 
-### Đơn vị và tên metric
+### Units and naming
 
-Tên metric nên dùng đơn vị rõ, thường là seconds cho thời gian và bytes cho dung lượng. Không nên dùng một metric duration mà không nói rõ đơn vị hoặc một field size có thể là byte, token hay node count.
+Metric names should specify clear units, typically `seconds` for time and `bytes` for size. Avoid ambiguous names like `duration` without units or `size` that could mean bytes, tokens, or node counts.
 
-## Cardinality và thiết kế labels
+## Cardinality and label design
 
-Metric label cho phép phân nhóm, nhưng mỗi tổ hợp label tạo một time series. Nếu label có vô số giá trị khác nhau, cardinality có thể tăng rất lớn.
+Metric labels enable slicing, yet every unique label combination spawns a time series. Unbounded label values cause cardinality explosions.
 
-Các giá trị nên tránh làm label:
+Values to avoid as labels:
 
-- File URI hoặc absolute path.
-- Project name.
-- User ID hoặc machine ID.
-- Request ID hoặc trace ID.
-- Symbol name.
-- Nội dung error message.
-- Arbitrary configuration value.
-- Tên module do người dùng tự đặt.
+- File URIs or absolute paths.
+- Project names.
+- User IDs or machine IDs.
+- Request IDs or trace IDs.
+- Symbol names.
+- Error message strings.
+- Arbitrary configuration values.
+- User-defined module names.
 
-Các label có tập giá trị hữu hạn thường an toàn hơn:
+Bounded, safer labels include:
 
-- LSP method từ danh sách được hỗ trợ.
-- Outcome: success, error, cancelled, timeout.
-- Component: parser, resolver, indexer.
-- Severity: error, warning, info.
+- LSP method from a supported allowlist.
+- Outcome: `success`, `error`, `cancelled`, `timeout`.
+- Component: `parser`, `resolver`, `indexer`.
+- Severity: `error`, `warning`, `info`.
 - Document size bucket.
-- Runtime version hoặc server release.
-- Transport type nếu tập giá trị được kiểm soát.
+- Runtime version or server release.
+- Transport type if drawn from a controlled set.
 
-Nếu cần điều tra một file cụ thể, hãy dùng local log hoặc trace có policy riêng thay vì tạo metric series cho từng URI.
+To inspect a specific file, use local logs or policy-governed traces rather than spawning metric series per URI.
 
-## Tích hợp OpenTelemetry và hệ thống thu thập
+## Integrating OpenTelemetry and collection pipelines
 
-OpenTelemetry cung cấp API và SDK để instrument traces, metrics và logs theo một mô hình chung. Language server có thể dùng OpenTelemetry SDK hoặc abstraction tương đương rồi export dữ liệu đến collector.
+OpenTelemetry provides APIs and SDKs for instrumenting traces, metrics, and logs under a unified model. A language server can use the OpenTelemetry SDK or an equivalent abstraction to export to a collector.
 
-Một kiến trúc ví dụ:
+Example architecture:
 
 ~~~text
 Language Server
@@ -834,248 +834,248 @@ Collector
    +--> Log backend
 ~~~
 
-Collector có thể xử lý batching, filtering, sampling, attribute processing và routing trước khi gửi đến backend.
+The collector handles batching, filtering, sampling, attribute processing, and routing before forwarding to backends.
 
 ### Resource attributes
 
-Resource attributes mô tả service tạo telemetry, ví dụ:
+Resource attributes describe the emitting service, such as:
 
-- service.name.
-- service.version.
-- deployment.environment.
-- telemetry.sdk.name.
-- runtime.name.
-- operating system family.
+- `service.name`.
+- `service.version`.
+- `deployment.environment`.
+- `telemetry.sdk.name`.
+- `runtime.name`.
+- Operating system family.
 
-Không nên đưa user name, home directory, workspace path hoặc machine identifier vào resource attributes nếu không có lý do và consent phù hợp.
+Avoid putting usernames, home directories, workspace paths, or machine identifiers into resource attributes without clear justification and consent.
 
 ### Span attributes
 
-Span attributes nên tập trung vào thông tin có ích như LSP method, component, outcome, document size bucket, cache result và server version.
+Span attributes should capture useful metadata such as LSP method, component, outcome, document size bucket, cache result, and server version.
 
-Tránh ghi source text, completion candidate, symbol name hoặc URI. Nếu một thuộc tính có thể chứa dữ liệu người dùng, hãy xem xét kỹ trước khi export.
+Avoid recording source text, completion candidates, symbol names, or URIs. Scrutinize any attribute that could contain user data before exporting.
 
-### Export không chặn request
+### Non-blocking export
 
-Exporter không nên làm request completion phải chờ network telemetry. Dùng batch hoặc asynchronous export với bounded queue và timeout.
+Exporters must never force completion requests to block on network telemetry. Use batched or asynchronous export with bounded queues and timeouts.
 
-Nếu telemetry backend không khả dụng, language server vẫn cần phục vụ editor. Có thể drop telemetry khi queue đầy, ghi một local counter về dropped telemetry và tiếp tục xử lý request.
+If the telemetry backend is unreachable, the language server must keep serving the editor. Drop telemetry when queues fill, increment a local dropped-telemetry counter, and keep handling requests.
 
-### Flush khi shutdown
+### Flushing on shutdown
 
-Khi server shutdown, có thể flush dữ liệu đang chờ trong một giới hạn thời gian. Không nên trì hoãn shutdown vô thời hạn chỉ để gửi telemetry. Cần xử lý cancellation và lỗi exporter rõ ràng.
+During shutdown, flush pending telemetry within a bounded timeout. Never stall shutdown indefinitely just to transmit telemetry. Handle cancellation and exporter errors explicitly.
 
-## Tích hợp với LSP và editor client
+## Integrating with LSP and editor clients
 
-LSP định nghĩa giao thức giữa client và server, nhưng không quy định một hệ thống observability đầy đủ cho mọi triển khai. Server có thể dùng các notification log hoặc telemetry mà client hỗ trợ, đồng thời dùng exporter riêng cho metrics và traces.
+LSP defines the protocol between client and server without prescribing a complete observability stack for every implementation. Servers can leverage log or telemetry notifications supported by the client alongside dedicated exporters for metrics and traces.
 
-### Logging qua client
+### Logging through the client
 
-Một language server có thể gửi log message đến client nếu client hỗ trợ. Điều này hữu ích cho thông báo vận hành hoặc debug mà người dùng cần xem trong editor.
+A language server can send log messages to the client when supported. This helps surface operational notices or debug info directly in the editor.
 
-Không nên gửi từng request thành log message hiển thị cho người dùng. Log client-facing cần có mức phù hợp, tần suất giới hạn và nội dung không nhạy cảm.
+Do not send every request as a user-visible log message. Client-facing logs must use appropriate severity, bounded frequency, and non-sensitive contents.
 
-### Telemetry event
+### Telemetry events
 
-Một số client hỗ trợ nhận telemetry event từ server. Khả năng hỗ trợ và cách lưu dữ liệu phụ thuộc client. Server cần kiểm tra capability hoặc tài liệu tích hợp, không giả định mọi editor đều nhận và lưu cùng cách.
+Some clients support receiving telemetry events from the server. Support and storage behavior vary by client. Check capabilities or integration docs rather than assuming all editors consume and store events identically.
 
-### Client telemetry và server telemetry
+### Client telemetry vs. server telemetry
 
-Client biết thao tác UI bắt đầu khi nào và kết quả được render khi nào. Server biết nội bộ request mất bao lâu. Nếu sản phẩm cần end-to-end latency, hai phía có thể trao đổi correlation context theo một cơ chế an toàn và được đặc tả.
+The client knows when a UI action started and when results rendered. The server knows internal request timings. If end-to-end latency tracking is needed, both sides can exchange correlation context via a secure, specified mechanism.
 
-Không nên phụ thuộc vào telemetry client để vận hành đúng language server. Telemetry là dữ liệu quan sát, không phải kênh điều khiển thiết yếu.
+Never depend on client telemetry for core language server correctness. Telemetry is observational data, not an essential control plane.
 
-## Privacy và bảo vệ dữ liệu
+## Privacy and data protection
 
-Language server có thể xử lý source code riêng tư, tên project, đường dẫn người dùng, schema nội bộ và dữ liệu nghiệp vụ. Telemetry cần áp dụng nguyên tắc tối thiểu hóa dữ liệu.
+Language servers process proprietary source code, project names, user paths, internal schemas, and business data. Telemetry must follow data minimization principles.
 
-### Không thu thập source code theo mặc định
+### Never collect source code by default
 
-Các dữ liệu sau thường nhạy cảm:
+Sensitive items include:
 
-- Nội dung DSL.
-- Identifier hoặc tên symbol.
-- Comment và documentation.
-- Absolute file path.
-- Workspace URI.
-- Literal chứa token, secret hoặc dữ liệu khách hàng.
-- Completion text và diagnostic message có trích source.
-- Environment variable hoặc command line đầy đủ.
+- DSL content.
+- Identifiers or symbol names.
+- Comments and documentation.
+- Absolute file paths.
+- Workspace URIs.
+- Literals containing tokens, secrets, or customer data.
+- Completion text and diagnostic messages quoting source.
+- Environment variables or full command lines.
 
-Để đo hiệu năng, thường chỉ cần method, duration, outcome, size bucket và component.
+To measure performance, method, duration, outcome, size buckets, and components are usually sufficient.
 
 ### Data minimization
 
-Mỗi field telemetry cần có mục đích rõ. Nếu một field không hỗ trợ metric, debug hoặc quyết định sản phẩm cụ thể, không nên thu thập.
+Every telemetry field must have a clear purpose. If a field does not directly support a metric, debug workflow, or product decision, omit it.
 
-### Consent và cấu hình
+### Consent and configuration
 
-Người dùng hoặc tổ chức cần biết telemetry nào được thu thập, gửi đi đâu và cách tắt. Trong môi trường enterprise, policy tổ chức có thể quản lý tập trung.
+Users and organizations must know what telemetry is collected, where it goes, and how to disable it. In enterprise settings, organizational policies may govern settings centrally.
 
-Tắt telemetry phải thực sự ngăn export tương ứng. Không nên tiếp tục gửi dữ liệu dưới một tên event khác.
+Disabling telemetry must genuinely stop the corresponding exports. Never bypass opt-outs by emitting data under another event name.
 
-### Retention và access control
+### Retention and access control
 
-Dữ liệu telemetry cần có thời hạn lưu giữ phù hợp và quyền truy cập giới hạn. Logs và traces có thể chứa nhiều ngữ cảnh hơn metrics, nên cần policy chặt hơn.
+Telemetry data needs clear retention limits and restricted access. Because logs and traces can hold richer context than metrics, enforce stricter policies on them.
 
-### Pseudonymization không đồng nghĩa anonymization
+### Pseudonymization is not anonymization
 
-Hash một workspace path hoặc user identifier vẫn có thể cho phép liên kết nhiều phiên và nhận diện lại nếu miền giá trị nhỏ. Không nên coi việc hash là đủ để loại bỏ rủi ro riêng tư.
+Hashing a workspace path or user identifier still allows linking sessions and re-identifying subjects when value domains are small. Do not treat hashing as sufficient to eliminate privacy risks.
 
 ### Redaction
 
-Có thể lọc hoặc redact field nhạy cảm trước khi ghi log hoặc export. Redaction nên được kiểm thử để tránh một đường code khác ghi raw data ngoài ý muốn.
+Filter or redact sensitive fields before logging or exporting. Test redaction paths thoroughly to verify no alternate code path leaks raw data inadvertently.
 
-## Sampling, rate limiting và chi phí telemetry
+## Sampling, rate limiting, and telemetry cost
 
-Telemetry có thể tạo nhiều dữ liệu, nhất là khi server nhận request liên tục trong lúc gõ. Cần xác định dữ liệu nào luôn giữ và dữ liệu nào có thể sampling.
+Telemetry can generate substantial data volume, particularly during rapid typing. Decide which data to retain always and which to sample.
 
 ### Trace sampling
 
-Có thể dùng head sampling để quyết định lấy trace ngay khi bắt đầu request, hoặc tail sampling để quyết định sau khi biết trace chậm hay lỗi.
+Head sampling decides at request start; tail sampling decides after observing whether a trace was slow or failed.
 
-Một chiến lược có thể:
+A practical strategy:
 
-- Giữ tất cả trace lỗi.
-- Giữ trace vượt ngưỡng latency.
-- Sampling một tỷ lệ nhỏ trace thành công bình thường.
-- Giữ trace cho một số method quan trọng.
-- Giới hạn số span tối đa mỗi trace.
+- Keep all error traces.
+- Keep traces exceeding latency thresholds.
+- Sample a small percentage of normal successful traces.
+- Keep traces for key operations.
+- Cap maximum spans per trace.
 
-Sampling cần nhất quán để trace liên quan không bị tách rời. Với request và task nền, cần có policy rõ cho trace link.
+Sampling must be consistent so linked traces stay intact. Define clear policies for linking requests to background tasks.
 
 ### Log sampling
 
-Log thành công có thể được sampling hoặc tổng hợp. Error log quan trọng có thể được giữ nhưng cần rate limit khi cùng một lỗi lặp hàng nghìn lần.
+Routine success logs can be sampled or aggregated. Important error logs should be retained while rate-limiting identical errors firing thousands of times.
 
 ### Metric aggregation
 
-Metrics thường được tổng hợp tại process hoặc collector. Có thể dùng histogram và counter để tránh gửi một event cho mọi request thành công.
+Metrics are usually aggregated in-process or at the collector. Use histograms and counters to avoid emitting an event per successful request.
 
-### Bounded queue
+### Bounded queues
 
-Telemetry exporter nên có queue giới hạn. Khi queue đầy, có thể drop dữ liệu theo policy và tăng metric về dropped telemetry. Không được để queue không giới hạn gây tăng memory hoặc làm chậm language server.
+Telemetry exporters must use bounded queues. When full, drop data per policy and increment a dropped-telemetry metric. Unbounded queues must never bloat memory or degrade the language server.
 
-## Dashboard và chỉ số vận hành
+## Dashboards and operational indicators
 
-Dashboard nên giúp trả lời câu hỏi cụ thể, không chỉ hiển thị tất cả metric có sẵn.
+Dashboards should answer specific questions rather than dumping every available metric.
 
-Một dashboard tổng quan có thể có:
+An overview dashboard might organize:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Responsiveness | p50/p95/p99 latency theo LSP method |
+| Responsiveness | p50/p95/p99 latency by LSP method |
 | Reliability | Error rate, timeout rate, crash count |
-| Cancellation | Cancellation rate theo method |
-| Throughput | Request rate và completed request rate |
-| Queue | Active requests, queue depth |
+| Cancellation | Cancellation rate by method |
+| Throughput | Request rate and completion rate |
+| Queues | Active requests, queue depth |
 | Workspace | Files indexed, index duration |
-| Analysis | Parse và semantic analysis duration |
-| Diagnostics | Publish delay, diagnostic count |
+| Analysis | Parse and semantic analysis durations |
+| Diagnostics | Publish delay, diagnostic counts |
 | Cache | Hit ratio, eviction rate, memory |
-| Resources | CPU, memory, GC pause, worker count |
+| Resources | CPU, memory, GC pauses, worker counts |
 | Telemetry health | Export failures, dropped spans/events |
 
-### Phân nhóm hợp lý
+### Reasonable grouping
 
-Có thể phân nhóm theo server version, runtime version, operating system family, LSP method và document size bucket nếu những giá trị này được kiểm soát.
+Slice by server version, runtime version, OS family, LSP method, and document size bucket when values are tightly controlled.
 
-Không nên tạo dashboard dựa trên project name hoặc file path. Các giá trị đó có cardinality cao và có thể chứa dữ liệu riêng tư.
+Avoid dashboards grouped by project name or file path; those carry high cardinality and privacy risks.
 
-### Baseline
+### Baselines
 
-Cần có baseline theo loại workload. Completion trên file nhỏ và workspace có hàng nghìn module không nên được so sánh trực tiếp mà không phân nhóm.
+Establish baselines per workload tier. Completion on tiny files and workspaces with thousands of modules cannot be compared directly without stratification.
 
-Có thể dùng benchmark nội bộ và telemetry tổng hợp để xác định phân phối bình thường. Khi thay đổi phiên bản, so sánh cùng nhóm method, size bucket và môi trường tương đương.
+Use internal benchmarks and aggregated telemetry to establish normal distributions. Across releases, compare matching methods, size buckets, and environments.
 
-## SLO và cảnh báo
+## SLOs and alerting
 
-Service Level Objective (SLO) mô tả mục tiêu chất lượng dịch vụ trong một khoảng thời gian. Với language server, mục tiêu thường tập trung vào độ phản hồi và độ tin cậy của các thao tác tương tác.
+Service Level Objectives (SLOs) define service quality targets over a window. For language servers, targets focus on responsiveness and reliability of interactive operations.
 
-Ví dụ mục tiêu minh họa:
+Illustrative targets:
 
-- 95% completion request hoàn tất trong ngưỡng latency đã chọn.
-- 99% hover request không gặp lỗi nội bộ.
-- Diagnostics cho document change được publish trong một khoảng thời gian mục tiêu ở workspace thuộc nhóm kích thước xác định.
-- Tỷ lệ crash thấp hơn một ngưỡng trong các phiên hoạt động.
+- 95% of completion requests finish within the chosen latency threshold.
+- 99% of hover requests complete without internal errors.
+- Diagnostics for document changes publish within a target window for workspaces in a defined size bucket.
+- Crash rate stays below a threshold across active sessions.
 
-Các ngưỡng thực tế cần dựa trên workload, editor, runtime và trải nghiệm sản phẩm. Không nên sao chép một con số chung cho mọi language server.
+Actual thresholds must reflect workloads, editors, runtimes, and product expectations. Never copy arbitrary numbers blindly across different language servers.
 
-### Alert theo triệu chứng
+### Symptom-based alerts
 
-Alert tốt thường phản ánh vấn đề người dùng cảm nhận:
+Good alerts track user-visible symptoms:
 
-- p95 completion latency tăng liên tục.
-- Request error rate vượt ngưỡng.
-- Worker queue tăng nhưng throughput không theo kịp.
-- Memory tăng liên tục qua nhiều chu kỳ workspace.
-- Diagnostics publish delay tăng.
-- Server crash hoặc restart bất thường.
+- Sustained rise in p95 completion latency.
+- Request error rate crossing threshold.
+- Worker queue growing while throughput lags.
+- Continuous memory growth across workspace cycles.
+- Rising diagnostics publish delay.
+- Abnormal server crashes or restarts.
 
-Một metric đơn lẻ có thể không đủ. Ví dụ memory cao nhưng ổn định chưa chắc là leak; memory tăng liên tục cùng cache entries và số open documents có thể đáng điều tra hơn.
+A single metric rarely tells the full story. High yet stable memory is not necessarily a leak; steadily climbing memory alongside cache entries and stable open document counts warrants investigation.
 
 ### Burn rate
 
-Nếu có SLO theo tỷ lệ request đáp ứng mục tiêu, error budget burn rate giúp xác định tốc độ tiêu hao ngân sách lỗi. Một đợt latency regression kéo dài có thể cần alert sớm hơn một spike ngắn.
+For request-ratio SLOs, error budget burn rate signals how rapidly the error budget is being consumed. A sustained latency regression justifies earlier alerting than a brief spike.
 
-### Tránh alert noise
+### Avoiding alert noise
 
-Dùng cửa sổ thời gian, ngưỡng kéo dài và điều kiện kết hợp để tránh alert từ một spike nhỏ. Alert cần có runbook hoặc hướng dẫn điều tra để người trực biết bắt đầu từ đâu.
+Use time windows, sustained thresholds, and combined conditions to filter out transient spikes. Pair alerts with runbooks or investigation guides so responders know where to start.
 
-## Phân tích telemetry để tìm bottleneck
+## Analyzing telemetry to locate bottlenecks
 
-Telemetry có giá trị khi dẫn đến giả thuyết và hành động cụ thể.
+Telemetry proves its worth when it drives clear hypotheses and concrete fixes.
 
-### Ví dụ: completion chậm
+### Example: slow completion
 
-Quan sát:
+Observations:
 
-- p95 completion latency tăng.
-- Queue wait thấp.
-- Parse duration bình thường.
-- Semantic resolution duration tăng.
-- Cache hit ratio giảm.
+- p95 completion latency rises.
+- Queue wait stays low.
+- Parse duration looks normal.
+- Semantic resolution duration climbs.
+- Cache hit ratio drops.
 
-Giả thuyết có thể là symbol index bị invalidation quá thường xuyên hoặc resolver không tái sử dụng kết quả. Trace của request chậm và metrics cache giúp kiểm tra giả thuyết.
+Hypothesis: the symbol index is invalidating too often or the resolver fails to reuse cached results. Slow-request traces and cache metrics test this hypothesis.
 
-### Ví dụ: diagnostics đến muộn
+### Example: delayed diagnostics
 
-Quan sát:
+Observations:
 
-- didChange rate tăng.
-- Nhiều analysis task bị supersede.
-- Parse task cũ tiêu tốn CPU trước khi bị hủy.
-- Publish delay tăng.
+- `didChange` rate increases.
+- Many analysis tasks are superseded.
+- Old parse tasks burn CPU before cancelling.
+- Publish delay rises.
 
-Có thể cần điều chỉnh scheduling, cancellation checkpoint hoặc incremental analysis. Chỉ tăng worker count có thể làm CPU cạnh tranh nặng hơn.
+Actionable areas: tune scheduling, add cancellation checkpoints, or improve incremental analysis. Simply adding worker threads may worsen CPU contention.
 
-### Ví dụ: memory tăng theo thời gian
+### Example: memory climbing over time
 
-Quan sát:
+Observations:
 
-- Heap used tăng qua nhiều giờ.
-- Open document count ổn định.
-- Cache entries tăng liên tục.
-- Eviction count thấp.
+- Heap used grows over hours.
+- Open document count stays steady.
+- Cache entries climb continuously.
+- Eviction count remains low.
 
-Có thể cache thiếu giới hạn hoặc invalidation không hoạt động. Cần profiling heap để xác định object retention, sau đó sửa cache policy và kiểm tra lại.
+Likely cause: unbounded caches or broken invalidation. Heap profiling identifies retained objects, guiding cache policy fixes and re-verification.
 
-### Ví dụ: error rate tăng sau release
+### Example: post-release error spike
 
-Quan sát theo server version:
+Observations sliced by server version:
 
-- Một nhóm request mới có error rate cao.
-- Lỗi tập trung ở document có một construct mới.
-- Parser recovery count tăng.
-- Semantic analysis nhận AST node chưa được hỗ trợ.
+- A new batch of requests fails frequently.
+- Errors cluster on documents using a new construct.
+- Parser recovery count spikes.
+- Semantic analysis encounters an unsupported AST node.
 
-Có thể release đã thay grammar nhưng một provider chưa cập nhật. Correlation theo version và component giúp thu hẹp nguyên nhân.
+Likely cause: a release updated the grammar while one provider lagged behind. Slicing by version and component narrows down the culprit quickly.
 
-## Instrumentation trong mã nguồn
+## Instrumentation in code
 
-Instrumentation nên được triển khai thông qua một abstraction để business logic không phụ thuộc trực tiếp vào backend telemetry.
+Implement instrumentation behind an abstraction so business logic does not couple directly to a telemetry backend.
 
-Ví dụ interface:
+Example interface:
 
 ~~~text
 Telemetry
@@ -1086,11 +1086,11 @@ Telemetry
   recordEvent(name, attributes)
 ~~~
 
-Các thành phần có thể nhận telemetry interface qua dependency injection. Trong test, dùng no-op implementation hoặc in-memory recorder.
+Components receive the telemetry interface via dependency injection. In tests, inject a no-op implementation or in-memory recorder.
 
-### Đo request bằng middleware
+### Instrumenting requests via middleware
 
-Có thể đặt instrumentation tại request dispatcher:
+Place instrumentation at the request dispatcher:
 
 ~~~text
 handleRequest(request):
@@ -1118,171 +1118,171 @@ handleRequest(request):
         metrics.requestDuration.record(duration, method)
 ~~~
 
-Dùng monotonic clock để đo duration, vì wall clock có thể bị điều chỉnh. Cần phân loại cancellation riêng và tránh double-count một lỗi đã được xử lý ở tầng thấp.
+Use a monotonic clock for durations since wall clocks can jump. Classify cancellations separately and avoid double-counting errors already handled in lower layers.
 
-### Đo từng stage
+### Instrumenting stages
 
-Một stage có thể tạo span hoặc ghi histogram:
+A stage can wrap work in a span or record a histogram:
 
 ~~~text
 with span("semantic-analysis"):
     result = semanticAnalyzer.analyze(snapshot)
 ~~~
 
-Không nên tạo quá nhiều span cho mỗi AST node nếu overhead cao. Có thể đo tổng stage và thêm chi tiết cho các operation đắt tiền.
+Avoid spawning spans for every AST node if overhead is noticeable. Measure coarse stages and add fine spans only for expensive operations.
 
-### Instrumentation không làm thay đổi semantics
+### Instrumentation must never alter semantics
 
-Nếu telemetry exporter ném exception hoặc bị lỗi, request ngôn ngữ vẫn phải hoạt động theo chính sách. Instrumentation không được làm thay đổi kết quả parser, completion hoặc diagnostics.
+If the telemetry exporter throws or fails, language requests must keep working per policy. Instrumentation must never alter parser, completion, or diagnostic results.
 
-API telemetry nên an toàn khi không được cấu hình, có thể dùng no-op provider và không ném lỗi ra caller vì lỗi export thông thường.
+Telemetry APIs should be safe when unconfigured—defaulting to no-op providers and never throwing export errors back to callers.
 
-### Tách clock và exporter
+### Decoupling clock and exporter
 
-Inject clock giúp test duration mà không phụ thuộc thời gian thật. Tách exporter giúp thay backend mà không sửa các language service.
+Injecting a clock lets tests verify durations deterministically without real-time waits. Decoupling exporters lets you swap backends without editing language services.
 
-## Kiểm thử telemetry
+## Testing telemetry
 
-Telemetry code cũng cần được kiểm tra để số liệu đáng tin cậy và không làm hỏng request.
+Telemetry code must be tested to ensure accurate figures and zero request interference.
 
-### Unit test cho metric
+### Metric unit tests
 
-Kiểm tra:
+Verify:
 
-- Request success tăng counter đúng một lần.
-- Error tăng đúng category.
-- Cancellation không bị tính thành internal error.
-- Duration được ghi kể cả khi exception xảy ra.
-- Gauge tăng và giảm đúng.
-- Label chỉ nhận giá trị thuộc tập cho phép.
+- Successful requests increment the counter exactly once.
+- Errors increment the right category.
+- Cancellations do not count as internal errors.
+- Durations record even when exceptions occur.
+- Gauges increment and decrement properly.
+- Labels accept only allowlisted values.
 
-### Test tracing
+### Tracing tests
 
-Kiểm tra:
+Verify:
 
-- Request tạo root span.
-- Stage span có parent hoặc link phù hợp.
-- Error status được ghi đúng.
-- Cancellation có trạng thái riêng theo policy.
-- Context được truyền qua worker.
-- Span kết thúc khi task hoàn tất hoặc bị hủy.
+- Requests create root spans.
+- Stage spans carry proper parents or links.
+- Error statuses are recorded accurately.
+- Cancellations record a dedicated status per policy.
+- Context propagates across workers.
+- Spans close upon task completion or cancellation.
 
-### Test privacy
+### Privacy tests
 
-Dùng payload có tên project, path và identifier giả lập rồi xác nhận chúng không xuất hiện trong exported attributes, logs hoặc metrics.
+Feed mock project names, paths, and identifiers, then assert none appear in exported attributes, logs, or metrics.
 
-Có thể kiểm tra allowlist field thay vì chỉ tìm một số chuỗi cấm. Test cần bao phủ error path vì exception message đôi khi chứa source snippet hoặc path.
+Prefer allowlist field assertions over scanning for a few forbidden strings. Cover error paths, as exception messages occasionally embed source snippets or paths.
 
-### Test exporter failure
+### Exporter failure tests
 
-Giả lập:
+Simulate:
 
-- Collector không phản hồi.
-- Queue đầy.
+- Unresponsive collector.
+- Full queue.
 - Export timeout.
-- Exporter ném exception.
-- Shutdown xảy ra khi batch chưa gửi.
+- Exporter throwing exceptions.
+- Shutdown while batches remain unsent.
 
-Language server vẫn phải xử lý request bình thường, và dropped telemetry cần được ghi nhận theo policy.
+The language server must keep serving requests normally, and dropped telemetry must be accounted for per policy.
 
-### Test hiệu năng instrumentation
+### Instrumentation overhead tests
 
-So sánh overhead khi telemetry tắt và bật trong workload tương tự. Đo CPU, allocation và latency. Instrumentation không nên tạo allocation lớn hoặc lock contention trên hot path completion.
+Compare CPU, allocations, and latency with telemetry off vs. on under equivalent workloads. Instrumentation must not cause heavy allocations or lock contention on the completion hot path.
 
-### Integration test
+### Integration tests
 
-Chạy language server với LSP client test harness, gửi initialize, didOpen, completion, didChange và shutdown. Xác nhận metrics và traces phản ánh đúng lifecycle, đồng thời response giao thức vẫn hợp lệ.
+Run the language server against an LSP test harness sending `initialize`, `didOpen`, `completion`, `didChange`, and `shutdown`. Confirm metrics and traces match the lifecycle while protocol responses remain valid.
 
-## Vận hành telemetry trong môi trường người dùng
+## Operating telemetry in user environments
 
-Language server có thể chạy trên laptop của developer, trong container, trên remote development host hoặc trong môi trường enterprise. Cấu hình telemetry cần phù hợp từng môi trường.
+Language servers run on developer laptops, in containers, on remote development hosts, or inside enterprise networks. Telemetry settings must adapt to each environment.
 
 ### Local development
 
-Trong môi trường phát triển, có thể bật DEBUG logs, trace sampling cao và profiler khi điều tra. Dữ liệu nên được lưu cục bộ hoặc gửi đến backend thử nghiệm.
+In development environments, enable `DEBUG` logs, high trace sampling, and profilers during investigation. Keep data local or route to staging backends.
 
 ### Production desktop
 
-Ở môi trường desktop, cần chú ý CPU, memory, battery và network. Export nên không chặn UI hoặc request. Người dùng cần biết trạng thái telemetry và có cách tắt theo policy.
+On desktops, mind CPU, memory, battery, and network. Exports must not block UI or requests. Users need visibility into telemetry status and a straightforward opt-out per policy.
 
 ### Remote development
 
-Language server có thể chạy trên máy remote, còn editor chạy local. Client latency và server latency có thể khác đáng kể do network. Tracing cần phân biệt transport delay với processing time nếu có khả năng đo ở cả hai phía.
+The language server may run remotely while the editor runs locally. Client and server latencies can diverge noticeably due to network hops. Tracing should separate transport delay from server processing time when both sides can measure.
 
-### Enterprise deployment
+### Enterprise deployments
 
-Tổ chức có thể yêu cầu telemetry bị tắt, được chuyển đến collector nội bộ hoặc chỉ cho phép một tập field. Cần hỗ trợ cấu hình tập trung và không để user-level setting vượt policy tổ chức.
+Organizations may require telemetry to be disabled, routed to an internal collector, or restricted to an attribute subset. Support centralized configuration without letting user-level settings override organizational policy.
 
-### Version và rollout
+### Versions and rollouts
 
-Telemetry nên ghi server version và protocol/runtime version để so sánh release. Khi rollout theo nhóm, có thể quan sát latency, error rate và crash rate trước khi mở rộng.
+Telemetry should record server version and protocol/runtime versions to compare releases. During staged rollouts, monitor latency, error rates, and crash rates before expanding.
 
-## Những lỗi thường gặp khi thiết kế telemetry
+## Common telemetry design mistakes
 
-### Chỉ đo thời gian tổng
+### Measuring only total duration
 
-Một con số tổng không cho biết parser, resolver, queue hay serialization gây chậm. Nên đo cả request boundary và stage quan trọng.
+A single aggregate number hides whether parsing, resolution, queueing, or serialization caused slowness. Measure both request boundaries and key stages.
 
-### Chỉ nhìn average
+### Looking only at averages
 
-Average có thể che giấu tail latency. Cần xem histogram và percentile theo method.
+Averages mask tail latency. Inspect histograms and percentiles per method.
 
-### Dùng dữ liệu không giới hạn làm metric label
+### Using unbounded values as metric labels
 
-URI, symbol name hoặc request ID tạo cardinality lớn và có thể làm lộ dữ liệu. Dùng label có tập giá trị nhỏ và ổn định.
+URIs, symbol names, or request IDs cause cardinality explosions and leak data. Stick to small, stable label sets.
 
-### Ghi source code vào logs
+### Logging source code
 
-Source code và literal có thể chứa thông tin nhạy cảm. Ưu tiên metadata tổng hợp; chỉ thu thập nội dung khi có consent rõ ràng trong một quy trình debug riêng.
+Source code and literals can hold sensitive secrets. Prefer aggregate metadata; collect source snippets only with explicit consent inside a dedicated debug workflow.
 
-### Coi cancellation là lỗi
+### Counting cancellations as errors
 
-Completion cũ bị hủy khi người dùng gõ tiếp là bình thường. Cần đo cancellation riêng và xem tỷ lệ theo method.
+Obsolete completions cancelling as users type are expected. Track cancellations separately and watch rates by method.
 
-### Export đồng bộ trên request path
+### Synchronous exports on the request path
 
-Network telemetry chậm có thể làm language server chậm theo. Dùng queue bounded và exporter bất đồng bộ.
+Slow network telemetry stalls the language server. Use bounded queues and asynchronous exporters.
 
-### Không kiểm tra telemetry overhead
+### Ignoring instrumentation overhead
 
-Instrumentation quá chi tiết có thể tự tạo bottleneck. Đo overhead và sampling trên hot path.
+Overly granular instrumentation creates its own bottleneck. Benchmark overhead and apply sampling on hot paths.
 
-### Không gắn version
+### Omitting version tags
 
-Không có server version thì khó xác định regression bắt đầu ở release nào. Ghi version ổn định và runtime metadata cần thiết.
+Without server versions, pinpointing which release introduced a regression is difficult. Record stable versions and needed runtime metadata.
 
-### Không định nghĩa metric
+### Undefined metric contracts
 
-Tên metric không rõ đơn vị hoặc semantics khiến dashboard dễ hiểu sai. Mỗi metric cần có mô tả, đơn vị, type và label contract.
+Metrics lacking units or clear semantics mislead dashboards. Every metric needs a description, unit, type, and label contract.
 
-### Không có policy privacy
+### Missing privacy policies
 
-Nếu chỉ thêm telemetry mà chưa định nghĩa dữ liệu nào được thu thập, ai có quyền truy cập và retention bao lâu, hệ thống có thể tạo rủi ro không cần thiết.
+Adding telemetry before defining what is collected, who has access, and retention windows introduces unnecessary risk.
 
-## Quy trình triển khai đo lường và telemetry cho language server
+## Workflow for implementing telemetry in a language server
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical implementation plan:
 
-1. **Xác định câu hỏi vận hành:** cần biết latency, lỗi, tài nguyên, indexing hay chất lượng tính năng nào.
-2. **Chọn các điểm đo:** request dispatcher, document sync, parser, resolver, indexer, diagnostics và backend.
-3. **Định nghĩa metric contract:** tên, type, unit, labels, bucket và cách diễn giải.
-4. **Thiết kế log schema:** event name, severity, component, error code và correlation context.
-5. **Thiết kế tracing:** root span, stage span, context propagation và async task links.
-6. **Thiết kế privacy policy:** allowlist field, consent, redaction, retention và export destination.
-7. **Chọn SDK và collector:** OpenTelemetry hoặc abstraction phù hợp, batching và bounded queue.
-8. **Tách instrumentation khỏi business logic:** dùng interface, no-op provider và dependency injection.
-9. **Xây dashboard:** latency percentile, error rate, queue, workspace, cache và resource usage.
-10. **Đặt SLO và alert:** tập trung vào triệu chứng người dùng cảm nhận, tránh alert noise.
-11. **Kiểm thử:** counter, histogram, trace context, privacy, exporter failure và overhead.
-12. **Rollout có kiểm soát:** theo dõi version, so sánh baseline và điều chỉnh sampling.
-13. **Duy trì tài liệu:** mô tả từng metric, log event, span attribute và policy dữ liệu.
+1. **Define operational questions:** identify which latencies, errors, resources, indexing metrics, or feature qualities matter.
+2. **Select measurement points:** request dispatcher, document sync, parser, resolver, indexer, diagnostics, and backends.
+3. **Define metric contracts:** names, types, units, labels, buckets, and interpretation.
+4. **Design log schemas:** event names, severities, components, error codes, and correlation context.
+5. **Design tracing:** root spans, stage spans, context propagation, and async task links.
+6. **Establish privacy policy:** field allowlists, consent, redaction, retention, and export destinations.
+7. **Pick SDK and collector:** OpenTelemetry or suitable abstraction, batching, and bounded queues.
+8. **Decouple instrumentation from business logic:** interfaces, no-op providers, and dependency injection.
+9. **Build dashboards:** latency percentiles, error rates, queues, workspaces, caches, and resource usage.
+10. **Set SLOs and alerts:** focus on user-visible symptoms, avoiding alert noise.
+11. **Test:** counters, histograms, trace context, privacy, exporter failures, and overhead.
+12. **Roll out safely:** monitor versions, compare baselines, and tune sampling.
+13. **Maintain documentation:** document every metric, log event, span attribute, and data policy.
 
-Nên bắt đầu với một bộ metrics nhỏ cho request latency, error, cancellation, queue, indexing và memory. Sau khi dashboard chỉ ra vùng cần điều tra, bổ sung trace hoặc profiling ở đúng stage. Cách làm này giữ chi phí instrumentation ở mức phù hợp và giúp telemetry phục vụ câu hỏi cụ thể.
+Start with a small core set of metrics covering request latency, errors, cancellations, queues, indexing, and memory. Once dashboards highlight suspect areas, add targeted traces or profiling to the relevant stage. This keeps instrumentation cost manageable and ensures telemetry directly answers concrete questions.
 
-## Kết luận
+## Conclusion
 
-Đo lường và telemetry giúp nhóm phát triển hiểu hiệu năng, độ tin cậy và hành vi vận hành của language server trong các môi trường sử dụng thực tế. Metrics cho thấy xu hướng tổng thể; logs ghi sự kiện cụ thể; traces giải thích đường đi và thời gian của request; profiling hỗ trợ điều tra sâu.
+Instrumentation and telemetry give engineering teams visibility into the performance, reliability, and operational behavior of a language server in real environments. Metrics reveal macro trends; logs capture specific events; traces expose request paths and stage timings; profiling supports deep-dive investigations.
 
-Một hệ thống telemetry hữu ích cần đo cả request và công việc nền, phân biệt success, error, cancellation và timeout, theo dõi latency theo method và stage, quan sát parser/indexer/semantic engine, đồng thời quản lý resource, cache và document synchronization. Metric phải có type, unit và label contract rõ ràng; tracing phải truyền context qua các thành phần đồng bộ và bất đồng bộ.
+An effective telemetry system measures both requests and background work, distinguishes success, error, cancellation, and timeout, tracks latency by method and stage, observes the parser/indexer/semantic engine, and monitors resources, caches, and document synchronization. Metrics need explicit types, units, and label contracts; tracing must propagate context across both synchronous and asynchronous boundaries.
 
-Telemetry cần được thiết kế với privacy và hiệu năng ngay từ đầu. Không thu thập source code hoặc định danh nhạy cảm theo mặc định, tránh label cardinality cao, dùng exporter bất đồng bộ có giới hạn và bảo đảm lỗi telemetry không ảnh hưởng chức năng language server. Khi kết hợp dashboard, SLO, alert và kiểm thử instrumentation, nhóm có thể phát hiện regression sớm, xác định bottleneck và cải thiện trải nghiệm editor dựa trên bằng chứng vận hành.
+Telemetry must be engineered with privacy and performance from the outset. Never collect source code or sensitive identifiers by default, prevent high-cardinality labels, use bounded asynchronous exporters, and ensure telemetry failures never disrupt language server functionality. Combined with dashboards, SLOs, alerts, and thorough instrumentation tests, teams can detect regressions early, pinpoint bottlenecks, and improve the editor experience based on operational evidence.

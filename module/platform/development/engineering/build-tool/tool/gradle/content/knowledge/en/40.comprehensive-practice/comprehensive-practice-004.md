@@ -1,23 +1,23 @@
-# Phát triển plugin nội bộ có extension, custom task và TestKit trong Gradle
+# Developing an Internal Plugin with Extensions, Custom Tasks, and TestKit in Gradle
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Khi nhiều dự án Java phải lặp lại một đoạn `build.gradle.kts` để sinh tài liệu, kiểm tra quy tắc, tạo mã nguồn hoặc đóng gói theo chuẩn tổ chức, việc sao chép task từ repository này sang repository khác sẽ gây lệch phiên bản, khó test và khó quản trị. Một **binary Gradle plugin nội bộ** giúp đưa build logic thành một sản phẩm có ID, version, API cấu hình, tasks, bộ kiểm thử và vòng đời phát hành riêng.
+When multiple Java projects have to repeat a `build.gradle.kts` snippet to generate documentation, enforce rules, generate source code, or package to organizational standards, copying tasks from repository to repository causes version drift, makes testing hard, and complicates governance. An **internal binary Gradle plugin** turns build logic into a product with its own ID, version, configuration API, tasks, test suite, and release lifecycle.
 
-Bài học xây dựng plugin thực tế tên `dev.example.hello-report`, phiên bản `1.0.0`, viết bằng **Java 17**, dùng **Gradle Kotlin DSL** để cấu hình và tiêu thụ. Plugin cung cấp:
+This lesson builds a practical plugin named `dev.example.hello-report`, version `1.0.0`, written in **Java 17**, using **Gradle Kotlin DSL** for configuration and consumption. The plugin provides:
 
-- Extension `greeting` để build consumer thiết lập `salutation` và `recipient`.
-- Custom task `generateGreeting` tạo file `build/generated/greeting.txt`.
-- Task khai báo `@Input` và `@OutputFile`, được đánh dấu `@CacheableTask` vì với cùng input luôn tạo đúng bytes như nhau.
-- Giá trị mặc định qua `Property.convention(...)`, nối extension→task bằng Provider thay vì gọi `get()` khi cấu hình.
-- Unit tests kiểm tra logic Java không phụ thuộc Gradle.
-- Functional tests bằng **Gradle TestKit**, sử dụng `GradleRunner` chạy một Gradle build thật trong thư mục tạm, `withPluginClasspath()` và kiểm tra `TaskOutcome`/nội dung file.
-- Bản kiểm thử lỗi cấu hình, incremental up-to-date, publication thử nghiệm vào local Maven folder và một consumer áp plugin bằng `plugins { id(...) version ... }`.
-- Checklist Configuration Cache, Build Cache correctness, TestKit compatibility matrix, plugin validation và quy trình phát hành nội bộ.
+- A `greeting` extension so consumer builds can configure `salutation` and `recipient`.
+- A custom task `generateGreeting` that creates `build/generated/greeting.txt`.
+- A task declaring `@Input` and `@OutputFile`, annotated with `@CacheableTask` because identical inputs always produce identical bytes.
+- Default values via `Property.convention(...)`, wiring extension→task with a Provider rather than calling `get()` during configuration.
+- Unit tests verifying pure Java logic without depending on Gradle.
+- Functional tests using **Gradle TestKit**, using `GradleRunner` to run a real Gradle build in a temporary directory with `withPluginClasspath()`, checking `TaskOutcome` and file contents.
+- Tests for configuration errors, incremental up-to-date behavior, test publishing to a local Maven folder, and a consumer applying the plugin via `plugins { id(...) version ... }`.
+- Checklists for Configuration Cache, Build Cache correctness, TestKit compatibility matrices, plugin validation, and internal release processes.
 
-Bài cũng phân biệt **build logic chạy trong một repository** với **plugin dùng lại giữa nhiều repositories** và chỉ rõ các mảnh mở rộng không thuộc phần lab chạy độc lập.
+The lesson also distinguishes **build logic running within one repository** from **plugins reused across multiple repositories**, and clearly marks extension snippets that do not belong to the standalone runnable lab.
 
-### Kết quả kỳ vọng ở consumer
+### Expected result in the consumer
 
 ~~~kotlin
 plugins {
@@ -31,27 +31,27 @@ greeting {
 }
 ~~~
 
-Chạy task sẽ tạo file với **nội dung chính xác** (UTF-8, có newline cuối):
+Running the task creates the file with **exact contents** (UTF-8, with a trailing newline):
 
 ~~~text
 Xin chào, Ada!
 ~~~
 
-Trên console Gradle có thể hiển thị thêm `> Task :generateGreeting`, `BUILD SUCCESSFUL`, `UP-TO-DATE` hay `FROM-CACHE` tùy build trước đó. Đây là **nội dung file output**, không phải toàn bộ terminal transcript cố định.
+On the console, Gradle may additionally print `> Task :generateGreeting`, `BUILD SUCCESSFUL`, `UP-TO-DATE`, or `FROM-CACHE` depending on prior builds. This is the **output file content**, not a fixed full terminal transcript.
 
-## 2. Chọn cách đóng gói build logic phù hợp
+## 2. Choosing the Right Way to Package Build Logic
 
-| Phương án | Thích hợp khi | Điểm cần lưu ý |
+| Approach | Best suited when | Key considerations |
 | --- | --- | --- |
-| Task trực tiếp trong `build.gradle.kts` | Một task ngắn, dùng riêng một build. | Khó tái sử dụng và test độc lập; dễ làm build script phình to. |
-| `buildSrc` | Logic dùng chung trong một build, cần truy cập tự động. | Build logic trở thành một phần classpath build; thay đổi có thể ảnh hưởng cấu hình/cache nhiều projects. |
-| Included build `build-logic` | Convention/plugins dùng chung trong monorepo, version cùng source. | Cần `pluginManagement { includeBuild(...) }` khi tiêu thụ plugin bằng Plugin DSL. |
-| Binary plugin công bố vào Maven nội bộ | Nhiều repositories/teams cùng sử dụng, cần SemVer và release độc lập. | Phải bảo trì API/compatibility, plugin marker publication và quyền publish. |
-| Gradle Plugin Portal | Plugin dự định phân phối công khai. | Không cần cho plugin nội bộ, có quy trình Plugin Publish riêng. |
+| Task directly in `build.gradle.kts` | A short task used by one build only. | Hard to reuse and test independently; bloats build scripts. |
+| `buildSrc` | Logic shared within a single build needing automatic visibility. | Build logic becomes part of the build classpath; changes can invalidate config/caches across many projects. |
+| Included build `build-logic` | Conventions/plugins shared in a monorepo, versioned alongside source. | Needs `pluginManagement { includeBuild(...) }` when consumed via Plugin DSL. |
+| Binary plugin published to internal Maven | Shared across multiple repositories/teams needing SemVer and independent releases. | Must maintain API/compatibility, plugin marker publications, and publish permissions. |
+| Gradle Plugin Portal | Plugins intended for public distribution. | Unnecessary for internal plugins; has its own Plugin Publish workflow. |
 
-Plugin trong bài là **binary project plugin**: Java class implement `Plugin<Project>` và được đóng gói JAR. Nó **không** phải Settings plugin `Plugin<Settings>`, không phải script plugin `apply(from = "...")` và cũng không phải Java application mà build consumer chạy bằng `java -jar`.
+The plugin in this lesson is a **binary project plugin**: a Java class implementing `Plugin<Project>` packaged as a JAR. It is **not** a Settings plugin `Plugin<Settings>`, not a script plugin `apply(from = "...")`, and not a Java application run by consumer builds with `java -jar`.
 
-### Kiến trúc ba lớp
+### Three-layer architecture
 
 ~~~text
 Consumer build.gradle.kts
@@ -77,39 +77,39 @@ HelloReportPlugin implements Plugin<Project>
           GreetingText.render(...) -> UTF-8 output file
 ~~~
 
-**Ranh giới quan trọng:**
-- `Plugin.apply(Project)` chỉ thiết lập model: extension, conventions, đăng ký/wire tasks. **Không** tạo output file hoặc gọi network trong `apply`.
-- Extension đại diện **cấu hình công khai**, không phải nơi xử lý side effects.
-- Custom task thực hiện công việc trong `@TaskAction`, mọi dữ liệu ảnh hưởng output được khai báo qua annotated properties.
-- `GradleRunner` chạy build consumer như “người dùng thật”, không chỉ gọi trực tiếp Java method.
+**Important boundaries:**
+- `Plugin.apply(Project)` only sets up the model: extensions, conventions, and registering/wiring tasks. **Never** write output files or make network calls inside `apply`.
+- The extension represents **public configuration**, not a place to perform side effects.
+- The custom task executes work inside `@TaskAction`, and every piece of data affecting output is declared via annotated properties.
+- `GradleRunner` runs the consumer build like a “real user”, rather than just calling a Java method directly.
 
-## 3. Plugin ID, implementation class và Gradle plugin metadata
+## 3. Plugin ID, Implementation Class, and Gradle Plugin Metadata
 
-Trong `gradlePlugin { plugins { create(...) { ... } } }`:
+In `gradlePlugin { plugins { create(...) { ... } } }`:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Plugin ID | `dev.example.hello-report` | Tên consumer dùng trong `plugins` DSL. |
-| Plugin declaration name | `helloReport` | Tên nội bộ của declaration trong `gradlePlugin.plugins`. |
-| Implementation class | `dev.example.gradle.HelloReportPlugin` | Class Java Gradle nạp và gọi `apply(Project)`. |
-| Main Maven coordinates | `dev.example.build:internal-greeting-plugin:1.0.0` | JAR chứa implementation. |
-| Plugin marker coordinates | `dev.example.hello-report:dev.example.hello-report.gradle.plugin:1.0.0` | Metadata để Plugin DSL tìm implementation qua Maven repository. |
-| Task name | `generateGreeting` | Task path trong project đã apply plugin. |
-| Extension name | `greeting` | DSL block cho consumer. |
+| Plugin ID | `dev.example.hello-report` | Name the consumer uses in the `plugins` DSL. |
+| Plugin declaration name | `helloReport` | Internal name of the declaration inside `gradlePlugin.plugins`. |
+| Implementation class | `dev.example.gradle.HelloReportPlugin` | Java class Gradle loads and invokes `apply(Project)` on. |
+| Main Maven coordinates | `dev.example.build:internal-greeting-plugin:1.0.0` | JAR containing the implementation. |
+| Plugin marker coordinates | `dev.example.hello-report:dev.example.hello-report.gradle.plugin:1.0.0` | Metadata allowing Plugin DSL to locate the implementation via a Maven repository. |
+| Task name | `generateGreeting` | Task path in a project that applied the plugin. |
+| Extension name | `greeting` | DSL block for consumers. |
 
-**Plugin ID không phải tên Maven artifact**. Khi kết hợp `java-gradle-plugin` và `maven-publish`, Gradle tự tạo main `pluginMaven` publication và marker publication theo mỗi declaration. Không được nghĩ rằng chỉ publish JAR bằng `jar` hoặc `publishToMavenLocal` là đủ để Plugin DSL resolve ID trong mọi môi trường.
+**A Plugin ID is not a Maven artifact name**. When combining `java-gradle-plugin` and `maven-publish`, Gradle automatically generates the main `pluginMaven` publication and a marker publication per declaration. Do not assume that merely publishing the JAR via `jar` or `publishToMavenLocal` suffices for Plugin DSL to resolve the ID in every environment.
 
-`java-gradle-plugin` còn hỗ trợ:
-- Tạo plugin descriptors trong `META-INF/gradle-plugins/<plugin-id>.properties` với `implementation-class=...`.
-- Thêm compile-only Gradle API dependency cần cho plugin implementation.
-- Đưa `gradleTestKit()` vào test dependencies.
-- Sinh `pluginUnderTestMetadata` cho `GradleRunner.withPluginClasspath()`.
-- Tạo `validatePlugins` để phát hiện các khai báo task property sai.
-- Khi kết hợp `maven-publish`, cấu hình publications như trên.
+`java-gradle-plugin` also provides:
+- Generating plugin descriptors in `META-INF/gradle-plugins/<plugin-id>.properties` with `implementation-class=...`.
+- Adding the compile-only Gradle API dependency required for plugin implementation.
+- Adding `gradleTestKit()` to test dependencies.
+- Generating `pluginUnderTestMetadata` for `GradleRunner.withPluginClasspath()`.
+- Creating `validatePlugins` to catch invalid task property declarations.
+- Configuring publications as above when combined with `maven-publish`.
 
-Không cần thủ công tạo resource plugin descriptor khi đã dùng `gradlePlugin.plugins` đúng.
+You do not need to manually create the plugin descriptor resource when using `gradlePlugin.plugins` properly.
 
-## 4. Cấu trúc lab độc lập, có publisher và consumer
+## 4. Independent Lab Structure with Publisher and Consumer
 
 ~~~text
 internal-plugin-lab/
@@ -133,14 +133,14 @@ internal-plugin-lab/
     └── build.gradle.kts
 ~~~
 
-Các đường dẫn trong các lệnh sử dụng thư mục `plugin/` hoặc `consumer/` làm working directory theo phần tương ứng. **Plugin build và consumer build là hai Gradle builds riêng**, không cùng một multi-project build. Consumer dùng local Maven repository được tạo bởi plugin project trước, mô phỏng cách một repository khác tải plugin nội bộ.
+Paths in commands use either `plugin/` or `consumer/` as the working directory per section. **The plugin build and consumer build are two separate Gradle builds**, not one multi-project build. The consumer uses a local Maven repository created earlier by the plugin project, simulating how another repository fetches an internal plugin.
 
-Yêu cầu môi trường:
-- Gradle Wrapper hợp lệ đã được commit trong `plugin/`, sử dụng một Gradle version hỗ trợ Java 17 và APIs trong bài; nên chạy/kiểm tra với Gradle hiện hành của tổ chức.
-- JDK 17 tồn tại hoặc Gradle toolchain resolver đã được cấu hình để provision JDK.
-- Có thể tải JUnit Jupiter 5.11.4 từ Maven Central cho lần đầu chạy tests.
-- Windows dùng `.\gradlew.bat`; Unix/macOS dùng `./gradlew`.
-- `maven-publish` trong lab chỉ ghi một directory local; không cần Maven server hay release credentials.
+Environment requirements:
+- A valid Gradle Wrapper committed in `plugin/`, using a Gradle version supporting Java 17 and the APIs in this lesson; run/test with your organization's current Gradle version.
+- JDK 17 present or a Gradle toolchain resolver configured to provision the JDK.
+- Ability to download JUnit Jupiter 5.11.4 from Maven Central on the first test run.
+- Windows uses `.\gradlew.bat`; Unix/macOS uses `./gradlew`.
+- `maven-publish` in the lab writes only to a local directory; no Maven server or release credentials are needed.
 
 ### Plugin `plugin/settings.gradle.kts`
 
@@ -148,9 +148,9 @@ Yêu cầu môi trường:
 rootProject.name = "internal-greeting-plugin"
 ~~~
 
-`rootProject.name` xác định tên module chính trong Maven publication, khác plugin ID `dev.example.hello-report`. Điều này giúp bạn kiểm chứng cả **main artifact** và **plugin marker** khi publish.
+`rootProject.name` sets the main module name in the Maven publication, distinct from plugin ID `dev.example.hello-report`. This lets you verify both the **main artifact** and the **plugin marker** when publishing.
 
-## 5. `plugin/build.gradle.kts` đầy đủ
+## 5. Complete `plugin/build.gradle.kts`
 
 ~~~kotlin
 plugins {
@@ -207,15 +207,15 @@ publishing {
 }
 ~~~
 
-**Tại sao không thêm `implementation(gradleApi())` và `testImplementation(gradleTestKit())`?** `java-gradle-plugin` đã tự cung cấp API classpath và TestKit convention theo tài liệu Gradle 9.x; thêm lần nữa không cần cho lab. JUnit framework vẫn phải khai báo riêng.
+**Why not add `implementation(gradleApi())` and `testImplementation(gradleTestKit())`?** `java-gradle-plugin` already supplies the API classpath and TestKit conventions per Gradle 9.x documentation; adding them again is unnecessary for the lab. The JUnit framework still must be declared explicitly.
 
-**Tại sao có `maven-publish`?** Để thử publication nội bộ mà không tạo repository thật. `java-gradle-plugin` chỉ tự tạo plugin marker Maven publications khi `maven-publish` cùng hiện diện. Các publications tự động được tạo cuối configuration phase; không tự định nghĩa một `MavenPublication` khác tên `pluginMaven` làm phát sinh hai JARs publish trùng.
+**Why include `maven-publish`?** To test internal publication without setting up a real repository. `java-gradle-plugin` only auto-creates plugin marker Maven publications when `maven-publish` is also present. Auto-created publications are generated at the end of the configuration phase; do not manually define another `MavenPublication` named `pluginMaven` which would produce duplicate JARs.
 
-**Tại sao không apply `java` riêng?** `java-gradle-plugin` tự apply Java Library plugin. Java toolchain mặc định của plugin build sẽ compile task/plugin sources với compiler Java 17.
+**Why not apply `java` separately?** `java-gradle-plugin` automatically applies the Java Library plugin. The plugin build's Java toolchain compiles task/plugin sources with a Java 17 compiler.
 
-**Điều gì chưa có ở đây?** Publish remote credentials, signing, SBOM, CI tag gate và source compatibility matrix cần thiết cho production. Chúng được đề cập cuối bài; lab local không giả vờ có server nội bộ.
+**What is not covered here?** Remote publishing credentials, signing, SBOM, CI tag gates, and source compatibility matrices needed for production. These are discussed at the end of the lesson; the local lab does not pretend to have an internal server.
 
-## 6. Logic Java thuần: dễ kiểm thử không cần Gradle
+## 6. Pure Java Logic: Easy to Test Without Gradle
 
 File `plugin/src/main/java/dev/example/gradle/GreetingText.java`:
 
@@ -250,11 +250,11 @@ public final class GreetingText {
 }
 ~~~
 
-`String.isBlank()` có trên Java 17. `render` là hàm thuần: cùng input string tạo **cùng UTF-8 text content** (trong Java là Unicode string), không phụ thuộc clock, random, môi trường hay đường dẫn workspace. Sử dụng `\n` cố định để report có bytes ổn định qua Windows/Unix.
+`String.isBlank()` is available in Java 17. `render` is a pure function: identical input strings yield **identical UTF-8 text content** (Unicode strings in Java), independent of clock, randomness, environment, or workspace path. A fixed `\n` is used so the report has consistent bytes across Windows and Unix.
 
-### Kiểm tra độc lập bằng `javac` và `java`
+### Independent verification with `javac` and `java`
 
-Từ thư mục `plugin/`, trên Linux/macOS:
+From the `plugin/` directory, on Linux/macOS:
 
 ~~~bash
 mkdir -p build/manual-classes
@@ -277,16 +277,16 @@ javac -encoding UTF-8 -d build/manual-classes src/main/java/dev/example/gradle/G
 java -cp build/manual-classes dev.example.gradle.GreetingText Ada
 ~~~
 
-**Java stdout chính xác:**
+**Exact Java stdout:**
 
 ~~~text
 Hello, Ada!
 ARG_COUNT=1
 ~~~
 
-Không có `Gradle` log trong trường hợp gọi Java main thủ công. Chỉ file `GreetingText.java` có thể biên dịch bằng một lệnh `javac` độc lập như trên; các file `GreetingExtension`, `GenerateGreetingTask` và `HelloReportPlugin` cần Gradle API classpath, nên phải compile bằng Gradle Wrapper và `java-gradle-plugin`.
+There are no `Gradle` logs when invoking Java main manually. Only `GreetingText.java` can be compiled with a standalone `javac` command like this; `GreetingExtension`, `GenerateGreetingTask`, and `HelloReportPlugin` require the Gradle API classpath and must be compiled using the Gradle Wrapper and `java-gradle-plugin`.
 
-## 7. Extension Java: cấu hình công khai có defaults và Providers
+## 7. Java Extension: Public Configuration with Defaults and Providers
 
 File `plugin/src/main/java/dev/example/gradle/GreetingExtension.java`:
 
@@ -301,9 +301,9 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Gradle tạo implementation cho abstract managed property getters khi extension được khởi tạo qua `ExtensionContainer.create(...)`. Không cần tự tạo constructor nhận `ObjectFactory` hoặc mutable string fields cho một extension đơn giản như lab.
+Gradle generates the implementation for abstract managed property getters when the extension is created via `ExtensionContainer.create(...)`. There is no need to write a constructor accepting `ObjectFactory` or mutable string fields for a simple extension like this lab.
 
-Consumer dùng DSL:
+Consumers use the DSL:
 
 ~~~kotlin
 greeting {
@@ -312,24 +312,24 @@ greeting {
 }
 ~~~
 
-Hai properties là **Gradle `Property<String>`**, không phải Java Bean `setSalutation(String)` thông thường. Dùng Provider API cho phép:
-- Có defaults do plugin đặt bằng `convention`.
-- Consumer override bằng `set(...)`.
-- Tạo chain từ `providers.gradleProperty(...)` hoặc `providers.environmentVariable(...)`.
-- Trì hoãn đọc giá trị tới task execution, hỗ trợ configuration cache và incremental builds.
-- Fingerprint task inputs qua annotations ở task type.
+Both properties are **Gradle `Property<String>`**, not plain Java Bean `setSalutation(String)` setters. Using the Provider API enables:
+- Plugin-supplied defaults via `convention`.
+- Consumer overrides via `set(...)`.
+- Chaining from `providers.gradleProperty(...)` or `providers.environmentVariable(...)`.
+- Deferring value evaluation until task execution, supporting configuration cache and incremental builds.
+- Fingerprinting task inputs via annotations on the task type.
 
-**Không đánh dấu extension property bằng `@Input` rồi tưởng task tự track input**. Task phải có `@Input` riêng; extension chỉ cung cấp data. Các managed properties trong extension cũng chưa tự thực thi công việc.
+**Do not annotate extension properties with `@Input` thinking the task tracks inputs automatically**. The task must declare its own `@Input`; the extension only supplies configuration data. Managed properties on an extension also do not perform execution work by themselves.
 
-### Convention khác `set` ở đâu?
+### How `convention` differs from `set`
 
-- `property.convention("World")` đặt default được dùng khi consumer không set override.
-- `property.set("Ada")` là explicit value của consumer.
-- `task.getRecipient().set(extension.getRecipient())` là **liên kết Provider**, không lấy value ngay.
-- `task.getRecipient().set(extension.getRecipient().get())` lấy value **eagerly khi cấu hình** và có thể bỏ qua override hoặc env/config được áp sau; tránh cách này.
-- Dùng `finalizeValueOnRead`/`disallowChanges` chỉ khi plugin có contract configuration lifecycle thực sự cần; đừng khóa extension quá sớm khiến consumer không cấu hình được.
+- `property.convention("World")` sets a default used when the consumer has not set an override.
+- `property.set("Ada")` is the consumer's explicit value.
+- `task.getRecipient().set(extension.getRecipient())` is a **Provider link**, not reading the value immediately.
+- `task.getRecipient().set(extension.getRecipient().get())` reads the value **eagerly at configuration time** and can miss overrides or later env/config values; avoid this approach.
+- Use `finalizeValueOnRead`/`disallowChanges` only when the plugin's configuration lifecycle contract truly requires it; do not lock the extension too early and prevent consumers from configuring it.
 
-## 8. Custom task: khai báo inputs/outputs và chỉ làm IO khi chạy
+## 8. Custom Task: Declaring Inputs/Outputs and Doing I/O Only on Execution
 
 File `plugin/src/main/java/dev/example/gradle/GenerateGreetingTask.java`:
 
@@ -389,32 +389,32 @@ public abstract class GenerateGreetingTask extends DefaultTask {
 }
 ~~~
 
-### Giải thích các annotation
+### Explanation of annotations
 
-| Thành phần | Gradle dùng để làm gì? |
+| Element | What does Gradle use it for? |
 | --- | --- |
-| `@CacheableTask` | Cho phép Build Cache lưu/phục hồi output khi task đủ điều kiện. |
-| `@Input` | Dấu `salutation` và `recipient` là dữ liệu ảnh hưởng bytes đầu ra. |
-| `@OutputFile` | Gradle biết file được tạo và có thể kiểm tra up-to-date/store/restore. |
-| `RegularFileProperty` | Kiểu Provider-based cho một output file, không phải string path trần. |
-| `@TaskAction` | Phương thức chỉ chạy khi task execution thực sự cần. |
-| `Files.writeString(..., UTF_8)` | Bytes output ổn định, không lệ thuộc default charset. |
+| `@CacheableTask` | Allows the Build Cache to store/restore outputs when the task is eligible. |
+| `@Input` | Marks `salutation` and `recipient` as data affecting output bytes. |
+| `@OutputFile` | Tells Gradle which file is produced so it can check up-to-date/store/restore. |
+| `RegularFileProperty` | Provider-based type for a single output file, not a raw string path. |
+| `@TaskAction` | Method run only when task execution is actually required. |
+| `Files.writeString(..., UTF_8)` | Stable output bytes, independent of platform default charset. |
 
-**Vì sao task có thể cache?** Với cùng task implementation và hai input strings, `GreetingText.render` tạo đúng cùng text, file path thuộc `build/`, không network, không timestamp/random. Không có side effects khác. Nếu sau này task đọc HTTP, system clock, Git HEAD, environment variable hoặc file khác thì **phải khai báo như input** hoặc tắt cache khi không thể bảo đảm deterministic.
+**Why is the task cacheable?** Given the same task implementation and two input strings, `GreetingText.render` produces the exact same text, the file path is under `build/`, and there is no network access, timestamp, or randomness. There are no other side effects. If the task later reads HTTP, system clock, Git HEAD, environment variables, or another file, those **must be declared as inputs** or caching must be disabled if determinism cannot be guaranteed.
 
-**Vì sao không dùng `getProject()` bên trong `writeReport`?** Project model là configuration-time API và thường không được dùng từ task execution nếu muốn Configuration Cache tương thích. Task action chỉ truy cập annotated task properties và Java IO. Plugin `apply` bên dưới mới sử dụng `Project` để đăng ký task và set conventions.
+**Why not call `getProject()` inside `writeReport`?** The Project model is a configuration-time API and generally must not be accessed during task execution if Configuration Cache compatibility is desired. The task action only accesses annotated task properties and Java I/O. Only `apply` below uses `Project` to register the task and set conventions.
 
-### Up-to-date checks và Build Cache
+### Up-to-date checks and Build Cache
 
-- Lần đầu task chạy thường có outcome `SUCCESS`.
-- Lần hai cùng workspace, inputs và output không thay đổi: thường `UP-TO-DATE`.
-- Sau `clean` và bật `--build-cache`, nếu cache đã có entry hợp lệ, task có thể `FROM-CACHE`.
-- Nếu output bị sửa/xóa hoặc property thay đổi, task cần chạy lại hoặc dùng entry khác.
-- `--no-build-cache` chỉ tắt task output Build Cache; up-to-date checks vẫn hoạt động.
-- `--rerun-tasks` buộc actions chạy để chẩn đoán, không nên là mặc định mọi CI.
-- `@CacheableTask` không đảm bảo cache hit: còn phụ thuộc key, full inputs/outputs contract, Gradle cache enablement và task validation.
+- The first time the task runs, its outcome is normally `SUCCESS`.
+- The second time in the same workspace with unchanged inputs and output: normally `UP-TO-DATE`.
+- After `clean` with `--build-cache` enabled, if a valid cache entry exists, the task can be `FROM-CACHE`.
+- If the output is modified/deleted or a property changes, the task must re-run or use another entry.
+- `--no-build-cache` only disables Build Cache for task outputs; up-to-date checks still operate.
+- `--rerun-tasks` forces actions to run for diagnostics; it should not be the default in every CI run.
+- `@CacheableTask` does not guarantee a cache hit: it also depends on the cache key, full inputs/outputs contract, Gradle cache enablement, and task validation.
 
-## 9. Plugin implementation: đăng ký lazy task, nối extension→task
+## 9. Plugin Implementation: Registering a Lazy Task and Wiring Extension→Task
 
 File `plugin/src/main/java/dev/example/gradle/HelloReportPlugin.java`:
 
@@ -460,24 +460,24 @@ public final class HelloReportPlugin implements Plugin<Project> {
 }
 ~~~
 
-**Phân tích đúng dòng quan trọng:**
+**Line-by-line breakdown:**
 
-1. `Plugin<Project>` cho biết plugin áp dụng cho project, có thể apply ở root hoặc subproject.
-2. `extensions.create("greeting", GreetingExtension.class)` đăng ký một extension do Gradle quản lý.
-3. `convention("Hello")`/`convention("World")` tạo defaults, không cướp quyền override.
-4. `tasks.register(...)` trả một `TaskProvider` và tránh tạo/configure task sớm không cần thiết; không dùng `tasks.create(...)`.
-5. Hai lệnh `set(extension.getX())` giữ **Provider link**, giúp cập nhật giá trị consumer ở configuration phase và fingerprint chính xác khi task thực thi.
-6. `layout.buildDirectory.file(...)` tạo một `Provider<RegularFile>`; không hard-code `project.getBuildDir()`/absolute path.
-7. Không gọi `task.getRecipient().get()` trong `apply`, không mở file, không resolve dependencies/network, không khởi động process.
-8. Không ép mọi project phải apply `java` plugin, vì task này chỉ tạo file text. Nếu plugin cần Java extension/tasks, cân nhắc áp `java-base` hoặc phản ứng khi Java plugin xuất hiện; **đừng áp thêm plugin bất ngờ**.
+1. `Plugin<Project>` indicates the plugin applies to a project, whether root or subproject.
+2. `extensions.create("greeting", GreetingExtension.class)` registers a Gradle-managed extension.
+3. `convention("Hello")`/`convention("World")` provide defaults without blocking overrides.
+4. `tasks.register(...)` returns a `TaskProvider` and avoids eagerly creating/configuring the task unnecessarily; do not use `tasks.create(...)`.
+5. The two `set(extension.getX())` calls maintain a **Provider link**, picking up consumer configuration-phase updates and fingerprinting accurately when the task executes.
+6. `layout.buildDirectory.file(...)` produces a `Provider<RegularFile>`; do not hardcode `project.getBuildDir()` or absolute paths.
+7. Never call `task.getRecipient().get()` inside `apply`, never open files, resolve dependencies/network, or launch processes.
+8. Do not force every project to apply the `java` plugin, because this task only writes a text file. If a plugin needs Java extensions/tasks, consider applying `java-base` or reacting when the Java plugin appears; **do not apply unexpected plugins**.
 
-### Gọi plugin ở subproject
+### Applying the plugin in a subproject
 
-Nếu một multi-project build apply plugin trong `:service`, task có path `:service:generateGreeting` và file output dưới `service/build/generated/greeting.txt`; nếu apply ở root, task `:generateGreeting`. `tasks.register` không tự tạo task ở mọi subproject.
+If a multi-project build applies the plugin in `:service`, the task path is `:service:generateGreeting` and the output file is under `service/build/generated/greeting.txt`; if applied at root, the task is `:generateGreeting`. `tasks.register` does not automatically create the task in all subprojects.
 
-**Đừng dùng `allprojects { apply(plugin = "...") }` như chính sách mặc định**; áp plugin có chủ đích qua convention plugins hoặc từng subproject. Cũng không tạo task mọi module khi plugin chỉ được áp tại root.
+**Do not use `allprojects { apply(plugin = "...") }` as a default policy**; apply plugins deliberately via convention plugins or individual subprojects. Likewise, do not create tasks across all modules when the plugin is applied only at root.
 
-## 10. Unit test cho logic thuần Java
+## 10. Unit Tests for Pure Java Logic
 
 File `plugin/src/test/java/dev/example/gradle/GreetingTextTest.java`:
 
@@ -517,15 +517,15 @@ class GreetingTextTest {
 }
 ~~~
 
-Unit tests chạy nhanh, không cần tạo Gradle project fixture. Chúng xác nhận algorithm và validation; **không** chứng minh Gradle đã đăng ký extension/task đúng, plugin ID có resolve được hoặc report file thực sự được tạo. Phần đó phải dùng TestKit.
+Unit tests run fast without creating a Gradle project fixture. They verify the algorithm and validation; they **do not** prove Gradle registered the extension/task properly, that the plugin ID resolves, or that the report file is actually created. For that, use TestKit.
 
-## 11. Functional tests: chạy một Gradle build thật với TestKit
+## 11. Functional Tests: Running a Real Gradle Build with TestKit
 
-Gradle TestKit cung cấp `GradleRunner` để khởi động build trong thư mục tạm, kiểm tra task outcomes và file outputs. Khi dùng `java-gradle-plugin`:
-- `pluginUnderTestMetadata` được sinh để TestKit biết plugin classpath.
-- `withPluginClasspath()` tự inject classpath, không phải publish plugin vào local Maven trước.
-- Trong test fixture, áp ID qua **`plugins { id("dev.example.hello-report") }`**, không dùng `apply(plugin = "...")` khi kiểm tra auto injection convention.
-- Chạy qua Gradle thật nhưng dùng project fixture tách biệt; đây là functional/integration test của plugin, không chỉ gọi Java class.
+Gradle TestKit provides `GradleRunner` to execute builds in a temporary directory and check task outcomes and file outputs. When using `java-gradle-plugin`:
+- `pluginUnderTestMetadata` is generated so TestKit knows the plugin classpath.
+- `withPluginClasspath()` injects the classpath automatically without publishing the plugin to local Maven first.
+- In the test fixture, apply the ID via **`plugins { id("dev.example.hello-report") }`**, rather than `apply(plugin = "...")`, when testing the auto-injection convention.
+- Executes via real Gradle using an isolated project fixture; this is a functional/integration test of the plugin, not just invoking a Java class.
 
 ### 11.1. Complete `HelloReportPluginFunctionalTest.java`
 
@@ -683,40 +683,40 @@ class HelloReportPluginFunctionalTest {
 }
 ~~~
 
-### 11.2. Test này kiểm tra được những gì?
+### 11.2. What do these tests verify?
 
-- **Default case:** extension tồn tại, defaults được áp, task chạy và ghi file.
-- **Configuration case:** consumer thay `salutation` và `recipient`, Provider wiring giữ đúng giá trị.
-- **Incremental case:** lần hai cùng source/outputs nhận `UP_TO_DATE` vì `@Input`/`@OutputFile` được khai báo.
-- **Failure case:** invalid business input làm task fail, `GradleRunner.buildAndFail()` không che lỗi, assertion tìm thông điệp.
-- **Plugin classpath:** sử dụng plugin ID thật trong `plugins` DSL, do `withPluginClasspath()` hỗ trợ.
+- **Default case:** extension exists, defaults are applied, task runs and writes file.
+- **Configuration case:** consumer overrides `salutation` and `recipient`, Provider wiring preserves values.
+- **Incremental case:** second run with identical source/outputs receives `UP_TO_DATE` because `@Input`/`@OutputFile` are declared.
+- **Failure case:** invalid business input fails the task, `GradleRunner.buildAndFail()` does not mask errors, assertion checks message.
+- **Plugin classpath:** uses the real plugin ID in the `plugins` DSL, supported by `withPluginClasspath()`.
 
-Trong các tests trên, `--no-build-cache` để lần đầu không `FROM_CACHE` từ cache cũ; `--no-configuration-cache` để cô lập bài TestKit cơ bản khỏi kiểm thử serialization riêng. **Một test không nên assert mọi lần đầu đều `SUCCESS` nếu nó đang bật shared Build Cache và đã có entry đúng.**
+In the tests above, `--no-build-cache` ensures the first run does not hit `FROM_CACHE` from a previous cache; `--no-configuration-cache` isolates the basic TestKit test from separate serialization testing. **A test must not assert `SUCCESS` on every first run if a shared Build Cache is enabled and a matching entry already exists.**
 
-### 11.3. `build()` và `buildAndFail()` khác nhau
+### 11.3. `build()` vs `buildAndFail()`
 
-- `GradleRunner.build()` kỳ vọng build thành công; nếu fail, test ném exception.
-- `GradleRunner.buildAndFail()` kỳ vọng build fail; nếu build success, test ném exception.
-- `BuildResult.getOutput()` là output Gradle process, không chỉ output report file.
-- `BuildResult.task(":generateGreeting").getOutcome()` đọc task outcome; nếu task không có, `task(...)` có thể null — đây là dấu hiệu fixture/plugin declaration sai.
-- `withPluginClasspath()` sử dụng metadata do `java-gradle-plugin` tạo; nếu file metadata không tồn tại sẽ có lỗi classpath metadata thay vì “plugin không được tìm thấy” trong fixture.
-- `@TempDir` của JUnit Jupiter tạo project dir cho từng test invocation, tránh tests tranh chấp output.
+- `GradleRunner.build()` expects the build to succeed; if it fails, the test throws an exception.
+- `GradleRunner.buildAndFail()` expects the build to fail; if it succeeds, the test throws an exception.
+- `BuildResult.getOutput()` is the Gradle process output, not just the report file output.
+- `BuildResult.task(":generateGreeting").getOutcome()` reads the task outcome; if the task is absent, `task(...)` can return null — a sign of an invalid fixture or plugin declaration.
+- `withPluginClasspath()` uses metadata generated by `java-gradle-plugin`; if the metadata file is missing, a classpath metadata error occurs rather than “plugin not found” inside the fixture.
+- JUnit Jupiter's `@TempDir` creates a separate project dir per test invocation, preventing tests from clobbering each other's outputs.
 
-**Không** cho TestKit fixture chạy Maven publish/upload secrets hoặc đọc production environment. Functional tests chạy build logic thật nên vẫn có quyền của user/runner, không phải sandbox bảo mật chống mã độc.
+**Do not** let a TestKit fixture run Maven publish/upload secrets or read production environments. Functional tests run real build logic and therefore have the permissions of the user/runner, not a security sandbox against malicious code.
 
-## 12. Chạy plugin tests và xem validation
+## 12. Running Plugin Tests and Checking Validation
 
-Từ `internal-plugin-lab/plugin/`:
+From `internal-plugin-lab/plugin/`:
 
 ~~~bash
-# Kiểm tra version và tasks do Plugin Development plugin tạo.
+# Check version and tasks created by the Plugin Development plugin.
 ./gradlew --version
 ./gradlew tasks --all
 
-# Compile plugin, unit tests và TestKit functional tests.
+# Compile plugin, unit tests, and TestKit functional tests.
 ./gradlew clean test --stacktrace --console=plain
 
-# Gradle static validation cho custom task types/properties.
+# Gradle static validation for custom task types/properties.
 ./gradlew validatePlugins --stacktrace --console=plain
 
 # Verification + plugin descriptor/JAR.
@@ -732,22 +732,22 @@ Windows PowerShell:
 .\gradlew.bat check jar --console=plain
 ~~~
 
-**Kỳ vọng về test count của mã lab:** class `GreetingTextTest` có 3 JUnit cases; class `HelloReportPluginFunctionalTest` có 4 JUnit cases, tổng **7 tests** khi các class/methods được JUnit Platform phát hiện như khai báo. Một số Gradle tasks khác (compile, pluginDescriptors, pluginUnderTestMetadata) chạy trước test; không được đồng nhất log Gradle toàn build với số JUnit tests.
+**Expected test count for the lab code:** `GreetingTextTest` has 3 JUnit cases; `HelloReportPluginFunctionalTest` has 4 JUnit cases, totaling **7 tests** when classes/methods are discovered by JUnit Platform as declared. Several other Gradle tasks (compile, `pluginDescriptors`, `pluginUnderTestMetadata`) run before `test`; do not equate the total build task log with the number of JUnit tests.
 
-Để xem outputs:
+To inspect outputs:
 - Plugin test XML: `plugin/build/test-results/test/`.
 - HTML: `plugin/build/reports/tests/test/index.html`.
 - Plugin implementation JAR: `plugin/build/libs/internal-greeting-plugin-1.0.0.jar`.
-- Plugin descriptor: entry `META-INF/gradle-plugins/dev.example.hello-report.properties` trong JAR.
-- Task validation: `validatePlugins` sẽ báo annotation issues nếu task types không tuân API constraints; không tắt validation warnings như giải pháp lâu dài.
+- Plugin descriptor: entry `META-INF/gradle-plugins/dev.example.hello-report.properties` inside the JAR.
+- Task validation: `validatePlugins` reports annotation issues if task types violate API constraints; do not suppress validation warnings as a long-term fix.
 
-### Kiểm tra JAR descriptor
+### Checking the JAR descriptor
 
 ~~~bash
 jar tf build/libs/internal-greeting-plugin-1.0.0.jar
 ~~~
 
-Trong danh sách cần tìm:
+Look for entries in the list:
 
 ~~~text
 META-INF/gradle-plugins/dev.example.hello-report.properties
@@ -757,56 +757,56 @@ dev/example/gradle/GreetingExtension.class
 dev/example/gradle/GreetingText.class
 ~~~
 
-Thông thường JAR cũng có `META-INF/MANIFEST.MF` và package directory entries; chúng không được liệt kê hết ở đây. Muốn kiểm tra descriptor content, dùng `unzip -p ...` trên Unix hoặc giải nén bằng tool tương đương để xác nhận `implementation-class=dev.example.gradle.HelloReportPlugin`.
+Normally the JAR also contains `META-INF/MANIFEST.MF` and package directory entries; they are omitted from this partial list. To inspect descriptor contents, use `unzip -p ...` on Unix or an equivalent extraction tool to verify `implementation-class=dev.example.gradle.HelloReportPlugin`.
 
-## 13. Build Cache và Configuration Cache: mở rộng tests
+## 13. Build Cache and Configuration Cache: Extending Tests
 
-Plugin sẽ được dùng trên nhiều workspaces/CI runners. Bên cạnh “chạy được”, cần kiểm tra **correctness khi Gradle tái sử dụng output hoặc configuration**.
+The plugin will run across multiple workspaces/CI runners. Beyond “it runs”, verify **correctness when Gradle reuses outputs or configuration**.
 
-### 13.1. Build Cache: cùng input → cùng bytes
+### 13.1. Build Cache: same input → same bytes
 
-Trong TestKit lab cơ bản đã vô hiệu hóa Build Cache. Ở consumer có thể thực hành:
+In the basic TestKit lab, Build Cache was disabled. In the consumer you can experiment with:
 
 ~~~bash
-# Consumer đã áp plugin và base, dùng wrapper plugin build.
+# Consumer has applied the plugin and base, using the plugin build's wrapper.
 ../plugin/gradlew --build-cache generateGreeting
 ../plugin/gradlew --build-cache generateGreeting
 
-# Task base:clean xoá consumer build/ output, không xóa Gradle cache.
+# Task base:clean deletes consumer build/ outputs, not the Gradle cache.
 ../plugin/gradlew --build-cache clean generateGreeting
 ~~~
 
-Kỳ vọng thông thường:
-- Lượt đầu chạy action, có thể lưu Build Cache entry.
-- Lượt hai `UP-TO-DATE` vì output vẫn tồn tại.
-- Lượt ba, sau `clean` và khi có entry phù hợp, `FROM-CACHE`.
+Typical expectations:
+- First run executes the action and may store a Build Cache entry.
+- Second run is `UP-TO-DATE` because outputs still exist.
+- Third run, after `clean` when a matching entry exists, is `FROM-CACHE`.
 
-**Không cam kết `FROM-CACHE` nếu cache đang disabled, key thay, task không được store hoặc repository cache có issue.** Dùng `--info`/`-Dorg.gradle.caching.debug=true` để phân tích cache key. Nếu cần so no-cache control: `--no-build-cache --rerun-tasks`.
+**Do not guarantee `FROM-CACHE` if caching is disabled, keys change, the task is not stored, or the repository cache has issues.** Use `--info`/`-Dorg.gradle.caching.debug=true` to analyze cache keys. For a no-cache control comparison: `--no-build-cache --rerun-tasks`.
 
-**Nếu task thêm input file:** annotate `@InputFile`/`@InputFiles`, chọn `@PathSensitive(PathSensitivity.RELATIVE)` khi semantics phụ thuộc relative path, hoặc `@Classpath` khi input là classpath. Đừng dùng `@Internal` để giấu input thật. Chỉ dùng `@CacheableTask` khi task deterministic/relocatable và không có side effect ngoài tracked outputs.
+**If the task adds an input file:** annotate `@InputFile`/`@InputFiles`, choose `@PathSensitive(PathSensitivity.RELATIVE)` when semantics depend on relative paths, or `@Classpath` when the input is a classpath. Do not use `@Internal` to hide a real input. Only apply `@CacheableTask` when the task is deterministic/relocatable and has no side effects outside tracked outputs.
 
-### 13.2. Configuration Cache: khác Build Cache
+### 13.2. Configuration Cache: distinct from Build Cache
 
-Configuration Cache lưu task graph/configuration state, **không** thay thế task output cache. Với plugin này:
-- `apply` làm việc ở configuration time, đăng ký Provider/task.
-- `@TaskAction` chỉ đọc task input/output properties, không gọi `Project`.
-- Extension→task wiring dựa Provider, không dùng eager `project.afterEvaluate` hay `get()`.
-- Không giữ mutable Project/Gradle model trong static global state.
+Configuration Cache stores the task graph/configuration state; it **does not** replace the task output cache. In this plugin:
+- `apply` works at configuration time, registering Providers/tasks.
+- `@TaskAction` only reads task input/output properties, never calling `Project`.
+- Extension→task wiring is Provider-based, avoiding eager `project.afterEvaluate` or `get()`.
+- No mutable `Project`/Gradle model state is held in static globals.
 
-Trong consumer:
+In the consumer:
 
 ~~~bash
 ../plugin/gradlew --configuration-cache generateGreeting
 ../plugin/gradlew --configuration-cache generateGreeting
 ~~~
 
-Lần hai thường có dòng `Reusing configuration cache.` nếu build/settings/plugin configuration inputs không đổi. Đồng thời task có thể `UP-TO-DATE` — đó là **hai tối ưu độc lập**.
+The second run normally prints `Reusing configuration cache.` if build/settings/plugin configuration inputs have not changed. At the same time, the task may be `UP-TO-DATE` — those are **two independent optimizations**.
 
-Để thêm TestKit CC functional test, có thể tạo helper runner không thêm `--no-configuration-cache` và chạy hai lần với `--configuration-cache`, assert output chứa `Reusing configuration cache.`. Nếu test thất bại, đọc HTML report do Gradle tạo và xem task action có truy cập `Project`/`Configuration` hay closure chụp state không serialize được.
+To add a TestKit CC functional test, create a runner helper without `--no-configuration-cache`, run twice with `--configuration-cache`, and assert the output contains `Reusing configuration cache.`. If the test fails, inspect the HTML report generated by Gradle and check whether the task action accesses `Project`/`Configuration` or a closure captures unserializable state.
 
-### 13.3. TestKit phiên bản Gradle khác
+### 13.3. TestKit across other Gradle versions
 
-`GradleRunner.withGradleVersion("...")` cho phép test plugin trên version Gradle cụ thể khi bạn cần compatibility matrix. Ví dụ mảnh Java:
+`GradleRunner.withGradleVersion("...")` lets you test the plugin against specific Gradle versions when you need a compatibility matrix. Java snippet example:
 
 ~~~java
 GradleRunner.create()
@@ -817,17 +817,17 @@ GradleRunner.create()
     .build();
 ~~~
 
-Đây là **mảnh code**, giả định `projectDir` và fixture đã được tạo như mục 11. TestKit có thể download Gradle distribution và cần network. Không chạy version matrix tùy tiện tới những Gradle releases không hỗ trợ Java runtime/toolchains của plugin. Một Gradle plugin build với Java 17 classes sẽ yêu cầu Gradle runtime hỗ trợ Java 17 khi load implementation.
+This is a **code fragment**, assuming `projectDir` and the fixture were created as in section 11. TestKit may download the Gradle distribution and require network access. Do not blindly run a version matrix against Gradle releases that do not support the plugin's Java runtime/toolchains. A Gradle plugin compiled with Java 17 classes requires a Gradle runtime supporting Java 17 when loading the implementation.
 
-### 13.4. TestKit và isolated Gradle User Home
+### 13.4. TestKit and isolated Gradle User Home
 
-Functional tests chạy Gradle builds con, nên có thể ảnh hưởng Gradle User Home/cache/daemon của máy. Nếu CI có test parallel hoặc dùng shared runner, cân nhắc chỉ định TestKit directory/Gradle User Home riêng, giới hạn concurrency và bảo đảm fixtures không chia sẻ output paths. Không biến `GradleRunner.withDebug(true)` thành mặc định; debug có thể chạy Gradle build trong cùng JVM và tạo side-effect/compatibility khác thực tế. Tránh đưa production secrets vào TestKit runner environment.
+Functional tests run child Gradle builds, which can affect the machine's Gradle User Home/caches/daemons. If CI runs tests in parallel or uses shared runners, consider specifying a dedicated TestKit directory/Gradle User Home, limiting concurrency, and ensuring fixtures do not share output paths. Do not make `GradleRunner.withDebug(true)` the default; debug mode runs the Gradle build inside the same JVM, creating side effects/compatibility behavior different from real builds. Avoid passing production secrets into the TestKit runner environment.
 
-## 14. Publish vào local Maven repository và thử bằng consumer thật
+## 14. Publishing to a Local Maven Repository and Testing with a Real Consumer
 
-TestKit không cần publish plugin, nhưng publish ra **file-based Maven repository** là bài kiểm tra khác: nó xác nhận plugin marker và metadata được tạo đúng để **một Gradle build độc lập** resolve ID/version.
+TestKit does not require publishing the plugin, but publishing to a **file-based Maven repository** is a distinct test: it verifies that plugin markers and metadata are generated properly so **an independent Gradle build** can resolve the ID/version.
 
-Từ `internal-plugin-lab/plugin/`:
+From `internal-plugin-lab/plugin/`:
 
 ~~~bash
 ./gradlew clean check validatePlugins \
@@ -841,12 +841,12 @@ PowerShell:
 .\gradlew.bat clean check validatePlugins publishAllPublicationsToLocalStagingRepository --stacktrace --console=plain
 ~~~
 
-Plugin Development + Maven Publish tạo:
-- Main `pluginMaven` publication chứa JAR implementation, metadata.
-- `helloReportPluginMarkerMaven` publication cho ID `dev.example.hello-report`.
-- Marker dependency trỏ đến main plugin artifact.
-- File-based repository dưới `plugin/build/local-repo/`.
-- Không có credential/network upload production; chỉ ghi vào thư mục build của plugin project.
+Plugin Development + Maven Publish creates:
+- Main `pluginMaven` publication containing the implementation JAR and metadata.
+- `helloReportPluginMarkerMaven` publication for ID `dev.example.hello-report`.
+- Marker dependency pointing to the main plugin artifact.
+- File-based repository under `plugin/build/local-repo/`.
+- No credentials or production network uploads; writes solely to the plugin project's build directory.
 
 ### Expected Maven coordinates
 
@@ -855,7 +855,7 @@ dev.example.build:internal-greeting-plugin:1.0.0
 dev.example.hello-report:dev.example.hello-report.gradle.plugin:1.0.0
 ~~~
 
-**Hai tọa độ khác nhau và cả hai đều quan trọng.** Nếu chỉ thấy main JAR mà marker POM thiếu, consumer `plugins { id("dev.example.hello-report") version "1.0.0" }` có thể fail plugin resolution.
+**The two coordinates are distinct and both matter.** If only the main JAR exists while the marker POM is missing, consumer `plugins { id("dev.example.hello-report") version "1.0.0" }` can fail plugin resolution.
 
 ### 14.1. Consumer `consumer/settings.gradle.kts`
 
@@ -875,7 +875,7 @@ pluginManagement {
 rootProject.name = "hello-consumer"
 ~~~
 
-**`pluginManagement` phải ở Settings**, không phải `repositories { mavenCentral() }` trong consumer build script. Repository dùng để resolve **plugin marker** khác repository dùng để resolve application dependencies. Nếu file repository chưa được publish, consumer không thể lấy ID/version từ đó.
+**`pluginManagement` must be in Settings**, not `repositories { mavenCentral() }` in the consumer build script. The repository used to resolve **plugin markers** is separate from the repository used to resolve application dependencies. If the file repository has not been published yet, the consumer cannot resolve the ID/version from it.
 
 ### 14.2. Consumer `consumer/build.gradle.kts`
 
@@ -891,19 +891,19 @@ greeting {
 }
 ~~~
 
-`base` tạo lifecycle `clean` để thực hành restore cache. Trong plugin implementation không áp Base/Java plugin vì chính task không cần chúng.
+`base` provides the `clean` lifecycle task to practice cache restoration. The plugin implementation itself does not apply `base` or `java` because the task does not need them.
 
-### 14.3. Dùng Wrapper của plugin build để chạy consumer
+### 14.3. Using the plugin build's Wrapper to run the consumer
 
-Từ `internal-plugin-lab/consumer/`, Unix/macOS:
+From `internal-plugin-lab/consumer/`, Unix/macOS:
 
 ~~~bash
 ../plugin/gradlew -p . generateGreeting --console=plain
 
-# Đọc file được task tạo.
+# Read the file generated by the task.
 cat build/generated/greeting.txt
 
-# Xem task registration và thuộc group documentation.
+# Inspect task registration and documentation group membership.
 ../plugin/gradlew -p . tasks --all
 ~~~
 
@@ -915,17 +915,17 @@ Get-Content build/generated/greeting.txt
 ..\plugin\gradlew.bat -p . tasks --all
 ~~~
 
-Expected contents file:
+Expected file contents:
 
 ~~~text
 Xin chào, Ada!
 ~~~
 
-Gradle task console có thể kết thúc `BUILD SUCCESSFUL` sau đó; không được khẳng định `cat` sẽ in thông tin Gradle. Nếu plugin project và consumer ở hai repository trên hai máy khác, mỗi project nên có **Wrapper riêng**; dùng wrapper sibling ở đây chỉ để lab không cần tạo Wrapper thứ hai.
+The Gradle task console may end with `BUILD SUCCESSFUL` afterward; do not claim `cat` prints Gradle output. If the plugin project and consumer live in separate repositories on different machines, each project should have **its own Wrapper**; reusing the sibling wrapper here is only so the lab does not need to generate a second Wrapper.
 
-### 14.4. Thay configuration và chứng minh task invalidation
+### 14.4. Changing configuration and proving task invalidation
 
-Đổi `recipient.set("Ada")` thành `recipient.set("Linh")` trong consumer build:
+Change `recipient.set("Ada")` to `recipient.set("Linh")` in the consumer build:
 
 ~~~kotlin
 greeting {
@@ -934,19 +934,19 @@ greeting {
 }
 ~~~
 
-Chạy lại `generateGreeting`. Kết quả file phải là:
+Re-run `generateGreeting`. The file content must be:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Vì `recipient` là `@Input` của task, Gradle phải xử lý output tương ứng input mới — có thể execute action hoặc dùng một cache entry đã lưu đúng input mới, **không** giữ stale `Ada` report.
+Because `recipient` is an `@Input` of the task, Gradle must produce the output matching the new input — either executing the action or restoring a cache entry stored for the new input, **never** retaining the stale `Ada` report.
 
-## 15. Một lựa chọn khác: dùng included build thay vì Maven staging
+## 15. Another Option: Using an Included Build Instead of Maven Staging
 
-Nếu plugin chỉ phục vụ một monorepo, có thể dùng composite build thay vì xuất bản vào repository trước.
+If a plugin serves only a single monorepo, you can use a composite build instead of publishing to a repository first.
 
-Ví dụ structure:
+Example structure:
 
 ~~~text
 monorepo/
@@ -958,7 +958,7 @@ monorepo/
     └── src/main/java/... (plugin classes)
 ~~~
 
-`monorepo/settings.gradle.kts` có phần:
+`monorepo/settings.gradle.kts` includes:
 
 ~~~kotlin
 pluginManagement {
@@ -972,7 +972,7 @@ pluginManagement {
 rootProject.name = "monorepo"
 ~~~
 
-`monorepo/build-logic/build.gradle.kts` có thể dùng `java-gradle-plugin` và `gradlePlugin.plugins` tương tự plugin lab (đổi project name/group/version tùy muốn). Root/subproject `build.gradle.kts` áp plugin:
+`monorepo/build-logic/build.gradle.kts` can use `java-gradle-plugin` and `gradlePlugin.plugins` similarly to the plugin lab (adjusting project name/group/version as desired). Root/subproject `build.gradle.kts` applies the plugin:
 
 ~~~kotlin
 plugins {
@@ -980,32 +980,32 @@ plugins {
 }
 ~~~
 
-Ở composite/included plugin build, Gradle tự tìm plugin implementation từ included build, thường **không cần khai báo version** cho plugin local này. Không cần publish marker ra Maven repo để test nội bộ monorepo.
+In a composite/included plugin build, Gradle resolves the plugin implementation directly from the included build and usually **does not need a version** for this local plugin. There is no need to publish markers to a Maven repo to test within the monorepo.
 
-**Đừng nhầm `includeBuild("build-logic")` với `include("build-logic")`**. Included build là một Gradle build riêng, còn `include` tạo subproject dùng chung Settings. Cấu hình `pluginManagement.includeBuild` phải được đặt sớm khi muốn resolve plugin bằng `plugins` DSL.
+**Do not confuse `includeBuild("build-logic")` with `include("build-logic")`**. An included build is a separate Gradle build, whereas `include` creates a subproject sharing the same Settings. `pluginManagement.includeBuild` must be placed early when resolving plugins via the `plugins` DSL.
 
-Khi tổ chức có nhiều repositories độc lập, binary plugin publish vào private Maven repository thường phù hợp hơn vì có version pinning và hỗ trợ rollback.
+When an organization has many independent repositories, publishing a binary plugin to a private Maven repository is usually preferable because it provides version pinning and rollback support.
 
-## 16. Định hướng thiết kế API extension và task khi plugin lớn lên
+## 16. Extension and Task API Design Guidelines as the Plugin Grows
 
-Lab có hai string properties, nhưng plugin nội bộ thực có thể cần:
+The lab has two string properties, but real internal plugins may need:
 
-| Nhu cầu | Gradle Provider type | Annotation ở task phù hợp |
+| Need | Gradle Provider type | Appropriate task annotation |
 | --- | --- | --- |
-| Chuỗi, boolean, số | `Property<T>` | `@Input`. |
-| Danh sách/map giá trị | `ListProperty<T>`/`MapProperty<K,V>` | `@Input` nếu là serializable values. |
-| File đầu vào | `RegularFileProperty` | `@InputFile` và `@PathSensitive`. |
-| Thư mục đầu vào | `DirectoryProperty`/`ConfigurableFileCollection` | `@InputDirectory`/`@InputFiles`. |
-| File output | `RegularFileProperty` | `@OutputFile`. |
-| Thư mục output | `DirectoryProperty` | `@OutputDirectory`. |
-| Compile/runtime classpath | `ConfigurableFileCollection` | `@Classpath`, hoặc `@CompileClasspath` theo semantics. |
-| Nested structured config | Managed type + `@Nested` getters | Gradle fingerprint nested annotated properties. |
-| Secret không ảnh hưởng output | Provider/env/service injection với policy phù hợp | Không tự đưa secret vào artifact/cache; xem xét không cache task có external side effect. |
-| Untracked execution metadata | API chuyên biệt khi thực sự không track được | Không gắn `@CacheableTask` mù. |
+| Strings, booleans, numbers | `Property<T>` | `@Input`. |
+| Lists/maps of values | `ListProperty<T>`/`MapProperty<K,V>` | `@Input` if values are serializable. |
+| Input file | `RegularFileProperty` | `@InputFile` and `@PathSensitive`. |
+| Input directory | `DirectoryProperty`/`ConfigurableFileCollection` | `@InputDirectory`/`@InputFiles`. |
+| Output file | `RegularFileProperty` | `@OutputFile`. |
+| Output directory | `DirectoryProperty` | `@OutputDirectory`. |
+| Compile/runtime classpath | `ConfigurableFileCollection` | `@Classpath`, or `@CompileClasspath` per semantics. |
+| Nested structured config | Managed type + `@Nested` getters | Gradle fingerprints nested annotated properties. |
+| Secret not affecting output | Provider/env/service injection with proper policy | Never put secrets in artifacts/cache; consider not caching tasks with external side effects. |
+| Untracked execution metadata | Specialized APIs when truly untrackable | Do not blindly attach `@CacheableTask`. |
 
-### Khi thêm input file
+### When adding an input file
 
-Ví dụ đoạn code **minh họa trong một task type**:
+Illustrative code **snippet inside a task type**:
 
 ~~~java
 @InputFile
@@ -1013,47 +1013,47 @@ Ví dụ đoạn code **minh họa trong một task type**:
 public abstract RegularFileProperty getTemplateFile();
 ~~~
 
-Cần imports `org.gradle.api.tasks.InputFile`, `PathSensitive`, `PathSensitivity` và `org.gradle.api.file.RegularFileProperty`. Task action phải thực sự đọc template file và dùng nó trong output, còn plugin/app consumer phải cấp default/required value. **Đây không phải file Java hoàn chỉnh**, chỉ thêm getter vào task có sẵn.
+Requires imports `org.gradle.api.tasks.InputFile`, `PathSensitive`, `PathSensitivity`, and `org.gradle.api.file.RegularFileProperty`. The task action must actually read the template file and use it in the output, and the plugin/consumer app must provide a default or required value. **This is not a complete Java file**, just an additional getter on an existing task.
 
-`PathSensitivity.RELATIVE` giúp không đưa absolute checkout path vào cache key khi relative file name/path có ngữ nghĩa. Không chuyển sang `PathSensitivity.NONE` bừa bãi nếu generator phụ thuộc path/name. Với classpath inputs hãy dùng `@Classpath` thay vì fingerprint mọi absolute JAR path như file thường.
+`PathSensitivity.RELATIVE` prevents embedding the absolute checkout path into the cache key when the relative file name/path is meaningful. Do not switch to `PathSensitivity.NONE` carelessly if the generator depends on path/name. For classpath inputs, use `@Classpath` instead of fingerprinting every absolute JAR path like a plain file.
 
-### Convention cho output directory
+### Conventions for output directories
 
-Nếu task sinh nhiều files, dùng `@OutputDirectory DirectoryProperty` thay vì một `@OutputFile`; bảo đảm chỉ một task sở hữu directory cụ thể, không để hai tasks ghi đè `build/generated/` cùng lúc.
+If a task generates multiple files, use `@OutputDirectory DirectoryProperty` instead of a single `@OutputFile`; ensure only one task owns a given directory so two tasks do not overwrite `build/generated/` simultaneously.
 
-### Tách plugin capabilities và defaults
+### Separating plugin capabilities and defaults
 
-- Plugin có thể đăng ký task/types mà không apply Java plugin khi không cần.
-- Nếu task chỉ có ý nghĩa khi `java` plugin xuất hiện, dùng `project.getPluginManager().withPlugin("java", applied -> { ... })` để react theo thời điểm apply.
-- Tránh `afterEvaluate`, global mutable statics, eager `tasks.all { ... }` và `task.get()` không cần thiết; chúng làm configuration chậm và khó tương thích Configuration Cache.
-- Nếu muốn áp default conventions cho nhiều modules, giữ cấu hình overrideable và document property names.
-- Đừng lấy `System.getenv(...)` trực tiếp trong `@TaskAction` mà bỏ qua `@Input` tracking; hãy đưa Provider của biến môi trường vào task property ở configuration.
+- A plugin can register tasks/types without applying the Java plugin when unnecessary.
+- If a task only makes sense when the `java` plugin is present, use `project.getPluginManager().withPlugin("java", applied -> { ... })` to react upon plugin application.
+- Avoid `afterEvaluate`, global mutable statics, eager `tasks.all { ... }`, and unnecessary `task.get()`; they slow configuration and break Configuration Cache compatibility.
+- To apply default conventions across modules, keep configuration overridable and document property names.
+- Never call `System.getenv(...)` directly inside `@TaskAction` bypassing `@Input` tracking; wire an environment-variable Provider into a task property during configuration.
 
-## 17. Những lỗi TestKit phổ biến và cách xử lý
+## 17. Common TestKit Errors and How to Fix Them
 
-| Lỗi/triệu chứng | Nguyên nhân thường gặp | Bước điều tra |
+| Error/symptom | Common cause | Troubleshooting steps |
 | --- | --- | --- |
-| `Plugin [id: 'dev.example.hello-report'] was not found` trong TestKit | Plugin ID sai, metadata injection thiếu, fixture dùng `apply` kiểu khác. | Kiểm tra `gradlePlugin.plugins.id`, `implementationClass`, `withPluginClasspath()` và `pluginUnderTestMetadata`. |
-| `InvalidPluginMetadataException` | `plugin-under-test-metadata.properties` không có trên test runtime classpath. | Dùng `java-gradle-plugin`, đúng test source set/task, không xóa metadata task. |
-| `NoClassDefFoundError` khi apply | Thiếu dependency/Gradle API version không tương thích. | `dependencies`, main/test runtime classpath, Gradle version matrix. |
-| `Cannot create instance of abstract type` | Managed extension/task không có đúng property getter, constructor service injection sai. | So Gradle managed types docs; dùng abstract getters và `ObjectFactory` đúng. |
-| `validatePlugins` cảnh báo missing annotation | Getter chưa được đánh dấu input/output/internal hoặc dùng annotation sai. | Đánh dấu đúng `@Input`/`@OutputFile`/`@Nested`, không blanket `@Internal`. |
-| `TaskOutcome.SUCCESS` test đầu tiên không ổn định | Shared cache đã warm hoặc output fixture không sạch. | `@TempDir` mới, `--no-build-cache`; tránh assert log exact. |
-| Test `secondRunIsUpToDate` báo SUCCESS | Input/output/task implementation thay đổi giữa hai runs hoặc output bị xóa/sửa. | Giữ fixture/runner args ổn định, debug `--info`. |
-| Test báo `FROM_CACHE` dù kỳ vọng `SUCCESS` | Build Cache bật và có cache entry. | Tắt Build Cache cho test outcome deterministic. |
-| Extension override không đổi report | Plugin gọi `extension.getX().get()` sớm hoặc task không map Provider. | Dùng `task.getX().set(extension.getX())`. |
-| Task chạy ở configuration | File IO đặt trong `Plugin.apply`/task registration block. | Chuyển IO vào `@TaskAction`. |
-| Task không cacheable | Không có `@CacheableTask` hoặc output/input validation fail. | `validatePlugins`, `--info`, inspect output ownership. |
-| Configuration Cache fails | Task action dùng `Project`, captured state hoặc unsupported APIs. | Đọc configuration cache report, dùng task properties/Provider. |
-| Unit test pass nhưng consumer fail | Plugin marker thiếu, repository sai hoặc phiên bản không được publish. | Test local Maven publishing và độc lập consumer Plugin DSL. |
-| `generateGreeting` task không xuất hiện | Plugin chưa apply ở project mục tiêu hoặc ID khác. | `./gradlew :module:tasks --all`, kiểm tra `plugins` block. |
-| `greeting { }` unresolved reference ở Kotlin DSL | Plugin apply bằng legacy `apply(plugin = ...)` khiến accessor không được sinh đúng, hoặc plugin chưa resolve. | Dùng Plugin DSL `plugins { id(...) }`; nếu legacy apply, dùng `extensions.configure<GreetingExtension>` với import/classpath. |
-| `publish...ToLocalStagingRepository` không tồn tại | Thiếu `maven-publish` hoặc repository/publication names khác. | `./gradlew tasks --all`, kiểm tra `gradlePlugin` và Maven Publish. |
-| Plugin marker có nhưng implementation JAR thiếu | Publication main sai/không được tạo. | Kiểm tra `pluginMaven`, `publishAllPublications...`, Maven dependency marker POM. |
-| Consumer resolve được nhưng task file sai | Input defaults, encoding hoặc custom report path khác. | Inspect actual file, TestKit behavior assertions, Gradle task inputs. |
-| Local tests chạy mà CI không | JDK/Gradle/OS dependency, network, Gradle User Home. | Pin Wrapper/JDK, test compatibility, avoid machine-specific paths. |
+| `Plugin [id: 'dev.example.hello-report'] was not found` in TestKit | Wrong plugin ID, missing metadata injection, fixture using another `apply` form. | Check `gradlePlugin.plugins.id`, `implementationClass`, `withPluginClasspath()`, and `pluginUnderTestMetadata`. |
+| `InvalidPluginMetadataException` | `plugin-under-test-metadata.properties` missing from test runtime classpath. | Use `java-gradle-plugin`, proper test source set/task, do not delete metadata task. |
+| `NoClassDefFoundError` on apply | Missing dependency / incompatible Gradle API version. | `dependencies`, main/test runtime classpath, Gradle version matrix. |
+| `Cannot create instance of abstract type` | Managed extension/task lacks proper property getter or wrong constructor service injection. | Check Gradle managed types docs; use abstract getters and `ObjectFactory` properly. |
+| `validatePlugins` warns of missing annotation | Getter not marked input/output/internal or wrong annotation used. | Annotate `@Input`/`@OutputFile`/`@Nested` properly, do not blanket `@Internal`. |
+| First test `TaskOutcome.SUCCESS` unstable | Shared cache already warm or dirty output fixture. | Fresh `@TempDir`, `--no-build-cache`; avoid asserting exact logs. |
+| `secondRunIsUpToDate` reports `SUCCESS` | Input/output/task implementation changed between runs or output deleted/modified. | Keep fixture/runner args stable, debug with `--info`. |
+| Test reports `FROM_CACHE` when expecting `SUCCESS` | Build Cache enabled with an existing cache entry. | Disable Build Cache for deterministic outcome tests. |
+| Extension override does not change report | Plugin called `extension.getX().get()` early or task didn't map Provider. | Use `task.getX().set(extension.getX())`. |
+| Task runs during configuration | File I/O placed in `Plugin.apply`/task registration block. | Move I/O into `@TaskAction`. |
+| Task is not cacheable | Missing `@CacheableTask` or input/output validation failure. | `validatePlugins`, `--info`, inspect output ownership. |
+| Configuration Cache fails | Task action accesses `Project`, captures state, or uses unsupported APIs. | Read configuration cache report, use task properties/Providers. |
+| Unit tests pass but consumer fails | Missing plugin marker, wrong repository, or version not published. | Test local Maven publishing and independent consumer Plugin DSL. |
+| `generateGreeting` task does not appear | Plugin not applied to target project or wrong ID. | `./gradlew :module:tasks --all`, check `plugins` block. |
+| `greeting { }` unresolved reference in Kotlin DSL | Applied with legacy `apply(plugin = ...)` skipping generated accessors, or plugin unresolved. | Use Plugin DSL `plugins { id(...) }`; if legacy apply, use `extensions.configure<GreetingExtension>` with imports/classpath. |
+| `publish...ToLocalStagingRepository` missing | Missing `maven-publish` or different repository/publication names. | `./gradlew tasks --all`, check `gradlePlugin` and Maven Publish. |
+| Plugin marker exists but implementation JAR missing | Main publication broken/not created. | Check `pluginMaven`, `publishAllPublications...`, Maven dependency in marker POM. |
+| Consumer resolves but task file is wrong | Different input defaults, encoding, or custom report path. | Inspect actual file, TestKit behavior assertions, Gradle task inputs. |
+| Local tests run but CI fails | JDK/Gradle/OS dependency, network, Gradle User Home. | Pin Wrapper/JDK, test compatibility, avoid machine-specific paths. |
 
-**Cách gỡ lỗi có hệ thống:**
+**Systematic debugging commands:**
 
 ~~~bash
 ./gradlew test --stacktrace --info
@@ -1063,28 +1063,28 @@ Nếu task sinh nhiều files, dùng `@OutputDirectory DirectoryProperty` thay v
 ./gradlew dependencies --configuration testRuntimeClasspath
 ~~~
 
-Những lệnh trên chạy trong **plugin project**. `pluginDescriptors`/`pluginUnderTestMetadata` chỉ sinh metadata, không thay thế TestKit functional tests.
+These commands run inside the **plugin project**. `pluginDescriptors`/`pluginUnderTestMetadata` only generate metadata; they do not replace TestKit functional tests.
 
-## 18. TestKit, plugin publishing và release pipeline
+## 18. TestKit, Plugin Publishing, and Release Pipeline
 
-Một plugin nội bộ trở thành **build-time dependency chạy mã** trong consumer builds. Phát hành plugin có thể tác động toàn bộ CI/CD của tổ chức, nên phải kiểm soát:
+An internal plugin becomes a **build-time dependency executing code** inside consumer builds. Releasing a plugin can impact the entire organization's CI/CD, so controls are essential:
 
-1. Plugin ID dùng namespace reverse-domain do tổ chức sở hữu; tránh ID trùng core/external plugins.
-2. Version cố định, có SemVer/compatibility policy; không overwrite cùng version bằng JAR khác bytes.
-3. Thử tests unit, TestKit functional, `validatePlugins` và local Maven consumer.
-4. Kiểm tra Gradle compatibility matrix/Java runtime compatibility.
-5. Pin Gradle Wrapper/JDK và versions JUnit/third-party plugin dependencies.
-6. Chạy tests với `--configuration-cache` nếu quảng bá hỗ trợ.
-7. Chạy cache correctness tests cho những tasks có `@CacheableTask`.
-8. Chỉ publish từ protected tag/branch CI job, không cấp release credentials cho PR.
-9. Cấu hình repository authentication bằng typed credentials/Gradle Providers hoặc short-lived tokens; không commit passwords.
-10. Tách local staging và production Maven repository, kiểm tra plugin marker/main artifacts.
-11. Consumer project nên pin plugin version; thử upgrade trên canary trước rollout rộng.
-12. Lưu changelog, deprecation policy, compatibility notes và rollback command.
-13. Theo dõi plugin resolution errors và Gradle deprecations sau release.
-14. Dùng dependency verification và review Gradle build logic/plugin JAR như một phần software supply chain.
+1. Plugin ID uses an organization-owned reverse-domain namespace; avoid collisions with core/external plugins.
+2. Fixed version with a SemVer/compatibility policy; never overwrite the same version with different JAR bytes.
+3. Run unit tests, TestKit functional tests, `validatePlugins`, and a local Maven consumer.
+4. Check the Gradle compatibility matrix / Java runtime compatibility.
+5. Pin the Gradle Wrapper/JDK and versions of JUnit/third-party plugin dependencies.
+6. Run tests with `--configuration-cache` if compatibility is advertised.
+7. Run cache correctness tests for tasks annotated with `@CacheableTask`.
+8. Publish only from protected tag/branch CI jobs; never give release credentials to PRs.
+9. Configure repository authentication via typed credentials/Gradle Providers or short-lived tokens; never commit passwords.
+10. Separate local staging and production Maven repositories; check plugin marker and main artifacts.
+11. Consumer projects should pin plugin versions; test upgrades on a canary before wide rollout.
+12. Maintain changelogs, deprecation policies, compatibility notes, and rollback commands.
+13. Monitor plugin resolution errors and Gradle deprecations post-release.
+14. Use dependency verification and treat Gradle build logic/plugin JARs as part of the software supply chain.
 
-### CI mẫu: chỉ kiểm tra trên PR
+### Sample CI: verification only on PRs
 
 ~~~yaml
 name: Internal Gradle plugin CI
@@ -1128,123 +1128,123 @@ jobs:
           if-no-files-found: ignore
 ~~~
 
-**Giải thích:** workflow này chỉ chạy verification và local staging; **không publish production**, không có Maven token. Production release nên là workflow/job riêng chỉ chạy trên protected tags và approvals, có repository URL/credential policy, checksum/provenance và immutable version enforcement. Runner release không nên dùng chung Gradle User Home/caches với untrusted PR.
+**Explanation:** this workflow only runs verification and local staging; it **does not publish to production** and has no Maven tokens. Production release should be a separate workflow/job running only on protected tags with approvals, repository URL/credential policies, checksums/provenance, and immutable version enforcement. Release runners should not share Gradle User Home/caches with untrusted PRs.
 
-Với plugin published Maven, task `publishAllPublicationsToLocalStagingRepository` dùng đúng local repository; khi thêm remote repository, tránh gọi aggregate `publish` trong PR vì có thể chạm nhiều endpoints.
+With Maven-published plugins, `publishAllPublicationsToLocalStagingRepository` targets the right local repository; once a remote repository is added, avoid invoking aggregate `publish` in PRs since it may touch multiple endpoints.
 
-## 19. So sánh API thiết kế tốt và phản ví dụ
+## 19. Comparing Good API Design vs Anti-Patterns
 
-| Chỗ cần quyết định | Cách nên làm | Phản ví dụ |
+| Decision point | Recommended approach | Anti-pattern |
 | --- | --- | --- |
-| Đăng ký task | `tasks.register(...)`. | `tasks.create(...)` khởi tạo eager. |
-| Defaults | `Property.convention(...)`. | `Property.set(...)` quá sớm làm khó override. |
-| Map extension→task | `task.getX().set(extension.getX())`. | `task.getX().set(extension.getX().get())` lúc configuration. |
-| File output | `layout.buildDirectory.file(...)`. | Hard-coded absolute `/tmp/...` hay source tree. |
-| Work timing | `@TaskAction`. | Files.writeString trong `apply`. |
-| Input declaration | `@Input`/`@InputFile`/... đầy đủ. | Input đọc ngầm từ env/mạng/clock. |
-| Caching | `@CacheableTask` khi deterministic. | Cache task deploy/email/publish có side effects. |
-| Test logic | JUnit unit tests. | Chỉ println rồi đọc log thủ công. |
-| Test plugin contract | TestKit `GradleRunner`. | Chỉ khởi tạo Plugin class bằng `new` rồi cho rằng Gradle DSL hoạt động. |
-| Test plugin resolution | Publish marker+main và independent consumer. | Chỉ chạy TestKit injected plugin classpath. |
-| Test CC | Hai invocation cùng task graph với `--configuration-cache`. | Một lần store rồi kết luận reuse pass. |
-| Plugin release | Protected job + version pinning. | Untrusted PR push shared plugin repository. |
+| Task registration | `tasks.register(...)`. | `tasks.create(...)` eager creation. |
+| Defaults | `Property.convention(...)`. | Early `Property.set(...)` making overrides difficult. |
+| Extension→task mapping | `task.getX().set(extension.getX())`. | `task.getX().set(extension.getX().get())` at configuration time. |
+| File output | `layout.buildDirectory.file(...)`. | Hard-coded absolute `/tmp/...` or source tree paths. |
+| Work timing | `@TaskAction`. | `Files.writeString` inside `apply`. |
+| Input declaration | Complete `@Input`/`@InputFile`/... | Hidden reads from env/network/clock. |
+| Caching | `@CacheableTask` when deterministic. | Caching deploy/email/publish tasks with side effects. |
+| Logic testing | JUnit unit tests. | Only `println` and reading logs manually. |
+| Plugin contract testing | TestKit `GradleRunner`. | Instantiating Plugin class with `new` and assuming Gradle DSL works. |
+| Plugin resolution testing | Publish marker+main and independent consumer. | Running only TestKit injected plugin classpath. |
+| CC testing | Two invocations with identical task graph and `--configuration-cache`. | One store run and assuming reuse passes. |
+| Plugin release | Protected job + version pinning. | Untrusted PR pushing to shared plugin repository. |
 
-### Ba loại test không thể thay nhau
+### Three irreplaceable test levels
 
-**Unit test:** `GreetingTextTest` chứng minh định dạng string và validation.
+**Unit tests:** `GreetingTextTest` prove string formatting and validation.
 
-**Functional TestKit:** `HelloReportPluginFunctionalTest` chứng minh Gradle dùng plugin ID, extension, task action, outputs/outcomes.
+**Functional TestKit:** `HelloReportPluginFunctionalTest` prove Gradle resolves the plugin ID, extension, task action, and outputs/outcomes.
 
-**Published-consumer test:** `consumer` chứng minh main JAR + marker POM cùng repository được resolve bằng Plugin DSL như repository khác thực sự dùng.
+**Published-consumer tests:** `consumer` proves the main JAR + marker POM and repository resolve via Plugin DSL just as another real repository consumes it.
 
-Một hệ thống production nên có cả ba, và bổ sung compatibility matrix cho Gradle/JDK versions được hỗ trợ.
+A production system should have all three, plus a compatibility matrix across supported Gradle/JDK versions.
 
-## 20. Checklist tự kiểm tra trước khi phát hành plugin
+## 20. Pre-Release Plugin Self-Check Checklist
 
-- [ ] Plugin ID thuộc namespace nội bộ, không trùng.
-- [ ] `implementationClass` đúng package/class và JAR descriptor tồn tại.
-- [ ] Có extension managed properties với defaults phù hợp.
-- [ ] Consumer override properties mà không cần truy cập internals.
-- [ ] Plugin `apply` chỉ configure/register, không chạy IO.
-- [ ] Tasks đăng ký lazy bằng `TaskProvider`.
-- [ ] Task inputs/outputs được annotation đầy đủ.
-- [ ] `@CacheableTask` chỉ dùng khi task deterministic/relocatable.
-- [ ] Output path thuộc build directory và không overlap với tasks khác.
-- [ ] Unit tests kiểm tra logic thuần.
-- [ ] TestKit fixture tạm có `settings.gradle.kts`/`build.gradle.kts`.
-- [ ] TestKit dùng `withPluginClasspath()` đúng conventions.
-- [ ] Functional tests kiểm tra default, override, up-to-date và invalid input.
-- [ ] `validatePlugins` không báo property annotation issues.
-- [ ] TestKit classpath metadata được tạo tự động.
-- [ ] Test Configuration Cache store/reuse nếu quảng bá tương thích.
-- [ ] Test Build Cache restore sau clean và đúng output bytes.
-- [ ] Main Maven plugin artifact được publish vào local staging.
-- [ ] Plugin marker publication được publish cùng main.
-- [ ] Independent consumer resolve và apply ID/version được.
-- [ ] `Gradle Wrapper` và JDK 17 được pin/validated.
-- [ ] Plugin source và transitive dependencies được review bảo mật.
-- [ ] CI PR không có credentials publish production.
-- [ ] SemVer/deprecation/rollback policy rõ ràng.
-- [ ] Không dùng `mavenLocal()` làm bằng chứng duy nhất cho remote consumer.
-- [ ] Release artifact immutable và có provenance/signature nếu policy yêu cầu.
+- [ ] Plugin ID belongs to an internal namespace with no collisions.
+- [ ] `implementationClass` matches package/class and the JAR descriptor exists.
+- [ ] Extension has managed properties with sensible defaults.
+- [ ] Consumers can override properties without accessing internals.
+- [ ] Plugin `apply` only configures/registers, performing no I/O.
+- [ ] Tasks are registered lazily with `TaskProvider`.
+- [ ] Task inputs/outputs are fully annotated.
+- [ ] `@CacheableTask` is used only when the task is deterministic/relocatable.
+- [ ] Output path is under the build directory and does not overlap with other tasks.
+- [ ] Unit tests cover pure logic.
+- [ ] Temporary TestKit fixture contains `settings.gradle.kts`/`build.gradle.kts`.
+- [ ] TestKit uses `withPluginClasspath()` following conventions.
+- [ ] Functional tests check defaults, overrides, up-to-date, and invalid inputs.
+- [ ] `validatePlugins` reports no property annotation issues.
+- [ ] TestKit classpath metadata is generated automatically.
+- [ ] Configuration Cache store/reuse tested if compatibility is advertised.
+- [ ] Build Cache restore tested after clean with matching output bytes.
+- [ ] Main Maven plugin artifact published to local staging.
+- [ ] Plugin marker publication published alongside main.
+- [ ] Independent consumer resolves and applies ID/version.
+- [ ] `Gradle Wrapper` and JDK 17 are pinned/validated.
+- [ ] Plugin source and transitive dependencies reviewed for security.
+- [ ] PR CI has no production publishing credentials.
+- [ ] SemVer/deprecation/rollback policy is clear.
+- [ ] `mavenLocal()` is not relied upon as sole proof for remote consumers.
+- [ ] Release artifacts are immutable and have provenance/signatures if required by policy.
 
-## 21. Bài tập mở rộng và câu hỏi tự kiểm tra
+## 21. Extended Exercises and Self-Check Questions
 
-**Bài tập A — Thêm tham số output file:** đưa `RegularFileProperty getOutputFile()` vào extension, cho default từ `layout.buildDirectory.file(...)`, map tới task output property. Kiểm tra TestKit khi consumer đổi output path. Không hard-code absolute paths.
+**Exercise A — Add an output file parameter:** add `RegularFileProperty getOutputFile()` to the extension, default it from `layout.buildDirectory.file(...)`, and map it to the task output property. Test with TestKit when the consumer changes the output path. Do not hardcode absolute paths.
 
-**Bài tập B — Thêm template input file:** đưa `RegularFileProperty getTemplateFile()` vào task với `@InputFile`/`@PathSensitive(RELATIVE)`, khai báo nguồn input trong extension/consumer, assert nội dung output đổi khi template đổi. Test relocate checkout path nhưng giữ relative path.
+**Exercise B — Add a template input file:** add `RegularFileProperty getTemplateFile()` to the task with `@InputFile`/`@PathSensitive(RELATIVE)`, declare the input source on the extension/consumer, and assert output contents change when the template changes. Test relocating the checkout path while preserving the relative path.
 
-**Bài tập C — Config Cache:** thêm TestKit test gọi `--configuration-cache` hai lần và kiểm tra `Reusing configuration cache.`. Tìm và sửa một ví dụ intentionally dùng `getProject()` từ task action để hiểu report.
+**Exercise C — Config Cache:** add a TestKit test invoking `--configuration-cache` twice and checking for `Reusing configuration cache.`. Intentionally introduce and then fix a `getProject()` call from the task action to inspect the report.
 
-**Bài tập D — Plugin version 1.1:** thêm property optional có default an toàn, giữ compatible DSL. Tạo local staging v1.1.0 và consumer canary pin version mới; so JAR/marker, không overwrite 1.0.0.
+**Exercise D — Plugin version 1.1:** add an optional property with a safe default, preserving compatible DSL. Stage v1.1.0 locally and test a canary consumer pinning the new version; inspect JAR/marker without overwriting 1.0.0.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Khi nào nên dùng binary plugin thay vì task trong `build.gradle.kts`?
-2. `Plugin<Project>` và `Plugin<Settings>` có cùng target không?
-3. Sự khác nhau giữa plugin ID, declaration name, task name và Maven coordinates?
-4. `java-gradle-plugin` tự làm những gì cho API/descriptor/TestKit?
-5. Vì sao `maven-publish` cần kết hợp để có plugin marker publication?
-6. `GreetingExtension` là một managed abstract type bằng cách nào?
-7. `Property.convention(...)` khác `Property.set(...)` ra sao?
-8. Vì sao không gọi `extension.getRecipient().get()` sớm trong `apply`?
-9. `tasks.register(...)` khác `tasks.create(...)` như thế nào?
-10. Tại sao `@Input` đặt ở task chứ không chỉ extension?
-11. `@OutputFile` giúp Gradle thực hiện những tối ưu nào?
-12. `@CacheableTask` có bảo đảm mọi task được `FROM-CACHE` không?
-13. Vì sao task có side effects trên network không nên output-cache tùy tiện?
-14. `UP-TO-DATE` có đồng nghĩa `FROM-CACHE` không?
-15. `GradleRunner.withPluginClasspath()` lấy metadata từ đâu?
-16. Vì sao TestKit fixture dùng `plugins { id(...) }` trong bài?
-17. `GradleRunner.buildAndFail()` dùng khi nào?
-18. `TaskOutcome.SUCCESS` và `UP_TO_DATE` khác nhau ở lần chạy thứ hai?
-19. TestKit có kiểm tra được publication marker từ một Maven repository chưa?
-20. Vì sao cần independent consumer test?
-21. `pluginManagement.repositories` khác `repositories` của application project thế nào?
-22. Plugin marker POM dùng coordinate có cấu trúc gì?
-23. Gradle Configuration Cache khác task output Build Cache ở điểm nào?
-24. Với Java class dùng Gradle APIs, vì sao không chỉ chạy `javac` mà thiếu classpath?
-25. `@PathSensitive(RELATIVE)` phù hợp với loại input nào?
-26. Vì sao output directory bị overlap là rủi ro caching?
-27. Nếu `validatePlugins` báo missing annotation, có nên gắn `@Internal` cho hết không?
-28. Khi nâng plugin version, cần kiểm tra Gradle/JDK compatibility và consumer ở đâu?
-29. Nếu một plugin version được dùng bởi hàng chục CI pipelines, vì sao release credentials phải được bảo vệ?
-30. Ba cấp kiểm thử unit, TestKit và published-consumer có vai trò riêng gì?
+1. When should you use a binary plugin instead of a task in `build.gradle.kts`?
+2. Do `Plugin<Project>` and `Plugin<Settings>` share the same target?
+3. What is the difference between plugin ID, declaration name, task name, and Maven coordinates?
+4. What does `java-gradle-plugin` do automatically for API, descriptors, and TestKit?
+5. Why is `maven-publish` required alongside it to produce plugin marker publications?
+6. How is `GreetingExtension` a managed abstract type?
+7. How does `Property.convention(...)` differ from `Property.set(...)`?
+8. Why shouldn't `extension.getRecipient().get()` be called eagerly inside `apply`?
+9. How does `tasks.register(...)` differ from `tasks.create(...)`?
+10. Why is `@Input` placed on the task rather than only on the extension?
+11. Which optimizations does `@OutputFile` enable Gradle to perform?
+12. Does `@CacheableTask` guarantee every task becomes `FROM-CACHE`?
+13. Why shouldn't a task with network side effects be output-cached arbitrarily?
+14. Does `UP-TO-DATE` mean the same thing as `FROM-CACHE`?
+15. Where does `GradleRunner.withPluginClasspath()` get its metadata?
+16. Why does the TestKit fixture use `plugins { id(...) }` in this lesson?
+17. When is `GradleRunner.buildAndFail()` used?
+18. How do `TaskOutcome.SUCCESS` and `UP_TO_DATE` differ on the second run?
+19. Can TestKit verify publication markers from a Maven repository on its own?
+20. Why is an independent consumer test needed?
+21. How does `pluginManagement.repositories` differ from an application project's `repositories`?
+22. What coordinate structure does a plugin marker POM use?
+23. How does Gradle Configuration Cache differ from task output Build Cache?
+24. For a Java class using Gradle APIs, why can't you just run `javac` without a classpath?
+25. Which kind of input suits `@PathSensitive(RELATIVE)`?
+26. Why are overlapping output directories a caching risk?
+27. If `validatePlugins` reports missing annotations, should you put `@Internal` on everything?
+28. When bumping a plugin version, where should Gradle/JDK compatibility and consumers be checked?
+29. If a plugin version is used by dozens of CI pipelines, why must release credentials be protected?
+30. What distinct roles do the three test levels (unit, TestKit, and published-consumer) serve?
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
-- [Gradle — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `Plugin<Project>`, extension, custom tasks, lazy mapping và conventions.
-- [Gradle — Implementation Options for Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): script/plugin buildSrc/included build/binary plugins.
-- [Gradle — Java Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin`, `pluginDescriptors`, `pluginUnderTestMetadata`, `validatePlugins`, main/marker Maven publication.
-- [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner`, `withPluginClasspath()`, build fixture, Gradle version matrix.
-- [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): unit vs functional tests, source set layouts và TestKit.
+- [Gradle — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `Plugin<Project>`, extensions, custom tasks, lazy mapping, and conventions.
+- [Gradle — Implementation Options for Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): script/buildSrc/included build/binary plugins.
+- [Gradle — Java Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin`, `pluginDescriptors`, `pluginUnderTestMetadata`, `validatePlugins`, main/marker Maven publications.
+- [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner`, `withPluginClasspath()`, build fixtures, Gradle version matrix.
+- [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): unit vs functional tests, source set layouts, and TestKit.
 - [Gradle — Best Practices for Testing](https://docs.gradle.org/current/userguide/best_practices_testing.html): custom plugin functional tests.
-- [Gradle — Preparing to Publish Plugins](https://docs.gradle.org/current/userguide/preparing_to_publish.html): local staging Maven repository và independent consumer.
-- [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): publication tasks và repository models.
+- [Gradle — Preparing to Publish Plugins](https://docs.gradle.org/current/userguide/preparing_to_publish.html): local staging Maven repository and independent consumer.
+- [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): publication tasks and repository models.
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): `@CacheableTask`, output caching, correctness.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): annotated task inputs/outputs và up-to-date.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse và task action restrictions.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): annotated task inputs/outputs and up-to-date checks.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse and task action restrictions.
 - [Gradle — Creating and Registering Tasks](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): lazy task registration/Provider graph.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property`, `Provider`, conventions và lazy task values.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild` cho local plugin resolution.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): controlled Gradle version và distribution verification.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property`, `Provider`, conventions, and lazy task values.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild` for local plugin resolution.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): controlled Gradle version and distribution verification.

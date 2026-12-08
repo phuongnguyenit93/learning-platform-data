@@ -1,90 +1,90 @@
-# Thuật toán là gì và quan hệ với bài toán, chương trình, dữ liệu
+# What Is an Algorithm and How Does It Relate to Problems, Programs, and Data?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể: (1) phân biệt **bài toán**, **một trường hợp đầu vào**, **thuật toán**, **chương trình** và **dữ liệu**; (2) mô tả bài toán bằng đầu vào, ràng buộc và đầu ra mong muốn; (3) chuyển một ý tưởng giải thành các bước rõ ràng rồi triển khai bằng Java; (4) giải thích vì sao cách tổ chức dữ liệu ảnh hưởng đến lựa chọn và hiệu năng thuật toán; (5) bước đầu kiểm tra tính đúng, tính dừng và chi phí của thuật toán.
+After this lesson, you will be able to: (1) distinguish between a **problem**, a **problem instance**, an **algorithm**, a **program**, and **data**; (2) describe a problem in terms of its input, constraints, and desired output; (3) turn a solution idea into clear steps and implement them in Java; (4) explain why how data is organized affects algorithm choice and performance; (5) perform an initial check of an algorithm's correctness, termination, and cost.
 
-## 1. Năm khái niệm liên hệ với nhau
+## 1. Five Interrelated Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ với việc tìm số lớn nhất |
+| Concept | Question Answered | Example: Finding the Largest Number |
 | --- | --- | --- |
-| **Bài toán (problem)** | Ta cần giải quyết điều gì, với đầu vào hợp lệ nào và kết quả phải thỏa điều kiện gì? | Cho dãy có ít nhất một số nguyên; trả về giá trị lớn nhất trong dãy. |
-| **Trường hợp bài toán (problem instance)** | Lần giải cụ thể nhận dữ liệu nào? | Dãy `[4, 9, 2, 9]`. |
-| **Thuật toán (algorithm)** | Quy trình hữu hạn, đủ rõ để biến đầu vào hợp lệ thành kết quả đúng là gì? | Giữ giá trị lớn nhất đã thấy, duyệt các phần tử còn lại và cập nhật nếu gặp số lớn hơn. |
-| **Chương trình (program)** | Quy trình đó được biểu diễn và thực thi bằng công cụ nào? | Phương thức `max(int[])` viết bằng Java và được JVM thực thi. |
-| **Dữ liệu (data)** | Những giá trị và cách biểu diễn nào được dùng làm đầu vào, trạng thái trung gian và đầu ra? | Mảng `int[]` đầu vào, biến `best` và giá trị nguyên trả về. |
+| **Problem** | What do we need to solve, for which valid inputs, and what conditions must the result satisfy? | Given a sequence containing at least one integer, return the largest value in the sequence. |
+| **Problem instance** | What concrete data does a specific execution receive? | The sequence `[4, 9, 2, 9]`. |
+| **Algorithm** | What finite, sufficiently clear procedure transforms valid inputs into the correct result? | Track the largest value seen so far, iterate through the remaining elements, and update when a larger number is encountered. |
+| **Program** | By what tool is that procedure expressed and executed? | The `max(int[])` method written in Java and executed by the JVM. |
+| **Data** | What values and representations are used as input, intermediate state, and output? | The input `int[]` array, the `best` variable, and the returned integer value. |
 
-Mối quan hệ điển hình:
+Typical relationship:
 
 ```text
-BÀI TOÁN (đặc tả đầu vào + kết quả cần đạt)
-      ↓ lựa chọn cách giải
-THUẬT TOÁN (các bước xử lý + lý do đúng)
-      ↓ triển khai bằng ngôn ngữ và cấu trúc dữ liệu
-CHƯƠNG TRÌNH (mã nguồn, thư viện, môi trường thực thi)
-      ↓ chạy trên một trường hợp dữ liệu
-ĐẦU RA + HÀNH VI THỰC TẾ
-      ↓ đối chiếu với đặc tả
-KẾT QUẢ ĐÚNG / SAI, TỐC ĐỘ, BỘ NHỚ
+PROBLEM (input specification + required result)
+      ↓ choose a solution approach
+ALGORITHM (processing steps + reasoning for correctness)
+      ↓ implement using a language and data structures
+PROGRAM (source code, libraries, execution environment)
+      ↓ run on a data instance
+OUTPUT + ACTUAL BEHAVIOR
+      ↓ compare against specification
+CORRECT / INCORRECT RESULT, SPEED, MEMORY
 ```
 
-Một **bài toán** có thể có nhiều thuật toán khác nhau; một **thuật toán** có thể được cài bằng nhiều ngôn ngữ và nhiều chương trình; một **chương trình** có thể chạy trên vô số trường hợp dữ liệu. Vì vậy, “thuật toán” không đồng nghĩa với “đoạn code”, còn một lần chạy có đầu ra đúng chưa chứng minh chương trình đúng với mọi đầu vào hợp lệ.
+A **problem** can have many different algorithms; an **algorithm** can be implemented in many languages and many programs; a **program** can run on countless data instances. Therefore, "algorithm" is not synonymous with "code snippet," and a single run producing the right output does not prove that a program is correct for all valid inputs.
 
-## 2. Bài toán phải được đặc tả trước khi giải
+## 2. A Problem Must Be Specified Before Solving It
 
-Hãy viết đủ ba thành phần:
+Write out all three components:
 
-1. **Đầu vào:** nhận gì, kiểu dữ liệu gì, kích thước hoặc miền giá trị nào?
-2. **Tiền điều kiện/ràng buộc:** trường hợp nào được phép; dữ liệu đã sắp xếp chưa; có thể rỗng, trùng, âm, `null` không?
-3. **Đầu ra/hậu điều kiện:** chính xác kết quả nào được coi là đúng; khi có nhiều kết quả hợp lệ thì chấp nhận kết quả nào?
+1. **Input:** What does it receive, what data types, and what sizes or value ranges?
+2. **Preconditions/constraints:** Which cases are allowed; is the data already sorted; can it be empty, contain duplicates, negative numbers, or be `null`?
+3. **Output/postconditions:** Which exact result is considered correct; when multiple valid results exist, which one is accepted?
 
-Ví dụ đặc tả bài toán `MAX`:
+Example specification for the `MAX` problem:
 
-- **Input:** dãy `A` gồm `n ≥ 1` phần tử nguyên.
-- **Output:** một số nguyên `m` thuộc `A` sao cho mọi phần tử `x` trong `A` đều thỏa `x ≤ m`.
-- **Trường hợp:** `A = [4, 9, 2, 9]` thì `m = 9`; `A = [-8, -3, -10]` thì `m = -3`.
-- **Ngoài phạm vi input:** dãy rỗng. Ta phải xác định cách xử lý rõ ràng trong giao diện chương trình (ví dụ ném ngoại lệ), không tự ý trả về `0`.
+- **Input:** a sequence `A` of `n ≥ 1` integer elements.
+- **Output:** an integer `m` belonging to `A` such that every element `x` in `A` satisfies `x ≤ m`.
+- **Instances:** if `A = [4, 9, 2, 9]`, then `m = 9`; if `A = [-8, -3, -10]`, then `m = -3`.
+- **Out of input scope:** an empty sequence. We must define how the program interface handles it explicitly (for example, throwing an exception), rather than arbitrarily returning `0`.
 
-Điểm dễ nhầm: “tìm **giá trị** lớn nhất” khác “tìm **vị trí** của phần tử lớn nhất”. Với `[4, 9, 2, 9]`, giá trị lớn nhất duy nhất là `9` nhưng có hai vị trí cùng đạt cực đại (chỉ số `1` và `3` nếu đếm từ 0). Nếu đầu ra là chỉ số, đặc tả còn phải cho biết lấy vị trí đầu tiên, cuối cùng hay bất kỳ vị trí nào. Thay đổi đặc tả tức là thay đổi bài toán cần giải.
+Common point of confusion: "finding the largest **value**" differs from "finding the **position** of the largest element." For `[4, 9, 2, 9]`, the unique largest value is `9`, but there are two positions that achieve the maximum (indices `1` and `3` if 0-based). If the output is an index, the specification must also state whether to take the first position, the last position, or any position. Changing the specification means changing the problem to be solved.
 
-Thuật toán chỉ được đánh giá “đúng” khi đối chiếu với **đặc tả đã thống nhất**, không dựa trên cảm giác rằng kết quả “có vẻ hợp lý”.
+An algorithm is evaluated as "correct" only against the **agreed specification**, not based on a gut feeling that the result "looks reasonable."
 
-## 3. Thuật toán có những đặc điểm gì?
+## 3. What Characteristics Does an Algorithm Have?
 
-Một thuật toán được mô tả ở mức độc lập với ngôn ngữ lập trình bằng lời, sơ đồ hoặc giả mã. Một mô tả hữu ích cần có:
+An algorithm is described at a level independent of any programming language using prose, diagrams, or pseudocode. A useful description needs:
 
-- **Bước rõ ràng và thực hiện được:** mỗi thao tác có ý nghĩa xác định và có thể hoàn thành trong mô hình tính toán đang dùng.
-- **Đầu vào, đầu ra được xác định:** biết dữ liệu nào cần thiết và điều kiện kết quả đúng.
-- **Tính dừng đối với đầu vào hợp lệ:** quy trình phải kết thúc sau hữu hạn bước (đối với thuật toán thông thường được yêu cầu cho bài toán này).
-- **Tính đúng:** khi dừng, kết quả thỏa hậu điều kiện của bài toán với mọi đầu vào hợp lệ.
-- **Tính tổng quát:** mô tả giải cả một lớp trường hợp đầu vào, không chỉ một ví dụ được viết sẵn.
+- **Clear and executable steps:** each operation has a well-defined meaning and can be completed within the computational model being used.
+- **Well-defined inputs and outputs:** it is clear what data is required and what conditions define a correct result.
+- **Termination on valid inputs:** the procedure must finish after a finite number of steps (for standard algorithms required for this problem).
+- **Correctness:** upon termination, the result satisfies the problem's postconditions for all valid inputs.
+- **Generality:** the description solves an entire class of input instances, not just a single hardcoded example.
 
-Một số thuật toán có yếu tố ngẫu nhiên hoặc cho phép nhiều đường thực thi; vì vậy **không nên coi tính xác định theo nghĩa “luôn cùng một chuỗi bước” là điều bắt buộc của mọi thuật toán**. Điều thiết yếu là phải phát biểu được quy tắc thực hiện và tiêu chí đúng thích hợp.
+Some algorithms involve randomness or allow multiple execution paths; therefore, **determinism in the sense of "always following the exact same sequence of steps" should not be treated as mandatory for every algorithm**. What is essential is being able to state the execution rules and the appropriate correctness criteria.
 
-Giả mã cho `MAX`:
+Pseudocode for `MAX`:
 
 ```text
 MAX(A):
-    yêu cầu: A có ít nhất 1 phần tử
+    require: A has at least 1 element
     best ← A[0]
-    với i từ 1 đến độ_dài(A) - 1:
-        nếu A[i] > best:
+    for i from 1 to length(A) - 1:
+        if A[i] > best:
             best ← A[i]
-    trả về best
+    return best
 ```
 
-Chữ `best` chỉ là trạng thái tạm. Nó không phải đáp án ngay từ đầu; nó trở thành đáp án sau khi đã xử lý toàn bộ dãy. Các phép gán, so sánh và duyệt chính là những thao tác thuật toán yêu cầu từ cách biểu diễn dữ liệu.
+The variable `best` is only intermediate state. It is not the answer from the start; it becomes the answer after the entire sequence has been processed. Assignments, comparisons, and traversal are precisely the operations the algorithm requires from the data representation.
 
-## 4. Từ thuật toán thành chương trình Java 17+
+## 4. From Algorithm to a Java 17+ Program
 
-Dưới đây là một **chương trình hoàn chỉnh**, có thể biên dịch độc lập. Tên tệp bắt buộc là `AlgorithmDemo.java` vì lớp công khai có tên `AlgorithmDemo`.
+Below is a **complete program** that can be compiled standalone. The file name must be `AlgorithmDemo.java` because the public class is named `AlgorithmDemo`.
 
 ```java
 public class AlgorithmDemo {
     public static int max(int[] values) {
         if (values == null || values.length == 0) {
             throw new IllegalArgumentException(
-                    "Mang phai co it nhat mot phan tu");
+                    "Array must have at least one element");
         }
 
         int best = values[0];
@@ -98,118 +98,118 @@ public class AlgorithmDemo {
 
     public static void main(String[] args) {
         int[] numbers = {4, 9, 2, 9};
-        System.out.println("Gia tri lon nhat: " + max(numbers));
+        System.out.println("Maximum value: " + max(numbers));
         System.out.println(
-                "Tat ca am: " + max(new int[]{-8, -3, -10}));
+                "All negative: " + max(new int[]{-8, -3, -10}));
     }
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac AlgorithmDemo.java
 java AlgorithmDemo
 ```
 
-Đầu ra chuẩn chính xác:
+Exact standard output:
 
 ```text
-Gia tri lon nhat: 9
-Tat ca am: -3
+Maximum value: 9
+All negative: -3
 ```
 
-Giải thích sự tương ứng:
+Mapping between algorithm and code:
 
-| Ý tưởng thuật toán | Cấu trúc chương trình |
+| Algorithmic Idea | Program Construct |
 | --- | --- |
-| Dãy đầu vào | Tham số `int[] values` |
-| Tiền điều kiện có ít nhất một phần tử | Kiểm tra `null`/rỗng và ném `IllegalArgumentException` |
-| Giá trị tốt nhất đã thấy | Biến cục bộ `int best` |
-| Duyệt các phần tử chưa xét | Vòng lặp `for` với chỉ số `i` |
-| Thay kết quả tạm khi thấy số lớn hơn | Câu lệnh `if` và phép gán |
-| Đầu ra | `return best` |
+| Input sequence | Parameter `int[] values` |
+| Precondition of having at least one element | Checking for `null`/empty and throwing `IllegalArgumentException` |
+| Best value seen so far | Local variable `int best` |
+| Traversing unexamined elements | `for` loop with index `i` |
+| Updating the provisional result when a larger number is seen | `if` statement and assignment |
+| Output | `return best` |
 
-Lựa chọn **ném ngoại lệ** cho `null`/rỗng là hành vi của giao diện chương trình khi bị gọi ngoài tiền điều kiện đã nêu; có thể thiết kế API khác, nhưng phải ghi rõ hợp đồng. Thuật toán này không cộng hoặc nhân các số nguyên nên không có nguy cơ tràn số do phép tính tổng/tích; mọi giá trị `int`, kể cả số âm, đều so sánh được. Khởi tạo `best = 0` là lỗi vì sẽ trả kết quả sai khi tất cả phần tử âm.
+Choosing to **throw an exception** for `null`/empty is the behavior of the program's interface when called outside the stated preconditions; a different API could be designed, but the contract must be clearly documented. This algorithm does not add or multiply integers, so there is no risk of arithmetic overflow from sums/products; all `int` values, including negative numbers, can be compared directly. Initializing `best = 0` is a bug because it returns the wrong result when all elements are negative.
 
-## 5. Vì sao thuật toán trên đúng và dừng?
+## 5. Why Is the Algorithm Above Correct and Terminating?
 
-Ta dùng **bất biến vòng lặp** để lý giải tính đúng, thay vì chỉ thử vài ví dụ:
+We use a **loop invariant** to reason about correctness, rather than just testing a few examples:
 
-- **Khởi tạo:** trước lần lặp đầu tiên, `best = A[0]` là giá trị lớn nhất của phần tử đã xét duy nhất.
-- **Duy trì:** giả sử sau khi xét các phần tử từ `A[0]` đến `A[i-1]`, `best` là giá trị lớn nhất trong đoạn đó. Khi xét `A[i]`, nếu `A[i] > best` ta gán `best = A[i]`; nếu không thì giữ nguyên. Trong cả hai trường hợp, `best` lại là giá trị lớn nhất của các phần tử đã xét.
-- **Kết thúc:** khi vòng lặp kết thúc, toàn bộ `n` phần tử đều đã được xét; theo bất biến, `best` là giá trị lớn nhất toàn dãy, đúng với hậu điều kiện.
+- **Initialization:** before the first iteration, `best = A[0]` is the largest value of the sole examined element.
+- **Maintenance:** suppose that after examining elements `A[0]` through `A[i-1]`, `best` is the largest value in that segment. When examining `A[i]`, if `A[i] > best`, we set `best = A[i]`; otherwise we keep it unchanged. In both cases, `best` is again the largest value among the examined elements.
+- **Termination:** when the loop terminates, all `n` elements have been examined; by the invariant, `best` is the largest value in the entire sequence, matching the postcondition.
 
-Vòng lặp bắt đầu từ `i = 1`, tăng mỗi lần một đơn vị và dừng khi `i = n`; do `n` hữu hạn, nó thực hiện đúng `n - 1` lượt. Trường hợp `n = 1` không vào vòng lặp và trả chính phần tử duy nhất. Tính dừng và tính đúng là hai câu hỏi riêng: một chương trình có thể dừng nhanh nhưng trả sai, hoặc thao tác đúng ở một số bước nhưng không bao giờ kết thúc.
+The loop starts at `i = 1`, increments by one each iteration, and stops when `i = n`; because `n` is finite, it performs exactly `n - 1` iterations. The case `n = 1` does not enter the loop and returns the single element directly. Termination and correctness are two separate questions: a program can terminate quickly yet return the wrong answer, or execute valid steps yet never finish.
 
-## 6. Dữ liệu ảnh hưởng đến thuật toán như thế nào?
+## 6. How Does Data Affect an Algorithm?
 
-**Dữ liệu là đối tượng được xử lý, nhưng cách biểu diễn dữ liệu cũng quyết định các thao tác thuận tiện và chi phí thực hiện.**
+**Data is the subject being processed, but how data is represented also determines which operations are convenient and how costly they are.**
 
-- **Giá trị:** phần tử âm, trùng nhau, kích thước lớn hoặc dữ liệu rỗng tạo ra các trường hợp cần xử lý cụ thể.
-- **Kiểu và biểu diễn:** `int`, `long`, chuỗi, đối tượng hay số thực có miền giá trị và quy tắc so sánh khác nhau. Chẳng hạn số thực `NaN` không tuân theo so sánh thứ tự thông thường, nên không thể mặc nhiên áp dụng hợp đồng bài toán số nguyên cho mọi kiểu.
-- **Cấu trúc dữ liệu:** mảng cho truy cập theo chỉ số thường có chi phí `O(1)`; với danh sách liên kết, việc tìm phần tử ở một chỉ số bất kỳ thường phải đi qua các nút. Một ý tưởng thuật toán có thể có chi phí khác hẳn khi thay cấu trúc dữ liệu.
-- **Trạng thái trung gian:** biến `best` lưu đủ thông tin để giải bài toán tìm cực đại mà không phải tạo bản sao cả dãy.
-- **Ràng buộc dữ liệu:** nếu biết trước dãy đã sắp xếp, ta có thể khai thác điều kiện đó; nếu dữ liệu không thỏa, thuật toán dựa trên điều kiện ấy có thể sai.
+- **Values:** negative elements, duplicates, large sizes, or empty data create specific cases that must be handled.
+- **Types and representations:** `int`, `long`, strings, objects, or floating-point numbers have different value ranges and comparison rules. For example, floating-point `NaN` does not follow standard ordering comparisons, so an integer problem contract cannot be blindly applied to every type.
+- **Data structures:** an array typically provides `O(1)` indexed access; with a linked list, finding an element at an arbitrary index usually requires traversing nodes. The same algorithmic idea can have completely different costs when the data structure changes.
+- **Intermediate state:** the variable `best` stores enough information to solve the maximum-finding problem without making a copy of the entire sequence.
+- **Data constraints:** if we know in advance that the sequence is sorted, we can exploit that condition; if the data does not satisfy it, an algorithm relying on that condition may fail.
 
-Ví dụ bài toán **tìm một giá trị `x` trong mảng** (đầu ra là một vị trí chứa `x` hoặc `-1` nếu không thấy):
+Example: the problem of **finding a value `x` in an array** (outputting an index containing `x`, or `-1` if not found):
 
-| Cách giải | Điều kiện chính | Chi phí tìm một lần | Đánh đổi |
+| Approach | Key Condition | Single-Lookup Cost | Trade-off |
 | --- | --- | --- | --- |
-| Duyệt tuần tự | Mảng không cần sắp xếp | `O(n)` trong trường hợp xấu nhất | Đơn giản, không cần chuẩn bị dữ liệu |
-| Tìm kiếm nhị phân | Mảng **đã sắp xếp** theo cùng thứ tự so sánh và có truy cập chỉ số hiệu quả | `O(log n)` trong trường hợp xấu nhất | Không thể dùng trực tiếp trên mảng chưa sắp xếp |
-| Tạo chỉ mục băm | Xây thêm cấu trúc tra cứu và xác định cách xử lý khóa trùng | Trung bình thường kỳ vọng gần `O(1)` mỗi truy vấn, tùy giả định về băm | Tốn thời gian xây chỉ mục và bộ nhớ phụ; tình huống xấu có thể chậm |
+| Sequential scan | Array does not need to be sorted | `O(n)` worst case | Simple, no data preparation required |
+| Binary search | Array is **sorted** in the same comparison order with efficient indexed access | `O(log n)` worst case | Cannot be used directly on an unsorted array |
+| Hash index | Build an auxiliary lookup structure and define duplicate-key handling | Typically near `O(1)` expected per query, depending on hashing assumptions | Costs time to build the index and extra memory; worst case can be slow |
 
-Nếu chỉ tìm một lần trên mảng chưa sắp xếp, chi phí **sắp xếp trước** (ví dụ `O(n log n)` với một thuật toán sắp xếp phù hợp) có thể lớn hơn duyệt tuần tự `O(n)`. Nhưng khi cần rất nhiều truy vấn trên cùng một tập dữ liệu, chi phí chuẩn bị có thể được bù lại. Với yêu cầu “tìm chỉ số trong mảng gốc”, việc sắp xếp còn làm thay đổi vị trí: chương trình phải bảo toàn chỉ số gốc hoặc điều chỉnh đặc tả.
+If we only search once in an unsorted array, the cost of **sorting first** (for example `O(n log n)` with a suitable sorting algorithm) can exceed a sequential `O(n)` scan. However, when many queries are needed on the same dataset, the preparation cost can pay off. If the requirement is "find the index in the original array," sorting also changes element positions: the program must preserve original indices or adjust the specification.
 
-Điều này cho thấy **đầu vào, giả định, tần suất sử dụng và dạng đầu ra** quyết định nên chọn thuật toán nào. Không thể tuyên bố một thuật toán “tốt nhất” mà bỏ qua bối cảnh bài toán.
+This shows that **inputs, assumptions, usage frequency, and output format** determine which algorithm to choose. One cannot declare an algorithm "the best" while ignoring the problem context.
 
-## 7. Đánh giá thuật toán và đánh giá chương trình
+## 7. Evaluating the Algorithm vs. Evaluating the Program
 
-Tính đúng là điều kiện đầu tiên; tiếp theo mới xem chi phí tài nguyên.
+Correctness comes first; only then do we look at resource costs.
 
-Với thuật toán `MAX` và mảng `n` phần tử:
+For the `MAX` algorithm on an array of `n` elements:
 
-- Có đúng `n - 1` lần so sánh `A[i] > best` khi `n ≥ 1`.
-- **Thời gian:** `O(n)` vì số thao tác tỉ lệ tuyến tính với `n`; để tìm cực đại trong dãy bất kỳ bằng mô hình so sánh, phải xem xét mọi phần tử.
-- **Bộ nhớ phụ:** `O(1)` vì chỉ cần `best` và `i`, không tính bộ nhớ lưu mảng đầu vào.
-- **Thời gian chạy thực đo:** còn phụ thuộc kích thước dữ liệu, JVM, phần cứng, JIT và môi trường; ký hiệu `O(n)` mô tả tốc độ tăng theo `n`, không phải số mili giây chính xác.
+- There are exactly `n - 1` comparisons `A[i] > best` when `n ≥ 1`.
+- **Time:** `O(n)` because the number of operations scales linearly with `n`; to find the maximum in an arbitrary sequence in the comparison model, every element must be inspected.
+- **Auxiliary space:** `O(1)` because only `best` and `i` are needed, excluding the memory storing the input array.
+- **Measured runtime:** also depends on data size, JVM, hardware, JIT, and environment; `O(n)` notation describes the growth rate with `n`, not an exact millisecond count.
 
-Hai chương trình khác nhau có thể cài **cùng một thuật toán** và cùng độ phức tạp tiệm cận nhưng tốc độ thực đo khác nhau do cách lưu dữ liệu, cấp phát, thư viện hoặc tối ưu hóa. Ngược lại, hai chương trình cùng giải một bài toán có thể dùng **hai thuật toán khác nhau** với độ phức tạp khác nhau. Khi thử hiệu năng, cần kiểm tra kết quả đúng, dùng dữ liệu đại diện, nêu rõ kích thước và đo trên môi trường so sánh được.
+Two different programs can implement **the same algorithm** with the same asymptotic complexity yet have different measured speeds due to data layout, allocation, libraries, or optimizations. Conversely, two programs solving the same problem can use **two different algorithms** with different complexities. When benchmarking, verify correctness, use representative data, state sizes clearly, and measure in a comparable environment.
 
-Đừng lẫn lộn: `O(n)` không có nghĩa là luôn nhanh hơn `O(n log n)` với mọi `n` và mọi máy; nó chỉ cho biết đặc điểm tăng trưởng tiệm cận trong điều kiện phân tích tương ứng.
+Do not confuse them: `O(n)` does not mean always faster than `O(n log n)` for every `n` and every machine; it only describes asymptotic growth characteristics under the corresponding analysis model.
 
-## 8. Quy trình chọn và hiện thực một thuật toán
+## 8. Process for Choosing and Implementing an Algorithm
 
-1. **Diễn đạt bài toán:** viết input, output, tiền/hậu điều kiện; làm rõ rỗng, trùng, âm, thứ tự và cách tính chỉ số.
-2. **Đặt ví dụ kiểm tra:** có trường hợp thông thường, biên và phản ví dụ đối với ý tưởng sai.
-3. **Đề xuất thuật toán:** viết các bước độc lập với ngôn ngữ; liệt kê giả định như “mảng đã sắp xếp”.
-4. **Giải thích tính đúng và tính dừng:** dùng bất biến, lập luận phân hoạch, quy nạp hoặc cách khác phù hợp.
-5. **Chọn cách lưu dữ liệu:** cân nhắc thao tác cần thực hiện, giới hạn bộ nhớ, chi phí truy cập và chuyển đổi.
-6. **Cài thành chương trình:** xác định kiểu dữ liệu, API, kiểm tra input, lỗi và kết quả trả về.
-7. **Kiểm thử và đo:** so kết quả với đặc tả trên dữ liệu đại diện; sau đó đánh giá thời gian/bộ nhớ và cải tiến nếu cần.
+1. **State the problem:** write input, output, preconditions/postconditions; clarify empty cases, duplicates, negatives, ordering, and indexing conventions.
+2. **Create test examples:** include typical cases, edge cases, and counterexamples against flawed ideas.
+3. **Propose an algorithm:** write language-independent steps; list assumptions such as "the array is sorted."
+4. **Explain correctness and termination:** use invariants, partition arguments, induction, or other suitable reasoning.
+5. **Choose the data representation:** weigh required operations, memory limits, access costs, and conversion costs.
+6. **Implement as a program:** define data types, API, input validation, error handling, and return values.
+7. **Test and measure:** compare outputs against the specification on representative data; then evaluate time/memory and optimize if needed.
 
-Bốn lỗi tư duy phổ biến:
+Four common misconceptions:
 
-- **“Có code chạy được tức là có thuật toán đúng.”** Biên dịch thành công chỉ nói mã hợp lệ; tính đúng phụ thuộc đặc tả và mọi đầu vào hợp lệ.
-- **“Ví dụ chạy đúng chứng minh được bài toán.”** Một vài ca thử không thay thế chứng minh/lập luận; test giúp phát hiện lỗi và tăng độ tin cậy triển khai.
-- **“Đổi cấu trúc dữ liệu không ảnh hưởng cách giải.”** Một thuật toán dựa trên truy cập ngẫu nhiên có thể không còn hiệu quả khi dùng cấu trúc chỉ truy cập tuần tự.
-- **“Độ phức tạp quyết định toàn bộ.”** Cần xét cả điều kiện đầu vào, tính đúng, chi phí tiền xử lý, bộ nhớ và yêu cầu hệ thống thực tế.
+- **"Working code means a correct algorithm."** Successful compilation only means valid syntax; correctness depends on the specification and all valid inputs.
+- **"Passing examples proves the solution."** A few test cases do not replace a proof/argument; tests help uncover bugs and increase implementation confidence.
+- **"Changing the data structure does not affect the solution approach."** An algorithm relying on random access may lose efficiency when used with a sequential-access structure.
+- **"Complexity decides everything."** You must also consider input conditions, correctness, preprocessing cost, memory, and real system requirements.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Với `A = [-8, -3, -10]`, chương trình `max` trả về gì? Vì sao khởi tạo `best = 0` sai?
+**Question 1.** For `A = [-8, -3, -10]`, what does `max` return? Why is initializing `best = 0` wrong?
 
-**Câu 2.** Bài toán “trả **giá trị** lớn nhất” và “trả **vị trí đầu tiên** của giá trị lớn nhất” có cùng hậu điều kiện không? Xét `[4, 9, 2, 9]`.
+**Question 2.** Do the problems "return the largest **value**" and "return the **first position** of the largest value" have the same postcondition? Consider `[4, 9, 2, 9]`.
 
-**Câu 3.** Mảng `[8, 1, 5]` chưa sắp xếp. Có thể áp dụng trực tiếp tìm kiếm nhị phân thông thường không?
+**Question 3.** The array `[8, 1, 5]` is unsorted. Can standard binary search be applied directly?
 
-**Câu 4.** Hai phương thức Java và Python cùng duyệt tuyến tính để tìm cực đại có nhất thiết là hai thuật toán khác nhau không?
+**Question 4.** Are a Java method and a Python function that both scan linearly to find the maximum necessarily two different algorithms?
 
-**Câu 5.** Một chương trình tìm cực đại có thể vừa đúng vừa dùng bộ nhớ phụ `O(1)` không? Chỉ ra dữ liệu nào vẫn cần được lưu ở bên ngoài bộ nhớ phụ.
+**Question 5.** Can a maximum-finding program be both correct and use `O(1)` auxiliary memory? Point out which data still needs to be stored outside auxiliary memory.
 
-**Đáp án gợi ý:** (1) `-3`; khởi tạo bằng `0` sai khi tất cả phần tử đều âm. (2) Không: kết quả tương ứng là `9` và chỉ số `1` (đếm từ 0). (3) Không, vì giả định đã sắp xếp bị vi phạm. (4) Không; chúng có thể là hai cách cài cùng thuật toán. (5) Có, như chương trình ở mục 4; mảng đầu vào vẫn chiếm bộ nhớ của dữ liệu đầu vào nhưng không được tính vào bộ nhớ **phụ** của thuật toán.
+**Suggested Answers:** (1) `-3`; initializing to `0` fails when all elements are negative. (2) No: the respective results are `9` and index `1` (0-based). (3) No, because the sorted assumption is violated. (4) No; they can be two implementations of the same algorithm. (5) Yes, like the program in section 4; the input array still occupies memory as input data, but it is not counted in the algorithm's **auxiliary** memory.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bài toán** xác định điều phải đạt; **thuật toán** mô tả các bước đạt điều đó; **chương trình** hiện thực thuật toán để máy chạy; **dữ liệu** vừa là đối tượng xử lý vừa ảnh hưởng đến cách giải và chi phí. Muốn đánh giá một lời giải, hãy bắt đầu từ hợp đồng đầu vào/đầu ra, chứng minh các bước đúng và dừng, rồi mới bàn về hiệu năng của cách cài cụ thể.
+The **problem** defines what must be achieved; the **algorithm** describes the steps to achieve it; the **program** implements the algorithm for a machine to run; **data** is both the object of processing and a factor shaping the approach and cost. To evaluate a solution, start from the input/output contract, prove that the steps are correct and terminate, and only then discuss the performance of a specific implementation.

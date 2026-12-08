@@ -1,44 +1,44 @@
-# Kiểm tra tính hai phía bằng tô màu — Duyệt đồ thị
+# Bipartite Graph Check via Coloring — Graph Traversal
 
-**Đồ thị hai phía (bipartite graph)** là đồ thị có thể chia tập đỉnh thành hai nhóm **A** và **B** sao cho **mọi cạnh đều nối một đỉnh thuộc A với một đỉnh thuộc B**. Không có cạnh nào nối hai đỉnh cùng nhóm. Một cách kiểm tra hiệu quả là **tô màu hai màu bằng BFS hoặc DFS**: gán cho mỗi đỉnh một trong hai màu 0 và 1, rồi yêu cầu mọi cạnh nối hai màu đối nhau.
+A **bipartite graph** is a graph whose vertices can be partitioned into two groups **A** and **B** such that **every edge connects a vertex in A to a vertex in B**. No edge connects two vertices in the same group. An efficient way to test this is **two-coloring via BFS or DFS**: assign each vertex one of two colors, 0 and 1, and require every edge to connect opposite colors.
 
-Bài toán này thuộc chủ đề **duyệt đồ thị**. Thay vì thử tất cả cách gán hai nhóm (có thể tới 2ⁿ cách), ta lan truyền màu qua cạnh theo quy tắc:
+This problem falls under **graph traversal**. Instead of trying all 2-group assignments (up to 2ⁿ ways), we propagate colors across edges using the rule:
 
-**color[v] = 1 − color[u]** khi từ u đi tới v chưa được tô màu.
+**`color[v] = 1 − color[u]`** when stepping from u to an uncolored v.
 
-Nếu gặp một cạnh **(u,v)** có hai đầu **cùng màu**, không thể giữ toàn bộ các ràng buộc và đồ thị **không hai phía**.
+If we encounter an edge **(u,v)** whose endpoints have the **same color**, all constraints cannot be satisfied simultaneously and the graph is **not bipartite**.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-- Định nghĩa đúng cho đồ thị vô hướng, kể cả **nhiều thành phần liên thông**, đỉnh cô lập, cạnh song song và khuyên tự nối.
-- Cách triển khai **BFS hai màu** và biến thể **DFS**.
-- Chứng minh tương đương giữa **tô được hai màu** và **không tồn tại chu trình lẻ**.
-- Cách trả **hai nhóm đỉnh** khi hợp lệ hoặc **một chu trình lẻ làm chứng cứ** khi không hợp lệ.
-- Code **Java 17+ chạy độc lập**, độ phức tạp, các lỗi thường gặp và bài kiểm thử với vét cạn.
+- Exact definition for undirected graphs, including **multiple connected components**, isolated vertices, parallel edges, and self-loops.
+- Implementing **two-color BFS** and the **DFS** variant.
+- Proving equivalence between **2-colorability** and **absence of odd cycles**.
+- Returning **two vertex groups** when valid, or **an odd cycle as a certificate** when invalid.
+- Standalone **Java 17+ code**, complexity, common mistakes, and brute-force cross-check tests.
 
-## 1. Định nghĩa và mô hình đầu vào
+## 1. Definition and Input Model
 
-Xét đồ thị vô hướng **G=(V,E)** gồm n đỉnh, m cạnh. Đồ thị là **hai phía** nếu tồn tại hai tập A,B thỏa:
+Consider an undirected graph **G=(V,E)** with n vertices and m edges. The graph is **bipartite** if there exist two sets A,B satisfying:
 
 1. **A∩B=∅**.
 2. **A∪B=V**.
-3. Với mọi cạnh vô hướng {u,v}∈E, có **một đầu ở A và đầu còn lại ở B**.
+3. For every undirected edge `{u,v}∈E`, **one endpoint is in A and the other is in B**.
 
-Hai tập có thể rỗng trong định nghĩa tổng quát. Ví dụ đồ thị **không có cạnh** là hai phía: có thể đặt tất cả đỉnh vào A, không đỉnh nào vào B. Đồ thị **rỗng n=0** cũng hai phía theo quy ước thông dụng.
+Sets may be empty under the general definition. For example, an **edge-less** graph is bipartite: you can put all vertices in A and none in B. An **empty graph `n=0`** is also bipartite by standard convention.
 
-Một cách tô màu tương ứng là hàm:
+A corresponding coloring is a function:
 
-**color: V → {0,1}**,
+**`color: V → {0,1}`**,
 
-với điều kiện:
+such that:
 
-**color[u] ≠ color[v]** cho mỗi cạnh {u,v}.
+**`color[u] ≠ color[v]`** for every edge `{u,v}`.
 
-Các đỉnh màu 0 tạo A; các đỉnh màu 1 tạo B. Ngược lại, từ một phân hoạch A/B có thể gán màu 0/1 ngay. Do đó **“hai phía” và “tô được hai màu đúng” là hai cách nói tương đương**.
+Color-0 vertices form A; color-1 vertices form B. Conversely, any A/B partition immediately induces a 0/1 coloring. Thus **"bipartite" and "validly 2-colorable" are equivalent**.
 
-### Ví dụ cơ bản
+### Basic Examples
 
-Đường đi 1—2—3—4—5:
+Path 1—2—3—4—5:
 
 ~~~text
 1 -- 2 -- 3 -- 4 -- 5
@@ -48,68 +48,68 @@ A = {1,3,5}
 B = {2,4}
 ~~~
 
-Đây là đồ thị hai phía.
+This is bipartite.
 
-Tam giác:
+Triangle:
 
 ~~~text
        1
       / \
      2---3
 
-1 mang màu 0.
-2 và 3 đều phải mang màu 1 vì nối với 1.
-Nhưng cạnh 2--3 nối hai đỉnh cùng màu 1.
-=> KHÔNG hai phía.
+1 gets color 0.
+2 and 3 must both get color 1 because they connect to 1.
+Yet edge 2--3 connects two vertices both colored 1.
+=> NOT bipartite.
 ~~~
 
-Điểm khác biệt không phải số đỉnh chẵn/lẻ của toàn đồ thị; yếu tố quyết định là **ràng buộc trên từng cạnh** và **các chu trình lẻ**.
+The deciding factor is not whether total vertex count is even or odd; it is **per-edge constraints** and **odd cycles**.
 
-## 2. Định lý quan trọng: đồ thị hai phía khi và chỉ khi không có chu trình lẻ
+## 2. Key Theorem: A Graph Is Bipartite If and Only If It Has No Odd Cycles
 
-Với đồ thị vô hướng, ta có định lý:
+For an undirected graph, we have the theorem:
 
-**G là đồ thị hai phía ⇔ G không chứa chu trình có số cạnh lẻ.**
+**G is bipartite ⇔ G contains no cycle with an odd number of edges.**
 
-Quy ước: trong một đồ thị có khuyên (self-loop), khuyên {u,u} là **chu trình độ dài 1** và làm đồ thị không hai phía. Trong đồ thị đơn, chu trình lẻ nhỏ nhất có 3 cạnh (tam giác).
+Convention: in a graph with self-loops, a self-loop `{u,u}` is a **cycle of length 1** and makes the graph non-bipartite. In a simple graph, the smallest odd cycle has 3 edges (a triangle).
 
-### Chiều thuận: hai phía ⇒ không có chu trình lẻ
+### Forward Direction: Bipartite ⇒ No Odd Cycles
 
-Giả sử tồn tại tô màu 0/1 hợp lệ. Trên một đường đi, mỗi lần qua một cạnh màu phải **đảo**:
+Suppose a valid 0/1 coloring exists. Along any walk, crossing an edge must **flip** the color:
 
 **0 → 1 → 0 → 1 → ...**
 
-Nếu xuất phát từ đỉnh màu 0 và đi qua một **số cạnh lẻ**, ta kết thúc ở màu 1. Nhưng một chu trình quay lại **chính đỉnh xuất phát** nên phải có cùng màu 0. Mâu thuẫn. Vậy mọi chu trình phải có **số cạnh chẵn**.
+Starting at a color-0 vertex and crossing an **odd number of edges** ends at color 1. Yet a cycle returns to the **starting vertex**, which must have color 0. Contradiction. Thus every cycle must have an **even number of edges**.
 
-Lập luận cũng áp dụng nếu xuất phát màu 1.
+The same argument applies if starting at color 1.
 
-### Chiều đảo: không có chu trình lẻ ⇒ tô được hai màu
+### Reverse Direction: No Odd Cycles ⇒ 2-Colorable
 
-Xét một thành phần liên thông. Chọn đỉnh gốc r và dùng BFS, tô đỉnh theo **chẵn/lẻ của khoảng cách ngắn nhất từ r**:
+Consider one connected component. Pick a root r and run BFS, coloring vertices by the **parity of shortest distance from r**:
 
-**color[u] = dist(r,u) mod 2**.
+**`color[u] = dist(r,u) mod 2`**.
 
-Nếu tồn tại cạnh {u,v} nối hai đỉnh cùng màu, khoảng cách từ r đến u,v có cùng tính chẵn lẻ. Từ các đường đi trong cây BFS đến u và v, bỏ phần tiền tố chung trước **tổ tiên chung gần nhất (LCA)**, rồi nối bằng cạnh {u,v}; thu được một chu trình có **số cạnh lẻ**. Điều này trái giả thiết. Vì vậy không có cạnh cùng màu và phép tô hợp lệ.
+If an edge `{u,v}` connects two vertices of the same color, distances from r to u and v have the same parity. Taking the BFS-tree paths to u and v, dropping their common prefix before their **lowest common ancestor (LCA)**, and closing with edge `{u,v}` yields a cycle with an **odd number of edges**. This contradicts the assumption. Therefore no monochromatic edge exists, and the coloring is valid.
 
-Lập luận thực hiện độc lập cho từng thành phần liên thông.
+This argument applies independently to each connected component.
 
-**Hệ quả:** khi BFS/DFS phát hiện cạnh nối hai đỉnh cùng màu, ngoài việc trả false, ta có thể **dựng chu trình lẻ** từ các đường đi cha trong cây duyệt.
+**Corollary:** whenever BFS/DFS finds an edge connecting two same-colored vertices, besides returning `false`, we can **construct an odd cycle** from parent paths in the traversal tree.
 
-## 3. BFS tô màu: ý tưởng và bất biến
+## 3. Coloring BFS: Idea and Invariants
 
-Dùng mảng **color[]**:
+Use array **`color[]`**:
 
-- **−1:** chưa được tô.
-- **0:** phía A.
-- **1:** phía B.
+- **−1:** uncolored.
+- **0:** side A.
+- **1:** side B.
 
-Ở một thành phần mới, tùy ý chọn gốc r và gán **color[r]=0**. Đưa r vào hàng đợi FIFO.
+In a new component, arbitrarily pick a root r and assign **`color[r]=0`**. Push r into the FIFO queue.
 
-Khi lấy u khỏi queue, duyệt từng đỉnh kề v:
+When popping u from the queue, inspect each neighbor v:
 
-- Nếu **color[v]=−1**, gán **color[v]=1−color[u]** rồi đưa v vào queue.
-- Nếu **color[v]=color[u]**, phát hiện mâu thuẫn, kết luận **không hai phía**.
-- Nếu **color[v]≠color[u]**, cạnh này phù hợp; không cần thay đổi màu.
+- If **`color[v]=−1`**, assign **`color[v]=1−color[u]`** and push v into the queue.
+- If **`color[v]=color[u]`**, a conflict is found: conclude **not bipartite**.
+- If **`color[v]≠color[u]`**, this edge is consistent; no color change is needed.
 
 Pseudocode:
 
@@ -136,41 +136,41 @@ for r = 1 .. n:
 return BIPARTITE
 ~~~
 
-**Vòng for bên ngoài là bắt buộc** nếu đồ thị có thể không liên thông. Chỉ BFS từ một đỉnh không bảo đảm đã xét những thành phần khác.
+**The outer `for` loop is mandatory** if the graph may be disconnected. BFS from one vertex does not check other components.
 
-### Bất biến quan trọng
+### Crucial Invariant
 
-Sau khi một đỉnh được tô, màu của nó biểu thị **parity (chẵn/lẻ)** của đường đi trong **cây BFS** từ gốc thành phần tới đỉnh đó. Khi gặp một cạnh từ u tới v chưa thăm, ta tô v với màu ngược u, bảo đảm cạnh cây BFS hợp lệ.
+Once colored, a vertex's color equals the **parity** of its path length in the **BFS tree** from the component root. When crossing an edge from u to unvisited v, coloring v opposite to u keeps the BFS tree edge valid.
 
-Nếu cạnh không thuộc cây BFS nối hai màu đối nhau thì vẫn phù hợp. Nếu nối hai màu bằng nhau, ràng buộc không thể thỏa và có thể dựng chu trình lẻ.
+Any non-tree edge connecting opposite colors remains consistent. Connecting equal colors makes the constraint unsatisfiable and yields an odd cycle.
 
-### Thời điểm đánh dấu đã thăm
+### When to Mark Visited
 
-Đặt color[v] ngay **khi đưa v vào queue**, không phải khi lấy v khỏi queue. Một đỉnh có thể có nhiều hàng xóm cùng muốn đưa nó vào; tô ngay ngăn việc đưa trùng và bảo đảm mỗi đỉnh được thêm vào queue nhiều nhất một lần.
+Set `color[v]` right **when pushing v into the queue**, not when popping v. Multiple neighbors of v may try to enqueue it; coloring immediately prevents duplicate enqueues and guarantees each vertex enters the queue at most once.
 
-## 4. Vì sao phải duyệt mọi thành phần liên thông?
+## 4. Why Must All Connected Components Be Traversed?
 
-Cho đồ thị 7 đỉnh với các cạnh:
+Consider a 7-vertex graph with edges:
 
 ~~~text
 1 -- 2 -- 3       4 -- 5       6       7
 
-Thanh phan 1: {1,2,3}
-Thanh phan 2: {4,5}
-Thanh phan 3: {6}
-Thanh phan 4: {7}
+Component 1: {1,2,3}
+Component 2: {4,5}
+Component 3: {6}
+Component 4: {7}
 ~~~
 
-BFS từ đỉnh 1 chỉ tô 1,2,3. Nếu kết luận thành công ngay, ta chưa kiểm tra các thành phần khác; một thành phần khác hoàn toàn có thể chứa tam giác.
+BFS from vertex 1 only colors 1,2,3. Concluding success immediately leaves other components unchecked; another component could easily contain a triangle.
 
-Giải pháp là quét r từ 1 đến n. Nếu r chưa tô:
+The solution is scanning r from 1 to n. If r is uncolored:
 
-1. Bắt đầu một BFS mới.
-2. Gán r màu 0.
-3. Tô mọi đỉnh trong thành phần đó.
-4. Sau khi hết queue, tiếp tục tìm thành phần chưa xử lý.
+1. Start a new BFS.
+2. Assign r color 0.
+3. Color every vertex in that component.
+4. Once the queue empties, continue searching for remaining uncolored components.
 
-Với thứ tự tăng dần trong ví dụ, một phép tô hợp lệ là:
+With ascending order in the example, one valid coloring is:
 
 ~~~text
 color[1..7] = [0,1,0,0,1,0,0]
@@ -179,19 +179,19 @@ A = [1,3,4,6,7]
 B = [2,5]
 ~~~
 
-Mỗi thành phần có thể **đổi đồng thời 0↔1** mà vẫn hợp lệ, vì không có cạnh nối các thành phần khác nhau. Bởi vậy, hai nhóm được trả ra **không nhất thiết duy nhất**.
+Each component can **simultaneously flip 0↔1** while staying valid, because no edges join distinct components. Hence the returned two groups are **not necessarily unique**.
 
-### Đỉnh cô lập
+### Isolated Vertices
 
-Đỉnh không có hàng xóm có thể nhận màu 0 hoặc 1. Mã minh họa gán 0 khi bắt đầu thành phần mới. Một đỉnh cô lập **không làm đồ thị mất tính hai phía**.
+A vertex with no neighbors can take color 0 or 1. The demo code assigns 0 when starting its component. An isolated vertex **never breaks bipartiteness**.
 
-### Lưu ý về bài toán “hai nhóm phải đều không rỗng”
+### Note on "Both Groups Must Be Non-Empty" Variants
 
-Định nghĩa hai phía chuẩn cho phép nhóm rỗng. Nếu một đề yêu cầu cả A lẫn B có ít nhất một đỉnh, cần **kiểm tra thêm điều kiện đầu ra**; đừng thay đổi định nghĩa cốt lõi một cách âm thầm. Ví dụ đồ thị một đỉnh, không cạnh là bipartite nhưng không thể chia thành **hai nhóm đều không rỗng**.
+The standard bipartite definition allows an empty group. If a problem requires both A and B to contain at least one vertex, add an **extra output check**; do not silently alter the core definition. For instance, a single-vertex edge-less graph is bipartite, yet cannot be split into **two non-empty groups**.
 
-## 5. Truy vết BFS trên chu trình chẵn và chu trình lẻ
+## 5. Tracing BFS on Even and Odd Cycles
 
-### Chu trình chẵn
+### Even Cycle
 
 ~~~text
 1 -- 2
@@ -199,19 +199,19 @@ Mỗi thành phần có thể **đổi đồng thời 0↔1** mà vẫn hợp l�
 4 -- 3
 ~~~
 
-Các cạnh: (1,2),(2,3),(3,4),(4,1).
+Edges: `(1,2),(2,3),(3,4),(4,1)`.
 
-Bắt đầu ở 1 màu 0:
+Starting at 1 with color 0:
 
-- Tô 2 và 4 màu 1.
-- Từ 2 tô 3 màu 0.
-- Từ 4 nhìn thấy 3 màu 0, đối với màu 1 của 4, nên hợp lệ.
+- Color 2 and 4 with 1.
+- From 2 color 3 with 0.
+- From 4 see 3 has color 0, opposite to 4's color 1, so valid.
 
-Kết quả:
+Result:
 
-**A={1,3}, B={2,4}**.
+**`A={1,3}, B={2,4}`**.
 
-### Chu trình lẻ 5 cạnh
+### 5-Edge Odd Cycle
 
 ~~~text
 1 -- 2 -- 3
@@ -219,23 +219,23 @@ Kết quả:
 5 -------4
 ~~~
 
-Các cạnh: (1,2),(2,3),(3,4),(4,5),(5,1).
+Edges: `(1,2),(2,3),(3,4),(4,5),(5,1)`.
 
-Bắt đầu từ 1:
+Starting from 1:
 
-- color[1]=0.
-- color[2]=color[5]=1.
-- Từ 2 tô 3 màu 0.
-- Từ 5 tô 4 màu 0.
-- Khi xét cạnh (3,4), cả hai cùng màu 0 ⇒ mâu thuẫn.
+- `color[1]=0`.
+- `color[2]=color[5]=1`.
+- From 2 color 3 with 0.
+- From 5 color 4 with 0.
+- Inspecting edge `(3,4)`, both have color 0 ⇒ conflict.
 
-Đường trong cây BFS từ 3 về 1 là 3—2—1. Đường từ 1 đến 4 là 1—5—4. Thêm cạnh 4—3 tạo:
+The BFS-tree path from 3 back to 1 is `3—2—1`. The path from 1 to 4 is `1—5—4`. Appending edge `4—3` creates:
 
-**3 → 2 → 1 → 5 → 4 → 3**,
+**`3 → 2 → 1 → 5 → 4 → 3`**,
 
-một chu trình lẻ có **5 cạnh**.
+an odd cycle of **5 edges**.
 
-### Đồ thị có chu trình lẻ trong thành phần về sau
+### Graph with an Odd Cycle in a Later Component
 
 ~~~text
 1 -- 2      3      4
@@ -243,57 +243,57 @@ một chu trình lẻ có **5 cạnh**.
                    5---6      7
 ~~~
 
-Thành phần {1,2} và các đỉnh cô lập không gây vấn đề. Nhưng tam giác {4,5,6} khiến **toàn đồ thị không bipartite**. Điều này kiểm tra trực tiếp việc quét các thành phần chưa thăm.
+Component `{1,2}` and isolated vertices cause no trouble. Yet triangle `{4,5,6}` makes the **entire graph non-bipartite**. This directly tests scanning unvisited components.
 
-## 6. Chứng cứ khi không hai phía: khôi phục một chu trình lẻ
+## 6. Certificate When Non-Bipartite: Reconstructing an Odd Cycle
 
-Đối với bài chỉ hỏi YES/NO, có thể dừng ngay khi thấy cạnh cùng màu. Tuy nhiên, trong bài cần **giải thích lý do hoặc in chứng cứ**, chỉ trả false đôi khi chưa đủ. Ta có thể dựng **một chu trình lẻ** từ thông tin BFS.
+For a YES/NO problem, stopping immediately upon seeing a monochromatic edge suffices. However, when asked to **explain why or print a witness**, returning `false` alone is insufficient. We can construct **an odd cycle** from BFS metadata.
 
-Khi phát hiện cạnh {u,v} nối hai đỉnh đã có cùng màu, lưu:
+When edge `{u,v}` connects two vertices already sharing the same color, maintain:
 
-- **parent[x]:** cha của x trong cây BFS, gốc có parent=−1.
-- **depth[x]:** số cạnh từ gốc BFS đến x.
+- **`parent[x]`:** parent of x in the BFS tree, root has `parent=−1`.
+- **`depth[x]`:** number of edges from the BFS root to x.
 
-Hai đỉnh u,v nằm trong **cùng một thành phần**, vì giữa chúng có cạnh. Các chuỗi parent đi lên sẽ gặp nhau ở một **tổ tiên chung**.
+Vertices u and v belong to the **same component**, since an edge joins them. Their upward parent paths must meet at a **common ancestor**.
 
-### Thuật toán dựng chu trình
+### Cycle Construction Algorithm
 
-1. Đặt a=u và b=v.
-2. Trong khi depth[a]>depth[b], đưa a vào nhánh trái và đi a=parent[a].
-3. Trong khi depth[b]>depth[a], đưa b vào nhánh phải và đi b=parent[b].
-4. Trong khi a≠b, thêm cả a và b vào hai nhánh, rồi cùng đi lên.
-5. Khi a=b, đó là tổ tiên chung gần nhất trong cây BFS; thêm nó đúng một lần.
-6. Đảo danh sách nhánh phải và nối vào sau nhánh trái. Ta thu đường đơn **u ... LCA ... v**.
-7. Nối lại **u** ở cuối để thể hiện cạnh xung đột **v→u** khép chu trình.
+1. Set `a=u` and `b=v`.
+2. While `depth[a]>depth[b]`, append a to the left branch and move `a=parent[a]`.
+3. While `depth[b]>depth[a]`, append b to the right branch and move `b=parent[b]`.
+4. While `a≠b`, append both a and b to their respective branches and move both up.
+5. When `a=b`, that is the lowest common ancestor in the BFS tree; append it once.
+6. Reverse the right branch and append it after the left branch, forming simple path **`u ... LCA ... v`**.
+7. Append **`u`** at the end to represent the conflict edge **`v→u`** closing the cycle.
 
-Vì u,v có cùng màu, depth[u] và depth[v] cùng parity. Độ dài đường đi qua cây giữa chúng là:
+Because u and v share the same color, `depth[u]` and `depth[v]` have the same parity. The tree path length between them is:
 
-**depth[u] + depth[v] − 2×depth[LCA]**,
+**`depth[u] + depth[v] − 2×depth[LCA]`**,
 
-một **số chẵn**. Thêm cạnh xung đột u—v làm tổng số cạnh **lẻ**.
+an **even number**. Adding conflict edge `u—v` makes the total edge count **odd**.
 
-Đường qua LCA trong cây không lặp đỉnh; sau khi nối cạnh u—v, ta có một chu trình lẻ đơn (trừ việc lặp điểm đầu ở cuối để biểu diễn chu trình đóng).
+The tree path through the LCA repeats no vertices; after adding edge `u—v`, we obtain a simple odd cycle (apart from repeating the start vertex at the end to denote a closed cycle).
 
-### Self-loop
+### Self-Loop
 
-Nếu cạnh là {u,u}, chính nó mâu thuẫn với điều kiện color[u]≠color[u]. Có thể in chu trình **[u,u]**, nghĩa là đi từ u qua **một cạnh tự nối** quay lại u. Đây là chu trình lẻ có độ dài 1 trong mô hình cho phép khuyên.
+If the edge is `{u,u}`, it directly contradicts `color[u]≠color[u]`. We can output cycle **`[u,u]`**, going from u across **one self-loop** back to u. This is an odd cycle of length 1 in models allowing self-loops.
 
-### Chu trình nhận được có phải ngắn nhất?
+### Is the Obtained Cycle Guaranteed Shortest?
 
-**Không bảo đảm.** BFS dùng đường đi ngắn nhất từ một **gốc thành phần**, nhưng khi phát hiện xung đột, chu trình dựng từ hai đường parent và một cạnh không nhất thiết là **chu trình lẻ ngắn nhất toàn đồ thị**. Bài chỉ yêu cầu một chứng cứ thì thuật toán O(n+m) là đủ; bài tìm **odd girth** (độ dài chu trình lẻ ngắn nhất) là bài khác.
+**Not guaranteed.** BFS uses shortest paths from a **component root**, yet when a conflict is spotted, the cycle built from two parent paths plus one edge is not necessarily the **globally shortest odd cycle**. For problems requiring only a certificate, this O(n+m) algorithm suffices; finding **odd girth** (minimum odd cycle length) is a different problem.
 
-## 7. Java 17+: chương trình hoàn chỉnh BFS tô màu và in chu trình lẻ
+## 7. Java 17+: Complete Coloring BFS and Odd-Cycle Printing Program
 
-Chương trình sử dụng đồ thị vô hướng với đỉnh đánh số **1..n** ở đầu vào và đầu ra. Nội bộ dùng mảng chỉ số **0..n−1**.
+The program uses undirected graphs with vertices numbered **1..n** in input and output. Internally it uses **0..n−1** array indices.
 
-Hàm **check** trả một record chứa:
+`check` returns a record containing:
 
-- **bipartite:** true/false.
-- **color:** mảng màu ở chỉ số nội bộ, −1 là chưa thăm.
-- **groupA/groupB:** hai nhóm đỉnh khi hợp lệ, sắp theo nhãn tăng dần.
-- **oddCycle:** một chu trình lẻ theo nhãn 1..n khi không hợp lệ, đỉnh đầu được lặp lại ở cuối.
+- **`bipartite`:** true/false.
+- **`color`:** internal color array, −1 means unvisited.
+- **`groupA/groupB`:** the two vertex groups when valid, sorted by ascending label.
+- **`oddCycle`:** one closed odd cycle in 1..n labels when invalid, with the starting vertex repeated at the end.
 
-Khi không bipartite, chương trình trả hai danh sách nhóm rỗng vì phép tô lúc đó **chưa phải phân hoạch hai phía hợp lệ**. Mảng color lúc lỗi chỉ phản ánh trạng thái đã duyệt, không nên dùng để tuyên bố có hai nhóm hợp lệ.
+When not bipartite, the program returns two empty group lists because the partial coloring is **not a valid bipartition**. The `color` array at failure reflects only traversal progress and must not be claimed as a valid bipartition.
 
 ~~~java
 import java.util.ArrayList;
@@ -476,14 +476,14 @@ public class BipartiteColoringDemo {
 }
 ~~~
 
-Lưu tên tệp **BipartiteColoringDemo.java** với mã nguồn UTF-8. Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Save as **BipartiteColoringDemo.java** with UTF-8 encoding. Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 BipartiteColoringDemo.java
 java BipartiteColoringDemo
 ~~~
 
-**Đầu ra chính xác** của ví dụ:
+**Exact Output** of the examples:
 
 ~~~text
 Path: YES; A=[1, 3, 5]; B=[2, 4]
@@ -496,131 +496,131 @@ Parallel edges: YES; A=[1]; B=[2]
 Empty: YES; A=[]; B=[]
 ~~~
 
-**Vì sao đầu ra có tính xác định ở các ví dụ?**
+**Why is the output deterministic in these examples?**
 
-- Thành phần được khởi động tại **đỉnh chưa tô có nhãn nhỏ nhất** vì vòng for root tăng dần.
-- Danh sách kề giữ **thứ tự xuất hiện của cạnh trong input**.
-- BFS lấy node theo FIFO; vì vậy thứ tự tạo parent và cạnh xung đột được phát hiện là xác định đối với input đã cho.
-- Các nhóm A/B được in theo **nhãn đỉnh tăng dần**, không phụ thuộc thứ tự lấy ra của queue.
-- Nếu đổi thứ tự cạnh đầu vào, **một chu trình lẻ khác** có thể được xuất ra; điều này hoàn toàn đúng nếu chu trình mới vẫn hợp lệ.
+- Each component starts at the **smallest-labeled uncolored vertex** due to the ascending root `for` loop.
+- Adjacency lists preserve **input edge order**.
+- BFS pops nodes in FIFO order; hence parent creation and the conflict edge detected are deterministic for a given input.
+- Groups A/B are printed in **ascending vertex label order**, independent of queue pop order.
+- Permuting input edge order can output **another valid odd cycle**, which is completely acceptable as long as the new cycle is valid.
 
-## 8. Phân tích từng thành phần của chương trình
+## 8. Component-by-Component Program Analysis
 
-### Xây danh sách kề
+### Building the Adjacency List
 
-Mỗi cạnh vô hướng {u,v} được thêm vào:
+Each undirected edge `{u,v}` is added to:
 
-- Danh sách kề của u với đỉnh v.
-- Danh sách kề của v với đỉnh u nếu u≠v.
+- u's adjacency list with v.
+- v's adjacency list with u if `u≠v`.
 
-Điều kiện u≠v tránh lưu khuyên hai lần không cần thiết. Dù lưu hai lần cũng vẫn phát hiện được self-loop, nhưng dùng một lần giúp đơn giản.
+The `u≠v` guard avoids storing a self-loop twice unnecessarily. Storing it twice would still catch the self-loop, yet storing once keeps things simpler.
 
-**Cạnh song song** vẫn được thêm theo đúng số lần xuất hiện. Duyệt màu không bị sai vì kiểm tra một cạnh hợp lệ lần thứ hai chỉ thấy hai màu đối nhau. Nếu cần hiệu quả cho đồ thị có rất nhiều cạnh trùng, có thể khử trùng nhưng phải xét chi phí và hợp đồng dữ liệu.
+**Parallel edges** are still added as many times as they appear. Coloring stays valid because checking a consistent edge a second time just observes opposite colors. For graphs with huge numbers of duplicate edges, deduplication can help efficiency depending on cost and data contracts.
 
-### Mảng màu và queue
+### Color Array and Queue
 
-color ban đầu bằng −1; khi tô r=0 màu 0, BFS lan truyền màu đối qua cạnh. Một đỉnh chỉ được enqueue khi color còn −1, nên nó xuất hiện trong queue đúng một lần.
+`color` starts at −1; once `r` gets color 0, BFS propagates the opposite color across edges. A vertex is enqueued only when `color` is still −1, so it enters the queue once.
 
-queue là **int[n]**, tái sử dụng cho từng thành phần, mỗi lần đặt head=tail=0. Trong một BFS đơn lẻ, số đỉnh được enqueue không vượt số đỉnh của thành phần và không vượt n; do đó không tràn kích thước queue nếu dữ liệu đầu vào hợp lệ.
+`queue` is an **`int[n]`** array reused across components, resetting `head=tail=0` each time. In any single BFS, enqueued vertices never exceed the component's size and thus never exceed n; the queue cannot overflow on valid input.
 
-### Mảng parent và depth
+### Parent and Depth Arrays
 
-Được cập nhật **khi tô màu v lần đầu**, vì lúc đó u là cha của v trong cây BFS. Các đường parent đi lên tạo một cây, không có vòng vì chỉ gán parent khi đỉnh chưa thăm.
+Updated **when first coloring v**, because at that moment u is v's BFS-tree parent. Upward parent paths form a tree without cycles since parents are assigned only for unvisited vertices.
 
-Ở gốc thành phần, parent[root]=−1 và depth[root]=0. Khi phát hiện cạnh cùng màu u—v, hai đỉnh thuộc cùng thành phần nên đường parent của chúng luôn có tổ tiên chung; thuật toán buildOddCycle có thể đi lên tới điểm gặp mà không phải vượt khỏi gốc.
+At each component root, `parent[root]=−1` and `depth[root]=0`. When a monochromatic edge `u—v` is found, both belong to the same component, so their parent paths always share an ancestor; `buildOddCycle` walks up to the meeting point without ever stepping past the root.
 
-### Trả kết quả
+### Returning Results
 
-Khi gặp cạnh xung đột:
+When a conflict edge is found:
 
-- bipartite=false.
-- groupA/groupB rỗng theo hợp đồng API.
-- oddCycle chứa **một chứng cứ lẻ**.
+- `bipartite=false`.
+- `groupA/groupB` are empty per API contract.
+- `oddCycle` holds **one odd-cycle witness**.
 
-Nếu BFS tất cả thành phần mà không có xung đột:
+If BFS across all components finishes with no conflict:
 
-- bipartite=true.
-- Mọi đỉnh đã có màu 0 hoặc 1.
-- groupA và groupB tạo đúng một phân hoạch theo hai màu.
-- oddCycle rỗng.
+- `bipartite=true`.
+- Every vertex has color 0 or 1.
+- `groupA` and `groupB` form an exact bipartition by the two colors.
+- `oddCycle` is empty.
 
-**Một lưu ý về record:** Java record tự tạo các accessor như answer.bipartite(), answer.groupA(). Với trường int[] color, accessor trả **tham chiếu mảng**; nếu API công khai cần tính bất biến tuyệt đối, phải tạo defensive copy trong constructor/accessor. Bài demo không sửa mảng kết quả sau khi check và không dựa vào bảo đảm bất biến của array.
+**Record note:** Java records generate accessors such as `answer.bipartite()` and `answer.groupA()`. For `int[] color`, the accessor returns the **array reference**; if a public API requires strict immutability, make defensive copies in constructor/accessor. The demo never mutates returned arrays after `check` and does not rely on array immutability.
 
-## 9. Chứng minh tính đúng của thuật toán BFS hai màu
+## 9. Proof of Correctness for Two-Color BFS
 
-### Bổ đề 1: nếu thuật toán trả YES thì đồ thị hai phía
+### Lemma 1: If the Algorithm Returns YES, the Graph Is Bipartite
 
-Thuật toán chỉ trả YES sau khi đã duyệt **mọi đỉnh** của mọi thành phần. Mọi đỉnh đã được gán màu 0 hoặc 1.
+The algorithm only returns YES after traversing **every vertex** of every component. Every vertex has been assigned color 0 or 1.
 
-Xét một cạnh {u,v} bất kỳ. Khi duyệt u:
+Consider any edge `{u,v}`. When processing u:
 
-- Nếu v chưa tô, thuật toán gán color[v]=1−color[u].
-- Nếu v đã tô và cùng màu u, thuật toán sẽ trả NO ngay.
-- Nếu thuật toán cuối cùng trả YES thì trường hợp cùng màu **không xảy ra** đối với bất kỳ cạnh nào.
+- If v was uncolored, the algorithm assigned `color[v]=1−color[u]`.
+- If v was already colored with the same color as u, the algorithm returned NO immediately.
+- Since the algorithm returned YES, the same-color case **never occurred** for any edge.
 
-Vì vậy mọi cạnh nối hai màu khác nhau. Hai tập các đỉnh màu 0 và màu 1 thỏa định nghĩa phân hoạch bipartite.
+Thus every edge connects opposite colors. The sets of color-0 and color-1 vertices satisfy the bipartite partition definition.
 
-### Bổ đề 2: nếu thuật toán trả NO thì đồ thị không hai phía
+### Lemma 2: If the Algorithm Returns NO, the Graph Is Not Bipartite
 
-Thuật toán chỉ trả NO khi thấy một cạnh u—v có color[u]=color[v]. Do màu được gán theo **parity của đường đi trong cây BFS**, đường đi cây giữa u và v có số cạnh chẵn. Thêm cạnh u—v tạo một chu trình có số cạnh lẻ, hoặc chính cạnh là một khuyên u=u dài 1.
+The algorithm returns NO only when finding an edge `u—v` with `color[u]=color[v]`. Since colors match **path parity in the BFS tree**, the tree path between u and v has an even number of edges. Adding edge `u—v` forms a cycle with an odd number of edges, or the edge itself is a length-1 self-loop `u=u`.
 
-Theo định lý ở mục 2, đồ thị chứa chu trình lẻ nên không thể tô hai màu hợp lệ.
+By the theorem in Section 2, the graph contains an odd cycle and cannot be validly 2-colored.
 
-### Định lý
+### Theorem
 
-Từ hai bổ đề:
+From the two lemmas:
 
 - YES ⇒ bipartite.
-- NO ⇒ không bipartite.
+- NO ⇒ not bipartite.
 
-Thuật toán luôn kết thúc vì mỗi đỉnh chỉ được tô/enqueue tối đa một lần, mọi vòng lặp duyệt danh sách hữu hạn. Vậy nó quyết định tính hai phía **đúng cho mọi đồ thị vô hướng hữu hạn** theo hợp đồng đầu vào đã nêu.
+The algorithm always terminates because each vertex is colored/enqueued at most once and every loop scans finite lists. Hence it **correctly decides bipartiteness for every finite undirected graph** under the stated input contract.
 
-Chứng minh không phụ thuộc vào việc tô gốc mỗi thành phần là 0 hay 1: đảo màu toàn bộ một thành phần vẫn giữ quan hệ khác màu trên mọi cạnh của thành phần ấy.
+The proof does not depend on whether each component root gets color 0 or 1: flipping all colors in one component preserves opposite colors on every edge in that component.
 
-## 10. Độ phức tạp thời gian và bộ nhớ
+## 10. Time and Space Complexity
 
-Gọi:
+Let:
 
-- **n=|V|** số đỉnh.
-- **m=|E|** số cạnh vô hướng (tính cả cạnh song song nếu được cho).
+- **`n=|V|`** be the number of vertices.
+- **`m=|E|`** be the number of undirected edges (counting parallel edges if given).
 
-Với danh sách kề:
+With adjacency lists:
 
-- Khởi tạo n danh sách: **O(n)**.
-- Thêm mỗi cạnh vào một hoặc hai danh sách: **O(m)**.
-- Mỗi đỉnh được enqueue/dequeue tối đa một lần: **O(n)**.
-- Mỗi phần tử của danh sách kề được duyệt tối đa một lần khi xử lý đỉnh đầu; tổng khoảng **2m** với cạnh không phải khuyên: **O(m)**.
-- Nếu có mâu thuẫn, dựng một chu trình lẻ đi theo parent/depth tối đa **O(n)**.
+- Initializing n lists: **O(n)**.
+- Adding each edge to one or two lists: **O(m)**.
+- Each vertex enqueued/dequeued at most once: **O(n)**.
+- Each adjacency entry scanned at most once when processing its endpoint; roughly **2m** entries for non-loops: **O(m)**.
+- On conflict, building an odd cycle via `parent/depth` takes at most **O(n)**.
 
-Vậy tổng thời gian:
+Total time:
 
-**O(n+m)**.
+**`O(n+m)`**.
 
-Bộ nhớ:
+Space:
 
-- Danh sách kề: **O(n+m)**.
-- color, parent, depth, queue: **O(n)**.
-- Nhóm đỉnh hoặc chu trình làm chứng cứ: **O(n)**.
+- Adjacency lists: **O(n+m)**.
+- `color`, `parent`, `depth`, `queue`: **O(n)**.
+- Vertex groups or witness cycle: **O(n)**.
 
-Tổng bộ nhớ:
+Total space:
 
-**O(n+m)**.
+**`O(n+m)`**.
 
-### Nếu dùng ma trận kề?
+### What If an Adjacency Matrix Is Used?
 
-Ma trận kề có n×n ô nên **O(n²)** bộ nhớ; để tìm hàng xóm của mỗi u thường phải quét cả một hàng, đưa thời gian duyệt lên **O(n²)**, kể cả đồ thị thưa.
+An adjacency matrix has n×n entries, taking **O(n²)** space; finding neighbors of each u generally requires scanning an entire row, bringing traversal time to **O(n²)** even for sparse graphs.
 
-Với input dạng danh sách cạnh và n,m lớn, danh sách kề thường là lựa chọn tốt hơn cho bài kiểm tra hai phía.
+For edge-list input with large n,m, adjacency lists are usually the better choice for bipartite testing.
 
-### Nếu chỉ cần true/false?
+### What If Only `true/false` Is Needed?
 
-Không bắt buộc lưu parent/depth hoặc dựng chu trình. Chỉ cần color và queue/stack; vẫn O(n+m) thời gian và O(n+m) tổng bộ nhớ nếu tính cả adjacency. Nếu graph đã có sẵn, phần bộ nhớ phụ cho color và queue là **O(n)**.
+Storing `parent/depth` or reconstructing a cycle is not required. Only `color` and `queue/stack` are needed; time remains O(n+m) and total space O(n+m) including adjacency lists. If the graph is already provided, auxiliary space for `color` and `queue` is **O(n)**.
 
-## 11. Dùng DFS thay BFS có được không?
+## 11. Can DFS Replace BFS?
 
-**Có.** Ta có thể thay queue FIFO bằng stack LIFO hoặc hàm đệ quy.
+**Yes.** You can replace the FIFO queue with a LIFO stack or recursion.
 
-Logic tô màu giữ nguyên:
+The coloring logic remains identical:
 
 ~~~text
 color[*] = -1
@@ -641,7 +641,7 @@ DFS(u):
             report conflict
 ~~~
 
-Nếu dùng hàm DFS trả boolean:
+If using a boolean-returning DFS function:
 
 ~~~text
 dfs(u):
@@ -655,277 +655,277 @@ dfs(u):
     return true
 ~~~
 
-Cần kiểm tra giá trị false được truyền ngược lên các lời gọi. Cũng phải chạy DFS từ **mọi gốc thành phần chưa tô**.
+Make sure `false` propagates back up all calls. Also run DFS from **every uncolored component root**.
 
-**Kết quả YES/NO của BFS và DFS phải giống nhau**, vì cả hai cùng kiểm tra khả năng gán hai màu theo cạnh. Chúng có thể tạo **màu khác nhau giữa các thành phần** nếu chọn gốc khác nhau, hoặc có cây duyệt/chu trình chứng cứ khác nhau.
+**YES/NO results of BFS and DFS must agree**, since both check 2-colorability across edges. They may produce **different colors across components** if different roots are picked, or different traversal trees and witness cycles.
 
-### Ưu/nhược của DFS đệ quy
+### Pros/Cons of Recursive DFS
 
-- Code ngắn, dễ đọc khi graph nhỏ hoặc chiều sâu giới hạn.
-- Độ phức tạp vẫn O(n+m).
-- Tuy nhiên, đồ thị dạng đường đi có n đỉnh có thể tạo ngăn xếp lời gọi sâu O(n), dẫn đến **StackOverflowError trong Java** với n lớn.
+- Short, readable code when graphs are small or depth is bounded.
+- Still O(n+m) complexity.
+- However, an n-vertex path graph creates an O(n)-deep call stack, risking **`StackOverflowError` in Java** for large n.
 
-BFS dùng queue tường minh không có nguy cơ tràn call stack do đệ quy. DFS dùng stack tường minh cũng tránh được lỗi ấy.
+Queue-based BFS avoids recursive call stack overflow. Iterative stack-based DFS avoids it as well.
 
-### Cần phân biệt hai bài toán
+### Distinguish Two Different Problems
 
-- **Kiểm tra bipartite:** cần tìm một cách tô 2 màu phù hợp; cả BFS và DFS đều làm được.
-- **Tìm khoảng cách ngắn nhất từ nguồn trong đồ thị không trọng số:** BFS có tính chất riêng về mức khoảng cách; DFS thông thường không bảo đảm khoảng cách ngắn nhất.
+- **Bipartite check:** find a valid 2-coloring; both BFS and DFS work.
+- **Shortest distances from a source in unweighted graphs:** BFS has its specific layer-distance property; plain DFS does not guarantee shortest distances.
 
-Mặc dù BFS trong bài bipartite cũng tạo depth theo khoảng cách ngắn nhất từ mỗi gốc thành phần, mục tiêu ở đây là **parity và mâu thuẫn màu**, không phải xuất khoảng cách cho mọi cặp đỉnh.
+Even though BFS here also produces `depth` matching shortest distances from each component root, the objective here is **parity and color conflicts**, not computing all-pairs distances.
 
-## 12. Cạnh đặc biệt và ngữ nghĩa đồ thị
+## 12. Special Edges and Graph Semantics
 
-### Cạnh tự nối (self-loop)
+### Self-Loops
 
-Cạnh {u,u} yêu cầu **color[u]≠color[u]**, điều bất khả thi. Chỉ một self-loop đủ kết luận NO, kể cả khi mọi cạnh khác tạo đồ thị hai phía.
+Edge `{u,u}` requires **`color[u]≠color[u]`**, which is impossible. Even a single self-loop suffices to conclude NO, even if all other edges form a bipartite graph.
 
-Trong một số bài định nghĩa “đồ thị đơn” loại self-loop ngay từ input. Nếu dữ liệu thực tế vẫn có self-loop, thuật toán nên xử lý rõ ràng thay vì silently bỏ nó vì sẽ cho kết quả sai.
+Some problems define "simple graph" and forbid self-loops in input. If real data may contain self-loops, handle them explicitly instead of silently dropping them, which would yield wrong answers.
 
-### Cạnh song song
+### Parallel Edges
 
-Hai cạnh cùng nối u—v với u≠v **không tạo mâu thuẫn**: nếu một cạnh hợp lệ thì cạnh còn lại đòi đúng cùng điều kiện đối màu.
+Two edges connecting u—v with `u≠v` **do not conflict**: if one edge is satisfied, the other demands the exact same opposite-color condition.
 
-Ví dụ n=2, E={{1,2},{1,2}}, kết quả YES với A={1}, B={2}. Không nên nhầm “chu trình có 2 cạnh” trong một số quy ước đa đồ thị với **chu trình lẻ**; độ dài 2 là chẵn.
+For example, `n=2, E={{1,2},{1,2}}` returns YES with `A={1}, B={2}`. Do not confuse a "2-edge cycle" in some multigraph conventions with an **odd cycle**; length 2 is even.
 
-### Đỉnh không có cạnh
+### Vertices with No Edges
 
-Một đỉnh cô lập là thành phần riêng. Ta có thể gán tùy ý một trong hai màu; bài demo chọn màu 0. Khi **n=0 và không có cạnh**, mọi ràng buộc đều được thỏa vacuously, nên YES với hai nhóm rỗng.
+An isolated vertex is its own component. Either color can be assigned; the demo picks 0. When **`n=0` and no edges**, all constraints hold vacuously, yielding YES with two empty groups.
 
-### Đồ thị vô hướng hay có hướng?
+### Undirected or Directed Graph?
 
-Thuật toán trong bài học mô hình hóa **mỗi cạnh như vô hướng**. Nếu input là các **cung có hướng** nhưng câu hỏi là “có thể chia các đỉnh thành hai tập sao cho mỗi cung nối hai tập khác nhau?”, hãy **bỏ hướng** của cung khi kiểm tra điều kiện hai màu.
+This lesson models **every edge as undirected**. If the input consists of **directed arcs** yet the question asks "can vertices be split into two sets so every arc connects different sets?", **ignore arc directions** when checking the two-color condition.
 
-Nếu bài toán hỏi một tính chất riêng của đồ thị có hướng (ví dụ chu trình có hướng lẻ, đồ thị DAG, tính hai phía của đồ thị hai loại cung…), không được tự động dùng cùng định lý chu trình lẻ của **đồ thị vô hướng**.
+If a problem asks a directed-specific property (e.g., odd directed cycles, DAGs, bipartiteness of two-type arcs...), do not blindly apply the undirected odd-cycle theorem.
 
-Ví dụ cung **1→2**, **1→3**, **2→3** không tạo chu trình có hướng, nhưng khi bỏ hướng thành tam giác 1—2—3—1 nên **không thể chia các đầu cung thành hai phía đối nhau**. Không có chu trình có hướng không đủ kết luận bipartite của đồ thị nền vô hướng.
+For example, arcs **`1→2`, `1→3`, `2→3`** contain no directed cycle, yet ignoring directions yields triangle `1—2—3—1`, so **the arc endpoints cannot be split into two opposite sides**. Having no directed cycles does not imply the underlying undirected graph is bipartite.
 
-### Định dạng đánh số
+### Indexing Conventions
 
-Đề có thể đánh số 0..n−1 hoặc 1..n. Mã minh họa nhận nhãn **1..n**, rồi trừ 1 khi dựng graph. Nếu đề dùng 0..n−1, phải bỏ phép trừ và sửa cách in kết quả; làm nửa vời dễ tạo lỗi off-by-one.
+Problems may use `0..n−1` or `1..n`. The demo accepts **1..n** labels and subtracts 1 when building the graph. For `0..n−1` problems, remove the subtraction and adjust printing; mixing them causes off-by-one bugs.
 
-## 13. Ứng dụng của kiểm tra hai phía
+## 13. Applications of Bipartite Checking
 
-### 13.1. Chia người/vật thành hai nhóm theo quan hệ xung khắc
+### 13.1. Splitting People/Items into Two Groups Under Conflict Constraints
 
-Mỗi đỉnh là một đối tượng, cạnh {u,v} nghĩa là **u và v phải ở hai nhóm khác nhau**.
+Each vertex is an item; edge `{u,v}` means **u and v must go in different groups**.
 
-Nếu graph bipartite, lấy chính hai lớp màu làm phân công hợp lệ. Nếu không, chu trình lẻ cung cấp một **chuỗi mâu thuẫn**: đảo nhóm qua số ràng buộc lẻ rồi quay về đối tượng ban đầu, đòi cùng đối tượng ở nhóm đối lập.
+If the graph is bipartite, the two color classes give a valid assignment. If not, an odd cycle provides a **contradiction chain**: flipping groups across an odd number of constraints returns to the starting item, demanding it sit in the opposite group from itself.
 
-Ví dụ chia các đội vào hai ca, hoặc xếp đối tượng vào hai cụm đối lập. Phải bảo đảm ràng buộc đầu vào đúng là “khác nhóm”, không phải “cùng nhóm” hay một quan hệ có hướng phức tạp.
+Examples include splitting teams into two shifts, or separating items into two opposing clusters. Verify the input constraint truly means "different group" rather than "same group" or a complex directed relation.
 
-### 13.2. Kiểm tra tính chẵn của chu trình
+### 13.2. Checking Cycle Parity
 
-Một đồ thị vô hướng **không có chu trình lẻ** chính là đồ thị hai phía. Vì vậy kiểm tra bipartite có thể xem là cách **phát hiện sự tồn tại của chu trình lẻ** trong O(n+m), không cần liệt kê tất cả chu trình.
+An undirected graph with **no odd cycles** is bipartite. Thus checking bipartiteness **detects the existence of odd cycles** in O(n+m) time without enumerating all cycles.
 
-### 13.3. Nền tảng cho ghép cặp hai phía
+### 13.3. Foundation for Bipartite Matching
 
-Nhiều thuật toán tìm **matching trên đồ thị hai phía** giả định đã có hai tập đỉnh trái và phải. Tô màu cung cấp phân hoạch này khi graph chỉ được cho ở dạng vô hướng.
+Many **bipartite matching** algorithms assume left and right vertex sets are already known. Coloring supplies this partition when the graph is given purely in undirected form.
 
-Tuy nhiên, **kiểm tra bipartite** chỉ trả hai tập màu; nó **không tìm matching cực đại**. Sau khi có A/B, cần thuật toán ghép cặp riêng như augmenting paths hoặc Hopcroft–Karp tùy kích thước.
+However, **bipartite checking** only outputs the two color sets; it **does not find a maximum matching**. Once A/B are found, run a dedicated matching algorithm like augmenting paths or Hopcroft–Karp depending on size.
 
-### 13.4. Đếm số cách tô màu nếu không có đỉnh bị cố định
+### 13.4. Counting Colorings When No Vertex Is Fixed
 
-Giả sử đồ thị vô hướng hai phía có **c thành phần liên thông**, kể cả các đỉnh cô lập. Nếu màu 0/1 là **hai nhãn phân biệt** và không có ràng buộc màu cố định, mỗi thành phần có đúng **hai cách** chọn màu cho một gốc rồi các màu còn lại được ép theo cạnh.
+Suppose a bipartite undirected graph has **c connected components**, including isolated vertices. If colors 0/1 are **two distinct labels** and no vertices have fixed colors, each component has **two choices** for its root's color, and all remaining colors in that component are forced by edges.
 
-Vì vậy số phép tô hai màu hợp lệ là:
+Hence the number of valid 2-colorings is:
 
-**2ᶜ**.
+**`2ᶜ`**.
 
-Ví dụ đường đi 1—2—3 là một thành phần: có hai phép tô, [0,1,0] và [1,0,1]. Nếu có thêm đỉnh cô lập 4, nó có thể chọn 0/1 độc lập, tổng là 2²=4 phép tô.
+For example, path `1—2—3` is one component: two colorings, `[0,1,0]` and `[1,0,1]`. Adding isolated vertex 4 lets it pick 0/1 independently, totaling `2²=4` colorings.
 
-Với đồ thị rỗng n=0, c=0 và có đúng **một ánh xạ màu rỗng**, tương ứng 2⁰=1.
+For empty graph `n=0`, `c=0` and there is **one empty color mapping**, matching `2⁰=1`.
 
-Nếu đề coi hai phép tô chỉ khác nhau vì **đổi tên hai màu trên toàn đồ thị** là cùng một phân hoạch không gắn nhãn, phép đếm phải điều chỉnh theo quy ước; không được mặc định dùng 2ᶜ cho mọi cách đếm nhóm.
+If the problem treats two colorings differing only by **swapping the two color labels globally** as the same unlabeled partition, adjust the counting formula per specification; never assume `2ᶜ` fits every partition-counting phrasing.
 
-## 14. Bài toán nâng cao: có ràng buộc cùng màu/khác màu
+## 14. Advanced Problem: Same-Color / Different-Color Constraints
 
-Một số đề không cho graph thuần túy, mà cho các quan hệ giữa u,v:
+Some problems do not give a plain graph, instead giving relations between u and v:
 
-- **same(u,v):** u và v phải có cùng màu.
-- **different(u,v):** u và v phải có màu khác nhau.
+- **`same(u,v)`:** u and v must have the same color.
+- **`different(u,v)`:** u and v must have different colors.
 
-Có thể biểu diễn dưới dạng phương trình XOR:
+These can be written as XOR equations:
 
-**color[u] XOR color[v] = p**,
+**`color[u] XOR color[v] = p`**,
 
-trong đó p=0 cho **cùng màu**, p=1 cho **khác màu**.
+where `p=0` for **same color**, `p=1` for **different color**.
 
-Nếu toàn bộ ràng buộc đều p=1, đây chính là kiểm tra đồ thị hai phía.
+If all constraints have `p=1`, this reduces directly to bipartite checking.
 
-Nếu có cả p=0 và p=1, BFS/DFS vẫn hoạt động theo công thức tổng quát:
+With both `p=0` and `p=1`, BFS/DFS still works via the general rule:
 
-**color[v] = color[u] XOR p** khi v chưa tô,
+**`color[v] = color[u] XOR p`** when v is uncolored,
 
-và báo mâu thuẫn nếu màu đã gán không thỏa công thức. Với mỗi thành phần ràng buộc, chọn gốc màu 0 rồi lan truyền.
+reporting a conflict whenever an already-assigned color violates the equation. For each constraint component, set root color 0 and propagate.
 
-Một kỹ thuật khác là **DSU có parity** (disjoint set union with parity) để xử lý các ràng buộc được đưa vào dần, theo dõi quan hệ XOR giữa đỉnh và đại diện tập. DSU thường hữu ích khi cần cập nhật trực tuyến hoặc phát hiện mâu thuẫn ngay sau mỗi quan hệ được thêm.
+Another technique is **parity DSU** (disjoint set union with parity) to handle constraints arriving incrementally, tracking XOR parity between each vertex and its set representative. DSU is useful when online updates or immediate conflict detection per added constraint are needed.
 
-**Lưu ý:** chỉ DSU thông thường không lưu parity thì không đủ để kiểm tra điều kiện “khác màu”; cần thêm thông tin quan hệ chẵn/lẻ.
+**Note:** plain DSU without parity cannot test "different color" constraints; you must track even/odd parity relations.
 
-### Khi có đỉnh bị cố định màu
+### When Some Vertices Have Fixed Colors
 
-Nếu một số đỉnh bắt buộc màu 0 hoặc 1, không còn quyền tự do đảo màu tùy ý từng thành phần. Ta phải lan truyền cả ràng buộc cố định; nếu các ràng buộc đặt ra hai màu mâu thuẫn trong cùng thành phần, bài toán vô nghiệm ngay cả khi graph nền hai phía.
+If certain vertices are forced to color 0 or 1, you lose freedom to flip colors arbitrarily per component. Propagate fixed constraints as well; if constraints force conflicting colors in the same component, no solution exists even if the underlying graph is bipartite.
 
-Phần code chính chỉ giải bài chuẩn **không có đỉnh bị cố định**.
+The main code in this lesson solves the standard **no fixed-color** problem.
 
-## 15. Biến thể: yêu cầu cân bằng kích thước hai nhóm
+## 15. Variant: Balancing the Sizes of the Two Groups
 
-Một đồ thị có thể bipartite nhưng việc chia thành hai nhóm **kích thước bằng nhau** hoặc chênh lệch không quá 1 chưa chắc khả thi.
+A graph may be bipartite yet unable to split into two groups of **equal size** or differing by at most 1.
 
-Mỗi thành phần liên thông hai phía có hai kích thước lớp màu, giả sử (aᵢ,bᵢ). Ta có thể:
+Each bipartite connected component has two color-class sizes, say `(aᵢ,bᵢ)`. You can:
 
-- Giữ nguyên hướng tô của thành phần: đóng góp aᵢ vào nhóm A, bᵢ vào nhóm B.
-- Đảo màu cả thành phần: đóng góp bᵢ vào A, aᵢ vào B.
+- Keep the component's coloring: contribute `aᵢ` to A and `bᵢ` to B.
+- Flip the component's colors: contribute `bᵢ` to A and `aᵢ` to B.
 
-Bài cân bằng nhóm có thể trở thành một **quy hoạch động theo tổng số đỉnh chọn vào A** trên các thành phần, chứ không chỉ kiểm tra bipartite.
+Balancing group sizes becomes **dynamic programming over the total vertices placed in A** across components, not merely a bipartite check.
 
-Ví dụ một thành phần hình sao có một tâm và ba lá: hai lớp có kích thước (1,3). Graph bipartite nhưng với một thành phần duy nhất, không thể tạo hai nhóm (2,2) bằng cách tô màu hợp lệ. Ngược lại, hai thành phần có thể được đảo tương đối để cân bằng.
+For example, a star component with one center and three leaves has class sizes `(1,3)`. The graph is bipartite, yet as a single component it cannot produce `(2,2)` under any valid 2-coloring. By contrast, two components can be flipped relative to each other to balance sizes.
 
-**Điểm phân biệt:** “có tồn tại hai màu hợp lệ” là câu hỏi khác “có hai màu hợp lệ thỏa đúng kích thước từng nhóm”. Câu thứ hai cần thêm bước tối ưu/DP theo thành phần.
+**Key distinction:** "does a valid 2-coloring exist?" differs from "does a valid 2-coloring match specific group sizes?" The second question requires an extra DP/optimization step over components.
 
-## 16. Những lỗi phổ biến
+## 16. Common Pitfalls
 
-1. **Chỉ BFS/DFS từ đỉnh 1**, bỏ qua các thành phần khác. Phải quét toàn bộ đỉnh chưa tô.
-2. **Khởi tạo color bằng 0 thay vì −1**, khiến không phân biệt chưa thăm với màu thật.
-3. **Tô v cùng màu u** khi gặp cạnh; đúng phải là **1−color[u]**.
-4. **Không kiểm tra cạnh tới đỉnh đã tô**; có thể bỏ sót tam giác/chu trình lẻ.
-5. **Đánh dấu v khi dequeue thay vì enqueue**, khiến v bị đưa vào queue nhiều lần và màu bị gán không nhất quán.
-6. **Quên self-loop**, mặc dù {u,u} luôn khiến graph không bipartite.
-7. **Coi cạnh song song là chu trình lẻ**, trong khi hai cạnh tạo chu trình độ dài 2, là chẵn.
-8. **Nhầm số đỉnh của graph lẻ với không bipartite**; đường đi có 5 đỉnh vẫn bipartite.
-9. **Nhầm đồ thị có chu trình với không bipartite**; chu trình 4 cạnh hợp lệ.
-10. **Cho rằng đồ thị hai phía không được có đỉnh cô lập**; đỉnh cô lập được tô tùy ý.
-11. **Xây adjacency một chiều cho graph vô hướng**, rồi kết luận dựa trên việc chưa thấy cạnh ngược.
-12. **Không xử lý vertex index 0-based/1-based nhất quán**, dễ gây ArrayIndexOutOfBoundsException.
-13. **Dùng DFS đệ quy trên đường đi rất dài**, có nguy cơ StackOverflowError.
-14. **Nhầm odd cycle certificate với shortest odd cycle**; BFS phát hiện một chu trình lẻ không bảo đảm ngắn nhất.
-15. **Đếm cách tô bằng 2ⁿ** thay vì dựa vào số thành phần liên thông, khi cạnh ép màu trong mỗi thành phần.
-16. **Nhầm hai cách hoán đổi nhãn A/B là hai lời giải khác nhau** khi đề coi hai nhóm không có tên.
-17. **Kết luận một cách tô là duy nhất**, dù mỗi thành phần có thể đảo màu.
-18. **Áp dụng định lý chu trình vô hướng vào chu trình có hướng** mà không xác định rõ bài đang xét underlying graph hay đồ thị định hướng.
-19. **Coi bipartite test là thuật toán matching**, trong khi nó chưa hề chọn các cặp.
-20. **Đem màu tạm trong kết quả NO làm hai nhóm hợp lệ**, mặc dù có ít nhất một cạnh phá vỡ phân hoạch.
-21. **Không khử trùng hay không làm rõ multigraph** khi đề có giả thiết graph đơn; code phải xử lý đúng theo hợp đồng đầu vào.
-22. **Dừng khi đã tô được một số đỉnh mà chưa kiểm tra mọi cạnh**; màu trên cạnh chưa duyệt có thể mâu thuẫn.
-23. **Bỏ qua ràng buộc kích thước nhóm hoặc màu cố định** nếu đề có yêu cầu bổ sung ngoài tính hai phía.
-24. **Chỉ thử ví dụ đẹp, không thử graph rỗng và nhiều thành phần**, dễ bỏ qua các ca biên.
+1. **Running BFS/DFS only from vertex 1**, missing other components. Scan all uncolored vertices.
+2. **Initializing `color` to 0 instead of −1**, failing to distinguish unvisited from real color 0.
+3. **Coloring v the same as u** across an edge; it must be **`1−color[u]`**.
+4. **Skipping checks on edges to already-colored vertices**; misses triangles/odd cycles.
+5. **Marking v on dequeue instead of enqueue**, letting v enter the queue repeatedly with inconsistent colors.
+6. **Forgetting self-loops**, even though `{u,u}` always makes the graph non-bipartite.
+7. **Treating parallel edges as an odd cycle**, whereas two parallel edges form a length-2 cycle, which is even.
+8. **Confusing odd total vertex count with non-bipartite**; a 5-vertex path is bipartite.
+9. **Confusing cyclic graphs with non-bipartite**; a 4-edge cycle is valid.
+10. **Thinking bipartite graphs cannot have isolated vertices**; isolated vertices can take either color.
+11. **Building one-way adjacency for an undirected graph**, then drawing conclusions without seeing reverse edges.
+12. **Inconsistent 0-based vs. 1-based vertex indexing**, causing `ArrayIndexOutOfBoundsException`.
+13. **Using recursive DFS on very long paths**, risking `StackOverflowError`.
+14. **Confusing an odd-cycle witness with the shortest odd cycle**; the odd cycle found by BFS is not guaranteed shortest.
+15. **Counting colorings as `2ⁿ`** instead of using component count, ignoring that edges force colors within each component.
+16. **Counting swapping A/B labels as two distinct solutions** when groups are unlabeled.
+17. **Concluding a coloring is unique**, even though each component can flip colors.
+18. **Applying the undirected cycle theorem to directed cycles** without checking whether the problem examines the underlying graph or directed arcs.
+19. **Treating a bipartite check as a matching algorithm**, when no pairs have been matched yet.
+20. **Treating partial colors on a NO result as valid groups**, despite at least one edge violating the partition.
+21. **Failing to deduplicate or clarify multigraphs** when simple graphs are assumed; code must follow input contract.
+22. **Stopping once some vertices are colored before checking all edges**; unchecked edges may conflict.
+23. **Ignoring group-size or fixed-color constraints** if the problem adds requirements beyond bipartiteness.
+24. **Testing only clean examples, skipping empty graphs and multiple components**, missing edge cases.
 
-## 17. Kiểm thử với vét cạn để đối chiếu
+## 17. Testing Against Brute Force for Verification
 
-Với graph nhỏ n≤10, có thể làm một **oracle độc lập**:
+For small graphs `n≤10`, build an **independent oracle**:
 
-1. Duyệt mọi bitmask từ 0 đến **2ⁿ−1**.
-2. Bit i biểu thị màu 0/1 của đỉnh i.
-3. Với mỗi cạnh {u,v}, kiểm tra bit[u] khác bit[v].
-4. Nếu có một mask thỏa tất cả cạnh, graph bipartite; nếu không, graph không bipartite.
+1. Iterate through every bitmask from `0` to **`2ⁿ−1`**.
+2. Bit `i` indicates color 0/1 of vertex `i`.
+3. For each edge `{u,v}`, check `bit[u] != bit[v]`.
+4. If some mask satisfies all edges, the graph is bipartite; otherwise not bipartite.
 
-Vét cạn tốn **O(2ⁿ×m)**, chỉ phù hợp với n nhỏ để kiểm thử; không dùng cho production n lớn.
+Brute force takes **`O(2ⁿ×m)`**, suitable only for testing small n; never use in production for large n.
 
-So kết quả của BFS hai màu với oracle trên nhiều graph:
+Compare two-color BFS against the oracle on diverse graphs:
 
-- Graph không cạnh.
-- Đường đi dài và ngắn.
-- Cây nhị phân, cây hình sao (mọi cây đều hai phía).
-- Chu trình chẵn/chu trình lẻ.
-- Hai thành phần, trong đó thành phần sau chứa chu trình lẻ.
-- Graph hoàn chỉnh K₃ (không bipartite), K₄ (không bipartite).
-- Graph đầy đủ hai phía K₂,₃ (bipartite).
-- Graph có cạnh song song.
-- Graph có self-loop.
-- Graph với các cạnh nhập theo nhiều thứ tự khác nhau.
-- Đỉnh cô lập và graph rỗng.
+- Edge-less graphs.
+- Long and short paths.
+- Binary trees and star graphs (every tree is bipartite).
+- Even cycles / odd cycles.
+- Two components where the later component has an odd cycle.
+- Complete graphs `K₃` (non-bipartite), `K₄` (non-bipartite).
+- Complete bipartite graph `K₂,₃` (bipartite).
+- Graphs with parallel edges.
+- Graphs with self-loops.
+- Graphs with edges entered in varied orders.
+- Isolated vertices and empty graphs.
 
-Nếu thuật toán trả YES, kiểm tra thêm:
+If the algorithm returns YES, also verify:
 
-1. Mỗi đỉnh xuất hiện **đúng một lần** trong groupA hoặc groupB.
-2. Màu mỗi đỉnh là 0 hoặc 1.
-3. **Mọi cạnh** nối hai màu đối nhau.
-4. Không có oddCycle.
+1. Each vertex appears **exactly once** in `groupA` or `groupB`.
+2. Every vertex color is 0 or 1.
+3. **Every edge** connects opposite colors.
+4. `oddCycle` is empty.
 
-Nếu thuật toán trả NO và có chu trình chứng cứ:
+If the algorithm returns NO with an odd-cycle certificate:
 
-1. Phần tử đầu bằng phần tử cuối.
-2. Số cạnh trong danh sách là **lẻ**.
-3. Mỗi cặp đỉnh liên tiếp trong chứng cứ là một cạnh thật của input.
-4. Ngoài đỉnh lặp để đóng vòng, các đỉnh nội bộ không bị lặp (với self-loop chứng cứ là [u,u]).
-5. Không dùng những đỉnh ngoài 1..n.
+1. First element equals last element.
+2. Edge count in the list is **odd**.
+3. Each consecutive vertex pair in the witness is an actual input edge.
+4. Apart from the repeated closing vertex, internal vertices do not repeat (for a self-loop, witness is `[u,u]`).
+5. No vertices outside `1..n` appear.
 
-### Các trường hợp cần chú ý
+### Cases to Watch
 
-| Input | Có hai phía? | Lý do |
+| Input | Bipartite? | Reason |
 | --- | --- | --- |
-| n=0,m=0 | Có | Không có ràng buộc nào bị vi phạm |
-| n=1,m=0 | Có | Một đỉnh cô lập |
-| n=1, cạnh (1,1) | Không | Self-loop, chu trình lẻ độ dài 1 |
-| Cạnh (1,2) xuất hiện hai lần | Có | Ràng buộc khác màu lặp lại, không mâu thuẫn |
-| Đường đi n đỉnh | Có | Tô luân phiên theo đường |
-| Tam giác | Không | Chu trình lẻ độ dài 3 |
-| Chu trình 4 cạnh | Có | Chu trình chẵn |
-| Chu trình 5 cạnh | Không | Chu trình lẻ độ dài 5 |
-| Một thành phần là tam giác, các thành phần khác là cây | Không | Chỉ một thành phần lỗi cũng khiến toàn graph lỗi |
-| Graph không cạnh có 100 đỉnh | Có | Mỗi đỉnh tự chọn màu |
+| `n=0,m=0` | Yes | No constraints violated |
+| `n=1,m=0` | Yes | One isolated vertex |
+| `n=1`, edge `(1,1)` | No | Self-loop, odd cycle of length 1 |
+| Edge `(1,2)` appears twice | Yes | Repeated different-color constraint, no conflict |
+| Path of n vertices | Yes | Alternating colors along path |
+| Triangle | No | Odd cycle of length 3 |
+| 4-edge cycle | Yes | Even cycle |
+| 5-edge cycle | No | Odd cycle of length 5 |
+| One component is a triangle, others are trees | No | One bad component fails the whole graph |
+| Edge-less graph with 100 vertices | Yes | Every vertex chooses its color freely |
 
-**Kiểm thử không thay thế chứng minh.** Một test random có thể bỏ qua cấu trúc gây lỗi. Cốt lõi đúng của BFS là việc lan truyền parity theo cạnh và định lý tương đương với không có chu trình lẻ.
+**Testing does not replace proof.** Random tests can miss tricky structures. The core proof of BFS correctness rests on edge-parity propagation and equivalence with having no odd cycles.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Đồ thị hai phía có nghĩa là gì?  
-**Đáp án:** Có thể chia mọi đỉnh thành A/B sao cho mỗi cạnh nối hai nhóm khác nhau; tương đương tô 2 màu để mọi cạnh khác màu.
+**Question 1.** What does it mean for a graph to be bipartite?  
+**Answer:** All vertices can be split into A/B so every edge connects different groups; equivalently, 2-colorable so every edge connects different colors.
 
-**Câu 2.** Tại sao khi BFS qua cạnh (u,v) với v chưa tô, phải gán color[v]=1−color[u]?  
-**Đáp án:** Vì cạnh buộc hai đầu khác màu. Với hai màu 0/1, phép 1−color[u] tạo màu đối diện.
+**Question 2.** Why must `color[v]=1−color[u]` be assigned when BFS crosses edge `(u,v)` to uncolored v?  
+**Answer:** Because the edge forces opposite colors. With colors 0/1, `1−color[u]` computes the opposite color.
 
-**Câu 3.** Có thể kiểm tra đồ thị không liên thông chỉ bằng BFS từ đỉnh 1 không?  
-**Đáp án:** Không. Cần chạy BFS từ mọi đỉnh còn màu −1 để phát hiện mâu thuẫn ở thành phần khác.
+**Question 3.** Can you test a disconnected graph with BFS only from vertex 1?  
+**Answer:** No. You must launch BFS from every vertex still colored −1 to catch conflicts in other components.
 
-**Câu 4.** Đồ thị có 5 đỉnh và không cạnh có bipartite không?  
-**Đáp án:** Có. Không có cạnh vi phạm, mọi đỉnh có thể đặt vào một trong hai phía.
+**Question 4.** Is a 5-vertex graph with no edges bipartite?  
+**Answer:** Yes. No edge constraints are violated; every vertex can be placed in either side.
 
-**Câu 5.** Chu trình có 6 cạnh có khiến graph không bipartite không?  
-**Đáp án:** Không, bản thân một chu trình chẵn vẫn có thể tô 2 màu xen kẽ.
+**Question 5.** Does a 6-edge cycle make a graph non-bipartite?  
+**Answer:** No; an even cycle can be colored with alternating 2 colors.
 
-**Câu 6.** Vì sao tam giác không bipartite?  
-**Đáp án:** Ba cạnh tạo chu trình lẻ. Tô hai đỉnh kề đỉnh gốc màu đối diện dẫn đến hai đỉnh đó cùng màu nhưng có cạnh nối nhau.
+**Question 6.** Why is a triangle not bipartite?  
+**Answer:** Three edges form an odd cycle. Coloring two neighbors of the root the opposite color forces those two vertices to share a color despite having an edge between them.
 
-**Câu 7.** Một cạnh tự nối có thể xuất hiện trong graph bipartite không?  
-**Đáp án:** Không, vì đỉnh sẽ phải khác màu với chính nó.
+**Question 7.** Can a self-loop appear in a bipartite graph?  
+**Answer:** No, because the vertex would have to differ in color from itself.
 
-**Câu 8.** Nếu graph có hai cạnh song song nối 1 và 2, có cần kết luận NO không?  
-**Đáp án:** Không. Cả hai cùng đòi màu 1 và 2 khác nhau, hoàn toàn có thể thỏa.
+**Question 8.** If a graph has two parallel edges connecting 1 and 2, must we conclude NO?  
+**Answer:** No. Both demand 1 and 2 have different colors, which is easily satisfied.
 
-**Câu 9.** Khi nhận cạnh cùng màu u—v trong BFS, độ dài đường đi trong cây BFS giữa u và v có tính chẵn/lẻ nào?  
-**Đáp án:** Chẵn, vì depth[u] và depth[v] cùng parity. Thêm cạnh u—v tạo chu trình lẻ.
+**Question 9.** When hitting a same-color edge `u—v` in BFS, what is the parity of the BFS-tree path length between u and v?  
+**Answer:** Even, because `depth[u]` and `depth[v]` have the same parity. Adding edge `u—v` forms an odd cycle.
 
-**Câu 10.** Mảng parent và depth có cần nếu chỉ trả true/false không?  
-**Đáp án:** Không. Chúng phục vụ khôi phục chứng cứ chu trình lẻ.
+**Question 10.** Are `parent` and `depth` arrays required if only returning `true/false`?  
+**Answer:** No. They are for reconstructing the odd-cycle certificate.
 
-**Câu 11.** BFS tô 2 màu trên danh sách kề chạy bao lâu?  
-**Đáp án:** **O(n+m)** vì mỗi đỉnh được enqueue một lần và mỗi phần tử adjacency được quét một lần.
+**Question 11.** How fast does two-color BFS run on adjacency lists?  
+**Answer:** **`O(n+m)`** since each vertex is enqueued once and each adjacency entry is scanned once.
 
-**Câu 12.** DFS có thể thay BFS để kiểm tra bipartite không?  
-**Đáp án:** Có, dùng đúng quy tắc gán màu đối và duyệt mọi thành phần. DFS đệ quy có rủi ro độ sâu ngăn xếp.
+**Question 12.** Can DFS replace BFS for bipartite checking?  
+**Answer:** Yes, using the same opposite-color rule and traversing all components. Recursive DFS carries call-stack depth risk.
 
-**Câu 13.** Có 4 thành phần liên thông và graph bipartite; hai màu được gắn nhãn phân biệt. Có bao nhiêu cách tô màu hợp lệ nếu không có màu cố định?  
-**Đáp án:** **2⁴=16**.
+**Question 13.** Given 4 connected components and a bipartite graph with two distinguishable color labels, how many valid colorings exist if no colors are fixed?  
+**Answer:** **`2⁴=16`**.
 
-**Câu 14.** Nếu một bài yêu cầu cả hai nhóm phải có cùng kích thước, kiểm tra bipartite đã đủ chưa?  
-**Đáp án:** Chưa. Cần xét khả năng đảo màu từng thành phần và kiểm tra/DP theo kích thước nhóm.
+**Question 14.** If a problem requires both groups to have equal size, is a bipartite check enough?  
+**Answer:** Not yet. You must consider flipping component colors and check/DP over group sizes.
 
-**Câu 15.** Có đồ thị có hướng không có chu trình có hướng; liệu underlying undirected graph chắc chắn bipartite không?  
-**Đáp án:** Không. Các cung 1→2,1→3,2→3 tạo DAG nhưng underlying graph là tam giác.
+**Question 15.** A directed graph has no directed cycles; is its underlying undirected graph guaranteed to be bipartite?  
+**Answer:** No. Arcs `1→2,1→3,2→3` form a DAG, yet the underlying undirected graph is a triangle.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Kiểm tra tính hai phía bằng tô màu** là một ứng dụng trực tiếp của BFS/DFS trên đồ thị vô hướng:
+**Bipartite checking via coloring** is a direct application of BFS/DFS on undirected graphs:
 
-- Đồ thị hai phía ⇔ có thể tô mỗi đỉnh màu 0/1 sao cho **mọi cạnh nối hai màu khác nhau**.
-- Khởi tạo **color=−1**, chọn gốc mới màu 0 cho **mọi thành phần liên thông**.
-- Qua cạnh tới v chưa tô, gán **color[v]=1−color[u]**.
-- Gặp cạnh nối **hai đỉnh cùng màu** ⇒ không bipartite.
-- Mâu thuẫn tương đương tồn tại **chu trình lẻ**; có thể dùng parent/depth để in một chu trình làm chứng.
-- Một self-loop phá tính hai phía; cạnh song song giữa hai đỉnh khác nhau không tự gây mâu thuẫn.
-- BFS và DFS đều đúng; trên danh sách kề có độ phức tạp **O(n+m) thời gian**.
-- Nếu cần **matching, cân bằng nhóm, màu cố định hoặc ràng buộc same/different**, đây là bài toán mở rộng cần bước xử lý riêng.
+- Bipartite ⇔ vertices can be colored 0/1 so **every edge connects two different colors**.
+- Initialize **`color=−1`**, pick a new root colored 0 for **every connected component**.
+- Across an edge to uncolored v, set **`color[v]=1−color[u]`**.
+- Finding an edge connecting **two same-colored vertices** ⇒ not bipartite.
+- A conflict is equivalent to an **odd cycle**; `parent/depth` can print a cycle certificate.
+- One self-loop breaks bipartiteness; parallel edges between two distinct vertices do not conflict.
+- Both BFS and DFS are valid; on adjacency lists they run in **`O(n+m)` time**.
+- **Matching, group balancing, fixed colors, or same/different constraints** are extensions requiring additional processing.
 
-Cách tư duy cần nhớ là: **mỗi cạnh mang ràng buộc “đảo màu”**. Duyệt đồ thị sẽ lan truyền những ràng buộc ấy qua các thành phần; một cạnh đòi hai màu bằng nhau chính là chứng cứ rằng không thể phân chia toàn bộ đỉnh thành hai phía hợp lệ.
+The guiding mindset is: **every edge carries a "flip color" constraint**. Traversing the graph propagates those constraints across components; an edge demanding two equal colors is a direct witness that no valid bipartition exists.

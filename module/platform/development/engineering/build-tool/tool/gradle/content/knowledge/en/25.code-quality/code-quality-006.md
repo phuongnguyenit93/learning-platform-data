@@ -1,41 +1,41 @@
-# Tổng hợp coverage nhiều module và giới hạn của số phần trăm trong Gradle
+# Multi-Module Coverage Aggregation and the Limits of Percentages in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một ứng dụng Java nhiều module, báo cáo JaCoCo ở từng project chưa đủ để trả lời câu hỏi “toàn hệ thống đã được kiểm thử tới đâu?”. Mỗi module có kích thước khác nhau, một test có thể thực thi bytecode từ module phụ thuộc, và nhiều nhóm unit/integration tests không nhất thiết được đưa vào cùng một báo cáo. Nếu chỉ lấy trung bình cộng những phần trăm coverage đang nhìn thấy, bạn có thể công bố con số sai.
+In a multi-module Java application, per-project JaCoCo reports are not enough to answer "how much of the entire system has been tested?". Each module differs in size, a test in one module can execute bytecode from a dependent module, and separate unit/integration test groups are not automatically combined into a single report. Simply averaging the visible coverage percentages across modules can yield an inaccurate figure.
 
-Gradle hỗ trợ **JaCoCo** và plugin **jacoco-report-aggregation** để tổng hợp dữ liệu coverage theo project dependencies và tên JVM Test Suite. Nhưng **code coverage chỉ đo phần mã được thực thi**, không trực tiếp đo correctness, chất lượng assertions, khả năng chịu tải, an toàn bảo mật hoặc mức độ bao phủ yêu cầu nghiệp vụ.
+Gradle supports **JaCoCo** and the **`jacoco-report-aggregation`** plugin to aggregate coverage data by project dependencies and JVM Test Suite names. Yet **code coverage only measures executed code**, not directly correctness, assertion quality, load resilience, security, or business requirement coverage.
 
-Bài này giúp bạn:
+This lesson enables you to:
 
-1. Phân biệt **execution data**, **JaCoCo report**, **test results**, **aggregate report** và **coverage verification task**.
-2. Đọc các counters **LINE, BRANCH, INSTRUCTION, METHOD, CLASS, COMPLEXITY** và hiểu mẫu số của mỗi tỷ lệ.
-3. Tính coverage toàn bộ bằng tổng covered/missed, không lấy trung bình module percentages.
-4. Bật plugin **jacoco** trong các Java subprojects, tạo HTML/XML báo cáo riêng.
-5. Dùng **jacoco-report-aggregation** trong một project độc lập để gom coverage từ các modules.
-6. Hiểu cách Gradle chọn result variants theo **testSuiteName**, và vì sao unit/integration suites không tự trộn vào một báo cáo.
-7. Tạo lab Java 17 chạy bằng Gradle gồm **:core**, **:service** và **:coverage**, sử dụng JUnit Jupiter.
-8. Áp **jacocoTestCoverageVerification** khi muốn kiểm tra ngưỡng, không nhầm ngưỡng từng module với ngưỡng aggregate.
-9. Phát hiện coverage report thiếu module, thiếu test, chứa dữ liệu cũ hoặc thay đổi exclusions.
-10. Đánh giá coverage cùng test pass/fail, branch cases, risk-based testing, static analysis và mutation testing.
+1. Distinguish **execution data**, **JaCoCo reports**, **test results**, **aggregate reports**, and **coverage verification tasks**.
+2. Read **`LINE`, `BRANCH`, `INSTRUCTION`, `METHOD`, `CLASS`, `COMPLEXITY`** counters and understand each ratio's denominator.
+3. Compute overall coverage from total covered/missed counts rather than averaging module percentages.
+4. Enable the **`jacoco`** plugin in Java subprojects and generate per-module HTML/XML reports.
+5. Use **`jacoco-report-aggregation`** in a standalone project to collect coverage across modules.
+6. Understand how Gradle selects result variants by **`testSuiteName`**, and why unit/integration suites are not automatically mixed into one report.
+7. Build a runnable Java 17 Gradle lab comprising **`:core`**, **`:service`**, and **`:coverage`** using JUnit Jupiter.
+8. Apply **`jacocoTestCoverageVerification`** when threshold checks are needed, without confusing per-module thresholds with aggregate thresholds.
+9. Detect coverage reports with missing modules, missing tests, stale data, or altered exclusions.
+10. Evaluate coverage alongside test pass/fail results, branch cases, risk-based testing, static analysis, and mutation testing.
 
-Ví dụ sử dụng **Groovy DSL**, có phần Kotlin DSL. Cần Gradle Wrapper và JDK 17 tương thích; JUnit và JaCoCo dependencies cần Maven Central/mirror/cache phù hợp. Một số API JVM Test Suite và aggregation vẫn được tài liệu Gradle đánh dấu **incubating**, nên phải xem hướng dẫn đúng phiên bản Gradle Wrapper đang dùng.
+Examples use **Groovy DSL**, with a Kotlin DSL section. Compatible Gradle Wrapper and JDK 17 are required; JUnit and JaCoCo dependencies require Maven Central, a mirror, or a local cache. Some JVM Test Suite and aggregation APIs remain marked **incubating** in Gradle documentation, so consult the docs for your exact Gradle Wrapper version.
 
-## 1. Coverage thực sự là gì?
+## 1. What is coverage really?
 
-JaCoCo agent theo dõi probes khi code Java được thực thi trong JVM. Sau khi Test task chạy, Gradle có thể có một file nhị phân như:
+The JaCoCo agent tracks probes as Java code executes inside the JVM. After a `Test` task runs, Gradle may produce a binary file such as:
 
 ~~~text
 core/build/jacoco/test.exec
 ~~~
 
-File **.exec** chứa dữ liệu thực thi, **không phải** report HTML hoặc file có thể lấy ngay tỷ lệ từ cách đếm bytes. Để làm report, JaCoCo phân tích **execution data** cùng compiled class files và khi có thể source files tương ứng.
+An **`.exec`** file contains execution data—it is **not** an HTML report or a file from which percentages can be read by counting bytes. To build a report, JaCoCo analyzes **execution data** alongside compiled class files and, where available, corresponding source files.
 
 ~~~text
 Java classes + JUnit test
            |
            v
-Gradle Test task chạy JaCoCo agent
+Gradle Test task runs JaCoCo agent
            |
            v
 build/jacoco/test.exec
@@ -47,44 +47,44 @@ build/jacoco/test.exec
                    |
              HTML / XML / CSV
                    |
-             người đọc / CI
+             readers / CI
 ~~~
 
-Một module có nhiều Test tasks có thể sinh nhiều file execution data. Mỗi file phản ánh những JVM/test tasks đã được instrument. Nếu chương trình được gọi bằng JavaExec/process ngoài không instrument, JaCoCo của Test task có thể không ghi được code ở quá trình ấy.
+A module with multiple `Test` tasks can produce multiple execution data files. Each file reflects the JVM/test tasks that were instrumented. If a program is launched via an uninstrumented `JavaExec` or external process, the `Test` task's JaCoCo agent cannot record code executed inside that process.
 
-### 1.1. Coverage khác test pass rate
+### 1.1. Coverage differs from test pass rate
 
-**100% tests passed**: toàn bộ tests đã được runner phát hiện và thực thi không có lỗi assertion/failure theo chính sách.
+**100% tests passed**: all tests discovered and executed by the runner finished without assertion errors or failures per policy.
 
-**100% line coverage**: JaCoCo thấy các dòng mã có thể đo trong **phạm vi báo cáo** được thực thi ít nhất một lần.
+**100% line coverage**: JaCoCo observed that all measurable lines within the **report scope** were executed at least once.
 
-Không suy ra 100% coverage từ 100% tests passed. Ngược lại, một số tests thất bại vẫn có thể tạo dữ liệu execution coverage rất cao vì code đã chạy trước khi assertions fail. **Coverage cao không được dùng để cho phép release khi tests đang fail.**
+Do not infer 100% coverage from 100% tests passed. Conversely, failing tests can still produce high coverage execution data because code ran before assertions failed. **High coverage must never be used to permit a release when tests are failing.**
 
-### 1.2. Tên metric và scope phải đi cùng nhau
+### 1.2. Metric name and scope must go together
 
-Câu “coverage đạt 85%” là thiếu thông tin. Cần nói rõ:
+Saying "coverage reached 85%" lacks context. You must specify:
 
-- **LINE** hay **BRANCH**?
-- Scope gồm **:core + :service** hay một project?
-- Suite nào: **test**, **integrationTest**, hay dữ liệu gộp?
-- Commit, JDK, Gradle/JaCoCo version?
-- Generated code hoặc những classes nào bị exclude?
-- Test process thực sự chạy hay task NO-SOURCE/SKIPPED?
+- **`LINE`** or **`BRANCH`**?
+- Scope covering **`:core + :service`** or a single project?
+- Which suite: **`test`**, **`integrationTest`**, or combined data?
+- Which commit, JDK, and Gradle/JaCoCo versions?
+- Which generated code or classes were excluded?
+- Did the test process actually execute, or was the task `NO-SOURCE`/`SKIPPED`?
 
-Không có các thông tin này, hai con số 85% ở hai CI jobs chưa chắc có thể so sánh.
+Without those details, two 85% figures from two CI jobs cannot reliably be compared.
 
-## 2. Các counters JaCoCo
+## 2. JaCoCo counters
 
-| Counter | Nội dung đo | Giới hạn khi diễn giải |
+| Counter | What It Measures | Interpretation Limits |
 | --- | --- | --- |
-| **INSTRUCTION (C0)** | Bytecode instructions đã chạy | Không đồng nghĩa số dòng hay tính đúng |
-| **LINE** | Dòng source có ít nhất một instruction được thực thi | Một dòng có nhiều nhánh vẫn được đánh dấu covered |
-| **BRANCH (C1)** | Các nhánh của if và switch | Không đo tất cả tổ hợp điều kiện hoặc exception paths |
-| **METHOD** | Method có ít nhất một instruction được chạy | Không bảo đảm mọi trường hợp được thử |
-| **CLASS** | Class có method được chạy | Không đo chất lượng test lớp ấy |
-| **COMPLEXITY** | Cyclomatic complexity và phần missed/covered | Gợi ý đường đi khó, không phải correctness score |
+| **INSTRUCTION (C0)** | Executed bytecode instructions | Does not equal line count or correctness |
+| **LINE** | Source lines with at least one executed instruction | A line with multiple branches can still be marked covered |
+| **BRANCH (C1)** | Branches of `if` and `switch` statements | Does not cover all condition combinations or exception paths |
+| **METHOD** | Methods with at least one executed instruction | Does not guarantee all cases were tested |
+| **CLASS** | Classes with at least one executed method | Does not measure test quality for that class |
+| **COMPLEXITY** | Cyclomatic complexity split into missed/covered | Hints at intricate paths, not a correctness score |
 
-### 2.1. LINE không tương đương BRANCH
+### 2.1. `LINE` is not equivalent to `BRANCH`
 
 ~~~java
 public int fee(boolean express) {
@@ -92,52 +92,52 @@ public int fee(boolean express) {
 }
 ~~~
 
-Nếu tests chỉ gọi **fee(true)**, dòng chứa return đã được thực thi, nhưng nhánh trả 10 chưa được thử. Vì vậy một dòng có thể covered trong LINE report mà BRANCH report vẫn chỉ có một phần coverage.
+If tests only call **`fee(true)`**, the return line executed, yet the branch returning `10` was never exercised. Thus a line can appear covered in a `LINE` report while the `BRANCH` report shows only partial coverage.
 
-### 2.2. Branch coverage cũng chưa đo hết
+### 2.2. Branch coverage still does not measure everything
 
-JaCoCo tính branches của if/switch. Theo JaCoCo Coverage Counter docs, **exception handling không được tính là branch** trong định nghĩa của metric ấy. Vì vậy một method có if/else và throw/catch cần tests về lỗi độc lập, không suy luận branch 100% nghĩa là exception scenarios hoàn hảo.
+JaCoCo counts branches of `if`/`switch`. Per JaCoCo Coverage Counter docs, **exception handling is not counted as a branch** in that metric's definition. Therefore, a method with `if/else` and `throw/catch` needs dedicated error-path tests; 100% branch coverage does not prove exception scenarios are thoroughly tested.
 
-Hai boolean độc lập có bốn tổ hợp. Một số tests có thể đi qua true/false của từng boolean mà vẫn không thử một số tổ hợp tương tác. Với business rule rủi ro cao, dùng decision table, boundary/property-based tests và security negative cases.
+Two independent booleans have four combinations. Tests can hit true/false for each boolean individually while missing specific combined interactions. For high-risk business rules, use decision tables, boundary/property-based tests, and security negative cases.
 
-### 2.3. METHOD/CLASS không phải số ca test
+### 2.3. `METHOD`/`CLASS` is not test-case count
 
-Một class có constructor được chạy có thể được tính class coverage dù các methods quan trọng chưa được gọi. Một method được gọi ít nhất một lần có thể được tính method covered dù thiếu nhiều branches.
+A class whose constructor executes counts toward class coverage even if its critical methods were never called. A method invoked once counts as covered even when most branches remain untested.
 
-Các counters dựa trên bytecode, nên compiler-generated methods, lambdas, records hoặc bytecode transformations có thể tác động tỷ lệ. Khi nâng Java/JaCoCo version, so sánh source code, class files và counter definitions trước khi kết luận tests tốt/xấu hơn.
+Because counters are bytecode-based, compiler-generated methods, lambdas, records, or bytecode transformations can affect percentages. When upgrading Java or JaCoCo versions, compare source code, class files, and counter definitions before concluding tests got better or worse.
 
-### 2.4. Công thức đúng
+### 2.4. The exact formula
 
-Nếu cùng một counter type, **C=covered**, **M=missed**:
+For a given counter type, where **`C = covered`** and **`M = missed`**:
 
 ~~~text
 total = C + M
-ratio = C / total               (với total > 0)
+ratio = C / total               (for total > 0)
 percent = ratio * 100
 ~~~
 
-Với **total=0**, tỷ lệ không xác định theo công thức này; không tự nhận 100%. Đọc giá trị API/report thực tế và hiểu vì sao module/scope không có code đo được.
+When **`total = 0`**, the ratio is undefined under this formula; do not assume 100%. Inspect actual API/report values and understand why the module/scope had no measurable code.
 
-## 3. Tổng hợp nhiều module phải có trọng số
+## 3. Multi-module aggregation must be weighted
 
-Lỗi phân tích: lấy **(coverageA + coverageB)/2** trong khi hai modules có số dòng khác nhau.
+Analytical error: computing **`(coverageA + coverageB)/2`** when two modules have different line counts.
 
-### 3.1. Ví dụ đơn giản
+### 3.1. Simple example
 
 | Module | Covered LINE | Missed LINE | LINE % |
 | --- | ---: | ---: | ---: |
-| core | 10 | 0 | 100% |
-| service | 0 | 90 | 0% |
-| Tổng | 10 | 90 | 10% |
+| `core` | 10 | 0 | 100% |
+| `service` | 0 | 90 | 0% |
+| Total | 10 | 90 | 10% |
 
-Trung bình cộng module-level scores là **50%**, nhưng coverage của **100 dòng** được đo là **10%**.
+The unweighted average of module scores is **50%**, yet actual coverage across the **100 measured lines** is **10%**.
 
 ~~~text
 Unweighted module average = (100% + 0%) / 2 = 50%
 Real aggregate LINE = 10 / (10 + 90) * 100 = 10%
 ~~~
 
-### 3.2. Công thức cho N module
+### 3.2. Formula for N modules
 
 ~~~text
 coveredTotal = sum(covered_i)
@@ -146,11 +146,11 @@ aggregatePercent =
     100 * coveredTotal / (coveredTotal + missedTotal)
 ~~~
 
-Đây là công thức cho **cùng counter type**, các modules không bị đếm trùng và có cùng cách chọn scope. Nếu một XML report có counters ở report/package/class/method, **không cộng cả bốn tầng** vì chúng mô tả một số bytecode ở nhiều cấp khác nhau.
+This formula applies to the **same counter type**, across non-overlapping modules with consistent scoping. If an XML report has counters at report/package/class/method levels, **do not sum across all four levels**, as they summarize the same bytecode at nested granularities.
 
-### 3.3. Chương trình Java 17 kiểm chứng toán học
+### 3.3. Java 17 program verifying the math
 
-Tạo **CoverageMath.java**:
+Create **`CoverageMath.java`**:
 
 ~~~java
 import java.util.List;
@@ -198,14 +198,14 @@ public final class CoverageMath {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 CoverageMath.java
 java CoverageMath
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 core: 100.00%
@@ -214,17 +214,17 @@ Average: 50.00%
 Aggregate: 10.00%
 ~~~
 
-Đây chỉ là chương trình độc lập tính trên **số liệu giả định**, không phân tích JaCoCo XML. Nó chứng minh vì sao không thể lấy trung bình cộng phần trăm các module để báo coverage toàn codebase.
+This is merely a standalone program calculating on **hypothetical figures**, not parsing JaCoCo XML. It demonstrates why averaging per-module percentages cannot represent overall codebase coverage.
 
-### 3.4. Trung bình có trọng số cũng chưa là quality score
+### 3.4. Even a weighted average is not a quality score
 
-Một module lớn gồm DTO/getters dễ cover có thể làm tổng 90%, trong khi một module nhỏ về quyền truy cập chỉ có 10% branch coverage. Tổng thể có vẻ đẹp nhưng risk không được kiểm soát.
+A large module full of easily covered DTOs/getters can pull the total to 90%, while a small authorization module sits at 10% branch coverage. The headline number looks great while risk goes unchecked.
 
-Cần drill down **module/package/class** và xem code rủi ro cao, không chỉ số ở đầu dashboard.
+Drill down by **module, package, and class**, paying attention to high-risk code rather than only the top-line dashboard number.
 
-## 4. Bật JaCoCo trong một Java module
+## 4. Enabling JaCoCo in a Java module
 
-Dùng plugin core:
+Apply the core plugin:
 
 ~~~groovy
 plugins {
@@ -233,9 +233,9 @@ plugins {
 }
 ~~~
 
-Khi áp cùng Java plugin, Gradle tạo các tasks **jacocoTestReport** và **jacocoTestCoverageVerification**, và Test tasks được instrument JaCoCo theo conventions.
+When applied alongside the Java plugin, Gradle creates **`jacocoTestReport`** and **`jacocoTestCoverageVerification`**, and `Test` tasks are instrumented with JaCoCo per conventions.
 
-### 4.1. Tạo HTML/XML
+### 4.1. Generating HTML/XML
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -252,13 +252,13 @@ tasks.named('jacocoTestReport') {
 }
 ~~~
 
-Nếu có JUnit Jupiter, vẫn cần dependencies framework/launcher trong build. Cấu hình **useJUnitPlatform()** chỉ chọn test runner.
+For JUnit Jupiter, framework/launcher dependencies are still required in `dependencies`. **`useJUnitPlatform()`** only selects the test runner.
 
-### 4.2. jacocoTestReport không tự chạy test
+### 4.2. `jacocoTestReport` does not automatically run tests
 
-Tài liệu Gradle chỉ rõ task **jacocoTestReport không có dependsOn test mặc định**. Nếu muốn chạy report là phải có dữ liệu test, khai báo **dependsOn** như trên.
+Gradle documentation states explicitly that **`jacocoTestReport` has no default `dependsOn test`**. If running the report should require test data, declare **`dependsOn`** as above.
 
-Ngoài ra có thể dùng:
+Alternatively, you can use:
 
 ~~~groovy
 tasks.named('test') {
@@ -266,11 +266,11 @@ tasks.named('test') {
 }
 ~~~
 
-**finalizedBy** là mối quan hệ finalizer; tùy ngữ cảnh Gradle tiếp tục tạo report khi test task được thực thi. Nó không thay việc đảm bảo test suite thực sự chạy trong CI.
+**`finalizedBy`** creates a finalizer relationship; depending on context, Gradle schedules the report after the test task runs. It does not replace ensuring the test suite actually executes in CI.
 
-### 4.3. Output mặc định
+### 4.3. Default outputs
 
-Đường dẫn thường gặp:
+Typical paths:
 
 ~~~text
 build/jacoco/test.exec
@@ -278,15 +278,15 @@ build/reports/jacoco/test/html/index.html
 build/reports/jacoco/test/jacocoTestReport.xml
 ~~~
 
-XML chỉ có nếu bật theo report configuration. Tên/thư mục có thể khác ở Gradle version hoặc khi tổ chức đã đổi reportsDirectory; dùng task outputs để cấu hình CI thay vì copy cứng đường dẫn không kiểm tra.
+XML only appears when enabled in report configuration. Names/directories can vary by Gradle version or when an organization changes `reportsDirectory`; configure CI against task outputs rather than unverified hard-coded paths.
 
-## 5. Cơ chế jacoco-report-aggregation
+## 5. How `jacoco-report-aggregation` works
 
-Plugin **jacoco-report-aggregation** thu JaCoCo execution data từ các project dependencies theo **variant-aware resolution**, sau đó dựng report chung cho những class files/sources tương ứng.
+The **`jacoco-report-aggregation`** plugin gathers JaCoCo execution data from project dependencies via **variant-aware resolution**, then builds a unified report over matching class files and sources.
 
-### 5.1. Ai áp plugin nào?
+### 5.1. Which project applies which plugin?
 
-Một mô hình học tập:
+A learning layout:
 
 ~~~text
 gradle-coverage-lab
@@ -295,20 +295,20 @@ gradle-coverage-lab
 └── :coverage    base + jacoco-report-aggregation
 ~~~
 
-Các Java modules sản sinh test execution data. Utility project **:coverage** không cần có code Java; nó chỉ chịu trách nhiệm thu thập và công bố report tổng hợp.
+The Java modules produce test execution data. The **`:coverage`** utility project needs no Java code; its sole job is collecting and publishing the aggregated report.
 
-### 5.2. Automatic report và manual report
+### 5.2. Automatic reports versus manual reports
 
-Gradle có hai cách:
+Gradle offers two modes:
 
-- **Project có JVM Test Suite + jacoco-report-aggregation**: plugin có thể tự tạo reporting objects cho suite names, ví dụ **testCodeCoverageReport**.
-- **Standalone utility project chỉ áp base + jacoco-report-aggregation**: phải tự khai báo report object loại **JacocoCoverageReport** với **testSuiteName = 'test'**, và cấu hình **jacocoAggregation** project dependencies.
+- **A project with JVM Test Suite + `jacoco-report-aggregation`**: the plugin can automatically create reporting objects for suite names, such as **`testCodeCoverageReport`**.
+- **A standalone utility project applying only `base` + `jacoco-report-aggregation`**: you must explicitly declare a **`JacocoCoverageReport`** object with **`testSuiteName = 'test'`** and configure **`jacocoAggregation`** project dependencies.
 
-Không chỉ áp plugin vào root rồi kỳ vọng mọi module tự xuất hiện. Aggregation lấy các direct/transitive project dependencies phù hợp; kiểm tra xem graph có chứa đủ các modules mình muốn tổng hợp hay không.
+Do not just apply the plugin at the root expecting every module to show up automatically. Aggregation pulls matching direct and transitive project dependencies; verify the dependency graph includes every module you intend to aggregate.
 
-### 5.3. Matching theo test suite name
+### 5.3. Matching by test suite name
 
-Khi chọn dữ liệu từ các projects, Gradle dùng attributes cho các variants:
+When selecting data from projects, Gradle matches variants using attributes:
 
 ~~~text
 org.gradle.category         = verification
@@ -316,26 +316,26 @@ org.gradle.testsuite.name   = test
 org.gradle.verificationtype = jacoco-results
 ~~~
 
-Nó không chọn nhầm JAR production chỉ vì module có dependency edge. Nếu report có **testSuiteName='test'**, một suite riêng tên **integrationTest** không tự được đưa vào report đó.
+It does not accidentally pull production JARs merely because a dependency edge exists. If a report configures **`testSuiteName='test'`**, a separate suite named **`integrationTest`** is not automatically merged into that report.
 
-### 5.4. Plugin aggregation chưa tự là coverage gate
+### 5.4. The aggregation plugin is not a coverage gate on its own
 
-**jacoco-report-aggregation** tạo **JacocoReport** backing task và báo cáo; nó không tự tạo ngưỡng như LINE>=80% áp cho toàn dự án. Quality gate cần một chính sách/test task riêng. Việc báo cáo tạo ra thành công không bảo đảm coverage cao.
+**`jacoco-report-aggregation`** creates a backing **`JacocoReport`** task and reports; it does not enforce a global threshold like `LINE >= 80%`. A quality gate requires a separate policy or verification task. Successfully generating the aggregate report does not guarantee high coverage.
 
-### 5.5. JaCoCo aggregation khác Test Report Aggregation
+### 5.5. JaCoCo aggregation differs from Test Report Aggregation
 
-- **jacoco**: instrument Java tests và tạo execution data/report mỗi module.
-- **jacoco-report-aggregation**: tổng hợp độ phủ code.
-- **test-report-aggregation**: tổng hợp kết quả tests pass/fail, test count và báo cáo kiểm thử.
-- **jvm-test-suite**: mô hình sources, framework, dependencies và test targets.
+- **`jacoco`**: instruments Java tests and produces per-module execution data/reports.
+- **`jacoco-report-aggregation`**: aggregates code coverage.
+- **`test-report-aggregation`**: aggregates test pass/fail results, test counts, and test reports.
+- **`jvm-test-suite`**: models test sources, frameworks, dependencies, and test targets.
 
-Không coi **100 tests passed** trong aggregated test report là **100% lines covered** trong JaCoCo.
+Do not equate **100 tests passed** in an aggregated test report with **100% lines covered** in JaCoCo.
 
-## 6. Lab Java 17 multi-module hoàn chỉnh
+## 6. Complete multi-module Java 17 lab
 
-Lab gồm module **:core** tính giá, module **:service** sử dụng core và một project **:coverage** tạo báo cáo. Các tests cố ý không cover tất cả branches để report có giá trị đọc hiểu.
+The lab includes **`:core`** for pricing calculation, **`:service`** depending on `:core`, and **`:coverage`** for reporting. Tests intentionally leave some branches uncovered so the report is informative to inspect.
 
-### 6.1. Cây thư mục
+### 6.1. Directory tree
 
 ~~~text
 gradle-coverage-lab/
@@ -360,9 +360,9 @@ gradle-coverage-lab/
     └── build.gradle
 ~~~
 
-Lấy **Gradle Wrapper** do Gradle tạo hoặc từ project tin cậy, không tự chế gradle-wrapper.jar. Cần Gradle tương thích JDK17 và API aggregation đang được dùng; JUnit Jupiter/JaCoCo dependencies cần Maven Central hoặc internal mirror/cache.
+Obtain the **Gradle Wrapper** generated by Gradle or from a trusted project—never fabricate `gradle-wrapper.jar`. Ensure Gradle is compatible with JDK 17 and the aggregation APIs used; JUnit Jupiter/JaCoCo dependencies require Maven Central or an internal mirror/cache.
 
-### 6.2. settings.gradle
+### 6.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'gradle-coverage-lab'
@@ -370,7 +370,7 @@ rootProject.name = 'gradle-coverage-lab'
 include 'core', 'service', 'coverage'
 ~~~
 
-### 6.3. build.gradle root
+### 6.3. Root `build.gradle`
 
 ~~~groovy
 plugins {
@@ -378,9 +378,9 @@ plugins {
 }
 ~~~
 
-Root không tự apply jacoco cho mọi nơi; mỗi subproject tự sở hữu plugin và dependencies phù hợp.
+Root does not apply `jacoco` globally everywhere; each subproject owns the plugins and dependencies appropriate to it.
 
-### 6.4. core/build.gradle
+### 6.4. `core/build.gradle`
 
 ~~~groovy
 plugins {
@@ -421,9 +421,9 @@ tasks.named('jacocoTestReport') {
 }
 ~~~
 
-**toolVersion=0.8.15** là version được tài liệu Gradle hiện đại sử dụng làm ví dụ; project thật nên theo policy của tổ chức và tính tương thích JDK/Gradle. JUnit BOM tránh lệch versions trong JUnit components.
+**`toolVersion=0.8.15`** is an example version used in modern Gradle docs; real projects should follow organizational policy and JDK/Gradle compatibility. JUnit BOM prevents version skew across JUnit components.
 
-### 6.5. core/src/main/java/lab/core/PriceCalculator.java
+### 6.5. `core/src/main/java/lab/core/PriceCalculator.java`
 
 ~~~java
 package lab.core;
@@ -438,9 +438,9 @@ public final class PriceCalculator {
 }
 ~~~
 
-Các cases cần nghĩ tới: khách hàng trung thành, khách thường, số âm. Lab ban đầu chỉ test hai trường hợp đầu, để lại negative path cho bài tập.
+Cases to consider: loyal customer, regular customer, negative price. The initial lab only tests the first two, leaving the negative path for an exercise.
 
-### 6.6. core/src/test/java/lab/core/PriceCalculatorTest.java
+### 6.6. `core/src/test/java/lab/core/PriceCalculatorTest.java`
 
 ~~~java
 package lab.core;
@@ -467,9 +467,9 @@ public final class PriceCalculatorTest {
 }
 ~~~
 
-Assertions có kết quả đúng và cụ thể; không viết tests chỉ gọi method rồi bỏ qua output.
+Assertions check concrete expected results; never write tests that call methods and ignore outputs.
 
-### 6.7. service/build.gradle
+### 6.7. `service/build.gradle`
 
 ~~~groovy
 plugins {
@@ -512,9 +512,9 @@ tasks.named('jacocoTestReport') {
 }
 ~~~
 
-**implementation project(':core')** cung cấp compiled library code của core cho service. JaCoCo Test agent của service có thể thấy các probes ở code được nó thực thi, nhưng local service JacocoReport thường chỉ khai báo sourceSets.main của service; vì vậy cần aggregate report để đọc rộng hơn.
+**`implementation project(':core')`** provides `:core`'s compiled library code to `:service`. While `:service`'s JaCoCo test agent can record probes executed in `:core` classes, `:service`'s local `JacocoReport` normally covers only `:service`'s `sourceSets.main`; hence an aggregate report is needed for broader visibility.
 
-### 6.8. service/src/main/java/lab/service/Checkout.java
+### 6.8. `service/src/main/java/lab/service/Checkout.java`
 
 ~~~java
 package lab.service;
@@ -537,7 +537,7 @@ public final class Checkout {
 }
 ~~~
 
-### 6.9. service/src/test/java/lab/service/CheckoutTest.java
+### 6.9. `service/src/test/java/lab/service/CheckoutTest.java`
 
 ~~~java
 package lab.service;
@@ -556,9 +556,9 @@ public final class CheckoutTest {
 }
 ~~~
 
-Giải thích: 100 giảm 10% còn 90; normal delivery cộng 10 thành **100**. Chưa có test expressDelivery=true; hãy quan sát missed branches của Checkout trong JaCoCo.
+Explanation: 100 minus 10% is 90; normal delivery adds 10 for **100**. There is no `expressDelivery=true` test yet; inspect `Checkout`'s missed branches in JaCoCo.
 
-### 6.10. coverage/build.gradle
+### 6.10. `coverage/build.gradle`
 
 ~~~groovy
 plugins {
@@ -588,17 +588,17 @@ tasks.named('check') {
 }
 ~~~
 
-Đây là cấu hình utility aggregator đúng cho Gradle hiện đại:
+This is the proper utility aggregator configuration for modern Gradle:
 
-- **jacocoAggregation** ghi rõ hai modules muốn thu coverage.
-- **testSuiteName='test'** lấy dữ liệu từ suite test tương ứng của hai Java projects.
-- **testCodeCoverageReport** là report task được plugin tạo từ report object.
-- **:coverage:check** sẽ chạy report vì ta đã nối task dependency.
-- Không cần tạo Java classes trong project coverage.
+- **`jacocoAggregation`** explicitly lists the two modules to collect coverage from.
+- **`testSuiteName='test'`** pulls data from the matching `test` suite of both Java projects.
+- **`testCodeCoverageReport`** is the report task created by the plugin for that report object.
+- **`:coverage:check`** will generate the report because we wired the task dependency.
+- No Java classes are needed in `:coverage`.
 
-**Lưu ý phiên bản:** các ví dụ Gradle cũ dùng thuộc tính **testType**; API mới dùng **testSuiteName**. Không sao chép hai cú pháp vào cùng script. JVM Test Suite và aggregation plugin còn có API incubating, nên chạy theo Gradle Wrapper đã chọn và kiểm tra docs của version đó.
+**Version note:** older Gradle examples used property **`testType`**; newer APIs use **`testSuiteName`**. Do not mix both syntaxes in the same script. JVM Test Suite and aggregation plugins still have incubating APIs, so run with your chosen Gradle Wrapper and consult that version's docs.
 
-### 6.11. Chạy báo cáo từng module
+### 6.11. Running per-module reports
 
 Linux/macOS:
 
@@ -614,16 +614,16 @@ Windows PowerShell:
 .\gradlew.bat :service:test :service:jacocoTestReport
 ~~~
 
-Thư mục HTML thông thường:
+Typical HTML directories:
 
 ~~~text
 core/build/reports/jacoco/test/html/index.html
 service/build/reports/jacoco/test/html/index.html
 ~~~
 
-XML report của mỗi module được bật trong build.gradle. Nếu đường dẫn thực tế khác, đọc task outputs hoặc cấu hình reportsDirectory.
+Each module's XML report is enabled in `build.gradle`. If actual paths differ, inspect task outputs or `reportsDirectory` settings.
 
-### 6.12. Chạy báo cáo aggregate
+### 6.12. Running the aggregate report
 
 Linux/macOS:
 
@@ -637,7 +637,7 @@ Windows PowerShell:
 .\gradlew.bat :coverage:testCodeCoverageReport
 ~~~
 
-Gradle thu matching JaCoCo result variants từ các project dependencies, dựng một report cho suite **test**, thường ở:
+Gradle collects matching JaCoCo result variants from project dependencies and builds a unified report for the **`test`** suite, typically at:
 
 ~~~text
 coverage/build/reports/jacoco/testCodeCoverageReport/
@@ -645,37 +645,37 @@ coverage/build/reports/jacoco/testCodeCoverageReport/
 └── testCodeCoverageReport.xml
 ~~~
 
-**Kiểm tra artifact path do Gradle thực sự ghi** vì reporting directory có thể được cấu hình lại hoặc đổi theo phiên bản. Không đưa ra tỷ lệ % cố định cho lab trước khi chạy: counters phụ thuộc compiled bytecode, class/source scope và JaCoCo/JDK version.
+**Verify the artifact path actually written by Gradle**, as the reporting directory can be reconfigured or vary by version. Do not predict exact percentage figures for the lab prior to execution: counters depend on compiled bytecode, class/source scope, and JaCoCo/JDK versions.
 
-### 6.13. Chạy lifecycle
+### 6.13. Running the lifecycle
 
 ~~~bash
 ./gradlew :coverage:check
 ~~~
 
-Vì **:coverage:check dependsOn testCodeCoverageReport**, lệnh này tạo aggregate report. Nó **không tự fail** vì LINE hoặc BRANCH thấp; muốn threshold phải thêm coverage verification policy riêng.
+Because **`:coverage:check` depends on `testCodeCoverageReport`**, this command generates the aggregate report. It **does not fail automatically** on low `LINE` or `BRANCH` coverage; enforcing thresholds requires a separate coverage verification policy.
 
-Nếu muốn kiểm tra tasks nào sẽ chạy:
+To inspect which tasks will execute:
 
 ~~~bash
 ./gradlew :coverage:testCodeCoverageReport --dry-run
 ~~~
 
-**--dry-run không thực thi tests**, chỉ preview graph. Đừng dùng nó làm chứng cứ report tồn tại hoặc tests pass.
+**`--dry-run` does not execute tests**; it only previews the graph. Do not use it as evidence that reports exist or tests passed.
 
-### 6.14. Thu report khi test thất bại
+### 6.14. Collecting reports when a test fails
 
 ~~~bash
 ./gradlew :coverage:testCodeCoverageReport --continue
 ~~~
 
-Theo Gradle docs, **--continue** cho phép tiếp tục các tasks độc lập khi có failure để thu thêm báo cáo. Điều này không bảo đảm mọi artifact tồn tại nếu một test không chạy được; build cuối cùng vẫn phải được coi là failed khi tests fail.
+Per Gradle docs, **`--continue`** allows independent tasks to keep running after a failure to gather additional reports. This does not guarantee every artifact exists if a test task failed to run; the overall build must still be treated as failed when tests fail.
 
-**Không sử dụng ignoreFailures=true để biến test failure thành pipeline xanh chỉ vì cần đọc coverage.**
+**Never set `ignoreFailures=true` to turn a test failure into a green pipeline just to read coverage.**
 
-### 6.15. Bật CSV nếu CI cần
+### 6.15. Enabling CSV if required by CI
 
-Tùy chọn bổ sung trong coverage/build.gradle:
+Optional addition in `coverage/build.gradle`:
 
 ~~~groovy
 tasks.named('testCodeCoverageReport', JacocoReport) {
@@ -687,13 +687,13 @@ tasks.named('testCodeCoverageReport', JacocoReport) {
 }
 ~~~
 
-Default của aggregate report trên Gradle hiện đại có HTML/XML; cấu hình này bật thêm CSV. Khi một dashboard muốn đọc percentages, nên ưu tiên dữ liệu **covered/missed counters** từ XML/CSV thích hợp thay vì parse HTML hoặc trung bình các tỷ lệ hiển thị.
+Default aggregate reports in modern Gradle generate HTML/XML; this enables CSV as well. When a dashboard reads percentages, prefer **`covered`/`missed` counters** from XML/CSV rather than parsing HTML or averaging displayed percentages.
 
-## 7. Những giới hạn khi aggregation nhiều suites
+## 7. Limitations when aggregating multiple suites
 
-### 7.1. Aggregation theo tên suite, không theo tất cả tasks
+### 7.1. Aggregation matches by suite name, not all tasks
 
-Giả sử một module dùng JVM Test Suite:
+Suppose a module uses JVM Test Suites:
 
 ~~~groovy
 testing {
@@ -711,7 +711,7 @@ testing {
 }
 ~~~
 
-Đây là **fragment trong Java project**, chưa là build.gradle hoàn chỉnh. Nếu aggregator chỉ cấu hình testSuiteName='test', coverage từ **integrationTest** không được tự merge vào report test. Để có report riêng cho integrationTest, trong project aggregator khai báo thêm:
+This is a **fragment inside a Java project**, not a complete `build.gradle`. If the aggregator only configures `testSuiteName='test'`, coverage from **`integrationTest`** is not automatically merged into the `test` report. To produce a separate report for `integrationTest`, declare in the aggregator project:
 
 ~~~groovy
 reporting {
@@ -723,17 +723,17 @@ reporting {
 }
 ~~~
 
-Điều kiện: những producers phải có suite/result variants mang tên integrationTest và được JaCoCo instrument. Nếu chỉ có một Test task thủ công không nằm trong JVM Test Suite variants, aggregate plugin có thể không lấy được dữ liệu như mong muốn.
+Prerequisite: producer modules must expose suite/result variants named `integrationTest` instrumented by JaCoCo. If a module only defines a manual `Test` task outside JVM Test Suite variants, the aggregation plugin may not pick up its data as expected.
 
-### 7.2. Hai reports không đồng nghĩa merged report
+### 7.2. Two reports do not equal a merged report
 
-**testCodeCoverageReport** và **integrationTestCodeCoverageReport** là **hai reports**. Không lấy trung bình LINE % của hai reports rồi xem là combined coverage; cùng class có thể được instrument cả hai, và denominator giữa reports có thể trùng.
+**`testCodeCoverageReport`** and **`integrationTestCodeCoverageReport`** are **two separate reports**. Do not average `LINE %` across the two reports and call it combined coverage; the same class may be instrumented by both, and denominators may overlap.
 
-Muốn gộp thật cần một JacocoReport dùng đúng **class files + source files + execution data từ cả hai test tasks**, tránh double count. Có thể thiết lập custom report trong mỗi project rồi cân nhắc cơ chế cross-project tương ứng.
+True merging requires a single `JacocoReport` fed the right **class files + source files + execution data from both test tasks**, avoiding double counting. You can configure a custom report per project and design an appropriate cross-project mechanism if needed.
 
-### 7.3. Gộp nhiều Test tasks của một Java project
+### 7.3. Merging multiple `Test` tasks within one Java project
 
-Gradle JaCoCo docs hiện hành nêu mẫu:
+Current Gradle JaCoCo documentation illustrates this pattern:
 
 ~~~groovy
 def testTasks = tasks.withType(Test)
@@ -756,42 +756,42 @@ tasks.register('allSuitesCoverageReport', JacocoReport) {
 }
 ~~~
 
-Đây là **fragment cho một Java project áp jacoco**, cần các Test tasks thực sự tồn tại. Không truyền trực tiếp **executionData(testTasks)** trong **tasks.register** nếu API/Gradle mutation guard từ chối; sử dụng FileCollection được góp dữ liệu bởi **configureEach** và **Provider** theo mẫu tài liệu.
+This is a **fragment for a Java project applying `jacoco`**, requiring actual `Test` tasks to exist. Do not pass **`executionData(testTasks)`** directly inside **`tasks.register`** if API/Gradle mutation guards reject it; use a `FileCollection` populated via **`configureEach`** and **`Provider`** per the documentation pattern.
 
-**executionData không tự tạo task execution dependency**. **dependsOn testTasks** mới khiến các tests trong scope được chạy trước report.
+**`executionData` does not create a task execution dependency automatically.** **`dependsOn testTasks`** is what ensures tests in scope run before the report.
 
-### 7.4. Nhiều targets trong một suite
+### 7.4. Multiple targets in one suite
 
-Một JvmTestSuite có thể có targets chạy Java17 và Java21, chia sẻ cùng sources. Gradle 8.x/9.x đã có thay đổi API và cách xuất result variants cho multi-target. Đừng mặc định mỗi target trở thành một suite name hoặc report độc lập; kiểm tra Gradle Wrapper version và outgoing variants thực tế.
+A `JvmTestSuite` can define targets running Java 17 and Java 21 sharing the same sources. Gradle 8.x/9.x introduced changes to APIs and result variant exports for multi-target suites. Do not assume each target becomes a separate suite name or independent report; inspect your Gradle Wrapper version and actual `outgoingVariants`.
 
-### 7.5. Một test có thể cover module khác
+### 7.5. A test in one module can cover another module
 
-Service test gọi **PriceCalculator** từ :core. Execution data của service process có thể chứa probes của lớp core. Muốn đưa chúng vào report core/aggregate cần class files của core và matching execution data. Local service report không tự hiển thị toàn bộ source của core nếu JacocoReport chỉ dùng sourceSets.main của service.
+`:service` tests call **`PriceCalculator`** from `:core`. Execution data from `:service`'s test process may contain probes for `:core` classes. Including them in `:core` or aggregate reports requires `:core`'s class files and matching execution data. `:service`'s local report will not automatically show `:core`'s sources if `JacocoReport` only reads `:service`'s `sourceSets.main`.
 
-Đó là lý do phải kiểm tra **module/class list trong report**, không chỉ tổng tỷ lệ.
+That is why you must inspect the **module/class list in the report**, not just the overall percentage.
 
-### 7.6. Nếu thiếu một module, denominator bị co lại
+### 7.6. If a module is omitted, the denominator shrinks
 
-Nếu **:payment** không có trong jacocoAggregation graph hoặc thiếu matching coverage variant, report sẽ không tự tính các lớp của nó thành uncovered. Một dashboard có thể bất ngờ nhảy từ 75% lên 90% **mà không tăng test nào** do thay đổi phạm vi.
+If **`:payment`** is missing from the `jacocoAggregation` graph or lacks a matching coverage variant, the report does not treat its classes as uncovered—it omits them. A dashboard can suddenly jump from 75% to 90% **without adding a single test** simply due to a scope change.
 
-Mọi aggregate policy phải đối chiếu danh sách expected modules với danh sách thực sự trong report.
+Every aggregate policy must cross-check the expected module list against the actual modules listed in the report.
 
-## 8. Đọc XML/HTML đúng tầng
+## 8. Reading XML/HTML at the right level
 
-### 8.1. HTML quan sát gì?
+### 8.1. What to inspect in HTML
 
-Trong JaCoCo HTML, xem:
+In JaCoCo HTML, look at:
 
-- Những packages/classes hoàn toàn đỏ hoặc không xuất hiện.
-- Các methods có missed complexity lớn.
-- Yellow branches: mới chạy một phần điều kiện.
-- Những code paths rủi ro cao: authorization, payment, migration, error handling.
-- Số counters covered/missed, không chỉ %.
-- Sự khác biệt sau một PR: test được thêm hay chỉ exclusion thay đổi?
+- Packages/classes that are completely red or completely missing.
+- Methods with high missed complexity.
+- Yellow branches: conditions only partially exercised.
+- High-risk code paths: authorization, payment, migration, error handling.
+- Covered/missed counter numbers, not just percentages.
+- Changes after a PR: were tests added, or were exclusions merely altered?
 
-HTML là công cụ cho reviewer. XML là dữ liệu machine-readable dùng trong CI.
+HTML is a tool for reviewers. XML is machine-readable data for CI.
 
-### 8.2. Ví dụ XML counter rút gọn
+### 8.2. Abbreviated XML counter example
 
 ~~~xml
 <report name="example">
@@ -801,39 +801,39 @@ HTML là công cụ cho reviewer. XML là dữ liệu machine-readable dùng tro
 </report>
 ~~~
 
-Đây là **ví dụ cấu trúc**, không phải XML thật của lab. Nó cho:
+This is a **structural example**, not the lab's actual XML. It gives:
 
-- INSTRUCTION = 41/50 = 82%.
-- BRANCH = 6/10 = 60%.
-- LINE = 90/100 = 90%.
+- `INSTRUCTION` = 41/50 = 82%.
+- `BRANCH` = 6/10 = 60%.
+- `LINE` = 90/100 = 90%.
 
-JaCoCo XML thực tế có counters ở **report, package, class, method, sourcefile**. Muốn tỷ lệ tổng, đọc counters tại **report-level** (hoặc dùng API aggregate thích hợp). **Không cộng lẫn các tầng** vì cùng class có thể đã được tính nhiều lần.
+Real JaCoCo XML contains counters at **`report`, `package`, `class`, `method`, and `sourcefile`** levels. For overall totals, read counters at the **`report` level** (or use an appropriate aggregation API). **Never sum counters across nested levels**, as the same classes are counted repeatedly.
 
-### 8.3. Không trộn counter types
+### 8.3. Do not mix counter types
 
-Công thức không hợp lệ:
+Invalid formula:
 
 ~~~text
-(covered LINE của core + covered BRANCH của service)
+(covered LINE of core + covered BRANCH of service)
 ----------------------------------------------------
-(total LINE của core + total BRANCH của service)
+(total LINE of core + total BRANCH of service)
 ~~~
 
-Cần tổng riêng LINE, riêng BRANCH, riêng INSTRUCTION. Khi dùng dashboard, đặt tên **aggregateLineCoverage**, **aggregateBranchCoverage** rõ ràng.
+Sum `LINE` separately, `BRANCH` separately, and `INSTRUCTION` separately. In dashboards, name metrics clearly as **`aggregateLineCoverage`** and **`aggregateBranchCoverage`**.
 
-### 8.4. Không trộn execution data với bytecode phiên bản khác
+### 8.4. Do not mix execution data with bytecode from another version
 
-Nếu chạy tests trên commit A nhưng report dùng class files từ commit B, JaCoCo có thể báo class mismatch hoặc bỏ qua probes. CI nên tạo tests và reports từ **cùng commit, cùng compiled outputs, cùng toolchain policy**.
+If tests ran on commit A while reporting used class files from commit B, JaCoCo can report class mismatches or discard probes. CI should produce tests and reports from **the exact same commit, compiled outputs, and toolchain policy**.
 
-Không ép merge những file .exec từ build khác bằng cách nối bytes. Dùng report tasks và execution data inputs được Gradle model hóa.
+Never forcibly merge `.exec` files from different builds by concatenating raw bytes. Use Gradle-modeled report tasks and execution data inputs.
 
-## 9. Coverage verification khác report
+## 9. Coverage verification differs from reporting
 
-Java project có JaCoCo plugin sẽ có **jacocoTestCoverageVerification**. Task này kiểm tra threshold rules, và **không tự là dependency của check** theo mặc định.
+A Java project with the JaCoCo plugin gets **`jacocoTestCoverageVerification`**. This task checks threshold rules and **is not a default dependency of `check`**.
 
-### 9.1. Rule LINE cho một module
+### 9.1. A `LINE` rule for a module
 
-Thêm vào **core/build.gradle** hoặc **service/build.gradle** nếu team muốn gate:
+Add to **`core/build.gradle`** or **`service/build.gradle`** when the team wants a gate:
 
 ~~~groovy
 tasks.named('jacocoTestCoverageVerification') {
@@ -852,9 +852,9 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-**0.70 nghĩa là 70%**, không phải 70 lines. Đây là một **policy ví dụ**, không phải ngưỡng được Gradle khuyến nghị chung. Mức nào phù hợp phải do nhóm chọn theo mức độ rủi ro và tính chất module.
+**`0.70` means 70%**, not 70 lines. This is an **example policy**, not a universally recommended Gradle threshold. Teams must choose thresholds fitting their module's risk and role.
 
-### 9.2. Nối vào check nếu thực sự muốn fail pipeline
+### 9.2. Wiring into `check` to actually fail the pipeline
 
 ~~~groovy
 tasks.named('check') {
@@ -862,9 +862,9 @@ tasks.named('check') {
 }
 ~~~
 
-Từ đó **:core:check** hoặc **:service:check** có thể fail nếu không đạt threshold. Việc này **không làm :coverage:testCodeCoverageReport tự kiểm tra aggregate ratio**.
+Now **`:core:check`** or **`:service:check`** can fail when thresholds are missed. This **does not make `:coverage:testCodeCoverageReport` enforce an aggregate ratio automatically**.
 
-### 9.3. Gate BRANCH cùng LINE
+### 9.3. Gating both `BRANCH` and `LINE`
 
 ~~~groovy
 tasks.named('jacocoTestCoverageVerification') {
@@ -886,21 +886,21 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 ~~~
 
-Đây là **fragment thay thế** cho rule đơn ở trên, không copy lặp cả hai tùy tiện. Một module không có branch cần được xem xét chính sách riêng; không đặt gate BRANCH cứng nhắc khi metric không meaningful.
+This is a **replacement fragment** for the single rule above; do not blindly copy both. A module without branches needs its own policy consideration; avoid rigid `BRANCH` gates where the metric is meaningless.
 
-### 9.4. Gate cho aggregate cần thiết kế riêng
+### 9.4. Aggregate gates must be designed explicitly
 
-Plugin aggregation tạo **JacocoReport** backing task; nó **không tự sinh một aggregate JacocoCoverageVerification** với minimum đã chọn. Nếu tổ chức muốn aggregate threshold, có thể:
+The aggregation plugin creates a backing **`JacocoReport`** task; it **does not automatically create an aggregate `JacocoCoverageVerification`** with a chosen minimum. If an organization wants an aggregate threshold, it can:
 
-- Đọc root-level counters của aggregate XML bằng công cụ CI đã được kiểm thử.
-- Tạo custom coverage verification task với **executionData và class/source dirs chính xác**.
-- Dùng external quality service có scope/counter policy rõ.
+- Parse root-level counters from aggregate XML using a tested CI tool.
+- Build a custom coverage verification task using exact **`executionData` and class/source directories**.
+- Use an external quality service with clear scope and counter policies.
 
-Phải đảm bảo **tests fail vẫn fail build** và **báo cáo đủ modules**, nếu không aggregate gate có thể chấp nhận một mẫu số đã bị thu hẹp.
+Ensure **test failures still fail the build** and **reports include all expected modules**; otherwise an aggregate gate could pass on a shrunken denominator.
 
-## 10. Giới hạn của phần trăm coverage
+## 10. Limitations of coverage percentages
 
-### 10.1. Một test không assertion vẫn tăng coverage
+### 10.1. A test without assertions still raises coverage
 
 ~~~java
 @Test
@@ -909,49 +909,49 @@ void runsWithoutCheckingResult() {
 }
 ~~~
 
-Đoạn này có thể làm dòng/method được thực thi, nhưng không bảo đảm output đúng. **Coverage không đọc ý nghĩa assertions**.
+This executes the lines/method yet proves nothing about output correctness. **Coverage does not inspect assertion quality.**
 
-### 10.2. 100% LINE không chứng minh 100% business scenarios
+### 10.2. 100% `LINE` does not prove 100% business scenarios
 
-Một method trả về kết quả cho happy path, nhưng không thử negative input, null, boundary, overflow, timeout hoặc unauthorized user. Dù mọi dòng đã chạy, các yêu cầu đó vẫn có thể sai.
+A method can return valid results on happy paths while never testing negative inputs, `null`, boundaries, integer overflow, timeouts, or unauthorized callers. Even if every line ran, those behaviors may still be broken.
 
-### 10.3. 100% BRANCH không chứng minh mọi path
+### 10.3. 100% `BRANCH` does not prove all paths
 
-Hai điều kiện độc lập có bốn tổ hợp. Cover mỗi true/false không nhất thiết cover cả bốn. JaCoCo cũng không tính exception handling thành BRANCH. Dùng decision table, combinatorial/property-based testing khi cần.
+Two independent conditions have four combinations. Covering each true/false individually does not necessarily test all four. Nor does JaCoCo count exception handling as `BRANCH`. Use decision tables and combinatorial/property-based testing where needed.
 
-### 10.4. Module bỏ sót làm % “đẹp giả”
+### 10.4. Omitted modules create "inflated" percentages
 
-Nếu mã chưa test không được đưa vào aggregate project graph, nó không thuộc mẫu số. Phải kiểm tra expected module list và measured module list ở mỗi lần report.
+If untested code is excluded from the aggregate project graph, it leaves the denominator. Compare the expected module list against the measured module list on every report.
 
-### 10.5. Generated code và exclusions
+### 10.5. Generated code and exclusions
 
-Excluding generated DTOs hoặc vendor-generated adapters có thể có lý do tốt, nhưng exclusion mọi controller/security package vì coverage thấp là anti-pattern. Mỗi exclusion làm thay denominator; cần code review và thay đổi scope có version trong Git.
+Excluding generated DTOs or vendor-generated adapters may be reasonable, but excluding controller or security packages due to low coverage is an anti-pattern. Every exclusion shifts the denominator; require code review and versioned scope changes in Git.
 
-### 10.6. Coverage không đo rủi ro
+### 10.6. Coverage does not measure risk
 
-Một module tràn getters/boilerplate có thể đạt 95%, trong khi validation/security rule chỉ 10%. Nếu dùng một tỷ lệ toàn hệ thống, các lines lớn ít rủi ro có thể “hòa loãng” vùng quan trọng.
+A module full of getters/boilerplate can reach 95%, while validation/security logic sits at 10%. Relying on a single system-wide percentage lets large low-risk areas "dilute" critical code.
 
-Phân loại **critical packages**, dùng branch/negative tests và review độc lập thay vì xem một số % là giấy chứng nhận.
+Classify **critical packages** and apply branch/negative tests plus independent review rather than treating one percentage as a certificate of quality.
 
-### 10.7. Coverage không đo hiệu năng hoặc concurrency
+### 10.7. Coverage does not measure performance or concurrency
 
-JaCoCo không thay latency p95/p99, throughput, memory profiling, race-condition testing, performance tests hoặc resilience checks. Nó cũng không phát hiện dependencies có CVE hay security misconfiguration.
+JaCoCo does not replace p95/p99 latency, throughput, memory profiling, race-condition testing, load testing, or resilience verification. Nor does it detect vulnerable CVEs in dependencies or security misconfigurations.
 
-### 10.8. Mutation testing bổ sung cho assertions
+### 10.8. Mutation testing complements assertions
 
-Mutation testing cố đổi nhỏ code (toán tử, điều kiện, return value) rồi xem tests có phát hiện thay đổi. Một suite có 95% LINE nhưng mutation score thấp có thể thiếu assertions. Mutation score cũng có hạn chế về equivalent mutants và chi phí, nên chỉ dùng bổ sung.
+Mutation testing introduces small code changes (operators, conditionals, return values) to verify whether tests catch them. A suite with 95% `LINE` coverage yet a low mutation score likely lacks strong assertions. Mutation testing also has limits around equivalent mutants and runtime cost, so use it selectively as a supplement.
 
-### 10.9. Coverage tăng vì xóa code không có nghĩa tests tốt lên
+### 10.9. Coverage rising by deleting code does not mean better tests
 
-Một PR xóa nhiều dòng chưa được cover có thể tăng tổng ratio mà không hề bổ sung test. Một PR thêm code mới tốt nhưng chưa kịp thêm test có thể làm tỷ lệ giảm. Reviewer cần đọc **diff + reports**, không chỉ dashboard trend.
+A PR deleting large chunks of uncovered code can raise the overall ratio without adding any tests. A PR adding solid new production code before tests are finished can lower the ratio. Reviewers must inspect **diffs + reports**, not just dashboard trends.
 
-### 10.10. Test failures vẫn là failures
+### 10.10. Test failures remain failures
 
-JaCoCo ghi probes khi code chạy, bất kể assertion fail sau đó. Do đó một build có test fail vẫn có thể sinh coverage 100%. Pipeline không nên dùng coverage đạt ngưỡng để bỏ qua test failures.
+JaCoCo records probes as code executes, regardless of whether an assertion fails afterward. A build with failing tests can still report 100% coverage. Pipelines must never let passing coverage thresholds override test failures.
 
-## 11. Nâng chất lượng lab bằng tests có giá trị
+## 11. Improving the lab with meaningful tests
 
-Thêm vào **PriceCalculatorTest.java** một import và test:
+Add an import and test to **`PriceCalculatorTest.java`**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -965,9 +965,9 @@ void rejectsNegativePrice() {
 }
 ~~~
 
-Đây là **fragment**, đặt method vào class test đã có; không phải file Java độc lập.
+This is a **fragment** to place inside the existing test class, not a standalone Java file.
 
-Thêm vào **CheckoutTest.java**:
+Add to **`CheckoutTest.java`**:
 
 ~~~java
 @Test
@@ -979,9 +979,9 @@ void expressDeliveryAddsSurcharge() {
 }
 ~~~
 
-100 giảm 10% thành 90; express +30 thành **120**.
+100 minus 10% is 90; express adds 30 for **120**.
 
-Thêm test regular customer:
+Add a regular-customer test:
 
 ~~~java
 @Test
@@ -993,32 +993,32 @@ void regularNormalDelivery() {
 }
 ~~~
 
-Chạy lại Gradle tests và aggregate report, quan sát missed branches/lines thay đổi. **Không khẳng định trước số phần trăm**: compiled bytecode, instrumented probes, Java version và class scope quyết định counters thực tế.
+Re-run Gradle tests and the aggregate report, and watch missed branches/lines change. **Do not pre-assert an exact percentage**: compiled bytecode, instrumented probes, Java version, and class scope determine exact counters.
 
-Ngay khi thêm ba tests, các trường hợp như integer overflow, rounding cents, không có dữ liệu người dùng, ngoài-range inputs hoặc concurrency vẫn có thể chưa được kiểm thử.
+Even with these three tests added, cases like integer overflow, rounding cents, missing user data, out-of-range inputs, or concurrency may still remain untested.
 
-## 12. Debug report thiếu module hoặc sai scope
+## 12. Debugging reports with missing modules or wrong scope
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy **testCodeCoverageReport** | Aggregator thiếu reporting object hoặc nhầm Gradle API version | Kiểm tra build.gradle, Wrapper và tasks --all |
-| Report chỉ chứa :service | Không lấy được :core result variant | Kiểm tra jacocoAggregation và outgoing variants |
-| Report có 0% dù tests chạy | Agent không ghi data hoặc source/classes không khớp | Kiểm tra build/jacoco, Test tasks, classfiles |
-| **NO-SOURCE** | Sai source root, test classes không được compile | Kiểm tra src/test/java, compileTestJava |
-| **SKIPPED** report | Không có execution data hợp lệ | Kiểm tra test task dependencies và file .exec |
-| Report thiếu integrationTest | Chỉ chọn suite name test | Tạo report riêng hoặc custom merge |
-| Report cao bất thường sau thay excludes | Denominator giảm | So class list, file filters, Git diff |
-| local pass CI thiếu data | Test tasks, cache, JDK, repo hoặc Gradle version khác | Chạy cùng Wrapper/CI settings, xem artifacts |
-| JaCoCo class mismatch | .exec và classfiles khác build | Tạo report từ cùng commit/outputs |
-| XML chưa có | xml.required=false hoặc report chưa chạy | Bật XML và chạy task |
-| jacocoTestReport không chạy test | Không có dependsOn mặc định | Thêm dependsOn test |
-| Coverage verification không chạy với check | Chưa nối task | Thêm check.dependsOn có chủ đích |
-| Aggregate report không fail khi thấp | Report không phải gate | Thiết kế verification riêng |
-| No matching coverage variant | Producer chưa có matching JaCoCo/JVM suite variant | Áp plugin đúng và inspect outgoingVariants |
-| Test Report Aggregation có dữ liệu nhưng JaCoCo không | Hai loại reports khác | Kiểm tra jacoco agent và coverage plugin |
-| Compile Java mới nhưng JaCoCo cũ | JaCoCo agent chưa hỗ trợ bytecode version | Cập nhật toolVersion phù hợp |
+| Missing **`testCodeCoverageReport`** | Aggregator lacks reporting object or wrong Gradle API version | Check `build.gradle`, Wrapper, and `tasks --all` |
+| Report contains only `:service` | Failed to resolve `:core` result variant | Check `jacocoAggregation` and `outgoingVariants` |
+| Report shows 0% despite tests running | Agent did not write data or source/classes mismatch | Check `build/jacoco`, `Test` tasks, and classfiles |
+| **`NO-SOURCE`** | Wrong source root or test classes uncompiled | Check `src/test/java` and `compileTestJava` |
+| **`SKIPPED`** report | No valid execution data | Check test task dependencies and `.exec` files |
+| Report missing `integrationTest` | Only `test` suite name selected | Create a separate report or custom merge |
+| Unusually high report after exclusion change | Denominator shrank | Compare class lists, file filters, and Git diff |
+| Passes locally, missing data in CI | Differing test tasks, cache, JDK, repos, or Gradle version | Run with identical Wrapper/CI settings; inspect artifacts |
+| JaCoCo class mismatch | `.exec` and classfiles come from different builds | Generate reports from the same commit/outputs |
+| Missing XML | `xml.required=false` or report never ran | Enable XML and run task |
+| `jacocoTestReport` skips running tests | Missing default `dependsOn` | Add `dependsOn test` |
+| Coverage verification skips during `check` | Task not wired | Add `check.dependsOn` explicitly |
+| Aggregate report passes when low | Reporting is not a gate | Add dedicated verification |
+| No matching coverage variant | Producer lacks matching JaCoCo/JVM suite variant | Apply plugin properly and inspect `outgoingVariants` |
+| Test Report Aggregation has data, JaCoCo does not | Two different report types | Check JaCoCo agent and coverage plugin |
+| Compiled with newer Java, older JaCoCo | JaCoCo agent lacks support for bytecode version | Upgrade to compatible `toolVersion` |
 
-### 12.1. Lệnh debug
+### 12.1. Debugging commands
 
 ~~~bash
 ./gradlew projects
@@ -1031,13 +1031,13 @@ Ngay khi thêm ba tests, các trường hợp như integer overflow, rounding ce
 ./gradlew :coverage:testCodeCoverageReport --info
 ~~~
 
-Kiểm tra: (1) các Test tasks có thật, (2) các producer có variants đúng **test suite name**, (3) aggregator lấy đủ project dependencies, (4) các test execution data files được tạo từ cùng build.
+Verify: (1) `Test` tasks exist, (2) producers expose variants matching the **test suite name**, (3) aggregator resolves all project dependencies, and (4) test execution data files come from the same build.
 
-**--dry-run chỉ lập lịch, không chạy tests**; đừng lấy BUILD SUCCESSFUL của dry-run làm bằng chứng quality gate.
+**`--dry-run` only schedules tasks without running tests**; never treat `BUILD SUCCESSFUL` from a dry run as proof of a quality gate.
 
-## 13. Kotlin DSL cho project aggregator
+## 13. Kotlin DSL for the aggregator project
 
-**coverage/build.gradle.kts** tương đương:
+Equivalent **`coverage/build.gradle.kts`**:
 
 ~~~kotlin
 plugins {
@@ -1067,9 +1067,9 @@ tasks.named("check") {
 }
 ~~~
 
-Đoạn Kotlin DSL trên áp dụng cho **:coverage** dùng **base** + aggregation. Java modules vẫn cần **java-library + jacoco** và JUnit dependencies.
+This Kotlin DSL applies to **`:coverage`** using **`base`** + aggregation. Java modules still need **`java-library` + `jacoco`** and JUnit dependencies.
 
-Một Java module Kotlin DSL có thể thiết lập report:
+A Java module in Kotlin DSL can configure reporting as:
 
 ~~~kotlin
 plugins {
@@ -1106,162 +1106,162 @@ tasks.jacocoTestReport {
 }
 ~~~
 
-Với module **:service** cần thêm **implementation(project(":core"))** và chọn plugin **java-library** khi cần các variants/library semantics tương ứng. Không copy Kotlin code vào Groovy build.gradle vì syntax khác nhau.
+For **`:service`**, also add **`implementation(project(":core"))`** and choose **`java-library`** when corresponding library variants/semantics are needed. Do not paste Kotlin syntax into Groovy `build.gradle`, as syntax differs.
 
-## 14. Thiết kế quality policy cho team
+## 14. Designing a team coverage quality policy
 
-Một tài liệu chính sách coverage nên ghi:
-- Danh sách các modules được tính.
+A coverage policy document should specify:
+- List of included modules.
 - Suite names: unit/integration/functional.
-- Metrics và ngưỡng: LINE, BRANCH, critical packages.
+- Metrics and thresholds: `LINE`, `BRANCH`, critical packages.
 - Exclusion rules, generated code, source directories.
-- Gradle Wrapper/JaCoCo/JDK versions.
-- Cách xử lý failed/no-source/ignored tests.
-- Ai duyệt ngoại lệ, cách cập nhật baseline.
-- CI reports artifacts và thời gian lưu trữ.
+- Gradle Wrapper, JaCoCo, and JDK versions.
+- Handling failed, `NO-SOURCE`, or ignored tests.
+- Who approves exceptions and how baselines are updated.
+- CI report artifacts and retention periods.
 
-### 14.1. Các tầng chất lượng
+### 14.1. Quality tiers
 
-| Tầng | Ví dụ yêu cầu | Tại sao |
+| Tier | Example Requirement | Why |
 | --- | --- | --- |
-| Test correctness | Tests có assertions và phải pass | Coverage không thay test pass/fail |
-| Scope correctness | Đủ modules/suites đã định | Không chấp nhận dashboard thiếu mẫu số |
-| Aggregate LINE | Đạt baseline/threshold tổ chức phê duyệt | Theo dõi coverage toàn project |
-| Module/critical BRANCH | Mức tối thiểu riêng cho code rủi ro | Ngăn vùng nhỏ bị che bởi module lớn |
-| Changed code | Thay đổi hành vi có tests tương ứng | Tập trung chất lượng của PR mới |
-| Security/performance | Tests chuyên biệt khi cần | Những đặc tính coverage không đo |
+| Test correctness | Tests have assertions and must pass | Coverage cannot replace pass/fail test checks |
+| Scope correctness | All defined modules/suites included | Never accept dashboards with a missing denominator |
+| Aggregate `LINE` | Meets organization-approved baseline/threshold | Tracks overall project coverage |
+| Module/critical `BRANCH` | Dedicated minimum for risky code | Prevents small critical areas from being masked by large modules |
+| Changed code | Behavior changes have corresponding tests | Focuses on new PR quality |
+| Security/performance | Specialized tests when needed | Properties coverage does not measure |
 
-Các con số **70%, 80%, 90%** chỉ là ví dụ. Không có ngưỡng một size phù hợp mọi project. Mục tiêu là **số liệu chân thực + quyết định dựa trên rủi ro**, không khiến developers viết tests vô nghĩa để tăng điểm.
+Numbers like **70%, 80%, 90%** are merely examples. No single threshold fits every project. The goal is **honest metrics + risk-based decisions**, not pushing developers to write meaningless tests to game scores.
 
-### 14.2. Code mới phải được review theo hành vi
+### 14.2. New code must be reviewed by behavior
 
-Thay vì nói “PR phải tăng coverage ít nhất 1%”, xem:
-- Ca nào đã thay?
-- Đường đi lỗi nào cần regression test?
-- Có negative/edge cases không?
-- Assertions có kiểm tra output/side effects?
-- Integration tests có chạy đúng environment?
-- Có source/counter bị loại khỏi report mới không?
+Rather than saying "PRs must raise coverage by at least 1%", examine:
+- Which cases changed?
+- Which error paths need regression tests?
+- Are negative and edge cases covered?
+- Do assertions verify outputs and side effects?
+- Do integration tests run in the right environment?
+- Were any sources/counters dropped from the new report?
 
-Một PR có coverage tổng không đổi vẫn có thể cải thiện chất lượng đáng kể bằng tests cho critical code.
+A PR whose overall coverage stays unchanged can still substantially improve quality through tests for critical paths.
 
-### 14.3. Không đồng nhất coverage và bảo mật
+### 14.3. Do not equate coverage with security
 
-100% coverage với happy path không kiểm tra phân quyền sai, request giả mạo, dữ liệu tấn công hoặc race conditions. Khi review hệ thống nhạy cảm, bổ sung threat-based tests, fuzzing, policy checks, static analysis và dependency verification.
+100% coverage on happy paths does not test broken authorization, forged requests, malicious payloads, or race conditions. When reviewing sensitive systems, add threat-based tests, fuzzing, policy checks, static analysis, and dependency verification.
 
-## 15. Bài tập kèm đáp án
+## 15. Exercises with answers
 
-### Bài 1 — Trung bình sai
+### Exercise 1 — Wrong average
 
-Core 10/10 covered, service 0/90.
+`:core` 10/10 covered, `:service` 0/90.
 
-**Đáp án:** module average = 50%, aggregate line coverage = 10%.
+**Answer:** module average = 50%, aggregate line coverage = 10%.
 
-### Bài 2 — Test pass rate
+### Exercise 2 — Test pass rate
 
-20 tests đều pass nhưng LINE=40%.
+20 tests all pass yet `LINE = 40%`.
 
-**Đáp án:** pass rate 100% không đồng nghĩa code coverage 100%; có nhiều mã chưa được test thực thi.
+**Answer:** 100% pass rate does not mean 100% code coverage; plenty of code was never executed by tests.
 
-### Bài 3 — LINE vs BRANCH
+### Exercise 3 — `LINE` vs. `BRANCH`
 
-Một dòng if/else chỉ chạy nhánh true.
+An `if/else` line executes only the true branch.
 
-**Đáp án:** dòng có thể đã covered, branch false vẫn missed; thêm test đúng false path.
+**Answer:** the line may count as covered while the false branch remains missed; add a test hitting the false path.
 
-### Bài 4 — Task report không tạo data
+### Exercise 4 — Report task produces no data
 
-Chạy jacocoTestReport nhưng test chưa chạy.
+Running `jacocoTestReport` before `test` has run.
 
-**Đáp án:** report không dependsOn test mặc định. Cần chạy test trước hoặc đặt dependsOn/finalizedBy hợp lý.
+**Answer:** report does not `dependsOn test` by default. Run `test` first or configure `dependsOn`/`finalizedBy` appropriately.
 
-### Bài 5 — Report thiếu core
+### Exercise 5 — Report missing `:core`
 
-**Đáp án:** kiểm tra jacocoAggregation graph, producer jacoco plugin, outgoing variants, suite name và execution data.
+**Answer:** check the `jacocoAggregation` graph, producer `jacoco` plugin, `outgoingVariants`, suite name, and execution data.
 
-### Bài 6 — Cần gộp unit và integration?
+### Exercise 6 — Need to combine unit and integration tests?
 
-**Đáp án:** JaCoCo aggregation theo suite names, thường tạo reports riêng. Gộp thực sự cần custom JacocoReport với execution data/classfiles đúng scope.
+**Answer:** JaCoCo aggregation groups by suite name and typically generates separate reports. True merging requires a custom `JacocoReport` fed scoped execution data and classfiles.
 
-### Bài 7 — Một suite có nhiều targets?
+### Exercise 7 — One suite with multiple targets?
 
-**Đáp án:** các targets có thể chia sẻ sources và tạo Test tasks khác nhau. Đọc Gradle version để hiểu cách variants được tổng hợp; không tự coi mỗi target là một suite khác tên.
+**Answer:** targets may share sources and produce separate `Test` tasks. Consult your Gradle version docs to understand how variants aggregate; do not assume each target becomes a differently named suite.
 
-### Bài 8 — Báo cáo tăng từ 70% lên 90% nhưng không thêm test
+### Exercise 8 — Report jumps from 70% to 90% with no new tests
 
-**Đáp án:** kiểm tra exclusions, modules bị bỏ khỏi graph, source/class directories và tool versions trước khi kết luận tích cực.
+**Answer:** check exclusions, modules dropped from the graph, source/class directories, and tool versions before celebrating.
 
-### Bài 9 — Coverage Verification và check
+### Exercise 9 — Coverage Verification and `check`
 
-**Đáp án:** jacocoTestCoverageVerification không được check gọi mặc định; nếu policy muốn gate phải nối task bằng dependsOn.
+**Answer:** `jacocoTestCoverageVerification` is not invoked by `check` by default; if policy requires a gate, wire the task via `dependsOn`.
 
-### Bài 10 — Một module pass 80%, có phải cả repo 80%?
+### Exercise 10 — One module passes 80%; is the whole repo 80%?
 
-**Đáp án:** không. Task verification scope module không tự kiểm tra aggregate ratio.
+**Answer:** no. A module-scoped verification task does not check the repo-wide aggregate ratio.
 
-### Bài 11 — 100% BRANCH có kiểm tra tất cả exceptions?
+### Exercise 11 — Does 100% `BRANCH` test all exceptions?
 
-**Đáp án:** không. JaCoCo định nghĩa branch cho if/switch, không tính exception handling thành branches.
+**Answer:** no. JaCoCo defines branches for `if`/`switch` and does not count exception handling as branches.
 
-### Bài 12 — Report XML có counters ở package và root
+### Exercise 12 — XML report has counters at package and root
 
-**Đáp án:** dùng root-level counters cho tổng; không cộng lại các counters của các tầng nested.
+**Answer:** use root-level counters for totals; never sum counters across nested levels.
 
-### Bài 13 — Test chỉ gọi method, không assert
+### Exercise 13 — Test calls a method without asserting
 
-**Đáp án:** coverage có thể tăng mà không phát hiện output sai. Thêm assertions/negative tests.
+**Answer:** coverage rises without catching incorrect outputs. Add meaningful assertions and negative tests.
 
-### Bài 14 — Lock data ở commit A, classfiles từ commit B
+### Exercise 14 — `.exec` from commit A, classfiles from commit B
 
-**Đáp án:** .exec và bytecode identity có thể không tương thích; tạo tests và reports từ cùng compiled outputs/commit.
+**Answer:** `.exec` and bytecode identities may be incompatible; generate tests and reports from the same compiled outputs/commit.
 
-### Bài 15 — Code security đã chạy happy path
+### Exercise 15 — Security code covered on happy path
 
-**Đáp án:** cần unauthorized/boundary/negative cases và review domain. Coverage không là bằng chứng policy đúng.
+**Answer:** unauthorized/boundary/negative cases and domain review are still needed. Coverage does not prove security policy correctness.
 
-### Bài 16 — Build test fail nhưng coverage cao
+### Exercise 16 — Build fails tests yet coverage is high
 
-**Đáp án:** build vẫn thất bại. Không dùng coverage để vượt qua test failures.
+**Answer:** the build still fails. Never use coverage to override test failures.
 
-### Bài 17 — Test ở service gọi core
+### Exercise 17 — Test in `:service` calls `:core`
 
-**Đáp án:** execution probes có thể cover core, nhưng report cần core classes/source và aggregate setup đúng; service local report không tự là report tất cả project code.
+**Answer:** execution probes may cover `:core`, yet reporting needs `:core`'s classes/sources and proper aggregation; `:service`'s local report is not a full report for all project code.
 
-### Bài 18 — Khi nào chọn custom aggregation?
+### Exercise 18 — When to choose custom aggregation?
 
-**Đáp án:** khi cần merge nhiều suites/processes hoặc các projects không xuất đúng coverage variants. Cần tests cho aggregator logic và tránh double counting.
+**Answer:** when merging multiple suites/processes or when projects do not publish matching coverage variants. Test aggregator logic carefully and avoid double counting.
 
-## 16. Checklist trước khi công bố coverage
+## 16. Pre-publication coverage checklist
 
-- [ ] Đã xác nhận mọi module cần đo đều có trong aggregate graph?
-- [ ] Các Test tasks đã chạy, không NO-SOURCE/SKIPPED ngoài dự kiến?
-- [ ] Các producers có JaCoCo execution data/result variants?
-- [ ] Report chọn đúng testSuiteName và đủ suite names?
-- [ ] Không nhầm JUnit Test Report với JaCoCo Coverage Report?
-- [ ] Không lấy trung bình phần trăm các module khác mẫu số?
-- [ ] Báo rõ LINE/BRANCH/INSTRUCTION metric đang nói tới?
-- [ ] XML counters được đọc ở đúng tầng, không double count?
-- [ ] Execution data cùng version compiled class files?
-- [ ] Generated-code exclusions có lý do và được review?
-- [ ] Các packages rủi ro cao được xem riêng, không bị hòa loãng?
-- [ ] Test assertions và negative/boundary cases đủ ý nghĩa?
-- [ ] CI vẫn fail khi test fail?
-- [ ] jacocoTestReport nối Test task khi cần sinh report?
-- [ ] Coverage threshold được khai báo bằng verification task/gate riêng?
-- [ ] Không nhầm aggregate report với aggregate quality gate?
-- [ ] JaCoCo/Gradle/JDK versions có tương thích và được ghi nhận?
-- [ ] HTML/XML artifacts được CI lưu trữ đúng phạm vi?
-- [ ] Baseline/quality policy có owner, kỳ đánh giá lại và ngưỡng hợp lý?
+- [ ] Confirmed every target module is present in the aggregate graph?
+- [ ] Did `Test` tasks actually execute without unexpected `NO-SOURCE`/`SKIPPED`?
+- [ ] Do producers expose JaCoCo execution data/result variants?
+- [ ] Does the report specify the right `testSuiteName` and cover all required suite names?
+- [ ] Not confusing JUnit Test Reports with JaCoCo Coverage Reports?
+- [ ] Not averaging percentages across modules with different denominators?
+- [ ] Explicitly stated whether `LINE`, `BRANCH`, or `INSTRUCTION` is reported?
+- [ ] XML counters read at the right level without double counting?
+- [ ] Execution data comes from the same compiled class file version?
+- [ ] Generated-code exclusions justified and reviewed?
+- [ ] High-risk packages inspected separately rather than diluted in totals?
+- [ ] Do tests have meaningful assertions and negative/boundary cases?
+- [ ] Does CI still fail when tests fail?
+- [ ] Is `jacocoTestReport` wired to `Test` when report generation is required?
+- [ ] Are coverage thresholds enforced by a dedicated verification task/gate?
+- [ ] Not confusing an aggregate report with an aggregate quality gate?
+- [ ] Are JaCoCo/Gradle/JDK versions compatible and documented?
+- [ ] Are HTML/XML artifacts archived by CI with appropriate scope?
+- [ ] Does the baseline/quality policy have an owner, review cadence, and sensible thresholds?
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Gradle — The JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): Test agents, JacocoReport, verification rules, multiple suites và outgoing variants.
-- [Gradle — JaCoCo Report Aggregation](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): jacocoAggregation, report objects, testSuiteName, manual/automatic aggregation.
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): suite names, targets, JUnit framework và variants.
-- [Gradle — Testing Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): Test task, JUnit runtime và CI reporting.
-- [Gradle — Test Report Aggregation](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): kết quả test pass/fail, khác code coverage.
-- [JaCoCo — Coverage Counters](https://www.jacoco.org/jacoco/trunk/doc/counters.html): định nghĩa chính xác LINE, BRANCH, INSTRUCTION, METHOD, CLASS, COMPLEXITY.
-- [Gradle — Upgrading within 8.x](https://docs.gradle.org/current/userguide/upgrading_version_8.html): các thay đổi của JVM Test Suite/aggregation APIs.
-- [Gradle — Java compatibility](https://docs.gradle.org/current/userguide/compatibility.html): Gradle Wrapper và JDK versions.
+- [Gradle — The JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): Test agents, `JacocoReport`, verification rules, multiple suites, and outgoing variants.
+- [Gradle — JaCoCo Report Aggregation](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): `jacocoAggregation`, report objects, `testSuiteName`, manual/automatic aggregation.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): suite names, targets, JUnit framework, and variants.
+- [Gradle — Testing Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `Test` task, JUnit runtime, and CI reporting.
+- [Gradle — Test Report Aggregation](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): test pass/fail results, distinct from code coverage.
+- [JaCoCo — Coverage Counters](https://www.jacoco.org/jacoco/trunk/doc/counters.html): exact definitions of `LINE`, `BRANCH`, `INSTRUCTION`, `METHOD`, `CLASS`, and `COMPLEXITY`.
+- [Gradle — Upgrading within 8.x](https://docs.gradle.org/current/userguide/upgrading_version_8.html): changes to JVM Test Suite/aggregation APIs.
+- [Gradle — Java compatibility](https://docs.gradle.org/current/userguide/compatibility.html): Gradle Wrapper and JDK versions.
 
-**Kết luận:** Multi-module coverage phải dựa trên **tổng các counters của đúng modules, đúng test suites và đúng compiled classes**, không phải trung bình cộng những tỷ lệ đã được hiển thị. Gradle JaCoCo aggregation hỗ trợ việc đó, nhưng mỗi report chỉ nói về **phạm vi được chọn**. Một tỷ lệ cao không đồng nghĩa code đúng hoặc đã test đủ các tình huống quan trọng: hãy kết hợp **coverage, test assertions, branch/negative cases, risk review và quality gate minh bạch**.
+**Conclusion:** Multi-module coverage must be derived from **summed counters across the right modules, test suites, and compiled classes**, not unweighted averages of displayed percentages. Gradle JaCoCo aggregation helps accomplish this, though every report reflects only its **selected scope**. A high percentage does not guarantee correct code or thorough testing of critical scenarios: combine **coverage, test assertions, branch/negative cases, risk reviews, and transparent quality gates**.

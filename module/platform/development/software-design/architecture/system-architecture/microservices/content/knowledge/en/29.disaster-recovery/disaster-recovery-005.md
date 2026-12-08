@@ -1,39 +1,39 @@
-# Khôi phục tính nhất quán giữa nhiều nguồn dữ liệu trong microservices
+# Recovering Cross-Source Consistency in Microservices
 
-## 1. Vấn đề: hệ thống khởi động lại chưa có nghĩa dữ liệu đã đúng
+## 1. The Problem: Services Restarting Does Not Mean Data Is Right
 
-Trong một hệ thống microservices, dữ liệu của một nghiệp vụ thường xuất hiện ở nhiều nơi: PostgreSQL lưu giao dịch đơn hàng, Kafka giữ sự kiện, Elasticsearch phục vụ tìm kiếm, Redis giữ cache, object storage giữ hóa đơn, một dịch vụ thanh toán bên ngoài giữ trạng thái giao dịch và một kho phân tích nhận dữ liệu qua CDC hoặc ETL. Mỗi nơi có cơ chế backup, replication, retention và điểm khôi phục khác nhau.
+In a microservices system, data for a single business workflow often lives in many places: PostgreSQL stores order transactions, Kafka holds events, Elasticsearch powers search, Redis holds caches, object storage holds invoices, an external payment service holds transaction status, and an analytics warehouse receives data via CDC or ETL. Each store has different backup, replication, retention, and recovery points.
 
-Sau một sự cố mất vùng hạ tầng, xóa nhầm bảng, hỏng cluster hoặc triển khai migration sai, nhóm vận hành có thể restore từng thành phần thành công nhưng nghiệp vụ vẫn sai:
+After a regional infrastructure outage, accidental table drop, cluster failure, or bad migration deployment, operations may restore each component successfully while the business remains broken:
 
-- Database Orders trở về 10:00, trong khi Kafka còn các event tới 10:12.
-- Consumer offset được phục hồi ở 10:12 nhưng projection database chỉ có dữ liệu tới 10:00: 12 phút sự kiện có thể bị bỏ qua.
-- Kafka đã phát `OrderPaid`, nhưng Orders DB được restore trước lúc ghi nhận thanh toán.
-- Elasticsearch còn document của order đã bị rollback khỏi database.
-- Cache chứa giá và quyền truy cập cũ, trái với trạng thái database đã restore.
-- Payment provider đã thu tiền thật, trong khi internal ledger không còn bản ghi tương ứng.
-- Object storage còn file hóa đơn nhưng metadata trỏ tới file đã bị xóa hoặc đổi version.
+- The Orders database rolls back to 10:00 while Kafka still holds events through 10:12.
+- Consumer offsets are restored at 10:12 while the projection database only holds data up to 10:00: 12 minutes of events may be skipped.
+- Kafka emitted `OrderPaid`, yet the Orders DB was restored prior to recording the payment.
+- Elasticsearch still holds documents for orders rolled back from the database.
+- Caches hold stale prices and permissions contradicting the restored database state.
+- The payment provider actually captured funds while the internal ledger lacks the matching record.
+- Object storage retains invoice files while metadata points to deleted or altered versions.
 
-**Disaster recovery (DR) thành công không chỉ là đưa các process lên trạng thái Running.** Kết quả cần là một trạng thái có thể giải thích được, các **invariant nghiệp vụ** được giữ hoặc được khôi phục có kiểm soát, không mất dữ liệu quá giới hạn và không nhân đôi side effect khi replay.
+**Successful disaster recovery (DR) is not merely getting processes into Running state.** The outcome must be an explainable state where **business invariants** hold or are restored under control, data loss stays within limits, and side effects are not duplicated during replay.
 
-Bài học tập trung vào **cross-source consistency recovery**: cách chọn nguồn dữ liệu có thẩm quyền, xác định recovery cut, phối hợp restore, replay, rebuild projection, reconciliation và mở lại traffic một cách an toàn.
+This lesson focuses on **cross-source consistency recovery**: choosing authoritative data sources, determining recovery cuts, coordinating restores, replaying, rebuilding projections, reconciling, and safely reopening traffic.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt restore availability với restore consistency, RPO với RTO và physical với logical consistency.
-2. Lập dependency map cho database, broker, cache, search, object storage và hệ thống bên ngoài.
-3. Xác định source of truth theo nghiệp vụ thay vì giả định có một nguồn duy nhất cho toàn hệ thống.
-4. Chọn recovery point/cut dựa trên timeline, log position và trạng thái đã xác nhận.
-5. Hiểu vì sao DB transaction, CDC log và Kafka offset không tự tạo một global transaction.
-6. Thiết kế cơ chế outbox/inbox, idempotency, versioning và replay an toàn.
-7. Lập runbook cô lập ghi, restore theo thứ tự, đối soát và mở dịch vụ trở lại.
-8. Kiểm tra các invariant như thanh toán không trùng, tồn kho không âm và thứ tự trạng thái.
-9. Xây thử nghiệm DR định kỳ chứng minh cả khả năng phục vụ và tính đúng đắn của dữ liệu.
+After this lesson, you can:
+1. Distinguish restore availability from restore consistency, RPO from RTO, and physical from logical consistency.
+2. Build a dependency map across databases, brokers, caches, search, object storage, and external systems.
+3. Identify sources of truth by business fact rather than assuming one universal source across the system.
+4. Select recovery points/cuts based on timelines, log positions, and confirmed states.
+5. Understand why DB transactions, CDC logs, and Kafka offsets do not automatically form a global transaction.
+6. Design outbox/inbox, idempotency, versioning, and safe replay mechanisms.
+7. Author runbooks for write isolation, ordered restoration, reconciliation, and reopening services.
+8. Verify invariants such as zero duplicate payments, non-negative inventory, and valid state transitions.
+9. Build periodic DR tests proving both serving availability and data correctness.
 
-## 2. Sơ đồ nhiều nguồn dữ liệu trong một nghiệp vụ
+## 2. Diagram of Multiple Data Sources in One Business Workflow
 
-Xét luồng đặt hàng:
+Consider an ordering flow:
 
 ```text
                 Client / Gateway
@@ -71,112 +71,112 @@ Xét luồng đặt hàng:
        sit around this flow.
 ```
 
-Trong ví dụ, một lần checkout có thể để lại:
-- **Order record** trong Orders DB.
-- **Outbox event** trong cùng transaction với order.
-- **Kafka record** đã được relay phát.
-- **Search document** hoặc read projection từ consumer.
-- **Inventory reservation** trong Inventory DB.
-- **Payment authorization/capture** ở provider bên ngoài.
-- **Payment ledger** trong Payments DB.
-- **Receipt object** trong object storage và metadata tham chiếu.
-- **Cache entry** tại Redis.
+In this example, a single checkout can leave behind:
+- **Order record** in Orders DB.
+- **Outbox event** in the same transaction as the order.
+- **Kafka record** emitted by the relay.
+- **Search document** or read projection from a consumer.
+- **Inventory reservation** in Inventory DB.
+- **Payment authorization/capture** at the external provider.
+- **Payment ledger** in Payments DB.
+- **Receipt object** in object storage and reference metadata.
+- **Cache entry** in Redis.
 
-Khi phục hồi, các bản sao có thể ở những thời điểm khác nhau. Nếu chỉ cố đưa tất cả hệ thống về cùng một chuỗi thời gian đồng hồ như “10:05:00”, ta có thể vẫn sai vì network delay, commit times khác nhau, các producer phát event chậm và độ trễ replication.
+During recovery, copies may sit at different timestamps. Trying solely to align every system to one clock timestamp such as "10:05:00" can still fail due to network delays, differing commit times, slow event producers, and replication lag.
 
-Vì vậy cần xác định **quan hệ nhân quả và nguồn gốc giao dịch**, không chỉ so timestamp.
+Therefore, trace **causal relationships and transaction provenance**, not just timestamps.
 
-## 3. Ba tầng nhất quán phải phân biệt
+## 3. Three Consistency Layers to Distinguish
 
-### 3.1 Physical consistency
+### 3.1 Physical Consistency
 
-Dữ liệu trên disk có cấu trúc nội bộ hợp lệ để database hoặc broker đọc được. PostgreSQL recovery có thể dùng WAL để đưa một instance về trạng thái transaction nhất quán theo cơ chế của nó. Một snapshot block storage được lấy sai cách có thể không tự bảo đảm tính nhất quán ứng dụng nếu không phối hợp với database.
+On-disk data has valid internal structures readable by the database or broker. PostgreSQL recovery can use WAL to bring an instance to a transactionally consistent state per its engine mechanics. An improperly taken block storage snapshot may not automatically guarantee application consistency unless coordinated with the database.
 
-**Physical recovery của từng hệ** là điều kiện cần, nhưng chưa đủ để bảo đảm những quan hệ nghiệp vụ xuyên nhiều hệ.
+**Per-system physical recovery** is necessary, yet insufficient to guarantee cross-system business relationships.
 
-### 3.2 Logical/data consistency
+### 3.2 Logical/Data Consistency
 
-Các dữ liệu có quan hệ với nhau không mâu thuẫn theo hợp đồng:
-- Payment ledger của order đã xác nhận có giao dịch tương ứng.
-- Inventory không vừa báo bán hàng đã trừ vừa ghi reservation vẫn active không đúng.
-- Một event được consumer áp dụng đúng số lần về mặt side effect.
-- Search projection phản ánh phiên bản dữ liệu nguồn hoặc lag trong giới hạn cho phép.
+Related data items do not contradict one another under contracts:
+- Payment ledger for a confirmed order has a matching transaction.
+- Inventory does not simultaneously show stock deducted for sale while keeping the reservation active improperly.
+- An event is applied by a consumer the right number of times with respect to side effects.
+- Search projection reflects the source data version or lags within allowed bounds.
 
-Logical consistency có thể cần **reconciliation và correction**, không chỉ restore backup.
+Logical consistency may require **reconciliation and correction**, not just backup restores.
 
-### 3.3 Business consistency
+### 3.3 Business Consistency
 
-Những bất biến nghiệp vụ được giữ:
-- Không thu tiền hai lần cho một operation.
-- Không hoàn tất đơn nếu payment chưa được xác nhận theo quy trình.
-- Tổng ledger debit/credit cân đối trong phạm vi transaction cần cân bằng.
-- Không phát hành hai hóa đơn chính thức cho cùng một sự kiện nếu luật nghiệp vụ không cho phép.
-- Trạng thái workflow đi theo state machine và compensation hợp lệ.
+Business invariants hold:
+- Never charge twice for one operation.
+- Never finalize an order if payment was not confirmed per workflow rules.
+- Ledger debits/credits balance within transactions requiring balance.
+- Never issue two official invoices for the same event unless business rules allow.
+- Workflow states follow valid state machines and compensations.
 
-Một hệ thống có thể **physically consistent, logically inconsistent, và business-invalid** cùng lúc: DB đều khởi động thành công nhưng hai hệ ghi nhận khác nhau về một khoản tiền.
+A system can be **physically consistent, logically inconsistent, and business-invalid** simultaneously: every DB boots cleanly while two systems disagree on a monetary amount.
 
-### 3.4 Strong, eventual và bounded consistency
+### 3.4 Strong, Eventual, and Bounded Consistency
 
-- **Strong consistency** trong phạm vi một DB/transaction được hệ thống hỗ trợ không tự mở rộng sang các service khác.
-- **Eventual consistency** cho phép bản sao/projection chậm hơn trong khoảng thời gian, với điều kiện cuối cùng hội tụ nếu không có thay đổi mới và cơ chế truyền đạt hoạt động đúng.
-- **Bounded staleness** quy định độ trễ chấp nhận được, chẳng hạn search index phải bắt kịp source trong 60 giây theo SLO.
-- **Causal/order constraints** quy định tác động A phải đứng trước B, ví dụ `OrderCreated` trước `OrderPaid` trong state machine.
+- **Strong consistency** supported within a single DB/transaction does not automatically extend across other services.
+- **Eventual consistency** allows replicas/projections to lag temporarily, provided they eventually converge once writes stop and delivery works properly.
+- **Bounded staleness** specifies acceptable lag, e.g., search indexes must catch up to sources within 60 seconds per SLO.
+- **Causal/order constraints** mandate effect A precedes B, e.g., `OrderCreated` before `OrderPaid` in the state machine.
 
-Khi DR, phải tuyên bố rõ **mục tiêu nhất quán tại từng bước**. Không nên chờ mọi cache và search index đạt trạng thái giống DB trước khi cho phép mọi chức năng, nếu cache có thể xóa và search được phục hồi dần; nhưng không thể mở chức năng thu tiền khi ledger/idempotency chưa nhất quán.
+During DR, explicitly state **consistency goals per step**. Do not block all functionality waiting for caches and search indexes to match the DB if caches can be purged and search rebuilt asynchronously; yet never open payment collection while ledger/idempotency remain inconsistent.
 
-## 4. RPO, RTO và điểm phục hồi: các mục tiêu khác nhau
+## 4. RPO, RTO, and Recovery Points: Distinct Targets
 
-| Thuật ngữ | Câu hỏi | Ví dụ |
+| Term | Question | Example |
 | --- | --- | --- |
-| **RPO – Recovery Point Objective** | Mức mất dữ liệu tối đa có thể chấp nhận tính từ thời điểm sự cố? | Mất tối đa 5 phút commit đã xác nhận |
-| **RTO – Recovery Time Objective** | Cần khôi phục chức năng trong bao lâu? | Checkout quay lại chế độ cho phép giao dịch trong 30 phút |
-| **Recovery point** | Tập dữ liệu/log nào thực tế đã restore tới? | Orders WAL tới LSN cụ thể |
-| **Consistency cut** | Ranh giới trạng thái nào được xem là nhất quán xuyên các nguồn? | Mọi nghiệp vụ tới watermark W đã có đủ bằng chứng |
-| **Reconciliation window** | Khoảng thời gian cần đối soát sau khi các nguồn lệch nhau? | 10:00–10:15 |
-| **Catch-up time** | Thời gian replay/rebuild projection sau restore | 25 phút xử lý backlog |
+| **RPO – Recovery Point Objective** | Maximum acceptable data loss measured back from the incident timestamp? | At most 5 minutes of acknowledged commits lost |
+| **RTO – Recovery Time Objective** | How quickly must the function recover? | Checkout returns to accepting transactions within 30 minutes |
+| **Recovery point** | Which dataset/log point was actually restored to? | Orders WAL up to a specific LSN |
+| **Consistency cut** | Which state boundary is deemed consistent across sources? | All business items up to watermark W with sufficient evidence |
+| **Reconciliation window** | What time interval needs reconciliation after sources diverged? | 10:00–10:15 |
+| **Catch-up time** | Duration to replay/rebuild projections post-restore | 25 minutes processing backlog |
 
-RTO cần tính **đưa dịch vụ về trạng thái nghiệp vụ được phép**, không chỉ “pod chạy” hoặc “database accepting connections”. Nếu DB restore trong 10 phút nhưng phải mất 3 giờ để đối soát thanh toán trước khi mở checkout, RTO thực của checkout có thể gần 3 giờ.
+RTO must count **returning the service to an authorized business state**, not merely "pods running" or "database accepting connections". If DB restore takes 10 minutes but reconciling payments before opening checkout takes 3 hours, real checkout RTO approaches 3 hours.
 
-RPO phải xét dữ liệu đã **acknowledge/commit** cho người dùng. Một bản backup hàng giờ không đủ để hứa RPO 5 phút nếu không có WAL/replication hoặc cơ chế durability bổ sung. Các dịch vụ khác nhau có thể có RPO khác nhau theo criticality, nhưng cần kiểm tra các RPO có tương thích với nhau không.
+RPO must consider data **acknowledged/committed** to users. Hourly backups cannot promise a 5-minute RPO without WAL/replication or additional durability. Services can have different RPOs by criticality, yet verify cross-service RPOs are compatible.
 
-Ví dụ:
-- Orders DB: RPO 5 phút.
-- Kafka: log còn tối thiểu 24 giờ và replication theo thiết kế.
-- Elasticsearch: có thể rebuild từ nguồn, RPO logical gần 0 nếu source và log còn đủ.
-- Redis cache: có thể xóa và làm ấm lại.
-- Payment provider: không thể rollback cùng tổ chức; cần xác nhận trạng thái thực tế.
+Example:
+- Orders DB: 5-minute RPO.
+- Kafka: retains at least 24 hours of logs and replicates as designed.
+- Elasticsearch: rebuildable from source; logical RPO near 0 if sources and logs remain intact.
+- Redis cache: purgeable and rewarmable.
+- Payment provider: cannot be rolled back with your organization; requires querying actual status.
 
-Những mô hình này phải được xác thực bằng backup restore drill, retention thực và contract của provider.
+These models must be validated through backup restore drills, real retention checks, and provider contracts.
 
-## 5. Một “source of truth” cho mọi thứ thường không tồn tại
+## 5. A Single "Source of Truth" for Everything Rarely Exists
 
-Trong hệ phân tán, quyền xác nhận sự thật thường **theo domain và loại dữ liệu**:
+In distributed systems, authority over truth is usually **scoped by domain and data type**:
 
-| Thông tin | Nguồn có thẩm quyền có thể là | Bản sao/dữ liệu dẫn xuất |
+| Fact | Potential authoritative source | Replicas/derived data |
 | --- | --- | --- |
-| Order workflow state | Orders DB/event log có quy tắc sở hữu rõ | Search, cache, analytics |
-| Inventory availability | Inventory DB và reservation ledger | Cache tồn kho, catalog |
-| Settlement thực tế | Payment provider/bank ledger và internal payment ledger đối soát | Order status, dashboard |
-| User identity/roles | Identity service theo policy | JWT claims/cached permissions trong thời hạn |
-| Object contents | Versioned object storage và checksum | Search metadata, CDN cache |
-| Audit transaction | Durable append-only audit log theo chính sách | Operational dashboard |
-| Customer preferences | Service sở hữu dữ liệu người dùng | Recommendation profile projection |
+| Order workflow state | Orders DB/event log with clear ownership rules | Search, cache, analytics |
+| Inventory availability | Inventory DB and reservation ledger | Stock cache, catalog |
+| Actual settlement | Payment provider/bank ledger and reconciled internal payment ledger | Order status, dashboards |
+| User identity/roles | Identity service per policy | JWT claims/cached permissions within TTL |
+| Object contents | Versioned object storage and checksums | Search metadata, CDN cache |
+| Audit transactions | Durable append-only audit log per policy | Operational dashboards |
+| Customer preferences | Service owning user data | Recommendation profile projections |
 
-Không thể kết luận “Kafka luôn là truth” hoặc “PostgreSQL luôn là truth”. Kafka có thể chỉ giữ events trong retention ngắn; DB có thể chứa aggregate state mới hơn log vì relay chưa publish; một bên ngoài như Payment provider có thể đã hoàn tất giao dịch chưa ghi vào nội bộ.
+You cannot declare "Kafka is always truth" or "PostgreSQL is always truth". Kafka may keep events under short retention; the DB may hold newer aggregate state than the log if a relay has not published yet; an external party like the Payment provider may have completed a transaction not yet recorded internally.
 
-Một recovery plan phải trả lời:
-1. Ai sở hữu quyết định cuối cùng cho từng business fact?
-2. Facts nào bất biến và có thể đối soát từ bên ngoài?
-3. Facts nào là projection có thể rebuild?
-4. Facts nào là transient cache có thể hủy?
-5. Có retention/legal hold nào ngăn việc xóa hoặc thay data?
-6. Khi hai nguồn mâu thuẫn, rule và owner nào giải quyết?
+A recovery plan must answer:
+1. Who holds final authority for each business fact?
+2. Which facts are immutable and externally reconcilable?
+3. Which facts are rebuildable projections?
+4. Which facts are transient caches safe to discard?
+5. Do retention/legal holds forbid deleting or altering data?
+6. When two sources conflict, which rule and owner resolve it?
 
-**Không chọn nguồn có timestamp mới nhất làm truth mặc định.** Timestamp có thể sai do clock skew, replication lag, replay và sự kiện đến ngoài thứ tự.
+**Never pick whichever source has the newest timestamp as truth by default.** Timestamps can mislead due to clock skew, replication lag, replays, and out-of-order events.
 
-## 6. Recovery consistency graph: xác định mối quan hệ thực tế
+## 6. Recovery Consistency Graph: Mapping Real Relationships
 
-Dựng đồ thị dependency giữa các **data stores và luồng sao chép**, không chỉ giữa service HTTP.
+Draw a dependency graph of **data stores and replication flows**, not just HTTP service calls.
 
 ```text
 Orders DB ──Outbox──> Kafka orders.events
@@ -198,26 +198,26 @@ Inventory DB ──Outbox──> Kafka stock.events
 Object Storage ←── Receipt writer / metadata DB
 ```
 
-Với mỗi cạnh, ghi:
+For each edge, record:
 - Direction: source → sink.
-- Kiểu: transaction, CDC, outbox relay, API, event, batch import.
+- Type: transaction, CDC, outbox relay, API, event, batch import.
 - Identity: event ID, operation ID, aggregate ID, tenant, trace ID.
-- Ordering key và version/sequence.
-- Offset/watermark/log position nếu có.
-- Durability, retention, checkpoint và replay mechanism.
+- Ordering key and version/sequence.
+- Offset/watermark/log position if applicable.
+- Durability, retention, checkpoints, and replay mechanism.
 - At-least-once/at-most-once semantics, deduplication.
-- Các giao dịch bên ngoài không thể rollback.
-- Owner, runbook, reconciliation query và SLO catch-up.
+- External transactions that cannot be rolled back.
+- Owner, runbook, reconciliation queries, and catch-up SLO.
 
-Đồ thị giúp trả lời “restore X trước hay Y trước?” và “nguồn nào dùng để rebuild?” thay vì cố restore mọi thành phần độc lập rồi mới phát hiện mâu thuẫn.
+The graph answers "restore X before Y, or Y before X?" and "which source rebuilds what?" instead of restoring every component independently and discovering contradictions afterward.
 
-## 7. Consistency cut là gì?
+## 7. What Is a Consistency Cut?
 
-Trong một database đơn, ta có thể chọn mốc log recovery. Trong nhiều nguồn không có global transaction, **không có một thời điểm đồng hồ duy nhất luôn tương đương trạng thái nhất quán**.
+In a single database, you can pick one log recovery point. Across multiple sources lacking a global transaction, **no single wall-clock timestamp automatically corresponds to a consistent state**.
 
-Một consistency cut là tập các mốc/điều kiện cho phép tái dựng một trạng thái không vi phạm ràng buộc nhân quả và nghiệp vụ đã định nghĩa.
+A consistency cut is a set of points/conditions enabling reconstruction of a state that violates no defined causal or business constraints.
 
-Ví dụ:
+Example:
 
 ```text
 Order DB WAL:        ... LSN A ---- LSN B ---- LSN C
@@ -232,21 +232,21 @@ Business transaction Tx42:
   - Search projection updated later at C519
 ```
 
-Nếu Orders DB được restore trước LSN B nhưng Kafka vẫn giữ K521, event có thể mô tả một order không tồn tại trong database nguồn đã restore. Nếu Orders DB được restore tới LSN B nhưng search chỉ tới C517, search lag có thể được giải quyết bằng rebuild/replay.
+If Orders DB restores before LSN B while Kafka keeps K521, the event describes an order absent from the restored source database. If Orders DB restores to LSN B while search only reached C517, search lag can be resolved via rebuild/replay.
 
-Để chọn cut:
-1. Xác định các **committed business facts** phải bảo tồn hoặc phải được đối soát.
-2. Ánh xạ facts tới transaction IDs/log positions/outbox event IDs.
-3. Xác định downstream watermark thực sự đã xử lý bền vững, không chỉ đã fetch.
-4. Chọn tập recovery points bảo toàn các phụ thuộc nhân quả hoặc ghi rõ cửa sổ phải reconcile.
-5. Không dùng offset Kafka và LSN database như thể chúng thuộc cùng một trục số.
-6. Khi không thể tạo consistent snapshot đa nguồn, dùng **restore + deterministic replay + reconciliation**.
+To select a cut:
+1. Identify **committed business facts** that must be preserved or reconciled.
+2. Map facts to transaction IDs/log positions/outbox event IDs.
+3. Determine downstream watermarks genuinely persisted, not merely fetched.
+4. Choose recovery points preserving causal dependencies, or explicitly document the window requiring reconciliation.
+5. Never treat Kafka offsets and database LSNs as lying on the same number line.
+6. When no cross-source consistent snapshot exists, combine **restore + deterministic replay + reconciliation**.
 
-Consistency cut thường là **logic**, thể hiện bằng manifest và bằng chứng, không phải một flag của hạ tầng.
+Consistency cuts are typically **logical**, captured in manifests and evidence rather than an infrastructure flag.
 
-## 8. Backup phối hợp và restore manifest
+## 8. Coordinated Backups and Restore Manifests
 
-Khi lập kế hoạch DR, nên tạo metadata cho các bản backup:
+When planning DR, record metadata for backups:
 
 ```yaml
 recovery_manifest:
@@ -280,50 +280,50 @@ recovery_manifest:
       - "inventory-reservations-reconciled"
 ```
 
-Đây là **schema minh họa** cho hồ sơ quyết định, không phải file cấu hình được PostgreSQL/Kafka hiểu trực tiếp. Một manifest thực phải chứa references bất biến và quyền truy cập phù hợp, không lưu credentials.
+This is an **illustrative schema** for decision records, not a config file parsed directly by PostgreSQL/Kafka. A real manifest must hold immutable references and proper access controls, without credentials.
 
-Các trường nên có:
-- Thời điểm backup bắt đầu/kết thúc và quá trình ghi đang hoạt động ra sao.
-- LSN/GTID/SCN/log positions, transaction IDs hoặc watermark theo DBMS.
-- Snapshot type: application-consistent, crash-consistent hay logical dump.
-- Offset/partition và metadata version của broker nếu phù hợp.
-- Schema version, migration revision, producer/consumer code versions.
-- Object IDs, versions, ETags/checksums và quy tắc retention.
-- Key/certificate requirements để decrypt dữ liệu.
-- Checksum và bằng chứng restore test gần nhất.
-- RPO/RTO expected và kết quả thực tế sau DR.
+Useful fields:
+- Backup start/end timestamps and concurrent write activity.
+- LSN/GTID/SCN/log positions, transaction IDs, or DBMS watermarks.
+- Snapshot type: application-consistent, crash-consistent, or logical dump.
+- Broker offsets/partitions and metadata versions if applicable.
+- Schema versions, migration revisions, producer/consumer code versions.
+- Object IDs, versions, ETags/checksums, and retention rules.
+- Key/certificate requirements to decrypt data.
+- Checksums and evidence of the most recent restore test.
+- Expected RPO/RTO and actual post-DR results.
 
-**Một bản backup tồn tại không chứng minh restore thành công.** Cần kiểm tra integrity, quyền decrypt, compatibility và khả năng replay dưới phiên bản ứng dụng được dùng.
+**An existing backup does not prove restore succeeds.** Verify integrity, decryption rights, compatibility, and replayability under the target application version.
 
-## 9. Xác định cửa sổ mất mát và sai lệch
+## 9. Quantifying the Loss and Divergence Window
 
-Một sự cố lúc 10:15, các nguồn có recovery points:
+An incident at 10:15 leaves sources at these recovery points:
 
-| Thành phần | Recovery point | Ý nghĩa ban đầu |
+| Component | Recovery point | Initial implication |
 | --- | --- | --- |
-| Orders DB | 10:05 | Có thể mất commit đã ack trong 10 phút |
-| Payments DB | 10:07 | Có thể lệch Orders 2 phút |
-| Kafka orders.events | 10:14 | Chứa events có thể mới hơn Orders DB |
-| Kafka payments.events | 10:12 | Chứa events trước thời điểm sự cố |
-| Search index | 10:11 | Dẫn xuất có thể chứa order không còn trong restored DB |
-| Object storage | Versioned tới 10:15 | File còn nhưng metadata có thể mất |
-| Payment provider | trạng thái live | Không đi theo internal rollback |
+| Orders DB | 10:05 | Up to 10 minutes of acknowledged commits may be lost |
+| Payments DB | 10:07 | May diverge from Orders by 2 minutes |
+| Kafka `orders.events` | 10:14 | May hold events newer than Orders DB |
+| Kafka `payments.events` | 10:12 | Holds events prior to incident timestamp |
+| Search index | 10:11 | Derived data may contain orders absent from restored DB |
+| Object storage | Versioned through 10:15 | Files exist while metadata may be lost |
+| Payment provider | live state | Does not follow internal rollbacks |
 
-Không thể chỉ so sánh các con số rồi kết luận thứ tự. Ta phải xây **reconciliation window** dựa trên các sự kiện thực và điểm chốt đã xác nhận.
+You cannot simply compare timestamps and infer order. Build a **reconciliation window** from real events and confirmed checkpoints.
 
-Ví dụ khung điều tra:
-1. Xác định những operation IDs được trả thành công cho client từ 10:05–10:15.
-2. Truy outbox/event log để tìm events của những operation đó.
-3. Đối chiếu orders/payment/inventory state ở nguồn có thẩm quyền.
-4. Phân biệt “đã commit”, “đã gửi nhưng chưa ack”, “đã xử lý bên ngoài nhưng chưa lưu nội bộ”.
-5. Chọn hướng khôi phục từng trường hợp: replay, reconstruct, compensate, refund hoặc manual review.
-6. Lập danh sách các facts không đủ bằng chứng, không tự phán đoán là thất bại hay thành công.
+Example investigation framework:
+1. Identify operation IDs acknowledged successful to clients from 10:05–10:15.
+2. Inspect outbox/event logs to locate events for those operations.
+3. Reconcile order/payment/inventory states at authoritative sources.
+4. Distinguish "committed", "sent but unacknowledged", and "externally processed but unsaved internally".
+5. Pick per-case recovery actions: replay, reconstruct, compensate, refund, or manual review.
+6. List facts lacking sufficient evidence; never guess failed vs. succeeded.
 
-Các hệ thống giao dịch tài chính cần thêm ledger đối ứng và chứng từ đối soát theo yêu cầu nghiệp vụ/quy định; không nên tự ý ghi đè trạng thái thanh toán chỉ vì restore DB nội bộ.
+Financial transaction systems require offsetting ledgers and reconciliation records per business/regulatory mandates; never overwrite payment state solely from internal DB restores.
 
-## 10. Thứ tự khôi phục: ưu tiên nguồn có thẩm quyền rồi dữ liệu dẫn xuất
+## 10. Recovery Sequence: Authoritative Sources First, Then Derived Data
 
-Một trình tự phổ biến, phải điều chỉnh theo dependency graph:
+A common sequence, adjusted to your dependency graph:
 
 ```text
 Declare incident / preserve evidence
@@ -356,40 +356,40 @@ Open read-only traffic -> limited write -> full traffic
 Monitor lag, reconciliation, anomalies and close incident
 ```
 
-Trong thực tế, một số hệ phải phục hồi Kafka trước DB để có dữ liệu replay, một số cần restore identity infrastructure để truy cập backup, và một số phải khôi phục database schema trước khi chạy CDC. Trình tự này là **mẫu phụ thuộc logic**, không phải thứ tự công cụ cố định.
+In practice, some systems must recover Kafka before DBs to access replay data, some need identity infrastructure first to access backups, and some need DB schemas restored before running CDC. This sequence is a **logical dependency pattern**, not a rigid tool ordering.
 
-Điều quan trọng nhất là **không cho phép writer/consumer chưa được kiểm soát tiếp tục tạo tác dụng phụ trong khi trạng thái đang được tái dựng**.
+Most importantly: **never permit uncontrolled writers/consumers to keep producing side effects while state is being reconstructed**.
 
-## 11. Fencing và cô lập writes trước khi restore
+## 11. Fencing and Write Isolation Before Restore
 
-Một rủi ro DR nghiêm trọng là **split brain**: primary region cũ chưa thực sự dừng, trong khi secondary region mới nhận ghi; hoặc một consumer cũ tiếp tục chạy trên dữ liệu trước restore. Hai nơi có thể phát event và tạo payment requests cạnh tranh.
+A severe DR risk is **split-brain**: the old primary region has not truly stopped while the new secondary accepts writes, or an old consumer keeps running against pre-restore data. Both sides can emit events and issue competing payment requests.
 
-Biện pháp:
-- Xác định incident commander và một người chịu trách nhiệm cho trạng thái write-enabled.
-- Dừng/cô lập các writer cần thiết; hạn chế API mutation nhưng có thể giữ read-only.
-- Fencing primary cũ bằng cơ chế quản trị hạ tầng được kiểm chứng; DNS change một mình có thể không ngăn worker cũ tiếp tục chạy.
-- Dừng outbox relays/CDC connectors và consumer có side effects, hoặc chuyển chúng sang trạng thái kiểm soát.
-- Khóa hoặc hạn chế scheduled jobs có khả năng phát lệnh thanh toán, xuất hàng, gửi email.
-- Cố định routing, epoch/generation token hoặc leader lease nếu hệ thống hỗ trợ.
-- Ghi chính xác thời điểm chuyển quyền và danh sách instance còn active.
+Measures:
+- Designate an incident commander and a single owner responsible for write-enabled state.
+- Stop/isolate necessary writers; restrict API mutations while optionally keeping read-only up.
+- Fence the old primary using verified infrastructure controls; a DNS change alone may not stop old workers.
+- Pause outbox relays/CDC connectors and side-effect-producing consumers, or put them in controlled mode.
+- Lock or throttle scheduled jobs capable of triggering payments, shipments, or emails.
+- Pin routing, epoch/generation tokens, or leader leases if supported.
+- Log the exact handoff timestamp and list of still-active instances.
 
-**Không mở lại write traffic chỉ vì secondary đã Ready.** Trước tiên phải xác nhận primary cũ không thể tiếp tục tạo commit cạnh tranh, nếu không quá trình reconciliation có thể không bao giờ hội tụ.
+**Never reopen write traffic merely because the secondary is Ready.** First verify the old primary cannot keep issuing competing commits, or reconciliation may never converge.
 
-Với hệ multi-region active-active, logic phức tạp hơn: cần cơ chế conflict resolution được thiết kế từ trước theo data type, causal metadata và domain. Không có một thủ thuật restore nào tự bảo đảm mọi active-active conflict là hợp lệ.
+For multi-region active-active, logic is harder: conflict resolution must be pre-designed by data type, causal metadata, and domain. No restore trick makes arbitrary active-active conflicts valid.
 
-## 12. PostgreSQL PITR và ranh giới transaction
+## 12. PostgreSQL PITR and Transaction Boundaries
 
-PostgreSQL có cơ chế backup và Point-In-Time Recovery (PITR) dựa trên base backup và WAL. Khi cấu hình đầy đủ, hệ thống có thể replay WAL tới target. Việc chọn target dùng timestamp, transaction ID, LSN hoặc restore point theo tính năng/phiên bản cần được xác minh.
+PostgreSQL supports backups and Point-In-Time Recovery (PITR) using base backups and WAL. Properly configured, WAL replays to a target. Target selection via timestamp, transaction ID, LSN, or named restore point must be verified against your PostgreSQL version/features.
 
-Các điểm cần hiểu:
-- WAL đảm bảo tính toàn vẹn transaction **trong PostgreSQL instance/cluster theo cơ chế của PostgreSQL**; không bao gồm transaction của Kafka hay provider API.
-- Base backup và WAL archives phải đủ, không thiếu đoạn log, và phải giải mã được.
-- Chọn restore target không đồng nghĩa có thể hoàn tác side effects ngoài database.
-- Schema tại recovery point có thể khác version ứng dụng đang deploy.
-- Logical dump không có cùng semantics với physical backup/WAL.
-- Restore vào một môi trường cô lập trước khi thay production giúp bảo toàn bằng chứng và giảm sai sót.
+Key points:
+- WAL guarantees transactional integrity **within a PostgreSQL instance/cluster per PostgreSQL mechanics**; it does not span Kafka or provider APIs.
+- Base backups and WAL archives must be complete, gap-free, and decryptable.
+- Choosing a restore target does not undo external side effects outside the database.
+- Schema at the recovery point may differ from the deployed app version.
+- Logical dumps do not share identical semantics with physical backups/WAL.
+- Restoring into an isolated environment before replacing production preserves evidence and reduces errors.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Base backup 08:00
@@ -403,50 +403,50 @@ Then:
   reconcile external operations after target
 ```
 
-**Không giả định thời điểm trên hai database PostgreSQL khác nhau tạo atomic cross-database snapshot.** Nếu Orders và Payments tách cluster, mỗi cluster có WAL và transaction timeline riêng.
+**Never assume identical timestamps on two separate PostgreSQL databases yield an atomic cross-database snapshot.** Separate Orders and Payments clusters each have independent WAL and transaction timelines.
 
-### Transactional outbox giúp điều gì?
+### What Does Transactional Outbox Solve?
 
-Nếu Orders ghi:
+If Orders writes:
 1. Order state.
-2. Outbox event mô tả state change.
+2. Outbox event describing the state change.
 
-... trong **cùng một DB transaction**, sau restore không nên có trạng thái “Order commit trong DB nhưng outbox row của chính transaction đó chưa commit”, miễn transaction recovery đúng và code thực sự dùng transaction chung.
+...in the **same DB transaction**, post-restore you should never encounter "Order committed in DB while its outbox row in that same transaction did not commit", provided transaction recovery works and the code actually shared one transaction.
 
-Outbox **không tự chứng minh event đã được relay publish đúng một lần**. Relay có thể publish rồi crash trước khi mark processed; khi phục hồi nó publish lại. Consumers cần dedup.
+Outbox **does not prove an event was relayed exactly once**. A relay can publish and crash before marking processed; upon recovery it publishes again. Consumers must deduplicate.
 
-## 13. Kafka log và offset: lưu ý tính bất biến của lịch sử
+## 13. Kafka Logs and Offsets: Immutability Caveats
 
-Kafka lưu record theo topic/partition và offset. Trong một consumer group, committed offset cho biết **vị trí đọc tiếp theo dự kiến**, không phải toàn bộ business side effects đã được xác nhận vĩnh viễn ở mọi sink.
+Kafka stores records by topic/partition and offset. In a consumer group, a committed offset indicates the **expected next read position**, not that all business side effects are durably confirmed in every sink.
 
-Sau DR:
-- Kafka log có thể còn record đã publish sau recovery point của DB.
-- Consumer group offset có thể vượt quá dữ liệu đã được restore trong sink.
-- Producer có thể retry/re-publish outbox tạo record trùng.
-- Retention có thể đã xóa record cần replay.
-- Partition count, key routing và schema evolution có thể thay đổi.
-- Consumer mới với code/schema khác có thể không giải mã được record cũ.
+Post-DR:
+- Kafka logs may hold records published after the DB's recovery point.
+- Consumer group offsets may sit ahead of restored data in the sink.
+- Producers may retry/re-publish outbox entries, creating duplicate records.
+- Retention may have purged records needed for replay.
+- Partition counts, key routing, and schema evolution may have changed.
+- Newer consumers with altered code/schemas may fail decoding older records.
 
-Quy tắc:
-1. Ghi lại topic, partition, offset và consumer group trước khi điều chỉnh.
-2. Đừng coi offset bằng transaction ID hoặc WAL LSN.
-3. Xác định **checkpoint tại sink đã commit**, không chỉ offset broker đã nhìn thấy.
-4. Replay từ boundary sớm đủ để không bỏ sót sự kiện.
-5. Bảo đảm idempotency khi replay đi qua những event đã áp dụng.
-6. Không rewind toàn group production không kiểm soát vì có thể nhân side effects.
-7. Cân nhắc dựng **recovery consumer group** hoặc isolated replay job để rebuild projection trước khi chuyển traffic.
+Rules:
+1. Record topics, partitions, offsets, and consumer groups before adjusting anything.
+2. Never equate an offset with a transaction ID or WAL LSN.
+3. Determine the **checkpoint committed at the sink**, not merely the broker's seen offset.
+4. Replay from a boundary early enough to avoid missing events.
+5. Guarantee idempotency when replay traverses already-applied events.
+6. Never blindly rewind entire production groups when side effects could multiply.
+7. Consider spinning up a **recovery consumer group** or isolated replay job to rebuild projections before shifting traffic.
 
-Một checkpoint mạnh có thể là:
-- Mỗi partition, “offset tiếp theo cần đọc” đã ghi trong **cùng transaction** với trạng thái projection (nếu mô hình lưu trữ cho phép).
-- Per aggregate sequence/version đã áp dụng ở sink.
-- Event ID đã lưu trong inbox/dedup table cùng business update.
-- CDC watermark có provenance và logic xác định.
+Strong checkpoints include:
+- Per partition, "next offset to read" stored in the **same transaction** as projection state (where storage supports it).
+- Per-aggregate sequence/version applied at the sink.
+- Event IDs stored in an inbox/dedup table alongside business updates.
+- CDC watermarks with deterministic provenance and logic.
 
-Nếu chưa có các bằng chứng này, quá trình phục hồi có thể cần replay từ mốc sớm hơn và chấp nhận xử lý trùng **an toàn**, thay vì cố chọn mốc quá muộn.
+Without such evidence, recovery may require replaying from an earlier boundary and tolerating **safe** duplicate processing rather than risking a late cutoff.
 
-## 14. Trường hợp nguy hiểm: consumer offset mới hơn database sink
+## 14. Dangerous Case: Consumer Offsets Newer Than the Sink Database
 
-Giả sử consumer xử lý event Orders để xây read model PostgreSQL:
+Suppose a consumer processes Orders events to build a PostgreSQL read model:
 
 ```text
 10:00  Projection DB backup, applied up to Kafka offset 500
@@ -457,44 +457,44 @@ Giả sử consumer xử lý event Orders để xây read model PostgreSQL:
 10:13  Kafka group still says offset 551
 ```
 
-Nếu khởi động consumer với committed offset 551, projection bị thiếu records 501–550. Nó có thể hiển thị trạng thái cũ **vĩnh viễn** cho những aggregate không còn event mới.
+Starting the consumer with committed offset 551 skips records 501–550. The projection can show stale state **permanently** for aggregates receiving no newer events.
 
-Hướng xử lý:
-1. Ngăn consumer live ghi vào projection đang restore.
-2. Xác nhận projection backup đã áp dụng bền vững tới offset nào cho từng partition.
-3. Khởi chạy replay từ `501` trong ví dụ (hoặc mốc an toàn sớm hơn).
-4. Xây handler idempotent/monotonic để replay không phá record đã có.
-5. Theo dõi catch-up watermark, backlog age và dữ liệu đối soát.
-6. Chuyển sang consumer bình thường chỉ khi checkpoint và readiness hợp lệ.
+Resolution:
+1. Block live consumers from writing into the restoring projection.
+2. Verify which per-partition offset the restored projection backup durably applied.
+3. Replay from `501` in this example (or an earlier safe point).
+4. Make handlers idempotent/monotonic so replay does not overwrite newer state or duplicate updates.
+5. Track catch-up watermarks, backlog age, and reconciled counts.
+6. Resume normal consumer operation only once checkpoints and readiness are valid.
 
-**Không chỉ reset offset group về earliest một cách mù quáng** nếu event có side effects bên ngoài hoặc retention rất dài; một projection có thể rebuild từ đầu, nhưng billing/payment/email consumer không được đối xử như search index.
+**Never blindly reset group offsets to earliest** if events trigger external side effects or retention is very long; a pure projection can rebuild from scratch, whereas billing/payment/email consumers must never be treated like search indexes.
 
-## 15. Trường hợp ngược: database nguồn được restore cũ hơn Kafka
+## 15. Reverse Case: Source Database Restored Older Than Kafka
 
-Giả sử Orders DB được khôi phục tới 10:00, nhưng Kafka còn `OrderCreated`, `OrderPaid` tới 10:10. Khi application query Orders DB có thể không thấy order, trong khi Payments đã xử lý nó.
+Suppose Orders DB restores to 10:00 while Kafka retains `OrderCreated` and `OrderPaid` through 10:10. Querying Orders DB may show no order while Payments already processed it.
 
-Có ba khả năng cần phân biệt:
+Three possibilities to distinguish:
 
-**A. Event mô tả transaction thực đã commit nhưng bị mất vì DB restore cũ.** Nếu log/outbox/audit đủ tin cậy và có đầy đủ dữ liệu, có thể tái dựng một phần state bằng replay theo domain rule, sau đó đối soát các hiệu ứng khác. Không giả định event chỉ chứa ID là đủ để reconstruct toàn bộ record.
+**A. The event describes a genuine committed transaction lost due to an older DB restore.** If logs/outbox/audits are trustworthy and complete, partial state can be reconstructed by replaying under domain rules, then reconciling downstream effects. Never assume an ID-only event suffices to rebuild full records.
 
-**B. Event là kết quả publish không được bảo đảm gắn với DB commit.** Có thể là ghost event do dual write sai. Cần kiểm tra provenance trước khi dùng làm source of truth.
+**B. The event resulted from a publish not atomically tied to a DB commit.** It may be a ghost event from a flawed dual write. Verify provenance before treating it as truth.
 
-**C. Event đúng nhưng provider bên ngoài đã thực hiện side effect mà DB không biết.** Cần query/reconciliation với provider, không chỉ replay event.
+**C. The event is valid, and an external provider executed a side effect unknown to the DB.** Query/reconcile with the provider rather than merely replaying the event.
 
-Cách vận hành:
-- Xác nhận nguồn event, event ID, aggregate ID, transaction correlation và sequence.
-- Phân biệt event đã được durable publish với event đã được external provider xử lý.
-- Xác định business state hợp lệ tiếp theo, có thể `PENDING_RECONCILIATION` thay vì `CONFIRMED`.
-- Dùng API/hồ sơ đối soát có quyền phù hợp, không trực tiếp “update status confirmed” từ một log không đủ bằng chứng.
-- Ghi mọi correction bằng cơ chế có audit trail, không lén sửa dữ liệu rồi bỏ qua lịch sử.
+Operations:
+- Confirm event provenance, event ID, aggregate ID, transaction correlation, and sequence.
+- Distinguish durably published events from events already executed by external providers.
+- Determine the next valid business state, potentially `PENDING_RECONCILIATION` instead of `CONFIRMED`.
+- Use authorized reconciliation APIs/records rather than directly running `UPDATE status = 'CONFIRMED'` from unverified logs.
+- Record every correction with an audit trail; never silently alter data while hiding history.
 
-Một log publish sau DB commit không đồng nghĩa log đó có thể thay thế DB đầy đủ trong mọi thiết kế.
+Publishing a log after DB commit does not mean that log can completely replace the DB across all designs.
 
-## 16. Outbox, inbox và CDC: tạo “đường hồi phục” từ lúc thiết kế
+## 16. Outbox, Inbox, and CDC: Building a "Recovery Path" by Design
 
-### Transactional outbox
+### Transactional Outbox
 
-Producer ghi business row và outbox row trong một transaction:
+The producer writes business rows and outbox rows in one transaction:
 
 ```sql
 BEGIN;
@@ -511,20 +511,20 @@ VALUES
 COMMIT;
 ```
 
-Ví dụ SQL minh họa; schema thực cần constraint, dữ liệu tenant, transaction isolation và cơ chế sinh ID riêng. Tính nguyên tử chỉ áp dụng nếu cả hai bảng thuộc transaction DB thật sự.
+This SQL is illustrative; real schemas require constraints, tenant columns, transaction isolation, and ID generation. Atomicity applies only when both tables live in the same real DB transaction.
 
 Outbox relay/CDC:
-- Đọc các outbox rows đã commit.
-- Publish vào broker theo contract.
-- Lưu tiến độ phát một cách có thể khôi phục.
-- Chấp nhận có thể publish lại sau crash.
-- Có idempotency/dedup ở consumer.
+- Reads committed outbox rows.
+- Publishes to the broker per contract.
+- Persists publish progress recoverably.
+- Tolerates republishing after crashes.
+- Relies on consumer idempotency/dedup.
 
-**Outbox giảm nguy cơ “DB đã ghi nhưng event mất vì dual write”**. Nó không xóa yêu cầu replay, schema version và consumer idempotency.
+**Outbox lowers the risk of "DB committed yet event lost from dual write".** It does not eliminate requirements for replay, schema versioning, and consumer idempotency.
 
-### Inbox/dedup consumer
+### Inbox/Dedup Consumer
 
-Consumer có thể ghi event ID cùng business update vào một DB transaction:
+Consumers record event IDs alongside business updates in one DB transaction:
 
 ```sql
 CREATE TABLE processed_events (
@@ -548,24 +548,24 @@ COMMIT
 then commit broker offset
 ```
 
-Nếu DB commit xong nhưng Kafka offset commit lỗi, record được replay; inbox nhận ra event đã xử lý. Nếu sink DB được restore từ backup cũ, inbox cũng có thể quay về trước event đó, và replay sẽ áp lại business update. Điều này đúng **nếu business write và inbox state được khôi phục cùng một transaction boundary**, nhưng vẫn phải xét các side effects bên ngoài không nằm trong DB.
+If DB commits and Kafka offset commit fails, the record replays; inbox recognizes it was already processed. If the sink DB restores from an older backup, inbox also rolls back prior to that event, and replay reapplies the business update. This holds **when business writes and inbox state recover within the same transaction boundary**, while external side effects outside the DB still require separate care.
 
-### CDC checkpoint
+### CDC Checkpoints
 
-Với Debezium hoặc một CDC pipeline khác, cần ghi nhận:
-- Source log position/LSN/GTID có provenance.
-- Schema history và snapshot mode.
-- Connector state, offsets và sink checkpoint.
-- Quy tắc resume sau khi source được PITR hoặc failover sang timeline khác.
-- Khả năng tạo duplicate/snapshot events khi restart.
+For Debezium or another CDC pipeline, track:
+- Source log position/LSN/GTID with provenance.
+- Schema history and snapshot mode.
+- Connector state, offsets, and sink checkpoints.
+- Resume rules after the source undergoes PITR or fails over to another timeline.
+- Potential duplicate/snapshot events upon restart.
 
-Không copy checkpoint cũ giữa những database incarnation khác nhau mà chưa hiểu semantics của connector. Một source đã PITR sang timeline mới có thể khiến position cũ không còn chỉ đúng lịch sử dữ liệu tương ứng.
+Never copy old checkpoints across different database incarnations without understanding connector semantics. A PITR-restored source on a new timeline can invalidate old positions.
 
-## 17. Event versioning và thứ tự khi replay
+## 17. Event Versioning and Ordering During Replay
 
-Một dữ liệu projection chỉ có thể rebuild đúng nếu consumer hiểu các events lịch sử cần thiết.
+A projection can rebuild accurately only if consumers understand necessary historical events.
 
-Nên cân nhắc schema:
+Consider a schema like:
 
 ```json
 {
@@ -581,45 +581,45 @@ Nên cân nhắc schema:
 }
 ```
 
-Các trường có vai trò:
-- `eventId`: dedup và audit.
-- `aggregateId`: xác định state cần cập nhật.
-- `aggregateVersion` hoặc sequence: phát hiện event cũ/ngoài thứ tự.
-- `schemaVersion`: chuyển đổi payload giữa các phiên bản consumer.
-- `occurredAt`: thông tin nghiệp vụ/quan sát; **không thay thế** sequence hoặc commit order.
-- Correlation/causation IDs: truy vết quan hệ nhân quả giữa các service.
+Field roles:
+- `eventId`: dedup and audit.
+- `aggregateId`: identifies target state to update.
+- `aggregateVersion` or sequence: detects stale/out-of-order events.
+- `schemaVersion`: transforms payloads across consumer versions.
+- `occurredAt`: business/observational timestamp; **does not replace** sequence or commit order.
+- Correlation/causation IDs: trace causal chains across services.
 
-Một projection dùng optimistic versioning có thể:
-- Chấp nhận event version đúng next sequence.
-- Bỏ qua event đã áp dụng.
-- Đặt event ahead-of-sequence vào trạng thái cần chờ hoặc phát hiện gap.
-- Yêu cầu snapshot/reconciliation khi thiếu event bắt buộc.
-- Không đơn thuần lấy `max(timestamp)` vì đồng hồ producer có thể lệch.
+A projection using optimistic versioning can:
+- Accept events matching the exact next sequence.
+- Ignore already-applied events.
+- Buffer or flag gaps for ahead-of-sequence events.
+- Require snapshots/reconciliation when mandatory events are missing.
+- Avoid naive `max(timestamp)` because producer clocks drift.
 
-Nếu schema v1 đã bị consumer v3 bỏ hỗ trợ trong khi backup và Kafka retention vẫn có v1, DR replay có thể thất bại. **Version compatibility của dữ liệu lịch sử là một yêu cầu DR**, không chỉ cho rolling deploy.
+If consumer v3 dropped support for schema v1 while backups and Kafka retention still contain v1, DR replay fails. **Historical data version compatibility is a DR requirement**, not just for rolling deploys.
 
-## 18. Cache: thường xóa và làm ấm lại, không cố giữ state cũ
+## 18. Caches: Usually Purge and Warm Up, Never Cling to Stale State
 
-Redis/memory caches thường là **derived hoặc disposable state**, nhưng có một số ngoại lệ như session, idempotency token, rate limit state hoặc distributed locks. Phải phân loại trước khi wipe.
+Redis/in-memory caches are usually **derived or disposable state**, with exceptions like sessions, idempotency tokens, rate-limit state, or distributed locks. Classify before wiping.
 
-Với cache đọc thuần:
-1. Ngăn writer mới ghi giá trị trong khi nguồn canonical chưa restore.
-2. Xóa hoặc version namespace cho cache có khả năng stale.
-3. Khởi chạy service với cache miss được hỗ trợ.
-4. Làm ấm theo traffic hoặc job có rate limit.
-5. Tránh cache stampede bằng single-flight/TTL jitter/concurrency limit.
-6. Theo dõi database load khi cache cold.
+For pure read caches:
+1. Block new writers from populating values while canonical sources are still restoring.
+2. Clear or namespace-version potentially stale caches.
+3. Boot services ready to tolerate cache misses.
+4. Warm up via traffic or rate-limited jobs.
+5. Prevent cache stampedes with single-flight, TTL jitter, and concurrency limits.
+6. Monitor database load while caches are cold.
 
-Với session/idempotency/locks:
-- Không xóa mù nếu dữ liệu chứa quyền/định danh hoặc hàng rào tránh thao tác trùng.
-- Xác định durable authority và quy trình khôi phục hoặc cấp lại an toàn.
-- Không để distributed lock cũ khiến workflow treo, nhưng cũng không giải phóng lock khi writer cũ chưa bị fence.
+For sessions/idempotency/locks:
+- Never wipe blindly if keys hold permissions/identity or duplicate-prevention guards.
+- Identify durable authorities and safe recovery or re-issuance flows.
+- Do not let stale distributed locks hang workflows, yet never release locks until old writers are fenced.
 
-Ví dụ Orders DB restore về `version=8` nhưng Redis còn object `version=12`. Cache key chứa version hoặc epoch giúp ngăn đọc trạng thái cũ sau DR; nếu không có cơ chế đó, flush có chọn lọc là lựa chọn an toàn hơn việc tin giá trị cache.
+For instance, Orders DB restores to `version=8` while Redis still holds `version=12`. Versioned or epoch-prefixed cache keys prevent serving stale post-DR state; without them, selective flushing is safer than trusting cached entries.
 
-## 19. Search index, read model và data warehouse
+## 19. Search Indexes, Read Models, and Data Warehouses
 
-Elasticsearch/OpenSearch và các read models thường có thể **rebuild** từ nguồn canonical và event stream:
+Elasticsearch/OpenSearch and read models can usually **rebuild** from canonical sources and event streams:
 
 ```text
 Orders Source DB / Durable Events
@@ -637,27 +637,27 @@ Orders Source DB / Durable Events
         Switch read alias
 ```
 
-Cách an toàn:
-- Tạo generation/index mới tách khỏi index đang phục vụ.
-- Quét snapshot nguồn có điểm chốt rõ, kèm cursor/version.
-- Replay hoặc catch up events sau snapshot watermark.
-- Chống duplicate và out-of-order bằng aggregate version/sequence.
-- Kiểm tra số record, key coverage, aggregate sums và sampled query correctness.
-- Chuyển alias/index routing một lần theo cơ chế được platform hỗ trợ.
-- Theo dõi indexing lag và rollback đường đọc nếu cần.
+Safe practice:
+- Create a new generation/index separate from the live serving index.
+- Scan a source snapshot with an explicit cutoff, cursor/version.
+- Replay or catch up events after the snapshot watermark.
+- Prevent duplicates and out-of-order writes via aggregate version/sequence.
+- Verify document counts, key coverage, aggregate sums, and sampled query accuracy.
+- Atomically switch aliases/read pointers per platform support.
+- Monitor indexing lag and keep read rollback ready if needed.
 
-Không nên:
-- Giữ index cũ làm chân lý nếu source database đã bị restore ngược.
-- Reindex đồng thời với live writes mà không có watermark/catch-up protocol.
-- Đọc event có retention thiếu nhưng vẫn tuyên bố projection hoàn chỉnh.
-- Coi số document bằng nhau là đủ nếu thiếu relationship và semantic checks.
-- Để analytics dashboard phát số liệu như “đã chốt” khi dữ liệu đang rebuild mà chưa đánh dấu trạng thái.
+Avoid:
+- Treating an old index as truth if the source database rolled back.
+- Reindexing concurrently with live writes lacking a watermark/catch-up protocol.
+- Reading logs with truncated retention and declaring the projection complete.
+- Treating equal document counts as sufficient without relationship and semantic checks.
+- Letting analytics dashboards publish "finalized" metrics while rebuilding without status indicators.
 
-Với warehouse, ETL/CDC có thể cần chạy lại theo watermark hoặc batch ID. Khi replay, sử dụng idempotent upsert/merge, partition overwrite có kiểm soát hoặc versioned datasets. Nếu pipeline tạo dữ liệu tổng hợp, cần kiểm tra double-counting khi cùng batch được chạy lại.
+For warehouses, ETL/CDC may need to rerun by watermark or batch ID. On replay, use idempotent upserts/merges, controlled partition overwrites, or versioned datasets. If pipelines compute aggregates, check for double-counting when rerunning batches.
 
-## 20. Object storage: nội dung, version và metadata phải nhất quán
+## 20. Object Storage: Contents, Versions, and Metadata Must Match
 
-Một nghiệp vụ có thể gồm DB row trỏ tới object file:
+A workflow may store a DB row referencing an object file:
 
 ```text
 invoice_metadata:
@@ -667,79 +667,79 @@ invoice_metadata:
   checksum = sha256:...
 ```
 
-Sau DR, có thể xảy ra:
-- Metadata đã restore nhưng object tương ứng không còn.
-- Object còn nhưng metadata DB đã bị rollback.
-- Key bị ghi đè bằng nội dung khác và thiếu version ID.
-- Object đã chuyển retention tier, phải phục hồi quyền đọc.
-- Encryption key không khả dụng ở DR region.
+Post-DR issues include:
+- Restored metadata pointing to a missing object.
+- Existing object whose DB metadata rolled back.
+- Overwritten key lacking version IDs.
+- Objects transitioned to archive tiers needing retrieval permissions.
+- Encryption keys unavailable in the DR region.
 
-Các cơ chế:
-1. Bật versioning/immutable retention phù hợp với yêu cầu dữ liệu.
-2. Lưu object ID/version/checksum bên cạnh metadata business.
-3. Thiết kế upload theo pattern staging → validate → commit metadata → publish event theo hợp đồng.
-4. Duy trì orphan-object reconciliation và missing-object detection.
-5. Khi restore, so checksum và object version được tham chiếu.
-6. Không tự xóa orphan objects ngay; chúng có thể là bằng chứng cần đối soát hoặc chịu legal hold.
-7. Với file chứng từ có giá trị pháp lý, thao tác reissue/cancel cần quy trình riêng thay vì tái tạo âm thầm.
+Mechanisms:
+1. Enable versioning/immutable retention matching data requirements.
+2. Store object IDs/versions/checksums alongside business metadata.
+3. Upload via staging → validate → commit metadata → emit event per contract.
+4. Maintain orphan-object reconciliation and missing-object detection.
+5. During restore, verify checksums and referenced object versions.
+6. Never immediately delete orphan objects; they may be reconciliation evidence or under legal hold.
+7. For legally binding documents, reissue/cancel requires formal workflows rather than silent regeneration.
 
-Object storage versioning giúp bảo vệ dữ liệu, nhưng **không tự cung cấp transaction nguyên tử giữa object và database**.
+Object storage versioning protects objects, yet **does not provide atomic transactions between objects and databases**.
 
-## 21. External side effects: nơi restore nội bộ không thể “quay ngược thời gian”
+## 21. External Side Effects: Where Internal Restores Cannot "Turn Back Time"
 
-Payment capture, chuyển tiền, email, SMS, tạo shipment hoặc gọi provider bên ngoài đều có thể hoàn tất trước khi DR restore về mốc cũ.
+Payment captures, bank transfers, emails, SMS, shipment creation, or external provider calls can complete before DR rolls back to an earlier point.
 
-Ví dụ:
-1. Orders DB ghi `PENDING`.
-2. Payment provider nhận capture `op-42` và thành công.
-3. Internal Payments DB ghi `CAPTURED`.
-4. Sự cố xảy ra.
-5. Payments DB restore từ backup trước bước 3.
+Example:
+1. Orders DB writes `PENDING`.
+2. Payment provider receives capture `op-42` and succeeds.
+3. Internal Payments DB writes `CAPTURED`.
+4. Incident happens.
+5. Payments DB restores from a backup prior to step 3.
 
-Nếu consumer replay event mà gửi một **capture mới với operation ID khác**, khách hàng có thể bị tính tiền hai lần.
+If a consumer replays the event and sends a **new capture with a different operation ID**, the customer can be charged twice.
 
-Cần mô hình:
-- **Stable operation ID/idempotency key** được gán trước khi gọi external API.
-- Durable request journal hoặc ledger của operation.
-- Reconcile với provider qua API/report/webhook theo quyền được cấp.
-- Trạng thái `UNKNOWN/PENDING_RECONCILIATION` khi response mất.
-- Compensation/refund nếu business đã thực hiện sai; không mô phỏng rollback bằng xóa row.
-- Manual approval cho khoản tiền lớn hoặc state không thể xác minh.
-- Audit mọi quyết định, truy vấn và correction.
+Required model:
+- **Stable operation ID/idempotency key** assigned before calling external APIs.
+- Durable request journal or operation ledger.
+- Reconcile with providers via APIs/reports/webhooks under proper permissions.
+- `UNKNOWN/PENDING_RECONCILIATION` state when responses are lost.
+- Compensation/refunds when business execution erred; never simulate rollback by deleting rows.
+- Manual approval for large sums or unverifiable states.
+- Audit every decision, lookup, and correction.
 
-Quy tắc khẩn cấp: **không cho replay tự động kích hoạt lại thao tác tài chính hoặc gửi thông báo thật cho tới khi bảo đảm idempotency/side-effect safety**. Có thể dựng dry-run, shadow processor hoặc môi trường cô lập để kiểm tra trước.
+Emergency rule: **never let replay automatically re-trigger financial actions or real customer notifications until idempotency/side-effect safety is proven**. Use dry-runs, shadow processors, or isolated environments to test first.
 
-## 22. Phân biệt replay, redrive, rebuild và compensation
+## 22. Distinguishing Replay, Redrive, Rebuild, and Compensation
 
-| Hành động | Ý nghĩa | Áp dụng thường gặp | Rủi ro |
+| Action | Meaning | Common use | Risk |
 | --- | --- | --- | --- |
-| **Replay** | Đọc lại event/history theo thứ tự và logic đã định | Rebuild projection, xử lý event bị bỏ sót | Double side effect, schema incompatibility |
-| **Redrive** | Đưa message từ DLQ/retry store vào luồng xử lý | Event lỗi tạm thời hoặc đã được sửa | Đảo thứ tự, lặp nghiệp vụ |
-| **Rebuild** | Tạo dữ liệu dẫn xuất mới từ canonical state/snapshot | Search index, cache, analytics | Sai watermark, thiếu event |
-| **Reconciliation** | So sánh nhiều nguồn để tìm mâu thuẫn và quyết định sửa | Payment, inventory, object metadata | Chọn sai source of truth |
-| **Compensation** | Thực hiện giao dịch nghiệp vụ đảo tác động hợp lệ | Refund, release reservation, cancel shipment | Không hoàn nguyên mọi side effect |
-| **Restore** | Phục hồi storage từ backup/log | Database, object store, broker | Mốc khác nhau, data loss |
+| **Replay** | Re-read events/history in defined order and logic | Rebuild projections, process missed events | Double side effects, schema incompatibility |
+| **Redrive** | Move messages from DLQ/retry store back into processing | Transiently failed or fixed events | Reordering, duplicate business effects |
+| **Rebuild** | Recreate derived data from canonical state/snapshots | Search indexes, caches, analytics | Wrong watermarks, missing events |
+| **Reconciliation** | Compare sources to detect contradictions and decide fixes | Payments, inventory, object metadata | Picking the wrong source of truth |
+| **Compensation** | Execute valid reversing business transactions | Refunds, releasing reservations, canceling shipments | Cannot undo every real-world side effect |
+| **Restore** | Recover storage from backups/logs | Databases, object stores, brokers | Mismatched points, data loss |
 
-Những hành động này có thể xuất hiện trong cùng DR plan nhưng **không thay thế nhau**. Restore PostgreSQL không tự redrive DLQ. Rebuild search không thay payment reconciliation. Refund là **giao dịch mới có audit**, không phải thao tác quay lại quá khứ.
+These actions can coexist in one DR plan, yet **do not substitute for one another**. Restoring PostgreSQL does not redrive DLQs. Rebuilding search does not replace payment reconciliation. Refunds are **new audited transactions**, not time travel.
 
-## 23. Thiết kế idempotency xuyên các cửa sổ khôi phục
+## 23. Designing Idempotency Across Recovery Windows
 
-Idempotency cần được kiểm tra sau khi restore vì chính **dedup store** có thể bị phục hồi về thời điểm cũ. Nếu idempotency key được lưu trong Redis với TTL 24 giờ nhưng broker retention 7 ngày, replay event cũ có thể xảy ra sau khi key hết hạn.
+Idempotency must be audited post-restore because the **dedup store itself** can roll back to an older point. If idempotency keys live in Redis with a 24-hour TTL while broker retention is 7 days, replaying older events can happen after keys expire.
 
-Biện pháp:
-- Xác định **thời gian sống của dedup records** phù hợp cửa sổ retry/replay/DR.
-- Dùng durable inbox/operation journal cho side effects quan trọng thay vì chỉ cache TTL ngắn.
-- Có unique business key ở nguồn canonical.
-- Với external provider, sử dụng idempotency key có thời hạn và semantics được provider công bố; nếu cửa sổ hết hạn thì cần reconcile trước khi retry.
-- Trong một DB transaction, ghi business change và dedup record cùng nhau.
-- Giữ stable correlation ID xuyên các service; không sinh operation ID mới mỗi lần retry.
-- Sau restore, rà soát những operation có idempotency state bị mất và lập danh sách cần đối soát.
+Measures:
+- Size **dedup record lifetimes** to cover retry/replay/DR windows.
+- Use durable inbox/operation journals for critical side effects instead of short-TTL caches alone.
+- Enforce unique business keys at canonical sources.
+- With external providers, respect published idempotency key lifetimes and semantics; once expired, reconcile before retrying.
+- Write business changes and dedup records in the same DB transaction.
+- Preserve stable correlation IDs across services; never mint new operation IDs on retries.
+- Post-restore, inspect operations whose idempotency state rolled back and list them for reconciliation.
 
-Một consumer có “at-least-once delivery” không thể bảo đảm exactly-once side effect chỉ bằng Kafka producer idempotence. Tính đúng đắn phải được xây ở ranh giới chứa side effect.
+"At-least-once delivery" consumers cannot guarantee exactly-once side effects via Kafka producer idempotence alone. Correctness must be built at the side-effect boundary.
 
-## 24. Multi-database và Saga: consistency theo invariant, không theo global rollback
+## 24. Multi-Database and Sagas: Consistency by Invariant, Not Global Rollback
 
-Với Orders, Inventory và Payments có database riêng, thường không có transaction ACID duy nhất bao trùm tất cả. Workflow có thể dùng Saga:
+When Orders, Inventory, and Payments own separate databases, there is usually no single spanning ACID transaction. Workflows may use a Saga:
 
 ```text
 OrderCreated
@@ -754,9 +754,9 @@ AuthorizePayment
 ConfirmOrder
 ```
 
-Nếu thanh toán lỗi sau khi đã reserve tồn kho, workflow có thể dùng compensation `ReleaseInventory`. Khi DR cắt ngang, phải phục hồi **trạng thái của Saga**, không chỉ từng bảng.
+If payment fails after reserving stock, the workflow runs `ReleaseInventory` compensation. When DR interrupts mid-flight, recover **Saga state**, not merely individual tables.
 
-Một state machine minh họa:
+Illustrative state machine:
 
 ```text
 NEW
@@ -773,18 +773,18 @@ Unknown:
  -> PENDING_RECONCILIATION
 ```
 
-Những invariant cần kiểm tra:
-- Một order không đồng thời ở `CONFIRMED` và `CANCELLED` không hợp lệ.
-- Một payment capture liên kết đúng với một business operation.
-- Reservation không bị giữ mãi nếu order đã cancel mà không có ngoại lệ hợp đồng.
-- Không refund trước khi xác định capture thực đã xảy ra.
-- Mọi state transition có audit/causation record phù hợp.
+Invariants to verify:
+- An order cannot invalidly be both `CONFIRMED` and `CANCELLED`.
+- One payment capture links cleanly to one business operation.
+- Reservations do not stay locked forever on canceled orders without contractual exception.
+- Never issue refunds before confirming real capture occurred.
+- Every state transition has an audit/causation record.
 
-Sự kiện có thể đến trễ hoặc trùng sau DR; handler phải kiểm tra state/version trước khi áp dụng. Nếu đã gửi compensation trước sự cố nhưng trạng thái DB restore không biết, không nên tự gửi lại compensation với identity mới.
+Late or duplicate events may arrive post-DR; handlers must check state/version before applying. If compensation was sent prior to the incident yet rolled-back DB state does not reflect it, do not resend compensation under a new identity.
 
-## 25. Thứ tự phục hồi một Saga bị gián đoạn
+## 25. Recovery Order for an Interrupted Saga
 
-Ví dụ checkout ở thời điểm sự cố:
+Example checkout at incident time:
 
 ```text
 10:03:00  Order CREATED
@@ -795,28 +795,28 @@ Ví dụ checkout ở thời điểm sự cố:
 10:03:05  Regional incident
 ```
 
-Sau restore:
-- Orders DB chỉ có `CREATED`.
-- Inventory DB có reservation.
-- Payments DB chỉ thấy `PENDING`.
-- Provider đã capture.
-- Kafka còn `PaymentCaptured` và `OrderConfirmed`.
+Post-restore:
+- Orders DB shows only `CREATED`.
+- Inventory DB holds the reservation.
+- Payments DB shows only `PENDING`.
+- Provider already captured.
+- Kafka still has `PaymentCaptured` and `OrderConfirmed`.
 
-Không nên chỉ chọn “phiên bản DB mới nhất” hay “trạng thái event cuối cùng” làm kết quả. Quy trình:
-1. Dùng `orderId/paymentOperationId` gom facts từ các nguồn.
-2. Xác minh capture với provider nếu có nghi ngờ.
-3. Ghi nhận authoritative payment result và idempotency record theo policy.
+Never blindly pick "newest DB row" or "last event state". Procedure:
+1. Gather facts across sources by `orderId/paymentOperationId`.
+2. Verify capture with the provider if uncertain.
+3. Record authoritative payment result and idempotency record per policy.
 4. Reconcile inventory reservation/capture status.
-5. Áp dụng transition hợp lệ đến `CONFIRMED` hoặc `PENDING_RECONCILIATION`.
-6. Không phát lại side effect đã hoàn tất; nếu cần, phát **recovery event** có identity và causation rõ.
-7. Kiểm tra các consumer phụ thuộc nhận đúng version của state sau correction.
-8. Audit quyết định và người/automation thực hiện.
+5. Apply valid transitions to `CONFIRMED` or `PENDING_RECONCILIATION`.
+6. Do not re-execute completed side effects; if needed, emit **recovery events** with clear identities and causation.
+7. Verify downstream consumers receive the corrected state version.
+8. Audit decisions and actors (human or automated).
 
-Đây là phục hồi nhất quán theo **nghĩa vụ nghiệp vụ và bằng chứng**, không phải cố quay mọi nguồn về cùng timestamp.
+This is consistency recovery grounded in **business obligations and evidence**, rather than forcing every store back to an identical timestamp.
 
-## 26. Reconciliation: từ so sánh đến sửa chữa có thể kiểm soát
+## 26. Reconciliation: From Comparison to Controlled Repair
 
-Một reconciliation pipeline thường gồm:
+A reconciliation pipeline typically includes:
 
 ```text
 Extract canonical facts and external evidence
@@ -849,25 +849,25 @@ Choose safe action
 Verify invariants and record outcome
 ```
 
-Các trường cần có trong record đối soát:
-- `incidentId` và nguồn/phiên bản extraction.
+Reconciliation records should capture:
+- `incidentId` and extraction sources/versions.
 - `businessOperationId`, `eventId`, `aggregateId`, tenant.
 - Source state, sink state, provider evidence, timestamps/positions.
-- Mismatch class và mức độ nghiêm trọng.
-- Action được phép, actor/owner, approval nếu cần.
-- Before/after facts và audit event ID.
-- Result, retry count, next investigation step.
+- Mismatch class and severity.
+- Permitted action, actor/owner, approvals if needed.
+- Before/after facts and audit event ID.
+- Outcome, retry count, next investigation step.
 
-Tránh script dạng “UPDATE tất cả status theo bảng có timestamp mới nhất” vì nó bỏ qua side effects, schema version và quan hệ causality.
+Avoid scripts saying "UPDATE every status to match whichever table has the newest timestamp", which ignore side effects, schema versions, and causality.
 
-## 27. SQL mẫu để phát hiện mâu thuẫn
+## 27. Sample SQL to Detect Contradictions
 
-Giả sử trong một database đối soát có các bảng staging:
+Suppose a reconciliation staging database contains:
 - `recovered_orders(order_id, status, payment_operation_id)`.
 - `provider_payments(payment_operation_id, provider_status, amount_minor)`.
 - `ledger_entries(payment_operation_id, entry_type, amount_minor)`.
 
-Một truy vấn tìm order `CONFIRMED` thiếu bằng chứng payment thành công:
+Query to find `CONFIRMED` orders lacking evidence of payment success:
 
 ```sql
 SELECT o.order_id, o.payment_operation_id, o.status
@@ -879,9 +879,9 @@ WHERE o.status = 'CONFIRMED'
        OR p.provider_status NOT IN ('AUTHORIZED', 'CAPTURED'));
 ```
 
-Đây chỉ là **cảnh báo điều tra**. Những domain yêu cầu capture mới được confirmed thì status `AUTHORIZED` có thể chưa đủ, còn những domain chỉ cần authorization thì hợp lệ. Rule phải được xác định theo business contract.
+This is an **investigation alert only**. Domains requiring capture before confirmation may reject `AUTHORIZED`, while authorization-first domains accept it. Rules must reflect the business contract.
 
-Truy vấn xác định một operation xuất hiện nhiều lần trong staging ledger:
+Query detecting an operation appearing multiple times in staging ledger:
 
 ```sql
 SELECT payment_operation_id,
@@ -892,19 +892,19 @@ GROUP BY payment_operation_id
 HAVING COUNT(*) > 1;
 ```
 
-Nhiều ledger entries không tự kết luận double capture nếu một operation được phân bổ nhiều accounting lines; cần join theo provider transaction ID, capture identity và quy tắc accounting tương ứng. SQL là công cụ tìm **ứng viên mâu thuẫn**, không thay thế quyết định nghiệp vụ.
+Multiple ledger entries do not automatically prove double capture if one operation splits across multiple accounting lines; join on provider transaction ID, capture identity, and accounting rules. SQL finds **candidate discrepancies**, without replacing business judgment.
 
-Với accounting ledger double-entry, cần thêm invariant sum(debits)=sum(credits) trong đúng journal/transaction scope và currency; không tự cộng lẫn tiền tệ.
+For double-entry accounting ledgers, add the invariant `sum(debits) = sum(credits)` per journal/transaction scope and currency; never mix currencies.
 
-## 28. Checkpoint và watermark cho dữ liệu dẫn xuất
+## 28. Checkpoints and Watermarks for Derived Data
 
-Một projection muốn rebuild nhanh thường cần:
-- Snapshot của state ở một mốc có ghi provenance.
-- Watermark của nguồn đã được áp dụng đầy đủ.
-- Cơ chế nhận event sau watermark.
-- Logic chống replay trùng và out-of-order.
+A fast-rebuilding projection typically needs:
+- State snapshot at a point with recorded provenance.
+- Watermark of fully applied source positions.
+- Mechanism to consume events past the watermark.
+- Guards against duplicate replay and out-of-order arrivals.
 
-Ví dụ:
+Example:
 
 ```text
 Projection snapshot:
@@ -921,66 +921,66 @@ After restore:
   catch up until all partitions reach desired watermark
 ```
 
-Điều kiện quan trọng: snapshot của projection và checkpoint offsets phải mô tả **cùng một trạng thái bền vững**. Nếu checkpoint lưu bên ngoài DB snapshot mà không phối hợp, ta lại rơi vào lỗi “offset mới hơn dữ liệu”.
+Crucial requirement: the projection snapshot and offset checkpoints must describe **the exact same durable state**. Storing checkpoints outside the DB snapshot without coordination recreates the "offsets ahead of data" bug.
 
-Với các nguồn không hỗ trợ snapshot atomic giữa data và metadata, cách an toàn là:
-1. Bắt đầu replay sớm hơn có headroom.
-2. Dùng idempotency và version guard.
-3. Đối soát kết quả sau replay.
-4. Chỉ cho phép query traffic khi đạt trạng thái đủ chính xác.
+For sources lacking atomic snapshots across data and metadata, a safer pattern is:
+1. Start replay earlier with headroom.
+2. Enforce idempotency and version guards.
+3. Reconcile results post-replay.
+4. Permit query traffic only once accuracy criteria are met.
 
-Watermark cũng phải được diễn giải theo nhiều partition: không dùng `max(offsets)` của mọi partition như một con số toàn cục có ý nghĩa.
+Watermarks must also be interpreted per partition: never treat `max(offsets)` across all partitions as a meaningful global scalar.
 
-## 29. Khi retention không đủ để replay
+## 29. When Retention Is Insufficient for Replay
 
-Một rủi ro DR thường chỉ được phát hiện sau restore: sự kiện cần replay đã bị xóa vì Kafka retention ngắn hơn khoảng cách từ backup của sink tới hiện tại.
+A DR gap often discovered too late: events needed for replay were purged because Kafka retention was shorter than the gap from the sink's backup to present.
 
-Ví dụ:
-- Projection DB backup mới nhất từ 3 ngày trước.
-- Kafka chỉ giữ 24 giờ event.
-- DR mất projection và phải rebuild, nhưng thiếu 2 ngày sự kiện.
+Example:
+- Latest Projection DB backup is 3 days old.
+- Kafka keeps only 24 hours of events.
+- DR loses the projection and must rebuild, missing 2 days of events.
 
-Nếu không có canonical source cho phép full snapshot/backfill, data có thể **không thể tái dựng hoàn toàn**. Cần đánh giá:
-- Full scan từ source DB và versioned snapshot.
-- Event archive ở object storage có checksum/index và chính sách replay.
-- Audit log hoặc CDC archive dài hạn.
-- Business provider reports để đối soát.
-- Các facts không thể xác minh phải được đánh dấu unknown và quản lý manual.
+Without a canonical source supporting full snapshots/backfills, data may be **impossible to fully reconstruct**. Evaluate:
+- Full scans from source DBs and versioned snapshots.
+- Event archives in object storage with checksums/indexes and replay policies.
+- Long-term audit logs or CDC archives.
+- Business provider reports for reconciliation.
+- Facts impossible to verify must be marked unknown and handled manually.
 
-Quy hoạch retention:
-1. Ước lượng backup interval, thời gian phát hiện lỗi âm thầm, RTO và thời gian catch-up.
-2. Đảm bảo event log/archive bao phủ đủ cửa sổ cần replay.
-3. Thử phục hồi từ backup cũ nhất vẫn nằm trong cam kết.
-4. Xác minh schema history và decryption keys còn dùng được.
-5. Định nghĩa rõ dữ liệu mất ngoài RPO và quy trình customer remediation.
+Retention planning:
+1. Estimate backup intervals, silent-bug detection times, RTO, and catch-up duration.
+2. Ensure event logs/archives cover the required replay window.
+3. Test restoring from the oldest backup still inside commitments.
+4. Verify schema history and decryption keys remain usable.
+5. Explicitly define data loss outside RPO and customer remediation processes.
 
-**Không thể “retry lại” một event đã mất nếu không còn nguồn tạo lại business fact đó.**
+**You cannot "retry" a lost event if no source remains to regenerate that business fact.**
 
-## 30. Dữ liệu không tương thích do migration và version deployment
+## 30. Incompatible Data from Migrations and Version Deployments
 
-DR thường restore DB về schema version cũ nhưng cluster đang chuẩn bị chạy application image mới.
+DR often restores a DB to an older schema version while the cluster intends to run a newer application image.
 
-Ví dụ:
-- Orders v4 yêu cầu column `buyer_display_name`.
-- Recovery target là trước khi column này được thêm.
-- Deploy lại v4 ngay khiến startup hoặc query thất bại.
+Example:
+- Orders v4 expects column `buyer_display_name`.
+- The recovery target precedes adding that column.
+- Immediately deploying v4 crashes startup or queries.
 
-Ngược lại, schema mới có thể đã loại column mà application cũ cần khi rollback.
+Conversely, newer schemas may have dropped columns needed by older images during rollback.
 
-Kế hoạch:
-- Manifest ghi ứng dụng, schema và contract versions ở recovery target.
-- Chọn application image **tương thích với schema restored** và các consumer events còn được hỗ trợ.
-- Chạy migrations forward an toàn sau khi có backup/validation.
-- Không tự chạy full startup automation trước khi kiểm tra migration prerequisites.
-- Với expand/contract, duy trì old/new fields đủ lâu để hỗ trợ rolling deploy và DR window.
-- Giữ các codec/transformer đọc được events lịch sử cần replay.
-- Trong multi-region, xác định region nào đã áp schema migration và có divergence hay không.
+Plan:
+- Record application, schema, and contract versions at recovery targets in manifests.
+- Deploy an application image **compatible with the restored schema** and retained consumer event versions.
+- Run forward migrations safely after backups/validation.
+- Never auto-run full startup automation before checking migration prerequisites.
+- With expand/contract, retain old/new fields long enough to span rolling deploys and DR windows.
+- Keep codecs/transformers able to read historical events needing replay.
+- In multi-region setups, track which region applied schema migrations and whether divergence occurred.
 
-DR không chỉ là data restore; đó cũng là **code/schema/protocol compatibility recovery**.
+DR is not only data restoration; it is also **code/schema/protocol compatibility recovery**.
 
-## 31. Failover giữa các region và replication lag
+## 31. Cross-Region Failover and Replication Lag
 
-Với primary region A và standby region B:
+With primary region A and standby region B:
 
 ```text
 Region A (primary writes)
@@ -990,391 +990,389 @@ Region A (primary writes)
                                         DR promotion
 ```
 
-Nếu replication bất đồng bộ, khi A mất, B có thể thiếu một số commit đã ACK cho user ở A. RPO thực phụ thuộc replica lag và khả năng truy xuất WAL còn lại. Khi A trở lại, không được bật hai primary writes độc lập nếu hệ thống chưa thiết kế multi-primary conflict resolution.
+Under async replication, losing A leaves B missing some commits acknowledged to users in A. Actual RPO depends on replica lag and retrievability of remaining WAL. When A returns, never enable independent dual primary writes unless the system was designed for multi-primary conflict resolution.
 
 Runbook:
-1. Kiểm tra replication lag và recovery points đã biết.
-2. Fence old primary và các writer liên quan.
-3. Promote standby theo cơ chế được DB/platform hỗ trợ.
-4. Xác định committed transactions có thể đã mất và tạo reconciliation window.
-5. Kiểm tra event/CDC offsets so với DB timeline mới.
-6. Ngăn old-primary relays publish events từ lịch sử không còn canonical.
-7. Mở traffic từng lớp, theo dõi consistency và data loss.
-8. Khi đưa region cũ trở lại, rebuild replica từ canonical state mới, không merge mù hai lịch sử.
+1. Check replication lag and known recovery points.
+2. Fence the old primary and related writers.
+3. Promote the standby via DB/platform-supported mechanisms.
+4. Identify committed transactions potentially lost and build a reconciliation window.
+5. Inspect event/CDC offsets against the new DB timeline.
+6. Prevent old-primary relays from publishing events from non-canonical history.
+7. Open traffic layer by layer, monitoring consistency and data loss.
+8. When returning the old region, rebuild replicas from the new canonical state rather than blindly merging two histories.
 
-Synchronous replication có thể giảm RPO trong điều kiện phù hợp nhưng đánh đổi latency/availability và có thể không loại bỏ mọi failure mode. Không chọn topology chỉ từ một số “RPO=0” mà bỏ qua network partition, quorum và tài liệu bảo đảm của hệ thống.
+Synchronous replication can lower RPO under right conditions, trading latency/availability and still not eliminating all failure modes. Never choose a topology solely for an "RPO=0" label while ignoring partitions, quorum, and system guarantees.
 
-## 32. DR runbook theo pha
+## 32. Phased DR Runbook
 
-### Pha A — Khởi động incident và bảo toàn bằng chứng
+### Phase A — Start Incident and Preserve Evidence
 
-- [ ] Tuyên bố incident, owner và phạm vi ảnh hưởng.
-- [ ] Xác định incident type: data corruption, deletion, region outage, replication divergence, ransomware hay faulty migration.
-- [ ] Ghi request impact, RPO/RTO và ràng buộc pháp lý/bảo mật.
-- [ ] Giữ logs, audit, traces, backup metadata, topology và deployment versions.
-- [ ] Ngăn những thao tác phục hồi thử nghiệm ghi đè nguồn chứng cứ.
-- [ ] Chỉ cho phép operator có quyền phù hợp.
+- [ ] Declare incident, owner, and blast radius.
+- [ ] Identify incident type: data corruption, deletion, region outage, replication divergence, ransomware, or faulty migration.
+- [ ] Record request impact, RPO/RTO, and legal/security constraints.
+- [ ] Preserve logs, audits, traces, backup metadata, topology, and deployment versions.
+- [ ] Prevent experimental recovery actions from overwriting evidence.
+- [ ] Restrict execution to properly authorized operators.
 
-### Pha B — Cô lập ghi và chọn authority
+### Phase B — Isolate Writes and Designate Authority
 
-- [ ] Fence writer/leader cũ nếu cần failover.
-- [ ] Tạm dừng API mutation và jobs có side effects.
-- [ ] Pause broker consumers/CDC/relays theo dependency plan.
-- [ ] Xác định source of truth theo domain fact.
-- [ ] Tạo recovery manifest cho DB, broker, object store, provider.
-- [ ] Chọn recovery cut hoặc xác định reconciliation window nếu không có global snapshot.
+- [ ] Fence old writers/leaders if failover is required.
+- [ ] Pause mutation APIs and side-effect-producing jobs.
+- [ ] Pause broker consumers/CDC/relays per dependency plan.
+- [ ] Designate sources of truth per domain fact.
+- [ ] Create recovery manifest for DB, broker, object store, providers.
+- [ ] Select consistency cut or define reconciliation window if no global snapshot exists.
 
-### Pha C — Restore nguồn dữ liệu
+### Phase C — Restore Data Sources
 
-- [ ] Restore vào môi trường cô lập nếu khả thi.
-- [ ] Kiểm tra backup integrity, checksum, decryption, schema.
-- [ ] Restore database transaction-consistent theo đúng hệ DB.
-- [ ] Xác định committed facts và outbox/inbox ở recovery point.
-- [ ] Khôi phục broker/log/archive cần thiết cho replay.
-- [ ] Kiểm tra object store versions/metadata.
-- [ ] Ghi thực tế RPO và những facts chưa thể xác minh.
+- [ ] Restore into an isolated environment where feasible.
+- [ ] Verify backup integrity, checksums, decryption, schemas.
+- [ ] Restore databases transaction-consistently per DB engine mechanics.
+- [ ] Identify committed facts and outbox/inbox at recovery points.
+- [ ] Recover brokers/logs/archives required for replay.
+- [ ] Verify object store versions/metadata.
+- [ ] Record actual RPO and unverifiable facts.
 
-### Pha D — Reconcile và rebuild
+### Phase D — Reconcile and Rebuild
 
-- [ ] Đối soát external payments/shipments.
-- [ ] Khôi phục dedup/idempotency state hoặc thiết lập safety gate.
-- [ ] Replay/rebuild projections từ checkpoint đúng.
-- [ ] Dọn/invalidate stale caches.
-- [ ] Chạy migrations ứng dụng cần thiết mà vẫn đảm bảo compatibility.
-- [ ] Kiểm tra lag, record count, checksum và business invariants.
-- [ ] Quarantine những trường hợp unknown, có owner và deadline.
+- [ ] Reconcile external payments/shipments.
+- [ ] Restore dedup/idempotency state or establish safety gates.
+- [ ] Replay/rebuild projections from proper checkpoints.
+- [ ] Purge/invalidate stale caches.
+- [ ] Apply necessary application migrations while preserving compatibility.
+- [ ] Verify lag, record counts, checksums, and business invariants.
+- [ ] Quarantine unknown cases with owners and deadlines.
 
-### Pha E — Mở traffic có điều kiện
+### Phase E — Conditionally Reopen Traffic
 
-- [ ] Read-only APIs chứng minh dữ liệu cốt lõi có thể truy vấn.
-- [ ] Consumer handlers dry-run/shadow nếu có nguy cơ side effects.
-- [ ] Cho phép limited writes với canary/tenant scope thích hợp.
-- [ ] Kiểm tra payment/inventory idempotency thật theo môi trường được phép.
-- [ ] Theo dõi user-journey SLI, backlog age, 5xx, mismatch counts.
-- [ ] Mở rộng khi gate đạt, không vì pods đều Running.
-- [ ] Ghi action log và incident communication.
+- [ ] Read-only APIs confirm core data is queryable.
+- [ ] Run consumer handlers in dry-run/shadow if side-effect risks remain.
+- [ ] Allow limited writes for canary/scoped tenants.
+- [ ] Verify real payment/inventory idempotency within authorized bounds.
+- [ ] Monitor user-journey SLIs, backlog age, 5xx rates, mismatch counts.
+- [ ] Expand only when gates pass, not merely because pods are Running.
+- [ ] Record action logs and incident communications.
 
-### Pha F — Hoàn tất và theo dõi
+### Phase F — Conclude and Monitor
 
-- [ ] Xác nhận RTO/RPO thực tế và sai lệch so với mục tiêu.
-- [ ] Lưu reconciliation evidence và audit trail.
-- [ ] Tiếp tục theo dõi late events, DLQ, orphan objects, refund/dispute.
-- [ ] Làm postmortem không đổ lỗi, có action items.
-- [ ] Bổ sung backup/replay/contract tests cho failure mode vừa xảy ra.
-- [ ] Kiểm tra monitoring và alerts không bị tắt sót sau recovery.
+- [ ] Confirm actual RTO/RPO and variances against targets.
+- [ ] Archive reconciliation evidence and audit trails.
+- [ ] Continue watching late events, DLQs, orphan objects, refunds/disputes.
+- [ ] Conduct blameless postmortem with action items.
+- [ ] Add backup/replay/contract tests covering the incident's failure mode.
+- [ ] Verify monitoring and alerts were not left suppressed post-recovery.
 
-Mỗi bước cần owner, lệnh được review, điều kiện thành công và điểm dừng. Không nên chạy script phục hồi dữ liệu thật như một chuỗi lệnh không thể hoàn tác.
+Every step needs an owner, reviewed commands, success criteria, and stop conditions. Never run real data recovery scripts as an irreversible blind chain of commands.
 
-## 33. Validation gate: thế nào mới được coi là khôi phục nhất quán?
+## 33. Validation Gate: When Is Recovery Truly Consistent?
 
-Một service “healthy” không chứng minh dữ liệu đúng. Cần nhiều lớp kiểm chứng.
+A "healthy" service does not prove accurate data. Multi-layer verification is required.
 
-| Lớp | Chỉ báo | Ví dụ điều kiện |
+| Layer | Indicator | Example condition |
 | --- | --- | --- |
-| Storage | Backup/log consistency | DB có thể chạy recovery, checksum và schema đúng |
-| Referential | Quan hệ dữ liệu | Không có order trỏ tới payment ID không tồn tại trong phạm vi hợp đồng |
-| Event | Replay completeness | Consumer đã qua watermark cần thiết, không có gap chưa giải thích |
-| Derived stores | Projection parity | Counts/checksums/sample queries phù hợp canonical source |
-| Domain | Business invariants | Không double capture, trạng thái order hợp lệ |
-| External | Provider reconciliation | Không có charge chưa đối soát vượt ngưỡng chấp nhận |
-| Security | Auth/data access | Không mở quyền sai tenant sau restore |
-| Performance | Catch-up và latency | Backlog không tăng vô hạn, DB không bị rebuild làm nghẽn |
-| User journey | E2E critical flow | Checkout, refund/status theo mục tiêu đã định |
-| Audit | Evidence | Có manifest, action log và danh sách unknown |
+| Storage | Backup/log consistency | DB completes recovery; checksums and schemas match |
+| Referential | Data relationships | Zero orders point to missing payment IDs within contract scope |
+| Event | Replay completeness | Consumers passed needed watermarks with zero unexplained gaps |
+| Derived stores | Projection parity | Counts/checksums/sample queries align with canonical sources |
+| Domain | Business invariants | Zero double captures; valid order states |
+| External | Provider reconciliation | Zero unreconciled charges above accepted limits |
+| Security | Auth/data access | Zero cross-tenant exposure post-restore |
+| Performance | Catch-up and latency | Backlog is not growing unboundedly; rebuild does not choke DB |
+| User journey | E2E critical flow | Checkout, refunds/status work within targets |
+| Audit | Evidence | Manifest, action log, and unknown list recorded |
 
-Không yêu cầu search/analytics đạt parity tuyệt đối ngay khi mở read-only nếu có chiến lược bounded staleness được thông báo; nhưng nghiệp vụ thu tiền có thể cần gate chặt hơn.
+Search/analytics need not achieve immediate full parity before opening read-only if bounded staleness is communicated; monetary flows require tighter gates.
 
-### Kiểm tra theo sampling và full scan
+### Sampling and Full-Scan Checks
 
-- Full scan với aggregate sums và key coverage khi khả thi.
-- Partition/batch checksum để so lượng lớn data có thể tái hiện.
-- Sample theo tenant, loại order, phiên bản schema, timestamp và record có side effects.
-- So sánh business totals với provider ledger theo currency và ngày.
-- Phát hiện record duplicate và missing relation.
-- Chú ý false positives từ eventual consistency và repair đang chạy; cần watermark trước khi kết luận.
+- Full scans for aggregate sums and key coverage when feasible.
+- Partition/batch checksums to compare large datasets reproducibly.
+- Sampling across tenants, order types, schema versions, timestamps, and side-effecting records.
+- Compare business totals against provider ledgers by currency and date.
+- Detect duplicate records and missing relationships.
+- Watch out for false positives from eventual consistency and active repairs; check watermarks before concluding.
 
-Một checksum giống nhau không tự bảo đảm mọi **semantic invariant**; một set record hoàn chỉnh vẫn có thể chứa giao dịch bị xử lý hai lần.
+Identical checksums alone do not guarantee all **semantic invariants**; a complete record set can still contain a double-processed transaction.
 
-## 34. RTO thực tế: restore data có thể nhanh nhưng đối soát chậm
+## 34. Realistic RTO: Data Restore May Be Fast While Reconciliation Is Slow
 
-Một timeline DR minh họa:
+Illustrative DR timeline:
 
-| Pha | Thời gian giả định |
+| Phase | Hypothetical duration |
 | --- | ---: |
-| Phát hiện và cô lập writes | 5 phút |
-| Chọn recovery point, xác minh backup | 10 phút |
-| Restore Orders/Payments DB | 20 phút |
-| Broker/CDC recovery và replay | 15 phút |
-| Payment/inventory reconciliation | 25 phút |
-| Search rebuild và cache warmup | 30 phút |
-| User-journey validation | 10 phút |
+| Detect and isolate writes | 5 minutes |
+| Select recovery point, verify backups | 10 minutes |
+| Restore Orders/Payments DB | 20 minutes |
+| Broker/CDC recovery and replay | 15 minutes |
+| Payment/inventory reconciliation | 25 minutes |
+| Search rebuild and cache warm-up | 30 minutes |
+| User-journey validation | 10 minutes |
 
-Tổng các bước không phải lúc nào cộng tuyến tính; một số công việc chạy song song, một số có dependency bắt buộc. Nếu phải đợi payment reconciliation để mở checkout, **critical path** có thể dài hơn restore database đơn thuần. Nếu search rebuild chạy nền và UI chấp nhận tìm kiếm chưa cập nhật trong cửa sổ, có thể mở các chức năng khác sớm hơn.
+Total elapsed time is not always a linear sum; some tasks parallelize while others have strict dependencies. If payment reconciliation must finish before opening checkout, the **critical path** is longer than database restore alone. If search rebuild runs in the background and the UI tolerates slightly stale search temporarily, other functions can open sooner.
 
-RTO phải được **diễn giải theo chức năng**:
-- RTO đọc lịch sử đơn.
-- RTO cho phép tạo đơn mới.
-- RTO hoàn tất thanh toán.
-- RTO cho full search/analytics fidelity.
+RTO must be **interpreted per capability**:
+- RTO to read order history.
+- RTO to allow creating new orders.
+- RTO to finalize payments.
+- RTO for full search/analytics fidelity.
 
-Một mục tiêu “hệ thống lên trong 30 phút” quá mơ hồ nếu không nêu các chức năng và tiêu chí consistency cần đạt.
+"System back in 30 minutes" is too vague without naming functions and consistency criteria.
 
-## 35. Quan sát và cảnh báo sau phục hồi
+## 35. Post-Recovery Observability and Alerting
 
-Các chỉ số hữu ích:
+Useful indicators:
 
-| Metric/indicator | Ý nghĩa |
+| Metric/indicator | Meaning |
 | --- | --- |
-| `recovery_point_age_seconds` | Tuổi backup/log point hiện có |
-| `replication_lag_bytes` / `seconds` | Sai lệch giữa primary và standby theo hệ DB |
-| `wal_archive_gap_count` | Đo log archiving không đầy đủ |
-| `outbox_pending_events` | Giao dịch đã ghi nhưng chưa phát event |
-| `cdc_source_lag_seconds` | CDC chậm so với nguồn |
-| `consumer_group_lag` per partition | Consumer còn bao nhiêu record chưa đọc |
-| `oldest_unprocessed_event_age` | Độ trễ nghiệp vụ, không chỉ số messages |
-| `reconciliation_mismatch_count` | Những facts chưa phù hợp giữa các nguồn |
-| `reconciliation_unknown_count` | Trường hợp không đủ bằng chứng |
-| `duplicate_side_effect_detected_total` | Dấu hiệu idempotency bị vượt qua |
-| `projection_version_gap_count` | Read model thiếu sequence |
-| `orphan_object_count` | Object/metadata chưa khớp |
-| `pending_payment_age_seconds` | Payment chưa có kết quả cuối |
-| `rebuild_progress` | Phần projection đã rebuild |
-| `business_journey_good_rate` | Người dùng nhận kết quả đúng |
-| `recovery_gate_status` | Trạng thái cho phép mở từng chức năng |
+| `recovery_point_age_seconds` | Age of currently available backup/log point |
+| `replication_lag_bytes` / `seconds` | Primary–standby divergence per DB mechanics |
+| `wal_archive_gap_count` | Measures incomplete log archiving |
+| `outbox_pending_events` | Committed transactions not yet emitted |
+| `cdc_source_lag_seconds` | CDC delay relative to source |
+| `consumer_group_lag` per partition | Unread records remaining for consumers |
+| `oldest_unprocessed_event_age` | Business delay, not just message count |
+| `reconciliation_mismatch_count` | Facts conflicting across sources |
+| `reconciliation_unknown_count` | Cases lacking sufficient evidence |
+| `duplicate_side_effect_detected_total` | Signal that idempotency was bypassed |
+| `projection_version_gap_count` | Read model missing sequences |
+| `orphan_object_count` | Mismatched objects/metadata |
+| `pending_payment_age_seconds` | Payments lacking final outcomes |
+| `rebuild_progress` | Percentage of projection rebuilt |
+| `business_journey_good_rate` | Users receiving accurate outcomes |
+| `recovery_gate_status` | Permission status to reopen each feature |
 
-Tên metric minh họa; cần instrument phù hợp môi trường và tránh label có cardinality lớn. Không đặt raw payment/customer IDs thành Prometheus labels hoặc log chứa secrets.
+Metric names are illustrative; instrument appropriately for your stack and avoid high-cardinality labels. Never put raw payment/customer IDs into Prometheus labels or secrets into logs.
 
-Cảnh báo sau DR cần ưu tiên:
-- Reconciliation mismatch tăng thay vì giảm.
-- Backlog age vượt retention hoặc SLO.
-- Có tác dụng phụ trùng, nhất là capture/refund/shipment.
-- Còn writer ở region cũ sau failover.
-- Schema/contract errors khi consumer replay events cũ.
-- Cache cold làm database saturation.
-- Corruption hoặc missing WAL/backup segment.
+Prioritize post-DR alerts on:
+- Reconciliation mismatches rising instead of falling.
+- Backlog age exceeding retention or SLOs.
+- Duplicate side effects, especially captures/refunds/shipments.
+- Lingering writers in the old region post-failover.
+- Schema/contract errors while consumers replay older events.
+- Cold caches saturating the database.
+- Corruption or missing WAL/backup segments.
 
-**Không tắt cảnh báo lâu dài chỉ để dashboard xanh trong lúc restore**. Nếu cần suppress có thời hạn, phải ghi rõ owner và điều kiện bật lại.
+**Never leave alerts muted long-term just to keep dashboards green during restore.** Temporary suppressions need explicit owners and re-enable criteria.
 
-## 36. Kiểm thử DR định kỳ: đừng chỉ kiểm tra “backup có tồn tại”
+## 36. Periodic DR Testing: Don't Just Check "Do Backups Exist?"
 
-Một DR drill có giá trị nên tái hiện **mismatch giữa các nguồn**:
+Valuable DR drills reproduce **cross-source mismatches**:
 
-### Drill 1 — Projection DB bị mất, Kafka còn log
+### Drill 1 — Projection DB Lost, Kafka Retains Logs
 
-- Restore search/read-model DB từ snapshot cũ hơn consumer offset.
-- Xác định checkpoint đúng và replay.
-- Xác minh không thiếu ẩn record và không nhân aggregate.
-- Đo catch-up time, p95 query latency và parity.
+- Restore search/read-model DB from a snapshot older than consumer offsets.
+- Determine the right checkpoint and replay.
+- Verify no records are silently skipped and aggregates do not double.
+- Measure catch-up time, p95 query latency, and parity.
 
-### Drill 2 — Source DB restore về trước outbox publish
+### Drill 2 — Source DB Restored Before Outbox Publish
 
-- Tạo order transaction kèm outbox.
-- Publish event rồi làm giả lập restore DB về mốc trước transaction.
-- Xem event còn trong Kafka và quyết định reconciliation.
-- Kiểm tra ghost event được phát hiện, không tự tạo order trái hợp đồng.
+- Create an order transaction with an outbox entry.
+- Publish the event, then simulate restoring the DB prior to the transaction.
+- Observe the event remaining in Kafka and determine reconciliation.
+- Verify the ghost event is detected rather than creating an unauthorized order.
 
-### Drill 3 — External payment thành công, nội bộ mất ack
+### Drill 3 — External Payment Succeeded, Internal Ack Lost
 
-- Provider sandbox nhận operationId và trả thành công.
-- Giả lập crash trước internal DB persist.
-- Restart/replay với cùng operationId.
-- Xác minh reconciliation nhận trạng thái đúng, không charge thêm.
+- Provider sandbox accepts `operationId` and returns success.
+- Simulate crashing before internal DB persistence.
+- Restart/replay with the same `operationId`.
+- Verify reconciliation captures the true state without charging again.
 
-### Drill 4 — Outbox relay publish trùng
+### Drill 4 — Outbox Relay Publishes Duplicates
 
-- Relay publish event rồi crash trước ghi checkpoint.
-- Khởi động lại để publish duplicate.
-- Xác minh inbox/consumer idempotency ngăn double effect.
+- Relay publishes an event and crashes before recording its checkpoint.
+- Restart so it publishes a duplicate.
+- Verify inbox/consumer idempotency prevents double effects.
 
-### Drill 5 — Kafka retention không đủ
+### Drill 5 — Insufficient Kafka Retention
 
-- Restore projection từ snapshot cũ hơn log retention.
-- Xác định thiếu event, fallback full snapshot/archive.
-- Không tuyên bố success nếu không rebuild được dữ liệu.
+- Restore a projection from a snapshot older than log retention.
+- Detect missing events and fall back to full snapshots/archives.
+- Never report success if data cannot be rebuilt.
 
-### Drill 6 — Old primary trở lại sau failover
+### Drill 6 — Old Primary Returns Post-Failover
 
-- Trong test environment, promote secondary và fence old primary.
-- Khởi động lại old writer, bảo đảm nó không chấp nhận writes.
-- Kiểm tra không phát stale outbox events từ lịch sử cũ.
+- In a test environment, promote the secondary and fence the old primary.
+- Restart the old writer and confirm it rejects writes.
+- Verify stale outbox events from the old history are not emitted.
 
-### Drill 7 — Schema mismatch
+### Drill 7 — Schema Mismatch
 
-- Restore DB về schema cũ, chạy image mới trong test.
-- Xác minh compatibility/migration plan và rollback gates.
-- Replay event schema version cũ bằng consumer hiện tại.
+- Restore DB to an older schema and boot the new image in test.
+- Verify compatibility/migration plans and rollback gates.
+- Replay older event schema versions through current consumers.
 
-### Drill 8 — Object metadata divergence
+### Drill 8 — Object Metadata Divergence
 
-- Restore metadata DB cũ nhưng giữ object storage version mới.
-- Tìm missing references và orphan objects.
-- Xác minh version/checksum và retention.
+- Restore an older metadata DB while keeping newer object storage versions.
+- Detect missing references and orphan objects.
+- Verify versions/checksums and retention.
 
-Với từng drill, ghi **RPO/RTO thực tế, số mismatch phát hiện, thời gian xử lý, lỗi manual steps và phần không thể tự động hóa**. Đây là bằng chứng để điều chỉnh kế hoạch, không chỉ một ô “backup test PASS”.
+For every drill, log **actual RPO/RTO, mismatch counts, handling time, manual step failures, and non-automatable parts**. This is the evidence used to improve plans—not a single "backup test PASS" checkbox.
 
-## 37. Recovery tabletop exercise cho đội liên nhóm
+## 37. Cross-Team Recovery Tabletop Exercise
 
-Tình huống: 10:20 phát hiện Orders PostgreSQL lỗi storage. Replica cũng chứa corrupted data do replication tiếp diễn; backup usable mới nhất 10:00. Kafka còn sự kiện tới 10:19, Payments DB tới 10:18 và provider settlement report có giao dịch tới 10:19.
+Scenario: at 10:20, Orders PostgreSQL reports storage corruption. Replicas also hold corrupted data due to ongoing replication; latest usable backup is 10:00. Kafka retains events through 10:19, Payments DB through 10:18, and provider settlement reports hold transactions through 10:19.
 
-Những người cần tham gia:
+Participants needed:
 - Incident commander/DR owner.
-- Orders owner và DBA.
-- Payments owner và người có quyền provider reconciliation.
+- Orders owner and DBA.
+- Payments owner and someone authorized for provider reconciliation.
 - Inventory owner.
 - Messaging/CDC platform owner.
-- Security/Identity owner khi cần secrets/decryption/access.
-- Product/support owner truyền thông user impact.
+- Security/Identity owner for secrets/decryption/access.
+- Product/support owner communicating user impact.
 
-Bài tập:
-1. Có nên dừng nhận đơn mới ngay? Chức năng nào còn chạy read-only?
-2. Ai đảm bảo old primary không ghi cạnh tranh?
-3. Chọn restore target cho Orders DB dựa trên bằng chứng nào?
-4. Từ Kafka, event nào có đủ provenance để reconstruct order?
-5. Những payment nào provider xác nhận nhưng Orders DB không còn?
-6. Inbox/outbox checkpoint còn phù hợp với DB timeline mới không?
-7. Cache và search cần invalidate hay rebuild theo watermark nào?
-8. Các invariant nào bắt buộc đạt trước khi mở checkout?
-9. Người dùng có thể đã nhận thông báo order thành công nhưng nội bộ chưa có bản ghi; xử lý thế nào?
-10. Nếu mục tiêu RPO 5 phút không đạt, ai quyết định và truyền thông về khoảng mất dữ liệu đã xác nhận?
+Questions:
+1. Should new order intake stop immediately? Which functions remain read-only?
+2. Who ensures the old primary cannot perform competing writes?
+3. Based on what evidence do we pick the Orders DB restore target?
+4. From Kafka, which events carry sufficient provenance to reconstruct orders?
+5. Which payments did the provider confirm that Orders DB lacks?
+6. Are inbox/outbox checkpoints still aligned with the new DB timeline?
+7. At what watermark must caches and search be invalidated or rebuilt?
+8. Which invariants must pass before reopening checkout?
+9. Users may have received order-success notifications missing internally; how do we handle them?
+10. If the 5-minute RPO target is missed, who decides and communicates confirmed data loss?
 
-Kết quả mong đợi là **runbook có quyết định, owner, công cụ và bằng chứng**, không phải “restore backup rồi mọi thứ sẽ tự đồng bộ”.
+Expected outcome is a **runbook with decisions, owners, tools, and evidence**, not "restore the backup and everything will sync itself".
 
-## 38. Anti-patterns thường dẫn tới mất nhất quán sau DR
+## 38. Anti-Patterns Leading to Post-DR Inconsistency
 
-**“Tất cả backup lấy lúc 10:00 nên chắc chắn đồng bộ.”** Timestamp giống nhau không bảo đảm transaction causality hay đồng hồ các hệ nhất quán.
+**"All backups ran at 10:00 so they're definitely synchronized."** Identical timestamps do not guarantee transaction causality or consistent system clocks.
 
-**“PostgreSQL đã recovery thành công nên không cần đối soát.”** Đúng transaction trong DB không chứng minh payment provider, Kafka và read models đúng.
+**"PostgreSQL recovered cleanly so no reconciliation is needed."** Internal DB consistency does not verify payment providers, Kafka, or read models.
 
-**“Giữ nguyên Kafka group offsets sau khi restore sink.”** Offsets có thể mới hơn trạng thái sink và âm thầm bỏ qua sự kiện cần replay.
+**"Keep Kafka group offsets unchanged after restoring the sink."** Offsets may sit ahead of sink state and silently skip needed replay.
 
-**“Rewind Kafka group tới earliest cho mọi consumer.”** Có thể kích hoạt double payment/shipment/email hoặc chạy quá retention, phá ordering.
+**"Rewind Kafka groups to earliest for every consumer."** Can re-trigger duplicate payments/shipments/emails or hit purged retention and break ordering.
 
-**“Kafka là source of truth vì event còn đầy đủ.”** Event có thể chỉ là notification, không chứa full state hoặc không được phát atomically với DB.
+**"Kafka is the source of truth because events are all there."** Events may be thin notifications lacking full state or emitted non-atomically with the DB.
 
-**“Chọn row có updated_at mới nhất.”** Đồng hồ lệch và event đến trễ có thể làm trạng thái sai.
+**"Pick whichever row has the newest `updated_at`."** Clock skew and late events can corrupt state.
 
-**“Xóa Redis toàn bộ cho đơn giản.”** Một số keys chứa idempotency, locks hoặc state khác không thể mất tùy tiện.
+**"Wipe all of Redis for simplicity."** Keys holding idempotency, locks, or other unique state cannot be discarded casually.
 
-**“Khôi phục từ provider bằng cách gửi lại payment request.”** Timeout không phải bằng chứng provider chưa xử lý; cần reconcile bằng stable operation ID.
+**"Recover from provider timeouts by resending payment requests."** Timeouts do not prove the provider never processed the request; reconcile using stable operation IDs.
 
-**“Tắt mọi kiểm tra để mở traffic nhanh.”** Có thể làm phát sinh giao dịch trùng và tăng chi phí sửa chữa.
+**"Disable all checks to reopen traffic quickly."** Risks duplicate transactions and higher cleanup costs.
 
-**“Rebuild Elasticsearch trong khi source đang thay đổi mà không có watermark.”** Search có thể liên tục miss hoặc ghi bản cũ đè mới.
+**"Rebuild Elasticsearch while sources change without a watermark."** Search can persistently drop updates or overwrite newer versions with stale ones.
 
-**“Bật secondary nhưng quên fence primary.”** Split brain có thể gây divergence lớn hơn outage ban đầu.
+**"Turn on secondary without fencing primary."** Split-brain can cause worse divergence than the initial outage.
 
-**“Chỉ đo downtime, không đo consistency.”** Số pod Running không phản ánh tính đúng đắn giao dịch.
+**"Measure downtime only, ignoring consistency."** Running pod counts do not reflect transactional correctness.
 
-**“Script đối soát tự động sửa mọi discrepancy.”** Thiếu phân loại unknown/financial/legal cases có thể gây hỏng thêm dữ liệu.
+**"Let an automated reconciliation script blindly overwrite every discrepancy."** Lacking classification for unknown/financial/legal cases causes further corruption.
 
-**“DR plan không được thử với retention và code version thật.”** Khi sự cố xảy ra, mới biết sự kiện bị xóa hoặc consumer không đọc được schema cũ.
+**"DR plan never tested against real retention and code versions."** During a real incident, you discover events expired or consumers cannot decode old schemas.
 
-## 39. Decision matrix cho từng nguồn dữ liệu
+## 39. Decision Matrix per Data Source
 
-| Nguồn | Phục hồi ưu tiên | Điều kiện mở traffic | Cần tránh |
+| Source | Recovery priority | Criteria to open traffic | What to avoid |
 | --- | --- | --- | --- |
-| Orders PostgreSQL | PITR/restore + business reconciliation | Core orders state hợp lệ, no missing critical operations chưa quản lý | Nhận writes trước khi fence old primary |
-| Payments DB | Restore + external provider ledger reconcile | Không có double-charge risk không kiểm soát | Replay payment side effect với ID mới |
-| Inventory DB | Restore + reservation reconcile | Số lượng và reservation state theo invariants | Tự tăng stock khi không có bằng chứng |
-| Kafka event log | Bảo tồn log/metadata, xác định offsets | Replay policy và consumer idempotency rõ | Reset offsets mù |
-| Outbox relay | Restore source/outbox checkpoint | Không phát event không có canonical transaction | Tin exactly-once publish tuyệt đối |
-| Consumer inbox | Reconcile với sink business state | Dedupe state bền vững | Xóa inbox sau restore mà không đánh giá replay |
-| Search index | New index rebuild + catch up | Parity hoặc staleness trong SLO | Giữ stale index làm truth |
-| Redis cache | Invalidate/warmup theo loại key | Không trả stale security/business state | Flush idempotency/session keys tùy tiện |
-| Object storage | Version/checksum + metadata reconciliation | References và content integrity đủ | Xóa orphan files ngay |
-| Analytics warehouse | Backfill và dedup theo batch/window | Dashboard có watermark và trạng thái dữ liệu | Double count hoặc công bố số chưa đủ |
-| External provider | Query/report reconcile | Có bằng chứng kết quả, unknown được quarantine | Gọi lại side effect không cùng identity |
+| Orders PostgreSQL | PITR/restore + business reconciliation | Core order state valid; no unmanaged missing critical operations | Accepting writes before fencing old primary |
+| Payments DB | Restore + external provider ledger reconcile | Zero uncontrolled double-charge risk | Replaying payment side effects under new IDs |
+| Inventory DB | Restore + reservation reconcile | Stock quantities and reservations satisfy invariants | Arbitrarily bumping stock without evidence |
+| Kafka event log | Preserve logs/metadata, determine offsets | Clear replay policy and consumer idempotency | Resetting offsets blindly |
+| Outbox relay | Restore source/outbox checkpoints | Never emit events lacking canonical transactions | Assuming absolute exactly-once publishing |
+| Consumer inbox | Reconcile with sink business state | Durable dedup state | Clearing inbox post-restore without checking replay |
+| Search index | New index rebuild + catch-up | Parity or staleness within SLO | Treating stale index as truth |
+| Redis cache | Invalidate/warm per key class | Never serve stale security/business state | Blindly flushing idempotency/session keys |
+| Object storage | Version/checksum + metadata reconciliation | References and content integrity suffice | Deleting orphan files immediately |
+| Analytics warehouse | Backfill and dedup per batch/window | Dashboards show watermarks and data status | Double-counting or publishing incomplete figures |
+| External provider | Query/report reconcile | Verified outcome evidence; unknowns quarantined | Re-issuing side effects without shared identity |
 
-Không có một “đúng thứ tự” duy nhất áp dụng mọi domain; thứ tự thật phải tuân theo **business criticality, dependency graph và safety gates**.
+No single "right order" fits every domain; real ordering follows **business criticality, dependency graphs, and safety gates**.
 
-## 40. Checklist chuẩn bị trước khi có sự cố
+## 40. Pre-Incident Readiness Checklist
 
-### Thiết kế và dữ liệu
-- [ ] Mọi business fact quan trọng có authoritative owner.
-- [ ] Có stable business operation ID và event ID.
-- [ ] Có version/sequence cho state cần ordering.
-- [ ] Cross-service writes dùng outbox/inbox/transaction strategy đã kiểm chứng.
-- [ ] External side effects có idempotency/reconciliation path.
-- [ ] Cache và search được phân loại là derived hay authoritative.
-- [ ] Mỗi SLO về freshness/correctness có nguồn đo rõ.
+### Design and Data
+- [ ] Every critical business fact has an authoritative owner.
+- [ ] Stable business operation IDs and event IDs exist.
+- [ ] Versions/sequences exist for state requiring ordering.
+- [ ] Cross-service writes use verified outbox/inbox/transaction strategies.
+- [ ] External side effects have idempotency/reconciliation paths.
+- [ ] Caches and search are classified as derived vs. authoritative.
+- [ ] Every freshness/correctness SLO has a clear measurement source.
 
-### Backup và replay
-- [ ] Backups và WAL/archive đủ theo RPO/RTO.
-- [ ] Có thử restore, không chỉ tạo backup.
-- [ ] Có manifest chứa schema/version/checkpoint và checksum.
-- [ ] Broker retention hoặc archive đủ dài cho rebuild.
-- [ ] CDC source/sink checkpoint có provenance.
-- [ ] Object versioning/checksum và khóa giải mã khả dụng.
-- [ ] Có kế hoạch với missing event history và schema version cũ.
+### Backup and Replay
+- [ ] Backups and WAL/archives suffice for RPO/RTO.
+- [ ] Restores have been tested, not just backup creation.
+- [ ] Manifests capture schemas/versions/checkpoints and checksums.
+- [ ] Broker retention or archives cover rebuild windows.
+- [ ] CDC source/sink checkpoints include provenance.
+- [ ] Object versioning/checksums and decryption keys are available.
+- [ ] Plans exist for missing event history and legacy schema versions.
 
-### Vận hành
-- [ ] Có cơ chế fence writer/old primary.
-- [ ] Có quyền dừng jobs, consumers và outbox relays.
-- [ ] Có runbook cho read-only/limited-write recovery.
-- [ ] Có owner cho provider reconciliation, accounting và inventory.
-- [ ] Có monitoring mismatches, backlog age và duplicate side effects.
-- [ ] Có DR drill kiểm tra data consistency giữa nhiều nguồn.
-- [ ] Có cách truyền thông data loss, pending operations và unknown states.
+### Operations
+- [ ] Mechanisms exist to fence writers/old primaries.
+- [ ] Controls exist to halt jobs, consumers, and outbox relays.
+- [ ] Runbooks cover read-only/limited-write recovery.
+- [ ] Owners exist for provider reconciliation, accounting, and inventory.
+- [ ] Monitoring tracks mismatches, backlog age, and duplicate side effects.
+- [ ] DR drills test cross-source data consistency.
+- [ ] Communication plans cover data loss, pending operations, and unknown states.
 
-## 41. Bài tập thực hành
+## 41. Practice Exercises
 
-### Bài 1 — Khác biệt mốc restore
+### Exercise 1 — Mismatched Restore Timestamps
 
-Orders DB restore tới 09:00, Kafka còn event tới 09:20 và Search index tới 09:15. Chỉ ra ba dạng mismatch có thể xảy ra, chọn authoritative source theo một ví dụ nghiệp vụ và mô tả cách replay/rebuild an toàn.
+Orders DB restores to 09:00, Kafka keeps events through 09:20, and Search index sits at 09:15. Identify three possible mismatches, pick an authoritative source via a business example, and describe safe replay/rebuild steps.
 
-### Bài 2 — Offset vượt sink
+### Exercise 2 — Offsets Ahead of Sink
 
-Projection DB snapshot đã apply tới offset 300 từng partition, trong khi consumer group committed offset 450. Thiết kế recovery checkpoint và logic idempotent replay để khôi phục records 301–449 mà không bỏ sót dữ liệu.
+A Projection DB snapshot applied up to offset 300 per partition, while consumer group committed offset is 450. Design recovery checkpoints and idempotent replay logic to recover records 301–449 without dropping data.
 
-### Bài 3 — Payment provider đã capture
+### Exercise 3 — Payment Provider Captured
 
-Provider có capture `operationId=pay-83` thành công nhưng Payments DB đã restore về `PENDING`. Thiết kế reconciliation, operation journal, audit và điều kiện nào mới được chuyển order sang `CONFIRMED`. Vì sao không nên gửi capture request bằng operation ID mới?
+The provider shows capture `operationId=pay-83` succeeded while Payments DB restored to `PENDING`. Design reconciliation, operation journaling, auditing, and criteria before advancing the order to `CONFIRMED`. Why must you not send a capture request under a new operation ID?
 
-### Bài 4 — Outbox replay
+### Exercise 4 — Outbox Replay
 
-Một transaction ghi order và outbox, relay publish Kafka rồi crash trước khi đánh dấu event đã gửi. Khi DR, relay publish lại. Hãy mô tả consumer inbox và idempotency phải xử lý ra sao.
+A transaction writes an order and outbox row; the relay publishes to Kafka and crashes before marking it sent. During DR, the relay republishes. Describe how consumer inbox and idempotency handle this.
 
-### Bài 5 — Object storage versioning
+### Exercise 5 — Object Storage Versioning
 
-Metadata DB trỏ tới `invoices/83.pdf` version 5 nhưng object storage chỉ còn version 6 ở lớp dữ liệu được phép truy cập. Lập quy trình tra cứu version/checksum, xác định thiếu dữ liệu và cách xử lý không xóa bằng chứng.
+Metadata DB points to `invoices/83.pdf` version 5 while object storage only exposes version 6 under authorized tiers. Design a workflow to inspect versions/checksums, identify missing data, and handle without deleting evidence.
 
-### Bài 6 — Recovery manifest
+### Exercise 6 — Recovery Manifest
 
-Lập một manifest cho Orders DB, Kafka, Elasticsearch, Redis và Payments provider. Ghi recovery point, schema version, checkpoint và những invariant bắt buộc.
+Draft a manifest covering Orders DB, Kafka, Elasticsearch, Redis, and the Payments provider. Record recovery points, schema versions, checkpoints, and mandatory invariants.
 
-### Bài 7 — Retention thiếu
+### Exercise 7 — Insufficient Retention
 
-Kafka chỉ giữ 12 giờ, projection snapshot mới nhất đã 36 giờ. Chọn giữa full snapshot từ source, event archive và kết luận không thể phục hồi; chỉ ra dữ liệu nào phải ghi nhận là unknown.
+Kafka keeps 12 hours while the latest projection snapshot is 36 hours old. Choose among full source snapshots, event archives, and declaring non-recoverability; identify which data must be flagged unknown.
 
-### Bài 8 — Multi-region split brain
+### Exercise 8 — Multi-Region Split-Brain
 
-Region A mất kết nối điều khiển nhưng vẫn có một số writer active; Region B được promote. Thiết kế fencing, leader identity, startup gate và cách đưa A trở lại làm replica an toàn.
+Region A loses control connectivity yet retains some active writers; Region B is promoted. Design fencing, leader identities, startup gates, and how to bring A back safely as a replica.
 
-### Bài 9 — Business invariant
+### Exercise 9 — Business Invariants
 
-Checkout gồm Inventory reservation, Payment capture và Order confirmation. Viết tối thiểu năm invariant và ba validation queries/logic checks để xác minh sau DR; nêu các trường hợp cần manual review.
+Checkout spans Inventory reservation, Payment capture, and Order confirmation. Write at least five invariants and three validation queries/logic checks post-DR; identify cases needing manual review.
 
-### Bài 10 — RTO theo chức năng
+### Exercise 10 — Per-Capability RTO
 
-Restore Orders DB mất 12 phút, payment reconciliation mất thêm 35 phút, search rebuild mất 60 phút. Hãy phân biệt thời điểm có thể mở API xem lịch sử đơn, API tạo order và search; giải thích vì sao RTO không đơn thuần là thời gian DB startup.
+Restoring Orders DB takes 12 minutes, payment reconciliation another 35 minutes, and search rebuild 60 minutes. Distinguish when order-history read APIs, order-creation APIs, and search can open; explain why RTO is not simply DB startup time.
 
-## 42. Ghi nhớ
+## 42. Key Takeaways
 
-- **Nhiều dữ liệu được khôi phục riêng thành công không tự bảo đảm nhất quán của toàn bộ nghiệp vụ.**
-- **RPO đo độ mất dữ liệu; RTO phải đo thời gian chức năng nghiệp vụ an toàn được khôi phục**, không chỉ process Running.
-- **Không có một global transaction hay timestamp tự động cho tất cả DB, Kafka và provider.** Cần recovery cut theo causal facts, checkpoints và reconciliation.
-- **Nguồn có thẩm quyền phải xác định theo business fact.** Cache, search và analytics thường là dữ liệu dẫn xuất có thể rebuild; payment provider và ledger cần đối soát.
-- **Outbox đảm bảo DB state và event intent trong cùng transaction**, nhưng relay/replay vẫn có thể tạo duplicate.
-- **Consumer offsets phải tương thích với sink recovery point**; offset mới hơn DB đã restore có thể khiến dữ liệu mất âm thầm.
-- **Idempotency, aggregate versioning và audit** giúp replay an toàn; external side effects cần cùng operation identity và reconciliation.
-- **Retention, schema history, encryption keys và backup provenance** quyết định liệu quá trình replay có thật sự khả thi.
-- **Fencing writer cũ và đóng băng side effects** là điều kiện trước khi thay đổi canonical state trong DR.
-- **Rebuild projection rồi kiểm tra parity, giữ unknown cases và mở traffic theo safety gate.**
-- **DR drill phải kiểm thử correctness xuyên nhiều nguồn**, không chỉ kiểm tra file backup tồn tại.
+- **Restoring multiple data stores individually does not guarantee end-to-end business consistency.**
+- **RPO measures data loss; RTO must measure time until safe business capability returns**, not just Running processes.
+- **No automatic global transaction or universal timestamp spans DBs, Kafka, and external providers.** Build recovery cuts from causal facts, checkpoints, and reconciliation.
+- **Authoritative sources must be defined per business fact.** Caches, search, and analytics are usually rebuildable derived data; payment providers and ledgers require reconciliation.
+- **Outbox aligns DB state and event intent in one transaction**, yet relays/replays can still produce duplicates.
+- **Consumer offsets must match sink recovery points**; offsets newer than a restored DB silently skip data.
+- **Idempotency, aggregate versioning, and auditing** make replay safe; external side effects require shared operation identities and reconciliation.
+- **Retention, schema history, encryption keys, and backup provenance** determine whether replay is truly feasible.
+- **Fencing old writers and freezing side effects** are prerequisites before modifying canonical state during DR.
+- **Rebuild projections, verify parity, quarantine unknowns, and reopen traffic via safety gates.**
+- **DR drills must test cross-source correctness**, not just check that backup files exist.
 
-Khôi phục một hệ thống microservices là **tái lập các sự thật nghiệp vụ đáng tin cậy** bằng một chuỗi hành động có thể quan sát, có bằng chứng và có khả năng lặp lại. Mục tiêu là cho phép người dùng tiếp tục giao dịch **mà không làm hệ thống tạo ra những hậu quả sai nghiêm trọng hơn chính sự cố ban đầu**.
-
-### Tài liệu tham khảo
+### References
 
 - PostgreSQL — Continuous Archiving and Point-in-Time Recovery: https://www.postgresql.org/docs/current/continuous-archiving.html
 - Apache Kafka — Consumer Configuration and Offset Management: https://kafka.apache.org/documentation/
@@ -1386,4 +1384,4 @@ Khôi phục một hệ thống microservices là **tái lập các sự thật 
 - Microsoft Azure Architecture Center — Transactional Outbox Pattern: https://learn.microsoft.com/en-us/azure/architecture/databases/guide/transactional-outbox-cosmos
 - AWS S3 — Object Versioning: https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html
 
-Các ví dụ, trạng thái và timeline trong bài mang tính minh họa. Khi áp dụng cần kiểm chứng phiên bản database/broker, chuẩn compliance, năng lực provider, RPO/RTO và quyền triển khai thực tế trước khi dùng runbook trên hệ thống production.
+Examples, states, and timelines in this lesson are illustrative. Before running any runbook on production, verify exact database/broker versions, compliance rules, provider capabilities, RPO/RTO targets, and deployment permissions.

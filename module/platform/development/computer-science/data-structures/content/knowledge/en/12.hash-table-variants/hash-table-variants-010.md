@@ -1,53 +1,53 @@
-# Phân biệt băm phục vụ tra cứu với băm mật mã
+# Distinguishing Lookup Hashing from Cryptographic Hashing
 
-Khi dùng một dictionary, chương trình có thể tìm một giá trị theo khóa rất nhanh nhờ **hàm băm phục vụ tra cứu (hash for lookup)**. Khi tải một tệp, ta lại thường thấy chuỗi dài như **SHA-256 digest** để đối chiếu nội dung. Cả hai cùng được gọi là “hash”, cùng biến dữ liệu thành một biểu diễn có kích thước hữu hạn, nhưng **chúng giải quyết hai bài toán khác nhau và không thể thay thế tùy tiện**.
+When using a dictionary, a program can locate a value by key very quickly thanks to a **hash function for lookup**. When downloading a file, we often see a long string like a **SHA-256 digest** to verify its contents. Both are called a "hash," and both turn data into a finite-size representation, yet **they solve different problems and cannot be substituted for one another carelessly**.
 
-Hàm băm cho bảng băm chủ yếu giúp phân tán khóa vào các vị trí lưu trữ để tra cứu hiệu quả; **va chạm được cho phép** và cấu trúc phải xử lý chúng. Hàm băm mật mã được thiết kế để một số kiểu tấn công nhằm tìm tiền ảnh hoặc tạo va chạm trở nên khó về mặt tính toán. Tuy vậy, **digest không phải mã hóa, không tự chứng minh người gửi và không thể bảo đảm tuyệt đối không va chạm**.
+A hash function for a hash table mainly spreads keys across storage locations for efficient lookup; **collisions are permitted** and the structure must handle them. A cryptographic hash function is designed so that certain attacks attempting to find preimages or generate collisions are computationally infeasible. Even so, **a digest is not encryption, does not by itself prove who sent the data, and cannot mathematically eliminate collisions**.
 
-Bài thuộc chương **Biến thể bảng băm** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng cấu trúc dữ liệu qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Chủ đề ở đây là làm rõ **mục tiêu, bảo đảm, chi phí và giới hạn sử dụng** của hai họ kỹ thuật băm, đồng thời liên hệ với hash map, hash set và các tình huống về tính toàn vẹn dữ liệu.
+This lesson belongs to the **Hash Table Variants** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to choose the right structure. Here we clarify the **goals, guarantees, costs, and usage boundaries** of both families of hashing techniques, connecting them to hash maps, hash sets, and data integrity scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hash value**, **bucket/slot**, **khóa**, **digest** và **phép so sánh bằng nhau**.
-2. Giải thích vì sao hash table có thể tra cứu O(1) kỳ vọng nhưng vẫn phải xử lý **collision**, **load factor**, **rehash** và **chi phí băm khóa dài**.
-3. Nêu ba mục tiêu thường dùng khi đánh giá băm mật mã: **kháng tiền ảnh**, **kháng tiền ảnh thứ hai** và **kháng va chạm**.
-4. Biết ý nghĩa và giới hạn của **SHA-256**, **HMAC**, **chữ ký số** và **hàm dẫn xuất khóa mật khẩu**; không dùng một kỹ thuật thay cho tất cả.
-5. Phân tích vì sao một digest ổn định có ích cho so sánh nội dung, còn `hash()` của Python không phải ID bền vững để ghi vào cơ sở dữ liệu.
-6. Phân biệt **một digest có giá trị giống nhau** với **hai thông điệp chắc chắn giống nhau**, cũng như giữa **phát hiện thay đổi ngẫu nhiên** và **chống giả mạo có chủ đích**.
-7. Đánh giá chi phí tính hash theo độ dài dữ liệu và chi phí của bảng băm theo số khóa, hệ số tải và mức độ va chạm.
-8. Chọn được công cụ phù hợp cho dictionary, set, cache, checksum, truyền thông có xác thực và lưu mật khẩu.
+1. Distinguish **hash value**, **bucket/slot**, **key**, **digest**, and **equality comparison**.
+2. Explain why a hash table can achieve expected O(1) lookup yet must still handle **collisions**, **load factor**, **rehashing**, and **the cost of hashing long keys**.
+3. State the three common goals used to evaluate cryptographic hashes: **preimage resistance**, **second-preimage resistance**, and **collision resistance**.
+4. Know the purpose and limits of **SHA-256**, **HMAC**, **digital signatures**, and **password key derivation functions**; avoid using one tool for everything.
+5. Analyze why a deterministic digest is useful for content comparison, whereas Python's `hash()` is not a durable ID to persist in a database.
+6. Distinguish **matching digests** from **guaranteed identical messages**, as well as **detecting accidental corruption** from **defending against intentional tampering**.
+7. Evaluate the cost of computing a hash by data length and the cost of a hash table by key count, load factor, and collision rate.
+8. Pick the right tool for dictionaries, sets, caches, checksums, authenticated communication, and password storage.
 
-## 2. “Hash” là từ chung cho nhiều mục tiêu
+## 2. "Hash" Is an Umbrella Term for Many Goals
 
-Về mặt khái niệm, một hàm băm biến đầu vào từ một miền dữ liệu rất lớn thành một giá trị có số khả năng hữu hạn:
+Conceptually, a hash function maps inputs from a huge domain into a value from a finite set of possibilities:
 
 \[
 h:X\rightarrow H.
 \]
 
-Nếu \(|X|>|H|\), **nguyên lý Dirichlet (pigeonhole principle)** cho biết phải có ít nhất hai đầu vào khác nhau cùng giá trị băm. Vì thế, **không có hàm băm độ dài đầu ra cố định nào bảo đảm phân biệt mọi chuỗi có độ dài bất kỳ**.
+If \(|X|>|H|\), the **pigeonhole principle** guarantees at least two distinct inputs share the same hash value. Therefore, **no fixed-length hash function can uniquely distinguish every arbitrary-length string**.
 
-Các ứng dụng thường gặp:
+Common applications:
 
-| Nơi dùng | Đầu vào | Kết quả | Mục tiêu chính |
+| Use Case | Input | Output | Primary Goal |
 | --- | --- | --- | --- |
-| Hash table / hash map | Khóa | Số hash hoặc bit dùng trong thuật toán tìm slot | Tra đúng khóa và giảm số lần so sánh |
-| Hash set | Phần tử | Hash phục vụ tìm vị trí | Kiểm tra thành viên hiệu quả |
-| Checksum/CRC | Byte dữ liệu | Mã kiểm tra ngắn | Phát hiện lỗi truyền/lưu trữ không có đối thủ chủ động |
-| Cryptographic hash | Dữ liệu byte | Digest cố định, ví dụ 256 bit | Khó tạo tiền ảnh/va chạm theo mục tiêu bảo mật |
-| HMAC | Khóa bí mật + thông điệp | Mã xác thực (tag) | Phát hiện sửa đổi và xác thực bên biết khóa |
-| KDF mật khẩu | Mật khẩu + salt + tham số | Giá trị xác minh/khóa dẫn xuất | Làm đoán mật khẩu tốn tài nguyên hơn |
-| Chữ ký số | Khóa ký bí mật + thông điệp (thường băm bên trong) | Chữ ký | Xác minh bằng khóa công khai theo thuật toán chữ ký |
+| Hash table / hash map | Key | Hash integer or bits used to pick a slot | Locate exact key and minimize comparisons |
+| Hash set | Element | Hash used to find slot | Efficient membership testing |
+| Checksum / CRC | Data bytes | Short check code | Detect accidental transmission/storage errors without an active adversary |
+| Cryptographic hash | Byte data | Fixed digest, e.g., 256 bits | Make preimage/collision attacks infeasible under security goals |
+| HMAC | Secret key + message | Authentication tag | Detect tampering and verify a party holding the key |
+| Password KDF | Password + salt + parameters | Verification hash / derived key | Make password guessing resource-intensive |
+| Digital signature | Signing private key + message (usually hashed internally) | Signature | Public verification via public key per signature scheme |
 
-Cùng là “hàm băm” nhưng **mã kiểm tra lỗi, hash phục vụ indexing, hash mật mã và MAC không cùng đặc tả an toàn**. Việc chọn sai loại có thể khiến chương trình vẫn chạy và cho kết quả dễ nhìn, nhưng không đáp ứng được yêu cầu về tính đúng đắn hoặc bảo mật.
+All involve "hashing," yet **error-detection codes, indexing hashes, cryptographic hashes, and MACs do not share the same security specification**. Picking the wrong one can leave a program running smoothly with plausible output while silently failing correctness or security requirements.
 
-## 3. Băm phục vụ tra cứu: mục tiêu và bất biến
+## 3. Lookup Hashing: Goals and Invariants
 
-### 3.1. Hash table phải lưu được hai khóa có hash trùng
+### 3.1. A Hash Table Must Handle Two Keys with Matching Hashes
 
-Giả sử dictionary lưu:
+Suppose a dictionary stores:
 
 ~~~text
 "An"    -> 8
@@ -55,26 +55,26 @@ Giả sử dictionary lưu:
 "Chi"   -> 7
 ~~~
 
-Khi tra `"Bình"`, một hash table có thể thực hiện:
+When looking up `"Bình"`, a hash table typically performs:
 
-1. Tính `h = hash("Bình")`.
-2. Từ hash và kích thước/cấu trúc bảng, xác định một ô hoặc chuỗi ô cần kiểm tra.
-3. Nếu gặp khóa ứng viên, so sánh **khóa thực** để xác định có đúng `"Bình"` không.
-4. Nếu bằng nhau, trả 9; nếu không, tiếp tục phương án xử lý va chạm hoặc kết luận không tìm thấy.
+1. Compute `h = hash("Bình")`.
+2. From the hash and table size/layout, locate a slot or sequence of slots to check.
+3. Upon finding a candidate key, compare **the actual keys** to verify whether it truly equals `"Bình"`.
+4. If equal, return 9; otherwise continue collision resolution or report not found.
 
 ~~~text
-khóa ──hash──> h ──chọn vị trí/dò ô──> (khóa ứng viên, giá trị)
-                                       |
-                                       +── kiểm tra equality
-                                       |
-                                       +── khớp? trả giá trị
+key ──hash──> h ──pick slot/probe──> (candidate key, value)
+                                         |
+                                         +── check equality
+                                         |
+                                         +── match? return value
 ~~~
 
-**Bất biến của map:** với mỗi khóa logic đang tồn tại, có đúng một giá trị được gắn với nó theo quan hệ bằng nhau của khóa. Hai khóa khác nhau **có thể** cùng hash và vẫn phải được phân biệt đúng.
+**Map invariant:** every live logical key maps to a single value under key equality. Two distinct keys **can** share a hash and must still be separated accurately.
 
-### 3.2. Ví dụ va chạm trong hàm băm đồ chơi
+### 3.2. Collision Example in a Toy Hash Function
 
-Hàm sau cộng mã ký tự và lấy modulo 8. Nó đủ để minh họa va chạm nhưng **không dùng cho dữ liệu sản xuất hoặc mục đích bảo mật**:
+The function below sums character codes modulo 8. It suffices to show collisions, yet is **unfit for production data or security**:
 
 ~~~python
 def toy_hash(text):
@@ -85,10 +85,10 @@ assert toy_hash("ab") == toy_hash("ba")
 assert "ab" != "ba"
 ~~~
 
-Hai chuỗi khác nhau có tổng mã ký tự như nhau. Nếu một lập trình viên chỉ lưu:
+Two distinct strings have the exact same character-code sum. If a programmer stores only:
 
 ~~~python
-# Sai: dùng hash value làm khóa duy nhất, mất khả năng phân biệt!
+# Wrong: using hash value as the sole key loses the ability to distinguish keys!
 bad_table = {}
 bad_table[toy_hash("ab")] = "first"
 bad_table[toy_hash("ba")] = "second"
@@ -97,51 +97,51 @@ assert len(bad_table) == 1
 assert bad_table[toy_hash("ab")] == "second"
 ~~~
 
-thì dữ liệu `"first"` bị ghi đè. **Đây là lỗi thiết kế cấu trúc**, không phải “trường hợp hiếm có thể bỏ qua”.
+then `"first"` gets overwritten. **This is a structural design bug**, not a "rare edge case you can ignore."
 
-Một hash table đúng phải giữ khóa thực và có cách giải quyết va chạm như:
+A valid hash table retains actual keys and uses a collision-resolution strategy such as:
 
-- **Separate chaining:** mỗi bucket chứa các mục ứng viên có thể cùng hash/slot.
-- **Open addressing:** khi một slot đang dùng, dò các slot theo quy tắc được thiết kế.
-- **Biến thể khác:** robin-hood hashing, cuckoo hashing, hoặc cơ chế kết hợp/điều chỉnh bảng.
+- **Separate chaining:** each bucket holds candidate entries sharing a slot.
+- **Open addressing:** when a slot is occupied, probes alternate slots by a defined rule.
+- **Other variants:** Robin Hood hashing, cuckoo hashing, or hybrid/adaptive mechanisms.
 
-Mọi phương án cần giữ **đúng đắn của ánh xạ** ngay khi có collision. Cách Python `dict` chọn vị trí nội bộ không được mô tả chính xác bằng hàm `hash(key) % capacity` đơn giản.
+Every scheme must preserve **mapping correctness** even when collisions occur. How Python's `dict` chooses internal slots is not accurately described by a naive `hash(key) % capacity` formula.
 
-### 3.3. Hợp đồng hash/equality
+### 3.3. The Hash/Equality Contract
 
-Nếu hai khóa được coi là bằng nhau, hash phải nhất quán:
+Whenever two keys are considered equal, their hashes must agree:
 
 \[
 a=b\;\Longrightarrow\; h(a)=h(b).
 \]
 
-Chiều ngược lại **không đúng**. Không được lấy `h(a)==h(b)` làm kết luận hai khóa bằng nhau.
+The converse is **false**. Never treat `h(a) == h(b)` as proof that two keys are equal.
 
-Trong Python, một đối tượng dùng làm khóa `dict` hoặc phần tử `set` phải **hashable**. Các thuộc tính tham gia `__hash__` và `__eq__` phải ổn định trong suốt thời gian đối tượng nằm trong bảng. Với khóa phức tạp hoặc mutable, thay đổi nội dung tham gia hash sau khi chèn có thể làm phép tra cứu không còn hoạt động đúng.
+In Python, an object used as a `dict` key or `set` element must be **hashable**. Attributes participating in `__hash__` and `__eq__` must remain immutable while the object sits in the table. With composite or mutable keys, mutating fields used in hashing after insertion breaks lookups.
 
 ~~~python
-# Tuple các giá trị hashable là khóa hợp lệ.
+# A tuple of hashable values is a valid key.
 grades = {("DS-101", "vi", 3): 95}
 
 assert grades[("DS-101", "vi", 3)] == 95
 
-# List mutable không hashable:
+# A mutable list is not hashable:
 # wrong = {["DS-101", "vi"]: 95}  # TypeError
 ~~~
 
-Trong hash table, tính đúng đắn đến từ **hash nhất quán + equality đúng + cơ chế xử lý collision**, không đến từ yêu cầu “mỗi khóa phải có một hash duy nhất”.
+In a hash table, correctness comes from **consistent hashing + accurate equality + collision handling**, not from demanding "each key must have a unique hash."
 
-## 4. Tốc độ của hash table và những giả định đi kèm
+## 4. Hash Table Speed and Its Underlying Assumptions
 
-### 4.1. O(1) kỳ vọng không có nghĩa mọi thứ đều O(1)
+### 4.1. Expected O(1) Does Not Mean Everything Is O(1)
 
-Với N khóa, một hash table thường đạt:
+With N keys, a hash table typically achieves:
 
-- Tra khóa: **O(1) kỳ vọng** nếu hash phân bố tốt, hệ số tải hợp lý và chi phí hash/equality được coi là nhỏ.
-- Chèn: **O(1) kỳ vọng hoặc khấu hao** trong điều kiện tương tự; khi mở rộng bảng có thể tốn O(N) cho một đợt.
-- Trường hợp xấu nhất: có thể phải kiểm tra rất nhiều khóa do va chạm hoặc điều kiện triển khai đặc biệt, **O(N)** bước dò/so sánh.
+- Lookup: **expected O(1)** if the hash distributes well, load factor is reasonable, and hash/equality costs are small.
+- Insert: **expected or amortized O(1)** under similar conditions; table resizing can take O(N) on an individual resize event.
+- Worst case: heavy collisions or pathological states may inspect many keys, **O(N)** probes/comparisons.
 
-Gọi m là độ dài khóa chuỗi. Nếu cần tính hash từ đầu trên cả m đơn vị, chi phí băm riêng phần ấy có thể **O(m)**. Khi đó:
+Let m be the length of a string key. If hashing from scratch across all m units, computing the hash alone can cost **O(m)**. Thus:
 
 \[
 T_{\text{lookup}} =
@@ -150,92 +150,92 @@ T_{\text{probe}} +
 T_{\text{equality}}.
 \]
 
-Với bảng phân bố tốt nhưng khóa chuỗi **mới, dài m**, tổng tra cứu thường cần ít nhất công việc đọc khóa tương ứng, không thể mặc nhiên gọi là O(1) theo m.
+Even in a well-spread table, looking up a **fresh, m-byte string key** generally requires reading the key bytes, so total work cannot casually be called O(1) in m.
 
-### 4.2. Load factor và tái băm
+### 4.2. Load Factor and Rehashing
 
-Nếu bảng có N phần tử trên M ô lưu trữ hữu hiệu, **load factor** thường được ký hiệu:
+If a table stores N items across M effective storage slots, the **load factor** is commonly denoted:
 
 \[
 \alpha = \frac{N}{M}.
 \]
 
-Khi bảng quá đầy, các thuật toán probing dễ phải thử nhiều vị trí hơn. Nhiều triển khai tăng dung lượng và **phân phối lại các mục** khi vượt ngưỡng phù hợp. Một lần mở rộng có thể O(N), nhưng trên một chuỗi thao tác, chính sách tăng dung lượng theo tỷ lệ thường hỗ trợ phân tích **khấu hao**.
+As the table fills, probing algorithms inspect more positions. Many implementations grow capacity and **redistribute entries** past a threshold. One expansion costs O(N), yet across an operation sequence, geometric growth supports **amortized** analysis.
 
-Ở đây có hai chiều chi phí riêng:
+There are two separate cost dimensions:
 
-1. **Tính hash của khóa và so sánh khóa**: phụ thuộc kích thước/loại khóa, có thể có hash cache.
-2. **Bố trí, dò, collision và resize của bảng**: phụ thuộc N, M, phân bố hash và thuật toán cài đặt.
+1. **Key hashing and key comparison**: depends on key size/type, sometimes aided by cached hashes.
+2. **Table layout, probing, collisions, and resizing**: depends on N, M, hash spread, and implementation algorithm.
 
-Không đánh đồng chi phí của một thuật toán băm mật mã với chi phí của toàn bộ hash table.
+Do not conflate the cost of a cryptographic hash algorithm with the cost of an entire hash table.
 
-### 4.3. Băm phục vụ tra cứu có thể ưu tiên những điều gì?
+### 4.3. What Might Lookup Hashing Prioritize?
 
-Hàm băm cho hash table thường được chọn theo các tiêu chí:
+Hash functions for hash tables are typically chosen for:
 
-- **Nhất quán với equality**.
-- **Phân bố khóa tốt** trên tập đầu vào dự kiến.
-- **Tốc độ và chi phí CPU** phù hợp với loại khóa.
-- **Khả năng chống đầu vào đối kháng**, nếu khóa do người dùng bên ngoài kiểm soát.
-- Phù hợp với thuật toán xử lý collision và chính sách quản lý bộ nhớ.
+- **Consistency with equality.**
+- **Good key spread** over expected inputs.
+- **Speed and CPU efficiency** for the target key types.
+- **Resistance to adversarial inputs**, if keys arrive from untrusted users.
+- Compatibility with the collision policy and memory layout.
 
-Một hash nhanh với phân bố kém có thể làm bảng chậm; một hash mật mã rất mạnh nhưng quá tốn CPU cũng chưa chắc là lựa chọn hợp lý cho mọi lần tra.
+A fast hash with poor spread slows the table down; a heavy cryptographic hash using excessive CPU may be unnecessary for every internal lookup.
 
-## 5. Băm mật mã: những tính chất bảo mật mong muốn
+## 5. Cryptographic Hashing: Desired Security Properties
 
-Một **cryptographic hash function** như SHA-256 nhận dữ liệu đầu vào và tạo digest có độ dài xác định. Với SHA-256, đầu ra dài **256 bit = 32 byte**.
+A **cryptographic hash function** like SHA-256 takes input bytes and outputs a fixed-length digest. For SHA-256, the output is **256 bits = 32 bytes**.
 
-Các tính chất thường được phân tích:
+Commonly analyzed properties:
 
-### 5.1. Kháng tiền ảnh (preimage resistance)
+### 5.1. Preimage Resistance
 
-Với một digest y đã cho, khó tìm một thông điệp x bất kỳ sao cho:
+Given a digest y, it should be infeasible to find any message x such that:
 
 \[
 H(x)=y.
 \]
 
-Đây là bài toán “biết hash, tìm một đầu vào phù hợp”. Với một hàm băm lý tưởng có đầu ra b bit, tấn công thử ngẫu nhiên cần khoảng **2^b lần thử** ở mức độ lớn để tìm tiền ảnh, trong những giả định thích hợp. Không nên xem đây là lời hứa tuyệt đối cho mọi thông điệp thực tế: mật khẩu yếu có miền đầu vào rất nhỏ và có thể bị đoán theo từ điển.
+This is the problem of "given a hash, find a matching input." For an ideal b-bit output hash, brute-force random guessing takes roughly **2^b attempts** in order of magnitude under suitable assumptions. Never treat this as an absolute shield for arbitrary real inputs: weak passwords come from a tiny input space and can be guessed via dictionary attacks.
 
-### 5.2. Kháng tiền ảnh thứ hai (second-preimage resistance)
+### 5.2. Second-Preimage Resistance
 
-Cho **một thông điệp x đã biết**, khó tìm một thông điệp khác `x' != x` sao cho:
+Given **a known message x**, it should be infeasible to find another message `x' != x` such that:
 
 \[
 H(x')=H(x).
 \]
 
-Điều này khác với tìm *bất kỳ hai thông điệp nào* va chạm. Trong lý tưởng, mức công việc tổng quát cho đầu ra b bit thường có cỡ **2^b**, nhưng mức an toàn thực tế phụ thuộc cấu trúc thuật toán, độ dài thông điệp và mô hình tấn công.
+This differs from finding *any two colliding messages*. Ideally, generic work for a b-bit output scales around **2^b**, though real-world security depends on algorithm structure, message length, and attack model.
 
-### 5.3. Kháng va chạm (collision resistance)
+### 5.3. Collision Resistance
 
-Khó tìm **bất kỳ cặp thông điệp khác nhau** `x != y` sao cho:
+It should be infeasible to find **any pair of distinct messages** `x != y` such that:
 
 \[
 H(x)=H(y).
 \]
 
-Với một hàm băm lý tưởng b bit, tìm **một cặp va chạm bất kỳ** bằng birthday attack thường cần khoảng **2^(b/2) lần thử**.
+For an ideal b-bit hash, finding **any colliding pair** via a birthday attack takes roughly **2^(b/2) attempts**.
 
-Cần phân biệt rõ ba nhiệm vụ:
+Distinguish all three tasks clearly:
 
-| Nhiệm vụ | Đầu vào cho sẵn | Kẻ tấn công cần tìm |
+| Task | Given Input | Attacker Must Find |
 | --- | --- | --- |
-| Preimage | Một digest y | Bất kỳ x thỏa `H(x)=y` |
-| Second preimage | Một thông điệp x | `x'` khác x nhưng cùng digest |
-| Collision | Không buộc thông điệp cố định | Bất kỳ x và y khác nhau cùng digest |
+| Preimage | One digest y | Any x satisfying `H(x) = y` |
+| Second preimage | One message x | `x'` different from x with the same digest |
+| Collision | No fixed message required | Any distinct x and y sharing a digest |
 
-Một hàm băm có đầu ra cố định **chắc chắn có va chạm** trên miền thông điệp đủ lớn. “Collision resistant” có nghĩa **khó tìm va chạm khả thi về tính toán**, không phải **không tồn tại va chạm**.
+Any fixed-output hash function **definitely has collisions** over a large enough message space. "Collision resistant" means **finding collisions is computationally infeasible**, not **collisions do not exist**.
 
-### 5.4. Hiệu ứng thác đổ (avalanche effect)
+### 5.4. Avalanche Effect
 
-Một tính chất thiết kế và phép thử hay gặp là thay đổi nhỏ ở đầu vào thường làm nhiều bit ở đầu ra thay đổi. Đây là **hiệu ứng thác đổ**; nó hữu ích, nhưng **chỉ quan sát hai digest trông rất khác nhau không đủ chứng minh hàm băm an toàn về mật mã**.
+A common design property and heuristic check is that a tiny input change flips many output bits. This is the **avalanche effect**; it is helpful, yet **observing two very different-looking digests does not prove cryptographic security**.
 
-Một hàm băm đồ chơi có thể dễ tạo ra kết quả khác hẳn cho vài đầu vào, nhưng vẫn lộ cấu trúc tuyến tính hoặc cho phép tạo collision theo cách có chủ đích.
+A toy hash can easily produce wildly different outputs for a few inputs while still exposing linear structure or allowing deliberate collision crafting.
 
-## 6. Minh họa SHA-256 trong Python
+## 6. Demonstrating SHA-256 in Python
 
-Python cung cấp thư viện chuẩn `hashlib` để tính một số hàm băm mật mã:
+Python's standard `hashlib` module computes several cryptographic hashes:
 
 ~~~python
 import hashlib
@@ -245,19 +245,19 @@ message = "Bài học về bảng băm".encode("utf-8")
 digest_bytes = hashlib.sha256(message).digest()
 digest_hex = hashlib.sha256(message).hexdigest()
 
-assert len(digest_bytes) == 32       # 256 bit.
-assert len(digest_hex) == 64         # 64 ký tự hex.
+assert len(digest_bytes) == 32       # 256 bits.
+assert len(digest_hex) == 64         # 64 hex characters.
 assert digest_bytes.hex() == digest_hex
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- `digest()` trả **32 byte nhị phân**.
-- `hexdigest()` trả **64 ký tự hex** biểu diễn cùng 32 byte đó.
-- 64 ký tự hex **không** có nghĩa digest mạnh 512 bit.
-- SHA-256 nhận **byte**, vì vậy chuỗi Unicode cần mã hóa theo quy ước như UTF-8.
+- `digest()` returns **32 raw binary bytes**.
+- `hexdigest()` returns **64 hexadecimal characters** representing those exact 32 bytes.
+- 64 hex characters do **not** mean a 512-bit digest.
+- SHA-256 operates on **bytes**, so Unicode strings must be encoded consistently, e.g., UTF-8.
 
-### 6.1. Tính xác định
+### 6.1. Determinism
 
 ~~~python
 import hashlib
@@ -269,9 +269,9 @@ b = hashlib.sha256(data).digest()
 assert a == b
 ~~~
 
-Với cùng dãy byte và cùng thuật toán, SHA-256 cho cùng digest. Đây là điểm khác với việc dùng trực tiếp `hash("...")` của Python như một ID bền vững: một số hash nội bộ Python được **randomize giữa các tiến trình**.
+Given identical byte sequences and the same algorithm, SHA-256 yields identical digests. This differs from persisting Python's `hash("...")` directly as a durable ID: internal Python hashes for some types are **randomized across processes**.
 
-### 6.2. Sửa một byte và quan sát kết quả
+### 6.2. Changing One Byte and Inspecting the Output
 
 ~~~python
 import hashlib
@@ -282,9 +282,9 @@ modified = hashlib.sha256(b"lesson-101").digest()
 assert original != modified
 ~~~
 
-Đây là một quan sát trên hai đầu vào cụ thể; nó **không chứng minh** mọi cặp đầu vào khác nhau cho digest khác nhau. Một hàm băm đầu ra hữu hạn không thể có tính chất đó trên miền thông điệp vô hạn.
+This is an observation on two specific inputs; it **does not prove** every distinct pair produces distinct digests. No fixed-length hash can have that property over infinite messages.
 
-### 6.3. Hash theo từng đoạn, không cần giữ toàn bộ tệp trong RAM
+### 6.3. Streaming Hash Without Loading an Entire File in RAM
 
 ~~~python
 import hashlib
@@ -302,42 +302,42 @@ streamed = hasher.digest()
 assert one_shot == streamed
 ~~~
 
-Các lời gọi `update` nối **dữ liệu đầu vào theo thứ tự** vào trạng thái băm. Đây không phải thao tác `hash(digest_of_part_1 + digest_of_part_2)`; kết hợp digest riêng lẻ không tương đương tự động với băm của toàn bộ byte nối lại.
+Sequential `update` calls feed **input bytes in order** into the hash state. This is not `hash(digest_of_part_1 + digest_of_part_2)`; combining separate digests does not automatically equal hashing the concatenated bytes.
 
-Với tệp lớn, có thể đọc từng khối byte rồi gọi `update(chunk)`; bộ nhớ dùng để đọc có thể được giới hạn theo kích thước khối. Tổng công việc băm vẫn tỷ lệ với tổng số byte dữ liệu đã xử lý.
+For large files, read chunks and call `update(chunk)`; memory stay bounded by chunk size. Total hashing work still scales with total bytes processed.
 
-## 7. So sánh trực diện hai họ băm
+## 7. Direct Comparison of the Two Hash Families
 
-| Tiêu chí | Hash phục vụ bảng tra cứu | Hash mật mã (ví dụ SHA-256) |
+| Criterion | Lookup Hashing (Hash Tables) | Cryptographic Hashing (e.g., SHA-256) |
 | --- | --- | --- |
-| Mục tiêu chính | Phân phối khóa để tra/chèn/xóa hiệu quả | Tạo digest với tính chất kháng tấn công đã định nghĩa |
-| Đầu vào | Khóa kiểu số, chuỗi, tuple, đối tượng hashable... | Dữ liệu byte, có thể mã hóa từ văn bản |
-| Đầu ra | Hash value dùng cho cơ chế chọn vị trí | Digest có độ dài thuật toán xác định |
-| Collision có thể xảy ra? | **Có**, và bảng phải xử lý | **Có về mặt toán học**, thiết kế để khó tìm cặp va chạm |
-| Cần kiểm tra equality của khóa? | **Có** để phân biệt khóa có hash trùng | Khi dùng digest để suy ra dữ liệu giống nhau, có thể phải so nội dung nếu cần chắc chắn tuyệt đối |
-| Kháng tiền ảnh/va chạm có chủ đích? | Không phải yêu cầu chung cho mọi hash table hash | Là mục tiêu thiết kế quan trọng |
-| Có cần khóa bí mật? | Không nhất thiết; một số hash table dùng hàm có khóa để chống collision DoS | SHA-256 thường **không cần khóa**; HMAC là cấu trúc khác có khóa bí mật |
-| Ổn định qua tiến trình? | Không nên giả định với `hash(str)` của Python | SHA-256 trên cùng byte có kết quả xác định |
-| Hiệu năng | Có thể tối ưu rất mạnh cho khóa nhỏ/cố định | Thường phải đọc toàn bộ dữ liệu; có chi phí an toàn riêng |
-| Dùng như ID lâu dài? | **Không** nên dùng `hash()` của runtime làm ID | Digest ổn định có thể dùng trong thiết kế nhận dạng nội dung, nhưng phải chấp nhận/xử lý rủi ro va chạm |
-| Chứng minh ai tạo thông điệp? | Không | **SHA-256 đơn thuần cũng không**; cần HMAC hoặc chữ ký số |
+| Primary goal | Spread keys to lookup/insert/delete efficiently | Produce a digest with defined attack-resistance properties |
+| Input | Numbers, strings, tuples, hashable objects, etc. | Raw byte sequences (including encoded text) |
+| Output | Hash code used for slot-selection mechanics | Fixed-size algorithm-defined digest |
+| Can collisions happen? | **Yes**, and the table must handle them | **Yes mathematically**, designed to make finding them infeasible |
+| Must check key equality? | **Yes**, to distinguish colliding keys | When inferring identical content from digests, raw byte comparison may still be needed for absolute certainty |
+| Preimage / adversarial collision resistance? | Not a general requirement for every table hash | Core design requirement |
+| Requires a secret key? | Not necessarily; some tables use keyed hashes against collision DoS | SHA-256 is **unkeyed**; HMAC is a separate keyed construction |
+| Stable across processes? | Never assume for Python's `hash(str)` | Deterministic for identical bytes under SHA-256 |
+| Performance | Often heavily optimized for small/fixed keys | Must typically process all input bytes; carries security-round cost |
+| Suitable as a long-term ID? | **No** for runtime `hash()` | Deterministic digests can identify content, provided collision risk is accepted/handled |
+| Proves who created a message? | No | **Plain SHA-256 does not either**; requires HMAC or digital signatures |
 
-Đặc biệt, **hash mật mã không tự tạo ra một hash table**. SHA-256 sinh digest; muốn tra cứu vẫn phải có cấu trúc ánh xạ từ khóa/digest đến giá trị, cơ chế collision, lưu trữ và tra equality thích hợp.
+Notably, **a cryptographic hash does not by itself create a hash table**. SHA-256 produces a digest; to support lookups, you still need a mapping structure from key/digest to value, collision handling, storage, and equality checks.
 
-## 8. Hash table có nên dùng SHA-256 để băm mọi khóa?
+## 8. Should Hash Tables Use SHA-256 for Every Key?
 
-Câu trả lời thông thường: **không tự động cần**. Sử dụng SHA-256 trong một hash table không làm mọi thao tác O(1) tuyệt đối hoặc loại bỏ va chạm.
+The short answer: **usually unnecessary**. Using SHA-256 inside a hash table does not make every operation strictly O(1) nor eliminate collisions.
 
-Giả sử một bảng có 8 bucket và ta chọn vị trí bằng:
+Suppose a table has 8 buckets and picks slots by:
 
 \[
 \mathrm{bucket}(x) =
 \mathrm{int}(\mathrm{SHA256}(x)) \bmod 8.
 \]
 
-Bất kể SHA-256 có 256 bit đầu ra, **chỉ còn 8 khả năng bucket**. Chỉ cần hơn 8 khóa khác nhau, một số khóa chắc chắn rơi chung bucket. Hash table vẫn phải so sánh khóa thực và xử lý collision.
+Even though SHA-256 outputs 256 bits, **only 8 bucket outcomes remain**. With more than 8 distinct keys, some keys must share a bucket. The hash table still must compare real keys and handle collisions.
 
-Ví dụ minh họa cách rút bucket từ digest:
+Example illustrating bucket extraction from a digest:
 
 ~~~python
 import hashlib
@@ -345,7 +345,7 @@ import hashlib
 
 def demo_bucket(data, capacity):
     if capacity <= 0:
-        raise ValueError("capacity phải dương")
+        raise ValueError("capacity must be positive")
 
     digest = hashlib.sha256(data).digest()
     number = int.from_bytes(digest, "big")
@@ -357,21 +357,21 @@ for key in [b"An", b"Binh", b"Chi"]:
     assert 0 <= slot < 8
 ~~~
 
-Đoạn này chỉ mô tả **một cách phân bucket**, không phải hướng dẫn tự xây hash table sản xuất. Các vấn đề cần cân nhắc:
+This merely illustrates **one way to map to a bucket**, not how to build a production hash table. Practical issues to weigh:
 
-- Băm mật mã đầy đủ có thể tốn nhiều CPU hơn một hash được thiết kế tối ưu cho bảng.
-- Nếu khóa dài m byte, SHA-256 phải xử lý m byte, nên chi phí theo m vẫn hiện diện.
-- Bảng có M slot **vẫn có collision**, vì digest cuối cùng bị ánh xạ xuống M vị trí.
-- Không phải mọi input cần mức chống tấn công của SHA-256; tiêu chí lựa chọn nên căn cứ vào mô hình đe dọa.
-- Một số hash table dùng **hàm có khóa (keyed hashing)** để kẻ tấn công khó tạo hàng loạt khóa va chạm, không nhất thiết cần SHA-256 của toàn bộ dữ liệu.
+- Full cryptographic hashing can burn far more CPU than a table-optimized hash.
+- For an m-byte key, SHA-256 must process m bytes, so cost in m remains.
+- A table with M slots **still has collisions**, because the digest compresses down to M slots.
+- Not all inputs face threats requiring SHA-256's strength; pick according to threat model.
+- Some hash tables use **keyed hashing** to thwart crafted collision sets without paying for full SHA-256 on everything.
 
-Việc ghép một thuật toán băm rất mạnh với một bảng được thiết kế kém cũng không tự sửa được lỗi về equality, load factor, resize, bộ nhớ hay xử lý khóa dài.
+Pairing a very strong hash algorithm with a poorly designed table also fails to fix bugs in equality, load factor, resizing, memory, or long-key handling.
 
-## 9. Va chạm của bảng và va chạm mật mã khác nhau thế nào?
+## 9. How Do Table Collisions and Cryptographic Collisions Differ?
 
-### 9.1. Collision trong hash table là vấn đề thiết kế bình thường
+### 9.1. Collisions in a Hash Table Are Normal Design Conditions
 
-Nếu có 100 khóa nhưng chỉ 16 bucket, nhiều khóa **phải** cùng bucket. Bảng được thiết kế để tìm đúng khóa **bất chấp** tình huống ấy.
+With 100 keys in 16 buckets, multiple keys **must** share buckets. The table is engineered to find the right key **despite** that.
 
 ~~~text
 bucket 0:  ("An", 8) -> ("Chi", 7)
@@ -380,57 +380,57 @@ bucket 2:  ...
 ...
 ~~~
 
-Trong chaining, một bucket có thể có nhiều mục; trong open addressing, các khóa có thể được đặt vào các slot khác theo chuỗi dò. Chất lượng phân bố hash ảnh hưởng số lần kiểm tra và thời gian, nhưng collision **không đồng nghĩa dữ liệu bị làm giả**.
+In chaining, one bucket holds multiple items; in open addressing, keys occupy alternate slots along probe paths. Hash spread affects probe counts and speed, yet collisions **do not mean data was forged**.
 
-### 9.2. Collision của digest có ý nghĩa bảo mật
+### 9.2. Digest Collisions Carry Security Implications
 
-Trong một hệ thống tin vào `H(file)` để xác nhận nội dung, nếu kẻ tấn công tìm được **hai tệp khác nhau cùng digest**, họ có thể cố lợi dụng cơ chế so sánh digest. Vì vậy, **kháng va chạm mật mã** là mục tiêu quan trọng với hệ thống có đối thủ chủ động.
+In a system trusting `H(file)` to validate content, if an attacker discovers **two different files sharing a digest**, they may exploit digest checks. Therefore, **cryptographic collision resistance** is critical when facing active adversaries.
 
-Tuy nhiên, để chống thay thế **một tệp cụ thể đã được cố định**, khả năng **kháng tiền ảnh thứ hai** cũng liên quan. Cần phân tích đúng kịch bản: ai chọn tệp ban đầu, ai chọn tệp thay thế, và digest nào được tin cậy.
+However, to prevent replacing **a specific already-fixed file**, **second-preimage resistance** is also relevant. Analyze the exact scenario: who chooses the original file, who chooses the replacement, and which digest is trusted.
 
-### 9.3. Birthday bound và số bit digest
+### 9.3. Birthday Bound and Digest Bit Width
 
-Với một hàm lý tưởng có b bit đầu ra, nếu lấy q thông điệp độc lập tương đối ngẫu nhiên và q còn nhỏ so với số giá trị hash khả dĩ, xác suất ít nhất một collision xấp xỉ:
+For an ideal b-bit output function, given q roughly random independent messages with q small relative to possible hash outputs, the probability of at least one collision is approximately:
 
 \[
 P_{\mathrm{collision}}\approx
 1-\exp\left(-\frac{q(q-1)}{2^{b+1}}\right).
 \]
 
-Mốc xác suất collision trở nên đáng kể có bậc:
+The threshold where collision probability becomes significant scales as:
 
 \[
 q\approx 2^{b/2}.
 \]
 
-Ví dụ ở cấp độ lý tưởng:
+Idealized benchmarks:
 
-- Digest **64 bit**: mốc birthday vào cỡ \(2^{32}\) mẫu, không phải \(2^{64}\).
-- Digest **256 bit**: mốc birthday vào cỡ \(2^{128}\) mẫu; mức công việc khổng lồ trong mô hình tổng quát hiện đại.
-- Việc **cắt ngắn** SHA-256 xuống 64 bit làm mức kháng collision tổng quát của phần digest 64-bit chỉ còn quanh \(2^{32}\) thử, dù thuật toán gốc có 256 bit đầu ra.
+- **64-bit** digest: birthday bound around \(2^{32}\) samples, not \(2^{64}\).
+- **256-bit** digest: birthday bound around \(2^{128}\) samples; astronomical work in standard general models.
+- **Truncating** SHA-256 down to 64 bits drops generic collision resistance of that 64-bit value to around \(2^{32}\) attempts, even though the underlying function outputs 256 bits.
 
-Các con số là **ước lượng lý thuyết** cho phân bố gần đều, không phải cam kết tuyệt đối cho mọi hệ thống và không tính các điểm yếu thuật toán có thể được phát hiện. Không nên chọn độ dài digest chỉ dựa trên việc “tệp chưa nhiều” mà bỏ qua tuổi thọ hệ thống và mô hình đối thủ.
+These figures are **theoretical estimates** for near-uniform distributions, not absolute guarantees for every system, and ignore potential algorithmic weaknesses. Never choose digest size solely because "we don't have many files yet" without considering system lifetime and threat models.
 
-## 10. Hash SHA-256 không phải mã hóa
+## 10. SHA-256 Hashing Is Not Encryption
 
-Hash và encryption khác nhau ở mục tiêu và giao diện:
+Hashing and encryption differ in purpose and interface:
 
-- **Hash:** từ dữ liệu tạo digest; không có thao tác giải mã chuẩn để lấy lại thông điệp gốc từ digest. Nhưng với đầu vào dễ đoán, kẻ tấn công có thể **thử các ứng viên** rồi băm để dò ra thông điệp.
-- **Mã hóa:** biến plaintext thành ciphertext dưới một khóa; người có khóa giải mã thích hợp có thể khôi phục plaintext.
-- **MAC/HMAC:** dùng khóa bí mật để xác thực thông điệp và phát hiện sửa đổi bởi bên không biết khóa.
-- **Chữ ký số:** sử dụng khóa bí mật để ký và khóa công khai để kiểm tra chữ ký.
+- **Hash:** maps data to a digest; there is no standard decryption to invert a digest back to the original message. Yet for predictable inputs, an attacker can **hash candidate guesses** to recover the message.
+- **Encryption:** transforms plaintext into ciphertext under a key; someone holding the proper decryption key can recover the plaintext.
+- **MAC/HMAC:** uses a secret key to authenticate messages and detect modification by parties lacking the key.
+- **Digital signature:** signs with a private key and verifies with a public key.
 
-Một chuỗi hash dài trông “bí hiểm” **không phải bằng chứng rằng nội dung đã được giữ bí mật**. Băm `"123456"` bằng SHA-256 vẫn cho phép kẻ tấn công đoán chuỗi yếu ấy bằng thử từ điển.
+A long, "mysterious-looking" hash string **is not proof that content was kept confidential**. Hashing `"123456"` with SHA-256 still lets an attacker crack that weak input via a dictionary search.
 
-Vì thế, một hệ thống cần **bảo mật nội dung có thể khôi phục** phải sử dụng phương án mã hóa phù hợp, không thay bằng digest. Một hệ thống cần **xác thực người gửi** phải dùng MAC hoặc chữ ký số phù hợp, không chỉ so SHA-256 do người gửi tự cung cấp.
+Hence, systems needing **recoverable confidentiality** must use proper encryption, not digests. Systems needing **sender authentication** must use MACs or digital signatures, not a plain SHA-256 supplied by the sender themselves.
 
-## 11. Kiểm tra toàn vẹn: digest có đáng tin không?
+## 11. Integrity Verification: Is a Digest Trustworthy?
 
-### 11.1. Đối chiếu nội dung với digest đã được tin cậy
+### 11.1. Checking Content Against a Trusted Digest
 
-Giả sử một nhà phát hành công bố digest SHA-256 qua **kênh đáng tin cậy**. Sau khi tải tệp, người nhận có thể băm byte tệp và so với digest chuẩn. Nếu khác nhau, dữ liệu không khớp. Nếu giống nhau, xác suất thay đổi ngẫu nhiên không bị phát hiện có thể rất nhỏ, và khả năng chống giả mạo phụ thuộc vào tính an toàn của thuật toán và độ tin cậy của digest gốc.
+Suppose a publisher posts a SHA-256 digest over a **trusted channel**. After downloading a file, the recipient hashes the file bytes and compares against the reference digest. If they differ, the data does not match. If they match, the chance of undetected accidental corruption is tiny, and tampering resistance depends on algorithm strength and trustworthiness of the reference digest.
 
-Minh họa bằng byte trong bộ nhớ:
+In-memory bytes demonstration:
 
 ~~~python
 import hashlib
@@ -445,31 +445,31 @@ actual_digest = hashlib.sha256(downloaded).digest()
 assert hmac.compare_digest(actual_digest, trusted_digest)
 ~~~
 
-`hmac.compare_digest` giúp so sánh byte theo cách giảm rò rỉ thời gian trong những điều kiện thích hợp. Nó **không khiến một digest không đáng tin trở thành đáng tin**; nguồn của `trusted_digest` mới là yếu tố then chốt.
+`hmac.compare_digest` compares byte sequences in a way that reduces timing side-channel leaks under suitable conditions. It **does not make an untrusted digest trustworthy**; the provenance of `trusted_digest` is what matters.
 
-### 11.2. Khi người gửi kiểm soát cả dữ liệu và digest
+### 11.2. When an Attacker Controls Both the Data and the Digest
 
-Nếu một kẻ tấn công thay được cả tệp lẫn dòng `sha256=...` đặt cạnh tệp, họ chỉ cần:
+If an attacker can alter both a file and the `sha256=...` line sitting next to it, they simply:
 
-1. Thay tệp bằng nội dung giả.
-2. Tính SHA-256 của nội dung giả.
-3. Thay digest đi kèm bằng giá trị mới.
+1. Replace the file with forged content.
+2. Compute SHA-256 of the forged content.
+3. Replace the accompanying digest with the new value.
 
-Bên nhận kiểm tra sẽ thấy digest khớp, nhưng **không có bằng chứng về nguồn gốc**. Băm mật mã đơn thuần giải quyết **đối chiếu tính nhất quán với một digest tham chiếu tin cậy**, không tự giải quyết **xác thực**.
+The recipient sees a matching digest, yet has **no proof of origin**. Plain cryptographic hashing solves **consistency checks against a trusted reference digest**, not **authentication**.
 
-Một checksum hoặc CRC cũng có thể phát hiện lỗi truyền ngẫu nhiên, nhưng thường không chống được việc kẻ tấn công cố ý thay dữ liệu rồi tính lại mã kiểm tra.
+A checksum or CRC can similarly catch random transmission errors, yet cannot stop an attacker who intentionally modifies data and recomputes the check value.
 
-## 12. HMAC: khi cần kiểm tra tính toàn vẹn có khóa bí mật
+## 12. HMAC: Integrity Checking with a Secret Key
 
-**HMAC (Hash-based Message Authentication Code)** kết hợp một hàm băm mật mã với một **khóa bí mật chung**. Bên gửi và bên nhận biết cùng khóa, còn người không có khóa không dễ tạo tag hợp lệ cho một thông điệp tùy ý.
+**HMAC (Hash-based Message Authentication Code)** combines a cryptographic hash with a **shared secret key**. Sender and receiver share the key, whereas anyone without the key cannot easily forge a valid tag for an arbitrary message.
 
-### 12.1. Ví dụ Python
+### 12.1. Python Example
 
 ~~~python
 import hashlib
 import hmac
 
-# Chỉ là khóa demo trong bài học; ứng dụng thật phải quản lý secret an toàn.
+# Demo key for instruction only; production apps must manage secrets securely.
 demo_secret = b"demo-secret-do-not-use-in-production"
 message = b"amount=100&currency=VND"
 
@@ -486,33 +486,33 @@ assert verify(message, tag)
 assert not verify(b"amount=900&currency=VND", tag)
 ~~~
 
-**Điều kiện bảo mật:** khóa bí mật phải đủ mạnh, không bị lộ và được phân phối/quản lý an toàn. Ví dụ cố ý dùng một secret cố định trong bài học **không được sao chép thành secret của ứng dụng sản xuất**.
+**Security requirement:** the secret key must have high entropy, stay secret, and be distributed/managed securely. Hardcoding a demo secret as shown **must never be copied into production**.
 
-### 12.2. Vì sao không dùng H(key + message) một cách tùy tiện?
+### 12.2. Why Not Roll `H(key + message)` Yourself?
 
-Một số cấu trúc hash phổ biến có đặc tính như **length extension** đối với cách sử dụng không đúng. Việc tự thiết kế MAC bằng `SHA256(secret + message)` có thể tạo ra lỗ hổng. HMAC là cấu trúc đã được thiết kế và phân tích để dùng hàm băm bên trong với một khóa bí mật, thay vì tự ghép chuỗi rồi hash.
+Several popular hash constructions exhibit vulnerabilities such as **length-extension attacks** if misused. Inventing a custom MAC like `SHA256(secret + message)` can introduce flaws. HMAC is a standardized construction analyzed specifically for safely combining a hash function with a secret key, instead of ad-hoc concatenation.
 
-Cũng cần mã hóa **các trường của thông điệp** không nhập nhằng. Ví dụ, nếu ký nhiều trường bằng cách nối `field1 + field2` không có ranh giới, hai bộ trường khác nhau có thể thành cùng một chuỗi byte **trước khi băm**, dù hàm SHA-256 không bị phá.
+Message **fields** must also be serialized unambiguously. For example, authenticating multiple fields by joining `field1 + field2` without delimiters lets two distinct field pairs form identical byte strings **before hashing**, even without breaking SHA-256.
 
-### 12.3. HMAC không giống chữ ký số
+### 12.3. HMAC Differs from Digital Signatures
 
-HMAC sử dụng **khóa chung**. Bất kỳ bên nào giữ khóa đều có khả năng tạo tag hợp lệ. Vì thế, HMAC phù hợp cho hai dịch vụ có secret chung hoặc một hệ thống tự xác thực dữ liệu, nhưng **không cho phép bên thứ ba xác minh công khai mà không có khả năng tạo tag**.
+HMAC relies on a **shared symmetric key**. Any party holding the key can forge valid tags. Thus HMAC suits two services sharing a secret or a system authenticating its own tokens, yet **does not let a third party verify publicly without gaining the ability to forge tags**.
 
-**Chữ ký số** dùng một khóa bí mật để ký và khóa công khai tương ứng để kiểm tra. Trong hệ thống phân phối phần mềm, tài liệu công khai hoặc giao thức nhiều bên, chữ ký số có thể phù hợp hơn HMAC khi cần người kiểm tra không nắm khóa ký.
+**Digital signatures** use a private signing key and a public verification key. For software distribution, public documents, or multi-party protocols where verifiers must not hold the signing key, digital signatures fit where HMAC cannot.
 
-## 13. Mật khẩu: vì sao SHA-256 đơn thuần chưa đủ?
+## 13. Passwords: Why Plain SHA-256 Is Not Enough
 
-Lưu `SHA256(password)` thay cho mật khẩu rõ **không phải thiết kế mật khẩu hiện đại phù hợp**. Các mật khẩu do con người chọn thường có **entropy thấp** và dễ đoán. Một hàm băm chung như SHA-256 được thiết kế rất nhanh; kẻ tấn công có cơ sở dữ liệu digest bị lộ có thể thử nhiều ứng viên mật khẩu với tốc độ cao.
+Storing `SHA256(password)` instead of plaintext passwords **is not an appropriate modern password storage design**. Human-chosen passwords typically have **low entropy** and are easy to guess. A general-purpose hash like SHA-256 is built to be very fast; an attacker holding a leaked digest database can test massive numbers of password guesses rapidly.
 
-Cách tiếp cận phù hợp hơn là **password hashing / password-based key derivation** với:
+The proper approach is **password hashing / password-based key derivation** featuring:
 
-- **Salt ngẫu nhiên, riêng cho mỗi mật khẩu:** hạn chế tác dụng của bảng băm dựng sẵn và giảm khả năng nhận ra những người dùng có cùng mật khẩu.
-- **Thuật toán chuyên dụng** như **Argon2id**, **scrypt** hoặc **bcrypt** theo yêu cầu hệ thống, cùng bộ tham số được đánh giá và cập nhật.
-- **Chi phí tính toán/bộ nhớ có chủ đích:** làm thử mật khẩu hàng loạt khó khăn hơn.
-- **Lưu metadata** gồm thuật toán, tham số, salt và giá trị xác minh để kiểm tra/di trú về sau.
-- **Giới hạn thử đăng nhập và bảo vệ cơ sở dữ liệu**, không chỉ dựa vào hàm dẫn xuất khóa.
+- **Unique per-password random salt:** defeats precomputed lookup tables and hides whether two users share the same password.
+- **Dedicated algorithms** such as **Argon2id**, **scrypt**, or **bcrypt** per system requirements, with properly tuned and updated parameters.
+- **Deliberate compute/memory cost:** makes bulk password guessing expensive.
+- **Stored metadata** recording algorithm, parameters, salt, and derived hash for future verification and migration.
+- **Login rate limiting and database protection**, not relying solely on key derivation.
 
-### 13.1. Ví dụ minh họa scrypt bằng thư viện chuẩn Python
+### 13.1. Illustrative `scrypt` Example in Python's Standard Library
 
 ~~~python
 import hashlib
@@ -522,8 +522,8 @@ import secrets
 password = b"correct-horse-battery-staple"
 salt = secrets.token_bytes(16)
 
-# Các tham số chỉ để minh họa API; triển khai thật cần
-# cân đối thời gian/bộ nhớ, chính sách hệ thống và định dạng lưu.
+# Parameters are for API illustration only; production use must
+# tune time/memory cost, system policy, and storage encoding.
 derived = hashlib.scrypt(
     password,
     salt=salt,
@@ -546,97 +546,97 @@ candidate_derived = hashlib.scrypt(
 assert hmac.compare_digest(derived, candidate_derived)
 ~~~
 
-**Không lưu `password` rõ** trong ứng dụng. Cần lưu **salt, thuật toán, tham số và derived value**, sử dụng thư viện có cách mã hóa/versioning phù hợp. Ở ví dụ, mật khẩu được viết trực tiếp chỉ để minh họa phép tính, không phải mẫu quản lý thông tin nhạy cảm trong sản xuất.
+**Never store plaintext `password`** in an application. Store the **salt, algorithm, parameters, and derived value** using a library with standard encoding and versioning. The literal password in the snippet exists solely to demonstrate the API, not how to handle secrets in production.
 
-Argon2id thường được khuyến nghị trong các thiết kế mật khẩu mới khi môi trường có thư viện duy trì tốt và cấu hình phù hợp. Không có một bộ tham số cố định lý tưởng cho mọi máy hoặc mọi mức rủi ro; ứng dụng cần đánh giá chi phí, tài nguyên, giới hạn tấn công và khả năng nâng cấp.
+Argon2id is commonly recommended for new password designs when a well-maintained library and proper configuration are available. No single fixed parameter set suits every machine or threat profile; applications must benchmark cost, resources, attacker budgets, and upgrade paths.
 
-### 13.2. Salt khác khóa bí mật
+### 13.2. Salt Differs from a Secret Key
 
-**Salt không cần bí mật**; chức năng chính là tạo khác biệt giữa các lần băm cùng mật khẩu và chống tiền tính toán dùng chung. **Pepper** (nếu dùng) là một giá trị bí mật bổ sung được quản lý riêng; nó **không thay thế salt** hoặc thuật toán password hashing phù hợp.
+**A salt does not need to be secret**; its job is ensuring identical passwords yield distinct hashes and blocking shared precomputation. A **pepper** (if used) is an optional extra secret managed separately; it **never replaces a per-password salt** or a proper password-hashing algorithm.
 
-Một hash mật mã nhanh **không biến mật khẩu yếu thành mạnh**. Bảo vệ mật khẩu cần cả thuật toán, salt, tham số, chính sách xác thực, giới hạn tốc độ và quản lý dữ liệu bí mật.
+A fast cryptographic hash **does not turn a weak password into a strong one**. Password security requires the right algorithm, unique salt, tuned work factors, authentication policies, rate limits, and secret management.
 
-## 14. Khóa ngẫu nhiên trong hash table và tấn công gây va chạm
+## 14. Randomized Keys in Hash Tables and Collision Attacks
 
-Có một vùng giao thoa thú vị: **hash phục vụ tra cứu vẫn có thể cần tính chất chống tấn công** khi khóa là dữ liệu không đáng tin từ bên ngoài.
+There is an interesting intersection: **lookup hashing can still need attack-resistant properties** when keys come from untrusted external inputs.
 
-Nếu server nhận hàng nghìn trường form hoặc key JSON do người dùng gửi, một kẻ tấn công biết chính xác hàm hash yếu có thể chọn nhiều khóa cùng bucket, khiến hash table phải kiểm tra rất nhiều ứng viên. Điều đó gây **hash-flooding/collision denial of service (DoS)**.
+If a server parses thousands of user-supplied form fields or JSON keys, an attacker who knows a weak deterministic hash can send many keys mapping to the same bucket, forcing the hash table to scan huge candidate lists. This causes **hash-flooding / collision denial of service (DoS)**.
 
-Các runtime có thể áp dụng:
+Runtimes commonly mitigate this via:
 
-- **Randomized hashing / hash seeding:** giá trị hash của một số kiểu khóa thay đổi giữa các tiến trình, khiến đối thủ khó dự đoán trước các nhóm va chạm.
-- **Keyed hashing:** dùng khóa bí mật nội bộ của tiến trình cho thuật toán băm thiết kế phù hợp.
-- **Giới hạn kích thước và số lượng khóa**, hệ số tải được kiểm soát, giới hạn thời gian và tài nguyên.
-- **Cơ chế dự phòng/biến thể cấu trúc** khi các bucket quá bất thường.
+- **Randomized hashing / hash seeding:** hash values of certain key types change across processes, making precomputed colliding sets unpredictable.
+- **Keyed hashing:** using a process-internal secret key with an algorithm designed for short-key hash tables.
+- **Input size/count caps**, bounded load factors, timeouts, and resource limits.
+- **Fallback structures/variants** when buckets grow anomalously long.
 
-Trong một số runtime, các hàm như **SipHash** được dùng như **hàm băm có khóa** với đặc tính chống dự đoán va chạm phù hợp cho hash table. Điều đó **không có nghĩa** giá trị `hash(s)` sinh ra nên được dùng làm **chữ ký, HMAC hoặc mã xác thực**. Giao diện, số bit đầu ra, khóa, mô hình đe dọa và bảo đảm API khác nhau.
+In some runtimes, functions like **SipHash** serve as **keyed hash functions** resistant to collision prediction for hash tables. That **does not mean** `hash(s)` outputs should be treated as **signatures, HMACs, or authentication tags**. Their interfaces, bit widths, keys, threat models, and API contracts differ.
 
-Trong Python, hash của chuỗi/byte ở những bản triển khai thông dụng có **randomization giữa tiến trình**; không nên dùng `hash("message")` làm bằng chứng toàn vẹn hoặc định danh bền vững.
+In common Python runtimes, string/byte hashing uses **cross-process randomization**; never use `hash("message")` as integrity proof or a durable identifier.
 
-## 15. Hiệu năng: cả hai họ hash đều phải đọc dữ liệu
+## 15. Performance: Both Hash Families Must Read the Data
 
-### 15.1. Đầu ra cố định không biến thời gian thành O(1)
+### 15.1. Fixed Output Size Does Not Make Time O(1)
 
-Một digest SHA-256 luôn dài 32 byte dù dữ liệu là 1 KB hay 1 GB. Nhưng để digest phản ánh toàn bộ dữ liệu đầu vào, thuật toán phải xử lý **các khối byte** của thông điệp:
+A SHA-256 digest is always 32 bytes whether the input is 1 KB or 1 GB. Yet for the digest to depend on the entire message, the algorithm must process **every byte block**:
 
 \[
 T_{\mathrm{SHA256}}(m)=O(m)
 \]
 
-với m là số byte thông điệp, trong mô hình tính theo kích thước đầu vào và giả định số phép xử lý mỗi khối cố định.
+where m is message byte length, in a model counting input size with constant work per block.
 
-Một hash cho chuỗi trong bảng cũng có thể tốn O(m) nếu chưa có hash cache, ngay cả khi giá trị trả ra chỉ là một số nguyên máy. Kết quả có kích thước cố định **khác** với chi phí đọc nội dung.
+A table hash for a string can also take O(m) if uncached, even though it returns one machine integer. Fixed output width is **not** the same as constant input-reading cost.
 
-### 15.2. Chi phí tra hash table phụ thuộc N và khóa
+### 15.2. Hash Table Lookup Cost Depends on Both N and Key Length
 
-Gọi:
+Let:
 
-- N: số mục đang lưu trong bảng.
-- m: độ dài khóa đang băm.
-- P: số ứng viên cần kiểm tra vì dò/collision.
-- `C_eq`: chi phí so sánh một khóa ứng viên.
+- N: number of stored entries.
+- m: length of key being hashed.
+- P: number of candidates checked due to probing/collisions.
+- `C_eq`: cost of comparing one candidate key.
 
-Một mô hình đơn giản:
+A simple cost model:
 
 \[
 T_{\text{lookup}}=O(m + P\cdot C_{eq}).
 \]
 
-Nếu hash đã được cache theo đối tượng hoặc khóa cố định nhỏ, phần O(m) có thể giảm trong một số triển khai; nếu P tăng nhiều do collision, phần so sánh có thể chi phối. Nếu equality so sánh chuỗi dài gần giống nhau, `C_eq` cũng có thể phụ thuộc m.
+If hashes are cached on objects or keys are small fixed words, the O(m) term can shrink in some designs; if P grows large under collisions, comparisons dominate. When equality compares long strings with matching prefixes, `C_eq` can also scale with m.
 
-**Không đồng nhất** một trong các phát biểu:
+**Never conflate** these distinct statements:
 
-- O(1) **kỳ vọng của số lượt dò** trong hash table phân bố tốt.
-- O(1) **khấu hao của chèn** qua các lần resize.
-- O(m) **tính hash trên m byte chưa xử lý**.
-- O(N) **trường hợp xấu nhất khi va chạm/tra nhiều khóa**.
+- Expected O(1) **probe count** in a well-distributed hash table.
+- Amortized O(1) **insertion** across geometric resizes.
+- O(m) **hashing m unprocessed bytes**.
+- O(N) **worst-case under heavy collisions/scans**.
 
-### 15.3. Hash mật mã không miễn phí tính toán
+### 15.3. Cryptographic Hashing Is Not Free
 
-Hash mật mã có các vòng biến đổi và các tính chất bảo mật mà hash đơn giản không cần; mức dùng CPU thực tế phụ thuộc thuật toán, kích thước dữ liệu, thư viện và phần cứng. Không nên dùng **tên thuật toán** để suy ra con số tốc độ cố định.
+Cryptographic hashes run multiple mixing rounds for security properties that simple lookup hashes do not need; real CPU usage depends on algorithm, data size, library optimizations, and hardware acceleration. Never deduce exact speeds solely from **algorithm names**.
 
-Có trường hợp SHA-256 được tối ưu phần cứng rất tốt, còn một hàm hash tự viết bằng Python chậm dù đơn giản về lý thuyết. Do đó, nếu hiệu năng là yếu tố quyết định, hãy dùng API chuẩn và **đo trên loại dữ liệu, runtime, phần cứng và tải thực tế**.
+In some environments, hardware-accelerated SHA-256 runs fast while a hand-written Python hash runs slowly despite looking mathematically simple. Whenever performance matters, use standard libraries and **measure on realistic key types, runtimes, hardware, and workloads**.
 
-### 15.4. Giữ dữ liệu trong RAM hay xử lý luồng?
+### 15.4. Holding Data in RAM vs. Streaming
 
-Một hasher mật mã có thể nhận dữ liệu theo từng phần bằng `update`, dùng trạng thái nội bộ kích thước giới hạn, không nhất thiết tải toàn bộ tệp vào RAM. Nhưng nếu ứng dụng còn cần **lưu trữ, truyền hoặc tra cứu byte gốc**, digest **không thay thế được nội dung**: mất tệp gốc rồi chỉ còn digest thì không thể khôi phục tệp.
+A cryptographic hasher can process chunks via `update` with bounded internal state without loading an entire file into RAM. Yet if the app still needs to **store, transmit, or inspect original bytes**, a digest **cannot replace the content**: losing the file while keeping only its digest leaves no way to reconstruct the file.
 
-Tương tự, một map từ `digest -> file_path` chỉ là một **chỉ mục**. Muốn xử lý đúng collision hoặc xác minh dữ liệu khi yêu cầu chắc chắn, chương trình có thể cần so byte gốc hoặc dùng chính sách kiểm chứng độc lập.
+Similarly, a map from `digest -> file_path` is merely an **index**. To handle theoretical collisions or guarantee absolute exactness, programs may still compare raw bytes or apply independent verification policies.
 
-## 16. Biểu diễn dữ liệu chuẩn trước khi hash
+## 16. Canonical Data Representation Before Hashing
 
-Dù dùng hash cho tra cứu hay cho kiểm tra nội dung, các bên phải thống nhất **chính xác byte/khóa nào được băm**.
+Whether hashing for lookup or content verification, all parties must agree on **the exact bytes/keys being hashed**.
 
-### 16.1. Unicode và encoding
+### 16.1. Unicode and Encoding
 
-Một ký tự nhìn giống nhau có thể có cách biểu diễn Unicode khác nhau:
+Visually identical characters can have different Unicode representations:
 
 ~~~python
 import hashlib
 import unicodedata
 
-a = "\u00e9"      # Một code point é.
-b = "e\u0301"     # e + dấu kết hợp.
+a = "\u00e9"      # Single code point é.
+b = "e\u0301"     # e + combining accent.
 
 assert a != b
 assert hashlib.sha256(a.encode("utf-8")).digest() != (
@@ -652,20 +652,20 @@ assert hashlib.sha256(normalized_a.encode("utf-8")).digest() == (
 )
 ~~~
 
-Đây là kết quả với hai thông điệp cụ thể và một quy tắc chuẩn hóa cụ thể. Không phải mọi hệ thống đều nên tự động NFC: nếu phải kiểm tra **byte chính xác của tệp**, việc chuẩn hóa thay đổi nội dung và làm digest khác. Cần xác định rõ yêu cầu là **so byte nguyên gốc** hay **so văn bản sau chuẩn hóa**.
+This reflects two specific inputs under a specific normalization rule. Not every system should blindly apply NFC: when verifying **exact file bytes**, normalizing alters the bytes and changes the digest. Decide explicitly whether requirements call for **raw byte equality** or **normalized text equality**.
 
-### 16.2. Khóa tổ hợp và ranh giới trường
+### 16.2. Composite Keys and Field Boundaries
 
-Khi tạo khóa từ hai trường, phép nối chuỗi không kèm ranh giới dễ nhập nhằng:
+When building keys from two fields, concatenating strings without boundaries introduces ambiguity:
 
 ~~~python
 assert "ab" + "c" == "a" + "bc"
 assert ("ab", "c") != ("a", "bc")
 ~~~
 
-Nếu ta dùng SHA-256 của hai chuỗi đã ghép sai để định danh cặp, cả hai sẽ có **chính xác cùng byte đầu vào**, nên sẽ có cùng digest mà **không cần tìm collision mật mã**. Đây là lỗi **serialization**, không phải điểm yếu của SHA-256.
+Computing SHA-256 over wrongly concatenated strings produces **identical input bytes** for both pairs, yielding identical digests **without needing a cryptographic collision**. That is a **serialization bug**, not a weakness in SHA-256.
 
-Một cách minh họa mã hóa độ dài từng trường để tránh nhập nhằng:
+Length-prefixed field encoding avoids ambiguity:
 
 ~~~python
 def encode_pair(left, right):
@@ -683,19 +683,19 @@ def encode_pair(left, right):
 assert encode_pair("ab", "c") != encode_pair("a", "bc")
 ~~~
 
-Đoạn mã giả định độ dài mỗi trường nằm trong phạm vi 8 byte không dấu, tức nhỏ hơn \(2^{64}\); trong thực tế cần kiểm tra giới hạn, định dạng version, kiểu trường và mọi quy tắc liên quan trước khi dùng để trao đổi dữ liệu.
+This snippet assumes each field's byte length fits in an 8-byte unsigned integer (less than \(2^{64}\)); real protocols must also validate bounds, version tags, field types, and format rules before exchanging data.
 
-### 16.3. JSON, thứ tự khóa và tính chuẩn tắc
+### 16.3. JSON, Key Order, and Canonical Serialization
 
-Hai object có cùng dữ liệu logic có thể được serialize thành các dãy byte khác nhau nếu khác **thứ tự trường**, khoảng trắng, định dạng số hoặc quy tắc Unicode. Tính SHA-256 trên byte đầu ra sẽ cho digest khác khi byte khác.
+Two objects representing the same logical data can serialize to different byte streams if **field order**, whitespace, number formatting, or Unicode escaping differ. Taking SHA-256 of serialized bytes yields different digests whenever bytes differ.
 
-Muốn hash dữ liệu có cấu trúc theo ý nghĩa logic, có thể cần **canonical serialization** được đặc tả đầy đủ. Ví dụ `json.dumps(..., sort_keys=True)` giúp nhất quán một số yếu tố trong Python, nhưng **không tự là chuẩn canonical JSON tổng quát** đáp ứng mọi ngôn ngữ, kiểu số và quy tắc ký số. Hệ thống ký/xác thực dữ liệu đa nền tảng cần dùng quy ước serialization được cả hai phía tuân thủ.
+To hash structured logical data consistently, you need a fully specified **canonical serialization**. For example, `json.dumps(..., sort_keys=True)` stabilizes certain aspects in Python, yet **is not a universal canonical JSON standard** across languages, numeric formats, and signing rules. Cross-platform signing/verification requires an agreed canonical serialization format on both sides.
 
-## 17. Tình huống áp dụng và lựa chọn công cụ
+## 17. Scenarios and Choosing the Right Tool
 
-### 17.1. Tra điểm học viên theo mã
+### 17.1. Looking Up Student Scores by ID
 
-Yêu cầu: tìm nhanh điểm của học viên theo ID.
+Requirement: look up a student's score quickly by ID.
 
 ~~~python
 scores = {"HV-001": 8, "HV-002": 9}
@@ -703,11 +703,11 @@ scores = {"HV-001": 8, "HV-002": 9}
 assert scores["HV-002"] == 9
 ~~~
 
-**Chọn:** hash map/dictionary với hash phục vụ tra cứu, giữ nguyên khóa để equality hoạt động. Không cần SHA-256 thủ công của mọi ID chỉ để gọi `dict.get`; `dict` đã tự quản lý hash và collision.
+**Choice:** a hash map/dictionary with lookup hashing, keeping original keys for equality checks. There is no need to compute SHA-256 on every ID just to call `dict.get`; `dict` handles hashing and collisions internally.
 
-### 17.2. Tìm ID đã xuất hiện
+### 17.2. Tracking Visited IDs
 
-Yêu cầu: trong một thuật toán duyệt đồ thị, đánh dấu đỉnh đã gặp.
+Requirement: during graph traversal, mark visited vertices.
 
 ~~~python
 visited = set()
@@ -717,177 +717,177 @@ assert ("A", 2) in visited
 assert ("A", 3) not in visited
 ~~~
 
-**Chọn:** hash set của các khóa hashable. Hash giúp tra membership; tuple chứa dữ liệu nhỏ và bất biến là đại diện phù hợp. Cấu trúc BFS/DFS vẫn cần queue/stack riêng để kiểm soát thứ tự khám phá.
+**Choice:** a hash set of hashable keys. Hashing speeds up membership checks; small immutable tuples work well. BFS/DFS still requires its own queue/stack to control exploration order.
 
-### 17.3. Kiểm tra tệp sau khi tải
+### 17.3. Verifying a Downloaded File
 
-Yêu cầu: kiểm tra byte tệp có khớp digest chuẩn được cung cấp qua kênh tin cậy.
+Requirement: confirm downloaded file bytes match an official digest published on a trusted channel.
 
-**Chọn:** SHA-256 hoặc thuật toán được hệ thống quy định, đọc byte tệp theo luồng và so với digest chuẩn. Nếu digest nằm cạnh một tệp có thể bị kẻ tấn công sửa đồng thời, cần một kênh tin cậy hoặc chữ ký xác thực digest/manifest.
+**Choice:** SHA-256 or a system-specified cryptographic hash, streamed over file bytes and compared against the trusted digest. If the digest lives alongside a file an attacker could also modify, use a trusted channel or signed manifest/digest.
 
-### 17.4. Xác thực một thông điệp giữa hai dịch vụ
+### 17.4. Authenticating Messages Between Two Services
 
-Yêu cầu: máy nhận xác minh thông điệp do bên biết khóa chung gửi, không bị bên ngoài sửa.
+Requirement: receiver verifies a message originated from a partner sharing a secret key and was not altered in transit.
 
-**Chọn:** HMAC với khóa bí mật đủ mạnh, encoding thông điệp nhất quán, kiểm tra tag bằng so sánh an toàn và thiết kế chống phát lại nếu có yêu cầu (timestamp, nonce, sequence number). HMAC **không tự chống replay**; một thông điệp hợp lệ cũ có thể được gửi lại nếu giao thức không kiểm soát thời gian và số lần sử dụng.
+**Choice:** HMAC with a strong secret key, unambiguous message encoding, constant-time tag comparison, and replay protection if required (timestamps, nonces, sequence numbers). HMAC **does not prevent replay on its own**; a valid old message can be re-sent unless the protocol enforces freshness/usage checks.
 
-### 17.5. Phát hành bản cập nhật phần mềm công khai
+### 17.5. Publishing Public Software Updates
 
-Yêu cầu: nhiều người có thể xác minh gói cập nhật từ nhà phát hành mà không giữ khóa bí mật của nhà phát hành.
+Requirement: anyone can verify an update package came from the publisher without holding the publisher's signing secret.
 
-**Chọn:** cơ chế **chữ ký số** trên manifest/nội dung được canonicalize phù hợp; SHA-256 có thể là thành phần của cơ chế băm trước khi ký. Chỉ công bố SHA-256 của gói mà không bảo vệ nguồn gốc digest **không thay thế chữ ký số**.
+**Choice:** **digital signatures** over a canonically serialized manifest/payload; SHA-256 can serve as the internal hash before signing. Publishing an unauthenticated SHA-256 digest **does not replace digital signatures**.
 
-### 17.6. Lưu mật khẩu
+### 17.6. Storing Passwords
 
-Yêu cầu: kiểm tra thông tin đăng nhập mà không lưu plaintext.
+Requirement: verify user credentials without storing plaintext passwords.
 
-**Chọn:** password hashing chuyên dụng có salt ngẫu nhiên và tham số phù hợp; không tự lưu `hash(password)` hoặc `SHA256(password)` như thiết kế duy nhất.
+**Choice:** dedicated password hashing with per-password random salts and tuned work factors; never store `hash(password)` or plain `SHA256(password)` as the sole design.
 
-## 18. Các nhầm lẫn thường gặp
+## 18. Common Confusions
 
-**Nhầm 1 — “Hash của dictionary là hash mật mã.”** Hash table cần phân bố và hiệu năng; không thể tự suy ra kháng tiền ảnh/va chạm mật mã.
+**Confusion 1 — "A dictionary's hash is a cryptographic hash."** Hash tables prioritize distribution and speed; do not assume preimage or cryptographic collision resistance.
 
-**Nhầm 2 — “SHA-256 không bao giờ va chạm.”** Đầu ra hữu hạn nên collision tồn tại về mặt toán học; SHA-256 được thiết kế để việc tìm collision khó trong mô hình phù hợp.
+**Confusion 2 — "SHA-256 never collides."** Its finite output guarantees collisions exist mathematically; SHA-256 is built to make finding collisions computationally infeasible under standard models.
 
-**Nhầm 3 — “Hai chuỗi cùng hash là một khóa.”** Sai. Hash table phải phân biệt bằng equality; va chạm hash không đồng nghĩa bằng nhau.
+**Confusion 3 — "Two strings with the same hash are the same key."** False. Hash tables must verify key equality; matching hashes do not prove equal keys.
 
-**Nhầm 4 — “SHA-256 có đầu ra 256 bit nên việc băm dữ liệu rất lớn là O(1).”** Muốn xử lý m byte vẫn cần công việc theo m, thường O(m).
+**Confusion 4 — "SHA-256 outputs 256 bits, so hashing huge files is O(1)."** Processing m bytes requires work scaling with m, typically O(m).
 
-**Nhầm 5 — “Hash table tra cứu luôn O(1), kể cả khóa chuỗi dài và dữ liệu đối kháng.”** O(1) kỳ vọng thường dựa trên hash/eq rẻ và phân bố tốt; cần cộng chi phí tính hash và các lần dò/so sánh.
+**Confusion 5 — "Hash table lookups are always O(1), even for long strings and adversarial keys."** Expected O(1) relies on cheap hash/equality and good spread; always include key-hashing cost and probing/comparisons.
 
-**Nhầm 6 — “Cứ dùng SHA-256 để chọn bucket là hết collision.”** Dù digest dài 256 bit, ánh xạ vào số bucket hữu hạn vẫn tạo collision. Bảng vẫn cần chiến lược xử lý.
+**Confusion 6 — "Using SHA-256 to pick buckets eliminates collisions."** Even a 256-bit digest reduced modulo finite buckets still collides. Tables still need collision resolution.
 
-**Nhầm 7 — “Digest chính là chữ ký số hoặc bằng chứng người gửi.”** Không. Digest không có khóa bí mật; ai cũng có thể băm nội dung họ chọn.
+**Confusion 7 — "A digest is a digital signature or proof of sender."** No. Digests use no secret key; anyone can hash any data they choose.
 
-**Nhầm 8 — “HMAC chỉ là SHA256(secret + message).”** HMAC có cấu trúc chuẩn hóa; ghép chuỗi tùy tiện có thể tạo lỗ hổng, bao gồm một số biến thể length extension.
+**Confusion 8 — "HMAC is just `SHA256(secret + message)`."** HMAC has a specific standardized construction; naive concatenation can expose vulnerabilities such as length-extension attacks.
 
-**Nhầm 9 — “Lưu SHA-256 của mật khẩu là đủ.”** Hàm băm nhanh không phù hợp với mật khẩu ít entropy; cần password hashing/KDF chuyên dụng và salt.
+**Confusion 9 — "Storing SHA-256 of passwords is good enough."** Fast general hashes fail against low-entropy passwords; use dedicated password-hashing/KDF algorithms with salts.
 
-**Nhầm 10 — “hash() của Python là ID bền vững cho file hoặc record.”** Hash của một số kiểu được randomize giữa tiến trình và không có hợp đồng định danh lâu dài.
+**Confusion 10 — "Python's `hash()` is a stable ID for files or records."** Runtime hashes for some types randomize across processes and make no long-term stability promise.
 
-**Nhầm 11 — “Hash là encryption.”** Hash không có giải mã tiêu chuẩn, nhưng thông điệp yếu vẫn có thể bị đoán bằng thử ứng viên; hash không bảo mật nội dung.
+**Confusion 11 — "Hashing is encryption."** Hashes have no standard decryption, yet guessable messages can still be found by trial hashing; hashing does not keep low-entropy content confidential.
 
-**Nhầm 12 — “CRC/checksum chống được người sửa dữ liệu có chủ đích.”** Checksum thích hợp phát hiện lỗi ngẫu nhiên; người sửa dữ liệu có thể tính lại checksum.
+**Confusion 12 — "CRC/checksums stop deliberate tampering."** Checksums catch accidental errors; an attacker modifying data can recompute the checksum.
 
-**Nhầm 13 — “So digest giống nhau là chứng minh hai tệp giống nhau tuyệt đối.”** Khi cần bảo đảm đúng tuyệt đối hoặc phải xử lý collision, vẫn có thể cần so byte gốc; digest cung cấp một dấu nhận dạng có rủi ro collision theo mô hình.
+**Confusion 13 — "Matching digests prove two files are 100% identical."** Where absolute guarantees or collision handling are required, byte-level comparison may still be needed; a digest provides a content identifier carrying collision risk per its security model.
 
-**Nhầm 14 — “Hash của cặp dữ liệu không cần serialize rõ ràng vì SHA-256 sẽ phân biệt.”** Hai bộ trường khác nhau có thể tạo cùng byte đầu vào nếu ghép sai; đây là lỗi serialization xảy ra trước hàm hash.
+**Confusion 14 — "Composite data needs no careful serialization before SHA-256."** Distinct field pairs can yield identical bytes under bad concatenation; serialization errors happen before hashing even begins.
 
-**Nhầm 15 — “HMAC tự chống phát lại thông điệp.”** HMAC xác thực tag cho thông điệp; muốn chống replay cần thiết kế thêm nonce/timestamp/sequence và trạng thái kiểm tra.
+**Confusion 15 — "HMAC automatically stops replay attacks."** HMAC verifies a tag on a message; preventing replays requires nonces/timestamps/sequences and freshness state tracking.
 
-**Nhầm 16 — “Randomized hash table và cryptographic hash hoàn toàn không liên quan.”** Một số bảng dùng keyed hash để chống collision DoS; nhưng mục đích và giao diện vẫn khác HMAC hay chữ ký số.
+**Confusion 16 — "Randomized hash tables and cryptographic hashes are totally unrelated."** Some tables use keyed hashes to mitigate collision DoS, yet their purpose and interface remain distinct from HMACs or signatures.
 
-## 19. Bài tập vận dụng và lời giải
+## 19. Practice Exercises and Solutions
 
-### Bài 1. Đúng loại hash
+### Exercise 1. Choosing the Right Hash
 
-Hệ thống cần lưu `course_id -> title` và tra cứu thường xuyên theo `course_id`. Chọn hash table thông thường hay SHA-256 của mỗi title làm khóa?
+A system stores `course_id -> title` and queries frequently by `course_id`. Should you use a standard hash table or hash each title with SHA-256 as the key?
 
-**Đáp án:** dùng hash map trực tiếp theo `course_id`. Hash table đã xử lý việc băm ID và collision. SHA-256 của title không giúp tra cứu theo course_id và còn có thể không ổn định khi title thay đổi.
+**Answer:** use a hash map keyed directly by `course_id`. The hash table manages ID hashing and collisions. SHA-256 of the title does not support lookups by `course_id` and breaks if titles change.
 
-### Bài 2. Hai chuỗi có cùng toy hash
+### Exercise 2. Two Strings with the Same Toy Hash
 
-Cho `h(s)=sum(ord(c) for c in s) % 8`. Vì sao `h("ab")==h("ba")` không có nghĩa hai khóa ấy là một?
+Given `h(s) = sum(ord(c) for c in s) % 8`, why does `h("ab") == h("ba")` not make the two keys identical?
 
-**Đáp án:** tổng mã ký tự giống nhau nên hash trùng, nhưng chuỗi khác thứ tự ký tự nên `"ab"!="ba"`. Hash table đúng phải lưu và so equality của khóa.
+**Answer:** character code sums match so their hashes collide, yet character order differs so `"ab" != "ba"`. A valid hash table stores and compares actual keys.
 
-### Bài 3. Một tệp, một digest
+### Exercise 3. One File, One Digest
 
-Nếu một tệp có digest SHA-256 256 bit, có thể khẳng định không tồn tại tệp khác cùng digest không?
+If a file has a 256-bit SHA-256 digest, can we state no other file shares that digest?
 
-**Đáp án:** không. Có vô số đầu vào byte nhưng chỉ \(2^{256}\) digest. Tính kháng collision nói rằng tìm cặp khác nhau cùng digest **khó về tính toán**, không phải bất khả về toán học.
+**Answer:** no. There are infinitely many byte inputs and only \(2^{256}\) digests. Collision resistance means finding distinct inputs with matching digests is **computationally infeasible**, not mathematically impossible.
 
-### Bài 4. Preimage và collision
+### Exercise 4. Preimage vs. Collision
 
-Cho trước digest y của một thông điệp bí mật, cần tìm x bất kỳ thỏa H(x)=y. Đây là tấn công gì? Nếu không cho trước y mà chỉ muốn tìm hai thông điệp khác nhau cùng digest thì sao?
+Given digest y of a secret message, an attacker wants any x with H(x) = y. What attack is this? What if no y is given and the attacker merely wants any two distinct messages with the same digest?
 
-**Đáp án:** trường hợp đầu là **preimage attack**. Trường hợp sau là **collision attack**. Hai bài toán có mức công việc tổng quát khác nhau đối với hàm băm lý tưởng.
+**Answer:** the first is a **preimage attack**. The second is a **collision attack**. They have different generic work bounds for ideal hash functions.
 
-### Bài 5. O(m) nằm ở đâu?
+### Exercise 5. Where Is the O(m)?
 
-Bảng có N=30 mục, mỗi truy vấn tạo một khóa chuỗi dài m=500.000 byte rồi tra. Vì sao kết luận “tra chắc chắn O(1)” chưa đầy đủ?
+A table holds N = 30 entries; every query constructs a fresh string key of length m = 500,000 bytes and looks it up. Why is "lookup is definitely O(1)" incomplete?
 
-**Đáp án:** cần tính hoặc lấy hash khóa trước khi dò. Nếu chuỗi mới phải băm từ đầu, riêng công việc đọc m byte có thể O(m), dù dò bảng là O(1) kỳ vọng khi phân bố tốt.
+**Answer:** the key must be hashed before probing. Hashing m fresh bytes takes O(m) work by itself, even though table probing is expected O(1) under good spread.
 
-### Bài 6. SHA-256 modulo capacity
+### Exercise 6. SHA-256 Modulo Capacity
 
-Một bảng có 16 bucket và dùng `int(SHA256(key)) % 16`. Nếu có 100 khóa khác nhau, có thể tất cả rơi vào bucket riêng không? SHA-256 có xóa được va chạm ở mức bucket không?
+A table has 16 buckets and uses `int(SHA256(key)) % 16`. With 100 distinct keys, can all land in separate buckets? Does SHA-256 eliminate bucket collisions?
 
-**Đáp án:** không. Chỉ có 16 bucket cho 100 khóa, nên chắc chắn có khóa chung bucket. Digest 256 bit khi đưa về modulo 16 vẫn chỉ có 16 kết quả bucket.
+**Answer:** no. With 16 buckets and 100 keys, collisions are guaranteed. Mapping a 256-bit digest modulo 16 still yields only 16 bucket outcomes.
 
-### Bài 7. Digest có tin cậy?
+### Exercise 7. Trusting a Digest
 
-Người dùng tải `file.zip` và `sha256.txt` từ cùng một nguồn bị kẻ tấn công kiểm soát. Hash tệp khớp `sha256.txt` có chứng minh tệp do nhà phát hành thật cung cấp không?
+A user downloads `file.zip` and `sha256.txt` from the same attacker-controlled mirror. Does matching `sha256.txt` prove the file came from the real publisher?
 
-**Đáp án:** không. Kẻ tấn công có thể thay cả tệp và digest. Cần digest tham chiếu qua kênh tin cậy hoặc cơ chế chữ ký số/xác thực tương đương.
+**Answer:** no. The attacker can swap both file and digest. A trusted reference channel or digital signature/equivalent authentication is needed.
 
-### Bài 8. HMAC hay chữ ký số?
+### Exercise 8. HMAC or Digital Signature?
 
-Hai dịch vụ nội bộ chia sẻ khóa bí mật và cần xác minh dữ liệu giữa chúng. Một kho phần mềm công khai lại cần bất kỳ người dùng nào cũng xác minh gói phát hành mà không giữ khóa bí mật ký. Chọn gì?
+Two internal services share a secret key to verify messages between them. Meanwhile, a public software repository wants any user to verify releases without holding any signing secret. What should each use?
 
-**Đáp án:** với hai dịch vụ giữ cùng secret, dùng **HMAC** nếu giao thức phù hợp. Với phát hành cần xác minh công khai, dùng **chữ ký số**.
+**Answer:** for two services sharing a secret, **HMAC** fits when protocols align. For public verification of releases, use **digital signatures**.
 
-### Bài 9. Mật khẩu và salt
+### Exercise 9. Passwords and Salt
 
-Vì sao `SHA256(password)` không phải cách lưu mật khẩu phù hợp, dù SHA-256 kháng tiền ảnh trên các thông điệp ngẫu nhiên khó đoán?
+Why is `SHA256(password)` unsuitable for storing passwords, even though SHA-256 is preimage-resistant on unpredictable random messages?
 
-**Đáp án:** mật khẩu do con người chọn thường có miền tìm kiếm nhỏ; SHA-256 nhanh nên kẻ tấn công thử từ điển được nhiều. Dùng password KDF như Argon2id hoặc scrypt, salt ngẫu nhiên riêng và tham số chi phí phù hợp.
+**Answer:** human passwords occupy a small searchable space; SHA-256 is fast, letting attackers brute-force dictionaries rapidly. Use a password KDF like Argon2id or scrypt with unique random salts and appropriate cost factors.
 
-### Bài 10. Mốc birthday
+### Exercise 10. Birthday Bound
 
-Với một digest lý tưởng có b=64 bit, tìm một cặp va chạm bất kỳ bằng thử ngẫu nhiên thường cần khoảng bao nhiêu mẫu ở cấp độ lớn?
+For an ideal b = 64-bit digest, roughly how many random samples are needed in order of magnitude to expect a colliding pair?
 
-**Đáp án:** khoảng \(2^{64/2}=2^{32}\) mẫu (mốc bậc lớn cho xác suất đáng kể), không phải \(2^{64}\). Đây là **collision** giữa bất kỳ hai thông điệp; **preimage** là bài toán khác.
+**Answer:** roughly \(2^{64/2}=2^{32}\) samples (order of magnitude for substantial probability), not \(2^{64}\). That is a **collision** between any two messages; **preimage** is a separate problem.
 
-### Bài 11. Hash nội bộ làm ID xuyên tiến trình
+### Exercise 11. Internal Hash as a Cross-Process ID
 
-Một chương trình ghi `hash("DS-101")` vào database để chương trình ngày mai dùng lại. Vì sao thiết kế này thiếu bảo đảm?
+A program saves `hash("DS-101")` into a database for tomorrow's run. Why does this design lack guarantees?
 
-**Đáp án:** hash của chuỗi Python có thể thay đổi giữa tiến trình vì randomization và không có đặc tả ID bền vững. Dùng ID nghiệp vụ hoặc digest ổn định trên biểu diễn byte chuẩn nếu bài toán thực sự cần content-derived identifier.
+**Answer:** Python string hashes randomize across processes and have no durable ID contract. Use business IDs or a deterministic digest over canonical byte serialization if a content-derived ID is genuinely needed.
 
-### Bài 12. Serialization nhập nhằng
+### Exercise 12. Ambiguous Serialization
 
-Hai bản ghi có trường `("ab","c")` và `("a","bc")`. Nếu tính SHA-256 của `left+right`, hai digest có thể thế nào và lỗi nằm ở đâu?
+Two records have fields `("ab", "c")` and `("a", "bc")`. If we compute SHA-256 of `left + right`, what happens to their digests and where is the bug?
 
-**Đáp án:** cả hai cho cùng chuỗi byte `"abc"` trước khi hash nên digest **giống nhau chính xác**. Đây là lỗi tạo dữ liệu đầu vào không phân biệt ranh giới, không phải một collision SHA-256 trên hai thông điệp byte khác nhau. Dùng tuple nội bộ hoặc serialization có đánh dấu độ dài/tên trường.
+**Answer:** both yield identical byte string `"abc"` before hashing, so their digests match **exactly**. This is a boundary-less input serialization bug, not a SHA-256 collision on distinct byte inputs. Use structured tuples or length/delimiter-tagged serialization.
 
-### Bài 13. So sánh với CRC
+### Exercise 13. Comparing with CRC
 
-Nếu chỉ muốn phát hiện lỗi bit do truyền qua kênh không có đối thủ chủ động, CRC có thể phù hợp không? Nếu người gửi có thể bị giả mạo thì sao?
+If you only need to detect bit errors across a channel without active attackers, can CRC work? What if a sender could be impersonated?
 
-**Đáp án:** CRC có thể phù hợp cho **phát hiện lỗi ngẫu nhiên** theo thiết kế giao thức, với đặc tả đa thức và độ dài phù hợp. Khi cần chống sửa đổi có chủ đích hoặc xác thực người gửi, cần MAC/chữ ký số hoặc cơ chế xác thực tương đương; CRC không có tính chất ấy.
+**Answer:** CRC suits **accidental error detection** per protocol design with appropriate polynomial and width. Against deliberate tampering or sender forgery, you need a MAC/signature or equivalent authentication; CRC provides none.
 
-### Bài 14. Tấn công phát lại
+### Exercise 14. Replay Attacks
 
-Một thông điệp có HMAC hợp lệ bị kẻ tấn công ghi lại rồi gửi lại nguyên vẹn vào ngày hôm sau. Tag còn đúng không? Làm sao chống replay?
+A message with a valid HMAC is recorded by an attacker and replayed unchanged the next day. Is the tag still valid? How do you prevent replays?
 
-**Đáp án:** tag có thể vẫn hợp lệ vì thông điệp và khóa không đổi. Giao thức phải thêm timestamp/nonce/sequence number và **thực sự kiểm tra** tính mới cùng trạng thái đã sử dụng; bản thân HMAC không tự chống phát lại.
+**Answer:** the tag remains valid because message and key are unchanged. Protocols must embed timestamps/nonces/sequence numbers and **actively validate** freshness and prior usage; HMAC alone does not block replays.
 
-## 20. Quy trình chọn công cụ theo yêu cầu
+## 20. Tool-Selection Workflow
 
-Khi gặp một bài toán chứa từ “hash”, hãy xác định mục tiêu bằng những câu hỏi sau:
+When facing a problem involving the word "hash," clarify the goal with these questions:
 
-1. **Cần tra cứu giá trị theo khóa?** Dùng hash map hoặc hash set; định nghĩa equality/hashable và kiểm soát load factor/độ va chạm.
-2. **Cần so sánh nội dung có trùng không?** Có thể dùng digest mật mã làm bộ lọc hoặc ID nội dung với quy tắc serialization ổn định; nếu yêu cầu tuyệt đối, dùng cơ chế kiểm chứng/so byte khi cần.
-3. **Cần phát hiện lỗi truyền ngẫu nhiên?** Checksum/CRC có thể phù hợp, tùy giao thức và yêu cầu phát hiện.
-4. **Cần đảm bảo dữ liệu không bị sửa bởi người không có khóa?** Dùng MAC/HMAC theo giao thức có khóa bí mật và quản lý khóa.
-5. **Cần xác minh công khai bên phát hành?** Dùng chữ ký số với hệ thống phân phối khóa công khai tin cậy.
-6. **Cần xác minh mật khẩu?** Dùng password hashing/KDF chuyên dụng, salt riêng và tham số chi phí.
-7. **Đầu vào do đối thủ chọn được?** Cần xét giới hạn kích thước/số lượng, hash-flooding, khả năng làm cạn tài nguyên và xác thực nguồn dữ liệu.
-8. **Dữ liệu cần băm là byte nào?** Xác định UTF-8, Unicode normalization, thứ tự trường, serialization, version và ranh giới không nhập nhằng.
-9. **Chi phí được tính theo đại lượng nào?** Phân biệt độ dài byte m với số phần tử bảng N; đo thêm CPU, RAM, mức truy cập đồng thời và I/O.
-10. **Digest có được tin cậy hay không?** Một digest không có nguồn gốc tin cậy không thể tự bảo vệ dữ liệu khỏi thay đổi có chủ đích.
+1. **Looking up values by key?** Use a hash map or hash set; define equality/hashability and manage load factor and collisions.
+2. **Comparing content for equality?** A cryptographic digest works as a filter or content ID under stable serialization; where absolute certainty is required, compare raw bytes if needed.
+3. **Detecting accidental transmission errors?** Checksums/CRCs may fit, per protocol and error-detection requirements.
+4. **Ensuring data was not modified by someone lacking a key?** Use MAC/HMAC under a secret-key protocol with proper key management.
+5. **Publicly verifying an issuer?** Use digital signatures with a trusted public-key distribution mechanism.
+6. **Verifying passwords?** Use dedicated password hashing/KDFs with unique salts and work factors.
+7. **Adversarial inputs possible?** Enforce size/count caps, defend against hash flooding, prevent resource exhaustion, and authenticate sources.
+8. **Which exact bytes are being hashed?** Specify UTF-8, Unicode normalization, field order, serialization, versioning, and unambiguous boundaries.
+9. **What variable governs cost?** Distinguish input byte length m from table entry count N; also measure CPU, RAM, concurrency, and I/O.
+10. **Is the digest trusted?** A digest without a trusted origin cannot protect data from intentional tampering.
 
-Không có một “hash tốt nhất” độc lập với nhu cầu. Cùng một hệ thống có thể dùng **dictionary** để lập chỉ mục theo ID, **SHA-256** để đối chiếu byte gói phát hành, **HMAC** cho API nội bộ và **password KDF** cho xác minh tài khoản. Sự phối hợp đó là đúng vì **mỗi công cụ giải quyết một hợp đồng khác nhau**.
+There is no single "best hash" independent of requirements. One system can use a **dictionary** for ID indexing, **SHA-256** to verify release artifacts, **HMAC** for internal APIs, and a **password KDF** for account login. That combination works precisely because **each tool fulfills a different contract**.
 
-## 21. Tổng kết
+## 21. Conclusion
 
-**Băm phục vụ tra cứu** và **băm mật mã** cùng tạo giá trị ngắn từ dữ liệu, nhưng khác biệt ở **mục tiêu chính và mức bảo đảm**:
+**Lookup hashing** and **cryptographic hashing** both produce compact outputs from data, yet differ in **core goals and guarantees**:
 
-- Hash cho **bảng băm** giúp phân bố khóa và giảm số phép so sánh. Va chạm là tình huống bình thường; bảng cần kiểm tra **equality** để trả dữ liệu đúng. O(1) kỳ vọng chỉ áp dụng trong các giả định phù hợp về phân bố, hệ số tải và chi phí của khóa.
-- **Cryptographic hash** như SHA-256 tạo digest xác định và được thiết kế chống các kiểu tấn công **preimage, second preimage và collision**. Digest đầu ra cố định không bảo đảm độc nhất tuyệt đối và không làm chi phí băm m byte thành O(1).
-- **SHA-256 đơn thuần** không mã hóa, không tự xác thực người gửi và không thay thế **HMAC, chữ ký số hoặc password KDF**.
-- **Hash có khóa cho hash table** có thể giảm rủi ro collision DoS, nhưng vẫn không biến `hash()` của runtime thành MAC, chữ ký số hoặc định danh lưu lâu dài.
-- **Thiết kế đúng phải xét cả biểu diễn dữ liệu**: Unicode/encoding, ranh giới trường, chuỗi byte chuẩn, tính ổn định của khóa và nguồn gốc tin cậy của digest.
+- **Hash-table hashing** distributes keys and minimizes comparisons. Collisions are routine; tables rely on **equality** checks to return right records. Expected O(1) holds only under appropriate assumptions on spread, load factor, and key costs.
+- **Cryptographic hashing** such as SHA-256 produces deterministic digests designed against **preimage, second-preimage, and collision** attacks. Fixed-width outputs never guarantee mathematical uniqueness and never make hashing m bytes O(1).
+- **Plain SHA-256** does not encrypt, does not authenticate senders, and does not replace **HMAC, digital signatures, or password KDFs**.
+- **Keyed hashing for hash tables** reduces collision-DoS risk, yet never turns runtime `hash()` into a MAC, digital signature, or durable identifier.
+- **Sound designs also govern data representation**: Unicode/encoding, field boundaries, canonical byte streams, key immutability, and trusted digest provenance.
 
-Trước khi chọn một thuật toán băm, hãy hỏi **đang tối ưu thao tác tra cứu hay đang chứng minh tính toàn vẹn/xác thực**, **dữ liệu có thể bị đối thủ thay đổi không**, **có khóa bí mật không**, **đơn vị đo thời gian là số khóa hay số byte**, và **có cần kết quả ổn định giữa nhiều hệ thống không**. Trả lời đúng những câu hỏi này quan trọng hơn việc chỉ nhìn vào tên một hàm băm.
+Before choosing a hash algorithm, ask **whether you are optimizing lookup or proving integrity/authenticity**, **whether adversaries can alter inputs**, **whether a secret key exists**, **whether time scales by entry count or byte length**, and **whether outputs must stay stable across systems**. Answering those questions matters far more than looking at a function's name.

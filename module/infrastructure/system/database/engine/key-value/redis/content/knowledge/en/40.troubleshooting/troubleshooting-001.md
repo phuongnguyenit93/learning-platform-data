@@ -1,83 +1,83 @@
-# Không kết nối được, xác thực lỗi và chứng thư không hợp lệ
+# Connection Failures, Authentication Errors, and Invalid Certificates
 
-Một ứng dụng Java báo `Unable to connect to Redis` chưa cho biết Redis đã nhận được yêu cầu hay chưa. Tên miền có thể không phân giải được, cổng TCP có thể bị chặn, TLS có thể từ chối chứng thư, hoặc Redis đã trả về lỗi đăng nhập. Mỗi tình huống cần một phép kiểm tra khác nhau. Đổi mật khẩu khi TCP chưa mở được chỉ làm thêm biến số; tăng timeout khi chứng thư hết hạn chỉ kéo dài thời gian thất bại.
+A Java application reporting `Unable to connect to Redis` does not yet indicate whether Redis has received the request. The domain name may fail to resolve, the TCP port may be blocked, TLS may reject the certificate, or Redis may have returned a login error. Each scenario requires a different check. Changing the password when TCP cannot open only adds another variable; increasing the timeout when a certificate is expired only prolongs the failure.
 
-Bài này xây dựng cách chẩn đoán từ đường đi của kết nối đến danh tính và quyền sử dụng dữ liệu. Phạm vi gồm Redis độc lập, những khác biệt khi dùng Sentinel hoặc Cluster, công cụ dòng lệnh và một ví dụ cấu hình Lettuce trong Java. Các tên miền, tài khoản, đường dẫn chứng thư và ngân sách timeout trong ví dụ đều là dữ liệu minh họa, cần thay theo môi trường thực tế.
+This lesson builds a diagnostic approach starting from the connection path to identity and data access permissions. The scope covers standalone Redis, differences when using Sentinel or Cluster, command-line tools, and a Lettuce configuration example in Java. The domain names, accounts, certificate paths, and timeout budgets in the examples are illustrative data and must be replaced according to the actual environment.
 
-## 1. Mục tiêu và mô hình kết nối
+## 1. Objectives and Connection Model
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định lỗi thuộc DNS, TCP, TLS, AUTH, ACL hay kết nối đến các nút được khám phá sau đó.
-- Dùng bằng chứng để phân biệt “chưa tới Redis”, “đã tới nhưng chưa đăng nhập” và “đăng nhập được nhưng thiếu quyền”.
-- Chẩn đoán lỗi chuỗi chứng thư, tên máy chủ, thời hạn và chứng thư phía client trong JVM.
-- Sửa đúng cấu hình kết nối, sau đó xác minh bằng kết nối mới và thao tác phù hợp với ứng dụng.
+- Identify whether an error belongs to DNS, TCP, TLS, AUTH, ACL, or connections to subsequently discovered nodes.
+- Use evidence to distinguish between "did not reach Redis", "reached Redis but failed to log in", and "logged in but lacks permission".
+- Diagnose certificate chain, hostname, expiration, and client certificate errors in the JVM.
+- Fix the connection configuration properly, then verify with a new connection and an operation appropriate for the application.
 
-Một kết nối Redis dùng TLS thường đi qua các bước sau:
+A Redis connection using TLS typically goes through the following steps:
 
 ~~~mermaid
 flowchart LR
-    A[Cấu hình hiệu lực] --> B[DNS]
-    B --> C[Mở TCP]
-    C --> D[Bắt tay TLS và kiểm tra chứng thư]
-    D --> E[AUTH hoặc HELLO có AUTH]
-    E --> F[Kiểm tra quyền ACL cho lệnh và khóa]
-    F --> G[Thao tác ứng dụng]
-    G --> H[Khám phá hoặc chuyển hướng đến nút khác]
+    A[Effective configuration] --> B[DNS]
+    B --> C[Open TCP]
+    C --> D[TLS handshake and certificate verification]
+    D --> E[AUTH or HELLO with AUTH]
+    E --> F[ACL permission check for command and key]
+    F --> G[Application operation]
+    G --> H[Discovery or redirect to another node]
 ~~~
 
-Nếu triển khai dùng TCP thuần, bỏ bước TLS. Nếu ứng dụng kết nối đến Sentinel để tìm primary, có một đường kết nối đến Sentinel trước đường kết nối đến Redis chứa dữ liệu. Với Cluster, một seed hoạt động chỉ chứng minh một phần đường đi.
+If the deployment uses plain TCP, skip the TLS step. If the application connects to Sentinel to find the primary, there is a connection path to Sentinel before the connection path to the Redis data node. With Cluster, a working seed only proves part of the path.
 
-Mô hình này là thứ tự suy luận, không phải yêu cầu mọi client phải gửi các gói tin giống nhau. Một thư viện có thể gộp đăng nhập và thương lượng giao thức trong `HELLO`, thực hiện lệnh khởi tạo, rồi mới coi kết nối là sẵn sàng.
+This model represents an order of reasoning, not a requirement that every client sends identical packets. A library may combine authentication and protocol negotiation in `HELLO`, execute initialization commands, and only then consider the connection ready.
 
-### Bằng chứng nào chứng minh được điều gì?
+### What Does Each Piece of Evidence Prove?
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| DNS trả về IP | Máy kiểm tra có kết quả phân giải tên | IP là đích đúng, TCP mở hoặc JVM đang dùng cùng kết quả |
-| TCP mở thành công | Một tiến trình hoặc thiết bị đang chấp nhận TCP tại đích | Đó là Redis, TLS hợp lệ hay đăng nhập thành công |
-| TLS xác minh thành công | Kênh TLS được thiết lập theo CA và tên đích đã kiểm tra | Redis chấp nhận username/password hoặc cho phép đọc khóa |
-| Redis trả `WRONGPASS` | Đã có trao đổi giao thức với đầu cuối Redis tương ứng | Mật khẩu chắc chắn là thành phần sai duy nhất |
-| `PING` trả `PONG` với tài khoản ứng dụng | Kết nối đó thực hiện được PING | Được phép GET, HSET, XREADGROUP hay mọi khóa ứng dụng |
-| Một thao tác ứng dụng thành công | Đường đi và quyền cho thao tác đó hoạt động tại thời điểm kiểm tra | Mọi shard, replica hoặc lần reconnect sau đều hoạt động |
+| DNS returns an IP | The test machine obtained a name resolution result | The IP is the right target, TCP is open, or the JVM is using the same result |
+| TCP opens successfully | A process or device is accepting TCP at the target | That it is Redis, TLS is valid, or authentication succeeds |
+| TLS verification succeeds | A TLS channel was established according to the checked CA and target name | Redis accepts the username/password or allows reading the key |
+| Redis returns `WRONGPASS` | Protocol exchange occurred with the corresponding Redis endpoint | The password is definitely the only wrong component |
+| `PING` returns `PONG` with the application account | That connection can execute PING | That GET, HSET, XREADGROUP, or all application keys are allowed |
+| An application operation succeeds | The path and permissions for that operation work at the time of testing | Every shard, replica, or subsequent reconnect will work |
 
-Không dùng kết quả kiểm tra một tầng làm bằng chứng thay thế cho tầng sau.
+Do not use the test result of one layer as substitute evidence for a subsequent layer.
 
-## 2. Thu thập cấu hình hiệu lực trước khi thử sửa
+## 2. Collect the Effective Configuration Before Attempting Fixes
 
-Điểm xuất phát là cấu hình mà tiến trình đang chạy thực sự sử dụng. File cấu hình trong repository có thể khác biến môi trường, secret đã mount, tham số khởi động hoặc cấu hình do nền tảng triển khai cung cấp.
+The starting point is the configuration that the running process actually uses. Configuration files in the repository may differ from environment variables, mounted secrets, startup arguments, or configurations provided by the deployment platform.
 
-Ghi một bản tóm tắt cho sự cố:
+Record a summary for the incident:
 
 ~~~text
-Thời điểm UTC: 2026-11-29T04:20:00Z
-Ứng dụng/instance: checkout-api / instance-03
-Môi trường: staging
+UTC timestamp: 2026-11-29T04:20:00Z
+Application/instance: checkout-api / instance-03
+Environment: staging
 Endpoint: cache.staging.example.internal
 Port: 6379
-Topology: standalone qua endpoint do nền tảng cung cấp
-TLS: bật
-Username ACL: checkout-cache
+Topology: standalone via platform-provided endpoint
+TLS: enabled
+ACL username: checkout-cache
 Secret version: redis-checkout-v12
 CA bundle version: internal-ca-2026-02
-Java/client: phiên bản thực tế của JVM và Lettuce/Jedis
-Lỗi gốc: SSLHandshakeException -> PKIX path building failed
-Phạm vi: chỉ instance-03 sau lần triển khai mới
+Java/client: actual version of JVM and Lettuce/Jedis
+Root error: SSLHandshakeException -> PKIX path building failed
+Scope: only instance-03 after the new deployment
 ~~~
 
-Bản tóm tắt cần phiên bản hoặc mã nhận diện secret, không cần giá trị mật khẩu. Không ghi URI có mật khẩu, nội dung private key hoặc toàn bộ cấu hình vào log. Khi so sánh hai instance, so sánh endpoint, chế độ TLS, username, phiên bản secret và vị trí truststore trước.
+The summary needs the secret version or identifier, not the password value. Do not log URIs containing passwords, private key contents, or full configurations. When comparing two instances, compare the endpoint, TLS mode, username, secret version, and truststore location first.
 
-Đọc chuỗi nguyên nhân của exception thay vì chỉ dòng wrapper. Ví dụ, `RedisConnectionFailureException` ở Spring có thể bọc lỗi của Lettuce; bên dưới nữa là `UnknownHostException`, `ConnectException` hoặc `SSLHandshakeException`. Tên lỗi ở tầng ngoài giúp biết nơi gọi thất bại, còn nguyên nhân sâu hơn thường giúp chọn phép kiểm tra tiếp theo.
+Read the exception cause chain instead of just the wrapper line. For example, `RedisConnectionFailureException` in Spring may wrap a Lettuce error; underneath it may be `UnknownHostException`, `ConnectException`, or `SSLHandshakeException`. The outer layer error name tells you where the call failed, while the deeper cause usually helps choose the next check.
 
-Một lỗi chỉ xuất hiện sau khi rotate secret cần được đối chiếu với thời điểm tạo kết nối mới. Kết nối cũ có thể vẫn hoạt động trong khi kết nối mới thất bại. Ngược lại, lỗi chỉ có ở một phiên bản image ứng dụng gợi ý khác biệt JVM, CA bundle hoặc cấu hình đóng gói.
+An error that appears only after secret rotation must be correlated with the time new connections are created. Old connections may still work while new connections fail. Conversely, an error present on only one application image version suggests a difference in the JVM, CA bundle, or packaging configuration.
 
-## 3. DNS và TCP: kiểm tra từ nơi ứng dụng chạy
+## 3. DNS and TCP: Test from Where the Application Runs
 
-### 3.1. Không dùng máy cá nhân để đại diện cho mọi môi trường
+### 3.1. Do Not Use a Personal Machine to Represent Every Environment
 
-Một laptop trong VPN, một container trong cluster và một máy chủ trong subnet riêng có thể dùng DNS, route và chính sách mạng khác nhau. Ưu tiên thực hiện phép kiểm tra từ instance gặp lỗi hoặc một môi trường chẩn đoán có cùng đường mạng. Nếu chỉ kiểm tra được từ nơi khác, ghi rõ giới hạn đó.
+A laptop on a VPN, a container in a cluster, and a server in a private subnet may use different DNS, routes, and network policies. Prioritize running tests from the failing instance or a diagnostic environment sharing the same network path. If you can only test from elsewhere, clearly record that limitation.
 
-Trên Windows có sẵn các cmdlet phù hợp, ví dụ:
+On Windows, suitable cmdlets are built in, for example:
 
 ~~~powershell
 $redisEndpointHost = 'cache.staging.example.internal'
@@ -87,109 +87,109 @@ Resolve-DnsName -Name $redisEndpointHost
 Test-NetConnection -ComputerName $redisEndpointHost -Port $redisEndpointPort -InformationLevel Detailed
 ~~~
 
-`Resolve-DnsName` thực hiện truy vấn phân giải tên. Kiểm tra IP trả về, loại bản ghi và DNS server đang dùng; một kết quả có IP vẫn cần đối chiếu với endpoint được cấp cho môi trường. Xem [Resolve-DnsName của Microsoft](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname).
+`Resolve-DnsName` performs a name resolution query. Check the returned IP, record type, and DNS server being used; a result with an IP still needs to be cross-checked against the endpoint provisioned for the environment. See [Microsoft's Resolve-DnsName](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname).
 
-Với phép kiểm tra TCP, đọc `RemoteAddress`, `RemotePort`, `SourceAddress` và `TcpTestSucceeded`. Kết quả ICMP thất bại không tự chứng minh TCP thất bại vì ICMP có thể bị chặn riêng. Xem [Test-NetConnection của Microsoft](https://learn.microsoft.com/en-us/powershell/module/nettcpip/test-netconnection).
+For the TCP test, read `RemoteAddress`, `RemotePort`, `SourceAddress`, and `TcpTestSucceeded`. A failed ICMP result does not by itself prove TCP failed because ICMP can be blocked separately. See [Microsoft's Test-NetConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/test-netconnection).
 
-Các lệnh trên là ví dụ cho máy Windows; container Linux cần công cụ tương ứng được tổ chức cho phép. Việc cài công cụ lên laptop không làm thay đổi nơi phép kiểm tra thực sự diễn ra.
+The commands above are examples for Windows machines; Linux containers require corresponding tools approved by the organization. Installing tools on a laptop does not change where the test actually takes place.
 
-### 3.2. Đọc triệu chứng theo phạm vi
+### 3.2. Read Symptoms by Scope
 
-| Triệu chứng thường gặp | Hướng kiểm tra đầu tiên |
+| Common symptom | First check direction |
 | --- | --- |
-| `UnknownHostException` | Tên endpoint, DNS riêng, search domain, resolver của runtime |
-| `Connection refused` | Sai cổng, dịch vụ chưa lắng nghe, đích không còn chạy hoặc có thiết bị chủ động từ chối |
-| Connect timeout | Route, firewall, security group, network policy, endpoint riêng và đường đi từ nguồn cụ thể |
-| Connection reset/EOF ngay sau khi mở | Chế độ TLS không khớp, proxy đóng kết nối, đầu cuối từ chối hoặc server restart |
-| Chỉ IPv6 hoặc chỉ IPv4 thất bại | Bản ghi AAAA/A, khả năng định tuyến tương ứng và lựa chọn địa chỉ của client |
-| Chỉ lỗi sau failover | Địa chỉ mới, bản ghi DNS, topology cache và đường mạng đến primary mới |
+| `UnknownHostException` | Endpoint name, private DNS, search domain, runtime resolver |
+| `Connection refused` | Wrong port, service not listening, target no longer running, or a device actively rejecting |
+| Connect timeout | Route, firewall, security group, network policy, private endpoint, and path from the specific source |
+| Connection reset/EOF right after opening | TLS mode mismatch, proxy closing connection, endpoint rejecting, or server restart |
+| Only IPv6 or only IPv4 fails | AAAA/A records, corresponding routing capability, and client address selection |
+| Errors only after failover | New address, DNS records, topology cache, and network path to the new primary |
 
-Đây là các hướng suy luận, không phải ánh xạ một lỗi sang đúng một nguyên nhân. `Connection refused` cũng có thể do thiết bị mạng trả tín hiệu từ chối; `Connection reset` có thể xuất hiện ở nhiều tầng. Đối chiếu log hai đầu và thời điểm xảy ra trước khi kết luận.
+These are reasoning directions, not a one-to-one mapping of an error to a single cause. `Connection refused` can also be caused by a network device returning a rejection signal; `Connection reset` can occur at multiple layers. Cross-check logs on both ends and the timing before concluding.
 
-Đừng mặc định TLS luôn ở cổng `6380` hay TCP thuần luôn ở `6379`. Cổng phụ thuộc cấu hình triển khai. Lấy hostname, port và yêu cầu TLS từ cấu hình dịch vụ của chính môi trường đang gặp lỗi.
+Do not assume TLS is always on port `6380` or plain TCP is always on `6379`. The port depends on the deployment configuration. Obtain the hostname, port, and TLS requirement from the service configuration of the exact environment experiencing the error.
 
-### 3.3. Các kiểm tra phía server hoặc nền tảng
+### 3.3. Server-Side or Platform Checks
 
-Khi có quyền vận hành, kiểm tra tiến trình, cổng lắng nghe, địa chỉ bind và log khởi động. Đối chiếu chính sách mạng với địa chỉ nguồn thực tế. Với dịch vụ quản lý, dùng endpoint và thông tin kết nối do nhà cung cấp cấp, không suy cổng nội bộ từ cổng public.
+When you have operational permissions, inspect the process, listening port, bind address, and startup logs. Cross-check network policies against the actual source address. For managed services, use the endpoint and connection details provided by the vendor; do not infer internal ports from public ports.
 
-Nếu Redis trả thông báo liên quan `protected mode`, kết nối đã đi tới giao thức Redis. Đó là từ chối theo cấu hình bảo vệ, cần kiểm tra cách dịch vụ được đặt trong mạng, bind và cơ chế xác thực. Redis mô tả protected mode trong [tài liệu bảo mật](https://redis.io/docs/latest/operate/oss_and_stack/management/security/). Cách khắc phục cần phù hợp mô hình triển khai; không coi tắt bảo vệ hoặc mở cổng ra mọi nguồn là bước thử mặc định.
+If Redis returns a message related to `protected mode`, the connection has already reached the Redis protocol. That is a rejection based on protection configuration, requiring you to check how the service is placed on the network, bind settings, and authentication mechanism. Redis describes protected mode in its [security documentation](https://redis.io/docs/latest/operate/oss_and_stack/management/security/). The fix must fit the deployment model; do not treat disabling protection or opening ports to all sources as a default troubleshooting step.
 
-## 4. TLS: tách kênh mã hóa khỏi đăng nhập Redis
+## 4. TLS: Separate the Encrypted Channel from Redis Login
 
-TLS và AUTH giải quyết hai công việc riêng. TLS thiết lập kênh và kiểm tra danh tính theo chứng thư; AUTH xác định người dùng Redis. Một phiên TLS có thể hợp lệ nhưng AUTH thất bại. Một mật khẩu đúng cũng không thể sửa lỗi CA hoặc hostname.
+TLS and AUTH perform two separate tasks. TLS establishes the channel and verifies identity via certificates; AUTH identifies the Redis user. A TLS session can be valid while AUTH fails. A correct password also cannot fix a CA or hostname error.
 
-Trước tiên xác nhận cả hai đầu cùng nói TLS. Client gửi TLS vào cổng TCP thuần có thể gặp lỗi như `wrong version number`, đóng kết nối hoặc dữ liệu không đúng định dạng. Client gửi RESP thuần vào cổng TLS cũng có thể bị đóng kết nối. Chuỗi thông báo cụ thể tùy client, proxy và phiên bản.
+First, confirm that both sides speak TLS. A client sending TLS to a plain TCP port may encounter errors such as `wrong version number`, connection closure, or malformed data. A client sending plain RESP to a TLS port may also have its connection closed. The exact message string depends on the client, proxy, and version.
 
-### 4.1. Kiểm tra TLS bằng công cụ có xác minh
+### 4.1. Test TLS with a Verifying Tool
 
-Nếu môi trường có OpenSSL, có thể kiểm tra handshake riêng:
+If the environment has OpenSSL, you can test the handshake separately:
 
 ~~~powershell
 openssl s_client -connect cache.staging.example.internal:6379 -servername cache.staging.example.internal -CAfile C:\redis-certs\ca-bundle.pem -verify_hostname cache.staging.example.internal -verify_return_error -brief
 ~~~
 
-Trong ví dụ, `-servername` gửi SNI; `-verify_hostname` yêu cầu kiểm tra tên đích; `-CAfile` cung cấp CA tin cậy. `-verify_return_error` làm lỗi xác minh dẫn đến thất bại thay vì chỉ được in ra rồi tiếp tục. Đọc kết quả xác minh, không chỉ dòng báo đã kết nối. `s_client` là công cụ tương tác, có thể cần đóng bằng Ctrl+C sau khi đã xem handshake. Xem [tài liệu openssl-s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/).
+In the example, `-servername` sends SNI; `-verify_hostname` requires checking the target name; `-CAfile` provides the trusted CA. `-verify_return_error` causes verification errors to fail the command instead of merely printing and continuing. Read the verification result, not just the line saying it connected. `s_client` is an interactive tool and may need to be closed with Ctrl+C after viewing the handshake. See the [openssl-s_client documentation](https://docs.openssl.org/3.5/man1/openssl-s_client/).
 
-Handshake thành công trong OpenSSL chỉ chứng minh phép kiểm tra đó với CA, hostname và TLS implementation đó. Nó chưa chứng minh JVM dùng cùng tập CA, cùng cài đặt TLS hay cùng địa chỉ đích.
+A successful handshake in OpenSSL only proves that specific test with that CA, hostname, and TLS implementation. It does not prove the JVM uses the same CA set, the same TLS settings, or the same target address.
 
-Để kiểm tra Redis qua TLS và nhập mật khẩu theo lời nhắc:
+To test Redis over TLS and enter the password via prompt:
 
 ~~~powershell
 redis-cli -h cache.staging.example.internal -p 6379 --tls --cacert C:\redis-certs\ca-bundle.pem --user checkout-cache --askpass PING
 ~~~
 
-Nếu triển khai yêu cầu chứng thư client, bổ sung các tùy chọn theo cấu hình được cấp:
+If the deployment requires client certificates, add the options according to the provisioned configuration:
 
 ~~~powershell
 redis-cli -h cache.staging.example.internal -p 6379 --tls --cacert C:\redis-certs\ca-bundle.pem --cert C:\redis-certs\client.crt --key C:\redis-certs\client.key --user checkout-cache --askpass PING
 ~~~
 
-`redis-cli` mặc định dùng TCP thuần; `--tls` bật TLS, `--cacert` chỉ định CA, còn `--cert` và `--key` phục vụ chứng thư client. `--askpass` yêu cầu nhập mật khẩu có che ký tự. Kiểm tra phiên bản và `--help` của binary đang dùng nếu thiếu tùy chọn. Không suy rằng mọi phiên bản CLI có chính sách xác minh hostname giống JVM. Xem [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/).
+`redis-cli` uses plain TCP by default; `--tls` enables TLS, `--cacert` specifies the CA, and `--cert` and `--key` serve the client certificate. `--askpass` prompts for a masked password input. Check the version and `--help` of the binary in use if options are missing. Do not assume every CLI version has the same hostname verification policy as the JVM. See [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/).
 
-### 4.2. Hiểu đúng các thành phần của chứng thư
+### 4.2. Understand Certificate Components Correctly
 
-| Thành phần | Vai trò khi kết nối |
+| Component | Role during connection |
 | --- | --- |
-| Chứng thư server | Redis hoặc TLS proxy xuất trình để client kiểm tra danh tính phía server |
-| CA tin cậy | Mốc tin cậy mà client dùng để xây dựng và xác minh chuỗi chứng thư |
-| Chứng thư trung gian | Nối chứng thư server đến CA gốc; thiếu chuỗi phù hợp có thể làm một runtime thất bại |
-| SAN của chứng thư | Danh tính DNS/IP được chứng thư bao phủ để đối chiếu với tên đích |
-| Chứng thư và private key của client | Danh tính phía client khi đầu cuối yêu cầu mutual TLS |
+| Server certificate | Presented by Redis or the TLS proxy for the client to verify server identity |
+| Trusted CA | Trust anchor used by the client to build and verify the certificate chain |
+| Intermediate certificates | Connect the server certificate to the root CA; missing an appropriate chain can cause a runtime to fail |
+| Certificate SAN | DNS/IP identities covered by the certificate to match against the target name |
+| Client certificate and private key | Client-side identity when the endpoint requires mutual TLS |
 
-Một file CA không phải là private key của client. Đặt CA vào truststore giúp client quyết định tin server nào; nó không tự cung cấp danh tính client cho mTLS. Tương tự, gửi chứng thư client không thay thế username/password Redis trừ khi sản phẩm triển khai có cơ chế ánh xạ cụ thể được cấu hình.
+A CA file is not a client private key. Placing a CA in a truststore helps the client decide which server to trust; it does not automatically provide a client identity for mTLS. Similarly, sending a client certificate does not replace the Redis username/password unless the deployed product has a specific mapping mechanism configured.
 
-Redis Open Source hỗ trợ TLS từ Redis 6 và khả năng TLS phải có trong bản build. Cấu hình TLS có thể yêu cầu chứng thư client; trong cấu hình TLS gốc của Redis, yêu cầu này được điều khiển bởi `tls-auth-clients`. Hành vi của endpoint quản lý hoặc proxy cần đối chiếu riêng. Xem [TLS của Redis](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/).
+Redis Open Source supports TLS starting from Redis 6, and TLS capability must be included in the build. TLS configuration may require client certificates; in Redis native TLS configuration, this requirement is controlled by `tls-auth-clients`. The behavior of managed endpoints or proxies must be checked separately. See [Redis TLS](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/).
 
-### 4.3. Phân loại lỗi chứng thư
+### 4.3. Classify Certificate Errors
 
-| Lỗi hoặc biểu hiện | Cần xác minh | Hướng sửa đúng nguyên nhân |
+| Error or symptom | What to verify | Root-cause fix direction |
 | --- | --- | --- |
-| `PKIX path building failed` / không xây được chuỗi tin cậy | CA có trong cấu hình hiệu lực của JVM không, server có gửi đủ intermediate không | Cấp đúng CA/bundle hoặc sửa chuỗi phía server |
-| Không khớp hostname/SAN | Ứng dụng dùng DNS nào, chứng thư bao phủ tên nào | Dùng endpoint đúng hoặc cấp lại chứng thư có danh tính đúng |
-| Chứng thư hết hạn | Thời điểm hết hạn của chứng thư server, intermediate và client | Gia hạn, triển khai chuỗi hợp lệ và kiểm tra kết nối mới |
-| Chứng thư chưa có hiệu lực | Thời gian hệ thống và `notBefore` | Sửa đồng hồ hoặc lịch cấp/triển khai chứng thư |
-| `certificate_required` / `bad_certificate` | Đầu cuối có đòi mTLS, client có gửi đúng cert/key/chain không | Cấp đúng danh tính client và CA phía server |
-| Không có protocol/cipher phù hợp | JDK, TLS provider, chính sách thuật toán và cấu hình đầu cuối | Đưa hai đầu về bộ giao thức/thuật toán được hỗ trợ phù hợp |
+| `PKIX path building failed` / unable to build trust chain | Is the CA in the JVM's effective configuration, and is the server sending complete intermediates? | Provide the right CA/bundle or fix the chain on the server side |
+| Hostname/SAN mismatch | What DNS name is the application using, and what names does the certificate cover? | Use the right endpoint or reissue a certificate with the right identity |
+| Certificate expired | Expiration time of server, intermediate, and client certificates | Renew, deploy a valid chain, and test a new connection |
+| Certificate not yet valid | System time and `notBefore` | Fix clock skew or certificate issuance/deployment schedule |
+| `certificate_required` / `bad_certificate` | Does the endpoint require mTLS, and is the client sending the right cert/key/chain? | Provision the right client identity and server-side CA |
+| No matching protocol/cipher | JDK, TLS provider, algorithm policies, and endpoint configuration | Align both sides on a supported protocol/algorithm suite |
 
-Bảng này là bản đồ điều tra. Ví dụ, `bad_certificate` cần đọc thêm TLS alert và log phía server; chỉ một tên alert chưa xác định được chứng thư nào sai.
+This table is an investigation map. For example, `bad_certificate` requires reading additional TLS alerts and server-side logs; a single alert name alone does not identify which certificate is wrong.
 
-Kết nối bằng IP để bỏ qua DNS có thể làm kiểm tra danh tính thất bại vì chứng thư chỉ có DNS SAN. Dùng IP trực tiếp chỉ để kiểm tra TCP không có nghĩa ứng dụng nên đổi sang IP đó. Khi endpoint có SNI hoặc nhiều dịch vụ dùng chung proxy, việc thay hostname còn có thể thay chứng thư được trả về.
+Connecting by IP to bypass DNS can cause identity verification to fail because the certificate only has a DNS SAN. Using an IP directly just to test TCP does not mean the application should switch to that IP. When an endpoint uses SNI or multiple services share a proxy, changing the hostname can also change which certificate is returned.
 
-Tắt kiểm tra chứng thư khiến phép thử mất khả năng kiểm chứng danh tính. Nếu mục tiêu là sửa CA, tên đích hoặc thời hạn, kết quả “chạy được khi bỏ xác minh” chỉ khoanh vùng vấn đề; nó chưa phải cấu hình hoàn tất để triển khai.
+Disabling certificate verification strips the test of its ability to verify identity. If the goal is to fix the CA, target name, or expiration, a "works when verification is skipped" result only narrows down the issue; it is not a complete configuration for deployment.
 
-## 5. JVM kết nối khác CLI ở điểm nào?
+## 5. How Does the JVM Connect Differently from the CLI?
 
-### 5.1. CA của hệ điều hành chưa chắc là CA của Java client
+### 5.1. The OS CA Is Not Necessarily the Java Client's CA
 
-CLI có thể dùng OpenSSL cùng CA bundle riêng, còn Lettuce dùng JDK TLS provider hoặc provider khác theo cấu hình. JVM cũng có thể chạy trong image khác máy đang chẩn đoán. Vì vậy, trình duyệt tin chứng thư hoặc `redis-cli` thành công chưa chứng minh Java có đủ trust material.
+The CLI may use OpenSSL with its own CA bundle, whereas Lettuce uses the JDK TLS provider or another provider depending on configuration. The JVM may also run in a different image than the diagnostic machine. Therefore, the browser trusting the certificate or `redis-cli` succeeding does not prove Java has sufficient trust material.
 
-Khi đọc lỗi Java, xác nhận tiến trình sử dụng JDK nào, truststore/CA nào, file có tồn tại và đọc được trong container không. Nếu cấu hình đường dẫn tương đối, đối chiếu thư mục làm việc của tiến trình. Kiểm tra secret volume và quyền đọc trong đúng runtime thay vì trên máy build.
+When reading Java errors, confirm which JDK, truststore/CA the process uses, and whether the file exists and is readable inside the container. If a relative path is configured, cross-check the process's working directory. Check secret volumes and read permissions in the actual runtime rather than on the build machine.
 
-JSSE cung cấp trust manager, key manager và cơ chế debug. Với JDK TLS provider, có thể bật tạm `-Djavax.net.debug=ssl,handshake` cho một instance chẩn đoán để xem handshake. Giới hạn thời gian bật và nơi lưu log; các mức ghi plaintext/packet hoặc log quá rộng có thể tạo dữ liệu không cần thiết. Xem [JSSE Reference Guide của Oracle](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
+JSSE provides the trust manager, key manager, and debugging mechanisms. With the JDK TLS provider, you can temporarily enable `-Djavax.net.debug=ssl,handshake` on a diagnostic instance to inspect the handshake. Limit the duration enabled and where logs are stored; overly broad levels or those logging plaintext/packets can generate unnecessary data. See [Oracle's JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
 
-### 5.2. Ví dụ Lettuce với CA riêng và thông tin đăng nhập
+### 5.2. Lettuce Example with Custom CA and Credentials
 
-Ví dụ sau tập trung vào việc làm rõ endpoint, TLS, CA và username. Nó dành cho endpoint Redis độc lập; không dùng nguyên xi để thay thế cấu hình Cluster hoặc Sentinel.
+The following example focuses on clarifying the endpoint, TLS, CA, and username. It is intended for a standalone Redis endpoint; do not use it verbatim to replace Cluster or Sentinel configurations.
 
 ~~~java
 import io.lettuce.core.ClientOptions;
@@ -247,167 +247,167 @@ public final class RedisConnectionProbe {
 }
 ~~~
 
-`withSsl(true)` bật TLS; `withAuthentication` gắn username/password vào cấu hình kết nối mới. Dùng builder giúp tránh lỗi ghép URI khi mật khẩu chứa ký tự đặc biệt. API chi tiết cần khớp dependency đang dùng; xem [RedisURI.Builder](https://javadoc.io/static/io.lettuce/lettuce-core/7.6.0.RELEASE/io/lettuce/core/RedisURI.Builder.html).
+`withSsl(true)` enables TLS; `withAuthentication` attaches the username/password to the new connection configuration. Using the builder avoids URI concatenation bugs when the password contains special characters. Exact API details must match the dependency in use; see [RedisURI.Builder](https://javadoc.io/static/io.lettuce/lettuce-core/7.6.0.RELEASE/io/lettuce/core/RedisURI.Builder.html).
 
-`trustManager(File)` trong ví dụ đọc bộ chứng thư X.509 PEM tin cậy. `handshakeTimeout` giới hạn bước TLS. Nếu cần mTLS, cần cấu hình thêm key material của client, ví dụ thông qua `keyManager` hoặc keystore phù hợp; chỉ thêm CA chưa đủ. Xem [SslOptions.Builder](https://javadoc.io/static/io.lettuce/lettuce-core/7.6.0.RELEASE/io/lettuce/core/SslOptions.Builder.html).
+`trustManager(File)` in the example reads the trusted X.509 PEM certificate bundle. `handshakeTimeout` limits the TLS step. If mTLS is required, client key material must also be configured, for example via `keyManager` or an appropriate keystore; adding only the CA is not enough. See [SslOptions.Builder](https://javadoc.io/static/io.lettuce/lettuce-core/7.6.0.RELEASE/io/lettuce/core/SslOptions.Builder.html).
 
-Đoạn chương trình tạo và đóng client theo vòng đời của một phép thử ngắn. Trong dịch vụ lâu dài, quản lý client theo vòng đời ứng dụng, dùng secret provider được nền tảng hỗ trợ và tránh tạo client mới cho mỗi request. Không in `uri`, `password` hoặc toàn bộ environment khi lỗi. Các giá trị timeout ở đây minh họa các tầng riêng, cần điều chỉnh theo ngân sách thực tế.
+The program creates and closes the client according to the lifecycle of a short probe. In a long-running service, manage the client according to the application lifecycle, use a platform-supported secret provider, and avoid creating a new client per request. Do not print `uri`, `password`, or the entire environment on error. The timeout values here illustrate separate layers and must be tuned to the actual budget.
 
-`PING` cũng chịu ACL. Nếu người dùng ứng dụng không được phép chạy PING, chương trình có thể báo `NOPERM` dù đăng nhập đã thành công. Khi đó kiểm tra bằng lệnh đọc mà tài khoản thực sự được cấp quyền trên khóa thăm dò được quy định, hoặc dùng tài khoản chẩn đoán thích hợp. Không mở rộng quyền chỉ để làm một health check tùy tiện thành công.
+`PING` is also subject to ACLs. If the application user is not permitted to run PING, the program may report `NOPERM` even though login succeeded. In that case, test using a read command that the account is actually granted on a designated probe key, or use an appropriate diagnostic account. Do not broaden permissions just to make an arbitrary health check pass.
 
-## 6. AUTH và ACL: đăng nhập được chưa phải được làm mọi việc
+## 6. AUTH and ACL: Logging In Does Not Mean Permission to Do Everything
 
-### 6.1. Hai dạng AUTH và tài khoản default
+### 6.1. Two Forms of AUTH and the Default Account
 
-Redis hỗ trợ cú pháp `AUTH [username] password`. Khi không truyền username, xác thực áp dụng với người dùng `default`. ACL có username/password từ Redis 6. Đây là lý do một ứng dụng chỉ gửi password có thể thất bại sau khi chuyển sang tài khoản ACL riêng dù người vận hành đã sao chép đúng password của tài khoản đó. Xem [AUTH](https://redis.io/docs/latest/commands/auth/).
+Redis supports the syntax `AUTH [username] password`. When username is omitted, authentication applies to the `default` user. ACLs with username/password have existed since Redis 6. This is why an application that only sends a password can fail after switching to a dedicated ACL account even when the operator copied that account's password accurately. See [AUTH](https://redis.io/docs/latest/commands/auth/).
 
-Nên cấu hình thư viện xác thực khi tạo kết nối, thay vì gửi AUTH tùy hứng ở một request nghiệp vụ. Pool và reconnect có thể tạo nhiều kết nối; đăng nhập trên một kết nối không làm các kết nối khác được đăng nhập.
+Configure the library to authenticate when creating connections, rather than sending ad-hoc AUTH commands in a business request. Pools and reconnects can create multiple connections; authenticating on one connection does not authenticate other connections.
 
-### 6.2. Đọc đúng nhóm lỗi
+### 6.2. Read the Error Group Correctly
 
-| Phản hồi | Ý nghĩa để chọn bước tiếp theo |
+| Response | Meaning to choose the next step |
 | --- | --- |
-| `NOAUTH Authentication required` | Kết nối chưa được xác thực theo yêu cầu đầu cuối; kiểm tra client có gửi thông tin đăng nhập trên kết nối này không |
-| `WRONGPASS ...` | AUTH/HELLO không chấp nhận danh tính; kiểm tra username, password, trạng thái user và đúng môi trường |
-| `NOPERM ...` | Người dùng không có quyền cho lệnh, khóa hoặc channel đang dùng; cần đối chiếu ACL với thao tác cụ thể |
-| Lỗi AUTH nói default chưa có password cấu hình | Cấu hình client và đầu cuối không khớp; xác minh có đang tới đúng môi trường và đúng mô hình xác thực không |
+| `NOAUTH Authentication required` | The connection is not authenticated as required by the endpoint; check whether the client sends credentials on this connection |
+| `WRONGPASS ...` | AUTH/HELLO rejected the identity; check username, password, user status, and correct environment |
+| `NOPERM ...` | The user lacks permission for the command, key, or channel being used; cross-check the ACL against the specific operation |
+| AUTH error saying default has no password configured | Client and endpoint configurations mismatch; verify you are hitting the right environment and the right authentication model |
 
-`NOAUTH` và `NOPERM` thuộc những giai đoạn khác nhau; xem [nhóm lỗi kết nối và bảo mật của Redis](https://redis.io/docs/latest/develop/reference/errors/all/redis/). `WRONGPASS` cố ý không phân biệt trong thông báo giữa password sai, user không tồn tại và user bị tắt; xem [WRONGPASS](https://redis.io/docs/latest/develop/reference/errors/common/wrongpass/).
+`NOAUTH` and `NOPERM` belong to different stages; see [Redis connection and security errors](https://redis.io/docs/latest/develop/reference/errors/all/redis/). `WRONGPASS` intentionally does not distinguish in its message between a wrong password, a non-existent user, and a disabled user; see [WRONGPASS](https://redis.io/docs/latest/develop/reference/errors/common/wrongpass/).
 
-Khi nhận WRONGPASS, đối chiếu lần lượt:
+When receiving WRONGPASS, check in order:
 
-1. Host/port có đúng môi trường chứa tài khoản đó không?
-2. Username có được truyền thực sự hay bị bỏ trống để client dùng default?
-3. Secret version trên instance có phải bản đang được chấp nhận?
-4. Giá trị có bị mất ký tự do shell, URI encoding hoặc template triển khai không?
-5. Có vô tình thêm newline khi tạo secret từ file hoặc đọc sai định dạng không?
-6. Người dùng có đang bật và được cấu hình phương thức xác thực phù hợp không?
+1. Do the host/port match the environment containing that account?
+2. Is the username actually passed, or left blank causing the client to use default?
+3. Is the secret version on the instance the one currently accepted?
+4. Was the value truncated or altered by shell escaping, URI encoding, or deployment templates?
+5. Was a newline accidentally added when creating the secret from a file or reading the wrong format?
+6. Is the user enabled and configured with an appropriate authentication method?
 
-Không tự động `trim()` mật khẩu như một cách sửa chung. Dấu cách có thể là một phần hợp lệ của secret; sửa đường cấp phát hoặc cách đọc sai mới giữ được hợp đồng nhất quán.
+Do not automatically `trim()` passwords as a general fix. Spaces can be a valid part of a secret; fixing the provisioning pipeline or faulty reading logic preserves a consistent contract.
 
-### 6.3. Điều tra thiếu quyền bằng thao tác thật
+### 6.3. Investigate Missing Permissions with Real Operations
 
-Giả sử ứng dụng cache dùng key `checkout:order:123`. Một tài khoản có thể được phép GET nhưng không được phép SET, hoặc có quyền cho tiền tố khác. Việc PING thành công không nói gì về hai quyền này.
+Suppose a caching application uses the key `checkout:order:123`. An account may be allowed to GET but not SET, or have permissions for a different prefix. A successful PING says nothing about these two permissions.
 
-Ghi nhận tên lệnh, loại tài nguyên bị từ chối và tiền tố khóa đã che phần dữ liệu nhạy cảm. Người vận hành có quyền phù hợp có thể dùng `ACL LOG 10` để xem các lần từ chối gần đây. Lệnh này phân biệt lý do như auth, command, key và channel; `RESET` xóa lịch sử nên không phải tham số của phép đọc chẩn đoán. Xem [ACL LOG](https://redis.io/docs/latest/commands/acl-log/).
+Record the command name, denied resource type, and key prefix with sensitive data masked. An operator with appropriate permissions can use `ACL LOG 10` to inspect recent denials. This command distinguishes reasons such as auth, command, key, and channel; `RESET` clears history and is therefore not a parameter for a diagnostic read. See [ACL LOG](https://redis.io/docs/latest/commands/acl-log/).
 
-ACL gồm nhiều chiều quyền: trạng thái user, thông tin xác thực, lệnh và mẫu tài nguyên. Việc bật/tắt user hay đổi quy tắc cũng cần tính đến các kết nối đang tồn tại; chẳng hạn `off` ngăn đăng nhập mới nhưng không tự làm mọi kết nối đã đăng nhập biến mất. Xem [ACL của Redis](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/).
+ACLs comprise multiple permission dimensions: user state, credentials, commands, and resource patterns. Enabling/disabling a user or changing rules must also account for existing connections; for example, `off` prevents new logins but does not automatically drop all already-authenticated connections. See [Redis ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/).
 
-Thay đổi nên cấp đúng lệnh và phạm vi khóa mà nghiệp vụ cần. Nếu client cần lệnh khởi tạo bổ sung, xác minh chính xác lệnh bị từ chối và phiên bản client trước khi điều chỉnh. Cấp toàn bộ quyền có thể làm biểu hiện biến mất nhưng không giải thích được quyền nào thực sự cần.
+Changes should grant only the commands and key scopes that the business logic needs. If the client needs additional initialization commands, verify the exact rejected command and client version before adjusting. Granting all permissions may make the symptom disappear without explaining which permissions are actually needed.
 
-## 7. Vì sao seed kết nối được nhưng ứng dụng vẫn thất bại?
+## 7. Why Can the Seed Connect While the Application Still Fails?
 
-### Sentinel: có ít nhất hai cuộc hội thoại
+### Sentinel: At Least Two Conversations Take Place
 
-Một ứng dụng dùng Sentinel cần hỏi Sentinel primary hiện tại là ai, sau đó kết nối Redis primary. Username/password của Sentinel có thể khác Redis dữ liệu; yêu cầu TLS và CA cũng cần đối chiếu riêng cho từng đường kết nối.
+An application using Sentinel needs to ask Sentinel who the current primary is, then connect to the Redis primary. Sentinel's username/password may differ from the data Redis nodes; TLS and CA requirements must also be cross-checked separately for each connection path.
 
-Ví dụ: đăng nhập Sentinel thành công, nó trả về `10.20.3.18:6379`, nhưng container ứng dụng chỉ có route đến endpoint công khai. Lỗi sau đó là đường đi đến Redis dữ liệu, không phải mật khẩu Sentinel. Cần biết exception đang nói về endpoint nào.
+For example: Sentinel login succeeds and returns `10.20.3.18:6379`, but the application container only has a route to a public endpoint. The subsequent failure is the path to the data Redis node, not Sentinel's password. You must know which endpoint the exception is referring to.
 
-Sau failover, xác minh endpoint primary mới từ góc nhìn của client. Không chỉ kiểm tra primary cũ còn đáp ứng TCP. Nếu dùng client được cấu hình cho standalone thay vì Sentinel, việc có danh sách Sentinel trong biến môi trường không tự tạo ra khả năng khám phá topology.
+After failover, verify the new primary endpoint from the client's perspective. Do not merely check whether the old primary still responds to TCP. If using a client configured for standalone instead of Sentinel, having a Sentinel list in environment variables does not automatically provide topology discovery capability.
 
-### Cluster: phải tiếp cận được các nút phục vụ slot
+### Cluster: Nodes Serving Slots Must Be Reachable
 
-Một seed có thể cho phép tải topology, trong khi các node được quảng bá lại có hostname/IP/port mà ứng dụng không tới được. Thao tác trên một khóa thành công rồi khóa khác thất bại là manh mối cần kiểm tra đường đi đến từng shard.
+A seed may allow loading the topology, while the advertised nodes have hostnames/IPs/ports that the application cannot reach. Operations on one key succeeding while another key fails is a clue to check the path to each shard.
 
-`MOVED` thông báo slot thuộc node khác; client Cluster cần xử lý định tuyến phù hợp. Nếu ứng dụng dùng một client standalone vào node Cluster, lỗi giao thức chuyển hướng có thể bị hiểu nhầm là “Redis không kết nối được”. Xem [các lỗi Cluster của Redis](https://redis.io/docs/latest/develop/reference/errors/common/).
+`MOVED` informs that the slot belongs to another node; a Cluster client must handle routing appropriately. If the application uses a standalone client against a Cluster node, redirection protocol errors may be misunderstood as "unable to connect to Redis". See [Redis Cluster errors](https://redis.io/docs/latest/develop/reference/errors/common/).
 
-Với TLS, cả tên các node được khám phá cũng phải phù hợp chứng thư. Chỉ bổ sung seed vào SAN không đủ nếu client sau đó kết nối bằng tên khác. Khi mô hình mạng dùng NAT, proxy hoặc endpoint riêng, cần dùng cấu hình được nền tảng hỗ trợ, không thay ngẫu nhiên địa chỉ quảng bá để chữa riêng một client.
+With TLS, the names of discovered nodes must also match the certificate. Adding only the seed to the SAN is insufficient if the client subsequently connects using a different name. When the network model uses NAT, proxies, or private endpoints, you must use a platform-supported configuration rather than arbitrarily altering advertised addresses to fix a single client.
 
-Lettuce có thể mở kết nối đến từng node theo nhu cầu; vì thế một số lỗi chỉ xuất hiện khi request đầu tiên được định tuyến tới shard đó. Tài liệu [sử dụng Lettuce trong production](https://redis.io/docs/latest/develop/clients/lettuce/produsage/) mô tả việc mở kết nối theo node và các cân nhắc timeout. Thử nghiệm xác nhận cần bao phủ các đường đi mà workload sử dụng, gồm replica nếu ứng dụng đọc từ replica.
+Lettuce may open connections to each node on demand; therefore, some errors only surface when the first request is routed to that shard. The [Lettuce production usage documentation](https://redis.io/docs/latest/develop/clients/lettuce/produsage/) describes per-node connection opening and timeout considerations. Verification tests must cover the paths used by the workload, including replicas if the application reads from replicas.
 
-## 8. Timeout, retry và pool có thể che nguyên nhân
+## 8. Timeouts, Retries, and Pools Can Mask the Root Cause
 
-Không gom mọi timeout thành “Redis chậm”. Ít nhất cần tách các khoảng chờ sau:
+Do not lump every timeout together as "Redis is slow". At a minimum, separate the following waits:
 
-| Khoảng chờ | Câu hỏi chẩn đoán |
+| Wait segment | Diagnostic question |
 | --- | --- |
-| Chờ mượn kết nối từ pool | Pool đã cạn vì tải, kết nối không được trả hay tạo kết nối mới thất bại? |
-| DNS/connect | Chưa mở được socket hay đang thử nhiều địa chỉ? |
-| TLS handshake | Server chưa hoàn tất handshake hay client đang chờ quá giới hạn? |
-| Khởi tạo/AUTH/topology | Kết nối có bị từ chối ở một lệnh chuẩn bị không? |
-| Chờ phản hồi lệnh | Lệnh đã gửi chưa, client event loop có bị nghẽn, server có nhận không? |
+| Waiting to borrow a connection from pool | Is the pool exhausted by load, are connections not returned, or is creating new connections failing? |
+| DNS/connect | Unable to open socket or trying multiple addresses? |
+| TLS handshake | Has the server not completed the handshake or is the client waiting past the limit? |
+| Init/AUTH/topology | Is the connection being rejected at a preparation command? |
+| Waiting for command response | Was the command sent, is the client event loop blocked, and did the server receive it? |
 
-Ví dụ, pool báo không lấy được resource có thể là hậu quả của hàng loạt lần tạo kết nối mới bị lỗi chứng thư. Chỉ tăng số lượng connection sẽ tạo thêm handshake thất bại. Cần đọc nguyên nhân tạo connection và số connection đang hoạt động trước khi điều chỉnh pool.
+For example, a pool reporting inability to acquire a resource may be the consequence of a wave of failed new connection attempts due to certificate errors. Simply increasing the connection count will generate more failed handshakes. Inspect the connection creation cause and active connection count before tuning the pool.
 
-Lập ngân sách theo deadline của request. Các timeout ở nhiều tầng và retry nối tiếp có thể cộng lại vượt xa thời gian người dùng chờ được. Retry liên tục với password sai hoặc chứng thư hết hạn không tạo cơ hội thành công; nó làm tăng tải và lượng log.
+Budget according to the request deadline. Multi-layer timeouts and consecutive retries can add up far beyond what the user can wait for. Retrying repeatedly with a wrong password or expired certificate creates no chance of success; it increases load and log volume.
 
-Sau khi một lệnh ghi đã được gửi, timeout không tự chứng minh lệnh chưa chạy. Ví dụ, gửi lại `INCR` có thể tăng thêm lần nữa nếu phản hồi trước bị mất. Chẩn đoán kết nối nên ưu tiên phép đọc hoặc thao tác thăm dò được thiết kế rõ. Khi thực sự cần retry lệnh nghiệp vụ, dùng hợp đồng lũy đẳng phù hợp và tách khỏi việc sửa kết nối.
+Once a write command has been sent, a timeout does not prove the command did not run. For instance, resending `INCR` can increment again if the previous response was lost. Connection diagnostics should prioritize read operations or clearly designed probe operations. When business commands genuinely need retries, use an appropriate idempotency contract and separate that from connection fixes.
 
-Khi rotate credentials, xác minh cả kết nối cũ và kết nối mới. Tùy cơ chế credentials provider và thư viện, cần refresh hoặc thay thế tài nguyên theo vòng đời hỗ trợ. Không coi một PONG trên connection sống từ trước rotation là bằng chứng secret mới đúng.
+When rotating credentials, verify both old and new connections. Depending on the credentials provider mechanism and library, resources must be refreshed or replaced according to the supported lifecycle. Do not treat a PONG on a connection alive from before rotation as proof that the new secret works.
 
-## 9. Quy trình xử lý sự cố có thể lặp lại
+## 9. A Repeatable Troubleshooting Workflow
 
-Quy trình sau giúp mỗi bước thêm một bằng chứng, thay vì thay nhiều cấu hình cùng lúc.
+The following workflow ensures each step adds a piece of evidence, rather than changing multiple settings at once.
 
-1. **Chốt phạm vi.** Lỗi tất cả instance hay một instance, liên tục hay sau idle, bắt đầu sau deploy, rotation hoặc failover nào? Ghi thời điểm và endpoint trong lỗi.
-2. **Lấy cấu hình hiệu lực.** Đối chiếu topology, host, port, TLS, username, secret version và CA version trong runtime gặp lỗi.
-3. **Đọc lỗi gốc.** Chọn tầng đầu tiên thất bại dựa trên exception cause và phản hồi server nếu có.
-4. **Kiểm tra DNS rồi TCP.** Làm từ cùng đường mạng với ứng dụng; ghi địa chỉ đích đã thử.
-5. **Kiểm tra TLS nếu được yêu cầu.** Xác minh chain, hostname và thời hạn; kiểm tra chứng thư client nếu dùng mTLS.
-6. **Kiểm tra AUTH.** Dùng đúng username và secret hiện hành trên kết nối mới, không đưa mật khẩu vào log hoặc URI chia sẻ.
-7. **Kiểm tra quyền cho thao tác thật.** Đọc lỗi NOPERM và bằng chứng ACL tương ứng thay vì dựa hoàn toàn vào PING.
-8. **Kiểm tra đường đi tiếp theo.** Với Sentinel/Cluster, xác minh node được khám phá, redirect, CA và danh tính trên các node cần dùng.
-9. **Sửa một nguyên nhân đã có bằng chứng.** Ví dụ thay CA bundle thiếu trong image, sửa username bị bỏ sót hoặc mở đúng luồng mạng được thiết kế.
-10. **Xác nhận bằng kết nối mới.** Kiểm tra thao tác cần thiết và quan sát một khoảng thời gian đủ bao phủ reconnect hoặc đường đi đã từng lỗi.
+1. **Lock down the scope.** Does it affect all instances or one instance, continuously or after idle, starting after which deploy, rotation, or failover? Record the timestamp and endpoint in the error.
+2. **Collect the effective configuration.** Cross-check topology, host, port, TLS, username, secret version, and CA version in the failing runtime.
+3. **Read the root error.** Pick the first failing layer based on the exception cause and server response if any.
+4. **Check DNS then TCP.** Perform this from the same network path as the application; record the attempted target addresses.
+5. **Check TLS if required.** Verify chain, hostname, and expiration; check client certificates if using mTLS.
+6. **Check AUTH.** Use the right username and current secret on a new connection without putting passwords in logs or shared URIs.
+7. **Check permissions for real operations.** Read `NOPERM` errors and corresponding ACL evidence rather than relying solely on PING.
+8. **Check downstream paths.** With Sentinel/Cluster, verify discovered nodes, redirects, CAs, and identities on the required nodes.
+9. **Fix one evidence-backed cause.** For example, replace a missing CA bundle in the image, fix a missing username, or open the designed network flow.
+10. **Verify with a new connection.** Test the required operation and observe for a period sufficient to cover reconnects or the previously failing path.
 
-Tiêu chí kết thúc không chỉ là hết exception ở một lần thử. Cần có giải thích nối được triệu chứng với nguyên nhân, thay đổi cụ thể và phép kiểm tra xác nhận. Nếu chưa kiểm tra được failover hoặc một shard, ghi phần phạm vi còn chưa được xác minh.
+Completion criteria are not merely the absence of exceptions in a single attempt. There must be an explanation linking symptom to cause, a specific change, and a verification check. If failover or a shard has not yet been tested, record the unverified scope.
 
-Một bản ghi kết quả ngắn có thể như sau:
+A short result record might look like this:
 
 ~~~text
-Hiện tượng: instance mới lỗi PKIX, instance cũ bình thường.
-Bằng chứng: DNS/TCP đạt; OpenSSL với CA nội bộ đạt;
-           JVM trong image mới không nhận được file CA đã cấu hình.
-Nguyên nhân: đường mount CA thay đổi nhưng REDIS_CA_PEM vẫn là đường cũ.
-Thay đổi: cập nhật đường mount và cấu hình của deployment.
-Xác nhận: instance mới mở TLS + AUTH + GET trên khóa thăm dò thành công;
-          tạo kết nối mới lần nữa vẫn thành công.
-Phạm vi: endpoint standalone staging; chưa suy rộng sang production.
+Symptom: new instance fails with PKIX, old instance is normal.
+Evidence: DNS/TCP succeeded; OpenSSL with internal CA succeeded;
+          JVM in the new image cannot access the configured CA file.
+Cause: CA mount path changed while REDIS_CA_PEM still points to the old path.
+Change: updated the mount path and deployment configuration.
+Verification: new instance opens TLS + AUTH + GET on the probe key successfully;
+              creating another new connection still succeeds.
+Scope: staging standalone endpoint; not yet generalized to production.
 ~~~
 
-## 10. Ba tình huống thực tế
+## 10. Three Practical Scenarios
 
-### Tình huống A: CLI chạy được, Java báo PKIX
+### Scenario A: CLI Works, Java Reports PKIX
 
-Nhóm vận hành dùng `redis-cli --tls --cacert ...` và nhận PONG, trong khi ứng dụng Java vẫn không kết nối. Điều này không mâu thuẫn: CLI được cung cấp CA trực tiếp, còn image Java đang dùng trust material khác.
+The operations team runs `redis-cli --tls --cacert ...` and receives PONG, while the Java application still fails to connect. This is not contradictory: the CLI was given the CA directly, whereas the Java image is using different trust material.
 
-Các bước có ích là đối chiếu CA bundle mà CLI đọc với file trong container Java, xem cấu hình SslOptions hoặc truststore hiệu lực, kiểm tra quyền đọc và exception cause. Nếu Java dùng một TLS provider khác JDK, kiểm tra cơ chế trust của provider đó. Sau khi cung cấp đúng CA, tạo connection mới để xác minh. Không đổi password khi chưa có phản hồi AUTH thất bại.
+Useful steps are comparing the CA bundle read by the CLI with the file in the Java container, checking effective `SslOptions` or truststore configuration, checking read permissions, and inspecting the exception cause. If Java uses a TLS provider other than the JDK, check that provider's trust mechanism. After supplying the right CA, create a new connection to verify. Do not change the password without an AUTH failure response.
 
-### Tình huống B: sau rotate secret, một số request mới báo WRONGPASS
+### Scenario B: After Secret Rotation, Some New Requests Report WRONGPASS
 
-Pool còn một nhóm connection cũ, nhưng connection mới dùng secret được nạp từ biến môi trường cũ. Những request được gán vào tài nguyên cũ có thể thành công, khiến sự cố có vẻ ngẫu nhiên.
+The pool still holds a group of old connections, while new connections use secrets loaded from old environment variables. Requests assigned to old resources may succeed, making the incident appear random.
 
-Đối chiếu mốc rotation, tuổi connection và phiên bản secret theo instance. Thử một connection mới với secret được cấp hiện tại. Sửa cách nạp/refresh credentials theo vòng đời client, rồi xác minh các instance đều dùng đúng phiên bản. Nếu cần rollout, quan sát lỗi tạo connection mới trong rollout; chỉ nhìn tỷ lệ thành công tổng có thể bỏ sót nhóm instance chưa cập nhật.
+Correlate the rotation timestamp, connection age, and secret version per instance. Test a new connection with the currently provisioned secret. Fix how credentials are loaded/refreshed according to the client lifecycle, then verify all instances use the right version. If a rollout is needed, watch new connection creation errors during the rollout; looking only at overall success rate can miss the subset of un-updated instances.
 
-### Tình huống C: PING tốt, GET một số khóa bị timeout sau chuyển sang Cluster
+### Scenario C: PING Succeeds, GET on Some Keys Times Out After Switching to Cluster
 
-Ứng dụng chạm được seed qua hostname hợp lệ nhưng topology chứa địa chỉ nội bộ của một shard mà subnet ứng dụng không tới được. Các khóa được định tuyến sang shard đó thất bại.
+The application reaches the seed via a valid hostname, but the topology contains an internal address of a shard that the application subnet cannot reach. Keys routed to that shard fail.
 
-Lấy endpoint thực tế trong exception và topology qua công cụ được cấp quyền, rồi kiểm tra DNS/TCP/TLS từ runtime ứng dụng tới node đó. Đối chiếu kiểu client và endpoint mà nền tảng yêu cầu. Sửa đường mạng hoặc cấu hình kết nối Cluster phù hợp; tăng timeout cho GET không làm một địa chỉ không định tuyến được trở nên tới được.
+Extract the actual endpoint from the exception and topology via authorized tools, then test DNS/TCP/TLS from the application runtime to that node. Cross-check the client type and endpoint required by the platform. Fix the network path or appropriate Cluster connection configuration; increasing the GET timeout will not make an unroutable address reachable.
 
-## 11. Thực hành và câu hỏi tự kiểm tra
+## 11. Practice and Self-Check Questions
 
-Trong môi trường thử nghiệm riêng, chuẩn bị endpoint Redis có cấu hình kiểm soát được và một tài khoản ứng dụng có quyền giới hạn. Không cần tái tạo mọi lỗi bằng cách phá cấu hình dùng chung.
+In an isolated test environment, prepare a Redis endpoint with controllable configuration and an application account with limited permissions. You do not need to reproduce every error by breaking shared configurations.
 
-| Bài thực hành | Bằng chứng cần ghi |
+| Practice exercise | Evidence to record |
 | --- | --- |
-| Dùng hostname sai | Lỗi xuất hiện ở DNS; chưa có bằng chứng AUTH |
-| Dùng cổng không lắng nghe | Kết quả TCP và exception của client |
-| Dùng CA không tin cậy với endpoint TLS | TCP có thể đạt, TLS thất bại trước AUTH |
-| Dùng username đúng nhưng secret sai | Phản hồi xác thực và cấu hình secret version đang thử |
-| Dùng tài khoản chỉ có quyền đọc rồi thử ghi khóa fixture | Phản hồi ACL; phân biệt với lỗi password |
-| Rotate secret theo quy trình thử nghiệm | Kết quả connection cũ và connection mới được quan sát riêng |
+| Use a wrong hostname | Error appears at DNS; no AUTH evidence yet |
+| Use a non-listening port | TCP result and client exception |
+| Use an untrusted CA against a TLS endpoint | TCP may succeed, TLS fails before AUTH |
+| Use the right username with a wrong secret | Authentication response and secret version being tested |
+| Use a read-only account and try writing a fixture key | ACL response; distinguish from password errors |
+| Rotate secret following a test procedure | Old connection and new connection results observed separately |
 
-Với mỗi bài, viết câu kết luận giới hạn theo bằng chứng: “kết nối TLS này bị từ chối vì không xây được chuỗi tin cậy bằng CA cấu hình” chính xác hơn “Redis hỏng”. Khóa fixture, chứng thư và tài khoản thực hành nên có phạm vi riêng, với cách dọn dẹp được định trước.
+For each exercise, write a conclusion bounded by evidence: "this TLS connection was rejected because a trust chain could not be built using the configured CA" is more accurate than "Redis is broken". Fixture keys, certificates, and practice accounts should have isolated scopes with a predefined cleanup method.
 
-Tự trả lời các câu hỏi sau:
+Answer the following questions yourself:
 
-1. Vì sao TCP mở thành công chưa chứng minh Redis sử dụng được?
-2. NOAUTH, WRONGPASS và NOPERM dẫn đến ba bước điều tra khác nhau như thế nào?
-3. Khi CLI thành công còn JVM thất bại, bạn cần đối chiếu những thành phần trust nào?
-4. Vì sao đổi hostname sang IP có thể làm TLS thất bại dù cổng vẫn mở?
-5. Làm thế nào chứng minh secret mới dùng được mà không dựa vào connection cũ?
-6. Seed Cluster hoạt động nhưng một nhóm khóa thất bại gợi ý những endpoint nào cần kiểm tra thêm?
-7. Một timeout sau lệnh ghi cho phép kết luận gì về việc lệnh đã được thực thi?
+1. Why does a successful TCP open not prove Redis is usable?
+2. How do NOAUTH, WRONGPASS, and NOPERM lead to three different investigation steps?
+3. When the CLI succeeds while the JVM fails, which trust components do you need to compare?
+4. Why can changing a hostname to an IP cause TLS to fail even though the port is still open?
+5. How do you prove a new secret works without relying on old connections?
+6. A working Cluster seed alongside a failing subset of keys suggests checking which additional endpoints?
+7. What does a timeout after a write command allow you to conclude about whether the command executed?
 
-Mấu chốt của chẩn đoán là giữ nguyên mối liên hệ giữa bằng chứng và tầng đang kiểm tra. Endpoint đúng, đường mạng đúng, danh tính TLS đúng, tài khoản đúng và quyền đúng phải cùng khớp trên kết nối mà ứng dụng thực sự sử dụng.
+The crux of diagnostics is maintaining the link between evidence and the layer under inspection. The right endpoint, right network path, right TLS identity, right account, and right permissions must all align on the connection the application actually uses.

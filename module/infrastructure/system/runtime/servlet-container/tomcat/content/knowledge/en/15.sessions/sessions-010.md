@@ -1,37 +1,37 @@
-# Khôi phục session qua khởi động lại và giới hạn thực tế
+# Session Recovery Across Restarts and Practical Limits
 
-## 1. Khôi phục session có nghĩa là gì?
+## 1. What Does Session Recovery Mean?
 
-Trong ứng dụng Java web chạy trên Apache Tomcat, `HttpSession` cho phép giữ trạng thái giữa nhiều HTTP request của cùng một phiên làm việc. Một session thường có định danh `JSESSIONID` được trình duyệt gửi lại bằng cookie, trong khi dữ liệu như mã giỏ hàng, tùy chọn tạm thời hoặc dấu hiệu đăng nhập được lưu ở phía server.
+In Java web applications running on Apache Tomcat, `HttpSession` preserves state across multiple HTTP requests belonging to the same session. A session typically carries a `JSESSIONID` identifier returned by the browser via a cookie, while data such as a cart ID, temporary preferences, or login markers are stored on the server.
 
-Khi Tomcat dừng rồi khởi động lại, **trạng thái trong heap của JVM cũ không còn tồn tại**. Nếu muốn một session cũ tiếp tục sử dụng được sau restart, phải có một cơ chế lưu trạng thái ra nơi khác và nạp lại khi ứng dụng chạy tiếp. Tomcat có các cơ chế Session Manager hỗ trợ điều này trong những điều kiện nhất định, nhưng chúng **không phải cam kết giữ mọi session qua mọi kiểu sự cố**.
+When Tomcat stops and restarts, **state inside the previous JVM heap ceases to exist**. For an existing session to remain usable after a restart, a mechanism must persist state externally and reload it when the application resumes. Tomcat includes Session Manager features supporting this under specific conditions, yet they are **no guarantee that every session survives every type of outage**.
 
-Những câu hỏi quan trọng khi thiết kế là:
+Key design questions include:
 
-- Đang muốn sống sót qua **shutdown sạch rồi start lại**, hay qua **crash, mất điện, kill -9**, lỗi node và nâng cấp ứng dụng?
-- Cookie `JSESSIONID` của client có còn hay không? Session trên server đã được lưu và có thể nạp lại chưa?
-- Những object trong session có serialize/deserialize được không, và có tương thích với phiên bản code mới không?
-- Session có hết hạn trong lúc dịch vụ dừng hay không?
-- Một Tomcat instance, nhiều instance độc lập hay nhiều node có load balancer?
-- Mức mất dữ liệu và thời gian phục hồi nào có thể chấp nhận?
+- Are you aiming to survive a **clean shutdown and startup**, or a **crash, power failure, `kill -9`**, node failure, and application upgrade?
+- Does the client still hold the `JSESSIONID` cookie? Was the server-side session persisted and reloaded?
+- Are objects in the session serializable/deserializable, and compatible with new code versions?
+- Did the session expire while the service was down?
+- Are you running one Tomcat instance, multiple independent instances, or multiple nodes behind a load balancer?
+- What level of data loss and recovery time is acceptable?
 
-Bài này giải thích cơ chế thực tế của Tomcat và ranh giới giữa **khôi phục sau restart**, **lưu bền trạng thái nghiệp vụ** và **high availability**.
+This lesson explains Tomcat's practical mechanisms and the boundaries between **recovery across restarts**, **durable business state**, and **high availability**.
 
-## 2. Phân biệt HttpSession, session ID và cookie
+## 2. Distinguishing HttpSession, Session IDs, and Cookies
 
-Một session có hai mặt:
+A session has two sides:
 
-1. **Phía client:** browser lưu cookie `JSESSIONID` nếu chính sách cookie cho phép. Cookie chủ yếu chứa định danh opaque, không phải toàn bộ object giỏ hàng hay quyền của người dùng.
-2. **Phía server:** Session Manager của web application quản lý bản ghi session, thời điểm truy cập, timeout và các attribute mà ứng dụng đặt qua `setAttribute()`.
+1. **Client side:** the browser stores the `JSESSIONID` cookie if cookie policy permits. The cookie primarily holds an opaque identifier, not the entire shopping cart object or user permissions.
+2. **Server side:** the web application's Session Manager maintains the session record, access timestamps, timeouts, and attributes placed via `setAttribute()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setAttribute("cartId", "cart-42");
 ~~~
 
-Browser có thể nhận response:
+The browser may receive the response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -41,7 +41,7 @@ Content-Type: text/plain
 Cart saved
 ~~~
 
-Request tiếp theo:
+Subsequent request:
 
 ~~~http
 GET /shop/cart HTTP/1.1
@@ -50,25 +50,25 @@ Cookie: JSESSIONID=opaque-id
 
 ~~~
 
-Nếu server đã mất session `opaque-id` sau restart, cookie còn trong browser không tự khôi phục được dữ liệu. Ngược lại, nếu Manager đã nạp lại session nhưng browser xóa cookie, người dùng có thể không truy cập lại được session cũ thông qua định danh đó.
+If the server lost session `opaque-id` during a restart, the cookie still sitting in the browser cannot reconstruct the data. Conversely, if the Manager reloads the session yet the browser cleared the cookie, the user cannot reclaim that session via the old identifier.
 
-Định danh session cũng không phải bằng chứng đầy đủ cho authentication còn hiệu lực. Ứng dụng vẫn phải kiểm tra user account, token, timeout, revocation và các chính sách bảo mật theo mô hình xác thực đang dùng.
+Nor is a session ID complete proof of active authentication. Applications must still verify user accounts, tokens, timeouts, revocations, and security policies per their authentication model.
 
-## 3. Ba khái niệm thường bị nhầm
+## 3. Three Frequently Confused Concepts
 
-| Khái niệm | Mục tiêu | Ví dụ | Giới hạn |
+| Concept | Objective | Example | Limitations |
 |---|---|---|---|
-| Session persistence | Lưu và khôi phục trạng thái session | Ghi session ra file khi Tomcat dừng bình thường | Không bảo đảm có snapshot mới nhất nếu tiến trình chết đột ngột |
-| Session replication / shared session | Giúp node khác có thể tìm hoặc sử dụng session | Replication, external session store | Có thể có độ trễ, xung đột và lỗi khi mạng chia cắt |
-| Dữ liệu nghiệp vụ bền vững | Không mất thông tin quan trọng khi session mất | Database lưu đơn hàng và thanh toán | Cần transaction, backup và chính sách nhất quán riêng |
+| Session persistence | Save and restore session state | Writing sessions to a file during normal Tomcat stop | Does not guarantee the latest snapshot if the process dies abruptly |
+| Session replication / shared sessions | Enable other nodes to locate or use sessions | Replication, external session store | Subject to lag, conflicts, and errors during network partitions |
+| Durable business data | Never lose critical business records if sessions vanish | Database storing orders and payments | Requires transactions, backups, and dedicated consistency policies |
 
-**Session có thể mất mà dữ liệu nghiệp vụ vẫn đúng** là một thiết kế được ưu tiên. Ví dụ, giỏ hàng tạm có thể được tái tạo từ database hoặc từ cart ID đã xác thực. Trạng thái đơn hàng đã thanh toán không nên chỉ nằm trong `HttpSession`, dù Tomcat có bật persistence.
+**"Sessions can be lost while business data stays intact" is a preferred design.** For instance, a temporary cart can be reconstructed from the database or an authenticated cart ID. Confirmed paid orders should never exist solely inside `HttpSession`, even with Tomcat persistence enabled.
 
-Không coi file session của Tomcat là database chính hoặc cơ chế disaster recovery. Đó là định dạng và vòng đời gắn với container, class Java và cấu hình ứng dụng.
+Never treat Tomcat session files as a primary database or disaster recovery mechanism. Their format and lifecycle are tightly coupled to the container, Java classes, and application configuration.
 
-## 4. Vòng đời một session qua shutdown và startup
+## 4. Lifecycle of a Session Across Shutdown and Startup
 
-Một luồng khôi phục lý tưởng ở một Tomcat instance:
+An idealized recovery flow on a single Tomcat instance:
 
 ~~~text
 User sends cookie JSESSIONID
@@ -106,15 +106,15 @@ Browser requests with old JSESSIONID
 Session A reused if valid and compatible
 ~~~
 
-Mỗi mũi tên là một điều kiện, không phải điều bảo đảm. Nếu shutdown không sạch, quá trình ghi file thất bại, file bị mất, class thay đổi không tương thích, session hết hạn hoặc cookie không còn, trạng thái không được phục hồi như kỳ vọng.
+Every arrow is a condition, not a guarantee. If shutdown is unclean, file writing fails, the file disappears, classes change incompatibly, the session expires, or the cookie vanishes, state will not recover as hoped.
 
-Cần kiểm tra **cơ chế Manager thực sự được cấu hình**, chứ không chỉ xem tính năng “session” đang có trong ứng dụng.
+Inspect the **actual configured Manager mechanism**, rather than merely assuming "sessions" handle restarts automatically.
 
-## 5. StandardManager và persistence khi dừng bình thường
+## 5. StandardManager and Persistence on Graceful Shutdown
 
-Với một Context Tomcat thông thường, `StandardManager` là một Session Manager phổ biến. Nó quản lý các session trong bộ nhớ và có cơ chế lưu session phục vụ **shutdown/startup bình thường**, nếu chức năng persistence được bật theo cấu hình.
+For a typical Tomcat Context, `StandardManager` is a common Session Manager. It keeps sessions in memory and includes a mechanism to save sessions for **normal shutdown/startup**, when persistence is enabled by configuration.
 
-Một Context descriptor minh họa:
+Illustrative Context descriptor:
 
 ~~~xml
 <Context>
@@ -124,11 +124,11 @@ Một Context descriptor minh họa:
 </Context>
 ~~~
 
-Thuộc tính `pathname` xác định tệp dùng để lưu trạng thái session. Với đường dẫn tương đối, vị trí được diễn giải theo working directory của Context theo quy tắc Tomcat, thường dưới cây `work` của instance. Không đoán đường dẫn trên một máy production: kiểm tra config và log của phiên bản thực tế.
+The `pathname` attribute specifies the file used to store session state. Relative paths resolve against the Context's work directory per Tomcat rules, typically inside the instance's `work` tree. Never guess paths on a production host: verify configuration and logs for your exact version.
 
-Tệp `SESSIONS.ser` được dùng trong quá trình lưu và khôi phục trạng thái, không phải nhật ký giao dịch được ghi đồng bộ sau mỗi `session.setAttribute()`. Vì vậy, nếu JVM chết đột ngột trước khi snapshot được tạo thì thay đổi session trong heap có thể không còn.
+`SESSIONS.ser` is used during lifecycle save/restore, not as a synchronous transaction log written after every `session.setAttribute()`. Thus, if the JVM dies suddenly before a snapshot is written, in-heap session changes are lost.
 
-Ví dụ cấu hình vô hiệu hóa chức năng lưu bằng StandardManager:
+Example disabling `StandardManager` persistence:
 
 ~~~xml
 <Context>
@@ -138,13 +138,13 @@ Ví dụ cấu hình vô hiệu hóa chức năng lưu bằng StandardManager:
 </Context>
 ~~~
 
-`pathname=""` có ý nghĩa tắt tính năng lưu trên shutdown đối với cấu hình StandardManager hỗ trợ thuộc tính này. Không dùng đoạn trên nếu yêu cầu nghiệp vụ là khôi phục session. Luôn kiểm tra tài liệu đúng phiên bản Tomcat trước khi thay default.
+`pathname=""` disables shutdown saving on `StandardManager` configurations supporting this attribute. Do not use this snippet if business requirements demand session recovery. Always check documentation for your exact Tomcat version before altering defaults.
 
-**Quan trọng:** Việc StandardManager có thuộc tính `pathname` không chứng minh session sẽ được giữ sau mọi thao tác redeploy, reload hoặc crash. Cần test trực tiếp kịch bản mà hệ thống phải đáp ứng.
+**Important:** `StandardManager` having a `pathname` attribute does not prove sessions survive every redeploy, reload, or crash. Test directly against the exact scenario your system must withstand.
 
-## 6. Tệp session được lưu ở đâu?
+## 6. Where Are Session Files Stored?
 
-Trong cấu hình thường gặp, session file có thể được tạo dưới Context work directory, ví dụ dạng:
+In typical setups, the session file is written under the Context work directory, such as:
 
 ~~~text
 $CATALINA_BASE/
@@ -155,31 +155,31 @@ $CATALINA_BASE/
                 └── SESSIONS.ser
 ~~~
 
-Đường dẫn cụ thể phụ thuộc Engine, Host, Context, cấu hình Manager và cách hệ thống triển khai Tomcat. Nếu `pathname` là đường dẫn tuyệt đối, hãy đảm bảo thư mục đích có quyền truy cập chính xác và không nằm trong vị trí bị xóa bởi hệ thống cleanup tự động.
+The exact path depends on Engine, Host, Context, Manager configuration, and deployment layout. If `pathname` is an absolute path, ensure the target directory has proper permissions and is not wiped by automated cleanup jobs.
 
-Một lỗi phổ biến trong container/Kubernetes là filesystem cho session nằm trên lớp lưu trữ tạm. Khi Pod bị thay thế, toàn bộ dữ liệu local có thể biến mất ngay cả khi file đã được ghi lúc shutdown. Việc Pod mới chạy cùng tên service không có nghĩa nó có cùng filesystem.
+A common pitfall in containers/Kubernetes is storing session files on ephemeral container filesystems. When a Pod is replaced, all local data vanishes even if the file was written cleanly on shutdown. A new Pod sharing the same service name does not share the same local filesystem.
 
-Không sao chép tệp session từ instance khác rồi nạp tùy tiện. Session đã serialize phụ thuộc vào code, version, classloader và metadata của ứng dụng; copy giữa node có thể không tương thích hoặc gây session hijacking nếu không kiểm soát.
+Never copy session files from another instance and load them arbitrarily. Serialized sessions depend on application code, versions, classloaders, and metadata; copying across nodes can cause incompatibilities or session hijacking risks if uncontrolled.
 
-## 7. Điều gì thực sự xảy ra khi Tomcat stop/start?
+## 7. What Actually Happens When Tomcat Stops and Starts?
 
-Hãy phân biệt:
+Distinguish these scenarios:
 
-- **Graceful shutdown:** Tomcat nhận lệnh stop phù hợp, cho các thành phần hoàn tất vòng đời dừng và Manager có cơ hội lưu session. Khả năng phục hồi cao hơn nếu file ghi thành công và không bị xóa.
-- **Restart service có thời hạn ngắn:** systemd/service manager gửi tín hiệu dừng nhưng có thể cưỡng bức kill nếu vượt timeout. Manager không chắc hoàn tất serialization nếu thời gian không đủ.
-- **Kill -9, crash JVM, OOM kill, mất điện:** Manager không có cơ hội đảm bảo snapshot lúc shutdown; StandardManager thông thường không phải giải pháp chống mất session cho các tình huống này.
-- **Restart container mới với ephemeral storage:** ngay cả shutdown sạch cũng có thể mất file khi volume cũ không được giữ lại.
-- **Ứng dụng redeploy/reload riêng lẻ:** lifecycle của Context và Manager thay đổi; khả năng giữ session phụ thuộc quy tắc deploy, cấu hình Manager, tệp và tính tương thích của app.
+- **Graceful shutdown:** Tomcat receives a proper stop signal, runs component stop lifecycles cleanly, and gives the Manager an opportunity to serialize sessions. Recovery succeeds more reliably if the file writes cleanly and persists.
+- **Service restart with a short timeout:** `systemd`/service managers send a stop signal but forcefully kill the process if it exceeds the timeout. The Manager may fail to finish serializing if time runs short.
+- **`kill -9`, JVM crash, OOM kill, power outage:** the Manager never gets to write a shutdown snapshot; standard `StandardManager` offers no protection against session loss here.
+- **Restarting a new container with ephemeral storage:** even a clean shutdown loses the file if no persistent volume retains it.
+- **Individual application redeploy/reload:** Context and Manager lifecycles cycle; whether sessions survive depends on deployment rules, Manager config, file retention, and app compatibility.
 
-Nên đo cả thời gian stop, số session trước và sau restart, log save/load và số phiên thực sự được nhận lại. Không chỉ kiểm tra lệnh `systemctl restart tomcat` trả exit code 0 rồi kết luận persistence thành công.
+Measure stop duration, session counts before and after restart, save/load logs, and how many sessions clients actually resume. Never assume `systemctl restart tomcat` returning exit code `0` proves persistence succeeded.
 
-## 8. Chỉ object có thể serialize mới phù hợp để lưu
+## 8. Only Serializable Objects Can Be Persisted
 
-Tomcat không thể phục hồi một tham chiếu JVM trực tiếp sang tiến trình khác. Các attribute cần được biểu diễn dưới dạng dữ liệu có thể tuần tự hóa.
+Tomcat cannot restore a live JVM reference into another process. Attributes must be representable in serializable form.
 
-Với Java serialization, `java.io.Serializable` là hợp đồng quan trọng cho các object được lưu theo cơ chế này. Một object gốc implements Serializable chưa đủ nếu nó chứa trường tham chiếu tới object không serializable và không được đánh dấu/transformed phù hợp.
+With Java serialization, `java.io.Serializable` is the core contract for persisted objects. Implementing `Serializable` on the top-level class alone is insufficient if any field references a non-serializable object without being marked `transient` or handled appropriately.
 
-Ví dụ DTO nhỏ, tương đối ổn định:
+Example of a small, relatively stable DTO:
 
 ~~~java
 package com.example.session;
@@ -207,63 +207,63 @@ public final class CartSummary implements Serializable {
 }
 ~~~
 
-Servlet sử dụng:
+Using it in a Servlet:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setAttribute("cart", new CartSummary("cart-42", 3));
 ~~~
 
-`CartSummary` chỉ chứa String và int, có `serialVersionUID` ổn định. Trong hệ thống thực tế, nên lưu tối thiểu một `cartId` hoặc định danh có thể truy vấn lại từ database; các số lượng, giá và trạng thái có thể thay đổi không nên chỉ là sự thật duy nhất trong session.
+`CartSummary` holds only a `String` and an `int`, with a stable `serialVersionUID`. In real systems, prefer storing at most a `cartId` or lookup identifier queryable from the database; mutable quantities, prices, and statuses should not have their sole source of truth in the session.
 
-Dữ liệu serialize không nhất thiết được mã hóa; hãy xem file session là dữ liệu nhạy cảm nếu attribute chứa định danh cá nhân, access token hoặc trạng thái đăng nhập.
+Serialized data is not encrypted by default; treat session files as sensitive data whenever attributes hold personal identifiers, access tokens, or login state.
 
-## 9. Những object không nên lưu trong HttpSession
+## 9. Objects That Should Never Be Stored in HttpSession
 
-Tránh đưa các object sau vào session:
+Avoid placing these objects in sessions:
 
-| Loại dữ liệu | Vấn đề khi khôi phục | Lựa chọn tốt hơn |
+| Data Type | Problem During Recovery | Better Choice |
 |---|---|---|
-| `Connection` JDBC, transaction, ResultSet | Tài nguyên gắn với connection/process, không thể khôi phục nguyên trạng | Giữ trong request/service; mở lại khi cần |
-| `HttpServletRequest`, `HttpServletResponse` | Gắn với vòng đời request và socket | Lưu mã tham chiếu hoặc dữ liệu đã trích xuất |
-| `Thread`, `ExecutorService`, lock | Gắn với JVM/thread đang chạy | Khởi tạo như resource cấp ứng dụng sau startup |
-| Hibernate EntityManager hoặc entity graph lớn | Không phù hợp serialize, lazy proxy/class thay đổi | Lưu khóa chính/DTO nhỏ, truy vấn lại |
-| InputStream, OutputStream, FileDescriptor | Trạng thái I/O không đại diện được sau restart | Lưu thông tin vị trí hoặc ID object storage |
-| Cache lớn hoặc collection vô hạn | Tệp session lớn, load chậm, heap tăng | Cache chuyên dụng hoặc store ngoài |
-| Token bí mật dạng rõ | File session trở thành nguồn rò rỉ bí mật | Lưu ít nhất có thể, kiểm soát secret và session policy |
+| JDBC `Connection`, transaction, `ResultSet` | Resource bound to connection/process; cannot be restored as-is | Keep in request/service scope; reopen as needed |
+| `HttpServletRequest`, `HttpServletResponse` | Bound to request lifecycle and sockets | Store reference IDs or extracted primitives |
+| `Thread`, `ExecutorService`, locks | Bound to live JVM/threads | Initialize as app-level resources on startup |
+| Hibernate `EntityManager` or large entity graphs | Unsuitable for serialization; lazy proxies/classes evolve | Store primary keys / tiny DTOs and re-query |
+| `InputStream`, `OutputStream`, `FileDescriptor` | I/O state unrepresentable across restarts | Store location metadata or object storage IDs |
+| Large caches or unbounded collections | Huge session files, slow loads, high heap pressure | Dedicated caches or external stores |
+| Plaintext secret tokens | Session file becomes a secret-leakage vector | Store minimal metadata; enforce secret and session policies |
 
-Nếu class có trường `transient`, trường đó không được Java serialization lưu; sau deserialize, giá trị phải được khởi tạo lại khi cần. Không dựa vào `transient` để “giữ” một JDBC connection xuyên restart.
+If a class declares `transient` fields, Java serialization skips them; after deserialization, those fields must be lazily or explicitly reinitialized. Never rely on `transient` to "preserve" a JDBC connection across restarts.
 
-Một ứng dụng có thể chạy bình thường hàng tuần rồi chỉ gặp `NotSerializableException` tại thời điểm shutdown. Vì thế, cần thử vòng đời persistence trên staging, không chờ đến ngày maintenance production.
+An application can run smoothly for weeks and hit `NotSerializableException` only during shutdown. Test persistence lifecycles on staging rather than discovering failures during production maintenance.
 
-## 10. serialVersionUID và tương thích qua phiên bản ứng dụng
+## 10. serialVersionUID and Compatibility Across Application Versions
 
-Java deserialization phụ thuộc tên class, cấu trúc class và `serialVersionUID`. Nếu WAR mới thay đổi DTO/session class theo cách không tương thích, session được ghi bởi WAR cũ có thể không nạp lại được.
+Java deserialization depends on class names, structure, and `serialVersionUID`. If a new WAR alters DTO/session classes incompatibly, sessions written by the old WAR fail to reload.
 
-Ví dụ:
+Example:
 
-- Bản A lưu `CartSummary` với `serialVersionUID = 1L`.
-- Bản B thay đổi class, field hoặc cách xử lý serialization.
-- Tomcat khởi động lại với bản B, cố deserialize session cũ.
-- Một số session có thể bị từ chối, attribute bị mất hoặc exception xuất hiện trong log tùy cơ chế và lỗi.
+- Version A saves `CartSummary` with `serialVersionUID = 1L`.
+- Version B modifies the class, fields, or serialization logic.
+- Tomcat restarts with Version B and attempts to deserialize old sessions.
+- Some sessions may be rejected, attributes dropped, or exceptions logged depending on Manager behavior and error type.
 
-Đặt `serialVersionUID` cố định không tự bảo đảm tương thích về semantics. Nếu phiên bản mới diễn giải cùng field theo cách khác, dù deserialization thành công, logic nghiệp vụ vẫn có thể sai.
+Keeping a fixed `serialVersionUID` does not guarantee semantic compatibility. If the new version interprets an existing field differently, business logic can still break even when deserialization succeeds.
 
-Khi chuẩn bị release:
+Before releasing:
 
-1. Kiểm tra mọi class có thể nằm trong session.
-2. Giữ dữ liệu session nhỏ và ít phụ thuộc triển khai nội bộ.
-3. Xây dựng chiến lược migration nếu session bắt buộc giữ qua nâng cấp lớn.
-4. Test stop/start với chính artifact phiên bản cũ và phiên bản mới.
-5. Chấp nhận có chính sách fallback khi session không thể phục hồi: yêu cầu đăng nhập lại hoặc tái tạo trạng thái từ database.
+1. Audit every class that can reside in sessions.
+2. Keep session data small with minimal internal implementation coupling.
+3. Plan a migration strategy if sessions must survive major upgrades.
+4. Test stop/start transitions using the exact old and new WAR artifacts.
+5. Support a clean fallback when sessions cannot restore: prompt re-login or reconstruct state from the database.
 
-Không dùng `ObjectInputStream` tùy ý với dữ liệu từ nguồn không đáng tin cậy. File session được deserialize trong JVM là một tài sản nhạy cảm; phải bảo vệ quyền ghi, nguồn gốc và chuỗi cung ứng của nó.
+Never run `ObjectInputStream` arbitrarily on untrusted data. Session files deserialized inside the JVM are sensitive assets; protect write permissions, provenance, and supply-chain integrity.
 
-## 11. Listener cho passivation và activation
+## 11. Listeners for Passivation and Activation
 
-Servlet API có `HttpSessionActivationListener` để object trong session được thông báo khi container chuẩn bị passivate hoặc activate session. Điều này có ích khi object cần giải phóng hoặc thiết lập lại một số tài nguyên có thể tạo lại.
+The Servlet API includes `HttpSessionActivationListener` so session-bound objects are notified when the container prepares to passivate or activate a session. This helps when objects must release or reinitialize reconstructible transient state.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.session;
@@ -287,21 +287,21 @@ public class SessionPreferences
 
     @Override
     public void sessionDidActivate(HttpSessionEvent event) {
-        // Có thể tạo lại dữ liệu cache nếu thực sự cần.
+        // Recompute derived cache lazily if genuinely required.
         derivedCache = null;
     }
 }
 ~~~
 
-Với Tomcat dùng Servlet API `javax` cũ, import phải chuyển sang `javax.servlet.http.*`. Cấu trúc listener và callback cần khớp phiên bản API của container.
+On older Tomcat versions using `javax`, change imports to `javax.servlet.http.*`. Listener signatures and callbacks must match the container's API level.
 
-Listener không biến object không serializable thành serializable và không cung cấp transaction durable. Không đặt công việc nặng, remote call hoặc logic phụ thuộc mạng vào callback này; quá trình dừng/khởi động có thể bị kéo dài hoặc lỗi.
+This listener does not make non-serializable objects serializable or provide durable transactions. Never perform heavy work, remote calls, or network-dependent logic inside these callbacks; shutdown and startup will stall or fail.
 
-Phân biệt với `HttpSessionBindingListener` (được thông báo khi attribute bind/unbind) và `HttpSessionListener` (sự kiện tạo/hủy session). Không dùng listener count làm bằng chứng duy nhất rằng một session đã được khôi phục thành công; tùy Manager và lifecycle, luồng sự kiện có thể khác với tạo session mới.
+Distinguish this from `HttpSessionBindingListener` (notified on attribute bind/unbind) and `HttpSessionListener` (session created/destroyed events). Never use listener counts as sole proof that a session restored cleanly; depending on the Manager and lifecycle, callback sequences differ from fresh session creation.
 
-## 12. Timeout và thời gian hệ thống ngừng phục vụ
+## 12. Timeouts and Service Downtime
 
-Một session thường có giới hạn inactivity. Trong `WEB-INF/web.xml` có thể cấu hình:
+Sessions normally enforce an inactivity limit. In `WEB-INF/web.xml`:
 
 ~~~xml
 <session-config>
@@ -309,47 +309,47 @@ Một session thường có giới hạn inactivity. Trong `WEB-INF/web.xml` có
 </session-config>
 ~~~
 
-`session-timeout` ở đây tính bằng phút. Với từng session:
+`session-timeout` here is in minutes. Per session:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setMaxInactiveInterval(30 * 60);
 ~~~
 
-`setMaxInactiveInterval` tính bằng giây.
+`setMaxInactiveInterval` uses seconds.
 
-Giả sử người dùng cuối cùng hoạt động lúc 10:00, timeout là 30 phút và server dừng lúc 10:05 rồi chỉ hoạt động lại lúc 10:45. Dù file session đã được ghi lúc dừng, phiên có thể bị coi là hết hạn khi hệ thống khôi phục hoặc lúc được truy cập lại, tùy logic Manager.
+Suppose a user is last active at 10:00 with a 30-minute timeout, and the server stops at 10:05 and resumes only at 10:45. Even if the session file was written cleanly on shutdown, the session may be treated as expired upon restoration or next access, depending on Manager logic.
 
-Khả năng tồn tại qua restart không đồng nghĩa được “tạm dừng thời gian” khi server ngừng chạy. Cần xét thời điểm truy cập cuối cùng, timeout, policy bảo mật và thời gian downtime.
+Surviving a restart does not "pause the clock" while the server is down. Account for last-access time, timeout duration, security policy, and total downtime.
 
-Không đặt session timeout vô hạn chỉ để bảo đảm phiên sống qua maintenance. Session không hết hạn làm tăng rủi ro nếu cookie bị đánh cắp và làm tăng dữ liệu Manager phải giữ/lưu.
+Never configure infinite session timeouts just to ensure sessions survive maintenance. Non-expiring sessions amplify stolen-cookie risks and inflate data Managers must retain and serialize.
 
-## 13. Session ID, cookie, Path, Domain và Secure
+## 13. Session IDs, Cookies, Path, Domain, and Secure
 
-Persistence phía server chỉ có ích nếu client còn gửi đúng session identifier. Cookie có thể bị trình duyệt xóa hoặc không được gửi vì:
+Server-side persistence helps only if the client still sends the matching session identifier. Cookies can be discarded or withheld by browsers when:
 
-- Cookie là session cookie theo chính sách browser và bị xóa khi kết thúc phiên browser.
-- `Path` hoặc `Domain` thay đổi sau deploy.
-- Ứng dụng chuyển từ HTTP sang HTTPS hoặc cấu hình proxy làm sai nhận biết `Secure`.
-- Reverse proxy đổi Host, context path hoặc session cookie path.
-- Browser áp dụng chính sách SameSite, private mode hoặc chặn cookie.
-- Session ID được ứng dụng đổi sau login/logout hoặc do cơ chế chống session fixation.
+- The cookie is a browser session cookie deleted upon closing the browser.
+- `Path` or `Domain` changes after deployment.
+- The app switches between HTTP and HTTPS or proxy config breaks `Secure` detection.
+- A reverse proxy alters Host, context path, or session cookie path.
+- Browser `SameSite` policy, private browsing, or cookie blocking applies.
+- The application rotates the session ID on login/logout or fixation defense.
 
-Ví dụ cookie nên được bảo vệ:
+Example hardened cookie:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-`HttpOnly` giảm khả năng JavaScript đọc session ID; `Secure` yêu cầu gửi qua kết nối bảo mật; `SameSite` giúp giảm một số request cross-site. Các thuộc tính không thay thế bảo vệ CSRF, XSS hay kiểm tra server-side.
+`HttpOnly` restricts JavaScript from reading the session ID; `Secure` mandates secure transport; `SameSite` restricts certain cross-site requests. Attributes do not replace CSRF defenses, XSS prevention, or server-side checks.
 
-Nếu sau restart người dùng bị logout, hãy kiểm tra **cả cookie client và session Manager**. Không suy ngay rằng file session bị mất. Một session có thể được phục hồi thành công nhưng browser gửi cookie cho Path khác nên Tomcat không khớp được ID.
+If users appear logged out after a restart, check **both the client cookie and the Session Manager**. Never immediately blame lost session files. A session may restore cleanly while the browser sends the cookie to a different Path, preventing Tomcat from matching the ID.
 
-## 14. PersistentManager và Store: cách tiếp cận khác
+## 14. PersistentManager and Store: An Alternative Approach
 
-Bên cạnh StandardManager, Tomcat còn có `PersistentManager`, có thể kết hợp với một `Store` để lưu session bên ngoài bộ nhớ. Các backend tích hợp quen thuộc gồm `FileStore` và `JDBCStore`, với thuộc tính và hành vi cụ thể tùy nhánh Tomcat.
+Alongside `StandardManager`, Tomcat offers `PersistentManager`, which pairs with a `Store` to persist sessions outside memory. Built-in backends include `FileStore` and `JDBCStore`, with exact attributes and behavior varying by Tomcat branch.
 
-Ví dụ **minh họa để thử trên staging**, không phải cấu hình mặc định cho mọi production:
+Example **for staging experiments only**, not a universal production blueprint:
 
 ~~~xml
 <Context>
@@ -366,35 +366,35 @@ Ví dụ **minh họa để thử trên staging**, không phải cấu hình m�
 </Context>
 ~~~
 
-Ý nghĩa khái quát:
+General meanings:
 
-- `saveOnRestart`: yêu cầu Manager lưu session theo chính sách trong quá trình restart bình thường.
-- `maxIdleSwap` và `minIdleSwap`: liên quan điều kiện session nhàn rỗi có thể được chuyển từ memory sang Store.
-- `maxIdleBackup`: có thể hỗ trợ sao lưu session đang trong memory vào Store sau khoảng nhàn rỗi phù hợp.
-- `FileStore`: lưu session ra file dưới thư mục được chỉ định.
+- `saveOnRestart`: instructs the Manager to persist sessions per policy during normal restarts.
+- `maxIdleSwap` and `minIdleSwap`: govern when idle sessions can move from memory into the Store.
+- `maxIdleBackup`: supports backing up in-memory sessions to the Store after an idle period.
+- `FileStore`: writes sessions as files under the specified directory.
 
-Không được mặc định rằng mọi thao tác `setAttribute` lập tức được flush xuống disk. Store có chu kỳ/điều kiện hoạt động riêng, nên có thể mất cập nhật gần nhất khi crash. Thư mục FileStore phải có permission chặt, dung lượng đủ, cơ chế dọn dẹp và chính sách backup phù hợp.
+Never assume every `setAttribute` call immediately flushes to disk. Stores operate on configured intervals and conditions, so recent updates can still be lost in crashes. `FileStore` directories require strict permissions, sufficient capacity, cleanup jobs, and backup policies.
 
-Kiểm tra lại tên/giá trị thuộc tính theo **đúng phiên bản Tomcat**. Một số thiết lập có quy tắc đặc biệt với giá trị âm, session idle hoặc tác động tới swap; không đổi hàng loạt mà không test.
+Verify exact attribute names and semantics against your **exact Tomcat version**. Negative values, idle thresholds, and swap interactions carry specific rules; never tweak settings blindly without testing.
 
-## 15. FileStore và JDBCStore: giới hạn vận hành
+## 15. FileStore and JDBCStore: Operational Limits
 
-| Chủ đề | FileStore | JDBCStore |
+| Topic | FileStore | JDBCStore |
 |---|---|---|
-| Nơi lưu | Filesystem | Database được cấu hình |
-| Phụ thuộc ngoài | Disk/volume và quyền truy cập | Database, driver, pool/connection |
-| Rủi ro | Mất volume, full disk, quyền lỗi, file bị xóa | Database down, schema lỗi, timeout, transaction |
-| Phục hồi | Cần file tồn tại và class tương thích | Cần data record và class tương thích |
-| Cách quản lý | Quy hoạch directory và storage lifecycle | Quy hoạch DB schema, quyền, connection, backup |
-| HA đa node | Không tự có khi đặt trên local disk | Không tự có chỉ nhờ dùng chung DB; cần thiết kế concurrency/ownership |
+| Storage location | Filesystem | Configured database |
+| External dependencies | Disk/volume and file permissions | Database, JDBC driver, pool/connections |
+| Risks | Lost volume, full disk, wrong permissions, deleted files | Database outage, schema errors, timeouts, transactions |
+| Recovery | Requires intact files and compatible classes | Requires database records and compatible classes |
+| Management | Directory planning and storage lifecycle | DB schema, permissions, connection tuning, backups |
+| Multi-node HA | Not automatic on local disk | Not automatic simply by sharing a DB; requires concurrency/ownership design |
 
-Không tự ý trỏ nhiều Tomcat node vào cùng một thư mục FileStore qua shared filesystem và cho rằng đó là một distributed session store an toàn. Đồng thời cũng không giả định hai PersistentManager dùng chung JDBCStore sẽ tự bảo đảm isolation, lock, transaction và session affinity như một sản phẩm session store được thiết kế cho cluster.
+Never point multiple Tomcat nodes at one shared filesystem `FileStore` directory assuming it creates a safe distributed session store. Likewise, never assume two `PersistentManager` nodes sharing a `JDBCStore` provide automatic isolation, locking, transactions, and session affinity like a cluster-aware session store.
 
-Nếu mục tiêu là high availability, hãy đánh giá cơ chế Tomcat clustering/replication phù hợp hoặc giải pháp session store bên ngoài có thiết kế concurrency rõ ràng. `PersistentManager` là cơ chế persistence/swap, không tự động biến cả ứng dụng thành distributed stateless service.
+If high availability is the goal, evaluate Tomcat clustering/replication or a dedicated external session store designed explicitly for concurrent multi-node access. `PersistentManager` is a persistence/swapping mechanism, not an automatic distributed stateless service converter.
 
-## 16. Sticky session, replication và khôi phục sau node failure
+## 16. Sticky Sessions, Replication, and Recovery After Node Failure
 
-Trong hệ thống nhiều Tomcat node sau load balancer:
+In a multi-node Tomcat setup behind a load balancer:
 
 ~~~text
 Browser JSESSIONID
@@ -408,83 +408,83 @@ Session  Session
 Manager  Manager
 ~~~
 
-Có ba chiến lược khác nhau:
+Three distinct strategies exist:
 
-1. **Sticky session (session affinity):** client được gửi về cùng node. Giảm nhu cầu chia sẻ session liên tục, nhưng nếu node A chết và session chỉ ở memory A thì node B không thể tự khôi phục.
-2. **Session replication/cluster:** trạng thái được truyền tới node khác theo cơ chế cluster. Cần xét serialization, latency, bandwidth, consistency và session manager tương thích.
-3. **External session store hoặc thiết kế ít state:** node có thể lấy dữ liệu chung từ hệ thống riêng; cần timeout, security, transactions và chiến lược giải quyết xung đột.
+1. **Sticky sessions (session affinity):** clients route to the same node. Cuts cross-node sharing overhead, yet if Node A fails while holding sessions only in Node A memory, Node B cannot recover them.
+2. **Session replication/clustering:** state transfers to peer nodes per cluster configuration. Evaluate serialization, latency, bandwidth, consistency, and compatible Managers.
+3. **External session store or minimal-state design:** nodes read shared state from an external system; design timeouts, security, transactions, and conflict resolution.
 
-Persistence của StandardManager khi shutdown sạch giải quyết một bài toán **khác** với node failover không gián đoạn. Trong thực tế, SLO về availability cao thường đòi hỏi nhiều node, traffic draining, cơ chế lưu trạng thái phù hợp và thiết kế ứng dụng chịu được việc session mất.
+`StandardManager` persistence on clean shutdown solves a **different problem** from seamless node failover. High-availability SLOs typically require multiple nodes, traffic draining, proper state sharing, and application tolerance for session loss.
 
-Khi dùng nhiều node, không chỉ đo tỷ lệ HTTP 200. Hãy kiểm tra khả năng người dùng tiếp tục thao tác khi node đang giữ session bất ngờ bị loại khỏi pool, và kiểm tra session cũ có bị phân kỳ hoặc bị đổi định danh không.
+In multi-node tests, measure more than HTTP 200 rates. Verify users can keep working when a session-holding node abruptly leaves the pool, and check that old sessions neither split-brain nor silently rebind.
 
-## 17. Rủi ro từ session lớn và serialization
+## 17. Risks of Large Sessions and Serialization
 
-Lưu hàng nghìn session với object lớn có thể gây:
+Persisting thousands of sessions holding large objects causes:
 
-- **Stop chậm:** Manager phải duyệt và serialize nhiều session khi service đang dừng.
-- **Start chậm:** nạp dữ liệu session, deserialize object, khởi tạo class và đưa session vào bộ nhớ.
-- **Heap tăng:** các object được nạp lại cùng lúc, dễ tạo GC pressure.
-- **Disk/DB đầy:** file hoặc Store lớn, ghi/đọc tốn I/O.
-- **Độ trễ hoặc lỗi lẻ tẻ:** một số attribute không tương thích hoặc session expire.
-- **Rủi ro bảo mật:** bản ghi session chứa trạng thái xác thực hoặc thông tin nhạy cảm.
+- **Slow stops:** the Manager must iterate and serialize many sessions on shutdown.
+- **Slow starts:** loading session data, deserializing objects, initializing classes, and populating memory.
+- **Heap spikes:** reloading all sessions simultaneously triggers GC pressure.
+- **Disk/DB exhaustion:** huge files or Store records strain I/O capacity.
+- **Intermittent errors or latency:** incompatible attributes or expired sessions.
+- **Security exposure:** session snapshots hold authentication state or sensitive user info.
 
-Ví dụ với 20.000 session, chỉ cần mỗi session giữ một graph dữ liệu nhiều chục KiB là tổng dữ liệu serialized đã đáng kể; còn overhead và số bản sao trong bộ nhớ có thể tăng thêm. Các con số này thay đổi theo class, dữ liệu và kiểu serialization; cần đo bằng artifact và workload thực tế.
+For example, across 20,000 sessions, holding tens of KiB per session produces massive serialized payloads before accounting for in-memory overhead and copies. Actual figures depend on classes, data, and serialization format; measure using real artifacts and workloads.
 
-Giảm session size bằng cách chỉ giữ các định danh nhỏ, DTO bất biến và giá trị có vòng đời rõ ràng. Không lưu toàn bộ danh sách sản phẩm, lịch sử giao dịch hay entity object graph nếu có thể truy vấn lại.
+Shrink session sizes by retaining only small IDs, immutable DTOs, and bounded short-lived values. Never store full product lists, transaction histories, or entity graphs that can be re-queried.
 
-Nên xác lập một **ngân sách session**: số session đồng thời, kích thước serialized trung bình/p95, thời gian lưu, thời gian khôi phục và dung lượng lưu trữ. Nếu không đo, một tính năng mới thêm attribute lớn có thể khiến restart đột ngột kéo dài nhiều lần.
+Establish a **session budget**: concurrent sessions, average/p95 serialized size, save time, restore time, and storage footprint. Without measurement, a single feature adding a bloated attribute can multiply restart times unexpectedly.
 
-## 18. Session không phải nơi lưu trạng thái nghiệp vụ quan trọng
+## 18. Sessions Are Not for Critical Business State
 
-Các trường hợp không nên chỉ dựa vào HttpSession:
+Never rely solely on `HttpSession` for:
 
-- Đơn hàng và kết quả thanh toán.
-- Giữ chỗ/tồn kho cần nhất quán giữa các phiên hoặc người dùng.
-- Tác vụ nền dài hạn, workflow có nhiều bước không thể làm lại.
-- Token hoặc secret nhạy cảm không có chiến lược bảo vệ/revocation.
-- Log kiểm toán và trạng thái phục hồi disaster recovery.
+- Confirmed orders and payment results.
+- Reservations or inventory needing cross-session or cross-user consistency.
+- Long-running background tasks or non-repeatable multi-step workflows.
+- Sensitive tokens or secrets lacking rotation/revocation controls.
+- Audit logs and disaster recovery state.
 
-Thay vào đó:
+Instead:
 
-1. Ghi dữ liệu nghiệp vụ vào database trong transaction phù hợp.
-2. Dùng session lưu `orderId`, `cartId` hoặc bước UI hiện tại nếu cần.
-3. Khi session mất, ứng dụng dựa vào danh tính đã xác thực và dữ liệu bền vững để tái tạo giao diện.
-4. Với thao tác có thể retry, dùng idempotency key hoặc versioning để tránh tạo giao dịch trùng.
+1. Persist business records in a database inside proper transactions.
+2. Use sessions only for `orderId`, `cartId`, or current UI step if helpful.
+3. When a session disappears, rely on authenticated identity and durable data to rebuild the UI.
+4. For retryable operations, enforce idempotency keys or versioning to prevent duplicate transactions.
 
-Thiết kế này giúp việc Tomcat restart, redeploy hoặc scale out ít tác động đến dữ liệu cốt lõi. Persistence session khi đó là một cơ chế cải thiện trải nghiệm, không phải yếu tố duy nhất quyết định tính đúng đắn của ứng dụng.
+This architecture shields core business data from Tomcat restarts, redeploys, and scaling events. Session persistence then enhances user convenience rather than acting as the sole guardian of data correctness.
 
-## 19. Bảo mật file session và dữ liệu deserialize
+## 19. Securing Session Files and Deserialized Data
 
-File session chứa trạng thái xuất phát từ môi trường chạy ứng dụng. Nếu người không có quyền chỉnh sửa được file, họ có thể gây lỗi deserialization, làm hỏng state hoặc tạo rủi ro nghiêm trọng cho JVM.
+Session files contain live application runtime state. Anyone gaining write access can trigger deserialization failures, corrupt state, or pose severe JVM security risks.
 
-Những yêu cầu cần có:
+Mandatory protections:
 
-- Chỉ user/service account chạy Tomcat và quy trình backup được ủy quyền có thể đọc/ghi Store.
-- Không để thư mục session nằm trong web root hoặc thư mục static có thể tải qua HTTP.
-- Không cấp quyền ghi chung cho nhiều tài khoản không liên quan.
-- Dùng encryption-at-rest, volume permission và chính sách backup tương ứng nếu session có dữ liệu nhạy cảm.
-- Không ghi session ID, cookie hoặc attribute bí mật vào log.
-- Xóa dữ liệu persistence cũ theo quy trình retention; tránh các bản sao file nằm ngoài vùng quản lý.
-- Không chấp nhận file session lấy từ nguồn không tin cậy để deserialize trong production.
+- Grant Store read/write access solely to the Tomcat service user and authorized backup processes.
+- Never store session directories inside web roots or static paths downloadable over HTTP.
+- Never grant shared write access to unrelated accounts.
+- Apply encryption at rest, volume permissions, and backup controls if sessions carry sensitive data.
+- Never log session IDs, cookies, or secret attributes.
+- Purge stale persistence data per retention policy; avoid orphaned file copies outside managed storage.
+- Never deserialize session files from untrusted sources in production.
 
-Tomcat và Java có các cơ chế hạn chế hoặc lọc quá trình deserialize tùy version và cấu hình. Nếu có chính sách lọc class/attribute, phải đảm bảo nó không cản những DTO hợp lệ và không bị vô hiệu hóa tùy tiện chỉ để “cho session load được”.
+Tomcat and Java provide deserialization filtering mechanisms depending on version and config. When class/attribute filters are active, verify they allow legitimate DTOs and never disable them recklessly just to "make sessions load."
 
-Các quy định về backup, quyền truy cập và kiểm soát dữ liệu cá nhân vẫn áp dụng cho file Store, dù đó chỉ là state “tạm thời”.
+Compliance rules governing backups, access control, and personal data apply to Store files as well, even when labeled "temporary" state.
 
-## 20. Bài thực hành: kiểm chứng StandardManager sau graceful restart
+## 20. Hands-On Exercise: Verifying StandardManager Across a Graceful Restart
 
-**Mục tiêu:** trong một môi trường staging đơn node, xác minh session có thể được lưu và nạp lại khi Tomcat dừng/start đúng cách.
+**Goal:** on a single-node staging environment, verify sessions save and reload across a clean Tomcat stop and start.
 
-### Chuẩn bị
+### Preparation
 
-1. Chạy đúng Tomcat instance đã biết CATALINA_BASE.
-2. Dùng một WAR thử nghiệm với Servlet có thể tạo session, lưu `CartSummary` Serializable và hiển thị session ID, cart ID, thời điểm truy cập.
-3. Cấu hình StandardManager có `pathname` rõ ràng và timeout đủ dài cho lần thử.
-4. Đảm bảo volume chứa file session được giữ lại qua restart.
-5. Xác định URL/context path và cookie `JSESSIONID`.
+1. Run a known Tomcat instance with known `CATALINA_BASE`.
+2. Deploy a test WAR containing a Servlet creating a session, storing a `Serializable` `CartSummary`, and reporting `isNew`, `cartId`, and counts.
+3. Configure `StandardManager` with an explicit `pathname` and a timeout long enough for the exercise.
+4. Confirm the volume storing the session file persists across restarts.
+5. Confirm URL/context path and the `JSESSIONID` cookie.
 
-Ví dụ Servlet kiểm tra:
+Example test Servlet:
 
 ~~~java
 package com.example.web;
@@ -519,11 +519,11 @@ public class SessionCheckServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ dùng namespace `jakarta.servlet` phù hợp với các nhánh Tomcat Jakarta. Với Tomcat 9, thay bằng `javax.servlet` và biên dịch API tương ứng.
+This example uses the `jakarta.servlet` namespace for Jakarta-based Tomcat branches. For Tomcat 9, switch to `javax.servlet` and compile against matching APIs.
 
-### Chạy kiểm thử
+### Running the Test
 
-Trên staging HTTP loopback, có thể giữ cookie jar bằng curl:
+On staging loopback HTTP, preserve cookies with `curl`:
 
 ~~~bash
 curl -i -c cookies.txt -b cookies.txt \
@@ -533,109 +533,109 @@ curl -i -c cookies.txt -b cookies.txt \
   http://127.0.0.1:8080/shop/session-check
 ~~~
 
-Kiểm tra request thứ hai dùng lại cùng ID, `isNew=false` và cartId như cũ. Sau đó dừng Tomcat **bình thường**, chờ JVM thoát, xem log save session và kiểm tra file persistence theo đúng đường dẫn được cấu hình. Khởi động lại **cùng instance và cùng WAR**, rồi lặp lại request với cookie jar đó.
+Verify the second request reuses the same ID, `isNew=false`, and the same `cartId`. Next, stop Tomcat **gracefully**, wait for the JVM to exit, inspect logs for session saving, and verify the persistence file at the configured path. Start **the same instance and same WAR** again, then repeat the request using that cookie jar.
 
-Nếu khôi phục thành công, session ID và cartId phải được giữ theo quy tắc Manager và chưa hết hạn. Không kiểm tra bằng cách gọi URL trong browser ẩn danh mới vì browser đó không có cookie cũ.
+If recovery succeeds, the session ID and `cartId` remain preserved per Manager rules while unexpired. Do not test by opening a fresh incognito browser window, since it lacks the old cookie.
 
-**Lưu ý bảo mật:** file cookies.txt chứa session ID nhạy cảm; chỉ dùng trên staging, không commit và xóa sau khi thử nghiệm. Không dùng HTTP không mã hóa trên mạng công cộng.
+**Security note:** `cookies.txt` contains a sensitive session ID; use only on staging, never commit it, and delete it after testing. Never use unencrypted HTTP over public networks.
 
-### Các kịch bản bắt buộc thử thêm
+### Essential Additional Scenarios to Test
 
-- Session chứa object không Serializable.
-- Thay class phiên bản mới có `serialVersionUID` hoặc cấu trúc không tương thích.
-- Session timeout trong lúc Tomcat dừng.
-- File session không có quyền ghi/đọc hoặc bị mất.
-- Container/Pod được thay thế thay vì restart tại cùng volume.
-- Ứng dụng redeploy mà không restart toàn bộ Tomcat.
-- Force kill JVM sau khi session thay đổi.
-- Nhiều request đồng thời ghi cùng một session.
+- Session holding a non-`Serializable` object.
+- Deploying a newer class version with incompatible `serialVersionUID` or structure.
+- Session timing out while Tomcat is stopped.
+- Session file missing read/write permissions or deleted.
+- Container/Pod replaced instead of restarting on the same volume.
+- Application redeployed without restarting the entire Tomcat server.
+- Force-killing the JVM after mutating a session.
+- Multiple concurrent requests writing to the same session.
 
-Với mỗi kịch bản, ghi nhận **session tồn tại hay không**, các attribute có còn không, log lỗi nào xuất hiện và hành vi ứng dụng khi phải tạo session mới.
+For each case, record **whether the session survived**, whether attributes remained intact, which log errors appeared, and how the application handled creating a fresh session.
 
-## 21. Quan sát qua JMX, log và metric
+## 21. Observing via JMX, Logs, and Metrics
 
-Tomcat cung cấp các thông tin session manager qua JMX tùy triển khai/phiên bản. Những metric thường hữu ích gồm:
+Tomcat exposes session manager data via JMX depending on deployment/version. Helpful metrics include:
 
-| Nhóm | Nên quan sát | Câu hỏi |
+| Category | What to Observe | Question |
 |---|---|---|
-| Active sessions | Số session hiện hành | Session count có tăng vô hạn không? |
-| Created/expired | Tốc độ tạo và hết hạn | Sau restart có burst tạo session mới? |
-| Persistence | Số session được save/load, lỗi serialize/deserialize | Manager đã thực sự ghi và nạp được không? |
-| Startup/stop duration | Thời gian dừng và khởi động Context | Session lớn có làm startup chậm? |
-| Heap/GC | Memory, GC pause | Session khôi phục có làm heap tăng đột ngột? |
-| Disk/Store | Dung lượng, I/O, quyền, độ trễ | Lưu file/DB có nghẽn hoặc hết chỗ? |
-| Authentication | Login success/failure và số lần re-auth | Người dùng có bị logout sau restart? |
+| Active sessions | Current session count | Is session count growing unboundedly? |
+| Created/expired | Creation and expiration rates | Is there a burst of new sessions post-restart? |
+| Persistence | Saved/loaded counts, serialize/deserialize errors | Did the Manager actually save and reload? |
+| Startup/stop duration | Context stop and start times | Are huge sessions slowing restarts? |
+| Heap/GC | Memory usage, GC pauses | Do restored sessions spike heap usage? |
+| Disk/Store | Usage, I/O, permissions, latency | Is file/DB storage bottlenecked or full? |
+| Authentication | Login success/failure and re-auth rates | Are users forced to log in after restarts? |
 
-Không phải mọi Manager cung cấp cùng một metric hoặc MBean attribute. Hãy kiểm tra tên MBean, JMX exporter và phiên bản Tomcat thực tế; đừng giả định một dashboard chung đã đo đủ thông tin.
+Not every Manager exposes identical metrics or MBean attributes. Inspect actual MBean names, JMX exporters, and Tomcat versions rather than assuming a generic dashboard covers everything.
 
-Log thường có thông điệp liên quan đến load/save session, exceptions serialize hoặc classloader. Cần tìm nguyên nhân gốc, không chỉ lỗi HTTP 500 ở lần request đầu tiên.
+Logs commonly capture session save/load messages, serialization exceptions, and classloader errors. Trace down to root causes rather than stopping at the first HTTP 500 error.
 
-## 22. Bảng chẩn đoán sự cố khôi phục session
+## 22. Session Recovery Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Restart xong tất cả user bị logout | Không có persistence, file bị xóa, session hết hạn hoặc cookie không được gửi | Kiểm tra Manager, pathname, volume, cookie và timeout |
-| File SESSIONS.ser không xuất hiện | Chức năng lưu tắt, chưa shutdown sạch, Manager khác hoặc save lỗi | Kiểm tra Context Manager, log dừng và đường dẫn chính xác |
-| Tomcat báo NotSerializableException | Attribute chứa object không serializable | Giảm attribute thành DTO Serializable hoặc ID |
-| InvalidClassException/không nạp class | WAR mới không tương thích object cũ | Kiểm tra class name, serialVersionUID, phiên bản artifact |
-| Session file tồn tại nhưng không nạp | Sai vị trí/permission, classloader lỗi hoặc file hỏng | Đọc log Manager, work dir, quyền filesystem |
-| Cookie còn nhưng request tạo session mới | Session không được nạp, expired hoặc Path/Domain/Host khác | So sánh ID, cookie và Context đang xử lý |
-| Stop hoặc start rất chậm | Quá nhiều session hoặc graph attribute lớn | Đo session size, I/O, heap và thời gian serialization |
-| Node B không có session của Node A | Sticky-only, không replication/shared store | Thiết kế HA đúng, không dựa riêng StandardManager |
-| Mất state sau crash dù dùng PersistentManager | Thay đổi chưa được flush vào Store hoặc Store lỗi | Kiểm tra backup/swap policy và yêu cầu mất dữ liệu |
-| Ứng dụng cũ và mới hiển thị state khác nhau | Class/schema không tương thích, parallel deployment | Kiểm tra chiến lược versioning và migration |
-| Session được restore nhưng login không còn hợp lệ | Cơ chế auth token, account hoặc SSO hết hạn/revoked | Xác thực lại, không ép session cũ vượt chính sách bảo mật |
-| Container restart nhưng dữ liệu không còn | Ephemeral filesystem hoặc volume không được gắn lại | Sử dụng storage/persistence phù hợp hoặc thiết kế stateless |
+| All users logged out after restart | Persistence disabled, file deleted, session expired, or cookie not sent | Check Manager, `pathname`, volumes, cookies, and timeouts |
+| `SESSIONS.ser` file never appears | Saving disabled, unclean shutdown, different Manager, or save error | Check Context Manager, shutdown logs, and exact path |
+| Tomcat reports `NotSerializableException` | Attribute holds non-serializable object | Reduce attributes to `Serializable` DTOs or IDs |
+| `InvalidClassException` / class load failure | New WAR incompatible with old object | Check class names, `serialVersionUID`, artifact versions |
+| Session file exists yet fails to load | Wrong path/permissions, classloader error, or corrupted file | Inspect Manager logs, work dir, filesystem permissions |
+| Cookie present yet request spawns new session | Session failed to load, expired, or Path/Domain/Host mismatch | Compare ID, cookie, and serving Context |
+| Very slow stop or start | Too many sessions or huge attribute graphs | Measure session size, I/O, heap, and serialization time |
+| Node B lacks Node A's session | Sticky-only without replication/shared store | Design proper HA rather than relying solely on `StandardManager` |
+| State lost after crash despite `PersistentManager` | Updates not flushed to Store yet, or Store failed | Review backup/swap policy and data-loss tolerance |
+| Old and new apps display diverging state | Incompatible class/schema, parallel deployment | Review versioning and migration strategy |
+| Session restores yet login fails | Auth token, account, or SSO expired/revoked | Re-authenticate; never force stale sessions past security policy |
+| Container restarts with empty data | Ephemeral filesystem or unmounted volume | Use persistent storage or design statelessly |
 
-Nếu một hệ thống cần đảm bảo không mất phiên khi process bị kill, câu trả lời không phải chỉ tăng timeout hoặc đổi tên `SESSIONS.ser`. Cần điều chỉnh kiến trúc session và cách lưu trạng thái.
+If a system must never lose sessions when a process is killed, the answer is not simply raising timeouts or renaming `SESSIONS.ser`. Redesign the session architecture and state storage layer.
 
-## 23. Chiến lược vận hành khi restart production
+## 23. Operational Strategy for Production Restarts
 
-Một quy trình có kiểm soát:
+A controlled procedure:
 
-1. Xác định yêu cầu kinh doanh: có chấp nhận người dùng đăng nhập lại hoặc mất trạng thái UI không?
-2. Kiểm kê Session Manager, session timeout, loại cookie và chiến lược load balancer.
-3. Đo số session và kích thước trước maintenance.
-4. Nếu chạy cluster, drain một node ra khỏi traffic, đợi request đang chạy hoàn tất.
-5. Dừng Tomcat bình thường; không force kill ngay nếu còn thời gian shutdown cần thiết.
-6. Kiểm tra log shutdown và lỗi persistence; không mặc định save thành công.
-7. Khởi động Tomcat với artifact và cấu hình tương thích, đảm bảo Store còn truy cập được.
-8. Kiểm tra readiness, log load session, một phiên thử có cookie cũ và các chức năng chính.
-9. Đưa node trở lại pool; tiếp tục rolling restart theo quy trình.
-10. Theo dõi lượng login lại, lỗi session, latency và khả năng rollback.
+1. Clarify business requirements: is user re-login or temporary UI state loss acceptable?
+2. Inventory the Session Manager, session timeout, cookie scope, and load balancer strategy.
+3. Measure session count and size prior to maintenance.
+4. In clusters, drain a node out of traffic and wait for active requests to finish.
+5. Stop Tomcat gracefully; avoid force-killing prematurely while shutdown serialization is running.
+6. Inspect shutdown logs and persistence errors; never assume saving succeeded silently.
+7. Start Tomcat with compatible artifacts and config, ensuring the Store remains reachable.
+8. Verify readiness, session load logs, a test session carrying an old cookie, and core flows.
+9. Return the node to the pool and proceed with rolling restarts cleanly.
+10. Monitor re-login rates, session errors, latency, and rollback readiness.
 
-Nếu ứng dụng có schema migration hoặc thay đổi code session class, cần thử khả năng tương thích trước maintenance. Khi không thể bảo toàn session, nên thiết kế hành vi rõ ràng: thông báo session hết hạn, tạo phiên mới an toàn, giữ dữ liệu nghiệp vụ trong kho bền vững.
+If a release includes schema migrations or changes to session classes, test compatibility before maintenance. When sessions cannot be preserved, provide clean UX: notify session expiration, issue a fresh secure session, and retain business records in durable storage.
 
-Không giữ session cũ bằng mọi giá nếu nó xung đột với yêu cầu đăng xuất, thay đổi quyền, revocation hoặc timeout bảo mật. Duy trì tính đúng đắn và an toàn quan trọng hơn tránh một lần đăng nhập lại.
+Never preserve old sessions at all costs if doing so conflicts with logout, privilege changes, revocations, or security timeouts. Correctness and security outweigh avoiding one extra login.
 
-## 24. Checklist triển khai và kiểm thử
+## 24. Deployment and Testing Checklist
 
-**Cấu hình**
+**Configuration**
 
-- Xác định Manager thực tế của đúng web application Context.
-- Kiểm tra StandardManager pathname hoặc PersistentManager/Store theo version Tomcat.
-- Xác định đường dẫn persistence, quyền đọc/ghi và vòng đời filesystem/volume.
-- Kiểm tra session timeout, cookie Path/Domain/Secure/HttpOnly/SameSite.
-- Không đánh đồng session persistence với cluster replication hay database backup.
+- Identify the active Manager for the exact web application Context.
+- Verify `StandardManager pathname` or `PersistentManager`/Store per Tomcat version.
+- Verify persistence paths, read/write permissions, and filesystem/volume lifecycle.
+- Verify session timeouts and cookie `Path`/`Domain`/`Secure`/`HttpOnly`/`SameSite`.
+- Never equate session persistence with cluster replication or database backups.
 
-**Ứng dụng**
+**Application**
 
-- Lưu session attribute nhỏ, Serializable và ít phụ thuộc vào class nội bộ.
-- Không lưu JDBC connection, request/response, thread pool hoặc secret không cần thiết.
-- Định nghĩa chiến lược tương thích serialization khi nâng cấp WAR.
-- Đảm bảo trạng thái nghiệp vụ quan trọng nằm trong database, không chỉ HttpSession.
-- Thiết kế hành vi fallback nếu session restore thất bại.
+- Keep session attributes small, `Serializable`, and loosely coupled to internal classes.
+- Never store JDBC connections, requests/responses, thread pools, or unnecessary secrets.
+- Define a serialization compatibility plan across WAR upgrades.
+- Keep critical business state in databases, not solely in `HttpSession`.
+- Implement safe fallback behavior when session restoration fails.
 
-**Vận hành**
+**Operations**
 
-- Test graceful restart, crash, expired session, incompatible class và volume mất.
-- Xác minh cookie jar cũ và các thuộc tính sau khôi phục.
-- Theo dõi lỗi serialization/deserialization, session count, thời gian stop/start và Store I/O.
-- Bảo vệ file session như dữ liệu nhạy cảm, kiểm soát retention và backup.
-- Với multi-node, xác định rõ sticky, replication hoặc shared session store.
+- Test graceful restarts, crashes, expired sessions, incompatible classes, and lost volumes.
+- Verify old cookie jars and restored attributes post-recovery.
+- Monitor serialization/deserialization errors, session counts, stop/start durations, and Store I/O.
+- Protect session files like sensitive data, enforcing retention and backup policies.
+- For multi-node setups, explicitly validate stickiness, replication, or shared session stores.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Tomcat có thể giúp session sống qua một lần **dừng và khởi động lại bình thường** khi Session Manager được cấu hình để lưu rồi nạp trạng thái, các attribute có thể serialize, file/Store còn nguyên và session chưa hết hạn. Nhưng cơ chế đó không đồng nghĩa chịu được crash, mất node, mất volume, redeploy bất tương thích hoặc thay đổi bảo mật.
+Tomcat can preserve sessions across a **clean stop and restart** when its Session Manager is configured to persist and reload state, attributes are serializable, the file/Store remains intact, and sessions have not expired. Yet this capability does not protect against crashes, node loss, lost volumes, incompatible redeploys, or security changes.
 
-Giới hạn thực tế nằm ở chất lượng dữ liệu session, tương thích class, tốc độ I/O, timeout, quyền truy cập Store và kiến trúc nhiều node. Vì vậy, hãy sử dụng session persistence như một công cụ cải thiện trải nghiệm vận hành, đồng thời giữ dữ liệu nghiệp vụ quan trọng ở hệ thống bền vững và thiết kế ứng dụng xử lý an toàn khi session không thể khôi phục.
+Practical limits stem from session data quality, class compatibility, I/O speed, timeouts, Store permissions, and multi-node architecture. Therefore, treat session persistence as an operational convenience while anchoring critical business records in durable storage and designing applications to recover safely whenever sessions cannot be restored.

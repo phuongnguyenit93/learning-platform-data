@@ -1,12 +1,12 @@
-# Property cục bộ với `local` và phạm vi trong `sequential` hoặc macro
+# Local Properties with `local` and Scoping in `sequential` or Macros
 
-Trong Apache Ant, property thường được dùng để chia sẻ cấu hình giữa nhiều target, chẳng hạn thư mục nguồn, phiên bản thư viện hoặc thư mục đầu ra. Tuy nhiên, có những giá trị chỉ cần tồn tại trong một target, một khối thực thi tuần tự hoặc một lần gọi macro. Nếu mọi giá trị đều được đặt ở phạm vi toàn project, các target hoặc macro có thể vô tình dùng chung tên property và ảnh hưởng lẫn nhau.
+In Apache Ant, properties are commonly used to share configuration across multiple targets, such as source directories, library versions, or output directories. However, some values only need to exist inside a single target, a sequential execution block, or a single macro call. If every value were placed at the project-wide scope, targets or macros could accidentally share property names and interfere with each other.
 
-Ant cung cấp task `<local>` để khai báo property cục bộ. Property này chỉ nhìn thấy trong phạm vi được khai báo, nhờ đó có thể dùng lại tên property trong các target, các khối `sequential` hoặc các lần gọi macro mà không làm rò rỉ giá trị ra phạm vi bên ngoài.
+Ant provides the `<local>` task to declare local properties. Such a property is visible only within the declared scope, allowing property names to be reused across targets, `sequential` blocks, or macro invocations without leaking values to outer scopes.
 
-## 1. Property toàn project và property cục bộ
+## 1. Project-wide properties and local properties
 
-Thông thường, property được khai báo bằng task `<property>` ở cấp project:
+Normally, properties are declared using the `<property>` task at the project level:
 
 ```xml
 <project name="local-property-demo" default="show" basedir=".">
@@ -20,15 +20,15 @@ Thông thường, property được khai báo bằng task `<property>` ở cấp
 </project>
 ```
 
-Property `environment` có thể được sử dụng ở các target trong project. Ant có quy tắc property bất biến: khi một property đã được đặt, một lần khai báo thông thường tiếp theo với cùng tên sẽ không thay đổi giá trị đã có.
+The `environment` property can be used across targets in the project. Ant has an immutability rule: once a property is set, a subsequent standard declaration with the same name will not change the existing value.
 
-Điều này hữu ích với cấu hình dùng chung, nhưng có thể gây khó khăn khi một target cần giá trị tạm thời cùng tên. Ví dụ, project đặt `environment=production`, trong khi target kiểm thử muốn dùng `environment=test`. Nếu chỉ gọi `<property>` lần nữa, giá trị toàn project đã được đặt sẽ không bị thay thế.
+This is useful for shared configuration, yet it can cause difficulties when a target needs a temporary value with the same name. For example, the project sets `environment=production`, while a test target wants to use `environment=test`. Simply calling `<property>` again will not replace the project-wide value that has already been set.
 
-`<local>` tạo một phạm vi riêng cho property. Trong phạm vi đó, property cục bộ có thể che khuất property cùng tên ở phạm vi bên ngoài. Khi rời khỏi phạm vi cục bộ, giá trị bên ngoài lại được nhìn thấy.
+`<local>` creates a dedicated scope for a property. Within that scope, the local property can shadow a same-named property in an outer scope. When leaving the local scope, the outer value becomes visible again.
 
-## 2. Khai báo property cục bộ bằng `<local>`
+## 2. Declaring local properties with `<local>`
 
-Task `<local>` khai báo tên property sẽ có phạm vi cục bộ:
+The `<local>` task declares a property name that will have local scope:
 
 ```xml
 <target name="test">
@@ -38,9 +38,9 @@ Task `<local>` khai báo tên property sẽ có phạm vi cục bộ:
 </target>
 ```
 
-`<local>` chỉ khai báo phạm vi và tên property; nó không tự gán giá trị. Sau khi khai báo, có thể dùng `<property>` để đặt giá trị cục bộ. Hãy khai báo local trước khi property được sử dụng hoặc được đặt trong phạm vi đó.
+`<local>` only declares the scope and property name; it does not assign a value by itself. After declaring it, you can use `<property>` to set the local value. Declare `local` before the property is used or set in that scope.
 
-Ví dụ đầy đủ dưới đây cho thấy property cục bộ che khuất property toàn project trong target:
+The complete example below shows a local property shadowing a project-wide property inside a target:
 
 ```xml
 <project name="local-property-demo" default="demo" basedir=".">
@@ -60,19 +60,19 @@ Ví dụ đầy đủ dưới đây cho thấy property cục bộ che khuất p
 </project>
 ```
 
-Chạy hai target:
+Run both targets:
 
 ```sh
 ant demo show-global
 ```
 
-Trong target `demo`, Ant hiển thị `test`. Trong target `show-global`, Ant hiển thị `production`. Giá trị `test` chỉ tồn tại trong phạm vi của target `demo`; nó không sửa property toàn project.
+Inside the `demo` target, Ant displays `test`. Inside the `show-global` target, Ant displays `production`. The value `test` only exists within the scope of the `demo` target; it does not modify the project-wide property.
 
-Nếu bỏ `<local name="environment"/>`, lệnh `<property name="environment" value="test"/>` không thể ghi đè property `environment` đã được đặt ở cấp project. Khi đó target vẫn nhìn thấy `production`.
+If `<local name="environment"/>` is omitted, `<property name="environment" value="test"/>` cannot overwrite the `environment` property already set at the project level. In that case, the target still sees `production`.
 
-## 3. Phạm vi trong target
+## 3. Scope inside a target
 
-Khi `<local>` được khai báo trong một target, property cục bộ có hiệu lực trong target đó. Các target khác không nhìn thấy giá trị cục bộ này.
+When `<local>` is declared inside a target, the local property is effective within that target. Other targets do not see this local value.
 
 ```xml
 <project name="target-scope-demo" default="run" basedir=".">
@@ -92,23 +92,23 @@ Khi `<local>` được khai báo trong một target, property cục bộ có hi�
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```sh
 ant run another
 ```
 
-target `run` dùng giá trị `Value for run target`; target `another` dùng lại giá trị `Project value`. Vì vậy, target có thể dùng tên property quen thuộc mà không phải tạo một tên toàn project riêng cho từng giá trị tạm thời.
+the `run` target uses `Value for run target`; the `another` target uses `Project value` again. Thus, targets can use familiar property names without creating a separate project-wide name for every temporary value.
 
-Nếu project không khai báo property toàn cục cùng tên, property cục bộ chỉ có thể được tham chiếu trong phạm vi local đã khai báo. Sau khi ra khỏi target, không có giá trị toàn cục thay thế; do đó không nên trông đợi target khác đọc được giá trị local.
+If the project does not declare a global property of the same name, the local property can only be referenced within the declared local scope. After exiting the target, there is no fallback global value; therefore, do not expect other targets to read a local value.
 
-## 4. Phạm vi trong phần tử `sequential`
+## 4. Scope inside a `sequential` element
 
-`<sequential>` là một container task thực hiện các task con theo thứ tự. Nó thường được dùng bên trong `<parallel>` để gom các bước phải chạy lần lượt trong từng nhánh, hoặc xuất hiện trong phần thân của macro.
+`<sequential>` is a container task that executes child tasks in order. It is often used inside `<parallel>` to group steps that must run sequentially within each branch, or appears in the body of a macro.
 
-Khi khai báo `<local>` bên trong một khối `sequential`, property có phạm vi trong khối tuần tự đó. Điều này hữu ích khi nhiều nhánh tuần tự cần dùng cùng tên property nhưng giữ các giá trị riêng.
+When `<local>` is declared inside a `sequential` block, the property is scoped to that sequential block. This is useful when multiple sequential branches need to use the same property name while keeping separate values.
 
-Ví dụ hai nhánh độc lập trong `<parallel>`:
+Example of two independent branches in `<parallel>`:
 
 ```xml
 <project name="sequential-local-demo" default="run" basedir=".">
@@ -132,17 +132,17 @@ Ví dụ hai nhánh độc lập trong `<parallel>`:
 </project>
 ```
 
-Hai nhánh đều sử dụng tên `component`, nhưng mỗi khối `sequential` có phạm vi local riêng. Nhánh thứ nhất in `Building api`, nhánh thứ hai in `Building web`. Các property cục bộ không ghi đè lẫn nhau và không tạo một property `component` dùng chung ở cấp project.
+Both branches use the name `component`, yet each `sequential` block has its own local scope. The first branch prints `Building api`, and the second prints `Building web`. The local properties do not overwrite each other and do not create a shared `component` property at the project level.
 
-Điểm quan trọng là đặt `<local>` bên trong từng `sequential`, trước task đặt giá trị. Nếu khai báo một property local ở phạm vi bao ngoài rồi để nhiều nhánh dùng chung, giá trị đó thuộc phạm vi bao ngoài và không còn là hai giá trị riêng theo từng nhánh.
+The important point is to place `<local>` inside each `sequential` block, before the task that sets the value. If you declare a local property in an enclosing scope and let multiple branches share it, that value belongs to the enclosing scope and is no longer two separate values per branch.
 
-`<parallel>` có thể thực thi các nhánh đồng thời. Local property theo từng `sequential` giúp tránh va chạm tên property giữa những nhánh đó. Tuy nhiên, nó không tự làm cho các tệp đầu ra, thư mục hoặc tài nguyên dùng chung trở nên an toàn khi nhiều nhánh cùng ghi; các tài nguyên đó vẫn cần được tổ chức riêng hoặc đồng bộ thích hợp.
+`<parallel>` can execute branches concurrently. Local properties per `sequential` help avoid property name collisions between those branches. However, this does not by itself make shared output files, directories, or resources safe when multiple branches write at once; those resources still need to be organized separately or synchronized properly.
 
-## 5. Phạm vi trong macro
+## 5. Scope inside a macro
 
-Macro Ant cho phép định nghĩa một nhóm task có thể tái sử dụng với các thuộc tính đầu vào khác nhau. Nếu macro cần property trung gian, property đó nên có phạm vi trong lần gọi macro để những lần gọi liên tiếp không ảnh hưởng lẫn nhau.
+Ant macros let you define a reusable group of tasks parameterized by input attributes. If a macro needs intermediate properties, those properties should be scoped to the macro invocation so successive calls do not affect each other.
 
-Ví dụ khai báo macro `build-component`:
+Example declaring the `build-component` macro:
 
 ```xml
 <project name="macro-local-demo" default="run" basedir=".">
@@ -165,28 +165,28 @@ Ví dụ khai báo macro `build-component`:
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<macrodef>` định nghĩa macro `build-component`.
-- `<attribute name="component"/>` khai báo thuộc tính đầu vào của macro.
-- `@{component}` là cú pháp tham chiếu thuộc tính macro trong phần thân macro.
-- `<local name="component.message"/>` khai báo property trung gian cục bộ.
-- `${component.message}` đọc property sau khi nó được đặt.
+- `<macrodef>` defines the `build-component` macro.
+- `<attribute name="component"/>` declares an input attribute of the macro.
+- `@{component}` is the syntax for referencing the macro attribute inside the macro body.
+- `<local name="component.message"/>` declares the local intermediate property.
+- `${component.message}` reads the property after it has been set.
 
-Khi target `run` gọi macro với `component="api"`, macro tạo thông điệp `Preparing api`. Lần gọi tiếp theo với `component="web"` tạo thông điệp `Preparing web`. Property `component.message` thuộc phạm vi lần gọi macro, nên giá trị của hai lần gọi không xung đột.
+When the `run` target invokes the macro with `component="api"`, the macro produces the message `Preparing api`. The next invocation with `component="web"` produces `Preparing web`. The `component.message` property is scoped to the macro invocation, so the values from the two calls do not conflict.
 
-Trong macro, cần phân biệt hai cú pháp:
+Inside a macro, distinguish these two syntaxes:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `@{component}` | Thay bằng giá trị attribute của macro invocation |
-| `${component.message}` | Đọc property Ant trong phạm vi hiện hành |
+| `@{component}` | Substituted with the attribute value of the macro invocation |
+| `${component.message}` | Reads an Ant property in the active scope |
 
-Attribute macro không phải là property Ant. Nếu cần giữ một giá trị trung gian để nhiều task trong macro cùng dùng, có thể gán nó vào local property như ví dụ trên.
+A macro attribute is not an Ant property. If you need to hold an intermediate value for multiple tasks inside the macro to use together, you can assign it to a local property as shown above.
 
-## 6. Kết hợp phạm vi cục bộ với property toàn project
+## 6. Combining local scope with project-wide properties
 
-Một cách dùng phổ biến là giữ các cấu hình chung ở cấp project và dùng local property cho giá trị tạm thời của từng target hoặc macro.
+A common pattern is to keep shared configurations at the project level and use local properties for values temporary to a specific target or macro.
 
 ```xml
 <project name="build-config-demo" default="run" basedir=".">
@@ -204,21 +204,21 @@ Một cách dùng phổ biến là giữ các cấu hình chung ở cấp projec
 </project>
 ```
 
-Ở đây, `build.dir` là property toàn project vì nhiều target có thể cùng cần thư mục đầu ra. `profile` chỉ là giá trị riêng của target `run`, vì vậy nó được khai báo bằng `<local>`.
+Here, `build.dir` is a project-wide property because many targets may need the output directory. `profile` is only a value local to the `run` target, so it is declared with `<local>`.
 
-Không nhất thiết phải khai báo local cho mọi property. Hãy dùng property toàn project khi nhiều phần của build cần cùng một cấu hình ổn định; dùng local khi giá trị chỉ có ý nghĩa trong một phạm vi thực thi cụ thể hoặc cần được cô lập giữa các lần gọi.
+You do not need to declare `local` for every property. Use project-wide properties when multiple parts of the build need the same stable configuration; use `local` when a value is meaningful only within a specific execution scope or needs isolation across invocations.
 
-## 7. Quy tắc và giới hạn cần nhớ
+## 7. Rules and limitations to remember
 
-- Task `<local>` có từ Apache Ant 1.8.0. Build dùng Ant cũ hơn có thể không nhận diện task này.
-- `<local>` chỉ khai báo tên và phạm vi property; nó không nhận thuộc tính `value` để gán giá trị trực tiếp.
-- Đặt `<local>` trước khi sử dụng hoặc đặt property trong phạm vi đó.
-- Property cục bộ có thể che khuất property cùng tên ở phạm vi bên ngoài; khi rời phạm vi, property bên ngoài lại được nhìn thấy.
-- Local property vẫn tuân theo nguyên tắc đặt giá trị một lần trong phạm vi của nó. Khai báo local không biến property thành biến có thể gán lại tùy ý.
-- Không khai báo local ở vị trí tùy ý ngoài những phạm vi Ant hỗ trợ như target, sequential hoặc macrodef.
-- Property cục bộ không phải biến Java hay biến shell; nó là property của Ant được giới hạn phạm vi theo cơ chế của Ant.
+- The `<local>` task has been available since Apache Ant 1.8.0. Builds using older Ant versions may not recognize this task.
+- `<local>` only declares the property name and scope; it does not take a `value` attribute to assign a value directly.
+- Place `<local>` before using or setting the property within that scope.
+- A local property can shadow a same-named property in an outer scope; upon leaving the scope, the outer property becomes visible again.
+- Local properties still follow the single-assignment rule within their scope. Declaring `local` does not turn a property into an arbitrarily reassignable variable.
+- Do not declare `local` in arbitrary places outside the scopes supported by Ant, such as `target`, `sequential`, or `macrodef`.
+- A local property is not a Java variable or a shell variable; it is an Ant property whose scope is restricted by Ant's scoping mechanism.
 
-Ví dụ sau không hợp lệ về ý tưởng vì local chưa được khai báo trước khi sử dụng:
+The following example is conceptually invalid because `local` has not been declared before use:
 
 ```xml
 <target name="incorrect-order">
@@ -228,7 +228,7 @@ Ví dụ sau không hợp lệ về ý tưởng vì local chưa được khai b�
 </target>
 ```
 
-Hãy chuyển `<local>` lên trước:
+Move `<local>` earlier:
 
 ```xml
 <target name="correct-order">
@@ -238,26 +238,26 @@ Hãy chuyển `<local>` lên trước:
 </target>
 ```
 
-## 8. Lỗi thường gặp
+## 8. Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Giá trị local không thay thế property toàn project trong target | Chưa khai báo `<local>` trước khi đặt property | Thêm `<local name="..."/>` vào đúng phạm vi trước task đặt giá trị |
-| Target khác vẫn thấy giá trị toàn project | Đang đọc property global sau khi target local đã kết thúc | Đây là hành vi đúng; local không ghi đè giá trị project bên ngoài |
-| Property local không được tìm thấy | Đang tham chiếu nó ngoài target, sequential hoặc macro scope đã khai báo | Chuyển thao tác sử dụng vào đúng phạm vi hoặc truyền dữ liệu qua cơ chế phù hợp |
-| Hai nhánh `sequential` ghi đè giá trị của nhau | Property được khai báo ở phạm vi bao ngoài thay vì từng nhánh | Khai báo cùng tên local riêng bên trong mỗi `sequential` |
-| Các lần gọi macro dùng chung giá trị trung gian ngoài dự kiến | Property trung gian chưa được khai báo local trong macro | Khai báo local trong phần thân macro để cô lập từng lần gọi |
-| Ant báo không nhận diện task `local` | Phiên bản Ant đang chạy cũ hơn 1.8.0 | Dùng phiên bản Ant hỗ trợ task local hoặc thiết kế lại tên property theo cách tương thích |
-| Property local có giá trị cũ trong cùng phạm vi | Property đã được đặt trước đó trong cùng phạm vi | Kiểm tra thứ tự khai báo và tránh kỳ vọng local property có thể gán lại như biến thông thường |
+| Local value does not replace project-wide property inside a target | `<local>` was not declared before setting the property | Add `<local name="..."/>` in the right scope before the value-setting task |
+| Another target still sees the project-wide value | Reading the global property after the local target has finished | This is expected behavior; `local` does not overwrite the outer project value |
+| Local property is not found | Referencing it outside the declared target, sequential, or macro scope | Move usage into the proper scope or pass data via an appropriate mechanism |
+| Two `sequential` branches overwrite each other's values | The property was declared in an enclosing scope instead of each branch | Declare the same local name separately inside each `sequential` |
+| Macro invocations unexpectedly share an intermediate value | The intermediate property was not declared local inside the macro | Declare `local` inside the macro body to isolate each invocation |
+| Ant reports it does not recognize the `local` task | The running Ant version is older than 1.8.0 | Use an Ant version supporting `local` or redesign property names in a compatible way |
+| Local property retains an old value within the same scope | The property was already set earlier in the same scope | Check declaration order and avoid expecting local properties to be reassignable like ordinary variables |
 
-## 9. Checklist khi sử dụng `<local>`
+## 9. Checklist for using `<local>`
 
-- [ ] Đã xác định property là cấu hình dùng chung hay giá trị tạm thời theo phạm vi.
-- [ ] Đã khai báo `<local name="..."/>` bên trong target, sequential hoặc macro phù hợp.
-- [ ] Khai báo local xuất hiện trước khi property được đặt hoặc sử dụng.
-- [ ] Property cùng tên ở phạm vi ngoài được hiểu là giá trị riêng, có thể được local che khuất tạm thời.
-- [ ] Mỗi nhánh `sequential` cần giá trị riêng đều khai báo local trong chính nhánh đó.
-- [ ] Property trung gian của macro được khai báo local để các lần gọi độc lập.
-- [ ] Môi trường chạy sử dụng Apache Ant 1.8.0 trở lên.
+- [ ] Determined whether the property is shared configuration or a scoped temporary value.
+- [ ] Declared `<local name="..."/>` inside the appropriate target, sequential, or macro.
+- [ ] Placed the `local` declaration before the property is set or used.
+- [ ] Understood that a same-named property in an outer scope is a separate value that can be temporarily shadowed by `local`.
+- [ ] Declared `local` inside each `sequential` branch that needs its own value.
+- [ ] Declared intermediate macro properties as `local` so invocations remain independent.
+- [ ] Verified the runtime environment uses Apache Ant 1.8.0 or later.
 
-Khi dùng đúng phạm vi, `<local>` giúp buildfile tái sử dụng tên property một cách an toàn hơn. Target có thể giữ giá trị riêng, các nhánh `sequential` có thể cô lập dữ liệu của mình và macro có thể được gọi nhiều lần mà không để lại property trung gian ở cấp project.
+When used in the right scope, `<local>` lets a buildfile reuse property names much more safely. Targets can keep private values, `sequential` branches can isolate their data, and macros can be invoked repeatedly without leaving intermediate properties at the project level.

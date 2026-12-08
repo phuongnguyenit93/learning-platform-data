@@ -1,24 +1,24 @@
-# Gán trực tiếp vào field và ảnh hưởng đến tính tường minh
+# Direct Field Assignment and Its Impact on Explicitness
 
-Trong Dependency Injection (DI), một đối tượng **sử dụng** một dịch vụ khác nên nhận dịch vụ đó từ bên ngoài, thay vì tự quyết định cách tạo và cấu hình nó. Có nhiều cách đưa dependency vào đối tượng: qua constructor, qua setter hoặc **gán trực tiếp vào field** (*field injection*). Cách thứ ba trông ngắn gọn, nhưng có thể làm các phụ thuộc bắt buộc trở nên khó nhìn thấy, khiến đối tượng tồn tại ở trạng thái chưa sẵn sàng và làm kiểm thử phức tạp hơn.
+In Dependency Injection (DI), an object that **uses** another service should receive that service from the outside rather than deciding how to create and configure it itself. There are several ways to supply a dependency to an object: via constructor, via setter, or by **assigning directly to a field** (*field injection*). The third approach looks concise, but it can make required dependencies hard to spot, allow the object to exist in an unready state, and make testing more complicated.
 
-Bài học thuộc chương **Các cách truyền phụ thuộc** này tập trung vào ý nghĩa của việc gán trực tiếp vào field trong Java thuần và trong DI container, so sánh với constructor injection, đồng thời liên hệ đến Inversion of Control (IoC), composition root, scope và vòng đời đối tượng.
+This lesson in the **Injection Methods** chapter focuses on the meaning of direct field assignment in plain Java and in DI containers, compares it with constructor injection, and connects it to Inversion of Control (IoC), the composition root, scope, and object lifecycle.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **field injection** với việc một lớp tự khởi tạo field bằng `new`, và với phép gán field nằm **bên trong constructor**.
-- Giải thích vì sao yêu cầu dependency qua constructor thường tường minh hơn yêu cầu ngầm qua field.
-- Quan sát lỗi do một field bắt buộc chưa được gán và viết lại ví dụ bằng Java thuần.
-- Chọn giữa constructor injection, setter injection và field injection theo ràng buộc thực tế.
-- Hiểu giới hạn của annotation và DI container khi quản lý field, lifecycle và kiểm thử.
+- Distinguish **field injection** from a class initializing its own field with `new`, and from field assignment **inside a constructor**.
+- Explain why requiring dependencies via constructor is typically more explicit than implicit requirements via fields.
+- Observe errors caused by an unassigned required field and rewrite the example in plain Java.
+- Choose between constructor injection, setter injection, and field injection based on practical constraints.
+- Understand the limitations of annotations and DI containers when managing fields, lifecycle, and testing.
 
-## 1. “Gán trực tiếp vào field” nghĩa là gì?
+## 1. What does "direct field assignment" mean?
 
-Một **field** là biến thành viên lưu trạng thái của đối tượng. Trong ngữ cảnh DI, **field injection** là việc một thành phần bên ngoài cung cấp dependency bằng cách đặt giá trị trực tiếp vào field của đối tượng, thường **sau khi đối tượng đã được tạo**.
+A **field** is a member variable storing an object's state. In the context of DI, **field injection** is when an external component supplies a dependency by placing a value directly into an object's field, usually **after the object has been created**.
 
-Cần phân biệt ba cách viết có bề ngoài tương tự nhưng mang ý nghĩa thiết kế khác nhau.
+Three styles that look superficially similar must be distinguished because they carry different design meanings.
 
-### 1.1. Lớp tự tạo dependency tại chỗ: không phải DI
+### 1.1. Class creates the dependency in place: not DI
 
 ~~~java
 final class OrderService {
@@ -27,41 +27,41 @@ final class OrderService {
 }
 ~~~
 
-Ở đây OrderService **tự chọn và tạo** ConsoleNotificationSender. Field được khởi tạo ngay khi đối tượng được tạo, nhưng dependency không được một thành phần bên ngoài cung cấp. Vì vậy đây là **khởi tạo nội bộ**, không phải dependency injection. Hệ quả là OrderService bị gắn với một triển khai cụ thể.
+Here `OrderService` **chooses and creates** `ConsoleNotificationSender` itself. The field is initialized as soon as the object is created, but the dependency is not supplied by an external component. Therefore, this is **internal initialization**, not dependency injection. As a result, `OrderService` is tied to one concrete implementation.
 
-### 1.2. Mã bên ngoài gán trực tiếp vào field: field injection thủ công
+### 1.2. External code assigns directly to a field: manual field injection
 
 ~~~java
 final class OrderService {
-    NotificationSender sender; // package-private: chỉ để minh họa
+    NotificationSender sender; // package-private: for illustration only
 }
 
-// Mã lắp ghép, trong cùng package:
+// Wiring code, in the same package:
 OrderService service = new OrderService();
 service.sender = new ConsoleNotificationSender();
 ~~~
 
-Đối tượng được tạo trước, rồi mã lắp ghép đặt dependency vào field. Đây là **field injection thủ công**. Java cho phép gán như vậy khi phạm vi truy cập field hợp lệ; `package-private` chỉ cho mã cùng package truy cập. Nếu dùng field `public`, mọi mã có thể gán, làm mất khả năng kiểm soát trạng thái.
+The object is created first, and then the wiring code places the dependency into the field. This is **manual field injection**. Java allows such assignment when field access permits; `package-private` only allows code in the same package to access it. Using a `public` field lets any code assign to it, losing state control.
 
-Việc dùng field có thể gán từ bên ngoài trong ví dụ chỉ giúp thấy cơ chế, **không phải khuyến nghị để mở các field nghiệp vụ thành public**.
+Using an externally assignable field in the example is solely to show the mechanism, **not a recommendation to make business fields public**.
 
-### 1.3. Container gán vào field `private`
+### 1.3. Container assigns to a `private` field
 
-Trong một số DI framework, ta có thể khai báo field bằng annotation; container sử dụng cơ chế nội bộ, thường là reflection, để đưa dependency vào. Ví dụ cú pháp Spring:
+In some DI frameworks, you can declare a field with an annotation; the container uses an internal mechanism, typically reflection, to inject the dependency. Example of Spring syntax:
 
 ~~~java
-// Chỉ minh họa cú pháp framework; không biên dịch bằng Java thuần.
+// Illustrates framework syntax only; does not compile in plain Java.
 class OrderService {
     @Autowired
     private NotificationSender sender;
 }
 ~~~
 
-Mã ứng dụng không trực tiếp gán `sender`; container quản lý việc đó. **Java thuần không tự xử lý `@Autowired`**. Nếu bạn gọi `new OrderService()` ở ngoài container, annotation này không tự tạo hoặc truyền NotificationSender.
+Application code does not directly assign `sender`; the container manages it. **Plain Java does not process `@Autowired` automatically.** If you call `new OrderService()` outside the container, this annotation does not automatically create or pass a `NotificationSender`.
 
-Với field injection do container thực hiện, cần biết rõ giai đoạn injection trong lifecycle của framework. Đừng giả định field đã được gán ngay trong constructor hoặc khi đối tượng được tạo thủ công.
+With container-driven field injection, you need to know the exact injection phase in the framework's lifecycle. Do not assume the field is already assigned inside the constructor or when the object is instantiated manually.
 
-### 1.4. Gán field trong constructor không phải field injection
+### 1.4. Assigning a field inside a constructor is not field injection
 
 ~~~java
 final class OrderService {
@@ -73,76 +73,76 @@ final class OrderService {
 }
 ~~~
 
-Dòng `this.sender = sender` vẫn là phép gán vào field, nhưng **dependency đi vào thông qua tham số constructor**. Đây là **constructor injection**, không được gọi là field injection chỉ vì có thao tác gán. Điểm phân biệt là **đường đi của dependency vào đối tượng**.
+The line `this.sender = sender` is still a field assignment, but **the dependency enters through a constructor parameter**. This is **constructor injection**, not field injection merely because an assignment occurs. The distinguishing factor is **the path by which the dependency enters the object**.
 
-## 2. Vì sao tính tường minh lại quan trọng?
+## 2. Why is explicitness important?
 
-Một dependency có thể là **bắt buộc** khi đối tượng không thể hoàn thành chức năng nếu thiếu nó. Người đọc API của lớp cần nhận ra yêu cầu đó ở ngay thời điểm tạo đối tượng.
+A dependency can be **required** when the object cannot complete its function without it. Readers of a class's API need to recognize that requirement right at the moment of object creation.
 
-Với field injection:
+With field injection:
 
 ~~~java
 OrderService service = new OrderService();
 ~~~
 
-Dòng mã này có thể biên dịch thành công dù `service.sender` chưa được gán. Người đọc phải xem bên trong class, annotation hoặc cấu hình container mới biết cách sử dụng service cho đúng.
+This line compiles successfully even though `service.sender` has not been assigned yet. Readers must inspect the inside of the class, annotations, or container configuration to know how to use the service properly.
 
-Với constructor injection:
+With constructor injection:
 
 ~~~java
 OrderService service = new OrderService(sender);
 ~~~
 
-Dòng khởi tạo biểu lộ rõ rằng service cần một NotificationSender. Không có một constructor rỗng tương ứng thì mã bên ngoài không thể bỏ qua tham số bắt buộc.
+The instantiation line clearly expresses that the service needs a `NotificationSender`. Without a corresponding empty constructor, external code cannot omit the required parameter.
 
-| Tiêu chí | Gán trực tiếp vào field | Constructor injection |
+| Criterion | Direct field assignment | Constructor injection |
 | --- | --- | --- |
-| Nhìn constructor biết dependency bắt buộc? | Thường **không**, nếu constructor không khai báo dependency | **Có**, dependency thể hiện thành tham số |
-| Đối tượng có thể được tạo khi thiếu dependency? | **Có thể**, vì field tham chiếu mặc định là `null` | Không qua constructor yêu cầu dependency; vẫn cần kiểm tra `null` |
-| Thay dependency sau khi tạo? | Có thể nếu field còn cho phép ghi | Không qua field `private final` |
-| Xác nhận invariant ngay lúc tạo? | Khó hơn do có bước gán sau khi tạo | Thuận tiện kiểm tra ở constructor |
-| Tạo thủ công trong test? | Phải biết và thực hiện bước gán bổ sung | Truyền fake/mock ngay tại `new` |
-| Ràng buộc với container/reflection? | Thường có nếu field `private` được container quản lý | Java thuần dùng được trực tiếp |
-| Dùng chung một interface theo DIP? | Có thể | Có thể |
+| Can you see required dependencies from the constructor? | Usually **no**, if the constructor declares no dependencies | **Yes**, dependencies appear as parameters |
+| Can the object be created without its dependencies? | **Possible**, since reference fields default to `null` | Not via the constructor requiring the dependency; still need to check `null` |
+| Change dependency after creation? | Possible if the field remains writable | Not via a `private final` field |
+| Verify invariants right at creation? | Harder due to the post-creation assignment step | Convenient to check inside the constructor |
+| Manual creation in tests? | Must know about and perform the extra assignment step | Pass fake/mock directly at `new` |
+| Coupling to container/reflection? | Typically yes if `private` fields are managed by a container | Plain Java can use it directly |
+| Use the same interface per DIP? | Possible | Possible |
 
-Các nhận xét này nói về **tính tường minh và khả năng kiểm soát trạng thái**, không phải khẳng định field injection luôn hỏng. DI container có thể phát hiện dependency chưa được cấu hình và báo lỗi khi khởi tạo ứng dụng; tuy nhiên constructor của class vẫn không diễn đạt đầy đủ nhu cầu đó với người dùng class ở Java thuần.
+These observations concern **explicitness and state control**, not a claim that field injection is always broken. DI containers can detect unconfigured required dependencies and fail at application startup; however, the class's constructor still fails to communicate that requirement to callers in plain Java.
 
-## 3. Vấn đề “đối tượng đã tồn tại nhưng chưa sẵn sàng”
+## 3. The "object exists but is not ready" problem
 
-Field tham chiếu của Java được gán giá trị mặc định là `null` nếu không được khởi tạo tường minh. Vì vậy đối tượng có thể tồn tại hợp lệ về mặt cú pháp nhưng chưa thỏa điều kiện để chạy nghiệp vụ.
+Java reference fields default to `null` if not explicitly initialized. Consequently, an object can be syntactically valid yet not satisfy the conditions to run business logic.
 
 ~~~mermaid
 flowchart TD
-    A["new OrderService()"] --> B["Đối tượng tồn tại"]
-    B --> C{"Field sender đã được gán?"}
-    C -->|"Chưa"| D["Gọi nghiệp vụ: nguy cơ NullPointerException"]
-    C -->|"Rồi"| E["Gọi nghiệp vụ"]
-    F["Composition root hoặc DI container"] -->|"Gán field sau khi tạo"| C
+    A["new OrderService()"] --> B["Object exists"]
+    B --> C{"Is field sender assigned?"}
+    C -->|"No"| D["Business call: risk of NullPointerException"]
+    C -->|"Yes"| E["Business call"]
+    F["Composition root or DI container"] -->|"Assigns field after creation"| C
 ~~~
 
-Sơ đồ cho thấy một **khoảng trống về thời gian** giữa bước tạo đối tượng và bước inject dependency. Nếu đối tượng bị sử dụng quá sớm, một field bắt buộc có thể vẫn rỗng.
+The diagram shows a **time gap** between object creation and dependency injection. If the object is used too early, a required field may still be empty.
 
-Ngoài lỗi `NullPointerException`, tình trạng tạo rồi mới gán còn gây các vấn đề:
+Beyond `NullPointerException`, creating first and assigning later causes other issues:
 
-- **Trạng thái trung gian:** đối tượng đã được trả về cho mã khác nhưng chưa có đủ collaborator.
-- **Dễ quên bước lắp ghép:** đặc biệt trong bài kiểm thử hoặc khi ai đó tự gọi `new` ngoài container.
-- **Có thể bị ghi đè:** field không `final` có thể bị thay đổi sau khi hoạt động; cần chủ động kiểm soát nếu không muốn đổi dependency.
-- **Khó theo dõi yêu cầu:** dependency được thể hiện ở field, annotation và cấu hình hơn là tại chữ ký constructor.
+- **Intermediate state:** the object has already been returned to other code without having all collaborators.
+- **Easy to omit wiring step:** especially in tests or when someone manually calls `new` outside the container.
+- **Can be overwritten:** non-`final` fields can be altered after starting operation; active control is required if changing the dependency is unintended.
+- **Hard to track requirements:** dependencies are expressed in fields, annotations, and configuration rather than in the constructor signature.
 
-Các framework có quy tắc lifecycle riêng để hạn chế việc cung cấp đối tượng chưa khởi tạo xong. Dẫu vậy, một lớp được xây dựng theo field injection thường ít an toàn hơn khi được dùng độc lập ngoài cơ chế lifecycle đó.
+Frameworks have specific lifecycle rules to reduce the chance of handing out incompletely initialized objects. Even so, a class built with field injection is usually less safe when used standalone outside that lifecycle mechanism.
 
-## 4. Thực hành: hai cách truyền cùng một dependency bằng Java thuần
+## 4. Practice: two ways to pass the same dependency in plain Java
 
-Chương trình sau chạy với **Java 17 trở lên**, không cần thư viện hoặc DI container. Chúng ta giả lập việc một đơn hàng cần gửi thông báo xác nhận. Vì chỉ minh họa kỹ thuật DI, nơi gửi thông báo ở đây là console, không gửi email thật.
+The following program runs on **Java 17 or later**, requiring no libraries or DI container. We simulate an order needing to send a confirmation notification. Because this only illustrates the DI technique, notifications are sent to the console rather than real email.
 
-Lưu toàn bộ đoạn mã vào `Main.java`:
+Save the entire snippet into `Main.java`:
 
 ~~~java
 import java.util.Objects;
 
 record Order(String id) {}
 
-// Hợp đồng được phần nghiệp vụ sử dụng.
+// Contract used by the business logic.
 interface NotificationSender {
     void sendConfirmation(String orderId);
 }
@@ -154,9 +154,9 @@ final class ConsoleNotificationSender implements NotificationSender {
     }
 }
 
-// Cách 1: field injection thủ công, chỉ để quan sát rủi ro.
+// Approach 1: manual field injection, only to observe the risk.
 final class FieldInjectedOrderService {
-    NotificationSender sender; // package-private cho ví dụ cùng package
+    NotificationSender sender; // package-private for same-package example
 
     void place(Order order) {
         if (order == null || order.id() == null
@@ -164,12 +164,12 @@ final class FieldInjectedOrderService {
             throw new IllegalArgumentException("Ma don khong hop le");
         }
 
-        // Có thể lỗi nếu người lắp ghép chưa gán sender.
+        // May fail if the assembler has not assigned sender yet.
         sender.sendConfirmation(order.id());
     }
 }
 
-// Cách 2: constructor injection thể hiện dependency bắt buộc.
+// Approach 2: constructor injection expresses the required dependency.
 final class ConstructorInjectedOrderService {
     private final NotificationSender sender;
 
@@ -187,12 +187,12 @@ final class ConstructorInjectedOrderService {
     }
 }
 
-// Composition root: chọn và tạo dependency tại điểm bắt đầu.
+// Composition root: select and create dependencies at the entry point.
 public class Main {
     public static void main(String[] args) {
         NotificationSender sender = new ConsoleNotificationSender();
 
-        // Một đối tượng field-injected có thể bị dùng khi chưa sẵn sàng.
+        // A field-injected object can be used before it is ready.
         FieldInjectedOrderService incomplete =
                 new FieldInjectedOrderService();
 
@@ -202,13 +202,13 @@ public class Main {
             System.out.println("Field injection: sender chua duoc gan");
         }
 
-        // Phải nhớ thực hiện bước gán thứ hai.
+        // Must remember to perform the second assignment step.
         FieldInjectedOrderService fieldService =
                 new FieldInjectedOrderService();
         fieldService.sender = sender;
         fieldService.place(new Order("O-02"));
 
-        // Đối tượng constructor-injected nhận dependency lúc tạo.
+        // A constructor-injected object receives its dependency at creation.
         ConstructorInjectedOrderService constructorService =
                 new ConstructorInjectedOrderService(sender);
         constructorService.place(new Order("O-03"));
@@ -216,14 +216,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Field injection: sender chua duoc gan
@@ -231,20 +231,20 @@ Da gui xac nhan: O-02
 Da gui xac nhan: O-03
 ~~~
 
-Ví dụ chủ động bắt một `NullPointerException` để minh họa tình huống dependency chưa được gán. Trong chương trình thực tế, **không nên dùng exception này như một bước bình thường của luồng nghiệp vụ**.
+The example intentionally catches a `NullPointerException` to illustrate the unassigned-dependency scenario. In a real program, **you should not use this exception as a normal step in business flow**.
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `new FieldInjectedOrderService()` tạo được đối tượng, dù `sender` đang là `null`.
-2. Để đối tượng hoạt động, composition root phải nhớ gán `fieldService.sender = sender`. Bước này dễ bị bỏ sót hoặc đặt sai thời điểm.
-3. `new ConstructorInjectedOrderService(sender)` yêu cầu truyền dependency ngay khi tạo. Constructor cũng kiểm tra `null` để từ chối cấu hình sai sớm.
-4. Hai service đều làm việc với `NotificationSender` là interface. Nhờ vậy, có thể thay ConsoleNotificationSender bằng adapter khác mà không sửa logic gọi thông báo. Đây là hướng thiết kế phù hợp **Dependency Inversion Principle (DIP)**.
+1. `new FieldInjectedOrderService()` succeeds in creating the object even though `sender` is `null`.
+2. For the object to work, the composition root must remember to assign `fieldService.sender = sender`. This step is easy to omit or misplace in timing.
+3. `new ConstructorInjectedOrderService(sender)` requires passing the dependency immediately at creation. The constructor also checks `null` to reject invalid configuration early.
+4. Both services work against the `NotificationSender` interface. As a result, `ConsoleNotificationSender` can be replaced with another adapter without modifying the notification-calling logic. This aligns with the **Dependency Inversion Principle (DIP)**.
 
-**Lưu ý về truy cập:** field `sender` được để package-private chỉ để mã Main cùng package có thể gán. Khi chuyển các lớp sang nhiều package, cách này không còn hoạt động từ bên ngoài package. Mở field thành `public` chỉ để “inject” sẽ khiến trạng thái lớp khó được bảo vệ; trong thiết kế thông thường, nên giữ field `private` và lựa chọn một đường truyền dependency có chủ đích.
+**Note on access:** the `sender` field was left package-private solely so `Main` in the same package can assign it. When moving classes across multiple packages, this no longer works from outside the package. Making a field `public` just to "inject" it makes protecting class state difficult; in standard design, keep fields `private` and choose an intentional dependency-passing channel.
 
-## 5. Hệ quả trong kiểm thử: biết dependency bằng cách nào?
+## 5. Impact on testing: how do you know the dependencies?
 
-Kiểm thử nghiệp vụ thường cần fake để quan sát lời gọi, tránh khởi động hạ tầng. Với constructor injection, việc xây dựng đối tượng cần kiểm thử diễn đạt ngay những dependency phải cấp:
+Business tests often need fakes to observe calls and avoid starting infrastructure. With constructor injection, constructing the object under test immediately expresses which dependencies must be provided:
 
 ~~~java
 RecordingSender fake = new RecordingSender();
@@ -252,18 +252,18 @@ ConstructorInjectedOrderService service =
         new ConstructorInjectedOrderService(fake);
 ~~~
 
-Với field injection thủ công, mã kiểm thử có thêm bước dễ quên:
+With manual field injection, test code has an extra step that is easy to forget:
 
 ~~~java
 RecordingSender fake = new RecordingSender();
 FieldInjectedOrderService service =
         new FieldInjectedOrderService();
-service.sender = fake; // nếu quên, chỉ khi gọi place(...) mới phát hiện
+service.sender = fake; // if forgotten, only detected when place(...) is called
 ~~~
 
-Nếu field là `private` và container dùng reflection để inject, test bằng Java thuần sẽ không thể gán trực tiếp từ một lớp bên ngoài. Khi đó người viết test có thể phải khởi động container, dùng công cụ reflection hoặc thêm API chỉ để phục vụ test. Những cách này không phải lúc nào cũng sai, nhưng làm test phụ thuộc nhiều hơn vào cơ chế tạo đối tượng.
+If the field is `private` and the container uses reflection to inject it, plain Java tests cannot assign it directly from an external class. Test authors may then have to start the container, use reflection utilities, or add test-only APIs. These workarounds are not always wrong, but they couple tests more tightly to the object-creation mechanism.
 
-Thử tự viết một test nhỏ bằng Java thuần. Giữ `Main.java` ở trên và lưu đoạn dưới vào `OrderServiceTest.java` trong cùng thư mục:
+Try writing a small test in plain Java. Keep `Main.java` above and save the snippet below into `OrderServiceTest.java` in the same directory:
 
 ~~~java
 final class RecordingSender implements NotificationSender {
@@ -290,7 +290,7 @@ public class OrderServiceTest {
             throw new AssertionError("Gui thong bao khong dung");
         }
 
-        // Dependency bat buoc thieu se bi tu choi ngay khi new.
+        // Missing required dependency is rejected right at new.
         boolean rejectedNull = false;
         try {
             new ConstructorInjectedOrderService(null);
@@ -307,23 +307,23 @@ public class OrderServiceTest {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java OrderServiceTest.java
 java OrderServiceTest
 ~~~
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Test xác minh hai điều: service sử dụng đúng NotificationSender và từ chối một dependency bắt buộc không hợp lệ ngay khi khởi tạo. Đây là lợi ích của **API tường minh và invariant được kiểm tra sớm**; chưa phải kiểm thử bộ gửi thông báo thực tế. Adapter thật vẫn cần kiểm thử tích hợp nếu có kết nối mạng hoặc hệ thống ngoài.
+The test verifies two things: the service uses the right `NotificationSender` and rejects an invalid required dependency immediately at initialization. This is the benefit of an **explicit API and early-checked invariants**; it is not yet a test of the real notification sender. Real adapters still require integration tests if they connect to networks or external systems.
 
-## 6. Field injection trong DI container: điều gì được che giấu?
+## 6. Field injection in a DI container: what is hidden?
 
-Một số framework cho phép viết ngắn gọn như sau:
+Some frameworks allow concise code like this:
 
 ~~~java
-// Minh họa kiểu sử dụng Spring; không thuộc ví dụ Java thuần.
+// Illustrating Spring-style usage; not part of the plain Java example.
 @Component
 class OrderService {
     @Autowired
@@ -335,22 +335,22 @@ class OrderService {
 }
 ~~~
 
-Khi container quản lý bean và injection được cấu hình đúng, container có thể tìm triển khai NotificationSender và gán vào field. Điều này tiết kiệm mã constructor, nhưng tạo ra **một hợp đồng khởi tạo ngầm**:
+When the container manages the bean and injection is configured properly, the container can find a `NotificationSender` implementation and assign it to the field. This saves constructor boilerplate, yet creates **an implicit initialization contract**:
 
-- Chữ ký `OrderService()` không cho biết rõ một NotificationSender là bắt buộc.
-- `new OrderService()` bên ngoài container không có hành vi injection tương tự.
-- Việc injection xảy ra ở giai đoạn lifecycle do framework quyết định; gọi phương thức cần dependency trước giai đoạn đó có thể lỗi.
-- Muốn hiểu đầy đủ cách tạo lớp, người đọc phải biết annotation, cơ chế cấu hình và quy tắc của framework.
+- The `OrderService()` signature does not clearly show that a `NotificationSender` is required.
+- `new OrderService()` outside the container does not have the same injection behavior.
+- Injection occurs at a lifecycle stage determined by the framework; calling a method that needs the dependency before that stage can fail.
+- To fully understand how the class is created, a reader must know the annotations, configuration mechanism, and framework rules.
 
-Không nên kết luận rằng container **luôn** để thiếu dependency đến khi gọi nghiệp vụ: nhiều container có thể báo lỗi khi khởi động nếu thiếu bean bắt buộc. Vấn đề của field injection vẫn là **nhu cầu phụ thuộc khó thấy hơn khi chỉ nhìn vào API của lớp**.
+Do not conclude that a container **always** leaves a dependency missing until a business call occurs: many containers can report an error at startup if a required bean is missing. The issue with field injection remains that **dependency requirements are harder to spot when looking only at the class's API**.
 
-Field injection bằng reflection cũng không phải lựa chọn tốt để xây dựng một đối tượng bất biến với các dependency bắt buộc là field `private final`. Constructor injection phù hợp hơn cho invariant đó vì giá trị được đặt lúc tạo đối tượng.
+Field injection via reflection is also not a good choice for constructing an immutable object whose required dependencies are `private final` fields. Constructor injection fits that invariant better because values are set at object creation time.
 
-## 7. So sánh với setter injection và constructor injection
+## 7. Comparison with setter injection and constructor injection
 
-Không phải mọi dependency đều có cùng nhu cầu. Sự khác nhau nằm ở **thời điểm**, **cách kiểm tra hợp lệ** và **ai được phép thay dependency**.
+Not every dependency has the same requirements. Differences lie in **timing**, **validation**, and **who is allowed to swap the dependency**.
 
-### Constructor injection: ưu tiên cho dependency bắt buộc
+### Constructor injection: preferred for required dependencies
 
 ~~~java
 final class PriceService {
@@ -362,43 +362,43 @@ final class PriceService {
 }
 ~~~
 
-Đối tượng chỉ có thể được tạo thông qua constructor yêu cầu TaxPolicy; field `final` biểu đạt rằng tham chiếu dependency không bị gán lại sau khi khởi tạo. **Constructor injection thường là lựa chọn mặc định tốt cho cộng tác viên bắt buộc**. Tuy nhiên, nếu TaxPolicy là đối tượng mutable thì từ khóa `final` chỉ giữ cố định tham chiếu, không khiến toàn bộ đồ thị đối tượng bất biến.
+The object can only be created via a constructor requiring `TaxPolicy`; the `final` field expresses that the dependency reference will not be reassigned after initialization. **Constructor injection is generally a good default choice for required collaborators**. However, if `TaxPolicy` is a mutable object, the `final` keyword only fixes the reference, not making the entire object graph immutable.
 
-### Setter injection: thích hợp khi cho phép cấu hình hay thay đổi sau khi tạo
+### Setter injection: suitable when post-creation configuration or change is allowed
 
 ~~~java
 final class ReportService {
     private AuditLogger auditLogger;
 
     void setAuditLogger(AuditLogger auditLogger) {
-        this.auditLogger = auditLogger; // có thể kiểm tra hợp lệ tại đây
+        this.auditLogger = auditLogger; // validation can be performed here
     }
 }
 ~~~
 
-Setter biểu lộ rõ một thao tác cấu hình có tên, có thể thực hiện kiểm tra và kiểm soát ghi đè. Phù hợp khi dependency thực sự **không bắt buộc** hoặc được phép cấu hình lại một cách có chủ ý. Nếu dependency là bắt buộc, setter vẫn có nguy cơ tạo trạng thái trung gian “chưa sẵn sàng”; cần thiết kế quy tắc hoàn tất cấu hình riêng.
+A setter explicitly exposes a named configuration operation, allowing validation and override control. It fits when a dependency is genuinely **optional** or intentionally reconfigurable. If the dependency is required, a setter still risks creating an "unready" intermediate state; separate configuration-completion rules must be designed.
 
-### Field injection: đơn giản về cú pháp, kém rõ ở hợp đồng tạo đối tượng
+### Field injection: syntactically simple, less explicit in the creation contract
 
 ~~~java
 final class ReportService {
-    AuditLogger auditLogger; // dự kiến được gán sau khi new
+    AuditLogger auditLogger; // expected to be assigned after new
 }
 ~~~
 
-Field injection có thể phù hợp trong những môi trường bị framework kiểm soát chặt và quy ước nhóm đã rõ ràng, nhưng đổi lại việc hiểu dependency thường cần đọc toàn bộ class và cơ chế container. Đối với Java thuần và học nền tảng DI, constructor injection giúp quan sát rõ hơn **ai tạo, ai truyền và khi nào đối tượng sẵn sàng**.
+Field injection may fit in environments tightly controlled by a framework where team conventions are clear, but in exchange, understanding dependencies often requires reading the entire class and container mechanics. For plain Java and learning DI fundamentals, constructor injection makes it clearer **who creates, who passes, and when the object is ready**.
 
-| Tình huống | Cách thường nên cân nhắc | Lý do |
+| Scenario | Approach generally worth considering | Reason |
 | --- | --- | --- |
-| Service không thể hoạt động khi thiếu một dependency | Constructor injection | Thể hiện yêu cầu ngay ở chữ ký khởi tạo |
-| Dependency là lựa chọn cấu hình, có thể bật/tắt | Constructor với giá trị mặc định rõ ràng hoặc setter | Biểu đạt tính tùy chọn một cách chủ đích |
-| Cần thay collaborator khi đối tượng đã chạy | Setter hoặc cơ chế cấu hình có kiểm soát | Cho phép kiểm tra và đồng bộ khi thay đổi |
-| Framework quản lý toàn bộ lifecycle và cho phép field injection | Có thể dùng, hiểu rõ đánh đổi | Cần ý thức về API ngầm và cách test |
-| Muốn tránh lệ thuộc vào container trong unit test | Constructor injection | Tạo đối tượng và fake bằng Java thuần |
+| Service cannot function without a dependency | Constructor injection | Expresses the requirement right in the creation signature |
+| Dependency is a configuration option that can be enabled/disabled | Constructor with explicit default or setter | Expresses optionality intentionally |
+| Need to swap collaborator while the object is running | Setter or controlled configuration mechanism | Allows validation and synchronization during changes |
+| Framework manages entire lifecycle and supports field injection | Can be used, understanding the trade-offs | Must be aware of the implicit API and how to test |
+| Want to avoid coupling unit tests to a container | Constructor injection | Instantiate objects and fakes in plain Java |
 
-## 8. Liên hệ với composition root, scope và vòng đời
+## 8. Relationship to composition root, scope, and lifecycle
 
-**Composition root** là nơi ứng dụng quyết định chọn, tạo và lắp ghép các dependency. Với constructor injection, việc lắp ghép thường thể hiện trong cùng một biểu thức:
+The **composition root** is where the application decides how to select, create, and wire dependencies. With constructor injection, wiring is often expressed in a single expression:
 
 ~~~java
 NotificationSender sender = new ConsoleNotificationSender();
@@ -406,7 +406,7 @@ ConstructorInjectedOrderService service =
         new ConstructorInjectedOrderService(sender);
 ~~~
 
-Với field injection, composition root hoặc container phải tạo đối tượng trước rồi thực hiện bước gán tiếp theo:
+With field injection, the composition root or container must create the object first and then perform the subsequent assignment step:
 
 ~~~java
 NotificationSender sender = new ConsoleNotificationSender();
@@ -415,59 +415,59 @@ FieldInjectedOrderService service =
 service.sender = sender;
 ~~~
 
-Trong ví dụ đơn giản, hai cách cuối cùng đều cung cấp được cùng một NotificationSender. Tuy nhiên, khi đồ thị đối tượng có nhiều nhánh, việc phải nhớ các bước gán bổ sung làm cho thời điểm “lắp ghép xong” khó nhận ra.
+In a simple example, both approaches end up providing the same `NotificationSender`. However, when the object graph has many branches, having to remember extra assignment steps makes the "wiring complete" moment harder to recognize.
 
-**Scope** trả lời câu hỏi một đối tượng được dùng trong bao lâu: toàn ứng dụng, mỗi request hay mỗi thao tác. **Vòng đời** xác định lúc tạo, cấp dependency, sử dụng và giải phóng tài nguyên. Việc chọn field injection **không quyết định scope**. Một field có thể trỏ đến dependency dùng chung hoặc có vòng đời ngắn, tùy cấu hình. Nếu gán một dependency có scope ngắn vào một service sống lâu, cần xem lại cơ chế quản lý scope; cả field injection lẫn constructor injection đều không tự sửa được sai lệch này.
+**Scope** answers how long an object is used: application-wide, per request, or per operation. **Lifecycle** defines when it is created, receives dependencies, is used, and releases resources. Choosing field injection **does not determine scope**. A field can point to a shared dependency or a short-lived one, depending on configuration. If a short-scoped dependency is assigned to a long-lived service, scope management must be reviewed; neither field injection nor constructor injection automatically fixes this mismatch.
 
-Một hệ quả khác của việc để dependency ghi được sau khi khởi tạo là **thay đổi khi có nhiều luồng**. Nếu một thread đang chạy nghiệp vụ trong khi thread khác gán lại field, ứng dụng phải tự bảo đảm an toàn luồng và quy tắc visibility thích hợp. Tránh coi việc đổi dependency bằng phép gán field là giải pháp cấu hình động an toàn mặc định.
+Another consequence of leaving dependencies writable after initialization is **changes across multiple threads**. If one thread is executing business logic while another thread reassigns the field, the application itself must guarantee thread safety and proper visibility rules. Avoid treating field-assignment swaps as a safe default dynamic-configuration solution.
 
-Cuối cùng, việc inject một đối tượng giữ tài nguyên (`AutoCloseable`, kết nối, client mạng) không đồng nghĩa người tiêu thụ có quyền đóng nó. Nơi tạo hoặc quản lý vòng đời cần quy định rõ ai đóng và lúc nào, bất kể đường injection là field hay constructor.
+Finally, injecting an object that holds resources (`AutoCloseable`, connections, network clients) does not mean the consumer has the right to close it. The place creating or managing the lifecycle must clearly specify who closes it and when, regardless of whether the injection path is a field or a constructor.
 
-## 9. Các dấu hiệu cần xem lại trong code
+## 9. Signs to review in code
 
-| Dấu hiệu | Rủi ro hoặc nhầm lẫn | Hướng xử lý |
+| Sign | Risk or confusion | Direction to address |
 | --- | --- | --- |
-| `new Service()` thành công nhưng service không chạy khi thiếu field | Dependency bắt buộc bị ẩn khỏi API | Chuyển thành tham số constructor và kiểm tra hợp lệ |
-| Dùng `public SomeRepository repository;` chỉ để inject | Mã bất kỳ có thể ghi đè trạng thái | Giữ encapsulation, dùng constructor hoặc setter có kiểm soát |
-| Có `@Autowired private ...` rồi test bằng `new` | Annotation không được container xử lý | Tạo qua container khi cần test tích hợp, hoặc chuyển constructor injection |
-| Trong constructor gọi phương thức sử dụng field được container inject | Field có thể chưa được inject vào thời điểm đó | Tránh sử dụng field theo cách này; đưa dependency bắt buộc vào constructor |
-| Có nhiều field `@Autowired` nhưng constructor rỗng | Khó nhận ra số lượng dependency khi sử dụng lớp | Cân nhắc constructor rõ tham số và xem lại trách nhiệm của lớp |
-| Cố giải quyết vòng phụ thuộc bằng gán field sau | Che giấu coupling và tạo trạng thái khởi tạo khó hiểu | Thiết kế lại ranh giới trách nhiệm và hướng phụ thuộc |
-| Field `final` bị hiểu nhầm là “object hoàn toàn bất biến” | Đối tượng được tham chiếu vẫn có thể mutable | Xem xét thread safety và nội dung trạng thái của dependency |
+| `new Service()` succeeds, yet service fails when field is missing | Required dependency is hidden from the API | Move to constructor parameter and validate |
+| Using `public SomeRepository repository;` solely for injection | Arbitrary code can overwrite state | Preserve encapsulation; use constructor or controlled setter |
+| Having `@Autowired private ...` and testing with `new` | Annotations are not processed by a container | Create via container for integration tests, or switch to constructor injection |
+| Calling a method using a container-injected field inside the constructor | The field may not be injected yet at that time | Avoid using the field that way; pass required dependencies into the constructor |
+| Multiple `@Autowired` fields with an empty constructor | Hard to notice dependency count when using the class | Consider an explicit parameterized constructor and review class responsibilities |
+| Trying to break circular dependencies via post-creation field assignment | Hides coupling and creates confusing initialization states | Redesign responsibility boundaries and dependency directions |
+| Mistaking a `final` field for a "completely immutable object" | The referenced object can still be mutable | Review thread safety and the dependency's internal state |
 
-Một điểm cần làm rõ là **DIP** và **DI** không phải cùng một khái niệm. Dùng field injection với interface phù hợp vẫn có thể tuân thủ Dependency Inversion Principle về hướng phụ thuộc mã nguồn. Nhưng việc tuân thủ DIP **không** giải quyết nhược điểm về tính tường minh và thời điểm khởi tạo của field injection. Constructor injection giúp trình bày dependency rõ ràng hơn ngay cả khi hai cách đều đang phụ thuộc vào cùng một interface.
+One point to clarify is that **DIP** and **DI** are not the same concept. Using field injection with appropriate interfaces can still comply with the Dependency Inversion Principle regarding source-code dependency direction. Yet complying with DIP **does not** solve the explicitness and initialization-timing drawbacks of field injection. Constructor injection presents dependencies more clearly even when both approaches depend on the exact same interface.
 
-## 10. Bài tập suy luận và thực hành
+## 10. Reasoning and practice exercises
 
-**Bài tập 1 — Nhận diện cơ chế**
+**Exercise 1 — Identifying the mechanism**
 
-Xem ba đoạn sau:
+Examine the three snippets below:
 
 ~~~java
 // A
 private Logger logger = new ConsoleLogger();
 
 // B
-Logger logger; // composition root gán sau khi new
+Logger logger; // composition root assigns after new
 
 // C
 private final Logger logger;
 Service(Logger logger) { this.logger = logger; }
 ~~~
 
-Hãy phân loại: A là **tự khởi tạo phụ thuộc**, B là **field injection thủ công** nếu field được bên ngoài gán, C là **constructor injection**. Đoạn C có phép gán vào field nhưng không được gọi là field injection.
+Classify them: A is **self-initialization of the dependency**, B is **manual field injection** if assigned from outside, and C is **constructor injection**. Snippet C contains a field assignment yet is not called field injection.
 
-**Bài tập 2 — Tìm thời điểm phát hiện lỗi**
+**Exercise 2 — Finding when errors are detected**
 
-Một đối tượng có field `NotificationSender sender` chưa gán. Trường hợp nào có thể phát hiện lỗi sớm hơn?
+An object has an unassigned `NotificationSender sender` field. Which case detects the error earlier?
 
-- Dùng field injection thủ công: lỗi có thể chỉ xuất hiện khi gọi phương thức sử dụng field, trừ khi ứng dụng tự kiểm tra.
-- Dùng constructor injection và `Objects.requireNonNull(sender)`: thiếu dependency được phát hiện ngay tại thời điểm tạo đối tượng.
-- Dùng DI container với field injection bắt buộc: thời điểm báo lỗi phụ thuộc vào cơ chế khởi tạo và kiểm tra của container, có thể ngay lúc bootstrap.
+- Manual field injection: the error may only appear when calling a method that uses the field, unless the application checks it manually.
+- Constructor injection with `Objects.requireNonNull(sender)`: the missing dependency is detected right at object creation time.
+- DI container with required field injection: when the error is reported depends on the container's initialization and validation mechanism, potentially right at bootstrap.
 
-**Bài tập 3 — Refactor**
+**Exercise 3 — Refactor**
 
-Từ đoạn mã:
+Starting from the snippet:
 
 ~~~java
 final class InvoiceService {
@@ -481,14 +481,14 @@ final class InvoiceService {
 }
 ~~~
 
-Hãy chuyển hai collaborator thành field `private final`, bổ sung constructor nhận `InvoiceRepository` và `PaymentGateway` với kiểm tra `null`, rồi tạo `InvoiceService` tại composition root. Thử gắn fake vào constructor để kiểm tra lời gọi `charge` và `save` bằng Java thuần.
+Convert both collaborators into `private final` fields, add a constructor accepting `InvoiceRepository` and `PaymentGateway` with `null` checks, and create `InvoiceService` at the composition root. Try passing fakes into the constructor to verify `charge` and `save` calls in plain Java.
 
-**Câu hỏi nâng cao:** Nếu InvoiceService có tới mười dependency bắt buộc, có nên chuyển một nửa sang field injection để constructor ngắn đi?
+**Advanced question:** If `InvoiceService` has ten required dependencies, should half of them be moved to field injection to shorten the constructor?
 
-Không nên chọn cách đó chỉ để che số lượng tham số. Constructor dài có thể là dấu hiệu InvoiceService đang giữ nhiều trách nhiệm hoặc phạm vi use case quá rộng. Hãy xem lại thiết kế, phân chia trách nhiệm và cách nhóm những khả năng có quan hệ thực sự trước khi thay đổi cơ chế injection.
+Do not take that route just to hide parameter count. A long constructor may be a sign that `InvoiceService` holds too many responsibilities or that the use case scope is too broad. Review the design, split responsibilities, and group genuinely related capabilities before changing the injection mechanism.
 
-## Tổng kết
+## Summary
 
-**Field injection là việc dependency được gán trực tiếp vào field từ bên ngoài, thường sau khi đối tượng được tạo.** Nó khác với việc tự `new` dependency ở field và khác với việc gán `this.field` trong constructor. Điểm đánh đổi lớn nhất là **phụ thuộc bắt buộc ít tường minh ở API khởi tạo**; đối tượng có thể tồn tại trước khi sẵn sàng.
+**Field injection is assigning a dependency directly to a field from the outside, usually after the object has been created.** It differs from `new`-ing a dependency on a field itself and differs from assigning `this.field` inside a constructor. The biggest trade-off is that **required dependencies are less explicit in the creation API**; the object can exist before it is ready.
 
-Với Java thuần, hãy ưu tiên **constructor injection** cho dependency bắt buộc: đưa abstraction vào constructor, kiểm tra invariant, giữ field `private final` khi phù hợp, và lắp ghép đồ thị đối tượng tại composition root. Chỉ chọn setter hoặc field injection khi có lý do cụ thể về cấu hình, vòng đời hoặc yêu cầu framework, đồng thời bảo đảm cách kiểm thử và quản lý scope phản ánh đúng cơ chế đó.
+In plain Java, prefer **constructor injection** for required dependencies: pass abstractions into the constructor, validate invariants, keep fields `private final` when appropriate, and wire the object graph at the composition root. Only choose setter or field injection when there is a specific reason regarding configuration, lifecycle, or framework requirements, while ensuring testing and scope management accurately reflect that mechanism.

@@ -1,34 +1,34 @@
-# Sinks.One, Sinks.Many và lựa chọn cơ chế phát
+# Sinks.One, Sinks.Many, and Choosing an Emission Mechanism
 
-Trong Project Reactor, nhiều nguồn dữ liệu được tạo từ một Publisher có sẵn, chẳng hạn `Flux.range`, `Mono.fromCallable` hoặc một reactive client. Nhưng đôi khi dữ liệu lại đến từ một callback bên ngoài, một luồng xử lý khác hoặc một hành động do ứng dụng chủ động kích hoạt. Khi đó, ứng dụng cần một điểm phát tín hiệu để chuyển dữ liệu vào pipeline reactive.
+In Project Reactor, many data sources are created from an existing Publisher, such as `Flux.range`, `Mono.fromCallable`, or a reactive client. Sometimes, however, data arrives from an external callback, another processing thread, or an action proactively triggered by the application. In those cases, the application needs a signal emission point to push data into a reactive pipeline.
 
-Reactor cung cấp nhóm API `Sinks` cho mục đích này. `Sinks.One` biểu diễn một kết quả đơn lẻ, còn `Sinks.Many` biểu diễn nhiều phần tử. Với `Sinks.Many`, ta còn phải chọn cách phân phối cho một subscriber, nhiều subscriber đang hoạt động hoặc cả subscriber đến muộn; đồng thời xác định cách xử lý khi downstream không theo kịp nguồn phát.
+Reactor provides the `Sinks` API family for this purpose. `Sinks.One` represents a single result, while `Sinks.Many` represents multiple elements. With `Sinks.Many`, you must also decide how to distribute to a single subscriber, multiple active subscribers, or late subscribers as well; and determine how to handle situations where downstream cannot keep up with the emitter.
 
-Bài học thuộc chương **Project Reactor** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các sink trong bài kết nối trực tiếp với Mono, Flux, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Project Reactor** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the sinks in this lesson connect directly with Mono, Flux, operators, schedulers, error handling, and Java pipeline testing.
 
-Các đoạn mã sử dụng Project Reactor. Những tên như orderService, eventBus hoặc Event đại diện cho thành phần của ứng dụng; hãy bổ sung import và kiểu miền tương ứng khi áp dụng vào dự án.
+The code snippets use Project Reactor. Names like `orderService`, `eventBus`, or `Event` represent application components; add the corresponding imports and domain types when applying them to your project.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của Sinks trong việc chuyển sự kiện từ mã imperative hoặc callback vào pipeline reactive.
-- Chọn Sinks.One cho một kết quả đơn và Sinks.Many cho một luồng nhiều phần tử.
-- Phân biệt unicast, multicast và replay.
-- Chọn chính sách phát có buffer, phát trực tiếp hoặc lưu lịch sử theo nhu cầu subscriber.
-- Xử lý kết quả phát thất bại, backpressure và các lần phát đồng thời.
-- Kiểm thử giá trị, tín hiệu kết thúc, subscriber đến muộn và lỗi phát bằng StepVerifier.
+- Explain the role of Sinks in bridging events from imperative code or callbacks into a reactive pipeline.
+- Choose `Sinks.One` for a single result and `Sinks.Many` for a multi-element stream.
+- Distinguish unicast, multicast, and replay.
+- Choose buffered, direct, or history-retaining emission policies based on subscriber needs.
+- Handle failed emissions, backpressure, and concurrent emissions.
+- Test values, terminal signals, late subscribers, and emission failures with `StepVerifier`.
 
-## 1. Sinks là cầu nối giữa mã ứng dụng và Publisher
+## 1. Sinks as a Bridge Between Application Code and Publisher
 
-Một Publisher thường mô tả cách tạo dữ liệu. Ví dụ, `Mono.fromCallable` gọi một hàm khi có subscription, còn `Flux.interval` phát dữ liệu theo nhịp thời gian. Tuy nhiên, trong một số tích hợp, dữ liệu được đẩy vào ứng dụng từ bên ngoài:
+A Publisher usually describes how to produce data. For example, `Mono.fromCallable` calls a function when subscribed to, while `Flux.interval` emits data on a timed schedule. However, in some integrations, data is pushed into the application from outside:
 
-- SDK gọi callback khi nhận được thông báo.
-- Một thao tác imperative hoàn thành và cần chuyển kết quả sang pipeline reactive.
-- Một thành phần khác phát sự kiện trạng thái.
-- Một bộ điều phối nhận lệnh từ nhiều luồng thực thi.
+- An SDK invokes a callback when a notification arrives.
+- An imperative operation finishes and needs to pass its result into a reactive pipeline.
+- Another component emits status events.
+- A coordinator receives commands from multiple execution threads.
 
-`Sinks` cho phép ứng dụng chủ động phát phần tử hoặc tín hiệu kết thúc, sau đó cung cấp giao diện Publisher để các thành phần reactive đăng ký:
+`Sinks` allows the application to proactively emit elements or terminal signals, and then exposes a Publisher view for reactive components to subscribe to:
 
 ~~~text
 Callback / imperative code
@@ -45,57 +45,57 @@ Callback / imperative code
      Subscribers
 ~~~
 
-Sink là nơi phát dữ liệu, còn `asFlux()` hoặc `asMono()` cung cấp góc nhìn Publisher cho downstream. Việc tạo sink không tự thực hiện xử lý nghiệp vụ; các subscriber chỉ bắt đầu nhận tín hiệu khi đăng ký.
+The sink is where data is emitted, while `asFlux()` or `asMono()` provides the Publisher view for downstream. Creating a sink does not perform business processing on its own; subscribers only begin receiving signals when they subscribe.
 
-Sinks là nguồn phát nóng (hot source): phần tử được phát tại thời điểm gọi phương thức emit. Subscriber không đăng ký đúng thời điểm sẽ không nhất thiết nhận được những phần tử đã phát trước đó. Ngoại lệ là các loại sink có chính sách lưu và phát lại lịch sử, như replay.
+Sinks are hot sources: elements are emitted at the moment the emit method is called. Subscribers that do not subscribe at the right time will not necessarily receive elements emitted earlier. Exceptions are sink types with a policy to store and replay history, such as replay.
 
-## 2. Sinks.One: phát một kết quả duy nhất
+## 2. Sinks.One: Emitting a Single Result
 
-`Sinks.One<T>` phù hợp khi một tác vụ sẽ tạo ra tối đa một giá trị. Có thể hình dung nó như một cầu nối để hoàn thành một `Mono<T>` từ một callback hoặc một thành phần khác:
+`Sinks.One<T>` fits when a task will produce at most one value. You can think of it as a bridge to complete a `Mono<T>` from a callback or another component:
 
 ~~~java
 Sinks.One<Order> orderSink = Sinks.one();
 
 Mono<Order> orderResult = orderSink.asMono();
 
-// Khi tác vụ bên ngoài có kết quả:
+// When the external task has a result:
 Sinks.EmitResult result =
     orderSink.tryEmitValue(order);
 
 if (result != Sinks.EmitResult.OK) {
-    log.warn("Không thể phát kết quả: {}", result);
+    log.warn("Could not emit result: {}", result);
 }
 ~~~
 
-`asMono()` trả về Publisher biểu diễn kết quả đơn. Khi `tryEmitValue(order)` thành công, subscriber nhận một phần tử rồi nhận `onComplete`. Một giá trị đã được phát không thể bị thay thế bằng giá trị thứ hai.
+`asMono()` returns a Publisher representing the single result. When `tryEmitValue(order)` succeeds, the subscriber receives one element and then `onComplete`. Once a value is emitted, it cannot be replaced by a second value.
 
-Sinks.One còn có thể kết thúc mà không phát giá trị:
+`Sinks.One` can also terminate without emitting a value:
 
 ~~~java
 orderSink.tryEmitEmpty();
 ~~~
 
-Khi đó, Mono hoàn tất rỗng: subscriber nhận `onComplete` mà không nhận `onNext`. Nếu tác vụ thất bại, có thể phát lỗi:
+In that case, the Mono completes empty: the subscriber receives `onComplete` without receiving `onNext`. If the task fails, an error can be emitted:
 
 ~~~java
 orderSink.tryEmitError(
-    new IllegalStateException("Không tìm thấy đơn hàng")
+    new IllegalStateException("Order not found")
 );
 ~~~
 
-Ba kết quả có ý nghĩa khác nhau:
+The three outcomes have distinct meanings:
 
-| Cách phát | Tín hiệu subscriber nhận |
+| Emission Method | Signals Received by Subscriber |
 |---|---|
-| `tryEmitValue(value)` | Một `onNext(value)`, sau đó `onComplete` |
-| `tryEmitEmpty()` | `onComplete` mà không có `onNext` |
+| `tryEmitValue(value)` | One `onNext(value)`, then `onComplete` |
+| `tryEmitEmpty()` | `onComplete` without `onNext` |
 | `tryEmitError(error)` | `onError(error)` |
 
-Một sink One chỉ chấp nhận một kết quả kết thúc. Sau khi đã phát giá trị, empty completion hoặc error, các lần phát tiếp theo không thể thay đổi kết quả đó và thường trả về `FAIL_TERMINATED`.
+A One sink accepts only one terminal outcome. After emitting a value, empty completion, or error, subsequent emissions cannot alter that outcome and typically return `FAIL_TERMINATED`.
 
-### Ví dụ: hoàn thành Mono từ callback
+### Example: Completing a Mono from a Callback
 
-Giả sử thư viện thanh toán cung cấp callback khi có kết quả:
+Suppose a payment library provides callbacks when a result is ready:
 
 ~~~java
 Mono<PaymentResult> pay(PaymentRequest request) {
@@ -111,13 +111,13 @@ Mono<PaymentResult> pay(PaymentRequest request) {
 }
 ~~~
 
-Ví dụ minh họa cách nối callback thành Mono. Trong ứng dụng thật, cần cân nhắc thời điểm SDK có thể gọi callback trước khi subscriber đăng ký, chính sách timeout, hủy yêu cầu và xử lý trường hợp callback bị gọi nhiều lần. Sinks.One có thể giữ kết quả đã phát để subscriber đăng ký sau vẫn nhận được kết quả terminal, nhưng việc hủy Mono downstream không tự động hủy yêu cầu ở SDK. Muốn hủy tác vụ bên ngoài, cần nối cancellation với API cancel/dispose của SDK.
+This example illustrates bridging a callback into a Mono. In a real application, you must consider cases where the SDK invokes the callback before a subscriber subscribes, timeout policies, request cancellation, and callbacks being invoked multiple times. `Sinks.One` can retain an emitted result so a subscriber arriving later still receives the terminal outcome, but canceling the downstream Mono does not automatically cancel the request in the SDK. To cancel the external task, connect cancellation to the SDK's cancel/dispose API.
 
-Nếu callback có thể phát cả success và error do lỗi thiết kế hoặc race condition, chỉ lần phát hợp lệ đầu tiên được chấp nhận. Hãy kiểm tra EmitResult của các lần phát để phát hiện callback đến trễ hoặc gọi lặp.
+If a callback might emit both success and error due to a design flaw or race condition, only the first valid emission is accepted. Check the `EmitResult` of emissions to detect late or duplicate callbacks.
 
-## 3. Sinks.Many: phát nhiều phần tử
+## 3. Sinks.Many: Emitting Multiple Elements
 
-`Sinks.Many<T>` phù hợp khi ứng dụng cần phát nhiều giá trị theo thời gian. Nó cung cấp Publisher dạng Flux qua `asFlux()`:
+`Sinks.Many<T>` fits when an application needs to emit multiple values over time. It exposes a Flux-shaped Publisher via `asFlux()`:
 
 ~~~java
 Sinks.Many<Event> eventSink =
@@ -129,45 +129,45 @@ Sinks.EmitResult result =
     eventSink.tryEmitNext(new Event("ORDER_CREATED"));
 
 if (result != Sinks.EmitResult.OK) {
-    log.warn("Không phát được sự kiện: {}", result);
+    log.warn("Failed to emit event: {}", result);
 }
 ~~~
 
-Sau khi phát nhiều phần tử, ứng dụng cần gửi một tín hiệu kết thúc khi nguồn không còn hoạt động:
+After emitting multiple elements, the application should send a terminal signal when the source is no longer active:
 
 ~~~java
 eventSink.tryEmitComplete();
 ~~~
 
-Hoặc kết thúc bằng lỗi:
+Or terminate with an error:
 
 ~~~java
 eventSink.tryEmitError(
-    new IllegalStateException("Nguồn sự kiện ngừng hoạt động")
+    new IllegalStateException("Event source stopped")
 );
 ~~~
 
-Sau `tryEmitComplete()` hoặc `tryEmitError(...)`, sink đã kết thúc. Không thể tiếp tục phát phần tử mới vào cùng sink. Nếu cần một phiên phát mới, hãy tạo sink mới và quản lý vòng đời của nó ở thành phần sở hữu.
+After `tryEmitComplete()` or `tryEmitError(...)`, the sink has terminated. New elements cannot continue to be emitted into the same sink. If a new emission session is needed, create a new sink and manage its lifecycle in the owning component.
 
-### Phân biệt Sinks.One và Sinks.Many
+### Distinguishing Sinks.One and Sinks.Many
 
-| Đặc điểm | Sinks.One | Sinks.Many |
+| Characteristic | Sinks.One | Sinks.Many |
 |---|---|---|
-| Số phần tử dữ liệu | Tối đa một | Không giới hạn theo mô hình API; thực tế cần giới hạn tài nguyên |
-| Publisher view | `Mono<T>` qua `asMono()` | `Flux<T>` qua `asFlux()` |
-| Kết thúc | Giá trị, empty hoặc error | Complete hoặc error sau không hoặc nhiều phần tử |
-| Trường hợp dùng | Kết quả một lần, phản hồi callback | Sự kiện, thông báo, luồng trạng thái |
-| Lịch sử cho subscriber muộn | Kết quả đơn đã kết thúc có thể được quan sát | Phụ thuộc loại Many: unicast, multicast hoặc replay |
+| Data element count | At most one | Unbounded by API model; practically needs resource bounds |
+| Publisher view | `Mono<T>` via `asMono()` | `Flux<T>` via `asFlux()` |
+| Termination | Value, empty, or error | Complete or error after zero or more elements |
+| Use cases | One-time result, callback response | Events, notifications, status streams |
+| History for late subscribers | Single terminated outcome can be observed | Depends on Many kind: unicast, multicast, or replay |
 
-Không nên chọn sink chỉ dựa trên số lượng giá trị. Cần xem có bao nhiêu subscriber, subscriber đến vào thời điểm nào và điều gì xảy ra khi một subscriber không có demand.
+Do not choose a sink solely based on the number of values. Consider how many subscribers exist, when subscribers arrive, and what happens when a subscriber has no demand.
 
-## 4. Chọn kiểu Sinks.Many: unicast, multicast và replay
+## 4. Choosing Sinks.Many Kind: unicast, multicast, and replay
 
-Reactor chia Sinks.Many thành ba nhóm chính theo cách phân phối dữ liệu.
+Reactor divides `Sinks.Many` into three main groups based on how data is distributed.
 
-### unicast: chỉ một subscriber
+### unicast: Single Subscriber Only
 
-`unicast()` dành cho trường hợp chỉ có một subscriber tiêu thụ luồng. Một hàng đợi có thể giữ các phần tử được phát trước khi subscriber đăng ký hoặc trong lúc subscriber chưa có demand, tùy cấu hình queue:
+`unicast()` is for cases where only one subscriber consumes the stream. A queue can hold elements emitted before the subscriber subscribes or while the subscriber has no demand, depending on queue configuration:
 
 ~~~java
 Sinks.Many<String> commands =
@@ -176,13 +176,13 @@ Sinks.Many<String> commands =
 Flux<String> commandStream = commands.asFlux();
 ~~~
 
-Kiểu này phù hợp với một worker hoặc một consumer sở hữu riêng một luồng lệnh. Nếu có subscriber thứ hai, sink không chấp nhận đăng ký đó; không nên dùng unicast khi nhiều thành phần cần cùng nhận một sự kiện.
+This kind fits a single worker or a consumer exclusively owning a command stream. If a second subscriber arrives, the sink rejects that subscription; do not use unicast when multiple components need to receive the same event.
 
-Hàng đợi mặc định có thể tăng theo lượng dữ liệu chờ. Nếu nguồn có thể phát nhanh hơn consumer trong thời gian dài, cần chọn queue có giới hạn hoặc một cơ chế admission khác. Chỉ vì sink có backpressure buffer không có nghĩa bộ nhớ là vô hạn an toàn.
+The default queue can grow with pending data. If the source can emit faster than the consumer for an extended period, choose a bounded queue or another admission mechanism. Having a backpressure buffer on a sink does not mean unbounded memory is safe.
 
-### multicast: nhiều subscriber đang hoạt động
+### multicast: Multiple Active Subscribers
 
-`multicast()` phân phối tín hiệu đến nhiều subscriber. Subscriber mới thường chỉ nhận các phần tử được phát sau khi nó đăng ký; các phần tử trước đó không được phát lại như lịch sử:
+`multicast()` distributes signals to multiple subscribers. A new subscriber usually only receives elements emitted after it subscribes; earlier elements are not replayed as history:
 
 ~~~java
 Sinks.Many<Notification> notifications =
@@ -191,13 +191,13 @@ Sinks.Many<Notification> notifications =
 Flux<Notification> stream = notifications.asFlux();
 ~~~
 
-Kiểu này phù hợp với thông báo trực tiếp cho các thành phần đang hoạt động, chẳng hạn nhiều màn hình đang theo dõi trạng thái đơn hàng. Nếu một màn hình đăng ký muộn, nó không tự động nhận toàn bộ thông báo trước đó.
+This kind suits live notifications for active components, such as multiple screens tracking order status. If a screen subscribes late, it does not automatically receive all previous notifications.
 
-Multicast có nhiều chiến lược phát để xử lý subscriber chậm. Cần chọn rõ liệu sink sẽ đệm dữ liệu, yêu cầu mọi subscriber đều sẵn sàng hay bỏ dữ liệu cho subscriber không có demand.
+Multicast has multiple emission strategies to handle slow subscribers. Explicitly choose whether the sink will buffer data, require all subscribers to be ready, or drop data for subscribers without demand.
 
-### replay: phát lại lịch sử cho subscriber đến muộn
+### replay: Replaying History to Late Subscribers
 
-`replay()` lưu một phần hoặc toàn bộ lịch sử theo cấu hình để subscriber đăng ký muộn có thể nhận lại:
+`replay()` stores part or all of the history as configured so that subscribers registering late can still receive it:
 
 ~~~java
 Sinks.Many<StatusEvent> statusHistory =
@@ -206,84 +206,84 @@ Sinks.Many<StatusEvent> statusHistory =
 Flux<StatusEvent> statuses = statusHistory.asFlux();
 ~~~
 
-Với giới hạn 20, sink giữ lại tối đa 20 phần tử gần nhất để phát lại cho subscriber mới. Các phần tử cũ hơn bị loại khỏi lịch sử khi giới hạn bị vượt qua.
+With a limit of 20, the sink keeps at most the 20 most recent elements to replay to new subscribers. Older elements are evicted from history when the limit is exceeded.
 
-Reactor còn có thể cấu hình replay toàn bộ lịch sử hoặc giới hạn theo thời gian tùy overload. Replay toàn bộ phù hợp với lịch sử nhỏ, hữu hạn; với nguồn dài hạn, lưu mọi phần tử sẽ làm bộ nhớ tăng theo thời gian. Hãy chọn giới hạn số lượng hoặc thời gian phù hợp với nhu cầu thực tế.
+Reactor can also configure replaying full history or time-bounded history depending on the overload. Full replay suits small, finite history; for long-lived sources, storing every element causes memory to grow over time. Choose a count or time limit suited to actual needs.
 
-### Bảng lựa chọn
+### Selection Table
 
-| Kiểu | Số subscriber | Subscriber đến muộn | Trường hợp điển hình |
+| Kind | Subscriber Count | Late Subscribers | Typical Use Case |
 |---|---|---|---|
-| unicast | Một | Nhận dữ liệu được giữ trong queue theo cấu hình | Một worker tiêu thụ lệnh |
-| multicast | Nhiều subscriber đang hoạt động | Không nhận lịch sử trước lúc đăng ký | Thông báo trực tiếp |
-| replay | Nhiều | Nhận lại lịch sử theo giới hạn | Trạng thái gần nhất hoặc lịch sử ngắn |
+| unicast | One | Receive data held in queue as configured | One worker consuming commands |
+| multicast | Multiple active subscribers | Do not receive history before subscribing | Live notifications |
+| replay | Multiple | Receive bounded history | Latest status or short history |
 
-## 5. Chọn chính sách phát và backpressure cho multicast
+## 5. Choosing Emission and Backpressure Policy for Multicast
 
-Với multicast, các subscriber có thể có tốc độ tiêu thụ khác nhau. Một subscriber có thể xử lý nhanh trong khi subscriber khác tạm thời không request thêm. Sink cần một chính sách cho tình huống đó.
+With multicast, subscribers can have different consumption speeds. One subscriber may process fast while another temporarily does not request more. The sink needs a policy for that situation.
 
-### onBackpressureBuffer: giữ phần tử chờ subscriber
+### onBackpressureBuffer: Holding Elements for Subscribers
 
 ~~~java
 Sinks.Many<Event> sink =
     Sinks.many().multicast().onBackpressureBuffer();
 ~~~
 
-Chính sách này đệm các phần tử khi subscriber chưa có demand. Nó phù hợp khi cần giữ dữ liệu cho các subscriber nhưng vẫn phải quản lý capacity. Khi buffer không thể nhận thêm dữ liệu, lần phát có thể thất bại với `FAIL_OVERFLOW`.
+This policy buffers elements when subscribers lack demand. It suits cases where data must be retained for subscribers while still managing capacity. When the buffer can no longer accept data, emissions can fail with `FAIL_OVERFLOW`.
 
-Buffer không làm consumer nhanh hơn. Nếu subscriber chậm kéo dài, lượng dữ liệu chờ có thể tăng và gây áp lực bộ nhớ. Với dữ liệu quan trọng, hãy chọn giới hạn, chính sách overflow và cách báo lỗi rõ ràng thay vì để queue tăng không kiểm soát.
+A buffer does not make a consumer faster. If a subscriber remains slow for a long time, queued data can grow and cause memory pressure. For important data, choose explicit bounds, an overflow policy, and clear error reporting instead of letting queues grow unchecked.
 
-### directAllOrNothing: tất cả hoặc không subscriber nào nhận
+### directAllOrNothing: All or No Subscriber Receives
 
 ~~~java
 Sinks.Many<Event> sink =
     Sinks.many().multicast().directAllOrNothing();
 ~~~
 
-Chiến lược trực tiếp này chỉ phát một phần tử khi tất cả subscriber hiện tại đều có demand. Nếu ít nhất một subscriber chưa sẵn sàng, lần phát không được chuyển cho bất kỳ subscriber nào. Chính sách này giữ tính nhất quán giữa các subscriber ở mức mỗi lần phát, nhưng một consumer chậm có thể làm cả nhóm không nhận được phần tử mới.
+This direct strategy only emits an element when all current subscribers have demand. If even one subscriber is not ready, the emission is not delivered to any subscriber. This policy preserves per-emission consistency across subscribers, though one slow consumer can prevent the entire group from receiving new elements.
 
-Dùng khi tất cả subscriber cần nhìn thấy cùng tập sự kiện và ứng dụng có thể xử lý việc phát thất bại, chẳng hạn thử lại có giới hạn hoặc báo nghẽn cho producer.
+Use when all subscribers must observe the exact same set of events and the application can handle failed emissions, such as bounded retries or signaling congestion to the producer.
 
-### directBestEffort: phát cho subscriber sẵn sàng
+### directBestEffort: Emit to Ready Subscribers
 
 ~~~java
 Sinks.Many<Event> sink =
     Sinks.many().multicast().directBestEffort();
 ~~~
 
-Chiến lược này phát phần tử cho subscriber đang có demand. Subscriber không có demand có thể bỏ lỡ phần tử đó, trong khi subscriber khác vẫn nhận. Cách này hữu ích cho telemetry hoặc cập nhật giao diện mà một số mẫu trung gian có thể bị bỏ.
+This strategy emits the element to subscribers that currently have demand. Subscribers without demand may miss that element, while other subscribers still receive it. This is useful for telemetry or UI updates where some intermediate samples can be dropped.
 
-Không dùng directBestEffort cho luồng mà mọi subscriber phải nhận đầy đủ từng sự kiện, chẳng hạn audit hoặc xử lý giao dịch.
+Do not use `directBestEffort` for streams where every subscriber must receive every event, such as auditing or transaction processing.
 
-### So sánh chiến lược multicast
+### Comparing Multicast Strategies
 
-| Chiến lược | Subscriber chậm | Tác động đến subscriber khác | Khi phù hợp |
+| Strategy | Slow Subscriber | Impact on Other Subscribers | When Suitable |
 |---|---|---|---|
-| onBackpressureBuffer | Phần tử được đệm trong giới hạn | Có thể phát khi subscriber có demand trở lại | Cần giữ dữ liệu, có capacity và overflow policy |
-| directAllOrNothing | Làm lần phát thất bại nếu một subscriber thiếu demand | Không subscriber nào nhận phần tử đó | Cần mọi subscriber đồng bộ tập sự kiện |
-| directBestEffort | Bỏ phần tử ở subscriber thiếu demand | Subscriber có demand vẫn nhận | Cho phép mất cập nhật trung gian |
+| onBackpressureBuffer | Elements are buffered within limits | Can receive once demand returns | Need to retain data, with capacity and overflow policy |
+| directAllOrNothing | Causes emission to fail if one subscriber lacks demand | No subscriber receives that element | All subscribers must stay synchronized on the same event set |
+| directBestEffort | Drops element for subscriber lacking demand | Subscribers with demand still receive | Losing intermediate updates is acceptable |
 
-Backpressure ở đây là hợp đồng giữa sink và các subscriber. Sink không tự động làm chậm một callback bên ngoài nếu callback đó không biết hoặc không tuân theo demand. Producer cần kiểm tra kết quả phát và quyết định buffer, retry, drop hoặc từ chối theo chính sách nghiệp vụ.
+Backpressure here is a contract between the sink and its subscribers. A sink does not automatically slow down an external callback if that callback does not know or follow demand. The producer must check the emission result and decide to buffer, retry, drop, or reject according to business policy.
 
-## 6. Kiểm tra EmitResult thay vì bỏ qua kết quả phát
+## 6. Checking EmitResult Instead of Ignoring Emission Outcomes
 
-Các phương thức `tryEmit...` trả về `Sinks.EmitResult`. Kết quả cho biết phần tử hoặc tín hiệu đã được chấp nhận hay vì sao lần phát thất bại.
+The `tryEmit...` methods return `Sinks.EmitResult`. The result indicates whether the element or signal was accepted or why emission failed.
 
-Một số kết quả thường gặp:
+Common results:
 
-| EmitResult | Ý nghĩa |
+| EmitResult | Meaning |
 |---|---|
-| `OK` | Tín hiệu đã được chấp nhận |
-| `FAIL_TERMINATED` | Sink đã nhận tín hiệu kết thúc trước đó |
-| `FAIL_OVERFLOW` | Không thể nhận thêm phần tử theo chính sách buffer/backpressure |
-| `FAIL_NON_SERIALIZED` | Có nhiều lần phát đồng thời không được tuần tự hóa |
-| `FAIL_ZERO_SUBSCRIBER` | Không có subscriber phù hợp để nhận tín hiệu trong chiến lược đang dùng |
-| `FAIL_CANCELLED` | Sink hoặc đường tiêu thụ đã bị hủy |
-| `FAIL_SUBSCRIBER_NOT_ALLOWED` | Kiểu sink không cho phép subscriber bổ sung, ví dụ unicast đã có subscriber |
+| `OK` | Signal was accepted |
+| `FAIL_TERMINATED` | Sink previously received a terminal signal |
+| `FAIL_OVERFLOW` | Cannot accept more elements under the buffer/backpressure policy |
+| `FAIL_NON_SERIALIZED` | Concurrent emissions were not serialized |
+| `FAIL_ZERO_SUBSCRIBER` | No eligible subscriber to receive the signal under the active strategy |
+| `FAIL_CANCELLED` | Sink or consumption path was canceled |
+| `FAIL_SUBSCRIBER_NOT_ALLOWED` | Sink type disallows additional subscribers, e.g. unicast already has a subscriber |
 
-Các trường hợp cụ thể phụ thuộc loại sink và trạng thái subscription. Hãy xử lý các kết quả mà chiến lược đang dùng có thể trả về, thay vì giả định mọi lần `tryEmitNext` đều thành công.
+Specific cases depend on the sink kind and subscription state. Handle the outcomes that your chosen strategy can return, rather than assuming every `tryEmitNext` succeeds.
 
-Ví dụ:
+Example:
 
 ~~~java
 Sinks.EmitResult result = eventSink.tryEmitNext(event);
@@ -291,32 +291,32 @@ Sinks.EmitResult result = eventSink.tryEmitNext(event);
 switch (result) {
     case OK -> metrics.incrementEmitted();
     case FAIL_OVERFLOW -> metrics.incrementDroppedOrRejected();
-    case FAIL_TERMINATED -> log.debug("Sink đã kết thúc");
-    case FAIL_NON_SERIALIZED -> log.warn("Phát đồng thời chưa được tuần tự hóa");
-    default -> log.warn("Phát thất bại: {}", result);
+    case FAIL_TERMINATED -> log.debug("Sink has terminated");
+    case FAIL_NON_SERIALIZED -> log.warn("Concurrent emission not serialized");
+    default -> log.warn("Emission failed: {}", result);
 }
 ~~~
 
-Đoạn switch minh họa cách phân loại kết quả; hãy đối chiếu các enum constant với phiên bản Reactor đang dùng và chính sách của sink cụ thể. Nếu dữ liệu quan trọng, không nên chỉ ghi log rồi bỏ qua lỗi. Có thể cần retry có giới hạn, lưu vào hàng đợi bền vững hoặc trả lỗi về thành phần phát.
+This switch demonstrates classifying results; verify the enum constants against your Reactor version and specific sink policy. If data is critical, do not merely log and ignore failures. You may need bounded retries, persistence to a durable queue, or returning an error to the emitter.
 
-### tryEmit và emit
+### tryEmit and emit
 
-- `tryEmitNext`, `tryEmitValue`, `tryEmitComplete` và `tryEmitError` trả về kết quả để ứng dụng tự quyết định bước tiếp theo.
-- Các phương thức `emit...` nhận thêm một `EmitFailureHandler`, cho phép định nghĩa cách xử lý một số lỗi phát, chẳng hạn retry khi có tranh chấp phát đồng thời.
+- `tryEmitNext`, `tryEmitValue`, `tryEmitComplete`, and `tryEmitError` return a result so the application decides the next step.
+- The `emit...` methods additionally take an `EmitFailureHandler`, allowing you to define how certain emission failures are handled, such as retrying on concurrent emission contention.
 
-Với hệ thống cần kiểm soát chặt chẽ, `tryEmit...` thường dễ quan sát vì caller nhận được kết quả ngay. Dù chọn cách nào, hãy xác định rõ khi nào producer có thể thử lại và khi nào phải từ chối dữ liệu.
+For systems requiring tight control, `tryEmit...` is often easier to observe because the caller receives the result immediately. Whichever approach you choose, define clearly when the producer may retry and when it must reject data.
 
-## 7. Phát đồng thời từ nhiều luồng
+## 7. Concurrent Emissions from Multiple Threads
 
-Sinks được thiết kế để phát hiện các lần phát không được tuần tự hóa. Nếu hai thread gọi emit gần như cùng lúc, một lần phát có thể thất bại với `FAIL_NON_SERIALIZED`. Cơ chế phát hiện giúp tránh làm hỏng trạng thái nội bộ, nhưng không tự quyết định thứ tự nghiệp vụ cho ứng dụng.
+Sinks are designed to detect non-serialized emissions. If two threads call emit nearly simultaneously, one emission may fail with `FAIL_NON_SERIALIZED`. Detection prevents corrupting internal state, but does not automatically define business ordering for the application.
 
-Có ba hướng xử lý phổ biến:
+Three common approaches:
 
-1. **Tuần tự hóa producer:** gửi mọi lệnh phát qua một executor hoặc event loop duy nhất.
-2. **Dùng khóa ở ranh giới phát:** bảo đảm chỉ một thread gọi sink tại một thời điểm.
-3. **Dùng EmitFailureHandler có retry:** chỉ khi chính sách ứng dụng cho phép retry tranh chấp và có giới hạn thời gian.
+1. **Serialize the producer:** dispatch all emit calls through a single executor or event loop.
+2. **Use a lock at the emission boundary:** ensure only one thread calls the sink at a time.
+3. **Use an EmitFailureHandler with retry:** only when application policy allows retrying contention and within a time bound.
 
-Ví dụ dùng khóa:
+Example using a lock:
 
 ~~~java
 private final Object emitLock = new Object();
@@ -332,35 +332,35 @@ void publish(Event event) {
 }
 ~~~
 
-Khóa chỉ tuần tự hóa các producer dùng chung `emitLock`. Nó không nên được giữ trong lúc thực hiện I/O hoặc công việc xử lý dài. Nếu thứ tự sự kiện là yêu cầu nghiệp vụ, hãy định nghĩa thứ tự ở tầng producer trước khi gọi sink.
+The lock only serializes producers sharing `emitLock`. It must not be held while performing I/O or long-running work. If event ordering is a business requirement, establish ordering at the producer layer before calling the sink.
 
-Không nên dùng sink không có cơ chế phát hiện tranh chấp để thay thế việc thiết kế đồng bộ. Nếu dùng một biến thể unsafe, trách nhiệm tuần tự hóa hoàn toàn thuộc về ứng dụng.
+Do not use a sink without contention detection as a substitute for synchronization design. If using an unsafe variant, serialization responsibility rests entirely on the application.
 
-## 8. Kết thúc sink và quản lý vòng đời
+## 8. Terminating a Sink and Lifecycle Management
 
-Một sink Many có thể phát nhiều phần tử nhưng chỉ có một lần kết thúc terminal. Khi nguồn không còn phát dữ liệu, hãy gửi complete hoặc error:
+A Many sink can emit many elements but has only one terminal termination. When the source no longer produces data, send complete or error:
 
 ~~~java
 eventSink.tryEmitComplete();
 ~~~
 
-Sau đó, những lần `tryEmitNext` tiếp theo không thể tiếp tục luồng và sẽ thất bại. Tín hiệu kết thúc cũng được chuyển đến subscriber theo quy tắc của sink.
+Afterward, subsequent `tryEmitNext` calls cannot continue the stream and will fail. The terminal signal is also forwarded to subscribers according to the sink's rules.
 
-Một số nguyên tắc vòng đời:
+Lifecycle principles:
 
-- Thành phần tạo sink cần xác định ai chịu trách nhiệm kết thúc nó.
-- Khi một phiên hoặc kết nối kết thúc, phát complete hoặc error đúng thời điểm.
-- Nếu nguồn được chia sẻ, không để một subscriber riêng lẻ tự ý kết thúc sink mà các subscriber khác còn phụ thuộc.
-- Nếu cần khởi động phiên mới, tạo sink mới thay vì cố tái sử dụng sink đã terminal.
-- Khi subscriber hủy, xác định liệu producer bên ngoài có cần dừng hay vẫn phục vụ subscriber khác.
+- The component creating the sink must define who is responsible for terminating it.
+- When a session or connection closes, emit complete or error at the right time.
+- If a source is shared, do not let a single individual subscriber arbitrarily terminate a sink that other subscribers still depend on.
+- To start a new session, create a new sink instead of trying to reuse a terminated sink.
+- When a subscriber cancels, determine whether the external producer should stop or continue serving other subscribers.
 
-Cancellation của một subscriber không đồng nghĩa sink đã complete. Đối với nguồn từ SDK hoặc callback, cần nối lifecycle của subscription với thao tác hủy đăng ký hoặc dừng producer nếu ứng dụng sở hữu nguồn đó.
+Cancellation of one subscriber does not mean the sink has completed. For sources backed by an SDK or callback, tie the subscription lifecycle to unregistering or stopping the producer if the application owns that source.
 
-## 9. Kiểm thử Sinks với StepVerifier
+## 9. Testing Sinks with StepVerifier
 
-Sink có thể được kiểm thử như một Publisher thông thường. Điểm quan trọng là điều khiển thời điểm phát để xác nhận subscriber nhận đúng giá trị và terminal signal.
+A sink can be tested like a regular Publisher. The key is controlling emission timing to verify that subscribers receive the right values and terminal signals.
 
-### Kiểm thử Sinks.One
+### Testing Sinks.One
 
 ~~~java
 Sinks.One<String> sink = Sinks.one();
@@ -374,9 +374,9 @@ StepVerifier.create(sink.asMono())
     .verifyComplete();
 ~~~
 
-Kiểm thử đăng ký trước, sau đó phát một giá trị. Subscriber nhận giá trị và complete.
+The test subscribes first, then emits a value. The subscriber receives the value and completes.
 
-Có thể kiểm thử empty completion:
+You can test empty completion:
 
 ~~~java
 Sinks.One<String> emptySink = Sinks.one();
@@ -389,9 +389,9 @@ StepVerifier.create(emptySink.asMono())
     .verifyComplete();
 ~~~
 
-Không có phần tử nào được phát, nhưng Mono hoàn tất bình thường.
+No element is emitted, yet the Mono completes normally.
 
-### Kiểm thử Sinks.Many unicast
+### Testing Sinks.Many unicast
 
 ~~~java
 Sinks.Many<Integer> sink =
@@ -407,9 +407,9 @@ StepVerifier.create(sink.asFlux())
     .verifyComplete();
 ~~~
 
-Một subscriber nhận hai phần tử và tín hiệu hoàn tất. Kiểm thử này xác nhận đường phát cơ bản của unicast sink.
+A single subscriber receives two elements and the completion signal. This test verifies the basic emission path of a unicast sink.
 
-### Kiểm thử replay cho subscriber đến muộn
+### Testing replay for Late Subscribers
 
 ~~~java
 Sinks.Many<Integer> history =
@@ -425,9 +425,9 @@ StepVerifier.create(history.asFlux())
     .verify();
 ~~~
 
-Sink giữ hai phần tử gần nhất. Subscriber đăng ký sau chỉ nhận 20 và 30, sau đó kiểm thử hủy vì sink vẫn đang mở.
+The sink retains the two most recent elements. A subscriber subscribing afterward receives only 20 and 30, and then the test cancels because the sink is still open.
 
-### Kiểm thử phát sau terminal
+### Testing Emission After Terminal
 
 ~~~java
 Sinks.One<String> sink = Sinks.one();
@@ -443,51 +443,51 @@ assertEquals(
 );
 ~~~
 
-Kiểm thử xác nhận kết quả đầu tiên không thể bị thay thế. Trong ứng dụng, cần ghi nhận hoặc xử lý callback lặp để tránh âm thầm bỏ qua lỗi logic.
+The test confirms the first outcome cannot be overwritten. In the application, log or handle duplicate callbacks to avoid silently ignoring logic bugs.
 
-## 10. Lựa chọn Sinks theo tình huống
+## 10. Choosing Sinks by Scenario
 
-| Nhu cầu | Lựa chọn gợi ý | Lý do |
+| Need | Suggested Choice | Reason |
 |---|---|---|
-| Một callback trả về một kết quả | `Sinks.One` | Chuyển kết quả thành Mono |
-| Một worker nhận lệnh riêng | `Sinks.many().unicast()` | Một subscriber, có thể buffer |
-| Phát thông báo đến các thành phần đang hoạt động | `multicast().onBackpressureBuffer()` | Nhiều subscriber và giữ dữ liệu theo demand/capacity |
-| Subscriber chậm có thể làm lần phát thất bại cho tất cả | `directAllOrNothing()` | Đồng bộ tập phần tử được nhận |
-| Subscriber chậm có thể bỏ lỡ phần tử | `directBestEffort()` | Subscriber có demand vẫn nhận |
-| Subscriber đến muộn cần trạng thái gần đây | `replay().limit(n)` | Phát lại lịch sử trong giới hạn |
-| Cần lịch sử đầy đủ và hữu hạn | `replay().all()` | Giữ mọi phần tử cho subscriber sau |
+| A callback returning a single result | `Sinks.One` | Converts the result into a Mono |
+| A worker receiving dedicated commands | `Sinks.many().unicast()` | Single subscriber, can buffer |
+| Broadcasting notifications to active components | `multicast().onBackpressureBuffer()` | Multiple subscribers and retains data according to demand/capacity |
+| Slow subscriber may fail emission for all | `directAllOrNothing()` | Synchronizes the set of received elements |
+| Slow subscriber may miss elements | `directBestEffort()` | Subscribers with demand still receive |
+| Late subscribers need recent state | `replay().limit(n)` | Replays bounded history |
+| Full finite history is needed | `replay().all()` | Retains all elements for later subscribers |
 
-Trước khi chọn sink, hãy trả lời:
+Before choosing a sink, answer:
 
-1. Nguồn phát một kết quả hay nhiều phần tử?
-2. Có một subscriber hay nhiều subscriber?
-3. Subscriber đăng ký muộn có cần nhận lại lịch sử không?
-4. Subscriber chậm có được phép bỏ dữ liệu không?
-5. Buffer tối đa bao nhiêu phần tử hoặc bao nhiêu byte?
-6. Producer có thể retry, tạm dừng hoặc từ chối dữ liệu khi emit thất bại không?
-7. Ai chịu trách nhiệm gửi complete/error và giải phóng nguồn bên ngoài?
+1. Does the source emit one result or multiple elements?
+2. Is there one subscriber or multiple subscribers?
+3. Do late-subscribing subscribers need to receive history?
+4. Is a slow subscriber allowed to drop data?
+5. How many elements or bytes is the maximum buffer?
+6. Can the producer retry, pause, or reject data when emission fails?
+7. Who is responsible for sending complete/error and releasing external resources?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một dịch vụ theo dõi đơn hàng nhận sự kiện từ SDK bên ngoài. Màn hình đang mở cần nhận thông báo mới ngay khi có sự kiện. Khi người dùng mở màn hình muộn, họ cần xem lại tối đa mười trạng thái gần nhất. Một thao tác xác nhận đơn hàng khác chỉ tạo một kết quả duy nhất.
+An order tracking service receives events from an external SDK. Open screens need to receive new notifications as soon as events arrive. When a user opens a screen late, they need to review up to ten most recent statuses. Another order confirmation operation produces only a single result.
 
-Hãy thiết kế ba sink:
+Design three sinks:
 
-- Dùng multicast sink cho thông báo trực tiếp đến các màn hình đang hoạt động.
-- Dùng replay sink có giới hạn mười phần tử cho lịch sử trạng thái.
-- Dùng Sinks.One để chuyển kết quả của thao tác xác nhận thành Mono.
+- Use a multicast sink for live notifications to active screens.
+- Use a replay sink bounded to ten elements for status history.
+- Use `Sinks.One` to convert the confirmation operation's result into a Mono.
 
-Sau đó trả lời:
+Then answer:
 
-1. Vì sao một multicast sink không tự phát lại các thông báo trước khi màn hình đăng ký?
-2. Nếu một màn hình không request dữ liệu, bạn chọn buffer, directAllOrNothing hay directBestEffort? Hãy giải thích theo yêu cầu nghiệp vụ.
-3. Điều gì xảy ra khi replay sink nhận phần tử thứ mười một với giới hạn mười?
-4. Nếu SDK gọi callback success hai lần, EmitResult của lần phát thứ hai có thể là gì?
-5. Nếu hai callback phát đồng thời vào cùng Many sink, làm thế nào để tránh FAIL_NON_SERIALIZED?
-6. Ai chịu trách nhiệm complete hoặc error sink khi SDK đóng kết nối?
+1. Why does a multicast sink not automatically replay notifications emitted before the screen subscribed?
+2. If a screen does not request data, would you choose buffer, `directAllOrNothing`, or `directBestEffort`? Explain based on business requirements.
+3. What happens when the replay sink receives the eleventh element with a limit of ten?
+4. If the SDK invokes the success callback twice, what can the `EmitResult` of the second emission be?
+5. If two callbacks emit concurrently into the same Many sink, how can `FAIL_NON_SERIALIZED` be avoided?
+6. Who is responsible for completing or erroring the sink when the SDK closes the connection?
 
-Hãy viết StepVerifier xác nhận một kết quả Sinks.One, một luồng Many có nhiều phần tử và một subscriber muộn nhận lại lịch sử giới hạn. Bổ sung kiểm thử cho trường hợp emit sau terminal và ghi nhận cách ứng dụng xử lý lỗi phát.
+Write `StepVerifier` tests verifying a `Sinks.One` outcome, a multi-element Many stream, and a late subscriber receiving bounded history. Add a test for emitting after terminal and document how the application handles emission failures.
 
-## Kết luận
+## Conclusion
 
-Sinks là điểm phát dữ liệu chủ động để nối mã imperative hoặc callback vào hệ sinh thái Publisher–Subscriber. Sinks.One biểu diễn một kết quả đơn; Sinks.Many phát nhiều phần tử và cần chọn unicast, multicast hoặc replay theo số subscriber cùng nhu cầu lịch sử. Chính sách buffer, directAllOrNothing và directBestEffort quyết định cách xử lý subscriber chậm. Việc kiểm tra EmitResult, tuần tự hóa producer và quản lý complete/error giúp sink hoạt động có kiểm soát trong pipeline Reactor.
+Sinks are active emission points for bridging imperative code or callbacks into the Publisher–Subscriber ecosystem. `Sinks.One` represents a single result; `Sinks.Many` emits multiple elements and requires choosing unicast, multicast, or replay according to subscriber count and history needs. Policies such as buffer, `directAllOrNothing`, and `directBestEffort` govern how slow subscribers are handled. Checking `EmitResult`, serializing producers, and managing complete/error signals keep sinks operating under control in a Reactor pipeline.

@@ -1,43 +1,43 @@
-# Hệ nhị phân, thập lục phân và chuyển đổi giữa các cơ số
+# Binary, Hexadecimal, and Conversions Between Bases
 
-> **Chương:** Thông tin và biểu diễn  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; liên hệ cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Information and Representation  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting how programs run on operating systems, networks, databases, and real-world problems.
 
-Khi mở một tệp bằng trình xem mã thập lục phân, bạn có thể thấy dãy **4D 5A 90 00**. Khi đọc tài liệu mạng, bạn gặp **11000000** hoặc **0xC0**. Cả hai cách viết đều có thể chỉ cùng một giá trị: **192** trong hệ thập phân. Khác biệt nằm ở **cơ số dùng để biểu diễn**, không nhất thiết nằm ở lượng thông tin được biểu diễn.
+When opening a file in a hex viewer, you might see the sequence **4D 5A 90 00**. When reading networking documentation, you encounter **11000000** or **0xC0**. Both notations can refer to the exact same value: **192** in decimal. The difference lies in **the base used for representation**, not necessarily in the amount of information represented.
 
-Máy tính lưu trữ và xử lý trạng thái bằng các bit. Hệ nhị phân giúp ta hiểu cấu trúc bit; hệ thập lục phân rút gọn các chuỗi bit dài thành ký hiệu dễ đọc; hệ thập phân giúp con người diễn giải các giá trị quen thuộc. Hiểu cách chuyển đổi giữa chúng là nền tảng để đọc dữ liệu, phân tích thuật toán, thao tác bit, kiểm tra bộ nhớ, gói tin và định dạng tệp.
+Computers store and process state using bits. Binary helps us understand bit structure; hexadecimal shortens long bit strings into readable notation; decimal helps humans interpret familiar values. Knowing how to convert between them is foundational for reading data, analyzing algorithms, performing bitwise operations, and inspecting memory, network packets, and file formats.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích cơ số, chữ số, giá trị theo vị trí và sự khác nhau giữa **giá trị số** với **cách viết số**.
-2. Chuyển đổi chính xác giữa hệ nhị phân (cơ số 2), thập phân (cơ số 10) và thập lục phân (cơ số 16).
-3. Đổi trực tiếp giữa nhị phân và thập lục phân bằng cách nhóm **4 bit**.
-4. Biểu diễn được phần nguyên, phần phân số hữu hạn và nhận diện phân số không có biểu diễn nhị phân hữu hạn.
-5. Phân biệt số không dấu, số có dấu theo bù hai, độ rộng bit, tràn số và thứ tự byte.
-6. Áp dụng kiến thức để đọc mã màu, byte văn bản, địa chỉ mạng, cờ trạng thái và giá trị trong chương trình.
+1. Explain base, digits, place value, and the difference between **numeric value** and **numeric notation**.
+2. Convert accurately between binary (base 2), decimal (base 10), and hexadecimal (base 16).
+3. Convert directly between binary and hexadecimal by grouping **4 bits**.
+4. Represent integer parts, finite fractional parts, and identify fractions without a finite binary representation.
+5. Distinguish unsigned numbers, signed two's complement numbers, bit width, overflow, and byte order.
+6. Apply this knowledge to read color codes, text bytes, network addresses, status flags, and values in programs.
 
-## 1. Cơ số là gì? Cùng một giá trị, nhiều cách viết
+## 1. What Is a Base? One Value, Many Notations
 
-**Cơ số** (*base* hoặc *radix*) là số lượng ký hiệu chữ số khác nhau được dùng trong một hệ đếm theo vị trí. Trong hệ cơ số **b**, các chữ số hợp lệ có giá trị từ **0** đến **b − 1**. Mỗi vị trí mang trọng số là một lũy thừa của **b**.
+**Base** (or *radix*) is the number of distinct digit symbols used in a positional numeral system. In base **b**, valid digits range from **0** to **b − 1**. Each position carries a weight equal to a power of **b**.
 
-| Hệ đếm | Cơ số | Ký hiệu chữ số | Ví dụ biểu diễn giá trị mười |
+| Numeral System | Base | Digit Symbols | Example Representing Ten |
 |---|---:|---|---|
-| Nhị phân | 2 | 0, 1 | **1010₂** |
-| Bát phân | 8 | 0–7 | **12₈** |
-| Thập phân | 10 | 0–9 | **10₁₀** |
-| Thập lục phân (*hexadecimal*) | 16 | 0–9, A, B, C, D, E, F | **A₁₆** |
+| Binary | 2 | 0, 1 | **1010₂** |
+| Octal | 8 | 0–7 | **12₈** |
+| Decimal | 10 | 0–9 | **10₁₀** |
+| Hexadecimal | 16 | 0–9, A, B, C, D, E, F | **A₁₆** |
 
-Khi không có chỉ dẫn đặc biệt, ta thường hiểu số **10** trong văn bản thông thường là **10₁₀**. Nhưng:
+Without special indication, we ordinarily interpret **10** in regular text as **10₁₀**. However:
 
 - **10₂ = 2₁₀**.
 - **10₁₀ = 10₁₀**.
 - **10₁₆ = 16₁₀**.
 
-Các chuỗi ký hiệu giống nhau không nhất thiết chỉ cùng một số. Vì vậy, trong bài học và tài liệu kỹ thuật, hãy ghi rõ cơ số khi có nguy cơ nhầm lẫn.
+Identical symbol strings do not necessarily denote the same number. Therefore, in lessons and technical documentation, explicitly state the base whenever ambiguity might arise.
 
-### 1.1. Công thức giá trị theo vị trí
+### 1.1. Positional Value Formula
 
-Với số nguyên có các chữ số \(d_k d_{k-1}\dots d_1 d_0\) trong cơ số \(b\):
+For an integer with digits \(d_k d_{k-1}\dots d_1 d_0\) in base \(b\):
 
 \[
 (d_k d_{k-1}\dots d_0)_b
@@ -45,82 +45,82 @@ Với số nguyên có các chữ số \(d_k d_{k-1}\dots d_1 d_0\) trong cơ s�
 \qquad 0\leq d_i < b.
 \]
 
-Vị trí được đếm **từ phải qua trái, bắt đầu ở 0**. Ví dụ quen thuộc trong hệ thập phân:
+Positions are counted **from right to left, starting at 0**. A familiar decimal example:
 
 \[
 472_{10}=4\times10^2+7\times10^1+2\times10^0.
 \]
 
-Trong hệ nhị phân, chỉ cần thay cơ số 10 thành cơ số 2:
+In binary, simply replace base 10 with base 2:
 
 \[
 101101_2=1\times2^5+0\times2^4+1\times2^3+
 1\times2^2+0\times2^1+1\times2^0=45_{10}.
 \]
 
-Trong hệ thập lục phân, chữ số **A** có giá trị 10, **B** là 11, …, **F** là 15. Ví dụ:
+In hexadecimal, digit **A** has value 10, **B** is 11, …, **F** is 15. For example:
 
 \[
 2D_{16}=2\times16^1+13\times16^0=45_{10}.
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{45_{10}=101101_2=2D_{16}}
 \]
 
-Đây là **ba biểu diễn của cùng một số nguyên**; khi chuyển cơ số, ta đổi **ký hiệu**, không đổi **giá trị**.
+These are **three representations of the same integer**; when converting bases, we change the **notation**, not the **value**.
 
-### 1.2. Ký pháp thường dùng trong lập trình
+### 1.2. Common Notations in Programming
 
-| Cách ghi | Ý nghĩa | Ví dụ cho số 45 |
+| Notation | Meaning | Example for 45 |
 |---|---|---|
-| Chỉ số cơ số trong toán học | Ghi cơ số ở góc dưới | **101101₂**, **2D₁₆** |
-| Tiền tố **0b** | Hằng số nhị phân trong nhiều ngôn ngữ, bao gồm Python | **0b101101** |
-| Tiền tố **0x** | Hằng số thập lục phân trong nhiều ngôn ngữ | **0x2D** |
-| Không tiền tố | Thông thường là thập phân trong Python | **45** |
+| Base subscript in mathematics | Write base as a subscript | **101101₂**, **2D₁₆** |
+| Prefix **0b** | Binary literal in many languages, including Python | **0b101101** |
+| Prefix **0x** | Hexadecimal literal in many languages | **0x2D** |
+| No prefix | Ordinarily decimal in Python | **45** |
 
-Các tiền tố này là **quy ước cú pháp** khi con người viết mã nguồn; chúng không phải bit bổ sung được lưu trong giá trị số. Trong ngôn ngữ hoặc định dạng khác có thể có ký pháp khác, nên cần theo đúng đặc tả đang sử dụng.
+These prefixes are **syntactic conventions** when humans write source code; they are not extra bits stored inside the numeric value. Other languages or formats may use different notations, so follow the exact specification in use.
 
-## 2. Hệ nhị phân: hiểu giá trị của từng bit
+## 2. Binary System: Understanding the Value of Each Bit
 
-**Bit** (*binary digit*) chỉ nhận giá trị 0 hoặc 1. Một chuỗi gồm 8 bit thường được gọi là **một byte** trong hệ thống máy tính hiện đại. Khi viết một byte theo thứ tự thông dụng, bit bên trái có trọng số cao nhất (**MSB**, *most significant bit*), bit bên phải có trọng số thấp nhất (**LSB**, *least significant bit*).
+A **bit** (*binary digit*) takes only 0 or 1. An 8-bit sequence is commonly called **one byte** in modern computer systems. When writing a byte in standard order, the leftmost bit has the highest weight (**MSB**, *most significant bit*), and the rightmost bit has the lowest weight (**LSB**, *least significant bit*).
 
-Ví dụ byte **00101101₂**:
+Example byte **00101101₂**:
 
-| Vị trí bit (từ phải) | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+| Bit position (from right) | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Trọng số | 128 | 64 | 32 | 16 | 8 | 4 | 2 | 1 |
-| Giá trị bit | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 1 |
+| Weight | 128 | 64 | 32 | 16 | 8 | 4 | 2 | 1 |
+| Bit value | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 1 |
 
-Tổng các trọng số có bit bằng 1 là **32 + 8 + 4 + 1 = 45**.
+The sum of weights where the bit is 1 is **32 + 8 + 4 + 1 = 45**.
 
-Một byte chứa \(2^8=256\) **mẫu bit** khác nhau. Nếu diễn giải như số nguyên **không dấu**, các mẫu bit này biểu diễn giá trị từ **0 đến 255**. Nếu dùng quy ước có dấu, cùng tám bit có thể mang giá trị khác; ta sẽ làm rõ ở mục 7.
+One byte holds \(2^8=256\) distinct **bit patterns**. When interpreted as an **unsigned** integer, these bit patterns represent values from **0 to 255**. If a signed convention is used, the same eight bits can carry a different value; we will clarify this in Section 7.
 
-### 2.1. Lũy thừa của 2 nên nhớ
+### 2.1. Powers of 2 Worth Remembering
 
-| Lũy thừa | Giá trị thập phân | Công dụng |
+| Power | Decimal value | Usage |
 |---|---:|---|
 | \(2^0\) | 1 | Bit 0 |
 | \(2^1\) | 2 | Bit 1 |
 | \(2^2\) | 4 | Bit 2 |
 | \(2^3\) | 8 | Bit 3 |
-| \(2^4\) | 16 | Một chữ số hex tương ứng 4 bit |
+| \(2^4\) | 16 | One hex digit corresponds to 4 bits |
 | \(2^5\) | 32 | Bit 5 |
 | \(2^6\) | 64 | Bit 6 |
-| \(2^7\) | 128 | Bit 7 trong một byte |
-| \(2^8\) | 256 | Số mẫu bit có thể có của 1 byte |
-| \(2^{10}\) | 1.024 | Cơ sở của các đơn vị nhị phân như KiB |
-| \(2^{16}\) | 65.536 | Số mẫu bit của 16 bit |
+| \(2^7\) | 128 | Bit 7 in one byte |
+| \(2^8\) | 256 | Number of possible bit patterns in 1 byte |
+| \(2^{10}\) | 1,024 | Basis of binary units like KiB |
+| \(2^{16}\) | 65,536 | Number of bit patterns in 16 bits |
 
-Độ rộng bit quan trọng vì **giới hạn số lượng giá trị** có thể mã hóa. Với **n bit không dấu**, miền giá trị là \(0\) đến \(2^n-1\). Đặc tả của chương trình phải cho biết n là bao nhiêu nếu cần hiểu tràn số hoặc thao tác ở mức bit.
+Bit width matters because it **limits how many values** can be encoded. With **n unsigned bits**, the value range is \(0\) to \(2^n-1\). A program's specification must state what n is in order to understand overflow or bit-level manipulation.
 
-## 3. Hệ thập lục phân: vì sao 4 bit thành 1 chữ số hex?
+## 3. Hexadecimal: Why Do 4 Bits Become 1 Hex Digit?
 
-Vì \(16=2^4\), mỗi chữ số hex có thể biểu diễn **chính xác một nhóm 4 bit** (một *nibble*). Hai chữ số hex biểu diễn **8 bit**, tức **một byte**. Sự tương ứng này khiến hex phù hợp để đọc địa chỉ, byte trong bộ nhớ, dữ liệu mạng và mã màu.
+Because \(16=2^4\), each hex digit represents **exactly one group of 4 bits** (a *nibble*). Two hex digits represent **8 bits**, i.e., **one byte**. This correspondence makes hex well suited for reading memory addresses, bytes in memory, network data, and color codes.
 
-| Thập phân | Nhị phân 4 bit | Hex | Thập phân | Nhị phân 4 bit | Hex |
+| Decimal | 4-bit Binary | Hex | Decimal | 4-bit Binary | Hex |
 |---:|:---:|:---:|---:|:---:|:---:|
 | 0 | 0000 | 0 | 8 | 1000 | 8 |
 | 1 | 0001 | 1 | 9 | 1001 | 9 |
@@ -131,28 +131,28 @@ Vì \(16=2^4\), mỗi chữ số hex có thể biểu diễn **chính xác một
 | 6 | 0110 | 6 | 14 | 1110 | E |
 | 7 | 0111 | 7 | 15 | 1111 | F |
 
-**A–F không phải sáu ký tự “đặc biệt” mang thêm ý nghĩa số học**: chúng đơn thuần là chữ số có giá trị 10 đến 15. Hex thường được viết bằng chữ hoa hoặc chữ thường, chẳng hạn **0x2D** và **0x2d** biểu diễn cùng một giá trị.
+**A–F are not six "special" characters with extra arithmetic meaning**: they are simply digits with values 10 through 15. Hex is written in either uppercase or lowercase; for example, **0x2D** and **0x2d** represent the exact same value.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nhị phân: 0010 1101
-             2    D
-Hex:            2D
-Thập phân:      45
+Binary: 0010 1101
+           2    D
+Hex:          2D
+Decimal:      45
 ~~~
 
-**Hex không phải một phương pháp nén dữ liệu.** Nó là cách viết ngắn hơn của cùng các bit: 8 bit được trình bày bằng 2 chữ số hex. Số lượng bit thông tin vẫn không đổi; khi lưu chuỗi văn bản “2D” trong tệp văn bản, số byte lưu **các ký tự** có thể khác với một byte có giá trị **0x2D**.
+**Hex is not a data compression method.** It is a shorter way of writing the same bits: 8 bits are displayed as 2 hex digits. The amount of information bits remains unchanged; when saving the text string "2D" in a text file, the number of bytes storing **the characters** can differ from one byte holding the value **0x2D**.
 
-## 4. Đổi nhị phân sang thập phân: cộng trọng số các bit 1
+## 4. Binary to Decimal: Summing Weights of 1 Bits
 
-**Quy trình:**
+**Procedure:**
 
-1. Đánh số vị trí bit từ phải sang trái, bắt đầu bằng 0.
-2. Với mỗi vị trí có bit bằng 1, lấy \(2^{\text{vị trí}}\).
-3. Cộng các trọng số đó để được giá trị thập phân.
+1. Number bit positions from right to left, starting at 0.
+2. For each position with bit 1, take \(2^{\text{position}}\).
+3. Sum those weights to obtain the decimal value.
 
-Ví dụ: đổi **11001010₂** sang thập phân.
+Example: convert **11001010₂** to decimal.
 
 \[
 11001010_2
@@ -161,15 +161,15 @@ Ví dụ: đổi **11001010₂** sang thập phân.
 =202_{10}.
 \]
 
-**Kiểm tra nhanh:** bit ngoài cùng bên phải bằng 0 nên số này là **số chẵn**; tổng 202 quả thực chẵn. Bit cao nhất bằng 1 của chuỗi 8 bit nghĩa là giá trị không dấu ít nhất bằng 128; 202 phù hợp.
+**Quick check:** the rightmost bit is 0, so the number is **even**; the sum 202 is indeed even. The highest bit being 1 in an 8-bit string means the unsigned value is at least 128; 202 fits.
 
-### 4.1. Cách tính cuốn chiếu (Horner)
+### 4.1. Rolling Calculation (Horner's Method)
 
-Ta cũng có thể đọc các chữ số **từ trái sang phải**, mỗi bước nhân tổng hiện tại với cơ số rồi cộng chữ số mới:
+We can also scan digits **from left to right**, at each step multiplying the running total by the base and adding the next digit:
 
 ~~~text
-Các bit: 1 1 0 0 1 0 1 0
-Khởi đầu: 0
+Bits: 1 1 0 0 1 0 1 0
+Start: 0
 → 0×2+1 = 1
 → 1×2+1 = 3
 → 3×2+0 = 6
@@ -180,15 +180,15 @@ Khởi đầu: 0
 → 101×2+0 = 202
 ~~~
 
-Nguyên tắc “**nhân cơ số, cộng chữ số kế tiếp**” hoạt động với mọi hệ đếm theo vị trí; khi đọc số hex chỉ cần nhân **16** thay vì **2**.
+The "**multiply by base, add next digit**" principle works in any positional numeral system; when reading hex, simply multiply by **16** instead of **2**.
 
-## 5. Đổi thập phân sang nhị phân: chia liên tiếp cho 2
+## 5. Decimal to Binary: Repeated Division by 2
 
-Với **số nguyên không âm**, ta chia lấy phần nguyên liên tiếp cho 2 và ghi lại **số dư**. Dư chỉ có thể là 0 hoặc 1. Đọc các số dư **từ dưới lên** để được chữ số nhị phân từ trái sang phải.
+For **non-negative integers**, repeatedly perform integer division by 2 and record the **remainder**. Remainders can only be 0 or 1. Read the remainders **from bottom to top** to get the binary digits from left to right.
 
-Ví dụ đổi **45₁₀**:
+Example: convert **45₁₀**:
 
-| Giá trị đang xét | Thương nguyên khi chia 2 | Số dư |
+| Current value | Integer quotient when dividing by 2 | Remainder |
 |---:|---:|:---:|
 | 45 | 22 | 1 |
 | 22 | 11 | 0 |
@@ -197,65 +197,65 @@ Ví dụ đổi **45₁₀**:
 | 2 | 1 | 0 |
 | 1 | 0 | 1 |
 
-Số dư theo thứ tự từ cuối về đầu là **1 0 1 1 0 1**, vì thế:
+Reading remainders from bottom to top yields **1 0 1 1 0 1**, hence:
 
 \[
 45_{10}=101101_2.
 \]
 
-Nếu cần **đúng 8 bit**, thêm các số 0 ở đầu để có **00101101₂**. Việc thêm số 0 ở đầu **không đổi giá trị số nguyên**, nhưng có thể rất quan trọng khi biểu diễn byte hoặc giao thức yêu cầu độ dài cố định.
+If **exactly 8 bits** are needed, prepend leading zeros to get **00101101₂**. Adding leading zeros **does not change the integer value**, though it can be crucial when representing bytes or fixed-length protocol fields.
 
-### 5.1. Vì sao thuật toán chia lấy dư đúng?
+### 5.1. Why Does the Division-Remainder Algorithm Work?
 
-Với số nguyên không âm \(n\), phép chia có dư cho 2 luôn có dạng:
+For a non-negative integer \(n\), division with remainder by 2 always takes the form:
 
 \[
 n=2q+r,\qquad r\in\{0,1\}.
 \]
 
-Số dư **r** chính là bit thấp nhất của \(n\). Phần thương **q** chứa các bit cao hơn và tiếp tục được phân tích bằng cách chia cho 2. Lặp đến khi thương bằng 0 sẽ thu được toàn bộ các bit, theo thứ tự từ thấp lên cao.
+The remainder **r** is precisely the least significant bit of \(n\). The quotient **q** holds the higher bits and is further decomposed by dividing by 2. Repeating until the quotient reaches 0 extracts all bits, ordered from least significant to most significant.
 
-**Trường hợp đặc biệt:** nếu đầu vào là **0**, kết quả phải viết là **0₂**. Không được trả về chuỗi rỗng chỉ vì vòng lặp chia không chạy lần nào.
+**Special case:** if the input is **0**, the result must be written as **0₂**. Never return an empty string merely because the division loop runs zero times.
 
-### 5.2. Tự kiểm tra bằng chuyển đổi ngược
+### 5.2. Self-Checking via Reverse Conversion
 
-Sau khi tìm được **101101₂**, tính \(32+8+4+1=45\). Việc đổi lại là cách phát hiện nhiều lỗi thường gặp như:
+After finding **101101₂**, compute \(32+8+4+1=45\). Converting back catches common mistakes such as:
 
-- Đọc số dư từ **trên xuống** thành 101101 tình cờ đúng với một số có tính đối xứng nhưng sai nói chung.
-- Quên một số dư 0 ở giữa.
-- Bắt đầu trọng số từ \(2^1\) thay vì \(2^0\).
-- Nhầm số bit cố định với giá trị số, ví dụ cho rằng **00101101₂** khác giá trị **101101₂**.
+- Reading remainders **top-to-bottom**, which yields 101101 by coincidence for palindromic patterns but fails in general.
+- Dropping a 0 remainder in the middle.
+- Starting weights at \(2^1\) instead of \(2^0\).
+- Confusing fixed bit count with numeric value, e.g., thinking **00101101₂** has a different value from **101101₂**.
 
-## 6. Đổi giữa hệ thập phân và thập lục phân
+## 6. Converting Between Decimal and Hexadecimal
 
-### 6.1. Hex → thập phân: nhân lũy thừa của 16
+### 6.1. Hex → Decimal: Multiply by Powers of 16
 
-Đổi **3AF₁₆** sang thập phân. Thay A bằng 10, F bằng 15:
+Convert **3AF₁₆** to decimal. Substitute A with 10 and F with 15:
 
 \[
 3AF_{16}=3\times16^2+10\times16^1+15\times16^0
 =768+160+15=943_{10}.
 \]
 
-Có thể tính cuốn chiếu: \(3\rightarrow3\times16+10=58\rightarrow58\times16+15=943\).
+Or via Horner's method: \(3\rightarrow3\times16+10=58\rightarrow58\times16+15=943\).
 
-### 6.2. Thập phân → hex: chia liên tiếp cho 16
+### 6.2. Decimal → Hex: Repeated Division by 16
 
-Đổi **943₁₀**:
+Convert **943₁₀**:
 
-| Giá trị đang xét | Thương nguyên khi chia 16 | Số dư thập phân | Chữ số hex |
+| Current value | Integer quotient when dividing by 16 | Decimal remainder | Hex digit |
 |---:|---:|---:|:---:|
 | 943 | 58 | 15 | F |
 | 58 | 3 | 10 | A |
 | 3 | 0 | 3 | 3 |
 
-Đọc chữ số hex từ cuối lên đầu: **3AF₁₆**.
+Read hex digits from bottom to top: **3AF₁₆**.
 
-Kỹ thuật này giống đổi sang nhị phân, chỉ khác cơ số chia và tập chữ số dư. Nếu số dư là 10, 11, 12, 13, 14 hoặc 15, ta ghi tương ứng **A, B, C, D, E, F**.
+This technique mirrors binary conversion, differing only in divisor base and remainder digits. When a remainder is 10, 11, 12, 13, 14, or 15, write **A, B, C, D, E, F** respectively.
 
-**Ví dụ đối chiếu nhanh:**
+**Quick reference examples:**
 
-| Thập phân | Nhị phân | Hex |
+| Decimal | Binary | Hex |
 |---:|---|---|
 | 0 | 0 | 0 |
 | 1 | 1 | 1 |
@@ -270,89 +270,89 @@ Kỹ thuật này giống đổi sang nhị phân, chỉ khác cơ số chia và
 | 256 | 100000000 | 100 |
 | 943 | 1110101111 | 3AF |
 
-Với **943₁₀**, kiểm tra nhị phân ở bảng: **1110101111₂** có nhóm bốn từ phải thành **0011 1010 1111₂**, đúng **3AF₁₆**.
+For **943₁₀**, checking binary from the table: **1110101111₂** grouped in fours from the right becomes **0011 1010 1111₂**, matching **3AF₁₆**.
 
-## 7. Đổi trực tiếp nhị phân ↔ thập lục phân: nhóm 4 bit
+## 7. Direct Binary ↔ Hexadecimal Conversion: 4-Bit Grouping
 
-Do \(16=2^4\), ta không cần qua hệ thập phân khi đổi **nhị phân ↔ hex**.
+Because \(16=2^4\), we do not need to go through decimal when converting **binary ↔ hex**.
 
-### 7.1. Nhị phân → hex
+### 7.1. Binary → Hex
 
-1. Từ **bên phải** của **phần nguyên**, chia bit thành các nhóm 4.
-2. Nếu nhóm ngoài cùng bên trái chưa đủ 4 bit, thêm **số 0 bên trái**.
-3. Đổi từng nhóm theo bảng nibble ở mục 3.
+1. Starting from the **right** of the **integer part**, partition bits into groups of 4.
+2. If the leftmost group has fewer than 4 bits, pad with **leading 0s on the left**.
+3. Convert each group using the nibble table in Section 3.
 
-Ví dụ đổi **1101011011₂**:
+Example: convert **1101011011₂**:
 
 ~~~text
-Bit ban đầu:      1101011011
-Nhóm từ phải:   11 0101 1011
-Thêm 0 bên trái: 0011 0101 1011
-Hex tương ứng:     3    5    B
+Original bits:    1101011011
+Group from right: 11 0101 1011
+Pad left with 0s: 0011 0101 1011
+Matching hex:        3    5    B
 
 1101011011₂ = 35B₁₆ = 859₁₀
 ~~~
 
-Không được nhóm từ trái sang phải trên phần nguyên rồi tùy tiện thêm 0 vào cuối; thêm 0 bên phải **làm thay đổi giá trị số nguyên**. Ví dụ **101₂** là 5, còn **1010₂** là 10.
+Never group from left to right on the integer part and arbitrarily append 0s at the end; appending 0s on the right **changes the integer value**. For example, **101₂** is 5, whereas **1010₂** is 10.
 
-### 7.2. Hex → nhị phân
+### 7.2. Hex → Binary
 
-Thay từng chữ số hex bằng đúng **4 bit**, sau đó ghép theo thứ tự ban đầu:
+Replace each hex digit with exactly **4 bits**, then concatenate in the original order:
 
 ~~~text
-Hex:          3    A    F
-Nhị phân:    0011 1010 1111
+Hex:       3    A    F
+Binary:   0011 1010 1111
 
 3AF₁₆ = 001110101111₂ = 943₁₀
 ~~~
 
-Các số 0 bên trái có thể bỏ đi khi chỉ quan tâm **giá trị số nguyên**: **001110101111₂ = 1110101111₂**. Nhưng nếu dữ liệu được định nghĩa là **12 bit**, không nên xóa các bit đệm khi trình bày cấu trúc trường dữ liệu.
+Leading zeros can be dropped when caring only about **integer value**: **001110101111₂ = 1110101111₂**. However, if the data is defined as **12 bits**, do not strip padding bits when presenting field layout.
 
-### 7.3. Số 0 ở đầu: bằng nhau về giá trị, có thể khác về biểu diễn
+### 7.3. Leading Zeros: Equal in Value, Potentially Different in Representation
 
-| Cách viết | Giá trị không dấu | Điều cần lưu ý |
+| Notation | Unsigned value | What to note |
 |---|---:|---|
-| **1111₂** | 15 | Chỉ cần 4 bit để biểu diễn |
-| **00001111₂** | 15 | Mẫu bit dài 8 bit |
-| **F₁₆** | 15 | Một chữ số hex |
-| **0F₁₆** | 15 | Hai chữ số hex, thường dùng để hiển thị một byte |
+| **1111₂** | 15 | Needs only 4 bits to represent |
+| **00001111₂** | 15 | 8-bit pattern |
+| **F₁₆** | 15 | One hex digit |
+| **0F₁₆** | 15 | Two hex digits, commonly used to display one byte |
 
-Khi đọc bản ghi nhị phân, số chữ số có thể mã hóa **độ rộng trường dữ liệu**; khi tính toán số học thuần túy, số 0 ở đầu không ảnh hưởng kết quả.
+When reading binary records, digit count can encode **field width**; in pure arithmetic, leading zeros do not affect the result.
 
-## 8. Chuyển đổi tổng quát giữa các cơ số
+## 8. General Conversion Between Bases
 
-Các phép đổi trên là hai trường hợp của một thuật toán tổng quát:
+The conversions above are two cases of a general algorithm:
 
-- **Từ cơ số b về thập phân:** cộng chữ số nhân lũy thừa \(b^i\), hoặc dùng cách Horner: **tổng = tổng × b + chữ số**.
-- **Từ thập phân sang cơ số b:** chia liên tiếp cho **b**, lấy các số dư từ dưới lên, rồi thay mỗi số dư bằng chữ số tương ứng.
+- **From base b to decimal:** sum digits multiplied by powers \(b^i\), or use Horner's rule: **total = total × b + digit**.
+- **From decimal to base b:** repeatedly divide by **b**, collect remainders from bottom to top, and replace each remainder with the corresponding digit.
 
-Ví dụ số **100₁₀**:
+Example for **100₁₀**:
 
-| Cơ số | Cách viết | Kiểm tra |
+| Base | Notation | Check |
 |---|---|---|
 | 2 | **1100100₂** | 64 + 32 + 4 = 100 |
 | 8 | **144₈** | 1 × 64 + 4 × 8 + 4 = 100 |
 | 10 | **100₁₀** | 100 |
 | 16 | **64₁₆** | 6 × 16 + 4 = 100 |
 
-Muốn đổi từ cơ số không phải 10 sang một cơ số khác, có thể **quy về giá trị thập phân để kiểm tra**, hoặc dùng nhóm bit khi hai cơ số đều là lũy thừa của 2. Với nhị phân ↔ hex, nhóm 4 bit thường nhanh và ít sai hơn.
+To convert between two non-10 bases, you can **convert through decimal to verify**, or group bits when both bases are powers of 2. For binary ↔ hex, 4-bit grouping is usually faster and less error-prone.
 
-### 8.1. Khi nào cần chú ý độ phức tạp?
+### 8.1. When Does Complexity Matter?
 
-Nếu n là số nguyên dương, số chữ số của nó trong cơ số b xấp xỉ **\(\lfloor\log_b n\rfloor+1\)**. Do đó, cách chia lấy dư có số **vòng lặp** tỷ lệ với số chữ số của kết quả. Nhận xét này **chưa đồng nghĩa** với chi phí thời gian chính xác của một phép đổi cơ số trên số nguyên tùy ý lớn: phép chia và nhân với số nguyên lớn có thể tốn nhiều công hơn phép toán trên số nguyên có độ rộng cố định.
+If n is a positive integer, its number of digits in base b is approximately **\(\lfloor\log_b n\rfloor+1\)**. Thus, repeated division has a **loop iteration count** proportional to the output digit count. This observation **does not automatically equal** the exact time cost of base conversion for arbitrarily large integers: division and multiplication on big integers can cost more than fixed-width integer operations.
 
-Trong bối cảnh thuật toán cơ bản, điều cần nhớ là: **số chữ số và số vòng lặp phụ thuộc vào cơ số**, còn thời gian thực chạy phụ thuộc thêm vào cách biểu diễn số và chi phí phép toán của ngôn ngữ/môi trường.
+In basic algorithms, remember: **digit count and iteration count depend on the base**, while actual runtime also depends on number representation and operation cost in the language/environment.
 
-## 9. Phần phân số: các vị trí sau dấu phân cách
+## 9. Fractional Parts: Positions After the Radix Point
 
-Hệ đếm theo vị trí còn dùng được cho **phần phân số**. Các vị trí bên phải dấu phân cách có trọng số \(b^{-1}, b^{-2}, b^{-3}, \dots\):
+Positional notation also works for **fractional parts**. Positions to the right of the radix point carry weights \(b^{-1}, b^{-2}, b^{-3}, \dots\):
 
 \[
 (d_k\dots d_0.d_{-1}d_{-2}\dots)_b
 =\sum_{i=0}^{k}d_i b^i+\sum_{j=1}^{\infty}d_{-j}b^{-j}.
 \]
 
-Ví dụ:
+Example:
 
 \[
 10.101_2=1\times2^1+0\times2^0+
@@ -360,109 +360,109 @@ Ví dụ:
 =2+\tfrac12+\tfrac18=2.625_{10}.
 \]
 
-**Dấu chấm trong biểu thức này là dấu phân cách phần nguyên/phần phân số** theo ký pháp toán học, không phải dấu phân cách hàng nghìn. Trong văn bản tiếng Việt, ta cũng có thể viết giá trị thập phân là **2,625** nếu ngữ cảnh không gây nhầm.
+**The dot in this expression is the radix point separating integer and fractional parts** in mathematical notation, not a thousands separator. In Vietnamese text, one might also write the decimal value as **2,625** if context prevents ambiguity.
 
-### 9.1. Đổi phần phân số thập phân sang nhị phân: nhân liên tiếp với 2
+### 9.1. Converting Decimal Fractions to Binary: Repeated Multiplication by 2
 
-Để đổi **0.625₁₀**, nhân phần phân số với 2. Mỗi lần, phần nguyên của tích (0 hoặc 1) là **bit tiếp theo**, phần phân số còn lại dùng cho bước kế tiếp.
+To convert **0.625₁₀**, multiply the fractional part by 2. Each time, the integer part of the product (0 or 1) is the **next bit**, and the remaining fractional part goes to the next step.
 
-| Bước | Phần phân số × 2 | Bit lấy ra | Phần phân số còn lại |
+| Step | Fractional part × 2 | Extracted bit | Remaining fraction |
 |---:|---|:---:|---|
 | 1 | 0.625 × 2 = 1.25 | 1 | 0.25 |
 | 2 | 0.25 × 2 = 0.5 | 0 | 0.5 |
 | 3 | 0.5 × 2 = 1.0 | 1 | 0 |
 
-Suy ra **0.625₁₀ = 0.101₂**. Nếu đổi **10.625₁₀**, hãy đổi riêng phần nguyên **10₁₀ = 1010₂**, rồi ghép:
+Thus **0.625₁₀ = 0.101₂**. To convert **10.625₁₀**, convert the integer part separately (**10₁₀ = 1010₂**), then combine:
 
 \[
 10.625_{10}=1010.101_2=A.A_{16}.
 \]
 
-Với **phần nguyên**, ta nhóm bit từ phải sang trái và thêm 0 **bên trái** nếu cần. Với **phần phân số**, ta nhóm từ trái sang phải kể từ dấu phân cách và thêm 0 **bên phải của phần phân số** nếu cần:
+For the **integer part**, group bits right-to-left and pad 0s **on the left** if needed. For the **fractional part**, group left-to-right starting at the radix point and pad 0s **on the right of the fraction** if needed:
 
 ~~~text
 1010.101₂
-1010 . 1010₂  (thêm số 0 cuối phần phân số)
+1010 . 1010₂  (append 0 at the end of the fraction)
    A .    A₁₆
 
 A.A₁₆ = 10 + 10/16 = 10.625₁₀
 ~~~
 
-### 9.2. Có những phân số thập phân không thể viết hữu hạn bằng nhị phân
+### 9.2. Some Decimal Fractions Have No Finite Binary Representation
 
-**0.1₁₀** không có biểu diễn nhị phân hữu hạn:
+**0.1₁₀** has no finite binary representation:
 
 \[
 0.1_{10}=0.00011001100110011\dots_2.
 \]
 
-Các bit **0011** lặp lại mãi sau một đoạn đầu. Khi lưu số dưới dạng dấu phẩy động nhị phân với độ chính xác hữu hạn, máy tính phải chọn một **giá trị gần đúng**. Bởi vậy, phép tính với số thực dạng này có thể xuất hiện sai số làm tròn.
+The bits **0011** repeat forever after an initial prefix. When storing numbers in finite-precision binary floating-point, the computer must choose an **approximation**. Consequently, arithmetic on such numbers can exhibit rounding error.
 
-Nguyên tắc toán học: một phân số tối giản \(\frac{p}{q}\) có biểu diễn **hữu hạn** ở cơ số b khi và chỉ khi các thừa số nguyên tố của **q** đều là thừa số nguyên tố của **b**. Trong hệ nhị phân, mẫu số tối giản phải là **lũy thừa của 2**. Chẳng hạn **1/8** viết hữu hạn là **0.001₂**, còn **1/10** không thể viết hữu hạn.
+Mathematical rule: a reduced fraction \(\frac{p}{q}\) has a **terminating** representation in base b if and only if all prime factors of **q** are prime factors of **b**. In binary, the reduced denominator must be a **power of 2**. For example, **1/8** terminates as **0.001₂**, whereas **1/10** cannot terminate.
 
-Đây là một lý do phải phân biệt **giá trị toán học**, **cách biểu diễn lưu trữ** và **kết quả phép tính** khi học biểu diễn thông tin hoặc lập trình tài chính.
+This is one reason to distinguish **mathematical value**, **stored representation**, and **computed result** when studying information representation or financial programming.
 
-## 10. Số không dấu và số có dấu: cùng bit, khác cách diễn giải
+## 10. Unsigned and Signed Numbers: Same Bits, Different Interpretation
 
-Không thể đọc một mẫu bit bất kỳ thành số có dấu hay không dấu nếu chưa biết **quy tắc diễn giải**. Ví dụ byte **11111111₂ = FF₁₆**:
+You cannot read an arbitrary bit pattern as signed or unsigned without knowing the **interpretation rule**. For example, the byte **11111111₂ = FF₁₆**:
 
-| Quy ước cho 8 bit | Giá trị của 11111111₂ |
+| 8-bit Convention | Value of 11111111₂ |
 |---|---:|
-| Số nguyên không dấu (*unsigned*) | 255 |
-| Số nguyên có dấu theo **bù hai** (*two's complement*) | −1 |
+| Unsigned integer | 255 |
+| Signed integer in **two's complement** | −1 |
 
-Các bit **không tự chứa nhãn “âm” hay “dương”**; ý nghĩa do kiểu dữ liệu/giao thức và quy tắc mã hóa xác định.
+Bits **do not carry built-in "negative" or "positive" labels**; meaning is determined by the data type/protocol and encoding rules.
 
-### 10.1. Bù hai (*two's complement*) cho n bit
+### 10.1. Two's Complement for n Bits
 
-Trong biểu diễn bù hai n bit, bit cao nhất góp trọng số **\(-2^{n-1}\)**; các bit còn lại góp trọng số dương \(2^i\). Vì vậy, miền của số nguyên có dấu n bit theo bù hai là:
+In n-bit two's complement, the highest bit carries weight **\(-2^{n-1}\)**, while the remaining bits carry positive weights \(2^i\). Hence, the range of an n-bit signed two's complement integer is:
 
 \[
 -2^{n-1}\leq x\leq2^{n-1}-1.
 \]
 
-Với 8 bit, miền là **−128 đến 127**. Muốn mã hóa **−13** trong 8 bit, có thể:
+For 8 bits, the range is **−128 to 127**. To encode **−13** in 8 bits:
 
-1. Viết **+13** thành **00001101₂**.
-2. Đảo toàn bộ 8 bit thành **11110010₂**.
-3. Cộng 1 được **11110011₂ = F3₁₆**.
+1. Write **+13** as **00001101₂**.
+2. Invert all 8 bits to **11110010₂**.
+3. Add 1 to get **11110011₂ = F3₁₆**.
 
-Để giải mã **11110011₂** theo bù hai 8 bit, nhận thấy giá trị không dấu của nó là **243**. Vì bit dấu bằng 1, lấy **243 − 256 = −13**.
+To decode **11110011₂** as 8-bit two's complement, note its unsigned value is **243**. Since the sign bit is 1, compute **243 − 256 = −13**.
 
 ~~~text
- +13 (8 bit): 00001101   = 0x0D
-Đảo các bit: 11110010
-Cộng 1:       11110011   = 0xF3  → -13 (bù hai 8 bit)
+ +13 (8 bits): 00001101   = 0x0D
+Invert bits:   11110010
+Add 1:         11110011   = 0xF3  → -13 (8-bit two's complement)
 ~~~
 
-Phải xác định **độ rộng bit trước khi đảo bit**. Viết **−13** như một số nguyên thông thường bằng ký hiệu **−1101₂** (dấu trừ trước độ lớn) **không đồng nghĩa** với mẫu bit bù hai **11110011₂** trong 8 bit.
+You must specify the **bit width before inverting bits**. Writing **−13** as an ordinary mathematical integer **−1101₂** (minus sign before magnitude) **is not the same** as the 8-bit two's complement bit pattern **11110011₂**.
 
-### 10.2. Tràn số và kết quả phụ thuộc hợp đồng số học
+### 10.2. Overflow and Arithmetic Contracts
 
-Với số nguyên không dấu **8 bit** trong mô hình **cộng theo modulo 256**:
+For **8-bit** unsigned integers under **addition modulo 256**:
 
 \[
 250+10=260 \equiv 4 \pmod{256}.
 \]
 
-Khi chỉ giữ 8 bit thấp, kết quả là **00000100₂ = 0x04**. Nhưng **không phải mọi ngôn ngữ và mọi phép toán đều mặc định tràn theo cách này**. Một kiểu số có thể báo lỗi, nâng độ rộng hoặc tuân theo quy tắc khác. Cũng không nên suy ra hành vi tràn của số có dấu từ ví dụ không dấu khi chưa có đặc tả ngôn ngữ.
+Keeping only the low 8 bits gives **00000100₂ = 0x04**. However, **not every language and every operation wraps on overflow by default**. A numeric type may raise an error, widen its bit width, or follow other rules. Nor should you infer signed overflow behavior from unsigned wrapping without consulting the language specification.
 
-Để tránh lỗi, hãy tự hỏi: **độ rộng là bao nhiêu, có dấu hay không, và chính sách tràn/kiểm tra phạm vi là gì?**
+To prevent bugs, ask: **what is the bit width, is it signed or unsigned, and what is the overflow/range-checking policy?**
 
-### 10.3. Dấu, số 0 ở đầu và sign extension
+### 10.3. Sign, Leading Zeros, and Sign Extension
 
-Khi tăng độ rộng của một số bù hai âm, ta thường cần **mở rộng bit dấu** (*sign extension*). Ví dụ:
+When widening a negative two's complement number, we typically need **sign extension**. For example:
 
 ~~~text
--13 với 8 bit:   11110011₂
--13 với 16 bit:  11111111 11110011₂
+-13 in 8 bits:   11110011₂
+-13 in 16 bits:  11111111 11110011₂
 ~~~
 
-Đây vẫn là **−13**, vì các bit 1 được thêm ở bên trái để giữ nguyên giá trị âm theo bù hai. Ngược lại, khi mở rộng số không dấu ta thường thêm **0** ở bên trái. Không nên trộn lẫn quy tắc mở rộng có dấu với việc thêm 0 để nhóm nibble trong chuyển đổi số nguyên không dấu.
+This is still **−13**, because 1 bits are prepended on the left to preserve the negative value in two's complement. Conversely, when widening an unsigned number, **0s** are prepended on the left. Do not confuse signed extension with zero-padding nibbles during unsigned integer conversion.
 
-## 11. Thực hành Python: đọc, chuyển đổi và định dạng cơ số
+## 11. Python Practice: Reading, Converting, and Formatting Bases
 
-Trong Python 3, các hằng số **0b101101**, **45** và **0x2D** đều biểu diễn cùng một số nguyên:
+In Python 3, the literals **0b101101**, **45**, and **0x2D** all represent the exact same integer:
 
 ~~~python
 n = 45
@@ -477,18 +477,18 @@ print(int("101101", 2))         # 45
 print(int("2D", 16))            # 45
 ~~~
 
-**Lưu ý:** định dạng **08b** yêu cầu **độ rộng tối thiểu 8 ký tự**, không ép mọi số vào đúng 8 bit. Nếu số lớn hơn 255, chuỗi có thể dài hơn 8 bit. Để mô phỏng giá trị byte, cần xác định rõ phạm vi hoặc áp dụng một phép mặt nạ bit có chủ đích.
+**Note:** the **08b** format specifies a **minimum width of 8 characters**, not truncation to 8 bits. If the number exceeds 255, the string can be longer than 8 bits. To simulate a byte value, explicitly validate the range or apply a deliberate bitmask.
 
-### 11.1. Tự xây dựng thuật toán đổi từ số nguyên thập phân sang cơ số 2–16
+### 11.1. Building a Base-Conversion Algorithm from Decimal to Bases 2–16
 
 ~~~python
 DIGITS = "0123456789ABCDEF"
 
 
 def to_base(n: int, base: int) -> str:
-    """Đổi giá trị nguyên n sang chuỗi cơ số base, 2 <= base <= 16.
+    """Convert integer n to a string in base, 2 <= base <= 16.
 
-    Số âm được viết theo dấu trừ và độ lớn; không dùng bù hai.
+    Negative numbers use a leading minus sign and magnitude; not two's complement.
     """
     if not (2 <= base <= 16):
         raise ValueError("base must be between 2 and 16")
@@ -515,35 +515,35 @@ assert to_base(0, 2) == "0"
 assert to_base(-13, 2) == "-1101"
 ~~~
 
-Thuật toán phù hợp với **số nguyên**: sau mỗi vòng, n là thương nguyên, remainder là chữ số ít trọng số nhất còn chưa lấy, và ta đảo thứ tự các chữ số trước khi trả về.
+This algorithm works for **integers**: after each iteration, `n` is the integer quotient, `remainder` is the next least-significant digit, and we reverse the digits before returning.
 
-**Không dùng trực tiếp hàm trên để tạo mẫu bit bù hai.** Số âm trong kết quả của nó có dấu trừ ở đầu. Mẫu bit bù hai yêu cầu **độ rộng n bit cụ thể**.
+**Do not use this function directly to generate two's complement bit patterns.** Negative numbers in its output carry a leading minus sign. Two's complement bit patterns require a **specific n-bit width**.
 
-### 11.2. Xem số âm qua mẫu bit 8 bit
+### 11.2. Viewing Negative Numbers Through an 8-Bit Pattern
 
 ~~~python
 value = -13
-raw_byte = value & 0xFF  # Chỉ lấy 8 bit thấp.
+raw_byte = value & 0xFF  # Keep only the low 8 bits.
 
 print(format(raw_byte, "08b"))  # 11110011
 print(format(raw_byte, "02X"))  # F3
-print(raw_byte)                 # 243 nếu đọc không dấu
+print(raw_byte)                 # 243 if read as unsigned
 
 signed_value = raw_byte if raw_byte < 128 else raw_byte - 256
-print(signed_value)             # -13 nếu đọc bù hai 8 bit
+print(signed_value)             # -13 if read as 8-bit two's complement
 ~~~
 
-Cặp thao tác **mã hóa thành mẫu bit 8 bit** và **giải mã theo đúng quy ước 8 bit** giúp bạn thấy rằng giá trị âm không được xác định từ chuỗi bit một cách tự nhiên; nó phụ thuộc vào cách diễn giải.
+This pair of operations — **encoding into an 8-bit pattern** and **decoding by the matching 8-bit convention** — shows that negative values are not inherently fixed in a bit string; they depend on interpretation.
 
-### 11.3. Phép toán bit để đọc các cờ trạng thái
+### 11.3. Bitwise Operations to Read Status Flags
 
-Một số hệ thống dùng từng bit để bật/tắt cờ. Giả sử quy ước ba cờ như sau:
+Some systems use individual bits to toggle flags. Suppose three flags are defined:
 
-- Bit 0 (**001₂**) cho phép đọc.
-- Bit 1 (**010₂**) cho phép ghi.
-- Bit 2 (**100₂**) cho phép thực thi.
+- Bit 0 (**001₂**) permits read.
+- Bit 1 (**010₂**) permits write.
+- Bit 2 (**100₂**) permits execute.
 
-Mẫu **101₂** nghĩa là **đọc và thực thi**, nhưng không ghi. Dùng phép **AND theo bit** để kiểm tra cờ:
+The pattern **101₂** means **read and execute**, without write. Use **bitwise AND** to test flags:
 
 ~~~python
 READ = 0b001
@@ -556,58 +556,58 @@ print(bool(permissions & READ))     # True
 print(bool(permissions & WRITE))    # False
 print(bool(permissions & EXECUTE))  # True
 
-permissions |= WRITE               # Bật bit ghi.
+permissions |= WRITE               # Set the write bit.
 print(format(permissions, "03b"))   # 111
 ~~~
 
-Các phép AND, OR và dịch bit chỉ trở nên có nghĩa khi ta biết **vị trí bit nào đại diện cho thuộc tính nào** theo đặc tả. Giá trị nhị phân tự nó chưa nói “bit 2 là quyền thực thi”.
+AND, OR, and bit shifts only become meaningful when we know **which bit position represents which property** according to the specification. A binary value alone does not say "bit 2 is execute permission."
 
-## 12. Ứng dụng thực tế trong hệ thống máy tính
+## 12. Real-World Applications in Computer Systems
 
-### 12.1. Byte của văn bản: khác biệt giữa giá trị và mã hóa
+### 12.1. Text Bytes: Value vs. Encoding
 
-Trong ASCII và UTF-8, chữ **A** có byte **0x41**, tức **01000001₂**, tương ứng **65₁₀**. Nhưng điều đó **không** có nghĩa mọi ký tự đều nằm gọn trong một byte UTF-8.
+In ASCII and UTF-8, the letter **A** has byte **0x41**, i.e., **01000001₂**, corresponding to **65₁₀**. That does **not** mean every character fits into a single UTF-8 byte.
 
-Ví dụ chữ **á** viết sẵn có điểm mã Unicode **U+00E1** (giá trị hex E1), nhưng khi mã hóa theo **UTF-8**, nó trở thành **hai byte 0xC3 0xA1**:
+For example, precomposed **á** has Unicode code point **U+00E1** (hex value E1), but when encoded in **UTF-8**, it becomes **two bytes 0xC3 0xA1**:
 
 ~~~python
 print("A".encode("utf-8").hex(" "))   # 41
 print("á".encode("utf-8").hex(" "))   # c3 a1
 ~~~
 
-**U+00E1** là cách ghi **điểm mã Unicode**; **C3 A1** là dãy byte khi lưu điểm mã ấy bằng **UTF-8**. Hai lớp biểu diễn này không được đồng nhất. Khi xem dữ liệu dạng hex, bạn cần biết byte đang được diễn giải theo bảng mã, cấu trúc tệp hoặc giao thức nào.
+**U+00E1** is the notation for a **Unicode code point**; **C3 A1** is the byte sequence when storing that code point in **UTF-8**. These two representation layers must not be conflated. When viewing hex data, you must know which encoding, file structure, or protocol governs those bytes.
 
-### 12.2. Màu RGB trên web
+### 12.2. RGB Colors on the Web
 
-Một số dạng mã màu dùng ba cặp chữ số hex **#RRGGBB** cho ba thành phần đỏ, lục và lam. Ví dụ **#FF8800**:
+Some color notations use three pairs of hex digits **#RRGGBB** for red, green, and blue components. For example, **#FF8800**:
 
-| Kênh | Hex | Thập phân | Nhị phân 8 bit |
+| Channel | Hex | Decimal | 8-bit Binary |
 |---|---|---:|---|
-| Đỏ (R) | FF | 255 | 11111111 |
-| Lục (G) | 88 | 136 | 10001000 |
-| Lam (B) | 00 | 0 | 00000000 |
+| Red (R) | FF | 255 | 11111111 |
+| Green (G) | 88 | 136 | 10001000 |
+| Blue (B) | 00 | 0 | 00000000 |
 
-Đây là ví dụ của **ba byte thành phần** trong một quy ước màu cụ thể. Từ mã hex không thể tự suy ra toàn bộ cách thiết bị hiển thị màu; những yếu tố như không gian màu và quản lý màu còn ảnh hưởng kết quả.
+This is an example of **three component bytes** in a specific color convention. A hex code alone cannot determine the entire physical color display; factors like color space and color management also affect the rendered output.
 
-### 12.3. IPv4: bốn octet, mỗi octet 8 bit
+### 12.3. IPv4: Four Octets, 8 Bits Each
 
-Địa chỉ IPv4 **192.168.1.10** gồm bốn số thập phân trong khoảng 0–255, thường gọi là **octet**:
+The IPv4 address **192.168.1.10** consists of four decimal numbers in 0–255, commonly called **octets**:
 
-| Octet thập phân | Nhị phân 8 bit | Hex |
+| Decimal Octet | 8-bit Binary | Hex |
 |---:|---|---|
 | 192 | 11000000 | C0 |
 | 168 | 10101000 | A8 |
 | 1 | 00000001 | 01 |
 | 10 | 00001010 | 0A |
 
-Vì vậy, khi bốn octet được viết theo thứ tự mạng, ta thấy chuỗi byte hex **C0 A8 01 0A**. Nhận biết từng nhóm 8 bit giúp bạn đọc mặt nạ mạng, phần mạng và phần máy; tuy nhiên muốn xác định mạng con cụ thể còn cần **độ dài tiền tố mạng** hoặc mặt nạ được quy định.
+Thus, when four octets are written in network order, we see the hex byte sequence **C0 A8 01 0A**. Recognizing each 8-bit group helps read subnet masks, network prefixes, and host portions; however, identifying a specific subnet also requires the **prefix length** or specified subnet mask.
 
-### 12.4. Thứ tự byte (*endianness*): không thể chỉ nhìn giá trị số
+### 12.4. Byte Order (*Endianness*): Numeric Value Alone Is Not Enough
 
-Giá trị số **0x1234** cần 16 bit, tức hai byte **0x12** và **0x34**. Khi lưu trong bộ nhớ:
+The value **0x1234** requires 16 bits, i.e., two bytes **0x12** and **0x34**. When stored in memory:
 
-- **Big-endian:** byte trọng số cao hơn trước → **12 34**.
-- **Little-endian:** byte trọng số thấp hơn trước → **34 12**.
+- **Big-endian:** more significant byte first → **12 34**.
+- **Little-endian:** less significant byte first → **34 12**.
 
 ~~~python
 number = 0x1234
@@ -615,91 +615,91 @@ print(number.to_bytes(2, "big").hex(" "))     # 12 34
 print(number.to_bytes(2, "little").hex(" "))  # 34 12
 ~~~
 
-Thứ tự byte ảnh hưởng cách **nhiều byte** được sắp xếp khi mã hóa một giá trị; nó không thay đổi giá trị toán học **0x1234**. Endianness cũng không đồng nghĩa với việc đảo bit trong từng byte.
+Byte order affects how **multiple bytes** are arranged when encoding a value; it does not alter the mathematical value **0x1234**. Nor does endianness mean reversing bits inside each byte.
 
-Trong giao thức mạng, định dạng tệp nhị phân hoặc cơ sở dữ liệu mức thấp, cần biết cả **độ rộng trường**, **có dấu hay không** và **thứ tự byte** để giải mã chính xác. Không thể biết hết những thông tin ấy chỉ từ dãy hex.
+In network protocols, binary file formats, or low-level databases, one must know **field width**, **signedness**, and **byte order** to decode accurately. None of those can be deduced completely from the hex sequence alone.
 
-### 12.5. Công cụ chẩn đoán, hệ điều hành và dữ liệu nhị phân
+### 12.5. Diagnostic Tools, Operating Systems, and Binary Data
 
-Các công cụ xem bộ nhớ, trình gỡ lỗi và trình đọc tệp thường hiển thị dữ liệu thành các cặp hex vì **mỗi cặp đại diện một byte**, dễ nhận ra các mẫu bit hơn chuỗi 0 và 1 dài.
+Memory viewers, debuggers, and file inspectors typically display data as hex byte pairs because **each pair represents one byte**, making bit patterns easier to spot than long strings of 0s and 1s.
 
-Tuy nhiên, dãy byte **01 00 00 00** có thể được hiểu thành:
+However, the byte sequence **01 00 00 00** can be interpreted as:
 
-- Số nguyên 32 bit **1** nếu diễn giải theo **little-endian không dấu**.
-- Số nguyên 32 bit **16.777.216** nếu diễn giải theo **big-endian không dấu**.
-- Bốn byte độc lập thuộc bốn trường, nếu định dạng tệp quy định như vậy.
+- The 32-bit integer **1** if interpreted as **unsigned little-endian**.
+- The 32-bit integer **16,777,216** if interpreted as **unsigned big-endian**.
+- Four independent bytes belonging to four fields, if the file format specifies so.
 
-Không tồn tại cách hiểu duy nhất chỉ từ bốn byte. Người đọc phải dựa vào **đặc tả định dạng** và ngữ cảnh của hệ thống.
+There is no single interpretation from four bytes alone. Readers must consult the **format specification** and system context.
 
-## 13. Những nhầm lẫn thường gặp và cách tự kiểm tra
+## 13. Common Mistakes and Self-Checking
 
-| Nhầm lẫn | Vì sao sai | Cách kiểm tra |
+| Mistake | Why It Is Wrong | How to Check |
 |---|---|---|
-| Cho rằng **10₂ = 10₁₀** | Nhầm ký hiệu với giá trị | Tính \(1\times2^1+0=2\) |
-| Đọc số dư phép chia từ trên xuống | Chữ số lấy ra đầu tiên là chữ số có trọng số thấp nhất | Đọc số dư từ dưới lên, rồi đổi ngược lại |
-| Nhóm bit từ trái trên phần nguyên | Có thể đặt nhóm sai vị trí | Nhóm từ phải; thêm 0 **ở trái** phần nguyên |
-| Thêm 0 bên phải phần nguyên | Làm số nguyên tăng theo bội cơ số | **101₂ = 5**, còn **1010₂ = 10** |
-| Cho rằng **F₁₆ = 16₁₀** | F là chữ số có giá trị 15 | **F = 15**, **10₁₆ = 16** |
-| Cho rằng mọi chuỗi hex là “văn bản đã mã hóa” | Hex chỉ là cách hiển thị bit/byte, không phải loại dữ liệu | Tra định dạng hoặc bảng mã trước khi diễn giải |
-| Mặc định bit cao bằng 1 nghĩa là số âm | Chỉ đúng trong một số quy ước có dấu | Xác định có dấu, độ rộng và cách mã hóa |
-| Cho rằng số 8 bit luôn biểu diễn được 256 | 8 bit không dấu chỉ biểu diễn 0–255 | \(2^8-1=255\); 256 cần ít nhất 9 bit không dấu |
-| Bỏ qua thứ tự byte | Nhiều byte có thể tạo ra các giá trị khác nhau | Kiểm tra big/little-endian theo đặc tả |
-| Cho rằng **0.1₁₀** lưu đúng tuyệt đối bằng nhị phân hữu hạn | Mẫu số tối giản 10 có thừa số 5 | Xem phép đổi phần phân số và quy tắc làm tròn |
+| Thinking **10₂ = 10₁₀** | Confuses notation with value | Compute \(1\times2^1+0=2\) |
+| Reading division remainders top-down | The first remainder extracted is the least significant digit | Read remainders bottom-up, then convert back |
+| Grouping bits from the left on integer part | Can misalign groups | Group from right; pad 0s **on the left** of integer part |
+| Appending 0 on the right of integer part | Scales integer by powers of the base | **101₂ = 5**, while **1010₂ = 10** |
+| Thinking **F₁₆ = 16₁₀** | F is the digit for value 15 | **F = 15**, **10₁₆ = 16** |
+| Thinking all hex strings are "encoded text" | Hex is just a display of bits/bytes, not a data type | Check format or character encoding before interpreting |
+| Assuming high bit 1 always means negative | Only true in certain signed conventions | Check signedness, width, and encoding rule |
+| Thinking 8 bits can always represent 256 | 8 unsigned bits only represent 0–255 | \(2^8-1=255\); 256 needs at least 9 unsigned bits |
+| Ignoring byte order | Multiple bytes can yield different values | Check big/little-endian per spec |
+| Thinking **0.1₁₀** stores exact in finite binary | Reduced denominator 10 has prime factor 5 | Check fractional conversion and rounding rules |
 
-### 13.1. Quy trình xác minh khi chuyển cơ số bằng tay
+### 13.1. Verification Steps for Manual Base Conversion
 
-1. **Ghi rõ cơ số nguồn và cơ số đích.** Ví dụ 45₁₀ → ?₂.
-2. **Phân biệt phần nguyên/phân số**, số âm, và độ rộng bit nếu có.
-3. **Chọn thuật toán đúng:** trọng số hoặc Horner khi về thập phân; chia lấy dư khi đi từ thập phân; nhóm 4 bit khi nhị phân ↔ hex.
-4. **Giữ đúng thứ tự chữ số.** Phần nguyên đọc số dư ngược chiều xuất hiện; phần phân số đọc các bit phát sinh theo chiều nhân liên tiếp.
-5. **Đổi ngược để đối chiếu**, nhất là ở các điểm dễ nhầm như F=15, A=10, bit 0 có trọng số 1.
-6. **Xác nhận ngữ nghĩa khi đọc dữ liệu thực:** không dấu/có dấu, số byte, endianness, bảng mã hoặc ý nghĩa cờ bit.
+1. **Write source and target bases explicitly.** E.g., 45₁₀ → ?₂.
+2. **Separate integer/fractional parts**, negative sign, and bit width if applicable.
+3. **Pick the right algorithm:** positional weights or Horner to decimal; repeated division from decimal; 4-bit grouping for binary ↔ hex.
+4. **Preserve digit order.** Integer part reads remainders in reverse order; fractional part reads bits in multiplication order.
+5. **Convert back to cross-check**, especially easy traps like F=15, A=10, bit 0 having weight 1.
+6. **Confirm semantics when reading real data:** unsigned/signed, byte count, endianness, text encoding, or bit flag meanings.
 
-## 14. Bài tập thực hành có đáp án
+## 14. Practice Exercises with Answers
 
-Hãy tự tính trước khi xem lời giải. Nên ghi các bước trung gian thay vì chỉ ghi kết quả.
+Try calculating before looking at the solutions. Write intermediate steps rather than just the final result.
 
-**Bài 1 — Nhị phân sang thập phân và hex.** Đổi **11001010₂** sang thập phân và hex. Hãy chỉ ra vì sao cách nhóm nibble phù hợp.
+**Exercise 1 — Binary to decimal and hex.** Convert **11001010₂** to decimal and hex. Explain why nibble grouping works.
 
-**Bài 2 — Hex sang nhị phân và thập phân.** Đổi **7B₁₆** sang nhị phân 8 bit và thập phân.
+**Exercise 2 — Hex to binary and decimal.** Convert **7B₁₆** to 8-bit binary and decimal.
 
-**Bài 3 — Thập phân sang nhị phân và hex.** Đổi **73₁₀** sang nhị phân, sau đó sang hex; nếu cần một byte thì biểu diễn như thế nào?
+**Exercise 3 — Decimal to binary and hex.** Convert **73₁₀** to binary, then hex; how is it represented if one byte is required?
 
-**Bài 4 — Phát hiện chuyển đổi sai.** Một người cho rằng **101011₂ = 53₁₀**. Hãy xác định kết quả đúng và lỗi có thể đã xảy ra.
+**Exercise 4 — Spotting a wrong conversion.** Someone claims **101011₂ = 53₁₀**. Determine the correct result and the likely error.
 
-**Bài 5 — Phân số.** Đổi **13.625₁₀** sang nhị phân, rồi sang hex. Giải thích vì sao phần phân số có thể viết hữu hạn.
+**Exercise 5 — Fractions.** Convert **13.625₁₀** to binary, then hex. Explain why the fractional part terminates.
 
-**Bài 6 — Số có dấu.** Byte **11110011₂** tương ứng giá trị thập phân nào nếu diễn giải không dấu? Nếu diễn giải bù hai 8 bit?
+**Exercise 6 — Signed numbers.** What decimal value does byte **11110011₂** correspond to if interpreted as unsigned? If interpreted as 8-bit two's complement?
 
-**Bài 7 — Độ rộng và tràn.** Giá trị **FF₁₆ + 1** bằng bao nhiêu nếu tính với số nguyên không giới hạn? Kết quả mẫu bit nếu phép cộng 8 bit không dấu theo modulo 256 là gì?
+**Exercise 7 — Width and overflow.** What is **FF₁₆ + 1** in unbounded integers? What is the bit-pattern result under 8-bit unsigned addition modulo 256?
 
-**Bài 8 — Đọc dữ liệu thực.** Một hệ thống lưu hai byte **12 34**. Giải thích hai giá trị có thể nhận được nếu diễn giải thành số nguyên 16 bit không dấu big-endian và little-endian. Vì sao phải biết định dạng trước khi kết luận?
+**Exercise 8 — Reading real data.** A system stores two bytes **12 34**. Explain the two possible values if interpreted as a 16-bit unsigned integer in big-endian vs. little-endian. Why must the format be known before concluding?
 
-**Bài 9 — Kiểm tra đoạn mã.** Một bạn dùng **format(n, "08b")** và khẳng định kết quả luôn có đúng 8 ký tự. Hãy tìm phản ví dụ và đề xuất cách giải thích đúng.
+**Exercise 9 — Checking code.** A learner uses **format(n, "08b")** and claims the output always has exactly 8 characters. Find a counterexample and propose an accurate description.
 
-### Đáp án và gợi ý đối chiếu
+### Answers and Reference Hints
 
-1. **11001010₂ = 202₁₀ = CA₁₆**; nhóm **1100 1010₂** tương ứng **C A** vì mỗi chữ số hex đại diện 4 bit.
+1. **11001010₂ = 202₁₀ = CA₁₆**; groups **1100 1010₂** correspond to **C A** because each hex digit represents 4 bits.
 2. **7B₁₆ = 01111011₂ = 7×16 + 11 = 123₁₀**.
-3. **73₁₀ = 1001001₂ = 49₁₆**; khi hiển thị một byte: **01001001₂** hoặc **0x49**.
-4. **101011₂ = 32 + 8 + 2 + 1 = 43₁₀**. Cần kiểm tra trọng số \(2^i\) gán từ phải; 53 không phải tổng của các bit 1 trong chuỗi ấy.
-5. **13₁₀ = 1101₂**, **0.625₁₀ = 0.101₂** nên **13.625₁₀ = 1101.101₂ = D.A₁₆**. Vì \(0.625=5/8\), mẫu số là \(2^3\), biểu diễn nhị phân hữu hạn.
-6. Không dấu: **243**; bù hai 8 bit: **243 − 256 = −13**.
-7. Trong số nguyên không giới hạn: **0x100 = 256**. Nếu chỉ giữ 8 bit theo modulo 256: **00000000₂ = 0x00**.
-8. Big-endian: **0x1234 = 4660**; little-endian: **0x3412 = 13330**. Dãy byte giống nhau nhưng thứ tự trọng số khác.
-9. Với **n=256**, **format(256, "08b")** cho **100000000** (9 bit). Cách mô tả đúng là **độ rộng tối thiểu 8**, không phải cố định đúng 8; nếu định dạng giao thức chỉ cho 8 bit, cần kiểm tra hoặc xử lý miền đầu vào theo quy định.
+3. **73₁₀ = 1001001₂ = 49₁₆**; displayed as one byte: **01001001₂** or **0x49**.
+4. **101011₂ = 32 + 8 + 2 + 1 = 43₁₀**. Check weights \(2^i\) assigned from the right; 53 is not the sum of the 1 bits in that string.
+5. **13₁₀ = 1101₂**, **0.625₁₀ = 0.101₂**, so **13.625₁₀ = 1101.101₂ = D.A₁₆**. Because \(0.625=5/8\), the denominator is \(2^3\), so the binary representation terminates.
+6. Unsigned: **243**; 8-bit two's complement: **243 − 256 = −13**.
+7. In unbounded integers: **0x100 = 256**. Keeping 8 bits modulo 256: **00000000₂ = 0x00**.
+8. Big-endian: **0x1234 = 4660**; little-endian: **0x3412 = 13330**. The byte sequence is identical, yet the weight order differs.
+9. For **n=256**, **format(256, "08b")** returns **100000000** (9 bits). The accurate description is **minimum width 8**, not fixed length 8; if a protocol field allows only 8 bits, validate or handle the input range per spec.
 
-## 15. Checklist để tự đánh giá
+## 15. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được **giá trị số** và **chuỗi ký hiệu** dùng để viết số đó.
-- [ ] Tôi biết trọng số \(b^0, b^1, b^2,\dots\) của các chữ số phần nguyên.
-- [ ] Tôi đổi được số nhị phân/hex về thập phân bằng cách cộng trọng số hoặc Horner.
-- [ ] Tôi đổi được số nguyên thập phân sang nhị phân/hex bằng phép chia lấy dư và đọc số dư đúng chiều.
-- [ ] Tôi nhớ **4 bit ↔ 1 chữ số hex** và biết thêm số 0 đúng phía khi nhóm bit.
-- [ ] Tôi xử lý được số 0, số có số 0 ở đầu và một ví dụ có phần phân số.
-- [ ] Tôi biết vì sao một số phân số thập phân không có biểu diễn nhị phân hữu hạn.
-- [ ] Tôi không đọc mẫu bit thành số âm khi chưa biết **độ rộng** và **quy ước có dấu**.
-- [ ] Tôi phân biệt **thứ tự byte** với thứ tự bit và kiểm tra được một ví dụ big/little-endian.
-- [ ] Tôi giải thích được hex xuất hiện ở mã màu, UTF-8, byte của gói mạng và trình xem bộ nhớ.
+- [ ] I can distinguish **numeric value** from the **symbol string** used to write that number.
+- [ ] I know the positional weights \(b^0, b^1, b^2,\dots\) of integer digits.
+- [ ] I can convert binary/hex to decimal by summing weights or using Horner's method.
+- [ ] I can convert decimal integers to binary/hex via repeated division and read remainders in the right direction.
+- [ ] I remember **4 bits ↔ 1 hex digit** and know which side to pad with zeros when grouping bits.
+- [ ] I can handle zero, leading zeros, and an example with a fractional part.
+- [ ] I know why some decimal fractions have no finite binary representation.
+- [ ] I do not read a bit pattern as negative without knowing the **bit width** and **signed convention**.
+- [ ] I distinguish **byte order** from bit order and can verify a big/little-endian example.
+- [ ] I can explain how hex appears in color codes, UTF-8, network packet bytes, and memory viewers.
 
-**Điểm cốt lõi:** nhị phân, thập phân và thập lục phân là các **cách biểu diễn giá trị theo cơ số**. Phép chuyển đổi dựa trên **trọng số vị trí**, **chia lấy dư** hoặc **nhóm bit**; khi đem các biểu diễn ấy vào máy tính thực, phải bổ sung ngữ nghĩa về **độ rộng, dấu, kiểu dữ liệu, bảng mã và thứ tự byte**. Đó là cầu nối từ tư duy toán học về số sang cách thông tin được lưu, xử lý và trao đổi trong chương trình, hệ điều hành, mạng và cơ sở dữ liệu.
+**Core takeaway:** binary, decimal, and hexadecimal are **positional base representations of values**. Conversions rely on **positional weights**, **repeated division with remainder**, or **bit grouping**; when bringing these representations into real computers, semantics about **bit width, sign, data type, character encoding, and byte order** must be added. That is the bridge from mathematical thinking about numbers to how information is stored, processed, and exchanged in programs, operating systems, networks, and databases.

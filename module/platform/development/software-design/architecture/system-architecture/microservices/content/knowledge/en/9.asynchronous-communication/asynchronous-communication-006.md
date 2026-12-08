@@ -1,28 +1,28 @@
-# Xác nhận, gửi lại và quản lý vị trí đọc
+# Acknowledgments, Redelivery, and Read Position Management
 
-## 1. Mục tiêu của cơ chế xác nhận và vị trí đọc trong giao tiếp bất đồng bộ
+## 1. Objectives of Acknowledgments and Read Positions in Asynchronous Communication
 
-Trong kiến trúc Microservices, các dịch vụ có thể trao đổi thông điệp qua message broker hoặc event log thay vì gọi HTTP đồng bộ. Ví dụ, Order Service phát **OrderPlaced**, Inventory Service xử lý giữ hàng, Payment Service nhận **PaymentRequested**, rồi các hệ thống khác tạo bản chiếu để đọc hoặc gửi thông báo. Cơ chế này giảm sự phụ thuộc về thời điểm hoạt động giữa producer và consumer, nhưng làm xuất hiện câu hỏi quan trọng:
+In Microservices architecture, services can exchange messages via a message broker or event log instead of synchronous HTTP calls. For example, Order Service emits **OrderPlaced**, Inventory Service reserves stock, Payment Service receives **PaymentRequested**, and other systems build read projections or send notifications. This decouples producer and consumer uptime, yet introduces a critical question:
 
-**Khi consumer nhận được một thông điệp, làm sao biết thông điệp đã được xử lý an toàn và ở đâu phải tiếp tục đọc sau một lần lỗi?**
+**When a consumer receives a message, how do we know it was processed safely and where reading should resume after a failure?**
 
-Ba khái niệm phải được phân biệt:
+Three concepts must be distinguished:
 
-- **Xác nhận (acknowledgment, ACK):** tín hiệu consumer đã hoàn thành nghĩa vụ được quy định đối với một lần nhận thông điệp, để broker hoặc hệ thống điều phối biết thông điệp có thể được coi là đã xử lý tại một giai đoạn.
-- **Gửi lại (redelivery/retry):** thông điệp chưa được xác nhận, chưa thể kết luận đã xử lý hoặc cần xử lý lại được chuyển đến consumer một lần nữa.
-- **Vị trí đọc (offset, cursor, checkpoint):** thông tin thể hiện phần log/stream đã được consumer xử lý tới đâu hoặc sẽ tiếp tục từ đâu sau khởi động lại.
+- **Acknowledgment (ACK):** a signal that the consumer has fulfilled its defined obligation for a message delivery, letting the broker or coordinator know the message can be considered handled at a stage.
+- **Redelivery/Retry:** a message not yet acknowledged, whose completion cannot be confirmed, or needing reprocessing is sent to a consumer again.
+- **Read position (offset, cursor, checkpoint):** state indicating how far a consumer has processed in a log/stream or where it will resume after a restart.
 
-Các cơ chế có cách thể hiện khác nhau tùy loại broker. RabbitMQ sử dụng ACK/NACK cho lần giao trên channel; hệ thống queue có visibility timeout có thể yêu cầu xóa thông điệp sau xử lý; Kafka chủ yếu lưu **committed offset** cho consumer group, không cung cấp cơ chế per-message ACK theo kiểu queue truyền thống.
+These mechanisms manifest differently depending on the broker. RabbitMQ uses channel-scoped ACK/NACK per delivery; queues with visibility timeouts often require deleting messages after processing; Kafka primarily stores **committed offsets** per consumer group rather than offering traditional per-message queue ACKs.
 
-Điểm chung không phải hình thức API, mà là cam kết vận hành:
+The common ground is not the API syntax, but the operational commitment:
 
-> **Không đánh dấu công việc là hoàn thành trước khi hiệu ứng nghiệp vụ cần thiết đã được lưu bền vững; khi chưa xác định được kết quả, phải có cách thử lại hoặc đối soát mà không làm lặp side effect.**
+> **Never mark work as completed before the required business effects are durably persisted; when the outcome is uncertain, ensure a way to retry or reconcile without duplicating side effects.**
 
-Trong hệ thống phân tán, producer, broker và consumer có thể gặp lỗi độc lập. Một ACK hoặc offset commit chỉ chứng minh một mốc trong giao thức cụ thể; nó **không tự chứng minh toàn bộ quy trình nghiệp vụ liên dịch vụ đã thành công**.
+In distributed systems, producers, brokers, and consumers can fail independently. An ACK or offset commit only proves a milestone within a specific protocol; **it does not prove the entire cross-service business workflow succeeded**.
 
-### 1.1. Bối cảnh ví dụ xuyên suốt
+### 1.1. Running Example Context
 
-Giả sử Order Service ghi nhận một đơn hàng và phát sự kiện:
+Suppose Order Service records an order and emits an event:
 
 ~~~json
 {
@@ -38,13 +38,13 @@ Giả sử Order Service ghi nhận một đơn hàng và phát sự kiện:
 }
 ~~~
 
-Inventory Consumer nhận sự kiện để tạo một yêu cầu giữ hàng tương ứng. Thông điệp có thể được giao một lần, nhiều lần, hoặc đến trễ tùy cấu hình và tình huống lỗi. Nếu consumer đã tạo reservation thành công nhưng crash trước khi xác nhận với broker, broker có thể giao **OrderPlaced** lần nữa. Hành vi đúng là phát hiện reservation đã tạo cho cùng ý định và trả về/truy xuất cùng kết quả nghiệp vụ, không giữ thêm hai sản phẩm lần thứ hai.
+Inventory Consumer receives the event to create a matching stock reservation. The message may be delivered once, multiple times, or late depending on configuration and failure modes. If the consumer creates the reservation successfully yet crashes before acknowledging to the broker, the broker may deliver **OrderPlaced** again. The correct behavior is detecting that the reservation for the same intent already exists and returning/retrieving the existing business result—not reserving two more units a second time.
 
-Chính vì vậy, ACK, retry và offset phải được thiết kế cùng **idempotency, giao dịch dữ liệu, thứ tự xử lý và cơ chế phục hồi**.
+Therefore, ACKs, retries, and offsets must be designed together with **idempotency, data transactions, ordering, and recovery mechanisms**.
 
-## 2. Vòng đời một thông điệp từ phát đến hoàn tất
+## 2. Lifecycle of a Message from Emission to Completion
 
-Một luồng bất đồng bộ điển hình:
+A typical asynchronous flow:
 
 ~~~text
 Producer
@@ -59,116 +59,116 @@ Consumer
    |
    +--> validate schema, identity, business conditions
    |
-   +--> process: ghi dữ liệu hoặc phát lệnh/sự kiện tiếp
+   +--> process: write data or emit follow-up commands/events
    |
-   +--> lưu kết quả bền vững
+   +--> durably persist outcome
    |
    +--> ACK / delete message / commit offset
    |
    v
-Công việc đã được ghi nhận là hoàn tất ở phía consumer
+Work recorded as completed on the consumer side
 ~~~
 
-Có thể phát sinh lỗi ở **mọi đoạn**, và hành vi phục hồi sẽ khác nhau.
+Failures can arise at **every segment**, with different recovery behaviors.
 
-| Điểm lỗi | Điều có thể đã xảy ra | Điều consumer cần dự liệu |
+| Failure Point | What May Have Happened | What the Consumer Must Anticipate |
 | --- | --- | --- |
-| Trước khi producer gửi | Chưa chắc broker có message | Producer cần chiến lược retry/outbox |
-| Broker nhận nhưng ACK về producer bị mất | Message có thể đã được ghi dù producer thấy timeout | Producer publish lại có thể tạo message trùng |
-| Broker giao nhưng consumer crash trước xử lý | Chưa có side effect | Message có thể được giao lại |
-| Consumer lưu dữ liệu xong, chưa ACK | Side effect có thể đã hoàn thành | Redelivery phải không làm lặp nghiệp vụ |
-| ACK được gửi nhưng consumer không thấy kết quả | Không biết broker đã ghi ACK hay chưa | Cần chịu được việc message còn được giao lại |
-| Offset commit trước khi dữ liệu được lưu | Broker nghĩ đã xong nhưng nghiệp vụ chưa thực hiện | Có nguy cơ mất xử lý; cần tránh |
-| Consumer xử lý quá chậm | Lease hết hạn hoặc rebalance | Có thể có hai lần xử lý chồng lấn nếu không kiểm soát |
+| Before producer sends | Unclear whether broker has message | Producer needs retry/outbox strategy |
+| Broker receives, producer ACK lost | Message may be stored even though producer timed out | Producer republish may create duplicate messages |
+| Broker delivers, consumer crashes before processing | No side effect yet | Message can be redelivered |
+| Consumer persists data, before ACK | Side effect may already be complete | Redelivery must not repeat business effects |
+| ACK sent, consumer misses result | Unclear whether broker recorded ACK | Must tolerate message still being redelivered |
+| Offset committed before data persisted | Broker thinks it is done while business logic never ran | Risk of lost processing; must be avoided |
+| Consumer processes too slowly | Lease expires or rebalance triggers | Overlapping processing can occur unless controlled |
 
-Một quá trình xử lý có thể thành công ở consumer nhưng thất bại ở bước gửi ACK. Vì vậy **ACK không được dùng như khóa định danh duy nhất của hiệu ứng nghiệp vụ**.
+Processing can succeed at the consumer while failing at the ACK step. Hence **ACKs must never serve as the sole unique guard for business effects**.
 
-### 2.1. Ba loại xác nhận thường gặp
+### 2.1. Three Common Types of Confirmations
 
-Có thể tồn tại nhiều mốc khác nhau trong cùng pipeline:
+Multiple checkpoints can exist across the same pipeline:
 
-1. **Producer acknowledgment:** broker xác nhận đã nhận/ghi bản tin theo mức đảm bảo cấu hình.
-2. **Consumer acknowledgment:** consumer báo đã hoàn thành việc nhận/xử lý message theo giao thức của broker.
-3. **Business acknowledgment/result:** nghiệp vụ đã thực sự đạt kết quả, ví dụ đơn đã được giữ hàng, thanh toán hoàn tất hoặc giao vận chấp nhận.
+1. **Producer acknowledgment:** broker confirms receipt/persistence of the message per configured durability level.
+2. **Consumer acknowledgment:** consumer reports completing receipt/processing according to broker protocol.
+3. **Business acknowledgment/result:** the business operation actually reached an outcome, e.g., inventory reserved, payment completed, or shipment accepted.
 
-Đây là ba khái niệm riêng. Producer được broker ACK không có nghĩa consumer đã xử lý. Consumer đã ACK không chứng minh bên thanh toán thực sự chuyển tiền, nếu consumer chỉ đưa yêu cầu sang một hệ thống khác.
+These are three distinct concepts. Broker ACK to the producer does not mean consumers processed it. Consumer ACK does not prove a payment processor actually transferred funds if the consumer merely forwarded a request externally.
 
-## 3. Semantics của việc giao thông điệp
+## 3. Semantics of Message Delivery
 
-Các hệ thống thường mô tả delivery bằng ba mô hình: at-most-once, at-least-once và exactly-once. Chúng là **cam kết về phạm vi giao/ghi/xử lý được định nghĩa**, cần đọc cùng giới hạn broker, client library và side effect.
+Systems commonly describe delivery via three models: at-most-once, at-least-once, and exactly-once. They are **commitments about a defined delivery/write/processing scope**, always read alongside broker, client library, and side-effect limits.
 
-### 3.1. At-most-once
+### 3.1. At-Most-Once
 
-Mỗi message có thể được giao **không quá một lần** trong phạm vi bảo đảm. Nếu consumer mất kết nối hoặc lỗi sau khi nhận, message có thể mất cơ hội được xử lý.
-
-~~~text
-Broker giao message
-      |
-      v
-Đánh dấu đã tiêu thụ / tiến offset
-      |
-      v
-Xử lý nghiệp vụ
-      |
-      +--- crash ---> message không được gửi lại
-~~~
-
-At-most-once thường chỉ phù hợp nếu việc mất một số bản tin là chấp nhận được hoặc có nguồn dữ liệu khác có thể xây dựng lại, chẳng hạn một số telemetry không quan trọng. Không nên dùng mặc định cho yêu cầu thu tiền, giữ tồn kho hoặc cập nhật đơn hàng quan trọng.
-
-### 3.2. At-least-once
-
-Broker/consumer cố đảm bảo message được xử lý **ít nhất một lần**, miễn là các giả định về durability, retention và phục hồi được đáp ứng. Đổi lại, **message có thể được xử lý nhiều lần**.
+Each message is delivered **at most once** within the guarantee scope. If the consumer loses connection or fails after receipt, the message can lose its chance to be processed.
 
 ~~~text
-Nhận -> xử lý -> lưu bền -> ACK/commit
-                    |
-                    +--- crash trước ACK
-                           |
-                           v
-                      Nhận lại message
+Broker delivers message
+      |
+      v
+Mark consumed / advance offset
+      |
+      v
+Business processing
+      |
+      +--- crash ---> message is not redelivered
 ~~~
 
-Đây là cấu hình rất phổ biến vì cho phép phục hồi sau lỗi. Consumer phải bảo đảm tác động nghiệp vụ idempotent hoặc được khử trùng lặp.
+At-most-once is typically suitable only if losing some messages is acceptable or another data source can rebuild state, such as non-critical telemetry. Do not default to it for payment charges, inventory reservations, or critical order updates.
 
-### 3.3. Exactly-once và giới hạn thực tế
+### 3.2. At-Least-Once
 
-“Exactly-once” không nên hiểu là **bất cứ side effect nào trên thế giới cũng xảy ra đúng một lần**, bất kể lỗi. Một nền tảng có thể cung cấp exactly-once processing cho việc đọc/biến đổi/ghi **bên trong một phạm vi transaction hoặc log cụ thể**.
+The broker/consumer strives to ensure messages are processed **at least once**, provided durability, retention, and recovery assumptions hold. In exchange, **messages may be processed multiple times**.
 
-Ví dụ Kafka hỗ trợ transactional producer và xử lý gắn offset với kết quả ghi vào các Kafka topic khác, khi sử dụng đúng cấu hình producer/consumer và transaction. Điều đó **không tự tạo transaction nguyên tử với một database bên ngoài, HTTP call hay cổng thanh toán**. Nếu consumer gọi Payment Provider thành công rồi crash trước commit offset, replay có thể gọi lại provider; cần idempotency key, tra cứu trạng thái và reconciliation ở phía nghiệp vụ.
+~~~text
+Receive -> process -> durable persist -> ACK/commit
+                         |
+                         +--- crash before ACK
+                                |
+                                v
+                           Receive message again
+~~~
 
-Cách diễn đạt thực dụng:
+This configuration is very common because it supports recovery from failures. Consumers must ensure business effects are idempotent or deduplicated.
 
-- **Delivery semantics:** message được giao lại như thế nào?
-- **Processing semantics:** consumer nhận biết đã xử lý cùng sự kiện chưa?
-- **Business effect semantics:** kết quả trên hệ thống đích có thể bị lặp không?
-- **End-to-end guarantee:** phạm vi nào cùng một transaction hoặc cùng cơ chế khôi phục?
+### 3.3. Exactly-Once and Practical Limits
 
-Thiết kế phải nêu rõ các phạm vi này, không chỉ ghi nhãn “exactly once”.
+"Exactly-once" must not be taken to mean **every side effect in the world occurs once**, regardless of failures. A platform can provide exactly-once processing for reading/transforming/writing **within a specific transaction or log boundary**.
 
-## 4. ACK và NACK: bản chất và thời điểm phát
+For example, Kafka supports transactional producers and processing tying offsets to records written to other Kafka topics when properly configured. That **does not automatically make an atomic transaction with an external database, HTTP call, or payment gateway**. If a consumer calls a Payment Provider successfully then crashes before committing its offset, replay can call the provider again; business logic still needs idempotency keys, status lookups, and reconciliation.
 
-**ACK** là tín hiệu hoàn thành một lần giao theo quy định broker. **NACK** hoặc reject thường là tín hiệu consumer không thể chấp nhận lần giao đó; broker có thể đưa message về queue, chuyển dead-letter hoặc thực hiện chính sách khác.
+Pragmatic phrasing:
 
-### 4.1. Automatic ACK và manual ACK
+- **Delivery semantics:** how can messages be redelivered?
+- **Processing semantics:** does the consumer recognize whether it already handled the same event?
+- **Business effect semantics:** can outcomes on target systems repeat?
+- **End-to-end guarantee:** which scope shares one transaction or recovery mechanism?
 
-Với **auto ACK**, broker/client có thể đánh dấu thông điệp là được nhận mà không chờ xử lý nghiệp vụ hoàn tất. Cách này giảm thao tác quản lý nhưng có thể làm mất message khi consumer chết giữa lúc xử lý.
+Designs must state these scopes explicitly rather than stamping "exactly once."
 
-Với **manual ACK**, consumer chủ động xác nhận sau khi hoàn tất bước cần bảo đảm bền vững:
+## 4. ACK and NACK: Meaning and Timing
+
+**ACK** signals completion of a delivery per broker rules. **NACK** or reject usually signals the consumer could not accept that delivery; the broker may return the message to the queue, dead-letter it, or apply another policy.
+
+### 4.1. Automatic ACK vs. Manual ACK
+
+With **auto ACK**, the broker/client may mark a message received without waiting for business logic to finish. This reduces boilerplate yet risks losing messages if the consumer dies mid-processing.
+
+With **manual ACK**, the consumer explicitly confirms after finishing steps requiring durability:
 
 ~~~text
 1. Receive message
-2. Kiểm tra schema và tính hợp lệ
-3. Bắt đầu transaction nghiệp vụ
-4. Ghi kết quả và dấu đã xử lý vào DB
+2. Validate schema and validity
+3. Start business transaction
+4. Write result and processed marker to DB
 5. Commit transaction
-6. ACK với broker
+6. ACK to broker
 ~~~
 
-Thứ tự **commit dữ liệu trước ACK** giúp tránh trường hợp broker bỏ message dù DB chưa lưu. Nhưng vẫn còn cửa sổ “DB đã commit, ACK chưa tới broker”; khi redelivery, consumer phải nhận ra sự kiện đã được áp dụng.
+Ordering **DB commit before ACK** avoids having the broker discard a message before DB writes land. Yet the window "DB committed, ACK not yet received by broker" remains; upon redelivery, the consumer must recognize the event was already applied.
 
-### 4.2. ACK không thay thế idempotency
+### 4.2. ACK Does Not Replace Idempotency
 
-Ví dụ consumer cập nhật:
+Suppose a consumer runs:
 
 ~~~sql
 UPDATE inventory
@@ -176,87 +176,87 @@ SET available = available - 2
 WHERE sku = 'SKU-01';
 ~~~
 
-Nếu cùng message tới hai lần và consumer chạy câu lệnh hai lần, tồn kho sẽ bị trừ hai lần. Chỉ gọi ACK sau khi commit **không giải quyết được tình huống này**.
+If the same message arrives twice and the consumer executes this statement twice, stock is deducted twice. Simply ACKing after commit **does not solve this scenario**.
 
-Một cách an toàn hơn là dùng **business reservation ID** cùng ràng buộc duy nhất và transaction:
+A safer design uses a **business reservation ID** with a unique constraint and transaction:
 
 ~~~text
 Transaction:
-  - Kiểm tra reservationId / eventId đã xử lý chưa
-  - Nếu đã xử lý: trả kết quả cũ, không trừ tồn lần nữa
-  - Nếu chưa: kiểm tra khả dụng, cập nhật tồn,
-             ghi reservation và processed-event marker
+  - Check whether reservationId / eventId was already processed
+  - If processed: return existing result, do not deduct stock again
+  - If new: verify availability, update stock,
+           write reservation and processed-event marker
 Commit
 ACK message
 ~~~
 
-Ràng buộc duy nhất của database hoặc cơ chế ghi có điều kiện cần bảo vệ trường hợp hai consumer xử lý trùng **đồng thời**. Việc chỉ kiểm tra “đã có chưa?” bằng một truy vấn riêng rồi mới ghi, không có transaction/constraint, vẫn có race condition.
+Database unique constraints or conditional writes must protect against two consumers processing duplicates **concurrently**. Checking "does it exist?" in a separate query before writing without a transaction/constraint still suffers from race conditions.
 
-### 4.3. NACK, reject và requeue
+### 4.3. NACK, Reject, and Requeue
 
-Consumer có thể từ chối message khi:
+A consumer may decline a message when:
 
-- Phụ thuộc tạm thời không sẵn sàng: lỗi mạng, DB timeout, service downstream quá tải.
-- Message sai cấu trúc hoặc version không hỗ trợ.
-- Dữ liệu nghiệp vụ vi phạm quy tắc không thể sửa bằng retry.
-- Không thể xác định kết quả xử lý do phản hồi bị mất.
+- A transient dependency is unavailable: network errors, DB timeouts, overloaded downstream services.
+- The message has a malformed structure or unsupported version.
+- Business data violates rules unfixable by retries.
+- Processing outcome cannot be determined because a response was lost.
 
-Không nên **NACK rồi requeue ngay lập tức vô hạn** cho mọi lỗi. Một poison message có thể bị giao liên tục, làm chiếm CPU, giữ prefetch slot và gây nghẽn cả queue.
+Do not **NACK and requeue immediately forever** for every error. A poison message can loop continuously, burning CPU, occupying prefetch slots, and stalling the whole queue.
 
-Chính sách thường gồm: phân loại lỗi, retry có giới hạn và backoff, trì hoãn bằng queue/timer phù hợp, chuyển DLQ khi cần, ghi lại nguyên nhân và có quy trình xử lý/replay. Quyết định NACK, ACK sau khi lưu thất bại, hay chuyển DLQ phụ thuộc semantics của broker và thiết kế hệ thống.
+Policies typically combine error classification, bounded retries with backoff, delayed retry queues/timers, dead-lettering when appropriate, recording failure reasons, and replay procedures. Choosing between NACK, ACKing after persisting failure, or routing to DLQ depends on broker semantics and system design.
 
-### 4.4. ACK một message hay ACK hàng loạt
+### 4.4. Single-Message ACK vs. Cumulative/Batch ACK
 
-Một số broker hỗ trợ ACK cho một message; một số cơ chế cho phép xác nhận hàng loạt/commit cả vị trí cao nhất. Khi dùng batch, phải biết **những message nào đã thực sự hoàn tất**.
+Some brokers support ACKing individual messages; some mechanisms allow batch or highest-position commits. When batching, you must know **which messages actually completed**.
 
-Nếu đã xử lý thành công message số 10 và 12 nhưng message số 11 thất bại, không được commit một checkpoint bao phủ cả 11 mà chưa có chiến lược xử lý lỗi tương ứng. Việc ACK “đến vị trí cao nhất” có thể ngầm đánh dấu các message trước đã hoàn tất, tùy broker.
+If messages 10 and 12 succeeded yet message 11 failed, do not commit a checkpoint covering 11 without a matching error-handling strategy. ACKing "up to the highest position" can implicitly mark earlier messages completed, depending on the broker.
 
-Cần lưu ý rằng **cú pháp ACK không giống nhau giữa RabbitMQ, Kafka, SQS hoặc các hệ thống stream khác**.
+Note that **ACK semantics differ across RabbitMQ, Kafka, SQS, and other streaming systems**.
 
-## 5. Vị trí đọc: offset, cursor và checkpoint
+## 5. Read Position: Offset, Cursor, and Checkpoint
 
-Trong một message log có thứ tự, ví dụ Kafka partition, mỗi record có **offset** để consumer biết mình đang đọc đâu. Offset không phải định danh nghiệp vụ, timestamp hoặc eventId.
+In an ordered message log such as a Kafka partition, each record carries an **offset** so consumers track how far they have read. An offset is not a business identifier, timestamp, or `eventId`.
 
-### 5.1. Các khái niệm cần phân biệt
+### 5.1. Concepts to Distinguish
 
-- **Current position:** vị trí consumer hiện sẽ đọc/poll tiếp trong phiên làm việc.
-- **Last processed offset:** record cuối đã hoàn tất xử lý theo định nghĩa của ứng dụng.
-- **Committed offset/checkpoint:** vị trí đã được ghi bền vững để nhóm consumer có thể khôi phục sau restart/rebalance.
-- **High watermark / log end:** mốc broker cho biết dữ liệu log hiện có theo cơ chế của nó.
-- **Consumer lag:** khoảng cách giữa dữ liệu có thể đọc và vị trí đã đọc/commit, tùy cách đo của công cụ.
+- **Current position:** where the consumer will next read/poll in the active session.
+- **Last processed offset:** the latest record completed per application definition.
+- **Committed offset/checkpoint:** durably persisted position allowing a consumer group to recover after restart/rebalance.
+- **High watermark / log end:** broker marker showing available log data per its mechanics.
+- **Consumer lag:** distance between readable data and read/committed position, depending on tooling definitions.
 
-Trong Kafka, **committed offset** thông thường là **offset của record tiếp theo sẽ được đọc** sau khi khôi phục, không phải offset record vừa xử lý. Nếu xử lý an toàn các record offset **40, 41 và 42**, consumer có thể commit **43** cho partition đó.
+In Kafka, the **committed offset** is normally the **offset of the next record to be read** upon recovery, not the offset of the record just processed. After safely processing records at offsets **40, 41, and 42**, a consumer commits **43** for that partition.
 
 ~~~text
 Partition 0:
 ... [40] [41] [42] [43] [44] [45] ...
              ^   ^    ^
-             đã xử lý tới 42
+             processed up to 42
 
-Checkpoint sau khi 42 hoàn tất: offset = 43
-Khởi động lại từ 43
+Checkpoint after 42 completes: offset = 43
+Resumes from 43
 ~~~
 
-Việc commit sai thành 42 có thể khiến 42 được đọc lại; commit sai thành 44 có thể bỏ qua 43 nếu nó chưa được xử lý. Trong cơ chế at-least-once, đọc lại một record đã xử lý thường an toàn hơn bỏ mất record chưa xử lý, **miễn là có idempotency**.
+Mistakenly committing 42 can re-read 42; mistakenly committing 44 can skip 43 if unprocessed. Under at-least-once, re-reading an already-processed record is usually safer than skipping an unprocessed one, **provided idempotency holds**.
 
-### 5.2. Offset không phải event ID
+### 5.2. Offset Is Not an Event ID
 
-Một event có thể có **eventId = evt-001** và xuất hiện tại offset 42 trong một partition. Nếu dữ liệu được replay, đổi topic, republish hoặc chuyển vào DLQ, offset có thể khác, trong khi business eventId vẫn giữ cùng ý nghĩa.
+An event with **`eventId = evt-001`** might appear at offset 42 in a partition. If data is replayed, moved across topics, republished, or sent to a DLQ, its offset can change while the business `eventId` retains the same meaning.
 
-Dùng:
+Use:
 
-- **Offset/cursor** để xác định vị trí trong log/stream.
-- **Event ID** để nhận diện một sự kiện hoặc ý định nghiệp vụ đã được xử lý.
-- **Aggregate ID/key** để gom các event liên quan cùng một đối tượng và có thể giữ thứ tự trong partition.
-- **Correlation/causation ID** để truy vết luồng công việc qua nhiều dịch vụ.
+- **Offset/cursor** to track position in a log/stream.
+- **Event ID** to identify a processed business event or intent.
+- **Aggregate ID/key** to group related events of one entity and preserve per-partition order.
+- **Correlation/causation ID** to trace workflows across services.
 
-Không dùng offset làm khóa idempotency toàn hệ thống vì offset chỉ có nghĩa trong phạm vi log/partition tương ứng.
+Do not use offsets as system-wide idempotency keys, since offsets only have meaning within their specific log/partition.
 
-### 5.3. Checkpoint thuộc ai?
+### 5.3. Who Owns Checkpoints?
 
-Với consumer group, checkpoint thường thuộc **group + topic + partition** hoặc cơ chế tương tự. Hai consumer group khác nhau có thể cùng đọc log với tiến độ riêng. Trong một group, mỗi partition có một owner đang được điều phối tại một thời điểm, nhưng ownership có thể chuyển khi rebalance.
+With consumer groups, checkpoints typically belong to **group + topic + partition** or an equivalent scope. Two different consumer groups can read the same log at independent paces. Inside one group, each partition has one coordinated owner at a time, though ownership shifts on rebalance.
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic order-events
@@ -267,39 +267,39 @@ Topic order-events
   Partition 1 -> Group analytics: next=480
 ~~~
 
-Dù cùng topic, Inventory và Analytics có thể xử lý tới các mốc khác nhau vì mục đích và yêu cầu riêng. Không nên dùng cùng group ID khi hai năng lực cần **mỗi bên đều nhận mọi event**; nếu dùng chung group, chúng có thể chia partition cho nhau và mỗi bên không thấy toàn bộ sự kiện cần thiết.
+Even on the same topic, Inventory and Analytics sit at different positions per their own needs. Never share a group ID when two capabilities **both need every event**; sharing a group splits partitions across them so neither sees the full stream.
 
-### 5.4. Vị trí đọc không nhất thiết đồng nghĩa kết quả đã lưu
+### 5.4. Read Position Does Not Imply Outcomes Are Saved
 
-Một consumer có thể poll trước nhiều message, xử lý một số nhưng chưa commit kết quả, rồi crash. Current position chỉ là nơi client đã đưa iterator tới; nó không chứng minh side effect đã xong. Thiết kế checkpoint phải gắn với thời điểm xử lý thành công.
+A consumer can pre-poll many messages, process some without committing results, and crash. The current position is merely how far the client iterator advanced; it proves nothing about finished side effects. Checkpoints must align with successful processing.
 
-## 6. Kafka: poll, commit offset và rebalance
+## 6. Kafka: Poll, Offset Commit, and Rebalance
 
-Kafka sử dụng log theo topic/partition. Consumer group phối hợp phân chia partition, và mỗi group có committed offsets. Kafka không yêu cầu consumer gửi ACK riêng cho từng record theo ngữ nghĩa queue kiểu RabbitMQ.
+Kafka uses logs structured by topic/partition. Consumer groups coordinate partition division, and each group keeps committed offsets. Kafka does not require per-record ACKs like RabbitMQ-style queues.
 
-### 6.1. Auto commit
+### 6.1. Auto Commit
 
-Khi bật tự động commit, client định kỳ commit vị trí đã poll theo cơ chế của client. Nếu ứng dụng xử lý lâu, bất đồng bộ hoặc tách việc xử lý sang thread khác, auto commit có thể ghi mốc **chưa an toàn về mặt nghiệp vụ** nếu không kiểm soát.
+When auto-commit is enabled, the client periodically commits polled positions per client rules. If processing takes long, runs asynchronously, or offloads to separate threads, auto-commit can advance checkpoints **before it is business-safe** if uncontrolled.
 
-Ví dụ:
+Example:
 
 ~~~text
-poll() nhận offsets 100..109
+poll() receives offsets 100..109
        |
-       +--> đưa vào worker pool
+       +--> dispatched to worker pool
        |
-       +--> consumer commit offset 110
+       +--> consumer commits offset 110
        |
-       +--> worker đang xử lý 105
+       +--> worker processing 105
                  |
                  +--> crash
 ~~~
 
-Khi restart từ 110, record 105 không được replay qua checkpoint dù nghiệp vụ chưa hoàn thành. Do đó với xử lý có side effect cần chắc chắn, thường chủ động quản lý commit khi đã xác nhận kết quả.
+Restarting from 110 skips record 105 past the checkpoint even though business work never completed. Thus, for side effects requiring durability, explicitly manage commits once results are confirmed.
 
-### 6.2. Manual commit
+### 6.2. Manual Commit
 
-Pseudocode cho một partition được xử lý tuần tự:
+Pseudocode for a sequentially processed partition:
 
 ~~~text
 loop:
@@ -312,72 +312,72 @@ loop:
         commit(next_offset_after_last_success)
 ~~~
 
-Nếu mỗi batch có nhiều partition, phải commit **offset an toàn riêng cho từng partition**. Không dùng offset cao nhất của partition A để commit partition B.
+If a batch spans multiple partitions, commit **the safe offset per partition**. Never use partition A's highest offset to commit partition B.
 
-Cần phân biệt API của client:
+Distinguish client APIs:
 
-- **commitSync:** chờ phản hồi commit, có thể dễ diễn giải trong các mốc cần chắc chắn; vẫn phải xử lý lỗi/timeout và tránh giả định không thể replay.
-- **commitAsync:** không chặn luồng chờ, nhưng cần xử lý callback và thứ tự hoàn tất; một retry commit offset cũ về sau có thể dẫn tới checkpoint lùi nếu không được thiết kế cẩn thận.
-- **Commit khi đóng/rebalance:** commit những record đã hoàn tất trong partition bị thu hồi; không cam kết hộ các task còn chạy.
+- **`commitSync`:** blocks waiting for commit response, often easier to reason about at critical checkpoints; still requires error/timeout handling and expecting replays.
+- **`commitAsync`:** non-blocking, but requires handling callbacks and completion ordering; a late retry of an older async commit can regress checkpoints unless carefully designed.
+- **Commit on close/rebalance:** commit only completed records in revoked partitions; never commit for tasks still running.
 
-### 6.3. Xử lý từng record và batch
+### 6.3. Record-by-Record vs. Batch Processing
 
-Có hai chiến lược phổ biến:
+Two common strategies:
 
-**Theo record:** xử lý, commit DB, sau đó cập nhật checkpoint an toàn. Dễ lý giải nhưng commit offset mỗi record làm tăng overhead. Có thể gom commit theo lô khi vẫn giữ tiến độ an toàn.
+**Per record:** process, commit DB, then update checkpoint safely. Easy to reason about, though committing Kafka offsets on every record adds overhead. You can coalesce commits over small batches while preserving safe bounds.
 
-**Theo batch:** xử lý một nhóm record, chỉ commit sau khi toàn batch cần thiết đã hoàn thành. Tăng throughput nhưng khi crash có thể replay cả batch, đòi idempotency.
+**Per batch:** process a group of records and commit only after all required batch items finish. Increases throughput, yet a crash replays the whole batch, requiring idempotency.
 
-Nếu offset 100 đã xong, 101 lỗi, 102 đã xong do xử lý song song, **checkpoint an toàn liên tục** chỉ tới 101 (offset tiếp theo sau 100). Không commit 103 vì như vậy bỏ 101. Có thể:
+If offset 100 succeeded, 101 failed, and 102 succeeded concurrently, the **safe contiguous checkpoint** is **101** (the offset after 100). Never commit 103, as that skips 101. Options:
 
-- giữ 102 đã xử lý trong bảng dedup, đợi retry 101 rồi nâng checkpoint;
-- dừng xử lý partition ở 101;
-- áp chính sách chuyển 101 sang DLQ có ghi bền vững rồi mới coi 101 đã được xử lý theo định nghĩa của pipeline.
+- retain 102 as processed in the dedup table, wait for 101 to retry, then advance checkpoint;
+- pause partition processing at 101;
+- durably route 101 to a DLQ per policy before counting 101 as handled for pipeline progress.
 
-Quyết định phải rõ: **“đã hoàn tất” có nghĩa đã áp dụng nghiệp vụ, hay đã chuyển an toàn sang một luồng lỗi có owner?**
+Be explicit: **does "completed" mean business logic applied, or safely handed off to an owned error flow?**
 
-### 6.4. Rebalance và partition assignment
+### 6.4. Rebalances and Partition Assignment
 
-Rebalance có thể xảy ra khi consumer tham gia/rời group, thay đổi membership, hoặc có sự kiện điều phối. Partition đang xử lý có thể được chuyển cho consumer khác.
+Rebalances occur when consumers join/leave a group, membership shifts, or coordination events happen. Partitions in mid-processing can move to another consumer.
 
-Ví dụ:
+Example:
 
 ~~~text
-Consumer A xử lý partition 2, offset 501
+Consumer A processes partition 2, offset 501
     |
     | rebalance
     v
-Consumer A mất quyền sở hữu partition 2
-Consumer B nhận partition 2, khởi động từ committed offset
+Consumer A loses ownership of partition 2
+Consumer B receives partition 2, starts from committed offset
 ~~~
 
-Nếu A vẫn để task nền tiếp tục ghi DB sau khi B bắt đầu xử lý cùng record, có thể xảy ra xử lý trùng hoặc đảo thứ tự ở cấp nghiệp vụ. Cần đảm bảo:
+If A leaves background tasks writing to the DB after B starts processing the same records, duplicate work or inverted business ordering can happen. Ensure:
 
-1. Dừng nhận công việc mới ở partition bị revoke.
-2. Hoàn tất hoặc hủy có kiểm soát các task chưa xong.
-3. Chỉ commit tiến độ thực sự bền vững khi còn quyền phù hợp.
-4. Chặn side effect trùng qua idempotency, version hoặc cơ chế fencing khi cần.
-5. Quản lý thời gian poll/heartbeat và timeout để tránh rebalance do xử lý lâu.
+1. Stop accepting new work for revoked partitions.
+2. Gracefully drain or cancel unfinished tasks.
+3. Commit only truly durable progress while still holding valid ownership.
+4. Block duplicate side effects via idempotency, versions, or fencing where needed.
+5. Manage poll/heartbeat intervals and timeouts to avoid rebalances caused by slow processing.
 
-Khi xử lý nặng, có thể sử dụng pause/resume phù hợp để không tăng backlog trong bộ nhớ, hoặc tách worker nhưng vẫn phải giữ ownership và checkpoint nhất quán.
+For heavy work, `pause`/`resume` helps stop memory backlogs from growing, or offload to workers while keeping ownership and checkpoints consistent.
 
-### 6.5. Trường hợp offset không còn hợp lệ
+### 6.5. When Offsets Are No Longer Valid
 
-Nếu consumer nghỉ quá lâu, dữ liệu cần đọc có thể đã bị xóa bởi chính sách retention, hoặc topic bị tái tạo. Cấu hình reset offset như **earliest/latest** chỉ là lựa chọn kỹ thuật cho lúc không có checkpoint hợp lệ; nó **không khôi phục dữ liệu đã hết hạn**.
+If a consumer stays down too long, needed records may be deleted by retention, or the topic recreated. Settings like **`auto.offset.reset=earliest/latest`** are technical fallbacks when no valid checkpoint exists; they **cannot restore expired data**.
 
-- **Earliest:** bắt đầu từ mốc sớm nhất hiện còn trong log.
-- **Latest:** bắt đầu từ phần dữ liệu mới; có thể bỏ qua lịch sử cần thiết nếu dùng không đúng.
-- **Fail/none:** từ chối chạy để con người quyết định cách khôi phục khi không có offset phù hợp.
+- **Earliest:** start from the oldest record still remaining in the log.
+- **Latest:** start from new records; can skip critical missed history if misused.
+- **Fail/none:** refuse to start so humans decide recovery when no valid offset exists.
 
-Đối với pipeline nghiệp vụ quan trọng, mất offset hoặc thiếu dữ liệu retention có thể cần **snapshot, event archive, rebootstrap projection hoặc quy trình đối soát**. Không tùy tiện đặt latest để ứng dụng “chạy xanh” khi những giao dịch cũ chưa được xử lý.
+For critical business pipelines, lost offsets or expired retention may require **snapshots, event archives, projection re-bootstrapping, or reconciliation workflows**. Never casually set `latest` just to make an app "look green" while older transactions go unprocessed.
 
-## 7. RabbitMQ: xác nhận theo lần giao
+## 7. RabbitMQ: Delivery-Scoped Acknowledgments
 
-Trong mô hình queue của RabbitMQ, consumer nhận delivery, dùng delivery tag trong phạm vi channel để ACK, NACK hoặc reject. Message chưa được ACK có thể được giao lại khi channel/connection đóng theo cơ chế của broker.
+In RabbitMQ's queue model, consumers receive deliveries and use channel-scoped delivery tags to ACK, NACK, or reject. Unacked messages can be redelivered when a channel/connection closes according to broker semantics.
 
 ### 7.1. Manual ACK
 
-Luồng thường gặp:
+Typical flow:
 
 ~~~text
 RabbitMQ queue
@@ -389,53 +389,53 @@ RabbitMQ queue
                                     +-- basicAck(tag=18)
 ~~~
 
-**Delivery tag** không phải eventId, không nhất thiết ổn định sau redelivery, và có hiệu lực theo channel. Consumer không dùng tag như khóa dedup nghiệp vụ.
+**Delivery tag** is not `eventId`, is not stable across redeliveries, and is scoped to a channel. Consumers must never use delivery tags as business dedup keys.
 
-ACK có thể xác nhận một delivery hoặc **multiple** deliveries theo phạm vi được broker hỗ trợ. Khi chọn multiple, phải biết toàn bộ delivery trước mốc đó đã hoàn tất an toàn.
+ACK can confirm a single delivery or **multiple** deliveries as supported by the broker. When using `multiple`, verify every delivery up to that mark finished safely.
 
-### 7.2. NACK với requeue
+### 7.2. NACK with Requeue
 
-Minh họa chính sách:
+Policy illustration:
 
 ~~~text
-Nếu xử lý thành công:
+If processing succeeds:
     commit DB
     ACK
 
-Nếu lỗi hạ tầng tạm thời:
-    NACK / đưa vào retry queue có delay phù hợp
-    ghi metric retry
+If transient infrastructure failure:
+    NACK / route to delayed retry queue
+    record retry metric
 
-Nếu message không thể xử lý:
-    reject / NACK không requeue theo chính sách
-    broker dead-letter hoặc quy trình cách ly
+If message cannot be processed:
+    reject / NACK without requeue per policy
+    broker dead-letters or quarantines
 ~~~
 
-**Requeue ngay vô hạn** có thể tạo vòng lặp đỏ, nhất là khi nhiều consumer cùng gặp một message lỗi. Sử dụng retry queue, dead-letter exchange hoặc cơ chế trì hoãn được hỗ trợ; cần xác minh các tính năng, tham số và behavior theo phiên bản/cấu hình broker đang dùng.
+**Immediate infinite requeue** creates hot loops, especially when multiple consumers keep hitting the same broken message. Use retry queues, dead-letter exchanges, or supported delay mechanisms; verify features, parameters, and behavior against your exact broker version/config.
 
-### 7.3. Prefetch và thông điệp đang chờ ACK
+### 7.3. Prefetch and Unacknowledged Messages
 
-Prefetch giới hạn số delivery chưa được xác nhận mà broker đưa tới consumer trong phạm vi quy định. Prefetch quá lớn có thể làm một consumer giữ nhiều công việc chưa xử lý, tăng memory, tăng thời gian chờ của các consumer khác và tạo replay lớn khi nó crash.
+Prefetch caps how many unacknowledged deliveries a broker sends to a consumer within the configured scope. Overly high prefetch lets one slow consumer hoard too many unfinished messages, increasing memory usage, starving other consumers, and causing huge replays on crash.
 
-Prefetch quá nhỏ có thể giảm throughput khi xử lý mỗi message có độ trễ cao. Chọn dựa trên thời gian xử lý, concurrency, mức tải và nhu cầu thứ tự; không coi một giá trị là tối ưu cho mọi queue.
+Overly small prefetch can reduce throughput when per-message latency is high. Tune based on processing time, concurrency, load, and ordering needs rather than treating one magic number as optimal for every queue.
 
-### 7.4. Publisher confirms không phải consumer ACK
+### 7.4. Publisher Confirms Are Not Consumer ACKs
 
-RabbitMQ có **publisher confirms** để publisher nhận được tín hiệu từ broker về việc publish theo chế độ đã bật. Đây là cơ chế **đầu vào broker**, không nói rằng consumer đã xử lý và lưu kết quả. Để tăng độ bền, còn cần lựa chọn queue/message durability, xử lý publish failure và consumer ACK đúng thời điểm.
+RabbitMQ provides **publisher confirms** so publishers receive broker signals regarding publish acceptance under configured modes. This is a **broker ingress mechanism**, saying nothing about consumer processing or result persistence. For durability, also configure queue/message durability, publish-failure handling, and timely consumer ACKs.
 
-## 8. Queue có visibility timeout: nhận, ẩn, xóa
+## 8. Queues with Visibility Timeouts: Receive, Hide, Delete
 
-Một số hệ thống queue như Amazon SQS sử dụng cách diễn đạt khác ACK/NACK:
+Some queue systems like Amazon SQS express mechanics differently from ACK/NACK:
 
-1. Consumer **receive** một message.
-2. Broker tạm **ẩn** message với các consumer khác trong thời gian visibility timeout.
-3. Consumer xử lý và **delete** message bằng receipt handle sau khi hoàn thành.
-4. Nếu chưa delete khi hết thời gian ẩn, message có thể xuất hiện lại để được nhận lần nữa.
+1. Consumer **receives** a message.
+2. Broker temporarily **hides** the message from other consumers for the visibility timeout.
+3. Consumer processes and **deletes** the message via its receipt handle upon completion.
+4. If not deleted before visibility expires, the message reappears for another delivery.
 
 ~~~text
 Receive -> Invisible (lease)
               |
-              +-- xử lý xong, Delete -> hoàn tất
+              +-- processed, Delete -> complete
               |
               +-- timeout / consumer crash
                         |
@@ -443,121 +443,121 @@ Receive -> Invisible (lease)
                     Visible again -> redelivery
 ~~~
 
-### 8.1. Visibility timeout cần khớp công việc
+### 8.1. Visibility Timeout Must Match the Workload
 
-Nếu một task thường mất 2 phút nhưng visibility timeout chỉ 30 giây, message có thể xuất hiện lại khi consumer đầu tiên vẫn đang làm, dẫn đến xử lý song song cùng một nghiệp vụ. Có thể dùng cơ chế **gia hạn visibility/lease** theo API của hệ thống, nhưng vẫn cần idempotency vì lỗi mạng và hết hạn không thể loại bỏ hoàn toàn.
+If a task routinely takes 2 minutes while the visibility timeout is 30 seconds, the message reappears while the first consumer is still working, causing concurrent duplicate execution. You can **extend visibility/lease** via system APIs, yet idempotency remains necessary since network errors and expirations cannot be eliminated entirely.
 
-Ngược lại, timeout quá dài sẽ khiến message chưa xử lý được giao lại chậm sau khi consumer crash. Cần cân bằng thời gian hoàn thành, khả năng retry và yêu cầu khôi phục.
+Conversely, an overly long timeout delays redelivery of unfinished messages after a consumer crashes. Balance completion time, retry capability, and recovery targets.
 
-### 8.2. Receipt handle và ID của message
+### 8.2. Receipt Handles vs. Message IDs
 
-Receipt handle gắn với một lần receive; nó không phải định danh nghiệp vụ ổn định. Khi redelivery, handle có thể đổi. Để chống xử lý trùng, cần eventId hoặc business key được xác minh qua dữ liệu bền vững.
+A receipt handle identifies a single receive attempt; it is not a stable business identifier. Across redeliveries, handles change. Prevent duplicates using `eventId` or durable business keys.
 
-### 8.3. Queue khác stream log
+### 8.3. Queues Differ from Stream Logs
 
-Queue có thể gỡ message sau ACK/delete; stream log thường giữ record theo retention và consumer chỉ di chuyển checkpoint. Vì vậy “replay lịch sử” có thể thực hiện dễ dàng hơn với log còn giữ dữ liệu, trong khi queue đã delete thì cần nguồn lưu lịch sử khác.
+Queues may remove messages after ACK/delete; stream logs typically keep records per retention while consumers advance checkpoints. Thus "historical replay" is straightforward on a retained log, whereas deleted queue messages require another historical store.
 
-Không thiết kế toàn bộ quy trình phục hồi dựa trên khả năng của một loại broker rồi áp nguyên xi sang loại khác.
+Never design an entire recovery workflow around one broker model's features and apply it unchanged to another.
 
-## 9. Retry: phân loại lỗi trước khi gửi lại
+## 9. Retries: Classify Errors Before Resending
 
-Không phải mọi lỗi đều nên retry. Retry chỉ hữu ích khi nguyên nhân có khả năng biến mất, hoặc khi có phương án xác minh và sửa trước khi xử lý lại.
+Not every failure should be retried. Retries only help when the cause is likely to clear or when fixes/remediation occur beforehand.
 
-### 9.1. Ma trận lỗi và xử lý
+### 9.1. Error and Handling Matrix
 
-| Loại lỗi | Ví dụ | Hướng xử lý thường phù hợp |
+| Error Type | Example | Typically Appropriate Handling |
 | --- | --- | --- |
-| Tạm thời do hạ tầng | DB connection timeout, service unavailable | Retry có giới hạn, backoff, jitter |
-| Quá tải | Rate limit, broker/DB throttling | Backoff theo tín hiệu, kiểm soát concurrency |
-| Timeout không rõ kết quả | Gửi lệnh thanh toán, không nhận hồi đáp | Tra cứu kết quả, retry với idempotency key |
-| Lỗi schema không hỗ trợ | Event version lạ, payload không parse được | Cách ly/quarantine, DLQ và điều tra |
-| Dữ liệu nghiệp vụ không hợp lệ | Order không tồn tại, trạng thái cấm chuyển | Quy tắc từ chối, không retry mù |
-| Dữ liệu phụ thuộc chưa đến | Event giao khác thứ tự, projection chưa đồng bộ | Retry chậm, giữ trạng thái chờ hoặc điều phối thứ tự |
-| Lỗi code có tính quyết định | Null pointer với cùng payload | Alert, sửa code, DLQ và replay sau sửa |
-| Lỗi bảo mật | Thiếu quyền, chữ ký không hợp lệ | Từ chối và điều tra, không retry không giới hạn |
+| Transient infrastructure | DB connection timeout, service unavailable | Bounded retries, backoff, jitter |
+| Overload | Rate limits, broker/DB throttling | Signal-driven backoff, concurrency limits |
+| Unknown outcome timeout | Payment command sent, no response received | Look up result, retry with idempotency key |
+| Unsupported schema | Unknown event version, unparseable payload | Quarantine, DLQ, and investigate |
+| Invalid business data | Non-existent order, forbidden transition | Business rejection; no blind retries |
+| Missing dependency data | Out-of-order delivery, projection lag | Delayed retry, wait state, or ordering coordination |
+| Deterministic code bug | NullPointerException on valid payload | Alert, fix code, DLQ then replay after fix |
+| Security error | Unauthorized, invalid signature | Reject and investigate; no unbounded retries |
 
-Một consumer phải phân biệt **message lỗi** với **hệ thống nhận lỗi**. Nếu mọi message đang bị fail vì database down, chuyển toàn bộ sang DLQ có thể không đúng mục tiêu; có thể tạm dừng tiêu thụ hoặc giảm concurrency để tránh làm quá tải.
+Consumers must distinguish **bad messages** from **unhealthy dependencies**. If every message fails because the database is down, dumping everything into a DLQ may be counterproductive; pausing consumption or throttling concurrency avoids compounding overload.
 
-### 9.2. Backoff và jitter
+### 9.2. Backoff and Jitter
 
-Một ví dụ thời gian retry tăng dần:
+Illustrative progressive retry delays:
 
 ~~~text
-Lần 1: ngay sau lỗi có phân loại
-Lần 2: sau khoảng 1 giây
-Lần 3: sau khoảng 2 giây
-Lần 4: sau khoảng 4 giây
-Lần 5: sau khoảng 8 giây
-Sau giới hạn: DLQ hoặc quy trình xử lý được chỉ định
+Attempt 1: immediately after classified failure
+Attempt 2: after ~1 second
+Attempt 3: after ~2 seconds
+Attempt 4: after ~4 seconds
+Attempt 5: after ~8 seconds
+After limit: DLQ or designated handling flow
 ~~~
 
-Các khoảng trên chỉ để minh họa. Dùng **jitter** để tránh hàng nghìn consumer cùng retry tại một thời điểm sau khi hạ tầng phục hồi. Tổng retry cần chịu **ngân sách thời gian và số lần** phù hợp nghiệp vụ.
+Intervals are illustrative. Add **jitter** to prevent thousands of consumers retrying simultaneously when infrastructure recovers. Total retries must obey **time and attempt budgets** aligned with business deadlines.
 
-Nếu mọi tầng đều retry, một event có thể tạo ra số lượng request tới downstream tăng theo cấp số nhân. Nên có trách nhiệm retry rõ: broker/consumer retry ở đâu, service downstream retry ở đâu, và deadline kết thúc là gì.
+If every layer retries independently, one event can multiply downstream requests exponentially. Assign clear retry ownership: where broker/consumer retries happen, where downstream retries happen, and what the overall deadline is.
 
-### 9.3. Retry tại chỗ, retry queue và delayed processing
+### 9.3. In-Place Retries, Retry Queues, and Delayed Processing
 
-**Retry tại chỗ:** consumer đợi ngắn rồi thử lại trong cùng lần xử lý. Đơn giản nhưng giữ partition/worker trong thời gian chờ, có thể giảm throughput.
+**In-place retry:** consumer waits briefly and retries within the same delivery. Simple, yet holds the partition/worker idle during waits and lowers throughput.
 
-**Retry queue có delay:** đưa một bản ghi hoặc message đại diện cho công việc thất bại sang luồng retry, xác nhận message gốc sau khi **handoff bền vững**. Phải bảo đảm không mất message giữa hai bước và không bỏ qua ý nghĩa thứ tự.
+**Delayed retry queue:** publishes a failed work record/message to a retry lane and acknowledges the original after **durable handoff**. Ensure zero message loss between the two steps and account for ordering implications.
 
-**Delayed processing/scheduler:** lưu công việc và thời điểm xử lý lại, phù hợp với workflow dài hoặc thời gian chờ lớn. Cần có source of truth và cơ chế xác nhận công việc scheduler đã chạy.
+**Delayed processing/scheduler:** persists the job and next retry timestamp in storage, suited for long workflows or extended waits. Needs a source of truth and confirmation that scheduled runs executed.
 
-**Dead-letter queue (DLQ):** cách ly thông điệp không thể xử lý sau chính sách retry hoặc không phù hợp schema; DLQ cần owner, retention, quan sát và runbook. Nó không tự là cơ chế sửa dữ liệu.
+**Dead-letter queue (DLQ):** isolates messages failing retry policies or schema checks; DLQs require owners, retention, monitoring, and runbooks. A DLQ is not a self-healing fix.
 
-Không áp dụng cùng chiến lược cho mọi event. Một luồng tài chính cần duy trì sự chính xác và khả năng đối soát; một luồng gửi notification có thể chấp nhận chính sách retry và độ trễ khác.
+Do not force the same policy on every event. Financial flows require accuracy and reconcilability; notifications may accept different retry windows and latency bounds.
 
-## 10. Dead-letter queue và “poison message”
+## 10. Dead-Letter Queues and "Poison Messages"
 
-**Poison message** là thông điệp khiến consumer thất bại lặp lại một cách có tính quyết định hoặc không thể xử lý với code/schema/điều kiện hiện tại.
+A **poison message** causes consumers to fail deterministically and repeatedly, or cannot be handled under current code/schemas/conditions.
 
-Ví dụ:
+Examples:
 
-- Event yêu cầu trường bắt buộc nhưng payload không có.
-- Event version mới được phát trước khi consumer có khả năng đọc.
-- Một dữ liệu ngoại lệ gây lỗi mapping.
-- Business reference không tồn tại và theo chính sách không thể khắc phục.
-- Bản ghi bị hỏng hoặc không thể deserialize.
+- Event lacks a mandatory field in its payload.
+- A newer event version was published before consumers could read it.
+- Edge-case data triggers a mapping crash.
+- Referenced business entity does not exist and policy offers no recovery.
+- Record is corrupted or un-deserializable.
 
-### 10.1. Dữ liệu tối thiểu cần giữ
+### 10.1. Minimum Data to Retain
 
-Một message trong DLQ thường cần kèm hoặc liên kết tới:
+A DLQ entry typically needs or links to:
 
-- Payload gốc và content type/schema version nếu được phép lưu.
-- **Event ID**, aggregate ID, producer và mốc thời gian.
-- Topic/queue nguồn, partition, offset hoặc delivery metadata có ích.
-- **Failure category** và mã lỗi ổn định.
-- Thông tin về số lần thử và các mốc retry.
-- Trace/correlation ID phục vụ điều tra.
-- Thời điểm message được cách ly và owner xử lý.
+- Original payload and content type/schema version where permitted.
+- **Event ID**, aggregate ID, producer, and timestamps.
+- Source topic/queue, partition, offset, or relevant delivery metadata.
+- **Failure category** and stable error code.
+- Attempt counts and retry timestamps.
+- Trace/correlation IDs for investigation.
+- Quarantine timestamp and accountable owner.
 
-Không lưu nguyên secret, credential hoặc dữ liệu nhạy cảm trái chính sách; cần cơ chế kiểm soát quyền truy cập, mã hóa và retention.
+Never store raw secrets, credentials, or restricted sensitive data improperly; apply access controls, encryption, and retention limits.
 
-### 10.2. Khi nào được đánh dấu message gốc là xong?
+### 10.2. When Can the Original Message Be Marked Done?
 
-Nếu hệ thống có chính sách “đưa vào DLQ là hoàn thành trách nhiệm của primary consumer”, điều kiện tối thiểu là **message lỗi đã được ghi bền vững vào DLQ hoặc nguồn theo dõi được xác nhận**. Nếu chỉ gửi bất đồng bộ sang DLQ rồi ACK bản gốc trước khi nhận kết quả, một lần lỗi publish DLQ có thể làm mất dấu message.
+If policy states "moving to DLQ completes the primary consumer's duty," the minimum precondition is that **the failed message was durably written to the DLQ or confirmed in a tracking store**. Async-publishing to DLQ and ACKing the original before confirmation risks losing messages if the DLQ publish fails.
 
-Trong Kafka, có thể kết hợp transactional producer/offset commit trong phạm vi hỗ trợ khi chuyển một record sang topic khác. Với broker khác hoặc external DB, cần chiến lược outbox/inbox/handoff phù hợp.
+In Kafka, transactional producer/offset commits can coordinate moving a record across topics within supported boundaries. With other brokers or external DBs, use an appropriate outbox/inbox/handoff strategy.
 
-### 10.3. Replay từ DLQ
+### 10.3. Replaying from a DLQ
 
-Replay cần được điều hành có chủ đích:
+Replays must be deliberately governed:
 
-1. Phân tích nguyên nhân và sửa lỗi code, config hoặc dữ liệu đầu vào.
-2. Kiểm tra event có còn hợp lệ theo trạng thái nghiệp vụ hiện tại hay không.
-3. Chọn tập message cần replay, tránh đưa tất cả vào cùng lúc.
-4. Giữ định danh nghiệp vụ ổn định, không tạo ý định mới ngoài ý muốn.
-5. Điều chỉnh lưu lượng để downstream không bị sốc tải.
-6. Theo dõi kết quả, phân loại còn lỗi và đối soát side effect đã xảy ra.
-7. Lưu vết ai thực hiện replay, tại sao và từ đâu.
+1. Analyze root cause and fix code, config, or input data.
+2. Verify the event remains valid given current business state.
+3. Select the exact subset to replay rather than dumping everything at once.
+4. Keep business identities stable so unintended new intents are not created.
+5. Throttle replay rate to protect downstream from traffic spikes.
+6. Monitor outcomes, triage remaining errors, and reconcile prior side effects.
+7. Audit who executed the replay, why, and from where.
 
-Không thể luôn xử lý lại nguyên một event cũ như thể thời gian chưa trôi qua. Ví dụ một yêu cầu giữ hàng quá hạn cần áp quy tắc hiện hành và khả năng có thao tác bù, thay vì tự động giữ hàng lần nữa.
+You cannot always re-run an old event as if time stood still. For example, an expired reservation request should follow current rules and potential compensation rather than blindly reserving stock anew.
 
-## 11. Idempotency và Inbox Pattern
+## 11. Idempotency and the Inbox Pattern
 
-At-least-once yêu cầu consumer chống việc áp dụng cùng một ý định nhiều lần. **Inbox pattern** là một cách lưu dấu message đã xử lý cùng transaction nghiệp vụ.
+At-least-once requires consumers to guard against applying the same intent multiple times. The **Inbox pattern** records processed message markers inside the same business transaction.
 
-### 11.1. Mô hình bảng minh họa
+### 11.1. Illustrative Table Schema
 
 ~~~sql
 CREATE TABLE processed_message (
@@ -568,99 +568,99 @@ CREATE TABLE processed_message (
 );
 ~~~
 
-Khóa có thể cần thêm tenant hoặc phạm vi nghiệp vụ để bảo đảm duy nhất đúng context. **consumer_name** chỉ là ví dụ cho một subscriber logic ổn định, không nên là hostname/instance ID có thể thay đổi.
+The key may also need tenant or business scope to ensure uniqueness in multi-tenant contexts. `consumer_name` represents a stable logical subscriber name, never a transient hostname/instance ID.
 
-### 11.2. Trình tự xử lý an toàn
+### 11.2. Safe Processing Sequence
 
 ~~~text
 Begin transaction
   Insert processed-message key (unique)
       |
       +-- Duplicate key:
-      |       xác định xử lý trước đã hoàn tất
-      |       không áp dụng side effect thêm
+      |       confirm prior processing finished
+      |       apply no further side effects
       |
-      +-- Insert thành công:
-              kiểm tra nghiệp vụ
-              áp dụng cập nhật có điều kiện
-              lưu reservation / result
+      +-- Insert succeeded:
+              validate business rules
+              apply conditional updates
+              save reservation / result
 Commit transaction
 
 ACK / commit offset
 ~~~
 
-Cần cẩn thận với tình huống xử lý nghiệp vụ thất bại: không commit marker “đã xử lý thành công” khi side effect chưa hoàn tất theo hợp đồng. Nếu quy trình quyết định **từ chối hợp lệ** là một kết quả cuối, có thể lưu chính kết quả từ chối bền vững rồi xác nhận message; cách diễn đạt và bảng trạng thái phải rõ ràng.
+Beware failed business validations: do not commit a "successfully processed" marker if the contracted side effect did not complete. If a workflow records **valid rejection** as a terminal outcome, persist that rejection durably before confirming the message; status tables and semantics must be unambiguous.
 
-### 11.3. Ghi marker trong cùng transaction
+### 11.3. Record Marker Within the Same Transaction
 
-Nếu ghi marker trước, commit riêng, rồi crash trước khi ghi nghiệp vụ, lần redelivery sẽ gặp marker và **bỏ qua message chưa được áp dụng**. Vì vậy marker và side effect thuộc cùng database nên được ghi trong cùng transaction, hoặc có một cơ chế điều phối bền vững tương đương.
+If you insert and commit the marker separately, then crash before writing business state, redelivery sees the marker and **skips an unapplied message**. Keep the marker and DB side effects in the same transaction, or use equivalent durable workflow state.
 
-Nếu side effect là gửi HTTP sang hệ thống khác, một transaction DB cục bộ không thể bảo đảm atomicity với HTTP call. Có thể dùng:
+If the side effect is an HTTP call to another system, a local DB transaction cannot make that HTTP call atomic. Combine:
 
-- Idempotency key được dịch vụ đích công nhận.
-- Bảng công việc trạng thái **PENDING → CONFIRMED/FAILED**.
-- Outbox cho lệnh/sự kiện cần phát.
-- Tra cứu trạng thái đích sau timeout trước khi quyết định retry.
-- Reconciliation định kỳ cho trạng thái chưa rõ kết quả.
+- An idempotency key honored by the target service.
+- A job/state table tracking **`PENDING → CONFIRMED/FAILED`**.
+- Outbox for follow-up commands/events.
+- Status lookups at the target after timeouts before retrying.
+- Periodic reconciliation for unresolved states.
 
-### 11.4. Idempotency key cần chọn theo nghiệp vụ
+### 11.4. Choose Idempotency Keys by Business Semantics
 
-**eventId** thường hữu ích khi broker redeliver đúng cùng sự kiện. Nhưng nếu producer có thể phát **hai event ID khác nhau đại diện cùng một lệnh nghiệp vụ**, chỉ khử trùng lặp theo eventId không đủ.
+`eventId` works when the broker redelivers the same event. However, if a producer can emit **two different event IDs representing the same business command**, `eventId` deduplication alone fails.
 
-Ví dụ hai yêu cầu giữ hàng có:
+Example two reservation requests:
 
 ~~~text
 eventId = evt-a, orderId = ORD-1001, reservationRequestId = RQ-001
 eventId = evt-b, orderId = ORD-1001, reservationRequestId = RQ-001
 ~~~
 
-Hai event có ID khác, nhưng cùng reservationRequestId có thể đại diện **một ý định giữ hàng**. Consumer phải bảo vệ **business invariant** bằng khóa nghiệp vụ hoặc constraint phù hợp để không trừ tồn hai lần.
+Two distinct event IDs sharing `reservationRequestId` represent **one reservation intent**. Consumers must enforce **business invariants** using business keys or unique constraints so stock is never deducted twice.
 
-## 12. Outbox Pattern và liên hệ với ACK
+## 12. Outbox Pattern and Its Connection to ACK
 
-Outbox giải quyết một vấn đề ở producer: nếu cập nhật DB thành công nhưng publish event thất bại, các service khác có thể không được thông báo. Nó cũng liên hệ trực tiếp tới consumer khi xử lý message tạo một event mới.
+Outbox solves a producer-side problem: if a DB update commits yet publishing the event fails, other services miss the notification. It also ties directly to consumers whose processing emits new events.
 
-### 12.1. Sơ đồ
+### 12.1. Diagram
 
 ~~~text
-Consumer nhận OrderPlaced
+Consumer receives OrderPlaced
        |
        v
 Database transaction:
-  - ghi reservation
-  - ghi processed_message marker
-  - ghi outbox event InventoryReserved
+  - write reservation
+  - write processed_message marker
+  - write outbox event InventoryReserved
        |
        v
 Commit transaction
        |
        +--> ACK / commit source message
        |
-       +--> Outbox publisher gửi InventoryReserved
+       +--> Outbox publisher sends InventoryReserved
                          |
-                         +--> broker ACK producer
-                         +--> đánh dấu outbox đã phát
+                         +--> broker ACKs producer
+                         +--> mark outbox published
 ~~~
 
-Nếu publisher crash trước khi đánh dấu outbox, event có thể được publish lại. Vì thế consumer của **InventoryReserved** cũng cần idempotency.
+If the publisher crashes before marking the outbox row sent, the event may be published again. Therefore, consumers of **InventoryReserved** also need idempotency.
 
-Outbox không biến toàn bộ thế giới thành giao dịch đúng một lần; nó giúp **không bị mất ý định publish khi giao dịch dữ liệu đã commit**, đồng thời chấp nhận khả năng publish trùng.
+Outbox does not turn the whole world into an exactly-once transaction; it guarantees **publish intent is never lost once the data transaction commits**, while accepting potential duplicate publishes.
 
-### 12.2. Một transaction chứa những gì?
+### 12.2. What Belongs in One Transaction?
 
-Với cùng một DB, có thể đặt **inbox marker + nghiệp vụ + outbox** trong một transaction để consumer chuyển một message thành trạng thái mới và message tiếp theo một cách bền vững. ACK nguồn chỉ sau commit.
+Within a single DB, **inbox marker + business state + outbox** can share one transaction so a consumer safely transitions a message into new state and follow-up events. ACK the input only after commit.
 
-Nếu các bước nằm ở nhiều database hoặc nhiều hệ thống bên ngoài, cần định nghĩa lại ranh giới transaction và quy trình bù; không thể trông chờ một transaction cục bộ quản lý tất cả.
+Across multiple databases or external systems, redefine transaction boundaries and compensation flows rather than expecting one local transaction to govern everything.
 
-## 13. Quản lý thứ tự thông điệp khi có retry và replay
+## 13. Managing Message Order Across Retries and Replays
 
-Delivery order và processing order là hai chuyện khác nhau. Broker có thể giữ thứ tự trong một phạm vi nhất định, nhưng concurrency, retry queue và redelivery có thể làm thứ tự **áp dụng nghiệp vụ** thay đổi.
+Delivery order and processing order are distinct. Brokers preserve order within defined scopes, yet concurrency, retry queues, and redeliveries can alter **business application order**.
 
-### 13.1. Thứ tự theo Kafka partition
+### 13.1. Ordering by Kafka Partition
 
-Kafka duy trì thứ tự record **trong một partition**. Nếu các event của một Order cần xử lý theo thứ tự, producer có thể chọn partition key là **orderId** để đưa cùng order tới một partition. Điều đó không cung cấp thứ tự tổng thể cho mọi Order hoặc nhiều topic.
+Kafka preserves record order **within a partition**. If events for one Order must run in order, producers can set the partition key to **`orderId`** so the same order lands in one partition. That provides no global order across different Orders or topics.
 
-Ví dụ:
+Example:
 
 ~~~text
 Partition 0:
@@ -669,34 +669,34 @@ Partition 0:
   103 OrderCancelled(ORD-1001)
 ~~~
 
-Nếu xử lý offset 102 ở worker khác trước khi 101 hoàn tất, business state có thể sai dù log vẫn sắp xếp đúng. Cần chọn:
+If offset 102 finishes on another worker before 101 completes, business state can corrupt even though the log is ordered. Choose:
 
-- xử lý tuần tự trong partition;
-- điều phối theo aggregate key;
-- hoặc dùng sequence/version kiểm tra chuyển trạng thái hợp lệ.
+- sequential processing per partition;
+- per-aggregate-key serialization;
+- or sequence/version guards checking valid state transitions.
 
-### 13.2. Retry ngoài luồng có thể phá thứ tự
+### 13.2. Out-of-Band Retries Can Break Ordering
 
-Giả sử offset 101 thất bại và được đưa sang retry topic, nhưng consumer tiếp tục commit và xử lý 102. Khi 101 trở lại, thứ tự áp dụng thành 102 trước 101.
+Suppose offset 101 fails and moves to a retry topic, while the consumer continues and processes 102. When 101 returns, application order becomes 102 before 101.
 
-Cách xử lý phụ thuộc nghiệp vụ:
+Handling depends on domain rules:
 
-1. Nếu hai event độc lập, chấp nhận out-of-order và làm handler có điều kiện.
-2. Nếu phải giữ thứ tự, dừng partition/key, chờ retry hoặc sử dụng sequence gate.
-3. Nếu có state machine, kiểm tra expected version và chờ/đối soát khi thiếu predecessor.
-4. Nếu chuyển DLQ, xác định xem consumer có được đi tiếp khi một event quan trọng chưa áp dụng hay không.
+1. If events are independent, tolerate out-of-order arrivals via conditional handlers.
+2. If order is mandatory, pause the partition/key, wait for retry, or use a sequence gate.
+3. With a state machine, check expected versions and wait/reconcile on missing predecessors.
+4. When moving to DLQ, clarify whether the consumer may advance while an important earlier event remains unapplied.
 
-Không có chính sách chung luôn đúng; một số workflow thích tính sẵn sàng hơn thứ tự tuyệt đối, nhưng quy tắc tiền/tồn kho đòi hỏi chặt chẽ hơn.
+No single rule fits every case; some workflows favor availability over strict order, while money and inventory rules demand tighter sequencing.
 
-### 13.3. Consumer không nên tự suy luận theo offset giữa các partition
+### 13.3. Consumers Must Not Infer Global Time from Offsets Across Partitions
 
-Offset 500 của partition A và offset 400 của partition B không tạo thứ tự thời gian toàn cục. Mốc timestamp cũng không luôn cho thứ tự nhân quả do độ trễ publish và lệch đồng hồ. Nếu cần causal ordering, cần message ID, aggregate sequence hoặc cơ chế nghiệp vụ phù hợp.
+Offset 500 in partition A and offset 400 in partition B do not establish global chronological order. Timestamps also do not guarantee causal order due to publish delays and clock skew. If causal ordering is needed, rely on message IDs, aggregate sequences, or domain mechanisms.
 
-## 14. Consumer crash: ba cửa sổ quan trọng
+## 14. Consumer Crashes: Three Critical Windows
 
-Xét Inventory Consumer ghi reservation vào DB rồi commit Kafka offset.
+Consider Inventory Consumer writing a reservation to DB and then committing a Kafka offset.
 
-### 14.1. Crash trước DB commit
+### 14.1. Crash Before DB Commit
 
 ~~~text
 poll(offset=50)
@@ -707,22 +707,22 @@ begin transaction
    X crash
 ~~~
 
-Chưa có thay đổi DB bền vững. Khi restart từ committed offset trước đó, offset 50 được đọc lại và consumer thử xử lý. Đây là đường phục hồi thường mong muốn.
+No durable DB changes happened. Upon restarting from the prior committed offset, offset 50 is re-read and retried. This is usually the desired recovery path.
 
-### 14.2. Crash sau DB commit, trước offset commit
+### 14.2. Crash After DB Commit, Before Offset Commit
 
 ~~~text
 poll(offset=50)
    |
    v
-DB commit thành công
+DB commit succeeds
    |
-   X crash trước commit(offset=51)
+   X crash before commit(offset=51)
 ~~~
 
-Kafka vẫn có thể đưa offset 50 cho consumer mới. **Inbox/unique business key** phải nhận ra đã xử lý; sau đó consumer có thể commit offset 51 an toàn. Không xem redelivery là lỗi nghiêm trọng nếu hệ thống được thiết kế at-least-once.
+Kafka may still hand offset 50 to a new consumer. **Inbox/unique business keys** must recognize it was already processed so the consumer can safely commit offset 51. Treat redelivery as normal under an at-least-once design.
 
-### 14.3. Crash sau offset commit, trước DB commit
+### 14.3. Crash After Offset Commit, Before DB Commit
 
 ~~~text
 poll(offset=50)
@@ -730,24 +730,24 @@ poll(offset=50)
    v
 commit(offset=51)
    |
-   X crash trước DB commit
+   X crash before DB commit
 ~~~
 
-Khi restart từ 51, offset 50 bị bỏ qua, có thể làm mất nghiệp vụ. Đây là thứ tự thao tác phải tránh khi offset commit dùng để chứng minh đã hoàn thành.
+Restarting from 51 skips offset 50, risking lost business work. Avoid this ordering whenever offset commits signify completion.
 
-### 14.4. Không thể tránh mọi cửa sổ bằng cách đảo hai lệnh
+### 14.4. You Cannot Eliminate Every Window Simply by Reordering Two Calls
 
-Nếu DB commit và offset commit là hai thao tác độc lập, luôn có khoảng trống giữa chúng. **Commit DB trước rồi commit offset + idempotency** là mô hình phổ biến vì cửa sổ lỗi tạo ra trùng có thể khử; cửa sổ tạo mất xử lý thường khó phục hồi hơn.
+As long as DB commit and offset commit are two independent operations, a gap exists between them. **Commit DB first, then commit offset + idempotency** is preferred because duplicate-producing failure windows are deduplicable, whereas loss-producing windows are far harder to recover from.
 
-Đối với use case có yêu cầu mạnh hơn, xem xét transaction trong phạm vi nền tảng hỗ trợ, outbox/inbox hoặc nguồn sự thật và cơ chế replay phù hợp.
+For stricter cases, examine platform-supported transactions, outbox/inbox, or authoritative sources and replay mechanisms.
 
-## 15. Xử lý song song và checkpoint liên tục
+## 15. Parallel Processing and Contiguous Checkpoints
 
-Khi consumer xử lý nhiều event song song, tiến độ xử lý có thể không tuần tự.
+When a consumer processes multiple events concurrently, completion order can differ from offset order.
 
-Ví dụ:
+Example:
 
-| Offset | Trạng thái |
+| Offset | Status |
 | --- | --- |
 | 200 | DONE |
 | 201 | DONE |
@@ -755,25 +755,25 @@ Ví dụ:
 | 203 | DONE |
 | 204 | DONE |
 
-**Checkpoint an toàn** lúc này là **202** (offset tiếp theo chưa hoàn thành), không phải 205. Nếu consumer commit 205, record 202 có nguy cơ mất khả năng replay sau crash.
+The **safe checkpoint** here is **202** (the next incomplete offset), not 205. Committing 205 risks losing replay capability for record 202 after a crash.
 
-Một cách triển khai:
+One tracking approach:
 
 ~~~text
-completedOffsets = tập những offset đã có side effect bền vững
-nextCommit = offset thấp nhất chưa hoàn thành liên tiếp
+completedOffsets = set of offsets with durable side effects
+nextCommit = lowest offset not yet contiguously completed
 
-while nextCommit nằm trong completedOffsets:
+while nextCommit in completedOffsets:
     nextCommit = nextCommit + 1
 
 commit nextCommit
 ~~~
 
-Đây chỉ là ý tưởng; hệ thống thực cần tracking theo partition, giới hạn tập đang chờ, xử lý rebalance và chống race giữa task hoàn thành với việc chuyển partition.
+This illustrates the concept; real systems need per-partition tracking, bounded pending sets, rebalance handling, and race protection between finishing tasks and partition revocation.
 
-### 15.1. Với nhiều partition
+### 15.1. Across Multiple Partitions
 
-Không gom tất cả offset vào một counter chung. Checkpoint có thể có dạng:
+Do not merge offsets into one shared counter. Checkpoints look like:
 
 ~~~text
 topic=order-events
@@ -782,212 +782,212 @@ partition=1  nextCommit=88
 partition=2  nextCommit=1012
 ~~~
 
-Khi một partition bị lỗi, các partition khác có thể tiếp tục tiến nếu nghiệp vụ độc lập và client được điều phối đúng. Nhưng nếu aggregate key hoặc invariant trải qua nhiều partition, cần xử lý ở mức nghiệp vụ chứ không kỳ vọng broker tự giữ toàn bộ thứ tự.
+When one partition fails, other partitions can keep advancing if independent and properly coordinated. If aggregate keys or invariants span multiple partitions, enforce ordering at the business layer rather than expecting the broker to maintain global order.
 
-### 15.2. Bounded in-flight work
+### 15.2. Bounded In-Flight Work
 
-Consumer phải kiểm soát số message đã poll nhưng chưa hoàn tất. Nếu không, khi downstream chậm, hàng nghìn message có thể nằm trong bộ nhớ, khó commit, tăng latency và khiến việc revoke partition kéo dài.
+Consumers must cap polled-but-unfinished messages. Otherwise, when downstream slows down, thousands of messages accumulate in memory, stall commits, spike latency, and prolong partition revocations.
 
-Có thể dùng:
+Controls:
 
-- Giới hạn in-flight theo partition/aggregate key.
-- Pause/resume consumer khi queue công việc nội bộ đạt ngưỡng.
-- Worker pool hữu hạn.
-- Backpressure tới producer khi kiến trúc cho phép.
-- Timeout và circuit breaker cho phụ thuộc.
-- Theo dõi age của message chưa xử lý và deadline của nghiệp vụ.
+- Cap in-flight items per partition/aggregate key.
+- Pause/resume consumer when internal queues hit thresholds.
+- Bounded worker pools.
+- Backpressure toward producers where architecture allows.
+- Timeouts and circuit breakers for dependencies.
+- Track age of unfinished messages against business deadlines.
 
-## 16. Replay: đọc lại dữ liệu có chủ đích
+## 16. Replay: Deliberate Re-Reading of Data
 
-**Replay** là đưa consumer đọc lại những thông điệp đã từng xuất hiện, thường để tái tạo projection, sửa lỗi xử lý hoặc khôi phục dữ liệu bị sai. Replay khác với redelivery tự động do chưa ACK.
+**Replay** means having consumers re-read previously seen messages, usually to rebuild projections, fix logic bugs, or recover corrupted data. Replay differs from automatic redelivery caused by missing ACKs.
 
-### 16.1. Khi nào cần replay?
+### 16.1. When Is Replay Needed?
 
-- Tạo lại read model từ event log.
-- Sửa một bug đã khiến projection tính sai.
-- Khôi phục sau khi consumer bị down trong một thời gian.
-- Cung cấp dữ liệu lịch sử cho một consumer group mới.
-- Đồng bộ lại sau migration hoặc rebuild search index.
-- Xử lý lại message đã cách ly trong DLQ.
+- Rebuilding read models from an event log.
+- Fixing a bug that corrupted projection calculations.
+- Recovering after extended consumer downtime.
+- Backfilling historical data for a new consumer group.
+- Resyncing after migrations or rebuilding search indexes.
+- Reprocessing messages quarantined in a DLQ.
 
-Replay cần đủ dữ liệu trong retention/archive, schema tương thích hoặc khả năng nâng cấp schema, và cơ chế tránh side effect không mong muốn.
+Replay requires retained/archived history, schema compatibility or upcasting, and safeguards against unwanted side effects.
 
-### 16.2. Replay không đồng nghĩa lặp nghiệp vụ
+### 16.2. Replay Does Not Mean Repeating Business Actions
 
-Với Analytics Projection, replay thường có thể xây lại bảng kết quả trong staging hoặc DB mới rồi cutover. Với Payment Consumer, replay event cũ **không được tự động thu tiền lần nữa**.
+For Analytics Projections, replay can usually rebuild tables in staging or a new DB and cut over. For Payment Consumers, replaying old events **must not automatically charge customers again**.
 
-Nên phân biệt các handler:
+Separate handler roles:
 
-- **Projection/rebuild handler:** tạo lại trạng thái dẫn xuất từ event.
-- **Business command handler:** có thể tạo side effect thật, cần idempotency và quyền quyết định.
-- **Notification handler:** có thể cần đánh dấu đã gửi để không gửi lại email/SMS lịch sử ngoài ý muốn.
+- **Projection/rebuild handler:** reconstructs derived state from events.
+- **Business command handler:** triggers real side effects; requires idempotency and authorization.
+- **Notification handler:** must track prior sends so historical emails/SMS are not accidentally re-sent.
 
-Khi replay một luồng đã từng chạy, cần ghi rõ mode, phạm vi và các side effect bị vô hiệu hóa hoặc được bảo vệ.
+When replaying an existing stream, explicitly define mode, scope, and which side effects are suppressed or guarded.
 
-### 16.3. Khôi phục offset
+### 16.3. Restoring Offsets
 
-Ví dụ một consumer group đang commit 1000 nhưng cần xây lại projection từ 200. Không tùy tiện reset offset trong lúc nhiều instance còn hoạt động. Có thể sử dụng **consumer group riêng** để rebuild vào kho dữ liệu mới, hoặc dừng group và kiểm soát việc reset đúng theo công cụ/phiên bản.
+Suppose a consumer group is at offset 1000 and must rebuild projections from 200. Never reset offsets arbitrarily while multiple live instances run. Use a **dedicated consumer group** to rebuild into a fresh store, or stop the group and perform controlled resets per platform tooling/version.
 
-Cần lưu:
+Record:
 
-- Lý do và phạm vi replay.
-- Topic, partition, offset đầu/cuối hoặc mốc business event.
-- Consumer group đang dùng.
-- Snapshot/version schema.
-- Kết quả đối soát.
-- Người thực hiện và phương án khôi phục.
+- Reason and scope of replay.
+- Topic, partitions, start/end offsets or business event milestones.
+- Consumer group used.
+- Snapshot/schema versions.
+- Reconciliation results.
+- Operator and rollback plan.
 
-Nếu dữ liệu cần replay đã bị xóa do retention, cần bootstrap từ snapshot/archive hoặc các nguồn dữ liệu bền vững khác; offset không thể tự tạo lại message đã mất.
+If needed records have already aged out of retention, bootstrap from snapshots/archives or other authoritative stores; offsets cannot resurrect deleted data.
 
-## 17. Reconciliation: khi ACK không chứng minh kết quả bên ngoài
+## 17. Reconciliation: When ACK Does Not Prove External Outcomes
 
-Có những thao tác mà consumer gọi sang hệ thống khác, ví dụ:
+Some operations call out to external systems, such as:
 
-- Payment Service gửi lệnh thu tiền tới cổng thanh toán.
-- Shipping Service gửi yêu cầu tạo vận đơn.
-- Notification Service gửi SMS/email.
-- Inventory gửi lệnh tới hệ thống kho vật lý.
+- Payment Service sending charge commands to a payment gateway.
+- Shipping Service requesting waybill creation.
+- Notification Service sending SMS/emails.
+- Inventory issuing commands to a physical warehouse system.
 
-Nếu request timeout, consumer không biết hệ thống đích đã thực hiện hay chưa. Retry y nguyên có thể tạo side effect trùng, trong khi ACK như thành công có thể bỏ sót công việc.
+If a request times out, the consumer does not know whether the target executed it. Retrying blindly can duplicate effects, while ACKing as succeeded can drop work.
 
-Một giải pháp có cấu trúc:
+Structured solution:
 
-1. Ghi **operation ID/business request ID** trước hoặc cùng bước nghiệp vụ.
-2. Gửi yêu cầu với idempotency key ổn định nếu đối tác hỗ trợ.
-3. Nếu nhận kết quả xác định, lưu trạng thái và ACK/commit.
-4. Nếu timeout hoặc kết quả chưa rõ, lưu trạng thái **PENDING_RECONCILIATION**.
-5. Tra cứu kết quả ở đối tác hoặc dùng callback được xác thực.
-6. Chỉ tạo lệnh mới khi quy tắc xác nhận an toàn; tránh tạo một giao dịch tài chính thứ hai.
-7. Có job và cảnh báo cho trạng thái mắc kẹt quá ngưỡng.
+1. Persist an **operation ID / business request ID** before or alongside the business step.
+2. Send requests with a stable idempotency key if supported by the partner.
+3. On definitive response, save final status and ACK/commit.
+4. On timeout or uncertain result, persist **`PENDING_RECONCILIATION`**.
+5. Query status from the partner or await verified callbacks.
+6. Issue a new command only when rules confirm it is safe; avoid creating a second financial transaction.
+7. Run scheduled jobs and alerts for operations stuck past thresholds.
 
-Bằng cách này, trạng thái **message đã được broker giao** được tách khỏi **giao dịch bên ngoài đã hoàn tất**. Đôi khi consumer được phép ACK sau khi đã ghi **công việc đối soát bền vững**, dù kết quả cuối cùng chưa có, nếu toàn bộ pipeline định nghĩa rõ trách nhiệm xử lý tiếp.
+This decouples **broker message delivery** from **external transaction completion**. A consumer may ACK once a **durable reconciliation task** is saved, even before the external outcome arrives, provided the pipeline clearly assigns continuation ownership.
 
-## 18. Quan hệ giữa thời gian lưu message và vị trí đọc
+## 18. Relationship Between Message Retention and Read Position
 
-Một consumer có checkpoint chính xác nhưng vẫn không thể hồi phục nếu broker đã xóa những record cần đọc. Do đó retention, lag và khôi phục là một bài toán chung.
+A consumer with an accurate checkpoint still cannot recover if the broker already deleted the records it needs to read. Thus retention, lag, and recovery form one coupled problem.
 
-### 18.1. Retention không phải ACK
+### 18.1. Retention Is Not ACK
 
-Với log dạng Kafka, việc consumer commit offset không nhất thiết xóa record khỏi log; retention/compaction chi phối dữ liệu còn được lưu. Một group chậm có thể tụt quá xa so với vùng dữ liệu còn giữ.
+In Kafka-style logs, committing an offset does not delete records from the log; retention and compaction govern data lifetime. A slow group can fall behind the oldest available data.
 
-Với queue truyền thống, ACK/delete thường làm message rời queue. Sau đó muốn replay phải có bản ghi ở nơi khác như event store, audit log, outbox archive hoặc DLQ theo chính sách.
+In classic queues, ACK/delete removes messages from the queue. Replaying afterward requires another durable source such as an event store, audit log, outbox archive, or policy-governed DLQ.
 
-### 18.2. Chính sách retention theo nhu cầu
+### 18.2. Designing Retention Around Needs
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Consumer có thể dừng tối đa bao lâu mà vẫn đọc đủ message?
-- Nếu dừng vượt khoảng đó, có snapshot/archive phục hồi không?
-- DLQ giữ bao lâu và ai phải xử lý trước khi hết hạn?
-- Message chứa dữ liệu nhạy cảm được lưu, mã hóa và xóa theo chính sách nào?
-- Có cần tái tạo projection sau một thay đổi schema trong nhiều tháng?
-- Nếu dùng log compaction, các state/tombstone còn đủ để rebuild mô hình không?
+- What is the maximum consumer outage duration that must still catch up from the log?
+- Beyond that window, do snapshots/archives exist for recovery?
+- How long are DLQs retained and who clears them before expiration?
+- How are messages containing sensitive data stored, encrypted, and deleted per policy?
+- Might projections need rebuilding months later after schema changes?
+- With log compaction, do remaining state records and tombstones suffice to rebuild models?
 
-Không chọn retention chỉ theo dung lượng ổ cứng; phải tính tới **RPO/RTO, khả năng vận hành, quy định dữ liệu và hành vi phục hồi**.
+Do not pick retention purely by disk space; factor in **RPO/RTO, operability, data regulations, and recovery behavior**.
 
-## 19. Monitoring: biết consumer có đang tiến hay mắc kẹt
+## 19. Monitoring: Knowing Whether Consumers Are Progressing or Stuck
 
-ACK và committed offset cung cấp một phần bằng chứng kỹ thuật. Để biết cả hệ thống hoạt động đúng cần quan sát nhiều lớp.
+ACKs and committed offsets offer only partial technical evidence. Observe multiple layers to verify overall health.
 
-| Nhóm metric | Ví dụ | Ý nghĩa |
+| Metric Group | Examples | Meaning |
 | --- | --- | --- |
-| Consumer lag | Records sau committed offset, lag theo thời gian | Consumer có theo kịp producer không? |
-| Throughput | Records nhận/giây, xử lý thành công/giây | Tải và năng lực xử lý |
-| Processing latency | Thời gian từ nhận đến DB commit/ACK | Hiệu năng từng handler |
-| End-to-end age | Thời gian từ event occurredAt đến nghiệp vụ hoàn tất | Độ trễ nghiệp vụ thực tế |
-| Retry | Số lần retry, thời gian chờ, retry exhausted | Phụ thuộc không ổn định hay poison message? |
-| DLQ | Số message mới, tuổi message cũ nhất | Khối lượng công việc cần điều tra |
-| Duplicate | Tỉ lệ dedup qua inbox/business key | Mức redelivery và hiệu quả chống trùng |
-| Ack/commit errors | Lỗi ACK, commit, timeout, failed requeue | Nguy cơ replay/mất checkpoint |
-| Rebalance | Số lần rebalance, thời gian mất assignment | Consumer có bị gián đoạn không? |
-| In-flight | Message poll nhưng chưa hoàn tất | Áp lực memory và độ trễ |
-| Reconciliation | Số trạng thái PENDING chưa có kết quả | Rủi ro nghiệp vụ ngoài broker |
+| Consumer lag | Records behind committed offset, time lag | Is the consumer keeping up with producers? |
+| Throughput | Records received/s, succeeded/s | Load and processing capacity |
+| Processing latency | Duration from receive to DB commit/ACK | Per-handler performance |
+| End-to-end age | Time from `occurredAt` to business completion | True business latency |
+| Retries | Retry count, wait time, exhausted count | Unstable dependency vs. poison message? |
+| DLQ | New messages, oldest message age | Backlog awaiting investigation |
+| Duplicates | Dedup rate via inbox/business keys | Redelivery level and dedup effectiveness |
+| Ack/commit errors | ACK failures, commit timeouts, failed requeues | Risk of replays / lost checkpoints |
+| Rebalances | Rebalance count, time without assignment | Consumer instability? |
+| In-flight | Polled but incomplete messages | Memory pressure and latency |
+| Reconciliation | Count of unresolved `PENDING` states | External business risk |
 
-### 19.1. Consumer lag không phải là toàn bộ sự thật
+### 19.1. Consumer Lag Is Not the Whole Truth
 
-Lag bằng 0 chỉ cho biết consumer đã theo tới mốc nhất định theo cách đo; nó **không đảm bảo side effect chính xác**, nhất là nếu auto commit chạy trước xử lý hoặc message được đưa vào DLQ hàng loạt.
+Zero lag only shows the consumer's cursor caught up per its measurement; it **does not guarantee accurate side effects**, especially if auto-commit ran ahead of processing or messages were mass-dumped to a DLQ.
 
-Một pipeline có thể lag thấp nhưng có 1.000 giao dịch thanh toán đang chờ đối soát. Ngược lại, lag cao trong một hệ thống analytics có thể chấp nhận được trong một giai đoạn batch nếu vẫn đáp ứng SLA.
+A pipeline can have zero lag yet hold 1,000 payment transactions stuck awaiting reconciliation. Conversely, high lag in a batch analytics pipeline may be fine if SLAs remain met.
 
-### 19.2. Tách chỉ số kỹ thuật và kết quả nghiệp vụ
+### 19.2. Separate Technical Metrics from Business Outcomes
 
-Ví dụ với Inventory:
+For Inventory:
 
-- **Kỹ thuật:** consumer lag, số ACK/commit, số retry, DLQ, DB timeout.
-- **Nghiệp vụ:** số reservation tạo, số từ chối hợp lệ, trường hợp giữ trùng, số lượng tồn âm, số reservation hết hạn.
+- **Technical:** consumer lag, ACK/commit rates, retries, DLQs, DB timeouts.
+- **Business:** reservations created, valid rejections, duplicate attempts caught, negative stock incidents, expired reservations.
 
-Nếu ACK tăng nhưng reservation thành công giảm bất thường, cần điều tra. Chỉ đo “message processed” theo số ACK có thể che khuất logic lỗi hoặc việc bỏ qua message vì điều kiện sai.
+If ACKs climb while successful reservations drop unexpectedly, investigate. Measuring "messages processed" by ACK counts alone hides logic bugs or misconfigured filters skipping events.
 
-### 19.3. Alert có ý nghĩa
+### 19.3. Actionable Alerts
 
-Một số cảnh báo thực tế:
+Practical alerts:
 
-- Lag vượt ngưỡng và tiếp tục tăng trong thời gian đủ dài.
-- Tuổi message chưa xử lý vượt deadline nghiệp vụ.
-- DLQ xuất hiện message mới thuộc loại sự kiện quan trọng.
-- Tỉ lệ retry hoặc lỗi DB tăng liên tục.
-- Consumer liên tục rebalance và không giữ được partition đủ lâu.
-- Reconciliation backlog vượt thời hạn cho phép.
-- Không có message được xử lý trong khi upstream vẫn publish đều.
+- Lag exceeds threshold and grows continuously over a sustained window.
+- Age of oldest unprocessed message nears business deadlines.
+- New DLQ entries appear for critical event types.
+- Retry rates or DB errors climb continuously.
+- Consumers rebalance repeatedly without holding partitions steadily.
+- Reconciliation backlog exceeds allowed duration.
+- Zero messages processed while upstream keeps publishing steadily.
 
-Tránh cảnh báo mọi lần retry như sự cố nghiêm trọng; retry là hành vi bình thường trong một hệ thống at-least-once được thiết kế đúng.
+Avoid paging on every single retry; retries are normal in a properly built at-least-once system.
 
-## 20. Hướng dẫn xử lý sự cố theo triệu chứng
+## 20. Symptom-Based Troubleshooting Guide
 
-### 20.1. Consumer đứng yên, lag tăng
+### 20.1. Consumer Stalled, Lag Growing
 
-Kiểm tra theo thứ tự có ý nghĩa:
+Check in sensible order:
 
-1. Consumer có còn thuộc group/đăng ký queue không?
-2. Broker có đang giữ hoặc giao message không?
-3. Handler có kẹt DB, deadlock, network hoặc công việc quá lâu?
-4. Có poison message đứng đầu partition/queue không?
-5. Có rebalance liên tục, lease hết hạn hoặc heartbeat không thành công?
-6. Có backpressure, prefetch, concurrency limit hoặc pause chưa được resume?
-7. Checkpoint gần nhất là bao nhiêu; có message đang xử lý dở?
-8. Có thể tăng consumer parallelism theo partition/key không, và rủi ro thứ tự là gì?
+1. Is the consumer still in the group or subscribed to the queue?
+2. Is the broker holding or actually delivering messages?
+3. Is the handler stuck on DB locks, deadlocks, network calls, or slow tasks?
+4. Is a poison message blocking the head of a partition/queue?
+5. Are continuous rebalances, expired leases, or missed heartbeats occurring?
+6. Is backpressure, prefetch, concurrency limit, or an unresumed `pause` holding it back?
+7. What is the latest checkpoint; are tasks stuck mid-flight?
+8. Can parallelism scale across partitions/keys, and what ordering risks apply?
 
-Không tăng số instance mù khi số partition ít hơn số consumer hoặc khi tất cả lỗi do cùng một database down.
+Do not blindly add instances when partitions are fewer than consumers or everything fails on a downed shared database.
 
-### 20.2. Message bị xử lý hai lần
+### 20.2. Message Processed Twice
 
-Kiểm tra:
+Check:
 
-- Producer có republish sau timeout không?
-- Consumer crash sau DB commit trước ACK?
-- Visibility timeout hết hạn trong lúc handler còn chạy?
-- Kafka rebalance và task cũ vẫn ghi dữ liệu?
-- Retry queue tạo một message mới với eventId không ổn định?
-- Inbox/dedup key có đúng phạm vi không?
-- Unique constraint có bảo vệ concurrency không?
+- Did the producer republish after a timeout?
+- Did the consumer crash after DB commit before ACK?
+- Did visibility timeout expire while the handler was still running?
+- Did a Kafka rebalance leave an older task still writing?
+- Did a retry queue mint a new message with an unstable `eventId`?
+- Is the inbox/dedup key scoped properly?
+- Do unique constraints protect under concurrency?
 
-Biện pháp khắc phục phải vừa sửa nguyên nhân tăng duplicate, vừa bảo vệ **idempotency** vì không thể loại bỏ hoàn toàn các cửa sổ redelivery trong mọi trường hợp.
+Fixes must address both the root cause of excess duplicates and **idempotency**, since redelivery windows cannot be eliminated in all cases.
 
-### 20.3. Có thông điệp mới nhưng thiếu bản ghi nghiệp vụ
+### 20.3. New Messages Arriving Yet Business Records Missing
 
-Điều tra:
+Investigate:
 
-1. Consumer có ACK/commit trước DB transaction?
-2. Có filter bỏ qua event do schema/handler version không?
-3. Có message sang DLQ nhưng dashboard không cảnh báo?
-4. Có reset offset tới latest hoặc sai group ID?
-5. Có sự kiện bị xóa do retention trong lúc consumer dừng?
-6. Có transaction rollback sau khi marker đã ghi?
-7. Có áp sai mapping ID/tenant hoặc business state machine từ chối mà không lưu kết quả?
+1. Did the consumer ACK/commit before the DB transaction?
+2. Did a filter skip events due to schema/handler versions?
+3. Did messages move to a DLQ without alerting?
+4. Was an offset reset to `latest` or assigned to the wrong group ID?
+5. Did events expire from retention while the consumer was down?
+6. Did a transaction roll back after a marker was persisted?
+7. Were IDs/tenants mis-mapped, or did a state machine reject without saving an outcome?
 
-Nếu xác nhận đã bỏ qua message, cần phân tích phạm vi dữ liệu bị ảnh hưởng và cách replay/đối soát an toàn. Không chỉ chuyển lại offset rồi chạy nếu handler có thể tạo side effect trùng.
+Once missing messages are confirmed, assess affected records and run safe replay/reconciliation. Never just rewind offsets and replay if handlers could repeat side effects.
 
-### 20.4. DLQ tăng nhanh
+### 20.4. Rapid DLQ Growth
 
-Phân nhóm theo failure category, schema version, producer và thời điểm thay đổi gần nhất. Một bản deploy phá vỡ tương thích có thể làm mọi message mới lỗi giống nhau. Nếu gốc là hạ tầng tạm thời, sửa phụ thuộc và điều chỉnh retry trước khi replay. Nếu là dữ liệu poison, sửa handler hoặc cách xử lý dữ liệu ngoại lệ.
+Group by failure category, schema version, producer, and latest deployments. A breaking rollout can cause every new message to fail identically. If transient infrastructure is the root cause, fix the dependency and tune retries before replaying. If data is poisoned, fix the handler or edge-case mapping.
 
-Không xóa DLQ để dashboard về 0 khi chưa giải quyết và chưa đối soát các nghiệp vụ bị ảnh hưởng.
+Never clear a DLQ just to reset dashboards to zero without resolving and reconciling impacted business operations.
 
-## 21. Ví dụ triển khai theo từng mốc: Inventory Consumer
+## 21. Step-by-Step Implementation Example: Inventory Consumer
 
-Giả sử Inventory Service nhận **OrderPlaced** và tạo một reservation cho mỗi order.
+Suppose Inventory Service consumes **OrderPlaced** and creates one reservation per order.
 
-### 21.1. Dữ liệu tối thiểu
+### 21.1. Minimal Data Model
 
 ~~~text
 inventory_stock
@@ -1013,9 +1013,9 @@ outbox
   published_at
 ~~~
 
-**Ràng buộc chính:** một reservation cho cùng order/ý định giữ hàng không được tạo hai lần. Việc trừ tồn phải bảo toàn điều kiện số lượng khả dụng, kể cả khi hai yêu cầu đến đồng thời.
+**Key constraint:** a reservation for the same order/intent must not be created twice. Stock deduction must preserve available-quantity invariants even under concurrent requests.
 
-### 21.2. Trình tự xử lý với Kafka
+### 21.2. Processing Sequence with Kafka
 
 ~~~text
 Kafka: poll OrderPlaced(offset=105, partition=2)
@@ -1026,15 +1026,15 @@ Validate event schema + id + tenant
    v
 BEGIN DB TRANSACTION
    |
-   +--> Nếu business reservation đã tồn tại:
-   |         dùng trạng thái đã ghi, không trừ tồn
+   +--> If business reservation already exists:
+   |         use recorded status, do not deduct stock
    |
-   +--> Nếu chưa tồn tại:
-   |         cố giữ tồn bằng update có điều kiện
-   |         ghi reservation RESERVED / REJECTED
+   +--> If new:
+   |         attempt conditional stock deduction
+   |         insert reservation RESERVED / REJECTED
    |
-   +--> ghi processed_event marker
-   +--> ghi outbox event về kết quả
+   +--> insert processed_event marker
+   +--> insert outbox result event
    |
    v
 COMMIT DB
@@ -1043,15 +1043,15 @@ COMMIT DB
 mark offset 105 DONE
    |
    v
-khi mọi offset trước đó trong partition DONE:
+when all prior offsets in partition are DONE:
     commit Kafka next offset=106
 ~~~
 
-Nếu DB timeout trước commit, record 105 chưa được coi là DONE; nó sẽ được retry theo chính sách. Nếu DB commit thành công nhưng offset commit thất bại, record được replay và dedup không làm trừ tồn hai lần.
+If the DB times out before commit, record 105 is not marked DONE and will retry per policy. If DB commits yet offset commit fails, the record replays and dedup prevents deducting stock a second time.
 
-### 21.3. Cập nhật tồn có điều kiện
+### 21.3. Conditional Stock Update
 
-Một ý tưởng SQL minh họa:
+Illustrative SQL concept:
 
 ~~~sql
 UPDATE inventory_stock
@@ -1061,63 +1061,63 @@ WHERE sku = :sku
   AND available_quantity >= :quantity;
 ~~~
 
-Ứng dụng kiểm tra số dòng cập nhật để xác định giữ hàng thành công hay không, trong transaction có ràng buộc idempotency. Với nhiều SKU trên cùng đơn, cần thiết kế transaction/locking và rollback đầy đủ để không giữ một phần ngoài ý muốn khi nghiệp vụ yêu cầu tất cả hoặc không gì cả.
+The application checks affected row count to verify reservation success inside a transaction enforcing idempotency. For multi-SKU orders, design transactions/locking and full rollbacks so partial reservations do not linger when all-or-nothing is required.
 
-### 21.4. Kết quả nghiệp vụ khi không đủ hàng
+### 21.4. Business Outcome on Insufficient Stock
 
-**Không đủ tồn** có thể là kết quả từ chối hợp lệ, không phải lỗi hạ tầng. Consumer có thể lưu **ReservationRejected** bền vững, ghi outbox để thông báo Order, rồi ACK/commit event gốc. Không nên retry cùng yêu cầu vô hạn khi quy tắc nghiệp vụ đã quyết định từ chối, trừ khi nghiệp vụ thật sự muốn chờ hàng bổ sung.
+**Insufficient stock** can be a valid rejection outcome rather than an infrastructure error. The consumer can durably save **`ReservationRejected`**, write an outbox event notifying Ordering, and ACK/commit the source event. Do not infinitely retry a valid business rejection unless business rules explicitly call for backorder waiting.
 
-### 21.5. Khi nhận event cũ sau thời gian dài
+### 21.5. Receiving Old Events Much Later
 
-Nếu Order đã bị hủy hoặc reservation đã hết hạn, consumer không được tự động tái tạo giữ hàng chỉ vì replay một event cũ. Dữ liệu và state machine phải giúp phân biệt event replay, trạng thái cuối đã biết và tình huống cần đối soát.
+If the Order is already canceled or the reservation expired, the consumer must not resurrect stock reservations merely because an old event replayed. Data and state machines must distinguish replayed events, known terminal states, and reconciliation cases.
 
-## 22. Thực hành với Java/Spring: các nguyên tắc áp dụng
+## 22. Practical Java/Spring Principles
 
-Hệ sinh thái Java có thể dùng Spring for Apache Kafka, RabbitMQ client/Spring AMQP hoặc các thư viện khác. Cấu hình và API phụ thuộc phiên bản thư viện; mục tiêu ở đây là hiểu **điểm đặt transaction, ACK và lỗi**, không chép một cấu hình rồi mặc định có bảo đảm exactly-once.
+Java stacks may use Spring for Apache Kafka, RabbitMQ client / Spring AMQP, or other libraries. Exact configs and APIs depend on library versions; the aim here is understanding **where to place transactions, ACKs, and error handling**, not copy-pasting configuration assuming automatic exactly-once.
 
-### 22.1. Pseudocode cho consumer có database
+### 22.1. Pseudocode for a Database-Backed Consumer
 
 ~~~java
 void onMessage(OrderPlaced event, BrokerDelivery delivery) {
     try {
-        // Trong một transaction DB:
-        // 1. ghi processed-event marker với unique key
-        // 2. kiểm tra và thực hiện reservation có idempotency
-        // 3. ghi outbox event mô tả kết quả
+        // Inside one DB transaction:
+        // 1. write processed-event marker with unique key
+        // 2. check and apply idempotent reservation
+        // 3. write outbox result event
         inventoryApplication.handleInTransaction(event);
 
-        // Chỉ ACK khi transaction đã hoàn thành bền vững.
+        // Only ACK once transaction persisted durably.
         delivery.acknowledge();
     } catch (TransientInfrastructureException ex) {
-        // Không ACK như thành công.
-        // Áp dụng retry có giới hạn, delay hoặc cơ chế broker.
+        // Do not ACK as succeeded.
+        // Apply bounded retries, delays, or broker mechanism.
         delivery.retryLater(ex);
     } catch (UnsupportedEventException ex) {
-        // Cách ly payload bền vững rồi mới hoàn tất
-        // trách nhiệm của primary consumer theo chính sách.
+        // Durably quarantine payload before completing
+        // primary consumer responsibility per policy.
         delivery.quarantine(ex);
     }
 }
 ~~~
 
-Đây là **pseudocode về luồng**, không phải API Java thực của mọi broker. Với Kafka, giao diện sẽ gắn việc xử lý với commit offset theo partition thay vì dùng per-message delivery ACK giống RabbitMQ.
+This is **flow pseudocode**, not literal Java API for every broker. In Kafka, the interface binds processing to per-partition offset commits rather than RabbitMQ-style per-delivery ACKs.
 
-### 22.2. Transaction của Spring chưa bao trùm broker và DB mặc định
+### 22.2. Spring `@Transactional` Does Not Automatically Span Broker and DB
 
-Một method có annotation **@Transactional** thường gắn với một transaction manager cụ thể. Nếu nó cập nhật DB rồi commit offset ở broker, hai thao tác vẫn có thể **không chung một transaction**. Cần xác minh cách phối hợp transaction ở stack đang dùng, cửa sổ lỗi và yêu cầu idempotency.
+A `@Transactional` method typically binds to a specific transaction manager. If it updates a DB and then commits a broker offset, the two operations still may **not share one transaction**. Verify transaction coordination in your stack, failure windows, and idempotency needs.
 
-Các câu hỏi triển khai:
+Implementation questions:
 
-- Method handler trả thành công khi DB đã commit hay chỉ khi đưa task vào executor?
-- Nếu listener ACK ngay sau khi enqueue một task vào memory, task có thể mất khi process crash không?
-- Consumer commit offset nào khi chỉ một phần batch thành công?
-- Khi rebalance, listener có đợi worker xong và giữ checkpoint đúng?
-- Khi một service downstream timeout, có trạng thái kiểm tra kết quả trước retry không?
-- Khi DLQ publish thất bại, liệu message gốc có bị ACK mất không?
+- Does the handler return success only after DB commit, or right after submitting to an executor?
+- If the listener ACKs immediately after queuing into an in-memory queue, can work be lost on process crash?
+- Which offset does the consumer commit when a batch partially succeeds?
+- During rebalances, does the listener wait for workers and keep checkpoints accurate?
+- When downstream times out, does state track result lookups before retrying?
+- If DLQ publishing fails, could the source message be ACKed and lost?
 
-### 22.3. Không ACK ngay khi mới nhận vào hàng đợi trong memory
+### 22.3. Never ACK Immediately Upon Enqueuing in Memory
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~text
 onMessage:
@@ -1125,154 +1125,154 @@ onMessage:
     ACK(message)
 ~~~
 
-Nếu process crash sau ACK nhưng trước khi worker ghi DB, message có thể biến mất khỏi queue/replay mặc dù chưa có side effect. Một hàng đợi trong memory **không phải lưu bền vững**.
+If the process crashes after ACK yet before the worker writes to DB, the message disappears from the queue/replay with no side effect applied. An in-memory queue **is not durable storage**.
 
-Nếu muốn ACK sớm, phải có một điểm handoff bền vững được xác định, ví dụ ghi task vào database/job store cùng transaction, có worker khác tiếp tục thực hiện và có monitoring cho trạng thái chưa xử lý.
+To ACK early, you must hit a defined durable handoff point—such as persisting the task to a DB/job store in a transaction—with another worker resuming it and monitoring catching stuck tasks.
 
-### 22.4. Kiểm soát thread và partition
+### 22.4. Threading and Partition Control
 
-Nếu client Kafka yêu cầu thao tác poll/commit trên consumer thread hoặc theo quy tắc thread safety riêng, không chia sẻ consumer object tùy tiện giữa worker. Có thể xử lý trong thread chính, hoặc worker pool nhưng trao kết quả completion về một nơi quản lý offset/assignment duy nhất.
+If a Kafka client restricts `poll`/`commit` to the consumer thread or enforces thread-safety rules, never share the consumer instance across worker threads. Process on the poll thread, or use worker pools reporting completion back to a single offset/assignment coordinator.
 
-Consumer có thể xử lý song song giữa partitions, nhưng khi thứ tự theo aggregate cần được giữ, các record cùng key không nên được áp dụng ngược nhau.
+Consumers can parallelize across partitions, yet when per-aggregate order matters, records sharing a key must not apply out of order.
 
-## 23. Kịch bản kiểm thử cần có
+## 23. Essential Test Scenarios
 
-Kiểm thử tốt phải chủ động tạo các cửa sổ lỗi mà sản xuất thực tế có thể gặp.
+Strong tests deliberately exercise failure windows seen in production.
 
-### 23.1. Các kịch bản nền tảng
+### 23.1. Foundational Scenarios
 
-| Kịch bản | Hành vi cần chứng minh |
+| Scenario | Behavior to Prove |
 | --- | --- |
-| Message hợp lệ đến một lần | Side effect đúng, ACK/checkpoint tăng sau commit |
-| Message giao lại cùng eventId | Không có side effect trùng |
-| Hai delivery cùng business key xử lý đồng thời | Unique constraint/invariant vẫn được giữ |
-| Consumer crash trước DB commit | Message có thể retry, không mất nghiệp vụ |
-| Crash sau DB commit trước ACK | Redelivery không áp dụng kết quả hai lần |
-| Broker/offset commit thất bại | Không bỏ qua message chưa hoàn thành |
-| DB tạm không sẵn sàng | Retry có giới hạn/backoff, không ACK nhầm |
-| Payload sai schema | Quarantine/DLQ và ghi nguyên nhân, không requeue vô hạn |
-| Message đến sai thứ tự | State machine/sequence gate xử lý theo hợp đồng |
-| Rebalance khi worker đang chạy | Không commit offset chưa xử lý hoặc tạo ghi trùng nguy hiểm |
-| Replay event cũ | Không gọi lại giao dịch bên ngoài ngoài ý muốn |
-| DLQ đầy hoặc publish lỗi | Không bỏ message gốc khi chưa handoff bền vững |
-| Consumer nghỉ vượt retention | Có cảnh báo và quy trình bootstrap/đối soát |
+| Valid message arrives once | Correct side effect, ACK/checkpoint advances after commit |
+| Message redelivered with same `eventId` | Zero duplicate side effects |
+| Two deliveries with same business key concurrently | Unique constraint/invariant still holds |
+| Consumer crashes before DB commit | Message retries, zero lost business work |
+| Crash after DB commit before ACK | Redelivery does not apply effect twice |
+| Broker/offset commit fails | Unfinished messages are not skipped |
+| DB temporarily unavailable | Bounded retry/backoff, no premature ACK |
+| Malformed schema payload | Quarantined/DLQ with reason recorded, no infinite requeue |
+| Out-of-order message arrival | State machine / sequence gate handles per contract |
+| Rebalance while worker running | Never commits unfinished offsets or creates dangerous duplicate writes |
+| Old event replay | Does not re-invoke unintended external transactions |
+| DLQ full or publish fails | Never discards original message without durable handoff |
+| Consumer down past retention | Alerts trigger and bootstrap/reconciliation workflow exists |
 
-Không cần tạo test riêng chỉ để kiểm tra rằng một dòng code gọi phương thức ACK; test cần tạo ra **lỗi thực có ý nghĩa**, rồi chứng minh dữ liệu và checkpoint ở trạng thái đúng.
+Avoid unit tests that merely assert a mock method called `ack()`; tests should trigger **realistic failures** and verify persisted data and checkpoints end up right.
 
-### 23.2. Ví dụ kiểm thử crash window
+### 23.2. Example Crash-Window Test
 
-Dựng một consumer thử nghiệm có điểm ngắt chủ động:
+Set up a test consumer with an intentional fault hook:
 
-1. Nhận event giữ hàng với eventId ổn định.
-2. Commit reservation thành công.
-3. Cố ý dừng process trước ACK/offset commit.
-4. Khởi động consumer lại.
-5. Xác minh event được redeliver theo cấu hình.
-6. Xác minh tổng số reservation, tồn đã trừ và outbox kết quả vẫn đúng **một lần về mặt nghiệp vụ**.
-7. Xác minh checkpoint cuối cùng tiến sau khi xử lý an toàn.
+1. Receive reservation event with stable `eventId`.
+2. Commit reservation successfully.
+3. Deliberately kill the process before ACK/offset commit.
+4. Restart the consumer.
+5. Verify the event is redelivered per configuration.
+6. Verify total reservations, stock deducted, and outbox results reflect **one business execution**.
+7. Verify final checkpoint advances after safe processing.
 
-Đây là kiểm chứng giá trị thật của at-least-once + idempotency.
+That validates the real value of at-least-once + idempotency.
 
-## 24. Runbook phục hồi consumer trong production
+## 24. Production Consumer Recovery Runbook
 
-Khi có sự cố ở một consumer quan trọng, có thể sử dụng một runbook gồm các bước liên kết:
+During an incident on a critical consumer, follow a structured runbook:
 
-**Bước 1 — Xác định phạm vi:** topic/queue, group, partition, consumer version, event type, thời điểm bắt đầu và lượng dữ liệu bị ảnh hưởng.
+**Step 1 — Scope the incident:** topic/queue, group, partitions, consumer version, event types, start time, and affected volume.
 
-**Bước 2 — Phân loại lỗi:** code, schema, kết nối DB, broker, downstream, quyền truy cập, message trùng, stuck transaction hoặc offset sai.
+**Step 2 — Classify failures:** code bug, schema mismatch, DB connectivity, broker, downstream outage, permissions, duplicates, stuck transactions, or offset issues.
 
-**Bước 3 — Ngăn lan rộng:** giảm concurrency/pause/stop consumer theo điều kiện phù hợp, tránh ACK các message chưa được lưu bền vững.
+**Step 3 — Contain blast radius:** reduce concurrency, pause, or stop consumers appropriately, avoiding ACKing messages lacking durable persistence.
 
-**Bước 4 — Ghi nhận bằng chứng:** committed offset, log end, lag, DLQ, in-flight, transaction state, event IDs, dấu xử lý ở DB và trạng thái downstream.
+**Step 4 — Capture evidence:** committed offsets, log end offsets, lag, DLQs, in-flight tasks, transaction states, event IDs, DB processed markers, and downstream status.
 
-**Bước 5 — Chọn cách khôi phục:** retry sau sửa hạ tầng, replay từ offset, xử lý DLQ, rebuild projection từ snapshot hoặc reconciliation nghiệp vụ.
+**Step 5 — Choose recovery path:** retry after infra fix, replay from offset, triage DLQ, rebuild projection from snapshot, or business reconciliation.
 
-**Bước 6 — Kiểm soát side effect:** bảo đảm handler idempotent, phân biệt replay read model với giao dịch thật, có kế hoạch cho sự kiện quá hạn.
+**Step 6 — Control side effects:** verify idempotent handlers, separate read-model replay from live transactions, and plan for expired events.
 
-**Bước 7 — Phục hồi từng bước:** khởi động với concurrency/throughput có giới hạn và theo dõi chênh lệch dữ liệu cùng số lượng error/retry.
+**Step 7 — Recover gradually:** restart with capped concurrency/throughput while tracking data discrepancies and error/retry rates.
 
-**Bước 8 — Xác minh end-to-end:** số lượng nghiệp vụ thực sự hoàn thành, không có trùng quan trọng, checkpoint tiến đều và lag giảm bền vững.
+**Step 8 — Verify end-to-end:** actual business completions match, zero critical duplicates, checkpoints advance steadily, and lag drains sustainably.
 
-**Bước 9 — Ghi lại nguyên nhân:** cửa sổ lỗi, logic ACK/checkpoint, consumer assignment, data reconciliation và cải tiến cần đưa vào code/runbook.
+**Step 9 — Document root cause:** failure windows, ACK/checkpoint logic, consumer assignments, data reconciliation, and code/runbook improvements.
 
-Không đặt **auto.offset.reset=latest** hoặc xóa queue/DLQ như cách chữa triệu chứng nếu chưa hiểu và chưa chấp nhận mất dữ liệu nghiệp vụ.
+Never set **`auto.offset.reset=latest`** or purge queues/DLQs merely to silence alerts without understanding and accepting business data loss.
 
-## 25. Các sai lầm phổ biến
+## 25. Common Mistakes
 
-### 25.1. “ACK ngay để tăng tốc”
+### 25.1. "ACK immediately for higher throughput"
 
-ACK trước DB commit có thể làm mất xử lý khi crash. Tăng throughput phải dựa vào batch, concurrency hợp lý, transaction và checkpoint an toàn; không đánh đổi bằng việc bỏ qua dữ liệu.
+ACKing before DB commit loses work on crashes. Improve throughput through batching, tuned concurrency, transactions, and safe checkpoints—never by dropping durability.
 
-### 25.2. “Broker bảo đảm exactly-once nên không cần idempotency”
+### 25.2. "The broker guarantees exactly-once so no idempotency is needed"
 
-Exactly-once chỉ có ý nghĩa trong phạm vi một cơ chế xác định. HTTP call, database ngoài transaction broker hoặc cổng thanh toán vẫn có thể nhận lệnh lặp. Cần bảo vệ business effect.
+Exactly-once holds only within a specific mechanism's boundary. HTTP calls, external databases, or payment gateways can still receive duplicate requests. Protect business effects.
 
-### 25.3. “Retry tới khi thành công”
+### 25.3. "Retry until it succeeds"
 
-Poison message, input sai hoặc trạng thái nghiệp vụ không hợp lệ sẽ không tự sửa sau hàng nghìn lần retry. Vòng lặp như vậy có thể chiếm tài nguyên và chặn các message hợp lệ.
+Poison messages, invalid inputs, and invalid business states will not fix themselves after thousands of retries. Such loops burn resources and block healthy traffic.
 
-### 25.4. “Offset cao nhất đã xong nghĩa là mọi offset trước đã xong”
+### 25.4. "Highest completed offset means all prior offsets are done"
 
-Sai khi xử lý song song. Phải commit **vị trí liên tục an toàn**, không phải max offset bất kỳ worker nào báo đã hoàn tất.
+False under concurrent processing. Commit only the **safe contiguous position**, not the maximum offset reported by any worker.
 
-### 25.5. “Delivery tag hoặc offset là message ID nghiệp vụ”
+### 25.5. "Delivery tags or offsets are business message IDs"
 
-Delivery tag có thể thay đổi theo lần giao; offset chỉ thuộc partition/log. Dùng eventId và business key phù hợp cho dedup, giữ offset cho mục tiêu checkpoint.
+Delivery tags change per attempt; offsets belong only to a partition/log. Use `eventId` and business keys for dedup, keeping offsets for checkpoints.
 
-### 25.6. “DLQ có nghĩa nghiệp vụ đã thành công”
+### 25.6. "DLQ means the business step succeeded"
 
-DLQ thường là vùng cách ly để điều tra/xử lý sau. ACK sau handoff bền vững có thể hợp lệ cho pipeline, nhưng kết quả nghiệp vụ vẫn chưa hoàn thành và cần owner chịu trách nhiệm.
+DLQs are isolation zones for investigation/later handling. ACKing after durable handoff keeps the pipeline moving, yet the business outcome stays incomplete and requires owner follow-up.
 
-### 25.7. “Consumer lag bằng 0 thì mọi thứ ổn”
+### 25.7. "Zero consumer lag means everything is healthy"
 
-Consumer có thể đã commit trước xử lý, âm thầm bỏ event hoặc chuyển hết sang DLQ. Phải đo cả kết quả nghiệp vụ và backlog cần đối soát.
+A consumer might commit early, silently skip events, or dump everything to a DLQ. Monitor business completions and reconciliation backlogs too.
 
-### 25.8. “Event replay có thể chạy như production bình thường”
+### 25.8. "Event replay can run just like normal production"
 
-Replay có thể gửi lại email, hoàn tiền, tạo vận đơn hoặc giữ hàng nếu handler không bảo vệ side effect. Cần replay mode, idempotency, phạm vi và kiểm soát kết quả.
+Replay can re-send emails, re-issue refunds, recreate shipments, or re-reserve stock unless handlers guard side effects. Enforce replay modes, idempotency, scoping, and outcome checks.
 
-### 25.9. “Consumer group nào cũng dùng chung một ID”
+### 25.9. "Every consumer group can share one ID"
 
-Các nhóm có nhiệm vụ độc lập cần vị trí đọc riêng. Nếu dùng cùng group ID, chúng có thể chia message thay vì mỗi nhóm nhận đủ event như dự tính.
+Independent responsibilities need independent read positions. Sharing a group ID splits messages across them instead of letting each group see the full stream.
 
-### 25.10. “Không cần nghĩ đến retention vì offset đã commit”
+### 25.10. "No need to think about retention once offsets are committed"
 
-Checkpoint chỉ là vị trí; nếu record bị retention xóa, consumer không thể đọc lại. Phải thiết kế archive/snapshot và ngưỡng cảnh báo theo yêu cầu khôi phục.
+Checkpoints are just positions; if records expire past retention, consumers cannot re-read them. Maintain archives/snapshots and alerts aligned with recovery needs.
 
-## 26. Bài tập: thiết kế consumer xử lý thanh toán
+## 26. Exercise: Designing a Payment Processing Consumer
 
-Giả sử Payment Consumer đọc **PaymentRequested** từ Kafka. Mỗi event có **eventId**, **paymentRequestId**, **orderId**, **amount**, **currency** và thời điểm tạo. Consumer gửi lệnh thu tiền tới một payment provider và cập nhật trạng thái giao dịch vào DB.
+Suppose Payment Consumer reads **`PaymentRequested`** from Kafka. Each event carries `eventId`, `paymentRequestId`, `orderId`, `amount`, `currency`, and creation timestamp. The consumer sends a charge call to a payment provider and updates transaction status in its DB.
 
-Yêu cầu:
+Requirements:
 
-1. **Chọn delivery semantics:** giải thích vì sao at-least-once có thể phù hợp và những side effect cần chống trùng.
-2. **Thiết kế định danh:** phân biệt Kafka offset, eventId, paymentRequestId và provider transaction ID. Khóa nào dùng dedup và khóa nào dùng đối soát?
-3. **Mô tả transaction:** điều gì phải lưu trước khi gửi lệnh bên ngoài; khi nào cập nhật trạng thái; khi nào commit offset?
-4. **Phân tích crash window:** xử lý khi provider đã thu tiền nhưng consumer crash trước khi ghi DB hoặc commit offset. Hãy tránh gọi thu tiền lần nữa nếu chưa tra cứu trạng thái.
-5. **Thiết kế retry:** phân biệt provider trả từ chối do thẻ không hợp lệ với timeout mạng hoặc 503. Giới hạn retry và điều kiện chuyển reconciliation.
-6. **Thiết kế checkpoint:** nếu offset 100 và 102 xong nhưng 101 đang chờ provider, commit được tới đâu?
-7. **Thiết kế rebalance:** consumer A đang giữ partition và gọi provider chậm; consumer B nhận lại partition. Làm sao chặn giao dịch trùng?
-8. **Thiết kế DLQ:** trường hợp nào chuyển DLQ, chứa metadata gì, ai xử lý và khi nào được replay?
-9. **Định nghĩa metric:** lag, tuổi PENDING, retry count, duplicate rate, số giao dịch cần đối soát và số tiền thu có chứng cứ.
-10. **Kiểm chứng:** mô tả một test thực hiện crash sau provider success để chứng minh hệ thống không thu tiền hai lần.
+1. **Choose delivery semantics:** explain why at-least-once fits and which side effects need deduplication.
+2. **Design identifiers:** distinguish Kafka offset, `eventId`, `paymentRequestId`, and provider transaction ID. Which key handles dedup and which handles reconciliation?
+3. **Describe transactions:** what must persist before calling externally; when status updates; when offsets commit?
+4. **Analyze crash windows:** handle crashes after provider charges successfully yet before DB commit or offset commit. Prevent calling charge again without checking status first.
+5. **Design retries:** distinguish invalid-card rejections from network timeouts or HTTP 503s. Define retry limits and transitions to reconciliation.
+6. **Design checkpoints:** if offsets 100 and 102 finish while 101 awaits the provider, how far can you commit?
+7. **Design rebalances:** consumer A holds a partition with slow provider calls; consumer B receives the partition. How do you block duplicate charges?
+8. **Design DLQ:** when messages move to DLQ, what metadata is saved, who triages them, and when can they replay?
+9. **Define metrics:** lag, `PENDING` age, retry counts, duplicate rate, items needing reconciliation, and verified captured totals.
+10. **Verify:** describe a test simulating a crash right after provider success to prove double charging never happens.
 
-Một phương án đạt yêu cầu phải trả lời được **thao tác nào đã xảy ra trong DB, thao tác nào đã xảy ra ở provider, và một lần redelivery sẽ tiếp tục từ trạng thái nào**. Chỉ mô tả “gặp lỗi thì NACK” là chưa đủ.
+A complete design must explain **what happened in the DB, what happened at the provider, and from which state a redelivery resumes**. Merely writing "NACK on error" is insufficient.
 
-## 27. Tóm tắt các nguyên tắc quan trọng
+## 27. Summary of Core Principles
 
-| Câu hỏi | Nguyên tắc |
+| Question | Principle |
 | --- | --- |
-| Khi nào ACK/commit? | Sau khi trạng thái nghiệp vụ hoặc handoff bền vững đã hoàn thành theo hợp đồng |
-| Tại sao có redelivery? | Consumer/broker không xác nhận được kết quả, lỗi, lease hết hạn hoặc checkpoint chưa tiến |
-| Nếu side effect đã xảy ra mà ACK chưa xong? | Cho phép replay, bảo vệ bằng idempotency và đối soát |
-| Offset nói lên điều gì? | Vị trí trong log/partition, không phải định danh nghiệp vụ |
-| Commit offset nào trong Kafka? | Offset tiếp theo sau chuỗi record đã xử lý an toàn liên tục |
-| Vì sao Kafka và RabbitMQ khác nhau? | Kafka dùng committed offset theo group/partition, RabbitMQ dùng ACK/NACK của delivery |
-| Visibility timeout có tác dụng gì? | Tạm ẩn message trong khi xử lý; hết hạn có thể giao lại |
-| Có nên retry mọi lỗi? | Không; phân loại transient/permanent/unknown và giới hạn retry |
-| DLQ giải quyết điều gì? | Cách ly công việc chưa thể xử lý, giữ bằng chứng và hỗ trợ replay có kiểm soát |
-| Exactly-once có bảo đảm với external API? | Không tự động; cần idempotency/transaction phù hợp và reconciliation |
-| Khi nào replay? | Khi có đủ lịch sử, mục tiêu rõ, handler chống side effect và kế hoạch đối soát |
-| Đo hiệu quả bằng gì? | Lag, retry, DLQ, checkpoint, duplicate, age và kết quả nghiệp vụ end-to-end |
+| When to ACK/commit? | After business state or durable handoff finishes per contract |
+| Why do redeliveries occur? | Unconfirmed consumer/broker outcome, errors, expired leases, or unadvanced checkpoints |
+| If side effects happened before ACK? | Allow replay, protected by idempotency and reconciliation |
+| What does an offset represent? | Position in a log/partition, not a business identifier |
+| Which offset to commit in Kafka? | The next offset following the contiguously completed sequence |
+| Why do Kafka and RabbitMQ differ? | Kafka commits group/partition offsets; RabbitMQ ACKs/NACKs per delivery |
+| What does visibility timeout do? | Temporarily hides in-flight messages; expiration allows redelivery |
+| Should all errors be retried? | No; classify transient/permanent/unknown and cap retries |
+| What does a DLQ solve? | Isolates unprocessable work, preserves evidence, enables controlled replay |
+| Is exactly-once guaranteed for external APIs? | Not automatically; requires idempotency, matching transactions, and reconciliation |
+| When to replay? | With sufficient history, clear scope, side-effect guards, and reconciliation |
+| What metrics measure health? | Lag, retries, DLQs, checkpoints, duplicates, age, and end-to-end business outcomes |
 
-**Thông điệp cốt lõi:** Trong giao tiếp bất đồng bộ, xác nhận và checkpoint là **cơ chế ghi nhận tiến độ xử lý**, còn retry/redelivery là **cơ chế phục hồi khi chưa chắc chắn**. Để hệ thống đáng tin, phải thiết kế chúng cùng giao dịch dữ liệu, tính idempotent, thứ tự, retention, đối soát và khả năng quan sát. Mục tiêu cuối không chỉ là “broker báo đã đọc” mà là **kết quả nghiệp vụ đúng, có bằng chứng và có thể khôi phục sau lỗi**.
+**Core message:** In asynchronous communication, acknowledgments and checkpoints are **progress-tracking mechanisms**, while retries/redeliveries are **recovery mechanisms under uncertainty**. To achieve reliability, design them alongside data transactions, idempotency, ordering, retention, reconciliation, and observability. The ultimate goal is not "the broker says read," but **correct, provable, and recoverable business outcomes**.

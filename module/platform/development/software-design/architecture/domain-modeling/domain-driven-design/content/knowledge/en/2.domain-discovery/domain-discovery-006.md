@@ -1,300 +1,300 @@
-# Nhận diện tác nhân, hành động, kết quả và thông tin cần thiết
+# Identifying Actors, Actions, Outcomes, and Required Information
 
-## Vì sao cần khám phá bốn yếu tố này?
+## Why Discover These Four Elements?
 
-Domain-Driven Design (DDD) bắt đầu từ việc hiểu cách nghiệp vụ thực sự vận hành. Đội phát triển cần biết ai đang cố gắng hoàn thành công việc gì, họ thực hiện những hành động nào, kết quả nào được xem là thành công và thông tin nào cần có để đưa ra quyết định. Nếu chỉ thu thập danh sách màn hình, API hoặc trường dữ liệu, nhóm có thể xây dựng phần mềm đúng với mô tả giao diện nhưng vẫn sai với cách tổ chức thực hiện công việc.
+Domain-Driven Design (DDD) starts from understanding how the business actually operates. The development team needs to know who is trying to get what work done, which actions they perform, which outcomes count as success, and what information is needed to make decisions. If the team only collects a list of screens, APIs, or data fields, it may build software that matches UI descriptions yet misses how the organization gets work done.
 
-Trong chương **Khám phá nghiệp vụ**, việc nhận diện tác nhân, hành động, kết quả và thông tin giúp biến những câu chuyện rời rạc thành một bức tranh có thể kiểm chứng. Bốn yếu tố này tạo nền tảng cho ngôn ngữ chung giữa chuyên gia nghiệp vụ và đội phát triển. Chúng cũng giúp nhóm nhận ra quy tắc, điểm bàn giao, ngoại lệ và ranh giới trách nhiệm trước khi đi sâu vào thiết kế mô hình miền.
+In the **Domain Discovery** chapter, identifying actors, actions, outcomes, and information turns fragmented stories into a verifiable picture. These four elements form the foundation for Ubiquitous Language between domain experts and developers. They also help the team spot rules, handoffs, exceptions, and responsibility boundaries before diving deep into domain model design.
 
-Hãy xem đây là một cách đặt câu hỏi có hệ thống khi tìm hiểu một quy trình. Không phải mọi quy trình đều có đúng một tác nhân, một hành động hay một kết quả. Một tình huống thực tế thường có nhiều vai trò cùng tham gia, nhiều bước xử lý và nhiều nhánh kết quả.
+Treat this as a systematic way of questioning when exploring a process. Not every process has exactly one actor, one action, or one outcome. A real-world scenario usually involves multiple participating roles, multiple processing steps, and multiple outcome branches.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tác nhân, hành động, kết quả và thông tin trong một tình huống nghiệp vụ.
-- Mô tả một luồng công việc bằng ngôn ngữ của chuyên gia nghiệp vụ.
-- Tìm ra quy tắc và ngoại lệ chi phối hành động.
-- Ghi nhận kết quả nghiệp vụ đủ rõ để các bên cùng xác nhận.
-- Dùng kết quả khám phá làm đầu vào cho các hoạt động mô hình hóa DDD tiếp theo.
+- Distinguish actors, actions, outcomes, and information within a business scenario.
+- Describe a workflow using the language of domain experts.
+- Uncover rules and exceptions governing actions.
+- Document business outcomes clearly enough for all parties to confirm.
+- Use discovery outputs as inputs for subsequent DDD modeling activities.
 
-## Bốn yếu tố cần nhận diện
+## Four Elements to Identify
 
-### 1. Tác nhân: Ai tham gia hoặc khởi xướng công việc?
+### 1. Actor: Who Participates in or Initiates the Work?
 
-Tác nhân là một vai trò có mục tiêu hoặc trách nhiệm trong tình huống nghiệp vụ. Tác nhân có thể là:
+An actor is a role with a goal or responsibility in a business scenario. An actor can be:
 
-- **Con người:** khách hàng, nhân viên bán hàng, nhân viên kho, kế toán, quản lý.
-- **Tổ chức hoặc đối tác:** ngân hàng, đơn vị vận chuyển, nhà cung cấp, cơ quan quản lý.
-- **Hệ thống bên ngoài:** cổng thanh toán, dịch vụ xác minh danh tính hoặc nền tảng của đối tác.
-- **Một tiến trình được kích hoạt theo thời gian hoặc sự kiện:** ví dụ công việc đối soát chạy vào cuối ngày. Trong trường hợp này, cần ghi rõ tác nhân khởi phát là lịch chạy, sự kiện bên ngoài hay một vai trò chịu trách nhiệm vận hành.
+- **Humans:** customer, sales staff, warehouse staff, accountant, manager.
+- **Organizations or partners:** bank, carrier, supplier, regulator.
+- **External systems:** payment gateway, identity verification service, or partner platform.
+- **A time- or event-triggered process:** e.g., an end-of-day reconciliation job. In this case, clearly note whether the initiating actor is a schedule, an external event, or an operations role accountable for it.
 
-Nên mô tả tác nhân bằng **vai trò**, không chỉ bằng tên một cá nhân, tài khoản đăng nhập hoặc màn hình. Một người có thể đảm nhiệm nhiều vai trò; nhiều người cũng có thể cùng đảm nhiệm một vai trò. Vai trò mới là điều quan trọng đối với mô hình nghiệp vụ.
+Describe actors by **role**, not merely by an individual's name, login account, or screen. One person can hold multiple roles; multiple people can also share one role. Roles are what matter to the business model.
 
-Khi phân tích, hãy phân biệt các trách nhiệm sau:
+During analysis, distinguish these responsibilities:
 
-- Người hoặc tổ chức khởi xướng yêu cầu.
-- Người trực tiếp thực hiện một bước.
-- Người có quyền quyết định hoặc phê duyệt.
-- Người nhận kết quả hoặc chịu ảnh hưởng từ kết quả.
-- Hệ thống hay đối tác cung cấp thông tin hoặc thực hiện một phần công việc.
+- The person or organization initiating the request.
+- The person directly performing a step.
+- The person authorized to decide or approve.
+- The person receiving or impacted by the outcome.
+- A system or partner supplying information or executing part of the work.
 
-Các trách nhiệm này có thể thuộc về cùng một tác nhân, nhưng không nên mặc định như vậy. Ví dụ, khách hàng gửi yêu cầu hoàn tiền, nhân viên chăm sóc khách hàng kiểm tra điều kiện, quản lý phê duyệt trường hợp ngoại lệ và bộ phận kế toán thực hiện hoàn tiền.
+These responsibilities may belong to the same actor, yet do not assume so by default. For example, a customer submits a refund request, customer care checks eligibility, a manager approves exception cases, and accounting executes the refund.
 
-**Câu hỏi khám phá:** Ai muốn công việc này được thực hiện? Ai bắt đầu? Ai có quyền quyết định? Ai thực hiện? Ai nhận kết quả? Có đối tác hoặc hệ thống bên ngoài nào tham gia không?
+**Discovery questions:** Who wants this work done? Who initiates it? Who has decision authority? Who performs it? Who receives the outcome? Are any external partners or systems involved?
 
-### 2. Hành động: Tác nhân đang làm gì và muốn đạt điều gì?
+### 2. Action: What Is the Actor Doing and Trying to Achieve?
 
-Hành động mô tả việc tác nhân thực hiện để đạt một mục tiêu nghiệp vụ. Hãy diễn đạt bằng động từ gắn với đối tượng cụ thể, chẳng hạn:
+An action describes what an actor does to achieve a business goal. Express it as a verb tied to a concrete object, such as:
 
-- Gửi yêu cầu đặt hàng.
-- Xác nhận thông tin giao hàng.
-- Phê duyệt khoản hoàn tiền.
-- Giữ chỗ một phòng.
-- Đối soát khoản thanh toán.
+- Submit an order request.
+- Confirm delivery details.
+- Approve a refund.
+- Reserve a room.
+- Reconcile a payment.
 
-Một hành động thường có các thành phần cần làm rõ:
+An action typically has components needing clarification:
 
-1. **Ý định:** tác nhân muốn đạt được điều gì?
-2. **Điểm khởi phát:** điều gì khiến hành động bắt đầu?
-3. **Điều kiện trước:** điều gì phải đúng trước khi hành động được chấp nhận?
-4. **Thông tin sử dụng:** tác nhân cần biết hoặc cung cấp điều gì?
-5. **Quy tắc quyết định:** tiêu chí nào quyết định hành động được chấp nhận, từ chối hoặc chuyển sang xử lý khác?
-6. **Kết quả:** sau hành động, trạng thái nghiệp vụ nào thay đổi?
+1. **Intent:** what does the actor want to achieve?
+2. **Trigger:** what causes the action to start?
+3. **Preconditions:** what must be true before the action is accepted?
+4. **Information used:** what does the actor need to know or supply?
+5. **Decision rules:** what criteria determine whether the action is accepted, rejected, or routed elsewhere?
+6. **Outcome:** after the action, which business state changes?
 
-Không nên mô tả hành động chỉ bằng thao tác giao diện như “nhấn nút Lưu” hoặc chi tiết kỹ thuật như “gọi API POST”. Những mô tả đó có thể hữu ích khi thiết kế giao diện hoặc hệ thống, nhưng chưa nói được mục đích nghiệp vụ. Hãy hỏi người dùng đang cố gắng hoàn thành việc gì khi họ nhấn nút đó.
+Avoid describing actions solely as UI gestures like "click Save button" or technical details like "call POST API." Those descriptions may help when designing UI or systems, yet fail to state business intent. Ask what the user is trying to accomplish when pressing that button.
 
-Trong DDD, có thể xem một yêu cầu thể hiện ý định thay đổi trạng thái miền là một **command**. Ví dụ, “Gửi đơn hàng” là yêu cầu thực hiện một hành động. Command có thể được chấp nhận hoặc từ chối tùy theo quy tắc nghiệp vụ. Không phải mọi hành động quan sát được đều cần trở thành command trong mô hình phần mềm; đây là cách diễn đạt giúp nhóm làm rõ ý định và quyết định nghiệp vụ.
+In DDD, a request expressing intent to change domain state can be viewed as a **command**. For example, "Submit Order" is a request to execute an action. A command may be accepted or rejected depending on business rules. Not every observed action must become a command in the software model; this phrasing helps the team clarify business intent and decisions.
 
-**Câu hỏi khám phá:** Tác nhân đang làm gì? Vì sao họ làm việc đó? Điều gì kích hoạt hành động? Có điều kiện nào phải thỏa mãn? Trường hợp nào hành động bị từ chối hoặc cần người khác can thiệp?
+**Discovery questions:** What is the actor doing? Why are they doing it? What triggers the action? Which conditions must be satisfied? Under what cases is the action rejected or requires another person's intervention?
 
-### 3. Kết quả: Điều gì thay đổi sau hành động?
+### 3. Outcome: What Changes After the Action?
 
-Kết quả là điều có ý nghĩa đối với nghiệp vụ sau khi một hành động hoặc một chuỗi hành động diễn ra. Kết quả cần đủ cụ thể để các bên có thể xác nhận rằng công việc đã hoàn tất, thất bại hoặc chuyển sang một trạng thái khác.
+An outcome is what matters to the business after an action or sequence of actions takes place. Outcomes must be concrete enough for parties to confirm whether work completed, failed, or transitioned to another state.
 
-Kết quả có thể là:
+An outcome can be:
 
-- Một yêu cầu được tiếp nhận, chấp thuận hoặc từ chối.
-- Một đơn hàng chuyển từ trạng thái chờ xác nhận sang đã xác nhận.
-- Một khoản thanh toán được ủy quyền hoặc bị từ chối.
-- Một lịch hẹn được đặt, thay đổi hoặc hủy.
-- Một lô hàng được đóng gói và bàn giao cho đơn vị vận chuyển.
-- Một ngoại lệ được chuyển đến người có thẩm quyền xử lý.
+- A request accepted, approved, or rejected.
+- An order transitioning from awaiting confirmation to confirmed.
+- A payment authorized or declined.
+- An appointment booked, rescheduled, or canceled.
+- A shipment packed and handed over to the carrier.
+- An exception escalated to an authorized handler.
 
-Hãy phân biệt **kết quả nghiệp vụ** với phản hồi kỹ thuật. Thông báo “HTTP 200”, một dòng dữ liệu được ghi vào cơ sở dữ liệu hoặc thông báo “Đã lưu” trên giao diện chưa chắc đã chứng minh mục tiêu nghiệp vụ hoàn thành. Cần hỏi điều gì đã thay đổi trong thực tế và ai công nhận thay đổi đó.
+Distinguish **business outcome** from technical response. An "HTTP 200" status, a database row written, or a "Saved" UI toast does not necessarily prove the business goal succeeded. Ask what changed in reality and who recognizes that change.
 
-Trong DDD, một kết quả đã xảy ra và có ý nghĩa đối với miền thường có thể được diễn đạt thành **domain event**. Tên sự kiện nên mô tả điều đã xảy ra, thường dùng dạng quá khứ: “Đơn hàng đã được xác nhận”, “Thanh toán đã được chấp thuận”, “Lô hàng đã được bàn giao”.
+In DDD, an outcome that has occurred and matters to the domain can often be expressed as a **domain event**. Event names should describe what happened, typically in the past tense: "Order Confirmed," "Payment Approved," "Shipment Handed Over."
 
-Phân biệt command và domain event:
+Distinguishing command and domain event:
 
-| Góc nhìn | Command | Domain event |
+| Perspective | Command | Domain Event |
 |---|---|---|
-| Ý nghĩa | Yêu cầu thực hiện điều gì đó | Ghi nhận điều đã xảy ra |
-| Cách diễn đạt | Động từ ở dạng yêu cầu | Sự kiện ở dạng đã xảy ra |
-| Ví dụ | Gửi đơn hàng | Đơn hàng đã được gửi |
-| Khả năng | Có thể bị từ chối | Mô tả một sự việc đã xảy ra |
+| Meaning | Request to perform something | Record of what has happened |
+| Phrasing | Imperative verb phrase | Past-tense event statement |
+| Example | Submit order | Order submitted |
+| Possibility | Can be rejected | Describes a fact that occurred |
 
-Không phải mọi kết quả đều cần phát ra domain event trong thiết kế cuối cùng. Hãy dùng khái niệm này để nhận diện những thay đổi quan trọng đối với nghiệp vụ, sau đó mới quyết định sự kiện nào cần được mô hình hóa hoặc truyền sang ngữ cảnh khác.
+Not every outcome needs to emit a domain event in the final design. Use this concept to spot meaningful business changes, then decide which events need modeling or publishing to other contexts.
 
-**Câu hỏi khám phá:** Làm sao biết công việc đã hoàn tất? Trạng thái nào thay đổi? Ai xác nhận kết quả? Kết quả có tạo ra nghĩa vụ hoặc công việc tiếp theo không? Nếu thất bại thì trạng thái và cách xử lý là gì?
+**Discovery questions:** How do we know the work is done? Which state changed? Who confirms the outcome? Does the outcome create follow-up obligations or work? If it fails, what is the state and handling?
 
-### 4. Thông tin cần thiết: Cần biết gì để hành động và ra quyết định?
+### 4. Required Information: What Must Be Known to Act and Decide?
 
-Thông tin cần thiết là dữ liệu hoặc tri thức mà tác nhân sử dụng để thực hiện hành động, kiểm tra điều kiện và đánh giá kết quả. Hãy tìm hiểu ý nghĩa nghiệp vụ của thông tin trước khi nghĩ đến kiểu dữ liệu hoặc cách lưu trữ.
+Required information is the data or knowledge an actor uses to perform an action, check conditions, and evaluate outcomes. Understand the business meaning of information before thinking about data types or storage.
 
-Có thể phân loại thông tin theo mục đích:
+Information can be categorized by purpose:
 
-- **Thông tin đầu vào:** do khách hàng, nhân viên hoặc đối tác cung cấp, ví dụ số lượng sản phẩm, địa chỉ nhận hàng, lý do yêu cầu hoàn tiền.
-- **Thông tin tham chiếu:** được tra cứu để ra quyết định, ví dụ bảng giá, chính sách đổi trả, hạn mức tín dụng, danh sách khu vực giao hàng.
-- **Thông tin trạng thái:** cho biết tình hình hiện tại, ví dụ số lượng tồn có thể bán, trạng thái thanh toán hoặc trạng thái phê duyệt.
-- **Thông tin phát sinh:** được tính toán hoặc tạo ra trong quá trình xử lý, ví dụ tổng tiền, mức chiết khấu, mã xác nhận.
-- **Thông tin kết quả:** được trả lại cho tác nhân hoặc dùng để kích hoạt bước tiếp theo, ví dụ mã đơn hàng, thời hạn giao dự kiến hoặc lý do từ chối.
+- **Input information:** provided by customers, staff, or partners, e.g., item quantity, delivery address, refund reason.
+- **Reference information:** looked up to make decisions, e.g., price lists, return policy, credit limits, delivery zones.
+- **State information:** shows current status, e.g., sellable stock count, payment status, or approval status.
+- **Derived information:** calculated or produced during processing, e.g., total amount, discount amount, confirmation code.
+- **Result information:** returned to the actor or used to trigger the next step, e.g., order ID, estimated delivery window, or rejection reason.
 
-Với mỗi thông tin, hãy hỏi thêm:
+For each piece of information, ask further:
 
-- Ai cung cấp hoặc chịu trách nhiệm về độ chính xác?
-- Thông tin được lấy từ đâu và có đáng tin cậy không?
-- Có bắt buộc trong mọi trường hợp không, hay chỉ bắt buộc khi có điều kiện?
-- Giá trị có thể thay đổi theo thời gian không? Tại thời điểm ra quyết định cần dùng giá trị hiện tại hay giá trị tại thời điểm giao dịch?
-- Nếu thiếu, sai hoặc mâu thuẫn thì nghiệp vụ xử lý thế nào?
+- Who supplies it or is accountable for its accuracy?
+- Where does it come from and is it reliable?
+- Is it mandatory in all cases, or only conditionally?
+- Can its value change over time? At decision time, do we need the current value or the value at transaction time?
+- If missing, wrong, or conflicting, how does the business handle it?
 
-Đặc biệt, đừng mặc định mọi trường trên biểu mẫu đều là thông tin nghiệp vụ bắt buộc. Một trường có thể chỉ phục vụ giao diện, báo cáo hoặc tích hợp. Ngược lại, có những thông tin quan trọng trong quyết định nghiệp vụ nhưng không xuất hiện trực tiếp trên biểu mẫu, chẳng hạn chính sách có hiệu lực tại thời điểm giao dịch.
+Specifically, do not assume every field on a form is mandatory business information. A field may serve only UI, reporting, or integration. Conversely, some information vital to business decisions does not appear directly on forms, such as the policy effective at transaction time.
 
-**Câu hỏi khám phá:** Tác nhân cần biết gì trước khi hành động? Thông tin nào ảnh hưởng đến quyết định? Nguồn của thông tin là ai? Khi thông tin thay đổi thì kết quả có thay đổi không?
+**Discovery questions:** What does the actor need to know before acting? Which info influences the decision? Who owns the source of info? When info changes, does the outcome change?
 
-## Khám phá một quy trình theo trình tự
+## Discovering a Workflow Step by Step
 
-Bốn yếu tố có liên hệ với nhau. Tác nhân có mục tiêu, thực hiện hành động, sử dụng thông tin và tạo ra kết quả. Quy tắc nghiệp vụ quyết định hành động nào được phép và kết quả nào có thể xảy ra. Khi tìm hiểu, hãy đi theo một tình huống cụ thể từ lúc bắt đầu đến khi kết thúc thay vì hỏi chung chung về toàn bộ hệ thống.
+The four elements are interconnected. An actor has a goal, performs an action, uses information, and produces an outcome. Business rules decide which actions are allowed and which outcomes can occur. When investigating, follow a concrete scenario from start to finish rather than asking broadly about the whole system.
 
-### Bước 1: Chốt phạm vi và tình huống
+### Step 1: Lock In Scope and Scenario
 
-Chọn một tình huống có điểm bắt đầu và kết thúc tương đối rõ, ví dụ “khách hàng đặt một đơn hàng có giao tận nơi”. Nêu mục tiêu nghiệp vụ và những gì nằm ngoài phạm vi. Nếu cuộc trao đổi chuyển sang đổi trả, quản lý kho hoặc kế toán, hãy ghi nhận mối liên hệ nhưng tách thành tình huống riêng khi cần phân tích sâu.
+Pick a scenario with a relatively clear start and end, e.g., "a customer places an order with home delivery." State the business goal and what is out of scope. If the conversation drifts into returns, warehouse management, or accounting, note the link but split it into a separate scenario for deep analysis.
 
-### Bước 2: Xác định tác nhân và mục tiêu
+### Step 2: Identify Actors and Goals
 
-Liệt kê các vai trò tham gia. Với mỗi vai trò, ghi rõ mục tiêu, trách nhiệm và quyền quyết định. Kiểm tra xem một vai trò có đang bị gộp với một vai trò khác chỉ vì cùng một người thực hiện hay không.
+List participating roles. For each role, note goal, responsibilities, and decision authority. Check whether one role is being conflated with another simply because the same person performs both.
 
-### Bước 3: Kể lại từng hành động
+### Step 3: Narrate Each Action
 
-Yêu cầu chuyên gia nghiệp vụ kể một trường hợp thực tế gần đây. Ghi từng hành động theo cấu trúc “vai trò + động từ + đối tượng”. Hỏi điều gì kích hoạt bước tiếp theo, ai tiếp nhận và có quyết định nào được đưa ra.
+Ask domain experts to tell a recent real case. Record each action in the structure "role + verb + object." Ask what triggers the next step, who receives it, and what decisions are made.
 
-### Bước 4: Ghi nhận thông tin và quy tắc
+### Step 4: Record Information and Rules
 
-Ở từng hành động, ghi thông tin được cung cấp, thông tin được tra cứu và thông tin được tính toán. Hỏi vì sao thông tin đó cần thiết. Nếu một giá trị quyết định kết quả, hãy tìm quy tắc liên quan và xác định ai có quyền thay đổi quy tắc.
+At each action, log supplied info, lookup info, and calculated info. Ask why that info is needed. If a value decides the outcome, find the associated rule and identify who can change the rule.
 
-### Bước 5: Xác định kết quả và trạng thái
+### Step 5: Identify Outcomes and States
 
-Mô tả điều xảy ra sau mỗi hành động. Dùng từ ngữ nghiệp vụ có thể kiểm chứng, ví dụ “đơn hàng được xác nhận” thay cho “hệ thống xử lý thành công”. Ghi nhận kết quả thất bại, bị từ chối, chờ xử lý hoặc cần phê duyệt.
+Describe what happens after each action. Use verifiable business language, e.g., "order confirmed" instead of "system processed successfully." Record failed, rejected, pending, or approval-required outcomes.
 
-### Bước 6: Tìm ngoại lệ và kiểm chứng
+### Step 6: Find Exceptions and Verify
 
-Đừng chỉ hỏi quy trình chuẩn. Hãy hỏi điều gì xảy ra khi thiếu thông tin, thanh toán thất bại, hàng không đủ, đối tác không phản hồi hoặc người phê duyệt vắng mặt. Sau đó đọc lại luồng đã ghi với chuyên gia nghiệp vụ, dùng ví dụ thật và trường hợp phản ví dụ để xác nhận.
+Do not ask only about the standard process. Ask what happens when info is missing, payment fails, stock is short, a partner stops responding, or an approver is absent. Then walk back through the recorded flow with domain experts, using real examples and counter-examples to confirm.
 
-## Ví dụ: Khách hàng đặt hàng trực tuyến
+## Example: Customer Placing an Online Order
 
-Giả sử nhóm đang tìm hiểu quy trình đặt hàng tại một cửa hàng trực tuyến. Đây là ví dụ minh họa; chính sách cụ thể phải được xác nhận với doanh nghiệp thực tế.
+Suppose the team is exploring the ordering workflow at an online store. This is an illustrative example; specific policies must be confirmed with the actual enterprise.
 
-### Nhận diện tác nhân, hành động, thông tin và kết quả
+### Identifying Actors, Actions, Information, and Outcomes
 
-| Tác nhân / vai trò | Hành động | Thông tin cần thiết | Kết quả nghiệp vụ |
+| Actor / Role | Action | Required Information | Business Outcome |
 |---|---|---|---|
-| Khách hàng | Gửi yêu cầu đặt hàng | Sản phẩm, số lượng, thông tin người nhận, địa chỉ giao hàng, phương thức thanh toán, mã ưu đãi nếu có | Yêu cầu đặt hàng được tiếp nhận và có mã tham chiếu |
-| Nhân viên xử lý đơn hàng hoặc năng lực xử lý đơn | Kiểm tra và quyết định tiếp nhận đơn | Chi tiết đơn, giá áp dụng, tình trạng có thể đáp ứng, chính sách bán hàng | Đơn được chấp nhận, từ chối hoặc chuyển sang xử lý ngoại lệ |
-| Cổng thanh toán | Thực hiện yêu cầu thanh toán hoặc ủy quyền | Số tiền, thông tin giao dịch, mã tham chiếu và dữ liệu xác thực được phép sử dụng | Thanh toán được chấp thuận hoặc bị từ chối |
-| Nhân viên kho | Chuẩn bị và bàn giao hàng | Đơn đã được xác nhận, sản phẩm cần lấy, vị trí lưu kho, yêu cầu đóng gói | Hàng được chuẩn bị và bàn giao cho đơn vị vận chuyển |
-| Đơn vị vận chuyển | Tiếp nhận và vận chuyển kiện hàng | Địa chỉ, thông tin người nhận, mã kiện hàng, yêu cầu giao hàng | Kiện hàng được tiếp nhận, đang vận chuyển, giao thành công hoặc giao không thành công |
+| Customer | Submit order request | Products, quantities, recipient info, delivery address, payment method, promo code if any | Order request received with reference ID |
+| Order processor or order handling capability | Check and decide order acceptance | Order details, applicable prices, fulfillment availability, sales policy | Order accepted, rejected, or routed to exception handling |
+| Payment gateway | Execute payment or authorization request | Amount, transaction details, reference ID, permitted authentication data | Payment approved or declined |
+| Warehouse staff | Prepare and hand over goods | Confirmed order, items to pick, storage locations, packing requirements | Goods prepared and handed over to carrier |
+| Carrier | Receive and deliver parcel | Address, recipient details, parcel ID, delivery requirements | Parcel picked up, in transit, delivered successfully, or delivery failed |
 
-Trong một doanh nghiệp, một số bước có thể được tự động hóa hoặc do vai trò khác đảm nhiệm. Bảng này mô tả trách nhiệm nghiệp vụ cần khám phá, không khẳng định tổ chức nào cũng có cùng cơ cấu nhân sự.
+In an enterprise, some steps may be automated or handled by other roles. This table describes business responsibilities to discover, not an assertion that every organization shares the same staffing structure.
 
-### Làm rõ các quyết định nghiệp vụ
+### Clarifying Business Decisions
 
-Khi khách hàng gửi đơn, nhóm cần hỏi:
+When the customer submits an order, the team needs to ask:
 
-- Giá nào được áp dụng: giá tại thời điểm khách hàng thêm sản phẩm vào giỏ hay giá tại thời điểm gửi đơn?
-- Mã ưu đãi có được dùng cùng chương trình khuyến mãi khác không?
-- Nếu số lượng có thể bán không đủ, đơn bị từ chối, chờ bổ sung hay được tách thành nhiều lần giao?
-- Địa chỉ ngoài khu vực phục vụ được xử lý thế nào?
-- Khi nào đơn được xem là đã xác nhận: sau khi kiểm tra thông tin, sau khi giữ hàng hay sau khi thanh toán được chấp thuận?
-- Nếu cổng thanh toán không phản hồi, nhóm có thể thử lại không và làm sao tránh ghi nhận thanh toán hai lần?
+- Which price applies: price when the customer added items to cart or price when submitting the order?
+- Can promo codes be combined with other promotions?
+- If sellable quantity is insufficient, is the order rejected, backordered, or split into multiple deliveries?
+- How are addresses outside the service area handled?
+- When is an order considered confirmed: after data validation, after stock reservation, or after payment approval?
+- If the payment gateway does not respond, can we retry and how do we prevent double-charging/recording payment twice?
 
-Các câu hỏi này làm lộ ra quy tắc và chính sách đang chi phối hành động. Câu trả lời cần đến từ người hiểu và có thẩm quyền về nghiệp vụ; đội phát triển không nên tự đặt ra chính sách dựa trên suy đoán.
+These questions expose governing rules and policies. Answers must come from someone knowledgeable and authorized in the business; developers should not invent policies by guessing.
 
-### Biểu diễn luồng bằng command và domain event
+### Expressing the Flow Using Commands and Domain Events
 
-Một phần luồng có thể được ghi nhận bằng các cặp ý định và kết quả sau:
+Part of the flow can be recorded with these intent-and-outcome pairs:
 
-| Ý định / command | Kết quả / domain event có thể có |
+| Intent / Command | Possible Outcome / Domain Event |
 |---|---|
-| Gửi đơn hàng | Đơn hàng đã được gửi |
-| Xác nhận đơn hàng | Đơn hàng đã được xác nhận |
-| Yêu cầu ủy quyền thanh toán | Thanh toán đã được chấp thuận hoặc Thanh toán đã bị từ chối |
-| Bàn giao kiện hàng | Kiện hàng đã được bàn giao cho đơn vị vận chuyển |
+| Submit order | Order submitted |
+| Confirm order | Order confirmed |
+| Request payment authorization | Payment approved or Payment declined |
+| Hand over parcel | Parcel handed over to carrier |
 
-Các tên trên là cách diễn đạt để trao đổi và khám phá. Khi mô hình hóa, nhóm cần thống nhất ý nghĩa, điều kiện phát sinh và nơi chịu trách nhiệm về từng sự kiện. Ví dụ, “Đơn hàng đã được gửi” không đồng nghĩa với “Đơn hàng đã được xác nhận”; hai sự kiện này biểu thị hai mốc nghiệp vụ khác nhau.
+These names are phrasings for discussion and discovery. When modeling, the team must agree on the meaning, trigger conditions, and ownership of each event. For instance, "Order submitted" is not synonymous with "Order confirmed"; these two events represent two distinct business milestones.
 
-## Mẫu ghi nhận kết quả khám phá
+## Discovery Capture Template
 
-Có thể dùng bảng sau trong buổi phỏng vấn, workshop hoặc khi đọc lại quy trình với chuyên gia nghiệp vụ:
+You can use the following table in interviews, workshops, or when reviewing workflows with domain experts:
 
-| Bước | Tác nhân / vai trò | Mục tiêu và hành động | Thông tin sử dụng | Quy tắc / quyết định | Kết quả và bước tiếp theo |
+| Step | Actor / Role | Goal and Action | Information Used | Rule / Decision | Outcome and Next Step |
 |---|---|---|---|---|---|
-| 1 | Ai khởi xướng? | Muốn hoàn thành việc gì? | Cần cung cấp gì? | Điều kiện ban đầu? | Điều gì được ghi nhận? |
-| 2 | Ai tiếp nhận? | Kiểm tra hoặc xử lý gì? | Tra cứu nguồn nào? | Tiêu chí chấp nhận? | Chấp nhận, từ chối hay chờ? |
-| 3 | Ai quyết định? | Phê duyệt hoặc xử lý ngoại lệ? | Bằng chứng nào cần có? | Ai có thẩm quyền? | Quyết định nào được đưa ra? |
-| 4 | Ai nhận kết quả? | Thực hiện bước tiếp theo? | Cần thông tin bàn giao nào? | Điều kiện hoàn tất? | Trạng thái cuối là gì? |
+| 1 | Who initiates? | What do they want to accomplish? | What must be supplied? | Initial conditions? | What is recorded? |
+| 2 | Who receives? | What is checked or handled? | Which source is looked up? | Acceptance criteria? | Accept, reject, or wait? |
+| 3 | Who decides? | Approve or handle exception? | What evidence is required? | Who has authority? | What decision is made? |
+| 4 | Who receives outcome? | Perform next step? | What handoff info is needed? | Completion condition? | What is the final state? |
 
-Khi tình huống có nhiều nhánh, hãy tạo thêm dòng cho từng nhánh thay vì ép mọi trường hợp vào một luồng duy nhất. Có thể ghi chú riêng các trường hợp chưa rõ để xác minh ở buổi trao đổi tiếp theo.
+When a scenario branches, add rows for each branch rather than forcing all cases into one linear flow. You can note unclear cases separately to verify in the next discussion.
 
-Một bản ghi ngắn cho mỗi hành động có thể theo mẫu:
+A short record per action can follow this template:
 
 ~~~text
-Tình huống:
-Tác nhân khởi xướng:
-Tác nhân thực hiện / quyết định:
-Mục tiêu:
-Hành động:
-Điều kiện trước:
-Thông tin đầu vào và nguồn:
-Thông tin tham chiếu:
-Quy tắc nghiệp vụ:
-Kết quả thành công:
-Kết quả thay thế / ngoại lệ:
-Người nhận kết quả:
-Thuật ngữ cần thống nhất:
-Điểm cần xác minh:
+Scenario:
+Initiating actor:
+Executing / deciding actor:
+Goal:
+Action:
+Preconditions:
+Input information and source:
+Reference information:
+Business rules:
+Success outcome:
+Alternative / exception outcomes:
+Outcome recipient:
+Terms to standardize:
+Points to verify:
 ~~~
 
-## Kỹ thuật đặt câu hỏi trong buổi khám phá
+## Questioning Techniques in Discovery Sessions
 
-Thay vì hỏi “Hệ thống cần những trường dữ liệu nào?”, hãy yêu cầu chuyên gia kể lại một trường hợp cụ thể và đặt câu hỏi theo từng bước:
+Instead of asking "Which data fields does the system need?", ask experts to walk through a concrete case and ask step by step:
 
-**Về tác nhân**
+**About actors**
 
-- Ai thường bắt đầu công việc này? Có trường hợp nào người khác bắt đầu thay không?
-- Ai có quyền phê duyệt, từ chối hoặc sửa quyết định?
-- Có đối tác hoặc bộ phận nào tham gia nhưng thường bị bỏ sót không?
+- Who typically starts this work? Are there cases where someone else starts on their behalf?
+- Who has authority to approve, reject, or modify decisions?
+- Are there partners or departments involved that are often overlooked?
 
-**Về hành động**
+**About actions**
 
-- Hành động này nhằm giải quyết nhu cầu nào?
-- Điều gì khiến anh/chị thực hiện nó vào thời điểm đó?
-- Có thể bỏ qua bước này không? Nếu có thì trong điều kiện nào?
-- Điều gì khiến hành động phải dừng hoặc chuyển cho người khác?
+- What need does this action address?
+- What causes you to perform it at that moment?
+- Can this step be skipped? If so, under what conditions?
+- What causes the action to stop or transfer to someone else?
 
-**Về thông tin**
+**About information**
 
-- Anh/chị cần biết điều gì để quyết định?
-- Thông tin đến từ đâu và ai chịu trách nhiệm?
-- Nếu thông tin chưa có hoặc không nhất quán thì sao?
-- Có thông tin nào cần giữ nguyên theo thời điểm giao dịch không?
+- What do you need to know to decide?
+- Where does the information come from and who is accountable for it?
+- What if the information is unavailable or inconsistent?
+- Is there information that must remain fixed as of transaction time?
 
-**Về kết quả**
+**About outcomes**
 
-- Điều gì chứng minh công việc đã hoàn thành?
-- Ai cần được thông báo hoặc tiếp tục xử lý?
-- Có những kết quả khác nhau nào ngoài thành công?
-- Khi cần sửa hoặc hủy kết quả đã tạo thì quy trình diễn ra thế nào?
+- What proves the work is finished?
+- Who needs to be notified or continue processing?
+- What different outcomes exist besides success?
+- When a created outcome must be amended or canceled, how does the workflow run?
 
-Hãy dùng ví dụ và phản ví dụ để kiểm tra định nghĩa. Nếu chuyên gia nói “đơn đã hoàn tất”, hãy hỏi một đơn đã thanh toán nhưng chưa giao có được xem là hoàn tất không. Nếu hai bên hiểu khác nhau, đó là tín hiệu cần làm rõ thuật ngữ hoặc tách các trạng thái nghiệp vụ.
+Use examples and counter-examples to test definitions. If the expert says "completed order," ask whether a paid but undelivered order counts as completed. If the two sides interpret it differently, that signals a need to clarify terms or separate business states.
 
-## Từ kết quả khám phá đến mô hình DDD
+## From Discovery Results to DDD Models
 
-Việc nhận diện tác nhân, hành động, kết quả và thông tin chưa phải là thiết kế lớp hay cơ sở dữ liệu. Đây là đầu vào để nhóm hiểu miền nghiệp vụ và quyết định mô hình hóa ở bước phù hợp.
+Identifying actors, actions, outcomes, and information is not yet designing classes or databases. It is input for the team to understand the business domain and model at the appropriate step.
 
-- **Ngôn ngữ chung (Ubiquitous Language):** các vai trò, hành động, trạng thái, quy tắc và sự kiện được ghi bằng thuật ngữ mà chuyên gia nghiệp vụ sử dụng. Mỗi thuật ngữ cần có định nghĩa đủ rõ và ví dụ đi kèm.
-- **Subdomain:** các nhóm năng lực nghiệp vụ có thể được nhận ra khi nhóm gom những hành động và quy tắc cùng phục vụ một mục tiêu kinh doanh. Việc khám phá giúp nhóm nhìn thấy đâu là năng lực cốt lõi, hỗ trợ hoặc phổ thông.
-- **Bounded Context:** khi một thuật ngữ hoặc quy tắc có ý nghĩa khác nhau giữa các nhóm nghiệp vụ, đó có thể là dấu hiệu của những ranh giới mô hình khác nhau. Không nên ép mọi bộ phận dùng một mô hình duy nhất chỉ vì họ cùng nhắc đến một từ.
-- **Context Map:** sau khi nhận diện các ngữ cảnh, nhóm có thể làm rõ quan hệ phụ thuộc, trao đổi dữ liệu và cách các ngữ cảnh phối hợp.
-- **Entity, Value Object và Aggregate:** thông tin về danh tính, quy tắc, tính bất biến và vòng đời giúp tìm ra các khái niệm miền có thể cần mô hình hóa. Không nên biến mọi danh từ trong cuộc phỏng vấn thành entity hoặc mọi nhóm trường thành aggregate.
-- **Repository và Domain Event:** khi đã hiểu ranh giới và trách nhiệm của mô hình, nhóm mới xác định cách truy xuất đối tượng miền và những sự kiện cần được công bố cho phần khác của hệ thống.
+- **Ubiquitous Language:** roles, actions, states, rules, and events are captured using terms domain experts use. Every term needs a clear definition and accompanying examples.
+- **Subdomain:** business capability groups can emerge when grouping actions and rules serving one business goal. Discovery helps the team see what is core, supporting, or generic capability.
+- **Bounded Context:** when a term or rule carries different meanings across business groups, that can signal distinct model boundaries. Do not force every department into one model just because they mention the same word.
+- **Context Map:** after identifying contexts, the team can clarify dependencies, data exchange, and how contexts collaborate.
+- **Entity, Value Object, and Aggregate:** knowledge about identity, rules, invariants, and lifecycles helps spot domain concepts potentially needing modeling. Do not turn every noun in an interview into an entity or every group of fields into an aggregate.
+- **Repository and Domain Event:** once model boundaries and responsibilities are understood, the team decides how to retrieve domain objects and which events must be published to other parts of the system.
 
-Một kỹ thuật hỗ trợ là **Event Storming**. Nhóm có thể cùng chuyên gia nghiệp vụ đặt các domain event theo trình tự thời gian, sau đó bổ sung command, tác nhân, chính sách và hệ thống bên ngoài liên quan. Những điểm có nhiều tranh luận, nhiều ngoại lệ hoặc nhiều cách hiểu khác nhau thường là nơi cần khám phá sâu hơn. Event Storming hỗ trợ cuộc trao đổi; nó không thay thế việc xác minh quy tắc và trách nhiệm với người có hiểu biết nghiệp vụ.
+A supporting technique is **Event Storming**. The team and domain experts can place domain events in chronological order, then add commands, actors, policies, and related external systems. Points with heavy debate, many exceptions, or differing interpretations are usually where deeper discovery is needed. Event Storming facilitates discussion; it does not replace verifying rules and responsibilities with knowledgeable domain people.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 |---|---|---|
-| Xem màn hình hoặc tài khoản là tác nhân | Bỏ sót vai trò và trách nhiệm thật | Ghi nhận vai trò nghiệp vụ và mục tiêu của vai trò |
-| Mô tả hành động bằng thao tác giao diện | Không hiểu ý định nghiệp vụ phía sau thao tác | Dùng động từ và đối tượng nghiệp vụ |
-| Xem phản hồi kỹ thuật là kết quả nghiệp vụ | Không biết công việc thực sự đã hoàn tất chưa | Xác định trạng thái và thay đổi mà chuyên gia công nhận |
-| Chỉ ghi luồng thành công | Phần mềm không xử lý đúng từ chối, chờ và ngoại lệ | Hỏi thêm trường hợp thất bại và tình huống biên |
-| Coi mọi trường dữ liệu là bắt buộc | Mô hình bị chi phối bởi biểu mẫu hiện tại | Hỏi thông tin nào ảnh hưởng đến quyết định và trong điều kiện nào |
-| Gộp nhiều vai trò vì cùng một người thực hiện | Mờ trách nhiệm và quyền hạn | Phân tích theo vai trò, không theo danh tính cá nhân |
-| Vội chuyển danh từ thành entity hoặc bảng dữ liệu | Mô hình phản ánh cấu trúc dữ liệu thay vì quy tắc miền | Xác minh danh tính, vòng đời, hành vi và bất biến trước |
-| Giả định một thuật ngữ có cùng nghĩa ở mọi nơi | Ngôn ngữ chung trở nên mơ hồ | Ghi ví dụ, định nghĩa và ngữ cảnh sử dụng của thuật ngữ |
+| Treating screens or accounts as actors | Misses real roles and responsibilities | Record business roles and their goals |
+| Describing actions by UI gestures | Fails to understand business intent behind gestures | Use business verbs and objects |
+| Treating technical responses as business outcomes | Unknown if business work truly completed | Identify states and changes recognized by experts |
+| Recording only the happy path | Software mishandles rejections, waits, and exceptions | Ask about failure and boundary cases |
+| Treating all data fields as mandatory | Model gets dictated by current forms | Ask which info affects decisions and under what conditions |
+| Merging multiple roles because one person performs them | Blurred accountability and authority | Analyze by role, not individual identity |
+| Rushing to turn nouns into entities or DB tables | Model reflects data structure instead of domain rules | Verify identity, lifecycle, behavior, and invariants first |
+| Assuming a term has the same meaning everywhere | Ubiquitous Language becomes ambiguous | Record examples, definitions, and usage contexts |
 
-## Tiêu chí hoàn thành một lượt khám phá
+## Completion Criteria for a Discovery Pass
 
-Một tình huống được khám phá đủ tốt để chuyển sang bước phân tích tiếp theo khi nhóm có thể trả lời rõ:
+A scenario is explored well enough to move to the next analysis step when the team can clearly answer:
 
-1. Tình huống bắt đầu khi nào và mục tiêu nghiệp vụ là gì?
-2. Những vai trò nào khởi xướng, thực hiện, quyết định và nhận kết quả?
-3. Mỗi vai trò thực hiện hành động nào và vì sao?
-4. Thông tin nào được cung cấp, tra cứu hoặc tạo ra; nguồn và độ tin cậy của chúng là gì?
-5. Quy tắc nào quyết định hành động được chấp nhận, từ chối hoặc chuyển tiếp?
-6. Những kết quả thành công, thất bại, chờ xử lý và ngoại lệ nào có thể xảy ra?
-7. Các thuật ngữ quan trọng đã được chuyên gia nghiệp vụ xác nhận và có ví dụ minh họa chưa?
+1. When does the scenario start and what is the business goal?
+2. Which roles initiate, execute, decide, and receive outcomes?
+3. Which actions does each role perform and why?
+4. What information is supplied, looked up, or generated; what are its sources and reliability?
+5. Which rules decide whether an action is accepted, rejected, or forwarded?
+6. What success, failure, pending, and exception outcomes can occur?
+7. Have key terms been confirmed by domain experts with illustrative examples?
 
-Nếu còn câu trả lời chưa rõ, hãy ghi rõ giả định và người cần xác minh. Một mô hình tốt bắt đầu từ hiểu biết được kiểm chứng, không phải từ những chi tiết đội phát triển tự suy ra.
+If answers remain unclear, clearly record assumptions and who needs to verify them. A good model starts from verified understanding, not from details developers guess on their own.
 
-## Kết luận
+## Conclusion
 
-Nhận diện tác nhân, hành động, kết quả và thông tin là cách tiếp cận nền tảng để khám phá miền nghiệp vụ trong Domain-Driven Design. Bốn yếu tố giúp nhóm hiểu ai đang làm việc gì, cần biết điều gì, tuân theo quy tắc nào và tạo ra thay đổi gì. Khi được kiểm chứng bằng tình huống thực tế và thuật ngữ thống nhất, kết quả khám phá trở thành cơ sở đáng tin cậy cho việc xác định subdomain, bounded context và xây dựng mô hình miền phù hợp.
+Identifying actors, actions, outcomes, and information is a foundational approach to domain discovery in Domain-Driven Design. These four elements help the team understand who does what, what they need to know, which rules they follow, and what changes they produce. When verified against real scenarios and aligned terminology, discovery outputs become a reliable basis for identifying subdomains, bounded contexts, and building an appropriate domain model.

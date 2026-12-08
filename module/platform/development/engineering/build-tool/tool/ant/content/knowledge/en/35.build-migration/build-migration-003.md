@@ -1,14 +1,14 @@
-# Ánh xạ target Ant sang lifecycle Maven hoặc task Gradle
+# Mapping Ant Targets to Maven Lifecycles or Gradle Tasks
 
-Khi chuyển một dự án Java từ **Apache Ant** sang **Apache Maven** hoặc **Gradle**, câu hỏi quan trọng nhất không phải là “đổi tên mỗi target thành gì?”, mà là **công việc của target đó thuộc giai đoạn nào, cần đầu vào gì, tạo đầu ra gì, và được kích hoạt khi nào**. Ant cho phép người viết tự định nghĩa hầu như toàn bộ quy trình bằng các target và quan hệ `depends`. Maven cung cấp lifecycle có thứ tự phase tiêu chuẩn; Gradle cung cấp một đồ thị task, trong đó nhiều task được plugin tạo sẵn và có cơ chế theo dõi đầu vào/đầu ra.
+When migrating a Java project from **Apache Ant** to **Apache Maven** or **Gradle**, the most important question is not "what do we rename each target to?", but rather **what stage does that target's work belong to, what inputs does it need, what outputs does it produce, and when is it triggered**. Ant allows authors to define almost the entire workflow with targets and `depends` relationships. Maven provides a lifecycle with standardized phase ordering; Gradle provides a task graph in which many tasks are created by plugins and support input/output tracking.
 
-Bài học này hướng dẫn cách đọc một `build.xml` hiện hữu, xác định tương đương chức năng trong Maven hoặc Gradle, ánh xạ các target biên dịch, kiểm thử, đóng gói và phát hành, đồng thời xử lý những công việc tùy biến không nằm trong quy trình Java chuẩn.
+This lesson explains how to read an existing `build.xml`, identify functional equivalents in Maven or Gradle, map compilation, testing, packaging, and release targets, and handle custom work outside standard Java workflows.
 
-## 1. Ba mô hình build: target, phase và task
+## 1. Three Build Models: Target, Phase, and Task
 
-### Ant: chủ động định nghĩa mục tiêu và phụ thuộc
+### Ant: Explicitly Defining Targets and Dependencies
 
-Trong Ant, target có thể gồm nhiều task theo thứ tự XML; các target được nối với nhau bằng `depends`:
+In Ant, a target can contain multiple tasks in XML order; targets are connected via `depends`:
 
 ```xml
 <project name="catalog" default="dist">
@@ -31,17 +31,17 @@ Trong Ant, target có thể gồm nhiều task theo thứ tự XML; các target 
 </project>
 ```
 
-Chạy `ant -f build.xml dist` khiến Ant thực hiện `init → compile → jar → dist`. Tên `compile` hay `dist` do dự án chọn; Ant không tự gán cho chúng một ý nghĩa chuẩn như Maven. Một target tên `test` có thể chạy JUnit, gọi script, hoặc chỉ in thông báo: phải **đọc phần thân target** mới biết công việc thật.
+Running `ant -f build.xml dist` makes Ant execute `init → compile → jar → dist`. Names like `compile` or `dist` are chosen by the project; Ant does not attach standardized semantics to them as Maven does. A target named `test` might run JUnit, invoke a script, or simply print a message: you must **read the target body** to know the actual work performed.
 
-### Maven: lựa chọn phase trong lifecycle
+### Maven: Selecting Phases in a Lifecycle
 
-Maven định nghĩa ba lifecycle chính:
+Maven defines three main lifecycles:
 
-- `default`: các bước xây dựng và phát hành artifact.
-- `clean`: dọn đầu ra của build.
-- `site`: tạo tài liệu/site của dự án.
+- `default`: steps for building and distributing the artifact.
+- `clean`: cleans build outputs.
+- `site`: generates project documentation/site.
 
-Một số phase quen thuộc của lifecycle `default` là:
+Common phases in the `default` lifecycle include:
 
 ```text
 validate
@@ -67,13 +67,13 @@ install
 deploy
 ```
 
-Sơ đồ chỉ thể hiện các mốc thường gặp; giữa chúng còn nhiều phase chi tiết khác. Khi gọi `mvn package`, Maven chạy các phase cần thiết từ đầu lifecycle `default` đến hết `package`; plugin goal được liên kết với các phase sẽ thực hiện công việc tương ứng. `mvn clean package` chạy thêm lifecycle `clean` trước khi xây dựng gói.
+The diagram shows common milestones; several finer-grained phases sit between them. When you invoke `mvn package`, Maven runs the required phases from the start of the `default` lifecycle through `package`; plugin goals bound to those phases perform the corresponding work. `mvn clean package` runs the `clean` lifecycle before packaging.
 
-**Phase không phải target tùy ý**: người dùng không tạo một phase tên `my-dist` như tạo `<target name="my-dist">` của Ant. Thay vào đó, cấu hình plugin goal vào phase thích hợp hoặc tạo một plugin/mô-đun có vai trò riêng.
+**Phases are not arbitrary targets**: users do not create a phase named `my-dist` the way they create `<target name="my-dist">` in Ant. Instead, bind plugin goals to appropriate phases or introduce a dedicated plugin/module for that role.
 
-### Gradle: đồ thị task và plugin
+### Gradle: Task Graph and Plugins
 
-Gradle có task tương tự khái niệm target của Ant, nhưng plugin có thể cung cấp sẵn task và quan hệ phụ thuộc:
+Gradle has tasks similar to Ant targets, but plugins pre-provide tasks and dependency wiring:
 
 ```text
 build
@@ -89,77 +89,77 @@ build
                 └── processTestResources
 ```
 
-Đây là cấu trúc minh họa khi áp dụng plugin `java`; các task/plugin bổ sung có thể thay đổi đồ thị cụ thể. Chạy `./gradlew build` để Gradle xác định những task cần thiết từ đồ thị, không phải chạy tuần tự tất cả dòng được viết trong `build.gradle`.
+This is an illustrative structure when applying the `java` plugin; additional tasks or plugins modify the concrete graph. Running `./gradlew build` lets Gradle determine required tasks from the graph rather than executing every line in `build.gradle` sequentially.
 
-Vì vậy:
+Accordingly:
 
-| Khái niệm | Ant | Maven | Gradle |
+| Concept | Ant | Maven | Gradle |
 | --- | --- | --- | --- |
-| Đơn vị công việc | `target` chứa task Ant | Goal của plugin thực thi trong phase | `task` |
-| Thứ tự phụ thuộc | `depends` giữa target | Thứ tự phase và goal binding | `dependsOn`, đầu vào/đầu ra, quan hệ task |
-| Điểm vào phổ biến | `ant dist` | `mvn package`, `mvn verify` | `gradlew build` |
-| Tên công việc | Thường do người viết đặt | Phần lớn theo lifecycle chuẩn | Từ plugin và task tùy chỉnh |
-| Tái sử dụng | Target, macrodef, antlib | Plugin, parent POM, module | Plugin, convention plugin, task |
-| Mô tả đầu vào/đầu ra | Tùy task, thường thủ công | Theo plugin và quy ước | Task có thể khai báo để hỗ trợ incremental/cache |
+| Unit of work | `target` containing Ant tasks | Plugin goal executing in a phase | `task` |
+| Dependency ordering | `depends` between targets | Phase order and goal bindings | `dependsOn`, inputs/outputs, task relationships |
+| Common entry points | `ant dist` | `mvn package`, `mvn verify` | `gradlew build` |
+| Task naming | Usually author-defined | Mostly standard lifecycle names | From plugins and custom tasks |
+| Reusability | Targets, `macrodef`, antlib | Plugins, parent POM, modules | Plugins, convention plugins, tasks |
+| Input/output description | Task-dependent, often manual | Plugin- and convention-driven | Tasks can declare them for incremental/cache support |
 
-Chuyển đổi thành công là **giữ nguyên hành vi cần thiết**, đồng thời tận dụng quy ước và khả năng sẵn có của hệ thống đích.
+A successful migration **preserves required behavior** while leveraging the conventions and built-in capabilities of the target system.
 
-## 2. Lập bản đồ target Ant trước khi chuyển
+## 2. Map Ant Targets Before Migrating
 
-Đừng bắt đầu bằng việc đổi cú pháp XML sang Groovy/Kotlin hoặc thêm plugin Maven hàng loạt. Hãy lập bảng cho từng target được gọi trong CLI, IDE và CI:
+Do not start by translating XML syntax into Groovy/Kotlin or adding Maven plugins wholesale. Build a table for every target invoked from CLI, IDE, and CI:
 
-| Cần ghi lại | Câu hỏi gợi ý |
+| What to Record | Guiding Questions |
 | --- | --- |
-| Tên và cách kích hoạt | Target được gọi trực tiếp, mặc định hay qua `depends`? |
-| Tác vụ thật | Biên dịch, copy tài nguyên, kiểm thử, tạo JAR, sinh mã hay triển khai? |
-| Phụ thuộc | Target nào cần chạy trước? Có target nào chỉ chuẩn bị thư mục? |
-| Đầu vào | `src`, `resources`, file properties, thư viện `lib`, biến môi trường nào? |
-| Đầu ra | `build/classes`, `dist/*.jar`, báo cáo test hoặc file tạm nào? |
-| Điều kiện | `if`/`unless`, property `-D`, OS, profile, môi trường nào? |
-| Tác động ngoài | Có xóa dữ liệu, ghi vào mạng, publish repository hay triển khai ứng dụng không? |
-| Người sử dụng | CI/script nào gọi tên target, hoặc công cụ nào phụ thuộc vị trí output? |
+| Name and trigger | Is the target invoked directly, as default, or via `depends`? |
+| Actual work | Compilation, resource copying, testing, JAR creation, codegen, or deployment? |
+| Dependencies | Which targets must run first? Are any targets solely creating directories? |
+| Inputs | Which `src`, `resources`, properties files, `lib` libraries, or env vars are read? |
+| Outputs | Which `build/classes`, `dist/*.jar`, test reports, or temporary files are produced? |
+| Conditions | `if`/`unless`, `-D` properties, OS, profiles, or environment flags? |
+| External effects | Does it delete data, write over the network, publish to a repo, or deploy apps? |
+| Consumers | Which CI/scripts invoke the target name, or which tools depend on output paths? |
 
-Một phương pháp nhanh là bắt đầu từ target mặc định trong `<project default="...">`, theo `depends` để nhìn được chuỗi build chính, rồi xem các target có thể chạy riêng như `clean`, `test`, `deploy`. Đọc thêm `<import>`, `<include>`, `<antcall>`, `<ant>`, `<subant>` và cấu hình CI nếu chúng tham gia quy trình. Một target được khai báo trong file không đồng nghĩa nó sẽ được chạy bởi lệnh Ant hiện tại.
+A quick approach is to start from the default target in `<project default="...">`, follow `depends` to see the main build chain, and then inspect standalone targets such as `clean`, `test`, and `deploy`. Also read `<import>`, `<include>`, `<antcall>`, `<ant>`, `<subant>`, and CI configurations if they participate in the workflow. A target declared in a file is not guaranteed to run under current Ant commands.
 
-Ví dụ bảng kiểm kê:
+Example inventory table:
 
-| Target Ant | Vai trò thực tế | Đầu ra | Hướng thay thế |
+| Ant Target | Actual Role | Output | Replacement Direction |
 | --- | --- | --- | --- |
-| `init` | Tạo thư mục `build/classes` | Thư mục rỗng | Maven/Gradle thường tự tạo thư mục đầu ra |
-| `compile` | Biên dịch source Java | `.class` | Maven `compile`; Gradle `compileJava` |
-| `copy-resources` | Đưa tài nguyên vào classpath | Tài nguyên đã copy | Maven `process-resources`; Gradle `processResources` |
-| `test` | Biên dịch và chạy unit test | Test report | Maven `test`; Gradle `test` |
-| `jar` | Đóng gói bytecode và resources | `.jar` | Maven `package`; Gradle `jar` |
-| `dist` | Tạo thư mục chứa bộ phát hành | ZIP, JAR, scripts | Maven packaging/assembly plugin; Gradle task phân phối |
-| `publish` | Đưa artifact lên kho | Artifact trong repository | Maven `deploy`; Gradle `publish` khi dùng plugin phù hợp |
+| `init` | Create `build/classes` directory | Empty directory | Maven/Gradle usually create output directories automatically |
+| `compile` | Compile Java sources | `.class` | Maven `compile`; Gradle `compileJava` |
+| `copy-resources` | Place resources on classpath | Copied resources | Maven `process-resources`; Gradle `processResources` |
+| `test` | Compile and run unit tests | Test reports | Maven `test`; Gradle `test` |
+| `jar` | Package bytecode and resources | `.jar` | Maven `package`; Gradle `jar` |
+| `dist` | Create distribution directory | ZIP, JAR, scripts | Maven packaging/assembly plugin; Gradle distribution task |
+| `publish` | Push artifact to repository | Artifact in repository | Maven `deploy`; Gradle `publish` with appropriate plugin |
 
-Bảng trên là **ánh xạ theo ý nghĩa thường gặp**, không phải quy tắc máy móc. Nếu target `test` của Ant thực chất chạy integration test hoặc `dist` triển khai thẳng lên production, cách ánh xạ sẽ khác.
+The table above reflects **common semantic mappings**, not mechanical rules. If Ant's `test` target actually runs integration tests or `dist` deploys directly to production, the mapping changes accordingly.
 
-## 3. Bảng ánh xạ thông dụng Ant → Maven → Gradle
+## 3. Common Mapping Table: Ant → Maven → Gradle
 
-| Mục đích | Ant điển hình | Maven | Gradle với plugin phù hợp |
+| Purpose | Typical Ant | Maven | Gradle (with appropriate plugins) |
 | --- | --- | --- | --- |
-| Kiểm tra cấu hình đầu vào | `validate` tự viết | Phase `validate`, goal kiểm tra qua plugin | Task validation tùy chỉnh; cho task cần thiết `dependsOn` |
-| Xóa đầu ra | `<delete>` trong `clean` | `mvn clean` | `gradlew clean` |
-| Tạo thư mục đầu ra | `<mkdir>` trong `init` | Plugin tạo khi xử lý | Task/plugin tạo khi cần |
-| Sinh source Java | `generate-sources` tự viết | Goal gắn vào `generate-sources` | Task generator trước `compileJava` |
-| Copy tài nguyên | `<copy>` | `process-resources` | `processResources` |
-| Biên dịch main | `<javac>` | `compile` | `compileJava` |
-| Biên dịch test | `<javac>` cho test | `test-compile` | `compileTestJava` |
-| Unit test | `<junit>` hoặc `<java>` | `test`, thường Surefire | `test` |
-| Integration test | Target tùy chỉnh | Goal Failsafe ở `integration-test` và `verify` | Task integration test/source set hoặc plugin |
-| Tạo JAR | `<jar>` | `package` với packaging `jar` | `jar`; `assemble` phụ thuộc các artifact |
-| Đóng gói ZIP/bộ phân phối | `<zip>`, `<tar>` | Assembly plugin hoặc plugin thích hợp | Task `Zip`/`Tar`, plugin `distribution` |
-| Kiểm tra tổng hợp | `verify` tự viết | `verify` | `check`; `build` kết hợp check và assemble |
-| Cài artifact vào repo local | `copy` hoặc upload riêng | `install` | `publishToMavenLocal` với `maven-publish` |
-| Đẩy artifact lên repo từ xa | Target upload riêng | `deploy` | `publish` với `maven-publish` và repository |
-| Triển khai ứng dụng lên server | `<exec>`/`<scp>`/script | Plugin deployment riêng, không đồng nhất với `deploy` Maven | Task/plugin deployment riêng |
+| Validate input configuration | Custom `validate` | `validate` phase, validation goal via plugin | Custom validation task; wire `dependsOn` from dependent tasks |
+| Delete outputs | `<delete>` in `clean` | `mvn clean` | `gradlew clean` |
+| Create output directories | `<mkdir>` in `init` | Created by plugins during execution | Created by tasks/plugins as needed |
+| Generate Java sources | Custom `generate-sources` | Goal bound to `generate-sources` | Generator task before `compileJava` |
+| Copy resources | `<copy>` | `process-resources` | `processResources` |
+| Compile main code | `<javac>` | `compile` | `compileJava` |
+| Compile tests | `<javac>` for tests | `test-compile` | `compileTestJava` |
+| Unit tests | `<junit>` or `<java>` | `test`, typically Surefire | `test` |
+| Integration tests | Custom target | Failsafe goals in `integration-test` and `verify` | Integration test task/source set or plugin |
+| Create JAR | `<jar>` | `package` with `jar` packaging | `jar`; `assemble` depends on artifacts |
+| Package ZIP/distribution | `<zip>`, `<tar>` | Assembly plugin or suitable plugin | `Zip`/`Tar` task, `distribution` plugin |
+| Aggregate verification | Custom `verify` | `verify` | `check`; `build` combines `check` and `assemble` |
+| Install artifact to local repo | `copy` or custom upload | `install` | `publishToMavenLocal` with `maven-publish` |
+| Push artifact to remote repo | Custom upload target | `deploy` | `publish` with `maven-publish` and repository |
+| Deploy app to server | `<exec>`/`<scp>`/script | Dedicated deployment plugin, not equivalent to Maven `deploy` | Dedicated deployment task/plugin |
 
-**Phân biệt đặc biệt quan trọng:** `mvn deploy` thường có nghĩa **đưa artifact vào remote artifact repository**, không mặc định triển khai ứng dụng đang chạy trên server. Nếu target Ant `deploy` cập nhật website hoặc khởi động lại service, cần thiết kế bước triển khai riêng.
+**Crucial distinction:** `mvn deploy` normally means **uploading an artifact to a remote artifact repository**, not deploying a running application onto a server by default. If Ant's `deploy` target updates a website or restarts a service, design a separate deployment step.
 
-## 4. Ví dụ gốc: build Java bằng Ant
+## 4. Baseline Example: A Java Build in Ant
 
-Giả sử repository Java cũ có cấu trúc:
+Suppose an existing Java repository has the following structure:
 
 ```text
 catalog/
@@ -176,7 +176,7 @@ catalog/
 └── dist/
 ```
 
-Một buildfile tiêu biểu, tạm chỉ mô tả việc đóng gói main code:
+A typical buildfile, temporarily illustrating only main code packaging:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -220,19 +220,19 @@ Một buildfile tiêu biểu, tạm chỉ mô tả việc đóng gói main code:
 </project>
 ```
 
-Lệnh:
+Command:
 
 ```bash
 ant -f build.xml clean dist
 ```
 
-Tạo `dist/catalog.jar` từ các class được biên dịch và file `resources`. Trong build thực tế, phải kiểm kê thêm việc test, dependency, manifest, file filtering, signing và các script tùy chỉnh trước khi chuyển đổi. Không được suy ra rằng chỉ vì có target `jar` là JAR được tạo đã chứa tất cả thư viện cần chạy.
+This creates `dist/catalog.jar` from compiled classes and `resources`. In a real build, you must also inventory tests, dependencies, manifests, file filtering, signing, and custom scripts before migrating. Never assume that merely having a `jar` target means the produced JAR contains all runtime libraries.
 
-## 5. Phương án Maven: chuyển sang quy ước và lifecycle
+## 5. Maven Approach: Moving to Conventions and Lifecycles
 
-### 5.1. Sắp xếp thư mục theo chuẩn Maven
+### 5.1. Standard Maven Directory Layout
 
-Maven dùng quy ước thư mục:
+Maven uses a standard directory layout:
 
 ```text
 catalog/
@@ -250,9 +250,9 @@ catalog/
 └── target/
 ```
 
-Nếu chưa thể di chuyển source, Maven vẫn có thể cấu hình đường dẫn nguồn riêng, nhưng dùng đúng layout mặc định thường giúp giảm cấu hình và dễ áp dụng plugin. `target/` là thư mục đầu ra mặc định của Maven; không nên nhầm với `<target>` trong Ant.
+If sources cannot be relocated yet, Maven can still configure custom source paths, though adopting the default layout generally reduces configuration and makes plugins easier to apply. `target/` is Maven's default output directory; do not confuse it with `<target>` in Ant.
 
-### 5.2. POM đơn giản cho JAR Java
+### 5.2. Simple POM for a Java JAR
 
 `pom.xml`:
 
@@ -276,14 +276,14 @@ Nếu chưa thể di chuyển source, Maven vẫn có thể cấu hình đườn
 </project>
 ```
 
-Với packaging `jar` và plugin mặc định tương ứng, các giai đoạn thường bao gồm:
+With `jar` packaging and the corresponding default plugins, typical phases include:
 
-- `process-resources`: đưa `src/main/resources` vào thư mục class đầu ra.
-- `compile`: biên dịch `src/main/java`.
-- `test-compile` và `test`: biên dịch/chạy kiểm thử với plugin test phù hợp.
-- `package`: tạo JAR ở `target/catalog-1.0.0.jar`.
+- `process-resources`: copies `src/main/resources` into the output classes directory.
+- `compile`: compiles `src/main/java`.
+- `test-compile` and `test`: compiles/runs tests with the configured test plugin.
+- `package`: builds the JAR at `target/catalog-1.0.0.jar`.
 
-Các lệnh:
+Commands:
 
 ```bash
 mvn clean package
@@ -291,44 +291,44 @@ mvn verify
 mvn install
 ```
 
-`mvn clean package` tương đương về **mục đích build sạch và đóng gói** với nhiều chuỗi `ant clean dist`, nhưng vị trí file, tên artifact, cách chạy test và việc copy tài nguyên có thể khác. `mvn verify` chạy tới phase `verify`, thường dùng khi cần kiểm tra bổ sung; `mvn install` còn cài artifact vào Maven repository cục bộ để dự án khác sử dụng.
+`mvn clean package` matches the **clean-build-and-package goal** of many `ant clean dist` sequences, though file locations, artifact names, test execution, and resource copying may differ. `mvn verify` runs through the `verify` phase, commonly used for additional checks; `mvn install` also installs the artifact into the local Maven repository for other projects to consume.
 
-Nếu dự án cần unit test JUnit, phải khai báo dependency test và cấu hình plugin/version phù hợp với phiên bản JUnit đang dùng. Không nên cho rằng chỉ thêm một file `*Test.java` là mọi loại framework test đều được Maven tự nhận mà không cấu hình.
+If the project requires JUnit unit tests, declare test dependencies and configure a plugin/version compatible with the JUnit version in use. Do not assume simply adding a `*Test.java` file causes Maven to auto-detect every test framework without configuration.
 
-### 5.3. Thay thế từng target Ant bằng phase hoặc plugin goal
+### 5.3. Replacing Each Ant Target with a Phase or Plugin Goal
 
-Trong ví dụ gốc:
+In the baseline example:
 
 ```text
 Ant                          Maven
 clean ---------------------> clean lifecycle
-init ----------------------> plugin tự chuẩn bị target/classes
+init ----------------------> plugins prepare target/classes automatically
 copy-resources ------------> process-resources
 compile -------------------> compile
 jar -----------------------> package (jar packaging)
-dist ----------------------> package hoặc plugin assembly tùy đầu ra
+dist ----------------------> package or assembly plugin depending on output
 ```
 
-Maven **không cần một target `init` riêng** chỉ để tạo thư mục class: compiler/resource plugin tạo những thư mục cần thiết. Cũng không cần tự viết task `jar` nếu JAR chuẩn của Maven đã đáp ứng.
+Maven **does not need a separate `init` target** just to create the classes directory: the compiler/resource plugins create needed directories. Nor do you need to write a custom `jar` task if Maven's standard JAR satisfies requirements.
 
-Nếu `dist` tạo thêm file ZIP gồm JAR, scripts, README và cấu hình, phase `package` với `maven-assembly-plugin` (hoặc plugin đóng gói thích hợp) thường gần chức năng đó hơn chỉ dùng packaging `jar`. Cần mô tả nội dung distribution, thay vì đổi tên `dist` thành `package` và bỏ sót các thành phần.
+If `dist` additionally creates a ZIP containing the JAR, scripts, README, and configs, the `package` phase with `maven-assembly-plugin` (or an appropriate packaging plugin) is closer in functionality than `jar` packaging alone. Model the distribution contents explicitly instead of renaming `dist` to `package` and dropping components.
 
-### 5.4. Gắn công việc tùy biến vào phase phù hợp
+### 5.4. Binding Custom Work to the Right Phase
 
-Ví dụ Ant có `generate-sources` trước `compile`:
+Suppose Ant runs `generate-sources` before `compile`:
 
 ```xml
 <target name="generate-sources">
-    <!-- gọi generator để tạo source Java -->
+    <!-- call generator to create Java sources -->
 </target>
 <target name="compile" depends="generate-sources">
     <!-- javac -->
 </target>
 ```
 
-Trong Maven, chọn plugin generator phù hợp và gắn goal của nó vào phase `generate-sources`, bảo đảm thư mục output được đăng ký làm source root nếu plugin không tự thực hiện. Không nên dùng `exec-maven-plugin` cho mọi việc chỉ vì nó có thể gọi lệnh shell; ưu tiên plugin chuyên dụng với cách khai báo input/output rõ.
+In Maven, select an appropriate generator plugin and bind its goal to the `generate-sources` phase, ensuring the output directory is registered as a source root if the plugin does not do so automatically. Avoid using `exec-maven-plugin` for everything just because it can execute shell commands; prefer purpose-built plugins with explicit input/output declarations.
 
-Khung ý tưởng:
+Conceptual structure:
 
 ```xml
 <build>
@@ -351,22 +351,22 @@ Khung ý tưởng:
 </build>
 ```
 
-Đây là **mẫu cấu trúc cấu hình**, không phải plugin có thật để copy chạy ngay: thay tọa độ plugin, goal và version bằng công cụ tạo mã thực tế. Khi mục đích chỉ là biên dịch Java, POM tối giản ở trên đã đủ về cấu trúc lifecycle.
+This is a **structural configuration template**, not a real plugin to copy and run directly: replace coordinates, goal, and version with the actual code-generation tool. When the goal is purely Java compilation, the minimal POM above already suffices for lifecycle structure.
 
-### 5.5. Maven test và integration test
+### 5.5. Maven Unit Tests vs. Integration Tests
 
-Trong Ant, target `test` có thể chạy unit test hoặc integration test. Trong Maven, thường phân biệt:
+In Ant, a `test` target may run unit tests or integration tests. Maven typically separates them:
 
-- `test`: unit test theo plugin Surefire và quy ước nhận diện test.
-- `integration-test` + `verify`: integration test thường dùng Failsafe, với bước xác định kết quả ở `verify`.
+- `test`: unit tests using the Surefire plugin and its test-discovery conventions.
+- `integration-test` + `verify`: integration tests typically using Failsafe, with verification of results occurring in `verify`.
 
-Phải xem nội dung và tên test thực tế. Nếu target Ant `test` còn khởi động database, container hoặc HTTP service thì việc thay bằng `mvn test` đơn thuần có thể thiếu các bước chuẩn bị/cleanup. Ngược lại, đưa integration test vào unit-test phase có thể làm build chậm và khó kiểm soát môi trường.
+Inspect actual test contents and naming. If Ant's `test` target starts a database, container, or HTTP service, replacing it with plain `mvn test` may omit setup/cleanup steps. Conversely, placing integration tests in the unit-test phase can slow down builds and complicate environment control.
 
-## 6. Phương án Gradle: dùng plugin và task graph
+## 6. Gradle Approach: Using Plugins and the Task Graph
 
-### 6.1. Tổ chức source
+### 6.1. Source Organization
 
-Plugin `java` của Gradle mặc định sử dụng layout quen thuộc:
+Gradle's `java` plugin uses the familiar layout by default:
 
 ```text
 catalog/
@@ -382,13 +382,13 @@ catalog/
 └── build/
 ```
 
-Ví dụ `settings.gradle.kts`:
+Example `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "catalog"
 ```
 
-Ví dụ `build.gradle.kts`:
+Example `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -409,9 +409,9 @@ repositories {
 }
 ```
 
-Khi áp dụng plugin Java, Gradle tạo các task như `compileJava`, `processResources`, `classes`, `compileTestJava`, `test`, `jar`, `assemble`, `check`, `build` và `clean`. Với cấu trúc chuẩn, source main và resources được nhận từ `src/main/java` và `src/main/resources`.
+Applying the Java plugin causes Gradle to create tasks such as `compileJava`, `processResources`, `classes`, `compileTestJava`, `test`, `jar`, `assemble`, `check`, `build`, and `clean`. With the standard layout, main sources and resources are picked up from `src/main/java` and `src/main/resources`.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew clean build
@@ -419,13 +419,13 @@ Chạy:
 ./gradlew tasks
 ```
 
-Trên Windows, thường dùng `gradlew.bat` (nếu project có Gradle Wrapper). Ví dụ dùng `./gradlew` giả định wrapper đã được tạo và đưa vào repository. Wrapper giúp đồng bộ phiên bản Gradle giữa các môi trường.
+On Windows, typically use `gradlew.bat` (when the project includes the Gradle Wrapper). Examples using `./gradlew` assume the wrapper has been generated and committed to the repository. The wrapper keeps the Gradle version consistent across environments.
 
-Task `jar` thường tạo `build/libs/catalog-1.0.0.jar` theo metadata đã khai báo. Task `assemble` gom các artifact có thể lắp ráp; task `check` là điểm tập hợp kiểm tra; `build` phụ thuộc vào cả `assemble` và `check`. Tính chính xác của những kiểm tra được nối vào `check` phụ thuộc vào plugin và cấu hình của dự án.
+The `jar` task typically generates `build/libs/catalog-1.0.0.jar` per the declared metadata. `assemble` aggregates assembleable artifacts; `check` aggregates verification tasks; `build` depends on both `assemble` and `check`. Which checks are actually attached to `check` depends on the project's plugins and configuration.
 
-### 6.2. Thay target `dist` bằng task tùy chỉnh
+### 6.2. Replacing `dist` with a Custom Task
 
-Nếu `dist` của Ant chỉ lấy JAR vừa xây và đặt trong thư mục phát hành riêng, một task Gradle kiểu `Copy` có thể biểu diễn trực tiếp:
+If Ant's `dist` simply takes the newly built JAR and places it in a dedicated release folder, a Gradle `Copy` task expresses this directly:
 
 ```kotlin
 tasks.register<Copy>("stageDistribution") {
@@ -436,15 +436,15 @@ tasks.register<Copy>("stageDistribution") {
 }
 ```
 
-Task này dùng output của `jar` làm đầu vào, sau đó copy vào `build/distribution`:
+This task consumes the `jar` task's output and copies it into `build/distribution`:
 
 ```bash
 ./gradlew clean stageDistribution
 ```
 
-Việc `from(tasks.named("jar"))` thể hiện quan hệ với output của task tạo JAR. Khi một task tiêu thụ output task khác, nên liên kết bằng provider hoặc task reference thay vì ghép chuỗi path cứng và hy vọng file đã có từ lần build trước.
+Using `from(tasks.named("jar"))` expresses the relationship with the JAR task's output. When one task consumes another task's output, link them using providers or task references rather than hardcoding path strings and hoping the file remains from a previous build.
 
-Với distribution chứa nhiều file hoặc cần ZIP/TAR, dùng task kiểu `Zip`/`Tar` hoặc plugin `distribution`. Ví dụ tạo ZIP từ JAR và thư mục scripts:
+For multi-file distributions or ZIP/TAR packaging, use `Zip`/`Tar` tasks or the `distribution` plugin. For example, creating a ZIP containing the JAR and a scripts directory:
 
 ```kotlin
 tasks.register<Zip>("bundleDistribution") {
@@ -462,11 +462,11 @@ tasks.register<Zip>("bundleDistribution") {
 }
 ```
 
-Ví dụ giả định repository có thư mục `scripts` phù hợp. Nếu scripts yêu cầu quyền thực thi, line ending hoặc bộ file được lọc, cần cấu hình thêm theo yêu cầu môi trường. Task không tự biến một thư viện JAR thành bản phân phối ứng dụng có thể chạy nếu thiếu manifest/main class hoặc dependency runtime.
+This example assumes the repository contains a suitable `scripts` directory. If scripts require executable permissions, specific line endings, or file filtering, configure those according to environment requirements. The task does not automatically turn a library JAR into a runnable application distribution if a manifest/main class or runtime dependencies are missing.
 
-### 6.3. Viết task tùy biến và nối đúng dependency
+### 6.3. Writing Custom Tasks and Wiring Dependencies Properly
 
-Giả sử Ant có target `checkMetadata` phải hoàn thành trước khi đóng gói:
+Suppose Ant has a `checkMetadata` target that must finish before packaging:
 
 ```xml
 <target name="jar" depends="compile,checkMetadata">
@@ -474,7 +474,7 @@ Giả sử Ant có target `checkMetadata` phải hoàn thành trước khi đón
 </target>
 ```
 
-Trong Gradle, có thể đăng ký task riêng rồi nối quan hệ:
+In Gradle, you can register a dedicated task and wire the dependency:
 
 ```kotlin
 val validateMetadata by tasks.registering {
@@ -491,11 +491,11 @@ tasks.named("jar") {
 }
 ```
 
-Đây là ví dụ kiểm tra file đơn giản. Với task Gradle tùy chỉnh thực sự tạo file hoặc kiểm tra dữ liệu, nên khai báo đầu vào/đầu ra phù hợp để Gradle hiểu lúc nào cần chạy lại, khi nào có thể bỏ qua hoặc cache. Dùng `dependsOn` chỉ để ép thứ tự khi hai công việc có dependency thật; nếu chỉ cần thứ tự mà không bắt buộc chạy, cần xem xét `mustRunAfter`/`shouldRunAfter` theo đúng ngữ nghĩa.
+This is a simple file-check example. For real custom Gradle tasks that generate files or validate data, declare appropriate inputs and outputs so Gradle knows when to re-run, skip, or cache them. Use `dependsOn` to enforce ordering only when a genuine task dependency exists; if only ordering is needed without forcing execution, consider `mustRunAfter`/`shouldRunAfter` per their semantics.
 
-### 6.4. Test trong Gradle
+### 6.4. Testing in Gradle
 
-Plugin Java cung cấp task `test`, nhưng framework test cụ thể phải được cấu hình. Với JUnit Jupiter, một ví dụ:
+The Java plugin provides the `test` task, but the specific test framework must be configured. With JUnit Jupiter, an example:
 
 ```kotlin
 dependencies {
@@ -508,42 +508,42 @@ tasks.test {
 }
 ```
 
-Version ở ví dụ là một giá trị minh họa, cần được quản lý thống nhất theo dependency policy của project. Chạy `./gradlew test` để thực thi unit test; `./gradlew check` cho các bước kiểm tra được nối vào lifecycle verification của plugin. Nếu Ant đang có integration test riêng, tạo source set/task hoặc sử dụng plugin phù hợp thay vì dồn mọi test vào task `test` mặc định.
+The version above is illustrative and should be managed consistently per the project's dependency policy. Run `./gradlew test` to execute unit tests; `./gradlew check` runs verification checks wired into the plugin's verification lifecycle. If Ant previously had separate integration tests, create a dedicated source set/task or use an appropriate plugin instead of crowding every test into the default `test` task.
 
-## 7. Những điểm không thể ánh xạ theo tên một-một
+## 7. Items That Cannot Be Mapped One-to-One by Name
 
-### `ant all` hoặc `ant dist`
+### `ant all` or `ant dist`
 
-Trong nhiều project, target `all`/`dist` là **target tổng hợp**. Với Maven, cần chọn phase phù hợp với kết quả cuối (thường `package` hoặc `verify`) và thêm plugin cho đầu ra đặc thù. Với Gradle, dùng `build`, `assemble` hoặc task tổng hợp `dependsOn` các task cần thiết.
+In many projects, `all`/`dist` is an **aggregate target**. With Maven, pick the phase matching the desired final output (often `package` or `verify`) and add plugins for specialized outputs. With Gradle, use `build`, `assemble`, or an aggregate task that `dependsOn` the required tasks.
 
-Không nhất thiết tạo một task Gradle `dist` chỉ để giữ nguyên tên nếu người dùng/CI đã sẵn sàng dùng `assemble` hoặc `build`. Tuy nhiên, nếu có script bên ngoài đang gọi `dist`, một alias có chủ đích trong giai đoạn chuyển đổi có thể giúp giảm thay đổi đồng loạt.
+You do not necessarily need to create a Gradle `dist` task just to preserve the name if users and CI are ready to use `assemble` or `build`. However, if external scripts still call `dist`, an intentional transition alias can reduce simultaneous churn.
 
 ### `ant clean`
 
-Ant target `clean` có thể xóa cả `build`, `dist`, thư mục cache, hoặc tệp generated source. Maven `clean` mặc định tập trung vào thư mục build output theo cấu hình project; Gradle `clean` mặc định xóa build directory. Trước khi coi tương đương hoàn toàn, cần kiểm kê **từng đường dẫn Ant đang xóa** và cân nhắc liệu các đường dẫn đó nên được đặt dưới thư mục output chuẩn hay cần bước dọn riêng.
+An Ant `clean` target may delete `build`, `dist`, cache folders, or generated source files. Maven `clean` by default focuses on configured build output directories; Gradle `clean` by default deletes the build directory. Before treating them as equivalent, inventory **every path Ant deletes** and decide whether those paths should move under standard output directories or require separate cleanup steps.
 
-Không nên chuyển nguyên xi một lệnh `delete` quét đường dẫn tùy ý vào build đích. Đường dẫn xóa cần được kiểm soát và giới hạn trong vùng output được phép.
+Do not copy an arbitrary `delete` command that sweeps arbitrary paths into the target build. Deletion paths must be controlled and confined to authorized output areas.
 
 ### `ant init`
 
-`init` thường chỉ tạo thư mục hoặc đặt property. Maven và Gradle có thể tự tạo thư mục output; giữ thêm một bước `init` rỗng là không cần thiết. Nhưng nếu `init` tải tool, sinh file cấu hình hoặc tạo dữ liệu thử nghiệm, những công việc đó phải được gán sang plugin goal/task thích hợp.
+`init` often just creates directories or sets properties. Maven and Gradle create output directories automatically; keeping an empty `init` step is unnecessary. However, if `init` downloads tools, generates configuration files, or creates test fixtures, assign that work to appropriate plugin goals or tasks.
 
 ### `ant deploy`
 
-Phải xác định đích của `deploy` là **artifact repository** hay **môi trường chạy**:
+Determine whether `deploy` targets an **artifact repository** or a **runtime environment**:
 
-| Ant `deploy` làm gì? | Maven | Gradle |
+| What Does Ant `deploy` Do? | Maven | Gradle |
 | --- | --- | --- |
-| Đưa JAR/POM lên repository cho dự án khác tải | `mvn deploy` với `distributionManagement` và credential | `publish` qua `maven-publish`/repository |
-| Copy WAR lên application server | Plugin/application deployment riêng | Task/plugin deployment riêng |
-| Chạy SSH, restart container hoặc service | Công cụ deployment được quản lý riêng | Task/plugin deployment hoặc pipeline riêng |
-| Tạo bản release có tag và changelog | Plugin release/quy trình CI | Plugin release/quy trình CI |
+| Upload JAR/POM to a repository for other projects to fetch | `mvn deploy` with `distributionManagement` and credentials | `publish` via `maven-publish`/repository |
+| Copy WAR to an application server | Dedicated deployment plugin/tool | Dedicated deployment task/plugin |
+| Run SSH, restart containers or services | Separately managed deployment tool | Dedicated deployment task/plugin or pipeline |
+| Create a release with tags and changelog | Release plugin / CI workflow | Release plugin / CI workflow |
 
-Tên giống nhau không bảo đảm cùng hành vi. Với môi trường production, việc chuyển tool build không nên đồng thời làm mất bước approval, kiểm tra môi trường và giới hạn credential.
+Matching names do not guarantee matching behavior. For production environments, changing the build tool must not silently drop approval gates, environment checks, or credential restrictions.
 
-## 8. Phân biệt quan hệ `depends` của Ant với lifecycle Maven và Gradle
+## 8. Distinguishing Ant `depends` from Maven Lifecycles and Gradle Task Graphs
 
-Giả sử Ant định nghĩa:
+Suppose Ant defines:
 
 ```xml
 <target name="prepare"/>
@@ -553,19 +553,19 @@ Giả sử Ant định nghĩa:
 <target name="package" depends="test"/>
 ```
 
-Đồ thị thực thi theo thứ tự:
+Execution order:
 
 ```text
 prepare → generate → compile → test → package
 ```
 
-Trong Maven, công việc chuẩn được gắn vào các phase thích hợp; gọi `mvn package` sẽ chạy từ đầu lifecycle cho đến `package`. Một plugin generate được bind vào `generate-sources` sẽ chạy trước compiler nếu thiết lập đúng. Người dùng không cần tự liệt kê `depends` giữa các phase.
+In Maven, standard tasks are bound to appropriate phases; invoking `mvn package` executes from the start of the lifecycle through `package`. A generator plugin bound to `generate-sources` runs before the compiler when configured properly. Users do not manually list `depends` between phases.
 
-Trong Gradle, những mối quan hệ tương ứng là dependency giữa task:
+In Gradle, the corresponding relationships are dependencies between tasks:
 
 ```kotlin
 val generateSource by tasks.registering {
-    // Action tạo source sẽ được triển khai ở đây.
+    // Source-generation action goes here.
 }
 
 tasks.named("compileJava") {
@@ -573,13 +573,13 @@ tasks.named("compileJava") {
 }
 ```
 
-Đây chỉ là **mẫu nối thứ tự**. Một task generator thực tế phải chỉ định input/output và đăng ký thư mục generated source làm source directory cho Java compilation. Nếu chỉ thêm `dependsOn` nhưng compiler không biết nơi chứa source sinh ra, output mới có thể vẫn không được biên dịch.
+This is only an **ordering pattern**. A real generator task must specify inputs/outputs and register the generated source folder as a source directory for Java compilation. Adding `dependsOn` alone without informing the compiler where generated sources live may leave the new outputs uncompiled.
 
-Gradle không đòi hỏi chạy task theo thứ tự khai báo trong file. Dùng `dependsOn` khi một task **bắt buộc phải chạy** trước task khác. `mustRunAfter` điều khiển thứ tự **khi cả hai task đều có mặt trong đồ thị**, nhưng không tự khiến task trước được thực thi.
+Gradle does not execute tasks in declaration order within the script. Use `dependsOn` when one task **must run** before another. `mustRunAfter` constrains order **when both tasks are present in the graph**, without causing the preceding task to run on its own.
 
-## 9. Chuyển cấu hình thư viện và classpath
+## 9. Migrating Library and Classpath Configuration
 
-Ant thường quản lý dependency thủ công:
+Ant often manages dependencies manually:
 
 ```xml
 <path id="compile.classpath">
@@ -593,7 +593,7 @@ Ant thường quản lý dependency thủ công:
 </javac>
 ```
 
-Maven và Gradle ưu tiên mô tả dependency bằng tọa độ artifact và repository:
+Maven and Gradle favor describing dependencies using artifact coordinates and repositories:
 
 Maven:
 
@@ -618,47 +618,47 @@ dependencies {
 }
 ```
 
-Các version ở trên chỉ minh họa cú pháp; project cần chọn và quản lý các phiên bản phù hợp. Trong quá trình chuyển đổi, phải kiểm kê:
+The versions above illustrate syntax only; projects must select and manage appropriate versions. During migration, inventory:
 
-1. **Thư viện compile-time, runtime và test**: một thư mục `lib` có thể đang trộn tất cả.
-2. **Dependency transitively cần thiết**: Maven/Gradle thường giải quyết dependency transitively, khác với việc chọn mọi JAR bằng FileSet.
-3. **JAR nội bộ**: có sẵn trong repository hay cần publish trước? Có thể cần private artifact repository.
-4. **Xung đột version**: build Ant trước đây có thể phụ thuộc tình cờ vào thứ tự JAR trong classpath.
-5. **Jar đóng gói ứng dụng**: JAR chuẩn không mặc nhiên là “fat JAR”; nếu ứng dụng cần bundle dependency runtime, phải thiết kế lại packaging.
+1. **Compile-time, runtime, and test libraries**: a single `lib` folder may mix all three.
+2. **Required transitive dependencies**: Maven/Gradle normally resolve dependencies transitively, unlike selecting every JAR via a FileSet.
+3. **Internal JARs**: are they already in a repository or do they need publishing first? A private artifact repository may be required.
+4. **Version conflicts**: the previous Ant build might have accidentally depended on JAR ordering on the classpath.
+5. **Packaged application JARs**: a standard JAR is not automatically a "fat JAR"; if the application needs bundled runtime dependencies, redesign packaging accordingly.
 
-Tránh chuyển nguyên trạng `lib/**/*` thành một dependency fileTree rộng mà không biết nội dung. Điều đó dễ che giấu dependency thừa hoặc xung đột version; mô hình tọa độ rõ ràng tạo tiền đề cho dependency management về lâu dài.
+Avoid migrating `lib/**/*` wholesale as a broad `fileTree` dependency without inspecting its contents. That hides unused dependencies and version conflicts; explicit coordinates establish proper long-term dependency management.
 
-## 10. Đầu vào, đầu ra, cấu hình và điều kiện
+## 10. Inputs, Outputs, Configuration, and Conditions
 
-### Property của Ant
+### Ant Properties
 
-Ant thường dùng:
+Ant commonly uses:
 
 ```bash
 ant -Denv=staging -Drelease.version=1.2.3 dist
 ```
 
-Các property có thể ảnh hưởng đến target qua `if`/`unless` hoặc nội suy `${...}`. Khi chuyển đổi, đừng giữ nguyên tên property và mặc định chúng có cùng phạm vi hoặc ưu tiên trong Maven/Gradle.
+Properties can affect targets through `if`/`unless` or `${...}` interpolation. During migration, do not keep identical property names and assume they have the same scope or precedence in Maven/Gradle.
 
 ### Maven
 
-Maven có property trong POM, profile và tham số dòng lệnh `-D`:
+Maven has POM properties, profiles, and `-D` command-line parameters:
 
 ```bash
 mvn -Prelease -Drelease.version=1.2.3 verify
 ```
 
-`-Prelease` kích hoạt profile tên `release` nếu project có khai báo; `-Drelease.version` cung cấp property mà plugin/POM có thể sử dụng. Profile không tự tương đương với target Ant: nó có thể thay đổi dependency, plugin execution, repository hoặc cấu hình khác.
+`-Prelease` activates a profile named `release` if defined in the project; `-Drelease.version` supplies a property usable by plugins/POMs. Profiles are not directly equivalent to Ant targets: a profile can alter dependencies, plugin executions, repositories, or other settings.
 
 ### Gradle
 
-Gradle thường dùng project property qua `-P`, và task/script truy cập thông qua Provider API:
+Gradle commonly uses project properties via `-P`, accessed in tasks/scripts via the Provider API:
 
 ```bash
 ./gradlew build -PbuildMode=staging
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 val buildMode = providers.gradleProperty("buildMode")
@@ -671,11 +671,11 @@ tasks.register("showBuildMode") {
 }
 ```
 
-`-P` là project property; `-D` của Gradle thường đặt JVM system property, không nên coi hai cách truyền này giống hệt nhau. Khi dùng task Gradle tùy chỉnh, ưu tiên Provider API và khai báo input/output thay vì lấy biến môi trường một cách không kiểm soát tại configuration time.
+`-P` passes a project property; Gradle's `-D` typically sets a JVM system property, so do not treat the two mechanisms as identical. In custom Gradle tasks, prefer the Provider API and explicit input/output declarations rather than reading environment variables uncontrolled at configuration time.
 
-### Điều kiện target và kiểm soát thao tác
+### Target Conditions and Operation Control
 
-Nếu Ant có:
+If Ant has:
 
 ```xml
 <target name="publish" if="release.enabled">
@@ -683,30 +683,30 @@ Nếu Ant có:
 </target>
 ```
 
-`if` của target Ant kiểm tra **sự hiện diện** của property, không có nghĩa yêu cầu giá trị `true`. Maven profile và Gradle `onlyIf` có ngữ nghĩa riêng. Phải thiết kế lại điều kiện với yêu cầu thực tế: cho phép phát hành khi nào, tới đâu, theo quyền nào, và bước nào cần chặn trước khi ghi/xóa.
+Ant's target `if` checks **whether the property is set**, not necessarily whether its value is `true`. Maven profiles and Gradle's `onlyIf` have their own semantics. Redesign conditions around real requirements: when publishing is permitted, to which target, with what permissions, and which guards block writing or deletion.
 
-Không nên đưa một thao tác phát hành vào `package` hoặc `build` mặc định nếu Ant trước đây chỉ phát hành khi gọi target riêng. Build tự động trên PR không nên bất ngờ publish artifact lên repository production.
+Never fold a release operation into default `package` or `build` if Ant previously released only when a dedicated target was invoked. Automated PR builds should never unexpectedly publish artifacts to a production repository.
 
-## 11. Chuyển công việc tùy chỉnh: chọn giải pháp theo mức độ
+## 11. Migrating Custom Work: Choosing Solutions by Level
 
-Trong build cũ, có thể gặp `<exec>` gọi shell, `<replace>` chỉnh file, `<javac>` custom, `<zip>` đặc biệt hoặc task Ant trong antlib. Với mỗi trường hợp, cân nhắc:
+Legacy builds may contain `<exec>` shell calls, `<replace>` file edits, custom `<javac>`, specialized `<zip>`, or Antlib tasks. For each case, evaluate:
 
-| Loại công việc | Maven | Gradle |
+| Work Type | Maven | Gradle |
 | --- | --- | --- |
-| Java compile, resource, test, jar thông thường | Dùng lifecycle/plugin chuẩn | Dùng plugin Java và task chuẩn |
-| Sinh mã từ schema | Plugin generator gắn phase `generate-sources` | Task generator + source directory + dependency |
-| Đóng gói tài nguyên đặc thù | Assembly/plugin packaging | Task `Copy`, `Zip`, `Tar` hoặc plugin distribution |
-| Kiểm tra metadata | Plugin validator/enforcer hoặc goal phù hợp | Task validation, nối vào `check`/task liên quan |
-| Phát hành repository | Deploy plugin và cấu hình nơi nhận | `maven-publish` + repository |
-| Legacy Ant task khó thay ngay | `maven-antrun-plugin` tạm thời | Có thể gọi Ant task qua `ant` trong Gradle |
+| Standard Java compile, resources, tests, JAR | Use standard lifecycle/plugins | Use Java plugin and standard tasks |
+| Code generation from schemas | Generator plugin bound to `generate-sources` | Generator task + source directory + dependency |
+| Custom resource packaging | Assembly/packaging plugins | `Copy`, `Zip`, `Tar` tasks or `distribution` plugin |
+| Metadata validation | Validator/enforcer plugin or suitable goal | Validation task wired into `check`/related task |
+| Repository publishing | Deploy plugin and target repo configuration | `maven-publish` + repository |
+| Legacy Ant task hard to replace immediately | Temporary `maven-antrun-plugin` | Invoke Ant task via `ant` in Gradle |
 
-Giữ một phần Ant trong thời gian chuyển đổi có thể là bước đệm hợp lý nếu chức năng quá đặc thù. Tuy nhiên, nên biết chính xác phần nào còn do Ant quản lý, phần nào đã được lifecycle/task mới điều phối, và tránh cùng lúc có **hai nguồn sự thật** cho cùng bước compile hoặc đóng gói.
+Keeping part of Ant temporarily can be a practical stepping stone for highly specialized behavior. However, know precisely what Ant still manages versus what the new lifecycle/tasks orchestrate, and avoid having **two sources of truth** for the same compilation or packaging step.
 
-Chẳng hạn, sau khi Maven compiler đã biên dịch source, không nên lại gọi nguyên target Ant `compile` từ Antrun mà không có lý do rõ; việc biên dịch hai lần có thể dùng classpath hoặc thư mục output khác nhau.
+For instance, once the Maven compiler compiles sources, do not also call Ant's `compile` target from Antrun without clear justification; compiling twice may use different classpaths or output directories.
 
-## 12. Dự án nhiều module: tổ chức lại dependency thay vì chạy `subant`
+## 12. Multi-Module Projects: Model Dependencies Instead of Running `subant`
 
-Ant có thể dùng `<subant>` hoặc `<ant antfile="...">` để build tuần tự các module. Khi chuyển, nên xác định dependency giữa module:
+Ant may use `<subant>` or `<ant antfile="...">` to build modules sequentially. When migrating, model inter-module dependencies explicitly:
 
 ```text
 common
@@ -716,65 +716,65 @@ service
 web
 ```
 
-Maven hỗ trợ reactor với parent/aggregator POM chứa danh sách `modules` và dependency giữa artifact module. Gradle hỗ trợ multi-project build với `settings.gradle.kts` chứa `include("common", "service", "web")` và project dependency như `implementation(project(":common"))`.
+Maven supports a reactor with a parent/aggregator POM listing `modules` and artifact dependencies between modules. Gradle supports multi-project builds with `settings.gradle.kts` containing `include("common", "service", "web")` and project dependencies such as `implementation(project(":common"))`.
 
-Nếu mô hình cũ có target chạy `common` trước rồi `service` nhưng Gradle/Maven không khai báo dependency giữa hai module, build có thể chỉ thành công vì artifact cũ còn trên đĩa. Vì vậy cần mô hình hóa dependency bằng cơ chế module chính thức của công cụ mới.
+If the old model ran `common` before `service` via target order, but Gradle/Maven omits the dependency declaration between those two modules, builds might only succeed while stale artifacts sit on disk. Therefore, model dependencies using the new tool's native module mechanism.
 
-Với CI, thay vì chạy các build con một cách thủ công, có thể sử dụng reactor/task graph để chỉ build module cần thiết cùng dependency của chúng, tùy mục tiêu. Đồng thời kiểm tra cách chia sẻ version, dependency management, plugin configuration và publication cho nhiều module.
+In CI, instead of invoking sub-builds manually, you can leverage the reactor or task graph to build only required modules and their dependencies as appropriate. Also verify how versions, dependency management, plugin configurations, and publications are shared across modules.
 
-## 13. Giữ tương đương hành vi khi chuyển đổi
+## 13. Preserving Behavioral Equivalence During Migration
 
-Khi thay `ant clean dist` bằng `mvn clean package` hoặc `./gradlew clean build`, hai câu lệnh **không bảo đảm đầu ra giống hệt nhau**. Các khác biệt dễ gặp:
+When replacing `ant clean dist` with `mvn clean package` or `./gradlew clean build`, the two commands **do not guarantee identical outputs**. Common differences include:
 
-- **Tên và vị trí artifact**: Ant có thể tạo `dist/app.jar`; Maven thường tạo `target/artifactId-version.jar`; Gradle thường tạo `build/libs/name-version.jar`.
-- **Manifest**: Ant `jar` có thể khai báo `Main-Class` hoặc các thuộc tính khác; Maven/Gradle cần cấu hình tương ứng nếu ứng dụng chạy trực tiếp.
-- **Resource filtering**: Ant `copy` với filterset có thể thay token; Maven resources plugin hoặc Gradle `processResources` cần quy tắc thay token riêng.
-- **Classpath và dependency**: JAR bên ngoài, test library, plugin hoặc JAR nội bộ cần được khai báo trong mô hình dependency mới.
-- **Bộ test được chạy**: mẫu tên test, framework, integration test và môi trường chuẩn bị có thể khác.
-- **File được đưa vào package**: include/exclude, file rác, permission và cấu trúc archive phải được xem xét.
-- **Thời gian tạo và metadata**: ZIP/JAR có thể khác byte vì timestamp, thứ tự entry hoặc metadata dù nội dung chức năng tương đương.
-- **Hành vi xóa/ghi/publish**: không được vô tình làm bước build thường thành bước xóa ngoài phạm vi hay phát hành ra hệ thống thật.
+- **Artifact name and location**: Ant may produce `dist/app.jar`; Maven typically produces `target/artifactId-version.jar`; Gradle typically produces `build/libs/name-version.jar`.
+- **Manifest**: Ant `jar` may declare `Main-Class` or other attributes; Maven/Gradle need equivalent configuration if the app is launched directly.
+- **Resource filtering**: Ant `copy` with `filterset` can substitute tokens; Maven resources plugin or Gradle `processResources` requires explicit filtering rules.
+- **Classpath and dependencies**: external JARs, test libraries, plugins, or internal JARs must be declared in the new dependency model.
+- **Test suite executed**: test name patterns, frameworks, integration tests, and environment setup may differ.
+- **Packaged files**: includes/excludes, stray files, permissions, and archive structure must be reviewed.
+- **Creation timestamps and metadata**: ZIP/JAR files can differ byte-for-byte due to timestamps, entry ordering, or metadata even when functionally equivalent.
+- **Delete/write/publish behavior**: normal build steps must never accidentally delete out-of-scope files or publish to live systems.
 
-Để giảm phụ thuộc vào vị trí file cũ, tốt nhất cập nhật các script/CI tiêu thụ artifact sang đường dẫn mới. Nếu cần giữ hợp đồng với hệ thống khác, thêm một task stage/copy hoặc cấu hình tên artifact tại công cụ mới, và ghi rõ vì sao cần tương thích.
+To reduce coupling to legacy file paths, it is best to update downstream scripts/CI to read from the new paths. If compatibility with external systems must be preserved, add an explicit staging/copy task or configure the artifact name in the new tool, documenting why compatibility is needed.
 
-## 14. Quy trình chuyển đổi theo từng giai đoạn
+## 14. Phased Migration Workflow
 
-### Giai đoạn A: xác định hành vi Ant hiện hữu
+### Phase A: Identify Existing Ant Behavior
 
-1. Lập danh sách target và phụ thuộc từ `build.xml` cùng các file import.
-2. Phân loại target thành compile, resource, test, package, distribution, publish và công việc tùy chỉnh.
-3. Liệt kê đường dẫn source, resources, test, thư viện, biến cấu hình và đầu ra.
-4. Ghi lại lệnh mà developer và CI đang chạy, nhất là target mặc định và target có tác động ra ngoài.
+1. List targets and dependencies from `build.xml` and imported files.
+2. Categorize targets into compile, resources, test, package, distribution, publish, and custom tasks.
+3. List source, resource, test, library, config variable, and output paths.
+4. Record commands executed by developers and CI, especially default targets and targets with external side effects.
 
-### Giai đoạn B: chọn ánh xạ trong tool đích
+### Phase B: Choose Mappings in the Target Tool
 
-Với Maven, bắt đầu từ layout chuẩn và phase `compile`/`test`/`package`; chỉ thêm plugin cho chức năng chưa có. Với Gradle, áp dụng plugin `java` và những task chuẩn, sau đó tạo task tùy chỉnh khi thật sự cần.
+With Maven, start from the standard layout and `compile`/`test`/`package` phases; add plugins only for missing functionality. With Gradle, apply the `java` plugin and standard tasks, adding custom tasks only when genuinely needed.
 
-Đặc biệt tránh **tạo toàn bộ target Ant thành task Gradle mới** nếu chúng đã được plugin tạo ra. Chẳng hạn không cần viết lại `compileJava` bằng `Exec` gọi `javac` khi Java plugin đã xử lý compiler, classpath và incremental input.
+Specifically avoid **recreating every Ant target as a new Gradle task** if plugins already provide them. For example, do not rewrite `compileJava` using `Exec` calling `javac` when the Java plugin already handles compiler invocation, classpaths, and incremental inputs.
 
-### Giai đoạn C: kết nối tính năng còn thiếu
+### Phase C: Wire Missing Capabilities
 
-Chuyển các bước sinh mã, code quality, đóng gói distribution, integration test và publishing tới plugin/task đúng mục đích. Việc tạo classpath, nguồn generated source và artifact cần theo chuẩn tool mới để tránh phụ thuộc vào lần chạy trước.
+Migrate code generation, code quality checks, distribution packaging, integration tests, and publishing to purpose-built plugins/tasks. Ensure classpaths, generated sources, and artifacts follow the new tool's conventions rather than depending on leftovers from previous runs.
 
-### Giai đoạn D: cập nhật điểm vào và CI
+### Phase D: Update Entry Points and CI
 
-| Trước với Ant | Sau với Maven (nếu phù hợp) | Sau với Gradle (nếu phù hợp) |
+| Before with Ant | After with Maven (if applicable) | After with Gradle (if applicable) |
 | --- | --- | --- |
 | `ant clean compile` | `mvn clean compile` | `./gradlew clean compileJava` |
 | `ant test` | `mvn test` | `./gradlew test` |
-| `ant clean dist` | `mvn clean package` hoặc mục tiêu assembly | `./gradlew clean build` hoặc task distribution |
-| `ant verify` | `mvn verify` | `./gradlew check` hoặc `build` |
-| `ant publish` | `mvn deploy` nếu là artifact repository | `./gradlew publish` nếu đã cấu hình plugin |
+| `ant clean dist` | `mvn clean package` or assembly goal | `./gradlew clean build` or distribution task |
+| `ant verify` | `mvn verify` | `./gradlew check` or `build` |
+| `ant publish` | `mvn deploy` if targeting an artifact repo | `./gradlew publish` if plugin configured |
 
-Đổi command của CI chỉ là một phần: phải cập nhật artifact path, test report path, cache directory, dependency credentials, Java/Gradle/Maven version và điều kiện publish. Một hệ thống CI không nên chạy đồng thời cả Ant lẫn Maven/Gradle cho cùng nhiệm vụ chỉ vì chưa xóa lệnh cũ.
+Changing the CI command is only part of the work: update artifact paths, test report paths, cache directories, dependency credentials, Java/Gradle/Maven versions, and publish conditions. A CI system should not keep running both Ant and Maven/Gradle for the same job merely because old commands were never removed.
 
-### Giai đoạn E: đối chiếu đầu ra và loại bỏ phần Ant không còn dùng
+### Phase E: Compare Outputs and Remove Unused Ant Parts
 
-Khi công cụ mới đã biểu diễn được chức năng của các target Ant, rà soát các lời gọi `ant` còn lại, nhiệm vụ bị chạy hai lần và dependency chỉ tồn tại ở máy của người viết. Có thể giữ Ant cho những công việc chưa chuyển, nhưng cần xác định ranh giới rõ và không để hai công cụ cùng quản lý một đầu ra mà không có thỏa thuận.
+Once the new tool represents the Ant targets' functionality, audit remaining `ant` calls, duplicated work, and dependencies present only on an author's machine. Ant may be retained for unmigrated work, provided boundaries are explicit and both tools do not manage the same output without agreement.
 
-## 15. Tình huống minh họa: target `dist` tạo ZIP chứa ứng dụng
+## 15. Illustrative Scenario: `dist` Target Creating an Application ZIP
 
-Giả sử trong Ant:
+Suppose Ant has:
 
 ```xml
 <target name="dist" depends="jar">
@@ -785,55 +785,55 @@ Giả sử trong Ant:
 </target>
 ```
 
-Nếu chuyển đơn giản sang `mvn package` và chỉ để Maven tạo JAR thì **chưa đầy đủ**: mất ZIP và scripts. Ánh xạ đúng theo đầu ra:
+Simply migrating to `mvn package` and letting Maven produce only a JAR is **incomplete**: the ZIP and scripts are lost. Map accurately by output:
 
-1. Để Maven `package` hoặc Gradle `jar` tạo JAR.
-2. Cấu hình plugin assembly trong Maven hoặc task `Zip` trong Gradle để lấy JAR cùng scripts.
-3. Giữ cấu trúc thư mục, tên file, quyền cần thiết của scripts và nội dung archive theo yêu cầu.
-4. Cập nhật CI để lấy `catalog.zip` từ thư mục distribution mới hoặc cấu hình tên/đường dẫn phù hợp.
+1. Let Maven `package` or Gradle `jar` build the JAR.
+2. Configure the Maven assembly plugin or a Gradle `Zip` task to bundle the JAR together with `scripts`.
+3. Preserve directory structure, filenames, required script permissions, and archive contents as required.
+4. Update CI to collect `catalog.zip` from the new distribution directory or configure matching names/paths.
 
-Nếu ZIP là artifact phát hành, chỉ sau khi bundle đúng và các kiểm tra bắt buộc thành công mới cho pipeline publish nó. Không nên đồng nhất thao tác **tạo distribution** với **triển khai ra production**.
+If the ZIP is a release artifact, allow the pipeline to publish it only after proper bundling and required checks pass. Do not conflate **creating a distribution** with **deploying to production**.
 
-## 16. Lựa chọn Maven hay Gradle khi đang có Ant
+## 16. Choosing Maven or Gradle When Coming from Ant
 
-Không có một ánh xạ tuyệt đối cho mọi dự án. Việc lựa chọn phụ thuộc vào tính chất build:
+There is no single mapping ideal for every project. The choice depends on build characteristics:
 
-| Tiêu chí | Maven thường thuận lợi khi | Gradle thường thuận lợi khi |
+| Criterion | Maven Is Often Advantageous When | Gradle Is Often Advantageous When |
 | --- | --- | --- |
-| Cấu trúc Java chuẩn | Cần quy ước và lifecycle ổn định, ít logic riêng | Cũng hỗ trợ tốt bằng Java plugin |
-| Tùy chỉnh workflow | Có plugin phù hợp để bind vào phase | Cần nhiều task tùy chỉnh và task graph rõ |
-| Multi-module | Dùng reactor và POM theo quy ước | Muốn dependency project và logic task linh hoạt |
-| Quản lý dependency | Muốn POM, dependency management phổ biến | Muốn cấu hình dependency và variant qua plugin |
-| Tái sử dụng logic build | Parent POM, plugin/shared configuration | Convention plugin và plugin tùy chỉnh |
-| Ant đang chứa nhiều tác vụ đặc thù | Có thể cần plugin chuyển tiếp như Antrun | Có thể dùng Ant integration trong thời gian chuyển |
+| Standard Java structure | Stable conventions and lifecycle with minimal custom logic are desired | Also well supported via the Java plugin |
+| Workflow customization | Suitable plugins exist to bind into phases | Many custom tasks and an explicit task graph are needed |
+| Multi-module | Conventional reactor and POMs fit well | Flexible project dependencies and task logic are desired |
+| Dependency management | Standard POMs and dependencyManagement are preferred | Plugin-based dependency and variant configuration is preferred |
+| Build logic reuse | Parent POMs, plugins/shared configuration | Convention plugins and custom plugins |
+| Ant has many custom tasks | Transition plugins like Antrun may be needed | Ant integration can be used during the transition |
 
-Quyết định nên dựa trên số lượng target tùy biến, loại output, plugin hệ sinh thái, công cụ CI và kỹ năng đội dự án. **Maven không phải cách “đổi tên target” thành phase, và Gradle không phải cách “chép nguyên build.xml” thành nhiều task tùy chỉnh.** Mỗi công cụ có cơ chế chuẩn để diễn đạt cùng một mục đích.
+Base the decision on the number of custom targets, output types, ecosystem plugins, CI tooling, and team skills. **Maven is not "renaming targets to phases," and Gradle is not "copying `build.xml` verbatim into custom tasks."** Each tool has idiomatic mechanisms to express the same intent.
 
-## 17. Những lỗi ánh xạ thường gặp
+## 17. Common Mapping Pitfalls
 
-**Lỗi 1: `mvn deploy` được dùng thay target triển khai ứng dụng.** Maven `deploy` phổ biến là upload artifact vào remote repository. Nếu Ant cũ restart server, cần pipeline deployment đúng chức năng.
+**Mistake 1: Using `mvn deploy` to replace an application-deployment target.** Maven `deploy` normally uploads artifacts to a remote repository. If legacy Ant restarted servers, build a dedicated deployment pipeline.
 
-**Lỗi 2: Chỉ ánh xạ target theo tên.** Một target Ant `package` có thể chỉ copy file, còn `test` có thể làm integration test. Luôn đọc task bên trong và xác định đầu ra.
+**Mistake 2: Mapping targets solely by name.** An Ant `package` target might merely copy files, while `test` might run integration tests. Always read the tasks inside and check outputs.
 
-**Lỗi 3: Mất bước sinh source.** Maven/Gradle compile được source có sẵn nhưng không sinh code mới vì generator chưa được nối vào phase/task compilation.
+**Mistake 3: Losing source-generation steps.** Maven/Gradle compiles existing sources yet fails to generate new code because the generator was never wired into compilation phases/tasks.
 
-**Lỗi 4: Chạy unit test nhưng bỏ integration test.** Ant có thể chạy cả hai loại test trong target `verify`, còn Maven/Gradle mặc định chỉ nhận những test và plugin đã cấu hình.
+**Mistake 4: Running unit tests while dropping integration tests.** Ant may have run both in a `verify` target, whereas Maven/Gradle by default runs only configured tests and plugins.
 
-**Lỗi 5: Hard-code tên JAR và thư mục cũ.** Build mới có artifact tên gắn version; một script CI vẫn chờ `dist/app.jar` sẽ báo lỗi dù compile/package thành công.
+**Mistake 5: Hardcoding old JAR names and directories.** The new build produces versioned artifact names; a CI script still expecting `dist/app.jar` will fail despite successful compilation and packaging.
 
-**Lỗi 6: Mang theo mọi thao tác shell của Ant.** Maven và Gradle có task/plugin tương ứng, giúp hạn chế phụ thuộc vào `sh`, `cmd`, `cp` hoặc `rm` trên hệ điều hành cụ thể.
+**Mistake 6: Carrying over every Ant shell command.** Maven and Gradle provide native tasks/plugins that reduce reliance on OS-specific `sh`, `cmd`, `cp`, or `rm` invocations.
 
-**Lỗi 7: Dùng `dependsOn` hoặc thứ tự phase để thay kiểm tra đầu vào.** Quan hệ thứ tự không chứng minh version hợp lệ, artifact đã kiểm thử hay quyền phát hành đủ. Các điều kiện an toàn vẫn cần được mô tả riêng.
+**Mistake 7: Relying on `dependsOn` or phase ordering as input validation.** Ordering alone does not verify valid versions, tested artifacts, or release authorization. Safety checks still require explicit definitions.
 
-**Lỗi 8: Hiểu nhầm `mvn install` là cài ứng dụng.** Maven `install` đưa artifact vào local Maven repository, không cài service vào hệ điều hành.
+**Mistake 8: Misunderstanding `mvn install` as application installation.** Maven `install` puts the artifact into the local Maven repository; it does not install an OS service.
 
-## 18. Ghi nhớ khi ánh xạ Ant sang Maven hoặc Gradle
+## 18. Key Takeaways When Mapping Ant to Maven or Gradle
 
-Trước tiên, **đọc ý nghĩa và đầu ra của từng target Ant**. Sau đó, ánh xạ:
+First, **understand the intent and outputs of each Ant target**. Then map:
 
-- Công việc Java chuẩn sang lifecycle phase/goal của Maven hoặc task có sẵn của Gradle.
-- Công việc tùy biến sang plugin/task phù hợp, với dependency và đầu vào/đầu ra rõ ràng.
-- Các target tổng hợp như `dist`/`all` sang điểm vào tạo đủ artifact cần thiết, không tự giả định `package` hay `build` đã tương đương.
-- Công việc publish/deploy sang cơ chế có đúng ý nghĩa đích nhận và bảo vệ quyền phát hành.
+- Standard Java work to Maven lifecycle phases/goals or built-in Gradle tasks.
+- Custom work to suitable plugins/tasks with explicit dependencies and inputs/outputs.
+- Aggregate targets like `dist`/`all` to entry points that produce all required artifacts, without assuming `package` or `build` is automatically equivalent.
+- Publish/deploy work to mechanisms matching the true destination and safeguarding release permissions.
 
-**Đích của quá trình chuyển đổi là một bản build có hành vi rõ ràng, dễ tái hiện và dùng đúng cơ chế của công cụ mới**, chứ không phải giữ nguyên số lượng target hay tên gọi. Nếu kết quả biên dịch, tài nguyên, test, archive và phát hành đáp ứng yêu cầu cũ với cấu hình mới dễ hiểu hơn, việc ánh xạ đã đi đúng hướng.
+**The goal of migration is a build with clear, reproducible behavior using the new tool's proper mechanisms**, not preserving the exact target count or names. When compilation, resources, tests, archives, and releases meet existing requirements with clearer configuration, the mapping is on the right track.

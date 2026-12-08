@@ -1,16 +1,16 @@
-# Kết hợp nhiều đối tượng giá trị và kiểm soát tham chiếu có thể thay đổi
+# Composing Multiple Value Objects and Controlling Mutable References
 
-Một khái niệm nghiệp vụ thường được tạo thành từ nhiều giá trị nhỏ hơn. Địa chỉ giao hàng có thể gồm người nhận, số điện thoại, các dòng địa chỉ và khoảng thời gian nhận hàng. Số tiền gồm giá trị số và đơn vị tiền tệ. Khoảng thời gian gồm thời điểm bắt đầu và kết thúc. Nếu mô hình biểu diễn tất cả bằng những chuỗi và con số rời rạc, quy tắc giữa các phần dễ bị phân tán và dữ liệu có thể rơi vào trạng thái không hợp lệ.
+A business concept is often formed from several smaller values. A shipping destination may consist of a recipient, phone number, address lines, and a delivery time window. Money consists of a numeric amount and a currency unit. A time period consists of a start timestamp and an end timestamp. If the model represents all of these as disconnected strings and numbers, rules across the parts become scattered and data can fall into invalid states.
 
-Trong Domain-Driven Design (DDD), **Value Object (đối tượng giá trị)** có thể được kết hợp để tạo thành một value object lớn hơn. Cách kết hợp này giúp mô hình diễn đạt một khái niệm nghiệp vụ hoàn chỉnh bằng những thành phần có ý nghĩa. Tuy nhiên, việc ghép các object lại với nhau chưa đủ để bảo đảm tính bất biến. Nếu một thành phần bên trong vẫn có thể bị thay đổi thông qua tham chiếu bên ngoài, value object tổng hợp có thể âm thầm đổi giá trị sau khi được tạo.
+In Domain-Driven Design (DDD), **Value Objects** can be composed to form a larger value object. Composition allows the model to express a complete business concept using meaningful building blocks. However, combining objects together is not enough to guarantee immutability. If an inner component can still be mutated via an external reference, the composite value object can silently change its value after creation.
 
-Bài này trình bày cách kết hợp nhiều value object, kiểm soát tham chiếu có thể thay đổi (mutable reference), tránh lỗi chia sẻ tham chiếu (aliasing), và bảo vệ tính bất biến từ ngoài vào trong. Các ví dụ dùng Java để minh họa constructor, record, collection, mảng, ngày giờ, equality, aggregate và kiểm thử.
+This article covers how to compose multiple value objects, control mutable references, avoid aliasing bugs, and protect immutability from the outside in. Examples use Java to illustrate constructors, records, collections, arrays, dates/times, equality, aggregates, and testing.
 
-## 1. Kết hợp nhiều Value Object để diễn tả một khái niệm
+## 1. Composing Multiple Value Objects to Express a Concept
 
-### 1.1. Từ các giá trị rời rạc đến một khái niệm có ý nghĩa
+### 1.1. From Disconnected Values to a Meaningful Concept
 
-Giả sử một đơn hàng có thông tin giao hàng. Cách biểu diễn ban đầu có thể gồm nhiều thuộc tính:
+Suppose an order has shipping details. An initial representation might consist of many fields:
 
 ```java
 class Order {
@@ -26,15 +26,15 @@ class Order {
 }
 ```
 
-Cách này khiến `Order` phải biết ý nghĩa và quy tắc của từng trường. Việc kiểm tra số điện thoại, địa chỉ, quốc gia và khoảng thời gian có thể bị lặp lại ở nhiều nơi. Một số trường cũng có thể bị cập nhật riêng lẻ, tạo ra trạng thái không nhất quán.
+This forces `Order` to know the meaning and rules of every field. Validation of phone numbers, addresses, countries, and time windows can get duplicated in multiple places. Individual fields could also be updated independently, producing inconsistent states.
 
-Ta có thể nhóm các giá trị thành những value object nhỏ:
+We can group values into small value objects:
 
-- `Recipient`: người nhận và thông tin liên hệ.
-- `PostalAddress`: địa chỉ bưu chính.
-- `DeliveryWindow`: khoảng thời gian giao hàng.
+- `Recipient`: recipient and contact details.
+- `PostalAddress`: mailing address.
+- `DeliveryWindow`: delivery time window.
 
-Sau đó kết hợp chúng thành `DeliveryDestination`:
+Then compose them into `DeliveryDestination`:
 
 ```text
 DeliveryDestination
@@ -51,42 +51,42 @@ DeliveryDestination
         └── EndsAt
 ```
 
-`DeliveryDestination` biểu diễn một khái niệm hoàn chỉnh mà nghiệp vụ có thể sử dụng như một đơn vị. `Order` có thể thay đổi toàn bộ điểm giao hàng bằng một hành vi như `changeDeliveryDestination(destination)` thay vì cho phép bên ngoài sửa từng trường.
+`DeliveryDestination` represents a complete concept that the business can treat as a single unit. `Order` can replace the entire delivery destination through a behavior like `changeDeliveryDestination(destination)` instead of letting callers mutate individual fields.
 
-### 1.2. Composition không phải là kế thừa
+### 1.2. Composition Is Not Inheritance
 
-Kết hợp value object (composition) diễn tả quan hệ “bao gồm” hoặc “được cấu thành từ”. `DeliveryDestination` bao gồm `Recipient`, `PostalAddress` và `DeliveryWindow`. Mỗi thành phần vẫn giữ tên, quy tắc và ý nghĩa riêng.
+Composing value objects (composition) expresses a "contains" or "is composed of" relationship. `DeliveryDestination` contains `Recipient`, `PostalAddress`, and `DeliveryWindow`. Each component retains its own name, rules, and meaning.
 
-Không cần tạo một hệ thống kế thừa chỉ để tái sử dụng các thuộc tính. Ví dụ, `ShippingAddress` và `BillingAddress` có thể cùng chứa một `PostalAddress`, nhưng hai khái niệm vẫn có quy tắc sử dụng khác nhau. Chúng có thể là hai value object riêng cùng sử dụng thành phần địa chỉ.
+There is no need to build an inheritance hierarchy just to reuse attributes. For example, `ShippingAddress` and `BillingAddress` may both contain a `PostalAddress`, yet the two concepts still have distinct usage rules. They can be two separate value objects that both use the address component.
 
-Composition phù hợp khi:
+Composition works well when:
 
-- Một khái niệm có các phần con có ý nghĩa rõ ràng.
-- Các phần con có thể được xác thực và kiểm thử độc lập.
-- Khái niệm tổng hợp cần áp dụng thêm quy tắc liên quan đến nhiều phần.
-- Các phần không cần định danh và vòng đời độc lập như entity.
+- A concept has clearly meaningful sub-parts.
+- Sub-parts can be validated and tested independently.
+- The composite concept needs to enforce additional cross-part rules.
+- Sub-parts do not require independent identity and lifecycle like entities.
 
-### 1.3. Value object tổng hợp vẫn là một value object
+### 1.3. A Composite Value Object Is Still a Value Object
 
-Khi một value object chứa các value object khác, nó không tự động trở thành entity hay aggregate. Nó vẫn được nhận diện bằng toàn bộ giá trị cấu thành, không có identity riêng.
+When a value object contains other value objects, it does not automatically become an entity or aggregate. It is still identified by the entirety of its constituent values, without a separate identity.
 
-Ví dụ, hai `DeliveryDestination` có cùng người nhận, địa chỉ và khoảng thời gian được xem là bằng nhau theo quy tắc equality của mô hình. Nếu một dòng địa chỉ thay đổi, ta tạo một giá trị `DeliveryDestination` mới. Không cần sửa đối tượng cũ tại chỗ.
+For example, two `DeliveryDestination` instances with the same recipient, address, and time window are considered equal according to the model's equality rules. If an address line changes, we create a new `DeliveryDestination` value. There is no need to mutate the old object in place.
 
-Một composite value object thường:
+A composite value object typically:
 
-- Không có ID riêng chỉ để phân biệt các instance.
-- Không có repository riêng để lưu và truy xuất độc lập.
-- Không quản lý vòng đời dài hạn như entity.
-- Có thể được chia sẻ giữa nhiều đối tượng nếu toàn bộ object graph bất biến.
-- Được thay thế bằng một giá trị mới khi dữ liệu thay đổi.
+- Has no separate ID just to distinguish instances.
+- Has no separate repository to persist and retrieve independently.
+- Does not manage a long-lived lifecycle like an entity.
+- Can be shared among multiple objects if the entire object graph is immutable.
+- Is replaced with a new value when data changes.
 
-Nếu một thành phần cần được theo dõi độc lập, có trạng thái thay đổi riêng, quyền truy cập riêng hoặc vòng đời không phụ thuộc object bao ngoài, hãy đánh giá xem nó có thực chất là entity hay không.
+If a component needs to be tracked independently, has its own mutable state, separate access permissions, or a lifecycle independent of the enclosing object, evaluate whether it is actually an entity.
 
-## 2. Vì sao tham chiếu có thể thay đổi gây nguy hiểm?
+## 2. Why Are Mutable References Dangerous?
 
-### 2.1. Mutable reference và aliasing
+### 2.1. Mutable References and Aliasing
 
-Một object có thể được nhiều biến cùng tham chiếu. Nếu một biến sửa object, các nơi còn lại cũng nhìn thấy thay đổi đó. Hiện tượng này thường được gọi là **aliasing** (nhiều bí danh cùng trỏ đến một object).
+One object can be referenced by multiple variables. If one variable mutates the object, every other holder sees that change too. This phenomenon is commonly called **aliasing** (multiple aliases pointing to the same object).
 
 ```java
 List<String> source = new ArrayList<>();
@@ -99,11 +99,11 @@ System.out.println(addressLines);
 // [12 Nguyễn Huệ, Tầng 3]
 ```
 
-Nếu một value object giữ trực tiếp `source`, bên gọi vẫn có thể thay đổi nội dung bên trong value object mà không gọi bất kỳ hành vi nào của nó. Điều này phá vỡ tính bất biến và khiến quy tắc nghiệp vụ khó kiểm soát.
+If a value object keeps a direct reference to `source`, the caller can still alter the contents inside the value object without invoking any of its methods. This breaks immutability and makes business rules hard to enforce.
 
-### 2.2. Một tham chiếu có thể làm value object thay đổi từ bên ngoài
+### 2.2. A Reference Can Let a Value Object Mutate from Outside
 
-Ví dụ sau trông có vẻ hợp lý nhưng không an toàn:
+The following example looks reasonable yet is unsafe:
 
 ```java
 public final class Address {
@@ -119,20 +119,20 @@ public final class Address {
 }
 ```
 
-Có hai lỗ hổng:
+There are two flaws:
 
-1. Constructor giữ nguyên tham chiếu do caller truyền vào. Caller có thể sửa list gốc sau khi tạo `Address`.
-2. Accessor trả trực tiếp list nội bộ. Caller có thể gọi `add`, `remove` hoặc `clear` để thay đổi `Address`.
+1. The constructor retains the exact reference passed in by the caller. The caller can modify the original list after creating `Address`.
+2. The accessor returns the internal list directly. The caller can call `add`, `remove`, or `clear` to mutate `Address`.
 
-Từ khóa `final` chỉ ngăn biến `lines` trỏ sang một list khác. Nó không làm cho object `List` mà biến đang trỏ đến trở nên bất biến.
+The `final` keyword only prevents the `lines` variable from being reassigned to a different list. It does not make the `List` object pointed to by that variable immutable.
 
-### 2.3. Bất biến nông và bất biến sâu
+### 2.3. Shallow Immutability vs. Deep Immutability
 
-**Bất biến nông (shallow immutability)** nghĩa là các tham chiếu ở lớp ngoài không thể được gán lại, nhưng object được tham chiếu vẫn có thể thay đổi.
+**Shallow immutability** means outer references cannot be reassigned, yet the referenced objects themselves can still change.
 
-**Bất biến sâu (deep immutability)** nghĩa là toàn bộ object graph có thể quan sát qua value object không thể bị thay đổi sau khi tạo. Các object con, collection và phần tử trong collection cũng phải bất biến hoặc được bảo vệ.
+**Deep immutability** means the entire object graph observable through the value object cannot be modified after creation. Child objects, collections, and elements within collections must also be immutable or protected.
 
-Ví dụ:
+Example:
 
 ```text
 ImmutableAddress
@@ -141,15 +141,15 @@ ImmutableAddress
         └── MutableContact
 ```
 
-List có thể không cho phép thêm hoặc xóa phần tử, nhưng từng `MutableContact` vẫn có thể bị sửa. Khi đó, object tổng hợp chưa bất biến sâu.
+The list may forbid adding or removing elements, yet each `MutableContact` can still be mutated. In that case, the composite object is not deeply immutable.
 
-Để bảo vệ value object, cần kiểm soát cả hai hướng: dữ liệu đi vào constructor và dữ liệu đi ra qua accessor. Đồng thời, phải xem xét khả năng thay đổi của từng phần tử bên trong.
+To protect a value object, control both directions: data entering the constructor and data leaving via accessors. Also inspect the mutability of every inner element.
 
-## 3. Nguyên tắc bảo vệ tham chiếu
+## 3. Principles for Protecting References
 
-### 3.1. Không giữ trực tiếp tham chiếu mutable từ bên ngoài
+### 3.1. Never Retain External Mutable References Directly
 
-Khi nhận một collection có thể thay đổi, hãy tạo một bản sao an toàn hoặc chuyển nó thành collection bất biến:
+When receiving a mutable collection, make a safe copy or convert it into an immutable collection:
 
 ```java
 public final class Address {
@@ -165,13 +165,13 @@ public final class Address {
 }
 ```
 
-`List.copyOf` tạo một list không thể sửa qua API collection và bảo đảm thay đổi về sau ở collection nguồn không làm thay đổi list kết quả. Nó cũng từ chối phần tử `null`, điều này có thể phù hợp với mô hình yêu cầu mỗi dòng địa chỉ đều hợp lệ.
+`List.copyOf` creates a list that cannot be modified via the collection API and ensures subsequent changes to the source collection do not affect the resulting list. It also rejects `null` elements, which may align with a model requiring every address line to be valid.
 
-Với `Set` và `Map`, có thể dùng `Set.copyOf` và `Map.copyOf`. Nếu cần giữ thứ tự hoặc dùng một kiểu collection cụ thể, hãy tạo bản sao trước rồi bọc bằng một API chỉ đọc phù hợp.
+For `Set` and `Map`, you can use `Set.copyOf` and `Map.copyOf`. If order preservation or a specific collection type is needed, copy first and then wrap with an appropriate read-only API.
 
-### 3.2. Phân biệt bản sao với view chỉ đọc
+### 3.2. Distinguish a Copy from a Read-Only View
 
-`Collections.unmodifiableList(source)` chỉ tạo một view không cho caller sửa qua view đó. Nếu caller còn giữ `source` và thay đổi nó, view vẫn phản ánh thay đổi.
+`Collections.unmodifiableList(source)` only creates a view that prevents the caller from mutating through that view. If the caller still holds `source` and mutates it, the view reflects those changes.
 
 ```java
 List<String> source = new ArrayList<>(List.of("A"));
@@ -181,7 +181,7 @@ source.add("B");
 System.out.println(view); // [A, B]
 ```
 
-Nếu muốn snapshot độc lập, hãy sao chép trước:
+If you want an independent snapshot, copy first:
 
 ```java
 List<String> snapshot = Collections.unmodifiableList(
@@ -189,20 +189,20 @@ List<String> snapshot = Collections.unmodifiableList(
 );
 ```
 
-Với phần tử bất biến, `List.copyOf(source)` thường là cách ngắn gọn hơn. Điều quan trọng là hiểu khác biệt giữa “caller không sửa được qua tham chiếu này” và “giá trị không bị thay đổi bởi bất kỳ tham chiếu mutable nào khác”.
+With immutable elements, `List.copyOf(source)` is usually more concise. What matters is understanding the difference between "the caller cannot mutate through this reference" and "the value cannot be changed by any other mutable reference".
 
-### 3.3. Kiểm soát dữ liệu trả ra
+### 3.3. Control Returned Data
 
-Nếu accessor trả collection mutable nội bộ, caller có thể phá vỡ bất biến. Có hai hướng:
+If an accessor returns an internal mutable collection, callers can break immutability. There are two options:
 
-- Trả collection bất biến đã được tạo an toàn ở constructor.
-- Trả defensive copy nếu API cần cung cấp một bản có thể chỉnh sửa mà không ảnh hưởng object gốc.
+- Return an immutable collection already safely created in the constructor.
+- Return a defensive copy if the API needs to provide a modifiable copy without affecting the original object.
 
-Đối với value object, trả collection bất biến thường phù hợp hơn vì caller không có lý do sửa trực tiếp giá trị bên trong. Khi cần thay đổi, caller tạo một value object mới.
+For value objects, returning an immutable collection is usually preferred because callers have no reason to mutate internal values directly. When a change is needed, callers construct a new value object.
 
-### 3.4. Phần tử trong collection cũng phải an toàn
+### 3.4. Elements Inside Collections Must Also Be Safe
 
-`List.copyOf` chỉ bảo vệ cấu trúc list. Nó không tự biến phần tử mutable thành bất biến.
+`List.copyOf` only protects the list structure. It does not automatically turn mutable elements into immutable ones.
 
 ```java
 List<StringBuilder> builders = new ArrayList<>();
@@ -216,18 +216,18 @@ System.out.println(copy.get(0));
 // 12 Nguyễn Huệ, Quận 1
 ```
 
-List không thể thêm hoặc xóa, nhưng phần tử vẫn thay đổi. Có thể giải quyết bằng cách:
+The list cannot have elements added or removed, yet the element itself still mutates. This can be solved by:
 
-- Ưu tiên phần tử immutable như `String`, `BigDecimal`, `LocalDate`, enum hoặc value object bất biến.
-- Chuyển đổi phần tử mutable sang kiểu immutable khi nhận dữ liệu.
-- Tạo deep copy nếu bắt buộc phải giữ một cấu trúc phần tử mutable.
-- Không trả tham chiếu đến object mutable nội bộ.
+- Preferring immutable elements like `String`, `BigDecimal`, `LocalDate`, enums, or immutable value objects.
+- Converting mutable elements into immutable types upon receiving data.
+- Performing a deep copy if retaining a mutable element structure is unavoidable.
+- Never returning references to internal mutable objects.
 
-## 4. Xây dựng composite Value Object bằng Java
+## 4. Building Composite Value Objects in Java
 
-### 4.1. Định nghĩa các value object thành phần
+### 4.1. Defining Component Value Objects
 
-Ví dụ dưới đây mô hình hóa điểm giao hàng bằng các thành phần nhỏ. Các record được dùng vì chúng hỗ trợ equality theo giá trị và cú pháp gọn; tính bất biến vẫn cần được bảo đảm ở các thành phần bên trong.
+The following example models a delivery destination using small components. Records are used because they provide value-based equality and concise syntax; immutability still must be ensured for inner components.
 
 ```java
 public record Recipient(String fullName, String phoneNumber) {
@@ -242,9 +242,9 @@ public record Recipient(String fullName, String phoneNumber) {
 }
 ```
 
-`String` là immutable nên không có nguy cơ caller sửa nội dung chuỗi sau khi truyền vào. Nếu dùng một class `PhoneNumber` riêng, class đó cũng cần xác thực và bất biến.
+`String` is immutable, so there is no risk of callers mutating string contents after passing them in. If a dedicated `PhoneNumber` class is used, that class must also validate and be immutable.
 
-### 4.2. Một value object chứa collection
+### 4.2. A Value Object Containing a Collection
 
 ```java
 public record PostalAddress(
@@ -280,9 +280,9 @@ public record PostalAddress(
 }
 ```
 
-`Stream.toList()` trả về list không thể sửa qua API collection. Các phần tử là `String`, vốn bất biến, nên list này an toàn để chia sẻ. Nếu cần hỗ trợ Java version cũ hơn, có thể dùng `List.copyOf` sau khi chuẩn hóa dữ liệu.
+`Stream.toList()` returns a list that cannot be modified via the collection API. Its elements are `String`s, which are immutable, so this list is safe to share. If older Java versions must be supported, `List.copyOf` can be used after normalizing the data.
 
-### 4.3. Một value object biểu diễn khoảng thời gian
+### 4.3. A Value Object Representing a Time Window
 
 ```java
 public record DeliveryWindow(Instant startsAt, Instant endsAt) {
@@ -303,9 +303,9 @@ public record DeliveryWindow(Instant startsAt, Instant endsAt) {
 }
 ```
 
-Các kiểu `Instant`, `LocalDate`, `LocalTime` và `ZonedDateTime` trong `java.time` được thiết kế bất biến. Chúng thường an toàn hơn các kiểu ngày giờ mutable cũ như `java.util.Date` và `Calendar` khi được chứa trong value object.
+`Instant`, `LocalDate`, `LocalTime`, and `ZonedDateTime` in `java.time` are designed to be immutable. They are generally safer than legacy mutable date/time types such as `java.util.Date` and `Calendar` when held inside value objects.
 
-### 4.4. Kết hợp các thành phần và kiểm tra quy tắc tổng hợp
+### 4.4. Composing Components and Validating Composite Rules
 
 ```java
 public record DeliveryDestination(
@@ -329,13 +329,13 @@ public record DeliveryDestination(
 }
 ```
 
-Composite value object kiểm tra sự hiện diện của các thành phần và quy tắc liên quan đến toàn bộ điểm giao hàng. Các quy tắc riêng như định dạng số điện thoại thuộc `Recipient` hoặc quy tắc khoảng thời gian thuộc `DeliveryWindow`.
+The composite value object verifies the presence of its components and rules pertaining to the delivery destination as a whole. Component-specific rules such as phone format belong to `Recipient`, and time range rules belong to `DeliveryWindow`.
 
-Vì tất cả thành phần ở ví dụ này đều bất biến, `DeliveryDestination` có thể giữ trực tiếp tham chiếu đến chúng. Việc chia sẻ một instance `PostalAddress` giữa nhiều `DeliveryDestination` là an toàn vì không ai có thể sửa nó tại chỗ.
+Because all components in this example are immutable, `DeliveryDestination` can hold direct references to them. Sharing a `PostalAddress` instance across multiple `DeliveryDestination` instances is safe because nobody can mutate it in place.
 
-### 4.5. Thay đổi giá trị bằng cách tạo instance mới
+### 4.5. Changing Values by Creating a New Instance
 
-Khi khách đổi địa chỉ, không sửa `PostalAddress` đang được dùng. Hãy tạo một giá trị mới và thay thế toàn bộ `DeliveryDestination`:
+When a customer changes their address, do not mutate the `PostalAddress` currently in use. Create a new value and replace the entire `DeliveryDestination`:
 
 ```java
 PostalAddress newAddress = new PostalAddress(
@@ -355,13 +355,13 @@ DeliveryDestination newDestination = new DeliveryDestination(
 order.changeDeliveryDestination(newDestination);
 ```
 
-`Order` là entity hoặc aggregate root sở hữu hành vi thay đổi thông tin giao hàng. Nó có thể kiểm tra trạng thái đơn trước khi chấp nhận thay đổi, ghi nhận lý do hoặc tạo domain event. Value object không tự lưu lịch sử thay đổi và không cần ID riêng.
+`Order` is the entity or aggregate root owning the behavior to change delivery information. It can validate order status before accepting the change, record a reason, or emit a domain event. Value objects do not track change history themselves and do not need a separate ID.
 
-## 5. Record không tự bảo đảm bất biến sâu
+## 5. Records Do Not Guarantee Deep Immutability
 
-### 5.1. Record chỉ làm field final ở lớp ngoài
+### 5.1. Records Only Make Outer Fields Final
 
-Java record tạo các component field final và accessor tương ứng. Tuy nhiên, nếu component là `List`, `Map`, mảng hoặc object mutable, record vẫn có thể bị thay đổi gián tiếp.
+A Java record generates `final` component fields and matching accessors. However, if a component is a `List`, `Map`, array, or mutable object, the record can still be modified indirectly.
 
 ```java
 public record UnsafeTags(List<String> values) {
@@ -374,7 +374,7 @@ source.add("urgent");
 System.out.println(tags.values()); // [fragile, urgent]
 ```
 
-Để bảo vệ record, hãy sao chép và chuẩn hóa component trong compact constructor:
+To protect the record, copy and normalize the component in the compact constructor:
 
 ```java
 public record Tags(List<String> values) {
@@ -384,20 +384,20 @@ public record Tags(List<String> values) {
 }
 ```
 
-Vì `String` bất biến và list không thể sửa, `Tags` có thể được chia sẻ an toàn.
+Because `String` is immutable and the list is unmodifiable, `Tags` can be shared safely.
 
-### 5.2. Record chứa object mutable
+### 5.2. Records Containing Mutable Objects
 
 ```java
 public record Contact(String name, StringBuilder note) {
 }
 ```
 
-Field `note` là final nhưng `StringBuilder` vẫn mutable. Caller có thể sửa `note` sau khi tạo record. Nên chuyển sang `String`, hoặc dùng một value object bất biến thay thế.
+The `note` field is `final`, yet `StringBuilder` remains mutable. The caller can modify `note` after creating the record. Convert it to `String`, or use an immutable value object instead.
 
-### 5.3. Record chứa mảng cần xử lý đặc biệt
+### 5.3. Records Containing Arrays Need Special Care
 
-Mảng Java mutable và record không tự sao chép mảng. Nếu bắt buộc lưu `byte[]`, cần clone khi nhận và khi trả ra:
+Java arrays are mutable and records do not automatically copy arrays. If storing `byte[]` is unavoidable, clone on input and on output:
 
 ```java
 public final class DocumentFingerprint {
@@ -424,24 +424,24 @@ public final class DocumentFingerprint {
 }
 ```
 
-Việc clone bảo vệ dữ liệu khỏi thay đổi qua tham chiếu bên ngoài. Cần tự định nghĩa `equals` và `hashCode` theo nội dung mảng, vì equality mặc định của mảng Java là identity của mảng, không phải so sánh từng byte.
+Cloning protects data from mutation via external references. You must manually define `equals` and `hashCode` based on array contents, because Java's default array equality checks array identity rather than comparing bytes.
 
-Nếu dùng record cho mảng, vẫn phải clone trong constructor, override accessor và định nghĩa equality/hashCode theo nội dung. Khi có thể, hãy dùng kiểu immutable hoặc biểu diễn giá trị khác để tránh phức tạp này.
+If using a record for an array, you still have to clone in the constructor, override the accessor, and define content-based equality/hashCode. Whenever possible, use immutable types or alternative value representations to avoid this complexity.
 
-## 6. Xử lý các kiểu dữ liệu mutable thường gặp
+## 6. Handling Common Mutable Data Types
 
-| Kiểu dữ liệu | Rủi ro | Cách bảo vệ khuyến nghị |
+| Data Type | Risk | Recommended Protection |
 |---|---|---|
-| `List`, `Set`, `Map` | Caller thêm, xóa hoặc thay phần tử | Sao chép thành `List.copyOf`, `Set.copyOf`, `Map.copyOf`; phần tử cũng cần bất biến |
-| Mảng (`byte[]`, `char[]`) | Caller sửa trực tiếp từng phần tử | Clone khi nhận và khi trả; định nghĩa equality theo nội dung |
-| `Date`, `Calendar` | API cho phép thay đổi thời gian | Chuyển sang `Instant`, `LocalDate`, `LocalDateTime` hoặc kiểu `java.time` phù hợp |
-| `StringBuilder`, `StringBuffer` | Nội dung có thể được nối hoặc xóa | Chuyển thành `String` tại biên |
-| Object do ứng dụng tự viết | Có setter hoặc trạng thái mutable | Dùng value object bất biến, snapshot hoặc deep copy |
-| Collection chứa object mutable | Cấu trúc list bất biến nhưng phần tử vẫn đổi | Chuyển phần tử thành immutable hoặc deep copy có kiểm soát |
+| `List`, `Set`, `Map` | Caller adds, removes, or replaces elements | Copy via `List.copyOf`, `Set.copyOf`, `Map.copyOf`; elements must also be immutable |
+| Arrays (`byte[]`, `char[]`) | Caller mutates individual elements directly | Clone on input and output; define content-based equality |
+| `Date`, `Calendar` | API allows mutating time values | Convert to `Instant`, `LocalDate`, `LocalDateTime`, or appropriate `java.time` types |
+| `StringBuilder`, `StringBuffer` | Contents can be appended or deleted | Convert to `String` at the boundary |
+| Application-written objects | Has setters or mutable state | Use immutable value objects, snapshots, or deep copies |
+| Collections of mutable objects | List structure is immutable yet elements still mutate | Convert elements to immutable types or perform controlled deep copies |
 
-### 6.1. Chuyển Date sang kiểu java.time
+### 6.1. Converting Date to java.time Types
 
-Không nên giữ `Date` trực tiếp trong value object:
+Do not hold `Date` directly inside a value object:
 
 ```java
 public final class LegacyPeriod {
@@ -457,7 +457,7 @@ public final class LegacyPeriod {
 }
 ```
 
-Caller có thể thay đổi cả ngày đầu vào lẫn giá trị trả về. Có thể chuyển đổi ngay tại biên:
+Callers can mutate both the input date and the returned value. Convert immediately at the boundary:
 
 ```java
 public record EffectiveAt(Instant value) {
@@ -471,7 +471,7 @@ public record EffectiveAt(Instant value) {
 }
 ```
 
-Nếu phải tương tác với API cũ, tạo `Date` mới mỗi lần xuất dữ liệu:
+If interacting with legacy APIs is necessary, create a fresh `Date` each time data is exported:
 
 ```java
 Date toLegacyDate(EffectiveAt effectiveAt) {
@@ -479,11 +479,11 @@ Date toLegacyDate(EffectiveAt effectiveAt) {
 }
 ```
 
-Không để kiểu mutable của thư viện cũ đi sâu vào mô hình miền.
+Do not let mutable legacy library types reach deep into the domain model.
 
-### 6.2. Sao chép Map và Set
+### 6.2. Copying Map and Set
 
-Với metadata hoặc tập mã phân loại, dùng bản sao bất biến:
+For metadata or category codes, use immutable copies:
 
 ```java
 public record ProductAttributes(Map<String, String> values) {
@@ -499,13 +499,13 @@ public record SupportedRegions(Set<String> codes) {
 }
 ```
 
-Ví dụ này an toàn vì key, value và mã vùng là `String`. Nếu map chứa list, mảng hoặc object mutable, cần bảo vệ cả các giá trị lồng bên trong.
+This example is safe because keys, values, and region codes are `String`s. If a map contains lists, arrays, or mutable objects, the nested values must also be protected.
 
-## 7. Bảo vệ bất biến xuyên suốt object graph
+## 7. Protecting Immutability Throughout the Object Graph
 
-### 7.1. Deep immutability là thuộc tính của toàn bộ cấu trúc
+### 7.1. Deep Immutability Is a Property of the Entire Structure
 
-Hãy xem object graph như một cây hoặc đồ thị tham chiếu. Một value object chỉ bất biến sâu nếu không có đường truy cập nào cho phép caller sửa dữ liệu mà nó quan sát.
+Think of the object graph as a tree or reference graph. A value object is deeply immutable only if no access path lets a caller mutate any data it exposes.
 
 ```text
 DeliveryDestination
@@ -522,36 +522,36 @@ DeliveryDestination
         └── Instant (immutable)
 ```
 
-Nếu một nhánh chứa object mutable, cần xử lý nhánh đó trước khi xem toàn bộ cấu trúc là bất biến.
+If any branch contains a mutable object, address that branch before considering the whole structure immutable.
 
-### 7.2. Sao chép sâu hay thiết kế phần tử bất biến?
+### 7.2. Deep Copy vs. Designing Immutable Elements
 
-Có hai chiến lược chính:
+There are two main strategies:
 
-- **Ưu tiên phần tử bất biến:** chuyển dữ liệu đầu vào sang `String`, `BigDecimal`, `Instant`, enum hoặc value object bất biến. Sau đó dùng collection bất biến. Đây thường là cách dễ hiểu và ít tốn kém nhất.
-- **Deep copy:** sao chép từng object con nếu không thể thay đổi kiểu dữ liệu nguồn. Cần định nghĩa rõ cách sao chép, xử lý vòng tham chiếu, object dùng chung và các subtype.
+- **Prefer immutable elements:** convert input data into `String`, `BigDecimal`, `Instant`, enums, or immutable value objects. Then use immutable collections. This is usually the easiest to understand and least costly.
+- **Deep copy:** clone each child object when source types cannot be changed. Clearly define copy semantics, reference cycles, shared objects, and subtypes.
 
-Deep copy tổng quát có thể rất phức tạp. Không nên dùng serialize/deserialize làm cách sao chép mặc định vì có thể làm mất kiểu, gây lỗi hiệu năng hoặc tạo lỗ hổng khi xử lý dữ liệu không tin cậy. Tốt hơn là chuyển đổi tường minh sang mô hình immutable cần thiết.
+General-purpose deep copying can be very complex. Do not use serialization/deserialization as a default copy mechanism because it can lose type information, hurt performance, or introduce vulnerabilities with untrusted data. Explicit conversion into the needed immutable model is far better.
 
-### 7.3. Tránh lưu entity mutable bên trong Value Object
+### 7.3. Avoid Storing Mutable Entities Inside Value Objects
 
-Value object thường nên chứa các value object khác hoặc dữ liệu bất biến. Nếu nó giữ trực tiếp một entity mutable, giá trị quan sát được có thể đổi theo vòng đời của entity đó dù bản thân value object không thay đổi.
+Value objects should typically contain other value objects or immutable data. If a value object holds a direct reference to a mutable entity, the observable value can change as that entity evolves even though the value object itself did not change.
 
-Ví dụ, một `ApprovalSummary` không nên giữ toàn bộ `Employee` nếu chỉ cần biết người phê duyệt tại thời điểm quyết định. Có thể lưu `EmployeeId` và tên hiển thị đã chốt, tùy yêu cầu lịch sử. Nếu cần truy vấn trạng thái nhân viên hiện tại, đó là một nhu cầu khác và nên được xử lý qua ranh giới phù hợp.
+For example, an `ApprovalSummary` should not hold an entire `Employee` if it only needs to know who approved at decision time. Store `EmployeeId` and the locked-in display name, depending on historical requirements. If querying the employee's current status is needed, that is a separate concern and should cross an appropriate boundary.
 
-Khi value object cần tham chiếu đến entity, thường nên dùng identity hoặc một snapshot bất biến có ý nghĩa rõ ràng thay vì giữ một tham chiếu trực tiếp đến object có thể thay đổi.
+When a value object needs to reference an entity, usually use an identity or a clearly defined immutable snapshot instead of holding a direct reference to a mutable object.
 
-### 7.4. Chia sẻ instance bất biến là an toàn
+### 7.4. Sharing Immutable Instances Is Safe
 
-Không phải lúc nào cũng cần tạo bản sao mới cho mọi value object. Nếu object graph thật sự bất biến, nhiều entity hoặc aggregate có thể cùng tham chiếu đến một instance mà không ảnh hưởng lẫn nhau.
+You do not always need a new copy for every value object. If the object graph is truly immutable, multiple entities or aggregates can reference the same instance without interfering with one another.
 
-Ví dụ, `Currency.VND`, `CountryCode.VN` hoặc một `PostalAddress` bất biến có thể được chia sẻ. Chia sẻ này tiết kiệm cấp phát và không làm thay đổi ngữ nghĩa value object. Điều kiện là không có mutable reference ẩn bên trong.
+For example, `Currency.VND`, `CountryCode.VN`, or an immutable `PostalAddress` can be shared. Sharing saves allocations and does not alter value object semantics—provided there are no hidden mutable references inside.
 
-## 8. Equality và hash code của composite Value Object
+## 8. Equality and Hash Code of Composite Value Objects
 
-### 8.1. Equality theo toàn bộ giá trị cấu thành
+### 8.1. Equality Across All Constituent Values
 
-Hai value object được xem là bằng nhau khi các thành phần có ý nghĩa của chúng bằng nhau theo quy tắc miền. Với record, Java sinh `equals` và `hashCode` dựa trên các component.
+Two value objects are equal when their meaningful components are equal according to domain rules. With records, Java generates `equals` and `hashCode` based on the components.
 
 ```java
 PostalAddress first = new PostalAddress(
@@ -565,21 +565,21 @@ PostalAddress second = new PostalAddress(
 assert first.equals(second);
 ```
 
-Không cần hai instance phải là cùng một object trong bộ nhớ. Điều quan trọng là giá trị có ý nghĩa tương đương.
+The two instances do not have to be the same object in memory. What matters is equivalent value.
 
-### 8.2. Chuẩn hóa trước khi so sánh
+### 8.2. Normalizing Before Comparison
 
-Một số dữ liệu cần chuẩn hóa trước khi tạo value object. Ví dụ, mã quốc gia có thể được chuẩn hóa về chữ hoa; chuỗi có thể được trim; số điện thoại có thể được chuẩn hóa theo quy tắc của miền.
+Some data needs normalization before constructing the value object. For example, country codes may be normalized to uppercase; strings may be trimmed; phone numbers may be normalized according to domain rules.
 
-Không nên chuẩn hóa tùy tiện những giá trị mà định dạng có ý nghĩa. Ví dụ, tên người nhận có thể cần giữ cách viết gốc để hiển thị, trong khi mã tiền tệ cần một định dạng chuẩn để so sánh.
+Do not arbitrarily normalize values whose formatting carries meaning. For instance, a recipient's name may need to preserve its original casing for display, while a currency code needs a canonical format for comparison.
 
-### 8.3. Chú ý BigDecimal
+### 8.3. Mind BigDecimal
 
-`BigDecimal.equals` xem cả giá trị số và scale. Vì vậy `new BigDecimal("10.0")` không bằng `new BigDecimal("10.00")` theo `equals`, dù `compareTo` trả về `0`.
+`BigDecimal.equals` checks both numeric value and scale. Thus `new BigDecimal("10.0")` is not equal to `new BigDecimal("10.00")` under `equals`, even though `compareTo` returns `0`.
 
-Nếu miền coi hai số tiền này là cùng một giá trị, hãy chuẩn hóa scale theo quy tắc tiền tệ khi tạo `Money`, hoặc định nghĩa equality phù hợp. Không nên để quy tắc so sánh tiền tệ phụ thuộc vào cách dữ liệu được nhập.
+If the domain considers these two amounts the same value, normalize scale according to currency rules when creating `Money`, or define equality accordingly. Do not let monetary comparison rules depend on how the input happened to be formatted.
 
-Ví dụ khái quát:
+General example:
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -595,17 +595,17 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Đây là một chính sách minh họa. Một số nghiệp vụ cần quy tắc làm tròn khác, tiền tệ có số chữ số thập phân đặc biệt hoặc quy tắc lưu trữ riêng. Hãy để chuyên gia nghiệp vụ xác nhận scale và rounding mode.
+This is an illustrative policy. Some businesses require different rounding rules, currencies with non-standard decimal places, or custom persistence rules. Have domain experts confirm scale and rounding mode.
 
-### 8.4. Không dùng identity equality cho value object
+### 8.4. Do Not Use Identity Equality for Value Objects
 
-Không nên so sánh value object bằng `==` để xác định giá trị bằng nhau. `==` so sánh hai tham chiếu có trỏ đến cùng object hay không. Hãy dùng `equals`, hoặc các phương thức so sánh theo miền nếu có quy tắc đặc biệt.
+Do not compare value objects using `==` to test value equality. `==` tests whether two references point to the same object. Use `equals`, or domain-specific comparison methods when special rules apply.
 
-## 9. Thay đổi Value Object bên trong Entity hoặc Aggregate
+## 9. Replacing Value Objects Inside an Entity or Aggregate
 
-### 9.1. Thay toàn bộ giá trị thay vì sửa từng phần
+### 9.1. Replace the Whole Value Instead of Partial Mutation
 
-Entity có thể thay đổi trạng thái, nhưng value object được thay bằng một instance mới. Ví dụ:
+An entity can change state, yet value objects are replaced with new instances. Example:
 
 ```java
 public final class Order {
@@ -623,55 +623,55 @@ public final class Order {
 
         DeliveryDestination previous = this.destination;
         this.destination = newDestination;
-        // Có thể ghi nhận DeliveryDestinationChanged nếu nghiệp vụ cần.
+        // May record DeliveryDestinationChanged if the business requires it.
     }
 }
 ```
 
-`Order` kiểm soát khi nào được đổi địa chỉ. `DeliveryDestination` bảo vệ tính hợp lệ của giá trị. Hai trách nhiệm này bổ sung cho nhau.
+`Order` controls when the address may change. `DeliveryDestination` protects the validity of the value. These two responsibilities complement each other.
 
-### 9.2. Aggregate root bảo vệ quy tắc xuyên nhiều thành phần
+### 9.2. Aggregate Roots Protect Cross-Component Rules
 
-Nếu thay đổi một value object ảnh hưởng đến bất biến của aggregate, hành vi phải đi qua aggregate root. Ví dụ, thay đổi địa chỉ sau khi đơn đã bàn giao cho vận chuyển có thể cần yêu cầu sửa địa chỉ với nhà vận chuyển hoặc bị từ chối.
+If changing a value object affects aggregate invariants, the behavior must go through the aggregate root. For example, changing the address after an order is handed off to a carrier may require requesting an address correction from the carrier or being rejected.
 
-Không cho caller lấy `Order.destination().address()` rồi sửa một thuộc tính bên trong. Khi value object bất biến và accessor chỉ trả object immutable, caller chỉ có thể đề xuất một giá trị mới để aggregate xem xét.
+Do not let callers retrieve `Order.destination().address()` and mutate an inner attribute. When value objects are immutable and accessors only return immutable objects, callers can only propose a new value for the aggregate to evaluate.
 
-### 9.3. Domain event nên chứa snapshot bất biến
+### 9.3. Domain Events Should Carry Immutable Snapshots
 
-Nếu cần phát sự kiện `DeliveryDestinationChanged`, payload nên chứa các giá trị cần thiết tại thời điểm thay đổi, hoặc tham chiếu đến một hợp đồng snapshot bất biến. Không giữ một tham chiếu đến object mutable rồi để payload thay đổi sau khi sự kiện đã được ghi nhận.
+If emitting a `DeliveryDestinationChanged` event is required, its payload should contain the values needed at the time of change, or reference an immutable snapshot contract. Never hold a reference to a mutable object and let the payload mutate after the event has been recorded.
 
-Sự kiện phải phản ánh điều đã xảy ra. Nếu aggregate chỉ ghi nhận yêu cầu thay đổi địa chỉ và còn chờ nhà vận chuyển xác nhận, sự kiện phù hợp có thể là `DeliveryDestinationChangeRequested`, không phải `DeliveryDestinationChanged`.
+Events must reflect what actually happened. If the aggregate only records a change request while awaiting carrier confirmation, the proper event may be `DeliveryDestinationChangeRequested`, not `DeliveryDestinationChanged`.
 
-## 10. Persistence và serialization của composite Value Object
+## 10. Persistence and Serialization of Composite Value Objects
 
-### 10.1. Ánh xạ dữ liệu không được phá vỡ tính bất biến
+### 10.1. Data Mapping Must Not Break Immutability
 
-Khi đọc dữ liệu từ database hoặc JSON, hãy tái tạo value object thông qua constructor hoặc factory có kiểm tra quy tắc. Đừng tạo một object ở trạng thái chưa hợp lệ rồi để caller sửa dần từng field.
+When reading data from a database or JSON, reconstitute value objects via validating constructors or factories. Never instantiate an object in an invalid state and let callers patch fields piecemeal.
 
-Ví dụ, dữ liệu JSON có thể được chuyển thành `PostalAddress` bằng mapper. Constructor kiểm tra các dòng địa chỉ và chuẩn hóa giá trị. Nếu dữ liệu không hợp lệ, mapper trả lỗi dữ liệu đầu vào thay vì đưa một value object lỗi vào domain.
+For example, JSON data can be mapped into `PostalAddress` by a mapper. The constructor validates address lines and normalizes values. If data is invalid, the mapper reports an input data error instead of letting a broken value object enter the domain.
 
-### 10.2. ORM có thể cần adapter
+### 10.2. ORMs May Require Adapters
 
-Một số ORM yêu cầu constructor mặc định, setter hoặc collection mutable. Nếu điều đó xung đột với thiết kế bất biến, có thể:
+Some ORMs require no-arg constructors, setters, or mutable collections. If that conflicts with immutable design, you can:
 
-- Dùng persistence model riêng và ánh xạ sang domain value object.
-- Dùng constructor mapping hoặc embeddable phù hợp với ORM.
-- Dùng converter để chuyển kiểu giá trị miền sang kiểu lưu trữ.
-- Giữ collection mutable chỉ trong persistence adapter, sau đó tạo snapshot immutable khi đi vào domain.
+- Use a separate persistence model and map it to domain value objects.
+- Use constructor mapping or embeddables supported by the ORM.
+- Use converters to translate domain value types to storage types.
+- Keep mutable collections strictly inside the persistence adapter, then produce an immutable snapshot when entering the domain.
 
-Không để yêu cầu của ORM buộc domain value object công khai setter cho mọi trường. Cũng không cần tách mô hình chỉ vì nguyên tắc; hãy chọn mức tách biệt vừa đủ để bảo vệ quy tắc và giữ mã dễ hiểu.
+Do not let ORM requirements force domain value objects to expose setters for every field. Nor do you need to split models purely out of dogma; choose just enough separation to protect rules and keep code readable.
 
-### 10.3. Hợp đồng giữa bounded context
+### 10.3. Contracts Between Bounded Contexts
 
-Hai bounded context có thể cùng có khái niệm “địa chỉ” nhưng quy tắc khác nhau. Context giao hàng có thể cần hướng dẫn tìm nhà và khoảng thời gian nhận; context hóa đơn có thể cần địa chỉ pháp lý và mã số thuế.
+Two bounded contexts may both have an "address" concept with different rules. The delivery context may need courier directions and delivery time slots; the invoicing context may need a legal address and tax ID.
 
-Không nên dùng một thư viện `Address` toàn cục rồi ép mọi context chia sẻ cùng mô hình. Mỗi context có thể định nghĩa value object riêng và chuyển đổi qua Published Language hoặc hợp đồng tích hợp. Cùng một từ không bảo đảm cùng một ý nghĩa nghiệp vụ.
+Do not build a global `Address` library and force every context to share the same model. Each context can define its own value object and translate via a Published Language or integration contract. Sharing the same word does not guarantee the same business meaning.
 
-## 11. Kiểm thử tính bất biến và khả năng kết hợp
+## 11. Testing Immutability and Composability
 
-Kiểm thử value object không chỉ kiểm tra constructor có tạo được object. Cần kiểm tra dữ liệu không bị thay đổi qua các tham chiếu ngoài.
+Testing value objects goes beyond checking whether the constructor creates an object. You must verify that data cannot be mutated via external references.
 
-### 11.1. Kiểm tra constructor không giữ tham chiếu mutable
+### 11.1. Verifying Constructor Does Not Retain Mutable References
 
 ```java
 @Test
@@ -687,7 +687,7 @@ void addressDoesNotChangeWhenSourceListChanges() {
 }
 ```
 
-### 11.2. Kiểm tra accessor không cho sửa collection
+### 11.2. Verifying Accessors Do Not Allow Mutating Collections
 
 ```java
 @Test
@@ -701,11 +701,11 @@ void addressLinesAreUnmodifiable() {
 }
 ```
 
-### 11.3. Kiểm tra phần tử lồng bên trong
+### 11.3. Verifying Nested Elements
 
-Nếu collection chứa phần tử mutable, hãy viết kiểm thử sửa phần tử sau khi tạo composite object. Kết quả mong đợi là value object không thay đổi, hoặc thiết kế phải được điều chỉnh để chuyển phần tử thành immutable.
+If a collection contains mutable elements, write tests that mutate an element after creating the composite object. The expected outcome is that the value object remains unchanged, or the design must be revised to convert elements to immutable types.
 
-### 11.4. Kiểm tra equality và hash code
+### 11.4. Verifying Equality and Hash Code
 
 ```java
 @Test
@@ -722,104 +722,104 @@ void equalAddressesHaveEqualHashCodes() {
 }
 ```
 
-### 11.5. Kiểm tra quy tắc tổng hợp
+### 11.5. Verifying Composite Rules
 
-Kiểm tra trường hợp từng thành phần hợp lệ riêng nhưng tổ hợp không hợp lệ. Ví dụ, `DeliveryWindow` có thời điểm bắt đầu sau thời điểm kết thúc phải bị từ chối ngay khi tạo. Nếu `DeliveryDestination` có quy tắc phụ thuộc quốc gia và phương thức giao hàng, kiểm tra quy tắc đó tại nơi sở hữu cả hai giá trị.
+Test cases where individual components are valid on their own yet the combination is invalid. For example, a `DeliveryWindow` with a start timestamp after its end timestamp must be rejected upon creation. If `DeliveryDestination` has rules depending on country and delivery method, test those rules where both values are owned.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Cho rằng `final` đồng nghĩa immutable.** `final` chỉ khóa tham chiếu, không khóa trạng thái object. Hãy kiểm tra kiểu dữ liệu bên trong.
+**Assuming `final` means immutable.** `final` only locks the reference, not the object's state. Inspect the types held inside.
 
-**Cho rằng record tự động bất biến sâu.** Record có field final nhưng component có thể là list, map, mảng hoặc object mutable. Cần defensive copy và kiểm tra các phần tử lồng.
+**Assuming records are automatically deeply immutable.** Records have `final` fields, yet components can be lists, maps, arrays, or mutable objects. Make defensive copies and check nested elements.
 
-**Chỉ bọc collection bằng unmodifiable view.** View không ngăn nguồn gốc bị sửa. Hãy tạo snapshot độc lập trước khi công bố.
+**Only wrapping collections in an unmodifiable view.** A view does not prevent the original source from mutating. Create an independent snapshot before publishing.
 
-**Chỉ sao chép collection mà bỏ qua phần tử.** Cấu trúc list có thể bất biến nhưng object bên trong vẫn mutable. Ưu tiên phần tử immutable hoặc deep copy có chủ đích.
+**Copying the collection while ignoring its elements.** The list structure may be immutable while objects inside remain mutable. Prefer immutable elements or intentional deep copies.
 
-**Trả tham chiếu mutable qua accessor.** Caller có thể sửa trạng thái nội bộ. Trả immutable value hoặc defensive copy.
+**Returning mutable references via accessors.** Callers can mutate internal state. Return immutable values or defensive copies.
 
-**Dùng Date và Calendar trong mô hình miền.** Các kiểu này mutable. Chuyển sang `java.time` ở biên tích hợp.
+**Using `Date` and `Calendar` in the domain model.** These types are mutable. Convert to `java.time` at integration boundaries.
 
-**Kết hợp quá nhiều value object nhỏ.** Không phải chuỗi nào cũng cần một class riêng. Chỉ tách khi khái niệm có ngữ nghĩa, quy tắc hoặc cách dùng riêng.
+**Over-composing tiny value objects.** Not every string needs its own class. Split only when a concept has distinct semantics, rules, or usage.
 
-**Gộp nhiều ngữ cảnh vào một value object toàn cục.** `Address` cho giao hàng và `Address` cho hóa đơn có thể khác nhau. Giữ mô hình phù hợp với bounded context.
+**Merging multiple contexts into one global value object.** `Address` for shipping and `Address` for invoicing can differ. Keep models aligned with their bounded context.
 
-**Sửa value object tại chỗ.** Thay đổi bằng instance mới và để entity/aggregate quyết định có chấp nhận thay đổi không.
+**Mutating value objects in place.** Replace with a new instance and let the entity/aggregate decide whether to accept the change.
 
-**Nhầm composite value object với aggregate.** Value object không có identity và repository riêng. Aggregate là ranh giới nhất quán có root entity và quy tắc cập nhật.
+**Confusing composite value objects with aggregates.** Value objects have no separate identity or repository. Aggregates are consistency boundaries with a root entity and update rules.
 
-## 13. Quy trình thiết kế composite Value Object
+## 13. Process for Designing Composite Value Objects
 
-Có thể áp dụng quy trình sau:
+You can apply the following workflow:
 
 ```mermaid
 flowchart TD
-    A[Nhận diện khái niệm nghiệp vụ] --> B[Chọn các giá trị thành phần]
-    B --> C[Định nghĩa value object nhỏ và quy tắc riêng]
-    C --> D[Kết hợp bằng composition]
-    D --> E[Kiểm tra quy tắc xuyên nhiều thành phần]
-    E --> F[Kiểm kê mọi mutable reference]
-    F --> G[Chuyển sang immutable hoặc defensive copy]
-    G --> H[Định nghĩa equality theo giá trị]
-    H --> I[Kiểm thử bất biến sâu và mapping]
-    I --> J[Đặt composite vào entity/aggregate phù hợp]
+    A[Identify business concept] --> B[Select constituent values]
+    B --> C[Define small value objects and their rules]
+    C --> D[Combine via composition]
+    D --> E[Validate rules across multiple components]
+    E --> F[Inventory all mutable references]
+    F --> G[Convert to immutable or defensively copy]
+    G --> H[Define value-based equality]
+    H --> I[Test deep immutability and mapping]
+    I --> J[Place composite in appropriate entity/aggregate]
 ```
 
-Ở mỗi bước, hãy hỏi:
+At each step, ask:
 
-1. Khái niệm tổng hợp có ý nghĩa nghiệp vụ riêng không?
-2. Thành phần nào có thể được tái sử dụng mà vẫn giữ cùng ngữ nghĩa?
-3. Quy tắc nào thuộc từng thành phần và quy tắc nào chỉ có ý nghĩa khi kết hợp?
-4. Có tham chiếu nào trỏ đến object mutable không?
-5. Constructor có giữ tham chiếu đầu vào trực tiếp không?
-6. Accessor có để lộ trạng thái mutable không?
-7. Collection có chứa phần tử mutable không?
-8. Equality và hash code có phản ánh đúng ý nghĩa giá trị không?
-9. Khi dữ liệu thay đổi, value object được thay thế qua hành vi nào của aggregate?
-10. Persistence và serialization có tái tạo object qua đường tạo hợp lệ không?
+1. Does the composite concept have its own business meaning?
+2. Which components can be reused while keeping the same semantics?
+3. Which rules belong to individual components and which only make sense when combined?
+4. Do any references point to mutable objects?
+5. Does the constructor retain an input reference directly?
+6. Do accessors expose mutable state?
+7. Do collections contain mutable elements?
+8. Do equality and hash code accurately reflect value meaning?
+9. When data changes, through which aggregate behavior is the value object replaced?
+10. Do persistence and serialization reconstitute the object through valid creation paths?
 
-## 14. Checklist và câu hỏi tự kiểm tra
+## 14. Checklist and Self-Check Questions
 
-Trước khi xem một composite value object là an toàn, hãy kiểm tra:
+Before considering a composite value object safe, verify:
 
-- [ ] Khái niệm tổng hợp có tên và ý nghĩa nghiệp vụ rõ ràng.
-- [ ] Các thành phần có trách nhiệm và quy tắc riêng hợp lý.
-- [ ] Quy tắc liên thành phần được kiểm tra ở composite value object hoặc nơi sở hữu phù hợp.
-- [ ] Không nhầm value object với entity hoặc aggregate.
-- [ ] Không giữ tham chiếu mutable từ caller mà không bảo vệ.
-- [ ] Không trả collection hoặc object mutable nội bộ ra ngoài.
-- [ ] Collection được sao chép, không chỉ bọc bằng view chỉ đọc.
-- [ ] Phần tử bên trong collection cũng bất biến hoặc được sao chép sâu.
-- [ ] Mảng được clone khi nhận và khi trả; equality so sánh theo nội dung.
-- [ ] Ngày giờ dùng kiểu immutable phù hợp.
-- [ ] Record không bị hiểu nhầm là bất biến sâu.
-- [ ] Equality và hash code phản ánh giá trị miền, bao gồm quy tắc chuẩn hóa.
-- [ ] Thay đổi value object diễn ra bằng cách tạo instance mới qua hành vi entity/aggregate.
-- [ ] Mapping và serialization không bỏ qua validation.
-- [ ] Có kiểm thử aliasing, defensive copy, equality và quy tắc tổng hợp.
+- [ ] The composite concept has a clear business name and meaning.
+- [ ] Components have sensible individual responsibilities and rules.
+- [ ] Cross-component rules are checked in the composite value object or appropriate owner.
+- [ ] Value objects are not confused with entities or aggregates.
+- [ ] No mutable references from callers are retained unprotected.
+- [ ] No internal mutable collections or objects are returned externally.
+- [ ] Collections are copied, not merely wrapped in read-only views.
+- [ ] Elements inside collections are also immutable or deep-copied.
+- [ ] Arrays are cloned on input and output; equality compares contents.
+- [ ] Dates and times use appropriate immutable types.
+- [ ] Records are not mistaken for being deeply immutable.
+- [ ] Equality and hash code reflect domain value, including normalization rules.
+- [ ] Value object changes happen by creating new instances through entity/aggregate behavior.
+- [ ] Mapping and serialization do not bypass validation.
+- [ ] Tests cover aliasing, defensive copying, equality, and composite rules.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao `final List<String>` chưa đủ để một value object bất biến?
-2. `Collections.unmodifiableList(source)` khác `List.copyOf(source)` ở điểm nào?
-3. Vì sao `List.copyOf` không đủ khi phần tử trong list là `StringBuilder`?
-4. Một record chứa `Date` hoặc `byte[]` có thể bị thay đổi qua những đường nào?
-5. Khi nào nên kết hợp nhiều value object thành một composite value object?
-6. Vì sao không nên giữ trực tiếp một entity mutable bên trong value object nếu chỉ cần thông tin tại thời điểm tạo?
-7. Khi một địa chỉ giao hàng thay đổi, tại sao nên tạo `DeliveryDestination` mới thay vì sửa các trường bên trong?
-8. Nếu hai bounded context đều có khái niệm địa chỉ, vì sao không nhất thiết phải chia sẻ cùng một class `Address`?
+1. Why is `final List<String>` insufficient to make a value object immutable?
+2. How does `Collections.unmodifiableList(source)` differ from `List.copyOf(source)`?
+3. Why is `List.copyOf` insufficient when elements in the list are `StringBuilder`?
+4. Through which paths can a record containing `Date` or `byte[]` be mutated?
+5. When should multiple value objects be composed into a composite value object?
+6. Why should you not hold a mutable entity directly inside a value object if you only need information at creation time?
+7. When a shipping address changes, why create a new `DeliveryDestination` instead of mutating fields inside?
+8. If two bounded contexts both have an address concept, why should they not necessarily share the same `Address` class?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Câu 1: `final` chỉ ngăn gán lại tham chiếu; list vẫn có thể bị sửa qua chính tham chiếu đó hoặc tham chiếu khác.
-- Câu 2: `unmodifiableList` tạo view không cho sửa qua view nhưng vẫn phản ánh thay đổi từ nguồn. `List.copyOf` tạo snapshot không bị ảnh hưởng bởi thay đổi sau đó của collection nguồn.
-- Câu 3: List không cho thay cấu trúc, nhưng `StringBuilder` vẫn mutable; cần dùng phần tử immutable hoặc deep copy.
-- Câu 4: `Date` có thể bị sửa qua setter thời gian; mảng có thể bị sửa từng phần tử. Cần chuyển kiểu hoặc clone cả đầu vào và đầu ra.
-- Câu 5: Khi khái niệm tổng hợp có ý nghĩa nghiệp vụ, quy tắc hoặc cách sử dụng riêng và các phần con có thể được biểu diễn rõ bằng composition.
-- Câu 6: Entity có thể đổi trạng thái theo thời gian; value object sẽ quan sát được thay đổi ngoài ý muốn. Dùng ID hoặc snapshot bất biến tùy nhu cầu.
-- Câu 7: Value object được xác định bằng giá trị và nên bất biến. Tạo instance mới giúp kiểm tra quy tắc ở aggregate và giữ lịch sử thay đổi rõ ràng.
-- Câu 8: Hai context có thể dùng từ giống nhau nhưng có chính sách và dữ liệu khác nhau. Mỗi context nên giữ mô hình phù hợp với ngôn ngữ của mình và chuyển đổi qua hợp đồng khi cần.
+- Question 1: `final` only prevents reassigning the reference; the list can still be mutated through that reference or another alias.
+- Question 2: `unmodifiableList` creates a view preventing modification through the view yet still reflecting mutations to the source. `List.copyOf` creates a snapshot unaffected by subsequent changes to the source collection.
+- Question 3: The list prevents structural modification, yet `StringBuilder` remains mutable; immutable elements or deep copying are required.
+- Question 4: `Date` can be mutated via its time setters; arrays can have individual elements mutated. Convert types or clone both input and output.
+- Question 5: When the composite concept has its own business meaning, rules, or usage and its sub-parts can be clearly represented through composition.
+- Question 6: Entities can change state over time; the value object would observe unintended mutations. Use an ID or immutable snapshot depending on requirements.
+- Question 7: Value objects are defined by value and should be immutable. Creating a new instance lets the aggregate validate rules and keeps change history clear.
+- Question 8: Two contexts may use the same word while having different policies and data. Each context should keep a model aligned with its own language and translate across contracts when needed.
 
-## Kết luận
+## Conclusion
 
-Kết hợp nhiều value object giúp mô hình diễn tả các khái niệm nghiệp vụ hoàn chỉnh và gom quy tắc về đúng nơi. Nhưng tính bất biến chỉ được bảo đảm khi toàn bộ object graph được bảo vệ khỏi thay đổi qua tham chiếu bên ngoài. Hãy ưu tiên thành phần immutable, tạo snapshot cho collection, clone mảng khi cần, tránh giữ object mutable và thay đổi giá trị bằng instance mới qua hành vi entity hoặc aggregate. Khi composition, equality, validation và defensive copying được thiết kế nhất quán, value object có thể được chia sẻ an toàn và giúp mô hình miền dễ hiểu, dễ kiểm thử hơn.
+Composing multiple value objects helps the model express complete business concepts and gather rules in the right place. Yet immutability is only guaranteed when the entire object graph is protected from modification through external references. Prefer immutable components, take snapshots of collections, clone arrays when needed, avoid retaining mutable objects, and replace values with new instances through entity or aggregate behaviors. When composition, equality, validation, and defensive copying are designed consistently, value objects can be shared safely and make the domain model easier to understand and test.

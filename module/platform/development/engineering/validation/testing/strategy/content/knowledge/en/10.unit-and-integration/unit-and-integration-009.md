@@ -1,467 +1,467 @@
-# Phân công trách nhiệm kiểm tra lỗi tại từng điểm tích hợp
+# Assigning Error-Verification Responsibility at Each Integration Point
 
-Lỗi tích hợp thường xuất hiện khi hai hoặc nhiều thành phần phối hợp với nhau: một dịch vụ gửi dữ liệu mà dịch vụ nhận hiểu khác, một sự kiện bị giao nhiều lần, một giao dịch chỉ hoàn tất ở một hệ thống, hoặc một thay đổi cấu hình khiến kết nối không còn hoạt động. Mỗi thành phần có thể vượt qua kiểm thử riêng nhưng toàn bộ tương tác vẫn sai.
+Integration defects commonly arise when two or more components collaborate: one service sends data that the receiving service interprets differently, an event is delivered multiple times, a transaction completes in only one system, or a configuration change breaks connectivity. Each component may pass its own tests while the overall interaction still fails.
 
-Để phát hiện những lỗi này, nhóm cần phân công trách nhiệm kiểm tra tại từng điểm tích hợp. Mỗi điểm cần có người hoặc nhóm hiểu hợp đồng, xác định các tình huống lỗi, duy trì phép kiểm chứng và theo dõi kết quả. Với tích hợp liên quan nhiều nhóm, cần một đầu mối chịu trách nhiệm điều phối để các phần kiểm tra không bị bỏ trống giữa ranh giới tổ chức.
+To catch these defects, teams must assign error-verification responsibility at every integration point. Each point needs a person or team who understands the contract, identifies failure modes, maintains checks, and monitors outcomes. For integrations spanning multiple teams, a coordination owner is needed so checks do not fall through gaps across organizational boundaries.
 
-Phân công rõ ràng không có nghĩa một nhóm phải tự kiểm tra mọi thứ. Nhóm cung cấp thành phần chịu trách nhiệm về hành vi và hợp đồng mà mình công bố; nhóm sử dụng thành phần chịu trách nhiệm kiểm tra cách tích hợp và xử lý phản hồi; nhóm nền tảng hoặc vận hành chịu trách nhiệm về hạ tầng và khả năng quan sát thuộc phạm vi của họ. Một chủ sở hữu luồng hoặc tích hợp cần bảo đảm các bằng chứng này kết nối thành bức tranh đầy đủ.
+Clear assignment does not mean one team must test everything itself. The provider team owns the behavior and contracts it publishes; the consumer team owns testing how it integrates and handles responses; the platform or operations team owns infrastructure and observability within its scope. A flow or integration owner must ensure these pieces of evidence connect into a complete picture.
 
-## 1. Điểm tích hợp là gì và vì sao cần phân công?
+## 1. What Is an Integration Point and Why Assign Ownership?
 
-Điểm tích hợp là ranh giới nơi các thành phần trao đổi dữ liệu, gọi chức năng, chia sẻ trạng thái hoặc phụ thuộc vào khả năng của nhau. Điểm này có thể nằm giữa hai dịch vụ, giữa ứng dụng và cơ sở dữ liệu, giữa một hệ thống nội bộ và nhà cung cấp bên ngoài, hoặc giữa mã ứng dụng với hạ tầng triển khai.
+An integration point is a boundary where components exchange data, invoke functions, share state, or depend on one another's capabilities. This point may sit between two services, between an application and a database, between an internal system and an external provider, or between application code and deployment infrastructure.
 
-Ví dụ về điểm tích hợp:
+Examples of integration points:
 
-- Một dịch vụ gọi API của dịch vụ khác.
-- Một dịch vụ phát sự kiện và một dịch vụ khác tiêu thụ sự kiện đó.
-- Ứng dụng ghi dữ liệu qua lớp truy cập cơ sở dữ liệu.
-- Một quy trình batch xuất tệp để hệ thống khác nhập.
-- Dịch vụ xác thực phát hành token để các API kiểm tra quyền.
-- Ứng dụng gửi yêu cầu đến cổng thanh toán hoặc nhà cung cấp vận chuyển.
-- Một migration thay đổi cấu trúc dữ liệu mà nhiều phiên bản ứng dụng cùng sử dụng.
-- Một dịch vụ được triển khai với cấu hình mạng, chứng thư hoặc thông tin xác thực do nền tảng quản lý.
+- One service calling another service's API.
+- One service publishing an event and another service consuming it.
+- An application writing data through a database access layer.
+- A batch job exporting files for another system to import.
+- An authentication service issuing tokens for APIs to enforce permissions.
+- An application sending requests to a payment gateway or shipping provider.
+- A migration altering data structures shared by multiple application versions.
+- A service deployed with network configs, certificates, or credentials managed by the platform.
 
-Điểm tích hợp có rủi ro vì mỗi phía có thể dựa trên giả định khác nhau. Một dịch vụ gửi trường amount theo đơn vị đồng, trong khi phía nhận hiểu là đơn vị nhỏ hơn; một bên coi timeout là thất bại, bên kia đã xử lý thành công; một sự kiện có thể đến trễ hoặc lặp lại; hoặc quyền truy cập hợp lệ trong môi trường thử nghiệm lại bị từ chối trong môi trường triển khai.
+Integration points carry risk because each side may hold different assumptions. One service sends an `amount` field in VND while the receiver treats it as a smaller unit; one side treats timeouts as failures while the other already processed the transaction; an event arrives late or repeats; or permissions valid in test environments are rejected in deployment.
 
-Nếu trách nhiệm không rõ, các nhóm dễ cho rằng bên kia đang kiểm tra. Nhà cung cấp API có thể kiểm thử hàm xử lý riêng, bên tiêu thụ có thể kiểm thử mã gọi riêng, nhưng không ai xác minh hợp đồng và hành vi thực tế tại ranh giới. Lỗi chỉ xuất hiện khi triển khai hoặc khi có dữ liệu thật.
+When ownership is unclear, teams easily assume the other side is testing it. The API provider may test its handler alone and the consumer may test its caller code alone, yet nobody verifies the contract and real behavior at the boundary. Defects surface only during deployment or with real data.
 
-### Những câu hỏi phải trả lời cho mỗi điểm tích hợp
+### Questions That Must Be Answered for Each Integration Point
 
-Với mỗi ranh giới, nhóm cần xác định:
+For every boundary, the team must determine:
 
-1. Thành phần nào cung cấp và thành phần nào sử dụng giao tiếp?
-2. Hợp đồng dữ liệu và hành vi được định nghĩa ở đâu?
-3. Những lỗi nào có thể xuất hiện tại ranh giới?
-4. Phép kiểm chứng nào xác nhận tương tác đúng?
-5. Nhóm nào viết, duy trì và thực thi kiểm thử?
-6. Ai xử lý lỗi khi kiểm thử thất bại?
-7. Bằng chứng được lưu ở đâu và ai theo dõi?
-8. Điều gì xảy ra khi phụ thuộc chậm, ngừng hoạt động hoặc trả kết quả không chắc chắn?
+1. Which component provides and which component consumes the interaction?
+2. Where are the data and behavioral contracts defined?
+3. What failures can occur at the boundary?
+4. Which checks confirm the interaction works properly?
+5. Which team writes, maintains, and runs the tests?
+6. Who fixes failures when tests fail?
+7. Where is evidence stored and who monitors it?
+8. What happens when the dependency is slow, down, or returns uncertain outcomes?
 
-Nếu chưa thể trả lời một trong những câu hỏi quan trọng này, điểm tích hợp có thể đang thiếu trách nhiệm hoặc thiếu bằng chứng.
+If any of these critical questions cannot be answered, the integration point may lack ownership or evidence.
 
-## 2. Phân loại điểm tích hợp trước khi giao trách nhiệm
+## 2. Classify Integration Points Before Assigning Responsibility
 
-Không phải mọi điểm tích hợp đều có cùng kiểu rủi ro. Việc phân loại giúp nhóm xác định loại kiểm tra và chuyên môn cần thiết.
+Not every integration point carries the same kind of risk. Classification helps teams choose the right checks and expertise.
 
-| Loại điểm tích hợp | Ví dụ | Rủi ro thường gặp |
+| Integration Point Type | Examples | Common Risks |
 |---|---|---|
-| API đồng bộ | REST, GraphQL, gRPC | Sai schema, mã trạng thái, timeout, xác thực, tương thích phiên bản |
-| Sự kiện và hàng đợi | Message broker, event bus | Mất, lặp, trễ hoặc sai thứ tự thông điệp; xử lý không idempotent |
-| Cơ sở dữ liệu | Ứng dụng với DB hoặc nhiều dịch vụ cùng truy cập dữ liệu | Sai kiểu dữ liệu, transaction, khóa, migration, tính nhất quán |
-| Tệp và batch | CSV, JSON, tệp trao đổi theo lịch | Sai định dạng, mã hóa, bản ghi thiếu, xử lý lặp hoặc tệp đến trễ |
-| Xác thực và danh tính | OAuth, OIDC, token, identity provider | Token hết hạn, sai audience, quyền quá rộng hoặc thu hồi không hiệu lực |
-| Hệ thống bên ngoài | Thanh toán, vận chuyển, email, bản đồ | Phụ thuộc không sẵn sàng, giới hạn tốc độ, thay đổi hợp đồng, kết quả không chắc chắn |
-| Hạ tầng và triển khai | DNS, mạng, chứng thư, secret, cấu hình | Kết nối thất bại, cấu hình sai, chứng thư hết hạn, thiếu quyền |
-| Migration và tương thích dữ liệu | Nâng cấp schema, thay đổi định dạng | Phiên bản cũ và mới không tương thích, chuyển đổi mất dữ liệu |
+| Synchronous API | REST, GraphQL, gRPC | Schema mismatch, status codes, timeouts, auth, version compatibility |
+| Events and queues | Message brokers, event buses | Lost, duplicate, delayed, or out-of-order messages; non-idempotent processing |
+| Databases | App-to-DB or multiple services sharing data | Wrong data types, transactions, locking, migrations, consistency |
+| Files and batch | CSV, JSON, scheduled exchange files | Wrong format, encoding, missing records, duplicate runs, or late files |
+| Auth and identity | OAuth, OIDC, tokens, identity providers | Expired tokens, wrong audience, overbroad permissions, or ineffective revocation |
+| External systems | Payment, shipping, email, maps | Dependency downtime, rate limits, contract changes, uncertain outcomes |
+| Infrastructure and deployment | DNS, network, certificates, secrets, config | Connection failure, misconfiguration, expired certs, missing permissions |
+| Migrations and data compatibility | Schema upgrades, format changes | Old and new versions incompatible, lossy conversions |
 
-Một hệ thống có thể có nhiều loại điểm tích hợp trên cùng một luồng nghiệp vụ. Ví dụ, đặt hàng có thể gọi API kiểm tra tồn kho, ghi đơn vào cơ sở dữ liệu, phát sự kiện, gọi dịch vụ thanh toán và nhận webhook. Mỗi ranh giới cần có phạm vi kiểm chứng và chủ sở hữu cụ thể.
+A system may contain multiple integration point types within a single business flow. For example, ordering may call an inventory API, write orders to a database, emit events, call a payment service, and receive webhooks. Each boundary requires explicit verification scope and owners.
 
-## 3. Xác định các vai trò chịu trách nhiệm
+## 3. Identifying Accountable Roles
 
-Phân công hiệu quả cần tách rõ trách nhiệm về hợp đồng, mã nguồn, kiểm thử, hạ tầng và luồng nghiệp vụ. Một nhóm có thể đảm nhận nhiều vai trò, nhưng trách nhiệm cuối cùng phải rõ.
+Effective delegation requires separating responsibility for contracts, code, tests, infrastructure, and business flows. One team may hold multiple roles, provided ultimate accountability is clear.
 
-### Nhóm cung cấp thành phần (provider)
+### Component Provider Team
 
-Nhóm cung cấp chịu trách nhiệm về giao diện mà thành phần công bố. Họ cần:
+The provider team owns the interface its component exposes. They must:
 
-- Định nghĩa và duy trì hợp đồng API, schema sự kiện hoặc định dạng dữ liệu.
-- Làm rõ ý nghĩa trường dữ liệu, đơn vị đo, trạng thái và quy tắc lỗi.
-- Kiểm tra đầu vào, đầu ra và các điều kiện biên thuộc thành phần.
-- Duy trì kiểm thử đơn vị, thành phần và kiểm thử hợp đồng phía cung cấp.
-- Thông báo thay đổi có thể ảnh hưởng đến bên tiêu thụ.
-- Cung cấp cách mô phỏng hoặc môi trường kiểm thử khi cần.
-- Điều tra lỗi nằm trong hành vi của thành phần cung cấp.
+- Define and maintain API contracts, event schemas, or data formats.
+- Clarify field meanings, units, states, and error rules.
+- Test inputs, outputs, and boundary conditions belonging to the component.
+- Maintain unit, component, and provider-side contract tests.
+- Announce changes that could affect consumers.
+- Supply simulation tools or test environments when needed.
+- Investigate defects rooted in provider behavior.
 
-Nhóm cung cấp không thể giả định rằng bên tiêu thụ sẽ tự phát hiện mọi thay đổi phá vỡ tương thích.
+Providers cannot assume consumers will discover breaking changes on their own.
 
-### Nhóm sử dụng thành phần (consumer)
+### Component Consumer Team
 
-Nhóm sử dụng chịu trách nhiệm về cách họ gọi và diễn giải thành phần phụ thuộc. Họ cần:
+The consumer team owns how it invokes and interprets the dependent component. They must:
 
-- Dùng hợp đồng đúng phiên bản và truyền dữ liệu theo quy tắc.
-- Kiểm tra cách xử lý phản hồi thành công, lỗi, timeout và dữ liệu bất thường.
-- Duy trì kiểm thử phía tiêu thụ để xác nhận kỳ vọng của mình.
-- Xử lý retry, timeout, circuit breaker và idempotency phù hợp với giao thức.
-- Không giả định rằng phụ thuộc luôn sẵn sàng hoặc phản hồi đúng thứ tự.
-- Điều tra lỗi trong cách tích hợp, chuyển đổi hoặc sử dụng dữ liệu.
-- Cập nhật kiểm thử khi hợp đồng hoặc nhu cầu nghiệp vụ thay đổi.
+- Use the right contract version and pass data per rules.
+- Test handling of success responses, errors, timeouts, and abnormal data.
+- Maintain consumer-side tests confirming their expectations.
+- Implement retries, timeouts, circuit breakers, and idempotency matching the protocol.
+- Never assume the dependency is always available or responds in order.
+- Investigate defects in integration logic, data conversion, or usage.
+- Update tests when contracts or business needs change.
 
-Nhóm sử dụng phải kiểm tra cả cách hệ thống của mình phản ứng với lỗi từ bên ngoài, không chỉ xác nhận rằng yêu cầu được gửi đi.
+Consumers must test how their own system reacts to external failures, not merely confirm that requests are sent.
 
-### Chủ sở hữu điểm tích hợp hoặc luồng nghiệp vụ
+### Integration Point or Business Flow Owner
 
-Với điểm tích hợp xuyên nhóm, cần một đầu mối điều phối. Vai trò này có thể thuộc nhóm sở hữu luồng nghiệp vụ, nhóm nền tảng tích hợp hoặc một nhóm dịch vụ được chỉ định. Trách nhiệm gồm:
+Cross-team integration points require a coordination lead. This role may sit with the business flow owner, an integration platform team, or a designated service team. Responsibilities include:
 
-- Bảo đảm hợp đồng và ranh giới được ghi nhận.
-- Xác định rủi ro xuyên thành phần và phép kiểm chứng cần thiết.
-- Phân chia công việc giữa provider, consumer và nhóm hỗ trợ.
-- Bảo đảm có kiểm thử tích hợp hoặc kiểm thử hợp đồng tại nơi phù hợp.
-- Theo dõi các lỗi chưa được phân loại hoặc đang chờ nhóm khác xử lý.
-- Bảo đảm bằng chứng từ các nhóm được liên kết và có thể truy vết.
-- Điều phối quyết định khi có bất đồng về nguyên nhân hoặc trách nhiệm.
+- Ensuring contracts and boundaries are documented.
+- Identifying cross-component risks and necessary checks.
+- Dividing work among providers, consumers, and supporting teams.
+- Ensuring integration or contract tests exist where needed.
+- Tracking un-triaged failures or issues waiting on other teams.
+- Ensuring evidence across teams is linked and traceable.
+- Coordinating decisions when disagreements arise over root cause or ownership.
 
-Đầu mối này không nhất thiết phải tự viết mọi kiểm thử. Họ chịu trách nhiệm bảo đảm không có khoảng trống giữa các nhóm.
+This lead does not necessarily write every test. They are accountable for ensuring no gaps exist between teams.
 
-### Nhóm nền tảng và vận hành
+### Platform and Operations Teams
 
-Nhóm nền tảng hoặc vận hành thường sở hữu môi trường, mạng, pipeline, broker, chứng thư, secret, giám sát và cảnh báo. Họ cần:
+Platform or operations teams typically own environments, networks, pipelines, brokers, certificates, secrets, monitoring, and alerting. They must:
 
-- Cung cấp môi trường và cấu hình có thể tái tạo.
-- Kiểm tra khả năng kết nối, phân quyền hạ tầng và cấu hình triển khai.
-- Hỗ trợ mô phỏng lỗi phụ thuộc hoặc sự cố hạ tầng.
-- Duy trì log, metric, trace và cảnh báo cho các điểm tích hợp.
-- Hỗ trợ điều tra timeout, lỗi mạng, hàng đợi và sự cố tài nguyên.
-- Xác minh khả năng phục hồi và quy trình vận hành theo phạm vi được giao.
+- Provide reproducible environments and configurations.
+- Verify connectivity, infrastructure permissions, and deployment configs.
+- Support simulating dependency or infrastructure faults.
+- Maintain logs, metrics, traces, and alerts for integration points.
+- Help investigate timeouts, network failures, queues, and resource issues.
+- Verify resilience and operational runbooks within their assigned scope.
 
-Nhóm nền tảng không thay thế trách nhiệm kiểm thử nghiệp vụ của provider hoặc consumer. Một broker hoạt động bình thường không chứng minh thông điệp được xử lý đúng.
+Platform teams do not replace business testing responsibilities of providers or consumers. A healthy broker does not prove messages are processed properly.
 
-### Nhóm kiểm thử hoặc chất lượng
+### Testing or Quality Engineering Teams
 
-Nhóm kiểm thử hỗ trợ thiết kế chiến lược, rà soát khoảng trống và cung cấp góc nhìn xuyên suốt. Họ có thể:
+Testing teams assist with strategy design, gap reviews, and end-to-end perspective. They may:
 
-- Phân tích rủi ro tại các điểm tích hợp.
-- Xác định tình huống kiểm thử đại diện và tình huống lỗi.
-- Hỗ trợ kiểm thử hợp đồng, tích hợp, hệ thống và thăm dò.
-- Đánh giá chất lượng bằng chứng và mức bao phủ.
-- Điều phối phiên kiểm thử giữa các nhóm.
-- Theo dõi lỗi xuyên nhóm và xác nhận kiểm thử hồi quy.
+- Analyze risks at integration points.
+- Identify representative scenarios and failure cases.
+- Support contract, integration, system, and exploratory testing.
+- Evaluate evidence quality and coverage levels.
+- Coordinate joint testing sessions across teams.
+- Track cross-team bugs and confirm regression checks.
 
-Trách nhiệm chất lượng là trách nhiệm chung. Không nên giao toàn bộ việc bảo đảm tích hợp cho một nhóm kiểm thử độc lập nếu các nhóm sở hữu thành phần không tham gia duy trì kiểm thử.
+Quality is a shared responsibility. Do not hand off all integration assurance to an independent QA team if component-owning teams do not participate in maintaining tests.
 
-## 4. Phân biệt người chịu trách nhiệm, người thực hiện và người phối hợp
+## 4. Distinguishing Accountable, Responsible, and Collaborating Parties
 
-Để tránh mơ hồ, có thể sử dụng mô hình RACI:
+To avoid ambiguity, a RACI model can be used:
 
-- **R – Responsible:** người hoặc nhóm trực tiếp thực hiện công việc.
-- **A – Accountable:** người hoặc nhóm chịu trách nhiệm cuối cùng về kết quả.
-- **C – Consulted:** bên cần tham vấn vì có kiến thức hoặc phụ thuộc liên quan.
-- **I – Informed:** bên cần được thông báo về kết quả hoặc thay đổi.
+- **R – Responsible:** person or team directly executing the work.
+- **A – Accountable:** person or team ultimately answerable for the outcome.
+- **C – Consulted:** party consulted due to relevant expertise or dependency.
+- **I – Informed:** party kept informed of results or changes.
 
-Với mỗi đầu việc quan trọng, nên có một đầu mối A rõ ràng. Có thể có nhiều R và C. Nếu một công việc có nhiều A nhưng không thống nhất quyền quyết định, trách nhiệm dễ bị phân tán.
+For each key item, designate one clear A. Multiple R and C entries are fine. If an item has multiple A entries without unified decision authority, accountability easily fractures.
 
-Ví dụ cho một API kiểm tra tồn kho:
+Example for an inventory-check API:
 
-| Công việc | Provider tồn kho | Consumer đơn hàng | Nhóm tích hợp | Nền tảng |
+| Task | Inventory Provider | Order Consumer | Integration Team | Platform |
 |---|---|---|---|---|
-| Định nghĩa schema và ý nghĩa phản hồi | A/R | C | C | I |
-| Kiểm tra logic nội bộ của API | A/R | I | C | I |
-| Kiểm tra cách consumer xử lý phản hồi | C | A/R | C | I |
-| Kiểm thử hợp đồng giữa hai bên | R | R | A | I |
-| Kiểm thử tích hợp trên môi trường chung | R | R | A | C |
-| Kiểm tra mạng, secret và cấu hình | C | C | I | A/R |
-| Điều tra lỗi xuyên ranh giới | R | R | A điều phối | C |
-| Theo dõi bằng chứng và khoảng trống | C | C | A/R | C |
+| Define schema and response meaning | A/R | C | C | I |
+| Test internal API logic | A/R | I | C | I |
+| Test how consumer handles responses | C | A/R | C | I |
+| Contract tests between both parties | R | R | A | I |
+| Integration tests in shared environment | R | R | A | C |
+| Verify networking, secrets, and configs | C | C | I | A/R |
+| Investigate cross-boundary bugs | R | R | A (coordinator) | C |
+| Track evidence and gaps | C | C | A/R | C |
 
-Ma trận chỉ là ví dụ. Tổ chức cần thay vai trò bằng nhóm và người sở hữu thực tế. Với một điểm tích hợp đơn giản nằm hoàn toàn trong một nhóm, không cần tạo quy trình RACI phức tạp; chỉ cần ghi rõ người sở hữu và cách kiểm chứng.
+This matrix is an example only. Organizations should replace roles with real teams and owners. For simple integration points contained entirely within one team, avoid heavy RACI bureaucracy; simply record the owner and verification method.
 
-## 5. Phân công theo từng loại điểm tích hợp
+## 5. Assigning Responsibility by Integration Point Type
 
-### API đồng bộ
+### Synchronous APIs
 
-Với API, provider chịu trách nhiệm định nghĩa schema, xác thực, mã trạng thái, ý nghĩa lỗi và quy tắc tương thích. Consumer chịu trách nhiệm gửi yêu cầu hợp lệ, xử lý phản hồi và hành vi khi timeout hoặc dữ liệu không hợp lệ.
+For APIs, the provider owns defining schemas, auth, status codes, error semantics, and compatibility rules. The consumer owns sending valid requests, handling responses, and handling timeouts or malformed data.
 
-Các kiểm tra nên bao gồm:
+Checks should cover:
 
-- Trường bắt buộc, kiểu dữ liệu, định dạng và giới hạn.
-- Mã trạng thái và cấu trúc lỗi.
-- Xác thực, phân quyền và quyền truy cập tài nguyên.
-- Giá trị biên và dữ liệu không hợp lệ.
-- Timeout, retry và giới hạn tốc độ.
-- Tương thích giữa phiên bản provider và consumer.
-- Tính idempotent với thao tác có thể gửi lặp.
-- Hành vi khi provider trả dữ liệu thiếu hoặc không đúng hợp đồng.
+- Required fields, data types, formats, and limits.
+- Status codes and error structures.
+- Authentication, authorization, and resource access permissions.
+- Boundary values and invalid data.
+- Timeouts, retries, and rate limits.
+- Compatibility between provider and consumer versions.
+- Idempotency for operations that may be retried.
+- Behavior when the provider returns missing or non-contract data.
 
-Kiểm thử hợp đồng có thể được thực hiện ở cả phía provider và consumer. Provider xác nhận API đáp ứng hợp đồng công bố; consumer xác nhận kỳ vọng của mình phù hợp với hợp đồng. Một bước xác minh kết hợp giúp phát hiện bất tương thích trước khi triển khai chung.
+Contract testing can run on both provider and consumer sides. The provider confirms the API matches published contracts; the consumer confirms its expectations match the contract. A joint verification step catches incompatibilities before shared deployment.
 
-### Sự kiện và hàng đợi thông điệp
+### Events and Message Queues
 
-Trong hệ thống bất đồng bộ, provider thường chịu trách nhiệm về schema, ý nghĩa và thời điểm phát sự kiện. Consumer chịu trách nhiệm xử lý thông điệp theo hợp đồng, quản lý lỗi và tránh tác động lặp. Nhóm sở hữu broker hoặc nền tảng chịu trách nhiệm cấu hình giao nhận, quyền và khả năng quan sát hạ tầng.
+In asynchronous systems, the provider usually owns event schemas, meanings, and emission timing. The consumer owns handling messages per contract, managing errors, and preventing duplicate effects. The broker or platform team owns delivery config, permissions, and infrastructure observability.
 
-Cần kiểm tra:
+Checks needed:
 
-- Schema, phiên bản và khả năng tương thích sự kiện.
-- Mã định danh duy nhất và thông tin tương quan.
-- Thông điệp lặp, đến trễ hoặc sai thứ tự.
-- Consumer xử lý lỗi một phần và retry.
-- Dead-letter queue và quy trình xử lý thông điệp lỗi.
-- Thời hạn lưu trữ, xác nhận và khả năng phát lại.
-- Tính idempotent và tính nhất quán của dữ liệu sau xử lý.
-- Quyền phát và tiêu thụ sự kiện.
+- Event schemas, versions, and compatibility.
+- Unique identifiers and correlation metadata.
+- Duplicate, late, or out-of-order messages.
+- Consumer partial-error handling and retries.
+- Dead-letter queues and failed-message handling workflows.
+- Retention windows, acknowledgements, and replay capability.
+- Idempotency and data consistency after processing.
+- Publish and consume permissions.
 
-Một kiểm thử consumer đơn vị có thể xác minh logic khi nhận thông điệp lặp, nhưng kiểm thử tích hợp cần xác minh hành vi với broker và cơ chế xác nhận thực tế. Cần chỉ rõ ai sở hữu từng phần.
+A consumer unit test can verify logic when receiving duplicate messages, yet integration tests must verify behavior with real brokers and acknowledgement mechanics. Clarify who owns each part.
 
-### Cơ sở dữ liệu và chia sẻ dữ liệu
+### Databases and Shared Data
 
-Khi một ứng dụng truy cập cơ sở dữ liệu, nhóm phát triển thành phần thường chịu trách nhiệm về truy vấn, transaction và ánh xạ dữ liệu. Nhóm dữ liệu hoặc nền tảng chịu trách nhiệm về cấu hình, quyền, sao lưu, hiệu năng và vận hành cơ sở dữ liệu.
+When an application accesses a database, the component development team usually owns queries, transactions, and data mappings. The data or platform team owns database config, permissions, backups, performance, and operations.
 
-Nếu nhiều dịch vụ cùng truy cập một kho dữ liệu, cần xác định rõ quyền sở hữu schema và dữ liệu. Không nên để nhiều nhóm thay đổi cấu trúc mà không có quy trình tương thích.
+If multiple services access the same data store, clearly establish schema and data ownership. Never let multiple teams alter structures without a compatibility process.
 
-Các kiểm tra quan trọng:
+Key checks:
 
-- Kiểu dữ liệu, ràng buộc, khóa và chỉ mục.
-- Transaction và tính nguyên tử.
-- Truy cập đồng thời, khóa và deadlock.
-- Migration tiến và lùi, nếu được hỗ trợ.
-- Tương thích giữa phiên bản ứng dụng cũ và schema mới.
-- Quyền truy cập tối thiểu.
-- Tính nhất quán và khả năng phục hồi sau lỗi.
-- Sao lưu, khôi phục và kiểm tra dữ liệu sau chuyển đổi.
+- Data types, constraints, keys, and indexes.
+- Transactions and atomicity.
+- Concurrent access, locks, and deadlocks.
+- Forward and backward migrations, if supported.
+- Compatibility between old application versions and new schemas.
+- Least-privilege access permissions.
+- Consistency and recovery after failure.
+- Backups, restores, and post-migration data checks.
 
-Với migration, cần có chủ sở hữu chịu trách nhiệm xác minh cả dữ liệu trước và sau chuyển đổi. Chạy migration thành công không chứng minh dữ liệu đã được chuyển đúng.
+For migrations, designate an owner responsible for verifying data both before and after conversion. A migration completing without errors does not prove data was converted accurately.
 
-### Tích hợp với hệ thống bên ngoài
+### Integrating with External Systems
 
-Provider bên ngoài có thể thay đổi, giới hạn tốc độ hoặc không bảo đảm môi trường thử nghiệm giống sản xuất. Nhóm sử dụng dịch vụ chịu trách nhiệm về cách tích hợp và hành vi dự phòng. Nhóm quản lý nhà cung cấp hoặc kiến trúc có thể hỗ trợ hợp đồng, điều khoản và thông báo thay đổi.
+External providers can change, throttle requests, or maintain test environments that differ from production. The consuming team owns integration logic and fallback behavior. Vendor management or architecture teams may assist with contracts, terms, and change notifications.
 
-Cần kiểm tra:
+Checks needed:
 
-- Xác thực và quản lý thông tin truy cập.
-- Schema, phiên bản API và thông báo thay đổi.
-- Timeout, retry, giới hạn tốc độ và circuit breaker.
-- Kết quả không chắc chắn sau timeout.
-- Webhook lặp hoặc đến sai thứ tự.
-- Môi trường sandbox và khác biệt với sản xuất.
-- Hành vi dự phòng khi dịch vụ ngừng hoạt động.
-- Đối soát giao dịch hoặc dữ liệu khi hai hệ thống lệch nhau.
+- Authentication and credential management.
+- Schemas, API versions, and change announcements.
+- Timeouts, retries, rate limits, and circuit breakers.
+- Uncertain outcomes after timeouts.
+- Duplicate or out-of-order webhooks.
+- Sandbox environments and production differences.
+- Fallback behavior during service outages.
+- Transaction or data reconciliation when two systems drift.
 
-Không thể kiểm soát toàn bộ hệ thống của nhà cung cấp, nhưng nhóm vẫn chịu trách nhiệm kiểm tra cách sản phẩm phản ứng khi phụ thuộc hoạt động sai hoặc không sẵn sàng.
+Teams cannot control a vendor's entire system, yet remain responsible for testing how their product reacts when the dependency misbehaves or goes down.
 
-### Tích hợp xác thực và danh tính
+### Authentication and Identity Integration
 
-Nhóm sở hữu cơ chế xác thực hoặc identity provider chịu trách nhiệm về phát hành, xác minh và thu hồi danh tính. Nhóm sở hữu API chịu trách nhiệm áp dụng đúng chính sách quyền tại tài nguyên của mình.
+The team owning authentication or the identity provider owns issuing, validating, and revoking identities. The team owning each API owns enforcing permission policies on its resources.
 
-Các tình huống cần kiểm tra:
+Scenarios to check:
 
-- Token hợp lệ, hết hạn, bị thu hồi hoặc sai audience.
-- Chữ ký, issuer và thuật toán được chấp nhận.
-- Quyền theo vai trò, phạm vi và tài nguyên.
-- Truy cập chéo người dùng hoặc tổ chức.
-- Thay đổi quyền trong lúc phiên đang hoạt động.
-- Hành vi khi identity provider không sẵn sàng.
-- Thông tin nhạy cảm trong token, log và phản hồi.
+- Valid, expired, revoked, or wrong-audience tokens.
+- Accepted signatures, issuers, and algorithms.
+- Role, scope, and resource-based permissions.
+- Cross-user or cross-organization access.
+- Permission changes during an active session.
+- Behavior when the identity provider is unavailable.
+- Sensitive info in tokens, logs, and responses.
 
-Một lần đăng nhập thành công không chứng minh phân quyền ở mọi API là đúng. Mỗi API nhạy cảm cần có kiểm tra tại điểm thực thi.
+A successful login does not prove authorization across every API is correct. Every sensitive API must enforce and verify checks at its execution point.
 
-### Tích hợp tệp và batch
+### File and Batch Integration
 
-Với tệp trao đổi, nhóm tạo tệp chịu trách nhiệm về cấu trúc và chất lượng dữ liệu đầu ra; nhóm nhập chịu trách nhiệm xác thực, xử lý dữ liệu sai và tránh nhập trùng; nhóm điều phối batch chịu trách nhiệm lịch chạy, truyền nhận và cảnh báo.
+For exchange files, the file-producing team owns output structure and data quality; the importing team owns validation, bad-data handling, and avoiding duplicate imports; the batch orchestration team owns schedules, transfers, and alerting.
 
-Cần kiểm tra:
+Checks needed:
 
-- Định dạng, encoding, delimiter, header và phiên bản schema.
-- Trường bắt buộc, giá trị biên và dữ liệu sai.
-- Tệp rỗng, tệp lớn, tệp bị cắt hoặc gửi trùng.
-- Quy tắc đặt tên, chữ ký hoặc checksum nếu áp dụng.
-- Thời điểm đến, múi giờ và lịch chạy.
-- Xử lý một phần thành công và khả năng chạy lại.
-- Đối soát số lượng bản ghi và tổng giá trị.
-- Quyền truy cập và lưu trữ an toàn.
+- Format, encoding, delimiters, headers, and schema versions.
+- Required fields, boundary values, and invalid data.
+- Empty files, oversized files, truncated files, or duplicate deliveries.
+- Naming rules, signatures, or checksums if applicable.
+- Arrival times, time zones, and schedules.
+- Partial success handling and rerunnability.
+- Reconciling record counts and value totals.
+- Access permissions and secure storage.
 
-### Tích hợp hạ tầng và cấu hình triển khai
+### Infrastructure and Deployment Configuration Integration
 
-Nhóm nền tảng chịu trách nhiệm về mạng, DNS, chứng thư, secret, quyền dịch vụ và cấu hình môi trường. Nhóm ứng dụng chịu trách nhiệm khai báo các phụ thuộc và xác minh hành vi khi cấu hình thiếu hoặc sai.
+Platform teams own networking, DNS, certificates, secrets, service permissions, and environment configs. Application teams own declaring dependencies and verifying behavior when configs are missing or wrong.
 
-Cần kiểm tra:
+Checks needed:
 
-- Kết nối giữa các thành phần trong môi trường triển khai.
-- Chứng thư còn hiệu lực và xác minh danh tính đầu kia.
-- Secret được cấp đúng, không ghi vào log hoặc mã nguồn.
-- Quyền dịch vụ theo nguyên tắc tối thiểu.
-- Cấu hình giữa môi trường kiểm thử và sản xuất.
-- Thứ tự triển khai và khả năng tương thích phiên bản.
-- Health check, readiness và khả năng khởi động lại.
-- Hành vi khi một cấu hình bắt buộc bị thiếu.
+- Connectivity across components in the deployed environment.
+- Valid certificates and peer identity verification.
+- Secrets provisioned securely without leaking into logs or code.
+- Least-privilege service permissions.
+- Config parity between test and production environments.
+- Deployment ordering and version compatibility.
+- Health checks, readiness probes, and restart resilience.
+- Behavior when a required configuration is missing.
 
-## 6. Xác định ai viết và duy trì từng loại kiểm thử
+## 6. Defining Who Writes and Maintains Each Test Type
 
-Phân công theo tầng cần được chuyển thành công việc cụ thể. Một mô hình tham khảo:
+Layer-based delegation must translate into concrete tasks. Reference model:
 
-| Loại kiểm thử | Người viết chính | Bên phối hợp | Người duy trì kết quả |
+| Test Type | Primary Author | Collaborating Parties | Result Maintainer |
 |---|---|---|---|
-| Kiểm thử đơn vị của provider | Nhóm provider | Nhóm kiểm thử khi cần | Nhóm provider |
-| Kiểm thử đơn vị của consumer | Nhóm consumer | Nhóm kiểm thử khi cần | Nhóm consumer |
-| Kiểm thử hợp đồng provider | Nhóm provider | Consumer, nhóm tích hợp | Provider và đầu mối hợp đồng |
-| Kiểm thử hợp đồng consumer | Nhóm consumer | Provider, nhóm tích hợp | Consumer và đầu mối hợp đồng |
-| Kiểm thử tích hợp hai thành phần | Các nhóm sở hữu hai phía | Nhóm tích hợp, nền tảng | Chủ sở hữu luồng hoặc tích hợp |
-| Kiểm thử đầu cuối nghiệp vụ | Nhóm sở hữu luồng hoặc kiểm thử | Provider, consumer, sản phẩm | Chủ sở hữu luồng |
-| Kiểm tra cấu hình và hạ tầng | Nhóm nền tảng | Nhóm ứng dụng | Nhóm nền tảng |
-| Kiểm tra sau triển khai | Nhóm vận hành và nhóm dịch vụ | Chủ sở hữu luồng | Nhóm vận hành cùng chủ sở hữu dịch vụ |
+| Provider unit tests | Provider team | QA team when needed | Provider team |
+| Consumer unit tests | Consumer team | QA team when needed | Consumer team |
+| Provider contract tests | Provider team | Consumer, integration team | Provider and contract lead |
+| Consumer contract tests | Consumer team | Provider, integration team | Consumer and contract lead |
+| Two-component integration tests | Both owning teams | Integration, platform teams | Flow or integration owner |
+| Business end-to-end tests | Flow owner or QA team | Provider, consumer, product | Flow owner |
+| Config and infra checks | Platform team | Application teams | Platform team |
+| Post-deployment checks | Operations and service teams | Flow owner | Operations with service owners |
 
-Không nhất thiết phải có một nhóm tích hợp chuyên trách. Trong nhóm nhỏ, kỹ sư sở hữu luồng có thể đảm nhận vai trò điều phối. Trong tổ chức nhiều nhóm, có thể cần một nhóm nền tảng hoặc kiến trúc chịu trách nhiệm tiêu chuẩn hóa hợp đồng và môi trường kiểm thử.
+A dedicated integration team is not strictly required. In small teams, the engineer owning the flow can coordinate. In multi-team organizations, a platform or architecture group may standardize contracts and test environments.
 
-Điều quan trọng là tên người viết kiểm thử không thay thế trách nhiệm duy trì. Khi mã nguồn, hợp đồng hoặc dữ liệu thay đổi, chủ sở hữu phải biết kiểm thử nào cần cập nhật và ai xác nhận kết quả.
+Importantly, naming the test author does not replace maintenance ownership. When code, contracts, or data change, owners must know which tests to update and who signs off on results.
 
-## 7. Quy trình phân công trách nhiệm tại một điểm tích hợp
+## 7. Process for Assigning Responsibility at an Integration Point
 
-Có thể sử dụng quy trình sau khi thêm tích hợp mới hoặc thay đổi tích hợp hiện có.
+Use this workflow when adding a new integration or modifying an existing one.
 
-### Bước 1: Ghi nhận ranh giới
+### Step 1: Document the Boundary
 
-Xác định provider, consumer, giao thức, dữ liệu, môi trường và chủ sở hữu hai phía. Nếu có bên ngoài, ghi nhận đầu mối kỹ thuật và giới hạn của sandbox.
+Identify provider, consumer, protocol, data, environment, and owners on both sides. If external parties are involved, record technical contacts and sandbox limitations.
 
-### Bước 2: Định nghĩa hợp đồng
+### Step 2: Define the Contract
 
-Ghi rõ schema, ý nghĩa trường, đơn vị, trạng thái, lỗi, timeout, retry, phiên bản và quy tắc tương thích. Với sự kiện, bổ sung định danh, thứ tự và khả năng phát lại.
+Specify schemas, field meanings, units, states, errors, timeouts, retries, versions, and compatibility rules. For events, include identifiers, ordering, and replayability.
 
-### Bước 3: Phân tích lỗi có thể xảy ra
+### Step 3: Analyze Potential Failures
 
-Xem xét dữ liệu sai, quyền sai, timeout, gửi lặp, mất kết nối, xử lý một phần, phiên bản không tương thích và thay đổi cấu hình. Ưu tiên tình huống có hậu quả lớn.
+Examine bad data, bad permissions, timeouts, duplicate sends, dropped connections, partial processing, incompatible versions, and config changes. Prioritize high-impact scenarios.
 
-### Bước 4: Chọn phép kiểm chứng và tầng
+### Step 4: Select Verification Methods and Levels
 
-Xác định phần nào được kiểm tra ở đơn vị, thành phần, hợp đồng, tích hợp, đầu cuối hoặc vận hành. Mỗi phép kiểm chứng phải có mục tiêu rõ và không dựa vào giả định rằng một tầng khác đã kiểm tra.
+Determine what is checked at unit, component, contract, integration, end-to-end, or operational levels. Every check must have a clear goal and never rely on assuming another level already verified it.
 
-### Bước 5: Phân công người thực hiện và đầu mối
+### Step 5: Assign Executors and Leads
 
-Chỉ định nhóm viết, nhóm duy trì, nhóm chạy, người xử lý lỗi và đầu mối điều phối. Ghi nhận cách phối hợp khi lỗi nằm giữa hai thành phần.
+Designate who writes, maintains, runs, fixes failures, and coordinates. Define collaboration rules when failures sit between two components.
 
-### Bước 6: Chuẩn bị môi trường và dữ liệu
+### Step 6: Prepare Environments and Data
 
-Bảo đảm dữ liệu có thể tái tạo, phụ thuộc có thể giả lập hoặc truy cập an toàn, cấu hình được quản lý và kết quả có thể quan sát.
+Ensure data is reproducible, dependencies can be simulated or safely accessed, configurations are managed, and outcomes are observable.
 
-### Bước 7: Đưa kiểm thử vào quy trình
+### Step 7: Integrate Tests into the Pipeline
 
-Xác định kiểm thử nào chạy khi thay đổi mã, khi hợp nhất, theo lịch, trước phát hành và sau triển khai. Quy định điều kiện chặn và cách xử lý khi công cụ hoặc môi trường không khả dụng.
+Determine which tests run on code changes, merges, schedules, pre-release, and post-deployment. Establish gating rules and handling when tools or environments are down.
 
-### Bước 8: Theo dõi và cập nhật
+### Step 8: Monitor and Update
 
-Khi có lỗi hoặc thay đổi hợp đồng, cập nhật ma trận trách nhiệm, kiểm thử và tài liệu. Sau sự cố, xem xét liệu phép kiểm chứng hiện tại có tạo đúng điều kiện lỗi và có người theo dõi kết quả hay không.
+When bugs or contract changes occur, update the responsibility matrix, tests, and documentation. After incidents, review whether current checks reproduced the failure condition and whether someone was watching the results.
 
-## 8. Ví dụ tổng hợp: phân công trách nhiệm trong luồng đặt hàng
+## 8. Combined Example: Assigning Responsibility in an Order Flow
 
-Giả sử một ứng dụng thương mại điện tử có các thành phần:
+Suppose an e-commerce app includes these components:
 
-- Dịch vụ đơn hàng tạo và quản lý trạng thái đơn.
-- Dịch vụ tồn kho giữ chỗ và trừ số lượng sản phẩm.
-- Dịch vụ thanh toán xử lý giao dịch với nhà cung cấp.
-- Broker truyền sự kiện giữa các dịch vụ.
-- Dịch vụ thông báo gửi email hoặc tin nhắn cho người dùng.
+- Order service creating and managing order states.
+- Inventory service reserving and deducting product stock.
+- Payment service processing transactions with vendors.
+- Broker delivering events among services.
+- Notification service sending emails or SMS to users.
 
-Luồng nghiệp vụ là: khách hàng xác nhận giỏ hàng, hệ thống kiểm tra tồn kho, tạo đơn, giữ chỗ, thanh toán, xác nhận đơn và gửi thông báo.
+The business flow: customer confirms cart, system checks stock, creates order, reserves inventory, pays, confirms order, and sends notification.
 
-### Bản đồ điểm tích hợp
+### Integration Point Map
 
-| Điểm tích hợp | Dữ liệu hoặc hành vi | Rủi ro chính |
+| Integration Point | Data or Behavior | Primary Risks |
 |---|---|---|
-| Đơn hàng → Tồn kho | Yêu cầu giữ chỗ, mã sản phẩm, số lượng | Giữ chỗ trùng, số lượng âm hoặc dữ liệu cũ |
-| Đơn hàng → Thanh toán | Mã đơn, số tiền, đơn vị tiền, phương thức | Sai số tiền, giao dịch trùng hoặc trạng thái không rõ |
-| Thanh toán → Broker | Sự kiện thanh toán thành công hoặc thất bại | Sự kiện bị mất, lặp hoặc đến muộn |
-| Broker → Đơn hàng | Cập nhật trạng thái theo sự kiện | Xử lý lặp hoặc sai thứ tự làm trạng thái bị ghi đè |
-| Đơn hàng → Thông báo | Yêu cầu gửi xác nhận | Gửi trùng, gửi sai nội dung hoặc không gửi được |
-| Dịch vụ → Cơ sở dữ liệu | Ghi đơn, giao dịch và trạng thái | Ghi một phần, deadlock hoặc dữ liệu không nhất quán |
+| Order → Inventory | Reservation request, SKU, quantity | Duplicate reservation, negative stock, or stale data |
+| Order → Payment | Order ID, amount, currency, payment method | Wrong amount, duplicate charge, or ambiguous status |
+| Payment → Broker | Payment success or failure event | Lost, duplicate, or late event |
+| Broker → Order | Event-driven status update | Duplicate processing or wrong order overwriting status |
+| Order → Notification | Send confirmation request | Duplicate sends, wrong content, or delivery failure |
+| Services → Database | Persisting orders, transactions, and states | Partial writes, deadlocks, or inconsistent data |
 
-### Phân công kiểm chứng
+### Verification Assignment
 
-| Điểm tích hợp | Kiểm thử chính | Nhóm chịu trách nhiệm chính | Phối hợp |
+| Integration Point | Primary Tests | Primary Owning Team | Collaborators |
 |---|---|---|---|
-| Đơn hàng → Tồn kho | Hợp đồng và tích hợp giữ chỗ, hết hàng, yêu cầu lặp | Nhóm đơn hàng và tồn kho | Nhóm tích hợp |
-| Đơn hàng → Thanh toán | Hợp đồng số tiền, timeout, retry và trạng thái giao dịch | Nhóm đơn hàng và thanh toán | Nhóm tích hợp, bảo mật |
-| Thanh toán → Broker | Kiểm tra phát sự kiện, định danh và xác nhận | Nhóm thanh toán | Nhóm nền tảng |
-| Broker → Đơn hàng | Kiểm thử consumer với sự kiện lặp, trễ và sai thứ tự | Nhóm đơn hàng | Nhóm nền tảng, thanh toán |
-| Đơn hàng → Thông báo | Kiểm thử yêu cầu gửi, lỗi nhà cung cấp và retry | Nhóm đơn hàng và thông báo | Nhóm tích hợp |
-| Dịch vụ → Cơ sở dữ liệu | Kiểm thử transaction, migration và tính nhất quán | Nhóm sở hữu từng dịch vụ | Nhóm dữ liệu hoặc nền tảng |
+| Order → Inventory | Contract and integration tests for reservation, out-of-stock, duplicate requests | Order and Inventory teams | Integration team |
+| Order → Payment | Contract tests for amounts, timeouts, retries, and transaction states | Order and Payment teams | Integration, security |
+| Payment → Broker | Tests for event emission, identifiers, and acknowledgements | Payment team | Platform team |
+| Broker → Order | Consumer tests with duplicate, late, and out-of-order events | Order team | Platform, Payment |
+| Order → Notification | Tests for send requests, provider failures, and retries | Order and Notification teams | Integration team |
+| Services → Database | Tests for transactions, migrations, and consistency | Each service-owning team | Data or platform team |
 
-### Bằng chứng và điều kiện hoàn tất
+### Evidence and Completion Criteria
 
-Với từng điểm, nhóm cần lưu:
+For each point, teams must record:
 
-- Hợp đồng hoặc schema được kiểm thử.
-- Kịch bản và dữ liệu dùng để kiểm tra.
-- Kết quả chạy và phiên bản thành phần.
-- Chủ sở hữu và nơi báo lỗi.
-- Giới hạn còn lại hoặc phụ thuộc chưa kiểm soát.
+- Tested contracts or schemas.
+- Scenarios and data used for checks.
+- Run outcomes and component versions.
+- Owners and defect reporting channels.
+- Remaining limitations or uncontrolled dependencies.
 
-Luồng chỉ nên được xem là có bằng chứng đầy đủ khi các điểm tích hợp trọng yếu có kiểm thử phù hợp và một số kiểm thử đầu cuối xác nhận hành trình. Ví dụ, kiểm thử từng dịch vụ thành công chưa chứng minh rằng một đơn hàng không bị ghi nhận hai lần khi broker phát lại sự kiện.
+The flow should only be considered sufficiently evidenced when critical integration points have proper checks and a few end-to-end tests confirm the journey. For example, individual service successes do not prove an order is never recorded twice when the broker replays an event.
 
-## 9. Xử lý lỗi phát hiện tại ranh giới tích hợp
+## 9. Handling Failures Detected at Integration Boundaries
 
-Khi kiểm thử thất bại, nguyên nhân có thể nằm ở provider, consumer, hợp đồng, môi trường hoặc dữ liệu. Cần có quy trình điều tra chung để tránh tranh luận về quyền sở hữu trước khi xác định bằng chứng.
+When a test fails, the cause may lie in the provider, consumer, contract, environment, or data. A shared investigation process avoids ownership disputes before evidence is gathered.
 
-Một cách tiếp cận:
+One approach:
 
-1. Lưu request, response hoặc thông điệp đã trao đổi, cùng correlation ID và thời điểm.
-2. Xác nhận phiên bản provider, consumer, schema và cấu hình môi trường.
-3. Kiểm tra dữ liệu đầu vào, trạng thái ban đầu và kết quả ở mỗi phía.
-4. Xác định thành phần đầu tiên có hành vi khác hợp đồng.
-5. Tái hiện lỗi bằng môi trường hoặc dữ liệu có thể kiểm soát.
-6. Giao phần sửa cho nhóm sở hữu thành phần hoặc hợp đồng bị vi phạm.
-7. Yêu cầu các nhóm liên quan cập nhật kiểm thử của họ.
-8. Chạy lại kiểm thử tại ranh giới và các luồng bị ảnh hưởng.
+1. Capture exchanged requests, responses, or messages along with correlation IDs and timestamps.
+2. Confirm provider, consumer, schema versions, and environment configs.
+3. Inspect input data, initial states, and outputs on each side.
+4. Identify the first component whose behavior diverged from contract.
+5. Reproduce the defect using controlled environments or data.
+6. Assign the fix to the team owning the violated component or contract.
+7. Have involved teams update their tests.
+8. Rerun boundary tests and impacted flows.
 
-Không nên mặc định nhóm phát hiện lỗi là nhóm phải sửa. Người phát hiện cung cấp bằng chứng và hỗ trợ điều tra; nhóm sở hữu thành phần chịu trách nhiệm sửa phần của mình; đầu mối tích hợp điều phối việc xác nhận toàn bộ tương tác.
+Never assume the team that spotted the bug must fix it. The finder provides evidence and helps investigate; the owning component team fixes its part; the integration lead coordinates verifying the whole interaction.
 
-### Khi chưa xác định được nguyên nhân
+### When Root Cause Is Unclear
 
-Nếu chưa rõ lỗi nằm ở phía nào, chủ sở hữu luồng hoặc tích hợp cần tiếp nhận điều phối. Có thể lập một phiên điều tra chung với provider, consumer và nền tảng. Trong thời gian đó, ghi trạng thái “đang điều tra”, người phụ trách và bằng chứng còn thiếu.
+If it is unclear which side holds the bug, the flow or integration owner takes over coordination. Convene a joint debugging session across provider, consumer, and platform. Meanwhile, mark status as "investigating," assign an owner, and list missing evidence.
 
-Không nên đóng lỗi bằng cách chuyển qua lại giữa các nhóm hoặc tạm tắt kiểm thử. Nếu cần giảm ảnh hưởng để tiếp tục công việc, phải ghi nhận biện pháp tạm thời và rủi ro còn lại.
+Never close defects by bouncing them between teams or disabling tests. If a temporary workaround is needed to unblock work, document the workaround and residual risk.
 
-## 10. Những sai lầm thường gặp khi phân công
+## 10. Common Mistakes in Delegation
 
-- **Cho rằng provider kiểm tra là đủ:** consumer có thể diễn giải hợp đồng sai hoặc xử lý lỗi không đúng.
-- **Cho rằng consumer phải tự thích nghi với mọi thay đổi:** provider vẫn chịu trách nhiệm công bố và duy trì hợp đồng.
-- **Không có đầu mối cho tích hợp xuyên nhóm:** các phần việc riêng lẻ có thể hoàn tất nhưng không ai xác nhận toàn bộ tương tác.
-- **Giao mọi kiểm thử cho nhóm QA:** nhóm sở hữu mã nguồn và hợp đồng không tham gia duy trì bằng chứng.
-- **Chỉ định người viết nhưng không chỉ định người duy trì:** kiểm thử nhanh chóng lỗi thời khi giao diện hoặc dữ liệu thay đổi.
-- **Không kiểm tra điều kiện lỗi:** chỉ thử phản hồi thành công, bỏ qua timeout, retry, gửi lặp và xử lý một phần.
-- **Dùng mock thay cho mọi kiểm tra tích hợp:** mock xác minh giả định của một phía nhưng không chứng minh hệ thống thật tương thích.
-- **Không lưu correlation ID và bằng chứng:** lỗi xuyên dịch vụ khó điều tra và khó tái hiện.
-- **Không xem xét cấu hình triển khai:** kiểm thử ở môi trường phát triển đạt nhưng kết nối thật có thể thất bại.
-- **Không cập nhật trách nhiệm khi kiến trúc thay đổi:** nhóm hoặc dịch vụ mới xuất hiện nhưng ma trận vẫn phản ánh cấu trúc cũ.
+- **Assuming provider tests are enough:** consumers may misinterpret contracts or mishandle errors.
+- **Assuming consumers must adapt to every change:** providers remain responsible for publishing and maintaining contracts.
+- **No lead for cross-team integrations:** individual pieces finish, yet nobody verifies the full interaction.
+- **Handing all tests to QA:** code and contract owners stop maintaining evidence.
+- **Naming an author without naming a maintainer:** tests quickly go stale when interfaces or data change.
+- **Skipping failure conditions:** testing only success responses while ignoring timeouts, retries, duplicate sends, and partial handling.
+- **Using mocks for every integration check:** mocks verify one side's assumptions without proving real system compatibility.
+- **Failing to preserve correlation IDs and evidence:** cross-service failures become hard to investigate and reproduce.
+- **Ignoring deployment configurations:** dev tests pass while real connectivity fails.
+- **Failing to update ownership when architecture evolves:** new teams or services appear while the matrix reflects an outdated structure.
 
-## 11. Mẫu ghi nhận trách nhiệm tại điểm tích hợp
+## 11. Template for Documenting Integration Point Ownership
 
-Có thể dùng mẫu sau cho mỗi ranh giới:
+You can use this template for each boundary:
 
 ~~~text
-ĐIỂM TÍCH HỢP:
-Mục tiêu nghiệp vụ:
+INTEGRATION POINT:
+Business Goal:
 
 PROVIDER:
-Thành phần / nhóm sở hữu:
-Hợp đồng được công bố:
-Kiểm thử phía provider:
+Component / Owning Team:
+Published Contract:
+Provider-Side Tests:
 
 CONSUMER:
-Thành phần / nhóm sở hữu:
-Kỳ vọng khi sử dụng:
-Kiểm thử phía consumer:
+Component / Owning Team:
+Usage Expectations:
+Consumer-Side Tests:
 
-RỦI RO:
-Tình huống lỗi:
-Hậu quả:
-Điều kiện xuất hiện:
+RISKS:
+Failure Scenarios:
+Consequences:
+Trigger Conditions:
 
-KIỂM CHỨNG:
-Tầng chính:
-Tầng bổ trợ:
-Kịch bản và dữ liệu:
-Điều kiện đạt:
-Nơi lưu bằng chứng:
+VERIFICATION:
+Primary Level:
+Supporting Levels:
+Scenarios and Data:
+Pass Criteria:
+Evidence Location:
 
-TRÁCH NHIỆM:
-Người/nhóm viết:
-Người/nhóm duy trì:
-Người/nhóm thực thi:
-Đầu mối điều phối:
-Người xử lý lỗi:
+RESPONSIBILITY:
+Author(s):
+Maintainer(s):
+Executor(s):
+Coordination Lead:
+Defect Fixer:
 
-VẬN HÀNH:
-Log / metric / trace:
-Cảnh báo:
-Cách phục hồi hoặc đối soát:
+OPERATIONS:
+Logs / Metrics / Traces:
+Alerts:
+Recovery or Reconciliation Process:
 
-TRẠNG THÁI:
-Rủi ro còn lại:
-Hành động tiếp theo:
-Thời điểm xem xét lại:
+STATUS:
+Residual Risks:
+Next Actions:
+Next Review Date:
 ~~~
 
-Mẫu này cần được điền ở mức vừa đủ cho từng điểm. Không nên tạo tài liệu nặng nề cho mọi lời gọi nội bộ đơn giản; hãy tập trung vào những ranh giới có rủi ro, phụ thuộc hoặc trách nhiệm liên nhóm đáng kể.
+Keep this template appropriately lightweight for each point. Do not create heavy documentation for trivial internal calls; focus on boundaries carrying meaningful risk, external dependencies, or cross-team responsibilities.
 
-## Kết luận
+## Conclusion
 
-Phân công trách nhiệm kiểm tra lỗi tại từng điểm tích hợp giúp bảo đảm các ranh giới giữa thành phần không trở thành vùng mù chất lượng. Provider chịu trách nhiệm về hợp đồng và hành vi cung cấp; consumer chịu trách nhiệm về cách sử dụng và xử lý phản hồi; nhóm nền tảng và vận hành chịu trách nhiệm về hạ tầng và khả năng quan sát; chủ sở hữu luồng hoặc tích hợp điều phối bằng chứng xuyên nhóm.
+Assigning error-verification responsibility at every integration point ensures component boundaries do not become quality blind spots. Providers own published contracts and serving behavior; consumers own usage and response handling; platform and operations teams own infrastructure and observability; flow or integration owners coordinate cross-team evidence.
 
-Khi mỗi điểm tích hợp có hợp đồng rõ, phép kiểm chứng phù hợp, người duy trì, đầu mối xử lý lỗi và bằng chứng truy vết được, nhóm có thể phát hiện vấn đề sớm và điều tra nhanh hơn. Việc phân công cần được xem xét lại mỗi khi thêm dịch vụ, thay đổi giao thức, chuyển quyền sở hữu hoặc xuất hiện sự cố cho thấy ranh giới hiện tại chưa được kiểm tra đầy đủ.
+When every integration point has clear contracts, appropriate checks, maintainers, defect owners, and traceable evidence, teams detect problems earlier and investigate faster. Review ownership whenever new services are added, protocols change, ownership shifts, or incidents reveal unverified boundaries.

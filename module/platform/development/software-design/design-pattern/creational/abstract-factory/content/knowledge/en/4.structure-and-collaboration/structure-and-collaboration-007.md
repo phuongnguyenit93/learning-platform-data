@@ -1,46 +1,46 @@
-# Sơ đồ tuần tự từ chọn factory đến tạo và phối hợp các sản phẩm
+# Sequence Diagram from Factory Selection to Product Creation and Collaboration
 
-## 1. Vì sao cần nhìn Abstract Factory theo trình tự thời gian?
+## 1. Why Look at Abstract Factory Chronologically?
 
-**Abstract Factory** là mẫu thiết kế khởi tạo giúp client yêu cầu **nhiều vai trò sản phẩm liên quan thuộc cùng một họ** mà không phải phụ thuộc vào tên lớp sản phẩm cụ thể. Sơ đồ lớp cho biết ai triển khai interface nào; **sơ đồ tuần tự (sequence diagram)** trả lời một câu hỏi khác: *Trong một lần chạy, ai chọn factory, ai gọi phương thức tạo, sản phẩm đến tay client bằng cách nào và chúng phối hợp ra sao?*
+**Abstract Factory** is a creational design pattern that lets a client request **multiple related product roles belonging to the same family** without depending on concrete product class names. A class diagram shows who implements which interface; **a sequence diagram** answers a different question: *During a single run, who selects the factory, who calls the creation methods, how do the products reach the client, and how do they collaborate?*
 
-Để theo dõi, giả sử hệ thống gửi thông báo tới một dịch vụ hỗ trợ hai phiên bản giao thức giả lập:
+To trace this, suppose a notification delivery system supports two simulated protocol versions:
 
-| Vai trò sản phẩm | Họ V1 | Họ V2 |
+| Product Role | V1 Family | V2 Family |
 | --- | --- | --- |
-| `Encoder`: mã hóa nội dung thành thông điệp | `V1Encoder` | `V2Encoder` |
-| `Channel`: gửi thông điệp đúng phiên bản | `V1Channel` | `V2Channel` |
+| `Encoder`: encodes content into a message | `V1Encoder` | `V2Encoder` |
+| `Channel`: delivers a message of the matching version | `V1Channel` | `V2Channel` |
 | Concrete factory | `V1Factory` | `V2Factory` |
 
-Hai sản phẩm trong một họ có **hợp đồng cộng tác**: `Encoder` tạo `Envelope` mang phiên bản giao thức mà `Channel` cùng họ có thể hiểu. Chẳng hạn, `V2Encoder` tạo thông điệp phiên bản V2 và `V2Channel` chấp nhận thông điệp đó.
+Two products in a family share a **collaboration contract**: `Encoder` produces an `Envelope` carrying a protocol version that a `Channel` of the same family can understand. For instance, `V2Encoder` produces a V2-versioned message and `V2Channel` accepts that message.
 
-Trong ví dụ này, `DeliveryFactory` là *AbstractFactory*, `Encoder` và `Channel` là *AbstractProduct*, còn `NotificationService` là client. Các chuỗi `v1|` và `v2::` chỉ là quy ước minh họa, **không phải giao thức mạng hay chuẩn dữ liệu thực tế**.
+In this example, `DeliveryFactory` is the *AbstractFactory*, `Encoder` and `Channel` are *AbstractProducts*, and `NotificationService` is the client. The strings `v1|` and `v2::` are merely illustrative conventions, **not real network protocols or data standards**.
 
-## 2. Những thành phần xuất hiện trong sơ đồ tuần tự
+## 2. Components Appearing in the Sequence Diagram
 
-| Thành phần tham gia | Điều nó biết | Trách nhiệm trong luồng chạy |
+| Participant | What It Knows | Responsibility in the Execution Flow |
 | --- | --- | --- |
-| **Composition root** (mã khởi động) | Cấu hình phiên bản và các concrete factory khả dụng | Chọn một concrete factory rồi truyền nó cho client |
-| **`DeliveryFactory`** (AbstractFactory) | Hai vai trò sản phẩm có thể được yêu cầu | Công bố `createEncoder()` và `createChannel()` |
-| **`V1Factory`/`V2Factory`** (ConcreteFactory) | Tên và cách tạo concrete products của một họ | Hiện thực các phương thức tạo, trả về sản phẩm đúng vai trò |
-| **`Encoder`** (AbstractProduct) | Cách mã hóa một thông điệp | Trả về dữ liệu trung gian `Envelope` |
-| **`Channel`** (AbstractProduct) | Cách tiếp nhận và gửi `Envelope` | Đọc thông điệp theo hợp đồng giao thức, trả kết quả |
-| **`NotificationService`** (Client) | Chỉ các interface của factory và sản phẩm | Yêu cầu tạo sản phẩm, sau đó điều phối luồng mã hóa → gửi |
+| **Composition root** (startup code) | Version configuration and available concrete factories | Picks a concrete factory and passes it to the client |
+| **`DeliveryFactory`** (AbstractFactory) | Two product roles that can be requested | Declares `createEncoder()` and `createChannel()` |
+| **`V1Factory`/`V2Factory`** (ConcreteFactory) | Names and instantiation details of concrete products for one family | Implements creation methods, returning products of the right role |
+| **`Encoder`** (AbstractProduct) | How to encode a message | Returns intermediate data `Envelope` |
+| **`Channel`** (AbstractProduct) | How to accept and send an `Envelope` | Reads the message per the protocol contract, returns result |
+| **`NotificationService`** (Client) | Only factory and product interfaces | Requests product creation, then coordinates the encode → deliver flow |
 
-**Lưu ý khi đọc sơ đồ:** `DeliveryFactory` là **kiểu trừu tượng của biến** mà client giữ. Đối tượng **thực sự nhận lời gọi lúc chạy** là `V1Factory` hoặc `V2Factory`. Trên sơ đồ tuần tự, ta có thể ghi tên lifeline là `V2Factory : DeliveryFactory` để thể hiện cả hai cấp độ.
+**Note on reading the diagram:** `DeliveryFactory` is **the abstract type of the variable** held by the client. The object **actually receiving calls at runtime** is `V1Factory` or `V2Factory`. On a sequence diagram, we can label the lifeline `V2Factory : DeliveryFactory` to represent both levels.
 
-## 3. Sáu bước từ cấu hình đến kết quả
+## 3. Six Steps from Configuration to Result
 
-1. **Chọn họ tại ranh giới ứng dụng.** Mã khởi động đọc lựa chọn phiên bản, ví dụ `"v2"`, rồi tạo `V2Factory`. Việc chọn họ diễn ra **trước khi client yêu cầu các sản phẩm liên quan**.
-2. **Cấp factory cho client.** Mã khởi động gọi `new NotificationService(factory)`, trong đó tham số được khai báo bằng kiểu `DeliveryFactory`, không phải `V2Factory`.
-3. **Tạo sản phẩm thứ nhất.** Client gọi `factory.createEncoder()`; Java định tuyến lời gọi tới `V2Factory.createEncoder()`, nơi tạo `V2Encoder`. Client chỉ giữ đối tượng dưới kiểu `Encoder`.
-4. **Tạo sản phẩm thứ hai.** Client gọi `factory.createChannel()` **trên cùng đối tượng factory**; `V2Factory` tạo `V2Channel`. Sau hai bước này, client sở hữu hai vai trò cần thiết.
-5. **Phối hợp sản phẩm.** Khi cần gửi, client gọi `encoder.encode(message)`, nhận `Envelope`, rồi chuyển `Envelope` ấy vào `channel.deliver(envelope)`. Hai sản phẩm không nhất thiết phải gọi nhau trực tiếp; chúng phối hợp **thông qua dữ liệu và luồng điều phối của client**.
-6. **Trả kết quả.** `Channel` trả kết quả gửi; `NotificationService` chuyển kết quả về nơi gọi. Việc tạo và việc sử dụng sản phẩm là **hai giai đoạn có thể diễn ra ở các thời điểm khác nhau**.
+1. **Choose the family at the application boundary.** Startup code reads the version choice, e.g., `"v2"`, and creates `V2Factory`. Family selection occurs **before the client requests related products**.
+2. **Supply the factory to the client.** Startup code calls `new NotificationService(factory)`, where the parameter is declared with type `DeliveryFactory`, not `V2Factory`.
+3. **Create the first product.** The client calls `factory.createEncoder()`; Java routes the call to `V2Factory.createEncoder()`, which creates `V2Encoder`. The client holds the object only under type `Encoder`.
+4. **Create the second product.** The client calls `factory.createChannel()` **on the same factory object**; `V2Factory` creates `V2Channel`. After these two steps, the client owns both required roles.
+5. **Coordinate the products.** When sending is needed, the client calls `encoder.encode(message)`, receives an `Envelope`, and passes that `Envelope` into `channel.deliver(envelope)`. The two products do not necessarily call each other directly; they collaborate **through data and the client's orchestration flow**.
+6. **Return the result.** `Channel` returns the delivery result; `NotificationService` passes the result back to its caller. Product creation and product usage are **two phases that can happen at different times**.
 
-Trong kịch bản này, client tạo sản phẩm ngay tại constructor (*eager initialization*). Abstract Factory **không bắt buộc** thứ tự tạo hoặc thời điểm tạo như trên; các ứng dụng khác có thể tạo lazily khi thực sự cần. Dù chọn cách nào, cần giữ nguyên hợp đồng về họ và vòng đời.
+In this scenario, the client creates products right inside its constructor (*eager initialization*). Abstract Factory **does not enforce** this creation order or timing; other applications may create lazily when actually needed. Either way, the family and lifecycle contracts must be preserved.
 
-## 4. Sơ đồ tuần tự chính: chọn V2Factory và gửi thông điệp
+## 4. Main Sequence Diagram: Selecting V2Factory and Sending a Message
 
 ```mermaid
 sequenceDiagram
@@ -51,9 +51,9 @@ sequenceDiagram
     participant Encoder as V2Encoder : Encoder
     participant Channel as V2Channel : Channel
 
-    Main->>Main: Chọn phiên bản "v2" từ cấu hình
+    Main->>Main: Pick version "v2" from config
     Main->>Factory: new V2Factory()
-    Factory-->>Main: factory dưới kiểu DeliveryFactory
+    Factory-->>Main: factory as DeliveryFactory
     Main->>Service: new NotificationService(factory)
     activate Service
     Service->>Factory: createEncoder()
@@ -64,7 +64,7 @@ sequenceDiagram
     Factory->>Channel: new V2Channel()
     Channel-->>Factory: channel
     Factory-->>Service: Channel
-    Service-->>Main: service đã khởi tạo
+    Service-->>Main: initialized service
     deactivate Service
 
     Main->>Service: send("Xin chao")
@@ -73,23 +73,23 @@ sequenceDiagram
     Encoder-->>Service: Envelope(v2, "v2::Xin chao")
     Service->>Channel: deliver(envelope)
     Channel-->>Service: "V2 sent: v2::Xin chao"
-    Service-->>Main: kết quả
+    Service-->>Main: result
     deactivate Service
 ```
 
-### Cách đọc từng loại mũi tên
+### How to Read Each Type of Arrow
 
-- `Main -> Factory` với nội dung `new V2Factory()`: mã khởi động biết lớp factory cụ thể và quyết định họ được dùng.
-- `Service -> Factory` với nội dung `createEncoder()`/`createChannel()`: client chỉ gọi **hợp đồng Abstract Factory**; concrete factory quyết định thực hiện `new` lớp nào.
-- `Factory -> Encoder` hoặc `Factory -> Channel`: minh họa thao tác khởi tạo các concrete product. Đây là mô tả khái niệm; ký pháp chính xác có thể khác nếu dùng Mermaid `create participant` hoặc UML chuyên dụng.
-- Mũi tên nét đứt quay về client biểu diễn **giá trị trả về**. Kiểu mà client nhìn thấy là `Encoder`/`Channel`, không nhất thiết là tên concrete product.
-- `Service -> Encoder -> Service -> Channel`: chuỗi **cộng tác sau khi tạo**. `Encoder` và `Channel` không cần biết tên lớp cụ thể của nhau, nhưng phải thống nhất ý nghĩa của `Envelope`.
+- `Main -> Factory` with `new V2Factory()`: startup code knows the concrete factory class and decides which family is used.
+- `Service -> Factory` with `createEncoder()`/`createChannel()`: the client calls only **the Abstract Factory contract**; the concrete factory decides which class to instantiate with `new`.
+- `Factory -> Encoder` or `Factory -> Channel`: illustrates instantiating concrete products. This is a conceptual description; exact notation can differ if using Mermaid `create participant` or formal UML.
+- Dashed arrows returning to the client represent **return values**. The types visible to the client are `Encoder`/`Channel`, not necessarily concrete product names.
+- `Service -> Encoder -> Service -> Channel`: the **post-creation collaboration** chain. `Encoder` and `Channel` do not need to know each other's concrete class names, yet must agree on the meaning of `Envelope`.
 
-**Điểm quan trọng nhất trên sơ đồ:** cả `createEncoder()` và `createChannel()` đều đi tới **cùng lifeline factory**. Đó là nơi quyết định *cả họ* được tập trung. Trên thực tế, lựa chọn factory và truyền dependency có thể do một DI container thực hiện; trách nhiệm vẫn tương tự.
+**Most important point on the diagram:** both `createEncoder()` and `createChannel()` go to **the same factory lifeline**. That is where the *entire family* decision is centralized. In practice, factory selection and dependency passing may be handled by a DI container; the responsibility remains similar.
 
-## 5. Sơ đồ chọn biến thể: nhánh V1 hoặc V2 nằm ngoài client
+## 5. Variant Selection Diagram: V1 or V2 Branch Resides Outside the Client
 
-Trong sequence diagram, một khối `alt` thể hiện những đường thực thi thay thế. Mã khởi động có thể chọn một trong hai concrete factory, nhưng **không đưa nhánh chọn họ vào `NotificationService`**:
+In a sequence diagram, an `alt` block represents alternative execution paths. Startup code can pick one of two concrete factories, yet **does not push the family-selection branch into `NotificationService`**:
 
 ```mermaid
 sequenceDiagram
@@ -109,26 +109,26 @@ sequenceDiagram
     end
     Main->>Service: new NotificationService(factory)
     Service->>Factory: createEncoder()
-    Factory-->>Service: Encoder đúng họ
+    Factory-->>Service: Same-family Encoder
     Service->>Factory: createChannel()
-    Factory-->>Service: Channel đúng họ
+    Factory-->>Service: Same-family Channel
 ```
 
-Sơ đồ đã lược bỏ đường lỗi khi cấu hình không được hỗ trợ. Trong mã thật, nên **từ chối phiên bản không hợp lệ** thay vì âm thầm chọn một họ mặc định ngoài dự kiến. Sau khi factory được chọn, client giữ nguyên chuỗi lời gọi bất kể đang chạy họ V1 hay V2.
+The diagram omits the error path when configuration is unsupported. In real code, **reject invalid versions** rather than silently falling back to an unexpected default family. Once the factory is chosen, the client keeps the same call sequence regardless of whether V1 or V2 is running.
 
-Ở đây, `Factory` là **lifeline khái niệm** có kiểu `DeliveryFactory`, đại diện cho instance cụ thể vừa được chọn. Hai nhánh `alt` loại trừ nhau: một lần khởi tạo chỉ chọn một họ.
+Here, `Factory` is a **conceptual lifeline** typed as `DeliveryFactory`, representing whichever concrete instance was just chosen. The two `alt` branches are mutually exclusive: a single initialization chooses only one family.
 
-## 6. Ví dụ Java hoàn chỉnh khớp với sơ đồ
+## 6. Complete Java Example Matching the Diagram
 
-Chương trình sau mô phỏng hai họ V1 và V2. Mỗi họ gồm `Encoder` và `Channel` có thể phối hợp qua `Envelope`. `NotificationService` không hề tham chiếu đến tên `V1Encoder` hay `V2Channel`.
+The following program simulates two families, V1 and V2. Each family consists of an `Encoder` and a `Channel` that collaborate through `Envelope`. `NotificationService` never references the names `V1Encoder` or `V2Channel`.
 
 ```java
-// Lưu trong file FactorySequenceDemo.java
+// Save in file FactorySequenceDemo.java
 import java.util.Objects;
 
 public class FactorySequenceDemo {
 
-    // Dữ liệu trung gian mà Encoder tạo, Channel tiếp nhận.
+    // Intermediate data produced by Encoder and consumed by Channel.
     static final class Envelope {
         final String version;
         final String body;
@@ -139,7 +139,7 @@ public class FactorySequenceDemo {
         }
     }
 
-    // AbstractProduct: hai vai trò tham gia chuỗi xử lý.
+    // AbstractProduct: two roles participating in the processing pipeline.
     interface Encoder {
         Envelope encode(String message);
     }
@@ -148,13 +148,13 @@ public class FactorySequenceDemo {
         String deliver(Envelope envelope);
     }
 
-    // AbstractFactory: hợp đồng tạo cả hai vai trò sản phẩm.
+    // AbstractFactory: contract for creating both product roles.
     interface DeliveryFactory {
         Encoder createEncoder();
         Channel createChannel();
     }
 
-    // Các concrete product của họ V1.
+    // Concrete products of the V1 family.
     static final class V1Encoder implements Encoder {
         @Override
         public Envelope encode(String message) {
@@ -174,7 +174,7 @@ public class FactorySequenceDemo {
         }
     }
 
-    // Các concrete product của họ V2.
+    // Concrete products of the V2 family.
     static final class V2Encoder implements Encoder {
         @Override
         public Envelope encode(String message) {
@@ -194,7 +194,7 @@ public class FactorySequenceDemo {
         }
     }
 
-    // Hai ConcreteFactory: mỗi factory chọn trọn bộ cùng họ.
+    // Two ConcreteFactories: each factory picks a complete same-family set.
     static final class V1Factory implements DeliveryFactory {
         @Override
         public Encoder createEncoder() {
@@ -219,7 +219,7 @@ public class FactorySequenceDemo {
         }
     }
 
-    // Cố ý sai: đúng kiểu trả về nhưng trộn concrete product.
+    // Intentionally broken: valid return types, yet mixes concrete products.
     static final class MixedFactory implements DeliveryFactory {
         @Override
         public Encoder createEncoder() {
@@ -232,7 +232,7 @@ public class FactorySequenceDemo {
         }
     }
 
-    // Client: một quy trình duy nhất cho cả hai họ.
+    // Client: a single workflow for both families.
     static final class NotificationService {
         private final Encoder encoder;
         private final Channel channel;
@@ -251,7 +251,7 @@ public class FactorySequenceDemo {
         }
     }
 
-    // Composition root: quyết định họ, không phải client.
+    // Composition root: decides the family, not the client.
     static DeliveryFactory selectFactory(String version) {
         if ("v1".equals(version)) {
             return new V1Factory();
@@ -272,7 +272,7 @@ public class FactorySequenceDemo {
         System.out.println(serviceV1.send("Xin chao"));
         System.out.println(serviceV2.send("Xin chao"));
 
-        // Factory có thể sai ở mức họ dù đúng kiểu interface.
+        // A factory can fail at the family level despite matching interface types.
         try {
             new NotificationService(new MixedFactory()).send("Xin chao");
         } catch (IllegalArgumentException failure) {
@@ -282,14 +282,14 @@ public class FactorySequenceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac FactorySequenceDemo.java
 java FactorySequenceDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 V1 sent: v1|Xin chao
@@ -297,23 +297,23 @@ V2 sent: v2::Xin chao
 Mixed family: V2Channel requires v2 envelope
 ```
 
-### Đối chiếu code với chuỗi lời gọi
+### Matching Code to the Call Sequence
 
-| Bước trên sơ đồ | Vị trí trong code | Ý nghĩa |
+| Step in Diagram | Location in Code | Meaning |
 | --- | --- | --- |
-| Chọn `V2Factory` | `selectFactory("v2")` | Chọn **một họ** tại composition root |
-| Bàn giao factory cho client | `new NotificationService(selectFactory(...))` | Client nhận kiểu `DeliveryFactory`, không phụ thuộc lớp chọn họ |
-| Tạo encoder | `factory.createEncoder()` trong constructor client | Đa hình định tuyến tới `V2Factory.createEncoder()` |
-| Tạo channel | `factory.createChannel()` trong cùng constructor | Yêu cầu vai trò thứ hai **từ cùng factory** |
-| Tạo dữ liệu trung gian | `encoder.encode(message)` | Sản phẩm thứ nhất chuyển đầu vào sang `Envelope` |
-| Sử dụng dữ liệu trung gian | `channel.deliver(envelope)` | Sản phẩm thứ hai tiếp nhận kết quả của sản phẩm thứ nhất |
-| Trả kết quả | `return channel.deliver(envelope)` | Client hoàn tất quy trình mà không cần biết concrete products |
+| Pick `V2Factory` | `selectFactory("v2")` | Picks **one family** at the composition root |
+| Hand factory to client | `new NotificationService(selectFactory(...))` | Client receives type `DeliveryFactory`, independent of family-selection classes |
+| Create encoder | `factory.createEncoder()` inside client constructor | Polymorphism dispatches to `V2Factory.createEncoder()` |
+| Create channel | `factory.createChannel()` in the same constructor | Requests the second role **from the same factory** |
+| Produce intermediate data | `encoder.encode(message)` | First product transforms input into `Envelope` |
+| Consume intermediate data | `channel.deliver(envelope)` | Second product consumes the output of the first product |
+| Return result | `return channel.deliver(envelope)` | Client completes workflow without knowing concrete products |
 
-Trong chương trình này, `Encoder` và `Channel` **không gọi trực tiếp nhau**. Sự phối hợp được hiện thực qua `Envelope` và `NotificationService`. Trong thiết kế khác, các sản phẩm cùng họ cũng có thể truyền tham chiếu cho nhau hoặc gọi phương thức của nhau trực tiếp, miễn là phụ thuộc được quản lý rõ ràng.
+In this program, `Encoder` and `Channel` **do not call each other directly**. Coordination is achieved via `Envelope` and `NotificationService`. In another design, same-family products could also pass references to each other or invoke each other's methods directly, provided dependencies are clearly managed.
 
-## 7. Sơ đồ đường lỗi: nhận đúng interface nhưng sai họ
+## 7. Failure Path Diagram: Valid Interfaces, Wrong Family
 
-`MixedFactory` trong ví dụ cố ý trả `V1Encoder` và `V2Channel`. Điều này **biên dịch được** vì cả hai vẫn triển khai các interface mà `DeliveryFactory` công bố. Tuy nhiên, thông điệp do encoder V1 tạo không được channel V2 chấp nhận.
+`MixedFactory` in the example intentionally returns `V1Encoder` and `V2Channel`. This **compiles** because both still implement the interfaces declared by `DeliveryFactory`. However, a message produced by the V1 encoder is rejected by the V2 channel.
 
 ```mermaid
 sequenceDiagram
@@ -324,38 +324,38 @@ sequenceDiagram
     participant Channel as V2Channel
 
     Service->>Factory: createEncoder()
-    Factory-->>Service: V1Encoder dưới kiểu Encoder
+    Factory-->>Service: V1Encoder as Encoder
     Service->>Factory: createChannel()
-    Factory-->>Service: V2Channel dưới kiểu Channel
+    Factory-->>Service: V2Channel as Channel
     Service->>Encoder: encode("Xin chao")
     Encoder-->>Service: Envelope(version = "v1")
     Service->>Channel: deliver(envelope V1)
     Channel--xService: IllegalArgumentException
-    Note over Service,Channel: Không thể phối hợp hai giao thức khác họ
+    Note over Service,Channel: Cannot collaborate across different protocol families
 ```
 
-Bài học từ sơ đồ lỗi:
+Lessons from the failure diagram:
 
-1. **Kiểu trả về đúng** không đồng nghĩa **hợp đồng tương thích đúng**. Java kiểm tra `Encoder`/`Channel`, không tự đảm bảo hai sản phẩm cùng phiên bản.
-2. Abstract Factory giúp **tập trung trách nhiệm lựa chọn họ**, nhưng concrete factory vẫn có thể được triển khai sai.
-3. Việc kiểm tra `version` bên trong `Channel` là **cơ chế bảo vệ minh họa**, không phải thành phần bắt buộc của Abstract Factory.
-4. Có thể phát hiện lỗi sớm hơn bằng kiểm thử hợp đồng cho từng concrete factory, kiểm thử tích hợp toàn bộ quy trình, hoặc thiết kế ràng buộc dữ liệu mạnh hơn nếu miền nghiệp vụ yêu cầu.
+1. **Valid return types** do not equal **compatible contract behavior**. Java checks `Encoder`/`Channel`, not whether both products share the same protocol version.
+2. Abstract Factory helps **centralize family selection responsibility**, yet a concrete factory can still be implemented incorrectly.
+3. Checking `version` inside `Channel` is an **illustrative safeguard**, not a mandatory part of Abstract Factory.
+4. Bugs can be caught earlier via contract tests for each concrete factory, full-pipeline integration tests, or stronger data constraints if the business domain requires them.
 
-## 8. Phân biệt ba thời điểm trong luồng cộng tác
+## 8. Distinguishing Three Moments in the Collaboration Flow
 
-### 8.1. Thời điểm chọn họ
+### 8.1. Time of Family Selection
 
-Trong ví dụ, `selectFactory(...)` chạy trước khi `NotificationService` được xây dựng. Điều này giúp một instance client có một **lựa chọn họ nhất quán**.
+In the example, `selectFactory(...)` runs before `NotificationService` is constructed. This gives one client instance a **consistent family choice**.
 
-Trong hệ thống có cấu hình thay đổi lúc chạy, không nên gọi lại `factoryProvider.currentFactory()` trước **mỗi** lần tạo sản phẩm nếu cần giữ cùng họ. Hai lần gọi có thể trả hai concrete factory khác nhau khi cấu hình đổi giữa chừng.
+In a system where configuration can change at runtime, do not re-call `factoryProvider.currentFactory()` before **each** product creation call if you need to keep the same family. Two calls could return two different concrete factories if configuration changes mid-way.
 
 ```java
-// Có nguy cơ nếu provider thay đổi theo thời gian:
+// Risky if provider changes over time:
 Encoder encoder = provider.currentFactory().createEncoder();
 Channel channel = provider.currentFactory().createChannel();
 ```
 
-Một cách an toàn hơn cho một lần lắp ráp:
+A safer approach for a single assembly pass:
 
 ```java
 DeliveryFactory selected = provider.currentFactory();
@@ -363,103 +363,103 @@ Encoder encoder = selected.createEncoder();
 Channel channel = selected.createChannel();
 ```
 
-Hai khối mã này là **minh họa độc lập**; `provider` đại diện một thành phần cấu hình giả định, không phải class thuộc chương trình Java ở phần 6. Việc chốt tham chiếu chỉ đủ khi **concrete factory không tự đổi họ** giữa hai lời gọi.
+These two code blocks are **standalone illustrations**; `provider` represents a hypothetical configuration component, not a class from the Java program in Section 6. Pinning the reference is only enough when **the concrete factory itself does not switch families** between the two calls.
 
-### 8.2. Thời điểm tạo sản phẩm
+### 8.2. Time of Product Creation
 
-Đoạn mã chính tạo sản phẩm trong constructor (*eager*). Nếu cần tối ưu khởi động, một client khác có thể tạo `Channel` ở lần `send()` đầu tiên (*lazy*). Sơ đồ tuần tự khi ấy sẽ đặt lời gọi `createChannel()` sau lời gọi `send()` thay vì trong constructor.
+The main code creates products in the constructor (*eager*). To optimize startup, another client might create `Channel` on the first `send()` call (*lazy*). The sequence diagram would then place the `createChannel()` call after `send()` instead of inside the constructor.
 
-Chính sách tạo mới, lấy từ cache, mượn pool hay chia sẻ instance **không được Abstract Factory quyết định tự động**. Sơ đồ cần diễn đạt đúng cơ chế thực tế nếu hành vi đó ảnh hưởng đến vòng đời hoặc sự đồng thời.
+Policies for creating fresh instances, fetching from a cache, borrowing from a pool, or sharing instances **are not automatically decided by Abstract Factory**. Diagrams must depict the actual mechanism if that behavior affects lifecycle or concurrency.
 
-### 8.3. Thời điểm sản phẩm phối hợp
+### 8.3. Time of Product Collaboration
 
-Mã khởi tạo có thể kết thúc rất lâu trước khi client gọi `send()`. Tại thời điểm sử dụng, client vẫn cần các sản phẩm đã được tạo hoạt động đúng giao thức, dữ liệu và quy tắc nghiệp vụ. Việc cả hai được tạo từ một factory là một **cấu trúc tổ chức nhằm duy trì nhất quán**, không thay thế kiểm chứng hành vi.
+Initialization code can finish long before the client calls `send()`. At usage time, the client still needs the created products to obey protocol, data, and business rules. Creating both from one factory is an **organizational structure for maintaining consistency**, not a substitute for behavioral verification.
 
-Ví dụ, dữ liệu `Envelope(version="v2")` có thể đúng nhãn phiên bản nhưng sai định dạng ở phần `body`. Vì vậy `V2Channel` trong bài cũng kiểm tra tiền tố `v2::` và không chỉ kiểm tra kiểu Java.
+For example, `Envelope(version="v2")` might have the right version tag yet the wrong `body` format. That is why `V2Channel` in the lesson checks the `v2::` prefix as well rather than relying solely on Java types.
 
-## 9. Nếu tạo sản phẩm thứ hai thất bại thì sao?
+## 9. What If Creating the Second Product Fails?
 
-Giả sử `createEncoder()` tạo thành công một đối tượng giữ tài nguyên, nhưng `createChannel()` ném ngoại lệ. Sequence diagram cần thể hiện rõ **đường lỗi và quyền sở hữu**, thay vì ngầm giả định mọi lời gọi luôn thành công:
+Suppose `createEncoder()` successfully creates an object holding a resource, yet `createChannel()` throws an exception. The sequence diagram must clearly show **the failure path and ownership**, instead of silently assuming every call succeeds:
 
 ```mermaid
 sequenceDiagram
-    participant Service as Bộ điều phối khởi tạo
+    participant Service as Initialization Coordinator
     participant Factory as ConcreteFactory
-    participant Encoder as Encoder có tài nguyên
+    participant Encoder as Resource-Holding Encoder
     participant Channel as Channel
 
     Service->>Factory: createEncoder()
-    Factory-->>Service: encoder đã cấp phát
-    Note over Service,Encoder: Service tạm sở hữu encoder
+    Factory-->>Service: allocated encoder
+    Note over Service,Encoder: Service temporarily owns encoder
     Service->>Factory: createChannel()
-    Factory--xService: lỗi khởi tạo channel
-    Note over Factory,Channel: Factory dọn tài nguyên nội bộ chưa bàn giao
-    Service->>Encoder: close() hoặc release()
-    Encoder-->>Service: hoàn tất cleanup
-    Note over Service: Không công bố bộ sản phẩm chưa hoàn tất
+    Factory--xService: channel initialization error
+    Note over Factory,Channel: Factory cleans up unhanded internal resources
+    Service->>Encoder: close() or release()
+    Encoder-->>Service: cleanup complete
+    Note over Service: Do not publish incomplete product bundle
 ```
 
-Đây là một **kịch bản vòng đời giả định**: trong ví dụ Java chính, `Encoder` và `Channel` không giữ tài nguyên cần đóng. Với sản phẩm có socket, file, session hoặc lease, bộ điều phối cần dùng `try-with-resources`, cleanup stack hoặc cơ chế chuyển quyền sở hữu phù hợp để không làm rò rỉ tài nguyên khi chỉ tạo được một phần.
+This is a **hypothetical lifecycle scenario**: in the main Java example, `Encoder` and `Channel` do not hold closeable resources. For products holding sockets, files, sessions, or leases, the coordinator must use `try-with-resources`, a cleanup stack, or an appropriate ownership-transfer mechanism so resources do not leak on partial creation.
 
-Nên phân biệt **tài nguyên nội bộ** mà factory chưa trả về (factory phải dọn) với **sản phẩm đã bàn giao** cho bên gọi (bên đang sở hữu phải xử lý). Không dùng `close()` trên một tài nguyên dùng chung hay mượn từ pool nếu hợp đồng yêu cầu `release()` theo cách khác.
+Distinguish **internal resources** the factory has not yet returned (the factory must clean up) from **products already handed over** to the caller (the current owner must handle). Do not call `close()` on a shared resource or one borrowed from a pool if the contract requires `release()` differently.
 
-## 10. Cách tự vẽ sơ đồ tuần tự cho bài toán Abstract Factory
+## 10. How to Draw a Sequence Diagram for an Abstract Factory Problem Yourself
 
-Một quy trình thực hành từ code sang sơ đồ:
+A practical workflow from code to diagram:
 
-1. **Tìm điểm chọn họ:** `selectFactory()`, composition root, cấu hình hoặc DI binding. Xem đối tượng nào biết tên concrete factory.
-2. **Liệt kê các vai trò:** các phương thức `create...` trả về `AbstractProduct` nào? Với ví dụ này là `Encoder` và `Channel`.
-3. **Đặt các lifeline:** mã khởi động, client, concrete factory được chọn, và từng concrete product cần theo dõi. Ghi rõ kiểu trừu tượng bên cạnh tên instance khi có ích.
-4. **Vẽ pha khởi tạo:** từ mã khởi động đến factory, từ client đến factory và từ factory đến concrete products; thêm các mũi tên trả về mang kiểu trừu tượng.
-5. **Vẽ pha sử dụng:** client gọi phương thức nào trên từng sản phẩm? Dữ liệu/trạng thái đi từ sản phẩm này sang sản phẩm khác như thế nào?
-6. **Thêm nhánh `alt`, `opt`, `loop` khi cần:** lựa chọn factory theo cấu hình, tạo tùy chọn, retry hoặc vòng lặp tạo nhiều sản phẩm. Không đưa mọi trường hợp vào một sơ đồ khiến nó khó đọc.
-7. **Xét lỗi và kết thúc vòng đời:** nếu sản phẩm giữ tài nguyên hoặc có bước khởi tạo thất bại, vẽ rõ cleanup, rollback hoặc việc không trả về bundle chưa hoàn tất.
-8. **Đối chiếu mã thực tế:** một mũi tên tạo phải tương ứng với thao tác tạo hoặc cấp phát có thể xảy ra; không vẽ hai đối tượng liên lạc trực tiếp nếu mã chỉ cho thấy client làm trung gian.
+1. **Find the family selection point:** `selectFactory()`, composition root, configuration, or DI bindings. Identify which object knows concrete factory names.
+2. **List the roles:** which `AbstractProducts` do the `create...` methods return? In this example, `Encoder` and `Channel`.
+3. **Place lifelines:** startup code, client, selected concrete factory, and each concrete product to trace. Note the abstract type alongside the instance name when helpful.
+4. **Draw the initialization phase:** from startup code to factory, from client to factory, and from factory to concrete products; add return arrows carrying abstract types.
+5. **Draw the usage phase:** which methods does the client invoke on each product? How does data/state flow from one product to another?
+6. **Add `alt`, `opt`, `loop` blocks when needed:** configuration-based factory selection, optional creation, retries, or loops creating multiple products. Do not cram every case into one unreadable diagram.
+7. **Consider errors and lifecycle end:** if products hold resources or an initialization step can fail, explicitly draw cleanup, rollback, or not returning an incomplete bundle.
+8. **Cross-check against actual code:** every creation arrow must correspond to a possible creation or allocation operation; do not draw two objects communicating directly if the code shows the client acting as intermediary.
 
-### Quy ước khi đọc Mermaid
+### Conventions When Reading Mermaid
 
-| Ký pháp | Cách đọc trong ngữ cảnh bài |
+| Notation | How to Read in This Lesson's Context |
 | --- | --- |
-| `A->>B: call()` | A gọi B thực hiện thao tác |
-| `B-->>A: result` | B trả kết quả về A |
-| `B--xA: error` | Mô tả đường lỗi/thất bại |
-| `activate A`, `deactivate A` | Đánh dấu khoảng A đang thực thi xử lý |
-| `alt` / `else` / `end` | Các nhánh thay thế theo điều kiện |
-| `opt` / `end` | Một đoạn xử lý tùy chọn |
-| `Note over A,B:` | Ghi chú giải thích quy tắc tương thích hoặc vòng đời |
+| `A->>B: call()` | A calls B to perform an operation |
+| `B-->>A: result` | B returns a result to A |
+| `B--xA: error` | Describes an error/failure path |
+| `activate A`, `deactivate A` | Marks the span while A is executing |
+| `alt` / `else` / `end` | Conditional alternative branches |
+| `opt` / `end` | An optional processing segment |
+| `Note over A,B:` | Note explaining compatibility rules or lifecycle |
 
-Mermaid hỗ trợ mô tả luồng dễ đọc, nhưng không thay thế yêu cầu kiểm tra code thật. Ví dụ, chỉ vẽ `new V2Channel()` không có nghĩa mọi triển khai của `createChannel()` bắt buộc luôn cấp phát đối tượng mới; factory cũng có thể dùng cache hoặc pool tùy hợp đồng.
+Mermaid helps illustrate readable flows, yet does not replace inspecting real code. For instance, simply drawing `new V2Channel()` does not mean every implementation of `createChannel()` must always allocate a new object; a factory can also use a cache or pool depending on the contract.
 
-## 11. Những lỗi thường gặp khi diễn giải sơ đồ
+## 11. Common Mistakes When Interpreting Sequence Diagrams
 
-### Nhầm lúc chọn factory với lúc client tạo sản phẩm
+### Confusing Factory Selection Time with Client Product Creation Time
 
-Mã khởi động quyết định **họ**; client quyết định **khi nào cần vai trò sản phẩm**. Nếu để `NotificationService` gọi `new V2Factory()` hoặc phân nhánh `if (version)`, client đã biết chi tiết chọn họ và khó thay bằng một họ khác chỉ qua dependency injection.
+Startup code decides **the family**; the client decides **when product roles are needed**. If `NotificationService` calls `new V2Factory()` or branches with `if (version)`, the client already knows family-selection details and is hard to swap for another family purely via dependency injection.
 
-### Nhầm AbstractFactory với ConcreteFactory trên lifeline
+### Confusing AbstractFactory with ConcreteFactory on Lifelines
 
-`DeliveryFactory` là kiểu của hợp đồng, còn khi chạy lời gọi sẽ đi đến instance `V1Factory` hoặc `V2Factory`. Trên sơ đồ có thể ghi `V2Factory : DeliveryFactory` để tránh hiểu rằng một interface được khởi tạo bằng `new`.
+`DeliveryFactory` is the contract type, whereas at runtime calls go to a `V1Factory` or `V2Factory` instance. On the diagram you can write `V2Factory : DeliveryFactory` to avoid suggesting that an interface is instantiated with `new`.
 
-### Nhầm quan hệ “cùng họ” với việc các sản phẩm bắt buộc gọi nhau
+### Confusing "Same Family" with Products Being Forced to Call Each Other
 
-Sản phẩm cùng họ có thể **phối hợp gián tiếp qua client**. Trong ví dụ, `Encoder` xuất `Envelope` và `Channel` nhận chính dữ liệu đó; `Encoder` không cần giữ tham chiếu đến `Channel`.
+Same-family products can **collaborate indirectly through the client**. In our example, `Encoder` outputs `Envelope` and `Channel` accepts that very data; `Encoder` does not need to hold a reference to `Channel`.
 
-### Bỏ qua đường lỗi hoặc thay đổi cấu hình
+### Ignoring Failure Paths or Configuration Changes
 
-Nếu có thể đổi phiên bản giữa hai lần gọi factory, hai sản phẩm có thể thuộc hai họ. Nếu một sản phẩm khởi tạo thất bại sau khi sản phẩm khác được tạo, phải xác định cleanup. Sơ đồ thành công là **một đường chạy**, không phải bằng chứng mọi đường chạy đều an toàn.
+If the version can change between two factory calls, two products might end up from two families. If one product fails to initialize after another was created, cleanup must be defined. A happy-path diagram is **one execution trace**, not proof that every path is safe.
 
-### Giả định interface tự bảo đảm tương thích
+### Assuming Interfaces Automatically Guarantee Compatibility
 
-Java kiểm tra rằng `createEncoder()` trả về `Encoder` và `createChannel()` trả về `Channel`; nó không bảo đảm `V1Encoder` tương thích với `V2Channel`. Sơ đồ tuần tự trộn họ ở phần 7 giúp thấy rõ vấn đề xuất hiện **khi sản phẩm thực sự cộng tác**.
+Java checks that `createEncoder()` returns `Encoder` and `createChannel()` returns `Channel`; it does not guarantee `V1Encoder` is compatible with `V2Channel`. The mixed-family sequence diagram in Section 7 makes clear that the issue surfaces **when products actually collaborate**.
 
-## 12. Tự kiểm tra qua ba tình huống
+## 12. Self-Check Across Three Scenarios
 
-**Tình huống A.** `main()` chọn `V1Factory`, đưa factory vào `NotificationService`; service gọi `createEncoder()`, `createChannel()`, rồi `send()`. **Cần bao nhiêu quyết định chọn họ trong một lần khởi tạo service?** Về mặt thiết kế, chỉ cần **một**, diễn ra tại composition root; client dùng cả hai sản phẩm được cung cấp qua factory đã chọn.
+**Scenario A.** `main()` picks `V1Factory` and passes the factory into `NotificationService`; the service calls `createEncoder()`, `createChannel()`, and then `send()`. **How many family-selection decisions are needed in one service initialization?** By design, only **one**, occurring at the composition root; the client uses both products supplied through the selected factory.
 
-**Tình huống B.** Một ứng dụng có `Channel` được tạo lazily sau lần gửi đầu tiên. **Mũi tên `createChannel()` nên xuất hiện ở đâu?** Trong đoạn xử lý được kích hoạt bởi `send()` lần đầu, không phải tự động tại constructor; sơ đồ phải phản ánh thứ tự thực thi thật.
+**Scenario B.** An application creates `Channel` lazily upon the first send. **Where should the `createChannel()` arrow appear?** Inside the execution segment triggered by the first `send()`, not automatically in the constructor; the diagram must reflect the actual execution order.
 
-**Tình huống C.** `V1Encoder` và `V2Channel` đều triển khai đúng interface, nhưng thông điệp V1 bị từ chối. **Mũi tên nào thể hiện sự cố?** Lời gọi từ client đến `V2Channel.deliver(envelopeV1)` và đường trả lỗi từ `V2Channel` về client; việc gọi `create...` có thể vẫn thành công.
+**Scenario C.** `V1Encoder` and `V2Channel` both implement the right interfaces, yet V1 messages are rejected. **Which arrows show the failure?** The call from the client to `V2Channel.deliver(envelopeV1)` and the error return path from `V2Channel` to the client; the `create...` calls may still succeed.
 
-## Ghi nhớ
+## Key Takeaways
 
-Sơ đồ tuần tự của Abstract Factory nên thể hiện **ba giai đoạn riêng biệt nhưng liên kết**: **chọn một concrete factory**, **tạo các vai trò sản phẩm thông qua hợp đồng factory**, rồi **phối hợp các sản phẩm thông qua client hoặc giao thức chung**. Client không cần biết tên concrete product, nhưng các sản phẩm được trả về vẫn phải tuân thủ hợp đồng tương thích của họ. Khi đọc hoặc vẽ sơ đồ, hãy kiểm tra cả nhánh chọn họ, thứ tự lời gọi, luồng dữ liệu, điểm lỗi và quyền sở hữu tài nguyên để hiểu đầy đủ cách mẫu thiết kế hoạt động lúc chạy.
+An Abstract Factory sequence diagram should show **three distinct yet linked phases**: **selecting a concrete factory**, **creating product roles through the factory contract**, and then **coordinating products via the client or a shared protocol**. The client does not need to know concrete product names, yet the returned products must still honor the compatibility contract of their family. When reading or drawing a diagram, inspect family-selection branches, call order, data flow, failure points, and resource ownership to fully understand how the design pattern works at runtime.

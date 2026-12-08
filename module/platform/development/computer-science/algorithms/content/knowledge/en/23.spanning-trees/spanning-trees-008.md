@@ -1,347 +1,347 @@
-# Tính duy nhất và nhiều cây khung tối ưu
+# Uniqueness and Multiple Optimal Spanning Trees
 
-**Cây khung nhỏ nhất** (*minimum spanning tree*, viết tắt **MST**) của một **đồ thị vô hướng liên thông, có trọng số** là một cây sử dụng tất cả đỉnh, có đúng `V−1` cạnh và có **tổng trọng số cạnh nhỏ nhất** trong mọi cây khung. Một đồ thị có thể có **một MST duy nhất** hoặc **nhiều MST khác nhau nhưng có cùng tổng trọng số tối ưu**. Câu hỏi “tính duy nhất” không phải chỉ hỏi tổng trọng số: thuật toán cần chứng minh **không tồn tại một tập cạnh khác** cũng tạo thành cây khung với đúng chi phí tối ưu.
+A **minimum spanning tree (MST)** of a **connected, weighted, undirected graph** is a tree using all vertices, having exactly `V−1` edges, and achieving the **minimum total edge weight** among all spanning trees. A graph may have a **unique MST** or **multiple distinct MSTs sharing the same optimal total weight**. Asking about "uniqueness" is not merely asking about the total weight: an algorithm must verify **no other edge set** also forms a spanning tree at that exact optimal cost.
 
-Điều thường gây nhầm lẫn là **cạnh có trọng số bằng nhau không tự động khiến MST không duy nhất**. Trọng số của mọi cạnh **đôi một khác nhau** bảo đảm MST duy nhất, nhưng điều kiện ấy chỉ là **đủ, không cần thiết**. Ngược lại, hai cây khung khác nhau có thể có cùng tổng trọng số ngay cả khi thuật toán Kruskal hoặc Prim luôn trả ra một tập cạnh cố định do quy tắc phá hòa.
+A common misconception is that **equal-weight edges automatically make the MST non-unique**. **Pairwise distinct** edge weights guarantee a unique MST, yet that condition is **sufficient, not necessary**. Conversely, two distinct spanning trees can share the same total weight even if Kruskal or Prim always returns one fixed edge set due to tie-breaking.
 
-Bài thuộc nhóm **Cây khung**. Ta sẽ xây dựng khái niệm chính xác; dùng **tính chất cắt** và **tính chất chu trình** để lý giải việc chọn cạnh; chứng minh tiêu chí hoán đổi cạnh; kiểm tra tính duy nhất bằng **Kruskal xử lý cả nhóm cạnh đồng trọng số**; viết chương trình **Java 17+** chạy độc lập, hỗ trợ **cạnh song song**, **self-loop**, **trọng số âm** và đồ thị không liên thông; phân biệt việc tìm một MST, kiểm tra nhiều MST và **đếm số MST**; cuối cùng là bộ kiểm thử vét cạn độc lập.
+This lesson belongs to the **Spanning Trees** group. We will establish precise definitions; use the **cut property** and **cycle property** to explain edge choices; prove the edge-exchange criterion; test uniqueness via **Kruskal processing entire equal-weight groups**; write a standalone **Java 17+** program supporting **parallel edges**, **self-loops**, **negative weights**, and disconnected graphs; distinguish finding one MST, testing for multiple MSTs, and **counting MSTs**; and conclude with an independent brute-force test suite.
 
-**Mục tiêu:** phát biểu được khi nào MST là duy nhất; nhận ra trường hợp bằng trọng số nhưng vẫn duy nhất; giải thích vì sao một cạnh không thuộc MST có thể hoán đổi với một cạnh trên đường cây mà giữ nguyên tổng; hiểu đồ thị co theo các cạnh nhẹ hơn trong Kruskal; cài thuật toán phát hiện nhiều MST trong `O(E log E)` cộng thao tác DSU; xử lý đồ thị không có cây khung.
+**Goals:** state when an MST is unique; recognize tied-weight cases that remain unique; explain why a non-MST edge can swap with a tree-path edge while keeping the sum unchanged; understand graph contraction over lighter edges in Kruskal; implement an algorithm detecting multiple MSTs in `O(E log E)` plus DSU operations; and handle graphs with no spanning tree.
 
-## 1. Mô hình bài toán và ý nghĩa “khác nhau”
+## 1. Problem Model and the Meaning of "Distinct"
 
-Xét đồ thị vô hướng `G=(V,E)` có `n=|V|≥1` đỉnh đánh số `0..n−1` và `m=|E|` cạnh. Mỗi cạnh e nối hai đầu mút u,v, có trọng số `w(e)`; trọng số có thể âm, bằng 0 hoặc dương. Trong mô hình tổng quát ta cho phép **đa cạnh** giữa cùng một cặp đỉnh và **self-loop** nối một đỉnh với chính nó.
+Consider an undirected graph `G=(V,E)` with `n=|V|≥1` vertices numbered `0..n−1` and `m=|E|` edges. Each edge `e` joins two endpoints `u,v` with weight `w(e)`; weights may be negative, zero, or positive. In the general model we allow **parallel edges** between the same vertex pair and **self-loops** joining a vertex to itself.
 
-Một **cây khung** T thỏa:
+A **spanning tree** `T` satisfies:
 
-1. Chứa **tất cả n đỉnh**.
-2. Có đúng **n−1 cạnh**.
-3. **Liên thông**.
-4. **Không có chu trình**.
+1. Contains **all `n` vertices**.
+2. Has exactly **`n−1` edges**.
+3. **Connected**.
+4. **Acyclic**.
 
-Bất kỳ ba điều kiện cấu trúc phù hợp nào cũng có thể giúp suy ra điều còn lại, nhưng khi kiểm thử nên kiểm tra tính liên thông và không chu trình. Trọng số của T là:
+Any three compatible structural conditions imply the fourth, yet when testing it is best to check connectivity and acyclicity. The weight of `T` is:
 
 **`W(T)=Σ_{e∈T}w(e)`.**
 
-Một **MST** thỏa `W(T)=min_{T' là cây khung} W(T')`.
+An **MST** satisfies `W(T)=min_{T' is a spanning tree} W(T')`.
 
-### Nhiều MST là nhiều **tập cạnh** tối ưu
+### Multiple MSTs Mean Multiple Optimal **Edge Sets**
 
-Nếu có hai tập cạnh **khác nhau** `T₁≠T₂`, đều là cây khung và cùng đạt trọng số nhỏ nhất, thì đồ thị có **nhiều MST**. Không yêu cầu tổng trọng số khác nhau: chính sự **bằng nhau ở mức tối ưu** làm xuất hiện nhiều lựa chọn.
+If there exist two **distinct** edge sets `T₁≠T₂`, both spanning trees and both achieving the minimum weight, then the graph has **multiple MSTs**. They need not differ in total weight: **tying at the optimal cost** is precisely what creates multiple solutions.
 
-Với **cạnh song song**, ta gán mỗi cạnh một **ID riêng** theo vị trí nhập. Hai cạnh cùng đầu mút và cùng trọng số vẫn được coi là hai đối tượng cạnh khác nhau; chọn cạnh ID 0 hoặc ID 1 có thể tạo hai cây khung khác nhau, dù bản vẽ với hai đầu mút giống hệt. Nếu một đề bài coi cạnh song song trùng nhau là không phân biệt, phải sửa định nghĩa số phương án phù hợp.
+For **parallel edges**, we assign each edge a **unique ID** by input position. Two edges with the same endpoints and weight still count as two distinct edge objects; picking edge ID 0 vs. ID 1 produces two different spanning trees even though the drawn endpoint pairs look identical. If a problem treats duplicate parallel edges as indistinguishable, the solution-counting definition must be adjusted accordingly.
 
-**Self-loop** không thể thuộc cây khung vì nó tạo chu trình độ dài một mà không giúp nối các đỉnh. Do đó một self-loop âm rất rẻ cũng **không** được chọn vào MST. Tương tự, một cạnh âm nối hai thành phần khác nhau có thể hoàn toàn hợp lệ trong MST.
+A **self-loop** cannot belong to a spanning tree because it forms a length-one cycle while adding no connectivity. Therefore even a very cheap negative self-loop **never** enters an MST. Conversely, a negative edge joining two distinct components can be completely valid in an MST.
 
-### Điều kiện đồ thị liên thông
+### Graph Connectivity Condition
 
-Nếu n>1 và đồ thị không liên thông, **không tồn tại cây khung bao phủ mọi đỉnh**, nên cũng **không có MST** cho toàn đồ thị. Khi ấy câu “MST duy nhất hay nhiều” **không có đối tượng để xét**. Ta có thể dùng **rừng khung nhỏ nhất** (*minimum spanning forest*, MSF) cho các thành phần liên thông, nhưng đó là bài toán khác và phải được nêu rõ.
+If `n>1` and the graph is disconnected, **no spanning tree covers all vertices**, so there is **no MST** for the whole graph. The question "is the MST unique or multiple?" **has no subject to evaluate**. One may use a **minimum spanning forest (MSF)** for the connected components, yet that is a different problem and must be stated clearly.
 
-Chương trình Java bên dưới trả trạng thái **DISCONNECTED** thay vì gọi một rừng tìm được là MST. Với **n=1**, cây khung gồm một đỉnh và **không cạnh**, tổng trọng số 0; đó là cây khung duy nhất, kể cả nếu input có self-loop.
+The Java program below returns status **DISCONNECTED** instead of labeling a forest an MST. For **`n=1`**, the spanning tree has one vertex and **zero edges**, total weight 0; that is the unique spanning tree, even if the input contains self-loops.
 
-## 2. Ba ví dụ trực giác quan trọng
+## 2. Three Key Intuitive Examples
 
-### 2.1. Tất cả cạnh của một tam giác đều bằng 2
+### 2.1. Triangle with All Edges Equal to 2
 
-Cho ba đỉnh 0,1,2 và các cạnh có ID:
+Given three vertices `0,1,2` and edges with IDs:
 
 - `e₀=(0,1,2)`.
 - `e₁=(1,2,2)`.
 - `e₂=(0,2,2)`.
 
-Mỗi cây khung phải chọn hai trong ba cạnh, nên đều có trọng số **4**:
+Every spanning tree must choose two of the three edges, so each has weight **4**:
 
-| MST | Cạnh chọn | Tổng |
+| MST | Chosen edges | Total |
 |---|---|---:|
-| T₁ | `{e₀,e₁}` | 4 |
-| T₂ | `{e₀,e₂}` | 4 |
-| T₃ | `{e₁,e₂}` | 4 |
+| `T₁` | `{e₀,e₁}` | 4 |
+| `T₂` | `{e₀,e₂}` | 4 |
+| `T₃` | `{e₁,e₂}` | 4 |
 
-Có **3 MST khác nhau**. Kruskal có thể chọn `{e₀,e₁}` do thứ tự ID, nhưng điều đó không có nghĩa MST duy nhất.
+There are **3 distinct MSTs**. Kruskal may return `{e₀,e₁}` due to ID order, yet that does not make the MST unique.
 
-### 2.2. Nhiều cạnh bằng nhau nhưng MST vẫn duy nhất
+### 2.2. Multiple Equal Edges Yet the MST Is Still Unique
 
-Cho bốn đỉnh với các cạnh:
+Given four vertices with edges:
 
 - `e₀=(0,1,1)`, `e₁=(0,2,1)`, `e₂=(0,3,1)`.
 - `e₃=(1,2,3)`, `e₄=(2,3,4)`.
 
-Ba cạnh trọng số 1 tạo một cây hình sao nối mọi đỉnh. Tổng tối ưu là **3**, và **chỉ có cây `{e₀,e₁,e₂}` đạt tổng 3**: thay bất kỳ cạnh 1 nào bằng cạnh 3 hoặc 4 sẽ tăng tổng, trong khi thêm cạnh mới mà không bỏ cạnh cũ sẽ tạo chu trình.
+The three weight-1 edges form a star tree connecting all vertices. Optimal total is **3**, and **only tree `{e₀,e₁,e₂}` achieves sum 3**: replacing any weight-1 edge with weight 3 or 4 increases the sum, while adding a new edge without removing an old one creates a cycle.
 
-Ví dụ này chứng minh: **có cạnh bằng trọng số** không đủ kết luận có nhiều MST. Chúng phải thực sự là các lựa chọn thay thế ở những phần của đồ thị.
+This example proves: **having equal-weight edges** is not enough to conclude multiple MSTs exist. Those edges must actually offer alternative swaps in the graph.
 
-### 2.3. Hai cạnh song song bằng nhau
+### 2.3. Two Equal Parallel Edges
 
-Hai đỉnh 0,1, hai cạnh riêng biệt:
+Two vertices `0,1`, two distinct edges:
 
 - `e₀=(0,1,5)`.
 - `e₁=(0,1,5)`.
 
-Cây khung chỉ cần một cạnh. Chọn e₀ hoặc e₁ đều được tổng **5** ⇒ **2 MST** theo ID cạnh. Dưới dạng đồ thị đa cạnh, hai cạnh song song tạo một chu trình có độ dài hai trong lập luận hoán đổi; một DSU tạm phải phát hiện được sự cạnh tranh này.
+A spanning tree needs just one edge. Picking `e₀` or `e₁` both give total **5** ⇒ **2 MSTs** by edge ID. In a multigraph, two parallel edges form a cycle of length two in the exchange argument; a temporary DSU must detect this competition.
 
-## 3. Tính chất cắt: khi nào một cạnh bị buộc phải chọn?
+## 3. Cut Property: When Is an Edge Forced?
 
-Một **cut** phân hoạch đỉnh thành hai tập không rỗng `S` và `V\S`. Cạnh **băng qua cut** là cạnh có một đầu trong S, đầu kia ở V\S.
+A **cut** partitions the vertices into two non-empty sets `S` and `V\S`. An edge **crosses the cut** if one endpoint is in `S` and the other is in `V\S`.
 
-**Tính chất cắt:** nếu một cạnh e có trọng số **nhỏ nhất và nhỏ hơn nghiêm ngặt mọi cạnh khác băng qua một cut**, e phải thuộc **mọi MST**.
+**Cut property:** if an edge `e` has weight **smallest and strictly less than every other edge crossing a cut**, `e` must belong to **every MST**.
 
-Chứng minh bằng hoán đổi:
+Proof by exchange:
 
-1. Giả sử có MST T không chứa e.
-2. Thêm e vào T tạo **một chu trình**.
-3. Đường trong T nối hai đầu e phải vượt qua cut ít nhất một lần, nên trong chu trình có cạnh f thuộc T cũng băng qua cut.
-4. Vì e là cạnh **rẻ nhất duy nhất** qua cut, `w(e)<w(f)`.
-5. Thay f bằng e tạo cây khung nhẹ hơn T, mâu thuẫn T tối ưu.
+1. Suppose an MST `T` does not contain `e`.
+2. Adding `e` to `T` creates **a cycle**.
+3. The path in `T` between `e`'s endpoints must cross the cut at least once, so the cycle contains an edge `f` in `T` that also crosses the cut.
+4. Because `e` is the **unique cheapest** edge across the cut, `w(e)<w(f)`.
+5. Replacing `f` with `e` produces a spanning tree lighter than `T`, contradicting `T`'s optimality.
 
-Vậy e bắt buộc có trong mọi MST.
+Thus `e` is mandatory in every MST.
 
-### Nếu có nhiều cạnh cùng nhẹ nhất qua cut?
+### What If Multiple Edges Tie for Lightest Across the Cut?
 
-Khi cạnh e chỉ **đồng hạng nhỏ nhất**, tính chất cắt cho biết có một MST chứa e trong những điều kiện chuẩn, nhưng **không thể kết luận mọi MST đều phải chứa e**. Cũng không có nghĩa tất cả các cạnh đồng hạng đều có thể đồng thời thuộc cùng MST: chúng có thể tạo chu trình.
+When `e` merely **ties for smallest**, the cut property tells us there is an MST containing `e` under standard conditions, yet **we cannot conclude every MST must contain `e`**. Nor does it mean all tied edges can simultaneously lie in the same MST: they might form a cycle.
 
-Ví dụ tam giác ba cạnh trọng số 2: đối với cut `{0}|{1,2}`, hai cạnh 0–1 và 0–2 đồng hạng nhẹ nhất. Chọn một trong hai vẫn có cơ hội tạo MST; không cạnh nào bắt buộc phải có trong **tất cả** ba MST.
+In the triangle with three weight-2 edges: for cut `{0}|{1,2}`, edges `0–1` and `0–2` tie for lightest. Picking either still preserves a path to an MST; neither edge is forced in **all** three MSTs.
 
-Trong ví dụ hình sao, cut `{1}|{0,2,3}` có cạnh 0–1 trọng số 1, còn 1–2 trọng số 3; do đó 0–1 là cạnh nhẹ nhất duy nhất và **bắt buộc**. Tương tự với các lá khác; ba cạnh trọng số 1 đồng thời bị buộc, tạo MST duy nhất.
+In the star example, cut `{1}|{0,2,3}` has edge `0–1` of weight 1 and `1–2` of weight 3; thus `0–1` is uniquely lightest and **mandatory**. Similarly for the other leaves; all three weight-1 edges are simultaneously forced, making the MST unique.
 
-## 4. Tính chất chu trình: cạnh nào không được chọn?
+## 4. Cycle Property: Which Edge Cannot Be Chosen?
 
-Với bất kỳ chu trình C, nếu cạnh e là **cạnh nặng nhất duy nhất** trong C, e **không thuộc bất kỳ MST nào**.
+For any cycle `C`, if edge `e` is the **unique heaviest edge** in `C`, `e` **belongs to no MST**.
 
-Lý do: nếu một cây khung T chứa e, bỏ e làm tách cây thành hai phần; vì C có một đường vòng khác nối hai đầu e mà không đi qua e, tồn tại một cạnh f trên đường vòng băng qua hai phần của cây. Mọi cạnh khác trên C nhẹ hơn e, nên thay e bằng f tạo cây khung nhẹ hơn, mâu thuẫn tính tối ưu.
+Reason: if a spanning tree `T` contained `e`, deleting `e` splits the tree into two parts; because `C` has another path joining `e`'s endpoints without using `e`, some edge `f` on that detour crosses between the two tree parts. Every other edge on `C` is lighter than `e`, so replacing `e` with `f` creates a lighter spanning tree, contradicting optimality.
 
-Nếu trên chu trình có **nhiều cạnh cùng nặng nhất**, không thể loại chúng chỉ từ tính chất chu trình nghiêm ngặt. Một số cạnh đồng hạng có thể xuất hiện ở các MST khác nhau.
+If **multiple edges tie for heaviest** on a cycle, they cannot be excluded solely via the strict cycle property. Different tied edges may appear in different MSTs.
 
-**So sánh nhanh:**
+**Quick comparison:**
 
-- Cạnh **nhẹ nhất duy nhất của một cut** ⇒ thuộc **mọi MST**.
-- Cạnh **nặng nhất duy nhất trên một chu trình** ⇒ thuộc **không MST nào**.
-- Cạnh đồng hạng ở cut/chu trình ⇒ cần xét thêm; không tự động có nhiều MST.
+- **Unique lightest** edge of a cut ⇒ belongs to **every MST**.
+- **Unique heaviest** edge on a cycle ⇒ belongs to **no MST**.
+- Tied edges on cuts/cycles ⇒ need further analysis; do not automatically imply multiple MSTs.
 
-### Trọng số âm có thay đổi các định lý này không?
+### Do Negative Weights Change These Theorems?
 
-Không. Chứng minh chỉ dùng thứ tự so sánh trọng số và việc thay cạnh trong cây, nên áp dụng cho số âm, số 0 và số dương. Không được chọn một self-loop âm vì nó vẫn là chu trình, không giúp kết nối đỉnh.
+No. The proofs rely only on weight comparison order and edge replacement in trees, so they hold for negative, zero, and positive values. Never select a negative self-loop, as it remains a cycle and adds no vertex connectivity.
 
-## 5. Trọng số khác nhau: đủ nhưng không cần
+## 5. Distinct Weights: Sufficient, Not Necessary
 
-**Định lý:** nếu tất cả cạnh của đồ thị vô hướng liên thông có trọng số **đôi một phân biệt**, MST là **duy nhất**.
+**Theorem:** if all edges of a connected undirected graph have **pairwise distinct** weights, the MST is **unique**.
 
-Một cách chứng minh bằng cut: chạy Kruskal. Ở mỗi bước, cạnh được chọn có trọng số nhỏ hơn mọi cạnh còn có thể nối cùng hai phía của cut tương ứng; do trọng số phân biệt, cạnh ấy là lựa chọn nhẹ nhất nghiêm ngặt của cut và bị buộc trong mọi MST. Lặp lại cho n−1 cạnh, ta được một cây duy nhất.
+One proof via cuts: run Kruskal. At every step, the chosen edge weighs strictly less than every other remaining edge capable of joining the two sides of the corresponding cut; due to distinct weights, that edge is strictly lightest across the cut and forced in every MST. Repeating for `n−1` edges yields a unique tree.
 
-**Không được đảo chiều mệnh đề:**
+**Never reverse the implication:**
 
-- “Mọi trọng số phân biệt ⇒ MST duy nhất”: **đúng**.
-- “MST duy nhất ⇒ mọi trọng số phân biệt”: **sai** (ví dụ hình sao ba cạnh trọng số 1).
+- "All weights distinct ⇒ unique MST": **true**.
+- "Unique MST ⇒ all weights distinct": **false** (e.g., the three-edge weight-1 star).
 
-Có thể có rất nhiều cạnh cùng trọng số nhưng **không cạnh nào tạo lựa chọn hoán đổi ngang giá**, nên MST vẫn duy nhất.
+Many edges may share weights while **none creates an equal-cost exchange**, leaving the MST unique.
 
-### Một trường hợp cạnh đồng trọng số nhưng không liên quan
+### When Equal-Weight Edges Do Not Interact
 
-Nếu hai cạnh cùng trọng số nằm ở **hai phần khác nhau và đều bắt buộc** để nối đỉnh, chúng không cạnh tranh với nhau. Từ góc độ Kruskal, nhóm cạnh cùng trọng số sau khi co các thành phần nhẹ hơn vẫn có thể là một **rừng không chu trình**. Đó chính là tiêu chí được triển khai trong mục tiếp theo.
+If two equal-weight edges lie in **different parts of the graph and are both mandatory** to connect vertices, they do not compete with one another. From Kruskal's viewpoint, the equal-weight group after contracting lighter components may still be an **acyclic forest**. That is precisely the criterion implemented in the next section.
 
-## 6. Tiêu chí hoán đổi cạnh: kiểm tra trực tiếp từ một MST
+## 6. Edge-Exchange Criterion: Testing Directly from One MST
 
-Giả sử T là **một MST bất kỳ** của đồ thị liên thông. Với mỗi cạnh **e=(u,v)** không thuộc T và **u≠v**, trong T có **một đường đơn duy nhất** `P_T(u,v)` nối hai đầu e.
+Suppose `T` is **any MST** of a connected graph. For each edge **`e=(u,v)`** not in `T` with **`u≠v`**, there is a **unique simple path** `P_T(u,v)` in `T` joining `e`'s endpoints.
 
-Gọi:
+Define:
 
 **`M_T(u,v)=max_{f∈P_T(u,v)} w(f)`.**
 
-Khi thêm e vào T, ta tạo một chu trình gồm e cộng với đường P. Bỏ một cạnh f trên đường ấy thì trở lại một cây khung, có trọng số:
+Adding `e` to `T` creates a cycle consisting of `e` plus path `P`. Removing an edge `f` on that path restores a spanning tree with weight:
 
 **`W(T−f+e)=W(T)−w(f)+w(e)`.**
 
-Vì T đã là MST nên không thể có một phép thay làm giảm tổng. Chọn f nặng nhất trên P, ta suy ra:
+Since `T` is already an MST, no replacement can decrease the total. Picking a heaviest `f` on `P` implies:
 
-**`w(e)≥M_T(u,v)`** đối với mọi cạnh không thuộc MST T.
+**`w(e)≥M_T(u,v)`** for every non-MST edge `e`.
 
-Đây cũng là một cách kiểm tra tính tối ưu của T: nếu tồn tại e không nằm trong T với `w(e)<M_T(u,v)` thì T **không thể là MST**, vì ta có cách thay cạnh làm nhẹ cây hơn.
+This also tests optimality of `T`: if any non-tree edge `e` has `w(e)<M_T(u,v)`, then `T` **cannot be an MST**, because swapping makes the tree lighter.
 
-### Tiêu chí chính xác cho tính duy nhất
+### Exact Criterion for Uniqueness
 
-Với một MST T đã xác nhận đúng:
+Given a verified MST `T`:
 
-- Nếu tồn tại cạnh e không thuộc T, không phải self-loop, thỏa **`w(e)=M_T(u,v)`**, thì **MST không duy nhất**. Ta có thể thay e cho một cạnh f nặng nhất trên P và tạo cây khác nhưng cùng tổng.
-- Nếu **mọi cạnh e không thuộc T** đều thỏa **`w(e)>M_T(u,v)`**, thì **T là MST duy nhất**.
-- Trường hợp `w(e)<M_T(u,v)` chứng minh T **không tối ưu**, không phải chỉ “có nhiều MST”.
+- If there exists a non-tree edge `e`, not a self-loop, satisfying **`w(e)=M_T(u,v)`**, then **the MST is not unique**. We can swap `e` for a heaviest edge on `P` to get a different tree with the same sum.
+- If **every non-tree edge `e`** satisfies **`w(e)>M_T(u,v)`**, then **`T` is the unique MST**.
+- The case `w(e)<M_T(u,v)` proves `T` is **suboptimal**, not merely "multiple MSTs."
 
-**Lưu ý về self-loop:** e=(u,u) không tạo chu trình trao đổi hợp lệ với một cạnh cây khác; đường P_T(u,u) rỗng. Phải **bỏ qua self-loop** trong phép kiểm tra M_T.
+**Note on self-loops:** `e=(u,u)` forms no valid exchange cycle with another tree edge; path `P_T(u,u)` is empty. **Skip self-loops** in the `M_T` check.
 
-### Chứng minh chiều “không có dấu bằng ⇒ duy nhất”
+### Proof of "No Equality ⇒ Unique"
 
-Giả sử với mọi non-tree edge e, `w(e)>M_T(e)`. Xét một cạnh f bất kỳ của T. Bỏ f chia cây thành hai phần S và V\S. Mọi cạnh ngoài T băng qua cut này đều có đường P_T(e) chứa f. Do đó với chúng:
+Suppose for every non-tree edge `e`, `w(e)>M_T(e)`. Take any edge `f` of `T`. Removing `f` splits the tree into two parts `S` and `V\S`. Every non-tree edge crossing this cut has `f` on its path `P_T(e)`. Hence for each of them:
 
 `w(e)>M_T(e)≥w(f)`.
 
-Vậy f là **cạnh nhẹ nhất duy nhất qua cut** (vì cây T chỉ có chính f băng qua fundamental cut ấy). Theo tính chất cắt, f thuộc **mọi MST**. Mọi f của T đều bị buộc, nên mọi MST phải chứa đúng tập cạnh T; T là duy nhất.
+Thus `f` is the **unique lightest edge across the cut** (since `T` itself has only `f` crossing this fundamental cut). By the cut property, `f` belongs to **every MST**. Every `f` in `T` is forced, so every MST must contain the exact edge set `T`; `T` is unique.
 
-**Chiều có dấu bằng** dùng phép thay cạnh trực tiếp và không cần định lý phức tạp: với `w(e)=w(f)`, cây mới `T'=T−f+e` có tổng bằng W(T) và khác T theo ID cạnh.
+**The equality direction** uses direct edge replacement and needs no complex theorem: when `w(e)=w(f)`, the new tree `T'=T−f+e` has sum `W(T)` and differs from `T` by edge ID.
 
-### Dựng một nhân chứng MST thứ hai
+### Constructing a Second MST Witness
 
-Có thể thực hiện như sau:
+You can proceed as follows:
 
-1. Chạy Kruskal lấy một MST T và đánh dấu ID các cạnh đã chọn.
-2. Với mỗi non-tree edge e=(u,v), bỏ self-loop, tìm đường duy nhất từ u tới v trên T.
-3. Tìm một cạnh f có **trọng số lớn nhất** trên đường ấy.
-4. Nếu `w(e)=w(f)`, trả hai cây: T và `T−f+e`.
+1. Run Kruskal to get an MST `T` and mark chosen edge IDs.
+2. For each non-tree edge `e=(u,v)` (skipping self-loops), find the unique path from `u` to `v` in `T`.
+3. Find an edge `f` of **maximum weight** along that path.
+4. If `w(e)=w(f)`, return both trees: `T` and `T−f+e`.
 
-Cách cài đơn giản tìm đường bằng BFS/DFS từ đầu mút e trên cây mất **O(V)** cho mỗi e, tổng **O(EV)** sau khi đã có MST. Với nhiều truy vấn, có thể tiền xử lý **LCA/binary lifting** trên cây để lấy trọng số lớn nhất của đường trong O(log V) mỗi e, đưa bước kiểm tra về **O((V+E)log V)** sau khi xây cây.
+Finding paths with BFS/DFS per non-tree edge takes **`O(V)`** per `e`, **`O(EV)`** total after building the MST. With many queries, **LCA/binary lifting** can preprocess the tree to query max path weight in `O(log V)` per `e`, bringing checking time to **`O((V+E)log V)`** after tree construction.
 
-**Tuy nhiên:** nếu chỉ cần một boolean “duy nhất hay không”, có cách kiểm tra trực tiếp trong quá trình Kruskal nhanh và gọn hơn: xét **đồng thời cả nhóm cạnh cùng trọng số**.
+**However:** if only a boolean "unique or not" is needed, there is a faster and cleaner check directly inside Kruskal: examine **each entire equal-weight edge group simultaneously**.
 
-## 7. Kruskal và vấn đề xử lý thứ tự phá hòa
+## 7. Kruskal and the Tie-Breaking Order Problem
 
-**Kruskal** sắp các cạnh theo trọng số tăng dần. Ban đầu mỗi đỉnh là một thành phần riêng trong cấu trúc **DSU/Union-Find**. Với mỗi cạnh e=(u,v), nếu hai đầu thuộc hai thành phần khác nhau thì chọn e vào rừng và hợp nhất chúng; nếu đã thuộc cùng thành phần thì bỏ e vì nó tạo chu trình.
+**Kruskal** sorts edges in ascending weight order. Initially each vertex is its own component in **DSU/Union-Find**. For each edge `e=(u,v)`, if the endpoints lie in different components, add `e` to the forest and merge them; if already in the same component, skip `e` as cycle-forming.
 
-Nhờ tính chất cắt, Kruskal trả một MST khi đồ thị liên thông, với thời gian chủ yếu do sắp cạnh `O(E log E)` và các thao tác DSU gần tuyến tính.
+By the cut property, Kruskal returns an MST when the graph is connected, taking mainly `O(E log E)` for sorting plus near-linear DSU operations.
 
-### Tại sao kết quả Kruskal chỉ là “một MST”?
+### Why Is Kruskal's Output Only "One MST"?
 
-Nếu các cạnh có cùng trọng số, việc sắp có thể phá hòa theo:
+When edges share the same weight, sorting may break ties by:
 
-- ID cạnh;
-- thứ tự nhập;
-- thứ tự đầu mút;
-- hành vi sắp xếp khi comparator trả 0.
+- Edge ID;
+- input order;
+- endpoint order;
+- sorting behavior when a comparator returns 0.
 
-Một lựa chọn cố định giúp chương trình in một cây **tái lập được**, nhưng không cung cấp bằng chứng rằng **không có lựa chọn khác**. Trong tam giác đều, comparator theo ID luôn chọn e₀ rồi e₁, song e₂ hoàn toàn có thể thay e₀ hoặc e₁ mà không đổi tổng.
+A fixed choice lets the program print a **reproducible** tree, yet gives no proof that **no other choice exists**. In the equal-weight triangle, an ID comparator always picks `e₀` then `e₁`, yet `e₂` can freely replace `e₀` or `e₁` without changing the sum.
 
-### Sai lầm nguy hiểm: union=false nghĩa là “nhiều MST”?
+### Dangerous Mistake: Does `union=false` Mean "Multiple MSTs"?
 
-Không. Cạnh không được Kruskal chọn có thể bị loại vì **nặng hơn rõ rệt**. Ví dụ tam giác có trọng số 1,2,3: Kruskal chọn 1 và 2; cạnh 3 có hai đầu đã nối, nên union=false, nhưng thay vào sẽ tăng tổng. MST vẫn duy nhất.
+No. An edge skipped by Kruskal may have been rejected because it is **strictly heavier**. For example, triangle `1,2,3`: Kruskal picks `1` and `2`; edge `3` has endpoints already connected so `union=false`, yet swapping it in increases the sum. The MST is still unique.
 
-Ngay cả khi cạnh cùng trọng số được xét sau khi DSU đã union vài cạnh **trong cùng nhóm**, việc nhìn union=false đơn lẻ cũng chưa đủ nếu không phân biệt nó với cạnh đã bị nối từ **những nhóm trọng số nhỏ hơn**. Muốn kiểm tra tính duy nhất, phải chụp trạng thái DSU **trước** khi xử lý toàn bộ nhóm trọng số w.
+Even when an equal-weight edge is inspected after DSU has already unioned other edges **in the same weight group**, looking at an isolated `union=false` is still insufficient unless you distinguish it from edges already joined by **strictly lighter weight groups**. To test uniqueness, you must snapshot the DSU state **before** processing the entire weight-`w` group.
 
-## 8. Tiêu chí theo nhóm cạnh đồng trọng số
+## 8. Equal-Weight Edge-Group Criterion
 
-Đây là cách kiểm tra nhiều MST ngay trong Kruskal, không cần truy vấn max trên đường cây.
+This checks for multiple MSTs directly inside Kruskal without path-max queries.
 
-Giả sử đã xét tất cả cạnh có trọng số **nhỏ hơn w**. DSU chính lúc này biểu diễn các thành phần liên thông khi chỉ cho phép dùng những cạnh trọng số `<w`. Ta tạm thời **co mỗi thành phần DSU thành một siêu đỉnh**.
+Suppose all edges of weight **less than `w`** have been processed. The main DSU now represents the connected components achievable using only edges of weight `<w`. Temporarily **contract each main-DSU component into a super-vertex**.
 
-Xét tất cả cạnh có trọng số **đúng bằng w**:
+Consider all edges of weight **exactly `w`**:
 
-- Nếu hai đầu đã ở **cùng thành phần DSU chính**, cạnh đó bị loại khỏi đồ thị co của nhóm w: hai đầu đã nối bằng các cạnh rẻ hơn. Cạnh này không tạo lựa chọn ngang giá trong MST.
-- Nếu hai đầu thuộc **hai thành phần DSU khác nhau**, tạo một cạnh giữa hai siêu đỉnh tương ứng.
-- Giữ **mỗi cạnh gốc có ID riêng**, kể cả hai cạnh song song; không được khử trùng các cạnh này.
+- If both endpoints are already in the **same main-DSU component**, discard the edge from group `w`'s contracted graph: its endpoints are already connected by cheaper edges. This edge creates no equal-cost alternative in an MST.
+- If the endpoints belong to **different main-DSU components**, add an edge between the corresponding super-vertices.
+- Keep **each original edge with its own ID**, including parallel edges; never deduplicate these edges.
 
-Đồ thị đa cạnh thu được gọi là **`H_w` — đồ thị các cạnh cùng trọng số sau khi co những cạnh nhẹ hơn**.
+The resulting multigraph is called **`H_w` — the contracted multigraph of equal-weight edges after contracting lighter edges**.
 
-### Định lý quan trọng
+### Key Theorem
 
-Với đồ thị gốc liên thông:
+For a connected original graph:
 
-**MST là duy nhất ⇔ với mọi nhóm trọng số w, đồ thị đa cạnh `H_w` không chứa chu trình.**
+**The MST is unique ⇔ for every weight group `w`, the multigraph `H_w` is acyclic.**
 
-Nói cách khác, **nếu tồn tại một nhóm w mà `H_w` có chu trình, thì có nhiều MST**.
+Equivalently, **if there exists a weight group `w` where `H_w` contains a cycle, then multiple MSTs exist**.
 
-Ở đây chu trình trong **multigraph** bao gồm cả **hai cạnh song song** nối cùng cặp siêu đỉnh. Self-loop hoặc cạnh có hai đầu đã nằm trong cùng thành phần nhẹ hơn không được xem là cạnh cạnh tranh trong `H_w`.
+Here cycles in a **multigraph** include **two parallel edges** connecting the same pair of super-vertices. Self-loops or edges whose endpoints already lie in the same lighter component do not count as competing edges in `H_w`.
 
-### Vì sao chu trình trong `H_w` gây nhiều MST?
+### Why Do Cycles in `H_w` Cause Multiple MSTs?
 
-Trong một nhóm có trọng số w, Kruskal cần lấy đủ các cạnh để kết nối các thành phần của mỗi thành phần liên thông trong `H_w` mà không tạo chu trình. Mọi cạnh của nhóm đều có **cùng trọng số**, nên:
+Within a weight-`w` group, Kruskal must pick enough edges to connect the vertices of each connected component of `H_w` without creating cycles. Every edge in the group has the **exact same weight**, so:
 
-- Nếu `H_w` là rừng, mọi cạnh của nó đều cần được chọn để đạt mức liên thông của nhóm trước khi sang trọng số nặng hơn; không có lựa chọn thay thế.
-- Nếu `H_w` có chu trình, ta có thể chọn các **rừng khung khác nhau** trong cùng một thành phần liên thông của nhóm, đều dùng cùng số cạnh, cùng tổng trọng số w·số_cạnh. Những lựa chọn đó có thể được mở rộng qua các nhóm trọng số lớn hơn để thành các MST khác nhau.
+- If `H_w` is a forest, every edge in it must be chosen to achieve the group's connectivity before moving to heavier weights; there is no alternative choice.
+- If `H_w` contains a cycle, we can pick **different spanning forests** within the same connected component of the group, each using the same number of edges and same total weight `w · edge_count`. Those choices can all be extended across heavier weight groups into distinct MSTs.
 
-Đây chính là phương pháp hoán đổi cạnh nhưng được thực hiện **đồng thời theo mức trọng số**, thay vì phải xây hẳn cây rồi truy vấn đường đi.
+This is the exact same edge-exchange principle executed **simultaneously by weight level**, without needing to build the whole tree first and query paths.
 
-### Phát hiện chu trình trong `H_w` bằng DSU tạm
+### Detecting Cycles in `H_w` with a Temporary DSU
 
-Cho mỗi nhóm cạnh trọng số w:
+For each weight-`w` edge group:
 
-1. Giữ nguyên **DSU chính**, vốn mới xử lý các nhóm có trọng số nhỏ hơn w.
-2. Dùng DSU chính để tìm đại diện của hai đầu từng cạnh nhóm w.
-3. Nếu đại diện khác nhau, đưa cặp đại diện vào danh sách cạnh của `H_w`.
-4. **Nén chỉ số** các đại diện xuất hiện trong nhóm thành các chỉ số tạm 0..k−1.
-5. Tạo **DSU tạm mới**, chỉ dành cho `H_w`.
-6. Với từng cạnh của `H_w`, nếu `temp.union(a,b)` trả **false**, cạnh này khép chu trình ⇒ **có nhiều MST**.
-7. **Chỉ sau khi kiểm tra xong toàn nhóm**, mới duyệt những cạnh thật có trọng số w và `union` chúng vào **DSU chính** để tiếp tục Kruskal.
+1. Keep the **main DSU** untouched, reflecting only groups with weight `<w`.
+2. Use the main DSU to look up representatives for both endpoints of each edge in group `w`.
+3. If the representatives differ, add the representative pair to `H_w`'s edge list.
+4. **Coordinate-compress** the representatives appearing in the group into temporary indices `0..k−1`.
+5. Create a **fresh temporary DSU** solely for `H_w`.
+6. For each edge in `H_w`, if `temp.union(a,b)` returns **false**, this edge closes a cycle ⇒ **multiple MSTs exist**.
+7. **Only after checking the entire group**, iterate over the real weight-`w` edges and `union` them into the **main DSU** to continue Kruskal.
 
-Điểm sống còn là **không union vào DSU chính trước khi xác định hết các cặp đại diện của cùng nhóm trọng số**. Nếu làm sớm, một cạnh có thể bị xem như “đã nối bởi cạnh nhẹ hơn” dù thực ra chỉ mới nối bởi cạnh đồng trọng số mà ta đang cần kiểm tra cạnh tranh.
+The critical rule is **never union into the main DSU before mapping all representative pairs in the same weight group**. Doing so early could make a later edge appear "already connected by lighter edges" when it was actually connected only by an equal-weight edge whose competition we needed to test.
 
-## 9. Truy vết nhóm trọng số trên ví dụ
+## 9. Tracing Weight Groups on Examples
 
-### 9.1. Tam giác đều
+### 9.1. Equal-Weight Triangle
 
-Khi w=2, DSU chính chưa nối hai đỉnh nào. `H_2` có ba siêu đỉnh 0,1,2 và ba cạnh:
+At `w=2`, the main DSU has connected no vertices yet. `H_2` has three super-vertices `0,1,2` and three edges:
 
 `0−1, 1−2, 0−2`.
 
-DSU tạm:
+Temporary DSU:
 
-- union(0,1) ⇒ true.
-- union(1,2) ⇒ true.
-- union(0,2) ⇒ false: xuất hiện chu trình.
+- `union(0,1)` ⇒ true.
+- `union(1,2)` ⇒ true.
+- `union(0,2)` ⇒ false: cycle detected.
 
-Kết luận **MULTIPLE**. DSU chính sau đó vẫn chạy Kruskal bình thường, chọn hai cạnh để làm một MST cụ thể.
+Result: **MULTIPLE**. The main DSU then proceeds with normal Kruskal, picking two edges for one concrete MST.
 
-### 9.2. Hình sao có ba cạnh trọng số 1
+### 9.2. Star with Three Weight-1 Edges
 
-Ở nhóm w=1, `H_1` chính là ba cạnh:
+In group `w=1`, `H_1` is the three edges:
 
 `0−1, 0−2, 0−3`.
 
-Tất cả union của DSU tạm đều thành công, không có chu trình: đây là một cây. DSU chính chọn cả ba cạnh, nối hết bốn đỉnh.
+All temporary DSU unions succeed, no cycles: it is a tree. The main DSU picks all three edges, connecting all four vertices.
 
-Đến nhóm w=3 hoặc 4, hai đầu các cạnh 1−2 và 2−3 đã nằm **trong cùng thành phần của những cạnh nhẹ hơn**, nên chúng không đi vào `H_3` hoặc `H_4`. Không có nhóm nào chứa chu trình ⇒ **UNIQUE**.
+When reaching `w=3` or `4`, endpoints of `1−2` and `2−3` already lie **in the same component of lighter edges**, so they never enter `H_3` or `H_4`. No group contains a cycle ⇒ **UNIQUE**.
 
-### 9.3. Hai cạnh song song
+### 9.3. Two Parallel Edges
 
-Hai cạnh có ID khác nhau cùng nối 0 và 1, trọng số 5. Ở `H_5` có **hai cạnh song song**, và:
+Two edges with distinct IDs both join `0` and `1` with weight 5. In `H_5` there are **two parallel edges**, and:
 
-- union tạm của cạnh thứ nhất ⇒ true.
-- union tạm của cạnh thứ hai ⇒ false.
+- temporary union of first edge ⇒ true.
+- temporary union of second edge ⇒ false.
 
-Kết luận **MULTIPLE**. Nếu khử trùng cặp (0,1) trước khi DSU tạm chạy, ta sẽ **mất thông tin** rằng có hai lựa chọn cạnh khác nhau và báo sai duy nhất.
+Result: **MULTIPLE**. Collapsing pair `(0,1)` before running the temporary DSU would **erase the information** that two distinct edge choices exist and falsely report unique.
 
-### 9.4. Một chu trình của các cạnh cùng trọng số, thêm đường chéo nặng
+### 9.4. Cycle of Equal-Weight Edges Plus Heavy Diagonal
 
-Cho hình vuông:
+Given square:
 
 `e₀=(0,1,1)`; `e₁=(1,2,1)`; `e₂=(2,3,1)`; `e₃=(3,0,1)`,
 
-và đường chéo `e₄=(0,2,3)`.
+and diagonal `e₄=(0,2,3)`.
 
-Nhóm w=1 chứa chu trình bốn cạnh ⇒ nhiều MST. Mỗi MST của chu trình chọn **ba trong bốn cạnh**, tổng **3**, nên có bốn MST từ bốn cách bỏ một cạnh của chu trình. Đường chéo trọng số 3 không tạo thêm MST tối ưu. Thuật toán vẫn có thể chọn cạnh IDs [0,1,2] làm một MST để in.
+Group `w=1` contains a 4-edge cycle ⇒ multiple MSTs. Each MST picks **three of the four edges**, total **3**, giving four MSTs from the four ways to omit one cycle edge. The weight-3 diagonal creates no extra optimal MST. The algorithm can still return edge IDs `[0,1,2]` as one MST to print.
 
-## 10. Vì sao kiểm tra nhóm trọng số là đúng?
+## 10. Why Is the Weight-Group Check Correct?
 
-Ta chứng minh bằng bất biến của Kruskal và tính chất cắt.
+We prove this via Kruskal's invariant and the cut property.
 
-**Bất biến sau khi xử lý tất cả cạnh `<w`:** DSU chính gom đúng các thành phần liên thông của đồ thị chỉ gồm những cạnh có trọng số `<w`. Dù Kruskal bỏ một số cạnh tạo chu trình, tất cả cạnh có trọng số nhỏ hơn w đã được xét; mỗi cạnh nối hai thành phần khác nhau được hợp nhất. Vì vậy DSU diễn tả chính xác kết nối có thể thực hiện bằng những cạnh nhẹ hơn.
+**Invariant after processing all edges `<w`:** the main DSU groups exactly the connected components of the subgraph containing only edges of weight `<w`. Even though Kruskal skipped some cycle-forming edges, every edge lighter than `w` was examined; every edge joining distinct components merged them. Thus the DSU captures exact reachability using lighter edges.
 
-**Vai trò của nhóm w:** sau khi co các thành phần nhỏ hơn w, tất cả cạnh có thể nối những siêu đỉnh này mà không tăng ngưỡng trọng số đều nằm trong `H_w`. Để đạt MST, ta phải dùng số cạnh tối thiểu để nối từng thành phần liên thông của `H_w` thành một thành phần trước khi cân nhắc cạnh nặng hơn. Đó là việc chọn một **rừng khung** của `H_w`.
+**Role of group `w`:** after contracting components lighter than `w`, all edges available to connect these super-vertices without raising the weight threshold lie in `H_w`. To achieve an MST, we must use the minimum number of edges to connect each connected component of `H_w` into one component before considering heavier edges. That means choosing a **spanning forest** of `H_w`.
 
-**Nếu `H_w` là rừng:** nó không có cạnh dư; muốn nối hết những siêu đỉnh cùng thành phần ở ngưỡng w phải lấy **tất cả** cạnh của nó. Không có sự lựa chọn ở trọng số w.
+**If `H_w` is a forest:** it has no redundant edges; connecting all super-vertices within each component at threshold `w` requires taking **all** of its edges. There is no choice at weight `w`.
 
-**Nếu `H_w` có chu trình:** ta có thể bỏ một cạnh khác nhau trên chu trình, tạo các rừng khác nhau vẫn đạt cùng số kết nối với tổng bằng nhau. Các nhóm trọng số sau chỉ “nhìn thấy” việc các siêu đỉnh đã được nối, không phụ thuộc vào cạnh đồng trọng số nào cụ thể đã dùng, nên có thể tiếp tục thành một MST khác cùng tổng.
+**If `H_w` contains a cycle:** we can omit a different edge on the cycle, forming distinct forests that achieve the exact same connectivity with the same total weight. Subsequent weight groups only "see" that the super-vertices are connected, regardless of which equal-weight edges were used, so each choice extends to a distinct MST with the same sum.
 
-Quy nạp qua các nhóm w cho thấy MST duy nhất đúng khi **mọi nhóm không có chu trình**. Nếu đồ thị ban đầu **không liên thông**, cùng quy trình vẫn xác định tính duy nhất của một **rừng khung nhỏ nhất**, nhưng chương trình ở đây chủ ý báo **DISCONNECTED** vì không có MST toàn đồ thị.
+Induction over weight groups `w` shows the MST is unique precisely when **no group contains a cycle**. If the original graph is **disconnected**, the same check determines uniqueness of a **minimum spanning forest**, yet this lesson's program intentionally reports **DISCONNECTED** because no graph-wide MST exists.
 
-### Không dùng DSU tạm chung cho các nhóm
+### Do Not Reuse One Temporary DSU Across Groups
 
-DSU tạm của nhóm w chỉ mô phỏng chu trình **giữa các thành phần hiện thời** với cạnh đúng trọng số w. Sang nhóm w' khác phải tạo lại DSU tạm; tái dùng trạng thái cũ có thể tạo chu trình giả. DSU chính thì ngược lại: phải giữ trạng thái xuyên suốt các nhóm để ghi nhận các kết nối bằng cạnh nhẹ hơn.
+Group `w`'s temporary DSU simulates cycles **among current components** using only edges of weight `w`. For the next group `w'`, a fresh temporary DSU must be created; reusing old state would create false cross-group cycles. The main DSU is the opposite: it must persist across groups to record connections built from lighter edges.
 
-## 11. Java 17+ hoàn chỉnh: Kruskal kiểm tra tính duy nhất
+## 11. Complete Java 17+: Kruskal Checking Uniqueness
 
-Chương trình sau trả một trong ba trạng thái:
+The program below returns one of three statuses:
 
-- **UNIQUE:** đồ thị liên thông và chỉ có một MST theo ID cạnh.
-- **MULTIPLE:** đồ thị liên thông và có nhiều MST, chương trình vẫn trả **một** tập cạnh tối ưu cụ thể.
-- **DISCONNECTED:** không tồn tại MST của toàn bộ n đỉnh; `weight=none`, `edgeIds=[]`.
+- **UNIQUE:** the graph is connected and has only one MST by edge ID.
+- **MULTIPLE:** the graph is connected and has multiple MSTs; the program still returns **one** concrete optimal edge set.
+- **DISCONNECTED:** no spanning tree exists for all `n` vertices; `weight=none`, `edgeIds=[]`.
 
-**Đặc điểm của triển khai:**
+**Implementation features:**
 
-- Nhập số đỉnh n≥1, mọi cạnh là record `Edge(u,v,weight)` vô hướng. Mỗi cạnh được gán ID theo thứ tự trong danh sách đối số.
-- Sắp tăng theo trọng số bằng `Long.compare`, phá hòa theo ID bằng `Integer.compare` để output ổn định.
-- DSU chính chọn các cạnh của một MST; DSU tạm chỉ kiểm tra chu trình trong `H_w`.
-- Dùng `HashMap` để nén đại diện DSU chính thành chỉ số tạm theo từng nhóm.
-- **Không bỏ trùng** các cạnh song song; self-loop bị bỏ khi hai đầu thuộc cùng một thành phần.
-- Dùng `BigInteger` để cộng tổng trọng số mà không tràn long, kể cả khi nhiều cạnh có trọng số âm lớn.
-- Không nhận n≤0, null edges, null entry hoặc đầu mút ngoài phạm vi; dùng `IllegalArgumentException`.
-- Với n=1, MST là tập cạnh rỗng có trọng số 0 và duy nhất.
+- Takes vertex count `n≥1` and undirected `Edge(u,v,weight)` records. Each edge gets an ID by argument position.
+- Sorts ascending by weight using `Long.compare`, breaking ties by ID via `Integer.compare` for stable output.
+- Main DSU selects edges of one MST; temporary DSU only checks cycles within `H_w`.
+- Uses `HashMap` to compress main-DSU representatives into temporary indices per group.
+- **Does not deduplicate** parallel edges; self-loops are skipped because both endpoints share one component.
+- Uses `BigInteger` to sum weights without `long` overflow, even with large negative weights.
+- Rejects `n≤0`, null edges array, null entries, or out-of-range endpoints with `IllegalArgumentException`.
+- For `n=1`, the MST is the empty edge set with weight 0 and is unique.
 
-Lưu thành **`UniqueMstDemo.java`**:
+Save as **`UniqueMstDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -541,14 +541,14 @@ public final class UniqueMstDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac UniqueMstDemo.java
 java UniqueMstDemo
 ~~~
 
-**Kết quả stdout chính xác:**
+**Exact stdout output:**
 
 ~~~text
 Unique ties: status=UNIQUE, weight=3, edgeIds=[0, 1, 2]
@@ -561,200 +561,200 @@ Self loop: status=UNIQUE, weight=3, edgeIds=[1]
 One vertex: status=UNIQUE, weight=0, edgeIds=[]
 ~~~
 
-### Giải thích từng dòng
+### Explaining Each Line
 
-**Unique ties:** có ba cạnh cùng trọng số 1 tạo hình sao, nhưng không có cạnh nào đồng giá trị có thể thay chúng để giữ một cây khung. MST duy nhất tổng 3, IDs [0,1,2].
+**Unique ties:** three equal weight-1 edges form a star, with no equal-value edges able to swap in while keeping a spanning tree. Unique MST of total 3, IDs `[0,1,2]`.
 
-**Equal triangle:** ba cạnh bằng 2 tạo chu trình; bỏ bất kỳ một cạnh vẫn là cây khung tổng 4. Kruskal chọn hai ID đầu, nhưng có **3** cây tối ưu.
+**Equal triangle:** three weight-2 edges form a cycle; omitting any one leaves a spanning tree of total 4. Kruskal picks the first two IDs, yet **3** optimal trees exist.
 
-**Parallel:** hai cạnh trùng endpoint và trọng số nhưng có ID khác nhau. Chọn ID 0 hoặc ID 1 đều cho trọng số 5 ⇒ nhiều MST.
+**Parallel:** two edges share endpoints and weight yet have distinct IDs. Picking ID 0 or ID 1 both yield weight 5 ⇒ multiple MSTs.
 
-**Equal square:** bốn cạnh trọng số 1 tạo chu trình, mỗi cây chọn ba cạnh. Đường chéo trọng số 3 quá nặng để thuộc MST, nên tổng tối ưu 3 và nhiều MST.
+**Equal square:** four weight-1 edges form a cycle, each tree picking three edges. The weight-3 diagonal is too heavy for any MST, so optimal total is 3 with multiple MSTs.
 
-**Disconnected:** hai thành phần rời nhau không thể tạo một cây chứa cả bốn đỉnh; không tồn tại MST nên weight=none, dù Kruskal nội bộ có thể chọn hai cạnh của rừng.
+**Disconnected:** two separate components cannot form one tree covering all four vertices; no MST exists so `weight=none`, even though Kruskal internally picks two forest edges.
 
-**Negative weights:** hai cạnh trọng số −5 và −2 đủ nối ba đỉnh, tổng −7; cạnh còn lại trọng số 4 không thể hoán đổi ngang giá. MST duy nhất.
+**Negative weights:** edges `−5` and `−2` connect all three vertices for total `−7`; the remaining weight-4 edge has no equal-cost swap. Unique MST.
 
-**Self loop:** cạnh tự nối 0–0 dù trọng số −100 cũng không giúp tạo cây; cạnh 0–1 trọng số 3 là MST duy nhất. Self-loop bị bỏ hoàn toàn trong đồ thị co.
+**Self loop:** edge `0–0` despite weight `−100` adds no tree connectivity; edge `0–1` of weight 3 is the unique MST. The self-loop is completely skipped in the contracted graph.
 
-**One vertex:** một đỉnh có một self-loop âm vẫn chỉ có cây khung không cạnh, tổng 0.
+**One vertex:** a single vertex with a negative self-loop still has only the empty-edge spanning tree of total 0.
 
-### Bốn điểm quan trọng của mã
+### Four Key Design Points in the Code
 
-1. **Đánh số ID bằng thứ tự input.** Cạnh song song giữ ID khác nhau; `edgeIds` liệt kê những cạnh được Kruskal chọn theo thứ tự duyệt trọng số, không nhất thiết tăng dần theo ID.
-2. **DSU chính chỉ ghi nhận cạnh nhẹ hơn khi kiểm tra nhóm w.** Đầu tiên tính toàn bộ đại diện và projected edges, sau đó kiểm tra DSU tạm, cuối cùng mới union DSU chính.
-3. **DSU tạm phát hiện chu trình đa cạnh.** Union thất bại trong projected graph ⇒ một nhóm trọng số có các lựa chọn rừng ngang giá.
-4. **Trạng thái DISCONNECTED được ưu tiên.** Nếu không có MST, không được in UNIQUE/MULTIPLE chỉ dựa vào một cờ về rừng khung.
+1. **IDs assigned by input order.** Parallel edges keep distinct IDs; `edgeIds` lists edges accepted by Kruskal in weight-traversal order, not necessarily ascending by ID.
+2. **Main DSU reflects only lighter edges during group `w`'s check.** First map all representatives and projected edges, then run temporary DSU, and finally union into the main DSU.
+3. **Temporary DSU catches multigraph cycles.** A failed union in the projected graph ⇒ a weight group has equal-cost forest alternatives.
+4. **DISCONNECTED status takes priority.** If no MST exists, never output UNIQUE/MULTIPLE based solely on a spanning-forest flag.
 
-## 12. Phân tích độ phức tạp của chương trình
+## 12. Complexity Analysis of the Program
 
-Với n đỉnh và m cạnh:
+With `n` vertices and `m` edges:
 
-- Tạo danh sách cạnh có ID: **O(m)**.
-- Sắp cạnh theo (trọng số, ID): **O(m log m)** phép so sánh.
-- Mọi cạnh được xét một lần khi dựng projected graph trong nhóm trọng số của nó, và một lần khi union vào DSU chính.
-- Tổng phép find/union của DSU chính và DSU tạm là **O(m·α(n))**, với `α` là hàm Ackermann nghịch đảo cực chậm tăng. Số siêu đỉnh của mỗi nhóm không vượt n.
-- Nén các đại diện qua `HashMap` có chi phí **O(1) kỳ vọng** mỗi thao tác ⇒ tổng **O(m) kỳ vọng**. Không khẳng định mọi truy cập HashMap đều O(1) trong trường hợp xấu đối kháng.
-- Cộng trọng số vào `BigInteger` một lần trên mỗi cạnh được chọn, tối đa n−1 lần; mỗi phép cộng có chi phí phụ thuộc số bit, tránh tràn long.
+- Build indexed edge list: **`O(m)`**.
+- Sort edges by `(weight, ID)`: **`O(m log m)`** comparisons.
+- Every edge is inspected once when building its weight group's projected graph, and once when unioning into the main DSU.
+- Total `find`/`union` operations across main and temporary DSUs: **`O(m·α(n))`**, where `α` is the extremely slowly growing inverse Ackermann function. Each group's super-vertex count never exceeds `n`.
+- Compressing representatives via `HashMap` takes **`O(1)` expected** per operation ⇒ **`O(m)` expected** total. We do not claim every `HashMap` lookup is worst-case `O(1)` under adversarial hashing.
+- `BigInteger` weight additions occur once per selected edge, at most `n−1` times; each addition depends on bit length, preventing `long` overflow.
 
-Độ phức tạp theo mô hình thao tác số học và hash kỳ vọng là:
+Complexity under standard arithmetic and expected hashing is:
 
-**Thời gian `O(m log m + m·α(n) + n)`; bộ nhớ `O(n+m)`.**
+**Time `O(m log m + m·α(n) + n)`; space `O(n+m)`.**
 
-Khi m=0, việc khởi tạo DSU vẫn mất O(n) thời gian/bộ nhớ. Trong đồ thị đơn, `m≤n(n−1)/2`; ở **đa đồ thị**, m có thể lớn hơn vì nhiều cạnh song song.
+When `m=0`, initializing DSU still takes `O(n)` time and space. In simple graphs, `m≤n(n−1)/2`; in **multigraphs**, `m` can be larger due to parallel edges.
 
-Bản dùng tìm đường trên một MST để kiểm tra mọi non-tree edge có thể mất O(mn) nếu mỗi đường tìm bằng DFS riêng. Nếu tiền xử lý đường đi với LCA lấy max trên path, có thể làm hiệu quả hơn, nhưng vẫn phải xử lý các cạnh song song theo ID và đồ thị không liên thông.
+An approach using path traversal on an MST for every non-tree edge can take `O(mn)` if each path uses a separate DFS. Preprocessing paths with LCA for path-max can improve efficiency, though parallel edge IDs and disconnected graphs still require care.
 
-### Vì sao không cần tính tổng trước khi kết luận nhiều MST?
+### Why Don't We Need the Sum Before Concluding Multiple MSTs?
 
-Phát hiện chu trình trong `H_w` chỉ dựa trên **quan hệ lựa chọn ngang trọng số**, không cần cộng tổng trọng số. Chương trình vừa tính trạng thái duy nhất vừa dựng một MST và tổng để tiện kiểm chứng; phần uniqueness có thể dùng chung thứ tự cạnh/DSU chính mà không cần BigInteger nếu chỉ trả một boolean.
+Cycle detection in `H_w` relies purely on **equal-weight choice relationships**, needing no total sum computation. The program computes uniqueness alongside building an MST and sum for verification; the uniqueness flag itself could share the sorted edge order and main DSU without `BigInteger` if only a boolean were needed.
 
-## 13. Cây khung tối ưu thứ hai có thể dựng thế nào?
+## 13. How Can a Second Optimal Spanning Tree Be Constructed?
 
-Biết **MULTIPLE** trả lời câu hỏi có nhiều MST, nhưng đôi khi đề yêu cầu **in hai cây khác nhau**. Mã chính chỉ in một cây và trạng thái, vì việc xuất nhân chứng cần thêm bước.
+Knowing **MULTIPLE** answers whether multiple MSTs exist, yet sometimes problems ask to **print two distinct trees**. The main code prints one tree and a status, as outputting a witness takes one extra step.
 
-Phương án dễ chứng minh:
+An easy-to-prove approach:
 
-1. Lấy `T` từ Kruskal và lưu ID các cạnh được chọn.
-2. Xét mỗi **cạnh e không thuộc T**, bỏ self-loop.
-3. Tìm đường `P_T(u,v)` trên cây.
-4. Lấy cạnh f nặng nhất trên đường.
-5. Nếu `w(e)=w(f)`, tạo `T'=T−f+e` và in hai danh sách ID.
+1. Obtain `T` from Kruskal and record chosen edge IDs.
+2. Inspect each **edge `e` not in `T`**, skipping self-loops.
+3. Find the path `P_T(u,v)` on the tree.
+4. Find a heaviest edge `f` on that path.
+5. If `w(e)=w(f)`, build `T'=T−f+e` and print both ID lists.
 
-**Ví dụ tam giác:** T={e₀,e₁}, non-tree edge e₂ nối 0–2. Đường trên T là 0–1–2, có hai cạnh trọng số 2. Chọn f=e₀, ta được T'={e₁,e₂}, khác T nhưng cùng tổng 4.
+**Triangle example:** `T={e₀,e₁}`, non-tree edge `e₂` connects `0–2`. The tree path is `0–1–2`, having two weight-2 edges. Picking `f=e₀` yields `T'={e₁,e₂}`, distinct from `T` with the same total 4.
 
-**Ví dụ song song:** T={e₀}, non-tree edge e₁ nối 0–1. Đường trên T gồm e₀ trọng số 5, nên đổi e₀ thành e₁ được MST khác có tổng 5.
+**Parallel example:** `T={e₀}`, non-tree edge `e₁` connects `0–1`. The tree path is `e₀` of weight 5, so swapping `e₀` for `e₁` gives another MST of total 5.
 
-### Một MST khác không phải “MST có tổng thứ hai”
+### Another MST Is Not a "Strictly Second-Best Total MST"
 
-Nếu tồn tại nhiều MST cùng tổng tối ưu, “cây thứ hai theo thứ tự các phương án” có thể vẫn có **cùng tổng** với cây thứ nhất. Một bài hỏi **second-best MST có tổng lớn hơn nghiêm ngặt** là bài toán khác: cần tìm **giá trị nhỏ nhất lớn hơn tối ưu**, không chỉ tìm cạnh hoán đổi có hiệu bằng 0.
+When multiple MSTs tie at the optimal total, "a second tree in solution order" can still have the **exact same sum** as the first. Asking for a **strictly second-best MST (second distinct cost)** is a different problem: you seek the **smallest weight strictly greater than optimal**, not just a zero-delta exchange.
 
-Khi có nhiều MST đồng trọng số, đôi lúc để tìm tổng lớn hơn nhỏ nhất phải xét thay một cạnh **không phải cạnh lớn nhất** trên đường cây (nhằm tạo delta dương khi lựa chọn cạnh lớn nhất chỉ cho delta=0). Vì thế không được dùng cờ MULTIPLE thay cho lời giải second-best MST nghiêm ngặt.
+When tied MSTs exist, sometimes finding the smallest strictly larger total requires replacing an edge that is **not the maximum** on the tree path (to get a positive delta when the maximum yields delta 0). Hence never use the MULTIPLE status as a substitute for a strict second-best MST solver.
 
-## 14. Đếm số MST: khác với kiểm tra có nhiều hay không
+## 14. Counting MSTs vs. Testing Whether Multiple Exist
 
-Câu hỏi **“có nhiều MST không?”** chỉ cần biết số phương án là **1 hay lớn hơn 1**. Câu hỏi **“có chính xác bao nhiêu MST?”** khó hơn và có thể cho số rất lớn.
+Asking **"are there multiple MSTs?"** only asks whether the count is **1 or greater than 1**. Asking **"exactly how many MSTs exist?"** is harder and can yield huge numbers.
 
-Ví dụ:
+Examples:
 
-- Tam giác ba cạnh cùng trọng số: **3 MST**.
-- Hình vuông bốn cạnh cùng trọng số, không xét đường chéo nặng: **4 MST**.
-- Hai cạnh song song cùng trọng số nối hai đỉnh: **2 MST**.
-- Hình sao ba cạnh trọng số 1 bị buộc: **1 MST**.
+- Triangle with three equal edges: **3 MSTs**.
+- Square with four equal edges, ignoring heavy diagonal: **4 MSTs**.
+- Two equal-weight parallel edges joining two vertices: **2 MSTs**.
+- Star of three forced weight-1 edges: **1 MST**.
 
-Ý tưởng mở rộng theo nhóm trọng số: tại mỗi w, sau khi co các cạnh nhẹ hơn, với mỗi thành phần liên thông của `H_w`, ta cần chọn một cây khung của thành phần ấy. **Số lựa chọn rừng khung tối ưu của nhóm** bằng tích số cây khung của các thành phần trong `H_w`. Nhân những con số ấy qua mọi nhóm w cho số MST của đồ thị gốc liên thông.
+Weight-group extension idea: at each `w`, after contracting lighter edges, for each connected component of `H_w` we must select a spanning tree of that component. **The number of optimal forest choices at that level** equals the product of spanning-tree counts across components in `H_w`. Multiplying these counts across all weight groups `w` gives the MST count of a connected graph.
 
-Để đếm số cây khung của một **đa đồ thị** một cách chính xác, có thể dùng **định lý Matrix–Tree** (lấy một định thức con của ma trận Laplace); cạnh song song phải được đếm với **bội số** của nó trong ma trận. Đây là một thuật toán mở rộng, có chi phí lớn hơn việc chỉ kiểm tra có chu trình và phải dùng số nguyên lớn/định thức chính xác khi kết quả lớn.
+To count spanning trees of a **multigraph** exactly, use the **Matrix–Tree theorem** (a cofactor of the Laplacian matrix); parallel edges must be counted with their **multiplicity** in the matrix. This is a more advanced algorithm, costlier than cycle checking and requiring arbitrary-precision integers or exact determinants when counts are huge.
 
-**Không được tính số MST bằng `2^k` chỉ vì có k nhóm chứa tie/cycle.** Một chu trình tam giác có 3 cách tạo cây chứ không phải 2, còn các chu trình có thể cùng chia sẻ cạnh và ràng buộc lẫn nhau.
+**Never compute the MST count as `2^k` just because `k` groups have ties/cycles.** A triangle cycle has 3 spanning trees, not 2, and cycles can share edges and constrain one another.
 
-## 15. Rừng khung nhỏ nhất và trường hợp không liên thông
+## 15. Minimum Spanning Forests and Disconnected Graphs
 
-Nếu đồ thị có c>1 thành phần liên thông, không có cây khung bao phủ tất cả n đỉnh. Tuy nhiên Kruskal vẫn xây một **rừng khung nhỏ nhất** có n−c cạnh: ở mỗi thành phần liên thông, nó chọn một cây khung nhỏ nhất của thành phần ấy.
+If a graph has `c>1` connected components, no spanning tree covers all `n` vertices. Yet Kruskal still builds a **minimum spanning forest** with `n−c` edges: within each connected component, it picks a minimum spanning tree of that component.
 
-Khi đề yêu cầu **MSF**:
+When a problem asks for an **MSF**:
 
-- Cần xác định rừng tối ưu có duy nhất hay không theo ID cạnh.
-- Có thể dùng cùng tiêu chí **chu trình trong `H_w`** trên các thành phần, nhưng kết quả mang nghĩa **duy nhất của MSF**, không phải MST.
-- Tổng trọng số là tổng các cây khung nhỏ nhất của từng thành phần.
-- Một cây khung khác trong bất kỳ thành phần nào tạo **MSF khác** với cùng tổng.
+- We need to determine whether the optimal forest is unique by edge ID.
+- The exact same criterion of **cycles in `H_w`** applies across components, though the result means **uniqueness of the MSF**, not MST.
+- Total weight is the sum of minimum spanning tree weights of each component.
+- An alternative spanning tree in any component creates an **alternative MSF** with the same sum.
 
-Mã minh họa cố ý không trả MSF như một MST giả: sau khi xử lý hết cạnh, nếu `main.components!=1`, nó trả trạng thái **DISCONNECTED**, trọng số và danh sách cạnh MST là không có.
+The demo code intentionally does not masquerade an MSF as an MST: after processing all edges, if `main.components!=1`, it returns status **DISCONNECTED**, with no MST weight or edge list.
 
-**Đối với n=1**, rừng/cây chỉ gồm đỉnh duy nhất, là một MST hợp lệ theo quy ước bài; với n=0, chương trình từ chối vì định nghĩa bài học cố định n≥1.
+**For `n=1`**, the forest/tree consists of the single vertex and is a valid MST by lesson convention; for `n=0`, the program rejects input since the lesson fixes `n≥1`.
 
-## 16. Kiểm thử chính xác bằng vét cạn cây khung
+## 16. Exact Testing via Spanning-Tree Brute Force
 
-Một bộ kiểm thử tốt phải **độc lập với Kruskal**. Với đồ thị nhỏ, n≤6 và m≤10, có thể liệt kê mọi tập con cạnh kích thước n−1. Với mỗi tập con:
+A good test suite must be **independent of Kruskal**. On small graphs, `n≤6` and `m≤10`, enumerate all edge subsets of size `n−1`. For each subset:
 
-1. Tạo DSU mới.
-2. Chèn từng cạnh; nếu chèn một cạnh mà hai đầu đã cùng thành phần, tập con có chu trình ⇒ loại.
-3. Sau n−1 cạnh, chỉ nhận nếu mọi đỉnh liên thông.
-4. Tính tổng trọng số đúng (kể cả âm).
-5. Giữ **giá trị tổng nhỏ nhất**, và **đếm số tập cạnh khác nhau theo ID** có tổng bằng giá trị ấy.
+1. Create a fresh DSU.
+2. Insert each edge; if inserting an edge finds both endpoints already in the same component, the subset has a cycle ⇒ discard.
+3. After `n−1` edges, accept only if all vertices are connected.
+4. Compute exact total weight (including negatives).
+5. Track the **minimum sum**, and **count how many distinct edge sets by ID** achieve that sum.
 
-Kết quả oracle:
+Oracle outcome:
 
-- **Không có tập con hợp lệ:** trạng thái DISCONNECTED.
-- Có đúng **một** tập con đạt min: UNIQUE.
-- Có **ít nhất hai** tập con đạt min: MULTIPLE.
+- **No valid subset exists:** status DISCONNECTED.
+- Exactly **one** subset hits the min: UNIQUE.
+- **At least two** subsets hit the min: MULTIPLE.
 
-So kết quả oracle với thuật toán nhóm trọng số, bao gồm tổng tối ưu và tính hợp lệ của `edgeIds` trả về. Một lời giải phát hiện nhiều MST bằng chính cùng thuật toán Kruskal không phải oracle đủ độc lập để bắt lỗi xử lý tie.
+Compare oracle output against the weight-group algorithm, including optimal sum and validity of returned `edgeIds`. Detecting multiple MSTs using the exact same Kruskal implementation is not an independent enough oracle to catch tie-handling bugs.
 
-### Kết quả kiểm tra cụ thể
+### Concrete Test Results
 
-| Dữ liệu | Tối ưu | Số MST | Trạng thái |
+| Data | Optimal | MST count | Status |
 |---|---:|---:|---|
-| Hình sao nhiều cạnh 1 | 3 | 1 | UNIQUE |
-| Tam giác mọi cạnh 2 | 4 | 3 | MULTIPLE |
-| Hai cạnh song song trọng số 5 | 5 | 2 | MULTIPLE |
-| Hình vuông cạnh 1, đường chéo 3 | 3 | 4 | MULTIPLE |
-| Hai thành phần tách biệt | Không có MST | 0 | DISCONNECTED |
-| Ba đỉnh có cạnh −5, −2, 4 | −7 | 1 | UNIQUE |
-| Self-loop −100 và cạnh nối hai đỉnh 3 | 3 | 1 | UNIQUE |
-| Một đỉnh có self-loop −7 | 0 | 1 | UNIQUE |
+| Star with multiple weight-1 edges | 3 | 1 | UNIQUE |
+| Triangle with all edges weight 2 | 4 | 3 | MULTIPLE |
+| Two parallel weight-5 edges | 5 | 2 | MULTIPLE |
+| Square weight 1, diagonal 3 | 3 | 4 | MULTIPLE |
+| Two separate components | No MST | 0 | DISCONNECTED |
+| Three vertices, edges `−5, −2, 4` | −7 | 1 | UNIQUE |
+| Self-loop `−100` and connecting edge 3 | 3 | 1 | UNIQUE |
+| One vertex with self-loop `−7` | 0 | 1 | UNIQUE |
 
-### Property-based và random testing
+### Property-Based and Random Testing
 
-Sinh ngẫu nhiên n từ 1..6, số cạnh m từ 0..10, hai đầu mút bất kỳ (kể cả u=v), trọng số nguyên từ −8 tới 8. Cho phép cạnh song song và trọng số bằng nhau vì đó chính là phần thuật toán dễ sai.
+Randomly generate `n` in `1..6`, `m` in `0..10`, arbitrary endpoints (including `u=v`), integer weights in `−8..8`. Allow parallel edges and equal weights, since that is precisely where algorithms tend to fail.
 
-Đối với mỗi đồ thị:
+For each graph:
 
-- Chạy **Kruskal + kiểm tra nhóm trọng số**.
-- Liệt kê mọi tập cạnh kích thước n−1 để tính chính xác giá trị và số MST.
-- Kiểm tra nếu thuật toán trả UNIQUE thì oracle có đúng một cây; MULTIPLE thì số cây≥2; DISCONNECTED thì oracle không có cây.
-- Kiểm tra khi có MST, tập edgeIds của thuật toán **chứa n−1 ID khác nhau**, không có chu trình, liên thông và tổng đúng giá trị tối ưu.
-- Đảo thứ tự cạnh input: **trạng thái** và **tổng tối ưu** phải không đổi, dù ID/những cạnh được chọn có thể đổi.
-- Nếu tăng trọng số một cạnh đã bị bỏ vì nặng, trạng thái không nhất thiết đổi; nếu biến nó thành đồng trọng số của cạnh trên path, có thể phát sinh nhiều MST. Đây là kiểm thử nhạy với dấu bằng.
+- Run **Kruskal + weight-group check**.
+- Enumerate all size-`(n−1)` edge subsets to find exact MST cost and count.
+- Verify that if the algorithm returns UNIQUE, the oracle finds one tree; if MULTIPLE, count `≥2`; if DISCONNECTED, the oracle finds zero trees.
+- Verify that when an MST exists, the algorithm's `edgeIds` contains **`n−1` distinct IDs**, is acyclic, connected, and sums to the optimal value.
+- Permute input edge order: **status** and **optimal sum** must stay unchanged, even if chosen IDs/edges change.
+- Increasing the weight of an edge skipped as heavy does not necessarily change status; changing it to tie a path edge's weight can trigger multiple MSTs. This test is sensitive to equality boundary bugs.
 
-Bộ thử này bắt được lỗi mà chỉ so trọng số không thấy: một thuật toán có thể tính **đúng tổng MST** nhưng báo **UNIQUE** sai khi có chu trình gồm các cạnh đồng trọng số.
+This suite catches bugs missed by weight-only checks: an algorithm might compute **the right MST total** yet wrongly return **UNIQUE** when an equal-weight cycle exists.
 
-## 17. Các lỗi phổ biến
+## 17. Common Mistakes
 
-1. **Thấy hai trọng số bằng nhau rồi báo nhiều MST:** không có phép hoán đổi ngang giá thì MST vẫn duy nhất.
-2. **Thấy mọi trọng số khác nhau nhưng không kiểm tra liên thông:** đồ thị không liên thông thì không có MST, không thể gọi là MST duy nhất.
-3. **Coi đầu ra Kruskal cố định là bằng chứng duy nhất:** tie-break chỉ chọn một phương án.
-4. **Nhìn union=false ở DSU chính rồi báo nhiều MST:** cạnh bị loại có thể **nặng hơn**, không cạnh tranh ở mức tối ưu.
-5. **Union DSU chính trước khi xét hết nhóm đồng trọng số:** làm mất trạng thái kết nối bằng **cạnh nhẹ hơn**.
-6. **Không tạo DSU tạm mới cho mỗi trọng số:** tạo chu trình giả xuyên nhóm.
-7. **Không bỏ cạnh có hai đầu đã cùng thành phần từ các trọng số nhẹ hơn:** những cạnh ấy không là lựa chọn cùng giá để nối siêu đỉnh.
-8. **Khử trùng các cạnh song song:** có thể bỏ mất nhiều MST phân biệt theo ID cạnh.
-9. **Tính self-loop như cạnh nối hai thành phần:** self-loop không thể thuộc cây khung.
-10. **So sánh trọng số bằng phép trừ long:** hiệu có thể tràn, làm sắp cạnh sai.
-11. **Cộng tổng trọng số lớn bằng long không chứng minh giới hạn:** có thể tràn; dùng BigInteger hoặc kiểm tra giới hạn.
-12. **Quên n=1:** cây không có cạnh là MST duy nhất.
-13. **Mặc định n=0 là một MST theo cách của chương trình này:** API đã từ chối n≤0.
-14. **Nhầm trọng số của một cạnh với tổng MST:** nhiều cây có thể cùng tổng dù từng edge ID khác nhau.
-15. **Kiểm tra non-tree edge e bằng min trên đường T thay vì max:** công thức đúng cần `M_T(u,v)=max w(f)`.
-16. **Không bỏ self-loop khi kiểm tra path exchange:** path(u,u) rỗng, không có cạnh để thay.
-17. **Nếu w(e)<maxPath mà vẫn khẳng định T tối ưu:** tìm được cây nhẹ hơn T.
-18. **Đếm số MST bằng số lần gặp union=false:** union=false chỉ phát hiện **có chu trình**, không đếm số cây khung.
-19. **Cho rằng ID của các cạnh được chọn luôn tăng dần:** mã chọn theo (weight, ID), không theo ID toàn cục.
-20. **Dùng trạng thái MULTIPLE để trả lời “MST lớn hơn nghiêm ngặt thứ hai”**: cần một bài toán giá trị khác.
-21. **Dùng điều kiện cut “có vài cạnh đồng hạng nhẹ nhất ⇒ tất cả bắt buộc”:** chỉ **nhẹ nhất nghiêm ngặt** mới có bảo đảm thuộc mọi MST theo định lý nêu trên.
-22. **Quên rằng đồ thị đa cạnh có chu trình hai cạnh song song:** DSU tạm có thể phát hiện nó qua lần union thứ hai.
-23. **Coi rừng khung của đồ thị rời là MST:** chỉ khi đề nói MSF mới được trả rừng.
-24. **Suy ra số MST bằng cách nhân số cách tùy tiện ở những chu trình giao nhau:** muốn đếm chính xác cần phân tích `H_w` theo thành phần, có thể dùng Matrix–Tree.
+1. **Seeing two equal weights and reporting multiple MSTs:** without an equal-cost swap, the MST remains unique.
+2. **Seeing all distinct weights yet skipping connectivity checks:** disconnected graphs have no MST, so they cannot be called unique MSTs.
+3. **Treating Kruskal's fixed output as proof of uniqueness:** tie-breaking merely picks one solution.
+4. **Seeing `union=false` in the main DSU and reporting multiple MSTs:** the rejected edge may be **heavier**, not competing at optimality.
+5. **Unioning into the main DSU before finishing the equal-weight group:** destroys the connectivity snapshot of **strictly lighter edges**.
+6. **Not creating a fresh temporary DSU per weight group:** creates false cross-group cycles.
+7. **Not skipping edges whose endpoints are already connected by lighter weights:** those edges are not equal-cost options joining super-vertices.
+8. **Deduplicating parallel edges:** can erase multiple MSTs that differ by edge ID.
+9. **Treating a self-loop as joining two components:** self-loops never belong to a spanning tree.
+10. **Comparing weights by subtracting `long`s:** differences can overflow and corrupt edge sorting.
+11. **Summing large totals in `long` without proven bounds:** can overflow; use `BigInteger` or check bounds.
+12. **Forgetting `n=1`:** an edgeless tree on one vertex is a unique MST.
+13. **Assuming `n=0` is an MST under this program's API:** this API explicitly rejects `n≤0`.
+14. **Confusing one edge's weight with the MST total:** multiple trees can share the same total with different edge IDs.
+15. **Checking non-tree edge `e` against the min on `T`'s path instead of max:** the right formula needs `M_T(u,v)=max w(f)`.
+16. **Not skipping self-loops during path-exchange checks:** `path(u,u)` is empty with no edge to swap.
+17. **Ignoring `w(e)<maxPath` while claiming `T` is optimal:** a lighter tree than `T` exists.
+18. **Counting MSTs by counting `union=false` occurrences:** `union=false` only detects **a cycle**, not the spanning tree count.
+19. **Assuming chosen edge IDs are always ascending:** code picks by `(weight, ID)`, not global ID order.
+20. **Using MULTIPLE status to answer "strictly second-best MST"**: that requires a different cost problem.
+21. **Claiming from the cut property that "several tied lightest edges ⇒ all are mandatory"**: only **strictly lightest** guarantees inclusion in every MST per the stated theorem.
+22. **Forgetting multigraphs have 2-edge parallel cycles:** temporary DSU catches them on the second union.
+23. **Calling a spanning forest of a disconnected graph an MST:** return a forest only when the problem asks for MSF.
+24. **Computing MST count by naively multiplying choices across overlapping cycles:** exact counting requires analyzing `H_w` by component, e.g., with Matrix–Tree.
 
-## 18. Checklist trước khi nộp lời giải
+## 18. Pre-Submission Checklist
 
-- Bài yêu cầu một **MST**, kiểm tra **duy nhất**, xuất **hai MST** hay **đếm số MST**?
-- Đồ thị là **vô hướng** và có **liên thông** không? Nếu không, đã phân biệt MST với MSF chưa?
-- Cạnh song song có ID riêng và được tính là các phương án khác nhau không?
-- Self-loop có bị loại khỏi mọi cây khung không?
-- Có biết **trọng số phân biệt là đủ nhưng không cần** cho MST duy nhất không?
-- Tính chất cut/cycle có dùng đúng từ **nhỏ nhất duy nhất** và **lớn nhất duy nhất** không?
-- Nếu có MST T, với mỗi non-tree edge e đã hiểu tiêu chí `w(e)=maxPathWeight_T(u,v)` chưa?
-- Nếu kiểm tra theo Kruskal, có sắp cạnh theo trọng số tăng bằng comparator **không tràn** không?
-- Khi xét một nhóm w, DSU chính có còn phản ánh **chỉ những cạnh nhẹ hơn w** không?
-- Có co các thành phần nhẹ hơn và giữ **mọi cạnh đồng trọng số** nối các siêu đỉnh khác nhau không?
-- DSU tạm có được tạo **mới trong mỗi nhóm w** và có phát hiện chu trình do cạnh song song không?
-- DSU chính chỉ union **sau khi kiểm tra xong nhóm** không?
-- Trạng thái DISCONNECTED có được ưu tiên trước khi kết luận UNIQUE/MULTIPLE không?
-- Một MST xuất ra có đúng n−1 cạnh, liên thông, không chu trình và tổng bằng tối ưu không?
-- Tổng trọng số có thể tràn số nguyên không? Đã dùng kiểu phù hợp chưa?
-- Nếu đề cần hai cây, có thể dựng cây thứ hai bằng một phép **hoán đổi cạnh bằng trọng số** không?
-- Nếu đề cần đếm số MST, đã tách khỏi bài boolean và xem xét các thành phần của `H_w` chưa?
-- Đã đối chiếu với **vét cạn tất cả cây khung nhỏ** để kiểm tra cả tính duy nhất, không chỉ tổng trọng số chưa?
+- Does the problem ask for one **MST**, checking **uniqueness**, outputting **two MSTs**, or **counting MSTs**?
+- Is the graph **undirected** and **connected**? If not, are MST and MSF properly distinguished?
+- Do parallel edges have distinct IDs and count as distinct choices?
+- Are self-loops excluded from all spanning trees?
+- Do you know **distinct weights are sufficient but not necessary** for a unique MST?
+- Do cut/cycle properties use **unique lightest** and **unique heaviest** accurately?
+- Given an MST `T`, do you understand the criterion `w(e)=maxPathWeight_T(u,v)` for each non-tree edge `e`?
+- When checking via Kruskal, are edges sorted ascending with an **overflow-safe** comparator?
+- When inspecting group `w`, does the main DSU reflect **only edges lighter than `w`**?
+- Are lighter components contracted while keeping **all equal-weight edges** joining distinct super-vertices?
+- Is a **fresh** temporary DSU created for each weight group `w`, and does it catch parallel-edge cycles?
+- Does the main DSU union **only after the whole group is checked**?
+- Does DISCONNECTED status take precedence before reporting UNIQUE/MULTIPLE?
+- Does an output MST have `n−1` edges, connectivity, acyclicity, and optimal sum?
+- Can total weight overflow integers? Is a suitable numeric type used?
+- If two trees are needed, can a second tree be built via an **equal-weight edge exchange**?
+- If counting MSTs is asked, is it separated from the boolean check and handled via `H_w` components?
+- Has it been cross-checked against **brute-forcing all small spanning trees** for uniqueness, not just total weight?
 
-**Kết luận:** tính duy nhất của MST không phụ thuộc đơn giản vào việc “có trọng số trùng hay không”, mà phụ thuộc việc **có thể hoán đổi những cạnh cùng chi phí mà vẫn giữ cây khung tối ưu hay không**. Với một MST T, dấu bằng **`w(e)=max_{f∈P_T(e)}w(f)`** cho một non-tree edge chính là chứng cứ có MST thứ hai. Trong Kruskal, cùng hiện tượng ấy xuất hiện thành **chu trình trong đồ thị đa cạnh của từng nhóm trọng số sau khi co các thành phần nối bằng cạnh nhẹ hơn**. Kiểm tra cả nhóm đồng trọng số trước khi union vào DSU chính cho một thuật toán gần chi phí Kruskal thông thường; kết quả phải được phân biệt rõ thành **UNIQUE**, **MULTIPLE** hoặc **DISCONNECTED**.
+**Conclusion:** MST uniqueness does not depend simply on whether "duplicate weights exist," but on whether **equal-cost edges can be exchanged while preserving an optimal spanning tree**. Given an MST `T`, equality **`w(e)=max_{f∈P_T(e)}w(f)`** for a non-tree edge is proof of a second MST. In Kruskal, the exact same phenomenon appears as **cycles in the contracted multigraph of each equal-weight group after contracting lighter-edge components**. Checking the entire equal-weight group before unioning into the main DSU yields an algorithm nearly matching standard Kruskal in cost; results must clearly separate **UNIQUE**, **MULTIPLE**, and **DISCONNECTED**.

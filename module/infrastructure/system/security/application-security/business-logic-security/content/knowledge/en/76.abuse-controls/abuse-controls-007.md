@@ -1,76 +1,76 @@
-# Abuse control appeal — Khiếu nại đối với biện pháp kiểm soát lạm dụng
+# Abuse control appeal
 
-## 1. Vì sao luồng khiếu nại cũng cần bảo vệ logic nghiệp vụ?
+## 1. Why does the appeal flow also need business logic protection?
 
-Một khoản thưởng giới thiệu bị giữ vì hai tài khoản dùng chung thiết bị. Người nhận cho biết đó là thiết bị của gia đình và cung cấp thông tin bổ sung. Hệ thống cần cho phép xem lại quyết định sai, đồng thời ngăn một người dùng sửa ID khoản thưởng, gửi nhiều đơn hoặc giả danh người khác để được gỡ hạn chế ngoài quyền.
+A referral reward is held because two accounts share a device. The recipient explains it is a family device and provides additional information. The system needs to allow reviewing mistaken decisions, while preventing a user from changing a reward ID, spamming submissions, or impersonating someone else to get restrictions lifted without authorization.
 
-**Abuse control appeal** là quy trình tiếp nhận và đánh giá yêu cầu xem lại một biện pháp kiểm soát lạm dụng đã áp dụng hoặc đang chờ áp dụng. Kết quả có thể giữ nguyên, điều chỉnh hoặc hủy biện pháp trong phạm vi được xem xét. Khiếu nại là một luồng nghiệp vụ có quyền, trạng thái, bằng chứng và lịch sử riêng; nút “gửi khiếu nại” không tự mang quyền gỡ hạn chế.
+**Abuse control appeal** is the workflow for receiving and evaluating requests to review an applied or pending abuse control measure. The outcome may uphold, modify, or overturn the measure within the reviewed scope. An appeal is a business workflow with its own permissions, states, evidence, and history; a "submit appeal" button does not carry authority to lift restrictions.
 
-Bài thuộc chương **Abuse Controls**, module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là bảo vệ business invariants, state machine, quyền theo đối tượng, transaction và idempotency trong luồng khiếu nại. Các trạng thái, role và schema dưới đây là mô hình minh họa, cần điều chỉnh theo sản phẩm và chính sách thực tế.
+This lesson belongs to the **Abuse Controls** chapter, module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The focus is on protecting business invariants, state machines, object-level authorization, transactions, and idempotency within the appeal flow. The statuses, roles, and schemas below are illustrative models to adapt to actual products and policies.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Gắn khiếu nại với đúng chủ thể, đối tượng và phiên bản biện pháp bị khiếu nại.
-- Tách tiếp nhận đơn, kết luận xem xét và hiệu lực của hành động khắc phục.
-- Chặn bỏ bước phê duyệt, dùng quyết định cũ và gửi yêu cầu trùng để gỡ hạn chế sai.
-- Thiết kế đường tiếp nhận cho tài khoản bị hạn chế mà không cấp lại quyền sử dụng toàn hệ thống.
-- Kiểm thử quyền theo đối tượng, tranh chấp đồng thời và các lỗi giữa nhiều dịch vụ.
+- Bind an appeal to the exact subject, object, and version of the appealed measure.
+- Separate intake submission, review conclusion, and effective remediation action.
+- Block skipping approvals, reusing stale decisions, and sending duplicate requests to improperly lift restrictions.
+- Design an intake path for restricted accounts without granting system-wide usage permissions back.
+- Test object-level authorization, concurrency races, and failures across multiple services.
 
-Ví dụ xuyên suốt: khoản thưởng **R-204** đang có hold **H-81**, phát sinh từ quyết định **D-17**. Khiếu nại **A-42** chỉ yêu cầu xem lại H-81; nó không tự cho phép sửa giá trị R-204 hoặc gỡ mọi biện pháp trên tài khoản.
+Running example: reward **R-204** currently has hold **H-81**, originating from decision **D-17**. Appeal **A-42** only requests reviewing H-81; it does not grant permission to alter R-204's value or lift all measures on the account.
 
-## 2. Phân biệt các đối tượng và kết quả
+## 2. Distinguishing objects and outcomes
 
-| Đối tượng | Ví dụ | Vai trò |
+| Object | Example | Role |
 | --- | --- | --- |
-| Tín hiệu nghi vấn | Thiết bị dùng chung, hành vi nhận thưởng bất thường | Đầu vào đánh giá; chưa tự chứng minh vi phạm |
-| Quyết định ban đầu | D-17 xác định cần giữ R-204 để xác minh | Nêu lý do, bằng chứng và chính sách tại thời điểm quyết định |
-| Biện pháp kiểm soát | H-81 giữ riêng R-204 đến thời hạn xác định | Trạng thái hạn chế có thể tác động đến nghiệp vụ |
-| Khiếu nại | A-42 đề nghị xem lại H-81 | Hồ sơ yêu cầu, chủ thể, lý do và bằng chứng bổ sung |
-| Kết luận khiếu nại | Hủy H-81 do không đủ căn cứ tiếp tục giữ | Kết luận có phạm vi và phiên bản được xem xét |
-| Hành động khắc phục | Gỡ H-81 theo operation OP-61 | Thay đổi cần được dịch vụ nghiệp vụ kiểm tra và áp dụng |
+| Suspicious signal | Shared device, anomalous reward-claiming behavior | Input for evaluation; does not by itself prove violation |
+| Initial decision | D-17 determined R-204 must be held for verification | States reasons, evidence, and policy at decision time |
+| Control measure | H-81 holds R-204 specifically until a defined expiration | Restriction state capable of affecting business behavior |
+| Appeal | A-42 requests reviewing H-81 | Request record, subject, reasons, and additional evidence |
+| Appeal conclusion | Overturn H-81 due to insufficient grounds to keep holding | Conclusion with reviewed scope and version |
+| Remedy action | Lift H-81 via operation OP-61 | Change requiring verification and application by business service |
 
-Ba thông báo “đã nhận đơn”, “đã chấp nhận khiếu nại” và “hạn chế đã được gỡ” biểu thị ba mốc khác nhau. Nếu hệ thống mới ghi kết luận nhưng hành động còn chờ thực thi, không được thông báo như khoản thưởng đã được trả.
+The three notices "appeal received", "appeal approved", and "restriction lifted" denote three distinct milestones. If the system only recorded a conclusion while the action awaits execution, it must not notify as though the reward were paid.
 
-Một kết luận hủy hold không đồng nghĩa xác nhận mọi điều kiện trả thưởng đều đúng. Dịch vụ thưởng vẫn phải kiểm tra điều kiện hưởng thưởng, ngân sách, người nhận, trạng thái giao dịch và khóa chống cấp trùng. Nếu còn một hold độc lập khác, tài nguyên có thể vẫn bị hạn chế sau khi H-81 được gỡ.
+A conclusion to lift a hold does not confirm every payout condition is valid. The reward service must still verify reward eligibility, budget, recipient, transaction status, and anti-duplication keys. If another independent hold exists, the resource may remain restricted after H-81 is lifted.
 
-## 3. Các invariant của luồng khiếu nại
+## 3. Invariants of the appeal flow
 
-| Mã | Invariant | Lạm dụng cần chặn |
+| Code | Invariant | Abuse to block |
 | --- | --- | --- |
-| A1 | Chủ thể chỉ khiếu nại biện pháp thuộc quyền của mình hoặc phạm vi đại diện đã xác minh | Thay `controlId` để xem hoặc gỡ hold của người khác |
-| A2 | Tenant, tài nguyên và biện pháp đích được server đối chiếu với nhau | Kết hợp tenant hợp lệ với ID tài nguyên của tenant khác |
-| A3 | Đơn và kết luận gắn với phiên bản quyết định, control và bằng chứng cụ thể | Dùng kết luận cũ để hủy hạn chế mới phát sinh |
-| A4 | Tiếp nhận đơn không tự thay đổi hiệu lực của biện pháp | Spam đơn để tự gỡ hoặc liên tục tạm dừng hold |
-| A5 | Chỉ reviewer đủ quyền, đang được giao việc hợp lệ mới được ghi kết luận | Gọi API quyết định từ tab đã bị thu hồi phân công |
-| A6 | Hành động khắc phục chỉ tác động đúng control và phạm vi đã được phê duyệt | Hủy một hold nhưng mở mọi quyền của tài khoản |
-| A7 | Retry không tạo nhiều kết luận hoặc nhiều hiệu lực nghiệp vụ | Gửi lại request để nhận thưởng hai lần |
-| A8 | Hết hạn, hủy hoặc thay thế quyết định được kiểm tra khi thực thi | Áp dụng plan đã bị thu hồi nhưng còn trong queue |
-| A9 | Giữ được lịch sử và đường sửa sai | Sửa kết luận cũ hoặc xóa ledger để che lần xử lý sai |
-| A10 | Quá tải và lỗi kỹ thuật có cách xử lý được quy định trước | Mặc định kết tội hoặc kéo dài hạn chế vô hạn khi dịch vụ lỗi |
+| A1 | Subjects only appeal measures within their ownership or verified representation scope | Swapping `controlId` to view or lift someone else's hold |
+| A2 | Tenant, resource, and target control are cross-checked server-side | Combining a valid tenant with another tenant's resource ID |
+| A3 | Appeals and conclusions bind to exact decision, control, and evidence versions | Using an old conclusion to cancel a newly created restriction |
+| A4 | Accepting an appeal does not automatically alter the control's effectiveness | Spamming appeals to self-lift or continuously pause a hold |
+| A5 | Only sufficiently authorized, validly assigned reviewers may record conclusions | Calling decision API from a tab whose assignment was revoked |
+| A6 | Remedy actions affect only the exact approved control and scope | Lifting one hold yet unlocking all account permissions |
+| A7 | Retries never create multiple conclusions or multiple business effects | Resending requests to receive a reward twice |
+| A8 | Expiration, cancellation, or superseded decisions are checked at execution | Applying a revoked plan still sitting in a queue |
+| A9 | History and error-correction paths are preserved | Editing old conclusions or deleting ledgers to hide mishandling |
+| A10 | Overload and technical failures have predefined handling | Defaulting to guilt or extending restrictions indefinitely when services fail |
 
-Một endpoint nội bộ, thao tác hàng loạt hoặc tài khoản hỗ trợ cũng phải giữ các invariant này. Role rộng không thay thế kiểm tra quyền trên đúng đối tượng và đúng hành động.
+Internal endpoints, bulk operations, or support accounts must also preserve these invariants. Broad roles do not replace authorization checks on the exact object and exact action.
 
-## 4. Quyền gửi đơn và đường tiếp nhận an toàn
+## 4. Filing permissions and safe intake paths
 
-### 4.1. Tài khoản bị hạn chế vẫn cần được nhận diện đúng
+### 4.1. Restricted accounts still need accurate identification
 
-Nếu một tài khoản bị chặn đăng nhập thông thường, sản phẩm có thể cung cấp phiên chỉ dành cho khiếu nại hoặc kênh hỗ trợ có xác minh. Phiên đó chỉ cho phép xem thông báo phù hợp, gửi hồ sơ và theo dõi yêu cầu thuộc phạm vi được cấp.
+If an account is blocked from standard login, the product can provide an appeal-only session or verified support channel. That session permits only viewing relevant notices, submitting cases, and tracking requests within its granted scope.
 
-Không tự bật lại quyền mua hàng, rút tiền hoặc đổi thông tin tài khoản chỉ để người dùng gửi khiếu nại. Nếu chưa xác minh được chủ thể, có thể tiếp nhận thông tin với mức tin cậy phù hợp, nhưng chưa được tiết lộ hồ sơ hoặc thực hiện thay đổi nhạy cảm.
+Never re-enable purchasing, withdrawing, or changing account details solely so a user can submit an appeal. If the subject is not yet verified, intake information may be accepted at an appropriate assurance level without disclosing case files or performing sensitive edits.
 
-Địa chỉ email, tên tài khoản và ảnh chụp do người gửi cung cấp là dữ liệu cần xác minh. Chúng không tự chứng minh quyền sở hữu tài khoản. Với người đại diện, server phải kiểm tra phạm vi, hiệu lực và quyền đại diện; một trường `actingForUserId` trong body không đủ để cấp quyền.
+Email addresses, usernames, and screenshots supplied by the submitter are data needing verification. They do not prove account ownership. For representatives, the server must verify scope, validity, and delegation authority; an `actingForUserId` field in the request body is insufficient to grant access.
 
-### 4.2. Kiểm tra từng request, kể cả sau khi tạo đơn
+### 4.2. Check every request, even after filing
 
-Server lấy danh tính từ ngữ cảnh xác thực và tra cứu control theo scope được phép. Các API xem đơn, xem tệp, thêm bằng chứng, rút đơn và xem kết quả đều kiểm tra lại quyền; biết `appealId` không đồng nghĩa được truy cập. Nguyên tắc kiểm tra quyền trên từng request và từng đối tượng được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+The server derives identity from the authentication context and looks up controls within permitted scope. APIs to view appeals, view files, add evidence, withdraw appeals, and view outcomes all re-check permissions; knowing `appealId` does not grant access. Per-request and per-object authorization principles are detailed in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Body gửi đơn nên chỉ cho phép các trường cần thiết như tham chiếu control, phiên bản người dùng đã thấy, lý do và các ID tệp đã tải lên hợp lệ. Các trường `status`, `reviewerId`, `approved`, `tenantId` hoặc `remedyAction` không được dùng để tự cấp quyền hay quyết định kết quả. Nếu API cho chọn tenant, server vẫn phải xác minh quyền trong tenant đó.
+Submission bodies should allow only necessary fields such as control reference, version seen by user, reason, and IDs of validly uploaded files. Fields like `status`, `reviewerId`, `approved`, `tenantId`, or `remedyAction` must never grant permissions or dictate outcomes. If the API allows picking a tenant, the server must still verify permissions inside that tenant.
 
-Quyền tải tệp phải kiểm tra cả việc tệp thuộc đúng đơn, đúng chủ thể và đúng mục đích. Không dùng URL công khai lâu dài cho bằng chứng nhạy cảm. Nếu UI hiển thị hạn chế đã gỡ do khiếu nại, dữ liệu đó phải đến từ trạng thái thực thi có thẩm quyền, không suy ra từ một dòng ghi chú của reviewer.
+File download permissions must check that the file belongs to the exact appeal, subject, and purpose. Never use long-lived public URLs for sensitive evidence. If the UI displays that a restriction was lifted due to an appeal, that status must come from authoritative execution state, not inferred from a reviewer note.
 
-## 5. Mô hình dữ liệu và phiên bản cần giữ
+## 5. Data model and versions to maintain
 
-Một mô hình tối thiểu có thể gồm:
+A minimal model may include:
 
 ```text
 AbuseControl
@@ -102,101 +102,101 @@ RemedyPlan
   validUntil, revocationState, operationId, executionState
 ```
 
-`Appeal.version` bảo vệ cập nhật đồng thời của workflow. `targetControlVersion` nhận diện biện pháp mà người gửi khiếu nại. `reviewedControlVersion` cho biết reviewer đã xem phiên bản nào khi quyết định. Phiên bản evidence manifest xác định tập bằng chứng được đánh giá. Không dùng một số version duy nhất để thay thế tất cả các ý nghĩa trên.
+`Appeal.version` protects concurrent workflow updates. `targetControlVersion` identifies the measure the appellant appealed. `reviewedControlVersion` shows which version the reviewer inspected when deciding. Evidence manifest version identifies the evaluated evidence set. Never use a single version number to stand in for all of these meanings.
 
-Các liên kết tenant–control–resource–decision phải được xác minh từ dữ liệu server. Nếu control thay đổi trong lúc chờ, hồ sơ vẫn cần giữ được snapshot hoặc tham chiếu bất biến của phần bị khiếu nại. Reviewer phải thấy thay đổi và xác nhận phạm vi mới nếu quy trình cho phép xem xét tiếp; server không âm thầm sửa ID đích của đơn.
+Tenant–control–resource–decision links must be verified from server data. If the control changes while waiting, the case must retain a snapshot or immutable reference of what was appealed. Reviewers must see the change and confirm the new scope if the workflow allows continuing; the server never silently rewrites the appeal's target ID.
 
-Lưu riêng chính sách ban đầu và chính sách dùng cho lần xem lại. Khi chính sách thay đổi, cần quy tắc chuyển tiếp để xác định dùng phiên bản nào và khi nào phải chuyển cấp. Không ghi đè phiên bản cũ để trông như mọi quyết định đã tuân theo chính sách mới.
+Store original policy and review policy separately. When policies change, transition rules must define which version applies and when escalation is needed. Never overwrite old versions to make prior decisions appear compliant with new policies.
 
 ### Evidence manifest
 
-Manifest có thể tham chiếu đến lý do áp dụng biện pháp, sự kiện nghiệp vụ, thông tin phản bác và bằng chứng người gửi bổ sung. Mỗi phần cần có nguồn, thời điểm, phiên bản và quyền truy cập phù hợp. Một đường dẫn không đổi chưa bảo đảm nội dung bằng chứng không đổi.
+The manifest can reference the grounds for applying the measure, business events, exculpatory information, and submitter-provided evidence. Each item needs source, timestamp, version, and appropriate access controls. An unchanging path does not guarantee unchanged evidence content.
 
-Reviewer cần nhìn thấy cả dữ kiện củng cố lẫn dữ kiện làm suy yếu kết luận ban đầu. Một báo cáo nhiều lần được sao chép không trở thành nhiều nguồn độc lập. Không yêu cầu người gửi chứng minh một điều mà chỉ dữ liệu nội bộ mới có thể xác nhận; hệ thống cần tự đối chiếu dữ liệu mình đang giữ.
+Reviewers must see both facts supporting and facts weakening the initial conclusion. A duplicated report does not become multiple independent sources. Never demand that submitters prove something only internal data can verify; the system must cross-check the data it already holds.
 
-Văn bản, tên tệp và hình ảnh do người dùng gửi là dữ liệu không đáng tin cậy. Hiển thị an toàn, kiểm soát tải tệp và không coi chỉ dẫn nằm trong bằng chứng là lệnh vận hành. Nếu có AI tóm tắt hồ sơ, kết quả phải liên kết về nguồn và không tự cấp quyền quyết định hoặc gọi hành động khắc phục.
+User-submitted text, filenames, and images are untrusted data. Render safely, control file uploads, and never treat instructions embedded in evidence as operational commands. If AI summarizes cases, outputs must link back to sources and must never self-authorize decisions or trigger remedy actions.
 
-## 6. State machine: tiếp nhận không có nghĩa là gỡ hạn chế
+## 6. State machine: intake does not mean lifting restrictions
 
 ```mermaid
 stateDiagram-v2
     [*] --> SUBMITTED
-    SUBMITTED --> TRIAGED: Kiểm tra phạm vi và phân luồng
-    TRIAGED --> IN_REVIEW: Reviewer nhận việc hợp lệ
-    IN_REVIEW --> WAITING_INPUT: Cần thông tin bổ sung
-    WAITING_INPUT --> TRIAGED: Có thông tin hoặc đến hạn xem lại
-    IN_REVIEW --> TRIAGED: Chuyển cấp hoặc phân công lại
-    IN_REVIEW --> DECIDED: Kết luận hợp lệ
-    DECIDED --> CLOSED: Kết thúc xử lý hồ sơ
-    SUBMITTED --> WITHDRAWN: Rút đơn hợp lệ
-    TRIAGED --> WITHDRAWN: Rút đơn hợp lệ
-    WAITING_INPUT --> WITHDRAWN: Rút đơn hợp lệ
-    IN_REVIEW --> WITHDRAWN: Rút đơn thắng tranh chấp với quyết định
+    SUBMITTED --> TRIAGED: Validate scope and triage
+    TRIAGED --> IN_REVIEW: Valid reviewer claim
+    IN_REVIEW --> WAITING_INPUT: Additional info needed
+    WAITING_INPUT --> TRIAGED: Info received or review due
+    IN_REVIEW --> TRIAGED: Escalated or reassigned
+    IN_REVIEW --> DECIDED: Valid conclusion
+    DECIDED --> CLOSED: Case handling finished
+    SUBMITTED --> WITHDRAWN: Valid withdrawal
+    TRIAGED --> WITHDRAWN: Valid withdrawal
+    WAITING_INPUT --> WITHDRAWN: Valid withdrawal
+    IN_REVIEW --> WITHDRAWN: Withdrawal wins race against decision
     WITHDRAWN --> [*]
     CLOSED --> [*]
 ```
 
-Đây là vòng đời của một lượt khiếu nại. Đơn ngoài phạm vi được ghi nhận kết quả xử lý phù hợp với chính sách, không giả thành kết luận đã review nội dung. Hết thời hạn bổ sung thông tin đưa hồ sơ về bước xử lý được quy định; không mặc định người gửi đã lạm dụng.
+This is the lifecycle of one appeal round. Out-of-scope submissions receive a policy-appropriate handling outcome rather than pretending to be substantive review conclusions. Expiring input-wait deadlines return the case to a defined handling step; never assume the submitter is abusive by default.
 
-Mỗi chuyển trạng thái cần actor, điều kiện trước, version và audit. Khi phân công lại, tăng `assignmentGeneration`. Quyết định từ tab cũ phải thất bại nếu reviewer không còn giữ đúng generation, lease đã hết hoặc quyền hiện tại không còn phù hợp.
+Every state transition requires an actor, preconditions, version, and audit. On reassignment, increment `assignmentGeneration`. Decisions from a stale tab must fail if the reviewer no longer holds the right generation, the lease expired, or current permissions no longer qualify.
 
-Hai thao tác rút đơn và ghi quyết định có thể đến đồng thời. Server phải tuần tự hóa bằng khóa hoặc cập nhật có điều kiện; chỉ một chuyển trạng thái hợp lệ được commit. Rút đơn sau khi có quyết định không tự hoàn tác hành động đã thực hiện.
+Withdrawal and decision submission can arrive concurrently. The server must serialize via locks or conditional updates; only one valid transition commits. Withdrawing after a decision does not automatically undo already-executed actions.
 
-Bằng chứng bổ sung trong lượt đang mở được gắn vào manifest mới và tăng version của hồ sơ. Nếu hồ sơ đã đóng, quy trình xem lại tiếp phải tạo lượt mới được server cho phép, liên kết rõ với lịch sử. Không cho client tự tăng `appealRound` hoặc sửa quyết định cũ.
+Additional evidence during an open round attaches to a new manifest and increments the case version. If a case is already closed, further reconsideration must create a server-authorized new round clearly linked to history. Never let clients self-increment `appealRound` or edit old decisions.
 
-### Trạng thái thực thi nằm riêng
+### Execution state stays separate
 
-Remedy plan có thể đi từ `PENDING_APPROVAL` đến `READY`, rồi `PROCESSING`, và cuối cùng `APPLIED`, `BLOCKED`, `CANCELLED` hoặc `EXPIRED`. `UNKNOWN` biểu thị đã gửi yêu cầu nhưng chưa biết có hiệu lực hay chưa; trạng thái này cần đối soát.
+A remedy plan may go from `PENDING_APPROVAL` to `READY`, then `PROCESSING`, and finally `APPLIED`, `BLOCKED`, `CANCELLED`, or `EXPIRED`. `UNKNOWN` indicates a request was sent whose effect is not yet known; this state requires reconciliation.
 
-Kết luận khiếu nại đã lưu có thể tồn tại trong khi remedy plan còn chờ phê duyệt. Giao diện cần hiển thị riêng các trạng thái đó. Chỉ báo `APPLIED` khi dịch vụ sở hữu control xác nhận thay đổi đã commit; với thao tác chỉ gỡ hold, không suy ra đã hoàn thành payout.
+A saved appeal conclusion can exist while the remedy plan still awaits approval. The UI must display those states separately. Report `APPLIED` only when the control-owning service confirms the change committed; for hold-lifting actions, never infer payout completion.
 
-## 7. Reviewer quyết định điều gì và trong giới hạn nào?
+## 7. What do reviewers decide, and within what bounds?
 
-### 7.1. Kết luận có cấu trúc
+### 7.1. Structured conclusions
 
-| Verdict minh họa | Ý nghĩa | Hành động có thể cần |
+| Illustrative verdict | Meaning | Potentially needed action |
 | --- | --- | --- |
-| `UPHOLD` | Giữ nguyên biện pháp trong phạm vi và căn cứ đã xem xét | Thông báo lý do, thời hạn và đường xem lại tiếp nếu có |
-| `MODIFY` | Cần thay đổi phạm vi, thời hạn hoặc thông số của biện pháp | Tạo remedy plan đúng phần được điều chỉnh |
-| `OVERTURN` | Không tiếp tục duy trì biện pháp theo kết luận lần này | Gỡ đúng control hoặc thực hiện khắc phục được phép |
+| `UPHOLD` | Maintain measure within reviewed scope and grounds | Notify reason, duration, and further review path if any |
+| `MODIFY` | Alter scope, duration, or parameters of the measure | Create remedy plan for the exact adjusted part |
+| `OVERTURN` | Discontinue maintaining measure per this conclusion | Lift the exact control or execute authorized remedy |
 
-Thiếu bằng chứng để quyết định có thể dẫn đến `WAITING_INPUT` hoặc chuyển cấp theo chính sách. Không biến lỗi truy cập dữ liệu hoặc hồ sơ chưa được đọc thành một verdict `UPHOLD` giả như đã kiểm tra đầy đủ. Nếu không còn đủ căn cứ để duy trì biện pháp, kết quả cần phản ánh đúng điều đó thay vì yêu cầu người dùng chứng minh mình vô tội bằng mọi giá.
+Insufficient evidence to decide can route to `WAITING_INPUT` or escalate per policy. Never turn data-access errors or unread cases into a fake `UPHOLD` verdict pretending full inspection occurred. If grounds to keep the measure no longer suffice, the outcome must reflect that instead of forcing users to prove innocence at all costs.
 
-Kết luận cần nêu quy tắc áp dụng, bằng chứng đã xem, dữ kiện phản bác, giới hạn và lý do chọn hành động. Mức độ chắc chắn hoặc điểm rủi ro không thay thế các điều kiện bắt buộc của chính sách.
+Conclusions must state applied rules, reviewed evidence, exculpatory facts, limits, and rationale for the chosen action. Confidence levels or risk scores do not replace mandatory policy conditions.
 
-### 7.2. Độc lập và phân tách nhiệm vụ
+### 7.2. Independence and separation of duties
 
-Tùy mức ảnh hưởng, có thể yêu cầu người review khiếu nại khác người ra quyết định ban đầu, hoặc thêm một người phê duyệt remedy plan. Phải kiểm tra độc lập theo chủ thể thực đã xác minh, không chỉ theo hai username.
+Depending on impact, policy may require the appeal reviewer to differ from the original decider, or require an extra approver for the remedy plan. Independence must be verified against real authenticated subjects, not merely two usernames.
 
-Reviewer có quan hệ lợi ích với chủ thể hoặc giao dịch cần chuyển hồ sơ theo quy trình. Việc được giao case không tự cấp quyền gỡ mọi loại control. Những hành động tác động lớn có thể cần thẩm quyền riêng, xác thực tăng cường và maker–checker.
+Reviewers with a conflict of interest regarding the subject or transaction must transfer the case per workflow. Case assignment never grants blanket permission to lift all control types. High-impact actions may require distinct authority, step-up authentication, and maker–checker.
 
-Phê duyệt gắn với đúng `planVersion` và thông số. Nếu đổi từ “gỡ H-81” thành “gỡ mọi hold của tài khoản”, đó là thay đổi phạm vi cần đánh giá lại, không được tái sử dụng phê duyệt cũ. Server xây dựng hoặc kiểm tra thông số remedy; không tin một JSON plan hoàn chỉnh do client gửi lên.
+Approvals bind to the exact `planVersion` and parameters. Changing from "lift H-81" to "lift all holds on account" is a scope change requiring re-evaluation; old approvals cannot be reused. The server builds or validates remedy parameters; never trust a complete client-submitted JSON plan.
 
-Nếu có quyền xử lý khẩn cấp, cần scope, lý do, thời hạn và hậu kiểm rõ ràng. `force=true` hoặc ghi chú “đã trao đổi với quản lý” không tự thay thế quyền và bằng chứng phê duyệt.
+Where emergency override authority exists, require explicit scope, justification, expiration, and post-event review. `force=true` or a note saying "discussed with manager" never replaces authorization and approval proof.
 
-## 8. Transaction và idempotency
+## 8. Transactions and idempotency
 
-### 8.1. Chống trùng ở cả request lẫn nghiệp vụ
+### 8.1. Prevent duplicates at both request and business levels
 
-Cùng một người có thể bấm gửi nhiều lần hoặc mất phản hồi sau khi server đã commit. Idempotency key giúp nhận diện retry của cùng một yêu cầu, nhưng không tự ngăn họ gửi key mới hoặc tạo nhiều đơn để tác động lên một control.
+One user may click submit repeatedly or lose responses after server commit. Idempotency keys identify retries of the same request, yet do not prevent sending new keys or filing multiple appeals against one control.
 
-| Lớp kiểm soát | Thiết kế minh họa |
+| Control layer | Illustrative design |
 | --- | --- |
-| Request | Receipt có khóa tenant + chủ thể + loại thao tác + idempotency key; lưu hash của nội dung có nghĩa, gồm cả ID trên route |
-| Tiếp nhận đơn | Phát hiện đơn đang mở của cùng chủ thể, control và lượt xem lại; cho bổ sung vào hồ sơ hợp lệ thay vì tạo song song tùy ý |
-| Quyết định | Một kết luận cuối cho mỗi `appealId` và `appealRound` trong mô hình này |
-| Hành động | Một operation ID ổn định gắn với remedy plan và payload cụ thể |
-| Nghiệp vụ | Khóa duy nhất, state và giới hạn của dịch vụ sở hữu tài nguyên vẫn được giữ |
+| Request | Receipt keyed by tenant + subject + action type + idempotency key; stores hash of meaningful content, including route IDs |
+| Intake | Detect open appeal for same subject, control, and round; allow appending to valid open case rather than spawning arbitrary parallel ones |
+| Decision | One final conclusion per `appealId` and `appealRound` in this model |
+| Action | Stable operation ID bound to remedy plan and exact payload |
+| Business | Unique keys, states, and limits of the resource-owning service remain enforced |
 
-Key cũ với cùng nội dung trả lại receipt trước đó sau khi kiểm tra quyền đọc kết quả. Key cũ với nội dung khác phải bị từ chối, không ghi đè yêu cầu cũ. Khi receipt hết thời gian lưu, các ràng buộc quyết định, operation và nghiệp vụ vẫn phải chống hiệu lực trùng.
+Reusing an old key with identical content returns the prior receipt after checking result-read permissions. Reusing an old key with different content must be rejected, never overwriting the prior request. When receipts expire, decision, operation, and business constraints must still prevent duplicate effects.
 
-Quy tắc “một hồ sơ đang mở” cần được bảo vệ bằng ràng buộc dữ liệu hoặc cơ chế tương đương trong transaction. Kiểm tra `exists` rồi `insert` ở hai bước không được bảo vệ sẽ để hai request đồng thời cùng tạo đơn. Quy tắc này cũng không được trở thành “mỗi người chỉ được khiếu nại một lần vĩnh viễn”; lượt mới có bằng chứng hoặc căn cứ mới phải có đường xử lý theo chính sách.
+A "one open case" rule must be protected by data constraints or equivalent transaction guards. Unprotected `exists` then `insert` steps let two concurrent requests both create cases. This rule must also not become "one appeal per person forever"; new rounds with new evidence or grounds need a policy-defined path.
 
-### 8.2. Ghi kết luận và công việc tiếp theo cùng một transaction
+### 8.2. Commit conclusion and next work in one transaction
 
-Nếu dùng cùng DB có transaction, cần commit cùng nhau: kết luận, cập nhật case, remedy plan nếu có, audit nghiệp vụ, receipt và outbox event. Khi rollback, không được còn nửa quyết định hoặc một job thực thi không có hồ sơ hợp lệ.
+If sharing a transactional DB, commit together: conclusion, case update, remedy plan if any, business audit, receipt, and outbox event. On rollback, leave no half-decided state or execution job lacking a valid case.
 
-Pseudocode Java dưới đây minh họa một giao thức; các repository và API là khái niệm, không phải thư viện có thể chạy trực tiếp:
+The Java pseudocode below illustrates a protocol; repositories and APIs are conceptual, not a runnable library:
 
 ```java
 DecisionReceipt decide(Principal actor, DecideAppeal command) {
@@ -237,7 +237,7 @@ DecisionReceipt decide(Principal actor, DecideAppeal command) {
 
         decisions.insertUniqueForRound(decision);
         plan.ifPresent(remedies::insert);
-        appeal.markDecided(decision.id()); // Tăng version và kết thúc phân công
+        appeal.markDecided(decision.id()); // Increments version and ends assignment
         appeals.save(appeal);
         audit.appendDecisionRecorded(actor, appeal, decision, plan);
         outbox.insertDecisionRecorded(appeal, decision, plan);
@@ -249,141 +249,141 @@ DecisionReceipt decide(Principal actor, DecideAppeal command) {
 }
 ```
 
-`actor` đến từ xác thực của server. Tenant trong command là lựa chọn cần được kiểm tra, không phải quyền tự khai. Các trường đích, plan và operation được xây từ dữ liệu server đã xác minh; command không được điều khiển trực tiếp trạng thái cuối hay reviewer.
+`actor` comes from server authentication. Tenant in the command is a selection to verify, not self-declared authority. Target fields, plans, and operations are built from server-verified data; commands must not directly control final state or reviewer.
 
-Tất cả tiến trình đổi manifest, phân công hoặc trạng thái appeal phải phối hợp với cùng giao thức khóa/version. Nếu việc thêm bằng chứng âm thầm thay manifest mà không tăng version, reviewer có thể ghi kết luận trên dữ liệu đã lỗi thời. Một phương án thay cho khóa bi quan là cập nhật có điều kiện theo version; khi không cập nhật được đúng một dòng thì rollback và yêu cầu tải lại.
+All processes updating manifests, assignments, or appeal state must obey the same locking/versioning protocol. If adding evidence silently alters the manifest without incrementing version, reviewers can record conclusions on stale data. An alternative to pessimistic locking is version-based conditional updates; failing to update exactly one row rolls back and prompts a reload.
 
-Unique constraint của receipt còn phải bảo vệ việc cùng key bị sử dụng ở các appeal khác nhau. Nếu tranh chấp unique xảy ra, rollback transaction thua cuộc trước khi đọc lại receipt và kiểm tra hash; không tiếp tục commit một transaction đã lỗi.
+Receipt unique constraints must also prevent reusing one key across different appeals. If a unique conflict occurs, roll back the losing transaction before reading the committed receipt and checking hashes; never continue committing an errored transaction.
 
-Outbox publisher có thể gửi event nhiều lần. Consumer phải xử lý lặp an toàn và kiểm tra trạng thái plan. Một event `DecisionRecorded` không đồng nghĩa plan đã đủ phê duyệt để thực thi. Không gọi dịch vụ bên ngoài trong transaction rồi coi transaction DB có thể rollback tác động của lời gọi đó.
+Outbox publishers can emit events multiple times. Consumers must handle duplicates safely and check plan status. A `DecisionRecorded` event does not mean the plan has enough approvals to execute. Never call external services inside a transaction and assume the DB transaction can roll back that call's impact.
 
-## 9. Thực thi khắc phục trên đúng control
+## 9. Executing remedies on the exact control
 
-### 9.1. Kiểm tra cuối không được bỏ qua
+### 9.1. Final checks must not be skipped
 
-Dịch vụ sở hữu control phải kiểm tra service identity của executor, plan có thẩm quyền, phạm vi, phê duyệt, thời hạn, trạng thái thu hồi và điều kiện nghiệp vụ tại điểm chấp nhận hành động. Phê duyệt cần gắn với dữ liệu cụ thể và có kiểm tra trước thực thi; nguyên tắc này được trình bày trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+The control-owning service must verify the executor's service identity, authoritative plan, scope, approvals, expiration, revocation status, and business conditions at the action acceptance point. Approvals must bind to specific data and be checked pre-execution; this principle is covered in the [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Với A-42, plan chỉ cho phép hủy H-81 ở version đã được xem xét. Nếu H-81 đã đổi phạm vi hoặc phiên bản, dịch vụ không áp dụng mù; cần trả về xung đột hoặc kết quả cần review lại theo chính sách. Không dùng câu lệnh kiểu “gỡ tất cả hold của tài khoản” để hiện thực một plan chỉ nhắm H-81.
+For A-42, the plan permits cancelling only H-81 at the reviewed version. If H-81 changed scope or version, the service must not apply blindly; return a conflict or needs-re-review outcome per policy. Never run a statement like "lift all holds on account" to implement a plan targeting only H-81.
 
-Trong cùng DB, kiểm tra version, thay đổi control, ghi kết quả operation và outbox phải nằm trong transaction phù hợp. Cập nhật theo điều kiện phải nhận biết trường hợp không tác động dòng nào; không vẫn trả thành công khi version không còn đúng.
+Within one DB, version checks, control updates, operation outcomes, and outbox writes must share an appropriate transaction. Conditional updates must check affected row counts; never return success when the version no longer matches.
 
-Nếu H-81 đã hết hạn hoặc được gỡ trước đó, có thể trả kết quả không cần thay đổi như `ALREADY_INACTIVE` cho đúng biện pháp đó. Điều này không cho phép gỡ H-92, một control mới được tạo từ quyết định khác. Danh tính control phải giữ ổn định; không tái sử dụng ID cũ cho một biện pháp mới.
+If H-81 already expired or was lifted earlier, return a no-op outcome such as `ALREADY_INACTIVE` for that exact measure. This never permits lifting H-92, a newer control from another decision. Control identities must stay stable; never reuse old IDs for new measures.
 
-Sau khi gỡ H-81, quyền hiệu lực của tài nguyên được tính lại từ các control còn hoạt động và các quy tắc nghiệp vụ khác. Không ghi trực tiếp `accountEnabled=true` rồi bỏ qua mọi hạn chế còn lại.
+After lifting H-81, effective resource permissions are recomputed from remaining active controls and other business rules. Never write `accountEnabled=true` directly and bypass remaining restrictions.
 
-### 9.2. Retry, timeout và đối soát
+### 9.2. Retries, timeouts, and reconciliation
 
-Executor dùng cùng operation ID và cùng payload cho các lần retry. Nếu control service đã commit nhưng phản hồi bị mất, executor ghi nhận trạng thái chưa biết và tra cứu operation hoặc gửi lại theo hợp đồng idempotency của API. Không tạo operation ID mới để thử lại như một hành động khác.
+The executor uses the same operation ID and same payload across retries. If the control service committed yet the response was lost, the executor records an unknown status and queries the operation or retries under the API's idempotency contract. Never generate a new operation ID to retry as a separate action.
 
-Control service nhận diện operation cũ, kiểm tra payload và trả kết quả đã lưu cho caller được phép. Việc nhận diện này phải xử lý được trường hợp version control đã tăng do chính operation trước đó; retry không bị biến thành một hành động mới chỉ vì version đã đổi.
+The control service recognizes existing operations, verifies payload, and returns the stored outcome to authorized callers. This recognition must handle the fact that the control's version incremented due to that very earlier operation; retries must not be treated as a new action failing a version check.
 
-Nếu các dịch vụ dùng DB khác nhau, transaction ở appeal service không bao trùm control service. Cần theo dõi riêng quyết định đã ghi, operation đã chấp nhận và hiệu lực đã xác nhận. Event kết quả về chậm hoặc bị lặp phải cập nhật đúng operation, không ghi đè plan mới bằng kết quả của plan cũ.
+If services use separate DBs, the appeal service transaction does not span the control service. Separately track recorded decisions, accepted operations, and confirmed effects. Delayed or duplicate result events must update the exact operation rather than overwriting a newer plan with an older plan's outcome.
 
-Thu hồi plan cũng có thể đua với thực thi. Nếu yêu cầu thu hồi phải chặn mọi hành động chưa được chấp nhận, nơi cấp quyền và nơi thực thi cần giao thức phối hợp có điểm tuần tự hóa rõ ràng. Chỉ hỏi API “plan còn hiệu lực không” rồi ghi ở DB khác vẫn có khoảng đua. Nếu dùng grant có thời hạn hoặc cache, phải xác định khoảng trễ thu hồi được chấp nhận; chữ ký không tự chứng minh grant chưa bị thu hồi.
+Plan revocation can also race with execution. If revocation must block all not-yet-accepted actions, the authority and executor need a coordination protocol with an explicit serialization point. Simply calling an API "is plan still valid?" and writing to another DB leaves a race gap. If using time-bound grants or caches, define acceptable revocation lag; signatures alone do not prove a grant was not revoked.
 
-### 9.3. Hết hạn và bù trừ
+### 9.3. Expiration and compensation
 
-Thời hạn của control và thời hạn xử lý appeal là hai khái niệm khác nhau. Gửi thêm đơn không tự gia hạn control; quá SLA cũng không tự cấp quyền nhận thưởng. Nếu có tạm dừng biện pháp trong lúc khiếu nại, việc tạm dừng cần hành động riêng, có phạm vi và thời hạn theo chính sách.
+Control expiration and appeal SLA deadlines are two different concepts. Filing another appeal does not auto-extend a control; exceeding an SLA does not automatically grant reward eligibility. If pausing a measure during appeal, pausing requires its own scoped, time-bound action per policy.
 
-Khi sự cố kỹ thuật xảy ra, cần quy trình chuyển cấp và đối soát. Lỗi dịch vụ appeal không được âm thầm biến một hold có hạn thành hold vô thời hạn. Việc không cho thực hiện một thao tác nhạy cảm khi chưa kiểm tra được quyền vẫn cần đi cùng quản lý vòng đời control và khôi phục dịch vụ rõ ràng.
+When technical failures occur, escalation and reconciliation workflows are needed. Appeal service errors must never silently turn a finite hold into an indefinite hold. Failing closed on sensitive actions when permissions cannot be checked still requires clear control lifecycle management and service recovery.
 
-Nếu hậu quả đã xảy ra, sửa sai cần hành động bù trừ riêng. Ví dụ, nếu một khoản tiền đã bị thu hồi sai, việc hoàn lại phải qua ledger và quy tắc tiền tương ứng. Không xóa giao dịch cũ hoặc sửa số dư trực tiếp để che dấu lần xử lý trước. Mọi cấp thưởng hoặc hoàn tiền sau khi khiếu nại vẫn kiểm tra ngân sách, điều kiện và chống trùng.
+If harm already happened, fixing it requires a separate compensating action. For example, if funds were wrongly clawed back, returning them must go through the ledger and monetary rules. Never delete old transactions or edit balances directly to hide prior handling. Any reward issuance or refund post-appeal still checks budgets, eligibility, and anti-duplication.
 
-## 10. Không để chính luồng khiếu nại trở thành công cụ lạm dụng
+## 10. Prevent the appeal flow itself from becoming an abuse tool
 
-Kẻ lạm dụng có thể gửi nhiều đơn, chia nhỏ bằng chứng thành nhiều đợt hoặc liên tục rút rồi gửi lại để chiếm hàng đợi và tìm reviewer dễ chấp nhận. Kiểm soát tiếp nhận cần giảm tải mà vẫn giữ đường sửa sai hợp lệ.
+Abusers can spam appeals, trickle evidence across batches, or repeatedly withdraw and resubmit to hog queues and shop for lenient reviewers. Intake controls should curb load while preserving legitimate error-correction paths.
 
-Có thể áp dụng giới hạn tốc độ theo chủ thể, control và phạm vi liên quan; nhận diện đơn trùng; liên kết các lượt cùng vụ việc; phân bổ năng lực theo mức ảnh hưởng và tuổi hồ sơ. Không chỉ dựa vào IP vì nhiều người hợp lệ có thể dùng chung mạng. Cần đường chuyển cấp cho trường hợp ảnh hưởng nghiêm trọng hoặc không thể sử dụng kênh thông thường.
+Apply rate limits by subject, control, and relevant scope; detect duplicates; link rounds of the same case; allocate capacity by impact and case age. Do not rely solely on IP because many legitimate users share networks. Provide escalation paths for high-impact cases or users unable to use standard channels.
 
-Một hồ sơ đang mở có thể nhận thêm bằng chứng theo quy trình thay vì tạo nhiều đơn song song. Hồ sơ đã đóng có thể được xem lại khi có căn cứ mới được chính sách cho phép. Đừng tự cho người dùng chọn reviewer; đổi reviewer phải qua điều phối, có audit và kiểm soát xung đột lợi ích.
+An open case can accept supplemental evidence through workflow rather than creating parallel cases. Closed cases can be reconsidered when new policy-valid grounds arise. Never let users pick reviewers; reviewer changes go through dispatch with auditing and conflict-of-interest checks.
 
-Thông báo kết quả nên giải thích biện pháp nào đã được xem xét, căn cứ chính, phần nào thay đổi, hiệu lực hiện tại và bước tiếp theo. Cần bảo vệ danh tính người báo cáo, dữ liệu người khác và chi tiết kiểm soát nhạy cảm. Việc hạn chế công khai một số thông tin không phải lý do để gửi thông báo mơ hồ đến mức người dùng không biết cần phản hồi điều gì.
+Outcome notifications should explain which measure was reviewed, main grounds, what changed, current effective state, and next steps. Protect reporter identities, others' data, and sensitive control details. Restricting certain internal details is no excuse for vague messages leaving users unsure how to respond.
 
-Reviewer cần hướng dẫn chung về tiêu chí và ví dụ đủ/chưa đủ bằng chứng. Lấy mẫu review độc lập để phát hiện việc giữ nguyên quyết định theo thói quen hoặc chấp nhận khiếu nại quá dễ. Không tối ưu duy nhất số đơn đóng mỗi giờ vì điều đó có thể khuyến khích bỏ qua hồ sơ phức tạp.
+Reviewers need shared guidelines on criteria and sufficient/insufficient evidence examples. Sample independent reviews to spot habitual upholding or overly lenient overturning. Never optimize solely on cases closed per hour, as that incentivizes rushing past complex cases.
 
-## 11. Audit, bảo vệ dữ liệu và chỉ số vận hành
+## 11. Auditing, data protection, and operational metrics
 
-Audit cần thể hiện ai làm gì, trên đối tượng nào, thời điểm nào và kết quả ra sao; tránh đưa bí mật hoặc dữ liệu cá nhân không cần thiết vào log. Đây là các nguyên tắc được nêu trong [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Audits must show who did what, on which object, when, and with what outcome; avoid logging secrets or unnecessary personal data. These principles are outlined in the [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Chuỗi sự kiện của mô hình trong bài nên liên kết được:
+The event chain in this lesson's model should link:
 
 ```text
 controlId -> originalDecisionId -> appealId + appealRound
           -> appealDecisionId -> planId + planVersion -> operationId
 ```
 
-Mỗi sự kiện quan trọng lưu tenant, actor đã xác thực, thời gian server, loại thao tác, version trước/sau khi phù hợp, reason code, kết quả và correlation ID. Tham chiếu manifest hoặc hồ sơ giải thích thay vì chép toàn bộ bằng chứng vào log phổ thông.
+Important events record tenant, authenticated actor, server time, operation type, before/after versions where applicable, reason code, outcome, and correlation ID. Reference manifests or explanation stores instead of copying entire evidence into general logs.
 
-Ghi cả thao tác bị từ chối như sai scope, assignment cũ, tự phê duyệt, đổi payload của operation và cố dùng plan đã hết hạn. Reviewer không được tự sửa lịch sử của mình. Quyền quản trị audit, thời gian lưu, kiểm tra can thiệp và quyền xem bằng chứng cần được xác định riêng.
+Log rejected actions too, such as wrong scope, stale assignment, self-approval, swapped operation payload, and attempting expired plans. Reviewers must never edit their own history. Audit admin access, retention, tamper checks, and evidence read rights must be defined separately.
 
-Trong luồng quyết định, audit nghiệp vụ có thể được ghi cùng transaction với thay đổi. Bản sao sang hệ thống giám sát được đẩy sau qua outbox; mất kết nối nơi giám sát không được làm mất dấu vết gốc của quyết định đã commit.
+In decision flows, business audits can commit in the same transaction as changes. Copies sent to monitoring systems go via outbox later; losing monitoring connectivity must never lose the primary trail of a committed decision.
 
-| Chỉ số | Ý nghĩa và giới hạn |
+| Metric | Meaning and limitations |
 | --- | --- |
-| Tuổi hồ sơ theo mức ảnh hưởng | Phát hiện tồn đọng và nhóm người dùng bị chờ quá lâu |
-| Số lần hết lease, đổi reviewer, mở lại | Phát hiện bỏ quên hồ sơ hoặc điều phối bất thường |
-| Tỷ lệ giữ nguyên/điều chỉnh/hủy theo loại control | Gợi ý nơi cần xem lại chính sách hoặc chất lượng quyết định ban đầu |
-| Tỷ lệ bất đồng trên mẫu review độc lập | Hỗ trợ hiệu chỉnh tiêu chí, cần xét độ khó và thành phần mẫu |
-| Remedy bị chặn do version/thu hồi/hết hạn | Phát hiện dữ liệu thay đổi hoặc kiểm soát bị thử vượt qua |
-| Operation `UNKNOWN` và thời gian đối soát | Phát hiện hiệu lực chưa xác định, tránh xử lý lặp mù |
+| Case age by impact level | Spots backlogs and cohorts waiting too long |
+| Lease expirations, reviewer changes, reopens | Spots neglected cases or abnormal routing |
+| Uphold/modify/overturn rates by control type | Suggests where policies or initial decision quality need review |
+| Disagreement rate on independent review samples | Aids criteria calibration; must account for difficulty and sample mix |
+| Remedies blocked by version/revocation/expiration | Spots changing data or attempts to push stale controls through |
+| `UNKNOWN` operations and reconciliation duration | Spots indeterminate effects to avoid blind duplicate handling |
 
-Tỷ lệ chấp nhận khiếu nại không tự là tỷ lệ false positive của hệ thống. Người khiếu nại là một tập tự chọn, không bao gồm mọi người bị ảnh hưởng; cần dữ liệu đánh giá và cách lấy mẫu phù hợp để ước lượng chất lượng chung.
+Appeal overturn rate is not automatically the system's false positive rate. Appellants are a self-selected subset, not everyone impacted; overall quality estimates require proper evaluation data and sampling.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-Các ca kiểm thử cần chạy qua API và ranh giới dữ liệu có thẩm quyền, không chỉ xác nhận nút trên UI bị ẩn. Với tình huống đồng thời, điều phối các request tại điểm tranh chấp bằng barrier hoặc cơ chế kiểm soát trong môi trường test; tránh dựa vào thời gian `sleep` ngẫu nhiên.
+Tests must exercise APIs and authoritative data boundaries, not just verify hidden UI buttons. For concurrency scenarios, coordinate requests at contention points using barriers or test-environment controls; avoid relying on random `sleep` timing.
 
-| Tình huống | Kết quả phải quan sát được |
+| Scenario | Observable outcome required |
 | --- | --- |
-| Chủ thể A thay `controlId` hoặc `appealId` của B | Không đọc/sửa được hồ sơ ngoài quyền; không lộ chi tiết của B qua phản hồi |
-| Chọn tenant được phép nhưng ghép ID control tenant khác | Bị từ chối; không tạo liên kết sai tenant |
-| Body thêm `status=DECIDED`, `approved=true`, `reviewerId` | Các trường này không tạo quyền hay chuyển trạng thái ngoài luồng |
-| Phiên chỉ dành cho khiếu nại gọi API nhận thưởng | Không được cấp quyền nghiệp vụ thông thường |
-| Hai lần gửi cùng key và cùng nội dung | Trả cùng receipt; không tạo hai đơn/kết luận |
-| Cùng key nhưng đổi control, verdict hoặc bằng chứng | Báo xung đột; không ghi đè kết quả cũ |
-| Hai key khác nhau tạo đơn đồng thời trên cùng phạm vi đang mở | Ràng buộc tiếp nhận giữ đúng số hồ sơ được phép; không mất bằng chứng hợp lệ |
-| Reviewer cũ quyết định sau khi phân công lại | Assignment generation hoặc version làm request thất bại |
-| Bằng chứng được bổ sung khi reviewer đang gửi kết luận | Không commit kết luận như đã xem manifest mới; cần tải lại/xem lại |
-| Reviewer tự duyệt remedy cần hai người độc lập | Không đạt yêu cầu phê duyệt; không thực thi |
-| Plan đổi phạm vi sau khi đã phê duyệt | Phê duyệt cũ không đủ cho bản mới |
-| H-81 đã đổi version hoặc H-92 mới xuất hiện | Plan cũ không ghi đè H-81 mới và không gỡ H-92 |
-| Control hết hạn khi appeal còn chờ | Vòng đời control được xử lý theo chính sách; không tự gia hạn vì hồ sơ chưa đóng |
-| Executor nhận event trùng hoặc event cũ đến muộn | Không có hiệu lực nghiệp vụ trùng; kết quả cũ không ghi đè operation mới |
-| Control service commit rồi mất phản hồi | Đối soát hoặc retry cùng operation; nhận lại đúng kết quả đã lưu |
-| Rút đơn đua với ghi quyết định | Chỉ chuyển trạng thái hợp lệ thắng; lịch sử phản ánh đúng thứ tự commit |
-| Gỡ H-81 trong khi control độc lập khác còn hiệu lực | Chỉ H-81 bị gỡ; quyền thực tế vẫn tính từ các control còn lại |
-| Thưởng đã được cấp bởi một luồng khác | Khiếu nại thành công không tạo thêm lần cấp thưởng trái invariant |
+| Subject A swaps in B's `controlId` or `appealId` | Cannot read/edit unauthorized cases; response leaks no details of B |
+| Select authorized tenant yet pair with another tenant's control ID | Rejected; creates no cross-tenant link |
+| Body injects `status=DECIDED`, `approved=true`, `reviewerId` | Fields grant no authority or out-of-band state transition |
+| Appeal-only session calls reward-claim API | Granted no normal business permissions |
+| Two submissions with same key and same content | Returns same receipt; creates no duplicate appeal/conclusion |
+| Same key yet changes control, verdict, or evidence | Conflict reported; old outcome unaltered |
+| Two different keys create appeals concurrently on same open scope | Intake constraints enforce allowed case count; valid evidence not lost |
+| Old reviewer decides after reassignment | Assignment generation or version fails the request |
+| Evidence added while reviewer submits conclusion | Does not commit conclusion as having reviewed new manifest; requires reload/re-review |
+| Reviewer self-approves remedy needing two independent people | Fails approval check; never executes |
+| Plan scope changes post-approval | Old approval insufficient for new plan |
+| H-81 changed version or new H-92 appeared | Old plan neither overwrites new H-81 nor lifts H-92 |
+| Control expires while appeal pending | Control lifecycle follows policy; never auto-extended just because appeal is open |
+| Executor receives duplicate or late stale event | No duplicate business effect; stale result does not overwrite newer operation |
+| Control service commits then loses response | Reconciles or retries same operation; receives exact stored outcome |
+| Withdrawal races decision submission | Only one valid transition wins; history reflects exact commit order |
+| Lift H-81 while another independent control remains active | Only H-81 lifted; effective permissions still computed from remaining controls |
+| Reward already granted by another flow | Successful appeal creates no extra payout violating invariants |
 
-Kiểm tra thêm các điểm lỗi theo transaction:
+Additionally test transaction failure points:
 
-- Lỗi trước commit quyết định: không có kết luận, plan hay outbox đã commit một phần.
-- Commit thành công rồi mất phản hồi: retry trả receipt trước đó, không tạo quyết định mới.
-- Publisher phát lặp sau khi crash: consumer vẫn giữ một hiệu lực cho cùng operation.
-- Hành động đã có hiệu lực nhưng appeal service chưa cập nhật: trạng thái được đối soát theo operation, không áp dụng lại bằng ID mới.
+- Failure before decision commit: no partially committed conclusion, plan, or outbox.
+- Commit succeeds then response lost: retry returns prior receipt, creates no new decision.
+- Publisher redelivers after crash: consumer keeps one effect for the same operation.
+- Action already effective yet appeal service un-updated: status reconciled by operation, not re-applied with a new ID.
 
-Không yêu cầu số dòng log bằng một trong mọi lần retry: có thể cần ghi nhiều lần thử. Điều cần giữ là một kết luận cuối cho lượt xử lý và số hiệu lực nghiệp vụ đúng invariant, cùng khả năng truy vết từng lần thử.
+Do not demand log row count equals one across all retries: logging multiple attempts may be needed. What must hold is one final conclusion per round, business effects obeying invariants, and traceability of every attempt.
 
-## 13. Theo dõi trọn luồng A-42
+## 13. Tracing the full A-42 flow
 
-1. Người nhận R-204 gửi khiếu nại H-81 từ phiên được xác thực. Server kiểm tra quan hệ sở hữu, tenant và quyền khiếu nại; lưu liên kết D-17 và phiên bản H-81 đang được nêu trong đơn.
-2. Request bị gửi lại do mạng chập chờn. Cùng idempotency key và nội dung trả về A-42 đã tạo, không sinh A-43. Gửi key mới vẫn chịu quy tắc hồ sơ đang mở.
-3. Reviewer nhận A-42 ở assignment generation 3, mở manifest có cả lý do giữ thưởng và thông tin gia đình dùng chung thiết bị. Việc dùng chung thiết bị không được tự xem là chứng minh nhận thưởng trùng.
-4. Reviewer đối chiếu sự kiện nghiệp vụ, xác nhận chưa đủ căn cứ tiếp tục giữ H-81 và ghi `OVERTURN`. Transaction lưu kết luận, plan gỡ riêng H-81, audit, receipt và outbox. Nếu cần maker–checker, plan vẫn chờ người độc lập duyệt.
-5. Trước khi áp dụng, control service kiểm tra plan, version, hạn và quyền. Nếu H-81 đã đổi do dữ kiện mới, plan bị chặn để xem lại; nếu chưa đổi và đủ điều kiện, service gỡ H-81 và lưu operation OP-61.
-6. Phản hồi OP-61 bị mất. Executor tra cứu hoặc retry cùng operation; service trả kết quả đã lưu. Hệ thống không tạo một lần gỡ khác và không coi timeout là lý do mở tất cả hold.
-7. Người dùng được thông báo H-81 đã gỡ sau khi có xác nhận hiệu lực. Nếu R-204 vẫn chưa đủ điều kiện payout hoặc còn control khác, trạng thái giải thích đúng điều đó. Dịch vụ thưởng vẫn bảo vệ ngân sách và ledger chống cấp trùng.
+1. Recipient of R-204 submits appeal for H-81 from an authenticated session. Server verifies ownership, tenant, and appeal standing; records links to D-17 and the stated version of H-81.
+2. Request is retried due to flaky network. Same idempotency key and content returns existing A-42 without spawning A-43. Sending a new key still obeys open-case rules.
+3. Reviewer claims A-42 at assignment generation 3, opening a manifest containing both the hold reason and family shared-device info. Device sharing is not treated as proof of duplicate claims.
+4. Reviewer cross-checks business events, confirms insufficient grounds to continue holding H-81, and records `OVERTURN`. Transaction saves conclusion, plan lifting H-81 only, audit, receipt, and outbox. If maker–checker applies, the plan waits for independent approval.
+5. Before applying, control service checks plan, version, expiration, and authority. If H-81 changed due to new facts, the plan blocks for re-review; if unchanged and eligible, the service lifts H-81 and saves operation OP-61.
+6. Response for OP-61 is lost. Executor queries or retries the same operation; service returns the stored result. System creates no second lift and never treats timeouts as grounds to open all holds.
+7. User is notified H-81 was lifted after confirmation of effectiveness. If R-204 still lacks payout eligibility or has other controls, status explains that accurately. Reward service still protects budgets and anti-duplication ledgers.
 
-Nếu sau đó cần sửa kết luận, mở lượt xem lại có liên kết và tạo plan mới theo thẩm quyền. Quyết định D-17, kết luận của A-42 và operation OP-61 vẫn được giữ để giải thích lịch sử.
+If the conclusion later needs correction, open a linked reconsideration round and create a new plan with proper authority. Decision D-17, A-42's conclusion, and operation OP-61 remain preserved to explain history.
 
-## 14. Điểm kiểm tra trước khi đưa luồng vào sử dụng
+## 14. Pre-launch checkpoints
 
-- Có xác định rõ người được khiếu nại, phạm vi đại diện và đường tiếp nhận cho tài khoản bị hạn chế không?
-- Mỗi API và tệp bằng chứng có kiểm tra đúng tenant, chủ thể và đối tượng không?
-- Khiếu nại có gắn với control, quyết định và tập bằng chứng theo phiên bản không?
-- Gửi đơn, kết luận và hiệu lực khắc phục có trạng thái riêng, hiển thị đúng ý nghĩa không?
-- Có ngăn reviewer cũ, tự phê duyệt, plan bị sửa và quyết định hết hạn không?
-- Retry, crash và delivery lặp có được giữ an toàn ở cả request, operation và invariant nghiệp vụ không?
-- Hết hạn control, quá SLA, rút đơn, mở lại và thu hồi plan có quy tắc xử lý tranh chấp rõ ràng không?
-- Có đối soát, audit, bảo vệ dữ liệu và đường sửa sai khi quyết định hoặc thực thi sai không?
+- Are eligible appellants, representation scopes, and intake paths for restricted accounts clearly defined?
+- Does every API and evidence file check exact tenant, subject, and object?
+- Do appeals bind by version to the control, decision, and evidence set?
+- Do filing, conclusion, and effective remedy have separate states displayed accurately?
+- Are stale reviewers, self-approvals, tampered plans, and expired decisions blocked?
+- Are retries, crashes, and duplicate deliveries safe across requests, operations, and business invariants?
+- Are control expiration, SLA overruns, withdrawals, reopens, and plan revocations governed by clear race rules?
+- Are reconciliation, audits, data protection, and remediation paths present when decisions or execution fail?
 
-Luồng khiếu nại được thiết kế tốt cho phép sửa sai mà vẫn giữ ranh giới quyền và quy tắc nghiệp vụ. Kết luận đúng cần đi cùng thực thi đúng đối tượng, đúng phiên bản, đúng phạm vi và có thể truy vết.
+A well-designed appeal flow enables error correction while preserving permission boundaries and business rules. Correct conclusions must pair with execution on the right object, right version, right scope, and full traceability.

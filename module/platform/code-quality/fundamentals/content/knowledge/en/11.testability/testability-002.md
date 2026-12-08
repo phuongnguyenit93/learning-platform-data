@@ -1,53 +1,53 @@
-# Tách logic miền bài toán khỏi I/O và cơ chế triển khai
+# Separating Domain Logic from I/O and Implementation Mechanisms
 
-Một phép tính nghiệp vụ có thể đúng nhưng rất khó kiểm thử nếu mỗi lần gọi đều phải đọc tệp, mở kết nối cơ sở dữ liệu, gửi HTTP hoặc khởi động cả framework. Khi kết quả kiểm thử phụ thuộc vào mạng, đồng hồ hệ thống, dữ liệu có sẵn và cấu hình môi trường, nhóm dễ nhầm **lỗi quy tắc nghiệp vụ** với **lỗi tích hợp**.
+A business calculation can be completely correct yet very difficult to test if every invocation must read files, open database connections, send HTTP requests, or boot an entire framework. When test outcomes depend on the network, system clock, existing data, and environment configuration, teams easily confuse **business rule bugs** with **integration errors**.
 
-Bài học thuộc chương **Khả năng kiểm thử** của **CODE_QUALITY_FUNDAMENTALS**. Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Trọng tâm ở đây là xác định ranh giới giữa **logic miền bài toán**, **I/O** và **cơ chế triển khai**, sau đó tổ chức chúng để kiểm thử đúng hành vi ở đúng cấp độ.
+This lesson belongs to the **Testability** chapter of **CODE_QUALITY_FUNDAMENTALS**. The module's goal is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. The focus here is identifying the boundaries between **domain logic**, **I/O**, and **implementation mechanisms**, then organizing them to test the right behavior at the right level.
 
-## 1. Ba loại trách nhiệm thường bị trộn lẫn
+## 1. Three Types of Responsibilities Commonly Mixed Together
 
-Giả sử hệ thống cần tính giá đơn hàng và xuất báo cáo. Trong một phương thức duy nhất, lập trình viên có thể:
+Suppose a system needs to price an order and export a report. Inside a single method, a developer might:
 
-1. Đọc các dòng hàng từ tệp hoặc cơ sở dữ liệu.
-2. Kiểm tra dữ liệu đầu vào và áp dụng quy tắc giảm giá.
-3. Tính phí vận chuyển và tổng tiền.
-4. Tạo văn bản báo cáo, ghi tệp hoặc gửi qua HTTP.
-5. Xử lý lỗi kết nối, đường dẫn, định dạng hoặc quyền truy cập.
+1. Read line items from a file or database.
+2. Validate inputs and apply discount rules.
+3. Calculate shipping fees and total amount.
+4. Format report text, write a file, or send over HTTP.
+5. Handle connection, path, formatting, or permission errors.
 
-Các thao tác trên có liên quan trong một **use case** nhưng có lý do thay đổi khác nhau.
+These operations relate to the same **use case**, yet have different reasons to change.
 
-| Loại trách nhiệm | Câu hỏi chính | Ví dụ | Bằng chứng kiểm thử phù hợp |
+| Responsibility Type | Key Question | Examples | Appropriate Test Evidence |
 | --- | --- | --- | --- |
-| **Logic miền bài toán (domain logic)** | Với dữ liệu hợp lệ, quy tắc nghiệp vụ cho kết quả gì? | Ngưỡng miễn phí vận chuyển, điều kiện giảm giá, bất biến số tiền | Unit test với dữ liệu thường, biên, sai và tổ hợp quan trọng |
-| **I/O (input/output)** | Dữ liệu vào/ra hệ thống qua đâu và có đúng hợp đồng không? | Đọc tệp, gọi API, truy vấn DB, gửi sự kiện | Test tích hợp, hợp đồng, lỗi kết nối/định dạng |
-| **Cơ chế triển khai (implementation mechanism)** | Hệ thống thực thi và kết nối các phần ra sao? | Framework web, ORM, DI container, scheduler, serializer | Kiểm tra cấu hình, wiring, integration và end-to-end theo rủi ro |
-| **Điều phối ứng dụng (application orchestration)** | Luồng nào gọi các trách nhiệm trên và xử lý kết quả/thất bại? | Đọc giỏ hàng → tính giá → lưu báo cáo | Unit test dùng fake tại ranh giới và integration test cho luồng thực |
+| **Domain logic** | Given valid data, what result does the business rule produce? | Free-shipping threshold, discount conditions, amount invariants | Unit tests with normal, boundary, invalid, and key combinations |
+| **I/O (input/output)** | Where does data enter/leave the system and does it follow the contract? | Reading files, calling APIs, querying DBs, publishing events | Integration, contract, connection/format error tests |
+| **Implementation mechanism** | How does the system execute and wire parts together? | Web frameworks, ORMs, DI containers, schedulers, serializers | Config checks, wiring, integration and end-to-end tests based on risk |
+| **Application orchestration** | Which flow invokes the above responsibilities and handles results/failures? | Load cart → calculate price → save report | Unit tests using boundary fakes and integration tests for real flows |
 
-Một thao tác có thể kết hợp nhiều kỹ thuật; mục tiêu là đặt **quy tắc nghiệp vụ ổn định** ở nơi không cần biết quá nhiều về cách dữ liệu được lấy hoặc trả về.
+One operation may combine several techniques; the goal is to place **stable business rules** somewhere that does not need to know much about how data is fetched or returned.
 
-### 1.1. Những gì thuộc logic miền bài toán
+### 1.1. What Belongs to Domain Logic
 
-Ví dụ, quy định “khách VIP được giảm 10% khi tổng giá hàng từ 500.000 VND trở lên” là chính sách nghiệp vụ. Quy định vẫn đúng dù dữ liệu đến từ HTTP, bảng tính hay cơ sở dữ liệu.
+For example, the rule "VIP customers get 10% off when item subtotal is 500,000 VND or more" is a business policy. The rule remains true whether data comes from HTTP, a spreadsheet, or a database.
 
-Phần miền bài toán cần xác định:
+The domain layer needs to determine:
 
-- Đầu vào nào được xem là hợp lệ?
-- Điều kiện áp dụng chính sách là gì?
-- Quy tắc làm tròn và đơn vị tiền tệ ra sao?
-- Trường hợp biên được xử lý thế nào?
-- Bất biến nào phải giữ, chẳng hạn tổng tiền không âm?
+- Which inputs are considered valid?
+- What are the conditions for applying a policy?
+- What are the rounding rules and currency units?
+- How are boundary cases handled?
+- Which invariants must hold, such as non-negative totals?
 
-Các quy tắc này thường có thể biểu diễn bằng hàm nhận dữ liệu và trả kết quả, không cần truy cập hệ thống bên ngoài.
+These rules can often be expressed as functions taking data and returning results without accessing external systems.
 
-### 1.2. Những gì thuộc I/O và cơ chế triển khai
+### 1.2. What Belongs to I/O and Implementation Mechanisms
 
-“Đọc tệp UTF-8 theo từng dòng”, “gọi API khách hàng để biết hạng VIP” và “lưu hóa đơn bằng JPA” là những cách thực thi cụ thể. Chúng có các lỗi riêng: tệp thiếu, HTTP timeout, kết nối hỏng, schema thay đổi, transaction bị từ chối.
+"Reading a UTF-8 file line by line," "calling the customer API for VIP tier," and "persisting an invoice with JPA" are concrete execution mechanisms. They carry their own failure modes: missing files, HTTP timeouts, broken connections, schema drift, rejected transactions.
 
-Một quyết định kỹ thuật như dùng PostgreSQL hay MongoDB cũng không nên làm thay đổi định nghĩa của quy tắc giảm giá, nếu yêu cầu nghiệp vụ vẫn giữ nguyên.
+A technical decision such as choosing PostgreSQL or MongoDB should also not alter the definition of a discount rule when the business requirement stays the same.
 
-## 2. Vấn đề khi trộn tất cả vào một phương thức
+## 2. The Problem with Mixing Everything in One Method
 
-Ví dụ minh họa một chương trình Java đọc tệp chứa **mỗi dòng là một giá hàng tính bằng VND** rồi ghi tổng tiền:
+Consider an illustrative Java program that reads a file where **each line is an item price in VND** and then writes the total:
 
 ~~~java
 import java.io.IOException;
@@ -74,55 +74,55 @@ final class MixedPriceReport {
 }
 ~~~
 
-Trong ví dụ này, muốn kiểm tra trường hợp tổng tiền đúng **300.000 VND**, test phải tạo tệp đầu vào, chọn đường dẫn, gọi phương thức, đọc tệp kết quả và dọn tài nguyên. Khi test thất bại, nguyên nhân có thể là quy tắc ngưỡng sai, quyền ghi tệp, encoding hoặc lỗi parse.
+In this example, to test the exact **300,000 VND** boundary, a test must create an input file, pick paths, call the method, read the output file, and clean up resources. When the test fails, the cause might be a wrong threshold rule, file write permissions, encoding, or a parsing error.
 
-Đoạn mã còn có các rủi ro độc lập:
+The code also carries independent risks:
 
-- Không ngăn giá trị âm; dữ liệu sai có thể đi thẳng vào kết quả.
-- Phép `+=` và cộng phí có thể tràn `long` mà không phát hiện.
-- Thay định dạng đầu vào sẽ phải sửa phương thức đang chứa quy tắc giá.
-- Thêm đầu ra HTTP hoặc database dễ kéo logic giá sang một nơi khác.
-- Đoạn mã khó tái sử dụng để tính giá trong API mà không sinh tệp.
+- It does not guard against negative values; bad data can flow straight into the total.
+- `+=` and adding the shipping fee can overflow `long` silently.
+- Changing the input format requires modifying the method holding pricing rules.
+- Adding HTTP or database output tends to duplicate pricing logic elsewhere.
+- The code is hard to reuse to price carts in an API without generating files.
 
-Điều này **không có nghĩa mọi script nhỏ đều phải thiết kế nhiều lớp**. Với công cụ dùng một lần và tác động thấp, cách viết ngắn có thể phù hợp. Nhưng khi quy tắc được dùng lặp lại, dễ thay đổi hoặc có hậu quả nếu tính sai, việc tách ranh giới giúp kiểm chứng và bảo trì đáng kể.
+This **does not mean every small script needs multiple layers**. For a one-off, low-impact utility, a concise implementation can be appropriate. But when rules are reused, change often, or carry real consequences if wrong, separating boundaries significantly improves verification and maintenance.
 
-## 3. Nguyên tắc: lõi nghiệp vụ thuần, lớp ngoài xử lý tác dụng phụ
+## 3. Principle: Pure Business Core, Outer Shell for Side Effects
 
-Một cách tổ chức thường gọi là **functional core, imperative shell**:
+A common organizational pattern is called **functional core, imperative shell**:
 
-- **Lõi (core):** nhận dữ liệu đầu vào đã được mô hình hóa, áp dụng chính sách và trả về kết quả. Cố gắng giữ tính quyết định (*deterministic*) và không có tác dụng phụ ngoài phạm vi lời gọi.
-- **Lớp ngoài (shell):** đọc dữ liệu, gọi hệ thống ngoài, lấy thời gian hiện tại, ghi kết quả, phát sự kiện, thực hiện transaction và xử lý lỗi tích hợp.
-- **Ứng dụng:** phối hợp lõi và lớp ngoài để hoàn thành một use case.
+- **Core:** receives already-modeled input data, applies policy, and returns results. Strives to remain *deterministic* with no side effects outside the call scope.
+- **Shell:** reads data, calls external systems, reads current time, writes outputs, emits events, manages transactions, and handles integration errors.
+- **Application:** coordinates core and shell to complete a use case.
 
 ~~~mermaid
 flowchart LR
-    I[Đầu vào: tệp/API/DB] --> A[Adapter đọc]
-    A --> U[Use case điều phối]
-    U --> D[Logic miền bài toán]
+    I[Input: file/API/DB] --> A[Read Adapter]
+    A --> U[Orchestration Use Case]
+    U --> D[Domain Logic]
     D --> U
-    U --> O[Adapter ghi]
-    O --> E[Đầu ra: tệp/API/DB]
+    U --> O[Write Adapter]
+    O --> E[Output: file/API/DB]
 ~~~
 
-**Chiều phụ thuộc trong mã nguồn** có thể hướng từ use case đến hợp đồng và miền bài toán; adapter bên ngoài triển khai các hợp đồng ấy. **Dòng dữ liệu lúc chạy** vẫn đi từ đầu vào qua use case tới đầu ra. Không nên đồng nhất hai loại mũi tên.
+**Source-code dependency direction** can point from the use case toward contracts and domain logic; outer adapters implement those contracts. **Runtime data flow** still travels from input through the use case to output. These two kinds of arrows should not be conflated.
 
-Một phép tính được xem là gần với **hàm thuần (pure function)** khi cùng một đầu vào tạo cùng một kết quả và không thay đổi trạng thái bên ngoài. Hàm có thể cấp phát đối tượng kết quả mới; điều đó không phải tác dụng phụ quan sát được ở bên ngoài theo nghĩa đang xét. Nếu hàm đọc `System.currentTimeMillis()`, cập nhật biến static hoặc gọi mạng, kết quả không còn chỉ phụ thuộc vào tham số.
+A calculation is close to a **pure function** when identical inputs produce identical outputs and it mutates no external state. A function may allocate new result objects; that is not an externally observable side effect in this sense. If a function reads `System.currentTimeMillis()`, updates a static variable, or makes network calls, its output no longer depends solely on its parameters.
 
-## 4. Ví dụ xuyên suốt: tách chính sách báo giá bằng Java
+## 4. Walkthrough Example: Separating a Pricing Quote Policy in Java
 
-Ta chọn hợp đồng minh họa:
+Let us choose an illustrative contract:
 
-- Đầu vào là danh sách các giá hàng, đều là số nguyên VND không âm.
-- Nếu khách **VIP** và tổng giá hàng trước giảm từ **500.000 VND** trở lên, giảm **10%** tổng đó; chia số nguyên tương đương làm tròn xuống VND.
-- Sau giảm, nếu số tiền từ **300.000 VND** trở lên thì miễn phí vận chuyển; nếu thấp hơn thì phí vận chuyển là **30.000 VND**.
-- Tổng phải thanh toán bằng tiền sau giảm cộng phí vận chuyển.
-- Số tiền vượt phạm vi biểu diễn của `long` phải được phát hiện.
+- Input is a list of item prices, all non-negative integer VND amounts.
+- If the customer is **VIP** and subtotal before discount is **500,000 VND** or more, discount **10%** of that subtotal; integer division corresponds to rounding down to VND.
+- After discount, if the amount is **300,000 VND** or more, shipping is free; otherwise shipping is **30,000 VND**.
+- Total due equals discounted amount plus shipping fee.
+- Amounts exceeding the range of `long` must be detected.
 
-Đây là **quy tắc giả định cho bài học**, không phải chính sách chung áp dụng cho mọi hệ thống.
+This is an **assumed rule for this lesson**, not a universal policy for every system.
 
-### 4.1. Mô hình dữ liệu bất biến
+### 4.1. Immutable Data Model
 
-Ví dụ dùng Java 17:
+The example uses Java 17:
 
 ~~~java
 import java.util.List;
@@ -148,11 +148,11 @@ record PriceQuote(long subtotalVnd,
                   long amountDueVnd) {}
 ~~~
 
-`List.copyOf` bảo vệ cấu trúc danh sách trong `Cart` khỏi việc bên gọi sửa danh sách gốc sau khi tạo. Nó là **bản sao nông**; ví dụ này dùng `Long` là kiểu bất biến. Nếu các phần tử là đối tượng mutable, phải xét sâu hơn về quyền sở hữu dữ liệu.
+`List.copyOf` protects the list structure inside `Cart` from callers modifying the original list after creation. It is a **shallow copy**; this example uses `Long`, which is immutable. If elements are mutable objects, data ownership must be examined more closely.
 
-Trong bài này, danh sách rỗng là hợp lệ và được tính phí vận chuyển 30.000 VND. Dự án thật cần quyết định riêng việc có cho phép giỏ hàng rỗng hay không.
+In this lesson, an empty list is valid and incurs a 30,000 VND shipping fee. A real project must separately decide whether empty carts are allowed.
 
-### 4.2. Quy tắc nghiệp vụ không biết I/O
+### 4.2. Business Rules Unaware of I/O
 
 ~~~java
 import java.util.Objects;
@@ -188,20 +188,20 @@ final class PricingPolicy {
 }
 ~~~
 
-Ở đây, `PricingPolicy` không biết dữ liệu được đọc từ tệp nào, hạng VIP đến từ API nào hoặc kết quả sẽ hiển thị ở đâu. Các tham số và kiểu dữ liệu thể hiện những thông tin miền bài toán mà nó thật sự cần.
+Here, `PricingPolicy` does not know which file data came from, which API provided VIP status, or where the quote will be displayed. Its parameters and types express the domain information it genuinely needs.
 
-Đây là một ví dụ của **tách trách nhiệm tạo điều kiện kiểm thử**:
+This is an example of **separating responsibilities to enable testability**:
 
-- Muốn thử ngưỡng giảm giá, chỉ tạo `Cart` và gọi `quote`.
-- Muốn thay định dạng tệp, chỉ sửa adapter đọc.
-- Muốn lưu kết quả sang cơ sở dữ liệu, chỉ thay adapter ghi.
-- Muốn đổi chính sách giảm giá, sửa logic và kiểm thử của `PricingPolicy`.
+- To test discount thresholds, just construct a `Cart` and call `quote`.
+- To change the file format, only update the read adapter.
+- To store quotes in a database, just swap the write adapter.
+- To change discount policy, modify `PricingPolicy` logic and its tests.
 
-**Giới hạn:** `Math.addExact` có thể ném `ArithmeticException` khi tràn. Ứng dụng thật cần quyết định hợp đồng lỗi và cách báo cho người gọi. Trong nghiệp vụ tiền tệ nhiều loại tiền hoặc đơn vị nhỏ hơn VND, cần mô hình `Money`, quy tắc làm tròn và kiểu số phù hợp; ví dụ này chỉ phục vụ một loại tiền nguyên VND.
+**Limitation:** `Math.addExact` can throw `ArithmeticException` on overflow. A real application must decide its error contract and how to report it to callers. For multi-currency domains or fractional units smaller than VND, an appropriate `Money` model, rounding rules, and numeric types are needed; this example serves a single integer VND currency.
 
-## 5. Thiết kế hợp đồng ở ranh giới I/O
+## 5. Designing Contracts at I/O Boundaries
 
-Use case vẫn phải đọc dữ liệu và ghi kết quả, nhưng có thể phụ thuộc vào **khả năng cần dùng**, thay vì một công nghệ cụ thể:
+The use case still must load data and write outputs, yet it can depend on **required capabilities** rather than a specific technology:
 
 ~~~java
 import java.io.IOException;
@@ -215,11 +215,11 @@ interface QuoteWriter {
 }
 ~~~
 
-Hai interface diễn đạt hai tác vụ cần thiết: **lấy giỏ hàng** và **ghi báo giá**. Chúng không ép use case biết `Path`, `HttpClient`, `JdbcTemplate`, JPA hay định dạng JSON.
+These two interfaces express the two needed tasks: **loading a cart** and **writing a quote**. They do not force the use case to know about `Path`, `HttpClient`, `JdbcTemplate`, JPA, or JSON formats.
 
-Không nhất thiết tạo interface cho mọi lớp. Interface ở đây có giá trị vì use case cần ranh giới I/O rõ, có nhiều cách cung cấp dữ liệu trong test và triển khai thật, và việc đọc/ghi có lỗi độc lập.
+It is unnecessary to create interfaces for every class. Interfaces here add value because the use case needs explicit I/O boundaries, there are multiple ways to supply data in tests and real deployments, and reads/writes have independent failure modes.
 
-### 5.1. Use case chỉ điều phối
+### 5.1. Use Case Only Orchestrates
 
 ~~~java
 import java.io.IOException;
@@ -246,13 +246,13 @@ final class GenerateQuoteUseCase {
 }
 ~~~
 
-Phần điều phối này không có quy tắc giảm giá riêng. Nó chỉ xác định thứ tự **đọc → tính → ghi**. Nếu đọc thất bại, các bước tiếp theo không xảy ra; nếu tính toán phát hiện dữ liệu sai, kết quả không được ghi. Lỗi ghi không thể làm hàm quay ngược thời gian: với luồng ghi có tác dụng phụ, ứng dụng thật phải xét **transaction, retry và idempotency**.
+This orchestration layer contains no discount rules of its own. It only defines the **load → calculate → write** sequence. If loading fails, subsequent steps do not run; if calculation detects invalid data, nothing is written. A write failure cannot turn back time in the function: for flows with side effects, real applications must consider **transactions, retries, and idempotency**.
 
-Giá trị `isVip` trong ví dụ được giả định là **thông tin đáng tin do tầng gọi đã xác thực hoặc xác định**. Trong hệ thống thật, không được lấy cờ VIP do client tự khai mà bỏ qua việc xác minh quyền/hạng khách hàng.
+The `isVip` value in the example is assumed to be **trusted information already authenticated or determined by the calling layer**. In real systems, never accept a client-supplied VIP flag without verifying customer permissions/tier.
 
-### 5.2. Adapter đọc tệp
+### 5.2. File Read Adapter
 
-Giả sử định dạng đầu vào là tệp UTF-8 nhỏ, **mỗi dòng không rỗng chứa một số nguyên biểu diễn giá hàng**:
+Suppose the input format is a small UTF-8 file where **each non-empty line contains an integer representing an item price**:
 
 ~~~text
 120000
@@ -260,7 +260,7 @@ Giả sử định dạng đầu vào là tệp UTF-8 nhỏ, **mỗi dòng khôn
 130000
 ~~~
 
-Adapter phụ trách việc đọc, parse và ánh xạ sang `Cart`:
+The adapter handles reading, parsing, and mapping to `Cart`:
 
 ~~~java
 import java.io.IOException;
@@ -301,11 +301,11 @@ final class TextFileCartSource implements CartSource {
 }
 ~~~
 
-Adapter chịu trách nhiệm **cú pháp tệp**: dòng trống, chữ số và lỗi đọc. `Cart` bảo vệ **bất biến miền**: giá không âm. Khi dữ liệu tệp chứa `-1`, `Cart` ném `IllegalArgumentException`; ứng dụng thật có thể ánh xạ ngoại lệ đó thành lỗi đầu vào với mã lỗi rõ ràng ở đúng ranh giới, thay vì để rò stack trace ra người dùng.
+The adapter is responsible for **file syntax**: blank lines, digits, and read errors. `Cart` enforces the **domain invariant**: non-negative prices. When a file contains `-1`, `Cart` throws `IllegalArgumentException`; a real application can map that exception to a clear input error code at the proper boundary instead of leaking a stack trace to users.
 
-`Files.readAllLines` được chọn để giữ ví dụ đơn giản. Với tệp lớn, cân nhắc xử lý theo luồng, giới hạn kích thước và giám sát bộ nhớ; không nên thay đổi chính sách giá chỉ vì cách đọc tệp đổi.
+`Files.readAllLines` is chosen to keep the example simple. For large files, consider streaming, size limits, and memory monitoring; pricing policy should not change simply because file reading changes.
 
-### 5.3. Adapter ghi tệp
+### 5.3. File Write Adapter
 
 ~~~java
 import java.io.IOException;
@@ -338,9 +338,9 @@ final class TextFileQuoteWriter implements QuoteWriter {
 }
 ~~~
 
-Mã này thể hiện ranh giới rõ ràng nhưng **chưa bảo đảm ghi nguyên tử**. Nếu mất điện hoặc ghi thất bại giữa chừng, tệp có thể không đầy đủ. Với dữ liệu quan trọng, adapter phải thiết kế ghi tạm rồi thay thế, lưu bền vững hoặc transaction theo yêu cầu thực tế. Bản thân `PricingPolicy` không cần biết chi tiết phục hồi đó.
+This code shows a clear boundary, though it **does not yet guarantee atomic writes**. If power fails or writing aborts mid-way, the file may be incomplete. For critical data, the adapter must implement write-to-temp-then-replace, durable persistence, or transactions according to real requirements. `PricingPolicy` itself does not need to know those recovery details.
 
-### 5.4. Ghép các thành phần tại điểm khởi tạo
+### 5.4. Assembling Components at Startup
 
 ~~~java
 import java.nio.file.Path;
@@ -355,19 +355,19 @@ final class QuoteBatchMain {
         GenerateQuoteUseCase useCase = new GenerateQuoteUseCase(
                 source, new PricingPolicy(), writer);
 
-        // Giá trị VIP chỉ minh họa; hệ thống thật phải xác định tin cậy.
+        // VIP value is illustrative only; real systems must resolve it reliably.
         useCase.run(true);
     }
 }
 ~~~
 
-Đây là một **composition root** đơn giản: nơi chọn các triển khai cụ thể và lắp ghép thành luồng xử lý. Nếu chuyển từ ứng dụng dòng lệnh sang HTTP, có thể thay adapter và điểm khởi tạo trong khi vẫn giữ chính sách giá. Framework DI có thể hỗ trợ wiring ở hệ thống lớn, nhưng không phải điều kiện tiên quyết để có ranh giới tốt.
+This is a simple **composition root**: where concrete implementations are chosen and wired into a processing flow. Moving from a CLI app to HTTP allows swapping adapters and wiring while keeping the pricing policy intact. A DI framework can assist wiring in large systems, though it is not a prerequisite for good boundaries.
 
-## 6. Kiểm thử miền bài toán mà không cần môi trường ngoài
+## 6. Testing Domain Logic Without External Environments
 
-Ưu điểm trực tiếp của việc tách lõi là các ca quan trọng có thể chạy **nhanh, quyết định và độc lập với I/O**.
+The direct advantage of separating the core is that key cases can run **fast, deterministically, and independently of I/O**.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -423,13 +423,13 @@ class PricingPolicyTest {
 }
 ~~~
 
-Những test này chủ động dùng **đúng ngưỡng, dưới ngưỡng, dữ liệu không hợp lệ và tràn số**. Chúng không phụ thuộc quyền đọc tệp, cổng mạng hay thứ tự chạy test.
+These tests deliberately exercise **exact thresholds, just below threshold, invalid data, and numeric overflow**. They do not depend on file permissions, network ports, or test execution order.
 
-Số lượng test ít không có nghĩa đã kiểm chứng mọi điều kiện. Nếu chính sách thực tế có thêm nhiều trạng thái, loại tiền, khuyến mãi hoặc hoàn tiền, cần bổ sung kiểm thử theo các bất biến và quyết định nghiệp vụ tương ứng.
+A small number of tests does not mean every condition has been verified. If the real policy adds statuses, currencies, promotions, or refunds, tests must be added for the corresponding invariants and business decisions.
 
-### 6.1. Kiểm thử use case bằng fake ở ranh giới
+### 6.1. Testing the Use Case with Boundary Fakes
 
-Ta muốn xác nhận luồng điều phối đọc giỏ hàng, tính giá và chuyển kết quả đi ghi. Có thể thay nguồn và nơi ghi bằng các đối tượng trong bộ nhớ:
+We want to confirm the orchestration flow loads the cart, calculates the price, and sends the result to be written. Source and writer can be replaced with in-memory objects:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -460,11 +460,11 @@ class GenerateQuoteUseCaseTest {
 }
 ~~~
 
-Ở đây, `CartSource` và `QuoteWriter` mỗi loại chỉ có một phương thức trừu tượng nên có thể dùng lambda. `AtomicReference` là vật chứa để test quan sát kết quả trong cùng thread, không có yêu cầu xử lý đồng thời trong test này.
+Here, `CartSource` and `QuoteWriter` each have a single abstract method so lambdas work. `AtomicReference` serves as a container for the test to observe the result on the same thread; there is no concurrency requirement in this test.
 
-Test không cần tạo tệp. Nó kiểm tra **hợp tác giữa các thành phần**, nhưng chưa chứng minh `TextFileCartSource` parse đúng hoặc `TextFileQuoteWriter` ghi đúng UTF-8. Các adapter vẫn cần kiểm thử tích hợp riêng.
+The test creates no files. It verifies **collaboration between components**, yet does not prove that `TextFileCartSource` parses properly or `TextFileQuoteWriter` writes valid UTF-8. Adapters still require separate integration tests.
 
-### 6.2. Kiểm tra khi I/O thất bại
+### 6.2. Testing When I/O Fails
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -493,24 +493,24 @@ class GenerateQuoteFailureTest {
 }
 ~~~
 
-Test tập trung vào **điều phối khi phụ thuộc lỗi**. Nó không cần giả lập chi tiết kết nối, nhưng bảo vệ một hành vi rõ ràng: đầu vào thất bại thì không ghi báo giá.
+This test focuses on **orchestration when a dependency fails**. It does not simulate connection details, yet protects a clear behavior: if input fails, no quote is written.
 
-Có thể thêm ca **ghi thất bại** để xác nhận lỗi được báo ra phù hợp. Với use case có tác dụng phụ thực như trừ tiền hoặc thay đổi tồn kho, test cần mô tả rõ trạng thái sau lỗi, transaction và cơ chế đối soát.
+You can add a **write failure** case to confirm errors are propagated appropriately. For use cases with real side effects such as charging money or altering inventory, tests must clearly verify post-failure state, transactions, and reconciliation mechanisms.
 
-## 7. Kiểm thử adapter và hợp đồng bên ngoài
+## 7. Testing Adapters and External Contracts
 
-Không nên kết luận “đã tách I/O, nên không cần test I/O”. Việc tách giúp **chọn đúng loại test**:
+Do not conclude "I/O is separated, so we do not need to test I/O." Separation helps **choose the right kind of test**:
 
-| Thành phần | Điều cần kiểm chứng | Test thích hợp |
+| Component | What to Verify | Appropriate Test |
 | --- | --- | --- |
-| `PricingPolicy` | Điều kiện, giới hạn, bất biến, làm tròn | Unit test thuần |
-| `GenerateQuoteUseCase` | Thứ tự và điều kiện thực hiện các bước | Unit test với fake/stub |
-| `TextFileCartSource` | Encoding, dòng trống, dữ liệu sai, lỗi đọc | Integration test với tệp tạm |
-| `TextFileQuoteWriter` | Định dạng đầu ra, quyền, lỗi ghi, hành vi ghi đè | Integration test với tệp tạm |
-| Adapter HTTP hoặc database | Hợp đồng schema, timeout, transaction, ánh xạ lỗi | Contract/integration test với hệ thống hoặc môi trường phù hợp |
-| Luồng chạy thực tế | Wiring, cấu hình, bảo mật và tương tác toàn hệ thống | Một số end-to-end test theo rủi ro |
+| `PricingPolicy` | Conditions, bounds, invariants, rounding | Pure unit test |
+| `GenerateQuoteUseCase` | Step ordering and execution conditions | Unit test with fakes/stubs |
+| `TextFileCartSource` | Encoding, blank lines, invalid data, read errors | Integration test with temporary files |
+| `TextFileQuoteWriter` | Output format, permissions, write errors, overwrite behavior | Integration test with temporary files |
+| HTTP or database adapter | Schema contracts, timeouts, transactions, error mapping | Contract/integration test with suitable system or environment |
+| Real execution flow | Wiring, configuration, security, full-system interaction | Selected end-to-end tests based on risk |
 
-Ví dụ kiểm thử adapter bằng JUnit 5 và `@TempDir`:
+Adapter test example using JUnit 5 and `@TempDir`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -541,15 +541,15 @@ class TextFileCartSourceTest {
 }
 ~~~
 
-Test trên sử dụng **I/O thật nhưng bị giới hạn trong thư mục tạm**. Đây là việc có chủ đích: nó kiểm tra adapter đọc tệp, trong khi test chính sách giá không bị kéo theo tệp.
+The test above uses **real I/O confined to a temporary directory**. This is intentional: it tests the file-reading adapter while keeping pricing policy tests free of files.
 
-Nếu bộ tích hợp có database, đừng chỉ mock repository rồi tuyên bố query đã đúng. Cần kiểm tra query, mapping, khóa, transaction và migration tại môi trường phù hợp. Ngược lại, chạy toàn bộ database cho mỗi phép cộng số tiền là chi phí không cần thiết.
+If integration involves a database, do not just mock the repository and claim queries are correct. Queries, mappings, locks, transactions, and migrations must be verified in an appropriate environment. Conversely, spinning up a full database for every monetary addition is unnecessary cost.
 
-## 8. Đồng hồ, số ngẫu nhiên và ID cũng là ranh giới phụ thuộc
+## 8. Clocks, Random Numbers, and IDs Are Also Dependency Boundaries
 
-Không chỉ file và HTTP mới làm test thiếu tính quyết định. Một hàm miền bài toán gọi trực tiếp `Instant.now()`, `UUID.randomUUID()` hoặc trình sinh ngẫu nhiên mặc định sẽ cho kết quả thay đổi ngay cả khi dữ liệu nghiệp vụ giống nhau.
+Files and HTTP are not the only things that make tests non-deterministic. A domain function calling `Instant.now()`, `UUID.randomUUID()`, or the default random generator directly will yield changing results even for identical business data.
 
-Ví dụ quy tắc chương trình khuyến mãi chỉ có hiệu lực **trước** thời điểm kết thúc. Có thể giữ phép kiểm tra thuần:
+For example, a promotion rule valid **before** an end timestamp can keep the check pure:
 
 ~~~java
 import java.time.Instant;
@@ -564,7 +564,7 @@ final class PromotionPolicy {
 }
 ~~~
 
-Lớp điều phối quyết định **lấy thời gian từ đâu**, chẳng hạn một `Clock` được truyền từ điểm khởi tạo:
+The orchestration layer decides **where time comes from**, such as a `Clock` passed at startup:
 
 ~~~java
 import java.time.Clock;
@@ -586,152 +586,152 @@ final class CheckPromotionUseCase {
 }
 ~~~
 
-Kiểm thử có thể dùng `Clock.fixed(...)` để không phụ thuộc vào thời gian thực. Tương tự, khi yêu cầu sinh ID hoặc chọn dữ liệu ngẫu nhiên, hãy xác định khả năng cung cấp nguồn ID/ngẫu nhiên từ ranh giới thích hợp, nhất là với xử lý retry và kiểm thử có thể tái hiện.
+Tests can use `Clock.fixed(...)` to avoid relying on real time. Likewise, when code must generate IDs or pick random data, consider providing the ID/random source at an appropriate boundary, especially for retry handling and reproducible testing.
 
-**Lưu ý:** không dùng nguồn ngẫu nhiên dự đoán được hoặc ID giả trong môi trường sản xuất cho mục đích bảo mật chỉ để thuận tiện kiểm thử. Nguồn thực phải đáp ứng yêu cầu an toàn; nguồn test chỉ dùng ở môi trường kiểm thử.
+**Note:** Never use a predictable random source or fake ID in production for security purposes just for testing convenience. Real sources must satisfy security requirements; test sources belong only in test environments.
 
-## 9. Ranh giới miền bài toán khác ranh giới transaction
+## 9. Domain Boundaries Differ from Transaction Boundaries
 
-Việc `PricingPolicy` thuần không có nghĩa toàn bộ nghiệp vụ đặt hàng có thể thực hiện mà không cần giao dịch. Một use case thật có thể:
+Making `PricingPolicy` pure does not mean the entire order-placement workflow can run without transactions. A real use case might:
 
-1. Đọc giỏ hàng và chính sách hiện hành.
-2. Tính giá.
-3. Kiểm tra và giữ tồn kho.
-4. Ghi đơn hàng.
-5. Phát sự kiện hoặc điều phối thanh toán.
+1. Read the cart and current policy.
+2. Calculate prices.
+3. Check and reserve inventory.
+4. Persist the order.
+5. Publish events or coordinate payment.
 
-Các bước 3–5 có tác dụng phụ và có thể thất bại một phần. Nếu việc giữ hàng và ghi đơn phải nhất quán, application service hoặc thành phần hạ tầng cần xác định **ranh giới transaction, thứ tự cập nhật, idempotency và cách phục hồi**.
+Steps 3–5 have side effects and can fail partially. If reserving inventory and saving the order must remain consistent, the application service or infrastructure component must define **transaction boundaries, update order, idempotency, and recovery**.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Đọc dữ liệu và xác minh đầu vào]
-    B --> C[Tính chính sách miền bài toán]
-    C --> D{Kết quả hợp lệ?}
-    D -- Không --> E[Trả lỗi nghiệp vụ]
-    D -- Có --> F[Thực thi tác dụng phụ qua hợp đồng I/O]
-    F --> G{Tác dụng phụ thành công?}
-    G -- Có --> H[Trả kết quả được xác nhận]
-    G -- Không --> I[Phân loại lỗi, khôi phục hoặc đối soát]
+    A[Receive request] --> B[Read data and validate inputs]
+    B --> C[Compute domain policy]
+    C --> D{Valid outcome?}
+    D -- No --> E[Return business error]
+    D -- Yes --> F[Execute side effects via I/O contracts]
+    F --> G{Side effects succeeded?}
+    G -- Yes --> H[Return confirmed result]
+    G -- No --> I[Classify error, recover, or reconcile]
 ~~~
 
-Sơ đồ chỉ trình bày **ranh giới trách nhiệm**. Không thể suy ra rằng mọi hệ thống sẽ rollback được giữa database, hàng đợi và API thanh toán chỉ vì có một lớp điều phối chung.
+This diagram only shows **responsibility boundaries**. One cannot infer that every system can roll back across a database, message queue, and payment API simply because a shared orchestration layer exists.
 
-Một kết quả tính giá đúng không thay thế cho các bảo đảm về **trạng thái dùng chung, giao dịch, cạnh tranh và độ mới của dữ liệu**. Tách lõi giúp quy tắc dễ kiểm chứng; phần tích hợp vẫn phải được thiết kế theo độ tin cậy cần thiết.
+A correct pricing calculation does not replace guarantees around **shared state, transactions, concurrency, and data freshness**. Separating the core makes rules easy to verify; integration still must be engineered for the required reliability.
 
-## 10. Tác động đến chất lượng mã nguồn
+## 10. Impact on Source Code Quality
 
-| Chiều chất lượng | Lợi ích khi tách đúng ranh giới | Rủi ro khi tách sai |
+| Quality Dimension | Benefit of Right Boundaries | Risk of Wrong Boundaries |
 | --- | --- | --- |
-| **Khả năng kiểm thử** | Kiểm chứng quy tắc nhanh, ít phụ thuộc môi trường | Quá nhiều fake làm test xác nhận lời gọi thay vì hành vi |
-| **Tính đúng đắn** | Có thể tập trung kiểm thử trường hợp biên, bất biến | Bỏ sót hợp đồng I/O, transaction hoặc độ tươi dữ liệu |
-| **Khả năng đọc** | Biết chỗ tìm chính sách và chỗ tìm cách đọc/ghi | Phân tán một quy tắc qua quá nhiều lớp khó điều hướng |
-| **Khả năng thay đổi** | Thay nguồn dữ liệu, định dạng hay framework ít động tới chính sách | Interface quá tổng quát tạo phụ thuộc và cấu hình phức tạp |
-| **Độ tin cậy** | Cô lập lỗi tích hợp, xác định đường xử lý thất bại | Xử lý lỗi bị nuốt hoặc fallback trái quy tắc nghiệp vụ |
-| **Hiệu năng** | Có thể đo và tối ưu I/O độc lập với tính toán | Sao chép dữ liệu lớn hoặc thêm tầng không cần thiết |
+| **Testability** | Fast rule verification with minimal environment dependencies | Too many fakes make tests verify calls instead of behavior |
+| **Correctness** | Focused testing on boundary cases and invariants | Overlooking I/O contracts, transactions, or data freshness |
+| **Readability** | Clear where policies live and where reading/writing lives | Scattering one rule across too many hard-to-navigate layers |
+| **Modifiability** | Swapping data sources, formats, or frameworks barely touches policies | Overly generic interfaces create complex dependencies and configuration |
+| **Reliability** | Isolates integration failures and clarifies failure paths | Errors swallowed or fallbacks violating business rules |
+| **Performance** | Can measure and optimize I/O separately from calculation | Copying large payloads or adding unnecessary layers |
 
-Không phải số interface hay số lớp càng lớn thì chất lượng càng cao. Tiêu chí thực tế là: **thay đổi một điều có bắt buộc sửa những phần không liên quan không?** Và khi một test lỗi, ta có xác định rõ lớp trách nhiệm cần điều tra không?
+More interfaces or more classes do not mean higher quality. A practical criterion is: **does changing one thing force edits to unrelated parts?** And when a test fails, can we pinpoint which responsibility layer needs investigation?
 
-## 11. Khi nào nên tách và tách đến mức nào?
+## 11. When to Separate and How Far?
 
-### Nên ưu tiên tách khi
+### Prefer Separating When
 
-- Quy tắc nghiệp vụ có trường hợp biên quan trọng, được sử dụng lại hoặc thay đổi thường xuyên.
-- I/O chậm, khó dựng hoặc không ổn định, làm test thường xuyên thất bại vì môi trường.
-- Có nhiều adapter: API, batch, công cụ nội bộ cùng sử dụng một chính sách.
-- Cần đổi database, framework hoặc nhà cung cấp mà không viết lại quy tắc.
-- Mã hiện chứa nhiều phụ thuộc ngầm như thời gian hệ thống, trạng thái global và kết nối tự tạo.
-- Một lỗi dữ liệu có thể gây thiệt hại lớn, cần bộ kiểm thử nghiệp vụ nhanh và đủ sâu.
+- Business rules have important edge cases, are reused, or change frequently.
+- I/O is slow, hard to set up, or unstable, causing frequent environment-related test failures.
+- Multiple adapters—API, batch, internal tools—share one policy.
+- You need to swap databases, frameworks, or providers without rewriting rules.
+- Existing code hides many implicit dependencies such as system time, global state, and inline connections.
+- Data errors carry high impact, requiring a fast and thorough suite of business tests.
 
-### Có thể giữ đơn giản khi
+### Keep It Simple When
 
-- Đoạn script có phạm vi nhỏ, vòng đời ngắn, xử lý dữ liệu giả và không có quy tắc nghiệp vụ phức tạp.
-- Tách thêm interface chỉ tạo một tầng gọi chuyển tiếp không có ý nghĩa và không cải thiện khả năng kiểm thử hay thay đổi.
-- Một đoạn mã chỉ ánh xạ định dạng đầu vào mà không chứa chính sách miền; dùng hàm rõ nghĩa có thể đủ.
+- A script has small scope, short lifespan, handles dummy data, and lacks complex business rules.
+- Adding an interface only introduces a meaningless pass-through layer without improving testability or modifiability.
+- Code only maps input formats without holding domain policy; well-named functions may suffice.
 
-Dù chọn ít lớp, vẫn nên đặt **quy tắc quan trọng thành hàm dễ gọi độc lập** khi điều đó giúp xác nhận hành vi. Không nên xây dựng trước một framework adapter tổng quát cho mọi khả năng I/O chưa có nhu cầu.
+Even when choosing fewer layers, keep **important rules as independently callable functions** when doing so helps verify behavior. Avoid building a generic adapter framework upfront for every hypothetical I/O need.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**“Chỉ cần dùng dependency injection là đã tách miền bài toán.”** DI giúp cung cấp phụ thuộc và thay triển khai, nhưng `PricingPolicy` vẫn bị buộc vào HTTP nếu chính nó gọi HTTP hay biết kiểu DTO của thư viện mạng.
+**"Using dependency injection means domain logic is already separated."** DI supplies dependencies and swaps implementations, yet `PricingPolicy` is still tied to HTTP if it makes HTTP calls or knows network library DTO types.
 
-**“Có mock thì mọi kiểm thử đều là unit test tốt.”** Mock giúp cô lập, nhưng test quá phụ thuộc thứ tự gọi hoặc chi tiết nội bộ dễ vỡ khi refactor. Hãy xác nhận kết quả và bất biến trước, xác nhận tương tác khi tương tác là hợp đồng cần bảo vệ.
+**"With mocks, every test is a good unit test."** Mocks provide isolation, yet tests heavily tied to call order or internal details break easily on refactors. Assert outcomes and invariants first, and assert interactions when the interaction itself is a contract to protect.
 
-**“Logic miền không được phép có bất kỳ ngoại lệ.”** Có thể ném lỗi miền hoặc `IllegalArgumentException` khi vi phạm bất biến. Mục tiêu là hành vi có thể dự đoán và không phụ thuộc môi trường, không phải cấm cơ chế báo lỗi.
+**"Domain logic must never throw any exceptions."** Domain errors or `IllegalArgumentException` can be thrown when invariants are violated. The goal is predictable, environment-independent behavior, not banning error reporting.
 
-**“Tách I/O là đưa mọi thao tác vào một lớp `Utils`.”** Tên lớp chung không tạo ranh giới rõ. Hợp đồng đọc/ghi nên nêu **ý nghĩa sử dụng** và giới hạn trách nhiệm.
+**"Separating I/O means putting all operations in a `Utils` class."** Generic class names do not establish clear boundaries. Read/write contracts should express **usage semantics** and responsibility limits.
 
-**“Kiểm thử lõi đầy đủ thì không cần integration test.”** Sai. Parse tệp, truy vấn database, mapping JSON, xác thực, transaction, timeout và cấu hình vẫn có thể sai.
+**"Thorough core tests mean no integration tests are needed."** False. File parsing, database queries, JSON mapping, authentication, transactions, timeouts, and configuration can still fail.
 
-**“Logic miền phải biết các exception HTTP để xử lý tốt.”** HTTP 404, 429 hay 503 là thông tin ở ranh giới tích hợp. Adapter hoặc tầng điều phối nên ánh xạ thành kết quả/lỗi thích hợp mà quy tắc nghiệp vụ có thể hiểu. Không biến lỗi “không kết nối được” thành kết luận “không có sản phẩm” nếu chưa có hợp đồng rõ.
+**"Domain logic must know HTTP exceptions to handle them well."** HTTP 404, 429, or 503 belong at the integration boundary. Adapters or orchestration layers should map them to outcomes/errors understood by business rules. Never turn a "connection failed" error into "product not found" without an explicit contract.
 
-**“Pure function nghĩa là không được dùng object hoặc collection.”** Không đúng. Hàm có thể tạo và trả đối tượng mới. Điều cần tránh là thay đổi trạng thái quan sát được ngoài phạm vi hoặc dựa vào yếu tố đầu vào ẩn.
+**"Pure function means no objects or collections are allowed."** Incorrect. A function may create and return new objects. What to avoid is mutating externally observable state or relying on hidden inputs.
 
-**“Tách giao diện repository luôn làm ứng dụng nhanh hơn.”** Đây chủ yếu là quyết định về phụ thuộc, khả năng kiểm thử và thay đổi. Tác động hiệu năng thực tế phải được đo thay vì suy từ số lớp.
+**"Separating repository interfaces always makes the app faster."** This is primarily a decision about dependencies, testability, and changeability. Actual performance impact must be measured rather than inferred from layer count.
 
-**“Truyền toàn bộ `ApplicationContext` vào miền bài toán cho tiện.”** Điều này làm ẩn phụ thuộc và khó test. Chỉ truyền dữ liệu hoặc hợp đồng mà hành vi thật sự cần.
+**"Passing the entire `ApplicationContext` into the domain is convenient."** That hides dependencies and hinders testing. Pass only the data or contracts the behavior genuinely needs.
 
-## 13. Quy trình refactor một phương thức trộn logic và I/O
+## 13. Process for Refactoring a Method Mixing Logic and I/O
 
-**Bước 1 — Xác định hợp đồng nghiệp vụ.** Viết quy tắc bằng đầu vào, đầu ra, trường hợp biên và bất biến. Nếu hành vi hiện tại có bug, cần phân biệt việc sửa bug với việc thay đổi cấu trúc.
+**Step 1 — Identify the business contract.** Express the rule in terms of inputs, outputs, edge cases, and invariants. If current behavior has a bug, distinguish fixing the bug from restructuring.
 
-**Bước 2 — Bảo vệ hành vi quan trọng.** Viết một số kiểm thử hồi quy hoặc ghi ví dụ đầu vào/đầu ra đã được nghiệp vụ xác nhận. Xác định phần nào cần giữ nguyên và phần nào phải sửa vì sai yêu cầu.
+**Step 2 — Protect important behavior.** Write regression tests or record stakeholder-confirmed input/output examples. Determine what must stay unchanged and what must be fixed because it violates requirements.
 
-**Bước 3 — Tìm các tác dụng phụ.** Đánh dấu việc đọc/ghi file, HTTP, DB, thời gian thực, biến static, log, gửi sự kiện và thao tác ngoài tiến trình.
+**Step 3 — Locate side effects.** Mark file reads/writes, HTTP, DB, wall-clock time, static variables, logging, event emission, and out-of-process operations.
 
-**Bước 4 — Trích xuất tính toán thuần.** Đưa điều kiện và phép tính vào hàm nhận đủ dữ liệu cần thiết; không để nó tự đọc dữ liệu hoặc lấy cấu hình toàn cục.
+**Step 4 — Extract pure calculations.** Move conditions and calculations into functions accepting all required data; do not let them read external data or fetch global configuration.
 
-**Bước 5 — Đặt hợp đồng tại ranh giới có ý nghĩa.** Nếu cần, định nghĩa khả năng đọc/ghi theo ngôn ngữ use case; đưa chuyển đổi DTO/SQL/tệp vào adapter.
+**Step 5 — Place contracts at meaningful boundaries.** Where needed, define read/write capabilities in the language of the use case; move DTO/SQL/file conversions into adapters.
 
-**Bước 6 — Để use case điều phối.** Use case xác định thứ tự các bước, chính sách lỗi và phạm vi transaction; không nhân bản công thức nghiệp vụ ở đây.
+**Step 6 — Let the use case orchestrate.** The use case defines step ordering, error policy, and transaction scope; do not duplicate business formulas here.
 
-**Bước 7 — Kiểm thử theo tầng.** Unit test miền bài toán, test use case bằng fake, integration test từng adapter, rồi một số luồng end-to-end thiết yếu.
+**Step 7 — Test by layer.** Unit test the domain, test the use case with fakes, integration test each adapter, and keep a few essential end-to-end flows.
 
-**Bước 8 — Kiểm tra thay đổi và chi phí.** Thử giả định “nếu đổi nguồn dữ liệu”, “nếu đổi mức giảm giá”, “nếu API timeout” để xem có cần sửa đúng nơi mong đợi không; loại bỏ các lớp hoặc hợp đồng thừa.
+**Step 8 — Check changeability and cost.** Hypothesize "if data source changes," "if discount rate changes," "if API times out" to verify edits land in expected places; remove redundant classes or contracts.
 
-## 14. Bài tập phân tích
+## 14. Analysis Exercises
 
-### Tình huống A — Lấy giờ hiện tại ngay trong chính sách
+### Scenario A — Reading Current Time Directly Inside a Policy
 
-Một hàm `isPromotionValid()` gọi `LocalDateTime.now()` rồi quyết định khuyến mãi còn hạn hay không. Test đôi lúc hỏng gần nửa đêm.
+An `isPromotionValid()` function calls `LocalDateTime.now()` and decides whether a promotion is still active. Tests occasionally fail near midnight.
 
-**Câu hỏi:** điều gì đang là đầu vào ẩn? Nên tách ở đâu?
+**Question:** What is the hidden input? Where should it be separated?
 
-**Gợi ý:** thời gian hiện tại là dữ liệu đầu vào. Có thể truyền `Instant` hoặc `LocalDate` theo múi giờ đã xác định vào quy tắc; lớp điều phối lấy thời gian qua `Clock`. Test dùng mốc cố định để kiểm tra đúng ranh giới ngày hết hạn.
+**Hint:** Current time is input data. Pass `Instant` or `LocalDate` in the specified time zone into the rule; the orchestration layer obtains time through `Clock`. Tests use a fixed instant to check the exact expiration date boundary.
 
-### Tình huống B — Mock repository nhưng query sai
+### Scenario B — Repository Mocked, Query Broken
 
-Unit test chính sách hoàn tiền dùng fake repository và tất cả đều qua. Triển khai thật trả thiếu giao dịch do câu query lọc sai trạng thái.
+Unit tests for a refund policy use a fake repository and all pass. The real implementation misses transactions because its query filters on the wrong status.
 
-**Câu hỏi:** cần bổ sung loại bằng chứng nào?
+**Question:** What additional evidence is needed?
 
-**Gợi ý:** unit test của miền bài toán không kiểm chứng SQL và mapping. Cần integration test repository với dữ liệu đại diện và hợp đồng truy vấn phù hợp; giữ unit test cho quy tắc hoàn tiền.
+**Hint:** Domain unit tests do not verify SQL and mappings. You need repository integration tests with representative data and appropriate query contracts; keep unit tests for the refund policy itself.
 
-### Tình huống C — Quy tắc thanh toán nằm trong HTTP controller
+### Scenario C — Payment Rules Inside an HTTP Controller
 
-Một controller nhận JSON, kiểm tra ngưỡng thanh toán, tính phí, cập nhật DB và trả JSON. Sau đó hệ thống cần batch xử lý cùng quy tắc.
+A controller receives JSON, checks payment thresholds, calculates fees, updates the DB, and returns JSON. Later the system needs a batch job running the same rule.
 
-**Câu hỏi:** phần nào nên tái sử dụng, phần nào khác nhau giữa hai kênh?
+**Question:** Which parts should be reused, and which differ between the two channels?
 
-**Gợi ý:** trích xuất chính sách tính phí vào lõi, điều phối cập nhật qua use case; HTTP controller và batch adapter chịu trách nhiệm cách nhập/xuất tương ứng. Transaction và chống trùng ở điểm thực thi tác dụng phụ phải được kiểm chứng riêng.
+**Hint:** Extract the fee-calculation policy into the core and orchestrate updates through a use case; the HTTP controller and batch adapter handle their respective input/output mechanisms. Transactions and deduplication at side-effect execution points must be verified separately.
 
-### Tình huống D — Tạo nhiều interface nhưng không dễ kiểm thử hơn
+### Scenario D — Many Interfaces Without Better Testability
 
-Một nhóm có `CalculatePriceService`, `CalculatePriceServiceImpl`, `PriceCalculatorManager` và `PriceCalculatorFacade`, nhưng tất cả chỉ chuyển cùng tham số đến một phương thức ngắn.
+A team has `CalculatePriceService`, `CalculatePriceServiceImpl`, `PriceCalculatorManager`, and `PriceCalculatorFacade`, yet all merely forward the same parameters to one short method.
 
-**Câu hỏi:** có cần giữ mọi tầng không?
+**Question:** Is it necessary to keep every layer?
 
-**Gợi ý:** xem tầng nào thực sự tạo ranh giới giữa quy tắc và I/O, tầng nào có trách nhiệm rõ ràng hoặc lý do thay đổi độc lập. Những tầng chỉ chuyển tiếp mà không cải thiện hợp đồng có thể được đơn giản hóa.
+**Hint:** Check which layer genuinely establishes a boundary between rules and I/O, and which has a clear responsibility or independent reason to change. Pass-through layers that do not improve contracts can be simplified.
 
-## 15. Checklist khi review khả năng kiểm thử
+## 15. Testability Review Checklist
 
-- **Quy tắc:** có thể gọi trực tiếp logic nghiệp vụ với dữ liệu mẫu mà không dựng database hoặc web framework không?
-- **Đầu vào ẩn:** thời gian, biến môi trường, cấu hình global, số ngẫu nhiên hoặc trạng thái static có ảnh hưởng kết quả không?
-- **Bất biến:** ranh giới miền có kiểm tra dữ liệu hợp lệ và điều kiện biên không?
-- **I/O:** có xác định nơi đọc/ghi, cách parse, timeout, lỗi và hợp đồng tích hợp không?
-- **Hướng phụ thuộc:** miền bài toán có bị buộc vào kiểu dữ liệu/framework cụ thể của adapter không?
-- **Test:** mỗi trách nhiệm được xác nhận ở đúng cấp độ với bằng chứng phù hợp chưa?
-- **Lỗi và giao dịch:** khi đọc, tính hoặc ghi thất bại, dữ liệu/đầu ra rơi vào trạng thái nào?
-- **Chi phí:** ranh giới mới giúp sửa độc lập thực tế hay chỉ làm số lượng lớp tăng?
-- **Bàn giao:** người tiếp quản có nhận ra đâu là quy tắc nghiệp vụ và đâu là cơ chế triển khai không?
+- **Rules:** Can business logic be called directly with sample data without booting a database or web framework?
+- **Hidden inputs:** Do time, environment variables, global config, random numbers, or static state affect results?
+- **Invariants:** Do domain boundaries validate inputs and edge cases?
+- **I/O:** Are reading/writing locations, parsing, timeouts, errors, and integration contracts defined?
+- **Dependency direction:** Is domain logic tied to adapter-specific data types or frameworks?
+- **Tests:** Is each responsibility verified at the right level with appropriate evidence?
+- **Errors and transactions:** When reading, calculating, or writing fails, what state do data and outputs end up in?
+- **Cost:** Do new boundaries enable genuinely independent edits, or merely increase class counts?
+- **Handoff:** Can the next maintainer tell where business rules live and where implementation mechanisms live?
 
-Tách logic miền bài toán khỏi I/O và cơ chế triển khai giúp **kiểm thử nhanh hơn, khoanh vùng lỗi rõ hơn và thay công nghệ với ít ảnh hưởng đến quy tắc hơn**. Việc tách chỉ có giá trị khi những ranh giới phản ánh trách nhiệm thật: lõi bảo vệ điều kiện nghiệp vụ, adapter xử lý hệ thống bên ngoài và use case điều phối hành vi. Đó là nền tảng để mã trong **CODE_QUALITY_FUNDAMENTALS** tiếp tục **đáng tin cậy, dễ hiểu và dễ thay đổi** qua những lần tích hợp và mở rộng.
+Separating domain logic from I/O and implementation mechanisms makes **testing faster, error isolation clearer, and technology swaps less disruptive to rules**. Separation only adds value when boundaries reflect real responsibilities: the core protects business conditions, adapters handle external systems, and use cases orchestrate behavior. That is the foundation for code in **CODE_QUALITY_FUNDAMENTALS** to remain **reliable, understandable, and easy to change** through integration and growth.

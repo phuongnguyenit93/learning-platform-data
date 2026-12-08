@@ -1,112 +1,112 @@
-# Lựa chọn kiến trúc vừa đủ thay vì áp dụng mọi mẫu cùng lúc
+# Choosing Just-Enough Architecture Instead of Applying Every Pattern at Once
 
-Domain-Driven Design (DDD) giúp đội phát triển hiểu miền nghiệp vụ, xác định Bounded Context và xây dựng mô hình phản ánh các quy tắc quan trọng. Kiến trúc ứng dụng quyết định cách tổ chức mã nguồn, ranh giới phụ thuộc, giao tiếp giữa các phần và cách hệ thống được triển khai, vận hành.
+Domain-Driven Design (DDD) helps development teams understand the business domain, identify Bounded Contexts, and build models reflecting important rules. Application architecture determines how source code is organized, dependency boundaries, communication between parts, and how the system is deployed and operated.
 
-Có nhiều mẫu kiến trúc hữu ích như Layered Architecture, Hexagonal Architecture, Modular Monolith, Microservices, CQRS và Event-Driven Architecture. Tuy nhiên, chúng giải quyết những vấn đề ở các cấp độ khác nhau. Áp dụng tất cả cùng lúc có thể tạo thêm lớp trung gian, giao thức, cơ sở dữ liệu và quy trình vận hành mà nghiệp vụ chưa cần đến.
+Many architectural patterns are useful, such as Layered Architecture, Hexagonal Architecture, Modular Monolith, Microservices, CQRS, and Event-Driven Architecture. However, they solve problems at different levels. Applying all of them simultaneously can introduce intermediate layers, protocols, databases, and operational overhead that the business does not yet need.
 
-Nguyên tắc thực tế là **chọn kiến trúc dựa trên vấn đề cần giải quyết, ràng buộc hiện có và thuộc tính chất lượng quan trọng**. Bắt đầu bằng cấu trúc đơn giản có thể bảo vệ mô hình miền; chỉ bổ sung mẫu kiến trúc khi có bằng chứng cho thấy cấu trúc hiện tại không đáp ứng được nhu cầu.
+A practical principle is to **choose architecture based on the problem to solve, existing constraints, and key quality attributes**. Start with a simple structure capable of protecting the domain model; add architectural patterns only when evidence shows the current structure cannot meet requirements.
 
-## 1. Kiến trúc ứng dụng cần phục vụ điều gì?
+## 1. What Must Application Architecture Serve?
 
-Kiến trúc ứng dụng là tập hợp các quyết định cấu trúc có ảnh hưởng lâu dài đến cách phần mềm được phát triển và vận hành. Nó bao gồm cách chia trách nhiệm, hướng phụ thuộc, cách các thành phần giao tiếp, nơi quản lý dữ liệu và cách hệ thống được đóng gói, triển khai.
+Application architecture is the set of structural decisions having long-term impact on how software is developed and operated. It includes how responsibilities are divided, dependency directions, how components communicate, where data is managed, and how the system is packaged and deployed.
 
-Trong một hệ thống theo DDD, kiến trúc cần giúp:
+In a DDD system, architecture should help:
 
-- Giữ các quy tắc nghiệp vụ quan trọng dễ tìm, dễ hiểu và dễ kiểm thử.
-- Bảo vệ mô hình của từng Bounded Context khỏi chi tiết kỹ thuật thay đổi thường xuyên.
-- Làm rõ quyền sở hữu dữ liệu và trách nhiệm giữa các context.
-- Cho phép thay đổi một phần hệ thống với phạm vi ảnh hưởng có thể kiểm soát.
-- Đáp ứng yêu cầu về hiệu năng, độ tin cậy, bảo mật, khả năng mở rộng và vận hành.
-- Hỗ trợ đội ngũ phát triển, triển khai và xử lý sự cố với năng lực thực tế.
+- Keep critical business rules easy to find, understand, and test.
+- Protect each Bounded Context's model from frequently changing technical details.
+- Clarify data ownership and responsibilities across contexts.
+- Allow changing one part of the system with a controllable blast radius.
+- Meet performance, reliability, security, scalability, and operability requirements.
+- Support the team in developing, deploying, and handling incidents within its real capabilities.
 
-Một kiến trúc tốt không nhất thiết có nhiều service, nhiều tầng hoặc nhiều công nghệ. Nó phù hợp với quy mô bài toán và giúp tổ chức thay đổi phần mềm với chi phí chấp nhận được.
+A good architecture does not necessarily have many services, many layers, or many technologies. It fits the scale of the problem and enables the organization to change software at an acceptable cost.
 
-### 1.1. Phân biệt kiến trúc nghiệp vụ và kiến trúc triển khai
+### 1.1. Distinguishing Business Architecture from Deployment Architecture
 
-DDD nói về domain, subdomain và Bounded Context để mô tả cách hiểu và phân chia trách nhiệm nghiệp vụ. Kiến trúc ứng dụng đưa ra quyết định về cách hiện thực hóa các ranh giới đó.
+DDD speaks of domains, subdomains, and Bounded Contexts to describe how business responsibilities are understood and divided. Application architecture makes decisions about how to realize those boundaries.
 
-Ví dụ:
+For example:
 
-- **Bounded Context:** Ordering chịu trách nhiệm về đơn hàng và các quy tắc xác nhận đơn.
-- **Module:** mã nguồn Ordering có thể được tổ chức thành một module riêng trong ứng dụng.
-- **Process hoặc service:** module có thể chạy trong cùng tiến trình với các module khác hoặc được triển khai thành service độc lập.
-- **Database:** module có thể sở hữu schema riêng trong một database dùng chung, hoặc có database riêng tùy yêu cầu.
+- **Bounded Context:** Ordering is responsible for orders and order confirmation rules.
+- **Module:** Ordering source code can be organized as a separate module within the application.
+- **Process or service:** the module can run in the same process as other modules or be deployed as an independent service.
+- **Database:** the module can own its own schema within a shared database, or have its own database depending on requirements.
 
-Không có ánh xạ bắt buộc một-một giữa Bounded Context, module, service và database. Tách Bounded Context là quyết định về mô hình và ngôn ngữ; tách service là quyết định triển khai có thêm chi phí giao tiếp, vận hành và quản lý dữ liệu phân tán.
+There is no mandatory one-to-one mapping among Bounded Context, module, service, and database. Separating Bounded Contexts is a decision about models and language; splitting services is a deployment decision that adds communication, operational, and distributed data management costs.
 
-### 1.2. Không chọn kiến trúc chỉ vì công nghệ đang phổ biến
+### 1.2. Do Not Choose Architecture Just Because a Technology Is Popular
 
-Một công nghệ hoặc mẫu kiến trúc có thể rất phù hợp với một tổ chức nhưng không cần thiết với tổ chức khác. Trước khi chọn, hãy diễn đạt vấn đề bằng ngôn ngữ cụ thể:
+A technology or architectural pattern may fit one organization very well yet be unnecessary for another. Before choosing, express the problem in concrete terms:
 
-- Thay đổi chính sách giá thường xuyên nhưng mỗi lần sửa lại ảnh hưởng đến nhiều phần không liên quan.
-- Báo cáo cần truy vấn dữ liệu lớn và đang làm chậm giao dịch đặt hàng.
-- Các đội cần triển khai độc lập nhưng hiện phải phát hành toàn bộ hệ thống cùng lúc.
-- Một nhà cung cấp bên ngoài thay đổi schema khiến mô hình nội bộ bị ảnh hưởng.
-- Tác vụ gửi email có thể chậm hoặc thử lại mà không giữ request của khách hàng.
+- Pricing policies change frequently, yet every edit affects many unrelated parts.
+- Reporting requires querying large datasets and is slowing down order transactions.
+- Teams need to deploy independently, yet currently must release the entire system together.
+- An external provider changes its schema, impacting the internal model.
+- Sending emails may be slow or retried without blocking the customer's request.
 
-Những vấn đề cụ thể giúp chọn đúng giải pháp. Câu nói “chúng ta cần microservices” hoặc “phải dùng CQRS” chưa phải mô tả vấn đề.
+Concrete problems help select the right solution. Saying "we need microservices" or "we must use CQRS" is not yet a problem statement.
 
-## 2. Xác định ràng buộc và thuộc tính chất lượng
+## 2. Identifying Constraints and Quality Attributes
 
-Trước khi so sánh mẫu kiến trúc, hãy xác định điều hệ thống phải làm tốt và những giới hạn mà đội không thể bỏ qua.
+Before comparing architectural patterns, identify what the system must do well and which limits the team cannot ignore.
 
-### 2.1. Thuộc tính chất lượng thường gặp
+### 2.1. Common Quality Attributes
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ yêu cầu |
+| Attribute | Question to Answer | Requirement Example |
 |---|---|---|
-| Maintainability – Khả năng bảo trì | Có thể hiểu và thay đổi quy tắc với phạm vi ảnh hưởng nhỏ không? | Thay đổi chính sách hoàn trả không làm hỏng báo cáo khách hàng |
-| Modifiability – Khả năng thay đổi | Một phần có thể thay đổi mà không cần sửa nhiều phần khác không? | Quy tắc khuyến mãi được điều chỉnh độc lập |
-| Performance – Hiệu năng | Thời gian phản hồi và thông lượng cần đạt là bao nhiêu? | 95% yêu cầu tra cứu đơn phản hồi trong 300 ms ở tải dự kiến |
-| Scalability – Khả năng mở rộng | Phần nào cần tăng năng lực khi tải tăng? | Tìm kiếm cần mở rộng theo lưu lượng đọc |
-| Availability – Tính sẵn sàng | Hệ thống có thể gián đoạn bao lâu? | Dịch vụ đặt hàng cần đáp ứng mục tiêu sẵn sàng đã cam kết |
-| Reliability – Độ tin cậy | Làm sao tránh mất, lặp hoặc xử lý sai giao dịch? | Một yêu cầu thanh toán lặp không tạo hai lần ghi nhận |
-| Security – Bảo mật | Ai được phép xem hoặc thay đổi dữ liệu? | Chỉ nhân viên có thẩm quyền mới phê duyệt hoàn tiền |
-| Testability – Khả năng kiểm thử | Có thể kiểm tra quy tắc mà không cần dựng toàn bộ hạ tầng không? | Quy tắc tính phí được kiểm thử độc lập |
-| Operability – Khả năng vận hành | Đội có thể triển khai, quan sát và khôi phục sự cố không? | Có log, metric, trace và quy trình khôi phục phù hợp |
+| Maintainability | Can rules be understood and changed with small blast radius? | Changing the refund policy does not break customer reports |
+| Modifiability | Can one part change without modifying many others? | Promotion rules can be adjusted independently |
+| Performance | What response time and throughput must be met? | 95% of order lookup requests respond within 300 ms under expected load |
+| Scalability | Which parts need increased capacity as load grows? | Search needs to scale with read traffic |
+| Availability | How much downtime can the system tolerate? | Ordering service must meet committed availability targets |
+| Reliability | How do we avoid lost, duplicate, or corrupted transactions? | A duplicate payment request does not create two postings |
+| Security | Who is permitted to view or modify data? | Only authorized staff may approve refunds |
+| Testability | Can rules be verified without standing up the whole infrastructure? | Fee calculation rules are tested independently |
+| Operability | Can the team deploy, observe, and recover from incidents? | Suitable logs, metrics, traces, and recovery procedures exist |
 
-Không nên ghi tất cả thuộc tính ở mức “rất quan trọng”. Hãy chọn một số thuộc tính có ảnh hưởng lớn nhất, mô tả tình huống cụ thể và xác định mức chấp nhận được.
+Do not mark every attribute as "critical". Select a few with the greatest impact, describe concrete scenarios, and establish acceptable thresholds.
 
-### 2.2. Viết kịch bản chất lượng
+### 2.2. Writing Quality Scenarios
 
-Một kịch bản chất lượng nên có:
+A quality scenario should include:
 
-1. **Nguồn kích hoạt:** người dùng, hệ thống khác hoặc sự kiện nào tạo ra tình huống.
-2. **Điều kiện:** tải, trạng thái hệ thống, quy mô dữ liệu hoặc hoàn cảnh xảy ra.
-3. **Phản hồi mong muốn:** hệ thống cần làm gì.
-4. **Tiêu chí đo:** thời gian, tỷ lệ thành công, mức mất dữ liệu hoặc giới hạn khác.
+1. **Stimulus source:** which user, external system, or event triggers the situation.
+2. **Environment/Condition:** load, system state, data volume, or circumstances when it happens.
+3. **Desired response:** what the system must do.
+4. **Response measure:** timing, success rate, data loss bounds, or other metrics.
 
-Ví dụ:
+Example:
 
-> Khi khách hàng gửi yêu cầu xác nhận đơn trong giờ cao điểm với 1.000 yêu cầu mỗi giây, hệ thống phải phản hồi kết quả tiếp nhận trong 500 ms ở phân vị 95, không xác nhận hai lần cùng một đơn do request bị gửi lặp.
+> When customers send order confirmation requests during peak hours at 1,000 requests per second, the system must return an acceptance response within 500 ms at the 95th percentile and not confirm the same order twice due to retried requests.
 
-Kịch bản này giúp đội đánh giá cần tối ưu luồng đồng bộ, cơ chế idempotency, lưu trữ hay khả năng mở rộng. Nó hữu ích hơn câu “hệ thống phải nhanh và chịu tải cao”.
+This scenario helps the team evaluate whether to optimize synchronous flows, idempotency mechanisms, storage, or scalability. It is far more useful than saying "the system must be fast and handle high load".
 
-### 2.3. Ghi nhận ràng buộc thực tế
+### 2.3. Recording Practical Constraints
 
-Các ràng buộc có thể bao gồm:
+Constraints may include:
 
-- Năng lực và kinh nghiệm của đội ngũ.
-- Ngân sách, thời hạn và mức độ chấp nhận rủi ro.
-- Hệ thống cũ và hợp đồng với đối tác.
-- Quy định pháp lý, lưu trữ dữ liệu và yêu cầu kiểm toán.
-- Hạ tầng, nền tảng triển khai và công cụ vận hành sẵn có.
-- Cách tổ chức đội ngũ và quyền sở hữu sản phẩm.
-- Mức độ độc lập cần thiết giữa các nhóm.
+- Team capabilities and experience.
+- Budget, deadlines, and risk tolerance.
+- Legacy systems and partner contracts.
+- Legal regulations, data retention, and auditing requirements.
+- Available infrastructure, deployment platforms, and operational tooling.
+- Team topology and product ownership.
+- Required degree of independence between teams.
 
-Kiến trúc phải có thể vận hành được trong tổ chức hiện tại. Một hệ thống microservices đòi hỏi đội ngũ có khả năng quản lý nhiều dịch vụ, quan sát phân tán, triển khai tự động, bảo mật giao tiếp và xử lý lỗi mạng. Nếu tổ chức chưa có những năng lực đó, chi phí chuyển đổi có thể lớn hơn lợi ích.
+An architecture must be operable within the current organization. A microservices system requires teams capable of managing multiple services, distributed observability, automated deployments, securing inter-service communication, and handling network failures. If the organization lacks those capabilities yet, switching costs may exceed benefits.
 
-## 3. Những mẫu kiến trúc giải quyết các vấn đề khác nhau
+## 3. Architectural Patterns Solve Different Problems
 
-Các mẫu dưới đây không phải những lựa chọn loại trừ nhau. Chúng tác động ở các chiều khác nhau: tổ chức phụ thuộc trong mã nguồn, bảo vệ miền, phân chia đơn vị triển khai, mô hình đọc/ghi và cách giao tiếp.
+The patterns below are not mutually exclusive options. They act along different dimensions: organizing code dependencies, protecting the domain, splitting deployment units, read/write modeling, and communication styles.
 
-### 3.1. Layered Architecture – Kiến trúc phân lớp
+### 3.1. Layered Architecture
 
-Layered Architecture chia ứng dụng thành các lớp trách nhiệm. Một cấu trúc thường gặp:
+Layered Architecture divides an application into responsibility layers. A common structure:
 
-- **Presentation:** nhận request, xác thực đầu vào ở mức giao diện và trả response.
-- **Application:** điều phối use case, quản lý luồng công việc và gọi các thành phần cần thiết.
-- **Domain:** chứa mô hình miền, quy tắc, invariant và hành vi nghiệp vụ.
-- **Infrastructure:** triển khai lưu trữ, truy cập mạng, gửi email và tích hợp công nghệ.
+- **Presentation:** receives requests, validates input at the interface level, and returns responses.
+- **Application:** orchestrates use cases, manages workflow, and invokes needed components.
+- **Domain:** holds the domain model, rules, invariants, and business behavior.
+- **Infrastructure:** implements storage, network access, email sending, and technical integrations.
 
 ~~~mermaid
 flowchart TD
@@ -116,45 +116,45 @@ flowchart TD
     I --> D
 ~~~
 
-Sơ đồ này chỉ thể hiện cách phân chia trách nhiệm ở mức khái quát. Hướng phụ thuộc thực tế cần được kiểm soát để domain không bị ràng buộc vào framework hoặc database.
+This diagram only shows high-level separation of responsibilities. Actual dependency directions must be controlled so the domain is not bound to frameworks or databases.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Ứng dụng có quy mô nhỏ đến vừa và luồng xử lý tương đối rõ.
-- Đội cần cấu trúc dễ hiểu, dễ onboarding.
-- Các lớp trách nhiệm có thể tách biệt mà không cần nhiều cơ chế giao tiếp.
+- The application is small to medium-sized with relatively clear processing flows.
+- The team needs an easy-to-understand structure with straightforward onboarding.
+- Responsibility layers can be separated without needing complex communication mechanisms.
 
-**Rủi ro khi dùng không đúng:**
+**Risks when misused:**
 
-- Tạo quá nhiều lớp chỉ chuyển tiếp lời gọi mà không có trách nhiệm.
-- Đưa toàn bộ nghiệp vụ vào Application Service hoặc controller.
-- Domain phụ thuộc trực tiếp vào ORM, framework hoặc hạ tầng.
-- Cấu trúc phân lớp nhưng không có ranh giới module rõ ràng, dẫn đến phụ thuộc chéo.
+- Creating too many layers that only forward calls without real responsibility.
+- Putting all business logic into Application Services or controllers.
+- Domain depending directly on ORMs, frameworks, or infrastructure.
+- Layered structure without clear module boundaries, leading to cross-dependencies.
 
-Layered Architecture không có nghĩa mọi thao tác phải đi qua mọi lớp. Hãy giữ các lớp có trách nhiệm rõ ràng và để luồng đơn giản khi use case không cần thêm điều phối.
+Layered Architecture does not mean every operation must pass through every layer. Keep layers with clear responsibilities and leave flows simple when a use case does not require extra orchestration.
 
-### 3.2. Hexagonal Architecture – Kiến trúc lục giác
+### 3.2. Hexagonal Architecture
 
-Hexagonal Architecture (Ports and Adapters) đặt logic ứng dụng và miền ở trung tâm, giao tiếp với thế giới bên ngoài thông qua **port** và **adapter**.
+Hexagonal Architecture (Ports and Adapters) places application and domain logic at the center, communicating with the outside world through **ports** and **adapters**.
 
-- **Port:** mô tả một điểm giao tiếp hoặc khả năng mà ứng dụng cần cung cấp/tiếp nhận.
-- **Adapter:** triển khai cách kết nối cụ thể, chẳng hạn HTTP, database, message broker hoặc nhà cung cấp thanh toán.
+- **Port:** describes a communication point or capability the application needs to provide/receive.
+- **Adapter:** implements a concrete connection, such as HTTP, databases, message brokers, or payment providers.
 
-Ví dụ:
+Examples:
 
-- HTTP Controller là adapter nhận lệnh từ người dùng.
-- OrderRepository là port mà ứng dụng cần để lưu và tải đơn hàng.
-- Adapter dùng JPA hoặc SQL thực hiện port đó.
-- Adapter thanh toán giao tiếp với cổng thanh toán bên ngoài.
+- An HTTP Controller is an adapter receiving commands from users.
+- `OrderRepository` is a port the application needs to save and load orders.
+- An adapter using JPA or SQL implements that port.
+- A payment adapter communicates with an external payment gateway.
 
 ~~~mermaid
 flowchart TB
-    subgraph External["Bên ngoài"]
+    subgraph External["External"]
         HTTP["HTTP / UI"]
         DB["Database"]
         PSP["Payment Provider"]
     end
-    subgraph App["Ứng dụng và miền"]
+    subgraph App["Application and Domain"]
         IN["Input Port / Use Case"]
         DOMAIN["Domain Model"]
         OUT["Output Ports"]
@@ -166,269 +166,269 @@ flowchart TB
     OUT --> PSP
 ~~~
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Muốn bảo vệ mô hình miền khỏi framework và công nghệ bên ngoài.
-- Cần kiểm thử use case bằng adapter giả lập.
-- Có nhiều cách giao tiếp với cùng một năng lực, chẳng hạn HTTP và message consumer.
-- Muốn thay đổi database hoặc nhà cung cấp mà ít ảnh hưởng đến miền.
+- You want to protect the domain model from frameworks and external technologies.
+- You need to test use cases using simulated adapters.
+- Multiple channels interact with the same capability, such as HTTP and a message consumer.
+- You want to swap databases or providers with minimal impact on the domain.
 
-**Rủi ro khi dùng không đúng:**
+**Risks when misused:**
 
-- Tạo interface cho mọi lớp dù không có nhu cầu thay thế hoặc kiểm soát phụ thuộc.
-- Adapter chỉ đổi tên lời gọi, không có trách nhiệm chuyển đổi.
-- Port bị thiết kế theo API của database hoặc framework thay vì nhu cầu của ứng dụng.
-- Cấu trúc thư mục phức tạp hơn nhiều so với số use case thực tế.
+- Creating interfaces for every class even when there is no need for replacement or dependency control.
+- Adapters that merely rename calls without performing real translation.
+- Ports designed after database or framework APIs rather than application needs.
+- Directory structures far more complex than the actual number of use cases.
 
-Hexagonal Architecture không yêu cầu phải có sáu cạnh hoặc một sơ đồ lục giác trong mã nguồn. Ý tưởng cốt lõi là xác định ranh giới giao tiếp và giữ phụ thuộc hướng vào phần logic quan trọng.
+Hexagonal Architecture does not require six sides or a hexagonal diagram in source code. The core idea is defining communication boundaries and keeping dependencies pointing toward important logic.
 
-### 3.3. Modular Monolith – Ứng dụng nguyên khối có module
+### 3.3. Modular Monolith
 
-Modular Monolith là một ứng dụng được triển khai như một đơn vị, nhưng mã nguồn và trách nhiệm được chia thành các module có ranh giới rõ.
+A Modular Monolith is an application deployed as a single unit, while source code and responsibilities are divided into modules with clear boundaries.
 
-Ví dụ:
+Examples:
 
-- Ordering Module sở hữu quy tắc và dữ liệu đơn hàng.
-- Pricing Module sở hữu quy tắc báo giá.
-- Inventory Module sở hữu trạng thái và quy tắc tồn kho.
-- Identity Module quản lý tài khoản và quyền truy cập.
+- Ordering Module owns order rules and order data.
+- Pricing Module owns quoting rules.
+- Inventory Module owns stock state and rules.
+- Identity Module manages accounts and access rights.
 
-Các module có thể giao tiếp qua API nội bộ, application interface hoặc sự kiện nội bộ. Cần tránh việc một module truy cập trực tiếp bảng hoặc lớp nội bộ của module khác.
+Modules can communicate through internal APIs, application interfaces, or internal events. Avoid letting one module directly access tables or internal classes of another module.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Sản phẩm hoặc đội ngũ chưa đủ lớn để cần triển khai độc lập nhiều service.
-- Muốn có ranh giới miền rõ ràng nhưng vẫn giữ vận hành đơn giản.
-- Nhiều use case cần transaction nhất quán trong cùng ứng dụng.
-- Tổ chức muốn phát triển và kiểm chứng ranh giới trước khi tách triển khai.
+- The product or team is not yet large enough to warrant independently deploying multiple services.
+- You want clear domain boundaries while keeping operations simple.
+- Many use cases need consistent transactions within the same application.
+- The organization wants to evolve and validate boundaries before splitting deployments.
 
-**Rủi ro khi dùng không đúng:**
+**Risks when misused:**
 
-- Module chỉ là thư mục, mọi nơi vẫn gọi trực tiếp lẫn nhau.
-- Có database dùng chung nhưng không rõ module nào sở hữu bảng.
-- Một module thay đổi làm nhiều module khác phải sửa theo.
-- Dần hình thành một khối nguyên khối không có ranh giới thực.
+- Modules are merely folders, and everything still calls everything else directly.
+- A shared database exists without clear table ownership per module.
+- Changing one module forces edits across many other modules.
+- Gradually degenerating into a big ball of mud without real boundaries.
 
-Modular Monolith thường là điểm khởi đầu hợp lý cho một sản phẩm mới. Nó cho phép học từ ranh giới nghiệp vụ trong khi giữ chi phí triển khai và vận hành thấp.
+A Modular Monolith is often a sensible starting point for a new product. It lets teams learn about business boundaries while keeping deployment and operational costs low.
 
-### 3.4. Microservices – Kiến trúc dịch vụ nhỏ
+### 3.4. Microservices
 
-Microservices chia hệ thống thành các service có thể triển khai và vận hành độc lập. Mỗi service nên sở hữu một năng lực nghiệp vụ đủ rõ, có trách nhiệm dữ liệu và hợp đồng giao tiếp được quản lý.
+Microservices divide a system into independently deployable and operable services. Each service should own a sufficiently clear business capability, data responsibilities, and managed communication contracts.
 
-Trong DDD, Bounded Context có thể là một ứng viên để tổ chức ranh giới service, nhưng không có quy tắc bắt buộc một context tương ứng một service. Một context có thể được triển khai bằng nhiều service vì lý do tải hoặc vận hành; nhiều context nhỏ cũng có thể cùng nằm trong một đơn vị triển khai nếu điều đó phù hợp.
+In DDD, a Bounded Context can be a candidate for organizing service boundaries, though there is no rule requiring one context per service. One context may be deployed as multiple services for load or operational reasons; multiple small contexts can also reside in one deployment unit if appropriate.
 
-**Lợi ích có thể có:**
+**Potential benefits:**
 
-- Triển khai và mở rộng từng năng lực độc lập.
-- Đội ngũ có thể sở hữu vòng đời của service rõ hơn.
-- Cô lập một số lỗi và giới hạn phạm vi thay đổi.
-- Chọn công nghệ phù hợp cho từng nhu cầu khi tổ chức đủ năng lực quản trị.
+- Independent deployment and scaling of each capability.
+- Teams can own service lifecycles more clearly.
+- Isolating certain failures and limiting blast radius.
+- Choosing technologies suited to individual needs when the organization has adequate governance.
 
-**Chi phí và rủi ro:**
+**Costs and risks:**
 
-- Giao tiếp qua mạng có độ trễ, lỗi và trạng thái không chắc chắn.
-- Transaction phân tán và dữ liệu nhất quán cuối cùng khó xử lý hơn.
-- Cần quản lý phiên bản API, sự kiện và hợp đồng giữa các service.
-- Quan sát hệ thống cần log, metric, trace và tương quan request.
-- Triển khai, bảo mật, cấu hình và xử lý sự cố phức tạp hơn.
-- Một use case xuyên nhiều service có thể tạo chuỗi phụ thuộc và khó kiểm thử.
+- Network communication brings latency, failures, and uncertain states.
+- Distributed transactions and eventual consistency are harder to handle.
+- API, event, and inter-service contract versioning must be managed.
+- Observability requires logs, metrics, traces, and request correlation.
+- Deployment, security, configuration, and incident response are more complex.
+- A use case spanning multiple services can create dependency chains and become hard to test.
 
-Microservices phù hợp khi có lý do rõ ràng về khả năng triển khai độc lập, tải khác biệt, quyền sở hữu đội ngũ hoặc ranh giới vận hành. Chúng không tự động làm mô hình miền tốt hơn và không phải điều kiện để áp dụng DDD.
+Microservices are appropriate when there are clear reasons around independent deployment, differing load profiles, team ownership, or operational boundaries. They do not automatically improve the domain model and are not a prerequisite for applying DDD.
 
-### 3.5. CQRS – Tách mô hình đọc và ghi
+### 3.5. CQRS – Separating Read and Write Models
 
-CQRS (Command Query Responsibility Segregation) tách trách nhiệm xử lý thay đổi trạng thái (**Command**) khỏi trách nhiệm truy vấn dữ liệu (**Query**).
+CQRS (Command Query Responsibility Segregation) separates the responsibility of handling state changes (**Command**) from querying data (**Query**).
 
-- Command diễn đạt ý định thay đổi, chẳng hạn ConfirmOrder.
-- Query yêu cầu thông tin, chẳng hạn GetOrderDetails.
-- Mô hình ghi tập trung bảo vệ quy tắc và invariant.
-- Mô hình đọc có thể được tổ chức để trả dữ liệu thuận tiện cho từng màn hình hoặc báo cáo.
+- Commands express intent to change state, such as `ConfirmOrder`.
+- Queries request information, such as `GetOrderDetails`.
+- The write model focuses on protecting rules and invariants.
+- The read model can be organized to return data conveniently for each screen or report.
 
-CQRS có thể chỉ là hai đường xử lý trong một ứng dụng và dùng cùng database. Nó không bắt buộc phải có message broker, event sourcing hoặc hai service riêng.
+CQRS can simply be two processing paths inside one application using the same database. It does not require a message broker, event sourcing, or two separate services.
 
-**Cân nhắc CQRS khi:**
+**Consider CQRS when:**
 
-- Mô hình đọc và ghi có nhu cầu hoặc hình dạng dữ liệu khác nhau rõ rệt.
-- Truy vấn phức tạp làm ảnh hưởng đến luồng cập nhật quan trọng.
-- Có nhiều màn hình hoặc báo cáo cần projection riêng.
-- Cần mở rộng năng lực đọc độc lập với năng lực ghi.
+- Read and write models have markedly different needs or data shapes.
+- Complex queries impact critical update flows.
+- Multiple screens or reports require dedicated projections.
+- Read capacity needs to scale independently of write capacity.
 
-**Không cần CQRS khi:**
+**Do not use CQRS when:**
 
-- CRUD đơn giản, truy vấn và cập nhật có cùng cấu trúc.
-- Một mô hình dữ liệu duy nhất vẫn dễ hiểu và đủ hiệu năng.
-- Đội chưa có nhu cầu xử lý độ trễ đồng bộ hoặc dữ liệu đọc dẫn xuất.
+- Simple CRUD where queries and updates share the same structure.
+- A single data model remains easy to understand and performs adequately.
+- The team does not yet have a need to handle synchronization lag or derived read data.
 
-CQRS làm tăng số mô hình cần duy trì và có thể tạo độ trễ giữa dữ liệu ghi với dữ liệu đọc. Nếu dùng projection bất đồng bộ, giao diện và nghiệp vụ cần hiểu rằng kết quả đọc có thể chưa phản ánh ngay lệnh vừa thực hiện.
+CQRS increases the number of models to maintain and can introduce lag between written data and read data. When using asynchronous projections, UIs and business logic must understand that read results may not immediately reflect a just-executed command.
 
-### 3.6. Event-Driven Architecture – Kiến trúc hướng sự kiện
+### 3.6. Event-Driven Architecture
 
-Event-Driven Architecture sử dụng sự kiện để thông báo một điều đã xảy ra và cho phép thành phần khác phản ứng. Sự kiện có thể được truyền trong cùng tiến trình hoặc qua message broker giữa các ứng dụng.
+Event-Driven Architecture uses events to announce that something has happened and allow other components to react. Events can be passed within the same process or via a message broker across applications.
 
-Ví dụ:
+Example:
 
-- Ordering phát OrderConfirmed.
-- Fulfillment nhận sự kiện và tạo yêu cầu chuẩn bị hàng.
-- Notification nhận sự kiện và gửi thông báo cho khách.
-- Analytics nhận sự kiện để cập nhật số liệu.
+- Ordering emits `OrderConfirmed`.
+- Fulfillment receives the event and creates a pick-and-pack request.
+- Notification receives the event and notifies the customer.
+- Analytics receives the event to update metrics.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Các bên có thể xử lý độc lập và không cần kết quả đồng bộ ngay.
-- Muốn giảm phụ thuộc thời gian giữa producer và consumer.
-- Có nhiều consumer cần phản ứng với cùng một sự kiện.
-- Cần xử lý tác vụ nền, thử lại hoặc hấp thụ tải theo hàng đợi.
+- Parties can process independently and do not require an immediate synchronous result.
+- You want to reduce temporal coupling between producer and consumer.
+- Multiple consumers need to react to the same event.
+- Background tasks, retries, or queue-based load leveling are needed.
 
-**Rủi ro cần quản lý:**
+**Risks to manage:**
 
-- Consumer có thể nhận sự kiện trùng hoặc sai thứ tự.
-- Sự kiện có thể đến trễ hoặc không đến nếu hệ thống không có cơ chế bảo đảm phù hợp.
-- Dữ liệu giữa các context thường nhất quán cuối cùng, không nhất quán tức thời.
-- Khó truy vết một quy trình đi qua nhiều consumer.
-- Thay đổi schema có thể ảnh hưởng đến nhiều bên tiêu thụ.
+- Consumers may receive duplicate or out-of-order events.
+- Events may arrive late or be lost if the system lacks appropriate delivery guarantees.
+- Data across contexts is typically eventually consistent rather than immediately consistent.
+- Tracing a workflow across multiple consumers becomes harder.
+- Schema changes can affect multiple consuming parties.
 
-Event-driven không đồng nghĩa với việc mọi lời gọi phải chuyển thành event. Nếu người dùng cần kết quả ngay để quyết định tiếp theo, giao tiếp đồng bộ có thể đơn giản và rõ hơn.
+Event-driven does not mean every call must become an event. If the user needs an immediate result to decide what to do next, synchronous communication can be simpler and clearer.
 
-### 3.7. So sánh nhanh
+### 3.7. Quick Comparison
 
-| Mẫu kiến trúc | Vấn đề chính được giải quyết | Chi phí hoặc rủi ro nổi bật |
+| Architectural Pattern | Primary Problem Solved | Notable Cost or Risk |
 |---|---|---|
-| Layered | Chia trách nhiệm theo lớp | Lớp trung gian rỗng, phụ thuộc sai hướng |
-| Hexagonal | Bảo vệ logic miền qua port và adapter | Quá nhiều interface và adapter không cần thiết |
-| Modular Monolith | Ranh giới module trong một đơn vị triển khai | Ranh giới module bị phá vỡ theo thời gian |
-| Microservices | Triển khai, mở rộng và sở hữu độc lập | Vận hành phân tán, mạng, dữ liệu và hợp đồng |
-| CQRS | Tách nhu cầu đọc và ghi | Đồng bộ projection, nhiều mô hình |
-| Event-Driven | Phối hợp bất đồng bộ qua sự kiện | Trùng lặp, thứ tự, độ trễ và khả năng quan sát |
+| Layered | Separates responsibilities into layers | Empty pass-through layers, wrong dependency direction |
+| Hexagonal | Protects domain logic via ports and adapters | Too many unnecessary interfaces and adapters |
+| Modular Monolith | Module boundaries in a single deployment unit | Module boundaries eroding over time |
+| Microservices | Independent deployment, scaling, and ownership | Distributed operations, networking, data, and contracts |
+| CQRS | Separates read and write needs | Projection synchronization, multiple models |
+| Event-Driven | Asynchronous coordination via events | Duplicates, ordering, latency, and observability |
 
-Các mẫu này có thể kết hợp. Ví dụ, một Modular Monolith có thể dùng Hexagonal Architecture bên trong mỗi module, CQRS cho một use case đọc phức tạp và event nội bộ để thông báo thay đổi. Không cần triển khai Microservices chỉ vì đã dùng CQRS hoặc Event-Driven.
+These patterns can be combined. For example, a Modular Monolith can use Hexagonal Architecture inside each module, CQRS for a complex read use case, and internal events to announce changes. You do not need to deploy Microservices just because you use CQRS or Event-Driven patterns.
 
-## 4. Nhìn kiến trúc theo các chiều riêng biệt
+## 4. Viewing Architecture Across Separate Dimensions
 
-Một nguyên nhân khiến đội áp dụng quá nhiều mẫu là coi chúng như các lựa chọn cùng cấp. Thực tế, mỗi mẫu tác động đến một chiều khác nhau.
+One reason teams apply too many patterns is treating them as alternatives at the same level. In reality, each pattern affects a different dimension.
 
-| Chiều kiến trúc | Câu hỏi | Lựa chọn có thể xem xét |
+| Architectural Dimension | Question | Options to Consider |
 |---|---|---|
-| Tổ chức trách nhiệm | Mã nguồn được chia thành phần nào? | Layered, module theo Bounded Context |
-| Hướng phụ thuộc | Miền phụ thuộc vào framework và hạ tầng thế nào? | Hexagonal, Clean Architecture, Dependency Inversion |
-| Ranh giới triển khai | Thành phần được phát hành cùng nhau hay độc lập? | Modular Monolith, Microservices |
-| Mô hình tương tác | Thành phần trao đổi đồng bộ hay bất đồng bộ? | API, message, Event-Driven |
-| Mô hình đọc/ghi | Đọc và cập nhật có cần cấu trúc riêng không? | CRUD, CQRS |
-| Quản lý lịch sử thay đổi | Trạng thái hiện tại hay chuỗi sự kiện là nguồn chính? | State-based persistence, Event Sourcing |
+| Responsibility organization | How is source code divided? | Layered, modules by Bounded Context |
+| Dependency direction | How does the domain depend on frameworks and infrastructure? | Hexagonal, Clean Architecture, Dependency Inversion |
+| Deployment boundary | Are components released together or independently? | Modular Monolith, Microservices |
+| Interaction model | Do components communicate synchronously or asynchronously? | APIs, messaging, Event-Driven |
+| Read/write model | Do reads and updates need separate structures? | CRUD, CQRS |
+| Change history management | Is current state or an event stream the primary source of truth? | State-based persistence, Event Sourcing |
 
-Một hệ thống có thể chọn một phương án ở mỗi chiều mà không cần chọn mọi phương án trong cùng một hàng. Ví dụ: Modular Monolith + Hexagonal + CRUD + gọi đồng bộ là một kiến trúc hợp lệ nếu đáp ứng yêu cầu.
+A system can choose one option along each dimension without picking every option in a single row. For example: Modular Monolith + Hexagonal + CRUD + synchronous calls is a valid architecture if it meets requirements.
 
-### 4.1. Event-Driven không đồng nghĩa Event Sourcing
+### 4.1. Event-Driven Does Not Mean Event Sourcing
 
-Hai khái niệm này thường bị nhầm lẫn:
+These two concepts are often confused:
 
-- **Event-Driven Architecture:** các thành phần giao tiếp hoặc phản ứng dựa trên sự kiện.
-- **Event Sourcing:** trạng thái hiện tại của một đối tượng được tái dựng từ chuỗi sự kiện đã lưu làm nguồn dữ liệu chính.
+- **Event-Driven Architecture:** components communicate or react based on events.
+- **Event Sourcing:** the current state of an object is reconstructed from a sequence of stored events serving as the primary data source.
 
-Một hệ thống có thể phát domain event sau khi cập nhật trạng thái thông thường mà không dùng Event Sourcing. Event Sourcing có lợi trong một số bài toán cần lịch sử quyết định đầy đủ, nhưng làm tăng yêu cầu về versioning, replay, projection và quản lý dữ liệu lịch sử. Chỉ chọn khi nhu cầu nghiệp vụ thực sự cần.
+A system can emit domain events after updating state normally without using Event Sourcing. Event Sourcing is valuable in certain problems requiring a complete decision history, yet increases demands on versioning, replay, projections, and historical data management. Choose it only when business requirements truly warrant it.
 
-### 4.2. CQRS không đồng nghĩa Microservices
+### 4.2. CQRS Does Not Mean Microservices
 
-CQRS có thể nằm trong một module hoặc một tiến trình. Một hệ thống microservices cũng có thể dùng mô hình đọc/ghi đơn giản trong từng service. Hai lựa chọn giải quyết vấn đề khác nhau:
+CQRS can live inside one module or one process. A microservices system can also use a simple read/write model inside each service. The two choices solve different problems:
 
-- CQRS phân tách trách nhiệm đọc và ghi.
-- Microservices phân tách đơn vị triển khai và vận hành.
+- CQRS separates read and write responsibilities.
+- Microservices separate deployment and operational units.
 
-Chỉ kết hợp chúng khi có lý do cho cả hai.
+Combine them only when there are reasons for both.
 
-### 4.3. Hexagonal có thể kết hợp với Layered
+### 4.3. Hexagonal Can Combine with Layered
 
-Layered giúp phân chia trách nhiệm; Hexagonal nhấn mạnh ranh giới giao tiếp và hướng phụ thuộc. Một module có thể tổ chức application/domain/infrastructure theo lớp, đồng thời dùng port và adapter để đảo hướng phụ thuộc. Không cần tạo hai bộ cấu trúc trùng lặp chỉ để gắn hai tên kiến trúc.
+Layered helps divide responsibilities; Hexagonal emphasizes communication boundaries and dependency direction. A module can organize application/domain/infrastructure by layers while using ports and adapters to invert dependencies. Do not create two duplicate structures just to attach two architecture labels.
 
-## 5. Quy trình lựa chọn kiến trúc vừa đủ
+## 5. Process for Choosing Just-Enough Architecture
 
-### Bước 1: Nêu vấn đề cần giải quyết
+### Step 1: State the Problem to Solve
 
-Viết vấn đề bằng một câu có thể kiểm chứng. Ví dụ: “Thay đổi chính sách hoàn tiền thường buộc đội sửa cả phần báo cáo và tích hợp cổng thanh toán”. Xác định ảnh hưởng, tần suất và hậu quả.
+Write the problem in one verifiable sentence. For example: "Changing the refund policy frequently forces the team to modify both reporting and payment gateway integration." Identify impact, frequency, and consequences.
 
-Tránh bắt đầu bằng tên công nghệ. Nếu chưa thể nói rõ vấn đề, chưa có căn cứ để chọn mẫu kiến trúc.
+Avoid starting with technology names. If you cannot articulate the problem clearly, you lack grounds to choose an architectural pattern.
 
-### Bước 2: Xác định ranh giới nghiệp vụ
+### Step 2: Identify Business Boundaries
 
-Xem xét domain, subdomain và Bounded Context liên quan. Ghi rõ context sở hữu quy tắc nào, dữ liệu nào và ai chịu trách nhiệm. Xác định phụ thuộc giữa chúng qua Context Map.
+Examine relevant domains, subdomains, and Bounded Contexts. Document which context owns which rules, which data, and who is responsible. Identify dependencies between them via a Context Map.
 
-Nếu ranh giới nghiệp vụ chưa rõ, việc chia service hoặc database có thể chỉ chuyển sự mơ hồ vào kiến trúc kỹ thuật.
+If business boundaries are unclear, splitting services or databases may merely transfer ambiguity into technical architecture.
 
-### Bước 3: Xếp hạng thuộc tính chất lượng
+### Step 3: Rank Quality Attributes
 
-Chọn khoảng ba đến năm thuộc tính quan trọng nhất cho tình huống hiện tại. Mô tả kịch bản, tiêu chí đo và mức chấp nhận được. Ghi nhận cả những thuộc tính không được phép suy giảm, chẳng hạn tính chính xác tài chính hoặc khả năng kiểm toán.
+Select roughly three to five attributes most important for the current situation. Describe scenarios, measurement criteria, and acceptable thresholds. Note attributes that must not degrade, such as financial accuracy or auditability.
 
-### Bước 4: Kiểm tra ràng buộc và năng lực đội
+### Step 4: Check Constraints and Team Capabilities
 
-Đánh giá kỹ năng, hạ tầng, công cụ triển khai, khả năng giám sát và năng lực xử lý sự cố. Ước tính chi phí sở hữu, không chỉ chi phí viết mã ban đầu.
+Assess skills, infrastructure, deployment tooling, monitoring capabilities, and incident-handling capacity. Estimate total cost of ownership, not just initial coding cost.
 
-### Bước 5: Chọn phương án đơn giản nhất đáp ứng yêu cầu
+### Step 5: Pick the Simplest Option Meeting Requirements
 
-Bắt đầu bằng cấu trúc module và phụ thuộc rõ ràng. Có thể dùng Layered hoặc Hexagonal để bảo vệ miền, triển khai dưới dạng Modular Monolith và dùng giao tiếp đồng bộ khi chưa có nhu cầu bất đồng bộ.
+Start with clear module structure and dependencies. You can use Layered or Hexagonal to protect the domain, deploy as a Modular Monolith, and use synchronous communication until asynchronous needs arise.
 
-Đưa ra một hoặc hai phương án thay thế, nêu lý do chọn và lý do chưa chọn. Không cần lập danh sách dài mọi mẫu kiến trúc có thể dùng.
+Propose one or two alternatives, stating why one was chosen and why others were not. You do not need an exhaustive list of every possible pattern.
 
-### Bước 6: Kiểm tra bằng kịch bản và nguyên mẫu nhỏ
+### Step 6: Validate with Scenarios and Small Prototypes
 
-Thử một use case quan trọng, chẳng hạn xác nhận đơn hoặc hoàn tiền. Kiểm tra:
+Test a critical use case, such as confirming an order or issuing a refund. Verify:
 
-- Quy tắc miền có nằm ở nơi dễ hiểu và dễ kiểm thử không?
-- Có thể thay đổi adapter hoặc database mà không sửa mô hình miền không?
-- Các module có giữ được quyền sở hữu dữ liệu không?
-- Hiệu năng và độ tin cậy có đạt kịch bản chất lượng không?
-- Đội có thể triển khai, quan sát và khôi phục khi có lỗi không?
+- Are domain rules located where they are easy to understand and test?
+- Can an adapter or database be replaced without modifying the domain model?
+- Do modules retain data ownership?
+- Do performance and reliability satisfy quality scenarios?
+- Can the team deploy, observe, and recover when errors occur?
 
-### Bước 7: Ghi lại quyết định kiến trúc
+### Step 7: Record Architectural Decisions
 
-Lưu quyết định ngắn gọn theo cấu trúc:
+Document decisions concisely using a structured format:
 
-- Bối cảnh và vấn đề.
-- Các thuộc tính chất lượng và ràng buộc.
-- Phương án được chọn.
-- Các phương án đã cân nhắc.
-- Lý do và đánh đổi.
-- Hệ quả cần chấp nhận.
-- Điều kiện khiến quyết định cần được xem xét lại.
+- Context and problem.
+- Quality attributes and constraints.
+- Chosen option.
+- Options considered.
+- Rationale and trade-offs.
+- Consequences to accept.
+- Conditions triggering a review of the decision.
 
-### Bước 8: Đánh giá lại khi có bằng chứng mới
+### Step 8: Re-evaluate When New Evidence Emerges
 
-Kiến trúc không phải quyết định bất biến. Khi tải, cơ cấu đội, quy tắc nghiệp vụ hoặc nhu cầu triển khai thay đổi, hãy đánh giá lại. Không nên tách service chỉ vì dự báo mơ hồ; hãy dùng số liệu về nút thắt, phạm vi thay đổi và nhu cầu triển khai độc lập.
+Architecture is not an immutable decision. When load, team structure, business rules, or deployment needs change, re-evaluate. Do not split services on vague forecasts; rely on metrics about bottlenecks, change scope, and independent deployment needs.
 
 ~~~mermaid
 flowchart TD
-    A["Mô tả vấn đề thực tế"] --> B["Xác định Bounded Context và phụ thuộc"]
-    B --> C["Chọn thuộc tính chất lượng quan trọng"]
-    C --> D["Kiểm tra ràng buộc và năng lực đội"]
-    D --> E["Đề xuất kiến trúc đơn giản đáp ứng yêu cầu"]
-    E --> F["Thử với use case và kịch bản chất lượng"]
-    F --> G{"Đạt yêu cầu?"}
-    G -->|Chưa| H["Điều chỉnh cấu trúc hoặc chọn mẫu bổ sung"]
+    A["Describe real problem"] --> B["Identify Bounded Contexts and dependencies"]
+    B --> C["Select key quality attributes"]
+    C --> D["Check constraints and team capabilities"]
+    D --> E["Propose simplest architecture meeting requirements"]
+    E --> F["Test with use case and quality scenarios"]
+    F --> G{"Meets requirements?"}
+    G -->|Not yet| H["Adjust structure or choose additional pattern"]
     H --> F
-    G -->|Đạt| I["Ghi quyết định và đánh đổi"]
-    I --> J["Theo dõi và xem xét lại khi bối cảnh đổi"]
+    G -->|Yes| I["Record decision and trade-offs"]
+    I --> J["Monitor and revisit when context changes"]
 ~~~
 
-## 6. Ví dụ: chọn kiến trúc cho một hệ thống bán hàng trực tuyến
+## 6. Example: Choosing Architecture for an Online Retail System
 
-Giả sử một đội nhỏ đang xây dựng hệ thống bán hàng trực tuyến. Hệ thống có các năng lực:
+Suppose a small team is building an online retail system. The system has these capabilities:
 
-- Catalog quản lý thông tin sản phẩm.
-- Pricing tính giá và khuyến mãi.
-- Ordering tiếp nhận và xác nhận đơn.
-- Inventory quản lý tồn kho.
-- Payment tích hợp cổng thanh toán.
-- Notification gửi email và tin nhắn.
+- Catalog manages product information.
+- Pricing calculates prices and promotions.
+- Ordering receives and confirms orders.
+- Inventory manages stock.
+- Payment integrates with payment gateways.
+- Notification sends emails and messages.
 
-Ở giai đoạn đầu, lưu lượng vừa phải, đội có sáu kỹ sư và một nhóm vận hành nhỏ. Yêu cầu quan trọng nhất là thay đổi quy tắc dễ kiểm soát, bảo toàn giao dịch và có thể phát hành thường xuyên.
+In the early stage, traffic is moderate, the team has six engineers, and there is a small operations group. Top priorities are controllable rule changes, preserving transactions, and frequent releases.
 
-### 6.1. Phương án khởi đầu
+### 6.1. Starting Option
 
-Một lựa chọn phù hợp có thể là:
+A suitable choice may be:
 
-- **Modular Monolith:** tổ chức các module theo trách nhiệm nghiệp vụ.
-- **Hexagonal hoặc Layered có kiểm soát:** giữ domain độc lập với framework và database.
-- **Giao tiếp đồng bộ trong các use case cần kết quả ngay:** ví dụ yêu cầu báo giá hoặc giữ chỗ hàng.
-- **Sự kiện nội bộ cho tác vụ không cần phản hồi tức thời:** ví dụ gửi email sau khi đơn được xác nhận.
-- **CRUD hoặc mô hình đọc đơn giản:** cho đến khi có bằng chứng về nhu cầu CQRS.
+- **Modular Monolith:** organize modules by business responsibility.
+- **Controlled Hexagonal or Layered:** keep the domain independent of frameworks and databases.
+- **Synchronous communication for use cases needing immediate results:** e.g., requesting quotes or reserving stock.
+- **Internal events for work not needing immediate responses:** e.g., sending email after order confirmation.
+- **CRUD or simple read models:** until evidence emerges for CQRS.
 
 ~~~mermaid
 flowchart TB
@@ -446,194 +446,194 @@ flowchart TB
     NOTI --> EMAIL["Email Provider"]
 ~~~
 
-Các module có thể cùng dùng một tiến trình và hạ tầng triển khai, nhưng mỗi module sở hữu mô hình và dữ liệu nghiệp vụ của mình. Nếu dùng chung một database vật lý, cần giữ quyền truy cập bảng theo module và tránh truy vấn chéo vào schema nội bộ.
+Modules can share one process and deployment infrastructure, while each module owns its own business model and data. If sharing one physical database, keep table access scoped per module and avoid cross-querying internal schemas.
 
-### 6.2. Vì sao chưa cần Microservices?
+### 6.2. Why Are Microservices Not Needed Yet?
 
-Hiện tại chưa có nhu cầu triển khai độc lập hoặc mở rộng khác biệt đủ lớn. Đội nhỏ có thể phối hợp phát hành toàn ứng dụng. Tách thành nhiều service ngay sẽ tạo thêm pipeline, cấu hình, giám sát, xác thực giữa service, quản lý lỗi mạng và quy trình xử lý dữ liệu phân tán.
+Currently, there is no sufficiently large need for independent deployment or differing scaling profiles. A small team can coordinate releasing the whole application. Splitting into many services upfront adds pipelines, configuration, monitoring, service-to-service authentication, network error handling, and distributed data workflows.
 
-Giữ Modular Monolith giúp đội học xem ranh giới Ordering, Pricing và Inventory có phù hợp không. Khi có bằng chứng về tải, quyền sở hữu hoặc nhu cầu phát hành độc lập, có thể tách một module với hợp đồng đã rõ.
+Keeping a Modular Monolith helps the team learn whether Ordering, Pricing, and Inventory boundaries fit. When evidence on load, ownership, or independent release needs appears, a module can be extracted with already-clear contracts.
 
-### 6.3. Vì sao vẫn dùng sự kiện cho một số công việc?
+### 6.3. Why Still Use Events for Certain Work?
 
-Sau khi đơn được xác nhận, gửi email thông báo không cần nằm trong thời gian phản hồi của request xác nhận đơn. Một handler có thể nhận OrderConfirmed và gửi thông báo ở chế độ nền.
+After an order is confirmed, sending a notification email does not need to sit within the response time of the confirm-order request. A handler can receive `OrderConfirmed` and send the notification in the background.
 
-Tác vụ gửi email có thể thử lại khi nhà cung cấp tạm thời lỗi. Điều này không buộc toàn bộ hệ thống phải chuyển sang kiến trúc event-driven phân tán. Một cơ chế hàng đợi hoặc event nội bộ vừa đủ có thể đáp ứng nhu cầu.
+Email sending can retry if the provider temporarily fails. This does not force the entire system into a distributed event-driven architecture. A sufficient queue or internal event mechanism can meet the need.
 
-### 6.4. Khi nào nên bổ sung CQRS?
+### 6.4. When Should CQRS Be Added?
 
-Sau một thời gian, báo cáo lịch sử đơn hàng có thể cần kết hợp nhiều nguồn, truy vấn phức tạp và làm chậm các thao tác cập nhật. Nếu số liệu cho thấy đây là nút thắt thực sự, đội có thể tạo read model riêng cho báo cáo hoặc màn hình tổng hợp.
+Over time, order history reports may need to combine multiple sources, run complex queries, and slow down update operations. If metrics show this is an actual bottleneck, the team can create a dedicated read model for reports or summary screens.
 
-Chỉ use case có nhu cầu rõ mới cần mô hình đọc riêng. Các thao tác cập nhật đơn vẫn dùng mô hình ghi bảo vệ invariant. Những màn hình đơn giản có thể tiếp tục dùng truy vấn thông thường.
+Only use cases with clear needs require separate read models. Order updates continue using the write model protecting invariants. Simple screens can continue using regular queries.
 
-### 6.5. Khi nào cân nhắc tách một service?
+### 6.5. When to Consider Extracting a Service?
 
-Ví dụ, Notification tăng tải đột biến theo chiến dịch, cần triển khai độc lập và có thể hoạt động với dữ liệu sự kiện đã công bố. Khi đó, tách Notification thành service có thể đem lại lợi ích thực tế.
+For example, Notification experiences sudden campaign spikes, needs independent deployment, and can operate solely on published event data. In that case, extracting Notification into a service can yield real benefits.
 
-Trước khi tách, cần có:
+Before extracting, you need:
 
-- Hợp đồng sự kiện ổn định và có phiên bản.
-- Cơ chế xử lý sự kiện trùng và thử lại.
-- Theo dõi lỗi, độ trễ và hàng đợi tồn đọng.
-- Quy trình triển khai và khôi phục độc lập.
-- Chủ sở hữu chịu trách nhiệm vận hành service.
+- Stable, versioned event contracts.
+- Mechanisms for handling duplicate events and retries.
+- Monitoring for errors, latency, and queue backlogs.
+- Independent deployment and recovery procedures.
+- An owner responsible for operating the service.
 
-Nếu chưa có những điều kiện đó, tách service có thể chỉ chuyển sự phức tạp vào vận hành.
+Without those prerequisites, splitting out a service may simply push complexity into operations.
 
-## 7. Dấu hiệu cho thấy nên bổ sung mẫu kiến trúc
+## 7. Signs Indicating a Pattern Should Be Added
 
-| Dấu hiệu quan sát được | Hướng xem xét | Bằng chứng cần thu thập |
+| Observed Sign | Direction to Consider | Evidence to Gather |
 |---|---|---|
-| Domain phụ thuộc trực tiếp vào ORM hoặc framework | Hexagonal / Dependency Inversion | Khó kiểm thử, khó thay adapter, thay đổi công nghệ lan vào miền |
-| Module thường xuyên sửa dữ liệu nội bộ của nhau | Làm rõ module boundary, API nội bộ | Lịch sử thay đổi, lỗi do truy cập chéo, ownership không rõ |
-| Một phần cần triển khai hoặc mở rộng độc lập | Tách service có chọn lọc | Tải, lịch phát hành, yêu cầu cô lập và năng lực đội |
-| Truy vấn đọc làm chậm cập nhật | Read model riêng hoặc CQRS | Query plan, latency, CPU, contention và hình dạng truy vấn |
-| Công việc nền giữ request quá lâu | Queue hoặc Event-Driven | Thời gian xử lý, mức chấp nhận độ trễ, nhu cầu retry |
-| Nhiều consumer cần phản ứng với một thay đổi | Published Domain Event | Số consumer, hợp đồng, yêu cầu thứ tự và idempotency |
-| Nhà cung cấp có mô hình không phù hợp với miền nội bộ | Anti-Corruption Layer | Khác biệt ngữ nghĩa, tần suất thay đổi và phạm vi ảnh hưởng |
-| Lịch sử mọi thay đổi trạng thái là yêu cầu nghiệp vụ | Xem xét Event Sourcing | Yêu cầu kiểm toán, replay, truy vết và chi phí lưu trữ |
+| Domain directly depends on ORM or framework | Hexagonal / Dependency Inversion | Hard to test, hard to swap adapters, tech changes leak into domain |
+| Modules frequently edit each other's internal data | Clarify module boundaries, internal APIs | Change history, bugs from cross-access, unclear ownership |
+| One part needs independent deployment or scaling | Selective service extraction | Load, release cadence, isolation needs, and team capacity |
+| Read queries slow down updates | Dedicated read model or CQRS | Query plans, latency, CPU, contention, and query shapes |
+| Background work holds requests too long | Queue or Event-Driven | Processing duration, latency tolerance, retry needs |
+| Multiple consumers must react to one change | Published Domain Event | Number of consumers, contracts, ordering, and idempotency needs |
+| Vendor has a model ill-suited to internal domain | Anti-Corruption Layer | Semantic mismatch, change frequency, and blast radius |
+| History of every state change is a business requirement | Consider Event Sourcing | Audit, replay, traceability requirements, and storage cost |
 
-Các dấu hiệu là lý do để điều tra, không phải lệnh tự động áp dụng một mẫu. Ví dụ, truy vấn chậm có thể do index, câu SQL hoặc cache chưa hợp lý; không nhất thiết phải triển khai CQRS.
+Signs are reasons to investigate, not automatic orders to apply a pattern. For example, slow queries may stem from missing indexes, SQL queries, or caching; they do not necessarily require CQRS.
 
-## 8. Quản lý dữ liệu và transaction giữa các ranh giới
+## 8. Managing Data and Transactions Across Boundaries
 
-Kiến trúc ứng dụng theo DDD cần làm rõ context nào sở hữu dữ liệu và quy tắc thay đổi dữ liệu đó.
+DDD application architecture must clarify which context owns data and the rules for modifying it.
 
-### 8.1. Mỗi context sở hữu mô hình và quy tắc của mình
+### 8.1. Each Context Owns Its Model and Rules
 
-Ordering sở hữu trạng thái đơn hàng và quy tắc xác nhận. Inventory sở hữu số lượng và giữ chỗ. Payment sở hữu giao dịch thanh toán. Context khác có thể nhận dữ liệu qua hợp đồng nhưng không nên tự sửa bảng nội bộ của context sở hữu.
+Ordering owns order status and confirmation rules. Inventory owns quantities and reservations. Payment owns payment transactions. Other contexts can receive data via contracts but should not directly update tables internal to the owning context.
 
-Nếu nhiều context cùng cập nhật một bảng hoặc cùng quyết định ý nghĩa của một trường, ranh giới trách nhiệm đang không rõ.
+If multiple contexts update the same table or jointly decide the meaning of a field, responsibility boundaries are unclear.
 
-### 8.2. Transaction cục bộ và quy trình nhiều bước
+### 8.2. Local Transactions and Multi-Step Workflows
 
-Trong một module hoặc service, transaction database thường phù hợp để bảo vệ invariant cục bộ. Khi một use case đi qua nhiều context, không nên giả định có thể dùng một transaction ACID xuyên mọi hệ thống.
+Within one module or service, database transactions are usually suitable for protecting local invariants. When a use case spans multiple contexts, do not assume a single ACID transaction can span all systems.
 
-Ví dụ xác nhận đơn có thể gồm:
+For example, confirming an order may consist of:
 
-1. Ordering tiếp nhận yêu cầu.
-2. Inventory giữ chỗ hàng.
-3. Payment xác nhận điều kiện thanh toán.
-4. Ordering xác nhận đơn sau khi có đủ kết quả.
+1. Ordering accepts the request.
+2. Inventory reserves stock.
+3. Payment verifies payment conditions.
+4. Ordering confirms the order once all results are gathered.
 
-Nếu bước thanh toán thất bại sau khi giữ chỗ, hệ thống cần giải phóng giữ chỗ hoặc xử lý theo chính sách. Đây là quy trình nhiều bước có thể cần Saga hoặc cơ chế điều phối tương ứng khi được triển khai phân tán. **Saga** phối hợp một chuỗi transaction cục bộ ở các context; khi một bước không thành công, quy trình có thể chạy hành động bù trừ đã định nghĩa để đưa nghiệp vụ về trạng thái chấp nhận được. Saga không tạo ra một transaction ACID toàn cục và cần xử lý retry, timeout, sự kiện đến trễ cùng các trường hợp bù trừ thất bại.
+If the payment step fails after stock reservation, the system must release the reservation or handle it per policy. This is a multi-step workflow that may require a Saga or corresponding orchestration mechanism when deployed distributedly. A **Saga** coordinates a sequence of local transactions across contexts; when one step fails, the workflow can run defined compensating actions to bring the business to an acceptable state. A Saga does not create a global ACID transaction and must handle retries, timeouts, late events, and failed compensations.
 
-Không cần đưa Saga vào mọi use case. Chỉ xem xét khi có nhiều transaction cục bộ cần phối hợp và phải định nghĩa rõ hành động bù trừ, thời hạn, retry và trạng thái trung gian.
+Do not force Sagas into every use case. Consider them only when multiple local transactions must be coordinated, and clearly define compensating actions, timeouts, retries, and intermediate states.
 
-### 8.3. Nhất quán cuối cùng cần được thể hiện trong nghiệp vụ
+### 8.3. Eventual Consistency Must Be Reflected in Business Logic
 
-Khi dùng sự kiện bất đồng bộ, một context có thể chưa thấy ngay thay đổi từ context khác. Điều này cần được phản ánh trong trải nghiệm và quy tắc:
+When using asynchronous events, one context may not immediately see changes from another context. This must be reflected in user experience and rules:
 
-- Giao diện hiển thị trạng thái “Đang xử lý” thay vì khẳng định hoàn tất quá sớm.
-- Người dùng có thể tra cứu trạng thái mới nhất từ context sở hữu.
-- Consumer xử lý sự kiện lặp một cách an toàn.
-- Có cơ chế phát hiện và xử lý sự kiện thất lạc hoặc bị kẹt.
-- Nghiệp vụ xác định khoảng thời gian chấp nhận được cho trạng thái chưa đồng bộ.
+- UI displays a "Processing" status rather than confirming completion prematurely.
+- Users can query the latest status from the owning context.
+- Consumers handle duplicate events safely.
+- Mechanisms exist to detect and handle lost or stuck events.
+- Business rules define acceptable windows for unsynchronized state.
 
-Không nên dùng nhất quán cuối cùng ở nơi nghiệp vụ đòi hỏi quyết định tức thời, chẳng hạn xác nhận một số lượng tồn kho cuối cùng mà không có cơ chế giữ chỗ đáng tin cậy.
+Do not use eventual consistency where the business demands immediate decisions, such as confirming the last remaining inventory item without a reliable reservation mechanism.
 
-## 9. Các nguyên tắc giúp giữ kiến trúc vừa đủ
+## 9. Principles for Keeping Architecture Just-Enough
 
-**Bảo vệ điều quan trọng nhất trước.** Mô hình miền và quy tắc cốt lõi cần rõ ràng, dễ kiểm thử. Không cần tạo nhiều tầng nếu chúng không bảo vệ được một ranh giới hoặc trách nhiệm cụ thể.
+**Protect what matters most first.** The domain model and core rules need to be clear and testable. Do not create many layers if they fail to protect a specific boundary or responsibility.
 
-**Tách theo lý do thay đổi.** Hai phần có thể nằm cùng module nếu chúng thường thay đổi cùng nhau và có cùng trách nhiệm. Hai phần nên tách khi quy tắc, quyền sở hữu hoặc nhịp thay đổi khác nhau rõ rệt.
+**Split by reason to change.** Two parts can live in the same module if they typically change together and share the same responsibility. Two parts should be separated when rules, ownership, or rates of change differ markedly.
 
-**Giữ ranh giới nghiệp vụ trước ranh giới triển khai.** Hãy hiểu Bounded Context và hợp đồng trước khi quyết định service, database hoặc message broker.
+**Keep business boundaries ahead of deployment boundaries.** Understand Bounded Contexts and contracts before deciding on services, databases, or message brokers.
 
-**Chỉ phân tán khi có lợi ích đo được.** Mạng, triển khai độc lập và mở rộng riêng có giá trị, nhưng đi cùng chi phí quan sát, bảo mật, xử lý lỗi và dữ liệu phân tán.
+**Distribute only for measurable gain.** Networking, independent deployment, and separate scaling have value, yet bring observability, security, error handling, and distributed data costs.
 
-**Dùng giao tiếp đồng bộ khi cần câu trả lời ngay.** API request/response thường dễ hiểu cho các quyết định cần kết quả tức thời. Dùng sự kiện khi các bên có thể phản ứng độc lập và chấp nhận độ trễ.
+**Use synchronous communication when an immediate answer is needed.** Request/response APIs are usually easier to understand for decisions requiring immediate outcomes. Use events when parties can react independently and tolerate latency.
 
-**Không tạo abstraction trước nhu cầu.** Interface, adapter, factory, event bus hoặc service riêng cần có trách nhiệm cụ thể. Abstraction rỗng làm người đọc phải đi qua nhiều tệp mà không hiểu thêm nghiệp vụ.
+**Do not create abstractions ahead of need.** Interfaces, adapters, factories, event buses, or separate services need concrete responsibilities. Empty abstractions force readers through many files without adding business understanding.
 
-**Ghi lại đánh đổi.** Mỗi lựa chọn đều có chi phí. Ghi lý do chọn và điều kiện xem xét lại để người khác hiểu quyết định trong bối cảnh ban đầu.
+**Document trade-offs.** Every choice has a cost. Record reasons for choosing and review conditions so others understand the decision in its original context.
 
-**Đo trước khi tối ưu.** Dùng metric, trace, log, profile và phản hồi người dùng để xác định nút thắt. Không dùng Microservices, CQRS hoặc cache như giải pháp mặc định cho mọi vấn đề hiệu năng.
+**Measure before optimizing.** Use metrics, traces, logs, profiles, and user feedback to pinpoint bottlenecks. Do not use Microservices, CQRS, or caches as default fixes for every performance issue.
 
-## 10. Mẫu ghi nhận quyết định kiến trúc
+## 10. Template for Recording Architectural Decisions
 
-Có thể dùng mẫu Architecture Decision Record (ADR) ngắn sau:
+You can use the following short Architecture Decision Record (ADR) template:
 
 ~~~text
-# ADR: [Tên quyết định]
+# ADR: [Decision Name]
 
-## Trạng thái
-Đề xuất / Đã chấp nhận / Đã thay thế
+## Status
+Proposed / Accepted / Superseded
 
-## Bối cảnh
-- Vấn đề nghiệp vụ hoặc kỹ thuật:
-- Bounded Context liên quan:
-- Thuộc tính chất lượng quan trọng:
-- Ràng buộc:
+## Context
+- Business or technical problem:
+- Related Bounded Contexts:
+- Key quality attributes:
+- Constraints:
 
-## Quyết định
-- Phương án được chọn:
-- Phạm vi áp dụng:
-- Các lựa chọn không áp dụng:
+## Decision
+- Chosen option:
+- Applicable scope:
+- Options not chosen:
 
-## Lý do
-- Bằng chứng:
-- Lợi ích kỳ vọng:
-- Vì sao phương án khác chưa phù hợp:
+## Rationale
+- Evidence:
+- Expected benefits:
+- Why other options do not fit yet:
 
-## Đánh đổi và hệ quả
-- Chi phí phát triển:
-- Chi phí vận hành:
-- Rủi ro:
-- Tác động đến các context khác:
+## Trade-offs and Consequences
+- Development cost:
+- Operational cost:
+- Risks:
+- Impact on other contexts:
 
-## Điều kiện xem xét lại
-- Chỉ số hoặc sự kiện kích hoạt:
-- Người chịu trách nhiệm:
-- Ngày xem xét:
+## Review Conditions
+- Triggering metrics or events:
+- Owner:
+- Review date:
 ~~~
 
-Ví dụ:
+Example:
 
-| Mục | Nội dung |
+| Item | Content |
 |---|---|
-| Vấn đề | Đội nhỏ cần ranh giới nghiệp vụ rõ nhưng chưa cần triển khai độc lập |
-| Quyết định | Dùng Modular Monolith, module theo Bounded Context |
-| Lý do | Giữ vận hành đơn giản, dễ phát hành và kiểm thử; ranh giới module tạo cơ sở thay đổi sau này |
-| Đánh đổi | Các module cùng phát hành và cùng chia sẻ tài nguyên tiến trình |
-| Điều kiện xem xét lại | Một module có nhu cầu mở rộng hoặc phát hành độc lập được chứng minh bằng số liệu |
+| Problem | Small team needs clear business boundaries without needing independent deployment yet |
+| Decision | Use Modular Monolith with modules by Bounded Context |
+| Rationale | Keeps operations simple, easy to release and test; module boundaries provide a basis for future change |
+| Trade-offs | Modules release together and share process resources |
+| Review Conditions | A module has scaling or independent release needs proven by metrics |
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Áp dụng mọi mẫu cùng lúc.** Kết hợp Microservices, CQRS, Event Sourcing, Event-Driven và Hexagonal từ đầu có thể tạo nhiều cơ chế mà chưa có nhu cầu. Chọn theo vấn đề và bổ sung từng phần khi có bằng chứng.
+**Applying every pattern at once.** Combining Microservices, CQRS, Event Sourcing, Event-Driven, and Hexagonal from the start can introduce many mechanisms before there is a need. Choose by problem and add pieces as evidence dictates.
 
-**Đồng nhất DDD với Microservices.** DDD tập trung vào mô hình và ranh giới miền. Có thể áp dụng DDD trong một Modular Monolith hoặc ứng dụng đơn giản.
+**Equating DDD with Microservices.** DDD focuses on models and domain boundaries. DDD can be applied in a Modular Monolith or a simple application.
 
-**Tách service theo danh từ hoặc bảng dữ liệu.** Một service cho Customer, một service cho Product và một service cho Address chưa chắc tạo ra ranh giới nghiệp vụ có ý nghĩa. Hãy phân chia theo năng lực và trách nhiệm.
+**Splitting services by nouns or database tables.** One service for Customer, one for Product, and one for Address does not necessarily create meaningful business boundaries. Split by capability and responsibility.
 
-**Dùng CQRS cho mọi màn hình.** Hai mô hình đọc/ghi làm tăng công sức đồng bộ và duy trì. Chỉ dùng khi nhu cầu đọc và ghi thực sự khác biệt.
+**Using CQRS for every screen.** Two read/write models increase synchronization and maintenance effort. Use only when read and write needs truly diverge.
 
-**Biến mọi thao tác thành sự kiện.** Sự kiện không thay thế mọi API. Luồng cần kết quả ngay thường rõ ràng hơn với giao tiếp đồng bộ.
+**Turning every operation into an event.** Events do not replace every API. Flows needing immediate results are often clearer with synchronous communication.
 
-**Nhầm Event-Driven với Event Sourcing.** Phát sự kiện sau khi lưu trạng thái không có nghĩa chuỗi sự kiện là nguồn dữ liệu chính.
+**Confusing Event-Driven with Event Sourcing.** Emitting events after saving state does not mean the event stream is the primary source of truth.
 
-**Tạo interface và adapter không có mục đích.** Mỗi abstraction cần bảo vệ một ranh giới, hỗ trợ thay thế hoặc làm rõ hợp đồng. Nếu không, nó chỉ làm luồng điều khiển khó theo dõi.
+**Creating purposeless interfaces and adapters.** Each abstraction should protect a boundary, support replacement, or clarify a contract. Otherwise, it just makes control flow harder to follow.
 
-**Bỏ qua năng lực vận hành.** Tách service mà không có log, metric, trace, cảnh báo và quy trình khôi phục sẽ làm thời gian xử lý sự cố tăng lên.
+**Ignoring operational capacity.** Splitting services without logs, metrics, traces, alerts, and recovery procedures increases incident resolution time.
 
-**Để database dùng chung phá vỡ module boundary.** Các module có thể cùng dùng một database vật lý, nhưng cần quyền sở hữu schema và quy tắc truy cập rõ ràng.
+**Letting a shared database break module boundaries.** Modules can share a physical database, yet need clear schema ownership and access rules.
 
-**Không xem xét lại quyết định.** Kiến trúc phù hợp ở giai đoạn đầu có thể không còn phù hợp khi tải, đội ngũ hoặc chiến lược thay đổi. Hãy gắn quyết định với chỉ số và điều kiện xem xét lại.
+**Never revisiting decisions.** An architecture fitting an early stage may no longer fit when load, team, or strategy changes. Tie decisions to metrics and review conditions.
 
-## 12. Tiêu chí tự kiểm tra
+## 12. Self-Check Criteria
 
-Trước khi chốt kiến trúc ứng dụng, hãy kiểm tra:
+Before finalizing application architecture, verify:
 
-- Vấn đề cần giải quyết đã được mô tả cụ thể chưa?
-- Các Bounded Context và trách nhiệm nghiệp vụ liên quan đã rõ chưa?
-- Những thuộc tính chất lượng quan trọng có kịch bản và tiêu chí đo chưa?
-- Các ràng buộc về đội ngũ, hạ tầng, bảo mật và vận hành đã được tính đến chưa?
-- Mỗi mẫu kiến trúc được chọn có giải quyết một vấn đề xác định không?
-- Có phân biệt tổ chức mã nguồn, hướng phụ thuộc, đơn vị triển khai và mô hình giao tiếp không?
-- Đã cân nhắc phương án đơn giản hơn chưa?
-- Quyền sở hữu dữ liệu và hợp đồng giữa các context có rõ không?
-- Transaction, retry, idempotency và độ trễ đã được xem xét ở nơi cần thiết chưa?
-- Đội có đủ năng lực triển khai, giám sát và khôi phục kiến trúc đã chọn không?
-- Các đánh đổi và điều kiện xem xét lại có được ghi lại không?
+- Has the problem to solve been described concretely?
+- Are the relevant Bounded Contexts and business responsibilities clear?
+- Do key quality attributes have scenarios and measurement criteria?
+- Have team, infrastructure, security, and operational constraints been factored in?
+- Does each chosen architectural pattern solve an identified problem?
+- Have source-code organization, dependency direction, deployment units, and communication models been distinguished?
+- Has a simpler alternative been considered?
+- Are data ownership and contracts between contexts clear?
+- Have transactions, retries, idempotency, and latency been addressed where needed?
+- Does the team have capacity to deploy, monitor, and recover the chosen architecture?
+- Are trade-offs and review conditions documented?
 
-Kiến trúc ứng dụng hiệu quả là kiến trúc giải quyết được vấn đề hiện tại, bảo vệ những quy tắc nghiệp vụ quan trọng và cho phép tiến hóa khi nhu cầu thay đổi. Chọn vừa đủ giúp đội tập trung vào mô hình miền và giá trị kinh doanh, đồng thời tránh gánh chi phí của những cơ chế mà hệ thống chưa cần.
+An effective application architecture is one that solves current problems, protects key business rules, and allows evolution as needs change. Choosing just enough lets the team focus on the domain model and business value while avoiding the cost of mechanisms the system does not yet need.

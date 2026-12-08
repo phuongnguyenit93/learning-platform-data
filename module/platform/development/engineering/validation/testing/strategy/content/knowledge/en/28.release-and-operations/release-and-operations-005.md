@@ -1,173 +1,173 @@
-# Lựa chọn smoke sau triển khai và kiểm tra mức sẵn sàng vận hành
+# Selecting Post-Deployment Smoke Tests and Operational Readiness Checks
 
-## 1. Mục tiêu và khái niệm
+## 1. Objectives and Concepts
 
-Sau khi một phiên bản được triển khai, nhóm phát triển cần xác nhận nhanh rằng dịch vụ đã khởi động, có thể nhận lưu lượng và những luồng quan trọng nhất vẫn hoạt động. Smoke test sau triển khai (post-deployment smoke test) là tập hợp nhỏ các phép kiểm tra đại diện, chạy ngay sau khi phát hành để phát hiện lỗi nghiêm trọng như ứng dụng không khởi động, cấu hình sai, không kết nối được cơ sở dữ liệu hoặc người dùng không thể hoàn thành tác vụ cốt lõi.
+After a version is deployed, the development team needs rapid confirmation that the service has started, can accept traffic, and still executes its most critical flows. A post-deployment smoke test is a small, representative set of checks run immediately after release to catch severe failures such as an application failing to start, misconfiguration, inability to reach the database, or users being unable to complete core tasks.
 
-Smoke test trả lời câu hỏi: **phiên bản vừa triển khai có hoạt động đủ tốt để tiếp tục phục vụ và chuyển sang giai đoạn theo dõi hay không?** Nó không chứng minh toàn bộ chức năng đều đúng và không thay thế kiểm thử hồi quy, kiểm thử hiệu năng, kiểm thử bảo mật hoặc kiểm thử chấp nhận.
+Smoke tests answer the question: **does the newly deployed version work well enough to keep serving and move into the monitoring phase?** They do not prove all functionality is correct and do not replace regression testing, performance testing, security testing, or acceptance testing.
 
-Kiểm tra mức sẵn sàng vận hành (operational readiness check) có phạm vi rộng hơn một phép thử chức năng. Nó xác nhận dịch vụ có đủ điều kiện để được vận hành an toàn: cấu hình và phụ thuộc đúng, khả năng quan sát hoạt động, cảnh báo, quy trình ứng phó sự cố, sao lưu và phương án khôi phục đã sẵn sàng. Hai hoạt động bổ trợ cho nhau:
+An operational readiness check has a broader scope than a functional test. It verifies that the service meets conditions for safe operation: configurations and dependencies are accurate, observability is working, and alerts, incident response processes, backups, and recovery plans are ready. The two activities complement each other:
 
-- Smoke test xác nhận những hành vi quan trọng có thể thực hiện được trên phiên bản vừa phát hành.
-- Readiness check xác nhận đội vận hành có thể quan sát, hỗ trợ và khôi phục dịch vụ khi có sự cố.
+- Smoke tests confirm critical behaviors execute properly on the newly released version.
+- Readiness checks confirm the operations team can observe, support, and recover the service when incidents occur.
 
-Một endpoint `/health` trả về HTTP 200 chỉ cho biết một phần trạng thái kỹ thuật. Nó không chứng minh người dùng đăng nhập được, dữ liệu được ghi đúng hoặc dịch vụ phụ thuộc đang xử lý yêu cầu. Vì vậy, cần kết hợp kiểm tra hạ tầng với một số luồng thực tế có giá trị cao.
+A `/health` endpoint returning HTTP 200 reveals only part of technical status. It does not prove users can log in, data is written accurately, or dependent services are processing requests. Therefore, combine infrastructure checks with a handful of high-value live flows.
 
-## 2. Chọn smoke test dựa trên tác động của thay đổi
+## 2. Selecting Smoke Tests Based on Change Impact
 
-Không nên chạy cùng một tập smoke test cho mọi lần phát hành. Tập kiểm tra cần phản ánh phần hệ thống bị tác động, mức độ quan trọng của chức năng và hậu quả nếu lỗi lọt tới người dùng.
+Never run the exact same smoke test set for every release. The test set must reflect impacted system areas, functional criticality, and consequences if defects reach users.
 
-Trước khi chọn phép thử, hãy đọc phạm vi thay đổi trong bản phát hành và xác định:
+Before selecting checks, review the release's change scope and determine:
 
-1. Thành phần nào thay đổi: mã ứng dụng, thư viện, cấu hình, biến môi trường, feature flag, lược đồ dữ liệu, hạ tầng hay kết nối bên ngoài.
-2. Thành phần nào phụ thuộc vào phần vừa thay đổi: API, cơ sở dữ liệu, hàng đợi, bộ nhớ đệm, dịch vụ xác thực hoặc nhà cung cấp bên thứ ba.
-3. Luồng nghiệp vụ nào có thể bị ảnh hưởng và luồng nào có hậu quả nghiêm trọng nếu ngừng hoạt động.
-4. Dấu hiệu nào đủ tin cậy để phát hiện lỗi: mã phản hồi, dữ liệu được tạo, trạng thái xử lý, log, metric hoặc trace.
+1. Which components changed: application code, libraries, configuration, environment variables, feature flags, data schemas, infrastructure, or external connections.
+2. Which components depend on the changed area: APIs, databases, queues, caches, authentication services, or third-party providers.
+3. Which business flows could be affected and which carry severe consequences if halted.
+4. Which signals reliably detect failure: response codes, created data, processing state, logs, metrics, or traces.
 
-Ví dụ, thay đổi cấu hình kết nối cơ sở dữ liệu cần kiểm tra khả năng khởi động, truy vấn đọc và một thao tác ghi an toàn. Thay đổi quy tắc tính phí cần kiểm tra luồng tính giá và kết quả được lưu. Thay đổi giao diện ít ảnh hưởng tới backend có thể cần smoke test tải trang, đăng nhập và thao tác chính trên trình duyệt.
+For instance, a database connection configuration change requires verifying startup, read queries, and a safe write operation. A pricing rule change requires checking the price calculation flow and persisted results. A UI change with minimal backend impact may need page-load, login, and primary browser interaction smoke tests.
 
-Có thể lập bảng tác động trước khi chọn test:
+An impact table can be built before selecting tests:
 
-| Thay đổi | Rủi ro cần xác minh | Smoke test phù hợp |
+| Change | Risks to Verify | Appropriate Smoke Tests |
 |---|---|---|
-| Cấu hình hoặc secret | Dịch vụ không khởi động hoặc không truy cập được phụ thuộc | Kiểm tra trạng thái tiến trình, readiness, kết nối tới phụ thuộc |
-| API hoặc logic nghiệp vụ | Hợp đồng API thay đổi hoặc luồng chính trả kết quả sai | Gọi API đại diện và xác minh mã phản hồi, cấu trúc, kết quả |
-| Lược đồ hoặc migration dữ liệu | Đọc/ghi lỗi, dữ liệu cũ không tương thích | Kiểm tra truy vấn đọc và thao tác ghi có thể hoàn tác |
-| Hàng đợi hoặc xử lý nền | Sự kiện không được nhận hoặc không được xử lý | Gửi một sự kiện kiểm thử an toàn và xác minh trạng thái hoàn tất |
-| Giao diện người dùng | Trang lỗi hoặc thao tác chính không dùng được | Mở trang, đăng nhập bằng tài khoản kiểm thử và thực hiện luồng cốt lõi |
-| Hạ tầng hoặc định tuyến | Không truy cập được dịch vụ hoặc lưu lượng đi sai đích | Kiểm tra DNS/route, TLS, endpoint qua đường truy cập thực tế |
+| Configuration or secrets | Service fails to start or cannot reach dependencies | Check process state, readiness, and dependency connectivity |
+| API or business logic | API contract changed or core flow returns wrong results | Call representative APIs and verify status code, structure, and output |
+| Schema or data migration | Read/write failures, legacy data incompatibility | Check read queries and reversible write operations |
+| Queues or background processing | Events not received or not processed | Send a safe test event and verify completion state |
+| User interface | Broken pages or unusable core actions | Open page, log in with test account, and execute core flow |
+| Infrastructure or routing | Service unreachable or traffic misrouted | Verify DNS/routes, TLS, and endpoints via real access paths |
 
-## 3. Nguyên tắc chọn tập kiểm tra nhỏ nhưng có giá trị
+## 3. Principles for Choosing a Small Yet High-Value Test Set
 
-Một smoke test hữu ích nên đáp ứng các nguyên tắc sau:
+A useful smoke test should meet these principles:
 
-- **Ưu tiên theo rủi ro:** chọn luồng có mức độ quan trọng cao và khả năng bị ảnh hưởng bởi thay đổi. Không chọn test chỉ vì nó dễ chạy.
-- **Đại diện cho hành vi thật:** kiểm tra qua cùng API, giao diện hoặc đường đi mà người dùng hay hệ thống tích hợp sử dụng.
-- **Nhanh và ổn định:** thời gian chạy ngắn, kết quả có thể lặp lại và ít phụ thuộc vào dữ liệu ngẫu nhiên.
-- **An toàn với môi trường:** không tạo giao dịch thật, gửi thông báo thật, xóa dữ liệu dùng chung hoặc gây tải lớn khi chưa có cơ chế kiểm soát.
-- **Có thể chẩn đoán:** khi thất bại phải biết bước nào lỗi, mong đợi điều gì và tìm log/metric ở đâu.
-- **Độc lập hợp lý:** một phép thử lỗi không nên làm hỏng dữ liệu khiến các phép thử sau thất bại dây chuyền.
+- **Risk-prioritized:** pick flows with high criticality and high likelihood of impact from the change. Never pick tests merely because they are easy to run.
+- **Representative of real behavior:** test through the same APIs, UI, or paths used by users or integrated systems.
+- **Fast and stable:** short execution time, repeatable outcomes, and low reliance on random data.
+- **Environment-safe:** never create real transactions, send real notifications, delete shared data, or generate heavy load without controls.
+- **Diagnosable:** on failure, make clear which step failed, what was expected, and where to find logs/metrics.
+- **Reasonably independent:** one failed check should not corrupt data and cause cascading failures in subsequent checks.
 
-Không cần đưa toàn bộ bộ kiểm thử hồi quy vào smoke suite. Hãy chọn số lượng nhỏ nhất vẫn bao phủ được các rủi ro nghiêm trọng của lần phát hành. Nếu smoke suite quá dài, tín hiệu quan trọng sẽ bị chậm và nhóm có thể bỏ qua kết quả.
+Do not stuff the entire regression suite into the smoke suite. Pick the smallest number of checks that still cover the release's critical risks. If the smoke suite grows too long, vital signals arrive late and teams may ignore results.
 
-### 3.1. Các lớp kiểm tra nên cân nhắc
+### 3.1. Check Layers to Consider
 
-**Lớp triển khai và tiến trình**
+**Deployment and Process Layer**
 
-- Bản phát hành đúng phiên bản hoặc image dự kiến.
-- Các instance/pod đã khởi động và đạt trạng thái sẵn sàng.
-- Không có vòng lặp khởi động lại, lỗi cấu hình hoặc thiếu secret.
-- Endpoint readiness phản ánh đúng khả năng nhận yêu cầu.
+- Release matches expected version or image.
+- Instances/pods have started and reached ready state.
+- No restart loops, config errors, or missing secrets.
+- Readiness endpoint accurately reflects capacity to accept requests.
 
-**Lớp truy cập và giao tiếp**
+**Access and Communication Layer**
 
-- Tên miền, định tuyến, TLS và cổng truy cập hoạt động.
-- Người dùng hoặc client hợp lệ có thể xác thực.
-- API quan trọng trả đúng mã trạng thái và cấu trúc dữ liệu theo hợp đồng.
-- Kiểm tra quyền truy cập cơ bản để tránh trường hợp triển khai khiến tài nguyên bị mở sai phạm vi.
+- Domains, routing, TLS, and access ports work.
+- Valid users or clients can authenticate.
+- Key APIs return expected status codes and data structures per contract.
+- Basic access control checks ensure deployment did not overexpose resources.
 
-**Lớp nghiệp vụ cốt lõi**
+**Core Business Layer**
 
-- Thực hiện một hành trình đại diện từ đầu đến cuối, chẳng hạn tạo và tra cứu một bản ghi kiểm thử.
-- Xác minh kết quả nghiệp vụ, không chỉ xác minh HTTP 200.
-- Nếu có bước xử lý bất đồng bộ, kiểm tra trạng thái cuối cùng hoặc xác nhận sự kiện đã được tiêu thụ.
+- Execute a representative end-to-end journey, such as creating and looking up a test record.
+- Verify business outcomes, not just HTTP 200.
+- For asynchronous steps, check final state or confirm event consumption.
 
-**Lớp dữ liệu và tích hợp**
+**Data and Integration Layer**
 
-- Đọc được dữ liệu cần thiết và ghi được dữ liệu kiểm thử trong phạm vi an toàn.
-- Kết nối tới hàng đợi, bộ nhớ đệm hoặc dịch vụ phụ thuộc quan trọng.
-- Kiểm tra tương thích giữa phiên bản ứng dụng và cấu trúc dữ liệu sau migration.
-- Xác minh lỗi từ phụ thuộc được ghi nhận và xử lý theo thiết kế.
+- Able to read required data and write test data within safe bounds.
+- Connectivity to queues, caches, or critical dependent services.
+- Compatibility between application version and post-migration data structure.
+- Errors from dependencies are logged and handled as designed.
 
-Không phải dịch vụ nào cũng cần tất cả các lớp trên trong mỗi lần phát hành. Chọn lớp phù hợp với kiến trúc và thay đổi thực tế.
+Not every service requires every layer on every release. Pick layers fitting the architecture and actual changes.
 
-## 4. Phân biệt health, readiness và smoke test
+## 4. Distinguishing Health, Readiness, and Smoke Tests
 
-Ba loại kiểm tra thường xuất hiện cùng nhau nhưng phục vụ các mục đích khác nhau:
+These check types often appear together yet serve different purposes:
 
-| Kiểm tra | Câu hỏi chính | Ví dụ |
+| Check | Core Question | Example |
 |---|---|---|
-| Liveness/health | Tiến trình còn sống và không bị treo không? | Endpoint liveness phản hồi; tiến trình không ở trạng thái deadlock |
-| Readiness | Instance đã đủ điều kiện nhận lưu lượng chưa? | Cấu hình đã nạp, kết nối thiết yếu sẵn sàng, instance được phép vào load balancer |
-| Smoke test | Hành vi quan trọng của dịch vụ có hoạt động sau triển khai không? | Đăng nhập, gọi API chính, tạo rồi đọc lại bản ghi kiểm thử |
-| Operational readiness | Đội vận hành có thể theo dõi và xử lý sự cố không? | Dashboard, cảnh báo, runbook, quyền truy cập và rollback đã sẵn sàng |
+| Liveness/health | Is the process alive and unhung? | Liveness endpoint responds; process is not deadlocked |
+| Readiness | Is the instance eligible to receive traffic? | Config loaded, essential connections ready, instance allowed in load balancer |
+| Smoke test | Does critical service behavior work post-deployment? | Login, key API call, create then read back a test record |
+| Operational readiness | Can operations monitor and handle incidents? | Dashboards, alerts, runbooks, access permissions, and rollback ready |
 
-Không nên biến liveness thành phép kiểm tra sâu tới mọi dịch vụ bên ngoài. Một phụ thuộc tạm thời chậm có thể khiến mọi instance bị khởi động lại liên tục. Thay vào đó, xác định rõ điều kiện sống của tiến trình và điều kiện sẵn sàng nhận lưu lượng; dùng smoke test để kiểm tra luồng người dùng ở mức phù hợp.
+Do not turn liveness into a deep check against every external service. A brief dependency slowdown could trigger continuous restarts across all instances. Instead, clearly separate process liveness conditions from traffic readiness conditions, and use smoke tests to check user flows at the right level.
 
-## 5. Kiểm tra mức sẵn sàng vận hành
+## 5. Operational Readiness Checks
 
-Readiness check nên được chuẩn bị trước thời điểm phát hành và đánh giá lại khi có thay đổi đáng kể về kiến trúc, dữ liệu hoặc cách vận hành. Các câu hỏi dưới đây giúp nhóm xác định liệu có thể phát hành và hỗ trợ phiên bản mới hay chưa.
+Readiness checks should be prepared prior to release and re-evaluated whenever significant changes occur to architecture, data, or operations. The questions below help determine whether the team can release and support the new version.
 
-| Hạng mục | Tiêu chí cần xác nhận | Bằng chứng phù hợp |
+| Item | Criteria to Confirm | Appropriate Evidence |
 |---|---|---|
-| Artifact và cấu hình | Đúng phiên bản, đúng môi trường, cấu hình/secret được nạp | Mã phiên bản, manifest triển khai, kết quả kiểm tra cấu hình |
-| Phụ thuộc | Các dịch vụ thiết yếu có thể truy cập và có timeout/retry phù hợp | Readiness, log kết nối, kiểm tra tích hợp an toàn |
-| Dữ liệu | Migration đã hoàn tất; tương thích đọc/ghi và có kế hoạch khôi phục | Trạng thái migration, kiểm tra truy vấn, bản sao lưu theo chính sách |
-| Quan sát | Có metric, log và trace đủ để nhận biết lỗi | Dashboard, truy vấn log mẫu, trace của luồng quan trọng |
-| Cảnh báo | Cảnh báo có ngưỡng, người nhận và hướng dẫn xử lý | Cấu hình alert, kênh trực, kết quả kiểm tra cảnh báo |
-| Ứng phó sự cố | Có người chịu trách nhiệm và runbook cập nhật | Lịch trực, runbook, đầu mối liên hệ |
-| Khôi phục | Có thể rollback hoặc áp dụng biện pháp giảm thiểu đã được kiểm chứng | Phiên bản trước còn khả dụng, quy trình rollback, kế hoạch dữ liệu |
-| An toàn vận hành | Smoke test dùng dữ liệu và tài khoản an toàn | Tài khoản kiểm thử, dữ liệu tổng hợp, cơ chế dọn dữ liệu |
-| Năng lực phục vụ | Tài nguyên và giới hạn phù hợp với lưu lượng dự kiến | Metric CPU, bộ nhớ, kết nối, hàng đợi và giới hạn dịch vụ |
+| Artifact and config | Right version, right environment, configs/secrets loaded | Version ID, deployment manifest, config check results |
+| Dependencies | Essential services reachable with suitable timeouts/retries | Readiness, connection logs, safe integration checks |
+| Data | Migrations completed; read/write compatibility and recovery plan exist | Migration status, query checks, backups per policy |
+| Observability | Metrics, logs, and traces sufficient to recognize failures | Dashboards, sample log queries, traces of critical flows |
+| Alerting | Alerts have thresholds, recipients, and handling guides | Alert configs, on-call channels, alert test results |
+| Incident response | Assigned owners and up-to-date runbooks | On-call schedule, runbooks, escalation contacts |
+| Recovery | Proven rollback or mitigation measures available | Prior version available, rollback procedure, data plan |
+| Operational safety | Smoke tests use safe data and accounts | Test accounts, synthetic data, cleanup mechanisms |
+| Capacity | Resources and limits fit expected traffic | CPU, memory, connection, queue, and service limit metrics |
 
-Một mục chưa sẵn sàng cần có người phụ trách, mức độ ảnh hưởng và quyết định rõ ràng. Các thiếu sót có thể chấp nhận phải được ghi nhận cùng biện pháp giảm thiểu và thời hạn xử lý. Những điều kiện thiết yếu như không có phương án khôi phục cho migration không tương thích hoặc không thể quan sát lỗi nghiêm trọng thường phải chặn phát hành theo chính sách của tổ chức.
+Any unready item needs an owner, impact severity, and explicit decision. Acceptable gaps must be logged with mitigations and remediation deadlines. Essential conditions—such as lacking a recovery plan for an incompatible migration or inability to observe severe failures—usually must block release under organizational policy.
 
-## 6. Quy trình thực hiện sau triển khai
+## 6. Post-Deployment Execution Process
 
-Một trình tự thực tế có thể gồm các bước sau:
+A practical sequence can consist of the following steps:
 
-1. **Ghi nhận trạng thái trước phát hành.** Lưu mã phiên bản, thời điểm, cấu hình thay đổi, số instance và các chỉ số nền như tỷ lệ lỗi, độ trễ, lưu lượng, độ sâu hàng đợi.
-2. **Triển khai theo chiến lược đã chọn.** Có thể dùng rolling, canary hoặc blue-green. Xác minh bộ điều phối đã triển khai đúng artifact và instance mới đạt trạng thái cần thiết.
-3. **Kiểm tra nền tảng.** Kiểm tra liveness, readiness, định tuyến, TLS, cấu hình và kết nối thiết yếu.
-4. **Chạy smoke suite.** Chạy các phép thử đã chọn theo phạm vi thay đổi, dùng tài khoản và dữ liệu kiểm thử an toàn. Ghi lại thời gian, đầu vào định danh và kết quả từng bước.
-5. **Đối chiếu tín hiệu vận hành.** Kiểm tra tỷ lệ lỗi, độ trễ, log lỗi, trace, CPU/bộ nhớ và hàng đợi. So sánh với trạng thái nền và ngưỡng đã định nghĩa.
-6. **Ra quyết định.** Tiếp tục rollout, tạm dừng, giảm lưu lượng hoặc rollback dựa trên tiêu chí phát hành.
-7. **Theo dõi sau quyết định.** Duy trì quan sát trong khoảng thời gian phù hợp với mức rủi ro và đặc tính lưu lượng; xác nhận không có lỗi tăng dần sau khi smoke test kết thúc.
+1. **Record pre-release state.** Save version ID, timestamp, changed configs, instance count, and baseline metrics such as error rate, latency, traffic, and queue depth.
+2. **Deploy using chosen strategy.** Use rolling, canary, or blue-green. Verify the orchestrator deployed the exact artifact and new instances reached required state.
+3. **Check platform basics.** Verify liveness, readiness, routing, TLS, configuration, and essential connections.
+4. **Run the smoke suite.** Run checks selected for the change scope using safe test accounts and data. Record timestamps, identifying inputs, and per-step results.
+5. **Reconcile operational signals.** Inspect error rates, latency, error logs, traces, CPU/memory, and queues. Compare against baselines and defined thresholds.
+6. **Make a decision.** Continue rollout, pause, reduce traffic, or roll back based on release criteria.
+7. **Monitor post-decision.** Maintain observation over a window suited to risk level and traffic patterns; confirm no gradual error growth after smoke tests conclude.
 
-Smoke test nên chạy qua đường truy cập tương tự người dùng hoặc hệ thống tích hợp. Nếu chỉ gọi trực tiếp một instance nội bộ, phép thử có thể bỏ sót lỗi ở DNS, gateway, load balancer, chứng chỉ hoặc định tuyến.
+Smoke tests should run over access paths matching real users or integrated systems. Calling an internal instance directly can miss failures in DNS, gateways, load balancers, certificates, or routing.
 
-### 6.1. Ví dụ về trình tự kiểm tra
+### 6.1. Example Check Sequence
 
-Giả sử một dịch vụ quản lý đơn hàng vừa thay đổi cách tính tổng tiền. Một tập smoke test có thể thực hiện như sau:
+Suppose an order management service just changed how order totals are calculated. A smoke test set might run as follows:
 
-1. Xác nhận phiên bản mới đã được triển khai và instance đạt readiness.
-2. Xác thực bằng tài khoản kiểm thử có quyền phù hợp.
-3. Gửi yêu cầu xem trước đơn hàng với dữ liệu tổng hợp đã biết trước.
-4. So sánh tổng tiền, thuế và phí với kết quả mong đợi theo bộ dữ liệu kiểm thử.
-5. Nếu môi trường hỗ trợ, tạo một đơn hàng thử nghiệm không phát sinh thanh toán hoặc tác động bên ngoài; đọc lại đơn hàng để xác minh dữ liệu được lưu.
-6. Kiểm tra log và metric của yêu cầu, xác nhận không có lỗi bất thường hoặc độ trễ vượt ngưỡng.
+1. Confirm the new version is deployed and instances pass readiness.
+2. Authenticate using a test account with appropriate permissions.
+3. Submit an order preview request with known synthetic data.
+4. Compare total amount, taxes, and fees against expected results from the test dataset.
+5. If the environment supports it, create a test order without triggering real payments or external side effects; read back the order to verify persisted data.
+6. Inspect logs and metrics for the request to confirm no unexpected errors or threshold-breaching latency.
 
-Nếu không thể tạo giao dịch thử nghiệm an toàn trong production, hãy dùng phép kiểm tra chỉ đọc hoặc cơ chế thử nghiệm đã được phê duyệt. Không dùng thẻ thật, gửi hàng thật hoặc kích hoạt thông báo tới khách hàng chỉ để chứng minh smoke test thành công.
+If safe test transactions cannot run in production, use read-only checks or an approved test mechanism. Never use real cards, ship real goods, or trigger customer notifications merely to prove a smoke test succeeded.
 
-## 7. Tiêu chí đạt, không đạt và quyết định phát hành
+## 7. Pass, Fail, and Release Decision Criteria
 
-Tiêu chí phải được thống nhất trước khi chạy. Không nên tự đặt một ngưỡng chung cho mọi hệ thống; hãy dùng SLO, hợp đồng dịch vụ, mức nền và chính sách phát hành của sản phẩm.
+Criteria must be agreed upon before execution. Never invent one universal threshold for all systems; rely on SLOs, service contracts, baselines, and product release policies.
 
-Một bộ tiêu chí thường bao gồm:
+A typical criteria set includes:
 
-- Tất cả kiểm tra bắt buộc của luồng nghiệp vụ quan trọng đều đạt.
-- Tỷ lệ lỗi và độ trễ không vượt ngưỡng đã xác định trong cửa sổ quan sát.
-- Không xuất hiện lỗi nghiêm trọng mới trong log hoặc trace.
-- Các phụ thuộc thiết yếu và hàng đợi hoạt động trong giới hạn cho phép.
-- Không có dấu hiệu mất dữ liệu, ghi sai dữ liệu hoặc vi phạm quyền truy cập.
-- Dashboard và cảnh báo vẫn nhận dữ liệu sau khi phát hành.
+- All mandatory checks for critical business flows pass.
+- Error rates and latency stay within defined thresholds over the observation window.
+- No new severe errors appear in logs or traces.
+- Essential dependencies and queues operate within allowed bounds.
+- No signs of data loss, corrupt writes, or access control violations.
+- Dashboards and alerts continue receiving data post-release.
 
-Có thể phân loại kết quả:
+Results can be classified as:
 
-| Kết quả | Điều kiện | Hành động |
+| Result | Condition | Action |
 |---|---|---|
-| Đạt | Tất cả gate bắt buộc đạt; tín hiệu vận hành trong ngưỡng | Tiếp tục rollout hoặc chuyển sang theo dõi sau phát hành |
-| Đạt có điều kiện | Chỉ còn vấn đề nhỏ đã biết, có biện pháp giảm thiểu và người chịu trách nhiệm | Chỉ tiếp tục khi chính sách cho phép và quyết định được ghi nhận |
-| Không đạt | Smoke test quan trọng thất bại, lỗi tăng bất thường hoặc có nguy cơ dữ liệu/an toàn | Dừng rollout, giảm lưu lượng hoặc rollback theo runbook |
-| Chưa đủ bằng chứng | Không chạy được phép thử, thiếu metric/log hoặc kết quả không xác định | Giữ trạng thái phát hành ở mức tạm dừng cho tới khi có bằng chứng |
+| Pass | All mandatory gates pass; operational signals within thresholds | Proceed with rollout or transition to post-release monitoring |
+| Conditional Pass | Only minor known issues remain, with mitigations and owners | Proceed only if policy permits and decision is documented |
+| Fail | Critical smoke test fails, errors spike abnormally, or data/safety risk exists | Halt rollout, reduce traffic, or roll back per runbook |
+| Insufficient Evidence | Check unable to run, metrics/logs missing, or inconclusive results | Hold release in paused state until evidence is obtained |
 
-Một phép thử thất bại không phải lúc nào cũng đồng nghĩa phải rollback ngay. Trước tiên, xác định lỗi thuộc ứng dụng mới, môi trường kiểm thử, dữ liệu thử hay phụ thuộc bên ngoài. Tuy nhiên, nếu có nguy cơ ảnh hưởng người dùng hoặc dữ liệu, cần kích hoạt cơ chế dừng/khôi phục đã thống nhất thay vì tiếp tục rollout trong khi điều tra.
+A failed check does not always mean immediate rollback. First, determine whether the failure stems from the new application, test environment, test data, or external dependencies. However, if user or data impact risk exists, trigger agreed stop/recovery mechanisms rather than continuing rollout while investigating.
 
-Với canary, so sánh nhóm instance mới với nhóm ổn định và chỉ tăng tỷ lệ lưu lượng khi các gate đạt. Với blue-green, kiểm tra môi trường xanh trước khi chuyển lưu lượng chính. Với rolling deployment, xác minh từng đợt instance và theo dõi khả năng tương thích giữa các phiên bản cùng tồn tại.
+With canary, compare new instances against the stable group and raise traffic percentages only when gates pass. With blue-green, test the green environment before switching primary traffic. With rolling deployments, verify each batch of instances and watch compatibility among coexisting versions.
 
-## 8. Tự động hóa và lưu bằng chứng
+## 8. Automation and Evidence Retention
 
-Đưa các smoke test ổn định vào pipeline phát hành để giảm thao tác thủ công và bảo đảm lần nào cũng dùng cùng tiêu chí. Pipeline có thể mô tả ở mức khái quát:
+Integrate stable smoke tests into the release pipeline to reduce manual work and ensure consistent criteria every run. A high-level pipeline can look like:
 
 ~~~text
 deploy(version)
@@ -183,30 +183,30 @@ else:
     follow_rollback_or_mitigation_runbook()
 ~~~
 
-Mỗi lần chạy nên lưu tối thiểu:
+Each run should store at minimum:
 
-- Mã phiên bản, môi trường, thời điểm và người hoặc pipeline kích hoạt.
-- Danh sách test, kết quả từng test, thời lượng và thông tin lỗi đã được làm sạch dữ liệu nhạy cảm.
-- Các chỉ số liên quan trước và sau triển khai.
-- Quyết định tiếp tục, tạm dừng hoặc rollback cùng người phê duyệt nếu có.
+- Version ID, environment, timestamp, and triggering person or pipeline.
+- Test list, individual test results, duration, and sanitized failure details.
+- Relevant pre- and post-deployment metrics.
+- Decision to continue, pause, or roll back along with approver if applicable.
 
-Không ghi token, mật khẩu, secret, dữ liệu cá nhân hoặc nội dung nhạy cảm vào log smoke test. Dùng định danh kiểm thử có thể truy vết nhưng không tiết lộ thông tin thật. Dữ liệu được tạo phải có quy tắc dọn dẹp và không ảnh hưởng tới báo cáo nghiệp vụ.
+Never log tokens, passwords, secrets, personal data, or sensitive content into smoke test logs. Use traceable test identifiers that do not expose real information. Generated data must follow cleanup rules and avoid skewing business reports.
 
-Tự động hóa cần có timeout và giới hạn retry. Retry vô hạn có thể che giấu lỗi thực hoặc kéo dài thời gian phát hiện sự cố. Khi một phép thử thất bại, báo rõ bước lỗi, kết quả mong đợi, kết quả thực tế và liên kết tới log/trace tương ứng.
+Automation needs timeouts and retry limits. Infinite retries can mask real failures or delay incident detection. When a check fails, clearly report the failed step, expected result, actual result, and links to corresponding logs/traces.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Chỉ kiểm tra endpoint health:** tiến trình sống nhưng luồng nghiệp vụ có thể hỏng. Bổ sung ít nhất một kiểm tra đại diện cho hành vi quan trọng.
-- **Chạy quá nhiều test:** smoke suite biến thành regression suite và làm chậm quyết định phát hành. Giữ lại các test có giá trị phát hiện rủi ro cao.
-- **Chỉ kiểm tra nội bộ:** bỏ sót lỗi gateway, DNS, TLS hoặc định tuyến. Kiểm tra qua đường truy cập thực tế khi phù hợp.
-- **Dùng dữ liệu không ổn định:** test phụ thuộc dữ liệu dùng chung hoặc thời điểm chạy dễ cho kết quả chập chờn. Chuẩn bị dữ liệu tổng hợp và cách dọn dẹp rõ ràng.
-- **Tạo tác động thật trong production:** có thể phát sinh thanh toán, email, đơn hàng hoặc thay đổi không thể hoàn tác. Dùng thao tác chỉ đọc, chế độ dry-run hoặc tài khoản thử nghiệm được kiểm soát.
-- **Không đặt tiêu chí trước:** nhóm diễn giải kết quả theo cảm tính và quyết định thiếu nhất quán. Xác định gate, ngưỡng và người quyết định trước phát hành.
-- **Không theo dõi sau smoke test:** lỗi có thể chỉ xuất hiện khi lưu lượng tăng hoặc tác vụ nền bắt đầu chạy. Tiếp tục theo dõi theo cửa sổ quan sát đã chọn.
-- **Không lưu bằng chứng:** khó phân biệt lỗi do phiên bản, môi trường hay dữ liệu. Lưu kết quả có thể truy vết và liên kết tới log, metric, trace.
+- **Checking only the health endpoint:** the process is alive while business flows may be broken. Add at least one check representing critical behavior.
+- **Running too many tests:** the smoke suite turns into a regression suite and slows release decisions. Retain checks with high risk-detection value.
+- **Testing only internally:** misses gateway, DNS, TLS, or routing failures. Test via real access paths where appropriate.
+- **Using unstable data:** tests relying on shared data or execution timing easily flake. Prepare synthetic data and clear cleanup methods.
+- **Causing real production side effects:** can trigger payments, emails, orders, or irreversible changes. Use read-only operations, dry-run modes, or controlled test accounts.
+- **Lacking predefined criteria:** teams interpret results subjectively and make inconsistent decisions. Define gates, thresholds, and decision-makers before release.
+- **Stopping observation after smoke tests:** bugs may surface only when traffic increases or background tasks start. Continue monitoring through the chosen observation window.
+- **Failing to save evidence:** makes it hard to tell whether failures come from the version, environment, or data. Store traceable results linked to logs, metrics, and traces.
 
-## 10. Checklist áp dụng cho một lần phát hành
+## 10. Checklist for a Release
 
-Trước khi triển khai, xác định thay đổi, rủi ro, test bắt buộc, dữ liệu thử, ngưỡng đạt, người chịu trách nhiệm và phương án rollback. Sau triển khai, xác minh đúng phiên bản, readiness, đường truy cập, các luồng cốt lõi và tín hiệu vận hành. Chỉ tiếp tục rollout khi các gate bắt buộc đạt hoặc có quyết định chấp nhận rủi ro theo chính sách. Cuối cùng, lưu bằng chứng và tiếp tục theo dõi để phát hiện vấn đề xuất hiện muộn.
+Before deployment, identify changes, risks, mandatory tests, test data, passing thresholds, owners, and rollback plans. After deployment, verify exact version, readiness, access paths, core flows, and operational signals. Only proceed with rollout when mandatory gates pass or a policy-compliant risk acceptance decision exists. Finally, archive evidence and continue monitoring to catch late-emerging issues.
 
-Chất lượng của smoke test được đo bằng khả năng phát hiện nhanh những lỗi có ảnh hưởng lớn với chi phí và tác động kiểm tra thấp. Một tập test ngắn, gắn với thay đổi và có tiêu chí rõ ràng giúp nhóm đưa ra quyết định phát hành nhất quán, đồng thời giúp đội vận hành biết dịch vụ đã sẵn sàng và cần quan sát điều gì.
+Smoke test quality is measured by its ability to quickly detect high-impact failures at low cost and test impact. A short, change-linked test set with clear criteria helps teams make consistent release decisions while giving operations confidence that the service is ready and clarity on what to observe.

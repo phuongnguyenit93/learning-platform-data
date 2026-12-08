@@ -1,60 +1,60 @@
-# Ràng buộc dữ liệu giữa các điểm trong cùng ngữ cảnh
+# Binding Data Across Points Within the Same Context
 
-## 1. Từ một join point tới nhiều join point có liên hệ
+## 1. From One Join Point to Multiple Related Join Points
 
-Trong **Aspect-Oriented Programming (AOP)**, một **join point** là điểm/sự kiện mà mô hình AOP cho phép can thiệp, chẳng hạn một lần gọi hoặc thực thi phương thức theo khả năng của công cụ. **Pointcut** chọn những join point phù hợp; **advice** mô tả hành vi thực thi tại các điểm đó.
+In **Aspect-Oriented Programming (AOP)**, a **join point** is a point/event where the AOP model allows intervention, such as a method call or execution depending on the tool's capabilities. A **pointcut** selects matching join points; **advice** describes the behavior executed at those points.
 
-Bình thường, advice xử lý dữ liệu **của một join point**: tên phương thức, receiver, arguments, return value hoặc exception. Nhưng nhiều yêu cầu xuyên suốt cần gắn dữ liệu thu được ở **điểm A** với hành vi ở những **điểm B, C, D** xảy ra sau đó trong **cùng một ngữ cảnh logic**.
+Normally, advice processes data **of a single join point**: method name, receiver, arguments, return value, or exception. However, many cross-cutting requirements need to connect data captured at **point A** with behavior at **points B, C, D** occurring later within **the same logical context**.
 
-Ví dụ:
-- Khi bắt đầu xử lý một đơn hàng, lấy `orderId`.
-- Khi gọi các bước `reserveInventory`, `chargePayment`, `publishEvent` bên dưới luồng đó, ghi trace/metric với **cùng orderId**.
-- Nếu xử lý đơn hàng B được lồng bên trong đơn hàng A, các join point của B phải dùng ID B; sau khi B kết thúc, các join point tiếp theo của A phải dùng lại ID A.
-- Khi xử lý lỗi hoặc trả về, state của flow phải được dọn để tác vụ khác không nhận nhầm ID.
+For example:
+- When starting to process an order, capture `orderId`.
+- When calling steps `reserveInventory`, `chargePayment`, `publishEvent` beneath that flow, record traces/metrics with **the same orderId**.
+- If processing order B is nested inside order A, B's join points must use ID B; after B finishes, subsequent join points of A must resume using ID A.
+- When throwing an error or returning, flow state must be cleaned up so other tasks do not receive the wrong ID.
 
-Đây là chủ đề **ràng buộc dữ liệu giữa các điểm trong cùng ngữ cảnh**: dữ liệu ở các join point không còn được xem là những mẩu thông tin độc lập; chúng được kết nối bởi **scope**, **identity** và **lifetime** của một control flow.
+This is the topic of **binding data across points within the same context**: data at join points is no longer viewed as isolated pieces of information; it is linked by the **scope**, **identity**, and **lifetime** of a control flow.
 
-> **Cốt lõi:** Muốn một advice ở B dùng đúng dữ liệu thu tại A, phải xác định **A và B thuộc cùng ngữ cảnh nào**, data được **bind** ở đâu, được **truyền hoặc tra cứu** bằng cách nào, gặp flow lồng nhau và bất đồng bộ ra sao, và **khi nào dữ liệu không còn hợp lệ**.
+> **Core idea:** For advice at B to use the exact data captured at A, you must determine **which context A and B belong to**, where data is **bound**, how it is **passed or looked up**, how nested and asynchronous flows are handled, and **when the data ceases to be valid**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
-1. Phân biệt binding **argument/receiver/return/exception tại một join point** với **binding xuyên các join point** trong cùng control flow.
-2. Hiểu dynamic scope, control-flow pointcut, các khái niệm thường gặp như `cflow`, `cflowbelow` và per-control-flow association ở mức **khái niệm**, không áp cú pháp của một engine thành chuẩn chung.
-3. Xác định **root join point**, **descendant join points**, **context identity**, **binding key**, **scope entry/exit**, **ngữ nghĩa nested/reentrant calls**.
-4. Thiết kế việc lưu/tra dữ liệu bằng context object, stack, advice state có scope hoặc propagation tường minh.
-5. Hiểu tại sao ThreadLocal chỉ tự gắn với **thread**, không tự đại diện **logical request/async operation**.
-6. Kiểm soát lỗi context bị trộn khi recursion, retry, callback, thread pool, cancellation và short-circuit.
-7. Không biến dữ liệu do join point cung cấp thành **nguồn xác thực quyền** khi không có trusted boundary.
-8. Chạy ví dụ **Java 17** dùng JDK dynamic proxy và context stack để chứng minh binding `flowId` giữa các điểm `reserve`, `charge`, nested flow và cleanup sau lỗi.
-9. Lập test matrix về scope, value binding, nested flow, error/async và concurrency.
+After this lesson, you will be able to:
+1. Distinguish binding **arguments/receiver/return/exception at one join point** from **binding across join points** in the same control flow.
+2. Understand dynamic scope, control-flow pointcuts, common concepts such as `cflow`, `cflowbelow`, and per-control-flow association at a **conceptual** level, without treating one engine's syntax as universal.
+3. Identify **root join point**, **descendant join points**, **context identity**, **binding key**, **scope entry/exit**, and **nested/reentrant call semantics**.
+4. Design storing/looking up data using context objects, stacks, scoped advice state, or explicit propagation.
+5. Understand why ThreadLocal binds only to a **thread**, not automatically representing a **logical request/async operation**.
+6. Control context-mixing bugs during recursion, retries, callbacks, thread pools, cancellation, and short-circuits.
+7. Avoid turning join-point-supplied data into an **authorization source** without a trusted boundary.
+8. Run a **Java 17** example using JDK dynamic proxies and a context stack to demonstrate binding `flowId` across `reserve`, `charge`, nested flows, and error cleanup.
+9. Build a test matrix covering scope, value binding, nested flows, errors/async, and concurrency.
 
-Bài xét **AOP cơ bản và nâng cao nói chung**. Một số kỹ thuật ở đây được hiện thực bằng Java thuần để minh họa semantics; đó không phải tuyên bố mọi AOP engine có cùng pointcut DSL hoặc runtime support.
+This article discusses **general basic and advanced AOP**. Some techniques here are implemented in plain Java to illustrate semantics; that is not a claim that all AOP engines share the same pointcut DSL or runtime support.
 
-## 2. “Ràng buộc dữ liệu” có hai cấp độ
+## 2. "Data Binding" Has Two Levels
 
-### 2.1. Cấp một: binding của chính join point
+### 2.1. Level One: Binding of the Join Point Itself
 
-Giả sử một method:
+Suppose a method:
 
 ~~~java
 Receipt submit(String orderId, int quantity);
 ~~~
 
-Một advice ở join point tương ứng có thể cần:
-- `orderId` từ argument 0.
-- `quantity` từ argument 1.
+Advice at the corresponding join point might need:
+- `orderId` from argument 0.
+- `quantity` from argument 1.
 - Method/receiver.
-- `Receipt` sau khi trả bình thường.
-- Exception nếu method ném lỗi.
+- `Receipt` after normal return.
+- Exception if the method throws an error.
 
-Ở cấp này, ràng buộc thường diễn ra tại **một occurrence**. Công cụ AOP có thể đưa variables ấy tới advice bằng typed parameters, context object hoặc reflection, tùy công cụ.
+At this level, binding usually happens at **a single occurrence**. The AOP tool may expose those variables to advice via typed parameters, a context object, or reflection, depending on the tool.
 
-Không phải công cụ nào cũng cung cấp đầy đủ argument names, generic types, source locations hoặc return values tại cùng loại join point. **Đừng nhầm khả năng đọc metadata của tool với dữ liệu luôn sẵn có trong mọi execution model.**
+Not every tool supplies full argument names, generic types, source locations, or return values at the same join point kind. **Do not confuse a tool's metadata reading capability with data guaranteed to be available in every execution model.**
 
-### 2.2. Cấp hai: binding xuyên nhiều join points
+### 2.2. Level Two: Binding Across Multiple Join Points
 
-Giả sử một workflow:
+Suppose a workflow:
 
 ~~~text
 Workflow.execute(orderId="ORD-7")  <-- root A
@@ -66,83 +66,83 @@ Workflow.execute(orderId="ORD-7")  <-- root A
   +-- Events.publish(type="PAID")      <-- descendant D
 ~~~
 
-Tại B chỉ có `sku`, tại C chỉ có `amount`, tại D chỉ có `type`. Cả ba vẫn cần `orderId="ORD-7"` từ A.
+At B there is only `sku`, at C only `amount`, at D only `type`. All three still need `orderId="ORD-7"` from A.
 
-Nếu mỗi advice chỉ đọc arguments của join point đang chạy, không có lý do B/C/D **tự biết** orderId. Cần một cơ chế liên kết:
-- Bind `orderId` ở entry A.
-- Lưu trong **context đang active**.
-- Đảm bảo B/C/D chỉ được liên hệ tới A khi nằm trong scope phù hợp.
-- Tra cứu dữ liệu theo identity/scope.
-- Thoát scope và dọn khi A kết thúc.
+If each advice only reads the arguments of the currently running join point, there is no reason B/C/D **automatically know** orderId. A linking mechanism is needed:
+- Bind `orderId` on A's entry.
+- Store it in the **currently active context**.
+- Ensure B/C/D are associated with A only when inside the appropriate scope.
+- Look up data by identity/scope.
+- Exit scope and clean up when A finishes.
 
-Khi thiết kế, cần phân biệt **dữ liệu nghiệp vụ phải truyền qua API** với **metadata quan sát/correlation**. Nếu `orderId` quyết định tính đúng đắn của giao dịch, việc đưa nó tường minh vào domain API có thể đáng tin hơn một context ẩn.
+When designing, distinguish **business data that must flow through APIs** from **observability/correlation metadata**. If `orderId` determines transaction correctness, passing it explicitly in domain APIs can be more reliable than a hidden context.
 
-## 3. Control flow và “cùng ngữ cảnh” là gì?
+## 3. What Are Control Flow and "Same Context"?
 
-**Control flow** có thể hiểu là chuỗi/đồ thị các bước thực thi được liên kết bởi một lần bắt đầu operation. Trong synchronous call stack, điều này thường gần với “những lời gọi diễn ra trong khi method root đang active”. Nhưng ở callback/async systems, một **logical operation** có thể tiếp tục sau khi root method đã return hoặc qua thread khác.
+**Control flow** can be understood as the chain/graph of execution steps linked by starting an operation. In a synchronous call stack, this is usually close to "calls occurring while the root method is active." In callback/async systems, however, a **logical operation** may continue after the root method has returned or across different threads.
 
-Các khái niệm cần tách:
+Concepts to separate:
 
-| Khái niệm | Ý nghĩa | Nguy cơ nhầm lẫn |
+| Concept | Meaning | Confusion risk |
 | --- | --- | --- |
-| **Root join point** | Sự kiện bắt đầu scope muốn theo dõi. | Không phải mọi lời gọi root đều tạo context mới nếu policy khác. |
-| **Descendant join point** | Điểm xảy ra trong flow liên quan tới root. | Không nhất thiết đồng nghĩa cùng thread trong hệ async. |
-| **Dynamic scope** | Context có hiệu lực trong khoảng execution nhất định. | Không phải lexical scope của source code. |
-| **Flow identity** | ID xác định một logical operation. | Một thread xử lý nhiều operations nối tiếp. |
-| **Context frame** | Data gắn với một lần vào flow, gồm ID và metadata. | Cần tách biệt khi nested/reentrant. |
-| **Association rule** | Điều kiện B thuộc flow A. | Không tự suy từ tên method hoặc class. |
-| **Lifetime** | Khi entry tạo, exit cleanup, task completion. | Method return khác async completion. |
-| **Propagation** | Cách context chuyển qua calls/threads/queues. | `ThreadLocal` không tự vượt async boundary. |
+| **Root join point** | Event starting the scope to track. | Not every call to root creates a new context if policy differs. |
+| **Descendant join point** | Point occurring in the flow linked to root. | Does not necessarily mean same thread in async systems. |
+| **Dynamic scope** | Context effective during a specific execution interval. | Not lexical scope of source code. |
+| **Flow identity** | ID identifying a logical operation. | One thread processes many sequential operations. |
+| **Context frame** | Data tied to one flow entry, including ID and metadata. | Must be kept separate when nested/reentrant. |
+| **Association rule** | Condition that B belongs to flow A. | Cannot be inferred solely from method or class names. |
+| **Lifetime** | When entry creates, exit cleans up, task completes. | Method return differs from async completion. |
+| **Propagation** | How context transfers across calls/threads/queues. | `ThreadLocal` does not cross async boundaries automatically. |
 
-### 3.1. Dynamic scope khác lexical scope
+### 3.1. Dynamic Scope Differs from Lexical Scope
 
-**Lexical scope** liên quan vị trí viết code, block, variable ở source. **Dynamic scope** liên quan flow **thực tế đang chạy** tại runtime.
+**Lexical scope** relates to where code, blocks, and variables are written in source. **Dynamic scope** relates to the flow **actually executing** at runtime.
 
-Một helper method được khai báo trong class độc lập vẫn có thể chạy bên trong flow A và dùng correlation của A. Ngược lại, một method được gọi tên giống nhau nhưng chạy bên ngoài A **không được tự nhận** context của A.
+A helper method declared in an independent class can still run inside flow A and use A's correlation. Conversely, a method with the same name running outside A **must not automatically receive** A's context.
 
-### 3.2. Cùng thread chưa đủ chứng minh cùng flow
+### 3.2. Same Thread Does Not Prove Same Flow
 
-Một worker thread xử lý request A, sau đó tái sử dụng cho request B. Nếu context A không được dọn, B có thể nhận nhầm orderId của A. Đây là lỗi **context bleed**. Vì vậy không thể định nghĩa flow là “mọi thứ xảy ra trên cùng thread mãi mãi”.
+A worker thread processes request A, then is reused for request B. If A's context was not cleaned up, B can mistakenly pick up A's orderId. This is a **context bleed** bug. Hence flow cannot be defined as "everything occurring on the same thread forever."
 
-### 3.3. Cùng flow có thể vượt qua nhiều threads
+### 3.3. Same Flow Can Span Multiple Threads
 
-Một operation thực hiện `submitAsync` có thể tạo task ở executor và callback trên worker khác. Logical flow có thể giữ nguyên ID qua các chặng, nhưng ThreadLocal của caller không được tự động truyền tới worker. **Propagate context theo task** mới duy trì đúng binding.
+An operation calling `submitAsync` may run a task on an executor and a callback on another worker. Logical flow can preserve the same ID across stages, yet the caller's ThreadLocal is not automatically transferred to the worker. **Propagating context per task** is what preserves proper binding.
 
-### 3.4. Đường gọi không qua proxy có thể làm mất binding tại các điểm cần quan sát
+### 3.4. Call Paths Bypassing Proxies Can Drop Binding at Observed Points
 
-Nếu engine chỉ chặn proxy invocation, target tự gọi `this.step()` có thể không tạo event cho handler. Dù context vẫn active, advice tương ứng **không chạy** tại step ấy. Phải tách **scope tồn tại** với **join point thực sự được intercept**.
+If the engine only intercepts proxy invocations, a target calling `this.step()` may not generate an event for the handler. Even though the context remains active, the corresponding advice **does not run** at that step. Separate **scope existence** from **actually intercepted join points**.
 
-## 4. Các kiểu control-flow pointcut và ràng buộc theo ngữ cảnh
+## 4. Types of Control-Flow Pointcuts and Contextual Binding
 
-Một số mô hình AOP nâng cao dùng khái niệm **control-flow pointcut**:
-- Chọn những điểm xảy ra **trong control flow** của một điểm root.
-- Trong một số ngôn ngữ/công cụ, có cách phân biệt **gồm cả root** và **chỉ các điểm bên dưới root**.
-- Có thể bind dữ liệu từ root vào advice áp dụng cho những join points xuất hiện bên dưới.
-- Một số mô hình có instantiation scope **per control flow** để các occurrences liên quan dùng cùng aspect state.
+Some advanced AOP models use the **control-flow pointcut** concept:
+- Selecting points occurring **in the control flow** of a root point.
+- In some languages/tools, distinguishing **including the root** from **only points below the root**.
+- Binding data from the root into advice applied to join points appearing below.
+- Some models offer **per-control-flow** instantiation scope so related occurrences share the same aspect state.
 
-Những tên được gặp trong tài liệu AOP là `cflow` và `cflowbelow`. **Chúng được nêu như khái niệm**, không phải cú pháp chung mọi công cụ AOP đều hỗ trợ. Ngữ nghĩa chính xác về root, call/execution join points, data binding, nested flows, precedence và tối ưu hóa phụ thuộc engine.
+Names encountered in AOP literature are `cflow` and `cflowbelow`. **They are mentioned as concepts**, not universal syntax supported by all AOP tools. Exact semantics regarding root, call/execution join points, data binding, nested flows, precedence, and optimizations depend on the engine.
 
-### 4.1. Vì sao phân biệt gồm root và chỉ descendants?
+### 4.1. Why Distinguish Including Root vs. Descendants Only?
 
-Giả sử root là `execute(orderId)`:
-- Nếu ràng buộc scope gồm root, advice có thể áp dụng ngay tại `execute`.
-- Nếu chỉ áp dụng **bên dưới root**, advice được chọn tại `reserve`, `charge`, v.v., nhưng không chọn root theo chính điều kiện control-flow đó.
+Suppose root is `execute(orderId)`:
+- If scope binding includes the root, advice can apply right at `execute`.
+- If applied only **below the root**, advice is selected at `reserve`, `charge`, etc., but does not select the root via that control-flow condition itself.
 
-Khác biệt này quan trọng để tránh ghi metric root hai lần hoặc chạy policy ở điểm root khi chỉ định áp vào các bước con.
+This distinction matters to avoid double-recording root metrics or running policies at the root when intended only for child steps.
 
-### 4.2. Join point kind vẫn quyết định data binding
+### 4.2. Join Point Kind Still Determines Data Binding
 
-Một **method-call join point** có thể thấy caller/receiver theo mô hình ở call site. Một **method-execution join point** xảy ra khi method body bắt đầu, có thể quan sát target receiver và arguments tại execution. Các engine có loại join point và semantics `this`/`target` khác nhau.
+A **method-call join point** may see caller/receiver per the call-site model. A **method-execution join point** occurs when the method body begins, observing target receiver and arguments at execution. Engines differ in join point kinds and `this`/`target` semantics.
 
-Không mặc định:
-- `this` ở call point luôn là object target.
-- Arguments của root có sẵn với mọi descendant bằng magic.
-- Return value của root có sẵn trước khi root kết thúc.
-- Một pointcut được match bằng method name đủ để suy flow identity.
+Do not assume:
+- `this` at a call point is always the target object.
+- Root arguments are available to all descendants by magic.
+- Root return value is available before the root finishes.
+- A pointcut matched by method name suffices to infer flow identity.
 
-### 4.3. Dữ liệu tại root có thể được giữ trong aspect state
+### 4.3. Data at the Root Can Be Held in Aspect State
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 Root enter (orderId)
@@ -158,74 +158,74 @@ Root exit (normal / throw)
     +--> pop/close FlowContext
 ~~~
 
-Nếu context object giữ mutable fields, phải xác định nó dùng trong một thread, nhiều threads hay nhiều nested calls. Không chọn shared singleton field `currentOrderId` để biểu diễn dữ liệu của mọi flows đồng thời.
+If the context object holds mutable fields, specify whether it is used on one thread, multiple threads, or multiple nested calls. Do not pick a shared singleton field `currentOrderId` to represent data for all concurrent flows.
 
-## 5. Dữ liệu nào nên bind giữa các join point?
+## 5. Which Data Should Be Bound Across Join Points?
 
-Không phải cứ nhận được dữ liệu là nên truyền xuyên toàn bộ flow.
+Not everything received should be propagated across the entire flow.
 
-| Loại dữ liệu | Ví dụ | Lưu ý |
+| Data kind | Example | Note |
 | --- | --- | --- |
-| **Correlation ID** | `operationId` hoặc `traceId`. | Có thể truyền qua boundaries; giới hạn độ dài và format. |
-| **Định danh nghiệp vụ** | `orderId`, `customerId`. | Không thay thế validation/authorization. |
-| **Chính sách đã xác thực** | Tenant ID được trusted entrypoint xác định. | Phải bảo toàn trust boundary, chống spoofing. |
-| **Timestamp** | `startedNanos`, deadline. | Monotonic time cho duration trong cùng JVM. |
-| **Attempt number** | Retry attempt hiện tại. | Phân biệt per-attempt với per-logical-operation. |
-| **Kết quả của bước trước** | Status từ reserve để annotate charge. | Nếu ảnh hưởng correctness, ưu tiên API/domain dataflow rõ. |
-| **Error context** | Failure type, stage name. | Tránh giữ Throwable/stack/args lâu. |
-| **Resource handle** | Transaction/lock/stream. | Cần owner, scope và concurrency contract rất chặt. |
-| **Baggage/metadata** | Locale, trace tags. | Bounded size, không lộ secrets. |
+| **Correlation ID** | `operationId` or `traceId`. | Can cross boundaries; constrain length and format. |
+| **Business identifier** | `orderId`, `customerId`. | Does not replace validation/authorization. |
+| **Authenticated policy** | Tenant ID established by trusted entrypoint. | Must preserve trust boundary, prevent spoofing. |
+| **Timestamp** | `startedNanos`, deadline. | Monotonic time for durations within the same JVM. |
+| **Attempt number** | Current retry attempt. | Distinguish per-attempt from per-logical-operation. |
+| **Result of previous step** | Status from reserve to annotate charge. | If affecting correctness, prefer explicit API/domain dataflow. |
+| **Error context** | Failure type, stage name. | Avoid retaining Throwables/stacks/args long-term. |
+| **Resource handle** | Transaction/lock/stream. | Requires very strict owner, scope, and concurrency contract. |
+| **Baggage/metadata** | Locale, trace tags. | Bounded size, do not expose secrets. |
 
-### 5.1. Correlation khác quyền truy cập
+### 5.1. Correlation Differs from Access Rights
 
-Nếu một caller có thể tự chọn `traceId="admin"`, ID đó không chứng minh caller là admin. Tương tự `orderId` trong log không chứng minh được phép đọc/ghi order đó.
+If a caller can choose `traceId="admin"`, that ID does not prove the caller is an admin. Similarly, `orderId` in logs does not prove permission to read/write that order.
 
-Một aspect binding dữ liệu để observability **không tự tạo security context đáng tin**. Principal/tenant phải đến từ authentication/trusted boundary, được xác thực và propagate qua những điểm đã kiểm soát.
+An aspect binding data for observability **does not automatically create a trusted security context**. Principal/tenant must come from authentication/trusted boundaries, be verified, and propagate across controlled points.
 
-### 5.2. Đừng đặt bí mật vào context toàn cục
+### 5.2. Do Not Put Secrets in Global Context
 
-Nếu context chứa access token, raw payment details hoặc object request lớn, nó có thể được ghi log, capture bởi callback hoặc giữ trong registry lâu hơn cần thiết. Dùng **ID an toàn, immutable snapshot tối thiểu, masking và TTL**.
+If context holds access tokens, raw payment details, or large request objects, it can be logged, captured by callbacks, or retained in registries longer than intended. Use **safe IDs, minimal immutable snapshots, masking, and TTLs**.
 
-### 5.3. Dữ liệu bất biến là lựa chọn mặc định tốt
+### 5.3. Immutable Data Is a Good Default
 
-Một context kiểu `record FlowId(String value)` hoặc record lưu correlation ID/tenant đã xác thực giúp giảm race. State cần tăng đếm hoặc thay đổi ở các join point nên có owner và synchronization rõ. Không biến cả context thành mutable `Map<String,Object>` không kiểm soát nếu có thể thiết kế schema typed.
+A context such as `record FlowId(String value)` or a record storing a verified correlation ID/tenant helps reduce races. State that needs incrementing or mutation across join points should have clear ownership and synchronization. Avoid turning the entire context into an uncontrolled mutable `Map<String,Object>` when a typed schema can be designed.
 
-## 6. Mô hình ràng buộc: capture → associate → read → close
+## 6. Binding Model: Capture → Associate → Read → Close
 
-Một quy trình đáng tin có bốn giai đoạn:
+A reliable workflow has four stages:
 
-1. **Capture tại A:** đọc dữ liệu từ occurrence root, validate dạng và xác định flow identity.
-2. **Associate:** tạo một context frame hoặc chọn context đang có theo chính sách nested/reentrancy.
-3. **Read tại B/C/D:** xác minh join point thuộc đúng scope, tra đúng context và dùng dữ liệu mà không mutate bừa bãi.
-4. **Close:** khi root scope kết thúc theo semantics đã công bố, pop/restore context và dọn resource, kể cả khi error.
+1. **Capture at A:** read data from the root occurrence, validate its form, and establish flow identity.
+2. **Associate:** create a context frame or pick an existing context according to nested/reentrancy policy.
+3. **Read at B/C/D:** verify the join point belongs to the right scope, look up the right context, and use data without reckless mutation.
+4. **Close:** when the root scope ends per published semantics, pop/restore context and clean up resources, even on error.
 
-Một bước bổ sung thường cần với async là **propagate** context snapshot từ task cha sang task con có chủ đích, rồi close/restore tại mỗi worker boundary.
+An additional step often needed with async is **propagate** a context snapshot intentionally from parent task to child task, then close/restore at each worker boundary.
 
-### 6.1. Validation ở root
+### 6.1. Validation at the Root
 
-Nếu root nhận `orderId=null`, cần quyết định:
-- Từ chối operation trước khi mở context?
-- Sinh internal correlation ID riêng nhưng vẫn giữ domain ID nullable?
-- Trả failure rõ ràng?
+If the root receives `orderId=null`, decide:
+- Reject the operation before opening context?
+- Generate a separate internal correlation ID while keeping domain ID nullable?
+- Return an explicit failure?
 
-Không tự chuyển `null` thành `"unknown"` rồi để policy nghiệp vụ dùng nó như orderId hợp lệ.
+Do not silently turn `null` into `"unknown"` and let business policies treat it as a valid orderId.
 
-### 6.2. Association key
+### 6.2. Association Key
 
-Không dùng ID chuỗi đơn thuần làm bằng chứng “hai operations là một flow”: hai invocations có thể cùng orderId nhưng là hai attempts độc lập. Thường cần một **flow occurrence ID** khác `orderId` domain.
+Do not use a plain string ID as proof that "two operations are one flow": two invocations can have the same orderId yet be two independent attempts. Often a **flow occurrence ID** distinct from the domain `orderId` is required.
 
-### 6.3. Không đọc context ngoài scope
+### 6.3. Do Not Read Out-of-Scope Context
 
-Một advice tại descendant có thể:
-- **Reject** nếu không có context (khi binding là bắt buộc).
-- **Skip instrumentation** nếu context là optional observability.
-- Tạo context mới nếu contract cho phép (nhưng phải tránh biến mọi helper thành root).
+Advice at a descendant can:
+- **Reject** if no context exists (when binding is mandatory).
+- **Skip instrumentation** if context is optional observability.
+- Create a new context if the contract permits (but avoid turning every helper into a root).
 
-Chính sách phải rõ, test được, không âm thầm mượn context từ request trước.
+The policy must be explicit, testable, and never silently borrow context from a previous request.
 
-## 7. Nested flows, recursion và stack ngữ cảnh
+## 7. Nested Flows, Recursion, and Context Stack
 
-Một flow A có thể mở flow B trước khi A kết thúc:
+Flow A can open flow B before A finishes:
 
 ~~~text
 A begin / context A
@@ -233,83 +233,83 @@ A begin / context A
   B begin / context B
     B.step1           -> B
   B end / pop B
-  A.step2             -> A (phải restore)
+  A.step2             -> A (must restore)
 A end / pop A
 ~~~
 
-Nếu dùng một field global `currentId`, B ghi đè A. Sau khi B kết thúc, A.step2 có thể bị gán nhãn B. Nếu dùng một `ThreadLocal<String>` nhưng không lưu giá trị trước khi vào B, lỗi tương tự vẫn xảy ra ở **cùng thread**.
+If using a global field `currentId`, B overwrites A. After B ends, A.step2 may be labeled B. If using a `ThreadLocal<String>` without saving the previous value before entering B, the same bug happens on the **same thread**.
 
-### 7.1. Stack thay vì single current slot
+### 7.1. Stack Instead of a Single Current Slot
 
-Một **stack các frames** cho phép:
-- Push context mới khi vào nested scope.
-- Đọc top frame cho chính sách “innermost wins”.
-- Pop khi exit và khôi phục parent.
-- Đọc ancestor khi chính sách cần quan sát cả flow ngoài.
-- Dọn ThreadLocal khi stack trống.
+A **stack of frames** enables:
+- Pushing a new context when entering a nested scope.
+- Reading the top frame for an "innermost wins" policy.
+- Popping on exit and restoring the parent.
+- Reading ancestors when a policy needs to observe the outer flow too.
+- Cleaning up ThreadLocal when the stack is empty.
 
-Không phải mọi use case cần stack: nếu API cấm nested operation, có thể reject ngay entry B. Nhưng một mô hình hỗ trợ nesting phải **quy định rõ B độc lập hay kế thừa A**.
+Not every use case needs a stack: if an API forbids nested operations, it can reject right at B's entry. However, a model supporting nesting must **specify clearly whether B is independent or inherits A**.
 
-### 7.2. Innermost vs ancestor semantics
+### 7.2. Innermost vs. Ancestor Semantics
 
-Khi B nằm trong A:
-- **Innermost binding:** B.step dùng ID B, A.step sau B dùng A.
-- **Ancestor binding:** một cross-cutting observer của A có thể còn muốn quan sát B.step như hoạt động thuộc flow A ở cấp cao.
-- **All active flows:** advice có thể cần biết cả A và B cho tracing span tree.
+When B is inside A:
+- **Innermost binding:** B.step uses ID B, A.step after B uses A.
+- **Ancestor binding:** a cross-cutting observer of A may still want to observe B.step as work belonging to top-level flow A.
+- **All active flows:** advice may need both A and B for a tracing span tree.
 
-Đó là các policy khác nhau. Không chỉ có một “context hiện hành” chung đúng cho mọi concern. Có thể lưu một parent pointer hoặc một scoped stack snapshot tùy nhu cầu.
+These are different policies. There is no single universal "current context" right for every concern. You can store a parent pointer or a scoped stack snapshot as needed.
 
 ### 7.3. Recursion
 
-Nếu `process(id)` gọi lại `process(id)` đệ quy, hai occurrences có thể cùng **domain ID** nhưng là hai frames khác nhau. Bám theo string `id` sẽ không phân biệt được các mức recursion. Một scope design có thể:
-- Tạo frame mới cho mỗi occurrence.
-- Dùng cùng logical frame khi recursion được định nghĩa là một operation.
-- Gắn child frame chứa parent ID và depth.
+If `process(id)` recursively calls `process(id)`, two occurrences can share the same **domain ID** yet be two distinct frames. Keying by string `id` will not distinguish recursion levels. A scope design can:
+- Create a new frame per occurrence.
+- Share the same logical frame when recursion is defined as one operation.
+- Attach a child frame carrying parent ID and depth.
 
-Phải nói rõ trước khi viết advice.
+Specify this upfront before writing advice.
 
-### 7.4. Exception phải restore parent context
+### 7.4. Exceptions Must Restore Parent Context
 
-Nếu B ném exception, `finally` của B vẫn cần pop B. Nếu A bắt lỗi của B và tiếp tục, A.step2 phải lấy context A, không phải B. Nếu A cũng ném lỗi ra ngoài, `finally` của A phải pop A. Đây là lý do các scope APIs thường cần một biên `try/finally`.
+If B throws an exception, B's `finally` must still pop B. If A catches B's error and continues, A.step2 must read context A, not B. If A also throws outward, A's `finally` must pop A. This is why scope APIs typically require a `try/finally` boundary.
 
-## 8. Reentrancy, retry và scope association
+## 8. Reentrancy, Retry, and Scope Association
 
-### 8.1. Một advice có thể kích hoạt join point khác
+### 8.1. Advice Can Trigger Another Join Point
 
-Ví dụ advice ghi metric bằng cách gọi `MetricsExporter.record()`, và pointcut lại chọn chính `record`. Một context stack đúng vẫn không tự ngăn **vòng đệ quy instrumentation**. Cần loại trừ các điểm instrumentation hoặc có guard scoped với cleanup.
+For example, advice records metrics by calling `MetricsExporter.record()`, and the pointcut also selects `record`. A correct context stack alone does not stop **instrumentation recursion**. Exclude instrumentation points or use a scoped guard with cleanup.
 
-### 8.2. Retry tạo những điểm lặp lại trong một flow
+### 8.2. Retries Create Repeated Points Within One Flow
 
-Một operation `charge` có thể được retry ba lần:
-- **Logical flow ID** vẫn là một.
-- **Attempt ID** phải khác nhau nếu muốn đo từng lượt.
-- Data của attempt trước không được ghi đè dữ liệu logical flow sai phạm vi.
+A `charge` operation may be retried three times:
+- **Logical flow ID** stays the same.
+- **Attempt ID** must differ if measuring individual attempts.
+- Data from a previous attempt must not overwrite logical flow data out of scope.
 
-Một thiết kế hay dùng hai tầng:
+A good design uses two layers:
 - Flow context: `operationId`, `tenantId`, `deadline`.
 - Attempt context: `attemptNumber`, `startedNanos`, `failureType`.
 
-Nếu aspect metric nằm trong retry, nó có thể chạy mỗi attempt; nếu ngoài retry, có thể đo một logical operation. Ordering phải tường minh, không suy từ tên class.
+If a metrics aspect sits inside retry, it can run per attempt; if outside retry, it can measure one logical operation. Ordering must be explicit, not inferred from class names.
 
-### 8.3. Không gọi continuation nhiều lần nếu engine không hỗ trợ
+### 8.3. Do Not Call Continuation Multiple Times Unless Supported by Engine
 
-Một số around-advice models cho phép `proceed` nhiều lần, số khác có hạn chế. Đừng mặc định mọi AOP engine triển khai retry bằng cách gọi lại continuation như một function tự do.
+Some around-advice models allow calling `proceed` multiple times, while others have restrictions. Do not assume every AOP engine implements retry by re-invoking the continuation like a free function.
 
-Ngay cả khi kỹ thuật cho phép, business operation phải có idempotency/attempt semantics phù hợp.
+Even when technically permitted, the business operation must have appropriate idempotency/attempt semantics.
 
-## 9. Java 17 runnable: bind flow ID giữa reserve và charge
+## 9. Runnable Java 17: Binding Flow ID Between Reserve and Charge
 
-Ví dụ sau cố ý dùng **Java thuần** để minh họa cơ chế control-flow data binding, không dựa vào một AOP engine cụ thể:
+The following example intentionally uses **plain Java** to illustrate control-flow data binding without relying on a specific AOP engine:
 
-- `FlowScope.run(flowId, action)` đại diện **điểm root mở ngữ cảnh**.
-- `FlowScope` dùng `ThreadLocal<Deque<Frame>>` quản lý stack context của synchronous flow.
-- `Steps` là interface cho hai bước `reserve` và `charge`.
-- JDK dynamic proxy chặn mỗi lời gọi qua proxy, đọc **top context frame**, tăng step count và ghi log gồm `flowId`.
-- `run("A")` mở flow A, sau đó `run("B")` lồng trong A: B dùng ID B, quay lại A thì A dùng ID A.
-- Flow C ném lỗi từ target: `finally` vẫn pop context.
-- Lời gọi tới proxy sau khi không còn flow bị từ chối thay vì mượn context rác.
+- `FlowScope.run(flowId, action)` represents **the root point opening context**.
+- `FlowScope` uses `ThreadLocal<Deque<Frame>>` to manage the synchronous flow context stack.
+- `Steps` is an interface for two steps: `reserve` and `charge`.
+- A JDK dynamic proxy intercepts each call through the proxy, reads the **top context frame**, increments step count, and logs including `flowId`.
+- `run("A")` opens flow A, then `run("B")` nests inside A: B uses ID B, and returning to A restores ID A.
+- Flow C throws an error from target: `finally` still pops the context.
+- Calling the proxy when no flow is active is rejected rather than borrowing leftover context.
 
-Tạo tệp **`FlowDataBindingDemo.java`**:
+Create the file **`FlowDataBindingDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -428,14 +428,14 @@ public class FlowDataBindingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac FlowDataBindingDemo.java
 java FlowDataBindingDemo
 ~~~
 
-**Stdout kỳ vọng, chính xác theo thứ tự của ví dụ tuần tự:**
+**Expected stdout, exact in order for this sequential example:**
 
 ~~~text
 BEGIN A
@@ -456,109 +456,109 @@ FLOW failed reservation failed
 OUTSIDE blocked no active flow
 ~~~
 
-### 9.1. Điều gì được bind tại root A?
+### 9.1. What Is Bound at Root A?
 
-`FlowScope.run("A")` tạo `Frame(flowId="A", steps=0)` và push vào stack của thread. Root là **API tạo scope tường minh** trong demo. Một engine control-flow AOP có thể làm vai trò tương tự bằng advice ở root join point nếu hỗ trợ.
+`FlowScope.run("A")` creates `Frame(flowId="A", steps=0)` and pushes it onto the thread's stack. Root is an **explicit scope-creating API** in the demo. A control-flow AOP engine can play a similar role via advice at the root join point if supported.
 
-Ở `steps.reserve("SKU-A")`, target chỉ nhận SKU-A; proxy advice tra `Frame` và bind thêm ID A cho log. Không có chuyện `reserve` tự nhận parameter `flowId` từ chữ ký của nó.
+At `steps.reserve("SKU-A")`, target receives only SKU-A; the proxy advice looks up `Frame` and binds ID A into the log. `reserve` never magically receives a `flowId` parameter in its signature.
 
-### 9.2. Vì sao nested B không làm A mất ID?
+### 9.2. Why Does Nested B Not Cause A to Lose Its ID?
 
-Khi vào `FlowScope.run("B")`, stack lúc đó có A. Push B khiến B thành top frame; `charge(20)` dùng B và step của B tăng lên 1. Khi B exit, `finally` pop B; A trở lại top, nên `charge(10)` dùng A và step A tăng từ 1 lên 2.
+Upon entering `FlowScope.run("B")`, the stack currently holds A. Pushing B makes B the top frame; `charge(20)` uses B and B's step increments to 1. When B exits, `finally` pops B; A returns to top, so `charge(10)` uses A and A's step increments from 1 to 2.
 
-**Giá trị quan trọng không chỉ là ID**, mà là một **context occurrence** với lifecycle độc lập.
+**The key value is not just the ID**, but a **context occurrence** with an independent lifecycle.
 
-### 9.3. Vì sao error không làm context C rò ra ngoài?
+### 9.3. Why Do Errors Not Leak Context C Outside?
 
-`reserve("FAIL")` thực thi target rồi ném `IllegalArgumentException`. Reflective invocation bọc lỗi trong `InvocationTargetException`, proxy handler gỡ cause và ném lại. `FlowScope.run` vẫn vào `finally`, pop C và `ACTIVE.remove()` khi stack trống. Caller in `FLOW failed reservation failed`.
+`reserve("FAIL")` executes the target and throws `IllegalArgumentException`. Reflective invocation wraps the error in `InvocationTargetException`; the proxy handler unwraps the cause and rethrows it. `FlowScope.run` still enters `finally`, pops C, and calls `ACTIVE.remove()` when the stack becomes empty. The caller prints `FLOW failed reservation failed`.
 
-Nếu thiếu cleanup, lời gọi sau flow C có thể nhận nhầm ID C; ví dụ cho thấy sau khi flow đã đóng, proxy từ chối `charge(5)` với `no active flow`.
+Without cleanup, a call after flow C could mistakenly receive ID C; the example shows that once the flow closes, the proxy rejects `charge(5)` with `no active flow`.
 
-### 9.4. Step count là state theo frame, không phải global counter
+### 9.4. Step Count Is Per-Frame State, Not a Global Counter
 
-A có hai steps, B có một, C có một. Biến `steps` thuộc **Frame** của flow hiện hành, không nằm trong shared static field `currentSteps`. Vì thế một nested flow không ghi đè counter của parent.
+A has two steps, B has one, C has one. The `steps` field belongs to the **Frame** of the current flow, not a shared static field `currentSteps`. Thus a nested flow does not overwrite the parent's counter.
 
-**Giới hạn:** Frame mutable chỉ an toàn dưới giả định code demo chạy synchronous trên một thread. Nếu cùng một logical frame được chia cho nhiều threads, `++frame.steps` không thread-safe; cần synchronization hoặc aggregate phù hợp.
+**Limitation:** mutable Frame is safe only under the assumption the demo runs synchronously on a single thread. If the same logical frame is shared across multiple threads, `++frame.steps` is not thread-safe; appropriate synchronization or aggregation is needed.
 
-### 9.5. Demo minh họa điều gì và không minh họa điều gì?
+### 9.5. What Does the Demo Prove and What Does It Not Prove?
 
-**Có thể kết luận:**
-- Một root scope có thể cung cấp dữ liệu cho advice của các join points khác.
-- Stack context hỗ trợ nested flows và restore parent.
-- `finally` cần cho cleanup trên lỗi.
-- Proxy có thể enrich log bằng flow ID dù target method không nhận ID ấy.
-- Không có active flow thì policy có thể reject thay vì dùng ID cũ.
+**Can conclude:**
+- A root scope can supply data to advice of other join points.
+- A context stack supports nested flows and parent restoration.
+- `finally` is needed for cleanup on errors.
+- A proxy can enrich logs with flow ID even when the target method does not take that ID.
+- Without an active flow, policy can reject rather than using a stale ID.
 
-**Không thể kết luận:**
-- Mọi AOP engine có pointcut cú pháp `cflow`.
-- ThreadLocal tự propagate qua executor, HTTP client hoặc message broker.
-- Direct target call và self-invocation luôn được proxy handler nhìn thấy.
-- Flow ID là principal/security authorization token.
-- Một mutable Frame có thể chia sẻ vô điều kiện giữa nhiều threads.
-- Context binding tự giải quyết transaction/rollback của target.
-- JDK proxy trong ví dụ tự động weave method bodies.
+**Cannot conclude:**
+- Every AOP engine has `cflow` pointcut syntax.
+- ThreadLocal automatically propagates across executors, HTTP clients, or message brokers.
+- Direct target calls and self-invocations are always visible to a proxy handler.
+- Flow ID is a principal/security authorization token.
+- A mutable Frame can be unconditionally shared across multiple threads.
+- Context binding automatically resolves target transaction/rollback.
+- The JDK proxy in the example automatically weaves method bodies.
 
-## 10. Những cách mang context từ A tới B
+## 10. Ways to Carry Context from A to B
 
-### 10.1. Truyền tường minh bằng parameters
+### 10.1. Passing Explicitly via Parameters
 
 ~~~java
-// Mã minh họa, không phải chương trình độc lập.
+// Illustrative code, not a standalone program.
 void reserve(String orderId, String sku);
 void charge(String orderId, int amount);
 ~~~
 
-Ưu điểm:
-- Data dependency hiển thị rõ trong API.
-- Compiler và tests thấy những arguments bắt buộc.
-- Dễ chuyển qua threads, queues, remote boundaries bằng serialization có kiểm soát.
-- Tránh hidden ambient state.
+Advantages:
+- Data dependencies are visible in the API.
+- Compiler and tests see required arguments.
+- Easy to pass across threads, queues, and remote boundaries via controlled serialization.
+- Avoids hidden ambient state.
 
-Đánh đổi:
-- Nhiều methods phải chuyển parameter mà bản thân chúng không dùng nghiệp vụ.
-- Một số metadata observability có thể làm API domain dài không cần thiết.
+Trade-offs:
+- Many methods must pass parameters they do not use in business logic.
+- Some observability metadata can bloat domain APIs unnecessarily.
 
-**Khuyến nghị:** Với dữ liệu quyết định correctness hoặc security, thường nên ưu tiên API/message contract tường minh hoặc trusted context service có hợp đồng rõ, không dựa độc nhất vào interception ẩn.
+**Recommendation:** For data determining correctness or security, usually prefer explicit API/message contracts or a trusted context service with a clear contract, rather than relying solely on hidden interception.
 
-### 10.2. Per-control-flow aspect state
+### 10.2. Per-Control-Flow Aspect State
 
-Một engine hỗ trợ instantiation/association theo flow có thể giữ `orderId` trong một aspect object dành riêng cho flow occurrence. Descendant advice tra aspect instance tương ứng.
+An engine supporting flow-scoped instantiation/association can hold `orderId` in an aspect object dedicated to the flow occurrence. Descendant advice looks up the corresponding aspect instance.
 
-Ưu điểm: mô hình hóa trực tiếp “một context cho mỗi flow”. Nhưng:
-- Khả năng hỗ trợ tùy engine.
-- Need cleanup/association identity rõ.
-- Nested flows có thể tạo nhiều instances.
-- Async propagation không tự miễn phí.
-- Memory retention nếu lifecycle owner giữ state ngoài dự kiến.
+Advantage: directly models "one context per flow." However:
+- Support depends on the engine.
+- Needs clear cleanup/association identity.
+- Nested flows can create multiple instances.
+- Async propagation is not free automatically.
+- Memory retention if the lifecycle owner retains state unexpectedly.
 
-### 10.3. ThreadLocal scope stack
+### 10.3. ThreadLocal Scope Stack
 
-Như demo: tốt cho synchronous stack-scoped context trong cùng thread. Cần:
-- `try/finally` ở cả success/failure.
-- Push/pop hoặc save/restore đúng khi nested.
-- Remove khi root exit, tránh thread pool bleed.
-- Không dùng như storage lâu dài cho task pending.
-- Không dùng ID từ untrusted input làm principal.
+As in the demo: good for synchronous stack-scoped context on the same thread. Requires:
+- `try/finally` on both success/failure.
+- Proper push/pop or save/restore when nested.
+- Removing on root exit to avoid thread pool bleed.
+- Not using as long-lived storage for pending tasks.
+- Not treating IDs from untrusted input as principals.
 
-### 10.4. Scoped contextual API
+### 10.4. Scoped Contextual API
 
-Một số môi trường có abstraction scoped context hoặc context propagation riêng. Ý tưởng là tạo scope cho một callback/task rồi khôi phục previous scope, không cần mỗi method nhận thêm argument. **Khả năng và lifetime cụ thể tùy nền tảng**; đừng suy rằng context của synchronous lexical scope sẽ tự chạy theo bất kỳ async callback nào.
+Some environments offer scoped context abstractions or dedicated context propagation. The idea is creating a scope for a callback/task and restoring the previous scope without adding parameters to every method. **Exact capabilities and lifetimes depend on the platform**; do not assume a synchronous lexical scope context follows arbitrary async callbacks automatically.
 
-### 10.5. Message headers / trace propagation
+### 10.5. Message Headers / Trace Propagation
 
-Qua queue hoặc RPC boundary, có thể truyền correlation ID và một tập metadata nhỏ qua headers/payload. Receiver phải:
-- Validate format và trust level.
-- Quyết định accept/create flow ID.
-- Không truyền secrets tùy tiện.
-- Đặt scope trong consumer execution.
-- Cleanup sau message handling.
-- Cân nhắc retries và message redelivery.
+Across queue or RPC boundaries, a correlation ID and small metadata set can be sent via headers/payloads. The receiver must:
+- Validate format and trust level.
+- Decide whether to accept/create a flow ID.
+- Avoid transmitting secrets arbitrarily.
+- Install scope during consumer execution.
+- Clean up after message handling.
+- Account for retries and message redelivery.
 
-Đó là propagation **bằng dữ liệu**, khác với `ThreadLocal` in-process.
+That is propagation **by data**, distinct from in-process `ThreadLocal`.
 
-## 11. Bất đồng bộ: một logical flow có thể không còn trên call stack
+## 11. Asynchronous Execution: A Logical Flow May No Longer Be on the Call Stack
 
-Tình huống:
+Scenario:
 
 ~~~text
 Thread T1: Root A enters
@@ -568,185 +568,185 @@ Thread T2: task executes B
 Thread T3: callback executes C
 ~~~
 
-Nếu một control-flow pointcut chỉ định nghĩa bằng synchronous call stack, B/C có thể **không còn nằm trong dynamic scope** của root A tại thời điểm chạy. Muốn tiếp tục dùng cùng correlation, phải có **quy tắc nối logical task**.
+If a control-flow pointcut is defined strictly by the synchronous call stack, B/C may **no longer lie in the dynamic scope** of root A at runtime. To keep using the same correlation, there must be **rules connecting logical tasks**.
 
-### 11.1. Capture/restore per task
+### 11.1. Capture/Restore Per Task
 
-Mô hình:
-1. Tại task creation, lấy immutable snapshot của ID/tenant/trace metadata đã được xác thực.
-2. Truyền snapshot theo một task wrapper hoặc message.
-3. Khi worker bắt đầu, mở context scope với snapshot.
-4. Chạy task.
-5. Trong `finally`, restore/remove context cũ của worker.
-6. Nếu task spawn tasks khác, quyết định propagate hoặc tạo child span/flow.
+Pattern:
+1. At task creation, capture an immutable snapshot of verified ID/tenant/trace metadata.
+2. Carry the snapshot via a task wrapper or message.
+3. When the worker starts, open a context scope with the snapshot.
+4. Run the task.
+5. In `finally`, restore/remove the worker's previous context.
+6. If the task spawns further tasks, decide whether to propagate or create a child span/flow.
 
-Không sao chép nguyên mutable stack đang dùng ở thread cha rồi share giữa threads mà không phân tích concurrency. Dùng một **immutable parent snapshot** cộng child frames riêng, hoặc cơ chế thread-safe được thiết kế theo logical-flow semantics.
+Do not copy the live mutable stack used by the parent thread and share it across threads without concurrency analysis. Use an **immutable parent snapshot** plus separate child frames, or a thread-safe mechanism designed for logical-flow semantics.
 
-### 11.2. Context không đồng nghĩa ThreadLocal snapshot
+### 11.2. Context Is Not Equivalent to a ThreadLocal Snapshot
 
-`ThreadLocal` là cơ chế truy cập state từ **thread hiện hành**. Context snapshot là dữ liệu độc lập có thể truyền rõ. Nhầm hai thứ dẫn tới:
-- Async callback không thấy dữ liệu.
-- Worker reuse giữ dữ liệu cũ.
-- Concurrent tasks cùng sửa một mutable frame.
-- Cleanup trên thread khác không xóa ThreadLocal của thread gốc.
+`ThreadLocal` is a mechanism to access state from the **current thread**. A context snapshot is standalone data that can be explicitly passed. Confusing the two leads to:
+- Async callbacks not seeing the data.
+- Reused workers keeping stale data.
+- Concurrent tasks mutating the same mutable frame.
+- Cleanup on another thread failing to clear the original thread's ThreadLocal.
 
-### 11.3. Return handle khác completion
+### 11.3. Returning a Handle Differs from Completion
 
-Nếu root method trả `CompletionStage<T>`, **scope method invocation** kết thúc khi trả handle, nhưng **logical operation** có thể tiếp tục tới completion. Nếu muốn ghi duration tới task completion, một immutable snapshot và callback observer có thể sống tới khi stage terminal. Không giữ caller ThreadLocal mở vô thời hạn để chờ stage.
+If the root method returns `CompletionStage<T>`, the **method invocation scope** ends when returning the handle, whereas the **logical operation** may continue until completion. To record duration through task completion, an immutable snapshot and callback observer can live until the stage becomes terminal. Do not hold the caller's ThreadLocal open indefinitely waiting on the stage.
 
-### 11.4. Cancellation, timeout và context cleanup
+### 11.4. Cancellation, Timeout, and Context Cleanup
 
-Một task bị cancel/timeout không có nghĩa remote side effect đã dừng. Nếu registry giữ flow states cho tasks pending, phải có owner, deadline, cleanup ở terminal events và giới hạn số entries. Timeout observer không tự bảo đảm context không bị giữ bởi một callback/worker khác còn reachable.
+A cancelled/timed-out task does not mean remote side effects stopped. If a registry holds flow states for pending tasks, it needs owners, deadlines, cleanup on terminal events, and bounded entry counts. A timeout observer does not automatically guarantee context isn't still retained by another reachable callback/worker.
 
-## 12. Thread pool, nested scope và tránh context bleed
+## 12. Thread Pools, Nested Scope, and Avoiding Context Bleed
 
-Một thread pool có thể chạy A rồi B trên cùng worker:
+A thread pool can run A then B on the same worker:
 
 ~~~text
 T1 starts A -> context=A
 T1 ends A   -> context removed
-T1 starts B -> context=B (không phải A)
+T1 starts B -> context=B (not A)
 ~~~
 
-Nếu advice chỉ set context mà không restore/remove, B có thể ghi log theo A. Đây không chỉ là thiếu chính xác telemetry mà có thể **rò dữ liệu tenant/user** nếu một policy lầm dùng context đó để ra quyết định.
+If advice only sets context without restoring/removing it, B may log under A. This is not merely telemetry inaccuracy, but can **leak tenant/user data** if a policy mistakenly makes decisions from that context.
 
-### 12.1. Restore previous context, không chỉ remove vô điều kiện
+### 12.1. Restore Previous Context, Do Not Unconditionally Remove
 
-Trong nested scope, B đóng xong thì A vẫn active. Nếu B luôn `ThreadLocal.remove()` mà không restore A, advice sau B trong A bị mất liên kết. Stack hoặc save-previous semantics là cần thiết.
+In a nested scope, after B closes, A is still active. If B always calls `ThreadLocal.remove()` without restoring A, advice in A after B loses its association. A stack or save-previous semantics is required.
 
-### 12.2. Kiểm thử bằng single-thread executor
+### 12.2. Testing with a Single-Thread Executor
 
-Để phát hiện bleed, dùng một single-thread executor và hai tasks nối tiếp:
-- Task A mở context rồi cố ý ném lỗi.
-- Task B kiểm tra lúc bắt đầu không thấy context A.
-- Nếu B có context riêng, kiểm B nhận đúng ID B.
+To detect bleed, use a single-thread executor and two sequential tasks:
+- Task A opens context then intentionally throws an error.
+- Task B checks at its start that it does not see A's context.
+- If B has its own context, verify B receives ID B properly.
 
-Dùng hai threads ngẫu nhiên có thể che lỗi vì task B không chạy cùng worker T1.
+Using two random threads can hide the bug because task B might not land on worker T1.
 
-### 12.3. Context propagation phải có giới hạn
+### 12.3. Context Propagation Must Be Bounded
 
-Không truyền toàn bộ request object, access token, Throwable và mutable object graphs chỉ để ghi correlation ID. Càng nhiều dữ liệu mang theo, càng dễ memory retention và privacy leakage.
+Do not propagate entire request objects, access tokens, Throwables, and mutable object graphs just to log a correlation ID. The more data carried along, the greater the risk of memory retention and privacy leakage.
 
-## 13. Nhận diện join points cùng flow bằng những tiêu chí nào?
+## 13. By Which Criteria Are Join Points Identified as Sharing a Flow?
 
-Đừng dựa độc nhất vào **method name** hoặc **object target**:
-- Cùng method có thể được gọi bởi nhiều flows.
-- Cùng target singleton phục vụ nhiều users đồng thời.
-- Một flow có thể gọi nhiều targets.
-- Một target có thể thuộc cả parent flow và child flow theo logic.
-- Một operation ID có thể lặp qua retries/redelivery.
-- Một thread có thể dùng lại cho nhiều operations.
+Do not rely solely on **method name** or **target object**:
+- The same method can be called by multiple flows.
+- The same singleton target serves multiple users concurrently.
+- One flow can call multiple targets.
+- One target can logically belong to both parent flow and child flow.
+- One operation ID can repeat across retries/redelivery.
+- One thread can be reused across many operations.
 
-Các tiêu chí thường cần phối hợp:
-- **Flow occurrence identity** do root tạo.
-- **Scope entry/exit** xác định lifetime.
-- **Parent-child relationship** khi nesting hoặc async task fork.
-- **Receiver/arguments** của join point hiện hành.
-- **Pointcut matching** xác định loại event được can thiệp.
-- **Trust boundary** cho fields có tính bảo mật.
-- **Explicit propagation** qua async/network.
+Criteria that typically must work together:
+- **Flow occurrence identity** created by the root.
+- **Scope entry/exit** defining lifetime.
+- **Parent-child relationship** on nesting or async task forking.
+- **Receiver/arguments** of the current join point.
+- **Pointcut matching** defining which event kinds are intercepted.
+- **Trust boundary** for security-sensitive fields.
+- **Explicit propagation** across async/network.
 
-### 13.1. “Cùng ngữ cảnh” không nhất thiết mọi advice dùng chung mọi field
+### 13.1. "Same Context" Does Not Mean Every Advice Shares Every Field
 
-Tracing muốn parent/child span IDs; metrics muốn aggregate theo logical operation; authorization cần principal đã xác thực; transaction management cần resource ownership và propagation semantics riêng. Không nên xây một context object không kiểu với mọi field rồi cho mọi aspect mutate tùy ý.
+Tracing wants parent/child span IDs; metrics want aggregation by logical operation; authorization needs verified principals; transaction management needs its own resource ownership and propagation semantics. Do not build one untyped context object with every field and let every aspect mutate it freely.
 
-### 13.2. Key collision và nested identity
+### 13.2. Key Collision and Nested Identity
 
-Hai flows có cùng `orderId` không nên bị tự động nhập vào cùng state map. Nếu muốn association theo **logical operation**, dùng unique occurrence/correlation ID riêng; `orderId` là **thuộc tính domain**. Nếu muốn aggregate metrics theo orderId, đó là phép group có ý nghĩa khác và cần giới hạn cardinality.
+Two flows sharing `orderId` should not automatically merge into the same state map. To associate by **logical operation**, use a distinct unique occurrence/correlation ID; `orderId` is a **domain attribute**. Aggregating metrics by orderId is a different grouping operation and requires cardinality bounds.
 
-## 14. Data binding với return và exception xảy ra ở những thời điểm khác nhau
+## 14. Data Binding with Returns and Exceptions Occurs at Different Times
 
-Arguments và receiver của root thường có trước body. Return value chỉ xuất hiện khi method return bình thường; exception có thể xuất hiện khi throw. Descendant B xảy ra **trước khi root hoàn tất**, nên advice B không thể mặc định đọc return value cuối của A.
+Root arguments and receiver are usually available before the body runs. The return value appears only when the method returns normally; an exception can appear on throw. Descendant B occurs **before the root completes**, so advice at B cannot assume access to A's final return value.
 
-### 14.1. Binding dữ liệu sớm
+### 14.1. Early Data Binding
 
-Nếu B cần `orderId` từ root args, capture ở entry và lưu vào flow frame. Đừng chờ after-returning của root rồi hy vọng B ở trong body đã nhận được value đó.
+If B needs `orderId` from root args, capture it on entry and store it in the flow frame. Do not wait for root after-returning hoping B inside the body already got that value.
 
-### 14.2. Binding dữ liệu từ bước trước
+### 14.2. Binding Data from a Previous Step
 
-Nếu `reserve` trả `reservationId` rồi `charge` cần ID ấy, có hai hướng:
-- **Truyền tường minh** `reservationId` qua domain API.
-- Gắn nó vào một flow context typed và có owner, nếu policy cho phép.
+If `reserve` returns `reservationId` and then `charge` needs that ID, there are two options:
+- **Pass `reservationId` explicitly** through the domain API.
+- Attach it to a typed, owned flow context, if policy allows.
 
-Vì đây là **dependency nghiệp vụ**, truyền tường minh thường có lợi cho correctness, transaction tests và khả năng chạy qua threads. Hidden context phù hợp hơn với metadata correlation hoặc concern xuyên suốt.
+Because this is a **business dependency**, explicit passing usually benefits correctness, transaction tests, and running across threads. Hidden context is better suited for correlation metadata or cross-cutting concerns.
 
-### 14.3. After-throwing và lỗi bị bắt bên trong
+### 14.3. After-Throwing and Internally Caught Errors
 
-Nếu B ném lỗi nhưng root A bắt rồi return fallback, advice after-throwing của A có thể không nhìn thấy lỗi B. Muốn ghi attempt failure, phải observe tại B hoặc trong scope nhận exception trước khi nó bị catch.
+If B throws an error that root A catches and recovers with a fallback, A's after-throwing advice may never see B's error. To record attempt failures, observe at B or in a scope receiving the exception before it is caught.
 
-Một flow context có thể giữ failure metadata, nhưng không được để một exception cũ khiến đoạn A tiếp tục thành công bị gắn “failed” không chính xác. Tách **attempt-level** và **final logical outcome**.
+A flow context can hold failure metadata, yet an old exception must not cause the rest of A that succeeds afterward to be falsely tagged "failed." Separate **attempt-level** from **final logical outcome**.
 
-## 15. Bảo toàn kiểu dữ liệu và ý nghĩa binding
+## 15. Preserving Data Types and Binding Meaning
 
-### 15.1. Định danh phải typed/validated
+### 15.1. Identifiers Must Be Typed/Validated
 
-Một `Map<String,Object>` dùng chung cho `"id"` dễ nhầm orderId với traceId hay tenantId. Dùng typed context fields hoặc value objects để không vô tình ép kiểu/ghi đè.
+A shared `Map<String,Object>` using `"id"` easily confuses orderId with traceId or tenantId. Use typed context fields or value objects to prevent accidental casting or overwriting.
 
-### 15.2. Không chuyển absence thành success
+### 15.2. Do Not Turn Absence into Success
 
-Nếu không có context, trả string `"unknown"` có thể hợp với logger nhưng không được mang nghĩa ID nghiệp vụ đã được xác minh. Nếu ID bắt buộc, reject bằng lỗi rõ. Nếu optional, ghi nhận absence minh bạch.
+If no context exists, returning `"unknown"` may suit a logger, yet must not carry the meaning of a verified business ID. If an ID is mandatory, reject with a clear error. If optional, record absence transparently.
 
-### 15.3. Kết quả của advice không được thay đổi ngoài ý định
+### 15.3. Advice Results Must Not Alter Behavior Unintentionally
 
-Một advice chỉ enrich log bằng flowId nên vẫn trả nguyên result của target, truyền exception gốc và không mutate arguments, trừ khi có chính sách transformation đã được công bố. Nếu advice short-circuit hoặc retry, số lần target chạy có thể thay đổi và phải được test.
+Advice that only enriches logs with flowId should return the target's exact result, propagate the original exception, and avoid mutating arguments, unless a transformation policy is explicitly declared. If advice short-circuits or retries, target execution counts can change and must be tested.
 
-### 15.4. Không biến exception thành giá trị giả
+### 15.4. Do Not Turn Exceptions into Fake Values
 
-Một method trả `int` có thể trả `0` hợp lệ. Nếu advice mất context và tự return 0 thay vì báo lỗi, caller có thể tin rằng operation thành công với result 0. Binding failure khác business result.
+A method returning `int` may validly return `0`. If advice loses context and returns 0 instead of reporting an error, the caller may believe the operation succeeded with result 0. Binding failure differs from a business result.
 
-### 15.5. Mutable context và dữ liệu đồng thời
+### 15.5. Mutable Context and Concurrent Data
 
-Nếu nhiều threads cập nhật chung một counter trong flow context, `count++` không atomic. Local per-thread frames giúp tách state nhưng không tự tổng hợp đúng khi một logical flow phân nhánh. Cần hợp đồng merge và primitive đồng bộ phù hợp.
+If multiple threads update a shared counter in a flow context, `count++` is not atomic. Local per-thread frames isolate state yet do not automatically aggregate correctly when a logical flow branches. Explicit merge contracts and synchronization primitives are required.
 
-## 16. Ranh giới bảo mật và tính đáng tin cậy của context
+## 16. Security Boundaries and Context Trustworthiness
 
-### 16.1. Correlation metadata không phải authorization
+### 16.1. Correlation Metadata Is Not Authorization
 
-`tenantId` gửi qua header từ client có thể giả mạo. Nếu một aspect trích tenantId từ header rồi cho tất cả descendant advice dùng nó như sự thật xác thực, ứng dụng có nguy cơ cross-tenant access.
+A `tenantId` sent via a client header can be forged. If an aspect extracts tenantId from a header and lets all descendant advice use it as verified truth, the app risks cross-tenant access.
 
-Thiết kế đúng cần:
-1. Xác thực tại trusted entrypoint.
-2. Xác định principal/tenant được ủy quyền.
-3. Tạo trusted context snapshot.
-4. Chỉ propagate fields tối thiểu cần thiết.
-5. Không cho untrusted data overwrite trusted fields ở descendant.
-6. Kiểm tra invariant bảo mật tại boundary thích hợp, kể cả đường bypass proxy.
+Proper design requires:
+1. Authenticating at a trusted entrypoint.
+2. Determining authorized principal/tenant.
+3. Creating a trusted context snapshot.
+4. Propagating only minimal necessary fields.
+5. Preventing untrusted data from overwriting trusted fields in descendants.
+6. Enforcing security invariants at appropriate boundaries, including proxy-bypass paths.
 
-### 16.2. Không để aspect “thay” validation domain
+### 16.2. Do Not Let Aspects "Replace" Domain Validation
 
-Một log advice có `orderId` không chứng minh các bước `charge` hoặc `ship` được phép tác động tới order đó. Domain/service layer vẫn phải bảo đảm owner, trạng thái và transaction invariants.
+Log advice having `orderId` does not prove `charge` or `ship` steps are permitted to operate on that order. Domain/service layers must still enforce ownership, state, and transaction invariants.
 
-### 16.3. Không log secrets
+### 16.3. Do Not Log Secrets
 
-Khi bind arguments ở join point, dễ vô tình log token, password, card number hoặc payload nhạy cảm. Chọn fields có kiểm soát, masking và bounded sizes. Tránh biến context thành một bảng lưu toàn bộ invocation arguments/results.
+When binding arguments at join points, it is easy to accidentally log tokens, passwords, card numbers, or sensitive payloads. Select controlled fields, apply masking, and enforce bounded sizes. Avoid turning context into a table storing all invocation arguments/results.
 
-### 16.4. Context injection từ external systems
+### 16.4. Context Injection from External Systems
 
-Qua message/RPC, nếu cần chấp nhận trace headers từ caller, tách **external correlation** khỏi **internal authoritative identity**. Không phải trace ID hợp lệ về format là bằng chứng tính xác thực; trust policy phải độc lập với observability.
+Over messaging/RPC, if accepting trace headers from callers, separate **external correlation** from **internal authoritative identity**. Not every format-valid trace ID is proof of authenticity; trust policies must be independent of observability.
 
-## 17. Nhiều aspects dùng chung ngữ cảnh: thiết kế owner và precedence
+## 17. Multiple Aspects Sharing Context: Designing Ownership and Precedence
 
-Giả sử có:
-- Root binder tạo context.
-- Trace advice đọc flowId.
-- Metrics advice đọc attemptId.
-- Security advice đọc trusted principal.
-- Error advice ghi outcome.
+Suppose there are:
+- Root binder creating context.
+- Trace advice reading flowId.
+- Metrics advice reading attemptId.
+- Security advice reading trusted principal.
+- Error advice recording outcome.
 
-Nếu các advice có thứ tự không rõ hoặc scope owner không được phân định, có thể xảy ra:
-- Trace chạy trước khi binder tạo frame.
-- Metrics đọc attemptId sau khi retry đã pop attempt context.
-- Security đọc field untrusted bị overwritten.
-- Error observer đóng scope trước khi outer advice đọc final outcome.
-- Cleanup chạy hai lần khiến stack underflow.
+If advice ordering is unclear or scope ownership is undefined, you can run into:
+- Trace running before binder creates the frame.
+- Metrics reading attemptId after retry already popped attempt context.
+- Security reading an untrusted field overwritten later.
+- Error observer closing scope before outer advice reads final outcome.
+- Cleanup running twice causing stack underflow.
 
-### 17.1. Xác định lifecycle owner
+### 17.1. Define the Lifecycle Owner
 
-Một thành phần nên có trách nhiệm mở/đóng root scope rõ ràng. Các descendants chủ yếu **đọc** hoặc tạo child context dưới sự điều phối có chính sách, không tùy tiện pop root frame.
+One component should bear explicit responsibility for opening/closing the root scope. Descendants primarily **read** or create child contexts under policy coordination, rather than arbitrarily popping the root frame.
 
-### 17.2. Precedence theo yêu cầu thực tế
+### 17.2. Precedence Matching Actual Requirements
 
-Nếu binder là advice bao ngoài descendants, nó cần tạo context **trước khi** descendants chạy và đóng **sau khi** chúng hoàn thành synchronous scope.
+If the binder is the outer advice wrapping descendants, it must create context **before** descendants run and close **after** they finish synchronous scope.
 
 ~~~text
 FlowBinder.before
@@ -756,230 +756,230 @@ FlowBinder.before
 FlowBinder.finally: close
 ~~~
 
-Đây là sơ đồ ngữ nghĩa, không phải cú pháp ordering chung cho mọi AOP engine. Với async task, binder cần kế hoạch completion/propagation tách biệt.
+This is a semantic diagram, not universal ordering syntax across every AOP engine. With async tasks, the binder needs a separate completion/propagation plan.
 
-### 17.3. Không dựa vào classpath/order tình cờ
+### 17.3. Do Not Rely on Accidental Classpath/Order
 
-Thứ tự đăng ký, classloader discovery hoặc tên class không phải hợp đồng precedence chung. Nếu engine cung cấp ordering primitives, khai tường minh và integration-test effective order.
+Registration order, classloader discovery, or class names are not universal precedence contracts. If the engine offers ordering primitives, declare them explicitly and integration-test the effective order.
 
-## 18. Chi phí và giới hạn của control-flow matching
+## 18. Cost and Limitations of Control-Flow Matching
 
-Chọn join points dựa trên call stack/dynamic flow có thể có thêm chi phí so với kiểm tra chữ ký method tĩnh:
-- Theo dõi entry/exit root.
-- Tra scope/current frame tại descendant.
-- Quản lý nested stack hoặc association.
-- Mang context qua async.
-- Tạo labels và ghi metadata cho nhiều events.
-- Kết hợp với những pointcuts khác khi advisor chain lớn.
+Selecting join points based on call stack/dynamic flow can incur extra cost compared to static method signature checks:
+- Tracking root entry/exit.
+- Looking up scope/current frame at descendants.
+- Managing nested stacks or associations.
+- Carrying context across async.
+- Creating labels and recording metadata for many events.
+- Combining with other pointcuts in large advisor chains.
 
-Không đoán một con số overhead áp dụng mọi engine. Cần benchmark trên artifact/runtime thật và chọn đúng độ hạt:
-- Chỉ bind những join points cần correlation.
-- Chỉ mang fields tối thiểu.
-- Tránh stack walk sâu hoặc reflection lặp lại khi có thể cache metadata an toàn.
-- Tránh log theo mọi item nếu cardinality/throughput không phù hợp.
-- Không capture Throwable/arguments lớn trong context lâu sống.
+Do not guess a single overhead number across all engines. Benchmark on real artifacts/runtimes and choose the right granularity:
+- Bind only join points needing correlation.
+- Carry only minimal fields.
+- Avoid deep stack walks or repeated reflection when metadata can be cached safely.
+- Avoid logging per item if cardinality/throughput is unsuitable.
+- Do not capture large Throwables/arguments in long-lived contexts.
 
-### 18.1. Khi nào explicit arguments tốt hơn?
+### 18.1. When Are Explicit Arguments Better?
 
-Nếu `orderId` chỉ cần cho hai methods domain, truyền parameter có thể rõ, nhanh và dễ test hơn hidden flow context. Nếu concern xuyên suốt ở hàng chục services cần trace correlation mà business code không nên nhận tham số chỉ để log, scoped context có thể hợp lý.
+If `orderId` is needed by only two domain methods, passing a parameter can be clearer, faster, and easier to test than hidden flow context. If a concern cuts across dozens of services needing trace correlation without polluting business methods solely for logging, a scoped context can make sense.
 
-Không chọn AOP chỉ vì muốn tránh viết parameter; chọn vì có một **cross-cutting boundary** và hợp đồng propagation rõ.
+Do not pick AOP just to avoid writing a parameter; pick it when there is a **cross-cutting boundary** and an explicit propagation contract.
 
-## 19. Ma trận kiểm thử data binding xuyên join points
+## 19. Cross-Join-Point Data Binding Test Matrix
 
-| Ca | Thực thi | Kỳ vọng |
+| Case | Execution | Expectation |
 | --- | --- | --- |
-| **Basic flow** | A → B → C. | B/C lấy đúng dữ liệu từ A. |
-| **Outside flow** | Gọi B khi chưa có root. | Reject/skip theo policy; không dùng context cũ. |
-| **Nested flow** | A → B(scope) → A. | B dùng B, A được restore sau B. |
-| **Nested failure** | B ném lỗi, A catch tiếp tục. | B cleanup; A vẫn đúng ID. |
-| **Recursive root** | Root gọi chính root. | Frames/occurrences không bị trộn. |
-| **Concurrent flows** | Thread T1=A, T2=B. | A/B không lộ dữ liệu của nhau. |
-| **Thread reuse** | Worker A rồi worker B. | B không thấy stale context A. |
-| **Async child** | A spawn task trên worker khác. | Context được propagate có chủ đích, không phụ thuộc ThreadLocal tự động. |
-| **Async failure** | Child hoàn tất exceptional. | Cleanup/metrics đúng terminal outcome. |
-| **Cancellation** | Task bị cancel giữa chừng. | Lifecycle xử lý đúng, không giữ entry vô hạn. |
-| **Retry** | B chạy nhiều attempts. | Logical ID ổn định, attempt ID tách. |
-| **Short-circuit** | Advice cache return sớm. | Không giả định descendant đã chạy; scope vẫn đóng. |
-| **Proxy bypass** | Target tự gọi helper. | Không suy handler nhận invocation chưa đi qua proxy. |
-| **Trust** | External user giả tenantId. | Trusted identity không bị override. |
-| **Data type** | Root có ID null/invalid. | Không tạo false-valid binding. |
-| **Resource** | Context chứa handle. | Owner close đúng và không use-after-close. |
-| **Leak** | Nhiều flows liên tiếp. | Stack/registry về trạng thái sạch. |
-| **Multi-aspect** | Binder+Trace+Metrics. | Precedence đúng; không double-pop. |
+| **Basic flow** | A → B → C. | B/C obtain exact data from A. |
+| **Outside flow** | Call B without root. | Reject/skip per policy; do not use stale context. |
+| **Nested flow** | A → B(scope) → A. | B uses B, A is restored after B. |
+| **Nested failure** | B throws, A catches and continues. | B cleans up; A retains correct ID. |
+| **Recursive root** | Root calls root itself. | Frames/occurrences are not mixed. |
+| **Concurrent flows** | Thread T1=A, T2=B. | A/B do not leak data to each other. |
+| **Thread reuse** | Worker A then worker B. | B sees no stale context from A. |
+| **Async child** | A spawns task on another worker. | Context propagated intentionally, not relying on automatic ThreadLocal. |
+| **Async failure** | Child completes exceptionally. | Proper cleanup/metrics for terminal outcome. |
+| **Cancellation** | Task cancelled mid-flight. | Lifecycle handled cleanly, no unbounded entry retention. |
+| **Retry** | B runs multiple attempts. | Logical ID stable, attempt ID distinct. |
+| **Short-circuit** | Cache advice returns early. | Do not assume descendant ran; scope still closes. |
+| **Proxy bypass** | Target calls helper on itself. | Do not infer handler received unproxied invocation. |
+| **Trust** | External user spoofs tenantId. | Trusted identity is not overwritten. |
+| **Data type** | Root has null/invalid ID. | Does not create false-valid binding. |
+| **Resource** | Context holds handle. | Owner closes properly and no use-after-close. |
+| **Leak** | Many sequential flows. | Stack/registry returns to clean state. |
+| **Multi-aspect** | Binder+Trace+Metrics. | Correct precedence; no double-pop. |
 
-### 19.1. Unit test cho stack
+### 19.1. Unit Tests for the Stack
 
-Nếu dùng mô hình giống Java demo, assert:
-- Entry root có một top frame.
-- Nested entry có hai frames, top là nested.
-- Nested exit trả lại top parent.
-- Exception vẫn giảm stack depth.
-- Root exit làm `ThreadLocal` hết value.
-- Ngoài scope, `requireCurrent()` ném đúng lỗi.
+If using a model like the Java demo, assert:
+- Root entry has one top frame.
+- Nested entry has two frames, top is nested.
+- Nested exit restores top parent.
+- Exceptions still reduce stack depth.
+- Root exit leaves `ThreadLocal` empty.
+- Outside scope, `requireCurrent()` throws the right error.
 
-### 19.2. Integration test cho engine thật
+### 19.2. Integration Tests for Real Engines
 
-Một demo JDK proxy không chứng minh control-flow pointcut trong engine khác hoạt động giống hệt. Với công cụ AOP thực, kiểm tra:
-- Join-point kind được hỗ trợ.
-- Phạm vi root và descendants.
-- Include/exclude root.
+A JDK proxy demo does not prove control-flow pointcuts in another engine work identically. With a real AOP tool, check:
+- Supported join-point kinds.
+- Scope of root and descendants.
+- Including/excluding root.
 - Nested scope semantics.
-- Data binding từ arguments/root.
+- Data binding from arguments/root.
 - Classloader/weaving/proxy coverage.
-- Ordering và error handling.
-- Concurrent và async behavior.
+- Ordering and error handling.
+- Concurrent and async behavior.
 
-### 19.3. Kiểm thử với trạng thái bị lỗi có chủ đích
+### 19.3. Testing with Intentional Failure States
 
-Inject exception ở:
-- Ngay sau tạo frame.
-- Trong descendant advice.
-- Trong target.
-- Trong nested root.
-- Trong callback/completion observer.
+Inject exceptions:
+- Immediately after creating the frame.
+- Inside descendant advice.
+- Inside the target.
+- Inside a nested root.
+- Inside a callback/completion observer.
 
-Sau mỗi case, xác minh context vẫn được restore/close và không che lỗi gốc nếu policy quan sát là best effort.
+After each case, verify context is still restored/closed and does not mask the original error if the observation policy is best-effort.
 
-## 20. Lỗi thường gặp
+## 20. Common Mistakes
 
-**“Các methods cùng nằm trong một class nghĩa là chúng dùng chung flow ID.”** Không. Cùng class không xác định dynamic operation.
+**"Methods in the same class share the same flow ID."** No. Being in the same class does not define a dynamic operation.
 
-**“Cùng thread tức cùng request.”** Không với thread pools và tái sử dụng threads.
+**"Same thread means same request."** Not with thread pools and thread reuse.
 
-**“ThreadLocal tự theo request qua CompletableFuture.”** Không. Phải propagate explicitly hoặc qua abstraction có hỗ trợ.
+**"ThreadLocal automatically follows the request across CompletableFuture."** No. Must propagate explicitly or through supporting abstractions.
 
-**“Một field `currentOrderId` trong shared aspect là đủ.”** Không với concurrent/nested invocations.
+**"A `currentOrderId` field on a shared aspect is enough."** Not for concurrent/nested invocations.
 
-**“Nếu ThreadLocal được dùng thì nested calls tự restore parent.”** Không nếu chỉ set giá trị mới và remove mà không save/stack previous context.
+**"If ThreadLocal is used, nested calls automatically restore parent."** Not if you just set a new value and remove without saving/stacking previous context.
 
-**“Aspect instance per-target nghĩa là per-flow.”** Không. Một target có thể phục vụ nhiều flows đồng thời.
+**"Per-target aspect instance means per-flow."** No. One target can serve multiple concurrent flows.
 
-**“`cflow` và `cflowbelow` là cú pháp chuẩn mọi AOP engine.”** Không. Đây là những tên khái niệm được một số mô hình/công cụ sử dụng; cần xem engine cụ thể.
+**"`cflow` and `cflowbelow` are standard syntax in all AOP engines."** No. These are conceptual names used by some models/tools; check the specific engine.
 
-**“Data bind tại root tự động có sẵn tại mọi method descendant.”** Không. Cần association và propagation; event phải được interception.
+**"Data bound at root is automatically available at every descendant method."** No. Association and propagation are needed; events must be intercepted.
 
-**“Có correlation ID là đã xác thực principal.”** Không. Correlation và authorization là hai hợp đồng riêng.
+**"Having a correlation ID means the principal is authenticated."** No. Correlation and authorization are two separate contracts.
 
-**“Cùng orderId nghĩa là cùng invocation.”** Không. Retry/recursion và nhiều operations có thể cùng domain ID.
+**"Same orderId means same invocation."** No. Retries/recursion and multiple operations can share a domain ID.
 
-**“Root return nghĩa là mọi async child đã complete.”** Không. Method return-handle khác logical task completion.
+**"Root returning means all async children have completed."** No. Returning a handle differs from logical task completion.
 
-**“Có context thì mọi bước phải được phép ghi vào nó.”** Không. Fields phải có owner, type và mutability policy.
+**"If context exists, every step should be allowed to write to it."** No. Fields need owners, types, and mutability policies.
 
-**“Lưu toàn bộ request object giúp tiện debug.”** Có thể gây privacy leak và memory retention; giữ snapshot tối thiểu.
+**"Storing the entire request object helps debugging."** It can cause privacy leaks and memory retention; keep minimal snapshots.
 
-**“Bắt mọi exception rồi return default sẽ giúp cleanup.”** Không. Cleanup dùng `finally`; nuốt lỗi làm thay đổi contract.
+**"Catching every exception and returning a default helps cleanup."** No. Cleanup uses `finally`; swallowing errors changes the contract.
 
-**“Đặt một lock quanh toàn flow sẽ luôn an toàn hơn.”** Có thể serialize quá rộng, deadlock hoặc không bao async; chọn synchronization theo invariant.
+**"Putting a lock around the entire flow is always safer."** It can serialize too broadly, deadlock, or miss async; choose synchronization per invariants.
 
-**“Không thấy log của descendant nghĩa là descendant không chạy.”** Không. Có thể proxy bypass hoặc pointcut không khớp.
+**"Seeing no descendant log means the descendant didn't run."** No. It could be proxy bypass or a non-matching pointcut.
 
-**“Chỉ cần test flow thành công.”** Không. Nested/failure/async/cancel/concurrency mới dễ phơi lộ lỗi context.
+**"Testing only happy-path flows is enough."** No. Nested/failure/async/cancel/concurrency cases are where context bugs surface.
 
-## 21. Bài tập vận dụng kèm đáp án
+## 21. Applied Exercises with Answers
 
-### Bài 1 — Root A và step B
+### Exercise 1 — Root A and Step B
 
-`execute("O-1")` gọi `reserve("SKU-9")`. Step advice cần order ID. Nó có thể đọc từ argument của reserve không?
+`execute("O-1")` calls `reserve("SKU-9")`. Step advice needs the order ID. Can it read it from reserve's argument?
 
-**Đáp án:** Không nếu `reserve` chỉ nhận SKU. Cần root bind ID vào context và descendant advice tra đúng scope, hoặc truyền orderId tường minh trong API.
+**Answer:** No if `reserve` only receives SKU. The root must bind the ID into context and descendant advice must look up the proper scope, or orderId must be passed explicitly in the API.
 
-### Bài 2 — Nested B
+### Exercise 2 — Nested B
 
-Flow A mở B rồi sau B tiếp tục A. Nếu giữ một ThreadLocal String và B overwrite mà không restore A, điều gì xảy ra?
+Flow A opens B, and after B finishes, A continues. If a single ThreadLocal String is kept and B overwrites it without restoring A, what happens?
 
-**Đáp án:** Step tiếp theo của A có thể mang ID B hoặc mất context; dùng stack/save-and-restore trong finally.
+**Answer:** A's next step may carry ID B or lose context; use a stack or save-and-restore in `finally`.
 
-### Bài 3 — Một orderId, hai attempts
+### Exercise 3 — One orderId, Two Attempts
 
-Một charge bị retry, cùng orderId nhưng attempts khác nhau. Dữ liệu nào nên giữ và dữ liệu nào đổi?
+A charge is retried, same orderId but different attempts. Which data should stay constant and which should change?
 
-**Đáp án:** Logical flow/order ID có thể giữ; attempt number/attempt ID, start time và failure state cần tách cho từng attempt.
+**Answer:** Logical flow/order ID can stay constant; attempt number/attempt ID, start time, and failure state need to be separated per attempt.
 
-### Bài 4 — Sau exception
+### Exercise 4 — After Exception
 
-Flow C ném lỗi từ target. Lời gọi không có root ngay sau đó vẫn thấy ID C. Đây là lỗi gì?
+Flow C throws an error from the target. A subsequent rootless call still sees ID C. What bug is this?
 
-**Đáp án:** Scope cleanup không đúng, dẫn đến context bleed. `finally` phải pop/remove/restore.
+**Answer:** Improper scope cleanup, causing context bleed. `finally` must pop/remove/restore.
 
-### Bài 5 — Async worker
+### Exercise 5 — Async Worker
 
-Root trên T1 tạo future chạy T2. T2 đọc `ThreadLocal` thấy null. Có phải ThreadLocal hỏng?
+Root on T1 creates a future running on T2. T2 reads `ThreadLocal` and sees null. Is ThreadLocal broken?
 
-**Đáp án:** Không. ThreadLocal thuộc T1; phải explicit propagate immutable snapshot và mở scope trên T2.
+**Answer:** No. ThreadLocal belongs to T1; you must explicitly propagate an immutable snapshot and open scope on T2.
 
-### Bài 6 — Parent và child
+### Exercise 6 — Parent and Child
 
-Một observer của A cần nhìn mọi steps trong nested B, nhưng step business B phải lấy B. Có thể chỉ dùng top context không?
+An observer of A needs to see all steps inside nested B, yet B's business steps must get B. Can only top context be used?
 
-**Đáp án:** Không nếu cùng lúc cần cả hai viewpoints. Cần parent chain/active stack và quy tắc đọc riêng cho từng concern.
+**Answer:** Not if both viewpoints are needed at once. You need a parent chain/active stack and distinct lookup rules per concern.
 
-### Bài 7 — Tenant do caller gửi
+### Exercise 7 — Caller-Sent Tenant
 
-Một user tự gửi header `tenantId="other"`. Advice gắn tenant này vào context rồi dùng để phân quyền. Sai ở đâu?
+A user sends header `tenantId="other"`. Advice attaches this tenant to context and uses it for authorization. What is wrong?
 
-**Đáp án:** Trusted identity bị lấy từ dữ liệu chưa xác thực; phải xác thực/ủy quyền ở trusted boundary.
+**Answer:** Trusted identity was taken from unverified data; authentication/authorization must occur at a trusted boundary.
 
-### Bài 8 — Return value của root
+### Exercise 8 — Root Return Value
 
-Một descendant B xảy ra bên trong root A trước khi A return. Nó có thể dựa vào return value cuối của A không?
+Descendant B occurs inside root A before A returns. Can it depend on A's final return value?
 
-**Đáp án:** Không mặc định: return của A chưa có. Nếu cần dữ liệu sớm, capture ở root entry hoặc từ một bước đã hoàn thành.
+**Answer:** Not by default: A's return value does not exist yet. If data is needed early, capture it at root entry or from an already completed step.
 
-### Bài 9 — Binding và self-invocation
+### Exercise 9 — Binding and Self-Invocation
 
-Target tự gọi `this.inner()`, proxy handler chỉ chặn những lời gọi qua proxy. Vì sao advice inner không log flowId dù ThreadLocal còn active?
+Target calls `this.inner()`, and the proxy handler intercepts only calls through the proxy. Why does inner advice not log flowId even though ThreadLocal is still active?
 
-**Đáp án:** Handler của proxy không nhận invocation inner; context existence và interception coverage là hai điều kiện riêng.
+**Answer:** The proxy handler never receives the inner invocation; context existence and interception coverage are two separate conditions.
 
-### Bài 10 — Kiểm chứng flow ID
+### Exercise 10 — Verifying Flow ID
 
-Có `orderId="O-1"` ở hai requests đồng thời. Dùng `orderId` làm duy nhất key cho context map có an toàn không?
+There is `orderId="O-1"` in two concurrent requests. Is using `orderId` as the sole key in a context map safe?
 
-**Đáp án:** Không nếu hai occurrences cần state riêng. Dùng flow occurrence identity và xem orderId là thuộc tính domain.
+**Answer:** Not if the two occurrences need separate state. Use a flow occurrence identity and treat orderId as a domain attribute.
 
-### Bài 11 — Counter chung async
+### Exercise 11 — Shared Async Counter
 
-Một flow fork ra ba workers cùng cập nhật `frame.steps++`. Code có an toàn không?
+A flow forks three workers all updating `frame.steps++`. Is the code safe?
 
-**Đáp án:** Không, phép tăng trên mutable frame shared có race. Dùng counter/thread-safe aggregation và hợp đồng merge hoặc child frames tách biệt.
+**Answer:** No, incrementing a shared mutable frame has a race. Use thread-safe counters/aggregation and a merge contract or separate child frames.
 
-### Bài 12 — Context leak trong executor
+### Exercise 12 — Context Leak in Executor
 
-A throw trên worker, B chạy tiếp cùng worker. B nhận ID A. Test nào bắt lỗi ổn định?
+A throws on a worker, and B runs next on the same worker. B receives ID A. Which test reliably catches this bug?
 
-**Đáp án:** Single-thread executor chạy A rồi B nối tiếp, assert B không nhận context A; kiểm cleanup trên error path.
+**Answer:** A single-thread executor running A then B sequentially, asserting B does not receive A's context; verify cleanup on error paths.
 
-## 22. Checklist thiết kế binding giữa các join points
+## 22. Cross-Join-Point Binding Design Checklist
 
-1. **Root:** Điểm nào tạo flow context và do cơ chế nào intercept?
-2. **Join-point types:** Chọn call hay execution; có support root/descendants không?
-3. **Scope semantics:** Root có được tính là một điểm được chọn không?
-4. **Data source:** Arguments/metadata của root nào là authoritative?
-5. **Identity:** Flow occurrence ID tách với domain ID chưa?
-6. **Binding key:** Có typed key/record tránh nhầm field không?
-7. **Owner:** Ai tạo, ghi, đọc, đóng context?
-8. **Nested policy:** Top frame, parent frame hay tất cả ancestors?
-9. **Reentrancy:** Recursion có tạo frame mới hay share logical flow?
-10. **Concurrent flows:** Hai threads và hai targets có isolation không?
-11. **Thread reuse:** Có restore/remove ở mọi exit path không?
-12. **Async:** Context snapshot được propagate theo task/queue/RPC thế nào?
-13. **Error:** Lỗi ở root/descendant có cleanup và không che exception gốc?
-14. **Retry:** Logical ID và attempt ID có phân biệt không?
-15. **Completion:** Scope tính tới method return hay async task complete?
-16. **Security:** Tenant/principal đến từ trusted boundary, không bị spoof?
-17. **Privacy:** Metadata tối thiểu, không log secrets/raw args?
-18. **State mutation:** Có synchronization nếu nhiều workers sửa cùng context?
-19. **Memory:** Registry/context/task references có TTL và cleanup?
-20. **Coverage:** Proxy bypass hoặc weaving scope có làm thiếu descendant events?
-21. **Order:** Binder có mở scope trước reader advice và đóng sau đúng mốc?
-22. **Testing:** Nested, throw, async, cancel, concurrent, outside-flow đều có test?
-23. **Portability:** Những semantics nào phụ thuộc engine AOP cụ thể?
-24. **Performance:** Binding lookup, stack tracking, context propagation và metrics overhead đã đo?
+1. **Root:** Which point creates flow context, and which mechanism intercepts it?
+2. **Join-point types:** Choose call or execution; are root/descendants supported?
+3. **Scope semantics:** Is the root itself counted as a selected point?
+4. **Data source:** Which root arguments/metadata are authoritative?
+5. **Identity:** Is flow occurrence ID separated from domain ID?
+6. **Binding key:** Are there typed keys/records to avoid field confusion?
+7. **Owner:** Who creates, writes, reads, and closes context?
+8. **Nested policy:** Top frame, parent frame, or all ancestors?
+9. **Reentrancy:** Does recursion create a new frame or share the logical flow?
+10. **Concurrent flows:** Do two threads and two targets have isolation?
+11. **Thread reuse:** Is there restore/remove on every exit path?
+12. **Async:** How is the context snapshot propagated across tasks/queues/RPC?
+13. **Error:** Do errors in root/descendants clean up without masking the original exception?
+14. **Retry:** Are logical ID and attempt ID distinguished?
+15. **Completion:** Does scope run until method return or async task completion?
+16. **Security:** Do tenant/principal come from a trusted boundary without spoofing?
+17. **Privacy:** Minimal metadata, no logging of secrets/raw args?
+18. **State mutation:** Is there synchronization if multiple workers edit the same context?
+19. **Memory:** Do registries/contexts/task references have TTLs and cleanup?
+20. **Coverage:** Could proxy bypass or weaving scope omit descendant events?
+21. **Order:** Does the binder open scope before reader advice and close at the right exit point?
+22. **Testing:** Are nested, throw, async, cancel, concurrent, and outside-flow cases all tested?
+23. **Portability:** Which semantics depend on a specific AOP engine?
+24. **Performance:** Have binding lookup, stack tracking, context propagation, and metrics overhead been measured?
 
-## Kết luận
+## Conclusion
 
-**Ràng buộc dữ liệu giữa các điểm trong cùng ngữ cảnh** là cách nối những join points riêng lẻ thành một luồng quan sát hoặc điều phối có identity chung. Root capture dữ liệu, một cơ chế association đặt dữ liệu vào đúng dynamic scope, các descendant advice tra cứu theo scope ấy, và cleanup/restore kết thúc vòng đời của context trên mọi nhánh success/failure.
+**Binding data across points within the same context** connects individual join points into an observable or coordinated flow sharing a common identity. The root captures data, an association mechanism places it into the proper dynamic scope, descendant advice looks it up via that scope, and cleanup/restoration ends the context lifecycle across all success/failure branches.
 
-Điểm quan trọng nhất không phải chọn một cấu trúc lưu trữ, mà là **định nghĩa đúng “cùng ngữ cảnh”**. Nested flows cần stack hoặc parent relation; concurrent flows cần isolation; async tasks cần explicit propagation; retries cần tách logical-operation data với attempt data; security context cần trusted source; context có data mutable cần owner và synchronization rõ. Với proxy, context có thể tồn tại nhưng join point vẫn không được handler quan sát nếu call path bypass proxy. Với weaving, phạm vi và loại join point quyết định độ phủ. Một giải pháp AOP tốt chỉ làm dữ liệu “đi theo flow” **khi scope, trust và lifecycle thật sự hợp lệ**, không để dữ liệu cũ hoặc dữ liệu của flow khác rò sang lời gọi kế tiếp.
+The most critical thing is not picking a storage structure, but **accurately defining "the same context."** Nested flows need stacks or parent relationships; concurrent flows need isolation; async tasks need explicit propagation; retries need logical-operation data separated from attempt data; security context needs trusted sources; mutable context data needs clear ownership and synchronization. With proxies, context may exist while a join point goes unobserved if the call path bypasses the proxy. With weaving, scope and join point kind determine coverage. A sound AOP solution makes data "follow the flow" **only when scope, trust, and lifecycle are genuinely valid**, never letting stale data or another flow's data leak into subsequent calls.

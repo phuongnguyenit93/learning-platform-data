@@ -1,24 +1,24 @@
-# Đọc phản hồi thành công, mã HTTP và cấu trúc lỗi trong Elasticsearch REST API
+# Reading Success Responses, HTTP Status Codes, and Error Structures in the Elasticsearch REST API
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, người học làm việc với Elasticsearch để **lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document**, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation, vector search, shard, hiệu năng, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Khi sử dụng REST API, thao tác thành công trên giao thức HTTP chưa đủ để khẳng định dữ liệu đã đúng hay toàn bộ công việc đã hoàn tất.
+In the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, learners work with Elasticsearch to **index, perform full-text search, and analyze document data**, spanning mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shards, performance, security, backups, and Java/Spring Data Elasticsearch integration. When using the REST API, success at the HTTP protocol level is not enough to confirm that the data is correct or that the entire operation succeeded.
 
-Bài thuộc chương **REST API**, tập trung vào đề bài **“Đọc phản hồi thành công, mã HTTP và cấu trúc lỗi”**. Sau khi học, bạn có thể:
+This lesson belongs to the **REST API** chapter, focusing on **“Reading Success Responses, HTTP Status Codes, and Error Structures”**. After studying it, you will be able to:
 
-- Đọc status line, header và JSON body khi gọi Elasticsearch qua Kibana Dev Tools, `curl` hoặc ứng dụng Java.
-- Phân biệt `200 OK`, `201 Created`, `404 Not Found`, `409 Conflict`, `429 Too Many Requests` và các mã khác theo ngữ cảnh endpoint.
-- Hiểu `result`, `found`, `_shards`, `hits`, `timed_out`, `acknowledged`, `errors` và `items` trong từng nhóm API.
-- Phân tích `error.type`, `error.reason`, `error.root_cause`, `caused_by` và `status` để xác định nguyên nhân lỗi.
-- Xử lý đúng các trường hợp **HTTP thành công nhưng một phần thao tác thất bại**; quyết định có nên retry, sửa truy vấn hay báo lỗi nghiệp vụ.
+- Read the status line, headers, and JSON body when calling Elasticsearch via Kibana Dev Tools, `curl`, or a Java application.
+- Distinguish `200 OK`, `201 Created`, `404 Not Found`, `409 Conflict`, `429 Too Many Requests`, and other status codes based on endpoint context.
+- Understand `result`, `found`, `_shards`, `hits`, `timed_out`, `acknowledged`, `errors`, and `items` across each API group.
+- Analyze `error.type`, `error.reason`, `error.root_cause`, `caused_by`, and `status` to pinpoint error causes.
+- Handle cases where **HTTP succeeds but partial operations fail**, deciding whether to retry, fix the query, or report a business error.
 
-> **Quy tắc xuyên suốt:** Xét **mã HTTP trước**, sau đó đọc **schema của đúng API**, rồi mới kết luận thành công về mặt nghiệp vụ. Không suy ra “mọi thứ đã xong” chỉ từ `status = 200`.
+> **Guiding rule:** Check the **HTTP status code first**, then read the **schema of the specific API**, and only then conclude business-level success. Never infer “everything is done” solely from `status = 200`.
 
-Các JSON response dưới đây là ví dụ minh họa thực tế về cấu trúc; tên node, số shard, điểm `_score`, thời gian và nội dung lỗi thay đổi theo dữ liệu, cấu hình cụm, phiên bản và API.
+The JSON responses below are practical structural illustrations; node names, shard counts, `_score` values, timings, and error contents vary by data, cluster configuration, version, and API.
 
-## 2. Anatomy của HTTP response
+## 2. Anatomy of an HTTP Response
 
-Một HTTP response thường có **status line**, **header**, dòng trống và **body**:
+An HTTP response typically has a **status line**, **headers**, a blank line, and a **body**:
 
 ```http
 HTTP/1.1 201 Created
@@ -39,58 +39,58 @@ Content-Type: application/json
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Phần | Cách đọc | Điều cần ghi nhớ |
+| Part | How to read | What to remember |
 |---|---|---|
-| Status line | `201 Created` | Cho biết ý nghĩa của lần gọi API tại cấp HTTP |
-| Header | `Content-Type: application/json` | Cho client biết định dạng body; một số API trả text, một số không có body |
-| `_index`, `_id` | Tên index và ID của document | Xác nhận đối tượng được thao tác |
-| `result` | `created` | Cho biết kết quả cụ thể, có thể khác dù HTTP đều thành công |
-| `_version`, `_seq_no`, `_primary_term` | Thông tin phiên bản/điều phối đồng thời | Hữu ích với optimistic concurrency control |
-| `_shards` | Số shard và tình trạng thao tác ghi | Phản ánh mức độ ghi nhận ở shard; không phải bằng chứng ứng dụng khác đã thấy dữ liệu |
- 
-API trả về JSON thường sử dụng header `Content-Type: application/json` hoặc media type có thông tin tương thích phiên bản. Các API `HEAD` không trả body; một số API quản trị `_cat` trả text theo mặc định và có thể dùng `?format=json` để lấy JSON. Client phải dựa trên **tài liệu của endpoint và Content-Type** thay vì luôn giả định body là một object JSON.
+| Status line | `201 Created` | Indicates the outcome of the API call at the HTTP level |
+| Header | `Content-Type: application/json` | Tells the client the body format; some APIs return plain text, others have no body |
+| `_index`, `_id` | Index name and document ID | Confirms the target object operated upon |
+| `result` | `created` | Indicates the specific outcome, which may differ even among successful HTTP responses |
+| `_version`, `_seq_no`, `_primary_term` | Version / concurrency coordination info | Useful for optimistic concurrency control |
+| `_shards` | Shard counts and write status | Reflects shard-level acknowledgment; not proof that other applications can already search the data |
 
-### Ba mức kiểm tra sau mỗi lần gọi
+APIs returning JSON normally use the `Content-Type: application/json` header or a media type carrying version compatibility info. `HEAD` APIs return no body; some `_cat` administrative APIs return text by default and can use `?format=json` to return JSON. Clients must rely on **endpoint documentation and Content-Type** rather than always assuming the body is a JSON object.
 
-1. **HTTP:** Có kết nối và nhận response không? Status nằm trong khoảng thành công hay lỗi?
-2. **API:** Body thể hiện `found`, `result`, `errors`, `timed_out`, `_shards.failed` hoặc `acknowledged` như thế nào?
-3. **Nghiệp vụ:** Kết quả có đáp ứng nhu cầu thật không? Ví dụ đơn hàng cần thấy đúng giá tại thời điểm xác nhận, trong khi một trang tìm kiếm có thể chấp nhận dữ liệu cập nhật chậm.
+### Three Verification Levels After Every Call
 
-## 3. Bảng mã HTTP thường gặp
+1. **HTTP:** Did it connect and receive a response? Is the status in the success or error range?
+2. **API:** How does the body report `found`, `result`, `errors`, `timed_out`, `_shards.failed`, or `acknowledged`?
+3. **Business:** Does the result satisfy actual requirements? For example, an order needs to see the exact price at confirmation time, whereas a search page may tolerate slightly stale data.
 
-| Mã | Ý nghĩa chung | Ví dụ trong Elasticsearch | Cách xử lý ban đầu |
+## 3. Common HTTP Status Code Table
+
+| Code | General meaning | Example in Elasticsearch | Initial handling |
 |---|---|---|---|
-| `200 OK` | Request hoàn tất theo quy tắc endpoint | `GET /_search`; lấy document; cập nhật/xóa thành công; `_bulk` đã xử lý batch | Đọc body để xác định tìm thấy gì và có lỗi từng phần không |
-| `201 Created` | Tạo thành công tài nguyên/document | Lập chỉ mục document mới | Đọc `result: "created"`, `_id` và metadata |
-| `202 Accepted` | Request được chấp nhận để xử lý | Chỉ áp dụng khi **endpoint cụ thể** quy định cơ chế chấp nhận/xử lý bất đồng bộ | Xem task/status theo hợp đồng endpoint; không mặc nhiên coi công việc đã xong |
-| `204 No Content` | Thành công, không có body | Tùy endpoint/hạ tầng HTTP; không phải response mặc định của mọi thao tác Elasticsearch | Không cố parse JSON từ body rỗng |
-| `400 Bad Request` | Request sai cú pháp, tham số hoặc dữ liệu | Query DSL sai, mapping không nhận giá trị, parse request lỗi | Sửa request hoặc dữ liệu theo `error.type` và `reason` |
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực | Không gửi credential/API key hợp lệ | Kiểm tra cấu hình xác thực; không retry liên tục cùng credential lỗi |
-| `403 Forbidden` | Đã xác thực nhưng thiếu quyền hoặc bị chính sách chặn | Không được phép `read`/`write`/`manage` đối với tài nguyên | Kiểm tra role/privilege và phạm vi quyền |
-| `404 Not Found` | Không tìm thấy đối tượng hay tài nguyên theo API | `GET /index/_doc/id` không có document; index không tồn tại | Phân biệt “document không có” với lỗi index không tồn tại |
-| `409 Conflict` | Xung đột trạng thái hoặc phiên bản | `op_type=create` với ID đã có; `if_seq_no`/`if_primary_term` không khớp | Đọc trạng thái hiện tại, hòa giải cạnh tranh hoặc điều chỉnh logic |
-| `413 Content Too Large` | Payload vượt giới hạn | Bulk request lớn hơn giới hạn của proxy/server | Chia nhỏ batch, kiểm tra cấu hình và giới hạn kích thước |
-| `429 Too Many Requests` | Hệ thống từ chối/tạm hạn chế xử lý do tải hoặc giới hạn | Bị từ chối ghi/tìm kiếm, bị circuit breaker tùy nguyên nhân | Retry có giới hạn với backoff, giảm song song, quan sát tài nguyên |
-| `500 Internal Server Error` | Lỗi phía server | Lỗi nội bộ không xử lý được | Ghi nhận chi tiết an toàn, điều tra; retry tùy tính chất thao tác |
-| `502 Bad Gateway`, `504 Gateway Timeout` | Lỗi tầng proxy/gateway | Proxy không nhận response hợp lệ hoặc quá thời gian chờ | Kiểm tra cả proxy và Elasticsearch; kết quả thao tác có thể chưa xác định |
-| `503 Service Unavailable` | Dịch vụ tạm thời không thể đáp ứng | Cluster/node/shard hoặc thành phần liên quan chưa sẵn sàng | Retry có giới hạn nếu an toàn; kiểm tra sức khỏe cụm |
+| `200 OK` | Request completed per endpoint rules | `GET /_search`; get document; update/delete succeeded; `_bulk` processed batch | Read the body to determine what was found and whether partial errors occurred |
+| `201 Created` | Resource/document created successfully | Indexing a new document | Read `result: "created"`, `_id`, and metadata |
+| `202 Accepted` | Request accepted for processing | Applies only when a **specific endpoint** defines async acceptance/processing | Check task/status per endpoint contract; do not assume work is finished |
+| `204 No Content` | Success with no body | Depends on endpoint/HTTP infrastructure; not the default response for most Elasticsearch operations | Do not attempt to parse JSON from an empty body |
+| `400 Bad Request` | Invalid request syntax, parameters, or data | Malformed Query DSL, field type rejected by mapping, request parse failure | Fix request or data based on `error.type` and `reason` |
+| `401 Unauthorized` | Missing or invalid credentials | Missing/invalid credential or API key | Check authentication config; do not blindly retry with the same invalid credentials |
+| `403 Forbidden` | Authenticated, but lacking permission or blocked by policy | Not permitted to `read`/`write`/`manage` the resource | Check roles/privileges and permission scope |
+| `404 Not Found` | Object or resource not found per API semantics | `GET /index/_doc/id` missing document; index does not exist | Distinguish “document missing” from “index does not exist” |
+| `409 Conflict` | State or version conflict | `op_type=create` with existing ID; `if_seq_no`/`if_primary_term` mismatch | Read current state, reconcile contention, or adjust logic |
+| `413 Content Too Large` | Payload exceeds limit | Bulk request larger than proxy/server limit | Split into smaller batches; check size configuration and limits |
+| `429 Too Many Requests` | System rejected/throttled due to load or limits | Rejected write/search, circuit breaker tripped depending on cause | Bounded retry with backoff, reduce concurrency, monitor resources |
+| `500 Internal Server Error` | Server-side error | Unhandled internal failure | Record details safely, investigate; retry depends on operation semantics |
+| `502 Bad Gateway`, `504 Gateway Timeout` | Proxy/gateway layer error | Proxy did not receive valid response or timed out waiting | Check both proxy and Elasticsearch; operation outcome may be indeterminate |
+| `503 Service Unavailable` | Service temporarily unable to respond | Cluster/node/shard or required component not ready | Bounded retry if safe; inspect cluster health |
 
-**Không phải API nào cũng trả mọi mã trong bảng.** Hành vi phụ thuộc vào endpoint, phiên bản Elasticsearch và hạ tầng đứng trước cluster. Ví dụ `202` và `204` là mã HTTP chuẩn, nhưng không được giả định một thao tác Elasticsearch cụ thể trả những mã này nếu chưa kiểm tra hợp đồng API.
+**Not every API returns every code in this table.** Behavior depends on the endpoint, Elasticsearch version, and infrastructure in front of the cluster. For example, `202` and `204` are standard HTTP codes, but you must not assume a specific Elasticsearch operation returns them without checking the API contract.
 
-Ngoài mã số, cần lưu ý:
+Beyond the numeric code, keep in mind:
 
-- `401` nói về **authentication**; `403` thường nói về **authorization** hoặc một chính sách truy cập. Nêu đúng nguyên nhân trước khi cấp thêm quyền.
-- `429` là tín hiệu áp lực tài nguyên hoặc giới hạn; chỉ tăng timeout thường không giải quyết gốc rễ.
-- `500`/`502`/`503`/`504` không cho biết chắc thao tác ghi đã được áp dụng hay chưa; khi thử lại cần **idempotency**.
-- `404` có thể là kết quả bình thường của thao tác kiểm tra tồn tại, nhưng cũng có thể là dấu hiệu cấu hình sai tên index/alias.
+- `401` concerns **authentication**; `403` usually concerns **authorization** or an access policy. Pinpoint the exact cause before granting additional privileges.
+- `429` signals resource pressure or throttling limits; simply increasing timeouts usually does not solve the root cause.
+- `500`/`502`/`503`/`504` do not tell you definitively whether a write took effect; retries require **idempotency**.
+- `404` can be a normal outcome of an existence check, or a sign of a misconfigured index/alias name.
 
-## 4. Đọc response khi tạo, lấy, cập nhật và xóa document
+## 4. Reading Responses for Create, Get, Update, and Delete Document Operations
 
-Giả sử index `products` đã được tạo với mapping phù hợp. Có thể thử các request trong **Kibana Dev Tools → Console**; đây là cú pháp HTTP rút gọn của Console.
+Assume the `products` index has already been created with an appropriate mapping. You can try these requests in **Kibana Dev Tools → Console**, which uses Console's shorthand HTTP syntax.
 
-### 4.1. Index document mới: `201` và `result: created`
+### 4.1. Index a New Document: `201` and `result: created`
 
 ```http
 PUT /products/_doc/P001?refresh=wait_for
@@ -101,7 +101,7 @@ PUT /products/_doc/P001?refresh=wait_for
 }
 ```
 
-Ví dụ response khi `P001` chưa tồn tại:
+Example response when `P001` does not yet exist:
 
 ```http
 HTTP/1.1 201 Created
@@ -121,15 +121,15 @@ HTTP/1.1 201 Created
 }
 ```
 
-Nếu gửi lại `PUT /products/_doc/P001` và không bật `op_type=create`, Elasticsearch có thể **thay thế document** với response `200 OK` và `result: "updated"`. Lần ghi đầu và lần ghi tiếp theo đều có thể được API coi là thành công, nhưng `result` cho biết sự khác nhau.
+If you send `PUT /products/_doc/P001` again without enabling `op_type=create`, Elasticsearch can **replace the document** with a `200 OK` response and `result: "updated"`. Both the first and subsequent writes can be considered API successes, yet `result` reveals the difference.
 
-- `_id` là ID document.
-- `_version` tăng khi tài liệu được thay đổi theo cơ chế versioning.
-- `_seq_no` và `_primary_term` có thể dùng để bảo vệ ghi đồng thời bằng `if_seq_no` và `if_primary_term`.
-- `_shards.successful` cho biết số shard copy báo thành công trong kết quả thao tác; kiểm tra nó theo tổng và cấu hình replica, thay vì đòi `successful = total` trong mọi tình huống.
-- `refresh=wait_for` đợi một refresh thích hợp để nội dung vừa ghi có thể được thấy trong search; nó **không tạo transaction chung** giữa Elasticsearch và PostgreSQL, cũng không bảo đảm các consumer bên ngoài đã cập nhật xong.
+- `_id` is the document ID.
+- `_version` increments when the document changes under the versioning mechanism.
+- `_seq_no` and `_primary_term` can be used to guard concurrent writes via `if_seq_no` and `if_primary_term`.
+- `_shards.successful` shows how many shard copies reported success for the operation; evaluate it relative to total and replica settings rather than requiring `successful = total` in all scenarios.
+- `refresh=wait_for` waits for an appropriate refresh so newly written content becomes visible in search; it **does not create a distributed transaction** across Elasticsearch and PostgreSQL, nor guarantee that external consumers have finished updating.
 
-### 4.2. GET document hiện có: `200` và `found: true`
+### 4.2. GET an Existing Document: `200` and `found: true`
 
 ```http
 GET /products/_doc/P001
@@ -153,9 +153,9 @@ HTTP/1.1 200 OK
 }
 ```
 
-`found: true` xác nhận document có tồn tại khi gọi GET. `_source` chứa dữ liệu gốc được lưu và có thể bị giới hạn hoặc không được trả về nếu request/mapping cấu hình khác; vì vậy client không nên suy đoán rằng mọi GET đều có đầy đủ mọi field ban đầu.
+`found: true` confirms the document existed at the time of the GET call. `_source` holds the original stored data and may be filtered or omitted if the request/mapping is configured otherwise; therefore clients should not assume every GET always contains all original fields.
 
-### 4.3. GET document không tồn tại: `404` và `found: false`
+### 4.3. GET a Non-Existent Document: `404` and `found: false`
 
 ```http
 GET /products/_doc/UNKNOWN
@@ -171,29 +171,29 @@ HTTP/1.1 404 Not Found
 }
 ```
 
-Đây có thể là kết quả **dự kiến trong nghiệp vụ** (không có sản phẩm `UNKNOWN`). Body không cần có object `error`. Nếu toàn bộ index `products` không tồn tại, response thường có `error.type: "index_not_found_exception"`, dù mã cũng là `404`.
+This can be an **expected business result** (no product `UNKNOWN` exists). The body does not need an `error` object. If the entire `products` index does not exist, the response typically includes `error.type: "index_not_found_exception"`, even though the status code is also `404`.
 
-**Kết luận thao tác:** Xử lý `404` phải dựa trên **đường dẫn request** và **dạng body**, không dựa duy nhất vào status.
+**Operational takeaway:** Handling `404` must consider the **request path** and **body shape**, not solely the status code.
 
-### 4.4. HEAD để kiểm tra tồn tại: chỉ đọc status
+### 4.4. HEAD to Check Existence: Read Status Only
 
 ```http
 HEAD /products/_doc/P001
 ```
 
-- `200`: document tồn tại.
-- `404`: document không tồn tại (hoặc tài nguyên không thể truy cập theo ngữ nghĩa endpoint).
-- Không có JSON body để đọc `found` hoặc `error`.
+- `200`: document exists.
+- `404`: document does not exist (or resource is inaccessible per endpoint semantics).
+- No JSON body is returned to read `found` or `error`.
 
-Tương tự, `HEAD /products` kiểm tra tồn tại của index. Vì không có body, hãy đảm bảo trình xử lý Java không gọi JSON parser vô điều kiện cho mọi HTTP response.
+Similarly, `HEAD /products` checks whether the index exists. Because there is no body, ensure your Java handler does not unconditionally invoke a JSON parser on every HTTP response.
 
-### 4.5. DELETE hoặc UPDATE: đọc `result`
+### 4.5. DELETE or UPDATE: Check `result`
 
 ```http
 DELETE /products/_doc/P001
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -211,11 +211,11 @@ Ví dụ response:
 }
 ```
 
-Nếu document đã không còn, Delete API có thể trả `404` với `result: "not_found"`. Với Update API, `result` có thể là `updated` hoặc `noop` khi hệ thống xác định không cần thay đổi dữ liệu. Vì vậy mã HTTP và giá trị `result` cần được xem cùng nhau.
+If the document is already gone, the Delete API can return `404` with `result: "not_found"`. With the Update API, `result` can be `updated`, or `noop` when the system determines no data change is needed. Thus, the HTTP code and `result` value should be examined together.
 
-## 5. Đọc response của Search API
+## 5. Reading Search API Responses
 
-Với Query DSL, kết quả tìm kiếm có cấu trúc khác với Index/Get API. Ví dụ:
+With Query DSL, search results have a different structure from Index/Get APIs. Example:
 
 ```http
 POST /products/_search
@@ -239,7 +239,7 @@ POST /products/_search
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -294,30 +294,30 @@ HTTP/1.1 200 OK
 }
 ```
 
-Các số và bucket bên trên chỉ nhằm minh họa cấu trúc. Đặc biệt, giá trị `key` và `key_as_string` của aggregation phụ thuộc loại field/kiểu trả về; khi viết client, hãy đọc theo schema thực tế thay vì cứng hóa giả định hiển thị của ví dụ.
+The numbers and buckets above only illustrate structure. In particular, aggregation `key` and `key_as_string` values depend on field/return types; when writing a client, read according to the actual schema rather than hardcoding display assumptions from examples.
 
-### 5.1. Các field quan trọng
+### 5.1. Key Fields
 
-| Field | Ý nghĩa | Sai lầm dễ gặp |
+| Field | Meaning | Common mistake |
 |---|---|---|
-| `took` | Thời gian Elasticsearch xử lý request, thường tính bằng ms | Xem đây là độ trễ đầu cuối kể cả mạng, proxy và ứng dụng |
-| `timed_out` | Truy vấn bị timeout một phần hay toàn bộ ở tầng xử lý search | Chỉ kiểm tra HTTP `200` và bỏ qua cờ này |
-| `_shards.total` | Số shard liên quan request | Hiểu thành số document hoặc số node |
-| `_shards.successful` / `failed` / `skipped` | Tình trạng thực thi trên shard | Coi kết quả là đầy đủ khi vẫn có shard thất bại |
-| `hits.total.value` | Số hit theo mức thống kê được cấu hình | Mặc định coi luôn là tổng chính xác |
-| `hits.total.relation` | `eq` là bằng đúng; `gte` là ít nhất bằng | Bỏ qua `relation` khi hiển thị phân trang hoặc tổng số kết quả |
-| `hits.hits[]` | Danh sách các document được trả về theo truy vấn/size | Lẫn số lượng trả về với tổng số hit |
-| `_score` | Điểm phù hợp của hit trong ngữ cảnh truy vấn | Xem là xác suất đúng hoặc dùng để so sánh tuyệt đối giữa truy vấn khác nhau |
-| `_source` | Nội dung document (nếu được trả về) | Giả định tất cả field luôn có mặt |
-| `aggregations` | Kết quả tính toán theo aggregation đã yêu cầu | Lầm tưởng chỉ tổng hợp trên số hit được `size` trả về |
+| `took` | Time Elasticsearch spent processing the request, usually in ms | Treating this as end-to-end latency including network, proxy, and application |
+| `timed_out` | Whether the query partially or fully timed out at the search processing layer | Checking only HTTP `200` and ignoring this flag |
+| `_shards.total` | Number of shards involved in the request | Confusing this with document count or node count |
+| `_shards.successful` / `failed` / `skipped` | Execution status across shards | Treating results as complete when shards failed |
+| `hits.total.value` | Hit count under the configured tracking setting | Assuming it is always the exact total |
+| `hits.total.relation` | `eq` means exact equality; `gte` means at least | Ignoring `relation` when displaying pagination or total counts |
+| `hits.hits[]` | List of documents returned per query/size | Confusing returned count with total hit count |
+| `_score` | Relevance score of the hit in query context | Treating it as a probability or comparing it absolutely across different queries |
+| `_source` | Document content (if returned) | Assuming every field is always present |
+| `aggregations` | Computed aggregation results requested | Misbelieving aggregations run only over the `size` returned hits |
 
-**Lưu ý `hits.total`:** Elasticsearch có thể chỉ đếm chính xác đến một ngưỡng tối ưu. Ví dụ `"total": {"value": 10000, "relation": "gte"}` nghĩa là **ít nhất 10.000 hit**, không phải chắc chắn đúng 10.000. Nếu sản phẩm bắt buộc hiển thị tổng chính xác, đánh giá dùng `track_total_hits: true` cùng chi phí hiệu năng.
+**Note on `hits.total`:** Elasticsearch may only count accurately up to an optimization threshold. For example, `"total": {"value": 10000, "relation": "gte"}` means **at least 10,000 hits**, not necessarily exactly 10,000. If the product requires showing an exact total, evaluate `track_total_hits: true` alongside its performance cost.
 
-Khi chỉ muốn lấy kết quả aggregation, có thể dùng `size: 0`; khi đó `hits.hits` rỗng dù tổng số document khớp query vẫn có thể lớn. Nếu sử dụng sorting theo field và tắt theo dõi score, `_score` hoặc `max_score` có thể là `null`, không phải lỗi.
+When you only want aggregation results, you can use `size: 0`; `hits.hits` will be empty even though the total number of matching documents can still be large. When sorting by a field with score tracking disabled, `_score` or `max_score` can be `null`, which is not an error.
 
-### 5.2. HTTP `200` nhưng kết quả tìm kiếm có vấn đề
+### 5.2. HTTP `200` With Problematic Search Results
 
-Một request search có thể trả HTTP `200` dù một số shard thất bại, nếu cấu hình cho phép **partial search results**:
+A search request can return HTTP `200` even if some shards fail, when configured to allow **partial search results**:
 
 ```json
 {
@@ -348,25 +348,25 @@ Một request search có thể trả HTTP `200` dù một số shard thất bạ
 }
 ```
 
-Đây là ví dụ rút gọn và không dùng để suy đoán rằng `hits.total` vẫn đáng tin tuyệt đối sau lỗi shard. Nếu `_shards.failed > 0` hoặc `timed_out: true`, dữ liệu hiển thị có thể **không đầy đủ**. Với những hệ thống đòi hỏi kết quả đầy đủ, cần cân nhắc `allow_partial_search_results=false` và xử lý lỗi tương ứng; tham số này không biến kết quả search thành một transaction.
+This is a condensed example and must not be used to assume `hits.total` remains strictly reliable after a shard error. If `_shards.failed > 0` or `timed_out: true`, displayed data may be **incomplete**. For systems requiring complete results, consider `allow_partial_search_results=false` and handle errors accordingly; this parameter does not turn a search result into a transaction.
 
-**Quy tắc xử lý phù hợp:** client đọc cả `HTTP status`, `timed_out`, `_shards.failed` và chính sách chấp nhận kết quả không đầy đủ. Search trả 0 hit kèm `timed_out:false` và `failed:0` là một kết quả tìm kiếm hợp lệ, không phải lỗi `404`.
+**Proper handling rule:** the client reads `HTTP status`, `timed_out`, `_shards.failed`, and the policy for accepting incomplete results. A search returning 0 hits with `timed_out:false` and `failed:0` is a valid search result, not a `404` error.
 
-### 5.3. Trạng thái màu của cluster không phải mã HTTP
+### 5.3. Cluster Health Colors Are Not HTTP Status Codes
 
-`GET /_cluster/health` có thể trả HTTP `200 OK` cùng body chứa `"status": "green"`, `"yellow"` hoặc `"red"`. Đây là **tình trạng phân bổ shard/cluster**, không phải HTTP status:
+`GET /_cluster/health` can return HTTP `200 OK` with a body containing `"status": "green"`, `"yellow"`, or `"red"`. This is the **shard/cluster allocation state**, not an HTTP status:
 
-- `green`: primary và replica shards đã được gán theo kỳ vọng.
-- `yellow`: primary shards được gán nhưng có replica shards chưa được gán.
-- `red`: có primary shard chưa được gán.
+- `green`: primary and replica shards are allocated as expected.
+- `yellow`: primary shards are allocated, but some replica shards are unassigned.
+- `red`: one or more primary shards are unassigned.
 
-Không nên coi `200 OK` là bằng chứng cluster `green`, cũng không coi chuỗi `red` là HTTP `500`. Theo dõi thêm những chỉ số liên quan và tác động thực tế đến dịch vụ.
+Do not treat `200 OK` as proof of a `green` cluster, nor treat the string `red` as HTTP `500`. Monitor additional related metrics and actual service impact.
 
-## 6. Bulk API: thành công ở cấp request, lỗi ở từng item
+## 6. Bulk API: Request-Level Success, Item-Level Errors
 
-`_bulk` là ví dụ quan trọng nhất về giới hạn của việc chỉ kiểm tra HTTP status. Một request bulk hợp lệ có thể xử lý được một số document nhưng thất bại ở các document khác, đồng thời trả **HTTP 200**.
+`_bulk` is the most important example of why checking only HTTP status is insufficient. A valid bulk request can process some documents while failing on others, and still return **HTTP 200**.
 
-Request Bulk dùng **NDJSON**: mỗi dòng action được theo sau bởi dòng source khi action yêu cầu; payload cần có newline cuối cùng. Trong Dev Tools:
+Bulk requests use **NDJSON**: each action line is followed by a source line when the action requires one; the payload needs a trailing newline. In Dev Tools:
 
 ```http
 POST /_bulk
@@ -376,9 +376,9 @@ POST /_bulk
 { "name": "Loa di động", "price": "khong-phai-so" }
 ```
 
-**Điều kiện ví dụ:** mapping hiện tại của `price` là `long`. Document `P021` vì vậy có giá trị giá không hợp lệ.
+**Example condition:** the current mapping of `price` is `long`. Document `P021` therefore has an invalid price value.
 
-Response rút gọn:
+Condensed response:
 
 ```http
 HTTP/1.1 200 OK
@@ -410,15 +410,15 @@ HTTP/1.1 200 OK
 }
 ```
 
-Ba điều cần đọc:
+Three things to read:
 
-1. **HTTP status:** `200` cho biết Bulk API đã nhận/xử lý request ở cấp batch; chưa chứng minh mọi item đều thành công.
-2. **`errors`:** `true` nghĩa là có ít nhất một item lỗi; `false` nghĩa là không có item error theo response của batch.
-3. **`items[]`:** Mỗi phần tử tương ứng với một action theo thứ tự request và có một object theo tên action (`index`, `create`, `update`, `delete`), chứa `status` và `error` nếu thất bại.
+1. **HTTP status:** `200` indicates the Bulk API received/processed the request at the batch level; it does not prove every item succeeded.
+2. **`errors`:** `true` means at least one item failed; `false` means no item errors were reported in the batch response.
+3. **`items[]`:** Each element corresponds to an action in request order and contains an object keyed by action name (`index`, `create`, `update`, `delete`), holding `status` and `error` on failure.
 
-Khi `errors: true`, phải **ghi nhận và xử lý đúng những item lỗi**; không lặp lại toàn bộ batch một cách mù quáng. Chỉ retry các item có lý do tạm thời và thao tác an toàn khi lặp; lỗi mapping/parse `400` cần sửa dữ liệu hoặc mapping. Với batch bị từ chối hoàn toàn ở cấp HTTP, phải phân biệt tình huống request không thực thi và tình huống kết quả không xác định để chọn chiến lược idempotent.
+When `errors: true`, you must **record and handle the failed items specifically**; do not blindly retry the entire batch. Only retry items with transient reasons and safe-to-repeat operations; `400` mapping/parsing errors require fixing data or mappings. When a batch is rejected completely at the HTTP level, distinguish scenarios where the request did not execute from indeterminate outcomes to choose an idempotent strategy.
 
-Ví dụ retry có giới hạn khi một item `429`:
+Example of bounded retry when an item returns `429`:
 
 ```text
 for each item in bulk response:
@@ -430,11 +430,11 @@ for each item in bulk response:
         record_failed_item_for_investigation(item)
 ```
 
-Pseudocode trên chỉ minh họa nguyên tắc. Thực tế cần theo dõi ID, action, nội dung tối thiểu cần retry, giới hạn số lần, timeout, dead-letter queue và chống xử lý trùng. `409` có thể là xung đột dự kiến của `create`; quyết định xử lý theo nghiệp vụ, không tự động coi là lỗi hệ thống.
+This pseudocode only illustrates the principle. In practice, track IDs, actions, minimal payload needed for retries, max attempts, timeouts, dead-letter queues, and duplicate protection. `409` can be an expected conflict on `create`; decide handling based on business logic rather than automatically treating it as a system failure.
 
-## 7. Cấu trúc lỗi Elasticsearch
+## 7. Elasticsearch Error Structure
 
-Khi request thất bại ở cấp API, body JSON **thường** có object `error` cùng mã `status`. Ví dụ truy vấn đến index không tồn tại:
+When a request fails at the API level, the JSON body **usually** has an `error` object along with a `status` code. Example querying a non-existent index:
 
 ```http
 GET /products_missing/_search
@@ -467,44 +467,44 @@ Content-Type: application/json
 }
 ```
 
-| Trường | Ý nghĩa | Cách dùng |
+| Field | Meaning | Usage |
 |---|---|---|
-| `status` | Mã HTTP ứng với lỗi ở cấp API | Đối chiếu với status line; không nhầm với status của từng Bulk item |
-| `error.type` | Loại lỗi có tính phân loại, ví dụ `index_not_found_exception` | Phân loại lỗi để log và thiết kế luồng xử lý |
-| `error.reason` | Diễn giải ngắn về nguyên nhân | Chẩn đoán; không coi là định dạng văn bản ổn định để parse |
-| `error.root_cause[]` | Các nguyên nhân gốc được Elasticsearch báo cáo | Tìm nguyên nhân cụ thể thay vì chỉ nhìn lỗi bao ngoài |
-| `error.caused_by` | Chuỗi ngoại lệ nguyên nhân sâu hơn, nếu có | Phân tích lỗi parser, mapping, conversion hoặc shard |
-| `error.failed_shards[]` | Thông tin những shard thất bại, nếu có | Tìm index, shard, node và lý do trong lỗi tìm kiếm |
-| Các trường phụ | Ví dụ `index`, `resource.id`, `stack_trace` khi được bật | Chỉ dùng khi có; không cố định schema cho mọi loại lỗi |
+| `status` | HTTP code corresponding to the API-level error | Compare with status line; do not confuse with individual Bulk item statuses |
+| `error.type` | Categorized error type, e.g., `index_not_found_exception` | Classify errors for logging and control flow design |
+| `error.reason` | Short explanation of the cause | Diagnostics; do not treat as a stable text format for parsing |
+| `error.root_cause[]` | Root causes reported by Elasticsearch | Identify the specific cause instead of looking only at the outer wrapper error |
+| `error.caused_by` | Nested deeper exception cause, if present | Analyze parser, mapping, conversion, or shard errors |
+| `error.failed_shards[]` | Information on failed shards, if present | Identify index, shard, node, and reason in search errors |
+| Auxiliary fields | E.g., `index`, `resource.id`, `stack_trace` when enabled | Use only when present; do not hardcode one schema for every error type |
 
-**Không phải mọi lỗi có đúng cấu trúc này.** Thực tế có endpoint trả `found:false` hoặc `result:not_found` mà không có `error`, API Bulk lồng lỗi trong `items[]`, lỗi từ proxy có thể là HTML/text, và `HEAD` không có body. Client phải kiểm tra kiểu dữ liệu và việc tồn tại của trường trước khi truy cập.
+**Not all errors have this exact structure.** Some endpoints return `found:false` or `result:not_found` without `error`, Bulk nests errors inside `items[]`, proxy errors may be HTML/text, and `HEAD` has no body. Clients must verify data types and field presence before accessing fields.
 
-### 7.1. Phân biệt `root_cause` với `caused_by`
+### 7.1. Distinguishing `root_cause` from `caused_by`
 
-- `root_cause` thường là **mảng**, có thể chứa một hoặc nhiều lỗi chính được Elasticsearch tổng hợp.
-- `caused_by` thường là **object lồng** trong một lỗi khi có nguyên nhân kỹ thuật sâu hơn.
-- `reason` là thông báo cho việc điều tra; nội dung thay đổi theo phiên bản, dữ liệu đầu vào và tình huống.
+- `root_cause` is usually an **array**, which can hold one or more primary errors aggregated by Elasticsearch.
+- `caused_by` is usually a **nested object** inside an error when a deeper technical cause exists.
+- `reason` is an investigative message; its wording varies across versions, inputs, and situations.
 
-Ví dụ lỗi mapping khi gửi `price` sai kiểu có thể được biểu diễn bằng một lỗi `document_parsing_exception` với `caused_by` là lỗi chuyển đổi số. Khi thấy `error.type` chung chung, đọc `caused_by.type` và `caused_by.reason` để biết field nào bị lỗi.
+For example, a mapping error when sending the wrong type for `price` may be represented as a `document_parsing_exception` whose `caused_by` is a numeric conversion error. When seeing a generic `error.type`, read `caused_by.type` and `caused_by.reason` to identify which field failed.
 
-### 7.2. Một số loại lỗi cần nhận diện
+### 7.2. Error Types to Recognize
 
-| `error.type` / dạng lỗi | Mã thường gặp | Cách suy luận |
+| `error.type` / error pattern | Common code | How to interpret |
 |---|---|---|
-| `index_not_found_exception` | `404` | Sai tên index/alias, chưa tạo hoặc đã xóa |
-| `resource_not_found_exception` | `404` | Task/tài nguyên tương ứng không tìm thấy, tùy API |
-| `parsing_exception`, `x_content_parse_exception` | `400` | JSON, Query DSL hoặc tham số không hợp lệ |
-| `document_parsing_exception`, `mapper_parsing_exception` | `400` | Dữ liệu document không phù hợp mapping |
-| `illegal_argument_exception` | `400` hoặc mã do ngữ cảnh API quy định | Tham số, phép toán hay cấu hình không hợp lệ |
-| `security_exception` | `401` hoặc `403` tùy nguyên nhân | Xác thực, quyền hoặc chính sách bảo mật |
-| `version_conflict_engine_exception` | `409` | Cập nhật cạnh tranh, version/seq_no/primary_term không khớp |
-| `es_rejected_execution_exception` | `429` trong nhiều tình huống | Queue/khả năng xử lý của node đang quá tải |
-| `circuit_breaking_exception` | Thường `429` | Request vượt giới hạn bảo vệ bộ nhớ; xem cụ thể response |
-| `unavailable_shards_exception` | Tùy endpoint và tình trạng cụm | Shard cần thiết chưa khả dụng; có thể cần kiểm tra cluster |
+| `index_not_found_exception` | `404` | Wrong index/alias name, not yet created, or deleted |
+| `resource_not_found_exception` | `404` | Corresponding task/resource not found, depending on API |
+| `parsing_exception`, `x_content_parse_exception` | `400` | Invalid JSON, Query DSL, or parameters |
+| `document_parsing_exception`, `mapper_parsing_exception` | `400` | Document data does not match mapping |
+| `illegal_argument_exception` | `400` or API-context-specific code | Invalid parameter, operation, or configuration |
+| `security_exception` | `401` or `403` depending on cause | Authentication, authorization, or security policy |
+| `version_conflict_engine_exception` | `409` | Concurrent update, version/seq_no/primary_term mismatch |
+| `es_rejected_execution_exception` | `429` in many scenarios | Node queue/processing capacity is overloaded |
+| `circuit_breaking_exception` | Usually `429` | Request exceeds memory protection limit; inspect exact response |
+| `unavailable_shards_exception` | Depends on endpoint and cluster state | Required shard unavailable; cluster may need inspection |
 
-Các cặp lỗi/mã trong bảng chỉ là **mẫu thường gặp**. Không xây dựng phân loại cứng dựa vào một `error.type` đơn lẻ hoặc kỳ vọng tất cả phiên bản Elasticsearch trả nguyên vẹn chuỗi lỗi. Khi phân tích sự cố, kết hợp **HTTP code + API path + error.type + reason + cluster state**.
+The error/code pairs in this table are **common patterns**. Do not build rigid classification based on a single `error.type` alone or expect every Elasticsearch version to return identical error strings. When analyzing incidents, combine **HTTP code + API path + error.type + reason + cluster state**.
 
-### 7.3. Ví dụ `400` do Query DSL sai
+### 7.3. Example of `400` from Invalid Query DSL
 
 ```http
 POST /products/_search
@@ -517,7 +517,7 @@ POST /products/_search
 }
 ```
 
-Một response lỗi điển hình:
+A typical error response:
 
 ```json
 {
@@ -535,9 +535,9 @@ Một response lỗi điển hình:
 }
 ```
 
-Cần sửa từ `matchh` thành `match` và kiểm tra cấu trúc Query DSL. Retry nhiều lần với cùng payload sai không giúp khắc phục lỗi.
+Change `matchh` to `match` and check the Query DSL structure. Retrying repeatedly with the same invalid payload will not resolve the error.
 
-### 7.4. Ví dụ `409` do xung đột ghi
+### 7.4. Example of `409` from a Write Conflict
 
 ```http
 PUT /products/_doc/P001?op_type=create
@@ -546,7 +546,7 @@ PUT /products/_doc/P001?op_type=create
 }
 ```
 
-Nếu `P001` đã tồn tại, Create operation theo ID có thể trả:
+If `P001` already exists, a Create operation by ID can return:
 
 ```json
 {
@@ -564,49 +564,49 @@ Nếu `P001` đã tồn tại, Create operation theo ID có thể trả:
 }
 ```
 
-Đây có thể là xung đột **dự kiến** khi yêu cầu tạo mới duy nhất. Tùy nghiệp vụ, ứng dụng có thể hiển thị “sản phẩm đã tồn tại” hoặc đọc trạng thái mới nhất rồi quyết định cập nhật, thay vì tự động ghi đè để tránh lỗi.
+This can be an **expected** conflict when enforcing unique creation. Depending on business logic, the application may show “product already exists” or read the latest state before deciding to update, rather than overwriting blindly to suppress the error.
 
-## 8. Phân biệt lỗi giao thức, lỗi API và lỗi nghiệp vụ
+## 8. Distinguishing Protocol Errors, API Errors, and Business Errors
 
-Cùng một luồng có thể có nhiều điểm thất bại:
+A single flow can have multiple failure points:
 
 ```mermaid
 flowchart TD
-    A[Gửi request Elasticsearch] --> B{Có HTTP response?}
-    B -->|Không| N[Lỗi mạng / TLS / timeout client]
-    B -->|Có| C{HTTP status}
-    C -->|4xx hoặc 5xx| D[Đọc error hoặc body theo endpoint]
-    D --> E{Có thể retry an toàn?}
-    E -->|Có| F[Backoff có giới hạn, theo dõi idempotency]
-    E -->|Không| G[Sửa request, quyền hoặc logic nghiệp vụ]
-    C -->|2xx| H[Đọc schema API]
+    A[Send Elasticsearch request] --> B{HTTP response received?}
+    B -->|No| N[Network / TLS / client timeout error]
+    B -->|Yes| C{HTTP status}
+    C -->|4xx or 5xx| D[Read error or body per endpoint]
+    D --> E{Safe to retry?}
+    E -->|Yes| F[Bounded backoff, track idempotency]
+    E -->|No| G[Fix request, permissions, or business logic]
+    C -->|2xx| H[Read API schema]
     H --> I{Bulk errors / shard failed / timed_out?}
-    I -->|Có| J[Xử lý lỗi từng phần hoặc chấp nhận có điều kiện]
-    I -->|Không| K[Kiểm tra kết quả nghiệp vụ]
+    I -->|Yes| J[Handle partial failure or accept conditionally]
+    I -->|No| K[Verify business outcome]
 ```
 
-**Lỗi mạng không đồng nghĩa với việc server không thực hiện ghi.** Ví dụ, Elasticsearch có thể đã nhận và ghi document nhưng client hết thời gian chờ trước khi đọc được response. Retry với ID ngẫu nhiên mới có thể gây trùng dữ liệu. Vì vậy dùng ID ổn định, quy tắc update/create phù hợp và cơ chế khử trùng lặp khi thiết kế ingestion pipeline.
+**A network error does not mean the server did not execute the write.** For example, Elasticsearch may have received and written the document while the client timed out before reading the response. Retrying with a new random ID can duplicate data. Therefore, use stable IDs, appropriate update/create rules, and deduplication mechanisms when designing ingestion pipelines.
 
-Bảng quyết định thực dụng:
+Practical decision table:
 
-| Tình huống | Hành động ưu tiên | Có nên tự động retry? |
+| Scenario | Priority action | Should you auto-retry? |
 |---|---|---|
-| `400` sai Query DSL hoặc mapping | Sửa query/payload/mapping; có thể cần reindex | Không, khi input chưa thay đổi |
-| `401` credential không hợp lệ | Kiểm tra API key, token hoặc cấu hình xác thực | Không, khi cùng credential vẫn sai |
-| `403` thiếu quyền | Kiểm tra role/privileges và index alias | Không, trừ khi quyền đã được điều chỉnh |
-| `404` document không tồn tại | Trả kết quả “không tìm thấy” nếu đúng nghiệp vụ | Không cần, trừ trường hợp kỳ vọng độ trễ đồng bộ |
-| `404` index không tồn tại | Kiểm tra cấu hình triển khai và alias | Không tự tạo index trong code nếu chưa có chủ trương |
-| `409` version conflict | Đọc phiên bản hiện tại, hòa giải thay đổi | Chỉ retry theo chính sách cạnh tranh rõ ràng |
-| `429` hoặc `503` tạm thời | Giảm tải, exponential backoff có jitter, giám sát | Có thể, có giới hạn và an toàn về idempotency |
-| `502`/`504`/client timeout ở request ghi | Kiểm tra trạng thái theo ID hoặc replay idempotent | Có điều kiện; outcome có thể không xác định |
-| Bulk HTTP `200`, `errors:true` | Phân loại từng item, retry lỗi tạm thời, lưu lỗi vĩnh viễn | Chỉ các item thích hợp |
-| Search HTTP `200`, `failed>0` hoặc `timed_out:true` | Cảnh báo/không chấp nhận kết quả thiếu theo SLA | Tùy chính sách đầy đủ kết quả và ngân sách retry |
+| `400` bad Query DSL or mapping | Fix query/payload/mapping; may need reindexing | No, while input is unchanged |
+| `401` invalid credentials | Check API key, token, or auth config | No, while the same credentials remain invalid |
+| `403` missing permissions | Check roles/privileges and index aliases | No, unless permissions have been updated |
+| `404` document does not exist | Return “not found” if business-valid | Not needed, unless sync lag is expected |
+| `404` index does not exist | Check deployment config and aliases | Do not auto-create indices in code unless intended |
+| `409` version conflict | Read current version, reconcile changes | Retry only per explicit concurrency policy |
+| `429` or transient `503` | Reduce load, exponential backoff with jitter, monitor | Yes, bounded and idempotency-safe |
+| `502`/`504`/client timeout on write | Check state by ID or idempotent replay | Conditionally; outcome may be indeterminate |
+| Bulk HTTP `200`, `errors:true` | Classify each item, retry transient failures, store permanent failures | Only eligible items |
+| Search HTTP `200`, `failed>0` or `timed_out:true` | Alert/reject incomplete results per SLA | Depends on completeness policy and retry budget |
 
-## 9. Thực hành đọc lỗi an toàn trong Java
+## 9. Safe Error Reading Practice in Java
 
-Một ứng dụng Java/Spring Boot có thể dùng **Elasticsearch Java API Client** hoặc **Spring Data Elasticsearch** để nhận model/exception chuyên biệt. Tuy nhiên, hiểu cấu trúc REST gốc giúp debug khi client ném exception hoặc trả kết quả bất ngờ.
+A Java/Spring Boot application can use the **Elasticsearch Java API Client** or **Spring Data Elasticsearch** to receive typed models/exceptions. Nevertheless, understanding the raw REST structure helps when debugging thrown client exceptions or unexpected results.
 
-Đoạn mã dưới đây minh họa sử dụng **Java 17 `HttpClient`** và **Jackson `ObjectMapper`** để đọc response của **Search API**. Đây là cách minh họa lớp HTTP; khi làm ứng dụng Spring Boot đầy đủ, có thể tận dụng client Elasticsearch chính thức và khả năng mapping exception của thư viện.
+The snippet below illustrates using **Java 17 `HttpClient`** and **Jackson `ObjectMapper`** to read a **Search API** response. This illustrates the HTTP layer; in a full Spring Boot application, you can leverage the official Elasticsearch client and its exception mapping capabilities.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -627,7 +627,7 @@ public class SearchResponseExample {
             throw new IllegalStateException("Missing Elasticsearch configuration");
         }
 
-        // Dùng HTTPS và API key được quản lý an toàn trong môi trường thực.
+        // Use HTTPS and securely managed API keys in production environments.
         String payload = """
             {
               "query": {
@@ -664,7 +664,7 @@ public class SearchResponseExample {
             String type = error.path("type").asText("unknown");
             String reason = error.path("reason").asText("no reason provided");
 
-            // Trong thực tế: phân loại retry vs lỗi vĩnh viễn ở một nơi riêng.
+            // In practice: separate retryable vs permanent error classification.
             throw new IllegalStateException(
                 "Elasticsearch HTTP " + httpStatus
                     + ", type=" + type
@@ -695,82 +695,82 @@ public class SearchResponseExample {
 }
 ```
 
-Ví dụ cấu hình `ELASTICSEARCH_SEARCH_URL` trỏ đến `https://your-es-host:9200/products/_search` (đây là giá trị placeholder, không phải endpoint có sẵn). Ứng dụng thực tế cần cấu hình SSL/TLS và trust store đúng hệ thống; không tắt kiểm tra chứng chỉ để “sửa nhanh” kết nối.
+For example, configure `ELASTICSEARCH_SEARCH_URL` to `https://your-es-host:9200/products/_search` (a placeholder value, not a live endpoint). Production applications must configure SSL/TLS and trust stores properly; never disable certificate validation as a “quick fix” for connectivity.
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Chỉ xử lý **Search API**, chưa kiểm tra `errors`/`items` của Bulk hoặc `found` của Get API.
-- Nếu server/proxy trả HTML hoặc response không hợp lệ, `readTree` sẽ ném lỗi parse; ứng dụng sản xuất cần phân loại riêng **lỗi parse/transport** trước khi thao tác với JSON.
-- Ghi trực tiếp `reason` vào thông báo ngoại lệ có thể làm lộ dữ liệu truy vấn trong log. Ứng dụng thực tế cần kiểm soát thông tin log, che credential, PII và giới hạn độ dài message.
-- Cần bổ sung connect/request timeout, retry/backoff với jitter, circuit breaker phù hợp và metrics; không retry bừa mọi lỗi.
-- Khi dùng Java API Client chính thức, ưu tiên đọc **HTTP status và typed error/exception** theo phiên bản thư viện đã chọn; không phụ thuộc cứng vào chuỗi message để phân loại.
+- Handles only the **Search API**; does not inspect Bulk `errors`/`items` or Get API `found`.
+- If a server/proxy returns HTML or an invalid response, `readTree` throws a parse exception; production apps must separately classify **parse/transport errors** before inspecting JSON.
+- Putting `reason` directly into exception messages can expose query data in logs. Production applications must sanitize logged information, redact credentials and PII, and cap message lengths.
+- You should add connect/request timeouts, retry/backoff with jitter, appropriate circuit breakers, and metrics; do not blindly retry every error.
+- When using the official Java API Client, prefer reading **HTTP status and typed errors/exceptions** per the chosen library version; do not couple tightly to message strings for classification.
 
-## 10. Log, giám sát và xử lý sự cố
+## 10. Logging, Monitoring, and Troubleshooting
 
-Khi tích hợp Elasticsearch, một bản ghi log hữu ích nên chứa:
+When integrating Elasticsearch, a useful log record should include:
 
-- **Ngữ cảnh request:** HTTP method, endpoint loại nào (`_search`, `_bulk`, `_doc`), tên index/alias cho phép ghi log, request ID/correlation ID, thời lượng đầu cuối.
-- **HTTP outcome:** status code, lỗi transport hay không, timeout ở tầng nào.
-- **API outcome:** `error.type`, mã lỗi item Bulk, `errors`, `timed_out`, số shard thất bại, kết quả `created`/`updated`/`deleted`/`noop` khi có.
-- **Vận hành:** số lần retry, queue backlog, độ trễ index, số lỗi mapping, tỷ lệ response `429`/`5xx`, ảnh hưởng đến yêu cầu người dùng.
+- **Request context:** HTTP method, endpoint category (`_search`, `_bulk`, `_doc`), log-safe index/alias name, request ID/correlation ID, end-to-end duration.
+- **HTTP outcome:** status code, whether a transport error occurred, which layer timed out.
+- **API outcome:** `error.type`, Bulk item error codes, `errors`, `timed_out`, failed shard count, and `created`/`updated`/`deleted`/`noop` results when present.
+- **Operational metrics:** retry count, queue backlog, indexing latency, mapping error count, `429`/`5xx` response rate, user impact.
 
-Không log nguyên văn API key, Authorization header, mật khẩu hoặc toàn bộ `_source` chứa dữ liệu nhạy cảm. `error.reason` và stack trace có thể chứa tên field, giá trị đầu vào hoặc chi tiết nội bộ: lưu ở mức truy cập và thời gian cần thiết.
+Never log raw API keys, Authorization headers, passwords, or full `_source` containing sensitive data. `error.reason` and stack traces may include field names, input values, or internal details: retain them only at appropriate access levels and retention periods.
 
-Các dấu hiệu cần phân biệt khi điều tra:
+Symptoms to distinguish during investigation:
 
-1. **HTTP 200 nhưng search không thấy document mới:** Kiểm tra `refresh` và độ trễ đồng bộ từ hệ dữ liệu gốc. GET theo ID và Search có thể cho hành vi nhìn thấy khác nhau.
-2. **HTTP 200 nhưng Bulk bị mất một số document:** Kiểm tra `errors:true`, từng `items[].status`, queue lỗi và quy trình retry.
-3. **HTTP 404:** Xác định rõ request đến index/alias nào và lỗi là `found:false` hay `index_not_found_exception`.
-4. **HTTP 429 tăng đột ngột:** Kiểm tra tốc độ gửi Bulk, số lượng request đồng thời, pressure bộ nhớ, indexing/search thread pools và tài nguyên cluster.
-5. **Search trả ít kết quả bất thường:** Kiểm tra `timed_out`, `_shards.failed`, analyzer/mapping, Query DSL và tham số tổng hit. Không mặc định mọi trường hợp thiếu kết quả đều do relevance scoring.
-6. **HTTP 200 từ health API nhưng `status:red`:** Điều tra shard allocation và availability; tách rõ health của cluster với mức thành công của HTTP request.
+1. **HTTP 200 but search misses new document:** Check `refresh` and sync latency from the source data store. GET by ID and Search can exhibit different visibility behavior.
+2. **HTTP 200 but Bulk dropped some documents:** Check `errors:true`, each `items[].status`, error queues, and retry logic.
+3. **HTTP 404:** Confirm the exact target index/alias and whether it is `found:false` or `index_not_found_exception`.
+4. **Sudden spike in HTTP 429:** Inspect Bulk sending rate, concurrency, memory pressure, indexing/search thread pools, and cluster resources.
+5. **Search returns unexpectedly few results:** Check `timed_out`, `_shards.failed`, analyzer/mapping, Query DSL, and total-hit settings. Do not assume missing results are always due to relevance scoring.
+6. **HTTP 200 from health API but `status:red`:** Investigate shard allocation and availability; separate cluster health from HTTP request success.
 
-Khi test REST API, đừng để `filter_path` hoặc công cụ tự động rút gọn response che mất `status`, `errors`, `items`, `_shards` và `timed_out` cần thiết để đánh giá kết quả.
+When testing the REST API, do not let `filter_path` or automated response-trimming tools strip away `status`, `errors`, `items`, `_shards`, and `timed_out` needed to evaluate results.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercises
 
-### Bài 1 — Phân loại response
+### Exercise 1 — Classify Responses
 
-Giải thích từng tình huống sau và đề xuất hành động:
+Explain each scenario below and propose an action:
 
-| Tình huống | Dữ liệu quan sát được |
+| Scenario | Observed data |
 |---|---|
 | A | `GET /products/_doc/P009` → HTTP `404`, `found:false` |
 | B | `GET /products_missing/_search` → HTTP `404`, `error.type:index_not_found_exception` |
 | C | `POST /products/_search` → HTTP `200`, `timed_out:false`, `_shards.failed:0`, `hits.total.value:0` |
-| D | `POST /_bulk` → HTTP `200`, `errors:true`, một item `429` |
+| D | `POST /_bulk` → HTTP `200`, `errors:true`, one item `429` |
 | E | `PUT /products/_doc/P001?op_type=create` → HTTP `409` |
 | F | `GET /_cluster/health` → HTTP `200`, body `status:"yellow"` |
 
-*Gợi ý kiểm tra:* A/C có thể là kết quả hợp lệ theo nghiệp vụ; B cần kiểm tra index/alias; D xử lý theo từng item; E là conflict; F phản ánh replica allocation, không phải lỗi HTTP.
+*Verification hint:* A/C can be valid business outcomes; B requires checking the index/alias; D is handled per item; E is a conflict; F reflects replica allocation, not an HTTP error.
 
-### Bài 2 — Đọc JSON search
+### Exercise 2 — Read Search JSON
 
-Cho một response có `hits.total.value=10000`, `hits.total.relation="gte"`, `hits.hits.length=10` và `took=12`. Trả lời:
+Given a response with `hits.total.value=10000`, `hits.total.relation="gte"`, `hits.hits.length=10`, and `took=12`. Answer:
 
-1. Có chắc hệ thống chỉ có 10.000 tài liệu khớp không?
-2. Vì sao `hits.hits` chỉ chứa 10 phần tử?
-3. `took=12` có nghĩa request từ trình duyệt mất đúng 12 ms không?
-4. Tham số nào có thể yêu cầu Elasticsearch đếm tổng hit chính xác và đổi lấy chi phí gì?
+1. Is it guaranteed that the system has exactly 10,000 matching documents?
+2. Why does `hits.hits` contain only 10 items?
+3. Does `took=12` mean the request from the browser took exactly 12 ms?
+4. Which parameter requests Elasticsearch to count total hits accurately, and at what cost?
 
-### Bài 3 — Tìm lỗi request
+### Exercise 3 — Inspect Request Errors
 
-Tạo index `products` với `price` kiểu `long`. Gửi thử một document có `price: "khong-phai-so"`. Xác định HTTP status, `error.type`, `reason` và `caused_by` (nếu có). Sửa payload rồi thử lại với ID cố định.
+Create an index `products` with `price` of type `long`. Send a test document with `price: "khong-phai-so"`. Identify the HTTP status, `error.type`, `reason`, and `caused_by` (if present). Fix the payload and retry with a fixed ID.
 
-### Bài 4 — Bulk có lỗi một phần
+### Exercise 4 — Bulk with Partial Errors
 
-Tạo ba action Bulk: một document hợp lệ, một document sai mapping, một document hợp lệ khác. Xác nhận vì sao batch có thể trả HTTP `200` trong khi `errors:true`. Viết bảng liệt kê `_id`, `status`, `error.type` và quyết định retry hoặc sửa dữ liệu cho từng item.
+Create three Bulk actions: one valid document, one document failing mapping, and another valid document. Confirm why the batch can return HTTP `200` while `errors:true`. Write a table listing `_id`, `status`, `error.type`, and the retry or data-fix decision for each item.
 
-### Bài 5 — Xử lý lỗi trong Java/Spring Boot
+### Exercise 5 — Error Handling in Java/Spring Boot
 
-Thiết kế bộ phân loại lỗi theo ba nhóm: **request không hợp lệ**, **xung đột/không tìm thấy theo nghiệp vụ** và **lỗi tạm thời có thể thử lại**. Mô tả cách xử lý riêng cho `429`, `503`, `409`, `404`, Bulk `errors:true` và network timeout. Giải thích cách sử dụng ID ổn định để hạn chế ghi trùng sau retry.
+Design an error classifier with three groups: **invalid request**, **business conflict / not found**, and **transient retryable error**. Describe specific handling for `429`, `503`, `409`, `404`, Bulk `errors:true`, and network timeouts. Explain how stable IDs reduce duplicate writes after retries.
 
-### Bài 6 — Đánh giá độ tin cậy của search
+### Exercise 6 — Evaluate Search Reliability
 
-Cho request search trả HTTP `200`, `timed_out:true`, `_shards.failed=1`. Thiết kế hai cách xử lý: một cho giao diện khám phá sản phẩm cho phép kết quả thiếu có cảnh báo, và một cho báo cáo tuân thủ yêu cầu dữ liệu đầy đủ. Nêu vì sao chính sách cần được quyết định ở tầng nghiệp vụ.
+Given a search request returning HTTP `200`, `timed_out:true`, `_shards.failed=1`. Design two handling strategies: one for a product discovery UI that allows incomplete results with a warning, and one for a compliance report requiring complete data. Explain why the policy must be decided at the business layer.
 
-## 12. Ghi nhớ khi xây dựng client Elasticsearch
+## 12. Takeaways for Building an Elasticsearch Client
 
-Một trình xử lý REST an toàn phải **đọc đúng endpoint**. Với Get API, xem `found`; với Write API, xem `result` và metadata; với Search API, xem `timed_out`, `_shards`, `hits` và `aggregations`; với Bulk API, xem `errors` và từng `items[]`; với lỗi ở cấp API, xem `status`, `error.type`, `root_cause` và `caused_by` khi có.
+A safe REST handler must **read responses according to the endpoint**. For the Get API, inspect `found`; for Write APIs, inspect `result` and metadata; for the Search API, inspect `timed_out`, `_shards`, `hits`, and `aggregations`; for the Bulk API, inspect `errors` and each `items[]`; for API-level errors, inspect `status`, `error.type`, `root_cause`, and `caused_by` when present.
 
-Dùng HTTP status để phân loại bước đầu, nhưng luôn kết hợp các field đặc thù trước khi xác nhận thành công. Đó là nền tảng để kết nối Java/Spring Data Elasticsearch đúng đắn, chẩn đoán lỗi Query DSL/mapping, vận hành shard ổn định và thiết kế chiến lược retry có thể kiểm soát trong hệ thống thực tế.
+Use HTTP status for initial classification, but always combine endpoint-specific fields before confirming success. This is the foundation for properly integrating Java/Spring Data Elasticsearch, diagnosing Query DSL/mapping errors, operating stable shards, and designing controllable retry strategies in real systems.

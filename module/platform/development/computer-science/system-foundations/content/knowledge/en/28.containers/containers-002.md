@@ -1,81 +1,81 @@
-# Namespace: phân tách tiến trình, mạng, mount và các góc nhìn hệ thống
+# Namespaces: Separating Processes, Networking, Mounts, and System Views
 
-## 1. Namespace giải quyết vấn đề gì?
+## 1. What Problem Do Namespaces Solve?
 
-Một máy Linux có thể chạy nhiều ứng dụng cùng lúc. Nếu mọi tiến trình đều nhìn thấy cùng một danh sách PID, cùng hostname, cùng giao diện mạng và cùng cây mount, các ứng dụng có thể vô tình hoặc cố ý tác động đến nhau. Chẳng hạn, một tiến trình có thể nhìn thấy tiến trình của ứng dụng khác, chiếm cổng mạng mà ứng dụng kia cần, hoặc nhìn thấy các thư mục được mount trên máy chủ.
+A Linux machine can run many applications simultaneously. If every process saw the same PID list, hostname, network interfaces, and mount tree, applications could accidentally or intentionally interfere with each other. For instance, one process could see another application's processes, bind a network port needed by another service, or view directories mounted on the host.
 
-**Namespace** là cơ chế của nhân Linux cho phép một nhóm tiến trình có góc nhìn riêng đối với một số tài nguyên hoặc đối tượng hệ thống. Mỗi nhóm namespace tạo ra một phạm vi quan sát: tiến trình trong đó có thể thấy một tập PID, giao diện mạng, mount point, hostname hoặc tài nguyên IPC nhất định.
+A **namespace** is a Linux kernel mechanism that gives a group of processes an isolated view of certain system resources or objects. Each namespace creates an observation scope: processes inside it can see a specific set of PIDs, network interfaces, mount points, hostnames, or IPC resources.
 
-Container Linux thường kết hợp nhiều namespace để tạo môi trường chạy có vẻ độc lập với các container khác và với máy chủ. Ví dụ, một container có thể có PID namespace riêng, network namespace riêng và mount namespace riêng. Ứng dụng bên trong container nhìn thấy một môi trường hệ thống được giới hạn theo các namespace mà runtime đã tạo.
+Linux containers typically combine multiple namespaces to create an execution environment that appears independent from other containers and from the host. For example, a container can have its own PID namespace, network namespace, and mount namespace. The application inside the container sees a system environment scoped by the namespaces created by the runtime.
 
-Trong môn **Computer Science System Foundations**, namespace kết nối kiến thức về tiến trình, hệ điều hành, hệ thống tệp, mạng, quyền truy cập và ảo hóa. Nó giải thích một phần cơ chế mà container dùng để cô lập góc nhìn của ứng dụng trong khi vẫn chia sẻ kernel của máy chủ.
+In **Computer Science System Foundations**, namespaces connect knowledge of processes, operating systems, filesystems, networking, access permissions, and virtualization. They explain part of the mechanism containers use to isolate an application's view while still sharing the host kernel.
 
-## 2. Namespace là góc nhìn được kernel quản lý
+## 2. Namespaces Are Kernel-Managed Views
 
-Namespace không tạo ra một kernel mới. Các tiến trình trong container vẫn gọi system call vào kernel Linux đang chạy trên máy chủ. Kernel quyết định mỗi tiến trình được nhìn thấy đối tượng nào dựa trên namespace mà tiến trình tham gia.
+Namespaces do not create a new kernel. Processes inside a container still issue system calls to the Linux kernel running on the host. The kernel decides which objects each process can see based on the namespaces the process belongs to.
 
 ~~~mermaid
 flowchart TB
-    K["Một Linux kernel trên máy chủ"]
-    K --> H["Các tiến trình thuộc host namespace"]
-    K --> C1["Nhóm tiến trình container A"]
-    K --> C2["Nhóm tiến trình container B"]
+    K["One Linux kernel on the host"]
+    K --> H["Processes in host namespaces"]
+    K --> C1["Container A process group"]
+    K --> C2["Container B process group"]
     C1 --> N1["PID · NET · MNT · UTS · IPC · USER"]
     C2 --> N2["PID · NET · MNT · UTS · IPC · USER"]
 ~~~
 
-Sơ đồ chỉ minh họa khái niệm. Mỗi loại namespace được quản lý riêng; hai container có thể chia sẻ một số namespace hoặc có cấu hình cô lập khác nhau. Không có quy tắc rằng mỗi container luôn phải có một namespace mới cho mọi loại.
+This diagram illustrates the concept. Each namespace type is managed independently; two containers can share some namespaces or have different isolation configurations. There is no rule that every container must always have a new namespace of every type.
 
-Ví dụ, nếu hai container dùng chung network namespace, chúng cùng nhìn thấy các giao diện mạng, địa chỉ IP và không gian cổng của namespace đó. Nếu chúng có network namespace riêng, mỗi container có thể có giao diện và cấu hình mạng riêng.
+For example, if two containers share a network namespace, they see the same network interfaces, IP addresses, and port space of that namespace. If they have separate network namespaces, each container can have its own interfaces and network configuration.
 
-Namespace cũng không đồng nghĩa với việc tạo một máy ảo. Máy ảo thường mô phỏng hoặc ảo hóa phần cứng để chạy một hệ điều hành khách với kernel riêng. Container thường cô lập góc nhìn tài nguyên bằng các cơ chế của kernel máy chủ và chia sẻ kernel đó.
+Nor is a namespace equivalent to creating a virtual machine. A virtual machine typically emulates or virtualizes hardware to run a guest operating system with its own kernel. Containers usually isolate resource views using host kernel mechanisms and share that kernel.
 
-## 3. Các loại namespace trong Linux
+## 3. Namespace Types in Linux
 
-Linux cung cấp nhiều loại namespace. Tên loại thường xuất hiện trong các lệnh như unshare, lsns và trong đường dẫn /proc/<pid>/ns.
+Linux provides several namespace types. Their names commonly appear in commands such as `unshare`, `lsns`, and under `/proc/<pid>/ns`.
 
-| Loại | Đối tượng hoặc góc nhìn được cô lập | Ví dụ tác dụng |
+| Type | Isolated object or view | Example effect |
 |---|---|---|
-| PID | Không gian định danh tiến trình | Container có danh sách PID riêng; tiến trình đầu tiên thường mang PID 1 bên trong namespace |
-| Mount (MNT) | Danh sách mount point và cây mount | Container có thể nhìn thấy root filesystem và các mount point riêng |
-| Network (NET) | Ngăn xếp mạng | Có giao diện, địa chỉ IP, route, firewall và socket riêng |
-| UTS | Hostname và NIS domain name | Container có thể có hostname riêng |
-| IPC | Một số cơ chế IPC của kernel | Phân tách System V IPC và POSIX message queue theo namespace |
-| User | Ánh xạ UID/GID và quyền người dùng | UID 0 bên trong có thể được ánh xạ thành UID không đặc quyền ở host |
-| Cgroup | Góc nhìn về hệ thống phân cấp cgroup | Tiến trình có thể thấy một gốc cgroup khác |
-| Time | Một số đồng hồ kernel như monotonic và boottime | Có thể đặt độ lệch thời gian cho tiến trình trong namespace |
+| PID | Process identifier space | A container has its own PID list; the first process typically has PID 1 inside the namespace |
+| Mount (MNT) | Mount point list and mount tree | A container can see its own root filesystem and mount points |
+| Network (NET) | Network stack | Has its own interfaces, IP addresses, routes, firewall, and sockets |
+| UTS | Hostname and NIS domain name | A container can have its own hostname |
+| IPC | Certain kernel IPC mechanisms | Separates System V IPC and POSIX message queues per namespace |
+| User | UID/GID mapping and user privileges | UID 0 inside can be mapped to an unprivileged UID on the host |
+| Cgroup | View of the cgroup hierarchy | Processes can see a different cgroup root |
+| Time | Certain kernel clocks such as monotonic and boottime | Allows setting time offsets for processes in the namespace |
 
-Các namespace có thể lồng nhau. Một tiến trình trong namespace con thường chỉ nhìn thấy phần tài nguyên thuộc phạm vi của nó; tiến trình ở namespace cha có thể quan sát một phần hoặc toàn bộ tiến trình ở namespace con tùy loại namespace và quyền truy cập. Vì vậy, “cô lập” không có nghĩa là mọi đối tượng hoàn toàn vô hình với host.
+Namespaces can be nested. A process in a child namespace usually sees only resources within its scope; a process in a parent namespace can observe part or all of the processes in the child namespace depending on namespace type and permissions. Therefore, "isolation" does not mean every object is completely invisible to the host.
 
-### 3.1. PID namespace: phân tách danh sách tiến trình
+### 3.1. PID Namespace: Separating the Process List
 
-PID namespace tạo không gian định danh PID riêng. Một tiến trình có thể mang PID khác nhau khi được quan sát từ các namespace khác nhau. Tiến trình ở namespace cha có thể nhìn thấy tiến trình thuộc namespace con bằng PID trong góc nhìn của cha; tiến trình ở namespace con không nhìn thấy tiến trình cha hoặc các tiến trình ngoài phạm vi của nó qua danh sách PID thông thường.
+The PID namespace creates an isolated PID identifier space. A process can have different PIDs when observed from different namespaces. A process in a parent namespace can see a process in a child namespace by its PID in the parent's view; a process in a child namespace cannot see parent processes or processes outside its scope through standard PID listings.
 
-Khi tạo một PID namespace mới, tiến trình đầu tiên được tạo trong namespace đó có PID 1. Tiến trình này đóng vai trò đặc biệt:
+When creating a new PID namespace, the first process created in that namespace gets PID 1. This process plays a special role:
 
-- Là tiến trình gốc trong namespace PID mới.
-- Có thể nhận các tiến trình mồ côi được nhận nuôi khi tiến trình cha của chúng kết thúc.
-- Cần thu hồi trạng thái của tiến trình con đã kết thúc để tránh zombie.
-- Có ngữ nghĩa xử lý tín hiệu đặc biệt đối với PID 1 trong namespace.
+- It is the root process of the new PID namespace.
+- It can adopt orphaned processes when their parent processes exit.
+- It must reap the exit status of terminated child processes to avoid zombies.
+- It has special signal-handling semantics as PID 1 in the namespace.
 
-Nếu PID 1 kết thúc, kernel sẽ kết thúc các tiến trình còn lại trong PID namespace đó. Vì vậy, chương trình chạy làm PID 1 trong container cần xử lý tín hiệu và thu hồi tiến trình con đúng cách. Một số image dùng init nhỏ như tini để làm nhiệm vụ này.
+If PID 1 exits, the kernel terminates all remaining processes in that PID namespace. Therefore, the program running as PID 1 in a container must handle signals and reap child processes properly. Some images use a minimal init such as `tini` for this job.
 
-Một điểm dễ nhầm: tiến trình hiện tại không thể tự chuyển PID namespace của chính nó theo cách thông thường. Khi một tiến trình tham gia PID namespace mới, namespace đó áp dụng cho các tiến trình con được tạo sau đó. Đây là lý do công cụ tạo namespace thường kết hợp thao tác fork.
+One easy point of confusion: an existing process cannot simply switch its own PID namespace in the usual way. When a process enters a new PID namespace, that namespace applies to child processes created afterward. This is why tools creating namespaces often combine the operation with a `fork`.
 
-### 3.2. Mount namespace: cây mount riêng
+### 3.2. Mount Namespace: Separate Mount Tree
 
-Mount namespace cho mỗi nhóm tiến trình một danh sách mount point riêng. Tiến trình trong namespace có thể thấy một cây hệ thống tệp khác, ví dụ root filesystem của container thay vì root filesystem của host.
+The mount namespace gives each group of processes its own list of mount points. Processes in the namespace can see a different filesystem tree, such as the container's root filesystem instead of the host's root filesystem.
 
 ~~~mermaid
 flowchart TB
-    subgraph HOST["Mount namespace của host"]
+    subgraph HOST["Host mount namespace"]
       HR["/"]
       HVAR["/var"]
       HDATA["/data"]
       HR --> HVAR
       HR --> HDATA
     end
-    subgraph CONT["Mount namespace của container"]
+    subgraph CONT["Container mount namespace"]
       CR["/"]
       CAPP["/app"]
       CPROC["/proc"]
@@ -84,81 +84,81 @@ flowchart TB
     end
 ~~~
 
-Mount namespace tạo góc nhìn riêng về mount point, nhưng không tự động sao chép nội dung của mọi thiết bị lưu trữ. Một bind mount có thể làm cùng một thư mục hoặc tệp trên host xuất hiện tại một đường dẫn trong container. Khi đó, hai bên có thể nhìn cùng nội dung dữ liệu dù cây mount khác nhau.
+A mount namespace creates an isolated view of mount points, but it does not automatically copy the contents of every storage device. A bind mount can make the same directory or file on the host appear at a path inside the container. In that case, both sides see the same data contents even though their mount trees differ.
 
-Cần chú ý **mount propagation** (lan truyền sự kiện mount). Nếu các mount được cấu hình ở chế độ shared, một số thay đổi mount có thể lan sang namespace khác. Runtime thường thiết lập chế độ propagation phù hợp để tránh thay đổi mount bên trong container vô tình ảnh hưởng đến host. Các chế độ phổ biến gồm shared, slave và private; lựa chọn chính xác phụ thuộc mục đích chia sẻ mount.
+Pay attention to **mount propagation** (propagation of mount events). If mounts are configured as `shared`, certain mount changes can propagate to other namespaces. Runtimes usually configure appropriate propagation modes to prevent mount changes inside a container from inadvertently affecting the host. Common modes include `shared`, `slave`, and `private`; the exact choice depends on the mount-sharing goal.
 
-Mount namespace cũng không đồng nghĩa với quyền truy cập đầy đủ hoặc an toàn tuyệt đối. Một tiến trình vẫn cần quyền phù hợp để mount hoặc truy cập đối tượng. Cấu hình root filesystem, bind mount, quyền sở hữu và các cơ chế bảo vệ khác đều quan trọng.
+A mount namespace also does not imply unrestricted access or absolute safety. A process still needs appropriate permissions to mount or access objects. Root filesystem configuration, bind mounts, ownership permissions, and other protection mechanisms all matter.
 
-### 3.3. Network namespace: ngăn xếp mạng riêng
+### 3.3. Network Namespace: Separate Network Stack
 
-Network namespace cô lập nhiều đối tượng mạng của kernel. Mỗi network namespace có thể có:
+The network namespace isolates many kernel network objects. Each network namespace can have:
 
-- Danh sách giao diện mạng và địa chỉ IP riêng.
-- Bảng định tuyến riêng.
-- Bảng neighbor và cấu hình mạng liên quan.
-- Không gian cổng TCP/UDP riêng.
-- Quy tắc firewall/netfilter riêng theo namespace.
-- Socket và trạng thái mạng thuộc namespace đó.
+- Its own list of network interfaces and IP addresses.
+- Its own routing table.
+- Its own neighbor table and related network configuration.
+- Its own TCP/UDP port space.
+- Its own per-namespace firewall/netfilter rules.
+- Sockets and network state belonging to that namespace.
 
-Một network namespace mới thường bắt đầu với giao diện loopback ở trạng thái down. Nếu cần sử dụng 127.0.0.1 hoặc ::1, phải bật loopback trong namespace đó.
+A new network namespace typically starts with its loopback interface in the `down` state. If `127.0.0.1` or `::1` is needed, loopback must be brought up in that namespace.
 
-Các container cần kết nối mạng thường dùng cặp **veth** (virtual Ethernet). Một đầu veth được đặt trong network namespace của container, đầu còn lại nằm ở namespace khác, thường là host hoặc bridge. Hai đầu hoạt động như hai đầu của một dây mạng ảo.
+Containers that require network connectivity typically use a **veth** (virtual Ethernet) pair. One end of the veth pair is placed in the container's network namespace, and the other end resides in another namespace, usually the host or a bridge. The two ends act like two ends of a virtual network cable.
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng trong container"]
+    APP["Application in container"]
     V1["veth0<br/>container"]
     V2["veth-host<br/>host"]
     BR["Linux bridge"]
-    OUT["Mạng ngoài / gateway"]
+    OUT["External network / gateway"]
 
     APP --> V1
     V1 --- V2
     V2 --> BR --> OUT
 ~~~
 
-Cặp veth tạo đường kết nối giữa hai namespace; bridge, route, NAT và firewall quyết định cách lưu lượng đi tiếp. Namespace riêng không tự động cung cấp kết nối Internet. Runtime hoặc quản trị viên cần cấu hình giao diện, địa chỉ, route, DNS và quy tắc lọc phù hợp.
+The veth pair provides a link between two namespaces; bridges, routes, NAT, and firewalls determine how traffic flows onward. A separate namespace does not automatically provide Internet connectivity. The runtime or administrator must configure interfaces, addresses, routes, DNS, and filtering rules appropriately.
 
-### 3.4. UTS namespace: hostname riêng
+### 3.4. UTS Namespace: Separate Hostname
 
-UTS namespace cô lập hostname và NIS domain name. Một container có thể có hostname riêng mà không đổi hostname mà tiến trình host nhìn thấy.
+The UTS namespace isolates the hostname and NIS domain name. A container can have its own hostname without changing the hostname seen by host processes.
 
-Ví dụ, một ứng dụng có thể đọc hostname qua lệnh hostname hoặc system call và nhận tên của container. Việc đặt hostname không tự động tạo bản ghi DNS hay tên miền có thể truy cập từ mạng; đó là các chức năng khác cần cấu hình riêng.
+For example, an application can read the hostname via the `hostname` command or system call and receive the container's name. Setting the hostname does not automatically create DNS records or a network-reachable domain name; those are separate functions that must be configured separately.
 
-### 3.5. IPC namespace: phân tách cơ chế IPC
+### 3.5. IPC Namespace: Separating IPC Mechanisms
 
-IPC namespace phân tách các đối tượng IPC như System V IPC identifiers và POSIX message queue namespaces. Nhờ đó, các nhóm tiến trình có thể sử dụng một số tên hoặc định danh IPC mà không nhìn thấy đối tượng của nhóm khác.
+The IPC namespace separates IPC objects such as System V IPC identifiers and POSIX message queue namespaces. This allows process groups to use certain IPC names or identifiers without seeing objects belonging to another group.
 
-Không phải mọi cơ chế IPC đều được phân tách bởi IPC namespace. Pipe gắn với file descriptor được chia sẻ giữa các tiến trình. Unix domain socket dạng pathname phụ thuộc đường dẫn trong filesystem và mount namespace; socket dạng abstract trên Linux thuộc phạm vi network namespace. Vì vậy, cần xét đúng loại endpoint và cách chia sẻ descriptor khi phân tích khả năng nhìn thấy.
+Not all IPC mechanisms are isolated by the IPC namespace. Pipes tied to file descriptors are shared across processes. Pathname Unix domain sockets depend on filesystem paths and the mount namespace; abstract sockets on Linux are scoped to the network namespace. Therefore, you must examine the exact endpoint type and descriptor sharing when analyzing visibility.
 
-### 3.6. User namespace: ánh xạ UID và GID
+### 3.6. User Namespace: UID and GID Mapping
 
-User namespace cung cấp ánh xạ giữa UID/GID bên trong namespace và UID/GID bên ngoài. Điều này cho phép một tiến trình có thể có UID 0 (root) bên trong user namespace nhưng tương ứng với một UID không đặc quyền trên host.
+The user namespace provides a mapping between UIDs/GIDs inside the namespace and UIDs/GIDs outside. This allows a process to have UID 0 (root) inside the user namespace while corresponding to an unprivileged UID on the host.
 
-Ví dụ, một container có thể nhìn thấy tiến trình của chính nó đang chạy với UID 0, trong khi host ánh xạ UID đó thành một UID thông thường. Các quyền đặc biệt trong user namespace chỉ có hiệu lực trong phạm vi namespace và các namespace con mà nó sở hữu theo quy tắc kernel; chúng không tự động trao quyền root trên host.
+For example, a container can see its own process running as UID 0, while the host maps that UID to a regular UID. Special capabilities inside a user namespace apply within that namespace and child namespaces it owns according to kernel rules; they do not automatically grant root privileges on the host.
 
-User namespace giúp giảm nhu cầu chạy container bằng tài khoản root thực trên host. Tuy vậy, cấu hình ánh xạ UID/GID, quyền truy cập filesystem, capabilities và chính sách kernel vẫn phải được thiết lập đúng. Một số bản phân phối Linux có thể hạn chế việc tạo user namespace không đặc quyền.
+User namespaces help reduce the need to run containers under the real root account on the host. Even so, UID/GID mappings, filesystem permissions, capabilities, and kernel policies must still be configured properly. Some Linux distributions may restrict unprivileged user namespace creation.
 
-### 3.7. Cgroup namespace: góc nhìn về cgroup
+### 3.7. Cgroup Namespace: View of Cgroups
 
-Cgroup namespace thay đổi góc nhìn của tiến trình đối với đường dẫn và gốc của hệ thống phân cấp cgroup. Nó giúp tiến trình trong container không nhất thiết nhìn thấy cùng đường dẫn cgroup như host.
+The cgroup namespace alters a process's view of paths and the root of the cgroup hierarchy. It prevents processes in a container from necessarily seeing the same cgroup paths as the host.
 
-Cần phân biệt namespace này với **cgroups**. Cgroups là cơ chế nhóm và giới hạn/đo mức sử dụng tài nguyên như CPU, memory, I/O và số tiến trình. Cgroup namespace chủ yếu điều chỉnh góc nhìn về hệ thống phân cấp; bản thân nó không đặt hạn mức CPU hay RAM. Muốn giới hạn tài nguyên, runtime phải cấu hình cgroup tương ứng.
+Do not confuse this namespace with **cgroups**. Cgroups are the mechanism for grouping processes and limiting/accounting resource usage such as CPU, memory, I/O, and process counts. The cgroup namespace mainly adjusts the view of the hierarchy; by itself it does not set CPU or RAM limits. To limit resources, the runtime must configure the corresponding cgroups.
 
-### 3.8. Time namespace: góc nhìn đồng hồ
+### 3.8. Time Namespace: Clock Views
 
-Time namespace cho phép đặt độ lệch đối với một số đồng hồ kernel, đặc biệt là CLOCK_MONOTONIC và CLOCK_BOOTTIME. Nó hữu ích trong một số tình huống cần mô phỏng hoặc điều chỉnh góc nhìn thời gian của nhóm tiến trình.
+The time namespace allows setting offsets for certain kernel clocks, specifically `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`. It is useful in scenarios where a process group's view of time needs to be simulated or adjusted.
 
-Time namespace không phải đồng hồ thời gian thực riêng hoàn chỉnh. Nó không làm cho mọi nguồn thời gian, thiết bị hoặc dịch vụ bên ngoài tự động dùng cùng một giờ khác. Ứng dụng phân tán vẫn cần hiểu timestamp, đồng bộ đồng hồ và múi giờ theo đúng giao thức.
+The time namespace is not a complete separate real-time clock. It does not make all time sources, devices, or external services automatically use a different wall-clock time. Distributed applications still need to handle timestamps, clock synchronization, and time zones according to proper protocols.
 
-## 4. Tạo và quan sát namespace
+## 4. Creating and Inspecting Namespaces
 
-Linux cung cấp các công cụ dòng lệnh để thử nghiệm namespace. Các ví dụ dưới đây dành cho môi trường Linux; quyền cần thiết và tính khả dụng phụ thuộc kernel, bản phân phối và cấu hình bảo mật. Không chạy các lệnh có quyền quản trị trên máy sản xuất nếu chưa hiểu ảnh hưởng của chúng.
+Linux provides command-line tools to experiment with namespaces. The examples below target a Linux environment; required privileges and availability depend on the kernel, distribution, and security configuration. Do not run privileged commands on production machines without understanding their impact.
 
-### 4.1. Quan sát namespace của tiến trình
+### 4.1. Inspecting a Process's Namespaces
 
-Mỗi tiến trình có các liên kết namespace trong thư mục /proc/<pid>/ns. Có thể xem namespace của shell hiện tại:
+Each process has namespace links in `/proc/<pid>/ns`. You can view the namespaces of the current shell:
 
 ~~~sh
 readlink /proc/$$/ns/pid
@@ -167,31 +167,31 @@ readlink /proc/$$/ns/net
 readlink /proc/$$/ns/user
 ~~~
 
-Kết quả thường hiển thị dạng như pid:[402653xxxx]. Số inode trong dấu ngoặc giúp nhận diện namespace; các tiến trình có cùng loại namespace và cùng inode thường tham gia cùng một namespace đó.
+Output typically looks like `pid:[402653xxxx]`. The inode number in brackets identifies the namespace; processes with the same namespace type and same inode usually belong to that same namespace.
 
-Lệnh lsns liệt kê các namespace đang được hệ thống nhận biết:
+The `lsns` command lists namespaces known to the system:
 
 ~~~sh
 lsns
 ~~~
 
-Có thể lọc theo một tiến trình:
+You can filter by a single process:
 
 ~~~sh
 lsns -p "$$"
 ~~~
 
-Quyền truy cập /proc và thông tin namespace có thể bị giới hạn bởi cấu hình hệ thống. Không phải mọi namespace đang tồn tại đều có một tiến trình dễ thấy; một namespace có thể được giữ lại bằng file descriptor hoặc bind mount.
+Access to `/proc` and namespace information may be restricted by system configuration. Not every existing namespace has an easily visible process; a namespace can be kept alive by a file descriptor or bind mount.
 
-### 4.2. Tạo PID namespace thử nghiệm
+### 4.2. Creating a Test PID Namespace
 
-Trên Linux có util-linux, có thể tạo PID namespace và mount lại /proc để danh sách tiến trình phản ánh namespace mới:
+On Linux with `util-linux`, you can create a PID namespace and remount `/proc` so the process list reflects the new namespace:
 
 ~~~sh
 sudo unshare --fork --pid --mount-proc sh
 ~~~
 
-Bên trong shell mới:
+Inside the new shell:
 
 ~~~sh
 echo "$$"
@@ -199,169 +199,168 @@ ps -ef
 readlink /proc/self/ns/pid
 ~~~
 
-Shell mới thường là PID 1 trong PID namespace. Tùy môi trường, lệnh có thể bị chặn bởi chính sách bảo mật hoặc thiếu công cụ. Thoát shell để kết thúc phiên thử nghiệm.
+The new shell is typically PID 1 in the PID namespace. Depending on the environment, the command may be blocked by security policy or lack tools. Exit the shell to end the test session.
 
-Tùy chọn --mount-proc tạo mount namespace và mount proc filesystem phù hợp với PID namespace mới. Nếu chỉ tạo PID namespace nhưng vẫn dùng /proc được mount từ namespace khác, công cụ quan sát có thể hiển thị danh sách PID không khớp với góc nhìn mong đợi.
+The `--mount-proc` option creates a mount namespace and mounts a `proc` filesystem matching the new PID namespace. If you only create a PID namespace while still using a `/proc` mounted from another namespace, inspection tools may show a PID list that does not match the expected view.
 
-### 4.3. Tạo network namespace thử nghiệm
+### 4.3. Creating a Test Network Namespace
 
-Có thể tạo network namespace tạm thời:
+You can create a temporary network namespace:
 
 ~~~sh
 sudo unshare --net sh
 ~~~
 
-Bên trong shell mới, xem giao diện:
+Inside the new shell, view interfaces:
 
 ~~~sh
 ip link
 ~~~
 
-Thông thường chỉ thấy loopback. Bật loopback rồi kiểm tra:
+Normally only loopback is shown. Bring up loopback and inspect:
 
 ~~~sh
 ip link set lo up
 ip addr
 ~~~
 
-Đây là namespace mạng tách biệt; nó chưa có đường kết nối đến mạng host hay Internet. Để kết nối, cần cấu hình thêm veth, bridge hoặc route. Khi thoát shell, namespace có thể được giải phóng nếu không còn tiến trình hay tham chiếu nào giữ nó.
+This is an isolated network namespace; it has no path to the host network or the Internet yet. To connect it, additional veth, bridge, or route configuration is needed. When exiting the shell, the namespace can be freed if no process or reference holds it open.
 
-### 4.4. Tạo mount namespace thử nghiệm
+### 4.4. Creating a Test Mount Namespace
 
 ~~~sh
 sudo unshare --mount sh
 ~~~
 
-Trong shell mới, có thể xem các mount point:
+In the new shell, you can view mount points:
 
 ~~~sh
 findmnt
 ~~~
 
-Thay đổi mount trong namespace được cấu hình phù hợp sẽ chỉ thay đổi góc nhìn mount của namespace đó. Tuy nhiên, nếu mount propagation đang ở chế độ chia sẻ, một số sự kiện có thể lan ra namespace khác. Vì vậy, không nên mặc định mọi mount namespace đều hoàn toàn private nếu chưa kiểm tra cấu hình propagation.
+Mount changes in a properly configured namespace will only change that namespace's mount view. However, if mount propagation is set to shared, certain events can propagate to other namespaces. Therefore, never assume every mount namespace is completely private without checking its propagation configuration.
 
-## 5. Tham gia namespace và công cụ nsenter
+## 5. Joining Namespaces and `nsenter`
 
-Namespace có thể được tham chiếu thông qua file descriptor hoặc đường dẫn trong /proc. unshare tạo namespace mới cho tiến trình hoặc các tiến trình con được tạo sau đó; nsenter dùng cơ chế setns của kernel để một tiến trình mới tham gia namespace đã tồn tại, nếu người gọi có đủ quyền. Với PID namespace, việc tham gia ảnh hưởng đến tiến trình con được tạo sau đó chứ không đổi PID namespace của tiến trình gọi.
+Namespaces can be referenced via file descriptors or paths in `/proc`. `unshare` creates new namespaces for a process or child processes created afterward; `nsenter` uses the kernel's `setns` mechanism so a new process joins an existing namespace, provided the caller has sufficient privileges. For a PID namespace, joining affects child processes created afterward rather than changing the calling process's own PID namespace.
 
-Ví dụ, để chạy một shell nhìn theo network namespace và mount namespace của tiến trình có PID được lưu trong biến PID:
+For example, to run a shell using the network namespace and mount namespace of a process whose PID is stored in `$PID`:
 
 ~~~sh
 sudo nsenter -t "$PID" --net --mount -- sh
 ~~~
 
-Để kiểm tra namespace PID, mount hoặc network của một tiến trình, có thể so sánh các đường dẫn /proc/<pid>/ns/<type> hoặc dùng lsns. Công cụ nsenter có nhiều tùy chọn; việc tham gia user namespace, PID namespace và các namespace khác chịu các quy tắc quyền riêng.
+To check a process's PID, mount, or network namespace, you can compare `/proc/<pid>/ns/<type>` paths or use `lsns`. `nsenter` has many options; joining user namespaces, PID namespaces, and other namespaces is subject to specific permission rules.
 
-Không nên nhầm việc “nhìn vào namespace” với việc “sở hữu tiến trình”. nsenter tạo tiến trình mới với góc nhìn namespace đã chọn; nó không biến tiến trình đó thành tiến trình ban đầu hay tự động cấp quyền truy cập mọi tài nguyên.
+Do not confuse "entering a namespace view" with "owning the process." `nsenter` creates a new process with the selected namespace views; it does not turn that process into the original process or automatically grant access to every resource.
 
-## 6. Namespace phối hợp với container runtime
+## 6. How Namespaces Work with Container Runtimes
 
-Một container runtime như containerd, Docker hoặc một công cụ tương tự thường phối hợp nhiều cơ chế kernel:
+A container runtime such as `containerd`, Docker, or a similar tool typically coordinates multiple kernel mechanisms:
 
-1. Chuẩn bị root filesystem của container, chẳng hạn giải nén image thành các lớp filesystem.
-2. Tạo hoặc chọn các namespace cần thiết như PID, mount, network, UTS, IPC và user.
-3. Thiết lập mount point, bind mount, quyền truy cập và các thiết lập filesystem.
-4. Thiết lập mạng, chẳng hạn tạo veth, nối bridge và cấu hình địa chỉ/route.
-5. Cấu hình cgroups để giới hạn hoặc đo CPU, RAM, I/O và số tiến trình.
-6. Áp dụng các lớp bảo vệ như Linux capabilities, seccomp và Linux Security Modules (LSM).
-7. Khởi chạy tiến trình chính trong môi trường đã cấu hình.
+1. Prepare the container's root filesystem, such as unpacking an image into filesystem layers.
+2. Create or select the required namespaces such as PID, mount, network, UTS, IPC, and user.
+3. Set up mount points, bind mounts, permissions, and filesystem settings.
+4. Set up networking, such as creating veth pairs, attaching bridges, and configuring addresses/routes.
+5. Configure cgroups to limit or measure CPU, RAM, I/O, and process counts.
+6. Apply protection layers such as Linux capabilities, seccomp, and Linux Security Modules (LSM).
+7. Launch the main process in the configured environment.
 
 ~~~mermaid
 flowchart TD
     R["Container runtime"]
-    R --> NS["Tạo namespace"]
-    R --> FS["Chuẩn bị root filesystem và mount"]
-    R --> CG["Cấu hình cgroups"]
+    R --> NS["Create namespaces"]
+    R --> FS["Prepare root filesystem and mounts"]
+    R --> CG["Configure cgroups"]
     R --> SEC["Capabilities · seccomp · LSM"]
-    R --> NET["Cấu hình network"]
-    NS --> P["Khởi chạy tiến trình container"]
+    R --> NET["Configure network"]
+    NS --> P["Launch container process"]
     FS --> P
     CG --> P
     SEC --> P
     NET --> P
 ~~~
 
-Đây là mô hình khái quát. Thứ tự và chi tiết triển khai phụ thuộc runtime, cấu hình container và phiên bản kernel. Container có thể chia sẻ network namespace với host, dùng chung IPC namespace hoặc không tạo user namespace mới; không nên giả định mọi container đều có cấu hình giống nhau.
+This is a high-level model. Exact ordering and implementation details depend on the runtime, container configuration, and kernel version. A container may share the host network namespace, share an IPC namespace, or not create a new user namespace; do not assume every container has the exact same configuration.
 
-## 7. Namespace khác cgroups như thế nào?
+## 7. How Do Namespaces Differ from Cgroups?
 
-Namespace và cgroups giải quyết hai vấn đề khác nhau nhưng thường được dùng cùng nhau.
+Namespaces and cgroups solve two different problems but are commonly used together.
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary question | Example |
 |---|---|---|
-| Namespace | Tiến trình nhìn thấy những đối tượng nào? | PID namespace giới hạn danh sách PID; network namespace có giao diện mạng riêng |
-| Cgroups | Nhóm tiến trình được dùng bao nhiêu tài nguyên và được đo như thế nào? | Giới hạn CPU, RAM, I/O hoặc số tiến trình |
+| Namespace | Which objects can a process see? | PID namespace restricts the PID list; network namespace has separate network interfaces |
+| Cgroups | How much of a resource may a process group use, and how is it measured? | Limiting CPU, RAM, I/O, or process count |
 
-Một container có PID namespace riêng nhưng không có giới hạn CPU vẫn có thể sử dụng nhiều CPU nếu host còn tài nguyên và chính sách cho phép. Ngược lại, một nhóm tiến trình có cgroup giới hạn RAM nhưng dùng chung PID namespace với host vẫn nhìn thấy danh sách PID theo namespace chung.
+A container with its own PID namespace but no CPU limit can still use substantial CPU if the host has spare capacity and policy permits. Conversely, a process group with a RAM-limiting cgroup that shares the host's PID namespace still sees the shared namespace's PID list.
 
-Để hiểu container đầy đủ, cần kết hợp cả cô lập góc nhìn lẫn quản lý tài nguyên. Namespace giúp xác định phạm vi đối tượng; cgroups giúp kiểm soát mức tiêu thụ tài nguyên.
+To understand containers fully, you must combine view isolation with resource management. Namespaces help define object visibility scope; cgroups help control resource consumption.
 
-## 8. Namespace và bảo mật
+## 8. Namespaces and Security
 
-Namespace góp phần cô lập container nhưng không phải ranh giới bảo mật duy nhất. Các container chia sẻ kernel host, nên một lỗ hổng kernel có thể ảnh hưởng vượt ra ngoài phạm vi một container. Một cấu hình sai cũng có thể làm lộ dữ liệu hoặc trao quyền quá rộng.
+Namespaces contribute to container isolation, but they are not the sole security boundary. Containers share the host kernel, so a kernel vulnerability can affect beyond a single container's scope. A misconfiguration can also expose data or grant overly broad privileges.
 
-Một số nguyên tắc bảo vệ thường được áp dụng:
+Commonly applied protection principles:
 
-- **Chạy với quyền tối thiểu:** tránh chạy ứng dụng bằng root host khi không cần; cân nhắc user namespace và UID/GID mapping.
-- **Giảm Linux capabilities:** chỉ cấp các capability cần thiết cho chức năng ứng dụng.
-- **Dùng seccomp:** giới hạn tập system call mà tiến trình được phép gọi.
-- **Dùng LSM:** áp dụng chính sách như AppArmor hoặc SELinux tùy hệ thống.
-- **Giới hạn cgroups:** đặt hạn mức CPU, RAM, I/O và số tiến trình phù hợp.
-- **Hạn chế mount nhạy cảm:** tránh bind mount các đường dẫn quan trọng của host vào container nếu không cần; dùng chế độ chỉ đọc khi phù hợp.
-- **Giữ kernel và runtime được cập nhật:** giảm nguy cơ bị khai thác qua lỗi đã biết.
+- **Run with least privilege:** avoid running applications as host root when unnecessary; consider user namespaces and UID/GID mapping.
+- **Reduce Linux capabilities:** grant only the capabilities required by the application's functionality.
+- **Use seccomp:** restrict the set of system calls a process is allowed to make.
+- **Use an LSM:** apply policies such as AppArmor or SELinux depending on the system.
+- **Set cgroup limits:** configure appropriate CPU, RAM, I/O, and process limits.
+- **Restrict sensitive mounts:** avoid bind-mounting critical host paths into containers when unnecessary; use read-only mode when appropriate.
+- **Keep the kernel and runtime updated:** reduce the risk of exploitation via known bugs.
 
-Không nên coi UID 0 bên trong container luôn tương đương root host; cũng không nên coi UID 0 bên trong luôn vô hại. Mức quyền thực tế phụ thuộc user namespace, capabilities, mount, LSM, seccomp và cấu hình runtime.
+Do not treat UID 0 inside a container as always equivalent to host root; nor should you treat UID 0 inside as always harmless. Actual privileges depend on user namespaces, capabilities, mounts, LSM, seccomp, and runtime configuration.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-**“Mỗi container có một kernel riêng.”** Container thông thường dùng chung kernel của host. Namespace và cgroups tạo môi trường cô lập ở cấp hệ điều hành; máy ảo mới thường chạy kernel khách riêng.
+**"Every container has its own kernel."** Standard containers share the host kernel. Namespaces and cgroups create an OS-level isolated environment; virtual machines are what typically run a separate guest kernel.
 
-**“PID 1 trong container giống hệt một tiến trình bình thường.”** PID 1 có ngữ nghĩa đặc biệt về tín hiệu và việc nhận nuôi tiến trình mồ côi. Nếu tiến trình chính không xử lý tín hiệu hoặc thu hồi tiến trình con, container có thể gặp vấn đề khi dừng hoặc để lại zombie.
+**"PID 1 in a container behaves identically to a normal process."** PID 1 has special semantics regarding signals and adopting orphaned processes. If the main process does not handle signals or reap child processes, the container can have shutdown issues or accumulate zombies.
 
-**“Mount namespace sao chép toàn bộ dữ liệu.”** Nó tạo góc nhìn mount riêng. Bind mount có thể vẫn tham chiếu cùng nội dung trên host; thay đổi dữ liệu có thể được nhìn thấy ở cả hai nơi.
+**"Mount namespaces copy all data."** They create a separate mount view. Bind mounts can still reference the same content on the host; data changes can be visible in both places.
 
-**“Network namespace tự cung cấp Internet.”** Nó cô lập ngăn xếp mạng. Cần thêm cấu hình giao diện, route, gateway, DNS và NAT hoặc kết nối mạng thích hợp.
+**"A network namespace automatically provides Internet access."** It isolates the network stack. Additional configuration of interfaces, routes, gateway, DNS, and NAT or appropriate network connectivity is needed.
 
-**“Cgroup namespace giới hạn CPU và RAM.”** Cgroup namespace thay đổi góc nhìn về phân cấp cgroup. Việc giới hạn tài nguyên do cgroups và cấu hình tương ứng thực hiện.
+**"The cgroup namespace limits CPU and RAM."** The cgroup namespace changes the view of the cgroup hierarchy. Resource limiting is performed by cgroups and their corresponding configurations.
 
-**“Namespace đủ để bảo mật container.”** Namespace là một lớp cô lập. Bảo mật còn cần quyền tối thiểu, capabilities, seccomp, LSM, cấu hình filesystem, cgroups và cập nhật kernel.
+**"Namespaces alone are enough for container security."** Namespaces are one layer of isolation. Security also requires least privilege, capabilities, seccomp, LSM, filesystem configuration, cgroups, and kernel updates.
 
-## 10. Cách phân tích một container đang chạy
+## 10. How to Inspect a Running Container
 
-Khi cần hiểu container nhìn thấy hệ thống như thế nào, có thể kiểm tra theo trình tự:
+When you need to understand how a container sees the system, check in sequence:
 
-1. **PID:** tiến trình nào là PID 1 bên trong? Nó có thu hồi tiến trình con và xử lý tín hiệu không?
-2. **Mount:** root filesystem là gì? Có bind mount nào trỏ về host? Mount propagation được cấu hình ra sao?
-3. **Network:** container có network namespace riêng không? Giao diện, IP, route, DNS và cổng được thiết lập thế nào?
-4. **User:** UID/GID trong container ánh xạ sang host ra sao? Tiến trình có capability nào?
-5. **IPC và UTS:** container có dùng chung IPC namespace với nhóm khác không? Hostname nào được nhìn thấy?
-6. **Cgroups:** CPU, RAM, I/O và số tiến trình có hạn mức nào? Có dấu hiệu bị throttle hoặc OOM không?
-7. **Bảo mật:** seccomp, LSM, mount read-only và các quyền đặc biệt đã được áp dụng chưa?
+1. **PID:** which process is PID 1 inside? Does it reap child processes and handle signals?
+2. **Mount:** what is the root filesystem? Are there bind mounts pointing to the host? How is mount propagation configured?
+3. **Network:** does the container have its own network namespace? How are interfaces, IPs, routes, DNS, and ports configured?
+4. **User:** how do UIDs/GIDs in the container map to the host? Which capabilities does the process have?
+5. **IPC and UTS:** does the container share an IPC namespace with another group? What hostname is visible?
+6. **Cgroups:** what limits exist on CPU, RAM, I/O, and process count? Are there signs of throttling or OOM?
+7. **Security:** are seccomp, LSM, read-only mounts, and restricted privileges applied?
 
-Một quan sát trong container có thể khác quan sát từ host mà không có mâu thuẫn: hai tiến trình đang nhìn hai namespace khác nhau. Khi điều tra, hãy xác định PID và namespace của tiến trình trước khi kết luận rằng một giao diện mạng, mount point hoặc tiến trình “không tồn tại”.
+An observation inside a container can differ from an observation on the host without contradiction: two processes are simply viewing different namespaces. When investigating, identify the process's PID and namespaces before concluding that a network interface, mount point, or process "does not exist."
 
-## 11. Kết nối với nền tảng hệ thống
+## 11. Connection to System Foundations
 
-Namespace cho thấy hệ điều hành có thể cung cấp các góc nhìn khác nhau lên cùng một kernel. Cơ chế này dựa trên tiến trình và cấu trúc dữ liệu kernel, đồng thời tương tác với:
+Namespaces demonstrate how an operating system can provide different views over the same kernel. This mechanism relies on processes and kernel data structures while interacting with:
 
-- **Tiến trình và luồng:** mỗi task tham gia các namespace; việc tạo tiến trình con và chuyển namespace chịu quy tắc của kernel.
-- **Bộ nhớ và filesystem:** mount namespace thay đổi cây mount được nhìn thấy; root filesystem và bind mount quyết định dữ liệu nào xuất hiện trong container.
-- **Mạng:** network namespace tách các đối tượng mạng; veth và bridge kết nối các namespace với nhau.
-- **Quyền và bảo mật:** user namespace, capabilities, seccomp và LSM phối hợp để kiểm soát hành động của tiến trình.
-- **Quản lý tài nguyên:** cgroups theo dõi và giới hạn tài nguyên mà namespace không tự giới hạn.
-- **Ảo hóa:** container chia sẻ kernel, còn máy ảo thường cung cấp môi trường phần cứng ảo và kernel khách riêng.
+- **Processes and threads:** each task participates in namespaces; child creation and namespace switching follow kernel rules.
+- **Memory and filesystems:** mount namespaces alter the visible mount tree; the root filesystem and bind mounts determine what data appears in the container.
+- **Networking:** network namespaces separate network objects; veth pairs and bridges connect namespaces together.
+- **Permissions and security:** user namespaces, capabilities, seccomp, and LSM work together to control process actions.
+- **Resource management:** cgroups track and limit resources that namespaces do not limit themselves.
+- **Virtualization:** containers share the kernel, whereas virtual machines typically provide virtualized hardware and a separate guest kernel.
 
-Hiểu namespace giúp người học giải thích tại sao container có thể nhìn thấy một PID 1, một hostname, một cây filesystem và một cấu hình mạng riêng trong khi vẫn chạy trên cùng kernel với các container khác. Đây là nền tảng để đọc cấu hình container, khoanh vùng sự cố và đánh giá ranh giới cô lập của hệ thống.
+Understanding namespaces explains why a container can see its own PID 1, hostname, filesystem tree, and network configuration while running on the same kernel as other containers. This is the foundation for reading container configurations, isolating failures, and evaluating a system's isolation boundaries.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Namespace là cơ chế kernel Linux phân tách góc nhìn của nhóm tiến trình đối với một số tài nguyên và đối tượng hệ thống.
-- PID, mount, network, UTS, IPC, user, cgroup và time namespace quản lý các phạm vi khác nhau.
-- PID namespace tạo không gian PID riêng; tiến trình đầu tiên là PID 1 và cần xử lý tín hiệu, thu hồi tiến trình con.
-- Mount namespace tách danh sách mount point; bind mount có thể vẫn chia sẻ cùng dữ liệu với host.
-- Network namespace tách ngăn xếp mạng; veth, bridge và route giúp kết nối các namespace.
-- User namespace ánh xạ UID/GID; UID 0 bên trong không tự động là root host.
-- Namespace khác cgroups: namespace quyết định góc nhìn, cgroups quản lý và đo mức sử dụng tài nguyên.
-- Container runtime kết hợp namespace với root filesystem, cgroups, mạng và các cơ chế bảo mật.
-- Namespace là một lớp cô lập quan trọng nhưng không thay thế các biện pháp bảo mật khác.
-
+- Namespaces are a Linux kernel mechanism that separates a process group's view of certain system resources and objects.
+- PID, mount, network, UTS, IPC, user, cgroup, and time namespaces manage different scopes.
+- The PID namespace creates an isolated PID space; the first process is PID 1 and needs to handle signals and reap child processes.
+- The mount namespace separates mount point lists; bind mounts can still share the same data with the host.
+- The network namespace separates the network stack; veth pairs, bridges, and routes connect namespaces.
+- The user namespace maps UIDs/GIDs; UID 0 inside is not automatically host root.
+- Namespaces differ from cgroups: namespaces determine visibility, while cgroups manage and measure resource usage.
+- Container runtimes combine namespaces with a root filesystem, cgroups, networking, and security mechanisms.
+- Namespaces are an important isolation layer, but they do not replace other security measures.

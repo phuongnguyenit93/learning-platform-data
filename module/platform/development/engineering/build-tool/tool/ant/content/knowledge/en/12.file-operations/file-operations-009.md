@@ -1,73 +1,73 @@
-# Đặt quyền tệp theo hệ điều hành và kiểm soát phạm vi xóa
+# Setting OS-Specific File Permissions and Controlling Deletion Scope
 
-Trong một build Ant, ngoài việc biên dịch và đóng gói, ta thường phải chuẩn bị quyền truy cập cho script, đánh dấu một số tệp chỉ đọc hoặc dọn các kết quả trung gian cũ. Những thao tác này liên quan trực tiếp tới hệ điều hành và có thể gây mất dữ liệu nếu đường dẫn hoặc phạm vi xử lý được cấu hình sai.
+In an Ant build, beyond compiling and packaging, you often need to prepare permissions for scripts, mark certain files read-only, or clean up old intermediate outputs. These operations interact directly with the operating system and can cause data loss if paths or processing scopes are misconfigured.
 
-Ant cung cấp các task như chmod, attrib và delete để thực hiện những công việc này. Tuy nhiên, quyền POSIX trên Linux/macOS, thuộc tính tệp của Windows và quyền truy cập ACL là những cơ chế khác nhau. Tương tự, xóa một tệp được chọn bằng fileset khác hoàn toàn với xóa đệ quy cả một thư mục.
+Ant provides tasks such as `chmod`, `attrib`, and `delete` to handle these jobs. However, POSIX permissions on Linux/macOS, Windows file attributes, and ACL access permissions are distinct mechanisms. Likewise, deleting files selected by a `fileset` is completely different from recursively deleting an entire directory.
 
-Bài học này trình bày cách đặt quyền tệp theo từng hệ điều hành, cách tổ chức target có điều kiện, và cách giới hạn thao tác xóa vào đúng thư mục đầu ra do build tạo ra.
+This lesson explains how to set file permissions per operating system, how to organize conditional targets, and how to restrict deletion operations strictly to build-generated output directories.
 
-## 1. Phân biệt quyền tệp giữa các hệ điều hành
+## 1. Distinguishing File Permissions Across Operating Systems
 
-### 1.1. Linux và macOS: quyền POSIX
+### 1.1. Linux and macOS: POSIX Permissions
 
-Trên Linux và macOS, quyền truy cập truyền thống của tệp được biểu diễn bằng các nhóm quyền cho:
+On Linux and macOS, traditional file access permissions are represented by permission groups for:
 
-- Owner: người sở hữu tệp.
-- Group: nhóm sở hữu tệp.
-- Others: những người dùng còn lại.
+- Owner: the owner of the file.
+- Group: the owning group.
+- Others: all remaining users.
 
-Mỗi nhóm có ba quyền cơ bản:
+Each group has three basic permissions:
 
-- Read (r): đọc nội dung tệp hoặc liệt kê nội dung thư mục.
-- Write (w): sửa nội dung tệp hoặc thay đổi mục bên trong thư mục.
-- Execute (x): chạy tệp thực thi; đối với thư mục, cho phép đi xuyên qua/truy cập các mục bên trong nếu có quyền phù hợp.
+- Read (`r`): read file contents or list directory contents.
+- Write (`w`): modify file contents or modify entries inside a directory.
+- Execute (`x`): run an executable file; for a directory, allow traversing/accessing entries inside given appropriate permissions.
 
-Ví dụ, quyền dạng số thường gặp:
+For example, common numeric modes:
 
-| Mode | Ý nghĩa | Trường hợp sử dụng thường gặp |
+| Mode | Meaning | Common use case |
 |---|---|---|
-| 644 | Owner đọc/ghi; group và others chỉ đọc | Tệp cấu hình hoặc tài liệu thông thường |
-| 600 | Chỉ owner đọc/ghi | Tệp chứa dữ liệu riêng tư, nếu chính sách owner phù hợp |
-| 755 | Owner đọc/ghi/chạy; group và others đọc/chạy | Script hoặc thư mục cần truy cập công khai |
-| 700 | Chỉ owner đọc/ghi/chạy | Script hoặc thư mục riêng của một tài khoản |
+| 644 | Owner read/write; group and others read-only | Regular configuration files or documentation |
+| 600 | Owner read/write only | Files containing private data, if owner policy matches |
+| 755 | Owner read/write/execute; group and others read/execute | Scripts or directories requiring public access |
+| 700 | Owner read/write/execute only | Scripts or directories private to a single account |
 
-Ví dụ, một script cần quyền thực thi có thể được đặt thành 755. Tệp cấu hình thông thường thường không cần quyền thực thi. Không nên đặt 777 chỉ để tránh lỗi quyền vì như vậy mọi người dùng đều có thể đọc, sửa và thực thi tệp theo quyền POSIX.
+For example, a script requiring execute permission can be set to `755`. Regular configuration files typically do not need execute permission. Avoid setting `777` just to bypass permission errors because doing so allows every user to read, modify, and execute the file under POSIX permissions.
 
-Quyền thực tế còn phụ thuộc owner, group, ACL mở rộng, mount options và umask. Vì vậy, đặt mode 644 hoặc 755 không tự động giải quyết mọi vấn đề truy cập nếu người chạy build không phải owner hoặc không thuộc group thích hợp.
+Effective permissions also depend on owner, group, extended ACLs, mount options, and `umask`. Therefore, setting mode `644` or `755` will not automatically resolve all access issues if the user running the build is not the owner or does not belong to the appropriate group.
 
-### 1.2. Windows: thuộc tính tệp và ACL
+### 1.2. Windows: File Attributes and ACLs
 
-Windows có các thuộc tính tệp như Read-only, Hidden, System và Archive. Chúng không tương đương hoàn toàn với ba nhóm quyền read/write/execute của POSIX.
+Windows has file attributes such as Read-only, Hidden, System, and Archive. They are not fully equivalent to POSIX's three read/write/execute permission groups.
 
-Ví dụ, đánh dấu Read-only bằng lệnh attrib không tạo ra một ACL bảo đảm chỉ một nhóm người dùng được phép đọc. Quyền truy cập thực tế của Windows được kiểm soát bằng Access Control List (ACL), thường được quản lý qua giao diện bảo mật hoặc công cụ như icacls.
+For instance, marking a file Read-only via the `attrib` command does not create an ACL guaranteeing that only a specific group of users can read it. Actual Windows access control is governed by Access Control Lists (ACLs), typically managed via security properties or tools like `icacls`.
 
-Cần phân biệt:
+Make a clear distinction:
 
-| Cơ chế | Dùng để làm gì? | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| POSIX mode | Phân quyền owner/group/others trên hệ thống tệp POSIX | chmod 755 script.sh |
-| Windows file attributes | Đánh dấu trạng thái như read-only, hidden, archive, system | attrib +R settings.properties |
-| Windows ACL | Quy định tài khoản hoặc nhóm nào được phép đọc, sửa, xóa, thực thi | icacls trên thư mục hoặc tệp |
+| POSIX mode | Assign owner/group/others permissions on POSIX filesystems | `chmod 755 script.sh` |
+| Windows file attributes | Mark flags such as read-only, hidden, archive, system | `attrib +R settings.properties` |
+| Windows ACL | Specify which accounts or groups may read, modify, delete, execute | `icacls` on a directory or file |
 
-Nếu yêu cầu là đánh dấu tệp không nên bị sửa thông thường trên Windows, thuộc tính Read-only có thể hữu ích. Nếu yêu cầu là giới hạn ai được đọc hoặc ghi dữ liệu, phải cấu hình ACL phù hợp. Không dùng attrib thay cho ACL.
+If the requirement is to mark a file as not normally editable on Windows, the Read-only attribute can be useful. If the requirement is to restrict who may read or write data, configure appropriate ACLs. Do not use `attrib` as a substitute for ACLs.
 
-### 1.3. Không giả định một cấu hình quyền dùng chung cho mọi OS
+### 1.3. Do Not Assume One Permission Configuration Applies to Every OS
 
-Một lệnh chmod 755 có ý nghĩa rõ ràng trên hệ thống POSIX nhưng không phải cách đặt ACL Windows. Ngược lại, thuộc tính Hidden hoặc Read-only của Windows không thay thế được quyền execute của script trên Linux.
+A `chmod 755` command has a clear meaning on POSIX systems but is not how Windows ACLs are configured. Conversely, Windows Hidden or Read-only attributes do not replace execute permission on Linux scripts.
 
-Khi build hỗ trợ nhiều hệ điều hành, hãy xác định chính xác yêu cầu theo từng nền tảng:
+When a build supports multiple operating systems, define requirements accurately per platform:
 
-- Script shell trên Linux/macOS cần quyền thực thi.
-- Script batch trên Windows thường được gọi qua cơ chế của Windows và không cần chmod.
-- Tệp cấu hình có thể cần quyền đọc phù hợp, nhưng không nhất thiết cần quyền thực thi.
-- Tài liệu phát hành thường chỉ cần quyền đọc.
-- Tệp chứa thông tin nhạy cảm cần quyền truy cập giới hạn theo chính sách của hệ điều hành.
+- Shell scripts on Linux/macOS require execute permission.
+- Batch scripts on Windows are usually invoked through Windows mechanisms and do not require `chmod`.
+- Configuration files may require appropriate read permissions, without necessarily needing execute permission.
+- Release documentation typically requires only read permission.
+- Files containing sensitive information require restricted access per operating system policy.
 
-## 2. Dùng task chmod trên hệ điều hành POSIX
+## 2. Using the `chmod` Task on POSIX Operating Systems
 
-### 2.1. Đặt quyền cho một tệp
+### 2.1. Setting Permissions on a Single File
 
-Task chmod của Ant thay đổi quyền theo cách tương đương lệnh chmod trên hệ điều hành Unix-like. Ví dụ:
+Ant's `chmod` task changes permissions in a way equivalent to the `chmod` command on Unix-like operating systems. Example:
 
 ~~~xml
 <target name="set-launcher-permission">
@@ -75,16 +75,16 @@ Task chmod của Ant thay đổi quyền theo cách tương đương lệnh chmo
 </target>
 ~~~
 
-Thuộc tính:
+Attributes:
 
-- file chỉ định tệp cần thay đổi.
-- perm chỉ định mode mới, ví dụ 755 hoặc 644.
+- `file` specifies the file to modify.
+- `perm` specifies the new mode, such as `755` or `644`.
 
-Trước khi gọi task, hãy bảo đảm tệp đã được tạo hoặc được sao chép vào đúng vị trí. Nếu build chạy trên hệ điều hành không hỗ trợ thao tác chmod theo cách này, target cần được điều kiện hóa để không thực thi nhầm nền tảng.
+Before invoking the task, ensure the file has already been created or copied into the right location. If the build runs on an OS that does not support `chmod` operations in this way, the target should be conditioned so it does not run on the wrong platform.
 
-### 2.2. Đặt quyền cho nhóm tệp
+### 2.2. Setting Permissions on a Group of Files
 
-Task chmod hỗ trợ lựa chọn tệp theo thư mục và mẫu. Ví dụ, đặt quyền thực thi cho các script trong thư mục bin:
+The `chmod` task supports selecting files by directory and pattern. Example setting execute permission on scripts in the `bin` directory:
 
 ~~~xml
 <target name="set-script-permissions">
@@ -94,7 +94,7 @@ Task chmod hỗ trợ lựa chọn tệp theo thư mục và mẫu. Ví dụ, đ
 </target>
 ~~~
 
-Có thể dùng fileset để chỉ rõ tập hợp tệp:
+You can use a `fileset` to explicitly specify the set of files:
 
 ~~~xml
 <target name="set-script-permissions">
@@ -107,25 +107,25 @@ Có thể dùng fileset để chỉ rõ tập hợp tệp:
 </target>
 ~~~
 
-Ví dụ thứ hai giúp kiểm soát chính xác các script được chọn. Các mẫu include và exclude được tính tương đối từ thư mục gốc của fileset. Hãy kiểm tra phạm vi mẫu để tránh đặt quyền cho các tệp không thuộc sản phẩm.
+The second example provides precise control over which scripts are selected. `include` and `exclude` patterns are evaluated relative to the `fileset` root directory. Verify the pattern scope to avoid setting permissions on files outside the product.
 
-### 2.3. Đặt quyền cho thư mục và nội dung
+### 2.3. Setting Permissions on Directories and Contents
 
-Quyền execute trên thư mục POSIX có nghĩa là có thể truy cập hoặc đi xuyên qua thư mục, không phải “chạy thư mục” như chạy một chương trình. Một thư mục cần quyền x để người dùng truy cập các tệp bên trong theo đường dẫn.
+Execute permission on a POSIX directory means the directory can be accessed or traversed, not "executed" like a program. A directory needs the `x` bit so users can access files inside it along the path.
 
-Khi đặt quyền cho thư mục, cần cân nhắc riêng quyền của thư mục và quyền của các tệp con. Không nên dùng cùng một mode cho tất cả loại đối tượng nếu script, tài liệu và cấu hình có yêu cầu khác nhau.
+When setting permissions on directories, consider directory permissions and child file permissions separately. Do not apply the same mode to all object types if scripts, documentation, and configurations have different requirements.
 
-Ví dụ, có thể đặt quyền cho một thư mục phát hành riêng:
+For example, you can set permissions on a dedicated release directory:
 
 ~~~xml
 <chmod dir="${basedir}/dist" perm="755" />
 ~~~
 
-Với các cây thư mục phức tạp, hãy dùng các tập hợp tệp hoặc target riêng để xử lý file và directory theo mục đích. Kiểm tra tài liệu task chmod của phiên bản Ant đang dùng để xác nhận các thuộc tính lựa chọn file/directory phù hợp.
+For complex directory trees, use separate file sets or targets to handle files and directories according to purpose. Check the `chmod` task documentation for your Ant version to confirm appropriate file/directory selection attributes.
 
-## 3. Dùng task attrib trên Windows
+## 3. Using the `attrib` Task on Windows
 
-Task attrib của Ant thay đổi các thuộc tính tệp theo cơ chế của Windows. Ví dụ đánh dấu tệp cấu hình là Read-only:
+Ant's `attrib` task changes file attributes using Windows mechanisms. Example marking a configuration file as Read-only:
 
 ~~~xml
 <target name="mark-default-config-readonly">
@@ -134,29 +134,29 @@ Task attrib của Ant thay đổi các thuộc tính tệp theo cơ chế của 
 </target>
 ~~~
 
-Khi cần bỏ trạng thái Read-only:
+When clearing the Read-only state:
 
 ~~~xml
 <attrib file="${basedir}/dist/config/default.properties"
         readonly="false" />
 ~~~
 
-Task attrib cũng hỗ trợ các thuộc tính như hidden, system và archive. Ví dụ:
+The `attrib` task also supports attributes such as `hidden`, `system`, and `archive`. Example:
 
 ~~~xml
 <attrib file="${basedir}/dist/internal.txt"
         hidden="true" />
 ~~~
 
-Không nên dùng thuộc tính Hidden như một biện pháp bảo mật. Tệp ẩn vẫn có thể được tìm và đọc bởi người có quyền truy cập. Nếu cần giới hạn quyền đọc/ghi, hãy dùng ACL Windows.
+Do not use the `hidden` attribute as a security measure. Hidden files can still be discovered and read by users with access permissions. To restrict read/write permissions, use Windows ACLs.
 
-Nếu cần cấu hình ACL bằng icacls, có thể gọi công cụ hệ thống qua task exec trong target chỉ dành cho Windows. Cấu hình tài khoản, nhóm và quyền phải lấy từ chính sách môi trường triển khai; không ghi cứng một tài khoản cá nhân vào build file dùng chung.
+If ACL configuration via `icacls` is required, invoke the system tool via the `exec` task inside a Windows-only target. Account names, groups, and permissions must come from deployment environment policies; do not hardcode personal accounts into shared buildfiles.
 
-## 4. Chọn task theo hệ điều hành bằng điều kiện Ant
+## 4. Selecting Tasks by Operating System with Ant Conditions
 
-### 4.1. Xác định hệ điều hành
+### 4.1. Detecting the Operating System
 
-Ant có điều kiện os để nhận diện nền tảng. Có thể tạo property khi hệ điều hành thuộc một family:
+Ant provides the `os` condition to identify the platform. You can set a property when the operating system belongs to a family:
 
 ~~~xml
 <condition property="is.windows">
@@ -168,11 +168,11 @@ Ant có điều kiện os để nhận diện nền tảng. Có thể tạo prop
 </condition>
 ~~~
 
-Property chỉ được thiết lập khi điều kiện đúng. Sau đó, target có thể dùng thuộc tính if hoặc unless để quyết định có chạy hay không.
+The property is set only when the condition holds. Afterward, targets can use `if` or `unless` attributes to decide whether to run.
 
-### 4.2. Tách target theo nền tảng
+### 4.2. Separating Targets by Platform
 
-Ví dụ, cùng một quy trình có thể đặt quyền cho script trên POSIX và đánh dấu tệp cấu hình trên Windows:
+For example, the same workflow can set script permissions on POSIX and mark configuration files on Windows:
 
 ~~~xml
 <condition property="is.windows">
@@ -198,15 +198,15 @@ Ví dụ, cùng một quy trình có thể đặt quyền cho script trên POSIX
 </target>
 ~~~
 
-Khi chạy target configure-platform-files, Ant kiểm tra điều kiện của từng target con. Target không phù hợp với hệ điều hành hiện tại sẽ được bỏ qua.
+When running `configure-platform-files`, Ant evaluates each child target's condition. A target that does not match the current operating system is skipped.
 
-Family unix bao gồm các hệ điều hành Unix-like mà Ant nhận diện theo cơ chế Os của nó. Nếu build chỉ hỗ trợ một nhóm hệ điều hành cụ thể, hãy kiểm tra chính xác family và phiên bản OS cần hỗ trợ thay vì coi mọi nền tảng đều tương đương.
+The `unix` family covers Unix-like operating systems recognized by Ant's `Os` mechanism. If the build supports only a specific subset of operating systems, check the exact OS family and version to support instead of treating all platforms as identical.
 
-### 4.3. Giữ target dùng chung độc lập với lệnh riêng của OS
+### 4.3. Keeping Shared Targets Independent of OS-Specific Commands
 
-Nên để các bước biên dịch, kiểm thử và đóng gói dùng chung. Chỉ tách những thao tác thực sự khác nhau theo hệ điều hành, ví dụ chmod, attrib hoặc gọi công cụ native.
+Keep compilation, testing, and packaging steps shared. Separate only operations that genuinely differ by operating system, such as `chmod`, `attrib`, or invoking native tools.
 
-Cách này giúp target chính dễ đọc:
+This keeps the main target readable:
 
 ~~~xml
 <target name="prepare-release"
@@ -215,31 +215,31 @@ Cách này giúp target chính dễ đọc:
 </target>
 ~~~
 
-Target copy-release-files có thể dùng chung, còn configure-platform-files điều phối các target theo OS.
+`copy-release-files` can remain shared, while `configure-platform-files` coordinates OS-specific targets.
 
-## 5. Kiểm soát phạm vi xóa bằng task delete
+## 5. Controlling Deletion Scope with the `delete` Task
 
-### 5.1. Xóa một tệp cụ thể
+### 5.1. Deleting a Specific File
 
-Khi chỉ cần xóa một tệp tạm, dùng thuộc tính file:
+When only a single temporary file needs to be deleted, use the `file` attribute:
 
 ~~~xml
 <delete file="${basedir}/build/temporary.txt" />
 ~~~
 
-Đường dẫn này chỉ định một tệp cụ thể. Cách khai báo rõ ràng như vậy phù hợp với các tệp trung gian có tên cố định.
+This path targets one specific file. Such explicit declarations suit intermediate files with fixed names.
 
-### 5.2. Xóa cả một thư mục đầu ra
+### 5.2. Deleting an Entire Output Directory
 
-Khi muốn dọn toàn bộ kết quả build, có thể dùng:
+When cleaning all build results, you can use:
 
 ~~~xml
 <delete dir="${basedir}/build" />
 ~~~
 
-Với thuộc tính dir, Ant xóa thư mục được chỉ định cùng nội dung bên trong theo cơ chế đệ quy. Đây là thao tác có phạm vi lớn; nếu đường dẫn trỏ nhầm vào thư mục chứa mã nguồn hoặc dữ liệu người dùng, dữ liệu có thể bị mất.
+With the `dir` attribute, Ant recursively deletes the specified directory and all contents inside it. This is a broad operation; if the path mistakenly points to a directory containing source code or user data, data loss can occur.
 
-Một target clean thông dụng:
+A common `clean` target:
 
 ~~~xml
 <property name="build.dir" location="${basedir}/build" />
@@ -251,11 +251,11 @@ Một target clean thông dụng:
 </target>
 ~~~
 
-Chỉ đưa vào clean những thư mục thực sự do build tạo ra và có thể tái tạo. Không xóa src, config do người dùng quản lý, thư mục repository .git, thư mục home hoặc workspace cha.
+Include in `clean` only directories genuinely generated by the build that can be recreated. Do not delete `src`, user-managed `config`, `.git` repository directories, home directories, or parent workspaces.
 
-### 5.3. Xóa một tập hợp tệp bằng fileset
+### 5.3. Deleting a Set of Files with `fileset`
 
-Nếu chỉ muốn xóa tệp tạm theo mẫu, hãy dùng fileset thay vì xóa cả thư mục:
+If you only want to delete temporary files matching a pattern, use `fileset` instead of deleting the entire directory:
 
 ~~~xml
 <delete>
@@ -267,17 +267,17 @@ Nếu chỉ muốn xóa tệp tạm theo mẫu, hãy dùng fileset thay vì xóa
 </delete>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Thư mục gốc được giới hạn ở build.
-- Chỉ các tệp có phần mở rộng tmp hoặc bak được chọn.
-- Nội dung nằm trong keep được loại trừ.
+- The root directory is restricted to `build`.
+- Only files with `.tmp` or `.bak` extensions are selected.
+- Contents inside `keep` are excluded.
 
-Mẫu include/exclude được tính tương đối từ thư mục gốc fileset. Hãy chú ý rằng include rộng như **/* có thể chọn gần như toàn bộ nội dung. Nếu mục tiêu chỉ là xóa một loại tệp, hãy viết mẫu càng cụ thể càng tốt.
+`include`/`exclude` patterns are evaluated relative to the `fileset` root directory. Note that a broad `include` like `**/*` can select nearly everything. If the goal is to delete only one file type, write the pattern as specifically as possible.
 
-### 5.4. Xóa thư mục rỗng sau khi xóa tệp
+### 5.4. Deleting Empty Directories After File Deletion
 
-Khi dùng fileset để xóa các tệp, các thư mục cha có thể còn lại sau khi tệp đã bị xóa. Thuộc tính includeemptydirs của task delete cho phép xóa các thư mục rỗng thuộc tập hợp xử lý:
+When using `fileset` to delete files, parent directories may remain after files are removed. The `includeemptydirs` attribute on `delete` allows removing empty directories within the processed set:
 
 ~~~xml
 <delete includeemptydirs="true">
@@ -287,13 +287,13 @@ Khi dùng fileset để xóa các tệp, các thư mục cha có thể còn lạ
 </delete>
 ~~~
 
-Chỉ bật includeemptydirs khi việc dọn cả thư mục rỗng là đúng mục tiêu. Nếu có thư mục rỗng được giữ lại làm cấu trúc cần thiết, không nên bật tùy chọn này cho tập hợp đó.
+Only enable `includeemptydirs` when cleaning empty directories is actually intended. If empty directories are kept as required structure, do not enable this option for that set.
 
-## 6. Thiết kế target clean an toàn
+## 6. Designing a Safe `clean` Target
 
-### 6.1. Chỉ xóa thư mục đầu ra đã xác định
+### 6.1. Delete Only Identified Output Directories
 
-Hãy khai báo rõ các thư mục output của dự án:
+Explicitly declare the project's output directories:
 
 ~~~xml
 <property name="build.dir" location="${basedir}/build" />
@@ -301,7 +301,7 @@ Hãy khai báo rõ các thư mục output của dự án:
 <property name="dist.dir" location="${basedir}/dist" />
 ~~~
 
-Sau đó target clean có thể xóa các khu vực đó:
+Then the `clean` target can delete those areas:
 
 ~~~xml
 <target name="clean">
@@ -311,27 +311,27 @@ Sau đó target clean có thể xóa các khu vực đó:
 </target>
 ~~~
 
-Việc dùng basedir làm gốc giúp đường dẫn dễ dự đoán khi chạy từ thư mục dự án. Không nên lấy một đường dẫn xóa tùy ý từ tham số người dùng hoặc biến môi trường mà không kiểm tra nó có nằm trong vùng output được phép hay không.
+Using `basedir` as the root makes paths predictable when running from the project directory. Do not take an arbitrary deletion path from user parameters or environment variables without verifying that it lies within permitted output areas.
 
-### 6.2. Không xóa trực tiếp thư mục gốc dự án
+### 6.2. Never Delete the Project Root Directory Directly
 
-Các cấu hình nguy hiểm cần tránh:
+Dangerous configurations to avoid:
 
 ~~~xml
-<!-- Không làm như thế này -->
+<!-- Do not do this -->
 <delete dir="${basedir}" />
 
-<!-- Không dùng một property chưa được kiểm soát làm đích xóa -->
+<!-- Do not use an unvalidated property as a deletion target -->
 <delete dir="${cleanup.path}" />
 ~~~
 
-Lệnh đầu có thể xóa toàn bộ dự án. Lệnh thứ hai có thể xóa ngoài phạm vi dự kiến nếu cleanup.path bị truyền sai hoặc bị ghi đè từ bên ngoài.
+The first command can wipe the entire project. The second command can delete outside the intended scope if `cleanup.path` is passed incorrectly or overridden externally.
 
-Nếu cần hỗ trợ thư mục output tùy chỉnh, hãy xác thực đường dẫn trước khi gọi delete. Đừng chỉ kiểm tra chuỗi có chứa từ build hay không; hãy kiểm tra đường dẫn đã chuẩn hóa và mối quan hệ thực sự với thư mục gốc được phép. Nếu không có cơ chế xác thực đáng tin cậy, giữ đường dẫn output cố định trong build file là lựa chọn an toàn hơn.
+If custom output directories must be supported, validate the path before calling `delete`. Do not merely check whether the string contains the word `build`; inspect the normalized path and its actual relationship to an allowed root directory. Without reliable validation, keeping output paths fixed in the buildfile is the safer choice.
 
-### 6.3. Dùng fileset cho thao tác dọn có phạm vi hẹp
+### 6.3. Use `fileset` for Narrow-Scope Cleanup
 
-Ví dụ chỉ xóa báo cáo HTML được sinh tự động:
+Example deleting only auto-generated HTML reports:
 
 ~~~xml
 <target name="clean-reports">
@@ -344,25 +344,25 @@ Ví dụ chỉ xóa báo cáo HTML được sinh tự động:
 </target>
 ~~~
 
-Cách này không xóa các tệp khác trong reports. Nếu muốn dọn toàn bộ báo cáo cũ và thư mục con, có thể xóa riêng reports.dir sau khi xác nhận đây là thư mục output được tạo tự động.
+This does not delete other files in `reports`. If you want to clean all old reports and subdirectories, delete `reports.dir` specifically after confirming it is an auto-generated output directory.
 
-### 6.4. Giữ mặc định báo lỗi khi không xóa được
+### 6.4. Keep Failure Reporting Enabled When Deletion Fails
 
-Task delete mặc định báo lỗi khi thao tác xóa thất bại. Với target clean bắt buộc, nên giữ hành vi này để CI biết bước dọn dẹp không hoàn tất.
+The `delete` task fails by default when a deletion operation fails. For mandatory `clean` targets, preserve this behavior so CI knows the cleanup step did not finish.
 
-Task có các tùy chọn như failonerror và quiet để điều chỉnh cách xử lý lỗi/thông báo. Chỉ dùng cách bỏ qua lỗi khi đó là chủ đích rõ ràng, chẳng hạn tệp tùy chọn có thể không tồn tại và việc không xóa được không ảnh hưởng kết quả. Không đặt quiet hoặc failonerror=false một cách đại trà chỉ để log trông sạch hơn; điều đó có thể che giấu tệp bị khóa hoặc quyền truy cập sai.
+The task provides options such as `failonerror` and `quiet` to adjust error handling and reporting. Only ignore errors when explicitly intended—such as an optional file that may not exist and whose failure to delete does not affect results. Do not set `quiet` or `failonerror=false` broadly just to make logs look cleaner; doing so can hide locked files or incorrect access permissions.
 
-## 7. Quyền tệp và phạm vi xóa trong một quy trình phát hành
+## 7. File Permissions and Deletion Scope in a Release Workflow
 
-Một target phát hành có thể thực hiện các bước:
+A release target may execute these steps:
 
-1. Xóa staging cũ do build quản lý.
-2. Tạo lại thư mục staging.
-3. Sao chép JAR, tài liệu và cấu hình mẫu.
-4. Đặt quyền thực thi cho script trên POSIX hoặc thuộc tính phù hợp trên Windows.
-5. Tạo gói ZIP hoặc artifact cuối cùng.
+1. Delete old staging directories managed by the build.
+2. Recreate staging directories.
+3. Copy JARs, documentation, and sample configurations.
+4. Set execute permissions on scripts on POSIX or appropriate attributes on Windows.
+5. Create the ZIP package or final artifact.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="release-example" default="release" basedir=".">
@@ -418,51 +418,51 @@ Ví dụ:
 </project>
 ~~~
 
-Ví dụ này minh họa thứ tự và cách phân nhánh theo OS. Trong một dự án thực tế, tệp script chạy trên Windows có thể là run.bat hoặc run.cmd thay vì run.sh; hãy dùng fileset và target copy riêng để đưa đúng launcher vào từng gói. Ví dụ cũng giả định JAR và các tệp đầu vào đã được tạo hoặc tồn tại.
+This example illustrates ordering and OS-based branching. In a real project, Windows launcher scripts may be `run.bat` or `run.cmd` instead of `run.sh`; use separate filesets and copy targets to place the proper launcher in each package. The example also assumes the JAR and input files already exist or have been built.
 
-Nếu cả hai target thiết lập quyền đều bị bỏ qua do một hệ điều hành không thuộc family windows hoặc unix, target release vẫn có thể tiếp tục. Nếu dự án chỉ hỗ trợ Windows và Linux/macOS, có thể thêm bước kiểm tra OS không hỗ trợ và dừng build bằng fail để tránh phát hành gói chưa được cấu hình quyền như mong đợi.
+If both permission-setting targets are skipped on an operating system outside the `windows` or `unix` families, the `release` target could still continue. If the project supports only Windows and Linux/macOS, add a check for unsupported OSes and stop the build with `fail` to avoid releasing a package without expected permissions configured.
 
-## 8. Quyền tệp khi lưu trong Git và khi phát hành
+## 8. File Permissions When Stored in Git and When Released
 
-Git lưu nhận biết bit executable cho tệp thông thường trên các hệ thống hỗ trợ. Vì vậy, một script shell có thể đã được commit với trạng thái executable. Khi checkout trên Linux, quyền thực thi có thể được khôi phục theo cấu hình Git và hệ thống tệp.
+Git tracks the executable bit for regular files on supported systems. Thus, a shell script may already be committed with executable status. When checked out on Linux, execute permission may be restored depending on Git configuration and the filesystem.
 
-Tuy nhiên:
+However:
 
-- Không nên giả định mọi hệ điều hành và cấu hình Git giữ nguyên tất cả POSIX mode bits.
-- Windows không sử dụng quyền execute POSIX theo cùng cách.
-- ACL và quyền thực tế có thể khác giữa máy phát triển, runner CI và máy triển khai.
-- Quy trình đóng gói có thể không bảo toàn quyền nếu định dạng hoặc công cụ phát hành không lưu metadata đó.
+- Do not assume every operating system and Git configuration preserves all POSIX mode bits.
+- Windows does not use POSIX execute permissions in the same way.
+- ACLs and effective permissions can differ across developer machines, CI runners, and deployment servers.
+- Packaging workflows may not preserve permissions if the archive format or release tool does not store that metadata.
 
-Nếu script cần chạy trên Linux/macOS, hãy kiểm tra quyền sau checkout và sau khi giải nén artifact. Nếu build có trách nhiệm chuẩn bị quyền, hãy đặt quyền ở bước staging trước khi đóng gói và kiểm tra trên runner tương ứng.
+If a script must run on Linux/macOS, verify permissions after checkout and after extracting the artifact. If the build is responsible for preparing permissions, set permissions during staging before packaging and test on the corresponding runner.
 
-Với Windows, nếu yêu cầu là giới hạn quyền đọc/ghi theo tài khoản, hãy thiết lập ACL trong môi trường triển khai. Thuộc tính readonly không thay thế kiểm soát truy cập bảo mật.
+On Windows, if the requirement is to restrict read/write permissions by account, configure ACLs in the deployment environment. The `readonly` attribute does not replace security access control.
 
-## 9. Symlink, tệp đang mở và khác biệt hệ thống tệp
+## 9. Symlinks, Open Files, and Filesystem Differences
 
-Các hệ điều hành có cách xử lý khác nhau đối với symbolic link, junction, tệp đang được tiến trình khác mở và quyền xóa thư mục. Một thao tác xóa có thể thất bại vì:
+Operating systems handle symbolic links, junctions, files held open by other processes, and directory deletion permissions differently. A deletion operation may fail because:
 
-- Tệp đang bị ứng dụng hoặc antivirus giữ handle.
-- Người chạy build không có quyền xóa.
-- Thư mục chứa tệp read-only hoặc ACL không cho phép xóa.
-- Đường dẫn đi qua symbolic link hoặc junction.
-- Hệ thống tệp hoặc tiến trình khác đang thay đổi cùng thư mục.
+- A file handle is held by an application or antivirus software.
+- The user running the build lacks delete permissions.
+- The directory contains read-only files or an ACL denies deletion.
+- The path traverses a symbolic link or junction.
+- Another filesystem or process is modifying the same directory.
 
-Khi build xử lý thư mục có symbolic link hoặc junction, cần kiểm tra hành vi của fileset và delete trên hệ điều hành đích. Không nên giả định một thao tác xóa đệ quy sẽ luôn xử lý link giống hệt thư mục thật. Với dữ liệu quan trọng, hãy giới hạn clean vào thư mục staging do build tạo và không để đường dẫn output trỏ vào cây thư mục do người dùng quản lý.
+When a build processes directories containing symbolic links or junctions, verify `fileset` and `delete` behavior on the target OS. Do not assume recursive deletion always treats links identically to real directories. For critical data, restrict `clean` to build-created staging directories and never point output paths into user-managed directory trees.
 
-Trên Windows, một tệp có thuộc tính Read-only có thể khiến thao tác xóa gặp lỗi tùy task và cách hệ thống xử lý. Nếu target clean cần xóa tệp do build đánh dấu Read-only, hãy chủ động bỏ thuộc tính trước khi xóa bằng attrib trên Windows, trong một target có điều kiện phù hợp. Chỉ làm điều đó với các tệp output mà build sở hữu.
+On Windows, a file with the Read-only attribute may cause deletion to fail depending on the task and system handling. If a `clean` target must delete files marked Read-only by the build, proactively clear the attribute before deleting using `attrib` on Windows inside an appropriately conditioned target. Only do this for output files owned by the build.
 
-## 10. Kiểm tra trước và sau thao tác
+## 10. Pre- and Post-Operation Checks
 
-Ant delete không có chế độ dry-run tổng quát để bảo đảm mọi thao tác xóa sẽ chỉ hiển thị mà không thực hiện. Vì vậy, trước khi bật target clean:
+Ant `delete` has no general dry-run mode guaranteeing all deletion operations will only be printed without executing. Therefore, before enabling a `clean` target:
 
-1. Đọc giá trị basedir và các property đường dẫn output.
-2. Xác nhận mỗi thuộc tính dir trỏ tới thư mục build/dist dự kiến.
-3. Kiểm tra fileset include/exclude và thư mục gốc của fileset.
-4. Dùng echo hoặc log để hiển thị phạm vi sẽ xử lý.
-5. Nếu có đường dẫn động, kiểm tra đường dẫn đã chuẩn hóa và giới hạn trong vùng được phép.
-6. Chạy trên một workspace thử nghiệm nếu target mới có phạm vi xóa rộng.
+1. Inspect `basedir` and output path properties.
+2. Confirm every `dir` attribute points to the intended `build`/`dist` directory.
+3. Verify `fileset` include/exclude rules and the fileset root directory.
+4. Use `echo` or logs to display the scope to be processed.
+5. If dynamic paths exist, validate normalized paths and constrain them within allowed areas.
+6. Test on a scratch workspace if a new target has a broad deletion scope.
 
-Ví dụ in thông tin trước khi xóa:
+Example printing information before deleting:
 
 ~~~xml
 <target name="clean">
@@ -475,37 +475,36 @@ Ví dụ in thông tin trước khi xóa:
 </target>
 ~~~
 
-Echo chỉ hiển thị đường dẫn; nó không tự xác thực đường dẫn an toàn. Người viết build vẫn phải bảo đảm các property được thiết lập đúng.
+`echo` only prints paths; it does not validate path safety. Build authors must still ensure properties are configured properly.
 
-Sau thao tác, kiểm tra log và mã thoát của Ant. Nếu delete thất bại vì quyền hoặc tệp đang mở, cần xử lý nguyên nhân cụ thể thay vì bỏ qua lỗi để pipeline tiếp tục như thể đã clean thành công.
+After the operation, inspect the logs and Ant's exit code. If `delete` fails due to permissions or locked files, address the root cause instead of ignoring errors so the pipeline continues as if cleaning succeeded.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Script chạy được trên máy này nhưng không chạy trên Linux CI | Thiếu bit execute hoặc quyền bị mất khi đóng gói | Dùng chmod trong target Unix và kiểm tra sau khi giải nén |
-| chmod không có tác dụng trên Windows | chmod không phải cơ chế ACL của Windows | Dùng attrib cho thuộc tính tệp hoặc icacls cho ACL, trong target Windows |
-| Tệp vẫn bị người khác sửa dù đã readonly | Read-only không thay thế ACL bảo mật | Cấu hình ACL đúng tài khoản/nhóm |
-| Ant không xóa được thư mục build | Tệp đang mở, quyền xóa thiếu hoặc có thuộc tính hạn chế | Kiểm tra tiến trình giữ tệp, quyền và thuộc tính của output |
-| Target clean xóa nhầm dữ liệu | dir trỏ sai hoặc fileset include quá rộng | Giới hạn root, kiểm tra property và thu hẹp mẫu |
-| Các thư mục rỗng vẫn còn sau khi xóa fileset | includeemptydirs chưa bật | Bật includeemptydirs nếu thật sự muốn xóa thư mục rỗng |
-| Tệp tạm không bị xóa | Mẫu include không khớp đường dẫn tương đối hoặc exclude loại nhầm | Kiểm tra base dir và các mẫu |
-| Build vẫn tiếp tục sau khi dọn dẹp lỗi | failonerror=false hoặc lỗi bị che bởi cấu hình quiet | Giữ failonerror mặc định cho bước bắt buộc và kiểm tra log |
-| Windows không xóa được tệp read-only | Thuộc tính Read-only còn bật | Bỏ thuộc tính trên đúng output trước khi xóa |
-| Gói phát hành thiếu quyền hoặc launcher phù hợp | Chỉ xử lý quyền mà không phân nhánh nội dung theo OS | Đóng gói launcher và metadata phù hợp từng nền tảng |
+| Script runs locally but fails on Linux CI | Missing execute bit or permissions lost during packaging | Use `chmod` in a Unix target and verify after extraction |
+| `chmod` has no effect on Windows | `chmod` is not a Windows ACL mechanism | Use `attrib` for file attributes or `icacls` for ACLs, inside a Windows target |
+| File can still be modified by others despite being read-only | Read-only does not replace security ACLs | Configure ACLs for the proper accounts/groups |
+| Ant cannot delete the build directory | File is open, missing delete permissions, or restrictive attributes | Check processes holding files, permissions, and output attributes |
+| `clean` target accidentally deletes data | `dir` points to the wrong location or `fileset` include is too broad | Restrict roots, check properties, and narrow patterns |
+| Empty directories remain after deleting with `fileset` | `includeemptydirs` is not enabled | Enable `includeemptydirs` if empty directories truly should be removed |
+| Temporary files are not deleted | Include pattern does not match relative paths or exclude filters them out | Check base directory and patterns |
+| Build continues after cleanup fails | `failonerror=false` or errors masked by `quiet` configuration | Keep default `failonerror` for mandatory steps and check logs |
+| Windows cannot delete read-only files | Read-only attribute is still enabled | Clear the attribute on exact outputs before deleting |
+| Release package lacks proper permissions or launchers | Only handled permissions without branching content per OS | Package appropriate launchers and metadata for each platform |
 
-## 12. Nguyên tắc duy trì an toàn
+## 12. Safety Principles
 
-- Phân biệt POSIX mode, Windows file attributes và Windows ACL.
-- Dùng chmod cho quyền POSIX trên hệ điều hành phù hợp; dùng attrib cho thuộc tính Windows; dùng ACL tooling khi cần phân quyền tài khoản.
-- Tạo target có điều kiện theo OS để tránh gọi lệnh không được hỗ trợ.
-- Đặt quyền tối thiểu cần thiết; không dùng 777 để che lỗi permission.
-- Chỉ xóa thư mục do build tạo và có thể tái tạo.
-- Dùng fileset include/exclude khi chỉ cần xóa một nhóm tệp.
-- Chỉ bật includeemptydirs khi muốn dọn các thư mục rỗng.
-- Giữ failonerror mặc định cho bước clean bắt buộc.
-- In phạm vi xử lý để người vận hành có thể nhận biết target đang tác động tới đâu.
-- Kiểm tra quyền và kết quả xóa trên từng hệ điều hành mà dự án công bố hỗ trợ.
+- Distinguish POSIX modes, Windows file attributes, and Windows ACLs.
+- Use `chmod` for POSIX permissions on appropriate operating systems; use `attrib` for Windows attributes; use ACL tooling when account-level permissions are required.
+- Create OS-conditioned targets to avoid invoking unsupported commands.
+- Grant the minimum permissions required; do not use `777` to mask permission errors.
+- Only delete directories created by the build that can be regenerated.
+- Use `fileset` include/exclude when deleting only a specific group of files.
+- Enable `includeemptydirs` only when cleaning empty directories is intended.
+- Keep default `failonerror` for mandatory `clean` steps.
+- Print the processing scope so operators can see what the target affects.
+- Verify permissions and deletion results on every operating system the project officially supports.
 
-Một build Ant đáng tin cậy cần kiểm soát được cả quyền truy cập lẫn phạm vi thao tác tệp. Khi target đặt quyền theo đúng cơ chế của hệ điều hành và target clean chỉ tác động lên output đã xác định, quy trình phát hành sẽ ít phụ thuộc vào máy cá nhân và giảm nguy cơ xóa nhầm dữ liệu.
-
+A reliable Ant build controls both access permissions and file operation scope. When targets set permissions using each OS's proper mechanism and `clean` targets affect only defined outputs, the release workflow becomes less dependent on individual machines and reduces the risk of accidental data loss.

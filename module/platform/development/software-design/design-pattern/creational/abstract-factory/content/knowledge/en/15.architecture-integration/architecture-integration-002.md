@@ -1,52 +1,52 @@
-# Kết hợp Abstract Factory với dependency injection container khi ứng dụng đã sử dụng container
+# Combining Abstract Factory with a Dependency Injection Container When the Application Already Uses a Container
 
-## 1. Đặt đúng trách nhiệm trong kiến trúc
+## 1. Placing Responsibilities Properly in the Architecture
 
-Trong ứng dụng Java đã sử dụng **dependency injection (DI) container** như Spring, các service thường được container tạo và tiêm qua constructor. Tuy nhiên, có những thành phần phải tạo **nhiều sản phẩm liên quan thuộc cùng một họ**. Ví dụ ứng dụng có hai phong cách giao diện Windows và macOS, mỗi phong cách gồm:
+In Java applications already using a **dependency injection (DI) container** like Spring, services are typically created by the container and injected via constructors. However, some components must create **multiple related products belonging to the same family**. For example, an application has two UI styles, Windows and macOS, each consisting of:
 
-- **Button**: nút lưu cài đặt.
-- **Checkbox**: ô chọn bật hoặc tắt tự động lưu.
+- **Button**: a button to save settings.
+- **Checkbox**: a checkbox to enable or disable auto-save.
 
-Ứng dụng cần một cặp thành phần nhất quán: khi chọn Windows, cả nút lẫn ô chọn đều mang phong cách Windows. Nếu client tự gọi `new WindowsButton()` và `new MacOSCheckbox()`, giao diện có thể bị trộn họ. Mẫu thiết kế **Abstract Factory** đưa quy tắc tạo một họ sản phẩm về một giao diện factory chung.
+The application needs a consistent pair of components: when Windows is selected, both the button and the checkbox have the Windows style. If the client directly calls `new WindowsButton()` and `new MacOSCheckbox()`, the UI can end up mixing families. The **Abstract Factory** design pattern consolidates the rule for creating a product family into a common factory interface.
 
-Khi đã có container, vấn đề không phải chọn giữa DI và Abstract Factory. Hai cơ chế đảm nhiệm **hai trách nhiệm bổ sung nhau**:
+When a container is already present, the question is not choosing between DI and Abstract Factory. The two mechanisms handle **two complementary responsibilities**:
 
-| Thành phần | Câu hỏi nó giải quyết | Ví dụ |
+| Component | Question it answers | Example |
 | --- | --- | --- |
-| DI container | Khi lắp ghép ứng dụng, đối tượng nào được tiêm vào client? | Spring đăng ký một bean `GUIFactory` phù hợp với cấu hình. |
-| Abstract Factory | Khi cần sản phẩm, những biến thể nào được cấp để tạo một họ nhất quán? | `createButton()` và `createCheckbox()` cùng lấy sản phẩm của Windows hoặc macOS. |
-| Concrete Factory | Tạo hoặc cung cấp sản phẩm thuộc họ cụ thể bằng cách nào? | `WindowsFactory` cấp `WindowsButton` và `WindowsCheckbox`. |
-| Product | Client sử dụng sản phẩm qua hợp đồng nào? | `Button`, `Checkbox` là interface; các biến thể là lớp hiện thực. |
-| Client | Sử dụng sản phẩm để phục vụ chức năng nào? | `SettingsScreen` dùng nút và ô chọn để hiện màn hình cài đặt. |
+| DI container | When assembling the application, which object is injected into the client? | Spring registers a `GUIFactory` bean matching the configuration. |
+| Abstract Factory | When products are needed, which variants are supplied to form a consistent family? | `createButton()` and `createCheckbox()` both yield Windows or macOS products. |
+| Concrete Factory | How are products of a specific family created or provided? | `WindowsFactory` provides `WindowsButton` and `WindowsCheckbox`. |
+| Product | Through what contract does the client use the product? | `Button` and `Checkbox` are interfaces; variants are implementation classes. |
+| Client | For what functionality are the products used? | `SettingsScreen` uses the button and checkbox to render the settings screen. |
 
-Thiết kế thường dùng là **container chọn factory, factory cấp product, client sử dụng product**. Nhờ vậy việc chọn hệ sinh thái sản phẩm nằm tại cấu hình lắp ghép, còn mã nghiệp vụ không cần biết các lớp sản phẩm cụ thể.
+The standard design is: **the container selects the factory, the factory provides the products, and the client uses the products**. Thus, choosing the product ecosystem sits in the assembly configuration, while business code does not need to know concrete product classes.
 
-## 2. Sơ đồ ranh giới phụ thuộc
+## 2. Dependency Boundary Diagram
 
 ```mermaid
 flowchart TD
-    Profile["Cấu hình Spring profile<br/>windows hoặc macos"] --> Container["Spring DI container"]
-    Container --> Factory["Bean GUIFactory<br/>WindowsFactory hoặc MacOSFactory"]
+    Profile["Spring profile configuration<br/>windows or macos"] --> Container["Spring DI container"]
+    Container --> Factory["Bean GUIFactory<br/>WindowsFactory or MacOSFactory"]
     Container --> Client["Bean SettingsScreen"]
     Factory -->|"constructor injection"| Client
     Client -->|"createButton()"| Button["Button"]
     Client -->|"createCheckbox()"| Checkbox["Checkbox"]
-    Factory -.->|"quy định họ sản phẩm"| Button
-    Factory -.->|"quy định họ sản phẩm"| Checkbox
+    Factory -.->|"determines product family"| Button
+    Factory -.->|"determines product family"| Checkbox
 ```
 
-Có hai giai đoạn:
+There are two phases:
 
-1. **Khởi động:** Container đọc cấu hình, khởi tạo một concrete factory và lắp ghép client với factory theo kiểu `GUIFactory`.
-2. **Tạo sản phẩm:** Client gọi các phương thức trên factory được tiêm; factory cung cấp các biến thể `Button` và `Checkbox` cùng họ. Client chỉ gọi phương thức khai báo trong interface sản phẩm.
+1. **Startup:** The container reads configuration, instantiates a concrete factory, and wires the client with the factory typed as `GUIFactory`.
+2. **Product creation:** The client calls methods on the injected factory; the factory supplies `Button` and `Checkbox` variants from the same family. The client only invokes methods declared on the product interfaces.
 
-**Lưu ý:** Factory là một bean Spring không đồng nghĩa mọi product do factory trả về đều là bean Spring. Nếu factory dùng `new WindowsButton()`, Spring không tự quản lý lifecycle, dependency injection hay proxy của đối tượng sản phẩm đó. Phần sau sẽ chỉ ra khi nào có thể giữ cách tạo đơn giản này, và khi nào nên để container cấp product.
+**Note:** The factory being a Spring bean does not mean every product returned by the factory is a Spring bean. If the factory uses `new WindowsButton()`, Spring does not automatically manage that product object's lifecycle, dependency injection, or proxies. A later section explains when you can keep this simple instantiation and when the container should supply the products.
 
-## 3. Ví dụ Spring Boot: tiêm một `GUIFactory` theo profile
+## 3. Spring Boot Example: Injecting a `GUIFactory` by Profile
 
-Ví dụ mô phỏng hai họ GUI bằng chuỗi văn bản, nên có thể quan sát kết quả ngay cả trên máy không có hệ thống đồ họa. Nó minh họa cấu trúc Abstract Factory chứ không tạo cửa sổ GUI thật.
+The example simulates the two GUI families using text strings, so the output can be observed even on machines without a graphical system. It illustrates the Abstract Factory structure rather than creating real GUI windows.
 
-Đặt toàn bộ đoạn mã vào **`src/main/java/demo/abstractfactory/DemoApplication.java`** của một dự án Spring Boot có `spring-boot-starter`. Các kiểu không khai báo `public` để có thể cùng tồn tại trong một tệp; dự án thực tế nên tách ra nhiều tệp/package.
+Place all the code into **`src/main/java/demo/abstractfactory/DemoApplication.java`** of a Spring Boot project with `spring-boot-starter`. The types are not declared `public` so they can coexist in one file; real projects should split them into multiple files/packages.
 
 ```java
 package demo.abstractfactory;
@@ -58,7 +58,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-// Abstract Products: các hợp đồng client cần.
+// Abstract Products: contracts the client needs.
 interface Button {
     String render(String text);
 }
@@ -67,13 +67,13 @@ interface Checkbox {
     String render(String text, boolean checked);
 }
 
-// Abstract Factory: khai báo cả hai loại sản phẩm trong một họ.
+// Abstract Factory: declares both product types in a family.
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Concrete Products thuộc họ Windows.
+// Concrete Products belonging to the Windows family.
 final class WindowsButton implements Button {
     @Override
     public String render(String text) {
@@ -88,7 +88,7 @@ final class WindowsCheckbox implements Checkbox {
     }
 }
 
-// Concrete Products thuộc họ macOS.
+// Concrete Products belonging to the macOS family.
 final class MacOSButton implements Button {
     @Override
     public String render(String text) {
@@ -103,7 +103,7 @@ final class MacOSCheckbox implements Checkbox {
     }
 }
 
-// Concrete Factories: mỗi factory cấp đúng cặp sản phẩm cùng họ.
+// Concrete Factories: each factory supplies the matching pair of same-family products.
 final class WindowsFactory implements GUIFactory {
     @Override
     public Button createButton() {
@@ -128,7 +128,7 @@ final class MacOSFactory implements GUIFactory {
     }
 }
 
-// Client: sử dụng các interface, không tự chọn nền tảng.
+// Client: uses interfaces, does not choose the platform itself.
 final class SettingsScreen {
     private final Button saveButton;
     private final Checkbox autoSaveCheckbox;
@@ -144,7 +144,7 @@ final class SettingsScreen {
     }
 }
 
-// Configuration: container chọn và tiêm factory.
+// Configuration: the container selects and injects the factory.
 @Configuration(proxyBeanMethods = false)
 class UiConfiguration {
     @Bean
@@ -178,64 +178,64 @@ public class DemoApplication {
 }
 ```
 
-### 3.1. Lý do tiêm factory qua container
+### 3.1. Why Inject the Factory via the Container
 
-- `UiConfiguration` là lớp cấu hình có quyền biết đến `WindowsFactory` và `MacOSFactory`. Bean `GUIFactory` được chọn lúc tạo application context dựa trên profile đang hoạt động.
-- `settingsScreen(GUIFactory factory)` nhận tham số theo **interface**, do Spring cung cấp. Nó không cần biết lớp factory được chọn cụ thể.
-- `SettingsScreen` nhận factory qua constructor, yêu cầu hai product rồi giữ chúng trong các trường kiểu interface. Nó hoàn toàn không cần annotation hoặc API Spring.
-- `CommandLineRunner` chỉ kích hoạt công việc hiển thị sau khi Spring đã lắp ghép các bean.
+- `UiConfiguration` is the configuration class authorized to know about `WindowsFactory` and `MacOSFactory`. The `GUIFactory` bean is chosen when creating the application context based on the active profile.
+- `settingsScreen(GUIFactory factory)` receives an **interface**-typed parameter provided by Spring. It does not need to know which concrete factory class was selected.
+- `SettingsScreen` receives the factory via its constructor, requests both products, and holds them in interface-typed fields. It needs no Spring annotations or APIs at all.
+- `CommandLineRunner` only triggers the display work after Spring has wired the beans.
 
-Điều này giúp bảo toàn ranh giới: **Spring ở lớp lắp ghép**, **Abstract Factory ở lớp tạo họ sản phẩm**, **logic của client ở lớp sử dụng sản phẩm**. Client vẫn có thể được tạo thủ công trong unit test.
+This preserves clear boundaries: **Spring at the assembly layer**, **Abstract Factory at the product-family creation layer**, and **client logic at the product-consumption layer**. The client can still be instantiated manually in unit tests.
 
-### 3.2. Chạy với hai họ giao diện
+### 3.2. Running with Both UI Families
 
-Để mặc định chọn Windows khi không truyền profile khác, đặt vào **`src/main/resources/application.properties`**:
+To select Windows by default when no other profile is passed, put the following in **`src/main/resources/application.properties`**:
 
 ```properties
 spring.profiles.default=windows
 ```
 
-Với dự án Maven có Spring Boot Maven Plugin và Maven Wrapper:
+With a Maven project that has the Spring Boot Maven Plugin and Maven Wrapper:
 
 ```bash
-# Dùng profile mặc định.
+# Use the default profile.
 ./mvnw spring-boot:run
 
-# Chọn macOS lúc khởi chạy.
+# Select macOS at startup.
 ./mvnw spring-boot:run -Dspring-boot.run.arguments=--spring.profiles.active=macos
 ```
 
-Trên Windows có thể dùng `mvnw.cmd` thay cho `./mvnw`. Với bản ứng dụng đã đóng gói thành `app.jar`, có thể truyền profile tương tự:
+On Windows, you can use `mvnw.cmd` instead of `./mvnw`. With an application packaged as `app.jar`, you can pass the profile similarly:
 
 ```bash
 java -jar app.jar --spring.profiles.active=macos
 ```
 
-Ngoài log của Spring, với cấu hình macOS hai dòng ứng dụng mong đợi là:
+Aside from Spring's logs, with the macOS configuration the two expected application lines are:
 
 ```text
 macOS button: (Save)
 macOS checkbox: (x) Auto-save
 ```
 
-Với cấu hình Windows:
+With the Windows configuration:
 
 ```text
 Windows button: [Save]
 Windows checkbox: [x] Auto-save
 ```
 
-Trong cả hai lần chạy, **mã `SettingsScreen` không hề thay đổi**. Đây là lợi ích cốt lõi của việc tiêm factory: thay đổi họ sản phẩm ở cấu hình, không phân nhánh theo nền tảng trong client.
+In both runs, **the `SettingsScreen` code does not change at all**. This is the core benefit of injecting a factory: changing product families in configuration without platform branching inside the client.
 
-### 3.3. Điều kiện để container tiêm đúng factory
+### 3.3. Conditions for the Container to Inject the Right Factory
 
-Hai profile `windows` và `macos` **không tự loại trừ nhau**. Nếu kích hoạt cả hai, ứng dụng có thể đăng ký hai bean kiểu `GUIFactory`, và Spring không biết nên tiêm bean nào vào `SettingsScreen` (lỗi nhiều ứng viên). Nếu không có profile nào và cũng không có profile mặc định thích hợp, Spring sẽ thiếu bean `GUIFactory`.
+The two profiles `windows` and `macos` are **not mutually exclusive by themselves**. If both are activated, the application can register two beans of type `GUIFactory`, and Spring will not know which bean to inject into `SettingsScreen` (multiple-candidate error). If no profile is active and there is no suitable default profile, Spring will be missing a `GUIFactory` bean.
 
-Vì vậy, thiết kế cần một **quy tắc cấu hình chọn đúng một họ** cho mỗi application context. Ngoài `@Profile`, dự án có thể dùng bean theo điều kiện cấu hình hoặc qualifier tường minh; chọn cách khớp với hệ thống cấu hình hiện có. Đừng dùng `@Primary` chỉ để che một cấu hình mâu thuẫn mà chưa quyết định rõ họ giao diện mong muốn.
+Therefore, the design needs a **configuration rule that selects exactly one family** per application context. Besides `@Profile`, a project can use conditional beans or explicit qualifiers; pick the approach that matches the existing configuration system. Do not use `@Primary` merely to mask a conflicting configuration without having clearly decided the intended UI family.
 
-## 4. Theo dõi luồng khởi tạo và sử dụng
+## 4. Tracing the Initialization and Usage Flow
 
-Khi chạy bằng profile `macos`, có thể lần theo như sau:
+When running with the `macos` profile, you can trace it as follows:
 
 ```mermaid
 sequenceDiagram
@@ -256,35 +256,35 @@ sequenceDiagram
     Factory->>Cbx: new MacOSCheckbox()
     Cbx-->>Client: Checkbox
     Client-->>Spring: SettingsScreen bean
-    Spring->>Client: show() qua CommandLineRunner
+    Spring->>Client: show() via CommandLineRunner
 ```
 
-Điểm kiểm tra sự hiểu biết:
+Checkpoints for understanding:
 
-1. Spring tạo bean `MacOSFactory` và tiêm nó dưới kiểu `GUIFactory`.
-2. `SettingsScreen` gọi `createButton()`, `createCheckbox()` trên **cùng factory**.
-3. `MacOSFactory` thực hiện các lệnh `new MacOSButton()`, `new MacOSCheckbox()`.
-4. `SettingsScreen.show()` chỉ dùng các phương thức của `Button` và `Checkbox`; nó không cần biết profile hoạt động.
+1. Spring creates the `MacOSFactory` bean and injects it under the type `GUIFactory`.
+2. `SettingsScreen` calls `createButton()` and `createCheckbox()` on **the same factory**.
+3. `MacOSFactory` executes `new MacOSButton()` and `new MacOSCheckbox()`.
+4. `SettingsScreen.show()` only uses methods of `Button` and `Checkbox`; it does not need to know the active profile.
 
-Vì vậy, container không “thay thế” Abstract Factory: container **chọn factory**, còn factory **bảo đảm cách cung cấp cả họ product**.
+Thus, the container does not "replace" Abstract Factory: the container **selects the factory**, while the factory **enforces how the entire product family is supplied**.
 
-## 5. Phân biệt vòng đời bean với vòng đời product
+## 5. Distinguishing Bean Lifecycle from Product Lifecycle
 
-Điểm dễ nhầm nhất khi tích hợp là cho rằng factory đã là Spring bean thì product nó tạo cũng được Spring quản lý.
+The easiest mistake during integration is assuming that because the factory is a Spring bean, the products it creates are also managed by Spring.
 
-| Cách cấp product | Bên thực hiện | Hệ quả đối với vòng đời |
+| Way of supplying products | Performed by | Lifecycle consequence |
 | --- | --- | --- |
-| `return new WindowsButton();` trong factory | Mã factory | Product là đối tượng Java thông thường, không tự có DI, bean callback hoặc proxy Spring. |
-| `@Bean GUIFactory windowsFactory()` | Spring | Factory là bean; mặc định singleton, có thể được chia sẻ giữa các client. |
-| `ObjectProvider<WindowsButton>.getObject()` trong factory | Spring cung cấp product theo scope bean | Product có thể nhận DI và các cơ chế bean; mỗi lần gọi nhận mới hay cũ tùy scope. |
+| `return new WindowsButton();` in factory | Factory code | The product is a plain Java object; it does not automatically get DI, bean callbacks, or Spring proxies. |
+| `@Bean GUIFactory windowsFactory()` | Spring | The factory is a bean; singleton by default, and can be shared across clients. |
+| `ObjectProvider<WindowsButton>.getObject()` in factory | Spring supplies product according to bean scope | The product can receive DI and bean mechanisms; whether each call gets a new or existing instance depends on scope. |
 
-Ở ví dụ mục 3, factory là bean singleton theo mặc định. Hai product được tạo bằng `new` một lần khi constructor của `SettingsScreen` chạy; `SettingsScreen` cũng là bean singleton mặc định nên giữ lại hai product đó. Nếu muốn màn hình có sản phẩm khác sau khi đổi theme, không thể chỉ sửa một biến cấu hình và mong các đối tượng đã tạo tự biến đổi.
+In the Section 3 example, the factory is a singleton bean by default. The two products are created with `new` once when the `SettingsScreen` constructor runs; `SettingsScreen` is also a singleton bean by default, so it retains those two products. If you want the screen to have different products after a theme change, you cannot just mutate a configuration variable and expect already-created objects to transform themselves.
 
-### 5.1. Khi product cũng cần DI: dùng `ObjectProvider`
+### 5.1. When Products Also Need DI: Using `ObjectProvider`
 
-Nếu `WindowsButton` và `WindowsCheckbox` cần các phụ thuộc do Spring quản lý (ví dụ dịch vụ localization, theme settings, logging/metrics) hoặc cần scope riêng, factory có thể **ủy quyền khâu tạo product cho container**. Ví dụ dưới đây là **cách cấu hình thay thế** cho bean Windows ở mục 3; không nên đăng ký đồng thời hai phương thức tạo bean `windowsFactory` trong cùng một context.
+If `WindowsButton` and `WindowsCheckbox` need Spring-managed dependencies (for example localization services, theme settings, logging/metrics) or need their own scope, the factory can **delegate product creation to the container**. The example below is an **alternative configuration approach** for the Windows beans in Section 3; you should not register two `windowsFactory` bean creation methods simultaneously in the same context.
 
-Đoạn mã giả định đã có các interface và product của ví dụ chính:
+This snippet assumes the interfaces and products from the main example are already present:
 
 ```java
 import org.springframework.beans.factory.ObjectProvider;
@@ -328,41 +328,41 @@ class WindowsUiBeans {
 }
 ```
 
-- `@Scope("prototype")` quy định container tạo một instance product mới mỗi lần provider yêu cầu bean.
-- `ObjectProvider` tránh việc tiêm sẵn một prototype vào singleton factory ở thời điểm khởi tạo rồi giữ mãi cùng một instance.
-- Product do container tạo có thể sử dụng cơ chế tiêm bean và khởi tạo của Spring. Với prototype, Spring **không tự quản lý đầy đủ bước hủy** khi product không còn được dùng, nên tài nguyên cần đóng phải có chiến lược dọn dẹp phù hợp.
+- `@Scope("prototype")` instructs the container to create a new product instance each time the provider requests the bean.
+- `ObjectProvider` avoids pre-injecting a prototype into a singleton factory at initialization time and holding onto the exact same instance forever.
+- Container-created products can use Spring's bean injection and initialization mechanisms. With prototypes, Spring **does not automatically manage the full destruction step** when the product is no longer used, so resources that need closing must have an appropriate cleanup strategy.
 
-**Abstract Factory là hợp đồng cấp một họ sản phẩm; nó không bắt buộc mỗi phương thức phải tự gọi `new`.** Factory có thể dùng constructor, provider, pool hoặc cache miễn vẫn tôn trọng kiểu trả về, ngữ nghĩa vòng đời và tính nhất quán của họ.
+**Abstract Factory is a contract for supplying a product family; it does not require every method to call `new` directly.** A factory can use constructors, providers, pools, or caches as long as it honors return types, lifecycle semantics, and family consistency.
 
-### 5.2. Khi không cần biến product thành bean
+### 5.2. When You Do Not Need to Make Products Beans
 
-Nếu product là đối tượng nhỏ không có phụ thuộc, không có callback vòng đời hoặc proxy cần Spring áp dụng, để factory tạo bằng `new` thường rõ ràng và tiết kiệm cấu hình hơn. Chỉ đăng ký product thành bean khi có nhu cầu thực tế về DI, scope hoặc quản lý vòng đời.
+If a product is a small object with no dependencies, no lifecycle callbacks, or no proxies requiring Spring, having the factory instantiate it with `new` is usually clearer and saves configuration. Only register products as beans when there is a real need for DI, scoping, or lifecycle management.
 
-Với client singleton, cũng cần tự hỏi **sản phẩm được tạo lúc nào**: trong constructor như `SettingsScreen` hay mỗi lần người dùng mở màn hình? Chọn thời điểm phù hợp với vòng đời của UI và dữ liệu trạng thái, không mặc định coi tất cả product đều singleton.
+With a singleton client, you also need to ask **when the products are created**: in the constructor like `SettingsScreen`, or each time the user opens a screen? Choose the timing that matches the UI lifecycle and state data, rather than assuming all products are singletons by default.
 
-## 6. Lỗi tích hợp thường gặp
+## 6. Common Integration Mistakes
 
-### 6.1. Client vừa nhận factory vừa tạo concrete product
+### 6.1. Client Both Receives a Factory and Instantiates Concrete Products
 
 ```java
-// Ví dụ sai về nhất quán họ (giả sử các kiểu đã khai báo).
+// Incorrect example regarding family consistency (assuming types are declared).
 final class BadScreen {
     private final Button button;
     private final Checkbox checkbox;
 
     BadScreen(GUIFactory factory) {
         button = factory.createButton();
-        checkbox = new WindowsCheckbox(); // Sai khi factory là MacOSFactory.
+        checkbox = new WindowsCheckbox(); // Wrong when factory is MacOSFactory.
     }
 }
 ```
 
-Lớp này vẫn có thể biên dịch, nhưng client phụ thuộc trực tiếp vào một product Windows và có thể trộn hai họ. Sửa bằng cách gọi `factory.createCheckbox()` để lấy cả hai product từ cùng factory.
+This class still compiles, but the client depends directly on a Windows product and can mix two families. Fix it by calling `factory.createCheckbox()` so both products come from the same factory.
 
-### 6.2. Container có nhiều factory mà không chọn một
+### 6.2. Container Has Multiple Factories Without Selecting One
 
 ```java
-// Phác họa cấu hình có thể gây nhập nhằng nếu cùng hoạt động.
+// Configuration sketch that can cause ambiguity if both are active.
 @Bean
 GUIFactory windowsFactory() { return new WindowsFactory(); }
 
@@ -370,33 +370,33 @@ GUIFactory windowsFactory() { return new WindowsFactory(); }
 GUIFactory macosFactory() { return new MacOSFactory(); }
 ```
 
-Nếu một constructor yêu cầu đúng một `GUIFactory`, cần cấu hình sao cho chỉ có một ứng viên thích hợp hoặc chỉ rõ bean muốn dùng. Có thể dùng profile, điều kiện cấu hình, qualifier hoặc một lớp chọn factory tập trung; **quy tắc chọn phải tương ứng với yêu cầu nghiệp vụ**, không dựa vào thứ tự khai báo ngẫu nhiên.
+If a constructor requires exactly one `GUIFactory`, configure it so only one candidate matches or explicitly specify which bean to use. You can use profiles, conditional configuration, qualifiers, or a centralized factory selector; **the selection rule must correspond to business requirements**, not rely on arbitrary declaration order.
 
-### 6.3. Giả định đổi profile là đổi theme tức thì
+### 6.3. Assuming Changing a Profile Immediately Changes the Theme
 
-Profile thường được chọn khi tạo Spring application context. Nếu `SettingsScreen` đã lấy product và lưu trong trường `final`, việc thay đổi giá trị cấu hình về sau không tự làm product chuyển từ Windows sang macOS. Tính năng đổi theme trong lúc chạy cần cơ chế chủ động tạo lại product/client hoặc thiết kế các component hỗ trợ cập nhật theme.
+Profiles are usually evaluated when creating the Spring application context. If `SettingsScreen` has already retrieved the products and stored them in `final` fields, changing a configuration value later will not automatically switch existing products from Windows to macOS. Runtime theme switching requires a mechanism to actively recreate products/clients or designing components that support theme updates.
 
-### 6.4. Dùng container làm service locator ở khắp client
+### 6.4. Using the Container as a Service Locator Throughout Clients
 
-Nếu mọi màn hình gọi `applicationContext.getBean(...)` hoặc đọc tên bean để tự quyết định họ sản phẩm, phụ thuộc vào container và cấu hình bị rải khắp ứng dụng. Với bài toán có nhiều loại sản phẩm theo cùng họ, tiêm `GUIFactory` vào client giữ hợp đồng tạo sản phẩm rõ ràng hơn và giúp unit test độc lập với Spring.
+If every screen calls `applicationContext.getBean(...)` or reads bean names to decide the product family itself, dependencies on the container and configuration spread across the application. For problems involving multiple product types in a shared family, injecting `GUIFactory` into the client keeps the product-creation contract clearer and keeps unit tests independent of Spring.
 
-## 7. Cân nhắc khi chọn Abstract Factory trong ứng dụng có DI
+## 7. Trade-offs When Choosing Abstract Factory in a DI Application
 
-Không phải trường hợp nào có nhiều implementation cũng cần Abstract Factory.
+Not every situation with multiple implementations needs Abstract Factory.
 
-| Yêu cầu | Hướng tiếp cận hợp lý | Vì sao |
+| Requirement | Sensible approach | Why |
 | --- | --- | --- |
-| Chỉ chọn **một** implementation dịch vụ gửi email theo môi trường. | Tiêm interface dịch vụ trực tiếp bằng container. | Không có họ gồm nhiều loại product liên quan. |
-| Cần đồng bộ `Button`, `Checkbox` và `Menu` theo Windows/macOS. | Tiêm một `GUIFactory` bằng container. | Factory diễn đạt và tập trung quy tắc cùng họ. |
-| Client cần tạo nhiều product mới khi có sự kiện. | Giữ factory trong client và gọi khi phát sinh nhu cầu. | Cho phép tạo ở đúng thời điểm và theo cùng họ. |
-| Product có dependency hoặc scope do Spring quản lý. | Dùng provider hoặc cơ chế container trong concrete factory. | Kết hợp đúng vòng đời bean với hợp đồng Abstract Factory. |
-| Product đều đã cố định trong cấu hình và không có ràng buộc cùng họ. | Xem xét tiêm product trực tiếp. | Tránh thêm lớp factory khi không có giá trị thiết kế rõ ràng. |
+| Only selecting **one** email-sending service implementation per environment. | Inject the service interface directly via the container. | There is no family of multiple related product types. |
+| Need to synchronize `Button`, `Checkbox`, and `Menu` for Windows/macOS. | Inject a `GUIFactory` via the container. | The factory expresses and centralizes the same-family rule. |
+| Client needs to create multiple new products upon events. | Hold the factory in the client and call it when needed. | Allows creation at the right time and within the same family. |
+| Products have Spring-managed dependencies or scopes. | Use a provider or container mechanism inside the concrete factory. | Combines bean lifecycle properly with the Abstract Factory contract. |
+| Products are all fixed in configuration with no same-family constraint. | Consider injecting products directly. | Avoids adding factory classes when there is no clear design value. |
 
-Abstract Factory thường **thuận lợi khi thêm họ mới**: thêm concrete products và concrete factory mới, rồi cập nhật cấu hình DI để chọn factory đó. Nhưng khi thêm **một loại product mới**, chẳng hạn `Slider`, cần bổ sung `createSlider()` vào `GUIFactory`, đồng thời cập nhật **mọi** concrete factory và lớp sản phẩm liên quan. Đó là đánh đổi phải nhận thức trước khi chọn mẫu.
+Abstract Factory is usually **favorable when adding a new family**: add new concrete products and a new concrete factory, then update DI configuration to select that factory. However, when adding **a new product type**, such as `Slider`, you must add `createSlider()` to `GUIFactory` and update **every** concrete factory and related product class. That is a trade-off you must recognize before choosing the pattern.
 
-## 8. Kiểm thử hai tầng: client và cấu hình tích hợp
+## 8. Two-Tier Testing: Client and Integration Configuration
 
-Vì `SettingsScreen` không phụ thuộc API Spring, có thể tạo fake factory để kiểm tra logic sử dụng product mà không khởi động application context:
+Because `SettingsScreen` does not depend on Spring APIs, you can create a fake factory to test product-usage logic without booting the application context:
 
 ```java
 GUIFactory fakeFactory = new GUIFactory() {
@@ -415,32 +415,32 @@ GUIFactory fakeFactory = new GUIFactory() {
 new SettingsScreen(fakeFactory).show();
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Fake button: Save
 Fake checkbox: Auto-save=true
 ```
 
-Nên phân biệt:
+You should distinguish:
 
-1. **Unit test:** Kiểm tra client dùng đúng hợp đồng sản phẩm với fake factory; không cần container chạy.
-2. **Integration test:** Với mỗi profile, xác nhận context có đúng factory được chọn, tiêm được vào client và tạo product thuộc đúng họ.
-3. **Contract test cho concrete factory:** Kiểm tra `WindowsFactory` trả cả `WindowsButton` lẫn `WindowsCheckbox`, tương tự macOS. Chỉ kiểm tra mã biên dịch là chưa đủ, vì `WindowsFactory.createCheckbox()` trả về `MacOSCheckbox` vẫn hợp lệ về kiểu `Checkbox` nhưng sai quy ước nhất quán họ.
+1. **Unit tests:** Verify the client uses the product contracts properly with a fake factory; no container run needed.
+2. **Integration tests:** For each profile, confirm the context selects the right factory, injects it into the client, and creates products of the right family.
+3. **Contract tests for concrete factories:** Verify `WindowsFactory` returns both `WindowsButton` and `WindowsCheckbox`, and likewise for macOS. Checking that the code compiles is not enough, because `WindowsFactory.createCheckbox()` returning `MacOSCheckbox` is still valid for the `Checkbox` type while violating the family-consistency rule.
 
-Các kiểm tra này đánh giá ba trách nhiệm độc lập: **client sử dụng đúng abstraction**, **container chọn đúng factory**, và **factory cấp đúng họ product**.
+These tests evaluate three independent responsibilities: **the client uses the abstraction properly**, **the container selects the right factory**, and **the factory supplies the right product family**.
 
-## 9. Checklist ra quyết định kiến trúc
+## 9. Architecture Decision Checklist
 
-Trước khi tích hợp Abstract Factory vào ứng dụng đã có DI container, hãy tự trả lời:
+Before integrating Abstract Factory into an application that already has a DI container, ask yourself:
 
-1. Có thực sự tồn tại **một họ gồm nhiều loại product liên quan** cần tạo đồng bộ?
-2. Client có nhận `GUIFactory` qua constructor và chỉ dùng `Button`/`Checkbox` qua interface không?
-3. Logic chọn Windows/macOS có tập trung ở configuration, tránh xuất hiện lại trong từng client không?
-4. Cấu hình có bảo đảm đúng một factory phù hợp cho mỗi context không?
-5. Factory có luôn cung cấp **đúng cùng một họ sản phẩm**, kể cả khi trả về product do Spring tạo không?
-6. Product cần được tạo mới theo lần gọi, theo lần mở màn hình hay sống cùng singleton client? Ai quản lý resource của nó?
-7. Có thể kiểm tra client bằng fake factory và kiểm tra cách chọn factory bằng integration test tách biệt không?
-8. Khi thêm một họ mới hoặc thêm một loại product mới, các lớp và cấu hình nào buộc phải thay đổi?
+1. Is there truly a **family of multiple related product types** that must be created consistently together?
+2. Does the client receive `GUIFactory` via constructor and use `Button`/`Checkbox` only through interfaces?
+3. Is the Windows/macOS selection logic centralized in configuration rather than repeated inside each client?
+4. Does the configuration guarantee exactly one matching factory per context?
+5. Does the factory always supply **the exact same product family**, even when returning Spring-created products?
+6. Should products be created fresh per call, per screen open, or live alongside a singleton client? Who manages their resources?
+7. Can the client be tested with a fake factory while factory selection is tested in a separate integration test?
+8. When adding a new family or a new product type, which classes and configurations must change?
 
-Một thiết kế được phân chia trách nhiệm rõ ràng sẽ có luồng: **DI container lắp ghép factory → client yêu cầu product qua factory → factory cấp các product cùng họ → client sử dụng product qua interface**. Cách kết hợp này có ích khi ứng dụng Java vốn đã có container nhưng vẫn cần quy tắc tạo các họ sản phẩm nhất quán mà dependency injection trực tiếp từng product khó thể hiện rõ ràng.
+A design with clearly separated responsibilities follows the flow: **DI container wires the factory → client requests products through the factory → factory supplies same-family products → client uses products through interfaces**. This combination is useful when a Java application already uses a container yet needs rules for creating consistent product families that injecting each product directly cannot express clearly.

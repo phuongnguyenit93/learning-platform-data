@@ -1,74 +1,74 @@
-# Đánh giá mức tái sử dụng so với độ phức tạp trong Aspect/AOP
+# Evaluating Reuse vs. Complexity in Aspect/AOP
 
-**Aspect-Oriented Programming (AOP)** giúp đóng gói những mối quan tâm cắt ngang — logging, tracing, metrics, kiểm toán, kiểm tra quyền, transaction, retry hoặc quản lý tài nguyên — thay vì rải cùng logic vào nhiều phương thức nghiệp vụ. Một lời hứa hấp dẫn là **tái sử dụng**: một aspect hoặc một khung advice có thể áp dụng cho nhiều join point. Nhưng mỗi lớp trừu tượng bổ sung cũng có giá: người đọc phải hiểu pointcut, thứ tự aspect, binding, phạm vi weaving, vòng đời instance, các đường short-circuit và tác động của advice lên kết quả hoặc ngoại lệ.
+**Aspect-Oriented Programming (AOP)** helps encapsulate cross-cutting concerns — logging, tracing, metrics, auditing, authorization, transactions, retries, or resource management — instead of scattering identical logic across business methods. An appealing promise is **reuse**: a single aspect or advice skeleton can apply across many join points. Yet every added layer of abstraction carries a price: readers must understand pointcuts, aspect ordering, bindings, weaving scope, instance lifecycles, short-circuit paths, and how advice impacts results or exceptions.
 
-Vì vậy, câu hỏi của bài không phải “nên tạo bao nhiêu aspect?”, mà là: **mức tái sử dụng thực sự mang lại có lớn hơn chi phí hiểu, thay đổi, kiểm thử và vận hành trừu tượng đó không?**
+Thus, this article's question is not “how many aspects should we create?”, but rather: **does the real reuse value outweigh the cost of understanding, changing, testing, and operating that abstraction?**
 
-Một bộ ghi log đơn giản dùng chung ở 20 phương thức có thể tiết kiệm nhiều công sức và giảm sai khác. Nhưng một “siêu aspect” nhận hàng chục cờ cấu hình như `isAudit`, `doRetry`, `secure`, `transactional`, `cache` có thể tạo ra hàng trăm tổ hợp hành vi khó kiểm chứng. Tái sử dụng nhiều dòng mã không đồng nghĩa cải thiện thiết kế nếu phải trả bằng **coupling ngầm và độ phức tạp hành vi**.
+A simple shared logger across 20 methods can save substantial effort and eliminate drift. However, a “super aspect” taking dozens of config flags such as `isAudit`, `doRetry`, `secure`, `transactional`, and `cache` can produce hundreds of hard-to-verify behavioral combinations. Reusing more lines of code does not improve design when paid for with **hidden coupling and behavioral complexity**.
 
-Bài này bàn về **Aspect/AOP cơ bản và nâng cao nói chung**. Các ngôn ngữ/công cụ có khả năng pointcut, advice, kế thừa aspect, weaving, proxy và instantiation khác nhau. Ví dụ Java 17 sử dụng **JDK dynamic proxy với interceptor tái sử dụng**, không giả định mọi hệ AOP có cùng API.
+This article discusses **general basic and advanced Aspect/AOP**. Languages and tools vary in pointcut, advice, aspect inheritance, weaving, proxy, and instantiation capabilities. The Java 17 example uses **JDK dynamic proxy with a reusable interceptor**, without assuming every AOP system shares the same API.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this article, you will be able to:
 
-1. Phân biệt **tái sử dụng logic**, **tái sử dụng định nghĩa pointcut**, **tái sử dụng cấu hình** và **tái sử dụng hợp đồng vận hành**.
-2. Nhìn thấy chi phí của abstraction qua số điểm mở rộng, sự phụ thuộc giữa aspect, phạm vi ảnh hưởng khi sửa và độ khó debug.
-3. Quyết định khi nào nên để code lặp nhỏ, khi nào nên trích helper/service, khi nào nên tạo aspect hoặc abstract aspect.
-4. Đo lợi ích theo số lỗi tránh được, thời gian thay đổi, độ nhất quán, khả năng kiểm thử và tác động lên runtime.
-5. Đánh giá **pointcut quá rộng**, join point bị bỏ sót, advice precedence, retry, short-circuit và state theo lời gọi.
-6. Phân biệt **những concern thực sự cùng một hợp đồng** với concern chỉ tình cờ có cùng vài dòng code.
-7. Sử dụng một ma trận chấm điểm hoặc tính toán chi phí giả định mà **không ngụy tạo độ chính xác**.
-8. Viết Java 17 dùng một khung observation tái sử dụng nhưng cấu hình phạm vi đơn giản và giữ nguyên return/throw.
-9. Kiểm thử các trường hợp bình thường, lỗi, chồng pointcut, cấu hình sai, đường bypass và tải cao.
-10. Biết khi nào nên **dừng trừu tượng hóa**, tách aspect lớn và thay kế thừa bằng composition.
+1. Distinguish **logic reuse**, **pointcut-definition reuse**, **configuration reuse**, and **operational-contract reuse**.
+2. Recognize abstraction costs across extension-point count, inter-aspect dependencies, blast radius on edits, and debugging difficulty.
+3. Decide when small duplication is preferable, when to extract helpers/services, and when to create aspects or abstract aspects.
+4. Measure benefits by bugs prevented, time to change, consistency, testability, and runtime impact.
+5. Evaluate **overly broad pointcuts**, missed join points, advice precedence, retries, short-circuiting, and per-invocation state.
+6. Distinguish **concerns sharing a true contract** from concerns that merely happen to share a few lines of code.
+7. Use a scoring matrix or hypothetical cost model without **faking false precision**.
+8. Write Java 17 code using a reusable observation skeleton with simple scope configuration preserving returns/throws.
+9. Test normal cases, errors, overlapping pointcuts, invalid configs, bypass paths, and high load.
+10. Recognize when to **stop abstracting**, split oversized aspects, and replace inheritance with composition.
 
-## 2. “Tái sử dụng” trong AOP gồm những gì?
+## 2. What does “reuse” in AOP encompass?
 
-Cần tách ít nhất năm cấp:
+Separate at least five tiers:
 
-| Cấp | Thành phần được dùng chung | Ví dụ | Rủi ro |
+| Tier | Shared element | Example | Risk |
 | --- | --- | --- | --- |
-| **Logic thuần** | Hàm định dạng, phép đo, serializer | `formatOperationName()` | Thường thấp nếu API rõ |
-| **Advice template** | Khung before/proceed/after/finally | `observe(next)` | Hợp đồng lỗi hoặc retry bị dùng chung quá mức |
-| **Pointcut definition** | Tập join point được đặt tên | “Execution của các thao tác xử lý đơn” | Wildcard kéo thêm join point ngoài ý định |
-| **Aspect abstraction** | Abstract aspect, base class, policy hooks | Cùng khung trace, khác nhóm method | Kế thừa, instance scope và version coupling |
-| **Cross-cutting architecture** | Bộ policy, cấu hình và thứ tự áp dụng xuyên module | Pipeline Auth → Audit → Target | Coupling/precedence, trạng thái, hiệu ứng và độ phủ |
+| **Pure logic** | Formatting functions, calculations, serializers | `formatOperationName()` | Usually low if API is clear |
+| **Advice template** | Before/proceed/after/finally skeleton | `observe(next)` | Over-sharing error or retry contracts |
+| **Pointcut definition** | Named join-point sets | “Execution of order-processing operations” | Wildcards pulling in unintended join points |
+| **Aspect abstraction** | Abstract aspects, base classes, policy hooks | Shared trace skeleton, distinct method groups | Inheritance, instance scope, and version coupling |
+| **Cross-cutting architecture** | Policy sets, configs, and ordering applied across modules | Pipeline Auth → Audit → Target | Coupling/precedence, state, effects, coverage |
 
-**Giảm số dòng** chỉ là một phần rất nhỏ của giá trị. Tái sử dụng có thể cho lợi ích lớn hơn: thay một quy tắc lọc dữ liệu nhạy cảm ở một nơi; thống nhất nghĩa của metric; sửa bug bảo toàn ngoại lệ trên toàn bộ điểm can thiệp; tăng khả năng kiểm tra một policy bảo mật.
+**Reducing line count** is only a tiny part of the value. Reuse can deliver much larger gains: fixing a sensitive-data filtering rule in one place; unifying metric definitions; fixing an exception-preservation bug across all interception points; improving auditability of a security policy.
 
-Ngược lại, một abstraction có thể có rất ít dòng nhưng nhiều **trạng thái ẩn**: “Nếu `attemptNumber > 1`, trừ khi `cacheHit`, bỏ `afterReturn` nếu `async`, trừ phương thức thuộc package X...”. Tính phức tạp này không hiện ra khi chỉ đếm LOC.
+Conversely, an abstraction with very few lines can hide massive **implicit state**: “If `attemptNumber > 1`, unless `cacheHit`, skip `afterReturn` when `async`, except for methods in package X...”. That complexity never shows up in LOC counts.
 
-### 2.1. Tái sử dụng mã không phải tái sử dụng ngữ nghĩa
+### 2.1. Code reuse is not semantic reuse
 
-Hai advice đều ghi một dòng `System.out.println` nhưng khác hợp đồng:
+Two advices both print a `System.out.println` line while holding different contracts:
 
-- Advice A ghi **mọi yêu cầu truy cập**, kể cả bị từ chối.
-- Advice B chỉ ghi **giao dịch đã cam kết bền vững**.
-- Advice C chỉ là **trace hỗ trợ**, được phép bỏ mẫu khi exporter down.
+- Advice A records **every access request**, including denied ones.
+- Advice B records only **durably committed transactions**.
+- Advice C is only **auxiliary tracing**, allowed to drop samples when the exporter is down.
 
-Không nên gộp A/B/C thành một observer chung chỉ vì cùng gọi một logger. Chính sách về thời điểm chạy, retry, lỗi backend, nguồn dữ liệu và mức bắt buộc **không giống nhau**.
+Do not merge A, B, and C into one shared observer merely because all call a logger. Policies governing execution timing, retries, backend failures, data sources, and criticality **are not the same**.
 
-Một abstraction tốt chia sẻ **phần bất biến thực sự giống nhau** và để các khác biệt quan trọng hiện rõ, thay vì giấu chúng sau những cờ khó đọc.
+A sound abstraction shares **genuinely identical invariants** and keeps critical differences visible rather than burying them behind cryptic flags.
 
-## 3. Chi phí có thể xuất hiện ở đâu?
+## 3. Where can costs appear?
 
-Một aspect tái sử dụng cần được xem ở toàn vòng đời:
+A reusable aspect must be evaluated across its full lifecycle:
 
-1. **Thiết kế:** xác định pointcut và contract đủ tổng quát.
-2. **Xây dựng:** viết weaver/configuration, binding, aspect base, helper và tests.
-3. **Hiểu và bảo trì:** developer cần truy ngược đường chạy qua advice trước khi nhìn target.
-4. **Thay đổi:** sửa một abstraction có thể tác động tới nhiều module.
-5. **Kiểm thử:** tất cả nhóm join point, return/throw, order và đường không khớp.
-6. **Tích hợp:** phiên bản Java, build plugin, class loader, module, woven artifact.
-7. **Vận hành:** overhead, logs/metrics, lỗi do aspect, startup, hot reload.
-8. **Gỡ bỏ:** nếu trừu tượng sai, phải tháo nó ở bao nhiêu caller và cấu hình?
+1. **Design:** defining sufficiently general pointcuts and contracts.
+2. **Construction:** writing weaver/config setup, bindings, base aspects, helpers, and tests.
+3. **Comprehension and maintenance:** developers must trace execution through advice layers before reaching the target.
+4. **Change:** editing one abstraction can impact many modules.
+5. **Testing:** all join-point groups, returns/throws, ordering, and non-matching paths.
+6. **Integration:** Java version, build plugins, classloaders, modules, woven artifacts.
+7. **Operations:** overhead, logs/metrics, aspect-induced failures, startup, hot reloads.
+8. **Removal:** if the abstraction is wrong, how many callers and configs must be unwound?
 
-Một câu “chỉ cần một aspect cho mọi thứ” thường chỉ tính **chi phí viết**, bỏ qua phần còn lại.
+Saying “we just need one aspect for everything” counts only **writing cost**, ignoring everything else.
 
-### 3.1. Độ phức tạp tại điểm gọi
+### 3.1. Complexity at the call site
 
-Trong lập trình thông thường, lời gọi `service.place()` thường đủ để biết đi tới một method. Với AOP, có thể tồn tại:
+In ordinary programming, reading `service.place()` usually tells you where execution goes. With AOP, there may be:
 
 ```text
 Caller
@@ -80,105 +80,105 @@ Caller
                  -> target
 ```
 
-Một lỗi có thể phát sinh **trước khi target được gọi**, trong target, sau return hoặc trong finally. Nếu những aspect được tái sử dụng toàn ứng dụng, một lần sửa pointcut có thể ảnh hưởng rất nhiều đường gọi.
+An error can arise **before the target runs**, inside the target, after return, or in `finally`. If shared aspects span the entire app, one pointcut edit affects countless call paths.
 
-Điểm cân bằng là **lợi ích tập trung chính sách** có vượt chi phí hiểu chuỗi ấy hay không.
+The balance lies in whether **centralizing policy benefits** outweighs the cost of understanding that chain.
 
-## 4. Dấu hiệu có lợi từ tái sử dụng
+## 4. Signs that reuse pays off
 
-Một concern là ứng viên tốt nếu thỏa nhiều điều kiện:
+A concern is a strong candidate when several conditions hold:
 
-- Có ít nhất vài điểm cùng một **bất biến**, không chỉ giống vài từ khóa.
-- Cần sửa đồng loạt để tránh sai khác về bảo mật hoặc tính đúng.
-- Có **đầu vào/đầu ra rõ** từ join point; ít cần state bí mật từ aspect khác.
-- Advice không tùy tiện thay đổi kết quả, ngoại lệ và số lần gọi target.
-- Tập join point có thể chọn **chính xác và kiểm thử được**.
-- Policy có ownership và vòng đời độc lập với nghiệp vụ.
-- Chi phí test chung thấp hơn việc duy trì nhiều bản sao.
-- Những biến thể có thể diễn đạt bằng **ít tham số có nghĩa**.
-- Team có thể hiểu được scope/precedence mà không cần lần theo nhiều lớp kế thừa.
-- Công cụ weaving/proxy đã có trong hệ thống và hoạt động ổn định.
+- Multiple sites share a **true invariant**, not merely similar keywords.
+- Simultaneous updates are needed to prevent security or correctness drift.
+- **Inputs/outputs** from join points are clear, needing little secret state from other aspects.
+- Advice does not arbitrarily alter results, exceptions, or target call counts.
+- The join-point set can be selected **precisely and testably**.
+- The policy has ownership and lifecycle independent of business logic.
+- Shared testing costs less than maintaining copies.
+- Variations can be expressed with **a few meaningful parameters**.
+- The team understands scope/precedence without tracing deep inheritance trees.
+- Weaving/proxy tooling is already present and stable in the system.
 
-Ví dụ hợp lý: mọi request được phép mang cùng **correlation metadata** và có chuẩn ghi log an toàn. Một library nhỏ xử lý chuẩn hóa tên, redaction và vòng đời scope có thể giảm lỗi hơn nhiều bản tự viết.
+Reasonable example: all authorized requests carry uniform **correlation metadata** and follow safe logging standards. A small library normalizing names, redacting data, and managing scope lifecycles reduces bugs compared to hand-rolled copies.
 
-### 4.1. Một thay đổi được nhân rộng là lợi ích hay rủi ro?
+### 4.1. Is propagating changes a benefit or a risk?
 
-Khi thay một advice dùng chung, tất cả join point liên quan nhận thay đổi. Đó là:
+When shared advice changes, every linked join point receives the update. That is:
 
-- **Lợi ích** nếu điều đó là yêu cầu thống nhất.
-- **Rủi ro lan truyền** nếu các nhóm dùng abstraction thực ra cần contract khác.
+- A **benefit** when unified behavior is required.
+- A **propagation risk** when consumers of the abstraction actually need different contracts.
 
-Tính tổng quát phải đi đôi với **phạm vi sở hữu rõ ràng** và regression test đủ mạnh.
+Generality must go hand in hand with **clear scope ownership** and strong regression tests.
 
-## 5. Những tín hiệu của trừu tượng hóa quá mức
+## 5. Warning signs of over-abstraction
 
-Cảnh báo khi một abstract aspect/policy:
+Watch out when an abstract aspect or policy:
 
-1. Có nhiều cờ Boolean điều khiển các nhánh không liên quan.
-2. Dùng nhiều subclass chỉ để đổi một literal rất nhỏ.
-3. Phải đọc 5–7 file mới thấy được một đường `proceed`.
-4. Dùng wildcard pointcut rộng vì không biết domain nào sẽ áp.
-5. Cần ghi ngoại lệ/thành phần “trường hợp riêng” thường xuyên.
-6. Có thứ tự precedence thay đổi theo môi trường, khó test.
-7. Cần static/ThreadLocal context để truyền dữ liệu ngầm giữa các aspect.
-8. Cùng một exception được xử lý theo nhiều chính sách trái nhau trong một template.
-9. Chuyển từ một framework/toolchain khác trở nên quá đắt vì mọi business logic phụ thuộc API AOP.
-10. Thêm một tính năng nhỏ làm nảy sinh nhiều tổ hợp cấu hình và test hơn giá trị nó tạo.
-11. Khi debug phải tắt nhiều aspect mới cô lập được nguyên nhân.
-12. Một “base aspect” được kế thừa vì tiện, dù không có quan hệ **is-a** về ngữ nghĩa.
+1. Has many Boolean flags controlling unrelated branches.
+2. Uses multiple subclasses solely to swap tiny literals.
+3. Requires reading 5–7 files to trace a single `proceed` path.
+4. Relies on broad wildcard pointcuts because nobody knows which domains will apply.
+5. Accumulates frequent “special-case” exclusions or overrides.
+6. Has environment-dependent precedence orderings that are hard to test.
+7. Needs static/`ThreadLocal` context to pass hidden data across aspects.
+8. Handles the same exception under conflicting policies inside one template.
+9. Makes migrating off a framework/toolchain prohibitively costly because business logic depends on AOP APIs.
+10. Creates more config combinations and test overhead per small feature than value delivered.
+11. Forces disabling multiple aspects just to isolate bugs while debugging.
+12. Inherits a “base aspect” out of convenience despite having no semantic **is-a** relationship.
 
-Không phải có nhiều tham số là luôn xấu; vấn đề là **các trục biến thiên tương tác lẫn nhau**. Ví dụ 5 cờ độc lập có thể tạo tối đa 32 tổ hợp. Nếu mỗi tổ hợp có ý nghĩa khác về retry/audit/security, phải có cách kiểm soát các kết hợp hợp lệ, không chỉ có unit test từng cờ.
+Many parameters are not always bad; the real trouble is **interacting axes of variation**. For instance, 5 independent flags yield up to 32 combinations. If combinations alter retry/audit/security semantics, you must govern valid combinations rather than unit-testing flags in isolation.
 
-## 6. Tách ba loại chi phí: cố định, biên và thay đổi
+## 6. Separating three cost types: fixed, marginal, and change
 
-Một cách đánh giá hữu ích:
+A helpful evaluation lens:
 
 ```text
-Tổng chi phí ước tính =
-  thiết kế + triển khai ban đầu
-  + tích hợp/weaving
-  + kiểm thử/đào tạo
-  + bảo trì trên các lần thay đổi dự kiến
-  + chi phí vận hành và rủi ro lỗi
+Estimated total cost =
+  initial design + implementation
+  + integration/weaving
+  + testing/training
+  + maintenance across expected changes
+  + operational cost and failure risk
 ```
 
-Đây là **mô hình tư duy**, không phải công thức tài chính có độ chính xác tự động. Có thể dùng giờ công, độ phức tạp định tính hoặc số lỗi đã quan sát; tránh cộng tùy ý “điểm kỹ thuật” rồi giả vờ là tiền thật.
+This is a **mental model**, not an automated precision financial formula. Use engineering hours, qualitative complexity, or observed bug counts; avoid arbitrarily adding “tech points” and pretending they are real currency.
 
-### 6.1. Chi phí ban đầu
+### 6.1. Initial cost
 
-Tách thành một aspect dùng chung có thể cần:
+Extracting a shared aspect can require:
 
-- Chốt hợp đồng observation/guard.
-- Định nghĩa pointcut theo loại join point được tool hỗ trợ.
-- Cấu hình thứ tự, binding, exception handling.
-- Thêm build/weaving, compatibility tests.
-- Đào tạo team đọc lời gọi xuyên advice.
+- Finalizing observation/guard contracts.
+- Defining pointcuts for tool-supported join-point kinds.
+- Configuring ordering, bindings, and exception handling.
+- Adding build/weaving and compatibility tests.
+- Training the team to trace calls through advice.
 
-Nếu hệ chỉ có **hai điểm áp** và logic rất nhỏ, chi phí ban đầu có thể lớn hơn việc giữ hai đoạn code rõ ràng.
+If a system has only **two application sites** and tiny logic, upfront cost can exceed keeping two clear code blocks.
 
-### 6.2. Chi phí thêm một điểm áp dụng
+### 6.2. Cost of adding one more site
 
-Với một abstraction đã ổn định, thêm điểm thứ 20 có thể rất rẻ: chỉ cần thêm một rule pointcut và test coverage. Nhưng nếu mỗi điểm phải tạo subclass, thêm flags và đặc biệt hóa thứ tự, **chi phí biên không còn thấp**.
+With a stable abstraction, adding the 20th site can be cheap: add one pointcut rule and coverage test. Yet if every new site requires a subclass, new flags, and custom ordering, **marginal cost is no longer low**.
 
-Hãy đo: “Để áp cùng chính sách cho một method mới, có bao nhiêu file cần sửa, bao nhiêu test cần bổ sung, và có bao nhiêu thành phần khác có thể bị ảnh hưởng?”
+Ask: “To apply the same policy to one new method, how many files change, how many tests are added, and how many unrelated components might be affected?”
 
-### 6.3. Chi phí sửa quy tắc chung
+### 6.3. Cost of changing a shared rule
 
-Nếu một chính sách redaction cần thay ở 15 nơi độc lập, lỗi sửa sót dễ xảy ra. Một helper/aspect dùng chung có lợi. Tuy vậy nếu chỉ 6 trong 15 nơi cần luật mới, một abstraction áp tất cả có thể tạo **breaking change**; cần phân biệt policy versions hoặc tách trách nhiệm.
+If a redaction policy must change across 15 independent places, missed edits are likely. A shared helper/aspect pays off. However, if only 6 of the 15 places want the new rule, an all-encompassing abstraction causes a **breaking change**; distinguish policy versions or split responsibilities.
 
-## 7. Ví dụ tính toán giả định: khi nào hòa vốn?
+## 7. Hypothetical break-even calculation
 
-Giả sử một nhóm cần cùng một cơ chế telemetry ở N nhóm method. Đây là **số liệu giả định phục vụ học**, không phải benchmark.
+Suppose a team needs identical telemetry across $N$ method groups. These are **hypothetical numbers for learning**, not benchmarks.
 
-| Hạng mục | Viết riêng ở từng nơi | Một abstraction dùng chung |
+| Item | Written separately at each site | One shared abstraction |
 | --- | --- | --- |
-| Chi phí ban đầu | 1,5 giờ cho mỗi nhóm | 10 giờ thiết kế, test và tích hợp |
-| Chi phí nối mỗi nhóm tiếp theo | 1,5 giờ | 0,5 giờ cấu hình và test |
-| Chi phí một lần thay đổi chung | 1 giờ cho mỗi nhóm | 3 giờ sửa + regression |
-| Phụ thuộc runtime/tooling | Ít | Có, phải kiểm soát |
-| Rủi ro sửa sót hàng loạt | Cao hơn khi N lớn | Giảm, nhưng blast radius tăng |
+| Initial setup cost | 1.5 hours per group | 10 hours design, tests, integration |
+| Cost to onboard each next group | 1.5 hours | 0.5 hours config and tests |
+| Cost per shared policy change | 1 hour per group | 3 hours edit + regression |
+| Runtime/tooling dependency | Minimal | Present, must be managed |
+| Risk of missing edits across sites | Higher as $N$ grows | Lower, but blast radius increases |
 
-Nếu chỉ tính **thiết lập ban đầu**:
+Considering **initial setup alone**:
 
 ```text
 Separate(N) = 1.5 × N
@@ -186,156 +186,156 @@ Reusable(N) = 10 + 0.5 × N
 Break-even: 1.5N = 10 + 0.5N  => N = 10
 ```
 
-N = 3: viết riêng khoảng **4,5 giờ**, abstraction khoảng **11,5 giờ** theo giả định. N = 20: viết riêng **30 giờ**, abstraction **20 giờ**.
+At $N = 3$: separate costs about **4.5 hours**, abstraction about **11.5 hours** under these assumptions. At $N = 20$: separate costs **30 hours**, abstraction **20 hours**.
 
-Nhưng nếu có ba lần đổi chung, mô hình cần cộng chi phí đổi mỗi nhánh hoặc một lần sửa abstraction. Nếu một cú sửa abstraction tạo regression diện rộng, con số “3 giờ” có thể quá lạc quan. Bởi vậy đây là **công cụ hỏi đúng câu hỏi**, không phải quy tắc “có 10 điểm thì phải dùng AOP”.
+Yet with three shared changes, add per-branch vs. single-abstraction edit costs. And if one abstraction edit causes wide regressions, “3 hours” may be overly optimistic. Treat this as a **tool for asking the right questions**, not a rule saying “at 10 points, always use AOP”.
 
-### 7.1. Chi phí không đồng nhất theo điểm can thiệp
+### 7.1. Cost varies unevenly by interception point
 
-Một method chạy mỗi ngày và một method chạy hàng triệu lần/giây có chi phí runtime khác nhau. Cùng một advice đo trace có thể chấp nhận được ở nhánh I/O chậm nhưng gây overhead rõ ở hot path.
+A method called once a day and a method called millions of times per second carry very different runtime costs. Trace advice acceptable on slow I/O paths can create severe overhead on hot paths.
 
-Một lời gọi có dữ liệu đã cho phép logging khác với một lời gọi có credential/payload nhạy cảm. **Đếm số join point không đủ** để quyết định dùng chung.
+A call handling permitted log data differs from one carrying sensitive credentials/payloads. **Counting join points alone is insufficient** to decide on sharing.
 
-### 7.2. Ước lượng theo khoảng, không theo một con số
+### 7.2. Estimate in ranges, not point numbers
 
-Nếu không có số thực, ghi rõ khoảng:
+Without hard measurements, state ranges:
 
-- Thiết lập abstraction: **8–14 giờ** giả định.
-- Test mỗi điểm bổ sung: **0,3–1 giờ** giả định.
-- Số lần thay đổi policy trong năm: **1–5** giả định.
+- Abstraction setup: **8–14 hypothetical hours**.
+- Per-site test overhead: **0.3–1 hypothetical hours**.
+- Expected policy edits per year: **1–5 hypothetical edits**.
 
-Làm kịch bản tốt/xấu để thấy kết luận có đảo không. Nếu chỉ một thay đổi nhỏ trong giả định khiến kết luận đảo chiều, hãy chọn giải pháp **dễ đảo ngược**: helper method hoặc policy object trước khi đưa thêm cơ chế weaving phức tạp.
+Run best/worst-case scenarios to see if conclusions flip. If tiny changes in assumptions reverse the verdict, choose the **more reversible** option: helper methods or policy objects before introducing complex weaving mechanisms.
 
-## 8. Các thước đo kỹ thuật tốt hơn số dòng code
+## 8. Engineering metrics better than lines of code
 
-| Thước đo | Cách quan sát | Vì sao hữu ích |
+| Metric | How to observe | Why useful |
 | --- | --- | --- |
-| **Số lỗi lặp lại** | Bug cùng nguyên nhân ở nhiều nơi | Tái sử dụng có thể xóa một lớp sai khác |
-| **Thời gian thay đổi quy tắc chung** | Từ yêu cầu đến test/deploy | Đo lợi ích bảo trì |
-| **Blast radius** | Số module/join point bị ảnh hưởng bởi một sửa đổi | Đánh giá rủi ro tập trung |
-| **Độ rõ của ownership** | Ai được sửa chính sách và pointcut? | Giảm cấu hình xung đột |
-| **Pointcut precision** | Điểm mong muốn chọn đủ, điểm không mong muốn loại đúng | Đánh giá chất lượng áp dụng |
-| **Advice overlap** | Join points bị nhiều aspect cùng chọn | Dự báo trùng hành vi và precedence |
-| **Số cấu hình hợp lệ** | Những tổ hợp policy thực sự được hỗ trợ | Đo độ phức tạp kiểm thử |
-| **Khó khăn debug** | Số bước/tool cần truy ra effect | Đo chi phí nhận thức |
-| **Runtime overhead** | Latency, allocations, GC và throughput | Kiểm soát hot path |
-| **Phạm vi phụ thuộc tooling** | Compiler/weaver/runtime/plugins | Đánh giá lock-in và build fragility |
-| **Tốc độ mở rộng** | Nơi phải sửa để thêm một join point | Đánh giá chi phí biên |
-| **Tỷ lệ test hợp đồng** | Return/throw/async/bypass/overlap | Đánh giá an toàn của abstraction |
+| **Recurring bug count** | Same root cause across multiple sites | Reuse can eliminate whole classes of drift |
+| **Time to change shared rules** | Request to test/deploy | Measures maintenance gain |
+| **Blast radius** | Modules/join points affected by one edit | Measures centralized risk |
+| **Clarity of ownership** | Who owns policies and pointcuts? | Reduces conflicting configs |
+| **Pointcut precision** | Desired points included, unwanted excluded | Measures targeting quality |
+| **Advice overlap** | Join points matched by multiple aspects | Predicts duplicate runs and precedence |
+| **Valid configuration count** | Supported policy combinations actually used | Measures testing complexity |
+| **Debugging difficulty** | Steps/tools needed to trace an effect | Measures cognitive cost |
+| **Runtime overhead** | Latency, allocations, GC, throughput | Protects hot paths |
+| **Tooling dependency scope** | Compiler/weaver/runtime/plugins | Assesses lock-in and build fragility |
+| **Extension velocity** | Edits needed to onboard a new join point | Measures marginal cost |
+| **Contract test ratio** | Return/throw/async/bypass/overlap tests | Assesses abstraction safety |
 
-### 8.1. “Số dòng giảm” không tự động có nghĩa chất lượng tăng
+### 8.1. “Fewer lines” does not automatically mean higher quality
 
-Một triển khai dùng một method dài với nhiều nhánh điều kiện có thể ít dòng hơn ba aspect nhỏ, nhưng khó hiểu hơn. Đánh giá **độ phức tạp cyclomatic/cognitive**, số trạng thái có thể đi qua và khả năng người mới giải thích kết quả.
+One long method packed with conditionals can take fewer lines than three small aspects while being far harder to understand. Evaluate **cyclomatic/cognitive complexity**, reachable states, and how easily newcomers can explain outcomes.
 
-### 8.2. Đếm đúng đơn vị
+### 8.2. Count the right units
 
-Một lời gọi business có thể có nhiều **attempts** do retry, nhiều **advice executions** do pointcut overlap, và chỉ một **committed effect** hoặc không có. Nếu muốn đo lợi ích reusable aspect, cần định nghĩa thứ đang đếm: logical request, invocation, attempt, successful return hay commit.
+One business call may trigger multiple **attempts** from retries, multiple **advice executions** from pointcut overlaps, and one **committed effect** (or zero). When measuring reusable aspect ROI, define the unit: logical request, invocation, attempt, normal return, or commit.
 
-## 9. Điểm quan trọng nhất của AOP: độ chính xác pointcut
+## 9. Most critical AOP factor: pointcut precision
 
-Một reusable advice có giá trị chỉ khi nó chạy tại đúng những điểm cần thiết. Tập các join point được chọn có thể biểu diễn:
+Reusable advice adds value only when it runs at the exact right points. Selected join points can be expressed as:
 
 ```text
-Expected = tập join point chính sách phải áp
-Selected = tập join point pointcut thực tế chọn
+Expected = join points where policy must apply
+Selected = join points actually matched by pointcut
 
 Misses = Expected - Selected
 Unexpected = Selected - Expected
 ```
 
-- **Misses** làm thiếu instrumentation hoặc thiếu chính sách bắt buộc.
-- **Unexpected** tạo overhead, log sai, recursion hoặc thay đổi nghiệp vụ ngoài phạm vi.
-- **Overlap** với những aspect khác có thể nhân đôi advice hay đổi thứ tự.
+- **Misses** leave instrumentation or mandatory policies incomplete.
+- **Unexpected** hits create overhead, false logs, recursion, or out-of-scope behavioral changes.
+- **Overlap** with other aspects can double advice or change ordering.
 
-Có thể dùng một bảng test để liệt kê điểm **phải khớp** và **không được khớp**, thay vì chỉ thử một đường happy path.
+Use test tables enumerating points that **must match** and **must not match**, rather than checking only one happy path.
 
-### 9.1. Wildcard có chi phí ẩn
+### 9.1. Wildcards carry hidden costs
 
-Một pointcut kiểu “mọi phương thức trong mọi service” có thể rất dễ tái sử dụng. Nhưng khi nhóm thêm một method nội bộ được gọi hàng triệu lần, nó cũng bị instrument. Nếu advice ghi I/O log, hệ có thể chậm đột ngột dù code nghiệp vụ mới không trực tiếp import aspect.
+A pointcut like “every method in every service” is effortlessly reusable. Yet when a team adds an internal helper called millions of times, it gets instrumented too. If advice performs log I/O, the system slows down unexpectedly even though the new code never imported the aspect.
 
-Nên ưu tiên **phạm vi hẹp, có chủ đích** và sử dụng marker/contract tường minh khi phù hợp. Với thao tác nhạy cảm, không chỉ dựa vào tên class/package để kết luận đã bảo vệ mọi đường effect.
+Prefer **narrow, intentional scopes** and explicit markers/contracts where suitable. For sensitive operations, never rely solely on class/package names as proof every effect path is protected.
 
-### 9.2. Join point kind và khả năng công cụ
+### 9.2. Join-point kind and tool capabilities
 
-Cùng từ “intercept phương thức” có thể có hai mục tiêu: **method call** tại caller và **method execution** tại target. Một JDK proxy chỉ áp cho lời gọi **qua interface proxy**; nó không tự xử lý mọi field access, constructor, private method hay self-invocation trên target.
+The phrase “intercept a method” can mean two things: **method call** at callers and **method execution** at targets. A JDK proxy covers only calls **through the interface proxy**; it cannot handle field accesses, constructors, private methods, or target self-invocations.
 
-Lợi ích tái sử dụng phải tính cả **độ phủ thực tế** và chi phí build/deploy woven artifact. Một pointcut “đẹp” nhưng không bao phủ đường chạy quan trọng làm thiết kế sai.
+Reuse value must factor in **actual coverage** and the cost of building/deploying woven artifacts. A “clean” pointcut missing critical execution paths yields a broken design.
 
-## 10. Sự phức tạp do nhiều aspect phối hợp
+## 10. Complexity from coordinating multiple aspects
 
-Một aspect độc lập có thể tương đối đơn giản. Khi nhiều aspect cùng chọn một điểm:
+One standalone aspect can be straightforward. When multiple aspects target the same point:
 
 ```text
 Metrics(Authorization(Cache(Retry(Transaction(Target)))))
 ```
 
-thì thứ tự có thể thay đổi ý nghĩa:
+ordering changes meaning:
 
-- Metrics ngoài Authorization có thể đếm cả lời gọi bị từ chối; bên trong không thấy yêu cầu bị short-circuit.
-- Cache nằm ngoài Authorization có thể trả cache hit mà guard bên trong không chạy.
-- Retry ngoài Transaction có thể tạo transaction riêng mỗi attempt; cấu trúc đảo có thể thử nhiều lần trong cùng transaction.
-- Audit sau target nhưng trước outer transaction commit không có bằng chứng “đã cam kết”.
-- Một fallback có thể nuốt ngoại lệ mà observer ngoài muốn thấy.
+- `Metrics` outside `Authorization` counts rejected calls too; inside, it misses short-circuited requests.
+- `Cache` outside `Authorization` can return cached hits without running inner guards.
+- `Retry` outside `Transaction` opens a fresh transaction per attempt; reversed, it retries repeatedly inside one transaction.
+- `Audit` after target yet before outer transaction commit lacks proof of “committed”.
+- A fallback can swallow exceptions an outer observer expected to see.
 
-**Tái sử dụng một khung around advice không làm những phụ thuộc này tự biến mất.** Cần contract về thứ tự, scope, kết quả và lỗi cho từng tổ hợp thật sự dùng.
+**Reusing an around advice skeleton does not make these dependencies disappear.** You need contracts covering ordering, scope, results, and errors for every combination actually used.
 
-### 10.1. Có nên kế thừa một “siêu aspect” chứa tất cả?
+### 10.1. Should you inherit one “super aspect” containing everything?
 
-Thông thường nên thận trọng. Một base chung cho authentication, retry, audit, cache và metrics khiến subclass phải hiểu tất cả nhánh bất chấp nó chỉ cần một chức năng. Có nhiều trạng thái không hợp lệ, bảo trì khó và rủi ro fail-open.
+Usually exercise caution. A shared base covering authentication, retries, auditing, caching, and metrics forces every subclass to understand all branches even when needing just one feature. Invalid states proliferate, maintenance suffers, and fail-open bugs arise.
 
-Hãy tách những concern có **bất biến khác nhau** thành components riêng; phối hợp bằng precedence rõ hoặc coordinator cho nghiệp vụ quan trọng. Dùng inheritance khi có một **template hành vi thống nhất**, dùng composition khi các chính sách chỉ cộng tác.
+Split concerns with **distinct invariants** into separate components; coordinate via explicit precedence or a domain coordinator for critical workflows. Use inheritance for a **unified behavioral template**, and composition when policies simply collaborate.
 
-### 10.2. Không dùng advice precedence thay cho giao thức atomic
+### 10.2. Never substitute advice precedence for atomic protocols
 
-Nếu bắt buộc lưu nghiệp vụ và audit bền vững cùng nhau, chỉ đổi thứ tự Transaction/Audit không bảo đảm atomicity với hệ thống bên ngoài. Có thể cần transaction boundary, outbox, idempotency và đối soát. Đây là **ngữ nghĩa nghiệp vụ**, không phải thứ có thể trừu tượng hóa hết bằng pointcut.
+If business updates and audit records must persist atomically, reordering Transaction/Audit alone cannot guarantee atomicity with external systems. You may need transaction boundaries, outboxes, idempotency, and reconciliation. That is **business semantics**, not something pointcuts can abstract away.
 
-## 11. Chọn hình thức tái sử dụng phù hợp
+## 11. Choosing the right level of reuse
 
-Không phải mọi tái sử dụng đều cần một abstract aspect.
+Not every reuse case needs an abstract aspect.
 
-| Lựa chọn | Khi phù hợp | Điểm cần đề phòng |
+| Option | When suitable | What to watch out for |
 | --- | --- | --- |
-| **Giữ code trực tiếp** | Ít nơi, logic ngắn, ít thay đổi, khác nghĩa | Trùng lặp có thể lan rộng sau này |
-| **Hàm/helper chung** | Cùng phép xử lý thuần, không cần chặn join point | Tránh helper trở thành nơi giữ state ngầm |
-| **Strategy/policy object** | Thay một thuật toán trong contract rõ | Nhiều cấu hình và dependency tiềm ẩn |
-| **Decorator/interceptor** | Muốn wrapper ở ranh giới do caller lựa chọn | Đường đi ngoài wrapper có thể bypass |
-| **Aspect riêng** | Concern cắt ngang nhiều điểm, pointcut ổn định | Coverage, tooling, thứ tự |
-| **Abstract aspect** | Chung advice skeleton, concrete pointcuts khác | Kế thừa phụ thuộc ngôn ngữ, hooks và lifecycle |
-| **Named pointcuts** | Chia sẻ tập join point, không nhất thiết cùng advice | Tập điểm có thể quá rộng |
-| **Composition nhiều aspects** | Chính sách tách biệt, phối hợp theo contract | Precedence/overlap |
-| **Coordinator nghiệp vụ** | Cần bất biến, transaction hoặc workflow chặt | Không nên giấu logic nghiệp vụ cốt lõi trong aspect |
+| **Keep inline code** | Few sites, short logic, rarely changes, distinct meanings | Duplication can spread over time |
+| **Shared function/helper** | Pure shared logic, no join-point interception needed | Avoid turning helpers into hidden state holders |
+| **Strategy/policy object** | Swap one algorithm inside a clear contract | Hidden config and dependency sprawl |
+| **Decorator/interceptor** | Wrappers at caller-chosen boundaries | Paths outside wrappers bypass |
+| **Standalone aspect** | Cross-cutting concern across many points, stable pointcut | Coverage, tooling, ordering |
+| **Abstract aspect** | Shared advice skeleton, varying concrete pointcuts | Language-dependent inheritance, hooks, lifecycle |
+| **Named pointcuts** | Share join-point sets without necessarily sharing advice | Sets can grow overly broad |
+| **Aspect composition** | Separate policies coordinated per contract | Precedence and overlap |
+| **Business coordinator** | Strict invariants, transactions, or workflows | Avoid burying core business logic inside aspects |
 
-### 11.1. Quy tắc ra quyết định theo biến thiên
+### 11.1. Decision rule by axis of variation
 
-Nếu phần **giống nhau** là một thuật toán nhỏ: trích **helper**.
+If the **shared part** is a small algorithm: extract a **helper**.
 
-Nếu phần giống nhau là **khung điều khiển advice** còn khác biệt chỉ ở pointcut/label: một **base aspect** hoặc interceptor template có thể hợp lý.
+If the shared part is the **advice control skeleton** and variations are only pointcuts/labels: a **base aspect** or interceptor template can fit.
 
-Nếu các phần cần **thứ tự phối hợp** nhưng nghiệp vụ khác nhau: **composition** và contract precedence.
+If parts need **coordinated ordering** while differing in business role: use **composition** and precedence contracts.
 
-Nếu có **nguyên tử, audit bền vững, retry hiệu ứng**, cân nhắc một **coordinator/service** ở ranh giới nghiệp vụ thay vì cố tổng quát hóa advice.
+If **atomicity, durable audits, or effectful retries** are involved: consider a **coordinator/service** at the business boundary instead of over-generalizing advice.
 
-### 11.2. Một abstraction dễ thay thế thường thắng sớm
+### 11.2. Replaceable abstractions usually beat premature ones
 
-Khi chưa rõ hai điểm có thật sự cùng nghĩa, có thể giữ hai thành phần độc lập nhưng dùng chung **một hàm thuần**. Sau khi các yêu cầu thay đổi thực sự cho thấy một bất biến lặp lại, mới đưa lên abstraction cấp aspect.
+When unsure whether two sites truly share semantics, keep two independent components sharing **one pure function**. Promote to aspect-level abstraction only after real change requests reveal a recurring invariant.
 
-Đây không phải chống tái sử dụng; nó là **giảm cam kết sớm vào một trừu tượng chưa có bằng chứng**.
+This is not anti-reuse; it is **avoiding premature commitment to an unproven abstraction**.
 
-## 12. Ví dụ Java 17: tái sử dụng khung advice, không gộp mọi chính sách
+## 12. Java 17 example: reusing an advice skeleton without merging all policies
 
-Để thấy mức tái sử dụng hợp lý, ta xây một bộ interception rất nhỏ bằng **JDK dynamic proxy**:
+To illustrate balanced reuse, we build a tiny interception layer using **JDK dynamic proxy**:
 
-- Một `Rule` chứa **nhãn** và điều kiện chọn operation.
-- Một hàm `invokeAt` dùng chung khung `before → proceed → returned/throw → finally` cho mọi rule phù hợp.
-- Rule `BASE` áp với mọi lời gọi `run`; rule `FIN` chỉ áp khi operation bắt đầu bằng `bill-`.
-- Ở operation `bill-1`, hai rule **cùng khớp** nên sinh hai lớp log lồng nhau; đó không phải lỗi Java inheritance.
-- Với operation `bad`, target ném ngoại lệ; chương trình **giữ lỗi gốc**, không trả fallback giả.
-- Một lời gọi **trực tiếp target gốc** không đi qua proxy; đây là giới hạn được kiểm chứng, không giấu sau API.
-- Ví dụ không chứa retry/auth/audit/transaction: chúng không chia sẻ cùng hợp đồng quan sát.
+- A `Rule` holds a **tag** and an operation-selection predicate.
+- One `invokeAt` function shares the `before → proceed → returned/throw → finally` skeleton across all matching rules.
+- Rule `BASE` applies to all `run` calls; rule `FIN` applies only when operations start with `bill-`.
+- On `bill-1`, both rules **match**, producing two nested log layers; that is not a Java inheritance bug.
+- On `bad`, the target throws an exception; the program **preserves the original error** instead of returning a fake fallback.
+- A **direct call to the raw target** skips the proxy; this limitation is demonstrated openly rather than hidden behind an API.
+- The example excludes retry, auth, audit, and transactions: they do not share the same observation contract.
 
-**Đây là ví dụ tái sử dụng logic interceptor với Java thuần, không phải định nghĩa native pointcut/advice của một ngôn ngữ AOP.**
+**This illustrates plain-Java interceptor logic reuse, not native pointcut/advice definitions in an AOP language.**
 
-Lưu thành `ReuseComplexityDemo.java`:
+Save as `ReuseComplexityDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -438,14 +438,14 @@ public class ReuseComplexityDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 ReuseComplexityDemo.java
 java ReuseComplexityDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 BASE before ship-1
@@ -471,51 +471,51 @@ DIRECT ok:bill-2
 TOTAL_TARGET_CALLS 4
 ```
 
-### 12.1. Những gì được tái sử dụng
+### 12.1. What is reused
 
-Logic `before/proceed/returned/throw/finally` nằm trong **một** hàm `invokeAt`. Hai rule không lặp lại điều khiển ngoại lệ; chúng chỉ cung cấp **nhãn và tập operation**. Nếu muốn sửa dạng thông báo, có thể sửa khung chung.
+The `before/proceed/returned/throw/finally` logic sits inside **one** `invokeAt` function. Both rules avoid duplicating exception control; they provide only **tags and operation sets**. Updating message formatting touches one shared skeleton.
 
-**Giá trị:** nhất quán trong cách ghi return/throw, không quên finally giữa hai implementations.
+**Value:** consistent return/throw recording without forgetting `finally` across implementations.
 
-**Chi phí:** mọi lời gọi qua proxy cần đi qua danh sách rule và call recursion. Người đọc phải biết `invokeAt` và `Predicate` mới hiểu vì sao operation `bill-1` có hai lớp log.
+**Cost:** every proxy call traverses the rule list and recursion. Readers must understand `invokeAt` and `Predicate` to see why `bill-1` emits two log layers.
 
-### 12.2. Vì sao `ship-1` chỉ có BASE?
+### 12.2. Why does `ship-1` have only `BASE`?
 
-Rule BASE chọn mọi operation; rule FIN chỉ chọn tên bắt đầu `bill-`. Khi `ship-1` đi vào FIN, rule không khớp và lập tức chuyển tiếp, không in log FIN. Target được gọi một lần và trả `ok:ship-1`.
+Rule `BASE` matches every operation; rule `FIN` matches only names starting with `bill-`. When `ship-1` hits `FIN`, the rule does not match and immediately forwards without printing `FIN` logs. The target runs once and returns `ok:ship-1`.
 
-### 12.3. Vì sao `bill-1` có hai bộ log?
+### 12.3. Why does `bill-1` have two sets of logs?
 
-Cả BASE và FIN cùng chọn `bill-1`. Chuỗi tương đương:
+Both `BASE` and `FIN` match `bill-1`. The chain corresponds to:
 
 ```text
 BASE(FIN(Target))
 ```
 
-Nó chạy BASE before, FIN before, target, FIN returned/finally, rồi BASE returned/finally. **Overlap được chủ động phơi bày**, không lén deduplicate vì các rule dùng chung hàm.
+It runs `BASE` before, `FIN` before, target, `FIN` returned/finally, then `BASE` returned/finally. **Overlap is exposed intentionally**, never silently deduplicated simply because rules share a function.
 
-### 12.4. Vì sao nhánh lỗi giữ nguyên `IllegalArgumentException`?
+### 12.4. Why does the error branch preserve `IllegalArgumentException`?
 
-Target ném lỗi sau khi tăng counter. Reflection bọc lỗi trong `InvocationTargetException`; `invokeTarget` lấy `getCause()`. Hàm chung in lỗi, rồi **ném lại cùng throwable**. Caller bắt đúng loại lỗi gốc và thấy thông điệp `invalid:bad`.
+The target throws after incrementing the counter. Reflection wraps it in `InvocationTargetException`; `invokeTarget` extracts `getCause()`. The shared function logs the error and **rethrows the exact throwable**. The caller catches the original error type and sees `invalid:bad`.
 
-Nếu triển khai observer thực sự có một exporter dễ lỗi, cần **tách phạm vi catch của exporter** khỏi phạm vi `proceed`; nếu không, lỗi từ observer có thể che lỗi target. Ví dụ chỉ dùng `System.out` trong đường thực thi dự kiến.
+In a real observer with a fallible exporter, **separate the exporter's `catch` scope** from `proceed`'s scope; otherwise observer errors can mask target errors. This example uses only `System.out` on the expected path.
 
-### 12.5. Vì sao lời gọi trực tiếp không có log?
+### 12.5. Why does the direct call produce no logs?
 
-`target.run("bill-2")` dùng đối tượng WorkService gốc, không đi qua proxy. Việc ta xây một reusable interceptor **không biến toàn bộ lớp target thành woven class** và không bảo vệ tất cả đường gọi. Đây là chi phí kiến trúc cần tính nếu tái sử dụng qua proxy: đảm bảo caller có đúng reference và kiểm thử coverage.
+`target.run("bill-2")` uses the original `WorkService` instance without going through the proxy. Building a reusable interceptor **does not weave the whole target class** or guard every call path. This is an architectural cost to weigh when reusing via proxies: ensure callers hold the right reference and test coverage.
 
-### 12.6. Hạn chế để tránh áp dụng sai
+### 12.6. Limitations to avoid misapplication
 
-- Điều kiện FIN dựa trên **prefix của dữ liệu operation**, không phải một native pointcut về method signature. Một thiết kế AOP thực nên chọn join point đúng theo loại method/annotation/type được hỗ trợ.
-- Handler chỉ phục vụ method `run(String)` ở các đường của demo. Nó chưa thiết kế đầy đủ `equals`, `hashCode`, `toString` và mọi overload có thể có.
-- `Predicate` là code Java thông thường, có thể ném exception hoặc chiếm nhiều CPU; rule không tự vô hại.
-- Không có retry, transaction, audit bền vững hay kiểm tra quyền. Đừng nhét chúng vào chung template observation mà không thiết kế contract mới.
-- Không có weaving vào body target, field access hay constructor; direct calls và self-invocation có thể bypass.
-- Trạng thái counter chỉ tăng trong chương trình chạy tuần tự này; với concurrent calls cần xác định tính thread-safe nếu dùng counter trong sản xuất.
-- Nếu muốn chỉ **một** log cho mỗi logical request, hai rule overlap có thể không phù hợp; khi đó phải quy định rõ precedence/deduplication.
+- `FIN`'s condition inspects an **operation-data prefix**, not a native method-signature pointcut. Real AOP designs should select join points by supported methods, annotations, or types.
+- The handler serves only `run(String)` on the demo paths. It lacks full handling for `equals`, `hashCode`, `toString`, and arbitrary overloads.
+- `Predicate` is ordinary Java code that can throw or burn CPU; rules are not inherently harmless.
+- No retries, transactions, durable auditing, or permission checks exist here. Never cram them into the observation template without designing new contracts.
+- No weaving into target bodies, field accesses, or constructors; direct calls and self-invocations bypass.
+- Counter state increments only sequentially here; concurrent calls require explicit thread-safety analysis if used in production.
+- If you want strictly **one** log per logical request, overlapping rules may be unsuitable; define explicit precedence or deduplication rules instead.
 
-## 13. Ví dụ phản chứng: trừu tượng quá rộng
+## 13. Counterexample: overly broad abstraction
 
-Giả sử một nhóm tạo một aspect dùng chung:
+Suppose a team builds a shared aspect:
 
 ```text
 UniversalAspect(config):
@@ -528,26 +528,26 @@ UniversalAspect(config):
     if config.metrics: emitMetric()
 ```
 
-Đây là **giả mã thiết kế cần cảnh giác**, không phải một mẫu áp dụng mặc định. Những nhánh tưởng độc lập lại tương tác:
+This is **design pseudocode to beware of**, not a recommended pattern. Seemingly independent branches interact:
 
-- Cache hit có bỏ qua kiểm tra quyền không?
-- Retry có mở transaction riêng mỗi attempt?
-- Audit xảy ra trước hay sau commit?
-- Nếu metrics backend lỗi sau target, caller có thấy lỗi không?
-- Có thể trả cached value cho operation ghi không?
-- Những flags được bật/tắt ở runtime thì trạng thái transaction xử lý thế nào?
+- Does a cache hit skip permission checks?
+- Does retry open a separate transaction per attempt?
+- Does audit happen before or after commit?
+- If the metrics backend fails after target execution, does the caller see an error?
+- Can cached values be returned for write operations?
+- If flags toggle at runtime, how is transaction state handled?
 
-Nếu một abstraction đòi trả lời quá nhiều câu hỏi thuộc **những hợp đồng khác nhau**, hãy tách nó ra. Có thể dùng helper chung cho logging format, nhưng để authorization, retry, transaction, audit là các policies tách biệt với điều phối rõ.
+Whenever an abstraction must answer too many questions spanning **different contracts**, split it. Share helpers for log formatting, while keeping authorization, retries, transactions, and auditing as distinct coordinated policies.
 
-### 13.1. “Một chỗ để sửa” có thể là một điểm lỗi tập trung
+### 13.1. “One place to fix” can become a single point of failure
 
-Tập trung logic đúng giúp sửa lỗi đồng loạt. Tập trung mọi thứ vào một hệ thống điều kiện có thể khiến một thay đổi nhỏ ảnh hưởng hàng nghìn lời gọi không liên quan. Cần **đánh giá phạm vi tác động trước mỗi thay đổi**, có canary/feature rollout phù hợp và regression tests trên những điểm can thiệp quan trọng.
+Centralizing clean logic enables uniform bug fixes. Centralizing everything inside one conditional engine means a tiny edit can break thousands of unrelated calls. Perform **impact analysis before every change**, use canary/feature rollouts, and keep regression tests on critical interception points.
 
-## 14. Tái sử dụng qua kế thừa aspect: khi nào đáng giá?
+## 14. Reuse via aspect inheritance: when is it worth it?
 
-Nếu ngôn ngữ AOP hỗ trợ **abstract aspect** và **abstract pointcut**, một base aspect có thể định nghĩa advice skeleton, còn concrete aspects cung cấp pointcuts cho từng miền.
+If an AOP language supports **abstract aspects** and **abstract pointcuts**, a base aspect can define the advice skeleton while concrete aspects supply domain pointcuts.
 
-Mô hình:
+Model:
 
 ```text
 AbstractObservationAspect
@@ -561,65 +561,65 @@ InvoiceObservation
   + selectedOperations() = InvoiceService operations
 ```
 
-**Lợi ích:** định nghĩa khung advice một lần, các concrete specializations chỉ cấu hình phạm vi.
+**Benefits:** define the advice skeleton once; concrete specializations configure only scope.
 
-**Chi phí:** phụ thuộc cơ chế inheritance của ngôn ngữ, version của compiler/weaver, binding signatures, visibility, instantiation policy và giao nhau giữa pointcuts.
+**Costs:** depends on language inheritance mechanics, compiler/weaver versions, binding signatures, visibility, instantiation policies, and pointcut intersections.
 
-Không mặc định một subclass có thể **override advice** như override Java method; lời khai báo advice, việc kế thừa nó và precedence của các aspect có luật ngữ nghĩa riêng theo công cụ. Nếu chỉ cần tái sử dụng formatter, **helper/delegate** có thể ít rủi ro hơn một base aspect.
+Never assume a subclass can **override advice** like overriding a Java method; advice declarations, inheritance, and aspect precedence follow tool-specific rules. If you only need to reuse a formatter, a **helper/delegate** carries less risk than a base aspect.
 
-### 14.1. Cây kế thừa càng sâu, hợp đồng càng khó thấy
+### 14.1. Deeper inheritance trees obscure contracts
 
-Một cây năm tầng có thể ép concrete aspect phải hiểu cả năm nhóm hooks. Khi sửa base, tất cả hậu duệ bị ảnh hưởng. Thường nên ưu tiên **một hoặc rất ít tầng**, giữ các điểm mở rộng ít và được kiểm thử, rồi dùng composition cho khác biệt độc lập.
+A five-level hierarchy forces concrete aspects to understand five layers of hooks. Editing the base impacts all descendants. Usually prefer **one or very few levels**, keep extension points small and tested, and use composition for independent axes of variation.
 
-### 14.2. State kế thừa không tự tách theo invocation
+### 14.2. Inherited state is not automatically isolated per invocation
 
-Field `currentRequest` trên base, nếu concrete instance dùng chung giữa các request, có thể gây race và giữ dữ liệu lâu. Điều kiện `cflow` chọn join point cũng **không tự tạo instance per-flow**; nếu ngôn ngữ có `percflow` hoặc cơ chế instantiation tương tự, phải xác minh riêng.
+A `currentRequest` field on the base, if concrete instances are shared across requests, causes races and retains data too long. Selecting join points with `cflow` **does not automatically create per-flow instances** either; verify `percflow` or equivalent instantiation policies separately if supported.
 
-Một abstracion dùng chung tốt không nên đòi mọi concrete child giữ request object trong một mutable field suốt đời.
+A well-designed shared abstraction should never force concrete children to store request objects in long-lived mutable fields.
 
-## 15. Chi phí kiểm thử tăng theo số chiều hành vi
+## 15. Testing costs grow with behavioral dimensions
 
-Một rule mới có thể tương tác với:
+A new rule can interact with:
 
-- Nhánh target **return/throw**;
-- Có/không có authorization;
-- Cache **hit/miss**;
-- Retry **1/N attempts**;
-- Transaction **commit/rollback**;
-- Advice lỗi **trước/sau effect**;
-- Path qua **proxy/direct target**;
-- Lời gọi **sync/async**;
-- Một/nhiều aspects cùng khớp;
-- Một hoặc nhiều thread.
+- Target **return vs. throw** paths;
+- Presence/absence of authorization;
+- Cache **hit vs. miss**;
+- Retry **1 vs. N attempts**;
+- Transaction **commit vs. rollback**;
+- Advice errors **before vs. after effects**;
+- Paths through **proxies vs. direct targets**;
+- **Sync vs. async** calls;
+- **Single vs. multiple matching** aspects;
+- Single vs. multiple threads.
 
-Không phải lúc nào cũng cần test **mọi tổ hợp Cartesian**, nhưng phải tìm những trục có **tương tác ngữ nghĩa**. Pairwise testing có thể giúp phủ cấu hình thông thường, nhưng không thay thế các kịch bản có rủi ro cao như “retry sau commit” hoặc “cache bypass quyền”.
+You need not always test **every Cartesian combination**, yet you must identify axes with **semantic interactions**. Pairwise testing covers routine configs, while high-risk scenarios like “retry after commit” or “cache bypassing permissions” demand dedicated tests.
 
-### 15.1. Ma trận kiểm thử tối thiểu cho aspect quan sát
+### 15.1. Minimum test matrix for observational aspects
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Một điểm được chọn | Advice chạy đúng theo contract |
-| Một điểm không được chọn | Không chạy advice ngoài ý định |
-| Hai concrete rules cùng khớp | Số lời gọi và thứ tự biết trước |
-| Target trả bình thường | Giá trị trả đúng |
-| Target ném ngoại lệ | Loại/cause ban đầu giữ nguyên |
-| Advice logging ném lỗi | Hợp đồng xử lý lỗi telemetry đúng |
-| Advice trong nested around | Before/after order đúng |
-| Target được gọi trực tiếp | Phát hiện đường bypass nếu dùng proxy |
-| Pointcut chọn nhiều overload | Không khớp nhầm chữ ký |
-| Recursive call | Không tạo advice loop ngoài ý muốn |
-| Singleton aspect đồng thời | Không ghi đè state per-request |
-| Async method trả future | Không nhầm return future với completion |
-| Cấu hình rule không hợp lệ | Bị từ chối rõ, không âm thầm mất guard |
-| Artifact sau weaving | Code đang chạy thực sự chứa advice cần thiết |
+| Selected point | Advice runs per contract |
+| Unselected point | No unintended advice runs |
+| Two concrete rules match | Known call count and order |
+| Target returns normally | Exact value returned |
+| Target throws exception | Original type/cause preserved |
+| Logging advice throws | Telemetry error-handling contract upheld |
+| Nested around advice | Accurate before/after order |
+| Direct target call | Bypass path detected if using proxies |
+| Pointcut hits multiple overloads | No unintended signature matches |
+| Recursive call | No unintended advice loop |
+| Concurrent singleton aspect | No overwriting per-request state |
+| Async method returning future | Handle-return not confused with completion |
+| Invalid rule configuration | Rejected explicitly, guards never silently dropped |
+| Post-weaving artifact | Running code actually contains required advice |
 
-### 15.2. Chỉ test “có log” là thiếu
+### 15.2. Testing “logs exist” is insufficient
 
-Nếu một trace aspect chạy hai lần rồi target cũng chạy hai lần vì advice retry sai, test chỉ assert `contains("TRACE")` vẫn pass. Cần kiểm tra **số lần target được gọi, kết quả, ngoại lệ, tác dụng phụ** và **negative selection**.
+If trace advice runs twice and also mistakenly retries the target twice, a test asserting only `contains("TRACE")` still passes. Verify **target call counts, results, exceptions, side effects**, and **negative selections**.
 
-## 16. Hiệu năng: đo phần nào?
+## 16. Performance: what should you measure?
 
-Một lời gọi AOP có thể gồm:
+An AOP invocation can consist of:
 
 ```text
 T_total =
@@ -630,235 +630,235 @@ T_total =
   + downstream telemetry/IO
 ```
 
-Đây là mô hình phân rã tương đối, không có bảo đảm tổng thời gian thực luôn cộng đơn giản dưới concurrency. Để đánh giá:
+This is a relative decomposition model, without claiming total wall time adds linearly under concurrency. To evaluate:
 
-1. Lấy **baseline** không bật concern tương ứng nhưng cùng workload.
-2. Bật từng concern riêng để xác định chi phí.
-3. Bật tổ hợp được phép trong cấu hình thật.
-4. Đo latency distribution, throughput, allocations, GC, CPU và network nếu phù hợp.
-5. Tách chi phí pointcut/dispatch khỏi chi phí I/O logger/metrics.
-6. Đo cả **no-match** và **match**, warmup JIT trước benchmark ổn định.
-7. So sánh hiệu năng với lợi ích lỗi được tránh và tính nhất quán chính sách.
+1. Measure a **baseline** with the concern disabled on the same workload.
+2. Enable each concern individually to isolate cost.
+3. Enable the permitted real-world combination.
+4. Measure latency distributions, throughput, allocations, GC, CPU, and network where relevant.
+5. Separate pointcut/dispatch cost from logger/metric I/O cost.
+6. Measure both **no-match** and **match**, warming up JIT before steady benchmarks.
+7. Weigh runtime cost against bugs prevented and policy consistency.
 
-Không tuyên bố “AOP luôn nhanh/chậm hơn code trực tiếp”. Kết quả phụ thuộc **công nghệ, advice, số điểm và workload**.
+Never claim “AOP is always faster/slower than direct code”. Outcomes depend on **technology, advice, site count, and workload**.
 
-### 16.1. Benchmark cần tránh sai số lớn
+### 16.1. Avoiding major benchmarking bias
 
-- Không chạy một lần ngắn rồi kết luận; JIT/warmup ảnh hưởng.
-- Không đo benchmark trong khi in hàng nghìn dòng `System.out` rồi quy overhead về pointcut.
-- Không so sánh hai nhánh có semantics khác nhau: một nhánh có I/O, nhánh kia không.
-- Không bỏ qua concurrency và tỷ lệ điểm thực sự khớp pointcut.
-- Không chỉ dùng trung bình nếu tail latency quan trọng.
-- Với logging, thử các chế độ backend khỏe/chậm/down theo contract.
+- Never run a single short pass and draw conclusions; JIT/warmup skews results.
+- Never benchmark while printing thousands of `System.out` lines and blame pointcuts for overhead.
+- Never compare branches with different semantics (e.g., one performing I/O and the other not).
+- Never ignore concurrency or actual match rates.
+- Never look solely at averages when tail latency matters.
+- For logging, test healthy, slow, and down backend states per contract.
 
-### 16.2. Mức tái sử dụng cao có thể tạo “hot-path surprise”
+### 16.2. Broad reuse can cause “hot-path surprises”
 
-Một pointcut dùng lại khắp ứng dụng có thể vô tình bao cả getter nhỏ được gọi rất nhiều lần. Chỉ cần thêm một phép reflection, allocation hoặc serialize object ở advice, chi phí cộng dồn trở nên đáng kể. Một phương án có thể là **điểm chọn hẹp và sampling** phù hợp, không phải vội thay toàn bộ kiến trúc.
+A pointcut reused application-wide can accidentally wrap tiny getters invoked millions of times. Adding even one reflection lookup, allocation, or object serialization per call accumulates noticeable cost. Sometimes the fix is **narrowing scope and sampling** appropriately rather than scrapping the architecture.
 
-## 17. Góc nhìn bảo mật và rủi ro vận hành
+## 17. Security perspective and operational risk
 
-Một concern cắt ngang có thể là **điều kiện bắt buộc**, không phải tùy chọn.
+A cross-cutting concern may be a **mandatory requirement**, not optional.
 
-- **Authorization:** không xác minh được quyền thì không tự cho phép. Nếu proxy bị bypass, chính sách không còn được đảm bảo.
-- **Audit bắt buộc:** không coi việc target trả bình thường là bằng chứng audit đã được ghi bền vững.
-- **Privacy/redaction:** không lưu toàn bộ arguments/target trong singleton aspect nếu chỉ cần tên thao tác.
-- **Retry:** không tự lặp effect không idempotent; xử lý trạng thái không chắc chắn sau timeout.
-- **Resource cleanup:** dùng owner rõ, finally/AutoCloseable; đừng dựa vào GC.
-- **Observability phụ trợ:** nếu fail-open cho exporter, chỉ được phép bỏ tín hiệu hỗ trợ theo hợp đồng; không che lỗi từ target.
+- **Authorization:** if permissions cannot be verified, never default to allow. If proxies are bypassed, policy is no longer enforced.
+- **Mandatory auditing:** never treat normal target return as proof an audit record was durably stored.
+- **Privacy/redaction:** never retain full arguments/targets inside singleton aspects when only operation names are needed.
+- **Retries:** never auto-repeat non-idempotent effects; handle uncertain state after timeouts.
+- **Resource cleanup:** assign clear owners and use `finally`/`AutoCloseable`; never rely on GC.
+- **Auxiliary observability:** if fail-open for exporters, drop only auxiliary signals per contract; never mask target errors.
 
-Một reusable aspect làm thiếu một kiểm soát bắt buộc ở nhiều nơi là **rủi ro lan truyền lớn**, không phải chỉ lỗi cấu hình nhỏ. Cần có security review và test độ phủ ở điểm thật sự tạo effect.
+A reusable aspect missing a mandatory check across many sites creates a **widespread propagation risk**, not a minor config bug. Require security reviews and coverage tests right where effects occur.
 
-## 18. Chỉ số định tính để đánh giá một thiết kế
+## 18. Qualitative indicators for evaluating a design
 
-Có thể chấm từng mục **Thấp / Trung bình / Cao**, có giải thích:
+Rate each item **Low / Medium / High** with explanation:
 
-| Tiêu chí | Thấp (thuận lợi) | Cao (cần thận trọng) |
+| Criterion | Low (favorable) | High (exercise caution) |
 | --- | --- | --- |
-| **Biến thể hành vi** | Một contract, vài tham số | Nhiều nhánh với semantics khác nhau |
-| **Phụ thuộc thứ tự** | Độc lập | Nhiều precedence bắt buộc |
-| **Pointcut variability** | Tập điểm ổn định | Wildcard/overload thay đổi liên tục |
-| **State coupling** | Local/bất biến | Global, ThreadLocal, nhiều aspect trao đổi state |
-| **Chi phí debug** | Trace rõ đường gọi | Chuỗi advice sâu, khó truy nguyên |
-| **Blast radius** | Một module/nhóm nghiệp vụ | Nhiều dịch vụ nhạy cảm |
-| **Tooling dependency** | Không thêm cơ chế mới | Cần weaving/runtime phức tạp |
-| **Chi phí kiểm thử** | Ít nhánh độc lập | Nhiều tổ hợp có thể sai |
-| **Khả năng tháo bỏ** | Chuyển về helper dễ | Mã nghiệp vụ phụ thuộc sâu vào AOP |
-| **Lợi ích nhất quán** | Ít điểm cần đồng bộ | Nhiều điểm cùng một nghĩa và hay đổi |
+| **Behavioral variation** | Single contract, few parameters | Many branches with differing semantics |
+| **Ordering dependency** | Independent | Many strict precedence requirements |
+| **Pointcut variability** | Stable target set | Wildcards/overloads shifting constantly |
+| **State coupling** | Local/immutable | Global, `ThreadLocal`, aspects exchanging state |
+| **Debugging cost** | Clear call trace | Deep advice chains, hard to trace origin |
+| **Blast radius** | One module/business group | Multiple sensitive services |
+| **Tooling dependency** | No new machinery needed | Requires complex weaving/runtime |
+| **Testing cost** | Few independent branches | Many failing combinations possible |
+| **Reversibility** | Easy to revert to helpers | Business code deeply coupled to AOP |
+| **Consistency payoff** | Few sites needing sync | Many sites sharing meaning and changing often |
 
-Không cộng tổng các nhãn này như một “điểm chất lượng tuyệt đối”. Hãy nhìn **điểm nghẽn**: một rủi ro bảo mật cao có thể khiến thiết kế không phù hợp dù các mục khác rất đẹp.
+Do not sum these labels into an “absolute quality score”. Look at **bottlenecks**: a single high security risk can disqualify a design even when every other row looks great.
 
-## 19. Quy trình quyết định sáu bước
+## 19. Six-step decision process
 
-### Bước 1 — Viết bất biến, không viết công cụ trước
+### Step 1 — Write invariants before picking tools
 
-Ví dụ: “Mọi operation được đánh dấu là nhạy cảm phải được kiểm quyền trước effect; thiếu quyết định thì không được chạy.” Đây là **bất biến**. Chỉ sau đó mới chọn aspect, proxy, domain service hay một cơ chế khác.
+Example: “Every operation marked sensitive must pass permission checks before side effects; absent a decision, do not execute.” That is an **invariant**. Only afterward choose aspect, proxy, domain service, or another mechanism.
 
-### Bước 2 — Kiểm kê các vị trí thực sự cùng contract
+### Step 2 — Inventory sites genuinely sharing the contract
 
-Liệt kê **join point dự kiến**, phương thức nào cần áp, loại nào phải loại, dữ liệu đầu vào cần thiết, các nhánh return/throw. Đừng gộp chỉ vì hai đoạn log giống nhau.
+List **expected join points**, methods needing application, exclusions, required inputs, and return/throw branches. Never merge just because two log lines look alike.
 
-### Bước 3 — Chọn cấp tái sử dụng thấp nhất đủ đáp ứng
+### Step 3 — Pick the lowest level of reuse that suffices
 
-Nếu một helper thuần giải quyết phần lặp, dùng helper. Nếu cần chặn nhiều join point thật sự, cân nhắc aspect. Nếu cần nhiều specialization cùng skeleton, xem abstract aspect khi ngôn ngữ hỗ trợ.
+If a pure helper removes the duplication, use a helper. If multiple true join points need interception, consider an aspect. If multiple specializations share a clear skeleton, consider an abstract aspect where supported.
 
-### Bước 4 — Vẽ luồng điều khiển và trách nhiệm lỗi
+### Step 4 — Diagram control flow and error ownership
 
-Phác họa thứ tự advice, vị trí short-circuit, retry, transaction, audit; chỉ rõ **mỗi thành phần có thể thay return/exception không** và cleanup thuộc owner nào.
+Sketch advice ordering, short-circuit points, retries, transactions, and audits; mark **which components may alter returns/exceptions** and who owns cleanup.
 
-### Bước 5 — Ước lượng và kiểm chứng bằng thí điểm
+### Step 5 — Estimate and validate with a pilot
 
-Chọn một nhóm method đại diện. Đo số file thay đổi, effort review, tính dễ debug, precision của pointcut và overhead. Đưa kết quả sang nhóm khác **chỉ khi** contract giống nhau.
+Pick a representative method group. Measure files edited, review effort, debuggability, pointcut precision, and overhead. Expand to other groups **only when** contracts match.
 
-### Bước 6 — Quy định điều kiện dừng hoặc đảo ngược
+### Step 6 — Define stop or reversal criteria
 
-Ví dụ: “Nếu thêm nhóm nghiệp vụ thứ ba phải bổ sung hơn ba flags mới hoặc thay đổi semantics của base, tách abstraction”; “Nếu pointcut không bao phủ đường critical, chuyển guard về ranh giới nghiệp vụ đáng tin”.
+For example: “If onboarding a third business group requires adding more than three new flags or altering base semantics, split the abstraction”; “If pointcuts fail to cover critical paths, move guards to a trusted business boundary”.
 
-Điều kiện dừng giúp tránh tâm lý tiếp tục dùng một framework phức tạp chỉ vì đã đầu tư công sức trước đó.
+Exit criteria prevent sunk-cost attachment to an overly complex framework simply because effort was already invested.
 
-## 20. So sánh ba trường hợp thực tế về kiến trúc
+## 20. Comparing three realistic architectural cases
 
-### Trường hợp A — Chuẩn hóa correlation và logging
+### Case A — Standardizing correlation and logging
 
-Có nhiều method dùng cùng quy tắc correlation ID, giới hạn dữ liệu log và timestamp. Ý nghĩa tương đối đồng nhất.
+Many methods share correlation ID rules, log payload limits, and timestamps, with relatively uniform semantics.
 
-**Khuyến nghị thiết kế:** một helper/context owner chung và một aspect quan sát hoặc interceptor template có phạm vi rõ; dùng biến cục bộ/context đúng lifecycle. Đo overhead và tránh lưu request trong field dài hạn.
+**Design recommendation:** shared helper/context owner plus a clearly scoped observational aspect or interceptor template; use local variables/properly scoped contexts. Measure overhead and avoid keeping requests in long-lived fields.
 
-**Lợi ích:** sửa chính sách redaction một nơi, tránh bỏ sót cleanup. **Chi phí:** cấu hình pointcut, propagation qua async và giám sát exporter down.
+**Benefits:** edit redaction rules in one place, avoid missed cleanups. **Costs:** pointcut setup, async propagation, and monitoring exporter outages.
 
-### Trường hợp B — Cache và authorization
+### Case B — Caching and authorization
 
-Hai concern đều có dạng around method, nhưng Cache có thể short-circuit còn Auth là điều kiện bắt buộc trước khi đọc dữ liệu nhạy cảm.
+Both look like around-method wrappers, yet Caching short-circuits while Auth is mandatory before reading sensitive data.
 
-**Khuyến nghị thiết kế:** **không** gộp vào một base chỉ vì cả hai có `proceed`. Dùng policies riêng, quyết định order theo threat model và kiểm tra cache-hit path. Nếu target gốc có đường gọi khác, bảo vệ effect ở ranh giới đáng tin.
+**Design recommendation:** **do not** merge into one base simply because both call `proceed`. Use separate policies, order them per threat model, and inspect cache-hit paths. If raw targets have alternative call routes, enforce guards at trusted boundaries.
 
-**Lợi ích:** contract rõ và có thể thay cache mà không thay quyền. **Chi phí:** cần test thứ tự và cache key theo phạm vi quyền.
+**Benefits:** explicit contracts and ability to change cache without risking permissions. **Costs:** testing ordering and permission-scoped cache keys.
 
-### Trường hợp C — Audit đã commit và tracing tùy chọn
+### Case C — Committed audits and optional tracing
 
-Cả hai có thể ghi một event, nhưng audit phải có bằng chứng effect đã cam kết; tracing có thể bị drop khi exporter quá tải.
+Both emit events, yet audits require proof of committed effects while tracing may drop samples when exporters overload.
 
-**Khuyến nghị thiết kế:** chia sẻ hàm serialize/format **nếu có cùng schema an toàn**, nhưng giữ **hai chính sách lỗi và lifecycle khác nhau**. Với audit bền vững, cân nhắc outbox/coordinator theo nhu cầu.
+**Design recommendation:** share safe serialization/formatting **if schemas match safely**, while keeping **separate failure policies and lifecycles**. For durable audits, consider outboxes or coordinators as needed.
 
-**Lợi ích:** tránh biến một lỗi telemetry thành mất audit bắt buộc hoặc ngược lại khiến mọi giao dịch lỗi khi trace sink down.
+**Benefits:** prevents telemetry outages from dropping mandatory audits or failing transactions unnecessarily when trace sinks go down.
 
-## 21. Những sai lầm phổ biến
+## 21. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách cải thiện |
+| Mistake | Why it is wrong | Improvement |
 | --- | --- | --- |
-| “Càng ít dòng càng tốt” | Bỏ qua complexity ẩn trong pointcut/config | Đo cost of change và test |
-| Gộp các concern chỉ vì cùng `proceed` | Nghĩa retry/auth/audit khác nhau | Tách theo bất biến |
-| Abstract aspect có quá nhiều flags | Tổ hợp cấu hình bùng nổ | Strategy nhỏ/composition |
-| Dùng wildcard quá rộng | Match ngoài ý định, overhead, recursion | Pointcut hẹp và negative tests |
-| Cho rằng kế thừa quyết định precedence | Trật tự advice là hợp đồng riêng | Test thứ tự/nesting |
-| Coi `cflow` tự tạo instance per-request | State có thể chia sẻ sai | Kiểm tra instantiation policy |
-| Lưu request trong singleton aspect | Race và memory retention | Local/scoped state |
-| Chỉ test success | Không thấy exception/cleanup/short-circuit | Test return, throw, failure |
-| Tái sử dụng một fallback cho mọi lỗi | Nuốt guard errors hoặc target errors | Phân loại policy bắt buộc/tùy chọn |
-| Coi proxy là weaver toàn ứng dụng | Direct target/self-invocation bypass | Xác minh coverage |
-| Coi audit = log | Mất cam kết bền vững, sai trạng thái commit | Contract và durable recording |
-| Dùng retry mù để chữa lỗi advice | Tạo effect trùng | Idempotency và đối soát |
-| Đo performance bằng log I/O rồi kết luận pointcut chậm | Không cô lập nguyên nhân | Benchmark từng thành phần |
-| Không test version/build artifact | Weaving thiếu hoặc thay semantics | Artifact-level integration tests |
-| Trì hoãn tách abstraction sai | Sunk cost, nhiều nhánh đặc biệt | Định nghĩa exit criteria |
+| “Fewer lines is always better” | Ignores hidden complexity in pointcuts/config | Measure cost of change and tests |
+| Merging concerns just because both call `proceed` | Retry, auth, and audit semantics differ | Separate by invariant |
+| Abstract aspects with flag explosion | Config combinations explode | Small strategies / composition |
+| Using overly broad wildcards | Unintended matches, overhead, recursion | Narrow pointcuts and negative tests |
+| Assuming inheritance decides precedence | Advice ordering is a separate contract | Test ordering/nesting |
+| Treating `cflow` as per-request instantiation | State may still be shared wrongly | Verify instantiation policy |
+| Storing requests in singleton aspects | Races and memory retention | Local/scoped state |
+| Testing only success paths | Misses exceptions, cleanup, short-circuits | Test return, throw, failures |
+| Reusing one fallback for all errors | Swallows guard or target errors | Separate mandatory vs. optional policies |
+| Treating proxies as app-wide weavers | Direct target / self-invocation bypasses | Verify coverage |
+| Treating audit = log | Loses durability, misstates commit status | Contracts and durable recording |
+| Blindly retrying advice errors | Duplicates side effects | Idempotency and reconciliation |
+| Benchmarking log I/O and blaming pointcuts | Fails to isolate bottlenecks | Benchmark components separately |
+| Never testing versioned/built artifacts | Missing weaving or changed semantics | Artifact-level integration tests |
+| Delaying splitting a bad abstraction | Sunk cost, mounting special branches | Define exit criteria |
 
-## 22. Bài tập vận dụng và đáp án
+## 22. Applied exercises and answers
 
-### Bài 1 — Hai điểm có cùng log
+### Exercise 1 — Two sites with identical logs
 
-Chỉ hai method cùng in `BEGIN` và `END`; method A bắt buộc rethrow lỗi, method B trả fallback. Có nên chia sẻ một around template?
+Only two methods print `BEGIN` and `END`; method A must rethrow errors, while method B returns a fallback. Should they share one around template?
 
-**Đáp án:** Chưa nên gộp contract điều khiển thành một nếu semantics lỗi khác nhau. Có thể chia sẻ **formatter** nhỏ, còn nhánh lỗi phải tách hoặc có policy cực kỳ rõ.
+**Answer:** Do not merge control contracts when error semantics differ. You may share a small **formatter**, while keeping error handling separate or behind very explicit policies.
 
-### Bài 2 — Hai mươi method cùng policy
+### Exercise 2 — Twenty methods sharing one policy
 
-Có 20 method cần cùng một chuẩn che dữ liệu nhạy cảm trước khi log. Có thay đổi policy thường xuyên. Giá trị tái sử dụng chính là gì?
+Twenty methods require the same sensitive-data masking standard before logging, with frequent policy updates. What is the main reuse value?
 
-**Đáp án:** Một chính sách redaction thống nhất, giảm sửa sót và có test hợp đồng chung. Pointcut phải bao phủ đúng 20 method, không tự ghi payload nguyên dạng.
+**Answer:** One unified redaction policy, fewer missed edits, and shared contract tests. Pointcuts must cover all 20 methods accurately without logging raw payloads.
 
-### Bài 3 — Overlap
+### Exercise 3 — Overlap
 
-Hai concrete observation aspects dùng chung base, cả hai chọn `invoice.create()`. Có chắc chỉ có một log vì chung base không?
+Two concrete observation aspects share a base and both select `invoice.create()`. Is only one log guaranteed because they share the base?
 
-**Đáp án:** Không. Một join point có thể nhận hai advice/concrete instances. Cần xem pointcut intersection và precedence.
+**Answer:** No. One join point can trigger two advice/concrete instances. Inspect pointcut intersections and precedence.
 
-### Bài 4 — Chi phí hòa vốn
+### Exercise 4 — Break-even cost
 
-Trong mô hình giả định, viết riêng tốn `1.5N` giờ, abstraction tốn `10 + 0.5N` giờ. N bao nhiêu thì hai bên bằng nhau?
+In a hypothetical model, separate code costs `1.5N` hours and an abstraction costs `10 + 0.5N` hours. At what $N$ do they break even?
 
-**Đáp án:** N = 10. Đây chỉ là hòa vốn **chi phí ban đầu theo giả định**, không phải quy tắc quyết định mọi dự án.
+**Answer:** $N = 10$. This is strictly **hypothetical initial-cost break-even**, not a universal rule for every project.
 
-### Bài 5 — Thứ tự
+### Exercise 5 — Ordering
 
-`Cache(Authorization(Target))` có thể return từ cache trước khi gọi Auth. Việc gom hai policy vào một class có tự sửa sai đó không?
+`Cache(Authorization(Target))` can return from cache before calling Auth. Does merging both policies into one class fix that mistake?
 
-**Đáp án:** Không. Phải bảo vệ điều kiện quyền ở mọi đường trả dữ liệu, và kiểm tra actual order/coverage; cấu trúc class không tự bảo đảm an toàn.
+**Answer:** No. Enforce permission checks along every data-returning path and verify actual ordering/coverage; class layout alone does not ensure safety.
 
-### Bài 6 — Đánh giá runtime
+### Exercise 6 — Runtime evaluation
 
-Một điểm nóng gọi 2 triệu lần/phút, một advice có reflection và serialization. Tái sử dụng cùng advice như các endpoint I/O chậm có ổn không?
+A hotspot executes 2 million times per minute, while advice performs reflection and serialization. Is reusing the same advice as on slow I/O endpoints fine?
 
-**Đáp án:** Phải đo với workload thực, cả match/no-match, allocations và tail latency. Có thể cần pointcut riêng hoặc telemetry sampling, không quyết bằng số nơi reuse.
+**Answer:** Measure under real workloads across match/no-match, allocations, and tail latency. You may need narrower pointcuts or telemetry sampling rather than deciding solely by reuse count.
 
-### Bài 7 — Giữ trạng thái
+### Exercise 7 — Holding state
 
-Một base aspect lưu `lastRequest` cho mỗi concrete child. Có đồng nghĩa mỗi request được cách ly không?
+A base aspect stores `lastRequest` for each concrete child. Does that isolate every request?
 
-**Đáp án:** Không. Aspect instances có lifecycle riêng; nếu instance shared, field có thể bị nhiều lời gọi dùng chung và giữ request ngoài vòng đời. Dùng local/per-invocation context.
+**Answer:** No. Aspect instances have their own lifecycles; if instances are shared, fields are shared across calls and retain requests beyond their lifetimes. Use local/per-invocation contexts.
 
-### Bài 8 — Java 17 demo
+### Exercise 8 — Java 17 demo
 
-Vì sao lời gọi `bill-1` có cả BASE và FIN, còn `ship-1` chỉ có BASE?
+Why does calling `bill-1` print both `BASE` and `FIN`, while `ship-1` prints only `BASE`?
 
-**Đáp án:** Vì hai Rule cùng khớp prefix `bill-`, nhưng chỉ BASE khớp `ship-1`. Logic `invokeAt` được dùng chung, không tự loại overlap.
+**Answer:** Both `Rule`s match the `bill-` prefix, whereas only `BASE` matches `ship-1`. Shared `invokeAt` logic does not automatically suppress overlap.
 
-### Bài 9 — Lỗi nghiệp vụ
+### Exercise 9 — Business errors
 
-Khi target trong demo ném lỗi `bad`, có được trả `null` để giữ observer “an toàn” không?
+When the target in the demo throws on `bad`, may it return `null` to keep the observer “safe”?
 
-**Đáp án:** Không theo contract hiện tại. Observer thuần quan sát phải rethrow lỗi gốc; một fallback là thay đổi semantics và phải được thiết kế riêng.
+**Answer:** Not under the current contract. Pure observers must rethrow original errors; fallbacks change semantics and require dedicated design.
 
-### Bài 10 — Proxy bypass
+### Exercise 10 — Proxy bypass
 
-Demo gọi `target.run("bill-2")` trực tiếp và không có log. Điều này nói gì về việc dùng reusable AOP qua proxy làm guard bắt buộc?
+The demo calls `target.run("bill-2")` directly and produces no logs. What does this say about using proxy-based reusable AOP as a mandatory guard?
 
-**Đáp án:** Độ phủ chỉ gồm đường **qua proxy**. Không đặt bảo mật bắt buộc duy nhất ở proxy nếu caller có thể tới effect bằng đường khác; cần kiểm soát ranh giới đáng tin.
+**Answer:** Coverage includes only paths **through the proxy**. Never place mandatory security solely on proxies if callers can reach effects via other paths; protect trusted boundaries.
 
-### Bài 11 — Tại sao không gộp audit và telemetry?
+### Exercise 11 — Why not merge audit and telemetry?
 
-Cả hai phát event, nhưng audit bắt buộc bền vững còn telemetry cho phép drop. Có nên có một `emit(event)` dùng chung?
+Both emit events, yet audits must be durable while telemetry may drop. Should they share one `emit(event)` contract?
 
-**Đáp án:** Có thể dùng chung serializer an toàn nếu contract giống, nhưng **không gộp chính sách delivery/failure**. Nhầm lẫn có thể gây mất audit hoặc làm giao dịch không cần thiết thất bại.
+**Answer:** They can share safe serializers if schemas align, yet **never merge delivery/failure policies**. Conflating them risks losing audits or failing transactions unnecessarily.
 
-### Bài 12 — Khi nào xóa một abstraction?
+### Exercise 12 — When to remove an abstraction?
 
-Mỗi lần thêm domain lại phải thêm một flag, một thứ tự đặc biệt và nhiều exception handlers riêng. Tái sử dụng còn hiệu quả không?
+Every new domain adds another flag, special ordering, and custom exception handlers. Is reuse still paying off?
 
-**Đáp án:** Đây là dấu hiệu trừu tượng sai. Đo chi phí thay đổi và rủi ro rồi cân nhắc tách thành policy riêng, helper thuần hoặc coordinator cho những tương tác bắt buộc.
+**Answer:** That signals a flawed abstraction. Measure change cost and risk, then consider splitting into dedicated policies, pure helpers, or coordinators for mandatory interactions.
 
-## 23. Checklist trước khi chốt
+## 23. Pre-commit checklist
 
-1. Các điểm dùng chung có **cùng bất biến** hay chỉ giống cú pháp?
-2. Tập join point đã có **positive/negative coverage test** chưa?
-3. Cơ chế AOP hỗ trợ đúng loại method call/execution/field/constructor cần áp chưa?
-4. Có state nào bị chia sẻ giữa thread/target/request ngoài ý muốn không?
-5. Nếu hai aspects cùng khớp, **order và số lần target chạy** có được kiểm chứng?
-6. Nếu aspect lỗi, chính sách **fail-open/fail-closed** đúng chức năng chứ?
-7. Nếu target lỗi, original result/exception có được bảo toàn?
-8. Logic nào đáng đặt ở **helper**, logic nào cần **aspect**, logic nào phải ở **domain coordinator**?
-9. Để thêm một domain mới, cần sửa bao nhiêu files/configs/tests?
-10. Tác động lên **latency, memory, GC, throughput** đã được đo tại hot path?
-11. Khi dependency hoặc compiler/weaver đổi version, có artifact-level test không?
-12. Có đường **direct target/self-invocation/async** bypass chính sách không?
-13. Có tiêu chí định lượng/định tính để biết khi nào phải tách abstraction?
-14. Tài liệu có nêu rõ **những ngữ nghĩa không được tái sử dụng** không?
+1. Do shared sites share **the same invariants**, or only similar syntax?
+2. Does the join-point set have **positive/negative coverage tests**?
+3. Does the AOP mechanism support the required method call/execution/field/constructor kinds?
+4. Is any state shared unintentionally across threads, targets, or requests?
+5. When two aspects match together, are **ordering and target call counts** verified?
+6. When an aspect fails, is **fail-open/fail-closed** policy right for the function?
+7. When the target fails, are original results/exceptions preserved?
+8. Which logic belongs in **helpers**, **aspects**, and **domain coordinators**?
+9. To onboard a new domain, how many files, configs, and tests must change?
+10. Has impact on **latency, memory, GC, and throughput** been measured on hot paths?
+11. Are artifact-level tests run when dependencies or compiler/weaver versions change?
+12. Are there **direct target, self-invocation, or async** bypass paths around policy?
+13. Are there quantitative/qualitative exit criteria for when to split an abstraction?
+14. Does documentation explicitly list **semantics that are NOT reused**?
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-- **Tái sử dụng tốt là tái sử dụng một hợp đồng đúng**, không phải tối thiểu số dòng code.
-- Trong AOP, **pointcut precision, advice precedence, flow semantics, state lifetime và weaving coverage** là những chi phí thiết kế quan trọng.
-- Dùng **helper hoặc strategy** khi chỉ cần chia sẻ thuật toán; dùng **aspect/interceptor** khi có concern thật sự cắt ngang; dùng **coordinator** cho bất biến nghiệp vụ chặt.
-- **Abstract aspect** đáng giá khi ngôn ngữ hỗ trợ và các concrete specializations chia sẻ skeleton rõ, không phải mọi mối quan tâm đều nên kế thừa nhau.
-- Đừng gộp telemetry, authorization, retry và durable audit chỉ vì chúng đều có `proceed`.
-- Một thay đổi dùng chung có thể **giảm lỗi lặp**, đồng thời tăng **blast radius**; cần test, ownership và rollout phù hợp.
-- Ra quyết định bằng **chi phí vòng đời, phạm vi đúng, khả năng kiểm thử, độ dễ hiểu và các phép đo thực**, không bằng số lượng classes hay LOC.
-- Nếu abstraction ngày càng nhiều flags, exceptions, precedence rules và đường bypass, hãy **đánh giá lại và tách** thay vì tiếp tục đầu tư theo thói quen.
+- **Good reuse means reusing the right contract**, not minimizing lines of code.
+- In AOP, **pointcut precision, advice precedence, flow semantics, state lifetimes, and weaving coverage** are primary design costs.
+- Use **helpers or strategies** when sharing algorithms; **aspects/interceptors** for genuine cross-cutting concerns; **coordinators** for strict business invariants.
+- **Abstract aspects** pay off when supported by the language and specializations share a clear skeleton; not all concerns should inherit one another.
+- Never merge telemetry, authorization, retries, and durable audits simply because all call `proceed`.
+- Shared changes can **reduce recurring bugs** while expanding **blast radius**; pair them with strong tests, ownership, and careful rollouts.
+- Decide using **lifecycle cost, accurate scope, testability, comprehensibility, and real measurements**, not class counts or LOC.
+- When an abstraction accumulates flags, special exceptions, precedence rules, and bypasses, **re-evaluate and split** rather than doubling down out of habit.

@@ -1,84 +1,84 @@
-# Allocation expiration: Hết hạn giữ tài nguyên an toàn
+# Allocation expiration: Safely expiring resource holds
 
-## 1. Vấn đề nghiệp vụ cần bảo vệ
+## 1. Business problem to protect
 
-**Allocation expiration** là cơ chế kết thúc quyền giữ hoặc sử dụng tài nguyên khi đến một thời điểm do hệ thống quy định. Trong bài này, allocation chủ yếu là **lượt giữ tài nguyên tạm thời**: giữ ghế, giữ hàng, giữ một suất tham gia hoặc giữ một phần quota trong lúc người dùng hoàn tất quy trình.
+**Allocation expiration** is the mechanism for terminating rights to hold or use a resource when a system-defined point in time is reached. In this lesson, an allocation primarily refers to a **temporary resource hold**: holding seats, holding inventory, holding a participation slot, or reserving part of a quota while the user completes a flow.
 
-Ví dụ, một cửa hàng cho khách giữ hai sản phẩm trong năm phút để thanh toán. Khi hết năm phút, khách không còn quyền xác nhận lượt giữ đó; tài nguyên cần được thu hồi để người khác sử dụng. Nếu hệ thống chỉ ẩn nút thanh toán hoặc chờ một tác vụ định kỳ xóa bản ghi, khách vẫn có thể gọi API trực tiếp, gửi lại yêu cầu cũ hoặc lợi dụng thời gian giữa các lần quét.
+For example, a store lets a customer hold two items for five minutes to check out. Once five minutes pass, the customer no longer has the right to confirm that hold; the resource must be reclaimed so others can use it. If the system only hides the checkout button or waits for a periodic job to delete the record, the customer can still call the API directly, replay old requests, or exploit gaps between scan runs.
 
-Trong bảo mật logic nghiệp vụ, câu hỏi quan trọng là:
+In business logic security, the key question is:
 
-> Khi lượt giữ hết hạn, mọi thao tác nào phải mất hiệu lực, ai được phép thực hiện chúng, và bằng cách nào hệ thống thu hồi đúng một lần mà không cấp vượt tài nguyên?
+> When a hold expires, which operations must become invalid, who is authorized to perform them, and how does the system reclaim the resource strictly once without over-allocating?
 
-Các nguyên tắc này cũng áp dụng cho lease của máy chạy tác vụ hoặc quyền truy cập có thời hạn. Tuy nhiên, việc chặn một tiến trình đang chạy ở hệ thống khác cần cơ chế bổ sung; đổi trạng thái trong cơ sở dữ liệu chưa tự động thu hồi được mọi tác động bên ngoài.
+These principles also apply to task-worker leases or time-bounded access rights. However, stopping a running process in another system requires additional mechanisms; changing database state alone does not automatically revoke all external effects.
 
-## 2. Tách ba khái niệm thời gian
+## 2. Separating three time concepts
 
-Một thiết kế dễ kiểm chứng phải phân biệt:
+A verifiable design must distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Hạn hiệu lực | Thời điểm lượt giữ không còn được phép xác nhận | `expires_at = 10:05:00Z` |
-| Thời điểm quyết định | Thời gian máy chủ đọc để quyết định thao tác trong transaction | API lấy thời gian sau khi đã khóa dữ liệu cần thiết |
-| Thời điểm thu hồi | Thời điểm transaction chuyển sang `EXPIRED` và trả tài nguyên vào pool | Worker thực hiện lúc `10:05:03Z` |
+| Expiration deadline | The timestamp when a hold is no longer allowed to be confirmed | `expires_at = 10:05:00Z` |
+| Decision time | Server timestamp read to decide the operation inside a transaction | API reads time after acquiring required data locks |
+| Reclamation time | Timestamp when a transaction transitions to `EXPIRED` and returns resources to the pool | Worker executes at `10:05:03Z` |
 
-Quy ước của bài:
+Convention for this lesson:
 
 ~~~text
-Lượt giữ có hiệu lực để xác nhận khi:
+A hold is valid for confirmation when:
 state == HELD AND decision_at < expires_at
 
-Đến đúng expires_at:
-decision_at >= expires_at  =>  không được xác nhận
+At exact expires_at:
+decision_at >= expires_at  =>  confirmation disallowed
 ~~~
 
-Khoảng hiệu lực có đầu cuối mở: đến đúng hạn là hết hiệu lực. Trạng thái `HELD` trong cơ sở dữ liệu không đủ để chứng minh lượt giữ còn hạn, bởi worker có thể chưa kịp thu hồi.
+The validity interval is half-open at the upper bound: reaching the exact deadline invalidates it. A `HELD` state in the database does not suffice to prove a hold is still unexpired, because the worker may not have reclaimed it yet.
 
-Trong mô hình minh họa, quyết định hợp lệ được đưa ra sau khi đã lấy đủ khóa và transaction giữ các khóa đó đến khi commit. Một xác nhận được quyết định trước hạn có thể commit sau hạn nếu transaction mất thêm thời gian. Đây là hợp đồng cần nêu rõ. Nếu nghiệp vụ yêu cầu hoàn tất trước hạn theo một mốc khác, phải thiết kế tiêu chí riêng; không thể mặc nhiên coi thời điểm nhận HTTP, thời điểm quyết định và thời điểm commit là một.
+In the illustrative model, a valid decision is made after acquiring all required locks and the transaction holds those locks until commit. A confirmation decided before the deadline may commit after the deadline if the transaction takes extra time. This contract must be stated explicitly. If the business requires completion before the deadline by another milestone, separate criteria must be designed; HTTP receipt time, decision time, and commit time cannot be assumed to be identical.
 
-Không lấy thời gian từ trình duyệt hoặc trường `client_now` làm căn cứ. Thời gian phía khách chỉ phục vụ hiển thị và trải nghiệm.
+Do not use browser time or a `client_now` field as authority. Client-side time is only for display and user experience.
 
-## 3. Tình huống lạm dụng điển hình
+## 3. Typical abuse scenarios
 
-### 3.1. Xác nhận trong khoảng trống trước lần quét tiếp theo
+### 3.1. Confirming in the gap before the next scan
 
-Lượt giữ hết hạn lúc 10:05:00, nhưng worker chỉ chạy lúc 10:05:30. Nếu API kiểm tra mỗi `state == HELD`, khách có thêm ba mươi giây ngoài chính sách.
+A hold expires at 10:05:00, yet the worker only runs at 10:05:30. If the API only checks `state == HELD`, the customer gets thirty extra seconds beyond policy.
 
-Biện pháp: mọi đường xác nhận phải kiểm tra cả trạng thái và hạn bằng thời gian có thẩm quyền.
+Countermeasure: every confirmation path must check both state and deadline using authoritative time.
 
-### 3.2. Gia hạn vô hạn để chiếm tài nguyên
+### 3.2. Infinite renewal to hoard resources
 
-Khách gọi `renew` liên tục, hoặc đổi tài khoản để tạo lượt giữ mới. Dù mỗi request hợp lệ về cú pháp, những người khác vẫn không thể mua hàng hoặc nhận quota.
+A customer repeatedly calls `renew`, or switches accounts to create new holds. Even though each request is syntactically valid, others still cannot buy items or claim quota.
 
-Biện pháp: giới hạn tổng tuổi thọ lượt giữ, số lượt giữ, lượng tài nguyên và ngân sách gia hạn; đánh giá cả hành vi tạo lại sau khi hết hạn.
+Countermeasure: limit total hold lifetime, hold count, resource quantity, and renewal budget; also evaluate post-expiration re-creation behavior.
 
-### 3.3. Hai worker cùng thu hồi
+### 3.3. Two workers reclaiming concurrently
 
-Hai worker cùng nhìn thấy một lượt giữ đã hết hạn. Cả hai cộng lại số lượng vào kho, làm số tài nguyên khả dụng lớn hơn thực tế.
+Two workers both see an expired hold. Both add the quantity back to inventory, making available resources larger than reality.
 
-Biện pháp: chỉ transaction thực hiện thành công chuyển trạng thái `HELD -> EXPIRED` được giảm số tài nguyên đang giữ.
+Countermeasure: only the transaction that successfully performs the `HELD -> EXPIRED` transition may decrement held resource counts.
 
-### 3.4. Xác nhận đua với thu hồi
+### 3.4. Confirmation racing against reclamation
 
-Một request chuyển lượt giữ thành `CONFIRMED`, trong khi worker trả tài nguyên cho người khác. Nếu hai thao tác không có chung cơ chế tuần tự hóa, cùng một tài nguyên có thể được cam kết hai lần.
+One request transitions a hold to `CONFIRMED`, while a worker returns the resource for someone else. If the two operations lack a shared serialization mechanism, the same resource can be committed twice.
 
-Biện pháp: khóa và cập nhật trạng thái, bộ đếm tài nguyên trong cùng một transaction.
+Countermeasure: lock and update state and resource counters within the same transaction.
 
-### 3.5. Phát lại thông điệp hoặc callback muộn
+### 3.5. Replaying messages or late callbacks
 
-Một thông điệp hết hạn cũ đến sau khi lượt giữ đã được gia hạn; hoặc webhook thanh toán đến sau khi tài nguyên được cấp cho khách khác.
+An old expiration message arrives after a hold was renewed; or a payment webhook arrives after the resource was granted to another customer.
 
-Biện pháp: xử lý theo trạng thái và phiên bản hiện tại. Một sự kiện đến muộn không có quyền tự làm sống lại lượt giữ đã kết thúc.
+Countermeasure: process against current state and version. A late event has no authority to resurrect a terminated hold.
 
-## 4. Các bất biến nghiệp vụ
+## 4. Business invariants
 
-Với một pool có tổng dung lượng `capacity`, đặt:
+Given a pool with total `capacity`, let:
 
-- `held_units`: tổng số đơn vị còn được ghi nhận ở trạng thái `HELD`, bao gồm lượt đã qua hạn nhưng chưa được thu hồi.
-- `committed_units`: tổng số đơn vị đã được cam kết bởi lượt `CONFIRMED`.
+- `held_units`: total units currently recorded in state `HELD`, including overdue holds not yet reclaimed.
+- `committed_units`: total units committed by `CONFIRMED` allocations.
 - `available_units = capacity - held_units - committed_units`.
 
-Các bất biến cần giữ:
+Invariants to preserve:
 
 ~~~text
 capacity >= 0
@@ -86,54 +86,54 @@ held_units >= 0
 committed_units >= 0
 held_units + committed_units <= capacity
 
-held_units = SUM(units của các allocation đang có state HELD)
-committed_units = SUM(units của các allocation đang có state CONFIRMED)
+held_units = SUM(units of allocations currently in state HELD)
+committed_units = SUM(units of allocations currently in state CONFIRMED)
 ~~~
 
-Hai đẳng thức tổng giả định phạm vi dữ liệu minh họa chưa có giao hàng, hoàn trả hoặc kết thúc cam kết. Khi bổ sung các quy trình đó, phải mở rộng trạng thái và định nghĩa bộ đếm tương ứng.
+The two sum equalities assume the illustrative scope does not yet include fulfillment, refunds, or commitment completion. When adding those workflows, states and corresponding counter definitions must be extended.
 
-Các bất biến về vòng đời:
+Lifecycle invariants:
 
-1. Chỉ lượt `HELD` còn hạn mới được xác nhận hoặc gia hạn.
-2. Lượt `EXPIRED` không được quay lại `HELD` hay `CONFIRMED`.
-3. Mỗi lượt giữ chỉ giải phóng số lượng của nó một lần.
-4. Gia hạn không làm tăng số lượng đang giữ; đổi số lượng là một thao tác có kiểm tra dung lượng riêng.
-5. Mọi thay đổi ảnh hưởng tài nguyên đều phải tuân thủ cùng một quy tắc đồng thời.
-6. Quyền xác nhận, hủy hoặc gia hạn phải được kiểm tra trên đúng đối tượng và tenant.
-7. Retry không được tạo một lượt giữ mới hoặc làm thay đổi thời hạn ngoài ý định ban đầu.
+1. Only unexpired `HELD` allocations may be confirmed or renewed.
+2. `EXPIRED` allocations may never return to `HELD` or `CONFIRMED`.
+3. Each hold returns its units only once.
+4. Renewal never increases held units; changing quantity is a separate operation with its own capacity check.
+5. Every change affecting resources must follow the same concurrency rules.
+6. Permissions to confirm, cancel, or renew must be checked on the exact object and tenant.
+7. Retries must not create a new hold or alter deadlines beyond original intent.
 
-**Hiệu lực và kế toán tài nguyên là hai việc khác nhau.** Lượt đã quá hạn phải bị từ chối xác nhận ngay, nhưng có thể còn chiếm `held_units` cho đến khi transaction thu hồi commit. Thiết kế này có thể tạm báo thiếu chỗ khi worker chậm, nhưng vẫn bảo toàn dung lượng.
+**Validity and resource accounting are two separate concerns.** An overdue hold must be rejected for confirmation immediately, yet may still occupy `held_units` until the reclamation transaction commits. This design may temporarily report insufficient seats when workers lag, yet still preserves capacity.
 
-Không vừa tính khả dụng bằng cách loại mọi bản ghi quá hạn, vừa tiếp tục dùng bộ đếm chứa các bản ghi đó trong những đường ghi khác. Hai cách tính không đồng nhất sẽ gây cấp vượt hoặc từ chối sai.
+Do not simultaneously compute availability by excluding all overdue records while keeping counters that include those records on other write paths. Two inconsistent calculations will cause over-allocation or false rejections.
 
-## 5. State machine cho một lượt giữ
+## 5. State machine for a hold
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Cấp giữ thành công
-    HELD --> HELD: Gia hạn hợp lệ
-    HELD --> CONFIRMED: Xác nhận trước hạn
-    HELD --> CANCELLED: Hủy trước hạn
-    HELD --> EXPIRED: Đến hạn và thu hồi
+    [*] --> HELD: Hold granted
+    HELD --> HELD: Valid renewal
+    HELD --> CONFIRMED: Confirmed before deadline
+    HELD --> CANCELLED: Cancelled before deadline
+    HELD --> EXPIRED: Due and reclaimed
     CONFIRMED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Trong bài này, nếu API hủy gặp lượt `HELD` đã quá hạn, hệ thống ghi nhận `EXPIRED` và trả tài nguyên theo cùng một hàm thu hồi. Nhờ đó, ý nghĩa trạng thái cuối không phụ thuộc người dùng bấm hủy trước hay sau khi worker chạy.
+In this lesson, if the cancel API encounters an already-overdue `HELD` allocation, the system records `EXPIRED` and returns the resources using the same reclamation function. As a result, the final state meaning does not depend on whether the user clicked cancel before or after the worker ran.
 
-| Thao tác | Điều kiện | Kết quả |
+| Operation | Condition | Result |
 | --- | --- | --- |
-| Tạo lượt giữ | Đủ tài nguyên, đúng quyền và quota | Tăng `held_units`, tạo `HELD` |
-| Xác nhận | `HELD`, còn hạn, đúng quyền | Giảm `held_units`, tăng `committed_units` |
-| Gia hạn | `HELD`, còn hạn, chưa vượt chính sách | Cập nhật hạn và phiên bản |
-| Hủy trước hạn | `HELD`, đúng quyền | Giảm `held_units`, chuyển `CANCELLED` |
-| Thu hồi | `HELD`, đã đến hạn | Giảm `held_units`, chuyển `EXPIRED` |
-| Retry trên trạng thái cuối | Cùng thao tác đã ghi nhận hoặc trạng thái đã kết thúc | Trả kết quả phù hợp, không đổi bộ đếm |
+| Create hold | Sufficient resources, proper permissions and quota | Increment `held_units`, create `HELD` |
+| Confirm | `HELD`, unexpired, proper permissions | Decrement `held_units`, increment `committed_units` |
+| Renew | `HELD`, unexpired, within policy | Update deadline and version |
+| Cancel before deadline | `HELD`, proper permissions | Decrement `held_units`, transition to `CANCELLED` |
+| Reclaim | `HELD`, deadline reached | Decrement `held_units`, transition to `EXPIRED` |
+| Retry on terminal state | Same recorded operation or terminal state | Return matching result, counters unchanged |
 
-Không nhận `state`, `owner_id`, `tenant_id`, giá trị quota hoặc `expires_at` tùy ý từ request rồi ghi thẳng vào entity. Client gửi ý định; server quyết định chuyển trạng thái và hạn.
+Never accept arbitrary `state`, `owner_id`, `tenant_id`, quota values, or `expires_at` from requests and write them straight onto the entity. The client sends intent; the server decides state transitions and deadlines.
 
-## 6. Mô hình dữ liệu tối thiểu
+## 6. Minimal data model
 
 ~~~text
 resource_pool
@@ -157,54 +157,54 @@ allocation
   version
 ~~~
 
-Ý nghĩa một số trường:
+Meaning of key fields:
 
-- `expires_at`: hạn hiện tại do server tính.
-- `max_hold_until`: trần thời gian tuyệt đối, ví dụ thời điểm tạo cộng mười lăm phút.
-- `generation`: thế hệ lịch hết hạn; tăng khi gia hạn thành công để nhận diện thông điệp lịch cũ.
-- `version`: phiên bản phục vụ cập nhật có điều kiện hoặc phát hiện ghi đè. Có trường version không tự làm thao tác an toàn; câu lệnh ghi phải sử dụng nó khi chọn cơ chế kiểm soát đồng thời bằng phiên bản.
-- `owner_id`, `tenant_id`: ranh giới quyền theo đối tượng. Giá trị đối chiếu phải xuất phát từ danh tính đã xác thực.
+- `expires_at`: current server-computed deadline.
+- `max_hold_until`: absolute time ceiling, e.g., creation time plus fifteen minutes.
+- `generation`: expiration schedule generation; incremented on successful renewal to detect stale schedule messages.
+- `version`: version used for conditional updates or lost-update detection. Having a `version` column does not make operations safe automatically; write statements must actually use it when choosing version-based concurrency control.
+- `owner_id`, `tenant_id`: object-level permission boundaries. Values checked against must derive from authenticated identity.
 
-Có thể thêm bảng idempotency và outbox theo nhu cầu. Khóa idempotency nên có phạm vi xác định, chẳng hạn `(tenant, actor, operation, key)`, kèm dấu vân tay các tham số và tham chiếu kết quả.
+Idempotency and outbox tables can be added as needed. Idempotency keys should have a defined scope, such as `(tenant, actor, operation, key)`, alongside a parameter fingerprint and result reference.
 
-Ở mức cơ sở dữ liệu, nên có ràng buộc `units > 0`, bộ đếm không âm và `held_units + committed_units <= capacity`. Ràng buộc trên một hàng pool hỗ trợ chặn lỗi, nhưng chưa thay thế việc giữ đồng nhất tổng các allocation và bộ đếm trong transaction.
+At the database level, include constraints `units > 0`, non-negative counters, and `held_units + committed_units <= capacity`. Constraints on a pool row help catch bugs, but do not replace maintaining consistency between the sum of allocations and counters inside transactions.
 
-Dùng kiểu dữ liệu lưu một thời điểm tuyệt đối và chuẩn hóa trao đổi thời gian, thường là UTC. Chuỗi ngày giờ không kèm múi giờ dễ gây sai lệch giữa các thành phần.
+Use data types storing absolute instants and standardize time exchange, typically UTC. Datetime strings without timezone easily cause drift across components.
 
-## 7. Transaction và thứ tự khóa
+## 7. Transactions and locking order
 
-### 7.1. Một cách triển khai dễ phân tích
+### 7.1. An easy-to-analyze implementation approach
 
-Với một cơ sở dữ liệu quan hệ làm nguồn dữ liệu có thẩm quyền, có thể tuần tự hóa mọi thao tác trên một pool bằng khóa hàng:
+With a relational database as the authoritative data source, all operations on a pool can be serialized using row locks:
 
-1. Bắt đầu transaction.
-2. Khóa hàng pool.
-3. Khóa lượt giữ cần xử lý và kiểm tra lại quan hệ của nó với pool.
-4. Kiểm tra tenant, chủ sở hữu và quyền thao tác.
-5. Đọc thời gian có thẩm quyền sau khi lấy đủ khóa.
-6. Kiểm tra trạng thái, hạn và chính sách.
-7. Ghi trạng thái, bộ đếm và bản ghi outbox nếu cần.
-8. Commit rồi trả kết quả hoặc phát tác động bên ngoài thông qua outbox.
+1. Begin transaction.
+2. Lock the pool row.
+3. Lock the target hold and re-verify its relationship with the pool.
+4. Check tenant, owner, and operation permissions.
+5. Read authoritative time after acquiring all locks.
+6. Check state, deadline, and policy.
+7. Write state, counters, and outbox records if needed.
+8. Commit, then return result or trigger external side effects via outbox.
 
-Tất cả đường ghi phải dùng cùng thứ tự: cấp mới, xác nhận, gia hạn, hủy, thu hồi và thao tác quản trị. Với nhiều pool, khóa theo một thứ tự ổn định, chẳng hạn tăng dần theo ID, trước khi khóa allocation.
+All write paths must use the same order: create, confirm, renew, cancel, reclaim, and administrative operations. Across multiple pools, lock in a stable order—such as ascending by ID—before locking allocations.
 
-Khóa pool trước giúp thiết kế minh họa dễ chứng minh, nhưng cũng giới hạn mức đồng thời trên pool nóng. Có thể chọn cập nhật có điều kiện hoặc thiết kế phân mảnh khác khi cần; vẫn phải chứng minh lại các bất biến.
+Locking the pool first makes the illustrative design easy to prove, though it also limits concurrency on hot pools. Conditional updates or partitioned designs can be chosen when needed; invariants must still be re-proven.
 
-Đọc `pool_id` để định tuyến trước transaction chỉ có giá trị tham khảo. Trong transaction phải kiểm tra lại allocation thuộc đúng pool và tenant; không tin `pool_id` hoặc `owner_id` do client khai báo.
+Reading `pool_id` for routing before the transaction is only advisory. Inside the transaction, verify that the allocation belongs to the right pool and tenant; never trust client-supplied `pool_id` or `owner_id`.
 
-### 7.2. Không đọc thời gian quá sớm
+### 7.2. Do not read time too early
 
-Giả sử request lấy thời gian lúc 10:04:59 rồi chờ khóa năm giây. Nếu sau khi lấy được khóa nó vẫn dùng thời gian cũ, một lượt hết hạn lúc 10:05:00 có thể bị xác nhận sai.
+Suppose a request reads the time at 10:04:59 and then waits five seconds for a lock. If after acquiring the lock it still uses the stale timestamp, a hold expiring at 10:05:00 could be wrongly confirmed.
 
-Hãy lấy thời gian sau khi lấy đủ khóa, rồi dùng cùng giá trị cho quyết định đó. Trong PostgreSQL, `CURRENT_TIMESTAMP` phản ánh thời điểm bắt đầu transaction; `clock_timestamp()` phản ánh thời gian thực tại lúc gọi. Vì vậy, ví dụ bên dưới lấy một giá trị `clock_timestamp()` sau các khóa.
+Read the timestamp after acquiring all locks, then use that same value for the decision. In PostgreSQL, `CURRENT_TIMESTAMP` reflects transaction start time; `clock_timestamp()` reflects real wall-clock time at invocation. Therefore, the example below retrieves a `clock_timestamp()` value after acquiring locks.
 
-Cần đọc giá trị thời gian bằng một câu lệnh thực sự chạy sau các câu lệnh khóa, tránh tưởng rằng mọi biểu thức thời gian trong một câu SQL phức tạp đều được đánh giá sau khi chờ khóa.
+Read the time value with a statement that actually executes after the locking statements, avoiding assumptions about when time expressions inside complex SQL queries are evaluated relative to lock waits.
 
-Quy tắc này giảm lỗi do chờ khóa, nhưng không loại bỏ rủi ro đồng hồ hệ thống bị chỉnh sai. Hệ thống cần nguồn thời gian nhất quán, giám sát độ lệch và chính sách vận hành khi đồng hồ bất thường.
+This rule reduces bugs from lock waits, though it does not eliminate risks from misconfigured system clocks. The system needs a consistent time source, drift monitoring, and operational policies for clock anomalies.
 
-## 8. Luồng xác nhận có kiểm tra hết hạn
+## 8. Confirmation flow with expiration check
 
-Đoạn dưới là giả mã Java để thể hiện ranh giới transaction; các hàm kho dữ liệu và kiểu kết quả cần được hiện thực trong ứng dụng.
+Below is Java pseudocode to illustrate transaction boundaries; repository methods and result types must be implemented by the application.
 
 ~~~java
 ConfirmResult result = transaction.execute(() -> {
@@ -215,7 +215,7 @@ ConfirmResult result = transaction.execute(() -> {
 
     authorization.requireConfirm(principal, hold);
 
-    // Chạy truy vấn thời gian sau khi đã lấy đủ khóa.
+    // Run time query after acquiring all required locks.
     Instant decisionAt = databaseClock.readNow();
 
     if (hold.isConfirmed()) {
@@ -236,7 +236,7 @@ ConfirmResult result = transaction.execute(() -> {
         poolRepository.save(pool);
         outboxRepository.addExpired(hold);
 
-        // Trả kết quả để transaction commit phần thu hồi.
+        // Return result so transaction commits the reclamation.
         return ConfirmResult.expired();
     }
 
@@ -251,25 +251,25 @@ ConfirmResult result = transaction.execute(() -> {
     return ConfirmResult.confirmed(hold.id());
 });
 
-// Chuyển kết quả nghiệp vụ thành HTTP sau khi transaction đã kết thúc.
+// Map business result to HTTP after the transaction finishes.
 return responseMapper.toHttp(result);
 ~~~
 
-Những điểm cần giữ khi hiện thực:
+Points to uphold during implementation:
 
-- Kiểm tra quyền trước khi trả kết quả cũ hoặc thay đổi dữ liệu. Biết ID allocation không đồng nghĩa có quyền.
-- Nếu cần trả kết quả idempotent cho một xác nhận trước đó, phải kiểm tra cùng ý định: allocation, số lượng, tài liệu chấp thuận hoặc thông tin đơn hàng liên quan.
-- Một lượt `CONFIRMED` từ trước không bị hủy chỉ vì hạn giữ ban đầu đã qua. Hạn giữ chỉ điều khiển chuyển đổi từ `HELD`.
-- Việc ghi kết quả xác nhận và dữ liệu idempotency phải nguyên tử với chuyển trạng thái.
-- Lỗi cơ sở dữ liệu phải làm transaction rollback; không trả thành công khi ghi thất bại.
+- Check permissions before returning cached results or modifying data. Knowing an allocation ID does not mean having permission.
+- When returning an idempotent result for a prior confirmation, check matching intent: allocation, quantity, approval document, or related order details.
+- A previously `CONFIRMED` allocation is not cancelled merely because its original hold deadline has passed. Hold expiration only governs transitions out of `HELD`.
+- Persisting confirmation results and idempotency data must be atomic with the state transition.
+- Database errors must roll back the transaction; never return success when writes fail.
 
-**Bẫy rollback:** nếu nhánh hết hạn vừa ghi thu hồi vừa ném exception khiến transaction rollback, tài nguyên không được thu hồi như dự định. Có thể chọn chỉ từ chối và để worker thu hồi sau; nếu chọn thu hồi ngay trong API, phải commit kết quả đó trước khi ánh xạ thành phản hồi lỗi nghiệp vụ.
+**Rollback trap:** if the expired branch both writes reclamation and throws an exception that rolls back the transaction, the resources are not reclaimed as intended. You can choose to merely reject and let the worker reclaim later; if you choose to reclaim immediately in the API, you must commit that result before mapping it to a business error response.
 
-Không gọi dịch vụ thanh toán hoặc gửi email khi đang giữ khóa pool. Ghi outbox trong transaction, xử lý tác động bên ngoài sau commit và bảo đảm consumer chịu được thông điệp trùng.
+Never call payment services or send emails while holding pool locks. Write to an outbox inside the transaction, process external side effects after commit, and ensure consumers tolerate duplicate messages.
 
-## 9. Worker thu hồi và xử lý lặp an toàn
+## 9. Reclamation workers and safe duplicate handling
 
-Worker thường tìm ứng viên bằng điều kiện:
+Workers typically find candidates via:
 
 ~~~sql
 SELECT id, pool_id, tenant_id
@@ -280,32 +280,32 @@ ORDER BY expires_at, id
 LIMIT :batch_size;
 ~~~
 
-Danh sách này là gợi ý công việc. Sau lần đọc, một allocation có thể đã được gia hạn, hủy hoặc xác nhận.
+This list is only a work hint. After the read, an allocation might already have been renewed, cancelled, or confirmed.
 
-Với mỗi ứng viên, xử lý trong transaction theo cùng thứ tự khóa của API:
+Process each candidate inside a transaction using the same lock order as the API:
 
 ~~~text
 BEGIN
 
   lock pool
   lock allocation
-  kiểm tra lại tenant và pool
-  decision_at = đọc thời gian sau khóa
+  re-verify tenant and pool
+  decision_at = read time after lock
 
-  nếu state != HELD:
-      COMMIT, không thu hồi
+  if state != HELD:
+      COMMIT, do not reclaim
 
-  nếu decision_at < expires_at hiện tại:
-      COMMIT, chưa đến hạn
+  if decision_at < current expires_at:
+      COMMIT, not yet due
 
-  chuyển HELD -> EXPIRED
-  giảm pool.held_units đúng bằng allocation.units
-  ghi sự kiện AllocationExpired vào outbox
+  transition HELD -> EXPIRED
+  decrement pool.held_units by exact allocation.units
+  write AllocationExpired event to outbox
 
 COMMIT
 ~~~
 
-Có thể dùng cập nhật có điều kiện như một lớp bảo vệ bổ sung:
+Conditional updates can serve as an additional safeguard:
 
 ~~~sql
 UPDATE allocation
@@ -319,41 +319,41 @@ WHERE id = :allocation_id
 RETURNING units;
 ~~~
 
-Chỉ khi trả về đúng một hàng mới giảm `held_units` và ghi sự kiện, tất cả trong cùng transaction. Nếu không có hàng nào, không hoàn tài nguyên.
+Only when exactly one row is returned may `held_units` be decremented and the event recorded, all in the same transaction. If zero rows are affected, do not return resources.
 
-Một số chi tiết vận hành ảnh hưởng trực tiếp đến tính đúng:
+Operational details directly affecting correctness:
 
-- Worker chạy với quyền hệ thống được giới hạn; không biến endpoint thu hồi thành API cho người dùng sửa allocation của người khác.
-- Chỉ mục phục vụ điều kiện trạng thái và hạn giúp quét theo lô. Chọn kích thước lô để tránh transaction giữ khóa quá lâu.
-- Nếu dùng cách khóa hàng trong lúc quét như `SKIP LOCKED`, phải thiết kế lại để giữ thứ tự khóa nhất quán. Không khóa allocation trước rồi khóa pool, trong khi API làm ngược lại.
-- Worker có thể chạy nhiều bản sao; tính đúng đến từ kiểm tra trong transaction, không đến từ giả định chỉ có một worker.
-- Retry sau deadlock hoặc lỗi tạm thời phải chạy lại toàn bộ transaction với trạng thái và thời gian mới.
+- Workers run with scoped system privileges; do not turn a reclamation endpoint into an API allowing users to edit others' allocations.
+- Indexes supporting state and deadline conditions assist batch scanning. Choose batch sizes to avoid holding locks for too long.
+- If using row-locking during scan such as `SKIP LOCKED`, redesign to maintain consistent lock order. Do not lock allocation first and pool second while the API does the reverse.
+- Multiple worker replicas may run; correctness comes from in-transaction checks, not from assuming only one worker exists.
+- Retries after deadlocks or transient errors must rerun the entire transaction with fresh state and timestamps.
 
-Khi xác nhận thắng tranh chấp, worker thấy `CONFIRMED` và không trả tài nguyên. Khi thu hồi thắng, xác nhận thấy `EXPIRED` và bị từ chối. Không có kết quả hợp lệ nào vừa cam kết vừa hoàn lại cùng lượng tài nguyên.
+When confirmation wins the race, the worker sees `CONFIRMED` and does not return resources. When reclamation wins, confirmation sees `EXPIRED` and is rejected. No valid outcome can both commit and return the same resource quantity.
 
-## 10. Gia hạn và giới hạn chiếm giữ
+## 10. Renewal and occupancy caps
 
-Một chính sách mẫu:
+A sample policy:
 
 ~~~text
-initial_hold = 5 phút
-max_total_lifetime = 15 phút tính từ created_at
+initial_hold = 5 minutes
+max_total_lifetime = 15 minutes from created_at
 max_renewals = 2
-renewal_window = 60 giây cuối trước expires_at
+renewal_window = last 60 seconds before expires_at
 ~~~
 
-Các giá trị này chỉ minh họa; lựa chọn thực tế phải dựa vào quy trình thanh toán, độ khan hiếm tài nguyên và rủi ro lạm dụng.
+These values are illustrative; actual choices must depend on payment flows, resource scarcity, and abuse risk.
 
-Để gia hạn, server cần kiểm tra trong transaction:
+To renew, the server must check inside a transaction:
 
-1. Người gọi có quyền trên allocation.
-2. Allocation vẫn là `HELD`.
-3. `decision_at < expires_at`; lượt đã hết hạn không được cứu bằng `renew`.
-4. Đang ở cửa sổ được gia hạn và chưa vượt ngân sách.
-5. Hạn mới không vượt `max_hold_until` hoặc giới hạn của tài nguyên.
-6. Hạn mới thực sự lớn hơn hạn hiện tại; nếu không, trả kết quả không thay đổi và không tính thành một lần gia hạn mới.
+1. The caller has permission on the allocation.
+2. The allocation is still `HELD`.
+3. `decision_at < expires_at`; expired holds cannot be rescued via `renew`.
+4. Within the renewal window and remaining renewal budget.
+5. New deadline does not exceed `max_hold_until` or resource limits.
+6. New deadline is strictly greater than the current deadline; otherwise return an unchanged result and do not count it as a new renewal.
 
-Ví dụ công thức theo chính sách kéo dài tính từ thời điểm quyết định:
+Example formula for extending from decision time:
 
 ~~~text
 new_expires_at = min(
@@ -363,19 +363,19 @@ new_expires_at = min(
 )
 ~~~
 
-Một nghiệp vụ khác có thể cộng thời lượng vào hạn hiện tại. Phải chọn rõ một chính sách, bởi hai cách sẽ cho kết quả khác nhau khi client gọi sớm hoặc retry.
+Another business flow might add duration onto the current deadline. Choose one policy explicitly, because the two approaches yield different results when clients call early or retry.
 
-Gia hạn thành công cập nhật `expires_at`, tăng `generation`, tăng `version` và ghi lịch/sự kiện cần thiết trong cùng transaction.
+Successful renewal updates `expires_at`, increments `generation`, increments `version`, and records any required schedule/events in the same transaction.
 
-Ngoài giới hạn trên từng allocation, cần giới hạn số lượng giữ đồng thời và hành vi tạo lại. Nếu khách cứ hủy rồi tạo mới, trần mười lăm phút trên mỗi lượt không ngăn được chiếm giữ liên tục. Có thể áp dụng quota theo tài khoản và tổ chức, giới hạn tốc độ, ngân sách giữ theo thời gian hoặc yêu cầu điều kiện bổ sung cho tài nguyên khan hiếm.
+Beyond per-allocation caps, limit concurrent hold quantities and re-creation behavior. If a customer keeps cancelling and creating anew, a fifteen-minute cap per hold will not stop continuous hoarding. Account- and organization-level quotas, rate limits, time-based hold budgets, or extra prerequisites for scarce resources can be applied.
 
-Không dùng riêng địa chỉ IP để xác định quyền sở hữu hoặc quota duy nhất; nhiều người có thể dùng chung mạng, còn người lạm dụng có thể đổi IP.
+Do not rely solely on IP address to identify ownership or unique quotas; many users can share one network, while abusers can change IPs.
 
-## 11. Thông điệp hết hạn cũ và thế hệ lịch
+## 11. Stale expiration messages and schedule generations
 
-Giả sử lượt giữ có `generation = 3`, hạn 10:05. Sau khi gia hạn, nó có `generation = 4`, hạn 10:10. Thông điệp được tạo từ lịch cũ vẫn có thể đến lúc 10:05.
+Suppose a hold has `generation = 3`, expiring at 10:05. After renewal, it has `generation = 4`, expiring at 10:10. A message created from the old schedule can still arrive at 10:05.
 
-Thông điệp nên mang thông tin như:
+Messages should carry information such as:
 
 ~~~json
 {
@@ -385,179 +385,179 @@ Thông điệp nên mang thông tin như:
 }
 ~~~
 
-Consumer không được xem nội dung này là lệnh thu hồi vô điều kiện. Nó phải khóa và đọc trạng thái hiện tại:
+Consumers must not treat this payload as an unconditional reclamation command. They must lock and read current state:
 
-- Nếu generation khác, thông điệp lịch cũ không được làm hết hạn lịch mới.
-- Nếu chưa đến hạn hiện tại, không thu hồi; vẫn phải bảo đảm lịch mới hoặc bộ quét sẽ xử lý về sau.
-- Nếu lượt đã kết thúc, xử lý như no-op.
-- Nếu generation khớp và đã đến hạn, thực hiện chuyển trạng thái đúng một lần.
+- If `generation` differs, the stale schedule message must not expire the new schedule.
+- If the current deadline has not passed, do not reclaim; ensure the new schedule or scanner will handle it later.
+- If the allocation is already terminal, treat as a no-op.
+- If `generation` matches and deadline has passed, perform the state transition strictly once.
 
-Một lựa chọn khác là xem mọi thông điệp chỉ như tín hiệu đánh thức, sau đó quyết định hoàn toàn bằng trạng thái và hạn hiện tại. Cả hai cách đều cần bộ quét đối soát để phục hồi khi thông điệp bị mất hoặc hệ thống ngừng hoạt động.
+An alternative is treating every message merely as a wake-up signal and deciding entirely from current state and deadline. Both approaches require a reconciliation scanner to recover when messages are lost or systems go down.
 
-`generation` giúp nhận diện lịch cũ của một allocation. Nó không thay thế kiểm tra thời gian, khóa transaction hay token chống tác vụ cũ trên tài nguyên bên ngoài.
+`generation` helps identify stale schedules for a single allocation. It does not replace deadline checks, transaction locks, or fencing tokens against stale tasks on external resources.
 
-## 12. Idempotency cho tạo, gia hạn và xác nhận
+## 12. Idempotency for creation, renewal, and confirmation
 
-Retry là điều bình thường khi mất phản hồi mạng. Mỗi thao tác cần ngăn retry biến thành thay đổi nghiệp vụ mới.
+Retries are normal when network responses are lost. Each operation must prevent retries from becoming new business changes.
 
-| Thao tác | Hành vi khi retry cùng key và tham số | Rủi ro nếu làm sai |
+| Operation | Behavior on retry with same key and parameters | Risk if done wrong |
 | --- | --- | --- |
-| Tạo lượt giữ | Trả lại allocation đã tạo | Mỗi retry giữ thêm một phần tài nguyên |
-| Gia hạn | Trả lại kết quả lần gia hạn đó | Mỗi retry kéo dài hạn hoặc tiêu hao thêm ngân sách |
-| Xác nhận | Trả lại kết quả xác nhận đã commit | Tạo nhiều đơn hoặc cam kết nhiều lần |
-| Thu hồi | Không đổi bộ đếm sau lần chuyển trạng thái đầu | Hoàn tài nguyên nhiều lần |
+| Create hold | Return already-created allocation | Each retry holds another share of resources |
+| Renew | Return result of that renewal | Each retry extends deadline or consumes more budget |
+| Confirm | Return committed confirmation result | Creates multiple orders or double-commits |
+| Reclaim | Leave counters unchanged after first state transition | Returns resources multiple times |
 
-Nếu cùng key nhưng tham số khác, phải từ chối theo hợp đồng API. Không cho phép một key cũ được dùng để đổi allocation, số lượng hoặc ý định xác nhận.
+If the same key is sent with different parameters, reject per API contract. Never allow an old key to be reused to alter allocation, quantity, or confirmation intent.
 
-Khóa duy nhất cho idempotency phải được bảo vệ ở nơi lưu trữ có thẩm quyền. Trong request tạo mới, việc ghi key, tạo allocation và tăng bộ đếm phải cùng transaction. Nếu đụng khóa duy nhất khi xử lý đồng thời, rollback toàn bộ phần cấp mới trước khi đọc và trả kết quả đã tồn tại.
+The unique key for idempotency must be enforced in the authoritative store. On new creation requests, inserting the key, creating the allocation, and incrementing counters must happen in the same transaction. If a unique key collision occurs under concurrency, roll back any new allocation work before reading and returning the existing result.
 
-Idempotency không làm thời gian ngừng trôi. Retry tạo lượt giữ trả lại ID cũ và hạn cũ; muốn biết còn hiệu lực cần đọc trạng thái hiện tại. Nó không tự tạo thêm một lượt mới sau khi lượt cũ hết hạn.
+Idempotency does not freeze time. Retrying hold creation returns the old ID and old deadline; checking whether it is still valid requires reading current state. It does not automatically create a new hold after the old one expires.
 
-Tương tự, retry xác nhận đã thành công có thể trả biên nhận cũ dù hạn giữ ban đầu đã qua. Nếu lần xác nhận chưa từng commit và lượt hiện đã hết hạn, retry phải bị từ chối.
+Similarly, retrying an already-succeeded confirmation can return the old receipt even after the original hold deadline passed. If confirmation never committed and the hold has now expired, the retry must be rejected.
 
-Thời gian lưu bản ghi idempotency phải bao phủ khoảng retry mà hệ thống hỗ trợ. Nếu xóa key quá sớm, một request cũ có thể bị hiểu thành yêu cầu mới.
+Idempotency record retention must cover the retry window supported by the system. Deleting keys too early can cause an old request to be interpreted as a new one.
 
-## 13. Thanh toán muộn và tài nguyên đã được cấp lại
+## 13. Late payments and re-allocated resources
 
-Một tình huống thường gặp:
+A common scenario:
 
-1. Khách A giữ ghế đến 10:05.
-2. Tại 10:05, lượt giữ của A hết hiệu lực.
-3. Worker thu hồi; khách B giữ hoặc xác nhận ghế.
-4. Tại 10:06, webhook báo thanh toán của A thành công.
+1. Customer A holds seats until 10:05.
+2. At 10:05, A's hold expires.
+3. Worker reclaims; customer B holds or confirms the seats.
+4. At 10:06, a webhook reports A's payment succeeded.
 
-Webhook được xác thực chỉ chứng minh sự kiện thanh toán theo hợp đồng tích hợp; nó không chứng minh ghế vẫn thuộc A.
+An authenticated webhook only proves the payment event per integration contract; it does not prove the seats still belong to A.
 
-Cách xử lý phải được chọn trước:
+Handling must be chosen upfront:
 
-- Thử cấp lại bằng một thao tác mới có kiểm tra dung lượng và transaction đầy đủ.
-- Nếu không thể cấp lại, chuyển sang quy trình hoàn tiền, tín dụng hoặc xử lý ngoại lệ theo chính sách.
-- Lưu riêng kết quả thanh toán và kết quả cấp tài nguyên để đối soát.
+- Attempt re-allocation via a new operation with full capacity checks and transaction.
+- If re-allocation is impossible, route to refund, credit, or exception handling per policy.
+- Persist payment outcomes and resource allocation outcomes separately for reconciliation.
 
-Không chuyển trực tiếp `EXPIRED -> CONFIRMED` vì callback mang trạng thái thành công. Không hủy quyền của B để che lỗi của quy trình A.
+Never transition `EXPIRED -> CONFIRMED` directly just because a callback carries a success status. Never revoke B's rights to cover up A's flow failure.
 
-Nếu nghiệp vụ cho phép một khoảng chờ thanh toán, phải mô hình hóa rõ khoảng chờ đó và tiếp tục tính tài nguyên trong dung lượng bị giữ. Có thể dùng một trạng thái riêng với hạn và bất biến riêng. Không thêm một khoảng ân hạn bí mật chỉ ở webhook.
+If the business allows a grace period while waiting for payment, explicitly model that waiting period and keep counting the resource in held capacity. A dedicated state with its own deadline and invariants can be used. Do not add a secret grace period solely inside the webhook handler.
 
-Nếu quyết định dựa vào thời điểm sự kiện từ nhà cung cấp thay vì thời điểm nhận callback, cần xác định nguồn sự kiện được tin cậy, cách chống phát lại và chính sách giữ tài nguyên trong lúc chờ. Một timestamp cũ không tự tạo lại tài nguyên đã cấp cho người khác.
+If decisions rely on provider event timestamps rather than callback receipt time, define trusted event sources, replay protection, and hold policies while waiting. An old timestamp cannot magically recreate resources already granted to someone else.
 
-## 14. TTL, cache và giới hạn của lease
+## 14. TTL, caches, and lease boundaries
 
-### 14.1. TTL không thay thế kiểm tra nghiệp vụ
+### 14.1. TTL does not replace business checks
 
-TTL của cache hoặc cơ chế tự xóa bản ghi có thể hỗ trợ dọn dữ liệu, nhưng không nên là điều kiện duy nhất cho phép xác nhận.
+Cache TTLs or automatic record deletion can assist cleanup, but should never be the sole condition allowing confirmation.
 
-Các lỗi thường thấy:
+Common bugs:
 
-- Cache vẫn trả trạng thái `HELD` dù hạn đã qua.
-- Cache mất key khiến server tưởng tài nguyên đã rảnh trong khi allocation vẫn được cam kết ở cơ sở dữ liệu.
-- Bản ghi allocation bị xóa trước khi hoàn bộ đếm hoặc ghi sự kiện thu hồi.
-- Các thành phần áp dụng độ chính xác thời gian hoặc quy tắc làm tròn khác nhau.
+- Cache still returns `HELD` even after the deadline passed.
+- Cache evicts a key, making the server think resources are free while allocations remain committed in the database.
+- Allocation records are deleted before returning counters or logging reclamation events.
+- Components apply different time precisions or rounding rules.
 
-Đường ghi cần kiểm tra trạng thái và hạn ở nguồn dữ liệu có thẩm quyền. Nếu đọc cache để hiển thị, phản hồi nên mang `server_time` và `expires_at` để client dựng đồng hồ đếm ngược; giá trị này vẫn không thay thế kiểm tra tại API.
+Write paths must check state and deadline at the authoritative datastore. When reading caches for display, responses should include `server_time` and `expires_at` so clients render countdowns; those values still do not replace API-side checks.
 
-Giữ bản ghi trạng thái cuối đủ lâu cho audit, idempotency và đối soát. Dọn lịch sử là chính sách lưu trữ riêng, thực hiện sau khi hoàn tất nghĩa vụ nghiệp vụ liên quan.
+Retain terminal records long enough for audit, idempotency, and reconciliation. History purging is a separate retention policy executed after related business obligations finish.
 
-### 14.2. Hết hạn không tự chặn tiến trình cũ
+### 14.2. Expiration does not automatically halt stale processes
 
-Với tài nguyên là worker hoặc thiết bị, một tiến trình giữ lease có thể mất mạng, bị tạm dừng rồi tiếp tục chạy sau hạn. Server đã cấp lease mới nhưng tiến trình cũ vẫn cố ghi kết quả.
+For worker or device resources, a process holding a lease may lose network, pause, and then resume after expiration. The server has already granted a new lease, yet the stale process still tries to write results.
 
-Khi đó cần thêm **fencing token**: số thứ tự tăng đơn điệu cho mỗi lần cấp quyền trên cùng tài nguyên. Hệ thống nhận lệnh ghi phải kiểm tra token một cách nguyên tử và từ chối token cũ theo giao thức đã thiết kế.
+This requires adding a **fencing token**: a monotonically increasing sequence number per grant on the same resource. The system receiving write commands must check the token atomically and reject stale tokens per designed protocol.
 
-Token phải được cấp và kiểm chứng trong phạm vi tài nguyên chung. Một biến `generation` tăng riêng trong từng allocation không đủ để so sánh hai chủ sở hữu khác nhau.
+Tokens must be issued and verified within the shared resource's scope. A `generation` variable incrementing independently inside each allocation is insufficient to compare two different owners.
 
-Nếu hệ thống đích không kiểm tra token hoặc không hỗ trợ cơ chế thu hồi tương đương, chỉ hết hạn lease trong cơ sở dữ liệu chưa thể bảo đảm tiến trình cũ ngừng tác động.
+If the target system does not verify tokens or support an equivalent revocation mechanism, expiring a lease in the database alone cannot guarantee stale processes stop acting.
 
-Với nhiều vùng hoặc nhiều cơ sở dữ liệu, cũng không thể giả định khóa hàng ở một nơi sẽ bảo vệ mọi nơi. Phải xác định nơi có quyền quyết định cấp phát hoặc cơ chế phối hợp bảo toàn bất biến.
+Across multiple regions or databases, you also cannot assume row locks in one place protect everywhere. You must define the allocation authority or coordination mechanism that preserves invariants.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Testing logic attack scenarios
 
-Nên dùng đồng hồ có thể điều khiển ở kiểm thử đơn vị và cơ chế đồng bộ có chủ đích ở kiểm thử transaction. Tránh dựa chủ yếu vào `sleep`, vì kết quả dễ phụ thuộc tốc độ máy chạy.
+Use controllable clocks in unit tests and deliberate synchronization mechanisms in transaction tests. Avoid relying primarily on `sleep`, as results easily depend on machine speed.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| Xác nhận ngay trước hạn | Thành công nếu mọi điều kiện khác đúng |
-| Xác nhận đúng tại hạn | Bị từ chối; không tăng `committed_units` |
-| Xác nhận sau hạn nhưng worker chưa chạy | Vẫn bị từ chối |
-| Request bắt đầu trước hạn nhưng lấy khóa sau hạn | Quyết định theo thời gian sau khóa, không dùng thời gian cũ |
-| Hai worker thu hồi cùng allocation | Chỉ giảm `held_units` một lần |
-| Xác nhận và thu hồi đồng thời | Chỉ một chuyển trạng thái cuối thắng |
-| Gia hạn và thu hồi đồng thời | Tuân thủ thứ tự khóa và hạn hiện tại |
-| Thông điệp generation cũ đến sau gia hạn | Không kết thúc lượt giữ còn hạn |
-| Gia hạn tại đúng hạn hoặc sau hạn | Bị từ chối, không hồi sinh allocation |
-| Retry gia hạn sau khi mất phản hồi | Không gia hạn thêm lần nữa |
-| Tạo trùng key đồng thời | Chỉ một allocation và một lần tăng bộ đếm |
-| Cùng key, đổi allocation hoặc số lượng | Bị từ chối |
-| Đổi `owner_id`, `tenant_id` hoặc ID trong request | Không vượt quyền theo đối tượng |
-| Sửa giờ máy khách hoặc gửi `expires_at` tùy ý | Không thay đổi quyết định của server |
-| Callback thanh toán đến sau khi cấp lại | Không xác nhận chồng tài nguyên |
-| Transaction lỗi sau cập nhật trạng thái | Bộ đếm và trạng thái cùng rollback |
-| Worker dừng rồi chạy lại | Xử lý lại an toàn, dần thu hồi hết lượt quá hạn |
-| Hủy rồi tạo mới liên tục | Chính sách quota và ngân sách giữ được thực thi |
+| Confirm right before deadline | Succeeds if all other conditions are met |
+| Confirm at exact deadline | Rejected; `committed_units` not incremented |
+| Confirm after deadline before worker runs | Still rejected |
+| Request starts before deadline but acquires lock after | Decides using post-lock timestamp, not stale timestamp |
+| Two workers reclaim same allocation | `held_units` decremented only once |
+| Concurrent confirm and reclaim | Only one terminal state transition wins |
+| Concurrent renew and reclaim | Respects lock order and current deadline |
+| Stale-generation message arrives after renewal | Does not terminate unexpired hold |
+| Renew at exact deadline or after | Rejected, does not resurrect allocation |
+| Retry renewal after lost response | Does not renew an extra time |
+| Concurrent duplicate creation key | Only one allocation and one counter increment |
+| Same key, changed allocation or quantity | Rejected |
+| Altered `owner_id`, `tenant_id`, or ID in request | Does not bypass object-level permissions |
+| Altered client clock or arbitrary `expires_at` | Does not alter server decision |
+| Payment callback arrives after re-allocation | Does not double-confirm resources |
+| Transaction fails after state update | Counters and state roll back together |
+| Worker stops and restarts | Retries safely, gradually reclaims all overdue holds |
+| Rapid cancel and re-create | Quotas and hold budgets enforced |
 
-Để kiểm thử cuộc đua, dùng hai kết nối/transaction thực:
+To test races, use two real connections/transactions:
 
 ~~~text
-T1 khóa pool và allocation
-T2 bắt đầu thao tác cạnh tranh, chờ khóa
+T1 locks pool and allocation
+T2 starts competing operation, waits on lock
 
-T1 lấy decision_at, ghi kết quả và commit
-T2 lấy được khóa, đọc lại dữ liệu và thời gian rồi quyết định
+T1 reads decision_at, writes result and commits
+T2 acquires lock, re-reads data and time, then decides
 
-Kiểm tra trạng thái cuối, bộ đếm, biên nhận và outbox
-Lặp lại kịch bản với thứ tự T1/T2 đảo ngược
+Verify final state, counters, receipts, and outbox
+Repeat scenario with T1/T2 order reversed
 ~~~
 
-Ví dụ pool có một đơn vị, kết quả cuối chỉ có thể phù hợp với một trong hai nhánh:
+For a one-unit pool, the final state can only match one of two branches:
 
 ~~~text
-Xác nhận thắng:
+Confirmation wins:
   allocation.state = CONFIRMED
   held_units = 0
   committed_units = 1
   available_units = 0
 
-Thu hồi thắng, chưa có cấp mới:
+Reclamation wins, no new allocation yet:
   allocation.state = EXPIRED
   held_units = 0
   committed_units = 0
   available_units = 1
 ~~~
 
-Không chỉ kiểm tra mã HTTP. Một API trả lỗi đúng vẫn có thể đã tăng bộ đếm sai, phát sự kiện trùng hoặc tạo tác động bên ngoài trước rollback.
+Do not check only HTTP status codes. An API returning a proper error could still have wrongly incremented counters, emitted duplicate events, or triggered external side effects before rollback.
 
-Với thử nghiệm ngẫu nhiên nhiều thao tác tạo, gia hạn, hủy, xác nhận và thu hồi, hãy kiểm tra lại các bất biến sau mỗi chuỗi đã commit. Đây là cách phát hiện lỗi mà các ví dụ đơn lẻ dễ bỏ sót.
+In randomized tests with many create, renew, cancel, confirm, and reclaim operations, re-check invariants after every committed sequence. This catches bugs that isolated single cases easily miss.
 
-## 16. Quan sát và phục hồi
+## 16. Observability and recovery
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Số lượt `HELD` đã quá hạn nhưng chưa thu hồi.
-- Độ trễ thu hồi: `expired_transition_at - expires_at`, theo phân vị và theo pool.
-- Số request xác nhận/gia hạn bị từ chối vì hết hạn.
-- Tỷ lệ thông điệp cũ hoặc thu hồi lặp trở thành no-op.
-- Số lần chờ khóa, deadlock và retry transaction.
-- Mức chiếm tài nguyên theo tài khoản, tổ chức và chuỗi tạo lại.
-- Sai lệch giữa bộ đếm pool và tổng allocation.
+- Count of `HELD` allocations past deadline not yet reclaimed.
+- Reclamation lag: `expired_transition_at - expires_at`, by percentile and pool.
+- Count of confirm/renew requests rejected due to expiration.
+- Rate of stale messages or duplicate reclamations becoming no-ops.
+- Lock wait counts, deadlocks, and transaction retries.
+- Resource occupancy by account, organization, and re-creation loops.
+- Drift between pool counters and allocation sums.
 
-Độ trễ worker tăng là sự cố về khả dụng tài nguyên; nó không được biến thành thời gian hiệu lực bổ sung cho khách.
+Rising worker lag is a resource availability incident; it must never become bonus validity time for customers.
 
-Audit nên ghi ID allocation, chủ thể, thao tác, trạng thái trước/sau, hạn hiện tại, thời điểm quyết định, generation và mã tương quan. Hạn chế dữ liệu nhạy cảm trong log.
+Audit logs should record allocation ID, subject, operation, before/after state, current deadline, decision time, generation, and correlation ID. Limit sensitive data in logs.
 
-Đối soát phải đọc ảnh chụp dữ liệu nhất quán hoặc phối hợp khóa; nếu đọc pool và allocation tại hai thời điểm khác nhau, hoạt động đồng thời có thể tạo cảnh báo sai. Khi phát hiện sai lệch, sửa chữa bằng quy trình có kiểm soát, tránh cộng hoặc trừ bù trực tiếp trong lúc các transaction vẫn đang thay đổi cùng dữ liệu.
+Reconciliation must read a consistent data snapshot or coordinate locks; reading pool and allocations at two different instants while concurrent activity runs can raise false alerts. When discrepancies are found, repair via a controlled workflow, avoiding direct ad-hoc increments/decrements while live transactions modify the same data.
 
-Nếu worker bị dừng, khởi động lại bằng quét các lượt quá hạn. Nếu outbox tồn đọng, tiếp tục phát lại với consumer idempotent. Hệ thống cần khả năng phục hồi từ dữ liệu đã commit, không phụ thuộc một timer còn sống trong bộ nhớ ứng dụng.
+If a worker stops, restart by scanning overdue holds. If outbox items back up, keep replaying to idempotent consumers. The system must be recoverable from committed data, not dependent on an in-memory timer remaining alive.
 
-## 17. Các câu hỏi cần trả lời trước khi triển khai
+## 17. Questions to answer before implementation
 
-1. Hạn điều khiển quyền giữ, quyền xác nhận hay cả quyền sử dụng sau xác nhận?
-2. Đến đúng hạn có bị từ chối không, và thời điểm quyết định được lấy ở đâu?
-3. Những API, worker, callback và thao tác quản trị nào có thể đổi trạng thái?
-4. Tất cả đường ghi có chung quy tắc khóa hoặc cập nhật có điều kiện không?
-5. Bộ đếm có bao gồm lượt quá hạn chưa được thu hồi không?
-6. Ai được gia hạn, được gia hạn bao nhiêu lần và tổng thời gian tối đa là bao lâu?
-7. Retry hoặc thông điệp trùng có thể tạo thêm tài nguyên hay kéo dài hạn không?
-8. Khi thanh toán thành công muộn, hệ thống cấp lại hoặc bù trừ theo chính sách nào?
-9. Nếu tác vụ cũ vẫn chạy sau khi hết lease, hệ thống đích có chặn được quyền cũ không?
-10. Bằng chứng nào cho thấy trạng thái, bộ đếm và tác động bên ngoài vẫn đúng sau lỗi?
+1. Does expiration govern holding rights, confirmation rights, or post-confirmation usage rights as well?
+2. Is reaching the exact deadline rejected, and where is the decision timestamp obtained?
+3. Which APIs, workers, callbacks, and admin actions can change state?
+4. Do all write paths share the same locking rules or conditional updates?
+5. Do counters include overdue holds not yet reclaimed?
+6. Who is allowed to renew, how many times, and what is the maximum total duration?
+7. Can retries or duplicate messages create extra resources or extend deadlines?
+8. When late payment succeeds, under what policy does the system re-allocate or compensate?
+9. If an old task keeps running after lease expiry, can the target system block stale rights?
+10. What evidence proves state, counters, and external effects remain correct after failures?
 
-Một cơ chế hết hạn an toàn kết hợp kiểm tra thời gian tại điểm quyết định, state machine không hồi sinh, quyền theo đối tượng, transaction bảo toàn tài nguyên và xử lý lặp có kiểm soát. Worker thu hồi giúp đưa tài nguyên trở lại sử dụng; quyền xác nhận đúng hạn phải được bảo vệ ngay tại mỗi thao tác nghiệp vụ.
+A safe expiration mechanism combines decision-point time checks, non-resurrecting state machines, object-level permissions, resource-conserving transactions, and controlled duplicate handling. Reclamation workers return resources to use; timely confirmation rights must be protected directly in every business operation.

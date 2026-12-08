@@ -1,16 +1,16 @@
-# Gộp quá nhiều đối tượng vào một aggregate
+# Grouping Too Many Objects Into One Aggregate
 
-Trong Domain-Driven Design, aggregate là ranh giới nhất quán của một nhóm đối tượng domain. Aggregate có một aggregate root để bên ngoài tương tác với trạng thái và hành vi bên trong theo một quy tắc rõ ràng. Vì vậy, việc gom nhiều entity và value object vào cùng một aggregate có thể làm cho mô hình ban đầu trông thuận tiện, nhưng nếu ranh giới đó lớn hơn phạm vi invariant thực sự cần bảo vệ, hệ thống sẽ phải trả giá bằng giao dịch nặng, cạnh tranh đồng thời, truy vấn lớn và khó thay đổi.
+In Domain-Driven Design, an aggregate is the consistency boundary of a cluster of domain objects. An aggregate has an aggregate root so that outsiders interact with its internal state and behavior according to explicit rules. Consequently, grouping many entities and value objects into one aggregate can make the model seem convenient at first, yet if that boundary is wider than the invariants that genuinely need protection, the system pays the price in heavy transactions, concurrency contention, large queries, and difficulty changing.
 
-Chủ đề này thuộc phần tactical design của Domain-Driven Design. Mục tiêu của DDD là biến hiểu biết nghiệp vụ thành mô hình và ngôn ngữ chung giữa chuyên gia với đội phát triển. Trong bối cảnh đó, aggregate không phải là một cấu trúc để phản ánh toàn bộ cây đối tượng của một khái niệm nghiệp vụ. Aggregate là một quyết định về ranh giới nhất quán và quyền thay đổi trạng thái. Một aggregate tốt giúp đội ngũ biết điều gì phải được bảo vệ trong cùng một giao dịch, điều gì có thể thay đổi độc lập và thông tin nào nên được trao đổi qua sự kiện hoặc một cơ chế tích hợp khác.
+This topic belongs to the tactical design part of Domain-Driven Design. DDD's goal is to turn business understanding into a shared model and language between domain experts and the development team. In that context, an aggregate is not a structure meant to mirror the entire object tree of a business concept. An aggregate is a decision about a consistency boundary and state-mutation authority. A good aggregate helps the team know what must be protected in the same transaction, what can change independently, and what information should be exchanged via events or another integration mechanism.
 
-## 1. Aggregate tồn tại để bảo vệ invariant
+## 1. Aggregates Exist to Protect Invariants
 
-Invariant là quy tắc phải đúng tại thời điểm domain chấp nhận một thay đổi. Ví dụ, một đơn hàng đã bị hủy không được chuyển sang trạng thái đã giao; tổng tiền của đơn phải phù hợp với các dòng hàng và chính sách giá áp dụng; một hạn mức tín dụng không được bị vượt qua nếu nghiệp vụ yêu cầu kiểm tra ngay khi chấp nhận giao dịch.
+An invariant is a rule that must hold when the domain accepts a change. For example, a cancelled order must not transition to delivered; an order's total must match its line items and applicable pricing policies; a credit limit must not be exceeded if the business requires checking immediately when accepting a transaction.
 
-Aggregate gom những dữ liệu và hành vi cần thiết để kiểm tra các invariant có cùng ranh giới nhất quán. Aggregate root là điểm vào của ranh giới đó. Client không nên tùy ý thay đổi entity con bằng cách lấy trực tiếp entity con từ repository.
+An aggregate groups the data and behavior needed to enforce invariants sharing the same consistency boundary. The aggregate root is the entry point of that boundary. Clients should not arbitrarily mutate child entities by fetching child entities directly from a repository.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
                     Aggregate
@@ -21,19 +21,19 @@ Có thể hình dung:
         |  Entity / Value Object         |
         |  Entity / Value Object         |
         |                                |
-        |  Invariant phải đúng            |
+        |  Invariants must hold          |
         +--------------------------------+
 ```
 
-Một câu hỏi thiết kế quan trọng là:
+An important design question is:
 
-> Những đối tượng nào thực sự phải được thay đổi và kiểm tra cùng nhau để một hành động nghiệp vụ được chấp nhận?
+> Which objects genuinely must be modified and checked together for a business action to be accepted?
 
-Nếu câu trả lời chỉ liên quan đến một phần nhỏ của object graph, việc đưa toàn bộ graph vào một aggregate thường tạo ra một boundary quá lớn.
+If the answer involves only a small part of the object graph, putting the entire graph into one aggregate usually creates an overly broad boundary.
 
-## 2. Aggregate lớn xuất hiện như thế nào?
+## 2. How Do Oversized Aggregates Emerge?
 
-Lỗi này thường bắt đầu từ một mô hình đối tượng tự nhiên trong đầu người phát triển. Ví dụ một `Order` có `Customer`, `Address`, `Product`, `Warehouse`, `Payment`, `Shipment`, `Discount` và `OrderLine`. Khi sử dụng ORM, việc tạo quan hệ giữa các lớp rất dễ dàng. Từ đó, đội phát triển có thể xây dựng một aggregate chứa toàn bộ các quan hệ:
+This mistake often begins with a natural object model in a developer's head. For instance, an `Order` has `Customer`, `Address`, `Product`, `Warehouse`, `Payment`, `Shipment`, `Discount`, and `OrderLine`. When using an ORM, creating associations between classes is very easy. From there, the team may build an aggregate containing all those relationships:
 
 ```text
 Order
@@ -49,47 +49,47 @@ Order
  └── Invoice
 ```
 
-Object graph này có thể đúng về mặt liên kết dữ liệu, nhưng nó chưa chứng minh rằng tất cả các đối tượng phải thuộc cùng một consistency boundary.
+This object graph may be accurate in terms of data links, yet it does not prove all these objects belong inside the same consistency boundary.
 
-`Product` có thể được nhiều đơn hàng tham chiếu và được quản lý bởi catalog. `Payment` có vòng đời riêng. `Shipment` có thể được xử lý bởi fulfillment. `Invoice` có thể thuộc accounting. Những đối tượng này có thể liên quan về nghiệp vụ với `Order`, nhưng quan hệ nghiệp vụ không tự động biến chúng thành thành viên của cùng một aggregate.
+`Product` may be referenced by many orders and managed by the catalog. `Payment` has its own lifecycle. `Shipment` may be handled by fulfillment. `Invoice` may belong to accounting. These objects may relate in business terms to `Order`, yet business relationships do not automatically make them members of the same aggregate.
 
-Một aggregate nên được xác định bởi hành vi và invariant, sau đó mới quyết định quan hệ tham chiếu. Nếu bắt đầu từ quan hệ database hoặc object graph rồi biến toàn bộ graph thành aggregate, boundary rất dễ phình to.
+An aggregate should be defined by behavior and invariants first, and only then decide reference relationships. Starting from database relationships or an object graph and turning the entire graph into an aggregate easily causes boundaries to bloat.
 
-## 3. Dấu hiệu aggregate đang quá lớn
+## 3. Signs an Aggregate Is Too Large
 
-Không có một con số tuyệt đối về số entity hay số thuộc tính để kết luận aggregate lớn. Một aggregate có vài entity vẫn có thể quá rộng, trong khi một aggregate có nhiều value object vẫn hoàn toàn hợp lý. Các dấu hiệu dưới đây hữu ích hơn việc đếm object.
+There is no absolute count of entities or attributes to declare an aggregate oversized. An aggregate with a few entities can still be too broad, whereas an aggregate with many value objects can be completely reasonable. The signs below are more useful than counting objects.
 
-| Dấu hiệu | Điều cần điều tra |
+| Sign | What to Investigate |
 |---|---|
-| Mỗi thay đổi nhỏ phải load cả graph | Có thật sự cần toàn bộ graph cho invariant không? |
-| Transaction thường xuyên cập nhật nhiều phần không liên quan | Các phần đó có vòng đời và invariant riêng không? |
-| Nhiều request cùng sửa một root | Root có đang trở thành điểm tranh chấp không? |
-| Concurrency conflict xuất hiện thường xuyên | Boundary có đang quá rộng không? |
-| Repository trả về object graph rất lớn | Query có đang phản ánh boundary sai không? |
-| Lazy loading kéo theo nhiều truy vấn | Aggregate có chứa quá nhiều quan hệ không? |
-| Một entity con có nhiều use case độc lập | Entity đó có thể có aggregate riêng không? |
-| Một thay đổi nghiệp vụ cần khóa nhiều bản ghi | Có đang dùng transaction để bù cho boundary quá rộng không? |
-| Test aggregate phải dựng rất nhiều fixture | Có quá nhiều invariant hoặc trách nhiệm trong một root không? |
-| Các team khác nhau cần cập nhật các phần khác nhau | Boundary có phản ánh ownership nghiệp vụ không? |
-| Một aggregate phải biết quá nhiều policy | Chính sách có thuộc context hoặc aggregate khác không? |
+| Every small change loads the whole graph | Is the entire graph truly needed for invariants? |
+| Transactions frequently update unrelated parts | Do those parts have separate lifecycles and invariants? |
+| Many requests mutate the same root | Is the root becoming a point of contention? |
+| Concurrency conflicts occur frequently | Is the boundary too wide? |
+| Repository returns a massive object graph | Are queries reflecting the wrong boundary? |
+| Lazy loading triggers many queries | Does the aggregate hold too many associations? |
+| A child entity has many independent use cases | Could that entity be its own aggregate? |
+| A business change locks many records | Are transactions compensating for an overly broad boundary? |
+| Aggregate tests require huge fixtures | Are too many invariants or responsibilities packed into one root? |
+| Different teams must update different parts | Does the boundary reflect business ownership? |
+| One aggregate knows too many policies | Do policies belong to other contexts or aggregates? |
 
-Những dấu hiệu này không phải bằng chứng độc lập. Chúng là tín hiệu để quay lại câu hỏi về invariant và transaction.
+These signs are not standalone proof. They are signals to revisit questions of invariants and transactions.
 
-## 4. Quan hệ không đồng nghĩa với cùng aggregate
+## 4. Relationship Does Not Mean Same Aggregate
 
-Một trong những nhầm lẫn phổ biến nhất là:
+One of the most common confusions is:
 
 ```text
-A có quan hệ với B
+A has a relationship with B
         ↓
-A chứa B
+A contains B
         ↓
-A và B cùng aggregate
+A and B belong to the same aggregate
 ```
 
-Chuỗi suy luận này không đúng trong mọi trường hợp.
+This chain of reasoning does not hold in every case.
 
-Ví dụ `OrderLine` cần biết `ProductId`, nhưng điều đó không có nghĩa `Product` phải nằm bên trong `Order`:
+For example, `OrderLine` needs to know `ProductId`, yet that does not mean `Product` must live inside `Order`:
 
 ```java
 public final class OrderLine {
@@ -103,7 +103,7 @@ public final class OrderLine {
 }
 ```
 
-`Order` có thể bảo vệ invariant của các dòng hàng:
+`Order` can protect the invariants of its order lines:
 
 ```java
 public final class Order {
@@ -111,60 +111,60 @@ public final class Order {
     private final List<OrderLine> lines = new ArrayList<>();
 
     public void addLine(ProductId productId, Quantity quantity, Money unitPrice) {
-        // kiểm tra invariant của chính Order
+        // enforce Order's own invariants
         lines.add(new OrderLine(productId, quantity, unitPrice));
     }
 }
 ```
 
-Thông tin chi tiết của `Product` có thể được truy cập thông qua application service hoặc một domain service phù hợp khi nghiệp vụ cần. Việc tham chiếu bằng identity giúp tránh biến toàn bộ catalog thành một phần của transaction boundary của `Order`.
+Detailed `Product` information can be accessed via an application service or an appropriate domain service when the business needs it. Referencing by identity avoids turning the entire catalog into part of `Order`'s transaction boundary.
 
-## 5. Boundary nên theo invariant, không theo cấu trúc dữ liệu
+## 5. Boundaries Should Follow Invariants, Not Data Structure
 
-Hãy bắt đầu bằng các hành vi nghiệp vụ thay vì các bảng.
+Start from business behaviors rather than tables.
 
-Ví dụ, nghiệp vụ có thể nói:
+For instance, the business may state:
 
-1. Khi đặt hàng, hệ thống phải đảm bảo đơn có ít nhất một dòng hàng.
-2. Số lượng của mỗi dòng phải lớn hơn 0.
-3. Tổng giá trị đơn phải được tính theo các dòng hàng đã chấp nhận.
-4. Khi đơn đã giao, không được thêm dòng hàng.
+1. When placing an order, the system must ensure the order has at least one line item.
+2. Each line's quantity must be greater than 0.
+3. The order total must match accepted line items.
+4. Once delivered, line items cannot be added.
 
-Các invariant này có thể được bảo vệ bên trong `Order` aggregate:
+These invariants can be protected inside the `Order` aggregate:
 
 ```text
 Order
  ├── OrderLine*
  ├── Money / Quantity / Address
- └── trạng thái đơn
+ └── order status
 
-Invariant:
- - có ít nhất một line khi submit
- - quantity hợp lệ
- - trạng thái cho phép thêm/sửa line
- - tổng tiền phù hợp với line
+Invariants:
+ - at least one line when submitted
+ - valid quantity
+ - status permits adding/editing lines
+ - total amount matches lines
 ```
 
-Trong khi đó, việc vận chuyển có thể có invariant riêng:
+Meanwhile, shipping can have its own invariants:
 
 ```text
 Shipment
  ├── ShipmentItem*
- └── trạng thái vận chuyển
+ └── shipment status
 
-Invariant:
- - chỉ đóng shipment khi đủ điều kiện
- - không sửa shipment đã hoàn tất
- - trạng thái vận chuyển chuyển theo quy trình
+Invariants:
+ - seal shipment only when eligible
+ - do not edit completed shipment
+ - shipment status transitions follow workflow
 ```
 
-Nếu `Order` và `Shipment` có thể thay đổi độc lập, việc đưa `Shipment` vào `Order` chỉ để tiện truy cập sẽ làm boundary rộng hơn nhu cầu nhất quán.
+If `Order` and `Shipment` can change independently, putting `Shipment` inside `Order` merely for convenient access makes the boundary wider than consistency requires.
 
-## 6. Aggregate lớn làm tăng chi phí transaction
+## 6. Large Aggregates Increase Transaction Cost
 
-Khi một aggregate chứa nhiều đối tượng, một command đơn giản có thể phải đọc và ghi nhiều dữ liệu.
+When an aggregate holds many objects, a simple command may have to read and write a lot of data.
 
-Ví dụ:
+For example:
 
 ```text
 UpdateOrderAddress
@@ -186,9 +186,9 @@ Validate
 Save entire aggregate
 ```
 
-Nếu chỉ địa chỉ giao hàng thay đổi, việc tải và đồng bộ toàn bộ graph có thể không mang lại thêm giá trị nghiệp vụ. Nó làm tăng I/O, thời gian giữ transaction và số lượng dữ liệu cần kiểm tra.
+If only the shipping address changes, loading and syncing the entire graph may add no business value. It increases I/O, transaction hold time, and the amount of data validated.
 
-Chi phí có thể nhìn theo mô hình đơn giản:
+Cost can be viewed through a simple mental model:
 
 ```text
 Transaction cost
@@ -199,25 +199,25 @@ Transaction cost
     + serialization cost
 ```
 
-Đây không phải công thức định lượng tuyệt đối. Nó là cách tư duy để thấy rằng boundary lớn tác động đồng thời đến nhiều thành phần của hệ thống.
+This is not an exact quantitative formula. It is a way of thinking to see that a wide boundary simultaneously impacts multiple parts of the system.
 
-## 7. Aggregate lớn làm tăng contention
+## 7. Large Aggregates Increase Contention
 
-Concurrency là một lý do quan trọng để giới hạn aggregate.
+Concurrency is an important reason to limit aggregate size.
 
-Giả sử nhiều request cùng cập nhật các phần khác nhau:
+Suppose multiple requests update different parts concurrently:
 
 ```text
-Request A: cập nhật địa chỉ giao hàng
-Request B: xác nhận thanh toán
-Request C: thêm dòng hàng
-Request D: cập nhật shipment
+Request A: update shipping address
+Request B: confirm payment
+Request C: add order line
+Request D: update shipment
              |
              v
          Order aggregate
 ```
 
-Nếu mọi thao tác đều phải sửa cùng một aggregate root, chúng có thể tranh chấp cùng một version:
+If every operation must modify the same aggregate root, they contend on the same version:
 
 ```text
 Order version = 41
@@ -231,9 +231,9 @@ Order version = 41
         C -> conflict
 ```
 
-Optimistic locking giúp phát hiện xung đột, nhưng không loại bỏ nguyên nhân. Khi boundary quá rộng, những thao tác vốn có thể độc lập trở thành đối thủ cạnh tranh trên cùng một transaction boundary.
+Optimistic locking detects conflicts, yet does not remove the root cause. When the boundary is too wide, operations that could be independent become competitors on the same transaction boundary.
 
-Một aggregate nhỏ hơn cho phép các thay đổi độc lập có version và transaction riêng:
+Smaller aggregates allow independent changes to have separate versions and transactions:
 
 ```text
 Order aggregate       Shipment aggregate       Payment aggregate
@@ -242,21 +242,21 @@ version 41            version 17               version 8
   order change          shipment change        payment change
 ```
 
-Điều này chỉ phù hợp khi domain cho phép các trạng thái đó thay đổi độc lập. Nếu một invariant thực sự yêu cầu atomicity giữa chúng, việc tách aggregate phải được đánh giá lại.
+This is only appropriate when the domain allows those states to change independently. If an invariant genuinely requires atomicity across them, splitting aggregates must be reconsidered.
 
-## 8. Aggregate lớn làm mờ ownership
+## 8. Large Aggregates Blur Ownership
 
-DDD dùng model để diễn đạt trách nhiệm nghiệp vụ. Nếu một aggregate chứa `Order`, `Payment`, `Shipment` và `Invoice`, rất khó trả lời:
+DDD uses models to express business responsibility. If an aggregate contains `Order`, `Payment`, `Shipment`, and `Invoice`, it is hard to answer:
 
-- Ai sở hữu quy tắc thanh toán?
-- Ai quyết định shipment có được tạo không?
-- Ai quyết định invoice được phát hành?
-- Ai được phép thay đổi trạng thái payment?
-- Quy tắc nào thuộc Order và quy tắc nào thuộc Billing?
+- Who owns payment rules?
+- Who decides whether a shipment can be created?
+- Who decides when an invoice is issued?
+- Who is allowed to change payment status?
+- Which rules belong to Order and which belong to Billing?
 
-Khi ownership bị mờ, domain model dễ biến thành một object manager lớn. Root trở thành nơi nhận mọi command và biết mọi policy.
+When ownership is blurred, the domain model easily turns into one large object manager. The root becomes a receiver of every command and knower of every policy.
 
-Một boundary rõ hơn có thể tạo ra các model có trách nhiệm riêng:
+Clearer boundaries can produce models with distinct responsibilities:
 
 ```text
 Ordering
@@ -272,7 +272,7 @@ Accounting
   └── Invoice aggregate
 ```
 
-Các aggregate vẫn có thể liên quan qua domain event hoặc application orchestration:
+Aggregates can still relate via domain events or application orchestration:
 
 ```text
 OrderSubmitted
@@ -284,32 +284,32 @@ OrderSubmitted
       +----> Notification
 ```
 
-Mỗi bước có thể có transaction boundary phù hợp với invariant của nó.
+Each step can have a transaction boundary suited to its invariants.
 
-## 9. Không nên tách aggregate chỉ vì muốn nhỏ
+## 9. Do Not Split Aggregates Merely to Make Them Small
 
-Ngược lại, chia aggregate một cách máy móc cũng tạo ra vấn đề. Nếu hai đối tượng luôn phải thay đổi cùng nhau để bảo vệ một invariant mạnh, tách chúng có thể khiến invariant không còn được bảo vệ trong một transaction.
+Conversely, mechanically splitting aggregates also creates problems. If two objects must always change together to protect a strong invariant, separating them can leave the invariant unprotected within a single transaction.
 
-Ví dụ, nghiệp vụ yêu cầu:
+For example, the business requires:
 
-> Khi xác nhận chuyển tiền, số dư tài khoản và trạng thái giao dịch phải thay đổi atomically trong cùng một consistency boundary.
+> When confirming a money transfer, the account balance and transaction status must change atomically within the same consistency boundary.
 
-Nếu mô hình tách `AccountBalance` và `Transfer` thành hai aggregate chỉ vì mỗi object có vẻ độc lập, hệ thống sẽ phải giải quyết trạng thái trung gian:
+If the model splits `AccountBalance` and `Transfer` into two aggregates merely because each object looks independent, the system must deal with intermediate states:
 
 ```text
 Transfer = COMPLETED
 Balance  = OLD
 ```
 
-Nếu trạng thái này vi phạm invariant nghiệp vụ, boundary đã bị tách quá mức.
+If this state violates a business invariant, the boundary was split too aggressively.
 
-Vì vậy, mục tiêu là tìm boundary vừa đủ để bảo vệ invariant. Không có quy tắc rằng aggregate càng nhỏ càng tốt.
+Therefore, the goal is finding a boundary just large enough to protect invariants. There is no rule that smaller aggregates are always better.
 
-## 10. Một aggregate nên có một root rõ ràng
+## 10. An Aggregate Should Have One Clear Root
 
-Aggregate root là identity và entry point của aggregate. Các đối tượng bên trong không nên được thay đổi tùy ý từ bên ngoài.
+The aggregate root is the aggregate's identity and entry point. Internal objects should not be mutated arbitrarily from outside.
 
-Ví dụ:
+For example:
 
 ```java
 public final class Order {
@@ -336,23 +336,23 @@ public final class Order {
 }
 ```
 
-Client gọi hành vi của root:
+Clients invoke behavior on the root:
 
 ```java
 order.removeLine(productId);
 ```
 
-thay vì:
+rather than:
 
 ```java
 order.getLines().get(0).setQuantity(...);
 ```
 
-Điểm quan trọng là root kiểm soát các thay đổi cần thiết để invariant không bị phá vỡ.
+The key point is that the root controls necessary changes so invariants cannot be broken.
 
-## 11. Repository không nên biến thành loader của toàn bộ graph
+## 11. Repositories Should Not Turn Into Loaders of the Entire Graph
 
-Một repository cho aggregate có trách nhiệm lấy và lưu aggregate theo boundary đã chọn.
+An aggregate's repository is responsible for loading and saving the aggregate according to the chosen boundary.
 
 ```java
 public interface OrderRepository {
@@ -361,22 +361,22 @@ public interface OrderRepository {
 }
 ```
 
-Nếu `findById()` luôn phải join hàng chục bảng vì aggregate chứa toàn bộ graph, repository đang phản ánh một boundary có thể quá lớn.
+If `findById()` must always join dozens of tables because the aggregate encompasses the entire graph, the repository reflects a boundary that may be too large.
 
-Repository không nên được thiết kế chỉ để làm cho ORM dễ mapping. Domain model quyết định boundary; persistence mapping phải phục vụ boundary đó.
+Repositories should not be designed merely to make ORM mapping easy. The domain model dictates the boundary; persistence mapping must serve that boundary.
 
-Trong hệ thống thực tế, một aggregate có thể được lưu bằng nhiều bảng. Điều đó vẫn ổn nếu các bảng cùng phục vụ một consistency boundary. Vấn đề xuất hiện khi persistence model ép những đối tượng có vòng đời độc lập vào cùng transaction.
+In real systems, an aggregate may be stored across multiple tables. That is fine if those tables serve one consistency boundary. Problems arise when the persistence model forces objects with independent lifecycles into the same transaction.
 
-## 12. ORM có thể che giấu kích thước thật của aggregate
+## 12. ORMs Can Hide the True Size of an Aggregate
 
-Các tính năng như lazy loading, cascade và dirty checking làm cho aggregate lớn trông dễ sử dụng:
+Features like lazy loading, cascading, and dirty checking make large aggregates look effortless to use:
 
 ```java
 order.getShipment().getItems().add(item);
 repository.save(order);
 ```
 
-Mã nguồn có thể rất ngắn, nhưng chi phí runtime có thể lớn:
+The source code may look concise, yet runtime cost can be large:
 
 ```text
 save(order)
@@ -384,15 +384,15 @@ save(order)
    +--> dirty checking
    +--> load lazy collection
    +--> cascade
-   +--> update nhiều row
+   +--> update many rows
    +--> flush
 ```
 
-Vì vậy, khi đánh giá aggregate, cần xem cả hành vi runtime: SQL phát sinh, số row đọc/ghi, thời gian transaction, lock và tỷ lệ conflict. Một object graph nhỏ trong code chưa chắc là một aggregate nhỏ trong database.
+Therefore, when evaluating an aggregate, also observe runtime behavior: generated SQL, rows read/written, transaction duration, locks, and conflict rate. A small-looking object graph in code is not necessarily a small aggregate in the database.
 
-## 13. Ví dụ: Order aggregate quá lớn
+## 13. Example: An Oversized Order Aggregate
 
-Giả sử hệ thống bán hàng có mô hình ban đầu:
+Suppose a sales system begins with this model:
 
 ```text
 Order
@@ -406,16 +406,16 @@ Order
  └── Invoice
 ```
 
-Use case `ChangeShippingAddress` chỉ cần:
+The `ChangeShippingAddress` use case only needs:
 
 ```text
 Order
  └── ShippingAddress
 ```
 
-Nhưng nếu toàn bộ object graph là một aggregate, repository có thể phải tải rất nhiều dữ liệu.
+Yet if the entire object graph is one aggregate, the repository may have to load lots of data.
 
-Sau khi phân tích invariant, đội có thể xác định:
+After analyzing invariants, the team may define:
 
 ```text
 Order
@@ -432,9 +432,9 @@ Invoice
  └── InvoiceLine*
 ```
 
-`OrderLine` tham chiếu `ProductId` thay vì giữ cả `Product` aggregate. `Shipment` nhận thông tin cần thiết thông qua command hoặc event. `Invoice` được tạo theo quy trình accounting.
+`OrderLine` references `ProductId` instead of holding the full `Product` aggregate. `Shipment` receives needed details via command or event. `Invoice` is created by the accounting workflow.
 
-Ví dụ event:
+Event example:
 
 ```text
 OrderSubmitted
@@ -446,11 +446,11 @@ OrderSubmitted
       +--> Invoice process
 ```
 
-Mỗi consumer có thể lưu trạng thái riêng và bảo vệ invariant riêng.
+Each consumer can persist its own state and protect its own invariants.
 
-## 14. Khi nào nên tham chiếu bằng identity?
+## 14. When Should You Reference by Identity?
 
-Tham chiếu aggregate khác bằng identity là một kỹ thuật phổ biến để giữ boundary rõ:
+Referencing another aggregate by identity is a common technique to keep boundaries clear:
 
 ```java
 public record ProductId(UUID value) {}
@@ -462,7 +462,7 @@ public final class OrderLine {
 }
 ```
 
-Thay vì:
+Instead of:
 
 ```java
 public final class OrderLine {
@@ -471,15 +471,15 @@ public final class OrderLine {
 }
 ```
 
-Việc chọn identity đặc biệt hữu ích khi `Product` có lifecycle riêng hoặc nằm trong context khác.
+Choosing identity is especially helpful when `Product` has its own lifecycle or lives in another context.
 
-Tuy nhiên, identity reference không phải một quy tắc tuyệt đối. Nếu một value object hoặc entity thực sự thuộc cùng boundary và invariant của root cần dữ liệu đó, nó vẫn có thể nằm trong aggregate.
+However, identity references are not an absolute rule. If a value object or entity genuinely belongs to the same boundary and the root's invariants require that data, it can remain inside the aggregate.
 
-## 15. Khi nào có thể dùng domain service?
+## 15. When Can You Use a Domain Service?
 
-Một số nghiệp vụ liên quan đến nhiều aggregate nhưng không nên đặt toàn bộ các aggregate vào một aggregate lớn. Ví dụ quyết định cấp hạn mức có thể cần dữ liệu từ `Customer`, `Account` và `RiskProfile`.
+Some business operations involve multiple aggregates without warranting placing all those aggregates inside one large aggregate. For example, a credit limit decision may require data from `Customer`, `Account`, and `RiskProfile`.
 
-Có thể tổ chức:
+You can structure it as:
 
 ```text
 Application Service
@@ -492,22 +492,22 @@ Application Service
    CreditDecision
 ```
 
-Domain service phù hợp khi logic là nghiệp vụ quan trọng nhưng không tự nhiên thuộc về một entity hoặc aggregate duy nhất.
+A domain service fits when logic is important to the business yet does not naturally belong to a single entity or aggregate.
 
-Điều này cho phép các aggregate giữ boundary riêng mà business rule vẫn được biểu diễn rõ ràng.
+This lets aggregates keep separate boundaries while business rules remain clearly expressed.
 
-## 16. Domain event giúp tách những thay đổi không cần atomicity
+## 16. Domain Events Help Decouple Changes That Do Not Need Atomicity
 
-Giả sử sau khi `Order` được submit, hệ thống cần:
+Suppose after `Order` is submitted, the system needs to:
 
-- tạo shipment;
-- khởi tạo payment;
-- gửi email;
-- cập nhật read model.
+- create a shipment;
+- initiate payment;
+- send an email;
+- update a read model.
 
-Không phải tất cả thao tác này đều cần nằm trong cùng transaction với `Order`.
+Not all of these operations need to occur in the same transaction as `Order`.
 
-Có thể phát sinh:
+You can emit:
 
 ```text
 Order.submit()
@@ -520,99 +520,99 @@ Order.submit()
               +--> Read model
 ```
 
-Điều kiện quan trọng là domain phải chấp nhận tính nhất quán cuối cùng cho các bước đó. Nếu một invariant yêu cầu kết quả ngay trong cùng transaction, event-driven coordination không thể được dùng chỉ để làm aggregate nhỏ hơn.
+The critical condition is that the domain accepts eventual consistency for those steps. If an invariant requires an immediate result within the same transaction, event-driven coordination cannot be used merely to shrink the aggregate.
 
-## 17. Một aggregate lớn thường là dấu hiệu của transaction-centric design
+## 17. An Oversized Aggregate Is Often a Sign of Transaction-Centric Design
 
-Nếu đội phát triển bắt đầu từ câu hỏi:
+If the development team starts from the question:
 
-> Làm sao để mọi thay đổi liên quan được commit trong một transaction?
+> How do we commit every related change in a single transaction?
 
-thì dễ dẫn đến việc gom mọi thứ vào một aggregate.
+it easily leads to packing everything into one aggregate.
 
-DDD yêu cầu hỏi thêm:
+DDD requires asking further:
 
-> Quy tắc nào thực sự cần atomicity?
+> Which rules genuinely require atomicity?
 
-Hai câu hỏi này cho kết quả khác nhau.
+These two questions produce different results.
 
-Ví dụ:
+For example:
 
 ```text
 Business relationship:
 Order -> Payment -> Shipment -> Invoice
 
-Không tự động suy ra:
+Does not automatically imply:
 One aggregate
 ```
 
-Thay vào đó:
+Instead:
 
 ```text
 Business relationship
         |
         v
-Phân tích invariant
+Analyze invariants
         |
         v
-Xác định atomicity
+Determine atomicity
         |
         v
-Xác định aggregate boundary
+Define aggregate boundaries
 ```
 
-## 18. Đo kích thước aggregate bằng hành vi
+## 18. Measuring Aggregate Size by Behavior
 
-Thay vì đặt quy tắc như “aggregate không quá N entity”, có thể theo dõi các chỉ số:
+Instead of setting rules like "an aggregate must have at most N entities", track metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số entity/value object được load trung bình | Chi phí đọc của command |
-| Số row được cập nhật | Phạm vi ghi |
-| Transaction duration | Thời gian giữ consistency/lock |
-| Optimistic lock conflict | Mức contention |
-| Số aggregate khác cần đọc | Độ phức tạp của use case |
-| Số invariant kiểm tra | Mật độ trách nhiệm của root |
-| Số use case chạm vào root | Mức tập trung thay đổi |
-| Tần suất lazy loading | Khả năng graph bị mở rộng ngoài dự kiến |
-| Tỷ lệ retry do conflict | Chi phí concurrency |
+| Average entities/value objects loaded | Command read cost |
+| Number of rows updated | Write scope |
+| Transaction duration | Consistency/lock hold time |
+| Optimistic lock conflicts | Contention level |
+| Other aggregates read | Use case complexity |
+| Invariants checked | Root responsibility density |
+| Use cases touching the root | Change concentration |
+| Lazy loading frequency | Likelihood of unintended graph expansion |
+| Retry rate due to conflicts | Concurrency cost |
 
-Các số liệu này giúp đội đưa ra quyết định dựa trên hành vi thật của hệ thống.
+These figures help the team make decisions based on actual system behavior.
 
-## 19. Một use case là phép thử tốt cho boundary
+## 19. A Use Case Is a Good Test for Boundaries
 
-Hãy lấy một command cụ thể:
+Take a concrete command:
 
 ```text
 ChangeOrderShippingAddress
 ```
 
-Hỏi lần lượt:
+Ask step by step:
 
-1. Đối tượng nào phải thay đổi?
-2. Invariant nào phải được kiểm tra?
-3. Dữ liệu nào cần để kiểm tra invariant?
-4. Những dữ liệu nào chỉ được đọc để hiển thị?
-5. Những thay đổi nào phải atomic?
-6. Những thay đổi nào có thể xảy ra sau đó?
+1. Which objects must change?
+2. Which invariants must be checked?
+3. What data is needed to check those invariants?
+4. What data is only read for display?
+5. Which changes must be atomic?
+6. Which changes can happen afterward?
 
-Nếu câu trả lời là:
+If the answer is:
 
 ```text
-Thay đổi Address
-Kiểm tra Order status
+Change Address
+Check Order status
 Commit Order
 ```
 
-thì việc load `Payment`, `Shipment`, `Invoice` và toàn bộ `Product` graph cần được xem xét lại.
+then loading `Payment`, `Shipment`, `Invoice`, and the entire `Product` graph should be reconsidered.
 
-## 20. Quy trình refactor aggregate quá lớn
+## 20. Process for Refactoring an Oversized Aggregate
 
-Khi nghi ngờ aggregate quá lớn, không nên tách class ngay. Có thể đi theo các bước:
+When suspecting an aggregate is too large, do not split classes immediately. Follow these steps:
 
-### Bước 1: Liệt kê use case
+### Step 1: List Use Cases
 
-Ghi các command thực tế:
+Write down actual commands:
 
 ```text
 SubmitOrder
@@ -623,41 +623,41 @@ CreateShipment
 IssueInvoice
 ```
 
-### Bước 2: Liệt kê invariant
+### Step 2: List Invariants
 
-Ví dụ:
+For example:
 
 ```text
 Order:
- - không thêm line sau khi shipped
+ - cannot add line after shipped
  - quantity > 0
 
 Payment:
- - không capture quá số tiền được phép
+ - cannot capture more than authorized amount
 
 Shipment:
- - không ship trước trạng thái hợp lệ
+ - cannot ship before valid status
 ```
 
-### Bước 3: Gán invariant cho owner
+### Step 3: Assign Invariants to Owners
 
-Mỗi invariant nên có nơi bảo vệ rõ ràng.
+Each invariant should have a clear place protecting it.
 
-### Bước 4: Xác định atomicity
+### Step 4: Determine Atomicity
 
-Đánh dấu:
+Mark:
 
 ```text
-[SAME TX] phải thay đổi cùng nhau
-[SEPARATE] có thể xử lý độc lập
-[EVENTUAL] chấp nhận nhất quán cuối cùng
+[SAME TX] must change together
+[SEPARATE] can be handled independently
+[EVENTUAL] eventual consistency accepted
 ```
 
-### Bước 5: Tìm identity boundary
+### Step 5: Identify Identity Boundaries
 
-Đối tượng có lifecycle riêng, identity riêng và invariant riêng thường là ứng viên cho aggregate riêng.
+Objects with separate lifecycles, separate identities, and separate invariants are candidates for separate aggregates.
 
-### Bước 6: Thay object reference bằng identity khi phù hợp
+### Step 6: Replace Object References with Identities Where Appropriate
 
 ```java
 ProductId
@@ -666,9 +666,9 @@ ShipmentId
 PaymentId
 ```
 
-### Bước 7: Đưa orchestration ra application layer
+### Step 7: Move Orchestration to the Application Layer
 
-Nếu một use case cần nhiều aggregate:
+If a use case spans multiple aggregates:
 
 ```text
 Application Service
@@ -678,15 +678,15 @@ Application Service
    +--> ShipmentRepository
 ```
 
-Application service điều phối use case; từng aggregate vẫn tự bảo vệ invariant của mình.
+The application service orchestrates the use case; each aggregate still protects its own invariants.
 
-### Bước 8: Chạy lại các use case quan trọng
+### Step 8: Re-run Key Use Cases
 
-Kiểm tra cả behavior và chi phí runtime. Refactor chỉ thành công khi boundary mới vẫn bảo vệ được nghiệp vụ và giảm được vấn đề mà boundary cũ gây ra.
+Verify both behavior and runtime cost. Refactoring only succeeds when the new boundaries still protect the business and reduce the problems caused by the old boundary.
 
-## 21. Ví dụ Java trước và sau
+## 21. Before-and-After Java Example
 
-Một thiết kế quá rộng có thể bắt đầu như:
+An overly broad design might start as:
 
 ```java
 public final class Order {
@@ -702,9 +702,9 @@ public final class Order {
 }
 ```
 
-`Order` lúc này đang điều khiển trạng thái của nhiều lifecycle khác nhau.
+Here `Order` drives the state of several different lifecycles.
 
-Một thiết kế có boundary rõ hơn:
+A design with clearer boundaries:
 
 ```java
 public final class Order {
@@ -715,7 +715,7 @@ public final class Order {
 
     public void changeShippingAddress(Address address) {
         if (!status.allowsAddressChange()) {
-            throw new DomainException("Order không cho phép đổi địa chỉ");
+            throw new DomainException("Order does not allow address change");
         }
         this.shippingAddress = address;
     }
@@ -732,7 +732,7 @@ public final class Payment {
 
     public void capture() {
         if (!status.canCapture()) {
-            throw new DomainException("Payment không thể capture");
+            throw new DomainException("Payment cannot be captured");
         }
         status = PaymentStatus.CAPTURED;
     }
@@ -749,18 +749,18 @@ public final class Shipment {
 
     public void dispatch() {
         if (!status.canDispatch()) {
-            throw new DomainException("Shipment không thể dispatch");
+            throw new DomainException("Shipment cannot be dispatched");
         }
         status = ShipmentStatus.DISPATCHED;
     }
 }
 ```
 
-Ba aggregate có thể cùng dùng `OrderId` để liên kết nghiệp vụ mà không cần một object graph khổng lồ.
+All three aggregates can use `OrderId` to link in business terms without requiring one huge object graph.
 
-## 22. Tách aggregate có thể làm thay đổi cách xử lý transaction
+## 22. Splitting Aggregates Can Change Transaction Handling
 
-Sau refactor, một use case có thể trở thành:
+After refactoring, a use case may become:
 
 ```text
 Command
@@ -775,48 +775,47 @@ Application Service
   +--> publish OrderSubmitted
           |
           +--> Payment workflow
-          |
           +--> Shipment workflow
 ```
 
-Đây là thay đổi kiến trúc quan trọng. Đội phát triển phải xác định rõ:
+This is a significant architectural change. The development team must clearly establish:
 
-- trạng thái nào là nguồn sự thật;
-- event nào được phát hành;
-- consumer có thể xử lý lại không;
-- cần idempotency ở đâu;
-- lỗi giữa các bước được xử lý thế nào;
-- nghiệp vụ có chấp nhận eventual consistency không.
+- which state is the source of truth;
+- which events are published;
+- whether consumers can reprocess;
+- where idempotency is needed;
+- how failures between steps are handled;
+- whether the business accepts eventual consistency.
 
-Aggregate nhỏ hơn không tự động giải quyết những câu hỏi này. Nó chỉ tạo ra boundary để các câu hỏi được trả lời rõ ràng hơn.
+Smaller aggregates do not automatically solve these questions. They only establish boundaries so these questions can be answered more clearly.
 
-## 23. Các lỗi refactor thường gặp
+## 23. Common Refactoring Mistakes
 
-### Tách theo bảng database
+### Splitting by Database Table
 
-Mỗi bảng được biến thành một aggregate chỉ vì bảng có primary key. Cách này bỏ qua invariant nghiệp vụ.
+Each table becomes an aggregate merely because it has a primary key. This ignores business invariants.
 
-### Tách theo class
+### Splitting by Class
 
-Mỗi entity thành một aggregate để làm object nhỏ. Kết quả là nhiều invariant phải đi qua service bên ngoài.
+Every entity becomes an aggregate just to make objects small. As a result, many invariants must move into external services.
 
-### Tách để giảm query
+### Splitting Just to Reduce Queries
 
-Một aggregate được tách chỉ vì query chậm, trong khi invariant thực sự yêu cầu atomicity. Khi đó performance có thể tốt hơn nhưng correctness giảm.
+An aggregate is split solely because a query is slow, even though invariants genuinely require atomicity. Performance may improve while correctness drops.
 
-### Gom theo transaction tiện nhất
+### Grouping by Most Convenient Transaction
 
-Mọi object được gom để có một `save()` duy nhất. Đây là cách dùng persistence transaction để quyết định domain boundary.
+All objects are lumped together to have a single `save()`. This lets persistence transactions dictate domain boundaries.
 
-### Dùng event cho mọi quan hệ
+### Using Events for Every Relationship
 
-Một số invariant mạnh bị chuyển thành eventual consistency chỉ để tránh aggregate lớn. Đây là thay đổi nghiệp vụ cần được chấp nhận rõ ràng.
+Some strong invariants are turned into eventual consistency merely to avoid a large aggregate. This is a business change that must be explicitly accepted.
 
-## 24. Aggregate boundary và bounded context
+## 24. Aggregate Boundaries and Bounded Contexts
 
-Aggregate là tactical boundary bên trong một domain model. Bounded context là boundary của một model và ngôn ngữ cụ thể. Hai khái niệm liên quan nhưng khác nhau.
+An aggregate is a tactical boundary inside one domain model. A bounded context is the boundary of a specific model and language. The two concepts are related yet distinct.
 
-Ví dụ:
+For example:
 
 ```text
 Ordering Context
@@ -830,116 +829,116 @@ Fulfillment Context
   └── Shipment aggregate
 ```
 
-Cùng từ “Order” hoặc “Customer” có thể mang ý nghĩa khác nhau trong các context. Vì vậy, việc cố tạo một aggregate khổng lồ dùng chung cho toàn hệ thống thường là dấu hiệu model đang vượt qua boundary của một bounded context.
+The same word "Order" or "Customer" can carry different meanings across contexts. Therefore, trying to build one giant aggregate shared across the whole system is often a sign the model is crossing a bounded context boundary.
 
-## 25. Aggregate boundary và ubiquitous language
+## 25. Aggregate Boundaries and Ubiquitous Language
 
-Khi xác định aggregate, hãy dùng ngôn ngữ của domain expert.
+When defining aggregates, use the domain expert's language.
 
-Nếu chuyên gia nói:
+If the expert says:
 
-> “Đơn hàng được xác nhận trước, sau đó bộ phận thanh toán xử lý giao dịch.”
+> "The order is confirmed first, then the billing department processes the transaction."
 
-thì câu nói này gợi ý hai trách nhiệm có thể có lifecycle khác nhau.
+that statement suggests two responsibilities that may have different lifecycles.
 
-Nếu chuyên gia nói:
+If the expert says:
 
-> “Trong lúc xác nhận, tổng tiền và các dòng hàng phải được kiểm tra cùng nhau.”
+> "During confirmation, the total amount and line items must be checked together."
 
-thì đó là tín hiệu mạnh cho một invariant trong cùng boundary.
+that is a strong signal for an invariant within the same boundary.
 
-Aggregate boundary vì vậy nên xuất phát từ hành vi và quy tắc mà domain expert hiểu, sau đó được kiểm chứng bằng transaction và concurrency.
+Aggregate boundaries should therefore originate from behaviors and rules understood by domain experts, then be verified via transactions and concurrency.
 
-## 26. Một heuristic thực dụng
+## 26. A Practical Heuristic
 
-Có thể dùng chuỗi câu hỏi sau trong design session:
+You can use the following sequence of questions in a design session:
 
 ```text
-1. Root này bảo vệ invariant nào?
+1. Which invariants does this root protect?
              |
              v
-2. Invariant cần dữ liệu nào?
+2. Which data do the invariants need?
              |
              v
-3. Dữ liệu nào phải thay đổi atomically?
+3. Which data must change atomically?
              |
              v
-4. Những phần nào có lifecycle riêng?
+4. Which parts have separate lifecycles?
              |
              v
-5. Những phần nào có concurrency riêng?
+5. Which parts have separate concurrency?
              |
              v
-6. Boundary hiện tại có quá rộng không?
+6. Is the current boundary too broad?
 ```
 
-Nếu một object chỉ được giữ trong aggregate vì “có quan hệ” hoặc “ORM map như vậy”, đó là lý do yếu. Nếu object cần thiết để bảo vệ invariant và phải thay đổi atomically, đó là lý do mạnh hơn.
+If an object is kept inside an aggregate only because "it has a relationship" or "ORM maps it that way", that is a weak reason. If the object is necessary to protect invariants and must change atomically, that is a stronger reason.
 
-## 27. Checklist review aggregate
+## 27. Aggregate Review Checklist
 
-Trước khi chấp nhận một aggregate, đội phát triển có thể hỏi:
+Before accepting an aggregate, the development team can ask:
 
-- Root có invariant rõ ràng không?
-- Mọi entity bên trong có tham gia bảo vệ invariant của root không?
-- Có entity nào có lifecycle độc lập không?
-- Có entity nào thường xuyên được cập nhật bởi use case khác không?
-- Một command nhỏ có phải load phần lớn aggregate không?
-- Transaction có giữ lock quá lâu không?
-- Optimistic locking conflict có cao không?
-- Aggregate có tham chiếu aggregate khác bằng identity khi phù hợp không?
-- Repository có phải tải graph lớn chỉ để xử lý command nhỏ không?
-- Có logic thuộc bounded context khác đang bị kéo vào không?
-- Những thay đổi liên quan có thực sự cần atomicity không?
-- Nếu tách aggregate, domain có chấp nhận eventual consistency không?
-- Event hoặc application service có thể điều phối phần còn lại không?
+- Does the root have clear invariants?
+- Does every internal entity participate in protecting the root's invariants?
+- Does any entity have an independent lifecycle?
+- Is any entity frequently updated by other use cases?
+- Must a small command load most of the aggregate?
+- Do transactions hold locks for too long?
+- Are optimistic locking conflicts high?
+- Does the aggregate reference other aggregates by identity where appropriate?
+- Must the repository load a large graph just to handle a small command?
+- Is logic from another bounded context being pulled in?
+- Do related changes genuinely require atomicity?
+- If the aggregate is split, does the domain accept eventual consistency?
+- Can events or application services orchestrate the rest?
 
-Nếu nhiều câu trả lời cho thấy các phần có lifecycle và invariant riêng, boundary nên được xem xét lại.
+If many answers indicate parts have separate lifecycles and invariants, the boundary should be re-evaluated.
 
-## 28. Ví dụ decision table
+## 28. Example Decision Table
 
-| Tình huống | Cùng aggregate? | Lý do |
+| Scenario | Same Aggregate? | Reason |
 |---|---:|---|
-| Hai entity phải thay đổi cùng transaction để giữ invariant | Có thể | Atomicity là yêu cầu domain |
-| Entity chỉ được đọc để hiển thị | Thường không | Không cần đưa vào consistency boundary |
-| Entity có lifecycle riêng | Thường không | Có boundary thay đổi riêng |
-| Entity thuộc bounded context khác | Thường không | Model boundary khác |
-| Hai entity chỉ liên kết bằng identity | Có thể tách | Quan hệ không bắt buộc cùng aggregate |
-| Cùng được lưu trong một bảng | Chưa đủ kết luận | Persistence model không quyết định domain boundary |
-| Cùng thay đổi trong một use case | Chưa đủ kết luận | Use case có thể điều phối nhiều aggregate |
-| Cần cùng version để bảo vệ invariant | Có thể | Cần phân tích atomicity |
+| Two entities must change in the same transaction to preserve an invariant | Possibly | Atomicity is a domain requirement |
+| Entity is only read for display | Usually no | No need to place inside the consistency boundary |
+| Entity has its own lifecycle | Usually no | Has a separate change boundary |
+| Entity belongs to another bounded context | Usually no | Different model boundary |
+| Two entities are linked only by identity | Can split | Relationship does not mandate same aggregate |
+| Stored together in one table | Insufficient evidence | Persistence model does not decide domain boundary |
+| Modified together in one use case | Insufficient evidence | Use case can orchestrate multiple aggregates |
+| Must share a version to protect an invariant | Possibly | Needs atomicity analysis |
 
-Từ “có thể” trong bảng là có chủ ý. Aggregate boundary là quyết định domain, không phải quy tắc cơ học.
+The word "possibly" in the table is intentional. Aggregate boundaries are domain decisions, not mechanical rules.
 
-## 29. Cách đánh giá sau khi refactor
+## 29. How to Evaluate After Refactoring
 
-Sau khi tách aggregate, cần đánh giá ít nhất bốn nhóm kết quả:
+After splitting an aggregate, evaluate at least four outcome groups:
 
 ```text
 Correctness
-  ├── invariant vẫn được bảo vệ
-  └── trạng thái lỗi được xử lý đúng
+  ├── invariants remain protected
+  └── error states are handled properly
 
 Performance
-  ├── dữ liệu load giảm
-  ├── transaction ngắn hơn
-  └── query/lock hợp lý hơn
+  ├── loaded data reduced
+  ├── shorter transactions
+  └── more reasonable queries/locks
 
 Concurrency
-  ├── conflict giảm
-  └── retry giảm
+  ├── conflicts reduced
+  └── retries reduced
 
 Maintainability
-  ├── ownership rõ hơn
-  ├── use case dễ hiểu hơn
-  └── model dùng đúng ubiquitous language
+  ├── clearer ownership
+  ├── easier-to-understand use cases
+  └── model uses proper ubiquitous language
 ```
 
-Một refactor thành công phải cải thiện boundary mà không làm mất rule nghiệp vụ.
+A successful refactoring must improve boundaries without losing business rules.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Lỗi gộp quá nhiều đối tượng vào một aggregate thường xuất phát từ việc đồng nhất object graph, quan hệ dữ liệu hoặc transaction tiện lợi với consistency boundary. Trong DDD, aggregate được xác định bởi invariant, atomicity và quyền kiểm soát thay đổi của domain.
+The mistake of grouping too many objects into one aggregate usually stems from equating an object graph, data relationships, or transaction convenience with a consistency boundary. In DDD, an aggregate is defined by invariants, atomicity, and domain change control.
 
-Khi aggregate quá lớn, transaction có thể trở nên nặng, concurrency conflict tăng, repository phải tải graph lớn và ownership nghiệp vụ bị mờ. Cách xử lý là quay lại use case, xác định invariant, xác định dữ liệu cần để bảo vệ invariant, phân tích atomicity và tìm các lifecycle độc lập. Những phần có thể thay đổi độc lập có thể trở thành aggregate riêng và được liên kết bằng identity, application orchestration hoặc domain event tùy yêu cầu nhất quán.
+When an aggregate is too large, transactions can become heavy, concurrency conflicts rise, repositories must load huge graphs, and business ownership blurs. The remedy is returning to use cases, identifying invariants, identifying the data needed to protect invariants, analyzing atomicity, and finding independent lifecycles. Parts that can change independently can become separate aggregates linked by identity, application orchestration, or domain events depending on consistency needs.
 
-Một aggregate tốt không phải aggregate có ít class nhất. Đó là aggregate có boundary đủ rõ để bảo vệ invariant cần thiết, đủ nhỏ để tránh tranh chấp không cần thiết và đủ sát với ngôn ngữ nghiệp vụ để đội phát triển có thể cùng hiểu và thay đổi model một cách an toàn.
+A good aggregate is not the one with the fewest classes. It is an aggregate whose boundary is clear enough to protect required invariants, small enough to avoid unnecessary contention, and close enough to business language that the development team can understand and evolve the model safely.

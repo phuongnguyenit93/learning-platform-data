@@ -1,264 +1,264 @@
-# Version, alias và phát hành function có kiểm soát trên Alibaba Cloud
+# Versioning, Aliases, and Controlled Function Releases on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **Serverless và nền tảng ứng dụng** của module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng có thể dùng **Function Compute (FC)** để chạy đoạn xử lý HTTP, công việc nền, xử lý object từ OSS, tác vụ theo lịch hoặc phản ứng với sự kiện. Dù không phải tự quản trị ECS node, người vận hành vẫn phải phát hành mã mới **không phá hỏng người dùng đang dùng phiên bản cũ**, quan sát lỗi và có đường quay lại đủ nhanh.
+In the **Serverless and Application Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, applications can use **Function Compute (FC)** to run HTTP handlers, background jobs, OSS object processors, scheduled tasks, or event reactions. Even without managing ECS nodes, operators still need to ship new code **without breaking users on the old version**, monitor errors, and roll back fast enough.
 
-Giả sử một function tạo thumbnail từ object mới tải lên OSS đang chạy ổn định. Nhóm phát triển thay thư viện resize ảnh để hỗ trợ định dạng mới, nhưng có nguy cơ chậm hơn, đọc sai metadata hoặc tăng bộ nhớ. Nếu cập nhật trực tiếp phiên bản đang nhận toàn bộ traffic, sự cố có thể ảnh hưởng tất cả file. Công cụ phù hợp là **version**, **alias** và **canary release**:
+Suppose a function generating thumbnails from objects uploaded to OSS is running steadily. Developers swap the image-resizing library to support a new format, risking slower execution, bad metadata parsing, or higher memory use. Updating the version receiving 100% of live traffic directly risks breaking every file. The right tools are **versions**, **aliases**, and **canary releases**:
 
-- **Version:** snapshot code và cấu hình tại thời điểm publish; có số phiên bản và được giữ bất biến.
-- **Alias:** tên logic ổn định, ví dụ **PROD**, có thể chuyển trỏ từ version cũ sang version mới.
-- **Canary:** cho một tỷ lệ lượt gọi đi qua phiên bản mới trước khi nâng lên 100%.
-- **Rollback:** chuyển alias về version ổn định trước đó nếu phát hiện lỗi.
+- **Version:** an immutable snapshot of code and configuration at publish time, identified by a version number.
+- **Alias:** a stable logical name, such as **PROD**, that can be pointed from an old version to a new one.
+- **Canary:** routing a percentage of invocations through the new version before ramping to 100%.
+- **Rollback:** pointing the alias back to the previous stable version if errors appear.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **LATEST**, published version, alias, trigger và version qualifier của Function Compute 3.0.
-2. Giải thích chính xác nội dung nào được snapshot vào version và nội dung nào cấu hình độc lập.
-3. Tạo chiến lược phát hành **build → test → publish → smoke test → canary → promote/rollback**.
-4. Thiết kế lịch chuyển traffic theo trọng số và các điều kiện **go/no-go** dựa trên SLO.
-5. Kiểm tra function version thực sự được gọi từ **context** hoặc header phản hồi.
-6. Đối chiếu HTTP trigger, custom domain, API/event source và asynchronous invocation với alias.
-7. Lập phương án tương thích schema/database, xử lý sự kiện lặp, idempotency và kiểm soát side effects.
-8. Đánh giá cold start, giới hạn concurrency, chính sách warm capacity, quota và chi phí theo alias.
-9. Thực hành trên sandbox, mô phỏng lỗi phiên bản mới, rollback và kiểm tra lại đúng version.
+1. Distinguish **LATEST**, published versions, aliases, triggers, and version qualifiers in Function Compute 3.0.
+2. Explain accurately what is snapshotted into a version vs. configured independently.
+3. Build a release workflow **build → test → publish → smoke test → canary → promote/rollback**.
+4. Design weighted traffic-shifting schedules and **go/no-go** criteria grounded in SLOs.
+5. Verify which function version actually executed from **context** or response headers.
+6. Align HTTP triggers, custom domains, API/event sources, and asynchronous invocations with aliases.
+7. Plan schema/database compatibility, duplicate event handling, idempotency, and side-effect controls.
+8. Evaluate cold starts, concurrency limits, warm capacity policies, quotas, and costs per alias.
+9. Practice in a sandbox: simulate a failing new version, roll back, and verify routing back to the right version.
 
-**Phạm vi:** Bài tập trung vào **Alibaba Cloud Function Compute 3.0**; phần tương thích FC 2.0 được giải thích riêng. Màn hình Console, trường API/SDK, chính sách routing và giá dịch vụ có thể thay đổi theo region và phiên bản. Những giá trị traffic weight, latency, quota hoặc chi phí trong bài là **ví dụ thiết kế**, không phải cam kết SLA hay kết quả đã đo thực tế.
+**Scope:** This lesson focuses on **Alibaba Cloud Function Compute 3.0**; FC 2.0 compatibility is explained separately. Console screens, API/SDK fields, routing policies, and service pricing can vary by region and release. Traffic weights, latencies, quotas, and costs in this lesson are **design examples**, not SLA commitments or measured live results.
 
-## 2. Vì sao deploy một lần cho 100% traffic là rủi ro?
+## 2. Why Deploying Straight to 100% Traffic Is Risky
 
-Một function có thể qua unit test nhưng thất bại khi gặp dữ liệu thật:
+A function can pass unit tests yet fail on production data:
 
-- Thư viện mới dùng nhiều RAM hơn khi xử lý ảnh lớn.
-- Code mới ghi format message khác, khiến consumer cũ đọc sai.
-- Mã mới tương thích test DB nhưng không tương thích schema production.
-- Một thay đổi connection pool làm ApsaraDB RDS quá tải khi concurrency tăng.
-- Function truy cập OSS có quyền RAM khác sau lần chỉnh cấu hình.
-- Cold start của runtime/container image mới vượt ngưỡng p95 latency.
-- Một thay đổi logic idempotency gây ghi trùng khi sự kiện được retry.
+- A new library uses more RAM on large images.
+- New code emits a different message format, breaking older consumers.
+- New code passes against a test DB but breaks against production schema.
+- A connection pool change overloads ApsaraDB RDS as concurrency scales.
+- The function accessing OSS gets different RAM permissions after a config tweak.
+- Cold starts on a new runtime/container image breach the p95 latency threshold.
+- An idempotency logic change causes duplicate writes when events retry.
 
-Có thể phân biệt hai loại phát hành:
+Two main release patterns can be distinguished:
 
-| Loại | Thao tác | Blast radius tiềm năng |
+| Type | Action | Potential blast radius |
 | --- | --- | --- |
-| **Big-bang release** | Chuyển toàn bộ request sang code mới ngay | Gần như toàn bộ lưu lượng |
-| **Canary release** | Chuyển một phần nhỏ trước, theo dõi rồi tăng dần | Một tỷ lệ lượt gọi, nhưng side effect vẫn có thể lan rộng |
-| **Blue/green bằng alias** | Giữ hai version và chuyển tên đích sau kiểm thử | Chuyển nhanh, rollback nhanh về code cũ |
-| **Feature flag** | Code mới có thể bật/tắt tính năng mà không đổi artifact | Phụ thuộc cách đặt flags và sự tương thích |
-| **Shadow test** | Gửi dữ liệu sao chép để so phản hồi mà không gây side effects | Cần xây luồng shadow riêng; không mặc định alias tạo shadow |
+| **Big-bang release** | Switch all requests to new code immediately | Nearly all traffic |
+| **Canary release** | Route a small share first, monitor, then ramp | A portion of calls, though side effects can still spread |
+| **Blue/green via alias** | Keep two versions and flip the target name after tests | Fast cutover, fast code rollback |
+| **Feature flag** | Toggle features in code without swapping artifacts | Depends on flag placement and compatibility |
+| **Shadow test** | Mirror copies of inputs to compare outputs without side effects | Requires custom shadow pipeline; aliases do not mirror by default |
 
-**Canary không phải cách ly tuyệt đối.** Dù chỉ 5% lời gọi vào code mới, nếu code đó thay đổi schema database, xóa object hoặc phát sự kiện sai, ảnh hưởng có thể lan tới cả 95% traffic còn lại. Vì vậy **khả năng rollback code** không thay được **thiết kế tương thích dữ liệu**.
+**Canary is not absolute isolation.** Even at 5% traffic, if new code alters database schemas, deletes objects, or emits malformed events, impact can spread to the remaining 95%. Therefore **code rollback capability** never substitutes for **backward-compatible data design**.
 
-## 3. Function Compute 3.0: LATEST, version và alias
+## 3. Function Compute 3.0: LATEST, Versions, and Aliases
 
-Một function FC khi tạo có **LATEST** để phát triển và kiểm thử. Khi publish, FC tạo một **published version** có ID tăng dần, ví dụ 1, 2, 3. Alias như **PROD**, **STAGE**, **CANARY** chỉ là tên logic liên kết tới published version hoặc cơ chế routing được dịch vụ hỗ trợ.
+When created, an FC function has **LATEST** for development and testing. On publish, FC creates a **published version** with an incrementing ID, such as 1, 2, 3. Aliases like **PROD**, **STAGE**, or **CANARY** are logical names pointing to published versions or supported traffic-splitting configs.
 
 ~~~mermaid
 flowchart LR
-    DEV["Code và config đang phát triển"] --> L["LATEST - có thể chỉnh sửa"]
-    L --> P1["Publish version 1 - bất biến"]
-    L --> P2["Publish version 2 - bất biến"]
-    L --> P3["Publish version 3 - bất biến"]
+    DEV["Code and config under development"] --> L["LATEST - editable"]
+    L --> P1["Publish version 1 - immutable"]
+    L --> P2["Publish version 2 - immutable"]
+    L --> P3["Publish version 3 - immutable"]
     A["Alias PROD"] --> P1
     A -. "Canary 5%" .-> P2
-    T["HTTP/event invoker trỏ PROD"] --> A
+    T["HTTP/event invoker targets PROD"] --> A
 ~~~
 
-Sơ đồ là **trạng thái minh họa**: PROD đang dùng version 1 là major, version 2 là canary; version 3 tồn tại nhưng chưa nhận traffic qua alias này. Thực tế việc publish không phải tự động trỏ alias vào version mới.
+The diagram shows an **illustrative state**: PROD routes major traffic to version 1 with version 2 as canary; version 3 exists but receives no traffic via this alias yet. Publishing a version does not automatically repoint aliases.
 
-### 3.1. LATEST có tính chất gì?
+### 3.1. Properties of LATEST
 
-- Dùng để chỉnh code/config khi phát triển.
-- Có thể được invoke trực tiếp phục vụ test khi được cấp quyền.
-- Không nên cấu hình production trigger mặc định trỏ **LATEST** nếu yêu cầu release bất biến.
-- Sau khi chỉnh LATEST, các published versions cũ không bị chỉnh theo.
-- Khi publish version mới, FC lấy snapshot trạng thái được hỗ trợ tại thời điểm publish.
+- Used to edit code/config during development.
+- Can be invoked directly for testing when authorized.
+- Production triggers should not point to **LATEST** by default if immutable releases are desired.
+- Editing LATEST never modifies previously published versions.
+- When publishing a new version, FC snapshots the supported state at publish time.
 
-Với pipeline, **deploy lên LATEST** và **promote alias PROD** là hai hành động riêng. Deploy thành công không được đồng nghĩa tự động mở traffic production.
+In pipelines, **deploying to LATEST** and **promoting alias PROD** are two separate steps. A successful deploy must not automatically open production traffic.
 
-### 3.2. Published version bất biến
+### 3.2. Immutable Published Versions
 
-Theo tài liệu Function Compute 3.0, version được publish:
+Per Function Compute 3.0 documentation, a published version:
 
-- Có số version tăng dần và **không tái sử dụng** số cũ.
-- Là **immutable snapshot** code và các cấu hình thuộc phạm vi version.
-- Cho phép test version đó trực tiếp.
-- Có thể là đích của alias hoặc trigger được cấu hình phù hợp.
-- Có thể bị xóa bằng thao tác quản trị riêng, nhưng cần kiểm tra alias/triggers đang tham chiếu trước khi dọn.
+- Gets an incrementing version number that **is never reused**.
+- Is an **immutable snapshot** of code and version-scoped configurations.
+- Can be invoked/tested directly by version number.
+- Can be targeted by aliases or appropriately configured triggers.
+- Can be deleted via administrative action, after checking no aliases/triggers still reference it.
 
-Ví dụ, sau khi publish version 5, người vận hành không “sửa nội dung của version 5” bằng cách upload lại code. Muốn code mới thì sửa **LATEST**, test, rồi **publish một version khác**.
+For example, after publishing version 5, operators cannot "patch version 5" by uploading new code. To ship changes, edit **LATEST**, test, and **publish a new version**.
 
-### 3.3. Alias là con trỏ ổn định
+### 3.3. Aliases as Stable Pointers
 
-Alias **PROD** giúp caller giữ nguyên một đích invoke trong lúc đội phát hành chuyển giữa các version:
+Alias **PROD** lets callers keep a fixed invocation target while release teams switch versions behind it:
 
 ~~~text
-Ngày thứ nhất:
+Day 1:
   function = resize-image
   alias    = PROD
   major    = version 7
 
-Ngày thứ hai, canary:
+Day 2, canary:
   alias    = PROD
   major    = version 7 (95%)
   canary   = version 8 (5%)
 
-Khi promote:
+On promote:
   alias    = PROD
   major    = version 8 (100%)
   canary   = none
 
-Khi rollback:
+On rollback:
   alias    = PROD
   major    = version 7 (100%)
   canary   = none
 ~~~
 
-Caller phải thực sự gọi **alias PROD** thì thay đổi alias mới có tác dụng. Nếu HTTP trigger/custom domain vẫn trỏ trực tiếp **version 7** hoặc **LATEST**, chỉnh alias có thể không thay hành vi của đường gọi đó.
+Callers must actually target **alias PROD** for alias changes to take effect. If an HTTP trigger or custom domain points directly to **version 7** or **LATEST**, updating the alias will not affect that path.
 
-## 4. Chính xác cấu hình nào được snapshot vào version?
+## 4. Exactly Which Configurations Are Snapshotted in a Version?
 
-Đây là điểm dễ nhầm của **Function Compute 3.0**. Tài liệu Alibaba Cloud phân biệt các cấu hình gắn vào published version và các thành phần quản lý độc lập.
+This is a common **Function Compute 3.0** pitfall. Alibaba Cloud docs distinguish settings captured inside a published version from settings managed independently.
 
-| Thành phần | Được snapshot trong version? | Ghi chú vận hành |
+| Component | Snapshotted in version? | Operational note |
 | --- | --- | --- |
-| Code function / container artifact reference | **Có** | Phải giữ artifact/image còn khả dụng |
-| Runtime, handler, startup command | **Có** | Test runtime tương thích code |
-| Instance type, instance concurrency, lifecycle hooks | **Có** | Tác động hiệu năng/cold start |
-| Layers | **Có** | Bảo đảm layer version được giữ |
-| Environment variables | **Có** | Không nghĩ đổi LATEST sẽ sửa version cũ |
-| Logging configuration | **Có** | So log theo version/alias |
-| VPC/network config | **Có** | RDS/OSS access và security group có thể khác |
-| Storage mounts và health checks | **Có** | Test readiness và quyền filesystem |
-| Custom DNS và execution role/permissions | **Có** | Phân quyền RAM phải được review trước publish |
-| **Triggers** | **Không** | Phải tạo/gắn/kiểm tra riêng cho version hoặc alias |
-| **Asynchronous task settings** | **Không** | Có thể cấu hình riêng ở version/alias |
-| **Auto scaling/elasticity policies** | **Không** | FC 3.0 áp dụng ở cấp **alias** theo tài liệu |
+| Function code / container artifact reference | **Yes** | Underlying artifact/image must remain available |
+| Runtime, handler, startup command | **Yes** | Test runtime compatibility with code |
+| Instance type, instance concurrency, lifecycle hooks | **Yes** | Affects performance/cold starts |
+| Layers | **Yes** | Ensure referenced layer versions are retained |
+| Environment variables | **Yes** | Do not expect editing LATEST to update old versions |
+| Logging configuration | **Yes** | Compare logs by version/alias |
+| VPC/network config | **Yes** | RDS/OSS access and security groups may differ |
+| Storage mounts and health checks | **Yes** | Test readiness and filesystem permissions |
+| Custom DNS and execution role/permissions | **Yes** | Review RAM permissions before publishing |
+| **Triggers** | **No** | Must be created/attached/verified per version or alias |
+| **Asynchronous task settings** | **No** | Managed separately at version/alias level |
+| **Auto scaling/elasticity policies** | **No** | Applied at **alias** level in FC 3.0 per docs |
 
-### 4.1. Snapshot không đóng băng thế giới bên ngoài
+### 4.1. Snapshots Do Not Freeze the External World
 
-Version giữ cấu hình trong phạm vi được FC hỗ trợ, nhưng không đóng băng:
+A version preserves FC-supported settings, yet does not freeze:
 
-- Nội dung object trong OSS hoặc database bên ngoài.
-- Giá trị bí mật được function fetch runtime từ Secret Manager.
-- Quyền thực tế của một RAM role nếu policy bên ngoài bị đổi.
-- DNS records, external APIs, network gateway, endpoint và resource quotas.
-- Sự tồn tại của container image/layer bên ngoài nếu được quản lý và dọn khác.
-- Trigger/event source configuration hoặc alias mapping.
+- Object contents in OSS or external databases.
+- Secret values fetched at runtime from Secrets Manager.
+- Actual permissions of a RAM role if external policies are edited.
+- DNS records, external APIs, network gateways, endpoints, and resource quotas.
+- Existence of external container images/layers if deleted elsewhere.
+- Trigger/event source configurations or alias mappings.
 
-Vì vậy một published version không đổi code vẫn có thể bắt đầu lỗi khi RDS password bị đổi, policy IAM bị thu hồi hoặc endpoint downstream ngừng hoạt động.
+Hence an unchanged published version can still start failing if an RDS password changes, an IAM policy is revoked, or a downstream endpoint goes down.
 
-### 4.2. Bảng quản trị nguồn sự thật
+### 4.2. Source-of-Truth Governance Table
 
-| Artifact hoặc setting | Owner | Cách version/rollback |
+| Artifact or setting | Owner | Versioning/rollback approach |
 | --- | --- | --- |
-| Function code/binary | CI/CD | Immutable artifact, publish version mới |
-| FC function config | Platform/CI | Version snapshot, kiểm tra diff |
-| Alias PROD routing | Release controller/owner | Audit update và rollback mapping |
-| Triggers, custom domain | Platform integration | IaC và kiểm thử invoke đúng qualifier |
-| Async task settings | Platform/operations | Quản lý tách khỏi snapshot |
-| DB schema | Data owner | Migration tương thích tiến/lùi |
-| OSS/RDS/VPC/RAM | Infrastructure owners | IaC/audit/recovery độc lập |
-| Feature flags | Application owner | Lịch bật/tắt và quyền riêng |
+| Function code/binary | CI/CD | Immutable artifact, publish new version |
+| FC function config | Platform/CI | Version snapshot, inspect diffs |
+| Alias PROD routing | Release controller/owner | Audit updates and roll back mapping |
+| Triggers, custom domains | Platform integration | IaC and invoke tests against exact qualifier |
+| Async task settings | Platform/operations | Managed independently of snapshots |
+| DB schema | Data owner | Forward/backward-compatible migrations |
+| OSS/RDS/VPC/RAM | Infrastructure owners | Independent IaC/auditing/recovery |
+| Feature flags | Application owner | Toggle schedule and separate permissions |
 
-Một release đạt yêu cầu phải có bản ghi **image/code commit**, **published version**, **alias mapping**, **trigger target** và trạng thái downstream. Nếu chỉ ghi “đã deploy v2”, người trực xử lý sự cố không đủ dữ liệu để rollback an toàn.
+An acceptable release record logs **image/code commit**, **published version**, **alias mapping**, **trigger target**, and downstream status. Writing only "deployed v2" leaves on-call responders lacking the data to roll back safely.
 
-## 5. Phân biệt FC 3.0 và FC 2.0
+## 5. Distinguishing FC 3.0 and FC 2.0
 
-Trong **Function Compute 3.0**, versions và aliases là tài nguyên ở **cấp function**. FC 2.0 sử dụng mô hình service có cách quản lý versions/aliases khác. Tài liệu tương thích Alibaba Cloud nêu các trường hợp function chuyển từ 2.0 có versions/aliases được chia sẻ hoặc ràng buộc với service cũ, dẫn tới những giới hạn khi xóa.
+In **Function Compute 3.0**, versions and aliases are **function-level** resources. FC 2.0 used a service model with different version/alias management. Alibaba Cloud compatibility docs note that migrated 2.0 functions can have shared or service-bound versions/aliases creating deletion constraints.
 
-| Chủ đề | FC 3.0 cho function mới | FC 2.0/đối tượng chuyển đổi |
+| Topic | FC 3.0 for new functions | FC 2.0/migrated entities |
 | --- | --- | --- |
-| Phạm vi version/alias | Theo function | Có thể theo service hoặc ràng buộc tương thích |
-| Mô hình network/role/logging | Theo function và version snapshot | Một số config lịch sử ở service level |
-| Published version | Snapshot immutable | Tính năng tồn tại nhưng scope khác |
-| Alias routing | Theo function alias | Phải đọc tài liệu riêng cho API/legacy |
-| CLI/API mẫu | Dùng FC 3.0 docs/SDK | Không sao chép endpoint service-level 2.0 |
-| Xóa version/alias | Kiểm tra dependency trước khi xóa | Có thể bị chặn ở function được migrate |
+| Version/alias scope | Per function | May be service-scoped or carry compatibility constraints |
+| Network/role/logging model | Per function and version snapshot | Some historical configs at service level |
+| Published version | Immutable snapshot | Exists, with different scoping |
+| Alias routing | Per function alias | Must consult legacy/API docs |
+| CLI/API examples | Use FC 3.0 docs/SDK | Do not copy 2.0 service-level endpoints |
+| Deleting version/alias | Check dependencies first | May be blocked on migrated functions |
 
-**Quan trọng:** Một ví dụ REST API có đường dẫn **/services/{serviceName}/aliases** thường thuộc bối cảnh FC 2.0/legacy; không tự lấy ví dụ đó làm API đúng cho FC 3.0 mới. Trong bài thực hành ưu tiên Console của FC 3.0 hoặc SDK/Serverless Devs được tài liệu hiện hành ghi rõ hỗ trợ.
+**Important:** A REST API path like **/services/{serviceName}/aliases** belongs to **FC 2.0/legacy**; do not treat it as the right API for new FC 3.0 resources. In labs, use the FC 3.0 Console or SDK/Serverless Devs versions documented for FC 3.0.
 
-## 6. Luồng release an toàn: từ code đến traffic
+## 6. Safe Release Flow: From Code to Traffic
 
 ~~~mermaid
 flowchart TD
-    A["Commit code + review"] --> B["Build artifact và test"]
-    B --> C["Deploy code/config lên LATEST"]
+    A["Commit code + review"] --> B["Build artifact and test"]
+    B --> C["Deploy code/config to LATEST"]
     C --> D["Smoke/integration test LATEST"]
-    D --> E{"Chất lượng đạt?"}
-    E -->|Không| F["Fix, build lại, không mở PROD"]
-    E -->|Có| G["Publish immutable version mới"]
-    G --> H["Invoke version cụ thể để smoke test"]
-    H --> I{"Test và migration gate đạt?"}
-    I -->|Không| J["Không đổi alias, điều tra"]
-    I -->|Có| K["Canary trên alias PROD ở tỷ lệ nhỏ"]
-    K --> L["Quan sát version-specific SLO"]
+    D --> E{"Quality passes?"}
+    E -->|No| F["Fix, rebuild, do not open PROD"]
+    E -->|Yes| G["Publish new immutable version"]
+    G --> H["Invoke specific version for smoke test"]
+    H --> I{"Tests and migration gate pass?"}
+    I -->|No| J["Do not change alias, investigate"]
+    I -->|Yes| K["Canary on alias PROD at small percentage"]
+    K --> L["Monitor version-specific SLOs"]
     L --> M{"Pass go/no-go?"}
-    M -->|Không| N["Dừng canary, rollback alias"]
-    M -->|Có| O["Nâng trọng số theo từng nấc"]
-    O --> P["Promote major lên version mới"]
-    P --> Q["Quan sát hậu phát hành và lưu rollback version"]
+    M -->|No| N["Halt canary, roll back alias"]
+    M -->|Yes| O["Step up weights incrementally"]
+    O --> P["Promote major to new version"]
+    P --> Q["Post-release monitoring and keep rollback version"]
 ~~~
 
-### 6.1. Release gate tối thiểu
+### 6.1. Minimum Release Gates
 
-| Gate | Câu hỏi bắt buộc |
+| Gate | Mandatory check |
 | --- | --- |
-| Build | Artifact có tái lập, không chứa secret, test pass? |
-| Security | Dependency scan, image permissions, RAM role có đúng? |
-| Function config | Memory, timeout, network, environment, layers đã review? |
-| Compatibility | DB migration, event schema, idempotency, API contract an toàn? |
-| Published version | Version mới thực sự được publish và bất biến? |
-| Direct smoke | Invoke đúng version mới, không qua PROD? |
-| Alias routing | PROD đang trỏ major/canary nào? |
-| Metrics | Có dashboard và log phân tách theo resolved version? |
-| Rollback | Major version cũ còn tồn tại và có thể xử lý workload hiện tại? |
-| Approval | Ai được cập nhật PROD và ghi nhật ký thay đổi? |
+| Build | Reproducible artifact, zero secrets, tests pass? |
+| Security | Dependency scans, image permissions, right RAM role? |
+| Function config | Memory, timeout, network, environment, layers reviewed? |
+| Compatibility | DB migrations, event schemas, idempotency, API contracts safe? |
+| Published version | New version actually published and immutable? |
+| Direct smoke | Invoked new version directly, bypassing PROD? |
+| Alias routing | Which major/canary does PROD currently point to? |
+| Metrics | Dashboards and logs split by resolved version? |
+| Rollback | Does old major version still exist and handle current workload? |
+| Approval | Who is authorized to update PROD and record change logs? |
 
-### 6.2. Không lẫn deploy, publish và release
+### 6.2. Do Not Confuse Deploy, Publish, and Release
 
-- **Deploy:** đưa code/config mới vào function LATEST.
-- **Publish:** tạo version bất biến từ LATEST.
-- **Release:** đổi traffic qua alias, trigger hoặc route có kiểm soát.
-- **Promote:** đưa version mới trở thành major 100% sau khi đạt gate.
-- **Rollback:** đổi routing để ngừng nhận traffic mới ở version lỗi và dùng lại version ổn định.
+- **Deploy:** push new code/config into function LATEST.
+- **Publish:** create an immutable version snapshot from LATEST.
+- **Release:** shift traffic via alias, trigger, or controlled route.
+- **Promote:** make the new version 100% major once gates pass.
+- **Rollback:** switch routing to stop sending new traffic to the faulty version and revert to a stable one.
 
-Một pipeline có thể deploy/publish tự động, nhưng yêu cầu approval hoặc metrics gate trước khi sửa alias PROD.
+A pipeline can automate deploy/publish while requiring human approval or metric gates before updating alias PROD.
 
-## 7. Tạo version từ LATEST trên FC Console
+## 7. Creating a Version from LATEST in FC Console
 
-Các bước khái niệm theo giao diện FC 3.0:
+Conceptual steps in the FC 3.0 UI:
 
-1. Đăng nhập Alibaba Cloud với principal có quyền phù hợp; chọn **region** đúng.
-2. Vào **Function Compute → Functions**, mở function cần phát hành.
-3. Trên **Code/Configurations** của **LATEST**, deploy thay đổi code hoặc cấu hình đã duyệt.
-4. Test LATEST với payload điển hình và trường hợp lỗi; xem request ID, logs và downstream.
-5. Mở mục **Versions / Version Management**, chọn **Publish Version**.
-6. Ghi mô tả release: commit SHA, lý do, schema compatibility, issue link và người phê duyệt.
-7. Kiểm tra version number được dịch vụ cấp, ví dụ **12**, sau đó invoke trực tiếp version 12 trong Console.
-8. Ghi version ID, code artifact digest và snapshot config vào release record.
-9. **Chưa đổi PROD** cho tới khi hoàn tất smoke/integration/security gate.
+1. Sign in to Alibaba Cloud as an authorized principal; select the right **region**.
+2. Go to **Function Compute → Functions** and open the target function.
+3. Under **Code/Configurations** of **LATEST**, deploy reviewed code or config changes.
+4. Test LATEST with typical payloads and error cases; inspect request IDs, logs, and downstream calls.
+5. Open **Versions / Version Management** and click **Publish Version**.
+6. Enter release notes: commit SHA, rationale, schema compatibility, issue link, and approver.
+7. Note the service-assigned version number, e.g., **12**, then directly invoke version 12 in Console.
+8. Record version ID, code artifact digest, and snapshot config in the release log.
+9. **Do not modify PROD** until smoke/integration/security gates pass.
 
-Theo hướng dẫn FC 2026, muốn publish version mới thì code hoặc cấu hình phải thay đổi so với bản đã publish trước. Không nên “publish thêm một version để có số đẹp” mà không thay nội dung.
+Per FC 2026 guidance, publishing a new version requires code or config changes compared to the last published version. Avoid "publishing an empty version just to get a nicer number."
 
-### 7.1. Những gì cần test trước khi publish
+### 7.1. What to Test Before Publishing
 
-- Handler trả output/error theo contract.
-- Timeout, memory và instance concurrency đạt yêu cầu.
-- Environment variables, layers, logging và RAM role đúng.
-- VPC network/SG/OSS/RDS kết nối đúng, không phải localhost/mock.
-- Code có structured logs và correlation ID.
-- Payload edge cases: thiếu field, file lớn, Unicode, batch, retry, timeout.
-- Nếu dùng container image, image platform/runtime/startup command phù hợp.
-- Không có secret hard-code trong source, image hoặc function config in logs.
+- Handler returns expected outputs/errors per contract.
+- Timeout, memory, and instance concurrency meet targets.
+- Environment variables, layers, logging, and RAM role are accurate.
+- VPC network/SG/OSS/RDS connect properly—no localhost/mock leftovers.
+- Structured logs and correlation IDs work.
+- Edge-case payloads: missing fields, large files, Unicode, batches, retries, timeouts.
+- For container images: image platform/runtime/startup command match.
+- Zero hardcoded secrets in source, images, or logged configs.
 
-### 7.2. Published version không cần tự có trigger mới
+### 7.2. Published Versions Do Not Auto-Inherit Triggers
 
-Tài liệu FC 3.0 nêu rằng **triggers không nằm trong version snapshot** và version mới được publish **không tự mang trigger**. Phải cấu hình invocation path phù hợp (trực tiếp test version, trigger trỏ alias, hoặc trigger riêng khi cần). Nếu người vận hành nghĩ “publish là HTTP production tự chuyển”, họ có thể tạo version mới nhưng hoàn toàn không có traffic hoặc ngược lại trigger vẫn trỏ LATEST.
+FC 3.0 docs specify **triggers are outside version snapshots**, so newly published versions **do not automatically gain triggers**. Configure explicit invocation paths (direct version test, trigger bound to alias, or dedicated triggers). If an operator assumes "publishing automatically shifts production HTTP," the new version may get zero traffic—or worse, triggers remain stuck on LATEST.
 
-## 8. Tạo alias PROD và quản lý đích gọi ổn định
+## 8. Creating Alias PROD and Managing a Stable Target
 
-Sau khi có version ổn định, tạo alias qua **Manage Aliases / Alias Management**:
+Once a stable version exists, create an alias under **Manage Aliases / Alias Management**:
 
 ~~~text
 Function:        checkout-handler
@@ -269,43 +269,43 @@ Canary:          disabled
 Description:     Stable production routing, approved release R-2026-11
 ~~~
 
-Cấu hình là **đặc tả minh họa**, không phải JSON dùng gọi API thật. Alias PROD ở đây trỏ toàn bộ lượt gọi qua alias tới version 11.
+This configuration is an **illustrative spec**, not live API JSON. Alias PROD routes 100% of alias invocations here to version 11.
 
-### 8.1. Tại sao không tạo alias cho mọi Git commit?
+### 8.1. Why Not Create a New Alias for Every Git Commit?
 
-Alias là tên môi trường hoặc điểm routing **ổn định theo mục đích**: PROD, STAGE, hoặc một tên được quy chuẩn. Version là snapshot bất biến gắn với từng release. Nếu đổi tên alias mỗi lần phát hành, caller/trigger phải đổi theo và không tận dụng được mục tiêu “đích ổn định”.
+Aliases represent **purpose-driven environment or routing pointers**: PROD, STAGE, or standardized names. Versions are immutable snapshots per release. Renaming aliases on every release forces callers/triggers to update too, defeating the purpose of a "stable target."
 
-### 8.2. Tránh để production gọi LATEST
+### 8.2. Prevent Production from Calling LATEST
 
-Các đường gọi thường gặp:
+Common entry points:
 
-| Đường vào | Cần kiểm tra trước release |
+| Entry point | Check before release |
 | --- | --- |
-| HTTP trigger | Version/Alias được trigger gắn tới |
-| Custom domain/path routing | Target function và Version/Alias cho từng route |
-| Direct InvokeFunction API/SDK | Qualifier là alias PROD hay version cụ thể |
-| OSS/EventBridge/event trigger | Trigger target và qualifier chính xác |
-| Time trigger | Có gắn alias PROD hay LATEST |
-| Async task hoặc destination | Destination/version/alias và task settings |
-| Workflows/other services | Endpoint/qualifier trong cấu hình upstream |
+| HTTP trigger | Version/Alias targeted by the trigger |
+| Custom domain/path routing | Target function and Version/Alias per route |
+| Direct InvokeFunction API/SDK | Qualifier set to alias PROD vs. pinned version |
+| OSS/EventBridge/event triggers | Exact trigger target and qualifier |
+| Time trigger | Bound to alias PROD vs. LATEST |
+| Async tasks or destinations | Target destination/version/alias and task settings |
+| Workflows/other services | Upstream endpoint/qualifier config |
 
-**Đổi alias không tác động đến request trực tiếp gọi một published version khác**. Muốn release an toàn phải kiểm kê mọi entry point và bảo đảm production sử dụng alias phù hợp hoặc có quy trình phối hợp riêng.
+**Updating an alias does not affect callers invoking a specific published version directly.** Safe releases require inventorying every entry point and ensuring production routes through the intended alias or follows a coordinated rollout.
 
-### 8.3. Tổ chức aliases
+### 8.3. Organizing Aliases
 
-| Alias | Mục đích | Nguyên tắc |
+| Alias | Purpose | Principle |
 | --- | --- | --- |
-| DEV | Test phát triển nếu cần | Có thể ngắn hạn; không gắn dữ liệu production |
-| STAGE | Kiểm thử trước release | Có thể trỏ version đã publish với test downstream |
-| PROD | Đích gọi production ổn định | Yêu cầu approval, monitor, rollback |
-| CANARY | Một môi trường test riêng (nếu cần) | Khác cơ chế canary weighted trên PROD |
-| DR | Điểm điều hướng dự phòng theo thiết kế | Không tự là multi-region failover |
+| DEV | Dev testing if needed | Short-lived; never attached to production data |
+| STAGE | Pre-release testing | Points to published version with test downstreams |
+| PROD | Stable production target | Requires approval, monitoring, rollback |
+| CANARY | Separate test alias (if needed) | Distinct from weighted canary inside PROD |
+| DR | Standby failover target per design | Does not automatically provide multi-region failover |
 
-**Alias CANARY độc lập** và **canary weighted routing trong alias PROD** là hai cách khác nhau. Việc tạo một alias tên CANARY không tự chuyển 5% production traffic sang đó; cần caller/routing tương ứng.
+A **separate CANARY alias** and **weighted canary routing inside alias PROD** are two different patterns. Creating an alias named CANARY does not send 5% of production traffic there automatically; callers or routers must send traffic to it.
 
-## 9. Canary routing: major và canary weight
+## 9. Canary Routing: Major and Canary Weights
 
-FC cho phép cấu hình một **major version** và **canary release version** với trọng số. Ví dụ:
+FC allows configuring a **major version** and a **canary release version** with a traffic weight. Example:
 
 ~~~text
 Alias PROD:
@@ -313,79 +313,79 @@ Alias PROD:
     Canary version          = 12
     Canary version weight   = 5%
 
-Khi một invocation đi qua PROD:
+When an invocation hits PROD:
     Expected ~95% -> version 11
     Expected ~5%  -> version 12
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    USER["HTTP/SDK/trigger gọi alias PROD"] --> A["Alias PROD weighted routing"]
-    A -->|"95% kỳ vọng"| V11["Version 11 - major stable"]
-    A -->|"5% kỳ vọng"| V12["Version 12 - canary"]
+    USER["HTTP/SDK/trigger calls alias PROD"] --> A["Alias PROD weighted routing"]
+    A -->|"~95% expected"| V11["Version 11 - major stable"]
+    A -->|"~5% expected"| V12["Version 12 - canary"]
     V11 --> DB["DB / OSS / downstream"]
     V12 --> DB
 ~~~
 
-**Lưu ý:** Trọng số phân bổ lượt gọi, không hứa chính xác 5 trên 100 lần gọi, và **không mặc định sticky theo user/session**. Một người dùng gọi liên tiếp có thể đi vào hai version khác nhau, tùy cơ chế phân phối. Cần thiết kế API backward compatibility và state management thay vì giả định cùng user luôn chạy ở version canary hoặc stable.
+**Note:** Weights distribute invocations probabilistically—not guaranteed exactly 5 out of 100 calls—and **are not user/session-sticky by default**. Consecutive calls from one user may hit different versions depending on routing. Design APIs for backward compatibility and external state management rather than assuming a user sticks to one version.
 
-### 9.1. Ước lượng số invocation canary
+### 9.1. Estimating Canary Invocation Counts
 
-Giả sử alias có **20.000 invocations** trong cửa sổ đo, weight canary **5%**:
+Suppose an alias sees **20,000 invocations** in a measurement window at **5%** canary weight:
 
 \[
 E[N_{\text{canary}}]=20.000\times0,05=1.000
 \]
 
-Kết quả thực có thể dao động. Nếu mỗi invocation được chọn độc lập với xác suất tương tự, độ lệch chuẩn ước lượng theo mô hình Bernoulli:
+Actual counts fluctuate. Assuming roughly independent draws with similar probability, the Bernoulli standard deviation estimate is:
 
 \[
 \sigma\approx\sqrt{n p(1-p)}
 =\sqrt{20.000\times0,05\times0,95}\approx30,8
 \]
 
-Mô hình thống kê chỉ giúp hiểu **không nên mong đúng tuyệt đối 1.000**; cơ chế routing, trigger, retry, sample window và observability thực tế có thể khác giả định độc lập.
+This statistical model only illustrates **why you should not expect an exact 1,000**; real routing, triggers, retries, sample windows, and observability can diverge from independence.
 
-### 9.2. Đừng đánh giá p99 trên mẫu quá nhỏ
+### 9.2. Do Not Judge p99 on Tiny Samples
 
-Nếu canary chỉ nhận **50 requests** trong 10 phút, một phép đo p99 không ổn định và dễ bỏ qua những lỗi hiếm. Có thể cần:
-- Tăng thời gian cửa sổ đo.
-- Bắt đầu bằng synthetic traffic đủ đa dạng.
-- Chờ đủ số invocation trước khi quyết định.
-- Kiểm tra error rate, p95, p99 và các metrics ứng dụng.
-- Đánh giá từng loại payload/tenant/region, không chỉ average toàn dịch vụ.
+If the canary sees only **50 requests** in 10 minutes, p99 is noisy and misses rare bugs. Consider:
+- Extending the observation window.
+- Starting with diverse synthetic traffic.
+- Waiting for sufficient invocation counts before deciding.
+- Tracking error rates, p95, p99, and application metrics.
+- Evaluating per payload type/tenant/region rather than just service-wide averages.
 
-### 9.3. Canary không phân chia quyền ghi vào database
+### 9.3. Canary Does Not Partition Database Writes
 
-Nếu code version 12 ghi cột mới hoặc thay đổi event payload, cùng database và OSS vẫn phục vụ version 11. Vì vậy quy tắc phát hành phải là:
+If version 12 writes a new column or changes event payloads, the same database and OSS still serve version 11. Therefore the release rule must be:
 
-**Một trạng thái dữ liệu shared mà cả stable và canary đều xử lý được trong giai đoạn chạy song song.**
+**Shared data state must remain readable and processable by both stable and canary during parallel execution.**
 
-Nếu không đạt điều kiện đó, trọng số 1% vẫn có thể làm lỗi cho các request còn lại.
+If that rule fails, even 1% canary traffic can break the remaining requests.
 
-## 10. Lộ trình canary theo nấc và tiêu chí dừng
+## 10. Stepwise Canary Schedule and Stop Criteria
 
-Một lộ trình ví dụ:
+Example schedule:
 
-| Giai đoạn | Canary weight | Mục tiêu | Gate trước khi tăng |
+| Stage | Canary weight | Purpose | Gate before advancing |
 | --- | ---: | --- | --- |
-| Direct test | 0% | Invoke version mới riêng | Contract/integration pass |
-| Canary A | 1% | Phát hiện lỗi nghiêm trọng | Error/latency không xấu |
-| Canary B | 5% | Nhiều payload hơn | Đủ samples và SLO pass |
-| Canary C | 10% | Quan sát downstream load | DB/OSS/event metrics ổn |
-| Canary D | 25% | Kiểm tra behavior dưới tải lớn hơn | No abnormal cost/retry |
-| Canary E | 50% | So sánh phiên bản song song | SLO và compatibility pass |
-| Promote | 100% | Version mới là major | Approval và rollback ready |
-| Post-deploy | 100% | Theo dõi sau release | Không có hồi quy muộn |
+| Direct test | 0% | Invoke new version directly | Contract/integration pass |
+| Canary A | 1% | Catch severe bugs | Error/latency not degraded |
+| Canary B | 5% | Wider payload coverage | Sufficient samples and SLOs pass |
+| Canary C | 10% | Observe downstream load | DB/OSS/event metrics healthy |
+| Canary D | 25% | Validate under higher load | No abnormal cost/retries |
+| Canary E | 50% | Side-by-side version comparison | SLOs and compatibility pass |
+| Promote | 100% | New version becomes major | Approval and rollback ready |
+| Post-deploy | 100% | Post-release watch | No late regressions |
 
-**Đây là lộ trình gợi ý, không phải chức năng tự chạy mặc định của Console.** Một pipeline muốn nâng theo nấc phải được triển khai bằng automation/scheduler có gate và quyền cập nhật alias; không tự cho rằng Function Compute tự thực hiện toàn bộ bảng.
+**This is a suggested schedule, not an automatic built-in Console workflow.** Stepping weights automatically requires CI/CD automation/schedulers with metric gates and alias-update permissions; do not assume Function Compute executes this ladder by itself.
 
-### 10.1. Quy tắc go/no-go minh họa
+### 10.1. Illustrative Go/No-Go Rules
 
 ~~~yaml
-# ĐÂY LÀ RELEASE POLICY MÔ TẢ THIẾT K, KHÔNG PHẢI YAML FC ĐỂ IMPORT.
+# INTERNAL RELEASE POLICY SPEC ONLY, NOT FC YAML TO IMPORT.
 release:
   function: checkout-handler
   alias: PROD
@@ -405,36 +405,36 @@ release:
     - schema_compatibility_pass
 ~~~
 
-Các ngưỡng và số mẫu đều **giả định**. Với function có QPS thấp, 500 lời gọi có thể mất nhiều giờ; với function xử lý giao dịch quan trọng, tỷ lệ lỗi 1% có thể quá cao. Gate phải được thiết kế theo SLO, mức rủi ro và đặc điểm metric của dịch vụ thật.
+Thresholds and sample counts are **hypothetical**. On low-QPS functions, 500 calls might take hours; on critical transaction functions, a 1% error rate is far too high. Tailor gates to real SLOs, risk profiles, and service metrics.
 
-### 10.2. Điều kiện rollback tự động
+### 10.2. Conditions Triggering Rollback
 
-Nên cân nhắc rollback khi:
+Trigger rollback when:
 
-- Candidate có **exception/error rate** tăng rõ so với stable, có đủ sample.
-- Candidate gây tăng timeouts hoặc p95/p99 vượt SLO liên tục.
-- Downstream DB/OSS bị lỗi hoặc có duplicate/missing side effects.
-- Unexpected IAM denies, thiếu VPC connectivity, secret mismatch.
-- Chi phí/concurrency/cold start tăng bất thường.
-- Security alarm, data corruption hoặc nghiệp vụ sai.
+- Candidate **exception/error rate** rises clearly over stable with sufficient samples.
+- Candidate drives sustained timeouts or p95/p99 SLO violations.
+- Downstream DB/OSS errors or duplicate/missing side effects appear.
+- Unexpected IAM denies, broken VPC connectivity, or secret mismatches occur.
+- Cost/concurrency/cold starts spike abnormally.
+- Security alarms, data corruption, or broken business invariants occur.
 
-Với lỗi phá dữ liệu hay bảo mật, **không chờ đủ mẫu thống kê**; ngừng canary theo incident procedure ngay.
+For data corruption or security issues, **do not wait for statistical sample thresholds**; halt the canary immediately under incident response.
 
-## 11. Kiểm tra đúng version nào đã được invoke
+## 11. Verifying Which Version Was Actually Invoked
 
-Trong FC, đầu vào context của handler hoặc response đồng bộ có thể cho biết qualifier và resolved version.
+In FC, handler context inputs or synchronous responses reveal both qualifier and resolved version.
 
-Theo tài liệu FC về canary:
+Per FC canary documentation:
 
-- **qualifier:** version hoặc alias mà request dùng để invoke.
-- **versionId:** published version cụ thể được giải quyết từ qualifier.
-- Header **x-fc-invocation-function-version** trong synchronous invocation response có thể cho biết function version được thực thi.
+- **qualifier:** version or alias targeted by the caller.
+- **versionId:** exact published version resolved from that qualifier.
+- Header **`x-fc-invocation-function-version`** on synchronous invocation responses can reveal the executed function version.
 
-### 11.1. Ví dụ handler Python đọc context
+### 11.1. Python Handler Example Reading Context
 
 ~~~python
-# Ví dụ minh họa Python event function theo tài liệu FC;
-# kiểm tra SDK/runtime version và context fields đang dùng.
+# Illustrative Python event function per FC docs;
+# verify exact SDK/runtime version and context attributes in use.
 import json
 import logging
 
@@ -458,120 +458,120 @@ def handler(event, context):
     })
 ~~~
 
-Đây là ví dụ cho **event-style function**, không phải handler HTTP/framework đầy đủ. Tên thuộc tính có thể khác theo runtime/language/FC API version; cần đối chiếu docs và test trên Console. Chỉ trả qualifier/version trong **sandbox**; production không nên công khai nội bộ release metadata nếu không cần.
+This illustrates an **event-style function**, not a full HTTP/framework handler. Attribute names vary by runtime/language/FC API version; check docs and test in Console. Return qualifier/version in responses only in **sandboxes**; avoid exposing internal release metadata on public production APIs needlessly.
 
-### 11.2. Kỳ vọng quan sát
+### 11.2. Observation Expectations
 
-| Cách gọi | qualifier (minh họa) | resolved version |
+| Call pattern | qualifier (illustrative) | resolved version |
 | --- | --- | --- |
-| Invoke trực tiếp LATEST | LATEST | LATEST |
+| Invoke LATEST directly | LATEST | LATEST |
 | Invoke published version 11 | 11 | 11 |
 | Alias PROD → version 11, no canary | PROD | 11 |
-| Alias PROD 95% v11 / 5% v12 | PROD | 11 hoặc 12 |
-| Sau promote PROD → version 12 | PROD | 12 |
+| Alias PROD 95% v11 / 5% v12 | PROD | 11 or 12 |
+| After promoting PROD → version 12 | PROD | 12 |
 
-Nếu người dùng gọi PROD mà log luôn có qualifier **LATEST**, cần kiểm tra route/trigger/SDK invocation thực sự. Ngược lại, log chỉ in tên alias PROD **không đủ** chứng minh candidate nhận 5%; phải xem resolved versionId.
+If callers target PROD yet logs show qualifier **LATEST**, inspect the actual route/trigger/SDK invocation. Conversely, logging only alias name PROD **cannot** prove the candidate received 5%; you must log resolved versionId.
 
-### 11.3. Correlation và metric labels
+### 11.3. Correlation and Metric Labels
 
-Nên ghi **request ID, function name, qualifier, resolved versionId, release ID/commit**, thời gian xử lý, trạng thái và error code. Không đưa payload nhạy cảm, token, AccessKey hoặc thông tin khách hàng vào log chỉ để phân tích canary.
+Log **request ID, function name, qualifier, resolved versionId, release ID/commit**, duration, status, and error code. Never dump sensitive payloads, tokens, AccessKeys, or customer data just to debug a canary.
 
-Nếu hệ thống monitoring không có nhãn version mặc định cho metric bạn cần, có thể bổ sung **custom metrics/log parsing** với giới hạn cardinality và chi phí phù hợp. Đảm bảo thống kê riêng version 11 và 12, tránh gộp chúng thành “PROD average”.
+If default monitoring lacks version-level metric labels, add **structured logging/log-based metrics** within cardinality and cost budgets. Always inspect version 11 and version 12 separately instead of hiding them inside a "PROD average."
 
-## 12. Trigger, custom domain và routing alias
+## 12. Triggers, Custom Domains, and Alias Routing
 
-Một alias chỉ ảnh hưởng các invocation **tham chiếu tới alias đó**. Trong FC, các trigger/service integrations có thể được cấu hình để trỏ version hoặc alias phù hợp.
+An alias affects only invocations **referencing that alias**. Triggers and service integrations in FC can be pointed to a specific version or alias.
 
-### 12.1. HTTP trigger
+### 12.1. HTTP Triggers
 
-Với HTTP function:
-1. Tạo HTTP trigger theo khả năng FC.
-2. Chọn **Version or Alias = PROD**, không để mặc định LATEST nếu production cần chính sách alias.
-3. Chọn xác thực phù hợp (signature/JWT/bearer hoặc cơ chế được hỗ trợ); không để public unauthenticated chỉ vì demo dễ thử.
-4. Xác minh request qua endpoint thực tế có resolved version tương ứng mapping PROD.
-5. Sau khi đổi weight, kiểm tra logs/header và error rate theo version.
+For HTTP functions:
+1. Create an HTTP trigger per FC capabilities.
+2. Set **Version or Alias = PROD**, avoiding default LATEST when production requires alias control.
+3. Choose proper auth (signature/JWT/bearer or supported scheme); never leave unauthenticated in production for convenience.
+4. Confirm live requests through the endpoint show the resolved version matching PROD.
+5. After shifting weights, inspect per-version logs/headers and error rates.
 
-**Nếu HTTP trigger đang gắn version 11**, đổi PROD sang 12 có thể không thay route của trigger. Phải kiểm tra trường version/alias trong chính trigger.
+**If an HTTP trigger is pinned to version 11**, updating PROD to 12 will not move that trigger's traffic. Always inspect the version/alias field inside the trigger itself.
 
-### 12.2. Custom domain và path routing
+### 12.2. Custom Domains and Path Routing
 
-FC cho phép custom domain map đường dẫn đến function và version/alias:
+FC allows custom domains to map URL paths to specific functions and versions/aliases:
 
 ~~~text
 https://api.example.invalid/orders/*   -> checkout-handler : PROD
 https://api.example.invalid/media/*    -> image-handler    : PROD
-https://api.example.invalid/internal/* -> admin-handler    : STAGE (chỉ sandbox)
+https://api.example.invalid/internal/* -> admin-handler    : STAGE (sandbox only)
 ~~~
 
-**Đây là ví dụ logic**, không phải domain thật hay cấu hình hoàn chỉnh. Khi quản lý custom domain, phải kiểm tra từng path route đang trỏ đúng version/alias và chính sách auth/HTTPS. Không vô tình định tuyến public domain production tới STAGE hoặc LATEST.
+**This is a logical example**, not a real domain or full config. When managing custom domains, audit each path route's target version/alias and auth/HTTPS policy. Never accidentally route a public production domain to STAGE or LATEST.
 
-### 12.3. OSS, EventBridge và time triggers
+### 12.3. OSS, EventBridge, and Time Triggers
 
-Function xử lý event từ OSS, EventBridge, MNS hoặc timer có thể được gắn trigger tới một version/alias theo khả năng tích hợp cụ thể. Tuy nhiên:
-- Không phải mọi trigger đều có cùng giao diện hoặc semantics.
-- Một số **one-way integrated triggers** được cấu hình ở **event source** thay vì FC Console.
-- Trigger có thể có quyền invocation và async settings riêng.
-- Khi publish version mới, trigger **không tự được snapshot**.
+Functions reacting to OSS, EventBridge, MNS, or timers can bind triggers to a version/alias per integration capabilities. However:
+- Different trigger types do not share identical UI or semantics.
+- Certain **one-way integrated triggers** are configured on the **event source** rather than FC Console.
+- Triggers can carry separate invocation permissions and async settings.
+- Publishing a new version **does not snapshot triggers**.
 
-Trong release checklist, phải ghi lại:
+In your release checklist, record:
 - Event source (bucket, event type, topic, cron).
 - Trigger ID/name.
-- Qualifier/alias đang chọn.
-- Cách retry, DLQ/destination và task mode.
-- Quyền event source invoke function.
-- Kết quả test event mới thực sự đi vào version nào.
+- Selected qualifier/alias.
+- Retry, DLQ/destination, and task mode settings.
+- Event source permission to invoke the function.
+- Test result confirming which version processed a new event.
 
-### 12.4. Không tạo trigger trùng để làm canary một cách vô ý
+### 12.4. Do Not Create Duplicate Triggers as an Improvised Canary
 
-Nếu tạo **hai trigger độc lập** cùng lắng nghe một loại event OSS chỉ để gọi version 11 và 12, có nguy cơ mỗi event được xử lý hai lần thay vì chia traffic 95/5. Điều đó khác weighted alias routing.
+Creating **two independent triggers** on the same OSS event type to call version 11 and version 12 risks processing every event twice rather than splitting traffic 95/5. That is not weighted alias routing.
 
-Nếu cần so sánh song song mà không side effect, phải xây kiến trúc **shadow/test copy** có idempotency và cô lập downstream; không coi trigger duplication là canary.
+To compare outputs side by side without duplicate side effects, build an intentional **shadow/test copy** architecture with idempotency and isolated downstreams—never equate duplicate triggers with canary routing.
 
-## 13. Invocation đồng bộ và bất đồng bộ khi đổi alias
+## 13. Synchronous vs. Asynchronous Invocations When Updating Aliases
 
-Với **synchronous invocation**, caller thường chờ response trực tiếp. Với **asynchronous invocation**, FC có thể tiếp nhận một yêu cầu vào hàng đợi nội bộ rồi xử lý sau; request có thể được retry hoặc chuyển destination theo cấu hình.
+With **synchronous invocation**, callers wait directly for the response. With **asynchronous invocation**, FC buffers requests into an internal queue for later execution, with configured retries and destinations.
 
-### 13.1. So sánh về ngữ nghĩa release
+### 13.1. Release Semantics Comparison
 
-| Vấn đề | Sync HTTP/API | Async/event/task |
+| Aspect | Sync HTTP/API | Async/event/task |
 | --- | --- | --- |
-| Khi nào caller nhận kết quả? | Thường sau khi handler thực thi | Thường sau khi yêu cầu được chấp nhận, xử lý sau |
-| Đường vào | HTTP trigger, SDK Invoke, custom domain | OSS/EventBridge/timer/async invoke và tích hợp khác |
-| Cần trỏ đúng alias? | Có | Có, ở chính invocation/trigger/destination |
-| Retrying | Caller/proxy có thể retry | FC/event source có thể retry theo cấu hình |
-| Rủi ro duplicate side effect | Có nếu client retry | Đặc biệt cần lưu ý vì at-least-once/delivery semantics tùy nguồn |
-| Quan sát | Latency/HTTP status + invocation metrics | Queue delay, task status, retry, DLQ/destination, eventual completion |
-| Ảnh hưởng rollback | Lượt gọi mới theo routing mới | Không bảo đảm thay đổi số phận mọi công việc đã chờ/chạy |
+| When caller receives outcome | Typically after handler completes | Typically on acceptance, processed later |
+| Entry points | HTTP trigger, SDK Invoke, custom domain | OSS/EventBridge/timer/async invoke & other integrations |
+| Needs right alias? | Yes | Yes, on the invocation/trigger/destination itself |
+| Retries | Caller/proxy may retry | FC/event source may retry per config |
+| Duplicate side-effect risk | Yes if client retries | Especially high due to source at-least-once semantics |
+| Observability | Latency/HTTP status + invocation metrics | Queue delay, task status, retries, DLQ/destinations, eventual completion |
+| Rollback effect | New calls follow new routing | No guarantee on already-queued or running work |
 
-**Điểm cốt lõi:** Khi sửa alias, hãy xác minh FC xử lý các request **mới** theo mapping mong muốn; đừng khẳng định mọi execution đã bắt đầu hoặc mọi event đã vào hàng đợi lập tức đổi version. Ngữ nghĩa gắn qualifier và thời điểm resolve version có thể phụ thuộc API/trigger/task type.
+**Core takeaway:** When modifying an alias, verify FC routes **new** requests per the new mapping; do not assume already-started executions or queued events magically switch versions. Qualifier binding and version resolution timing depend on API/trigger/task type.
 
-### 13.2. Các tác vụ đang chạy không tự bị undo
+### 13.2. In-Flight Work Is Not Automatically Undone
 
-Giả sử version 12 đã xử lý 10.000 ảnh và ghi metadata sai trước khi operator rollback. Chuyển PROD về version 11 sẽ **không tự sửa** 10.000 record, không xóa message đã gửi và không đảo những transaction đã commit.
+Suppose version 12 processed 10,000 images and wrote bad metadata before operators rolled back. Pointing PROD back to version 11 **will not fix** those 10,000 records, unsend emitted messages, or undo committed transactions.
 
-Cần cơ chế:
-- Đánh dấu kết quả theo **release/version**.
-- Lưu idempotency key và trạng thái xử lý.
-- Có script/quy trình **reconcile/compensate** theo dữ liệu đã phát sinh.
-- Có dead-letter/destination cho event không xử lý thành công.
-- Giữ truy vết RequestID/TaskID và version thực thi.
-- Không phát lại mù quáng event có side effect không idempotent.
+You need:
+- Results tagged with **release/version**.
+- Stored idempotency keys and processing statuses.
+- Scripts/procedures to **reconcile/compensate** affected data.
+- Dead-letter/failure destinations for unprocessable events.
+- Traceable RequestIDs/TaskIDs and executed versions.
+- Never blindly replay events with non-idempotent side effects.
 
-### 13.3. Thông tin cấu hình bất đồng bộ nằm ngoài snapshot
+### 13.3. Async Settings Live Outside Version Snapshots
 
-Theo FC 3.0, **async task settings** không được lưu trong function version snapshot; những cài đặt này có thể được quản lý riêng theo function/alias/version theo khả năng dịch vụ. Trước release phải rà soát:
+In FC 3.0, **async task settings** are not saved inside function version snapshots; they are managed independently at function/alias/version scopes as supported. Before releasing, review:
 
-- Async invocation type và trạng thái task mode.
-- Timeout/lifetime của request và retries.
+- Async invocation mode and Task Mode status.
+- Request timeout/lifetime and retry limits.
 - Success/failure destinations.
-- Dead-letter hoặc failed event handling.
-- Concurrency, rate limit và upstream backpressure.
-- Quyền invoke destination của principal liên quan.
-- Phạm vi alias/qualifier mà event source và destination thực sự dùng.
+- Dead-letter or failed-event handling.
+- Concurrency, rate limits, and upstream backpressure.
+- Permissions for involved principals to invoke destinations.
+- Exact alias/qualifier used by event sources and destinations.
 
-**Không dùng rollback code để coi là đã rollback một cấu hình retry/destination bị thay đổi độc lập.** Phải lưu thay đổi infrastructure/release policy song song với version.
+**Do not assume a code rollback rolls back independently changed retry/destination settings.** Version infrastructure/release policies alongside function versions.
 
-### 13.4. Ví dụ OSS event xử lý ảnh
+### 13.4. OSS Image-Processing Event Example
 
 ~~~mermaid
 flowchart LR
@@ -579,40 +579,40 @@ flowchart LR
     TR --> ALIAS["FC alias PROD"]
     ALIAS -->|"Stable"| V11["v11 resize"]
     ALIAS -->|"Canary"| V12["v12 resize"]
-    V11 --> OUT["OSS output và metadata DB"]
+    V11 --> OUT["OSS output and metadata DB"]
     V12 --> OUT
     OUT --> EV["Downstream consumer"]
 ~~~
 
-Nếu v12 ghi output với cùng object key mà v11 cũng có thể xử lý, cần chống race/overwrite và idempotency. Có thể thiết kế output key bao gồm source object version và transform version, hoặc dùng conditional write/DB uniqueness theo mô hình dữ liệu.
+If v12 writes to the same output object key v11 uses, guard against races/overwrites and enforce idempotency. Output keys can include source object version and transform version, or rely on conditional writes/DB uniqueness per your data model.
 
-## 14. Tương thích database, object schema và event contract
+## 14. Database, Object Schema, and Event Contract Compatibility
 
-Version và alias chỉ giải quyết **điểm routing code**, không tạo cơ sở dữ liệu riêng cho mỗi version. Trong giai đoạn canary, v11 và v12 thường cùng truy cập ApsaraDB RDS, OSS, các topics/queues và external APIs.
+Versions and aliases only manage **code routing**; they do not spin up a separate database per version. During canary runs, v11 and v12 usually share ApsaraDB RDS, OSS, topics/queues, and external APIs.
 
-### 14.1. Quy tắc expand-and-contract cho schema
+### 14.1. Expand-and-Contract Rule for Schemas
 
-Khi thêm một field cần thiết cho v12:
+When adding a field needed by v12:
 
-1. **Expand:** thêm column/field mới nhưng vẫn tương thích với v11; giữ mặc định hoặc nullable theo yêu cầu nghiệp vụ.
-2. **Deploy code tương thích:** v11 vẫn đọc được dữ liệu mà v12 sẽ ghi; v12 xử lý được dữ liệu cũ.
-3. **Canary v12:** gửi 1–5% traffic, đo error và data consistency.
-4. **Promote v12:** chuyển 100%, vẫn giữ khả năng rollback tạm thời.
-5. **Contract:** chỉ bỏ column/field cũ khi không còn caller/version nào dùng và giai đoạn rollback đã khép lại.
+1. **Expand:** add the new column/field in a way compatible with v11, keeping defaults or nullability as required.
+2. **Deploy compatible code:** v11 still reads rows written by v12; v12 handles older rows.
+3. **Canary v12:** route 1–5% traffic; monitor errors and data consistency.
+4. **Promote v12:** shift to 100% while preserving temporary rollback safety.
+5. **Contract:** drop old columns/fields only after zero callers/versions depend on them and the rollback window closes.
 
 ~~~mermaid
 flowchart TD
-    DB0["Schema cũ"] --> EXPAND["Expand schema, chưa xóa field"]
-    EXPAND --> BOTH["v11 và v12 dùng chung DB"]
+    DB0["Old schema"] --> EXPAND["Expand schema, keep old fields"]
+    EXPAND --> BOTH["v11 and v12 share DB"]
     BOTH --> CANARY["Canary v12"]
     CANARY --> PROMOTE["Promote v12"]
-    PROMOTE --> HOLD["Giữ schema tương thích trong cửa sổ rollback"]
-    HOLD --> CONTRACT["Contract, xóa field cũ sau khi phê duyệt"]
+    PROMOTE --> HOLD["Keep schema compatible during rollback window"]
+    HOLD --> CONTRACT["Contract, drop old fields after approval"]
 ~~~
 
-### 14.2. Ví dụ event schema
+### 14.2. Event Schema Example
 
-Một phiên bản event hợp lý có thể dùng:
+A versioned event payload can look like:
 
 ~~~json
 {
@@ -627,11 +627,11 @@ Một phiên bản event hợp lý có thể dùng:
 }
 ~~~
 
-**Đây là payload ví dụ.** Consumer cũ cần có chiến lược chấp nhận field bổ sung hoặc router phân tách schema có chủ đích. Không thay tên field bắt buộc trong một lần phát hành chỉ dựa vào ý nghĩ “canary 5% sẽ an toàn”.
+**Illustrative payload only.** Older consumers must tolerate additive fields or use intentional schema-aware routing. Never rename mandatory fields in a single release assuming "5% canary makes it safe."
 
-### 14.3. Idempotency khi retry
+### 14.3. Idempotency on Retries
 
-Một key nghiệp vụ có thể được tạo:
+A business key can be formed as:
 
 ~~~text
 idempotency_key =
@@ -639,108 +639,108 @@ idempotency_key =
    transformation_type, desired_output_schema_version)
 ~~~
 
-Thành phần nào tham gia key phụ thuộc ý nghĩa nghiệp vụ: nếu muốn xử lý cùng object bằng cả thuật toán v11 và v12 để so sánh, transformation version cần được cân nhắc. Nếu chỉ cần **một kết quả cuối được công bố**, không được cho hai version đồng thời ghi lên cùng đích một cách không kiểm soát.
+Which fields belong in the key depends on business semantics: if comparing outputs from both v11 and v12 on the same object, include transformation version. If **only one final published output** is allowed, prevent two versions from overwriting the same destination unpredictably.
 
-**Thực thi idempotent** có thể dùng DB unique constraint, trạng thái xử lý với compare-and-swap, optimistic locking hoặc checkpoint. Không chỉ kiểm tra “đã tồn tại” rồi ghi vì hai invocations có thể đến cùng lúc.
+**Enforce idempotency** with DB unique constraints, compare-and-swap state transitions, optimistic locking, or checkpoints. Never do a non-atomic "check if exists, then write" because concurrent invocations can arrive simultaneously.
 
-### 14.4. External secrets và IAM là yếu tố sống
+### 14.4. External Secrets and IAM Are Live Dependencies
 
-Một version snapshot có environment variables và execution role config tại lúc publish, nhưng **RAM role policy** hoặc secret được lookup runtime có thể bị thay bên ngoài. Đừng khẳng định version 11 chắc chắn có thể rollback nếu password cũ đã revoke hoặc VPC route bị xóa. Trước release cần kiểm tra **rollback version cùng phụ thuộc hiện tại**.
+A version snapshot freezes env vars and execution role config at publish time, yet **RAM role policies** or runtime-fetched secrets can change externally. Never assume version 11 can still roll back cleanly if an old password was revoked or a VPC route was removed. Verify **rollback readiness against live dependencies** before releasing.
 
-## 15. Warm capacity, cold start và các giới hạn scale theo alias
+## 15. Warm Capacity, Cold Starts, and Alias-Level Scaling Limits
 
-Function Compute có khả năng tự mở rộng instance, nhưng canary phải tính đến **cold start** và khác biệt cấu hình giữa hai version.
+Function Compute scales instances automatically, yet canaries must account for **cold starts** and resource differences between versions.
 
-### 15.1. Vì sao candidate có thể chậm trong vài phút đầu?
+### 15.1. Why Can a Candidate Look Slow in the First Few Minutes?
 
-Một published version mới chưa từng xử lý traffic có thể cần:
-- Tạo môi trường thực thi.
-- Tải code/layers hoặc container image.
-- Khởi động runtime/handler, khởi tạo connection pool.
-- Kết nối VPC/OSS/RDS và nạp cấu hình.
-- Bắt đầu nhận invoke sau khi instance ready.
+A newly published version with no prior traffic may need to:
+- Allocate execution environments.
+- Download code/layers or container images.
+- Start runtimes/handlers and initialize connection pools.
+- Establish VPC/OSS/RDS links and load configs.
+- Begin serving once instances are ready.
 
-Một mẫu tải 1% thường tạo ít traffic hơn stable, nên candidate có thể **lạnh hơn**. Nếu so p99 của v12 trong 60 giây đầu với v11 đã warm, phải ghi rõ điều kiện thử nghiệm.
+A 1% traffic slice gets far less volume than stable, leaving candidate instances **colder**. When comparing v12's p99 over the first 60 seconds against warm v11, note those test conditions explicitly.
 
-### 15.2. Cấu hình elasticity/minimum instances gắn alias
+### 15.2. Alias-Bound Elasticity/Minimum Instances Policies
 
-Theo tài liệu FC 3.0 2026, các **auto scaling/elasticity policies** được quản lý ở **alias level**, không nằm trong snapshot version. Tùy tính năng, có thể cấu hình **minimum instances** để giữ năng lực sẵn, giảm cold start cho các version được alias dùng.
+Per FC 3.0 2026 docs, **auto scaling/elasticity policies** are managed at the **alias level**, outside version snapshots. Where supported, configuring **minimum instances** keeps warm capacity ready to reduce cold starts for versions behind the alias.
 
-Cần xác minh:
-- Alias nào được gắn policy?
-- Phiên bản major/canary nào có năng lực warm theo policy hiện tại?
-- Có đủ quota/concurrency để candidate chạy?
-- Giai đoạn 0%, 1%, 5% có chênh lệch cold start nhiều không?
-- Chi phí minimum instances/provisioned capacity trong cửa sổ release?
-- Chính sách khi promote hoặc rollback có cần cập nhật lại không?
+Verify:
+- Which alias holds the policy?
+- Which major/canary versions receive warm capacity under the active policy?
+- Do quotas/concurrency permit the candidate to scale?
+- Does cold-start latency jump noticeably at 0%, 1%, and 5%?
+- What is the minimum/provisioned capacity cost during the release window?
+- Must policies be adjusted on promote or rollback?
 
-**Không suy diễn rằng bật một minimum instance cho alias luôn làm ấm mỗi version trong canary theo tỷ lệ bạn mong muốn.** Đọc chi tiết behavior hiện hành và kiểm thử p95 cold start.
+**Do not assume setting one minimum instance on an alias warms both canary and stable proportionally.** Read current docs on alias policy behavior and measure p95 cold starts.
 
-### 15.3. Thời gian phản hồi theo phiên bản
+### 15.3. Per-Version Response Time
 
-Một quan hệ minh họa:
+An illustrative breakdown:
 
 \[
 Latency_{\text{total}} \approx T_{\text{queue}}+T_{\text{cold-start}}+
 T_{\text{handler}}+T_{\text{downstream}}
 \]
 
-Nếu v12 tăng CPU hoặc memory, chi phí/latency thay đổi dù chỉ nhận 5% request. Khi phân tích:
-- So latency các request **warm** riêng với cold start.
-- Theo dõi memory usage/GC, timeouts và instance concurrency.
-- Kiểm tra RDS connection count khi FC scale nhanh.
-- So throughput/error theo resolved version.
-- Tính chi phí instance minimum nếu có.
+If v12 uses more CPU or memory, latency/cost changes even at 5% traffic. During analysis:
+- Compare **warm** latencies separately from cold starts.
+- Monitor memory/GC, timeouts, and instance concurrency.
+- Watch RDS connection counts when FC scales rapidly.
+- Compare throughput/errors by resolved version.
+- Include minimum instance charges if configured.
 
-### 15.4. Canary và downstream saturation
+### 15.4. Canary and Downstream Saturation
 
-Một canary có 10% traffic nhưng tăng **mỗi invocation thêm 8 truy vấn DB** có thể tăng áp lực DB đáng kể. Không chỉ nhìn error rate ở FC; cần theo dõi downstream:
+A canary taking 10% traffic while adding **8 extra DB queries per invocation** significantly raises DB load. Look beyond FC error rates and monitor downstreams:
 
-| Phụ thuộc | Chỉ số |
+| Dependency | Metrics |
 | --- | --- |
-| RDS | QPS, connections, slow query, CPU/IOPS, lock wait |
+| RDS | QPS, connections, slow queries, CPU/IOPS, lock waits |
 | OSS | Request errors, latency, object consistency, bucket cost |
 | EventBridge/MNS | Queue backlog, retries, DLQ, consumer lag |
-| VPC/network | Connection errors, timeout, bandwidth |
-| KMS/Secrets Manager | Token/access errors, API rate/quota và latency |
+| VPC/network | Connection errors, timeouts, bandwidth |
+| KMS/Secrets Manager | Token/access errors, API rate/quotas, latency |
 
-## 16. Quan sát version-specific SLO và thiết kế alarm
+## 16. Observing Version-Specific SLOs and Designing Alarms
 
-Một release chỉ được coi là an toàn khi có **định nghĩa rõ điều gì sẽ khiến dừng hoặc quay lại**. Dashboard tổng hợp cho alias PROD có thể che lỗi nếu stable chiếm 95% và candidate chỉ 5%.
+A release is safe only with **clear stop/rollback criteria**. An aggregate dashboard on alias PROD can mask failures when stable handles 95% and candidate handles 5%.
 
-### 16.1. Metric bắt buộc
+### 16.1. Mandatory Metrics
 
-| Metric | Tại sao cần? | Cách phân tách |
+| Metric | Why needed? | How to split |
 | --- | --- | --- |
-| Invocations | Biết candidate thực sự được gọi | Major/canary resolved version |
-| Error rate | Đánh giá logic và platform errors | Theo version; không gộp PROD |
-| Handler exceptions | Lỗi code, dependencies | Theo version + error type |
-| Duration p50/p95/p99 | Phát hiện latency regression | Theo version + warm/cold nếu có |
-| Cold start duration/count | Candidate mới có thể thiếu warm capacity | Theo version |
-| Timeouts / throttles | Quota/concurrency/network | Theo version/alias/region |
-| Memory/CPU utilization | Candidate có thể dùng resources khác | Theo version/instance |
-| Async retries / DLQ | Lỗi có thể xuất hiện sau request ban đầu | Theo task/trigger/version |
-| Business correctness | Đúng output, đúng đơn hàng, đúng checksum | Theo release ID |
-| Downstream saturation | RDS/OSS/queue chung có thể nghẽn | Theo dependency |
-| Cost | Tăng runtime, minimum instances, logs | Theo release/window nếu có |
+| Invocations | Confirms candidate actually receives calls | Major/canary resolved version |
+| Error rate | Evaluates logic and platform errors | By version; do not merge into PROD |
+| Handler exceptions | Code/dependency bugs | By version + error type |
+| Duration p50/p95/p99 | Catches latency regressions | By version + warm/cold if available |
+| Cold start duration/count | New candidate may lack warm instances | By version |
+| Timeouts / throttles | Quotas/concurrency/networking | By version/alias/region |
+| Memory/CPU utilization | Candidate may consume resources differently | By version/instance |
+| Async retries / DLQ | Failures can surface asynchronously | By task/trigger/version |
+| Business correctness | Valid outputs, orders, checksums | By release ID |
+| Downstream saturation | Shared RDS/OSS/queues may bottleneck | By dependency |
+| Cost | Higher duration, minimum instances, logs | By release/window where measurable |
 
-Không phải mọi metric đều có nhãn version sẵn. Có thể cần **structured logs, Tracing Analysis hoặc custom metrics**; tên và tính năng phải kiểm tra trong Function Compute/CloudMonitor hiện hành.
+Not every metric carries a version label out of the box. You may need **structured logs, Tracing Analysis, or custom metrics**; verify exact metric names and capabilities in current FC/CloudMonitor docs.
 
-### 16.2. Bảng kiểm tra giả lập
+### 16.2. Simulated Observation Table
 
-| Thời điểm | Canary weight | v11 error rate | v12 error rate | v12 p95 | Quyết định |
+| Time | Canary weight | v11 error rate | v12 error rate | v12 p95 | Decision |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 10:00 | 0% | 0,1% | chưa có data | chưa có | Direct smoke |
-| 10:15 | 1% | 0,1% | 0,1% | 210 ms | Tiếp tục nếu đủ mẫu |
-| 10:45 | 5% | 0,1% | 0,2% | 225 ms | Quan sát thêm |
-| 11:15 | 10% | 0,1% | 2,5% | 780 ms | **Rollback** |
-| 11:20 | 0% | 0,1% | theo request còn lại | theo request còn lại | Xác minh routing |
+| 10:00 | 0% | 0.1% | no data yet | none yet | Direct smoke |
+| 10:15 | 1% | 0.1% | 0.1% | 210 ms | Continue once sample sufficient |
+| 10:45 | 5% | 0.1% | 0.2% | 225 ms | Continue monitoring |
+| 11:15 | 10% | 0.1% | 2.5% | 780 ms | **Rollback** |
+| 11:20 | 0% | 0.1% | draining tail | draining tail | Verify routing |
 
-Đây là **số giả lập**, không phải dữ liệu giám sát của Alibaba Cloud.
+These are **simulated numbers**, not live Alibaba Cloud metrics.
 
-### 16.3. Phát hiện sai số do Simpson's paradox
+### 16.3. Catching Simpson's Paradox Errors
 
-Nếu v11 nhận 95.000 request với tỷ lệ lỗi 0,1% và v12 nhận 5.000 request với tỷ lệ lỗi 3%, thì tổng lỗi:
+Suppose v11 takes 95,000 requests at a 0.1% error rate and v12 takes 5,000 requests at a 3% error rate:
 
 \[
 Failures_{\text{stable}}=95.000\times0,001=95
@@ -755,42 +755,42 @@ ErrorRate_{\text{PROD}}=
 \frac{95+150}{100.000}=0,245\%
 \]
 
-Dashboard tổng ở mức 0,245% có thể chưa vượt một alarm đặt quá rộng, trong khi candidate lỗi **3%**. Do đó cần **gate theo resolved version** và so với baseline.
+An aggregate PROD error rate of 0.245% might not trip a coarse alarm, while the candidate is failing **3%**. Always **gate by resolved version** against baseline.
 
-### 16.4. Mẫu nhỏ và tỷ lệ lỗi thấp
+### 16.4. Small Samples and Low Error Rates
 
-Khi ở bước 1%, candidate chỉ có 30 invocation và không có lỗi, không thể kết luận “tỷ lệ lỗi đúng bằng 0” trong population. Hãy chờ đủ sample, mở rộng synthetic tests hoặc chuyển weight có kiểm soát, tùy mức rủi ro.
+At 1%, seeing 30 candidate invocations with zero errors does not prove the true error rate is 0%. Wait for sufficient samples, expand synthetic testing, or shift weights cautiously based on risk.
 
-Đừng lấy p99 từ vài chục request làm chứng cứ duy nhất. Với xử lý giao dịch nhạy cảm, cần business-level assertions và kiểm tra các trường hợp hiếm theo test suite thay vì chỉ trông vào thống kê canary.
+Never treat p99 over a few dozen requests as sufficient proof. For sensitive transactions, enforce business-level assertions and thorough test suites rather than relying solely on canary statistics.
 
-## 17. CI/CD và quy tắc phân quyền phát hành
+## 17. CI/CD and Release Permission Separation
 
-Một pipeline an toàn cần tách người **build/publish version** khỏi quyền **mở traffic PROD** nếu yêu cầu kiểm soát thay đổi.
+A secure pipeline separates who can **build/publish versions** from who can **shift PROD traffic** when change governance requires it.
 
-### 17.1. Các giai đoạn CI/CD
+### 17.1. CI/CD Stages
 
 ~~~mermaid
 flowchart TD
     C["Commit + code review"] --> B["Build artifact, scan, test"]
-    B --> D["Deploy LATEST sandbox/function mục tiêu"]
+    B --> D["Deploy LATEST sandbox/target function"]
     D --> T["Integration + contract + security test"]
     T --> P["Publish immutable version"]
     P --> S["Direct smoke test version ID"]
     S --> APP{"Approval + observability ready?"}
-    APP -->|No| STOP["Giữ PROD ở stable"]
+    APP -->|No| STOP["Keep PROD on stable"]
     APP -->|Yes| CAN["Update PROD canary weight 1%"]
     CAN --> MON["SLO + dependency + cost gate"]
     MON --> DEC{"Pass?"}
     DEC -->|No| RB["Rollback PROD, incident record"]
-    DEC -->|Yes| NEXT["Nâng weight từng nấc"]
+    DEC -->|Yes| NEXT["Increment weights stepwise"]
     NEXT --> FIN["Promote stable 100%"]
-    FIN --> POST["Post-release monitoring và cleanup"]
+    FIN --> POST["Post-release monitoring and cleanup"]
 ~~~
 
-### 17.2. Release manifest nội bộ
+### 17.2. Internal Release Manifest
 
 ~~~yaml
-# ĐẶC TẢ RELEASE NỘI BỘ, KHÔNG PHẢI YAML IMPORT VÀO FUNCTION COMPUTE.
+# INTERNAL RELEASE SPEC ONLY, NOT YAML FOR IMPORTING INTO FUNCTION COMPUTE.
 release_id: "2026-11-29-checkout-042"
 function: checkout-handler
 region: "configured-region"
@@ -819,128 +819,128 @@ approval:
   change_ticket: "change-ref"
 ~~~
 
-Digest/commit trong ví dụ là placeholder, không phải hash hợp lệ. Release manifest có thể được lưu ở hệ thống CI/CD để audit và rollback, nhưng **không chứa mật khẩu, AccessKey hoặc event payload riêng tư**.
+Digests/commits above are placeholders, not real hashes. Release manifests can live in CI/CD for audit and rollback, and **must never contain passwords, AccessKeys, or private event payloads**.
 
-### 17.3. Ghi nhận trạng thái alias trước khi sửa
+### 17.3. Checking Alias State Before Modifying
 
-Một pipeline release nên làm:
+A release pipeline should:
 
-1. **Read current alias mapping** và ghi snapshot version/weight.
-2. Xác minh mapping vẫn là trạng thái kỳ vọng (không có release khác đang làm).
-3. Có cơ chế **serialize/release lock**, optimistic concurrency hoặc compare-and-swap nếu API/controller hỗ trợ; tránh hai pipeline cùng update PROD.
-4. Thay weight bằng một thao tác được quyền cho phép.
-5. **Read back alias** sau update, xác minh major/canary/weight.
-6. Kiểm tra thực tế resolved version từ invocation.
-7. Ghi audit, release ID, thời điểm, operator và kết quả gate.
+1. **Read current alias mapping** and snapshot version/weights.
+2. Confirm the mapping matches expected state (no concurrent release in flight).
+3. Use **serialization/release locks**, optimistic concurrency, or compare-and-swap if supported by the API/controller to prevent two pipelines racing on PROD.
+4. Apply the weight update via an authorized single operation.
+5. **Read back the alias** afterward, confirming major/canary/weight.
+6. Verify live resolved versions from actual invocations.
+7. Log audit trails: release ID, timestamp, operator, and gate outcomes.
 
-Nếu hai nhóm cùng cập nhật alias PROD, pipeline B có thể ghi đè mapping của pipeline A. Không chỉ kiểm tra lần đầu rồi xem alias như đối tượng không thay đổi trong suốt release.
+If two teams update alias PROD concurrently, pipeline B can overwrite pipeline A's mapping. Never check state once at the start and assume nothing changed mid-release.
 
-### 17.4. Phân quyền RAM tối thiểu
+### 17.4. Least-Privilege RAM Permissions
 
-Tách các vai trò:
+Separate roles:
 
-| Vai trò | Quyền phù hợp | Không cần mặc định |
+| Role | Appropriate permissions | Should not hold by default |
 | --- | --- | --- |
-| Developer | Deploy/test ở môi trường dev/sandbox | Sửa PROD alias production |
-| CI publisher | Publish version đã được duyệt | Update production alias nếu chưa qua gate |
-| Release controller | Đọc version/alias, update alias được ủy quyền | Xóa mọi function hoặc đổi RAM toàn account |
-| Operator on-call | Xem metrics/logs và thực hiện rollback theo runbook | Truy cập plaintext secrets không cần thiết |
-| Security/auditor | Xem audit policy/release metadata | Tự chỉnh routing production |
+| Developer | Deploy/test in dev/sandbox | Modify production PROD alias |
+| CI publisher | Publish reviewed versions | Update production alias without passing gates |
+| Release controller | Read versions/aliases, update authorized aliases | Delete all functions or alter account-wide RAM |
+| On-call operator | View metrics/logs and roll back per runbook | Read unneeded plaintext secrets |
+| Security/auditor | Inspect audit policies/release metadata | Directly modify production routing |
 
-Tên RAM action/resource chính xác phụ thuộc **FC 3.0 OpenAPI và IAM policy**; phải đối chiếu docs. Không cấp wildcard **fc:* / Resource:** chỉ để sửa lỗi Unauthorized trong release pipeline.
+Exact RAM actions/resources depend on **FC 3.0 OpenAPI and IAM policy specs**; consult docs. Never grant wildcard **`fc:*` / `Resource:*`** just to clear an Unauthorized error in a release pipeline.
 
-### 17.5. IaC và drift
+### 17.5. IaC and Drift
 
-Function code/config, alias, triggers, custom domain và async settings nên được quản lý với công cụ IaC/Serverless Devs/CI được hỗ trợ. Nếu nhân viên sửa alias trên Console khi incident rồi quên cập nhật source of truth, pipeline sau có thể đưa traffic trở lại version lỗi.
+Function code/config, aliases, triggers, custom domains, and async settings should be managed via supported IaC/Serverless Devs/CI tooling. If an operator edits an alias in the Console during an incident and forgets to update the source of truth, the next pipeline run may push traffic back onto the broken version.
 
-Một runbook phải quy định:
-- Khi incident có thể override IaC state không?
-- Ai reconcile source sau rollback?
-- Hệ thống nào là source of truth cho PROD alias?
-- Có cảnh báo alias mapping drift không?
-- Cơ chế ngăn tự động re-promote candidate đã fail?
+Your runbook must specify:
+- Whether emergency Console overrides of IaC state are allowed during incidents.
+- Who reconciles source of truth after a rollback.
+- Which system is authoritative for the PROD alias.
+- Alerts for alias mapping drift.
+- Guards preventing pipelines from auto-re-promoting a failed candidate.
 
-## 18. Rollback: nhanh về routing, không tự đảo dữ liệu
+## 18. Rollback: Fast for Routing, Never Undoes Data
 
-Rollback lý tưởng là **chuyển alias PROD trở lại major version trước** và **bỏ canary**.
+The ideal rollback **points alias PROD back to the previous major version** and **removes the canary**.
 
 ~~~mermaid
 flowchart LR
-    T["PROD: v11 major + v12 10%"] --> BAD["Error gate fail"]
+    T["PROD: v11 major + v12 10%"] --> BAD["Error gate fails"]
     BAD --> R["Update PROD: v11 100%, no canary"]
     R --> CHECK["Readback alias + invoke PROD + verify resolvedVersion"]
-    CHECK --> MON["Monitor new requests, active tasks và downstream"]
-    MON --> FIX["Fix LATEST, publish v13 thay vì sửa v12"]
+    CHECK --> MON["Monitor new requests, active tasks, and downstream"]
+    MON --> FIX["Fix LATEST, publish v13 rather than editing v12"]
 ~~~
 
-### 18.1. Các bước rollback thực tế
+### 18.1. Practical Rollback Steps
 
-1. Xác nhận có lỗi/gate fail hoặc chỉ thị incident commander.
-2. Dừng pipeline tăng canary weight; đặt khóa release để tránh bị ghi đè.
-3. Đọc alias PROD hiện tại, xác minh v11 là bản ổn định gần nhất.
-4. Update alias cho **v11 là major 100%, canary disabled**.
-5. Readback alias ngay sau update.
-6. Invoke vài request **qua PROD** và kiểm tra resolved version.
-7. Đối chiếu metrics/lỗi tại new traffic, giám sát tasks đang chạy và event retries.
-8. Đánh giá side effects đã xảy ra, dọn orphan hoặc bù dữ liệu theo runbook.
-9. Giữ v12 để điều tra; tạo v13 nếu sửa code cần phát hành lại.
-10. Ghi audit, RCA và tiêu chí cho phép thử lại.
+1. Confirm error/gate failure or incident commander directive.
+2. Halt the canary weight-progression pipeline and lock releases to avoid overwrites.
+3. Read current alias PROD and confirm v11 is the latest known-good version.
+4. Update alias to **v11 as 100% major, canary disabled**.
+5. Read back the alias immediately to verify.
+6. Send a few test invokes **via PROD** and check resolved version.
+7. Monitor errors/metrics on new traffic, in-flight tasks, and event retries.
+8. Assess already-written side effects; clean up orphans or compensate data per runbook.
+9. Keep v12 for forensics; publish v13 when shipping the fix.
+10. Record audit logs, RCA, and criteria before attempting another release.
 
-### 18.2. Điều gì không được rollback?
+### 18.2. What Does Not Roll Back?
 
-| Thành phần | Đổi alias có hoàn nguyên? |
+| Item | Reverted by changing alias? |
 | --- | --- |
-| Code dùng cho **new alias invocations** | Có thể chuyển về published version cũ |
-| Invocations đã chạy xong | **Không** |
-| DB migrations và dữ liệu đã ghi | **Không** |
-| OSS object đã bị ghi đè/xóa | **Không** |
-| Message đã publish | **Không** |
-| IAM/RAM policy bên ngoài version | **Không mặc định** |
-| Custom domain route đang trỏ version trực tiếp | **Không** |
-| Trigger/async config chỉnh độc lập | **Không** |
-| Third-party side effects, thanh toán | **Không** |
-| Tác vụ đang xử lý/đã queue | **Không bảo đảm** |
+| Code handling **new alias invocations** | Yes, switches back to older published version |
+| Completed invocations | **No** |
+| DB migrations and written rows | **No** |
+| Overwritten/deleted OSS objects | **No** |
+| Published messages | **No** |
+| External IAM/RAM policies | **Not by default** |
+| Custom domain routes pinned to a version | **No** |
+| Independently modified trigger/async configs | **No** |
+| Third-party side effects, payments | **No** |
+| In-flight/already-queued tasks | **Not guaranteed** |
 
-### 18.3. Rủi ro khi xóa version cũ
+### 18.3. Risks of Deleting Old Versions
 
-Theo tài liệu FC 3.0, không nên xóa một version còn được alias hoặc trigger tham chiếu. Xóa version không đồng nghĩa xóa mọi reference; alias trỏ tới version đã xóa có thể trả lỗi. Cần thực hiện kiểm tra dependency và giữ **retention window cho rollback**.
+Per FC 3.0 docs, do not delete versions still referenced by aliases or triggers. Deleting a version does not clean up all callers automatically; an alias targeting a deleted version throws errors. Check dependencies and maintain a **rollback retention window**.
 
-Gợi ý giữ một tập các version gần nhất và giữ tối thiểu stable version đã phát hành trong khoảng thời gian theo SLO, nhưng số lượng giữ lại phải theo chính sách tổ chức và giới hạn dịch vụ.
+Keep a set of recent versions and retain at least the current stable release across your SLO rollback window, bounded by organizational policy and service limits.
 
-### 18.4. Version cũ có thể không còn vận hành được
+### 18.4. Old Versions Can Become Unrunnable
 
-Nếu v11 yêu cầu:
-- Database column đã xóa.
-- Secret/token đã bị thu hồi.
-- Layer/image artifact đã bị dọn.
-- IAM role bị chỉnh quyền.
-- External API đã ngừng hỗ trợ.
+If v11 expects:
+- A database column that was dropped.
+- A secret/token that was revoked.
+- A layer/image artifact that was garbage-collected.
+- An IAM role whose permissions changed.
+- An external API that was deprecated.
 
-thì alias quay về v11 không đảm bảo chức năng. **Rollback readiness** phải được kiểm tra trong release gate bằng dữ liệu và dependency hiện tại.
+then switching the alias back to v11 will fail. Check **rollback readiness** in the release gate against current data and live dependencies.
 
-## 19. Chi phí của canary, version và alias
+## 19. Costs of Canaries, Versions, and Aliases
 
-Alias và published versions giúp kiểm soát routing, nhưng phát hành có thể tạo chi phí thông qua:
+Aliases and published versions structure routing, while releases generate costs through:
 
-- Function invocations và compute duration.
-- Instance specifications, concurrency và minimum/reserved capacity theo chính sách.
-- Log Service SLS hoặc hệ thống quan sát, tracing và custom metrics.
-- Network egress, VPC/NAT và các dịch vụ downstream.
-- OSS, RDS, MNS/EventBridge request hoặc data transfer.
-- Storage/code artifacts/images và retention theo khả năng tính phí.
-- CI/CD test invocations và canary tests.
+- Function invocations and compute duration.
+- Instance specs, concurrency, and minimum/reserved capacity per policy.
+- SLS logging, observability, tracing, and custom metrics.
+- Network egress, VPC/NAT, and downstream services.
+- OSS, RDS, MNS/EventBridge requests or data transfer.
+- Artifact/image storage and retention where billed.
+- CI/CD synthetic tests and canary runs.
 
-**Không khẳng định tạo alias tự tính phí hoặc miễn phí mọi thứ**; cần tra bảng giá Function Compute hiện hành theo region, loại instance và mô hình usage.
+**Do not assume creating aliases automatically incurs fees or makes everything free**; check live Function Compute pricing by region, instance type, and usage mode.
 
-### 19.1. Một công thức ước lượng compute
+### 19.1. Compute Estimation Formula
 
-Giả sử:
-- Tổng 100.000 invocations trong một thời kỳ.
-- Stable nhận 95%, candidate 5%.
-- Stable tính toán trung bình **250 ms**, candidate **400 ms**.
-- Cả hai dùng cùng cấu hình bộ nhớ giả định.
+Suppose:
+- Total 100,000 invocations in a period.
+- Stable gets 95%, candidate gets 5%.
+- Stable averages **250 ms**, candidate **400 ms**.
+- Both share the same assumed memory config.
 
-Tổng invocation seconds:
+Total invocation seconds:
 
 \[
 I_{\text{stable}}=100.000\times0,95\times0,25=23.750\ \text{s}
@@ -954,75 +954,75 @@ I_{\text{canary}}=100.000\times0,05\times0,40=2.000\ \text{s}
 I_{\text{total}}=25.750\ \text{invocation-seconds}
 \]
 
-Nếu tất cả dùng stable 250 ms:
+If all ran on stable at 250 ms:
 
 \[
 I_{\text{baseline}}=100.000\times0,25=25.000\ \text{invocation-seconds}
 \]
 
-Canary làm tăng khoảng **750 invocation-seconds** trong mô hình đơn giản này. **Đây không phải chi phí tiền thật**: giá còn phụ thuộc GB-seconds/CPU, loại instance, minimum instances, request fees, discounts, logs, network và các quy tắc sản phẩm.
+The canary adds roughly **750 invocation-seconds** in this simplified model. **This is not a real dollar bill**: actual prices depend on GB-seconds/CPU, instance type, minimum instances, request charges, discounts, logs, networking, and product billing rules.
 
-### 19.2. Chi phí thất bại cũng quan trọng
+### 19.2. Failure Costs Matter Too
 
-Một candidate 5% traffic nhưng ghi sai object hoặc gây retry 10 lần có thể tốn nhiều hơn mức compute tăng. Khi đánh giá cost, nên tính:
-- Retry multiplier và duplicate operations.
-- Reconciliation/compensation expense.
+A 5% canary writing bad objects or triggering 10x retries can cost far more than extra compute duration. When assessing cost, include:
+- Retry multipliers and duplicate work.
+- Reconciliation/compensation cost.
 - DB/OSS downstream request growth.
-- Error-induced customer/support cost.
-- Provisioned warm capacity còn giữ sau khi rollback.
-- Testing synthetic traffic và logging.
+- Customer/support overhead from errors.
+- Retained provisioned warm capacity after rollback.
+- Synthetic traffic and extra logging.
 
-## 20. Bảo mật khi phát hành Function Compute
+## 20. Security During Function Compute Releases
 
-Version/alias thường là **control plane** quan trọng: ai có quyền đổi alias PROD có thể chuyển toàn bộ production traffic sang artifact không được review.
+Versions/aliases form a critical **control plane**: anyone authorized to repoint alias PROD can redirect all production traffic to unreviewed code.
 
-### 20.1. Các lớp kiểm soát
+### 20.1. Control Layers
 
-1. **RAM permissions** tối thiểu để publish version và update alias.
-2. **Approval + audit** khi đổi alias PROD và trigger.
-3. **Artifact integrity**: build reproducible, checksums/signatures, SBOM và scan.
-4. **Environment/secrets**: không log AccessKey, không nhúng secret vào source.
-5. **Execution role**: chỉ cấp quyền OSS/RDS/API cần thiết cho function.
-6. **Ingress authentication**: HTTP trigger/custom domain phải có auth phù hợp.
-7. **Network/VPC**: function có đường tới RDS/OSS/secret manager qua kết nối được phép.
-8. **Side-effect protection**: DB permissions, OSS prefix, event deduplication.
-9. **Rollback controls**: chỉ owner/on-call được quyền sửa mapping khẩn cấp.
-10. **Post-release audit**: xác nhận hiện trạng routing, principal thao tác và config drift.
+1. **Least-privilege RAM permissions** for publishing versions vs. updating aliases.
+2. **Approval + audit** on PROD alias and trigger updates.
+3. **Artifact integrity**: reproducible builds, checksums/signatures, SBOMs, and scans.
+4. **Environment/secrets**: never log AccessKeys; never embed secrets in source.
+5. **Execution role**: scoped strictly to required OSS/RDS/APIs.
+6. **Ingress authentication**: HTTP triggers/custom domains must enforce proper auth.
+7. **Network/VPC**: allowed connectivity to RDS/OSS/secrets manager.
+8. **Side-effect guards**: DB grants, OSS prefixes, event deduplication.
+9. **Rollback controls**: only owners/on-call may execute emergency mapping changes.
+10. **Post-release audit**: confirm final routing, acting principals, and zero config drift.
 
-### 20.2. Rò rỉ qua header/log
+### 20.2. Header/Log Leaks
 
-Một header chứa resolved version không phải secret nhưng có thể lộ thông tin triển khai. Nếu không cần client biết, hãy dùng tracing/log nội bộ thay vì trả metadata version cho public API.
+A response header carrying resolved version is not a secret, yet leaks deployment details. If clients do not need it, use internal traces/logs instead of exposing version metadata on public APIs.
 
-Không ghi:
-- Credentials, authorization headers.
-- Dữ liệu người dùng hoặc payload nhạy cảm đầy đủ.
-- Pre-signed OSS URLs còn hiệu lực.
-- Personal identifiers không cần thiết cho release metrics.
+Never log:
+- Credentials or authorization headers.
+- User data or full sensitive payloads.
+- Active pre-signed OSS URLs.
+- Unneeded personal identifiers in release metrics.
 
-Nên ghi request ID, release ID, qualifier, versionId, latency, error class và một correlation ID được quản trị.
+Log request ID, release ID, qualifier, versionId, latency, error class, and a controlled correlation ID.
 
-### 20.3. Canary và quyền IAM khác nhau
+### 20.3. Canary and Divergent IAM Permissions
 
-Vì role/permissions có thể thuộc version snapshot, major và canary có thể dùng **role config khác nhau**. Một canary có thể:
-- Bị 403 khi đọc OSS.
-- Ghi được sang bucket/prefix không mong muốn.
-- Không truy cập được RDS vì VPC/SG sai.
-- Gọi thêm external API không được duyệt.
+Because roles/permissions belong to version snapshots, major and canary versions can carry **different role configs**. A canary might:
+- Hit 403 reading OSS.
+- Write into an unintended bucket/prefix.
+- Fail reaching RDS due to wrong VPC/SG.
+- Call unapproved external APIs.
 
-Thử quyền trên **candidate version thực tế** trước khi chuyển traffic. Không cấp RAM wildcard để làm canary pass nhanh.
+Test permissions on the **actual candidate version** before shifting traffic. Never grant RAM wildcards just to make a canary pass.
 
-## 21. Bài thực hành A: publish version và chuyển alias không canary
+## 21. Lab A: Publishing Versions and Switching Aliases Without Canary
 
-**Điều kiện:** Tài khoản sandbox đã bật FC, có quyền tạo/test function và version/alias; không có trigger production hoặc dữ liệu quan trọng. Nếu không có sandbox, thực hiện bài bằng **mô phỏng cấu hình và bảng trạng thái**, ghi rõ chưa chạy Cloud.
+**Prerequisites:** Sandbox account with FC enabled and permissions for functions, versions, and aliases; no production triggers or sensitive data. If no sandbox is available, complete via **config modeling and state tables**, explicitly noting it was not run on Cloud.
 
-### 21.1. Chuẩn bị function demo
+### 21.1. Preparing the Demo Function
 
-Tạo một Python event function chỉ trả:
-- Trạng thái thành công.
-- Một nhãn behavior/test release.
-- Qualifier/versionId từ context nếu runtime hỗ trợ.
+Create a Python event function returning only:
+- Success status.
+- A behavior/test-release tag.
+- Qualifier/versionId from context if supported by the runtime.
 
-Không kết nối database thật hoặc ghi object production. Một handler minh họa:
+Do not connect to live databases or write production objects. Illustrative handler:
 
 ~~~python
 import json
@@ -1038,50 +1038,50 @@ def handler(event, context):
     })
 ~~~
 
-Nếu FC runtime/SDK context dùng thuộc tính khác, phải tra tài liệu và điều chỉnh. Không trả các giá trị này từ endpoint production công khai nếu không cần thiết.
+If your FC runtime/SDK context uses different attributes, check the docs and adapt. Never return these metadata fields on public production endpoints unnecessarily.
 
-### 21.2. Các bước
+### 21.2. Steps
 
-1. Tạo function **release-sandbox** theo hướng dẫn FC 3.0.
-2. Deploy code **MESSAGE = hello-v1** lên LATEST, Test Function và xem log.
-3. Publish version mới; ghi số được cấp **v1** (số thực do FC quyết định).
-4. Tạo alias **PROD** trỏ major version v1, không bật canary.
-5. Invoke alias PROD, xác minh resolved version là v1.
-6. Chỉnh LATEST thành **MESSAGE = hello-v2**, test LATEST.
-7. Publish version mới v2; invoke trực tiếp v2.
-8. Xác minh alias PROD **vẫn trỏ v1** cho tới khi bạn chủ động sửa.
-9. Sửa alias PROD major thành v2, không bật canary.
-10. Invoke PROD và xác minh version v2, ghi nhật ký thao tác.
-11. Rollback PROD major về v1, xác minh kết quả.
-12. Không xóa v1 trước khi hoàn tất bài và kiểm tra rollback.
+1. Create function **release-sandbox** per FC 3.0 guide.
+2. Deploy **MESSAGE = hello-v1** to LATEST, run Test Function, and inspect logs.
+3. Publish a new version; record the assigned number **v1** (exact ID set by FC).
+4. Create alias **PROD** pointing major version to v1, canary disabled.
+5. Invoke alias PROD and verify resolved version is v1.
+6. Edit LATEST to **MESSAGE = hello-v2** and test LATEST.
+7. Publish new version v2; invoke v2 directly.
+8. Verify alias PROD **still points to v1** until you explicitly update it.
+9. Edit alias PROD major to v2, canary disabled.
+10. Invoke PROD and confirm version v2; log the change.
+11. Roll back PROD major to v1 and verify the result.
+12. Keep v1 intact until all exercises and rollback checks finish.
 
-### 21.3. Bảng quan sát
+### 21.3. Observation Table
 
-| Bước | LATEST | Published versions | Alias PROD | Invoked version qua PROD |
+| Step | LATEST | Published versions | Alias PROD | Version invoked via PROD |
 | --- | --- | --- | --- | --- |
-| Sau publish v1 | hello-v1 | v1 | chưa có | — |
-| Sau tạo PROD | hello-v1 | v1 | v1 | v1 |
-| Sau chỉnh LATEST | hello-v2 | v1 | v1 | v1 |
-| Sau publish v2 | hello-v2 | v1, v2 | v1 | v1 |
-| Sau promote | hello-v2 | v1, v2 | v2 | v2 |
-| Sau rollback | hello-v2 | v1, v2 | v1 | v1 |
+| After publishing v1 | hello-v1 | v1 | none yet | — |
+| After creating PROD | hello-v1 | v1 | v1 | v1 |
+| After editing LATEST | hello-v2 | v1 | v1 | v1 |
+| After publishing v2 | hello-v2 | v1, v2 | v1 | v1 |
+| After promote | hello-v2 | v1, v2 | v2 | v2 |
+| After rollback | hello-v2 | v1, v2 | v1 | v1 |
 
-Bảng này mô tả **logic kỳ vọng**, không phải bản đo từ một tài khoản Alibaba Cloud.
+This table shows **expected logic**, not measurements from a live Alibaba Cloud account.
 
-## 22. Bài thực hành B: canary theo trọng số và rollback
+## 22. Lab B: Weighted Canary and Rollback
 
-Tiếp tục từ bài A. Giả định v1 hoạt động tốt, v2 có thể lỗi với một nhóm payload.
+Continuing from Lab A. Assume v1 is healthy while v2 fails on a subset of payloads.
 
-### 22.1. Tạo phiên bản ứng viên có lỗi kiểm soát
+### 22.1. Creating a Candidate Version with Controlled Failure
 
-Trên **LATEST sandbox**, có thể sửa handler để:
-- Trả lỗi với event chứa trường **simulateFailure: true**.
-- Trả thành công cho những payload khác.
-- Ghi versionId vào log được phép.
+In **sandbox LATEST**, modify the handler to:
+- Throw an error on events with **simulateFailure: true**.
+- Succeed on other payloads.
+- Log versionId to permitted logs.
 
-Không gửi event độc hại hoặc cố tình tạo loop vô hạn; cần bảo vệ cost/quota và tránh làm ảnh hưởng chức năng khác.
+Never feed malicious events or trigger infinite loops; protect costs/quotas and isolate from other workloads.
 
-Ví dụ logic:
+Logic example:
 
 ~~~python
 import json
@@ -1098,90 +1098,90 @@ def handler(event, context):
     })
 ~~~
 
-Đoạn code minh họa cho payload dict/JSON hợp lệ, không bao quát mọi dạng event/SDK. Chỉ dùng sandbox; không deploy lỗi có chủ đích lên function production.
+This snippet illustrates valid dict/JSON payloads and does not cover all event/SDK shapes. Sandbox only—never deploy intentional faults to production functions.
 
-### 22.2. Chuyển traffic
+### 22.2. Shifting Traffic
 
-1. Publish candidate version mới, ví dụ v3, sau khi test trực tiếp.
-2. Kiểm tra PROD major v1 và không có canary trước khi sửa.
-3. Mở Manage Aliases → PROD → Modify.
-4. Chọn **Canary Release Version = v3**, **Weight = 5%**, giữ major v1.
-5. Đọc lại cấu hình alias, bảo đảm 95/5.
-6. Gửi một số request test **qua alias PROD**; ghi resolved version (không chỉ qualifier).
-7. Phân tích số lần vào v1/v3. Không yêu cầu đúng 95/5 ở một tập request nhỏ.
-8. Gửi một tỷ lệ payload simulateFailure trong sandbox; quan sát error theo version.
-9. Khi gate fail, **disable canary** và đưa PROD về v1 100%.
-10. Invoke qua PROD lần nữa, xác minh không còn request mới được route vào candidate sau khi cấu hình có hiệu lực.
-11. Ghi request IDs, alias mapping trước/sau, quyết định rollback và thời gian khôi phục.
-12. Dọn tài nguyên sandbox khi không cần, giữ versions theo chính sách thực hành.
+1. Publish a new candidate version, e.g., v3, after direct testing.
+2. Verify PROD major is v1 with no canary before making edits.
+3. Open Manage Aliases → PROD → Modify.
+4. Set **Canary Release Version = v3**, **Weight = 5%**, keeping major v1.
+5. Read back alias config to confirm 95/5.
+6. Send test requests **via alias PROD**; record resolved version (not just qualifier).
+7. Tally counts landing on v1 vs. v3. Do not expect exact 95/5 over a small batch.
+8. Send a share of `simulateFailure` payloads in the sandbox; watch per-version errors.
+9. Once the gate fails, **disable canary** and revert PROD to 100% v1.
+10. Invoke via PROD again, confirming no new requests hit the candidate after propagation.
+11. Log request IDs, before/after alias mappings, rollback decision, and recovery time.
+12. Clean up unneeded sandbox resources while retaining versions per lab rules.
 
-### 22.3. Thí nghiệm thống kê
+### 22.3. Statistical Experiment
 
-Giả sử thực hiện 2.000 invocations ở weight 5%; kỳ vọng khoảng **100** lượt vào candidate. Thực tế có thể khác. Hãy báo:
-- Tổng invocation.
-- Số vào từng resolved version.
-- Candidate share quan sát.
-- Lỗi riêng của candidate.
-- p50/p95 candidate và stable nếu đủ dữ liệu.
-- Time from rollback request đến alias readback thành công.
-- Số in-flight/async tasks còn cần xử lý.
+Suppose you send 2,000 invocations at 5% weight; expected candidate hits are around **100**. Actual results vary. Report:
+- Total invocations.
+- Hits per resolved version.
+- Observed candidate share.
+- Candidate-only errors.
+- Candidate vs. stable p50/p95 if sample size allows.
+- Time from rollback request to verified alias readback.
+- Remaining in-flight/async tasks requiring handling.
 
-Không đo rồi kết luận “có đúng 5% user được canary” nếu chỉ đếm invocations.
+Never conclude "5% of users got canary" solely by counting raw invocations.
 
-## 23. Bài thực hành C: trigger và HTTP route phải gọi alias
+## 23. Lab C: Triggers and HTTP Routes Must Target the Alias
 
-### 23.1. HTTP trigger
+### 23.1. HTTP Triggers
 
-1. Tạo HTTP trigger **trong sandbox** với hình thức auth phù hợp.
-2. Gắn trigger tới **alias PROD** thay vì LATEST.
-3. Nếu dùng custom domain, trỏ path test tới function + alias PROD.
-4. Gọi endpoint được phép và kiểm tra versionId qua log/header nội bộ.
-5. Đổi alias PROD (v1 → v2) và xác minh **không phải sửa URL client**.
-6. Thử một route cố ý trỏ version v1 trực tiếp để thấy chỉnh PROD không ảnh hưởng nó.
-7. Khôi phục cấu hình đúng và ghi chú những entry points khác phải rà soát.
+1. Create an HTTP trigger **in the sandbox** with an appropriate auth mode.
+2. Bind the trigger to **alias PROD** instead of LATEST.
+3. If using a custom domain, point a test path to function + alias PROD.
+4. Call the authorized endpoint and verify versionId via internal logs/headers.
+5. Switch alias PROD (v1 → v2) and verify **client URLs need no changes**.
+6. Deliberately point another route directly to v1 to confirm updating PROD does not affect it.
+7. Restore proper routing and list all other entry points requiring audits.
 
-### 23.2. OSS/EventBridge trigger
+### 23.2. OSS/EventBridge Triggers
 
-1. Tạo bucket/prefix sandbox hoặc một event source test.
-2. Tạo trigger phù hợp, chọn **Version/Alias = PROD** khi chức năng hỗ trợ.
-3. Phát **một event test** duy nhất, có idempotency key.
-4. Kiểm tra resolved version và kết quả xử lý.
-5. Bật canary 5% và phát nhiều events có kiểm soát.
-6. Xác minh retry/destination/task settings độc lập với version snapshot.
-7. Không tạo trigger trùng trên cùng event source với hai versions nếu không chủ ý muốn fan-out.
-8. Xử lý cleanup và log/anomaly đúng chính sách.
+1. Create a sandbox bucket/prefix or test event source.
+2. Create the trigger choosing **Version/Alias = PROD** where supported.
+3. Emit **one single test event** with an idempotency key.
+4. Inspect resolved version and output.
+5. Enable a 5% canary and emit controlled test events.
+6. Confirm retry/destination/task settings stay independent of version snapshots.
+7. Never create duplicate triggers on the same event source targeting two versions unless intentional fan-out is desired.
+8. Run cleanup and handle logs/anomalies per policy.
 
-### 23.3. Checklist test negative
+### 23.3. Negative Test Checklist
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| HTTP trigger trỏ LATEST | Thay alias không làm đường gọi đó chuyển theo PROD |
-| Direct Invoke version v1 | Luôn dùng v1 bất kể PROD mapping |
-| PROD alias có 5% canary | Có thể thấy v1/v2 trong logs khi đủ sample |
-| Candidate IAM sai | Error ở candidate version, không được chữa bằng admin wildcard |
-| Candidate DB migration không tương thích | Ngừng release, không thử thêm weight |
-| Alias rollback | New alias invocations trở lại stable |
-| Async queued work | Có thể còn active/retry; cần reconcile |
-| Xóa version đang được reference | Cần từ chối thao tác theo quy trình retention/review |
-| Custom domain path trỏ version trực tiếp | Không bị ảnh hưởng bởi PROD |
-| Canaries 0 sample | Chưa chứng minh routing hay chất lượng |
+| HTTP trigger pointing to LATEST | Updating alias leaves that route unchanged |
+| Direct Invoke version v1 | Always hits v1 regardless of PROD mapping |
+| PROD alias with 5% canary | Both v1 and v2 appear in logs with enough samples |
+| Candidate wrong IAM | Candidate version errors; never patch with admin wildcards |
+| Candidate incompatible DB migration | Halt release; do not add weight |
+| Alias rollback | New alias invocations revert to stable |
+| Async queued work | May still be active/retrying; requires reconciliation |
+| Deleting a referenced version | Must be rejected per retention/review rules |
+| Custom domain path pinned directly to version | Unaffected by PROD updates |
+| Canary with 0 samples | Proves neither routing nor quality |
 
-## 24. Case study: phát hành function xử lý ảnh từ OSS
+## 24. Case Study: Releasing an OSS Image-Processing Function
 
-### 24.1. Kiến trúc và yêu cầu
+### 24.1. Architecture and Requirements
 
-Một nền tảng thương mại điện tử chạy trên Alibaba Cloud:
+An e-commerce platform runs on Alibaba Cloud:
 
-- Người dùng upload ảnh sản phẩm lên **OSS**.
-- Sự kiện object mới được đưa tới **Function Compute**.
-- Function resize, tạo thumbnail, ghi output về OSS.
-- Metadata trong **ApsaraDB RDS** chỉ đánh dấu READY sau khi output hợp lệ.
-- Dashboard yêu cầu 99,9% ảnh hợp lệ được xử lý đúng trong thời gian mục tiêu.
-- Nhóm phát triển muốn thay thư viện resize không ngừng dịch vụ.
+- Users upload product photos to **OSS**.
+- Object-created events route to **Function Compute**.
+- The function resizes, creates thumbnails, and writes outputs back to OSS.
+- Metadata in **ApsaraDB RDS** marks READY only after valid output is confirmed.
+- Dashboards require 99.9% of valid images to complete within target time.
+- Developers want to upgrade the resizing library with zero downtime.
 
 ~~~mermaid
 flowchart TD
-    USER["User upload ảnh"] --> OSS["OSS source bucket"]
+    USER["User uploads image"] --> OSS["OSS source bucket"]
     OSS --> EVENT["Event trigger"]
     EVENT --> PROD["FC alias PROD"]
     PROD -->|"Stable major"| V7["Version 7"]
@@ -1189,161 +1189,161 @@ flowchart TD
     V7 --> OUT["OSS output"]
     V8 --> OUT
     OUT --> RDS["RDS metadata/status"]
-    RDS --> API["Spring Boot API đọc status"]
+    RDS --> API["Spring Boot API reads status"]
 ~~~
 
-### 24.2. Rủi ro đặc thù
+### 24.2. Specific Risks
 
-1. Version 8 có thể tạo ảnh sai format nhưng vẫn trả 200.
-2. Event có thể retry; hai executions trùng key có thể ghi đè output.
-3. Một ảnh hỏng có thể làm handler hết memory.
-4. Schema metadata thay đổi có thể làm API dùng v7/v8 gặp vấn đề.
-5. V8 cần thêm quyền truy cập OSS prefix mà v7 không cần.
-6. Rollback không xóa thumbnail sai đã được tạo.
-7. Nếu API dùng cache/CDN, người dùng có thể vẫn thấy bản sai sau rollback.
+1. Version 8 may output malformed images while still returning 200.
+2. Events can retry; two runs with the same key might overwrite outputs.
+3. A corrupt image can OOM the handler.
+4. Metadata schema changes can break v7/v8 and the reading API.
+5. V8 may need access to an OSS prefix that v7 lacked.
+6. Rollback does not delete bad thumbnails already written.
+7. With API caching/CDN, users may still see bad outputs after rollback.
 
-### 24.3. Thiết kế phát hành
+### 24.3. Release Design
 
-- Giữ v7 làm stable, publish v8 sau test 100+ mẫu ảnh đa dạng.
-- V8 ghi output vào key riêng hoặc tạm, gắn sourceVersion/transformVersion.
-- DB dùng unique constraint cho operation ID để chống side effect trùng.
-- Canary v8 ở 1%, đo checksum/dimensions/format và tỷ lệ lỗi.
-- Tăng 5→10→25→50% khi đủ sample và QA ảnh đạt.
-- Khi p95 hoặc business correctness fail, disable canary, giữ v7.
-- Chạy reconciliation job tìm output v8 bị lỗi và regenerate bằng logic đúng.
-- Sau promote, giữ v7 trong cửa sổ rollback và không contract schema quá sớm.
+- Keep v7 as stable; publish v8 after testing 100+ diverse image samples.
+- Have v8 write outputs to distinct or staging keys tagged with sourceVersion/transformVersion.
+- Use DB unique constraints on operation IDs to prevent duplicate side effects.
+- Canary v8 at 1%, checking output checksums/dimensions/formats alongside error rates.
+- Step up 5→10→25→50% once sample counts and image QA pass.
+- If p95 or business correctness fails, disable canary and hold v7.
+- Run a reconciliation job to locate bad v8 outputs and regenerate them cleanly.
+- After promotion, retain v7 for the rollback window and delay contracting the schema.
 
-**Kết luận case:** Với workload xử lý object, chất lượng kết quả và tính idempotent quan trọng ngang với HTTP error/latency. Một canary có 0 exceptions vẫn có thể tạo dữ liệu sai.
+**Case takeaway:** For object-processing workloads, output correctness and idempotency matter just as much as HTTP error rates and latency. A canary with zero exceptions can still produce corrupt data.
 
-## 25. Troubleshooting về version và alias
+## 25. Version and Alias Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| Publish version không thực hiện | LATEST chưa có thay đổi so với version đã publish; permission thiếu | Kiểm tra diff/code/config và RAM |
-| Published version có code cũ | Đã publish trước khi deploy LATEST hoặc nhầm region/function | Xem version snapshot và release log |
-| Update PROD nhưng request vẫn v1 | Trigger/custom domain/direct invoke trỏ version cụ thể hoặc LATEST | Kiểm tra qualifier từng đường vào |
-| Canary 5% nhưng chỉ thấy v1 | Mẫu nhỏ, không có traffic qua alias, metric gộp | Kiểm tra alias readback, resolved version, sample |
-| Canary nhận tỷ lệ không chính xác tức thì | Trọng số xác suất, cửa sổ ngắn, retries | Quan sát đủ sample và per-invocation logs |
-| Alias chỉ có v1 sau khi publish v2 | Publish không tự sửa alias | Cấu hình alias major/canary có chủ đích |
-| V2 log qualifier PROD nhưng tưởng đang v1 | Chỉ ghi qualifier, không ghi resolved versionId | Bổ sung resolved version log/header |
-| New version không có trigger | Trigger không nằm trong version snapshot | Gắn đúng alias/version |
-| Custom domain vẫn chạy LATEST | Path route ánh xạ sai | Review route version/alias |
-| Rollback nhưng lỗi DB còn | Schema/side effects không tự rollback | Reconcile data/migration |
-| Version cũ lỗi sau rollback | Secret/RAM/VPC/external dependency thay đổi | Test rollback readiness |
-| Async tasks vẫn xử lý v2 | Công việc đã queue/started, qualifier semantics | Xem task status, retry/destination |
-| Candidate p99 tăng | Cold start, CPU/memory, VPC init, downstream | So warm/cold + resource config |
-| Candidate 403 OSS | Execution role/policy không phù hợp | Xem version snapshot role và RAM |
-| FC bị throttled khi tăng canary | Concurrency/quota/elasticity policy | Review alias policy và quota |
-| Không xóa được version | Alias/trigger references hoặc legacy FC 2.0 migrated object | Tra dependency và compatibility |
-| Xóa version làm PROD lỗi | Alias còn trỏ version đã xóa | Phục hồi mapping và retention policy |
-| Hai pipelines tranh alias | Không serialize releases | Lock/optimistic concurrency và audit |
-| Monitor không tách version | Log/metric thiếu resolved version | Structured logs và custom dashboard |
+| Publish version does nothing | LATEST unchanged from last published version; missing permissions | Check code/config diff and RAM |
+| Published version runs old code | Published before deploying to LATEST, or wrong region/function | Inspect version snapshot and release logs |
+| Updated PROD yet requests still hit v1 | Trigger/custom domain/direct invoke targets pinned version or LATEST | Check qualifier at every entry point |
+| 5% canary shows only v1 | Too few samples, traffic bypasses alias, aggregated metrics | Read back alias, check resolved version, sample size |
+| Canary traffic split looks inaccurate short-term | Probabilistic routing, short window, retries | Wait for larger sample and inspect per-call logs |
+| Alias still points to v1 after publishing v2 | Publishing does not auto-update aliases | Explicitly update alias major/canary |
+| V2 logs qualifier PROD while thought on v1 | Logging only qualifier instead of resolved versionId | Log/return resolved versionId |
+| New version has no trigger | Triggers are excluded from version snapshots | Bind trigger to proper alias/version |
+| Custom domain still runs LATEST | Misconfigured path route mapping | Review route version/alias |
+| Rolled back yet DB errors persist | Schema/side effects do not auto-revert | Reconcile data/migrations |
+| Old version fails after rollback | External secrets/RAM/VPC/dependencies changed | Test rollback readiness |
+| Async tasks still run v2 | Already queued/running work, qualifier semantics | Check task statuses, retries/destinations |
+| Candidate p99 spikes | Cold starts, CPU/memory, VPC init, downstreams | Compare warm/cold + resource config |
+| Candidate gets 403 OSS | Mismatched execution role/policy | Inspect version snapshot role and RAM |
+| FC throttles when ramping canary | Concurrency/quotas/elasticity policy | Review alias policy and quotas |
+| Cannot delete version | Referenced by alias/trigger or legacy FC 2.0 migrated object | Inspect references and compatibility |
+| Deleting version breaks PROD | Alias still pointed to deleted version | Restore mapping and fix retention policy |
+| Two pipelines overwrite alias | Releases not serialized | Locking/optimistic concurrency and auditing |
+| Monitoring lacks version split | Logs/metrics missing resolved version | Add structured logs and custom dashboards |
 
-### 25.1. Sơ đồ khoanh vùng
+### 25.1. Isolation Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Lỗi sau phát hành FC"] --> B{"Request có vào đúng alias PROD?"}
-    B -->|Không| C["Kiểm tra trigger, custom domain, SDK qualifier"]
-    B -->|Có| D{"Resolved version đúng kỳ vọng?"}
-    D -->|Không| E["Readback alias major/canary/weight, pipeline drift"]
-    D -->|Có| F{"Lỗi code/latency/side effects?"}
-    F -->|Code| G["Rollback alias, logs stack trace và test"]
-    F -->|Performance| H["Cold start, instance concurrency, downstream"]
+    A["Error after FC release"] --> B{"Did request enter right alias PROD?"}
+    B -->|No| C["Check trigger, custom domain, SDK qualifier"]
+    B -->|Yes| D{"Does resolved version match expectation?"}
+    D -->|No| E["Read back alias major/canary/weight, pipeline drift"]
+    D -->|Yes| F{"Code, performance, or data error?"}
+    F -->|Code| G["Roll back alias, inspect stack traces and tests"]
+    F -->|Performance| H["Cold starts, instance concurrency, downstreams"]
     F -->|Data| I["Halt release, reconcile DB/OSS/events"]
     G --> J["Validate new requests + audit"]
     H --> J
     I --> J
 ~~~
 
-Không chữa mọi lỗi bằng tăng memory hay cấp RAM wildcard. Hãy tìm đúng đường vào, resolved version, snapshot config và dependency.
+Never respond to every release issue by bumping memory or granting RAM wildcards. Pinpoint the exact entry point, resolved version, snapshotted config, and downstream dependency.
 
-## 26. Các bài tập suy luận
+## 26. Reasoning Exercises
 
-### 26.1. Bài A — Version đã publish nhưng khách hàng vẫn dùng code mới nhất
+### 26.1. Exercise A — Version Published Yet Users See Unreleased Code
 
-Nhóm vận hành publish version 8, tạo alias PROD trỏ version 7. Nhưng HTTP trigger production vẫn trỏ LATEST; sau khi developer deploy LATEST, người dùng thấy tính năng chưa được phê duyệt.
+Ops published version 8 and pointed alias PROD to version 7. However, the production HTTP trigger still targeted LATEST; once a developer deployed to LATEST, users hit unapproved features.
 
-**Câu hỏi:** Vì sao alias không bảo vệ? **Gợi ý:** Request không đi qua PROD; phải chuyển trigger/custom domain tới alias và kiểm tra lại qualifier.
+**Question:** Why didn't the alias protect production? **Hint:** Requests bypassed PROD; point the trigger/custom domain to the alias and verify qualifiers.
 
-### 26.2. Bài B — Canary 5% có 100 invocation, không lỗi
+### 26.2. Exercise B — 5% Canary Has 100 Error-Free Invocations
 
-Bạn thấy 100 candidate requests không có lỗi và muốn promote 100%.
+You observe 100 candidate requests with zero errors and want to promote to 100%.
 
-**Gợi ý:** Mẫu nhỏ không chứng minh an toàn; xét confidence, payload coverage, p95/p99, business correctness, downstream saturation, concurrency/cold start và thời gian theo dõi.
+**Hint:** Small samples do not prove safety; consider confidence intervals, payload diversity, p95/p99, business correctness, downstream saturation, concurrency/cold starts, and observation duration.
 
-### 26.3. Bài C — Rollback code nhưng dữ liệu vẫn hỏng
+### 26.3. Exercise C — Code Rolled Back, Corrupt Data Remains
 
-V8 tạo object sai và ghi metadata READY. Khi đổi alias về v7, lỗi tiếp tục thấy ở những ảnh đã xử lý.
+V8 produced bad objects and marked metadata READY. Even after flipping the alias back to v7, users keep seeing errors on processed images.
 
-**Gợi ý:** Rollback chỉ đổi code cho lời gọi mới; cần quarantine/repair output v8, replay idempotent, invalidate cache và rà soát DB.
+**Hint:** Rollback only changes code for new invocations; quarantine/repair v8 outputs, run idempotent replay, purge caches, and audit the DB.
 
-### 26.4. Bài D — Sau promote, không thể rollback về v7
+### 26.4. Exercise D — Unable to Roll Back to v7 After Promotion
 
-DB migration đã xóa một field v7 đang đọc.
+A DB migration dropped a column that v7 reads.
 
-**Gợi ý:** Thiết kế expand-contract, giữ schema tương thích trong cửa sổ rollback, test version cũ trước khi nâng alias.
+**Hint:** Follow expand-contract migrations, keep schema compatibility throughout the rollback window, and test the old version before promoting aliases.
 
-### 26.5. Bài E — Triggers bị nhân đôi
+### 26.5. Exercise E — Triggers Accidentally Doubled
 
-Developer tạo trigger OSS mới gọi v8 trong khi trigger cũ gọi v7, rồi nghĩ đó là canary 50/50.
+A developer created a new OSS trigger targeting v8 alongside the old trigger targeting v7, thinking that gave a 50/50 canary.
 
-**Gợi ý:** Nếu cả hai triggers cùng nhận mọi event, công việc có thể xử lý gấp đôi. Dùng một đường trigger trỏ alias weighted nếu tích hợp hỗ trợ hoặc thiết kế router có chủ đích.
+**Hint:** If both triggers match every event, work runs twice. Use one trigger targeting a weighted alias where supported, or build an intentional router.
 
-### 26.6. Bài F — Candidate chậm do cold start
+### 26.6. Exercise F — Candidate Slow Due to Cold Starts
 
-V8 có error rate 0%, nhưng p95 cao hơn v7 lúc chỉ nhận 1%.
+V8 has 0% errors, yet higher p95 than v7 while taking only 1% traffic.
 
-**Gợi ý:** Phân biệt cold/warm, so bootstrap dependencies, test đủ sample, xem minimum instances/elasticity alias config, không vội kết luận chỉ do code regression.
+**Hint:** Separate cold vs. warm runs, compare bootstrap dependencies, gather enough samples, and review alias minimum-instance/elasticity settings before blaming code regressions.
 
-### 26.7. Bài G — Alias được update hai lần
+### 26.7. Exercise G — Alias Updated Twice Simultaneously
 
-Pipeline A chuyển PROD v7→v8 5%; pipeline B lập tức chuyển PROD v7→v9 10%.
+Pipeline A switches PROD v7→v8 at 5%; pipeline B immediately switches PROD v7→v9 at 10%.
 
-**Gợi ý:** Có cạnh tranh release; cần lock/approval/expected-state check, audit và rollback theo version thực tế, không suy từ ý định của pipeline A.
+**Hint:** Release race condition; enforce release locks/approvals/expected-state checks, auditing, and rollbacks grounded in live state rather than pipeline A's intent.
 
-## 27. Checklist trước và sau release production
+## 27. Pre- and Post-Production Release Checklist
 
-- [ ] Đúng FC 3.0 function, region, account và environment.
-- [ ] LATEST có code/config đã kiểm thử; không để production invoke LATEST ngoài ý định.
-- [ ] Published version mới immutable, ghi số, commit SHA, artifact digest và config diff.
-- [ ] Runtime, layers, environment, VPC, storage, RAM role của candidate được xác nhận.
-- [ ] Triggers và async task settings được kiểm tra **riêng** vì không nằm trong snapshot.
-- [ ] HTTP trigger/custom domain/event source/SDK invoke đúng alias PROD.
-- [ ] PROD major/canary/weight trước release được lưu làm rollback target.
-- [ ] Candidate được test trực tiếp theo version trước khi nhận traffic.
-- [ ] Đã kiểm tra database/schema/event/OSS backward compatibility.
-- [ ] Event processing có idempotency và lộ trình bù dữ liệu nếu có side effects.
-- [ ] Có quyền RAM tối thiểu cho publisher và release controller, có approval/audit.
-- [ ] Có canary weights, thời gian quan sát và sample-size gate phù hợp.
-- [ ] Metrics/logs/traces phân tách qualifier **và resolved versionId**.
-- [ ] Dashboard theo dõi candidate error/timeout/p95/p99/cold start, không chỉ tổng PROD.
-- [ ] Có downstream alerts cho RDS, OSS, EventBridge/MNS và chi phí.
-- [ ] Alias elasticity/minimum instance policies và quotas được xem xét.
-- [ ] Có cơ chế dừng tăng weight khi phát hiện lỗi.
-- [ ] Rollback có thể đưa PROD về stable 100%, disable canary và readback.
-- [ ] On-call biết rằng in-flight/queued tasks và side effects không tự đảo lại.
-- [ ] Published stable version còn tồn tại và vẫn tương thích dependencies hiện tại.
-- [ ] Không có pipeline khác tự promote candidate fail sau rollback.
-- [ ] Post-release quan sát đủ lâu và ghi kết quả release.
-- [ ] Version retention và cleanup không xóa alias/trigger target còn dùng.
-- [ ] Có review tác động chi phí FC, logs, minimum instances, network và downstream.
+- [ ] Right FC 3.0 function, region, account, and environment.
+- [ ] LATEST holds tested code/config; production never invokes LATEST accidentally.
+- [ ] New published version is immutable; version number, commit SHA, artifact digest, and config diff recorded.
+- [ ] Candidate runtime, layers, env vars, VPC, storage, and RAM role verified.
+- [ ] Triggers and async task settings inspected **separately** because they sit outside version snapshots.
+- [ ] HTTP trigger/custom domain/event sources/SDKs invoke via alias PROD.
+- [ ] Pre-release PROD major/canary/weight saved as rollback target.
+- [ ] Candidate tested directly by version before receiving live traffic.
+- [ ] Database/schema/event/OSS backward compatibility verified.
+- [ ] Event handlers enforce idempotency and have data compensation paths for side effects.
+- [ ] Least-privilege RAM for publishers and release controllers, with approvals/audits.
+- [ ] Appropriate canary weights, observation windows, and sample-size gates defined.
+- [ ] Metrics/logs/traces split by qualifier **and resolved versionId**.
+- [ ] Dashboards track candidate errors/timeouts/p95/p99/cold starts, not just aggregate PROD.
+- [ ] Downstream alerts cover RDS, OSS, EventBridge/MNS, and costs.
+- [ ] Alias elasticity/minimum-instance policies and quotas reviewed.
+- [ ] Mechanism ready to halt weight increases when errors appear.
+- [ ] Rollback restores PROD to 100% stable, disables canary, and verifies via readback.
+- [ ] On-call understands in-flight/queued tasks and side effects do not auto-revert.
+- [ ] Published stable version remains intact and compatible with live dependencies.
+- [ ] No parallel pipeline can auto-re-promote a failed candidate after rollback.
+- [ ] Post-release monitoring held long enough and release outcomes recorded.
+- [ ] Version retention and cleanup never delete active alias/trigger targets.
+- [ ] Reviewed cost impacts across FC, logs, minimum instances, networking, and downstreams.
 
-## 28. Tài liệu chính thức và ghi chú phiên bản
+## 28. Official Documentation and Version Notes
 
-Các hướng dẫn Alibaba Cloud dưới đây đã được đối chiếu cho **Function Compute 3.0**, với mốc cập nhật ghi nhận trong tài liệu năm 2026. Khi thao tác Console/API, nên kiểm tra lần nữa bản mới nhất theo account, region và sản phẩm:
+The Alibaba Cloud guides below were verified for **Function Compute 3.0** as documented in 2026. Before Console/API changes, re-verify latest details per account, region, and product:
 
-1. [Manage versions](https://www.alibabacloud.com/help/en/functioncompute/manage-versions) — published version immutable, phạm vi snapshot, triggers/async settings ngoài snapshot, lưu ý xóa version.
-2. [Manage aliases](https://www.alibabacloud.com/help/en/functioncompute/manage-aliases) — major version, canary release version, weight, rollback và các cấu hình gắn alias.
-3. [Use versions and aliases to implement canary release](https://www.alibabacloud.com/help/en/functioncompute/use-versions-and-aliases-to-implement-canary-release) — quy trình kiểm thử LATEST, publish version, canary, qualifier/versionId và synchronous response header.
-4. [Function Compute 3.0 vs 2.0 compatibility](https://www.alibabacloud.com/help/en/functioncompute/feature-updates-in-function-compute-3) — function-level version/alias và các trường hợp chuyển đổi legacy.
-5. [Manage triggers](https://www.alibabacloud.com/help/en/functioncompute/manage-triggers) — trigger lifecycle, event source và lưu ý tích hợp một chiều.
-6. [Configure HTTP trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-http-trigger-for-a-function-and-invoke-the-function-by-using-http-requests) — Version or Alias của HTTP trigger, auth và cách gọi.
-7. [Configure custom domain names](https://www.alibabacloud.com/help/en/functioncompute/configure-custom-domain-names) — path routing tới function/version/alias.
-8. [Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — async invoke, destinations, event processing và monitoring.
-9. [Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — task mode, retries, task ID và điều kiện tác vụ.
-10. [Alibaba Cloud Function Compute user guide](https://www.alibabacloud.com/help/en/functioncompute/user-guide-new) — phân biệt FC 3.0 và FC 2.0, Console và các tính năng vận hành.
+1. [Manage versions](https://www.alibabacloud.com/help/en/functioncompute/manage-versions) — immutable published versions, snapshot scope, triggers/async settings outside snapshots, version deletion notes.
+2. [Manage aliases](https://www.alibabacloud.com/help/en/functioncompute/manage-aliases) — major version, canary release version, weights, rollback, and alias-bound configs.
+3. [Use versions and aliases to implement canary release](https://www.alibabacloud.com/help/en/functioncompute/use-versions-and-aliases-to-implement-canary-release) — testing LATEST, publishing versions, canary splits, qualifier/versionId, and synchronous response headers.
+4. [Function Compute 3.0 vs 2.0 compatibility](https://www.alibabacloud.com/help/en/functioncompute/feature-updates-in-function-compute-3) — function-level versions/aliases and legacy migration notes.
+5. [Manage triggers](https://www.alibabacloud.com/help/en/functioncompute/manage-triggers) — trigger lifecycle, event sources, and one-way integration notes.
+6. [Configure HTTP trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-http-trigger-for-a-function-and-invoke-the-function-by-using-http-requests) — HTTP trigger Version or Alias, auth, and invocation.
+7. [Configure custom domain names](https://www.alibabacloud.com/help/en/functioncompute/configure-custom-domain-names) — path routing to function/version/alias.
+8. [Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — async invoke, destinations, event processing, and monitoring.
+9. [Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — task mode, retries, task IDs, and task states.
+10. [Alibaba Cloud Function Compute user guide](https://www.alibabacloud.com/help/en/functioncompute/user-guide-new) — distinguishing FC 3.0 vs. FC 2.0, Console, and operations.
 
-**Lưu ý tài liệu API cũ:** Một số ví dụ API trên Internet dùng đường dẫn service-level của **FC 2.0**, chẳng hạn trường serviceName trong alias APIs. Không dùng chúng như schema FC 3.0 mà chưa xác minh OpenAPI/SDK phiên bản thật. Các file YAML policy trong bài chỉ là mô hình thiết kế, **không phải template hợp lệ để import trực tiếp**.
+**Legacy API note:** Some online API snippets still show **FC 2.0** service-level paths, such as `serviceName` in alias APIs. Never adopt them as FC 3.0 schemas without verifying actual OpenAPI/SDK versions. Policy YAML examples in this lesson are design models, **not valid templates for direct import**.
 
-**Kết luận:** Published **version** cho phép giữ snapshot function bất biến; **alias** tạo điểm truy cập ổn định; **canary weight** cho phép đưa một phần lượt gọi vào code mới rồi theo dõi trước khi promote. Phát hành an toàn đòi hỏi xác nhận toàn bộ trigger/route đang dùng alias, đo riêng resolved version, quản lý dữ liệu và side effects tương thích, bảo vệ quyền cập nhật PROD, chuẩn bị warm capacity và giữ khả năng rollback. Chuyển alias có thể khôi phục routing cho những invocation mới, nhưng không tự sửa database, OSS object hoặc asynchronous tasks đã xử lý; đó là lý do release phải là **quy trình kiểm soát thay đổi đầu-cuối**, không chỉ một lần nhấn Publish.
+**Conclusion:** Published **versions** preserve immutable function snapshots; **aliases** provide stable entry points; **canary weights** let you expose a slice of calls to new code and monitor before promoting. Safe releases require verifying every trigger/route points to the alias, measuring by resolved version, keeping data and side effects compatible, guarding PROD update rights, sizing warm capacity, and maintaining rollback readiness. Switching an alias restores routing for new invocations, yet cannot undo written database rows, OSS objects, or queued asynchronous tasks—making releasing an **end-to-end change-control workflow**, not a single click on Publish.

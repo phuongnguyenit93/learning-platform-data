@@ -1,94 +1,94 @@
-# Alert routing, escalation và giảm cảnh báo nhiễu
+# Alert Routing, Escalation, and Alert Noise Reduction
 
-> **Chương:** Quan sát hệ thống  
-> **Module:** CLOUD_PROVIDERS_ALIBABA – xây dựng, vận hành và tối ưu ứng dụng trên Alibaba Cloud với ECS, VPC, OSS, cơ sở dữ liệu, container, serverless và dịch vụ sự kiện.  
-> **Trọng tâm:** Thiết kế luồng từ tín hiệu giám sát đến đúng người xử lý, cơ chế leo thang khi chưa có người tiếp nhận và cách loại thông báo trùng/lặp/không cần hành động mà vẫn giữ cảnh báo quan trọng.
+> **Chapter:** System Observability  
+> **Module:** CLOUD_PROVIDERS_ALIBABA – building, operating, and optimizing applications on Alibaba Cloud with ECS, VPC, OSS, databases, containers, serverless, and event services.  
+> **Focus:** Designing the flow from monitoring signals to the right responders, escalation paths when alerts go unacknowledged, and eliminating duplicate, repetitive, or non-actionable notifications while preserving critical alerts.
 >
-> Các ngưỡng, người nhận, dịch vụ mẫu và thời hạn trong bài là **ví dụ để thực hành**; cần điều chỉnh bằng SLO, hồ sơ rủi ro, lịch trực, region và chức năng thực tế của tài khoản Alibaba Cloud.
+> Thresholds, recipients, sample services, and durations in this lesson are **illustrative examples for practice**; adapt them to your actual SLOs, risk profile, on-call schedules, regions, and Alibaba Cloud account capabilities.
 
-Một hệ thống quan sát có thể thu thập hàng nghìn metric và log mỗi giây nhưng vẫn không phát hiện kịp sự cố nếu cảnh báo đến sai nhóm, lặp lại liên tục hoặc chỉ xuất hiện trong hộp thư không ai trực. Điều cần đạt không phải số lượng cảnh báo nhiều, mà là **tín hiệu đủ chính xác, tới đúng người trong thời gian cần thiết và dẫn tới hành động rõ ràng**.
+An observability system can collect thousands of metrics and logs every second and still fail to catch incidents in time if alerts route to the wrong team, repeat incessantly, or land in an unmonitored mailbox. The goal is not generating lots of alerts, but **delivering accurate signals to the right responder in time and driving clear action**.
 
-Trong ứng dụng trên Alibaba Cloud, nguồn tín hiệu có thể đến từ ECS/ACK, Application Load Balancer (ALB), RDS, OSS, Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS) hoặc CloudMonitor. Chúng có cấu trúc event và cách cấu hình khác nhau. Kiến trúc thông báo nên thống nhất danh tính sự cố, quy tắc sở hữu và mức ưu tiên, sau đó mới chọn công cụ gửi SMS, điện thoại, email, chatbot hoặc webhook.
+For applications on Alibaba Cloud, signals can originate from ECS/ACK, Application Load Balancer (ALB), RDS, OSS, Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS), or CloudMonitor. They have distinct event schemas and configuration models. Notification architecture should standardize incident identity, ownership rules, and priority first, before selecting delivery channels such as SMS, phone calls, email, chat bots, or webhooks.
 
-## 1. Mục tiêu học tập và tình huống
+## 1. Learning Objectives and Scenario
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích khác nhau giữa **alert rule**, **alert event**, **grouped issue/incident**, **notification** và **response action**.
-2. Thiết kế nhãn cảnh báo đủ để phân luồng theo môi trường, dịch vụ, team sở hữu và mức độ ảnh hưởng.
-3. Xây dựng chính sách thông báo và on-call escalation theo mức ưu tiên, ca trực, thời gian chờ ACK và trạng thái khôi phục.
-4. Sử dụng grouping, deduplication, silence, suppression/inhibition, hysteresis và composite/SLO alert để giảm nhiễu.
-5. Ánh xạ thiết kế vào Cloud Monitor 2.0, SLS Alert Management, CloudMonitor 1.0 và ARMS mà không nhầm chính sách của từng sản phẩm.
-6. Kiểm thử end-to-end từ cảnh báo giả lập đến bàn giao và đóng sự cố; đo hiệu quả bằng MTTD, MTTA, độ chính xác và số thông báo trên một incident.
+1. Explain the differences between **alert rule**, **alert event**, **grouped issue/incident**, **notification**, and **response action**.
+2. Design alert labels sufficient to route by environment, service, owning team, and impact level.
+3. Build notification policies and on-call escalation by priority, shift schedule, ACK timeout, and recovery state.
+4. Use grouping, deduplication, silences, suppression/inhibition, hysteresis, and composite/SLO alerts to reduce noise.
+5. Map the design onto Cloud Monitor 2.0, SLS Alert Management, CloudMonitor 1.0, and ARMS without confusing each product's policy semantics.
+6. Test end-to-end from simulated alert through handoff and incident closure; measure effectiveness via MTTD, MTTA, precision, and notifications per incident.
 
-**Tình huống mẫu:** Dịch vụ `orders-api` triển khai trên ACK sau ALB, dùng ApsaraDB RDS và OSS. Trong đợt cao điểm, connection pool của `orders-api` hết chỗ do RDS phản hồi chậm. Hệ thống có thể đồng thời phát ra 200 sự kiện: CPU Pod, timeout DB, HTTP 5xx, ALB backend unhealthy, tăng request latency và các lần Pod restart. Nếu gửi mỗi sự kiện bằng SMS cho tất cả nhóm, người trực bị quá tải và khó xác định sự cố gốc. Thiết kế tốt cần có một **incident chính được phân công**, các triệu chứng liên quan để điều tra, và một đường escalation khi người chịu trách nhiệm chưa xác nhận.
+**Sample scenario:** Service `orders-api` runs on ACK behind ALB, using ApsaraDB RDS and OSS. During peak traffic, `orders-api`'s connection pool exhausts because RDS responds slowly. The system may simultaneously emit 200 events: Pod CPU, DB timeouts, HTTP 5xx, ALB unhealthy backends, elevated request latency, and Pod restarts. Sending an SMS per event to every team overwhelms responders and obscures the root incident. A good design produces **one assigned primary incident**, groups related symptoms for diagnosis, and enforces an escalation path if the owner fails to acknowledge.
 
-## 2. Phân biệt các lớp của hệ thống cảnh báo
+## 2. Distinguishing Layers of an Alerting System
 
-| Khái niệm | Nhiệm vụ | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Telemetry | Số liệu, log, trace và system events thô | `http_5xx_rate`, lỗi timeout DB, ECS instance restart |
-| Alert rule | Quy tắc xác định điều kiện bất thường có ý nghĩa | Error-rate vượt ngưỡng trong một cửa sổ đủ dài |
-| Alert event | Một lần chuyển trạng thái firing/recovery hoặc sự kiện được nguồn giám sát phát | `orders-api-high-error-rate` bắt đầu firing |
-| Grouped issue/incident | Đơn vị vận hành tổng hợp các event liên quan và có vòng đời | `INC-20261129-042` – checkout degraded |
-| Notification | Thông điệp đến người/nhóm/hệ thống đã định | Điện thoại on-call SRE, DingTalk team orders |
-| Acknowledgement (ACK) | Người trực xác nhận đã nhận và đang xử lý | SRE claim issue lúc 13:08 |
-| Escalation | Chuyển/đồng gửi lên cấp kế tiếp khi điều kiện thời gian/trạng thái xảy ra | Sau 5 phút chưa ACK, gọi secondary |
-| Resolution/recovery | Tín hiệu kỹ thuật đã phục hồi và quá trình đóng incident | 5xx trở về dưới ngưỡng; smoke test thành công |
+| Telemetry | Raw metrics, logs, traces, and system events | `http_5xx_rate`, DB timeout error, ECS instance restart |
+| Alert rule | Rule defining a meaningful abnormal condition | Error rate exceeds threshold over a sufficiently long window |
+| Alert event | A firing/recovery state transition or an event emitted by a monitoring source | `orders-api-high-error-rate` starts firing |
+| Grouped issue/incident | Operational unit aggregating related events with a lifecycle | `INC-20261129-042` – checkout degraded |
+| Notification | Message delivered to a target person, group, or system | Phone call to on-call SRE, DingTalk to orders team |
+| Acknowledgement (ACK) | Responder confirms receipt and ownership | SRE claims issue at 13:08 |
+| Escalation | Transfers or copies alerts to the next tier on timeout/state conditions | After 5 minutes with no ACK, call secondary |
+| Resolution/recovery | Technical signal recovered and incident closure workflow | 5xx drops below threshold; smoke test passes |
 
-**ACK không đồng nghĩa phục hồi.** Một người có thể nhận xử lý trong vòng 2 phút nhưng cần 30 phút khắc phục. Hệ thống nên đo riêng thời gian tới lần xác nhận và thời gian tới khi phục hồi. Tùy công cụ, escalation có thể dựa vào *unacknowledged*, *unresolved* hoặc cả hai; phải kiểm tra hợp đồng cấu hình và kiểm thử trạng thái thực.
+**ACK does not equal recovery.** A responder may acknowledge within 2 minutes yet take 30 minutes to remediate. Measure time-to-acknowledge and time-to-recovery separately. Depending on the tool, escalation triggers on *unacknowledged*, *unresolved*, or both; check configuration semantics and test real state transitions.
 
-### 2.1. Kiến trúc luồng xử lý
+### 2.1. Processing Flow Architecture
 
 ~~~mermaid
 flowchart TD
     A["CloudMonitor / ARMS / SLS / ECS / ACK / ALB / RDS"] --> B["Alert rules / Event sources"]
-    B --> C["Chuẩn hóa: severity, service, env, owner"]
-    C --> D["Silence có phạm vi, có thời hạn"]
+    B --> C["Normalize: severity, service, env, owner"]
+    C --> D["Scoped, time-bounded silence"]
     D --> E["Dedup + grouping + correlation"]
     E --> F["Routing policy"]
-    F --> G["On-call primary / team chủ sở hữu"]
-    G --> H{"Có ACK đúng hạn?"}
-    H -- "Không" --> I["Escalate: backup → incident commander"]
-    H -- "Có" --> J["Điều tra + runbook"]
+    F --> G["Primary on-call / owning team"]
+    G --> H{"ACKed on time?"}
+    H -- "No" --> I["Escalate: backup → incident commander"]
+    H -- "Yes" --> J["Investigate + runbook"]
     I --> J
-    J --> K["Recovery signal + xác minh"]
-    K --> L["Resolve, postmortem, tuning alert"]
+    J --> K["Recovery signal + verification"]
+    K --> L["Resolve, postmortem, tune alerts"]
 ~~~
 
-Đây là **luồng logic**, không khẳng định mọi sản phẩm chạy từng bước theo một thứ tự cứng. Ví dụ Cloud Monitor 2.0 có **silence policy được đánh giá trước notification policy**; SLS Alert Management có alert policy để xử lý nhiễu và action policy để phân phối. Khi triển khai, đọc đúng version console và kiểm tra thứ tự thực tế bằng test event.
+This is a **logical flow** and does not imply every product executes steps in one rigid sequence. For instance, Cloud Monitor 2.0 evaluates **silence policies before notification policies**; SLS Alert Management uses alert policies for noise reduction and action policies for delivery. When implementing, consult your exact console version and verify ordering with test events.
 
-### 2.2. Alert có giá trị phải trả lời được bốn câu hỏi
+### 2.2. Valuable Alerts Must Answer Four Questions
 
-Trước khi tạo một alert rule mới, xác định:
+Before creating a new alert rule, clarify:
 
-- **Ai chịu trách nhiệm?** Team nào có quyền kiểm tra và sửa hệ thống; có on-call/backup rõ ràng?
-- **Ảnh hưởng là gì?** Người dùng, SLO hoặc tài nguyên quan trọng nào bị ảnh hưởng, mức độ bao nhiêu?
-- **Làm gì khi nhận?** Mở dashboard nào, truy vấn log nào, hành động đầu tiên là gì, khi nào cần phối hợp?
-- **Cấp thiết thế nào?** Nếu chờ tới giờ làm việc tiếp theo thì hậu quả có vượt mức chấp nhận không?
+- **Who owns it?** Which team has permission to inspect and fix the system; are primary and backup on-call clear?
+- **What is the impact?** Which users, SLOs, or critical resources are degraded, and to what extent?
+- **What do responders do on receipt?** Which dashboard to open, which log query to run, what first action to take, and when to coordinate?
+- **How urgent is it?** If it waits until the next business morning, will damage exceed acceptable limits?
 
-Một metric tăng nhưng không có hành động cụ thể thường thích hợp để xem trên dashboard hoặc tạo ticket thay vì đánh thức người trực giữa đêm.
+A rising metric with no concrete action belongs on a dashboard or in a ticket rather than waking someone up at night.
 
-## 3. Chuẩn hóa severity, priority và metadata để routing
+## 3. Standardizing Severity, Priority, and Routing Metadata
 
-### 3.1. Severity và priority là hai khái niệm riêng
+### 3.1. Severity and Priority Are Distinct Concepts
 
-**Severity** mô tả mức ảnh hưởng của sự cố; **priority** quyết định tốc độ và kênh phản ứng. Không nhất thiết mọi metric có severity `Critical` đều là một incident P0. Một cảnh báo CPU 95% ở môi trường thử nghiệm không cùng mức ưu tiên với giao dịch thanh toán production bị lỗi hoàn toàn.
+**Severity** describes the technical/user impact of an event; **priority** governs response speed and channels. Not every `Critical` metric alert is a P0 incident. A 95% CPU alert in staging does not carry the same urgency as total failure of production payments.
 
-| Priority nội bộ | Ví dụ về tác động | Kênh đầu tiên | Mục tiêu ACK minh họa | Cách theo dõi |
+| Internal priority | Example impact | First channel | Illustrative ACK target | Tracking |
 | --- | --- | --- | --- | --- |
-| **P0 – Khẩn cấp** | Mất toàn bộ đường thanh toán, mất dữ liệu đang xảy ra, lộ dữ liệu nghiêm trọng | Cuộc gọi/đường khẩn cấp và phòng xử lý chung | 5 phút | Kích hoạt incident commander, liên tục cập nhật |
-| **P1 – Cao** | SLO production bị vi phạm trên diện rộng, phần lớn khách hàng không thể đặt hàng | Gọi primary on-call + kênh nhóm | 10 phút | Có secondary/escalation theo lịch |
-| **P2 – Trung bình** | Giảm hiệu năng cục bộ, một replica lỗi nhưng còn dư công suất | Nhóm trực, ticket; gọi nếu mức ảnh hưởng tăng | 30 phút trong giờ trực quy định | Điều tra theo runbook |
-| **P3 – Thấp** | Dung lượng sẽ hết trong nhiều ngày, cảnh báo không tác động tức thời | Ticket hoặc digest trong giờ làm việc | Theo SLA xử lý công việc | Theo dõi xu hướng và lịch bảo trì |
+| **P0 – Emergency** | Complete loss of checkout path, active data loss, severe data breach | Phone call/emergency line and war room | 5 minutes | Engage incident commander; frequent updates |
+| **P1 – High** | Widespread production SLO breach; most customers cannot place orders | Call primary on-call + team channel | 10 minutes | Scheduled secondary/escalation |
+| **P2 – Medium** | Localized performance dip; one replica failing with spare capacity | Team channel, ticket; call if impact grows | 30 minutes during duty hours | Investigate per runbook |
+| **P3 – Low** | Storage filling up in several days; warning without immediate impact | Ticket or business-hours digest | Per work SLA | Track trend and schedule maintenance |
 
-Bảng là quy ước **đề xuất của nhóm**, không phải mapping mặc định của CloudMonitor. Sản phẩm Alibaba Cloud có các nhãn như `Critical`, `Error`, `Warning`, `Normal`; tổ chức cần viết quy tắc chuyển đổi thành P0–P3 và giữ nhất quán giữa Cloud Monitor, ARMS, SLS và hệ thống incident.
+This table is a **team-proposed convention**, not a default CloudMonitor mapping. Alibaba Cloud products emit labels such as `Critical`, `Error`, `Warning`, and `Normal`; organizations should define consistent translation rules to P0–P3 across Cloud Monitor, ARMS, SLS, and incident systems.
 
-Không nên cho phép mọi rule tự chọn P0 không kiểm soát: nếu khẩn cấp nào cũng đánh thức cả tổ chức, cảnh báo P0 thực sự sẽ bị bỏ qua.
+Never allow every rule to mark itself P0 unchecked: if everything wakes the whole organization, true P0 emergencies get ignored.
 
-### 3.2. Bộ nhãn tối thiểu
+### 3.2. Minimum Label Set
 
-Một hợp đồng sự kiện chuẩn nên có:
+A standardized event contract should include:
 
 ~~~json
 {
@@ -113,37 +113,37 @@ Một hợp đồng sự kiện chuẩn nên có:
 }
 ~~~
 
-Đây là **schema logic minh họa** để thiết kế, **không phải payload chính thức** có thể import trực tiếp vào API của Alibaba Cloud. Các tên miền `example.invalid` là địa chỉ mẫu không hoạt động.
+This is an **illustrative logical schema** for design purposes, **not an official payload** for direct import into Alibaba Cloud APIs. `example.invalid` domains are non-functional placeholders.
 
-Các trường nên tuân thủ:
+Follow these field rules:
 
-1. `service`, `environment`, `region`, `owner_team` và `priority` đủ ổn định để phân luồng.
-2. `event_id` dùng để kiểm toán từng event; `correlation_key` để liên kết những event có cùng triệu chứng hoặc root cause dự kiến.
-3. Không dùng request ID, IP từng Pod hoặc customer ID làm khóa grouping chính của mọi cảnh báo; số nhóm sẽ bùng nổ.
-4. Đồng bộ cách viết `prod`/`production`, region ID và team ID bằng danh mục dùng chung.
-5. Với dịch vụ chưa xác định được owner, đưa tới **catch-all SRE** và tạo nhiệm vụ bổ sung ownership; không loại bỏ sự kiện thầm lặng.
-6. Tránh nhúng API key, access token, dữ liệu người dùng, payload đơn hàng hay webhook secret vào message.
+1. Keep `service`, `environment`, `region`, `owner_team`, and `priority` stable for routing.
+2. Use `event_id` for auditing individual events; use `correlation_key` to link events sharing symptoms or expected root cause.
+3. Never use request IDs, per-Pod IPs, or customer IDs as primary grouping keys across alerts, or groups will explode.
+4. Standardize spellings like `prod`/`production`, region IDs, and team IDs against a shared catalog.
+5. For services missing an owner, route to a **catch-all SRE** queue and file a task to assign ownership; never drop unowned events silently.
+6. Avoid embedding API keys, access tokens, user PII, order payloads, or webhook secrets in messages.
 
-## 4. Alert routing: gửi đúng người, đúng kênh, đúng thời điểm
+## 4. Alert Routing: Right Person, Right Channel, Right Time
 
-**Alert routing** là quy tắc từ thuộc tính sự cố đến người nhận, kênh truyền và lịch hiệu lực. Một thiết kế tốt ưu tiên **team sở hữu dịch vụ** và mức độ tác động, không mặc định gửi mọi event tới một nhóm chung.
+**Alert routing** maps incident attributes to recipients, delivery channels, and effective schedules. Good designs route primarily to the **service-owning team** by impact, rather than dumping every event into one shared channel.
 
-### 4.1. Ma trận routing
+### 4.1. Routing Matrix
 
-| Điều kiện | Chủ sở hữu chính | Kênh và thời gian | Dự phòng |
+| Condition | Primary owner | Channels and hours | Backup |
 | --- | --- | --- | --- |
-| `production` + `orders-api` + P0/P1 | Orders on-call primary | Điện thoại/SMS theo hỗ trợ region, kênh trực 24/7 | Secondary + SRE incident commander |
-| `production` + RDS instance lỗi + P1 | Database on-call | Gọi/nhắn theo giờ trực | SRE và service owner liên quan |
-| `production` + ALB/ACK availability P1 | Platform SRE | Gọi on-call, kênh sự cố hạ tầng | Platform lead |
-| `staging` + bất kỳ P2/P3 | Team triển khai | Chat/ticket giờ làm việc | Digest hằng ngày |
-| Production capacity còn 7 ngày + P3 | Capacity owner | Ticket hoặc email | Không gọi đêm |
-| Event thiếu `owner_team` | Central SRE | Catch-all + ticket gán ownership | Kiểm tra sau phát hành |
+| `production` + `orders-api` + P0/P1 | Orders primary on-call | Phone/SMS per region support, 24/7 on-call channel | Secondary + SRE incident commander |
+| `production` + RDS failure + P1 | Database on-call | Call/message per duty hours | SRE and affected service owners |
+| `production` + ALB/ACK availability P1 | Platform SRE | Call on-call, infra incident channel | Platform lead |
+| `staging` + any P2/P3 | Deploying team | Business-hours chat/ticket | Daily digest |
+| Production capacity 7 days remaining + P3 | Capacity owner | Ticket or email | Never wake overnight |
+| Event missing `owner_team` | Central SRE | Catch-all + ownership-assignment ticket | Post-release review |
 
-Một incident có thể cần hai team phối hợp nhưng nên có **một người điều phối chịu trách nhiệm cuối cùng**. Phân nhóm technical owner khác với người điều phối. Với lỗi RDS khiến orders API 5xx, database engineer xử lý DB; orders owner theo dõi trải nghiệm người dùng và giảm tải; SRE phối hợp khôi phục.
+An incident may require two teams to collaborate, yet one **coordinator holds final accountability**. Separate technical owners from coordinators. When an RDS fault causes `orders-api` 5xxs, database engineers fix DB health, orders owners protect user experience and shed load, and SRE coordinates recovery.
 
-### 4.2. Mẫu policy độc lập công cụ
+### 4.2. Tool-Agnostic Policy Template
 
-Cấu hình sau là **đặc tả ý định** để chuyển thành form/API tương ứng trong Cloud Monitor 2.0 hoặc SLS, không phải YAML schema do Alibaba Cloud cung cấp:
+The configuration below is an **intent specification** to translate into Cloud Monitor 2.0 or SLS forms/APIs, not an Alibaba Cloud YAML schema:
 
 ~~~yaml
 policy_id: prod-alert-routing-v3
@@ -184,116 +184,116 @@ lifecycle:
   escalation_policy: prod-p0-p1-escalation
 ~~~
 
-Cấu hình minh họa P0 gửi cả incident commander ngay; tại hệ thống thực tế, có thể tuyến P0 tới primary và đồng thời tới incident commander theo thiết kế đã diễn tập. Nếu engine **có thể match nhiều routing rule**, cần kiểm tra chống gửi trùng. Nếu engine **chỉ chọn một rule**, bảo đảm điều kiện bao phủ và catch-all cuối cùng. Không áp đặt semantics của pseudo-YAML lên mọi sản phẩm.
+This example routes P0 directly to the incident commander; in practice, P0 can notify primary and commander together per rehearsed procedures. If an engine **evaluates multiple matching rules**, test duplicate prevention. If an engine **stops at the first match**, verify coverage and keep a catch-all at the end. Never assume pseudo-YAML semantics match every product verbatim.
 
-### 4.3. Quy trình cấu hình trên Cloud Monitor 2.0
+### 4.3. Configuration Workflow on Cloud Monitor 2.0
 
-Với giao diện Cloud Monitor 2.0 được tài liệu Alibaba Cloud mô tả năm 2026:
+In the Cloud Monitor 2.0 interface documented in 2026:
 
-1. Mở đúng **workspace**, vào **Alert Center → Notification Management → Notification Objects**; tạo contacts/contact groups, on-call schedules và các đích thông báo cần thiết. Kiểm tra thông tin liên lạc thực, người dự phòng và múi giờ.
-2. Vào **Notification Policies → Create Notification Policy**. Tên policy phản ánh mục đích, ví dụ `prod-orders-p0p1`, tránh tạo một policy mới cho mỗi metric.
-3. Cấu hình **Event Subscription**: match `environment=production`, service/team và priority/severity theo nhãn nguồn hỗ trợ. Khi nguồn không có nhãn mong muốn, chuẩn hóa từ rule hoặc integration trước.
-4. Cấu hình **Grouping and Deduplication**, chọn nhóm trường đủ để gom event liên quan mà không trộn hai sự cố độc lập; sau đó xây **Routing Rules** theo nhóm/trực/khung giờ và **Notification Templates**.
-5. Cấu hình **Repeat, Escalation and Recovery**: bật recovery cho incident quan trọng, đặt nhắc lại có giới hạn; gắn escalation policy đã tạo sẵn.
-6. Nếu cần automation, cấu hình **Action Integration** (webhook, Function Compute, HTTP callback hoặc ITSM), giới hạn quyền và kiểm thử tránh lặp vô hạn.
-7. Gắn policy từ **cấu hình alert rule** và phát test event để xác nhận người nhận/kênh/trạng thái; giám sát đường đi khi sửa policy dùng chung.
+1. Open the target **workspace**, go to **Alert Center → Notification Management → Notification Objects**; create contacts/contact groups, on-call schedules, and delivery targets. Verify real contact details, backups, and timezones.
+2. Go to **Notification Policies → Create Notification Policy**. Name policies by purpose, e.g., `prod-orders-p0p1`, rather than creating one policy per metric.
+3. Configure **Event Subscription**: match `environment=production`, service/team, and priority/severity per source-supported labels. When a source lacks desired labels, normalize at the rule or integration first.
+4. Configure **Grouping and Deduplication**, selecting fields that merge related events without mixing independent incidents; then configure **Routing Rules** by team/schedule/window and **Notification Templates**.
+5. Configure **Repeat, Escalation and Recovery**: enable recovery notices for key incidents, bound repeat intervals, and attach an escalation policy.
+6. If automation is needed, configure **Action Integration** (webhooks, Function Compute, HTTP callbacks, or ITSM), restricting permissions and testing against infinite loops.
+7. Bind the policy from **alert rule configurations** and emit a test event to verify recipients, channels, and states; watch delivery paths carefully whenever editing shared policies.
 
-**Hai đặc điểm dễ nhầm:**
+**Two easy-to-miss behaviors:**
 
-- Cloud Monitor 2.0 **không tự động đồng bộ/migrate notification policies của ARMS**. Policy ARMS hiện có phải được đánh giá và cấu hình lại khi chuyển nguồn giám sát sang Cloud Monitor 2.0.
-- Cloud Monitor 2.0 có nhiều route và các hướng dẫn về xử lý khi nhiều rule cùng match cần được kiểm chứng theo giao diện/phiên bản đang dùng. Thiết kế điều kiện tường minh, có catch-all, sau đó thử một sự kiện giả khớp nhiều điều kiện; kiểm tra thông báo thực để tránh gửi trùng hoặc bỏ sót.
+- Cloud Monitor 2.0 **does not automatically sync or migrate ARMS notification policies**. Existing ARMS policies must be reviewed and reconfigured when moving sources to Cloud Monitor 2.0.
+- Multi-route matching behavior in Cloud Monitor 2.0 must be verified against your active UI/version. Write explicit match conditions with a catch-all, then send a test event matching multiple rules to confirm there are neither duplicates nor dropped notifications.
 
-### 4.4. CloudMonitor 1.0, SLS và ARMS nằm ở đâu?
+### 4.4. Where Do CloudMonitor 1.0, SLS, and ARMS Fit?
 
-- **CloudMonitor 1.0:** Có **Alert Contacts/Groups**, rule trực tiếp và **Event Subscription** để lọc sự kiện/metric, merge/denoise, escalation và gửi qua contact group hoặc tích hợp. Menu cũ thường nằm ở `Event Center → Event Subscription`; hành vi có thể khác Cloud Monitor 2.0.
-- **SLS Alerting:** Alert monitoring rule sinh event; **Alert Policy** áp dụng fingerprint/dedup, grouping, silence; **Action Policy** định tuyến tới user, user group hoặc on-duty group qua notification channels, có thể triển khai escalation. SLS còn có notification template và calendar.
-- **ARMS:** Theo dõi hiệu năng ứng dụng/tracing/Prometheus alert; có hệ notification policy riêng ở những luồng cũ. Khi gom về Cloud Monitor 2.0, kiểm tra mapping nguồn và tái tạo chính sách theo hệ quản lý đích.
-- **EventBridge/Function Compute:** Có thể được dùng trong nhánh tự động hóa sự cố hoặc kết nối hệ khác; đây là kênh xử lý sự kiện, không mặc định thay cho công cụ quản lý ACK/escalation và vòng đời incident.
+- **CloudMonitor 1.0:** offers **Alert Contacts/Groups**, direct rules, and **Event Subscription** to filter system/metric events, merge/denoise, escalate, and deliver via contact groups or integrations. Legacy menus often live under `Event Center → Event Subscription`; behavior can differ from Cloud Monitor 2.0.
+- **SLS Alerting:** alert monitoring rules emit events; **Alert Policies** apply fingerprinting/dedup, grouping, and silences; **Action Policies** route to users, user groups, or on-duty groups across channels with optional escalation. SLS also provides notification templates and calendars.
+- **ARMS:** monitors APM/tracing/Prometheus alerts with its own notification policies in older flows. When consolidating into Cloud Monitor 2.0, verify source mappings and recreate policies in the target management plane.
+- **EventBridge/Function Compute:** useful for automated remediation branches or external integration; these are event-processing hooks, not substitutes for ACK/escalation and incident lifecycle tools.
 
-Hãy ghi rõ mỗi alert rule đang dùng **hệ notification nào**. Nếu cùng một tín hiệu được cấu hình gửi trực tiếp từ SLS, CloudMonitor 1.0 và tiếp tục được subscribe ở Cloud Monitor 2.0, đội trực có thể nhận **ba thông báo cho cùng một lỗi**. Sử dụng một tuyến chính được xác định và kiểm tra nơi nào thực sự xử lý dedup/correlation.
+Document **which notification plane** each alert rule uses. If the same signal is configured to send directly from SLS, CloudMonitor 1.0, and also subscribed in Cloud Monitor 2.0, on-call teams can receive **three notifications for one fault**. Standardize on a single primary path and verify where deduplication/correlation actually runs.
 
-## 5. Escalation: bảo đảm sự cố được tiếp nhận
+## 5. Escalation: Ensuring Incidents Are Picked Up
 
-Escalation là **quy trình chịu trách nhiệm**, không chỉ là gửi một thông điệp đắt tiền hơn. Mỗi cấp phải biết ai sẽ phản hồi, trong bao lâu và khi nào quyền điều phối được chuyển.
+Escalation is an **accountability workflow**, not merely sending a pricier message. Every tier must know who responds, within what deadline, and when coordination authority transfers.
 
-### 5.1. Thiết kế lịch trực
+### 5.1. Designing On-Call Schedules
 
-Một hệ on-call có thể có:
+An on-call rotation can include:
 
-- **Primary:** Người trực đầu tiên theo schedule, chịu trách nhiệm ACK và triage.
-- **Secondary:** Người dự phòng cho ca, đổi người trực khi primary vắng hoặc cần hỗ trợ.
-- **Team lead / Incident commander:** Điều phối sự cố P0/P1, ưu tiên khôi phục, ra quyết định liên team và cập nhật tình trạng.
-- **Service owner:** Nhóm sở hữu mã ứng dụng và runbook, có thể được gọi thêm khi incident liên quan chuyên môn.
-- **Communications owner:** Cập nhật người dùng/các bộ phận liên quan theo tần suất thống nhất.
+- **Primary:** first responder on schedule, responsible for ACK and triage.
+- **Secondary:** backup responder for the shift, stepping in if primary misses or needs help.
+- **Team lead / Incident commander:** coordinates P0/P1 incidents, prioritizes recovery, makes cross-team decisions, and drives status updates.
+- **Service owner:** team owning app code and runbooks, paged in when domain expertise is required.
+- **Communications owner:** updates customers and stakeholders at an agreed cadence.
 
-Lịch trực cần quy định múi giờ rõ ràng (ví dụ `Asia/Ho_Chi_Minh`), bàn giao lúc nào, người thay ca, ngày nghỉ, tài liệu liên hệ dự phòng và giới hạn phạm vi làm việc. Không đưa số điện thoại cá nhân trực tiếp vào source code hoặc notification template công khai; quản lý chúng bằng contact/on-call objects.
+Schedules must explicitly define timezones (e.g., `Asia/Ho_Chi_Minh`), handoff times, shift swaps, holidays, backup contacts, and working boundaries. Never embed personal phone numbers in source code or public templates; manage them via contact/on-call objects.
 
-### 5.2. Ví dụ timeline P1
+### 5.2. Example P1 Timeline
 
-Giả sử alert `orders-api` P1 firing lúc **13:00**:
+Suppose an `orders-api` P1 alert fires at **13:00**:
 
-| Thời điểm | Điều kiện | Hành động |
+| Time | Condition | Action |
 | --- | --- | --- |
-| 13:00 | Sự cố được tạo, đang firing | Gửi primary on-call qua kênh chính, đính kèm dashboard/runbook |
-| 13:05 | Chưa ACK | Escalate tới secondary, nhắc primary theo chính sách |
-| 13:10 | Vẫn chưa ACK | Escalate tới team lead hoặc SRE commander |
-| 13:15 | Vẫn chưa có người xử lý | Kênh khẩn cấp và quy trình phối hợp trực tiếp |
-| Khi đã ACK | Có người chịu trách nhiệm | Ghi assignee/incident ID, tiếp tục xử lý và cập nhật theo chu kỳ |
-| Khi tín hiệu recovery | Dữ liệu đã phục hồi | Xác minh smoke test/SLO, gửi recovery và đóng incident theo quy trình |
+| 13:00 | Incident created, firing | Notify primary on-call via primary channel with dashboard/runbook |
+| 13:05 | Unacknowledged | Escalate to secondary; remind primary per policy |
+| 13:10 | Still unacknowledged | Escalate to team lead or SRE commander |
+| 13:15 | Still unclaimed | Emergency line and direct coordination protocol |
+| Once ACKed | Owner assigned | Record assignee/incident ID; continue triage and periodic updates |
+| On recovery signal | Telemetry restored | Verify smoke test/SLOs, send recovery notice, close incident per process |
 
-**Các mốc thời gian là giả định nội bộ, không phải mặc định Alibaba Cloud.** Nếu vấn đề nghiêm trọng hơn dự kiến, người trực nâng priority ngay mà không đợi timer. Khi đã ACK nhưng chưa khôi phục, đội vẫn cần cập nhật tiến độ/escalation theo *impact* và thời gian xử lý, không chỉ dựa vào logic "unacknowledged" của công cụ.
+**Timings are internal assumptions, not Alibaba Cloud defaults.** If severity turns out worse than expected, responders raise priority manually without waiting for timers. Even after ACK, if resolution stalls, teams still need progress updates and impact-based escalation rather than relying solely on "unacknowledged" timers.
 
-### 5.3. Dùng escalation policy của Cloud Monitor 2.0
+### 5.3. Using Cloud Monitor 2.0 Escalation Policies
 
-Theo cấu hình Cloud Monitor 2.0, có thể vào **Alert Center → Notification Management → Escalation Policies** để tạo các stage. Mỗi stage chọn điều kiện chưa được ACK/chưa giải quyết trong một khoảng thời gian, notification object, lịch hiệu lực và chế độ lặp phù hợp. Sau đó tham chiếu escalation policy trong notification policy.
+Per Cloud Monitor 2.0 docs, go to **Alert Center → Notification Management → Escalation Policies** to define stages. Each stage specifies the unacknowledged/unresolved timeout, target notification object, effective schedule, and repeat behavior. Reference that escalation policy inside your notification policy.
 
-Khuyến nghị:
+Recommendations:
 
-1. Thử một event và **không ACK** để bảo đảm stage 2/3 được kích hoạt.
-2. Thử lại và **ACK trước hạn** để xác nhận stage dựa trên ACK hoạt động như thiết kế.
-3. Cho event **recovery** để kiểm tra lặp/điều phối dừng đúng lúc và thông báo phục hồi tới đúng nhóm.
-4. Tách policy P0/P1 với P2/P3; đừng áp repeat vài phút cho các sự kiện có thể xử lý trong giờ làm việc.
-5. Cần tối thiểu hai kênh độc lập hoặc một kế hoạch ngoại tuyến cho sự cố P0; không phụ thuộc duy nhất vào chatbot của một nền tảng.
+1. Send a test event and **do not ACK** to verify stages 2 and 3 fire.
+2. Retest and **ACK before deadline** to confirm ACK-based escalation stops as intended.
+3. Trigger event **recovery** to verify repeats/escalation cease and recovery notices reach the right group.
+4. Separate P0/P1 policies from P2/P3; never put tight minute-level repeats on business-hours tickets.
+5. Maintain at least two independent channels or an out-of-band backup for P0s; never depend solely on one chat platform bot.
 
-**Phân biệt repeat và escalation:** Repeat gửi lại tới người nhận hiện tại theo chu kỳ; escalation bổ sung/chuyển trách nhiệm cho người tiếp theo. Hai cơ chế có thể cùng tồn tại, nhưng phải giới hạn số lần và khối lượng thông báo để không gây alert storm mới.
+**Distinguish repeat vs. escalation:** Repeat re-notifies the current recipient periodically; escalation adds or transfers responsibility to the next tier. Both can coexist, provided counts and volumes are capped to avoid a secondary alert storm.
 
-### 5.4. Mẫu nội dung thông báo
+### 5.4. Notification Payload Template
 
-Một notification hữu ích nên đủ thông tin để phản ứng mà không phải mở 5 trang chỉ để biết vấn đề:
+A useful notification provides enough context to act without opening five pages just to understand what broke:
 
 ~~~text
-[P1][PROD] orders-api: Tỷ lệ HTTP 5xx tăng
-Bắt đầu: 2026-11-29 13:00 +07
-Ảnh hưởng: checkout error rate 4.2% / 10 phút
+[P1][PROD] orders-api: HTTP 5xx rate elevated
+Started: 2026-11-29 13:00 +07
+Impact: checkout error rate 4.2% / 10 min
 Owner: payments-platform (primary on-call)
-Nguồn: Cloud Monitor / ARMS
+Source: Cloud Monitor / ARMS
 Incident: INC-20261129-042
-Dashboard: <link nội bộ có phân quyền>
-Runbook: <link nội bộ có phân quyền>
-Hành động đầu: kiểm tra ALB 5xx, application error logs và RDS latency
-ACK: mở incident và nhận xử lý theo quy trình
+Dashboard: <authorized internal link>
+Runbook: <authorized internal link>
+First action: check ALB 5xx, application error logs, and RDS latency
+ACK: open incident and claim ownership per procedure
 ~~~
 
-Template rút gọn cho SMS/điện thoại nên chứa **priority + service + loại ảnh hưởng + incident ID + đường dẫn ngắn đã kiểm soát**, không cố nhồi raw logs hoặc dữ liệu người dùng vào SMS.
+Compact SMS/phone templates should contain **priority + service + impact summary + incident ID + controlled short link**, never raw logs or user data.
 
-## 6. Giảm cảnh báo nhiễu theo nhiều lớp
+## 6. Layered Alert Noise Reduction
 
-**Alert noise** gồm thông báo trùng, cảnh báo không hành động được, alert bật/tắt liên tục (*flapping*), báo động ở môi trường không cần trực, và hàng loạt triệu chứng của một sự cố gốc. Mỗi loại cần một giải pháp khác nhau.
+**Alert noise** includes duplicate messages, non-actionable alerts, oscillating (*flapping*) alerts, alerts from non-paged environments, and floods of downstream symptoms from one root outage. Each requires a different technique.
 
-| Vấn đề | Kỹ thuật | Ví dụ | Rủi ro nếu dùng sai |
+| Problem | Technique | Example | Risk if misapplied |
 | --- | --- | --- | --- |
-| Nhiều bản sao của cùng event | **Deduplication** theo fingerprint | Cùng một rule + service + region firing mỗi phút | Fingerprint thiếu dimension quan trọng khiến che incident độc lập |
-| Nhiều event liên quan | **Grouping/merging** | 20 Pod timeout được gom thành một nhóm orders-api | Group quá rộng có thể trộn P0 với P3 |
-| Cảnh báo có nguyên nhân chung đã rõ | **Correlation/inhibition** | RDS outage gây nhiều app timeout | Che hỏng app thật nếu suy đoán root cause sai |
-| Bảo trì có kế hoạch | **Silence** theo scope và TTL | Một cluster staging bảo trì 01:00–02:00 | Silence toàn production làm mất cảnh báo khẩn cấp |
-| Alert dao động gần ngưỡng | **Hysteresis/debounce** | CPU tăng 1 phút rồi giảm; cần cửa sổ đủ dài | Cửa sổ dài làm phát hiện chậm |
-| Metric tức thời không có ảnh hưởng | **Severity tuning / digest** | Dung lượng OSS tăng theo mùa | Chuyển mọi alert xuống P3 che sự cố thật |
-| Cảnh báo bị lặp từ nhiều sản phẩm | **Single notification path** | SLS rule và Cloud Monitor đều gửi cùng alert | Route duy nhất bị lỗi sẽ tạo điểm thất bại nếu không giám sát delivery |
-| Metric lệch do không có dữ liệu | **No-data policy** | Agent/collector ngừng gửi metric | Coi "không có số liệu" là khỏe khiến bỏ sót outage |
+| Duplicate copies of the same event | **Deduplication** by fingerprint | Same rule + service + region firing every minute | Missing a key dimension merges independent incidents |
+| Many related events | **Grouping/merging** | 20 Pod timeouts grouped under `orders-api` | Grouping too broadly mixes P0 with P3 |
+| Alerts with a clear common cause | **Correlation/inhibition** | RDS outage triggers many app timeouts | Masks real app failures if root-cause link is wrong |
+| Planned maintenance | Scoped, TTL-bound **silence** | One staging cluster under maintenance 01:00–02:00 | Silencing all of production hides urgent outages |
+| Metric oscillating around threshold | **Hysteresis/debounce** | Brief 1-minute CPU spike drops back; require sustained window | Too long a window delays detection |
+| Instantaneous metric with no impact | **Severity tuning / digest** | Seasonal OSS storage growth | Downgrading everything to P3 hides real failures |
+| Same alert sent by multiple products | **Single notification path** | Both SLS rule and Cloud Monitor notify on same error | Single path failure creates a blind spot without delivery monitoring |
+| Skewed metric from missing data | **No-data policy** | Agent/collector stops shipping metrics | Treating "no data" as healthy misses outages |
 
-### 6.1. Deduplication và fingerprint
+### 6.1. Deduplication and Fingerprinting
 
-Fingerprint là khóa đại diện cho một alert cụ thể, thường tổng hợp từ rule và labels. Ví dụ thiết kế nội bộ:
+A fingerprint is a key representing a distinct alert, usually derived from rule identity and labels. Internal design example:
 
 ~~~text
 fingerprint = hash(
@@ -301,42 +301,42 @@ fingerprint = hash(
 )
 ~~~
 
-Đây là mô tả logic; SLS tính fingerprint theo thuộc tính riêng như Alibaba Cloud account, Project, rule ID và labels. Cloud Monitor 2.0 có grouping theo các trường như `_cms_rule_id`, `resource.entity.entity_id`, `service_name` và `cluster_name`. Muốn hai nguồn thống nhất, cần chủ động chuẩn hóa và test, không giả định hash mẫu trùng với fingerprint hệ thống.
+This is a logical illustration; SLS builds fingerprints from its own attributes such as Alibaba Cloud account, Project, rule ID, and labels. Cloud Monitor 2.0 groups by fields such as `_cms_rule_id`, `resource.entity.entity_id`, `service_name`, and `cluster_name`. Aligning two sources requires explicit normalization and testing—never assume a sample hash matches built-in fingerprints.
 
-Chọn khóa:
+Key-selection rules:
 
-- Giữ **environment**, **service**, **alert identity** để tránh gom chung staging với production.
-- Chỉ thêm **instance/pod ID** khi cần phân biệt sự cố từng máy; nếu một Deployment có 200 Pod hỏng cùng nguyên nhân, khóa theo Pod sẽ tạo 200 thông báo.
-- Giữ **severity/priority** tách biệt khi gom có thể làm P0 bị ẩn trong nhóm P3.
-- Không đưa timestamp, request ID hoặc thay đổi liên tục vào fingerprint.
+- Keep **environment**, **service**, and **alert identity** so staging and production never merge.
+- Include **instance/pod ID** only when per-host distinction is needed; if a Deployment has 200 Pods failing together, keying by Pod spawns 200 alerts.
+- Keep **severity/priority** distinct so a P0 cannot get buried inside a P3 group.
+- Never include timestamps, request IDs, or volatile values in fingerprints.
 
-Một alert được dedup không có nghĩa dữ liệu các lần firing biến mất: sự kiện thô, count và timeline cần còn sẵn để điều tra.
+Deduplication must not destroy raw data: raw events, counts, and timelines should remain accessible for investigation.
 
-### 6.2. Grouping với thời gian chờ
+### 6.2. Grouping with Wait Windows
 
-SLS Alert Management phân biệt các khoảng:
+SLS Alert Management distinguishes these intervals:
 
-- **Group wait / initial wait:** Chờ một thời gian ngắn trước notification đầu để thu thập các event đồng thời.
-- **Change/group interval:** Khoảng tối thiểu trước thông báo tiếp theo khi thành phần/trạng thái nhóm thay đổi.
-- **Repeat interval:** Khoảng nhắc lại khi nhóm vẫn chưa phục hồi.
+- **Group wait / initial wait:** brief pause before the first notification to batch simultaneous events.
+- **Change/group interval:** minimum delay before sending the next update when group members/states change.
+- **Repeat interval:** reminder cadence while the group stays unresolved.
 
-Ví dụ `group_wait = 15s`, `group_interval = 5m`, `repeat_interval = 2h` cho nhóm alert P2; điều chỉnh **ngắn hơn cho P0** để không đẩy lùi thời gian phản ứng. Với một P0 cần phản ứng ngay, group wait có thể đặt 0 hoặc vài giây nếu sản phẩm cho phép, theo SLO của tổ chức.
+For example, `group_wait = 15s`, `group_interval = 5m`, `repeat_interval = 2h` for P2 alerts; use **shorter waits for P0** to preserve response speed. For urgent P0s, set `group_wait` to 0 or a few seconds if supported and aligned with your SLO.
 
-Tài liệu SLS nêu grouping còn phụ thuộc action policy và các thông số thời gian; hai alert nhìn giống nhau nhưng dùng action policy khác có thể không nằm trong cùng nhóm. Vì vậy cần nhìn **thông báo thực tế** khi tuning, không chỉ danh sách alert firing.
+SLS docs note that grouping also depends on action policies and timing settings; two similar-looking alerts tied to different action policies may not merge into the same group. Always inspect **actual delivered notifications** when tuning, not just the firing alert list.
 
-### 6.3. Silence có thời hạn và trách nhiệm
+### 6.3. Time-Bounded, Accountable Silences
 
-Silence phù hợp cho bảo trì dự kiến, load test hay những phần tài nguyên đã cô lập. Một silence record nên bao gồm:
+Silences fit planned maintenance, load tests, or isolated resources. A silence record should state:
 
 ~~~yaml
-# Đặc tả nội bộ, không phải định dạng import của Cloud Monitor.
+# Internal specification, NOT a Cloud Monitor import format.
 match:
   environment: staging
   service: orders-api
   cluster: orders-staging
 start: "2026-11-30T01:00:00+07:00"
 end: "2026-11-30T02:00:00+07:00"
-reason: "Thử nâng cấp runtime và drain traffic"
+reason: "Test runtime upgrade and traffic drain"
 owner: "platform-oncall"
 change_id: "CHG-20261130-15"
 exceptions:
@@ -344,45 +344,45 @@ exceptions:
   - production-availability
 ~~~
 
-**Các phần `exceptions` là mục tiêu chính sách nội bộ**, không mặc định là trường có sẵn trong giao diện silence của Alibaba Cloud. Để giữ ngoại lệ, phải thiết kế scope điều kiện sao cho critical security/production không match silence hoặc tạo luồng giám sát độc lập phù hợp. Với Cloud Monitor 2.0, **silence được áp dụng trước notification policy**: event match silence sẽ không đi tới bước gửi thông báo. Đây là lý do phải thu hẹp điều kiện và kiểm tra hết hạn.
+**The `exceptions` section represents an internal policy goal**, not a guaranteed built-in field in Alibaba Cloud's silence UI. To preserve exceptions, narrow silence matchers so critical security/production alerts do not match, or route them through independent monitoring paths. In Cloud Monitor 2.0, **silences evaluate before notification policies**: matching events never enter notification delivery. That makes narrow scoping and automatic expiration essential.
 
-Trước khi bật silence: xác định chủ sở hữu, lý do, giờ bắt đầu/kết thúc, tài nguyên áp dụng, kênh theo dõi ngoài luồng nếu cần và cơ chế tự hết hạn. Tránh silence dạng wildcard `environment=*` cho một hoạt động nhỏ. Sau bảo trì, kiểm tra đã khôi phục thông báo bình thường.
+Before enabling a silence: record owner, reason, start/end times, covered resources, out-of-band watch channels if needed, and automatic expiration. Avoid wildcard silences like `environment=*` for minor work. After maintenance, confirm notifications resume cleanly.
 
-### 6.4. Inhibition và sự cố gốc
+### 6.4. Inhibition and Root-Cause Outages
 
-**Inhibition** là giảm các alert triệu chứng khi một alert gốc đã chắc chắn đang firing, ví dụ SRE đã có alert "RDS cluster unavailable" và hàng trăm cảnh báo "DB connection timeout" từ các ứng dụng phụ thuộc. Không phải mọi sản phẩm đều có cấu hình inhibition giống Alertmanager; nếu không có chức năng trực tiếp, dùng route/merge hoặc hệ tương quan riêng, giữ event gốc để tra cứu.
+**Inhibition** suppresses downstream symptom alerts when a confirmed root-cause alert is firing—for instance, suppressing hundreds of "DB connection timeout" alerts when "RDS cluster unavailable" is already firing. Not every product provides Alertmanager-style inhibition; where unavailable, use routing/merging or external correlation while keeping raw events searchable.
 
-Điều kiện inhibition tốt:
+Safe inhibition prerequisites:
 
-1. Có bằng chứng phụ thuộc có quan hệ xác định (service-to-database mapping).
-2. Chỉ suppress loại triệu chứng được liệt kê và trong phạm vi region/env phù hợp.
-3. Không suppress mất dữ liệu, vi phạm bảo mật hoặc endpoint giao dịch quan trọng mà chưa được xác minh.
-4. Khi alert gốc phục hồi nhưng triệu chứng còn firing, hệ thống phải cho triệu chứng xuất hiện trở lại.
-5. Định kỳ kiểm thử giả định quan hệ phụ thuộc; sơ đồ kiến trúc có thể thay đổi.
+1. Proven dependency mapping (service-to-database relationship).
+2. Suppress only enumerated symptom types within matching region/environment.
+3. Never suppress data loss, security breaches, or critical transaction endpoints unverified.
+4. Once the root alert clears, any still-firing symptoms must resurface immediately.
+5. Periodically re-verify dependency assumptions as architecture evolves.
 
-### 6.5. Hysteresis, debounce và threshold theo SLO
+### 6.5. Hysteresis, Debouncing, and SLO-Driven Thresholds
 
-CPU trên một Pod vượt 85% trong 15 giây chưa chắc là incident; request error budget bị đốt nhanh trên toàn dịch vụ có thể quan trọng hơn.
+One Pod crossing 85% CPU for 15 seconds is rarely an incident; burning error budget rapidly across the service is.
 
-Một số kỹ thuật:
+Useful techniques:
 
-- **Cửa sổ thời gian:** Yêu cầu điều kiện vi phạm liên tục trong 5 phút trước khi firing (tùy hệ thống).
-- **Hysteresis:** Firing khi CPU vượt 90% trong 5 phút, recovery khi giảm dưới 75% trong 10 phút, giúp tránh flapping quanh 90%.
-- **Ngưỡng động/baseline:** Với tải có mùa vụ, so sánh với baseline có độ tin cậy, nhưng vẫn giữ hard guardrail cho tài nguyên nguy hiểm.
-- **Composite alert:** Chỉ page khi vừa có 5xx tăng vừa có lưu lượng/ảnh hưởng người dùng đáng kể; cảnh báo CPU thuần chuyển thành evidence.
-- **Multi-window burn rate:** Phát hiện tiêu hao error budget nhanh bằng hai cửa sổ ngắn/dài, tránh phụ thuộc một spike nhất thời.
+- **Evaluation windows:** require sustained violation for 5 minutes before firing (system-dependent).
+- **Hysteresis:** fire when CPU exceeds 90% for 5 minutes, recover only when it drops below 75% for 10 minutes, preventing flapping around 90%.
+- **Dynamic/baseline thresholds:** for seasonal traffic, compare against reliable baselines while retaining hard guardrails for dangerous resource exhaustion.
+- **Composite alerts:** page only when both 5xx spikes and meaningful traffic/user impact occur; treat standalone CPU alerts as diagnostic evidence.
+- **Multi-window burn rates:** detect fast error-budget burn using paired short/long windows instead of transient spikes.
 
-Hysteresis và composite là **ý tưởng thiết kế rule**; khả năng cấu hình cụ thể phụ thuộc sản phẩm (Cloud Monitor 2.0, ARMS Prometheus, SLS SQL alert). Không giả định mọi giao diện hỗ trợ toán tử như nhau.
+Hysteresis and composite rules are **rule-design concepts**; exact syntax support varies across Cloud Monitor 2.0, ARMS Prometheus, and SLS SQL alerts. Never assume every UI supports identical operators.
 
-## 7. Alert theo SLI/SLO để giữ tập trung vào người dùng
+## 7. SLI/SLO-Aligned Alerts Keep Focus on Users
 
-Ví dụ dịch vụ đặt hàng đặt SLO availability **99,9% request hợp lệ thành công trong 30 ngày**, nghĩa là error budget là **0,1% số request hợp lệ** trong cửa sổ đó. Với traffic không đều, không được biến quy tắc dựa trên **request** thành "43 phút downtime" một cách cứng nhắc.
+Suppose the order service defines an availability SLO of **99.9% of eligible requests succeeding over 30 days**, giving an error budget of **0.1% of eligible requests** in that window. Under uneven traffic, never rigidly convert a **request-based** rule into "43 minutes of downtime."
 
-Đặt:
+Let:
 
 \[
 r_\mathrm{error} =
-\frac{\text{số request hợp lệ thất bại}}{\text{tổng số request hợp lệ}}
+\frac{\text{failed eligible requests}}{\text{total eligible requests}}
 \]
 
 \[
@@ -390,9 +390,9 @@ r_\mathrm{error} =
 \frac{r_\mathrm{error}}{1-\mathrm{SLO}}
 \]
 
-Nếu SLO = 99,9% và error rate quan sát được = 2%, thì burn rate = 20. Trong một khoảng thời gian ngắn, dịch vụ đang tiêu hao error budget với tốc độ gấp 20 lần mức trung bình cho phép.
+With SLO = 99.9% and observed error rate = 2%, burn rate = 20. Over that interval, the service is burning error budget 20 times faster than its sustainable average.
 
-Một rule minh họa dùng PromQL khi metric/cấu hình ARMS Prometheus phù hợp:
+Illustrative PromQL rule when ARMS Prometheus metrics/config match:
 
 ~~~promql
 (
@@ -408,26 +408,26 @@ and
 ) > 0.0144
 ~~~
 
-Đây là **ví dụ biểu thức**, không có nghĩa metric `http_requests_total` đã tồn tại hoặc PromQL này được hỗ trợ nguyên trạng trong mọi giao diện. Nhãn `service`/`env`/`status` phải đúng schema thực tế; loại trừ request do client sai định dạng, đường health check và nhóm request không nằm trong SLO. Với SLO 99,9%, ngưỡng `0.0144` tương đương burn rate **14,4**. Việc dùng đồng thời cửa sổ 5 phút và 1 giờ giúp giảm nhiễu của spike ngắn nhưng có thể làm tăng độ trễ phát hiện; phải kiểm tra với log lịch sử.
+This is an **illustrative expression** and does not mean `http_requests_total` already exists or works verbatim in every UI. `service`/`env`/`status` labels must match your real schema; exclude malformed client errors, health checks, and non-SLO traffic. For a 99.9% SLO, `0.0144` corresponds to a **14.4** burn rate. Requiring both 5-minute and 1-hour windows suppresses brief spikes while slightly increasing detection lag; validate against historical logs.
 
-Kết hợp thêm **minimum request volume** hoặc đánh giá theo số lượng mẫu để tránh một request thất bại trên tổng vài request làm page P0. Không dùng threshold cố định 5xx cho mọi loại traffic; với hệ thống ít request, synthetic monitoring và số lỗi tuyệt đối có thể phù hợp hơn.
+Combine with a **minimum request volume** or sample guard so 1 failure out of 3 requests does not trigger a P0 page. Never reuse a single static 5xx threshold across wildly different traffic tiers; for low-traffic systems, synthetic checks and absolute error counts work better.
 
-### 7.1. Alert "no data" phải là quyết định rõ ràng
+### 7.1. "No Data" Alerts Must Be an Explicit Decision
 
-Không có metric có thể mang ba nghĩa: hệ thống không nhận request, agent chết hoặc đường truyền telemetry hỏng. Khi nguồn dữ liệu bị mất:
+Missing metrics can mean three things: zero incoming traffic, dead agents, or broken telemetry transport. When data stops arriving:
 
-- Đối chiếu với ALB request count và synthetic check từ ngoài VPC.
-- Có rule riêng kiểm tra heartbeat/collector/exporter hoặc thời điểm nhận mẫu cuối.
-- Không tự coi "không có dữ liệu" là phục hồi; đồng thời không page tất cả service chỉ vì một collector chung bị hỏng.
-- Với hệ thống low traffic, quy định khoảng vắng mặt được chấp nhận và dùng nguồn độc lập khi cần.
+- Cross-check ALB request counts and external synthetic checks outside the VPC.
+- Add a dedicated rule monitoring heartbeats, collectors/exporters, or last-sample timestamps.
+- Never equate "no data" with recovery, yet avoid paging every service team if a single shared collector fails.
+- For low-traffic systems, define acceptable idle gaps and rely on independent signals where needed.
 
-## 8. Thiết lập mẫu trên Alibaba Cloud
+## 8. Sample Setup on Alibaba Cloud
 
-### 8.1. Sơ đồ tích hợp cho hệ thống orders
+### 8.1. Integration Diagram for the Orders System
 
 ~~~mermaid
 flowchart LR
-    subgraph App["Vùng ứng dụng"]
+    subgraph App["Application domain"]
         O["ACK orders-api"]
         D["ApsaraDB RDS"]
         L["ALB"]
@@ -438,7 +438,7 @@ flowchart LR
     L --> C
     S --> C
     O --> G["Simple Log Service logs"]
-    M --> A["Alert Center / chính sách được chọn"]
+    M --> A["Alert Center / selected policy"]
     C --> A
     G --> B["SLS alert rules"]
     B --> A
@@ -446,158 +446,158 @@ flowchart LR
     N --> P["Responders / incident management"]
 ~~~
 
-Sơ đồ này thể hiện kiến trúc có thể triển khai, **không ngụ ý** việc gom event từ ARMS/SLS/CloudMonitor vào một nền tảng làm dedup tự động hoàn toàn. Cần cấu hình nguồn, notification policy và kiểm tra xem đã có kênh gửi trực tiếp nào khác.
+This diagram shows a deployable architecture and **does not imply** merging ARMS, SLS, and CloudMonitor events into one platform performs full automatic deduplication. Configure sources, notification policies, and verify whether any direct legacy channels remain active.
 
-### 8.2. Dựng Cloud Monitor 2.0 notification policy
+### 8.2. Building a Cloud Monitor 2.0 Notification Policy
 
-Các bước thao tác minh họa cho `orders-api`:
+Illustrative setup steps for `orders-api`:
 
-1. **Gán ownership:** Chuẩn hóa service name, environment, region/namespace, alert level ở nguồn; gán team `payments-platform`.
-2. **Tạo notification objects:** Tạo contact, contact group và on-call schedule. Cấu hình kênh hỗ trợ region/tài khoản và giờ hiệu lực; test số điện thoại/chatbot.
-3. **Tạo escalation policy:** Primary, secondary, commander với thời hạn ACK và lịch hiệu lực cho P0/P1.
-4. **Tạo notification policy:** Ở `Alert Center → Notification Management → Notification Policies`, lọc sự kiện `orders-api` và production; grouping theo `service_name + alert_name + severity` hoặc trường hiện có tương đương; cấu hình route theo owner/priority; thêm catch-all.
-5. **Bật recovery:** Khi nguồn có trạng thái recovery, ưu tiên dùng recovery event thật. Tính năng timed auto-recovery chỉ hợp lý khi nguồn không phát sự kiện recovery, ví dụ webhook được thiết kế như one-shot.
-6. **Gắn policy:** Từ alert rule, chọn notification policy và dùng test event hoặc fault injection ở môi trường thử nghiệm để nghiệm thu.
-7. **Đánh giá sau 1–2 tuần:** Đo alerts/incident, tỷ lệ ACK và false-positive, chỉnh grouping/threshold/khung giờ theo dữ liệu thật.
+1. **Assign ownership:** standardize service name, environment, region/namespace, and alert level at sources; assign team `payments-platform`.
+2. **Create notification objects:** configure contacts, contact groups, and on-call schedules. Verify channel support by region/account and active hours; test phone/chat delivery.
+3. **Create escalation policies:** define primary, secondary, and commander tiers with ACK timeouts and schedules for P0/P1.
+4. **Create notification policy:** under `Alert Center → Notification Management → Notification Policies`, filter `orders-api` and production; group by `service_name + alert_name + severity` (or matching available fields); configure routing by owner/priority and add a catch-all.
+5. **Enable recovery:** when sources emit recovery states, prefer real recovery events. Timed auto-recovery makes sense only for sources that do not emit resolution events, such as one-shot webhooks.
+6. **Bind policy:** attach the notification policy in alert rules and validate via test events or controlled fault injection in staging.
+7. **Review after 1–2 weeks:** measure alerts/incident, ACK rate, and false positives; tune grouping, thresholds, and schedules from real data.
 
-**Lưu ý thay đổi:** Notification policy có thể được nhiều rule tham chiếu. Khi thay shared policy, thay đổi có thể tác động đồng thời tới mọi rule liên quan. Nên lưu lịch sử cấu hình, ghi change ID và thực hiện thử nghiệm trước khi phát hành thay đổi quy mô lớn.
+**Change management note:** multiple rules can share one notification policy. Editing a shared policy affects all bound rules simultaneously. Track configuration history, record change IDs, and test before broad rollouts.
 
-### 8.3. Dùng SLS Alert Management
+### 8.3. Using SLS Alert Management
 
-Trong SLS, đường đi cơ bản là:
+In SLS, the standard path is:
 
-1. Tạo hoặc xác nhận alert monitoring rule trên log query/metric.
-2. Chọn **Alert Policy** để định nghĩa route and merge, grouping baseline, dedup/silence và các khoảng `group wait`, `group interval`, `repeat interval` phù hợp.
-3. Tạo **Action Policy** trong `Project → Alerts → Alert Center → Notification Management → Action Policy` để định tuyến thông báo theo điều kiện tới user/user group/on-duty group qua các channel được phép.
-4. Cấu hình notification template và calendar/on-duty; kiểm tra quota và giới hạn channel theo region.
-5. Phát alert có cùng fingerprint nhiều lần và alert khác fingerprint nhưng cùng service để quan sát khác biệt giữa **dedup** và **grouping**.
-6. Kiểm tra trang xử lý lỗi thông báo/log chuyển phát nếu event đã firing nhưng không có người nhận.
+1. Create or verify an alert monitoring rule over log queries or metrics.
+2. Select an **Alert Policy** defining route-and-merge rules, grouping baselines, dedup/silences, and `group wait`, `group interval`, and `repeat interval`.
+3. Create an **Action Policy** under `Project → Alerts → Alert Center → Notification Management → Action Policy` to conditionally route notifications to users, user groups, or on-duty groups over permitted channels.
+4. Configure notification templates and calendars/on-duty schedules; check channel quotas and regional restrictions.
+5. Trigger repeated alerts with the same fingerprint and alerts with different fingerprints on the same service to verify **dedup** vs. **grouping**.
+6. Inspect notification delivery error logs if an event fires without reaching recipients.
 
-Ví dụ logic: trong 5 phút, `orders-api` có 80 log `db_timeout` từ ba Pod. SLS alert monitoring rule phát sự kiện khi error count vượt ngưỡng. Alert Policy gom theo `environment + service + rule`; Action Policy gửi tới owners của orders, không phát 80 SMS. Nếu event trên RDS cũng đang firing, hệ điều phối có thể liên kết cả hai vào một incident, nhưng cần thiết kế correlation riêng.
+Logical example: over 5 minutes, `orders-api` logs 80 `db_timeout` entries across three Pods. The SLS alert rule fires once count exceeds threshold. The Alert Policy groups by `environment + service + rule`, and the Action Policy notifies `orders` owners without sending 80 SMS messages. If RDS is also firing alerts, your orchestration layer can link both into one incident through explicit correlation design.
 
-### 8.4. Nhận cảnh báo từ CloudMonitor 1.0
+### 8.4. Receiving Alerts from CloudMonitor 1.0
 
-Ở môi trường còn dùng CloudMonitor 1.0, có thể cấu hình `Event Center → Event Subscription` để nhận **system events** và **threshold-triggered metric events**, sau đó bật merge/noise reduction và notification/escalation. Các thay đổi cấu hình tài nguyên kiểu API operation không thuộc phạm vi event subscription này; nếu cần phát hiện đổi Security Group hay IAM/RAM policy, dùng audit/event nguồn phù hợp như **ActionTrail** rồi xây rule tương ứng.
+In environments still running CloudMonitor 1.0, configure `Event Center → Event Subscription` to capture **system events** and **threshold-triggered metric events**, enabling merge/noise reduction and notification/escalation. API-level resource configuration changes fall outside this subscription scope; to detect Security Group or IAM/RAM policy edits, use an audit/event source like **ActionTrail** with dedicated rules.
 
-Nếu đang chuyển sang Cloud Monitor 2.0, lập danh sách rule, contact groups, event subscriptions và policy cũ; kiểm tra chuyển tiếp, tránh route hai lần và không coi tên policy giống nhau là đồng bộ tự động.
+When migrating to Cloud Monitor 2.0, inventory existing rules, contact groups, event subscriptions, and policies; test forwarding, prevent double routing, and never assume matching policy names sync automatically.
 
-## 9. Runbook xử lý alert storm và escalation thất bại
+## 9. Runbooks for Alert Storms and Escalation Failures
 
-### 9.1. Runbook "nhiều cảnh báo cùng lúc"
+### 9.1. "Many Alerts Firing Simultaneously" Runbook
 
-**Bối cảnh:** 13:00, hàng loạt cảnh báo RDS latency, orders 5xx, ALB backend lỗi và Pod restart cùng xuất hiện.
+**Scenario:** at 13:00, RDS latency, orders 5xx, ALB unhealthy backends, and Pod restarts all fire at once.
 
-1. **Xác nhận ảnh hưởng:** Dùng synthetic checkout, ALB 5xx, tỷ lệ đơn hàng lỗi và biểu đồ RDS để xác định có lỗi người dùng thật không. Ghi mốc bắt đầu và các region/service ảnh hưởng.
-2. **Tạo một incident điều phối:** Chọn priority theo impact; gán incident commander và technical owner. Liên kết các alert có quan hệ, giữ toàn bộ raw events và timeline.
-3. **Kiểm tra nguyên nhân chung:** So sánh DB latency, pool exhaustion, retry storm, network và thay đổi triển khai vừa xảy ra. Không tự động kết luận RDS là root cause khi chưa có bằng chứng.
-4. **Điều chỉnh noise một cách có kiểm soát:** Group các alert Pod thuộc cùng symptom; dùng inhibition/silence có scope, TTL và người chịu trách nhiệm nếu đủ căn cứ. Giữ cảnh báo mất dữ liệu/bảo mật hoặc synthetic checkout độc lập.
-5. **Khôi phục:** Thực hiện runbook chính (giảm tải, tắt retry amplification, scale hợp lý, rollback release hoặc phối hợp xử lý RDS). Ghi ai thực hiện mỗi hành động.
-6. **Xác nhận recovery:** Xem ALB/checkout success, RDS latency, request queue và error budget; không đóng vì CPU giảm riêng lẻ.
-7. **Hậu kiểm:** Bao nhiêu thông báo đã gửi? Bao nhiêu trùng? Có event quan trọng bị suppress không? Điều chỉnh rule, grouping và owner mapping theo nguyên nhân đã xác minh.
+1. **Confirm impact:** check synthetic checkout, ALB 5xx, order failure rate, and RDS charts to determine real user impact. Record start time and affected regions/services.
+2. **Create one coordinating incident:** assign priority by impact, designate an incident commander and technical owners, link related alerts, and preserve all raw events and timelines.
+3. **Check common causes:** align DB latency, pool exhaustion, retry storms, network issues, and recent deployments. Never blame RDS prematurely without evidence.
+4. **Control noise safely:** group Pod alerts sharing the same symptom; apply scoped, TTL-bounded inhibition/silences with explicit owners where justified. Keep data-loss, security, and synthetic checkout alerts independent.
+5. **Remediate:** follow the primary runbook (shed load, curb retry amplification, scale sensibly, roll back bad releases, or remediate RDS). Log who executes every step.
+6. **Confirm recovery:** verify ALB/checkout success, RDS latency, request queues, and error budget; never close simply because CPU dropped.
+7. **Postmortem:** how many notifications fired? How many duplicates? Were critical alerts suppressed? Tune rules, grouping, and ownership mapping from verified findings.
 
-### 9.2. Runbook "alert firing nhưng không ai nhận"
+### 9.2. "Alert Firing but Nobody Received It" Runbook
 
-- Xác nhận event **đã firing ở nguồn** hay rule chưa chạy vì query/metric rỗng.
-- Kiểm tra nguồn có gắn đúng notification policy, điều kiện Event Subscription và labels có match không.
-- Kiểm tra silence đang hiệu lực; với Cloud Monitor 2.0, silence có thể chặn toàn bộ thông báo trước khi policy được áp dụng.
-- Kiểm tra grouping/repeat interval: có thể event đã được gom và đang chờ notification hoặc là duplicate không gửi lại.
-- Xem on-call schedule, timezone, contact method, người thay ca và quyền sử dụng kênh; kiểm tra số điện thoại quốc gia có được kênh tương ứng hỗ trợ không.
-- Kiểm tra webhook/IM bot, quota, trạng thái delivery, cấu hình secret và response HTTP của bên nhận.
-- Nếu kênh chính lỗi, thực hiện **out-of-band escalation** đã chuẩn bị để bảo đảm người có trách nhiệm biết sự cố.
-- Sau phục hồi hệ thông báo, tạo một **canary alert** ít rủi ro và ghi lại thời gian từ firing tới delivered/ACK.
+- Confirm the event **actually fired at the source** rather than failing silently on empty queries/metrics.
+- Verify the rule binds the right notification policy and matches Event Subscription conditions and labels.
+- Check active silences; in Cloud Monitor 2.0, silences block notifications before notification policies run.
+- Check grouping/repeat intervals: the event might be waiting in a group window or deduplicated as an ongoing repeat.
+- Inspect on-call schedules, timezones, contact details, shift overrides, and channel permissions; verify country-code SMS/voice support.
+- Check webhook/IM bot endpoints, quotas, delivery logs, secret signatures, and HTTP response codes.
+- If the primary channel is down, execute **out-of-band escalation** immediately so accountable responders are alerted.
+- After restoring delivery, fire a low-risk **canary alert** and record firing-to-delivered and ACK times.
 
-### 9.3. Runbook "alert flapping"
+### 9.3. "Alert Flapping" Runbook
 
-Ghi timeline firing↔recovery, số lần lặp và giá trị metric thật. Kiểm tra sampling interval, window, threshold, tải có mùa vụ, việc scale Pod và giao tiếp chập chờn. Thêm hysteresis hoặc điều kiện `for` khi hợp lý, điều chỉnh thời gian recovery tách biệt với firing, hoặc nâng nhóm thành signal cấp dịch vụ thay vì từng Pod. Kiểm chứng bằng phát lại metric lịch sử nếu công cụ hỗ trợ; không tăng ngưỡng một cách tùy tiện làm bỏ sót outage thật.
+Record the firing↔recovery timeline, flip count, and underlying metric values. Inspect sampling intervals, windows, thresholds, seasonal traffic, Pod autoscaling, and intermittent connectivity. Add hysteresis or `for` durations where suitable, separate recovery thresholds from firing thresholds, or aggregate signals to the service level rather than per-Pod. Validate against historical metric replay if supported; never raise thresholds blindly just to silence real outages.
 
-## 10. Đo chất lượng hệ thống alerting
+## 10. Measuring Alerting System Quality
 
-Không đánh giá giải pháp chỉ bằng số rule hoặc số kênh đã cấu hình. Duy trì một bảng điều khiển **hiệu quả thông báo và phản ứng**:
+Do not evaluate an alerting setup merely by counting rules or configured channels. Maintain a **notification and response effectiveness** dashboard:
 
-| Chỉ số | Cách hiểu | Điều cần kiểm tra |
+| Metric | Interpretation | What to inspect |
 | --- | --- | --- |
-| **MTTD** – Mean Time To Detect | Trung bình từ lúc incident bắt đầu đến khi hệ thống nhận diện | Cần mốc incident onset đáng tin cậy; không nhầm với thời điểm nhận notification |
-| **MTTA** – Mean Time To Acknowledge | Trung bình từ khi incident được báo đến ACK đầu tiên | Phân bố p90/p95 quan trọng hơn chỉ lấy trung bình |
-| **MTTR** – Mean Time To Recover/Resolve | Trung bình từ incident bắt đầu đến phục hồi | Ghi rõ định nghĩa Recover hay Resolve để so sánh nhất quán |
-| **Alert-to-incident ratio** | Số alert events hoặc notifications cho mỗi incident thực | Càng thấp không phải luôn tốt: giảm quá mức có thể che vấn đề |
-| **Actionability rate** | Tỷ lệ alert dẫn tới hành động hợp lý | Mẫu phải được phân loại bởi responder, loại bỏ hành động giả |
-| **False positive / non-actionable rate** | Tỷ lệ page không cần xử lý | Phân nhóm theo rule, time window, environment |
-| **Notification delivery success** | Số notification delivered / attempted | Theo dõi lỗi webhook, quota, channel và provider |
-| **Escalation effectiveness** | % P0/P1 ACK đúng hạn, % cần cấp 2/cấp 3 | Kiểm tra lịch trực và chất lượng on-call |
-| **Missed-incident rate** | Số incident thực không có alert hữu ích | Cần đối chiếu với postmortem/ticket/hỗ trợ khách hàng |
+| **MTTD** – Mean Time To Detect | Average time from incident onset to system detection | Requires trustworthy incident onset times; do not confuse with notification delivery time |
+| **MTTA** – Mean Time To Acknowledge | Average time from alert firing to first ACK | p90/p95 distribution matters more than averages alone |
+| **MTTR** – Mean Time To Recover/Resolve | Average time from onset to recovery | Define Recover vs. Resolve consistently for comparisons |
+| **Alert-to-incident ratio** | Alert events or notifications per real incident | Lower is not always better: aggressive suppression can hide faults |
+| **Actionability rate** | Fraction of alerts leading to meaningful action | Must be classified by responders, excluding busywork actions |
+| **False positive / non-actionable rate** | Fraction of pages needing no action | Break down by rule, time window, and environment |
+| **Notification delivery success** | Delivered / attempted notifications | Watch webhook errors, quotas, channels, and providers |
+| **Escalation effectiveness** | % P0/P1 ACKed on time, % reaching tier 2/3 | Audit on-call schedules and shift quality |
+| **Missed-incident rate** | Real incidents lacking useful alerts | Cross-reference postmortems, tickets, and customer support |
 
-Ví dụ một tuần có **500 notification** cho **20 incident**, trong đó 12 incident đúng loại P1/P2, 120 notification là sự kiện trùng quá mức và 35 event không có chủ sở hữu. Sau tuning, mục tiêu có thể là giảm notification/incident và tăng % ACK đúng hạn, đồng thời **không tăng missed-incident rate**.
+For example, one week saw **500 notifications** for **20 incidents**, of which 12 were genuine P1/P2s, 120 notifications were excessive duplicates, and 35 events lacked owners. After tuning, aim to shrink notifications per incident and boost on-time ACK% **without increasing the missed-incident rate**.
 
-Thực hiện đánh giá định kỳ: xem top noisy alerts, top alerts không hành động, nhóm thiếu owner, số silence chưa hết hạn, delivery failures, incident nào chỉ phát hiện nhờ người dùng. Sau mỗi postmortem, đặt câu hỏi: "Alert nào lẽ ra phải xuất hiện sớm hơn? Alert nào chỉ gây nhiễu? Ai thực tế nhận được?"
+Conduct periodic reviews: examine top noisy alerts, top non-actionable alerts, unowned groups, unexpired silences, delivery failures, and user-discovered incidents. After every postmortem, ask: "Which alert should have fired earlier? Which only added noise? Who actually received it?"
 
-## 11. Kiểm thử end-to-end chính sách
+## 11. End-to-End Policy Testing
 
-Các test sau nên chạy ở staging hoặc bằng event giả, tránh làm gián đoạn production:
+Run these tests in staging or with synthetic events to avoid disrupting production:
 
-| Test case | Input | Kết quả mong đợi |
+| Test case | Input | Expected outcome |
 | --- | --- | --- |
-| Routing đúng owner | P1, production, service=orders-api | Primary orders on-call nhận đúng kênh |
-| Catch-all | P2 production nhưng không có owner | Central SRE nhận và tạo nhiệm vụ gán owner |
-| Không page staging | P3, staging, giờ đêm | Không gọi primary production; vào ticket/digest |
-| Dedup | 20 sự kiện cùng fingerprint trong 1 phút | Một nhóm incident, thông báo không lặp 20 lần |
-| Grouping | 5 Pod cùng lỗi với cùng service | Một grouped issue có 5 thành phần/evidence |
-| Nhiều rule match | Event P0 thuộc orders, match cả global và service | Không bỏ sót và không nhân đôi ngoài chủ đích |
-| Silence scoped | Staging orders có maintenance 01:00–02:00 | Chỉ những event được phép im lặng; production vẫn báo |
-| Escalate khi chưa ACK | P1 không được tiếp nhận sau 5 phút | Secondary nhận theo lịch trực |
-| Dừng escalation sau ACK | Primary ACK trước hạn | Không phát escalation dựa trên chưa ACK; vẫn có tracking |
-| Recovery | Rule gửi resolved event | Incident có trạng thái phục hồi và recovery notification phù hợp |
-| Channel failure | Webhook/IM bot từ chối gửi | Có delivery failure telemetry và đường dự phòng |
-| No data | Collector ngừng nhưng ứng dụng vẫn có traffic | Telemetry gap được nhận biết, không coi mặc định là healthy |
+| Route to right owner | P1, production, `service=orders-api` | Orders primary on-call receives on right channel |
+| Catch-all | P2 production missing owner | Central SRE receives and files ownership task |
+| Do not page staging | P3, staging, overnight | Primary production not woken; goes to ticket/digest |
+| Dedup | 20 events with same fingerprint in 1 minute | One incident group; no 20x repeated messages |
+| Grouping | 5 Pods failing in same service | One grouped issue holding 5 components/evidence items |
+| Multi-rule match | P0 `orders` event matching global and service rules | Neither dropped nor unintentionally duplicated |
+| Scoped silence | Staging `orders` maintenance 01:00–02:00 | Only approved staging events muted; production still pages |
+| Escalate on no ACK | P1 unacknowledged after 5 minutes | Secondary notified per schedule |
+| Stop escalation on ACK | Primary ACKs before timeout | Unacknowledged escalation halts; tracking continues |
+| Recovery | Rule emits resolved event | Incident transitions to recovered with proper recovery notice |
+| Channel failure | Webhook/IM bot rejects delivery | Delivery failure telemetry appears and backup path engages |
+| No data | Collector stops while app still serves traffic | Telemetry gap detected rather than assuming healthy |
 
-Ghi lại **thời gian dự kiến/thực tế**, người nhận, mã incident, số notification, kết quả ACK/resolve và các bất thường. Chỉ coi routing/escalation hoàn thành sau khi test event đi trọn đường từ nguồn đến responder.
+Record **expected vs. actual timing**, recipients, incident IDs, notification counts, ACK/resolve outcomes, and anomalies. Consider routing/escalation complete only once test events travel end-to-end from source to responder.
 
-## 12. An toàn, quyền truy cập và chi phí
+## 12. Security, Access Control, and Cost
 
-1. **Phân quyền:** Người tạo rule, người quản lý notification policy, người cập nhật contact/on-call và người kích hoạt Function Compute cần các quyền RAM phù hợp. Tránh dùng tài khoản root cho vận hành thường ngày.
-2. **Webhook secrets:** Coi URL webhook, token chatbot, ký HMAC hoặc credential kênh là bí mật; lưu qua secret manager/cơ chế quản lý bí mật, xoay vòng và giám sát lần gửi thất bại.
-3. **Thông tin nhạy cảm:** Notification không chứa dữ liệu đặt hàng, PII, SQL connection string, AccessKey, token hay full stack trace. Cung cấp liên kết đến dashboard/log có kiểm soát truy cập.
-4. **Tự động khắc phục:** Action integration nên có idempotency key, rate limit, timeout, audit log và điều kiện an toàn. Không cho một alert flapping kích hoạt scale/restart vô hạn.
-5. **Giới hạn kênh:** Quota SMS/điện thoại, vùng hỗ trợ, chi phí thông báo và cấu hình quốc gia có thể khác theo sản phẩm; thử trên đối tượng người nhận thực trước khi dựa vào nó cho P0.
-6. **Khả dụng của alerting:** Hệ giám sát cũng có thể lỗi. Kiểm tra heartbeat của rule/notification delivery và giữ kênh dự phòng độc lập cho các hệ thống thiết yếu.
-7. **Retention và chi phí:** Giữ incident history, log sự kiện và audit trail đủ lâu cho RCA/đánh giá nhưng tránh log vô hạn. Cân nhắc chi phí SLS ingestion/storage, CloudMonitor/ARMS, SMS/voice và downstream integration.
-8. **Thay đổi có kiểm soát:** Dùng review cho policy lớn, mô tả owner và thay đổi dự kiến, version cấu hình nếu có IaC/API hỗ trợ, diễn tập trước khi đổi production.
+1. **Permissions:** rule authors, notification policy admins, contact/on-call editors, and Function Compute triggers need distinct scoped RAM permissions. Avoid root accounts for routine work.
+2. **Webhook secrets:** treat webhook URLs, chatbot tokens, HMAC keys, and channel credentials as secrets; store in secret managers, rotate periodically, and monitor delivery failures.
+3. **Sensitive data:** notifications must never include order payloads, PII, SQL connection strings, AccessKeys, tokens, or full stack traces. Provide links to access-controlled dashboards/logs.
+4. **Auto-remediation:** action integrations require idempotency keys, rate limits, timeouts, audit logs, and safety guards. Never let a flapping alert trigger endless scaling or restarts.
+5. **Channel limits:** SMS/voice quotas, regional availability, messaging fees, and country regulations vary by product; test against real recipient numbers before relying on them for P0s.
+6. **Alerting availability:** monitoring systems themselves can fail. Check rule/delivery heartbeats and maintain independent backup paths for critical systems.
+7. **Retention and cost:** keep incident histories, event logs, and audit trails long enough for RCA and reviews without infinite retention. Account for SLS ingestion/storage, CloudMonitor/ARMS, SMS/voice, and downstream integration costs.
+8. **Controlled changes:** review major policy edits, document owners and expected behavior, version configs via IaC/APIs where supported, and rehearse before production rollout.
 
-## 13. Bài thực hành tổng hợp: xây hệ thống alerting cho đơn hàng
+## 13. Capstone Lab: Building an Order Alerting System
 
-**Đề bài:** Có ứng dụng `orders-api` trên ACK, RDS cho giao dịch, ALB nhận request, log ứng dụng vào SLS và metrics trên ARMS/CloudMonitor. Hãy thiết kế một cơ chế alert routing + escalation + noise reduction sử dụng tài nguyên Alibaba Cloud tương ứng.
+**Assignment:** an `orders-api` app runs on ACK with RDS for transactions, ALB for ingress, SLS for app logs, and ARMS/CloudMonitor for metrics. Design an alert routing + escalation + noise-reduction system using corresponding Alibaba Cloud resources.
 
-### Các bước
+### Steps
 
-1. **Lập bản đồ sở hữu:** Xác định owner của orders, database, platform; tạo contact/backup và on-call schedule cho môi trường production.
-2. **Chọn SLI/SLO:** Thiết kế rule availability dựa vào 5xx/checkout success, latency p95 và một synthetic checkout; giữ CPU/memory ở mức evidence/capacity khi chưa có impact trực tiếp.
-3. **Tạo 3–5 alert rules:** Ví dụ `OrdersHigh5xxRate`, `CheckoutSyntheticFailure`, `RDSConnectionsExhausted`, `ALBHealthyBackendLow`, `TelemetryMissing`. Gắn đủ nhãn và link runbook.
-4. **Cấu hình notification policy:** Routing theo `environment + owner_team + priority`, grouping, khoảng nhắc lại và catch-all cho rule thiếu owner; tách kênh khẩn cấp và ticket.
-5. **Cấu hình escalation:** Dựng primary/secondary/incident commander với timeline và lịch trực; kiểm thử ACK, no-ACK và recovery.
-6. **Cấu hình silence có TTL:** Im lặng một số alert staging trong maintenance, vẫn giữ production P0/P1 đi qua đường riêng.
-7. **Giả lập sự cố:** Phát nhiều event Pod timeout đồng thời với lỗi RDS, đo số thông báo; kiểm tra nhóm, tương quan sự cố gốc và khả năng tra raw event.
-8. **Diễn tập lỗi kênh gửi:** Làm webhook test trả lỗi hoặc dùng test channel đã cô lập; xác nhận fallback không dựa vào cùng hệ thống đang hỏng.
-9. **Viết báo cáo:** Cung cấp kiến trúc, policy logic, bảng test, timeline sự cố, MTTA, số duplicate bị triệt và những cảnh báo quan trọng vẫn được giữ.
+1. **Build an ownership map:** identify owners for orders, database, and platform; configure contacts/backups and production on-call schedules.
+2. **Choose SLIs/SLOs:** create availability rules based on 5xx/checkout success, p95 latency, and synthetic checkout; keep CPU/memory as evidence/capacity alerts without direct user-impact paging.
+3. **Create 3–5 alert rules:** e.g., `OrdersHigh5xxRate`, `CheckoutSyntheticFailure`, `RDSConnectionsExhausted`, `ALBHealthyBackendLow`, `TelemetryMissing`. Attach full labels and runbook links.
+4. **Configure notification policies:** route by `environment + owner_team + priority`, set grouping, repeat intervals, and a catch-all for unowned rules; separate emergency channels from tickets.
+5. **Configure escalation:** build primary/secondary/incident-commander stages with timelines and schedules; test ACK, no-ACK, and recovery.
+6. **Configure TTL-bound silences:** mute selected staging alerts during maintenance while keeping production P0/P1 on an independent path.
+7. **Simulate an incident:** emit multiple Pod timeout events concurrently with an RDS error, measure notification volume, and verify grouping, root-cause correlation, and raw-event lookup.
+8. **Rehearse channel failure:** force a test webhook failure or isolated test channel error; verify fallback does not depend on the failing system itself.
+9. **Write the report:** include architecture, policy logic, test matrix, incident timeline, MTTA, duplicates suppressed, and critical alerts preserved.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- Mỗi P0/P1 có **người nhận chính, dự phòng, cách ACK và escalation** rõ ràng.
-- Một event production hợp lệ đi tới đúng owner trong thời hạn đã thống nhất; event thiếu owner vẫn có catch-all.
-- Khi bắn 20 event trùng, số thông báo giảm nhưng vẫn còn evidence và không đánh mất sự cố độc lập.
-- Silence chỉ ảnh hưởng đúng tài nguyên, thời gian và severity được phê duyệt; hết hạn tự động.
-- Test no-ACK thực sự leo thang; ACK và recovery đổi vòng đời incident đúng kỳ vọng.
-- Hệ thống quan sát có dashboard để thấy **delivery failure**, noisy alerts, MTTA và missed incidents.
-- Không có credential, API key hoặc dữ liệu đơn hàng nhạy cảm trong thông báo.
+- Every P0/P1 has clear **primary, backup, ACK procedure, and escalation**.
+- Valid production events reach the right owner within agreed deadlines; unowned events hit catch-all.
+- Firing 20 duplicate events reduces notifications while preserving evidence and independent incidents.
+- Silences affect only approved resources, windows, and severities, expiring automatically.
+- No-ACK tests actually escalate; ACK and recovery advance incident lifecycles as designed.
+- Observability includes a dashboard tracking **delivery failures**, noisy alerts, MTTA, and missed incidents.
+- Notifications contain zero credentials, API keys, or sensitive order data.
 
-## 14. Tài liệu Alibaba Cloud đối chiếu
+## 14. Alibaba Cloud Reference Documentation
 
-Các trang sau mô tả chức năng tại thời điểm biên soạn; khi thao tác, cần kiểm tra region, quyền, phiên bản CloudMonitor và khả năng sản phẩm đang bật:
+The pages below describe capabilities at the time of writing; when operating, verify region, permissions, CloudMonitor version, and active product features:
 
-- [Cloud Monitor 2.0 – Notification policy](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/cms-2-0-notification-policy): event subscription, grouping/dedup, routing, repeat, escalation, recovery và action integration.
-- [Cloud Monitor 2.0 – Notification policy best practices](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/notification-strategy-best-practices): tổ chức chính sách theo priority/domain/time, catch-all, ownership và giảm nhiễu.
-- [Cloud Monitor 2.0 – Escalation and silence policies](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/upgrade-silence-policy): cấu hình stage escalation và silence có phạm vi, thời hạn.
-- [Cloud Monitor 2.0 – Notification objects](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/notification-object/): contacts, contact groups, on-call schedule và các kênh thông báo.
-- [CloudMonitor 1.0 – Manage event subscriptions](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/manage-notification-policies): system/metric event, merge/denoise và escalation.
-- [SLS – Alert management](https://www.alibabacloud.com/help/en/sls/alert-management/): alert policies, grouping, silence, dedup và vòng đời cảnh báo.
-- [SLS – Alert grouping and merging](https://www.alibabacloud.com/help/en/sls/deduplicate-alerts): grouping baseline và các khoảng chờ thông báo.
-- [SLS – Action policies](https://www.alibabacloud.com/help/en/sls/create-an-action-policy/): định tuyến người nhận, channel, on-duty group và escalation.
-- [SLS – Notification policy](https://www.alibabacloud.com/help/en/sls/notification-management/): mối quan hệ giữa alert policy, action policy, template và lịch gửi.
+- [Cloud Monitor 2.0 – Notification policy](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/cms-2-0-notification-policy): event subscriptions, grouping/dedup, routing, repeats, escalation, recovery, and action integrations.
+- [Cloud Monitor 2.0 – Notification policy best practices](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/notification-strategy-best-practices): organizing policies by priority/domain/time, catch-all, ownership, and noise reduction.
+- [Cloud Monitor 2.0 – Escalation and silence policies](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/upgrade-silence-policy): configuring escalation stages and scoped, time-bounded silences.
+- [Cloud Monitor 2.0 – Notification objects](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/notification-object/): contacts, contact groups, on-call schedules, and delivery channels.
+- [CloudMonitor 1.0 – Manage event subscriptions](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/manage-notification-policies): system/metric events, merging/denoising, and escalation.
+- [SLS – Alert management](https://www.alibabacloud.com/help/en/sls/alert-management/): alert policies, grouping, silences, dedup, and alert lifecycles.
+- [SLS – Alert grouping and merging](https://www.alibabacloud.com/help/en/sls/deduplicate-alerts): grouping baselines and notification wait intervals.
+- [SLS – Action policies](https://www.alibabacloud.com/help/en/sls/create-an-action-policy/): routing recipients, channels, on-duty groups, and escalation.
+- [SLS – Notification policy](https://www.alibabacloud.com/help/en/sls/notification-management/): relationships among alert policies, action policies, templates, and schedules.

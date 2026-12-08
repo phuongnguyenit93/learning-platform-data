@@ -1,50 +1,50 @@
-# Kiểm tra kết quả hành vi và tránh ràng buộc quá mức vào tương tác nội bộ
+# Verifying Behavioral Outcomes and Avoiding Over-Coupling to Internal Interactions
 
-**Dependency Injection (DI)** giúp ta thay một dependency thật bằng fake, stub hoặc mock trong kiểm thử. Tuy nhiên, thay thế được dependency **chưa đủ để có kiểm thử tốt**. Nếu bài test chỉ giám sát xem đối tượng A đã gọi phương thức B bao nhiêu lần, theo đúng thứ tự nào, thì một lần refactor hợp lệ có thể làm test thất bại dù kết quả nghiệp vụ không hề thay đổi.
+**Dependency Injection (DI)** lets us replace a real dependency with a fake, stub, or mock during testing. However, being able to substitute dependencies is **not enough to produce good tests**. If a test merely polices how many times object A called method B and in what exact order, a valid refactor can break the test even though the business outcome has not changed at all.
 
-Trong phần **Kiểm thử** của module **Dependency Injection**, nguyên tắc cốt lõi là: **ưu tiên kiểm tra những kết quả và cam kết mà người dùng hoặc hệ thống bên ngoài có thể quan sát**, chỉ kiểm tra tương tác giữa các đối tượng khi **bản thân tương tác đó là một phần của hợp đồng cần bảo vệ**.
+In the **Testing** section of the **Dependency Injection** module, the core principle is: **prioritize checking outcomes and commitments observable to users or external systems**, and verify interactions between objects only when **the interaction itself is part of the contract that needs protection**.
 
-Bài này dùng Java 17 thuần để thực hành **constructor injection**, kiểm thử bằng test double và phân biệt assertion bền vững với assertion gắn cứng vào chi tiết triển khai. Cách tư duy này vẫn đúng khi ứng dụng lớn lên, có composition root, quản lý scope/vòng đời và bắt đầu sử dụng DI container.
+This lesson uses plain Java 17 to practice **constructor injection**, test with doubles, and distinguish resilient assertions from assertions hardcoded to implementation details. This mindset continues to hold as applications grow, gain a composition root, manage scope/lifecycles, and adopt a DI container.
 
-## 1. Behavior test và interaction test khác nhau ở đâu?
+## 1. Where Do Behavior Tests and Interaction Tests Differ?
 
-Giả sử một dịch vụ nhận đơn hàng. Hợp đồng nghiệp vụ có thể quy định:
+Suppose a service accepts orders. Its business contract might stipulate:
 
-- Khi đơn hợp lệ và chưa tồn tại, hệ thống **lưu đơn**, trả về biên nhận và **phát thông báo xác nhận**.
-- Khi mã đơn đã tồn tại, hệ thống **từ chối tạo lại**, không làm thay đổi đơn cũ và không phát xác nhận mới.
-- Khi thao tác lưu thất bại, hệ thống **không thông báo đơn đã được chấp nhận**.
+- When an order is valid and does not yet exist, the system **saves the order**, returns a receipt, and **sends a confirmation notice**.
+- When the order ID already exists, the system **rejects creating it again**, leaves the existing order untouched, and sends no new confirmation.
+- When saving fails, the system **does not announce that the order was accepted**.
 
-Đây là các **hành vi quan sát được**. Một bài test có thể dùng fake repository để xem trạng thái lưu, recorder để xem thông báo, và kiểm tra giá trị trả về hoặc ngoại lệ.
+These are **observable behaviors**. A test can use a fake repository to inspect saved state, a recorder to inspect notices, and assert on return values or exceptions.
 
-Ngược lại, những chi tiết như “dịch vụ phải gọi `repository.findById()` đúng một lần” hoặc “phải gọi phương thức private nào trước” thường chỉ là **cách triển khai hiện tại**. Nếu sau này repository bổ sung `existsById()` hoặc dịch vụ tối ưu hóa cache, kết quả nghiệp vụ vẫn đúng nhưng test gắn vào chi tiết đó sẽ hỏng.
+By contrast, details such as “the service must call `repository.findById()` exactly once” or “must call private helper X first” are usually **current implementation details**. If the repository later adds `existsById()` or the service introduces caching, the business outcome remains correct, yet a test tied to those details breaks.
 
-| Điều được kiểm tra | Ví dụ assertion | Nhận xét |
+| What Is Checked | Example Assertion | Assessment |
 | --- | --- | --- |
-| **Kết quả trả về** | Biên nhận có đúng mã đơn và nội dung đã cam kết | Thường là behavior test tốt |
-| **Trạng thái bền vững** | Sau đặt đơn, repository đọc lại được đơn chính xác | Xác minh kết quả tại ranh giới lưu trữ |
-| **Side effect có ý nghĩa** | Thông báo xác nhận được gửi khi đơn lưu thành công | Tương tác ở ranh giới hệ thống, có thể là hợp đồng |
-| **Đường lỗi có ý nghĩa** | Lưu thất bại thì không gửi xác nhận thành công | Bảo vệ một cam kết nghiệp vụ quan trọng |
-| **Chi tiết thực thi** | `findById` được gọi đúng một lần | Dễ quá ràng buộc nếu không có yêu cầu về số lần đọc |
-| **Thứ tự nội bộ tùy ý** | Phải gọi helper A rồi helper B | Dễ vỡ khi refactor mà behavior không đổi |
-| **Hình dạng object graph trong unit test** | Service bắt buộc dùng đúng lớp adapter X | Đi ngược mục đích thay thế dependency nếu hợp đồng chỉ cần interface |
+| **Return value** | Receipt contains the promised order ID and description | Usually a solid behavior test |
+| **Persistent state** | After placing an order, the repository reads back the exact order | Verifies results at the storage boundary |
+| **Meaningful side effect** | Confirmation notice is sent when the order saves successfully | Interaction at a system boundary; can be part of the contract |
+| **Meaningful failure path** | Save failure sends no success confirmation | Protects an important business commitment |
+| **Execution detail** | `findById` was called exactly once | Easily over-constrained unless read count is a requirement |
+| **Arbitrary internal order** | Must call helper A before helper B | Fragile under refactors that preserve behavior |
+| **Object graph shape in a unit test** | Service must use specific adapter class X | Defeats dependency substitution when the contract only asks for an interface |
 
-**Không nên hiểu “behavior test” là “không bao giờ kiểm tra tương tác”.** Nếu một lời gọi ra hệ thống ngoài **chính là kết quả** cần kiểm chứng — chẳng hạn gửi đúng một email, không trừ tiền hai lần, không ghi audit sau khi thao tác thất bại — test phải quan sát tương tác ở ranh giới đó. Điểm cần tránh là theo dõi **mọi bước nội bộ**, kể cả những bước không thuộc hợp đồng.
+**Do not interpret “behavior test” as “never verify interactions.”** If an outbound call to an external system **is itself the outcome** to prove—such as sending exactly one email, never charging twice, or not writing an audit log after an operation fails—the test must observe that boundary interaction. What to avoid is tracking **every internal step**, including those outside the contract.
 
-## 2. DI tạo điều kiện kiểm thử nhưng không quyết định test nên assert gì
+## 2. DI Enables Testability, But Doesn't Decide What Tests Should Assert
 
-Một service tự tạo dependency:
+A service that instantiates its dependencies:
 
 ~~~java
-// Minh họa thiết kế gắn chặt; các kiểu adapter chỉ là giả định.
+// Illustrates tight coupling; adapter types are hypothetical.
 final class OrderService {
     private final OrderStore store = new SqlOrderStore();
     private final ReceiptSender sender = new EmailReceiptSender();
 }
 ~~~
 
-Cách này khiến unit test khó kiểm soát lưu trữ và việc gửi email. Cũng khó tạo ra lỗi lưu có chủ đích mà không cần hạ tầng thật.
+This makes it hard for unit tests to control storage and email sending, as well as hard to induce storage failures deliberately without real infrastructure.
 
-Với **constructor injection**:
+With **constructor injection**:
 
 ~~~java
 final class OrderService {
@@ -58,47 +58,47 @@ final class OrderService {
 }
 ~~~
 
-Composition root quyết định adapter cho production; test có thể truyền một `InMemoryOrderStore` và `RecordingReceiptSender`. **Inversion of Control (IoC)** nằm ở việc service nhận cộng tác viên từ bên ngoài, không tự chọn và tạo chúng.
+The composition root selects adapters for production; tests can pass an `InMemoryOrderStore` and a `RecordingReceiptSender`. **Inversion of Control (IoC)** lies in the service receiving collaborators from outside rather than choosing and creating them itself.
 
 ~~~mermaid
 flowchart TD
-    Production["Composition root production"] --> ServiceA["OrderService"]
+    Production["Production composition root"] --> ServiceA["OrderService"]
     StoreA["SQL OrderStore"] --> ServiceA
     SenderA["Email ReceiptSender"] --> ServiceA
-    TestRoot["Điểm lắp ghép test"] --> ServiceB["OrderService"]
+    TestRoot["Test wiring point"] --> ServiceB["OrderService"]
     Fake["InMemoryOrderStore"] --> ServiceB
     Recorder["RecordingReceiptSender"] --> ServiceB
 ~~~
 
-**DI giúp ta kiểm soát bối cảnh**, còn **hợp đồng nghiệp vụ** phải quyết định assertion. Nếu thay mọi dependency bằng mock rồi yêu cầu đúng mọi lời gọi nội bộ, test vẫn có thể giòn, dù đã sử dụng DI rất đúng kỹ thuật.
+**DI lets us control the context**, while the **business contract** must determine the assertions. If you replace every dependency with a mock and demand every internal call match a script, tests remain brittle even though DI was applied cleanly.
 
-## 3. Viết hợp đồng hành vi trước khi chọn test double
+## 3. Write the Behavioral Contract Before Choosing Test Doubles
 
-Trước khi viết test, trả lời bốn câu hỏi:
+Before writing a test, answer four questions:
 
-1. **Input và điều kiện tiền đề là gì?** Ví dụ đơn hàng có mã hợp lệ, số lượng dương và mã chưa tồn tại.
-2. **Kết quả công khai là gì?** Biên nhận trả về, đơn được lưu hoặc ngoại lệ được công bố.
-3. **Side effect nào là hợp đồng?** Phát xác nhận khi thành công; không phát khi lưu thất bại.
-4. **Chi tiết nào được tự do thay đổi?** Cách kiểm tra trùng lặp, số lần gọi helper, tên implementation, cache hoặc cách chia lớp nội bộ.
+1. **What are the inputs and preconditions?** For instance, an order with a valid ID, positive quantity, and an ID not yet present.
+2. **What is the public outcome?** The returned receipt, the saved order, or the published exception.
+3. **Which side effects are contractual?** Sending confirmation on success; sending nothing if saving fails.
+4. **Which details are free to change?** How duplicates are checked, private helper call counts, implementation names, caching, or internal class splits.
 
-Nếu test không thể chỉ ra lý do nghiệp vụ hoặc hợp đồng API cho một assertion, hãy xem assertion đó có đang ràng buộc **chi tiết triển khai** hay không.
+If a test cannot point to a business or API-contract reason for an assertion, examine whether that assertion is locking down an **implementation detail**.
 
-Một mẫu diễn đạt:
+An expressive phrasing template:
 
-> **Given** kho chưa có đơn O-1 và dịch vụ được tiêm cộng tác viên giả; **when** đặt đơn O-1; **then** nhận được biên nhận đúng, đọc lại được đơn và ghi nhận một xác nhận tương ứng.
+> **Given** the store does not yet hold order O-1 and the service is injected with stand-in collaborators; **when** placing order O-1; **then** the expected receipt is returned, the order can be read back, and one matching confirmation is recorded.
 
-Mẫu này không yêu cầu service có bao nhiêu phương thức private, gọi `findById` mấy lần hoặc dùng cấu trúc dữ liệu nào ở bên trong.
+This specification does not require the service to have a specific number of private methods, call `findById` a fixed number of times, or use any particular internal data structure.
 
-## 4. Ví dụ Java 17 chạy độc lập: kiểm tra kết quả thay vì kịch bản lời gọi
+## 4. Standalone Java 17 Example: Checking Outcomes Instead of Call Scripts
 
-Ví dụ dưới đây cố ý nhỏ để tập trung vào **mức trừu tượng của assertion**. Service nhận hai hợp đồng:
+The example below is intentionally small to focus on **assertion abstraction level**. The service accepts two contracts:
 
-- `OrderStore`: tra cứu và lưu đơn.
-- `ReceiptSender`: phát xác nhận đã chấp nhận đơn.
+- `OrderStore`: looks up and persists orders.
+- `ReceiptSender`: dispatches acceptance confirmations.
 
-Trong test, `InMemoryOrderStore` giữ trạng thái trong bộ nhớ, còn `RecordingReceiptSender` ghi lại các biên nhận đã phát. Chúng là **test double do test sở hữu**, không đòi hỏi Mockito, JUnit hay DI container. Các bài test dùng một phương thức `check` đơn giản để có thể chạy bằng JDK 17.
+In the tests, `InMemoryOrderStore` maintains in-memory state, and `RecordingReceiptSender` captures dispatched receipts. These are **test-owned doubles**, requiring no Mockito, JUnit, or DI container. The tests use a simple `check` helper so they run directly with JDK 17.
 
-Lưu toàn bộ đoạn sau vào `Main.java`:
+Save all of the following in `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -161,7 +161,7 @@ final class OrderService {
     }
 }
 
-// Fake biểu diễn trạng thái kết quả, không phải script kỳ vọng call.
+// Fake represents outcome state rather than a call-expectation script.
 final class InMemoryOrderStore implements OrderStore {
     private final Map<String, Order> orders = new HashMap<>();
     private boolean failOnSave;
@@ -184,7 +184,7 @@ final class InMemoryOrderStore implements OrderStore {
     }
 }
 
-// Recording fake quan sát side effect qua ranh giới phát xác nhận.
+// Recording fake observes side effects across the confirmation boundary.
 final class RecordingReceiptSender implements ReceiptSender {
     private final List<Receipt> sent = new ArrayList<>();
 
@@ -217,11 +217,11 @@ public class Main {
         Receipt expected = new Receipt("O-1", "Accepted BOOK-7 x2");
 
         check(actual.equals(expected),
-                "Kết quả công khai là biên nhận chính xác");
+                "Public result must be the exact receipt");
         check(store.findById("O-1").equals(Optional.of(order)),
-                "Đơn phải được lưu và đọc lại đúng");
+                "Order must be saved and readable");
         check(sender.delivered().equals(List.of(expected)),
-                "Một đơn thành công phải có đúng một xác nhận");
+                "A successful order must produce exactly one confirmation");
     }
 
     private static void testDuplicateOrder() {
@@ -239,11 +239,11 @@ public class Main {
             rejected = true;
         }
 
-        check(rejected, "Mã đơn trùng phải bị từ chối");
+        check(rejected, "Duplicate order ID must be rejected");
         check(store.findById("O-2").equals(Optional.of(original)),
-                "Đơn cũ phải giữ nguyên");
+                "Original order must remain intact");
         check(sender.delivered().size() == 1,
-                "Thử lại với mã trùng không được tạo xác nhận mới");
+                "Retrying with a duplicate ID must not send a new confirmation");
     }
 
     private static void testStorageFailure() {
@@ -259,18 +259,18 @@ public class Main {
             failed = true;
         }
 
-        check(failed, "Lỗi lưu phải được báo");
+        check(failed, "Save failure must be reported");
         check(store.findById("O-3").isEmpty(),
-                "Không được có đơn đã lưu thành công giả");
+                "Must not leave a falsely saved order behind");
         check(sender.delivered().isEmpty(),
-                "Không được báo đã chấp nhận khi lưu thất bại");
+                "Must not confirm acceptance when saving fails");
     }
 
     private static void testAlternativeCollaborator() {
         InMemoryOrderStore store = new InMemoryOrderStore();
         List<String> acceptedIds = new ArrayList<>();
 
-        // Một implementation khác của ReceiptSender.
+        // Another implementation of ReceiptSender.
         ReceiptSender sender = receipt ->
                 acceptedIds.add(receipt.orderId());
 
@@ -278,11 +278,11 @@ public class Main {
         Receipt receipt = service.place(new Order("O-4", "RULER-1", 1));
 
         check(receipt.orderId().equals("O-4"),
-                "Kết quả không phụ thuộc implementation sender");
+                "Outcome does not depend on sender implementation");
         check(store.findById("O-4").isPresent(),
-                "Store vẫn lưu đúng đơn");
+                "Store still saves the order properly");
         check(acceptedIds.equals(List.of("O-4")),
-                "Adapter khác vẫn đáp ứng hợp đồng phát xác nhận");
+                "Another adapter still satisfies the confirmation contract");
     }
 
     private static void check(boolean condition, String message) {
@@ -293,221 +293,221 @@ public class Main {
 }
 ~~~
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS
 ~~~
 
-Các bài test **không kiểm tra** số lần gọi `findById`, không quan tâm service có dùng một helper riêng hay không, cũng không buộc thứ tự của các lệnh tra cứu nội bộ ngoài những quan hệ đã được nghiệp vụ công bố. Chúng kiểm tra kết quả trả về, đơn còn hay mất trong kho và việc xác nhận có được phát đúng theo hợp đồng hay không.
+These tests **do not inspect** how many times `findById` was called, do not care whether the service uses private helpers, and do not enforce an internal lookup sequence beyond the published business relationships. They verify the return value, whether the order is present in the store, and whether confirmations are dispatched according to contract.
 
-**Giới hạn quan trọng:** đây là mô hình **chạy tuần tự, không có transaction hoặc concurrency**. Bước “tìm rồi lưu” có thể bị race condition ở production nếu hai request có cùng mã; ràng buộc unique trong lưu trữ và thao tác nguyên tử cần được thiết kế riêng. Tương tự, việc lưu thành công rồi gửi xác nhận thất bại không được mô hình này xử lý bền vững. Với yêu cầu giao hàng sự kiện đáng tin cậy, có thể cần transactional outbox, retry và idempotency tùy hệ thống. Không xem ví dụ như một giao thức giao dịch hoàn chỉnh.
+**Important limitation:** this is a **sequential model with no transactions or concurrency**. The “find then save” step can race in production if two requests share the same ID; storage-level unique constraints and atomic operations must be designed separately. Likewise, succeeding on save and failing on confirmation is not durably handled by this model. For reliable event delivery, a transactional outbox, retries, and idempotency may be needed depending on the system. Do not treat the example as a complete transactional protocol.
 
-## 5. Một bài test dễ vỡ sẽ trông như thế nào?
+## 5. What Does a Brittle Test Look Like?
 
-Giả sử test sử dụng mocking framework để xác nhận toàn bộ script gọi dependency:
+Suppose a test uses a mocking framework to assert the entire dependency call script:
 
 ~~~java
-// Pseudocode kiểu Mockito, KHÔNG phải chương trình Java độc lập.
-// Không cần chạy đoạn này để hiểu vấn đề.
+// Mockito-style pseudocode, NOT a standalone Java program.
+// No need to run this snippet to understand the issue.
 verify(store, times(1)).findById("O-1");
 verify(store, times(1)).save(order);
 verify(sender, times(1)).send(receipt);
 verifyNoMoreInteractions(store, sender);
 ~~~
 
-Một số assertion có ý nghĩa, nhưng các ràng buộc **`findById` phải được gọi đúng một lần** và **không có tương tác nào khác** có thể khiến test thất bại khi:
+Some of these assertions are meaningful, yet constraints such as **`findById` must be called strictly once** and **no other interactions** can break the test when:
 
-- Service chuyển từ `findById` sang `existsById`.
-- Có thêm bước đọc để xác minh dữ liệu nhưng kết quả không thay đổi.
-- Logic được tách thành cộng tác viên mới hoặc một adapter được tối ưu hóa.
-- Cơ chế cache làm giảm số truy vấn nhưng giữ nguyên hợp đồng công khai.
+- The service switches from `findById` to `existsById`.
+- An extra read step is added to verify data without changing the result.
+- Logic is extracted into a new collaborator or an adapter is optimized.
+- Caching reduces query count while keeping the public contract intact.
 
-Nếu test bảo vệ **kết quả đặt đơn**, những thay đổi nội bộ này không nhất thiết phải làm test đỏ. Việc “mock mọi thứ rồi verify mọi phương thức” biến test thành một bản sao của implementation thay vì một cơ chế phát hiện sai lệch nghiệp vụ.
+When tests protect **the order-placement outcome**, internal changes like these should not automatically turn tests red. “Mock everything and verify every method” turns tests into mirrors of the implementation rather than detectors of business regressions.
 
-### Vì sao verifyNoMoreInteractions thường gây ràng buộc quá mức?
+### Why Does `verifyNoMoreInteractions` Often Over-Constrain?
 
-`verifyNoMoreInteractions` có thể hợp lý khi hợp đồng yêu cầu **tuyệt đối không được có thêm side effect** ở một ranh giới bảo mật hoặc thanh toán. Nhưng dùng nó trên mọi dependency mặc định sẽ khiến mỗi lần thêm log, kiểm tra trạng thái hoặc đường tối ưu hóa thành lý do test thất bại.
+`verifyNoMoreInteractions` can be justified when the contract demands **strictly zero additional side effects** at a security or payment boundary. Using it on every dependency by default, however, turns every added log line, status check, or optimization path into a test failure.
 
-Hãy chỉ rõ **đường tương tác nào không được phép xảy ra** và lý do. Ví dụ “không được gửi xác nhận khi lưu thất bại” là cam kết nghiệp vụ; “không được gọi bất kỳ helper nào khác” thì thường không phải.
+Specify clearly **which interaction path is forbidden** and why. For instance, “must not send a confirmation if saving fails” is a business commitment; “must not call any other helper” usually is not.
 
-## 6. Khi nào kiểm tra tương tác là đúng và cần thiết?
+## 6. When Is Interaction Verification Right and Necessary?
 
-Có những hành vi **không quan sát được chỉ qua giá trị trả về**. Đặc biệt là các tác dụng phụ nằm ngoài tiến trình hoặc có tác động không thể đảo ngược.
+Some behaviors are **not observable solely through return values**. This is especially true for side effects outside the process or irreversible actions.
 
-| Hợp đồng cần bảo vệ | Assertion tương tác phù hợp | Điều nên tránh |
+| Contract to Protect | Appropriate Interaction Assertion | What to Avoid |
 | --- | --- | --- |
-| Mỗi đơn được xác nhận một lần khi lưu thành công | Recorder có đúng một thông báo với nội dung mong đợi | Verify mọi method nội bộ dẫn tới phát thông báo |
-| Lưu thất bại thì không gửi xác nhận | Recorder rỗng sau lỗi lưu | Buộc đúng một trình tự gọi private helper |
-| Một yêu cầu bị từ chối không được trừ tiền | Fake payment gateway không ghi lần charge nào | Kiểm tra cả những phương thức đọc vô hại không thuộc hợp đồng |
-| Một lệnh retry không được nhân đôi side effect | Kiểm tra idempotency key hoặc số charge thực tế | Giả định “method được gọi một lần” là đủ để chứng minh hệ thống không thu tiền hai lần |
-| Ghi audit bắt buộc | Kiểm tra sự kiện audit có nội dung cần thiết | Chỉ xác minh gọi logger bất kỳ mà không xem ngữ nghĩa |
+| Every valid saved order is confirmed once | Recorder holds exactly one notice with expected content | Verifying every internal method leading up to notification |
+| Save failure sends no confirmation | Recorder stays empty after save error | Forcing a single private helper call order |
+| Rejected requests must not charge money | Fake payment gateway records zero charge calls | Policing harmless read methods outside the contract |
+| Retries must not duplicate side effects | Check idempotency key or actual charge count | Assuming “method called once” proves no double charge |
+| Mandatory audit logging | Check audit event carries required content | Verifying some logger call occurred without checking semantics |
 
-**Khác biệt tinh tế:** “gửi một thông báo” có thể là yêu cầu nghiệp vụ trực tiếp, còn “gọi `notifier.send()` một lần” là một **cách kiểm chứng** yêu cầu đó qua test double. Test nên mô tả ý nghĩa ở lời assert, không biến tên method nội bộ thành chính hợp đồng nếu không cần.
+**Subtle distinction:** “send a confirmation” can be a direct business requirement, whereas “call `notifier.send()` once” is one **way of checking** that requirement through a test double. Assertions should convey domain meaning rather than turning internal method names into the contract unnecessarily.
 
-Nếu API có cam kết thứ tự quan trọng — ví dụ phải kiểm tra quyền trước khi thực hiện thanh toán — có thể kiểm tra **thứ tự của các side effect công khai có ý nghĩa**. Nhưng nếu chỉ một giá trị trả về phụ thuộc vào hai phép tính thuần, việc ép thứ tự gọi hai phép tính thường không tăng giá trị kiểm thử.
+If an API promises an important ordering—such as checking permissions before charging—you can verify the **order of meaningful public side effects**. Yet if a return value merely depends on two pure calculations, enforcing the call order between those two calculations usually adds zero test value.
 
-## 7. Fake, stub, mock và spy: chọn theo bằng chứng cần quan sát
+## 7. Fake, Stub, Mock, and Spy: Choose by the Evidence You Need
 
-Các thuật ngữ test double đôi khi được dùng hơi khác giữa tài liệu và framework. Một cách phân biệt hữu ích là:
+Test double terms are sometimes used slightly differently across literature and frameworks. A useful distinction is:
 
-| Loại double | Mục đích chính | Ví dụ |
+| Double Type | Main Purpose | Example |
 | --- | --- | --- |
-| **Stub** | Cung cấp câu trả lời định sẵn để đưa test vào trạng thái cần kiểm tra | Repository trả một đơn đã tồn tại hoặc ném lỗi |
-| **Fake** | Implementation đơn giản nhưng hoạt động theo một mô hình trạng thái có ích | Repository lưu `Order` trong `HashMap` |
-| **Mock** | Đối tượng dùng xác minh những tương tác được kỳ vọng | Xác nhận gateway nhận một yêu cầu charge theo hợp đồng |
-| **Spy/recording fake** | Ghi nhận những sự kiện/lời gọi thực tế để test kiểm tra | `RecordingReceiptSender` lưu danh sách biên nhận đã phát |
+| **Stub** | Supplies canned answers to put the test in a needed state | Repository returns an existing order or throws an error |
+| **Fake** | Simple implementation working against a useful state model | Repository stores `Order` instances in a `HashMap` |
+| **Mock** | Object used to verify expected interactions | Confirms a gateway receives a charge request per contract |
+| **Spy/recording fake** | Records actual events/calls for the test to inspect | `RecordingReceiptSender` stores the list of sent receipts |
 
-Trong ví dụ, `InMemoryOrderStore` là fake có trạng thái; `RecordingReceiptSender` là recording fake/spy. Không cần framework để hiểu nguyên tắc.
+In the example, `InMemoryOrderStore` is a stateful fake; `RecordingReceiptSender` is a recording fake/spy. No framework is needed to grasp the principle.
 
-**Chọn double dựa vào điều gì cần quan sát**, không theo thói quen “mọi interface đều phải mock”. Với logic có trạng thái, một fake thường giúp test diễn đạt hành vi rõ hơn nhiều chuỗi `when(...).thenReturn(...)`. Với gateway có tác dụng phụ, recorder hoặc mock thường phù hợp.
+**Choose doubles based on what needs to be observed**, not out of a habit to “mock every interface.” For stateful logic, a fake often expresses behavior far more clearly than long `when(...).thenReturn(...)` chains. For gateways with side effects, a recorder or mock is usually fitting.
 
-Tuy nhiên, fake cũng có rủi ro: một `HashMap` không mô phỏng đầy đủ SQL transaction, unique constraint, khóa đồng thời hoặc hành vi lỗi mạng. Unit test với fake **không chứng minh adapter thật đúng**. Để tránh niềm tin sai, nên bổ sung **contract test cho adapter** và integration test trên hạ tầng phù hợp.
+Fakes carry risks too: a `HashMap` does not fully simulate SQL transactions, unique constraints, concurrent locks, or network failures. Unit tests with fakes **do not prove real adapters are correct**. To avoid false confidence, supplement them with **adapter contract tests** and integration tests on real infrastructure.
 
-## 8. Thiết kế test bền trước refactor nhưng nhạy với lỗi thật
+## 8. Designing Tests That Survive Refactors Yet Catch Real Bugs
 
-Một bài test tốt nên **thất bại khi hợp đồng bị phá**, nhưng **tiếp tục vượt qua khi implementation thay đổi mà hợp đồng vẫn giữ nguyên**.
+A good test should **fail when the contract is broken**, while **continuing to pass when the implementation changes without altering the contract**.
 
-Hãy xem các thay đổi sau đối với `OrderService`:
+Consider these changes to `OrderService`:
 
-| Refactor | Kết quả nghiệp vụ vẫn đúng? | Behavior test nên thế nào? |
+| Refactor | Is the Business Outcome Still Right? | How Should Behavior Tests Behave? |
 | --- | --- | --- |
-| Đổi `findById` thành `existsById` trong port | Có thể đúng nếu logic trùng lặp không đổi | Test hành vi vẫn qua sau khi adapter/test double phù hợp được cập nhật |
-| Tách phần tạo `Receipt` sang một lớp riêng | Có | Test không cần biết helper mới |
-| Đổi `HashMap` thành implementation repository khác | Có nếu cùng hợp đồng | Test hành vi chỉ cần dữ liệu kết quả |
-| Làm mất thông báo xác nhận sau khi lưu | Không | Test phải thất bại |
-| Gửi thông báo dù lưu thất bại | Không | Test đường lỗi phải thất bại |
-| Trả sai mã đơn trong biên nhận | Không | Test giá trị trả về phải thất bại |
+| Rename/switch `findById` to `existsById` on the port | Can be right if duplicate logic is unchanged | Behavior assertions still pass once the adapter/test double adapts |
+| Extract `Receipt` construction into a separate class | Yes | Tests do not need to know about the new helper |
+| Replace `HashMap` with another repository implementation | Yes, if contract matches | Behavior tests only care about resulting data |
+| Drop the confirmation notice after saving | No | Tests must fail |
+| Send confirmation even when saving fails | No | Failure-path tests must fail |
+| Return the wrong order ID in the receipt | No | Return-value tests must fail |
 
-Khi port công khai đổi từ `findById` sang `existsById`, test double và mã test cần **biên dịch theo API mới**, nhưng **assertion về behavior** không cần chuyển thành một script tương tác mới. Đó là ý nghĩa của việc giảm coupling giữa test và implementation.
+When a public port changes from `findById` to `existsById`, the test double and test code must **compile against the new API**, yet the **behavioral assertions** do not need to be rewritten into a new interaction script. That is the essence of decoupling tests from implementation.
 
-### Một test có quá nhiều mock là dấu hiệu cần xem thiết kế
+### Too Many Mocks in One Test Is a Design Signal
 
-Một class đòi 12 cộng tác viên khiến mỗi unit test phải tạo 12 mock chỉ để gọi một method có thể đang gánh nhiều trách nhiệm. Đừng vội khắc phục bằng cách ẩn tất cả trong một service locator. Hãy kiểm tra khả năng tách trách nhiệm, gom logic cùng miền hoặc tạo facade phù hợp. **DI làm phụ thuộc lộ rõ**; test phức tạp đôi khi là tín hiệu hữu ích của thiết kế, không phải bất tiện cần giấu.
+A class demanding 12 collaborators—forcing every unit test to construct 12 mocks just to invoke one method—may be taking on too many responsibilities. Do not rush to hide them all behind a service locator. Inspect whether responsibilities can be split, cohesive domain logic grouped, or an appropriate facade introduced. **DI exposes dependencies**; test friction is often useful design feedback rather than an inconvenience to conceal.
 
-## 9. Đặc tả đường lỗi và trạng thái quan sát được
+## 9. Specifying Failure Paths and Observable State
 
-Đường thành công thường dễ viết test; đường lỗi mới là nơi hợp đồng cần chính xác. Một số câu hỏi quan trọng:
+The happy path is usually easy to test; failure paths are where contracts need precision. Important questions include:
 
-- Khi dependency lưu trữ ném ngoại lệ, service trả lỗi nào, có thông báo thành công nhầm không?
-- Khi dữ liệu đầu vào sai, service có tạo tài nguyên ngoài hay side effect không?
-- Khi dependency khác thất bại **sau khi lưu đã thành công**, trạng thái hiện tại là gì? Hệ thống có retry không?
-- Có cần bảo đảm idempotency để một request gửi lại không gây thêm charge hoặc notification?
-- Có cần đóng kết nối, stream hoặc session dù tác vụ thất bại không?
+- When a storage dependency throws an exception, what error does the service report, and does it mistakenly claim success?
+- When input data is invalid, does the service allocate external resources or trigger side effects?
+- When another dependency fails **after saving already succeeded**, what is the resulting state? Does the system retry?
+- Is idempotency required so a retried request does not trigger duplicate charges or notifications?
+- Are connections, streams, or sessions closed even when an operation fails?
 
-Ví dụ `testStorageFailure` kiểm tra **kho chưa lưu** và **không phát xác nhận**. Nó không đòi một chuỗi lời gọi cứng; nó bảo vệ hai đầu ra tiêu cực có ý nghĩa.
+The `testStorageFailure` example verifies **the store did not persist the order** and **no confirmation was sent**. It does not require a rigid call sequence; it guards two meaningful negative outcomes.
 
-Không nên mở rộng `testStorageFailure` thành tuyên bố “không bao giờ gửi xác nhận trước khi lưu” cho **mọi implementation** nếu chưa có cơ chế giao dịch bảo đảm. Test hiện tại chỉ chứng minh hành vi của một cấu hình **tuần tự** với fake lưu trữ cụ thể. Nếu production cần tính nhất quán vượt qua lỗi tiến trình hoặc lỗi mạng, phải bổ sung thiết kế và integration test phù hợp.
+Do not overgeneralize `testStorageFailure` into a claim that “confirmation can never be sent before saving” across **all implementations** without transactional guarantees. The current test only proves the behavior of a **sequential** configuration with a specific fake store. If production needs consistency across process crashes or network failures, suitable design and integration tests must be added.
 
-### Xác minh ngoại lệ mà không phụ thuộc vào thông điệp nội bộ
+### Verifying Exceptions Without Coupling to Internal Messages
 
-Nếu API công bố **loại ngoại lệ hoặc mã lỗi**, test nên assert vào hợp đồng đó. Tránh assert toàn bộ chuỗi thông điệp `NullPointerException` hoặc tên class của adapter nếu chúng không nằm trong API công khai. Thông điệp phục vụ chẩn đoán có thể thay đổi hợp lệ mà không làm sai behavior.
+If an API publishes an **exception type or error code**, tests should assert on that contract. Avoid asserting on full `NullPointerException` strings or adapter class names unless they are part of the public API. Diagnostic messages can legitimately change without breaking behavior.
 
-Trong `Main.java`, test chỉ bắt loại `IllegalStateException` ở đường lưu thất bại và xác minh các kết quả liên quan. Ứng dụng thực tế có thể định nghĩa một `StorageUnavailableException` thuộc API riêng, giúp báo lỗi chính xác hơn và test ổn định hơn.
+In `Main.java`, the test only catches `IllegalStateException` on the storage-failure path and verifies the related state. A real application might define a domain-level `StorageUnavailableException` as part of its own API, giving clearer error reporting and more stable tests.
 
-## 10. Ranh giới giữa unit test, contract test và integration test
+## 10. Boundaries Between Unit, Contract, and Integration Tests
 
-Mục tiêu kiểm thử khác nhau đòi hỏi độ thực tế khác nhau:
+Different testing goals call for different levels of realism:
 
-| Tầng kiểm thử | Đối tượng thực | Double hoặc hạ tầng | Câu hỏi được trả lời |
+| Testing Layer | Real Subject | Double or Infrastructure | Question Answered |
 | --- | --- | --- | --- |
-| **Unit test** | Một service và logic nghiệp vụ | Fake/stub/recorder được inject | Service có giữ hợp đồng hành vi và đường lỗi? |
-| **Contract test của port/adapter** | Adapter hoặc implementation của interface | Dữ liệu và môi trường kiểm thử phù hợp | Adapter thật có tuân hợp đồng của port mà fake đang giả định? |
-| **Integration/wiring test** | Nhiều service, composition root hoặc DI container | Database/API test hoặc môi trường gần thật | Binding có đúng, vòng đời và side effect có kết nối chính xác? |
-| **End-to-end test** | Luồng người dùng qua các ranh giới chính | Hạ tầng phù hợp | Người dùng có nhận kết quả mong đợi trong hệ thống tích hợp? |
+| **Unit test** | One service and its business logic | Injected fakes/stubs/recorders | Does the service obey its behavioral contract and error paths? |
+| **Port/adapter contract test** | Adapters or interface implementations | Suitable test data and environment | Does the real adapter honor the port contract assumed by the fake? |
+| **Integration/wiring test** | Multiple services, composition root, or DI container | Test database/API or near-real environment | Are bindings, lifecycles, and side effects wired accurately? |
+| **End-to-end test** | User flow across major boundaries | Appropriate infrastructure | Does the user receive the expected outcome in the integrated system? |
 
-Không nên chạy cả DI container chỉ để chứng minh một hàm thuần tính toán trả đúng số. Ngược lại, chỉ dùng unit test với mock cũng không đủ để chứng minh kết nối thật, transaction, serialization, retry hoặc lifecycle resource đúng.
+Never boot an entire DI container just to prove a pure calculation returns the right number. Conversely, unit tests with mocks alone are insufficient to prove real connections, transactions, serialization, retries, or resource lifecycles work properly.
 
-### Contract test bảo vệ sự tương thích giữa fake và adapter thật
+### Contract Tests Protect Compatibility Between Fakes and Real Adapters
 
-Giả sử `OrderStore.save(order)` phải làm cho `findById(order.id())` trả lại đúng đơn, và khi thao tác thất bại thì không được giả vờ lưu thành công. Ta có thể viết **một nhóm hành vi chung** cho các implementation của port; chạy nó với fake và với adapter database test.
+Suppose `OrderStore.save(order)` must ensure `findById(order.id())` returns that order, and when saving fails it must not pretend to succeed. You can write **a shared set of behaviors** for port implementations and run it against both the fake and the test database adapter.
 
-Nếu adapter thật khác giả định quan trọng (ví dụ unique constraint hoặc transaction), unit test với fake có thể cho cảm giác an toàn giả. Contract test giúp bảo đảm test double không trở thành **một thế giới tưởng tượng** khác hẳn hệ thống thật.
+If a real adapter diverges from an important assumption (such as unique constraints or transactions), fake-based unit tests can create a false sense of security. Contract tests help keep test doubles from becoming **an imaginary world** detached from the real system.
 
-Nhưng contract test không thể chứng minh mọi đặc điểm production; những trường hợp liên quan đến isolation level, race condition, lỗi mạng hoặc scale vẫn cần test chuyên biệt ở tầng tích hợp.
+Still, contract tests cannot prove every production property; scenarios involving isolation levels, race conditions, network faults, or scale still need dedicated integration-level tests.
 
-## 11. Scope, state và cô lập test khi sử dụng DI container
+## 11. Scope, State, and Test Isolation When Using a DI Container
 
-Không ít test thất bại ngẫu nhiên vì state bị chia sẻ giữa các lần chạy:
+Many tests fail intermittently because state leaks across runs:
 
-- Một fake repository singleton-scoped giữ dữ liệu từ test trước.
-- Registry/static singleton tích lũy thông báo từ nhiều test.
-- Context ứng dụng được cache giữa test nhưng một test lại sửa binding hoặc cấu hình mutable.
-- Executor hoặc subscription còn chạy sau khi test kết thúc.
+- A singleton-scoped fake repository retains data from an earlier test.
+- A static registry/singleton accumulates notifications across multiple tests.
+- An application context is cached between tests while one test mutates a binding or mutable config.
+- An executor or subscription keeps running after a test finishes.
 
-Một unit test đơn giản nên **tự tạo object graph mới** trong mỗi test:
+A simple unit test should **create a fresh object graph** in each test:
 
 ~~~java
-// Ví dụ nguyên tắc - dùng các kiểu từ Main.java ở mục 4.
+// Illustrates the principle—using types from Main.java in Section 4.
 InMemoryOrderStore store = new InMemoryOrderStore();
 RecordingReceiptSender sender = new RecordingReceiptSender();
 OrderService service = new OrderService(store, sender);
 ~~~
 
-Điều này giúp mỗi bài test kiểm soát rõ dữ liệu ban đầu. Khi sử dụng DI container thật, có thể xây context riêng cho test hoặc reset đúng các thành phần được phép reset; phải đóng context và resource theo hợp đồng.
+This gives every test explicit control over initial data. When using a real DI container, you can build an isolated test context or reset only components meant to be reset; always close contexts and resources according to contract.
 
-**Đừng làm test pass bằng cách cho global state bị xóa ngầm vào những thời điểm không rõ ràng.** Việc cô lập và lifecycle nên là quyết định tường minh của test setup.
+**Do not make tests pass by silently wiping global state at unclear times.** Isolation and lifecycle should be explicit choices in test setup.
 
-Với dependency dùng chung giữa các service, có thể viết một test wiring nhỏ để xác minh **cùng instance cần chia sẻ** hoặc **scope cần tách biệt**, thay vì để tất cả unit test phụ thuộc vào object identity. Đây là một kiểm thử của **cấu hình lắp ghép**, không phải của từng service nghiệp vụ.
+For dependencies shared across services, you can write a small wiring test to verify **shared instance identity** or **required scope separation**, rather than making every unit test depend on object identity. That is a test of **wiring configuration**, not of individual business services.
 
-## 12. Dấu hiệu cảnh báo kiểm thử đang ràng buộc nội bộ quá mức
+## 12. Warning Signs That Tests Are Over-Coupled to Internals
 
-Các tình huống nên rà soát:
+Situations worth reviewing:
 
-1. **Refactor đổi tên helper làm hàng chục test đỏ**, dù output và side effect không thay đổi.
-2. **Mock từng dependency transitively**: test của service A phải biết cả cấu trúc của B, C và D.
-3. **Assertion vào state private** chỉ để chắc một dòng code đã chạy, thay vì kiểm tra kết quả ở API.
-4. **Buộc một thứ tự gọi không thuộc hợp đồng**, như gọi formatter trước logger, dù cả hai là thao tác thuần/không quan trọng.
-5. **VerifyNoMoreInteractions trên mọi object** dù không có yêu cầu cấm các lời gọi bổ sung.
-6. **Mock implementation class thay vì port** trong khi service có thể phụ thuộc vào abstraction nhỏ, rõ.
-7. **Test tự tính lại thuật toán bằng cùng các bước** của production; cả code và test có thể cùng sai theo một giả định.
-8. **Quá nhiều setup chi tiết** khiến ý nghĩa nghiệp vụ của test bị che lấp.
+1. **Renaming a helper breaks dozens of tests**, even though outputs and side effects did not change.
+2. **Transitive mocking**: testing service A requires knowing the internal structure of B, C, and D.
+3. **Asserting on private state** solely to check that a line of code executed, instead of verifying API outcomes.
+4. **Enforcing an uncontracted call order**, such as calling a formatter before a logger when both are pure or order-independent.
+5. **Calling `verifyNoMoreInteractions` on every object** even when no requirement forbids extra calls.
+6. **Mocking concrete implementation classes instead of ports** when the service could depend on a small, clear abstraction.
+7. **Recomputing the algorithm in the test using the same steps** as production code; both code and test can share the same flawed assumption.
+8. **Excessive detailed setup** obscures the business meaning of the test.
 
-Cách cải thiện: diễn đạt behavior bằng ngôn ngữ miền nghiệp vụ, quan sát tại output và boundary có ý nghĩa, chỉ giữ những assertions tương tác thật sự bảo vệ hợp đồng.
+How to improve: express behavior in domain terms, observe at meaningful outputs and boundaries, and keep only interaction assertions that genuinely protect the contract.
 
-### Cân bằng: không bỏ sót side effect quan trọng
+### Balance: Do Not Miss Important Side Effects
 
-Một test chỉ assert `receipt.orderId().equals("O-1")` có thể **quá yếu**, vì service vẫn có thể trả đúng biên nhận dù quên lưu đơn. Bởi vậy hãy kiểm tra **đủ kết quả công khai và side effect bắt buộc**, chứ không chọn cực đoan “chỉ assert return value”.
+A test that only asserts `receipt.orderId().equals("O-1")` can be **too weak**, because the service could return the right receipt while forgetting to save the order. Therefore, check **enough public outcomes and mandatory side effects**, avoiding the extreme of “only assert return values.”
 
-Điểm cân bằng là **ít lệ thuộc vào cơ chế nội bộ nhưng đủ nhạy với lỗi nghiệp vụ**.
+The sweet spot is **minimal dependence on internal mechanics while remaining sensitive to business defects**.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-**Bài 1 — Phân loại assertions.** Với `OrderService`, đánh dấu các kiểm tra sau thuộc hợp đồng hay chi tiết triển khai: trả đúng receipt, lưu đúng order, gọi `findById` đúng một lần, không gửi email sau khi lưu lỗi, gọi helper `buildReceipt` trước `send`, không tạo hai charge cho cùng idempotency key.
+**Exercise 1 — Classify assertions.** For `OrderService`, mark each check as contractual or implementation detail: returns the right receipt, saves the right order, calls `findById` once, sends no email after save failure, calls helper `buildReceipt` before `send`, creates at most one charge per idempotency key.
 
-**Bài 2 — Refactor test giòn.** Một bài test Mockito dùng `verifyNoMoreInteractions(store, sender)`. Hãy thay bằng assertions vào receipt, trạng thái lưu trữ và nội dung thông báo. Nêu trường hợp nào vẫn cần kiểm tra số lần gửi.
+**Exercise 2 — Refactor a brittle test.** A Mockito test uses `verifyNoMoreInteractions(store, sender)`. Replace it with assertions on the receipt, saved state, and notification content. Identify when checking the send count is still warranted.
 
-**Bài 3 — Thay double.** Viết thêm một `ReceiptSender` dùng lambda ghi vào `List<String>`. Xác minh service vẫn đáp ứng hợp đồng mà không thay mã của `OrderService`.
+**Exercise 3 — Swap a double.** Add another `ReceiptSender` using a lambda that records into a `List<String>`. Verify the service still meets its contract without editing `OrderService`.
 
-**Bài 4 — Contract test.** Định nghĩa hành vi chung cho `OrderStore`: lưu đơn rồi tìm lại được; lưu thất bại phải báo lỗi; trùng khóa xử lý theo hợp đồng công bố. Chỉ rõ phần nào cần test với database thật.
+**Exercise 4 — Contract test.** Define shared behavior for `OrderStore`: saving an order lets you find it; save failures report an error; duplicate keys follow the published contract. Indicate which parts require a real database test.
 
-**Bài 5 — Lỗi sau lưu.** Trong `OrderService`, cho `ReceiptSender.send` ném ngoại lệ sau khi `OrderStore.save` thành công. Xác định trạng thái thực tế và những lựa chọn thiết kế như retry, outbox hoặc thay đổi thời điểm xác nhận. Viết test mô tả **hợp đồng đã chọn**, không mặc định mọi thao tác có thể rollback chỉ vì có ngoại lệ.
+**Exercise 5 — Failure after save.** In `OrderService`, make `ReceiptSender.send` throw an exception after `OrderStore.save` succeeds. Determine the actual resulting state and design options such as retries, an outbox, or changing confirmation timing. Write a test capturing the **chosen contract** without assuming every operation rolls back simply because an exception was thrown.
 
-## 14. Tự kiểm tra mức độ hiểu
+## 14. Self-Check
 
-**Câu 1.** DI có bảo đảm test tốt không? **Không.** DI cho phép thay dependency và kiểm soát bối cảnh; việc chọn assertions vẫn quyết định test có bền và có ích hay không.
+**Question 1.** Does DI guarantee good tests? **No.** DI lets you substitute dependencies and control context; choosing assertions still decides whether tests are resilient and valuable.
 
-**Câu 2.** Kiểm tra một email được gửi có phải luôn là “kiểm thử nội bộ không nên làm” không? **Không.** Nếu gửi email là side effect thuộc hợp đồng, phải xác minh nó qua boundary phù hợp.
+**Question 2.** Is checking whether an email was sent always “testing internals we should avoid”? **No.** If sending an email is a contractual side effect, it must be verified at the appropriate boundary.
 
-**Câu 3.** Vì sao ép `repository.findById()` đúng một lần thường giòn? **Vì** số lần đọc có thể thay đổi khi tối ưu hóa mà behavior của use case không đổi, trừ khi số lần gọi là yêu cầu riêng về hiệu năng/chi phí.
+**Question 3.** Why is forcing `repository.findById()` to run exactly once usually brittle? **Because** read counts can change during optimization without changing use-case behavior, unless call count itself is a performance or cost requirement.
 
-**Câu 4.** Fake `HashMap` có thể thay hoàn toàn integration test database không? **Không.** Nó không mô phỏng đầy đủ transaction, concurrency, lỗi network và các constraint của database thật.
+**Question 4.** Can a `HashMap` fake completely replace database integration tests? **No.** It does not simulate real database transactions, concurrency, network errors, or constraints.
 
-**Câu 5.** Khi lưu đơn thất bại, nên kiểm tra những gì? **Kiểm tra lỗi được trả**, trạng thái lưu không thay đổi theo hợp đồng và không có thông báo xác nhận thành công.
+**Question 5.** When saving an order fails, what should be verified? **Verify the reported error**, that persisted state remains unchanged per contract, and that no success confirmation was sent.
 
-**Câu 6.** Khi nào nên test object identity hoặc thứ tự lifecycle? **Khi** đang kiểm tra chính sách scope/wiring hoặc một hợp đồng ownership có yêu cầu chia sẻ, cô lập và đóng tài nguyên theo thứ tự.
+**Question 6.** When should you test object identity or lifecycle order? **When** verifying scope/wiring policies or an ownership contract requiring sharing, isolation, and ordered resource closure.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Ưu tiên kiểm thử hành vi quan sát được**: giá trị trả về, trạng thái bền vững, lỗi công khai và side effect thuộc hợp đồng.
-- **Tránh over-specification**: không khóa test vào số lần gọi helper, thứ tự nội bộ hay implementation class nếu những chi tiết đó có thể thay đổi mà behavior không đổi.
-- **Tương tác không phải lúc nào cũng là chi tiết nội bộ**: gửi email, ghi audit, trừ tiền hoặc không tạo side effect khi thất bại có thể chính là yêu cầu nghiệp vụ cần kiểm tra.
-- **Constructor injection** cho phép đưa fake/stub/recorder vào test bằng Java thuần; test double phải đủ trung thực với hợp đồng port, đồng thời cần contract/integration test cho adapter thật.
-- **Tách kiểm thử logic khỏi kiểm thử composition root, scope và lifecycle**. Một bộ test tốt bền trước refactor hợp lệ nhưng vẫn thất bại khi hệ thống phá vỡ cam kết với người dùng hoặc bên ngoài.
+- **Prioritize testing observable behavior**: return values, persistent state, public errors, and contractual side effects.
+- **Avoid over-specification**: do not lock tests to helper call counts, internal ordering, or concrete implementation classes when those can change without altering behavior.
+- **Interactions are not always internal details**: sending emails, recording audits, charging payments, or avoiding side effects on failure can be core business requirements to test.
+- **Constructor injection** lets plain Java tests supply fakes/stubs/recorders; test doubles must be faithful to port contracts, paired with contract/integration tests for real adapters.
+- **Separate logic tests from composition root, scope, and lifecycle tests.** A good test suite withstands valid refactoring yet still fails whenever the system breaks commitments to users or external systems.

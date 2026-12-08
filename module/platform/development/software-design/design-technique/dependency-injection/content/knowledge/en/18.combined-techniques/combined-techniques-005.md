@@ -1,32 +1,32 @@
-# DI với Composite để xây dựng cấu trúc đối tượng kết hợp
+# DI with Composite to Build Composed Object Structures
 
-**Dependency Injection (DI)** giúp một đối tượng nhận các cộng tác viên (*collaborator*) từ bên ngoài thay vì tự chọn hoặc tự tạo chúng. **Composite** là mẫu thiết kế cấu trúc (*structural design pattern*) cho phép một đối tượng đại diện cho **một nhóm đối tượng cùng tuân thủ một hợp đồng**, để bên sử dụng thao tác với phần tử đơn lẻ và phần tử tổ hợp theo cùng một cách.
+**Dependency Injection (DI)** lets an object receive its collaborators from the outside rather than selecting or creating them itself. **Composite** is a *structural design pattern* that allows a single object to represent **a group of objects adhering to the same contract**, so consumers can operate on individual elements and composed elements uniformly.
 
-Khi kết hợp hai kỹ thuật, ta có thể tạo một **đồ thị đối tượng nhiều tầng** bằng Java thuần: các đối tượng lá (*leaf*) triển khai interface, các composite cũng triển khai interface đó và nhận danh sách phần tử con bằng **constructor injection**. **Composition root** sẽ chọn các lá, tổ chức chúng thành những nhóm có ý nghĩa, và truyền composite gốc cho service nghiệp vụ. Khi mở rộng sang DI container, container có thể hỗ trợ lắp ghép đồ thị này, nhưng các quy tắc nghiệp vụ và trách nhiệm của Composite vẫn phải được thiết kế rõ ràng.
+When combining both techniques, you can build a **multi-layered object graph** in plain Java: leaf objects implement an interface, composites also implement that interface and receive their list of children via **constructor injection**. The **composition root** picks the leaves, organizes them into meaningful groups, and passes the root composite to the business service. When scaling to a DI container, the container can assist in assembling this graph, yet the business rules and Composite responsibilities must still be designed explicitly.
 
-Bài thuộc chương **Kỹ thuật kết hợp** của module Dependency Injection / Inversion of Control (IoC). Mục tiêu không chỉ là biết dùng `new AllOfRule(...)`, mà còn hiểu **hợp đồng chung, thứ tự thực hiện, chính sách lỗi, scope, vòng đời và khả năng kiểm thử** khi một dependency được tạo từ nhiều dependency khác.
+This lesson belongs to the **Combined Techniques** chapter of the Dependency Injection / Inversion of Control (IoC) module. The goal is not merely knowing how to write `new AllOfRule(...)`, but understanding **shared contracts, evaluation order, error policies, scope, lifecycle, and testability** when a dependency is built from multiple dependencies.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của **DI** và **Composite**; thấy vì sao chúng bổ trợ nhau mà không thay thế nhau.
-- Nhận diện **component interface**, **leaf**, **composite** và **client** trên một object graph.
-- Lắp một cây xử lý lồng nhau bằng constructor injection, không để service nghiệp vụ tự tạo các phần tử con.
-- Thiết kế ngữ nghĩa **AND / OR**, thứ tự thực thi và cách tổng hợp kết quả thất bại.
-- Viết chương trình Java 17 thuần và bài kiểm thử fake cho cả phần tử lá lẫn composite.
-- Kiểm soát tham chiếu dùng chung, cấu trúc bất biến, chu trình, scope và quyền sở hữu tài nguyên.
-- Chọn lúc nào phù hợp dùng Composite thay vì decorator, pipeline hoặc một service đơn giản.
+- Distinguish the roles of **DI** and **Composite**; see why they complement rather than replace each other.
+- Identify the **component interface**, **leaf**, **composite**, and **client** on an object graph.
+- Assemble a nested evaluation tree via constructor injection without letting the business service instantiate child elements itself.
+- Design **AND / OR** semantics, execution order, and how failure results are aggregated.
+- Write a plain Java 17 program and fake-based tests for both leaves and composites.
+- Control shared references, structural immutability, cycles, scope, and resource ownership.
+- Choose when Composite fits better than a decorator, a pipeline, or a simple service.
 
-## 1. Vấn đề: một dependency thực tế được hình thành từ nhiều chính sách
+## 1. The Problem: A Real Dependency Is Composed of Multiple Policies
 
-Giả sử ứng dụng muốn xét điều kiện sử dụng một ưu đãi. Một yêu cầu phải thỏa:
+Suppose an application wants to evaluate eligibility for a promotional offer. A request must satisfy:
 
-1. Khách hàng đã được xác minh.
-2. Đồng thời, khách hàng **hoặc** thuộc nhánh thông thường (đơn không vượt giới hạn **và** ở quốc gia được hỗ trợ), **hoặc** có quyền VIP.
+1. The customer is verified.
+2. At the same time, the customer **either** takes the standard path (order does not exceed the limit **and** is in a supported country) **or** has VIP privileges.
 
-Có thể viết tất cả trong một phương thức dài:
+You could write everything in one long method:
 
 ~~~java
-// Minh họa lối viết dồn mọi chính sách vào một lớp.
+// Illustration of packing every policy into a single class.
 boolean eligible(OfferRequest request) {
     return request.verified()
             && ((request.amountCents() <= 1_000_000
@@ -35,70 +35,70 @@ boolean eligible(OfferRequest request) {
 }
 ~~~
 
-Biểu thức ngắn ở ví dụ này vẫn dễ hiểu. Nhưng khi từng điều kiện có cấu hình, cách giải thích lý do từ chối, nhiều phương án hợp lệ và cần kiểm thử riêng, một lớp chứa toàn bộ quy tắc có thể khó mở rộng:
+The short expression in this example is still easy to read. However, once individual conditions gain configuration, rejection explanations, multiple valid branches, and independent testing needs, a single class holding all rules becomes hard to extend:
 
-- Thêm một chính sách riêng có thể buộc sửa lớp điều phối chính.
-- Khó tái sử dụng một điều kiện trong nhiều tổ hợp khác nhau.
-- Nếu chỉ trả `boolean`, người dùng không biết bị từ chối vì sao.
-- Test từng nhánh logic phải đi qua mọi điều kiện, nhất là khi chúng có phụ thuộc hạ tầng.
-- Mã nghiệp vụ có xu hướng biết tên và cách tạo các rule cụ thể.
+- Adding a distinct policy may force modifying the main coordinator class.
+- It is hard to reuse one condition across different combinations.
+- Returning only a `boolean` gives users no explanation for why they were rejected.
+- Testing one logic branch must go through every condition, especially when they carry infrastructure dependencies.
+- Business code tends to learn the concrete rule names and how to construct them.
 
-**Composite** giúp biểu diễn **biểu thức logic bằng cấu trúc đối tượng**. **DI** giúp cung cấp các đối tượng thành phần từ bên ngoài một cách tường minh.
+**Composite** represents **logical expressions as object structures**. **DI** supplies the component objects explicitly from the outside.
 
-## 2. Bốn vai trò trong Composite
+## 2. Four Roles in Composite
 
-Đối với bài toán xét điều kiện ưu đãi:
+For the offer eligibility problem:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Component** | Hợp đồng chung cho phần tử đơn lẻ và tổ hợp | `OfferRule.check(OfferRequest)` |
-| **Leaf** | Thực hiện một quy tắc cụ thể, không giữ danh sách rule con | `VerifiedCustomerRule`, `AmountAtMostRule`, `CountryRule`, `VipCustomerRule` |
-| **Composite** | Giữ nhiều `OfferRule` con và tổng hợp kết quả theo một phép toán | `AllOfRule`, `AnyOfRule` |
-| **Client** | Chỉ biết hợp đồng chung và sử dụng composite gốc | `OfferService` |
+| **Component** | Shared contract for single elements and compositions | `OfferRule.check(OfferRequest)` |
+| **Leaf** | Implements a specific rule, holds no child rules | `VerifiedCustomerRule`, `AmountAtMostRule`, `CountryRule`, `VipCustomerRule` |
+| **Composite** | Holds multiple child `OfferRule` instances and aggregates results with an operator | `AllOfRule`, `AnyOfRule` |
+| **Client** | Knows only the shared contract and uses the root composite | `OfferService` |
 
-Một cây có thể trông như sau:
+A tree might look like this:
 
 ~~~mermaid
 flowchart TD
-    Client["OfferService"] --> Root["AllOfRule: tất cả đúng"]
+    Client["OfferService"] --> Root["AllOfRule: all true"]
     Root --> Verified["VerifiedCustomerRule (leaf)"]
-    Root --> Or["AnyOfRule: ít nhất một nhánh đúng"]
-    Or --> Standard["AllOfRule: nhánh thông thường"]
+    Root --> Or["AnyOfRule: at least one branch true"]
+    Or --> Standard["AllOfRule: standard branch"]
     Standard --> Amount["AmountAtMostRule (leaf)"]
     Standard --> Country["CountryRule (leaf)"]
     Or --> Vip["VipCustomerRule (leaf)"]
 ~~~
 
-Đọc cấu trúc từ dưới lên:
+Reading the structure bottom-up:
 
-- `AmountAtMostRule` và `CountryRule` cùng thuộc nhánh thông thường.
-- `AnyOfRule` chấp nhận **một trong hai**: nhánh thông thường hoặc nhánh VIP.
-- Composite gốc yêu cầu **đã xác minh** và **đạt một nhánh đủ điều kiện**.
-- `OfferService` không biết cây có bao nhiêu tầng; nó chỉ gọi `check(request)` trên `OfferRule` đã được inject.
+- `AmountAtMostRule` and `CountryRule` belong together in the standard branch.
+- `AnyOfRule` accepts **one of two**: the standard branch or the VIP branch.
+- The root composite requires **verified** and **meeting an eligible branch**.
+- `OfferService` does not know how many levels the tree has; it simply calls `check(request)` on the injected `OfferRule`.
 
-### DI và Composite làm hai việc khác nhau
+### DI and Composite Do Two Different Jobs
 
-**Composite** trả lời: “Làm sao biểu diễn phần tử đơn lẻ và nhóm phần tử bằng một interface, với quy tắc tổng hợp có ý nghĩa?”
+**Composite** answers: “How do we represent a single element and a group of elements behind one interface, with meaningful aggregation rules?”
 
-**DI** trả lời: “Ai chọn, tạo và truyền những phần tử đó vào đối tượng sử dụng?”
+**DI** answers: “Who selects, creates, and passes those elements into the consuming object?”
 
-**IoC** ở đây thể hiện ở việc `OfferService` không quyết định dựng cây thế nào. **Dependency Inversion Principle (DIP)** thể hiện ở việc `OfferService` phụ thuộc vào abstraction `OfferRule`; những leaf và composite cụ thể cũng thực hiện cùng hợp đồng.
+**IoC** appears here because `OfferService` does not decide how the tree is built. The **Dependency Inversion Principle (DIP)** appears because `OfferService` depends on the `OfferRule` abstraction; concrete leaves and composites implement the same contract.
 
-Bạn có thể triển khai Composite mà không áp dụng DI, ví dụ một composite tự `new` các leaf cố định bên trong. Nhưng cách đó khiến cấu trúc khó thay đổi và kiểm thử riêng. Constructor injection giúp cây lắp ghép được tại composition root, tách quyết định **dùng thành phần nào** khỏi **cách một thành phần thực thi hợp đồng**.
+You can implement Composite without DI—for example, a composite calling `new` on fixed leaves internally. However, that makes the structure hard to change and test in isolation. Constructor injection makes the tree assembleable at the composition root, separating the decision of **which components to use** from **how a component fulfills its contract**.
 
-## 3. Thiết kế hợp đồng chung trước khi lắp ghép
+## 3. Design the Shared Contract Before Assembly
 
-Một Composite dùng chung interface không chỉ vì “cùng có phương thức”. **Hành vi** cũng phải có ý nghĩa nhất quán để client sử dụng lá và nhóm mà không cần kiểm tra loại runtime.
+A Composite shares an interface not merely because methods happen to share a signature. **Behavior** must also have consistent semantics so the client can use leaves and groups without runtime type checks.
 
-Với chính sách xét ưu đãi, `OfferRule.check`:
+For the offer eligibility policy, `OfferRule.check`:
 
-- Nhận một `OfferRequest` hợp lệ.
-- Trả một `Decision` cho biết **được phép** hay **bị từ chối**.
-- Nếu từ chối, chứa ít nhất một **lý do** để kiểm tra và giải thích.
-- Không thay đổi yêu cầu đầu vào hoặc gọi hạ tầng gây side effect trong ví dụ.
-- Không tự chọn các rule khác hoặc tự truy cập container.
+- Accepts a valid `OfferRequest`.
+- Returns a `Decision` stating whether it is **allowed** or **denied**.
+- If denied, includes at least one **reason** for testing and explanation.
+- Does not mutate the input request or invoke infrastructure with side effects in this example.
+- Does not select other rules itself or access a container.
 
-Ta chọn kết quả có cấu trúc thay vì `boolean`:
+We choose a structured result over `boolean`:
 
 ~~~java
 record Decision(boolean allowed, List<String> reasons) {
@@ -124,18 +124,18 @@ record Decision(boolean allowed, List<String> reasons) {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-1. Bên sử dụng chỉ cần gọi `Decision decision = rule.check(request)`, bất kể rule là leaf hay composite.
-2. Composite có thể tổng hợp các lý do từ nhiều rule con.
-3. Test có thể kiểm tra cả kết quả và lý do, thay vì suy đoán một nhánh được chọn.
-4. Bất biến của `Decision` được kiểm tra ở constructor; danh sách lý do được sao chép bằng `List.copyOf`.
+1. The consumer only calls `Decision decision = rule.check(request)`, whether the rule is a leaf or a composite.
+2. Composites can aggregate reasons from multiple child rules.
+3. Tests can assert both the outcome and reasons instead of guessing which branch fired.
+4. `Decision` invariants are enforced in the constructor; the reasons list is copied with `List.copyOf`.
 
-Tất nhiên, **Composite không bắt buộc dùng kết quả này**. Với xử lý tệp, component có thể là `Exporter.export`; với giao diện, là `Widget.render`. Điều quan trọng là **hợp đồng của lá và composite phù hợp với mục đích của client**, không phải mọi leaf/composite đều phải trả `boolean`.
+Of course, **Composite does not require this exact return type**. For file processing, the component could be `Exporter.export`; for UI, `Widget.render`. What matters is that **the contract of leaves and composites fits the client's purpose**, not that every leaf/composite must return a `boolean`.
 
-## 4. Constructor injection cho composite
+## 4. Constructor Injection for Composites
 
-Một composite cần những phần tử con để hoạt động. Thay vì tự tạo chúng, ta đưa chúng vào constructor:
+A composite needs its children in order to work. Instead of instantiating them internally, pass them into its constructor:
 
 ~~~java
 final class AllOfRule implements OfferRule {
@@ -149,24 +149,24 @@ final class AllOfRule implements OfferRule {
         this.children = List.copyOf(children);
     }
 
-    // check(...) tổng hợp kết quả từ các child.
+    // check(...) aggregates results from children.
 }
 ~~~
 
-Các quyết định đáng chú ý:
+Notable design decisions:
 
-- **Constructor nhận interface `OfferRule`**, không nhận một loại leaf cụ thể. Một phần tử con có thể lại là một composite.
-- **Danh sách không rỗng** là lựa chọn hợp đồng của bài. Về logic, AND của tập rỗng đôi khi được định nghĩa là `true`, nhưng việc từ chối giúp phát hiện thiếu cấu hình sớm.
-- **`List.copyOf` tạo bản sao cấu trúc danh sách** và từ chối phần tử `null`. Tuy nhiên, nó không sao chép sâu các object con; nếu child mutable thì child vẫn có thể thay đổi.
-- **Thứ tự do composition root cung cấp** được giữ lại. Với các chính sách báo lỗi và short-circuit, thứ tự có thể quan sát được.
-- Không expose setter thêm/xóa child khi các rule bắt buộc cần một cây ổn định sau khởi tạo.
+- **The constructor takes the `OfferRule` interface**, not a specific leaf class. Any child may itself be another composite.
+- **Non-empty list** is this lesson's contract choice. Logically, AND over an empty set is sometimes defined as `true`, but rejecting empty lists catches missing configuration early.
+- **`List.copyOf` snapshots the list structure** and rejects `null` elements. However, it does not deep-copy child objects; if a child is mutable, that child can still change.
+- **The order supplied by the composition root** is preserved. For failure-reporting and short-circuiting policies, order is observable.
+- Do not expose add/remove child setters when required rules need a stable tree after initialization.
 
-Constructor injection khiến object graph rõ ràng: một `AllOfRule` không thể hoàn thành việc tạo nếu danh sách con bị thiếu theo hợp đồng. Ngược lại, cách truyền danh sách bằng setter sau khi tạo có thể tạo trạng thái trung gian mà rule tồn tại nhưng chưa hoạt động.
+Constructor injection makes the object graph explicit: an `AllOfRule` cannot finish construction if its child list violates the contract. By contrast, passing children via a setter after construction creates an intermediate state where the rule exists before it is valid.
 
-### Tại sao không để composite tự `new` leaf?
+### Why Not Let the Composite `new` Its Own Leaves?
 
 ~~~java
-// Tránh ghép chặt cấu trúc với implementation trong Composite.
+// Avoid coupling structure to concrete implementations inside a Composite.
 final class HardCodedOfferRule implements OfferRule {
     private final OfferRule nested = new AllOfRule(List.of(
             new VerifiedCustomerRule(),
@@ -174,30 +174,30 @@ final class HardCodedOfferRule implements OfferRule {
 }
 ~~~
 
-`HardCodedOfferRule` vừa giữ trách nhiệm tổng hợp **vừa quyết định chính sách cố định và cách tạo leaf**. Nếu bộ quy tắc thay đổi theo môi trường, tenant hoặc sản phẩm, phải sửa lớp này. Đưa việc `new` đến composition root giúp tái sử dụng `AllOfRule` cho nhiều cấu trúc khác nhau và cấp fake trong unit test.
+`HardCodedOfferRule` mixes aggregation responsibility **with fixed policy selection and leaf instantiation**. If the rule set varies by environment, tenant, or product, you must edit this class. Moving `new` to the composition root lets you reuse `AllOfRule` across structures and pass fakes in unit tests.
 
-## 5. Ngữ nghĩa tổng hợp phải được tuyên bố rõ
+## 5. Aggregation Semantics Must Be Stated Explicitly
 
-Hai composite phổ biến thể hiện **AND** và **OR**, nhưng còn nhiều chi tiết cần định nghĩa.
+Two common composites represent **AND** and **OR**, yet several details must still be defined.
 
-| Composite | Khi nào cho phép? | Khi nào từ chối? | Chính sách đánh giá của bài |
+| Composite | When does it allow? | When does it deny? | Evaluation policy in this lesson |
 | --- | --- | --- | --- |
-| **`AllOfRule` (AND)** | Tất cả child cho phép | Ít nhất một child từ chối | Đánh giá tất cả để thu thập đủ lý do |
-| **`AnyOfRule` (OR)** | Có ít nhất một child cho phép | Tất cả child đều từ chối | Dừng ngay ở child đầu tiên cho phép; nếu không có, gộp lý do |
-| **`NotRule` (NOT), nếu cần** | Child từ chối | Child cho phép | Phải thiết kế lại lời giải thích, không đảo `allowed` rồi giữ nguyên reasons |
-| **`FirstMatchingRule`, nếu cần** | Theo nhánh đầu tiên phù hợp | Tùy hợp đồng | Phải quy định ưu tiên và phân biệt không khớp với lỗi |
+| **`AllOfRule` (AND)** | Every child allows | At least one child denies | Evaluates every child to collect all failure reasons |
+| **`AnyOfRule` (OR)** | At least one child allows | Every child denies | Stops at the first allowing child; otherwise aggregates reasons |
+| **`NotRule` (NOT), if needed** | Child denies | Child allows | Must redesign the explanation, not flip `allowed` while keeping failure reasons |
+| **`FirstMatchingRule`, if needed** | Follows the first matching branch | Per contract | Must define priority and distinguish non-match from error |
 
-Với `AllOfRule`, ta **cố ý không short-circuit khi gặp lỗi đầu tiên** để báo đủ điều kiện chưa đạt. Với `AnyOfRule`, ta **cố ý short-circuit khi đã có một nhánh hợp lệ** để tránh đánh giá những nhánh không cần thiết.
+With `AllOfRule`, we **deliberately do not short-circuit on the first failure** so all unmet conditions are reported. With `AnyOfRule`, we **deliberately short-circuit once a valid branch succeeds** to avoid evaluating unnecessary branches.
 
-Hai lựa chọn này có thể thay đổi theo yêu cầu sản phẩm. Ví dụ, nếu một rule gọi dịch vụ có chi phí, đánh giá tất cả có thể quá tốn kém; nếu lý do thất bại là thông tin nhạy cảm, không nên trả hết cho người dùng. Chính sách đánh giá phải là một phần của contract, không để container tự quyết định.
+These two choices can change with product requirements. For example, if a rule calls a costly external service, evaluating everything may be too expensive; if failure reasons expose sensitive details, you should not return all of them to end users. Evaluation policy must be part of the contract, never left to a container to decide.
 
-**Không dùng Composite để che vấn đề giao dịch.** Nếu child gây tác dụng phụ như thanh toán hoặc gửi email, “đánh giá tất cả” hay “dừng ở child đầu tiên” có thể làm một số tác dụng xảy ra trước khi child khác thất bại. Khi đó cần một hợp đồng xử lý khác hoặc cơ chế điều phối/transaction phù hợp; DI không tự cung cấp atomicity.
+**Do not use Composite to hide transactional issues.** If a child performs side effects such as payment or sending email, “evaluate all” or “stop at first child” can leave earlier side effects executed even if a later child fails. In that case you need a different processing contract or proper orchestration/transactions; DI does not automatically provide atomicity.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: một cây chính sách được inject
+## 6. Complete Java 17 Example: An Injected Policy Tree
 
-Ví dụ sau sử dụng **Java 17 trở lên**, không cần DI container hay thư viện ngoài. Mọi leaf và composite triển khai `OfferRule`; `Main` là composition root xây cây bằng constructor injection. Các rule chỉ kiểm tra dữ liệu trong memory, không có network hoặc database.
+The following example uses **Java 17 or later**, with no DI container or external libraries. Every leaf and composite implements `OfferRule`; `Main` serves as the composition root building the tree via constructor injection. Rules inspect in-memory data only, with no network or database calls.
 
-Lưu toàn bộ đoạn sau vào `Main.java`:
+Save the entire code into `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -248,13 +248,13 @@ record Decision(boolean allowed, List<String> reasons) {
     }
 }
 
-// Component: cùng một interface cho lá và composite.
+// Component: shared interface for leaves and composites.
 @FunctionalInterface
 interface OfferRule {
     Decision check(OfferRequest request);
 }
 
-// Các leaf tập trung đúng một điều kiện.
+// Leaves focus on a single condition.
 final class VerifiedCustomerRule implements OfferRule {
     @Override
     public Decision check(OfferRequest request) {
@@ -313,7 +313,7 @@ final class VipCustomerRule implements OfferRule {
     }
 }
 
-// Composite AND: chạy tất cả child để gom đủ lý do từ chối.
+// Composite AND: runs every child to gather all denial reasons.
 final class AllOfRule implements OfferRule {
     private final List<OfferRule> children;
 
@@ -343,7 +343,7 @@ final class AllOfRule implements OfferRule {
     }
 }
 
-// Composite OR: dừng khi một nhánh đạt; nếu không, gom lỗi.
+// Composite OR: stops once one branch allows; otherwise gathers failures.
 final class AnyOfRule implements OfferRule {
     private final List<OfferRule> children;
 
@@ -372,7 +372,7 @@ final class AnyOfRule implements OfferRule {
     }
 }
 
-// Client: không biết cây có mấy tầng hoặc có những leaf nào.
+// Client: unaware of tree depth or which leaves exist.
 final class OfferService {
     private final OfferRule policy;
 
@@ -385,7 +385,7 @@ final class OfferService {
     }
 }
 
-// Composition root: lựa chọn rule và cấu trúc của toàn object graph.
+// Composition root: selects rules and shapes the entire object graph.
 public class Main {
     static OfferRule buildPolicy() {
         OfferRule verified = new VerifiedCustomerRule();
@@ -423,14 +423,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Regular: true
@@ -439,32 +439,32 @@ Rejected: false
 Reasons: [Don vuot gioi han, Quoc gia khong ho tro, Khong co quyen VIP]
 ~~~
 
-### Lần theo object graph
+### Tracing the Object Graph
 
-**Trường hợp đơn thông thường:** `VerifiedCustomerRule` trả hợp lệ; nhánh `regularPath` gồm `AmountAtMostRule` và `CountryRule` đều hợp lệ; `AnyOfRule` trả `allow()` và **không cần gọi nhánh VIP**.
+**Regular order case:** `VerifiedCustomerRule` allows; `regularPath` comprising `AmountAtMostRule` and `CountryRule` both allow; `AnyOfRule` returns `allow()` and **does not need to invoke the VIP branch**.
 
-**Trường hợp VIP:** khách hàng đã xác minh; nhánh thông thường bị từ chối do số tiền và quốc gia, nhưng `VipCustomerRule` trả hợp lệ. `AnyOfRule` thành công; kết quả cho phép không mang các lý do thất bại của nhánh thông thường, vì điều kiện OR đã được đáp ứng.
+**VIP case:** the customer is verified; the standard branch fails on amount and country, yet `VipCustomerRule` allows. `AnyOfRule` succeeds; the allowed decision does not carry failure reasons from the standard branch because the OR condition was satisfied.
 
-**Trường hợp từ chối:** khách hàng được xác minh; cả nhánh thông thường và nhánh VIP đều thất bại. `AnyOfRule` trả danh sách lý do từ cả hai; `AllOfRule` gốc nhận kết quả đó và trả lại cho client.
+**Rejected case:** the customer is verified; both the standard branch and VIP branch fail. `AnyOfRule` returns reasons from both; the root `AllOfRule` receives that result and returns it to the client.
 
-Nhìn vào `OfferService`, không có phép `new` nào tạo leaf hoặc composite. **Chỉ composition root biết cấu trúc cụ thể của cây**. Điều này cho phép thay cây theo chính sách triển khai mà không sửa logic `assess`, miễn là các implementation giữ đúng hợp đồng `OfferRule`.
+Looking at `OfferService`, there is no `new` creating leaves or composites. **Only the composition root knows the tree's concrete shape**. That lets you swap the tree per deployment policy without changing `assess` logic, as long as implementations uphold the `OfferRule` contract.
 
-### Vì sao `Decision` sao chép danh sách?
+### Why Does `Decision` Copy the List?
 
-`List.copyOf` làm danh sách lý do trong một kết quả không thể bị người gọi thêm/xóa phần tử. Tương tự, constructor của composite sao chép **danh sách child**, để code bên ngoài không thay đổi thứ tự hoặc số lượng child sau khi tạo composite.
+`List.copyOf` ensures the reasons list inside a result cannot have elements added or removed by callers. Similarly, composite constructors copy **the child list** so external code cannot change the child count or ordering after constructing the composite.
 
-Tuy nhiên, **bất biến cấu trúc không đồng nghĩa bất biến sâu**. Nếu một child giữ state mutable, composite vẫn giữ tham chiếu tới cùng child đó. Bài thực hành dùng các leaf gần như không trạng thái (chỉ giữ cấu hình bất biến) nên có thể tái sử dụng an toàn trong luồng tuần tự. Khi rule phụ thuộc database hoặc cache, cần kiểm tra thread-safety và scope riêng.
+However, **structural immutability does not mean deep immutability**. If a child holds mutable state, the composite still holds a reference to that same child. This exercise uses nearly stateless leaves (holding only immutable config) so they can be reused safely in sequential execution. When a rule depends on a database or cache, thread safety and scope must be checked separately.
 
-## 7. Kiểm thử Composite: tập trung vào hợp đồng và thứ tự đánh giá
+## 7. Testing Composites: Focus on Contract and Evaluation Order
 
-Có hai nhóm kiểm thử khác nhau:
+There are two distinct test groups:
 
-- **Kiểm thử leaf:** một rule cụ thể xử lý đúng dữ liệu của chính nó.
-- **Kiểm thử composite:** tổng hợp đúng kết quả; bảo toàn thứ tự; `AllOfRule` đánh giá toàn bộ child còn `AnyOfRule` dừng khi gặp child cho phép; cấu trúc child không bị thay đổi từ ngoài.
+- **Leaf tests:** a concrete rule handles its own input conditions properly.
+- **Composite tests:** results aggregate properly; ordering is preserved; `AllOfRule` evaluates every child while `AnyOfRule` stops on an allowing child; child structure cannot be mutated externally.
 
-Có thể dùng fake `OfferRule` bằng lambda, không cần container hay adapter thật.
+You can use fake `OfferRule` lambdas without needing a container or real adapters.
 
-Lưu đoạn sau vào `CompositeRuleTest.java` bên cạnh `Main.java`:
+Save the following into `CompositeRuleTest.java` alongside `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -502,7 +502,7 @@ public class CompositeRuleTest {
             return Decision.deny("SECOND");
         };
 
-        // AND chạy tất cả child và giữ thứ tự lý do.
+        // AND runs all children and preserves reason order.
         Decision andResult =
                 new AllOfRule(List.of(firstFail, secondFail))
                         .check(request);
@@ -521,14 +521,14 @@ public class CompositeRuleTest {
             throw new AssertionError("OR must short-circuit");
         };
 
-        // OR dừng ngay khi tìm được một nhánh hợp lệ.
+        // OR stops immediately once a valid branch is found.
         Decision orResult = new AnyOfRule(List.of(
                 firstFail, success, shouldNotRun)).check(request);
         check(orResult.allowed(), "OR must allow");
         check(calls.equals(List.of("first", "success")),
                 "OR must not evaluate later children");
 
-        // Object graph được lắp tại composition root hoạt động đúng.
+        // Object graph wired at the composition root behaves correctly.
         OfferService service = new OfferService(Main.buildPolicy());
         check(service.assess(new OfferRequest(
                         "A", 500_000, "VN", true, false)).allowed(),
@@ -540,7 +540,7 @@ public class CompositeRuleTest {
                         "C", 1_500_000, "SG", false, true)).allowed(),
                 "Verification is always required");
 
-        // Thay đổi list gốc không được thay đổi composite.
+        // Mutating the original list must not affect the composite.
         List<OfferRule> supplied = new ArrayList<>();
         supplied.add(r -> Decision.allow());
         AllOfRule stable = new AllOfRule(supplied);
@@ -548,7 +548,7 @@ public class CompositeRuleTest {
         check(stable.check(request).allowed(),
                 "Composite must snapshot its child list");
 
-        // Tránh cấu trúc vô tình thiếu child.
+        // Reject accidentally empty child lists.
         expectInvalid(() -> new AllOfRule(List.of()));
         expectInvalid(() -> new AnyOfRule(List.of()));
 
@@ -557,20 +557,20 @@ public class CompositeRuleTest {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java CompositeRuleTest.java
 java CompositeRuleTest
 ~~~
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-**Cần tách phạm vi xác minh:** bài test trên chứng minh hợp đồng đánh giá của những class viết bằng Java thuần; nó không kiểm tra transaction, network, resource scope hay cấu hình container. Nếu từng leaf sau này sử dụng HTTP/DB, cần contract test hoặc integration test riêng cho adapter tương ứng.
+**Separate verification scope:** the tests above verify the evaluation contract of plain Java classes; they do not test transactions, networking, resource scopes, or container configuration. If a leaf later uses HTTP/DB, write dedicated contract or integration tests for that adapter.
 
-## 8. Từ cây sang đồ thị: chia sẻ child có chủ đích
+## 8. From Tree to Graph: Deliberately Sharing Children
 
-Trong ví dụ, các rule được lắp thành **cây**: mỗi nhánh sở hữu tham chiếu đến một nhóm con. Nhưng khi dùng DI, nhiều composite có thể cùng nhận **một instance leaf**, tạo một **đồ thị có hướng không vòng (DAG)** thay vì một cây thuần túy:
+In the example, rules are assembled as a **tree**: each branch owns references to a subgroup. With DI, however, multiple composites can receive **the same leaf instance**, forming a **directed acyclic graph (DAG)** rather than a pure tree:
 
 ~~~java
 OfferRule verification = new VerifiedCustomerRule();
@@ -582,71 +582,71 @@ OfferRule policyB = new AllOfRule(List.of(
         verification, new VipCustomerRule()));
 ~~~
 
-Hai composite chứa **cùng tham chiếu** `verification`. Điều đó hợp lý nếu leaf không giữ trạng thái theo request hoặc được thiết kế thread-safe. Với leaf mutable hoặc chứa state của một giao dịch, việc tái sử dụng có thể khiến hai nhánh ảnh hưởng nhau.
+Both composites hold **the same reference** `verification`. That is reasonable if the leaf holds no per-request state or is designed to be thread-safe. For mutable leaves or leaves holding per-transaction state, sharing can cause branches to interfere with one another.
 
-**Không nhầm identity với số lần gọi:** cùng một instance xuất hiện ở hai nhánh **không** có nghĩa nó chỉ được đánh giá một lần. Nếu một composite gốc đi qua cả hai nhánh, cùng leaf có thể được gọi hai lần trong một lượt đánh giá. Nếu cần tính toán một lần và cache theo yêu cầu, phải đưa quy tắc cache vào hợp đồng hoặc chọn cấu trúc khác; không tự suy từ việc chia sẻ object.
+**Do not confuse object identity with invocation count:** the same instance appearing in two branches does **not** mean it will only be evaluated once. If a parent composite traverses both branches, the same leaf may be called twice during one evaluation. If you need evaluate-once per-request caching, put that caching rule in the contract or choose a different structure; do not assume sharing an object provides it.
 
-| Cấu trúc | Đặc tính | Lưu ý |
+| Structure | Characteristics | Notes |
 | --- | --- | --- |
-| **Cây (tree)** | Mỗi child nằm trong một nhánh của cấu trúc | Dễ quan sát trách nhiệm và thứ tự |
-| **DAG** | Một leaf/composite có thể được tái sử dụng tại nhiều nhánh, không có chu trình | Cần xét state, identity, số lần thực thi |
-| **Đồ thị có vòng** | Một composite gián tiếp chứa lại chính nó | Có thể gây đệ quy vô hạn và `StackOverflowError` |
-| **Đồ thị thay đổi sau khởi tạo** | Child có thể bị thêm/xóa khi xử lý | Cần chính sách đồng thời, consistency và versioning |
+| **Tree** | Each child sits in a single branch of the structure | Easy to trace responsibilities and order |
+| **DAG** | A leaf/composite is reused across multiple branches without cycles | Check state, identity, and execution count |
+| **Cyclic graph** | A composite indirectly contains itself | Can cause infinite recursion and `StackOverflowError` |
+| **Post-init mutable graph** | Children can be added/removed during processing | Needs concurrency, consistency, and versioning policies |
 
-Các composite trong ví dụ nhận bản sao danh sách `final` qua constructor; không có setter để tự tạo một vòng tham chiếu. Đây là một cách đơn giản để tránh cấu trúc bị thay đổi sau khi khởi tạo. Nếu ứng dụng sử dụng factory/provider hoặc cấu trúc mutable phức tạp, vòng vẫn có thể xuất hiện và phải được phát hiện/kiểm soát riêng.
+Composites in the example take a `final` copied list through the constructor; there are no setters to introduce reference cycles after creation. This is a simple way to prevent post-initialization structural mutations. If an application uses factories/providers or complex mutable structures, cycles can still arise and must be detected/prevented separately.
 
-## 9. Scope và vòng đời: composite có thể sống lâu hơn các child?
+## 9. Scope and Lifecycle: Can a Composite Outlive Its Children?
 
-Một composite thường được xem như “chỉ là danh sách rule”, nhưng nhiều leaf có thể giữ **session, connection, request context** hoặc tài nguyên cần đóng. Khi đó, câu hỏi scope rất quan trọng.
+A composite is often viewed as “just a list of rules,” yet leaves may hold a **session, connection, request context**, or closeable resource. In that case, scope becomes critical.
 
-Giả sử:
+Suppose:
 
-- `AllOfRule` được đăng ký **singleton**, sống toàn ứng dụng.
-- Một child giữ `RequestContext` của **một request**.
-- Composite giữ child đó trong field và được dùng cho nhiều request sau.
+- `AllOfRule` is registered as a **singleton**, living for the whole application.
+- One child holds a `RequestContext` belonging to **a single request**.
+- The composite retains that child in a field and is reused for subsequent requests.
 
-Đây là một **scope mismatch**: object sống dài giữ state gắn với request đầu tiên. Dù framework đã inject thành công, ngữ nghĩa nghiệp vụ và an toàn dữ liệu có thể sai.
+This is a **scope mismatch**: a long-lived object retains state tied to the first request. Even though the framework injected it successfully, business semantics and data safety will be wrong.
 
-Các hướng thiết kế thường hợp lý:
+Reasonable design directions are typically:
 
-1. **Rule bất biến, stateless:** xây composite một lần và truyền dữ liệu request vào `check(request)`. Đây là lựa chọn ưu tiên của ví dụ.
-2. **Leaf theo mỗi request:** tạo composite theo request/work scope; tất cả child liên quan được quản lý trong cùng scope.
-3. **Dữ liệu theo request chỉ là đầu vào:** truyền nó qua tham số phương thức, không giữ `RequestContext` trong singleton.
-4. **Factory/provider khi thật sự cần tạo collaborator ngắn hạn:** xác định rõ ai tạo, ai dùng, ai đóng và liệu mỗi lần gọi có trả instance mới không.
+1. **Immutable, stateless rules:** build the composite once and pass request data to `check(request)`. This is the preferred choice in the example.
+2. **Per-request leaves:** construct the composite within the request/work scope; all related children are managed in the same scope.
+3. **Per-request data as input only:** pass it via method parameters rather than holding `RequestContext` inside a singleton.
+4. **Factory/provider when short-lived collaborators are truly needed:** clearly specify who creates, who uses, who closes, and whether each call returns a fresh instance.
 
-**DI container không tự làm một leaf mutable trở thành thread-safe** khi composite được đăng ký singleton. Tương tự, inject `Supplier<Leaf>` không đồng nghĩa mỗi lần `get()` trả instance mới; điều đó phụ thuộc binding và scope.
+**A DI container does not automatically make a mutable leaf thread-safe** when its composite is registered as a singleton. Likewise, injecting `Supplier<Leaf>` does not imply every `get()` yields a new instance; that depends on binding and scope.
 
-### Ai đóng tài nguyên nếu Composite giữ nhiều child?
+### Who Closes Resources When a Composite Holds Multiple Children?
 
-Nếu composite chỉ **sử dụng** những child do composition root/container sở hữu, nó thường **không tự đóng** toàn bộ child trong `check()`. Nếu composite thật sự là **owner** của các tài nguyên được tạo riêng và cần giải phóng cùng một scope, trách nhiệm đóng có thể được thể hiện qua `AutoCloseable` hoặc lifecycle manager.
+If a composite only **uses** children owned by the composition root/container, it normally **does not close** every child inside `check()`. If the composite genuinely **owns** dedicated resources created for it that must be released with the same scope, closing can be modeled via `AutoCloseable` or a lifecycle manager.
 
-Không nên tự động đóng theo thứ tự ngược khi một instance được **chia sẻ giữa hai composite**, vì có thể đóng cùng tài nguyên hai lần hoặc đóng khi composite kia vẫn dùng. Quyền sở hữu phải được khai báo riêng với quan hệ “có tham chiếu đến”.
+Do not blindly close children in reverse order when an instance is **shared between two composites**, as you may double-close the same resource or close it while the other composite still uses it. Ownership must be declared separately from “holds a reference to.”
 
-Một ví dụ khác là composite gửi thông báo đến nhiều kênh. Nếu gửi kênh thứ nhất thành công và kênh thứ hai thất bại, `close()` hay DI scope không đảo ngược được thông báo đã gửi; cần chính sách lỗi/đền bù và tính idempotent ở mức nghiệp vụ.
+Another example is a composite that sends notifications across multiple channels. If the first channel succeeds and the second fails, `close()` or DI scope cannot undo the sent notification; you need business-level error/compensation policies and idempotency.
 
-## 10. Composite không phải Decorator, Chain of Responsibility hay container
+## 10. Composite Is Neither Decorator, Chain of Responsibility, nor a Container
 
-Các kỹ thuật kết hợp khác cũng có thể giữ tham chiếu tới object cùng interface. Phân biệt đúng sẽ giúp tránh dùng Composite cho mọi vấn đề.
+Other combined techniques can also hold references to objects implementing the same interface. Distinguishing them accurately keeps you from forcing Composite onto every problem.
 
-| Kỹ thuật | Ý tưởng chính | Ví dụ |
+| Technique | Core idea | Example |
 | --- | --- | --- |
-| **Composite** | Gom **nhiều component** thành một component và tổng hợp hành vi | AND/OR của nhiều `OfferRule` |
-| **Decorator** | Bọc một component để thêm hành vi trước/sau mà vẫn giữ interface | `LoggingRule` bọc một rule, đo thời gian |
-| **Chain of Responsibility** | Chuyển yêu cầu theo chuỗi handler, handler quyết định xử lý/chuyển tiếp | Chuỗi kiểm tra với cơ chế dừng theo kết quả |
-| **Strategy** | Thay một thuật toán bằng implementation khác cùng hợp đồng | `PricingStrategy` lựa chọn theo thị trường |
-| **DI / Composition root** | Cung cấp những collaborator và lắp object graph | Tạo `new AllOfRule(List.of(...))` |
-| **DI container** | Tự động hóa đăng ký, resolve, scope và lifecycle của object graph | Cấu hình framework tạo cây `OfferRule` |
+| **Composite** | Groups **multiple components** into one component and aggregates behavior | AND/OR over multiple `OfferRule`s |
+| **Decorator** | Wraps one component to add before/after behavior while keeping the interface | `LoggingRule` wrapping a rule to measure duration |
+| **Chain of Responsibility** | Passes a request along handlers; each decides to process or forward | Validation chain with result-based short-circuiting |
+| **Strategy** | Swaps one algorithm for another implementation under the same contract | `PricingStrategy` chosen per market |
+| **DI / Composition root** | Supplies collaborators and wires the object graph | Creating `new AllOfRule(List.of(...))` |
+| **DI container** | Automates registration, resolution, scope, and lifecycle of an object graph | Framework config building the `OfferRule` tree |
 
-Một `AllOfRule` có thể đồng thời là **Composite** và được tạo qua **DI**. Nhưng nó không vì vậy trở thành DI container: nó **không tra cứu binding toàn cục** hay chịu trách nhiệm tạo toàn bộ object graph. Nó chỉ thực hiện **một phép tổng hợp nghiệp vụ** trên các child đã được cấp.
+An `AllOfRule` can simultaneously be a **Composite** and be created via **DI**. That does not turn it into a DI container: it **does not look up global bindings** or build the entire object graph. It only performs **one business aggregation** over the children given to it.
 
-Tương tự, một danh sách handler gọi tuần tự chưa chắc là Composite. Nếu handler không có hợp đồng chung để bản thân danh sách có thể được dùng thay một handler đơn lẻ, cấu trúc đó có thể chỉ là pipeline. Nếu sự khác biệt này không đem lại giá trị, đôi khi một vòng lặp đơn giản rõ hơn việc tạo cả hệ phân cấp class.
+Likewise, a list of handlers called sequentially is not necessarily Composite. Unless handlers share a contract allowing the list itself to substitute for a single handler, the structure may simply be a pipeline. If that substitutability adds no value, a plain loop is often clearer than an entire class hierarchy.
 
-## 11. Biến cấu trúc thành cấu hình mà không đẩy logic vào service
+## 11. Turning Structure into Configuration Without Pushing Logic into Services
 
-Khi hệ thống có nhiều thị trường hoặc gói sản phẩm, composition root có thể tạo các cây khác nhau từ **cấu hình đã được parse/validate**:
+When a system serves multiple markets or product tiers, the composition root can build different trees from **parsed and validated configuration**:
 
 ~~~java
-// Minh họa cách chọn cấu trúc ở composition root.
+// Illustrative tree selection in the composition root.
 OfferRule buildPolicy(OfferConfig config) {
     OfferRule verified = new VerifiedCustomerRule();
 
@@ -664,22 +664,22 @@ OfferRule buildPolicy(OfferConfig config) {
 }
 ~~~
 
-Đây là đoạn mô tả thiết kế, **không phải chương trình biên dịch độc lập** vì `OfferConfig` được giả định tồn tại. Ý nghĩa của nó là việc **chọn cấu trúc thuộc composition root**; `OfferService` không tự biết môi trường hay lắp các leaf cụ thể.
+This snippet illustrates design structure, **not a standalone compilable program**, since `OfferConfig` is assumed to exist. Its point is that **choosing tree structure belongs in the composition root**; `OfferService` knows nothing about environments or assembling specific leaves.
 
-Khi nhập cấu hình từ tệp/JSON, cần thêm cơ chế:
+When loading configuration from files/JSON, add safeguards:
 
-- **Allowlist loại rule** được phép tạo: không tự động instantiate class chỉ từ chuỗi tùy ý nhận được.
-- **Xác thực tham số:** giới hạn tiền dương, mã quốc gia hợp lệ, không có node thiếu child.
-- **Giới hạn độ sâu và số lượng node:** tránh cây quá lớn hoặc cấu trúc bất thường làm tốn tài nguyên.
-- **Phát hiện chu trình** nếu cấu hình cho phép tham chiếu node theo ID.
-- **Theo dõi phiên bản chính sách:** để kết quả kiểm tra có thể truy vết cây nào đã được dùng.
-- **Phân tách bí mật:** không ghi cấu hình chứa token/endpoint nhạy cảm vào log chẩn đoán.
+- **Allowlist permitted rule types:** never instantiate arbitrary classes directly from incoming strings.
+- **Validate parameters:** positive amount limits, valid country codes, no nodes missing children.
+- **Limit depth and node count:** prevent oversized trees or pathological structures from exhausting resources.
+- **Detect cycles** if the configuration format allows referencing nodes by ID.
+- **Track policy versions:** so evaluation results can trace which tree was used.
+- **Separate secrets:** never dump configs containing sensitive tokens/endpoints into diagnostic logs.
 
-DI container có thể hỗ trợ đăng ký và tạo bean, nhưng **không tự chuyển một cấu trúc chính sách không hợp lệ thành hợp đồng đúng**. Đối với cấu hình động, nên xây dựng và kiểm tra **toàn bộ cây mới** trước khi thay cây đang phục vụ request; nếu nhiều luồng cùng đọc, cần cơ chế công bố và quản lý lifecycle rõ ràng.
+A DI container can help register and instantiate beans, yet it **cannot turn an invalid policy structure into a sound contract**. For dynamic configs, construct and validate **the entire new tree** before swapping out the tree serving live requests; under concurrent reads, use clear publication and lifecycle management.
 
-## 12. Ví dụ ghép với DI container: giữ nguyên interface và composite
+## 12. Example with a DI Container: Keeping Interface and Composite Intact
 
-Sau khi thiết kế và kiểm thử bằng Java thuần, ta có thể để framework khởi tạo các leaf và composite. Ví dụ **Spring Java Configuration** dưới đây minh họa ý tưởng; cần Spring dependency và import tương ứng, không chạy riêng bằng lệnh `javac` ở phần thực hành:
+Once designed and tested in plain Java, you can let a framework instantiate leaves and composites. The **Spring Java Configuration** snippet below illustrates the idea; it requires Spring dependencies and imports and does not run standalone with `javac` as in the plain-Java exercises:
 
 ~~~java
 @Configuration
@@ -702,67 +702,67 @@ class OfferWiring {
 }
 ~~~
 
-Cách trên để container quản lý bean `OfferService` trả về từ factory method; các rule trong phương thức được xây dựng thủ công để minh họa cấu trúc. Nếu cần **mỗi leaf là bean do container quản lý**, có thể khai báo nhiều `@Bean` hoặc component và truyền chúng vào method cấu hình một cách tường minh.
+This approach lets the container manage the `OfferService` bean returned from the factory method while constructing the rules manually inside to keep the structure clear. If you need **each leaf as a container-managed bean**, declare multiple `@Bean` methods or components and pass them explicitly into the configuration method.
 
-Khi có nhiều bean đều triển khai `OfferRule`, không nên mặc định container sẽ tự chọn “đúng rule gốc” nếu injection chỉ yêu cầu `OfferRule` mà không phân biệt. Một số framework hỗ trợ qualifier, tên bean, collection injection hoặc factory method có tham số rõ ràng. Cần định nghĩa **binding không mơ hồ**, thứ tự child và scope; đừng để một `List<OfferRule>` được container tổng hợp theo thứ tự bất định rồi dùng cho logic nhạy cảm với thứ tự.
+When multiple beans implement `OfferRule`, never assume the container will automatically pick “the right root rule” if an injection point asks for `OfferRule` without disambiguation. Frameworks support qualifiers, bean names, collection injection, or explicit factory-method parameters. Define **unambiguous bindings**, child ordering, and scopes; never let a container inject `List<OfferRule>` in an arbitrary order for order-sensitive logic.
 
-Khi chuyển từ DI thủ công sang container, **không cần sửa `OfferService.assess()`**. Thay đổi chính là cách chọn và cung cấp object graph ở ranh giới khởi động.
+When migrating from manual DI to a container, **you do not need to edit `OfferService.assess()`**. The main change is how the object graph is selected and supplied at the startup boundary.
 
-## 13. Dấu hiệu cần kiểm tra khi Composite được inject
+## 13. Warning Signs to Check When a Composite Is Injected
 
-| Dấu hiệu | Điều có thể sai | Cách khắc phục |
+| Symptom | What could be wrong | Fix |
 | --- | --- | --- |
-| Composite constructor tự tạo mọi leaf bằng `new` | Cấu trúc và chính sách bị đóng cứng trong class | Inject danh sách child, xây cây tại composition root |
-| Service nghiệp vụ gọi `instanceof AllOfRule` để chọn xử lý | Client phải biết cấu trúc cụ thể | Giữ hợp đồng `OfferRule` nhất quán để thay thế |
-| Một leaf trả `null` thay vì `Decision` | Phá hợp đồng component | Kiểm tra ở ranh giới; sửa implementation và contract test |
-| `AnyOfRule` chạy mọi child dù đã có một nhánh đạt | Chính sách short-circuit không được tôn trọng | Test số lần gọi và thứ tự bằng fake |
-| `AllOfRule` bỏ qua các lỗi sau lỗi đầu tiên | Không đáp ứng yêu cầu tổng hợp đầy đủ lý do | Test nhiều child thất bại và danh sách reasons |
-| Danh sách child bị sửa sau khi composite tạo | Cấu trúc biến đổi ngoài dự kiến | Sao chép list; dùng constructor và graph bất biến |
-| Một leaf mutable dùng chung giữa nhiều request | Scope sai hoặc thiếu thread-safety | Tách input theo request, đổi scope hoặc dùng factory phù hợp |
-| Đồ thị lồng nhau có vòng A → B → A | Đệ quy có thể không kết thúc | Phát hiện chu trình trước khi xuất bản graph |
-| Child gây side effect nhưng composite giả định atomicity | Một số child đã chạy dù toàn bộ tổng hợp thất bại | Thiết kế policy lỗi/transaction/đền bù riêng |
-| Một child dùng chung bị nhiều composite đóng | Ownership của tài nguyên không rõ | Đóng ở đúng scope/owner, không tự đóng vì đang giữ tham chiếu |
-| Bean `OfferRule` có nhiều implementation và container không biết chọn | Binding mơ hồ | Khai báo qualifier/factory method rõ ràng |
+| Composite constructor `new`s all leaves itself | Structure and policy are hard-coded in the class | Inject child list, build tree at composition root |
+| Business service uses `instanceof AllOfRule` to branch | Client knows concrete structure | Keep `OfferRule` contract uniform and substitutable |
+| A leaf returns `null` instead of `Decision` | Breaks component contract | Guard at boundary; fix implementation and contract tests |
+| `AnyOfRule` evaluates every child even after one allows | Short-circuit policy is not honored | Test call counts and order with fakes |
+| `AllOfRule` stops after the first failure | Fails to collect all failure reasons | Test multiple failing children and full reasons list |
+| Child list is mutated after composite creation | Structure changes unexpectedly | Copy list; use constructors and immutable graphs |
+| A mutable leaf is shared across requests | Wrong scope or missing thread safety | Pass input per request, fix scope, or use an appropriate factory |
+| Nested graph contains cycle A → B → A | Recursion may never terminate | Detect cycles before publishing the graph |
+| Children cause side effects while composite assumes atomicity | Earlier children executed even though overall rule failed | Design separate error/transaction/compensation policies |
+| A shared child is closed by multiple composites | Unclear resource ownership | Close at the proper scope/owner, never merely because of holding a reference |
+| Multiple `OfferRule` beans exist and container cannot choose | Ambiguous binding | Declare explicit qualifiers or factory methods |
 
-## 14. Quy trình thiết kế Composite kết hợp DI
+## 14. Design Workflow for Combining Composite with DI
 
-1. **Xác định một khả năng có ý nghĩa với client.** Ví dụ “đánh giá điều kiện ưu đãi”, thay vì một interface quá chung như `Executable`.
-2. **Định nghĩa hợp đồng thống nhất.** Nêu rõ tham số, kết quả, lỗi và side effect. Leaf và composite phải giữ cùng lời hứa.
-3. **Tìm phần tử lá độc lập.** Mỗi leaf nên có một trách nhiệm rõ và có thể kiểm thử riêng.
-4. **Chọn phép tổng hợp.** AND, OR, ưu tiên hoặc tổng hợp toàn bộ phải được đặc tả rõ, đặc biệt về short-circuit.
-5. **Đưa child vào constructor.** Nhận `List<? extends Component>`, kiểm tra không rỗng/không null khi phù hợp và sao chép list nếu cấu trúc cần ổn định.
-6. **Lắp cây ở composition root.** Service nghiệp vụ chỉ nhận component gốc; không dùng service locator để tự tìm leaf.
-7. **Đánh dấu scope và ownership.** Rule stateless có thể dùng chung; rule giữ tài nguyên cần chính sách cấp/đóng riêng.
-8. **Kiểm tra đồ thị không vòng.** Với cây sinh từ cấu hình, giới hạn độ sâu và phát hiện node tham chiếu ngược.
-9. **Viết test cho leaf và composite.** Kiểm tra truth table, thứ tự, short-circuit, lý do lỗi và thay thế fake.
-10. **Mở rộng sang container khi cần.** Cấu hình bean, qualifier và scope dựa trên graph đã hiểu; không để framework quyết định ngữ nghĩa nghiệp vụ.
+1. **Identify one meaningful capability for the client.** E.g., “assess offer eligibility,” rather than an overly generic interface like `Executable`.
+2. **Define a uniform contract.** Specify parameters, results, errors, and side effects. Leaves and composites must keep the same promise.
+3. **Identify independent leaves.** Each leaf should have one clear responsibility and be testable in isolation.
+4. **Choose aggregation operators.** AND, OR, priority, or full aggregation must be explicitly specified, especially short-circuit behavior.
+5. **Pass children to the constructor.** Accept `List<? extends Component>`, reject empty/null when appropriate, and copy the list when structure must remain stable.
+6. **Assemble the tree at the composition root.** The business service receives only the root component; never use a service locator to hunt for leaves.
+7. **Mark scope and ownership.** Stateless rules can be shared; resource-holding rules need explicit provisioning/closing policies.
+8. **Ensure an acyclic graph.** For config-driven trees, bound depth and detect backward node references.
+9. **Write tests for leaves and composites.** Verify truth tables, ordering, short-circuiting, failure reasons, and fake substitution.
+10. **Scale to a container when needed.** Configure beans, qualifiers, and scopes from an already-understood graph; never let the framework decide business semantics.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Tình huống A:** `AllOfRule` nhận một `List<OfferRule>` qua constructor; trong danh sách có cả leaf lẫn `AnyOfRule`. Đây có phải Composite không?
+**Scenario A:** `AllOfRule` receives a `List<OfferRule>` via constructor; the list contains both leaves and an `AnyOfRule`. Is this still Composite?
 
-**Có.** Leaf và composite cùng thực hiện `OfferRule`, còn composite tổng hợp các child. Việc child lại là composite cho phép cấu trúc đệ quy.
+**Yes.** Leaves and composites both implement `OfferRule`, and the composite aggregates its children. Having a child that is itself a composite enables recursive composition.
 
-**Tình huống B:** `OfferService` tự viết `new CountryRule("VN")` trong `assess()`. Composite vẫn hoạt động, vậy DI đã được áp dụng đúng ranh giới chưa?
+**Scenario B:** `OfferService` writes `new CountryRule("VN")` inside `assess()`. Composite still runs—has DI been applied at the right boundary?
 
-**Chưa.** Service đang quyết định cách tạo và cấu hình một phần dependency. Có thể chuyển việc chọn rule và lắp đồ thị ra composition root, rồi inject composite gốc.
+**Not yet.** The service is deciding how to instantiate and configure part of its dependencies. Move rule selection and graph assembly to the composition root, then inject the root composite.
 
-**Tình huống C:** `AnyOfRule` đã nhận một child cho phép nhưng vẫn gọi child tiếp theo; child đó gửi email. Có vấn đề không?
+**Scenario C:** `AnyOfRule` already received an allowing child yet still invokes the next child; that child sends an email. Is there a problem?
 
-**Có.** Nếu hợp đồng OR của bài quy định short-circuit, lời gọi thêm vừa sai quy tắc vừa có thể gây side effect không mong muốn. Cần test số lần gọi và giữ child kiểm tra thuần túy khi phù hợp.
+**Yes.** If this lesson's OR contract specifies short-circuiting, the extra call both violates the rule and causes unwanted side effects. Test invocation counts and keep evaluation leaves pure where appropriate.
 
-**Tình huống D:** Hai composite cùng giữ một `CountryRule` immutable. Có phải tạo hai instance để “đúng DI” không?
+**Scenario D:** Two composites share the same immutable `CountryRule`. Must we create two instances to “follow DI properly”?
 
-**Không.** DI không bắt buộc mọi tham chiếu là instance mới. Chia sẻ một rule stateless, immutable có thể phù hợp; cần xét scope và thread-safety nếu rule có trạng thái mutable.
+**No.** DI does not require every reference to be a fresh instance. Sharing a stateless, immutable rule can be appropriate; check scope and thread safety whenever a rule holds mutable state.
 
-**Tình huống E:** Một `AllOfRule` singleton giữ `RequestContextRule` chứa thông tin request đầu tiên. Container có tự bảo đảm request thứ hai không thấy dữ liệu cũ không?
+**Scenario E:** A singleton `AllOfRule` holds a `RequestContextRule` containing data from the first request. Will a container automatically prevent the second request from seeing stale data?
 
-**Không.** Đây là lỗi lifetime. Nên truyền request data qua `check(request)`, hoặc tạo rule/composite theo request scope với cơ chế cấp đúng.
+**No.** That is a lifetime bug. Pass request data into `check(request)`, or create request-scoped rules/composites via a proper provisioning mechanism.
 
-**Tình huống F:** Biến `List<OfferRule> original` được sửa sau khi tạo composite có `List.copyOf(original)`. Cấu trúc composite có thay đổi theo không?
+**Scenario F:** `List<OfferRule> original` is mutated after creating a composite that uses `List.copyOf(original)`. Does the composite's structure change?
 
-**Không**, vì constructor đã sao chép cấu trúc list. Nhưng những **object child** trong list vẫn là cùng tham chiếu; trạng thái nội bộ của chúng, nếu mutable, không được sao chép sâu.
+**No**, because the constructor copied the list structure. However, the **child objects** inside the list remain the same references; their internal state, if mutable, was not deep-copied.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Composite** cho phép xây một dependency phức hợp từ nhiều component cùng interface, còn **Dependency Injection** giúp cung cấp và lắp các component ấy bên ngoài logic nghiệp vụ. Khi composite nhận các child bằng **constructor injection**, composition root có thể xây cây AND/OR hoặc các cấu trúc khác một cách tường minh và kiểm thử được. Hợp đồng tổng hợp, thứ tự thực hiện, trạng thái, scope, lifecycle và quyền sở hữu tài nguyên vẫn phải được xác định rõ; DI container chỉ hỗ trợ tự động hóa việc lắp ghép chứ không tự quyết định quy tắc xử lý.
+**Composite** lets you build a compound dependency from multiple components sharing an interface, while **Dependency Injection** supplies and assembles those components outside business logic. When composites accept children via **constructor injection**, the composition root can build AND/OR trees or other structures explicitly and testably. Aggregation contracts, evaluation order, state, scope, lifecycle, and resource ownership must still be defined explicitly; a DI container only automates assembly rather than deciding processing rules.

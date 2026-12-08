@@ -1,55 +1,55 @@
-# Tác động của proxy, scope và callback vòng đời tới cách dùng phụ thuộc
+# Impact of Proxies, Scopes, and Lifecycle Callbacks on Using Dependencies
 
-**Dependency Injection (DI)** trong framework không chỉ là việc tự động gọi constructor. Khi container cung cấp một service, tham chiếu nhận được có thể là **proxy** thay vì đối tượng triển khai trực tiếp; đối tượng đó có thể sống theo **scope** toàn ứng dụng, từng request hoặc từng công việc; đồng thời các **callback vòng đời** có thể chạy trước khi service được sử dụng hoặc khi scope kết thúc.
+**Dependency Injection (DI)** in a framework is not just automatically invoking constructors. When a container supplies a service, the reference received may be a **proxy** instead of the implementation object directly; that object may live for an application-wide **scope**, a single request, or a single task; and **lifecycle callbacks** may run before the service is used or when the scope ends.
 
-Ba yếu tố này ảnh hưởng trực tiếp đến cách gọi phương thức, tính nhất quán của trạng thái, việc kiểm thử và quyền sở hữu tài nguyên. Ví dụ, phương thức gắn `@Transactional` có thể hoạt động khi được gọi **qua proxy** nhưng không áp dụng cùng cách khi lớp tự gọi phương thức của chính mình. Một service singleton có thể vô tình giữ trạng thái của request đầu tiên nếu được inject sai scope. Một callback khởi tạo có thể chạy trước khi proxy sẵn sàng để áp dụng các hành vi được chặn.
+These three factors directly affect how methods are invoked, state consistency, testing, and resource ownership. For example, a method annotated with `@Transactional` may work when called **through a proxy** yet not apply the same behavior when the class calls its own method internally. A singleton service can accidentally retain state from the first request if injected with the wrong scope. An initialization callback might execute before proxies are ready to apply intercepted behaviors.
 
-Bài học thuộc chương **DI trong framework** của module **Dependency Injection / Inversion of Control (IoC)**. Ta sẽ dùng các khái niệm của Spring để minh họa một số cơ chế phổ biến, đồng thời giữ trọng tâm ở các nguyên lý áp dụng được cho nhiều DI container. Phần thực hành dùng **Java 17 thuần**: tự tạo decorator, scope và vòng đời để thấy chính xác điều container có thể tự động hóa.
+This lesson belongs to the **DI in Frameworks** chapter of the **Dependency Injection / Inversion of Control (IoC)** module. We will use Spring concepts to illustrate several common mechanisms while keeping the focus on principles applicable across many DI containers. The hands-on section uses **plain Java 17**: writing decorators, scopes, and lifecycles manually so you see exactly what a container can automate.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **proxy**, **target** và dependency mà bên sử dụng thật sự giữ.
-- Giải thích vì sao lời gọi **đi qua proxy** khác với lời gọi **nội bộ trên `this`**.
-- Phân tích lỗi ghép scope dài–ngắn, scoped proxy và provider.
-- Đặt callback khởi tạo/hủy đúng giai đoạn và tránh dựa vào behavior chưa được thiết lập.
-- Viết ví dụ Java thuần mô phỏng proxy, request scope và lifecycle; kiểm thử danh tính instance, thời điểm gọi và đóng tài nguyên.
-- Biết những rủi ro khi chuyển code constructor injection thủ công sang container của framework.
+- Distinguish **proxy**, **target**, and the dependency a caller actually holds.
+- Explain why calls **going through a proxy** differ from **internal calls on `this`**.
+- Analyze long-short scope mismatch bugs, scoped proxies, and providers.
+- Place init/destroy callbacks at the proper stage and avoid relying on behaviors not yet established.
+- Write a plain-Java example simulating proxies, request scope, and lifecycle; test instance identity, invocation timing, and resource closing.
+- Recognize risks when migrating manual constructor-injection code to a framework container.
 
-## 1. Điều gì thay đổi khi đưa service vào framework?
+## 1. What Changes When Moving a Service into a Framework?
 
-Với DI thủ công, composition root thường làm việc trực tiếp với instance:
+With manual DI, the composition root typically works directly with instances:
 
 ~~~java
 OrderRepository orders = new InMemoryOrderRepository();
 CheckoutService checkout = new CheckoutService(orders);
 ~~~
 
-Nếu dùng một DI framework, bootstrap đăng ký cách tạo `OrderRepository` và `CheckoutService`, sau đó container quyết định **cấp instance nào**, có cần bao bởi proxy hay không, và khi nào kết thúc vòng đời.
+When using a DI framework, bootstrap registers how to create `OrderRepository` and `CheckoutService`, and then the container decides **which instance to supply**, whether to wrap it in a proxy, and when to end its lifecycle.
 
 ~~~mermaid
 flowchart LR
-    Client["Bên sử dụng service"] -->|"giữ tham chiếu được inject"| Handle["Proxy hoặc target"]
-    Handle -->|"ủy quyền khi có proxy"| Target["Target thực hiện nghiệp vụ"]
-    Target --> Port["Dependency qua constructor"]
-    Container["DI container"] -.->|"tạo, nối, quản lý scope"| Handle
-    Container -.->|"quản lý vòng đời"| Target
+    Client["Service caller"] -->|"holds injected reference"| Handle["Proxy or target"]
+    Handle -->|"delegates when proxied"| Target["Target executing business logic"]
+    Target --> Port["Dependencies via constructor"]
+    Container["DI container"] -.->|"creates, wires, manages scope"| Handle
+    Container -.->|"manages lifecycle"| Target
 ~~~
 
-Trong nhiều trường hợp, client nhận trực tiếp target. Khi có AOP, scope proxy hoặc cơ chế khác, client có thể nhận một **đối tượng trung gian**. Chỉ nhìn tên interface hoặc annotation injection không đủ để kết luận có bao nhiêu instance, loại proxy nào hay lời gọi được chặn ở đâu.
+In many cases, clients receive the target directly. When AOP, scoped proxies, or other mechanisms are present, clients may receive an **intermediary object**. Looking only at interface names or injection annotations is not enough to determine how many instances exist, what kind of proxy is used, or where calls are intercepted.
 
-Ba trục cần xem riêng:
+Three axes to inspect separately:
 
-| Trục | Câu hỏi thiết kế | Ví dụ rủi ro |
+| Axis | Design question | Risk example |
 | --- | --- | --- |
-| **Proxy** | Lời gọi có đi qua lớp trung gian cần thiết không? | `@Transactional` không được áp dụng cho lời gọi nội bộ |
-| **Scope** | Tham chiếu này đại diện cho instance nào, sống bao lâu? | Singleton giữ request context quá lâu |
-| **Lifecycle** | Đối tượng được khởi tạo/đóng ở thời điểm nào? | Callback sử dụng dependency hoặc proxy khi chưa sẵn sàng |
+| **Proxy** | Do calls pass through the necessary intermediary layer? | `@Transactional` is not applied on internal self-calls |
+| **Scope** | Which instance does this reference represent, and how long does it live? | Singleton retains a request context for too long |
+| **Lifecycle** | At what moment is the object initialized or closed? | Callback uses a dependency or proxy before it is ready |
 
-**Container không xóa ranh giới kiến trúc.** Constructor injection vẫn nên cho thấy dependency bắt buộc; composition root/binding vẫn phải chọn đúng adapter, scope và lifecycle; test nghiệp vụ vẫn có thể dùng Java thuần trước khi dùng container ở mức integration.
+**Containers do not erase architectural boundaries.** Constructor injection should still show required dependencies; the composition root/bindings still must select the right adapters, scopes, and lifecycles; business tests can still run in plain Java before integration-testing the container.
 
-## 2. Proxy là gì trong đồ thị đối tượng?
+## 2. What Is a Proxy in the Object Graph?
 
-**Proxy** là đối tượng đứng trước một target và nhận lời gọi thay mặt target. Nó có thể bổ sung hành vi trước/sau lời gọi hoặc quyết định target nào cần gọi.
+A **proxy** is an object standing in front of a target and receiving calls on the target's behalf. It can add behavior before/after the call or decide which target to invoke.
 
 ~~~mermaid
 sequenceDiagram
@@ -57,106 +57,106 @@ sequenceDiagram
     participant P as Proxy
     participant T as Target
     C->>P: execute()
-    P->>P: Kiểm tra / mở transaction / logging
+    P->>P: Check / open transaction / logging
     P->>T: execute()
-    T-->>P: Kết quả
-    P->>P: Commit / xử lý lỗi / đo thời gian
-    P-->>C: Kết quả
+    T-->>P: Result
+    P->>P: Commit / handle error / measure time
+    P-->>C: Result
 ~~~
 
-Các lý do dùng proxy phổ biến gồm:
+Common reasons for using proxies include:
 
-- **Cross-cutting concerns:** transaction, caching, logging, metrics, security.
-- **Scope delegation:** tham chiếu ổn định trỏ đến target khác nhau theo request/job.
-- **Lazy resolution:** trì hoãn lấy hoặc khởi tạo target cho đến khi cần.
-- **Remote proxy:** chuyển lời gọi sang một hệ thống khác, với hợp đồng khác về lỗi và độ trễ.
+- **Cross-cutting concerns:** transactions, caching, logging, metrics, security.
+- **Scope delegation:** a stable reference pointing to different targets per request/job.
+- **Lazy resolution:** deferring retrieval or instantiation of the target until needed.
+- **Remote proxy:** forwarding calls to another system, with different error and latency contracts.
 
-Không phải mọi cơ chế framework đều dùng proxy; annotation có thể được thực thi bằng interceptor, code generation, bytecode weaving hoặc các cách khác. Khi nói về hiện tượng **self-invocation không được intercept**, ta đang nói đến **mô hình proxy-based interception**.
+Not every framework mechanism uses proxies; annotations may be enforced via interceptors, code generation, bytecode weaving, or other techniques. When discussing **unintercepted self-invocation**, we are referring to the **proxy-based interception model**.
 
-### JDK dynamic proxy và class-based proxy
+### JDK dynamic proxies and class-based proxies
 
-Trong hệ sinh thái Java, hai chiến lược thường gặp là:
+In the Java ecosystem, two common strategies are:
 
-| Kiểu proxy | Cách hoạt động khái quát | Điều cần kiểm tra |
+| Proxy style | General mechanism | What to check |
 | --- | --- | --- |
-| **Interface-based proxy** | Đối tượng proxy triển khai interface và chuyển lời gọi tới target | Consumer cần gọi qua interface; phương thức chỉ có trên concrete class có thể không được proxy phơi ra |
-| **Class-based proxy** | Tạo lớp con/biến thể để chặn các phương thức có thể override | `final` class/method và giới hạn visibility có thể làm phương thức không thể được chặn theo cơ chế subclass |
+| **Interface-based proxy** | Proxy object implements interfaces and forwards calls to target | Consumers must invoke via interfaces; methods only on the concrete class may not be exposed by the proxy |
+| **Class-based proxy** | Generates a subclass/variant to intercept overridable methods | `final` classes/methods and visibility limits can prevent methods from being intercepted via subclassing |
 
-Trong Spring AOP, lựa chọn proxy dựa trên interface hay dựa trên lớp phụ thuộc cấu hình và điều kiện cụ thể. Không nên thiết kế service chỉ dựa vào giả định mọi phương thức đều có thể bị chặn. Đặc biệt, một phương thức `final` không thể được override bằng class-based proxy thông thường; một phương thức `private` không thể bị override từ lớp con.
+In Spring AOP, choosing interface-based or class-based proxies depends on configuration and specific conditions. Do not design services assuming every method can always be intercepted. In particular, a `final` method cannot be overridden by a standard class-based proxy; a `private` method cannot be overridden from a subclass.
 
-Đừng trói mã nghiệp vụ vào việc đoán class runtime từ `getClass()` hay cast sang implementation cụ thể nếu dependency được khai báo qua interface: proxy có thể là một kiểu runtime khác target. Ngoài ra, **danh tính proxy không tự đồng nghĩa danh tính target**; với scoped proxy, target có thể thay đổi theo scope mặc dù tham chiếu proxy được giữ nguyên.
+Do not tie business code to guessing runtime classes via `getClass()` or casting to concrete implementations when dependencies are declared via interfaces: a proxy can have a different runtime class from the target. Moreover, **proxy identity does not automatically equal target identity**; with a scoped proxy, the target can change per scope even while the proxy reference stays identical.
 
-## 3. Self-invocation: gọi cùng một phương thức nhưng đi đường khác
+## 3. Self-Invocation: Calling the Same Method Through a Different Path
 
-Giả sử một service có phương thức gọi nội bộ đến phương thức cần transaction:
+Suppose a service has a method that internally calls a transactional method:
 
 ~~~java
-// Ví dụ Spring mang tính minh họa; cần các dependency của Spring.
+// Illustrative Spring example; requires Spring dependencies.
 @Service
 class InvoiceService {
     public void runBatch() {
-        processOne(); // tương đương this.processOne()
+        processOne(); // equivalent to this.processOne()
     }
 
     @Transactional
     public void processOne() {
-        // Lưu một hóa đơn.
+        // Save an invoice.
     }
 }
 ~~~
 
-Khi một thành phần khác gọi `invoiceService.processOne()` **qua transactional proxy**, interceptor có cơ hội mở/đóng transaction theo cấu hình. Khi `runBatch()` của target gọi `this.processOne()`, lời gọi nội bộ **không đi qua proxy**, nên annotation `@Transactional` trên `processOne()` **không được áp dụng chỉ bởi lời gọi đó** trong proxy mode.
+When another component calls `invoiceService.processOne()` **through the transactional proxy**, the interceptor has a chance to open/close a transaction per configuration. When `runBatch()` on the target calls `this.processOne()`, the internal call **does not pass through the proxy**, so `@Transactional` on `processOne()` **is not applied by that call alone** in proxy mode.
 
-**Không nên diễn giải thành “chắc chắn không có transaction”.** Nếu `runBatch()` đã được gọi trong một transaction khác, `processOne()` có thể chạy trong transaction đang có; điều bị bỏ qua là **lớp interception riêng dành cho lời gọi nội bộ**. Điều tương tự đặc biệt quan trọng với yêu cầu `REQUIRES_NEW`, caching hoặc async.
+**Do not misinterpret this as "definitely no transaction."** If `runBatch()` was already called inside another transaction, `processOne()` may execute inside the existing transaction; what is bypassed is **the dedicated interception layer for the internal call**. The same distinction is especially critical for `REQUIRES_NEW`, caching, or async execution.
 
 ~~~mermaid
 flowchart TD
-    External["Lời gọi từ bên ngoài"] --> Proxy["Proxy"]
-    Proxy --> Target["Target.processOne(): interception áp dụng"]
+    External["External call"] --> Proxy["Proxy"]
+    Proxy --> Target["Target.processOne(): interception applies"]
     Other["Target.runBatch()"] --> Self["this.processOne()"]
-    Self --> Bypass["Bỏ qua proxy: không áp dụng advice riêng cho lời gọi đó"]
+    Self --> Bypass["Bypasses proxy: no dedicated advice applied for that call"]
 ~~~
 
-Hướng xử lý là xem lại **ranh giới hành vi**, không tự động tìm mẹo để gọi proxy qua chính nó:
+The fix is to revisit **behavioral boundaries**, rather than immediately looking for tricks to invoke the proxy through itself:
 
-1. Nếu `runBatch()` thực sự phải chịu một transaction, khai báo transaction ở **entry point đúng** và hiểu phạm vi giao dịch.
-2. Nếu `processOne()` cần chính sách riêng, tách chức năng sang một collaborator khác và inject collaborator đó qua constructor, để lời gọi đi qua ranh giới service.
-3. Cân nhắc một API điều phối cấp trên thay vì gắn annotation lên nhiều phương thức nội bộ.
-4. Chỉ dùng truy cập proxy từ bên trong, self-injection hoặc weaving khi thật sự hiểu kỹ thuật và đánh đổi; đó thường không phải lời giải mặc định cho thiết kế.
+1. If `runBatch()` genuinely needs a transaction, declare the transaction at the **right entry point** and understand the transaction scope.
+2. If `processOne()` needs its own policy, extract that functionality into another collaborator and inject it via constructor so calls cross a service boundary.
+3. Consider a higher-level orchestrating API instead of annotating many internal methods.
+4. Only use internal proxy lookup, self-injection, or weaving when you truly understand the mechanics and trade-offs; they are rarely the default design solution.
 
-**Khả năng bị intercept phụ thuộc cơ chế thực thi.** Với AspectJ weaving hoặc các cơ chế không dựa trên proxy, hành vi self-invocation có thể khác. Khi cần kết luận về một annotation cụ thể, phải kiểm tra phương thức thực sự được framework intercept theo cấu hình hiện tại.
+**Whether interception occurs depends on the execution mechanism.** With AspectJ weaving or non-proxy mechanisms, self-invocation behavior may differ. To draw conclusions about a specific annotation, inspect how methods are actually intercepted by the framework under the current configuration.
 
-## 4. Proxy và phương thức bất đồng bộ, caching, security
+## 4. Proxies and Async, Caching, and Security Methods
 
-Cùng một lỗi ranh giới có thể xuất hiện ở nhiều hành vi do framework bổ sung:
+The same boundary error can appear across many framework-added behaviors:
 
-| Mục đích | Kỳ vọng khi gọi qua proxy | Rủi ro khi tự gọi trong target |
+| Purpose | Expectation when called via proxy | Risk on self-invocation within target |
 | --- | --- | --- |
-| Transaction | Interceptor thiết lập/kết thúc transaction | Lời gọi nội bộ bỏ qua advice transaction của phương thức được gọi |
-| Caching | Advice tra cache/ghi cache | Lời gọi nội bộ có thể chạy thẳng logic, không đi qua cache |
-| Async | Advice chuyển công việc sang executor | Lời gọi nội bộ có thể chạy đồng bộ trên thread hiện tại |
-| Security | Advice kiểm tra quyền trước khi gọi | Lời gọi nội bộ có thể bỏ qua kiểm tra ở proxy boundary |
-| Metrics/retry | Advice đếm, đo, retry | Lời gọi nội bộ không chịu chính sách advice mong đợi |
+| Transaction | Interceptor starts/ends transaction | Internal call bypasses transaction advice of the called method |
+| Caching | Advice checks/populates cache | Internal call may run logic directly without checking cache |
+| Async | Advice offloads work to executor | Internal call may run synchronously on the current thread |
+| Security | Advice checks permissions before invoking | Internal call may bypass checks at the proxy boundary |
+| Metrics/retry | Advice counts, measures, retries | Internal call does not receive expected advice policy |
 
-Bảng trên áp dụng khi chức năng được thực thi **qua proxy**. Framework có thể dùng cơ chế khác hoặc quy định khác về vị trí chặn. Đừng coi annotation là lời hứa áp dụng ở mọi kiểu lời gọi.
+This table applies when the feature is implemented **via proxies**. Frameworks may use other mechanisms or rules regarding interception points. Never treat annotations as a guarantee that applies regardless of call path.
 
-Một hệ quả thiết kế: **nếu một chính sách bảo mật là bất biến bắt buộc của nghiệp vụ, không nên chỉ phụ thuộc vào giả định mọi lời gọi đều đi qua một proxy duy nhất**. Cần bảo đảm điểm kiểm tra quyền được đặt tại ranh giới có thể kiểm soát và được kiểm thử qua các đường gọi thực tế.
+A design consequence: **if a security policy is a mandatory business invariant, do not rely solely on assuming every call goes through a single proxy**. Ensure permission checks are placed at controllable boundaries and tested across real call paths.
 
-## 5. Scope: ai đang chia sẻ object nào?
+## 5. Scope: Who Is Sharing Which Object?
 
-**Scope** quy định khoảng thời gian hoặc ngữ cảnh mà container tái sử dụng instance. Các phạm vi điển hình:
+**Scope** defines the time window or context within which a container reuses an instance. Typical scopes:
 
-| Scope | Cách hiểu | Lưu ý |
+| Scope | How to understand it | Notes |
 | --- | --- | --- |
-| **Singleton của container** | Một instance cho một bean definition trong một container/application context, theo quy tắc framework | Không đồng nghĩa một instance trong toàn JVM, và không mặc định thread-safe |
-| **Prototype/transient** | Container tạo instance mới khi có yêu cầu resolve tương ứng | Nếu inject một lần vào singleton, singleton thường giữ chính instance đó; không tự đổi mới theo từng lần gọi phương thức |
-| **Request-scoped** | Cùng instance trong một request, khác instance giữa các request | Không phải mọi luồng bất đồng bộ đều tự có request context |
-| **Session-/job-/custom-scoped** | Chia sẻ theo session hoặc đơn vị công việc được framework định nghĩa | Phải xác định scope bắt đầu/kết thúc, trách nhiệm đóng và isolation |
+| **Container singleton** | One instance per bean definition within one container/application context, per framework rules | Not synonymous with one instance across the entire JVM, and not thread-safe by default |
+| **Prototype/transient** | Container creates a new instance when a corresponding resolution request occurs | If injected once into a singleton, the singleton normally keeps that same instance; it does not refresh automatically per method call |
+| **Request-scoped** | Same instance within one request, different instances across requests | Not every asynchronous thread automatically has a request context |
+| **Session-/job-/custom-scoped** | Shared within a session or framework-defined unit of work | Must define scope start/end, closing responsibility, and isolation |
 
-Một nhầm lẫn quen thuộc là **singleton + prototype**:
+A familiar confusion is **singleton + prototype**:
 
 ~~~java
-// Minh họa ý tưởng: dependency được resolve một lần khi tạo consumer.
+// Conceptual illustration: dependency is resolved once when creating the consumer.
 final class ReportScheduler {
     private final ReportWorker worker;
 
@@ -170,9 +170,9 @@ final class ReportScheduler {
 }
 ~~~
 
-Nếu `ReportScheduler` sống toàn ứng dụng và `ReportWorker` được truyền vào constructor **một lần**, thì scheduler tiếp tục dùng **cùng tham chiếu worker** qua nhiều lần `run()`. Đăng ký worker là prototype ở container **không tự khiến mỗi lần gọi `run()` tạo worker mới**.
+If `ReportScheduler` lives for the entire application and `ReportWorker` is passed into its constructor **once**, the scheduler continues using **the same worker reference** across multiple `run()` calls. Registering the worker as prototype in the container **does not automatically make each `run()` call create a new worker**.
 
-Khi cần **một worker cho mỗi lần chạy**, hãy thiết kế một factory/provider được inject:
+When you need **one worker per run**, design an injected factory/provider:
 
 ~~~java
 import java.util.Objects;
@@ -192,30 +192,30 @@ final class ReportScheduler {
 }
 ~~~
 
-Ở đây, factory/provider phải có **hợp đồng tạo mới theo job**, chứ không chỉ có kiểu `Supplier<ReportWorker>`. Nếu worker giữ tài nguyên, caller hoặc owner của job còn cần đóng nó đúng lúc. Provider có thể trả object dùng chung hoặc scoped object tùy cách cấu hình; bản thân `get()` không cam kết “mới”.
+Here, the factory/provider must have a **contract to create a new instance per job**, not just the `Supplier<ReportWorker>` type. If the worker holds resources, the caller or job owner also needs to close it at the right time. A provider can return a shared object or a scoped object depending on how it is configured; `get()` itself does not promise "new."
 
-## 6. Scoped proxy: một tham chiếu, nhiều target theo ngữ cảnh
+## 6. Scoped Proxies: One Reference, Multiple Targets by Context
 
-Giả sử một controller/service dùng chung toàn ứng dụng cần lấy `RequestContext` riêng của từng HTTP request. Tiêm trực tiếp target request-scoped vào singleton ở thời điểm tạo singleton có thể không phù hợp hoặc thất bại khi scope chưa hoạt động.
+Suppose an application-wide controller/service needs a `RequestContext` specific to each HTTP request. Injecting a request-scoped target directly into a singleton when constructing the singleton may be inappropriate or fail when no scope is active.
 
-Một **scoped proxy** có thể giải quyết việc **trì hoãn lựa chọn target**: singleton giữ một proxy, và mỗi lần gọi phương thức, proxy tìm target của request hiện tại.
+A **scoped proxy** can solve **deferring target selection**: the singleton holds one proxy, and on each method call, the proxy locates the current request's target.
 
 ~~~mermaid
 flowchart TB
-    Singleton["Singleton ReportFacade"] --> P["RequestContext proxy (cùng reference)"]
+    Singleton["Singleton ReportFacade"] --> P["RequestContext proxy (same reference)"]
     P -->|"Request A"| A["RequestContext target A"]
     P -->|"Request B"| B["RequestContext target B"]
 ~~~
 
-Những điều quan trọng:
+Important points:
 
-- **Proxy được inject có thể giữ cùng tham chiếu** trong singleton, nhưng target đằng sau có thể là **instance khác nhau ở request khác nhau**.
-- Gọi proxy **ngoài scope hợp lệ** có thể gây lỗi hoặc hành vi riêng của framework; không được mặc định có request context ở một background thread.
-- Lưu **target request-scoped** vào field singleton khác với lưu **proxy**. Nếu lấy target của request A rồi giữ lâu dài, có thể làm rò dữ liệu giữa request hoặc dùng object sau khi request kết thúc.
-- Proxy không làm dữ liệu request trở thành thread-safe; khi async, cơ chế truyền scope/context cần được framework và ứng dụng xác định rõ.
-- Dùng proxy khi cần **resolve theo scope hiện tại**. Nếu chỉ cần một giá trị như request ID, truyền nó làm **tham số phương thức** có thể đơn giản hơn.
+- **The injected proxy can remain the same reference** inside the singleton, while the underlying target can be **different instances for different requests**.
+- Calling the proxy **outside a valid scope** can throw an error or trigger framework-specific behavior; never assume a background thread automatically has a request context.
+- Storing a **request-scoped target** in a singleton field differs from storing a **proxy**. Retrieving request A's target and holding it long-term can leak data across requests or use an object after its request ends.
+- A proxy does not make request data thread-safe; in async execution, scope/context propagation must be clearly defined by the framework and application.
+- Use a proxy when you need **resolution against the current scope**. If you only need a value like a request ID, passing it as a **method parameter** can be simpler.
 
-Ví dụ Spring mang tính định hướng (không chạy bằng Java thuần):
+Directional Spring example (does not run in plain Java):
 
 ~~~java
 @Component
@@ -225,47 +225,47 @@ Ví dụ Spring mang tính định hướng (không chạy bằng Java thuần):
 )
 class RequestContext {
     String requestId() {
-        // Giá trị gắn với request hiện tại.
+        // Value bound to the current request.
         return "...";
     }
 }
 ~~~
 
-Trong Spring còn có các annotation và cách cấu hình request scope khác. Đoạn code chỉ minh họa cơ chế **proxyMode**, không mô tả đầy đủ cách lấy request ID thật hoặc bảo đảm có request đang hoạt động.
+Spring also offers other annotations and ways to configure request scope. This snippet only illustrates the **`proxyMode`** mechanism, not how to obtain a real request ID or guarantee an active request.
 
-### Provider và scoped proxy khác nhau thế nào?
+### How do providers and scoped proxies differ?
 
-Scoped proxy khiến việc **lấy target** có thể được ẩn sau một phương thức gọi trên proxy. Provider như `ObjectProvider<RequestContext>` của Spring khiến hành động **lấy target** được thể hiện rõ ở thời điểm gọi `getObject()`.
+A scoped proxy hides **target retrieval** behind a normal method call on the proxy. A provider such as Spring's `ObjectProvider<RequestContext>` makes **fetching the target** explicit at the `getObject()` call site.
 
-Cả hai đều có thể phù hợp, nhưng không phải hoán đổi mà không xét ràng buộc:
+Both can be suitable, yet cannot be swapped without considering constraints:
 
-- **Scoped proxy** thuận tiện khi consumer dùng một API thông thường và mọi lời gọi diễn ra trong scope.
-- **Provider/factory** rõ ràng hơn khi cần chủ động quyết định lúc nào lấy hoặc tạo một dependency, hoặc cần xử lý trường hợp scope chưa có.
-- **Truyền context vào phương thức** thường rõ nhất khi nó chỉ là dữ liệu của một lần chạy, không phải collaborator lâu dài.
+- **Scoped proxies** are convenient when the consumer uses a normal API and all calls happen inside the scope.
+- **Providers/factories** are clearer when you need explicit control over when to fetch or construct a dependency, or handle cases where no scope is active.
+- **Passing context into methods** is usually clearest when it is simply data for a single execution rather than a long-lived collaborator.
 
-Không nên dùng scoped proxy/provider chỉ để che vòng phụ thuộc A → B → A. Nếu quan hệ nghiệp vụ vẫn có vòng, việc khởi tạo qua container thành công không có nghĩa thiết kế đã hợp lý.
+Do not use scoped proxies/providers merely to hide an A → B → A circular dependency. If business relationships still form a cycle, succeeding at container initialization does not mean the design is sound.
 
-## 7. Lifecycle callback: lúc nào dependency thực sự sẵn sàng?
+## 7. Lifecycle Callbacks: When Are Dependencies Truly Ready?
 
-Ngoài constructor, container có thể hỗ trợ callback ở các giai đoạn **sau khởi tạo** và **trước hủy**. Trong hệ sinh thái Java, các annotation thường gặp là `@PostConstruct` và `@PreDestroy` (phụ thuộc thư viện/API của framework).
+Beyond constructors, containers may support callbacks for **post-initialization** and **pre-destruction** phases. In the Java ecosystem, common annotations are `@PostConstruct` and `@PreDestroy` (depending on framework libraries/APIs).
 
-Một vòng đời khái quát của target do container quản lý có thể hình dung:
+A general lifecycle of a container-managed target can be visualized as:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo instance qua constructor"] --> B["Cấp dependency còn lại, nếu có"]
-    B --> C["Callback / xử lý khởi tạo"]
-    C --> D["Áp dụng post-processing, proxy theo cơ chế framework"]
-    D --> E["Bàn giao object/proxy để sử dụng"]
-    E --> F["Kết thúc scope hoặc đóng container"]
-    F --> G["Callback hủy và giải phóng tài nguyên"]
+    A["Instantiate via constructor"] --> B["Supply remaining dependencies, if any"]
+    B --> C["Init callback / setup"]
+    C --> D["Apply post-processing, proxies per framework mechanics"]
+    D --> E["Hand off object/proxy for use"]
+    E --> F["Scope ends or container closes"]
+    F --> G["Destroy callback and release resources"]
 ~~~
 
-**Đây là sơ đồ khái niệm, không phải thứ tự cứng cho mọi framework.** Thứ tự giữa callback, bean post-processor và tạo proxy có thể có những pha khác nhau; một số proxy có thể xuất hiện trong quá trình xử lý đặc biệt. Người viết code nên dựa trên **hợp đồng lifecycle của framework cụ thể**, không tự suy rằng mọi advice đã có hiệu lực ngay trong callback khởi tạo.
+**This is a conceptual diagram, not a rigid order for every framework.** Ordering among callbacks, bean post-processors, and proxy creation can have different phases; some proxies may appear during special processing. Code authors should rely on **the specific framework's lifecycle contract**, never assuming all advice is already active inside an init callback.
 
-### Constructor: thiết lập invariant, chưa phải nơi dùng hết tính năng container
+### Constructor: establish invariants, not the place to use every container feature
 
-Đối với dependency **bắt buộc**, constructor injection cho phép kiểm tra `null` và giữ field `private final`:
+For **required** dependencies, constructor injection enables `null` checks and `private final` fields:
 
 ~~~java
 final class InvoiceService {
@@ -277,16 +277,16 @@ final class InvoiceService {
 }
 ~~~
 
-Trong trường hợp dependency được field/setter injection, constructor của target có thể chạy **trước** khi những field đó được container inject. Không gọi phương thức phụ thuộc vào field-injected collaborator từ constructor nếu chưa có bảo đảm phù hợp.
+When dependencies use field/setter injection, the target constructor can run **before** the container injects those fields. Do not call methods relying on field-injected collaborators from a constructor unless guaranteed properly.
 
-Đừng làm việc nặng, khởi tạo thread nền hoặc phát ra event từ constructor chỉ vì container đang tạo object: đối tượng có thể chưa hoàn tất wiring, và nếu bootstrap thất bại, tài nguyên đang chạy có thể khó được dọn.
+Do not perform heavy work, start background threads, or emit events from a constructor just because the container is instantiating the object: the object may not be fully wired yet, and if bootstrap fails, running resources can be hard to clean up.
 
-### `@PostConstruct`: công việc khởi tạo có kiểm soát
+### `@PostConstruct`: controlled initialization work
 
-Một callback sau khi dependency đã được cung cấp thường thích hợp để kiểm tra cấu hình hoặc chuẩn bị **tài nguyên do bean sở hữu**, khi đó là hợp đồng được framework hỗ trợ:
+A callback after dependencies are supplied is often suitable for validating configuration or preparing **bean-owned resources**, when supported by the framework contract:
 
 ~~~java
-// Ví dụ framework: cần import và dependency phù hợp.
+// Framework example: requires appropriate imports and dependencies.
 @Component
 class LookupAdapter {
     private final DataClient client;
@@ -297,82 +297,82 @@ class LookupAdapter {
 
     @PostConstruct
     void initialize() {
-        // Kiểm tra hoặc chuẩn bị trạng thái cục bộ cần thiết.
+        // Validate or prepare necessary local state.
     }
 }
 ~~~
 
-Cần tránh:
+Avoid:
 
-- Gọi business workflow hoặc truy cập hệ thống ngoài với tác dụng phụ khó retry mà không có chính sách rõ ràng.
-- Gọi một phương thức cần `@Transactional`, `@Async` hoặc `@Cacheable` bằng `this.method()` rồi mặc định proxy sẽ intercept.
-- Giả định tất cả listener/bean khác đã sẵn sàng ở đúng thời điểm callback của bean hiện tại chạy.
-- Tạo thread mà không quản lý cách dừng và liên hệ với scope.
+- Calling business workflows or external systems with hard-to-retry side effects without an explicit policy.
+- Calling a method needing `@Transactional`, `@Async`, or `@Cacheable` via `this.method()` and assuming a proxy will intercept it.
+- Assuming all other listeners/beans are already ready at the exact moment the current bean's callback runs.
+- Spawning threads without managing how they stop and relate to scope.
 
-Nếu khởi tạo cần dựa vào **toàn bộ ứng dụng đã sẵn sàng**, có thể cần một sự kiện lifecycle cao hơn (ví dụ application-ready hook) theo framework, thay vì callback riêng của từng bean.
+If initialization depends on **the entire application being ready**, you may need a higher-level lifecycle event (such as a framework application-ready hook) rather than an individual bean callback.
 
-### `@PreDestroy`: thu hồi đúng tài nguyên được sở hữu
+### `@PreDestroy`: reclaiming owned resources properly
 
-Một bean tạo thread pool, socket, client hoặc timer thường cần xác định **ai đóng** và **khi nào**:
+A bean that creates a thread pool, socket, client, or timer usually needs to clarify **who closes** and **when**:
 
 ~~~java
-// Minh họa framework; không phải chương trình Java thuần độc lập.
+// Framework illustration; not a standalone plain-Java program.
 @Component
 class PollingAdapter {
     private final ManagedScheduler scheduler;
 
     @PreDestroy
     void shutdown() {
-        // Chỉ đóng nếu bean thật sự là owner của scheduler.
+        // Close only if this bean truly owns the scheduler.
     }
 }
 ~~~
 
-`@PreDestroy` phụ thuộc scope và cơ chế quản lý của framework. Ví dụ trong Spring, việc tự động gọi destruction callback cho **prototype-scoped bean** không giống singleton: container thường tạo và bàn giao prototype, còn client cần tự quản lý hủy/giải phóng sau đó. Không được mặc định mọi instance do container tạo đều có callback hủy được gọi tự động.
+`@PreDestroy` depends on scope and framework management. In Spring, for example, automatic invocation of destruction callbacks for **prototype-scoped beans** differs from singletons: the container typically builds and hands off prototypes, leaving the client to manage destruction/release afterward. Never assume every container-created instance gets an automatic destroy callback.
 
-Nếu dependency được **inject để sử dụng** nhưng do application runtime hoặc bean khác sở hữu, consumer **không nên tự đóng nó** chỉ vì consumer đang bị hủy. Việc đóng nhầm tài nguyên dùng chung có thể gây lỗi cho các đối tượng còn sống.
+If a dependency is **injected for use** yet owned by the application runtime or another bean, the consumer **should not close it itself** just because the consumer is being destroyed. Accidentally closing a shared resource can break still-living objects.
 
-## 8. Kết hợp proxy, scope và lifecycle: các trường hợp dễ sai
+## 8. Combining Proxies, Scopes, and Lifecycles: Error-Prone Cases
 
-Ba cơ chế có thể tác động lên nhau.
+The three mechanisms can interact with one another.
 
-| Tình huống | Điều tưởng đúng | Điều thực tế cần xác minh |
+| Situation | What seems right | What actually needs verifying |
 | --- | --- | --- |
-| Singleton được inject proxy đến request bean | “Singleton giữ một request bean mãi” | Tham chiếu proxy có thể giữ nguyên nhưng target thay theo request |
-| Singleton giữ concrete request bean lấy một lần | “Container tự đổi target” | Nếu không có scoped proxy/provider đúng cách, singleton có thể giữ một instance cũ |
-| Method `@Transactional` gọi bằng `this` | “Annotation luôn tạo transaction” | Trong proxy mode, self-invocation không đi qua transactional advice |
-| `@PostConstruct` gọi method có advice | “Bean đã được framework quản lý nên advice chắc chắn chạy” | Pha initialization có thể chưa ở ranh giới proxy như lúc client gọi |
-| Bean prototype được inject vào singleton một lần | “Prototype nghĩa là mới mỗi lần gọi method” | Singleton giữ tham chiếu đã inject; muốn mới theo thao tác phải dùng factory/provider |
-| Bean đóng container nhưng tài nguyên còn được dùng ở thread khác | “Callback hủy chỉ chạy khi hết mọi lời gọi” | Shutdown và tác vụ đồng thời cần điều phối rõ |
-| Request scope được dùng trong background task | “Task luôn tự có request context” | Scope/context propagation phải có cơ chế cụ thể, có thể không tồn tại |
-| Scoped proxy có identity ổn định | “Proxy = cùng target ở mọi request” | Identity của proxy và target là hai chuyện khác nhau |
+| Singleton injected with proxy to request bean | "Singleton holds one request bean forever" | The proxy reference may stay constant while the target changes per request |
+| Singleton holds concrete request bean fetched once | "Container swaps the target automatically" | Without a proper scoped proxy/provider, the singleton may retain a stale instance |
+| `@Transactional` method called via `this` | "Annotation always creates a transaction" | In proxy mode, self-invocation bypasses transactional advice |
+| `@PostConstruct` calls advised method | "Bean is framework-managed so advice definitely runs" | Initialization phase may not yet sit at the same proxy boundary as client calls |
+| Prototype bean injected into singleton once | "Prototype means new on every method call" | Singleton keeps the injected reference; per-operation creation requires a factory/provider |
+| Bean closes container while resource is still used on another thread | "Destroy callback only runs once all calls finish" | Shutdown and concurrent tasks need explicit coordination |
+| Request scope used inside background task | "Task always automatically has request context" | Scope/context propagation requires an explicit mechanism and may not exist |
+| Scoped proxy has stable identity | "Proxy = same target across every request" | Proxy identity and target identity are two different things |
 
-Một ví dụ nguy hiểm hơn: business service singleton giữ một `RequestContext` mutable của request đầu tiên. Kể cả có đồng bộ hóa mọi phương thức, **lỗi scope** vẫn tồn tại vì object về mặt nghiệp vụ gắn với request sai. Thread-safety không thay thế quyết định đúng về lifetime.
+An even more dangerous case: a singleton business service holds a mutable `RequestContext` from the first request. Even if every method is synchronized, the **scope bug** remains because the object belongs to the wrong request from a business standpoint. Thread safety does not substitute for getting lifetimes right.
 
-## 9. Thực hành Java 17: decorator proxy, request scope và callback thủ công
+## 9. Plain-Java 17 Practice: Manual Decorator Proxy, Request Scope, and Callbacks
 
-Để nhìn rõ cơ chế, ta tự viết một chương trình Java thuần gồm:
+To see the mechanics clearly, let us write a plain-Java program containing:
 
-- Một **ReportStore** dùng chung, có `start()` và `close()` để minh họa callback khởi tạo/hủy.
-- Một **RequestContext** chỉ hợp lệ khi unit/request còn mở.
-- Một **ReportService** nhận dependencies qua constructor.
-- Một **TracingProxy** triển khai cùng interface, chặn lời gọi từ bên ngoài nhưng **không chặn lời gọi `this.render(...)` bên trong target**.
-- Một **RequestScope** tạo proxy theo request, trả cùng proxy trong scope và khác proxy giữa các scope.
-- Một composition root tạo store dùng chung, mở/đóng request scope và đóng store khi kết thúc.
+- A shared **ReportStore**, with `start()` and `close()` to illustrate init/destroy callbacks.
+- A **RequestContext** valid only while its unit/request remains open.
+- A **ReportService** receiving dependencies via constructor.
+- A **TracingProxy** implementing the same interface, intercepting external calls yet **not intercepting `this.render(...)` calls inside the target**.
+- A **RequestScope** creating a proxy per request, returning the same proxy within a scope and different proxies across scopes.
+- A composition root creating the shared store, opening/closing request scopes, and closing the store at the end.
 
-**Đây là mô phỏng bằng Java thuần, không phải bản cài đặt Spring AOP hay request scope của một framework thật.** Nó cho phép quan sát những nguyên lý có liên quan trước khi học cú pháp của DI container.
+**This is a plain-Java simulation, not an implementation of Spring AOP or a real framework's request scope.** It lets you observe the relevant principles before learning DI container syntax.
 
-Lưu toàn bộ mã dưới đây vào `Main.java`; yêu cầu **Java 17 trở lên**:
+Save all the code below into `Main.java`; requires **Java 17 or later**:
 
 ~~~java
 import java.util.Objects;
 
-// Hợp đồng hạ tầng có phạm vi toàn ứng dụng trong ví dụ console.
+// Infrastructure contract with application-wide scope in the console example.
 interface ReportStore {
     String save(String requestId, String reportName);
 }
 
-// Tài nguyên cần được khởi tạo và đóng bởi composition root.
+// Resource that must be started and closed by the composition root.
 final class LifecycleReportStore implements ReportStore, AutoCloseable {
     private boolean started;
     private boolean closed;
@@ -408,7 +408,7 @@ final class LifecycleReportStore implements ReportStore, AutoCloseable {
     }
 }
 
-// Dữ liệu có vòng đời ngắn; bị từ chối sử dụng khi request đã kết thúc.
+// Short-lived data; rejects usage once the request has ended.
 final class RequestContext implements AutoCloseable {
     private final String requestId;
     private boolean active = true;
@@ -438,7 +438,7 @@ interface ReportOperations {
     String renderTwice(String reportName);
 }
 
-// Target nghiệp vụ: không biết proxy hoặc container.
+// Business target: unaware of proxies or containers.
 final class ReportService implements ReportOperations {
     private final RequestContext context;
     private final ReportStore store;
@@ -458,12 +458,12 @@ final class ReportService implements ReportOperations {
 
     @Override
     public String renderTwice(String reportName) {
-        // Gọi vào chính target, KHÔNG đi qua TracingProxy.
+        // Calls the target itself, NOT going through TracingProxy.
         return render(reportName) + " | " + render(reportName);
     }
 }
 
-// Decorator đóng vai trò proxy minh họa: chặn lời gọi bên ngoài.
+// Decorator acting as an illustrative proxy: intercepts external calls.
 final class TracingProxy implements ReportOperations {
     private final ReportOperations target;
     private int interceptedCalls;
@@ -491,7 +491,7 @@ final class TracingProxy implements ReportOperations {
     }
 }
 
-// Mỗi RequestScope cấp cùng proxy; request mới cấp proxy khác.
+// Each RequestScope supplies the same proxy; new requests supply different proxies.
 final class RequestScope implements AutoCloseable {
     private final RequestContext context;
     private final ReportStore store;
@@ -524,11 +524,11 @@ final class RequestScope implements AutoCloseable {
     }
 }
 
-// Composition root: quản lý tài nguyên ứng dụng và từng scope riêng.
+// Composition root: manages application resource and individual scopes.
 public class Main {
     public static void main(String[] args) {
         try (LifecycleReportStore store = new LifecycleReportStore()) {
-            // Tương tự init callback, do bootstrap gọi rõ ràng.
+            // Similar to an init callback, invoked explicitly by bootstrap.
             store.start();
 
             ReportOperations fromFirstRequest;
@@ -567,14 +567,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 STORE STARTED
@@ -591,24 +591,24 @@ Saved reports: 4
 STORE CLOSED
 ~~~
 
-### Phân tích những gì đã xảy ra
+### Analyzing what happened
 
-1. **Lifecycle:** composition root tạo store và gọi `start()` trước khi lắp service; `try-with-resources` đóng store cuối chương trình. Trong framework, callback khởi tạo/hủy có thể được điều phối bằng cơ chế lifecycle.
-2. **Constructor injection:** `ReportService` yêu cầu `RequestContext` và `ReportStore` ngay tại constructor. Service không biết chúng được tạo bằng tay hay từ container.
-3. **Scope:** `RequestScope.reports()` trả cùng một proxy khi được gọi nhiều lần trong request A; scope B tạo proxy/target riêng. `ReportStore` vẫn là đối tượng dùng chung ở cả hai scope.
-4. **Proxy boundary:** `fromFirstRequest.render("daily")` đi qua `TracingProxy` nên tăng bộ đếm chặn một lần.
-5. **Self-invocation:** `renderTwice("weekly")` chỉ đi qua proxy **một lần** ở entry call. Hai lời gọi `render(...)` nằm trong `ReportService`, nên không chạy `TracingProxy.render`; tổng số thao tác lưu tăng thêm hai nhưng số lượt intercept chỉ tăng thêm một.
-6. **Tài nguyên và ranh giới scope:** request mới không tự giữ tham chiếu tới target request cũ. Store được đóng sau các request, không bị đóng khi một request kết thúc.
+1. **Lifecycle:** the composition root creates the store and calls `start()` before assembling services; `try-with-resources` closes the store at the end of the program. In a framework, init/destroy callbacks can be coordinated by lifecycle mechanisms.
+2. **Constructor injection:** `ReportService` requires `RequestContext` and `ReportStore` right in its constructor. The service does not know whether they were created manually or by a container.
+3. **Scope:** `RequestScope.reports()` returns the same proxy when called multiple times within request A; scope B creates a separate proxy/target. `ReportStore` remains the shared object across both scopes.
+4. **Proxy boundary:** `fromFirstRequest.render("daily")` passes through `TracingProxy`, incrementing the interception counter once.
+5. **Self-invocation:** `renderTwice("weekly")` passes through the proxy **once** on the entry call. Both `render(...)` calls are inside `ReportService`, so `TracingProxy.render` does not run; total saves increase by two while intercepted calls increase by only one.
+6. **Resources and scope boundaries:** a new request does not retain references to the old request's target. The store is closed after all requests, not when a single request finishes.
 
-**Lưu ý:** ví dụ tạo **proxy khác cho từng request**. Một scoped proxy do container cung cấp có thể dùng **cùng proxy được inject vào singleton** nhưng đổi **target theo request**, như mô tả ở phần 6. Mô hình Java thuần ở đây tập trung vào cùng identity trong một scope và thao tác ủy quyền; không sao chép chính xác toàn bộ hành vi scoped proxy của Spring.
+**Note:** this example creates **different proxies per request**. A container-provided scoped proxy can use **the same proxy injected into a singleton** while swapping the **target per request**, as described in section 6. The plain-Java model here focuses on identity within a scope and delegation; it does not replicate every detail of Spring's scoped proxy behavior.
 
-Ví dụ dùng trạng thái mutable không có đồng bộ và chủ động chạy **tuần tự một luồng**. Không thể suy từ ví dụ rằng `LifecycleReportStore`, `RequestScope` hay `TracingProxy` an toàn nếu nhiều thread truy cập đồng thời.
+The example uses unsynchronized mutable state and intentionally runs **sequentially on a single thread**. You cannot infer from this example that `LifecycleReportStore`, `RequestScope`, or `TracingProxy` are safe under concurrent multi-threaded access.
 
-## 10. Kiểm thử: nhận diện boundary, identity và lifecycle
+## 10. Testing: Recognizing Boundaries, Identity, and Lifecycles
 
-Có thể viết kiểm thử không cần DI framework để chứng minh cơ chế proxy và scope dự kiến, rồi kiểm thử tích hợp riêng để xác nhận cấu hình framework thực sự tạo đúng proxy/scoped target.
+You can write tests without a DI framework to verify expected proxy and scope semantics, then write separate integration tests to verify that framework configuration actually creates the right proxies/scoped targets.
 
-Lưu đoạn sau vào `FrameworkDiSemanticsTest.java` trong cùng thư mục với `Main.java`:
+Save the following into `FrameworkDiSemanticsTest.java` in the same directory as `Main.java`:
 
 ~~~java
 public class FrameworkDiSemanticsTest {
@@ -621,7 +621,7 @@ public class FrameworkDiSemanticsTest {
     public static void main(String[] args) {
         LifecycleReportStore store = new LifecycleReportStore();
 
-        // Store phải được init trước khi dùng.
+        // Store must be initialized before use.
         boolean beforeStartRejected = false;
         try {
             store.save("R", "report");
@@ -645,7 +645,7 @@ public class FrameworkDiSemanticsTest {
                     "TEST-A:summary:1 | TEST-A:summary:2"),
                     "Target must perform two writes");
 
-            // Self-invocation: 2 target calls nhưng 1 proxy entry.
+            // Self-invocation: 2 target calls yet 1 proxy entry.
             check(trace.interceptedCalls() == 1,
                     "Inner render() must bypass this decorator");
 
@@ -653,7 +653,7 @@ public class FrameworkDiSemanticsTest {
                     "Two target saves expected");
         }
 
-        // Bên ngoài scope, target cũ không còn hợp lệ.
+        // Outside the scope, the old target is no longer valid.
         boolean expiredRejected = false;
         try {
             oldProxy.render("late");
@@ -688,98 +688,98 @@ public class FrameworkDiSemanticsTest {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java FrameworkDiSemanticsTest.java
 java FrameworkDiSemanticsTest
 ~~~
 
-Dòng kết thúc kỳ vọng: `PASS` (trước đó sẽ có dòng `STORE STARTED`, một số dòng `TRACE ...` và `STORE CLOSED`).
+Expected final line: `PASS` (preceded by `STORE STARTED`, several `TRACE ...` lines, and `STORE CLOSED`).
 
-Test xác minh:
+The test verifies:
 
-- Store chưa khởi tạo hoặc đã đóng không được dùng.
-- Một request nhận lại cùng proxy; request khác nhận proxy khác trong mô hình minh họa.
-- Một lời gọi `renderTwice` tạo hai thao tác target nhưng chỉ một lời chặn ở entry proxy.
-- Tham chiếu target thuộc request đã đóng không được dùng tiếp.
-- Store chung giữ dữ liệu qua nhiều request và được đóng riêng.
+- An uninitialized or closed store cannot be used.
+- One request receives the same proxy back; a different request receives a different proxy in this illustrative model.
+- Calling `renderTwice` performs two target operations yet only one interception at the proxy entry.
+- References to a closed request's target cannot continue to be used.
+- The shared store preserves data across multiple requests and is closed separately.
 
-**Giới hạn:** test này kiểm tra các lớp **tự viết bằng Java thuần**; nó không chứng minh Spring sẽ cấu hình đúng `@Transactional`, `@Async`, request scope hoặc `@PostConstruct`. Những hành vi phụ thuộc framework cần integration test với container thực, scope thực và interceptor đúng cấu hình.
+**Limitation:** this test verifies **hand-written plain-Java classes**; it does not prove Spring will properly configure `@Transactional`, `@Async`, request scope, or `@PostConstruct`. Framework-dependent behaviors require integration tests with a real container, real scopes, and properly configured interceptors.
 
-## 11. Kiểm thử DI trong framework: phân tầng theo câu hỏi
+## 11. Testing DI in Frameworks: Layering by Question
 
-Nên tách ba loại kiểm thử để tránh vừa chậm vừa khó xác định nguyên nhân lỗi.
+Separate three types of tests to avoid both slow runs and hard-to-diagnose failures.
 
-| Loại kiểm thử | Câu hỏi chính | Cách làm |
+| Test type | Main question | How to perform |
 | --- | --- | --- |
-| **Unit test nghiệp vụ** | Service tính toán/điều phối đúng khi dependency đáp ứng hợp đồng? | Tạo service bằng constructor, cấp fake; **không cần container** |
-| **Wiring/lifecycle test** | Bean có được đăng ký đúng, scope, callback và resource owner có hoạt động? | Khởi động context thử nghiệm, resolve bean, mở/đóng scope theo framework |
-| **Proxy/AOP integration test** | Transaction/cache/async/security advice có áp dụng cho đường gọi thật? | Gọi qua bean/proxy do container cấp; kiểm tra tác dụng có thể quan sát |
+| **Business unit test** | Does the service compute/orchestrate properly when dependencies honor their contracts? | Instantiate service via constructor, supply fakes; **no container needed** |
+| **Wiring/lifecycle test** | Are beans registered properly, and do scopes, callbacks, and resource owners work? | Boot a test context, resolve beans, open/close scopes per framework |
+| **Proxy/AOP integration test** | Does transaction/cache/async/security advice apply on real call paths? | Invoke through container-supplied bean/proxy; observe real effects |
 
-Một lưu ý quan trọng: nếu unit test tạo target bằng `new Service(...)` rồi gọi method có `@Transactional`, test đó **không kiểm chứng transaction advice**. Muốn xác nhận interception, phải lấy object từ container được cấu hình thật hoặc mô phỏng tường minh behavior cần kiểm tra, và gọi qua đúng ranh giới proxy.
+Important note: if a unit test creates a target with `new Service(...)` and calls a method annotated with `@Transactional`, that test **does not verify transaction advice**. To verify interception, obtain the object from a properly configured container or explicitly simulate the behavior under test, and invoke through the proper proxy boundary.
 
-Đối với scope, nên có test có **ít nhất hai request/job** để xác nhận không giữ state request trước đó. Đối với vòng đời, test cả khởi tạo thành công, lỗi giữa quá trình bootstrap và shutdown; đồng thời xác minh tài nguyên dùng chung không bị consumer đóng sớm.
+For scopes, write a test with **at least two requests/jobs** to confirm prior request state is not retained. For lifecycles, test successful initialization, mid-bootstrap failure, and shutdown; also verify shared resources are not closed prematurely by consumers.
 
-## 12. Những lỗi thường gặp khi áp dụng proxy, scope và callback
+## 12. Common Pitfalls When Applying Proxies, Scopes, and Callbacks
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Method có `@Transactional` nhưng không tạo transaction riêng như mong đợi | Self-invocation bỏ qua advice trong proxy mode | Kiểm tra call graph và entry point đi qua proxy |
-| `@Cacheable` không cache khi gọi trong cùng class | Lời gọi nội bộ không đi qua proxy | Tách ranh giới method/bean hoặc kiểm tra cơ chế interception |
-| `@Async` vẫn chạy đồng bộ | Gọi nội bộ hoặc executor/advice không được kích hoạt | Kiểm tra proxy, cấu hình và thread thực thi |
-| Dependency được inject nhưng `getClass()` khác implementation | Container cung cấp proxy | Dùng interface/hợp đồng, tránh cast vào concrete khi không cần |
-| Method `final` không được class-based proxy chặn | Không thể override phương thức đó | Đọc quy tắc proxy và chọn điểm interception phù hợp |
-| Singleton giữ request data cũ | Inject nhầm target scope ngắn hoặc lưu lại target | Dùng scoped proxy/provider hoặc truyền dữ liệu request |
-| Prototype worker vẫn là một instance khi scheduler chạy nhiều lần | Prototype được inject một lần vào singleton | Inject factory/provider và gọi tại đầu mỗi job |
-| `@PostConstruct` gọi method có advice nhưng behavior không xuất hiện | Callback không đi qua proxy như external call | Tránh dựa vào interception trong init callback |
-| `@PreDestroy` không chạy cho object dùng xong | Đối tượng không do container quản lý destruction hoặc thuộc prototype scope | Xác định owner và cơ chế dispose của scope |
-| Background thread không lấy được request bean | Scope không được truyền sang thread | Thiết kế context propagation hoặc truyền dữ liệu rõ ràng |
-| Tắt app rồi mới có tác vụ truy cập client | Shutdown thiếu điều phối các tác vụ đang chạy | Dừng nhận việc, chờ/cancel phù hợp, sau đó đóng resource |
+| Method has `@Transactional` yet does not start expected separate transaction | Self-invocation bypassed advice in proxy mode | Inspect call graph and whether entry point goes through proxy |
+| `@Cacheable` does not cache when called in the same class | Internal call did not pass through proxy | Split method/bean boundary or inspect interception mechanics |
+| `@Async` still runs synchronously | Internal call or executor/advice not enabled | Check proxy, configuration, and executing thread |
+| Dependency injected yet `getClass()` differs from implementation | Container supplied a proxy | Use interfaces/contracts, avoid unnecessary concrete casts |
+| `final` method not intercepted by class-based proxy | Cannot override that method | Read proxy rules and place interception at an appropriate boundary |
+| Singleton holds stale request data | Wrongly injected short-scoped target or retained target | Use scoped proxy/provider or pass request data |
+| Prototype worker remains one instance across multiple scheduler runs | Prototype was injected once into singleton | Inject factory/provider and invoke at the start of each job |
+| `@PostConstruct` calls advised method yet behavior doesn't run | Callback does not go through proxy like an external call | Avoid relying on interception inside init callbacks |
+| `@PreDestroy` does not run for used object | Object is not container-managed for destruction or is prototype scope | Clarify owner and scope disposal mechanism |
+| Background thread cannot retrieve request bean | Scope is not propagated across threads | Design explicit context propagation or pass data directly |
+| App shuts down while tasks still access client | Shutdown lacks coordination for running tasks | Stop accepting work, wait/cancel appropriately, then close resources |
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and Operations Checklist
 
-Trước khi chuyển một service Java thuần vào DI framework, nên kiểm tra:
+Before moving a plain-Java service into a DI framework, check:
 
-1. **Hợp đồng constructor:** những dependency bắt buộc có hiện rõ và được kiểm tra `null` không?
-2. **Ranh giới proxy:** các phương thức cần transaction/cache/async/security có được gọi thông qua object do container cấp không?
-3. **Self-invocation:** có phương thức nào gọi `this.method()` rồi kỳ vọng advice của method đó không?
-4. **Kiểu proxy:** interface-based hay class-based? Có `final`, `private`, cast concrete hoặc phụ thuộc `getClass()` không?
-5. **Scope mong muốn:** đối tượng dùng chung, theo request, theo job hay tạo mới mỗi lần resolve? Có dependency ngắn hạn bị giữ trong singleton không?
-6. **Danh tính proxy/target:** đang so sánh `==` trên proxy hay trên target? Kết quả có thực sự thể hiện scope cần kiểm chứng không?
-7. **Provider:** `get()` có hứa tạo mới hay resolve theo scope? Ai đóng object được trả về?
-8. **Khởi tạo:** callback có dùng dependency trước khi wiring xong, mở transaction ngầm hoặc kích hoạt thread quá sớm không?
-9. **Hủy:** ai sở hữu và đóng tài nguyên, khi nào scope kết thúc, prototype có cơ chế cleanup gì?
-10. **Bất đồng bộ:** request context, transaction context và tài nguyên có được truyền đúng ranh giới thread không?
-11. **Kiểm thử:** unit test không container cho nghiệp vụ; integration test có container cho proxy/scope/lifecycle.
-12. **Chẩn đoán:** nếu hành vi khác giữa môi trường test và production, kiểm tra object được gọi thực tế, scope, proxy strategy và cấu hình callback.
+1. **Constructor contract:** are required dependencies explicit and null-checked?
+2. **Proxy boundaries:** are methods needing transaction/cache/async/security invoked through the container-supplied object?
+3. **Self-invocation:** does any method call `this.method()` while expecting that method's advice?
+4. **Proxy type:** interface-based or class-based? Are there `final`, `private`, concrete casts, or `getClass()` assumptions?
+5. **Intended scope:** is the object shared, per-request, per-job, or created per resolution? Is a short-lived dependency trapped inside a singleton?
+6. **Proxy/target identity:** is `==` comparing proxies or targets? Does the result actually prove the scope being verified?
+7. **Providers:** does `get()` promise creating a new instance or resolving by scope? Who closes the returned object?
+8. **Initialization:** do callbacks use dependencies before wiring finishes, open hidden transactions, or spawn threads too early?
+9. **Destruction:** who owns and closes resources, when do scopes end, and how are prototypes cleaned up?
+10. **Asynchrony:** are request contexts, transaction contexts, and resources carried properly across thread boundaries?
+11. **Testing:** container-free unit tests for business logic; container-backed integration tests for proxies/scopes/lifecycles.
+12. **Diagnostics:** if behavior differs between test and production, inspect the actual invoked object, scope, proxy strategy, and callback configuration.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Tình huống A:** Controller được inject `InvoiceService` từ Spring rồi gọi `invoiceService.processOne()` qua proxy. Tại sao lời gọi `this.processOne()` từ `runBatch()` có thể khác?
+**Scenario A:** A controller receives an injected `InvoiceService` from Spring and calls `invoiceService.processOne()` through the proxy. Why can calling `this.processOne()` from `runBatch()` behave differently?
 
-Vì trong mô hình proxy-based AOP, lời gọi trực tiếp từ controller **đi qua proxy**, còn lời gọi `this` trong target **không đi qua proxy**. Interceptor gắn với `processOne` vì vậy không tự chạy ở đường gọi nội bộ.
+Because in proxy-based AOP, a direct call from the controller **goes through the proxy**, whereas a `this` call inside the target **does not go through the proxy**. Interceptors attached to `processOne` therefore do not run automatically on the internal call path.
 
-**Tình huống B:** `ReportScheduler` singleton nhận một `ReportWorker` prototype qua constructor. Mỗi lần scheduler gọi `worker.execute()` có tự nhận worker mới không?
+**Scenario B:** A singleton `ReportScheduler` receives a prototype `ReportWorker` via its constructor. Does every `worker.execute()` call from the scheduler automatically get a new worker?
 
-**Không.** Constructor được gọi một lần cho scheduler đã giữ tham chiếu. Muốn worker mới mỗi job phải dùng một factory/provider có hợp đồng tạo mới tại đầu job.
+**No.** The constructor ran once for the scheduler, which kept that reference. To get a new worker per job, use a factory/provider contracted to create a new one at the start of each job.
 
-**Tình huống C:** Một singleton được inject request-scoped proxy. Hai request thấy cùng proxy `==` nên có thể kết luận target cũng cùng một instance?
+**Scenario C:** A singleton is injected with a request-scoped proxy. Two requests observe the same proxy `==`, so can you conclude the underlying target is also the same instance?
 
-**Không.** Proxy có thể là cùng tham chiếu nhưng resolve sang các target khác nhau theo request.
+**No.** The proxy can be the same reference while resolving to different targets for each request.
 
-**Tình huống D:** Trong `@PostConstruct`, bean gọi phương thức khác có `@Transactional`. Có thể mặc định giao dịch chắc chắn được thiết lập theo annotation ấy không?
+**Scenario D:** Inside `@PostConstruct`, a bean calls another method annotated with `@Transactional`. Can you assume a transaction is definitely established by that annotation?
 
-**Không.** Callback khởi tạo và lời gọi nội bộ có thể không đi qua ranh giới proxy cần thiết. Hãy đưa công việc cần transaction sang một entry point được gọi qua proxy sau khi initialization phù hợp, hoặc chọn cơ chế giao dịch rõ ràng.
+**No.** Initialization callbacks and internal calls may bypass the required proxy boundary. Move transactional work to an entry point invoked through the proxy after proper initialization, or use an explicit transaction mechanism.
 
-**Tình huống E:** Một bean request-scoped mở tài nguyên nhưng bị giữ lại sau khi request kết thúc. Có thể tiếp tục dùng vì object vẫn còn trong heap?
+**Scenario E:** A request-scoped bean opens a resource yet is retained after the request ends. Can you keep using it because the object is still on the heap?
 
-**Không nên.** Object còn được tham chiếu không có nghĩa scope/lifecycle hợp lệ. Cần giải phóng theo owner và không dùng dependency đã hết scope.
+**You should not.** An object still being referenced does not mean its scope/lifecycle is valid. Release it per the owner and never use an expired-scope dependency.
 
-**Tình huống F:** Unit test bằng `new Service(fake)` xác nhận logic đúng, nhưng production có lỗi cache. Test có sai không?
+**Scenario F:** A unit test with `new Service(fake)` confirms logic is right, yet production has a caching bug. Is the unit test wrong?
 
-Không nhất thiết. Unit test xác nhận **logic nghiệp vụ**, không kiểm tra **caching advice**. Cần test riêng gọi service **qua proxy/container** và quan sát hành vi cache trong cấu hình thật.
+Not necessarily. The unit test verifies **business logic**, not **caching advice**. A separate test is needed that invokes the service **through the proxy/container** and observes caching behavior under real configuration.
 
-## Ghi nhớ
+## Summary
 
-**Proxy quyết định đường đi của lời gọi; scope quyết định target nào được dùng và trong bao lâu; lifecycle callback quyết định lúc nào đối tượng được chuẩn bị và thu hồi.** Trong DI framework, ba cơ chế này có thể khiến tham chiếu nhận từ container hoạt động khác với target được tạo trực tiếp bằng `new`. Hãy giữ dependency bắt buộc tường minh qua **constructor injection**, quản lý binding tại **composition root**, không dựa vào advice khi gọi bằng `this` trong proxy mode, và bảo đảm object sống đúng scope. Kiểm thử nghiệp vụ bằng Java thuần rồi kiểm thử proxy, scope và callback trên container thật để xác nhận hành vi của framework.
+**Proxies determine the path of calls; scopes determine which target is used and for how long; lifecycle callbacks determine when objects are prepared and reclaimed.** In a DI framework, these three mechanisms can make a reference received from the container behave differently from a target created directly with `new`. Keep required dependencies explicit via **constructor injection**, manage bindings at the **composition root**, do not rely on advice for `this` calls in proxy mode, and ensure objects live within their proper scopes. Test business logic in plain Java, then test proxies, scopes, and callbacks on the real container to confirm framework behavior.

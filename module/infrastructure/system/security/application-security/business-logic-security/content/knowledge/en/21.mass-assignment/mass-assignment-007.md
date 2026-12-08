@@ -1,129 +1,129 @@
-# Xử lý lỗi binding an toàn (Binding failure handling)
+# Safe binding failure handling
 
-Binding là quá trình chuyển dữ liệu đầu vào thành các giá trị hoặc đối tượng mà ứng dụng sử dụng. Lỗi có thể xuất hiện khi một trường sai kiểu, thiếu dữ kiện bắt buộc, có cấu trúc không hợp lệ hoặc không thuộc hợp đồng.
+Binding is the process of converting input data into values or objects used by the application. Failures can occur when a field has the wrong type, lacks required facts, has an invalid structure, or falls outside the contract.
 
-Trong bối cảnh mass assignment, nguy hiểm không chỉ là trả mã lỗi sai. Một binder có thể đã gán một số thuộc tính trước khi gặp lỗi. Nếu đối tượng đích là entity đang được quản lý, một collection có quan hệ lưu trữ hoặc principal dùng cho phân quyền, phần thay đổi dở dang có thể ảnh hưởng nghiệp vụ dù response báo thất bại.
+In the context of mass assignment, the danger is not merely returning the wrong error code. A binder may have already assigned several attributes before encountering an error. If the target object is a managed entity, a collection with persistence relationships, or a principal used for authorization, partial changes can affect business logic even when the response reports failure.
 
-Bài học thuộc chương **Mass Assignment** trong bảo mật logic nghiệp vụ. Trọng tâm là bảo đảm binding thất bại không tạo ra một command được chấp nhận, không lưu dữ liệu một phần và không làm mất các ranh giới quyền, trạng thái, giá hay idempotency.
+This lesson belongs to the **Mass Assignment** chapter in business logic security. The focus is ensuring failed binding never produces an accepted command, never persists partial data, and never breaks permission, state, pricing, or idempotency boundaries.
 
-## 1. Phân biệt lỗi binding với các loại lỗi khác
+## 1. Distinguish binding errors from other error types
 
-| Loại lỗi | Ví dụ | Ý nghĩa |
+| Error category | Example | Meaning |
 |---|---|---|
-| Đọc hoặc parse | Body bị cắt, cú pháp không hợp lệ | Chưa có cấu trúc đầu vào đáng tin để diễn giải |
-| Cấu trúc hợp đồng | Field lạ, tên trùng, object thay vì danh sách | Không khớp hình dạng mà thao tác cho phép |
-| Binding hoặc chuyển kiểu | expectedVersion là chuỗi không chuyển được thành kiểu được nhận | Không tạo đủ giá trị theo hợp đồng |
-| Validation giá trị | quantity bằng 0 trong khi yêu cầu số dương | Đã diễn giải được nhưng giá trị không hợp lệ |
-| Quyền hoặc tham chiếu | productId thuộc tenant khác | Đầu vào đúng cấu trúc chưa chứng minh được phép dùng |
-| Guard nghiệp vụ | Đơn đã được duyệt nên không được sửa nháp | Trạng thái hoặc bất biến không cho phép |
-| Lưu trữ, cạnh tranh | Version đã đổi, lỗi ghi hoặc commit chưa rõ | Kết quả thực thi cần xử lý theo transaction và hợp đồng |
-| Lỗi lập trình hoặc cấu hình | Mapper dùng sai kiểu nội bộ | Không nên tự quy thành lỗi người dùng |
+| Read or parse | Truncated body, invalid syntax | No trustworthy input structure to interpret yet |
+| Contract structure | Unknown field, duplicate key, object instead of list | Does not match the shape permitted by the operation |
+| Binding or type conversion | expectedVersion is a string unconvertible to accepted type | Fails to construct complete values per contract |
+| Value validation | quantity equals 0 when positive number required | Interpreted successfully, yet value is invalid |
+| Permission or reference | productId belongs to another tenant | Structurally valid input does not prove right to use |
+| Business guard | Order already approved so draft cannot be edited | State or invariants disallow it |
+| Storage, concurrency | Version changed, write error, or uncertain commit | Execution outcome requires transaction and contract handling |
+| Programming or config bug | Mapper uses wrong internal type | Should not automatically be blamed as a user error |
 
-Một ứng dụng có thể nhóm một số lỗi khác nhau trong API. Tuy nhiên, bên trong cần giữ đủ phân loại để không tiếp tục xử lý một đầu vào chưa hoàn chỉnh hoặc che lỗi hệ thống thành dữ liệu mặc định.
+An application may group certain errors in its API. Internally, however, it must preserve sufficient classification so it never continues processing incomplete input or masks system errors as default data.
 
-### 1.1. Ví dụ lệnh sửa đơn nháp
+### 1.1. Draft order edit command example
 
-Hợp đồng cho phép:
+Allowed contract:
 
 ```json
 {
   "expectedVersion": 17,
-  "purpose": "Thiết bị cho nhóm triển khai",
+  "purpose": "Equipment for deployment team",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ]
 }
 ```
 
-Request sau có thể chỉ bind được một phần:
+The following request may bind only partially:
 
 ```json
 {
-  "expectedVersion": "khong-phai-version",
-  "purpose": "Nội dung đã đổi",
+  "expectedVersion": "not-a-version",
+  "purpose": "Modified content",
   "lines": [
-    { "productId": "PRD-10", "quantity": "nhieu" }
+    { "productId": "PRD-10", "quantity": "many" }
   ],
   "status": "APPROVED"
 }
 ```
 
-Ứng dụng phải chặn việc thực hiện lệnh. Không dùng purpose đã bind, thay version bằng 0, bỏ dòng lỗi rồi vẫn lưu phần còn lại.
+The application must block command execution. Never use the bound purpose, replace version with 0, drop the bad line, and still save the remainder.
 
-Status không thuộc command sửa nội dung; nó không được gán vào domain ngay cả khi cuối cùng binder trả một danh sách lỗi.
+Status does not belong to the content-editing command; it must never be bound into the domain even if the binder eventually returns an error list.
 
-### 1.2. Có lỗi không bảo đảm đối tượng chưa bị thay đổi
+### 1.2. Having errors does not guarantee the object stayed untouched
 
-Một binder có thể xử lý tuần tự hoặc thu thập nhiều lỗi trong khi vẫn gán các trường đọc được.
+A binder may process sequentially or collect multiple errors while still assigning readable fields.
 
-Không nên suy ra:
-
-```text
-BindingResult có lỗi
-    → mọi đối tượng vẫn giữ nguyên
-```
-
-Cần biết binder đã chạm vào đâu, setter có tác dụng gì và đối tượng có nằm trong persistence context hay không. Cách tốt hơn là thiết kế để binding chỉ tác động lên dữ liệu đầu vào cô lập.
-
-## 2. Hợp đồng thất bại: không có command hoàn chỉnh thì không thực hiện
-
-Với một lệnh nghiệp vụ đơn, chính sách minh họa là:
+Do not infer:
 
 ```text
-Bất kỳ lỗi parse, cấu trúc, binding hoặc validation bắt buộc
-    → không gọi luồng thay đổi nghiệp vụ
-    → không tạo kết quả thành công
-    → trả lỗi an toàn theo hợp đồng
+BindingResult has errors
+    → all objects remain unchanged
 ```
 
-Các bất biến cần giữ:
+You need to know what the binder touched, what setters do, and whether the object sits in a persistence context. A better approach is designing binding to affect only isolated input data.
 
-1. Đối tượng bind lỗi không được dùng như một command hoàn chỉnh.
-2. Không có trường đã bind được nào được lưu như một phần thành công ngoài hợp đồng.
-3. Tenant, danh tính, role và quyền không bị ghi đè bởi binding.
-4. Owner, trạng thái, giá và các trường máy chủ quản lý không được nhận qua đường bind rộng.
-5. Không phát sự kiện thành công hoặc tác dụng ngoài trước khi biết lệnh hợp lệ và được chấp nhận.
-6. Lỗi lưu hoặc commit không bị che thành một lần binding thành công.
-7. Retry phải bắt đầu từ dữ liệu và ngữ cảnh phù hợp, không tái dùng đối tượng đã bị làm bẩn.
-8. Dấu vết từ chối được phân biệt với audit nghiệp vụ thành công.
+## 2. Failure contract: without a complete command, do not execute
 
-### 2.1. Không “cứu” lệnh bằng mặc định nguy hiểm
+For a single business command, the illustrative policy is:
 
-| Cách dự phòng | Nguy cơ |
+```text
+Any parse, structural, binding, or mandatory validation error
+    → do not invoke business mutation flow
+    → do not produce a success outcome
+    → return safe error per contract
+```
+
+Invariants to preserve:
+
+1. A failed-binding object must not be used as a complete command.
+2. No successfully bound field is saved as an out-of-contract partial success.
+3. Tenant, identity, roles, and permissions are not overwritten by binding.
+4. Owner, state, price, and server-managed fields are never accepted through broad binding.
+5. No success events or external side effects are emitted before knowing the command is valid and accepted.
+6. Save or commit failures are not masked as a successful binding.
+7. Retries must start from appropriate fresh data and context, never reusing a dirtied object.
+8. Rejection traces are distinguished from successful business audits.
+
+### 2.1. Do not "rescue" commands with dangerous defaults
+
+| Fallback approach | Risk |
 |---|---|
-| Version sai thì dùng 0 hoặc version mới nhất | Mất điều kiện chống dữ liệu cũ |
-| Số tiền sai thì dùng 0 | Có thể tạo giao dịch miễn phí hoặc sai hạn mức |
-| Role sai thì dùng role đặc biệt để tiếp tục | Biến lỗi đầu vào thành vượt quyền |
-| Owner không bind được thì giữ giá trị từ body khác | Mất nguồn có thẩm quyền hoặc sai đối tượng |
-| Danh sách lỗi thì dùng danh sách rỗng | Có thể xóa toàn bộ quan hệ hoặc bỏ bước bắt buộc |
-| Bỏ từng field lỗi rồi cập nhật field còn lại | Thực hiện ý định khác với request gốc |
+| Invalid version falls back to 0 or latest version | Loses stale-data protection condition |
+| Invalid amount falls back to 0 | Can create free transactions or violate limits |
+| Invalid role falls back to special role to continue | Turns input error into privilege escalation |
+| Unbindable owner keeps value from another body field | Loses authoritative source or targets wrong object |
+| Invalid list falls back to empty list | Can wipe all relationships or skip required steps |
+| Drop each invalid field and update remaining fields | Executes a different intent from the original request |
 
-Giá trị mặc định hợp lệ phải được hợp đồng định nghĩa cho trường hợp phù hợp, thường là một lựa chọn vắng mặt được phép. Nó không tự là cách xử lý mọi giá trị đã gửi nhưng không diễn giải được.
+Valid default values must be defined by the contract for appropriate cases, typically an allowed omitted option. They are not automatically a way to handle any submitted value that fails interpretation.
 
-### 2.2. Validation không hoàn tác binding
+### 2.2. Validation does not undo binding
 
-Một kiểm tra giá trị chạy sau binding có thể phát hiện lỗi, nhưng không tự khôi phục entity, collection hoặc dịch vụ đã bị setter và converter tác động.
+Value checks running after binding can detect errors, yet do not automatically restore entities, collections, or services already touched by setters and converters.
 
-Tương tự, một annotation hoặc danh sách lỗi không bảo đảm controller sẽ dừng. Luồng gọi cần có cổng chặn rõ, được kiểm chứng trên đường nhận request thật.
+Similarly, an annotation or an error list does not guarantee the controller will halt. The call path needs explicit blocking gates verified along the real request ingestion path.
 
-## 3. Cô lập đối tượng đầu vào khỏi domain và principal
+## 3. Isolate input objects from domain and principal
 
-Một pipeline nên tách các giai đoạn:
+A pipeline should separate stages:
 
 ```text
 Raw input
-    → cấu trúc đã parse theo giới hạn
-    → input bind hoàn chỉnh
-    → command đã kiểm tra giá trị
-    → thay đổi đã được phân quyền và kiểm tra nghiệp vụ
-    → dữ liệu được lưu và commit
+    → bounded parsed structure
+    → completely bound input
+    → value-validated command
+    → authorized and business-checked change
+    → persisted and committed data
 ```
 
-Thất bại ở một giai đoạn không được tạo ra giá trị giả như thể đã vượt qua giai đoạn đó.
+Failure at one stage must not produce fake values as though it had passed that stage.
 
-### 3.1. Bind vào DTO riêng cho từng ý định
+### 3.1. Bind into per-intent dedicated DTOs
 
-Ví dụ command sửa nháp chỉ có:
+For example, the draft-edit command contains only:
 
 ```text
 expectedVersion
@@ -132,45 +132,45 @@ lines[].productId
 lines[].quantity
 ```
 
-Không bind vào entity có owner, tenant, status, approvedBy hoặc assignment bảo mật. Không bind vào principal rồi dùng chính các thuộc tính vừa nhận để kiểm tra quyền.
+Never bind into an entity containing owner, tenant, status, approvedBy, or security assignments. Never bind into a principal and then use those newly received attributes for authorization checks.
 
-DTO cũng không nên chứa tham chiếu mutable tới entity đã tải. Một DTO mới nhưng giữ collection của entity vẫn có thể làm thay đổi domain trong quá trình bind.
+DTOs must also not hold mutable references to loaded entities. A new DTO holding an entity's collection can still mutate the domain during binding.
 
-### 3.2. Kiểm tra đầy đủ cấu trúc
+### 3.2. Full structural checks
 
-Schema cần xác định root, object con, kiểu phần tử, field được nhận, required, null và giới hạn.
+Schemas must specify root, nested objects, element types, accepted fields, required flags, nullability, and bounds.
 
-Tên trùng hoặc alias xung đột cần được phát hiện trước khi parser hoặc mapper làm mất thông tin. Không để tầng kiểm tra thấy một giá trị nhưng tầng lưu dùng giá trị khác.
+Duplicate names or conflicting aliases must be detected before parsers or mappers drop information. Never let the validation layer see one value while the persistence layer uses another.
 
-Trường ngoài hợp đồng phải được xử lý tường minh. Trong mô hình nghiêm của bài, chúng làm lệnh thất bại trước tác dụng nghiệp vụ.
+Out-of-contract fields must be handled explicitly. In this lesson's strict model, they fail the command before business side effects.
 
-### 3.3. Converter không nên có tác dụng nghiệp vụ
+### 3.3. Converters must have no business side effects
 
-Converter nên diễn giải thành ID hoặc value phù hợp, không tự:
+Converters should interpret into IDs or appropriate values, never automatically:
 
-- Lưu hoặc cập nhật một entity.
-- Thay owner, cấp role hoặc chuyển trạng thái.
-- Gửi email, phát message hay gọi thanh toán.
-- Tăng bộ đếm sử dụng nghiệp vụ như một lần đã được chấp nhận.
-- Tải một đối tượng toàn cục rồi gắn vào graph mà bỏ scope tenant.
+- Save or update an entity.
+- Change owner, grant roles, or transition state.
+- Send emails, emit messages, or call payment services.
+- Increment business usage counters as if an attempt was accepted.
+- Load a global object and attach it to the graph while bypassing tenant scope.
 
-Một phép tra cứu tham chiếu hoặc kiểm tra quyền cần được đặt trong luồng có ngữ cảnh phù hợp. Không biến việc đọc một chuỗi thành hành động thay đổi domain trước khi toàn bộ lệnh được kiểm tra.
+Reference lookups or authorization checks belong in flows with the right context. Never turn reading a string into a domain-mutating action before the entire command is checked.
 
-Constructor của value object có thể kiểm tra giá trị cục bộ. Nó không nên khởi chạy workflow hoặc phát sự kiện thành công chỉ vì parser đang thử tạo một ứng viên đầu vào.
+A value object constructor may validate local values. It should not launch workflows or emit success events merely because the parser is attempting to construct an input candidate.
 
-## 4. Ví dụ Java: kết quả binding không chứa giá trị dở dang
+## 4. Java example: binding results never hold partial values
 
-Các đoạn mã sau minh họa hợp đồng bằng Java. Những kiểu reader, schema và path là cổng trừu tượng, không phải cấu hình của một thư viện cụ thể.
+The snippets below illustrate the contract in Java. Reader, schema, and path types are abstract ports, not configurations of a specific library.
 
-Một kết quả có thể chỉ có hai dạng hợp lệ:
+An outcome can have only two valid forms:
 
 ```text
-thành công: có input hoàn chỉnh, không có lỗi binding
+success: complete input present, zero binding errors
 
-thất bại: có lỗi, không có input để caller dùng tiếp
+failure: errors present, no input available for caller to continue with
 ```
 
-### 4.1. Kiểu kết quả chặn việc dùng đối tượng lỗi
+### 4.1. Result type preventing use of broken objects
 
 ```java
 record FieldIssue(String code, InputPath path) {}
@@ -213,11 +213,11 @@ record BindingOutcome<T>(
 }
 ```
 
-Tên kiểu không tự bảo đảm dữ liệu đúng. Binder phải thực sự chỉ tạo value khi hoàn tất các kiểm tra thuộc trách nhiệm của nó.
+Type names do not guarantee valid data by themselves. The binder must genuinely create the value only after completing all checks within its responsibility.
 
-Lỗi constructor do dùng sai hợp đồng kết quả là lỗi lập trình, không nên bị một khối bắt lỗi chung biến thành field không hợp lệ của client.
+Constructor errors from misusing the outcome contract are programming bugs and should not be turned into client invalid-field errors by a broad catch block.
 
-### 4.2. Binder chỉ tạo dữ liệu mới, không chạm domain
+### 4.2. Binder creates only fresh data, never touches domain
 
 ```java
 record LineInput(String productId, int quantity) {}
@@ -257,19 +257,19 @@ BindingOutcome<UpdateDraftInput> bindUpdateDraft(byte[] rawBody) {
 }
 ```
 
-Hợp đồng các helper:
+Helper contracts:
 
-- Reader áp dụng giới hạn và không làm mất những dữ kiện mà schema cần để phát hiện tên trùng.
-- Schema kiểm tra đầy đủ field được nhận ở root và object con, cùng các cấu trúc bắt buộc.
-- Field bắt buộc không có hoặc sai kiểu phải ghi lỗi hoặc dừng bằng lỗi đầu vào đã phân loại; không trả một giá trị mặc định kèm kết quả thành công.
-- Khi không còn lỗi, các giá trị bắt buộc phải đầy đủ và đúng kiểu để tạo input.
-- Line reader có thể dùng biến cục bộ trong quá trình đọc, nhưng không trả một danh sách “chỉ gồm dòng tốt” như thể toàn bộ lệnh đã hoàn chỉnh.
-- Không helper nào giữ tham chiếu tới entity, principal hoặc collection dùng chung với domain.
-- Lỗi parse không thể phục hồi an toàn phải kết thúc đường đọc; không đoán tiếp nội dung.
+- Readers enforce bounds and preserve facts needed by the schema to detect duplicate names.
+- The schema validates all accepted fields at root and nested objects, along with required structures.
+- Missing or mistyped required fields must record an issue or stop with a classified input error; never return a default value alongside a success outcome.
+- When zero issues remain, all required values are complete and validly typed to construct the input.
+- The line reader may use local variables while reading, yet must never return a "valid-lines-only" list as though the entire command were complete.
+- No helper holds references to entities, principals, or collections shared with the domain.
+- Unrecoverable parse errors must terminate reading safely; never guess remaining content.
 
-Thành công ở đây chỉ nghĩa binding hoàn chỉnh theo schema và kiểu. Validation giá trị, quyền, tham chiếu và bất biến nghiệp vụ vẫn cần các bước tiếp theo.
+Success here means only complete binding per schema and types. Value validation, permissions, references, and business invariants still require subsequent steps.
 
-### 4.3. Adapter dừng trước handler
+### 4.3. Adapter halts before handler
 
 ```java
 ApiResponse updateDraft(
@@ -292,17 +292,17 @@ ApiResponse updateDraft(
 }
 ```
 
-Exception adapter có thể chuyển `InvalidCommandInput` hoặc lỗi parse đã phân loại thành response phù hợp. Nó không gọi handler trong nhánh lỗi.
+Exception adapters can translate `InvalidCommandInput` or classified parse errors into appropriate responses. They never invoke the handler on the error branch.
 
-RequestId được lấy theo hợp đồng đường dẫn, còn verifiedRequest được tạo từ đường xác thực có thẩm quyền. Body không được bind vào hai dữ kiện đó.
+`requestIdFromPath` is taken per the path contract, while `verifiedRequest` is constructed from an authoritative authentication flow. The body is never bound into those two facts.
 
-Cần kiểm soát mọi đường gọi handler. Nếu một controller khác vẫn truyền DTO có lỗi, việc có kiểu ValidatedUpdateDraft ở một chỗ chưa đủ.
+All paths calling the handler must be controlled. If another controller still passes a broken DTO, having `ValidatedUpdateDraft` in one place is insufficient.
 
-## 5. Transaction và entity được quản lý
+## 5. Transactions and managed entities
 
-### 5.1. Vì sao trả lỗi bình thường có thể vẫn lưu?
+### 5.1. Why can a normal error return still persist?
 
-Mã giả dễ gặp:
+Common pseudocode pitfall:
 
 ```java
 return transactions.required(() -> {
@@ -318,223 +318,223 @@ return transactions.required(() -> {
 });
 ```
 
-Nếu đối tượng nằm trong persistence context có theo dõi thay đổi, những thuộc tính đã bị binder sửa có thể được flush khi transaction commit.
+If the object sits inside a dirty-tracking persistence context, attributes modified by the binder can be flushed when the transaction commits.
 
-Việc trả một response lỗi là một lần return bình thường trong đoạn mã. Nó không tự bảo đảm transaction adapter sẽ rollback. Hành vi rollback cần được cấu hình và kiểm chứng theo cơ chế đang dùng.
+Returning an error response is a normal return statement in the snippet. It does not guarantee the transaction adapter will roll back. Rollback behavior must be configured and verified for the mechanism in use.
 
-Không gọi repository.save không đồng nghĩa không có câu ghi nào. Cascade, thay đổi collection hoặc flush có thể làm graph bị ghi theo mô hình persistence.
+Not calling `repository.save` does not mean zero writes occur. Cascades, collection mutations, or flushes can write the graph depending on the persistence model.
 
-### 5.2. Thiết kế tránh làm bẩn entity ngay từ đầu
+### 5.2. Design to avoid dirtying entities from the start
 
-Một cách sắp xếp:
+One arrangement:
 
 ```text
-Ngoài phần thay đổi domain:
-    đọc body theo giới hạn
-    kiểm tra cấu trúc
-    bind DTO cô lập
-    validation đầu vào
+Outside domain mutation:
+    read body within bounds
+    validate structure
+    bind isolated DTO
+    validate input
 
-Trong transaction nghiệp vụ:
-    tải đối tượng đúng tenant
-    kiểm tra quyền hiện tại
-    kiểm tra version, state và dữ kiện liên quan
-    tính nội dung từ nguồn có thẩm quyền
-    áp dụng thay đổi tường minh
-    lưu cùng audit, outbox và kết quả lệnh nếu áp dụng
+Inside business transaction:
+    load object in exact tenant
+    verify current permissions
+    verify version, state, and related facts
+    compute content from authoritative sources
+    apply explicit changes
+    save alongside audit, outbox, and command outcome if applicable
     commit
 ```
 
-Việc phân quyền một số loại request hoặc kiểm tra credential có thể cần diễn ra sớm hơn. Điểm chính là binding không tự sửa graph nghiệp vụ trước khi lệnh đủ điều kiện.
+Authorizing certain request types or checking credentials may need to happen earlier. The key point is that binding never modifies the business graph before the command is eligible.
 
-### 5.3. Nếu hệ thống cũ đã bind vào entity
+### 5.3. If a legacy system already binds into an entity
 
-Cần chặn lưu dở dang và sửa kiến trúc theo phạm vi thực tế. Tối thiểu phải biết tất cả đối tượng đã bị chạm và bảo đảm transaction tương ứng không commit khi binding thất bại.
+You must block partial saves and fix the architecture according to actual scope. At minimum, know every object touched and ensure the corresponding transaction never commits when binding fails.
 
-Không nên coi các thao tác sau là giải pháp tự động đầy đủ:
+Do not rely on the following as sufficient automatic solutions:
 
-- Bắt exception rồi return lỗi mà không giữ ngữ nghĩa rollback.
-- Gọi save trong finally.
-- Detach hoặc xóa persistence context rồi cho rằng các câu ghi đã flush sẽ tự bị hoàn tác.
-- Gán lại vài trường nhạy cảm nhưng bỏ sót collection hoặc thuộc tính mới.
-- Tái dùng chính entity dở dang cho lần thử tiếp theo.
-- Chỉ khôi phục bảng gốc trong khi quan hệ con đã thay đổi.
+- Catching exceptions and returning errors without preserving rollback semantics.
+- Calling `save` inside `finally`.
+- Detaching or clearing the persistence context and assuming already-flushed writes are undone.
+- Restoring a few sensitive fields while missing collections or new attributes.
+- Reusing the partial entity for the next retry.
+- Restoring only the root table while child relationships already changed.
 
-Rollback cơ sở dữ liệu cũng không thu hồi email hoặc lệnh bên ngoài đã gửi. Vì vậy converter, setter và callback của đường binding không nên tạo các tác dụng đó.
+Database rollback also cannot recall already-sent emails or external commands. Therefore, binding-path converters, setters, and callbacks must never produce such effects.
 
-### 5.4. Lỗi commit không phải lỗi binding
+### 5.4. Commit errors are not binding errors
 
-Có thể bind thành công nhưng lỗi phát sinh khi ghi hoặc commit. Không trả thành công trước khi transaction adapter xác nhận theo hợp đồng.
+Binding can succeed while failures occur during write or commit. Never return success before the transaction adapter confirms per contract.
 
-Nếu lỗi do version, cần xử lý xung đột. Nếu kết quả commit chưa rõ do kết nối, cần đối soát bằng định danh lệnh trước khi lặp. Nếu do cấu hình hay lỗi lập trình, cần đường lỗi hệ thống.
+If the failure is due to version, handle conflict. If the commit outcome is uncertain due to connection loss, reconcile using a stable command identifier before retrying. If caused by configuration or programming bugs, route to system error handling.
 
-Không gom mọi exception sau binding thành một mã “sai dữ liệu đầu vào”, vì client và vận hành sẽ không biết cách xử lý đúng.
+Do not collapse every post-binding exception into a single "invalid input data" code, as clients and operations will not know how to recover properly.
 
-## 6. Object lồng nhau, collection và tham chiếu
+## 6. Nested objects, collections, and references
 
-### 6.1. Không chia sẻ collection giữa DTO và entity
+### 6.1. Do not share collections between DTO and entity
 
-Một DTO có field lines nhưng trỏ tới cùng danh sách với entity vẫn có thể gây sửa domain trong lúc đọc đầu vào.
+A DTO with a `lines` field pointing to the same list as the entity can still mutate the domain while reading input.
 
-Cần giữ dữ liệu đầu vào cô lập, rồi tạo thay đổi được kiểm tra. Việc sao chép nông một graph cũng có thể còn giữ các object con mutable dùng chung.
+Keep input data isolated, then construct validated changes. Shallow-copying a graph can also leave shared mutable child objects behind.
 
-Với persistence có cascade hoặc quản lý quan hệ con, thao tác thêm, xóa hay thay collection trước khi biết toàn bộ lệnh hợp lệ có thể tạo cập nhật ngoài ý muốn.
+With persistence using cascades or managed child relationships, adding, removing, or replacing collection items before knowing the entire command is valid can produce unintended updates.
 
-### 6.2. Không bỏ dòng lỗi rồi đánh lại vị trí
+### 6.2. Do not drop invalid lines and re-index
 
-Giả sử dòng 0 hợp lệ, dòng 1 lỗi và dòng 2 hợp lệ. Nếu bỏ dòng 1 rồi dùng vị trí còn lại để cập nhật line hiện có, hệ thống có thể sửa sai dòng.
+Suppose line 0 is valid, line 1 fails, and line 2 is valid. Dropping line 1 and using the remaining positions to update existing lines can modify the wrong line.
 
-Với lệnh đơn trong bài, một dòng lỗi làm cả command không hợp lệ. Đường dẫn lỗi cần giữ vị trí gốc.
+For the single command in this lesson, one invalid line invalidates the entire command. Error paths must preserve original positions.
 
-Nếu payload nhận lineId, phải kiểm tra line đó thuộc đúng parent và tenant. Một ID chuyển kiểu thành công không chứng minh quyền cập nhật.
+If the payload accepts `lineId`, verify the line belongs to the exact parent and tenant. Successfully converting an ID's type does not prove update permission.
 
-### 6.3. Giới hạn đường dẫn và việc tạo object tự động
+### 6.3. Limit paths and automatic object creation
 
-Một số cơ chế bind hỗ trợ đường dẫn collection hoặc object con. Cần giới hạn path được phép, độ sâu, chỉ số và số phần tử trước khi phát triển graph không kiểm soát.
+Some binding mechanisms support collection or child-object paths. Restrict allowed paths, depth, indices, and element counts before uncontrolled graph growth occurs.
 
-Không cho một path chỉ vì nó có thể được mapper diễn giải thành một setter. Khả năng kỹ thuật của binder rộng hơn hợp đồng nghiệp vụ.
+Do not permit a path merely because the mapper can resolve it to a setter. A binder's technical capability is broader than the business contract.
 
-Với field như owner, tenant hoặc security, lỗi chuyển kiểu hay giá trị null không được khiến tầng sau thử một nguồn tự khai khác rồi tiếp tục.
+For fields like owner, tenant, or security, type-conversion errors or null values must never cause downstream layers to try another self-declared source and continue.
 
-### 6.4. Tham chiếu nên được kiểm tra trong ngữ cảnh
+### 6.4. References should be verified in context
 
-Binder có thể tạo productId hoặc attachmentId dưới dạng giá trị. Việc tải và sử dụng chúng cần scope tenant, parent và quyền phù hợp.
+Binders can construct `productId` or `attachmentId` as value types. Loading and using them require appropriate tenant, parent, and permission scopes.
 
-Tránh converter trả về một entity toàn cục rồi để binder tiếp tục sửa thuộc tính bên trong. Cách đó vừa mở graph mass assignment, vừa làm mờ điểm kiểm tra quyền.
+Avoid converters returning a global entity and letting the binder modify internal attributes afterward. That both opens a mass assignment graph and blurs the authorization check point.
 
-## 7. Patch, batch và nhập dữ liệu theo luồng
+## 7. Patches, batches, and streaming imports
 
-### 7.1. Patch không có nghĩa bỏ qua field lỗi
+### 7.1. Patch does not mean ignoring invalid fields
 
-Một lệnh sửa từng phần có thể cho phép field vắng mặt mang nghĩa giữ nguyên. Điều đó khác với field đã gửi nhưng sai kiểu.
+A partial edit command may let an absent field mean keep unchanged. That differs from a field sent with an invalid type.
 
-Ví dụ:
+For example:
 
 ```text
-không gửi purpose:
-    giữ nguyên nếu hợp đồng cho phép
+purpose omitted:
+    keep unchanged if contract allows
 
-gửi purpose với kiểu không được nhận:
-    lỗi, không tự diễn giải thành giữ nguyên
+purpose sent with unaccepted type:
+    error, never reinterpret as keep unchanged
 ```
 
-Nếu cứ bỏ field lỗi, client không biết ý định nào đã được thực hiện. Với thao tác có các trường liên quan như số tiền và tiền tệ, cập nhật một phần còn có thể phá bất biến.
+If invalid fields are simply ignored, the client does not know which parts of its intent were executed. For operations with coupled fields like amount and currency, partial updates can also break invariants.
 
-Các định dạng patch cần quy tắc riêng về thao tác, path, null, nguồn và đích. Không đưa patch thẳng vào entity được quản lý trước khi biết nó có thể được áp dụng hợp lệ.
+Patch formats need explicit rules for operations, paths, null, sources, and targets. Never feed a patch directly into a managed entity before knowing it can be applied validly.
 
-Có thể diễn giải và thử áp dụng trên một biểu diễn cô lập theo hợp đồng, kiểm tra kết quả cùng quyền, rồi mới thay đổi domain trong transaction. Bản thử không được giữ tham chiếu mutable tới domain thật.
+You can interpret and trial-apply onto an isolated representation per contract, verify the result and permissions, and only then mutate the domain inside a transaction. The trial copy must hold no mutable references to the real domain.
 
-### 7.2. Batch cần chọn đơn vị nguyên tử
+### 7.2. Batches must define their unit of atomicity
 
-Có hai hợp đồng khác nhau:
+Two distinct contracts exist:
 
-| Hợp đồng | Cách xử lý |
+| Contract | Handling |
 |---|---|
-| Cả batch cùng thành công hoặc cùng thất bại | Một lỗi bắt buộc ngăn toàn bộ thay đổi của batch |
-| Từng bản ghi có kết quả riêng | Mỗi bản ghi là một đơn vị được kiểm tra và lưu riêng; lỗi một bản ghi không có nghĩa được lưu nửa bản ghi đó |
+| Whole batch succeeds or fails together | One mandatory failure blocks all changes in the batch |
+| Each record has its own outcome | Each record is validated and saved separately; one record failing never means saving half of that record |
 
-Cần phân biệt lỗi của envelope với lỗi từng record. Tenant, danh tính hoặc cấu trúc bao ngoài không hợp lệ có thể khiến không thể xử lý an toàn bất kỳ record nào.
+Distinguish envelope errors from per-record errors. Invalid tenant, identity, or outer structure may prevent safely processing any record.
 
-Partial success phải được thiết kế, có định danh đầu vào và kết quả rõ. Nó không nên là hệ quả tình cờ của binder bỏ dòng lỗi rồi tiếp tục.
+Partial success must be intentionally designed, with clear input identifiers and per-item results. It should never be an accidental byproduct of a binder dropping failed lines and continuing.
 
-### 7.3. Không phục hồi bằng cách đoán ranh giới dữ liệu
+### 7.3. Do not recover by guessing data boundaries
 
-Khi cú pháp bao ngoài hỏng, không nên tự cắt vài byte hoặc đoán một dấu phân cách tiếp theo rồi tiếp tục các hành động nghiệp vụ.
+When outer syntax breaks, never trim a few bytes or guess the next delimiter and continue business actions.
 
-Một cơ chế đọc theo luồng chỉ được tiếp tục khi định dạng, parser và hợp đồng đủ xác định ranh giới record cùng điều kiện phục hồi. Nếu không, các trường có thể bị gắn sang record khác.
+A streaming reader may continue only when the format, parser, and contract unambiguously define record boundaries and recovery conditions. Otherwise, fields can bleed into another record.
 
-Lỗi cấu trúc không phải lý do đổi tenant, target hoặc các giá trị điều khiển bằng mặc định.
+Structural errors are not a reason to swap tenant, target, or control values with defaults.
 
-### 7.4. Staging không phải thành công nghiệp vụ
+### 7.4. Staging is not business acceptance
 
-Với đầu vào lớn, có thể cần lưu dữ liệu vào vùng staging riêng tư để parse và kiểm tra. Trạng thái đã nhận tệp hoặc đã nhận byte phải khác với đã chấp nhận các lệnh bên trong.
+For large inputs, data may need to be saved in private staging storage for parsing and validation. Having received a file or bytes must be distinct from having accepted the commands inside.
 
-Chỉ những record hoặc batch vượt đầy đủ kiểm tra theo hợp đồng mới đi vào luồng ghi nghiệp vụ. Không cho worker đọc một DTO lỗi đã được đưa vào queue như thể nó là command hợp lệ.
+Only records or batches passing all contract checks enter the business write flow. Never let a worker read a broken DTO queued as if it were a valid command.
 
-Dữ liệu staging cần vòng đời, scope và cleanup phù hợp. Cleanup không được ghi bù các field mặc định hoặc thử lưu lại entity để “không mất phần đã nhập”.
+Staging data needs an appropriate lifecycle, scope, and cleanup. Cleanup must never backfill default fields or retry saving entities "so imported parts aren't lost."
 
-## 8. Idempotency và retry sau binding failure
+## 8. Idempotency and retries after binding failure
 
-### 8.1. Không đánh dấu thành công khi chưa có lệnh
+### 8.1. Do not mark success when no command exists
 
-Nếu binding thất bại, hệ thống chưa có một command hoàn chỉnh theo hợp đồng. Không tạo kết quả idempotency nói rằng đơn đã được sửa hoặc quyết định đã được ghi.
+If binding fails, the system has no complete command per contract. Never record an idempotency outcome stating the order was edited or a decision was recorded.
 
-Có thể lưu lần từ chối để quan sát hoặc theo một hợp đồng ghi nhớ lỗi riêng. Bản ghi đó phải thể hiện đúng thất bại, có scope rõ và không bị hiểu là quyền thực hiện lệnh.
+Rejections may be stored for observability or under a dedicated failure-memory contract. That record must accurately reflect failure, carry clear scope, and never be treated as permission to execute commands.
 
-Một idempotency key đúng cú pháp cũng không làm payload sai trở nên hợp lệ.
+A syntactically valid idempotency key also does not make an invalid payload valid.
 
-### 8.2. Chuẩn hóa sau khi biết dữ liệu được chấp nhận
+### 8.2. Normalize only after knowing data is accepted
 
-Với endpoint nghiêm:
+For strict endpoints:
 
 ```text
-parse và kiểm tra cấu trúc
-    → bind hoàn chỉnh
-    → kiểm tra giá trị thuộc trách nhiệm đầu vào
-    → dựng biểu diễn command
-    → tính fingerprint theo hợp đồng
+parse and check structure
+    → complete binding
+    → validate input-responsibility values
+    → construct command representation
+    → compute fingerprint per contract
 ```
 
-Không xóa field lỗi, thay kiểu sai bằng mặc định rồi tính fingerprint như thể đó là ý định người dùng đã gửi.
+Never strip invalid fields, replace mistyped values with defaults, and then compute a fingerprint as though that were the user's submitted intent.
 
-Nếu cùng key của một lệnh trước nhưng payload mới có field ngoài hợp đồng, payload mới vẫn cần xử lý theo chính sách đầu vào. Không lấy nhánh replay để bỏ qua mọi kiểm tra cấu trúc.
+If reusing a key from a previous command while the new payload contains out-of-contract fields, the new payload must still go through input policy. Never use the replay branch to skip all structural checks.
 
-Quyền xem kết quả cũ cũng cần được bảo vệ; biết key không tự tạo quyền với đối tượng.
+Permission to view historical results must also be protected; knowing a key does not grant permission on the object.
 
-### 8.3. Sửa request rồi dùng lại key
+### 8.3. Fixing a request and reusing the key
 
-Điều này phụ thuộc hợp đồng:
+This depends on the contract:
 
-- Nếu lệnh bind lỗi chưa chiếm key như một lệnh được chấp nhận, request đã sửa có thể được xử lý từ đầu theo quy tắc của hệ thống.
-- Nếu hệ thống ghi nhớ lỗi theo key và fingerprint, việc dùng lại cần tuân thủ chính sách đó, có thể đòi một key khác.
+- If a failed-binding command did not claim the key as an accepted command, the corrected request may be processed from scratch per system rules.
+- If the system records failures by key and fingerprint, reuse must follow that policy, potentially requiring a new key.
 
-Không trả lại thành công giả và không tự thực hiện lệnh khác dưới một key đã ràng buộc với nội dung trước.
+Never return false success and never execute a different command under a key already bound to prior content.
 
-Cần ghi rõ cho client, thay vì để hành vi phụ thuộc việc exception xuất hiện trước hay sau một dòng lưu command log tình cờ.
+Document this clearly for clients, rather than letting behavior depend accidentally on whether an exception occurred before or after a command-log write.
 
-### 8.4. Không retry bằng graph đã bị mutate
+### 8.4. Do not retry using an already-mutated graph
 
-Lỗi chuyển kiểu không phải lỗi tạm thời sẽ tự hết khi gọi lại cùng binder trên cùng entity.
+Type-conversion errors are not transient faults that heal themselves when re-invoking the same binder on the same entity.
 
-Nếu retry sau lỗi kỹ thuật, cần trạng thái domain mới, quyền hiện tại và precondition phù hợp. Không tái dùng entity có các field hoặc collection đã bị gán dở.
+If retrying after a technical error, fresh domain state, current permissions, and valid preconditions are required. Never reuse an entity with partially assigned fields or collections.
 
-Một command bất biến đã hợp lệ có thể được sử dụng theo hợp đồng retry, nhưng các điều kiện domain thay đổi vẫn phải được đọc và kiểm tra lại. Không tái dùng kết quả quyền hoặc giá cũ ngoài bảo đảm đã chọn.
+A valid immutable command may be reused under a retry contract, yet mutable domain conditions must still be re-read and re-checked. Never reuse stale permission or pricing results beyond chosen guarantees.
 
-Nếu commit chưa rõ, đối soát bằng định danh ổn định trước khi lặp tác dụng. Không kết luận đó là binding failure chỉ vì client thấy lỗi cuối cùng.
+If commit status is uncertain, reconcile via a stable identifier before repeating effects. Never assume it was a binding failure merely because the client observed the final error.
 
-## 9. Giới hạn tài nguyên và tác dụng phụ của đường lỗi
+## 9. Resource bounds and error-path side effects
 
-Binding failure có thể bị tạo lặp hoặc chứa dữ liệu rất lớn. Đường lỗi cũng cần giới hạn.
+Binding failures can be triggered repeatedly or carry massive payloads. Error paths also need bounds.
 
-Các giới hạn có thể gồm kích thước body, độ sâu, số field, số phần tử, độ dài tên, chiều dài biểu diễn số và số lỗi được thu thập.
+Bounds may cover body size, depth, field count, element count, name length, numeric representation length, and collected error budget.
 
-Khi đã hết ngân sách lỗi hoặc không thể tiếp tục an toàn, dừng với kết quả thất bại. Không coi việc ngừng kiểm tra là dấu hiệu những field còn lại được phép.
+Once the error budget is exhausted or safe continuation is impossible, halt with failure. Never treat stopping checks as a sign that remaining fields are allowed.
 
-### 9.1. Chuyển kiểu không được là tác vụ không giới hạn
+### 9.1. Type conversion must not be an unbounded operation
 
-Giá trị quá dài hoặc có độ chính xác vượt hợp đồng có thể tốn tài nguyên trước khi bị phát hiện vượt phạm vi.
+Overly long values or out-of-contract precision can consume resources before out-of-range detection fires.
 
-Lớp đọc, bộ chuyển kiểu và validation cần phối hợp. Chỉ kiểm tra số tiền sau khi đã phân tích một biểu diễn không giới hạn có thể không đủ bảo vệ đường tiếp nhận.
+Readers, type converters, and validators must coordinate. Checking a monetary limit only after parsing an unbounded representation may fail to protect the ingestion path.
 
-Quy tắc kiểu và phạm vi phải gắn với nghiệp vụ. Không dùng truncation hoặc làm tròn tùy ý như một cách chữa mọi giá trị không bind được.
+Type and range rules must align with business semantics. Never use arbitrary truncation or rounding as a catch-all fix for unbindable values.
 
-### 9.2. Không khởi chạy tác dụng theo từng field
+### 9.2. Do not trigger side effects field-by-field
 
-Nếu setter hoặc converter tạo task bất đồng bộ, việc handler dừng sau đó không bảo đảm task đó dừng.
+If a setter or converter spawns an asynchronous task, halting the handler afterward does not guarantee that task stops.
 
-Không gửi thông báo, cấp quyền, giữ chỗ hay gọi hệ thống ngoài trong quá trình chỉ đang cố diễn giải đầu vào. Các tác dụng phải nằm sau kiểm tra tương ứng và trong giao thức nhất quán đã chọn.
+Never send notifications, grant permissions, reserve resources, or call external systems while merely attempting to interpret input. Side effects belong after corresponding checks and inside the chosen consistency protocol.
 
-Với tích hợp ngoài, rollback cục bộ không đủ. Có thể cần ghi ý định bền vững sau khi lệnh hợp lệ rồi để thành phần thực thi xử lý theo hợp đồng.
+For external integrations, local rollback is insufficient. Persisting a durable intent after the command is valid and letting an executor process it per contract may be necessary.
 
-### 9.3. Finally chỉ làm công việc phù hợp với đường thất bại
+### 9.3. Finally blocks do only failure-appropriate cleanup
 
-Đóng stream hoặc giải phóng tài nguyên cục bộ có thể phù hợp trong finally. Gọi save, phát sự kiện thành công hoặc tiếp tục một workflow ở đó có thể làm lỗi binding trở thành thay đổi nghiệp vụ.
+Closing streams or releasing local resources can be appropriate inside `finally`. Calling `save`, emitting success events, or advancing a workflow there can turn a binding failure into a business mutation.
 
-Tệp tạm hoặc staging cần được dọn đúng phạm vi sở hữu và trạng thái. Không dùng một đường dẫn chưa kiểm tra từ payload lỗi để xóa tài nguyên.
+Temporary or staging files must be cleaned within the exact ownership and state scope. Never use an unverified path from a failed payload to delete resources.
 
-## 10. Phản hồi lỗi và audit an toàn
+## 10. Safe error responses and auditing
 
-Một phản hồi có thể là:
+A response might look like:
 
 ```json
 {
@@ -553,170 +553,170 @@ Một phản hồi có thể là:
 }
 ```
 
-Không cần trả lại toàn bộ DTO dở dang để giúp client sửa lỗi. Một giá trị đã bind được vẫn có thể chứa thông tin không nên phản chiếu hoặc khiến client nghĩ nó đã được lưu.
+There is no need to return the entire broken DTO to help the client fix errors. A partially bound value might still contain information that should not be reflected or might mislead the client into thinking it was saved.
 
-### 10.1. Phân loại để xử lý đúng
+### 10.1. Classify for proper handling
 
-| Tình huống | Hành vi phù hợp |
+| Situation | Appropriate behavior |
 |---|---|
-| Cú pháp hoặc kiểu không được nhận | Báo lỗi đầu vào đã phân loại, không gọi nghiệp vụ |
-| Thiếu hoặc sai giá trị bắt buộc | Báo đường dẫn theo hợp đồng |
-| Không đủ quyền hoặc ngoài tenant | Phản hồi theo chính sách truy cập, không tiết lộ dữ liệu ngoài scope |
-| Version hoặc trạng thái đã đổi | Báo xung đột hoặc điều kiện nghiệp vụ theo API |
-| Mapper hoặc schema nội bộ lỗi | Lỗi hệ thống và chẩn đoán nội bộ |
-| Lưu hoặc commit chưa rõ | Đối soát, không báo binding thành công hoặc thất bại giả |
+| Unaccepted syntax or type | Report classified input error; do not call business logic |
+| Missing or invalid required value | Report path per contract |
+| Insufficient permission or cross-tenant | Respond per access policy; never leak out-of-scope data |
+| Changed version or state | Report conflict or business condition per API |
+| Internal mapper or schema bug | System error and internal diagnostics |
+| Uncertain save or commit | Reconcile; do not report false binding success or failure |
 
-Mã HTTP có thể khác tùy hợp đồng; cần nhất quán và không dùng một khối bắt mọi exception để biến tất cả thành lỗi field.
+HTTP status codes can vary by contract; stay consistent and never wrap everything in a catch-all turning all exceptions into field errors.
 
-### 10.2. Không phản chiếu rejected value tùy ý
+### 10.2. Do not echo rejected values arbitrarily
 
-Field lỗi có thể chứa mật khẩu, token, dữ liệu cá nhân, nội dung rất dài hoặc ký tự điều khiển.
+Failed fields may contain passwords, tokens, personal data, huge strings, or control characters.
 
-Nên trả mã lỗi và đường dẫn được định dạng an toàn; chỉ phản hồi giá trị khi có lý do và chính sách rõ. Không mặc định serialize mọi thuộc tính của một lỗi binder.
+Return error codes and safely formatted paths; echo values only with explicit reason and policy. Never serialize all properties of a binding error by default.
 
-Tên path do đầu vào ảnh hưởng cũng cần escape, giới hạn và biểu diễn theo cấu trúc. Không cho một field lạ tạo các dòng log giả.
+Input-influenced path names must also be escaped, bounded, and structured. Never let an unknown field inject forged log lines.
 
-### 10.3. Giữ nguyên nhân mà không tiếp tục xử lý
+### 10.3. Preserve root cause without continuing execution
 
-Chỉ chuyển những lỗi parse hoặc chuyển kiểu được nhận diện thành lỗi client. Một lỗi null nội bộ hay lỗi cơ sở dữ liệu không nên bị nuốt rồi tiếp tục với DTO mặc định.
+Translate only recognized parse or type-conversion errors into client errors. An internal null pointer or database error should not be swallowed and continued with a default DTO.
 
-Có thể thu thập nhiều field issue trong giới hạn, nhưng kết quả vẫn là thất bại nếu có lỗi bắt buộc. Không coi một số field đọc được là lý do cho phép handler chạy.
+Multiple field issues can be collected within bounds, yet the outcome remains failure if any mandatory error exists. Never treat a few readable fields as justification to run the handler.
 
-Audit từ chối cần khác với audit “đã cập nhật”. Nếu transaction rollback, dấu vết thành công không được tồn tại như một lần commit hợp lệ. Đường quan sát từ chối cần được thiết kế để không biến mất ngoài ý muốn cùng rollback.
+Rejection audits must differ from "updated" audits. If a transaction rolls back, success traces must not survive as a valid commit. Rejection observability must be designed not to vanish unintentionally along with the rollback.
 
-Không ghi toàn bộ payload hoặc graph để điều tra một lỗi binding. Cần giữ đủ endpoint, hợp đồng, mã lỗi, đường dẫn an toàn và correlationId theo phạm vi truy cập.
+Do not log the entire payload or graph to investigate a binding error. Keep sufficient endpoint, contract, error codes, safe paths, and `correlationId` within access bounds.
 
-## 11. Giữ cùng chính sách ở mọi adapter
+## 11. Keep the same policy across all adapters
 
-Một nghiệp vụ có thể đi qua controller, form, import, message hoặc công cụ quản trị. Mỗi adapter phải tạo command theo cùng giới hạn cần thiết.
+A business capability may flow through controllers, forms, imports, messages, or admin tools. Every adapter must construct commands under the same required bounds.
 
-Không bảo vệ JSON bằng DTO riêng rồi để một form binder hoặc consumer bind thẳng entity.
+Do not protect JSON with a dedicated DTO while letting a form binder or consumer bind directly into entities.
 
-Các lớp dùng chung nên giúp bảo đảm:
+Shared layers should help guarantee:
 
-- Đường lỗi không cung cấp partial value cho caller.
-- Việc chuyển exception có phân loại và không gọi handler tiếp.
-- Schema, converter và validator đồng ý về tên, kiểu, null và required.
-- Những field máy chủ quản lý không được mở vì entity hoặc DTO khác được thêm thuộc tính.
-- Các helper không có tác dụng nghiệp vụ hoặc tham chiếu mutable dùng chung.
-- Transaction và đường phản hồi giữ đúng ngữ nghĩa commit.
-- Kết quả batch thể hiện đúng đơn vị nguyên tử.
+- Error paths never provide partial values to callers.
+- Exception translation is classified and does not invoke the handler downstream.
+- Schemas, converters, and validators agree on names, types, nullability, and requiredness.
+- Server-managed fields do not open when attributes are added to entities or other DTOs.
+- Helpers have no business side effects or shared mutable references.
+- Transactions and response paths preserve exact commit semantics.
+- Batch outcomes reflect the exact unit of atomicity.
 
-Cần kiểm thử qua đường nhận dữ liệu thật. Một test gọi validator trên DTO được tạo sẵn không chứng minh binder đã ngăn field lạ, tên trùng hoặc setter có tác dụng phụ.
+Test through real ingestion paths. A test invoking a validator on a pre-built DTO does not prove the binder prevented unknown fields, duplicate names, or side-effecting setters.
 
-Khi nâng phiên bản mapper hoặc thay cấu hình, cần xác nhận các bảo đảm này vẫn đúng. Nhãn “strict” hoặc “validated” không tự thay thế hành vi thực tế.
+When upgrading mapper versions or changing configurations, re-verify these guarantees. Labels like "strict" or "validated" do not replace actual runtime behavior.
 
-## 12. Kiểm thử binding failure và tác dụng còn sót
+## 12. Testing binding failures and residual effects
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Field đầu bind được, field sau sai kiểu | Không lưu field đầu như một phần thành công |
-| Version bắt buộc thiếu hoặc sai kiểu | Không dùng mặc định để bỏ điều kiện cạnh tranh |
-| Field status, owner hoặc role ngoài command | Không đi vào domain hoặc principal |
-| Object con có field ngoài hợp đồng | Không chỉ chặn ở root |
-| Dòng cuối của danh sách lỗi | Không lưu dòng trước trong lệnh nguyên tử |
-| Tên trùng hoặc alias xung đột | Phát hiện trước khi mất thông tin |
-| Danh sách null, rỗng và thiếu | Có hành vi riêng đúng hợp đồng |
-| Reference đúng kiểu nhưng ngoài tenant | Bị chặn ở bước quyền và tham chiếu phù hợp |
-| Binder có target là entity được quản lý | Kiểm thử phát hiện mọi khả năng ghi dở dang; đường an toàn không dùng target đó |
-| DTO giữ collection dùng chung | Không cho thay đổi đầu vào tác động domain trước cổng kiểm tra |
-| Converter thử ghi hoặc phát message | Không có tác dụng từ đường binding |
-| Request dùng path collection rất lớn | Bị giới hạn trước phát triển graph không kiểm soát |
-| Patch có thao tác sau không hợp lệ | Không giữ tác dụng trước trong lệnh nguyên tử |
-| Batch có một record lỗi | Đúng hợp đồng toàn bộ hoặc từng record, không nửa record |
-| Envelope batch không diễn giải được | Không đoán tenant, target hoặc ranh giới để tiếp tục |
-| Cùng key nhưng payload mới bind lỗi | Không tạo kết quả thành công mới hoặc làm mất kết quả cũ |
-| Mapper ném lỗi lập trình | Không nuốt thành DTO mặc định rồi tiếp tục |
-| Lỗi khi ghi hoặc commit | Không gắn nhãn như một lần binding thành công đã hoàn tất |
-| Error object chứa dữ liệu nhạy cảm | Phản hồi và log không serialize tùy ý |
-| Adapter import hoặc message dùng cùng nghiệp vụ | Không có đường bind rộng hơn controller chính |
+| First field binds, later field mistyped | First field not saved as a partial success |
+| Required version missing or mistyped | Default not used to drop concurrency checks |
+| Out-of-command status, owner, or role field | Never enters domain or principal |
+| Child object has out-of-contract field | Not blocked solely at root |
+| Last element of list fails | Prior lines not saved in atomic command |
+| Duplicate names or conflicting aliases | Detected before losing information |
+| Null, empty, and missing lists | Distinct behavior per contract |
+| Validly typed reference outside tenant | Blocked at appropriate permission and reference step |
+| Binder targets a managed entity | Tests catch any partial-write risk; safe paths avoid that target |
+| DTO holds a shared collection | Input changes cannot mutate domain before validation gate |
+| Converter tries writing or emitting messages | Zero side effects from binding path |
+| Request uses huge collection path | Bounded before uncontrolled graph growth |
+| Patch has later invalid operation | Prior operations not retained in atomic command |
+| Batch has one failing record | Follows all-or-nothing or per-record contract, never half-record |
+| Unparseable batch envelope | Never guesses tenant, target, or boundaries to proceed |
+| Same key, new payload fails binding | Creates no new success outcome and does not lose old outcome |
+| Mapper throws programming bug | Not swallowed into default DTO to continue |
+| Failure during write or commit | Never labeled as a completed successful binding |
+| Error object contains sensitive data | Responses and logs do not serialize arbitrarily |
+| Import or message adapter serves same flow | No broader binding path than primary controller |
 
-### 12.2. Một ca phát hiện lưu dở dang
+### 12.2. A case for detecting partial saves
 
-Chuẩn bị một đơn nháp có purpose và các dòng hàng đã biết.
+Prepare a draft order with known purpose and lines.
 
-Gửi request gồm:
+Send a request containing:
 
 ```json
 {
-  "expectedVersion": "sai-kieu",
-  "purpose": "Nội dung không được lưu",
+  "expectedVersion": "wrong-type",
+  "purpose": "Content that must not be saved",
   "lines": [
     { "productId": "PRD-10", "quantity": 3 },
-    { "productId": "PRD-11", "quantity": "khong-hop-le" }
+    { "productId": "PRD-11", "quantity": "invalid" }
   ],
   "status": "APPROVED"
 }
 ```
 
-Kỳ vọng:
+Expectation:
 
 ```text
-response lỗi theo hợp đồng
-purpose trong nguồn dữ liệu vẫn là giá trị trước
-mọi dòng hàng vẫn giữ nguyên
-state, owner, tenant, rowVersion và contentRevision không đổi
-không có quyết định hoặc execution mới
-không có outbox báo cập nhật thành công
-không có tác dụng bên ngoài
+error response per contract
+purpose in data store remains prior value
+all order lines remain intact
+state, owner, tenant, rowVersion, and contentRevision unchanged
+no new decision or execution
+no outbox reporting successful update
+no external side effects
 ```
 
-Ca này cần đi qua reader, binder, adapter và transaction thực tế. Chỉ kiểm tra một danh sách lỗi không chứng minh dữ liệu chưa bị ghi.
+This case must traverse the actual reader, binder, adapter, and transaction. Inspecting only an error list does not prove data was not written.
 
-### 12.3. Đọc lại sau ranh giới transaction
+### 12.3. Re-read across the transaction boundary
 
-Với persistence có dirty tracking, cần kiểm tra từ nguồn sau khi transaction xử lý request đã kết thúc, bằng một ngữ cảnh đọc phù hợp.
+For dirty-tracking persistence, inspect from the data source after the request-handling transaction ends, using an appropriate read context.
 
-Không chỉ nhìn object trong bộ nhớ vừa bị bind. Cũng không để transaction tự rollback của bộ test che việc handler thật đã coi return lỗi là một đường commit.
+Do not inspect only the in-memory object just bound. Also do not let the test harness's automatic rollback mask that the real handler treated an error return as a commit path.
 
-Kiểm thử nên làm rõ ranh giới của test và request. Nếu request tham gia một transaction bao ngoài do test giữ, kết quả có thể khác luồng chạy thật.
+Tests should clarify test vs. request boundaries. If a request joins an outer transaction held by the test, behavior can differ from real execution.
 
-Ngoài bảng gốc, cần kiểm tra bảng con, quan hệ, audit thành công, outbox và các dấu vết tác dụng liên quan.
+Beyond the root table, inspect child tables, relationships, success audits, outbox, and related side-effect traces.
 
-### 12.4. Chèn lỗi ở các điểm quan trọng
+### 12.4. Inject failures at critical points
 
-Các điểm đáng kiểm tra:
+Points worth testing:
 
-1. Reader gặp lỗi sau một phần body hợp lệ.
-2. Binder đọc được purpose nhưng không tạo được version.
-3. Line reader có danh sách ứng viên cục bộ nhưng một phần tử lỗi.
-4. Validation đầu vào thất bại sau binding hoàn chỉnh.
-5. Guard nghiệp vụ thất bại trước hoặc trong quá trình áp dụng.
-6. Cập nhật root thành công trong transaction nhưng bước ghi child hoặc audit lỗi.
-7. Commit thành công nhưng response bị mất.
-8. Đường ghi telemetry từ chối gặp lỗi.
+1. Reader encounters an error after part of a valid body.
+2. Binder reads `purpose` yet fails to construct `version`.
+3. Line reader holds a local candidate list yet one element fails.
+4. Input validation fails after complete binding.
+5. Business guard fails before or during application.
+6. Root update succeeds in transaction yet child or audit write fails.
+7. Commit succeeds yet response is lost.
+8. Rejection telemetry write fails.
 
-Với lỗi đầu vào, không được tới thay đổi nghiệp vụ. Với lỗi transaction, rollback phải giữ các bất biến tương ứng. Với commit chưa rõ, không thực hiện lại tác dụng trước khi đối soát theo hợp đồng.
+For input errors, never reach business mutations. For transaction errors, rollback must preserve corresponding invariants. For uncertain commits, never repeat side effects before reconciling per contract.
 
-Lỗi telemetry không được biến một input không hợp lệ thành lệnh được phép.
+Telemetry failures must never turn invalid input into a permitted command.
 
-### 12.5. Kiểm thử hợp đồng kết quả binding
+### 12.5. Testing the binding-outcome contract
 
-Nếu dùng kiểu kết quả như ví dụ:
+If using a result type like the example:
 
-- Kết quả thất bại không có partial value.
-- Kết quả thành công không kèm field issue chưa xử lý.
-- Không thể tạo kết quả trống cả value lẫn lỗi như một thành công ngầm.
-- Helper bắt buộc không im lặng trả null hoặc giá trị mặc định khi sai kiểu.
-- Lỗi cấu hình helper không bị biến thành một command rỗng.
-- Adapter không gọi handler khi requireComplete thất bại.
+- Failed outcomes contain no partial value.
+- Successful outcomes contain no unhandled field issues.
+- Cannot construct an empty outcome lacking both value and errors as a silent success.
+- Mandatory helpers do not silently return null or defaults on type mismatch.
+- Helper configuration errors are not turned into an empty command.
+- Adapter never calls handler when `requireComplete` fails.
 
-Đây là các kiểm tra ranh giới, không chỉ kiểm tra một câu if. Cần bổ sung test qua từng adapter thật có thể gọi cùng handler.
+These are boundary checks, not merely testing one `if` statement. Add tests across every real adapter capable of invoking the same handler.
 
-## 13. Bài tập áp dụng
+## 13. Application exercise
 
-Thiết kế đường sửa nội dung đơn nháp có danh sách dòng hàng và version kỳ vọng.
+Design the edit path for draft order content with a line list and expected version.
 
-1. Phân loại lỗi parse, cấu trúc, chuyển kiểu, validation, quyền và lưu trữ.
-2. Chọn đơn vị nguyên tử cho lệnh đơn, patch và batch.
-3. Thiết kế DTO cùng kết quả binding không lộ đối tượng dở dang cho handler.
-4. Xác định các helper và converter phải thuần, không trả tham chiếu entity.
-5. Vẽ ranh giới transaction để lỗi không làm bẩn root hoặc collection.
-6. Định nghĩa phản hồi an toàn và hành vi idempotency khi request được sửa sau lỗi.
-7. Chỉ ra cách adapter khác có thể vô tình bind rộng hơn và cách ngăn.
-8. Viết test phát hiện dirty flush sau return lỗi bằng một lần đọc độc lập.
-9. Liệt kê những thay đổi và tác dụng phải vắng mặt sau mỗi lần từ chối.
+1. Classify parse, structural, type-conversion, validation, authorization, and storage errors.
+2. Choose units of atomicity for single commands, patches, and batches.
+3. Design DTOs alongside binding outcomes that never expose partial objects to the handler.
+4. Identify helpers and converters that must remain pure and return no entity references.
+5. Draw transaction boundaries so errors never dirty the root or collections.
+6. Define safe responses and idempotency behavior when requests are corrected after failures.
+7. Point out how other adapters might inadvertently bind more broadly and how to prevent it.
+8. Write a test detecting dirty flushes after error returns via an independent read.
+9. List changes and side effects that must be absent after each rejection.
 
-Binding failure được xử lý đúng khi nó kết thúc việc diễn giải một lệnh chưa hợp lệ mà không để phần dữ liệu đọc được trở thành thay đổi nghiệp vụ. Cô lập input, chặn rõ trước handler và giữ đúng ranh giới transaction giúp bảo vệ các quy tắc về quyền, trạng thái, giá trị và tính toàn vẹn của đối tượng.
+Binding failure is handled properly when it terminates interpretation of an invalid command without letting partially read data turn into business changes. Isolating inputs, blocking clearly before the handler, and maintaining exact transaction boundaries protect rules on permissions, state, values, and object integrity.

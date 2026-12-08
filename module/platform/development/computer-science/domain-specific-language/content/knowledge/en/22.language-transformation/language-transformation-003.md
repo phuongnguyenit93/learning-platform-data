@@ -1,25 +1,25 @@
-# Chuẩn hóa mô hình trong biến đổi ngôn ngữ DSL
+# Model Normalization in DSL Language Transformation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích chuẩn hóa mô hình (model normalization) và vai trò của nó trong quá trình biến đổi ngôn ngữ.
-- Phân biệt chuẩn hóa mô hình với chuẩn hóa cơ sở dữ liệu, định dạng mã nguồn và kiểm tra tính hợp lệ.
-- Giải thích vì sao nhiều cách viết DSL có thể được đưa về cùng một dạng biểu diễn chuẩn.
-- Nhận diện các dạng biến đổi như desugaring, chuẩn hóa biểu thức, tên, kiểu, tham chiếu, collection và giá trị mặc định.
-- Thiết kế các bước chuẩn hóa có thứ tự, có thể lặp lại và bảo toàn ngữ nghĩa.
-- Quản lý nguồn gốc, vị trí nguồn và khả năng truy vết giữa mô hình trước và sau chuẩn hóa.
-- Phân biệt chuẩn hóa cú pháp với biến đổi làm thay đổi ý nghĩa hoặc bổ sung chính sách nghiệp vụ.
-- Xây dựng pipeline, kiểm tra và kiểm thử cho mô hình đã chuẩn hóa.
+- Explain model normalization and its role in language transformation.
+- Distinguish model normalization from database normalization, source code formatting, and validation.
+- Explain why multiple DSL syntactic forms can be brought to the same canonical representation.
+- Recognize transformation forms such as desugaring and normalizing expressions, names, types, references, collections, and default values.
+- Design ordered, repeatable, and semantics-preserving normalization steps.
+- Manage provenance, source locations, and traceability between models before and after normalization.
+- Distinguish syntactic normalization from transformations that change meaning or inject undeclared business policies.
+- Build pipelines, checks, and tests for normalized models.
 
-## 1. Chuẩn hóa mô hình là gì?
+## 1. What Is Model Normalization?
 
-Trong một DSL, người dùng có thể viết cùng một ý tưởng bằng nhiều hình thức cú pháp. Một biểu thức có thể có dấu ngoặc dư, một thuộc tính có thể được bỏ qua vì có giá trị mặc định, một từ khóa rút gọn có thể đại diện cho một cấu trúc dài hơn, hoặc một tham chiếu có thể được viết bằng tên ngắn thay vì định danh đầy đủ.
+In a DSL, users can express the same idea in multiple syntactic forms. An expression may have redundant parentheses, a property may be omitted because it has a default value, a shorthand keyword may stand for a longer construct, or a reference may be written with a short name instead of a fully qualified identifier.
 
-**Chuẩn hóa mô hình (model normalization)** là quá trình biến đổi mô hình đã phân tích thành một dạng biểu diễn thống nhất, có cấu trúc và quy ước nhất quán. Dạng chuẩn này giúp các bước tiếp theo như phân tích ngữ nghĩa, kiểm tra kiểu, tối ưu hóa, sinh mã, so sánh mô hình hoặc thực thi xử lý ít trường hợp đặc biệt hơn.
+**Model normalization** is the process of transforming a parsed model into a uniform representation with consistent structure and conventions. This canonical form enables downstream steps—such as semantic analysis, type checking, optimization, code generation, model comparison, or execution—to handle fewer special cases.
 
-Ví dụ, DSL cho phép viết:
+For example, a DSL allows writing:
 
 ~~~text
 rule "bulk_discount" {
@@ -28,13 +28,13 @@ rule "bulk_discount" {
 }
 ~~~
 
-và cũng cho phép dạng rút gọn:
+and also allows a shorthand form:
 
 ~~~text
 rule "bulk_discount" when order.quantity >= 10 => order.discount = 5%
 ~~~
 
-Parser có thể tạo hai AST khác nhau vì cấu trúc cú pháp khác nhau. Một bước chuẩn hóa có thể chuyển cả hai thành cùng một mô hình nội bộ:
+The parser might produce two different ASTs because the syntactic structures differ. A normalization step can convert both into the same internal model:
 
 ~~~text
 Rule(
@@ -44,176 +44,176 @@ Rule(
 )
 ~~~
 
-Sau chuẩn hóa, compiler không cần xử lý riêng hai cách viết. Nó làm việc với một cấu trúc chuẩn duy nhất.
+After normalization, the compiler no longer needs to handle two separate notations. It works with a single canonical structure.
 
-Chuẩn hóa không chỉ là làm mã nguồn đẹp hơn. Nó tạo ra một hợp đồng biểu diễn giữa parser và các bước xử lý tiếp theo. Một mô hình chuẩn giúp giảm số nhánh logic, làm phép biến đổi dễ kiểm tra và tăng khả năng tái sử dụng giữa nhiều cú pháp hoặc backend.
+Normalization is not merely about making source code look nicer. It establishes a representation contract between the parser and subsequent processing stages. A canonical model reduces branching logic, makes transformations easier to verify, and increases reusability across multiple syntaxes or backends.
 
-## 2. Chuẩn hóa mô hình trong pipeline biến đổi ngôn ngữ
+## 2. Model Normalization in the Language Transformation Pipeline
 
-Một pipeline xử lý DSL thường có các giai đoạn:
+A DSL processing pipeline typically has the following stages:
 
 ~~~text
-Nguồn DSL
+DSL source
    |
    v
-Lexer và Parser
+Lexer and Parser
    |
    v
-AST theo cú pháp nguồn
+Source-syntax AST
    |
    v
-Phân giải tên và liên kết tham chiếu
+Name resolution and reference binding
    |
    v
-Chuẩn hóa mô hình
+Model normalization
    |
    v
-Mô hình chuẩn / Canonical IR
+Canonical Model / Canonical IR
    |
-   +------> Kiểm tra ngữ nghĩa và kiểu
+   +------> Semantic and type checking
    |
-   +------> Phân tích phụ thuộc
+   +------> Dependency analysis
    |
-   +------> Tối ưu hóa
+   +------> Optimization
    |
-   +------> Sinh mã / Chuyển sang DSL khác
+   +------> Code generation / Translation to another DSL
    |
    v
-Thực thi hoặc xuất kết quả
+Execution or output emission
 ~~~
 
-Vị trí chính xác của chuẩn hóa phụ thuộc kiến trúc. Một số phép chuẩn hóa cần tên và kiểu đã được phân giải; một số phép khác có thể thực hiện ngay sau parse. Vì vậy, hệ thống có thể có nhiều tầng chuẩn hóa thay vì một bước duy nhất.
+The exact placement of normalization depends on architecture. Some normalizations require names and types to be resolved first; others can run immediately after parsing. Consequently, a system may have multiple normalization layers rather than a single step.
 
-### 2.1. AST theo cú pháp nguồn
+### 2.1. Source-Syntax AST
 
-AST ban đầu thường phản ánh cấu trúc mà parser nhận diện. Nó có thể giữ lại các khác biệt cú pháp như:
+The initial AST typically reflects the structure recognized by the parser. It may retain syntactic differences such as:
 
-- Cú pháp rút gọn và cú pháp đầy đủ.
-- Các dạng literal khác nhau.
-- Cách nhóm biểu thức bằng dấu ngoặc.
-- Từ khóa thay thế hoặc alias.
-- Giá trị mặc định được viết tường minh hoặc bị bỏ qua.
+- Shorthand syntax vs. full syntax.
+- Different literal forms.
+- Expression grouping with parentheses.
+- Alternative keywords or aliases.
+- Explicitly written vs. omitted default values.
 
-AST này hữu ích cho việc chẩn đoán cú pháp và giữ quan hệ với nguồn, nhưng chưa chắc là dạng thuận tiện nhất cho phân tích và sinh mã.
+This AST is useful for syntax diagnostics and preserving source correspondence, though it is not necessarily the most convenient form for analysis and code generation.
 
-### 2.2. Mô hình chuẩn
+### 2.2. Canonical Model
 
-Mô hình chuẩn (canonical model) biểu diễn cùng một ý nghĩa theo một cấu trúc được quy định. Ví dụ:
+The canonical model represents the same meaning using a prescribed structure. For example:
 
-- Mọi điều kiện đều được lưu trong một danh sách conditions.
-- Mọi phép gán đều dùng cùng một node Assign.
-- Alias được đổi thành định danh chuẩn.
-- Giá trị mặc định được thể hiện theo một quy ước thống nhất.
-- Các tham chiếu tên được liên kết đến symbol hoặc object ID.
+- All conditions are stored in a `conditions` list.
+- All assignments use the same `Assign` node.
+- Aliases are replaced with canonical identifiers.
+- Default values are represented under a uniform convention.
+- Name references are bound to symbols or object IDs.
 
-### 2.3. Những bước sau chuẩn hóa
+### 2.3. Stages After Normalization
 
-Khi mô hình đã có dạng chuẩn, type checker, optimizer và code generator có thể dựa vào các invariant rõ ràng. Ví dụ, optimizer không cần kiểm tra một rule dùng cú pháp rút gọn hay cú pháp đầy đủ; cả hai đều đã có cùng danh sách điều kiện và hành động.
+Once the model is in canonical form, the type checker, optimizer, and code generator can rely on clear invariants. For instance, the optimizer does not need to check whether a rule used shorthand or full syntax; both already share the same lists of conditions and actions.
 
-### 2.4. Chuẩn hóa có thể diễn ra nhiều lần
+### 2.4. Normalization Can Occur Multiple Times
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
-1. Chuẩn hóa cú pháp: loại bỏ khác biệt hình thức và mở rộng cú pháp rút gọn.
-2. Chuẩn hóa tên: giải quyết alias và tham chiếu.
-3. Chuẩn hóa kiểu: chèn chuyển đổi tường minh hoặc gắn kiểu chuẩn.
-4. Chuẩn hóa cấu trúc: tạo các node và collection theo quy ước.
-5. Chuẩn hóa ngữ nghĩa: đưa các dạng tương đương về một cấu trúc thống nhất khi đã đủ thông tin.
+1. Syntactic normalization: removing superficial differences and expanding shorthand syntax.
+2. Name normalization: resolving aliases and references.
+3. Type normalization: inserting explicit conversions or attaching canonical types.
+4. Structural normalization: organizing nodes and collections according to convention.
+5. Semantic normalization: unifying equivalent forms into one structure once sufficient information is available.
 
-Mỗi tầng cần có đầu vào, đầu ra và invariant riêng để dễ kiểm soát.
+Each layer needs its own inputs, outputs, and invariants so it remains easy to control.
 
-## 3. Phân biệt với các khái niệm khác
+## 3. Distinguishing from Other Concepts
 
-Thuật ngữ normalization xuất hiện trong nhiều lĩnh vực. Cần hiểu đúng phạm vi trong biến đổi ngôn ngữ.
+The term normalization appears in many fields. It is important to understand its exact scope in language transformation.
 
-| Khái niệm | Mục tiêu chính | Ví dụ |
+| Concept | Primary goal | Example |
 |---|---|---|
-| Chuẩn hóa mô hình | Đưa mô hình về biểu diễn thống nhất | Mở rộng cú pháp rút gọn thành node chuẩn |
-| Chuẩn hóa cơ sở dữ liệu | Giảm dư thừa và bất thường cập nhật trong dữ liệu | Tách bảng theo phụ thuộc hàm |
-| Định dạng mã nguồn | Trình bày văn bản nhất quán | Căn lề, khoảng trắng, xuống dòng |
-| Kiểm tra tính hợp lệ | Xác định mô hình có thỏa ràng buộc không | Kiểm tra rule có ít nhất một action |
-| Tối ưu hóa | Cải thiện hiệu năng hoặc tài nguyên | Constant folding, loại bỏ mã chết |
-| Refactoring | Thay đổi cấu trúc để dễ bảo trì nhưng giữ hành vi | Tách một biểu thức phức tạp thành hàm |
+| Model normalization | Bring a model to a uniform representation | Expanding shorthand syntax into canonical nodes |
+| Database normalization | Reduce redundancy and update anomalies in data | Splitting tables by functional dependencies |
+| Source code formatting | Present text consistently | Indentation, whitespace, line breaks |
+| Validation | Determine whether a model satisfies constraints | Checking that a rule has at least one action |
+| Optimization | Improve performance or resource usage | Constant folding, dead code elimination |
+| Refactoring | Change structure for maintainability while preserving behavior | Extracting a complex expression into a function |
 
-Các hoạt động có thể phối hợp nhưng không đồng nhất. Một mô hình có thể đã được chuẩn hóa mà vẫn không hợp lệ. Một mô hình hợp lệ có thể chưa ở dạng chuẩn. Định dạng mã nguồn có thể thay đổi cách trình bày mà không thay đổi AST; chuẩn hóa mô hình có thể thay đổi cấu trúc AST mà không cần thay đổi văn bản nguồn.
+These activities can complement each other, but they are not identical. A model can be normalized yet still invalid. A valid model might not yet be in canonical form. Source formatting can alter textual layout without changing the AST; model normalization can alter AST structure without changing the source text.
 
-## 4. Vì sao cần một dạng biểu diễn chuẩn?
+## 4. Why Is a Canonical Representation Needed?
 
-### 4.1. Giảm số trường hợp đặc biệt
+### 4.1. Reducing Special Cases
 
-Nếu cùng một ý nghĩa có năm dạng cú pháp, mọi bước sau parser có thể phải hỗ trợ cả năm. Khi số tính năng tăng, số tổ hợp xử lý tăng nhanh.
+If the same meaning has five syntactic forms, every stage after the parser might have to support all five. As features grow, the number of handling combinations grows rapidly.
 
-Chuẩn hóa đưa các dạng đó về một cấu trúc chung. Các bước sau chỉ cần hỗ trợ một dạng chuẩn.
+Normalization unifies those forms into a common structure. Downstream stages only need to support one canonical form.
 
-### 4.2. Tách cú pháp khỏi ngữ nghĩa
+### 4.2. Separating Syntax from Semantics
 
-Người dùng có thể thích cú pháp ngắn, dễ đọc; compiler cần cấu trúc rõ và dễ phân tích. Chuẩn hóa tạo ranh giới giữa cách viết và ý nghĩa.
+Users may prefer concise, readable syntax; the compiler needs an explicit, analyzable structure. Normalization creates a boundary between notation and meaning.
 
-### 4.3. Dùng chung nhiều cú pháp
+### 4.3. Sharing Across Multiple Frontends
 
-Một hệ thống có thể hỗ trợ DSL dạng văn bản, editor trực quan và file cấu hình JSON. Mỗi frontend tạo AST riêng nhưng cùng chuyển về một mô hình chuẩn. Backend chỉ cần xử lý mô hình chuẩn.
+A system might support a text DSL, a visual editor, and JSON configuration files. Each frontend builds its own AST, then converts it to the same canonical model. The backend only needs to process the canonical model.
 
-### 4.4. Đơn giản hóa so sánh và phân tích
+### 4.4. Simplifying Comparison and Analysis
 
-Hai mô hình cùng ý nghĩa nhưng khác cách viết có thể được chuẩn hóa thành cấu trúc giống nhau. Điều này hữu ích cho:
+Two models with the same meaning but different notations can be normalized into identical structures. This is useful for:
 
-- So sánh phiên bản.
-- Phát hiện thay đổi thực chất.
-- Tạo cache key.
-- Phân tích phụ thuộc.
-- Sinh mã nhất quán.
-- Kiểm thử tương đương.
+- Version comparison.
+- Detecting substantive changes.
+- Generating cache keys.
+- Dependency analysis.
+- Consistent code generation.
+- Equivalence testing.
 
-### 4.5. Hỗ trợ tối ưu hóa và sinh mã
+### 4.5. Supporting Optimization and Code Generation
 
-Một optimizer hoạt động tốt khi cấu trúc biểu thức và luồng điều khiển nhất quán. Một code generator hoạt động tốt khi không phải hiểu mọi biến thể cú pháp của người dùng.
+An optimizer works best when expression structures and control flow are consistent. A code generator works best when it does not have to understand every syntactic variation written by users.
 
-## 5. Các nguyên tắc của chuẩn hóa mô hình
+## 5. Principles of Model Normalization
 
-Một thiết kế chuẩn hóa tốt nên tuân theo các nguyên tắc sau:
+A sound normalization design should follow these principles:
 
-1. **Bảo toàn ngữ nghĩa:** mô hình sau chuẩn hóa phải thể hiện cùng hành vi theo hợp đồng của DSL.
-2. **Tính xác định:** cùng một mô hình và cùng ngữ cảnh phải tạo ra cùng kết quả chuẩn hóa.
-3. **Tính idempotent:** chuẩn hóa một mô hình đã chuẩn hóa không làm thay đổi nó thêm.
-4. **Tính nhất quán:** cùng một khái niệm được biểu diễn theo cùng quy ước ở mọi nơi.
-5. **Không mất thông tin cần thiết:** giữ nguồn gốc, chú thích hoặc metadata nếu các bước sau cần.
-6. **Phân tách trách nhiệm:** chuẩn hóa cấu trúc không tự ý áp dụng chính sách nghiệp vụ chưa được khai báo.
-7. **Có thể kiểm tra:** mỗi phép biến đổi có điều kiện áp dụng và invariant rõ ràng.
-8. **Có thể truy vết:** có thể xác định node chuẩn đến từ phần nguồn nào.
+1. **Semantic preservation:** the normalized model must exhibit the same behavior under the DSL contract.
+2. **Determinism:** the same model and context must produce the same normalized output.
+3. **Idempotence:** normalizing an already normalized model makes no further changes.
+4. **Consistency:** the same concept is represented by the same convention everywhere.
+5. **No loss of needed information:** retain provenance, annotations, or metadata if downstream stages need them.
+6. **Separation of concerns:** structural normalization does not arbitrarily invent undeclared business policies.
+7. **Verifiability:** each transformation has explicit applicability conditions and invariants.
+8. **Traceability:** one can trace which source portion a canonical node came from.
 
-### 5.1. Bảo toàn ngữ nghĩa
+### 5.1. Semantic Preservation
 
-Nếu hai mô hình có cùng ý nghĩa theo DSL, việc chuẩn hóa không được tạo ra hai hành vi khác nhau. Ngược lại, nếu hai cấu trúc có ý nghĩa khác nhau, không được gộp chúng chỉ vì hình thức giống nhau.
+If two models share the same meaning according to the DSL, normalization must not yield two different behaviors. Conversely, if two constructs have different meanings, they must not be merged merely because they look similar.
 
-### 5.2. Tính xác định
+### 5.2. Determinism
 
-Không nên để kết quả chuẩn hóa phụ thuộc thứ tự duyệt không xác định, thời gian hệ thống hoặc trạng thái bên ngoài nếu những yếu tố đó không thuộc đầu vào được công bố.
+Normalization results should not depend on non-deterministic traversal orders, system clocks, or external state if those factors are not part of the declared inputs.
 
-### 5.3. Tính idempotent
+### 5.3. Idempotence
 
-Gọi N là phép chuẩn hóa. Một phép chuẩn hóa idempotent thỏa:
+Let `N` be the normalization transformation. An idempotent normalization satisfies:
 
 ~~~text
 N(N(M)) = N(M)
 ~~~
 
-Trong đó M là mô hình đầu vào. Sau lần đầu, mô hình đã đạt dạng chuẩn và chạy lại không tạo biến đổi mới.
+where `M` is the input model. After the first pass, the model has reached canonical form and running it again produces no new changes.
 
-### 5.4. Không nhầm chuẩn hóa với sửa lỗi
+### 5.4. Do Not Confuse Normalization with Error Repair
 
-Nếu mô hình thiếu trường bắt buộc, chuẩn hóa không nên tự tạo giá trị giả để làm cho nó có vẻ hợp lệ, trừ khi đặc tả quy định một giá trị mặc định cụ thể. Thiếu dữ liệu có thể là lỗi cần báo, không phải cơ hội để đoán ý định.
+If a model is missing a required field, normalization should not invent a dummy value just to make it look valid, unless the specification defines a specific default value. Missing data may be an error to report, not an invitation to guess intent.
 
-## 6. Chuẩn hóa cú pháp và desugaring
+## 6. Syntactic Normalization and Desugaring
 
-Desugaring là biến đổi cú pháp thuận tiện (syntactic sugar) thành cấu trúc cơ bản hơn mà ngôn ngữ đã định nghĩa.
+Desugaring transforms convenient syntax (syntactic sugar) into more fundamental constructs already defined by the language.
 
-Ví dụ, DSL cho phép:
+For example, a DSL allows:
 
 ~~~text
 allow user to read and write
 ~~~
 
-Một mô hình chuẩn có thể biểu diễn:
+A canonical model may represent this as:
 
 ~~~text
 PermissionGrant(
@@ -222,15 +222,15 @@ PermissionGrant(
 )
 ~~~
 
-### 6.1. Mở rộng cú pháp rút gọn
+### 6.1. Expanding Shorthand Syntax
 
-Một cú pháp ngắn:
+A short syntax:
 
 ~~~text
 retry 3 times
 ~~~
 
-có thể được chuẩn hóa thành:
+can be normalized into:
 
 ~~~text
 RetryPolicy(
@@ -239,88 +239,88 @@ RetryPolicy(
 )
 ~~~
 
-Nếu DSL định nghĩa rõ delay mặc định, việc bổ sung giá trị này là một phần của desugaring. Nếu không có quy tắc mặc định, compiler không nên tự đoán.
+If the DSL explicitly defines a default delay, filling in this value is part of desugaring. If there is no default rule, the compiler should not guess.
 
-### 6.2. Alias và từ khóa thay thế
+### 6.2. Aliases and Alternative Keywords
 
-Giả sử DSL cho phép hai từ khóa:
+Suppose a DSL allows two keywords:
 
 ~~~text
 when order.total > 100
 if order.total > 100
 ~~~
 
-Nếu đặc tả nói if là alias của when trong ngữ cảnh này, parser hoặc normalizer có thể đưa cả hai về cùng node Condition.
+If the specification states that `if` is an alias for `when` in this context, the parser or normalizer can unify both into the same `Condition` node.
 
-### 6.3. Cấu trúc danh sách rút gọn
+### 6.3. Shorthand List Constructs
 
-Một DSL có thể cho phép:
+A DSL might allow:
 
 ~~~text
 roles: admin, editor
 ~~~
 
-và:
+and:
 
 ~~~text
 roles: [admin, editor]
 ~~~
 
-Nếu cả hai có cùng ý nghĩa, mô hình chuẩn nên dùng một collection node thống nhất.
+If both share the same meaning, the canonical model should use a uniform collection node.
 
-### 6.4. Desugaring không phải lúc nào cũng mất thông tin
+### 6.4. Desugaring Does Not Always Discard Information
 
-AST chuẩn có thể cần giữ metadata về cú pháp gốc để formatter, debugger hoặc IDE biết người dùng đã viết dạng nào. Vì vậy, mở rộng cú pháp không nhất thiết phải xóa hoàn toàn dấu vết nguồn.
+The canonical AST may need to retain metadata about the original syntax so formatters, debuggers, or IDEs know which form the user wrote. Thus, expanding syntax does not require erasing all source traces.
 
-## 7. Chuẩn hóa biểu thức
+## 7. Expression Normalization
 
-Biểu thức thường có nhiều hình thức tương đương về cấu trúc. Chuẩn hóa biểu thức giúp các bước phân tích sau xử lý ít trường hợp hơn.
+Expressions often have multiple structurally equivalent forms. Expression normalization reduces the number of cases downstream analyses must handle.
 
-### 7.1. Loại bỏ dấu ngoặc không cần thiết
+### 7.1. Removing Unnecessary Parentheses
 
 ~~~text
 (a + b)
 ~~~
 
-Nếu dấu ngoặc chỉ dùng để nhóm một biểu thức đơn và AST đã ghi nhận đúng cấu trúc, node Parenthesized có thể được loại bỏ sau khi parser hoàn tất việc xác định precedence.
+If parentheses are used solely to group a single expression and the AST already captures the exact tree structure, the `Parenthesized` node can be removed once the parser has resolved precedence.
 
-Không được bỏ ngoặc khi làm thay đổi cây biểu thức:
+Parentheses must not be dropped if doing so changes the expression tree:
 
 ~~~text
 a * (b + c)
 ~~~
 
-không tương đương về cấu trúc với:
+is not structurally equivalent to:
 
 ~~~text
 a * b + c
 ~~~
 
-### 7.2. Chuẩn hóa toán tử thành node thống nhất
+### 7.2. Unifying Operators into Canonical Nodes
 
-Các dạng:
+Forms such as:
 
 ~~~text
 a >= b
 a not less than b
 ~~~
 
-có thể được đưa về cùng node GreaterOrEqual nếu DSL định nghĩa chúng tương đương.
+can be unified into the same `GreaterOrEqual` node if the DSL defines them as equivalent.
 
-### 7.3. Biểu diễn phủ định
+### 7.3. Representing Negation
 
-Một số DSL có nhiều dạng:
+Some DSLs have multiple forms:
 
 ~~~text
 not (a == b)
 a != b
 ~~~
 
-Có thể chuẩn hóa về một node NotEqual nếu phép so sánh và phủ định có cùng ngữ nghĩa. Cần chú ý giá trị null, kiểu ba trạng thái hoặc phép so sánh đặc biệt có thể làm hai dạng không tương đương.
+These can be normalized into a `NotEqual` node if comparison and negation share the same semantics. Watch out for null values, three-valued logic, or special equality rules that might make the two forms inequivalent.
 
-### 7.4. Chuẩn hóa literal
+### 7.4. Literal Normalization
 
-Literal số có thể có nhiều cách viết:
+Numeric literals can have multiple notations:
 
 ~~~text
 1000
@@ -328,33 +328,33 @@ Literal số có thể có nhiều cách viết:
 1e3
 ~~~
 
-Nếu DSL định nghĩa các dạng này tương đương, mô hình chuẩn có thể lưu giá trị số đã phân tích cùng kiểu và đơn vị. Nên giữ lexeme nguồn nếu cần hiển thị lại chính xác.
+If the DSL defines these forms as equivalent, the canonical model can store the parsed numeric value along with its type and unit. Keep the raw source lexeme if exact re-display is needed.
 
-### 7.5. Chuẩn hóa biểu thức hằng
+### 7.5. Normalizing Constant Expressions
 
-Một bước normalization có thể đưa biểu thức hằng về literal:
+A normalization step might reduce constant expressions to literals:
 
 ~~~text
 2 + 3 * 4
 ~~~
 
-thành:
+into:
 
 ~~~text
 14
 ~~~
 
-Đây cũng là constant folding, thường được xếp vào tối ưu hóa. Ranh giới giữa normalization và optimization phụ thuộc kiến trúc. Một compiler có thể giữ normalization chỉ cho dạng chuẩn cấu trúc, còn tính toán biểu thức hằng ở pass tối ưu riêng.
+This is also constant folding, typically classified under optimization. The boundary between normalization and optimization depends on architecture. A compiler may restrict normalization to structural canonicalization while evaluating constant expressions in a separate optimization pass.
 
-### 7.6. Chuẩn hóa thứ tự toán hạng
+### 7.6. Normalizing Operand Order
 
-Với phép toán giao hoán, compiler có thể sắp xếp toán hạng theo quy tắc chuẩn để so sánh hoặc tạo cache key. Tuy nhiên, không được đổi thứ tự đánh giá nếu toán hạng có tác dụng phụ hoặc nếu phép toán không giao hoán trong kiểu cụ thể.
+For commutative operations, a compiler may sort operands according to a canonical rule for comparison or cache keys. However, evaluation order must not be altered if operands have side effects or if the operation is non-commutative for the specific types.
 
-Ví dụ, a + b và b + a có thể không tương đương với phép nối chuỗi có xử lý kiểu đặc biệt hoặc số học dấu phẩy động theo quy tắc chính xác. Chỉ chuẩn hóa thứ tự khi tính giao hoán đã được chứng minh trong ngữ cảnh đó.
+For example, `a + b` and `b + a` may not be equivalent for string concatenation with special type handling or floating-point arithmetic under strict precision rules. Reorder operands only when commutativity is proven in that context.
 
-## 8. Chuẩn hóa tên và tham chiếu
+## 8. Name and Reference Normalization
 
-Một mô hình có thể tham chiếu cùng một thành phần bằng nhiều tên:
+A model may refer to the same entity by multiple names:
 
 ~~~text
 customer
@@ -363,42 +363,42 @@ crm.Customer
 CustomerRecord
 ~~~
 
-Nếu DSL hỗ trợ alias hoặc import, các cách viết này có thể trỏ đến cùng một symbol. Chuẩn hóa tên thường được thực hiện sau bước phân giải tên.
+If the DSL supports aliases or imports, these spellings may point to the same symbol. Name normalization is usually performed after name resolution.
 
-### 8.1. Phân giải alias
+### 8.1. Resolving Aliases
 
-Ví dụ:
+For example:
 
 ~~~text
 use crm.Customer as Client
 let buyer: Client
 ~~~
 
-Sau phân giải, kiểu Client được liên kết đến symbol chuẩn crm.Customer. Mô hình có thể lưu symbol ID hoặc qualified name chuẩn thay vì chỉ giữ chuỗi Client.
+After resolution, the type `Client` is bound to the canonical symbol `crm.Customer`. The model can store a symbol ID or canonical qualified name instead of keeping only the string `Client`.
 
-### 8.2. Qualified name
+### 8.2. Qualified Names
 
-Một tên ngắn có thể mơ hồ:
+A short name can be ambiguous:
 
 ~~~text
 Customer
 ~~~
 
-Nếu nhiều module định nghĩa Customer, cần phân giải theo import và scope. Không nên chuẩn hóa tên trước khi biết symbol nào được tham chiếu.
+If multiple modules define `Customer`, it must be resolved via imports and scope. Never normalize names before knowing which symbol is referenced.
 
-### 8.3. Định danh ổn định
+### 8.3. Stable Identifiers
 
-Trong mô hình có vòng đời dài, ID ổn định có thể phù hợp hơn tên hiển thị. Tên có thể đổi nhưng tham chiếu vẫn giữ nguyên nếu object ID không đổi.
+In long-lived models, stable IDs can be more suitable than display names. A name can change while references remain intact if the object ID stays constant.
 
-### 8.4. Chuẩn hóa đường dẫn tham chiếu
+### 8.4. Normalizing Reference Paths
 
-Các đường dẫn:
+Paths such as:
 
 ~~~text
 order.customer.address.city
 ~~~
 
-có thể được chuyển thành chuỗi tham chiếu đã phân giải:
+can be converted into a chain of resolved references:
 
 ~~~text
 PropertyAccess(
@@ -410,80 +410,80 @@ PropertyAccess(
 )
 ~~~
 
-Điều này giúp type checker và code generator không cần tra tên lại ở mọi lần truy cập.
+This saves the type checker and code generator from re-resolving names on every access.
 
-### 8.5. Không tự đổi tên theo phỏng đoán
+### 8.5. Do Not Guess Unresolved Names
 
-Nếu tên không phân giải được, normalizer không nên tự thay bằng tên gần giống. Gợi ý có thể được đưa ra trong diagnostic, nhưng thay đổi tham chiếu cần có cơ sở rõ ràng.
+If a name cannot be resolved, the normalizer must not replace it with a similar-looking name. Suggestions can be included in diagnostics, but altering a reference requires solid evidence.
 
-## 9. Chuẩn hóa kiểu dữ liệu
+## 9. Data Type Normalization
 
-Một DSL có thể có kiểu nguyên thủy, kiểu miền, kiểu collection, kiểu tùy chọn và alias kiểu.
+A DSL may have primitive types, domain types, collection types, optional types, and type aliases.
 
-### 9.1. Alias kiểu
+### 9.1. Type Aliases
 
 ~~~text
 type CustomerCode = String
 ~~~
 
-Nếu CustomerCode chỉ là alias không tạo kiểu mới, mô hình chuẩn có thể liên kết nó đến kiểu String đồng thời giữ alias cho tài liệu và diagnostic. Nếu nó là kiểu miền riêng, không được xóa danh tính kiểu đó.
+If `CustomerCode` is merely a transparent alias that creates no distinct type, the canonical model can resolve it to `String` while preserving the alias for documentation and diagnostics. If it is a distinct domain type, its type identity must not be erased.
 
-### 9.2. Chuyển đổi kiểu tường minh
+### 9.2. Explicit Type Conversions
 
-Một DSL có thể cho phép chuyển đổi ngầm:
+A DSL might allow implicit conversions:
 
 ~~~text
 let amount: Decimal = 10
 ~~~
 
-Normalizer sau type checking có thể chèn node chuyển đổi:
+A post-type-checking normalizer can insert an explicit conversion node:
 
 ~~~text
 let amount: Decimal = Convert(Integer(10), Decimal)
 ~~~
 
-Việc chèn conversion cần dựa trên quy tắc tương thích kiểu, không chỉ dựa vào tên kiểu.
+Inserting conversions must be grounded in type compatibility rules, not just type names.
 
-### 9.3. Optional và null
+### 9.3. Optionals and Nulls
 
-Các dạng khai báo:
+Declarations such as:
 
 ~~~text
 email: String?
 email: Optional<String>
 ~~~
 
-có thể được chuẩn hóa về cùng một biểu diễn nếu DSL quy định chúng đồng nghĩa. Nhưng Optional, nullable và collection rỗng không phải lúc nào cũng có cùng ngữ nghĩa.
+can be normalized to the same representation if the DSL defines them as synonymous. However, `Optional`, nullable types, and empty collections do not always share the same semantics.
 
-### 9.4. Collection và kiểu phần tử
+### 9.4. Collections and Element Types
 
-Các khai báo:
+Declarations such as:
 
 ~~~text
 tags: String[]
 tags: List<String>
 ~~~
 
-có thể được chuẩn hóa thành List<String> nếu DSL định nghĩa cùng cấu trúc và cùng semantics. Nếu một dạng là Set còn dạng kia là List, không được gộp vì thứ tự và tính duy nhất có thể khác nhau.
+can be normalized to `List<String>` if the DSL defines the same structure and semantics. If one form is a `Set` and the other is a `List`, they must not be merged because ordering and uniqueness can differ.
 
-### 9.5. Đơn vị và kiểu miền
+### 9.5. Units and Domain Types
 
-Các giá trị:
+Values such as:
 
 ~~~text
 5 seconds
 5000 milliseconds
 ~~~
 
-có thể được chuẩn hóa về một đơn vị chuẩn như millisecond, nếu phép chuyển đổi được xác định chính xác. Với Money, cần giữ đơn vị tiền tệ; không được coi 100 USD và 100 VND là cùng một giá trị.
+can be normalized to a canonical unit such as milliseconds if the conversion is exact. For `Money`, the currency unit must be preserved; `100 USD` and `100 VND` must never be treated as the same value.
 
-## 10. Chuẩn hóa thuộc tính, giá trị mặc định và collection
+## 10. Normalizing Properties, Default Values, and Collections
 
-Mô hình có thể biểu diễn thuộc tính bị bỏ qua, giá trị mặc định, collection rỗng hoặc giá trị null theo nhiều cách.
+Models can represent omitted properties, defaults, empty collections, or null values in multiple ways.
 
-### 10.1. Bổ sung giá trị mặc định
+### 10.1. Filling In Default Values
 
-Giả sử DSL quy định timeout mặc định là 30 giây:
+Suppose the DSL specifies a default timeout of 30 seconds:
 
 ~~~text
 task "send_report" {
@@ -491,7 +491,7 @@ task "send_report" {
 }
 ~~~
 
-và:
+and:
 
 ~~~text
 task "send_report" {
@@ -500,41 +500,41 @@ task "send_report" {
 }
 ~~~
 
-Nếu đặc tả nói timeout mặc định là 30 giây, hai mô hình có thể được chuẩn hóa về cùng giá trị. Cần ghi rõ giá trị được bổ sung đến từ default nào để diagnostic và editor có thể giải thích.
+If the specification states the default timeout is 30 seconds, the two models can be normalized to the same value. Clearly record which default supplied the value so diagnostics and editors can explain it.
 
-### 10.2. Không đồng nhất giá trị mặc định với giá trị bị thiếu
+### 10.2. Do Not Conflate Default Values with Missing Values
 
-Một trường bị bỏ qua có thể mang nghĩa “dùng mặc định”, trong khi null có thể mang nghĩa “không áp dụng”. Collection rỗng có thể mang nghĩa “không có phần tử”. Ba trạng thái này cần được giữ riêng nếu nghiệp vụ phân biệt chúng.
+An omitted field may mean "use default," whereas `null` may mean "not applicable." An empty collection may mean "no items." These three states must be kept distinct if business logic distinguishes them.
 
-### 10.3. Collection rỗng và collection không tồn tại
+### 10.3. Empty Collections vs. Omitted Collections
 
 ~~~text
 tags = []
 ~~~
 
-khác với việc không khai báo tags nếu việc không khai báo kích hoạt một giá trị mặc định hoặc kế thừa. Normalizer chỉ được gộp hai dạng nếu hợp đồng DSL xác định chúng tương đương.
+differs from omitting `tags` if omission triggers a default value or inheritance. The normalizer may merge the two only if the DSL contract defines them as equivalent.
 
-### 10.4. Thứ tự collection
+### 10.4. Collection Ordering
 
-Nếu collection có ý nghĩa thứ tự, không được sắp xếp lại phần tử chỉ để tạo một dạng chuẩn. Nếu collection là tập hợp không thứ tự, có thể dùng thứ tự ổn định khi serialize hoặc tạo fingerprint, nhưng không được làm thay đổi semantics.
+If a collection has meaningful order, elements must not be re-sorted merely to create a canonical form. If a collection is an unordered set, a deterministic ordering can be used during serialization or fingerprinting without altering semantics.
 
-### 10.5. Tính duy nhất
+### 10.5. Uniqueness
 
-Một collection có thể cho phép trùng lặp hoặc không. Chuẩn hóa không được tự loại bỏ phần tử trùng nếu DSL quy định List hoặc Bag. Nếu kiểu là Set, có thể cần kiểm tra uniqueness và áp dụng quy tắc thứ tự biểu diễn ổn định.
+A collection may or may not permit duplicates. Normalization must not silently deduplicate elements if the DSL specifies a `List` or `Bag`. If the type is a `Set`, uniqueness checking and a deterministic representation order may be required.
 
-## 11. Chuẩn hóa cấu trúc mô hình
+## 11. Structural Model Normalization
 
-Ngoài biểu thức và kiểu, mô hình có thể cần một cấu trúc thống nhất cho các thành phần cấp cao.
+Beyond expressions and types, a model may need a uniform structure for high-level constructs.
 
-### 11.1. Chuẩn hóa danh sách câu lệnh
+### 11.1. Normalizing Statement Lists
 
-Một rule có thể cho phép viết một action trực tiếp hoặc một block:
+A rule might allow writing a single action directly or a block:
 
 ~~~text
 then approve(order)
 ~~~
 
-và:
+and:
 
 ~~~text
 then {
@@ -542,15 +542,15 @@ then {
 }
 ~~~
 
-Nếu hai dạng có cùng ngữ nghĩa, mô hình chuẩn có thể luôn lưu actions dưới dạng danh sách, kể cả khi chỉ có một phần tử.
+If both forms share the same semantics, the canonical model can always store `actions` as a list, even when there is only one element.
 
-### 11.2. Chuẩn hóa khối rỗng
+### 11.2. Normalizing Empty Blocks
 
-Một block rỗng có thể được biểu diễn bằng danh sách câu lệnh rỗng. Nếu DSL có phân biệt block không được cung cấp với block được cung cấp nhưng rỗng, không nên gộp hai trạng thái.
+An empty block can be represented as an empty statement list. If the DSL distinguishes an omitted block from an explicitly provided empty block, those two states should not be merged.
 
-### 11.3. Chuẩn hóa nhánh điều kiện
+### 11.3. Normalizing Conditional Branches
 
-Các dạng if-else, when-case hoặc match có thể được chuyển về một cấu trúc điều khiển chuẩn nếu semantics tương thích:
+Forms such as `if-else`, `when-case`, or `match` can be converted to a canonical conditional structure if their semantics are compatible:
 
 ~~~text
 Conditional(
@@ -562,44 +562,44 @@ Conditional(
 )
 ~~~
 
-Không nên gộp các cấu trúc có quy tắc fall-through, ưu tiên nhánh hoặc đánh giá điều kiện khác nhau.
+Constructs with different fall-through, branch priority, or condition-evaluation rules should not be merged.
 
-### 11.4. Chuẩn hóa định nghĩa quy trình
+### 11.4. Normalizing Process Definitions
 
-Một workflow có thể cho phép khai báo bước nối tiếp hoặc nhánh. Mô hình chuẩn có thể biểu diễn mọi bước bằng node Step và mọi chuyển tiếp bằng edge Transition. Điều này giúp thuật toán kiểm tra chu trình, khả năng tới và sinh engine độc lập với cú pháp nguồn.
+A workflow might allow declaring sequential steps or branches. A canonical model can represent every step as a `Step` node and every transition as a `Transition` edge. This keeps cycle detection, reachability analysis, and engine generation independent of source syntax.
 
-### 11.5. Chuẩn hóa node đặc biệt
+### 11.5. Normalizing Special Nodes
 
-Các cú pháp rút gọn như return, throw, break hoặc continue có thể được chuyển thành node riêng trong IR. Không nên mô hình hóa chúng thành lời gọi hàm thông thường nếu semantics điều khiển luồng khác nhau.
+Control constructs such as `return`, `throw`, `break`, or `continue` can be represented as dedicated nodes in IR. They should not be modeled as ordinary function calls when control-flow semantics differ.
 
-## 12. Chuẩn hóa và mô hình chuẩn tắc (canonical form)
+## 12. Normalization and Canonical Form
 
-Canonical form là một dạng biểu diễn được quy ước để các mô hình tương đương có thể đưa về cùng một kết quả, trong phạm vi các phép biến đổi đã định nghĩa.
+A canonical form is a prescribed representation to which equivalent models can be reduced within the scope of defined transformations.
 
-Ví dụ, DSL hỗ trợ:
+For example, a DSL supports:
 
 ~~~text
 age >= 18
 18 <= age
 ~~~
 
-Nếu hai biểu thức được xác định tương đương trong miền và kiểu tương ứng, canonicalizer có thể đưa chúng về một dạng GreaterOrEqual(age, 18).
+If the two expressions are known to be equivalent in the corresponding domain and type, a canonicalizer can reduce both to `GreaterOrEqual(age, 18)`.
 
-### 12.1. Canonical form không phải lúc nào cũng duy nhất toàn cục
+### 12.1. Canonical Form Is Not Always Globally Unique
 
-Có thể có nhiều dạng chuẩn khác nhau tùy mục đích:
+There can be multiple canonical forms depending on purpose:
 
-- Dạng chuẩn để type checking.
-- Dạng chuẩn để tối ưu hóa.
-- Dạng chuẩn để so sánh mô hình.
-- Dạng chuẩn để serialize.
-- Dạng chuẩn để tạo cache key.
+- Canonical form for type checking.
+- Canonical form for optimization.
+- Canonical form for model comparison.
+- Canonical form for serialization.
+- Canonical form for cache key generation.
 
-Một dạng phù hợp cho optimizer chưa chắc phù hợp để hiển thị lại cho người dùng. Ví dụ, optimizer có thể sắp xếp biểu thức thuần túy, nhưng formatter cần giữ thứ tự và phong cách người dùng đã viết.
+A form suited for an optimizer is not necessarily suited for displaying back to users. For instance, an optimizer may reorder pure expressions, whereas a formatter needs to preserve the user's written order and style.
 
-### 12.2. Chuẩn hóa theo từng tầng
+### 12.2. Layered Normalization
 
-Thay vì cố gắng tạo một canonical form cho mọi mục đích, có thể có nhiều representation với hợp đồng rõ:
+Instead of forcing one canonical form to serve all purposes, multiple representations with clear contracts can be used:
 
 ~~~text
 Source AST
@@ -609,167 +609,167 @@ Source AST
   -> Target Representation
 ~~~
 
-Mỗi representation giải quyết một nhiệm vụ khác nhau và giữ metadata cần thiết.
+Each representation solves a different problem and retains the metadata it needs.
 
-### 12.3. Canonicalization và hash
+### 12.3. Canonicalization and Hashing
 
-Một hệ thống có thể serialize mô hình chuẩn theo thứ tự ổn định rồi tạo hash để cache hoặc phát hiện thay đổi. Để hash có ý nghĩa, serialization cần xác định rõ:
+A system can serialize a canonical model in a deterministic order and compute a hash for caching or change detection. For the hash to be meaningful, serialization must specify:
 
-- Thứ tự thuộc tính.
-- Cách biểu diễn literal.
-- Cách biểu diễn kiểu và tham chiếu.
-- Cách xử lý collection có thứ tự và không thứ tự.
-- Cách bỏ hoặc giữ metadata không thuộc ngữ nghĩa.
+- Property ordering.
+- Literal representation.
+- Type and reference representation.
+- Handling of ordered vs. unordered collections.
+- Which non-semantic metadata to strip or keep.
 
-Nếu source location hoặc comment không ảnh hưởng ngữ nghĩa, chúng có thể không nằm trong semantic hash; nhưng vẫn cần được lưu riêng cho công cụ phát triển.
+If source locations or comments do not affect semantics, they can be excluded from the semantic hash while still being stored separately for developer tooling.
 
-## 13. Thứ tự các bước chuẩn hóa
+## 13. Ordering of Normalization Steps
 
-Các phép chuẩn hóa có thể phụ thuộc lẫn nhau. Thứ tự sai có thể tạo kết quả không đúng hoặc làm mất thông tin cần thiết.
+Normalizations can depend on one another. Wrong ordering can yield incorrect results or discard needed information.
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
-1. Parse và tạo AST có source span.
-2. Chuẩn hóa cú pháp rút gọn.
-3. Xây symbol table và phân giải tên.
-4. Chuẩn hóa alias và tham chiếu.
-5. Kiểm tra kiểu hoặc gắn kiểu.
-6. Chèn chuyển đổi kiểu được xác định.
-7. Bổ sung giá trị mặc định theo đặc tả.
-8. Chuẩn hóa collection và cấu trúc điều khiển.
-9. Tạo canonical IR.
-10. Chạy kiểm tra invariant và validation.
+1. Parse and build AST with source spans.
+2. Normalize shorthand syntax.
+3. Build symbol table and resolve names.
+4. Normalize aliases and references.
+5. Type check or annotate types.
+6. Insert defined type conversions.
+7. Fill in default values per specification.
+8. Normalize collections and control structures.
+9. Build canonical IR.
+10. Run invariant checks and validation.
 
-Không phải mọi DSL đều cần đúng thứ tự này. Ví dụ, default có thể được bổ sung trước type checking nếu kiểu của nó đã biết; ngược lại, một default phụ thuộc kiểu có thể cần chờ type resolution.
+Not every DSL requires this exact order. For example, defaults can be populated before type checking if their types are already known; conversely, a type-dependent default may need to wait for type resolution.
 
-### 13.1. Phân tích phụ thuộc giữa các pass
+### 13.1. Analyzing Pass Dependencies
 
-Mỗi pass cần khai báo:
+Each pass should declare:
 
-- Dạng mô hình đầu vào mà nó yêu cầu.
-- Thông tin semantic nào phải có.
-- Node hoặc metadata nào nó có thể thay đổi.
-- Invariant nào được bảo đảm sau khi chạy.
-- Những pass nào cần chạy lại sau biến đổi.
+- The input model form it requires.
+- Which semantic information must be present.
+- Which nodes or metadata it may modify.
+- Which invariants are guaranteed afterward.
+- Which passes must re-run after transformations.
 
-### 13.2. Tránh vòng phụ thuộc
+### 13.2. Avoiding Dependency Cycles
 
-Nếu pass A cần kết quả của pass B và pass B lại cần kết quả của A, pipeline có thể không có thứ tự tuyến tính đơn giản. Có thể cần chia nhỏ pass, lặp đến điểm cố định hoặc thay đổi thiết kế representation.
+If pass A needs pass B's results and pass B needs pass A's results, the pipeline may lack a simple linear order. One may need to split passes, iterate to a fixed point, or redesign the representation.
 
-### 13.3. Phân biệt normalization với optimization pass
+### 13.3. Distinguishing Normalization Passes from Optimization Passes
 
-Chuẩn hóa thường nhằm đưa mô hình về dạng thống nhất, còn tối ưu hóa nhằm cải thiện cách thực thi. Một số phép như constant folding có thể nằm ở cả hai tùy mục tiêu. Hãy xác định rõ contract thay vì chỉ dựa vào tên pass.
+Normalization typically aims to bring the model to a uniform shape, whereas optimization aims to improve execution. Some passes like constant folding can belong to either depending on goals. Define explicit contracts rather than relying solely on pass names.
 
-## 14. Bảo toàn ngữ nghĩa khi chuẩn hóa
+## 14. Semantic Preservation During Normalization
 
-Chuẩn hóa thường thay đổi cấu trúc mô hình, vì vậy cần có tiêu chí xác định phép biến đổi có hợp lệ hay không.
+Normalization often alters model structure, so criteria are needed to determine whether a transformation is valid.
 
-### 14.1. Tương đương theo ngữ nghĩa
+### 14.1. Semantic Equivalence
 
-Gọi M là mô hình trước chuẩn hóa và N(M) là mô hình sau chuẩn hóa. Yêu cầu cơ bản:
+Let `M` be the model before normalization and `N(M)` be the normalized model. The fundamental requirement is:
 
 ~~~text
 Semantics(M) = Semantics(N(M))
 ~~~
 
-Đẳng thức này được hiểu theo quan sát mà DSL công bố: giá trị, tác dụng phụ, ngoại lệ, thứ tự thực thi hoặc các hành vi khác.
+This equality is understood with respect to the observations declared by the DSL: values, side effects, exceptions, execution order, or other behaviors.
 
-### 14.2. Bảo toàn thứ tự đánh giá
+### 14.2. Preserving Evaluation Order
 
-Nếu DSL quy định điều kiện được đánh giá từ trái sang phải:
+If the DSL specifies left-to-right condition evaluation:
 
 ~~~text
 checkInventory() and chargeAccount()
 ~~~
 
-không được đổi thành:
+must not be rewritten to:
 
 ~~~text
 chargeAccount() and checkInventory()
 ~~~
 
-nếu hai lời gọi có tác dụng phụ hoặc có thể phát lỗi khác nhau.
+if the two calls have side effects or can raise different errors.
 
-### 14.3. Bảo toàn kiểu và chuyển đổi
+### 14.3. Preserving Types and Conversions
 
-Khi chuẩn hóa một literal hoặc biểu thức, cần giữ kiểu. Ví dụ, 1 có thể là Integer, Decimal hoặc một kiểu số miền tùy ngữ cảnh. Chuyển tất cả về Decimal có thể làm thay đổi overload hoặc phép toán được chọn.
+When normalizing a literal or expression, preserve its type. For instance, `1` could be `Integer`, `Decimal`, or a domain numeric type depending on context. Converting everything to `Decimal` might alter overload resolution or the selected operation.
 
-### 14.4. Bảo toàn giá trị mặc định
+### 14.4. Preserving Default Values
 
-Nếu một thuộc tính bị bỏ qua và dùng default theo phiên bản schema, chuẩn hóa cần gắn đúng default tương ứng. Không nên lấy default mới nhất nếu source đang tham chiếu schema phiên bản cũ.
+If an omitted property uses a schema-versioned default, normalization must attach the matching default. Never pull the latest default if the source targets an older schema version.
 
-### 14.5. Bảo toàn hành vi lỗi
+### 14.5. Preserving Error Behavior
 
-Một biểu thức có thể phát lỗi khi được đánh giá. Nếu normalizer tính trước hoặc bỏ biểu thức, cần xem thời điểm và khả năng quan sát lỗi có thay đổi không.
+An expression might throw an error when evaluated. If the normalizer precomputes or removes an expression, verify that error timing and observability do not change.
 
-### 14.6. Bảo toàn danh tính đối tượng
+### 14.6. Preserving Object Identity
 
-Nếu mô hình chứa object có ID hoặc được tham chiếu từ nơi khác, việc thay thế node có thể làm đứt tham chiếu. Cần cập nhật mọi liên kết hoặc dùng mapping từ node cũ sang node mới.
+If a model contains objects with IDs or objects referenced elsewhere, replacing nodes can break references. Update all links or maintain a mapping from old nodes to new nodes.
 
-## 15. Idempotence và tính ổn định
+## 15. Idempotence and Stability
 
-Một phép chuẩn hóa nên ổn định sau khi đạt dạng chuẩn.
+A normalization pass should remain stable once canonical form is reached.
 
 ~~~text
 normalize(normalize(model)) = normalize(model)
 ~~~
 
-### 15.1. Vì sao idempotence quan trọng?
+### 15.1. Why Idempotence Matters
 
-- Có thể chạy lại pipeline khi build hoặc reload mà không làm mô hình biến đổi liên tục.
-- Dễ cache kết quả.
-- Dễ kiểm thử và so sánh.
-- Tránh việc mỗi pass tạo thêm node hoặc wrapper không cần thiết.
+- Pipelines can be re-run during builds or reloads without continuously mutating the model.
+- Results are easy to cache.
+- Easy to test and compare.
+- Prevents each pass from adding extra wrappers or redundant nodes.
 
-### 15.2. Ví dụ vi phạm idempotence
+### 15.2. Example Violating Idempotence
 
-Giả sử một pass luôn bọc biểu thức bằng Conversion node dù nó đã có conversion:
+Suppose a pass wraps expressions in a `Conversion` node even when one already exists:
 
 ~~~text
 Convert(IntegerToDecimal, value)
 ~~~
 
-Chạy lại có thể tạo:
+Running it again might produce:
 
 ~~~text
 Convert(IntegerToDecimal, Convert(IntegerToDecimal, value))
 ~~~
 
-Mỗi lần chạy lại lại thêm một lớp. Pass cần nhận diện node đã chuẩn hóa và không bọc lặp.
+Each re-run adds another layer. Passes must recognize already normalized nodes and avoid redundant wrapping.
 
-### 15.3. Chuẩn hóa theo quy tắc một chiều
+### 15.3. One-Way Canonicalization Rules
 
-Một cách giúp đạt idempotence là chọn dạng đích rõ ràng và chỉ biến đổi theo hướng đó. Không nên có hai pass thay phiên đổi qua lại giữa hai dạng tương đương.
+One way to achieve idempotence is choosing an unambiguous target form and transforming strictly in that direction. Never have two passes alternating back and forth between two equivalent forms.
 
-### 15.4. Kiểm tra điểm cố định
+### 15.4. Fixed-Point Checking
 
-Với pipeline nhiều pass, có thể chạy đến khi không còn thay đổi. Cần giới hạn số vòng và phát hiện chu kỳ nếu các pass làm mô hình dao động.
+For multi-pass pipelines, passes can iterate until no changes remain. Cap iteration counts and detect cycles in case passes cause the model to oscillate.
 
-## 16. Nguồn gốc và khả năng truy vết (traceability)
+## 16. Provenance and Traceability
 
-Khi chuẩn hóa, một node có thể bị thay thế, mở rộng, gộp hoặc tách thành nhiều node. Công cụ vẫn cần biết node mới đến từ phần nguồn nào.
+During normalization, a node can be replaced, expanded, merged, or split into multiple nodes. Tooling still needs to know which source segment produced a new node.
 
-Ví dụ:
+For example:
 
 ~~~text
 retry 3 times
 ~~~
 
-được mở rộng thành một RetryPolicy gồm nhiều thuộc tính. Tất cả node sinh ra có thể tham chiếu đến span của câu lệnh retry ban đầu.
+expands into a `RetryPolicy` with multiple properties. All generated nodes can reference the span of the original `retry` statement.
 
-### 16.1. Source span
+### 16.1. Source Spans
 
-Source span lưu vị trí bắt đầu và kết thúc trong nguồn gốc. Nó hỗ trợ:
+A source span records start and end positions in the original source. It supports:
 
-- Báo lỗi tại dòng và cột người dùng đã viết.
-- Highlight node trong editor.
-- Đặt breakpoint.
-- Tạo source map.
-- Giải thích nguồn gốc của node sau biến đổi.
+- Reporting errors at the exact line and column the user wrote.
+- Highlighting nodes in the editor.
+- Setting breakpoints.
+- Generating source maps.
+- Explaining the origin of post-transformation nodes.
 
-### 16.2. Origin mapping
+### 16.2. Origin Mapping
 
-Một mapping có thể liên kết node đầu vào với một hoặc nhiều node đầu ra:
+A mapping can link input nodes to one or more output nodes:
 
 ~~~text
 SourceNode A -> CanonicalNode X
@@ -777,23 +777,23 @@ SourceNode B -> CanonicalNode X
 CanonicalNode X -> OptimizedNode Y
 ~~~
 
-Hai cú pháp nguồn khác nhau có thể tạo cùng một node chuẩn. Vì vậy, mapping có thể là nhiều-một hoặc một-nhiều, không nhất thiết là một-một.
+Two different source syntaxes can produce the same canonical node. Thus, mappings may be many-to-one or one-to-many, not necessarily one-to-one.
 
-### 16.3. Node tổng hợp
+### 16.3. Synthetic Nodes
 
-Một số node được tạo bởi normalizer, chẳng hạn giá trị mặc định hoặc conversion ngầm. Chúng không có span nguồn trực tiếp. Có thể gắn synthetic origin cùng thông tin về lý do và quy tắc đã tạo node.
+Some nodes are synthesized by the normalizer, such as default values or implicit conversions. They have no direct source span. A synthetic origin can be attached along with the rule and reason that created the node.
 
-### 16.4. Giữ lexeme và cách viết gốc
+### 16.4. Retaining Lexemes and Original Notation
 
-Một literal có thể được chuẩn hóa về giá trị số nhưng formatter vẫn cần biết người dùng viết 1_000 hay 1000. Có thể lưu cả semantic value và raw lexeme.
+A literal may be normalized to a numeric value, yet a formatter still needs to know whether the user wrote `1_000` or `1000`. Both the semantic value and raw lexeme can be retained.
 
-### 16.5. Chẩn đoán sau biến đổi
+### 16.5. Diagnostics After Transformation
 
-Nếu lỗi chỉ được phát hiện sau normalization, diagnostic nên trỏ về nguồn gốc thông qua origin mapping. Nếu không có mapping, người dùng có thể chỉ thấy vị trí trong IR mà không biết sửa dòng DSL nào.
+If an error is detected only after normalization, diagnostics should point back to the original source via origin mapping. Without mapping, users might only see an IR position without knowing which DSL line to fix.
 
-## 17. Chuẩn hóa mô hình giữa nhiều frontend và backend
+## 17. Model Normalization Across Multiple Frontends and Backends
 
-Một kiến trúc DSL có thể có nhiều cách nhập và nhiều cách xuất.
+A DSL architecture can have multiple input methods and multiple output targets.
 
 ~~~text
 Text DSL ----+Visual Editor --+--> Canonical Model --> Backend A
@@ -802,33 +802,33 @@ JSON Config ---/                     --> Backend B
                                       --> Model Export
 ~~~
 
-### 17.1. Nhiều frontend
+### 17.1. Multiple Frontends
 
-Text parser, visual editor và JSON loader có thể tạo mô hình ban đầu khác nhau. Mỗi frontend cần chuyển về cùng canonical model để các bước semantic analysis và execution dùng chung.
+A text parser, visual editor, and JSON loader may produce different initial models. Each frontend must convert to the same canonical model so semantic analysis and execution stages can be shared.
 
-### 17.2. Nhiều backend
+### 17.2. Multiple Backends
 
-Canonical model không nên phụ thuộc vào chi tiết riêng của một backend nếu hệ thống cần sinh nhiều target. Backend-specific lowering có thể diễn ra ở giai đoạn sau.
+The canonical model should not depend on details specific to one backend if the system targets multiple outputs. Backend-specific lowering can occur at a later stage.
 
-### 17.3. Ranh giới giữa canonical model và target model
+### 17.3. Boundary Between Canonical Model and Target Model
 
-Một mô hình chuẩn của DSL mô tả ý nghĩa ngôn ngữ. Target model mô tả cách biểu diễn phù hợp với nền tảng đích. Không nên đưa mọi chi tiết của target vào canonical model quá sớm, vì điều đó làm frontend phụ thuộc backend.
+A DSL canonical model describes language meaning. A target model describes a representation tailored to the target platform. Avoid pushing target-specific details into the canonical model too early, as that couples frontends to backends.
 
-### 17.4. Chuẩn hóa khi import và export
+### 17.4. Normalization on Import and Export
 
-Khi import mô hình từ định dạng khác, cần kiểm tra phiên bản schema và chuyển về canonical model. Khi export, có thể cần chuyển từ canonical model sang cấu trúc riêng của định dạng đích. Việc export có thể làm mất một số metadata nếu định dạng đích không hỗ trợ.
+When importing a model from another format, verify schema version and convert to the canonical model. When exporting, convert from the canonical model to the target format's structure. Exporting may drop some metadata if the target format lacks support.
 
-## 18. Chuẩn hóa và phiên bản mô hình
+## 18. Normalization and Model Versioning
 
-Mô hình chuẩn có thể thay đổi khi DSL hoặc metamodel phát triển. Ví dụ, một thuộc tính cũ có thể được tách thành hai trường, một kiểu có thể được đổi tên hoặc một cấu trúc cú pháp được thay thế.
+The canonical model itself can evolve as the DSL or metamodel develops. For instance, an old property might split into two fields, a type might be renamed, or a syntactic construct replaced.
 
-### 18.1. Version của schema/metamodel
+### 18.1. Schema/Metamodel Versioning
 
-Canonical model nên có thông tin phiên bản hoặc một cơ chế xác định phiên bản. Nếu không, cùng một dữ liệu có thể được diễn giải khác nhau theo thời gian.
+The canonical model should carry version information or a version-detection mechanism. Otherwise, the same data could be interpreted differently over time.
 
 ### 18.2. Migration
 
-Migration chuyển mô hình từ phiên bản cũ sang phiên bản mới:
+Migration upgrades a model from an older version to a newer version:
 
 ~~~text
 Model v1
@@ -843,21 +843,21 @@ Model v2
 Normalization for v2
 ~~~
 
-Migration có thể thay đổi cấu trúc để phù hợp metamodel mới. Normalization đưa mô hình đã chuyển đổi về dạng chuẩn của phiên bản mới. Hai hoạt động có liên quan nhưng cần được phân biệt.
+Migration alters structure to conform to the new metamodel. Normalization brings the migrated model into the canonical form of the new version. The two activities are related but distinct.
 
-### 18.3. Default theo phiên bản
+### 18.3. Version-Specific Defaults
 
-Nếu giá trị mặc định thay đổi giữa v1 và v2, migration cần biết mô hình nguồn thuộc phiên bản nào. Không nên chuẩn hóa mô hình cũ bằng default mới nếu điều đó làm thay đổi ý nghĩa.
+If default values change between v1 and v2, migration must know which version the source model belongs to. Do not normalize an old model using new defaults if doing so alters its meaning.
 
-### 18.4. Tương thích ngược
+### 18.4. Backward Compatibility
 
-Một phiên bản DSL mới có thể tiếp tục chấp nhận cú pháp cũ và desugar về canonical model mới. Cách này giúp người dùng di chuyển dần, nhưng cần thông báo deprecation và thời hạn hỗ trợ rõ ràng.
+A new DSL version may continue accepting old syntax and desugar it into the new canonical model. This lets users migrate gradually, provided clear deprecation notices and support timelines are given.
 
-## 19. Kiểm tra tính hợp lệ của mô hình sau chuẩn hóa
+## 19. Validating Models After Normalization
 
-Chuẩn hóa không thay thế validation. Sau khi chuẩn hóa, có thể kiểm tra các invariant của canonical model.
+Normalization does not replace validation. Afterward, invariants of the canonical model can be verified.
 
-Ví dụ, một Rule chuẩn có thể yêu cầu:
+For example, a canonical `Rule` might require:
 
 ~~~text
 Rule {
@@ -867,39 +867,39 @@ Rule {
 }
 ~~~
 
-Các invariant:
+Invariants:
 
-- name đã được phân giải.
-- Mỗi biểu thức có kiểu xác định hoặc lỗi kiểu được ghi nhận.
-- Mỗi action thuộc một loại node được hỗ trợ.
-- Danh sách conditions và actions thỏa multiplicity của DSL.
-- Tham chiếu không trỏ đến node đã bị xóa.
-- Node tổng hợp có nguồn gốc hoặc đánh dấu synthetic.
+- `name` has been resolved.
+- Every expression has a resolved type or a recorded type error.
+- Every action belongs to a supported node kind.
+- `conditions` and `actions` lists satisfy the DSL's multiplicity rules.
+- References do not point to deleted nodes.
+- Synthesized nodes carry origins or synthetic markers.
 
-### 19.1. Validation trước và sau chuẩn hóa
+### 19.1. Pre- and Post-Normalization Validation
 
-Một số lỗi phải phát hiện trước chuẩn hóa, chẳng hạn cú pháp không thể parse. Một số invariant chỉ có thể kiểm tra sau khi tên được phân giải hoặc default được mở rộng.
+Some errors must be caught before normalization, such as unparseable syntax. Other invariants can only be checked after names are resolved or defaults expanded.
 
-Có thể có nhiều lớp validation:
+Multiple validation layers may exist:
 
-- Validation AST: cấu trúc parser tạo ra có nhất quán không.
-- Validation semantic model: tên, kiểu và tham chiếu có hợp lệ không.
-- Validation canonical model: mọi node tuân theo invariant chuẩn không.
-- Validation runtime: dữ liệu và trạng thái thực tế có hợp lệ không.
+- AST validation: is the parser-generated structure consistent?
+- Semantic model validation: are names, types, and references valid?
+- Canonical model validation: do all nodes obey canonical invariants?
+- Runtime validation: are actual data and runtime state valid?
 
-### 19.2. Không che giấu lỗi bằng chuẩn hóa
+### 19.2. Do Not Mask Errors with Normalization
 
-Nếu một rule thiếu action bắt buộc, normalizer không nên tự thêm NoOp action chỉ để thỏa invariant, trừ khi đặc tả quy định hành vi đó. Thông thường cần diagnostic rõ ràng.
+If a rule is missing a required action, the normalizer should not insert a `NoOp` action solely to satisfy an invariant unless the specification mandates that behavior. Normally, a clear diagnostic is required.
 
-### 19.3. Diagnostic và mức độ lỗi
+### 19.3. Diagnostics and Severity Levels
 
-Chuẩn hóa có thể tạo warning khi phát hiện cú pháp cũ, alias sắp bị loại bỏ hoặc default ngầm. Lỗi cấu trúc không thể phục hồi nên ngăn các bước sau tiếp tục với mô hình giả định hợp lệ.
+Normalization can emit warnings when encountering legacy syntax, soon-to-be-removed aliases, or implicit defaults. Unrecoverable structural errors should stop downstream stages from proceeding under the assumption of a valid model.
 
-## 20. Cài đặt một normalization pass
+## 20. Implementing a Normalization Pass
 
-Một pass có thể được mô tả bằng đầu vào, đầu ra, điều kiện và invariant.
+A pass can be specified by its inputs, outputs, preconditions, and invariants.
 
-Ví dụ pass mở rộng cú pháp rút gọn:
+Example pass expanding shorthand syntax:
 
 ~~~text
 Input:
@@ -912,15 +912,15 @@ Output:
   )
 
 Precondition:
-  DefaultDelay đã được xác định cho phiên bản DSL này.
+  DefaultDelay is defined for this DSL version.
 
 Postcondition:
-  Không còn RetryShortcut trong canonical model.
+  No RetryShortcut nodes remain in the canonical model.
 ~~~
 
-### 20.1. Visitor pattern
+### 20.1. Visitor Pattern
 
-Với AST dạng cây, visitor có thể duyệt từng node và tạo node mới:
+For tree-shaped ASTs, a visitor can traverse each node and construct new nodes:
 
 ~~~text
 function normalize(node):
@@ -942,11 +942,11 @@ function normalize(node):
             return normalizeChildren(other)
 ~~~
 
-Đây là mã giả minh họa. Một implementation thực tế cần xử lý source span, lỗi, symbol references và metadata.
+This is illustrative pseudocode. An actual implementation must handle source spans, errors, symbol references, and metadata.
 
-### 20.2. Rewrite rule
+### 20.2. Rewrite Rules
 
-Một phép chuẩn hóa có thể được viết như quy tắc thay thế:
+A normalization step can be written as replacement rules:
 
 ~~~text
 Parenthesized(x) -> x
@@ -954,26 +954,26 @@ AliasType(T) -> CanonicalType(T)
 SingleAction(x) -> ActionList([x])
 ~~~
 
-Mỗi rewrite rule cần điều kiện áp dụng. Ví dụ, Parenthesized có thể bỏ nếu node chỉ lưu nhóm cú pháp và precedence đã được phản ánh trong cây.
+Each rewrite rule needs applicability conditions. For example, `Parenthesized` can be dropped only if it solely represents syntactic grouping and precedence is already reflected in the tree.
 
-### 20.3. Functional transformation
+### 20.3. Functional Transformations
 
-Một thiết kế có thể tạo mô hình mới thay vì sửa trực tiếp mô hình cũ. Cách này giúp:
+One design builds a new model rather than mutating the old model in place. This helps:
 
-- Giữ AST nguồn để diagnostic.
-- So sánh trước và sau.
-- Dễ cache.
-- Tránh trạng thái trung gian bị chia sẻ ngoài ý muốn.
+- Retain the source AST for diagnostics.
+- Compare before and after.
+- Cache easily.
+- Avoid unintended shared intermediate state.
 
-Tuy nhiên, sao chép toàn bộ mô hình có thể tốn bộ nhớ. Có thể dùng immutable nodes, structural sharing hoặc cập nhật có kiểm soát.
+However, copying the entire model can consume memory. Immutable nodes, structural sharing, or controlled updates can mitigate this.
 
-### 20.4. In-place transformation
+### 20.4. In-Place Transformations
 
-Sửa trực tiếp mô hình có thể hiệu quả hơn nhưng khó bảo toàn nguồn gốc và rollback. Nếu dùng, cần quản lý ownership, invalidation của cache và tham chiếu đến node bị thay thế.
+Mutating the model directly can be more memory-efficient, though harder to preserve provenance and roll back. If used, manage ownership, cache invalidation, and references to replaced nodes carefully.
 
-### 20.5. Báo cáo biến đổi
+### 20.5. Transformation Reporting
 
-Một pass có thể trả về:
+A pass can return:
 
 ~~~text
 NormalizationResult {
@@ -984,85 +984,85 @@ NormalizationResult {
 }
 ~~~
 
-Thông tin changed giúp pass manager biết có cần chạy lại pass phụ thuộc hay không.
+The `changed` flag lets the pass manager know whether dependent passes need to run again.
 
-## 21. Thứ tự duyệt và chuẩn hóa collection
+## 21. Traversal Order and Collection Normalization
 
-Khi chuẩn hóa danh sách hoặc tập hợp, cần hiểu collection có giữ thứ tự hay không.
+When normalizing lists or sets, understand whether the collection preserves order.
 
-### 21.1. Danh sách có thứ tự
+### 21.1. Ordered Lists
 
-Nếu actions được thực hiện lần lượt, thứ tự phần tử là một phần của semantics. Không được sắp xếp theo tên hoặc ID để tạo canonical form.
+If actions execute sequentially, element order is part of semantics. Never sort them by name or ID to form a canonical shape.
 
-### 21.2. Tập hợp không thứ tự
+### 21.2. Unordered Sets
 
-Nếu permissions là tập hợp không thứ tự, có thể serialize theo một thứ tự ổn định để tạo diff hoặc hash. Việc này chỉ thay đổi thứ tự biểu diễn, không được thay đổi cách xử lý nghiệp vụ.
+If permissions are an unordered set, they can be serialized in a deterministic order for diffs or hashing. This changes only the representation order, never business processing.
 
-### 21.3. Loại bỏ phần tử trùng
+### 21.3. Deduplication
 
-Chỉ loại bỏ trùng lặp khi kiểu collection và semantics quy định unique. Với List, hai phần tử giống nhau có thể có ý nghĩa vì thứ tự hoặc số lần xuất hiện.
+Deduplicate elements only when the collection type and semantics dictate uniqueness. For a `List`, duplicate items can carry meaning via order or multiplicity.
 
-### 21.4. Chuẩn hóa map
+### 21.4. Map Normalization
 
-Map có thể được serialize theo thứ tự key ổn định. Nhưng không nên thay đổi cách so sánh key nếu DSL quy định so sánh phân biệt chữ hoa/chữ thường hoặc theo locale.
+Maps can be serialized in deterministic key order. However, do not alter key comparison behavior if the DSL specifies case-sensitive or locale-specific comparisons.
 
-## 22. Chuẩn hóa biểu thức điều kiện và logic
+## 22. Normalizing Conditional and Logical Expressions
 
-Các biểu thức logic có thể có nhiều dạng tương đương. Chuẩn hóa có thể giúp kiểm tra, so sánh hoặc tạo kế hoạch thực thi.
+Logical expressions can have multiple equivalent forms. Normalization aids checking, comparison, or execution planning.
 
-### 22.1. Chuẩn hóa ngoặc và precedence
+### 22.1. Normalizing Parentheses and Precedence
 
-Parser phải xác định cấu trúc trước. Normalizer không được suy luận lại precedence chỉ từ chuỗi ký tự.
+The parser must establish structure first. The normalizer must not re-infer precedence from raw character strings.
 
-Ví dụ:
+For example:
 
 ~~~text
 a or b and c
 ~~~
 
-Nếu and có precedence cao hơn or, AST phải biểu diễn:
+If `and` has higher precedence than `or`, the AST must represent:
 
 ~~~text
 Or(a, And(b, c))
 ~~~
 
-Sau đó có thể loại bỏ node ngoặc không cần thiết mà không đổi cấu trúc.
+Unnecessary parenthesis nodes can then be stripped without altering structure.
 
-### 22.2. Đưa về dạng phủ định chuẩn
+### 22.2. Bringing to Canonical Negation Form
 
-Có thể dùng các luật De Morgan:
+De Morgan's laws can be applied:
 
 ~~~text
 not (a and b) -> (not a) or (not b)
 not (a or b)  -> (not a) and (not b)
 ~~~
 
-Chỉ áp dụng nếu semantics Boolean hai giá trị và các biểu thức không có tác dụng phụ hoặc thứ tự đánh giá không bị thay đổi. Với logic ba trạng thái hoặc biểu thức nullable, cần quy tắc riêng.
+Apply only under two-valued Boolean semantics when expressions have no side effects and evaluation order is unaffected. For three-valued logic or nullable expressions, dedicated rules are required.
 
-### 22.3. Chuẩn hóa chuỗi điều kiện
+### 22.3. Normalizing Condition Chains
 
-Một DSL có thể biểu diễn:
+A DSL may represent:
 
 ~~~text
 where a and b and c
 ~~~
 
-thành một node And với danh sách điều kiện. Điều này giúp optimizer xử lý điều kiện theo nhóm. Nhưng không được tự sắp xếp điều kiện nếu chúng có tác dụng phụ hoặc có thể phát lỗi khác nhau.
+as a single `And` node with a list of conditions. This helps the optimizer process conditions as a group. However, do not reorder conditions if they have side effects or can raise different errors.
 
-### 22.4. Chuẩn hóa so sánh
+### 22.4. Normalizing Comparisons
 
-Các dạng:
+Forms such as:
 
 ~~~text
 10 < order.quantity
 order.quantity > 10
 ~~~
 
-có thể được đưa về cùng hướng so sánh nếu toán tử và kiểu có quy tắc đảo chiều xác định. Cần đặc biệt chú ý phép so sánh với null, NaN và kiểu miền.
+can be unified into the same comparison direction if the operator and types have well-defined inversion rules. Pay special attention to comparisons with `null`, `NaN`, and domain types.
 
-## 23. Chuẩn hóa mô hình cho biến đổi giữa các DSL
+## 23. Model Normalization for Cross-DSL Transformation
 
-Khi chuyển từ DSL nguồn sang DSL đích, canonical model đóng vai trò lớp trung gian.
+When translating from a source DSL to a target DSL, the canonical model acts as an intermediate layer.
 
 ~~~text
 DSL A
@@ -1080,43 +1080,43 @@ Transformation / Mapping
 Target Model
   |
   v
-DSL B hoặc Backend B
+DSL B or Backend B
 ~~~
 
-### 23.1. Tách khác biệt cú pháp khỏi ánh xạ ngữ nghĩa
+### 23.1. Decoupling Syntax Differences from Semantic Mapping
 
-Nếu parser A và parser B cùng tạo canonical model, phần mapping không cần biết cú pháp của từng DSL. Nó làm việc với khái niệm chung như Rule, Condition, Action hoặc Query.
+If Parser A and Parser B both target the canonical model, the mapping logic does not need to know the syntax of each DSL. It works on shared concepts such as `Rule`, `Condition`, `Action`, or `Query`.
 
-### 23.2. Canonical model phải đủ biểu đạt
+### 23.2. Canonical Model Must Be Sufficiently Expressive
 
-Nếu mô hình chuẩn không thể biểu diễn một tính năng của DSL nguồn, thông tin có thể bị mất trong quá trình chuyển đổi. Cần:
+If the canonical model cannot represent a feature of the source DSL, information may be lost during conversion. Options include:
 
-- Mở rộng canonical model.
-- Lưu extension metadata.
-- Tạo node opaque cho phần chưa hỗ trợ.
-- Hoặc báo rõ tính năng không thể chuyển đổi.
+- Extending the canonical model.
+- Storing extension metadata.
+- Creating opaque nodes for unsupported parts.
+- Reporting clearly that the feature cannot be converted.
 
-Không nên âm thầm bỏ một cấu trúc nguồn chỉ vì mô hình chuẩn không có trường tương ứng.
+Never silently drop a source construct just because the canonical model lacks a corresponding field.
 
-### 23.3. Mapping không nhất thiết một-một
+### 23.3. Mappings Are Not Necessarily One-to-One
 
-Một cấu trúc nguồn có thể tạo nhiều node chuẩn; nhiều cấu trúc nguồn có thể hội tụ vào một node chuẩn. Tương tự, một node chuẩn có thể được sinh thành nhiều cấu trúc đích.
+One source construct can yield multiple canonical nodes; multiple source constructs can converge to one canonical node. Similarly, one canonical node can generate multiple target constructs.
 
-### 23.4. Mất mát và không mất mát
+### 23.4. Lossy vs. Lossless
 
-Một phép chuyển đổi là lossless nếu có thể khôi phục đầy đủ thông tin cần thiết của mô hình nguồn. Nếu chỉ bảo toàn semantics nhưng bỏ cách viết, comment hoặc metadata, nó có thể là semantic-preserving nhưng không source-preserving.
+A transformation is lossless if all required information of the source model can be recovered. If it preserves semantics while dropping formatting, comments, or metadata, it may be semantic-preserving without being source-preserving.
 
-Nên công bố rõ loại bảo toàn mà pipeline cam kết.
+Explicitly document which forms of preservation the pipeline guarantees.
 
-## 24. Ví dụ tổng hợp: chuẩn hóa một mô hình quy tắc
+## 24. End-to-End Example: Normalizing a Rule Model
 
-Giả sử DSL hỗ trợ hai cách viết:
+Suppose a DSL supports two ways of writing a rule:
 
 ~~~text
 rule "priority" when order.total >= 1000 => approve(order)
 ~~~
 
-và:
+and:
 
 ~~~text
 rule "priority" {
@@ -1125,14 +1125,14 @@ rule "priority" {
 }
 ~~~
 
-Ngoài ra, DSL quy định:
+Additionally, the DSL specifies:
 
-- condition có thể được viết bằng when hoặc condition.
-- action đơn có thể viết trực tiếp hoặc trong danh sách.
-- timeout mặc định là 30 seconds.
-- approve là một hàm dựng sẵn.
+- Conditions can be introduced by `when` or `condition`.
+- A single action can be written directly or inside a list.
+- Default timeout is `30 seconds`.
+- `approve` is a built-in function.
 
-### 24.1. AST nguồn thứ nhất
+### 24.1. First Source AST
 
 ~~~text
 RuleShortcut(
@@ -1145,7 +1145,7 @@ RuleShortcut(
 )
 ~~~
 
-### 24.2. AST nguồn thứ hai
+### 24.2. Second Source AST
 
 ~~~text
 RuleBlock(
@@ -1158,9 +1158,9 @@ RuleBlock(
 )
 ~~~
 
-### 24.3. Chuẩn hóa cú pháp
+### 24.3. Syntactic Normalization
 
-Cả hai được chuyển về:
+Both are converted into:
 
 ~~~text
 Rule(
@@ -1178,11 +1178,11 @@ Rule(
 )
 ~~~
 
-### 24.4. Phân giải tên và kiểu
+### 24.4. Name and Type Resolution
 
-Compiler liên kết order đến symbol trong scope, total đến thuộc tính của Order và approve đến hàm dựng sẵn. Sau type checking, literal 1000 có thể được chuyển thành kiểu Money nếu ngữ cảnh và quy tắc DSL cho phép.
+The compiler binds `order` to a symbol in scope, `total` to a property of `Order`, and `approve` to the built-in function. After type checking, the literal `1000` can be converted to `Money` if context and DSL rules permit.
 
-### 24.5. Canonical model
+### 24.5. Canonical Model
 
 ~~~text
 Rule(
@@ -1200,74 +1200,74 @@ Rule(
 )
 ~~~
 
-### 24.6. Những metadata cần giữ
+### 24.6. Metadata to Preserve
 
-- Source span của rule và từng biểu thức.
-- Cách viết ban đầu là dạng rút gọn hay dạng block.
-- Nguồn của timeout 30 seconds là default.
-- Symbol ID của order, total và approve.
-- Kiểu và conversion được chèn.
+- Source spans of the rule and each expression.
+- Whether original notation was shorthand or block form.
+- Source of `timeout = 30 seconds` as default.
+- Symbol IDs of `order`, `total`, and `approve`.
+- Inserted types and conversions.
 
-Nhờ vậy, backend có thể dùng canonical model, còn IDE vẫn có thể hiển thị nguồn gốc và giải thích giá trị mặc định.
+As a result, the backend can use the canonical model while the IDE can still display origins and explain default values.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-### 25.1. Gộp các cấu trúc chỉ giống hình thức
+### 25.1. Merging Constructs That Only Look Similar
 
-Hai biểu thức có thể trông giống nhau nhưng có semantics khác do kiểu, null, tác dụng phụ hoặc thứ tự đánh giá. Chỉ chuẩn hóa khi có quy tắc tương đương được xác định.
+Two expressions may look alike while having different semantics due to types, nulls, side effects, or evaluation order. Normalize only when an equivalence rule is established.
 
-### 25.2. Bổ sung default không rõ nguồn
+### 25.2. Filling Defaults Without Provenance
 
-Nếu normalizer tự thêm giá trị mà không biết default theo phiên bản nào, kết quả có thể thay đổi hành vi khi schema cập nhật.
+If the normalizer inserts values without knowing which schema version's defaults apply, behavior can silently shift when the schema updates.
 
-### 25.3. Làm mất source span
+### 25.3. Losing Source Spans
 
-Sau chuẩn hóa, diagnostic có thể trỏ đến IR thay vì nguồn DSL. Cần giữ origin mapping từ đầu.
+After normalization, diagnostics might point to IR rather than the DSL source. Maintain origin mappings from the start.
 
-### 25.4. Chuẩn hóa trước khi phân giải tên
+### 25.4. Normalizing Before Name Resolution
 
-Nếu alias hoặc tên ngắn còn mơ hồ, thay tên quá sớm có thể liên kết sai symbol. Hãy xác định pass nào cần name resolution.
+If aliases or short names are still ambiguous, replacing names too early can bind to the wrong symbol. Identify which passes require name resolution first.
 
-### 25.5. Sắp xếp lại collection có thứ tự
+### 25.5. Reordering Ordered Collections
 
-Đổi thứ tự actions hoặc workflow steps có thể thay đổi hành vi. Chỉ chuẩn hóa thứ tự cho collection được định nghĩa là không thứ tự.
+Changing the order of actions or workflow steps can alter behavior. Normalize order only for collections defined as unordered.
 
-### 25.6. Xóa thông tin cú pháp quá sớm
+### 25.6. Stripping Syntactic Info Too Early
 
-Formatter, refactoring tool và debugger có thể cần biết người dùng viết dạng rút gọn hay đầy đủ. Hãy giữ metadata hoặc AST nguồn song song khi cần.
+Formatters, refactoring tools, and debuggers may need to know whether the user wrote shorthand or full syntax. Retain metadata or keep the source AST alongside when needed.
 
-### 25.7. Pass không idempotent
+### 25.7. Non-Idempotent Passes
 
-Chạy lại normalizer tạo thêm wrapper, conversion hoặc default node. Mỗi pass cần có kiểm tra để không lặp biến đổi.
+Re-running the normalizer creates extra wrappers, conversions, or default nodes. Each pass must check invariants so it does not repeat transformations.
 
-### 25.8. Trộn normalization với optimization
+### 25.8. Mixing Normalization with Optimization
 
-Một pass vừa mở rộng cú pháp, vừa sắp xếp biểu thức, vừa loại bỏ lệnh có thể khó kiểm tra và khó truy nguyên lỗi. Chia pass theo mục tiêu và invariant.
+A single pass that simultaneously expands syntax, reorders expressions, and eliminates instructions is hard to verify and debug. Split passes by goal and invariant.
 
-### 25.9. Dùng canonical model quá phụ thuộc backend
+### 25.9. Making the Canonical Model Too Backend-Dependent
 
-Nếu mô hình chuẩn đã chứa chi tiết riêng của một target, frontend khác khó tái sử dụng. Hãy tách canonical semantic model khỏi target-specific lowering.
+If the canonical model already encodes details specific to one target, other frontends or backends struggle to reuse it. Separate the canonical semantic model from target-specific lowering.
 
-### 25.10. Che giấu mô hình không hợp lệ
+### 25.10. Masking Invalid Models
 
-Không nên tạo node giả hoặc bỏ trường sai để pipeline tiếp tục mà không diagnostic. Mô hình không hợp lệ cần được ghi nhận rõ.
+Do not synthesize dummy nodes or drop erroneous fields just to keep the pipeline running without diagnostics. Invalid models must be explicitly reported.
 
-## 26. Kiểm thử chuẩn hóa mô hình
+## 26. Testing Model Normalization
 
-Kiểm thử tập trung vào tính đúng đắn của từng phép biến đổi và invariant của mô hình đầu ra. Một số nhóm kiểm thử:
+Testing focuses on the correctness of each transformation and the invariants of the output model. Several test categories:
 
-### 26.1. Kiểm thử từng rewrite rule
+### 26.1. Unit Testing Each Rewrite Rule
 
-Với mỗi quy tắc, chuẩn bị:
+For each rule, prepare:
 
-- Mô hình khớp điều kiện áp dụng.
-- Mô hình gần giống nhưng không khớp.
-- Trường hợp biên.
-- Trường hợp có metadata hoặc tham chiếu.
+- Models matching the applicability condition.
+- Near-miss models that should not match.
+- Edge cases.
+- Cases with metadata or references.
 
-Ví dụ, chỉ mở rộng RetryShortcut khi default delay đã được xác định.
+For example, expand `RetryShortcut` only when a default delay is defined.
 
-### 26.2. Kiểm thử idempotence
+### 26.2. Testing Idempotence
 
 ~~~text
 first = normalize(model)
@@ -1275,130 +1275,130 @@ second = normalize(first)
 assert equivalentStructure(first, second)
 ~~~
 
-So sánh cấu trúc semantic, không nhất thiết so sánh source span hoặc metadata thời gian tạo.
+Compare semantic structure, not necessarily creation timestamps or synthetic metadata.
 
-### 26.3. Kiểm thử bảo toàn ngữ nghĩa
+### 26.3. Testing Semantic Preservation
 
-Chạy mô hình trước và sau chuẩn hóa trong interpreter tham chiếu, rồi so sánh:
+Execute models before and after normalization in a reference interpreter and compare:
 
-- Giá trị kết quả.
-- Thứ tự tác dụng phụ.
-- Ngoại lệ.
-- Sự kiện hoặc thao tác I/O quan sát được.
+- Result values.
+- Side-effect ordering.
+- Exceptions.
+- Observable events or I/O operations.
 
-### 26.4. Kiểm thử canonical equivalence
+### 26.4. Testing Canonical Equivalence
 
-Hai cách viết được đặc tả là tương đương nên tạo ra canonical model tương đương:
+Two notations specified as equivalent should yield equivalent canonical models:
 
 ~~~text
 normalize(parse(sourceA)) == normalize(parse(sourceB))
 ~~~
 
-Có thể so sánh semantic structure hoặc canonical serialization.
+Compare semantic structures or canonical serializations.
 
-### 26.5. Kiểm thử không làm mất metadata
+### 26.5. Testing Metadata Preservation
 
-Kiểm tra source span, origin map, comment và raw lexeme còn được giữ khi công cụ cần chúng.
+Verify that source spans, origin maps, comments, and raw lexemes are retained when tooling needs them.
 
-### 26.6. Kiểm thử tham chiếu
+### 26.6. Testing References
 
-Sau khi node được thay thế hoặc gộp, xác nhận mọi tham chiếu trỏ đến node mới hoặc symbol chuẩn, không còn trỏ đến object đã bị loại bỏ.
+After nodes are replaced or merged, verify all references point to new nodes or canonical symbols, never to discarded objects.
 
-### 26.7. Kiểm thử phiên bản
+### 26.7. Testing Versioning
 
-Chạy mô hình thuộc các phiên bản schema khác nhau để xác nhận default và alias được xử lý đúng phiên bản.
+Run models from different schema versions to confirm defaults and aliases are resolved per version.
 
-### 26.8. Kiểm thử property-based
+### 26.8. Property-Based Testing
 
-Sinh các AST hợp lệ theo grammar, chuẩn hóa rồi kiểm tra invariant, idempotence và tính tương đương. Có thể sinh các biến thể cú pháp tương đương để kiểm tra chúng hội tụ về cùng canonical form.
+Generate valid ASTs from the grammar, normalize them, and verify invariants, idempotence, and equivalence. Generate equivalent syntactic variants to verify they converge to the same canonical form.
 
-### 26.9. Kiểm thử hồi quy
+### 26.9. Regression Testing
 
-Khi thay đổi metamodel hoặc rewrite rule, chạy lại các mô hình đã lưu. Một thay đổi nhỏ trong pass có thể làm thay đổi canonical serialization hoặc cache key.
+When changing the metamodel or rewrite rules, re-run saved models. A small pass change can alter canonical serialization or cache keys.
 
-## 27. Hiệu năng và quản lý bộ nhớ
+## 27. Performance and Memory Management
 
-Chuẩn hóa thường thêm các lượt duyệt cây và có thể tạo node mới. Với mô hình lớn, cần cân nhắc chi phí.
+Normalization often adds tree traversals and may allocate new nodes. For large models, weigh the cost.
 
-### 27.1. Duyệt cây nhiều lần
+### 27.1. Multiple Tree Traversals
 
-Nhiều pass riêng biệt dễ hiểu nhưng có thể quét toàn bộ mô hình nhiều lần. Có thể gộp các phép biến đổi độc lập trong một visitor khi điều đó không làm rối thứ tự và invariant.
+Many separate passes are easy to understand, but they may scan the whole model repeatedly. Independent transformations can be combined into a single visitor when doing so does not tangle ordering or invariants.
 
-### 27.2. Structural sharing
+### 27.2. Structural Sharing
 
-Nếu mô hình bất biến, node không thay đổi có thể được dùng lại thay vì sao chép toàn bộ cây. Điều này giảm allocation nhưng cần quản lý tham chiếu và lifetime.
+If the model is immutable, unchanged subtrees can be reused rather than copying the entire tree. This reduces allocations while requiring careful reference and lifetime management.
 
-### 27.3. Cache kết quả
+### 27.3. Caching Results
 
-Có thể cache canonical model theo source hash, schema version và compiler version. Cache key cần bao gồm mọi yếu tố ảnh hưởng đến kết quả chuẩn hóa.
+The canonical model can be cached keyed by source hash, schema version, and compiler version. The cache key must include every factor affecting normalization output.
 
-### 27.4. Incremental normalization
+### 27.4. Incremental Normalization
 
-Trong IDE, chỉ một phần mô hình thay đổi sau mỗi thao tác. Có thể chuẩn hóa lại vùng bị ảnh hưởng nếu biết phụ thuộc giữa các node. Tuy nhiên, thay đổi một khai báo có thể ảnh hưởng nhiều tham chiếu ở nơi khác.
+In an IDE, only part of a model changes after each edit. Affected regions can be re-normalized if node dependencies are tracked. However, modifying one declaration can still affect many references elsewhere.
 
-### 27.5. Tránh cache kết quả thiếu ngữ cảnh
+### 27.5. Avoiding Context-Blind Caching
 
-Nếu default phụ thuộc schema hoặc profile, cache chỉ theo source text là không đủ. Cần đưa schema version, language version và cấu hình liên quan vào cache key.
+If defaults depend on schema or profile, caching solely on source text is insufficient. Include schema version, language version, and relevant configuration in the cache key.
 
-## 28. Quy trình thiết kế chuẩn hóa mô hình
+## 28. Model Normalization Design Process
 
-Một quy trình thực tế:
+A practical process:
 
-1. Xác định mục đích của canonical model và các bước sẽ sử dụng nó.
-2. Liệt kê các biến thể cú pháp hoặc cấu trúc cần hội tụ.
-3. Xác định những khác biệt có thực sự tương đương về ngữ nghĩa hay không.
-4. Thiết kế schema đầu ra và invariant của mô hình chuẩn.
-5. Chia biến đổi thành các pass nhỏ theo trách nhiệm.
-6. Xác định thứ tự pass và thông tin phụ thuộc.
-7. Quy định cách giữ source span, origin map, comment và raw lexeme.
-8. Xác định chính sách default, null, collection, kiểu và alias.
-9. Viết kiểm thử idempotence, semantics preservation và canonical equivalence.
-10. Đo chi phí trên mô hình đại diện và bổ sung cache/incremental processing khi cần.
-11. Quản lý version của canonical model và migration.
-12. Ghi lại các thay đổi normalization như một phần của đặc tả ngôn ngữ.
+1. Determine the purpose of the canonical model and which stages consume it.
+2. List the syntactic or structural variants that must converge.
+3. Verify whether differences are genuinely semantically equivalent.
+4. Design the output schema and invariants of the canonical model.
+5. Split transformations into small passes by responsibility.
+6. Define pass order and dependency information.
+7. Establish how source spans, origin maps, comments, and raw lexemes are retained.
+8. Define policies for defaults, nulls, collections, types, and aliases.
+9. Write tests for idempotence, semantic preservation, and canonical equivalence.
+10. Measure overhead on representative models and add caching or incremental processing where needed.
+11. Version the canonical model and manage migrations.
+12. Document normalization rules as part of the language specification.
 
-## 29. Bài tập tự kiểm tra
+## 29. Self-Check Exercises
 
-### Bài 1: Nhận diện chuẩn hóa
+### Exercise 1: Identifying Normalization
 
-Một DSL cho phép viết một action trực tiếp hoặc danh sách actions trong block. Hãy đề xuất dạng canonical model và giải thích vì sao các bước sau sẽ đơn giản hơn.
+A DSL allows writing a single action directly or a list of actions in a block. Propose a canonical model representation and explain why downstream stages become simpler.
 
-### Bài 2: Desugaring
+### Exercise 2: Desugaring
 
-Một câu lệnh retry 3 times được mở rộng thành RetryPolicy. Hãy xác định thông tin cần biết để điền delay mặc định và metadata nào cần giữ.
+A `retry 3 times` statement is expanded into a `RetryPolicy`. Identify what information is needed to populate the default delay and which metadata must be preserved.
 
-### Bài 3: Chuẩn hóa biểu thức
+### Exercise 3: Expression Normalization
 
-Hai biểu thức a >= b và b <= a được cho là tương đương trong DSL. Hãy đề xuất canonical form và nêu các điều kiện kiểu cần kiểm tra trước khi áp dụng.
+Two expressions `a >= b` and `b <= a` are given as equivalent in a DSL. Propose a canonical form and list the type conditions to check before applying it.
 
-### Bài 4: Alias và tham chiếu
+### Exercise 4: Aliases and References
 
-Một module import Customer dưới alias Client. Hãy mô tả cách phân giải và chuẩn hóa tham chiếu Client mà vẫn giữ tên người dùng đã viết để phục vụ diagnostic.
+A module imports `Customer` under the alias `Client`. Describe how to resolve and normalize references to `Client` while preserving the user-written name for diagnostics.
 
-### Bài 5: Default và null
+### Exercise 5: Defaults and Null
 
-Một thuộc tính timeout có default 30 seconds. Hãy phân biệt trường hợp bỏ qua thuộc tính, đặt timeout = null và đặt timeout = 0. Trường hợp nào có thể chuẩn hóa về cùng một giá trị?
+A `timeout` property has a default of `30 seconds`. Distinguish omitting the property, setting `timeout = null`, and setting `timeout = 0`. Which cases can be normalized to the same value?
 
-### Bài 6: Idempotence
+### Exercise 6: Idempotence
 
-Một pass luôn bọc mọi biểu thức số bằng Convert(Decimal, expression). Hãy giải thích vì sao chạy pass lần hai có thể tạo wrapper lồng và đề xuất cách sửa.
+A pass always wraps every numeric expression in `Convert(Decimal, expression)`. Explain why running the pass a second time creates nested wrappers and propose a fix.
 
-### Bài 7: Bảo toàn thứ tự
+### Exercise 7: Preserving Order
 
-Một danh sách actions được thực thi theo thứ tự. Hãy giải thích vì sao sắp xếp actions theo tên để tạo canonical form là không an toàn.
+An `actions` list is executed sequentially. Explain why sorting actions by name to produce a canonical form is unsafe.
 
-### Bài 8: Traceability
+### Exercise 8: Traceability
 
-Một cú pháp rút gọn tạo ra ba node chuẩn. Hãy đề xuất origin mapping để mỗi node mới có thể truy ngược đến đúng source span.
+A shorthand syntax expands into three canonical nodes. Propose an origin mapping so each new node traces back to the right source span.
 
-### Bài 9: Nhiều frontend
+### Exercise 9: Multiple Frontends
 
-Text DSL và visual editor cùng tạo một canonical model. Hãy nêu trách nhiệm của từng frontend và những invariant mà mô hình chung phải bảo đảm.
+A text DSL and a visual editor both produce a single canonical model. State the responsibilities of each frontend and the invariants the shared model must guarantee.
 
-### Bài 10: Kiểm thử
+### Exercise 10: Testing
 
-Hãy thiết kế kiểm thử để xác nhận hai cách viết DSL tương đương tạo cùng canonical model, chuẩn hóa idempotent và không làm thay đổi tác dụng phụ.
+Design tests verifying that two equivalent DSL notations yield the same canonical model, normalization is idempotent, and side effects remain unchanged.
 
-## Kết luận
+## Conclusion
 
-Chuẩn hóa mô hình là quá trình đưa AST hoặc semantic model về một biểu diễn thống nhất để các bước phân tích, tối ưu hóa, sinh mã và thực thi xử lý nhất quán. Các phép biến đổi có thể mở rộng cú pháp rút gọn, chuẩn hóa biểu thức, tên, kiểu, tham chiếu, giá trị mặc định, collection và cấu trúc điều khiển. Một canonical model tốt cần bảo toàn ngữ nghĩa, có tính xác định và idempotent, đồng thời giữ nguồn gốc đủ để diagnostic và debugger truy vết về DSL source. Chuẩn hóa cần được chia thành các pass có invariant rõ ràng, phối hợp với phân giải tên, kiểm tra kiểu, validation và migration phiên bản. Khi thiết kế đúng, nó tạo ranh giới ổn định giữa nhiều frontend DSL và các backend, giảm trường hợp đặc biệt và làm cho toàn bộ pipeline biến đổi ngôn ngữ dễ mở rộng hơn.
+Model normalization brings an AST or semantic model into a uniform representation so analysis, optimization, code generation, and execution stages handle it consistently. Transformations may expand shorthand syntax and normalize expressions, names, types, references, default values, collections, and control structures. A good canonical model preserves semantics, is deterministic and idempotent, and retains provenance so diagnostics and debuggers can trace back to the DSL source. Normalization should be split into passes with explicit invariants, coordinating with name resolution, type checking, validation, and version migration. When designed properly, it creates a stable boundary between multiple DSL frontends and backends, reduces special cases, and makes the entire language transformation pipeline easier to extend.

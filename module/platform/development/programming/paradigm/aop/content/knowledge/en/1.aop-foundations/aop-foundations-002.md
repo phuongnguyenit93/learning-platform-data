@@ -1,126 +1,126 @@
-# Mối quan tâm cốt lõi và mối quan tâm cắt ngang trong AOP
+# Core Concerns and Cross-Cutting Concerns in AOP
 
-Một chương trình vừa phải **làm đúng nghiệp vụ**, vừa phải đáp ứng những yêu cầu vận hành như theo dõi, kiểm soát truy cập, kiểm toán và xử lý lỗi. Lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP) giúp ta suy nghĩ rõ hơn về hai nhóm mối quan tâm đó, nhất là khi cùng một quy tắc xuất hiện ở nhiều nơi.
+A program must both **perform its business logic correctly** and satisfy operational requirements such as monitoring, access control, auditing, and error handling. Aspect-Oriented Programming (AOP) helps us reason more clearly about those two groups of concerns, especially when the same rule appears in many places.
 
-Bài này tập trung vào cách **nhận diện, phân biệt và tổ chức** mối quan tâm cốt lõi với mối quan tâm cắt ngang. Các thuật ngữ AOP và một ví dụ Java sẽ minh họa cách tách trách nhiệm; chúng không biến mọi quy tắc dùng chung thành một khía cạnh.
+This lesson focuses on how to **identify, distinguish, and organize** core concerns versus cross-cutting concerns. AOP terminology and a Java example illustrate how to separate responsibilities; they do not turn every shared rule into an aspect.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích “mối quan tâm” (concern) là gì và vì sao nó khác một hàm hay một lớp.
-- Nhận diện mối quan tâm cốt lõi (core concern) và mối quan tâm cắt ngang (cross-cutting concern) theo **trách nhiệm và bối cảnh**, thay vì theo tên gọi.
-- Chỉ ra hai vấn đề khi mã xử lý một mối quan tâm nằm rải rác hoặc lẫn vào mã của mối quan tâm khác.
-- Mô tả AOP có thể gom chính sách dùng chung quanh những điểm thực thi được chọn như thế nào.
-- Phân biệt phần nghiệp vụ cần giữ trong miền nghiệp vụ với phần hạ tầng có thể tách ra; đánh giá những giới hạn và rủi ro khi tách.
+- Explain what a "concern" is and why it differs from a function or a class.
+- Identify core concerns and cross-cutting concerns by **responsibility and context**, rather than by name.
+- Point out two problems when code handling one concern is scattered or tangled with code of another concern.
+- Describe how AOP can centralize shared policies around selected execution points.
+- Distinguish business logic that should stay in the business domain from infrastructure logic that can be separated; evaluate the limits and risks of separation.
 
-## 2. “Mối quan tâm” là gì?
+## 2. What Is a "Concern"?
 
-Trong thiết kế phần mềm, **mối quan tâm** là một yêu cầu, quy tắc, trách nhiệm hoặc góc nhìn mà hệ thống phải xử lý. Nó trả lời câu hỏi: “Điều gì cần được bảo đảm hoặc thực hiện?”. Một mối quan tâm có thể trải qua nhiều lớp, nhiều hàm, thậm chí nhiều tiến trình.
+In software design, a **concern** is a requirement, rule, responsibility, or perspective that the system must address. It answers the question: "What needs to be ensured or performed?" A single concern can span multiple classes, multiple functions, or even multiple processes.
 
-Ví dụ ở ứng dụng đặt vé:
+Examples in a ticket-booking application:
 
-- **Giữ chỗ:** kiểm tra ghế còn trống và chuyển ghế sang trạng thái đã giữ.
-- **Tính tiền:** áp dụng giá vé, ưu đãi và thuế theo quy tắc kinh doanh.
-- **Kiểm toán:** ghi nhận ai đã thực hiện thao tác nhạy cảm và kết quả.
-- **Theo dõi:** ghi nhận thời điểm, thời lượng và nguyên nhân thất bại của yêu cầu.
-- **Kiểm soát truy cập:** chỉ cho phép người dùng thích hợp thực hiện một thao tác.
+- **Seat reservation:** check available seats and transition a seat to the reserved state.
+- **Pricing:** apply ticket prices, discounts, and taxes according to business rules.
+- **Auditing:** record who performed a sensitive operation and its outcome.
+- **Monitoring:** record the timestamp, duration, and failure cause of requests.
+- **Access control:** allow only appropriate users to perform an operation.
 
-Một phương thức có thể phục vụ nhiều mối quan tâm. Ngược lại, một mối quan tâm có thể cần phối hợp nhiều phương thức. Vì thế, **concern là cách chia trách nhiệm**, không đồng nghĩa với “mỗi concern phải có đúng một class”.
+One method may serve multiple concerns. Conversely, one concern may require coordinating multiple methods. Therefore, **a concern is a way of dividing responsibilities**, not synonymous with "each concern must have exactly one class."
 
-### 2.1. Mối quan tâm cốt lõi (core concern)
+### 2.1. Core concern
 
-Đây là trách nhiệm trực tiếp hiện thực **mục đích chính của một chức năng hoặc hệ thống**. Nếu bỏ nó, chức năng không còn làm đúng việc mà người dùng cần.
+This is the responsibility that directly implements **the primary purpose of a feature or system**. Without it, the feature no longer performs the work users actually need.
 
-Với đặt vé: tìm suất chiếu, xác nhận ghế còn chỗ, áp dụng quy tắc giá, giữ ghế và phát hành vé là các công việc cốt lõi. Chúng thể hiện nghiệp vụ cụ thể; không thể thay bằng một thao tác ghi log dùng chung.
+For ticket booking: finding showtimes, confirming available seats, applying pricing rules, holding seats, and issuing tickets are core tasks. They represent concrete business logic; they cannot be replaced by a generic logging operation.
 
-Một hệ thống có thể có nhiều mối quan tâm cốt lõi. “Cốt lõi” thường được xác định theo **ranh giới đang xét**: tính giá là cốt lõi của dịch vụ tính giá, nhưng với một công cụ chỉ đo hiệu năng thì chính việc đo đạc có thể là mục đích cốt lõi của công cụ đó.
+A system may have multiple core concerns. "Core" is typically defined by **the boundary under consideration**: calculating prices is core to a pricing service, whereas for a tool whose sole job is performance measurement, measurement itself may be that tool's core purpose.
 
-### 2.2. Mối quan tâm cắt ngang (cross-cutting concern)
+### 2.2. Cross-cutting concern
 
-Đây là trách nhiệm có **cùng một bản chất hoặc chính sách áp dụng qua nhiều phần chức năng**, nên mã thực hiện nó dễ xuất hiện lặp lại giữa các thành phần vốn có nhiệm vụ chính khác nhau.
+This is a responsibility that has **the same nature or policy applied across multiple functional parts**, so the code implementing it tends to repeat across components whose main tasks are different.
 
-Các ví dụ thường gặp:
+Common examples:
 
-| Mối quan tâm | Biểu hiện cắt ngang | Điều cần phân biệt |
+| Concern | Cross-cutting manifestation | What to distinguish |
 | --- | --- | --- |
-| Ghi log vận hành | Ghi bắt đầu, kết thúc, lỗi của nhiều thao tác | Nội dung sự kiện nghiệp vụ quan trọng có thể thuộc miền nghiệp vụ |
-| Theo dõi, đo thời gian, truy vết | Đo nhiều lời gọi, liên kết yêu cầu qua các lớp | Không được làm sai lệch kết quả hay rò rỉ dữ liệu nhạy cảm |
-| Kiểm toán | Ghi ai thực hiện hành động được kiểm soát | Quy tắc **sự kiện nào bắt buộc ghi** thường gắn với nghiệp vụ và pháp lý |
-| Xác thực/kiểm soát truy cập | Áp chính sách chung tại nhiều điểm vào | Quy tắc quyền sở hữu, hạn mức hoặc trạng thái cụ thể có thể là quy tắc cốt lõi |
-| Quản lý ranh giới giao dịch | Bắt đầu, hoàn tất hoặc hoàn tác quanh một đơn vị công việc | Ranh giới nhất quán và bất biến nghiệp vụ cần được xác định đúng |
-| Chính sách chịu lỗi | Timeout, giới hạn thử lại ở nhiều lời gọi ngoài hệ thống | Không được thử lại vô điều kiện thao tác có tác dụng phụ |
+| Operational logging | Log start, completion, and errors of many operations | Content of significant business events may belong to the business domain |
+| Monitoring, timing, tracing | Measure many calls, correlate requests across layers | Must not distort results or leak sensitive data |
+| Auditing | Record who performed a controlled action | Rules on **which events must be recorded** are often tied to business and legal requirements |
+| Authentication / access control | Apply shared policy at multiple entry points | Rules for specific ownership, quotas, or state may be core rules |
+| Transaction boundary management | Begin, commit, or roll back around a unit of work | Consistency boundaries and business invariants must be defined properly |
+| Fault-tolerance policies | Timeouts, retry limits across many external calls | Must not unconditionally retry operations with side effects |
 
-**Cắt ngang không có nghĩa là phụ, tùy chọn hoặc ít quan trọng.** Kiểm soát truy cập và kiểm toán có thể mang tính sống còn. Tính “cắt ngang” nói về phạm vi tác động và xu hướng phân tán mã, không phải thứ hạng ưu tiên.
+**Cross-cutting does not mean secondary, optional, or unimportant.** Access control and auditing can be mission-critical. "Cross-cutting" refers to scope of impact and the tendency of code to disperse, not priority rank.
 
-### 2.3. Hai chiều của một chức năng
+### 2.3. Two Dimensions of a Feature
 
-Hãy tưởng tượng chức năng “Đặt vé” và “Hoàn vé” là hai dòng công việc theo chiều dọc. Cả hai đều cần một số chính sách theo chiều ngang:
+Imagine the features "Book Ticket" and "Refund Ticket" as two vertical workflows. Both need several horizontal policies:
 
-| Chính sách / chức năng | Đặt vé | Hoàn vé |
+| Policy / Feature | Book Ticket | Refund Ticket |
 | --- | --- | --- |
-| Quy tắc nghiệp vụ riêng | Kiểm tra ghế, tính giá, phát hành | Kiểm tra điều kiện hoàn, tính tiền hoàn |
-| Ghi log kỹ thuật | Có thể dùng chung | Có thể dùng chung |
-| Đo thời lượng | Có thể dùng chung | Có thể dùng chung |
-| Ghi nhận thao tác nhạy cảm | Cần xác định sự kiện cần ghi | Cần xác định sự kiện cần ghi |
-| Kiểm tra quyền | Điều kiện của hành động đặt vé | Điều kiện của hành động hoàn vé |
+| Specific business rules | Check seats, calculate price, issue ticket | Check refund conditions, calculate refund amount |
+| Technical logging | Can be shared | Can be shared |
+| Duration measurement | Can be shared | Can be shared |
+| Recording sensitive operations | Need to determine events to record | Need to determine events to record |
+| Permission check | Conditions of the booking action | Conditions of the refund action |
 
-Những ô “dùng chung” là ứng viên để gom thành một chính sách; những ô chứa quy tắc riêng của từng hành động vẫn cần quyết định của nghiệp vụ. Bảng chỉ giúp hình dung hai chiều trách nhiệm, **không tự chứng minh mọi dòng ngang đều nên viết bằng AOP**.
+The "shared" cells are candidates to consolidate into a single policy; the cells containing rules specific to each action still require business decisions. This table only helps visualize the two dimensions of responsibility; **it does not by itself prove that every horizontal row should be written with AOP**.
 
-## 3. Vì sao việc phân biệt này quan trọng?
+## 3. Why Does This Distinction Matter?
 
-Không tách được hai loại trách nhiệm dễ dẫn đến hai vấn đề kinh điển.
+Failing to separate the two kinds of responsibility easily leads to two classic problems.
 
-### 3.1. Mã bị rải rác (scattering)
+### 3.1. Scattered code (scattering)
 
-Giả sử 20 thao tác đều cần ghi thời điểm bắt đầu, kết quả và thời gian chạy. Nếu mỗi thao tác tự cài bộ ghi giống nhau, chính sách theo dõi bị rải ở 20 nơi. Muốn thay định dạng log hoặc bổ sung mã tương quan yêu cầu, người bảo trì phải tìm và sửa nhiều đoạn.
+Suppose 20 operations all need to log start time, outcome, and duration. If each operation implements the same recorder itself, the monitoring policy is scattered across 20 places. To change the log format or add a request correlation ID, maintainers must find and edit many snippets.
 
-Hệ quả: dễ bỏ sót một luồng, sai lệch chính sách giữa các nơi và phát sinh lỗi khi thay đổi hàng loạt.
+Consequence: easy to miss a flow, policy drift across places, and bugs during bulk edits.
 
-### 3.2. Trách nhiệm bị đan xen (tangling)
+### 3.2. Tangled responsibilities (tangling)
 
-Trong một hàm đặt vé, các dòng mã có thể xen kẽ kiểm tra ghế, ghi log, kiểm tra quyền chung, đo thời gian, mở giao dịch, tính tiền và xử lý lỗi kỹ thuật.
+Inside a single ticket-booking function, lines of code may interleave seat checks, logging, general permission checks, timing, opening transactions, pricing, and technical error handling.
 
-Hệ quả: đọc mã khó thấy trình tự nghiệp vụ; kiểm thử nghiệp vụ phải đối diện nhiều phụ thuộc không cần thiết; một thay đổi hạ tầng có nguy cơ tác động mã miền nghiệp vụ.
+Consequence: reading the code obscures the business sequence; testing business logic faces many unnecessary dependencies; an infrastructure change risks impacting domain code.
 
-Hai vấn đề khác nhau: **scattering** là *một trách nhiệm nằm ở nhiều chỗ*; **tangling** là *nhiều trách nhiệm đan vào một chỗ*. Chúng thường xảy ra cùng nhau nhưng không luôn luôn.
+These are two distinct issues: **scattering** is *one responsibility spread across many places*; **tangling** is *many responsibilities intertwined in one place*. They often occur together, though not always.
 
-### 3.3. Mục tiêu thiết kế
+### 3.3. Design goal
 
-Mục tiêu là **tách những lý do thay đổi**: thay quy tắc tính vé nên chủ yếu sửa miền nghiệp vụ; thay cách theo dõi thao tác nên chủ yếu sửa chính sách theo dõi. Đây là biểu hiện của nguyên tắc phân tách mối quan tâm (separation of concerns, SoC).
+The goal is to **separate reasons to change**: changing ticket pricing rules should mainly touch the business domain; changing how operations are monitored should mainly touch the monitoring policy. This is an expression of Separation of Concerns (SoC).
 
-Tách mã không có nghĩa tách mọi tương tác: nghiệp vụ vẫn cần thông tin định danh, quyết định phân quyền hoặc kết quả giao dịch khi chúng là dữ kiện cốt yếu. Mối liên hệ phải được biểu đạt qua hợp đồng rõ ràng.
+Separating code does not mean eliminating all interaction: business logic still needs identity information, authorization decisions, or transaction outcomes when they are essential facts. Relationships must be expressed through clear contracts.
 
-## 4. AOP giúp thực thi chính sách cắt ngang như thế nào?
+## 4. How Does AOP Help Enforce Cross-Cutting Policies?
 
-AOP bổ sung một cơ chế **chọn điểm áp dụng và thực hiện hành vi** mà không buộc mỗi phương thức nghiệp vụ chép cùng chính sách. Để đọc được cơ chế này, cần phân biệt:
+AOP adds a mechanism to **select application points and execute behavior** without forcing every business method to copy the same policy. To read this mechanism, distinguish:
 
-- **Join point:** sự kiện có thể can thiệp (chẳng hạn thực thi phương thức), trong phạm vi mà công cụ hỗ trợ.
-- **Pointcut:** điều kiện chọn *những join point nào* cần áp dụng; chọn quá rộng thì chạy thừa, quá hẹp thì bỏ sót.
-- **Advice:** hành vi áp dụng *trước, sau, khi lỗi hoặc bao quanh* sự kiện đã chọn.
-- **Aspect:** đơn vị tập trung chính sách cùng cách chọn và thực hiện hành vi ấy.
-- **Weaving/interception:** kỹ thuật kết hợp hành vi với đường chạy, qua mã được biến đổi hoặc ranh giới trung gian tùy công cụ.
+- **Join point:** an event where intervention is possible (such as method execution), within the scope supported by the tool.
+- **Pointcut:** a condition selecting *which join points* to apply to; selecting too broadly runs unnecessarily, too narrowly misses points.
+- **Advice:** behavior applied *before, after, on error, or around* selected events.
+- **Aspect:** the unit centralizing a policy along with how to select points and run that behavior.
+- **Weaving/interception:** the technique combining behavior with execution paths, via transformed code or an intermediary boundary depending on the tool.
 
-Ví dụ, hệ thống đặt vé có thể áp dụng bộ ghi thời gian chung cho các thao tác đã đánh dấu, trong khi nghiệp vụ giữ việc kiểm tra ghế và phát hành vé. Ý nghĩa của “đã áp dụng” phải được **kiểm chứng trên đúng đường gọi**, không chỉ bằng sự tồn tại của pointcut.
+For example, a booking system may apply a shared timer to marked operations while business logic retains seat checking and ticket issuance. What "applied" means must be **verified on the actual call path**, not merely assumed from a pointcut's existence.
 
 ```text
-Người gọi
-  → [Điểm được cơ chế AOP quan sát]
-      → [Chính sách trước, nếu áp dụng]
-          → [Nghiệp vụ giữ chỗ / hoàn vé]
-      ← [Chính sách theo kết quả hoặc ngoại lệ]
-  ← Kết quả hoặc lỗi theo hợp đồng
+Caller
+  → [Point observed by AOP mechanism]
+      → [Before policy, if applicable]
+          → [Seat reservation / refund business logic]
+      ← [Policy on result or exception]
+  ← Result or error per contract
 ```
 
-Mô hình trên không ấn định một thứ tự cho mọi advice. **Trước, sau thành công, sau lỗi và dọn dẹp bất kể kết quả** có ý nghĩa khác nhau; advice bao quanh còn có thể thay đổi việc có thực hiện nghiệp vụ hay không. Khi kiểm toán, kiểm tra quyền và ranh giới giao dịch cùng áp dụng, thứ tự phải được quy định: ghi thành công *trước* khi kết quả thực sự bền vững không đồng nghĩa đã hoàn tất nghiệp vụ.
+The model above does not mandate one order for all advice. **Before, after returning, after throwing, and cleanup regardless of outcome** have distinct meanings; around advice can also change whether the business logic executes at all. When auditing, authorization, and transaction boundaries all apply together, order must be specified: logging success *before* the result is truly persisted does not mean the business operation succeeded.
 
-Cũng không nên tách “mọi thứ có thể dùng chung” vào aspect: **miền nghiệp vụ vẫn quyết định quy tắc hoàn vé, trạng thái ghế, quyền sở hữu tài nguyên và những sự kiện bắt buộc**. Aspect có thể hỗ trợ cơ chế quan sát hay thực thi một kiểm tra chung, nhưng ranh giới tin cậy và đường gọi ngoại lệ phải được kiểm thử đầy đủ.
+Nor should "everything shareable" be extracted into aspects: **the business domain still decides refund rules, seat state, resource ownership, and mandatory events**. Aspects can support observability or enforce a general check, but trust boundaries and exception call paths must be thoroughly tested.
 
-## 5. Ví dụ Java 17: giữ nghiệp vụ riêng, bọc chính sách kiểm toán
+## 5. Java 17 Example: Keeping Business Logic Separate, Wrapping Audit Policy
 
-Ví dụ dùng **dynamic proxy có sẵn trong JDK** để minh họa một cách thực hiện hành vi cắt ngang ở thời gian chạy. Đây là một kỹ thuật bọc lời gọi giao diện, **không phải toàn bộ khả năng của AOP**.
+This example uses **JDK built-in dynamic proxies** to illustrate one way of implementing cross-cutting behavior at runtime. It is an interface-call wrapping technique, **not the full capability of AOP**.
 
-Tạo tệp `ConcernDemo.java`:
+Create `ConcernDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -135,9 +135,9 @@ public class ConcernDemo {
         @Override
         public String place(String itemCode) {
             if (itemCode == null || itemCode.isBlank()) {
-                throw new IllegalArgumentException("Mã hàng không hợp lệ");
+                throw new IllegalArgumentException("Invalid item code");
             }
-            return "Đã đặt " + itemCode;
+            return "Placed " + itemCode;
         }
     }
 
@@ -146,16 +146,16 @@ public class ConcernDemo {
             OrderPort.class.getClassLoader(),
             new Class<?>[] { OrderPort.class },
             (proxy, method, args) -> {
-                System.out.println("[AUDIT] bắt đầu " + method.getName());
+                System.out.println("[AUDIT] start " + method.getName());
                 try {
                     Object result = method.invoke(target, args);
-                    System.out.println("[AUDIT] thành công " + method.getName());
+                    System.out.println("[AUDIT] success " + method.getName());
                     return result;
                 } catch (InvocationTargetException ex) {
-                    System.out.println("[AUDIT] thất bại " + method.getName());
+                    System.out.println("[AUDIT] failed " + method.getName());
                     throw ex.getCause();
                 } finally {
-                    System.out.println("[AUDIT] kết thúc " + method.getName());
+                    System.out.println("[AUDIT] end " + method.getName());
                 }
             }
         );
@@ -168,164 +168,164 @@ public class ConcernDemo {
         try {
             orders.place(" ");
         } catch (IllegalArgumentException ex) {
-            System.out.println("Lỗi: " + ex.getMessage());
+            System.out.println("Error: " + ex.getMessage());
         }
     }
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac ConcernDemo.java
 java ConcernDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
-[AUDIT] bắt đầu place
-[AUDIT] thành công place
-[AUDIT] kết thúc place
-Đã đặt A17
-[AUDIT] bắt đầu place
-[AUDIT] thất bại place
-[AUDIT] kết thúc place
-Lỗi: Mã hàng không hợp lệ
+[AUDIT] start place
+[AUDIT] success place
+[AUDIT] end place
+Placed A17
+[AUDIT] start place
+[AUDIT] failed place
+[AUDIT] end place
+Error: Invalid item code
 ```
 
-**Đọc ví dụ theo trách nhiệm:**
+**Reading the example by responsibility:**
 
-1. `OrderService.place` nắm quy tắc cốt lõi: mã hàng hợp lệ thì nhận đặt, nếu không thì báo lỗi. Đây là ví dụ đơn giản hóa; hệ thống thực còn cần kiểm tra tồn kho, trạng thái, tính nhất quán và nhiều quy tắc khác.
-2. `withAudit` áp chính sách ghi nhận cho lời gọi qua `OrderPort`. Mọi lần `orders.place(...)` đều đi qua lớp bọc, kể cả khi phương thức đích ném lỗi.
-3. `InvocationTargetException` là lớp bọc do reflection tạo ra; ném lại `ex.getCause()` để người gọi nhận lỗi `IllegalArgumentException` gốc. Khối `finally` vẫn in dòng kết thúc.
-4. Dùng `new OrderService().place(...)` trực tiếp sẽ **không** đi qua proxy. Tương tự, một lời gọi từ phương thức đích sang phương thức khác trên chính `this` không tự đi vòng qua proxy. Cơ chế sử dụng và ranh giới can thiệp phải được hiểu rõ.
+1. `OrderService.place` holds the core rule: a valid item code places an order, otherwise it throws an error. This is a simplified example; a real system also needs inventory, state, consistency, and many other checks.
+2. `withAudit` applies a recording policy to calls through `OrderPort`. Every call to `orders.place(...)` passes through the wrapper, even when the target method throws an error.
+3. `InvocationTargetException` is a wrapper created by reflection; rethrowing `ex.getCause()` lets the caller receive the original `IllegalArgumentException`. The `finally` block still prints the end line.
+4. Calling `new OrderService().place(...)` directly **does not** go through the proxy. Likewise, a call from a target method to another method on `this` itself does not loop back through the proxy. Usage mechanisms and interception boundaries must be clearly understood.
 
-Đây là log minh họa với `System.out`, chưa phải hệ thống kiểm toán bền vững. Sự kiện kiểm toán thật thường đòi hỏi danh tính có thể tin cậy, dấu thời gian, chính sách lưu trữ, tránh lộ dữ liệu nhạy cảm và cơ chế ghi phù hợp độ tin cậy cần thiết. **Việc quyết định một sự kiện kinh doanh nào bắt buộc được kiểm toán vẫn cần dựa trên quy tắc nghiệp vụ.**
+This uses `System.out` for demonstration, not a durable audit system. Real audit events typically require trustworthy identity, timestamps, retention policies, avoiding sensitive-data exposure, and storage suited to the needed reliability. **Deciding which business events must be audited still depends on business rules.**
 
-### 5.1. Nếu không dùng một cơ chế AOP thì sao?
+### 5.1. What if you don't use an AOP mechanism?
 
-Bạn vẫn có thể áp dụng SoC qua **Decorator**, hàm bậc cao, interceptor, middleware hoặc cấu trúc dịch vụ chuyên trách. Một lớp `AuditedOrderPort` tự triển khai `OrderPort`, ủy quyền cho `OrderService` và ghi sự kiện trước/sau cũng tách trách nhiệm hợp lệ.
+You can still apply SoC via **Decorators**, higher-order functions, interceptors, middleware, or dedicated service structures. An `AuditedOrderPort` class implementing `OrderPort`, delegating to `OrderService`, and recording events before/after also separates responsibilities cleanly.
 
-AOP đặc biệt hữu ích khi cần **khai báo một chính sách và áp nhất quán tại nhiều điểm chọn**. Nhưng không phải việc tách mã nào cũng cần AOP: nếu chỉ có một chỗ rõ ràng, một lời gọi trực tiếp hoặc Decorator dễ đọc có thể phù hợp hơn.
+AOP is especially useful when you need to **declare one policy and apply it consistently across many selected points**. Yet not every code separation needs AOP: if there is only one clear spot, a direct call or readable Decorator may be more appropriate.
 
-## 6. Quy tắc phân loại: nhìn vào vai trò thay vì tên gọi
+## 6. Classification Rules: Look at Role Rather Than Name
 
-Một yêu cầu không có nhãn “cốt lõi” hay “cắt ngang” cố định cho mọi hệ thống. Hãy xét lần lượt:
+A requirement does not carry a fixed "core" or "cross-cutting" label for every system. Examine in turn:
 
-1. **Mục đích:** Nếu bỏ trách nhiệm này, tác vụ chính có còn đúng theo yêu cầu của người dùng hay nghiệp vụ không?
-2. **Phạm vi:** Cùng một chính sách có áp dụng cho nhiều tác vụ thuộc những chức năng khác nhau không?
-3. **Lý do thay đổi:** Chính sách có thay đổi tương đối độc lập với quy tắc từng chức năng không?
-4. **Dữ kiện cần thiết:** Có thể xác định thời điểm và dữ liệu cần dùng tại ranh giới áp dụng mà không phải ẩn logic nghiệp vụ vào chính sách chung không?
-5. **Tính quan sát được:** Người đọc có thể dễ dàng tìm ra nơi chính sách được áp dụng, thứ tự thực thi và kết quả của nó không?
+1. **Purpose:** If this responsibility were removed, would the main task still fulfill the user's or business's requirement?
+2. **Scope:** Does the same policy apply to multiple tasks belonging to different features?
+3. **Reason to change:** Does the policy change relatively independently of individual feature rules?
+4. **Required data:** Can timing and required data be determined at the application boundary without hiding business logic inside a shared policy?
+5. **Observability:** Can readers easily find where the policy is applied, its execution order, and its effect?
 
-**Ví dụ về vùng ranh giới dễ nhầm:**
+**Examples of easily confused boundaries:**
 
-| Yêu cầu | Phần có thể cắt ngang | Phần thường thuộc cốt lõi |
+| Requirement | Potentially cross-cutting part | Usually core part |
 | --- | --- | --- |
-| Chỉ người dùng hợp lệ được thao tác | Kiểm tra danh tính, chính sách phân quyền chung tại điểm vào | Quy tắc “chỉ chủ vé chưa sử dụng được hoàn vé” |
-| Bảo đảm dữ liệu nhất quán | Cơ chế tạo/đóng ranh giới giao dịch | Quyết định những bước nào phải thành công cùng nhau và bất biến cần giữ |
-| Ghi nhận thay đổi | Thu thập, truyền, lưu sự kiện theo chính sách chung | Định nghĩa sự kiện “Vé đã được xuất” và dữ kiện nghiệp vụ của nó |
-| Kiểm tra dữ liệu | Quy tắc kỹ thuật lặp lại như dữ liệu bắt buộc hoặc giới hạn kích thước | Quy tắc “không hoàn vé sau giờ chiếu” |
-| Xử lý lỗi | Chuẩn hóa định dạng lỗi và theo dõi lỗi kỹ thuật | Quyết định lỗi nào cho phép khôi phục, hoàn tiền, hủy giữ chỗ |
-| Thử lại | Cơ chế timeout, backoff và số lần thử | Quyết định thao tác có an toàn khi thực thi lặp hay không |
+| Only valid users may operate | Identity verification, general entry-point authorization policy | Rule "only the unused-ticket owner may refund" |
+| Ensure data consistency | Creating/closing transaction boundaries | Deciding which steps must succeed together and invariants to uphold |
+| Record changes | Collecting, propagating, storing events per shared policy | Defining the "TicketIssued" event and its business payload |
+| Validate data | Repeated technical rules such as required fields or size limits | Rule "no refunds after showtime" |
+| Error handling | Standardizing error formats and tracking technical errors | Deciding which errors allow recovery, refunds, or releasing holds |
+| Retries | Timeout, backoff, and retry-count mechanics | Deciding whether an operation is safe to execute repeatedly |
 
-Ví dụ: “mọi yêu cầu đều phải có mã tương quan” là một chính sách kỹ thuật dùng chung. “Một giao dịch chuyển tiền không được làm mất tổng số dư” là bất biến nghiệp vụ; không nên giấu bất biến đó trong một khía cạnh áp dụng theo tên phương thức.
+For example: "every request must have a correlation ID" is a shared technical policy. "A money transfer must not lose total balance" is a business invariant; it should not be hidden in an aspect matched by method name.
 
-### 6.1. Cắt ngang không đồng nghĩa với lặp mã
+### 6.1. Cross-cutting does not mean code duplication
 
-Hai hàm cùng gọi `calculatePrice()` chưa đủ để kết luận việc tính giá là cross-cutting. Đó có thể là **miền nghiệp vụ dùng chung**. Lặp mã đơn thuần có thể được xử lý bằng hàm, lớp hoặc mô-đun dùng chung, không cần cơ chế chèn hành vi theo điểm nối.
+Two functions both calling `calculatePrice()` is not enough to conclude pricing is cross-cutting. That may be **shared business domain logic**. Simple duplication can be handled with a shared function, class, or module without needing join-point behavior injection.
 
-Ngược lại, một chính sách kỹ thuật mới chỉ áp dụng tại vài điểm vẫn có thể là mối quan tâm cắt ngang nếu nó đi qua nhiều ranh giới chức năng và có lý do thay đổi riêng.
+Conversely, a technical policy currently applied at only a few points can still be a cross-cutting concern if it crosses multiple functional boundaries and has its own reason to change.
 
-### 6.2. Ranh giới quan trọng hơn vị trí tệp
+### 6.2. Boundaries matter more than file location
 
-Đặt log vào một tệp `AuditAspect` không tự bảo đảm SoC nếu tệp đó chứa quy tắc giá vé, điều kiện hoàn vé hoặc quyết định nghiệp vụ ẩn. Ngược lại, một lớp nghiệp vụ gọi rõ ràng đến thành phần kiểm toán qua giao diện có thể là thiết kế sạch dù không sử dụng aspect.
+Putting logging in an `AuditAspect` file does not guarantee SoC if that file contains ticket-pricing rules, refund conditions, or hidden business decisions. Conversely, a business class explicitly calling an audit component via an interface can be a clean design even without using aspects.
 
-Hãy đánh giá **ai sở hữu quy tắc**, ai chỉ thực hiện cơ chế và hợp đồng nào nối hai bên; tên lớp hay annotation không chứng minh chất lượng thiết kế.
+Evaluate **who owns the rule**, who merely executes the mechanism, and what contract connects the two; class names or annotations do not prove design quality.
 
-## 7. Các điểm nâng cao khi tổ chức mối quan tâm cắt ngang
+## 7. Advanced Considerations When Organizing Cross-Cutting Concerns
 
-### 7.1. Điểm can thiệp và khả năng nhìn thấy hành vi
+### 7.1. Intervention points and behavioral visibility
 
-Hành vi cắt ngang chạy ngoài thân phương thức đích nên người chỉ đọc một hàm có thể không thấy nó. Nếu chọn điểm quá rộng, chính sách có thể ảnh hưởng thao tác ngoài dự kiến; nếu chọn quá hẹp, một đường gọi bị bỏ sót.
+Cross-cutting behavior runs outside the target method body, so someone reading only one function may not see it. If selected points are too broad, the policy may affect unintended operations; if too narrow, a call path is missed.
 
-Cần có quy ước đặt tên rõ, cấu hình truy xuất được, tài liệu về điểm áp dụng và kiểm thử ở **ranh giới thực sự**. Không nên coi việc đính nhãn hay khai báo quy tắc chọn điểm là bằng chứng hành vi đã chạy.
+Clear naming conventions, traceable configuration, documentation of application points, and testing at **the real boundary** are needed. Do not treat attaching a marker or declaring a pointcut rule as proof that the behavior ran.
 
-### 7.2. Thứ tự và kết quả lỗi
+### 7.2. Ordering and error outcomes
 
-Giả sử có kiểm tra quyền, giao dịch, kiểm toán và đo thời gian quanh cùng một thao tác. Việc kiểm tra quyền trước hay sau tác vụ sẽ quyết định có kịp ngăn tác vụ hay không. Việc ghi kiểm toán trước hay sau khi giao dịch xác nhận ảnh hưởng ý nghĩa của “thành công”.
+Suppose authorization, transaction, auditing, and timing surround the same operation. Checking permissions before or after the task determines whether the task can be blocked in time. Recording audit logs before or after transaction commit changes the meaning of "success."
 
-Nếu một hành vi bao quanh bỏ qua lời gọi tiếp, gọi nhiều lần hoặc sửa kết quả, nó có thể thay đổi nghiệp vụ. Cần định nghĩa rõ hành vi nào được phép, đặc biệt khi có lỗi. **Giữ nguyên ngoại lệ và ngữ nghĩa trả về** là mặc định tốt đối với khía cạnh chỉ dùng để quan sát.
+If an around behavior skips the next call, calls it multiple times, or modifies the result, it can alter business behavior. Allowed behavior must be clearly defined, especially on error. **Preserving original exceptions and return semantics** is a good default for purely observational aspects.
 
-### 7.3. Tính nguyên tử, tác dụng phụ và thử lại
+### 7.3. Atomicity, side effects, and retries
 
-Timeout hoặc retry là chính sách thường dùng chung, nhưng thử lại một lời gọi đã gây tác dụng phụ có thể tạo hai đơn hàng hoặc hai lần trừ tiền. Trước khi đặt chính sách thử lại quanh một thao tác, phải biết thao tác có **tính lặp an toàn (idempotency)** hay không, có khóa chống trùng hoặc mã yêu cầu duy nhất hay không, và phạm vi giao dịch được xác định như thế nào.
+Timeouts or retries are commonly shared policies, yet retrying a call that already caused side effects can create two orders or double-charge a customer. Before placing a retry policy around an operation, you must know whether the operation has **idempotency**, whether there is a deduplication key or unique request ID, and how transaction scope is defined.
 
-Cơ chế chung thực hiện retry; **nghiệp vụ xác định điều kiện được retry**. Hai trách nhiệm phối hợp, không thay thế nhau.
+The shared mechanism executes retries; **the business logic determines eligibility for retry**. The two responsibilities cooperate, not replace each other.
 
-### 7.4. Bối cảnh thực thi và bất đồng bộ
+### 7.4. Execution context and asynchrony
 
-Theo dõi yêu cầu có thể cần mã tương quan, danh tính hoặc thông tin truy vết. Khi công việc chuyển sang luồng khác, hàng đợi hoặc tác vụ bất đồng bộ, bối cảnh có thể không tự truyền theo. Một khía cạnh đọc dữ liệu gắn với luồng hiện tại nhưng không có cơ chế truyền bối cảnh sẽ ghi thiếu hoặc sai thông tin.
+Request tracking may require correlation IDs, identities, or trace metadata. When work moves to another thread, queue, or asynchronous task, context may not propagate automatically. An aspect reading thread-bound data without a context propagation mechanism will record missing or wrong information.
 
-Chính sách theo dõi phải xác định lúc nào bối cảnh được tạo, truyền, khôi phục và xóa; tránh nhầm bối cảnh giữa các yêu cầu chạy đồng thời. Đây là vấn đề của ranh giới thực thi, không chỉ của cú pháp aspect.
+Monitoring policies must define when context is created, propagated, restored, and cleared; avoid mixing context across concurrent requests. This is an execution-boundary problem, not just aspect syntax.
 
-### 7.5. Kiểm soát truy cập và độ tin cậy
+### 7.5. Access control and reliability
 
-Kiểm tra quyền chỉ ở lớp bọc có thể thiếu nếu tồn tại đường gọi khác không đi qua điểm can thiệp. Quy tắc quan trọng còn cần bảo vệ tại ranh giới đáng tin cậy và kiểm thử các đường truy cập khác nhau. Các bất biến sở hữu tài nguyên hoặc trạng thái nghiệp vụ phải có nơi thực thi chắc chắn.
+Permission checks only in a wrapper can be insufficient if another call path bypasses the intervention point. Critical rules also need protection at a reliable boundary and testing across different access paths. Resource ownership or business state invariants must have a guaranteed enforcement point.
 
-Việc ghi log/kiểm toán cũng cần hạn chế mật khẩu, mã truy cập, dữ liệu cá nhân hoặc toàn bộ tham số nhạy cảm. Tái sử dụng một chính sách rộng làm tăng phạm vi tác động nếu nó thu thập dữ liệu không phù hợp.
+Logging/auditing also needs to restrict passwords, access tokens, personal data, or full sensitive arguments. Broadly reusing a policy increases blast radius if it collects inappropriate data.
 
-### 7.6. Chi phí vận hành và kiểm thử
+### 7.6. Operational overhead and testing
 
-Mỗi lớp can thiệp có thể thêm lời gọi, cấp phát, đo đạc, truyền bối cảnh hoặc tương tác bên ngoài. Quan trọng hơn, nó thêm **hành vi ẩn đối với mã nghiệp vụ**. Khi kiểm thử, ngoài thử hàm cốt lõi, phải thử điểm áp dụng, thứ tự, nhánh thành công/lỗi và tình huống bỏ qua proxy hoặc weaving.
+Each intervention layer can add calls, allocations, measurements, context propagation, or external interactions. More importantly, it adds **hidden behavior relative to business code**. When testing, besides testing core functions, you must test application points, ordering, success/failure branches, and proxy- or weaving-bypass scenarios.
 
-Một khía cạnh gián tiếp quá phức tạp có thể gây khó khăn lớn hơn phần lặp mã mà nó giải quyết. Vì vậy cần đánh giá chi phí này theo số điểm áp dụng và yêu cầu chất lượng thực tế.
+An overly complex indirect aspect can cause greater difficulty than the duplicated code it solved. Therefore, weigh this cost against the number of application points and actual quality requirements.
 
-## 8. Khi nào nên, khi nào không nên tách bằng AOP?
+## 8. When Should and Shouldn't You Separate with AOP?
 
-**AOP là ứng viên phù hợp** khi cùng một chính sách tương đối đồng nhất phải áp dụng tại nhiều điểm, có điều kiện chọn điểm rõ ràng, thực hiện quanh ranh giới hỗ trợ được và có thể kiểm thử độc lập. Ví dụ: ghi thời lượng của một nhóm lời gọi hoặc gắn mã tương quan cho các điểm vào được quy định.
+**AOP is a suitable candidate** when a relatively uniform policy must apply across many points, has clear selection criteria, runs around supported boundaries, and can be tested independently. Example: recording duration for a group of calls or attaching correlation IDs to designated entry points.
 
-**Ưu tiên cách thể hiện tường minh** khi hành vi là quy tắc nghiệp vụ cần người đọc nhìn thấy trong luồng chính, khi các điểm áp dụng quá khác nhau, khi thứ tự tác dụng phụ cần kiểm soát từng bước hoặc khi một hàm gọi thành phần dùng chung đã đủ rõ.
+**Prefer explicit representation** when behavior is a business rule readers need to see in the main flow, when application points vary too much, when side-effect order must be controlled step by step, or when a function calling a shared component is already clear enough.
 
-Một số lỗi thiết kế thường gặp:
+Common design mistakes:
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Xem mọi logic dùng chung là “aspect” | Che khuất quy tắc nghiệp vụ | Phân biệt tái sử dụng chức năng với chính sách cắt ngang |
-| Chọn điểm áp dụng quá rộng | Hành vi chạy ở nơi không cần thiết | Thu hẹp quy tắc và kiểm thử từng đường gọi |
-| Ẩn quyết định nghiệp vụ trong advice | Khó tìm nguyên nhân và khó bảo vệ bất biến | Giữ quyết định ở miền nghiệp vụ, dùng khía cạnh cho cơ chế chung |
-| Nuốt lỗi hoặc sửa giá trị trả về khi chỉ theo dõi | Kết quả khác kỳ vọng của người gọi | Bảo toàn kết quả và chuyển tiếp lỗi gốc |
-| Quên lời gọi nội bộ/bỏ qua lớp bọc | Chính sách không chạy trên một số đường | Xác minh thực tế cơ chế proxy hoặc weaving |
-| Không xét thứ tự các khía cạnh | Log, giao dịch và quyền sai ngữ nghĩa | Quy định thứ tự và kiểm thử lỗi/thành công |
-| Áp retry chung lên thao tác ghi | Tác dụng phụ bị nhân đôi | Phân loại thao tác, thiết lập idempotency và ranh giới an toàn |
+| Treating all shared logic as an "aspect" | Obscures business rules | Distinguish functional reuse from cross-cutting policy |
+| Selecting overly broad application points | Behavior runs where unintended | Narrow rules and test each call path |
+| Hiding business decisions inside advice | Hard to diagnose and protect invariants | Keep decisions in the business domain; use aspects for shared mechanics |
+| Swallowing errors or altering return values when only monitoring | Results differ from caller expectations | Preserve return values and forward original errors |
+| Forgetting internal calls / bypassing wrappers | Policy fails to run on some paths | Verify actual proxy or weaving behavior |
+| Ignoring aspect ordering | Logs, transactions, and permissions have wrong semantics | Specify order and test both error and success |
+| Applying generic retries to write operations | Side effects get duplicated | Classify operations, establish idempotency and safe boundaries |
 
-## 9. Bài tập phân loại theo bối cảnh
+## 9. Context-Based Classification Exercise
 
-Trong hệ thống đặt vé, hãy xác định **phần cốt lõi**, **phần có thể cắt ngang** và lý do:
+In a ticket-booking system, identify the **core part**, the **potentially cross-cutting part**, and the reason:
 
-1. Tính giá vé theo loại ghế và khuyến mãi.
-2. Ghi thời lượng xử lý cho mọi yêu cầu qua cổng API.
-3. Chỉ cho hoàn vé khi còn ít nhất 60 phút trước giờ chiếu.
-4. Gắn mã truy vết xuyên suốt thao tác đặt vé và hoàn vé.
-5. Thử lại việc gọi nhà cung cấp thanh toán sau một lỗi mạng.
-6. Mọi thao tác đổi trạng thái vé phải phát sinh sự kiện `TicketStatusChanged`.
+1. Calculating ticket price by seat type and promotions.
+2. Recording processing duration for every request through the API gateway.
+3. Allowing ticket refunds only when at least 60 minutes remain before showtime.
+4. Attaching a trace ID across booking and refund operations.
+5. Retrying calls to the payment provider after a network error.
+6. Every ticket status change must emit a `TicketStatusChanged` event.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. **Cốt lõi.** Công thức giá là quy tắc sản phẩm; có thể tái sử dụng trong mô-đun riêng nhưng không mặc nhiên là khía cạnh.
-2. **Có thể cắt ngang.** Cùng một chính sách đo thời gian qua nhiều điểm vào.
-3. **Cốt lõi.** Quy tắc hoàn vé quyết định quyền lợi và trạng thái nghiệp vụ; không nên chỉ ẩn trong điểm can thiệp kỹ thuật.
-4. **Có thể cắt ngang.** Thu thập và truyền mã truy vết là chính sách quan sát nhiều chức năng, với điều kiện bối cảnh được truyền đúng.
-5. **Pha trộn.** Cơ chế thử lại có thể dùng chung, nhưng thao tác thanh toán có được phép thử lại hay không phụ thuộc idempotency, trạng thái giao dịch và hợp đồng nhà cung cấp.
-6. **Pha trộn.** “Khi nào và với dữ liệu gì phải có sự kiện” là yêu cầu nghiệp vụ; cơ chế phát hoặc vận chuyển sự kiện có thể là hạ tầng dùng chung. Cần thiết kế để không đánh mất sự kiện khi thay đổi trạng thái.
+1. **Core.** The pricing formula is a product rule; it can be reused in its own module but is not inherently an aspect.
+2. **Potentially cross-cutting.** The same timing policy spans multiple entry points.
+3. **Core.** The refund rule governs user entitlements and business state; it should not be hidden solely in a technical hook.
+4. **Potentially cross-cutting.** Collecting and propagating trace IDs is an observability policy across features, provided context is propagated properly.
+5. **Mixed.** Retry mechanics can be shared, but whether a payment operation may be retried depends on idempotency, transaction state, and the provider contract.
+6. **Mixed.** "When and with what data an event must exist" is a business requirement; the mechanism emitting or transporting the event can be shared infrastructure. It must be designed so events are not lost when state changes.
 
-**Tự kiểm tra:** Với mỗi ví dụ, hãy trả lời thêm “Ai sở hữu quy tắc?”, “Nó phải chạy tại ranh giới nào?”, “Nếu đi đường gọi khác thì sao?” và “Lỗi của nó có được phép làm thất bại nghiệp vụ không?”. Những câu hỏi này thường quan trọng hơn việc đặt tên một lớp là “aspect”.
+**Self-check:** For each example, also answer: "Who owns the rule?", "At which boundary must it run?", "What if another call path is taken?", and "Is its failure allowed to fail the business operation?" These questions usually matter more than naming a class an "aspect."
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Cốt lõi** nói hệ thống phải làm gì đúng với nghiệp vụ; **cắt ngang** nói một chính sách cần được áp dụng xuyên qua nhiều phần của hệ thống.
-- **Scattering** làm một trách nhiệm rải ở nhiều nơi; **tangling** khiến các trách nhiệm đan xen trong cùng một nơi.
-- AOP hỗ trợ diễn đạt **điểm áp dụng + hành vi chung** để tách một số mối quan tâm cắt ngang; khả năng thực tế tùy cơ chế kết hợp khía cạnh.
-- **Phân loại phụ thuộc bối cảnh và quyền sở hữu quy tắc.** Dùng chung không tự động là cắt ngang; cắt ngang cũng không có nghĩa kém quan trọng.
-- Trước khi chọn AOP, phải xét điểm can thiệp, thứ tự, lỗi, bất đồng bộ, bảo mật, idempotency và khả năng kiểm thử. Một thiết kế tách mối quan tâm tốt vẫn phải giữ luồng nghiệp vụ rõ ràng và đúng đắn.
+- **Core** states what the system must do to satisfy business logic; **cross-cutting** describes a policy that must be applied across multiple parts of the system.
+- **Scattering** spreads one responsibility across many places; **tangling** mixes multiple responsibilities in the same place.
+- AOP helps express **application points + shared behavior** to separate certain cross-cutting concerns; actual capabilities depend on the aspect-combination mechanism.
+- **Classification depends on context and rule ownership.** Being shared does not automatically make something cross-cutting; being cross-cutting does not mean less important.
+- Before choosing AOP, evaluate intervention points, ordering, errors, asynchrony, security, idempotency, and testability. Good separation of concerns must still keep the business flow clear and correct.

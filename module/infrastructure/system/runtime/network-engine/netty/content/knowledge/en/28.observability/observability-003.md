@@ -1,68 +1,68 @@
-# Số kết nối đang mở, tốc độ tạo và tỷ lệ thất bại trong Netty
+# Open Connections, Creation Rate, and Failure Ratio in Netty
 
-## 1. Vì sao cần đo ba tín hiệu này?
+## 1. Why Measure These Three Signals?
 
-Một dịch vụ Netty có thể vẫn trả lời được một số yêu cầu trong khi khả năng nhận kết nối đang suy giảm. Ngược lại, số kết nối mở tăng rất nhanh có thể là tăng trưởng người dùng bình thường, nhưng cũng có thể là client không đóng kết nối, cơ chế reconnect bị lỗi, kết nối nhàn rỗi tồn tại quá lâu hoặc máy chủ đang chạm giới hạn tài nguyên.
+A Netty service can continue answering some requests even as its ability to accept new connections degrades. Conversely, a rapid rise in open connections might reflect healthy user growth, or it might indicate clients failing to close connections, broken reconnect logic, idle connections lingering too long, or the server approaching resource limits.
 
-Trong vận hành client/server bất đồng bộ, ba tín hiệu cần đọc cùng nhau là:
+In asynchronous client/server operations, three signals must be read together:
 
-1. **Số kết nối đang mở (open/active connections):** tại thời điểm quan sát, có bao nhiêu kênh kết nối còn hoạt động?
-2. **Tốc độ tạo kết nối (connection creation/accept rate):** mỗi giây có bao nhiêu kết nối mới được thiết lập hoặc được Netty tiếp nhận?
-3. **Tỷ lệ thất bại (connection failure ratio):** trong một tập hợp các lần thử kết nối có thể quan sát được, bao nhiêu phần trăm kết thúc thất bại?
+1. **Open/active connections:** at the moment of observation, how many connection channels are currently active?
+2. **Connection creation/accept rate:** how many new connections per second are being established or accepted by Netty?
+3. **Connection failure ratio:** out of an observable set of connection attempts, what percentage ended in failure?
 
-Các tín hiệu này bổ sung cho thông số về độ trễ, lượng dữ liệu, số tác vụ đang chờ, mức dùng CPU, bộ nhớ trực tiếp và trạng thái `EventLoop`. Chúng giúp xác định lỗi xảy ra ở đường vào TCP, lúc thiết lập TLS, lúc xác thực hay trong xử lý nghiệp vụ.
+These signals complement latency, throughput, pending task counts, CPU usage, direct memory, and `EventLoop` health. They help pinpoint whether failures happen on the TCP ingress path, during TLS setup, during authentication, or inside business processing.
 
-**Phạm vi đo phải được khai báo trước.** Một dịch vụ Netty vừa lắng nghe kết nối từ client vừa mở kết nối đến backend có hai chiều hoạt động khác nhau: inbound và outbound. Không nên cộng lẫn lượt accept thành công của server với lượt `Bootstrap.connect()` thất bại của client rồi gọi kết quả là “tỷ lệ kết nối thất bại”.
+**Measurement scope must be declared upfront.** A Netty service that both listens for client connections and opens connections to backends has two distinct directions: inbound and outbound. Never add successful server accepts together with failed client `Bootstrap.connect()` attempts and call the result "connection failure ratio."
 
-## 2. Định nghĩa chính xác từng metric
+## 2. Exact Definition of Each Metric
 
-| Metric logic | Loại | Cập nhật khi nào? | Ý nghĩa và giới hạn |
+| Logical Metric | Type | When Updated? | Meaning and Limitations |
 |---|---|---|---|
-| `netty.connections.open` | Gauge | Tăng khi `channelActive`, giảm khi `channelInactive` hoặc handler bị tháo trước khi kênh đóng | Số `Channel` đã được ghi nhận là active tại thời điểm lấy mẫu; không đồng nghĩa đã xác thực hoặc handshake TLS thành công |
-| `netty.connections.accepted` | Counter | Kênh con của server phát `channelActive` | Số kết nối inbound đã đạt mốc active tại Netty, không đếm SYN bị từ chối trước khi tạo `Channel` |
-| `netty.connect.attempts{result="success"}` | Counter | `ChannelFuture` của một lệnh `Bootstrap.connect()` thành công | Số lần thử outbound kết thúc thành công ở giai đoạn TCP |
-| `netty.connect.attempts{result="failure"}` | Counter | `ChannelFuture` kết thúc lỗi hoặc lời gọi connect ném lỗi đồng bộ | Số lần thử outbound thất bại theo điểm đo đã định |
-| `netty.tls.handshakes{result="success\|failure"}` | Counter | `SslHandshakeCompletionEvent` phát ra | Chất lượng giai đoạn TLS; khác với tỷ lệ lỗi kết nối TCP |
-| `netty.connections.closed` | Counter, tùy chọn | Kênh đã đếm chuyển sang inactive | Phân tích churn và tuổi thọ kết nối; cần theo dõi lý do đóng bằng tín hiệu riêng nếu muốn phân loại |
+| `netty.connections.open` | Gauge | Increment on `channelActive`, decrement on `channelInactive` or if the handler is removed before the channel closes | Number of `Channel` instances recorded as active at sample time; does not imply authenticated or TLS handshake succeeded |
+| `netty.connections.accepted` | Counter | Server child channel fires `channelActive` | Inbound connections that reached the active milestone in Netty; does not count SYNs dropped before creating a `Channel` |
+| `netty.connect.attempts{result="success"}` | Counter | `ChannelFuture` of a `Bootstrap.connect()` call succeeds | Outbound attempts that succeeded at the TCP stage |
+| `netty.connect.attempts{result="failure"}` | Counter | `ChannelFuture` fails or connect call throws synchronously | Outbound attempts that failed at the defined measurement point |
+| `netty.tls.handshakes{result="success\|failure"}` | Counter | `SslHandshakeCompletionEvent` is fired | Health of the TLS stage; distinct from TCP connection failure ratio |
+| `netty.connections.closed` | Counter, optional | Counted channel transitions to inactive | Analyzes churn and connection lifetime; track close reasons via separate signals if classification is needed |
 
-**Gauge** có thể tăng hoặc giảm; **Counter** chỉ tăng và thường đặt lại về 0 khi tiến trình khởi động lại. Với cùng một thời điểm, một `Channel` chỉ được đóng góp **một đơn vị** vào gauge. Một lần thử outbound chỉ được đóng góp **một kết quả cuối cùng** vào tập counter `success/failure`.
+A **Gauge** can go up or down; a **Counter** only increases and normally resets to 0 on process restart. At any point in time, one `Channel` may contribute at most **one unit** to the gauge. Each outbound attempt may contribute at most **one final outcome** to the `success/failure` counter set.
 
-Không nên gọi `channelRegistered` là “kết nối được thiết lập”: registration chỉ cho biết `Channel` đã đăng ký với `EventLoop`. Tương tự, `channelActive` đánh dấu trạng thái giao vận hoạt động, chưa chứng minh người dùng đã hoàn tất TLS, đăng nhập hoặc trao đổi dữ liệu nghiệp vụ.
+Do not label `channelRegistered` as "connection established": registration only means the `Channel` has registered with an `EventLoop`. Likewise, `channelActive` marks an active transport state—it does not prove the peer completed TLS, login, or business data exchange.
 
-### 2.1. Quan sát ở những tầng nào?
+### 2.1. Which Layers Are Observed?
 
 ```mermaid
 flowchart LR
-    A[Client gửi SYN] --> B[TCP kernel / accept queue]
-    B --> C[Netty tạo và đăng ký child Channel]
+    A[Client sends SYN] --> B[TCP kernel / accept queue]
+    B --> C[Netty creates and registers child Channel]
     C --> D[channelActive: inbound accepted + open]
-    D --> E[TLS handshake nếu có]
-    E --> F[Xác thực / giao thức ứng dụng]
+    D --> E[TLS handshake if configured]
+    E --> F[Authentication / application protocol]
     F --> G[channelInactive: open - 1]
-    B -. SYN drop / backlog overflow .-> H[Metric hệ điều hành / thiết bị mạng]
+    B -. SYN drop / backlog overflow .-> H[OS / network device metrics]
 ```
 
-Netty nhận được các sự kiện kể từ khi socket/kênh xuất hiện trong runtime của nó. Nếu TCP handshake bị rơi vì backlog đầy, firewall hoặc mất gói trước bước accept thì listener Netty thông thường **không có `Channel` để phát sự kiện lỗi**. Muốn đo phần thất bại đó, cần kết hợp metric kernel, load balancer, reverse proxy hoặc phép đo kết nối chủ động từ phía client.
+Netty receives events once the socket/channel appears in its runtime. If a TCP handshake is dropped due to a full backlog, firewall, or packet loss prior to accept, standard Netty listeners **have no `Channel` on which to emit a failure event**. To measure those failures, combine kernel metrics, load balancers, reverse proxies, or active client-side connection probes.
 
-## 3. Cách tính và đọc số liệu
+## 3. Calculating and Interpreting the Numbers
 
-Gọi `O(t)` là số kết nối còn mở, `A(t)` là counter kết nối inbound đã đạt active và `C(t)` là counter kết nối đã đóng. Trong một khoảng đo từ `t1` đến `t2`:
+Let `O(t)` be the number of open connections, `A(t)` the counter of inbound connections reaching active, and `C(t)` the counter of closed connections. Over a measurement interval from `t1` to `t2`:
 
 \[
 O(t_2) \approx O(t_1) + \Delta A - \Delta C
 \]
 
-Dấu xấp xỉ nhắc rằng các lần lấy mẫu không nhất thiết cùng thời điểm, kết nối có thể được đóng khi pipeline đang thay đổi và tiến trình có thể khởi động lại. Nếu hệ thống đếm đúng mọi vòng đời trên cùng một instance, đẳng thức sẽ đúng theo trình tự sự kiện.
+The approximation symbol reminds us that samples are not necessarily taken atomically at the exact same instant, connections may close while the pipeline is changing, and the process may restart. When lifecycle tracking is accurate on a single instance, the identity holds across event order.
 
-**Tốc độ tạo inbound** trong cửa sổ `T` giây:
+**Inbound creation rate** over a window of `T` seconds:
 
 \[
 r_{accept}(T) = \frac{A(t)-A(t-T)}{T}
 \]
 
-Đơn vị thường là **kết nối/giây**. Có thể nhân kết quả với 60 để hiển thị kết nối/phút. Đây là tốc độ *thiết lập thành công nhìn từ Netty*, không phải số lượt TCP SYN đến cổng.
+The unit is usually **connections/sec**. Multiply by 60 to display connections/min. This measures *successful establishment as seen by Netty*, not raw TCP SYN arrivals at the port.
 
-Đối với outbound, sử dụng **các lần thử đã hoàn tất** trong cùng cửa sổ:
+For outbound connections, use **completed attempts** within the same window:
 
 \[
 failure\_ratio(T) =
@@ -70,31 +70,31 @@ failure\_ratio(T) =
 \times 100\%
 \]
 
-Trong đó `S(T)` là số kết quả connect thành công và `F(T)` là số kết quả thất bại. Lệnh connect đang chờ chưa thuộc mẫu số. Có thể tính riêng **tốc độ thất bại** là `F(T)/T` với đơn vị lỗi/giây; chỉ số này khác tỷ lệ thất bại tính theo phần trăm.
+Where `S(T)` is the count of successful connect outcomes and `F(T)` is the count of failed outcomes. In-flight pending connect calls are not in the denominator. A separate **failure rate** `F(T)/T` in failures/sec can also be computed; that rate differs from the percentage failure ratio.
 
-Ví dụ, một instance có 240 kết nối mở lúc đầu. Trong một phút, có 120 kênh inbound mới đạt active và 105 kênh cũ đóng. Cuối phút có khoảng **255 kết nối mở**; tốc độ accept trung bình là **2 kết nối/giây**. Cũng trong phút đó, client Netty thực hiện xong 200 lần outbound connect, gồm 188 thành công và 12 thất bại; tỷ lệ lỗi outbound là **6%**. Không dùng 120 lượt accept inbound làm mẫu số cho 12 lỗi outbound.
+For example, an instance starts with 240 open connections. Over one minute, 120 new inbound channels become active and 105 old channels close. At the end of the minute, there are roughly **255 open connections**; the average accept rate is **2 connections/sec**. In the same minute, the Netty client finishes 200 outbound connects—188 succeed and 12 fail—giving an outbound failure ratio of **6%**. Never use the 120 inbound accepts as the denominator for the 12 outbound failures.
 
-Ở hệ thống có ít lưu lượng, tỷ lệ 1 lỗi/2 lần thử = 50% rất dễ gây cảnh báo giả; luôn kiểm tra **mẫu số và thời gian đo**. Trong quá trình khởi động lại, counter reset nên phải dùng hàm xử lý counter như `rate()` hoặc `increase()`, tránh tự trừ hai sample thuộc hai vòng đời tiến trình.
+In low-traffic systems, 1 failure out of 2 attempts = 50% easily triggers false alerts; always check **sample size and measurement window**. During restarts, counters reset, so use counter-aware functions such as `rate()` or `increase()` instead of subtracting two samples across different process lifetimes.
 
-## 4. Gắn metric vào vòng đời Netty
+## 4. Attaching Metrics to the Netty Lifecycle
 
-### 4.1. Vị trí đo inbound
+### 4.1. Inbound Measurement Placement
 
-Với `ServerBootstrap`, phải gắn handler vào **pipeline của child channel** qua `childHandler`. Kênh lắng nghe (`ServerChannel`) và từng kênh client được accept có vòng đời khác nhau. Gắn metric duy nhất vào pipeline của listening channel sẽ không cho biết số client đang kết nối.
+With `ServerBootstrap`, attach the handler to the **child channel pipeline** via `childHandler`. The listening channel (`ServerChannel`) and each accepted client channel have separate lifecycles. Placing a metric handler only on the listening channel's pipeline will not report connected client counts.
 
-Các mốc thường gặp:
+Typical milestones:
 
-- `channelActive`: ghi nhận kết nối inbound đã trở nên active.
-- `channelInactive`: loại kết nối đó khỏi số đang mở.
-- `exceptionCaught`: có lỗi trên pipeline; một exception sau nhiều phút hoạt động không có nghĩa là thử kết nối TCP đã thất bại.
-- `SslHandshakeCompletionEvent`: ghi nhận kết quả TLS nếu có `SslHandler`.
-- `IdleStateEvent`: báo thời gian nhàn rỗi theo cấu hình `IdleStateHandler`; không đồng nghĩa kết nối đã đóng cho đến khi có thao tác đóng và sự kiện lifecycle tương ứng.
+- `channelActive`: record that an inbound connection became active.
+- `channelInactive`: remove that connection from the open count.
+- `exceptionCaught`: an error occurred on the pipeline; an exception after minutes of activity does not mean TCP connection establishment failed.
+- `SslHandshakeCompletionEvent`: record TLS outcome if `SslHandler` is present.
+- `IdleStateEvent`: signals idle time per `IdleStateHandler` configuration; does not mean the connection is closed until a close operation and its lifecycle event occur.
 
-Vì callback chạy trên nhiều `EventLoop` khác nhau, biến số tổng hợp dùng chung cần **thread-safe**. Không chặn `EventLoop` để ghi metric qua network hoặc I/O file; để backend metric thu thập bất đồng bộ.
+Because callbacks execute across multiple `EventLoop` threads, shared aggregate counters must be **thread-safe**. Never block an `EventLoop` to ship metrics over the network or file I/O; let the metrics backend collect asynchronously.
 
-### 4.2. Ví dụ Java với Netty và Micrometer
+### 4.2. Java Example with Netty and Micrometer
 
-Ví dụ sau dùng Netty 4.x và Micrometer. Tên metric logic dùng dấu chấm; khi xuất qua Prometheus chúng thường có dạng `netty_connections_open`, `netty_connections_accepted_total` và `netty_connect_attempts_total`. Một đối tượng `ConnectionMetrics` được chia sẻ trong phạm vi **một instance ứng dụng**, còn mỗi inbound channel nhận **một handler riêng** để lưu trạng thái của chính nó.
+The following example uses Netty 4.x and Micrometer. Logical metric names use dots; when exported to Prometheus they typically become `netty_connections_open`, `netty_connections_accepted_total`, and `netty_connect_attempts_total`. A single `ConnectionMetrics` instance is shared across **one application instance**, while each inbound channel receives **its own handler instance** to hold per-channel state.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -116,7 +116,7 @@ public final class ConnectionMetrics {
     private final Counter connectFailed;
 
     public ConnectionMetrics(MeterRegistry registry) {
-        // Giữ strong reference tới đối tượng mà Gauge đọc.
+        // Keep a strong reference to the object that the Gauge reads.
         openConnections = registry.gauge(
             "netty.connections.open",
             Tags.of("listener", "public"),
@@ -138,7 +138,7 @@ public final class ConnectionMetrics {
             .register(registry);
     }
 
-    // Tạo một handler MỚI cho từng child Channel của server.
+    // Create a NEW handler for each server child Channel.
     public ChannelInboundHandlerAdapter inboundHandler() {
         return new ChannelInboundHandlerAdapter() {
             private boolean counted;
@@ -169,14 +169,14 @@ public final class ConnectionMetrics {
             @Override
             public void handlerRemoved(ChannelHandlerContext ctx)
                     throws Exception {
-                // Bù số đếm nếu pipeline tháo handler khi Channel còn active.
+                // Compensate count if pipeline removes handler while Channel is still active.
                 removeFromOpenGauge();
                 super.handlerRemoved(ctx);
             }
         };
     }
 
-    // Mọi lời gọi outbound connect được gom qua cùng điểm này.
+    // Funnel all outbound connect calls through this single point.
     public ChannelFuture connect(Bootstrap bootstrap, SocketAddress remote) {
         final ChannelFuture future;
         try {
@@ -198,7 +198,7 @@ public final class ConnectionMetrics {
 }
 ```
 
-Gắn vào pipeline child của server, trước các handler xử lý nghiệp vụ:
+Install into the server's child pipeline before business logic handlers:
 
 ```java
 ConnectionMetrics metrics = new ConnectionMetrics(meterRegistry);
@@ -208,27 +208,27 @@ serverBootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
     protected void initChannel(SocketChannel ch) {
         ch.pipeline().addLast("connectionMetrics", metrics.inboundHandler());
 
-        // Các handler TLS, codec và xử lý nghiệp vụ được gắn tiếp ở đây.
-        // Không chia sẻ cùng một instance inboundHandler() giữa nhiều Channel.
+        // TLS, codec, and business handlers are added next here.
+        // Do not share the same inboundHandler() instance across multiple Channels.
     }
 });
 ```
 
-Đoạn `ChannelInitializer` giả định `serverBootstrap` đã được cấu hình với các `EventLoopGroup`, channel class và `meterRegistry` do ứng dụng cung cấp. Với outbound, gọi `metrics.connect(bootstrap, remote)` ở tất cả đường tạo kết nối cần đo, gồm đường retry và reconnect; nếu có đường gọi trực tiếp `bootstrap.connect` khác thì counter sẽ thiếu.
+The `ChannelInitializer` snippet assumes `serverBootstrap` is already configured with `EventLoopGroup` instances, channel class, and application-provided `meterRegistry`. For outbound connections, call `metrics.connect(bootstrap, remote)` on every connection-creation path you intend to measure, including retries and reconnects; if another path invokes `bootstrap.connect` directly, counters will undercount.
 
-Điểm quan trọng trong triển khai:
+Key implementation details:
 
-- `counted` nằm trên mỗi handler của một `Channel`, tránh trừ hai lần nếu `handlerRemoved` xảy ra sau `channelInactive`. Callback vòng đời của một kênh được Netty tuần tự hóa theo `EventLoop`; `AtomicInteger` bảo vệ số tổng khi nhiều kênh chạy đồng thời.
-- `channelActive` được truyền tiếp bằng `ctx.fireChannelActive()`; nếu bỏ propagation, các handler phía sau có thể không nhận được lifecycle event.
-- Gauge giữ tham chiếu mạnh tới `AtomicInteger`; nếu chỉ đăng ký một object tạm rồi để GC thu hồi, một số registry có thể xuất `NaN` hoặc ngừng cập nhật.
-- Ví dụ giả định handler được lắp **trước khi child channel active** và không có nhiều lớp cùng tăng một gauge cho cùng một socket. Khi bổ sung instrumentation vào pipeline đang active, cần đồng bộ lại trạng thái ban đầu.
-- Mỗi lần outbound connect có đúng một kết quả cuối cùng. Nếu `connect()` ném lỗi đồng bộ do cấu hình/đầu vào, ví dụ ghi đó vào nhóm failure; thực tế có thể thêm nhãn loại lỗi đã **chuẩn hóa** để phân biệt lỗi cấu hình và lỗi mạng, với tập giá trị giới hạn.
+- `counted` lives on each `Channel`'s handler, preventing double decrements if `handlerRemoved` runs after `channelInactive`. Lifecycle callbacks for a given channel are serialized by its `EventLoop`; `AtomicInteger` protects the total across concurrent channels.
+- `channelActive` is forwarded via `ctx.fireChannelActive()`; omitting propagation can prevent downstream handlers from receiving lifecycle events.
+- The gauge retains a strong reference to `AtomicInteger`; registering a temporary object that gets garbage-collected can cause some registries to emit `NaN` or stop updating.
+- The example assumes the handler is installed **before the child channel becomes active** and that multiple layers do not increment the same gauge for the same socket. When adding instrumentation to an already-active pipeline, synchronize the initial state accordingly.
+- Each outbound connect produces exactly one final outcome. If `connect()` throws synchronously due to invalid configuration/input, the example records it under failure; in practice, you can add a **normalized** error-type tag with a bounded value set to distinguish config errors from network failures.
 
-**Không nên cập nhật gauge theo `channelRead` hoặc mỗi lần nhận message.** Một kết nối có thể mang hàng triệu message; số kết nối mở là thuộc tính vòng đời kênh, không phải lưu lượng gói tin.
+**Do not update the open-connections gauge in `channelRead` or per message.** A single connection can carry millions of messages; open connection count is a channel-lifecycle property, not packet volume.
 
-### 4.3. Nếu dùng TLS
+### 4.3. When Using TLS
 
-TCP active và TLS handshake thành công là hai mốc riêng. Có thể đếm `SslHandshakeCompletionEvent` tại một handler **đặt sau `SslHandler`**:
+TCP active and TLS handshake success are separate milestones. You can count `SslHandshakeCompletionEvent` in a handler **placed after `SslHandler`**:
 
 ```java
 @Override
@@ -246,31 +246,31 @@ public void userEventTriggered(ChannelHandlerContext ctx, Object event) {
 }
 ```
 
-Trong snippet trên, `tlsSucceeded` và `tlsFailed` là hai `Counter` đã đăng ký trước đó; đây là phần mở rộng minh họa cho handler TLS. Đặt một handler đo TCP trước `SslHandler`, và handler đo kết quả TLS sau `SslHandler`, để có đủ hai loại sự kiện. Chỉ tính tỷ lệ lỗi handshake trên các handshake **đã hoàn tất có kết quả**; thời gian handshake quá hạn cần có timeout và xử lý đóng rõ ràng. Lỗi xác thực ứng dụng lại cần bộ counter riêng.
+In this snippet, `tlsSucceeded` and `tlsFailed` are pre-registered `Counter` instances; this illustrates extending the setup for TLS. Place a TCP-measuring handler before `SslHandler`, and the TLS-outcome handler after `SslHandler`, to capture both event types cleanly. Compute the handshake failure ratio only over **completed handshakes with a result**; overdue handshakes require explicit timeouts and close handling. Application authentication errors require their own separate counters.
 
-## 5. Truy vấn và biểu diễn trong Prometheus
+## 5. Querying and Visualizing in Prometheus
 
-Giả sử ứng dụng đã xuất metric qua Prometheus-compatible registry và có nhãn `job`, `instance` khi scrape. Các truy vấn sau sử dụng tên xuất phổ biến của Micrometer; kiểm tra tên thực tế trên endpoint `/metrics` khi đưa vào hệ thống.
+Assume the application exports metrics via a Prometheus-compatible registry with `job` and `instance` labels added on scrape. The queries below use standard Micrometer-exported names; verify the actual names on your `/metrics` endpoint in production.
 
-**Số kết nối inbound đang mở trên toàn bộ instance:**
+**Open inbound connections across all instances:**
 
 ```promql
 sum(netty_connections_open{listener="public"})
 ```
 
-**Tốc độ chấp nhận kết nối inbound theo kết nối/giây trong 5 phút:**
+**Inbound connection accept rate in connections/sec over 5 minutes:**
 
 ```promql
 sum(rate(netty_connections_accepted_total{listener="public"}[5m]))
 ```
 
-**Tốc độ chấp nhận theo kết nối/phút:**
+**Accept rate in connections/min:**
 
 ```promql
 60 * sum(rate(netty_connections_accepted_total{listener="public"}[5m]))
 ```
 
-**Tỷ lệ thất bại khi outbound connect đến nhóm backend (0–1):**
+**Outbound connect failure ratio to the backend group (0–1):**
 
 ```promql
 sum(rate(netty_connect_attempts_total{
@@ -282,9 +282,9 @@ sum(rate(netty_connect_attempts_total{
 }[5m]))
 ```
 
-Muốn xem phần trăm thì nhân 100. **Khi không có lần thử hoàn tất nào**, mẫu số bằng 0 hoặc không có dữ liệu: dashboard nên hiển thị “không đủ mẫu” thay vì biến thành 0% thành công tuyệt đối. Để cảnh báo tỷ lệ, thêm điều kiện số lần thử hoàn tất tối thiểu.
+Multiply by 100 for percentage. **When no attempts have completed**, the denominator is 0 or absent: dashboards should display "insufficient samples" rather than turning it into an artificial 0% or 100%. For ratio-based alerts, add a minimum completed-attempts condition.
 
-**Số lần outbound connect thất bại trong 10 phút:**
+**Failed outbound connects over 10 minutes:**
 
 ```promql
 sum(increase(netty_connect_attempts_total{
@@ -292,7 +292,7 @@ sum(increase(netty_connect_attempts_total{
 }[10m]))
 ```
 
-**Tốc độ kết nối outbound thất bại theo lỗi/giây:**
+**Outbound connection failure rate in failures/sec:**
 
 ```promql
 sum(rate(netty_connect_attempts_total{
@@ -300,29 +300,29 @@ sum(rate(netty_connect_attempts_total{
 }[5m]))
 ```
 
-Với counter, `rate()` tính tốc độ trung bình, `increase()` ước tính số lượt tăng trong cửa sổ và xử lý reset counter. Với gauge số kết nối mở, đọc giá trị hiện tại, `max_over_time()` để tìm đỉnh hoặc `avg_over_time()` để lấy mức trung bình; không dùng `rate()` của counter như thể gauge.
+For counters, `rate()` computes the per-second average rate and `increase()` estimates total increments over the window while handling counter resets. For the open-connections gauge, read the current value, `max_over_time()` for peaks, or `avg_over_time()` for averages; never apply counter `rate()` as if a gauge were a counter.
 
-Một dashboard có thể bố trí ba biểu đồ cạnh nhau: **Open channels** (gauge), **Accepted/s** (rate counter), **Outbound connect failure %** (ratio). Phân tách inbound và outbound bằng tên hoặc nhãn rõ ràng, so sánh thêm CPU, số file descriptor, direct memory, lỗi TLS và số reconnect.
+A clean dashboard places three panels side by side: **Open channels** (gauge), **Accepted/s** (counter rate), and **Outbound connect failure %** (ratio). Separate inbound and outbound via clear names or labels, and cross-reference CPU, file descriptors, direct memory, TLS errors, and reconnect counts.
 
-## 6. Suy luận từ tương quan các metric
+## 6. Reasoning from Metric Correlations
 
-| Quan sát | Khả năng cần kiểm tra | Phép kiểm chứng tiếp theo |
+| Observation | Hypotheses to Check | Next Verification |
 |---|---|---|
-| Open tăng, accepted/s tăng, lỗi thấp | Tăng tải hợp lệ hoặc nhiều kết nối ngắn hạn cùng lúc | So sánh số client thực, request/s, tài nguyên hệ điều hành |
-| Open tăng liên tục, accepted/s thấp, ít đóng | Kết nối sống quá lâu, idle timeout thiếu hoặc client giữ socket | Xem tuổi thọ kết nối, idle-state, file descriptors, số close |
-| Open gần như phẳng nhưng accepted/s rất cao | Churn: nhiều kênh mở rồi đóng nhanh | Đo closed/s, lifetime, retry/backoff phía client |
-| Accepted/s tụt mạnh, lỗi kết nối client tăng | Server quá tải, accept queue đầy hoặc lỗi mạng phía trước Netty | Xem backlog, kernel TCP counters, LB và CPU/GC |
-| Outbound failure % tăng, open inbound bình thường | Backend không sẵn sàng, DNS, định tuyến hoặc timeout | Phân nhóm target, loại lỗi, latency connect và trạng thái backend |
-| Outbound failure thấp nhưng TLS failure cao | TCP vào được nhưng chứng chỉ, phiên bản TLS, SNI hoặc handshake lỗi | Kiểm tra `SslHandshakeCompletionEvent`, timeout, log đã lọc dữ liệu nhạy cảm |
-| Open giảm đột ngột, counters reset về 0 | Tiến trình restart, deploy, mất scrape hoặc network flap | Đối chiếu uptime/process start, deploy events và trạng thái instance |
+| Open up, accepted/s up, errors low | Legitimate load growth or many concurrent short-lived connections | Compare actual clients, requests/s, and OS resources |
+| Open rising steadily, accepted/s low, few closes | Long-lived connections, missing idle timeout, or clients holding sockets open | Check connection age, idle state, file descriptors, and close counts |
+| Open nearly flat yet accepted/s very high | Churn: many channels opening and closing rapidly | Measure closed/s, lifetime, and client retry/backoff behavior |
+| Accepted/s drops sharply, client connect errors rise | Server overloaded, accept queue full, or network issue in front of Netty | Inspect backlog, kernel TCP counters, LB, and CPU/GC |
+| Outbound failure % up, inbound open normal | Backend unavailable, DNS, routing, or timeout | Break down by target, error type, connect latency, and backend health |
+| Outbound TCP failure low yet TLS failure high | TCP connects, but certificate, TLS version, SNI, or handshake fails | Inspect `SslHandshakeCompletionEvent`, timeouts, and redacted logs |
+| Open drops abruptly, counters reset to 0 | Process restart, deploy, scrape loss, or network flap | Check uptime/process start, deploy events, and instance status |
 
-Một gauge ổn định không đảm bảo hệ thống khỏe: 5.000 kết nối mở có thể tương đương 50.000 lượt accept và 50.000 lượt close mỗi phút. Đây là lý do cần quan sát **churn** và độ dài vòng đời kết nối cùng với số kết nối hiện tại.
+A steady gauge does not guarantee system health: 5,000 open connections could correspond to 50,000 accepts and 50,000 closes per minute. That is why **churn** and connection lifetime must be observed alongside current open count.
 
-Khi có nhiều instance, trước tiên xem số liệu **theo `instance`** để phát hiện một nút bất thường, sau đó xem tổng theo cụm. Trung bình phần trăm lỗi của từng instance dễ sai lệch nếu lưu lượng giữa các nút khác nhau: tỷ lệ lỗi toàn cụm phải là **tổng lần thất bại / tổng lần hoàn tất**, không phải trung bình cộng các phần trăm theo instance.
+With multiple instances, first inspect metrics **by `instance`** to spot an outlier node, then examine the cluster aggregate. Averaging per-instance error percentages is misleading if traffic varies across nodes: the cluster failure ratio must be **total failures / total completed attempts**, never the arithmetic mean of per-instance percentages.
 
-## 7. Thiết lập cảnh báo gắn với tải thực tế
+## 7. Alerting Tied to Real Traffic
 
-Ngưỡng phụ thuộc khả năng hệ thống, đặc điểm client và mục tiêu dịch vụ. Ví dụ một cảnh báo thử nghiệm cho nhóm backend: tỷ lệ thất bại outbound vượt **5%**, với ít nhất **100 lần connect đã hoàn tất trong 10 phút**, duy trì trong **5 phút**:
+Thresholds depend on system capacity, client behavior, and service objectives. Example experimental alert for the backend group: outbound failure ratio exceeds **5%**, with at least **100 completed connects in 10 minutes**, sustained for **5 minutes**:
 
 ```yaml
 groups:
@@ -347,77 +347,76 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Tỷ lệ kết nối outbound tới backend tăng cao"
+          summary: "High outbound connection failure ratio to backend"
 ```
 
-Đây là ví dụ ngưỡng để minh họa cách tránh báo động khi mẫu quá nhỏ, không phải SLO áp dụng cho mọi dịch vụ. Các hướng cảnh báo khác:
+This threshold is an illustrative example showing how to avoid paging on tiny sample sizes—not a universal SLO for every service. Other alerting patterns:
 
-- Open channels đạt một tỷ lệ đáng kể so với giới hạn tài nguyên đã kiểm chứng (file descriptor, direct memory, socket), đồng thời tiếp tục tăng.
-- Accepted/s giảm bất thường so với đường cơ sở, **kèm** tín hiệu client lỗi hoặc drop tại load balancer; không tự coi lưu lượng người dùng ít đi là sự cố.
-- Churn tăng đột biến, độ trễ hoặc số lần retry tăng, dù open gauge gần như không đổi.
-- TLS handshake failure tăng với đủ lượng mẫu, được báo riêng khỏi TCP connect failure.
+- Open channels reach a significant fraction of verified resource limits (file descriptors, direct memory, sockets) while continuing to climb.
+- Accepted/s drops abnormally relative to baseline, **accompanied by** client error signals or load balancer drops; do not treat naturally lower user traffic as an outage.
+- Churn spikes alongside elevated latency or retry counts, even if the open gauge stays nearly flat.
+- TLS handshake failures rise with sufficient sample volume, alerted separately from TCP connect failures.
 
-Cảnh báo nên có cửa sổ thời gian, ngưỡng số mẫu, nhãn nhóm kết nối và liên kết dashboard/traces/log liên quan. Cân nhắc cấu hình thời gian nghỉ sau deploy và tự động loại bỏ một instance đã dừng khỏi tổng số kết nối đang mở.
+Alerts should specify a time window, minimum sample threshold, connection-group labels, and links to relevant dashboards, traces, and logs. Consider post-deploy grace periods and ensure terminated instances are excluded from total open connection sums.
 
-## 8. Những sai sót đo lường thường gặp
+## 8. Common Measurement Pitfalls
 
-### 8.1. Sai mẫu số
+### 8.1. Wrong Denominator
 
-Không lấy `exceptionCaught` chia cho `channelActive`: exception có thể phát sinh trong khi xử lý một kết nối đã hoạt động lâu hoặc có nhiều exception trên cùng một channel. Không lấy lỗi TLS chia cho số SYN TCP vì đây là hai tập sự kiện khác nhau. Định nghĩa success/failure tại **cùng một giai đoạn và cùng một tập thử** trước khi tính ratio.
+Never divide `exceptionCaught` by `channelActive`: exceptions can arise during processing on long-lived connections, or multiple exceptions can occur on a single channel. Never divide TLS errors by TCP SYN counts, as those are two different event sets. Define success and failure at the **same stage and over the same attempt set** before computing a ratio.
 
-### 8.2. Đếm trùng hoặc bỏ sót kênh
+### 8.2. Double-Counting or Dropping Channels
 
-Nếu vừa tăng gauge trong `channelRegistered` vừa tăng trong `channelActive`, kết quả sai. Nếu giảm trong `exceptionCaught` rồi lại giảm trong `channelInactive`, gauge có thể âm. Handler được thêm sau khi channel đã active có thể không nhận `channelActive` ban đầu; handler bị tháo động mà không bù số sẽ làm rò metric. Hãy chọn đúng điểm đo, bảo vệ đường giảm và kiểm tra thay đổi pipeline.
+Incrementing the gauge in both `channelRegistered` and `channelActive` produces wrong counts. Decrementing in `exceptionCaught` and again in `channelInactive` can drive the gauge negative. Handlers added after a channel is already active may miss the initial `channelActive`; dynamically removed handlers that fail to compensate leak the metric. Choose the exact observation points, guard the decrement path, and test pipeline mutations.
 
-### 8.3. Gắn nhãn có độ biến thiên quá lớn
+### 8.3. High-Cardinality Labels
 
-Đừng thêm `channelId`, IP/port client ngẫu nhiên, session ID hoặc user ID làm label Prometheus: mỗi giá trị tạo thêm chuỗi thời gian, tốn nhiều RAM và dung lượng lưu trữ. Dùng nhóm giá trị hữu hạn như `listener`, `direction`, `target_group`, `result`, `protocol`; giữ thông tin chi tiết của lỗi ở log/trace có sampling và kiểm soát riêng tư.
+Never attach `channelId`, arbitrary client IP/port, session ID, or user ID as Prometheus labels: each distinct value creates a new time series, consuming excessive RAM and storage. Stick to bounded value sets such as `listener`, `direction`, `target_group`, `result`, and `protocol`; keep detailed error context in sampled, privacy-controlled logs/traces.
 
-### 8.4. Nhầm reconnect với lưu lượng mới
+### 8.4. Confusing Reconnects with New Traffic
 
-Một client có thể thử kết nối 10 lần trong 2 giây vì không có exponential backoff. Tốc độ tạo và lỗi tăng mạnh chưa chắc có thêm người dùng. Kết hợp metric retry count, backoff, connect latency và trạng thái circuit breaker. Đối với các kết nối dài như WebSocket, số kết nối mở thường phản ánh số phiên hiện diện tốt hơn accepted/s; đối với RPC ngắn hạn, accepted/s và churn có thể hữu ích hơn.
+A single client without exponential backoff can attempt 10 connections in 2 seconds. A surge in creation rate and failures does not necessarily mean more users. Correlate retry counts, backoff, connect latency, and circuit-breaker state. For long-lived connections like WebSockets, open connection count reflects active sessions better than accepted/s; for short-lived RPCs, accepted/s and churn can be more informative.
 
-### 8.5. Nhầm tín hiệu Netty với tình trạng socket của hệ điều hành
+### 8.5. Confusing Netty Signals with OS Socket State
 
-Số `Channel` active không đại diện hoàn toàn cho TCP `TIME_WAIT`, `CLOSE_WAIT`, backlog, SYN drops và tổng số file descriptor trên host. Khi điều tra lỗi nhận kết nối, đối chiếu metric ứng dụng với `ss -s`, `ss -tan`, `/proc/net/netstat` (trên Linux), thống kê LB và giới hạn `ulimit -n`. Các công cụ/lệnh và tên trường thay đổi theo hệ điều hành; cần đọc đúng môi trường đang chạy.
+Active `Channel` count does not fully represent TCP `TIME_WAIT`, `CLOSE_WAIT`, backlog queues, SYN drops, or total host file descriptors. When investigating connection acceptance issues, cross-reference application metrics with `ss -s`, `ss -tan`, `/proc/net/netstat` (on Linux), LB stats, and `ulimit -n` limits. Tools and field names vary by OS; interpret according to the target environment.
 
-## 9. Kiểm chứng instrumentation
+## 9. Verifying Instrumentation
 
-Thực hiện ở môi trường thử nghiệm với hai hoặc nhiều EventLoop và lưu lượng điều khiển được:
+Run in a test environment with two or more `EventLoop` threads and controllable traffic:
 
-1. **Một kết nối inbound:** mở một client TCP; gauge tăng 1, counter accepted tăng 1. Client đóng; gauge trở về giá trị cũ.
-2. **Nhiều kết nối song song:** tạo `N` client cùng lúc; gauge đạt xấp xỉ `N` khi tất cả đang mở và trở về 0 sau khi đóng toàn bộ (nếu không còn kết nối khác).
-3. **Đóng vì lỗi hoặc timeout:** đóng `Channel` sau `IdleStateEvent` hoặc exception; gauge giảm đúng một lần, không âm.
-4. **Outbound thành công và thất bại:** gọi một endpoint lắng nghe và một endpoint từ chối connect; mỗi kết quả chỉ tăng đúng một counter `success` hoặc `failure`.
-5. **TLS thất bại:** dùng client test có cấu hình handshake không tương thích; xác minh lỗi TLS tăng nhưng không bị gán nhầm thành TCP connect failure.
-6. **Đường hủy/tháo pipeline:** thử thay đổi handler trong khi channel đang active; số open không bị “kẹt” hoặc trừ hai lần.
-7. **Khởi động lại process:** counter bắt đầu lại từ 0; biểu đồ dùng `rate`/`increase` không thể hiện reset thành lưu lượng âm hoặc một đỉnh bất thường.
+1. **Single inbound connection:** open one TCP client; open gauge increases by 1, accepted counter increases by 1. Client closes; gauge returns to its prior value.
+2. **Concurrent connections:** open `N` clients simultaneously; gauge reaches approximately `N` while all are open and returns to 0 after all close (assuming no other connections).
+3. **Close due to error or timeout:** close `Channel` after `IdleStateEvent` or exception; gauge decrements exactly once and never goes negative.
+4. **Outbound success and failure:** connect to a listening endpoint and a refusing endpoint; each outcome increments only one counter (`success` or `failure`).
+5. **TLS failure:** use a test client with incompatible handshake settings; verify TLS failures increment without being misclassified as TCP connect failures.
+6. **Pipeline removal/modification:** modify or remove handlers while a channel is active; open count neither sticks nor double-decrements.
+7. **Process restart:** counters reset to 0; charts using `rate`/`increase` do not show resets as negative traffic or bogus spikes.
 
-Có thể dùng `EmbeddedChannel` để kiểm thử handler vòng đời và propagation sự kiện, nhưng phải kiểm soát việc `EmbeddedChannel` tự register/active khi khởi tạo; tránh tự phát `channelActive` lần thứ hai rồi coi đó là hai lần mở socket thật. Kiểm thử tích hợp với socket thật cần thiết để đánh giá thời điểm `ChannelFuture` hoàn tất, lỗi kết nối TCP và TLS.
+`EmbeddedChannel` can test lifecycle handlers and event propagation, but remember that `EmbeddedChannel` auto-registers and activates on construction; avoid firing a second synthetic `channelActive` and mistaking it for two real socket opens. Integration tests with real sockets are required to validate `ChannelFuture` completion timing, TCP connect errors, and TLS handshakes.
 
-## 10. Bài thực hành vận hành
+## 10. Operational Practice Lab
 
-Giả sử một Netty gateway vận hành 3 instance, mỗi instance nhận kết nối TCP từ người dùng và duy trì một số kết nối outbound đến dịch vụ backend.
+Suppose a Netty gateway runs 3 instances, each accepting TCP connections from users and maintaining outbound connections to backend services.
 
-**Bước 1 — Định nghĩa phạm vi:** đặt tên cho ba metric chính, chỉ rõ inbound hay outbound, mốc lifecycle tương ứng và tập nhãn được phép.
+**Step 1 — Define scope:** name the three core metrics, specify inbound vs. outbound, lifecycle milestones, and allowed labels.
 
-**Bước 2 — Instrument:** gắn handler ở child pipeline để đo kết nối inbound, thêm listener cho tất cả lời gọi outbound `Bootstrap.connect()` và tách metric TLS nếu dùng TLS.
+**Step 2 — Instrument:** install the inbound handler in the child pipeline, attach listeners to all outbound `Bootstrap.connect()` calls, and separate TLS metrics if TLS is enabled.
 
-**Bước 3 — Dashboard:** hiển thị open theo instance, accepted/s toàn cụm và outbound connect failure % kèm mẫu số. Bổ sung số lần close/giây và biểu đồ file descriptors khi cần.
+**Step 3 — Dashboard:** display open connections per instance, cluster-wide accepted/s, and outbound connect failure % with denominator. Add closes/sec and file-descriptor charts as needed.
 
-**Bước 4 — Tạo tình huống:** tăng đồng thời số kết nối đang mở, tạo chuỗi đóng/mở nhanh, tạm ngắt backend và thử lỗi TLS. Quan sát xem tín hiệu nào thay đổi, tín hiệu nào không.
+**Step 4 — Simulate scenarios:** ramp up open connections, generate rapid open/close churn, temporarily stop the backend, and trigger TLS failures. Observe which signals change and which stay flat.
 
-**Bước 5 — Viết runbook:** khi outbound failure % tăng, kiểm tra nhóm backend và mẫu số, rồi xem timeout/DNS/LB; khi open tăng lâu, kiểm tra idle timeout và tài nguyên; khi accepted/s giảm bất thường, đối chiếu thông số kernel và kết nối từ client.
+**Step 5 — Write a runbook:** when outbound failure % spikes, check the backend group and denominator, then inspect timeouts/DNS/LB; when open rises steadily, check idle timeouts and resources; when accepted/s drops unusually, compare kernel stats and client connectivity.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao `channelActive` không đủ để đo số kết nối TCP bị từ chối trước bước accept?
-2. Tại sao 20 lỗi trên 40 lần outbound connect không nên gộp với 1.000 lượt accept inbound?
-3. Vì sao open gauge giữ nguyên trong khi accepted/s tăng gấp 10 lần vẫn có thể là sự cố?
-4. Khi tất cả counter quay về 0 vì deploy mới, truy vấn nào phù hợp để tính tốc độ?
-5. Nếu muốn tính “tỷ lệ kết nối TLS thất bại”, cần những event và mẫu số nào?
+1. Why is `channelActive` insufficient to measure TCP connections rejected before accept?
+2. Why shouldn't 20 failures out of 40 outbound connects be combined with 1,000 inbound accepts?
+3. Why can an unchanging open gauge alongside a 10× jump in accepted/s still indicate an incident?
+4. When all counters reset to 0 during a fresh deploy, which queries accurately compute rates?
+5. To compute a "TLS connection failure ratio," which events and denominator are required?
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Ba chỉ số mô tả ba góc nhìn khác nhau: **open** là trạng thái tại một thời điểm, **accepted/s** là lưu lượng thiết lập inbound, còn **failure ratio** là chất lượng của các lần thử outbound hoặc một giai đoạn bắt tay đã định nghĩa. Đo đúng lifecycle Netty, bảo vệ phép đếm khỏi trùng/lọt sự kiện, thống nhất mẫu số và xem dữ liệu theo instance lẫn toàn cụm sẽ tạo nền tảng quan sát đáng tin cậy cho dịch vụ mạng bất đồng bộ.
-
+These three metrics capture three distinct perspectives: **open** is state at a point in time, **accepted/s** is inbound establishment throughput, and **failure ratio** is the quality of outbound attempts or a defined handshake stage. Instrumenting the right Netty lifecycle hooks, protecting counts against duplicates or missed events, keeping denominators consistent, and inspecting both per-instance and cluster views build a reliable observability foundation for asynchronous network services.

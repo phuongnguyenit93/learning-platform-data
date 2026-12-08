@@ -1,40 +1,40 @@
-# Delayed message và tác vụ chạy theo thời điểm
+# Delayed Messages and Time-Triggered Tasks on Alibaba Cloud
 
-Một khách hàng tạo đơn hàng lúc **10:00** nhưng chưa thanh toán. Chính sách nghiệp vụ yêu cầu: sau **30 phút**, nếu đơn vẫn `PENDING_PAYMENT`, hệ thống tự đóng đơn và trả lại tồn kho. Một kịch bản khác: gửi email nhắc lịch hẹn lúc **09:00 theo múi giờ Việt Nam**; một job thứ ba chạy **mỗi đêm** để tổng hợp doanh thu. Cả ba đều liên quan đến thời gian, nhưng cách thiết kế **không giống nhau**: thông điệp trì hoãn cho từng đối tượng, tác vụ một lần tại mốc thời gian tuyệt đối và lịch lặp lại (cron).
+A customer places an order at **10:00** without completing payment. Business policy requires that after **30 minutes**, if the order remains `PENDING_PAYMENT`, the system automatically closes it and releases reserved inventory. In another scenario, an appointment reminder email goes out at **09:00 Vietnam time**; a third job runs **nightly** to aggregate revenue. All three involve time, yet their designs **differ fundamentally**: per-entity delayed messages, one-off tasks at an absolute timestamp, and recurring schedules (cron).
 
-Trong ứng dụng phân tán trên Alibaba Cloud, **delayed message** là message được broker **giữ lại cho đến một mốc thời gian** hoặc hết một khoảng delay rồi mới trở nên sẵn sàng để consumer nhận. Nó **không cam kết business operation hoàn tất chính xác tại mốc đó**: còn hàng đợi, tốc độ consumer, failover, retry, quota và trạng thái nghiệp vụ. **Scheduled/cron task** thường tạo một lần chạy theo lịch định kỳ; bản thân trigger có thể không lưu một nhiệm vụ riêng cho từng `order_id`. Với trường hợp dài hạn, lịch thay đổi nhiều lần hoặc yêu cầu nghiệp vụ nghiêm ngặt, cần **database lưu deadline + job state + message/trigger làm tín hiệu đánh thức**, không chỉ một timer không thể thu hồi.
+In distributed applications on Alibaba Cloud, a **delayed message** is held by a broker **until a target timestamp** or delay interval elapses before becoming eligible for consumer delivery. It **does not guarantee that the business operation finishes at that exact instant**: queuing delays, consumer speed, failovers, retries, quotas, and current business state all apply. A **scheduled/cron task** typically fires periodically; the trigger itself may not store individual records per `order_id`. For long-horizon schedules, frequent reschedules, or strict business guarantees, keep a **database storing deadlines + job state while using messages/triggers as wake-up signals**, rather than trusting an uncancelable timer alone.
 
-Bài thuộc chương **Nhắn tin và xử lý sự kiện**, module **CLOUD_PROVIDERS_ALIBABA**. Module hướng dẫn xây dựng/vận hành ứng dụng trên Alibaba Cloud, từ RAM, VPC, ECS, OSS, RDS, container, serverless đến messaging và event integration, nhấn mạnh hạ tầng an toàn, mở rộng, giám sát và kiểm soát chi phí. Các ví dụ sử dụng dịch vụ **ApsaraMQ for RocketMQ 5.x**, **Simple Message Queue (SMQ, trước đây MNS)**, **ApsaraMQ for RabbitMQ**, **EventBridge**, **Function Compute (FC)**, **CloudFlow** và **RDS MySQL**.
+This lesson belongs to the **Messaging and Event Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, covering how to build and operate secure, scalable, observable, and cost-controlled cloud workloads across RAM, VPC, ECS, OSS, RDS, containers, serverless, messaging, and event integration. Examples cover **ApsaraMQ for RocketMQ 5.x**, **Simple Message Queue (SMQ, formerly MNS)**, **ApsaraMQ for RabbitMQ**, **EventBridge**, **Function Compute (FC)**, **CloudFlow**, and **RDS MySQL**.
 
-> **Mốc tài liệu 29/11/2026.** Các giới hạn và API bên dưới đã được đối chiếu với tài liệu Alibaba Cloud 2026, nhưng **edition, SDK, region, product release và quota của instance** quyết định tính năng thực tế. Nội dung là **bài học**, không cấp phép tạo topic, gửi message, thực thi cron hoặc thay đổi dữ liệu production. Những mã và cấu hình ghi rõ “LAB/minh họa” phải được điều chỉnh về account/endpoint/credentials thật nếu được phép chạy trên môi trường cô lập.
+> **Documentation baseline: 2026-11-29.** Limits and APIs below reflect 2026 Alibaba Cloud documentation, though **edition, SDK, region, product release, and instance quotas** govern actual capabilities. This content is instructional and does not authorize creating topics, sending messages, activating cron jobs, or modifying production data. Code and configs marked "LAB/illustrative" must be adapted to real accounts, endpoints, and credentials if executed in an isolated sandbox.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt delayed delivery, scheduled delivery, recurring cron, retry backoff và visibility timeout.
-2. Giải thích **thời gian đến hạn không đồng nghĩa thời gian bắt đầu/hoàn tất** và định nghĩa deadline jitter.
-3. So sánh đúng điều kiện của **RocketMQ 5.x Delay topic**, **SMQ DelaySeconds**, **RabbitMQ native delay/TTL/DLX**, **EventBridge time trigger**, **FC timer/async delayed invocation** và **CloudFlow Wait**.
-4. Chọn giải pháp phù hợp cho order timeout, one-off reminder, recurring report, retry, orchestration nhiều bước và lịch dài hạn.
-5. Dùng **outbox, idempotency key, optimistic locking/CAS, version/generation token** để tránh mất lịch và tránh thực hiện hành động sai khi message đến muộn hoặc bị lặp.
-6. Thiết kế **hủy/đổi lịch logic** dù broker không hỗ trợ thu hồi message đã gửi.
-7. Xây retry policies, dead-letter processing, compensation, rate limits và backpressure.
-8. Quan sát message lifecycle, queue lag, trigger lag, scheduled backlog, duplicate rate và business deadline SLO.
-9. Lập dự toán message volume, burst throughput, instance quota, retention và chi phí nguồn–đích.
-10. Hoàn thành lab tính deadline, thiết kế workflow, test race condition và báo cáo Go/No-Go mà không sửa production.
+1. Distinguish delayed delivery, scheduled delivery, recurring cron, retry backoff, and visibility timeouts.
+2. Explain why **due time does not equal start or completion time** and define deadline jitter.
+3. Accurately compare **RocketMQ 5.x Delay topics**, **SMQ `DelaySeconds`**, **RabbitMQ native delay / TTL / DLX**, **EventBridge time triggers**, **FC timers / async delayed invocations**, and **CloudFlow Wait**.
+4. Select the right mechanism for order timeouts, one-off reminders, recurring reports, retries, multi-step orchestrations, and long-horizon schedules.
+5. Apply **outboxes, idempotency keys, optimistic locking/CAS, and version/generation tokens** to prevent lost timers and stale or duplicate execution.
+6. Design **logical cancellation and rescheduling** even when a broker cannot revoke sent messages.
+7. Architect retry policies, dead-letter handling, compensation, rate limiting, and backpressure.
+8. Monitor message lifecycles, queue lag, trigger lag, scheduled backlogs, duplicate rates, and business deadline SLOs.
+9. Forecast message volume, burst throughput, instance quotas, retention, and end-to-end cost.
+10. Complete deadline calculation labs, workflow designs, race-condition testing, and Go/No-Go checklists without touching production.
 
-## 2. Bốn khái niệm về thời điểm không được lẫn
+## 2. Four Time Concepts Never to Conflate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Delay duration** | Chờ thêm một khoảng tương đối từ lúc gửi | “Nhắc sau 30 phút” |
-| **Delivery timestamp** | Thời điểm tuyệt đối broker mở message để consumer có thể nhận | “2026-11-29T03:30:00Z” |
-| **Recurring schedule** | Tạo lần chạy mới theo một mẫu định kỳ | “Mỗi ngày 09:00 Asia/Ho_Chi_Minh” |
-| **Retry delay/backoff** | Đợi sau một lần xử lý lỗi rồi thử lại | “1s, 2s, 4s, 8s” |
+| **Delay duration** | Wait a relative interval from send time | "Remind after 30 minutes" |
+| **Delivery timestamp** | Absolute timestamp when the broker exposes the message | `"2026-11-29T03:30:00Z"` |
+| **Recurring schedule** | Emits runs on a repeating calendar/interval pattern | "Daily at 09:00 Asia/Ho_Chi_Minh" |
+| **Retry delay/backoff** | Wait after a processing failure before retrying | "1s, 2s, 4s, 8s" |
 
-**Không đồng nhất delayed message với một cron job.** Với 100.000 orders được tạo ở những phút khác nhau, mỗi order có deadline riêng; cron 1 phút có thể đi quét dữ liệu nhưng cần database index và xử lý contention. Ngược lại, một báo cáo doanh thu 09:00 mỗi sáng chỉ cần **một recurring trigger**, không cần gửi vô số delayed messages từ trước.
+**Never conflate a delayed message with a cron job.** Across 100,000 orders created at different minutes, each order has its own deadline; a 1-minute cron sweeping RDS works only with proper indexing and contention controls. Conversely, a daily 09:00 revenue report needs **one recurring trigger**, not millions of pre-sent delayed messages.
 
-### 2.1. Một nhiệm vụ có ít nhất bốn thời điểm
+### 2.1. A Single Task Involves At Least Four Timestamps
 
 ~~~mermaid
 sequenceDiagram
@@ -52,40 +52,40 @@ sequenceDiagram
   C-->>B: ACK success
 ~~~
 
-| Timestamp | Ký hiệu | Vai trò |
+| Timestamp | Symbol | Role |
 |---|---|---|
-| Đơn được tạo/được commit | `t_created` | Bắt đầu bộ đếm nghiệp vụ |
-| Message được broker ACK | `t_published` | Bắt đầu lưu trữ/đếm delay tùy sản phẩm |
-| Đến hạn | `t_due` | Lúc hành động **được phép** xảy ra |
-| Consumer bắt đầu | `t_started` | Thực tế bị trễ vì broker/queue/consumer |
-| Transaction hoàn tất | `t_completed` | Đích của business SLO |
+| Order created/committed | `t_created` | Starts the business timer |
+| Message ACKed by broker | `t_published` | Starts delay countdown/storage depending on service |
+| Due timestamp | `t_due` | Earliest time action is **permitted** |
+| Consumer starts handling | `t_started` | Delayed in practice by broker, queue, and consumers |
+| Transaction finishes | `t_completed` | True target of business SLOs |
 
-**Độ trễ kích hoạt**:
+**Activation latency:**
 
 \[
 L_{\mathrm{activation}}=t_{\mathrm{started}}-t_{\mathrm{due}}
 \]
 
-**Độ trễ hoàn tất so với deadline**:
+**Completion lateness relative to deadline:**
 
 \[
 L_{\mathrm{completion}}=t_{\mathrm{completed}}-t_{\mathrm{due}}
 \]
 
-Một broker công bố timestamp với độ chính xác milliseconds **không có nghĩa** consumer luôn chạy trong vòng 1 ms. Nếu queue bị backlog 20.000 events, message có thể nhận muộn dù được mở đúng hạn.
+Broker millisecond timestamp precision **never guarantees** consumer execution within 1 ms. If a queue backs up with 20,000 messages, delivery slips even though the broker unlocked the message on time.
 
-### 2.2. UTC, timezone và daylight saving time
+### 2.2. UTC, Timezones, and Daylight Saving Time
 
-- Lưu deadline ở dạng **UTC instant** (Unix epoch milliseconds hoặc `TIMESTAMP` được chuẩn hóa).
-- Lưu timezone nghiệp vụ **IANA** như `Asia/Ho_Chi_Minh` đối với lịch dựa giờ địa phương.
-- Khi display cho người dùng mới chuyển từ UTC sang local timezone.
-- Nếu lịch theo quốc gia có DST, quy định hành vi khi giờ bị **nhảy mất hoặc lặp lại**.
-- Không dùng đồng hồ client để quyết định chính xác nghiệp vụ; server phải validate deadline và synchronize NTP/clock skew.
-- Tách timestamp tạo order, broker send timestamp và commit timestamp; producer retries có thể làm các mốc lệch nhau.
+- Persist deadlines as **UTC instants** (Unix epoch milliseconds or normalized `TIMESTAMP`).
+- Store business IANA timezone identifiers like `Asia/Ho_Chi_Minh` for wall-clock schedules.
+- Convert UTC to local time only at display or wall-clock boundary calculations.
+- In DST-observing regions, explicitly specify rules for **skipped or repeated local hours**.
+- Never rely on client device clocks for business deadlines; validate server-side and maintain NTP sync against clock skew.
+- Keep order creation time, broker send time, and DB commit time distinct, as retries shift send times.
 
-**Ví dụ:** 09:00 ngày 29/11/2026 theo Việt Nam (UTC+07:00) là **02:00 UTC**. Nếu cron runner mặc định UTC, phải đặt UTC 02:00 hoặc cấu hình timezone rõ ràng. Không dùng offset +07 cố định cho những nước có DST.
+**Example:** 09:00 on 2026-11-29 in Vietnam (`UTC+07:00`) equals **02:00 UTC**. If a cron runner defaults to UTC, configure `02:00 UTC` or specify the timezone explicitly. Never hard-code `+07` offsets in regions observing DST.
 
-## 3. Các trạng thái chung của message trì hoãn
+## 3. Generic States of a Delayed Message
 
 ~~~mermaid
 stateDiagram-v2
@@ -101,93 +101,93 @@ stateDiagram-v2
   Completed --> [*]
 ~~~
 
-Đây là **mô hình khái niệm**, không phải state machine nội bộ giống hệt mọi dịch vụ. Một sản phẩm dùng `Scheduled` trước `Ready`; SMQ có `Delayed / Visible / Invisible / Deleted`; RocketMQ có `Scheduled / Ready / Inflight / WaitingRetry / Commit`. Quan trọng nhất là hiểu **Ready ≠ Executed**, **ACK ≠ business state đã đúng** nếu consumer ACK quá sớm, và **timeout ≠ operation chưa commit**.
+This is a **conceptual model**, not an identical internal state machine for every product. Some brokers label `Scheduled` before `Ready`; SMQ exposes `Delayed / Visible / Invisible / Deleted`; RocketMQ tracks `Scheduled / Ready / Inflight / WaitingRetry / Commit`. Key invariants: **`Ready` ≠ Executed**, **premature ACK ≠ accurate business state**, and **timeout ≠ uncommitted**.
 
-### 3.1. Hai “delay” hoàn toàn khác
+### 3.1. Two Completely Different Types of "Delay"
 
-- **Initial delivery delay:** producer đã hẹn, message **chưa được consumer thấy** cho tới `dueAt`.
-- **Consumption retry delay:** message từng được nhận và xử lý lỗi, broker **chờ retry** theo policy.
+- **Initial delivery delay:** producer schedules ahead; consumers **cannot see the message** until `dueAt`.
+- **Consumption retry delay:** consumer received and failed; broker **defers redelivery** per retry policy.
 
-Không xây điều kiện nghiệp vụ “chưa thanh toán” bằng cách **cố tình trả FAILURE cho consumer** để broker retry sau 30 phút. Retry dành cho lỗi bất thường, còn business timeout là lịch có chủ đích.
+Never implement a 30-minute "unpaid check" by intentionally returning `FAILURE` in consumers to abuse retry backoff. Retries handle unexpected faults; business timeouts belong to intentional scheduling.
 
-### 3.2. At-least-once, duplicate và out-of-order
+### 3.2. At-Least-Once, Duplicates, and Out-of-Order Execution
 
-Nhìn chung, khi có producer retry, failover và ACK bị mất, **một business event có thể xuất hiện nhiều lần**. Nếu consumers chạy song song, message đến hạn trước chưa chắc được xử lý trước. Muốn bảo đảm hành động chỉ làm một lần, phải dùng **idempotency ở database/business side effect**, không trông chờ message ID duy nhất hoặc thứ tự tự nhiên.
+With producer retries, failovers, and lost ACKs, **a single business event can arrive multiple times**. Parallel consumers also mean earlier deadlines are not guaranteed to commit first. Enforce **database/business idempotency** rather than assuming unique broker message IDs or arrival ordering.
 
-## 4. So sánh giải pháp Alibaba Cloud
+## 4. Comparing Alibaba Cloud Solutions
 
-| Dịch vụ | Dạng thời gian | Đơn vị/giới hạn nổi bật (2026) | Phù hợp |
+| Service | Timing model | Key units / limits (2026) | Best fit |
 |---|---|---|---|
-| **ApsaraMQ RocketMQ 5.x** | Absolute delivery timestamp trên topic `Delay` | **7 ngày** Standard/Serverless Pro; **40 ngày** Pro/Enterprise Platinum non-serverless | Nhiều one-off business deadlines, consumer groups |
-| **Simple Message Queue (SMQ/MNS)** | Queue- hoặc message-level `DelaySeconds` | **0–604.800 giây (7 ngày)**; queue retention tối đa 7 ngày | Hàng đợi đơn giản, timeout workflow, lightweight consumers |
-| **ApsaraMQ RabbitMQ** | Native delay `delay`, plugin-style `x-delay` hoặc TTL+DLX | Delay tính milliseconds; **maximum phụ thuộc instance type** | Apps AMQP, routing/queue based processing |
-| **EventBridge** | Time-triggered custom event source với fixed interval / six-field cron | Schedule theo timezone, route event tới targets | Event routing và recurring schedules |
-| **Function Compute time trigger** | Interval, custom time, Cron expression | Cron UTC mặc định, hỗ trợ cấu hình timezone | Cron xử lý định kỳ trực tiếp trong function |
-| **Function Compute async delayed invocation** | Header `x-fc-async-delay` | **(0, 3600) giây** cho async invocation | Delay ngắn cho function một lần |
-| **CloudFlow time schedule** | Cron/fixed recurring trigger | Workflow triggered qua EventBridge | Business workflow nhiều bước chạy định kỳ |
-| **CloudFlow Wait** | Tạm dừng giữa hai workflow states | Standard **1–300 giây**, Express **1–20 giây** | Bước đợi ngắn trong orchestration |
-| **RDS deadline table + dispatcher** | Bất kỳ future timestamp theo nghiệp vụ | Phụ thuộc data retention/DB và dispatcher | Lịch dài hạn, cancel/reschedule, audit/recovery |
+| **ApsaraMQ RocketMQ 5.x** | Absolute delivery timestamp on `Delay` topic | **7 days** Standard/Serverless Pro; **40 days** non-serverless Pro/Enterprise Platinum | High-volume one-off business deadlines with consumer groups |
+| **Simple Message Queue (SMQ/MNS)** | Queue- or message-level `DelaySeconds` | **0–604,800 seconds (7 days)**; max 7-day queue retention | Simple queues, short workflow timeouts, lightweight workers |
+| **ApsaraMQ RabbitMQ** | Native `delay` header, plugin-style `x-delay`, or TTL+DLX | Delay in milliseconds; **max depends on instance type** | AMQP apps and queue-based routing |
+| **EventBridge** | Time-triggered custom event source (`Fixed Period` / 6-field cron) | Timezone-aware schedules routed to targets | Event routing and recurring schedules |
+| **Function Compute time trigger** | Interval, custom time, cron expression | Defaults to UTC; timezone configurable | Periodic jobs executing directly in functions |
+| **Function Compute async delayed invocation** | Header `x-fc-async-delay` | **(0, 3600) seconds** for async invocations | Short one-off function delays without a separate queue |
+| **CloudFlow time schedule** | Cron / fixed recurring trigger | Workflows triggered via EventBridge | Multi-step periodic business workflows |
+| **CloudFlow Wait** | Pause between two workflow states | Standard **1–300 s**, Express **1–20 s** | Short waits inside state-machine orchestrations |
+| **RDS deadline table + dispatcher** | Any arbitrary future timestamp | Bounded by DB retention and dispatcher health | Long-horizon schedules, cancel/reschedule, audit/recovery |
 
-**Chú ý:** các giới hạn là từ tài liệu 2026 và có thể thay đổi; trước deploy xác nhận **instance edition/region/quota thực**, đừng lấy bảng làm cấu hình tự động. Nếu thời điểm xa hơn 40 ngày hoặc business muốn thay lịch nhiều lần, cần **nguồn lưu lịch bền vững** ngoài broker và chiến lược dispatch gần deadline.
+**Note:** limits reflect 2026 documentation and may change; verify **instance edition, region, and account quotas** prior to deployment rather than treating tables as auto-config. Beyond 40 days—or when users frequently reschedule—keep a **durable external schedule store** and dispatch closer to `dueAt`.
 
-### 4.1. Chọn theo bài toán thay vì theo tên sản phẩm
+### 4.1. Choose by Workload Problem, Not Product Name
 
 ~~~mermaid
 flowchart TD
-  S{"Loại thời gian?"}
-  S -->|"Mỗi order/user có dueAt riêng"| ONE["One-off delayed message"]
-  S -->|"Cron lặp theo lịch"| REC["EventBridge / FC timer / CloudFlow schedule"]
-  S -->|"Một bước chờ trong workflow"| WAIT["CloudFlow Wait nếu đủ ngắn"]
-  ONE --> H{"dueAt nằm trong window broker?"}
-  H -->|"Có"| BROKER["RocketMQ / SMQ / RabbitMQ"]
-  H -->|"Không"| DB["DB schedule + periodic dispatcher"]
-  BROKER --> CAN{"Có cancel/reschedule?"}
-  CAN -->|"Có"| CHECK["Versioned job state; consumer check current version"]
-  CAN -->|"Không"| SIMPLE["Idempotent consumer + current-state validation"]
+  S{"Timing pattern?"}
+  S -->|"Per-order/user dueAt"| ONE["One-off delayed message"]
+  S -->|"Periodic cron"| REC["EventBridge / FC timer / CloudFlow schedule"]
+  S -->|"Wait step inside workflow"| WAIT["CloudFlow Wait if short enough"]
+  ONE --> H{"dueAt inside broker window?"}
+  H -->|"Yes"| BROKER["RocketMQ / SMQ / RabbitMQ"]
+  H -->|"No"| DB["DB schedule + periodic dispatcher"]
+  BROKER --> CAN{"Cancel/reschedule needed?"}
+  CAN -->|"Yes"| CHECK["Versioned job state; consumer checks current version"]
+  CAN -->|"No"| SIMPLE["Idempotent consumer + current-state validation"]
   DB --> CHECK
   REC --> SAFE["Timezone + no-overlap + idempotent run IDs"]
   WAIT --> SAFE
 ~~~
 
-Không chọn FC timer trigger để tạo hàng triệu **per-order cron triggers** nếu sản phẩm, quota, vận hành và TTL không phù hợp; cũng không tạo 1 triệu message delayed cho một báo cáo chỉ chạy một lần/ngày.
+Never spawn millions of **per-order FC timer triggers** when product quotas and TTLs disallow it, nor send 1 million delayed messages in advance for a single daily report.
 
-## 5. RocketMQ 5.x: scheduled/delayed messages thực chất là cùng cơ chế
+## 5. RocketMQ 5.x: Scheduled and Delayed Messages Share One Mechanism
 
-Theo tài liệu **ApsaraMQ for RocketMQ 5.x — Scheduled and delayed messages**, cập nhật **10/10/2026**:
+According to **ApsaraMQ for RocketMQ 5.x — Scheduled and delayed messages** updated **2026-10-10**:
 
-- Tạo **topic** với `MessageType=Delay`; message chỉ được gửi lịch vào loại topic này.
-- Dùng **Unix timestamp milliseconds** qua Java SDK builder `setDeliveryTimestamp(...)`.
-- Broker giữ message trong scheduled storage đến thời điểm đã chỉ định, sau đó chuyển sang Ready để consumer nhận.
-- **Default granularity 1.000 ms** dù timestamp có biểu diễn milliseconds; không gọi đây là real-time scheduler chính xác 1 ms.
-- **Không thể hủy hoặc thay đổi delivery timestamp sau khi gửi.**
-- Timestamp trong **quá khứ hoặc ngoài scheduling window** có thể khiến message được **deliver ngay**, cực kỳ nguy hiểm nếu chỉ dựa vào broker để xóa order tương lai.
+- Create a **topic** with **`MessageType=Delay`**; scheduled messages are only accepted on Delay topics.
+- Pass **Unix timestamp milliseconds** in Java SDK via `setDeliveryTimestamp(...)`.
+- The broker retains the message in scheduled storage until the specified instant, then transitions it to `Ready`.
+- **Default granularity is 1,000 ms** even though the field accepts milliseconds; never treat it as a 1 ms real-time scheduler.
+- **Sent delayed messages cannot be canceled or modified.**
+- Timestamps in the **past or outside the scheduling window** may cause **immediate delivery**, creating high risk if unvalidated timers close future orders right away.
 
-### 5.1. Scheduling window phân biệt theo edition
+### 5.1. Scheduling Windows Differ by Edition
 
 | RocketMQ 5.x instance type | Max scheduled interval |
 |---|---:|
-| Standard Subscription | **7 ngày** |
-| Standard Pay-as-you-go | **7 ngày** |
-| Standard Serverless | **7 ngày** |
-| Professional **Serverless** | **7 ngày** |
-| Professional Subscription/Pay-as-you-go | **40 ngày** |
-| Enterprise Platinum Subscription/Pay-as-you-go | **40 ngày** |
+| Standard Subscription | **7 days** |
+| Standard Pay-as-you-go | **7 days** |
+| Standard Serverless | **7 days** |
+| Professional **Serverless** | **7 days** |
+| Professional Subscription / Pay-as-you-go | **40 days** |
+| Enterprise Platinum Subscription / Pay-as-you-go | **40 days** |
 
-**Không viết “RocketMQ mọi edition cho delay 40 ngày”**. Nếu calendar reminder cách 45 ngày, không gửi thẳng vào topic và hy vọng broker giữ đúng; message có thể thành normal/instant khi timestamp không hợp lệ.
+**Never assume "every RocketMQ edition supports 40 days."** For a 45-day reminder, do not send it straight to the topic hoping the broker holds it cleanly; out-of-window timestamps can deliver immediately.
 
-### 5.2. Absolute vs relative trong RocketMQ
+### 5.2. Absolute vs. Relative Timing in RocketMQ
 
-- **Absolute:** `dueAt=Instant.parse("2026-11-29T03:30:00Z")` và truyền `dueAt.toEpochMilli()`.
+- **Absolute:** `dueAt = Instant.parse("2026-11-29T03:30:00Z")` passed as `dueAt.toEpochMilli()`.
 - **Relative:** `System.currentTimeMillis() + Duration.ofMinutes(30).toMillis()`.
 
-Trong nghiệp vụ order, **dueAt nên được tạo một lần khi commit order**, không mỗi lần retry publish lại cộng 30 phút. Nếu producer retry sau 5 phút mà tính lại relative delay, order timeout bị kéo dài thành 35 phút.
+For orders, **compute `dueAt` once when the order commits**, never recomputing `+30 minutes` on every publish retry. Recomputing on a 5-minute retry stretches order expiry to 35 minutes.
 
-### 5.3. Java SDK 5.x: tạo scheduled message (mẫu minh họa)
+### 5.3. Java SDK 5.x: Building a Scheduled Message (Illustrative Sample)
 
 ~~~java
-// RocketMQ 5.x Java SDK: snippet biên soạn để giải thích API.
-// Chỉ dùng khi đã có Producer được cấu hình endpoint, RAM/credentials,
-// Delay-type topic và instance LEGITIMATE LAB. Không gọi send trên production.
+// RocketMQ 5.x Java SDK: excerpt compiled to explain the API.
+// Use ONLY with a Producer configured with valid endpoints, RAM/credentials,
+// Delay-type topic, and a LEGITIMATE LAB instance. Never publish to production.
 import org.apache.rocketmq.client.apis.message.Message;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import java.nio.charset.StandardCharsets;
@@ -215,69 +215,69 @@ public final class OrderTimeoutPublisher {
 }
 ~~~
 
-Đây chỉ là **message builder**, không phải complete application có secure producer, outbox và error handling. **Không ghép JSON bằng chuỗi** trong production: dùng serializer chuẩn, validate `orderId`, max payload/schema, ensure UTC dueAt, format và compatibility. Producer phải sử dụng topic thực sự có `MessageType=Delay`; message keys giúp truy vết nhưng **không tạo exactly-once**.
+This is strictly a **message builder**, not a full app with secure producers, outboxes, and error handling. **Never concatenate JSON strings** in production: use a proper serializer, validate `orderId` and payload bounds, enforce UTC `dueAt`, and check schema compatibility. The target topic must truly have `MessageType=Delay`; message keys aid tracing but **never enforce exactly-once execution**.
 
-### 5.4. Check range *trước khi gửi*
+### 5.4. Range Validation *Before* Publishing
 
 ~~~java
-// Pseudocode Java: chọn business policy theo edition thực.
+// Java pseudocode: match business policy to your actual edition.
 Duration remaining = Duration.between(Instant.now(clock), dueAt);
-Duration window = Duration.ofDays(7); // chỉ ví dụ cho Standard
+Duration window = Duration.ofDays(7); // illustrative Standard limit
 
 if (remaining.isNegative() || remaining.isZero()) {
-    // Đưa vào executor kiểm tra trạng thái ngay; không publish malformed timer.
+    // Trigger immediate state evaluation instead of publishing an expired timer.
     dispatchDueJobThroughOutbox(jobId);
 } else if (remaining.compareTo(window.minusMinutes(1)) > 0) {
-    // Chưa tới scheduling window an toàn; giữ trong job store dài hạn.
+    // Outside safe scheduling window; retain in long-horizon DB job store.
     keepScheduledInDatabase(jobId, dueAt);
 } else {
-    // Publish via outbox dispatcher, truyền dueAt tuyệt đối.
+    // Publish via outbox dispatcher using absolute dueAt.
     enqueueDelayTopic(jobId, dueAt);
 }
 ~~~
 
-Phần `window.minusMinutes(1)` là **margin ví dụ**, không phải buffer chính thức. Khi deadline đúng mép 7/40 ngày, tính cả clock skew, retry network và việc broker có thể nhận message muộn; dùng **job store** thay vì gửi timestamp vượt phạm vi.
+`window.minusMinutes(1)` is an **illustrative margin**, not an official buffer. Near the 7/40-day ceiling, account for clock skew, network retries, and broker publish delays by parking jobs in a **job store** rather than risking out-of-window sends.
 
-### 5.5. Hủy và đổi lịch: không hủy message đã gửi
+### 5.5. Cancellation and Rescheduling Without Message Revocation
 
-Giả sử khách thanh toán lúc 10:25, timeout message vẫn được broker giữ tới 10:30. **Không cần, và cũng không thể theo cơ chế RocketMQ 5.x này, thu hồi message đã gửi**. Consumer khi nhận phải:
+Suppose a buyer pays at 10:25 while the 10:30 timeout message remains in the broker. **You cannot—and need not—revoke that sent message in RocketMQ 5.x.** Upon delivery, the consumer must:
 
-1. Load order theo `orderId` từ source of truth.
-2. Kiểm tra `status=PENDING_PAYMENT`, `dueAt<=now`, `timeoutVersion` còn trùng.
-3. Thực hiện **conditional update** trong database transaction.
-4. Nếu order đã `PAID` hoặc version đã thay, **ACK no-op**.
-5. Sau khi commit state, phát business event `OrderClosed` qua outbox.
-6. Nếu DB lỗi transient, **không ACK success** để broker retry theo policy.
+1. Load the order by `orderId` from the authoritative DB.
+2. Verify `status=PENDING_PAYMENT`, `dueAt <= now`, and matching `timeoutVersion`.
+3. Execute a **conditional update** inside a database transaction.
+4. If the order is already `PAID` or the version changed, **ACK as no-op**.
+5. Emit the resulting business event `OrderClosed` via outbox upon commit.
+6. On transient DB failures, **withhold ACK** so the broker retries per policy.
 
-**Đừng để message tự quyết định trạng thái order chỉ bằng payload “cancel”.** Payload là lời yêu cầu **kiểm tra ở thời điểm due**, không phải sự thật hiện tại của database.
+**Never let a message payload blindly dictate "cancel now."** The payload merely asks the consumer to **check eligibility at `dueAt`**, never overriding authoritative DB state.
 
-### 5.6. Các mode consumer và retry
+### 5.6. Consumer Modes and Retries
 
-RocketMQ 5.x cung cấp `PushConsumer` và `SimpleConsumer` với retry khác nhau:
+RocketMQ 5.x supports `PushConsumer` and `SimpleConsumer` with different retry semantics:
 
-- `PushConsumer`: nếu xử lý lỗi, trả `ConsumeResult.FAILURE` để broker retry theo **group configuration**; sau retry exhaustion có thể vào DLQ khi đã bật retention.
-- `SimpleConsumer`: nhận message với **invisible duration**, gọi `ack` khi đã xử lý thành công; nếu không ACK, message có thể redeliver sau invisibility.
-- Retry interval thực tế = **processing duration + retry wait + thời gian nằm Ready**, không chỉ cấu hình backoff.
-- Retry policy nhằm xử lý **sự cố tiêu thụ bất thường**, không dùng làm workflow pacing.
-- Dead-letter topic trong RocketMQ 5.x phải là **Normal hoặc FIFO** theo tài liệu; **không chọn Delay topic làm DLQ**. Không loop về origin topic.
+- `PushConsumer`: returning `ConsumeResult.FAILURE` triggers retries per **group configuration**, routing to DLQ after exhaustion if retention is enabled.
+- `SimpleConsumer`: receives messages with an **`InvisibleDuration`** and calls `ack`; missing the ACK makes the message redeliverable once invisibility lapses.
+- Effective retry interval = **processing time + retry wait + `Ready` queuing time**, not backoff settings alone.
+- Use retry policies for **transient consumption faults**, not workflow pacing.
+- RocketMQ 5.x dead-letter topics must be **Normal or FIFO** per docs; **never assign a `Delay` topic as a DLQ** and never loop back to the source topic.
 
-## 6. SMQ (trước MNS): DelaySeconds và message visibility
+## 6. SMQ (Formerly MNS): `DelaySeconds` and Message Visibility
 
-**Simple Message Queue (SMQ)** đặt message ở trạng thái **Delayed** trong thời gian `DelaySeconds`, chưa thể nhận. Hết delay, message thành **Visible**; consumer nhận xong thì thành **Invisible** trong khoảng visibility timeout. Consumer phải **DeleteMessage theo ReceiptHandle** sau khi xử lý, nếu không message sẽ lại visible.
+**Simple Message Queue (SMQ)** keeps messages **`Delayed`** for `DelaySeconds` so consumers cannot pull them yet. Once elapsed, the message becomes **`Visible`**; upon delivery, it becomes **`Invisible`** for the visibility timeout. Consumers must call **`DeleteMessage` with `ReceiptHandle`** once done, or the message turns visible again.
 
-### 6.1. Queue-level vs message-level delay
+### 6.1. Queue-Level vs. Message-Level Delay
 
-Tài liệu **SMQ Delayed messages (11/03/2026)**:
+Per **SMQ Delayed messages (2026-03-11)**:
 
-| Trường | Scope | Range | Ý nghĩa |
+| Field | Scope | Range | Meaning |
 |---|---|---:|---|
-| `DelaySeconds` khi tạo queue | Mọi messages khi không có override | **0–604.800 s** | Default delay |
-| `DelaySeconds` khi gửi message | Một message cụ thể | **0–604.800 s** | Nếu **>0**, override queue delay |
-| Queue retention | Queue messages | **Tối đa 7 ngày** | Message có thể hết hạn trước khi xử lý nếu quá lâu |
-| Visibility timeout | Message đã được consumer nhận | Xem queue/API limits bản đang dùng | Không phải delivery delay |
-| NumberOfMessagesDelayed | CloudMonitor metric | Count | Số messages đang chờ delay |
+| Queue creation `DelaySeconds` | All messages lacking positive override | **0–604,800 s** | Default queue delay |
+| Send `DelaySeconds` | Specific message | **0–604,800 s** | If **`> 0`**, overrides queue delay |
+| Queue retention | Queued messages | **Max 7 days** | Long-queued messages can expire before processing |
+| Visibility timeout | Message currently checked out by consumer | Check active queue/API limits | Processing lease, not initial delivery delay |
+| `NumberOfMessagesDelayed` | CloudMonitor metric | Count | Messages still awaiting delay |
 
-**Quy tắc dễ nhầm:** khi message-level `DelaySeconds` **lớn hơn 0**, nó ghi đè queue delay. Khi message-level bằng **0 hoặc không truyền**, nếu queue delay >0 thì **queue delay được áp dụng**. Không gửi `0` rồi tưởng chắc chắn bypass default delay; nếu muốn immediate, thiết kế queue khác hoặc đọc rõ API/queue configuration.
+**Common trap:** a message-level `DelaySeconds` **greater than 0** overrides the queue delay, whereas passing **0 or omitting it** falls back to the **queue-level delay** if positive. Do not pass `0` expecting to bypass a queue default; use a separate immediate queue or verify queue config.
 
 ### 6.2. Lifecycle
 
@@ -293,9 +293,9 @@ stateDiagram-v2
   Deleted --> [*]
 ~~~
 
-**Visibility timeout không phải retry backoff thuần túy**. Nó là lease làm message tạm biến mất trong thời gian consumer xử lý. Nếu job mất 60 giây nhưng visibility timeout chỉ 30 giây, worker thứ hai có thể nhận message trong khi worker đầu **vẫn đang chạy** → nguy cơ double execution. Có thể dùng `ChangeMessageVisibility` để gia hạn trước expiry theo API nhưng cần limit/graceful shutdown và vẫn phải idempotent.
+**Visibility timeout is not pure retry backoff.** It acts as a temporary lease while a consumer processes work. If execution takes 60 s under a 30 s visibility timeout, a second worker picks up the message while worker 1 **is still running**, risking double execution. Extend leases via `ChangeMessageVisibility` before expiry with strict caps, graceful shutdowns, and idempotency.
 
-### 6.3. Pseudocode xử lý SMQ an toàn
+### 6.3. Safe SMQ Consumer Pseudocode
 
 ~~~text
 receive queue (long polling)
@@ -306,46 +306,46 @@ for each received message:
     if stale/canceled/not yet due: ACK no-op or reschedule as designed
     else apply conditional state transition and persist result
   commit
-  DeleteMessage(receiptHandle)   # chỉ sau commit
+  DeleteMessage(receiptHandle)   # strictly after commit
 on transient DB failure:
-  do NOT delete; handle visibility/retry policy
+  do NOT delete; follow visibility/retry policy
 on poison message:
   move to DLQ/quarantine using governed procedure, then ACK per policy
 ~~~
 
-Nếu consumer commit business transaction thành công nhưng **DeleteMessage timeout**, message có thể xuất hiện lại. Chỉ có **idempotent business transaction** mới ngăn tác dụng phụ lặp; broker không thể bảo đảm một lần gọi business effect tuyệt đối.
+If the DB commit succeeds and **`DeleteMessage` times out**, SMQ redelivers the message. Only an **idempotent business transaction** stops duplicate side effects; no broker guarantees exactly-once business effects alone.
 
-### 6.4. Retention và time window
+### 6.4. Retention and Time Windows
 
-SMQ queue message retention tối đa **7 ngày**. Đừng chọn `DelaySeconds=604800` rồi cho rằng sẽ còn thêm bảy ngày đảm bảo xử lý sau dueAt. Trước production kiểm tra **cách retention được tính từ enqueue/delivery**, thiết kế margin, monitor message expiry và không để quan trọng nghiệp vụ phụ thuộc message gần chạm limit.
+SMQ queue message retention caps at **7 days**. Never specify `DelaySeconds=604800` assuming another 7-day grace period remains after `dueAt`. Verify **how retention counts from enqueue vs. visibility**, keep safety margins, monitor message expirations, and never let critical logic ride near the edge.
 
-## 7. RabbitMQ: native delay, plugin-style và TTL/DLX
+## 7. RabbitMQ: Native Delays, Plugin-Style `x-delay`, and TTL/DLX
 
-**ApsaraMQ for RabbitMQ** năm 2026 hỗ trợ **native delayed messages** qua header `delay` tính bằng milliseconds, đồng thời tương thích **`x-delayed-message` exchange** theo plugin-style và giải pháp TTL + Dead-Letter Exchange (DLX). Tài liệu **Delayed messages (11/03/2026)** khuyến nghị native delay cho thiết kế mới vì **tránh head-of-line blocking**.
+In 2026, **ApsaraMQ for RabbitMQ** supports **native delayed messages** using the millisecond `delay` header, alongside **`x-delayed-message` exchanges** and TTL + Dead-Letter Exchange (DLX) patterns. **Delayed messages (2026-03-11)** recommends native delays for new designs because they **avoid head-of-line blocking**.
 
-### 7.1. Bốn phương án
+### 7.1. Four Approaches
 
-| Cách | Thiết lập | Hạn chế |
+| Mechanism | Setup | Constraints |
 |---|---|---|
-| **Native delay (Alibaba)** | Header `delay` trên message, broker giữ tới lúc ready | Giới hạn delay theo instance type, header/API semantics |
-| **`x-delayed-message` exchange** | Declare exchange kiểu `x-delayed-message`, set `x-delay` | Hợp với code RabbitMQ plugin-style cũ |
-| **Queue-level TTL + DLX** | Queue `x-message-ttl`, dead-letter exchange | Các message cùng TTL; head-of-line |
-| **Message-level TTL + DLX** | Message `expiration`, queue DLX | TTL từng message, vẫn có head-of-line |
+| **Native delay (Alibaba)** | Header `delay` on message; broker holds until ready | Max delay varies by instance type; check header/API rules |
+| **`x-delayed-message` exchange** | Declare `x-delayed-message` exchange, set `x-delay` | Useful for compatibility with legacy plugin-style code |
+| **Queue-level TTL + DLX** | Queue `x-message-ttl` + DLX | Uniform TTL per queue; head-of-line blocking |
+| **Message-level TTL + DLX** | Per-message `expiration` + DLX | Per-message TTL still suffers head-of-line blocking |
 
-**Không dạy rằng RabbitMQ trên Alibaba luôn phải cài plugin trên broker**: ApsaraMQ managed hỗ trợ chế độ tương thích mà không yêu cầu người dùng tự cài plugin theo tài liệu 2026.
+**Do not claim Alibaba Cloud RabbitMQ requires manual broker plugin installation**: managed ApsaraMQ supports plugin-compatible exchange semantics out of the box per 2026 docs.
 
-### 7.2. Native delay: thận trọng với giá trị vượt max
+### 7.2. Native Delay: Watch Instance Ceilings
 
-- Header `delay` là **non-negative integer milliseconds**.
-- Nếu delay **vượt maximum theo instance type**, tài liệu nêu message có thể được **giao ngay như message thường**.
-- **Không suy ra max RabbitMQ delay bằng RocketMQ 7/40 ngày**. Kiểm tra **Cluster limits** của đúng RabbitMQ edition.
-- Client nên dùng **`basic.consume` push mode** thay vì `basic.get` pull mode khi muốn nhận gần thời điểm ready: tài liệu mô tả pull có thể truy cập node khác và nhận trễ hơn.
+- The `delay` header accepts a **non-negative integer in milliseconds**.
+- Values **exceeding the instance maximum** may cause **immediate delivery like normal messages** per docs.
+- **Never assume RabbitMQ's ceiling matches RocketMQ's 7/40 days**—check **Cluster limits** for your exact RabbitMQ edition.
+- Use **`basic.consume` (push)** rather than `basic.get` (pull) for prompt delivery when messages turn ready: documentation notes `basic.get` may hit another node and observe extra delay.
 
-### 7.3. Java AMQP message (hướng dẫn minh họa)
+### 7.3. Java AMQP Message (Illustrative Guide)
 
 ~~~java
-// Dành cho RabbitMQ Java Client và ApsaraMQ for RabbitMQ LAB.
-// exchange, routingKey, channel, properties được tạo từ setup bảo mật riêng.
+// For RabbitMQ Java Client and ApsaraMQ for RabbitMQ LAB.
+// exchange, routingKey, channel, and properties assume secure setup.
 Map<String, Object> headers = new HashMap<>();
 headers.put("delay", 30 * 60 * 1000); // native 30-minute delay, millis
 
@@ -358,15 +358,15 @@ AMQP.BasicProperties props =
 
 channel.basicPublish("orders-exchange", "orders.timeout",
         props, jsonPayloadBytes);
-// Phải xử lý publisher confirms, reconnect, outbox theo architecture.
+// Still requires publisher confirms, reconnects, and outbox per architecture.
 ~~~
 
-Không có một exchange/queue nào tự xuất hiện từ snippet này. Trong lab cần khai báo topology, vhost, routing, RAM/AMQP credentials và xác nhận header `delay` được instance hỗ trợ. `deliveryMode=2`/publisher confirms không thay cho validation nghiệp vụ hoặc backup.
+Exchanges and queues do not materialize from this snippet alone. Declare topology, vhosts, routing keys, credentials, and confirm `delay` header support on the target instance. `deliveryMode=2` and publisher confirms never replace business validation or backups.
 
-### 7.4. Plugin-style x-delay
+### 7.4. Plugin-Style `x-delay`
 
 ~~~java
-// Chỉ dành cho Exchange đã được khai báo kiểu x-delayed-message.
+// Only for Exchanges explicitly declared as type x-delayed-message.
 Map<String, Object> args = new HashMap<>();
 args.put("x-delayed-type", "direct");
 channel.exchangeDeclare("orders-delayed-exchange",
@@ -381,9 +381,9 @@ channel.basicPublish("orders-delayed-exchange",
         "orders.timeout", props, jsonPayloadBytes);
 ~~~
 
-Không **trộn header native `delay` và plugin `x-delay` trên cùng message** trừ khi tài liệu phiên bản đang dùng giải thích precedence. Chọn một cơ chế rõ ràng và test ngay trên instance.
+Never **mix native `delay` headers with plugin `x-delay` on the same message** unless version-specific docs define precedence. Standardize on one approach and verify on your instance.
 
-### 7.5. TTL + DLX và head-of-line blocking
+### 7.5. TTL + DLX and Head-of-Line Blocking
 
 ~~~mermaid
 flowchart LR
@@ -393,110 +393,110 @@ flowchart LR
   WORK --> C["Idempotent consumer"]
 ~~~
 
-Một message A có TTL **1 giờ**, message B được enqueue sau đó TTL **5 phút**. Nếu queue/process expiration FIFO/head-of-line, B có thể **không được chuyển đúng sau 5 phút** vì nằm sau A. Do vậy TTL/DLX **không phải scheduler chính xác** cho các delay durations khác nhau.
+Suppose message `A` has a **1-hour** TTL followed by message `B` with a **5-minute** TTL. Under FIFO head expiration, `B` waits behind `A` and **misses its 5-minute mark**. Thus TTL/DLX is **not an accurate multi-duration scheduler**.
 
-### 7.6. TTL và delay khác nhau
+### 7.6. TTL Differs from Delay
 
-Tài liệu **RabbitMQ Message TTL** cho delayed messages nêu:
+**RabbitMQ Message TTL** docs note for delayed messages:
 
 \[
 TTL_{\mathrm{actual}}=\min(TTL_{\mathrm{message}},TTL_{\mathrm{queue}})+\mathrm{delay}
 \]
 
-khi có cả hai TTL values; xem rules khi một giá trị không thiết lập. Đừng nhầm **TTL** (thời gian được phép tồn tại ở queue) với **delay** (khoảng thời gian chờ bắt đầu xử lý). RabbitMQ FAQ tháng 10/2026 ghi nhận **retention tối đa 3 ngày** trong phạm vi sản phẩm được mô tả; kiểm tra instance-specific semantics của TTL và DLQ trước khi chọn delay/retention dài.
+when both TTL values are set (verify unset rules in docs). Never confuse **TTL** (how long a message may live in a queue) with **delay** (wait before eligibility). The October 2026 RabbitMQ FAQ cites a **3-day max retention** within covered product tiers; inspect TTL and DLQ semantics on your instance before planning long schedules.
 
-**DLX** nhận messages khi NACK/reject không requeue, retry exhaustion hoặc TTL expiration theo cấu hình. Không tạo vòng `DLQ → original queue → DLQ` vô hạn; RabbitMQ có giới hạn dead-letter routing và loop protections.
+**DLXs** collect messages upon non-requeued NACK/reject, retry exhaustion, or TTL expiry. Never wire circular `DLQ → original queue → DLQ` loops; RabbitMQ imposes loop protections and routing limits.
 
-## 8. EventBridge: tạo sự kiện định kỳ và route tới nhiều đích
+## 8. EventBridge: Periodic Triggers and Multi-Target Routing
 
-Với **EventBridge**, một **custom event source kiểu Time Trigger** tạo sự kiện theo `Fixed Period` hoặc `Custom Cron`; event rule **lọc/chuyển đổi/routing** tới FC, RocketMQ, SMQ, HTTP và các target được hỗ trợ.
+In **EventBridge**, a **Time Trigger custom event source** emits events via `Fixed Period` or `Custom Cron`; rules then **filter, transform, and route** to FC, RocketMQ, SMQ, HTTP webhooks, and other targets.
 
-Tài liệu **Time-triggered custom event source (17/07/2026)**:
+Per **Time-triggered custom event source (2026-07-17)**:
 
-- Truy cập EventBridge Console → **Event Buses** → chọn **Custom Event Bus**.
-- Vào **Event Sources → Add Event Source**, provider **Time Trigger**.
-- Chọn `Fixed Period` hoặc `Custom Cron`.
-- Cron có **6 trường**: `Second Minute Hour Day-of-month Month Day-of-week`.
-- **Cron Execution Time Zone** có mặc định **UTC**.
-- Sau đó tạo **event rule** và targets; một rule hỗ trợ **tối đa 5 targets**, tất cả cùng region theo docs event rules 2026.
+- Open EventBridge Console → **Event Buses** → select a **Custom Event Bus**.
+- Go to **Event Sources → Add Event Source** and choose provider **Time Trigger**.
+- Choose `Fixed Period` or `Custom Cron`.
+- Cron syntax uses **6 fields**: `Second Minute Hour Day-of-month Month Day-of-week`.
+- **Cron Execution Time Zone** defaults to **UTC**.
+- Attach **event rules** and targets; one rule supports **up to 5 targets**, all in the same region per 2026 docs.
 
-### 8.1. Cron và timezone
+### 8.1. Cron Expressions and Timezones
 
-| Cron EventBridge (6 fields) | Ý nghĩa |
+| EventBridge cron (6 fields) | Meaning |
 |---|---|
-| `0 0 * * * *` | Mỗi giờ đúng phút 00 giây 00 |
-| `*/10 * * * * *` | Mỗi 10 giây |
-| `0 0 6,19 * * *` | 06:00 và 19:00 mỗi ngày theo timezone đã chọn |
-| `0 0 9 * * 1-5` | 09:00 thứ Hai–thứ Sáu theo timezone đã chọn |
+| `0 0 * * * *` | Top of every hour (00 min, 00 sec) |
+| `*/10 * * * * *` | Every 10 seconds |
+| `0 0 6,19 * * *` | 06:00 and 19:00 daily in configured timezone |
+| `0 0 9 * * 1-5` | 09:00 Monday–Friday in configured timezone |
 
-**Lưu ý:** cron format ở EventBridge khác cú pháp cron 5 fields của nhiều hệ Linux. Đừng copy `0 9 * * *` vào một form yêu cầu 6 fields, và không dùng cron trong nước có DST khi chưa có test ngày chuyển giờ.
+**Caution:** EventBridge cron uses 6 fields rather than standard 5-field Linux cron. Never paste `0 9 * * *` blindly into a 6-field field, and test DST transitions carefully before deploying schedules in DST regions.
 
-### 8.2. EventBridge không phải per-order cancelable timer database
+### 8.2. EventBridge Is Not a Per-Order Cancelable Timer Store
 
-Một recurring custom source tạo events định kỳ; nó không tự lưu **100.000 lịch hẹn khác nhau** của từng order. Nếu mục tiêu là “mỗi 5 phút kiểm tra các jobs đã đến hạn”, EventBridge có thể đánh thức **dispatcher** đọc RDS bằng index `(status, due_at)` và publish messages. Nhưng chính database mới giữ **source of truth về deadline/cancel/version**.
+A recurring custom source fires periodic ticks—it does not track **100,000 distinct per-order appointments**. To "sweep due jobs every 5 minutes," let EventBridge wake a **dispatcher** querying RDS via an index on `(status, due_at)` and publishing downstream events, keeping the **database as the source of truth for deadlines, cancellations, and versions**.
 
-### 8.3. EventBridge failures và DLQ
+### 8.3. EventBridge Failures and DLQs
 
-EventBridge routing có retry/failure policies theo event targets; cần cấu hình **dead-letter** và retry phù hợp. Không trộn **event trigger retry** với **consumer retry** sau khi message đã vào RocketMQ: đó là hai nguồn duplicate khác nhau. Một event có thể route tới nhiều targets, không tạo transaction ACID bao trùm mọi target; phải thiết kế idempotency ở từng target.
+EventBridge enforces per-target delivery retries and DLQ configs. Never confuse **EventBridge delivery retries** with **downstream RocketMQ consumer retries**: those are two independent duplicate sources. Routing one event to multiple targets is never an ACID transaction—each target must be idempotent.
 
-## 9. Function Compute: recurring time trigger vs delayed async invoke
+## 9. Function Compute: Recurring Time Triggers vs. Delayed Async Invokes
 
-### 9.1. FC Time Trigger
+### 9.1. FC Time Triggers
 
-Theo tài liệu **Function Compute — Time triggers (19/03/2026)**:
+Per **Function Compute — Time triggers (2026-03-19)**:
 
-- **Interval**: chạy mỗi n phút.
-- **Select Custom Time**: chọn timezone và ngày/giờ.
-- **Custom Cron**: nhập cron expression; mặc định **UTC**.
-- Có thể cấu hình `CRON_TZ` cho timezone được FC hỗ trợ.
-- Trigger payload/custom message giới hạn **128 KiB** trong mô hình được tài liệu mô tả.
-- Cần chọn **function version/alias** để kiểm soát deployment khi schedule chạy.
+- **Interval:** runs every `n` minutes.
+- **Select Custom Time:** picks timezone and date/time.
+- **Custom Cron:** takes cron expressions defaulting to **UTC**.
+- Supports `CRON_TZ` for FC-supported timezones.
+- Trigger payload size caps at **128 KiB** in the documented model.
+- Bind schedules to explicit **function versions/aliases** to control deployments cleanly.
 
-Ví dụ **09:00 mỗi ngày tại Việt Nam**, nếu dùng UTC cron thay vì IANA zone:
+For **09:00 daily in Vietnam** using UTC cron instead of an IANA timezone:
 
 ~~~text
 # 09:00 Asia/Ho_Chi_Minh (UTC+7) = 02:00 UTC.
 # FC cron expression in UTC, 6 fields:
 0 0 2 * * *
 
-# Với timezone khác có DST, cân nhắc CRON_TZ
-# theo vùng/cron behavior mà Console hỗ trợ, kiểm tra trước production.
+# For regions with DST, evaluate CRON_TZ per Console/region
+# behavior and verify across clock changes before production.
 ~~~
 
-**Không viết cron 09:00 UTC rồi bảo đó là 09:00 Việt Nam.** Nếu dùng timezone khác `Asia/Ho_Chi_Minh` với DST, phải định nghĩa chính sách skip/duplicate.
+**Never write cron `09:00 UTC` and assume it means `09:00 Vietnam`.** For DST timezones, define skip/duplicate handling explicitly.
 
-### 9.2. FC asynchronous delayed invocation
+### 9.2. FC Asynchronous Delayed Invocations
 
-Tài liệu **FC Asynchronous invocation (2026)** có header `x-fc-async-delay` để trì hoãn thực thi **(0, 3600) giây**. Có thể dùng cho một lần chạy function ngắn hạn không cần qua MQ, nhưng:
+**FC Asynchronous invocation (2026)** supports header `x-fc-async-delay` to delay execution by **(0, 3600) seconds**. Useful for short one-off deferred calls without deploying an MQ, yet:
 
-- Chỉ hoạt động trong **asynchronous invocation** tương ứng.
-- Không thay thế hàng triệu lịch sử dài ngày hoặc cron recurrence.
-- Invocation retry và maximum message lifetime có cấu hình riêng.
-- Async accepted/HTTP response không đồng nghĩa business task hoàn tất.
-- Function execution có thể bị retry; cần idempotency/consistency check.
+- Applies strictly to **asynchronous invocations**.
+- Never substitutes for millions of multi-day timers or recurring crons.
+- Invocation retries and max message lifetimes follow async-invocation settings.
+- HTTP `202` async acceptance never guarantees completion.
+- Retries can run twice; design idempotently.
 
-### 9.3. Đừng nhầm interval trigger với FC async retry
+### 9.3. Never Confuse Interval Triggers with Async Retries
 
-FC time trigger **tạo invocation theo lịch**, còn FC async invocation **xử lý một event đã nhận** và có retry/failure destination. Nếu chức năng đồng bộ theo giờ chạy lỗi và hệ gửi lại, phải kiểm tra **runId/window** để không tính doanh thu hai lần.
+Time triggers **generate scheduled invocations**, while async retries **replay failed invocations**. If an hourly revenue job fails and retries, verify **`runId`/business date** so revenue is never double-counted.
 
-## 10. CloudFlow: workflow theo lịch và Wait state có giới hạn
+## 10. CloudFlow: Scheduled Workflows and Bounded `Wait` States
 
-**CloudFlow** (Serverless Workflow) cho phép workflow nhiều bước, branching, retries và orchestration. Nó hỗ trợ **time-based scheduling** qua EventBridge cho workflow recurring. Ngoài ra có `Wait` state để tạm dừng **ngắn** giữa các states.
+**CloudFlow** (Serverless Workflow) orchestrates multi-step branching, retries, and state machines, supporting **recurring schedules** via EventBridge plus a **`Wait`** state for **brief** inter-step pauses.
 
-Theo tài liệu **CloudFlow Wait (11/03/2026)**:
+Per **CloudFlow Wait (2026-03-11)**:
 
-| Mode | `Wait.Seconds` hợp lệ |
+| Mode | Valid `Wait.Seconds` |
 |---|---:|
-| **Standard** | **1–300 giây** |
-| **Express** | **1–20 giây** |
+| **Standard** | **1–300 seconds** |
+| **Express** | **1–20 seconds** |
 
-**Không dùng một Wait 30 phút** rồi kỳ vọng hợp lệ trong mode có max 300s. Muốn workflow chờ hàng giờ/ngày, thiết kế schedule/event callback phù hợp thay vì cố kéo dài Wait, và kiểm tra giới hạn execution theo workflow type.
+**Never place a 30-minute Wait inside a workflow capped at 300 s.** For multi-hour or multi-day waits, persist state and resume via schedules or event callbacks, respecting workflow execution duration limits.
 
-### 10.1. State machine Wait minh họa
+### 10.1. Illustrative `Wait` State Machine
 
 ~~~yaml
-# CloudFlow Standard-mode pseudoconfiguration theo tài liệu;
-# chỉ minh họa 12 giây chờ trong workflow LAB.
+# CloudFlow Standard-mode pseudoconfig per docs;
+# illustrates a 12-second wait inside a LAB workflow.
 Type: StateMachine
 Name: demo-short-wait
 SpecVersion: v1
@@ -508,24 +508,24 @@ States:
     End: true
 ~~~
 
-Workflow **không tự biết order đã thanh toán** chỉ vì Wait kết thúc; cần bước kiểm tra state và thực thi conditional transition.
+A workflow **does not know whether an order was paid** merely because `Wait` finished; explicitly query state and apply conditional transitions afterward.
 
-### 10.2. Chọn CloudFlow đúng mục đích
+### 10.2. Match CloudFlow to True Orchestration Needs
 
-Nếu nghiệp vụ gồm các bước **reserve inventory → call payment → wait 10s → reconcile → compensate**, workflow có thể làm orchestration tốt. Nếu chỉ cần đóng 1 triệu đơn sau 30 phút, RocketMQ/SMQ + consumer idempotent có thể đơn giản/tiết kiệm hơn việc tạo workflow instance cho từng order; phải so quota/TCO thực tế.
+For flows like **reserve inventory → charge payment → wait 10s → reconcile → compensate**, CloudFlow shines. To expire 1 million unpaid orders after 30 minutes, RocketMQ/SMQ + idempotent consumers can be far simpler and cheaper than spawning a workflow instance per order—compare quotas and TCO carefully.
 
-## 11. Kiến trúc chuẩn: order timeout 30 phút
+## 11. Standard Architecture: 30-Minute Order Timeout
 
-### 11.1. Business rule
+### 11.1. Business Rules
 
-- Order trạng thái `PENDING_PAYMENT` khi tạo.
-- `due_at_utc = created_at_utc + 30 phút`; lưu ở RDS cùng order.
-- User trả tiền trước due → order chuyển `PAID`.
-- Đến due, worker chỉ chuyển `PENDING_PAYMENT → EXPIRED` nếu bản ghi hiện tại vẫn đủ điều kiện.
-- Trả tồn kho qua **outbox event** `OrderExpired` và handler idempotent.
-- Nếu payment callback và timeout race, quyết định theo **transaction/lock/business rule**, không theo thứ tự delivery messages.
+- Orders start in `PENDING_PAYMENT`.
+- `due_at_utc = created_at_utc + 30 minutes`, stored atomically alongside the order in RDS.
+- Paying before deadline moves the order to `PAID`.
+- At deadline, the worker transitions `PENDING_PAYMENT → EXPIRED` only if current state remains eligible.
+- Inventory releases asynchronously via an **`OrderExpired` outbox event** and idempotent handlers.
+- If a payment callback races with timeout expiration, **DB locks, transactions, and cutoff policy** decide—never broker delivery order.
 
-### 11.2. Đường dữ liệu và ownership
+### 11.2. Data Flow and Ownership
 
 ~~~mermaid
 flowchart LR
@@ -542,18 +542,18 @@ flowchart LR
   OUT --> OBS
 ~~~
 
-**Không gửi message sau `INSERT order` như một side effect không được bảo vệ**:
+**Never publish a message unprotected after `INSERT order`:**
 
-- DB commit thành công nhưng broker send thất bại → order không có timeout trigger.
-- Broker send thành công nhưng DB rollback → timeout message trỏ order không tồn tại.
-- Producer retry sau timeout ACK không rõ → tạo duplicate messages.
-- Clock skew/timestamp ngoài window → message chạy ngay.
+- DB commits while publish fails → order never gets a timeout check.
+- Publish succeeds while DB rolls back → orphan timer targets a nonexistent order.
+- Timeout ACK triggers retry → duplicate timers emitted.
+- Clock skew / out-of-window timestamp → immediate expiry!
 
-Giải pháp: **transactional outbox** lưu `order` và `outbox` trong cùng RDS transaction; dispatcher publish retries; consumer idempotent validate lại source.
+Solution: **transactional outbox** persisting `order` + `outbox` inside one RDS transaction, reliable dispatcher publishing, and idempotent consumers validating authoritative state.
 
-## 12. Transactional outbox: không mất lịch vì lỗi giữa DB và MQ
+## 12. Transactional Outbox: Never Lose Schedules Between DB and MQ
 
-### 12.1. Trạng thái nên lưu
+### 12.1. Recommended Persistent State
 
 ~~~text
 orders
@@ -584,13 +584,13 @@ outbox
   publish_attempts
 ~~~
 
-Thực tế có thể **gộp scheduled_jobs và outbox** hoặc dùng job table làm queue scheduler; không bắt buộc ba bảng cho mọi ứng dụng. Tách khái niệm giúp minh họa **deadline source**, **delivery attempt** và **business processing state**.
+In production, `scheduled_jobs` and `outbox` may be combined or simplified; separating them here clarifies **deadline ownership**, **dispatch attempts**, and **execution state**.
 
-### 12.2. Hai write trong một transaction
+### 12.2. Two Writes in One Transaction
 
 ~~~sql
--- MySQL lab schema minh họa, CHỈ DÙNG TRONG DATABASE TEST.
--- Các bảng/indices được giả định đã tồn tại.
+-- Illustrative MySQL lab schema; USE ONLY IN TEST DATABASES.
+-- Tables and indexes assumed to exist already.
 START TRANSACTION;
 
 INSERT INTO orders
@@ -609,45 +609,45 @@ VALUES
 COMMIT;
 ~~~
 
-Mẫu DML chỉ để hiểu tính atomic; **không chạy trên production**, không sử dụng client-generated ID trùng hoặc user PII trong payload. Trên hệ thật cần constraints/indexes, isolation, retries, outbox batching và rõ ràng về timezone/clock source. `UTC_TIMESTAMP(3)` được gọi hai lần có thể tạo chênh vài mili giây; trong production tốt hơn tạo một `createdAt` và `dueAt` xác định rồi dùng nhất quán.
+This DML demonstrates atomicity—**never execute as-is in production**, never embed PII, and enforce proper indexes, isolation, and outbox batching. Calling `UTC_TIMESTAMP(3)` twice can differ by milliseconds; in production compute one deterministic `createdAt` and `dueAt` and reuse both.
 
-### 12.3. Dispatcher xử lý outbox
+### 12.3. Outbox Dispatcher Responsibilities
 
-1. Đọc outbox chưa published, có `desired_delivery_at`.
-2. Kiểm tra `dueAt` và **broker window 7/40 ngày theo edition**.
-3. Nếu ngoài window, giữ `SCHEDULED` và dùng dispatcher gần ngày due (lookahead).
-4. Nếu trong window, gửi message có `eventId/orderId/generation/dueAt`.
-5. Nhận **broker ACK** và ghi published status.
-6. Nếu ghi published status thất bại sau ACK, dispatcher sẽ gửi lại → **duplicate**, nên consumer cần idempotent.
-7. Có worker leader lease/`SKIP LOCKED` tương thích version để tránh nhiều dispatchers cùng claim job; không dựa vào worker singleton vĩnh viễn.
-8. Có reconciliation scan tìm **missed/outstanding jobs**, không phụ thuộc broker là nguồn tồn tại duy nhất.
+1. Poll unpublished outbox rows carrying `desired_delivery_at`.
+2. Check `dueAt` against the edition's **7/40-day broker window**.
+3. Outside the window, keep `SCHEDULED` until lookahead pulls it closer to `dueAt`.
+4. Inside the window, publish with `eventId`, `orderId`, `generation`, and `dueAt`.
+5. Record `published` only after **broker ACK**.
+6. If recording `published` fails after ACK, subsequent redelivery causes a **duplicate**, absorbed safely by idempotent consumers.
+7. Claim jobs via worker leases / `SKIP LOCKED` so concurrent dispatchers stay safe without single-point singletons.
+8. Run reconciliation sweeps for **`SCHEDULED` jobs past `dueAt` never published** rather than trusting the broker as sole memory.
 
-**Outbox đảm bảo event intent được commit cùng dữ liệu nghiệp vụ**, nhưng không tự cho exactly-once end-to-end. Cần dedup ở consumer và cả downstream payment/inventory side effects.
+**Outbox binds intent to DB commits** without promising end-to-end exactly-once—consumer deduplication remains essential.
 
-## 13. Consumer đúng nghiệp vụ: đóng đơn bằng conditional transition
+## 13. Correct Consumer Logic: Close Orders via Conditional Transitions
 
-### 13.1. Không xem broker message là quyền “bắt buộc đóng”
+### 13.1. Never Treat Broker Messages as Unconditional Commands
 
-Nếu một message `OrderTimeoutCheck` đến sau 30 phút, consumer **phải đọc tình trạng order mới nhất** từ RDS. Những trạng thái có thể gặp:
+When `OrderTimeoutCheck` arrives 30 minutes later, consumers **must read the latest order state** from RDS:
 
-| Trạng thái DB khi consume | Hành động |
+| DB state at consume time | Action |
 |---|---|
-| `PENDING_PAYMENT` và `now>=expiresAt`, đúng `generation` | Có thể chuyển sang trạng thái chờ đóng/đóng theo business rules |
-| `PAID` | **ACK no-op**, không hoàn tiền hoặc giải phóng inventory |
-| `EXPIRED` | **ACK no-op**, đã xử lý |
-| `CANCELED` | **ACK no-op**, user đã hủy |
-| `PENDING_PAYMENT` nhưng `now<expiresAt` | Message sớm, không đóng; lập lịch lại hoặc giữ record xử lý sau |
-| Version/generation không còn đúng | **ACK no-op**, timer đã bị thay/cancel |
-| Database tạm lỗi | Không giả ACK success; retry theo policy |
-| Payment gateway trả trạng thái chưa rõ | **Reconcile** hoặc giữ trạng thái intermediate; không quyết định thiếu dữ kiện |
+| `PENDING_PAYMENT` and `now >= expiresAt`, matching `generation` | Transition to expired/closing per rules |
+| `PAID` | **ACK no-op**; never refund or release stock |
+| `EXPIRED` | **ACK no-op**; already handled |
+| `CANCELED` | **ACK no-op**; user already cancelled |
+| `PENDING_PAYMENT` yet `now < expiresAt` | Early delivery; do not close—reschedule or defer |
+| Stale `version`/`generation` | **ACK no-op**; timer superseded or canceled |
+| Transient DB error | Withhold success ACK so broker retries |
+| Uncertain payment gateway status | **Reconcile** or move to intermediate state; never guess |
 
-**Khi payment callback bị trễ**, trạng thái DB `PENDING_PAYMENT` không luôn phản ánh thanh toán đã hoàn tất ở cổng ngoài. Luồng chuẩn cần có `payment_attempt_id`, `paid_at`/provider settlement data và **chính sách chấp nhận thanh toán tại deadline**. Tránh quyết định huỷ đơn chỉ bằng thứ tự message đến consumer.
+**When payment callbacks lag**, a DB still showing `PENDING_PAYMENT` might be paid at the gateway. Incorporate `payment_attempt_id`, `paid_at`/settlement records, and explicit **grace/cutoff policies** instead of cancelling blindly upon timer arrival.
 
-### 13.2. Conditional SQL
+### 13.2. Conditional SQL Transition
 
 ~~~sql
--- RDS MySQL: DML minh họa cho DATABASE LAB có sẵn schema/indices.
--- Chỉ 1 row có thể chuyển khi hết hạn và chưa được trả tiền.
+-- RDS MySQL: illustrative DML for LAB DB with schema/indexes present.
+-- Only 1 row transitions when expired and still unpaid.
 UPDATE orders
 SET status = 'EXPIRED',
     version = version + 1
@@ -655,13 +655,13 @@ WHERE id = 'order-demo-001'
   AND status = 'PENDING_PAYMENT'
   AND expires_at_utc <= UTC_TIMESTAMP(3)
   AND version = 1;
--- Kiểm tra affected_rows = 1 -> transition thành công.
--- affected_rows = 0 -> đọc lại trạng thái, quyết định ACK no-op hoặc retry.
+-- Check affected_rows = 1 -> transition succeeded.
+-- affected_rows = 0 -> re-read state and return ACK no-op or retry.
 ~~~
 
-Một câu `UPDATE ... WHERE` có điều kiện có thể ngăn hai timeout consumers cùng chuyển trạng thái, **nếu** transaction/row isolation và schema đúng. Nhưng không đủ để bảo đảm **inventory release** cũng diễn ra đúng một lần. Do vậy insert `OrderExpired` event vào outbox **trong cùng transaction** với transition; downstream inventory handler cũng phải idempotent.
+One conditional `UPDATE ... WHERE` prevents two racing timeout workers from double-transitioning when isolation and indexing are right, yet still needs an `OrderExpired` **outbox insert in that exact transaction** plus an idempotent inventory handler downstream.
 
-### 13.3. Không ACK trước khi transaction hoàn tất
+### 13.3. Never ACK Before Transaction Commits
 
 ~~~mermaid
 sequenceDiagram
@@ -683,31 +683,31 @@ sequenceDiagram
   end
 ~~~
 
-**Kịch bản điển hình:** DB commit xong, process crash trước ACK → broker giao lại. Consumer thấy order `EXPIRED` và ACK no-op; **không release stock lần hai**. Đây là cách thực tế để đạt **effectively-once business outcome** trong môi trường có at-least-once delivery.
+**Typical crash window:** DB commits, process crashes before ACK → broker redelivers → consumer reads `EXPIRED` and ACKs as no-op without **releasing inventory twice**. That achieves **effectively-once business results** atop at-least-once brokers.
 
-### 13.4. Xử lý payment cạnh tranh với timeout
+### 13.4. Payment Racing Timeout Expiration
 
-Giả sử payment callback và timeout check cùng bắt đầu lúc 10:30. Cần định nghĩa **business cutoff**:
+Suppose a payment callback and timeout check collide at 10:30. Define an explicit **business cutoff**:
 
-- Nếu thanh toán **được provider xác nhận và merchant chấp nhận trước `expiresAt`**, order phải được bảo lưu theo chính sách.
-- Nếu provider xác nhận sau `expiresAt`, có thể **refund/reconcile**, không tự động đánh dấu `PAID` trên order đã `EXPIRED`.
-- Nếu trạng thái chưa rõ, dùng **`PAYMENT_RECONCILING`** hoặc state tương ứng thay vì chốt một chiều quá sớm.
-- Dùng **unique paymentAttemptId**, outbox events và transaction/locking rules có thể chứng minh.
-- Test cả trường hợp “payment thành công nhưng callback bị chậm” — lỗi nhiều hệ timeout bỏ sót.
+- Payments confirmed by the provider and accepted **prior to `expiresAt`** win per policy.
+- Payments confirmed after `expiresAt` trigger **refund/reconciliation** rather than flipping an `EXPIRED` order to `PAID`.
+- Uncertain states route to **`PAYMENT_RECONCILING`** instead of premature cancellation.
+- Protect transitions with unique `paymentAttemptId`, outboxes, and verifiable locks.
+- Explicitly test "payment succeeded, webhook arrived late"—a common production blind spot.
 
-**Không coi thông điệp timeout là nguồn thời gian thanh toán chuẩn.** Nghiệp vụ phải chọn rõ system-of-record cho payment và thứ tự state transitions có thể kiểm chứng.
+**Never treat a timeout message as authoritative payment timing.** Anchor payment truth on the payment ledger and verifiable state transitions.
 
-## 14. Idempotency key, generation token và thay đổi lịch
+## 14. Idempotency Keys, Generation Tokens, and Rescheduling
 
-### 14.1. Thế nào là hủy timer logic?
+### 14.1. Logical Timer Cancellation
 
-User đổi thời gian hẹn từ 15:00 sang 17:00 sau khi message 15:00 đã gửi. RocketMQ không hỗ trợ revoke/reschedule. Giải pháp:
+A user reschedules an appointment from 15:00 to 17:00 after the 15:00 delayed message was already sent. Because RocketMQ cannot revoke sent messages:
 
-1. Trong DB, tăng `schedule_generation` từ 7 lên 8.
-2. Lưu `due_at_utc` mới, giữ trạng thái `SCHEDULED`.
-3. Ghi outbox message mới với `generation=8`.
-4. Đến 15:00, consumer nhận message `generation=7` → thấy DB hiện là 8 → **ACK no-op**.
-5. Đến 17:00, consumer nhận `generation=8` → validate và thực thi.
+1. In DB, increment `schedule_generation` from `7` to `8`.
+2. Persist the new `due_at_utc` keeping state `SCHEDULED`.
+3. Insert a new outbox event carrying `generation=8`.
+4. At 15:00, `generation=7` arrives → consumer reads active `generation=8` → **ACK no-op**.
+5. At 17:00, `generation=8` arrives → validates match and executes.
 
 ~~~mermaid
 sequenceDiagram
@@ -726,47 +726,47 @@ sequenceDiagram
   C-->>B: ACK success
 ~~~
 
-**Generation check phải nằm trong transaction** quyết định state change, không chỉ SELECT trước rồi UPDATE không điều kiện: hai workers có thể đọc cùng version rồi cùng thực thi.
+**Generation validation must execute inside the mutating transaction**, never as an unlocked `SELECT` followed by an unconditional `UPDATE`, which lets concurrent workers read stale generations and double-execute.
 
-### 14.2. Idempotency cho side effects
+### 14.2. Side-Effect Idempotency Keys
 
-| Side effect | Business key gợi ý | Điều kiện duy nhất |
+| Side effect | Suggested business key | Uniqueness condition |
 |---|---|---|
-| Đóng order | `orderId + timeoutGeneration` | Transition từ pending duy nhất |
-| Gửi email reminder | `reminderId + generation + channel` | Bảng delivery ledger/unique constraint |
-| Thu tiền | `paymentAttemptId` | Cổng payment hỗ trợ idempotency, ledger |
-| Giải phóng tồn kho | `reservationId + releaseEventType` | Unique release operation / atomic state |
-| Tạo báo cáo ngày | `reportName + businessDate + version` | Upsert/atomic replace output |
-| Xử lý DLQ re-drive | `eventId + recoveryAttempt` | Record recovery không lặp business effect |
+| Expire order | `orderId + timeoutGeneration` | Single transition from pending |
+| Send reminder email | `reminderId + generation + channel` | Delivery ledger / unique constraint |
+| Charge payment | `paymentAttemptId` | Provider idempotency + ledger |
+| Release inventory | `reservationId + releaseEventType` | Unique release ledger / atomic state |
+| Build daily report | `reportName + businessDate + version` | Upsert / atomic output swap |
+| DLQ redrive | `eventId + recoveryAttempt` | Recovery ledger prevents repeat effects |
 
-**Message ID của MQ không phải business idempotency key**: producer có thể gửi cùng một nghiệp vụ hai lần với hai IDs khác nhau. Nên tạo business key ngay lúc transaction, dùng unique index để bảo đảm effect.
+**MQ message IDs are NOT business idempotency keys**: retries or republishes assign distinct broker IDs. Mint deterministic business keys inside the originating transaction and back them with unique indexes.
 
-### 14.3. Ví dụ SQL ledger idempotent
+### 14.3. Idempotent SQL Ledger Example
 
 ~~~sql
--- MySQL trên LAB. Pseudocode quy trình trong 1 transaction.
--- Các bảng và unique indexes được tạo từ trước.
+-- LAB MySQL pseudocode inside ONE transaction.
+-- Tables and unique indexes pre-created.
 START TRANSACTION;
 
--- claim effect nếu chưa từng xử lý (UNIQUE trên effect_key).
+-- Claim effect if never processed (UNIQUE on effect_key).
 INSERT INTO processed_effects(effect_key, processed_at_utc)
 VALUES ('order-demo-001:expire:v1', UTC_TIMESTAMP(3));
 
--- Chỉ nếu INSERT thành công mới apply business transition/outbox.
--- Nếu duplicate key thì rollback/no-op rồi ACK.
--- Nếu bước business khác fail, rollback cả ledger.
+-- Proceed with business transition/outbox ONLY if INSERT succeeded.
+-- On duplicate key, rollback/no-op and ACK.
+-- If downstream SQL fails, rollback ledger row too.
 -- ... UPDATE orders ... INSERT INTO outbox ...
 
 COMMIT;
 ~~~
 
-Trong ứng dụng thật phải xử lý **duplicate-key exception** riêng với lỗi kết nối hay deadlock. Nếu transaction rollback, idempotency ledger cũng rollback để message còn retry được.
+In production, separate **duplicate-key violations** from deadlocks and connection errors. Rolling back the ledger row on failure ensures legitimate retries can proceed later.
 
-## 15. Lịch xa hơn scheduling window: DB scheduler + lookahead dispatcher
+## 15. Beyond the Broker Window: DB Scheduler + Lookahead Dispatcher
 
-Một lời nhắc gia hạn **90 ngày sau** vượt giới hạn RocketMQ 7/40 ngày, SMQ 7 ngày và thường không phù hợp RabbitMQ native delay nếu edition/limit không đáp ứng. Không nên ép tạo hàng chuỗi 7-day delayed messages mà **không có job state** để quản trị.
+A **90-day** renewal reminder exceeds RocketMQ's 7/40-day cap, SMQ's 7-day cap, and typical RabbitMQ limits. Never chain artificial 7-day hops without an authoritative **job state** table.
 
-### 15.1. Kiến trúc hai tầng
+### 15.1. Two-Tier Architecture
 
 ~~~mermaid
 flowchart TD
@@ -781,13 +781,13 @@ flowchart TD
   VALID --> EXEC["Email / workflow action"]
 ~~~
 
-**Database là nguồn lịch bền vững**, EventBridge/FC timer là tín hiệu “wake up” định kỳ, còn MQ giúp phân phối workload gần deadline. Nếu broker outage, dispatcher retry; nếu Cron trigger thất bại 1 giờ, lần sau vẫn tìm được jobs chưa dispatch. Không để toàn bộ nghĩa vụ của 90 ngày nằm trong một process memory timer.
+**The database holds durable schedule truth**, EventBridge/FC timers wake the dispatcher periodically, and MQ handles near-due fan-out and delivery. Broker outages trigger dispatcher retries; a 1-hour cron hiccup recovers automatically on the next sweep. Never hold 90-day obligations inside JVM process memory.
 
-### 15.2. SQL dùng index để lấy jobs
+### 15.2. Indexed Job Polling Query
 
 ~~~sql
--- RDS MySQL: SELECT minh họa trên bảng test.
--- Index nên hỗ trợ (state, due_at_utc), có thể thêm dispatch deadline.
+-- RDS MySQL: illustrative SELECT on test table.
+-- Index must cover (state, due_at_utc), optionally dispatch deadlines.
 SELECT job_id, generation, due_at_utc
 FROM scheduled_jobs
 WHERE state = 'SCHEDULED'
@@ -796,88 +796,87 @@ ORDER BY due_at_utc
 LIMIT 500;
 ~~~
 
-**Sáu ngày** là lookahead ví dụ dưới max 7 ngày, để có margin cho clock skew, retries, queue buildup và outage. Với broker 40 ngày, có thể chọn horizon khác. Tuy nhiên một job dueAt **đã quá hạn** cần được **xử lý ngay** qua checker, không gửi timestamp trong quá khứ khiến broker tự deliver không kiểm soát.
+**Six days** is an example lookahead safely inside a 7-day broker cap to buffer clock skew, retries, queue lag, and outages (use a wider horizon for 40-day Pro/Platinum tiers). Handle already-overdue jobs **immediately** through the checker rather than feeding past timestamps to the broker.
 
-### 15.3. Multi-dispatcher concurrency
+### 15.3. Multi-Dispatcher Concurrency
 
-- Dùng **row lease/claim** hoặc `SELECT ... FOR UPDATE SKIP LOCKED` khi RDS engine/version hỗ trợ, không để workers claim cùng job tùy ý.
-- Lưu **lease_until**, retry count, producer ACK và correlation ID.
-- Lease hết hạn cho phép worker khác pick lại; có thể tạo duplicate publish.
-- Dựa **outbox + unique generation key** để consumer chịu duplicate.
-- Khi dispatcher crash sau publish trước DB update, lần sau gửi lại nhưng không làm business effect lặp.
-- Quét **SCHEDULED đã đến hạn nhưng chưa published** để phát hiện missed timers.
-- Throttle dispatcher theo **MQ capacity/consumer throughput**, có alert khi due backlog lớn.
+- Use **row leases/claims** or `SELECT ... FOR UPDATE SKIP LOCKED` (on supported RDS versions) so dispatchers do not duplicate claims needlessly.
+- Persist `lease_until`, retry attempts, broker ACKs, and correlation IDs.
+- Expired leases allow takeover by healthy workers, potentially generating duplicate publishes.
+- Rely on **outbox + unique generation keys** so consumers tolerate duplicates.
+- Sweep for **`SCHEDULED` jobs past `dueAt` yet unpublished** to catch missed timers.
+- Throttle dispatcher throughput to **MQ and consumer ceilings**, alerting on due backlogs.
 
-### 15.4. Những trường hợp không nên dùng DB polling
+### 15.4. When Naive DB Polling Breaks
 
-Nếu có 50 triệu jobs với deadline rất phân tán, quét toàn bảng mỗi 5 giây là anti-pattern. Phải dùng **indexed range scans**, partition jobs theo due bucket/status hoặc database scheduler chuyên dụng nếu công cụ yêu cầu. SQL index + capped batch giúp tránh `SELECT * FROM scheduled_jobs WHERE due_at <= NOW()` full scan.
+Across 50 million widely scattered schedules, scanning an unindexed table every 5 seconds destroys RDS. Use **indexed range scans**, bucket/status partitioning, or specialized schedulers—never unindexed `WHERE due_at <= NOW()` full scans.
 
-## 16. Time-based workflows có DST và lịch nghiệp vụ
+## 16. Time-Based Workflows with DST and Business Calendars
 
-### 16.1. One-off local-time reminder
+### 16.1. One-Off Local-Time Reminders
 
-Một bệnh viện đặt lịch 09:00 ở múi giờ địa phương:
+Clinic appointment at 09:00 local time:
 
-1. Lưu `appointment_local_date/time` và `timezone=Asia/Ho_Chi_Minh`.
-2. Convert sang **Instant UTC** khi tạo lịch.
-3. Lưu `appointmentId, generation, dueAtUtc`.
-4. Khi khách đổi lịch, tăng generation; không xóa DB history.
-5. Khi due, kiểm tra lịch hiện còn active và giờ UTC tương ứng.
-6. Nếu giờ không tồn tại/lặp do DST (tại quốc gia khác), hiển thị lựa chọn rõ và ghi quyết định offset.
-7. Gửi bằng idempotency key, ghi delivery log.
+1. Persist `appointment_local_date/time` plus `timezone=Asia/Ho_Chi_Minh`.
+2. Compute and store the **UTC `Instant`** upon creation.
+3. Save `appointmentId`, `generation`, and `dueAtUtc`.
+4. Reschedules bump `generation` while keeping history intact.
+5. At `dueAt`, verify appointment status and UTC target.
+6. In DST-observing regions, explicitly specify behavior for nonexistent or ambiguous local times.
+7. Send with an idempotency key and persist delivery logs.
 
-### 16.2. Recurring schedule không mặc định có lịch sử
+### 16.2. Recurring Schedules Do Not Backfill History Automatically
 
-Cron `0 0 2 * * *` chạy mỗi ngày 02:00 UTC. Khi function downtime 3 ngày, scheduler **không nhất thiết tự “backfill” ba business dates** theo cách ứng dụng mong đợi. Với báo cáo tài chính:
+Cron `0 0 2 * * *` runs daily at 02:00 UTC. After a 3-day function outage, schedulers **do not automatically backfill three missed business dates** cleanly for accounting. For financial reporting:
 
-- Bảng `report_runs` lưu từng **businessDate` cần xử lý.
-- Khi cron chạy, dispatcher tìm những dates **chưa DONE** và xử lý.
-- Unique key `(report_type, business_date, version)` tránh chạy trùng tác dụng.
-- Watermark/source completeness trước khi publish report.
-- Retry/backfill trong ngân sách, không đưa tất cả dates vào queue cùng lúc.
-- User yêu cầu “chạy lại tháng 10” cần workflow riêng, không chỉnh cron production.
+- Track each expected **`businessDate`** in `report_runs`.
+- Each cron tick inspects dates still **not `DONE`**.
+- Enforce `UNIQUE(report_type, business_date, version)`.
+- Verify source watermarks/completeness before publishing.
+- Cap backfill rates instead of dumping dozens of dates concurrently.
+- Keep manual ad-hoc reruns (e.g., "rerun October") in a dedicated workflow rather than mutating production cron rules.
 
-### 16.3. Quy tắc overlap
+### 16.3. Overlap Policies
 
-Một job scheduled mỗi 5 phút nhưng mất 8 phút xử lý có thể có **hai invocations đồng thời**. Phải quyết định:
+If a 5-minute cron takes 8 minutes per run, **two executions overlap**. Define policy upfront:
 
-- **Skip if running:** bỏ tick mới, phù hợp khi việc có thể quét lại.
-- **Queue next:** xếp hàng một lần, nhưng tránh backlog không giới hạn.
-- **Allow concurrency:** chỉ nếu tasks độc lập/idempotent theo `runId`.
-- **Singleton lease + fencing:** chỉ một active leader; worker cũ sau lease expiry không được commit.
+- **Skip if running:** drop the overlapping tick when periodic sweeps catch up automatically.
+- **Queue next:** enqueue at most one follow-up without unbounded buildup.
+- **Allow concurrency:** safe only when runs are strictly partitioned/idempotent by `runId`.
+- **Singleton lease + fencing:** one active leader holds a fenced lease so stalled workers cannot commit past expiry.
 
-**Tạo cron không tự tạo distributed lock.** Với report và cleanup có side effects, cần lease/unique run state ở data store.
+**Defining a cron never gives you a distributed lock.** Stateful reports and cleanups need durable leases or unique `run_id` rows.
 
-## 17. Retry, backoff, poison messages và dead-letter
+## 17. Retries, Backoff, Poison Messages, and Dead-Letter Queues
 
-### 17.1. Phân biệt lỗi có thể phục hồi
+### 17.1. Separating Recoverable Errors
 
-| Lỗi | Cách xử lý |
+| Failure | Handling |
 |---|---|
-| RDS connection timeout tạm thời | Retry với backoff/jitter, giữ event |
-| HTTP 429 từ Email/SMS gateway | Throttle/slow down consumer, retry có kiểm soát |
-| Thông tin order không hợp lệ | **Poison message**, không retry vô hạn |
-| Order đã PAID/CANCELED | **No-op success**; không là lỗi retry |
-| Payment state chưa rõ | Reconcile, hoặc delay kiểm tra business riêng |
-| Publish event trùng | Idempotency ledger |
-| Clock quá lệch | Dừng/pause dispatcher và alert, sửa đồng hồ |
-| MQ permission denied | Infrastructure incident, DLQ/failure path, không lặp gửi vô hạn |
-| Schema version mới/không hỗ trợ | Quarantine, kiểm tra compatibility |
-| Message dueAt trong quá khứ | Kiểm tra policy và source of truth, không blind execute |
+| Transient RDS connection timeout | Retry with jittered backoff; withhold ACK |
+| HTTP 429 from email/SMS gateway | Throttle/slow consumers; bounded retries |
+| Malformed order payload | **Poison message**; stop infinite retries |
+| Order already `PAID` / `CANCELED` | **No-op success**; not a retry error |
+| Uncertain payment state | Reconcile or schedule targeted follow-up check |
+| Duplicate event published | Absorbed by idempotency ledger |
+| Severe clock skew | Pause dispatchers, alert, fix NTP/clock drift |
+| MQ permission denied | Infrastructure error; DLQ/alert rather than spinning |
+| Unsupported new schema version | Quarantine and verify compatibility |
+| Message `dueAt` already in past | Check policy and authoritative state before running |
 
-### 17.2. Retry backoff không phải scheduler nghiệp vụ
+### 17.2. Retry Backoff Is Not a Business Scheduler
 
-**Exponential backoff**:
+**Exponential backoff:**
 
 \[
 d_n=\min(d_{\max},d_0\cdot2^n)+jitter
 \]
 
-Trong đó `n` là số lần retry, `d_0` delay cơ sở, `d_max` trần delay. Ví dụ `d_0=1s`, `d_max=60s`, jitter ngẫu nhiên hạn chế nhiều consumers retry đồng loạt. Đó là **ứng xử khi dependency lỗi**, không thay `dueAt=createdAt+30min`.
+With retry index `n`, base `d_0`, and cap `d_max` (e.g., `d_0=1s`, `d_max=60s`), random jitter prevents synchronized retries. This governs **dependency failures**, never replacing `dueAt = createdAt + 30min`.
 
-RocketMQ 5.x `PushConsumer` dùng retry intervals theo group/SDK; `SimpleConsumer` dựa invisible duration. RabbitMQ có retry/DLX policies và EventBridge có retry delivery riêng. **Đừng hardcode một policy “16 retries = đúng 16 phút”** cho mọi sản phẩm.
+RocketMQ 5.x `PushConsumer` follows group/SDK retry intervals; `SimpleConsumer` uses `InvisibleDuration`. RabbitMQ uses queue retries/DLXs; EventBridge uses target retry policies. **Never assume "16 retries = 16 minutes" across products.**
 
-### 17.3. Dead-letter queue/topic
+### 17.3. Dead-Letter Queues/Topics
 
 ~~~mermaid
 flowchart LR
@@ -891,19 +890,19 @@ flowchart LR
   REPLAY --> C
 ~~~
 
-**Quy tắc DLQ:** lưu `eventId, taskId, dueAt, generation, errorCode, attempts, firstFailure, lastFailure` và correlation/trace IDs, không nhất thiết lưu raw PII. Chỉ replay sau khi sửa nguyên nhân và xác nhận **business state vẫn hợp lệ**. Khi re-drive 100.000 messages cùng lúc, phải **rate limit** và kiểm soát duplicate effects.
+**DLQ hygiene:** include `eventId`, `taskId`, `dueAt`, `generation`, `errorCode`, `attempts`, `firstFailure`, `lastFailure`, and correlation IDs—never unneeded PII. Only replay after fixing root causes and confirming **business state remains eligible**. When redriving 100,000 messages, **rate-limit** strictly and rely on idempotency.
 
-### 17.4. RocketMQ 5.x DLQ type
+### 17.4. RocketMQ 5.x DLQ Topic Types
 
-Theo tài liệu 2026, **dead-letter topic** phải là **Normal hoặc FIFO**, không thể chọn **Delay/Transaction topic** làm đích DLQ. **Không dùng origin topic** để tự chuyển dead letters trở lại; có nguy cơ retry loop/avalanche, một số cấu hình sẽ discard.
+Per 2026 docs, **dead-letter topics** must use **Normal or FIFO** topics—never **`Delay` or `Transaction` topics**. **Never route dead letters back to the origin topic**, avoiding infinite loops and silent discards.
 
 ### 17.5. RabbitMQ DLX
 
-RabbitMQ DLX xử lý NACK/reject `requeue=false`, TTL expiration và retry exhaustion theo chính sách. DLX routing cần same `vhost`, exchange/queue binding hợp lệ; nếu thiếu DLX, messages exhausted/expired có thể **bị discard**. Audit dead-letter count và path, đừng mặc định luôn lưu mãi.
+RabbitMQ DLXs catch non-requeued NACK/rejects, expired TTLs, and exhausted retries per policy. Same `vhost` and proper exchange/queue bindings are mandatory; missing a DLX drops expired/exhausted messages. Audit dead-letter paths rather than assuming automatic retention.
 
-## 18. Message schema cho delayed jobs
+## 18. Message Schema for Delayed Jobs
 
-Một event nên chứa **reference + expected deadline + version**, tránh sao chép toàn bộ hồ sơ khách hàng trong message storage:
+Carry **references + deadline + version** rather than cloning customer profiles into broker logs:
 
 ~~~json
 {
@@ -919,115 +918,115 @@ Một event nên chứa **reference + expected deadline + version**, tránh sao 
 }
 ~~~
 
-Đây là **hợp đồng ứng dụng giả lập**, không phải schema RocketMQ/SMQ có sẵn.
+This is an **illustrative app contract**, not a built-in RocketMQ or SMQ schema.
 
-### 18.1. Fields và invariant
+### 18.1. Fields and Invariants
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `schemaVersion` | Consumer parse khi message cũ tồn tại nhiều ngày |
-| `eventType` | Dispatch đúng use case |
-| `eventId` | Tracing/outbox unique |
-| `taskId` | Idempotency và tracking dài hạn |
-| `aggregateId` | Tra cứu source of truth |
-| `generation` | Ngăn thực thi timer cũ sau reschedule |
-| `dueAtUtc` | Kiểm tra không xử lý trước hạn |
-| `issuedAtUtc` | Phân biệt producer delay và broker lag |
-| `traceId` | Correlate HTTP request, outbox, MQ, consumer |
+| `schemaVersion` | Ensures consumers parse multi-day-old scheduled events cleanly |
+| `eventType` | Routes to the right handler |
+| `eventId` | Tracing and outbox uniqueness |
+| `taskId` | Long-horizon idempotency and tracking |
+| `aggregateId` | Key for querying authoritative DB state |
+| `generation` | Rejects stale timers after rescheduling |
+| `dueAtUtc` | Guards against premature execution |
+| `issuedAtUtc` | Separates producer latency from broker queuing lag |
+| `traceId` | Links HTTP requests, outbox, MQ, and consumers |
 
-**Không ghi `customer_email`, `card_number`, OAuth token hoặc AccessKey vào payload** khi chỉ cần `orderId`. Message có thể tồn tại trong broker, traces, DLQ và backups qua nhiều ngày, vượt lifetime của HTTP request.
+**Never include `customer_email`, `card_number`, OAuth tokens, or AccessKeys** when `orderId` suffices—scheduled payloads linger across brokers, traces, DLQs, and backups far longer than HTTP requests.
 
-### 18.2. Schema evolution
+### 18.2. Schema Evolution
 
-Nếu sau 20 ngày app consumer đổi schema, message cũ được gửi từ version 1 vẫn cần được đọc khi tới hạn. Dùng **backward-compatible fields**, optional properties, versioned parsers và kiểm thử mixed-version messages. Không xóa support `schemaVersion=1` ngay khi deploy producer v2 nếu broker còn messages scheduled bản cũ.
+Messages scheduled 20 days earlier in v1 may fire after consumers upgrade to v2. Maintain **backward-compatible parsers**, optional fields, and mixed-version tests—never drop v1 deserialization while legacy scheduled messages remain inflight.
 
-## 19. SLO: “đúng giờ” phải lượng hóa
+## 19. SLOs: Quantifying "On Time"
 
-### 19.1. Ba cấp SLO
+### 19.1. Three SLO Tiers
 
-| SLO | Ví dụ | Cách đo |
+| SLO | Example | Measurement |
 |---|---|---|
-| **Eligible-on-time** | 99,9% messages trở nên eligible trong 5 giây sau dueAt | Broker schedule/traces nếu có |
-| **Start-on-time** | 99% consumers bắt đầu trong 10 giây | `startedAt - dueAt` |
-| **Business-complete-on-time** | 99,9% expired orders được xử lý trong 30 giây sau deadline | `completedAt - dueAt` và RDS state |
+| **Eligible-on-time** | 99.9% become eligible within 5 s of `dueAt` | Broker schedule/traces where available |
+| **Start-on-time** | 99% begin handling within 10 s | `startedAt - dueAt` |
+| **Business-complete-on-time** | 99.9% expired orders finish within 30 s | `completedAt - dueAt` + RDS state |
 
-Các con số là **SLO giả định của ứng dụng**, không phải Alibaba Cloud SLA. Một broker schedule message đúng nhưng consumer bị downtime không đạt business completion. **DueAt** phải lấy từ authoritative source, đồng hồ sync và UTC.
+Figures above are **hypothetical app SLOs**, not Alibaba Cloud SLAs. A punctual broker still misses business SLOs if consumers crash. Always anchor `dueAt` to synced UTC authoritative clocks.
 
-### 19.2. Các metrics cần ghi
+### 19.2. Essential Metrics
 
 - `scheduled_total`, `scheduled_backlog`, `due_but_not_dispatched`.
 - `message_published_total`, `publish_failure_total`, `publish_retry_total`.
 - `ready_queue_depth`, `consumer_lag`, `inflight`, `consumer_concurrency`.
-- `activation_delay_ms` p50/p95/p99 và `completion_delay_ms` p50/p95/p99.
+- `activation_delay_ms` (p50/p95/p99) and `completion_delay_ms` (p50/p95/p99).
 - `duplicate_event_total`, `stale_generation_noop_total`, `already_paid_noop_total`.
 - `poison_message_total`, `retry_attempts`, `DLQ_depth`, `DLQ_oldest_age`.
-- `RDS_update_conflict_total`, lock/deadlocks, DB connection pool saturation.
-- `FC_invocations`, `throttles`, `errors`, `async_queue_age` nếu consumer là FC.
-- `delivery_error` của email/SMS provider và completed business outcomes.
+- `RDS_update_conflict_total`, row locks/deadlocks, DB pool saturation.
+- `FC_invocations`, `throttles`, `errors`, `async_queue_age` for FC consumers.
+- Email/SMS provider `delivery_error` and verified business completion counts.
 
-### 19.3. Alibaba Cloud quan sát ở đâu?
+### 19.3. Where to Observe on Alibaba Cloud
 
-| Product | Nguồn dữ liệu |
+| Product | Telemetry sources |
 |---|---|
-| RocketMQ 5.x | Message Trace (preset delay time, delivery timestamp, retry/ACK), consumer-group lag, topic metrics, DLQ policy |
-| SMQ/MNS | CloudMonitor `NumberOfMessagesDelayed`, visible/invisible metrics, message trace, log management |
-| RabbitMQ | Console ready/delayed count, consumer connections, queue metrics, DLX counts, push consumer logs |
-| EventBridge | Event source/rule delivery successes/errors, retry/DLQ settings |
-| Function Compute | Logs/traces/CloudMonitor: invocation/errors/concurrency/throttling |
-| CloudFlow | Workflow execution status/history, retries/time triggers |
-| RDS | `scheduled_jobs`/outbox age, pending payments, affected rows, slow SQL, locks |
-| SLS/ARMS | Structured logs, end-to-end traces và custom metrics |
+| RocketMQ 5.x | Message Trace (preset delay time, delivery timestamp, retries/ACK), consumer-group lag, topic metrics, DLQ policies |
+| SMQ/MNS | CloudMonitor `NumberOfMessagesDelayed`, visible/invisible counts, message traces, log management |
+| RabbitMQ | Console ready/delayed counts, connections, queue metrics, DLX counters, push consumer logs |
+| EventBridge | Source/rule delivery successes/errors, retry and DLQ telemetry |
+| Function Compute | Logs, traces, CloudMonitor invocations/errors/concurrency/throttling |
+| CloudFlow | Execution status/history, retries, time-trigger logs |
+| RDS | `scheduled_jobs`/outbox age, pending orders, affected rows, slow SQL, locks |
+| SLS / ARMS | Structured logs, end-to-end traces, custom metrics |
 
-**Không giả định tất cả metrics tên trên có sẵn trực tiếp trong mỗi product**. Một phần là **application custom metrics** cần tự instrument vào SLS/ARMS/Prometheus, phần khác thuộc Console. Dựa vào message ID để tra trace nhưng dùng **business task ID** để correlate retries và publish duplicates.
+**Never assume every custom metric listed above ships built-in.** Many require **application instrumentation** exported to SLS/ARMS/Prometheus. Use broker message IDs for traces, while correlating retries and duplicate publishes by **business task ID**.
 
-## 20. Backpressure và “thundering herd” khi nhiều jobs cùng đến hạn
+## 20. Backpressure and Thundering Herds on Synchronized Deadlines
 
-Một chiến dịch tạo **1 triệu reminders** cùng lúc 09:00. Broker có thể giữ 1 triệu message đúng giờ nhưng Email API chỉ cho **5.000 requests/s**. Không có rate limiting, consumer có thể tự tạo 429/retry storm khiến deadline trễ nhiều giờ.
+A campaign schedules **1 million reminders** for exactly 09:00 while the Email API caps at **5,000 requests/s**. Unthrottled consumers trigger 429 storms and retries delaying completion for hours.
 
-### 20.1. Capacity math
+### 20.1. Capacity Math
 
 \[
 T_{\min} \approx \frac{N}{R_{\mathrm{effective}}}
 \]
 
-Nếu N=1.000.000 và sustainable processing=5.000/s:
+At `N = 1,000,000` and sustainable `R = 5,000/s`:
 
 \[
 T_{\min}=200\ \mathrm{seconds}
 \]
 
-Vì vậy **không thể cam kết tất cả 1 triệu notifications hoàn tất trong 10 giây** với downstream 5.000/s, dù broker hỗ trợ millisecond timestamps. Nếu mỗi job mất 100 ms compute:
+You **cannot finish 1 million emails in 10 seconds** behind a 5,000/s provider ceiling no matter how precise the broker's millisecond scheduler is. At 100 ms compute per job:
 
 \[
 C \approx R\times W=5000\times0.1=500\ \mathrm{inflight\ jobs}
 \]
 
-Đây là ước lượng **Little’s Law** trong hệ ổn định, chưa cộng retries, queueing hoặc bất cân bằng shards. Worker concurrency cao hơn không giải quyết downstream rate cap.
+This **Little's Law** steady-state estimate excludes retries, queuing, and shard skew—proving extra worker threads cannot outrun downstream rate caps.
 
-### 20.2. Chia thời điểm theo jitter có kiểm soát
+### 20.2. Controlled Jitter Spreading
 
-Nếu business cho phép “gửi trong 5 phút sau 09:00”, có thể trải đều 1 triệu reminders trong **300 giây**:
+If the business allows "deliver within 5 minutes after 09:00," spread the 1 million reminders evenly across **300 seconds**:
 
 \[
 R_{\mathrm{avg}}\approx 1{,}000{,}000/300=3333.3\ \mathrm{msg/s}
 \]
 
-Cần đủ capacity downstream, chừa headroom cho retries. **Chỉ thêm jitter khi business SLA cho phép**; không được lùi cảnh báo an toàn, payment expiration hoặc reservation release một cách tùy ý.
+Leave headroom for retries. **Only apply jitter when business SLAs permit**—never stagger security alerts, payment expirations, or reservation releases arbitrarily.
 
-### 20.3. Các guardrails
+### 20.3. Guardrails
 
-1. Rate limit tại consumer và downstream theo quota.
-2. Worker max concurrency, per-tenant fair queue, per-provider limits.
-3. Batch/pooling khi API hỗ trợ.
-4. **Schedule jitter** cho reminder noncritical, không cho critical deadlines.
-5. Circuit breaker và retry budget, tách DLQ/quarantine.
-6. Theo dõi **oldest dueAt** và `due_but_unprocessed`.
-7. Autoscale consumers theo backlog và xử lý **RDS/Email API bottleneck** trước khi tăng ồ ạt.
-8. Plan service degradation khi downstream outage dài.
+1. Rate-limit consumers to downstream quotas.
+2. Cap worker concurrency, enforce per-tenant fairness and per-provider quotas.
+3. Batch calls where downstream APIs support batching.
+4. Apply **schedule jitter** to noncritical reminders, never hard deadlines.
+5. Wire circuit breakers, retry budgets, and isolated DLQs/quarantines.
+6. Monitor **oldest `dueAt`** and `due_but_unprocessed`.
+7. Autoscale consumers by backlog only after clearing **RDS/Email API bottlenecks**.
+8. Plan graceful degradation during extended downstream outages.
 
-## 21. Reliability và kiến trúc high availability
+## 21. Reliability and High-Availability Architecture
 
-### 21.1. Các thành phần có thể lỗi độc lập
+### 21.1. Independent Failure Domains
 
 ~~~mermaid
 flowchart TB
@@ -1044,78 +1043,78 @@ flowchart TB
   DB --> MON
 ~~~
 
-| Failure point | Biểu hiện | Cơ chế chống lỗi |
+| Failure point | Symptom | Defense |
 |---|---|---|
-| RDS transaction fail | Không lưu order/outbox | Retry transaction hoặc trả API failure |
-| RDS commit success, publish fail | Timer chưa vào MQ | Outbox dispatcher retry |
-| Broker ACK không tới producer | Không rõ send thành công | Publish retry + dedup |
-| Broker downtime tại dueAt | Delivery chậm | Alert + backlog reconciliation |
-| Consumer crash trước DB commit | Không có state transition | Redelivery/retry |
-| Consumer crash sau DB commit trước ACK | Message lặp | Conditional UPDATE + ledger |
-| Message quá hạn nhưng consumer không chạy | Deadlines bị trễ | Backlog+dueAt alert, emergency catch-up |
-| Payment callback tới trễ | Timer có thể đóng sai order | Reconciliation state machine |
-| Redis/cache trả state cũ | Timeout check sai | Read authoritative RDS, không tin cache |
-| DLQ bị đầy/retention hết | Không còn khả năng recovery | DLQ monitor/archival policy |
-| Region outage | Trigger/queue/DB không sẵn sàng | RTO/RPO, backup, regional failover design |
+| RDS TX fails | Order/outbox unsaved | Retry TX or return API error |
+| RDS commits, publish fails | Timer missing in MQ | Outbox dispatcher retries |
+| Producer misses broker ACK | Uncertain send | Safe retry + consumer dedupe |
+| Broker down at `dueAt` | Delayed delivery | Alert + backlog drain reconciliation |
+| Consumer crashes before DB commit | No state change | Redelivery/retry |
+| Consumer crashes after commit before ACK | Duplicate message | Conditional `UPDATE` + idempotency ledger |
+| Past-due jobs while consumer down | Missed SLAs | `dueAt` lag alert + rate-capped catch-up |
+| Delayed payment callback | Timer risks wrong expiry | Reconciliation state machine |
+| Stale cache/Redis read | Wrong timeout decision | Query authoritative RDS |
+| Full/expired DLQ | Recovery impossible | DLQ alerts + archive policy |
+| Regional outage | Triggers/queues/DB down | Defined RTO/RPO, backups, DR failover |
 
-### 21.2. RTO và RPO theo nghiệp vụ
+### 21.2. Business-Level RTO and RPO
 
-- **RTO:** bao lâu hệ thống có thể khôi phục việc xử lý due jobs sau outage.
-- **RPO:** số jobs/events/business transitions có thể mất. Với outbox commit cùng RDS, có thể rebuild những lịch còn trong DB theo backup/replication conditions.
-- **SLO deadline:** job có được xử lý trong bao lâu sau dueAt, khác availability SLA của MQ.
-- **Retention:** message lưu trong broker bao lâu trước khi bị xóa; không coi retention là backup.
-- **Replay plan:** làm sao re-drive jobs còn `PENDING` mà không gửi hai lần một email hay thu tiền hai lần.
+- **RTO:** how fast scheduled job processing resumes after an outage.
+- **RPO:** how many jobs/events/transitions may be lost; pairing outbox with RDS lets you rebuild un-dispatched schedules from backups/replication within DB RPO.
+- **Deadline SLO:** maximum allowed delay past `dueAt`, distinct from MQ uptime SLA.
+- **Retention:** broker storage lifetime before purging—never a substitute for backups.
+- **Replay plan:** re-driving `PENDING` work without double-emailing or double-charging.
 
-**Một region failover không tự bảo toàn mọi deadline**: MQ, DB, consumers, read replicas, TLS/secrets và EventBridge triggers có thể cần được chuyển theo thiết kế disaster recovery có phê duyệt; tránh hai region cùng chạy workers tạo double effects.
+**Regional failover never preserves deadlines automatically**: MQ, DB, consumers, read replicas, TLS/secrets, and EventBridge schedules must fail over in coordination without dual active writers causing double effects.
 
-## 22. Security: time-based execution vẫn là quyền thực thi
+## 22. Security: Deferred Execution Is Still Privileged Execution
 
-### 22.1. Các lớp cần bảo vệ
+### 22.1. Defense Layers
 
-| Lớp | Yêu cầu |
+| Layer | Requirement |
 |---|---|
-| **RAM/STS** | Tài khoản workload chỉ được publish/subscribe đúng topic/queue, không rộng wildcard |
-| **VPC/SG/private endpoint** | Chỉ các network đường vào hợp lệ, hạn chế public MQ endpoint |
-| **TLS/authentication** | Credentials được quản lý qua Secrets Manager/RAM role, rotate định kỳ |
-| **EventBridge event rules** | Chỉ source/target đáng tin, tránh rule forwarding sang HTTP public không kiểm soát |
-| **Function execution role** | Chỉ quyền cần cho RDS/OSS/MQ/CloudMonitor |
-| **Payload schema** | Validate `eventType, taskId, generation, dueAt, origin`; chống input giả/spoof |
-| **PII/secret handling** | Message body chứa references, không chứa payment credentials |
-| **Audit** | ActionTrail control-plane, MQ traces, RDS writes, SLS logs đúng retention |
-| **Replay privileges** | DLQ re-drive cần operator approval và rate cap |
-| **Resource hygiene** | Topic/queue/trigger tags, region, environment, owner và cleanup policy |
+| **RAM / STS** | Workloads can publish/subscribe solely to exact scoped topics/queues, never wildcards |
+| **VPC / SG / private endpoint** | Restrict network ingress; disable unnecessary public MQ endpoints |
+| **TLS / auth** | Manage secrets via Secrets Manager/RAM roles with periodic rotation |
+| **EventBridge rules** | Whitelist trusted sources/targets; block unrestricted public HTTP forwards |
+| **Function execution roles** | Grant minimum permissions for RDS, OSS, MQ, CloudMonitor |
+| **Payload schema** | Validate `eventType`, `taskId`, `generation`, `dueAt`, origin against spoofing |
+| **PII / secrets** | Send references only; omit payment tokens and credentials |
+| **Audit** | ActionTrail control plane, MQ traces, RDS logs, retained SLS logs |
+| **Replay permissions** | Require operator approval and rate caps for DLQ redrives |
+| **Resource hygiene** | Enforce tags, region/env boundaries, owners, and cleanup rules |
 
-**Message payload có thể là untrusted data**: consumer không được thực thi shell command hoặc query SQL động chỉ vì event chứa `action="delete"`. Định nghĩa enum of allowed tasks, SQL parameterization và authorization ở data layer.
+**Treat message payloads as untrusted input**: never construct shell commands or dynamic SQL from payload fields like `action="delete"`. Validate task enums, parameterize SQL, and enforce data-layer authorization.
 
-### 22.2. Replay và cancellation của user
+### 22.2. Replays and User Opt-Outs / Deletions
 
-Một user bị khóa tài khoản nhưng còn “gửi email 30 ngày nữa” scheduled; consumer phải kiểm tra **consent/user status** tại thời điểm gửi. Nếu có data deletion request, cần xóa PII ở nguồn/data stores và xử lý scheduled messages gián tiếp bằng **tombstone/generation cancellation**; không hứa xóa message đã gửi khi product không hỗ trợ.
+If a user closes their account while a "30-day reminder" sits inside the broker, consumers must check **current consent/account status** before sending. On GDPR/deletion requests, purge PII in source stores and neutralize pending timers indirectly via **tombstones/generation invalidation**—never claim messages already queued in an uncancelable broker were deleted.
 
-### 22.3. Webhook/scheduled event spoofing
+### 22.3. Webhook and Scheduled Event Spoofing
 
-EventBridge đẩy tới HTTP endpoint cần auth/signature/mTLS được hỗ trợ hoặc một gateway có kiểm soát. Đừng cấp quyền public POST bất kỳ JSON chứa `taskId` để kích hoạt payment/refund. Trong môi trường multi-tenant, tasks phải có `tenant_id` được xác thực từ source và giới hạn các transitions theo tenant.
+HTTP endpoints receiving EventBridge triggers need authentication, request signatures, mTLS where supported, or controlled API gateways. Never let anonymous public POSTs trigger payments or refunds via a `taskId`. In multi-tenant apps, validate `tenant_id` from trusted context and scope DB updates by tenant.
 
-## 23. TCO và chi phí delayed scheduling
+## 23. TCO and Cost of Delayed Scheduling
 
-### 23.1. Những phí có thể xuất hiện
+### 23.1. Potential Cost Drivers
 
-| Component | Driver chi phí |
+| Component | Cost driver |
 |---|---|
-| **RocketMQ** | Edition/instance, publish+consume volume, storage/retention, traces/quotas theo billing |
-| **SMQ** | API send/receive/delete, queue requests, long-polling behavior, retention/storage |
-| **RabbitMQ** | Instance, message rate/capacity, storage/retention, connections/queue usage |
-| **EventBridge** | Event scheduling/routing delivery theo billing mode, number of rules/targets |
-| **FC** | Invocations, function resource duration, async retries, logs |
-| **CloudFlow** | Workflow state transitions/execution mode theo pricing |
-| **RDS** | Scheduled-job/outbox table storage, indexed scans, connections, backup/PITR |
-| **ECS/SAE/ACK consumers** | Always-on/scale-to-zero capacity, network, monitoring |
-| **SLS/ARMS/CloudMonitor** | Log ingestion, indexing, retention, APM/traces, alerts |
-| **Network** | Cross-region/public egress, NAT gateway, VPC route/hops |
-| **Operations** | Retry incidents, DLQ triage, on-call, disaster recovery |
+| **RocketMQ** | Edition/instance, publish+consume calls, storage/retention, trace/quota fees |
+| **SMQ** | Send/receive/delete API calls, queue requests, long polling, storage/retention |
+| **RabbitMQ** | Instance tier, message rate/capacity, storage/retention, connections/queues |
+| **EventBridge** | Event scheduling/routing deliveries per billing mode, rules/targets |
+| **FC** | Invocations, GB-s execution duration, async retries, logs |
+| **CloudFlow** | State transitions and execution mode pricing |
+| **RDS** | `scheduled_jobs`/outbox storage, indexed polling scans, connections, backup/PITR |
+| **ECS / SAE / ACK consumers** | Always-on vs. scale-to-zero compute, networking, monitoring |
+| **SLS / ARMS / CloudMonitor** | Log ingest, indexing, retention, APM traces, alarms |
+| **Network** | Cross-region/public egress, NAT gateways, VPC transfers |
+| **Operations** | Retry storms, DLQ triage, on-call hours, DR drills |
 
-Không đưa một giá USD/message cố định cho mọi edition/region/tier; **billing units và fees thay đổi theo SKU**, cần dùng bảng giá hiện hành và usage metrics của account.
+Do not invent one flat USD/message figure across editions, regions, and SKUs—check live pricing sheets and actual account meters.
 
-### 23.2. Công thức TCO
+### 23.2. TCO Formula
 
 \[
 TCO_{\mathrm{scheduled\ jobs}} =
@@ -1129,162 +1128,162 @@ C_{\mathrm{publish}}
 +C_{\mathrm{operations}}
 \]
 
-**Tác vụ 30 phút** có thể tiêu tốn nhiều hơn “một message”: một lần publish, một lần consumer delivery, transaction RDS, outbox event kế tiếp, notification, retry, trace/logs. Với workload một triệu messages/ngày, retry 10% làm tăng number of consumer attempts lên ít nhất 100.000 nếu giả định mỗi retry một lần.
+A **30-minute timeout check** costs more than "one message": publish + consumer delivery + RDS TX + follow-up outbox event + notifications + retries + traces/logs. At 1M messages/day, a 10% single-retry rate adds at least 100,000 extra consumer attempts.
 
-### 23.3. Ước lượng bill theo volume
+### 23.3. Volume-Based Traffic Estimate
 
-Giả định **100.000 orders/day**, tất cả tạo timeout message:
+Assume **100,000 orders/day**, all scheduling a timeout check:
 
-- Initial publishes: **100.000/ngày**.
-- Consumer attempts: **100.000/ngày** nếu không lỗi/lặp.
-- 2% messages cần **một retry**: thêm **2.000 attempts/ngày**.
-- Outbox dispatcher scans/updates: tùy batch/index; không tính bằng 100.000 SELECT fulltable.
-- **30 ngày**: **3 triệu messages ban đầu**, **3,06 triệu consumer attempts**, chưa tính payment, inventory, logs và DLQ.
+- Initial publishes: **100,000/day**.
+- Consumer attempts (zero failures): **100,000/day**.
+- With 2% hitting **one retry**: **+2,000 attempts/day**.
+- Outbox dispatcher batches/updates: dependent on batch size and index efficiency, avoiding 100,000 full-table scans.
+- **Over 30 days:** **3,000,000 initial messages**, **3,060,000 consumer attempts**, excluding payment, inventory, logs, and DLQs.
 
-Đây là **traffic estimate**, không phải báo giá. Nếu chỉ 2% orders đến hạn chưa thanh toán, broker **vẫn có thể deliver cả 100.000 timeout checks/ngày**; 98% no-op là một quyết định vận hành có cost nhưng giúp kiến trúc đơn giản. Với tải cực lớn, cân nhắc **cancelable job store/dispatcher** nếu phù hợp TCO và correctness requirements.
+This is a **traffic model**, not a price quote. If only 2% of orders actually expire unpaid, delivering all 100,000 checks incurs **98% no-op deliveries**—often an intentional cost-for-simplicity trade-off, whereas ultra-high volumes may favor a **cancelable DB job store**.
 
-### 23.4. Những nguồn tăng chi phí bất ngờ
+### 23.4. Common Surprise Cost Spikes
 
-- Lỗi parse payload khiến 5 triệu messages retry nhiều lần.
-- Retry loop giữa RabbitMQ TTL/DLX và target queue.
-- Cron mỗi phút query toàn RDS không có index.
-- Hẹn 100.000 messages đúng 09:00 làm consumer autoscale vượt RDS connection quota.
-- DLQ retention/logging hết phí hoặc hết dung lượng.
-- Có **hai recurring triggers** cùng chạy sau migration region hoặc deploy alias.
-- Multiple EventBridge targets làm event delivery cost tăng theo target.
-- Function Compute retry async bị tính lại invocation khi application errors.
+- Payload parsing bug triggering millions of retries.
+- Infinite TTL/DLX ↔ target queue loops in RabbitMQ.
+- Minute-level cron running unindexed full scans on RDS.
+- 100,000 messages firing at 09:00 causing consumer autoscaling to exhaust RDS connections.
+- Unmonitored DLQ growth driving up storage and logging charges.
+- **Duplicate recurring triggers** left active after region migration or alias rollout.
+- Multi-target EventBridge rules multiplying delivery counts.
+- Application exceptions triggering paid async retries in Function Compute.
 
-**FinOps guardrails:** tags, daily budget/volume dashboards, max retries, DLQ age, per-task emission count và unique business task IDs.
+**FinOps guardrails:** resource tags, daily volume budgets, max retry caps, DLQ age alerts, per-task emission counters, and unique business task IDs.
 
-## 24. Ma trận quyết định cho các workload thực tế
+## 24. Decision Matrix for Real-World Workloads
 
-| Workload | Lựa chọn ban đầu | Vì sao | Khi nào đổi thiết kế |
+| Workload | Starting choice | Why | When to switch designs |
 |---|---|---|---|
-| Đóng đơn chưa thanh toán sau 30 phút | **RocketMQ Delay + RDS outbox** | Nhiều deadlines độc lập, consumer scale | Broker window vượt hạn hoặc cần complex cancel |
-| Hàng trăm background jobs delay 5 phút | **SMQ DelaySeconds** | Queue đơn giản, polling/FC integration | Cần richer routing/consumer groups |
-| AMQP app với nhiều queues | **RabbitMQ native delay** | Tận dụng AMQP routing, tránh TTL HOL | Instance không support native/header/time range |
-| Migration từ RabbitMQ plugin | **`x-delayed-message` exchange** | Giữ compatibility | Muốn tối giản và native supported |
-| Lịch nhắc sau 90 ngày | **RDS job store + EventBridge dispatcher + MQ** | Deadline dài, reschedule/cancel | Nếu có managed scheduler hỗ trợ full contract |
-| Báo cáo 09:00 hằng ngày | **FC Time Trigger/EventBridge cron** | Một recurring trigger | Cần workflow nhiều bước → CloudFlow |
-| Workflow với Wait 12 giây | **CloudFlow Wait** | Có state-machine control | Wait 30 phút không hợp limit |
-| Chạy function sau 120 giây | **FC async delay** | Một invocation ngắn, không cần queue riêng | Vượt <3600s hoặc workflow phức tạp |
-| Exponential retry khi API tạm lỗi | **Broker/consumer retry policy** | Fault recovery | Không dùng retry thay business timer |
-| Thanh toán định kỳ theo kỳ billing | **RDS billing schedule + job dispatch + payment idempotency** | Strict audit, cancel/change, invoices | Có nghiệp vụ subscription chuyên biệt |
-| Gửi SMS đúng giờ địa phương | **Schedule DB + zone + dispatch** | DST/timezone, consent, opt-out | Recurring rule chung → cron |
-| Dọn object OSS theo lifecycle | **OSS lifecycle** nếu đáp ứng | Native data retention/expiry | Cleanup có business preconditions → job consumer |
-| ETL chạy mỗi nửa đêm | **EventBridge/FC/CloudFlow recurring** | Periodic execution | Late data/backfill phải có report_runs |
+| Cancel unpaid orders after 30 min | **RocketMQ Delay + RDS outbox** | Independent per-order deadlines with consumer scaling | Exceeds broker window or needs frequent cancellation |
+| Hundreds of 5-min delayed jobs | **SMQ `DelaySeconds`** | Lightweight queue with polling/FC triggers | Needs richer routing or multi-group pub/sub |
+| AMQP multi-queue app | **RabbitMQ native delay** | Uses AMQP routing without TTL head-of-line issues | Exceeds instance max delay or lacks native header |
+| Migrating RabbitMQ plugin apps | **`x-delayed-message` exchange** | Preserves compatibility | Want simpler native delay configs |
+| 90-day renewal reminder | **RDS job store + EventBridge dispatcher + MQ** | Long horizon with cancellation/rescheduling | Fully managed long-horizon scheduler meets full contract |
+| Daily 09:00 revenue report | **FC Time Trigger / EventBridge cron** | Single recurring schedule | Multi-step pipeline → CloudFlow |
+| Workflow with 12 s wait | **CloudFlow Wait** | Built-in state machine tracking | 30-min wait exceeds 300 s cap |
+| Run function 120 s later | **FC async delay** | Short single call without queue setup | Exceeds `(0, 3600)` s or needs complex workflows |
+| Exponential API fault retry | **Broker/consumer retry policy** | Fault recovery | Never hijack retry backoff as business timer |
+| Recurring subscription billing | **RDS billing schedule + job dispatch + payment idempotency** | Strict audit, rescheduling, invoices | Dedicated subscription billing platform |
+| SMS at exact local wall-clock time | **Schedule DB + timezone + dispatcher** | Handles DST, timezones, user opt-outs | Uniform global rule → cron |
+| Expire OSS objects by age | **OSS lifecycle rules** (if purely time-based) | Built-in storage cleanup | Expiry depends on DB business rules → job consumer |
+| Midnight ETL job | **EventBridge/FC/CloudFlow cron** | Periodic invocation | Late data / backfills need `report_runs` tracking |
 
-**Điểm chốt:** chọn trước **business correctness, deadline SLO, khả năng cancel, lịch xa bao lâu, retention/recovery và độ phức tạp**, rồi mới tối ưu bill. “Chọn broker rẻ nhất” mà không có idempotency có thể rất đắt khi sự cố xảy ra.
+**Key takeaway:** lock in **business correctness, deadline SLOs, cancellation rules, scheduling horizon, recovery, and complexity** before optimizing bills. Picking the "cheapest broker" without idempotency gets very expensive during incidents.
 
-### 24.1. Phân biệt event-driven với scheduled behavior
+### 24.1. Event-Driven vs. Scheduled Behavior
 
-Một event `OrderCreated` được publish ngay, consumer nhận lập tức. Một event `OrderTimeoutCheck` được schedule đến `dueAt`, consumer chỉ kiểm tra điều kiện tại đó. Một recurring timer “mỗi giờ quét pending orders” tạo ra event `HourlySweep` nhưng các orders là những rows cần scan. Các mô hình có thể kết hợp:
+`OrderCreated` publishes immediately for prompt consumption. `OrderTimeoutCheck` schedules to `dueAt` so consumers check eligibility later. An hourly sweep emits `HourlySweep` while scanning overdue rows in DB. Hybrid architectures combine:
 
-- **Immediate event** để notification hoặc update cache.
-- **Delayed one-off** để timeout từng order.
-- **Periodic reconciliation** để bảo vệ khi message bị mất/expiry.
-- **Daily report schedule** với businessDate và watermark.
-- **External provider callback** có thể tới độc lập với tất cả timer trên.
+- **Immediate events** for notifications and cache updates.
+- **Delayed one-offs** for per-order timeouts.
+- **Periodic reconciliation** catching dropped or expired events.
+- **Daily report schedules** tracked by `businessDate` and watermarks.
+- **External provider callbacks** arriving asynchronously relative to all timers.
 
-## 25. Runbook triển khai sản phẩm RocketMQ Delay trong môi trường LAB
+## 25. Lab Runbook: Deploying RocketMQ Delay in a Sandbox
 
-**Phần này mô tả cách chuẩn bị và xác minh, không thực thi thao tác cloud.** Chỉ operator được phân quyền mới được tạo resources.
+**This describes preparation and verification without executing live cloud mutations.** Only authorized operators may provision resources.
 
-### 25.1. Chuẩn bị nguồn lực
+### 25.1. Preparation
 
-1. Chọn đúng **account, region, VPC, edition**.
-2. Xác nhận scheduling window 7/40 ngày của **đúng instance**.
-3. Tạo topic với `MessageType=Delay` trên ApsaraMQ RocketMQ 5.x.
-4. Tạo consumer group và cấu hình retry, DLQ policy, maximum retries có owner.
-5. Giới hạn RAM publisher/consumer permissions ở topic/group cần thiết.
-6. Từ ECS/SAE/ACK/FC chọn private endpoint và auth được hỗ trợ.
-7. Chuẩn bị **RDS lab**: orders, scheduled_jobs/outbox và unique effect keys.
-8. Tạo **traceId/correlationId**, structured logs và alert consumer lag.
-9. Giới hạn ngân sách/traffic và đặt chính sách cleanup riêng cho lab.
+1. Verify **account, region, VPC, and edition**.
+2. Confirm the **7- or 40-day scheduling window** on the exact instance.
+3. Create a **`MessageType=Delay`** topic on ApsaraMQ RocketMQ 5.x.
+4. Create an owned consumer group with retry, DLQ, and max-retry policies.
+5. Scope RAM/ACL publisher/consumer rights strictly to that topic and group.
+6. Connect via VPC private endpoints and supported authentication from ECS/SAE/ACK/FC.
+7. Prepare **lab RDS**: `orders`, `scheduled_jobs`/outbox, and unique effect tables.
+8. Wire `traceId`/`correlationId`, structured logging, and consumer lag alerts.
+9. Set strict lab budgets, rate caps, and cleanup schedules.
 
-### 25.2. Ba messages kiểm tra
+### 25.2. Three Test Messages
 
 | Message | Due time | Expected result |
 |---|---|---|
-| `order-lab-A:v1` | Now + 30 seconds | Consumer no-op nếu order đã PAID |
-| `order-lab-B:v1` | Now + 45 seconds | Consumer chuyển PENDING→EXPIRED duy nhất một lần |
-| `order-lab-C:v1` | Now + 60 seconds | Sau khi generation tăng lên 2, message v1 no-op |
+| `order-lab-A:v1` | Now + 30 seconds | Consumer ACKs no-op if order is already `PAID` |
+| `order-lab-B:v1` | Now + 45 seconds | Consumer transitions `PENDING → EXPIRED` once |
+| `order-lab-C:v1` | Now + 60 seconds | After bumping `generation` to 2, `v1` ACKs as no-op |
 
-Kiểm tra **Message Trace**: publish timestamp, scheduled delivery preset, ready/delivery time, consumer result, retry. Đừng dựa vào một `println("received")` để kết luận dữ liệu nghiệp vụ đúng.
+Inspect **Message Traces**: publish timestamp, preset delivery timestamp, ready/delivery times, consumer outcomes, and retries. Never trust a bare `println("received")` as proof of business accuracy.
 
-### 25.3. Những test bắt buộc
+### 25.3. Mandatory Tests
 
-- **Clock skew:** publisher ±30 giây, validate không gửi timestamp ngoài cửa sổ.
-- **Future max:** 7d/40d + 1 phút → API/producer validator phải **reject hoặc giữ DB**, không cho immediate destructive action.
-- **Past time:** dueAt đã qua → đi qua handler xét trạng thái, không gửi message mới với timestamp quá khứ mà thiếu check.
-- **Payment race:** order PAID trước due; timeout ACK no-op.
-- **Consumer crash:** commit DB rồi crash trước ACK → duplicate delivery, không double release.
-- **Publish ack lost:** dispatcher có thể publish lại; ledger vẫn đúng.
-- **DLQ:** payload invalid được quarantine, không loop vô hạn.
-- **Burst:** 10.000 cùng dueAt, đo p95/p99 và rate cap.
-- **Cancel/reschedule:** generation cũ không có effect.
-- **Recovery:** consumer unavailable 10 phút, sau restart backlog được xử lý có giới hạn.
+- **Clock skew:** ±30 s skew check ensuring out-of-window timestamps never slip to the broker.
+- **Future max:** 7d/40d + 1 minute → producer validator must **reject or defer to DB**, never triggering immediate expiry.
+- **Past timestamps:** `dueAt` already elapsed → route through controlled checker instead of unguarded past-timestamp sends.
+- **Payment race:** order moves to `PAID` prior to `dueAt`; timeout ACKs as no-op.
+- **Consumer crash:** crash after DB commit before ACK → redelivery causes zero double inventory release.
+- **Lost publish ACK:** dispatcher retries safely; ledger prevents double effects.
+- **DLQ:** malformed payload quarantines cleanly without infinite loops.
+- **Burst:** 10,000 timers sharing one `dueAt`; measure p95/p99 and rate caps.
+- **Cancel/reschedule:** stale `generation` produces zero side effect.
+- **Recovery:** stop consumers 10 minutes, restart, verify rate-limited backlog drain.
 
-### 25.4. Tiêu chí Go/No-Go
+### 25.4. Go / No-Go Criteria
 
-**Go** chỉ khi: all semantics tests pass, broker topic type/edition đúng, credentials least privilege, source-of-truth và version checks, outbox reconciliation, DLQ/runbook, logs/alerts và budget limits. **No-Go** khi có bất kỳ test nào dẫn tới **canceled paid order**, duplicate financial effect, silent message expiry, use of out-of-window immediate delivery hoặc không xác định được ai re-drive DLQ.
+**Go** requires all semantics checks passing, verified topic type/edition, least-privilege credentials, authoritative state and version checks, outbox reconciliation, DLQ/runbooks, alerts, and budget limits. **No-Go** on any failure causing a **paid order to expire**, duplicate monetary/inventory effects, silent expiry, out-of-window immediate delivery, or unowned DLQ redrive permissions.
 
-## 26. Lab 1 — Tính thời điểm và chọn broker
+## 26. Lab 1 — Deadline Math and Broker Selection
 
-### 26.1. Bộ dữ liệu tình huống
+### 26.1. Scenario Dataset
 
-Một ứng dụng tạo năm nhóm jobs, thời điểm lập lịch giả định **2026-11-29 10:00 ICT (03:00 UTC)**:
+Suppose an app schedules five jobs at **2026-11-29 10:00 ICT (`03:00 UTC`)**:
 
-| Job | Due | Khoảng cách tới due | Mong muốn |
+| Job | Due | Time until due | Goal |
 |---|---|---|---|
-| A — timeout order | 10:30 ICT cùng ngày | 30 phút | Chỉ expire nếu chưa PAID |
-| B — email reminder | 09:00 ICT ngày kế | 23 giờ | Không gửi nếu user opt-out |
-| C — annual renewal | 10:00 ICT sau 90 ngày | 90 ngày | Có thể đổi lịch/hủy |
-| D — cleanup | Mỗi ngày 02:00 ICT | Recurring | Bỏ qua nếu run đang thực hiện |
-| E — short wait | Sau 12 giây | 12 giây | Workflow Step2 sau Step1 |
+| A — order timeout | 10:30 ICT same day | 30 minutes | Expire only if unpaid |
+| B — email reminder | 09:00 ICT next day | 23 hours | Skip if user opted out |
+| C — annual renewal | 10:00 ICT in 90 days | 90 days | Must allow reschedule/cancel |
+| D — cleanup | Daily 02:00 ICT | Recurring | Skip if prior run is active |
+| E — short wait | After 12 seconds | 12 seconds | Workflow Step 2 after Step 1 |
 
-### 26.2. Câu hỏi chọn kiến trúc
+### 26.2. Architecture Questions
 
-1. Jobs A/B có thể dùng RocketMQ Standard 7 ngày và SMQ 7 ngày không?
-2. Job C có nằm trong RocketMQ Professional/Enterprise Platinum 40-day window không?
-3. Job D nên dùng 1 delayed message hay recurring time trigger?
-4. Job E có thể dùng CloudFlow Wait Standard/Express không?
-5. Nếu dùng RabbitMQ TTL/DLX cho nhiều duration khác nhau, vấn đề head-of-line xảy ra như thế nào?
-6. Với FC async delay, job B (23 giờ) có hợp điều kiện `(0,3600)` không?
-7. Jobs A/B/C dùng business cancellation bằng state/generation như thế nào?
-8. Nếu RocketMQ instance Standard nhận `deliveryTimestamp=now+8days`, vì sao đây là nguy cơ khẩn cấp?
-9. Giá bill cần những product metrics nào?
-10. Nhắc lại UTC conversion cho A/B/D.
+1. Can Jobs A and B fit inside RocketMQ Standard 7-day and SMQ 7-day limits?
+2. Does Job C fit inside RocketMQ Professional/Enterprise Platinum's 40-day window?
+3. Should Job D use one delayed message or a recurring time trigger?
+4. Can Job E use CloudFlow Wait Standard or Express?
+5. If RabbitMQ TTL/DLX handles mixed delay durations, how does head-of-line blocking arise?
+6. With FC async delay, does Job B (23 hours) fit within `(0, 3600)` seconds?
+7. How do Jobs A, B, and C achieve cancellation via state/generation?
+8. Why is sending `deliveryTimestamp = now + 8 days` to RocketMQ Standard an emergency risk?
+9. Which product metrics belong in cost estimation?
+10. Convert A, B, and D to UTC.
 
-### 26.3. Gợi ý đáp án
+### 26.3. Answer Hints
 
-- A/B: **có thể** dùng RocketMQ Standard/SMQ theo window; vẫn cần check state.
-- C: **không** trong cả 7/40-day windows; dùng job store + dispatcher.
-- D: **cron** EventBridge/FC/CloudFlow, có per-day runId/lease.
-- E: Wait 12 giây thuộc giới hạn **Standard 1–300** và **Express 1–20**.
-- B không phù hợp FC async delay trực tiếp vì 23 giờ >3600 giây.
-- D 02:00 ICT tương đương **19:00 UTC ngày trước đó**, vì Việt Nam UTC+7.
+- A/B: **yes**, within RocketMQ Standard and SMQ windows; consumers still check live DB state.
+- C: **no**, exceeds both 7- and 40-day caps; use DB job store + lookahead dispatcher.
+- D: recurring **cron** (EventBridge/FC/CloudFlow) protected by daily `runId`/lease.
+- E: 12 seconds fits **Standard (1–300 s)** and **Express (1–20 s)**.
+- B fails direct FC async delay because 23 hours (`82,800` s) > `3,600` s.
+- D at 02:00 ICT equals **19:00 UTC the previous calendar day** (`UTC+7`).
 
-**Không giải bài bằng cách tạo resources production.** Đây là exercise time semantics, product window và business correctness.
+**Never provision production cloud resources for this exercise.** It focuses on time semantics, product windows, and correctness invariants.
 
-## 27. Lab 2 — Lập bảng sự kiện tranh chấp payment/timeout
+## 27. Lab 2 — Payment vs. Timeout Race Timeline
 
-### 27.1. Timeline giả lập
+### 27.1. Simulated Timeline
 
-| Thời điểm ICT | Event | RDS status/generation |
+| ICT time | Event | RDS status / generation |
 |---|---|---|
-| 10:00:00 | Create order `o-501`, due 10:30 | `PENDING, gen=1` |
-| 10:10:00 | Publish delayed timeout `v1` | `PENDING, gen=1` |
-| 10:25:00 | Payment success, DB commit | `PAID, gen=1` |
+| 10:00:00 | Order `o-501` created, due 10:30 | `PENDING, gen=1` |
+| 10:10:00 | Delayed timeout `v1` published | `PENDING, gen=1` |
+| 10:25:00 | Payment succeeds and DB commits | `PAID, gen=1` |
 | 10:30:02 | Consumer receives timeout `v1` | `PAID, gen=1` |
-| 10:30:03 | Consumer acknowledges no-op | `PAID, gen=1` |
-| 10:31:00 | MQ retries same message due to ACK uncertainty | `PAID, gen=1` |
+| 10:30:03 | Consumer ACKs no-op | `PAID, gen=1` |
+| 10:31:00 | MQ redelivers same message due to uncertain ACK | `PAID, gen=1` |
 
-**Hỏi:** worker có được đổi trạng thái `PAID→EXPIRED` không? Không, vì status guard. Vì sao message đến hai lần? ACK uncertainty. Idempotency invariant là gì? **Không thay đổi business state của một order PAID** dù message bị duplicate.
+**Questions:** May the worker transition `PAID → EXPIRED`? No—status guard blocks it. Why did the message arrive twice? Uncertain ACK. What is the idempotency invariant? **Never mutate a `PAID` order** regardless of duplicate timeout deliveries.
 
-### 27.2. Reschedule
+### 27.2. Rescheduling
 
-Một lịch hẹn `a-77` được dời từ 15:00 sang 17:00:
+Appointment `a-77` shifts from 15:00 to 17:00:
 
 ~~~json
 {
@@ -1295,26 +1294,26 @@ Một lịch hẹn `a-77` được dời từ 15:00 sang 17:00:
 }
 ~~~
 
-Cùng lúc broker vẫn giữ message cũ `generation=7`, due **08:00 UTC**. Khi nhận message cũ, consumer phải làm gì? So DB current generation 8 và ACK no-op; chỉ message generation 8 có thể xử lý sau **10:00 UTC**.
+Meanwhile the broker holds stale `generation=7` for **08:00 UTC**. Upon arrival, the consumer sees DB `generation=8` and ACKs as no-op; only `generation=8` executes after **10:00 UTC**.
 
-### 27.3. Recovery drills trên giấy
+### 27.3. Tabletop Recovery Drills
 
-Mỗi nhóm lập lời giải khi:
+Walk through responses for:
 
-1. DB order commit rồi publisher outage 20 phút.
-2. MQ ACK gửi thành công nhưng dispatcher không cập nhật `published_at`.
-3. Consumer crash sau DB commit và trước broker ACK.
-4. Payment gateway trả thành công nhưng callback tới sau dueAt.
-5. Operator vô tình publish timestamp ngoài 7-day window.
-6. Re-drive DLQ thiếu rate cap làm downstream nhận 429.
+1. Order commits to DB, followed by a 20-minute publisher outage.
+2. Broker ACK returns, yet dispatcher fails before writing `published_at`.
+3. Consumer crashes after DB commit before broker ACK.
+4. Payment succeeds at gateway, yet webhook arrives past `dueAt`.
+5. Operator accidentally emits a timestamp past the 7-day window.
+6. Uncapped DLQ redrive triggers 429 floods downstream.
 
-Yêu cầu nộp **khả năng mất/lặp state, nơi đặt idempotency key, timeline recovery, alert và rollback/compensation plan**.
+Document **possible lost/duplicate states, idempotency key placement, recovery timeline, alerts, and rollback/compensation plans**.
 
-## 28. Lab 3 — Cron, timezone, burst capacity và chi phí
+## 28. Lab 3 — Cron, Timezones, Burst Capacity, and Cost
 
-### 28.1. Cron timezone
+### 28.1. Cron Timezones
 
-Một job nhắc học phí chạy **09:00 mỗi ngày trong Việt Nam**. Hãy ghi:
+Tuition-reminder job running **daily at 09:00 Vietnam time**:
 
 ~~~text
 Desired business time: 09:00 Asia/Ho_Chi_Minh
@@ -1332,53 +1331,53 @@ Before deployment:
 - Test DST if schedules are in other locales
 ~~~
 
-**Đây là lịch ví dụ**, không phải chỉ thị bật cron trên account thật. Trong setup khác, có thể dùng **EventBridge timezone=Asia/Ho_Chi_Minh** với cron `0 0 9 * * *` nếu Console hỗ trợ timezone này; phải kiểm tra zone values, tránh định nghĩa cả UTC conversion và timezone local khiến lệch 7 giờ.
+**Illustrative schedule only**, never an instruction to activate live crons. Alternatively configure **EventBridge timezone=`Asia/Ho_Chi_Minh` with `0 0 9 * * *`** where supported—never mix UTC conversion *and* local timezone settings simultaneously or runs shift by 7 hours.
 
-### 28.2. Burst math
+### 28.2. Burst Math
 
-Một công ty phải gửi **1,2 triệu thông báo** trong cửa sổ 10 phút, downstream có capacity **3.000/s**. Thời gian tối thiểu:
+Sending **1.2 million alerts** inside a 10-minute window with **3,000/s** downstream throughput:
 
 \[
 T_{\min}=1{,}200{,}000/3{,}000=400\ \mathrm{s}=6\ \mathrm{min}\ 40\ \mathrm{s}
 \]
 
-Dưới giả định không có retries, đạt 400 giây thì nằm trong 10 phút. Nhưng nếu 25% jobs bị retry **một lần**, tổng attempts thành **1,5 triệu**, thời gian tối thiểu **500 giây ≈8 phút 20 giây**. Còn margin 100 giây cho latency/bursts/recovery; nếu downstream capacity giảm 30% thì vượt SLA.
+With zero retries, 400 s meets the 10-minute SLO. If 25% retry **once**, total attempts reach **1.5 million**, raising minimum time to **500 s ≈ 8 min 20 s**—leaving only a 100 s safety margin; a 30% downstream dip breaks SLA.
 
-### 28.3. Chi phí theo traffic
+### 28.3. Traffic Volume Calculation
 
-Giả sử **100.000 delayed messages/ngày**, **30 ngày**, mỗi message có 1 lần publish + 1 lần consume, 2% phải retry một lần. Tính:
+With **100,000 delayed messages/day** over **30 days** (1 publish + 1 consume each, 2% retrying once):
 
-- Publish: **3.000.000/tháng**.
-- Initial consume attempts: **3.000.000/tháng**.
-- Retry attempts: **60.000/tháng**.
-- Tổng consume attempts: **3.060.000/tháng**.
-- Nếu mỗi message có một outbox insert và một status update, tối thiểu **hai loại database writes/ops**, chưa tính index and replication.
-- Nếu 20% messages xử lý thành công phải phát `OrderExpired` mới, có thêm **600.000 downstream events/tháng**, chưa tính payment notifications.
+- Publishes: **3,000,000/month**.
+- Initial deliveries: **3,000,000/month**.
+- Retry attempts: **60,000/month**.
+- Total consume attempts: **3,060,000/month**.
+- With 1 outbox insert + 1 published update per message, at least **2 DB write operations/message** before indexes and replication.
+- If 20% expire unpaid and emit `OrderExpired`, add **600,000 downstream events/month** before notification traffic.
 
-**Không gán đơn giá để kết luận TCO** khi chưa biết RocketMQ/SMQ SKU, instance capacity và phí compute/monitoring.
+**Never quote a total TCO bill** without exact RocketMQ/SMQ SKUs, provisioned tiers, compute, and observability rates.
 
-## 29. Lab 4 — Read-only audit một hệ scheduled message có sẵn
+## 29. Lab 4 — Read-Only Audit of an Existing Scheduled System
 
-Nếu có quyền read-only được cấp cho **LAB**:
+With read-only **LAB** access:
 
-1. **RocketMQ Console:** xác nhận topic MessageType=Delay, instance edition, consumer group và scheduling window đúng.
-2. Xem **Message Trace** cho test message; ghi send timestamp, preset dueAt, actual delivery, retry attempt và outcome.
-3. **SMQ Console:** xem `DelaySeconds` queue, retention, NumberOfMessagesDelayed và visibility timeout.
-4. **RabbitMQ Console:** xem exchange type, delay header/protocol, DLX bindings, retry policy, max delay/TTL của instance.
-5. **EventBridge:** liệt kê custom time trigger sources, cron timezone, event rules/targets và retry configuration.
-6. **FC:** xem time triggers, cron expressions, function aliases, async settings mà không thay.
-7. **CloudFlow:** xem scheduled workflow executions, Wait states/seconds và error reports.
-8. **RDS:** nếu chỉ có metadata quyền đọc, kiểm tra số jobs đang `SCHEDULED`, tuổi outbox và due backlogs trên dashboard được phép.
-9. **CloudMonitor/SLS:** xem p95/p99 activation lag và application errors.
-10. **Billing:** đối chiếu resource owner, region, time window và các meter thực tế.
+1. **RocketMQ Console:** verify `MessageType=Delay`, edition, consumer group, and scheduling window.
+2. Inspect **Message Trace** on a test record: send timestamp, preset `dueAt`, delivery timestamp, retry attempts, and result.
+3. **SMQ Console:** check queue `DelaySeconds`, retention, `NumberOfMessagesDelayed`, and visibility timeout.
+4. **RabbitMQ Console:** review exchange type, delay headers/protocols, DLX bindings, retry rules, and instance delay/TTL caps.
+5. **EventBridge:** list Time Trigger sources, cron timezones, rules/targets, and retry settings.
+6. **FC:** read time triggers, cron expressions, aliases, and async invocation configs without modifying anything.
+7. **CloudFlow:** inspect workflow histories, `Wait.Seconds` steps, and error logs.
+8. **RDS:** with metadata read access, inspect `SCHEDULED` counts, outbox age, and due backlogs via authorized dashboards.
+9. **CloudMonitor / SLS:** check p95/p99 activation lag and application errors.
+10. **Billing:** confirm resource owners, regions, active windows, and billing meters.
 
-**Không tạo/delete topic/queue, không gửi messages vào production, không pause consumer group, không redrive DLQ và không thử failover** trong lab chỉ đọc.
+**Never create/delete topics or queues, send production test messages, pause groups, redrive DLQs, or trigger failovers** during a read-only audit.
 
-### Mẫu báo cáo kết quả
+### Result Report Template
 
 ~~~text
 Module: CLOUD_PROVIDERS_ALIBABA
-Lesson: Delayed message và tác vụ chạy theo thời điểm
+Lesson: Delayed message and time-triggered tasks
 Service / Environment / Region / Instance Edition:
 Business task type / owner / SLO:
 Time semantics: relative delay / UTC dueAt / timezone cron:
@@ -1398,156 +1397,154 @@ Out-of-window and immediate-delivery safeguards:
 Test evidence, incidents, Go/No-Go, reviewers:
 ~~~
 
-## 30. Troubleshooting: message “không chạy đúng giờ”
+## 30. Troubleshooting: Messages "Not Running on Time"
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | Verification step |
 |---|---|---|
-| RocketMQ timer chạy **ngay** | Timestamp quá khứ/ngoài window | Producer validation, topic type, timestamp ms vs s |
-| RocketMQ message gửi bị reject | Topic không phải `Delay` hoặc permission/quota | Topic MessageType, producer logs |
-| RocketMQ đến hạn nhưng consumer chưa nhận | Broker ready backlog, consumer downtime/lag | Message Trace/consumer group metrics |
-| RocketMQ message không thấy trước dueAt | Đang ở Scheduled storage, đúng behavior | Preset delivery timestamp, traces |
-| Không hủy được RocketMQ message | Broker không hỗ trợ revoke | Generation check + RDS job state |
-| SMQ message không thấy | `DelaySeconds` chưa hết hoặc đang Invisible | Queue delay, NumberOfMessagesDelayed, visibility |
-| SMQ `DelaySeconds=0` vẫn bị delay | Queue-level delay >0 ghi đè message 0 | Queue configuration/priority rules |
-| SMQ xử lý hai lần | Visibility hết trước khi worker xong | ReceiptHandle, ChangeMessageVisibility, idempotency |
-| RabbitMQ short TTL đến trễ | TTL/DLX head-of-line blocking | Queue order/TTL, chuyển native delay |
-| RabbitMQ delayed message chạy ngay | Native `delay` vượt instance max | Cluster limits, header values |
-| RabbitMQ `basic.get` nhận trễ | Pull có thể chưa tới node giữ delayed message | Chuyển `basic.consume` push mode |
-| EventBridge cron chạy sai giờ | UTC vs Asia timezone hoặc 5/6-field confusion | Cron settings, event timestamps |
-| FC timer chạy trùng/overlap | Handler dài hơn interval, retry/redeployment | RunId/lease, function alias |
-| CloudFlow Wait bị invalid | Chọn duration vượt Standard/Express limit | Wait.Seconds, flow mode |
-| “Đã thanh toán nhưng bị đóng order” | Blind timeout consumer hoặc callback race | DB status/paidAt, reconciliation state |
-| Đơn không bao giờ hết hạn | Outbox chưa publish, MQ expiry, consumer outage | Outbox age + due job reconciler |
-| Sau resend email gửi hai lần | Missing idempotency key/ledger | Unique effect key and provider response |
-| DLQ tăng liên tục | Poison message/schema mismatch/DB outage | Failure codes, message body version |
-| Retry storm tạo 429 | Consumer concurrency vượt downstream capacity | Rate cap, retry jitter, circuit breaker |
-| Tất cả jobs 09:00 chậm | Massive synchronized burst | Distribute when SLA allows, capacity plan |
-| Message biến mất khi vượt retention | Broker cleanup/queue retention | Retention and DLQ policy, job store recovery |
-| Chi phí tăng không rõ | Retry loops, duplicate schedule/polling, log volume | Message attempts, triggers, FC invocations, billing |
-| Token/callback spoof | Không validate producer/source/auth | RAM/VPC/signed requests/nonce |
-| Mất task sau region outage | Không có authoritative schedule/RTO plan | DB snapshots/outbox, regional routing |
-| App deploy đổi schema làm timer lỗi | Messages cũ vẫn có `schemaVersion=1` | Backward-compatible parser/consumer rollout |
+| RocketMQ timer runs **immediately** | Past timestamp or outside window | Check producer range validator, topic type, ms vs. s |
+| RocketMQ delayed publish rejected | Topic is not `Delay` or missing ACL/quota | Verify topic `MessageType` and producer logs |
+| Past `dueAt` yet consumer receives nothing | Broker `Ready` backlog or consumer outage/lag | Check Message Trace and consumer-group lag |
+| RocketMQ message invisible before `dueAt` | Sitting in scheduled storage (expected) | Check preset delivery timestamp in traces |
+| Cannot cancel sent RocketMQ message | Broker lacks revocation API | Rely on `generation` checks + RDS job state |
+| SMQ message invisible | `DelaySeconds` remaining or checked out (`Invisible`) | Check queue delay, `NumberOfMessagesDelayed`, visibility |
+| SMQ `DelaySeconds=0` still delays | Positive queue-level `DelaySeconds` overrides 0/omitted | Review queue defaults and priority rules |
+| SMQ runs job twice | Visibility expired before worker finished | Check `ReceiptHandle`, `ChangeMessageVisibility`, idempotency |
+| RabbitMQ short TTL arrives late | TTL/DLX head-of-line blocking | Review queue ordering/TTL; move to native delay |
+| RabbitMQ delayed message delivers immediately | Native `delay` exceeds instance max | Verify Cluster limits and header value |
+| RabbitMQ `basic.get` observes lag | Pull hits different broker node | Switch to `basic.consume` push mode |
+| EventBridge cron fires at wrong hour | UTC vs. local timezone or 5/6-field confusion | Inspect cron timezone and emitted timestamps |
+| FC timer runs duplicate/overlapping jobs | Runtime exceeds interval, retries, or alias overlap | Add `runId`/lease and pin aliases |
+| CloudFlow `Wait` rejected as invalid | Exceeded Standard/Express `Seconds` limit | Check `Wait.Seconds` and workflow mode |
+| "Paid order got expired anyway" | Blind timeout consumer or webhook race | Check DB status/`paidAt` and reconciliation state |
+| Orders never expire | Outbox stuck, MQ expired, consumer stopped | Inspect outbox age and overdue reconciler |
+| Resend sends duplicate emails | Missing idempotency key/ledger | Verify unique effect keys and provider logs |
+| DLQ grows continuously | Poison payload, schema mismatch, DB outage | Check error codes and payload `schemaVersion` |
+| Retry storm sparks 429s | Consumer concurrency exceeds downstream cap | Add rate caps, jitter, and circuit breakers |
+| Every 09:00 job lags badly | Synchronized thundering herd | Stagger with jitter (where legal) and right-size capacity |
+| Messages vanish after retention | Queue/broker expiry | Verify retention, DLQs, and DB schedule recovery |
+| Unexplained cost spike | Retry loops, double crons, unindexed scans, log volume | Inspect delivery attempts, FC invocations, and billing |
+| Spoofed webhook/timer action | Unauthenticated producer or public webhook | Enforce RAM, VPC, request signatures, and nonces |
+| Lost jobs after region outage | Lacked durable schedule DB or RTO plan | Check DB snapshots, outbox, regional failover runbook |
+| Deploy breaks older timers | Inflight v1 events rejected by v2 parser | Restore backward-compatible parsing |
 
-### 30.1. Quy trình điều tra nhanh theo timestamp
+### 30.1. Fast Timestamp-Based Triage Procedure
 
-1. Tìm **business task ID**, `dueAtUtc` và current generation trong DB.
-2. Kiểm tra **producer request / broker ACK / publish result**.
-3. Kiểm tra **topic/queue type, delay value, max window, timezone và unit seconds/ms**.
-4. Phân biệt message ở **Scheduled, Ready, Inflight, RetryWait hay DLQ**.
-5. Đo **t_ready, t_delivery, t_started, t_completed** nếu traces có.
-6. Kiểm tra **consumer group lag, concurrency, errors và downstream rate limits**.
-7. Nếu message stale/canceled, xác nhận no-op là đúng **business outcome**, không “lỗi broker”.
-8. Kiểm tra **outbox due jobs** chưa publish; chạy reconciliation theo runbook được duyệt.
-9. Xác minh security/PII exposure và audit nếu có replay.
-10. Ghi timeline, root cause, data impact, compensation, cost và test tái diễn.
+1. Look up the **business task ID**, `dueAtUtc`, and current `generation` in DB.
+2. Check **producer request, broker ACK, and publish outcome**.
+3. Confirm **topic/queue type, delay value, max window, timezone, and ms vs. s units**.
+4. Locate whether the message sits in **`Scheduled`, `Ready`, `Inflight`, `RetryWait`, or `DLQ`**.
+5. Measure **`t_ready`, `t_delivery`, `t_started`, and `t_completed`** from traces.
+6. Inspect **consumer lag, concurrency, error logs, and downstream rate limits**.
+7. If stale or canceled, confirm no-op was the **intended business outcome**, not a broker bug.
+8. Sweep **un-dispatched due outbox rows** and run approved reconciliation.
+9. Check security/PII logs and audit trails for any replays.
+10. Document timeline, root cause, data impact, compensations, cost, and regression tests.
 
-## 31. Những ngộ nhận phải loại bỏ
+## 31. Misconceptions to Eliminate
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| “Delayed message luôn xử lý chính xác đúng mili giây.” | Timestamp precision khác actual consumption latency; queue backlog/consumer lag có thể lớn. |
-| “Message đã Ready nghĩa nghiệp vụ đã xong.” | Consumer phải đọc, commit state và ACK. |
-| “RocketMQ 5.x message nào cũng hẹn giờ được.” | Topic phải có `MessageType=Delay`. |
-| “RocketMQ tất cả edition hỗ trợ 40 ngày.” | Standard/serverless Pro 7 ngày; Pro/Platinum non-serverless 40 ngày (2026). |
-| “Gửi RocketMQ timestamp quá xa sẽ tự từ chối an toàn.” | Tài liệu cảnh báo có thể được giao **ngay**. |
-| “Có thể hủy RocketMQ delayed message đã gửi.” | Không hỗ trợ revoke; dùng generation/current-state checks. |
-| “SMQ delay 7 ngày rồi giữ thêm 7 ngày chắc chắn.” | Retention và scheduling có quy tắc riêng; phải kiểm tra expiry. |
-| “SMQ DelaySeconds=0 luôn bỏ qua queue delay.” | Nếu queue-level delay >0, message-level 0/absent dùng queue delay. |
-| “SMQ visibility timeout là initial delay.” | Visibility chỉ bắt đầu sau khi consumer ReceiveMessage. |
-| “RabbitMQ luôn cần cài delayed plugin.” | ApsaraMQ RabbitMQ hỗ trợ native delay trong 2026. |
-| “RabbitMQ TTL/DLX có thể lập lịch mọi duration chính xác.” | Head-of-line blocking có thể làm message trễ. |
-| “RabbitMQ không cần kiểm tra max delay.” | Giá trị vượt max của instance có thể được giao ngay. |
-| “EventBridge fixed-period trigger tạo schedule riêng cho từng order.” | Nó tạo recurring events; per-order deadlines cần job state. |
-| “FC time trigger tự hiểu 09:00 Việt Nam.” | UTC mặc định; phải convert hoặc configure timezone. |
-| “FC async delay có thể hẹn 2 ngày.” | `x-fc-async-delay` trong (0,3600) giây theo tài liệu. |
-| “CloudFlow Wait Standard có thể chờ 90 ngày.” | Tài liệu Wait state giới hạn 1–300 giây; Express 1–20 giây. |
-| “Broker retry là cách tốt nhất để đợi thanh toán 30 phút.” | Business timeout nên dùng delayed scheduling; retry chỉ cho errors. |
-| “Message ID unique nghĩa payment không thể bị thu hai lần.” | Cần business idempotency key + ledger/provider controls. |
-| “DB insert rồi MQ send là atomic.” | Có dual-write gap; dùng transactional outbox. |
-| “Consumer ACK trước khi commit DB sẽ tối ưu an toàn.” | Process crash sau ACK gây mất business effect. |
-| “Producer ACK timeout chắc chắn message không tồn tại.” | Message có thể đã được broker nhận; cần retry/dedup. |
-| “Đã thanh toán thì có thể bỏ qua payment/timeout race.” | Phải kiểm tra state chính thống và callback timing. |
-| “Change schedule chỉ cần gửi message mới.” | Old timer còn tồn tại; dùng generation fencing. |
-| “Nhiều workers bảo đảm giải quyết 1 triệu emails trong 1 giây.” | Phụ thuộc downstream throughput và concurrency. |
-| “DLQ là kho lưu dữ liệu vĩnh viễn.” | Retention/configuration riêng, phải monitor và có recovery. |
-| “Thêm cron bản thứ hai làm HA mà không sao.” | Có thể tạo duplicate executions; cần single-leader/leases. |
-| “Tắt consumer thì future jobs tự biến mất.” | Message có thể ở Scheduled/Ready và xử lý khi consumer hồi phục. |
-| “Một metric success của MQ đủ chứng minh kinh doanh hoàn tất.” | Cần business state và end-to-end completion SLO. |
+| "Delayed messages execute to the exact millisecond." | Timestamp precision differs from end-to-end consumption latency behind queues/lag. |
+| "`Ready` means the business work is finished." | Consumers must still pull, commit DB state, and ACK. |
+| "Any RocketMQ 5.x topic supports scheduled delivery." | Topic must be `MessageType=Delay`. |
+| "Every RocketMQ edition supports 40 days." | Standard/Serverless Pro cap at 7 days; Pro/Platinum non-serverless allow 40 days (2026). |
+| "Out-of-range RocketMQ timestamps reject safely." | Docs warn out-of-window or past timestamps can deliver **immediately**. |
+| "Sent RocketMQ delayed messages can be canceled." | Revocation is unsupported; use generation and state checks. |
+| "SMQ 7-day delay guarantees another 7 days of retention afterward." | Retention and delay follow separate expiry rules—check bounds. |
+| "SMQ `DelaySeconds=0` bypasses queue defaults." | Positive queue-level delays govern when message-level delay is 0 or omitted. |
+| "SMQ visibility timeout is an initial delay." | Visibility only starts when a consumer calls `ReceiveMessage`. |
+| "Alibaba Cloud RabbitMQ requires manually installing delay plugins." | Managed ApsaraMQ RabbitMQ supports native and compatible delays in 2026. |
+| "RabbitMQ TTL/DLX schedules mixed delays accurately." | Head-of-line blocking delays shorter TTLs behind longer ones. |
+| "RabbitMQ needs no max-delay validation." | Values above instance max can deliver immediately. |
+| "EventBridge fixed-period triggers create per-order schedules." | Triggers emit periodic events; per-order timers require a DB job table. |
+| "FC time triggers default to `09:00 Vietnam` automatically." | UTC is default; convert or configure timezone explicitly. |
+| "FC async delay handles 2-day schedules." | `x-fc-async-delay` is limited to `(0, 3600)` seconds per docs. |
+| "CloudFlow Standard `Wait` holds 90 days." | `Wait` caps at 1–300 s (Standard) and 1–20 s (Express). |
+| "Broker retry is best for 30-minute payment waits." | Business timers use delayed scheduling; retries handle failures. |
+| "Unique MQ message IDs stop double payments." | Business idempotency keys and ledger/provider controls are mandatory. |
+| "DB insert followed by MQ send is atomic." | Exposes a dual-write gap; use a transactional outbox. |
+| "Consumer ACK before DB commit is fast and safe." | Crashing after ACK causes silent business data loss. |
+| "Producer ACK timeout guarantees the broker never stored it." | Broker may have persisted it; retry safely with dedupe. |
+| "Once paid, payment/timeout races don't matter." | Check authoritative state and callback cutoffs explicitly. |
+| "Rescheduling only needs sending a new delayed message." | Stale timer still fires; enforce `generation` fencing. |
+| "More workers deliver 1M emails in 1 second." | Downstream provider throughput limits dictate minimum duration. |
+| "DLQs retain messages forever." | Retention/configs vary; monitor and build recovery workflows. |
+| "Deploying a duplicate cron adds free HA." | Causes double runs without single-leader leases. |
+| "Stopping consumers deletes pending future jobs." | Messages stay `Scheduled`/`Ready` and run once consumers restart. |
+| "MQ delivery success metrics prove business completion." | Track DB business state and end-to-end completion SLOs. |
 
-## 32. Câu hỏi tự đánh giá
+## 32. Self-Assessment Questions
 
-1. Delayed delivery khác retry backoff và cron recurrence thế nào?
-2. Mối quan hệ giữa `t_due`, `t_started` và `t_completed`?
-3. Vì sao broker timestamp precision milliseconds không bảo đảm business operation trong 1 ms?
-4. RocketMQ 5.x yêu cầu loại topic nào để gửi scheduled message?
-5. RocketMQ Standard/Pro/Platinum có max delay bao nhiêu theo tài liệu 10/2026?
-6. Điều gì xảy ra nếu RocketMQ `deliveryTimestamp` ngoài window?
-7. Vì sao RocketMQ không thể “cancel message”, và consumer xử lý cancellation bằng cách nào?
-8. SMQ `DelaySeconds=0` có thể vẫn trì hoãn nếu queue-level config thế nào?
-9. Phân biệt SMQ Delayed, Visible, Invisible và Deleted.
-10. Vì sao visibility timeout quá ngắn khiến cùng job bị xử lý đồng thời?
-11. RabbitMQ native header `delay` khác plugin `x-delay` như thế nào?
-12. Vì sao TTL/DLX RabbitMQ có head-of-line blocking?
-13. RabbitMQ nên dùng `basic.consume` hay `basic.get` cho native delayed delivery và vì sao?
-14. EventBridge time trigger dùng cron mấy trường, timezone mặc định là gì?
-15. FC time trigger cho 09:00 Việt Nam cần nhập cron UTC nào?
-16. FC `x-fc-async-delay` giới hạn ở khoảng giây nào?
-17. CloudFlow Wait Standard và Express được tạm dừng bao lâu?
-18. Vì sao một reminder 90 ngày không gửi trực tiếp vào RocketMQ 7/40-day window?
-19. Transactional outbox giải quyết lỗi DB commit và broker send không đồng bộ ra sao?
-20. Vì sao outbox vẫn có thể publish duplicate messages?
-21. Khi consumer crash sau DB commit nhưng trước ACK, hệ khôi phục an toàn thế nào?
-22. Vì sao một `OrderTimeoutCheck` phải đọc trạng thái hiện tại trước khi expire?
-23. Nếu khách thanh toán thành công nhưng callback tới trễ, state machine cần thêm quy tắc nào?
-24. Generation token chống timer cũ sau reschedule như thế nào?
-25. Vì sao `messageId` không đủ làm idempotency key?
-26. DLQ nên chứa metadata gì và vì sao không replay hàng loạt vô điều kiện?
-27. Nếu 1 triệu messages due trong một giây và downstream 5.000/s, thời gian xử lý tối thiểu?
-28. Khi được phép jitter trong 5 phút, nó giúp giảm burst thế nào?
-29. Cron chạy mỗi 5 phút nhưng task mất 8 phút — phải giải quyết overlap ra sao?
-30. Lịch ở timezone DST có trường hợp skip/duplicate thế nào?
-31. Những metrics nào chứng minh deadline SLO thật, không chỉ broker delivery?
-32. Nếu RocketMQ topic trả `TOO_MANY_REQUESTS`, nên kiểm tra những quota/consumer metrics nào?
-33. Liệt kê ít nhất sáu thành phần chi phí của delayed message architecture.
-34. Outbox và DB reconciler bảo vệ RPO/khôi phục sự cố region như thế nào?
-35. Khi nào cần RabbitMQ native delay hơn TTL/DLX?
-36. Một system chỉ dựa broker retention để giữ obligation 180 ngày có phù hợp không?
-37. Vì sao payload chỉ nên chứa `orderId/generation/dueAt` thay vì thông tin khách hàng?
-38. User revoke consent nhưng reminder đang chờ broker; consumer phải làm gì?
-39. Một proposal ghi “mọi scheduled task có exactly-once vì MQ có ACK” thiếu điều gì?
-40. Những bằng chứng Go/No-Go nào cần có trước deploy production?
+1. How does delayed delivery differ from retry backoff and recurring cron?
+2. How do `t_due`, `t_started`, and `t_completed` relate?
+3. Why doesn't millisecond broker precision guarantee 1 ms business execution?
+4. Which RocketMQ 5.x topic type accepts scheduled messages?
+5. What are RocketMQ Standard vs. Pro/Platinum max delays per October 2026 docs?
+6. What happens if RocketMQ `deliveryTimestamp` exceeds the window?
+7. Why can't RocketMQ cancel sent delayed messages, and how do consumers handle cancellations?
+8. Why can SMQ `DelaySeconds=0` still experience a delay?
+9. Contrast SMQ `Delayed`, `Visible`, `Invisible`, and `Deleted`.
+10. Why does an overly short visibility timeout cause concurrent duplicate runs?
+11. How does RabbitMQ's native `delay` header differ from plugin-style `x-delay`?
+12. Why does RabbitMQ TTL/DLX exhibit head-of-line blocking?
+13. Why prefer `basic.consume` over `basic.get` for RabbitMQ native delayed messages?
+14. How many fields does EventBridge cron take, and what is its default timezone?
+15. What UTC cron expression fires an FC time trigger at 09:00 Vietnam time?
+16. What range of seconds does FC `x-fc-async-delay` allow?
+17. What are the pause limits on CloudFlow Standard vs. Express `Wait` states?
+18. Why shouldn't a 90-day reminder go straight into RocketMQ's 7/40-day window?
+19. How does a transactional outbox resolve DB commit vs. broker publish races?
+20. Why can an outbox still publish duplicate messages?
+21. How does the system recover safely when a consumer crashes after DB commit before ACK?
+22. Why must `OrderTimeoutCheck` inspect live DB state before expiring an order?
+23. When a successful payment webhook arrives late, what state-machine rule is needed?
+24. How do `generation` tokens neutralize obsolete timers after rescheduling?
+25. Why is MQ `messageId` inadequate as a business idempotency key?
+26. What metadata belongs in a DLQ, and why never bulk-replay blindly?
+27. If 1M messages come due in 1 second ahead of a 5,000/s downstream API, what is the minimum processing time?
+28. When 5-minute jitter is permitted, how does it tame burst peaks?
+29. A 5-minute cron takes 8 minutes to run—how do you prevent overlap hazards?
+30. How do DST transitions cause skipped or double runs in local-time schedules?
+31. Which metrics validate true deadline SLOs rather than mere broker delivery?
+32. When a RocketMQ topic returns `TOO_MANY_REQUESTS`, which quotas and metrics should you inspect?
+33. List at least six cost components of a delayed-messaging architecture.
+34. How do outboxes and DB reconcilers safeguard RPO during a regional outage?
+35. When is RabbitMQ native delay preferable to TTL/DLX?
+36. Should a system rely purely on broker retention to hold 180-day obligations?
+37. Why keep payloads stripped down to `orderId`/`generation`/`dueAt` instead of full customer details?
+38. A user revokes marketing consent while a reminder waits in the broker—what must the consumer do?
+39. What is missing from a design claiming "scheduled tasks get exactly-once because MQ has ACKs"?
+40. What Go/No-Go evidence is mandatory prior to production deployment?
 
-## 33. Tài liệu Alibaba Cloud chính thức
+## 33. Official Alibaba Cloud Documentation
 
-Các đường dẫn dưới đây được đối chiếu tới **29/11/2026**. Trước khi triển khai thật, phải kiểm tra **region, instance edition, topic/queue config, feature availability, SDK version và billing SKU** của tài khoản. Các tài liệu này **không phải cam kết chính xác giờ hoàn tất nhiệm vụ**.
+All links below were checked against documentation through **2026-11-29**. Before production rollout, re-verify **region, edition, topic/queue settings, feature availability, SDK versions, and billing SKUs** for your account. These documents **do not guarantee exact business completion timestamps**.
 
-1. [ApsaraMQ RocketMQ 5.x — Scheduled and delayed messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/scheduled-and-delayed-messages): Delay topic, timestamp ms, 7/40 ngày, out-of-range immediate delivery, cancellation limitation; 10/10/2026.
-2. [RocketMQ 5.x — Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries): Push vs Simple, retry policy và invisible duration, 06/2026.
-3. [RocketMQ 5.x — Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages): Normal/FIFO dead-letter topics, không dùng Delay/Transaction hoặc origin.
-4. [RocketMQ 5.x — Message traces](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces): scheduled dueAt và actual delivery/consume timeline.
-5. [RocketMQ 5.x — Message sending retry and throttling](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sending-retry-and-throttling): producer retry, broker flow control, error 530/215.
-6. [RocketMQ 5.x — SLA and idempotency best practices](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/use-cases/best-practices-for-cloud-message-queue-rocketmq-5-x-based-on-sla): re-send uncertainty và business keys.
-7. [RocketMQ 5.x — Usage limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits): message types, quotas/retries.
-8. [SMQ/MNS — Delayed messages](https://www.alibabacloud.com/help/en/mns/developer-reference/delayed-messages): DelaySeconds 0–604800, message override, lifecycle và monitoring.
-9. [SMQ/MNS — Message visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/visible-messages): visibility timeout sau ReceiveMessage.
-10. [SMQ/MNS — Change message visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/changemessagevisibility): extend invisibility by ReceiptHandle.
-11. [SMQ/MNS — Queue model limits](https://www.alibabacloud.com/help/en/mns/product-overview/limits): retention, message size, batch, long polling.
-12. [SMQ/MNS — Message trace](https://www.alibabacloud.com/help/en/mns/user-guide/message-track): dueAt/delivery state and consumption sessions.
+1. [ApsaraMQ RocketMQ 5.x — Scheduled and delayed messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/scheduled-and-delayed-messages): Delay topic, millisecond timestamps, 7/40-day caps, out-of-window immediate delivery, cancellation limits (2026-10-10).
+2. [RocketMQ 5.x — Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries): Push vs. SimpleConsumer, retry policies, and `InvisibleDuration` (2026-06).
+3. [RocketMQ 5.x — Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages): Normal/FIFO dead-letter topics; no Delay/Transaction or source-topic targets.
+4. [RocketMQ 5.x — Message traces](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces): scheduled `dueAt` and actual delivery/consume timelines.
+5. [RocketMQ 5.x — Message sending retry and throttling](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sending-retry-and-throttling): producer retries, broker flow control, errors 530/215.
+6. [RocketMQ 5.x — SLA and idempotency best practices](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/use-cases/best-practices-for-cloud-message-queue-rocketmq-5-x-based-on-sla): uncertain resends and business keys.
+7. [RocketMQ 5.x — Usage limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits): message types, quotas, retries.
+8. [SMQ/MNS — Delayed messages](https://www.alibabacloud.com/help/en/mns/developer-reference/delayed-messages): `DelaySeconds` 0–604,800, overrides, lifecycle, monitoring.
+9. [SMQ/MNS — Message visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/visible-messages): visibility timeout post-`ReceiveMessage`.
+10. [SMQ/MNS — Change message visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/changemessagevisibility): extending invisibility via `ReceiptHandle`.
+11. [SMQ/MNS — Queue model limits](https://www.alibabacloud.com/help/en/mns/product-overview/limits): retention, message sizes, batching, long polling.
+12. [SMQ/MNS — Message trace](https://www.alibabacloud.com/help/en/mns/user-guide/message-track): `dueAt`/delivery state and consumption sessions.
 13. [SMQ/MNS — Delayed message count](https://www.alibabacloud.com/help/en/mns/support/what-do-the-message-count-number-of-active-messages-and-number-of-delayed-messages-indicate): visible and delayed backlog metrics.
-14. [RabbitMQ — Delayed messages](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/delayed-messages): native delay, plugin x-delay, TTL/DLX, head-of-line; 03/2026.
-15. [RabbitMQ — Message TTL](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/message-ttl): queue/message TTL và interaction with delay.
-16. [RabbitMQ — Dead-letter exchange](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/dead-letter-exchange): DLX routing, retries and loop prevention; 09/2026.
-17. [RabbitMQ — FAQ](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/support/rabbitmq-faq): retention, TTL, purging, prefetch; 10/2026.
-18. [EventBridge — Time-triggered custom event source](https://www.alibabacloud.com/help/en/eventbridge/user-guide/create-a-custom-event-source-of-the-time-trigger-type): fixed period, six-field cron/timezone, 07/2026.
-19. [EventBridge — Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules): event pattern, target routing, max 5 same-region targets.
-20. [EventBridge — Retry and DLQ policies](https://www.alibabacloud.com/help/en/eventbridge/retry-policies-and-dead-letter-queues): event delivery retries and dead-letter destinations.
-21. [Function Compute — Time triggers](https://www.alibabacloud.com/help/en/functioncompute/time-triggers): interval/custom time/cron, UTC default, CRON_TZ; 03/2026.
-22. [Function Compute — Async invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation): header `x-fc-async-delay`, retries and message lifetime.
-23. [Function Compute — Retry error handling](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2): sync vs async and retry billing.
-24. [CloudFlow — Time-based scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling): recurring workflow via EventBridge; 09/2026.
-25. [CloudFlow — Wait state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait): Standard 1–300s, Express 1–20s.
+14. [RabbitMQ — Delayed messages](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/delayed-messages): native delays, `x-delay`, TTL/DLX, head-of-line blocking (2026-03).
+15. [RabbitMQ — Message TTL](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/message-ttl): queue/message TTL interaction with delays.
+16. [RabbitMQ — Dead-letter exchange](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/developer-reference/dead-letter-exchange): DLX routing, retries, loop guards (2026-09).
+17. [RabbitMQ — FAQ](https://www.alibabacloud.com/help/en/apsaramq-for-rabbitmq/support/rabbitmq-faq): retention, TTL, purging, prefetch (2026-10).
+18. [EventBridge — Time-triggered custom event source](https://www.alibabacloud.com/help/en/eventbridge/user-guide/create-a-custom-event-source-of-the-time-trigger-type): fixed period, 6-field cron/timezone (2026-07).
+19. [EventBridge — Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules): patterns, target routing, max 5 same-region targets.
+20. [EventBridge — Retry and DLQ policies](https://www.alibabacloud.com/help/en/eventbridge/retry-policies-and-dead-letter-queues): event delivery retries and dead-letter targets.
+21. [Function Compute — Time triggers](https://www.alibabacloud.com/help/en/functioncompute/time-triggers): interval/custom/cron, UTC default, `CRON_TZ` (2026-03).
+22. [Function Compute — Async invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation): header `x-fc-async-delay`, retries, message lifetimes.
+23. [Function Compute — Retry error handling](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2): sync vs. async and retry billing.
+24. [CloudFlow — Time-based scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling): recurring workflows via EventBridge (2026-09).
+25. [CloudFlow — Wait state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait): Standard 1–300 s, Express 1–20 s.
 26. [CloudFlow — Workflow scheduling architecture](https://www.alibabacloud.com/help/en/serverless-workflow/latest/introduction-to-workflow-scheduling): event triggers, sync/async workflow modes.
 
-**Kết luận:** delayed message không phải chiếc đồng hồ đảm bảo business task chạy đúng một mili giây, và **đã gửi broker không đồng nghĩa có thể hủy**. Để xây dựng tác vụ chạy theo thời điểm đáng tin cậy trên Alibaba Cloud, cần chọn **đúng hình thức: per-object delayed message, recurring cron hay short workflow wait**, hiểu **scheduling window, units/UTC, retention và retry**, lưu **deadline và generation trong source of truth**, dùng **transactional outbox, conditional transition và idempotency**, có **reconciliation + DLQ**, đo **deadline-to-completion p99** và dự toán **burst capacity/TCO**. Mục tiêu cuối cùng là **trạng thái nghiệp vụ đúng và có thể khôi phục**, không chỉ là một message đến consumer.
-
-
+**Conclusion:** Delayed messages are not clocks that force business tasks to finish on a millisecond boundary, and **once sent to a broker they generally cannot be revoked**. Reliable time-based execution on Alibaba Cloud comes from picking the **right primitive—per-entity delayed messages, recurring crons, or brief workflow waits—while mastering scheduling windows, UTC/timezones, retention, and retries**, keeping **deadlines and generations inside an authoritative DB**, and combining **transactional outboxes, conditional transitions, idempotency, reconciliation + DLQs**, deadline-to-completion p99 monitoring, and burst/TCO planning. The real goal is **consistent, recoverable business state**, not merely delivering a message to a consumer.

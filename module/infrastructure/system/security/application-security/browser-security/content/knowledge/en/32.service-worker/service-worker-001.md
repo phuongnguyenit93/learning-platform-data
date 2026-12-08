@@ -1,34 +1,34 @@
-# Service worker là gì?
+# What is a service worker?
 
-> **Chương:** Service worker  
-> **Mục tiêu:** Hiểu service worker là một worker chạy theo sự kiện, hoạt động độc lập với vòng đời của trang và có thể đứng giữa các request của những client được kiểm soát. Biết cách đăng ký, phạm vi hoạt động, vòng đời install/activate, xử lý fetch, hỗ trợ offline, cập nhật và các ranh giới bảo mật cơ bản.
+> **Chapter:** Service worker  
+> **Objective:** Understand that a service worker is an event-driven worker operating independently of the page's lifecycle and capable of intercepting requests from controlled clients. Learn how registration, scope, the install/activate lifecycle, fetch handling, offline support, updates, and basic security boundaries work.
 
-## 1. Service worker là gì?
+## 1. What is a service worker?
 
-**Service worker** là một script JavaScript mà browser chạy trong một worker context riêng, tách khỏi main thread và document của trang web. Nó được đăng ký cho một origin và một phạm vi URL (scope), sau đó có thể nhận các sự kiện từ browser như install, activate, fetch, push hoặc một số sự kiện nền khác.
+A **service worker** is a JavaScript script that the browser runs in a separate worker context, isolated from the main thread and the web page's document. It is registered for an origin and a URL range (scope), and can then receive events from the browser such as install, activate, fetch, push, or certain other background events.
 
-Service worker thường được dùng để:
+Service workers are commonly used to:
 
-- Phục vụ trang hoặc tài nguyên đã lưu khi mạng không khả dụng.
-- Kiểm soát cách request được gửi tới network hoặc lấy từ Cache Storage.
-- Cập nhật ứng dụng web theo phiên bản.
-- Nhận push event và hiển thị notification khi nền tảng hỗ trợ.
-- Thực hiện một số tác vụ nền ngắn theo event như Background Sync ở browser hỗ trợ.
+- Serve stored pages or resources when the network is unavailable.
+- Control how requests are sent to the network or retrieved from Cache Storage.
+- Update web applications by version.
+- Receive push events and display notifications when supported by the platform.
+- Perform certain short event-driven background tasks such as Background Sync on supporting browsers.
 
-Service worker không phải một server luôn chạy. Browser có thể dừng worker khi không còn việc cần xử lý và khởi động lại khi có event phù hợp. Vì vậy, service worker phải được thiết kế theo mô hình **event-driven**: mỗi event bắt đầu một lần thực thi, hoàn thành công việc cần thiết rồi kết thúc.
+A service worker is not an always-running server. The browser can terminate the worker when there is no work left to process and restart it when a matching event occurs. Therefore, a service worker must be designed around an **event-driven** model: each event starts an execution, completes the necessary work, and ends.
 
-Service worker cũng không tự động làm website hoạt động offline. Ứng dụng phải chủ động cache tài nguyên và định nghĩa cách phản hồi khi request không thể tới network.
+Nor does a service worker automatically make a website work offline. The application must actively cache resources and define how to respond when a request cannot reach the network.
 
-## 2. Service worker nằm ở đâu trong kiến trúc web?
+## 2. Where does a service worker sit in the web architecture?
 
-Thông thường, trang đăng ký service worker qua `navigator.serviceWorker.register()`. Browser tải script, tạo registration và quản lý vòng đời của worker.
+Typically, a page registers a service worker via `navigator.serviceWorker.register()`. The browser fetches the script, creates a registration, and manages the worker's lifecycle.
 
 ```mermaid
 flowchart TD
-  U["Người dùng mở trang HTTPS"] --> P["Document / Main thread"]
+  U["User opens HTTPS page"] --> P["Document / Main thread"]
   P -->|"register('/sw.js')"| R["ServiceWorkerRegistration"]
   R --> W["Service worker script"]
-  P -->|"request từ client được kiểm soát"| F["fetch event"]
+  P -->|"request from controlled client"| F["fetch event"]
   F --> C["Cache Storage"]
   F --> N["Network"]
   C --> O["Response"]
@@ -38,86 +38,86 @@ flowchart TD
   B -->|"install / activate / push"| W
 ```
 
-Service worker có thể quyết định trả response từ cache, lấy response từ network hoặc tạo một response phù hợp. Quyền này chỉ áp dụng trong phạm vi và các client browser đang kiểm soát; nó không biến worker thành proxy tùy ý cho mọi ứng dụng trên thiết bị.
+A service worker can decide to return a response from the cache, fetch a response from the network, or construct an appropriate response. This capability only applies within the scope and to the clients the browser is controlling; it does not turn the worker into an arbitrary proxy for every application on the device.
 
-## 3. Service worker khác Web Worker như thế nào?
+## 3. How does a service worker differ from a Web Worker?
 
-Cả service worker và dedicated/shared worker đều chạy JavaScript ngoài main thread, nhưng mục đích và vòng đời khác nhau:
+Both service workers and dedicated/shared workers run JavaScript off the main thread, but their purpose and lifecycle differ:
 
-| Đặc điểm | Service worker | Dedicated Web Worker |
+| Characteristic | Service worker | Dedicated Web Worker |
 | --- | --- | --- |
-| Quan hệ với document | Được đăng ký theo origin và scope; có thể phục vụ nhiều tab/client phù hợp | Thường gắn với document tạo worker |
-| Vòng đời | Event-driven, browser có thể dừng và khởi động lại | Thường tồn tại khi worker/document còn hoạt động |
-| Mục đích thường gặp | Network interception, offline, push, background events | Tính toán nền, xử lý dữ liệu |
-| Truy cập DOM | Không | Không |
-| Giao tiếp | Message với client, event từ browser | Message với document/worker khác |
-| Có thể intercept fetch của client | Có, với client được kiểm soát và request thuộc phạm vi | Không có quyền kiểm soát request của document theo cách service worker |
+| Relationship to document | Registered per origin and scope; can serve multiple matching tabs/clients | Typically tied to the document that created the worker |
+| Lifecycle | Event-driven; the browser can terminate and restart it | Usually persists while the worker/document remains active |
+| Common purposes | Network interception, offline, push, background events | Background computation, data processing |
+| DOM access | No | No |
+| Communication | Messaging with clients, events from the browser | Messaging with the document/other workers |
+| Can intercept client fetches | Yes, for controlled clients and in-scope requests | Cannot control document requests the way a service worker does |
 
-Service worker không có `window`, `document` hoặc DOM. Global scope của nó là `ServiceWorkerGlobalScope`; dùng `self` để truy cập các API và event trong worker.
+A service worker has no `window`, `document`, or DOM. Its global scope is `ServiceWorkerGlobalScope`; use `self` to access APIs and events inside the worker.
 
-Worker cũng không dùng được `localStorage` của document. Khi cần lưu trạng thái qua nhiều lần worker được khởi động, hãy chọn IndexedDB hoặc Cache Storage theo loại dữ liệu; không coi biến JavaScript trong worker là nơi lưu trữ bền vững.
+The worker also cannot use the document's `localStorage`. When you need to persist state across multiple worker startups, choose IndexedDB or Cache Storage depending on the data type; do not treat JavaScript variables inside the worker as persistent storage.
 
-## 4. Điều kiện để đăng ký service worker
+## 4. Requirements to register a service worker
 
-Service worker yêu cầu **secure context**. Trong môi trường triển khai, trang và script thường phải được phục vụ qua HTTPS. Browser có ngoại lệ cho các địa chỉ phát triển như `localhost` theo quy tắc secure context.
+A service worker requires a **secure context**. In deployment environments, both the page and the script typically must be served over HTTPS. Browsers make an exception for development addresses such as `localhost` under secure context rules.
 
-Các điều kiện quan trọng:
+Key requirements:
 
-- Trang chạy trong secure context.
-- Browser hỗ trợ Service Worker API.
-- Script service worker được tải từ cùng origin với trang đăng ký.
-- Scope được yêu cầu nằm trong phạm vi script được phép kiểm soát.
-- Server trả JavaScript hợp lệ và không redirect script sang origin không phù hợp.
+- The page runs in a secure context.
+- The browser supports the Service Worker API.
+- The service worker script is loaded from the same origin as the registering page.
+- The requested scope is within the range the script is permitted to control.
+- The server returns valid JavaScript and does not redirect the script to an ineligible origin.
 
-Service worker không được đăng ký từ một trang HTTP thông thường trên mạng công cộng. Nó cũng không thể dùng một file script tùy ý từ CDN cross-origin làm service worker của trang.
+A service worker cannot be registered from a plain HTTP page on a public network. Nor can it use an arbitrary script file from a cross-origin CDN as the page's service worker.
 
-Kiểm tra hỗ trợ:
+Checking for support:
 
 ```js
 if ("serviceWorker" in navigator && window.isSecureContext) {
-  console.log("Có thể thử đăng ký service worker.");
+  console.log("Can attempt to register a service worker.");
 } else {
-  console.log("Browser hoặc context hiện tại chưa đáp ứng điều kiện.");
+  console.log("The current browser or context does not meet the requirements.");
 }
 ```
 
-Đăng ký service worker không đồng nghĩa người dùng đã cấp quyền camera, vị trí hay notification. Notification/Push có quy trình permission riêng.
+Registering a service worker does not mean the user has granted camera, location, or notification permissions. Notifications/Push have their own permission flow.
 
-## 5. Origin và scope xác định phạm vi kiểm soát
+## 5. Origin and scope determine the control boundary
 
-Service worker gắn với origin của script và một **scope**. Scope là phạm vi URL mà registration có thể kiểm soát.
+A service worker is bound to the script's origin and a **scope**. The scope is the URL range that the registration can control.
 
-Ví dụ:
+Example:
 
-- Trang: `https://app.example.com/shop/products`
+- Page: `https://app.example.com/shop/products`
 - Script: `https://app.example.com/sw.js`
 - Scope: `/`
 
-Worker có scope `/` có thể kiểm soát các page client thuộc đường dẫn của origin đó, bao gồm `/shop/`, nếu chúng được đăng ký/điều khiển phù hợp.
+A worker with scope `/` can control page clients under paths of that origin, including `/shop/`, if they are properly registered/controlled.
 
-Nếu script nằm tại `/shop/sw.js`, scope mặc định thường là `/shop/`. Trang bên ngoài `/shop/` không nằm trong phạm vi mặc định đó.
+If the script is located at `/shop/sw.js`, the default scope is typically `/shop/`. Pages outside `/shop/` do not fall within that default range.
 
-### Scope không phải origin khác
+### Scope does not cross origins
 
-Một service worker không thể kiểm soát trang trên origin khác. Ví dụ worker của `https://app.example.com` không kiểm soát được `https://payments.example.net`, dù hai trang thuộc cùng một sản phẩm.
+A service worker cannot control pages on a different origin. For example, a worker on `https://app.example.com` cannot control `https://payments.example.net`, even if both pages belong to the same product.
 
-Origin vẫn là ranh giới bảo mật. Scope chỉ thu hẹp phạm vi path bên trong origin.
+Origin remains the security boundary. Scope only narrows the path range within an origin.
 
 ### Service-Worker-Allowed
 
-Theo mặc định, scope không được mở rộng vượt quá thư mục chứa script. Server có thể cho phép phạm vi tối đa rộng hơn bằng response header `Service-Worker-Allowed` trên script worker.
+By default, the scope cannot be expanded beyond the directory containing the script. The server can allow a broader maximum scope by returning the `Service-Worker-Allowed` response header on the worker script.
 
-Ví dụ script nằm ở `/assets/sw.js`, nhưng response cho phép scope tối đa là root:
+For example, the script is at `/assets/sw.js`, but the response allows a maximum scope at the root:
 
 ```http
 Service-Worker-Allowed: /
 ```
 
-Khi đó trang có thể đăng ký với scope `/` nếu các điều kiện khác thỏa. Chỉ mở rộng scope khi thực sự cần; worker có quyền kiểm soát càng rộng thì lỗi hoặc script bị xâm phạm càng có tác động lớn.
+The page can then register with scope `/` if other conditions are met. Only widen the scope when truly necessary; the broader the worker's control, the greater the impact of a bug or compromised script.
 
-## 6. Đăng ký service worker từ trang
+## 6. Registering a service worker from a page
 
-Ví dụ trang đăng ký một worker ở root:
+Example of a page registering a worker at the root:
 
 ```js
 if ("serviceWorker" in navigator && window.isSecureContext) {
@@ -130,52 +130,52 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
 
       console.log("Service worker scope:", registration.scope);
     } catch (error) {
-      console.error("Không thể đăng ký service worker:", error);
+      console.error("Could not register service worker:", error);
     }
   });
 }
 ```
 
-Một số điểm cần hiểu:
+Key points to understand:
 
-- `register()` trả về Promise chứa `ServiceWorkerRegistration`.
-- Script URL và trang đăng ký phải cùng origin.
-- `scope` có thể được chỉ định; nếu bỏ qua, browser dùng scope mặc định dựa trên thư mục của script.
-- Lỗi đăng ký cần được bắt và ghi nhận để ứng dụng có thể tiếp tục hoạt động theo chế độ không có service worker.
-- Browser có thể cập nhật script đã đăng ký theo cơ chế update của nó.
+- `register()` returns a Promise resolving to a `ServiceWorkerRegistration`.
+- The script URL and the registering page must be same-origin.
+- `scope` can be specified; if omitted, the browser uses the default scope based on the script's directory.
+- Registration errors should be caught and logged so the application can continue operating without a service worker.
+- The browser can update the registered script according to its update mechanism.
 
-Đăng ký thường được gọi sau khi trang đã tải để tránh cạnh tranh với tài nguyên quan trọng trong lần render đầu. Không cần gọi lại `register()` ở mọi thao tác người dùng.
+Registration is usually called after the page has loaded to avoid competing with critical resources during the initial render. There is no need to call `register()` again on every user action.
 
-## 7. Vòng đời service worker
+## 7. Service worker lifecycle
 
-Service worker có các trạng thái chính:
+A service worker has the following main states:
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `installing` | Worker mới đang chạy quá trình cài đặt |
-| `installed` | Đã cài đặt; có thể đang chờ worker cũ nhường quyền |
-| `activating` | Đang chạy quá trình kích hoạt |
-| `activated` | Đã active và có thể xử lý event cho client phù hợp |
-| `redundant` | Worker không còn được sử dụng, ví dụ cài đặt thất bại hoặc bị thay thế |
+| `installing` | The new worker is running the installation process |
+| `installed` | Installed; may be waiting for the old worker to yield control |
+| `activating` | Running the activation process |
+| `activated` | Active and able to handle events for matching clients |
+| `redundant` | The worker is no longer in use, e.g., installation failed or it was replaced |
 
-Vòng đời khái quát:
+Overview of the lifecycle:
 
 ```mermaid
 stateDiagram-v2
   [*] --> installing
-  installing --> installed: install hoàn tất
-  installing --> redundant: install lỗi
-  installed --> activating: không còn client cũ / skipWaiting
-  activating --> activated: activate hoàn tất
-  activating --> redundant: lỗi
-  activated --> redundant: worker bị thay thế
+  installing --> installed: install complete
+  installing --> redundant: install failed
+  installed --> activating: no old clients left / skipWaiting
+  activating --> activated: activate complete
+  activating --> redundant: error
+  activated --> redundant: worker replaced
 ```
 
-Browser quản lý các trạng thái này. Trang không nên giả định worker luôn chạy hoặc luôn active ngay sau khi gọi `register()`.
+The browser manages these states. The page should not assume the worker is always running or immediately active right after calling `register()`.
 
-## 8. Install event: chuẩn bị tài nguyên ban đầu
+## 8. The install event: preparing initial resources
 
-Event `install` thường chạy khi worker mới được cài hoặc phiên bản script thay đổi. Ứng dụng thường dùng event này để cache các tài nguyên cần cho app shell hoặc trang offline.
+The `install` event typically runs when a new worker is installed or the script version changes. Applications commonly use this event to cache resources needed for the app shell or an offline page.
 
 ```js
 const CACHE_NAME = "shop-shell-v1";
@@ -193,22 +193,22 @@ self.addEventListener("install", (event) => {
 });
 ```
 
-`event.waitUntil()` báo cho browser rằng công việc bất đồng bộ này thuộc vòng đời event và cần được chờ trước khi install hoàn tất. Nếu `cache.addAll()` thất bại, Promise reject và quá trình cài đặt có thể thất bại; worker mới không được kích hoạt như một bản cài đặt thành công.
+`event.waitUntil()` tells the browser that this asynchronous work belongs to the event's lifecycle and must be waited on before installation finishes. If `cache.addAll()` fails, the Promise rejects and installation may fail; the new worker is not activated as a successful installation.
 
-Chỉ đưa tài nguyên cần thiết và đã kiểm tra vào app shell. Nếu một URL sai hoặc server trả lỗi, toàn bộ bước precache có thể thất bại.
+Only include necessary and verified resources in the app shell. If one URL is wrong or the server returns an error, the entire precache step can fail.
 
-## 9. Waiting và activate event
+## 9. Waiting and the activate event
 
-Nếu một worker cũ đang active và vẫn kiểm soát các client, worker mới sau khi install thành công có thể ở trạng thái **waiting**. Browser trì hoãn activate để tránh thay worker giữa lúc các tab cũ đang dùng phiên bản trước.
+If an old worker is active and still controlling clients, the new worker after a successful install may enter the **waiting** state. The browser delays activation to avoid swapping the worker while old tabs are still using the previous version.
 
-Event `activate` thường dùng để:
+The `activate` event is typically used to:
 
-- Dọn cache của phiên bản cũ.
-- Chuyển đổi dữ liệu lưu trữ nếu cần.
-- Thiết lập trạng thái cho phiên bản mới.
-- Gọi `clients.claim()` nếu muốn worker active nhận quyền kiểm soát các client phù hợp đang mở.
+- Clean up caches from older versions.
+- Migrate stored data if needed.
+- Initialize state for the new version.
+- Call `clients.claim()` if you want the active worker to take control of eligible open clients.
 
-Ví dụ:
+Example:
 
 ```js
 const CURRENT_CACHES = new Set([
@@ -233,35 +233,35 @@ self.addEventListener("activate", (event) => {
 });
 ```
 
-Chỉ xóa cache thuộc namespace của ứng dụng. Không xóa mọi cache origin vì một ứng dụng hoặc module khác trên cùng origin có thể đang sử dụng chúng.
+Only delete caches belonging to the application's namespace. Do not delete every cache on the origin because another application or module on the same origin might be using them.
 
-## 10. skipWaiting và clients.claim
+## 10. skipWaiting and clients.claim
 
-Hai API này thường được nhắc tới khi muốn triển khai worker mới nhanh hơn:
+These two APIs are often mentioned when trying to roll out a new worker faster:
 
-- `self.skipWaiting()` yêu cầu worker đang waiting bỏ qua thời gian chờ để tiến tới activate.
-- `self.clients.claim()` cho phép worker active nhận quyền kiểm soát các client phù hợp trong scope mà không cần đợi chúng tải lại trang.
+- `self.skipWaiting()` asks a waiting worker to skip the waiting period and proceed to activation.
+- `self.clients.claim()` allows an active worker to take control of eligible clients within its scope without waiting for them to reload.
 
-Chúng không có cùng tác dụng:
+They do not have the same effect:
 
-| API | Thời điểm | Tác dụng |
+| API | Timing | Effect |
 | --- | --- | --- |
-| `skipWaiting()` | Thường gọi trong install hoặc từ worker đang chờ | Thúc đẩy worker mới chuyển sang activate |
-| `clients.claim()` | Thường gọi trong activate | Nhận quyền kiểm soát các client phù hợp hiện có |
+| `skipWaiting()` | Typically called during install or from a waiting worker | Prompts the new worker to transition to activate |
+| `clients.claim()` | Typically called during activate | Takes control of existing eligible clients |
 
-Không gọi `skipWaiting()` theo thói quen nếu ứng dụng có nhiều tab đang chạy phiên bản cũ. Worker mới có thể điều khiển trang đang tải code cũ, tạo trạng thái không tương thích giữa client và worker. Hãy thiết kế versioning và kiểm thử cập nhật trước khi ép activate.
+Do not call `skipWaiting()` out of habit if the application has multiple tabs running an older version. The new worker might control a page running old code, creating an incompatible state between client and worker. Design versioning and test updates before forcing activation.
 
-## 11. Fetch event: service worker can thiệp request của client
+## 11. The fetch event: service worker interception of client requests
 
-Khi một page được service worker kiểm soát phát sinh request thuộc phạm vi xử lý, browser có thể phát event `fetch` tới worker. Worker có thể:
+When a page controlled by a service worker issues a request within its handling scope, the browser can dispatch a `fetch` event to the worker. The worker can:
 
-- Gọi `fetch(event.request)` để đi tới network.
-- Tìm response trong Cache Storage.
-- Trả một response đã lưu.
-- Tạo response riêng, ví dụ trang offline.
-- Chọn chiến lược khác nhau theo loại request.
+- Call `fetch(event.request)` to go to the network.
+- Look up a response in Cache Storage.
+- Return a stored response.
+- Construct its own response, such as an offline page.
+- Choose different strategies based on request type.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```js
 self.addEventListener("fetch", (event) => {
@@ -272,7 +272,7 @@ self.addEventListener("fetch", (event) => {
       return await fetch(event.request);
     } catch {
       const offlinePage = await caches.match("/offline.html");
-      return offlinePage || new Response("Bạn đang offline.", {
+      return offlinePage || new Response("You are offline.", {
         status: 503,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
@@ -281,24 +281,24 @@ self.addEventListener("fetch", (event) => {
 });
 ```
 
-Trong thực tế, cần kiểm tra request URL, method, destination và chính sách cache. Không nên cache hoặc trả một trang offline cho mọi request API một cách tùy tiện.
+In practice, you need to inspect the request URL, method, destination, and cache policy. You should not arbitrarily cache or return an offline page for every API request.
 
-### Chỉ client được kiểm soát mới có controller
+### Only controlled clients have a controller
 
-Một trang vừa đăng ký worker lần đầu có thể chưa được worker kiểm soát ngay trong lần tải đó. Kiểm tra:
+A page registering a worker for the first time may not yet be controlled by the worker during that initial load. Check:
 
 ```js
 console.log(navigator.serviceWorker.controller);
 ```
 
-Nếu giá trị là `null`, trang hiện tại chưa có controller. Trang có thể được kiểm soát sau lần điều hướng tiếp theo hoặc sau khi worker gọi `clients.claim()` trong activate.
+If the value is `null`, the current page does not yet have a controller. The page may become controlled on the next navigation or after the worker calls `clients.claim()` during activation.
 
-## 12. Ví dụ fetch: network-first cho navigation, cache-first cho asset
+## 12. Fetch example: network-first for navigation, cache-first for assets
 
-Một chiến lược phổ biến là:
+A common strategy is:
 
-- Navigation: thử network trước để ưu tiên nội dung mới; nếu offline, trả trang offline.
-- Asset có tên/version bất biến: tìm cache trước; nếu chưa có, tải network rồi lưu cache.
+- Navigation: try the network first to prioritize fresh content; if offline, return the offline page.
+- Assets with immutable names/versions: check the cache first; if not present, fetch from the network and store in cache.
 
 ```js
 const STATIC_CACHE = "shop-static-v1";
@@ -307,7 +307,7 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
-  // Ví dụ này chỉ xử lý GET cùng origin.
+  // This example only handles same-origin GET requests.
   if (request.method !== "GET" || url.origin !== self.location.origin) {
     return;
   }
@@ -318,7 +318,7 @@ self.addEventListener("fetch", (event) => {
         return await fetch(request);
       } catch {
         const offlinePage = await caches.match("/offline.html");
-        return offlinePage || new Response("Bạn đang offline.", {
+        return offlinePage || new Response("You are offline.", {
           status: 503,
           headers: { "Content-Type": "text/plain; charset=utf-8" },
         });
@@ -343,36 +343,36 @@ self.addEventListener("fetch", (event) => {
 });
 ```
 
-Ví dụ này giả định tài nguyên trong `/assets/` có URL versioned hoặc được quản lý để không bị stale ngoài ý muốn. Cache-first không phù hợp cho mọi dữ liệu. Trang tài khoản, API cá nhân hóa và dữ liệu thay đổi thường xuyên cần chiến lược riêng.
+This example assumes resources under `/assets/` have versioned URLs or are managed so they do not become unexpectedly stale. Cache-first is not appropriate for all data. Account pages, personalized APIs, and frequently changing data require separate strategies.
 
-## 13. Cache Storage và HTTP cache khác nhau
+## 13. Cache Storage and the HTTP cache are different
 
-Service worker thường dùng Cache Storage qua `caches.open()`, `cache.match()`, `cache.put()` và `cache.addAll()`.
+Service workers typically use Cache Storage via `caches.open()`, `cache.match()`, `cache.put()`, and `cache.addAll()`.
 
-Cache Storage khác HTTP cache:
+Cache Storage differs from the HTTP cache:
 
 | Cache Storage | HTTP cache |
 | --- | --- |
-| Được code ứng dụng quản lý qua Cache API | Browser quản lý theo HTTP caching semantics |
-| App chọn key và thời điểm cập nhật/xóa | Dựa vào response headers như Cache-Control, ETag, Last-Modified |
-| Phù hợp app shell, offline và chiến lược cache riêng | Phù hợp caching HTTP thông thường |
-| Có thể tồn tại qua nhiều lần mở trang cho tới khi bị xóa/evict | Tuân theo freshness và browser cache policy |
+| Managed by application code via the Cache API | Managed by the browser according to HTTP caching semantics |
+| The app chooses keys and when to update/delete | Relies on response headers such as Cache-Control, ETag, Last-Modified |
+| Suited for app shells, offline, and custom cache strategies | Suited for standard HTTP caching |
+| Can persist across page loads until deleted/evicted | Follows freshness and browser cache policy |
 
-Không giả định Cache API tự áp dụng toàn bộ logic freshness như HTTP cache. Ứng dụng cần thiết kế versioning, invalidation và cleanup rõ ràng.
+Do not assume the Cache API automatically applies all freshness logic like the HTTP cache. The application needs to design explicit versioning, invalidation, and cleanup.
 
-Browser có quota và có thể xóa dữ liệu lưu trữ khi thiếu dung lượng hoặc theo chính sách người dùng. Cache Storage không phải nơi lưu trữ bền vững duy nhất cho dữ liệu quan trọng.
+The browser has quotas and may delete stored data when running low on space or according to user policies. Cache Storage is not the sole durable storage for critical data.
 
-## 14. Service worker không tự động làm mọi trang offline
+## 14. Service workers do not automatically make every page offline
 
-Để hỗ trợ offline, ứng dụng phải quyết định:
+To support offline mode, the application must decide:
 
-1. Tài nguyên nào cần precache.
-2. Request nào có thể dùng cache.
-3. Request nào phải luôn tới network.
-4. Khi network lỗi thì hiển thị nội dung gì.
-5. Khi có phiên bản mới thì cập nhật cache ra sao.
+1. Which resources need to be precached.
+2. Which requests may use the cache.
+3. Which requests must always go to the network.
+4. What content to display when the network fails.
+5. How to update the cache when a new version is released.
 
-Ví dụ precache một trang offline:
+Example of precaching an offline page:
 
 ```js
 self.addEventListener("install", (event) => {
@@ -383,22 +383,22 @@ self.addEventListener("install", (event) => {
 });
 ```
 
-Nếu không có fetch handler hoặc không có tài nguyên cache phù hợp, service worker không tự tạo nội dung offline. Nó cũng không thể đảm bảo mọi thao tác nghiệp vụ hoạt động khi mất mạng; ví dụ thanh toán hoặc cập nhật tồn kho thường cần server xác nhận.
+Without a fetch handler or appropriate cached resources, a service worker will not automatically generate offline content. Nor can it guarantee every business operation works when connectivity is lost; for example, payments or inventory updates typically require server confirmation.
 
-## 15. Event-driven: worker có thể bị dừng bất cứ lúc nào
+## 15. Event-driven: the worker can be terminated at any time
 
-Service worker không được thiết kế để giữ một vòng lặp chạy nền vô hạn. Browser có thể dừng worker sau khi event hoàn tất để tiết kiệm tài nguyên.
+A service worker is not designed to keep an infinite background loop running. The browser can terminate the worker after an event finishes to save resources.
 
-Vì vậy:
+Therefore:
 
-- Không dùng biến global như bộ nhớ lâu dài giữa các lần event.
-- Không dựa vào timer chạy liên tục để đánh thức worker.
-- Không giả định worker luôn hoạt động khi không có event.
-- Dùng `event.waitUntil()` cho công việc bất đồng bộ gắn với event.
-- Dùng `event.respondWith()` cho response của fetch event.
-- Lưu trạng thái cần tồn tại vào IndexedDB hoặc storage phù hợp.
+- Do not use global variables as long-lived memory across events.
+- Do not rely on continuous timers to keep the worker awake.
+- Do not assume the worker stays alive when there are no events.
+- Use `event.waitUntil()` for asynchronous work tied to an event.
+- Use `event.respondWith()` for the response to a fetch event.
+- Store state that must persist in IndexedDB or appropriate storage.
 
-Ví dụ biến global:
+Global variable example:
 
 ```js
 let requestCount = 0;
@@ -409,35 +409,35 @@ self.addEventListener("fetch", () => {
 });
 ```
 
-Biến `requestCount` có thể trở về giá trị ban đầu sau khi browser dừng và khởi động lại worker. Không dùng nó làm bộ đếm chính xác hoặc trạng thái nghiệp vụ.
+The `requestCount` variable can reset to its initial value after the browser terminates and restarts the worker. Do not use it as an accurate counter or business state.
 
-## 16. Push event và Background Sync
+## 16. Push events and Background Sync
 
-Service worker có thể nhận một số event nền khi browser/nền tảng hỗ trợ.
+A service worker can receive certain background events when supported by the browser/platform.
 
 ### Push
 
-Push API cho phép ứng dụng nhận push message qua service worker khi trang không mở. Luồng thường gồm:
+The Push API lets applications receive push messages through a service worker when the page is not open. The flow typically includes:
 
-1. Ứng dụng giải thích mục đích và xin Notification permission khi phù hợp.
-2. Đăng ký push subscription qua Push API.
-3. Gửi subscription tới server sau khi xác thực và lưu theo user.
-4. Server gửi push message qua push service.
-5. Browser đánh thức service worker và phát `push`.
-6. Worker có thể hiển thị notification.
+1. The application explains the purpose and requests Notification permission when appropriate.
+2. Subscribing to push via the Push API.
+3. Sending the subscription to the server after authentication and storing it per user.
+4. The server sends a push message via a push service.
+5. The browser wakes the service worker and dispatches `push`.
+6. The worker can display a notification.
 
-Ví dụ:
+Example:
 
 ```js
 self.addEventListener("push", (event) => {
   event.waitUntil((async () => {
-    let data = { title: "Có cập nhật", body: "Mở ứng dụng để xem." };
+    let data = { title: "Update available", body: "Open the app to view." };
 
     if (event.data) {
       try {
         data = event.data.json();
       } catch {
-        // Giữ nội dung fallback nếu payload không phải JSON.
+        // Keep fallback content if the payload is not JSON.
       }
     }
 
@@ -448,17 +448,17 @@ self.addEventListener("push", (event) => {
 });
 ```
 
-Payload push phải được xem là input. Giới hạn nội dung hiển thị, không đưa dữ liệu bí mật vào notification và không coi push message là bằng chứng authorization.
+Push payloads must be treated as untrusted input. Limit the displayed content, do not put sensitive data in notifications, and do not treat a push message as proof of authorization.
 
 ### Background Sync
 
-Background Sync cho phép một số ứng dụng trì hoãn công việc mạng đến khi browser xác định có kết nối phù hợp. Hỗ trợ khác nhau giữa browser và platform; không dựa vào nó cho tác vụ quan trọng cần đảm bảo chạy đúng thời điểm.
+Background Sync allows some applications to defer network work until the browser determines suitable connectivity is available. Support varies across browsers and platforms; do not rely on it for critical tasks that must run at an exact time.
 
-Background Sync không phải scheduler tổng quát và không bảo đảm browser sẽ chạy tác vụ ngay lập tức. Với giao dịch quan trọng, server phải có cơ chế idempotency, retry và trạng thái giao dịch rõ ràng.
+Background Sync is not a general-purpose scheduler and does not guarantee the browser will run the task immediately. For critical transactions, the server must have idempotency, retry handling, and clear transaction states.
 
-## 17. Giao tiếp giữa page và service worker
+## 17. Communication between page and service worker
 
-Page có thể gửi message tới controller:
+A page can send a message to its controller:
 
 ```js
 if (navigator.serviceWorker.controller) {
@@ -469,7 +469,7 @@ if (navigator.serviceWorker.controller) {
 }
 ```
 
-Worker nhận message:
+The worker receives the message:
 
 ```js
 self.addEventListener("message", (event) => {
@@ -484,170 +484,170 @@ self.addEventListener("message", (event) => {
 });
 ```
 
-Trong triển khai thực tế, validate schema, source client và quyền của thao tác. Không cho message tùy ý xóa toàn bộ cache hoặc thay đổi trạng thái nhạy cảm.
+In real implementations, validate the schema, source client, and authorization of the action. Do not let arbitrary messages delete all caches or modify sensitive state.
 
-Worker có thể tìm các client qua `clients.matchAll()` và mở trang qua `clients.openWindow()` trong các điều kiện browser cho phép. Những API này phục vụ giao tiếp với browsing context, không cấp quyền đọc DOM của client.
+The worker can find clients via `clients.matchAll()` and open pages via `clients.openWindow()` under browser-permitted conditions. These APIs serve communication with browsing contexts and do not grant permission to read a client's DOM.
 
-## 18. Service worker và ranh giới bảo mật
+## 18. Service workers and security boundaries
 
-Service worker có quyền đáng kể vì nó có thể can thiệp request của client được kiểm soát trong scope. Nếu script bị xâm phạm, attacker có thể:
+A service worker holds significant power because it can intercept requests from controlled clients within its scope. If the script is compromised, an attacker can:
 
-- Trả nội dung giả từ cache.
-- Thay response của trang hoặc tài nguyên.
-- Ghi nhận metadata request trong phạm vi worker xử lý.
-- Giữ nội dung cũ sau khi ứng dụng đã sửa lỗi trên server.
-- Gây lỗi hoặc làm gián đoạn request.
+- Return forged content from the cache.
+- Alter page or resource responses.
+- Record request metadata within the worker's handling scope.
+- Keep serving stale content after the application has fixed a bug on the server.
+- Cause errors or disrupt requests.
 
-Các biện pháp bảo vệ:
+Protective measures:
 
-- Chỉ phục vụ worker qua HTTPS.
-- Đặt script ở path do ứng dụng kiểm soát và giới hạn scope nhỏ nhất cần thiết.
-- Không cho phép người dùng upload hoặc sửa nội dung script worker.
-- Bảo vệ pipeline build/deploy và quyền ghi vào thư mục chứa worker.
-- Giữ CSP phù hợp, bao gồm kiểm soát worker source theo chính sách của ứng dụng.
-- Rà soát cache strategy và xóa cache phiên bản cũ có kiểm soát.
-- Không cache API riêng tư hoặc response cá nhân hóa một cách mặc định.
-- Xác thực và phân quyền mọi thao tác nghiệp vụ ở server; service worker không phải ranh giới authorization.
+- Serve the worker only over HTTPS.
+- Place the script at an application-controlled path and restrict the scope to the minimum needed.
+- Do not allow users to upload or modify the contents of the worker script.
+- Protect the build/deploy pipeline and write permissions on the directory containing the worker.
+- Maintain an appropriate CSP, including restricting worker sources according to the application's policy.
+- Review caching strategies and perform controlled cleanup of old version caches.
+- Do not cache private APIs or personalized responses by default.
+- Authenticate and authorize every business operation on the server; the service worker is not an authorization boundary.
 
-Một XSS cùng origin có thể tạo ra tác động kéo dài hơn nếu attacker đăng ký worker trong phạm vi phù hợp. Vì vậy, phòng chống XSS, kiểm soát script và giới hạn scope là các phần quan trọng của bảo mật service worker.
+A same-origin XSS can produce a longer-lasting impact if an attacker registers a worker within an eligible scope. Therefore, XSS prevention, script control, and scope limitation are essential parts of service worker security.
 
-## 19. Không cache dữ liệu nhạy cảm một cách tùy tiện
+## 19. Do not cache sensitive data indiscriminately
 
-Cache Storage có thể giữ response qua lần tải trang và có thể tồn tại sau khi browser đóng/mở lại, cho tới khi dữ liệu bị xóa hoặc browser evict. Nếu cache response có thông tin tài khoản hoặc dữ liệu cá nhân, cần đánh giá:
+Cache Storage can retain responses across page loads and can persist after the browser is closed and reopened, until the data is deleted or evicted by the browser. If caching responses containing account information or personal data, evaluate:
 
-- Response có chứa dữ liệu theo session hoặc user không?
-- Cache key có phân biệt đúng user/tenant và biến thể response không?
-- Khi logout, dữ liệu cache nào cần xóa?
-- Khi đổi tài khoản trên cùng browser profile, cache cũ có thể bị hiển thị không?
-- Có thể tránh cache dữ liệu riêng tư bằng network-only không?
-- Có cần mã hóa hoặc giảm dữ liệu lưu cục bộ không?
+- Does the response contain session-specific or user-specific data?
+- Does the cache key properly distinguish users/tenants and response variants?
+- Upon logout, which cached data needs to be deleted?
+- When switching accounts on the same browser profile, could old cached data be displayed?
+- Can caching private data be avoided by using network-only?
+- Is encryption or minimization of locally stored data needed?
 
-Đặc biệt, không dùng cache chung cho nhiều user chỉ dựa vào URL nếu response thực tế thay đổi theo cookie hoặc authorization header. Cache Storage do ứng dụng quản lý; hãy thiết kế key và cleanup theo threat model.
+In particular, do not share a cache across multiple users based solely on the URL if the actual response varies by cookie or authorization header. Cache Storage is application-managed; design keys and cleanup according to your threat model.
 
-Với dữ liệu nhạy cảm, cân nhắc không lưu trong Cache Storage. Khi logout, có thể gửi message cho worker để xóa các cache được định danh rõ ràng của ứng dụng, nhưng server vẫn phải thu hồi session/token độc lập.
+For sensitive data, consider not storing it in Cache Storage. On logout, you can message the worker to delete explicitly identified application caches, but the server must still revoke the session/token independently.
 
-## 20. Cập nhật service worker và quản lý phiên bản
+## 20. Updating service workers and managing versions
 
-Khi nội dung script worker thay đổi, browser có thể tải phiên bản mới và chạy install. Nếu worker cũ còn kiểm soát client, worker mới có thể ở waiting.
+When the worker script content changes, the browser can download the new version and run install. If the old worker still controls clients, the new worker may remain in waiting.
 
-Quản lý phiên bản cache:
+Cache version management:
 
-- Đặt tên cache có version như `shop-static-v3`.
-- Chỉ xóa cache cũ thuộc namespace của ứng dụng.
-- Đảm bảo HTML, worker và asset tương thích trong giai đoạn chuyển tiếp.
-- Không ép skipWaiting nếu client cũ không tương thích.
-- Kiểm thử update khi có nhiều tab đang mở.
-- Có kế hoạch rollback nếu worker mới lỗi.
+- Name caches with versions such as `shop-static-v3`.
+- Only delete old caches belonging to the application's namespace.
+- Ensure HTML, worker, and assets remain compatible during the transition period.
+- Do not force skipWaiting if old clients are incompatible.
+- Test updates when multiple tabs are open.
+- Have a rollback plan if the new worker has bugs.
 
-Ví dụ, nếu worker mới xóa cache cũ nhưng trang cũ vẫn đang chạy và cần asset cũ, ứng dụng có thể gặp lỗi. Hãy phối hợp vòng đời worker và versioning tài nguyên.
+For example, if the new worker deletes old caches while an old page is still running and needs old assets, the application may break. Coordinate worker lifecycle and asset versioning.
 
-## 21. Hạn chế và những điều service worker không làm
+## 21. Limitations and what service workers do not do
 
-Service worker hữu ích nhưng có giới hạn:
+Service workers are useful but have limits:
 
-- Không truy cập trực tiếp DOM hoặc `window` của trang.
-- Không chạy liên tục như một daemon.
-- Không đảm bảo event nền được thực thi đúng thời điểm trên mọi browser.
-- Không tự làm website offline nếu không có cache/fallback strategy.
-- Không vượt qua SOP, CORS, CSP, CORP hoặc quyền server.
-- Không thay authentication, authorization hoặc CSRF protection.
-- Không bảo đảm dữ liệu Cache Storage tồn tại vĩnh viễn.
-- Không thể kiểm soát document ngoài origin/scope.
-- Không thay thế server-side processing cho giao dịch quan trọng.
+- Cannot directly access the page's DOM or `window`.
+- Do not run continuously like a daemon.
+- Do not guarantee background events execute at an exact time across all browsers.
+- Do not automatically make a website work offline without a cache/fallback strategy.
+- Do not bypass SOP, CORS, CSP, CORP, or server permissions.
+- Do not replace authentication, authorization, or CSRF protection.
+- Do not guarantee Cache Storage data persists forever.
+- Cannot control documents outside their origin/scope.
+- Do not replace server-side processing for critical transactions.
 
-Hỗ trợ API và chính sách nền có thể khác theo browser, hệ điều hành và chế độ tiết kiệm pin. Hãy feature-detect và cung cấp fallback.
+API support and background policies can vary by browser, operating system, and battery-saver modes. Use feature detection and provide fallbacks.
 
-## 22. Kiểm thử service worker bằng DevTools
+## 22. Testing service workers with DevTools
 
-Thực hành trong ứng dụng lab chạy HTTPS hoặc localhost.
+Practice in a lab application running over HTTPS or localhost.
 
-### Bước 1 — Kiểm tra đăng ký
+### Step 1 — Verify registration
 
-Mở DevTools → Application → Service Workers. Xác minh:
+Open DevTools → Application → Service Workers. Verify:
 
 - Script URL.
 - Scope.
-- Trạng thái installing/waiting/activated.
-- Worker nào đang kiểm soát trang.
+- State: installing/waiting/activated.
+- Which worker is controlling the page.
 
-Trong Console:
+In the Console:
 
 ```js
 console.log("supported:", "serviceWorker" in navigator);
 console.log("controller:", navigator.serviceWorker.controller);
 ```
 
-### Bước 2 — Kiểm tra vòng đời
+### Step 2 — Test the lifecycle
 
-Thay đổi nội dung worker, tải lại trang và quan sát worker mới install. Mở nhiều tab trong cùng scope để thấy worker mới có thể ở waiting cho tới khi client cũ nhường quyền.
+Modify the worker's contents, reload the page, and observe the new worker installing. Open multiple tabs within the same scope to see that the new worker can remain in waiting until old clients release control.
 
-### Bước 3 — Kiểm tra fetch
+### Step 3 — Test fetch handling
 
-Trong Network, chọn request của trang và asset. Quan sát request được phục vụ từ ServiceWorker, Cache Storage hay network. Bật tùy chọn offline trong DevTools để thử navigation fallback.
+In the Network panel, select page and asset requests. Observe whether requests are served from the ServiceWorker, Cache Storage, or the network. Enable the offline option in DevTools to test the navigation fallback.
 
-### Bước 4 — Kiểm tra cache
+### Step 4 — Inspect the cache
 
-Mở Application → Cache Storage. Xác minh cache name, URL được lưu và nội dung response. Thử thay version cache rồi kiểm tra cleanup.
+Open Application → Cache Storage. Verify the cache name, stored URLs, and response contents. Try changing the cache version and check cleanup.
 
-### Bước 5 — Kiểm tra controller
+### Step 5 — Check the controller
 
-Sau lần đầu đăng ký, kiểm tra `navigator.serviceWorker.controller`. Reload hoặc dùng `clients.claim()` trong lab để quan sát khi trang bắt đầu được kiểm soát.
+After initial registration, check `navigator.serviceWorker.controller`. Reload or use `clients.claim()` in the lab to observe when the page becomes controlled.
 
-### Bước 6 — Kiểm tra cập nhật và unregister
+### Step 6 — Test updates and unregistering
 
-Dùng chức năng Update/Unregister trong DevTools để kiểm tra vòng đời. Khi unregister trong lab, kiểm tra cache liên quan riêng vì unregister không tự động xóa mọi Cache Storage entry.
+Use the Update/Unregister controls in DevTools to test the lifecycle. When unregistering in the lab, check related caches separately because unregistering does not automatically delete every Cache Storage entry.
 
-Không dùng thao tác xóa cache hoặc unregister trên production khi chưa hiểu tác động tới người dùng.
+Do not run cache clearing or unregister actions in production without understanding the impact on users.
 
-## 23. Lỗi thường gặp
+## 23. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `register()` bị từ chối | Không phải secure context, browser không hỗ trợ hoặc script URL sai origin | Kiểm tra HTTPS, feature detection và URL |
-| Worker đăng ký được nhưng không kiểm soát trang | Trang nằm ngoài scope hoặc chưa được claim/reload | Kiểm tra scope và controller |
-| Worker ở trạng thái waiting | Client cũ vẫn đang được worker trước kiểm soát | Đóng/reload client theo thiết kế update hoặc xử lý skipWaiting có kiểm soát |
-| Install thất bại | Một URL trong cache.addAll lỗi hoặc Promise install reject | Kiểm tra Network và danh sách precache |
-| Offline vẫn không mở được trang | Không có cache/fallback phù hợp hoặc fetch handler sai | Kiểm tra Cache Storage và fetch event |
-| Asset cũ vẫn hiển thị | Cache-first giữ response cũ hoặc version cache không đổi | Version hóa asset/cache và cleanup |
-| API bị trả trang offline | Fetch handler intercept quá rộng | Chỉ áp dụng fallback cho navigation hoặc request được chọn |
-| Worker không nhận event khi trang mở | Client chưa được kiểm soát hoặc event handler sai | Kiểm tra controller, scope và worker Console |
-| Dữ liệu cũ còn sau unregister | Unregister không tự xóa Cache Storage | Xóa cache có chủ đích trong quy trình cleanup |
-| Worker bị thay đổi nhưng không update ngay | Browser update lifecycle/cache policy | Dùng update check phù hợp và kiểm tra script response |
+| `register()` is rejected | Not a secure context, browser unsupported, or script URL has wrong origin | Check HTTPS, feature detection, and URL |
+| Worker registers successfully but does not control the page | Page is outside scope or not yet claimed/reloaded | Check scope and controller |
+| Worker stays in waiting state | Old clients are still controlled by the previous worker | Close/reload clients per update design or handle skipWaiting in a controlled way |
+| Install fails | A URL in cache.addAll errors or the install Promise rejects | Check Network and the precache list |
+| Page still cannot open offline | Missing appropriate cache/fallback or broken fetch handler | Check Cache Storage and the fetch event |
+| Stale assets still appear | Cache-first keeps old responses or cache version was not updated | Version assets/caches and clean up |
+| API receives the offline page | Fetch handler intercepts too broadly | Apply fallback only to navigation or selected requests |
+| Worker does not receive events while page is open | Client is not controlled or event handler is wrong | Check controller, scope, and worker Console |
+| Old data remains after unregister | Unregister does not automatically delete Cache Storage | Delete caches intentionally in a cleanup workflow |
+| Worker was modified but does not update immediately | Browser update lifecycle/cache policy | Use an appropriate update check and inspect the script response |
 
-## 24. Checklist thiết kế service worker
+## 24. Service worker design checklist
 
-- Đăng ký trong secure context và dùng script cùng origin.
-- Chọn scope nhỏ nhất đủ cho ứng dụng; chỉ mở rộng bằng Service-Worker-Allowed khi có lý do.
-- Hiểu rõ installing, waiting, activating, activated và redundant.
-- Dùng waitUntil/respondWith đúng event và không giữ worker chạy vô hạn.
-- Kiểm tra navigator.serviceWorker.controller trước khi giả định trang được kiểm soát.
-- Chọn fetch strategy theo loại request; không cache mọi response.
-- Precache các tài nguyên cần thiết và xử lý lỗi cài đặt.
-- Version hóa cache và chỉ xóa cache thuộc namespace ứng dụng.
-- Thiết kế offline fallback rõ ràng; không giả định service worker tự tạo offline mode.
-- Quản lý skipWaiting/clients.claim để tránh trộn phiên bản client-worker.
-- Không cache dữ liệu cá nhân hoặc API theo session nếu chưa có chiến lược key/cleanup.
-- Bảo vệ script worker khỏi XSS, upload và thay đổi trái phép.
-- Xác thực/authorization ở server; không xem service worker là ranh giới quyền.
-- Feature-detect Push/Background Sync và cung cấp fallback.
-- Kiểm thử nhiều tab, offline, update, logout, cache eviction và browser mục tiêu.
+- Register in a secure context and use a same-origin script.
+- Choose the smallest scope sufficient for the application; only widen it with Service-Worker-Allowed when justified.
+- Understand installing, waiting, activating, activated, and redundant.
+- Use waitUntil/respondWith appropriately per event and do not keep the worker running indefinitely.
+- Check navigator.serviceWorker.controller before assuming the page is controlled.
+- Choose fetch strategies by request type; do not cache every response.
+- Precache required resources and handle installation failures.
+- Version caches and delete only caches belonging to the application namespace.
+- Design explicit offline fallbacks; do not assume a service worker creates offline mode automatically.
+- Manage skipWaiting/clients.claim to avoid mixing client-worker versions.
+- Do not cache personal data or session-scoped APIs without a key/cleanup strategy.
+- Protect the worker script from XSS, uploads, and unauthorized modification.
+- Enforce authentication/authorization on the server; do not treat the service worker as a permission boundary.
+- Feature-detect Push/Background Sync and provide fallbacks.
+- Test multiple tabs, offline mode, updates, logout, cache eviction, and target browsers.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Service worker là gì và vì sao nó được gọi là event-driven worker?
-2. Service worker khác Dedicated Web Worker ở vòng đời và mục đích nào?
-3. Vì sao service worker cần secure context và script cùng origin?
-4. Scope quyết định những client nào có thể được kiểm soát?
-5. Service-Worker-Allowed dùng trong trường hợp nào?
-6. Các trạng thái chính trong vòng đời service worker là gì?
-7. Install và activate thường dùng để làm gì?
-8. skipWaiting khác clients.claim như thế nào?
-9. Vì sao trang vừa đăng ký worker có thể chưa có controller?
-10. fetch event cho phép worker can thiệp những request nào?
-11. Cache Storage khác HTTP cache ra sao?
-12. Vì sao service worker không tự động làm website offline?
-13. Vì sao không được dựa vào biến global để lưu trạng thái lâu dài?
-14. Những rủi ro nào xuất hiện nếu service worker script bị xâm phạm?
-15. Vì sao không nên cache dữ liệu cá nhân theo cách dùng chung?
+1. What is a service worker and why is it called an event-driven worker?
+2. How does a service worker differ from a Dedicated Web Worker in lifecycle and purpose?
+3. Why does a service worker require a secure context and a same-origin script?
+4. How does scope determine which clients can be controlled?
+5. In what cases is Service-Worker-Allowed used?
+6. What are the main states in the service worker lifecycle?
+7. What are install and activate typically used for?
+8. How does skipWaiting differ from clients.claim?
+9. Why might a page that just registered a worker not yet have a controller?
+10. Which requests can a worker intercept in the fetch event?
+11. How does Cache Storage differ from the HTTP cache?
+12. Why does a service worker not automatically make a website work offline?
+13. Why should you not rely on global variables to store long-lived state?
+14. What risks arise if a service worker script is compromised?
+15. Why should personal data not be cached in a shared manner?
 
-**Ghi nhớ:** Service worker là JavaScript worker chạy theo sự kiện, gắn với một origin và scope, có thể kiểm soát request của các client phù hợp và hỗ trợ cache/offline. Browser quản lý vòng đời và có thể dừng worker khi rảnh; ứng dụng phải dùng install, activate, fetch và Cache Storage có chủ đích. Service worker không có DOM, không chạy liên tục, không tự làm mọi trang offline và không thay authentication/authorization. Giới hạn scope, bảo vệ script, quản lý cache và kiểm thử update là các phần thiết yếu của triển khai an toàn.
+**Remember:** A service worker is an event-driven JavaScript worker bound to an origin and scope that can control requests from eligible clients and support caching/offline functionality. The browser manages its lifecycle and can terminate the worker when idle; the application must use install, activate, fetch, and Cache Storage intentionally. A service worker has no DOM, does not run continuously, does not automatically make every page work offline, and does not replace authentication/authorization. Limiting scope, protecting the script, managing caches, and testing updates are essential parts of a secure deployment.

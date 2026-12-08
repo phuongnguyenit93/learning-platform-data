@@ -1,34 +1,34 @@
-# Dữ liệu khả biến, bất biến và quan hệ với trạng thái chương trình
+# Mutable Data, Immutable Data, and Program State
 
-Một học viên hoàn thành bài `cs-02`, hệ thống cập nhật danh sách bài đã học. Nếu có hai phần của chương trình cùng giữ tham chiếu đến danh sách đó, việc cập nhật ở một nơi có làm kết quả ở nơi kia thay đổi không? Nếu chương trình muốn lưu **ảnh chụp tiến độ trước khi cập nhật**, chỉ cần gán danh sách sang một biến khác đã đủ chưa? Nếu hai yêu cầu cập nhật đến đồng thời, làm cách nào tránh mất một thay đổi?
+A learner finishes lesson `cs-02`, and the system updates the list of completed lessons. If two parts of the program hold references to that list, does updating it in one place change what the other place sees? If the program wants to save a **progress snapshot before updating**, is simply assigning the list to another variable enough? If two update requests arrive concurrently, how do we avoid losing one change?
 
-Đây là những câu hỏi về **dữ liệu khả biến** (*mutable data*), **dữ liệu bất biến** (*immutable data*) và **trạng thái chương trình** (*program state*). Chúng ảnh hưởng trực tiếp đến tính đúng của thuật toán, khả năng kiểm thử, thiết kế API, xử lý đồng thời và lưu trữ. Hiểu rõ dữ liệu **có thể bị sửa tại chỗ** hay chỉ có thể tạo phiên bản mới giúp phân biệt một giá trị toán học với đối tượng đang được quản lý bởi chương trình.
+These are questions about **mutable data**, **immutable data**, and **program state**. They directly impact algorithm correctness, testability, API design, concurrency handling, and storage. Knowing whether data **can be modified in place** or only via creating a new version helps distinguish a mathematical value from an object managed by a program.
 
-Bài thuộc chương **Mô hình dữ liệu** của **COMPUTER_SCIENCE_FUNDAMENTALS**, chương trình xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu, độ phức tạp; đồng thời kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế. Ví dụ sử dụng **Python 3.10+**, nhưng những nguyên tắc được áp dụng rộng rãi hơn một ngôn ngữ lập trình cụ thể.
+This lesson belongs to the **Data Models** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, a curriculum building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting concepts to how programs run on operating systems, networks, databases, and real-world problems. Examples use **Python 3.10+**, though the principles apply far beyond any single programming language.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **giá trị**, **đối tượng**, **biến/tên**, **tham chiếu** và **trạng thái** của chương trình.
-2. Giải thích sự khác nhau giữa **sửa đối tượng tại chỗ** (*mutation*) và **gán lại tên** (*rebinding*).
-3. Nhận ra **aliasing**: hai tên trỏ đến cùng một đối tượng khả biến; dự đoán tác động của việc sửa đối tượng đó.
-4. So sánh **bản sao nông**, **bản sao sâu**, **dữ liệu bất biến** và **cập nhật tạo phiên bản mới**.
-5. Mô hình hóa một phép cập nhật bằng hàm chuyển trạng thái `S' = f(S, event)`, nêu tiền điều kiện, hậu điều kiện và bất biến.
-6. Phân biệt bất biến **ở bề mặt** với bất biến **xuyên suốt cấu trúc lồng nhau**; hiểu giới hạn của `tuple`, `frozenset` và `dataclass(frozen=True)`.
-7. Phân tích đánh đổi về độ rõ ràng, hiệu năng, bộ nhớ và đồng thời khi chọn cách lưu/cập nhật dữ liệu.
-8. Thiết kế kiểm thử phát hiện lỗi do chia sẻ tham chiếu, sửa đầu vào ngoài ý muốn hoặc mất cập nhật khi nhiều tác nhân cùng làm việc.
+1. Distinguish **value**, **object**, **variable/name**, **reference**, and **program state**.
+2. Explain the difference between **in-place mutation** and **name rebinding**.
+3. Recognize **aliasing**: two names pointing to the same mutable object; predict the impact of mutating that object.
+4. Compare **shallow copy**, **deep copy**, **immutable data**, and **version-creating updates**.
+5. Model an update using a state transition function `S' = f(S, event)`, stating preconditions, postconditions, and invariants.
+6. Distinguish **shallow** immutability from **deep** immutability across nested structures; understand the limits of `tuple`, `frozenset`, and `dataclass(frozen=True)`.
+7. Analyze trade-offs in clarity, performance, memory, and concurrency when choosing how to store and update data.
+8. Design tests that catch bugs caused by shared references, unintended input mutation, or lost updates when multiple actors work concurrently.
 
-## 2. Giá trị, đối tượng, biến và trạng thái chương trình
+## 2. Value, Object, Variable, and Program State
 
-Ở mức nhập môn, có thể phân biệt bốn khái niệm:
+At an introductory level, we can distinguish four concepts:
 
-- **Giá trị** (*value*): thông tin như số 5, chuỗi `"cs-01"`, hoặc tập các mã bài học.
-- **Đối tượng** (*object*): một thực thể trong mô hình thực thi ngôn ngữ, có thể mang kiểu, danh tính và dữ liệu.
-- **Tên/biến** (*name/variable*): phương tiện để chương trình truy cập hoặc tham chiếu một giá trị/đối tượng. Cách biểu diễn cụ thể phụ thuộc ngôn ngữ.
-- **Trạng thái chương trình**: những thông tin có thể thay đổi theo thời gian và ảnh hưởng đến hành vi tiếp theo, chẳng hạn nội dung cấu trúc dữ liệu, các biến, con trỏ, tệp hoặc bản ghi lưu trữ.
+- **Value:** information such as the number 5, the string `"cs-01"`, or a set of lesson codes.
+- **Object:** an entity in the language's execution model that can carry a type, identity, and data.
+- **Name/variable:** a means for the program to access or reference a value/object. Exact representation depends on the language.
+- **Program state:** information that can change over time and influence subsequent behavior, such as contents of data structures, variables, pointers, files, or stored records.
 
-Trong Python, một tên như `completed` được **gắn với** (*bound to*) một đối tượng; phép gán tên thông thường **không sao chép** đối tượng:
+In Python, a name like `completed` is **bound to** an object; ordinary name assignment **does not copy** the object:
 
 ```python
 completed = ["cs-01", "logic-01"]
@@ -38,54 +38,54 @@ assert other_name is completed
 assert other_name == completed
 ```
 
-Hai tên cùng tham chiếu một đối tượng danh sách. Ký hiệu `is` kiểm tra **cùng danh tính đối tượng**, còn `==` thường kiểm tra **bằng nhau về giá trị/nội dung** theo cách định nghĩa của kiểu.
+Both names reference the same list object. `is` checks **same object identity**, whereas `==` typically checks **value/content equality** as defined by the type.
 
-### 2.1. Cùng giá trị không có nghĩa cùng đối tượng
+### 2.1. Same Value Does Not Mean Same Object
 
 ```python
 a = ["cs-01", "logic-01"]
 b = ["cs-01", "logic-01"]
 
-assert a == b       # Nội dung bằng nhau.
-assert a is not b   # Hai danh sách được tạo riêng.
+assert a == b       # Equal content.
+assert a is not b   # Two separately created lists.
 ```
 
-Không nên dùng `is` để so sánh nội dung chuỗi, số hoặc danh sách; các tối ưu như *interning* có thể khiến một số đối tượng tình cờ dùng chung danh tính. Trong Python, cách dùng điển hình của `is` là kiểm tra **singleton**, đặc biệt `value is None`.
+Do not use `is` to compare contents of strings, numbers, or lists; optimizations such as *interning* can cause certain objects to happen to share identity. In Python, the idiomatic use of `is` is checking **singletons**, especially `value is None`.
 
-### 2.2. Trạng thái có phạm vi
+### 2.2. State Has Scope
 
-Một chương trình có thể có:
+A program can have:
 
-| Loại trạng thái | Ví dụ | Ai quan sát hoặc cập nhật? |
+| State Kind | Example | Who Observes or Updates It? |
 | --- | --- | --- |
-| **Cục bộ** | Biến tạm trong một lời gọi hàm | Lời gọi hiện tại và các hàm được truyền tham chiếu |
-| **Đối tượng** | Danh sách bài đã hoàn thành của một tiến độ | Mọi nơi giữ quyền truy cập cùng đối tượng |
-| **Phạm vi tiến trình** | Cache, cấu hình đang chạy | Nhiều phần trong cùng tiến trình |
-| **Bền vững** | Bản ghi tiến độ trong cơ sở dữ liệu | Các yêu cầu, tiến trình, máy khác nhau |
-| **Phân tán** | Trạng thái phiên và bộ nhớ đệm ở nhiều dịch vụ | Các thành phần cập nhật không nhất thiết đồng thời |
+| **Local** | Temporary variable inside a function call | Current call and functions passed a reference |
+| **Object** | Completed-lessons list of a progress record | Everything holding access to the same object |
+| **Process-wide** | Caches, active configuration | Multiple parts within the same process |
+| **Persistent** | Progress records in a database | Different requests, processes, machines |
+| **Distributed** | Session state and caches across multiple services | Components updating not necessarily synchronously |
 
-Khi nói “trạng thái đã thay đổi”, cần xác định **trạng thái nào**, **trong phạm vi nào**, **ở thời điểm nào**. Việc sửa một danh sách Python không tự đồng nghĩa đã cập nhật dữ liệu trong cơ sở dữ liệu.
+When saying "the state changed", specify **which state**, **in which scope**, and **at what time**. Mutating a Python list does not automatically mean data in the database has been updated.
 
-## 3. Khả biến và bất biến: định nghĩa cốt lõi
+## 3. Mutable and Immutable: Core Definitions
 
-**Đối tượng khả biến** (*mutable object*) cho phép thay đổi một phần nội dung của **chính đối tượng đó** sau khi được tạo. **Đối tượng bất biến** (*immutable object*) không cho phép thay đổi giá trị của chính đối tượng sau khi tạo theo các thao tác được kiểu hỗ trợ.
+A **mutable object** allows modifying part of the contents of **that very object** after creation. An **immutable object** does not allow changing the object's own value after creation through operations supported by its type.
 
-Trong Python:
+In Python:
 
-| Loại dữ liệu | Thường khả biến? | Ghi chú |
+| Data Type | Usually Mutable? | Notes |
 | --- | --- | --- |
-| `list` | Có | Có thể `append`, sửa `a[i]`, `pop`. |
-| `dict` | Có | Có thể thêm, đổi, xóa cặp khóa/giá trị. |
-| `set` | Có | Có thể `add`, `remove`, `discard`. |
-| `bytearray` | Có | Có thể đổi các byte. |
-| `int`, `bool`, `float` | Không | Phép tính tạo giá trị/đối tượng kết quả mới, không sửa số cũ. |
-| `str`, `bytes` | Không | Không thể gán trực tiếp vào vị trí ký tự/byte. |
-| `tuple` | Bất biến ở các **vị trí phần tử** | Phần tử bên trong vẫn có thể là đối tượng khả biến. |
-| `frozenset` | Không thể thêm/xóa phần tử sau khi tạo | Các phần tử phải hashable. |
+| `list` | Yes | Supports `append`, mutating `a[i]`, `pop`. |
+| `dict` | Yes | Can add, change, remove key/value pairs. |
+| `set` | Yes | Supports `add`, `remove`, `discard`. |
+| `bytearray` | Yes | Individual bytes can be modified. |
+| `int`, `bool`, `float` | No | Operations produce new result values/objects without mutating old numbers. |
+| `str`, `bytes` | No | Cannot assign directly to character/byte positions. |
+| `tuple` | Immutable in **element slots** | Elements inside can still be mutable objects. |
+| `frozenset` | Cannot add/remove elements after creation | Elements must be hashable. |
 
-Tính khả biến là thuộc tính của **đối tượng và giao diện thao tác**, không đơn giản là thuộc tính của **tên biến**. Một tên có thể được gán lại sang đối tượng khác cho dù đối tượng trước đó bất biến.
+Mutability is a property of **objects and operation interfaces**, not simply a property of **variable names**. A name can be rebound to another object even if the previous object was immutable.
 
-### 3.1. Sửa tại chỗ
+### 3.1. In-Place Mutation
 
 ```python
 completed = ["cs-01"]
@@ -98,9 +98,9 @@ assert alias == ["cs-01", "logic-01"]
 assert alias is completed
 ```
 
-`append` **sửa nội dung danh sách đang có**. Vì `alias` trỏ cùng đối tượng, người quan sát qua tên đó cũng nhìn thấy phần tử mới.
+`append` **modifies the contents of the existing list**. Because `alias` points to the same object, observers via that name also see the new element.
 
-### 3.2. Gán lại tên
+### 3.2. Name Rebinding
 
 ```python
 completed = ["cs-01"]
@@ -113,11 +113,11 @@ assert alias == ["cs-01"]
 assert completed is not alias
 ```
 
-Biểu thức `completed + ["logic-01"]` tạo danh sách mới, sau đó tên `completed` được **gán lại**. Danh sách cũ không bị sửa bởi phép nối này; `alias` vẫn trỏ tới nó.
+The expression `completed + ["logic-01"]` creates a new list, and then the name `completed` is **rebound**. The old list is not mutated by this concatenation; `alias` still points to it.
 
-**Hai đoạn mã tạo ra giá trị cuối giống nhau khi đọc qua `completed`, nhưng tác động lên các tên khác là khác nhau.** Đây là lý do một hàm có “kết quả nhìn đúng” vẫn có thể gây lỗi trạng thái ở nơi khác.
+**Both snippets produce the same final value when read through `completed`, yet their impact on other names differs.** This is why a function whose "result looks right" can still cause state bugs elsewhere.
 
-### 3.3. Bất biến không phải là tên không đổi
+### 3.3. Immutable Does Not Mean Unchanging Name
 
 ```python
 count = 3
@@ -125,34 +125,34 @@ count = count + 1
 assert count == 4
 ```
 
-Không có đối tượng số nguyên 3 nào bị sửa thành 4; tên `count` được gắn với giá trị số nguyên mới. Đối với cách chứng minh chương trình, phân biệt **thay đổi liên kết tên** với **thay đổi nội dung đối tượng** rất hữu ích.
+No integer object 3 was mutated into 4; the name `count` was bound to a new integer value. For proving program correctness, distinguishing **changing name bindings** from **changing object contents** is very helpful.
 
-## 4. Aliasing: nhiều tên, một đối tượng khả biến
+## 4. Aliasing: Multiple Names, One Mutable Object
 
-**Aliasing** xuất hiện khi hai hay nhiều tham chiếu dẫn đến **cùng một đối tượng**. Nếu đối tượng đó khả biến, một thay đổi có thể được quan sát thông qua mọi tham chiếu liên quan.
+**Aliasing** occurs when two or more references lead to **the same object**. If that object is mutable, a modification can be observed through all related references.
 
 ```mermaid
 flowchart LR
-    A["completed"] --> L["Danh sách trong bộ nhớ"]
+    A["completed"] --> L["List in memory"]
     B["cached_completed"] --> L
     L --> X["cs-01"]
     L --> Y["logic-01"]
 ```
 
-Sơ đồ chỉ mô tả quan hệ tham chiếu, không phải cấu trúc vật lý chính xác của heap trong mọi trình thông dịch.
+The diagram illustrates only reference relationships, not the exact physical heap layout in every interpreter.
 
-### 4.1. Lỗi với ảnh chụp tiến độ
+### 4.1. Bug with Progress Snapshots
 
 ```python
 completed = ["cs-01"]
-before = completed          # Không tạo bản sao.
+before = completed          # Does not create a copy.
 
 completed.append("logic-01")
 
 assert before == ["cs-01", "logic-01"]
 ```
 
-Tên `before` nghe như “trạng thái trước”, nhưng thực tế nó giữ **tham chiếu sống** tới chính danh sách bị thay đổi. Nếu cần ảnh chụp độc lập về các phần tử cấp đầu tiên, phải tạo bản sao thích hợp:
+The name `before` sounds like "prior state", yet it actually holds a **live reference** to the very list being mutated. If an independent snapshot of the top-level elements is needed, create an appropriate copy:
 
 ```python
 completed = ["cs-01"]
@@ -164,27 +164,27 @@ assert before == ["cs-01"]
 assert completed == ["cs-01", "logic-01"]
 ```
 
-Việc `copy()` đủ hay không còn phụ thuộc **cấu trúc lồng nhau**, được giải thích ở phần sau.
+Whether `copy()` suffices also depends on **nested structures**, explained in a later section.
 
-### 4.2. Đồ thị tham chiếu và quyền sở hữu
+### 4.2. Reference Graphs and Ownership
 
-Trong mô hình có nhiều đối tượng, các tham chiếu tạo thành một **đồ thị**: một đối tượng có thể trỏ đến các đối tượng con, và nhiều đối tượng cha có thể cùng trỏ vào một đối tượng con.
+In a model with many objects, references form a **graph**: an object can point to child objects, and multiple parent objects can point to the same child object.
 
-Khi thiết kế, cần đặt câu hỏi:
+When designing, ask:
 
-- Ai là **chủ sở hữu logic** của cấu trúc dữ liệu?
-- Ai được phép **sửa** nó?
-- Có người đọc nào đang giữ **tham chiếu chia sẻ** không?
-- Hàm được gọi sẽ **sửa đầu vào** hay **tạo kết quả mới**?
-- Cần **ảnh chụp bất biến** hay chỉ một **góc nhìn đang thay đổi**?
+- Who is the **logical owner** of the data structure?
+- Who is allowed to **mutate** it?
+- Do any readers hold **shared references**?
+- Will a called function **mutate its input** or **create a new result**?
+- Is an **immutable snapshot** needed or just a **live changing view**?
 
-Trả lời những câu hỏi này giúp giảm lỗi phụ thuộc trạng thái ẩn.
+Answering these questions reduces bugs from hidden state dependencies.
 
-## 5. Tham số hàm và tác động phụ
+## 5. Function Parameters and Side Effects
 
-Python truyền **tham chiếu đối tượng bằng cách gán tên tham số**: tên tham số của hàm được gắn với đối tượng mà lời gọi cung cấp. Điều này không có nghĩa mọi phép gán trong hàm đều làm thay đổi tên ở phía gọi.
+Python passes **object references by binding parameter names**: a function's parameter name is bound to the object provided by the call. This does not mean every assignment inside the function changes a name on the caller's side.
 
-### 5.1. Hàm sửa đầu vào khả biến
+### 5.1. Function Mutating a Mutable Input
 
 ```python
 def mark_complete_in_place(completed: list[str], lesson: str) -> None:
@@ -197,9 +197,9 @@ mark_complete_in_place(progress, "logic-01")
 assert progress == ["cs-01", "logic-01"]
 ```
 
-Hàm không trả một danh sách mới, nhưng có **tác động phụ** (*side effect*) lên đối tượng `progress` mà người gọi đang giữ.
+The function does not return a new list, yet has a **side effect** on the `progress` object held by the caller.
 
-### 5.2. Hàm tạo đầu ra mới
+### 5.2. Function Creating a New Output
 
 ```python
 def with_completed(completed: list[str], lesson: str) -> list[str]:
@@ -216,13 +216,13 @@ assert updated == ["cs-01", "logic-01"]
 assert updated is not progress
 ```
 
-Hàm này tạo kết quả mới, giữ nguyên danh sách đầu vào ở **cấp danh sách**, nhưng vẫn sử dụng **tham chiếu đến các phần tử** bên trong. Vì các phần tử ở đây là chuỗi bất biến, thiết kế đủ an toàn cho trường hợp đang xét.
+This function creates a new result, preserving the input list at the **list level**, while still reusing **references to the elements** inside. Since the elements here are immutable strings, the design is safe enough for the case at hand.
 
-### 5.3. Gán lại tham số không gán lại tên của người gọi
+### 5.3. Rebinding a Parameter Does Not Rebind the Caller's Name
 
 ```python
 def rebind_local(items: list[int]) -> None:
-    items = [9, 9]     # Chỉ thay tên items ở phạm vi hàm.
+    items = [9, 9]     # Only rebinds items inside function scope.
 
 
 values = [1, 2]
@@ -230,11 +230,11 @@ rebind_local(values)
 assert values == [1, 2]
 ```
 
-So sánh với `items[:] = [9,9]`: phép này **sửa danh sách gốc tại chỗ** và được người gọi quan sát. Hai cách viết nhìn gần nhau nhưng có hợp đồng trạng thái khác.
+Compare with `items[:] = [9,9]`: that operation **mutates the original list in place** and is observed by the caller. The two forms look similar yet carry different state contracts.
 
-## 6. Bản sao nông và bản sao sâu
+## 6. Shallow Copy and Deep Copy
 
-Một cấu trúc lồng nhau khiến việc sao chép phức tạp hơn. Ví dụ, hồ sơ học viên có danh sách điểm và thông tin liên hệ:
+A nested structure makes copying more complex. For example, a learner profile has a list of scores and contact info:
 
 ```python
 student = {
@@ -244,9 +244,9 @@ student = {
 }
 ```
 
-### 6.1. Bản sao nông (*shallow copy*)
+### 6.1. Shallow Copy
 
-Bản sao nông tạo một **đối tượng chứa mới** nhưng giữ tham chiếu tới **các đối tượng con** hiện có:
+A shallow copy creates a **new container object** while keeping references to **existing child objects**:
 
 ```python
 student = {"id": "sv-01", "scores": [70, 85]}
@@ -256,17 +256,17 @@ assert snapshot is not student
 assert snapshot["scores"] is student["scores"]
 
 student["id"] = "sv-02"
-assert snapshot["id"] == "sv-01"   # Khóa cấp trên độc lập.
+assert snapshot["id"] == "sv-01"   # Top-level key is independent.
 
 student["scores"].append(95)
-assert snapshot["scores"] == [70, 85, 95]  # Danh sách con chia sẻ.
+assert snapshot["scores"] == [70, 85, 95]  # Child list is shared.
 ```
 
-Bản sao nông **không đủ** để bảo vệ ảnh chụp nếu các đối tượng con khả biến còn bị cập nhật.
+A shallow copy **is not enough** to protect a snapshot if mutable child objects continue to be updated.
 
-### 6.2. Bản sao sâu (*deep copy*)
+### 6.2. Deep Copy
 
-`copy.deepcopy` cố gắng sao chép đệ quy các đối tượng con và xử lý những tham chiếu lặp trong một lần sao chép:
+`copy.deepcopy` attempts to recursively copy child objects and handle repeated references within a single copy operation:
 
 ```python
 from copy import deepcopy
@@ -281,25 +281,25 @@ assert snapshot["scores"] == [70, 85]
 assert snapshot["scores"] is not student["scores"]
 ```
 
-Tuy nhiên, **không phải mọi đối tượng đều sao chép sâu được hoặc nên sao chép**: tệp đang mở, kết nối mạng, khóa đồng bộ, các đối tượng có cơ chế quản lý tài nguyên riêng có thể không hỗ trợ hoặc không có ngữ nghĩa sao chép mong muốn. Bản sao sâu còn có thể tốn nhiều bộ nhớ và thời gian.
+However, **not every object can or should be deep-copied**: open files, network connections, synchronization locks, and objects with custom resource management may not support deep copying or may lack the desired copy semantics. Deep copying can also consume significant memory and time.
 
-### 6.3. Bảng chọn cách sao chép
+### 6.3. Copy Strategy Selection Table
 
-| Cách | Có tạo container mới? | Có tách các đối tượng con mutable? | Khi nào dùng? |
+| Approach | Creates new container? | Isolates mutable children? | When to use? |
 | --- | --- | --- | --- |
-| `alias = original` | Không | Không | Chủ ý chia sẻ cùng đối tượng |
-| `original.copy()` | Có, ở cấp ngoài | **Không** theo mặc định | Các phần tử bất biến hoặc chỉ cần tách cấp ngoài |
-| `list(original)` | Có, nếu tạo danh sách mới | Không theo mặc định | Tạo danh sách mới từ iterable |
-| `copy.deepcopy(original)` | Thường có | Thường có với các loại được hỗ trợ | Cần bản sao sâu thực sự và đã hiểu kiểu dữ liệu |
-| Thiết kế dữ liệu bất biến | Tùy cấu trúc | Không cho sửa theo API thiết kế | Cần chia sẻ và lưu phiên bản an toàn hơn |
+| `alias = original` | No | No | Intentionally sharing the same object |
+| `original.copy()` | Yes, at outer level | **No** by default | Immutable elements or only outer separation needed |
+| `list(original)` | Yes, creates a new list | No by default | Creating a new list from an iterable |
+| `copy.deepcopy(original)` | Usually yes | Usually yes for supported types | True deep copy needed and types are understood |
+| Immutable data design | Depends on structure | Cannot be mutated per API design | Safer sharing and version retention needed |
 
-**Không dùng bản sao sâu như phản xạ mặc định.** Trước hết hãy xác định cấu trúc nào có thể thay đổi, có bao nhiêu cấp lồng nhau và mức cô lập cần đạt.
+**Do not use deep copy as an automatic reflex.** First determine which structures can change, how deep nesting goes, and what level of isolation is needed.
 
-## 7. Bất biến nông và bất biến sâu
+## 7. Shallow Immutability and Deep Immutability
 
-Một container không cho đổi **các tham chiếu phần tử** không đồng nghĩa toàn bộ dữ liệu mà nó dẫn tới đều bất biến.
+A container that disallows changing **its element references** does not mean all data reachable through it is immutable.
 
-### 7.1. `tuple` chứa danh sách vẫn quan sát được thay đổi
+### 7.1. A `tuple` Containing a List Still Sees Changes
 
 ```python
 group = (["sv-01", "sv-02"], "course-01")
@@ -310,9 +310,9 @@ members.append("sv-03")
 assert group[0] == ["sv-01", "sv-02", "sv-03"]
 ```
 
-Ta không thể gán `group[0] = [...]` vì vị trí của tuple là bất biến. Nhưng đối tượng danh sách **đang nằm trong vị trí đó** vẫn có thể bị sửa.
+We cannot assign `group[0] = [...]` because tuple slots are immutable. Yet the list object **sitting inside that slot** can still be mutated.
 
-### 7.2. `dataclass(frozen=True)` không tự đóng băng dữ liệu con
+### 7.2. `dataclass(frozen=True)` Does Not Freeze Child Data
 
 ```python
 from dataclasses import dataclass
@@ -329,11 +329,11 @@ attempt.answers.append("C")
 assert attempt.answers == ["A", "B", "C"]
 ```
 
-`frozen=True` ngăn việc gán lại thuộc tính như `attempt.answers = [...]` bằng cách sử dụng giao diện thông thường, nhưng **không biến danh sách trong thuộc tính thành dữ liệu bất biến**. Hơn nữa, các cơ chế cấp thấp hoặc mã có đặc quyền vẫn có thể vượt qua giới hạn của một số API; đây không phải cơ chế bảo vệ an ninh.
+`frozen=True` prevents reassigning attributes like `attempt.answers = [...]` via normal interfaces, yet **does not turn the list inside the attribute into immutable data**. Moreover, low-level mechanisms or privileged code can bypass restrictions on some APIs; this is not a security boundary.
 
-### 7.3. Bất biến xuyên suốt bằng kiểu phù hợp
+### 7.3. Deep Immutability Through Appropriate Types
 
-Trong Python, có thể chọn cấu trúc lồng nhau chỉ chứa những giá trị bất biến:
+In Python, you can choose nested structures containing only immutable values:
 
 ```python
 from dataclasses import dataclass
@@ -352,13 +352,13 @@ answers.append("C")
 assert snapshot.answers == ("A", "B")
 ```
 
-Ở đây, `answers` là tuple của các chuỗi (cũng bất biến), nên trạng thái câu trả lời **không bị thay đổi** qua tham chiếu của danh sách ban đầu. Nếu tuple chứa một đối tượng mutable khác thì kết luận phải được xét lại.
+Here, `answers` is a tuple of strings (which are also immutable), so the answer state **is not altered** through references to the original list. If the tuple held another mutable object, the conclusion would have to be revisited.
 
-**Bất biến sâu** là một thuộc tính của **toàn bộ đồ thị dữ liệu có thể truy cập**, không được bảo đảm chỉ bằng tên lớp hay một từ khóa.
+**Deep immutability** is a property of **the entire reachable data graph**, not guaranteed simply by a class name or a single keyword.
 
-## 8. `frozenset` và vai trò của tập hợp trong trạng thái
+## 8. `frozenset` and the Role of Sets in State
 
-Trạng thái “các bài đã hoàn thành” về bản chất là **một tập mã bài**, không có yêu cầu thứ tự hoặc trùng lặp. Do đó, `frozenset[str]` là biểu diễn phù hợp khi muốn phiên bản trạng thái bất biến:
+The state "completed lessons" is essentially **a set of lesson codes**, with no ordering or duplicate requirements. Therefore, `frozenset[str]` is an appropriate representation when an immutable state version is desired:
 
 ```python
 completed = frozenset({"cs-01", "logic-01"})
@@ -369,95 +369,95 @@ assert updated == frozenset({"cs-01", "logic-01", "db-01"})
 assert completed is not updated
 ```
 
-Phép hợp tạo một đối tượng tập kết quả mới; tập ban đầu không đổi. Các phần tử của `frozenset` phải **hashable**; trong ví dụ mã bài là chuỗi nên phù hợp.
+Union creates a new result set object; the original set does not change. Elements of a `frozenset` must be **hashable**; in the example, lesson codes are strings, so they fit.
 
-### 8.1. Khi nào không nên dùng tập?
+### 8.1. When Should a Set Not Be Used?
 
-Nếu nghiệp vụ cần:
+If the business requires:
 
-- **Thứ tự học:** bài nào hoàn thành trước?
-- **Số lần làm lại:** mỗi bài được nộp bao nhiêu lần?
-- **Điểm lịch sử:** mỗi lượt nộp đạt bao nhiêu điểm?
-- **Dấu thời gian:** hoàn thành lúc nào?
+- **Learning order:** which lesson was completed first?
+- **Retry count:** how many times was each lesson submitted?
+- **Historical scores:** what score was earned on each attempt?
+- **Timestamps:** when was it completed?
 
-thì một tập mã bài duy nhất **không đủ** dữ liệu. Có thể cần **danh sách sự kiện**, ánh xạ từ mã bài sang thông tin hoàn thành, hoặc các bản ghi có cấu trúc. Chọn kiểu bất biến không giải quyết được việc **mô hình dữ liệu thiếu trường quan trọng**.
+then a single set of lesson codes **lacks sufficient data**. You may need an **event list**, a mapping from lesson code to completion details, or structured records. Choosing an immutable type does not fix **a data model missing important fields**.
 
-### 8.2. Tập, danh sách và bản ghi có vai trò khác nhau
+### 8.2. Sets, Lists, and Records Serve Different Roles
 
-| Bài toán | Biểu diễn có thể phù hợp | Lý do |
+| Problem | Potentially Suitable Representation | Reason |
 | --- | --- | --- |
-| Danh sách bài đã hoàn thành không lặp | `frozenset[str]` | Chỉ cần tính thuộc tập |
-| Lịch sử các lần nộp bài theo thời gian | `tuple[AttemptEvent, ...]` hoặc nhật ký trong DB | Cần thứ tự, thời điểm, số lần |
-| Bảng điểm hiện tại theo bài | Ánh xạ từ mã bài tới điểm | Cần tra cứu bằng khóa |
-| Chuỗi bài học được sắp thứ tự | `tuple[str, ...]` | Thứ tự là một phần ngữ nghĩa |
-| Bộ đếm lượt học đang cập nhật nhanh | Đối tượng mutable được sở hữu riêng | Cần cập nhật thường xuyên, kiểm soát phạm vi |
+| Deduplicated list of completed lessons | `frozenset[str]` | Only set membership is needed |
+| Chronological submission history | `tuple[AttemptEvent, ...]` or DB log | Requires order, timestamps, counts |
+| Current scorecard by lesson | Mapping from lesson code to score | Requires lookup by key |
+| Ordered sequence of lessons | `tuple[str, ...]` | Order is part of the semantics |
+| Rapidly updated study-turn counter | Privately owned mutable object | Frequent updates, controlled scope |
 
-## 9. Trạng thái và hàm chuyển trạng thái
+## 9. State and State Transition Functions
 
-Một cách mô hình hóa rõ ràng là tách:
+A clear modeling approach separates:
 
-- **Trạng thái hiện tại** `S`.
-- **Sự kiện hoặc yêu cầu cập nhật** `e`.
-- **Hàm chuyển trạng thái** `f`.
-- **Trạng thái mới** `S'`.
+- **Current state** `S`.
+- **Event or update request** `e`.
+- **State transition function** `f`.
+- **New state** `S'`.
 
 ```text
 S' = f(S, e)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 S = {cs-01, logic-01}
-e = Hoàn thành db-01
+e = Complete db-01
 S' = {cs-01, logic-01, db-01}
 ```
 
-Thay vì giấu thay đổi trong một danh sách toàn cục, ta thiết kế hàm **nhận trạng thái và yêu cầu, trả trạng thái mới**. Nếu hàm không đọc/ghi dữ liệu ngoài và đầu vào bất biến, có thể xem nó như một **hàm thuần** (*pure function*) theo nghĩa thực dụng.
+Instead of hiding changes inside a global list, design functions that **take a state and request and return a new state**. If the function does not read/write external data and its inputs are immutable, it can be treated as a **pure function** in a practical sense.
 
-### 9.1. Lợi ích của cách nhìn này
+### 9.1. Benefits of This View
 
-1. **Dễ suy luận:** nếu biết S và e, có thể kiểm tra chính xác S' mong đợi.
-2. **Dễ kiểm thử:** không cần dựng trạng thái toàn cục hoặc “reset” bộ nhớ giữa các ca thử.
-3. **Dễ xem lịch sử:** giữ được cả trạng thái trước và sau mà không cần sao chép dữ liệu mutable tùy tiện.
-4. **Dễ hoàn tác ở mức logic:** có thể quay lại dùng S cũ nếu chưa phát sinh tác động bên ngoài.
-5. **Dễ đặt bất biến:** các phiên bản trạng thái phải thỏa điều kiện nghiệp vụ giống nhau.
+1. **Easy to reason about:** knowing S and e lets you check the exact expected S'.
+2. **Easy to test:** no need to set up global state or "reset" memory between test cases.
+3. **Easy to inspect history:** retains both before and after states without arbitrarily copying mutable data.
+4. **Easy logical undo:** can fall back to old S if no external side effects have occurred.
+5. **Easy to state invariants:** every version of state must satisfy the same business conditions.
 
-Điểm cần nhấn mạnh: **trả trạng thái mới không tự ghi trạng thái đó vào cơ sở dữ liệu**. Việc lưu bền vững, đồng bộ và công bố kết quả là những bước riêng.
+Point to emphasize: **returning a new state does not automatically write that state to the database**. Persisting, synchronizing, and publishing results are separate steps.
 
-### 9.2. Bất biến và điều kiện trước/sau
+### 9.2. Invariants and Pre/Postconditions
 
-Đặt `R` là tập bài bắt buộc, `C` là tập bài đã hoàn thành, `U` là tập tất cả mã bài hợp lệ trong khóa học:
+Let `R` be the set of required lessons, `C` be the set of completed lessons, and `U` be the set of all valid lesson codes in the course:
 
 ```text
-Tiền điều kiện:
-  - C là tập mã bài hợp lệ.
+Preconditions:
+  - C is a set of valid lesson codes.
   - C ⊆ U.
   - e.lesson_id ∈ U.
 
-Bất biến:
+Invariant:
   - C ⊆ U.
 
-Hậu điều kiện khi hoàn thành bài x:
+Postconditions when completing lesson x:
   - C' = C ∪ {x}.
   - C' ⊆ U.
-  - C ⊆ C' (không mất bài đã hoàn thành).
+  - C ⊆ C' (no completed lessons are lost).
 ```
 
-Quan hệ tập hợp khiến quy tắc cập nhật chính xác và dễ kiểm tra hơn một câu mơ hồ như “cập nhật tiến độ cho đúng”.
+Set relations make update rules precise and easier to verify than a vague sentence like "update progress properly".
 
-## 10. Tình huống xuyên suốt: cập nhật tiến độ học viên
+## 10. End-to-End Scenario: Updating Learner Progress
 
-Ta thiết kế một mô hình trạng thái với các thuộc tính:
+We design a state model with attributes:
 
-- `learner_id`: định danh học viên.
-- `course_id`: định danh khóa học.
-- `completed`: tập mã bài đã hoàn thành.
-- `version`: số phiên bản trạng thái, tăng sau mỗi **thay đổi thực sự**.
+- `learner_id`: learner identifier.
+- `course_id`: course identifier.
+- `completed`: set of completed lesson codes.
+- `version`: state version number, incremented after each **actual change**.
 
-Đây là **mô hình học tập minh họa**: chỉ theo dõi tập bài đã hoàn thành; không bao gồm điểm, thời điểm nộp, quyền truy cập hoặc các quy tắc cấp chứng nhận khác.
+This is an **illustrative learning model**: it tracks only the set of completed lessons; it excludes scores, submission timestamps, access permissions, or other certification rules.
 
-### 10.1. Định nghĩa kiểu dữ liệu
+### 10.1. Data Type Definition
 
 ```python
 from dataclasses import dataclass, replace
@@ -476,24 +476,24 @@ def complete_lesson(
     catalog: frozenset[str],
     lesson_id: str,
 ) -> CourseProgress:
-    """Trả phiên bản tiến độ mới, không sửa progress."""
+    """Return a new progress version without mutating progress."""
     if not isinstance(progress, CourseProgress):
-        raise TypeError("progress phải là CourseProgress")
+        raise TypeError("progress must be CourseProgress")
     if not isinstance(catalog, frozenset):
-        raise TypeError("catalog phải là frozenset")
+        raise TypeError("catalog must be frozenset")
     if (
         not isinstance(lesson_id, str)
         or not lesson_id
         or lesson_id not in catalog
     ):
-        raise ValueError("lesson_id không thuộc khóa học")
+        raise ValueError("lesson_id does not belong to course")
     if not progress.completed <= catalog:
-        raise ValueError("completed chứa mã bài không hợp lệ")
+        raise ValueError("completed contains invalid lesson code")
     if isinstance(progress.version, bool) or progress.version < 0:
-        raise ValueError("version phải không âm")
+        raise ValueError("version must be non-negative")
 
     if lesson_id in progress.completed:
-        return progress  # Lặp lại yêu cầu, trạng thái không đổi.
+        return progress  # Repeated request, state unchanged.
 
     new_completed = progress.completed | {lesson_id}
     return replace(
@@ -520,22 +520,22 @@ assert after is not before
 assert complete_lesson(after, catalog, "logic-01") is after
 ```
 
-`CourseProgress` dùng `frozen=True`, và `completed` là `frozenset` chứa chuỗi bất biến. Theo các thao tác thông thường, không thể sửa danh sách bài đã hoàn thành trên chính phiên bản `before`. `replace` tạo một phiên bản đối tượng mới.
+`CourseProgress` uses `frozen=True`, and `completed` is a `frozenset` containing immutable strings. Under normal operations, the completed-lessons set on `before` itself cannot be mutated. `replace` creates a new object version.
 
-**Cẩn thận về đầu vào:** ví dụ kiểm tra một số điều kiện phổ biến nhưng không phải bộ kiểm định toàn diện mọi kiểu dữ liệu và định danh. Trong sản phẩm thật cần xác thực toàn bộ các trường, quan hệ giữa catalog và course, giới hạn phiên bản, và độ nhất quán của dữ liệu trước khi lưu.
+**Careful with inputs:** the example checks several common conditions yet is not a comprehensive validator for all data types and identifiers. In real production systems, validate all fields, catalog-course relationships, version limits, and data consistency before saving.
 
-### 10.2. Bảng chuyển trạng thái
+### 10.2. State Transition Table
 
-| Trạng thái trước | Sự kiện | Trạng thái sau | Phiên bản |
+| Prior State | Event | Next State | Version |
 | --- | --- | --- | --- |
-| `{cs-01}` | Hoàn thành `logic-01` | `{cs-01, logic-01}` | 0 → 1 |
-| `{cs-01, logic-01}` | Hoàn thành `logic-01` lần nữa | Không đổi | 1 → 1 |
-| `{cs-01, logic-01}` | Hoàn thành `cs-02` | `{cs-01, logic-01, cs-02}` | 1 → 2 |
-| Bất kỳ | Hoàn thành mã không thuộc catalog | Báo lỗi, không tạo phiên bản hợp lệ | Không đổi |
+| `{cs-01}` | Complete `logic-01` | `{cs-01, logic-01}` | 0 → 1 |
+| `{cs-01, logic-01}` | Complete `logic-01` again | Unchanged | 1 → 1 |
+| `{cs-01, logic-01}` | Complete `cs-02` | `{cs-01, logic-01, cs-02}` | 1 → 2 |
+| Any | Complete code outside catalog | Raises error, no valid version created | Unchanged |
 
-Ở đây, phép hoàn thành cùng bài được thiết kế **idempotent về trạng thái**: lặp cùng một sự kiện không làm tăng tập hoàn thành hoặc tăng phiên bản thêm lần nữa.
+Here, completing the same lesson is designed to be **state-idempotent**: repeating the same event does not expand the completed set or bump the version again.
 
-### 10.3. Trạng thái cũ có thể được giữ lại
+### 10.3. Old States Can Be Retained
 
 ```python
 first = CourseProgress(
@@ -550,19 +550,19 @@ assert third.completed == catalog
 assert (first.version, second.version, third.version) == (0, 1, 2)
 ```
 
-Trong một chương trình đơn tiến trình, có thể giữ đồng thời các đối tượng `first`, `second`, `third` để so sánh. Chúng là **các giá trị trạng thái khác nhau**; không phải ba lần sửa cùng một danh sách.
+Within a single-process program, `first`, `second`, and `third` can be held simultaneously for comparison. They are **different state values**, not three mutations of the same list.
 
-### 10.4. Một hệ thống vẫn cần giới hạn thời điểm
+### 10.4. A System Still Needs Time Boundaries
 
-Nếu catalog thay đổi giữa hai lần hoàn thành, cùng một mã bài có thể không còn thuộc khóa học. Hàm thuần chỉ xử lý đúng theo **catalog được truyền vào**; nó không biết catalog có phải phiên bản áp dụng tại thời điểm sự kiện hay không.
+If the catalog changes between two completions, a lesson code might no longer belong to the course. A pure function operates accurately only against **the passed-in catalog**; it does not know whether that catalog was the version in effect at the event's timestamp.
 
-Khi chính sách thay đổi, nên gắn **phiên bản chương trình học** hoặc thời điểm hiệu lực với dữ liệu. Bất biến `completed ⊆ catalog` có thể cần điều chỉnh nếu muốn bảo tồn lịch sử của những bài đã bị xóa khỏi danh mục.
+When policies change, attach a **curriculum version** or effective timestamp to the data. The invariant `completed ⊆ catalog` may need adjustment if history of lessons removed from the catalog must be preserved.
 
-## 11. So sánh cập nhật tại chỗ và cập nhật tạo phiên bản
+## 11. Comparing In-Place Updates and Version-Creating Updates
 
-Cùng yêu cầu “đánh dấu một bài đã hoàn thành” có thể được triển khai theo hai phong cách.
+The same requirement "mark a lesson completed" can be implemented in two styles.
 
-### 11.1. Kiểu khả biến
+### 11.1. Mutable Style
 
 ```python
 class MutableProgress:
@@ -579,9 +579,9 @@ progress.complete("logic-01")
 assert observer.completed == {"cs-01", "logic-01"}
 ```
 
-`self.completed = set(completed)` tạo một bản sao tập đầu vào để giảm phụ thuộc vào đối tượng do người gọi sở hữu. Tuy vậy, `progress` vẫn là một đối tượng mutable; mọi tên trỏ tới nó đều quan sát các cập nhật của `complete`.
+`self.completed = set(completed)` makes a copy of the input set to reduce coupling to the caller-owned object. Still, `progress` remains a mutable object; every name pointing to it observes updates from `complete`.
 
-### 11.2. Kiểu bất biến
+### 11.2. Immutable Style
 
 ```python
 old = frozenset({"cs-01"})
@@ -591,36 +591,36 @@ assert old == frozenset({"cs-01"})
 assert new == frozenset({"cs-01", "logic-01"})
 ```
 
-Phép cập nhật trở thành thao tác tạo **giá trị mới**. Người đọc đang giữ `old` sẽ không thấy thay đổi vô tình từ `new`.
+An update becomes an operation creating a **new value**. Readers holding `old` will not see accidental changes from `new`.
 
-### 11.3. Không có lựa chọn tốt nhất cho mọi tình huống
+### 11.3. Neither Choice Is Best in All Situations
 
-| Yêu cầu | Khả biến được quản lý tốt | Bất biến/tạo phiên bản |
+| Requirement | Well-Managed Mutability | Immutability / Versioning |
 | --- | --- | --- |
-| Cập nhật lượng lớn phần tử trong một cấu trúc riêng | Thường ít cấp phát hơn | Có thể tốn chi phí tạo phiên bản |
-| Lưu ảnh chụp để so sánh trước/sau | Cần sao chép đúng mức | Tự nhiên hơn nếu cấu trúc bất biến sâu |
-| Truyền dữ liệu qua nhiều hàm | Cần hợp đồng rõ về quyền sửa | Giảm nguy cơ sửa từ phía người nhận |
-| Xử lý đồng thời | Cần khóa, cô lập hoặc cơ chế phù hợp | Giảm tranh chấp khi **đọc**, nhưng vẫn phải đồng bộ khi công bố bản mới |
-| Gỡ lỗi và kiểm thử | Cần theo dõi nơi và thời điểm sửa | Trạng thái đầu vào và đầu ra rõ ràng hơn |
-| Bộ nhớ/hiệu năng | Có lợi trong một số mô hình | Có thể tận dụng **chia sẻ cấu trúc** nếu dùng cấu trúc persistent |
+| Updating large batches of elements in a private structure | Usually fewer allocations | May incur version-creation overhead |
+| Keeping snapshots for before/after comparison | Requires copying at the right depth | More natural if deeply immutable |
+| Passing data across many functions | Needs clear contract on mutation rights | Reduces risk of mutation by receivers |
+| Concurrency | Needs locks, isolation, or suitable mechanisms | Reduces contention for **reads**, yet still must synchronize publishing new versions |
+| Debugging and testing | Must track where and when mutations happen | Input and output states are clearer |
+| Memory / performance | Advantageous in some models | Can leverage **structural sharing** if persistent structures are used |
 
-Đừng suy ra **bất biến luôn nhanh hơn** hoặc **khả biến luôn nguy hiểm**. Độ an toàn phụ thuộc **sở hữu và chia sẻ**, còn hiệu năng phụ thuộc kích thước dữ liệu, kiểu cấu trúc, tần suất cập nhật và chi phí sao chép.
+Do not jump to **immutable is always faster** or **mutable is always dangerous**. Safety depends on **ownership and sharing**, while performance depends on data size, structure type, update frequency, and copying cost.
 
-## 12. Bất biến và thuật toán: cách suy luận về tính đúng
+## 12. Invariants and Algorithms: How to Reason About Correctness
 
-Trong toán học, một phép chuyển trạng thái có thể được mô tả bằng:
+Mathematically, a state transition can be described as:
 
 ```text
 new_state = transition(old_state, event)
 ```
 
-Để chứng minh tính đúng, cần phân biệt:
+To prove correctness, distinguish:
 
-- **Tiền điều kiện** `P(S,e)`: khi nào phép chuyển được phép thực hiện?
-- **Hậu điều kiện** `Q(S,S',e)`: kết quả mới phải thỏa những gì?
-- **Bất biến** `I(S)`: điều phải đúng ở mọi trạng thái hợp lệ.
+- **Precondition** `P(S,e)`: when is the transition allowed to run?
+- **Postcondition** `Q(S,S',e)`: what must the new result satisfy?
+- **Invariant** `I(S)`: what must hold true in every valid state?
 
-Ví dụ cho tiến độ học tập:
+Example for learning progress:
 
 ```text
 I(S): S.completed ⊆ catalog
@@ -629,39 +629,39 @@ P(S,e): e.lesson_id ∈ catalog
 
 Q(S,S',e):
   S'.completed = S.completed ∪ {e.lesson_id}
-  S'.version = S.version + 1 nếu e.lesson_id chưa thuộc S.completed
-  S'.version = S.version nếu sự kiện không làm thay đổi trạng thái
-  S không bị sửa
+  S'.version = S.version + 1 if e.lesson_id was not in S.completed
+  S'.version = S.version if the event did not change state
+  S is not mutated
 ```
 
-### 12.1. Chứng minh bảo toàn bất biến
+### 12.1. Proving Invariant Preservation
 
-Giả sử `S.completed ⊆ catalog` và `e.lesson_id ∈ catalog`. Khi đó:
+Assume `S.completed ⊆ catalog` and `e.lesson_id ∈ catalog`. Then:
 
 ```text
 S'.completed = S.completed ∪ {e.lesson_id}
 ```
 
-Mọi phần tử của `S'.completed` hoặc đã thuộc `S.completed` (suy ra thuộc catalog), hoặc chính là `e.lesson_id` (cũng thuộc catalog). Vậy `S'.completed ⊆ catalog`.
+Every element of `S'.completed` either already belonged to `S.completed` (hence belongs to `catalog`), or is `e.lesson_id` itself (which also belongs to `catalog`). Thus `S'.completed ⊆ catalog`.
 
-Lập luận này cho thấy **một lần chuyển trạng thái** bảo toàn điều kiện. Bằng quy nạp qua dãy sự kiện, nếu trạng thái ban đầu hợp lệ và mọi sự kiện đều thỏa tiền điều kiện, mọi trạng thái tạo ra cũng hợp lệ.
+This argument shows **a single state transition** preserves the condition. By induction over a sequence of events, if the initial state is valid and every event satisfies the preconditions, every resulting state is also valid.
 
-### 12.2. Thiết kế bất biến khác với bất biến dữ liệu
+### 12.2. Program Invariants Differ from Immutable Data
 
-Cần phân biệt hai nghĩa của “bất biến” trong tiếng Việt:
+Distinguish two senses of "invariant/immutable":
 
-1. **Dữ liệu bất biến** (*immutable data*): đối tượng không bị thay đổi tại chỗ theo giao diện.
-2. **Bất biến chương trình** (*program invariant*): một **tính chất luôn đúng** qua các trạng thái, dù trạng thái có thể được cập nhật.
+1. **Immutable data:** an object cannot be modified in place through its interface.
+2. **Program invariant:** a **property that always holds** across states, even though the state itself can be updated.
 
-Ví dụ, tập `completed` là `frozenset` bất biến, còn mệnh đề `completed ⊆ catalog` là một **bất biến logic**. Chúng liên quan nhưng không đồng nghĩa.
+For example, the `completed` set is an immutable `frozenset`, while the statement `completed ⊆ catalog` is a **logical invariant**. They are related yet not synonymous.
 
-## 13. Các cấu trúc persistent và chia sẻ cấu trúc
+## 13. Persistent Structures and Structural Sharing
 
-Một cấu trúc dữ liệu **persistent** giữ cho những phiên bản cũ vẫn truy cập được sau khi tạo phiên bản mới. Không cần hiểu “persistent” ở đây là “đã ghi xuống đĩa”: đây là khái niệm về **nhiều phiên bản của cấu trúc dữ liệu**.
+A **persistent data structure** keeps older versions accessible after a new version is created. "Persistent" here does not mean "written to disk": it refers to **multiple versions of a data structure**.
 
-### 13.1. Sao chép toàn bộ
+### 13.1. Full Copying
 
-Với danh sách/tập có `n` phần tử, tạo bản sao rồi thêm một phần tử thường cần `Θ(n)` thời gian và bộ nhớ để tạo container mới (giả định kích thước phần tử được xử lý như tham chiếu).
+For a list/set of `n` elements, creating a copy and adding one element typically takes `Θ(n)` time and memory to allocate the new container (assuming element size is handled as references).
 
 ```python
 before = frozenset(range(1000))
@@ -670,30 +670,30 @@ assert len(before) == 1000
 assert len(after) == 1001
 ```
 
-`frozenset` bảo đảm không sửa tập cũ; nó không hứa việc tạo tập mới luôn `O(1)`.
+`frozenset` guarantees not mutating the old set; it does not promise that creating a new set is always `O(1)`.
 
-### 13.2. Chia sẻ cấu trúc (*structural sharing*)
+### 13.2. Structural Sharing
 
-Một số cấu trúc persistent chuyên dụng, như **trie** hoặc **cây cân bằng bất biến**, có thể tạo phiên bản mới bằng cách sao chép **những nút trên đường đi bị ảnh hưởng**, còn những nhánh không đổi được **dùng chung**.
+Some specialized persistent structures, such as **tries** or **immutable balanced trees**, can create a new version by copying **only the nodes along the affected path**, while unchanged branches are **shared**.
 
 ```text
-Phiên bản cũ:  root_old -> nhánh A, nhánh B
-Phiên bản mới: root_new -> nhánh A, nhánh B'
+Old version:  root_old -> branch A, branch B
+New version:  root_new -> branch A, branch B'
 
-Nhánh A được chia sẻ nếu các nút của nó không thể bị sửa tại chỗ.
+Branch A is shared provided its nodes cannot be mutated in place.
 ```
 
-Với cấu trúc phù hợp, một cập nhật có thể tốn `O(log n)` thay vì sao chép toàn bộ, nhưng đây **không phải bảo đảm cho mọi cấu trúc bất biến**. Cần xem thuật toán, cách biểu diễn và chi phí thật.
+With a suitable structure, an update can cost `O(log n)` instead of copying everything, though this **is not guaranteed for every immutable structure**. Check the algorithm, representation, and actual cost.
 
-### 13.3. Copy-on-write
+### 13.3. Copy-on-Write
 
-**Copy-on-write (COW)** trì hoãn việc sao chép cho đến khi cần sửa dữ liệu đang chia sẻ. Cơ chế này có thể được sử dụng ở các tầng khác nhau, từ cấu trúc dữ liệu đến hệ điều hành và hệ thống tệp.
+**Copy-on-write (COW)** defers copying until shared data needs to be modified. This mechanism can be used at various layers, from data structures to operating systems and filesystems.
 
-Trong mô hình logic, COW tạo một góc nhìn có thể chia sẻ khi đọc, rồi bảo vệ phiên bản cũ khi có ghi. Nhưng cách hiện thực cụ thể khác nhau; không nên coi mọi phép gán hay `copy()` trong Python đều là COW tự động.
+In the logical model, COW provides a shareable view for reading, then protects the old version when a write happens. Specific implementations vary; do not assume every Python assignment or `copy()` performs automatic COW.
 
-## 14. Góc nhìn chỉ đọc không nhất thiết là ảnh chụp
+## 14. A Read-Only View Is Not Necessarily a Snapshot
 
-Một trường hợp tinh vi: Python có `types.MappingProxyType` cho phép cung cấp **giao diện chỉ đọc** đối với một ánh xạ mutable.
+A subtle case: Python has `types.MappingProxyType` to provide a **read-only interface** over a mutable mapping.
 
 ```python
 from types import MappingProxyType
@@ -707,21 +707,21 @@ scores["cs-01"] = 95
 assert read_only_view["cs-01"] == 95
 ```
 
-Người giữ `read_only_view` không thể dùng giao diện của proxy để gán `read_only_view["cs-01"] = 100`, nhưng **nguồn `scores` vẫn thay đổi được**. Proxy là một **góc nhìn chỉ đọc trực tiếp**, **không phải ảnh chụp bất biến**.
+A holder of `read_only_view` cannot use the proxy interface to assign `read_only_view["cs-01"] = 100`, yet **the underlying `scores` source can still change**. A proxy is a **live read-only view**, **not an immutable snapshot**.
 
-### 14.1. Ba khái niệm không nên đánh đồng
+### 14.1. Three Concepts Not to Equate
 
-| Khái niệm | Điều được bảo đảm | Điều không tự được bảo đảm |
+| Concept | What Is Guaranteed | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| **Giao diện chỉ đọc** | Người dùng giao diện không thể sửa qua API đó | Nguồn dữ liệu bên dưới không đổi |
-| **Bản sao độc lập** | Những phần đã sao chép không bị sửa qua đối tượng gốc | Bất biến của bản sao, hoặc tách mọi dữ liệu con |
-| **Giá trị bất biến sâu** | Không có đường đi hợp lệ để sửa nội dung của trạng thái đó qua các tham chiếu có thể truy cập | Ghi bền vững, phân quyền hay bảo mật mật mã |
+| **Read-only interface** | Users of that interface cannot mutate through that API | The underlying data source does not change |
+| **Independent copy** | Copied parts are not mutated via the original object | Immutability of the copy, or isolation of all child data |
+| **Deeply immutable value** | No valid path exists to mutate that state's contents via reachable references | Durable storage, authorization, or cryptographic security |
 
-Khi yêu cầu “cho người đọc một snapshot”, phải xác định rằng snapshot **không đổi theo thời gian** trong phạm vi hợp đồng, chứ không chỉ cấm một loại cú pháp gán.
+When required to "give readers a snapshot", ensure the snapshot **does not change over time** within the contract's scope, rather than merely forbidding one assignment syntax.
 
-## 15. Bằng nhau, hash và khóa của tập/từ điển
+## 15. Equality, Hashing, and Keys in Sets/Dictionaries
 
-Trong Python, các phần tử của `set` và các khóa của `dict` phải **hashable**. Theo hợp đồng hash, những đối tượng bằng nhau phải có giá trị hash tương thích, và hash của một đối tượng dùng làm khóa phải ổn định trong thời gian được lưu.
+In Python, `set` elements and `dict` keys must be **hashable**. Under the hash contract, equal objects must have compatible hash values, and an object's hash used as a key must stay stable while stored.
 
 ```python
 valid_keys = {("sv-01", "cs-01"), ("sv-02", "cs-01")}
@@ -732,7 +732,7 @@ lookup = {frozen_key: "completed"}
 assert lookup[frozen_key] == "completed"
 ```
 
-Một `list` mặc định **không hashable** vì có thể bị thay đổi nội dung:
+A `list` is **unhashable** by default because its contents can change:
 
 ```python
 try:
@@ -743,7 +743,7 @@ except TypeError:
 assert invalid is None
 ```
 
-Chuyển thành `tuple` không tự đủ nếu **phần tử bên trong tuple không hashable**:
+Converting to a `tuple` is not sufficient if **an element inside the tuple is unhashable**:
 
 ```python
 good = (1, 2)
@@ -753,39 +753,39 @@ not_hashable = ([1, 2], 3)
 try:
     hash(not_hashable)
 except TypeError:
-    pass  # Tuple chứa list không hashable.
+    pass  # Tuple containing a list is not hashable.
 ```
 
-**Không dùng dữ liệu có nội dung ảnh hưởng đến `__hash__` rồi vẫn sửa nội dung ấy khi đối tượng đang là khóa**. Với lớp tùy chỉnh, một định nghĩa `__eq__` và `__hash__` không nhất quán có thể khiến tra cứu thất thường; cần tuân thủ hợp đồng của ngôn ngữ.
+**Do not use data whose contents affect `__hash__` and still mutate those contents while the object serves as a key.** For custom classes, inconsistent `__eq__` and `__hash__` definitions can cause erratic lookups; follow the language's contract.
 
-## 16. Trạng thái chia sẻ và xử lý đồng thời
+## 16. Shared State and Concurrency
 
-Bất biến giúp giảm lỗi do **đọc một đối tượng đang bị sửa**, nhưng **không tự giải quyết** việc nhiều tác nhân cùng tạo phiên bản mới rồi tranh nhau công bố kết quả.
+Immutability reduces bugs from **reading an object mid-mutation**, yet **does not automatically solve** multiple actors concurrently computing new versions and racing to publish results.
 
-### 16.1. Hiện tượng mất cập nhật (*lost update*)
+### 16.1. Lost Update Phenomenon
 
-Giả sử hai yêu cầu đọc cùng một trạng thái:
+Suppose two requests read the same state:
 
 ```text
-Ban đầu: C = {cs-01}, version = 0
+Initial: C = {cs-01}, version = 0
 
-Yêu cầu A đọc version 0, tính C_A = {cs-01, logic-01}.
-Yêu cầu B đọc version 0, tính C_B = {cs-01, db-01}.
+Request A reads version 0, computes C_A = {cs-01, logic-01}.
+Request B reads version 0, computes C_B = {cs-01, db-01}.
 
-A ghi C_A vào bản ghi chung.
-B ghi C_B vào bản ghi chung.
+A writes C_A to the shared record.
+B writes C_B to the shared record.
 
-Kết quả cuối: {cs-01, db-01}
-=> Thay đổi logic-01 của A bị mất.
+Final result: {cs-01, db-01}
+=> A's logic-01 change is lost.
 ```
 
-Ngay cả khi `C_A` và `C_B` là hai `frozenset` hoàn toàn bất biến, thao tác **chọn phiên bản nào được ghi làm trạng thái chính thức** vẫn cần đồng bộ.
+Even though `C_A` and `C_B` are two completely immutable `frozenset`s, the operation of **choosing which version is committed as the official state** still needs synchronization.
 
-### 16.2. Kiểm tra phiên bản khi ghi
+### 16.2. Version Checking on Write
 
-Một cách là **optimistic concurrency control**: bản ghi có số `version`; chỉ cho phép ghi nếu phiên bản hiện tại vẫn khớp phiên bản mà người cập nhật đã đọc.
+One approach is **optimistic concurrency control**: a record carries a `version` number; allow writing only if the current version still matches the version the updater read.
 
-Ví dụ SQL mang tính minh họa, với `:new_completed` là payload đã được mã hóa phù hợp hệ quản trị:
+Illustrative SQL example, where `:new_completed` is a payload encoded appropriately for the DBMS:
 
 ```sql
 UPDATE course_progress
@@ -796,42 +796,42 @@ WHERE learner_id = :learner_id
   AND version = :expected_version;
 ```
 
-Sau câu lệnh, ứng dụng phải kiểm tra **số hàng thực sự được cập nhật**. Nếu là 0 vì có cập nhật khác chen vào, cần **đọc lại trạng thái mới, áp dụng lại yêu cầu và thử ghi theo chính sách**. Nếu thiếu kiểm tra này, tăng số version trong đối tượng Python không ngăn được mất cập nhật.
+After the statement, the application must check **how many rows were actually updated**. If it is 0 because another update intervened, it must **reread the new state, reapply the request, and retry writing per policy**. Without this check, incrementing a version field in a Python object does not prevent lost updates.
 
-Trong hệ thống thực tế, còn phải chú ý **transaction**, mức cô lập, tính nguyên tử, ràng buộc duy nhất, idempotency và xử lý lỗi mạng.
+In real systems, also pay attention to **transactions**, isolation levels, atomicity, unique constraints, idempotency, and network error handling.
 
-### 16.3. Một thao tác gồm nhiều bước không tự nguyên tử
+### 16.3. A Multi-Step Operation Is Not Automatically Atomic
 
 ```text
-Đọc bộ đếm
-Tính bộ đếm + 1
-Ghi bộ đếm
+Read counter
+Compute counter + 1
+Write counter
 ```
 
-Hai luồng có thể cùng đọc giá trị cũ và cùng ghi kết quả giống nhau. Chuyển từ danh sách sang tuple hay từ dict sang frozen dataclass **không** làm chuỗi thao tác này trở thành nguyên tử.
+Two threads can both read the old value and both write the exact same result. Switching from a list to a tuple or from a dict to a frozen dataclass **does not** make this sequence of operations atomic.
 
-Tùy môi trường, có thể cần khóa `Lock`, hàng đợi sự kiện xử lý tuần tự, giao dịch DB, phép cập nhật nguyên tử hoặc mô hình actor. Không được dựa vào giả định rằng cơ chế quản lý bộ nhớ hay GIL của một runtime sẽ tự bảo vệ một quy trình đọc–sửa–ghi gồm nhiều bước.
+Depending on the environment, you may need a `Lock`, a sequential event queue, database transactions, atomic update operations, or an actor model. Never rely on assumptions that a runtime's memory manager or GIL will automatically protect a multi-step read-modify-write sequence.
 
-## 17. Sự kiện, nhật ký và trạng thái suy diễn
+## 17. Events, Logs, and Derived State
 
-Thay vì chỉ lưu trạng thái cuối, một ứng dụng có thể lưu **chuỗi sự kiện** (*event log*):
+Instead of storing only the final state, an application can store a **sequence of events** (*event log*):
 
 ```text
-Event 1: Hoàn thành cs-01
-Event 2: Hoàn thành logic-01
-Event 3: Hoàn thành db-01
+Event 1: Completed cs-01
+Event 2: Completed logic-01
+Event 3: Completed db-01
 ```
 
-Trạng thái hiện tại có thể được tính bằng cách **gấp** (*fold/reduce*) các sự kiện qua một hàm chuyển trạng thái:
+The current state can be computed by **folding/reducing** events through a state transition function:
 
 ```text
-S0 = trạng thái ban đầu
+S0 = initial state
 S1 = apply(S0, event1)
 S2 = apply(S1, event2)
 S3 = apply(S2, event3)
 ```
 
-### 17.1. Cài đặt tối giản
+### 17.1. Minimal Implementation
 
 ```python
 def replay(
@@ -850,39 +850,39 @@ state = replay(frozenset(), events)
 assert state == frozenset({"cs-01", "logic-01", "db-01"})
 ```
 
-Trong mô hình này, cùng một bài xuất hiện nhiều lần vẫn chỉ có một phần tử trong tập hoàn thành. Nhưng nếu ứng dụng cần tính **số lần làm bài**, phép gấp bằng tập như trên **làm mất thông tin**, nên phải chọn hàm chuyển và cấu trúc trạng thái khác.
+In this model, the same lesson appearing multiple times still yields only one element in the completed set. However, if the application needs to count **how many times a lesson was attempted**, folding with a set as above **loses information**, requiring a different transition function and state structure.
 
-### 17.2. Event sourcing không đơn giản chỉ là lưu một tuple
+### 17.2. Event Sourcing Is Not Simply Saving a Tuple
 
-Một hệ thống lưu sự kiện thật còn phải xử lý:
+A real event-storing system must also handle:
 
-- **Thứ tự** và định danh sự kiện.
-- Kiểm tra sự kiện trùng hoặc được giao lại qua mạng.
-- Phiên bản định dạng và quy tắc diễn giải sự kiện cũ.
-- Quyền truy cập và dữ liệu nhạy cảm trong nhật ký.
-- **Tính nguyên tử** giữa lưu sự kiện và công bố trạng thái.
-- Tạo **snapshot** để không cần phát lại toàn bộ lịch sử mỗi khi truy vấn.
+- Event **ordering** and identity.
+- Checking duplicate events or network redeliveries.
+- Format versions and rules for interpreting historical events.
+- Access control and sensitive data inside logs.
+- **Atomicity** between saving events and publishing state.
+- Creating **snapshots** to avoid replaying the entire history on every query.
 
-Ví dụ tuple ở trên chỉ minh họa ý tưởng hàm chuyển trạng thái. Nó không tự cung cấp các bảo đảm của một hệ thống event sourcing trong sản xuất.
+The tuple example above only illustrates the state-transition idea. It does not automatically provide the guarantees of a production event-sourcing system.
 
-## 18. Hiệu năng, bộ nhớ và lựa chọn kiến trúc
+## 18. Performance, Memory, and Architectural Choices
 
-### 18.1. Chi phí thao tác
+### 18.1. Operation Costs
 
-| Thao tác hoặc thiết kế | Chi phí thường gặp | Điều kiện |
+| Operation or Design | Typical Cost | Conditions |
 | --- | --- | --- |
-| `list.append(x)` | Trung bình khấu hao `O(1)` | Có thể có lần cần tăng dung lượng |
-| `set.add(x)` | Trung bình `O(1)` | Bảng băm và hash phù hợp |
-| `x in set` | Trung bình `O(1)` | Không phải cam kết mọi trường hợp |
-| `list.copy()` | `O(n)` | Sao chép tham chiếu phần tử cấp ngoài |
-| `set.copy()` | `O(n)` | Tạo container tập mới |
-| `copy.deepcopy(obj)` | Phụ thuộc đồ thị đối tượng | Có thể rất lớn hoặc không hỗ trợ |
-| `frozenset_union` tạo tập mới | Thường ít nhất tỷ lệ kích thước kết quả | Không phải cập nhật `O(1)` được bảo đảm |
-| Cấu trúc persistent dựa trên cây cân bằng | Thường `O(log n)` cho cập nhật | Phụ thuộc cấu trúc và giả định |
+| `list.append(x)` | Amortized `O(1)` | May occasionally require resizing capacity |
+| `set.add(x)` | Average `O(1)` | Appropriate hash table and hashing |
+| `x in set` | Average `O(1)` | Not a guarantee for all edge cases |
+| `list.copy()` | `O(n)` | Copies outer-level element references |
+| `set.copy()` | `O(n)` | Creates a new set container |
+| `copy.deepcopy(obj)` | Depends on object graph | Can be very large or unsupported |
+| `frozenset_union` creating new set | Usually at least proportional to result size | Not a guaranteed `O(1)` update |
+| Balanced-tree persistent structures | Usually `O(log n)` for updates | Depends on structure and assumptions |
 
-Nếu cập nhật 10.000 phần tử từng bước bằng cách **sao chép toàn bộ tập** mỗi lần, có thể tạo ra tổng khối lượng sao chép bậc hai theo số cập nhật trong trường hợp kích thước tăng đều.
+If updating 10,000 elements one by one by **copying the entire set** each time, total copying work can become quadratic in the number of updates when size grows steadily.
 
-Trong một khu vực nội bộ có **quyền sở hữu riêng**, có thể tích lũy cập nhật bằng `set` khả biến rồi **đóng băng một lần** khi công bố:
+Within an internal scope with **exclusive ownership**, updates can be accumulated using a mutable `set` and then **frozen once** upon publishing:
 
 ```python
 def collect_completed(events: list[str]) -> frozenset[str]:
@@ -895,45 +895,45 @@ def collect_completed(events: list[str]) -> frozenset[str]:
 assert collect_completed(["a", "b", "a"]) == frozenset({"a", "b"})
 ```
 
-Đây là một mẫu thiết kế hữu ích: **khả biến cục bộ khi xây dựng, bất biến ở ranh giới công bố**.
+This is a useful pattern: **locally mutable while building, immutable at the publishing boundary**.
 
-### 18.2. Không tính bộ nhớ chỉ bằng số biến
+### 18.2. Do Not Measure Memory Simply by Variable Count
 
-Hai tên cùng trỏ một danh sách không có nghĩa dữ liệu danh sách được lưu hai lần; ngược lại, tạo 1.000 bản sao có thể tăng dùng bộ nhớ đáng kể. Với cấu trúc bất biến có chia sẻ nhánh, nhiều phiên bản có thể **dùng chung** phần lớn dữ liệu bên trong.
+Two names pointing to one list do not mean the list data is stored twice; conversely, making 1,000 copies can substantially increase memory usage. With immutable structures using branch sharing, many versions can **share** most of their internal data.
 
-Khi đo bộ nhớ, hãy phân biệt:
+When measuring memory, distinguish:
 
-- Đối tượng được cấp phát mới.
-- Những đối tượng còn được giữ sống nhờ tham chiếu.
-- Dữ liệu dùng chung giữa phiên bản.
-- Phần lưu bền vững và cache ở tầng DB/hệ điều hành.
+- Newly allocated objects.
+- Objects kept alive by references.
+- Data shared across versions.
+- Persistent storage and caches at the DB/OS layer.
 
-Kiểm thử bằng profiler có thể bổ trợ cho phân tích, nhưng kết quả phụ thuộc trình thông dịch và môi trường chạy.
+Profiling can supplement analysis, though results depend on the interpreter and runtime environment.
 
-## 19. Kiểm thử dữ liệu khả biến và bất biến
+## 19. Testing Mutable and Immutable Data
 
-Một bộ kiểm thử tốt không chỉ kiểm tra **kết quả trả về**, mà còn kiểm tra **đầu vào có bị sửa không**, **trạng thái cũ còn nguyên không** và **các bất biến có giữ không**.
+A good test suite checks not only **the returned result**, but also **whether inputs were mutated**, **whether old states remained intact**, and **whether invariants hold**.
 
-### 19.1. Những phép thử cốt lõi
+### 19.1. Core Tests
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Gán alias rồi sửa container | Alias quan sát được thay đổi nếu cùng đối tượng |
-| Tạo hai container có nội dung giống nhau | `==` có thể đúng, `is` sai |
-| Sao chép nông dữ liệu lồng nhau | Container ngoài tách, dữ liệu con có thể chia sẻ |
-| Sao chép sâu trường hợp được hỗ trợ | Dữ liệu con mutable được tách |
-| Cập nhật trạng thái bất biến | Phiên bản cũ giữ nguyên, phiên bản mới đúng |
-| Lặp yêu cầu hoàn thành cùng bài | Không ghi tăng trùng nếu đặc tả yêu cầu idempotent |
-| Mã bài ngoài catalog | Bị từ chối theo hợp đồng |
-| Hai yêu cầu đồng thời từ một version | Không mất một cập nhật khi công bố trạng thái |
+| Assign alias then mutate container | Alias observes the change if same object |
+| Create two containers with identical content | `==` can be true, `is` false |
+| Shallow copy nested data | Outer container separated, child data may be shared |
+| Deep copy supported cases | Mutable child data is separated |
+| Immutable state update | Old version unchanged, new version correct |
+| Repeat completion request for same lesson | No duplicate growth if spec requires idempotency |
+| Lesson code outside catalog | Rejected per contract |
+| Two concurrent requests from one version | Neither update is lost when publishing state |
 
-### 19.2. Kiểm thử bằng thuộc tính
+### 19.2. Property-Style Testing
 
-Đối với hàm `complete_lesson` ở mục 10:
+For the `complete_lesson` function in section 10:
 
 ```python
-# Giả sử CourseProgress, complete_lesson và catalog đã được
-# định nghĩa như ví dụ ở mục 10.
+# Assume CourseProgress, complete_lesson, and catalog are defined
+# as in the example in section 10.
 
 base = CourseProgress(
     learner_id="sv-01",
@@ -943,27 +943,27 @@ base = CourseProgress(
 
 new_state = complete_lesson(base, catalog, "logic-01")
 
-# Bảo toàn các trường định danh và không xóa tiến độ cũ.
+# Preserve identity fields and do not erase prior progress.
 assert new_state.learner_id == base.learner_id
 assert new_state.course_id == base.course_id
 assert base.completed <= new_state.completed
 assert new_state.completed <= catalog
 assert "logic-01" in new_state.completed
 
-# Trạng thái đầu vào không bị sửa.
+# Input state was not mutated.
 assert base.completed == frozenset({"cs-01"})
 assert base.version == 0
 
-# Cùng bài đã hoàn thành không làm đổi nội dung hay phiên bản.
+# Completing an already-completed lesson leaves content and version unchanged.
 repeat = complete_lesson(new_state, catalog, "logic-01")
 assert repeat is new_state
 ```
 
-**Lưu ý:** đây là phép kiểm thử chức năng **trong một tiến trình**. Nó không chứng minh việc ghi kết quả vào cơ sở dữ liệu **nguyên tử** hoặc **không mất cập nhật**. Những yêu cầu đó cần kiểm thử tích hợp và kiểm tra cơ chế đồng bộ/transaction.
+**Note:** this is an **in-process** functional test. It does not prove that writing results to the database is **atomic** or **free from lost updates**. Those requirements need integration tests and checks of synchronization/transaction mechanisms.
 
-### 19.3. Ca kiểm thử phản ví dụ
+### 19.3. Counterexample Test Case
 
-Một hàm “snapshot” sai:
+A buggy "snapshot" function:
 
 ```python
 def bad_snapshot(values: list[int]) -> list[int]:
@@ -973,33 +973,33 @@ def bad_snapshot(values: list[int]) -> list[int]:
 numbers = [1, 2]
 saved = bad_snapshot(numbers)
 numbers.append(3)
-assert saved == [1, 2, 3]  # Lộ lỗi: "ảnh chụp" đã thay đổi.
+assert saved == [1, 2, 3]  # Exposes bug: the "snapshot" changed.
 ```
 
-Một snapshot đúng cho **danh sách phẳng gồm số nguyên** có thể là `tuple(values)` hoặc `values.copy()`. Nếu danh sách chứa các đối tượng mutable, phải xét tiếp những đối tượng đó.
+A valid snapshot for a **flat list of integers** can be `tuple(values)` or `values.copy()`. If the list contains mutable objects, those objects must also be accounted for.
 
-## 20. Sai lầm phổ biến và cách tránh
+## 20. Common Misconceptions and How to Avoid Them
 
-| Nhầm lẫn | Vì sao không đúng? | Cách xử lý |
+| Misconception | Why Is It Incorrect? | How to Handle |
 | --- | --- | --- |
-| Gán `backup = original` là tạo bản sao | Hai tên có thể cùng tham chiếu đối tượng | Dùng bản sao hoặc trạng thái bất biến phù hợp |
-| `a == b` nghĩa là `a is b` | Bằng nội dung khác cùng danh tính | Dùng `==` cho nội dung, `is` cho danh tính/singleton |
-| `tuple` luôn bất biến sâu | Phần tử của tuple có thể là list | Xét toàn bộ dữ liệu con |
-| `dataclass(frozen=True)` đóng băng các danh sách bên trong | Nó chủ yếu cấm gán lại thuộc tính | Dùng tuple/frozenset/bản ghi con bất biến |
-| `copy()` tạo snapshot sâu | Bản sao nông vẫn chia sẻ đối tượng con | Phân tích mức lồng nhau và quyền sửa |
-| `deepcopy` giải quyết mọi vấn đề | Có thể đắt hoặc không phù hợp với tài nguyên ngoài | Thiết kế kiểu dữ liệu/sở hữu rõ ràng |
-| Giao diện chỉ đọc là snapshot | Proxy có thể phản ánh thay đổi nguồn | Dùng phiên bản trạng thái thực sự bất biến |
-| `frozenset` giữ thứ tự và số lần lặp | Tập chỉ lưu phần tử phân biệt | Dùng chuỗi sự kiện hoặc ánh xạ nếu cần |
-| Bất biến tự giải quyết race condition | Hai tác nhân vẫn có thể ghi đè phiên bản của nhau | Có cơ chế đồng bộ/phiên bản/transaction |
-| Tạo bản mới là đã ghi vào DB | Trạng thái trong bộ nhớ chưa được công bố bền vững | Tách hàm chuyển và bước ghi |
-| Mọi cập nhật bất biến đều `O(1)` | Sao chép toàn bộ container có thể tốn `O(n)` | Chọn cấu trúc persistent hoặc batch |
-| Bất biến đảm bảo tính bảo mật | Đối tượng bất biến không thay thế phân quyền/mật mã | Thiết kế kiểm soát truy cập và an ninh riêng |
+| Assigning `backup = original` makes a copy | Both names may reference the same object | Use an appropriate copy or immutable state |
+| `a == b` means `a is b` | Content equality differs from identical identity | Use `==` for content, `is` for identity/singletons |
+| `tuple` is always deeply immutable | Tuple elements can be lists | Inspect all child data |
+| `dataclass(frozen=True)` freezes inner lists | It primarily forbids attribute reassignment | Use tuples/frozensets/immutable child records |
+| `copy()` creates a deep snapshot | Shallow copies still share child objects | Analyze nesting depth and mutation rights |
+| `deepcopy` solves everything | Can be costly or unsuitable for external resources | Design clear data types and ownership |
+| Read-only view is a snapshot | A proxy can reflect source mutations | Use genuinely immutable state versions |
+| `frozenset` preserves order and counts | Sets store only distinct elements | Use event sequences or mappings if needed |
+| Immutability automatically solves race conditions | Two actors can still overwrite each other's versions | Use synchronization/versioning/transactions |
+| Creating a new version writes to DB | In-memory state is not durably published | Separate transition function and write step |
+| All immutable updates are `O(1)` | Copying whole containers can take `O(n)` | Choose persistent structures or batching |
+| Immutability guarantees security | Immutable objects do not replace authorization/crypto | Design access control and security separately |
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-### Bài 1 — Sửa tại chỗ hay gán lại?
+### Exercise 1 — Mutate in Place or Rebind?
 
-**Đề:**
+**Problem:**
 
 ```python
 a = [1, 2]
@@ -1009,13 +1009,13 @@ c = a
 a = a + [4]
 ```
 
-Hỏi `a`, `b`, `c` có giá trị gì, `a is b` và `b is c` là đúng hay sai?
+What are the values of `a`, `b`, `c`, and are `a is b` and `b is c` true or false?
 
-**Đáp án:** `a += [3]` đối với `list` là cập nhật tại chỗ, nên lúc này `a` và `b` đều tham chiếu `[1,2,3]`. `c=a` cũng trỏ tới cùng danh sách. `a = a + [4]` tạo danh sách mới rồi gán lại a. Cuối cùng `a=[1,2,3,4]`, `b=[1,2,3]`, `c=[1,2,3]`; `a is b` sai, `b is c` đúng.
+**Answer:** `a += [3]` for a `list` is an in-place update, so at that point `a` and `b` both reference `[1,2,3]`. `c=a` also points to the same list. `a = a + [4]` creates a new list and rebinds `a`. Finally `a=[1,2,3,4]`, `b=[1,2,3]`, `c=[1,2,3]`; `a is b` is false, `b is c` is true.
 
-### Bài 2 — Sao chép nông
+### Exercise 2 — Shallow Copy
 
-**Đề:**
+**Problem:**
 
 ```python
 old = {"scores": [7, 8]}
@@ -1023,21 +1023,21 @@ new = old.copy()
 new["scores"].append(9)
 ```
 
-Hỏi `old["scores"]` bằng gì và tại sao?
+What does `old["scores"]` equal and why?
 
-**Đáp án:** Bằng `[7,8,9]` vì `dict.copy()` tạo dict mới nhưng cả hai dict vẫn tham chiếu **cùng danh sách con**. Muốn snapshot độc lập có thể tạo bản sao phù hợp cho danh sách hoặc thiết kế điểm dưới dạng tuple.
+**Answer:** It equals `[7,8,9]` because `dict.copy()` creates a new dict yet both dicts still reference **the same child list**. To get an independent snapshot, make an appropriate copy of the list or represent scores as a tuple.
 
-### Bài 3 — Tuple có thực sự “đóng băng”?
+### Exercise 3 — Is a Tuple Really "Frozen"?
 
-**Đề:** `x=([1,2], "A")`. Có thể thay `x[0]` bằng danh sách khác không? Có thể thêm 3 vào `x[0]` không?
+**Problem:** `x=([1,2], "A")`. Can `x[0]` be replaced with another list? Can 3 be appended to `x[0]`?
 
-**Đáp án:** Không thể gán `x[0]=...` vì tuple không cho đổi vị trí. Nhưng `x[0].append(3)` được vì phần tử đầu là một list mutable.
+**Answer:** You cannot assign `x[0]=...` because tuples forbid changing slot bindings. However, `x[0].append(3)` works because the first element is a mutable list.
 
-### Bài 4 — Xây dựng hàm thuần
+### Exercise 4 — Writing a Pure Function
 
-**Đề:** Viết hàm nhận tập bài `completed` và mã `lesson_id`, trả trạng thái mới đã có bài đó nhưng giữ nguyên tập cũ.
+**Problem:** Write a function taking a `completed` set and `lesson_id`, returning a new state that includes that lesson while leaving the old set unchanged.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```python
 def add_complete(
@@ -1052,81 +1052,81 @@ assert before == frozenset({"cs-01"})
 assert after == frozenset({"cs-01", "db-01"})
 ```
 
-Hàm giả định mã bài đã được kiểm tra ở lớp khác; nếu nghiệp vụ không cho mã tùy ý, cần bổ sung kiểm tra catalog.
+The function assumes the lesson code was validated in another layer; if arbitrary codes are disallowed, add catalog validation.
 
-### Bài 5 — Chứng minh bất biến
+### Exercise 5 — Proving an Invariant
 
-**Đề:** Cho `C ⊆ U` và `x ∈ U`. Chứng minh `C ∪ {x} ⊆ U`.
+**Problem:** Given `C ⊆ U` and `x ∈ U`. Prove `C ∪ {x} ⊆ U`.
 
-**Đáp án:** Một phần tử bất kỳ của `C ∪ {x}` hoặc thuộc C hoặc bằng x. Nếu thuộc C thì thuộc U do `C ⊆ U`; nếu bằng x thì thuộc U theo giả thiết. Vậy mọi phần tử của tập mới thuộc U.
+**Answer:** Any element of `C ∪ {x}` either belongs to `C` or equals `x`. If it belongs to `C`, it belongs to `U` because `C ⊆ U`; if it equals `x`, it belongs to `U` by assumption. Therefore every element of the new set belongs to `U`.
 
-### Bài 6 — Mất cập nhật đồng thời
+### Exercise 6 — Concurrent Lost Update
 
-**Đề:** Hai yêu cầu cùng đọc `version=4`, một yêu cầu thêm A, yêu cầu còn lại thêm B. Nếu cả hai ghi đè toàn bộ tập, điều gì có thể xảy ra?
+**Problem:** Two requests both read `version=4`; one adds A, the other adds B. If both overwrite the entire set, what can happen?
 
-**Đáp án:** Yêu cầu ghi sau có thể **xóa khỏi trạng thái chính thức** kết quả ghi trước, dù cả hai tính toán đúng trên trạng thái đã đọc. Cần cơ chế **compare-and-swap**, cập nhật nguyên tử hoặc transaction phù hợp; khi có xung đột phiên bản, đọc lại rồi áp dụng lại thao tác.
+**Answer:** The later write can **erase from the official state** the result of the earlier write, even though both computed accurately on the state they read. A **compare-and-swap** mechanism, atomic update, or suitable transaction is needed; upon version conflict, reread and reapply the operation.
 
-### Bài 7 — Chọn cấu trúc dữ liệu
+### Exercise 7 — Choosing a Data Structure
 
-**Đề:** Một ứng dụng cần biết mỗi bài được học viên làm bao nhiêu lần và lịch sử điểm từng lần. `frozenset` các mã bài có đủ không?
+**Problem:** An application needs to know how many times a learner attempted each lesson and the score history of each attempt. Is a `frozenset` of lesson codes enough?
 
-**Đáp án:** Không. Nó chỉ cho biết bài có thuộc tập hay không, mất thứ tự và số lần xuất hiện. Cần lưu lịch sử lần nộp hoặc ánh xạ đến danh sách/chuỗi sự kiện, với quy tắc trạng thái và mức bất biến phù hợp.
+**Answer:** No. It only tells whether a lesson belongs to the set, losing order and occurrence counts. Attempt history or a mapping to lists/event sequences must be stored, with appropriate state rules and immutability level.
 
-### Bài 8 — Hiệu năng cập nhật
+### Exercise 8 — Update Performance
 
-**Đề:** Vì sao tạo một bản sao toàn bộ tập mỗi lần thêm bài có thể tốn kém với 100.000 lần cập nhật? Có cách nào vừa sử dụng mutable vừa tạo kết quả bất biến?
+**Problem:** Why can making a full copy of a set on every added lesson become expensive across 100,000 updates? Is there a way to use mutability while producing an immutable result?
 
-**Đáp án:** Nếu kích thước tập tăng dần, mỗi lần sao chép có thể cần duyệt lại hàng nghìn đến hàng trăm nghìn phần tử, tổng chi phí có thể tiến tới bậc hai. Có thể dùng `set` cục bộ để tích lũy, rồi tạo một `frozenset` khi công bố trạng thái. Nếu cần giữ nhiều phiên bản, cân nhắc cấu trúc persistent chia sẻ nhánh.
+**Answer:** As the set grows, each copy can iterate over thousands to hundreds of thousands of elements, causing total work to approach quadratic cost. One can use a local mutable `set` to accumulate updates, then construct a `frozenset` when publishing the state. If multiple versions must be kept, consider branch-sharing persistent structures.
 
-### Bài 9 — Giao diện chỉ đọc
+### Exercise 9 — Read-Only View
 
-**Đề:** Một `MappingProxyType` được tạo từ dict `settings`. Người nhận proxy không sửa trực tiếp được, vậy giá trị quan sát qua proxy có mãi không đổi không?
+**Problem:** A `MappingProxyType` is created from a dict `settings`. The proxy recipient cannot mutate it directly; does that mean the values observed through the proxy will never change?
 
-**Đáp án:** Không. Proxy là **góc nhìn trực tiếp** vào dict gốc; nếu chủ sở hữu dict sửa giá trị, proxy cũng thấy giá trị mới. Muốn snapshot, cần tạo phiên bản dữ liệu phù hợp rồi kiểm soát nguồn bên dưới.
+**Answer:** No. A proxy is a **live view** into the original dict; if the dict owner mutates a value, the proxy also sees the new value. For a snapshot, create an appropriate data version and control the underlying source.
 
-### Bài 10 — Phiên bản dữ liệu
+### Exercise 10 — Data Versioning
 
-**Đề:** Trạng thái `S0` có `version=7`. Hai yêu cầu A, B cùng tính trạng thái mới từ S0. Một câu lệnh SQL chỉ ghi nếu phiên bản hiện tại bằng 7. Nếu A ghi thành công nâng lên 8, điều gì nên xảy ra khi B thử ghi?
+**Problem:** State `S0` has `version=7`. Two requests A and B both compute new states from `S0`. A SQL statement writes only if the current version equals 7. If A writes successfully bumping it to 8, what should happen when B attempts to write?
 
-**Đáp án:** B phải nhận kết quả **xung đột** (không có bản ghi được cập nhật với `version=7`), không được coi là đã ghi thành công. B có thể đọc phiên bản 8 rồi tính lại từ trạng thái mới, hoặc áp dụng chính sách xử lý xung đột phù hợp.
+**Answer:** B must receive a **conflict** result (zero records updated with `version=7`), and must not be treated as a successful write. B can read version 8 and recompute from the new state, or apply an appropriate conflict-resolution policy.
 
-## 22. Quy trình chọn mô hình trạng thái
+## 22. State Model Selection Process
 
-Khi thiết kế cấu trúc dữ liệu cho một chức năng, hãy tự kiểm:
+When designing a data structure for a feature, check:
 
-1. **Ý nghĩa dữ liệu:** đây là tập, danh sách có thứ tự, bản ghi, ánh xạ hay lịch sử sự kiện?
-2. **Ai sở hữu:** một hàm, một đối tượng, một tiến trình hay nhiều dịch vụ?
-3. **Ai được phép cập nhật:** có chia sẻ tham chiếu hay không?
-4. **Cần snapshot không:** bản sao nông, bản sao sâu, giá trị bất biến hay cấu trúc persistent?
-5. **Dữ liệu có lồng nhau không:** loại container ngoài đã đủ để bảo vệ phần bên trong chưa?
-6. **Phép chuyển trạng thái:** đầu vào, sự kiện, đầu ra và lỗi được định nghĩa như thế nào?
-7. **Bất biến logic:** tính chất nào phải luôn đúng sau mỗi chuyển đổi?
-8. **Đồng thời:** cập nhật nhiều tác nhân có thể mất dữ liệu không? Ai công bố phiên bản chính thức?
-9. **Chi phí:** tần suất cập nhật, số phần tử, số phiên bản cần giữ, bộ nhớ và thời gian?
-10. **Kiểm thử:** có kiểm tra ảnh chụp cũ, aliasing, sự kiện trùng và xung đột phiên bản không?
+1. **Data meaning:** is this a set, ordered list, record, mapping, or event history?
+2. **Who owns it:** a function, an object, a process, or multiple services?
+3. **Who may update it:** are references shared?
+4. **Is a snapshot needed:** shallow copy, deep copy, immutable value, or persistent structure?
+5. **Is data nested:** is the outer container type enough to protect the inside?
+6. **State transitions:** how are inputs, events, outputs, and errors defined?
+7. **Logical invariants:** what property must always hold after each transition?
+8. **Concurrency:** can multi-actor updates lose data? Who publishes the official version?
+9. **Cost:** update frequency, element count, number of versions to keep, memory, and time?
+10. **Testing:** do tests cover old snapshots, aliasing, duplicate events, and version conflicts?
 
-### Bảng ghi nhớ ngắn
+### Quick Reference Table
 
-| Khái niệm | Cần nhớ |
+| Concept | Key Takeaway |
 | --- | --- |
-| Mutation | Sửa nội dung một đối tượng đã tồn tại. |
-| Rebinding | Gán một tên sang đối tượng khác. |
-| Aliasing | Nhiều tham chiếu cùng chỉ một đối tượng. |
-| Shallow copy | Sao chép container ngoài, thường chia sẻ các phần tử con. |
-| Deep copy | Sao chép đệ quy khi kiểu hỗ trợ, có chi phí và giới hạn. |
-| Immutable object | Không bị sửa tại chỗ theo giao diện kiểu. |
-| Deep immutability | Toàn bộ cấu trúc có thể truy cập không bị sửa qua các đường tham chiếu hợp lệ. |
-| Pure transition | Tính trạng thái mới từ trạng thái và sự kiện, không thay đổi dữ liệu bên ngoài. |
-| Persistent structure | Giữ được phiên bản cũ khi tạo phiên bản mới. |
-| Structural sharing | Phiên bản mới dùng chung các nhánh bất biến không thay đổi. |
-| Program invariant | Mệnh đề phải đúng ở mọi trạng thái hợp lệ. |
-| Lost update | Một thay đổi bị ghi đè bởi thay đổi tính từ phiên bản cũ. |
-| Optimistic concurrency | Chỉ ghi khi phiên bản đọc và phiên bản hiện tại khớp nhau. |
+| Mutation | Modifying the contents of an existing object. |
+| Rebinding | Binding a name to a different object. |
+| Aliasing | Multiple references pointing to the same object. |
+| Shallow copy | Copies outer container, usually shares child elements. |
+| Deep copy | Recursively copies when types support it, with cost and limits. |
+| Immutable object | Cannot be mutated in place via its type interface. |
+| Deep immutability | No reachable part of the structure can be mutated via valid reference paths. |
+| Pure transition | Computes a new state from state and event without changing external data. |
+| Persistent structure | Keeps older versions accessible when creating new versions. |
+| Structural sharing | New versions reuse unchanged immutable branches. |
+| Program invariant | Proposition that must hold in every valid state. |
+| Lost update | A change overwritten by a change computed from an older version. |
+| Optimistic concurrency | Writes only when the read version matches the current version. |
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Dữ liệu khả biến** cho phép sửa một đối tượng tại chỗ; **dữ liệu bất biến** yêu cầu tạo một giá trị hoặc phiên bản mới khi cần thay đổi nội dung. Hai cách đều có vai trò trong thiết kế chương trình. Điều quan trọng là phân biệt **tên**, **đối tượng**, **tham chiếu**, **giá trị** và **trạng thái**, bởi cùng một phép cập nhật có thể ảnh hưởng rất khác nhau đến những phần còn lại của hệ thống.
+**Mutable data** allows modifying an object in place; **immutable data** requires creating a new value or version whenever contents need to change. Both have roles in program design. What matters is distinguishing **names**, **objects**, **references**, **values**, and **state**, because the same update operation can affect the rest of the system very differently.
 
-Các ví dụ `list`, `dict`, `tuple`, `frozenset` và `dataclass(frozen=True)` cho thấy bất biến không đơn thuần là “không có dòng lệnh gán”; phải xét cả **dữ liệu con và tham chiếu chia sẻ**. Thiết kế hàm chuyển `S' = f(S,e)` giúp làm rõ bất biến, dễ kiểm thử và bảo vệ phiên bản cũ, nhưng **không tự giải quyết ghi bền vững hoặc cập nhật đồng thời**. Những việc đó cần giao dịch, quản lý phiên bản và cơ chế nhất quán phù hợp.
+Examples with `list`, `dict`, `tuple`, `frozenset`, and `dataclass(frozen=True)` show that immutability is not merely "no assignment statement"; one must examine **child data and shared references**. Designing a transition function `S' = f(S,e)` clarifies invariants, eases testing, and protects older versions, yet **does not automatically solve durable persistence or concurrent updates**. Those require transactions, version management, and proper consistency mechanisms.
 
-Một nguyên tắc thực hành hữu ích là **sử dụng khả biến có kiểm soát trong phạm vi sở hữu riêng, công bố dữ liệu bằng giao diện và hợp đồng rõ ràng, ưu tiên phiên bản bất biến khi cần chia sẻ hoặc lưu snapshot**. Khi đánh giá cùng lúc tính đúng, cấu trúc dữ liệu, hiệu năng và trạng thái qua nhiều tác nhân, người học có nền tảng vững chắc để phát triển phần mềm dễ suy luận và ít lỗi hơn.
+A practical guiding principle is **to use controlled mutability within private ownership, publish data through clear interfaces and contracts, and prefer immutable versions when sharing or storing snapshots**. By evaluating correctness, data structures, performance, and multi-actor state together, learners build a solid foundation for writing software that is easier to reason about and less error-prone.

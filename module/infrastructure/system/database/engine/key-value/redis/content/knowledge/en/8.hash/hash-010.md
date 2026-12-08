@@ -1,10 +1,10 @@
-# Cập nhật từng phần, phiên bản thực thể và thay đổi lược đồ
+# Partial Updates, Entity Revisions, and Schema Evolution
 
-## 1. Bài toán: cập nhật một phần thực thể mà vẫn giữ tính nhất quán
+## 1. The Problem: Partially Updating an Entity While Preserving Consistency
 
-Redis lưu dữ liệu dưới các key, với nhiều cấu trúc như String, Hash, Set, Sorted Set và Streams. **Hash** phù hợp khi một thực thể có nhiều thuộc tính nhỏ cần đọc hoặc cập nhật độc lập: hồ sơ người dùng, trạng thái đơn hàng, bộ đếm theo đối tượng hoặc metadata cache. Mỗi Hash là **một Redis key** chứa các cặp **field → value**; field và value thực chất là dữ liệu byte, không phải cột có schema hoặc kiểu Java được Redis tự kiểm tra.
+Redis stores data under keys using structures such as String, Hash, Set, Sorted Set, and Streams. **Hash** fits well when an entity has multiple small attributes that need independent reads or updates: user profiles, order states, per-object counters, or cache metadata. Each Hash is **one Redis key** holding **field → value** pairs; fields and values are essentially raw byte data, not typed columns or Java fields validated automatically by Redis.
 
-Ví dụ hồ sơ người dùng:
+User profile example:
 
 ~~~text
 Key: app:user:42
@@ -15,30 +15,30 @@ Key: app:user:42
   visits        -> "12"
 ~~~
 
-Ứng dụng có thể chỉ sửa **city** mà không cần thay **display_name**. Tuy nhiên, khi nhiều worker cùng cập nhật, khi cấu trúc field thay đổi qua các lần phát hành hoặc khi key có TTL, việc ghi Hash có thể dẫn đến mất cập nhật, hiểu sai phiên bản và lỗi tương thích.
+The application can modify only **city** without touching **display_name**. However, when multiple workers update concurrently, when field layouts change across releases, or when keys have TTLs, writing to a Hash can cause lost updates, misread versions, and compatibility bugs.
 
-Ba vấn đề cần giải quyết tách bạch:
+Three separate issues need to be addressed cleanly:
 
-1. **Cập nhật từng phần (partial update):** chỉ sửa các field được yêu cầu, không xóa nhầm các field còn lại.
-2. **Phiên bản thực thể (entity revision):** phát hiện một worker đang ghi lên trạng thái đã bị worker khác thay đổi.
-3. **Phiên bản lược đồ (schema version):** biết các field đang tuân theo định dạng dữ liệu nào và chuyển từ định dạng cũ sang mới an toàn.
+1. **Partial updates:** modify only the requested fields without accidentally deleting remaining fields.
+2. **Entity revision:** detect when a worker is writing over state already changed by another worker.
+3. **Schema version:** know which data layout the fields follow and migrate safely from old layouts to new ones.
 
-Đây là bài học về thiết kế dữ liệu Hash và giao thức cập nhật tại tầng ứng dụng. Redis cung cấp các lệnh nguyên tử trên một key, nhưng **không tự hiểu schema, version hay quy tắc nghiệp vụ**. Những quy tắc đó phải được ứng dụng định nghĩa và duy trì nhất quán.
+This lesson covers Hash data modeling and application-level update protocols. Redis provides atomic single-key commands, yet **it does not natively understand schemas, versions, or business rules**. Those invariants must be defined and enforced consistently by the application.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng **HSET, HGET, HMGET, HDEL, HEXISTS, HSETNX, HINCRBY** đúng với ngữ nghĩa cập nhật.
-- Phân biệt **field bị bỏ qua**, **field nhận chuỗi rỗng** và **yêu cầu xóa field** trong một bản vá (patch).
-- Giải thích tại sao **HSET nguyên tử** vẫn có thể gây **lost update** ở mức nghiệp vụ.
-- Thiết kế **_rev** và **_schema** tách biệt, dùng **WATCH/MULTI/EXEC** hoặc Lua để kiểm tra revision khi ghi.
-- Lập kế hoạch đổi tên field, thêm/xóa field và nâng schema trong môi trường nhiều phiên bản ứng dụng.
-- Xử lý TTL, Redis Cluster, Java Lettuce, kích thước Hash và quan sát lỗi khi vận hành.
+- Use **HSET, HGET, HMGET, HDEL, HEXISTS, HSETNX, HINCRBY** accurately with proper update semantics.
+- Distinguish **omitted fields**, **fields receiving an empty string**, and **explicit field deletions** in a patch.
+- Explain why an **atomic HSET** can still cause **lost updates** at the business level.
+- Design separate **_rev** and **_schema** fields, using **WATCH/MULTI/EXEC** or Lua to enforce revision checks on write.
+- Plan field renames, additions/removals, and schema upgrades in multi-version deployments.
+- Handle TTL, Redis Cluster, Java Lettuce, Hash sizing, and operational error observability.
 
-## 2. Hash và các lệnh cập nhật từng phần
+## 2. Hashes and Partial-Update Commands
 
-### 2.1. Field khác với Redis key
+### 2.1. Fields Differ from Redis Keys
 
 ~~~mermaid
 flowchart LR
@@ -50,28 +50,28 @@ flowchart LR
     H --> F5["_schema = 1"]
 ~~~
 
-Đây là **một** key Redis, không phải năm key riêng. TTL mặc định của Redis được đặt trên **key** Hash đó; các field không có TTL riêng theo mô hình truyền thống. Một số phiên bản Redis mới cung cấp thêm hạn dùng theo field, sẽ phân biệt ở phần TTL.
+This is **one** Redis key, not five separate keys. Traditional Redis TTL applies to that Hash **key**; fields do not have individual TTLs in the classic model. Some newer Redis versions provide per-field expiration, which is distinguished in the TTL section.
 
-Các lệnh thường dùng:
+Common commands:
 
-| Lệnh | Vai trò | Ý nghĩa phản hồi cần nhớ |
+| Command | Role | Key reply semantics to remember |
 | --- | --- | --- |
-| **HSET key field value [field value ...]** | Tạo hoặc cập nhật một/nhiều field | Integer: **số field được thêm mới**, không phải số field thực sự thay đổi |
-| **HGET key field** | Đọc một field | String hoặc null nếu field/key không tồn tại |
-| **HMGET key field ...** | Đọc các field được chỉ định | Danh sách giá trị theo thứ tự field; phần tử thiếu là null |
-| **HGETALL key** | Đọc toàn bộ field/value | Một tập field/value; key vắng trả tập rỗng |
-| **HEXISTS key field** | Kiểm tra field tồn tại | Integer 1 hoặc 0 |
-| **HSETNX key field value** | Chỉ thêm field nếu field chưa tồn tại | Integer 1 nếu thêm, 0 nếu đã có field |
-| **HDEL key field [field ...]** | Xóa field | Integer: số field được xóa |
-| **HINCRBY key field n** | Tăng trường số nguyên | Integer: giá trị mới |
-| **HINCRBYFLOAT key field n** | Tăng trường số thực | Giá trị số mới được biểu diễn theo giao thức/client |
-| **HLEN key** | Đếm số field | Integer |
-| **HSTRLEN key field** | Đếm số byte của value của field | Integer; field vắng trả 0 |
-| **HSCAN key cursor ...** | Duyệt từng phần các field | Cursor tiếp theo và nhóm field/value |
+| **HSET key field value [field value ...]** | Create or update one/many fields | Integer: **number of newly added fields**, not total modified fields |
+| **HGET key field** | Read one field | String or null if field/key does not exist |
+| **HMGET key field ...** | Read specified fields | List of values in field order; missing items are null |
+| **HGETALL key** | Read all fields/values | Collection of field/value pairs; absent key returns empty |
+| **HEXISTS key field** | Check field existence | Integer 1 or 0 |
+| **HSETNX key field value** | Add field only if absent | Integer 1 if added, 0 if field already exists |
+| **HDEL key field [field ...]** | Delete fields | Integer: number of fields removed |
+| **HINCRBY key field n** | Increment integer field | Integer: new value |
+| **HINCRBYFLOAT key field n** | Increment floating-point field | New numeric value formatted per protocol/client |
+| **HLEN key** | Count fields | Integer |
+| **HSTRLEN key field** | Count bytes in field's value | Integer; absent field returns 0 |
+| **HSCAN key cursor ...** | Incrementally iterate fields | Next cursor and batch of field/value pairs |
 
-Redis Hash không kiểm tra rằng **visits** luôn là số hay **city** luôn là văn bản. Lệnh **HINCRBY** chỉ hoạt động khi value hiện tại có dạng số nguyên được Redis chấp nhận. Field chứa **"twelve"** sẽ gây lỗi thay vì tự chuyển sang 12.
+Redis Hash does not enforce that **visits** is always numeric or **city** is always text. **HINCRBY** only succeeds when the current value is a Redis-accepted integer representation. A field containing **"twelve"** causes an error instead of converting to 12.
 
-### 2.2. Một lần HSET chỉ sửa các field được liệt kê
+### 2.2. A Single HSET Modifies Only the Listed Fields
 
 ~~~bash
 redis-cli -p 6379 HSET lab:hash:user:42 display_name An city "Ha Noi" visits 12
@@ -79,11 +79,11 @@ redis-cli -p 6379 HSET lab:hash:user:42 city "Da Nang"
 redis-cli -p 6379 HGETALL lab:hash:user:42
 ~~~
 
-Sau lệnh thứ hai, **city** chuyển thành **Da Nang**; **display_name** và **visits** giữ nguyên. Nếu field **city** đã tồn tại, HSET thường trả **0** vì không có field mới, dù giá trị đã được sửa. **0 không phải lỗi**.
+After the second command, **city** changes to **Da Nang**, while **display_name** and **visits** remain untouched. Because **city** already existed, HSET normally returns **0** since no new field was added, even though the value changed. **0 is not an error.**
 
-Một HSET nhận nhiều cặp field/value thực hiện các thay đổi đó trong **một lệnh Redis**; các lệnh khác không xen vào giữa các cập nhật field của chính lệnh này. Nhưng hai HSET riêng biệt có thể được xử lý theo thứ tự bất kỳ khi nhiều client gửi đồng thời.
+A single HSET taking multiple field/value pairs applies those updates within **one Redis command**; other commands cannot interleave between field updates inside that command. However, two separate HSET commands can execute in any order under concurrent clients.
 
-### 2.3. HDEL là xóa field, không phải đặt giá trị null
+### 2.3. HDEL Deletes a Field; It Does Not Set Null
 
 ~~~bash
 redis-cli -p 6379 HDEL lab:hash:user:42 city
@@ -91,19 +91,19 @@ redis-cli -p 6379 HEXISTS lab:hash:user:42 city
 redis-cli -p 6379 HGET lab:hash:user:42 city
 ~~~
 
-HDEL thực sự loại field khỏi Hash; sau đó HEXISTS trả **0**, HGET trả null. Ngược lại:
+HDEL actually removes the field from the Hash; afterward HEXISTS returns **0** and HGET returns null. Conversely:
 
 ~~~bash
 redis-cli -p 6379 HSET lab:hash:user:42 city ""
 ~~~
 
-lưu một field **city có value chuỗi rỗng**, nên HEXISTS trả **1**. Redis không có giá trị null kiểu SQL ở bên trong một Hash field thông thường. Nếu ứng dụng lưu văn bản **"null"**, đó là chuỗi bốn ký tự chứ không phải field không tồn tại.
+stores a **city field with an empty string value**, so HEXISTS returns **1**. Redis has no SQL-style null value inside an ordinary Hash field. Storing literal text **"null"** saves a four-character string, not an absent field.
 
-**HDEL key** xóa một hoặc nhiều field được chỉ định. Khi field cuối cùng bị xóa, Hash trống không còn được giữ như một key Hash rỗng có thể truy cập thông thường; key đó biến mất. Nếu muốn một thực thể trống vẫn tồn tại, cần một quy ước metadata rõ ràng hoặc một nguồn lưu trữ khác.
+**HDEL key** deletes one or more specified fields. When the last field is deleted, the empty Hash is not retained as a normally queryable empty Hash key; the key disappears. If an empty entity must remain present, an explicit metadata convention or another store is needed.
 
-## 3. Thiết kế một API partial update đúng ngữ nghĩa
+## 3. Designing a Semantically Sound Partial-Update API
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ~~~json
 {
@@ -112,26 +112,26 @@ Giả sử API nhận:
 }
 ~~~
 
-Một bản vá hợp lý phải phân biệt ba trường hợp:
+A sound patch handler must distinguish three cases:
 
-| Trạng thái trong patch | Tác động mong muốn | Redis Hash |
+| State in patch | Intended effect | Redis Hash |
 | --- | --- | --- |
-| Field **không xuất hiện** | Giữ nguyên giá trị cũ | Không gửi thao tác cho field đó |
-| Field xuất hiện với chuỗi rỗng **""** | Lưu giá trị rỗng hợp lệ | **HSET key field ""** |
-| Field được đánh dấu **xóa** theo hợp đồng API | Field phải biến mất | **HDEL key field** |
+| Field **omitted** | Keep old value | Send no operation for that field |
+| Field present with empty string **""** | Store valid empty value | **HSET key field ""** |
+| Field marked **delete** per API contract | Field must disappear | **HDEL key field** |
 
-Đừng tự suy ra một JSON **null** là xóa hay bỏ qua nếu API chưa định nghĩa rõ. Một API PATCH có thể quy định null là xóa; một API khác coi null là giá trị bị cấm. Ở tầng service, hãy chuyển đầu vào thành các nhóm **setFields** và **deleteFields** rõ ràng, kiểm tra quyền và schema trước khi gửi lệnh.
+Never guess whether JSON **null** means delete or ignore if the API contract has not defined it. One PATCH API may define null as delete; another treats null as forbidden. At the service layer, translate inputs into explicit **setFields** and **deleteFields** sets, validating permissions and schemas before issuing commands.
 
-Ví dụ một patch cần cập nhật và xóa đồng thời:
+Example of a patch that updates and deletes simultaneously:
 
 ~~~text
 SET city = "Hue"
 DELETE nickname
 ~~~
 
-Nếu code gọi **HSET city** rồi **HDEL nickname** thành hai lệnh riêng, client khác có thể nhìn thấy trạng thái trung gian và thay đổi dữ liệu chen vào. Nếu hai thay đổi phải được quan sát như **một đơn vị nguyên tử**, dùng một transaction **MULTI/EXEC** hoặc một Lua script phù hợp. Tuy nhiên, các lệnh trong Redis transaction **không tự rollback** những lệnh đã thành công khi một lệnh sau gặp lỗi runtime; phải kiểm tra và chuẩn bị dữ liệu kỹ trước khi thực hiện.
+If code executes **HSET city** and **HDEL nickname** as two separate commands, another client can observe an intermediate state and interleave mutations. If both changes must be observed as **one atomic unit**, wrap them in a **MULTI/EXEC** transaction or an appropriate Lua script. However, Redis transactions **do not roll back** earlier successful commands if a later command errors at runtime; validate and prepare inputs thoroughly beforehand.
 
-### 3.1. HSETNX để thêm mặc định cho field chưa có
+### 3.1. HSETNX for Defaulting Missing Fields
 
 ~~~bash
 redis-cli -p 6379 HSETNX lab:hash:user:42 locale vi-VN
@@ -139,9 +139,9 @@ redis-cli -p 6379 HSETNX lab:hash:user:42 locale en-US
 redis-cli -p 6379 HGET lab:hash:user:42 locale
 ~~~
 
-Lần đầu thêm field **locale** nếu chưa có; lần sau không ghi đè. Điều kiện của **HSETNX** áp dụng **cho field**, không phải cho toàn Redis key. Nếu key Hash chưa tồn tại, HSETNX có thể tạo Hash và field mới. Không dùng HSETNX như một cách bảo đảm toàn bộ thực thể chỉ được khởi tạo một lần hoặc như cơ chế compare-and-swap cho nhiều field.
+The first call adds **locale** if absent; the second does not overwrite. **HSETNX**'s condition applies **to the field**, not the whole Redis key. If the Hash key does not exist yet, HSETNX can create the Hash and the new field. Do not use HSETNX to guarantee whole-entity once-only initialization or multi-field compare-and-swap.
 
-### 3.2. Bộ đếm trong Hash
+### 3.2. Counters Inside a Hash
 
 ~~~bash
 redis-cli -p 6379 HINCRBY lab:hash:stats:42 views 1
@@ -149,126 +149,126 @@ redis-cli -p 6379 HINCRBY lab:hash:stats:42 views 5
 redis-cli -p 6379 HGET lab:hash:stats:42 views
 ~~~
 
-HINCRBY là thao tác tăng một field số nguyên một cách nguyên tử, an toàn hơn quy trình **HGET → tính lại trong Java → HSET**. Nếu Hash hoặc field chưa tồn tại, Redis có thể khởi tạo giá trị đếm từ 0. Với số quá lớn hoặc value không đúng dạng số nguyên, lệnh có thể báo lỗi.
+HINCRBY atomically increments an integer field, safer than **HGET → compute in Java → HSET**. If the Hash or field does not exist, Redis initializes the counter from 0. Out-of-range numbers or non-integer values trigger errors.
 
-Khi field bộ đếm là một phần của thực thể được bảo vệ bằng **_rev**, một HINCRBY riêng trên bộ đếm **không tự tăng _rev**. Nếu revision nhằm phản ánh **mọi** thay đổi của thực thể, phải thực hiện tăng bộ đếm và revision trong cùng một thao tác nguyên tử phù hợp, hoặc tách bộ đếm sang key riêng với quy tắc nhất quán độc lập.
+When a counter field belongs to an entity guarded by **_rev**, a standalone HINCRBY on the counter **does not increment _rev**. If revisions must reflect **every** entity mutation, increment both the counter and revision in one atomic operation, or move counters to a separate key with independent consistency rules.
 
-## 4. Tính nguyên tử của HSET và giới hạn với nhiều writer
+## 4. HSET Atomicity and Its Limits Under Multiple Writers
 
-Redis chủ yếu thực thi logic các lệnh theo thứ tự trên luồng chính của một instance. Vì vậy, **một HSET cập nhật nhiều field là nguyên tử theo góc nhìn các lệnh Redis khác trên instance đó**. Nhưng một chuỗi đọc-sửa-ghi phía Java **không** nguyên tử chỉ vì các thành phần của nó đều gọi Redis.
+Redis processes command logic sequentially on an instance's main thread. Therefore, **a single HSET updating multiple fields is atomic with respect to other Redis commands on that instance**. Yet a Java-side read–modify–write flow is **not** atomic merely because its parts call Redis.
 
-### 4.1. Hai writer sửa hai field khác nhau
+### 4.1. Two Writers Modifying Different Fields
 
 ~~~text
-Ban đầu: {display_name: "An", city: "Ha Noi"}
+Initial: {display_name: "An", city: "Ha Noi"}
 
 Service A: HSET key display_name "Binh"
 Service B: HSET key city "Hue"
 
-Kết quả: {display_name: "Binh", city: "Hue"}
+Result: {display_name: "Binh", city: "Hue"}
 ~~~
 
-Hai lệnh HSET chỉ ghi vào các field riêng, vì vậy thường không ghi đè lẫn nhau. Đây là lợi thế của partial update so với lưu một đối tượng JSON làm **một String**, nơi hai writer cùng đọc JSON rồi ghi lại toàn bộ thường dễ mất cập nhật.
+Both HSET commands write to separate fields, so they normally do not overwrite each other. This is an advantage of partial updates over storing a JSON object in **one String**, where two writers reading and rewriting the whole JSON often lose updates.
 
-Tuy nhiên, nếu một nghiệp vụ yêu cầu **city và display_name phải thay đổi cùng nhau**, hai HSET độc lập vẫn có thể làm ứng dụng quan sát trạng thái không hợp lệ. Phân chia field không thay cho quy tắc transaction.
+However, if a business rule requires **city and display_name to change together**, two independent HSET calls can still let applications observe invalid states. Separating fields does not replace transaction rules.
 
-### 4.2. Hai writer sửa cùng một field: lost update
+### 4.2. Two Writers Modifying the Same Field: Lost Update
 
 ~~~text
 T0: key.city = "Ha Noi"
-T1: A đọc city -> "Ha Noi"
-T2: B đọc city -> "Ha Noi"
+T1: A reads city -> "Ha Noi"
+T2: B reads city -> "Ha Noi"
 T3: A HSET key city "Da Nang"
 T4: B HSET key city "Hue"
 T5: key.city = "Hue"
 ~~~
 
-Cả hai HSET đều thành công. Nếu B đưa ra quyết định dựa trên dữ liệu cũ ở T2, cập nhật của B có thể không còn hợp lệ nhưng Redis không tự phát hiện. Đây là **last writer wins** ở field đó.
+Both HSET calls succeed. If B based its decision on stale data from T2, B's update may be invalid, yet Redis does not detect it automatically. This is **last writer wins** for that field.
 
-### 4.3. HGETALL rồi HSET toàn bộ field dễ làm mất cập nhật hơn
+### 4.3. HGETALL Followed by Full-Field HSET Loses Updates Even More Easily
 
-Một mẫu nguy hiểm:
+A dangerous pattern:
 
 ~~~text
-Service A đọc toàn bộ Hash
-Service B cập nhật city = "Hue"
-Service A thay display_name trong đối tượng cũ,
-          rồi HSET lại toàn bộ field cũ, trong đó city = "Ha Noi"
+Service A reads entire Hash
+Service B updates city = "Hue"
+Service A changes display_name in its stale copy,
+          then HSETs all old fields back, including city = "Ha Noi"
 ~~~
 
-Service A đã ghi đè cập nhật city của B một cách vô tình. Để tránh:
+Service A unintentionally overwrote B's `city` update. To avoid this:
 
-- Chỉ gửi những field thật sự đổi khi không có ràng buộc toàn thực thể.
-- Dùng **revision/compare-and-set** nếu quyết định cập nhật dựa trên snapshot của toàn thực thể.
-- Dùng một lệnh/script/transaction phù hợp cho nhóm field có quan hệ bất biến nghiệp vụ.
+- Send only fields that actually changed when no whole-entity invariant exists.
+- Use **revision/compare-and-set** when update decisions depend on a whole-entity snapshot.
+- Use a single command/script/transaction for field groups sharing business invariants.
 
-Sự khác nhau giữa **cập nhật chỉ một field** và **ghi lại toàn bộ snapshot cũ** là một quyết định thiết kế API quan trọng.
+Distinguishing between **updating only changed fields** and **writing back a full stale snapshot** is a critical API design decision.
 
-## 5. Phân biệt _rev của thực thể và _schema của lược đồ
+## 5. Distinguishing Entity `_rev` from Schema `_schema`
 
-Nên định nghĩa hai trường metadata riêng với mục đích khác nhau:
+Define two separate metadata fields with distinct purposes:
 
-| Trường | Đại diện cho | Khi nào thay đổi? |
+| Field | Represents | When does it change? |
 | --- | --- | --- |
-| **_rev** | Revision của một *thực thể cụ thể*, dùng kiểm tra xung đột giữa các writer | Mỗi lần thay đổi trạng thái thuộc phạm vi được bảo vệ bằng revision |
-| **_schema** | Phiên bản **hình dạng dữ liệu**: tập field, tên field, cách mã hóa value, quy tắc đọc | Khi dữ liệu được chuyển sang cách biểu diễn mới |
+| **_rev** | Revision of a *specific entity*, used to detect writer conflicts | Every time state inside the revision-protected scope changes |
+| **_schema** | Version of **data shape**: field set, field names, value encoding, read rules | When data transitions to a new representation |
 
-Ví dụ:
+Example:
 
 ~~~text
 app:user:42: _schema=1, _rev=7
 app:user:43: _schema=1, _rev=15
 ~~~
 
-Hai user cùng dùng schema phiên bản 1 nhưng có số revision khác nhau, vì họ có lịch sử cập nhật khác nhau. Sau khi migration chỉ user 42 sang schema 2, dữ liệu có thể là:
+Both users follow schema version 1 yet have different revision numbers because they have different edit histories. After migrating only user 42 to schema 2, data may look like:
 
 ~~~text
 app:user:42: _schema=2, _rev=8
 app:user:43: _schema=1, _rev=15
 ~~~
 
-**Schema version không phải entity revision.** Nếu dùng chung một field **version** cho cả hai mục đích, code dễ nhầm “schema đang ở v2” với “bản ghi đã được sửa hai lần”. Nên dùng tên trường rõ ràng, ví dụ **_schema**, **_rev**, hoặc quy ước tương đương được thống nhất trong ứng dụng.
+**Schema version is not entity revision.** Reusing a single **version** field for both purposes easily confuses "schema is at v2" with "record has been edited twice." Use clear names such as **_schema**, **_rev**, or an equivalent convention agreed across the application.
 
-### 5.1. Revision phải có một hợp đồng writer thống nhất
+### 5.1. Revisions Require a Unified Writer Contract
 
-Nếu quy định “mọi thay đổi nội dung thực thể đều tăng _rev”, tất cả các đường ghi phải tuân thủ: API, background job, script bảo trì, migration, import và các consumer Stream. Một lệnh HSET trực tiếp cập nhật city mà **không tăng _rev** sẽ làm vô hiệu khả năng phát hiện xung đột của các writer dùng CAS.
+If the rule states "every entity content change increments _rev," every write path must comply: APIs, background jobs, maintenance scripts, migrations, imports, and Stream consumers. A direct HSET updating `city` **without incrementing _rev** breaks conflict detection for CAS writers.
 
-Không thể lấy thời gian hệ thống của client làm một revision đáng tin cậy thay cho bộ đếm nguyên tử: các máy có thể lệch đồng hồ hoặc phát sinh nhiều cập nhật trong cùng mili giây. Một revision tăng đơn điệu trong phạm vi key, được cập nhật cùng dữ liệu, dễ kiểm chứng hơn.
+Client wall-clock timestamps are not reliable revisions compared to an atomic counter: machines suffer clock skew or generate multiple updates in the same millisecond. A monotonically increasing per-key revision updated alongside the data is easier to verify.
 
-Với key có TTL, sau khi key hết hạn rồi được tạo lại, _rev có thể bắt đầu từ 1. Nếu cần nhận biết **thực thể mới khác thế hệ trước**, thêm một định danh **generation/creation-id** hoặc định danh bản ghi bền vững từ nguồn dữ liệu có thẩm quyền. Chỉ số revision tái sử dụng sau khi key bị xóa **không** tự ngăn hiện tượng ABA (mất rồi tái xuất hiện cùng phiên bản).
+For keys with TTLs, after a key expires and is recreated, _rev may restart at 1. If you must distinguish **a new entity from a prior generation**, add a **generation/creation-id** or a durable record ID from an authoritative data source. Reusing revision numbers after key deletion **does not** prevent the ABA problem (disappearing and reappearing with the same version).
 
-## 6. Kiểm tra revision trước khi ghi: compare-and-set
+## 6. Checking Revision Before Writing: Compare-and-Set
 
-**Compare-and-set (CAS)** nghĩa là chỉ ghi bản vá nếu trạng thái hiện tại còn khớp với điều kiện đã biết, thường là revision được trả về ở lần đọc trước. Nếu không khớp, trả kết quả **conflict** để ứng dụng đọc lại và quyết định xử lý, thay vì ghi đè âm thầm.
+**Compare-and-set (CAS)** means applying a patch only if current state still matches a known condition, typically the revision returned by a prior read. On mismatch, return a **conflict** result so the application can re-read and decide how to proceed instead of silently overwriting.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Service A
     participant B as Service B
     participant R as Redis
-    A->>R: Đọc _rev = 7
-    B->>R: Đọc _rev = 7
+    A->>R: Read _rev = 7
+    B->>R: Read _rev = 7
     A->>R: CAS(expected=7, city=Hue)
-    Note over R: So sánh 7, cập nhật city và _rev=8
+    Note over R: Compare 7, update city and _rev=8
     R-->>A: SUCCESS
     B->>R: CAS(expected=7, city=Da Nang)
-    Note over R: _rev hiện là 8
+    Note over R: _rev is now 8
     R-->>B: CONFLICT
 ~~~
 
-Với hợp đồng revision đúng, chỉ một trong hai bản vá dựa trên **cùng một revision cũ** thành công. Redis phải thực hiện **so sánh và cập nhật trong cùng một thao tác nguyên tử**; làm HGET rồi HSET qua hai lời gọi riêng vẫn có race condition.
+With a proper revision contract, only one of two patches based on **the same stale revision** succeeds. Redis must execute **comparison and update in a single atomic operation**; running HGET then HSET in two calls still suffers race conditions.
 
-### 6.1. Cách 1: WATCH / MULTI / EXEC
+### 6.1. Option 1: WATCH / MULTI / EXEC
 
-Ứng dụng có thể dùng optimistic locking tích hợp của Redis:
+Applications can use Redis's built-in optimistic locking:
 
-1. **WATCH key** trên một connection để Redis theo dõi thay đổi của key.
-2. **HGET/HMGET** đọc revision và dữ liệu cần thiết trên cùng connection; ứng dụng kiểm tra expected revision và điều kiện nghiệp vụ.
-3. Nếu điều kiện hợp lệ, **MULTI** rồi đưa lệnh cập nhật dữ liệu và _rev vào hàng đợi.
-4. **EXEC**: nếu key bị thay đổi trong thời gian WATCH, transaction có thể bị hủy và trả null; nếu không, các lệnh đã xếp được thực thi theo thứ tự.
-5. Nếu có conflict, ứng dụng có thể **UNWATCH** nếu còn cần hủy trạng thái theo dõi, đọc lại hoặc trả lỗi xung đột cho caller.
+1. **WATCH key** on a connection so Redis tracks changes to that key.
+2. **HGET/HMGET** to read revision and needed data on the same connection; the application verifies expected revision and business conditions.
+3. If valid, issue **MULTI** and queue commands updating data and _rev.
+4. **EXEC**: if the key changed while watched, the transaction aborts and returns null; otherwise queued commands execute in order.
+5. On conflict, call **UNWATCH** if needed to clear watch state, re-read, or return a conflict error to the caller.
 
-Ví dụ gõ trong **một phiên redis-cli tương tác**, giả sử key đã có **_rev=7**:
+Interactive example inside **one redis-cli session**, assuming the key already has **_rev=7**:
 
 ~~~bash
 redis-cli -p 6379
@@ -282,44 +282,44 @@ HSET lab:hash:entity:42 _rev 8 city Hue
 EXEC
 ~~~
 
-**Quan trọng:** trước khi gõ MULTI, phải kiểm tra thủ công kết quả HMGET và chỉ tiếp tục nếu _rev đúng kỳ vọng; nếu sai, dùng UNWATCH. Đây là minh họa trình tự, không phải lệnh tự động thực thi điều kiện ở phía server.
+**Important:** before typing MULTI, manually verify the HMGET output and proceed only if _rev matches expectations; if not, run UNWATCH. This illustrates the sequence, not an automatic server-side conditional check.
 
-**Điểm cần đọc đúng:** HSET trong MULTI trả **QUEUED** khi xếp hàng, chưa phải ghi thành công. **EXEC** là nơi biết transaction có thực thi hay bị hủy do WATCH. Nếu EXEC trả mảng kết quả, phải kiểm tra lỗi từng lệnh; Redis transaction không cung cấp rollback kiểu SQL cho các lỗi runtime. WATCH gắn với **connection**, vì vậy không được đọc bằng một connection rồi gửi MULTI/EXEC trên connection khác tùy tiện.
+**Reading replies accurately:** HSET inside MULTI returns **QUEUED** when queued, not write success. **EXEC** determines whether the transaction executed or was aborted by WATCH. If EXEC returns an array of replies, check each command for errors; Redis transactions do not provide SQL-style rollbacks for runtime errors. WATCH is bound to a **connection**, so never read on one connection and arbitrarily send MULTI/EXEC on another.
 
-Trong Redis Cluster, các key tham gia transaction phải tuân thủ giới hạn **cùng hash slot**. WATCH một Redis Hash chỉ theo dõi key đó, không theo dõi riêng một field. Thay đổi bất kỳ field nào của Hash có thể làm transaction bị hủy, dù hai writer thực tế sửa hai field độc lập.
+In Redis Cluster, keys in a transaction must obey the **same hash slot** restriction. WATCHing a Redis Hash watches the whole key, not an individual field. Modifying any field in the Hash can abort the transaction even if two writers actually modified independent fields.
 
-### 6.2. Cách 2: Lua script kiểm tra và cập nhật trong một lượt
+### 6.2. Option 2: Lua Script Checking and Updating in One Trip
 
-Nếu cần tránh nhiều round trip của WATCH và giảm logic phối hợp ở client, có thể dùng Lua. Ví dụ dưới đây giả định các entity đang theo **schema 2**, có **_rev** dạng số nguyên dương trong khoảng nhỏ được kiểm soát, và cập nhật đồng thời **display_name**, **city**:
+To avoid multiple round trips with WATCH and reduce client coordination logic, Lua can be used. The example below assumes entities follow **schema 2**, have positive integer **_rev** within a controlled range, and atomically update **display_name** and **city**:
 
 ~~~lua
--- KEYS[1]: tên Redis Hash, chẳng hạn lab:hash:entity:42
--- ARGV[1]: revision mà client đã đọc (dạng chuỗi)
--- ARGV[2]: display_name mới
--- ARGV[3]: city mới
+-- KEYS[1]: Redis Hash name, e.g., lab:hash:entity:42
+-- ARGV[1]: revision read by client (string)
+-- ARGV[2]: new display_name
+-- ARGV[3]: new city
 local key = KEYS[1]
 local schema = redis.call('HGET', key, '_schema')
 if not schema then
-    return -1  -- thiếu entity hoặc metadata schema
+    return -1  -- missing entity or schema metadata
 end
 if schema ~= '2' then
-    return -3  -- schema không phù hợp
+    return -3  -- incompatible schema
 end
 
 local current = redis.call('HGET', key, '_rev')
 if not current then
-    return -2  -- thiếu revision
+    return -2  -- missing revision
 end
 if current ~= ARGV[1] then
-    return 0   -- xung đột revision, không ghi
+    return 0   -- revision conflict, do not write
 end
 
 local n = tonumber(current)
 if not n or n < 1 or n >= 1000000000000 then
-    return -2  -- revision hỏng hoặc ngoài miền đã thống nhất
+    return -2  -- corrupted revision or outside agreed bounds
 end
 
--- Một HSET duy nhất thay tất cả field và revision.
+-- Single HSET updates all fields and revision.
 redis.call('HSET', key,
     'display_name', ARGV[2],
     'city', ARGV[3],
@@ -327,112 +327,112 @@ redis.call('HSET', key,
 return 1
 ~~~
 
-Quy ước kết quả của script mẫu:
+Sample script return-code contract:
 
-| Trả về | Ý nghĩa ở tầng nghiệp vụ |
+| Return | Business-layer meaning |
 | --- | --- |
-| **1** | Bản vá được áp dụng; revision tăng thêm 1 |
-| **0** | Conflict: revision hiện tại không khớp expected |
-| **-1** | Entity/metadata schema không hiện diện |
-| **-2** | Revision thiếu hoặc không hợp lệ |
-| **-3** | Entity đang dùng schema khác, cần xử lý tương thích/migration |
-| Redis Error reply | Lỗi thật, chẳng hạn sai kiểu key hoặc thiếu bộ nhớ |
+| **1** | Patch applied; revision incremented by 1 |
+| **0** | Conflict: current revision does not match expected |
+| **-1** | Entity/schema metadata not present |
+| **-2** | Revision missing or invalid |
+| **-3** | Entity uses another schema; compatibility/migration handling needed |
+| Redis Error reply | Real error, such as wrong key type or out-of-memory |
 
-Script thực hiện kiểm tra và một HSET như một đường xử lý nguyên tử trên Redis server; với key khác cùng server, lệnh không chen vào giữa phép kiểm tra và ghi này. Đây là ví dụ cơ chế CAS **cho toàn entity**: mặc dù chỉ hai field được sửa, revision của toàn bản ghi vẫn tăng.
+The script runs validation and a single HSET as one atomic execution on the Redis server; for other keys on the same server, no command interleaves between check and write. This demonstrates **whole-entity CAS**: even though only two fields changed, the record's overall revision increments.
 
-**Lưu ý quan trọng về Lua:** tính nguyên tử theo thứ tự thực thi không đồng nghĩa rollback tự động. Nếu script thực hiện nhiều thao tác ghi rồi gặp lỗi runtime ở thao tác sau, Redis có thể giữ những thay đổi đã xảy ra trước lỗi. Vì vậy, script mẫu kiểm tra điều kiện **trước** khi thực hiện **một HSET** cho toàn bộ field cần cập nhật. Với script phức tạp hơn, kiểm tra kiểu dữ liệu, miền giá trị, tham số và rủi ro lỗi trước mọi thao tác ghi.
+**Important note on Lua:** sequential execution atomicity does not mean automatic rollback. If a script runs multiple write operations and hits a runtime error on a later one, Redis may keep mutations applied prior to the error. Hence, the sample script performs all checks **before** executing **one HSET** for all updated fields. In more complex scripts, validate types, bounds, arguments, and error risks before any writes.
 
-Các script phải ngắn và có lượng công việc giới hạn: một Lua script chạy lâu có thể giữ đường thực thi lệnh Redis, khiến client khác tăng độ trễ. Ở Redis Cluster, truyền tên key thông qua **KEYS** và tuân thủ hash slot nếu script dùng nhiều key.
+Scripts must stay short with bounded work: a long-running Lua script blocks the Redis command execution path, increasing latency for other clients. In Redis Cluster, pass key names via **KEYS** and obey hash slot constraints for multi-key scripts.
 
-### 6.3. Khi nào không cần revision?
+### 6.3. When Is Revision Unnecessary?
 
-Không phải mọi field cần CAS:
+Not every field needs CAS:
 
-- Bộ đếm lượt xem độc lập có thể dùng **HINCRBY** thay vì phải CAS một snapshot cũ.
-- Một field cache mà “ghi sau thắng” là chính sách chấp nhận được có thể dùng **HSET** trực tiếp.
-- Một cập nhật mang tính idempotent, chỉ dựa trên thông tin mới và không phụ thuộc snapshot cũ, có thể không cần khóa lạc quan.
+- Independent view counters can use **HINCRBY** instead of CAS over a full snapshot.
+- Cache fields where "last write wins" is an acceptable policy can use **HSET** directly.
+- Idempotent updates depending only on new inputs rather than an old snapshot may not need optimistic locking.
 
-Nhưng nếu hai field liên quan đến bất biến như **amount** và **currency**, hoặc một cập nhật chỉ hợp lệ khi entity vẫn ở trạng thái **draft**, cần kiểm soát revision, expected state hoặc thiết kế transaction phù hợp. Quy tắc phải nhất quán giữa các writer.
+However, if two fields form an invariant like **amount** and **currency**, or an update is valid only while the entity is in **draft** state, enforce revision, expected state, or appropriate transaction control consistently across all writers.
 
-## 7. Thay đổi lược đồ Hash: thêm, đổi tên, xóa và đổi cách mã hóa field
+## 7. Hash Schema Changes: Adding, Renaming, Deleting, and Re-Encoding Fields
 
-Redis Hash là cấu trúc không có schema bắt buộc: một entity có thể chứa field cũ và mới cùng lúc. Điều đó giúp triển khai linh hoạt nhưng cũng khiến nhiều phiên bản ứng dụng dễ đọc sai nếu không có hợp đồng định dạng.
+A Redis Hash is schemaless: a single entity can hold old and new fields simultaneously. That makes rollouts flexible yet makes multi-version applications prone to misreads without an explicit format contract.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Schema 1 (ứng dụng cũ):
+Schema 1 (older app):
   _schema = "1"
   _rev    = "7"
   name    = "Nguyen Van An"
   city    = "Ha Noi"
 
-Schema 2 (ứng dụng mới):
+Schema 2 (newer app):
   _schema       = "2"
   _rev          = "8"
   display_name  = "Nguyen Van An"
   city          = "Ha Noi"
-  locale        = "vi-VN"    (tùy chọn)
+  locale        = "vi-VN"    (optional)
 ~~~
 
-Thay đổi **name → display_name** ảnh hưởng code đọc/ghi. Thêm field **locale** có thể tương thích ngược nếu reader cũ bỏ qua field lạ; ngược lại, đổi cách biểu diễn **city** từ chuỗi thành JSON hoặc xóa field cũ có thể làm ứng dụng cũ hỏng.
+Renaming **name → display_name** affects read/write code. Adding **locale** can be backward compatible if older readers ignore unknown fields; conversely, changing **city** from a plain string to JSON or deleting an old field can break older application versions.
 
-### 7.1. Các loại thay đổi phổ biến
+### 7.1. Common Types of Changes
 
-| Loại thay đổi | Ví dụ | Cách xử lý gợi ý |
+| Change type | Example | Suggested handling |
 | --- | --- | --- |
-| **Thêm field tùy chọn** | Thêm locale | Reader mới hỗ trợ default; không giả định mọi entity đã có field |
-| **Thêm field bắt buộc** | Thêm country_code | Cần backfill hoặc quy tắc suy ra hợp lệ; kiểm tra trước khi coi entity đã ở schema mới |
-| **Đổi tên field** | name → display_name | Giai đoạn tương thích đọc cả hai; migration rồi bỏ field cũ khi an toàn |
-| **Đổi kiểu/định dạng value** | visits từ văn bản tùy ý sang số nguyên | Kiểm tra/chuyển đổi giá trị, xử lý dữ liệu không hợp lệ |
-| **Tách một field thành nhiều field** | full_address → street, district | Xem việc chuyển đổi có mất dữ liệu không, cần nguồn gốc bổ sung không |
-| **Xóa field** | bỏ legacy_flag | Ngừng dùng ở ứng dụng trước, sau đó HDEL có kiểm soát |
-| **Thay bất biến nghiệp vụ** | status không còn cho phép tùy ý sửa | Cần kiểm soát trên tất cả writer, không chỉ thêm _schema |
+| **Add optional field** | Add locale | New readers support defaults; do not assume every entity already has it |
+| **Add required field** | Add country_code | Needs backfill or valid derivation rule; validate before marking new schema |
+| **Rename field** | name → display_name | Compatibility phase reading both; migrate, then drop old field safely |
+| **Change value type/format** | visits from arbitrary text to integer | Validate/convert values; handle invalid legacy data |
+| **Split one field into many** | full_address → street, district | Check for data loss or need for supplemental source data |
+| **Delete field** | drop legacy_flag | Stop reading/writing in app first, then controlled HDEL |
+| **Change business invariant** | status no longer freely editable | Enforce across all writers, not merely by bumping _schema |
 
-Vì Redis lưu String/bytes trong field, “đổi kiểu” thường là **đổi cách ứng dụng giải mã**. Một reader Java giả định visits luôn là Long có thể gặp lỗi parse dù Redis HGET vẫn thành công.
+Because Redis stores Strings/bytes in fields, a "type change" usually means **changing how the application decodes values**. A Java reader assuming `visits` is always a `Long` can fail parsing even though Redis `HGET` succeeds.
 
-### 7.2. Chuẩn tương thích trong thời gian triển khai nhiều phiên bản
+### 7.2. Compatibility Practices During Multi-Version Deployments
 
-Ví dụ một giai đoạn migration an toàn có thể gồm:
+A safe migration rollout may look like:
 
-1. **Reader tương thích:** bản ứng dụng mới đọc **display_name** nếu có, nếu không thì đọc **name**; đồng thời nhận ra _schema=1/2.
-2. **Ổn định writer:** kiểm soát các service và job vẫn đang ghi **name**; nếu còn writer cũ, phải có chiến lược dual-write hoặc khóa giai đoạn nâng schema.
-3. **Chuyển dữ liệu:** migration chuyển entity sang schema 2, cập nhật _rev, _schema và dữ liệu liên quan một cách có kiểm tra.
-4. **Theo dõi:** đo số entity schema 1 còn lại, số lỗi parse, revision conflict và tỷ lệ reader phải fallback.
-5. **Thu hẹp tương thích:** chỉ gỡ nhánh đọc cũ và HDEL field cũ sau khi đã xác nhận không còn writer/reader phụ thuộc.
+1. **Compatible readers:** new app reads **display_name** if present, falling back to **name**, while recognizing _schema=1/2.
+2. **Stabilize writers:** account for services and jobs still writing **name**; if legacy writers remain, coordinate dual-writes or gate schema upgrades.
+3. **Migrate data:** migration converts entities to schema 2, updating _rev, _schema, and transformed fields in a controlled manner.
+4. **Monitor:** track remaining schema-1 entities, parse errors, revision conflicts, and reader fallback rates.
+5. **Narrow compatibility:** remove fallback read branches and HDEL legacy fields only after confirming no readers or writers depend on them.
 
-**Không nên đổi _schema lên 2 trước rồi mới ghi các field v2 ở những lệnh tách biệt**: trong khoảng giữa, reader mới có thể nhìn thấy **_schema=2** nhưng thiếu dữ liệu mà schema 2 yêu cầu. Cần gộp chuyển đổi liên quan trong một transaction/script trên cùng key và kiểm tra kết quả.
+**Never bump _schema to 2 first and write v2 fields in separate subsequent commands**: in the gap, new readers may see **_schema=2** while required schema-2 data is still missing. Bundle the conversion in one single-key transaction/script and inspect the result.
 
-Một reader mới cũng không nên mặc định rằng thấy field display_name tức toàn bộ entity đã được migrate. Trong thời gian dual-write, cả hai field có thể cùng tồn tại; **_schema** mới là tuyên bố về hợp đồng dữ liệu, cần được duy trì đúng.
+New readers should also not assume that seeing `display_name` means the entire entity is migrated. During dual-write periods, both fields can coexist; **_schema** is the authoritative declaration of the data contract and must be maintained faithfully.
 
-### 7.3. Lazy migration và migration hàng loạt
+### 7.3. Lazy Migration vs. Batch Migration
 
-| Chiến lược | Khi phù hợp | Đánh đổi |
+| Strategy | When appropriate | Trade-offs |
 | --- | --- | --- |
-| **Lazy migration (read-repair)** | Nhiều entity ít truy cập, muốn dàn đều chi phí | Đường đọc có thể tăng latency; có thể gặp xung đột khi nhiều reader cùng migrate |
-| **Backfill theo batch** | Cần biết tiến độ và hoàn tất trước ngày cutover | Có tải quét/ghi; phải giới hạn tốc độ và xử lý writer đồng thời |
-| **Dual-read / dual-write tạm thời** | Triển khai nhiều phiên bản ứng dụng chồng lấn | Tăng độ phức tạp, dễ lệch nếu hai đường ghi không thực hiện cùng một thao tác |
-| **Nâng schema khi ghi** | Mỗi lần sửa entity tự chuyển dữ liệu cũ nếu cần | Logic CAS phức tạp hơn; cần kiểm tra phiên bản đầu vào |
+| **Lazy migration (read-repair)** | Many infrequently accessed entities, spreading cost | Adds read-path latency; concurrent readers can collide migrating |
+| **Batch backfill** | Need progress visibility and completion before cutover | Scan/write load; must rate-limit and handle concurrent writers |
+| **Temporary dual-read / dual-write** | Overlapping multi-version deployments | Higher complexity; divergence risk if both writes are not atomic |
+| **Upgrade schema on write** | Each entity edit upgrades legacy layout as needed | More complex CAS logic; must validate input version |
 
-Với backfill trên Hash keyspace lớn, tránh dùng **KEYS \*** trong production; dùng **SCAN** theo batch để tìm key, rồi kiểm tra **_schema** từng key. SCAN không tạo snapshot nhất quán, có thể trả key trùng hoặc không phản ánh một số thay đổi đồng thời; migration phải **idempotent**, có checkpoint và metric.
+For backfills over large Hash keyspaces, avoid **KEYS \*** in production; use **SCAN** in batches to find keys, then inspect **_schema** per key. SCAN does not provide a consistent snapshot, can return duplicate keys, and may miss or reflect concurrent edits; migrations must be **idempotent**, checkpointed, and instrumented.
 
-### 7.4. Ví dụ migration có kiểm tra schema và revision
+### 7.4. Example Migration Checking Schema and Revision
 
-Ví dụ dưới đây chuyển entity từ schema 1 có field **name** sang schema 2 có field **display_name**. Script thực hiện:
+The example below migrates an entity from schema 1 with field **name** to schema 2 with **display_name**. The script:
 
-1. Đọc **_schema**, **_rev**, **name** và kiểm tra đầy đủ trước khi ghi.
-2. Chỉ chạy khi schema hiện tại là 1 và revision bằng expected từ client.
-3. Trong **một HSET**, tạo display_name, đặt **_schema=2** và tăng **_rev**.
-4. Giữ field **name** trong giai đoạn tương thích để reader cũ còn có thể đọc; dọn field này trong một đợt riêng sau khi đã ngừng phụ thuộc vào nó.
+1. Reads **_schema**, **_rev**, **name** and validates completeness before writing.
+2. Runs only when current schema is 1 and revision matches the client's expected value.
+3. In **one HSET**, sets `display_name`, updates **_schema=2**, and increments **_rev**.
+4. Keeps **name** during the compatibility period so older readers still work; clean up that field in a separate pass once nothing depends on it.
 
 ~~~lua
--- KEYS[1]: Redis Hash đang dùng schema 1
--- ARGV[1]: revision dự kiến, dưới dạng chuỗi
+-- KEYS[1]: Redis Hash currently on schema 1
+-- ARGV[1]: expected revision, as a string
 local key = KEYS[1]
 local schema = redis.call('HGET', key, '_schema')
-if not schema then return -1 end     -- không có metadata
-if schema == '2' then return 0 end   -- đã ở schema mới
-if schema ~= '1' then return -2 end  -- không hỗ trợ
+if not schema then return -1 end     -- missing metadata
+if schema == '2' then return 0 end   -- already on new schema
+if schema ~= '1' then return -2 end  -- unsupported
 
 local revision = redis.call('HGET', key, '_rev')
 local oldName = redis.call('HGET', key, 'name')
@@ -448,29 +448,29 @@ redis.call('HSET', key,
 return 1
 ~~~
 
-Các kết quả **0, -1, -2, -3, -4** phải được ứng dụng diễn giải theo hợp đồng script, không coi chúng là Redis Error reply. Nếu hai migration worker cùng đọc schema 1 và revision 7, worker chạy trước ghi schema 2/revision 8, worker chạy sau sẽ thấy schema 2 và trả **0**, không nhân đôi việc chuyển đổi.
+Codes **0, -1, -2, -3, -4** must be interpreted by the application per script contract, not treated as Redis Error replies. If two migration workers both read schema 1 and revision 7, the first writes schema 2/revision 8 while the second sees schema 2 and returns **0**, avoiding duplicate conversion.
 
-Giữ **name** khi chuyển schema có chủ đích để tạo một giai đoạn tương thích. **Nó không tự làm ứng dụng cũ an toàn**: nếu một writer cũ vẫn sửa **name** sau khi schema 2 đã được tạo, **name** và **display_name** có thể khác nhau. Trước khi cho phép ghi vào schema 2, phải bảo đảm writer cũ đã được nâng cấp, ngừng ghi hoặc thực hiện dual-write nguyên tử theo một hợp đồng chung.
+Preserving **name** during schema transition is intentional for compatibility. **It does not make old writers automatically safe**: if a legacy writer keeps updating **name** after schema 2 was written, **name** and **display_name** can diverge. Before permitting schema-2 writes, ensure legacy writers are upgraded, stopped, or executing atomic dual-writes under a shared contract.
 
-Khi mọi reader/writer đã ngừng phụ thuộc **name**, một job dọn dẹp có thể kiểm tra lại schema/revision và dùng HDEL xóa field cũ. Nếu revision được dùng để theo dõi **mọi thay đổi field**, việc dọn cũng phải tăng revision trong cùng thao tác. Không nên dùng HDEL hàng loạt không kiểm tra chỉ vì một bản ghi từng được quan sát ở schema 2 trước đó.
+Once all readers and writers stop depending on **name**, a cleanup job can re-verify schema/revision and remove the legacy field with HDEL. If revisions track **every field mutation**, cleanup must increment revision in the same operation. Avoid blind bulk HDEL merely because a record was previously observed on schema 2.
 
-### 7.5. Khi nào migration bị coi là lỗi?
+### 7.5. When Should Migration Be Treated as Failed?
 
-Phải dừng hoặc đưa vào hàng đợi xử lý thủ công khi:
+Halt or route to a manual inspection queue when:
 
-- Field bắt buộc của schema cũ bị thiếu hoặc nội dung không chuyển đổi an toàn được.
-- Revision không hợp lệ, key là String/List thay vì Hash, hoặc dữ liệu do nhiều ứng dụng ghi không theo quy ước.
-- Một writer chưa nâng cấp vẫn viết field cũ hoặc không cập nhật **_rev**.
-- TTL/eviction khiến key có thể biến mất trước khi nhận kết quả, đặc biệt nếu Redis chỉ là cache của cơ sở dữ liệu nguồn.
-- Quy trình migration có nguy cơ xóa một field vẫn được phiên bản ứng dụng đang chạy sử dụng.
+- Required legacy fields are missing or contents cannot be converted safely.
+- Revision is invalid, the key is a String/List instead of a Hash, or multiple apps wrote non-conforming data.
+- An un-upgraded writer keeps writing legacy fields or skipping **_rev** updates.
+- TTL/eviction causes keys to vanish mid-migration, especially when Redis is a cache over a source database.
+- Migration risks deleting a field still used by running application versions.
 
-Không được đánh dấu **_schema=2** chỉ để cho một reader vượt qua bước kiểm tra version nếu các bất biến dữ liệu của schema 2 chưa được bảo đảm.
+Never mark **_schema=2** just to get a reader past a version check if schema-2 invariants are not satisfied.
 
-## 8. TTL, xóa field và vòng đời thực thể
+## 8. TTL, Field Deletion, and Entity Lifecycle
 
-### 8.1. TTL của key Hash
+### 8.1. Hash Key TTL
 
-Trong mô hình TTL theo key, Redis hết hạn **toàn bộ Hash**, bao gồm cả **_schema**, **_rev** và mọi field. Ví dụ:
+In key-level TTL models, Redis expires **the entire Hash**, including **_schema**, **_rev**, and all fields. Example:
 
 ~~~bash
 redis-cli -p 6379 HSET lab:hash:session:42 _schema 2 _rev 1 state active
@@ -478,9 +478,9 @@ redis-cli -p 6379 EXPIRE lab:hash:session:42 300
 redis-cli -p 6379 TTL lab:hash:session:42
 ~~~
 
-**HSET trên một key Hash còn tồn tại thường giữ TTL của key**, khác với thao tác SET thay thế giá trị của một String key thường làm mất TTL cũ nếu không chỉ định chính sách. Tuy nhiên, **HSET tạo một Hash mới từ key chưa tồn tại không tự đặt TTL**. Nếu application crash giữa HSET tạo mới và EXPIRE, có thể còn key không có hạn dùng như mong đợi.
+**HSET on an existing Hash key normally preserves the key's TTL**, unlike `SET` replacing a String key which drops old TTL unless specified otherwise. However, **HSET creating a new Hash from an absent key does not set a TTL automatically**. If the application crashes between initial HSET and EXPIRE, a key may persist without expiration.
 
-Nếu việc tạo Hash cùng TTL cần nguyên tử đối với các client khác, có thể ghép trong **MULTI/EXEC** hoặc Lua, với các lệnh và điều kiện được kiểm tra phù hợp. Ví dụ trong **một kết nối redis-cli tương tác**:
+When creating a Hash with a TTL must be atomic with respect to other clients, combine them in **MULTI/EXEC** or Lua with proper checks. Example inside **an interactive redis-cli connection**:
 
 ~~~text
 MULTI
@@ -489,61 +489,61 @@ EXPIRE lab:hash:session:43 300
 EXEC
 ~~~
 
-Giao dịch này thiết lập TTL ở cuối quá trình; không có lệnh khác xen giữa hai lệnh đã xếp khi EXEC thực thi. Nhưng nó **không** phải thao tác create-if-absent: nếu key đã tồn tại, HSET có thể ghi đè các field được chỉ định và EXPIRE đặt lại hạn dùng. Nếu cần khởi tạo thực thể chỉ một lần, phải thêm điều kiện kiểm soát sự tồn tại thích hợp, chẳng hạn WATCH/transaction hoặc script.
+This transaction sets the TTL at the end; no other commands interleave between the queued commands during `EXEC`. Still, it is **not** a create-if-absent operation: if the key already existed, HSET overwrites the listed fields and EXPIRE resets the lifetime. If one-time initialization is needed, add an existence guard via WATCH/transaction or script.
 
-### 8.2. HDEL field cuối cùng và nguy cơ tái tạo thực thể
+### 8.2. HDEL on the Last Field and Entity Recreation Risks
 
-Khi Hash mất hết field, Redis không giữ một Hash rỗng như một key tồn tại có thể truy vấn. Một lệnh HSET tiếp theo trên cùng tên key có thể tạo thực thể mới mà **không có _schema, _rev hoặc TTL** nếu writer không khởi tạo metadata đầy đủ.
+When a Hash loses all fields, Redis does not keep an empty Hash as a queryable key. A subsequent HSET on the same key name can recreate an entity **lacking _schema, _rev, or TTL** unless the writer initializes full metadata.
 
-Nên xác định rõ vòng đời:
+Define lifecycles explicitly:
 
-- **Soft delete:** ghi trạng thái **deleted**/tombstone và revision theo hợp đồng, có thể kèm TTL nếu phù hợp.
-- **Hard delete:** DEL toàn key, khiến mọi field và metadata biến mất.
-- **Tái tạo:** dùng generation ID/creation ID khi cần phân biệt đối tượng mới với cùng tên key cũ.
+- **Soft delete:** write a **deleted**/tombstone state and revision per contract, optionally with a TTL.
+- **Hard delete:** `DEL` the whole key, removing all fields and metadata.
+- **Recreation:** add a generation ID / creation ID when distinguishing a new object reusing an old key name.
 
-Một bản ghi bị xóa rồi tạo lại với **_rev=1** có thể làm một writer lâu đời nhầm thế hệ thực thể. CAS chỉ theo revision cần được bổ sung generation nếu hiện tượng này có ý nghĩa nghiệp vụ.
+A record deleted and recreated with **_rev=1** can trick a long-running writer into confusing entity generations. Revision-only CAS needs a generation identifier if this scenario matters to business correctness.
 
-### 8.3. TTL theo field ở phiên bản Redis mới
+### 8.3. Per-Field TTL in Newer Redis Versions
 
-Redis **7.4 trở lên** đưa vào những lệnh phục vụ **hash field expiration**, chẳng hạn **HEXPIRE**, **HPEXPIRE**, **HTTL**, **HPTTL**. Chúng cho phép đặt hoặc truy vấn thời hạn ở cấp field, khác với EXPIRE/TTL ở cấp key. Khả năng này phụ thuộc **phiên bản Redis và dịch vụ managed** đang dùng; không mặc định mọi cluster hoặc thư viện Java đều hỗ trợ.
+Redis **7.4 and later** added commands for **hash field expiration**, such as **HEXPIRE**, **HPEXPIRE**, **HTTL**, and **HPTTL**. They set or query expiration at the field level, distinct from key-level EXPIRE/TTL. Availability depends on the **Redis version and managed service** in use; do not assume every cluster or Java library supports them.
 
-Ví dụ về mặt cú pháp trên phiên bản có hỗ trợ:
+Syntax example on supported versions:
 
 ~~~text
 HEXPIRE user:42 120 FIELDS 1 verification_code
 HTTL user:42 FIELDS 1 verification_code
 ~~~
 
-Nếu thiết kế sử dụng TTL theo field, phải kiểm tra rõ hành vi khi field được sửa, di chuyển/migration và cách client hiển thị trạng thái hết hạn. Không được suy từ TTL của **key** ra TTL từng field. Metadata **_schema** và **_rev** thường cần vòng đời gắn với toàn thực thể; để chúng tự hết hạn trong khi các field nghiệp vụ còn tồn tại có thể làm hỏng hợp đồng CAS.
+If your design uses per-field TTL, verify field-edit behavior, migration interaction, and how clients represent expired fields. Never infer per-field TTL from **key** TTL. Metadata fields **_schema** and **_rev** generally need lifecycles tied to the whole entity; letting them expire while business fields survive can break the CAS contract.
 
-## 9. Redis Cluster: một Hash là một key, không phải nhiều shard
+## 9. Redis Cluster: One Hash Is One Key, Not Multiple Shards
 
-Mỗi Redis Hash, dù chứa hàng trăm field, vẫn là **một Redis key**, thuộc **một hash slot** trong Redis Cluster. Redis không tự chia các field của một Hash sang nhiều master.
+Every Redis Hash, even with hundreds of fields, remains **a single Redis key** belonging to **one hash slot** in Redis Cluster. Redis does not automatically spread fields of a Hash across multiple masters.
 
 ~~~text
-app:user:{42}:profile       -> một Redis Hash -> một slot
-app:user:{42}:permissions   -> một Redis Hash -> cùng slot nhờ tag {42}
-app:user:{43}:profile       -> có thể thuộc slot/master khác
+app:user:{42}:profile       -> one Redis Hash -> one slot
+app:user:{42}:permissions   -> one Redis Hash -> same slot via tag {42}
+app:user:{43}:profile       -> may live on another slot/master
 ~~~
 
-Một script/transaction chỉ thao tác trên **một Hash key** không có CROSSSLOT do các field khác nhau. Nếu code cần cập nhật **profile** và **permissions** trong một transaction, hai **key** phải cùng slot theo quy tắc Redis Cluster. Hash tag giúp các key liên quan cùng slot; field trong cùng Hash không cần hash tag riêng.
+A script/transaction touching only **one Hash key** never hits CROSSSLOT across different fields. If code must update **profile** and **permissions** in one transaction, those two **keys** must share a slot under Redis Cluster rules. Hash tags co-locate related keys in one slot; fields within the same Hash do not need separate tags.
 
-Điều cần cân nhắc:
+Design trade-offs:
 
-| Quyết định | Lợi ích | Đánh đổi |
+| Decision | Benefit | Trade-off |
 | --- | --- | --- |
-| Một Hash cho một user | Cập nhật field độc lập, truy vấn theo key đơn giản | Toàn bộ Hash và CPU xử lý nó nằm trên một master |
-| Nhiều Hash theo chức năng | TTL/vòng đời khác nhau, thay đổi schema độc lập | Giao dịch nhiều key cần cùng slot hoặc phối hợp ở ứng dụng |
-| Một Hash khổng lồ cho cả tenant | Truy vấn một key thuận tiện trong một số trường hợp | Hot key, phản hồi HGETALL lớn, khó phân tải/giới hạn bộ nhớ |
-| Hash tag theo user | Co-location các key của một user | Không thể transaction nguyên tử giữa các user khác slot |
+| One Hash per user | Independent field updates, simple key lookups | Entire Hash and its CPU processing sit on one master |
+| Multiple Hashes by concern | Distinct TTLs/lifecycles, independent schema evolution | Multi-key transactions need same slot or app coordination |
+| One massive Hash for an entire tenant | Single-key lookup convenient in narrow cases | Hot key, huge HGETALL replies, hard to scale/bound memory |
+| User-scoped hash tags | Co-locates one user's keys | No atomic transactions across different users in different slots |
 
-Với một thực thể có nhiều field cùng vòng đời, Hash có thể tiết kiệm overhead so với tạo một Redis key cho từng thuộc tính. Nhưng không nên biến một Hash thành bảng dữ liệu chứa hàng triệu entity độc lập chỉ vì muốn “có một key duy nhất”: một key rất lớn khó phân tải và có thể tăng chi phí thao tác/quét.
+For an entity whose fields share a lifecycle, a Hash saves overhead compared to creating one Redis key per attribute. Still, never turn a Hash into a table of millions of independent entities just to have "a single key": a massive key resists load balancing and increases traversal/scan costs.
 
-Redis replication và failover thường bất đồng bộ: ngay cả khi CAS trả thành công ở primary, một ghi vừa xác nhận có thể chưa tới replica được thăng cấp khi primary hỏng. Revision giúp phát hiện **xung đột writer**, nhưng **không** tự bảo đảm RPO=0 hay cam kết bền vững xuyên sự cố. Với bản ghi quan trọng, xác định nguồn dữ liệu có thẩm quyền, persistence, backup và chính sách khôi phục thích hợp.
+Redis replication and failover are typically asynchronous: even after CAS returns success on the primary, a newly acknowledged write may not have reached a promoted replica when a primary fails. Revisions detect **writer conflicts**, yet they do **not** guarantee RPO=0 or durability across crashes. For critical records, configure an authoritative data store, persistence, backups, and recovery workflows.
 
-## 10. Ví dụ Java Lettuce: đọc Hash và cập nhật bằng CAS
+## 10. Java Lettuce Example: Reading a Hash and Updating with CAS
 
-Trong ứng dụng Java, Redis client như Lettuce cung cấp các hàm thao tác Hash. Ví dụ dùng Java 17, Lettuce phù hợp với Redis server và một Redis instance cục bộ dành cho học tập. Nếu triển khai production, bổ sung dependency, xác thực, TLS, timeout, giám sát và xử lý lỗi theo môi trường.
+In Java applications, Redis clients such as Lettuce provide Hash operations. This example uses Java 17, a compatible Lettuce version, and a local learning Redis instance. For production, add dependencies, authentication, TLS, timeouts, monitoring, and environment-appropriate error handling.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -555,8 +555,8 @@ import java.util.Map;
 public final class RedisHashRevisionDemo {
     private RedisHashRevisionDemo() {}
 
-    // Một script ngắn: chỉ thay field khi entity ở schema 2
-    // và revision chưa đổi so với lần đọc của caller.
+    // Short script: update fields only when entity is on schema 2
+    // and revision has not changed since the caller read it.
     static final String CAS_SCRIPT = """
         local schema = redis.call('HGET', KEYS[1], '_schema')
         if schema ~= '2' then return -3 end
@@ -579,8 +579,8 @@ public final class RedisHashRevisionDemo {
         try (StatefulRedisConnection<String, String> connection = client.connect()) {
             RedisCommands<String, String> redis = connection.sync();
 
-            // Chỉ xóa key ở môi trường lab, không dùng cách này
-            // để khởi tạo một entity đang phục vụ người dùng.
+            // Delete keys only in lab environments; never use this
+            // to initialize a live user-facing entity.
             redis.del(key);
             redis.hset(key, Map.of(
                 "_schema", "2",
@@ -607,7 +607,7 @@ public final class RedisHashRevisionDemo {
                 System.out.println("Invalid entity/schema: " + result);
             }
 
-            redis.del(key); // dọn dữ liệu lab
+            redis.del(key); // clean up lab data
         } finally {
             client.shutdown();
         }
@@ -615,36 +615,36 @@ public final class RedisHashRevisionDemo {
 }
 ~~~
 
-Trong mã trên, **HGETALL** chỉ tạo một snapshot để đọc. Snapshot có thể trở nên cũ bất kỳ lúc nào; chính script CAS mới kiểm tra revision trước khi ghi. Kết quả **1** là cập nhật thành công, **0** là conflict, giá trị âm là tín hiệu nghiệp vụ do script quy ước. Một Redis Error reply hoặc timeout có thể làm Lettuce ném exception, không được diễn giải thành conflict.
+In the code above, **HGETALL** takes only a read snapshot. That snapshot can go stale at any instant; the CAS script checks the revision before writing. Return value **1** means update succeeded, **0** means conflict, and negative values are script-defined business signals. A Redis Error reply or timeout makes Lettuce throw an exception and must not be misinterpreted as a conflict.
 
-Nếu gọi **HSET** trực tiếp ở một đường ghi khác mà không cập nhật **_rev**, CAS ở các đường còn lại có thể không phát hiện thay đổi đó. Cần tập trung các writer qua một repository/service hoặc script có cùng hợp đồng revision. Khi đọc dữ liệu từ HGETALL, hãy kiểm tra các field bắt buộc, schema version và kiểu value trước khi dựng đối tượng domain.
+If another write path calls **HSET** directly without updating **_rev**, CAS elsewhere will miss that mutation. Centralize writes through a repository/service or script enforcing the same revision contract. When reading from HGETALL, validate required fields, schema version, and value types before constructing domain objects.
 
-### 10.1. Mã hóa dữ liệu và giá trị null trong Java
+### 10.1. Data Encoding and Nulls in Java
 
-Các phương thức Hash của Lettuce thường trả:
+Lettuce Hash methods typically return:
 
-| Lời gọi | Kết quả có thể nhận |
+| Call | Possible return value |
 | --- | --- |
-| **hget(key, field)** | String hoặc null nếu field không tồn tại |
-| **hgetall(key)** | Map các field/value; có thể rỗng |
-| **hset(key, Map)** | Số field **mới thêm**, không phải số field thực sự sửa |
-| **hsetnx(key, field, value)** | Boolean tương ứng field đã được thêm hay không (tùy kiểu API của thư viện) |
-| **hincrby(key, field, amount)** | Long là giá trị mới |
-| **hdel(key, fields...)** | Long là số field được xóa |
+| **hget(key, field)** | String or null if field does not exist |
+| **hgetall(key)** | Map of fields/values; may be empty |
+| **hset(key, Map)** | Number of **newly added** fields, not modified count |
+| **hsetnx(key, field, value)** | Boolean indicating whether the field was added (depends on library API) |
+| **hincrby(key, field, amount)** | Long holding the new value |
+| **hdel(key, fields...)** | Long holding count of deleted fields |
 
-Đừng dùng kết quả 0 của HSET để kết luận thao tác không cập nhật: HSET trả 0 nếu chỉ ghi đè những field có sẵn. Đừng dùng null của HGET như bằng chứng Redis lỗi; nó có thể là field chưa tồn tại. Khi field chứa JSON hoặc số được lưu dạng String, lỗi giải mã sang đối tượng Java là lỗi **schema/serializer ở ứng dụng**, không nhất thiết là lỗi server Redis.
+Do not treat `0` from HSET as "nothing changed": HSET returns 0 when overwriting existing fields. Do not treat `null` from HGET as proof of a Redis failure; the field may simply be absent. When a field holds JSON or numeric strings, failing to decode into a Java object is an **application schema/serializer error**, not necessarily a Redis server error.
 
-### 10.2. Retry khi kết nối mất giữa lúc ghi
+### 10.2. Retrying When Connection Drops Mid-Write
 
-Nếu ứng dụng gửi CAS và gặp timeout, có thể script đã chạy thành công nhưng phản hồi bị mất. Retry cùng expected revision thường trả conflict vì revision đã tăng; điều đó **không chứng minh một writer khác đã thay đổi dữ liệu**. Ứng dụng cần đọc lại để xác minh trạng thái mong muốn, kiểm tra request ID hoặc dùng chiến lược idempotency phù hợp.
+If the application sends CAS and hits a timeout, the script may have succeeded while the reply was lost. Retrying with the same expected revision typically returns a conflict because the revision already incremented; that **does not prove another writer modified the data**. The application must re-read to verify intended state, check request IDs, or apply an idempotency strategy.
 
-Một bản vá mang tác dụng phụ đối với hệ thống ngoài Redis (ví dụ gửi email, thanh toán) cần có cơ chế chống thực thi trùng ngoài CAS. Revision chỉ kiểm soát một Redis entity ở thời điểm server xử lý lệnh.
+Patches with side effects outside Redis (such as sending emails or charging payments) need deduplication beyond CAS. Revision controls only a Redis entity at the instant the server processes the command.
 
-## 11. Thực hành Redis Hash: partial update, CAS và migration
+## 11. Hands-On Redis Hash: Partial Update, CAS, and Migration
 
-Thực hành trên Redis **lab** tại cổng **6379**. Các lệnh tạo/xóa key với tiền tố **lab:hash:**; không dùng trên dữ liệu production. Đổi host/port, cơ chế TLS/xác thực theo môi trường thật.
+Practice on a **lab** Redis instance on port **6379**. Commands create/delete keys prefixed with **lab:hash:**; never run against production data. Adjust host/port, TLS, and auth per real environment.
 
-### Bước 1 — Khởi tạo và đọc một entity theo schema 2
+### Step 1 — Initialize and Read an Entity on Schema 2
 
 ~~~bash
 redis-cli -p 6379 DEL lab:hash:entity:42
@@ -653,11 +653,11 @@ redis-cli -p 6379 HGETALL lab:hash:entity:42
 redis-cli -p 6379 HMGET lab:hash:entity:42 _schema _rev display_name city
 ~~~
 
-Kỳ vọng Hash chứa đúng **_schema=2**, **_rev=1**, **display_name=An**, **city=Ha Noi**. Thứ tự cặp field/value từ HGETALL không phải hợp đồng ứng dụng nên không dựa vào thứ tự đó; HMGET trả theo thứ tự field đã yêu cầu.
+Expect the Hash to hold **_schema=2**, **_rev=1**, **display_name=An**, **city=Ha Noi**. Pair ordering from HGETALL is not an application contract, so do not rely on it; HMGET returns values in requested field order.
 
-### Bước 2 — Partial update trên Hash không dùng revision
+### Step 2 — Partial Update on a Non-Versioned Hash
 
-Dùng một Hash khác để minh họa các phép cập nhật đơn giản, tránh vi phạm hợp đồng CAS của entity ở bước 1:
+Use a separate Hash to demonstrate plain updates without violating the CAS contract of Step 1's entity:
 
 ~~~bash
 redis-cli -p 6379 HSET lab:hash:partial:42 name An city "Ha Noi"
@@ -670,36 +670,36 @@ redis-cli -p 6379 HDEL lab:hash:partial:42 city
 redis-cli -p 6379 HEXISTS lab:hash:partial:42 city
 ~~~
 
-HSET cập nhật **city** nhưng giữ **name**. HSETNX locale chỉ thêm field lần đầu; lần thứ hai trả 0. HDEL xóa city và HEXISTS trả 0. Nếu thay HDEL bằng HSET city **""**, HEXISTS sẽ trả 1 vì field vẫn tồn tại.
+HSET updates **city** while preserving **name**. HSETNX adds `locale` only the first time; the second call returns 0. HDEL removes `city` and HEXISTS returns 0. Replacing HDEL with `HSET ... city ""` would leave HEXISTS returning 1 because the field still exists.
 
-### Bước 3 — Cập nhật entity theo CAS
+### Step 3 — Update Entity with CAS
 
-Chạy script Lua dưới dạng một dòng ở terminal, kết hợp điều kiện revision và ghi **trong cùng lượt gọi Redis**:
+Run a one-line Lua script in the terminal combining revision check and write **in a single Redis call**:
 
 ~~~bash
 redis-cli -p 6379 EVAL "local s=redis.call('HGET',KEYS[1],'_schema'); if s~='2' then return -3 end; local v=redis.call('HGET',KEYS[1],'_rev'); if not v then return -2 end; if v~=ARGV[1] then return 0 end; local n=tonumber(v); if not n or n<1 or n>=1000000000000 then return -2 end; redis.call('HSET',KEYS[1],'display_name',ARGV[2],'city',ARGV[3],'_rev',tostring(n+1)); return 1" 1 lab:hash:entity:42 1 Binh Hue
 redis-cli -p 6379 HMGET lab:hash:entity:42 _rev display_name city
 ~~~
 
-Lần đầu kỳ vọng trả **1**, và HMGET cho **2, Binh, Hue**. Nếu chạy lại **cùng EVAL với expected revision 1**, script trả **0** và không ghi lần nữa vì **_rev** đã là 2. Nếu muốn cập nhật tiếp, ứng dụng phải đọc lại revision mới và đánh giá điều kiện nghiệp vụ trước khi dùng expected revision 2.
+The first run is expected to return **1**, and HMGET returns **2, Binh, Hue**. Re-running **the exact same EVAL with expected revision 1** returns **0** and skips writing because **_rev** is now 2. To update further, the application must reload the new revision and re-evaluate business rules before passing expected revision 2.
 
-### Bước 4 — Thực hiện migration một Hash cũ
+### Step 4 — Migrate a Legacy Hash
 
 ~~~bash
 redis-cli -p 6379 HSET lab:hash:legacy:43 _schema 1 _rev 4 name Lan city "Ha Noi"
 redis-cli -p 6379 HGETALL lab:hash:legacy:43
 ~~~
 
-Sau đó dùng script migration rút gọn, giữ field cũ trong giai đoạn tương thích:
+Next, run the compact migration script, retaining the old field during the compatibility phase:
 
 ~~~bash
 redis-cli -p 6379 EVAL "local s=redis.call('HGET',KEYS[1],'_schema'); if not s then return -1 end; if s=='2' then return 0 end; if s~='1' then return -2 end; local v=redis.call('HGET',KEYS[1],'_rev'); local name=redis.call('HGET',KEYS[1],'name'); if not v or not name then return -3 end; if v~=ARGV[1] then return -4 end; local n=tonumber(v); if not n or n<1 or n>=1000000000000 then return -3 end; redis.call('HSET',KEYS[1],'display_name',name,'_schema','2','_rev',tostring(n+1)); return 1" 1 lab:hash:legacy:43 4
 redis-cli -p 6379 HGETALL lab:hash:legacy:43
 ~~~
 
-Kỳ vọng script trả **1**. Sau migration, entity có **_schema=2**, **_rev=5**, field **display_name=Lan** và vẫn giữ **name=Lan** để hỗ trợ giai đoạn tương thích. Gọi lại script trả **0** vì schema đã là 2; migration có tính idempotent trong tình huống không có writer cũ tiếp tục thay đổi dữ liệu.
+Expect the script to return **1**. Afterward, the entity has **_schema=2**, **_rev=5**, **display_name=Lan**, and retains **name=Lan** for compatibility. Running the script again returns **0** because schema is already 2; the migration is idempotent provided no legacy writer continues mutating data.
 
-### Bước 5 — Kiểm tra TTL và bộ đếm
+### Step 5 — Check TTL and Counters
 
 ~~~bash
 redis-cli -p 6379 EXPIRE lab:hash:partial:42 300
@@ -711,59 +711,59 @@ redis-cli -p 6379 HINCRBY lab:hash:stats:42 views 5
 redis-cli -p 6379 HGET lab:hash:stats:42 views
 ~~~
 
-HSET cập nhật Hash đang tồn tại và **giữ TTL key**. HINCRBY trên Hash stats cho kết quả **1** rồi **6** nếu trước đó field views chưa có. Đây là bộ đếm riêng; không dùng ví dụ này để giả định HINCRBY tự cập nhật **_rev** ở một entity versioned.
+HSET updates an existing Hash and **preserves the key's TTL**. HINCRBY on the stats Hash returns **1** then **6** if `views` was absent beforehand. This is a standalone counter; do not infer from this example that HINCRBY automatically increments **_rev** on a versioned entity.
 
-### Bước 6 — Dọn dữ liệu lab
+### Step 6 — Clean Up Lab Data
 
 ~~~bash
 redis-cli -p 6379 DEL lab:hash:entity:42 lab:hash:partial:42 lab:hash:legacy:43 lab:hash:stats:42
 ~~~
 
-DEL trả số key thực sự được xóa. Không dùng FLUSHDB/FLUSHALL để dọn một bài thực hành, và không chạy các lệnh DEL trên Redis chia sẻ dữ liệu thật.
+DEL returns the number of keys actually removed. Never run FLUSHDB/FLUSHALL to clean up an exercise, and never run DEL commands on a Redis instance holding real shared data.
 
-## 12. Hiệu năng, giám sát và vận hành schema migration
+## 12. Performance, Monitoring, and Operating Schema Migrations
 
-### 12.1. Đọc những field cần thiết thay vì đọc toàn bộ Hash lớn
+### 12.1. Read Only Needed Fields Instead of Full Large Hashes
 
-**HGETALL** trả toàn bộ field/value của một Hash. Với Hash nhỏ, đây là cách đơn giản để dựng một entity. Với Hash có hàng chục nghìn field hoặc giá trị lớn, HGETALL có chi phí tỷ lệ với tổng dữ liệu phải lấy, mã hóa và truyền; một lệnh lớn có thể làm độ trễ của các client khác tăng.
+**HGETALL** returns every field/value of a Hash. For small Hashes, this is a simple way to hydrate an entity. For Hashes with tens of thousands of fields or large values, HGETALL incurs cost proportional to total data fetched, encoded, and transferred; one huge command can raise latency for other clients.
 
-Nếu chỉ cần **_schema**, **_rev**, **city** để quyết định cập nhật, sử dụng:
+If only **_schema**, **_rev**, and **city** are needed to prepare an update, use:
 
 ~~~bash
 redis-cli -p 6379 HMGET app:user:42 _schema _rev city
 ~~~
 
-**HMGET** trả những field được yêu cầu, giúp giảm byte phản hồi và tránh tải toàn bộ snapshot không cần thiết. Nếu muốn duyệt một Hash lớn, có thể dùng **HSCAN**:
+**HMGET** returns only requested fields, cutting response bytes and avoiding unnecessary full-snapshot transfers. To iterate a large Hash, use **HSCAN**:
 
 ~~~bash
 redis-cli -p 6379 HSCAN app:user:42 0 COUNT 100
 ~~~
 
-HSCAN trả một cursor và dữ liệu của lượt quét. Ứng dụng phải tiếp tục với cursor mới cho đến khi cursor quay về **0**; **COUNT** chỉ là gợi ý lượng công việc, một lượt có thể trả ít field hoặc không field nào. HSCAN **không** là snapshot nhất quán nếu Hash bị sửa trong lúc duyệt; ứng dụng phải chịu được khả năng gặp phần tử lặp và trạng thái thay đổi.
+HSCAN returns a cursor and a scan batch. The application must continue passing the new cursor until it returns **0**; **COUNT** is only a work hint, and one batch may return few or zero fields. HSCAN is **not** a consistent snapshot if the Hash changes mid-scan; applications must tolerate duplicate entries and changing state.
 
-Nên tách rõ hai mục tiêu:
+Separate two goals cleanly:
 
-- **Đọc một entity nhỏ cho nghiệp vụ:** HGETALL hoặc HMGET tùy số field cần thiết.
-- **Điều tra/backfill một Hash rất lớn:** HSCAN từng lượt, kiểm soát tải và xử lý lặp; không dùng HGETALL để truyền cả Hash qua mạng chỉ vì thao tác đơn giản hơn.
+- **Reading a small entity for business requests:** HGETALL or HMGET depending on needed fields.
+- **Inspecting/backfilling a huge Hash:** incremental HSCAN with rate control and deduplication; avoid HGETALL over the wire merely for convenience.
 
-Một key Hash quá lớn vẫn là một key duy nhất trên một master; Redis Cluster không tự phân tán từng field của nó. Nếu thao tác trên một Hash cực lớn trở thành nút thắt, cân nhắc chia thành nhiều key với ranh giới nghiệp vụ và hash tag phù hợp, hiểu rằng transaction nhiều key có thêm ràng buộc.
+An oversized Hash key remains a single key on one master; Redis Cluster does not split its fields automatically. If operations on one huge Hash become a bottleneck, split into multiple keys along business boundaries and appropriate hash tags, keeping multi-key transaction limits in mind.
 
-### 12.2. Những chỉ số cần theo dõi
+### 12.2. Metrics to Monitor
 
-| Chỉ số / công cụ | Điều cần biết |
+| Metric / tool | What to know |
 | --- | --- |
-| **HLEN key** | Hash hiện có bao nhiêu field |
-| **MEMORY USAGE key** | Bộ nhớ Redis sử dụng cho key, hữu ích để phát hiện Hash lớn |
-| **TYPE key** | Key có còn là Hash hay bị ghi đè thành kiểu khác |
-| **TTL / PTTL key** | Key có sắp hết hạn, đã mất hoặc chưa được gắn TTL hay không |
-| **INFO commandstats** | Nhóm lệnh nào thường xuyên hoặc tốn thời gian xử lý |
-| **SLOWLOG GET** | Có lệnh xử lý chậm ở server, ví dụ HGETALL rất lớn hay script dài |
-| **INFO memory / INFO cpu** | Tải và bộ nhớ chung của instance |
-| **Metric ứng dụng: CAS conflict** | Bao nhiêu yêu cầu bị từ chối do revision không khớp |
-| **Metric ứng dụng: schema distribution** | Tỷ lệ entity theo từng _schema, số entity còn cần migration |
-| **Metric ứng dụng: parse failures** | Field sai kiểu, thiếu hoặc có value không giải mã được |
+| **HLEN key** | How many fields the Hash currently contains |
+| **MEMORY USAGE key** | Redis memory used by the key, useful for spotting big Hashes |
+| **TYPE key** | Whether the key is still a Hash or was overwritten with another type |
+| **TTL / PTTL key** | Whether the key is expiring soon, lost TTL, or lacks TTL |
+| **INFO commandstats** | Which command groups are frequent or expensive |
+| **SLOWLOG GET** | Whether slow commands execute on server, e.g., huge HGETALL or long scripts |
+| **INFO memory / INFO cpu** | Overall instance memory and CPU load |
+| **App metric: CAS conflicts** | How many requests were rejected due to revision mismatch |
+| **App metric: schema distribution** | Share of entities per _schema, count still needing migration |
+| **App metric: parse failures** | Wrong-type, missing, or undecodable field values |
 
-Một vài lệnh quan sát trên Redis lab:
+Sample observation commands on a lab Redis instance:
 
 ~~~bash
 redis-cli -p 6379 HLEN lab:hash:entity:42
@@ -773,84 +773,84 @@ redis-cli -p 6379 INFO commandstats
 redis-cli -p 6379 SLOWLOG GET 10
 ~~~
 
-SLOWLOG không bao gồm toàn bộ thời gian chờ mạng, queue của client hoặc độ trễ trong application. Khi đo hiệu năng cập nhật Hash, cần thêm các phân vị **p50/p95/p99** ở phía Java, thời gian chờ lấy connection và số lần retry/timeout.
+SLOWLOG excludes network wait times, client queuing, and Java application processing. When measuring Hash update performance, include Java-side **p50/p95/p99** percentiles, connection-borrow wait time, and retry/timeout counts.
 
-### 12.3. Khi tỷ lệ conflict tăng
+### 12.3. When Conflict Rates Climb
 
-Conflict không nhất thiết là lỗi hệ thống: một revision CAS hoạt động đúng có thể từ chối nhiều bản vá khi nhiều client cùng sửa một entity nóng. Tuy nhiên, tỷ lệ xung đột cao có thể báo hiệu:
+Conflicts are not automatically a system bug: a working CAS revision rejects competing patches when multiple clients edit a hot entity. Still, high conflict rates can signal:
 
-1. Có quá nhiều worker cùng chỉnh một thực thể.
-2. Phạm vi revision quá rộng: hai field độc lập vẫn làm invalid snapshot của nhau.
-3. Một writer cập nhật quá nhiều field không cần thiết, gây conflict và tăng tải.
-4. Dữ liệu cache được rebuild/migrate thường xuyên, đổi revision dù không có thay đổi nghiệp vụ.
-5. Client retry dồn dập sau timeout, khiến áp lực lên entity nóng tăng.
+1. Too many workers modifying the same entity concurrently.
+2. Overly broad revision scope: independent fields invalidating each other's snapshots.
+3. A writer updating more fields than necessary, amplifying conflicts and load.
+4. Cache rebuilds/migrations rewriting records unnecessarily, bumping revisions without business changes.
+5. Aggressive client retries after timeouts piling pressure onto a hot entity.
 
-Giải pháp có thể gồm chia phần dữ liệu độc lập sang những Hash/key khác, tuần tự hóa công việc theo entity, gộp các cập nhật có thể gộp, điều chỉnh API patch hoặc chấp nhận last-writer-wins ở những field thực sự không cần CAS. Không tắt revision kiểm soát xung đột chỉ để giảm metric conflict khi nghiệp vụ cần bảo toàn cập nhật.
+Mitigations include splitting independent subsets into separate Hashes/keys, serializing work per entity, coalescing updates, tightening patch APIs, or adopting last-writer-wins on fields that genuinely do not need CAS. Never disable conflict detection just to shrink a conflict metric when business correctness relies on preserving updates.
 
-### 12.4. Các lỗi cần phân biệt
+### 12.4. Errors to Distinguish
 
-| Tình huống | Nhóm lỗi | Hướng xử lý |
+| Scenario | Error category | How to handle |
 | --- | --- | --- |
-| **HGET** trả null | Kết quả dữ liệu thông thường | Phân biệt field thiếu và entity thiếu qua metadata/quy tắc API |
-| **HSET** trả 0 | Không thêm field mới | Có thể đã cập nhật value, không phải lỗi |
-| Script CAS trả 0 | Conflict nghiệp vụ | Đọc lại revision, hợp nhất patch hoặc trả xung đột |
-| Script migration trả mã âm | Không đạt điều kiện schema/revision | Chẩn đoán và xử lý entity, tránh vòng retry vô hạn |
-| **WRONGTYPE** | Key hiện không phải Hash | Tìm lỗi schema, đụng tên key hoặc thao tác ghi sai |
-| **NOAUTH / NOPERM** | Thiếu xác thực hoặc quyền | Sửa ACL/tài khoản, không mở quyền quá rộng |
-| **OOM** | Từ chối ghi do cấu hình/tình trạng bộ nhớ | Kiểm tra maxmemory, eviction, payload và dung lượng |
-| **MOVED / ASK** | Cập nhật topology Cluster | Dùng cluster-aware client và refresh route |
-| Timeout khi chạy CAS | Không biết chắc đã ghi chưa | Xác minh trạng thái; dùng request ID/idempotency trước retry |
+| **HGET** returns null | Normal data reply | Distinguish missing field vs. missing entity via metadata/API rules |
+| **HSET** returns 0 | No new fields added | May have updated existing values; not an error |
+| CAS script returns 0 | Business conflict | Reload revision, merge patch, or return conflict |
+| Migration script returns negative code | Failed schema/revision preconditions | Diagnose and handle entity; avoid infinite retry loops |
+| **WRONGTYPE** | Key currently is not a Hash | Trace schema bug, key collision, or wrong write path |
+| **NOAUTH / NOPERM** | Missing authentication or permission | Fix ACL/credentials; avoid over-privileged accounts |
+| **OOM** | Write rejected due to memory limits/policy | Check maxmemory, eviction, payload size, capacity |
+| **MOVED / ASK** | Cluster topology shift | Use a cluster-aware client and refresh routing |
+| Timeout during CAS | Indeterminate whether write succeeded | Verify state; use request ID/idempotency before retrying |
 
-Lưu log loại thao tác, mã lỗi, schema version, revision kỳ vọng, kết quả và độ trễ. Tránh log nguyên giá trị field chứa token, thông tin người dùng hoặc dữ liệu nhạy cảm.
+Log operation type, error code, schema version, expected revision, outcome, and latency. Avoid logging raw field values holding tokens, user PII, or sensitive data.
 
-## 13. Checklist thiết kế và những nhầm lẫn thường gặp
+## 13. Design Checklist and Common Misconceptions
 
-### 13.1. Bảng lựa chọn nhanh
+### 13.1. Quick Selection Table
 
-| Nhu cầu | Lựa chọn | Ghi nhớ |
+| Need | Choice | Reminder |
 | --- | --- | --- |
-| Sửa một field độc lập | **HSET** | Không xóa các field khác |
-| Sửa nhiều field cùng lúc | **Một HSET với nhiều cặp field/value** | Các field được cập nhật trong một lệnh |
-| Xóa một thuộc tính | **HDEL** | Không giống lưu chuỗi rỗng |
-| Thêm field mặc định nếu thiếu | **HSETNX** | Điều kiện trên field |
-| Tăng bộ đếm trong Hash | **HINCRBY** | Nguyên tử với riêng field số nguyên |
-| Cập nhật theo snapshot cũ | **WATCH/MULTI/EXEC hoặc Lua CAS** | So sánh revision/expected state rồi ghi |
-| Biết entity dùng định dạng nào | **_schema** | Không dùng nó làm revision xung đột |
-| Phát hiện writer cạnh tranh | **_rev** | Tăng cùng dữ liệu trên mọi đường ghi liên quan |
-| Di chuyển sang định dạng mới | **Migration có kiểm tra _schema/_rev** | Hỗ trợ phiên bản cũ và tiến trình rollout |
-| Duyệt Hash lớn | **HSCAN** | Cursor, không phải snapshot |
-| Bảo toàn TTL của key Hash | **EXPIRE/TTL và quy tắc tạo mới** | HSET mới không tự gắn TTL |
-| Giao dịch trên nhiều Hash trong Cluster | **Hash tag cùng slot** | Không có giao dịch nguyên tử xuyên nhiều master |
+| Update one independent field | **HSET** | Does not delete other fields |
+| Update multiple fields together | **One HSET with multiple field/value pairs** | Fields update within a single command |
+| Delete an attribute | **HDEL** | Not the same as storing an empty string |
+| Add default field if absent | **HSETNX** | Condition applies per field |
+| Increment a counter in a Hash | **HINCRBY** | Atomic for that integer field alone |
+| Update based on a prior snapshot | **WATCH/MULTI/EXEC or Lua CAS** | Compare revision/expected state before writing |
+| Identify entity data layout | **_schema** | Do not reuse it as conflict revision |
+| Detect competing writers | **_rev** | Increment alongside data on all relevant write paths |
+| Transition to a new layout | **Migration checking _schema/_rev** | Support legacy versions and staged rollout |
+| Traverse a large Hash | **HSCAN** | Cursor-based, not a snapshot |
+| Preserve Hash key TTL | **EXPIRE/TTL and creation rules** | New HSET does not set TTL automatically |
+| Multi-Hash transactions in Cluster | **Same-slot hash tags** | No atomic transactions across multiple masters |
 
-### 13.2. Các kết luận sai dễ gặp
+### 13.2. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “HSET trả 0 nghĩa là không có gì thay đổi.” | HSET trả số field mới được thêm; ghi đè field cũ thường trả 0. |
-| “Hai writer sửa Hash bằng HSET thì luôn an toàn.” | Mỗi lệnh nguyên tử, nhưng hai writer có thể ghi đè nhau hoặc vi phạm bất biến nghiệp vụ. |
-| “Cập nhật một field bắt buộc phải HGETALL trước.” | HSET/HGET/HMGET có thể thao tác trực tiếp trên các field cần thiết. |
-| “HGET trả null giống field chứa chuỗi rỗng.” | Null biểu thị field/key không có; chuỗi rỗng là value hợp lệ. |
-| “Revision và schema version là một.” | _rev theo dõi các lần sửa thực thể; _schema chỉ định định dạng dữ liệu. |
-| “WATCH khóa key cho một client.” | WATCH là kiểm soát lạc quan; nó khiến EXEC có thể abort khi key thay đổi. |
-| “Lua script lỗi sẽ rollback mọi ghi trước lỗi.” | Redis script không tự rollback các thao tác ghi đã hoàn tất trước lỗi runtime. |
-| “Đổi _schema lên 2 là migration xong.” | Field thực tế, reader/writer, chuyển đổi và kiểm chứng phải nhất quán với schema 2. |
-| “HSET luôn tạo TTL như SET EX.” | HSET trên key chưa tồn tại có thể tạo Hash không có TTL; cần chính sách hạn dùng riêng. |
-| “Các field Hash được chia khắp các master Cluster.” | Một Hash là một Redis key, thuộc một hash slot trên một master. |
-| “CAS thành công bảo đảm dữ liệu không mất khi primary chết.” | Replication bất đồng bộ có thể làm mất ghi gần thời điểm failover. |
+| "HSET returning 0 means nothing changed." | HSET returns newly added field count; overwriting existing fields typically returns 0. |
+| "Two writers editing a Hash with HSET are always safe." | Each command is atomic, yet two writers can still overwrite one another or break business invariants. |
+| "Updating one field requires HGETALL first." | HSET/HGET/HMGET operate directly on the needed fields. |
+| "HGET returning null is identical to an empty string." | Null means field/key absent; empty string is a valid stored value. |
+| "Revision and schema version are the same thing." | _rev tracks entity edits; _schema specifies data layout. |
+| "WATCH locks the key for one client." | WATCH is optimistic control; it causes EXEC to abort if the key changes. |
+| "A failing Lua script rolls back writes before the error." | Redis scripts do not roll back completed writes prior to a runtime error. |
+| "Setting _schema to 2 finishes migration." | Actual fields, readers/writers, data conversion, and validation must all match schema 2. |
+| "HSET always sets TTL like SET EX." | HSET on a missing key creates a Hash without TTL; define explicit expiration rules. |
+| "Hash fields are distributed across Cluster masters." | A Hash is one Redis key, mapped to one hash slot on one master. |
+| "Successful CAS guarantees no loss on primary failure." | Asynchronous replication can lose recent writes during failover. |
 
-### 13.3. Câu hỏi tự kiểm tra
+### 13.3. Self-Check Questions
 
-1. Vì sao **HSET key city Hue** không làm mất field display_name, nhưng **HSET toàn bộ snapshot cũ** có thể ghi đè dữ liệu vừa được service khác sửa?
-2. Một HSET cập nhật ba field có nguyên tử đối với các lệnh khác không? Điều đó có bảo đảm hai request độc lập không mất cập nhật không?
-3. Vì sao nên dùng **_schema** và **_rev** riêng thay vì một trường version?
-4. WATCH đặt trên key hay từng field? Điều gì xảy ra nếu một writer khác thay field không liên quan trước EXEC?
-5. Nếu CAS trả conflict sau một lần timeout, có thể khẳng định worker khác đã sửa entity không?
-6. Khi đổi **name** thành **display_name**, vì sao không nên cập nhật **_schema=2** trong một lệnh rồi cập nhật field sau?
-7. Điều gì xảy ra với key nếu HDEL xóa field cuối cùng? Cơ chế revision xử lý entity bị xóa rồi tạo lại như thế nào?
-8. Tại sao không nên dùng HGETALL cho một Hash cực lớn trên đường yêu cầu latency thấp?
-9. Khi một Hash có TTL 300 giây, HSET cập nhật field có làm TTL key mất đi như SET một String thông thường không?
-10. Một Hash có một triệu field có được Redis Cluster chia thành nhiều slot để tăng tốc cập nhật không?
+1. Why does **HSET key city Hue** preserve `display_name`, while **HSET of an entire stale snapshot** can overwrite edits just made by another service?
+2. Is a single HSET updating three fields atomic relative to other commands? Does that prevent two independent requests from losing updates?
+3. Why should **_schema** and **_rev** be separate rather than one `version` field?
+4. Does WATCH monitor a key or individual fields? What happens if another writer changes an unrelated field before EXEC?
+5. If CAS returns a conflict after a timeout, can you conclude another worker modified the entity?
+6. When renaming **name** to **display_name**, why should you not update **_schema=2** in one command and update the field later?
+7. What happens to the key if HDEL deletes the last field? How should revision logic handle entities deleted and recreated?
+8. Why should HGETALL be avoided on huge Hashes in low-latency request paths?
+9. When a Hash has a 300-second TTL, does HSET updating a field drop the key's TTL like a plain String `SET`?
+10. Does Redis Cluster split a Hash with one million fields across multiple slots to speed up updates?
 
-**Gợi ý:** (1) HSET một field chỉ đổi field đó, còn ghi snapshot cũ có thể chép lại giá trị stale; (2) một lệnh nguyên tử nhưng request độc lập vẫn có thể xung đột; (3) schema và lịch sử sửa thực thể là hai chiều khác nhau; (4) WATCH theo key, nên có thể abort dù field khác; (5) không, lần thử ban đầu có thể đã thành công; (6) reader có thể thấy schema mới nhưng dữ liệu chưa chuyển; (7) key biến mất, cần generation nếu phân biệt thế hệ; (8) tốn thời gian và kích thước phản hồi; (9) HSET thường giữ TTL key khi key còn tồn tại; (10) không, mỗi Hash là một key/slot.
+**Hints:** (1) Single-field HSET updates only that field, whereas writing a full snapshot copies back stale values; (2) single command is atomic yet independent requests can still race; (3) schema and edit history vary along independent axes; (4) WATCH tracks the whole key, so unrelated field edits can abort EXEC; (5) no, the initial attempt may have succeeded; (6) readers could observe the new schema before data is migrated; (7) the key vanishes, requiring a generation ID to distinguish generations; (8) high execution time and payload size; (9) HSET usually keeps the key's TTL while the key exists; (10) no, each Hash is a single key/slot.
 
-Điểm cốt lõi của việc thiết kế Redis Hash là **cập nhật đúng phạm vi field, kiểm soát những phụ thuộc giữa các field và tách việc thay đổi dữ liệu khỏi việc thay đổi định dạng dữ liệu**. HSET/HDEL/HINCRBY phù hợp với thao tác đơn giản; revision cùng CAS giúp ngăn ghi đè dựa trên snapshot cũ; schema version và migration tương thích giúp triển khai nhiều phiên bản ứng dụng Java an toàn hơn. Những cơ chế đó chỉ phát huy tác dụng khi mọi writer tuân thủ chung hợp đồng dữ liệu, TTL, xử lý lỗi và quy trình kiểm chứng thực tế.
+The core of Redis Hash design is **updating only the right field scope, controlling cross-field dependencies, and separating data changes from data-format changes**. HSET/HDEL/HINCRBY fit simple updates; revisions with CAS prevent stale-snapshot overwrites; schema versions and compatible migrations make multi-version Java rollouts safer. These mechanisms only work when every writer honors the shared data contract, TTL rules, error handling, and real-world verification.

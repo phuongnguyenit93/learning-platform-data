@@ -1,24 +1,24 @@
-# API Gateway và vai trò tại đường biên hệ thống
+# API Gateway and Its Role at the System Boundary
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm:** Cổng API (API Gateway)  
-> **Trọng tâm:** Thiết kế, vận hành và bảo vệ điểm vào của hệ thống phân tán khi nhiều ứng dụng khách cùng gọi nhiều dịch vụ phía sau.
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Group:** API Gateway  
+> **Focus:** Designing, operating, and protecting the entry point of a distributed system when multiple client applications call multiple backend services.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, người đọc có thể:
+After studying this lesson, the reader can:
 
-- Giải thích **API Gateway** là gì, vì sao cần một đường biên có kiểm soát và những bài toán nó giải quyết trong kiến trúc Microservices.
-- Phân biệt API Gateway với **reverse proxy**, **load balancer**, **ingress controller**, **WAF**, **BFF**, **service mesh** và **identity provider**; biết các thành phần này có thể cùng tồn tại.
-- Thiết kế trách nhiệm đặt tại gateway: định tuyến, xác thực ở ranh giới, TLS, chính sách lưu lượng, định dạng lỗi, khả năng quan sát và chuyển đổi contract có kiểm soát.
-- Phân định đúng giữa **chính sách chung ở gateway** và **quy tắc/quyền nghiệp vụ ở service**; tránh biến gateway thành một monolith mới.
-- Phân tích timeout, retry, rate limit, circuit breaker, backpressure và trường hợp dịch vụ phía sau lỗi.
-- Thiết kế gateway chạy nhiều replica, có health check, định tuyến an toàn, bảo vệ header, log/trace, triển khai canary và phương án rollback.
-- Đọc ví dụ Spring Cloud Gateway, thực hành kiểm thử bảo mật, tính tương thích và khả năng chịu lỗi trong một hệ thống bán hàng.
+- Explain what an **API Gateway** is, why a controlled boundary is needed, and what problems it solves in a Microservices architecture.
+- Distinguish an API Gateway from a **reverse proxy**, **load balancer**, **ingress controller**, **WAF**, **BFF**, **service mesh**, and **identity provider**; understand how these components can coexist.
+- Design responsibilities placed at the gateway: routing, boundary authentication, TLS, traffic policies, error formatting, observability, and controlled contract transformation.
+- Properly separate **cross-cutting policies at the gateway** from **business rules/permissions at services**; avoid turning the gateway into a new monolith.
+- Analyze timeouts, retries, rate limits, circuit breakers, backpressure, and cases where downstream services fail.
+- Design a gateway running multiple replicas with health checks, safe routing, header protection, logs/traces, canary deployments, and rollback plans.
+- Read Spring Cloud Gateway examples, and practice testing security, compatibility, and fault tolerance in an e-commerce system.
 
-## 2. Bài toán: client không nên cần biết toàn bộ topology nội bộ
+## 2. Problem: Clients Should Not Need to Know the Entire Internal Topology
 
-Một nền tảng thương mại có nhiều năng lực: Catalog, Cart, Order, Payment, Inventory, Customer và Notification. Nếu web/mobile gọi trực tiếp từng service:
+A commerce platform has multiple capabilities: Catalog, Cart, Order, Payment, Inventory, Customer, and Notification. If web/mobile clients call each service directly:
 
 ~~~text
 Mobile App
@@ -29,9 +29,9 @@ Mobile App
   +----> customer-service.internal:8080
 ~~~
 
-Client có thể phải biết host/port, cách xác thực của từng service, cơ chế retry khác nhau, cấu trúc lỗi không đồng nhất và thay đổi mạng nội bộ. Mỗi lần tách/gộp service sẽ có nguy cơ ảnh hưởng client. Việc đưa các service nội bộ ra Internet cũng mở rộng bề mặt tấn công.
+Clients might have to know hosts/ports, each service's authentication method, different retry mechanisms, inconsistent error structures, and internal network changes. Every time a service is split or merged, there is a risk of breaking clients. Exposing internal services directly to the Internet also expands the attack surface.
 
-Một cấu trúc phổ biến là:
+A common structure is:
 
 ~~~text
                              Internet / Client
@@ -44,7 +44,7 @@ Một cấu trúc phổ biến là:
                                      |
                          +-----------+-----------+
                          |      API Gateway      |
-                         |   (nhiều replica)     |
+                         |   (multiple replicas) |
                          +-----+------+-----+----+
                                |      |     |
                         +------+      |     +---------+
@@ -54,27 +54,27 @@ Một cấu trúc phổ biến là:
                    Catalog DB      Order DB       Payment DB
 ~~~
 
-Gateway cung cấp **điểm vào logic** với một hệ thống contract và chính sách có thể quản lý. Các thành phần bên ngoài như CDN, WAF hoặc public load balancer có thể là những sản phẩm riêng, hoặc được kết hợp một phần tùy nền tảng.
+The gateway provides a **logical entry point** with a manageable system of contracts and policies. External components such as a CDN, WAF, or public load balancer may be separate products or partially combined depending on the platform.
 
-**Ý chính:** Gateway không phải bộ phận sở hữu toàn bộ nghiệp vụ; nó là một thành phần ở ranh giới tin cậy giúp client truy cập các khả năng được công bố và áp dụng các cơ chế chung một cách nhất quán.
+**Key point:** A gateway is not the component that owns all business logic; it is a component at the trust boundary that helps clients access published capabilities and enforces cross-cutting mechanisms consistently.
 
-### 2.1. API Gateway có giải quyết tất cả không?
+### 2.1. Does an API Gateway Solve Everything?
 
-Không. Gateway không tự sửa lỗi trong Order Service, không bảo đảm Payment idempotent, không thay thế database ownership hoặc quy trình saga. Nó cũng không làm biến mất mọi vấn đề bảo mật: từng service phải kiểm tra quyền trên tài nguyên và bảo vệ tương tác nội bộ theo trust model.
+No. A gateway does not automatically fix bugs in the Order Service, does not guarantee Payment idempotency, and does not replace database ownership or saga workflows. Nor does it eliminate all security concerns: each service must check resource permissions and protect internal interactions according to the trust model.
 
-API Gateway được đánh giá theo **giá trị ở đường biên**, không theo số lượng business rule được chuyển vào đó.
+An API Gateway is evaluated by its **value at the boundary**, not by how many business rules are moved into it.
 
-## 3. “Đường biên hệ thống” nghĩa là gì?
+## 3. What Does "System Boundary" Mean?
 
-Ranh giới là nơi request chuyển từ một vùng có mức độ tin cậy, khả năng kiểm soát và chính sách khác sang vùng tiếp theo.
+A boundary is where a request transitions from one zone with a given level of trust, control, and policy to the next zone.
 
-- **Client → public edge:** Internet, mobile, browser, đối tác. Không tin dữ liệu tự khai từ client.
-- **Public edge → gateway:** có thể áp dụng lọc mạng, TLS, chống tấn công và forwarding có kiểm soát.
-- **Gateway → internal service:** yêu cầu định danh/ủy quyền rõ, không tự động tin mọi header.
-- **Service → service:** giao tiếp nội bộ vẫn cần authentication/authorization phù hợp; có thể dùng mTLS và service identity.
-- **Service → database/third party:** mỗi bên có quyền sở hữu và quản lý credential riêng.
+- **Client → public edge:** Internet, mobile, browser, partners. Do not trust self-declared data from clients.
+- **Public edge → gateway:** may apply network filtering, TLS, attack mitigation, and controlled forwarding.
+- **Gateway → internal service:** requires explicit identity/authorization; do not automatically trust every header.
+- **Service → service:** internal communication still needs appropriate authentication/authorization; mTLS and service identity can be used.
+- **Service → database/third party:** each party has its own ownership and credential management.
 
-Sơ đồ tối giản:
+Minimalist diagram:
 
 ~~~text
 [Untrusted Client]
@@ -94,52 +94,52 @@ Sơ đồ tối giản:
       Domain Owner
 ~~~
 
-Từ **internal** không đồng nghĩa **trusted by default**. Nếu một internal service có endpoint nguy hiểm, việc chỉ kiểm Bearer token tại gateway nhưng bỏ kiểm quyền trong service có thể khiến endpoint bị lạm dụng qua đường nội bộ, đường debug hoặc một service đã bị xâm nhập.
+The word **internal** does not mean **trusted by default**. If an internal service has a dangerous endpoint, only checking a Bearer token at the gateway while skipping permission checks inside the service can allow that endpoint to be abused via internal paths, debug routes, or a compromised service.
 
-### 3.1. Gateway là điểm vào *logic*, không phải một tiến trình duy nhất
+### 3.1. A Gateway Is a *Logical* Entry Point, Not a Single Process
 
-Có thể có nhiều gateway replica sau load balancer, nhiều vùng địa lý, hoặc nhiều cổng dành cho các nhóm client. Điểm quan trọng là khả năng áp dụng một tập chính sách nhất quán, quan sát được và có con đường cập nhật an toàn.
+There can be multiple gateway replicas behind a load balancer, across multiple geographic regions, or multiple gateways dedicated to different client groups. What matters is the ability to enforce a consistent, observable set of policies with a safe update path.
 
-## 4. Phân biệt API Gateway với các thành phần dễ nhầm
+## 4. Distinguishing API Gateway from Easily Confused Components
 
-| Thành phần | Chức năng chính | Quan hệ với API Gateway |
+| Component | Primary Function | Relationship to API Gateway |
 | --- | --- | --- |
-| **Reverse proxy** | Nhận request và chuyển tiếp tới upstream; có thể sửa header/URL/TLS | Gateway thường thực hiện reverse proxy nhưng bổ sung chính sách API |
-| **Load balancer** | Phân phối traffic giữa nhiều backend/replica | Có thể đứng trước gateway hoặc bên trong lớp proxy của gateway |
-| **Ingress controller** | Hiện thực quy tắc định tuyến traffic đi vào cụm Kubernetes | Có thể cung cấp một phần hoặc nhiều tính năng gateway, không luôn tương đương |
-| **WAF** | Phát hiện/chặn mẫu tấn công web theo quy tắc | Thường đứng ngoài hoặc tích hợp với gateway; không thay authorization nghiệp vụ |
-| **API Gateway** | Quản lý điểm vào API: routing, auth policy, traffic, quan sát, contract edge | Lớp phục vụ client và API consumers |
-| **BFF** (Backend for Frontend) | Adapter/composition tối ưu cho nhu cầu một loại frontend | Có thể nằm sau gateway hoặc là gateway riêng của nhóm client |
-| **Service mesh** | Quản lý giao tiếp service-to-service, identity, policy và telemetry ở nội bộ | Thường tập trung east–west; gateway thường tập trung north–south |
-| **Identity provider** | Đăng nhập, cấp credential/token, quản lý identity | Gateway xác minh hoặc chuyển kiểm chứng tới dịch vụ này |
-| **API management** | Portal, catalog, subscription, lifecycle, analytics, developer onboarding | Có thể đi cùng gateway nhưng phạm vi quản trị rộng hơn một proxy runtime |
+| **Reverse proxy** | Receives requests and forwards them to upstreams; may modify headers/URL/TLS | A gateway typically acts as a reverse proxy while adding API policies |
+| **Load balancer** | Distributes traffic across multiple backends/replicas | May sit in front of the gateway or inside the gateway's proxy layer |
+| **Ingress controller** | Implements traffic routing rules into a Kubernetes cluster | May provide some or many gateway features, not always equivalent |
+| **WAF** | Detects/blocks web attack patterns based on rules | Usually sits outside or integrates with the gateway; does not replace business authorization |
+| **API Gateway** | Manages API entry points: routing, auth policy, traffic, observability, edge contract | Layer serving clients and API consumers |
+| **BFF** (Backend for Frontend) | Adapter/composition optimized for the needs of one frontend type | May sit behind the gateway or act as a dedicated gateway for a client group |
+| **Service mesh** | Manages service-to-service communication, identity, policy, and telemetry internally | Usually focuses on east–west; a gateway usually focuses on north–south |
+| **Identity provider** | Handles login, issues credentials/tokens, manages identity | The gateway verifies credentials or delegates verification to this service |
+| **API management** | Portal, catalog, subscription, lifecycle, analytics, developer onboarding | May accompany a gateway, but its governance scope is broader than a proxy runtime |
 
-Không có quy tắc “phải dùng đủ mọi thành phần”. Một hệ thống nhỏ có thể dùng reverse proxy kèm các policy cần thiết; hệ thống lớn có thể dùng nhiều lớp với ownership rõ.
+There is no rule saying "you must use every single component." A small system can use a reverse proxy with the needed policies; a large system can use multiple layers with clear ownership.
 
-### 4.1. North–south và east–west
+### 4.1. North–South and East–West
 
-- **North–south traffic:** request đi vào/ra hệ thống, ví dụ mobile → gateway → Order.
-- **East–west traffic:** giao tiếp giữa các service nội bộ, ví dụ Order → Inventory.
+- **North–south traffic:** requests entering/leaving the system, e.g., mobile → gateway → Order.
+- **East–west traffic:** communication between internal services, e.g., Order → Inventory.
 
-API Gateway thường được dùng cho north–south. Không nên ép tất cả các lệnh Order → Inventory chạy vòng qua public gateway chỉ vì kiến trúc đã có gateway. Giao tiếp nội bộ có thể dùng service discovery, nội bộ mesh, gRPC hoặc messaging tùy contract.
+An API Gateway is typically used for north–south traffic. You should not force all Order → Inventory calls to loop back through the public gateway just because the architecture has a gateway. Internal communication can use service discovery, an internal mesh, gRPC, or messaging depending on the contract.
 
-### 4.2. Gateway khác “một service gọi tất cả”
+### 4.2. A Gateway Is Different from "One Service Calling Everything"
 
-Gateway nên thực hiện các việc ở cấp giao thức/chính sách hoặc chuyển đổi contract có chủ ý. Nếu nó trở thành nơi thực hiện toàn bộ quy tắc giữ hàng, tính giá, quyết định thanh toán và commit đơn, gateway đã biến thành business orchestration monolith.
+A gateway should perform protocol/policy-level tasks or intentional contract transformations. If it becomes the place executing all inventory reservation rules, price calculation, payment decisions, and order commits, the gateway has turned into a business orchestration monolith.
 
-Điểm ra quyết định cần rõ:
+Decision points must be clear:
 
-- **Gateway:** request có được vào đường biên và route tới đâu?
-- **Order:** yêu cầu đặt hàng hợp lệ, trạng thái đơn được chuyển thế nào?
-- **Inventory:** có được giữ hàng và có vượt bất biến tồn kho không?
-- **Payment:** giao dịch đã được thu hay chưa và có thể refund không?
-- **Identity/Auth:** credential và danh tính có đáng tin không?
+- **Gateway:** should the request enter the boundary, and where should it be routed?
+- **Order:** is the order request valid, and how do order states transition?
+- **Inventory:** can stock be reserved, and does it violate inventory invariants?
+- **Payment:** has the transaction been captured, and can it be refunded?
+- **Identity/Auth:** are the credentials and identity trustworthy?
 
-## 5. Những nhiệm vụ phù hợp của API Gateway
+## 5. Appropriate Responsibilities for an API Gateway
 
-### 5.1. Định tuyến (routing)
+### 5.1. Routing
 
-Gateway nhận URL công khai và chuyển tới upstream đúng theo cấu hình.
+The gateway receives a public URL and forwards it to the right upstream according to configuration.
 
 ~~~text
 GET  /api/catalog/products  → Catalog Service
@@ -148,95 +148,95 @@ POST /api/payments          → Payment Service
 GET  /api/me                → Customer Service
 ~~~
 
-Client chỉ cần domain public và contract. Nếu phía sau Order Service chuyển từ một thành ba replica hoặc đổi tên DNS nội bộ, không nhất thiết phải cập nhật mobile app.
+Clients only need the public domain and contract. If behind the scenes the Order Service scales from one to three replicas or changes its internal DNS name, the mobile app does not necessarily need an update.
 
-Routing có thể dựa trên:
+Routing can be based on:
 
-- Path: /api/orders/**.
+- Path: `/api/orders/**`.
 - HTTP method.
-- Host hoặc API subdomain.
-- Version/capability được công bố.
-- Tenant/region nếu được xác định từ nguồn đáng tin.
-- Weight/canary khi rollout.
-- Readiness và service discovery để chọn upstream khả dụng.
+- Host or API subdomain.
+- Published version/capability.
+- Tenant/region if determined from a trusted source.
+- Weight/canary during rollouts.
+- Readiness and service discovery to select an available upstream.
 
-Không nên định tuyến theo một header do client tự khai có thể làm vượt giới hạn tenant hoặc vào endpoint quản trị nội bộ.
+Do not route based on a client-supplied header that could allow bypassing tenant limits or reaching internal admin endpoints.
 
-### 5.2. TLS termination và forwarding an toàn
+### 5.2. TLS Termination and Secure Forwarding
 
-Gateway có thể chấm dứt kết nối TLS từ client và tạo kết nối mới đến upstream. Cần quyết định rõ:
+The gateway can terminate TLS connections from clients and establish new connections to upstreams. Clear decisions are needed on:
 
-- TLS kết thúc ở lớp nào?
-- Edge → gateway và gateway → service có mã hóa/xác thực theo yêu cầu không?
-- Certificate lifecycle, rotation và ciphers được quản lý ra sao?
-- Có bảo vệ host header, X-Forwarded-* và Forwarded chain không?
-- Ai là trusted proxy? Client có được gửi trực tiếp các header dùng để quyết định nguồn gốc request không?
+- At which layer does TLS terminate?
+- Are edge → gateway and gateway → service encrypted/authenticated as required?
+- How are certificate lifecycle, rotation, and ciphers managed?
+- Are the Host header, `X-Forwarded-*`, and `Forwarded` chain protected?
+- Who are the trusted proxies? Can clients directly send headers used to determine request origin?
 
-Chấp nhận client tự khai X-Forwarded-For hoặc X-User-Id làm nguồn sự thật có thể dẫn đến bỏ qua rate limit, giả mạo người dùng hoặc audit sai.
+Accepting client-supplied `X-Forwarded-For` or `X-User-Id` as a source of truth can lead to rate-limit bypasses, user spoofing, or inaccurate audits.
 
-### 5.3. Xác thực ở đường biên
+### 5.3. Authentication at the Boundary
 
-Gateway thường:
+The gateway typically:
 
-1. Đọc credential từ request, ví dụ Bearer token.
-2. Xác minh token theo issuer, audience, signature, expiry và chính sách áp dụng.
-3. Áp dụng yêu cầu coarse-grained về scope/role cho route.
-4. Loại bỏ các header identity không đáng tin do client tự đưa vào.
-5. Chuyển ngữ cảnh đã xác thực tới service qua cơ chế đáng tin hoặc chuyển token gốc theo contract.
+1. Reads credentials from the request, such as a Bearer token.
+2. Verifies the token against issuer, audience, signature, expiry, and applicable policies.
+3. Enforces coarse-grained scope/role requirements for the route.
+4. Strips untrusted identity headers injected by the client.
+5. Propagates the authenticated context to services via a trusted mechanism, or forwards the original token per contract.
 
-Một JWT có chữ ký hợp lệ **không** tự động cho phép đọc mọi Order. Service vẫn cần kiểm tra orderId có thuộc người dùng/tenant hay không. Gateway không nhất thiết có dữ liệu domain để đưa ra quyết định chi tiết này.
+A validly signed JWT does **not** automatically grant read access to every Order. The service still needs to verify whether `orderId` belongs to the user/tenant. The gateway does not necessarily have the domain data to make this fine-grained decision.
 
-### 5.4. Bảo vệ lưu lượng và tài nguyên
+### 5.4. Traffic and Resource Protection
 
-Các policy có thể đặt tại gateway:
+Policies that can be placed at the gateway:
 
-- Rate limiting và quota theo principal, client app hoặc tenant.
-- Giới hạn kích thước request body và header.
-- Giới hạn độ dài URL, số lượng connection và request đồng thời.
-- Timeout phù hợp với loại API.
-- Giảm tải khi upstream quá tải.
-- Định tuyến traffic và áp dụng canary weight.
-- Chặn request trái contract ở mức tổng quát.
-- CORS policy cho browser khi phù hợp.
+- Rate limiting and quotas by principal, client app, or tenant.
+- Request body and header size limits.
+- URL length, connection count, and concurrent request limits.
+- Timeouts appropriate to the API type.
+- Load shedding when upstreams are overloaded.
+- Traffic routing and canary weights.
+- Blocking requests that violate the contract at a general level.
+- CORS policies for browsers when appropriate.
 
-Những policy này giảm việc triển khai logic hạ tầng lặp đi lặp lại trong từng service. Nhưng service vẫn cần kiểm tra riêng các ràng buộc nghiệp vụ, payload cụ thể, chính sách bảo mật và quota của năng lực mình sở hữu.
+These policies reduce duplicated infrastructure logic across services. However, each service still needs to validate its own business constraints, specific payloads, security policies, and capability-specific quotas.
 
-### 5.5. Observability, logging và trace propagation
+### 5.5. Observability, Logging, and Trace Propagation
 
-Gateway là một điểm tốt để ghi:
+The gateway is a good place to record:
 
 - Request method, route ID, response status.
-- Thời gian tổng và thời gian upstream.
-- Số request bị chặn do auth, rate limit, body size.
-- Retry, timeout và connection errors.
-- Correlation/request ID và trace context chuẩn.
-- Version gateway, route policy và upstream service được chọn.
+- Total duration and upstream duration.
+- Count of requests blocked due to auth, rate limit, or body size.
+- Retries, timeouts, and connection errors.
+- Standard correlation/request ID and trace context.
+- Gateway version, route policy, and selected upstream service.
 
-Không ghi raw Authorization token, cookie session, số thẻ hay dữ liệu nhạy cảm vào access log. Không dùng userId hoặc orderId làm metric label có cardinality rất cao nếu hạ tầng metrics không được thiết kế cho điều đó.
+Do not log raw Authorization tokens, session cookies, card numbers, or sensitive data in access logs. Do not use `userId` or `orderId` as high-cardinality metric labels unless the metrics infrastructure is designed for it.
 
-### 5.6. Chuẩn hóa một phần HTTP contract
+### 5.6. Partial HTTP Contract Standardization
 
-Gateway có thể thêm response headers chung, thống nhất trace ID, chuẩn hóa một số lỗi hạ tầng, giới hạn payload, quản lý version route hoặc chuyển đổi path. Tuy vậy **không nên sửa ngầm ý nghĩa nghiệp vụ**, ví dụ biến PaymentFailed thành HTTP 200 với “success”: true chỉ để frontend dễ xử lý.
+The gateway can add common response headers, unify trace IDs, standardize certain infrastructure errors, limit payloads, manage route versions, or rewrite paths. However, **it should not silently alter business meaning**, such as turning `PaymentFailed` into HTTP 200 with `"success": true` just to make frontend handling easier.
 
-## 6. Trách nhiệm KHÔNG nên đặt ở API Gateway
+## 6. Responsibilities That Should NOT Be Placed in an API Gateway
 
-| Việc | Vì sao không nên là trách nhiệm chính của gateway? |
+| Task | Why It Should Not Be a Primary Gateway Responsibility |
 | --- | --- |
-| Tính giá, chiết khấu và thuế | Quy tắc domain thuộc Pricing/Order và thay đổi theo nghiệp vụ |
-| Quyết định cho phép giữ hàng | Bất biến tồn kho thuộc Inventory |
-| Ghi trạng thái thanh toán | Payment sở hữu gateway transaction và đối soát |
-| Quyết định hoàn tiền hoặc hủy đơn | Cần hiểu invariant và state machine nghiệp vụ |
-| Kiểm tra ownership sâu của mọi object | Service domain có dữ liệu để kiểm ABAC/record authorization |
-| Transaction xuyên nhiều service | Gateway không nên thành coordinator mặc định; workflow cần chủ sở hữu riêng |
-| Lưu dữ liệu phiên nghiệp vụ dài hạn | Replica gateway phải có thể scale/restart; state quan trọng nằm ở nguồn thích hợp |
-| Che mọi lỗi upstream thành một response thành công | Mất semantics, khiến client retry hoặc xử lý sai |
-| Đọc/ghi trực tiếp DB của nhiều service | Phá data ownership và làm gateway thành điểm coupling |
+| Calculating prices, discounts, and taxes | Domain rules belong to Pricing/Order and change with business needs |
+| Deciding whether stock can be reserved | Inventory invariants belong to Inventory |
+| Recording payment status | Payment owns gateway transactions and reconciliation |
+| Deciding refunds or order cancellations | Requires understanding business invariants and state machines |
+| Deep ownership checks on every object | Domain services hold the data for ABAC/record authorization |
+| Cross-service transactions | The gateway should not be a default coordinator; workflows need dedicated owners |
+| Storing long-lived business session state | Gateway replicas must be scalable/restartable; critical state belongs in an appropriate store |
+| Masking all upstream errors as success responses | Loses semantics, causing clients to retry or handle states wrongly |
+| Reading/writing multiple service DBs directly | Breaks data ownership and turns the gateway into a coupling point |
 
-Có thể có trường hợp gateway thực hiện aggregation nhỏ hoặc BFF chuyên dụng có orchestration. Khi đó phải tách rõ **API composition** khỏi **business transaction coordinator** và có owner tương ứng.
+There may be cases where a gateway performs light aggregation or a dedicated BFF performs orchestration. Even then, **API composition** must be clearly separated from a **business transaction coordinator** and have an appropriate owner.
 
-## 7. Luồng request thực tế: GET Order
+## 7. Real Request Flow: GET Order
 
-Ví dụ client gọi:
+Example client call:
 
 ~~~http
 GET /api/orders/ord-1001 HTTP/1.1
@@ -246,7 +246,7 @@ Accept: application/json
 traceparent: 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
 ~~~
 
-Một luồng hợp lý:
+A reasonable flow:
 
 ~~~text
 Client
@@ -272,9 +272,9 @@ Order Service
 Gateway -> Client
 ~~~
 
-Nếu token hợp lệ nhưng user không sở hữu ord-1001, Order phải từ chối theo contract. Nếu Order chậm, gateway xử lý deadline và truyền tín hiệu lỗi phù hợp, không biến một timeout thành dữ liệu Order giả.
+If the token is valid but the user does not own `ord-1001`, Order must deny the request per contract. If Order is slow, the gateway handles the deadline and propagates an appropriate error signal rather than turning a timeout into fake Order data.
 
-### 7.1. Response contract có thể là
+### 7.1. Possible Response Contract
 
 ~~~http
 HTTP/1.1 200 OK
@@ -288,9 +288,9 @@ X-Request-Id: req-example-31
 }
 ~~~
 
-Cache-Control chỉ là ví dụ chính sách cho dữ liệu đơn hàng nhạy cảm. Không áp dụng cùng một header cho mọi endpoint: Catalog public có thể cache, còn profile/Order cần chính sách chặt.
+`Cache-Control` here is just an example policy for sensitive order data. Do not apply the same header to every endpoint: public Catalog responses can be cached, whereas profiles/Orders require stricter policies.
 
-### 7.2. Đường gọi khi upstream lỗi
+### 7.2. Call Path When Upstream Fails
 
 ~~~text
 Client → Gateway → Order Service
@@ -301,18 +301,18 @@ Gateway returns well-defined timeout/error response
 Client decides retry/status lookup according to operation contract
 ~~~
 
-Với GET an toàn, retry có thể phù hợp trong một số giới hạn. Với POST đặt hàng, provider có thể đã commit trước khi response mất. Gateway **không được retry mù** một operation có side effect chỉ vì phát hiện timeout.
+For a safe GET, retrying within bounded limits may be appropriate. For a POST placing an order, the provider might already have committed before the response was lost. The gateway **must not blindly retry** an operation with side effects merely because a timeout occurred.
 
-## 8. Gateway và Authentication/Authorization
+## 8. Gateway and Authentication/Authorization
 
-### 8.1. Authentication khác Authorization
+### 8.1. Authentication vs. Authorization
 
-- **Authentication (AuthN):** Ai gửi request? Credential có hợp lệ và do nơi tin cậy cấp không?
-- **Authorization (AuthZ):** Principal này có được thực hiện hành động trên tài nguyên cụ thể không?
+- **Authentication (AuthN):** Who is sending the request? Are the credentials valid and issued by a trusted authority?
+- **Authorization (AuthZ):** Is this principal allowed to perform the action on the specific resource?
 
-Gateway có thể xử lý AuthN và một phần AuthZ ở mức route, như endpoint cần scope orders:read. Order Service vẫn phải kiểm user/tenant nào được xem đơn nào.
+The gateway can handle AuthN and part of route-level AuthZ, such as requiring the `orders:read` scope on an endpoint. The Order Service still has to check which user/tenant is allowed to view which order.
 
-### 8.2. Mẫu bearer token
+### 8.2. Bearer Token Pattern
 
 ~~~text
 Client obtains access token from Identity Provider
@@ -329,11 +329,11 @@ Order validates object-level authorization:
 Business response
 ~~~
 
-Một số hệ thống cho service tự xác minh token gốc; hệ thống khác dùng token exchange hoặc identity được gateway chuyển qua kênh có xác thực mạnh. Chọn cách nào phải thống nhất **trust boundary**, tránh giả mạo.
+Some systems let each service verify the original token itself; others use token exchange or identity forwarded by the gateway over a strongly authenticated channel. Whichever approach is chosen, the **trust boundary** must be consistent to prevent spoofing.
 
-### 8.3. Header spoofing nguy hiểm như thế nào?
+### 8.3. How Dangerous Is Header Spoofing?
 
-Phản mẫu:
+Anti-pattern:
 
 ~~~http
 GET /api/orders/ord-secret HTTP/1.1
@@ -341,47 +341,47 @@ X-User-Id: admin
 X-Tenant-Id: tenant-high-value
 ~~~
 
-Nếu gateway tin và chuyển nguyên X-User-Id làm danh tính, client có thể giả người dùng khác. Không được dùng các header identity do client tự gửi làm bằng chứng xác thực.
+If the gateway trusts and forwards `X-User-Id` verbatim as the caller's identity, a client can impersonate another user. Client-sent identity headers must never be used as proof of authentication.
 
-Một thiết kế tốt cần:
+A good design requires:
 
-1. Loại bỏ/ghi đè header identity đặc quyền từ request không tin cậy.
-2. Xác minh credential tại điểm thích hợp.
-3. Truyền identity qua kênh được xác thực, có chính sách rõ.
-4. Service chỉ chấp nhận trusted identity đến từ nguồn được phép.
-5. Chống việc request đi vòng gateway tới endpoint nội bộ không được bảo vệ.
+1. Stripping/overwriting privileged identity headers from untrusted requests.
+2. Verifying credentials at the appropriate point.
+3. Propagating identity over an authenticated channel with explicit policies.
+4. Services accepting trusted identity only from authorized sources.
+5. Preventing requests from bypassing the gateway to hit unprotected internal endpoints.
 
-### 8.4. Service-to-service authentication
+### 8.4. Service-to-Service Authentication
 
-Không nên coi việc chạy trên cùng VPC/Kubernetes namespace là đủ tin cậy. Có thể sử dụng mTLS, workload identity, OAuth2 client credentials hoặc cơ chế phù hợp để chứng minh service đang gọi là ai. Gateway không thay thế bảo vệ east–west nếu các service gọi nhau trực tiếp.
+Running inside the same VPC or Kubernetes namespace should not be treated as sufficient trust. You can use mTLS, workload identity, OAuth2 client credentials, or an appropriate mechanism to prove which service is calling. A gateway does not replace east–west protection when services call each other directly.
 
-### 8.5. CORS và CSRF không phải cùng một vấn đề
+### 8.5. CORS and CSRF Are Not the Same Problem
 
-**CORS** là chính sách browser kiểm soát việc một origin đọc response từ origin khác. CORS **không** phải cơ chế xác thực người dùng và không chặn mọi client ngoài browser.
+**CORS** is a browser policy controlling whether one origin can read a response from another origin. CORS is **not** a user authentication mechanism and does not block non-browser clients.
 
-**CSRF** liên quan việc browser tự gửi credential như cookie cho request thay đổi trạng thái. Nếu gateway hoặc BFF dùng cookie-auth, cần CSRF protection phù hợp; bật CORS không tự giải quyết CSRF. Nếu dùng Bearer token do JavaScript gửi chủ động, chính sách CSRF khác nhưng vẫn phải quản lý XSS và token theft.
+**CSRF** concerns browsers automatically attaching credentials such as cookies to state-changing requests. If a gateway or BFF uses cookie-based auth, proper CSRF protection is required; enabling CORS does not solve CSRF. If Bearer tokens are actively sent by JavaScript, CSRF considerations differ, but XSS and token theft must still be managed.
 
-## 9. Routing, service discovery và phiên bản API
+## 9. Routing, Service Discovery, and API Versioning
 
-### 9.1. Route theo URI công khai
+### 9.1. Routing by Public URI
 
-Một route có thể định nghĩa:
+A route can be defined as:
 
 ~~~text
 Host: api.example.test
 Path: /api/orders/**
-Method: GET, POST (theo contract)
+Method: GET, POST (per contract)
 Upstream: order-service
 Rewrite: strip /api
 ~~~
 
-Với yêu cầu GET /api/orders/123, upstream có thể nhận GET /orders/123. Gateway phải giữ query parameters và những header cần thiết, nhưng bảo vệ các header nhạy cảm theo policy.
+For a `GET /api/orders/123` request, the upstream can receive `GET /orders/123`. The gateway must preserve query parameters and required headers while protecting sensitive headers according to policy.
 
-Không dựa vào cơ chế rewrite quá phức tạp khiến client vô tình được truy cập endpoint nội bộ như /actuator, /admin hoặc /debug.
+Do not rely on overly complex rewrite rules that accidentally allow clients to reach internal endpoints such as `/actuator`, `/admin`, or `/debug`.
 
-### 9.2. Service discovery
+### 9.2. Service Discovery
 
-Service phía sau có thể có nhiều replica thay đổi liên tục. Gateway tìm upstream khỏe từ DNS, Kubernetes Service, registry hoặc control plane của proxy.
+A backend service can have multiple replicas that change continuously. The gateway discovers healthy upstreams from DNS, Kubernetes Services, a registry, or a proxy control plane.
 
 ~~~text
 Order Service:
@@ -392,21 +392,21 @@ Order Service:
 Gateway route /api/orders/** → logical order-service
 ~~~
 
-Gateway cần theo dõi readiness/destination health và kết nối an toàn. Không có lý do để hardcode mọi Pod IP vào mobile app.
+The gateway needs to track readiness/destination health and connect safely. There is no reason to hardcode every Pod IP in the mobile app.
 
-### 9.3. API versioning
+### 9.3. API Versioning
 
-Client thường quan tâm **public API contract**, không cần biết cấu trúc nội bộ đã chia thành mấy service. Gateway có thể:
+Clients generally care about the **public API contract**, not how many internal services exist behind it. The gateway can:
 
-- Route /v1/orders đến compatibility layer.
-- Route /v2/orders đến provider mới.
-- Đọc media type hoặc header version theo contract.
-- Giữ version cũ trong thời hạn hỗ trợ.
-- Thu thập usage và thông báo deprecation.
+- Route `/v1/orders` to a compatibility layer.
+- Route `/v2/orders` to the new provider.
+- Read media types or version headers per contract.
+- Keep older versions available during their support window.
+- Collect usage metrics and announce deprecations.
 
-Gateway không nên âm thầm đổi meaning của enum/field hoặc thao tác rồi cho rằng có version route là đủ. Service domain vẫn phải hỗ trợ ngữ nghĩa và kế hoạch migration phù hợp.
+The gateway should not silently alter the meaning of enums/fields or operations and assume route versioning alone is enough. Domain services still need proper semantics and migration plans.
 
-### 9.4. Canary traffic
+### 9.4. Canary Traffic
 
 ~~~text
 /api/orders/**
@@ -416,13 +416,13 @@ Gateway không nên âm thầm đổi meaning của enum/field hoặc thao tác 
      +----  5% → order-v2
 ~~~
 
-Tỷ lệ ở đây chỉ để minh họa. Nếu cần giữ một phiên giao dịch nhiều request nhất quán với một version, routing có thể cần sticky policy hoặc contract tương thích giữa versions. Không được dùng điều kiện routing do client tự khai không được xác minh để truy cập bản thử nghiệm hoặc môi trường nhạy cảm.
+The percentages here are illustrative only. If a multi-request transaction needs consistency with one version, routing may require sticky policies or cross-version contract compatibility. Unverified client-supplied routing conditions must never be used to access experimental builds or sensitive environments.
 
-## 10. API Gateway có nên tổng hợp dữ liệu?
+## 10. Should an API Gateway Aggregate Data?
 
-Một màn hình Dashboard có thể cần Catalog, Order, Loyalty. Có hai hướng:
+A Dashboard screen might need Catalog, Order, and Loyalty data. There are two approaches:
 
-**Hướng A – Client gọi nhiều endpoint qua gateway:**
+**Approach A – Client calls multiple endpoints through the gateway:**
 
 ~~~text
 Client → Gateway → Catalog
@@ -430,7 +430,7 @@ Client → Gateway → Order
 Client → Gateway → Loyalty
 ~~~
 
-**Hướng B – BFF/aggregation chuyên dụng:**
+**Approach B – Dedicated BFF/aggregation:**
 
 ~~~text
 Client → Gateway → Dashboard BFF
@@ -439,63 +439,63 @@ Client → Gateway → Dashboard BFF
                        +--> Loyalty
 ~~~
 
-BFF có thể hợp nhất response theo nhu cầu frontend và tránh client phải gọi nhiều lần. Nhưng mỗi lời gọi phụ thuộc tăng latency và khả năng xảy ra partial failure.
+A BFF can merge responses tailored to frontend needs and avoid multiple client round trips. However, each dependent call increases latency and the chance of partial failure.
 
-### 10.1. Khi nào aggregation ở gateway được chấp nhận?
+### 10.1. When Is Aggregation at the Gateway Acceptable?
 
-Các phép kết hợp nhẹ, không có domain invariant phức tạp, có owner rõ và SLO hợp lý có thể nằm trong lớp edge/BFF. Ví dụ gom profile hiển thị với số đơn chưa giao.
+Lightweight compositions with no complex domain invariants, clear ownership, and reasonable SLOs can live in an edge/BFF layer—for example, combining a display profile with the count of undelivered orders.
 
-Không nên nhồi logic:
+Do not pack in logic for:
 
-- Tính toán thanh toán thật.
-- Tự điều phối transaction đặt hàng nhiều bước.
-- Sửa chéo dữ liệu của các bounded context.
-- Dựa vào sự thành công của tất cả service để trả mọi màn hình nếu chỉ một phần thực sự cần.
+- Computing actual payment charges.
+- Coordinating multi-step order placement transactions.
+- Mutating data across bounded contexts.
+- Requiring every service to succeed to render a screen when only part of the data is truly required.
 
-### 10.2. Xử lý partial response
+### 10.2. Handling Partial Responses
 
-Nếu Dashboard gọi ba service và Loyalty không khả dụng, có thể trả phần còn lại kèm trường unavailable nếu product contract cho phép. Tuy nhiên với lệnh thanh toán, trả một “partial success” không có định nghĩa nghiệp vụ là nguy hiểm.
+If Dashboard calls three services and Loyalty is unavailable, returning the rest with an unavailable field may be fine if the product contract allows it. For a payment command, however, returning an undefined "partial success" is dangerous.
 
-BFF/gateway phải công bố rõ **dữ liệu nào bắt buộc**, **dữ liệu nào tùy chọn**, **thời hạn chờ** và **cách thể hiện thiếu dữ liệu**.
+The BFF/gateway must explicitly declare **which data is required**, **which data is optional**, **deadlines**, and **how missing data is represented**.
 
-## 11. Rate limiting, quota và bảo vệ upstream
+## 11. Rate Limiting, Quotas, and Upstream Protection
 
-### 11.1. Phân biệt các loại giới hạn
+### 11.1. Distinguishing Types of Limits
 
-- **Rate limit:** số request trong một khoảng thời gian, ví dụ 100 request/phút cho một client.
-- **Quota:** ngân sách theo ngày/tháng hoặc hợp đồng sử dụng.
-- **Concurrency limit:** số request đang xử lý cùng lúc.
-- **Connection limit:** số kết nối song song.
-- **Payload limit:** kích thước body/header hoặc số bản ghi mỗi trang.
-- **Budget giới hạn chi phí:** số token, truy vấn hoặc đơn vị tài nguyên được phép sử dụng.
+- **Rate limit:** number of requests within a time window, e.g., 100 requests/minute per client.
+- **Quota:** daily/monthly or contractual usage budget.
+- **Concurrency limit:** number of requests processed simultaneously.
+- **Connection limit:** number of concurrent connections.
+- **Payload limit:** body/header size or records per page.
+- **Cost budget:** number of tokens, queries, or resource units allowed.
 
-Các chính sách có thể cùng tồn tại. Chỉ có rate limit không ngăn một request tải dữ liệu cực lớn hoặc giữ kết nối hàng phút.
+Policies can coexist. Rate limiting alone does not prevent a single request from downloading huge payloads or holding a connection open for minutes.
 
-### 11.2. Key của rate limiter phải đáng tin
+### 11.2. Rate Limiter Keys Must Be Trustworthy
 
-Ví dụ giới hạn theo:
+Examples of limiting by:
 
-- Anonymous IP ở edge, có xét NAT/shared proxy.
+- Anonymous IP at the edge, accounting for NAT/shared proxies.
 - Authenticated principal.
-- Client application hoặc API key được xác minh.
-- Tenant hợp lệ và plan thực tế.
-- Route hoặc loại thao tác có chi phí cao.
+- Verified client application or API key.
+- Valid tenant and actual plan.
+- High-cost route or operation type.
 
-Không tin tenantId do client tự gửi nếu nó chưa được xác minh. Không coi X-Forwarded-For bất kỳ là IP thật; chỉ xử lý chuỗi proxy từ các hop được tin cậy.
+Do not trust a client-sent `tenantId` if it has not been verified. Do not treat an arbitrary `X-Forwarded-For` as the real IP; only process proxy chains from trusted hops.
 
-### 11.3. Một replica hay toàn cụm?
+### 11.3. Single Replica or Cluster-Wide?
 
-Giả sử giới hạn toàn hệ thống là 100 request/phút. Nếu mỗi gateway replica có counter RAM riêng, ba replica có thể chấp nhận nhiều hơn ngưỡng mong muốn, tùy cách phân phối request.
+Suppose the system-wide limit is 100 requests/minute. If each gateway replica keeps its own in-memory counter, three replicas could allow more than the intended threshold depending on how requests are distributed.
 
-Các lựa chọn:
+Options:
 
-- Shared limiter/counter có cập nhật nguyên tử.
-- Rate limiting tại edge hoặc gateway control/data plane có semantics toàn cụm.
-- Local limiter chỉ dùng để tự bảo vệ từng process, không quảng cáo là quota của tenant.
+- A shared limiter/counter with atomic updates.
+- Rate limiting at the edge or gateway control/data plane with cluster-wide semantics.
+- Local limiters used solely for per-process self-protection, not advertised as a tenant quota.
 
-Một shared limiter như Redis có thể trở thành dependency chung; phải xác định chính sách khi unavailable: **fail-open** hay **fail-closed** tùy rủi ro. Đối với API nhạy cảm/đang bị tấn công, fail-open có thể không chấp nhận; với API read không nhạy cảm, fail-closed có thể gây outage. Quyết định cần explicit.
+A shared limiter like Redis can become a common dependency; its unavailability policy must be defined: **fail-open** or **fail-closed** depending on risk. For sensitive APIs or APIs under attack, fail-open may be unacceptable; for non-sensitive read APIs, fail-closed could cause an outage. The decision must be explicit.
 
-### 11.4. Response khi bị giới hạn
+### 11.4. Response When Rate-Limited
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -509,21 +509,21 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Đây là ví dụ contract; Retry-After có thể biểu diễn theo giây hoặc thời điểm theo HTTP. Không hứa client chắc chắn sẽ được chấp nhận sau 30 giây nếu còn quota/concurrency khác.
+This is an example contract; `Retry-After` can be expressed in seconds or an HTTP-date per HTTP semantics. Do not promise the client will definitely be accepted after 30 seconds if other quotas or concurrency limits apply.
 
-### 11.5. Ưu tiên bảo vệ nguồn giới hạn thực sự
+### 11.5. Prioritize Protecting the Real Bottleneck Resource
 
-Nếu Payment gateway bên thứ ba chỉ cho 50 request/s, rate limit ở public gateway có thể giảm tải, nhưng Payment Service vẫn cần queue, retry budget, idempotency và khả năng đối soát. Gateway không có đủ thông tin để biết một request bị từ chối trước khi gửi hay một payment đã được đối tác xử lý sau timeout.
+If a third-party Payment gateway only allows 50 requests/s, rate limiting at the public gateway can reduce load, but the Payment Service still needs queues, a retry budget, idempotency, and reconciliation. The gateway lacks enough information to know whether a request was rejected before dispatch or a payment was processed by the partner after a timeout.
 
-## 12. Timeout, retry, circuit breaker và backpressure
+## 12. Timeouts, Retries, Circuit Breakers, and Backpressure
 
-Một service có nhiều downstream không thể chỉ dùng “timeout mặc định” cho mọi endpoint. Cần tính deadline của cả luồng.
+A service with multiple downstreams cannot simply use a "default timeout" for every endpoint. You must budget the deadline for the entire flow.
 
-### 12.1. Ngân sách thời gian (deadline budget)
+### 12.1. Deadline Budget
 
-Giả sử hành trình người dùng có SLO khoảng 1 giây ở P95. Chặng gateway có overhead, Order có DB read, và dịch vụ ngoài có thể chậm. Nếu gateway timeout 10 giây, Order timeout 10 giây và từng client cũng retry, số request treo có thể tích lũy nhiều.
+Suppose a user journey has a P95 SLO of around 1 second. The gateway hop has overhead, Order has a DB read, and an external service might be slow. If the gateway times out at 10 seconds, Order times out at 10 seconds, and each client also retries, hanging requests can pile up rapidly.
 
-Một định hướng:
+One guideline:
 
 ~~~text
 Client deadline
@@ -532,124 +532,124 @@ Gateway budget: ingress + auth + routing + upstream
   |
 Order budget: business processing + DB
   |
-Nested dependency budget (nếu có)
+Nested dependency budget (if any)
 ~~~
 
-Các con số cụ thể phải dựa trên đo lường; mỗi tầng cần biết deadline còn lại, không liên tục khởi tạo timeout dài mới khiến tổng thời gian vượt ngưỡng client.
+Specific numbers must be based on measurement; each layer needs to know the remaining deadline rather than repeatedly starting fresh long timeouts that cause total duration to exceed the client threshold.
 
-### 12.2. Cẩn thận với retry
+### 12.2. Be Careful with Retries
 
-- GET idempotent và không gây side effect thường là ứng viên retry trong giới hạn.
-- PUT có semantics idempotent theo contract, nhưng vẫn cần xem các tác dụng phụ của implementation.
-- POST thanh toán hoặc đặt hàng có thể đã commit trước khi response timeout.
-- Retry ở cả gateway, SDK và service có thể khuếch đại tải: mỗi tầng retry 3 lần có thể tạo nhiều yêu cầu downstream trên cùng một thao tác logic.
+- Idempotent GETs with no side effects are typically candidates for bounded retries.
+- PUT has idempotent semantics by contract, though implementation side effects still need checking.
+- POST for payments or order placement may have committed before the response timed out.
+- Retrying at the gateway, SDK, and service layers simultaneously can amplify load: 3 retries at each layer can multiply downstream requests for one logical operation.
 
-Gateway chỉ nên retry khi **operation được chứng minh an toàn cho retry** theo contract. Các thao tác có side effect cần idempotency key, operation status và hạn mức retry phù hợp; đôi khi không retry tại gateway là lựa chọn đúng.
+The gateway should only retry when the **operation is proven safe to retry** by contract. Operations with side effects need idempotency keys, operation status lookup, and appropriate retry limits; sometimes not retrying at the gateway is the right choice.
 
-### 12.3. Circuit breaker
+### 12.3. Circuit Breaker
 
-Khi một dependency trả lỗi/chậm liên tục, circuit breaker có thể tạm ngăn request mới đi vào để tránh tiêu tốn tài nguyên, rồi thử phục hồi có kiểm soát.
+When a dependency repeatedly returns errors or is slow, a circuit breaker can temporarily stop new requests from going through to avoid wasting resources, then test recovery in a controlled manner.
 
 ~~~text
-CLOSED  → cho request qua, đo lỗi
+CLOSED  → allows requests through, measures errors
    |
-   | vượt điều kiện mở
+   | exceeds trip condition
    v
-OPEN    → fail fast theo policy
+OPEN    → fails fast per policy
    |
-   | sau khoảng thử lại
+   | after wait interval
    v
-HALF_OPEN → thử một số request giới hạn
+HALF_OPEN → tests a limited number of requests
    |
-   +---- thành công → CLOSED
-   +---- thất bại   → OPEN
+   +---- success → CLOSED
+   +---- failure → OPEN
 ~~~
 
-Circuit breaker không thay thế timeout hoặc bulkhead. Nếu service chỉ có một backend chung, việc ngắt toàn bộ tuyến có thể gây outage rộng; cần định nghĩa route, instance và failure classification phù hợp.
+A circuit breaker does not replace timeouts or bulkheads. If a service has only one shared backend, tripping the entire route can cause a broad outage; appropriate route, instance, and failure classifications must be defined.
 
-### 12.4. Backpressure và giới hạn concurrency
+### 12.4. Backpressure and Concurrency Limits
 
-Khi upstream chậm, số request đồng thời đang chờ có thể tăng tới khi cạn thread, connection pool hoặc RAM. Gateway có thể áp dụng concurrency limit, queue ngắn, 503/429 hoặc shed load theo contract.
+When an upstream is slow, concurrent waiting requests can grow until threads, connection pools, or RAM are exhausted. The gateway can apply concurrency limits, short queues, 503/429 responses, or load shedding per contract.
 
-Không nên vô hạn queue tại gateway vì chỉ biến overload thành độ trễ dài và mất kiểm soát. Cần quan sát số request đang chờ và thời gian chờ.
+Avoid unbounded queues at the gateway, as they merely turn overload into long latency and loss of control. Monitor waiting request counts and wait times.
 
-### 12.5. Phân biệt HTTP errors
+### 12.5. Distinguishing HTTP Errors
 
-- **400/422:** request sai hoặc không đạt validation, thường không retry giống hệt.
-- **401/403:** thiếu identity/quyền, không retry mù.
-- **404:** tài nguyên không tồn tại hoặc được che theo bảo mật.
-- **409:** conflict nghiệp vụ, client có thể cần refresh/đổi yêu cầu.
-- **429:** vượt rate/quota, có chính sách backoff.
-- **502:** bad gateway/upstream response không hợp lệ.
-- **503:** tạm không phục vụ, có thể do overload/maintenance.
-- **504:** gateway timeout khi chờ upstream.
+- **400/422:** malformed request or failed validation; usually do not retry identically.
+- **401/403:** missing identity/permissions; do not retry blindly.
+- **404:** resource does not exist or is hidden for security.
+- **409:** business conflict; client may need to refresh/modify the request.
+- **429:** rate/quota exceeded; apply backoff policy.
+- **502:** bad gateway / invalid upstream response.
+- **503:** temporarily unavailable, e.g., due to overload/maintenance.
+- **504:** gateway timeout waiting for upstream.
 
-Các status phải phản ánh failure thực tế của hệ thống, không được gán tùy ý. Không mặc định 5xx nào cũng retry an toàn, đặc biệt với mutation.
+Status codes must reflect actual system failures, not be assigned arbitrarily. Do not assume every 5xx is safe to retry, especially for mutations.
 
-## 13. Các vấn đề protocol và dữ liệu lớn
+## 13. Protocol and Large Data Issues
 
-### 13.1. Giới hạn payload
+### 13.1. Payload Limits
 
-Gateway có thể giới hạn kích thước request body/header để ngăn tiêu tốn tài nguyên. Service vẫn cần validation domain về số dòng hàng, đơn vị tiền, kích thước file và content type.
+The gateway can limit request body/header sizes to prevent resource exhaustion. Services still need domain validation on line item counts, currency units, file sizes, and content types.
 
-Khi upload lớn, có thể dùng object storage và signed URL có thời hạn để client gửi trực tiếp, tránh proxy toàn bộ file qua gateway nhiều lần, nhưng quyền và checksum phải được kiểm theo thiết kế.
+For large uploads, object storage and time-limited signed URLs can let clients upload directly without proxying the entire file through the gateway multiple times, while permissions and checksums must be verified by design.
 
 ### 13.2. Pagination
 
-API trả hàng triệu bản ghi trong một response có thể làm gateway và client tốn RAM/timeout. Gateway thường **không phải nơi quyết định logic phân trang nghiệp vụ**; provider sở hữu query và định nghĩa limit, offset/cursor, sort order, tính ổn định của trang.
+An API returning millions of records in one response can exhaust RAM and trigger timeouts at the gateway and client. The gateway is usually **not the place to decide business pagination logic**; the provider owns the query and defines limit, offset/cursor, sort order, and page stability.
 
-Gateway có thể áp đặt max page size chung hoặc route-specific theo contract. Không được tự thay pageSize của client mà không công bố, vì client có thể hiểu nhầm dữ liệu đã trả đủ.
+The gateway can enforce a global or route-specific max page size per contract. Never silently alter a client's `pageSize` without publishing it, as the client might mistakenly assume all data was returned.
 
 ### 13.3. Streaming
 
-Gateway có thể proxy WebSocket, Server-Sent Events, HTTP chunked streaming hoặc gRPC streaming nếu công nghệ được chọn hỗ trợ. Cần kiểm tra:
+A gateway can proxy WebSocket, Server-Sent Events, HTTP chunked streaming, or gRPC streaming if the chosen technology supports it. Check:
 
-- Có buffer toàn bộ response hay stream từng phần?
-- Read/idle timeout có phù hợp với kết nối dài?
-- Connection limit và backpressure ra sao?
-- Khi client disconnect, có hủy upstream request không?
-- Authentication có được kiểm lúc khởi tạo và trong suốt phiên theo policy?
-- Gateway có làm mất header/trailer hoặc framing của protocol?
-- Khi restart gateway, client reconnect và resume thế nào?
+- Does it buffer the entire response or stream incrementally?
+- Are read/idle timeouts suitable for long-lived connections?
+- How are connection limits and backpressure handled?
+- When the client disconnects, is the upstream request cancelled?
+- Is authentication checked at setup and throughout the session per policy?
+- Does the gateway strip headers/trailers or protocol framing?
+- When the gateway restarts, how do clients reconnect and resume?
 
-Một gateway được cấu hình để buffer toàn bộ response có thể làm mất lợi ích streaming và tăng memory. Không nên hứa tất cả loại gateway đều hỗ trợ streaming giống nhau; cần xác minh với phiên bản sản phẩm cụ thể.
+A gateway configured to buffer entire responses can negate streaming benefits and spike memory. Do not assume all gateways support streaming identically; verify with your specific product version.
 
-### 13.4. WebSocket không có nghĩa data session nằm mãi ở gateway
+### 13.4. WebSocket Does Not Mean Session Data Lives Forever in the Gateway
 
-Một kết nối WebSocket cụ thể gắn với gateway replica trong khi tồn tại. Dữ liệu kết nối tạm được phép ở process; business state cần phục hồi phải tồn tại ở nguồn phù hợp. Khi gateway restart, client có thể reconnect và resume bằng cursor/sequence nếu contract hỗ trợ.
+A specific WebSocket connection is bound to a gateway replica while open. Ephemeral connection data may reside in-process; business state that must survive recovery belongs in an appropriate store. When the gateway restarts, clients can reconnect and resume via cursor/sequence if supported by the contract.
 
-## 14. Caching tại đường biên
+## 14. Caching at the Boundary
 
-Caching có thể giảm tải cho Catalog hoặc content public nhưng cần phân loại tài nguyên.
+Caching can offload Catalog or public content, but resources must be classified.
 
-**Có thể phù hợp:**
+**Potentially suitable:**
 
-- Danh mục sản phẩm public với TTL/ETag được xác định.
-- Metadata ít thay đổi và không chứa dữ liệu riêng tư.
-- Response GET có cache key rõ và có chiến lược invalidation.
+- Public product catalogs with defined TTL/ETag.
+- Infrequently changing metadata with no private data.
+- GET responses with clear cache keys and an invalidation strategy.
 
-**Không nên cache tùy tiện:**
+**Should not be cached indiscriminately:**
 
-- Thông tin thanh toán, session, token.
-- Response chứa dữ liệu tenant/người dùng mà cache key thiếu identity.
-- Dữ liệu đơn hàng cần cập nhật ngay theo nghiệp vụ.
-- Kết quả POST có side effect chưa được thiết kế idempotency.
+- Payment details, sessions, tokens.
+- Responses containing tenant/user data where the cache key lacks identity.
+- Order data requiring immediate business freshness.
+- POST results with side effects that lack idempotency design.
 
-Nếu cache response theo URL nhưng không tách theo Authorization/tenant, một khách có thể nhận dữ liệu của khách khác. Tránh cache dữ liệu riêng tư ở shared cache trừ khi policy và keying đủ an toàn.
+If a response is cached by URL without separating by Authorization/tenant, one customer could receive another customer's data. Avoid caching private data in shared caches unless policy and keying are demonstrably safe.
 
-### 14.1. Cache-control và ETag
+### 14.1. Cache-Control and ETag
 
-ETag/If-None-Match và Cache-Control cho phép cache có điều kiện theo chuẩn HTTP; tuy nhiên gateway phải tôn trọng Vary, authorization và các header liên quan. Không ép tất cả response thành public cacheable để tăng throughput.
+`ETag`/`If-None-Match` and `Cache-Control` enable conditional caching per HTTP standards; however, the gateway must respect `Vary`, authorization, and related headers. Do not force all responses to be publicly cacheable just to boost throughput.
 
 ## 15. BFF – Backend for Frontend
 
-Một API Gateway chung có thể là điểm vào cho web, mobile và partner, nhưng nhu cầu response khác nhau:
+A shared API Gateway can serve as the entry point for web, mobile, and partners, but response needs differ:
 
-- Mobile cần dữ liệu ít, phù hợp băng thông và màn hình.
-- Web cần nhiều phần dữ liệu cho dashboard.
-- Partner cần contract ổn định, quota và error handling theo hợp đồng.
+- Mobile needs compact data suited to bandwidth and screen size.
+- Web needs rich data slices for dashboards.
+- Partners need stable contracts, quotas, and contractual error handling.
 
-Có thể dùng mô hình:
+A model can be used:
 
 ~~~text
           API Gateway
@@ -662,17 +662,17 @@ Có thể dùng mô hình:
            Domain Services
 ~~~
 
-BFF là nơi hợp lý để thực hiện composition/presentation mapping gắn với một client class; gateway chung áp dụng chính sách ở edge. Tùy quy mô có thể kết hợp hai vai trò, nhưng cần tránh một gateway chứa nhánh if/else cho mọi UI và mọi quy tắc nghiệp vụ.
+A BFF is the logical place for composition/presentation mapping tied to a client class; the shared gateway enforces edge policies. Depending on scale, the two roles may be combined, but avoid a gateway stuffed with `if/else` branches for every UI and business rule.
 
-### 15.1. Khi nào không cần BFF riêng?
+### 15.1. When Is a Separate BFF Unnecessary?
 
-Nếu client có cùng nhu cầu, API được thiết kế đơn giản và việc dựng thêm runtime gây chi phí lớn, một gateway cùng các service hiện có có thể đủ. Không nên tách một BFF chỉ vì tên kiến trúc nghe hấp dẫn.
+If clients share the same needs, the API is simple, and operating an extra runtime adds high cost, one gateway with existing services may suffice. Do not split out a BFF just because the architecture name sounds appealing.
 
-## 16. Ví dụ cấu hình Spring Cloud Gateway
+## 16. Spring Cloud Gateway Configuration Example
 
-Ví dụ sau sử dụng cú pháp phổ biến của Spring Cloud Gateway WebFlux. **Chi tiết property và dependency có thể khác giữa các thế hệ Spring Boot/Spring Cloud**, nên phải đối chiếu tài liệu phiên bản đang dùng trước khi triển khai. Mục tiêu là hiểu cấu trúc route và policy, không phải một manifest production hoàn chỉnh.
+The following example uses common Spring Cloud Gateway WebFlux syntax. **Property and dependency details may vary across Spring Boot/Spring Cloud generations**, so consult documentation for your exact version before deploying. The goal is to understand route and policy structure, not to provide a complete production manifest.
 
-### 16.1. Route cấu hình bằng YAML
+### 16.1. Route Configuration in YAML
 
 ~~~yaml
 spring:
@@ -699,13 +699,13 @@ spring:
             - StripPrefix=1
 ~~~
 
-Với StripPrefix=1, đường dẫn /api/orders/ord-1001 được chuyển thành /orders/ord-1001. Các upstream ở đây là DNS/host mẫu cho môi trường triển khai; có thể thay bằng địa chỉ service discovery được hỗ trợ.
+With `StripPrefix=1`, the path `/api/orders/ord-1001` is rewritten to `/orders/ord-1001`. The upstreams here are sample DNS/host names for a deployment environment; they can be replaced with supported service discovery addresses.
 
-**Lưu ý:** cấu hình trên chỉ làm routing. Chưa có authentication, TLS, route authorization, rate limiting, deadline, observability, health, logging protection hoặc HA. Không được coi là cấu hình sẵn sàng đưa lên Internet.
+**Note:** the configuration above only handles routing. It lacks authentication, TLS, route authorization, rate limiting, deadlines, observability, health checks, logging protection, or HA. Do not treat it as ready for Internet exposure.
 
-### 16.2. Một lớp bảo vệ route mức coarse-grained
+### 16.2. A Coarse-Grained Route Protection Layer
 
-Một API Gateway dùng Spring Security như OAuth2 Resource Server có thể xác minh access token và áp dụng quyền truy cập route. Ví dụ minh họa bằng Java:
+An API Gateway using Spring Security as an OAuth2 Resource Server can verify access tokens and enforce route access. Illustrative Java example:
 
 ~~~java
 @Configuration
@@ -729,11 +729,11 @@ public class GatewaySecurityConfig {
 }
 ~~~
 
-Đây là mẫu định hướng cho ứng dụng dùng Bearer token; cần dependency Spring Security phù hợp, issuer/audience validation, TLS, cấu hình CSRF theo mô hình credential và kiểm tra route access thực tế. Với browser session/cookie, **không được tắt CSRF tùy tiện**. Với API có quyền chi tiết, Order/Payment vẫn phải thực hiện authorization riêng.
+This is a directional pattern for apps using Bearer tokens; it requires appropriate Spring Security dependencies, issuer/audience validation, TLS, CSRF configuration suited to the credential model, and testing actual route access. For browser sessions/cookies, **do not disable CSRF casually**. For APIs with fine-grained permissions, Order/Payment must still perform their own authorization.
 
-### 16.3. Quyền ở gateway và service
+### 16.3. Permissions at the Gateway and at Services
 
-Giả sử gateway yêu cầu token cho /api/orders/**. Service có logic:
+Suppose the gateway requires a token for `/api/orders/**`. The service has logic:
 
 ~~~java
 @GetMapping("/orders/{orderId}")
@@ -743,19 +743,19 @@ public OrderView getOrder(
 
     String principalId = authentication.getName();
 
-    // Query phải xét tenant/customer ownership theo mô hình thật.
+    // Query must consider tenant/customer ownership per the real model.
     return orderApplicationService.findAccessibleOrder(
         principalId, orderId);
 }
 ~~~
 
-Nếu Order không kiểm quyền tài nguyên, user A có thể đoán orderId của user B. Gateway không biết ownership của mọi order và không nên được biến thành nơi phải query Order DB để tự quyết.
+If Order does not check resource permissions, user A could guess user B's `orderId`. The gateway does not know ownership of every order and should not be turned into a place that queries the Order DB to decide.
 
-### 16.4. Truyền correlation ID
+### 16.4. Propagating Correlation IDs
 
-Gateway có thể sinh hoặc chuẩn hóa request ID, đồng thời truyền W3C trace context theo thư viện observability đã cấu hình. Không dựa hoàn toàn vào X-Request-Id do client gửi cho audit/authorization; nếu chấp nhận, phải giới hạn độ dài, ký tự và cách tin cậy.
+The gateway can generate or normalize a request ID and propagate W3C trace context using the configured observability library. Do not rely solely on a client-sent `X-Request-Id` for auditing/authorization; if accepted, limit its length, characters, and trust level.
 
-Ví dụ một dòng log an toàn ở gateway:
+Example of a safe gateway log line:
 
 ~~~text
 route=order-api method=GET status=200
@@ -763,11 +763,11 @@ duration_ms=74 upstream=order-service
 trace_id=0123456789abcdef... request_id=req-71
 ~~~
 
-Tránh log raw Authorization header hoặc thông tin payment/card. Với distributed tracing, đặt các span riêng cho gateway và upstream, không phát minh trace ID mỗi tầng khiến không ghép chuỗi được.
+Avoid logging raw `Authorization` headers or payment/card details. For distributed tracing, create separate spans for the gateway and upstream rather than inventing new trace IDs at every tier, which breaks trace correlation.
 
-## 17. Thiết kế gateway không thành single point of failure
+## 17. Designing the Gateway Not to Become a Single Point of Failure
 
-Gateway là **điểm tập trung logic** nhưng không nên chỉ có một container vật lý.
+A gateway is a **logical centralization point**, but it should not be a single physical container.
 
 ~~~text
              Public Load Balancer
@@ -777,295 +777,295 @@ Gateway là **điểm tập trung logic** nhưng không nên chỉ có một con
                Internal Services
 ~~~
 
-Các replica cần:
+Replicas need:
 
-- Config đồng bộ hoặc rollout được kiểm soát.
-- Readiness/liveness phù hợp.
-- Autoscaling dựa trên CPU, connection, throughput và saturation thực tế.
-- Resource limits, connection pools và backpressure.
-- Nơi lưu state ngoài process nếu policy cần counter toàn cụm.
-- Khả năng drain connection khi deploy.
-- Cơ chế phát hành cấu hình, rollback và audit thay đổi.
-- Nhiều availability zone/region nếu yêu cầu sản phẩm cần.
-- Không phụ thuộc một secret/key thủ công chỉ được cài tại replica A.
+- Synchronized configuration or controlled rollouts.
+- Appropriate readiness/liveness probes.
+- Autoscaling based on CPU, connections, throughput, and actual saturation.
+- Resource limits, connection pools, and backpressure.
+- Out-of-process state storage if policies require cluster-wide counters.
+- Connection draining during deployments.
+- Configuration release, rollback, and change auditing mechanisms.
+- Multiple availability zones/regions if product requirements demand them.
+- No reliance on a manual secret/key installed only on replica A.
 
-### 17.1. Gateway stateless ở mức phiên
+### 17.1. Stateless Gateway at the Session Level
 
-Tránh lưu thông tin đăng nhập hoặc workflow session chỉ trong RAM một gateway replica. Có thể dùng token được xác minh từng request hoặc shared session store có chính sách phù hợp.
+Avoid storing login state or workflow sessions solely in one gateway replica's RAM. Use per-request verified tokens or a shared session store with appropriate policies.
 
-Local cache cho public keys, route config hoặc dữ liệu tối ưu hóa có thể hợp lệ khi có TTL/rotation và nguồn sự thật. Local rate limiter không mặc nhiên là quota toàn cụm.
+Local caches for public keys, route configs, or optimization data can be valid when backed by TTL/rotation and a source of truth. A local rate limiter is not automatically a cluster-wide quota.
 
-### 17.2. Shared dependency vẫn có thể là điểm lỗi chung
+### 17.2. Shared Dependencies Can Still Be a Common Point of Failure
 
-Ba replica gateway cùng phụ thuộc một Redis rate-limiter hoặc một identity service. Khi dependency này hỏng, cả ba có thể ngừng nhận traffic nếu fail policy không phù hợp. HA gateway cần đánh giá **toàn bộ dependency graph**, không chỉ số replica.
+Three gateway replicas may all depend on one Redis rate-limiter or one identity service. When this dependency fails, all three can stop serving traffic if the fail policy is inappropriate. Gateway HA must evaluate the **entire dependency graph**, not just replica count.
 
-### 17.3. Graceful shutdown
+### 17.3. Graceful Shutdown
 
-Trong rolling deployment:
+During a rolling deployment:
 
-1. Gateway cũ được đánh dấu không nhận request mới.
-2. Load balancer ngừng phân phối kết nối mới.
-3. Kết nối/request đang xử lý được drain theo deadline.
-4. Các kết nối WebSocket/stream có chiến lược reconnect nếu bị ngắt.
-5. Gateway mới đã sẵn sàng và policy tương thích.
-6. Metrics quan sát được tỉ lệ lỗi/timeout trong cửa sổ đổi phiên bản.
+1. The old gateway is marked not to accept new requests.
+2. The load balancer stops routing new connections to it.
+3. In-flight connections/requests drain within a deadline.
+4. WebSocket/streaming connections have a reconnect strategy if dropped.
+5. The new gateway is ready with compatible policies.
+6. Metrics monitor error/timeout rates during the version switch window.
 
-Không bảo đảm zero downtime chỉ bằng việc đặt replicas=3. Cần thử quá trình drain, rollback, route config và dependency failover.
+Zero downtime is not guaranteed simply by setting `replicas=3`. You must test draining, rollback, route configs, and dependency failover.
 
-## 18. Thay đổi route và contract không phá client
+## 18. Changing Routes and Contracts Without Breaking Clients
 
-Ví dụ một ứng dụng ban đầu có:
+For example, an application initially has:
 
 ~~~text
 /api/v1/orders/** → monolith Order module
 ~~~
 
-Sau khi tách service:
+After extracting the service:
 
 ~~~text
 /api/v1/orders/** → new Order Service
 ~~~
 
-Gateway có thể giữ nguyên public endpoint, giảm tác động cho client. Nhưng nếu contract bên dưới thay đổi về JSON, enum, thời gian hoàn tất hoặc status code, chỉ đổi upstream route không đủ.
+The gateway can preserve the public endpoint, reducing client impact. However, if the underlying contract changes in JSON shape, enums, completion timing, or status codes, changing the upstream route alone is not enough.
 
-### 18.1. Strangler migration
+### 18.1. Strangler Migration
 
-Một lộ trình:
+A roadmap:
 
-- **Bước 1:** ghi contract công khai đang được sử dụng.
-- **Bước 2:** triển khai Order mới hỗ trợ contract và xử lý dữ liệu có owner rõ.
-- **Bước 3:** test route mới với traffic giả lập hoặc read-only shadow an toàn.
-- **Bước 4:** canary nhóm request có thể rollback.
-- **Bước 5:** đo lỗi, latency, sai lệch nghiệp vụ và xác nhận state migration.
-- **Bước 6:** tăng traffic khi tiêu chí đạt, rồi loại bỏ route cũ có kiểm soát.
+- **Step 1:** document the public contract currently in use.
+- **Step 2:** deploy the new Order Service supporting the contract and data handling with clear ownership.
+- **Step 3:** test the new route with synthetic traffic or safe read-only shadow traffic.
+- **Step 4:** canary a subset of requests with rollback capability.
+- **Step 5:** measure errors, latency, business discrepancies, and verify state migration.
+- **Step 6:** ramp up traffic once criteria are met, then decommission the old route in a controlled way.
 
-**Không mirror một lệnh thu tiền hoặc tạo đơn có side effect tới hai provider** chỉ để so sánh. Shadow traffic phải được giới hạn an toàn (read-only, fake sandbox hoặc dry-run thật sự không tạo tác dụng) và có đánh giá quyền riêng tư.
+**Do not mirror a live payment capture or order-creation command with side effects to two providers** just to compare results. Shadow traffic must be safely bounded (read-only, fake sandbox, or true no-op dry-run) and reviewed for privacy.
 
-### 18.2. Khi rollback route không đồng nghĩa rollback dữ liệu
+### 18.2. When Route Rollback Does Not Equal Data Rollback
 
-Nếu service mới đã tạo Order ở database mới, chỉ chuyển route về monolith cũ có thể khiến client “không thấy đơn” hoặc ghi lặp. Kế hoạch migration phải chỉ rõ quyền ghi, dữ liệu đồng bộ, phát hiện xung đột và cách rollback cả traffic lẫn business state.
+If the new service has already written Orders to a new database, simply switching the route back to the old monolith can cause clients to "not see orders" or create duplicate writes. The migration plan must specify write ownership, data synchronization, conflict detection, and how to roll back both traffic and business state.
 
-## 19. API Gateway và lỗi cục bộ trong hệ thống phân tán
+## 19. API Gateway and Partial Failures in Distributed Systems
 
-### 19.1. Một upstream chậm không được làm gateway nghẽn toàn bộ
+### 19.1. One Slow Upstream Must Not Stall the Entire Gateway
 
-Giả sử Payment Service chậm, nhưng Catalog vẫn khỏe. Nếu gateway dùng chung pool/threads và mọi request Payment giữ tài nguyên đến vô hạn, Catalog có thể bị ảnh hưởng.
+Suppose Payment Service is slow, while Catalog is healthy. If the gateway shares a single pool/threads and every Payment request holds resources indefinitely, Catalog can be impacted.
 
-Các biện pháp:
+Measures:
 
-- Timeout theo route.
-- Max in-flight requests và connection pool hợp lý.
-- Bulkhead hoặc phân vùng tài nguyên cho tuyến tốn nhiều.
-- Circuit breaker cho dependency có đặc tính phù hợp.
-- Response error chuẩn có trace ID.
-- Observability để chỉ ra tuyến upstream gây saturation.
+- Per-route timeouts.
+- Reasonable max in-flight requests and connection pools.
+- Bulkheads or resource isolation for expensive routes.
+- Circuit breakers for dependencies with matching failure characteristics.
+- Standardized error responses with trace IDs.
+- Observability pinpointing which upstream route causes saturation.
 
-### 19.2. Tránh retry storm
+### 19.2. Avoiding Retry Storms
 
-Nếu gateway timeout 3 giây và retry 3 lần; client SDK lại retry 3 lần, còn service gọi downstream cũng retry, một logical operation có thể sinh nhiều request. Tại high load, retry thêm có thể khiến hệ thống khó phục hồi.
+If the gateway has a 3-second timeout and retries 3 times, the client SDK also retries 3 times, and the service calling downstream also retries, one logical operation can generate many requests. Under high load, extra retries can prevent recovery.
 
-Cần phối hợp budget giữa các lớp, retry có jitter/backoff khi thích hợp, chỉ retry request an toàn và ghi nhận số lần thực tế. Với mutation, idempotency phải được bảo vệ ở owner nghiệp vụ.
+Coordinate retry budgets across layers, use jitter/backoff when appropriate, retry only safe requests, and record actual attempt counts. For mutations, idempotency must be enforced by the business owner.
 
-### 19.3. Gateway không nên “giấu” outcome chưa biết
+### 19.3. The Gateway Should Not "Hide" Unknown Outcomes
 
-Ví dụ:
+Example:
 
 ~~~text
 Client → Gateway → Payment
                         |
-                        +-- Payment commit thành công
+                        +-- Payment commits successfully
                         |
-                        X response mất
-Gateway thấy timeout
+                        X response lost
+Gateway sees timeout
 ~~~
 
-Gateway không được nói “payment failed” như kết quả cuối chỉ vì đã timeout. Phản hồi nên thể hiện kết quả chưa xác định theo contract, và client có phương thức tra cứu operationId hoặc Payment Service đối soát.
+The gateway must not say "payment failed" as a final result merely because it timed out. The response should represent an undetermined outcome per contract, and clients should have an `operationId` lookup or Payment Service reconciliation.
 
-### 19.4. Đường dự phòng phải bảo toàn bảo mật
+### 19.4. Fallback Paths Must Preserve Security
 
-Khi gateway hoặc identity provider lỗi, không được “tạm bỏ auth” để duy trì traffic. Fallback chính sách bảo mật cần được thiết kế trước: có thể phục vụ public catalog cache, nhưng từ chối thao tác nhạy cảm nếu không có cách xác minh identity đáng tin.
+When the gateway or identity provider fails, do not "temporarily disable auth" just to keep traffic flowing. Security fallback policies must be designed upfront: you may serve cached public catalog data, but must reject sensitive operations if there is no reliable way to verify identity.
 
-## 20. Giám sát hoạt động và SLO của gateway
+## 20. Monitoring Gateway Operations and SLOs
 
-Các chỉ số quan trọng:
+Key metrics:
 
-| Nhóm | Chỉ số | Vì sao |
+| Category | Metrics | Why |
 | --- | --- | --- |
-| Availability | Tỷ lệ request được xử lý theo contract, lỗi tại edge | Biết gateway có phục vụ đường vào được không |
-| Latency | P50/P95/P99 toàn request và gateway overhead | Phân biệt chậm tại gateway hay upstream |
-| Routing | Upstream selection, route_not_found, backend unavailable | Phát hiện config lỗi |
-| Authentication | 401/403, JWT validation errors, key rotation failures | Phát hiện policy/issuer/config không nhất quán |
-| Rate limiting | Allowed/denied, limiter store latency, per-route limits | Hiểu tải và tránh false positive |
-| Reliability | Timeout, retry count, circuit-breaker state | Phát hiện dependency chậm/lỗi |
-| Capacity | Connections, active requests, threads/event loop lag, CPU/memory | Biết khả năng scale và bottleneck |
-| Security | WAF blocks, suspicious patterns, header rejects | Điều tra abuse theo chính sách |
-| Deploy | Version, rollout/canary status, config change errors | Liên hệ sự cố với thay đổi mới |
+| Availability | Request success rate per contract, edge errors | Know whether the gateway is serving the entry point |
+| Latency | Total P50/P95/P99 and gateway overhead | Separate gateway slowness from upstream slowness |
+| Routing | Upstream selection, `route_not_found`, backend unavailable | Detect misconfigurations |
+| Authentication | 401/403, JWT validation errors, key rotation failures | Detect inconsistent policies/issuers/configs |
+| Rate limiting | Allowed/denied, limiter store latency, per-route limits | Understand load and avoid false positives |
+| Reliability | Timeouts, retry counts, circuit-breaker state | Detect slow/failing dependencies |
+| Capacity | Connections, active requests, thread/event-loop lag, CPU/memory | Assess scaling headroom and bottlenecks |
+| Security | WAF blocks, suspicious patterns, header rejections | Investigate abuse per policy |
+| Deploy | Version, rollout/canary status, config change errors | Correlate incidents with recent changes |
 
-### 20.1. Phân biệt lỗi do gateway và do upstream
+### 20.1. Distinguishing Gateway Errors from Upstream Errors
 
-Một HTTP 503 trả tại gateway có thể do không có upstream khỏe; một 503 từ Order Service có thể là overload riêng Order. Log/traces nên có trường phân biệt:
+An HTTP 503 returned at the gateway might mean no healthy upstream exists; a 503 from the Order Service might mean Order itself is overloaded. Logs/traces should distinguish:
 
-- Gateway tạo response hay chỉ forward response?
-- Route nào?
-- Upstream nào được chọn?
-- Có timeout hoặc connection failure không?
-- Có retry không?
-- Client hay gateway chủ động hủy kết nối?
+- Did the gateway generate the response or forward it?
+- Which route?
+- Which upstream was chosen?
+- Did a timeout or connection failure occur?
+- Were retries performed?
+- Did the client or gateway actively close the connection?
 
-Không nên dùng tỷ lệ 5xx duy nhất để kết luận “gateway lỗi” nếu lỗi thật ở service downstream.
+Do not use raw 5xx rate alone to conclude "the gateway is broken" when the true fault is in a downstream service.
 
-### 20.2. Tracing qua ranh giới
+### 20.2. Tracing Across Boundaries
 
-Khi client gửi traceparent, gateway có thể tiếp nối trace theo chuẩn; nếu không có, có thể tạo trace mới theo policy. Span ở gateway biểu diễn edge processing, span ở Order biểu diễn handler/DB. Correlation giúp thấy thời gian ở từng tầng.
+When a client sends `traceparent`, the gateway can continue the trace per standard; if absent, it can start a new trace per policy. Gateway spans capture edge processing; Order spans capture handlers/DB. Correlation reveals time spent in each layer.
 
-Bảo vệ sampling, pii masking và quyền đọc log. Không đặt session token trong baggage hay trace attributes.
+Protect sampling, PII masking, and log access permissions. Do not put session tokens in baggage or trace attributes.
 
-## 21. Bảng các lỗi thiết kế thường gặp
+## 21. Table of Common Design Mistakes
 
-| Phản mẫu | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Gateway chứa toàn bộ business logic | Coupling/deploy tập trung, phá ownership | Đưa quy tắc nghiệp vụ về service owner/BFF phù hợp |
-| Chỉ gateway kiểm authorization | Internal bypass, IDOR/BOLA | Service kiểm object-level permission và identity đáng tin |
-| Tin X-User-Id do client tự gửi | Identity spoofing | Loại bỏ header và xây trust chain |
-| Retry POST Payment mù | Double charge | Operation ID, idempotency, reconciliation |
-| Rate limit cục bộ nhưng quảng cáo quota toàn cụm | Vượt ngưỡng khi scale | Shared limiter hoặc policy đúng semantics |
-| Gateway một replica | SPOF khi restart/incident | Nhiều replica, LB, drain, capacity test |
-| Route wildcard quá rộng | Expose endpoint admin/debug | Deny by default, route allowlist, test đường dẫn |
-| Buffer mọi stream | Tăng RAM, mất tính thời gian thực | Streaming proxy phù hợp và backpressure |
-| Cache theo URL cho dữ liệu người dùng | Rò rỉ dữ liệu tenant | Cache key/security policy đúng, no-store khi cần |
-| Timeout rất dài | Cạn connection và chậm lan truyền | Deadline budget, timeout phù hợp, shed load |
-| Mỗi tầng retry độc lập | Retry storm | Ngân sách retry chung và phân loại thao tác |
-| Schema rewrite quá nhiều | Client contract phụ thuộc gateway | Version rõ và mapping có owner |
-| Log token/cookie/request body nhạy cảm | Rò credential/PII | Masking, sampling, log policy |
-| Không đo gateway overhead | Khó tìm bottleneck | Metrics và distributed tracing |
-| Thay route mà không chuyển data ownership | Đơn mất/lặp khi rollback | Migration/reconciliation và runbook |
+| Gateway holds all business logic | Tight coupling/centralized deploys, breaks ownership | Move business rules to appropriate service owners/BFFs |
+| Authorization checked only at gateway | Internal bypass, IDOR/BOLA | Services check object-level permissions and trusted identity |
+| Trusting client-sent `X-User-Id` | Identity spoofing | Strip headers and build a proper trust chain |
+| Blindly retrying Payment POST | Double charge | Operation ID, idempotency, reconciliation |
+| Local rate limit advertised as cluster quota | Limit exceeded when scaling | Shared limiter or semantically accurate policy |
+| Single-replica gateway | SPOF during restarts/incidents | Multiple replicas, LB, draining, capacity tests |
+| Overly broad wildcard routes | Exposes admin/debug endpoints | Deny by default, route allowlist, path testing |
+| Buffering all streams | High RAM usage, loses real-time behavior | Streaming-capable proxy and backpressure |
+| Caching user data by URL alone | Cross-tenant data leak | Proper cache keys/security policies, `no-store` where needed |
+| Very long timeouts | Connection exhaustion and cascading delays | Deadline budgets, tuned timeouts, load shedding |
+| Independent retries at every layer | Retry storm | Shared retry budget and operation classification |
+| Heavy schema rewriting | Client contract coupled to gateway | Clear versioning and owned mappings |
+| Logging sensitive tokens/cookies/bodies | Credential/PII leakage | Masking, sampling, logging policy |
+| Not measuring gateway overhead | Hard to find bottlenecks | Metrics and distributed tracing |
+| Changing routes without migrating data ownership | Lost/duplicate orders on rollback | Migration/reconciliation and runbook |
 
-## 22. Checklist thiết kế trước khi đưa gateway vào sản phẩm
+## 22. Pre-Production Gateway Design Checklist
 
-### 22.1. Hợp đồng và trách nhiệm
+### 22.1. Contracts and Responsibilities
 
-- [ ] Danh sách public API và consumer đã được xác định.
-- [ ] Có ranh giới trách nhiệm gateway so với service domain.
-- [ ] Route, method, version và upstream được mô tả rõ.
-- [ ] Không phơi endpoint nội bộ/admin/debug qua wildcard route.
-- [ ] Public contract và chính sách deprecation độc lập cấu trúc service nội bộ.
-- [ ] Các thay đổi body/header/error không làm sai ngữ nghĩa nghiệp vụ.
+- [ ] Public APIs and consumers are identified.
+- [ ] Clear boundary between gateway responsibilities and domain services.
+- [ ] Routes, methods, versions, and upstreams are explicitly documented.
+- [ ] Internal/admin/debug endpoints are not exposed via wildcard routes.
+- [ ] Public contracts and deprecation policies are independent of internal service structure.
+- [ ] Body/header/error transformations do not alter business semantics.
 
-### 22.2. Bảo mật
+### 22.2. Security
 
-- [ ] TLS và trust chain ở các hop được xác định.
-- [ ] Gateway kiểm credential theo issuer/audience/expiry/signature/policy thích hợp.
-- [ ] Service vẫn kiểm quyền trên tài nguyên và bất biến nghiệp vụ.
-- [ ] Header identity từ nguồn không tin cậy bị loại bỏ/ghi đè.
-- [ ] Không có đường vòng bypass gateway để truy cập dữ liệu không bảo vệ.
-- [ ] CORS/CSRF được thiết kế theo mô hình browser/cookie thực tế.
-- [ ] Secrets và private keys có cơ chế rotation và kiểm soát truy cập.
-- [ ] Access log không chứa credential hoặc dữ liệu nhạy cảm.
+- [ ] TLS and trust chains across hops are defined.
+- [ ] Gateway validates credentials by issuer/audience/expiry/signature/policy appropriately.
+- [ ] Services still check resource permissions and business invariants.
+- [ ] Identity headers from untrusted sources are stripped/overwritten.
+- [ ] No bypass paths exist to access unprotected internal data directly.
+- [ ] CORS/CSRF are designed for the actual browser/cookie model.
+- [ ] Secrets and private keys have rotation mechanisms and access controls.
+- [ ] Access logs contain no credentials or sensitive data.
 
-### 22.3. Độ tin cậy và hiệu năng
+### 22.3. Reliability and Performance
 
-- [ ] Timeout và deadline theo route có căn cứ.
-- [ ] Retry chỉ áp dụng cho thao tác an toàn; mutation có idempotency.
-- [ ] Rate limits/quota rõ scope, key đáng tin và semantics nhiều replica.
-- [ ] Có backpressure, giới hạn connection/concurrency/payload.
-- [ ] Circuit breaker/fallback không che outcome chưa biết.
-- [ ] Caching có chính sách quyền riêng tư và invalidation.
-- [ ] Streaming/WebSocket có idle timeout và khả năng reconnect hợp lý.
-- [ ] Gateway có nhiều replica, drain, readiness và phương án rollback.
-- [ ] Dependency dùng chung có kế hoạch khi lỗi/overload.
+- [ ] Per-route timeouts and deadlines are justified.
+- [ ] Retries apply only to safe operations; mutations use idempotency.
+- [ ] Rate limits/quotas have clear scope, trusted keys, and multi-replica semantics.
+- [ ] Backpressure, connection/concurrency/payload limits are in place.
+- [ ] Circuit breakers/fallbacks do not mask unknown outcomes.
+- [ ] Caching has privacy policies and invalidation strategies.
+- [ ] Streaming/WebSockets have reasonable idle timeouts and reconnect support.
+- [ ] Gateway has multiple replicas, draining, readiness probes, and rollback plans.
+- [ ] Shared dependencies have failure/overload plans.
 
-### 22.4. Vận hành và tiến hóa
+### 22.4. Operations and Evolution
 
-- [ ] Route/config được quản lý thay đổi và có lịch sử audit.
-- [ ] Có dashboard theo route/upstream/instance.
-- [ ] Có trace propagation và request correlation.
-- [ ] Có canary/mixed-version tests cho thay đổi route.
-- [ ] Có runbook cho 401 bất thường, 429, 502/503/504 và upstream outage.
-- [ ] Có tiêu chí giữ/ngừng rollout và phương án phục hồi dữ liệu nếu cần.
-- [ ] Có owner trực vận hành gateway và từng domain service.
+- [ ] Routes/configs are change-managed with an audit history.
+- [ ] Dashboards exist per route/upstream/instance.
+- [ ] Trace propagation and request correlation are in place.
+- [ ] Canary/mixed-version tests exist for route changes.
+- [ ] Runbooks exist for anomalous 401s, 429s, 502/503/504s, and upstream outages.
+- [ ] Stop/halt criteria for rollouts and data recovery plans exist if needed.
+- [ ] On-call owners are assigned for the gateway and each domain service.
 
-## 23. Bài tập thực hành
+## 23. Hands-on Exercises
 
-### Bài 1 – Phân định Gateway và Service
+### Exercise 1 – Separating Gateway and Service Responsibilities
 
-Một nhóm muốn đưa tất cả việc sau vào Gateway:
+A team wants to put all of the following into the Gateway:
 
-1. Xác minh JWT.
-2. Kiểm orderId có thuộc user hay không bằng truy vấn Order DB.
-3. Rate limit theo tenant.
-4. Tính giá bán và thuế.
-5. Route /api/orders đến Order.
-6. Ghi PaymentAttempt vào Payment DB.
-7. Tạo request ID.
-8. Kiểm payload size.
-9. Gửi event OrderConfirmed.
+1. Verify JWT.
+2. Check whether `orderId` belongs to the user by querying the Order DB.
+3. Rate limit by tenant.
+4. Calculate sales prices and taxes.
+5. Route `/api/orders` to Order.
+6. Write `PaymentAttempt` to the Payment DB.
+7. Generate request ID.
+8. Check payload size.
+9. Emit the `OrderConfirmed` event.
 
-**Yêu cầu:** phân loại gateway, service nghiệp vụ hoặc vị trí cần thảo luận thêm. Nêu vì sao những quyết định liên quan đến invariant và quyền sở hữu dữ liệu không nên đặt trong proxy.
+**Task:** classify each into gateway, business service, or needs further discussion. Explain why decisions involving invariants and data ownership should not live in a proxy.
 
-**Gợi ý:** (1), (3), (5), (7), (8) thường hợp lý tại gateway theo policy; (2), (4), (6), (9) cần owner domain. Kiểm tra tenant ở edge không thay thế ownership check ở Order.
+**Hint:** (1), (3), (5), (7), (8) typically belong at the gateway per policy; (2), (4), (6), (9) need domain owners. Checking tenant at the edge does not replace ownership checks in Order.
 
-### Bài 2 – Chẩn đoán 401 ngẫu nhiên
+### Exercise 2 – Diagnosing Random 401s
 
-Gateway có ba replica. Sau khi rotate JWT signing key, một số request trả 401, các request khác thành công. Thông tin lỗi phụ thuộc gateway replica.
+The gateway has three replicas. After rotating the JWT signing key, some requests return 401 while others succeed. Failures depend on which gateway replica handles the request.
 
-**Yêu cầu:** đề xuất giả thuyết và kế hoạch kiểm tra.
+**Task:** propose hypotheses and an investigation plan.
 
-**Gợi ý:** so sánh trust config, JWKS/cache, key rotation timing, issuer/audience, clock skew, route versions và metrics per-instance. Đừng bắt đầu bằng việc vô hiệu hóa chữ ký token.
+**Hint:** compare trust configs, JWKS/caches, key rotation timing, issuer/audience, clock skew, route versions, and per-instance metrics. Do not start by disabling token signature verification.
 
-### Bài 3 – Rate limit đa replica
+### Exercise 3 – Multi-Replica Rate Limiting
 
-Yêu cầu nghiệp vụ là tối đa 120 request/phút cho mỗi API key trên toàn hệ thống. Gateway có 4 replica, mỗi replica dùng counter RAM riêng.
+A business requirement limits each API key to 120 requests/minute system-wide. The gateway has 4 replicas, each using its own in-memory counter.
 
-**Yêu cầu:** giải thích vì sao chính sách hiện tại không bảo đảm quota, đề xuất cơ chế chia sẻ và chính sách khi rate limiter store lỗi.
+**Task:** explain why the current setup fails to enforce the quota, propose a shared mechanism, and define a policy when the rate limiter store fails.
 
-**Gợi ý:** cần semantics toàn cụm, key đã xác thực, cập nhật atomic và quyết định fail-open/fail-closed theo mức nhạy cảm.
+**Hint:** cluster-wide semantics, authenticated keys, atomic updates, and fail-open/fail-closed decisions based on sensitivity are required.
 
-### Bài 4 – Gateway timeout sau Payment commit
+### Exercise 4 – Gateway Timeout After Payment Commit
 
-POST /payments tới Payment Service đã commit giao dịch, nhưng response mất. Gateway timeout và tự retry POST bằng một operation ID khác.
+`POST /payments` to the Payment Service committed the transaction, but the response was lost. The gateway timed out and automatically retried the POST with a different operation ID.
 
-**Yêu cầu:** chỉ ra sai lầm, hậu quả và thiết kế lại contract.
+**Task:** identify the mistake, its consequences, and redesign the contract.
 
-**Gợi ý:** timeout không chứng minh payment failed. Dùng idempotency key/operation ID giữ nguyên qua retry, lookup kết quả và đối soát cổng thanh toán.
+**Hint:** a timeout does not prove payment failed. Use an idempotency key/operation ID preserved across retries, status lookup, and payment gateway reconciliation.
 
-### Bài 5 – Tách monolith theo Strangler
+### Exercise 5 – Splitting a Monolith via Strangler Pattern
 
-Monolith có /api/v1/orders. Nhóm tạo Order Service mới và muốn gateway dần chuyển traffic sang service đó.
+A monolith serves `/api/v1/orders`. The team built a new Order Service and wants the gateway to gradually shift traffic to it.
 
-**Yêu cầu:** lập kế hoạch contract, route, data ownership, canary, monitoring và rollback.
+**Task:** plan contract, routing, data ownership, canary, monitoring, and rollback.
 
-**Gợi ý:** shadow POST thật có thể tạo side effect lặp. Tách quyền ghi, kiểm dữ liệu và migration trước khi đổi traffic.
+**Hint:** live POST shadowing can cause duplicate side effects. Separate write ownership, verify data, and plan migration before switching traffic.
 
-### Bài 6 – Streaming qua gateway
+### Exercise 6 – Streaming Through the Gateway
 
-Một endpoint phát SSE tiến độ tạo báo cáo; gateway đang buffer response đến khi hoàn tất và timeout sau 30 giây.
+An endpoint streams SSE report generation progress; the gateway is buffering the entire response until completion and timing out after 30 seconds.
 
-**Yêu cầu:** giải thích triệu chứng, quyết định buffering/idle timeout, giới hạn connection và reconnect/resume.
+**Task:** explain the symptom and decide on buffering/idle timeout, connection limits, and reconnect/resume behavior.
 
-**Gợi ý:** kiểm tra khả năng streaming của proxy, flush data, heartbeat, cancellation propagation và cách client lấy lại state từ jobId/cursor.
+**Hint:** inspect proxy streaming support, data flushing, heartbeats, cancellation propagation, and how clients recover state using `jobId`/cursor.
 
-### Bài 7 – Thiết kế một gateway tối thiểu
+### Exercise 7 – Designing a Minimal Gateway
 
-Cho ba service Catalog, Order, Payment và hai loại client Web/Mobile.
+Given three services—Catalog, Order, Payment—and two client types—Web/Mobile.
 
-**Yêu cầu:** vẽ sơ đồ ranh giới, bảng route, chính sách auth, rate limits, timeout, error mapping và telemetry tối thiểu. Ghi cụ thể phần nào vẫn thuộc Order/Payment.
+**Task:** draw the boundary diagram, route table, auth policies, rate limits, timeouts, error mapping, and minimal telemetry. State explicitly what remains in Order/Payment.
 
-**Gợi ý:** không cố thêm BFF, mesh hoặc WAF nếu không có yêu cầu tương ứng; ưu tiên một kiến trúc ít thành phần nhưng có trách nhiệm rõ và vận hành được.
+**Hint:** do not force adding a BFF, mesh, or WAF without matching requirements; favor a minimal architecture with clear responsibilities and operability.
 
-## 24. Mẫu quyết định kiến trúc (ADR)
+## 24. Architecture Decision Record (ADR) Template
 
 ~~~markdown
 # ADR: API Gateway at Public Boundary
 
 ## Context
-- Những client nào truy cập?
-- Public endpoints nào đang có?
-- Dịch vụ nội bộ nào được expose trực tiếp?
-- Những sự cố security/routing/latency nào cần giải quyết?
+- Which clients are accessing the system?
+- Which public endpoints currently exist?
+- Which internal services are directly exposed?
+- Which security/routing/latency issues need to be solved?
 
 ## Decision
 - Gateway product/runtime:
-- Vị trí TLS termination:
+- TLS termination location:
 - Route ownership:
 - Authentication strategy:
 - Coarse authorization:
@@ -1077,20 +1077,20 @@ Cho ba service Catalog, Order, Payment và hai loại client Web/Mobile.
 - HA/rollback:
 
 ## Alternatives
-- Reverse proxy đơn giản:
-- Ingress controller có policy:
+- Simple reverse proxy:
+- Ingress controller with policies:
 - Managed API gateway:
 - Self-hosted gateway:
-- BFF riêng theo client:
-- Không thêm gateway ở giai đoạn này:
+- Client-specific BFFs:
+- No gateway at this stage:
 
 ## Consequences
-- Lợi ích:
-- Chi phí thêm một network hop:
-- Chi phí vận hành:
+- Benefits:
+- Cost of an extra network hop:
+- Operational cost:
 - Shared dependencies:
-- Rủi ro security:
-- Rủi ro migration và rollback:
+- Security risks:
+- Migration and rollback risks:
 
 ## Validation
 - Mixed-version routing tests:
@@ -1098,21 +1098,21 @@ Cho ba service Catalog, Order, Payment và hai loại client Web/Mobile.
 - Rate-limit concurrency tests:
 - Upstream outage and timeout tests:
 - Long connection/streaming tests:
-- Dashboard/alerts:
-- Tiêu chí dừng rollout:
+- Dashboards/alerts:
+- Rollout halt criteria:
 ~~~
 
-ADR làm rõ rằng gateway là một quyết định kiến trúc có lợi ích, chi phí và giới hạn. Sử dụng API Gateway vì “Microservices bắt buộc phải có” là lập luận chưa đủ; hãy chứng minh nhu cầu từ client, trust boundaries, khả năng kiểm soát traffic và vận hành.
+An ADR makes clear that a gateway is an architectural decision with benefits, costs, and limits. Using an API Gateway simply because "Microservices require one" is insufficient justification; prove the need from clients, trust boundaries, traffic control, and operations.
 
-## 25. Ghi nhớ
+## 25. Takeaways
 
-**API Gateway là cửa vào có quản lý của hệ thống, không phải trung tâm sở hữu mọi nghiệp vụ.** Nó cung cấp một nơi hợp lý để định tuyến public API, xác minh credential ở edge, giới hạn lưu lượng, áp dụng chính sách giao thức và cung cấp telemetry xuyên service. Nó giúp giảm sự phụ thuộc của client vào topology nội bộ, nhưng đồng thời thêm một hop và một thành phần cần bảo vệ, scale và vận hành.
+**An API Gateway is the system's managed entry point, not a central owner of all business logic.** It provides a logical place to route public APIs, verify credentials at the edge, limit traffic, apply protocol policies, and provide cross-service telemetry. It reduces client coupling to internal topology, while adding a hop and a component that must be secured, scaled, and operated.
 
-Bốn nguyên tắc quan trọng:
+Four key principles:
 
-1. **Tập trung chính sách chung, không tập trung toàn bộ business logic.** Giá, thanh toán, tồn kho, quyền sở hữu đơn và state transition vẫn thuộc domain service.
-2. **Bảo vệ toàn bộ trust chain.** Gateway phải loại bỏ identity header giả mạo, còn service vẫn phải xác minh quyền đối với tài nguyên và ngăn bypass.
-3. **Đối xử nghiêm túc với lỗi phân tán.** Timeout chưa chắc là operation failed; retry, rate limit, circuit breaker và fallback cần dựa trên semantics.
-4. **Có thể vận hành và thay đổi an toàn.** Nhiều replica, config quản lý, metrics, trace, canary, rollback và dependency failure plans phải được thiết kế ngay từ đầu.
+1. **Centralize cross-cutting policies, not all business logic.** Pricing, payments, inventory, order ownership, and state transitions remain in domain services.
+2. **Protect the entire trust chain.** The gateway must strip spoofed identity headers, while services must still verify resource permissions and prevent bypasses.
+3. **Treat distributed failures seriously.** A timeout does not guarantee an operation failed; retries, rate limits, circuit breakers, and fallbacks must respect semantics.
+4. **Be operable and safe to change.** Multiple replicas, managed configuration, metrics, traces, canaries, rollbacks, and dependency failure plans must be designed from the start.
 
-Câu hỏi để tự đánh giá một API Gateway: **“Nếu gateway bị thay thế, một downstream chậm, một client dùng token không hợp lệ, hoặc một public route trỏ nhầm vào service mới, hệ thống có vẫn giữ được ranh giới bảo mật, tính đúng nghiệp vụ và khả năng tìm nguyên nhân sự cố không?”** Câu trả lời phải dựa trên contract và phép thử, không chỉ trên sơ đồ các box.
+Self-evaluation question for an API Gateway: **"If the gateway is replaced, a downstream is slow, a client uses an invalid token, or a public route accidentally points to a new service, will the system still preserve its security boundaries, business correctness, and root-cause diagnosability?"** The answer must rely on contracts and tests, not merely boxes on a diagram.

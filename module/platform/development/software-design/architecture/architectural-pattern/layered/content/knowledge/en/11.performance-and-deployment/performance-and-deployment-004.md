@@ -1,54 +1,54 @@
-# Tối ưu truy vấn và mô hình đọc mà vẫn giữ quy tắc của luồng ghi
+# Optimizing Queries and Read Models While Preserving Write-Path Rules
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** (Học tổ chức phần mềm theo kiến trúc phân tầng), bài học này tập trung vào cách tăng hiệu năng đọc khi ứng dụng có nhiều màn hình tra cứu, danh sách và báo cáo. Ta dùng hệ thống quản lý đơn hàng để phân biệt mô hình ghi với mô hình đọc, lựa chọn truy vấn phù hợp và giữ các quy tắc nghiệp vụ ở đúng nơi.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module (Learning Software Organization with Layered Architecture), this lesson focuses on improving read performance when an application has many lookup screens, lists, and reports. We use an order management system to distinguish the write model from the read model, choose appropriate queries, and keep business rules in the right place.
 
-Một màn hình danh sách đơn hàng có thể cần mã đơn, tên khách hàng, thời điểm tạo, trạng thái và tổng tiền. Để hiển thị dữ liệu đó, ứng dụng không nhất thiết phải tải toàn bộ object graph của đơn hàng, dựng aggregate rồi mới lấy vài trường. Nhưng nếu người dùng yêu cầu hủy đơn, ứng dụng cũng không thể chỉ cập nhật một dòng dữ liệu trên mô hình đọc và bỏ qua quy tắc hủy. Tối ưu luồng đọc và bảo vệ luồng ghi là hai mục tiêu cần được thiết kế cùng nhau.
+An order list screen may need order ID, customer name, creation time, status, and total amount. To display that data, the application does not necessarily need to load the entire order object graph, reconstruct the aggregate, and then extract a few fields. Yet if a user requests order cancellation, the application also cannot simply update one row in a read model and bypass cancellation rules. Optimizing the read path and protecting the write path are two goals that must be designed together.
 
-## 1. Vì sao cần phân biệt mô hình đọc và mô hình ghi?
+## 1. Why distinguish the read model from the write model?
 
-**Mô hình ghi (write model)** biểu diễn dữ liệu và hành vi cần thiết để thực hiện thay đổi nghiệp vụ. Với đơn hàng, mô hình này có thể là aggregate `Order` cùng các dòng hàng, trạng thái và những hành vi như xác nhận thanh toán, bắt đầu chuẩn bị, giao hàng hoặc hủy đơn. Nó bảo vệ bất biến và điều kiện chuyển trạng thái.
+**The write model** represents the data and behavior needed to perform business state changes. For orders, this model can be the `Order` aggregate with its order lines, status, and behaviors such as confirming payment, starting fulfillment, shipping, or canceling. It enforces invariants and state transition conditions.
 
-**Mô hình đọc (read model)** biểu diễn dữ liệu theo cách thuận tiện cho việc truy vấn và hiển thị. Một màn hình có thể cần dữ liệu ghép từ đơn hàng, khách hàng, thanh toán và giao vận. Read model có thể là projection, DTO, view SQL, bảng tổng hợp hoặc một cấu trúc được cập nhật từ sự kiện.
+**The read model** represents data in a form convenient for querying and display. A screen may need data combined from orders, customers, payments, and shipments. A read model can be a projection, DTO, SQL view, summary table, or structure updated from events.
 
-| Khía cạnh | Mô hình ghi | Mô hình đọc |
+| Aspect | Write model | Read model |
 |---|---|---|
-| Mục tiêu | Thực hiện hành động hợp lệ và bảo vệ quy tắc | Trả dữ liệu nhanh, đúng nhu cầu truy vấn |
-| Cách tổ chức | Entity/aggregate và hành vi nghiệp vụ | Projection, DTO, view hoặc bảng đọc |
-| Truy cập dữ liệu | Thường tải đủ dữ liệu cần để kiểm tra và thay đổi | Chỉ lấy trường và quan hệ cần cho truy vấn |
-| Thay đổi | Qua use case/command và quy tắc nghiệp vụ | Có thể được dựng từ truy vấn hoặc cập nhật từ sự kiện |
-| Ưu tiên | Tính đúng đắn của nghiệp vụ và tính nhất quán | Độ trễ, thông lượng và cách trình bày dữ liệu |
+| Goal | Perform valid actions and enforce rules | Return data fast, tailored to query needs |
+| Organization | Entities/aggregates and domain behavior | Projections, DTOs, views, or read tables |
+| Data access | Usually loads enough data to validate and mutate | Fetches only fields and relationships needed for queries |
+| Changes | Through use cases/commands and business rules | Built from queries or updated from events |
+| Priority | Business correctness and consistency | Latency, throughput, and data presentation |
 
-Không có nghĩa mọi ứng dụng phải dùng hai database hoặc triển khai CQRS đầy đủ. Trong ứng dụng nhỏ, một database và một codebase có thể dùng chung bảng, nhưng có hai cách truy cập khác nhau: command service xử lý thay đổi, query service tối ưu truy vấn. Phân biệt trách nhiệm đã có giá trị ngay cả khi chưa tách hạ tầng.
+This does not mean every application must use two databases or implement full CQRS. In a small application, a single database and codebase can share tables while having two distinct access paths: command services handle mutations and query services optimize queries. Separating responsibilities already brings value even before splitting infrastructure.
 
-## 2. Bắt đầu tối ưu bằng cách đo
+## 2. Start optimizing by measuring
 
-Không nên đoán truy vấn nào chậm chỉ dựa vào số lượng bảng hoặc độ dài câu SQL. Hãy đo trên dữ liệu gần với quy mô và phân bố production.
+Do not guess which query is slow merely by counting tables or SQL length. Measure on data close to production scale and distribution.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Thời gian phản hồi trung vị và percentile cao như p95/p99.
-- Số truy vấn database phát sinh cho một request.
-- Thời gian thực thi từng truy vấn và thời gian chờ connection.
-- Số dòng database đọc, số dòng trả về và lượng dữ liệu truyền qua mạng.
-- CPU, bộ nhớ, I/O và mức sử dụng connection pool.
-- Tần suất gọi endpoint và mức độ cạnh tranh khi nhiều request chạy cùng lúc.
+- Median response time and high percentiles like p95/p99.
+- Number of database queries issued per request.
+- Execution time per query and connection wait time.
+- Rows scanned by the database, rows returned, and bytes sent over the network.
+- CPU, memory, I/O, and connection pool usage.
+- Endpoint call frequency and contention when concurrent requests run together.
 
-Bật SQL logging hoặc dùng APM để xác định truy vấn thực tế. Với truy vấn đáng chú ý, kiểm tra execution plan bằng công cụ của database, chẳng hạn `EXPLAIN` hoặc `EXPLAIN ANALYZE` tùy hệ quản trị. `EXPLAIN ANALYZE` thường thực thi câu truy vấn, vì vậy cần cẩn trọng với truy vấn ghi và môi trường production. Kiểm tra trên môi trường kiểm thử có dữ liệu đại diện khi có thể.
+Enable SQL logging or use APM to identify actual queries. For notable queries, check the execution plan using the database's tool, such as `EXPLAIN` or `EXPLAIN ANALYZE` depending on the DBMS. `EXPLAIN ANALYZE` typically executes the query, so be cautious with write queries and production environments. Test in a test environment with representative data whenever possible.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định endpoint hoặc use case đang chậm.
-2. Ghi nhận truy vấn và số lần truy vấn trong một request.
-3. Xem truy vấn có đọc quá nhiều cột hoặc dòng không.
-4. Đọc execution plan để tìm full scan, join đắt, sort hoặc ước lượng cardinality sai.
-5. Thay đổi một yếu tố, đo lại với cùng dữ liệu và tải.
-6. Kiểm tra cả hiệu năng lẫn tính đúng của kết quả.
+1. Identify the slow endpoint or use case.
+2. Record the queries and query count within one request.
+3. Check whether queries read too many columns or rows.
+4. Read execution plans to find full scans, expensive joins, sorts, or bad cardinality estimates.
+5. Change one variable and re-measure with the same data and load.
+6. Verify both performance and result correctness.
 
-Không tối ưu bằng cách chỉ làm giảm số truy vấn. Một truy vấn join quá lớn có thể tốn hơn vài truy vấn nhỏ có chủ đích. Mục tiêu là giảm tổng chi phí và độ trễ trong khi vẫn trả đúng dữ liệu.
+Do not optimize solely by reducing query count. One massive join query can cost more than several targeted smaller queries. The goal is to lower total cost and latency while still returning correct data.
 
-## 3. Chỉ truy vấn dữ liệu cần thiết
+## 3. Query only the needed data
 
-Một lỗi phổ biến là tải entity đầy đủ rồi chỉ dùng vài trường:
+A common mistake is loading full entities and then using only a few fields:
 
 ```java
 var orders = orderRepository.findAllByCustomerId(customerId);
@@ -62,9 +62,9 @@ return orders.stream()
     .toList();
 ```
 
-Nếu entity có quan hệ lazy tới khách hàng, dòng hàng, sản phẩm và địa chỉ, việc tải danh sách có thể tạo object graph lớn hoặc kích hoạt thêm truy vấn khi mapper truy cập getter. Trang danh sách chỉ cần một vài trường nên có thể dùng projection.
+If the entity has lazy relationships to customer, lines, products, and addresses, loading the list can build a large object graph or trigger additional queries when mappers invoke getters. A list page only needs a few fields and can use a projection.
 
-### Projection trong Spring Data JPA
+### Projections in Spring Data JPA
 
 ```java
 public interface OrderSummaryView {
@@ -98,7 +98,7 @@ public interface SpringDataOrderRepository
 }
 ```
 
-Application query service chuyển projection sang DTO công khai:
+The application query service maps the projection to a public DTO:
 
 ```java
 public record OrderSummaryResponse(
@@ -131,39 +131,39 @@ public class ListCustomerOrdersQuery {
 }
 ```
 
-Projection giúp database chỉ trả các cột được chọn trong truy vấn. DTO tạo ranh giới ổn định cho API, không để client phụ thuộc vào interface projection hoặc entity ORM. Với truy vấn đọc phức tạp, có thể dùng JPQL constructor projection, native SQL hoặc query builder phù hợp.
+Projections make the database return only the selected columns. DTOs establish a stable API boundary so clients do not depend on projection interfaces or ORM entities. For complex read queries, you can use JPQL constructor projections, native SQL, or an appropriate query builder.
 
-Projection không tự động làm mọi truy vấn nhanh. Cần kiểm tra SQL được sinh, join, điều kiện lọc, index và execution plan. Nếu một projection gọi getter trên association lazy sau khi truy vấn kết thúc, nó vẫn có thể phát sinh truy vấn bổ sung; projection dạng interface cần được thiết kế theo dữ liệu thực sự được select.
+Projections do not automatically make every query fast. Check generated SQL, joins, filter predicates, indexes, and execution plans. If a projection invokes getters on lazy associations after the query finishes, it can still emit extra queries; interface projections must be designed around the columns actually selected.
 
-## 4. Tránh N+1 và tải quan hệ có chủ đích
+## 4. Avoid N+1 and load relationships intentionally
 
-N+1 xảy ra khi ứng dụng tải một danh sách bằng một truy vấn rồi phát thêm một truy vấn cho mỗi phần tử để lấy dữ liệu liên quan. Ví dụ, tải 100 đơn hàng rồi truy cập tên khách hàng của từng đơn có thể tạo một truy vấn danh sách và 100 truy vấn khách hàng.
+N+1 happens when an application loads a list with one query and then runs an extra query per element to fetch related data. For example, loading 100 orders and accessing each order's customer name can produce one list query plus 100 customer queries.
 
-Có nhiều cách xử lý tùy mục tiêu:
+Several solutions apply depending on the goal:
 
-- Dùng projection với join để lấy đúng các trường cần hiển thị.
-- Dùng `@EntityGraph` hoặc fetch join khi cần tải một object graph cho một use case cụ thể.
-- Dùng batch fetching khi truy cập nhiều association lazy và provider hỗ trợ cấu hình batch.
-- Tách truy vấn theo hai bước: lấy trang ID trước, sau đó tải dữ liệu cần thiết cho tập ID đó.
+- Use projections with joins to fetch only the fields needed for display.
+- Use `@EntityGraph` or fetch joins when an object graph is genuinely needed for a specific use case.
+- Use batch fetching when accessing multiple lazy associations and the provider supports batch configuration.
+- Split the query into two steps: fetch a page of IDs first, then load the required data for that set of IDs.
 
-Ví dụ dùng entity graph cho trang chi tiết:
+Example using an entity graph for a detail screen:
 
 ```java
 @EntityGraph(attributePaths = {"customer", "lines", "lines.product"})
 Optional<OrderEntity> findDetailById(UUID id);
 ```
 
-Cách này phù hợp khi use case thật sự cần các association trên để ánh xạ response hoặc thực hiện thao tác nghiệp vụ. Với trang danh sách, projection thường nhẹ hơn.
+This fits when the use case truly requires those associations to map the response or execute business logic. For list screens, projections are usually lighter.
 
-Cẩn thận khi kết hợp fetch join collection với phân trang. Một đơn có nhiều dòng hàng tạo nhiều hàng kết quả SQL cho cùng một đơn, làm số hàng bị nhân lên. ORM có thể phải khử trùng lặp hoặc xử lý phân trang trong bộ nhớ tùy truy vấn và phiên bản. Hãy xem SQL thực tế; không mặc định fetch join mọi collection là cách tối ưu.
+Be cautious when combining collection fetch joins with pagination. An order with multiple lines produces multiple SQL result rows for the same order, multiplying row count. The ORM may have to deduplicate or paginate in memory depending on the query and version. Inspect actual SQL; do not default to fetch-joining every collection as an optimization.
 
-## 5. Thiết kế phân trang và sắp xếp ổn định
+## 5. Design pagination and stable sorting
 
-Không nên trả toàn bộ đơn hàng của một khách hàng chỉ vì hiện tại dữ liệu còn ít. Phân trang giới hạn số dòng được đọc và truyền qua mạng.
+Do not return all orders of a customer just because data is small today. Pagination bounds the rows read and transmitted over the network.
 
 ### Offset pagination
 
-`Pageable` của Spring Data thường dùng offset và limit:
+Spring Data's `Pageable` typically uses offset and limit:
 
 ```java
 Page<OrderSummaryView> findOrderSummaries(
@@ -172,13 +172,13 @@ Page<OrderSummaryView> findOrderSummaries(
 );
 ```
 
-Ví dụ truy vấn trang thứ 4 với 20 phần tử thường tương đương `LIMIT 20 OFFSET 60` tùy database. Cách này dễ hiểu, hỗ trợ nhảy đến trang cụ thể và phù hợp với nhiều màn hình quản trị.
+For example, querying page 4 with 20 items usually translates to `LIMIT 20 OFFSET 60` depending on the database. This approach is easy to understand, supports jumping to specific pages, and suits many admin screens.
 
-Nhược điểm là offset lớn có thể tốn chi phí vì database phải bỏ qua nhiều dòng. Khi dữ liệu thay đổi giữa các lần lấy trang, người dùng cũng có thể thấy dòng bị lặp hoặc bị bỏ qua.
+Its downside is that large offsets can be costly because the database must skip many rows. When data changes between page requests, users may also see duplicate or skipped rows.
 
 ### Keyset/seek pagination
 
-Với danh sách lớn được sắp xếp theo thời gian giảm dần, có thể dùng khóa của phần tử cuối trang trước làm cursor:
+For large lists sorted by descending time, you can use the keys of the last item from the previous page as a cursor:
 
 ```sql
 SELECT id, created_at, status, total
@@ -189,21 +189,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size;
 ```
 
-Cú pháp so sánh tuple như trên được nhiều database hỗ trợ nhưng không phải tất cả; có thể viết điều kiện tương đương bằng `created_at < :lastCreatedAt OR (created_at = :lastCreatedAt AND id < :lastId)`.
+Tuple comparison syntax like this is supported by many databases, though not all; an equivalent condition can be written as `created_at < :lastCreatedAt OR (created_at = :lastCreatedAt AND id < :lastId)`.
 
-Cursor cần chứa đủ các trường sắp xếp để thứ tự ổn định. Nếu chỉ sắp xếp theo thời gian có thể trùng nhau, thêm khóa duy nhất như `id` làm tie-breaker. Cursor nên được encode an toàn và gắn với bộ lọc hiện tại để tránh dùng nhầm cho truy vấn khác.
+The cursor must contain enough sort fields to keep ordering deterministic. If sorting by timestamp where ties are possible, add a unique key such as `id` as a tie-breaker. Encode cursors safely and bind them to the active filters to avoid misusing them across different queries.
 
-Keyset pagination hiệu quả với danh sách lớn và luồng cuộn tiếp, nhưng không thuận tiện cho nhảy đến trang bất kỳ. Lựa chọn phụ thuộc trải nghiệm và truy vấn thực tế.
+Keyset pagination performs well on large lists and "load more" flows, though it is inconvenient for jumping to arbitrary page numbers. The choice depends on UX and actual query patterns.
 
-### Count query có thể đắt
+### Count queries can be expensive
 
-`Page<T>` thường cần tổng số phần tử để tính tổng trang, do đó có thể chạy thêm count query. Nếu giao diện chỉ cần biết còn trang tiếp theo hay không, `Slice<T>` hoặc cách truy vấn theo cursor có thể tránh tính tổng toàn bộ. Không nên yêu cầu count chính xác nếu sản phẩm không dùng thông tin đó.
+`Page<T>` usually needs the total element count to compute total pages, so it may run an extra count query. If the UI only needs to know whether a next page exists, `Slice<T>` or cursor-based queries can avoid counting the full table. Do not require an exact count if the product does not use it.
 
-## 6. Thiết kế index theo truy vấn thực tế
+## 6. Design indexes based on actual queries
 
-Index giúp database tìm dòng nhanh hơn khi điều kiện lọc và thứ tự sắp xếp phù hợp với cấu trúc index. Nhưng index cũng tiêu tốn dung lượng và làm thao tác insert/update/delete tốn thêm công ghi.
+Indexes help the database locate rows faster when filter conditions and sort order match the index structure. Yet indexes also consume storage and add write overhead to inserts, updates, and deletes.
 
-Giả sử truy vấn thường lọc theo khách hàng và sắp xếp đơn mới nhất:
+Suppose a query frequently filters by customer and sorts by newest orders:
 
 ```sql
 SELECT id, created_at, status, total
@@ -213,68 +213,68 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Một index tổng hợp có thể hữu ích:
+A composite index can help:
 
 ```sql
 CREATE INDEX idx_orders_customer_created_id
 ON orders (customer_id, created_at DESC, id DESC);
 ```
 
-Index cụ thể cần được xác minh theo database và phân bố dữ liệu. Một số điểm khi thiết kế:
+Specific indexes must be verified against the database engine and data distribution. Points to consider when designing indexes:
 
-- Đặt các cột lọc phù hợp ở đầu index; thứ tự cột có ảnh hưởng đến khả năng tận dụng index.
-- Xem xét cột sắp xếp và tie-breaker nếu truy vấn cần thứ tự ổn định.
-- Không tạo index cho mọi cột một cách máy móc.
-- Kiểm tra độ chọn lọc của điều kiện lọc; index ít hữu ích khi truy vấn trả phần lớn bảng.
-- Cân nhắc covering index hoặc included columns nếu database hỗ trợ và execution plan cho thấy có lợi.
-- Theo dõi chi phí ghi, dung lượng index và thời gian bảo trì.
+- Place selective filter columns appropriately at the leading edge of the index; column order affects index usability.
+- Include sort columns and tie-breakers if queries require deterministic ordering.
+- Do not add indexes to every column mechanically.
+- Check filter selectivity; an index helps little if the query returns most of the table.
+- Consider covering indexes or included columns if the database supports them and execution plans show benefits.
+- Monitor write overhead, index size, and maintenance time.
 
-Không thể kết luận index tốt chỉ từ tên cột. Hãy kiểm tra execution plan, số dòng ước lượng so với thực tế và thử trên dữ liệu đại diện. Sau khi thêm index, đo cả truy vấn đọc lẫn tác động lên luồng ghi.
+You cannot conclude an index is good from column names alone. Check the execution plan, estimated versus actual rows, and test on representative data. After adding an index, measure both read queries and write-path impact.
 
-## 7. Khi nào cần một read model riêng?
+## 7. When is a dedicated read model needed?
 
-Một số màn hình cần dữ liệu ghép từ nhiều phần của hệ thống. Ví dụ, trang tổng quan đơn hàng có thể hiển thị:
+Some screens need data assembled from multiple parts of the system. For example, an order overview page might show:
 
-- Mã đơn, tên khách hàng và ngày tạo.
-- Trạng thái thanh toán.
-- Trạng thái giao hàng mới nhất.
-- Tổng số mặt hàng.
-- Số tiền đã thu và số tiền hoàn.
-- Nhãn ưu tiên hoặc thông tin phân loại phục vụ lọc.
+- Order ID, customer name, and creation date.
+- Payment status.
+- Latest shipment status.
+- Total item count.
+- Captured amount and refunded amount.
+- Priority tags or classification metadata for filtering.
 
-Nếu mỗi request phải join nhiều bảng lớn và tính toán tổng hợp, truy vấn có thể trở nên đắt. Khi đó có thể xây dựng read model chuyên biệt, ví dụ bảng `order_summary`:
+If every request has to join several large tables and compute aggregates, queries can become expensive. In that case, you can build a dedicated read model, such as an `order_summary` table:
 
-| Trường | Nguồn dữ liệu ví dụ |
+| Field | Example data source |
 |---|---|
-| `order_id` | Đơn hàng |
-| `customer_name` | Thông tin khách hàng được chụp tại thời điểm phù hợp |
-| `order_status` | Trạng thái đơn |
-| `payment_status` | Trạng thái thanh toán |
-| `shipment_status` | Trạng thái giao hàng |
-| `item_count` | Tổng hợp các dòng hàng |
-| `total_amount` | Tổng tiền theo chính sách nghiệp vụ |
+| `order_id` | Order |
+| `customer_name` | Customer info captured at an appropriate point |
+| `order_status` | Order status |
+| `payment_status` | Payment status |
+| `shipment_status` | Shipment status |
+| `item_count` | Aggregation of order lines |
+| `total_amount` | Total amount per business policy |
 
-Bảng đọc có thể được cập nhật đồng bộ trong cùng transaction nếu tất cả dữ liệu nằm trong cùng database và chi phí phù hợp. Hoặc một consumer có thể cập nhật read model từ domain event/outbox sau khi luồng ghi commit.
+The read table can be updated synchronously inside the same transaction if all data resides in the same database and the cost is acceptable. Alternatively, a consumer can update the read model from domain events or an outbox after the write path commits.
 
-Read model không nhất thiết là một bản sao đầy đủ của database. Nó là cấu trúc phục vụ một nhóm truy vấn cụ thể. Có thể có nhiều read model cho nhiều màn hình, nhưng mỗi cấu trúc mới tạo thêm chi phí cập nhật, kiểm thử, giám sát và tái tạo dữ liệu.
+A read model does not have to be a complete mirror of the database. It is a structure serving a specific group of queries. You can have multiple read models for different screens, though each added structure introduces costs for updating, testing, monitoring, and rebuilding data.
 
-### CQRS là một lựa chọn, không phải điều kiện bắt buộc
+### CQRS is an option, not a requirement
 
-CQRS (Command Query Responsibility Segregation) tách mô hình xử lý command khỏi mô hình xử lý query. Cách tách có thể chỉ ở code và repository trong cùng ứng dụng, hoặc ở mức hạ tầng với read database riêng.
+CQRS (Command Query Responsibility Segregation) separates the command-handling model from the query-handling model. Separation can be purely at the code and repository level within one application, or at the infrastructure level with a separate read database.
 
-Nên cân nhắc khi:
+Consider it when:
 
-- Mẫu truy vấn khác đáng kể với cấu trúc tối ưu cho cập nhật.
-- Nhiều màn hình cần projection hoặc tổng hợp riêng.
-- Lưu lượng đọc cao hơn nhiều so với ghi và cần scale độc lập.
-- Có thể chấp nhận độ trễ đồng bộ của read model.
-- Đội ngũ có khả năng vận hành consumer, retry, replay và giám sát đồng bộ.
+- Query patterns differ substantially from the structure optimized for updates.
+- Many screens need dedicated projections or precomputed summaries.
+- Read traffic is much higher than write traffic and needs independent scaling.
+- Synchronization lag of the read model is acceptable.
+- The team can operate consumers, retries, replays, and synchronization monitoring.
 
-Với ứng dụng CRUD nhỏ, một repository và vài projection thường đủ. CQRS không tự làm hệ thống nhanh hơn; nó tạo thêm mô hình và cơ chế đồng bộ cần quản lý.
+For small CRUD applications, one repository and a few projections are usually sufficient. CQRS does not make a system faster by itself; it adds models and synchronization mechanisms that must be managed.
 
-## 8. Giữ quy tắc nghiệp vụ trong luồng ghi
+## 8. Keep business rules on the write path
 
-Tối ưu truy vấn đọc không cho phép bỏ qua quy tắc khi thay đổi dữ liệu. Ví dụ, read model có thể lưu trạng thái đơn để hiển thị, nhưng không nên dùng một câu SQL cập nhật trực tiếp trạng thái từ giao diện:
+Optimizing read queries does not permit bypassing rules when changing data. For example, a read model may store order status for display, yet you should not issue a direct SQL update from the UI to change status:
 
 ```java
 @Modifying
@@ -286,9 +286,9 @@ Tối ưu truy vấn đọc không cho phép bỏ qua quy tắc khi thay đổi 
 int updateStatus(UUID id, OrderStatus newStatus);
 ```
 
-Câu lệnh trên chỉ thay cột trạng thái. Nó không tự kiểm tra đơn có đang ở trạng thái cho phép chuyển đổi, đã thanh toán hay chưa, có vận đơn hay không, người gọi có quyền hay không, hoặc cần phát sự kiện nào. Bulk update JPA còn có thể bỏ qua lifecycle callback và dirty checking của entity đang quản lý; trạng thái persistence context có thể không còn đồng bộ với database.
+The statement above only changes the status column. It does not check whether the order is in a state allowing transition, whether payment occurred, whether a shipment exists, whether the caller has permission, or what events must be emitted. JPA bulk updates can also bypass lifecycle callbacks and dirty checking of managed entities; the persistence context may go out of sync with the database.
 
-Thay đổi nghiệp vụ nên đi qua command/use case:
+Business changes should go through a command/use case:
 
 ```java
 @Service
@@ -309,129 +309,128 @@ public class CancelOrderService {
 }
 ```
 
-Trong ví dụ, `Order.requestCancellation()` kiểm tra trạng thái, quyền hoặc chính sách phù hợp rồi mới thay đổi mô hình. Application service tải aggregate, gọi hành vi, lưu thay đổi và ghi sự kiện trong transaction. Chi tiết phân quyền có thể nằm trong use case hoặc policy miền tùy ngữ cảnh; điểm cốt lõi là lệnh ghi phải thực thi đầy đủ quy tắc.
+In this example, `Order.requestCancellation()` checks status, permissions, or relevant policies before mutating the model. The application service loads the aggregate, invokes behavior, persists changes, and records events within a transaction. Authorization details may live in the use case or domain policy depending on context; the core point is that write commands must enforce all rules.
 
-Có những trường hợp cần cập nhật nguyên tử trực tiếp bằng SQL để tránh cạnh tranh, chẳng hạn giảm một bộ đếm có điều kiện. Khi đó, điều kiện nghiệp vụ phải được thể hiện tường minh trong câu lệnh, số dòng cập nhật phải được kiểm tra, và cơ chế versioning/sự kiện cần được xử lý phù hợp. Đây là tối ưu có chủ đích cho một quy tắc đã xác định, không phải lý do để mọi thao tác ghi bỏ qua mô hình nghiệp vụ.
+There are cases requiring direct atomic SQL updates to avoid contention, such as conditionally decrementing a counter. In such cases, the business condition must be expressed explicitly in the SQL statement, affected row count verified, and versioning/events handled properly. This is an intentional optimization for a well-defined rule, not an excuse for write operations to bypass the domain model.
 
-## 9. Đồng bộ read model và độ nhất quán
+## 9. Synchronizing read models and consistency
 
-Khi read model được cập nhật từ sự kiện, dữ liệu đọc có thể chậm hơn mô hình ghi. Ví dụ, đơn hàng đã được đánh dấu `SHIPPED` trong database chính nhưng bảng tổng hợp chưa nhận sự kiện `OrderShipped`. Trong một khoảng thời gian ngắn, trang tổng quan vẫn hiển thị `PROCESSING`.
+When a read model is updated from events, read data can lag behind the write model. For example, an order is marked `SHIPPED` in the primary database, while the summary table has not yet processed the `OrderShipped` event. Briefly, the overview screen still shows `PROCESSING`.
 
-Đây là **eventual consistency** (nhất quán cuối cùng): nếu không có lỗi đồng bộ kéo dài, read model sẽ hội tụ về dữ liệu phản ánh các thay đổi đã commit.
+This is **eventual consistency**: assuming no prolonged sync failure, the read model will converge toward data reflecting committed changes.
 
-Một luồng cập nhật điển hình:
+A typical update flow:
 
 ```mermaid
 flowchart TD
-    C["Command / Use case"] --> A["Aggregate kiểm tra quy tắc"]
-    A --> T["Transaction database"]
-    T --> W["Ghi dữ liệu nghiệp vụ"]
-    T --> O["Ghi Outbox event"]
+    C["Command / Use case"] --> A["Aggregate checks rules"]
+    A --> T["Database transaction"]
+    T --> W["Write business data"]
+    T --> O["Write Outbox event"]
     O --> P["Outbox publisher"]
     P --> E["Event consumer"]
-    E --> R["Cập nhật read model"]
-    R --> Q["Query API / màn hình"]
+    E --> R["Update read model"]
+    R --> Q["Query API / screen"]
 ```
 
-Để luồng này đáng tin cậy, cần xử lý:
+To make this flow reliable, handle:
 
-- **Idempotency:** consumer có thể nhận một event nhiều lần mà không cộng tổng hoặc tạo bản ghi trùng.
-- **Thứ tự:** các event của cùng một đơn cần được áp dụng theo thứ tự phù hợp; có thể dùng version của aggregate hoặc sequence.
-- **Retry và lỗi độc hại:** lỗi tạm thời cần retry; event lỗi kéo dài cần được đưa vào dead-letter/quarantine và có quy trình xử lý.
-- **Tái tạo:** cần khả năng rebuild read model từ nguồn sự kiện hoặc dữ liệu chuẩn khi projection bị sai.
-- **Giám sát độ trễ:** đo thời gian từ lúc event commit đến lúc read model được cập nhật.
+- **Idempotency:** a consumer may receive the same event multiple times without double-counting totals or creating duplicate rows.
+- **Ordering:** events for the same order must be applied in proper order; aggregate versions or sequence numbers can be used.
+- **Retries and poison messages:** transient errors need retries; persistently failing events must go to a dead-letter/quarantine queue with an operational handling procedure.
+- **Rebuilding:** capability to rebuild the read model from the event source or authoritative data when a projection drifts.
+- **Lag monitoring:** measure the time from event commit until the read model is updated.
 
-Nếu read model nằm trong cùng database và được cập nhật trong cùng transaction, độ nhất quán có thể mạnh hơn nhưng transaction ghi có thêm công việc. Nếu tách database hoặc consumer bất đồng bộ, cần chấp nhận và quản lý độ trễ.
+If the read model sits in the same database and updates inside the same transaction, consistency is stronger, though the write transaction does extra work. If databases are separated or consumers are asynchronous, lag must be accepted and managed.
 
 ### Read-your-writes
 
-Sau khi người dùng vừa tạo đơn, họ thường mong thấy đơn mới ngay. Nếu query đọc từ read replica hoặc read model bất đồng bộ, kết quả có thể chưa xuất hiện.
+Right after a user creates an order, they usually expect to see the new order immediately. If a query reads from a read replica or an asynchronous read model, the result may not appear yet.
 
-Một số cách xử lý:
+Several ways to handle this:
 
-- Trả dữ liệu vừa tạo trong response của command, không bắt client phải query lại ngay.
-- Sau khi ghi, đọc từ primary database trong một khoảng thời gian hoặc cho đến khi read model đạt version cần thiết.
-- Trả mã/version của thay đổi và cho client biết trạng thái cập nhật đang chờ nếu sản phẩm chấp nhận.
-- Dùng cơ chế đồng bộ projection khi cần read-after-write tức thì và chi phí phù hợp.
+- Return the newly created data in the command response so the client does not have to re-query immediately.
+- After a write, read from the primary database for a brief window or until the read model reaches the required version.
+- Return the change ID/version and let the client show a pending update state if the product accepts it.
+- Use synchronous projection updates when immediate read-after-write is required and cost is acceptable.
 
-Không nên hứa read-after-write mạnh nếu hệ thống đang đọc từ replica có replication lag hoặc projection bất đồng bộ.
+Do not promise strong read-after-write if the system reads from a replica with replication lag or an asynchronous projection.
 
-## 10. Cache và dữ liệu đọc
+## 10. Caching and read data
 
-Cache có thể giảm tải database cho dữ liệu đọc thường xuyên, nhưng cũng tạo thêm một bản dữ liệu cần đồng bộ.
+Caching can reduce database load for frequently read data, though it introduces another copy of data to keep synchronized.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- Cache theo ID cho thông tin ít thay đổi.
-- Cache theo key truy vấn cho danh sách hoặc bộ lọc thường dùng.
-- Cache cục bộ trong tiến trình cho dữ liệu tham chiếu nhỏ.
-- Cache phân tán khi nhiều instance cần chia sẻ dữ liệu.
+- Cache by ID for infrequently changing details.
+- Cache by query key for commonly used lists or filters.
+- Local in-process cache for small reference data.
+- Distributed cache when multiple instances need shared data.
 
-Cần thiết kế key bao gồm các tham số ảnh hưởng đến kết quả như tenant, người dùng, bộ lọc, sort và version. Nếu bỏ qua tenant hoặc quyền truy cập trong cache key, dữ liệu của người dùng này có thể bị trả cho người dùng khác.
+Design cache keys to include all parameters affecting the result, such as tenant, user, filters, sorting, and version. Omitting tenant or access scope from a cache key can leak one user's data to another.
 
-Khi dữ liệu thay đổi, có thể xóa cache theo key, cập nhật giá trị hoặc dùng TTL ngắn. TTL giúp giới hạn thời gian stale nhưng không bảo đảm dữ liệu mới ngay lập tức. Invalidation chính xác khó hơn khi cache nhiều biến thể truy vấn; cần cân nhắc liệu cache có thật sự cần thiết sau khi đã tối ưu SQL và index.
+When data changes, you can evict cache keys, update cached values, or use short TTLs. TTL limits how long data can stay stale, though it does not guarantee immediate freshness. Accurate invalidation gets harder when caching many query variants; consider whether caching is truly needed after optimizing SQL and indexes.
 
-Không nên cache quyết định phân quyền hoặc trạng thái nhạy cảm với độ trễ cao nếu chưa xác định chính sách stale data. Với thao tác ghi quan trọng, use case vẫn cần kiểm tra dữ liệu nguồn và quy tắc hiện hành.
+Do not cache authorization decisions or latency-sensitive state without defining a stale-data policy. For critical write operations, the use case must still check authoritative source data and current rules.
 
-## 11. Đọc từ replica và scale theo tải
+## 11. Reading from replicas and scaling with load
 
-Read replica có thể tăng khả năng phục vụ truy vấn khi database chính chịu nhiều tải đọc. Tuy nhiên, replication thường bất đồng bộ: một thay đổi vừa commit ở primary có thể chưa xuất hiện ở replica.
+Read replicas can increase query capacity when the primary database bears heavy read load. However, replication is usually asynchronous: a change just committed on the primary may not yet appear on a replica.
 
-Nếu endpoint đọc từ replica ngay sau lệnh ghi, người dùng có thể thấy dữ liệu cũ. Cần xác định endpoint nào chấp nhận eventual consistency, endpoint nào cần đọc từ primary, và có cơ chế read-your-writes hay không.
+If an endpoint reads from a replica immediately after a write command, users can see stale data. Determine which endpoints tolerate eventual consistency, which must read from the primary, and whether a read-your-writes mechanism is needed.
 
-Replica cũng không thay thế việc tối ưu truy vấn. Một câu SQL quét toàn bảng vẫn tốn tài nguyên trên replica và có thể ảnh hưởng các truy vấn khác. Cần theo dõi replication lag, tải đọc, số connection và khả năng phục hồi khi replica chậm hoặc mất kết nối.
+Replicas also do not replace query optimization. A full-table-scan SQL query still consumes resources on a replica and can affect other queries. Monitor replication lag, read load, connection count, and resilience when a replica slows down or disconnects.
 
-Tách read database, dùng sharding hoặc tạo nhiều read model là quyết định triển khai có chi phí vận hành. Chỉ nên mở rộng khi số liệu cho thấy cần thiết và nhóm có thể duy trì đồng bộ, backup, migration, monitoring và quy trình phục hồi.
+Splitting a read database, sharding, or maintaining multiple read models are deployment decisions carrying operational costs. Scale out only when metrics show the need and the team can maintain synchronization, backups, migrations, monitoring, and recovery procedures.
 
-## 12. Kiểm thử hiệu năng và tính đúng đắn
+## 12. Testing performance and correctness
 
-Một tối ưu chỉ có giá trị khi truy vấn nhanh hơn mà vẫn trả đúng dữ liệu và không làm luồng ghi bỏ qua quy tắc.
+An optimization is only valuable when queries are faster while still returning correct data and not letting the write path bypass rules.
 
-| Nhóm kiểm thử | Nội dung cần xác minh |
+| Test category | What to verify |
 |---|---|
-| Query integration test | Bộ lọc, join, sort, projection và phân trang trả đúng kết quả |
-| Domain/application test | Command vẫn kiểm tra đầy đủ bất biến và điều kiện chuyển trạng thái |
-| Persistence test | Index, mapping, bulk operation và transaction có hành vi dự kiến |
-| Read model test | Event lặp, sai thứ tự hoặc retry không làm sai projection |
-| Consistency test | Độ trễ read model/replica và hành vi read-your-writes đúng hợp đồng |
-| Performance test | Latency, số truy vấn, số dòng đọc và tài nguyên ở quy mô đại diện |
+| Query integration tests | Filters, joins, sorting, projections, and pagination return accurate results |
+| Domain/application tests | Commands still check all invariants and state transition conditions |
+| Persistence tests | Indexes, mappings, bulk operations, and transactions behave as expected |
+| Read model tests | Duplicate, out-of-order, or retried events do not corrupt projections |
+| Consistency tests | Read model/replica lag and read-your-writes behavior match contracts |
+| Performance tests | Latency, query count, rows scanned, and resource usage at representative scale |
 
-Với query performance, hãy dùng dữ liệu có phân bố gần production. Dataset vài chục dòng thường không bộc lộ N+1, sort lớn hoặc offset sâu. Theo dõi p95/p99 và số truy vấn thay vì chỉ đo một lần trên máy cá nhân.
+For query performance, use data with a distribution close to production. A dataset of a few dozen rows rarely exposes N+1, large sorts, or deep offsets. Track p95/p99 and query counts rather than measuring once on a personal machine.
 
-Với read model bất đồng bộ, cần test consumer xử lý cùng event hai lần, event đến sai thứ tự và tình huống consumer dừng giữa chừng. Với luồng ghi, cần test rằng trạng thái không hợp lệ vẫn bị từ chối dù có read model hoặc endpoint đọc nhanh.
+For asynchronous read models, test consumers handling the same event twice, out-of-order events, and mid-processing crashes. For the write path, test that invalid state transitions remain rejected even when a read model or fast read endpoint exists.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-**Tải toàn bộ entity cho mọi màn hình.** Điều này có thể kéo theo association không cần thiết và N+1. Hãy chọn projection hoặc fetch plan theo use case.
+**Loading full entities for every screen.** This can drag in unnecessary associations and N+1 queries. Choose projections or fetch plans per use case.
 
-**Tạo read model nhưng không có nguồn sự thật rõ ràng.** Khi bảng tổng hợp và bảng nghiệp vụ lệch nhau, cần biết dữ liệu nào là nguồn chuẩn và cách rebuild projection.
+**Building a read model without a clear source of truth.** When summary tables and business tables diverge, you must know which data is authoritative and how to rebuild projections.
 
-**Dùng read model để quyết định ghi.** Read model có thể stale. Những quyết định ảnh hưởng trạng thái phải được xác nhận lại trong command/use case trên dữ liệu nguồn phù hợp.
+**Using a read model to make write decisions.** Read models can be stale. State-affecting decisions must be re-validated inside commands/use cases against appropriate source data.
 
-**Cập nhật trạng thái bằng bulk SQL để tăng tốc mà bỏ qua quy tắc.** Câu lệnh nhanh nhưng có thể bỏ qua bất biến, version, event và audit. Chỉ dùng cập nhật nguyên tử trực tiếp khi quy tắc được biểu diễn đầy đủ và kiểm thử được.
+**Updating status via bulk SQL for speed while skipping rules.** The query is fast yet can bypass invariants, versions, events, and auditing. Use direct atomic updates only when rules are fully expressed and tested.
 
-**Thêm index mà không đo.** Index có chi phí ghi và lưu trữ. Hãy dựa vào truy vấn thực tế và execution plan.
+**Adding indexes without measuring.** Indexes carry write and storage costs. Base them on real queries and execution plans.
 
-**Phân trang không có thứ tự ổn định.** Các dòng có cùng thời gian tạo có thể đổi vị trí giữa các trang. Thêm khóa duy nhất làm tie-breaker.
+**Paginating without deterministic ordering.** Rows sharing the same creation timestamp can swap positions across pages. Add a unique key as a tie-breaker.
 
-**Tách CQRS hoặc database quá sớm.** Nhiều mô hình và luồng đồng bộ làm tăng độ phức tạp. Bắt đầu bằng query service và projection trong cùng ứng dụng, sau đó chỉ tách khi số liệu và nhu cầu vận hành chứng minh lợi ích.
+**Adopting CQRS or splitting databases prematurely.** Multiple models and sync pipelines raise complexity. Start with query services and projections inside the same application, then split only when metrics and operational needs prove the benefit.
 
-**Bỏ qua quyền truy cập trong truy vấn đọc.** Query phải áp dụng điều kiện tenant/owner và phạm vi dữ liệu ngay tại nguồn phù hợp; không nên tải mọi dữ liệu rồi lọc ở bộ nhớ.
+**Omitting access checks in read queries.** Queries must enforce tenant/owner filters and data scope at the proper source; never load all rows and filter in memory.
 
-## 14. Cách rà soát một truy vấn và luồng ghi liên quan
+## 14. Reviewing a query and its related write flow
 
-Khi tối ưu một màn hình hoặc endpoint, hãy tự hỏi:
+When optimizing a screen or endpoint, ask yourself:
 
-1. Request cần những trường nào và có thể dùng projection thay vì tải entity không?
-2. Có N+1, join quá rộng, sort hoặc count query đắt không?
-3. Execution plan cho thấy database đọc bao nhiêu dòng và dùng index nào?
-4. Bộ lọc và thứ tự sắp xếp có phù hợp với index không?
-5. Phân trang có thứ tự ổn định và phù hợp với quy mô dữ liệu không?
-6. Read model có được dựng từ nguồn dữ liệu nào và độ trễ tối đa chấp nhận được là bao nhiêu?
-7. Nếu người dùng vừa ghi dữ liệu, endpoint có cần read-your-writes không?
-8. Cache hoặc replica có thể trả dữ liệu stale hay lẫn phạm vi người dùng không?
-9. Command thay đổi trạng thái có tiếp tục đi qua use case/domain để bảo vệ quy tắc không?
-10. Có kiểm thử cả hiệu năng truy vấn, tính đúng của projection và bất biến của luồng ghi không?
+1. Which fields does the request actually need, and can a projection replace loading entities?
+2. Are there N+1 queries, overly wide joins, or expensive sorts or count queries?
+3. What does the execution plan show for rows scanned and indexes used?
+4. Do filters and sort order align with indexes?
+5. Does pagination use stable ordering suitable for the data scale?
+6. From what source is the read model built, and what maximum lag is acceptable?
+7. If the user just wrote data, does the endpoint need read-your-writes?
+8. Can caches or replicas return stale data or leak across user scopes?
+9. Do state-changing commands still pass through use cases/domain to enforce rules?
+10. Are query performance, projection correctness, and write-path invariants all tested?
 
-Một thiết kế tốt cho phép mỗi màn hình đọc dữ liệu theo hình dạng và hiệu năng phù hợp, trong khi mọi thay đổi nghiệp vụ vẫn đi qua nơi bảo vệ quy tắc. Khi đo đạc, projection, index, read model và cơ chế đồng bộ được chọn theo nhu cầu thực tế, ứng dụng có thể phục vụ tải đọc lớn hơn mà vẫn giữ được tính đúng đắn của luồng ghi.
-
+A sound design lets each screen read data in the shape and performance it needs, while every business mutation continues to pass through the layer protecting rules. When measurements, projections, indexes, read models, and synchronization mechanisms are chosen for real needs, the application can handle higher read traffic while keeping the write path correct.

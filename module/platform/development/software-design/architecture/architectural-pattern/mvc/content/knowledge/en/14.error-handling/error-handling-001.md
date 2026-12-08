@@ -1,111 +1,111 @@
-# Phân loại lỗi đầu vào, lỗi nghiệp vụ và lỗi hạ tầng
+# Classifying Input Errors, Business Errors, and Infrastructure Errors
 
-## 1. Vì sao cần phân loại lỗi trong MVC?
+## 1. Why Classify Errors in MVC?
 
-Trong ứng dụng Model–View–Controller, một request có thể thất bại vì nhiều nguyên nhân. Người dùng có thể gửi dữ liệu sai định dạng; một hành động có thể vi phạm quy tắc của miền; hoặc cơ sở dữ liệu, mạng hay dịch vụ bên ngoài có thể gặp sự cố. Dù tất cả đều dẫn đến một response không thành công, chúng không có cùng ý nghĩa và không nên được xử lý theo cùng một cách.
+In a Model–View–Controller application, a request can fail for many reasons. A user may submit malformed data; an action may violate a domain rule; or the database, network, or an external service may encounter a failure. Although all of these lead to an unsuccessful response, they do not have the same meaning and should not be handled in the same way.
 
-Phân loại lỗi giúp ứng dụng quyết định:
+Classifying errors helps the application decide:
 
-- Ai có thể khắc phục vấn đề: người dùng, quy trình nghiệp vụ hay đội vận hành.
-- Thành phần nào chịu trách nhiệm phát hiện và chuyển lỗi.
-- Có nên yêu cầu người dùng sửa dữ liệu, thử lại hay liên hệ hỗ trợ.
-- Response nào phù hợp với giao diện HTML hoặc API.
-- Thông tin nào được phép hiển thị và thông tin nào chỉ được ghi trong log nội bộ.
+- Who can fix the issue: the user, a business process, or the operations team.
+- Which component is responsible for detecting and translating the error.
+- Whether to ask the user to correct the data, retry, or contact support.
+- Which response is appropriate for an HTML interface or an API.
+- What information may be displayed and what should only be recorded in internal logs.
 
-Trong MVC, Controller là nơi điều phối request và response, nhưng không phải nơi duy nhất phát hiện lỗi. Binding và validation phát hiện lỗi đầu vào; Model hoặc Service phát hiện lỗi nghiệp vụ; Repository và adapter hạ tầng phát hiện lỗi kỹ thuật. Một thiết kế tốt giữ lỗi gần với nơi có đủ ngữ cảnh để nhận diện, sau đó chuyển nó qua ranh giới phù hợp để Controller hoặc exception handler tạo phản hồi nhất quán.
+In MVC, the Controller coordinates the request and response, but it is not the only place that detects errors. Binding and validation detect input errors; the Model or Service detects business errors; Repositories and infrastructure adapters detect technical errors. A good design keeps an error close to where there is enough context to identify it, then propagates it across the appropriate boundary so the Controller or exception handler can produce a consistent response.
 
-## 2. Ba nhóm lỗi chính
+## 2. Three Main Error Categories
 
-### Lỗi đầu vào (Input Errors)
+### Input Errors
 
-Lỗi đầu vào xảy ra khi dữ liệu request không đáp ứng hợp đồng mà endpoint yêu cầu. Ví dụ:
+Input errors occur when request data does not satisfy the contract required by the endpoint. For example:
 
-- Trường bắt buộc bị bỏ trống.
-- Chuỗi ngày không thể chuyển thành `LocalDate`.
-- UUID sai định dạng.
-- Số lượng âm hoặc vượt giới hạn được công bố.
-- JSON sai cú pháp hoặc thiếu thuộc tính bắt buộc.
-- Một lựa chọn không thuộc tập giá trị mà API cho phép.
+- A required field is left blank.
+- A date string cannot be converted into a `LocalDate`.
+- A UUID is malformed.
+- A quantity is negative or exceeds a published limit.
+- JSON is malformed or missing a required property.
+- A choice does not belong to the set of values allowed by the API.
 
-Những lỗi này thường có thể được người dùng sửa bằng cách nhập lại dữ liệu. Chúng được phát hiện ở binding, validation hoặc lớp chuyển đổi request. Với biểu mẫu HTML, phản hồi thường giữ lại giá trị an toàn và hiển thị lỗi cạnh trường tương ứng. Với API, response nên nêu trường nào không hợp lệ và lý do ở mức client có thể hành động.
+These errors can usually be fixed by the user re-entering the data. They are detected during binding, validation, or the request conversion layer. For HTML forms, the response typically preserves safe values and displays errors next to the corresponding fields. For APIs, the response should state which field is invalid and why at a level the client can act on.
 
-### Lỗi nghiệp vụ (Business Errors)
+### Business Errors
 
-Lỗi nghiệp vụ xảy ra khi dữ liệu có thể đúng cú pháp và đúng kiểu, nhưng hành động không hợp lệ theo quy tắc hoặc trạng thái hiện tại của miền. Ví dụ:
+Business errors occur when data may be syntactically and type-wise valid, but the action is invalid according to domain rules or the current domain state. For example:
 
-- ISBN đã được một cuốn sách khác sử dụng.
-- Không thể mượn sách đang được người khác mượn.
-- Không thể hủy đơn hàng đã giao.
-- Không thể chuyển một hồ sơ đã đóng trở lại trạng thái đang xử lý.
-- Người dùng vượt hạn mức đăng ký theo chính sách.
+- An ISBN is already used by another book.
+- A book that is currently checked out cannot be borrowed.
+- A shipped order cannot be cancelled.
+- A closed case cannot be transitioned back to the in-progress state.
+- A user exceeds the registration quota under policy.
 
-Lỗi nghiệp vụ không nhất thiết là lỗi do người dùng nhập sai. Có thể người dùng đã nhập dữ liệu hợp lệ, nhưng trạng thái hệ thống thay đổi trước khi thao tác được thực hiện. Phản hồi cần giải thích điều kiện nghiệp vụ nào không được đáp ứng và gợi ý hành động tiếp theo nếu có.
+A business error is not necessarily caused by incorrect user input. The user may have submitted valid data, but the system state changed before the operation was executed. The response should explain which business condition was not met and suggest the next action if available.
 
-### Lỗi hạ tầng (Infrastructure Errors)
+### Infrastructure Errors
 
-Lỗi hạ tầng xảy ra khi một thành phần kỹ thuật không thể thực hiện công việc được yêu cầu. Ví dụ:
+Infrastructure errors occur when a technical component cannot perform the requested work. For example:
 
-- Database không kết nối được hoặc hết connection.
-- Transaction bị deadlock hoặc timeout.
-- Dịch vụ thanh toán bên ngoài không phản hồi.
-- DNS, mạng hoặc TLS gặp sự cố.
-- Không thể ghi tệp do hết dung lượng hoặc thiếu quyền hệ thống.
-- Message broker hoặc hệ thống lưu trữ tạm thời không khả dụng.
+- The database cannot be reached or the connection pool is exhausted.
+- A transaction encounters a deadlock or timeout.
+- An external payment service does not respond.
+- DNS, network, or TLS encounters an error.
+- A file cannot be written due to insufficient disk space or missing system permissions.
+- A message broker or temporary storage system is unavailable.
 
-Người dùng thường không thể sửa các lỗi này bằng cách thay đổi trường dữ liệu. Ứng dụng cần ghi nhận sự cố với thông tin tương quan, trả phản hồi an toàn và có thể cho phép thử lại khi lỗi thực sự tạm thời.
+Users usually cannot fix these errors by changing form fields. The application needs to record the incident with correlation information, return a safe response, and allow retrying when the failure is genuinely transient.
 
-## 3. So sánh ba nhóm lỗi
+## 3. Comparing the Three Error Categories
 
-| Tiêu chí | Lỗi đầu vào | Lỗi nghiệp vụ | Lỗi hạ tầng |
+| Criterion | Input Error | Business Error | Infrastructure Error |
 |---|---|---|---|
-| Bản chất | Request không đáp ứng hợp đồng dữ liệu | Hành động không hợp lệ theo quy tắc hoặc trạng thái miền | Thành phần kỹ thuật không thể hoàn thành công việc |
-| Nơi thường phát hiện | Binding, parser, validation | Entity, Value Object, Domain Service, Application Service | Repository, database driver, HTTP client, filesystem, message adapter |
-| Ai có thể khắc phục? | Người gửi request | Người dùng hoặc quy trình nghiệp vụ sau khi điều kiện thay đổi | Đội vận hành hoặc cơ chế phục hồi; đôi khi client thử lại |
-| Ví dụ | Ngày sai định dạng | Sách đã được mượn | Database timeout |
-| Phản hồi thường dùng | Lỗi theo trường hoặc lỗi request | Thông báo điều kiện nghiệp vụ không thỏa | Thông báo hệ thống tạm thời hoặc lỗi chung |
-| Log | Thường không cần ghi stack trace ở mức error cho mọi lần nhập sai | Ghi mã lỗi và ngữ cảnh nghiệp vụ phù hợp | Ghi exception, dependency, trace/correlation ID và nguyên nhân kỹ thuật |
+| Nature | Request does not meet the data contract | Action is invalid under domain rules or state | Technical component cannot complete the work |
+| Where typically detected | Binding, parser, validation | Entity, Value Object, Domain Service, Application Service | Repository, database driver, HTTP client, filesystem, message adapter |
+| Who can resolve it? | The request sender | The user or business process after conditions change | Operations team or recovery mechanism; sometimes client retry |
+| Example | Malformed date | Book is already borrowed | Database timeout |
+| Typical response | Field-level or request error | Message explaining the unmet business condition | Temporary system notice or generic error |
+| Logging | Usually no need to log a stack trace at error level for every invalid input | Log error code and appropriate business context | Log exception, dependency, trace/correlation ID, and technical cause |
 
-Không phân loại chỉ dựa trên việc exception được ném ở tầng nào. Ví dụ, `IllegalArgumentException` có thể là lỗi lập trình nếu một Service nội bộ gọi sai API, nhưng cũng có thể xuất hiện khi một thư viện parse dữ liệu người dùng. Hãy phân loại theo ý nghĩa của lỗi trong hợp đồng ứng dụng, không chỉ theo tên class Java.
+Do not classify solely based on which layer throws the exception. For example, `IllegalArgumentException` might be a programming bug if an internal Service calls an API incorrectly, or it might appear when a library parses user input. Classify by the meaning of the error in the application contract, not just by the Java class name.
 
-## 4. Theo dõi lỗi qua các tầng MVC
+## 4. Tracing Errors Across MVC Layers
 
-Một request tạo sách có thể đi qua các ranh giới sau:
+A create-book request may cross the following boundaries:
 
 ~~~mermaid
 flowchart TD
     A[HTTP request] --> B[Controller / Binding]
-    B -->|Sai kiểu hoặc thiếu trường| I1[Lỗi đầu vào]
-    B -->|Dữ liệu hợp lệ về cấu trúc| C[Application Service]
+    B -->|Wrong type or missing field| I1[Input error]
+    B -->|Structurally valid data| C[Application Service]
     C --> D[Domain Model]
-    D -->|Vi phạm invariant hoặc trạng thái| I2[Lỗi nghiệp vụ]
+    D -->|Invariant or state violation| I2[Business error]
     C --> E[Repository port]
     E --> F[Infrastructure adapter]
-    F -->|Database, mạng, filesystem lỗi| I3[Lỗi hạ tầng]
-    F --> G[Thành công]
-    G --> H[Controller chọn View hoặc response]
+    F -->|Database, network, filesystem failure| I3[Infrastructure error]
+    F --> G[Success]
+    G --> H[Controller selects View or response]
     I1 --> H
     I2 --> H
     I3 --> H
 ~~~
 
-Sơ đồ là luồng khái niệm. Trong một ứng dụng cụ thể, Repository có thể được gọi từ Service, Domain Model có thể phát sinh lỗi trước hoặc sau khi truy cập dữ liệu, và framework có thể bắt một số lỗi trước khi Controller được gọi.
+This diagram shows a conceptual flow. In a specific application, a Repository may be called from a Service, the Domain Model may raise errors before or after data access, and the framework may catch certain errors before the Controller is invoked.
 
-Điểm quan trọng là không đưa mọi lỗi về một `catch (Exception)` trong Controller. Mỗi tầng nên biểu diễn lỗi theo ngữ nghĩa mà tầng đó hiểu:
+The key point is not to collapse every error into a single `catch (Exception)` in the Controller. Each layer should represent errors in the semantics that layer understands:
 
-- Controller/binding biết request có chuyển đổi được hay không.
-- Domain biết hành động có giữ được invariant hay không.
-- Application Service biết use case có thể tiếp tục trong trạng thái hiện tại hay không.
-- Adapter hạ tầng biết thao tác kỹ thuật thất bại vì nguyên nhân nào.
+- Controller/binding knows whether the request can be converted.
+- Domain knows whether the action preserves invariants.
+- Application Service knows whether the use case can proceed in the current state.
+- Infrastructure adapter knows why the technical operation failed.
 
-## 5. Thiết kế lỗi đầu vào
+## 5. Designing Input Errors
 
-Lỗi đầu vào thường được phát hiện bằng hai bước: binding và validation.
+Input errors are typically detected in two steps: binding and validation.
 
-**Binding** chuyển dữ liệu thô thành kiểu dữ liệu ứng dụng. Nếu `publishedDate=tomorrow` không thể chuyển thành `LocalDate`, đây là lỗi chuyển đổi. Controller chưa nên gọi nghiệp vụ với một đối tượng đầu vào chưa được binding thành công.
+**Binding** converts raw data into application data types. If `publishedDate=tomorrow` cannot be converted to `LocalDate`, that is a conversion error. The Controller should not invoke business logic with an input object that has not been bound successfully.
 
-**Validation** kiểm tra ràng buộc trên Form DTO hoặc Request DTO. Ví dụ `@NotBlank`, `@Size`, `@Email`, `@Min` và `@Max` xác minh dữ liệu có đáp ứng hợp đồng đầu vào hay không.
+**Validation** checks constraints on a Form DTO or Request DTO. For example, `@NotBlank`, `@Size`, `@Email`, `@Min`, and `@Max` verify whether data meets the input contract.
 
-### Ví dụ Form DTO
+### Form DTO Example
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -114,20 +114,20 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record CreateBookRequest(
-        @NotBlank(message = "Tiêu đề không được để trống")
-        @Size(max = 200, message = "Tiêu đề tối đa 200 ký tự")
+        @NotBlank(message = "Title must not be blank")
+        @Size(max = 200, message = "Title must be at most 200 characters")
         String title,
 
-        @NotBlank(message = "ISBN không được để trống")
+        @NotBlank(message = "ISBN must not be blank")
         String isbn,
 
-        @Min(value = 1, message = "Số lượng tối thiểu là 1")
-        @Max(value = 1000, message = "Số lượng tối đa là 1000")
+        @Min(value = 1, message = "Minimum number of copies is 1")
+        @Max(value = 1000, message = "Maximum number of copies is 1000")
         int copies
 ) {}
 ~~~
 
-Với Spring MVC, một handler có thể dùng `@Valid` và `BindingResult` để trả lại form:
+With Spring MVC, a handler can use `@Valid` and `BindingResult` to return the form:
 
 ~~~java
 @PostMapping("/books")
@@ -143,52 +143,52 @@ public String create(
 }
 ~~~
 
-`BindingResult` phải đứng ngay sau đối tượng được binding và validation. Khi có lỗi, Controller trả lại template hiện tại để giữ giá trị và thông báo. Nếu dùng `@RequestBody @Valid` cho JSON API, Spring có thể phát sinh `MethodArgumentNotValidException` khi validation thất bại; lỗi parse hoặc chuyển đổi request có thể phát sinh exception khác.
+`BindingResult` must immediately follow the bound and validated object. When errors exist, the Controller returns the current template to preserve values and messages. When using `@RequestBody @Valid` for a JSON API, Spring can throw `MethodArgumentNotValidException` if validation fails; request parsing or conversion errors can throw other exceptions.
 
-### Validation không thay thế invariant
+### Validation Does Not Replace Invariants
 
-Không đặt toàn bộ quy tắc quan trọng ở Form DTO. Biểu mẫu có thể kiểm tra `copies` lớn hơn 0, nhưng quy tắc này vẫn cần được bảo vệ ở Model nếu mọi nguồn tạo sách đều phải tuân thủ. API, import batch và tác vụ nền có thể không đi qua cùng Form DTO.
+Do not place all critical rules in the Form DTO. A form can check that `copies` is greater than 0, but that rule still needs to be protected in the Model if every source of book creation must obey it. APIs, batch imports, and background jobs may not go through the same Form DTO.
 
-Validation đầu vào trả lời câu hỏi “request có đúng hình dạng và ràng buộc được công bố không?”. Invariant miền trả lời câu hỏi “trạng thái đối tượng có còn hợp lệ sau hành động này không?”. Hai câu hỏi có liên quan nhưng ở hai ranh giới khác nhau.
+Input validation answers the question "does the request have the published shape and constraints?". Domain invariants answer the question "does the object state remain valid after this action?". The two questions are related, but they belong at two different boundaries.
 
-## 6. Thiết kế lỗi nghiệp vụ
+## 6. Designing Business Errors
 
-Lỗi nghiệp vụ nên có tên diễn đạt điều kiện miền không được đáp ứng. Tránh dùng một exception chung như `RuntimeException("Invalid")` cho mọi tình huống.
+Business errors should have names that express the unmet domain condition. Avoid using a generic exception such as `RuntimeException("Invalid")` for every situation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class DuplicateIsbnException extends RuntimeException {
     public DuplicateIsbnException(String isbn) {
-        super("ISBN đã tồn tại: " + isbn);
+        super("ISBN already exists: " + isbn);
     }
 }
 
 public class BookNotAvailableException extends RuntimeException {
     public BookNotAvailableException(BookId id) {
-        super("Sách không khả dụng: " + id);
+        super("Book is not available: " + id);
     }
 }
 
 public class LoanLimitExceededException extends RuntimeException {
     public LoanLimitExceededException(MemberId memberId) {
-        super("Độc giả đã đạt giới hạn mượn sách: " + memberId);
+        super("Member has reached the borrowing limit: " + memberId);
     }
 }
 ~~~
 
-Thông điệp trong exception có thể hữu ích cho log nội bộ, nhưng không nên tự động trả nguyên văn cho client. Lớp trình bày nên ánh xạ loại lỗi sang thông điệp an toàn, có thể dịch và không tiết lộ định danh nhạy cảm.
+The exception message can be useful for internal logs, but it should not automatically be returned verbatim to the client. The presentation layer should map the error type to a safe, localizable message that does not expose sensitive identifiers.
 
-### Quy tắc nằm ở đâu?
+### Where Do Rules Live?
 
-- Invariant của một Value Object như ISBN đúng định dạng nên được bảo vệ khi tạo Value Object.
-- Quy tắc trạng thái của Entity như không thể mượn sách đã được mượn nên được bảo vệ trong hành vi của Entity hoặc Aggregate phù hợp.
-- Quy tắc phối hợp nhiều Entity hoặc phụ thuộc dữ liệu như ISBN duy nhất có thể cần Application Service, Repository và constraint cơ sở dữ liệu.
-- Quy tắc điều phối use case như người dùng chỉ được tạo một đăng ký đang hoạt động có thể thuộc Application Service hoặc Domain Service tùy mô hình.
+- Invariants of a Value Object, such as a well-formed ISBN, should be protected when creating the Value Object.
+- State rules of an Entity, such as not being able to borrow an already borrowed book, should be protected inside the behavior of the appropriate Entity or Aggregate.
+- Rules that coordinate multiple Entities or depend on data, such as unique ISBNs, may require an Application Service, Repository, and database constraint.
+- Use-case orchestration rules, such as a user being allowed to create only one active registration, may belong in the Application Service or Domain Service depending on the model.
 
-Không phải mọi điều kiện đều nên được kiểm tra trong Controller. Nếu chỉ kiểm tra ở Controller, các luồng gọi Service trực tiếp có thể bỏ qua quy tắc.
+Not every condition should be checked in the Controller. If checked only in the Controller, flows that call the Service directly can bypass the rule.
 
-### Ví dụ Service phát sinh lỗi nghiệp vụ
+### Example of a Service Throwing a Business Error
 
 ~~~java
 @Service
@@ -217,24 +217,24 @@ public class BookService {
 }
 ~~~
 
-Ví dụ giả định các kiểu miền và Repository đã được định nghĩa. Kiểm tra `existsByIsbn` tạo thông báo sớm, nhưng hai request đồng thời vẫn có thể cùng thấy ISBN chưa tồn tại. Cơ sở dữ liệu cần unique constraint để bảo đảm tính duy nhất; lỗi constraint cần được chuyển thành lỗi nghiệp vụ tương ứng tại adapter hoặc lớp application phù hợp.
+This example assumes the domain types and Repository are already defined. Checking `existsByIsbn` gives an early error message, but two concurrent requests could still both observe that the ISBN does not exist yet. The database needs a unique constraint to guarantee uniqueness; constraint errors must be translated into the corresponding business error at the adapter or appropriate application layer.
 
-## 7. Thiết kế lỗi hạ tầng
+## 7. Designing Infrastructure Errors
 
-Lỗi hạ tầng thường xuất hiện tại ranh giới giao tiếp với hệ thống bên ngoài. Adapter nên chuyển exception đặc thù của thư viện hoặc driver thành lỗi mà ứng dụng hiểu được, đồng thời giữ nguyên nguyên nhân gốc để chẩn đoán.
+Infrastructure errors typically appear at boundaries communicating with external systems. An adapter should translate library- or driver-specific exceptions into errors the application understands while preserving the root cause for diagnostics.
 
-Ví dụ, tầng persistence có thể gặp `SQLException`, lỗi timeout của driver hoặc exception từ ORM. Service không nên phụ thuộc vào mọi class exception của một database vendor nếu nghiệp vụ chỉ cần biết thao tác lưu trữ không thể hoàn tất.
+For example, the persistence layer might encounter `SQLException`, driver timeout errors, or ORM exceptions. A Service should not depend on every exception class of a database vendor if the business layer only needs to know that the storage operation could not complete.
 
-### Exception translation
+### Exception Translation
 
-Spring cung cấp hệ thống exception translation cho một số công nghệ persistence. Với Spring JDBC và Spring Data, lỗi truy cập dữ liệu thường được chuyển thành hệ phân cấp `DataAccessException`, giúp mã ứng dụng ít phụ thuộc vào exception riêng của driver.
+Spring provides an exception translation system for several persistence technologies. With Spring JDBC and Spring Data, data access errors are typically translated into the `DataAccessException` hierarchy, making application code less coupled to driver-specific exceptions.
 
-Một adapter tự viết có thể chuyển lỗi cụ thể:
+A custom adapter can translate specific errors:
 
 ~~~java
 public class BookStoreUnavailableException extends RuntimeException {
     public BookStoreUnavailableException(Throwable cause) {
-        super("Không thể truy cập kho sách", cause);
+        super("Unable to access the book store", cause);
     }
 }
 
@@ -247,7 +247,7 @@ public class JdbcBookRepository implements BookRepository {
 
     public Book save(Book book) {
         try {
-            // Thực hiện câu lệnh lưu và ánh xạ kết quả.
+            // Execute the save statement and map the result.
             return persist(book);
         } catch (DataAccessResourceFailureException exception) {
             throw new BookStoreUnavailableException(exception);
@@ -256,38 +256,38 @@ public class JdbcBookRepository implements BookRepository {
 }
 ~~~
 
-Đây là ví dụ minh họa; `persist` đại diện cho phần triển khai truy vấn thực tế. Chỉ chuyển những lỗi mà adapter có thể diễn giải chính xác. Không bắt tất cả `RuntimeException` rồi đổi thành “database unavailable”, vì như vậy lỗi lập trình như `NullPointerException` cũng bị che thành lỗi hạ tầng.
+This is an illustrative example; `persist` represents the actual query implementation. Only translate errors that the adapter can interpret accurately. Do not catch all `RuntimeException` instances and turn them into "database unavailable", because doing so also masks programming bugs such as `NullPointerException` as infrastructure errors.
 
-### Phân biệt lỗi tạm thời và lỗi lâu dài
+### Distinguishing Transient from Persistent Errors
 
-Một lỗi hạ tầng có thể tạm thời hoặc cần can thiệp:
+An infrastructure error may be temporary or require intervention:
 
-- Timeout mạng có thể tạm thời.
-- Database đang failover có thể phục hồi sau một khoảng ngắn.
-- Sai mật khẩu cấu hình thường không tự phục hồi nếu không sửa cấu hình.
-- Thiếu quyền truy cập file thường cần điều chỉnh quyền hoặc cấu hình.
-- Dữ liệu database vi phạm constraint có thể phản ánh lỗi nghiệp vụ hoặc lỗi đồng bộ dữ liệu, không nhất thiết là lỗi hạ tầng tạm thời.
+- A network timeout may be transient.
+- A database undergoing failover may recover after a short interval.
+- A misconfigured password usually will not recover without fixing the configuration.
+- Missing file permissions usually require adjusting permissions or configuration.
+- Database constraint violations may reflect a business error or data synchronization bug rather than a transient infrastructure error.
 
-Chỉ retry khi nguyên nhân có khả năng phục hồi, thao tác an toàn để thực hiện lại và có giới hạn số lần/thời gian. Không retry vô hạn hoặc retry thao tác tạo thanh toán mà không có idempotency key.
+Only retry when the cause is likely recoverable, the operation is safe to repeat, and there are attempt/time limits. Never retry indefinitely or retry payment creation operations without an idempotency key.
 
-## 8. Chuyển lỗi thành response tại ranh giới web
+## 8. Translating Errors into Responses at the Web Boundary
 
-Controller hoặc cơ chế xử lý ngoại lệ tập trung chuyển lỗi nội bộ thành response cho client. Không để mỗi Service tự tạo HTML hoặc JSON, vì Service không nên phụ thuộc vào giao thức HTTP.
+The Controller or centralized exception handling mechanism translates internal errors into responses for the client. Do not let each Service construct HTML or JSON itself, because Services should not depend on the HTTP protocol.
 
-Một quy ước phổ biến cho ứng dụng web:
+A common convention for web applications:
 
-| Nhóm lỗi | Phản hồi HTML | Phản hồi API thường gặp |
+| Error Category | HTML Response | Common API Response |
 |---|---|---|
-| Đầu vào không hợp lệ | Trả lại form, gắn lỗi theo trường | `400 Bad Request` hoặc `422 Unprocessable Content` theo hợp đồng |
-| Nghiệp vụ xung đột trạng thái | Trang thông báo hoặc form với lỗi nghiệp vụ | `409 Conflict` hoặc mã phù hợp theo ngữ nghĩa |
-| Tài nguyên không tồn tại | Trang 404 | `404 Not Found` |
-| Không xác thực/không đủ quyền | Đăng nhập hoặc trang từ chối theo chính sách | `401 Unauthorized` / `403 Forbidden` |
-| Hạ tầng tạm thời | Trang lỗi có thể thử lại | `503 Service Unavailable` khi phù hợp |
-| Lỗi không dự kiến | Trang lỗi chung | `500 Internal Server Error` |
+| Invalid input | Return the form with field-level errors | `400 Bad Request` or `422 Unprocessable Content` per contract |
+| Business state conflict | Notice page or form with business error | `409 Conflict` or semantically appropriate code |
+| Resource not found | 404 page | `404 Not Found` |
+| Unauthenticated / unauthorized | Login or access-denied page per policy | `401 Unauthorized` / `403 Forbidden` |
+| Transient infrastructure failure | Retryable error page | `503 Service Unavailable` when appropriate |
+| Unexpected error | Generic error page | `500 Internal Server Error` |
 
-Đây là quy ước phổ biến, không phải ánh xạ cứng cho mọi hệ thống. Chọn status theo semantics của HTTP và hợp đồng endpoint. Ví dụ, không phải mọi lỗi hạ tầng đều là `503`; một lỗi nội bộ không xác định thường là `500`. Không phải mọi lỗi nghiệp vụ đều là `409`; một số trường hợp có thể là `422` hoặc một response miền đã được tài liệu hóa.
+This is a common convention, not a rigid mapping for every system. Choose status codes according to HTTP semantics and the endpoint contract. For instance, not every infrastructure error is `503`; an unidentified internal error is usually `500`. Not every business error is `409`; some cases may be `422` or a documented domain response.
 
-### Ví dụ xử lý tập trung bằng Spring
+### Centralized Handling Example in Spring
 
 ~~~java
 @RestControllerAdvice
@@ -298,8 +298,8 @@ public class ApiErrorHandler {
             MethodArgumentNotValidException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                "Một hoặc nhiều trường dữ liệu không hợp lệ.");
-        problem.setTitle("Dữ liệu đầu vào không hợp lệ");
+                "One or more data fields are invalid.");
+        problem.setTitle("Invalid input data");
         problem.setProperty(
                 "errors",
                 exception.getBindingResult().getFieldErrors().stream()
@@ -315,8 +315,8 @@ public class ApiErrorHandler {
             DuplicateIsbnException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "ISBN đã được sử dụng cho một cuốn sách khác.");
-        problem.setTitle("Không thể tạo sách");
+                "ISBN is already in use by another book.");
+        problem.setTitle("Unable to create book");
         problem.setProperty("code", "BOOK_ISBN_DUPLICATE");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
     }
@@ -326,25 +326,25 @@ public class ApiErrorHandler {
             BookStoreUnavailableException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.SERVICE_UNAVAILABLE,
-                "Dịch vụ lưu trữ tạm thời không khả dụng. Vui lòng thử lại sau.");
-        problem.setTitle("Dịch vụ tạm thời gián đoạn");
+                "Storage service is temporarily unavailable. Please try again later.");
+        problem.setTitle("Service temporarily interrupted");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(problem);
     }
 }
 ~~~
 
-Ví dụ dùng `ProblemDetail` của Spring Framework 6 và giả định các helper/import cần thiết đã có. `safeMessage` cần trả thông điệp đã được kiểm soát, không lấy nguyên văn nội dung exception từ thư viện hoặc database. Trong ứng dụng thực tế, nên có handler cuối cùng cho lỗi không dự kiến, ghi log nội bộ rồi trả response `500` an toàn.
+This example uses Spring Framework 6's `ProblemDetail` and assumes the necessary helpers and imports exist. `safeMessage` must return a controlled message rather than copying exception text verbatim from a library or database. In a real application, there should be a final fallback handler for unexpected errors that logs internally and returns a safe `500` response.
 
-Với ứng dụng render HTML, dùng `@ControllerAdvice` và `ModelAndView` hoặc các trang lỗi được cấu hình. Có thể tách handler HTML và API theo package, controller hoặc content negotiation để tránh trả JSON cho một trang trình duyệt hay HTML cho client API.
+For HTML-rendering applications, use `@ControllerAdvice` with `ModelAndView` or configured error pages. HTML and API handlers can be separated by package, controller, or content negotiation to avoid returning JSON to a browser page or HTML to an API client.
 
-## 9. Exception hay kết quả lỗi (Result)?
+## 9. Exception or Error Result?
 
-Không phải lỗi nào cũng cần được biểu diễn bằng exception. Hãy chọn dựa trên tính chất của tình huống và quy ước của tầng:
+Not every error needs to be represented as an exception. Choose based on the nature of the situation and layer conventions:
 
-**Exception** phù hợp khi thao tác không thể tiếp tục theo luồng bình thường, hoặc khi framework đã có cơ chế lan truyền và xử lý ngoại lệ. Ví dụ database không kết nối được, không tìm thấy tài nguyên bắt buộc hoặc một hành động vi phạm trạng thái miền.
+**Exceptions** fit when an operation cannot continue along the normal flow, or when the framework already provides propagation and exception-handling mechanisms. Examples include an unreachable database, a missing required resource, or an action violating domain state.
 
-**Result type** phù hợp khi thất bại là kết quả dự kiến và caller thường cần phân nhánh. Ví dụ một thao tác kiểm tra điều kiện có thể trả `Available` hoặc `Unavailable` mà không nhất thiết là exception. Có thể dùng sealed interface hoặc kiểu kết quả tương tự.
+**Result types** fit when failure is an expected outcome and the caller normally needs to branch. For instance, an eligibility check can return `Available` or `Unavailable` without necessarily throwing an exception. You can use a sealed interface or similar result type.
 
 ~~~java
 public sealed interface BorrowDecision
@@ -356,20 +356,20 @@ public sealed interface BorrowDecision
 }
 ~~~
 
-Ví dụ, một use case kiểm tra trước khả năng mượn có thể trả `Rejected("BOOK_ALREADY_LOANED")`. Nếu caller chọn thực hiện một lệnh mượn và trạng thái đã thay đổi sau khi kiểm tra, Service vẫn phải kiểm tra lại điều kiện tại thời điểm ghi để tránh race condition.
+For example, a use case that pre-checks borrowing eligibility can return `Rejected("BOOK_ALREADY_LOANED")`. If the caller proceeds to issue a borrow command and state changed after the check, the Service must still re-verify the condition at write time to avoid race conditions.
 
-Không nên dùng Result để che một lỗi kỹ thuật nghiêm trọng thành trạng thái nghiệp vụ bình thường. Tương tự, không nên dùng exception cho mọi nhánh điều khiển thông thường nếu điều đó làm mã khó đọc và tạo log nhiễu.
+Do not use Result to disguise a severe technical failure as a normal business state. Likewise, do not use exceptions for ordinary control-flow branches if doing so makes code harder to read and creates noisy logs.
 
-## 10. Retry, transaction và tính nhất quán
+## 10. Retries, Transactions, and Consistency
 
-Phân loại lỗi giúp quyết định có nên retry:
+Error classification helps decide whether to retry:
 
-- **Lỗi đầu vào:** không retry nguyên request với cùng dữ liệu; yêu cầu sửa dữ liệu.
-- **Lỗi nghiệp vụ:** thường không retry ngay vì điều kiện miền chưa thay đổi; người dùng hoặc quy trình cần thực hiện hành động khác.
-- **Lỗi hạ tầng tạm thời:** có thể retry có giới hạn nếu thao tác an toàn và có timeout.
-- **Lỗi hạ tầng không tạm thời:** cần sửa cấu hình, quyền hoặc trạng thái hệ thống trước khi thử lại.
+- **Input errors:** do not retry the same request with the same data; ask for corrected data.
+- **Business errors:** usually do not retry immediately because domain conditions have not changed; the user or process must take a different action.
+- **Transient infrastructure errors:** may be retried within limits if the operation is safe and has a timeout.
+- **Non-transient infrastructure errors:** require fixing configuration, permissions, or system state before retrying.
 
-Transaction cần có ranh giới rõ. Nếu thao tác ghi dữ liệu thất bại, transaction manager có thể rollback theo cấu hình. Trong Spring, mặc định các `RuntimeException` và `Error` thường kích hoạt rollback, còn checked exception không tự động rollback trừ khi cấu hình `rollbackFor` hoặc quy tắc tương ứng.
+Transactions need clear boundaries. If a write operation fails, the transaction manager can roll back according to its configuration. In Spring, by default `RuntimeException` and `Error` usually trigger rollback, whereas checked exceptions do not roll back automatically unless `rollbackFor` or a corresponding rule is configured.
 
 ~~~java
 @Transactional(rollbackFor = ExternalPartnerException.class)
@@ -380,57 +380,57 @@ public void registerAndNotify(RegistrationCommand command)
 }
 ~~~
 
-Ví dụ minh họa rollback cho checked exception; nó không tự giải quyết vấn đề gọi hệ thống ngoài trong một transaction database. Nếu database commit thất bại sau khi dịch vụ ngoài đã nhận thông báo, hoặc dịch vụ ngoài thành công nhưng database rollback, hai hệ thống có thể lệch trạng thái. Với tích hợp quan trọng, cân nhắc transactional outbox, saga hoặc cơ chế bù trừ phù hợp.
+This example illustrates rollback for a checked exception; it does not by itself solve the problem of calling an external system inside a database transaction. If the database commit fails after the external service already received the notification, or the external service succeeds while the database rolls back, the two systems can drift out of sync. For critical integrations, consider transactional outbox, sagas, or appropriate compensating mechanisms.
 
-Retry phải có backoff, giới hạn số lần và timeout tổng. Với thao tác có tác động như tạo đơn hàng hoặc thanh toán, cần idempotency key hoặc cơ chế chống ghi nhận lặp. Chỉ retry lỗi được xác định là tạm thời; không retry lỗi validation hay lỗi nghiệp vụ một cách mù quáng.
+Retries must have backoff, a maximum attempt limit, and an overall timeout. For side-effecting operations such as creating an order or payment, an idempotency key or duplicate-prevention mechanism is required. Only retry errors identified as transient; never blindly retry validation or business errors.
 
-## 11. Logging và quan sát lỗi
+## 11. Logging and Error Observability
 
-Log cần hỗ trợ đội phát triển và vận hành tìm nguyên nhân mà không làm lộ dữ liệu người dùng.
+Logs must help developers and operators find root causes without leaking user data.
 
-| Loại lỗi | Cách ghi nhận thường phù hợp |
+| Error Type | Typically Appropriate Logging |
 |---|---|
-| Lỗi đầu vào thường gặp | Có thể ghi metric hoặc audit tổng hợp; tránh ghi stack trace ở mức error cho mọi request sai |
-| Lỗi nghiệp vụ dự kiến | Ghi mã lỗi, use case và ID tương quan nếu cần; mức log theo mức độ quan trọng |
-| Lỗi hạ tầng | Ghi exception gốc, dependency, thời gian, trace/correlation ID và thông tin retry |
-| Lỗi không dự kiến | Ghi stack trace ở phía server, phân loại mức nghiêm trọng và phát tín hiệu giám sát |
+| Common input errors | May record metrics or aggregated audits; avoid logging stack traces at error level for every invalid request |
+| Expected business errors | Log error code, use case, and correlation ID if needed; log level according to importance |
+| Infrastructure errors | Log root exception, dependency, duration, trace/correlation ID, and retry information |
+| Unexpected errors | Log server-side stack trace, classify severity, and emit monitoring signals |
 
-Không ghi mật khẩu, access token, session ID, dữ liệu thanh toán hoặc toàn bộ payload form. Nếu cần biết request nào gây lỗi, dùng correlation ID hoặc trace ID thay vì đưa toàn bộ dữ liệu đầu vào vào log.
+Do not log passwords, access tokens, session IDs, payment data, or full form payloads. When you need to know which request caused an error, use a correlation ID or trace ID instead of dumping all input data into logs.
 
-Metric có thể đếm số lỗi theo nhóm, endpoint và dependency. Theo dõi tỷ lệ lỗi, độ trễ, timeout và số lần retry giúp phát hiện vấn đề hạ tầng trước khi người dùng báo lỗi.
+Metrics can count errors by category, endpoint, and dependency. Monitoring error rates, latency, timeouts, and retry counts helps detect infrastructure issues before users report failures.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Gộp mọi lỗi thành `400 Bad Request`:** lỗi nghiệp vụ và hạ tầng có ngữ nghĩa khác lỗi đầu vào.
-- **Gộp mọi lỗi thành `500`:** client không biết khi nào cần sửa dữ liệu hoặc xử lý xung đột.
-- **Chỉ validate trong Controller:** các luồng gọi Service khác có thể bỏ qua invariant nghiệp vụ.
-- **Để Service trả HTTP status:** làm tầng nghiệp vụ phụ thuộc vào giao thức web.
-- **Bắt `Exception` rồi trả thành công hoặc danh sách rỗng:** che giấu sự cố và tạo trạng thái sai.
-- **Chuyển mọi exception thành lỗi hạ tầng:** lỗi lập trình có thể bị che mất và khó phát hiện.
-- **Trả nguyên văn exception cho client:** có thể lộ SQL, tên bảng, đường dẫn, cấu hình hoặc thông tin nhạy cảm.
-- **Retry mọi lỗi:** có thể lặp thao tác tạo dữ liệu, tăng tải hoặc kéo dài sự cố.
-- **Không giữ nguyên cause khi chuyển exception:** làm mất thông tin cần cho chẩn đoán.
-- **Không phân biệt lỗi tạm thời với lỗi cấu hình:** retry không giúp khắc phục sai mật khẩu hoặc thiếu quyền.
+- **Collapsing all errors into `400 Bad Request`:** business and infrastructure errors have different semantics from input errors.
+- **Collapsing all errors into `500`:** clients cannot tell when to fix input data or handle conflicts.
+- **Validating only in the Controller:** other flows calling the Service can bypass business invariants.
+- **Letting Services return HTTP status codes:** couples the business layer to the web protocol.
+- **Catching `Exception` and returning success or an empty list:** hides failures and produces invalid states.
+- **Converting every exception into an infrastructure error:** programming bugs can be masked and become hard to detect.
+- **Returning raw exception messages to clients:** can expose SQL, table names, paths, configuration, or sensitive data.
+- **Retrying every error:** can duplicate data-creating operations, increase load, or prolong outages.
+- **Losing the `cause` when wrapping exceptions:** loses information needed for diagnosis.
+- **Failing to distinguish transient errors from configuration errors:** retrying does not fix a wrong password or missing permissions.
 
-## 13. Kiểm thử phân loại và ánh xạ lỗi
+## 13. Testing Error Classification and Mapping
 
-Kiểm thử nên xác minh không chỉ loại lỗi mà cả tác động của nó:
+Tests should verify not only the error type but also its effects:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Thiếu tiêu đề | Validation trả lỗi trường; Service không được gọi |
-| Ngày sai định dạng | Binding thất bại; không tạo Entity |
-| ISBN đã tồn tại | Lỗi nghiệp vụ có mã ổn định; không lưu bản ghi mới |
-| Sách đang được mượn | Hành vi miền từ chối chuyển trạng thái |
-| Database timeout | Lỗi hạ tầng giữ nguyên cause và được ánh xạ an toàn |
-| Dịch vụ ngoài tạm ngừng | Retry theo policy hoặc response tạm thời; không lặp side effect |
-| Lỗi không dự kiến | Response chung; chi tiết chỉ nằm trong log server |
-| Client gửi trường nội bộ | Trường không được binding hoặc bị từ chối theo hợp đồng |
+| Missing title | Validation returns a field error; Service is not called |
+| Malformed date | Binding fails; no Entity is created |
+| Duplicate ISBN | Business error with a stable code; no new record is saved |
+| Book already borrowed | Domain behavior rejects the state transition |
+| Database timeout | Infrastructure error preserves cause and is mapped safely |
+| External service temporarily down | Retries per policy or returns temporary response; no duplicated side effects |
+| Unexpected error | Generic response; details stay only in server logs |
+| Client sends internal field | Field is not bound or is rejected per contract |
 
-**Unit test** kiểm tra validation, invariant và Service phát sinh đúng loại lỗi. **Test Controller** xác minh View, status, body và header. **Integration test** kiểm tra exception translation, transaction rollback, constraint database và handler tập trung. Test retry cần xác minh số lần gọi, backoff/timeout theo cấu hình và tính idempotent của thao tác.
+**Unit tests** check validation, invariants, and that Services produce the right error types. **Controller tests** verify the View, status, body, and headers. **Integration tests** check exception translation, transaction rollback, database constraints, and centralized handlers. Retry tests should verify invocation count, configured backoff/timeout, and idempotency of the operation.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Lỗi đầu vào cho biết request không đáp ứng hợp đồng dữ liệu; lỗi nghiệp vụ cho biết hành động không hợp lệ theo quy tắc hoặc trạng thái miền; lỗi hạ tầng cho biết một thành phần kỹ thuật không thể hoàn thành công việc. Ba nhóm này cần cách phát hiện, thông điệp, logging và phục hồi khác nhau.
+Input errors indicate that a request does not satisfy the data contract; business errors indicate that an action is invalid under domain rules or state; infrastructure errors indicate that a technical component cannot complete its work. These three categories require different detection, messaging, logging, and recovery strategies.
 
-Khi thiết kế xử lý lỗi trong MVC, hãy xác định lỗi thuộc ranh giới nào, giữ ngữ nghĩa của nó khi truyền qua các tầng, ánh xạ thành response tại lớp web và chỉ tiết lộ thông tin cần thiết cho client. Phân loại đúng giúp người dùng biết cách khắc phục, hệ thống tránh retry nguy hiểm và đội vận hành tìm được nguyên nhân kỹ thuật.
+When designing error handling in MVC, identify which boundary an error belongs to, preserve its semantics as it propagates across layers, map it into a response at the web layer, and expose only necessary information to the client. Proper classification helps users know how to recover, prevents dangerous retries in the system, and helps operations teams find technical root causes.

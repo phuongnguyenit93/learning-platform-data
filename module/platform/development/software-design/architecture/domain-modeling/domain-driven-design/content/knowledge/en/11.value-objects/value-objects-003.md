@@ -1,26 +1,26 @@
-# Bất biến, tính hợp lệ và cách tạo một đối tượng giá trị
+# Invariants, Validity, and Creating a Value Object
 
-Trong Domain-Driven Design (DDD), **Value Object (đối tượng giá trị)** biểu diễn một khái niệm được xác định bởi giá trị của các thuộc tính, không phải bởi một định danh riêng. Ví dụ, số tiền, khoảng ngày, địa chỉ hoặc số lượng thường phù hợp để mô hình hóa thành value object.
+In Domain-Driven Design (DDD), a **Value Object** represents a concept defined by the values of its attributes rather than by a separate identifier. For example, monetary amounts, date ranges, addresses, or quantities are often well suited to be modeled as value objects.
 
-Một value object hữu ích cần bảo đảm rằng mọi instance được tạo ra đều có trạng thái hợp lệ theo định nghĩa của miền. Nếu `Money` có thể chứa loại tiền tệ null, `DateRange` có ngày kết thúc trước ngày bắt đầu hoặc `Quantity` có giá trị âm dù nghiệp vụ cấm điều đó, các lớp sử dụng sẽ phải tự kiểm tra lặp đi lặp lại. Dần dần, quy tắc bị phân tán và một đối tượng không hợp lệ có thể đi sâu vào hệ thống.
+A useful value object must ensure that every created instance is in a valid state as defined by the domain. If `Money` could hold a null currency, `DateRange` could have an end date before its start date, or `Quantity` could have a negative value even though the business forbids it, consuming classes would have to perform repeated checks on their own. Over time, rules become scattered and an invalid object can propagate deep into the system.
 
-Vì vậy, value object thường được thiết kế bất biến và tự bảo vệ các bất biến nội tại ngay khi được tạo. Constructor hoặc factory kiểm tra dữ liệu, chuẩn hóa cách biểu diễn khi cần và chỉ trả về instance hợp lệ. Các hành vi sau đó tạo ra value object mới thay vì sửa trạng thái cũ.
+Therefore, value objects are typically designed to be immutable and to protect their intrinsic invariants at creation time. Constructors or factories validate data, normalize representations when needed, and only return valid instances. Subsequent behaviors produce a new value object rather than mutating the old state.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Giải thích bất biến (invariant) và phân biệt nó với kiểm tra đầu vào hoặc chính sách của use case.
-- Thiết kế value object có trạng thái hợp lệ ngay từ lúc khởi tạo.
-- Sử dụng constructor, static factory và named factory phù hợp.
-- Áp dụng tính bất biến, equality theo giá trị và chuẩn hóa dữ liệu.
-- Chọn cách xử lý lỗi khi tạo value object.
-- Tổ chức value object lồng nhau, kiểm tra quy tắc nhiều thuộc tính và tránh primitive obsession.
-- Lưu trữ, khôi phục và kiểm thử value object mà không làm mất các bất biến.
+- Explain what an invariant is and distinguish it from input validation or use-case policies.
+- Design value objects that are valid from the moment of instantiation.
+- Use constructors, static factories, and named factories appropriately.
+- Apply immutability, value-based equality, and data normalization.
+- Choose how to handle errors when creating value objects.
+- Organize nested value objects, validate multi-attribute rules, and avoid primitive obsession.
+- Persist, reconstitute, and test value objects without losing invariants.
 
-## 1. Vì sao value object cần bảo vệ tính hợp lệ?
+## 1. Why Do Value Objects Need to Protect Validity?
 
-Giả sử hệ thống bán hàng dùng `BigDecimal` để biểu diễn số tiền và `LocalDate` cho ngày bắt đầu, ngày kết thúc. Mỗi nơi sử dụng phải tự kiểm tra:
+Suppose a sales system uses `BigDecimal` to represent monetary amounts and `LocalDate` for start and end dates. Every usage site must perform checks itself:
 
 ```java
 if (amount == null || currency == null) {
@@ -32,9 +32,9 @@ if (endDate == null || startDate == null || !startDate.isBefore(endDate)) {
 }
 ```
 
-Nếu cùng một quy tắc xuất hiện trong controller, service, job nền và listener, các nơi có thể kiểm tra khác nhau. Một đường đi mới có thể quên kiểm tra; một nơi khác có thể chuẩn hóa dữ liệu theo cách không thống nhất.
+If the same rule appears in controllers, services, background jobs, and listeners, different places may validate differently. A new code path might forget to check; another place might normalize data inconsistently.
 
-Value object gom dữ liệu liên quan cùng quy tắc nội tại vào một kiểu có ý nghĩa:
+A value object groups related data along with its intrinsic rules into a meaningful type:
 
 ```java
 Money price;
@@ -42,65 +42,65 @@ DateRange promotionPeriod;
 Quantity orderedQuantity;
 ```
 
-Thay vì truyền những giá trị nguyên thủy rời rạc, mô hình thể hiện rõ khái niệm và các điều kiện mà khái niệm đó phải thỏa mãn. Khi đã có một instance `DateRange`, caller có thể dựa vào hợp đồng rằng ngày bắt đầu và kết thúc đã được kiểm tra.
+Instead of passing around disconnected primitive values, the model clearly expresses the concept and the conditions that concept must satisfy. Once a caller has a `DateRange` instance, it can rely on the contract that the start and end dates have already been validated.
 
-### Primitive obsession
+### Primitive Obsession
 
-*Primitive obsession* là xu hướng dùng quá nhiều kiểu dữ liệu nguyên thủy như `String`, `int`, `long` hoặc `BigDecimal` cho các khái niệm có quy tắc riêng. Ví dụ, `String` có thể được dùng cho mã bưu chính, mã đơn, email và mã tiền tệ dù chúng có ý nghĩa và điều kiện khác nhau.
+*Primitive obsession* is the tendency to overuse primitive data types such as `String`, `int`, `long`, or `BigDecimal` for concepts that have their own rules. For example, `String` may be used for postal codes, order codes, emails, and currency codes even though they have different meanings and constraints.
 
-Không phải mọi primitive đều cần được bọc thành class. Hãy tạo value object khi khái niệm có ý nghĩa miền, quy tắc, phép toán hoặc cách so sánh riêng đủ quan trọng để được thể hiện rõ. Một biến đếm nội bộ đơn giản có thể vẫn là `int`.
+Not every primitive needs to be wrapped in a class. Create a value object when the concept has domain meaning, rules, operations, or comparison semantics important enough to express explicitly. A simple internal counter can remain an `int`.
 
-## 2. Bất biến của value object là gì?
+## 2. What Is a Value Object Invariant?
 
-**Invariant (bất biến)** là điều kiện phải luôn đúng đối với mọi instance hợp lệ trong suốt vòng đời của đối tượng. Với value object bất biến, điều kiện được kiểm tra khi tạo instance và không bị phá vỡ bởi các thao tác sửa đổi sau đó.
+An **invariant** is a condition that must always hold true for every valid instance throughout the object's lifetime. For an immutable value object, the condition is checked when the instance is created and cannot be violated by subsequent modifications.
 
-Ví dụ:
+Examples:
 
-| Value object | Bất biến có thể áp dụng |
+| Value object | Applicable invariant |
 | --- | --- |
-| `DateRange` | Ngày bắt đầu phải trước ngày kết thúc nếu khoảng thời gian dùng quy ước `[start, end)`. |
-| `Money` | Số tiền và loại tiền tệ không được null; độ chính xác phải phù hợp với quy tắc tiền tệ của miền. |
-| `Quantity` | Giá trị không âm; đơn vị đo phải được xác định. |
-| `Percentage` | Giá trị nằm trong khoảng cho phép, chẳng hạn từ 0 đến 100 phần trăm. |
-| `EmailAddress` | Địa chỉ phải đáp ứng chính sách định dạng và chuẩn hóa mà hệ thống đã chọn. |
+| `DateRange` | The start date must be before the end date if the interval uses the `[start, end)` convention. |
+| `Money` | Amount and currency must not be null; precision must match the domain's currency rules. |
+| `Quantity` | Value must be non-negative; unit of measure must be specified. |
+| `Percentage` | Value must fall within the allowed range, such as 0 to 100 percent. |
+| `EmailAddress` | Address must satisfy the formatting and normalization policy chosen by the system. |
 
-Bất biến phải xuất phát từ ý nghĩa nghiệp vụ, không phải từ một giả định kỹ thuật tùy tiện. Ví dụ, không nên mặc định mọi `Money` đều phải không âm nếu miền kế toán có bút toán điều chỉnh âm. Điều kiện “đơn hàng không được có giá trị âm” có thể thuộc `Order` hoặc một value object chuyên biệt như `NonNegativeAmount`, tùy ngôn ngữ của miền.
+Invariants must stem from business meaning, not from arbitrary technical assumptions. For example, you should not assume every `Money` must be non-negative if the accounting domain has negative adjustment entries. The condition "an order cannot have a negative total" may belong to `Order` or a specialized value object such as `NonNegativeAmount`, depending on the domain language.
 
-### Bất biến nội tại và quy tắc bên ngoài
+### Intrinsic Invariants vs. External Rules
 
-Không phải mọi điều kiện liên quan đến value object đều nên đặt trong chính value object.
+Not every condition related to a value object belongs inside the value object itself.
 
-- **Bất biến nội tại:** chỉ cần các giá trị cấu thành đối tượng để quyết định. Ví dụ `DateRange` yêu cầu ngày bắt đầu trước ngày kết thúc.
-- **Quy tắc của aggregate:** phụ thuộc trạng thái và quan hệ với đối tượng khác. Ví dụ đơn đã xác nhận không được thay đổi địa chỉ giao.
-- **Chính sách use case:** phụ thuộc actor, thời điểm, quyền hoặc cấu hình quy trình. Ví dụ khách hàng hạng Gold được hưởng ưu đãi trong chiến dịch hiện tại.
-- **Kiểm tra ở biên hệ thống:** phụ thuộc giao thức hoặc dữ liệu bên ngoài. Ví dụ JSON có trường ngày đúng định dạng hay không.
+- **Intrinsic invariants:** require only the object's own constituent values to evaluate. For example, `DateRange` requires the start date to be before the end date.
+- **Aggregate rules:** depend on state and relationships with other objects. For example, a confirmed order cannot have its shipping address changed.
+- **Use-case policies:** depend on the actor, timing, permissions, or workflow configuration. For example, Gold-tier customers receive a discount during the current campaign.
+- **System boundary checks:** depend on the protocol or external data. For example, whether a JSON date field has the right format.
 
-Value object nên bảo vệ những điều kiện làm cho chính giá trị đó có ý nghĩa. Không nên đưa mọi chính sách của hệ thống vào constructor, đặc biệt nếu quy tắc phụ thuộc vào database, người dùng hiện tại hoặc dịch vụ bên ngoài.
+A value object should protect the conditions that give that value itself meaning. Do not put every system policy into the constructor, especially if a rule depends on a database, the current user, or an external service.
 
-## 3. Tạo value object hợp lệ ngay từ đầu
+## 3. Creating Valid Value Objects from the Start
 
-Nguyên tắc quan trọng là không để một instance nửa hợp lệ tồn tại rồi hy vọng caller sẽ gọi `validate()` trước khi sử dụng. Việc tạo đối tượng nên là một ranh giới kiểm tra rõ ràng.
+A key principle is never to allow a half-valid instance to exist and hope the caller remembers to call `validate()` before using it. Object creation should serve as a clear validation boundary.
 
-Một luồng thường gặp:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A[Raw input từ request, file hoặc database]
-    B[Parse kiểu dữ liệu và định dạng]
-    C[Constructor hoặc factory kiểm tra invariant]
-    D{Dữ liệu hợp lệ?}
-    E[Trả về Value Object]
-    F[Trả lỗi hoặc kết quả validation]
+    A[Raw input from request, file, or database]
+    B[Parse data types and formats]
+    C[Constructor or factory checks invariants]
+    D{Valid data?}
+    E[Return Value Object]
+    F[Return error or validation result]
     A --> B --> C --> D
-    D -->|Có| E
-    D -->|Không| F
+    D -->|Yes| E
+    D -->|No| F
 ```
 
-Ví dụ, request gửi chuỗi ngày `2026-12-01`. Presentation adapter có thể parse chuỗi thành `LocalDate`. Sau đó, factory của `DateRange` kiểm tra quan hệ giữa hai ngày. Việc parse chuỗi thuộc biên giao tiếp; việc hai ngày có tạo thành khoảng hợp lệ hay không thuộc value object.
+For example, a request sends the date string `2026-12-01`. The presentation adapter can parse the string into a `LocalDate`. Then, the `DateRange` factory checks the relationship between the two dates. Parsing the string belongs to the communication boundary; whether two dates form a valid range belongs to the value object.
 
-### Constructor có kiểm tra
+### Validating Constructor
 
-Với value object nhỏ, constructor là cách trực tiếp và dễ hiểu. Trong Java record, compact constructor cho phép kiểm tra và chuẩn hóa tham số trước khi các field được gán:
+For small value objects, a constructor is direct and easy to understand. In a Java record, the compact constructor allows validating and normalizing parameters before fields are assigned:
 
 ```java
 public record DateRange(
@@ -126,13 +126,13 @@ public record DateRange(
 }
 ```
 
-Ở đây khoảng thời gian dùng quy ước `[startInclusive, endExclusive)`: bao gồm ngày bắt đầu và không bao gồm ngày kết thúc. Quy ước này giúp ghép các khoảng liền nhau mà không bị chồng lấn ngày cuối. Nếu nghiệp vụ dùng khoảng đóng hai đầu hoặc quy ước khác, cần thể hiện rõ trong tên và hành vi.
+Here the time interval uses the `[startInclusive, endExclusive)` convention: including the start date and excluding the end date. This convention allows adjacent ranges to be joined without overlapping on the boundary day. If the business uses a closed interval or another convention, it must be reflected clearly in the names and behavior.
 
-Khi tạo `new DateRange(...)`, instance không thể tồn tại với ngày null hoặc khoảng rỗng/đảo ngược. Phương thức `contains` cũng thể hiện trực tiếp ý nghĩa của khoảng thời gian.
+When calling `new DateRange(...)`, an instance cannot exist with null dates or an empty/inverted range. The `contains` method also directly expresses the meaning of the date range.
 
-### Static factory và named factory
+### Static Factory and Named Factory
 
-Khi constructor không đủ diễn đạt cách tạo hoặc cần nhiều quy tắc khởi tạo, dùng static factory:
+When a constructor cannot sufficiently express how an object is created or multiple creation rules are needed, use a static factory:
 
 ```java
 public record Percentage(BigDecimal value) {
@@ -162,13 +162,13 @@ public record Percentage(BigDecimal value) {
 }
 ```
 
-`ofPercent` cho biết giá trị đầu vào có đơn vị phần trăm, tránh nhầm `0.2` là 0,2% hay 20%. `zero()` biểu diễn một giá trị đặc biệt thường dùng. Factory cũng là nơi thích hợp để gom cách tạo phức tạp hoặc trả về kiểu kết quả cụ thể.
+`ofPercent` indicates that the input value is in percent units, avoiding confusion over whether `0.2` means 0.2% or 20%. `zero()` represents a commonly used special value. A factory is also an appropriate place to centralize complex creation logic or return a specific result type.
 
-`BigDecimal.stripTrailingZeros()` giúp chuẩn hóa `10.0` và `10.00` về cùng một cách biểu diễn trước khi record sinh `equals` và `hashCode`. Với giá trị bằng không, có thể chuẩn hóa riêng về `BigDecimal.ZERO` nếu muốn cách biểu diễn ổn định tuyệt đối.
+`BigDecimal.stripTrailingZeros()` normalizes `10.0` and `10.00` to the same representation before the record generates `equals` and `hashCode`. For zero, you can explicitly normalize to `BigDecimal.ZERO` if an absolutely consistent representation is desired.
 
-### Private constructor khi cần kiểm soát cách tạo
+### Private Constructor When Creation Control Is Needed
 
-Nếu muốn buộc caller sử dụng factory có tên rõ ràng, có thể dùng class thông thường với constructor private:
+If you want to force callers to use a clearly named factory, you can use a regular class with a private constructor:
 
 ```java
 public final class CustomerCode {
@@ -206,39 +206,39 @@ public final class CustomerCode {
 }
 ```
 
-Quy tắc chữ hoa và mẫu mã trong ví dụ chỉ phù hợp nếu nghiệp vụ xác nhận mã không phân biệt hoa thường và có cấu trúc đó. Không được tự chuẩn hóa dữ liệu theo một giả định kỹ thuật nếu điều đó làm thay đổi ý nghĩa hoặc mã đã cấp.
+The uppercase rule and pattern in this example are only appropriate if the business confirms codes are case-insensitive and follow that structure. You must not normalize data based on a technical assumption if doing so alters the meaning or an already issued code.
 
-## 4. Chọn giữa constructor, factory và phương thức parse
+## 4. Choosing Between Constructor, Factory, and Parse Method
 
-Không có một cách tạo duy nhất phù hợp với mọi value object. Chọn theo ý nghĩa và cách xử lý lỗi mong muốn.
+There is no single creation style that fits every value object. Choose based on the intended meaning and error-handling approach.
 
-| Cách tạo | Phù hợp khi | Ví dụ |
+| Creation Style | Suitable When | Example |
 | --- | --- | --- |
-| Constructor công khai có validation | Kiểu nhỏ, chỉ có một cách tạo tự nhiên, quy tắc ngắn gọn | `new DateRange(start, end)` |
-| Static factory | Cần tên diễn đạt rõ, nhiều biến thể hoặc chuẩn hóa | `Money.of(amount, currency)` |
-| Named factory | Các cách tạo có ngữ nghĩa khác nhau | `DateRange.ofInclusiveDates(...)`, `Percentage.ofPercent(...)` |
-| Parse factory | Đầu vào là chuỗi hoặc định dạng bên ngoài | `CustomerCode.parse(raw)` |
-| Factory trả kết quả | Dữ liệu người dùng có thể sai thường xuyên và caller muốn xử lý lỗi theo kiểu dữ liệu | `EmailAddress.tryCreate(raw)` trả `Result` hoặc `Either` |
+| Public validating constructor | Small type, single natural way to construct, concise rules | `new DateRange(start, end)` |
+| Static factory | Need expressive naming, multiple variants, or normalization | `Money.of(amount, currency)` |
+| Named factory | Creation modes carry distinct semantics | `DateRange.ofInclusiveDates(...)`, `Percentage.ofPercent(...)` |
+| Parse factory | Input is a string or external format | `CustomerCode.parse(raw)` |
+| Result-returning factory | User input may fail frequently and caller wants typed error handling | `EmailAddress.tryCreate(raw)` returning `Result` or `Either` |
 
-Không nên tạo một lớp factory riêng cho mọi value object nếu nó chỉ chuyển tiếp `new`. Factory có ích khi nó thể hiện chính sách tạo, chuyển đổi hoặc xử lý lỗi có ý nghĩa.
+Do not create a separate factory class for every value object if it merely forwards to `new`. A factory is useful when it expresses meaningful creation policies, conversions, or error handling.
 
-### Parse và validation là hai việc khác nhau
+### Parsing and Validation Are Two Separate Concerns
 
-Parse chuyển dữ liệu thô thành kiểu dữ liệu có cấu trúc. Validation kiểm tra giá trị đó có hợp lệ theo miền hay không.
+Parsing converts raw data into a structured data type. Validation checks whether that value is valid according to the domain.
 
-Ví dụ:
+Examples:
 
-- Chuỗi `2026-02-30` không parse được thành `LocalDate`.
-- Hai ngày parse thành công nhưng `start` sau `end` tạo thành `DateRange` không hợp lệ.
-- Chuỗi `"-5"` parse được thành số lượng nhưng có thể không hợp lệ trong một `OrderLine`.
+- The string `2026-02-30` cannot be parsed into a `LocalDate`.
+- Two dates parse successfully, but `start` after `end` forms an invalid `DateRange`.
+- The string `"-5"` parses as a quantity, yet may be invalid inside an `OrderLine`.
 
-Giữ hai bước rõ ràng giúp thông báo lỗi chính xác và tránh đưa chi tiết HTTP/JSON vào domain model.
+Keeping these two steps distinct produces accurate error messages and prevents HTTP/JSON details from leaking into the domain model.
 
-## 5. Tính bất biến (immutability)
+## 5. Immutability
 
-Value object thường nên bất biến: sau khi được tạo, các giá trị cấu thành không thay đổi. Nếu cần một giá trị mới, tạo instance mới.
+Value objects should typically be immutable: once created, their constituent values do not change. If a new value is needed, create a new instance.
 
-Ví dụ:
+Example:
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -259,19 +259,19 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-`add` trả về một `Money` mới; cả hai giá trị đầu vào giữ nguyên. Trong ví dụ sản xuất, constructor còn cần áp dụng chính sách độ chính xác và làm tròn phù hợp với loại tiền tệ và miền nghiệp vụ.
+`add` returns a new `Money`; both input values remain unchanged. In a production example, the constructor would also apply precision and rounding policies appropriate for the currency and business domain.
 
-### Vì sao bất biến hữu ích?
+### Why Is Immutability Useful?
 
-- Không cần lo một nơi khác âm thầm sửa giá trị sau khi đã kiểm tra.
-- Có thể chia sẻ instance giữa nhiều đối tượng mà ít rủi ro tác dụng phụ.
-- Equality và hash code ổn định trong suốt vòng đời.
-- Dễ dùng trong collection, cache và xử lý đồng thời.
-- Mỗi phương thức biến đổi có thể thể hiện rõ giá trị mới được tạo ra.
+- No need to worry about another place silently mutating the value after validation.
+- Instances can be shared across multiple objects with low risk of side effects.
+- Equality and hash codes remain stable throughout the lifetime.
+- Easy to use in collections, caches, and concurrent processing.
+- Each transforming method clearly expresses the new value produced.
 
-### Record không tự bảo đảm bất biến sâu
+### Records Do Not Guarantee Deep Immutability
 
-Java record có field `final`, nhưng nếu field chứa một collection mutable thì nội dung collection vẫn có thể bị thay đổi. Cần sao chép phòng vệ:
+A Java record has `final` fields, but if a field holds a mutable collection, the collection's contents can still be modified. Defensive copying is required:
 
 ```java
 public record ProductTags(List<String> values) {
@@ -282,57 +282,57 @@ public record ProductTags(List<String> values) {
 }
 ```
 
-`List.copyOf` tạo một danh sách không thể sửa thông qua tham chiếu trả về. Nếu phần tử bên trong cũng mutable, vẫn cần bảo vệ chúng hoặc chọn kiểu phần tử bất biến. Tương tự, không nên trả ra mảng nội bộ hoặc object mutable mà caller có thể sửa.
+`List.copyOf` creates a list that cannot be modified through the returned reference. If elements inside are also mutable, you still need to protect them or choose immutable element types. Likewise, do not return internal arrays or mutable objects that callers can modify.
 
-## 6. Equality theo giá trị
+## 6. Value-Based Equality
 
-Hai value object được xem là bằng nhau khi các thuộc tính có ý nghĩa của chúng bằng nhau theo quy tắc của miền. Chúng không cần một ID riêng để phân biệt.
+Two value objects are considered equal when their meaningful attributes are equal according to domain rules. They do not need a separate ID to distinguish them.
 
-Ví dụ, hai `DateRange` có cùng ngày bắt đầu và ngày kết thúc biểu diễn cùng một khoảng thời gian. Hai `Money` có cùng số tiền và loại tiền tệ biểu diễn cùng một giá trị tiền.
+For example, two `DateRange` instances with the same start date and end date represent the same time period. Two `Money` instances with the same amount and currency represent the same monetary value.
 
-Với Java record, `equals` và `hashCode` được sinh dựa trên các component. Với class thông thường, cần triển khai hai phương thức nhất quán theo đúng các thuộc tính định nghĩa giá trị.
+With Java records, `equals` and `hashCode` are generated based on the components. With regular classes, both methods must be implemented consistently using the exact attributes that define the value.
 
-### Cẩn trọng với BigDecimal
+### Be Careful with BigDecimal
 
-`BigDecimal.equals` phân biệt scale: `new BigDecimal("10.0")` không bằng `new BigDecimal("10.00")` theo `equals`, dù `compareTo` cho kết quả bằng nhau. Vì vậy, value object chứa `BigDecimal` cần có quy tắc chuẩn hóa hoặc equality phù hợp.
+`BigDecimal.equals` distinguishes scale: `new BigDecimal("10.0")` is not equal to `new BigDecimal("10.00")` under `equals`, even though `compareTo` considers them equal. Therefore, value objects containing `BigDecimal` need appropriate normalization or equality rules.
 
-Một số lựa chọn:
+Several options:
 
-- Chuẩn hóa scale trong constructor theo đơn vị nghiệp vụ.
-- Dùng `stripTrailingZeros()` nếu scale không mang ý nghĩa.
-- Triển khai equality dựa trên `compareTo` nếu miền xem các scale khác nhau là cùng giá trị, đồng thời triển khai `hashCode` tương thích.
+- Normalize scale in the constructor according to the business unit.
+- Use `stripTrailingZeros()` if scale carries no meaning.
+- Implement equality based on `compareTo` if the domain treats different scales as the same value, while implementing a compatible `hashCode`.
 
-Với `Money`, scale có thể phụ thuộc loại tiền tệ. Nếu nghiệp vụ yêu cầu hai giá trị `10.0 USD` và `10.00 USD` bằng nhau, nên chuẩn hóa về số chữ số thập phân đã chọn trước khi equality được dùng.
+For `Money`, scale may depend on the currency. If the business requires `10.0 USD` and `10.00 USD` to be equal, normalize to the chosen number of decimal places before equality is used.
 
-### Không dùng identity cho value object
+### Do Not Use Identity for Value Objects
 
-Không nên thêm UUID chỉ để phân biệt hai `Money` hoặc hai `DateRange` giống nhau. Nếu một khái niệm cần được theo dõi riêng qua thời gian, có vòng đời và cần phân biệt hai instance có cùng thuộc tính, có thể đó là entity thay vì value object.
+Do not add a UUID just to distinguish two identical `Money` or `DateRange` values. If a concept must be tracked individually over time, has a lifecycle, and needs to distinguish two instances with the same attributes, it may be an entity rather than a value object.
 
-## 7. Chuẩn hóa dữ liệu và canonical representation
+## 7. Data Normalization and Canonical Representation
 
-Chuẩn hóa (normalization) biến những cách biểu diễn được xem là tương đương thành một dạng thống nhất. Nó giúp equality, tìm kiếm, lưu trữ và so sánh ổn định hơn.
+Normalization turns representations considered equivalent into a single unified form. It makes equality, searching, persistence, and comparison more predictable.
 
-Ví dụ có thể chuẩn hóa:
+Examples that can be normalized:
 
-- Xóa khoảng trắng đầu/cuối của mã nếu khoảng trắng đó không có ý nghĩa.
-- Chuyển mã không phân biệt hoa thường về một dạng chuẩn.
-- Quy định scale của số tiền theo tiền tệ.
-- Chuẩn hóa đơn vị đo về đơn vị cơ sở nếu miền định nghĩa phép quy đổi.
-- Chuẩn hóa thời điểm về một quy ước múi giờ nếu nghiệp vụ coi chúng là cùng một instant.
+- Trimming leading/trailing whitespace on codes if whitespace carries no meaning.
+- Converting case-insensitive codes to a canonical case.
+- Standardizing the scale of monetary amounts by currency.
+- Normalizing units of measure to a base unit if the domain defines conversions.
+- Normalizing timestamps to a time-zone convention if the business treats them as the same instant.
 
-Không nên chuẩn hóa một cách mù quáng. Tên người, địa chỉ, mã đối tác hoặc email có thể có quy tắc riêng. Chuyển chữ thường, xóa dấu, bỏ số 0 đầu hoặc đổi múi giờ có thể làm mất thông tin. Nếu cần giữ cả giá trị gốc để hiển thị hoặc kiểm toán, hãy mô hình hóa riêng giá trị nhập và giá trị chuẩn hóa.
+Do not normalize blindly. People's names, addresses, partner codes, or emails may have specific rules. Lowercasing, stripping accents, dropping leading zeros, or converting time zones can lose information. If both the original value for display/auditing and the normalized value are needed, model the raw input and normalized value separately.
 
-### Giá trị và đơn vị phải đi cùng nhau
+### Values and Units Must Travel Together
 
-`100` không cho biết đó là 100 đồng, 100 đô la, 100 kilogram hay 100 sản phẩm. Một value object nên giữ đơn vị hoặc loại tiền tệ khi chúng ảnh hưởng đến ý nghĩa.
+`100` does not tell you whether it is 100 VND, 100 USD, 100 kilograms, or 100 items. A value object should retain the unit or currency whenever they affect meaning.
 
-Ví dụ, không thể cộng `5 kg` với `3 pieces` chỉ vì cả hai đều chứa một số. Cũng không thể cộng `10 USD` với `10 EUR` nếu chưa có quy tắc quy đổi. Việc giữ đơn vị trong kiểu dữ liệu giúp ngăn lỗi ngay tại API của mô hình.
+For example, you cannot add `5 kg` to `3 pieces` just because both contain a number. Nor can you add `10 USD` to `10 EUR` without a conversion rule. Keeping the unit in the data type prevents errors right at the model's API.
 
-## 8. Ví dụ đầy đủ: Money và Quantity
+## 8. Complete Examples: Money and Quantity
 
 ### Money
 
-`Money` cần giữ cả số tiền và tiền tệ. Constructor dưới đây kiểm tra null và chuẩn hóa số chữ số thập phân theo tiền tệ ISO mà Java hỗ trợ:
+`Money` needs to keep both the amount and the currency. The constructor below checks for null and normalizes decimal places according to the ISO currency supported by Java:
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -369,13 +369,13 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-`RoundingMode.UNNECESSARY` yêu cầu không cần làm tròn để đưa số tiền về scale chuẩn; nếu phải loại bỏ chữ số khác không, việc tạo thất bại. Đây là lựa chọn nghiêm ngặt để minh họa. Một miền có thể cần factory nhận rõ `RoundingMode` hoặc một chính sách làm tròn do nghiệp vụ quy định. Không nên âm thầm làm tròn trong constructor nếu người gọi không biết.
+`RoundingMode.UNNECESSARY` requires that no rounding is needed to bring the amount to the standard scale; if non-zero digits would have to be dropped, creation fails. This is a strict choice for illustration. A domain might need a factory that explicitly accepts a `RoundingMode` or a business-defined rounding policy. You should not silently round inside a constructor without the caller knowing.
 
-`Currency.getDefaultFractionDigits()` là quy tắc mặc định của mã tiền tệ trong thư viện Java, không thay thế hoàn toàn chính sách tiền tệ của mọi sản phẩm tài chính. Một số loại tài sản, đơn vị kế toán hoặc quy trình có precision riêng; khi đó cần mô hình hóa quy tắc cụ thể.
+`Currency.getDefaultFractionDigits()` is the default rule for currency codes in Java's library and does not completely replace the currency policies of every financial product. Some asset types, accounting units, or workflows have custom precision; in such cases, model the specific rules explicitly.
 
 ### Quantity
 
-`Quantity` giữ số lượng cùng đơn vị đo. Ví dụ đơn giản dưới đây cho phép giá trị không âm và chỉ cộng hai quantity cùng đơn vị:
+`Quantity` holds an amount together with a unit of measure. The simple example below allows non-negative values and only adds two quantities with the same unit:
 
 ```java
 public record Quantity(BigDecimal amount, Unit unit) {
@@ -404,11 +404,11 @@ public enum Unit {
 }
 ```
 
-`Quantity` cho phép 0 vì giá trị này có thể hữu ích trong tồn kho hoặc phép tính. `OrderLine` có thể yêu cầu số lượng lớn hơn 0 vì một dòng hàng đã đặt không thể có số lượng bằng 0. Đây là ví dụ về cách đặt invariant ở đúng mức: quy tắc chung của Quantity ở value object, quy tắc cụ thể của dòng đơn hàng ở entity/aggregate.
+`Quantity` allows 0 because that value can be useful in inventory or calculations. `OrderLine` can require a quantity greater than 0 because an ordered line item cannot have a quantity of 0. This is an example of placing invariants at the right level: general `Quantity` rules in the value object, and line-item-specific rules in the entity/aggregate.
 
-## 9. Kết hợp nhiều value object để biểu diễn một khái niệm
+## 9. Composing Multiple Value Objects to Represent a Concept
 
-Value object có thể chứa các value object khác để tránh dùng primitive rời rạc. Ví dụ, địa chỉ có thể gồm các thành phần đã được mô hình hóa riêng:
+A value object can contain other value objects to avoid disconnected primitives. For example, an address can consist of separately modeled components:
 
 ```java
 public record PostalCode(String value) {
@@ -444,42 +444,42 @@ public record Address(
 }
 ```
 
-Đây chỉ là ví dụ tối giản. Địa chỉ thực tế có cấu trúc khác nhau theo quốc gia; mã bưu chính có thể không tồn tại hoặc có định dạng riêng. Một mô hình tốt cần phản ánh chính sách của các quốc gia mà hệ thống phục vụ thay vì áp dụng một biểu thức chung.
+This is only a minimal example. Real-world addresses differ in structure by country; postal codes may not exist or may follow country-specific formats. A good model should reflect the policies of the countries the system serves rather than applying one universal regex.
 
-Nếu một phần dữ liệu có quy tắc và phép so sánh riêng, nó có thể xứng đáng trở thành value object riêng. Nếu chỉ là chuỗi đơn giản không có ý nghĩa độc lập, giữ nó như thuộc tính có thể rõ ràng hơn.
+If a piece of data has its own rules and comparison semantics, it may deserve its own value object. If it is just a simple string with no independent meaning, keeping it as an attribute can be clearer.
 
-## 10. Tạo value object từ dữ liệu không đáng tin cậy
+## 10. Creating Value Objects from Untrusted Data
 
-Dữ liệu có thể đến từ HTTP request, file import, message broker, database cũ hoặc API của đối tác. Các nguồn này không tự động bảo đảm dữ liệu hợp lệ.
+Data can arrive from HTTP requests, imported files, message brokers, legacy databases, or partner APIs. These sources do not automatically guarantee valid data.
 
-Một quy trình an toàn thường gồm:
+A safe workflow typically includes:
 
-1. **Parse ở biên:** chuyển chuỗi, số và timestamp sang kiểu dữ liệu phù hợp; xử lý định dạng sai.
-2. **Chuẩn hóa có chủ đích:** áp dụng quy tắc về khoảng trắng, chữ hoa/thường, đơn vị hoặc precision đã được xác nhận.
-3. **Tạo value object:** constructor/factory kiểm tra invariant nội tại.
-4. **Thực hiện hành vi miền:** aggregate hoặc domain service áp dụng các quy tắc phụ thuộc vào trạng thái và quan hệ khác.
-5. **Chuyển lỗi phù hợp:** adapter trình bày lỗi cho người dùng hoặc ghi nhận dữ liệu tích hợp không hợp lệ.
+1. **Parse at the boundary:** convert strings, numbers, and timestamps into appropriate data types; handle malformed formats.
+2. **Intentional normalization:** apply confirmed rules for whitespace, letter casing, units, or precision.
+3. **Create the value object:** constructor/factory checks intrinsic invariants.
+4. **Execute domain behavior:** aggregate or domain service applies rules that depend on state and other relationships.
+5. **Translate errors appropriately:** adapter presents errors to the user or records invalid integration data.
 
-### Chọn cách biểu diễn lỗi
+### Choosing How to Represent Errors
 
-Có hai cách thường gặp:
+There are two common approaches:
 
-- **Exception:** phù hợp khi constructor/factory không thể tạo instance hợp lệ và caller cần dừng luồng hiện tại. Dùng exception có thông điệp rõ, tránh trả về null.
-- **Result/Either/Validation:** phù hợp khi dữ liệu đầu vào có thể sai thường xuyên và ứng dụng muốn gom nhiều lỗi để hiển thị hoặc xử lý. Kiểu kết quả cần biểu diễn rõ thành công hoặc danh sách lỗi.
+- **Exception:** suitable when a constructor/factory cannot create a valid instance and the caller should abort the current flow. Use exceptions with clear messages; avoid returning null.
+- **Result/Either/Validation:** suitable when input data may frequently be invalid and the application wants to collect multiple errors for display or handling. The result type should clearly represent success or a list of errors.
 
-Ví dụ một factory trả về `Optional` có thể báo tạo thất bại, nhưng thường không đủ thông tin để giải thích nguyên nhân. Nếu cần thông báo cụ thể, dùng kiểu `Result<EmailAddress, ValidationError>` hoặc một cấu trúc tương đương.
+For example, a factory returning `Optional` can signal creation failure, but usually lacks sufficient information to explain the cause. If specific messages are needed, use a `Result<EmailAddress, ValidationError>` type or an equivalent structure.
 
-Không nên có một value object “không hợp lệ” với cờ `isValid=false` rồi để mọi caller nhớ kiểm tra. Cách đó làm mất lợi ích chính của kiểu dữ liệu: sự tồn tại của instance phải là bằng chứng nó đã qua kiểm tra.
+You should not have an "invalid" value object with an `isValid=false` flag and rely on every caller to remember to check it. That defeats the primary benefit of the type: the mere existence of an instance should prove it has passed validation.
 
-### Kiểm tra ở nhiều lớp nhưng không lặp quy tắc
+### Validating Across Layers Without Duplicating Rules
 
-Presentation có thể kiểm tra trường bắt buộc để phản hồi sớm. Value object vẫn phải kiểm tra invariant của nó vì nó có thể được tạo từ nhiều đường khác nhau. Hai bước có mục đích khác nhau: kiểm tra giao thức giúp phản hồi thân thiện; kiểm tra miền bảo vệ mô hình bất kể nguồn dữ liệu.
+The presentation layer may check required fields for early feedback. The value object must still check its invariants because it can be constructed from many different entry points. The two checks serve different purposes: protocol validation provides friendly feedback; domain validation protects the model regardless of data source.
 
-## 11. Value object trong Entity và Aggregate
+## 11. Value Objects in Entities and Aggregates
 
-Value object thường là thành phần của entity hoặc aggregate. Entity sở hữu vòng đời; value object mô tả những giá trị mà entity sử dụng.
+Value objects are typically components of an entity or aggregate. The entity owns the lifecycle; value objects describe the values the entity uses.
 
-Ví dụ, `Order` có thể chứa `Money total`, `Address deliveryAddress` và danh sách `OrderLine`. Khi khách đổi địa chỉ giao trước khi đơn được xác nhận, aggregate có thể thay toàn bộ `Address` bằng một value object mới sau khi kiểm tra trạng thái đơn.
+For example, `Order` can contain `Money total`, `Address deliveryAddress`, and a list of `OrderLine`s. When a customer changes the shipping address before the order is confirmed, the aggregate can replace the entire `Address` with a new value object after checking the order status.
 
 ```java
 public final class Order {
@@ -498,11 +498,11 @@ public final class Order {
 }
 ```
 
-`Address` tự bảo vệ tính hợp lệ nội tại của địa chỉ. `Order` quyết định khi nào địa chỉ được phép thay đổi. Đây là hai lớp quy tắc khác nhau và nên được giữ ở đúng nơi sở hữu.
+`Address` protects the intrinsic validity of the address itself. `Order` decides when the address is allowed to change. These are two different layers of rules and should be kept where they belong.
 
-### Thay value object thay vì sửa từng thuộc tính
+### Replacing a Value Object Instead of Mutating Attributes
 
-Với value object bất biến, thay đổi một phần giá trị thường tạo một instance mới:
+With immutable value objects, changing part of a value usually creates a new instance:
 
 ```java
 Address updatedAddress = new Address(
@@ -515,41 +515,41 @@ Address updatedAddress = new Address(
 order.changeDeliveryAddress(updatedAddress);
 ```
 
-Aggregate quyết định có chấp nhận giá trị mới hay không. Nếu thay đổi được chấp nhận, nó thay tham chiếu đến value object cũ bằng value object mới. Những nơi khác đang giữ giá trị cũ không bị thay đổi ngoài ý muốn.
+The aggregate decides whether to accept the new value. If the change is accepted, it replaces the reference to the old value object with the new value object. Other places holding the old value are not unintentionally modified.
 
-## 12. Lưu trữ và khôi phục value object
+## 12. Persisting and Reconstituting Value Objects
 
-Value object không nhất thiết cần một bảng riêng hoặc một khóa chính. Cách lưu trữ phụ thuộc vào cấu trúc miền và công nghệ persistence:
+A value object does not necessarily need its own table or primary key. How it is persisted depends on the domain structure and persistence technology:
 
-- Lưu các thuộc tính như cột trong bảng của entity/aggregate.
-- Dùng embedded value hoặc owned type nếu ORM hỗ trợ.
-- Lưu dưới dạng JSON/document nếu phù hợp với truy vấn và vòng đời dữ liệu.
-- Dùng bảng riêng khi cần cấu trúc lưu trữ đó, nhưng không vì thế mà value object tự động trở thành entity miền.
+- Store attributes as columns in the owning entity/aggregate's table.
+- Use an embedded value or owned type if the ORM supports it.
+- Store as JSON/document if appropriate for querying and data lifecycle.
+- Use a separate table when that storage structure is needed, without thereby turning the value object into a domain entity.
 
-Điều quan trọng là khi đọc dữ liệu trở lại, hệ thống phải khôi phục qua constructor/factory hoặc cơ chế tương đương để bất biến được kiểm tra. Đừng để ORM hoặc deserializer tạo một instance có thể bỏ qua validation rồi đưa thẳng vào domain.
+What matters is that when reading data back, the system reconstitutes it via a constructor/factory or equivalent mechanism so invariants are checked. Do not let an ORM or deserializer instantiate an object bypassing validation and pass it straight into the domain.
 
-### Persistence mapping không quyết định bản chất miền
+### Persistence Mapping Does Not Determine Domain Nature
 
-Một value object có thể được lưu thành nhiều cột; một entity có thể được lưu trong một bảng; một bảng có thể chứa dữ liệu của nhiều khái niệm. Cấu trúc database không tự quyết định đối tượng nào là entity hay value object. Bản chất được xác định bởi định danh, ý nghĩa, vòng đời và quy tắc nghiệp vụ.
+A value object can be stored across multiple columns; an entity can be stored in one table; one table can contain data for multiple concepts. Database structure does not decide which object is an entity or a value object. Its nature is determined by identity, meaning, lifecycle, and business rules.
 
-Nếu dùng JPA `@Embeddable`, cần xem cách ORM khởi tạo, truy cập field và xử lý null. Có thể dùng mapper để tạo domain value object đã hợp lệ từ persistence representation. Với dữ liệu lịch sử không còn thỏa quy tắc hiện tại, cần migration hoặc một chính sách tương thích có chủ đích, không âm thầm bỏ qua invariant.
+If using JPA `@Embeddable`, inspect how the ORM instantiates, accesses fields, and handles nulls. You can use a mapper to build a validated domain value object from its persistence representation. For historical data that no longer satisfies current rules, use a migration or an intentional compatibility policy rather than silently bypassing invariants.
 
-## 13. Kiểm thử value object
+## 13. Testing Value Objects
 
-Value object thường rất phù hợp với unit test vì không cần database, Spring context hoặc message broker.
+Value objects are usually well suited for unit tests because they do not require a database, Spring context, or message broker.
 
-Các nhóm kiểm thử nên có:
+Test categories to include:
 
-- **Giá trị hợp lệ:** constructor/factory tạo được instance cho các trường hợp chuẩn.
-- **Biên hợp lệ:** giá trị nhỏ nhất/lớn nhất, ngày bắt đầu/kết thúc sát nhau, số tiền đúng precision.
-- **Giá trị không hợp lệ:** null, chuỗi rỗng, khoảng ngày đảo ngược, số lượng âm hoặc tiền tệ không phù hợp.
-- **Equality:** hai instance có cùng giá trị được xem là bằng nhau; khác đơn vị hoặc thuộc tính có ý nghĩa thì không bằng.
-- **Hash code:** các instance bằng nhau phải có hash code bằng nhau.
-- **Immutability:** thao tác trả về giá trị mới và không làm thay đổi instance cũ; collection đầu vào không thể sửa nội dung nội bộ.
-- **Normalization:** các cách biểu diễn được miền xem là tương đương được chuẩn hóa nhất quán.
-- **Phép toán:** cộng tiền khác tiền tệ bị từ chối; cộng quantity khác đơn vị bị từ chối.
+- **Valid values:** constructor/factory creates instances for standard cases.
+- **Valid boundaries:** minimum/maximum values, adjacent start/end dates, exact currency precision.
+- **Invalid values:** null, empty strings, inverted date ranges, negative quantities, or unsupported currencies.
+- **Equality:** two instances with the same value are equal; differing units or meaningful attributes are not equal.
+- **Hash code:** equal instances must have equal hash codes.
+- **Immutability:** operations return new values and do not alter old instances; mutating an input collection cannot alter internal contents.
+- **Normalization:** representations considered equivalent by the domain are normalized consistently.
+- **Operations:** adding money with different currencies is rejected; adding quantities with different units is rejected.
 
-Ví dụ kiểm thử `DateRange`:
+Example test for `DateRange`:
 
 ```java
 class DateRangeTest {
@@ -576,55 +576,55 @@ class DateRangeTest {
 }
 ```
 
-Kiểm thử xác nhận hợp đồng của kiểu dữ liệu. Nếu quy tắc ngày thay đổi, các test này giúp đội phát hiện ảnh hưởng ở mọi nơi sử dụng `DateRange`.
+Tests verify the type's contract. If date rules change, these tests help the team detect impacts everywhere `DateRange` is used.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Để instance không hợp lệ tồn tại:** tạo object trước rồi yêu cầu caller nhớ gọi `validate()`.
-- **Dùng setter cho value object:** trạng thái có thể thay đổi sau khi đã qua kiểm tra và equality/hash code có thể mất ổn định.
-- **Dùng primitive dù có ý nghĩa miền rõ:** `BigDecimal` không thể tự ngăn cộng hai loại tiền tệ khác nhau.
-- **Bọc mọi primitive thành class:** tạo thêm kiểu không có ý nghĩa hoặc quy tắc, làm mô hình nặng hơn.
-- **Đặt mọi quy tắc vào value object:** quy tắc phụ thuộc trạng thái aggregate, actor hoặc chính sách chiến dịch bị đặt sai chỗ.
-- **Chuẩn hóa dữ liệu quá mức:** xóa thông tin hoặc thay đổi ý nghĩa vì giả định rằng các giá trị trông giống nhau là tương đương.
-- **Quên đơn vị:** lưu `amount` mà không có currency hoặc unit khiến phép toán không an toàn.
-- **Bỏ qua equality của BigDecimal:** `10.0` và `10.00` có thể không bằng nhau theo `equals` nếu chưa chuẩn hóa.
-- **Tin rằng record luôn immutable sâu:** field `final` không ngăn collection mutable bị sửa.
-- **Để ORM bỏ qua invariant:** dữ liệu persistence được tạo thành domain object mà không chạy validation.
-- **Dùng ID cho value object:** thêm định danh dù ý nghĩa của đối tượng chỉ phụ thuộc vào giá trị.
-- **Làm tròn âm thầm:** constructor thay đổi số tiền mà không thể hiện chính sách làm tròn của nghiệp vụ.
+- **Allowing invalid instances to exist:** creating the object first and requiring callers to remember to call `validate()`.
+- **Using setters on value objects:** state can change after validation and equality/hash code can become unstable.
+- **Using primitives despite clear domain meaning:** `BigDecimal` cannot prevent adding two different currencies on its own.
+- **Wrapping every primitive in a class:** adding types with no meaning or rules, making the model heavier.
+- **Putting all rules in the value object:** rules depending on aggregate state, actors, or campaign policies are misplaced.
+- **Over-normalizing data:** erasing information or altering meaning by assuming similar-looking values are equivalent.
+- **Forgetting units:** storing `amount` without currency or unit makes operations unsafe.
+- **Ignoring `BigDecimal` equality:** `10.0` and `10.00` may not be equal under `equals` if not normalized.
+- **Assuming records are always deeply immutable:** `final` fields do not stop mutable collections from being modified.
+- **Letting ORMs bypass invariants:** persistence data is hydrated into domain objects without running validation.
+- **Adding IDs to value objects:** adding an identifier when the object's meaning depends only on its value.
+- **Silent rounding:** constructor alters monetary amounts without expressing the business's rounding policy.
 
-## 15. Quy trình thiết kế một value object
+## 15. Process for Designing a Value Object
 
-Khi nhận thấy một nhóm primitive đang đại diện cho khái niệm miền, hãy đi theo các bước:
+When you notice a group of primitives representing a domain concept, follow these steps:
 
-1. **Đặt tên khái niệm:** thuật ngữ nào chuyên gia nghiệp vụ sử dụng và nó có ý nghĩa gì?
-2. **Xác định thuộc tính:** những giá trị nào cấu thành khái niệm và đơn vị nào ảnh hưởng đến ý nghĩa?
-3. **Viết bất biến:** điều kiện nào phải đúng với mọi instance hợp lệ?
-4. **Phân biệt quy tắc:** điều kiện nào thuộc value object, aggregate, application hay biên giao tiếp?
-5. **Chọn cách tạo:** constructor, static factory, named factory hoặc factory trả kết quả.
-6. **Quyết định chuẩn hóa:** giá trị nào tương đương và cần có biểu diễn chuẩn? Có cần giữ giá trị gốc không?
-7. **Thiết kế equality:** thuộc tính nào quyết định hai instance bằng nhau?
-8. **Giữ bất biến:** dùng field final, không cung cấp setter và sao chép phòng vệ collection mutable.
-9. **Xác định phép toán:** chỉ cung cấp phép toán có ý nghĩa và kiểm tra đơn vị/loại giá trị phù hợp.
-10. **Thiết kế persistence:** bảo đảm khôi phục qua đường tạo hợp lệ và không làm rò rỉ chi tiết ORM vào miền.
-11. **Viết test:** kiểm tra trường hợp chuẩn, biên, lỗi, equality, hash code và immutability.
+1. **Name the concept:** what term do domain experts use and what does it mean?
+2. **Identify attributes:** which values constitute the concept and which units affect meaning?
+3. **Write invariants:** which conditions must hold for every valid instance?
+4. **Separate rules:** which conditions belong to the value object, aggregate, application, or communication boundary?
+5. **Choose creation mechanism:** constructor, static factory, named factory, or result-returning factory.
+6. **Decide normalization:** which values are equivalent and need a canonical representation? Does the original value need to be kept?
+7. **Design equality:** which attributes determine whether two instances are equal?
+8. **Preserve immutability:** use final fields, provide no setters, and defensively copy mutable collections.
+9. **Define operations:** provide only meaningful operations and validate unit/value compatibility.
+10. **Design persistence:** ensure reconstitution goes through valid creation paths and avoid leaking ORM details into the domain.
+11. **Write tests:** verify normal cases, boundary cases, failure cases, equality, hash code, and immutability.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Value object có tên theo ngôn ngữ miền.
-- [ ] Nó được xác định bằng giá trị thay vì định danh riêng.
-- [ ] Các thuộc tính bắt buộc và đơn vị đã rõ.
-- [ ] Bất biến nội tại được kiểm tra khi tạo.
-- [ ] Không tồn tại trạng thái nửa hợp lệ hoặc cờ `isValid` phải kiểm tra thủ công.
-- [ ] Constructor/factory không phụ thuộc database, HTTP hoặc framework.
-- [ ] Giá trị được chuẩn hóa theo quy tắc có căn cứ.
-- [ ] Equality và hash code nhất quán với ý nghĩa miền.
-- [ ] Không có setter hoặc tham chiếu mutable làm thay đổi instance.
-- [ ] Các phép toán kiểm tra đơn vị, tiền tệ và precision.
-- [ ] Aggregate sở hữu các quy tắc phụ thuộc trạng thái và quan hệ bên ngoài value object.
-- [ ] Persistence/deserialization khôi phục qua validation.
-- [ ] Unit test bao phủ trường hợp hợp lệ, không hợp lệ và biên.
+- [ ] The value object is named in the domain language.
+- [ ] It is identified by value rather than by a separate identifier.
+- [ ] Required attributes and units are clear.
+- [ ] Intrinsic invariants are checked upon creation.
+- [ ] No half-valid state or `isValid` flag requiring manual checks exists.
+- [ ] Constructors/factories do not depend on a database, HTTP, or framework.
+- [ ] Values are normalized according to justified rules.
+- [ ] Equality and hash code are consistent with domain meaning.
+- [ ] No setters or mutable references can alter the instance.
+- [ ] Operations validate units, currencies, and precision.
+- [ ] Aggregates own rules that depend on state and relationships outside the value object.
+- [ ] Persistence/deserialization reconstitutes objects through validation.
+- [ ] Unit tests cover valid, invalid, and boundary cases.
 
-## Kết luận
+## Conclusion
 
-Value object giúp mô hình hóa các khái niệm được xác định bởi giá trị và gom dữ liệu cùng bất biến vào một kiểu có ý nghĩa. Khi constructor hoặc factory chỉ tạo ra instance hợp lệ, đối tượng bất biến và equality phản ánh đúng ngữ nghĩa, các lớp sử dụng có thể dựa vào một hợp đồng rõ ràng. Hãy đặt bất biến nội tại trong value object, giữ quy tắc phụ thuộc trạng thái ở aggregate hoặc application, và bảo đảm mọi đường khôi phục dữ liệu đều tôn trọng cùng điều kiện. Cách làm này giúp mô hình miền an toàn hơn, dễ kiểm thử và diễn đạt nghiệp vụ chính xác hơn.
+Value objects help model concepts defined by value and bundle data together with invariants into a meaningful type. When constructors or factories only produce valid instances, objects are immutable, and equality reflects true semantics, consuming classes can rely on a clear contract. Keep intrinsic invariants inside the value object, place state-dependent rules in aggregates or the application layer, and ensure every data reconstitution path respects the same conditions. This approach makes the domain model safer, easier to test, and more accurate in expressing the business.

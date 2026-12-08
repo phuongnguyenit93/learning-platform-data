@@ -1,105 +1,105 @@
-# Kiểu dữ liệu trả về giữa Lua và RESP trong Redis
+# Return Data Types Between Lua and RESP in Redis
 
-Khi dùng `EVAL`, `EVALSHA` hoặc **Redis Functions** (`FCALL`), ứng dụng gửi một chương trình Lua đến Redis. Chương trình này gọi những lệnh Redis như `GET`, `HGETALL`, `SMEMBERS`, `INCR`, xử lý kết quả trong Lua rồi trả một giá trị về client. Có ít nhất **hai lần chuyển đổi kiểu dữ liệu** trên đường đi, và chúng không nhất thiết sử dụng cùng phiên bản giao thức.
+When using `EVAL`, `EVALSHA`, or **Redis Functions** (`FCALL`), an application sends a Lua program to Redis. That program invokes Redis commands like `GET`, `HGETALL`, `SMEMBERS`, or `INCR`, processes results in Lua, and returns a value to the client. There are at least **two type conversions** along the path, and they do not necessarily use the same protocol version.
 
-Đó là nguồn gốc của những lỗi rất thực tế: một field không tồn tại được chuyển thành `false` thay vì `nil` trong Lua; `0` lại được đánh giá là **truthy**; số thập phân trả trực tiếp bị cắt phần lẻ; một Lua table có field đặt tên không biến thành JSON object; một mảng chứa lỗ `nil` bị cắt; hoặc cùng một script có thể được Java client diễn giải khác nhau khi dùng RESP2 và RESP3.
+This is the root of very real bugs: a missing field becomes `false` rather than `nil` in Lua; `0` evaluates as **truthy**; a decimal number returned directly gets truncated; a Lua table with named fields does not automatically become a JSON object; an array containing a `nil` hole gets truncated; or the same script is interpreted differently by a Java client under RESP2 vs. RESP3.
 
-Bài thuộc chương **Lua và Functions** của mô-đun Redis, phục vụ việc thiết kế giao dịch nguyên tử, access control, cache, đồng thời, Redis Cluster và ứng dụng Java. Trọng tâm là **giao kèo dữ liệu đầu ra** giữa Redis command, Lua runtime, RESP và client, thay vì chỉ học cú pháp Lua.
+This lesson belongs to the **Lua and Functions** chapter of the Redis module, supporting atomic transaction design, access control, caching, concurrency, Redis Cluster, and Java applications. The focus is the **output data contract** between Redis commands, the Lua runtime, RESP, and the client, rather than Lua syntax alone.
 
-> **Phạm vi phiên bản:** Các quy tắc cơ bản áp dụng cho scripting Lua của Redis. RESP3 và `redis.setresp(3)` có từ Redis 6.0; một số kiểu phản hồi nâng cao như big number/verbatim string được hỗ trợ trong Lua từ Redis 7.0. Redis Functions (`FUNCTION LOAD`/`FCALL`) xuất hiện từ Redis 7.0. Cần kiểm tra phiên bản Redis và driver Java thật trong dự án trước khi dùng ví dụ nâng cao.
+> **Version scope:** The core rules apply to Redis Lua scripting. RESP3 and `redis.setresp(3)` were introduced in Redis 6.0; certain advanced reply types such as big numbers and verbatim strings are supported in Lua starting in Redis 7.0. Redis Functions (`FUNCTION LOAD`/`FCALL`) appeared in Redis 7.0. Always check your project's actual Redis version and Java driver before using advanced examples.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ được luồng **Redis command → RESP → Lua → RESP → Java/CLI**, chỉ rõ điểm chuyển kiểu.
-2. Phân biệt **RESP2** và **RESP3**, cũng như hai vai trò riêng của `redis.setresp(3)` và `HELLO 3`/`redis-cli -3`.
-3. Đọc đúng các kiểu Lua nhận từ `redis.call()`/`redis.pcall()`: number, string, table, false/nil, status và error.
-4. Dự đoán kết quả khi Lua trả number thập phân, boolean, table dạng mảng, table có key đặt tên hoặc table chứa `nil`.
-5. Trả về **status**, **error**, **array**, **map**, **set**, **double** và **JSON string** theo mục đích ứng dụng.
-6. Tránh những sai lầm như `if redis.call('EXISTS', key) then` hoặc xem Lua table là JSON object.
-7. Biết lúc nào cần `redis.setresp(3)` để nhận RESP3 map/set/double **trong Lua**, và khi nào client phải dùng RESP3 để bảo toàn kiểu phản hồi ra ngoài.
-8. Thiết kế hợp đồng response ổn định cho Lua/Functions được gọi từ Java Lettuce/Jedis.
-9. Nhận biết giới hạn nguyên tử, lỗi runtime, Redis Cluster, hiệu năng và các trường hợp cần benchmark/kiểm thử tích hợp.
+1. Diagram the flow **Redis command → RESP → Lua → RESP → Java/CLI**, pinpointing each type-conversion boundary.
+2. Distinguish **RESP2** and **RESP3**, as well as the separate roles of `redis.setresp(3)` and `HELLO 3`/`redis-cli -3`.
+3. Read the exact Lua types returned by `redis.call()`/`redis.pcall()`: number, string, table, false/nil, status, and error.
+4. Predict outcomes when Lua returns decimal numbers, booleans, array tables, keyed tables, or tables containing `nil`.
+5. Return **status**, **error**, **array**, **map**, **set**, **double**, and **JSON string** replies purposefully.
+6. Avoid pitfalls such as `if redis.call('EXISTS', key) then` or treating Lua tables as JSON objects.
+7. Know when to call `redis.setresp(3)` to receive RESP3 maps/sets/doubles **inside Lua**, and when the client must use RESP3 to preserve outbound reply types.
+8. Design stable response contracts for Lua/Functions invoked from Java Lettuce/Jedis.
+9. Recognize atomicity boundaries, runtime errors, Redis Cluster rules, performance overhead, and scenarios requiring benchmarks/integration tests.
 
-## 2. RESP là gì, và chuyển kiểu xảy ra ở đâu?
+## 2. What Is RESP, and Where Does Type Conversion Happen?
 
-**Redis Serialization Protocol (RESP)** là giao thức Redis dùng để biểu diễn command và reply trên kết nối mạng. RESP2 có integer, bulk string, status, error, array và null. RESP3 mở rộng thêm Boolean, Double, Map, Set, Big Number, Verbatim String và các kiểu phản hồi khác.
+**Redis Serialization Protocol (RESP)** is the protocol Redis uses to encode commands and replies over a network connection. RESP2 has integers, bulk strings, simple statuses, errors, arrays, and nulls. RESP3 adds Booleans, Doubles, Maps, Sets, Big Numbers, Verbatim Strings, and other reply types.
 
-Trong một lệnh thông thường:
+In a normal command:
 
 ```text
 Java client  -- GET key -->  Redis
 Java client  <-- RESP reply -- Redis
 ```
 
-Trong một Lua script:
+Inside a Lua script:
 
 ```mermaid
 flowchart LR
-    Client["Java / redis-cli<br/>EVAL hoặc FCALL"] --> Redis["Redis runtime"]
+    Client["Java / redis-cli<br/>EVAL or FCALL"] --> Redis["Redis runtime"]
     Redis --> Internal["redis.call(command)"]
-    Internal --> R1["Redis command reply<br/>RESP2 mặc định; có thể RESP3"]
-    R1 --> Lua["Chuyển thành giá trị Lua"]
+    Internal --> R1["Redis command reply<br/>RESP2 default; optional RESP3"]
+    R1 --> Lua["Converted to Lua value"]
     Lua --> Ret["return value<br/>Lua → Redis reply"]
-    Ret --> R2["RESP2 hoặc RESP3<br/>theo kết nối client"]
+    Ret --> R2["RESP2 or RESP3<br/>per client connection"]
     R2 --> Client
 ```
 
-**Có hai chiều chuyển đổi khác nhau:**
+**There are two distinct conversion directions:**
 
-1. **Redis reply → Lua:** một lệnh được gọi bằng `redis.call()` hoặc `redis.pcall()` trả về giá trị Lua. Lua script mặc định dùng **quy tắc RESP2** cho phản hồi nội bộ, có thể đổi bằng `redis.setresp(3)`.
-2. **Lua return → client reply:** khi script thực hiện `return`, Redis mã hóa giá trị thành RESP theo **phiên bản mà kết nối client sử dụng** (RESP2 hay RESP3). Không phải cứ gọi `redis.setresp(3)` trong script thì client lập tức được chuyển sang RESP3.
+1. **Redis reply → Lua:** a command invoked with `redis.call()` or `redis.pcall()` returns a Lua value. Lua scripts default to **RESP2 rules** for internal replies, which can be switched with `redis.setresp(3)`.
+2. **Lua return → client reply:** when the script executes `return`, Redis encodes the value into RESP according to **the protocol version used by the client connection** (RESP2 or RESP3). Calling `redis.setresp(3)` inside a script does not switch the client connection to RESP3.
 
-Hai việc chọn phiên bản này độc lập về mặt ý nghĩa. Một client RESP3 vẫn có thể gọi script đang nhận phản hồi nội bộ theo RESP2 mặc định.
+These two version choices are conceptually independent. A RESP3 client can still call a script whose internal command replies use default RESP2.
 
-### 2.1. Nhận diện vài kiểu trên dây
+### 2.1. Identifying Wire Types
 
-| Kiểu reply | RESP2 | RESP3 | Ví dụ ý nghĩa |
+| Reply type | RESP2 | RESP3 | Example meaning |
 | --- | --- | --- | --- |
-| Integer | Có | Có | `INCR` trả số nguyên |
-| Bulk string | Có | Có | `GET` trả chuỗi |
-| Simple status | Có | Có | `SET` trả trạng thái `OK` |
-| Error | Có | Có, thêm loại lỗi khác | `WRONGTYPE` |
-| Array | Có | Có | `LRANGE` |
-| Null | Có dạng null bulk/array | Có null riêng | Key không tồn tại |
-| Boolean | Không có kiểu boolean riêng | Có | `true`/`false` |
-| Double | Không có kiểu double riêng | Có | Số thực có type riêng |
-| Map | Không có kiểu map riêng | Có | `HGETALL` ở RESP3 |
-| Set | Không có kiểu set riêng | Có | `SMEMBERS` ở RESP3 |
-| Big number/verbatim | Không có kiểu riêng | Có | Một số reply nâng cao |
+| Integer | Yes | Yes | `INCR` returns an integer |
+| Bulk string | Yes | Yes | `GET` returns a string |
+| Simple status | Yes | Yes | `SET` returns `OK` status |
+| Error | Yes | Yes, plus more error kinds | `WRONGTYPE` |
+| Array | Yes | Yes | `LRANGE` |
+| Null | Bulk/array null forms | Dedicated null type | Key does not exist |
+| Boolean | No dedicated boolean type | Yes | `true`/`false` |
+| Double | No dedicated double type | Yes | Typed floating-point number |
+| Map | No dedicated map type | Yes | `HGETALL` in RESP3 |
+| Set | No dedicated set type | Yes | `SMEMBERS` in RESP3 |
+| Big number/verbatim | No dedicated types | Yes | Specialized replies |
 
-Cú pháp giao thức thô có ký tự tiền tố như `:` cho integer, `$` cho bulk string, `*` cho array, `%` cho map và `~` cho set. Trong bài lab, **không cần tự ghép các byte RESP**: `redis-cli` và thư viện client thực hiện phần mã hóa/giải mã.
+Raw wire syntax uses prefix characters like `:` for integer, `$` for bulk string, `*` for array, `%` for map, and `~` for set. In labs, **you never need to assemble RESP bytes manually**: `redis-cli` and client libraries handle encoding/decoding.
 
-## 3. Redis command → Lua: quy tắc RESP2 mặc định
+## 3. Redis Command → Lua: Default RESP2 Rules
 
-Khi script không gọi `redis.setresp(3)`, Lua nhận phản hồi lệnh Redis theo quy tắc RESP2.
+When a script does not call `redis.setresp(3)`, Lua receives Redis command replies under RESP2 rules.
 
-| Phản hồi command trong RESP2 | Kiểu Lua nhận được | Ví dụ |
+| Command reply in RESP2 | Lua type received | Example |
 | --- | --- | --- |
 | Integer | `number` | `INCR`, `EXISTS`, `SISMEMBER` |
 | Bulk string | `string` | `GET`, `HGET`, `ZSCORE` |
-| Array | `table` kiểu sequence | `LRANGE`, `SMEMBERS`, `HGETALL` |
-| Status | `table` với field `ok` | `SET` → `{ok='OK'}` |
-| Error qua `redis.pcall` | `table` với field `err` | `{err='WRONGTYPE ...'}` |
-| Null bulk/array | Lua Boolean `false` | `GET` một key không tồn tại |
+| Array | Sequential `table` | `LRANGE`, `SMEMBERS`, `HGETALL` |
+| Status | `table` with `ok` field | `SET` → `{ok='OK'}` |
+| Error via `redis.pcall` | `table` with `err` field | `{err='WRONGTYPE ...'}` |
+| Null bulk/array | Lua Boolean `false` | `GET` on a missing key |
 
-**Lưu ý quyết định:** RESP2 null khi chuyển **vào Lua** là `false`, **không phải `nil`**. Một biến Lua có thể là `false` do Redis `GET` trả null, còn `nil` trong Lua mang ý nghĩa biến/table slot chưa có hoặc không được đặt.
+**Critical note:** RESP2 null entering **Lua** becomes `false`, **not `nil`**. A Lua variable can be `false` because Redis `GET` returned null, whereas `nil` in Lua signifies an unset variable or missing table slot.
 
-### 3.1. `GET` cho key không tồn tại
+### 3.1. GET for a Missing Key
 
 ```bash
 redis-cli -2 EVAL "local v=redis.call('GET',KEYS[1]); return {type(v), v == false and 1 or 0}" 1 demo:lua:missing:12345
 ```
 
-Giả sử key lab này chưa tồn tại, kết quả gồm:
+Assuming this lab key does not exist, the output contains:
 
 ```text
 1) "boolean"
 2) (integer) 1
 ```
 
-`type(v)` là `boolean`, `v == false` là true, và biểu thức chọn giá trị số `1`. Vì thế, ở chế độ mặc định, kiểm tra:
+`type(v)` is `boolean`, `v == false` is true, and the ternary expression picks `1`. Therefore, in default mode, checking:
 
 ```lua
 local v = redis.call('GET', KEYS[1])
@@ -111,35 +111,35 @@ end
 return v
 ```
 
-là cách diễn giải đúng **cho trường hợp GET null qua RESP2**. Nếu script đã gọi `redis.setresp(3)`, quy tắc sẽ khác: RESP3 null được chuyển thành Lua `nil`.
+is the right interpretation **for `GET` null under RESP2**. If the script calls `redis.setresp(3)`, the rule changes: RESP3 null becomes Lua `nil`.
 
-### 3.2. `SET` trả status, không phải string Lua
+### 3.2. SET Returns a Status Table, Not a Lua String
 
 ```bash
 redis-cli -2 EVAL "local r=redis.call('SET',KEYS[1],ARGV[1]); return {type(r),r.ok}" 1 demo:lua:status hello
 ```
 
-Kết quả logic:
+Logical result:
 
 ```text
 1) "table"
 2) "OK"
 ```
 
-`r` là bảng dạng `{ok='OK'}`. Nếu code Lua viết `if r == 'OK' then`, so sánh ấy sẽ **sai** dù lệnh SET thành công. Muốn đọc status, kiểm tra `r.ok`; muốn trả status cho client, có thể trực tiếp `return redis.call('SET',...)` hoặc dùng `redis.status_reply('OK')` sau khi đã xử lý nghiệp vụ đúng.
+`r` is a table of the form `{ok='OK'}`. If Lua writes `if r == 'OK' then`, that comparison evaluates to **false** even when `SET` succeeded. To inspect status, check `r.ok`; to return status to the client, you can directly `return redis.call('SET',...)` or use `redis.status_reply('OK')` after handling business logic.
 
-### 3.3. `HGETALL` trong RESP2 là một mảng phẳng
+### 3.3. HGETALL Under RESP2 Is a Flat Array
 
-Chuẩn bị:
+Setup:
 
 ```bash
 redis-cli HSET demo:lua:profile username linh level 7
 redis-cli -2 EVAL "local a=redis.call('HGETALL',KEYS[1]); return {type(a),#a}" 1 demo:lua:profile
 ```
 
-Nếu Hash có hai field, `HGETALL` ở RESP2 trở thành Lua table có **bốn phần tử**: tên field, value, tên field, value. Thứ tự các cặp không phải thứ tự nghiệp vụ được bảo đảm.
+When a Hash has two fields, `HGETALL` in RESP2 becomes a Lua table with **four elements**: field name, value, field name, value. Pair order is not a guaranteed business ordering.
 
-Do đó:
+Thus:
 
 ```lua
 local flat = redis.call('HGETALL', KEYS[1])
@@ -147,37 +147,37 @@ local flat = redis.call('HGETALL', KEYS[1])
 for i = 1, #flat, 2 do
     local field = flat[i]
     local value = flat[i + 1]
-    -- xử lý field và value
+    -- process field and value
 end
 ```
 
-`flat.username` không tự hoạt động vì table được trả về **không phải map** ở RESP2.
+`flat.username` does not work automatically because the returned table **is not a map** in RESP2.
 
-## 4. Lua → RESP2: bảng chuyển đổi khi return
+## 4. Lua → RESP2: Conversion Table on Return
 
-Khi client dùng RESP2 (ví dụ `redis-cli -2`), Redis mã hóa giá trị trả của Lua như sau:
+When the client uses RESP2 (e.g., `redis-cli -2`), Redis encodes Lua return values as follows:
 
-| Giá trị Lua trả về | Kiểu RESP2 client nhận | Điều cần nhớ |
+| Lua return value | RESP2 reply client receives | Note |
 | --- | --- | --- |
-| `return 10` | Integer 10 | Không phải String |
-| `return 3.75` | Integer 3 | **Mất phần thập phân** |
-| `return 'hello'` | Bulk string | Client có thể giải thành String |
-| `return {1, 'x', 3}` | Array | Mảng giữ thứ tự theo chỉ số Lua |
-| `return true` | Integer 1 | RESP2 không có Boolean riêng |
-| `return false` | Null | Không phải Integer 0 |
-| `return nil` | Null | Trường hợp không có giá trị |
-| `return {ok='READY'}` | Status reply | Không là map thông thường |
-| `return {err='INVALID_INPUT'}` | Error reply | Client có thể ném exception |
-| `return {name='Linh', score=10}` | Array rỗng | Field string-key thông thường **không tự được serialize** |
+| `return 10` | Integer 10 | Not a String |
+| `return 3.75` | Integer 3 | **Fractional part is truncated** |
+| `return 'hello'` | Bulk string | Client can decode to String |
+| `return {1, 'x', 3}` | Array | Order preserved by Lua indices |
+| `return true` | Integer 1 | RESP2 has no separate Boolean |
+| `return false` | Null | Not Integer 0 |
+| `return nil` | Null | Absent value |
+| `return {ok='READY'}` | Status reply | Not a regular map |
+| `return {err='INVALID_INPUT'}` | Error reply | Client may throw an exception |
+| `return {name='Linh', score=10}` | Empty array | Ordinary string-key fields **are not automatically serialized** |
 
-Một số quy tắc quan trọng:
+Important rules:
 
-- Lua dùng kiểu `number` cho số, nhưng **Lua number thông thường được chuyển thành integer reply**, loại bỏ phần thập phân nếu dùng đường chuyển kiểu mặc định.
-- Một table dạng sequence chỉ được chuyển cho các **phần tử liên tiếp** từ chỉ số 1.
-- Key có tên như `name`, `score` không tự xuất hiện trong RESP2 array.
-- Table đặc biệt với một field `ok` hoặc `err` có ý nghĩa status/error, khác table object thông thường.
+- Lua uses the `number` type for numbers, but **plain Lua numbers convert to integer replies**, stripping the fractional part under default conversion.
+- A sequence-style table converts only for **contiguous elements** starting at index 1.
+- Named keys like `name`, `score` do not automatically appear in a RESP2 array.
+- Special single-field tables `{ok=...}` or `{err=...}` signify status/error replies, unlike ordinary object tables.
 
-### 4.1. Thử số, chuỗi, boolean và null
+### 4.1. Testing Numbers, Strings, Booleans, and Null
 
 ```bash
 redis-cli -2 EVAL "return 10" 0
@@ -188,7 +188,7 @@ redis-cli -2 EVAL "return false" 0
 redis-cli -2 EVAL "return nil" 0
 ```
 
-Kết quả mong đợi theo kiểu:
+Expected typed results:
 
 ```text
 10        -> (integer) 10
@@ -199,67 +199,67 @@ false     -> (nil)
 nil       -> (nil)
 ```
 
-Chú ý `false` và `nil` đều có thể hiện ra là null ở client RESP2, nhưng **đây là hai giá trị Lua khác nhau**. Redis driver có thể chuyển null thành `null` của Java, Optional rỗng hoặc đại diện khác tùy API.
+Notice that both `false` and `nil` show up as null on a RESP2 client, even though **they are two distinct Lua values**. Redis drivers may convert null to Java `null`, an empty `Optional`, or another representation depending on the API.
 
-### 4.2. Return status/error có chủ đích
+### 4.2. Returning Status/Error Intentionally
 
 ```bash
 redis-cli -2 EVAL "return {ok='READY'}" 0
 redis-cli -2 EVAL "return {err='INVALID_INPUT'}" 0
 ```
 
-Có thể dùng helper tương đương:
+Equivalent helpers can be used:
 
 ```lua
 return redis.status_reply('READY')
--- hoặc, ở nhánh báo lỗi:
+-- or, in an error branch:
 -- return redis.error_reply('INVALID_INPUT')
 ```
 
-Hai cách tạo `{ok=...}`/`{err=...}` và helper trên phục vụ **hợp đồng status/error**; không dùng để biểu diễn một đối tượng JSON có field `ok`/`err`. Error reply thường được client Java xử lý theo **đường lỗi/exception**, khác với một String bình thường.
+Both `{ok=...}`/`{err=...}` and these helpers serve **the status/error contract**; never use them to represent a JSON object having an `ok`/`err` field. Error replies are typically handled by Java drivers via **the exception/error path**, unlike a normal String.
 
-## 5. Mảng Lua: chỉ số bắt đầu từ 1, lỗ nil và key đặt tên
+## 5. Lua Arrays: 1-Based Indices, nil Holes, and Named Keys
 
-Lua table vừa có thể chứa phần tử mảng (`t[1]`, `t[2]`), vừa có thể chứa key đặt tên (`t.name`). Nhưng khi chuyển table dạng array sang RESP2, Redis chủ yếu duyệt **dãy chỉ số từ 1 cho tới vị trí nil đầu tiên**.
+A Lua table can hold both array elements (`t[1]`, `t[2]`) and named keys (`t.name`). However, when converting an array-like table to RESP2, Redis essentially walks **the index sequence from 1 up to the first `nil`**.
 
-### 5.1. Phần tử nil làm mảng bị cắt
+### 5.1. A nil Element Truncates the Array
 
 ```bash
 redis-cli -2 EVAL "return {10,'A',nil,'C'}" 0
 ```
 
-Kết quả chỉ có:
+Result contains only:
 
 ```text
 1) (integer) 10
 2) "A"
 ```
 
-Vì ô thứ ba là `nil`, Redis dừng việc chuyển sequence. `'C'` ở vị trí sau **không đi qua** RESP array, dù table Lua có thể giữ nó. Không nên dùng `nil` làm giá trị “placeholder” trong mảng trả về.
+Because slot 3 is `nil`, Redis stops converting the sequence. `'C'` at the subsequent position **does not cross** into the RESP array, even though the Lua table may hold it. Never use `nil` as a "placeholder" inside a returned array.
 
-Nếu client cần placeholder ở giữa:
+If the client needs a middle placeholder:
 
 ```bash
 redis-cli -2 EVAL "return {10,'A',false,'C'}" 0
 ```
 
-Bốn vị trí vẫn được trả theo ngữ nghĩa RESP2, với phần tử thứ ba là **null**. Đây là ví dụ một vị trí `false` **khác `nil` trong cách lưu table**, dù lúc đi ra RESP2 cả hai có thể liên quan đến null.
+All four positions are returned under RESP2 semantics, with the third element as **null**. This shows how a `false` slot **differs from `nil` in table storage**, even though both may map to null over RESP2.
 
-### 5.2. Map Lua thường không tự được serialize
+### 5.2. Lua Maps Are Not Automatically Serialized
 
 ```bash
 redis-cli -2 EVAL "return {name='linh',active=true,score=7}" 0
 ```
 
-Kết quả là **array rỗng** ở dạng trả RESP2 thông thường, vì table không có chuỗi chỉ số liên tiếp `1,2,...`. Redis không tự coi mọi Lua table có string keys là JSON object.
+The result is an **empty array** under standard RESP2 return rules, because the table lacks contiguous integer indices `1,2,...`. Redis does not treat arbitrary string-keyed Lua tables as JSON objects.
 
-**Ba cách biểu diễn một object có chủ đích:**
+**Three deliberate ways to represent an object:**
 
-1. **Array với schema vị trí cố định**: `{'linh', true, 7}` — gọn, nhưng Java phải hiểu thứ tự.
-2. **JSON string**: `cjson.encode({name='linh',active=true,score=7})` — client nhận một String và parse JSON.
-3. **RESP3 map**: `{map={name='linh',active=true,score=7}}` — cần cân nhắc cách client RESP2/RESP3 nhận kết quả và kiểu nested value.
+1. **Positional array with fixed schema**: `{'linh', true, 7}` — compact, though Java must know the slot order.
+2. **JSON string**: `cjson.encode({name='linh',active=true,score=7})` — client receives a String and parses JSON.
+3. **RESP3 map**: `{map={name='linh',active=true,score=7}}` — requires checking how RESP2/RESP3 clients receive the reply and nested value types.
 
-### 5.3. Thứ tự mảng là hợp đồng API
+### 5.3. Array Ordering Is an API Contract
 
 ```lua
 return {
@@ -269,23 +269,23 @@ return {
 }
 ```
 
-Client phải biết:
+The client must know:
 
-- phần tử 1 là status,
-- phần tử 2 là order ID,
-- phần tử 3 là count.
+- element 1 is status,
+- element 2 is order ID,
+- element 3 is count.
 
-Nếu sau này chèn thêm trường tại vị trí 2, API Java cũ có thể đọc sai mà không báo lỗi. Với hợp đồng dài hạn, hãy version hóa schema hoặc trả JSON string/RESP3 map có tên field, sau đó kiểm thử driver theo phiên bản giao thức.
+If a field is later inserted at position 2, older Java callers may silently misread values without throwing an error. For long-lived contracts, version the schema or return a JSON string/RESP3 map with named fields, then test the driver under the chosen protocol version.
 
-## 6. Hai bẫy về điều kiện: Lua coi `0` là true và RESP2 null thành false
+## 6. Two Conditional Traps: Lua Treats `0` as True and RESP2 Null Becomes False
 
-Lua khác nhiều ngôn ngữ ở một điểm cực quan trọng: **chỉ `false` và `nil` là falsy**. Các giá trị sau đều là **truthy**:
+Lua differs from many languages in a crucial rule: **only `false` and `nil` are falsy**. All of the following are **truthy**:
 
-- Số `0`.
-- Chuỗi rỗng `''`.
-- Table rỗng `{}`.
+- Number `0`.
+- Empty string `''`.
+- Empty table `{}`.
 
-### 6.1. Sai: dùng `EXISTS` trực tiếp làm điều kiện
+### 6.1. Wrong: Using EXISTS Directly as a Condition
 
 ```lua
 if redis.call('EXISTS', KEYS[1]) then
@@ -294,9 +294,9 @@ end
 return 'MISSING'
 ```
 
-`EXISTS` trả **0 hoặc 1** dưới dạng Lua number trong RESP2. Cả `0` và `1` đều truthy, nên đoạn mã **luôn trả `EXISTS`** nếu lệnh chạy hợp lệ.
+`EXISTS` returns **0 or 1** as a Lua number under RESP2. Both `0` and `1` are truthy, so this code **always returns `EXISTS`** whenever the command succeeds.
 
-Cách đúng:
+Correct way:
 
 ```lua
 if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -305,18 +305,18 @@ end
 return 'MISSING'
 ```
 
-### 6.2. Sai tương tự với `SISMEMBER`
+### 6.2. Similar Mistake with SISMEMBER
 
 ```lua
 local isMember = redis.call('SISMEMBER', KEYS[1], ARGV[1])
 
--- Sai: 0 vẫn truthy trong Lua!
+-- Wrong: 0 is still truthy in Lua!
 if isMember then
     return 'YES'
 end
 ```
 
-Cách đúng:
+Correct way:
 
 ```lua
 if isMember == 1 then
@@ -326,7 +326,7 @@ end
 return 'NO'
 ```
 
-### 6.3. Đọc `GET` khi có/không có key
+### 6.3. Reading GET When a Key May Be Present or Absent
 
 ```lua
 local value = redis.call('GET', KEYS[1])
@@ -338,13 +338,13 @@ end
 return value
 ```
 
-Với mặc định RESP2, `GET` của key không tồn tại thành Lua `false`. `if not value` xử lý đúng. Nếu script dùng RESP3 bên trong, null sẽ thành `nil` và biểu thức `if not value` **vẫn đúng**.
+With default RESP2, `GET` on a missing key yields Lua `false`, so `if not value` works correctly. If the script uses RESP3 internally, null becomes `nil`, and `if not value` **still works**.
 
-Tuy nhiên, nếu muốn phân biệt chính xác `nil` với `false` trong một API có nhiều nguồn dữ liệu, phải kiểm tra kiểu/giá trị và phiên bản RESP, không mặc định chúng tương đương mọi tình huống.
+However, if you need to distinguish `nil` from `false` accurately in a multi-source API, check types/values and the RESP version explicitly rather than treating them as equivalent in every case.
 
-## 7. Số thực: `3.75` thành `3`, nhưng `ZSCORE` thường là string
+## 7. Floating-Point Numbers: `3.75` Becomes `3`, While `ZSCORE` Is Typically a String
 
-Giả sử Redis lưu điểm số dạng String:
+Suppose Redis stores a decimal score as a String:
 
 ```bash
 redis-cli SET demo:lua:amount 3.75
@@ -352,69 +352,69 @@ redis-cli -2 EVAL "local v=redis.call('GET',KEYS[1]); return tonumber(v)" 1 demo
 redis-cli -2 EVAL "return redis.call('GET',KEYS[1])" 1 demo:lua:amount
 ```
 
-Kết quả:
+Results:
 
-- `tonumber('3.75')` là Lua number 3.75, khi return mặc định qua RESP2 trở thành **integer 3**.
-- `return redis.call('GET',...)` giữ giá trị dạng **bulk string `'3.75'`**.
+- `tonumber('3.75')` is the Lua number 3.75, which on default return over RESP2 becomes **integer 3**.
+- `return redis.call('GET',...)` preserves the value as **bulk string `'3.75'`**.
 
-Tương tự, nhiều lệnh Redis có dữ liệu thập phân như `ZSCORE` trả text thể hiện số, không phải tự trả typed double ở RESP2.
+Similarly, many Redis commands with decimal data like `ZSCORE` return text representing the number rather than a typed double in RESP2.
 
-### 7.1. Giữ phần thập phân bằng String
+### 7.1. Preserving Decimals as Strings
 
 ```lua
 local n = 3.75
 return tostring(n)
 ```
 
-Phản hồi là bulk string. Client Java phải parse thành `BigDecimal`/`Double` phù hợp với ngữ nghĩa. `tostring` là minh họa; với tiền hoặc giá trị cần chính xác, chọn biểu diễn decimal/string và quy tắc làm tròn, không phụ thuộc số thực binary floating point để tính tiền.
+The reply is a bulk string. The Java client parses it into `BigDecimal`/`Double` as needed semantically. `tostring` is illustrative; for money or exact decimal values, use decimal/string representations and explicit rounding rules rather than relying on binary floating point.
 
-### 7.2. Giữ typed Double bằng RESP3
+### 7.2. Returning a Typed Double via RESP3
 
-Khi client dùng RESP3:
+When the client uses RESP3:
 
 ```bash
 redis-cli -3 EVAL "return {double=3.75}" 0
 ```
 
-Lua table đặc biệt `{double=...}` biểu diễn RESP3 Double. Kiểu dữ liệu client nhìn thấy phụ thuộc driver, nhưng khác về giao thức so với bulk string.
+The special Lua table `{double=...}` represents a RESP3 Double. The exact Java type seen by the client depends on the driver, but differs on the wire from a bulk string.
 
-**Nếu client dùng RESP2**, Redis phải chuyển typed RESP3 Double sang representation mà RESP2 hỗ trợ. Đừng dựa vào cách hiển thị ấy để suy đoán client nào cũng sẽ nhận một đối tượng số thực giống nhau.
+**If the client uses RESP2**, Redis must convert a typed RESP3 Double into a RESP2-supported representation. Do not rely on that display behavior to assume all clients receive the same floating-point object.
 
-### 7.3. Nguyên tắc với số nguyên lớn
+### 7.3. Rule for Large Integers
 
-RESP2 integer có giới hạn miền số nguyên của giao thức, trong khi Lua thường dùng `number` dạng số thực nhị phân. Những định danh số nguyên có độ lớn vượt khả năng biểu diễn chính xác của number có nguy cơ bị làm tròn ngay **trong Lua**.
+RESP2 integers have protocol integer-range limits, while Lua typically uses binary floating-point `number` values. Integer identifiers exceeding exact floating-point representation risk being rounded **inside Lua**.
 
-Khi cần bảo toàn ID lớn, version hoặc mã số chính xác:
+To preserve large IDs, versions, or exact numeric codes:
 
-- Truyền/giữ dạng **string** khi có thể.
-- Không tự ép `tonumber` cho một ID chỉ vì nó trông giống chữ số.
-- Nếu thật sự cần Big Number typed RESP3, kiểm tra Redis version và loại wrapper tương ứng thay vì dựa vào Lua floating number.
+- Pass/keep them as **strings** whenever possible.
+- Do not coerce an ID with `tonumber` just because it consists of digits.
+- If you truly need RESP3 Big Numbers, check your Redis version and wrapper support instead of relying on Lua floats.
 
-## 8. `redis.call()`, `redis.pcall()` và lỗi trả về
+## 8. `redis.call()`, `redis.pcall()`, and Error Replies
 
-Cả hai hàm dùng để gọi command Redis trong script/Function:
+Both functions invoke Redis commands inside a script/Function:
 
-- `redis.call(...)`: khi command lỗi, lỗi được phát lên script/client và có thể làm luồng thực thi dừng theo cách Redis xử lý.
-- `redis.pcall(...)`: khi command lỗi, lỗi được trả **vào Lua** dưới dạng table có field `err` để script tự xử lý.
+- `redis.call(...)`: when the command errors, the error propagates to the script/client and can halt execution per Redis rules.
+- `redis.pcall(...)`: when the command errors, the error is returned **to Lua** as a table with an `err` field so the script can handle it.
 
-### 8.1. Thử với key sai kiểu
+### 8.1. Testing with a Wrong-Type Key
 
 ```bash
 redis-cli SET demo:lua:not-list text
 redis-cli -2 EVAL "return redis.call('LPUSH',KEYS[1],'x')" 1 demo:lua:not-list
 ```
 
-`LPUSH` lỗi `WRONGTYPE` vì key đang là String. Ở `redis.call`, script không thể tiếp tục xử lý kết quả lỗi như một giá trị thông thường nếu không có cơ chế bắt lỗi thích hợp.
+`LPUSH` fails with `WRONGTYPE` because the key is a String. With `redis.call`, the script cannot continue processing the error as a normal value without error-catching mechanisms.
 
-Trong khi đó:
+Meanwhile:
 
 ```bash
 redis-cli -2 EVAL "local r=redis.pcall('LPUSH',KEYS[1],'x'); if r.err then return {'FAILED',r.err} end; return {'OK',r}" 1 demo:lua:not-list
 ```
 
-Trả một array gồm status và văn bản lỗi. Đây là **một kết quả dữ liệu bình thường** nếu bạn chọn cách trả mảng String, khác với việc `return r` trực tiếp để Redis phát ra **error reply**.
+Returns an array with status and error text. This is **a normal data reply** if you choose to return a String array, unlike `return r` directly which emits a Redis **error reply**.
 
-### 8.2. Dùng error reply khi muốn client xử lý đường lỗi
+### 8.2. Returning an Error Reply When the Client Should Take the Error Path
 
 ```lua
 local result = redis.pcall('LPUSH', KEYS[1], ARGV[1])
@@ -426,57 +426,57 @@ end
 return redis.status_reply('OK')
 ```
 
-Trong ứng dụng Java, một error reply có thể được driver chuyển thành exception. Đừng dùng `return {err='...'}` cho một nhánh lỗi rồi ở Java lại cố parse nó như JSON object hay array thành công.
+In a Java application, an error reply is typically converted by the driver into an exception. Do not use `return {err='...'}` for an error branch and then try to parse it in Java as a JSON object or success array.
 
-### 8.3. Không có rollback tự động với lỗi runtime
+### 8.3. No Automatic Rollback on Runtime Errors
 
-Lua script/Function thực thi nguyên tử đối với lệnh từ client khác trong thời gian chạy, **nhưng Redis không rollback những thay đổi đã thực hiện nếu script gặp lỗi sau đó**.
+Lua scripts/Functions execute atomically with respect to commands from other clients while running, **yet Redis does not roll back earlier mutations if the script errors later**.
 
 ```lua
 redis.call('INCR', KEYS[1])
-redis.call('LPUSH', KEYS[2], 'event')  -- có thể WRONGTYPE
+redis.call('LPUSH', KEYS[2], 'event')  -- may fail with WRONGTYPE
 return 'DONE'
 ```
 
-Nếu `INCR` thành công và `LPUSH` lỗi, thay đổi của `INCR` có thể đã xảy ra. Vì vậy:
+If `INCR` succeeds and `LPUSH` errors, `INCR`'s mutation has already occurred. Therefore:
 
-1. Validate input và kiểu dữ liệu **trước khi ghi** khi có thể.
-2. Dùng `redis.pcall` có chủ đích khi muốn xử lý lỗi, nhưng không nhầm nó với cơ chế rollback.
-3. Thiết kế tác động nghiệp vụ có thể retry/idempotent.
-4. Trong Cluster, khai báo các key qua `KEYS` và đảm bảo ràng buộc slot.
+1. Validate inputs and data types **before writing** whenever possible.
+2. Use `redis.pcall` deliberately for error handling, without mistaking it for rollback.
+3. Design business effects to be retryable/idempotent.
+4. In Cluster, declare keys via `KEYS` and respect slot constraints.
 
-## 9. RESP3 ở chiều Redis → Lua: `redis.setresp(3)`
+## 9. RESP3 in the Redis → Lua Direction: `redis.setresp(3)`
 
-Lua script mặc định nhận reply lệnh Redis theo RESP2, ngay cả khi client đang dùng RESP3. Muốn lệnh `redis.call()`/`redis.pcall()` **trong script** nhận mapping RESP3, gọi:
+Lua scripts receive Redis command replies in RESP2 by default, even when the client connects over RESP3. To make `redis.call()`/`redis.pcall()` **inside the script** receive RESP3 mappings, call:
 
 ```lua
 redis.setresp(3)
 ```
 
-Sau đó, các lệnh trả RESP3 Map, Set, Double, Boolean hoặc Null có mapping Lua tương ứng.
+Afterward, commands returning RESP3 Maps, Sets, Doubles, Booleans, or Nulls produce the corresponding Lua mappings.
 
-| Reply RESP3 từ command | Lua nhận được |
+| RESP3 command reply | Lua receives |
 | --- | --- |
 | Integer | `number` |
 | String | `string` |
-| Array | Table dạng array |
+| Array | Array-style table |
 | Map | `{map = {...}}` |
-| Set | `{set = {...}}`, trong đó phần tử của Set được biểu diễn bằng **key** có giá trị true |
+| Set | `{set = {...}}`, where each Set member is represented as a **table key** with value `true` |
 | Null | `nil` |
 | Boolean true/false | Lua `true`/`false` |
 | Double | `{double = number}` |
 | Big Number | `{big_number = string}` |
 | Verbatim String | `{verbatim_string = {string=..., format=...}}` |
 
-Redis 7+ mới hỗ trợ các mapping Big Number/Verbatim String đã nêu trong Lua API; cần kiểm tra version khi dùng. Những kiểu RESP3 khác như attributes hoặc streamed aggregate **không phải đều được Redis Lua API hỗ trợ**.
+The Big Number and Verbatim String Lua mappings require Redis 7+; check version compatibility before using them. Other RESP3 features such as attributes or streamed aggregates **are not necessarily supported by the Redis Lua API**.
 
-### 9.1. `HGETALL`: mảng RESP2 thành map RESP3
+### 9.1. HGETALL: RESP2 Array vs. RESP3 Map
 
 ```bash
 redis-cli -3 EVAL "redis.setresp(3); local r=redis.call('HGETALL',KEYS[1]); return {type(r),type(r.map),r.map.username}" 1 demo:lua:profile
 ```
 
-Với Hash đã tạo ở mục 3, kết quả về mặt giá trị gồm:
+With the Hash created in Section 3, the returned values are:
 
 ```text
 "table"
@@ -484,28 +484,28 @@ Với Hash đã tạo ở mục 3, kết quả về mặt giá trị gồm:
 "linh"
 ```
 
-Lý do: ở RESP3, `HGETALL` trả Map; Lua nhận một table đặc biệt với field `map` chứa ánh xạ tên field → value. Bây giờ `r.map.username` có nghĩa, trong khi `r.username` vẫn không phải cách truy cập đúng đối với wrapper này.
+Reason: in RESP3, `HGETALL` returns a Map; Lua receives a special wrapper table with a `map` field mapping field names → values. Now `r.map.username` works, whereas `r.username` is still invalid on this wrapper.
 
-### 9.2. `SMEMBERS`: mảng RESP2 thành Set RESP3
+### 9.2. SMEMBERS: RESP2 Array vs. RESP3 Set
 
-Chuẩn bị:
+Setup:
 
 ```bash
 redis-cli SADD demo:lua:roles editor reviewer
 redis-cli -3 EVAL "redis.setresp(3); local r=redis.call('SMEMBERS',KEYS[1]); return {type(r),type(r.set),r.set.editor == true}" 1 demo:lua:roles
 ```
 
-Kết quả về nội dung:
+Returned content:
 
 ```text
 "table"
 "table"
-true   (Boolean RESP3 trong client RESP3)
+true   (RESP3 Boolean in a RESP3 client)
 ```
 
-Với `redis.setresp(3)`, phần tử Set trở thành **key trong table `r.set`** với value Boolean true. Không dùng `#r.set` để đếm Set đó: toán tử độ dài `#` trong Lua dành cho sequence, không đếm số field của map.
+With `redis.setresp(3)`, Set members become **keys in table `r.set`** mapped to Boolean `true`. Do not use `#r.set` to count that Set: Lua's length operator `#` works on sequences, not keyed map fields.
 
-Dùng:
+Use:
 
 ```lua
 local reply = redis.call('SMEMBERS', KEYS[1])
@@ -518,108 +518,108 @@ end
 return memberCount
 ```
 
-Hoặc tốt hơn, nếu chỉ cần số member của Set, gọi thẳng `SCARD`; nếu chỉ cần kiểm tra một member, gọi `SISMEMBER`.
+Or better yet, if you only need the cardinality of a Set, call `SCARD`; if you only need membership check, call `SISMEMBER`.
 
-### 9.3. RESP3 null đi vào Lua dưới dạng `nil`
+### 9.3. RESP3 Null Enters Lua as `nil`
 
 ```bash
 redis-cli -3 EVAL "redis.setresp(3); local v=redis.call('GET',KEYS[1]); return type(v)" 1 demo:lua:missing:12345
 ```
 
-Khi key không tồn tại, kết quả là String `"nil"` vì `type(v)` trả tên kiểu Lua. So với mục 3.1: **mặc định RESP2 → Lua false**, còn **`redis.setresp(3)` → Lua nil**.
+When the key does not exist, the result is the String `"nil"` because `type(v)` returns the Lua type name. Compared to Section 3.1: **default RESP2 → Lua false**, whereas **`redis.setresp(3)` → Lua nil**.
 
-Đó là khác biệt ảnh hưởng tới code viết `if value == false`. Muốn hỗ trợ cả hai, có thể dùng `if not value` nếu biết giá trị hợp lệ của command không phải boolean false có ý nghĩa nghiệp vụ.
+This difference breaks code written as `if value == false`. To support both, `if not value` works if you know a valid reply from the command cannot be a meaningful business boolean `false`.
 
-## 10. Lua → RESP3: Boolean, Map, Set, Double và Null
+## 10. Lua → RESP3: Boolean, Map, Set, Double, and Null
 
-Đường **Lua return → client** phụ thuộc giao thức **kết nối của caller**. Để thử RESP3 từ CLI, dùng `redis-cli -3` (trên bản CLI hỗ trợ); không chỉ gọi `redis.setresp(3)` trong script rồi mặc định caller đã đổi protocol.
+The **Lua return → client** direction depends on **the caller's connection protocol**. To test RESP3 from the CLI, use `redis-cli -3` (where supported by the CLI); simply calling `redis.setresp(3)` in a script does not switch the caller's protocol.
 
-| Lua return | Client RESP3 nhận | Lưu ý |
+| Lua return | RESP3 client receives | Notes |
 | --- | --- | --- |
-| `true` / `false` | Boolean true / false | Khác RESP2: 1 / null |
-| `nil` | Null | Không có giá trị |
-| `{double = 3.75}` | Double 3.75 | Không phải table object |
-| `{map = {name='linh', level='7'}}` | Map | Giá trị phải serializable và phù hợp type |
-| `{set = {editor=true, reviewer=true}}` | Set | Dùng key table làm member Set |
-| `{1, 2, 3}` | Array | Trật tự được bảo toàn theo chỉ số |
-| `{ok='DONE'}` | Status | Không biến thành map chỉ vì có field tên `ok` |
-| `{err='INVALID'}` | Error | Client xử lý đường lỗi |
+| `true` / `false` | Boolean true / false | Differs from RESP2: 1 / null |
+| `nil` | Null | Absent value |
+| `{double = 3.75}` | Double 3.75 | Not an object table |
+| `{map = {name='linh', level='7'}}` | Map | Values must be serializable and type-appropriate |
+| `{set = {editor=true, reviewer=true}}` | Set | Uses table keys as Set members |
+| `{1, 2, 3}` | Array | Order preserved by index |
+| `{ok='DONE'}` | Status | Does not become a map just because it has field `ok` |
+| `{err='INVALID'}` | Error | Client handles via error path |
 
-### 10.1. So sánh Boolean trong RESP2 và RESP3
+### 10.1. Comparing Booleans in RESP2 and RESP3
 
 ```bash
 redis-cli -2 EVAL "return {true,false}" 0
 redis-cli -3 EVAL "return {true,false}" 0
 ```
 
-Phản hồi theo giá trị:
+Replies by value:
 
 ```text
 RESP2: [integer 1, null]
 RESP3: [Boolean true, Boolean false]
 ```
 
-Đây là lý do không nên thiết kế một Java decoder mặc định **mọi giá trị trong mảng đều là String**. RESP3 Boolean có thể thành kiểu boolean Java; RESP2 false thường biến thành null ở vị trí tương ứng.
+This is why you should not design a Java decoder assuming **every element in an array is a String**. RESP3 Booleans can decode to Java booleans; RESP2 `false` often becomes `null` at that slot.
 
-### 10.2. Map có tên field khi dùng RESP3
+### 10.2. Maps with Named Fields Under RESP3
 
 ```bash
 redis-cli -3 EVAL "return {map={name='linh',count=2,active=true}}" 0
 ```
 
-Phản hồi là một RESP3 Map. Redis không bảo đảm client in Map theo thứ tự field được viết trong Lua, vì Lua table với key đặt tên không có thứ tự tuần tự như array.
+The reply is a RESP3 Map. Redis does not guarantee the client prints Map fields in the order written in Lua, because string-keyed Lua tables have no sequential ordering like arrays.
 
-Nếu caller đang dùng RESP2:
+If the caller is using RESP2:
 
 ```bash
 redis-cli -2 EVAL "return {map={name='linh',count=2,active=true}}" 0
 ```
 
-Redis có thể chuyển phản hồi Map thành **array phẳng xen kẽ key/value** để phù hợp RESP2. Một driver đang mong `Map<String,Object>` thật có thể nhận một collection theo cặp, nên phải kiểm thử với giao thức đã chọn.
+Redis may flatten the Map reply into **an alternating key/value array** to fit RESP2. A driver expecting a real `Map<String,Object>` might receive a paired collection, so test against the chosen protocol.
 
-### 10.3. Tạo Set RESP3
+### 10.3. Returning a RESP3 Set
 
 ```bash
 redis-cli -3 EVAL "return {set={apple=true,orange=true}}" 0
 ```
 
-Client RESP3 nhận Set hai phần tử; thứ tự không được bảo đảm. Giá trị Lua của key bên trong `set` có thể bị bỏ qua khi mã hóa Set; chính **key** đại diện member.
+A RESP3 client receives a two-element Set; ordering is not guaranteed. Lua values of keys inside `set` may be ignored during Set encoding; **the keys themselves** represent members.
 
-Nếu mục tiêu của Java là một **danh sách có thứ tự xác định**, không trả Set rồi suy luận thứ tự. Dùng array đã sort hoặc trả JSON với thứ tự được định nghĩa.
+If Java expects a **deterministically ordered list**, do not return a Set and assume order. Return a sorted array or JSON with an explicit order.
 
-### 10.4. `redis.setresp(3)` không tự đổi phiên bản client
+### 10.4. `redis.setresp(3)` Does Not Switch the Client Version
 
-Phân biệt hai lệnh thử nghiệm:
+Compare these two test commands:
 
 ```bash
 redis-cli -2 EVAL "redis.setresp(3); return true" 0
 redis-cli -3 EVAL "return true" 0
 ```
 
-- Lệnh 1: **script nhận command replies theo RESP3**, nhưng return Boolean true được trả cho **client RESP2** ⇒ integer 1.
-- Lệnh 2: script không cần `redis.setresp(3)`, nhưng **client dùng RESP3** ⇒ Boolean true.
+- Command 1: **the script receives command replies in RESP3**, yet returning Boolean `true` goes to a **RESP2 client** ⇒ integer 1.
+- Command 2: the script does not call `redis.setresp(3)`, yet **the client uses RESP3** ⇒ Boolean `true`.
 
-Vì thế, quy tắc ngắn gọn là **`redis.setresp` điều khiển Lua nhận gì; `HELLO`/client protocol điều khiển caller nhận gì**.
+Thus the concise rule is: **`redis.setresp` controls what Lua receives; `HELLO`/client protocol controls what the caller receives**.
 
-## 11. Sự khác nhau giữa typed RESP và JSON String
+## 11. Typed RESP vs. JSON Strings
 
-Redis scripting có sẵn thư viện JSON thông qua `cjson`. Khi cần trả một đối tượng có schema tự mô tả và client hỗ trợ parse JSON, có thể mã hóa thành String:
+Redis scripting includes a built-in JSON library via `cjson`. When you need to return a self-describing object and the client supports JSON parsing, you can encode to a String:
 
 ```bash
 redis-cli -2 EVAL "return cjson.encode({name='linh',count=2,active=true})" 0
 ```
 
-Kết quả là **bulk string chứa JSON text**, chẳng hạn:
+The result is a **bulk string containing JSON text**, such as:
 
 ```json
 {"active":true,"count":2,"name":"linh"}
 ```
 
-Thứ tự field có thể khác; JSON object **không được bảo đảm thứ tự field**. Client nhận **String**, sau đó tự parse JSON; Redis không phát RESP3 Map chỉ vì nội dung String có dạng JSON.
+Field order may vary; JSON objects **do not guarantee field ordering**. The client receives a **String** and parses JSON itself; Redis does not emit a RESP3 Map simply because a String looks like JSON.
 
-### 11.1. Không nhầm `cjson.null` với Lua nil/false
+### 11.1. Do Not Confuse `cjson.null` with Lua nil/false
 
-Trong Lua `cjson`, JSON `null` có thể được đại diện bằng một **giá trị sentinel riêng** như `cjson.null` khi decode. Nó không giống Lua `nil` hoặc `false` theo mọi phép so sánh. Nếu cần giữ field JSON null:
+In Lua `cjson`, JSON `null` can be represented by a **dedicated sentinel value** `cjson.null` when decoding. It does not behave identically to Lua `nil` or `false` in all comparisons. To preserve a JSON null field:
 
 ```lua
 local document = {
@@ -631,34 +631,34 @@ local document = {
 return cjson.encode(document)
 ```
 
-Kết quả là JSON text có các field `location: null` và `active: false`, thay vì bị mất field do gán Lua `nil`.
+The output is JSON text containing `location: null` and `active: false`, instead of dropping the field as Lua `nil` would.
 
-### 11.2. Tránh dùng `cjson.encode` để che lấp thiết kế API
+### 11.2. Avoid Using `cjson.encode` to Mask API Design Issues
 
-Chuyển mọi response sang JSON String mang một số chi phí:
+Converting every reply to a JSON String carries costs:
 
-- Thêm bước serialize ở Redis, parse ở Java.
-- Có overhead số byte (tên field, dấu ngoặc và ký tự escape).
-- Mất lợi ích typed RESP3 Map/Set/Double ở tầng giao thức.
-- Phải quản lý version của schema JSON và quy tắc null/number.
+- Extra serialization in Redis and parsing in Java.
+- Byte overhead (field names, braces, and escape characters).
+- Loss of protocol-level typed RESP3 Map/Set/Double semantics.
+- Having to version the JSON schema and null/number rules.
 
-Đổi lại JSON String có thể dễ tích hợp với những client chỉ quen String. Hãy chọn **một hợp đồng ổn định** và đo chi phí theo payload thật, không chuyển đổi qua lại chỉ để né xử lý type.
+On the other hand, JSON Strings integrate easily with String-oriented clients. Pick **one stable contract** and measure real payload costs rather than switching formats back and forth to dodge type handling.
 
-## 12. Redis Functions dùng cùng quy tắc Lua/RESP
+## 12. Redis Functions Follow the Same Lua/RESP Rules
 
-Từ Redis 7.0, **Redis Functions** cho phép đăng ký hàm Lua trong thư viện được quản lý ở server. Thay vì gửi mã mỗi lần qua `EVAL`, client gọi tên hàm bằng `FCALL` hoặc `FCALL_RO` khi phù hợp.
+Since Redis 7.0, **Redis Functions** let you register Lua functions inside server-managed libraries. Instead of sending code every time via `EVAL`, clients invoke functions by name using `FCALL` or `FCALL_RO` where appropriate.
 
-**Quan trọng:** Cùng runtime Lua/Redis API thì cùng phải chú ý tới chuyển đổi RESP2/RESP3. `FCALL` không tự biến Lua table thành JSON và không tự trả float đúng kiểu nếu code return một Lua number thông thường.
+**Important:** Sharing the Lua/Redis API runtime means sharing the same RESP2/RESP3 conversion rules. `FCALL` does not turn Lua tables into JSON automatically, nor preserve float precision if you return a plain Lua number.
 
-### 12.1. Ví dụ thư viện chức năng đơn giản
+### 12.1. Simple Function Library Example
 
-Mã thư viện (minh họa nội dung một file .lua, chưa ghi file riêng):
+Library code (illustrating a `.lua` file's contents without writing a separate file):
 
 ```lua
 #!lua name=lesson_reply_types
 
 redis.register_function('read_profile', function(keys, args)
-    -- Redis 6+/Functions Redis 7+: nhận HGETALL ở dạng RESP3 map.
+    -- Redis 6+/Functions Redis 7+: receive HGETALL as a RESP3 map.
     redis.setresp(3)
 
     local reply = redis.call('HGETALL', keys[1])
@@ -673,44 +673,44 @@ redis.register_function('check_key', function(keys, args)
 end)
 ```
 
-Nếu thư viện được nạp thành công vào Redis 7+ theo quy trình `FUNCTION LOAD`, có thể gọi:
+Once loaded into Redis 7+ via `FUNCTION LOAD`, you can call:
 
 ```bash
 redis-cli -3 FCALL read_profile 1 demo:lua:profile
 redis-cli -3 FCALL check_key 1 demo:lua:profile
 ```
 
-Kết quả `read_profile` là Map tương ứng ở client RESP3 khi Hash có dữ liệu; `check_key` là Boolean. **Trên client RESP2**, các kiểu nâng cao sẽ được chuyển đổi theo khả năng giao thức, có thể khác hình dạng mà ứng dụng mong muốn.
+`read_profile` returns a Map on a RESP3 client when the Hash has fields; `check_key` returns a Boolean. **On a RESP2 client**, advanced types are downgraded according to protocol rules, potentially differing from what the app expects.
 
-### 12.2. Nạp Functions trong lab
+### 12.2. Loading Functions in a Lab
 
-Khi có file thư viện `lesson_reply_types.lua` chứa mã trên, trên shell Bash có thể nạp từ stdin:
+Given a library file `lesson_reply_types.lua` containing the code above, in a Bash shell you can load it from stdin:
 
 ```bash
 redis-cli -x FUNCTION LOAD < lesson_reply_types.lua
 ```
 
-Đây là hướng dẫn triển khai **nếu người học tự tạo file lab trong môi trường riêng**, không yêu cầu sửa bất kỳ file nào ngoài phạm vi bài học hiện tại. Với môi trường dùng chung, việc nạp thư viện Function có thể ảnh hưởng namespace và quyền; cần xác nhận tên thư viện, ACL và kế hoạch cập nhật bằng `FUNCTION LOAD REPLACE` nếu được phép.
+This is deployment guidance **if the learner creates a lab file in their own environment**; no files outside the current lesson need modification. In shared environments, loading function libraries affects namespaces and permissions; verify library names, ACLs, and update plans using `FUNCTION LOAD REPLACE` if authorized.
 
-### 12.3. `redis.setresp(3)` áp dụng cho cả EVAL và Functions
+### 12.3. `redis.setresp(3)` Applies to Both EVAL and Functions
 
-Chuyển phiên bản phản hồi nội bộ có thể được dùng trong cả script lẫn Function. Tuy nhiên, **caller vẫn quyết định RESP2/RESP3 ở kết nối**, nên việc cùng một Function được gọi bởi Java app cũ RESP2 và Java app mới RESP3 có thể tạo ra các kiểu phản hồi khác nhau ở client.
+Switching internal command reply parsing works inside both scripts and Functions. However, **the caller still controls RESP2/RESP3 on its connection**, so the same Function called by a legacy RESP2 Java app and a newer RESP3 Java app can produce different client-side types.
 
-Cần có **contract tests** với cả hai phiên bản protocol nếu hệ thống đang chuyển đổi driver.
+Maintain **contract tests** for both protocol versions when migrating drivers.
 
-## 13. Truyền `KEYS`, `ARGV` và phản hồi thành array ổn định
+## 13. Passing `KEYS`, `ARGV`, and Returning a Stable Array
 
-Một Lua script thường nhận:
+A Lua script normally receives:
 
 ```text
 EVAL script numkeys key1 key2 ... arg1 arg2 ...
 ```
 
-- `KEYS[1]`, `KEYS[2]` là tên key được caller khai báo.
-- `ARGV[1]`, `ARGV[2]` là argument không phải key.
-- Những giá trị truyền qua Redis protocol thường đến Lua dưới dạng **chuỗi**, kể cả khi người gọi nhìn chúng như số.
+- `KEYS[1]`, `KEYS[2]` are caller-declared key names.
+- `ARGV[1]`, `ARGV[2]` are non-key arguments.
+- Values passed over the Redis protocol normally arrive in Lua as **strings**, even when callers view them as numbers.
 
-### 13.1. Chuyển số đầu vào có kiểm soát
+### 13.1. Controlled Numeric Conversion of Inputs
 
 ```lua
 local amount = tonumber(ARGV[1])
@@ -721,17 +721,17 @@ end
 
 local nextValue = redis.call('INCRBY', KEYS[1], amount)
 
--- Trả hợp đồng array có schema vị trí rõ ràng.
+-- Return an array contract with a clear positional schema.
 return {'OK', tostring(nextValue)}
 ```
 
-Vì `tonumber` có thể trả `nil`, phải validate **trước khi gọi `INCRBY`**. Ở đây `tostring(nextValue)` giúp phần tử thứ hai luôn là String, phù hợp Java consumer đã thỏa thuận đọc hai String.
+Because `tonumber` can return `nil`, validate **before calling `INCRBY`**. Here `tostring(nextValue)` ensures the second element is always a String, matching a Java consumer expecting two Strings.
 
-Đây là lựa chọn schema response, **không bắt buộc**: nếu client có typed decoder ổn định, có thể trả `{'OK', nextValue}` và xử lý phần tử 2 là Integer.
+This is a response-schema choice, **not mandatory**: if the client has a reliable typed decoder, you can return `{'OK', nextValue}` and treat element 2 as an Integer.
 
-### 13.2. Không gửi key ẩn trong ARGV
+### 13.2. Do Not Hide Keys Inside ARGV
 
-Trong Redis Cluster, script/Function phải được gọi với các key thích hợp được khai báo và nằm trên các slot được phép. Không tự tạo tên key động từ `ARGV` để lách quy tắc định tuyến. Khi script truy cập nhiều key cần cùng hash slot, thiết kế tag rõ ràng:
+In Redis Cluster, scripts/Functions must be called with properly declared keys residing in permitted slots. Never synthesize dynamic key names from `ARGV` to bypass routing rules. When a script accesses multiple keys needing the same hash slot, design explicit tags:
 
 ```text
 cache:{user42}:value
@@ -739,17 +739,17 @@ cache:{user42}:lock
 cache:{user42}:metadata
 ```
 
-Ràng buộc này độc lập với việc Lua trả String, Array hay Map: **response type không thay đổi luật phân phối key**.
+This constraint is independent of whether Lua returns a String, Array, or Map: **response type does not alter key distribution rules**.
 
-## 14. Java Lettuce: chọn kiểu `ScriptOutputType` đúng hợp đồng
+## 14. Java Lettuce: Picking the Right `ScriptOutputType` Contract
 
-Khi Java gọi Lua qua Lettuce, thư viện cần biết kiểu kết quả dự kiến để giải mã. Các phiên bản Lettuce cung cấp cơ chế như `ScriptOutputType` với lựa chọn `INTEGER`, `VALUE`, `MULTI`, `STATUS`, `BOOLEAN` tùy API.
+When Java invokes Lua via Lettuce, the library must know the expected reply shape to decode it. Lettuce versions provide `ScriptOutputType` choices such as `INTEGER`, `VALUE`, `MULTI`, `STATUS`, and `BOOLEAN` depending on the API.
 
-Điều quan trọng là **khớp loại response với giá trị script thật sự trả về**. Nếu Lua trả array mà Java decoder đòi một Integer, kết quả có thể sai kiểu hoặc gây exception.
+It is vital to **match the output type to what the script actually returns**. If Lua returns an array while the Java decoder expects an Integer, the result may be mistyped or throw an exception.
 
-### 14.1. Ví dụ trả hai String để tránh nhập nhằng RESP2/RESP3
+### 14.1. Example Returning Two Strings to Avoid RESP2/RESP3 Ambiguity
 
-Mã Java 17/Lettuce minh họa API đồng bộ:
+Java 17/Lettuce synchronous API example:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -778,7 +778,7 @@ public final class LuaReplyTypesExample {
                     return {'FOUND', raw}
                     """;
 
-            // Lua trả array gồm hai bulk strings, phù hợp MULTI.
+            // Lua returns an array of two bulk strings, matching MULTI.
             List<Object> reply = redis.eval(
                     lua, ScriptOutputType.MULTI, new String[]{key}
             );
@@ -798,77 +798,77 @@ public final class LuaReplyTypesExample {
 }
 ```
 
-**Ý tưởng cốt lõi:** Lua trả array theo vị trí `['FOUND','5']`; phía Java phải kiểm tra kích thước, thứ tự và kiểu phần tử. Đây là ví dụ **đọc String**; ở ứng dụng có codec nhị phân, phản hồi có thể được giải mã ra `byte[]` hoặc kiểu khác tùy client API.
+**Core idea:** Lua returns a positional array `['FOUND','5']`; Java checks size, order, and element types. This is a **String-codec** example; in apps with binary codecs, replies may decode to `byte[]` or other types depending on the client API.
 
-### 14.2. Hợp đồng kết quả phải chỉ rõ kiểu và trường hợp null
+### 14.2. Result Contracts Must Specify Types and Null Cases
 
-| Lua/script return | Dạng reply | Java cần chuẩn bị |
+| Lua/script return | Reply shape | What Java must prepare for |
 | --- | --- | --- |
-| `return 42` | Integer | Long/Integer theo API decoder |
-| `return '42'` | Bulk string | String |
-| `return {42,'ok'}` | Array | List/collection với phần tử khác kiểu |
-| `return false` ở RESP2 | Null | Null check |
-| `return true` ở RESP3 | Boolean | Boolean decoder |
-| `return {ok='DONE'}` | Status | Status String hoặc wrapper của client |
+| `return 42` | Integer | `Long`/`Integer` per decoder API |
+| `return '42'` | Bulk string | `String` |
+| `return {42,'ok'}` | Array | `List`/collection with mixed element types |
+| `return false` in RESP2 | Null | Null check |
+| `return true` in RESP3 | Boolean | Boolean decoder |
+| `return {ok='DONE'}` | Status | Status String or client wrapper |
 | `return {err='INVALID'}` | Error | Exception/error handling |
-| `return {map={...}}` ở RESP3 | Map | Decoder Map, kiểu field/value |
-| `return cjson.encode({...})` | Bulk string JSON | Parse bằng Jackson/Gson |
-| `return {double=3.75}` ở RESP3 | Double | Decoder hỗ trợ kiểu Double |
+| `return {map={...}}` in RESP3 | Map | Map decoder, field/value types |
+| `return cjson.encode({...})` | JSON bulk string | Parse via Jackson/Gson |
+| `return {double=3.75}` in RESP3 | Double | Decoder supporting Double type |
 
-Đừng suy đoán kiểu từ output văn bản của `redis-cli` rồi hard-code Java cast. RESP2/RESP3, codec và client version đều ảnh hưởng cách đối tượng được biểu diễn trong Java.
+Do not infer Java types from `redis-cli` text output and hardcode Java casts. RESP2/RESP3, codecs, and client versions all affect Java object representation.
 
-### 14.3. Kiểm thử nhất quán với Java server/API
+### 14.3. Consistency Testing with Java Servers/APIs
 
-Khi thay protocol version hoặc Redis client:
+When changing protocol versions or Redis clients:
 
-1. Kiểm tra `EVAL` trả scalar String/Integer.
-2. Kiểm tra array nhiều kiểu (Integer, String, null).
-3. Kiểm tra status và error reply qua driver.
-4. Kiểm tra map/set/double nếu dùng RESP3.
-5. Kiểm tra null vs false khi key không tồn tại.
-6. Kiểm tra Lua error sau một Redis write: không giả định rollback.
-7. Kiểm tra timeout, retry và phản hồi bị mất.
-8. Kiểm tra Unicode tiếng Việt và dữ liệu binary.
-9. Kiểm tra cả `FCALL` nếu ứng dụng dùng Functions.
-10. Kiểm tra execution trên Redis Cluster nếu khai báo nhiều key.
+1. Test `EVAL` returning scalar String/Integer.
+2. Test mixed-type arrays (Integer, String, null).
+3. Test status and error replies through the driver.
+4. Test map/set/double if using RESP3.
+5. Test null vs. false when keys are missing.
+6. Test Lua error after a Redis write: do not assume rollback.
+7. Test timeouts, retries, and lost replies.
+8. Test Vietnamese Unicode and binary payloads.
+9. Test `FCALL` as well if the app uses Functions.
+10. Test execution on Redis Cluster when declaring multiple keys.
 
-## 15. Những lỗi liên quan kiểu dữ liệu trong Lua và cách tránh
+## 15. Data-Type Bugs in Lua and How to Avoid Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `GET` key thiếu nhưng `value == nil` false | RESP2 null → Lua Boolean false | Dùng `if not value` hoặc xử lý rõ quy tắc RESP |
-| `EXISTS` trả 0 mà `if ... then` vẫn vào nhánh đúng | Số 0 là truthy trong Lua | So sánh `== 1` hoặc `== 0` |
-| `return 3.75` nhưng client nhận 3 | Lua number → integer reply | Trả String hoặc RESP3 `{double=...}` |
-| `return {x=1,y=2}` thành array rỗng | Table associative không tự thành map RESP2 | Dùng JSON string hoặc RESP3 map wrapper |
-| Mảng `{1,nil,3}` chỉ trả 1 | Lua sequence bị cắt tại ô nil | Dùng placeholder `false` hoặc cấu trúc có schema khác |
-| `SMEMBERS` trả table nhưng `#result.set` bằng 0 | RESP3 Set được biểu diễn qua key table | Dùng membership/pairs hoặc `SCARD` |
-| `HGETALL` không có `result.username` | RESP2 là array phẳng, RESP3 là `result.map.username` | Chọn protocol và access shape đúng |
-| `SET` trả `{ok='OK'}` nên so sánh bằng String sai | Status reply → Lua table với field `ok` | Đọc `result.ok` |
-| `redis.pcall` trả lỗi nhưng script vẫn xử lý như thành công | Không kiểm tra `result.err` | Kiểm tra error table, trả lỗi/nhánh xử lý rõ |
-| Java nhận nil thành null rồi dereference | RESP null được driver map sang null | Null-check và version contract |
-| Java mong RESP3 map nhưng caller đang RESP2 | Giao thức caller vẫn là RESP2 | Bật RESP3 phù hợp và kiểm thử hoặc chọn JSON |
-| `redis.setresp(3)` không làm client nhận Map | Nó chỉ đổi **phản hồi command trong script** | Chọn protocol caller bằng driver/HELLO |
-| Array RESP2 chứa phần tử khác kiểu | Script trả mixed-type sequence | Xác định schema và Java decoder đúng |
-| JSON encode table rỗng sai kỳ vọng | Lua table rỗng mơ hồ array/object theo library | Tránh dựa vào inference; test `cjson` và schema |
-| ID lớn bị mất chính xác | Ép số nguyên rất lớn qua Lua number | Dùng String, kiểm soát ngưỡng |
-| Script lỗi sau INCR làm counter vẫn tăng | Script không rollback side effects đã chạy | Validate trước ghi và idempotency |
-| Cùng Function trả kiểu khác với hai client | Một caller RESP2, một caller RESP3 | Contract test và versioning |
-| Lua trả payload khổng lồ làm server chậm | Tạo array/JSON lớn, tốn RAM và network | Giới hạn response/pagination, đo latency |
+| `GET` missing key yet `value == nil` is false | RESP2 null → Lua Boolean `false` | Use `if not value` or handle RESP rules explicitly |
+| `EXISTS` returns 0 yet `if ... then` enters true branch | `0` is truthy in Lua | Compare `== 1` or `== 0` |
+| `return 3.75` yet client gets 3 | Lua number → integer reply | Return String or RESP3 `{double=...}` |
+| `return {x=1,y=2}` becomes empty array | Associative table is not auto-mapped in RESP2 | Use JSON string or RESP3 map wrapper |
+| Array `{1,nil,3}` returns only 1 | Lua sequence stops at first `nil` | Use placeholder `false` or different schema |
+| `SMEMBERS` returns table yet `#result.set` is 0 | RESP3 Set uses table keys | Check membership, `pairs`, or `SCARD` |
+| `HGETALL` lacks `result.username` | RESP2 is a flat array; RESP3 is `result.map.username` | Use the right protocol and access shape |
+| `SET` returns `{ok='OK'}` so String equality fails | Status reply → Lua table with `ok` field | Read `result.ok` |
+| `redis.pcall` returns error yet script proceeds as success | Missing `result.err` check | Inspect error table, return error/branch clearly |
+| Java receives nil as null and dereferences | RESP null mapped to Java null | Null-check and version contract |
+| Java expects RESP3 map while caller is on RESP2 | Caller protocol is still RESP2 | Enable RESP3 properly and test, or use JSON |
+| `redis.setresp(3)` fails to give client a Map | It only changes **command replies inside script** | Configure caller protocol via driver/`HELLO` |
+| RESP2 array holds mixed element types | Script returns mixed-type sequence | Define schema and matching Java decoder |
+| JSON encoding empty table gives unexpected type | Empty Lua table is ambiguous between array/object | Avoid relying on inference; test `cjson` and schema |
+| Large IDs lose precision | Coercing huge integers into Lua number | Keep as String, bound ranges |
+| Script errors after `INCR` leaving counter incremented | Scripts do not rollback prior side effects | Validate before writing and use idempotency |
+| Same Function returns different types to two clients | One caller RESP2, another RESP3 | Contract tests and versioning |
+| Lua returns huge payload slowing server | Building large array/JSON consumes RAM and network | Limit response/pagination, measure latency |
 
-## 16. Vận hành: kích thước reply và chi phí chuyển đổi
+## 16. Operations: Reply Size and Conversion Overhead
 
-Dù Lua cho phép trả array, map hay JSON string, Redis phải:
+Even though Lua lets you return arrays, maps, or JSON strings, Redis must:
 
-1. Chạy các command trong script.
-2. Chuyển kết quả command sang Lua theo protocol nội bộ.
-3. Xây dựng những table/String mà script cần.
-4. Chuyển kết quả `return` sang RESP cho caller.
-5. Truyền payload về mạng; client Java giải mã đối tượng.
-6. Giải phóng hoặc tái sử dụng bộ nhớ trung gian theo runtime.
+1. Execute commands inside the script.
+2. Convert command results into Lua per the internal protocol.
+3. Construct any tables/Strings the script builds.
+4. Convert the `return` value into RESP for the caller.
+5. Transmit the payload over the network; the Java client decodes objects.
+6. Free or reuse intermediate runtime memory.
 
-Một script trả **hàng trăm nghìn member** có thể làm tăng CPU, độ trễ, output buffer và Java heap. Không cố khắc phục bằng cách chuyển array lớn thành một JSON string lớn: tổng số byte và chi phí serialize/parse vẫn có thể cao.
+A script returning **hundreds of thousands of members** can spike CPU, latency, output buffers, and Java heap. Do not try to fix this by turning a huge array into one giant JSON string: total bytes and serialize/parse cost remain high.
 
-### 16.1. Quan sát ở Redis
+### 16.1. Observing in Redis
 
 ```bash
 redis-cli INFO commandstats
@@ -879,39 +879,39 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-Tùy cấu hình, `SLOWLOG` giúp xác định lệnh script chạy lâu; độ trễ mạng/parse tại Java phải đo thêm ở phía client. Redis script chạy nguyên tử và có thể chặn các lệnh client khác trong lúc chạy; tránh vòng lặp phức tạp và trả một khối dữ liệu không giới hạn.
+Depending on configuration, `SLOWLOG` helps identify slow script commands; network/parse latency in Java must be measured client-side. Redis scripts run atomically and can block other client commands while running; avoid complex loops and unbounded bulk returns.
 
-### 16.2. Giới hạn nội dung trả về theo mục tiêu
+### 16.2. Bound Returned Data to the Actual Goal
 
-Thay vì:
+Instead of:
 
 ```lua
 return redis.call('SMEMBERS', KEYS[1])
 ```
 
-trên một Set có hàng triệu member, nếu API chỉ cần số lượng, nên dùng:
+on a Set with millions of members, if the API only needs the count, use:
 
 ```lua
 return redis.call('SCARD', KEYS[1])
 ```
 
-Nếu API chỉ cần kiểm tra membership, dùng `SISMEMBER` và chuyển thành Boolean/Integer hợp đồng ổn định. Nếu cần phân trang/duyệt, dùng các lệnh phù hợp như `SSCAN` với cursor, thay vì một lần trả toàn bộ dữ liệu khổng lồ.
+If the API only checks membership, use `SISMEMBER` and convert to a stable Boolean/Integer contract. If pagination/iteration is needed, use cursor-based commands like `SSCAN` rather than returning a massive dump in one shot.
 
-### 16.3. Bảo vệ trước lỗi parse và runtime
+### 16.3. Guarding Against Parse and Runtime Errors
 
-- Validate số và kích thước `ARGV`; không gọi `tonumber` rồi dùng kết quả `nil` mà không kiểm tra.
-- Giới hạn số phần tử table trả về.
-- Phân biệt error reply với giá trị dữ liệu đại diện lỗi.
-- Không đặt thông tin nhạy cảm vào error String hoặc log payload đầy đủ.
-- Thiết kế idempotency trước khi tự retry script sau timeout.
-- Không coi Lua trả error đồng nghĩa Redis đã rollback các side effect.
-- Trong Cluster, khai báo key đúng `KEYS` và tuân thủ hash slot.
+- Validate `ARGV` numbers and sizes; never pass `nil` from `tonumber` unchecked.
+- Bound the number of elements in returned tables.
+- Distinguish error replies from data values representing business rejections.
+- Do not put sensitive info into error Strings or full payload logs.
+- Design idempotency before auto-retrying scripts after timeouts.
+- Never assume Lua returning an error means Redis rolled back side effects.
+- In Cluster, declare keys properly in `KEYS` and respect hash slots.
 
-## 17. Bài lab tổng hợp: một bảng kết quả dự đoán
+## 17. Synthesis Lab: A Table of Predictable Outcomes
 
-Các lệnh sau độc lập; thực hiện trên Redis lab. Bảng giúp kiểm tra ngữ nghĩa mà không cần đoán theo kiểu hiển thị của một driver.
+The following commands are independent; run them on a lab Redis instance. This table verifies semantics without guessing based on one driver's display formatting.
 
-### Lab A — RESP2 và Lua kiểu scalar
+### Lab A — RESP2 and Lua Scalar Types
 
 ```bash
 redis-cli -2 EVAL "return 5" 0
@@ -921,7 +921,7 @@ redis-cli -2 EVAL "return true" 0
 redis-cli -2 EVAL "return false" 0
 ```
 
-| Giá trị Lua | Phản hồi RESP2 mong đợi |
+| Lua value | Expected RESP2 reply |
 | --- | --- |
 | `5` | Integer 5 |
 | `5.9` | Integer 5 |
@@ -929,7 +929,7 @@ redis-cli -2 EVAL "return false" 0
 | `true` | Integer 1 |
 | `false` | Null |
 
-### Lab B — Chỉ số liên tiếp và key đặt tên
+### Lab B — Contiguous Indices and Named Keys
 
 ```bash
 redis-cli -2 EVAL "return {'a','b',nil,'d'}" 0
@@ -937,18 +937,18 @@ redis-cli -2 EVAL "return {name='linh'}" 0
 redis-cli -2 EVAL "return {'a','b','c'}" 0
 ```
 
-**Kỳ vọng:** mảng thứ nhất chỉ chứa a,b; table thứ hai chuyển thành array rỗng; mảng thứ ba chứa a,b,c.
+**Expected:** first array contains only `a, b`; second table becomes an empty array; third array contains `a, b, c`.
 
-### Lab C — Null đi vào Lua
+### Lab C — Null Entering Lua
 
 ```bash
 redis-cli -2 EVAL "local v=redis.call('GET',KEYS[1]); return type(v)" 1 demo:lua:missing:12345
 redis-cli -3 EVAL "redis.setresp(3); local v=redis.call('GET',KEYS[1]); return type(v)" 1 demo:lua:missing:12345
 ```
 
-**Kỳ vọng:** command thứ nhất trả String `"boolean"`, command thứ hai trả String `"nil"`, giả sử key không tồn tại.
+**Expected:** first command returns String `"boolean"`, second command returns String `"nil"`, assuming the key does not exist.
 
-### Lab D — RESP3 Boolean, Double và Map
+### Lab D — RESP3 Boolean, Double, and Map
 
 ```bash
 redis-cli -3 EVAL "return true" 0
@@ -956,9 +956,9 @@ redis-cli -3 EVAL "return {double=3.75}" 0
 redis-cli -3 EVAL "return {map={id='order-1001',status='READY'}}" 0
 ```
 
-**Kỳ vọng:** lần lượt typed Boolean, typed Double, typed Map. Nếu đổi sang `redis-cli -2`, kiểu Map/Double/Boolean phải được Redis chuyển thành kiểu RESP2 tương thích.
+**Expected:** typed Boolean, typed Double, and typed Map respectively. Switching to `redis-cli -2` forces Redis to convert Map/Double/Boolean into RESP2-compatible types.
 
-### Lab E — RESP3 nội bộ cho HGETALL
+### Lab E — Internal RESP3 for HGETALL
 
 ```bash
 redis-cli HSET demo:lua:profile username linh level 7
@@ -968,100 +968,99 @@ redis-cli -2 EVAL "local r=redis.call('HGETALL',KEYS[1]); return #r" 1 demo:lua:
 redis-cli -3 EVAL "redis.setresp(3); local r=redis.call('HGETALL',KEYS[1]); return r.map.username" 1 demo:lua:profile
 ```
 
-**Kỳ vọng:** lệnh đầu trả integer 4 (2 cặp field/value), lệnh sau trả bulk string `"linh"`. Với `redis.setresp(3)`, code Lua dùng `r.map.username`, không dùng `r.username`.
+**Expected:** first command returns integer 4 (2 field/value pairs); second returns bulk string `"linh"`. With `redis.setresp(3)`, Lua accesses `r.map.username`, not `r.username`.
 
-### Lab F — Status và error
+### Lab F — Status and Error
 
 ```bash
 redis-cli -2 EVAL "return {ok='READY'}" 0
 redis-cli -2 EVAL "return {err='INVALID_INPUT'}" 0
 ```
 
-Lệnh thứ nhất phát status reply; lệnh thứ hai phát error reply, không phải một JSON object. Trong Java, không parse lỗi như kết quả thành công.
+The first emits a status reply; the second emits an error reply, not a JSON object. In Java, do not parse errors as successful outcomes.
 
-## 18. Câu hỏi vận dụng có đáp án
+## 18. Applied Questions with Answers
 
-**Câu 1.** Trong RESP2 mặc định, `redis.call('GET', keyMissing)` trả Lua `nil` hay `false`?
+**Q1.** Under default RESP2, does `redis.call('GET', keyMissing)` return Lua `nil` or `false`?
 
-**Đáp án:** `false`. Null bulk/array RESP2 được chuyển thành Lua Boolean false. Sau `redis.setresp(3)`, RESP3 null được chuyển thành Lua nil.
+**Answer:** `false`. RESP2 null bulk/array replies convert to Lua Boolean `false`. After `redis.setresp(3)`, RESP3 null converts to Lua `nil`.
 
-**Câu 2.** `if redis.call('EXISTS', KEYS[1]) then` có đúng không?
+**Q2.** Is `if redis.call('EXISTS', KEYS[1]) then` correct?
 
-**Đáp án:** Không. `EXISTS` trả số 0 hoặc 1 và **0 là truthy** trong Lua. Dùng `== 1`.
+**Answer:** No. `EXISTS` returns `0` or `1`, and **`0` is truthy** in Lua. Use `== 1`.
 
-**Câu 3.** Vì sao `return 3.14` ở client RESP2 cho integer 3?
+**Q3.** Why does `return 3.14` yield integer 3 on a RESP2 client?
 
-**Đáp án:** Redis chuyển Lua number thông thường thành integer reply, loại bỏ phần thập phân. Trả String `'3.14'` hoặc RESP3 typed Double `{double=3.14}` khi contract yêu cầu.
+**Answer:** Redis converts plain Lua numbers to integer replies, truncating the fractional part. Return String `'3.14'` or RESP3 typed Double `{double=3.14}` when the contract requires decimals.
 
-**Câu 4.** `return {a=1,b=2}` có tự tạo Map ở RESP2 không?
+**Q4.** Does `return {a=1,b=2}` automatically produce a Map in RESP2?
 
-**Đáp án:** Không. Lua table chỉ có string-key không tự thành Map; dạng RESP2 thường là array rỗng. Dùng JSON string hoặc wrapper RESP3 `{map={...}}`.
+**Answer:** No. String-keyed Lua tables do not become Maps; in RESP2 they usually become an empty array. Use a JSON string or the RESP3 `{map={...}}` wrapper.
 
-**Câu 5.** Vì sao `return {'a',nil,'c'}` không trả đủ ba phần tử?
+**Q5.** Why does `return {'a',nil,'c'}` fail to return all three elements?
 
-**Đáp án:** `nil` làm sequence có lỗ; Redis dừng chuyển array tại nil đầu tiên. Dùng placeholder không phải nil hoặc một schema khác.
+**Answer:** `nil` creates a hole in the sequence; Redis stops array conversion at the first `nil`. Use a non-nil placeholder or a different schema.
 
-**Câu 6.** Khi dùng `redis.setresp(3)`, `HGETALL` trở thành kiểu gì trong Lua?
+**Q6.** With `redis.setresp(3)`, what Lua type does `HGETALL` return?
 
-**Đáp án:** Table wrapper `{map={field=value,...}}`. Muốn lấy field username, dùng `reply.map.username`.
+**Answer:** Wrapper table `{map={field=value,...}}`. To read `username`, use `reply.map.username`.
 
-**Câu 7.** Client vẫn dùng RESP2 nhưng script đã gọi `redis.setresp(3)`. Client có tự nhận Map thật không?
+**Q7.** The client still uses RESP2 while the script calls `redis.setresp(3)`. Will the client automatically receive a real Map?
 
-**Đáp án:** Không. `redis.setresp(3)` điều khiển **lệnh Redis trả gì vào Lua**, còn RESP2/RESP3 của client quyết định **script trả gì ra ngoài**. Map cần được chuyển thành representation RESP2 phù hợp.
+**Answer:** No. `redis.setresp(3)` governs **what Redis commands return into Lua**, while the client's RESP2/RESP3 connection governs **what the script returns outward**. Maps must be converted to a suitable RESP2 representation.
 
-**Câu 8.** `redis.call('SET',key,value)` bên trong Lua trả String `'OK'` không?
+**Q8.** Does `redis.call('SET',key,value)` inside Lua return the String `'OK'`?
 
-**Đáp án:** Không ở mapping RESP2 mặc định; status reply trở thành table với field `ok`, ví dụ `{ok='OK'}`.
+**Answer:** Not under default RESP2 mapping; status replies become a table with an `ok` field, e.g., `{ok='OK'}`.
 
-**Câu 9.** `redis.pcall` gặp `WRONGTYPE` có tự rollback `INCR` đã thực hiện trước đó không?
+**Q9.** If `redis.pcall` hits `WRONGTYPE`, does it roll back an earlier `INCR`?
 
-**Đáp án:** Không. `pcall` giúp xử lý error reply trong Lua; Redis không tự rollback lệnh ghi đã chạy trước lỗi runtime.
+**Answer:** No. `pcall` lets Lua handle the error reply; Redis never auto-rolls back writes executed before a runtime error.
 
-**Câu 10.** Một Lua script trả `cjson.encode({count=2})`, Java nhận Map hay String?
+**Q10.** A Lua script returns `cjson.encode({count=2})`. Does Java receive a Map or a String?
 
-**Đáp án:** String chứa JSON text. Java phải parse JSON nếu cần object; không mặc định đó là RESP3 Map.
+**Answer:** A String containing JSON text. Java must parse JSON to get an object; do not treat it as a RESP3 Map.
 
-**Câu 11.** Tại sao trong Redis Cluster không nên tạo tên key từ `ARGV` rồi thao tác tùy ý?
+**Q11.** Why should you avoid building key names from `ARGV` inside Redis Cluster?
 
-**Đáp án:** Key được script sử dụng phải được khai báo đúng để Redis định tuyến/kiểm tra slot; với nhiều key, cần thỏa ràng buộc cùng hash slot. `ARGV` dùng cho argument không phải key.
+**Answer:** Keys used by a script must be properly declared so Redis can route and verify slots; multi-key calls must satisfy same-hash-slot constraints. `ARGV` is for non-key arguments.
 
-**Câu 12.** Một script trả 100.000 member, có nên bọc chúng trong `cjson.encode` để “nhẹ hơn” không?
+**Q12.** A script returns 100,000 members; should we wrap them in `cjson.encode` to make it "lighter"?
 
-**Đáp án:** Không thể kết luận nhẹ hơn. JSON string thêm công việc serialize/parse và vẫn truyền một payload lớn. Cần giới hạn kết quả hoặc chọn cấu trúc/lệnh đúng nhu cầu.
+**Answer:** You cannot conclude it is lighter. JSON stringification adds serialize/parse work while still transmitting a huge payload. Limit results or pick a command/structure matching the actual need.
 
-## 19. Checklist và ghi nhớ
+## 19. Checklist and Key Takeaways
 
-Trước khi dùng Lua/EVAL/FCALL trong ứng dụng Java:
+Before using Lua/`EVAL`/`FCALL` in a Java application:
 
-1. **Caller RESP2 hay RESP3?** Xác định bằng client config hoặc CLI `-2`/`-3` khi kiểm thử.
-2. **Script có gọi `redis.setresp(3)` không?** Điều đó thay đổi kiểu dữ liệu Lua nhận từ `redis.call`.
-3. **Null được hiểu thế nào?** RESP2 null → false; RESP3 null → nil.
-4. **Dùng kiểu số đúng chưa?** Lua number thường thành integer; float cần String hoặc RESP3 Double wrapper.
-5. **Array có nil-hole không?** Nếu có, có thể bị cắt khi mã hóa RESP array.
-6. **Table có key đặt tên có schema rõ không?** Dùng array theo vị trí, JSON text hoặc RESP3 Map wrapper.
-7. **Status/error có được xử lý riêng?** `{ok=...}`/`{err=...}` không phải object thường.
-8. **Kiểm tra 0/1 theo Lua truthiness chưa?** `0` không phải false.
-9. **Java decoder khớp kiểu reply chưa?** `ScriptOutputType`/codec/RESP version cần hợp đồng và test.
-10. **Function và EVAL có cùng contract không?** Cả hai dùng quy tắc Lua/RESP, nhưng client version có thể khác.
-11. **Retry có an toàn không?** Script lỗi runtime không rollback và timeout có thể làm trạng thái thực thi không xác định.
-12. **Đã khai báo KEYS đúng chưa?** Cần tuân thủ quy tắc Redis Cluster.
-13. **Reply có giới hạn kích thước không?** Tránh tạo table/JSON khổng lồ, đo p95/p99 và memory.
-14. **Có test các tình huống khó?** Missing key, false/nil, 0/1, float, map/set, error, Unicode và mixed arrays.
+1. **Is the caller RESP2 or RESP3?** Verify via client configuration or CLI `-2`/`-3` during testing.
+2. **Does the script call `redis.setresp(3)`?** That changes the Lua types returned by `redis.call`.
+3. **How is null interpreted?** RESP2 null → `false`; RESP3 null → `nil`.
+4. **Are numeric types handled properly?** Plain Lua numbers truncate to integers; floats need Strings or RESP3 Double wrappers.
+5. **Are there `nil` holes in arrays?** If so, RESP array encoding will truncate them.
+6. **Do named-key tables have an explicit schema?** Use positional arrays, JSON text, or RESP3 Map wrappers.
+7. **Are statuses and errors handled distinctly?** `{ok=...}`/`{err=...}` are not ordinary objects.
+8. **Did you account for Lua 0/1 truthiness?** `0` is not `false`.
+9. **Does the Java decoder match the reply type?** Align `ScriptOutputType`/codec/RESP version in contracts and tests.
+10. **Do Functions and `EVAL` share the contract?** Both use Lua/RESP rules, though client versions may differ.
+11. **Are retries safe?** Scripts with runtime errors do not roll back, and timeouts leave execution status unknown.
+12. **Are `KEYS` declared properly?** Required for Redis Cluster rules.
+13. **Is reply size bounded?** Avoid huge tables/JSON payloads; measure p95/p99 and memory.
+14. **Are edge cases tested?** Missing keys, `false`/`nil`, `0`/`1`, floats, maps/sets, errors, Unicode, and mixed arrays.
 
-### Tóm tắt cuối bài
+### End-of-Lesson Summary
 
-- **RESP2 mặc định khi Redis command trả vào Lua**: integer → number; string → string; array → table; status/error → `{ok}`/`{err}`; null → `false`.
-- **Lua return qua RESP2**: number → integer (mất phần lẻ); true → 1; false/nil → null; table sequence → array; table string-key thường không tự được serialize.
-- **RESP3 bổ sung** Boolean, Double, Map, Set, Null, Big Number và các kiểu khác. Redis Lua API dùng những wrapper đặc biệt như `{map=...}`, `{set=...}`, `{double=...}`.
-- **`redis.setresp(3)` đổi chiều Redis command → Lua; protocol của client đổi chiều Lua → caller**.
-- **`redis.pcall` giúp xử lý lỗi có chủ đích**, không đảm bảo rollback.
-- **Lettuce/Jedis cần decoder phù hợp**, kiểm thử chính thức với RESP2/RESP3 và version Redis thực tế.
+- **Default RESP2 when Redis commands return to Lua**: integer → number; string → string; array → table; status/error → `{ok}`/`{err}`; null → `false`.
+- **Lua returns over RESP2**: number → integer (fractional part lost); `true` → 1; `false`/`nil` → null; sequence table → array; string-keyed table is not serialized by default.
+- **RESP3 adds** Boolean, Double, Map, Set, Null, Big Number, and more. The Redis Lua API uses dedicated wrappers like `{map=...}`, `{set=...}`, `{double=...}`.
+- **`redis.setresp(3)` switches Redis command → Lua; the client's protocol switches Lua → caller**.
+- **`redis.pcall` enables intentional error handling**, without guaranteeing rollback.
+- **Lettuce/Jedis require matching decoders**, formally tested against RESP2/RESP3 and the target Redis version.
 
-Hiểu rõ hai chiều chuyển đổi giúp xây dựng Lua script và Redis Functions có kết quả dễ dự đoán, hạn chế lỗi ép kiểu trong Java, giữ nguyên ý nghĩa null/boolean/number và bảo đảm contract hoạt động ổn định khi nâng cấp Redis hoặc client.
+Understanding both conversion directions lets you build Lua scripts and Redis Functions with predictable outputs, fewer Java casting bugs, preserved null/boolean/numeric semantics, and stable contracts across Redis or client upgrades.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Redis Lua API: Data type conversion](https://redis.io/docs/latest/develop/programmability/lua-api/)
 - [Redis Serialization Protocol specification](https://redis.io/docs/latest/develop/reference/protocol-spec/)
 - [Redis Functions overview](https://redis.io/docs/latest/develop/programmability/functions-intro/)
-

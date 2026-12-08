@@ -1,16 +1,16 @@
-# Sự kiện quy trình
+# Workflow Events
 
-Trong một DSL quy trình (workflow DSL), các bước thường không chạy liên tục từ đầu đến cuối. Một quy trình có thể phải chờ khách hàng xác nhận, đợi hệ thống thanh toán phản hồi, nhận thông báo từ kho hàng hoặc tiếp tục khi đến một thời điểm nhất định. **Sự kiện quy trình (workflow event)** là tín hiệu cho biết một điều gì đó đã xảy ra và có thể làm quy trình bắt đầu, tiếp tục, chuyển trạng thái hoặc thực hiện hành động tiếp theo.
+In a workflow DSL, steps do not always execute continuously from start to finish. A process may need to wait for customer confirmation, wait for a payment system response, receive a notification from a warehouse, or resume when a specific time arrives. A **workflow event** is a signal indicating that something has happened and can cause a process to start, resume, transition states, or execute the next action.
 
-Ví dụ, một workflow xử lý đơn hàng có thể chờ `PaymentSucceeded`, nhận `InventoryReserved`, hoặc dừng khi `PaymentFailed`. Những sự kiện này có thể đến từ chính workflow, một dịch vụ bên ngoài, người dùng, bộ lập lịch hoặc message broker.
+For example, an order-processing workflow might wait for `PaymentSucceeded`, receive `InventoryReserved`, or stop on `PaymentFailed`. These events can come from the workflow itself, an external service, a user, a scheduler, or a message broker.
 
-Để hỗ trợ sự kiện một cách đáng tin cậy, DSL cần mô tả loại sự kiện, dữ liệu đi kèm, điều kiện kích hoạt, cách tương quan với instance quy trình, thứ tự xử lý, bảo đảm giao nhận, retry, timeout, versioning và bảo mật. Runtime cần tiếp nhận event, tìm đúng workflow đang chờ, kiểm tra điều kiện, cập nhật trạng thái và ghi nhận kết quả xử lý.
+To support events reliably, a DSL needs to describe event types, accompanying data, triggering conditions, how events correlate to process instances, processing order, delivery guarantees, retries, timeouts, versioning, and security. The runtime needs to receive events, find the right waiting workflow, check conditions, update states, and record processing outcomes.
 
-## 1. Sự kiện quy trình là gì?
+## 1. What is a workflow event?
 
-Sự kiện là một bản ghi hoặc thông điệp biểu diễn một điều đã xảy ra tại một thời điểm. Trong workflow, event thường kích hoạt hoặc cung cấp dữ liệu cho một transition.
+An event is a record or message representing something that happened at a point in time. In a workflow, events typically trigger or supply data for a transition.
 
-Ví dụ:
+Example:
 
 ```text
 PaymentAuthorized {
@@ -21,49 +21,49 @@ PaymentAuthorized {
 }
 ```
 
-Event `PaymentAuthorized` biểu thị việc thanh toán đã được chấp thuận. Workflow có thể nhận event này rồi chuyển từ trạng thái `AwaitingPayment` sang `PreparingShipment`.
+The `PaymentAuthorized` event indicates that payment has been approved. The workflow can receive this event and transition from `AwaitingPayment` to `PreparingShipment`.
 
-### 1.1. Event mô tả sự thật đã xảy ra
+### 1.1. Events describe facts that have occurred
 
-Event thường được đặt tên theo dạng quá khứ hoặc một trạng thái đã xảy ra: `OrderSubmitted`, `PaymentCaptured`, `ShipmentDispatched`, `CustomerConfirmed`. Cách đặt tên này nhấn mạnh rằng event mô tả một sự kiện đã xảy ra, không phải yêu cầu một hành động trong tương lai.
+Events are usually named in the past tense or as an occurred state: `OrderSubmitted`, `PaymentCaptured`, `ShipmentDispatched`, `CustomerConfirmed`. This naming convention emphasizes that an event describes something that already happened, not a request for a future action.
 
-### 1.2. Event khác với state
+### 1.2. Events vs. states
 
-State mô tả tình trạng hiện tại của một đối tượng hoặc workflow. Event mô tả một thay đổi hoặc điều đã xảy ra.
+A state describes the current condition of an object or workflow. An event describes a change or occurrence.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| State | `order.status = PAID` | Đơn hàng hiện đang ở trạng thái đã thanh toán |
-| Event | `PaymentCaptured` | Thanh toán vừa được ghi nhận thành công |
-| Command | `CapturePayment` | Yêu cầu hệ thống thực hiện thao tác thu tiền |
-| Query | `GetPaymentStatus` | Yêu cầu đọc trạng thái thanh toán |
+| State | `order.status = PAID` | The order is currently in the paid state |
+| Event | `PaymentCaptured` | Payment has just been successfully recorded |
+| Command | `CapturePayment` | Request for the system to perform payment capture |
+| Query | `GetPaymentStatus` | Request to read payment status |
 
-### 1.3. Event khác với command
+### 1.3. Events vs. commands
 
-Command yêu cầu một hành động; event thông báo một kết quả hoặc sự kiện đã xảy ra. Command có thể bị từ chối hoặc thất bại. Event được phát ra khi điều đã mô tả thực sự xảy ra theo hợp đồng của hệ thống.
+A command requests an action; an event notifies of an outcome or occurrence. A command can be rejected or fail. An event is emitted when the described occurrence actually happens according to the system contract.
 
-Ví dụ:
+Example:
 
 ```text
 command CapturePayment(orderId)
 event PaymentCaptured(orderId, paymentId, amount)
 ```
 
-Không nên dùng tên event như `DoPayment` nếu nó thực chất là yêu cầu thực thi. Tách command và event giúp workflow thể hiện rõ yêu cầu, kết quả và lỗi.
+Do not use event names like `DoPayment` if it is actually an execution request. Separating commands and events helps workflows clearly represent requests, outcomes, and errors.
 
-## 2. Vai trò của event trong workflow
+## 2. Role of events in workflows
 
-Event có thể tham gia vào nhiều điểm của vòng đời quy trình:
+Events can participate at multiple points in a process lifecycle:
 
-- Khởi tạo một workflow mới khi nhận yêu cầu hoặc thông báo.
-- Đánh thức một instance đang chờ sự kiện.
-- Chọn nhánh tiếp theo dựa trên loại event hoặc payload.
-- Cập nhật dữ liệu và biến của workflow.
-- Hoàn tất, hủy hoặc chuyển workflow sang trạng thái lỗi.
-- Phát thông báo cho workflow khác hoặc hệ thống bên ngoài.
-- Kích hoạt timer, retry hoặc escalation.
+- Starting a new workflow when receiving a request or notification.
+- Waking up an instance waiting for an event.
+- Choosing the next branch based on event type or payload.
+- Updating workflow data and variables.
+- Completing, canceling, or moving a workflow into an error state.
+- Emitting notifications to other workflows or external systems.
+- Triggering timers, retries, or escalations.
 
-Ví dụ workflow đơn hàng:
+Order workflow example:
 
 ```text
 OrderSubmitted
@@ -87,42 +87,42 @@ Wait for InventoryReserved
 CreateShipment
 ```
 
-Event giúp quy trình phối hợp các hệ thống độc lập mà không cần giữ một lời gọi đồng bộ mở trong suốt thời gian chờ.
+Events allow processes to coordinate independent systems without holding an open synchronous call throughout the wait period.
 
-## 3. Các nguồn phát sinh sự kiện
+## 3. Event sources
 
-Event có thể đến từ nhiều nguồn. DSL nên phân biệt nguồn phát sinh nếu điều đó ảnh hưởng đến xác thực, routing hoặc semantics.
+Events can come from many sources. A DSL should distinguish sources if doing so affects authentication, routing, or semantics.
 
-| Nguồn | Ví dụ |
+| Source | Example |
 |---|---|
-| Người dùng | `CustomerApproved`, `DocumentUploaded` |
-| Ứng dụng nghiệp vụ | `OrderSubmitted`, `InvoiceIssued` |
-| Dịch vụ bên ngoài | `PaymentCaptured`, `CarrierDelivered` |
+| Users | `CustomerApproved`, `DocumentUploaded` |
+| Business applications | `OrderSubmitted`, `InvoiceIssued` |
+| External services | `PaymentCaptured`, `CarrierDelivered` |
 | Database/CDC | `CustomerRecordChanged` |
-| Message broker | Message được publish từ topic hoặc queue |
-| Timer/scheduler | `ReviewDeadlineReached`, `DailySettlementDue` |
-| Workflow khác | `ApprovalCompleted`, `SubprocessFailed` |
-| Hệ thống vận hành | `ServiceUnavailable`, `ManualInterventionRequested` |
+| Message brokers | Messages published from a topic or queue |
+| Timers/schedulers | `ReviewDeadlineReached`, `DailySettlementDue` |
+| Other workflows | `ApprovalCompleted`, `SubprocessFailed` |
+| Operational systems | `ServiceUnavailable`, `ManualInterventionRequested` |
 
 ### 3.1. External events
 
-External event đến từ ngoài runtime workflow, ví dụ webhook từ cổng thanh toán. Runtime cần xác thực nguồn, kiểm tra schema và chống xử lý lặp.
+External events originate outside the workflow runtime, such as webhooks from a payment gateway. The runtime needs to authenticate the source, validate the schema, and prevent duplicate processing.
 
 ### 3.2. Internal events
 
-Internal event được phát ra bởi một bước hoặc một service trong cùng ứng dụng. Runtime có thể xử lý chúng ngay hoặc đưa vào hàng đợi để duy trì thứ tự và tách biệt giữa các bước.
+Internal events are emitted by a step or service within the same application. The runtime can process them immediately or enqueue them to preserve order and decouple steps.
 
 ### 3.3. Timer events
 
-Timer event xuất hiện khi đạt một thời điểm hoặc khoảng thời gian. Ví dụ `PaymentTimeout` sau 15 phút nếu chưa nhận được `PaymentCaptured`. Timer cần gắn với workflow instance và được hủy hoặc vô hiệu hóa khi điều kiện chờ đã kết thúc.
+Timer events occur when a point in time or duration is reached, such as `PaymentTimeout` after 15 minutes if `PaymentCaptured` has not been received. Timers must be tied to the workflow instance and canceled or invalidated when the wait condition ends.
 
 ### 3.4. Error events
 
-Error event biểu diễn lỗi hoặc ngoại lệ có thể được workflow bắt và xử lý. Cần phân biệt lỗi nghiệp vụ như `PaymentDeclined` với lỗi kỹ thuật như timeout hoặc dịch vụ không khả dụng.
+Error events represent errors or exceptions that the workflow can catch and handle. Business errors like `PaymentDeclined` must be distinguished from technical errors like timeouts or service unavailability.
 
-## 4. Định nghĩa kiểu sự kiện
+## 4. Defining event types
 
-Một DSL có thể cho phép khai báo event type cùng payload có kiểu:
+A DSL can allow declaring event types along with typed payloads:
 
 ```text
 event PaymentCaptured {
@@ -140,33 +140,33 @@ event PaymentDeclined {
 }
 ```
 
-Khai báo event type giúp compiler kiểm tra tên trường, kiểu dữ liệu, required fields và tương thích giữa producer với consumer.
+Declaring event types enables the compiler to check field names, data types, required fields, and compatibility between producers and consumers.
 
 ### 4.1. Event name
 
-Tên event nên mô tả điều đã xảy ra và có nghĩa ổn định trong domain. Nên tránh tên quá chung như `Update`, `Message` hoặc `StatusChanged` nếu không có thêm loại hoặc ngữ cảnh.
+Event names should describe what occurred and carry stable meaning in the domain. Avoid overly generic names like `Update`, `Message`, or `StatusChanged` without additional type or context.
 
 ### 4.2. Payload
 
-Payload chứa dữ liệu cần để consumer xử lý. Nên chỉ mang thông tin cần thiết, tránh gửi toàn bộ object lớn nếu consumer chỉ cần ID và một vài thuộc tính.
+The payload carries the data consumers need for processing. Carry only necessary information and avoid sending entire large objects if consumers only need an ID and a few attributes.
 
-### 4.3. Required và optional fields
+### 4.3. Required and optional fields
 
-Event schema cần chỉ rõ trường bắt buộc và tùy chọn. Consumer phải có hành vi xác định khi trường optional không có mặt.
+Event schemas must specify required and optional fields. Consumers must have deterministic behavior when optional fields are absent.
 
-### 4.4. Immutable event
+### 4.4. Immutable events
 
-Event thường được xem là immutable sau khi phát hành. Nếu thông tin sai, hệ thống có thể phát event điều chỉnh hoặc event bù trừ thay vì sửa âm thầm event đã được consumer xử lý.
+Events are generally treated as immutable once emitted. If information was wrong, the system can emit an adjustment or compensating event rather than silently editing an event already processed by consumers.
 
-### 4.5. Event không phải snapshot tùy ý
+### 4.5. Events are not arbitrary snapshots
 
-Payload có thể chứa dữ liệu tại thời điểm event xảy ra. Nếu consumer cần trạng thái mới nhất, nó có thể truy vấn hệ thống sở hữu dữ liệu. Cần phân biệt snapshot payload với ID tham chiếu để tránh hiểu nhầm rằng event luôn chứa trạng thái hiện tại.
+Payloads can contain data as of when the event occurred. If a consumer needs the latest state, it can query the system of record. Distinguish snapshot payloads from reference IDs so consumers do not mistakenly assume an event always contains current state.
 
-## 5. Event envelope và metadata
+## 5. Event envelope and metadata
 
-Ngoài payload nghiệp vụ, message thường có một envelope chứa metadata phục vụ định tuyến, tương quan, deduplication và audit.
+Beyond the business payload, messages typically have an envelope containing metadata for routing, correlation, deduplication, and auditing.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ```json
 {
@@ -186,41 +186,41 @@ Ví dụ cấu trúc khái niệm:
 }
 ```
 
-Các trường thường gặp:
+Common fields:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| `id` | ID duy nhất để nhận diện event và chống xử lý lặp |
-| `type` | Loại event |
-| `schemaVersion` | Phiên bản schema payload |
-| `source` | Hệ thống phát event |
-| `subject` | Đối tượng hoặc tài nguyên liên quan |
-| `occurredAt` | Thời điểm sự kiện xảy ra |
-| `publishedAt` | Thời điểm event được gửi đi |
-| `correlationId` | Liên kết các message trong cùng luồng nghiệp vụ |
-| `causationId` | Message hoặc command trực tiếp gây ra event |
-| `tenantId` | Phạm vi tenant nếu hệ thống multi-tenant |
-| `traceId` | Liên kết telemetry và distributed trace |
+| `id` | Unique ID to identify the event and prevent duplicate processing |
+| `type` | Event type |
+| `schemaVersion` | Payload schema version |
+| `source` | System emitting the event |
+| `subject` | Related object or resource |
+| `occurredAt` | Timestamp when the event occurred |
+| `publishedAt` | Timestamp when the event was sent |
+| `correlationId` | Links messages within the same business flow |
+| `causationId` | Message or command that directly caused the event |
+| `tenantId` | Tenant scope in multi-tenant systems |
+| `traceId` | Links telemetry and distributed traces |
 
-### 5.1. Event ID và deduplication
+### 5.1. Event ID and deduplication
 
-Producer có thể gửi lại cùng event sau timeout hoặc retry. Event ID ổn định giúp consumer nhận biết bản sao và tránh áp dụng cùng thay đổi nhiều lần.
+Producers can resend the same event after a timeout or retry. A stable event ID allows consumers to recognize duplicates and avoid applying the same change multiple times.
 
 ### 5.2. Correlation ID
 
-Correlation ID liên kết các event, command và bước thuộc cùng một workflow hoặc business transaction. Ví dụ tất cả message liên quan đến đơn `order-42` có thể mang cùng `correlationId`.
+A correlation ID links events, commands, and steps belonging to the same workflow or business transaction. For example, all messages relating to order `order-42` can carry the same `correlationId`.
 
 ### 5.3. Causation ID
 
-Causation ID chỉ ra message nào trực tiếp gây ra event hiện tại. Nó giúp lần theo chuỗi nhân quả, ví dụ command `CapturePayment` dẫn đến event `PaymentCaptured`.
+A causation ID indicates which message directly caused the current event. It helps trace causal chains, such as command `CapturePayment` leading to event `PaymentCaptured`.
 
 ### 5.4. Timestamp
 
-`occurredAt` và `publishedAt` có ý nghĩa khác nhau. Event có thể xảy ra trước nhưng được publish trễ. Không nên dùng timestamp nhận message làm đại diện tuyệt đối cho thứ tự nghiệp vụ.
+`occurredAt` and `publishedAt` have different meanings. An event can occur earlier and be published later. Do not use message-receipt timestamps as an absolute proxy for business ordering.
 
-## 6. Khai báo event trong workflow DSL
+## 6. Declaring events in a workflow DSL
 
-Một DSL có thể biểu diễn điểm chờ và transition bằng cú pháp tường minh:
+A DSL can express wait points and transitions using explicit syntax:
 
 ```text
 workflow fulfillOrder(orderId: OrderId) {
@@ -234,34 +234,34 @@ workflow fulfillOrder(orderId: OrderId) {
 }
 ```
 
-Ở đây workflow phát command hoặc gọi service thanh toán, sau đó tạm dừng đến khi nhận event `PaymentCaptured` có `orderId` khớp. Khi event đến, payload được bind vào biến `payment` để bước tiếp theo sử dụng.
+Here the workflow dispatches a command or calls a payment service, then pauses until it receives a `PaymentCaptured` event with a matching `orderId`. When the event arrives, the payload is bound to the `payment` variable for the next step.
 
 ### 6.1. Wait for event
 
-`wait for` biểu diễn điểm chờ. Runtime cần lưu trạng thái chờ bền vững để instance có thể tiếp tục sau khi process hoặc server khởi động lại.
+`wait for` represents a wait point. The runtime needs to durably persist the waiting state so the instance can resume after a process or server restart.
 
 ### 6.2. Event filter
 
-Điều kiện `where` lọc event phù hợp. Filter có thể dựa trên payload, metadata, tenant, correlation ID hoặc trạng thái workflow.
+The `where` condition filters matching events. Filters can rely on payload, metadata, tenant, correlation ID, or workflow state.
 
 ### 6.3. Binding payload
 
-`as payment` gắn payload hoặc event object vào biến trong workflow scope. DSL cần quy định biến này chứa envelope đầy đủ hay chỉ payload nghiệp vụ.
+`as payment` binds the payload or event object to a variable in workflow scope. The DSL needs to specify whether this variable holds the full envelope or just the business payload.
 
-### 6.4. Nhiều loại event
+### 6.4. Multiple event types
 
-Một điểm chờ có thể nhận nhiều loại event:
+A wait point can accept multiple event types:
 
 ```text
 wait for PaymentCaptured or PaymentDeclined
     where event.orderId == orderId
 ```
 
-Workflow cần định nghĩa nhánh xử lý riêng cho từng loại event và hành vi khi nhiều event cạnh tranh đến gần như đồng thời.
+The workflow needs to define separate handling branches for each event type and behavior when competing events arrive nearly simultaneously.
 
-## 7. Event trigger và subscription
+## 7. Event triggers and subscriptions
 
-Workflow runtime cần biết những event nào có thể đánh thức một workflow instance. Có thể khai báo subscription:
+The workflow runtime needs to know which events can wake up a workflow instance. Subscriptions can be declared:
 
 ```text
 on PaymentCaptured as payment
@@ -269,36 +269,36 @@ on PaymentCaptured as payment
     resume fulfillOrder
 ```
 
-Subscription thường có:
+A subscription typically includes:
 
-- Event type hoặc topic được lắng nghe.
-- Predicate lọc event.
-- Phạm vi instance hoặc correlation.
-- Quy tắc authorization.
-- Handler hoặc transition đích.
-- Chính sách acknowledgement và retry.
+- Event type or topic being listened to.
+- Event filtering predicate.
+- Instance or correlation scope.
+- Authorization rules.
+- Target handler or transition.
+- Acknowledgement and retry policies.
 
 ### 7.1. Event type subscription
 
-Subscription theo type nhận tất cả event của một loại rồi lọc thêm theo payload. Đây là cách phổ biến khi broker route theo topic hoặc event type.
+A type-based subscription receives all events of a type and filters further by payload. This is common when brokers route by topic or event type.
 
 ### 7.2. Content-based routing
 
-Event có thể được route theo nội dung, ví dụ `region == "EU"` hoặc `amount > threshold`. Routing predicate cần có kiểu và chi phí thực thi phù hợp; không nên cho phép expression tùy ý có tác dụng phụ trong broker filter.
+Events can be routed by content, such as `region == "EU"` or `amount > threshold`. Routing predicates need appropriate typing and execution cost; arbitrary expressions with side effects should not be allowed in broker filters.
 
 ### 7.3. Subscription scope
 
-Subscription có thể ở cấp workflow definition, workflow instance, tenant hoặc toàn hệ thống. Subscription cấp instance cần được đăng ký và hủy theo vòng đời instance để tránh rò rỉ và xử lý nhầm.
+Subscriptions can exist at the workflow definition, workflow instance, tenant, or system level. Instance-level subscriptions need to be registered and unregistered with the instance lifecycle to prevent leaks and misrouting.
 
 ### 7.4. Correlation
 
-Khi nhiều workflow instance cùng chờ `PaymentCaptured`, event phải được gắn đúng instance. Thường dùng `correlationId`, `orderId` hoặc một khóa business đã xác thực. Không nên chỉ chọn instance đầu tiên đang chờ cùng event type.
+When multiple workflow instances are waiting for `PaymentCaptured`, the event must be matched to the right instance. Typically `correlationId`, `orderId`, or an authenticated business key is used. Do not simply pick the first instance waiting on the same event type.
 
-## 8. Correlation và causation
+## 8. Correlation and causation
 
-Trong hệ thống event-driven, một event type có thể được phát sinh bởi nhiều luồng. Correlation giúp gom các message thuộc cùng một quy trình; causation giúp xác định message trước đó gây ra message hiện tại.
+In an event-driven system, one event type can be produced by many flows. Correlation groups messages belonging to the same process; causation identifies the preceding message that caused the current message.
 
-Ví dụ:
+Example:
 
 ```text
 OrderSubmitted
@@ -318,78 +318,78 @@ ReserveInventory command
     correlationId = wf-42
 ```
 
-### 8.1. Business key và workflow ID
+### 8.1. Business key and workflow ID
 
-Business key như `orderId` giúp liên kết message với thực thể nghiệp vụ. Workflow ID nhận diện một lần thực thi cụ thể. Hai khái niệm không luôn giống nhau: một đơn hàng có thể có nhiều workflow instance qua các lần xử lý hoặc bù trừ.
+A business key like `orderId` links messages to a business entity. A workflow ID identifies a specific execution. The two are not always identical: a single order may have multiple workflow instances across processing runs or compensations.
 
-### 8.2. Không tin correlation từ bên ngoài
+### 8.2. Do not trust external correlation
 
-Correlation ID do client gửi có thể bị giả mạo hoặc trùng. Runtime cần kiểm tra tenant, quyền và quan hệ giữa event với workflow instance trước khi resume.
+Client-supplied correlation IDs can be spoofed or collide. The runtime must verify tenant, permissions, and the relationship between the event and the workflow instance before resuming.
 
 ### 8.3. Distributed tracing
 
-`traceId` liên kết log, span và telemetry qua nhiều dịch vụ. Nó phục vụ quan sát kỹ thuật; correlation ID phục vụ liên kết nghiệp vụ. Có thể truyền cả hai nhưng không nên dùng thay thế lẫn nhau.
+`traceId` links logs, spans, and telemetry across services. It serves technical observability; `correlationId` serves business linking. Both can be propagated, but they should not be used interchangeably.
 
-## 9. Thứ tự sự kiện
+## 9. Event ordering
 
-Event có thể đến không theo thứ tự xảy ra, đặc biệt khi có nhiều producer, partition hoặc retry.
+Events can arrive out of order, especially with multiple producers, partitions, or retries.
 
-Ví dụ workflow nhận:
+For example, a workflow receives:
 
 ```text
 1. ShipmentDelivered
 2. ShipmentDispatched
 ```
 
-Nếu `ShipmentDelivered` đến trước `ShipmentDispatched`, runtime cần biết có nên giữ event chờ, xử lý ngay, từ chối hay yêu cầu đồng bộ lại trạng thái.
+If `ShipmentDelivered` arrives before `ShipmentDispatched`, the runtime needs to know whether to buffer the event, process it immediately, reject it, or request a state resync.
 
-### 9.1. Ordering theo partition
+### 9.1. Ordering by partition
 
-Message broker thường chỉ bảo đảm thứ tự trong một partition hoặc một key cụ thể. Nếu cần thứ tự theo `orderId`, producer có thể dùng `orderId` làm partition key.
+Message brokers usually guarantee ordering only within a partition or a specific key. If ordering per `orderId` is needed, producers can use `orderId` as the partition key.
 
 ### 9.2. Sequence number
 
-Event có thể chứa sequence number theo aggregate hoặc workflow instance. Consumer kiểm tra sequence để phát hiện event thiếu, trùng hoặc đến sai thứ tự.
+Events can carry a sequence number per aggregate or workflow instance. Consumers check sequence numbers to detect missing, duplicate, or out-of-order events.
 
-### 9.3. Event time và processing time
+### 9.3. Event time and processing time
 
-Event time là thời điểm sự kiện xảy ra; processing time là thời điểm runtime xử lý nó. Chênh lệch giữa hai thời điểm có thể lớn do mạng, broker hoặc consumer bị gián đoạn.
+Event time is when the event occurred; processing time is when the runtime processes it. The gap between them can be large due to network, broker, or consumer disruptions.
 
 ### 9.4. Late events
 
-Event đến muộn có thể không còn phù hợp với trạng thái hiện tại. Workflow cần định nghĩa late event được bỏ qua, lưu để audit, áp dụng compensation hay đưa vào manual review.
+Late-arriving events may no longer fit the current state. Workflows need to define whether late events are ignored, stored for auditing, trigger compensation, or sent to manual review.
 
-### 9.5. Không giả định thứ tự toàn cục
+### 9.5. Do not assume global ordering
 
-Trong hệ thống phân tán, thứ tự toàn cục giữa mọi event thường không có hoặc rất tốn kém. Nên xác định thứ tự cần bảo đảm theo aggregate, workflow instance hoặc partition.
+In distributed systems, a global total order across all events generally does not exist or is prohibitively expensive. Required ordering should be scoped per aggregate, workflow instance, or partition.
 
-## 10. Delivery semantics: at-most-once, at-least-once và exactly-once
+## 10. Delivery semantics: at-most-once, at-least-once, and exactly-once
 
-Giao nhận event có thể gặp mất message, gửi lại hoặc consumer xử lý xong nhưng chưa kịp acknowledgement.
+Event delivery can face dropped messages, redeliveries, or consumers finishing work before acknowledging.
 
-| Semantics | Đặc điểm | Hệ quả |
+| Semantics | Characteristics | Consequence |
 |---|---|---|
-| At-most-once | Message được giao tối đa một lần | Có thể mất message |
-| At-least-once | Message được giao một hoặc nhiều lần | Consumer phải chịu được duplicate |
-| Exactly-once | Mỗi hiệu ứng logic được tính đúng một lần trong phạm vi bảo đảm cụ thể | Cần transaction/protocol và giới hạn rõ |
+| At-most-once | Message delivered at most once | Messages can be lost |
+| At-least-once | Message delivered one or more times | Consumers must tolerate duplicates |
+| Exactly-once | Each logical effect counted once within a defined guarantee scope | Requires transactions/protocols and clear boundaries |
 
 ### 10.1. At-most-once
 
-Phù hợp với tín hiệu có thể bỏ qua hoặc dữ liệu telemetry không yêu cầu xử lý lại. Không phù hợp nếu mất event khiến workflow bị treo hoặc mất giao dịch.
+Suitable for ignorable signals or telemetry data that do not require reprocessing. Unsuitable if losing an event leaves a workflow stuck or drops a transaction.
 
 ### 10.2. At-least-once
 
-Đây là mô hình phổ biến vì producer hoặc broker có thể retry cho đến khi acknowledgement. Consumer cần idempotency hoặc deduplication.
+This is common because producers or brokers retry until acknowledged. Consumers need idempotency or deduplication.
 
-### 10.3. Exactly-once không phải lời hứa tuyệt đối
+### 10.3. Exactly-once is not an absolute promise
 
-Exactly-once thường chỉ áp dụng trong phạm vi transaction hoặc hệ thống cụ thể. Khi event đi qua nhiều dịch vụ và database, việc bảo đảm một hiệu ứng duy nhất đòi hỏi phối hợp các thành phần. Thiết kế thực tế thường dùng at-least-once cùng xử lý idempotent.
+Exactly-once typically applies only within a specific transaction or system boundary. When events cross multiple services and databases, guaranteeing a single effect requires component coordination. Practical designs typically use at-least-once combined with idempotent processing.
 
-## 11. Idempotency và chống xử lý trùng
+## 11. Idempotency and duplicate prevention
 
-Một handler idempotent có thể được gọi nhiều lần với cùng event mà kết quả nghiệp vụ không bị nhân đôi.
+An idempotent handler can be invoked multiple times with the same event without multiplying the business outcome.
 
-Ví dụ:
+Example:
 
 ```text
 on PaymentCaptured as event {
@@ -400,33 +400,33 @@ on PaymentCaptured as event {
 }
 ```
 
-Đoạn mã minh họa cần được thực hiện nguyên tử: ghi nhận event đã xử lý và cập nhật trạng thái nghiệp vụ phải nằm trong cùng transaction hoặc một cơ chế tương đương.
+This illustrative code must be executed atomically: recording the event as processed and updating business state must occur within the same transaction or an equivalent mechanism.
 
 ### 11.1. Deduplication key
 
-Event ID là khóa dedup phổ biến. Với event được tạo lại bởi producer, có thể cần business operation ID ổn định để nhận diện cùng một thao tác dù message ID khác nhau.
+Event ID is a common deduplication key. For events regenerated by producers, a stable business operation ID may be needed to recognize the same operation even if message IDs differ.
 
 ### 11.2. Inbox pattern
 
-Consumer có thể lưu event ID đã nhận vào bảng inbox cùng transaction với cập nhật trạng thái. Nếu event ID đã tồn tại, consumer bỏ qua phần xử lý nghiệp vụ và acknowledgement message.
+Consumers can store received event IDs in an inbox table within the same transaction as the state update. If the event ID already exists, the consumer skips business processing and acknowledges the message.
 
 ### 11.3. Idempotent operations
 
-Ngoài dedup, API nghiệp vụ có thể nhận idempotency key. Ví dụ yêu cầu tạo shipment mang cùng operation ID sẽ không tạo hai shipment nếu client retry.
+Besides deduplication, business APIs can accept an idempotency key. For example, a shipment creation request carrying the same operation ID will not create two shipments if the client retries.
 
-### 11.4. Không deduplicate quá rộng
+### 11.4. Do not deduplicate too broadly
 
-Hai event cùng payload nhưng khác event ID có thể đại diện cho hai sự kiện thực sự khác nhau. Không nên dùng hash payload làm khóa dedup nếu domain không bảo đảm hai payload giống nhau luôn là cùng một event.
+Two events with the same payload but different event IDs can represent two genuinely distinct occurrences. Do not use a payload hash as the deduplication key unless the domain guarantees identical payloads always mean the same event.
 
-## 12. Retry, timeout và dead-letter
+## 12. Retry, timeout, and dead-letter
 
-Event handler có thể thất bại vì lỗi mạng, database tạm thời không khả dụng hoặc payload không hợp lệ.
+Event handlers can fail due to network errors, temporary database unavailability, or invalid payloads.
 
-### 12.1. Retry transient errors
+### 12.1. Retrying transient errors
 
-Với lỗi tạm thời, runtime có thể thử lại sau một khoảng thời gian. Exponential backoff và jitter giúp tránh nhiều consumer cùng retry đồng loạt.
+For transient errors, the runtime can retry after a delay. Exponential backoff and jitter prevent many consumers from retrying in lockstep.
 
-Ví dụ policy:
+Example policy:
 
 ```text
 retry {
@@ -438,18 +438,18 @@ retry {
 }
 ```
 
-### 12.2. Phân loại lỗi
+### 12.2. Error classification
 
-Không phải lỗi nào cũng nên retry:
+Not every error should be retried:
 
-- Transient: timeout, network reset, service unavailable.
-- Permanent: schema không hợp lệ, thiếu field bắt buộc, event type không hỗ trợ.
-- Business rejection: trạng thái hiện tại không cho phép thao tác.
-- Unknown: cần log và có thể đưa vào dead-letter hoặc manual review.
+- Transient: timeouts, network resets, service unavailable.
+- Permanent: invalid schema, missing required fields, unsupported event type.
+- Business rejection: current state does not allow the operation.
+- Unknown: needs logging and possibly routing to dead-letter or manual review.
 
-### 12.3. Timeout khi chờ event
+### 12.3. Timeout while waiting for an event
 
-Workflow có thể chờ event trong một khoảng thời gian:
+A workflow can wait for an event up to a time limit:
 
 ```text
 wait for PaymentCaptured
@@ -457,23 +457,23 @@ wait for PaymentCaptured
     on timeout -> cancelPayment
 ```
 
-Khi timeout, runtime cần hủy hoặc vô hiệu hóa subscription cũ để event đến muộn không kích hoạt nhầm transition.
+On timeout, the runtime needs to cancel or invalidate the old subscription so a late event does not trigger an unintended transition.
 
 ### 12.4. Dead-letter queue
 
-Event không thể xử lý sau số lần retry cho phép có thể được đưa vào dead-letter queue (DLQ). DLQ hỗ trợ điều tra, sửa dữ liệu hoặc replay có kiểm soát.
+Events that cannot be processed after allowed retries can be moved to a dead-letter queue (DLQ). A DLQ supports investigation, data fixes, or controlled replay.
 
 ### 12.5. Replay
 
-Replaying event có thể khôi phục xử lý sau sự cố, nhưng cần biết handler có idempotent không và trạng thái workflow hiện tại có còn phù hợp không. Replay không nên tự động tạo lại tác dụng phụ bên ngoài nếu chưa có chính sách.
+Replaying events can restore processing after an incident, but you must know whether handlers are idempotent and whether current workflow states are still applicable. Replay should not automatically re-trigger external side effects without an explicit policy.
 
-## 13. Transactional outbox và inbox
+## 13. Transactional outbox and inbox
 
-Một lỗi thường gặp là cập nhật database thành công nhưng publish event thất bại, hoặc publish event thành công trong khi transaction database bị rollback.
+A common bug is updating the database successfully while event publishing fails, or publishing the event while the database transaction rolls back.
 
 ### 13.1. Transactional outbox
 
-Outbox ghi thay đổi nghiệp vụ và event cần publish vào cùng database transaction. Một dispatcher đọc outbox rồi gửi event đến broker. Nếu dispatcher gửi lại, consumer xử lý idempotent.
+The outbox records business changes and events to publish in the same database transaction. A dispatcher reads the outbox and sends events to the broker. If the dispatcher resends, consumers handle it idempotently.
 
 ```text
 Application transaction
@@ -494,21 +494,21 @@ Application transaction
 
 ### 13.2. Inbox
 
-Inbox lưu message ID đã xử lý để tránh duplicate. Việc lưu inbox marker và cập nhật domain state nên nằm trong cùng transaction.
+The inbox stores processed message IDs to prevent duplicates. Saving the inbox marker and updating domain state should occur in the same transaction.
 
-### 13.3. Outbox không tự tạo exactly-once
+### 13.3. Outbox does not automatically create exactly-once
 
-Dispatcher vẫn có thể gửi cùng event nhiều lần nếu crash sau khi broker nhận message nhưng trước khi đánh dấu outbox đã gửi. Vì vậy consumer vẫn cần deduplication.
+The dispatcher can still send the same event multiple times if it crashes after the broker accepts the message but before marking the outbox entry as sent. Thus consumers still need deduplication.
 
 ### 13.4. Workflow runtime persistence
 
-Runtime có thể lưu trạng thái workflow, subscription và event receipt trong cùng transaction để tránh tình trạng event đã được acknowledge nhưng workflow chưa được cập nhật.
+The runtime can store workflow state, subscriptions, and event receipts in the same transaction to avoid acknowledging an event before the workflow is updated.
 
-## 14. Event-driven workflow và state machine
+## 14. Event-driven workflows and state machines
 
-Workflow thường có trạng thái và transition được kích hoạt bởi event.
+Workflows typically have states and transitions triggered by events.
 
-Ví dụ state machine:
+State machine example:
 
 ```text
 Draft
@@ -526,11 +526,11 @@ InTransit
 Completed
 ```
 
-Event không hợp lệ với state hiện tại cần có policy: bỏ qua, lưu lại, báo lỗi, hoặc kích hoạt compensation.
+Events invalid for the current state need a policy: ignore, buffer, raise an error, or trigger compensation.
 
-### 14.1. Guard condition
+### 14.1. Guard conditions
 
-Transition có thể có điều kiện:
+Transitions can have conditions:
 
 ```text
 on PaymentCaptured
@@ -538,23 +538,23 @@ on PaymentCaptured
     -> PreparingShipment
 ```
 
-Guard nên thuần và xác định. Nếu guard cần truy vấn dịch vụ ngoài, nên mô hình hóa thành bước workflow riêng để tránh kết quả thay đổi giữa các lần đánh giá.
+Guards should be pure and deterministic. If a guard needs to query an external service, model it as a separate workflow step so results do not change across evaluations.
 
-### 14.2. Event có thể kích hoạt nhiều transition?
+### 14.2. Can an event trigger multiple transitions?
 
-Một event có thể phù hợp với nhiều handler. DSL cần quy định fan-out hay chỉ một transition được chọn. Nếu có nhiều handler, thứ tự và tính nguyên tử của các cập nhật cần được xác định.
+An event might match multiple handlers. The DSL needs to define whether to fan out or select only one transition. If there are multiple handlers, their ordering and atomicity of updates must be specified.
 
-### 14.3. Event không phù hợp state
+### 14.3. Events incompatible with state
 
-Ví dụ `ShipmentDelivered` đến khi workflow vẫn ở `AwaitingPayment`. Có thể đây là event sai, event đến sai thứ tự hoặc trạng thái workflow bị mất đồng bộ. Nên có diagnostic/audit và quy tắc xử lý thay vì âm thầm chuyển state.
+For example, `ShipmentDelivered` arrives while the workflow is still in `AwaitingPayment`. This could be a wrong event, an out-of-order event, or an out-of-sync workflow state. Diagnostics/audits and handling rules are needed rather than silently transitioning states.
 
-## 15. Event choreography và orchestration
+## 15. Event choreography and orchestration
 
-Có hai cách phổ biến để phối hợp nhiều dịch vụ.
+There are two common ways to coordinate multiple services.
 
 ### 15.1. Choreography
 
-Mỗi dịch vụ phát và tiêu thụ event theo hợp đồng. Không có một coordinator trung tâm điều khiển toàn bộ luồng.
+Each service emits and consumes events according to contracts. There is no central coordinator controlling the entire flow.
 
 ```text
 Order Service
@@ -569,11 +569,11 @@ Inventory Service
 Shipping Service
 ```
 
-Ưu điểm là các dịch vụ ít phụ thuộc trực tiếp vào nhau. Nhược điểm là luồng tổng thể có thể khó quan sát khi có nhiều event và nhánh.
+The advantage is low direct coupling between services. The drawback is that the overall flow can be hard to observe when there are many events and branches.
 
 ### 15.2. Orchestration
 
-Một workflow engine điều phối các bước, phát command, chờ event và quyết định bước tiếp theo.
+A workflow engine coordinates steps, dispatches commands, waits for events, and decides the next step.
 
 ```text
              Workflow Engine
@@ -582,19 +582,19 @@ Một workflow engine điều phối các bước, phát command, chờ event v�
         Payment  Inventory Shipping
 ```
 
-Orchestration giúp nhìn rõ trạng thái quy trình và timeout/compensation, nhưng engine trở thành thành phần quan trọng cần vận hành tin cậy.
+Orchestration makes process state, timeouts, and compensation clearly visible, though the engine becomes a critical component that must be operated reliably.
 
-### 15.3. Kết hợp hai mô hình
+### 15.3. Combining both models
 
-Một workflow có thể orchestration các bước lớn trong khi từng service vẫn dùng event choreography nội bộ. DSL cần xác định ranh giới trách nhiệm và hợp đồng event giữa các service.
+A workflow can orchestrate high-level steps while individual services use event choreography internally. The DSL needs to define responsibility boundaries and event contracts across services.
 
-## 16. Event sourcing và workflow events
+## 16. Event sourcing and workflow events
 
-Event sourcing lưu chuỗi event như nguồn dữ liệu chính để tái dựng state. Workflow events là những event kích hoạt hoặc cập nhật tiến trình. Hai khái niệm liên quan nhưng không đồng nghĩa.
+Event sourcing stores a sequence of events as the primary data source to reconstruct state. Workflow events are events that trigger or update a process. The two concepts are related but not synonymous.
 
 ### 16.1. Event sourcing
 
-Ví dụ aggregate đơn hàng có event log:
+For example, an order aggregate has an event log:
 
 ```text
 OrderCreated
@@ -603,73 +603,73 @@ PaymentCaptured
 ShipmentDispatched
 ```
 
-State hiện tại được dựng bằng cách áp dụng lần lượt các event.
+Current state is built by applying events sequentially.
 
-### 16.2. Workflow event
+### 16.2. Workflow events
 
-Workflow có thể nhận `PaymentCaptured` từ aggregate nhưng chỉ lưu trạng thái tiến trình của chính nó. Nó không nhất thiết lưu toàn bộ event log nghiệp vụ.
+A workflow can receive `PaymentCaptured` from an aggregate while storing only its own process progress state. It does not necessarily store the full business event log.
 
-### 16.3. Replay và side effects
+### 16.3. Replay and side effects
 
-Khi replay event để dựng state, không nên thực hiện lại email, thanh toán hoặc gọi dịch vụ ngoài. Có thể tách pure state reducer khỏi side-effect handlers hoặc dùng chế độ replay chuyên biệt.
+When replaying events to rebuild state, do not re-send emails, re-run payments, or call external services. Pure state reducers can be separated from side-effect handlers, or a dedicated replay mode can be used.
 
 ### 16.4. Snapshot
 
-Event stream dài có thể dùng snapshot để giảm thời gian khôi phục. Snapshot cần gắn version và có thể tái dựng từ event log nếu cần.
+Long event streams can use snapshots to reduce recovery time. Snapshots must be versioned and reconstructible from the event log if needed.
 
-## 17. Event schema và versioning
+## 17. Event schema and versioning
 
-Event thường được tiêu thụ bởi nhiều service có vòng đời triển khai độc lập. Schema vì vậy cần được quản lý version và tương thích.
+Events are often consumed by multiple services with independent deployment lifecycles. Schemas therefore need versioning and compatibility management.
 
 ### 17.1. Additive changes
 
-Thêm trường optional thường dễ tương thích hơn thay đổi kiểu hoặc xóa trường. Consumer cũ có thể bỏ qua trường mới nếu format và contract cho phép.
+Adding optional fields is usually more compatible than changing types or removing fields. Old consumers can ignore new fields if the format and contract permit.
 
 ### 17.2. Breaking changes
 
-Đổi tên field, đổi kiểu, thay ý nghĩa hoặc đổi requiredness có thể làm consumer cũ lỗi. Có thể phát event type/version mới hoặc dùng schema registry và migration adapter.
+Renaming fields, changing types, altering semantics, or changing requiredness can break old consumers. New event types/versions can be emitted, or a schema registry and migration adapters can be used.
 
 ### 17.3. Upcasting
 
-Consumer có thể chuyển event phiên bản cũ thành mô hình nội bộ mới trước khi xử lý. Upcaster cần xác định default hoặc cách suy ra trường mới mà không bịa dữ liệu.
+Consumers can transform old event versions into a new internal model before processing. Upcasters need to define defaults or ways to derive new fields without fabricating data.
 
 ### 17.4. Consumer-driven compatibility
 
-Producer cần biết các consumer đang hỗ trợ phiên bản nào. Contract tests hoặc schema compatibility checks giúp phát hiện thay đổi phá vỡ consumer trước khi publish.
+Producers need to know which versions consumers support. Contract tests or schema compatibility checks help catch consumer-breaking changes before publishing.
 
 ### 17.5. Event type naming
 
-Event type nên có namespace hoặc domain prefix để tránh trùng tên giữa các bounded context, ví dụ `sales.OrderSubmitted` và `billing.InvoiceIssued`.
+Event types should carry a namespace or domain prefix to prevent name collisions across bounded contexts, such as `sales.OrderSubmitted` and `billing.InvoiceIssued`.
 
-## 18. Event routing và filtering
+## 18. Event routing and filtering
 
-Event routing quyết định event được chuyển đến handler, workflow hoặc queue nào.
+Event routing determines which handler, workflow, or queue receives an event.
 
-### 18.1. Routing theo type
+### 18.1. Routing by type
 
-Định tuyến theo event type là cách cơ bản nhất. Ví dụ topic `payments.captured` chỉ chứa event thanh toán đã thu tiền.
+Routing by event type is the most basic approach. For example, topic `payments.captured` holds only payment capture events.
 
-### 18.2. Routing theo payload
+### 18.2. Routing by payload
 
-Có thể lọc theo tenant, region, amount hoặc resource ID. Predicate cần được giới hạn và có thể index để tránh scan toàn bộ message.
+Events can be filtered by tenant, region, amount, or resource ID. Predicates should be restricted and indexable to avoid scanning every message.
 
 ### 18.3. Fan-out
 
-Một event có thể được gửi đến nhiều consumer độc lập: workflow fulfillment, analytics và notification. Mỗi consumer cần subscription riêng và không nên phụ thuộc thứ tự xử lý của consumer khác.
+One event can be sent to multiple independent consumers: fulfillment workflow, analytics, and notifications. Each consumer needs its own subscription and should not depend on another consumer's processing order.
 
 ### 18.4. Competing consumers
 
-Nhiều worker cùng tiêu thụ một queue để chia tải. Mỗi message thường được giao cho một worker tại một thời điểm, nhưng có thể được giao lại sau lỗi. Idempotency vẫn cần thiết.
+Multiple workers consume from one queue to share load. Each message is usually delivered to one worker at a time, though it can be redelivered after failure. Idempotency is still required.
 
 ### 18.5. Tenant routing
 
-Trong hệ thống multi-tenant, event cần được gắn tenant context và được lọc/ủy quyền đúng. Không nên cho phép payload tự do chỉ định tenant đích mà không kiểm tra quyền.
+In multi-tenant systems, events must carry tenant context and be filtered/authorized properly. Payloads must not be allowed to arbitrarily specify target tenants without permission checks.
 
-## 19. Event time, timers và deadline
+## 19. Event time, timers, and deadlines
 
-Workflow thường chờ một event đến trước deadline. Timer có thể được mô hình hóa như một event hệ thống.
+Workflows often wait for an event to arrive before a deadline. Timers can be modeled as system events.
 
-Ví dụ:
+Example:
 
 ```text
 wait for CustomerConfirmed
@@ -677,27 +677,27 @@ wait for CustomerConfirmed
     on timeout -> ExpireReservation
 ```
 
-### 19.1. Durable timer
+### 19.1. Durable timers
 
-Với workflow chạy lâu, timer cần được lưu bền vững để không mất khi runtime restart. Khi đến hạn, scheduler phát timer event hoặc đánh dấu subscription hết hạn.
+For long-running workflows, timers must be stored durably so they are not lost when the runtime restarts. When due, the scheduler emits a timer event or marks the subscription expired.
 
-### 19.2. Race giữa event và timeout
+### 19.2. Race between event and timeout
 
-Event có thể đến đúng lúc timer hết hạn. Runtime cần một quy tắc xác định: event được ghi nhận trước deadline theo event time, hay theo thời điểm runtime nhận; hoặc dựa vào thứ tự commit. Quy tắc phải nhất quán.
+An event can arrive right as a timer expires. The runtime needs a deterministic rule: whether the event is evaluated against the deadline using event time, runtime receipt time, or commit order. The rule must be consistent.
 
-### 19.3. Hủy timer
+### 19.3. Canceling timers
 
-Khi event hợp lệ đến và workflow tiếp tục, timer tương ứng cần được hủy hoặc đánh dấu inactive. Nếu timer vẫn phát sau đó, handler phải nhận biết subscription đã kết thúc.
+When a valid event arrives and the workflow resumes, the corresponding timer must be canceled or marked inactive. If the timer fires afterward anyway, the handler must recognize the subscription has ended.
 
 ### 19.4. Business calendar
 
-Một số deadline tính theo ngày làm việc hoặc múi giờ nghiệp vụ. DSL có thể hỗ trợ calendar/time zone thay vì cộng thời lượng đơn giản. Cần phân biệt duration 24 giờ với một ngày lịch.
+Some deadlines are calculated by business days or business timezones. A DSL can support calendars/timezones rather than simple duration addition. Distinguish a 24-hour duration from a calendar day.
 
-## 20. Compensation và sự kiện lỗi
+## 20. Compensation and error events
 
-Workflow dài có thể đã thực hiện một số hành động trước khi nhận event lỗi. Khi đó, có thể cần compensation để đưa hệ thống về trạng thái nghiệp vụ phù hợp.
+A long-running workflow may have executed several actions before receiving an error event. In that case, compensation may be required to bring the system to a proper business state.
 
-Ví dụ:
+Example:
 
 ```text
 ReserveInventory
@@ -712,71 +712,71 @@ ReleaseInventory
 CancelOrder
 ```
 
-### 20.1. Compensation không phải rollback database
+### 20.1. Compensation is not database rollback
 
-Rollback transaction chỉ đảo thay đổi trong một transaction database. Compensation là hành động nghiệp vụ mới, ví dụ hoàn tiền hoặc giải phóng tồn kho, có thể thất bại và cần retry.
+Transaction rollback only reverses changes within a single database transaction. Compensation is a new business action—such as refunding money or releasing inventory—that can itself fail and require retries.
 
-### 20.2. Error event
+### 20.2. Error events
 
-Có thể phát event như `PaymentServiceUnavailable` hoặc `InventoryReservationFailed`. Workflow phân loại lỗi để retry, compensation hoặc yêu cầu người vận hành can thiệp.
+Events like `PaymentServiceUnavailable` or `InventoryReservationFailed` can be emitted. Workflows classify errors to retry, compensate, or request operator intervention.
 
 ### 20.3. Escalation
 
-Nếu event không đến hoặc retry vượt ngưỡng, workflow có thể phát `ManualReviewRequired` hoặc tạo task cho người vận hành.
+If an event does not arrive or retries exceed thresholds, the workflow can emit `ManualReviewRequired` or create an operator task.
 
-### 20.4. Audit lỗi
+### 20.4. Error auditing
 
-Cần lưu loại lỗi, bước xảy ra, attempt count, event ID liên quan và hành động compensation. Không ghi dữ liệu nhạy cảm hoặc payload đầy đủ nếu không cần.
+Record the error type, failing step, attempt count, related event ID, and compensation action. Do not log sensitive data or full payloads unnecessarily.
 
-## 21. Bảo mật event
+## 21. Event security
 
-Event có thể chứa thông tin cá nhân, dữ liệu tài chính hoặc chỉ thị nghiệp vụ. Hệ thống cần xác thực producer, phân quyền consumer và bảo vệ payload.
+Events can contain personal information, financial data, or business directives. The system needs to authenticate producers, authorize consumers, and protect payloads.
 
-### 21.1. Authentication và producer identity
+### 21.1. Authentication and producer identity
 
-Runtime cần biết ai phát event. Có thể dùng mutual TLS, chữ ký message, broker ACL hoặc token service-to-service. Chỉ kiểm tra trường `source` trong payload là không đủ vì trường đó có thể bị giả mạo.
+The runtime needs to know who emitted the event. Mutual TLS, message signatures, broker ACLs, or service-to-service tokens can be used. Checking only the `source` field in the payload is insufficient because that field can be forged.
 
-### 21.2. Authorization theo event và workflow
+### 21.2. Authorization per event and workflow
 
-Không phải producer nào cũng được phát mọi event. Ví dụ chỉ payment service được phát `PaymentCaptured`; người dùng cuối có thể gửi `CustomerConfirmed` cho đơn thuộc quyền của họ.
+Not every producer can emit every event. For example, only the payment service may emit `PaymentCaptured`; end users may submit `CustomerConfirmed` for orders they own.
 
 ### 21.3. Payload minimization
 
-Chỉ gửi dữ liệu cần thiết cho consumer. Nếu event chỉ cần `customerId`, không nên đính kèm toàn bộ hồ sơ khách hàng.
+Send only data needed by consumers. If an event only needs `customerId`, do not attach the entire customer profile.
 
 ### 21.4. Encryption
 
-Bảo vệ dữ liệu khi truyền và khi lưu trong broker hoặc event store. Secret và credential nên được tham chiếu qua secret manager thay vì nhúng vào event.
+Protect data in transit and at rest in brokers or event stores. Secrets and credentials should be referenced via a secret manager rather than embedded in events.
 
 ### 21.5. Replay protection
 
-Kẻ tấn công có thể phát lại event hợp lệ đã bắt được. Event ID, timestamp/nonce, signature và deduplication window giúp hạn chế replay. Consumer vẫn cần kiểm tra state transition và authorization.
+Attackers may replay captured valid events. Event IDs, timestamps/nonces, signatures, and deduplication windows help mitigate replays. Consumers still need to verify state transitions and authorization.
 
 ### 21.6. Tenant isolation
 
-Correlation ID và business key phải được kiểm tra trong tenant scope. Không được resume workflow của tenant khác chỉ vì event gửi một ID trùng hoặc biết được.
+Correlation IDs and business keys must be verified within tenant scope. Never resume another tenant's workflow just because an event supplies a matching or guessed ID.
 
-## 22. Quan sát và vận hành event workflow
+## 22. Observing and operating event workflows
 
-Workflow event-driven khó theo dõi nếu chỉ xem log từng service. Cần telemetry liên kết event, workflow instance và handler.
+Event-driven workflows are hard to trace by viewing single-service logs alone. Telemetry linking events, workflow instances, and handlers is needed.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số event nhận, xử lý, retry và dead-letter.
-- Thời gian từ `occurredAt` đến processing time.
-- Độ trễ từ event đến workflow resume.
-- Số workflow đang chờ theo event type.
-- Số subscription hết hạn hoặc timer quá hạn.
-- Tỷ lệ handler lỗi và duplicate.
-- Số event bị từ chối do schema hoặc authorization.
+- Events received, processed, retried, and dead-lettered.
+- Time from `occurredAt` to processing time.
+- Latency from event arrival to workflow resumption.
+- Workflows waiting by event type.
+- Expired subscriptions or overdue timers.
+- Handler failure and duplicate rates.
+- Events rejected due to schema or authorization.
 
 ### 22.1. Correlated logs
 
-Log nên mang `eventId`, `correlationId`, `workflowId`, `stepId` và `traceId` để truy vết một luồng qua nhiều service.
+Logs should carry `eventId`, `correlationId`, `workflowId`, `stepId`, and `traceId` to trace a flow across multiple services.
 
 ### 22.2. Event trace
 
-Có thể hiển thị timeline:
+A timeline can be displayed:
 
 ```text
 10:00:00 OrderSubmitted
@@ -787,56 +787,56 @@ Có thể hiển thị timeline:
 10:00:07 Shipment created
 ```
 
-Timeline giúp phát hiện event đến muộn, retry kéo dài hoặc workflow bị kẹt ở trạng thái chờ.
+Timelines help spot late events, prolonged retries, or workflows stuck in waiting states.
 
-### 22.3. PII và log redaction
+### 22.3. PII and log redaction
 
-Không nên ghi toàn bộ payload vào log mặc định. Có thể ghi metadata, event type và ID; trường nhạy cảm phải được redact hoặc loại bỏ.
+Do not log full payloads by default. Metadata, event types, and IDs can be logged; sensitive fields must be redacted or omitted.
 
-## 23. Kiểm thử event-driven workflow
+## 23. Testing event-driven workflows
 
-Kiểm thử cần bao phủ luồng bình thường và các trường hợp giao nhận không lý tưởng.
+Testing must cover normal flows as well as non-ideal delivery scenarios.
 
-Các trường hợp quan trọng:
+Important cases:
 
-1. Event hợp lệ resume đúng workflow instance.
-2. Event không khớp correlation không làm thay đổi instance khác.
-3. Event sai schema bị từ chối với diagnostic rõ.
-4. Duplicate event không tạo duplicate side effect.
-5. Event đến sai thứ tự được xử lý theo policy.
-6. Event đến sau timeout không kích hoạt transition đã hết hạn.
-7. Retry transient error theo backoff đã cấu hình.
-8. Permanent error không retry vô hạn.
-9. DLQ giữ được message và metadata cần điều tra.
-10. Workflow persistence khôi phục đúng sau restart.
-11. Outbox/inbox tránh mất hoặc xử lý lặp ngoài ý muốn.
-12. Schema version cũ được upcast hoặc xử lý tương thích.
-13. Authorization chặn producer/consumer không hợp lệ.
-14. Tenant isolation không bị phá qua correlation ID.
-15. Compensation được kích hoạt khi bước sau thất bại.
-16. Replay không lặp tác dụng phụ ngoài ý muốn.
-17. Timer/event race có kết quả xác định.
-18. Trace và audit liên kết được toàn bộ luồng.
+1. A valid event resumes the right workflow instance.
+2. An event with non-matching correlation does not mutate other instances.
+3. Invalid-schema events are rejected with clear diagnostics.
+4. Duplicate events do not create duplicate side effects.
+5. Out-of-order events are handled per policy.
+6. Events arriving after timeout do not trigger expired transitions.
+7. Transient errors retry according to configured backoff.
+8. Permanent errors do not retry indefinitely.
+9. The DLQ preserves messages and metadata needed for investigation.
+10. Workflow persistence recovers properly after restarts.
+11. Outbox/inbox prevent unintended drops or duplicate processing.
+12. Old schema versions are upcast or handled compatibly.
+13. Authorization blocks invalid producers/consumers.
+14. Tenant isolation cannot be bypassed via correlation IDs.
+15. Compensation is triggered when a later step fails.
+16. Replay does not repeat unintended side effects.
+17. Timer/event races produce deterministic outcomes.
+18. Traces and audits connect the entire flow.
 
 ### 23.1. Contract tests
 
-Producer và consumer cần thống nhất event schema. Contract test xác nhận producer phát đúng cấu trúc và consumer có thể đọc các version được hỗ trợ.
+Producers and consumers must agree on event schemas. Contract tests verify producers emit valid structures and consumers can read supported versions.
 
-### 23.2. Integration tests với broker
+### 23.2. Integration tests with brokers
 
-Kiểm tra acknowledgement, retry, redelivery, partition ordering và dead-letter trên broker hoặc test harness tương thích.
+Test acknowledgement, retry, redelivery, partition ordering, and dead-lettering against a broker or compatible test harness.
 
 ### 23.3. Deterministic workflow tests
 
-Có thể dùng fake clock, event fixture và scheduler giả để kiểm tra timer mà không phải chờ thời gian thật. Event input và expected transitions nên được cố định để test có thể lặp lại.
+Use fake clocks, event fixtures, and mock schedulers to test timers without waiting in real time. Event inputs and expected transitions should be fixed so tests are repeatable.
 
 ### 23.4. Chaos/failure tests
 
-Mô phỏng broker unavailable, consumer crash sau commit, duplicate delivery, event delay và network partition để xác nhận workflow phục hồi đúng.
+Simulate broker unavailability, post-commit consumer crashes, duplicate deliveries, event delays, and network partitions to verify workflows recover properly.
 
-## 24. Ví dụ tổng hợp: workflow xử lý đơn hàng
+## 24. Comprehensive example: order processing workflow
 
-Giả sử một DSL mô tả quy trình:
+Suppose a DSL describes a process:
 
 ```text
 event OrderSubmitted {
@@ -892,72 +892,72 @@ workflow fulfillOrder(orderId: OrderId) {
 }
 ```
 
-### 24.1. Luồng thành công
+### 24.1. Success flow
 
-1. `OrderSubmitted` tạo workflow instance hoặc kích hoạt workflow.
-2. Workflow gọi `requestPayment` và lưu trạng thái chờ `PaymentCaptured`.
-3. Payment service phát `PaymentCaptured` với `orderId` tương ứng.
-4. Runtime xác thực event, kiểm tra correlation, deduplicate và resume workflow.
-5. Workflow yêu cầu giữ hàng, chờ `InventoryReserved` rồi tạo shipment.
-6. `ShipmentDispatched` đến và workflow cập nhật đơn hàng thành đã gửi.
+1. `OrderSubmitted` creates or triggers the workflow instance.
+2. The workflow calls `requestPayment` and persists a wait state for `PaymentCaptured`.
+3. The payment service emits `PaymentCaptured` with the matching `orderId`.
+4. The runtime authenticates the event, checks correlation, deduplicates, and resumes the workflow.
+5. The workflow requests inventory reservation, waits for `InventoryReserved`, and then creates a shipment.
+6. `ShipmentDispatched` arrives and the workflow updates the order as shipped.
 
-### 24.2. Luồng thanh toán thất bại
+### 24.2. Payment failure flow
 
-Nếu nhận `PaymentDeclined`, workflow có thể chuyển sang `PaymentRejected`, thông báo khách hàng và kết thúc. Nó không nên chờ `PaymentCaptured` vô hạn.
+If `PaymentDeclined` is received, the workflow can transition to `PaymentRejected`, notify the customer, and finish. It should not wait for `PaymentCaptured` indefinitely.
 
 ### 24.3. Timeout
 
-Nếu không có `PaymentCaptured` trong 15 phút, timer event kích hoạt `cancelPayment` hoặc chuyển đơn sang trạng thái cần kiểm tra. Subscription chờ thanh toán phải được vô hiệu hóa để event đến muộn không thực hiện bước tiếp theo.
+If `PaymentCaptured` does not arrive within 15 minutes, a timer event triggers `cancelPayment` or moves the order to a review state. The payment wait subscription must be invalidated so a late event does not execute the next step.
 
 ### 24.4. Duplicate delivery
 
-Nếu broker giao lại `PaymentCaptured`, event ID và inbox record giúp runtime nhận ra message đã xử lý. `reserveInventory` không được thực hiện lần thứ hai chỉ vì event bị gửi lại.
+If the broker redelivers `PaymentCaptured`, the event ID and inbox record let the runtime recognize the message was already handled. `reserveInventory` is not executed a second time just because the event was resent.
 
 ### 24.5. Trace
 
-Tất cả event và command nên mang `correlationId` của workflow instance và `causationId` phù hợp để người vận hành dựng lại timeline.
+All events and commands should carry the workflow instance's `correlationId` and appropriate `causationId` so operators can reconstruct the timeline.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng command và event như nhau | Không rõ yêu cầu hay kết quả đã xảy ra | Tách command, event và query |
-| Event payload không có identity/correlation | Không biết workflow instance nào cần resume | Dùng event ID và correlation/business key |
-| Giả định event chỉ đến một lần | Side effect bị lặp khi broker redeliver | Idempotency và inbox/dedup |
-| Giả định thứ tự toàn cục | Workflow chuyển state sai khi event đến lệch thứ tự | Sequence/version và ordering scope rõ |
-| Chờ event không có timeout | Instance có thể bị treo vô hạn | Durable timer và timeout policy |
-| Không hủy subscription sau timeout | Event muộn kích hoạt transition cũ | Quản lý lifecycle subscription |
-| Publish sau database commit không có outbox | Database cập nhật nhưng event bị mất | Transactional outbox |
-| Retry mọi lỗi | Lỗi vĩnh viễn tạo tải và duplicate vô hạn | Phân loại transient/permanent/business errors |
-| Tin source/correlation trong payload | Có thể giả mạo producer hoặc workflow | Authentication, authorization và tenant checks |
-| Thay đổi event schema phá consumer | Dịch vụ triển khai độc lập bị lỗi | Versioning và contract tests |
-| Replay chạy lại side effects | Thu tiền/gửi email/đặt hàng nhiều lần | Tách state replay và side-effect handling |
-| Không quan sát workflow timeline | Khó tìm điểm kẹt hoặc event bị mất | Correlated logs, metrics và trace |
+| Treating commands and events identically | Unclear whether a request or an occurred fact | Separate commands, events, and queries |
+| Event payload lacks identity/correlation | Cannot tell which workflow instance to resume | Use event IDs and correlation/business keys |
+| Assuming events arrive strictly once | Side effects repeat on broker redelivery | Idempotency and inbox/dedup |
+| Assuming global ordering | Workflows transition into wrong states on out-of-order events | Sequences/versions and clear ordering scopes |
+| Waiting for events without timeouts | Instances can hang indefinitely | Durable timers and timeout policies |
+| Not canceling subscriptions after timeout | Late events trigger stale transitions | Manage subscription lifecycles |
+| Publishing after database commit without outbox | Database commits but events are lost | Transactional outbox |
+| Retrying all errors | Permanent errors create infinite load and duplicates | Classify transient/permanent/business errors |
+| Trusting source/correlation in payloads | Producers or workflows can be spoofed | Authentication, authorization, and tenant checks |
+| Breaking consumers with schema changes | Independently deployed services fail | Versioning and contract tests |
+| Re-running side effects during replay | Double charging, emailing, or ordering | Separate state replay from side-effect handling |
+| Not observing workflow timelines | Hard to locate stalls or dropped events | Correlated logs, metrics, and traces |
 
-## 26. Nguyên tắc thiết kế sự kiện quy trình
+## 26. Principles for designing workflow events
 
-Khi xây dựng event model và workflow runtime, có thể áp dụng các nguyên tắc sau:
+When building an event model and workflow runtime, the following principles apply:
 
-1. **Đặt tên event theo sự kiện đã xảy ra.** Phân biệt event với command và query.
-2. **Định nghĩa schema có kiểu.** Payload, required fields và version phải rõ.
-3. **Dùng event envelope.** Có ID, type, source, timestamp, correlation và causation khi cần.
-4. **Tương quan đúng instance.** Không resume workflow chỉ dựa vào event type.
-5. **Xác định ordering scope.** Theo aggregate, workflow hoặc partition; không giả định thứ tự toàn cục.
-6. **Chọn delivery semantics thực tế.** Thường dùng at-least-once cùng consumer idempotent.
-7. **Thiết kế deduplication.** Event ID hoặc operation ID phải ổn định.
-8. **Có retry và timeout hữu hạn.** Phân loại lỗi, dùng backoff và DLQ.
-9. **Dùng outbox/inbox khi cần tính nhất quán.** Gắn publish/consume với transaction dữ liệu.
-10. **Quản lý subscription lifecycle.** Đăng ký, resume, timeout, cancel và cleanup rõ ràng.
-11. **Version event contract.** Kiểm tra compatibility giữa producer và consumer.
-12. **Bảo vệ event.** Xác thực producer, phân quyền consumer, giảm payload và cô lập tenant.
-13. **Tách replay khỏi side effects.** Không lặp hành động bên ngoài khi dựng lại state.
-14. **Quan sát được toàn bộ luồng.** Dùng correlation, trace, metrics và audit.
-15. **Kiểm thử lỗi phân tán.** Duplicate, delay, out-of-order, crash, retry và restart phải có test.
+1. **Name events after facts that occurred.** Distinguish events from commands and queries.
+2. **Define typed schemas.** Payloads, required fields, and versions must be clear.
+3. **Use event envelopes.** Include ID, type, source, timestamp, correlation, and causation where needed.
+4. **Correlate to the exact instance.** Never resume workflows based solely on event type.
+5. **Specify ordering scope.** Per aggregate, workflow, or partition; never assume global order.
+6. **Choose realistic delivery semantics.** Typically at-least-once with idempotent consumers.
+7. **Design deduplication.** Event IDs or operation IDs must be stable.
+8. **Enforce finite retries and timeouts.** Classify errors, use backoff, and use DLQs.
+9. **Use outbox/inbox when consistency is needed.** Bind publishing/consuming with data transactions.
+10. **Manage subscription lifecycles.** Clear registration, resumption, timeout, cancellation, and cleanup.
+11. **Version event contracts.** Check compatibility between producers and consumers.
+12. **Secure events.** Authenticate producers, authorize consumers, minimize payloads, and isolate tenants.
+13. **Separate replay from side effects.** Do not repeat external actions when reconstructing state.
+14. **Observe the entire flow.** Use correlation, traces, metrics, and audits.
+15. **Test distributed failures.** Duplicates, delays, out-of-order delivery, crashes, retries, and restarts must have tests.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Sự kiện quy trình là tín hiệu cho biết một điều đã xảy ra và có thể làm workflow bắt đầu, tiếp tục hoặc chuyển trạng thái. Event khác command và state: command yêu cầu hành động, state mô tả tình trạng hiện tại, còn event ghi nhận sự kiện đã xảy ra. Trong DSL, event type và payload có kiểu giúp compiler kiểm tra hợp đồng giữa producer, consumer và workflow.
+A workflow event is a signal indicating something has happened that can start, resume, or transition a workflow. Events differ from commands and states: commands request actions, states describe current conditions, while events record facts that occurred. In a DSL, typed event types and payloads enable the compiler to verify contracts across producers, consumers, and workflows.
 
-Một workflow event-driven đáng tin cậy cần correlation để tìm đúng instance, ordering policy để xử lý message đến lệch thứ tự, idempotency để chịu được duplicate, retry/timeout để phục hồi và outbox/inbox để phối hợp với transaction. Schema versioning, authorization, tenant isolation và telemetry giúp hệ thống an toàn và có thể vận hành.
+A reliable event-driven workflow needs correlation to locate the right instance, ordering policies to handle out-of-order messages, idempotency to withstand duplicates, retries/timeouts for recovery, and outbox/inbox for transaction coordination. Schema versioning, authorization, tenant isolation, and telemetry keep the system secure and operable.
 
-Khi DSL mô tả rõ event, subscription, guard, timeout và hành vi lỗi, runtime có thể điều phối quy trình dài hạn mà không cần giữ một lời gọi đồng bộ liên tục. Điều đó giúp kết nối các dịch vụ độc lập, phản ứng với thay đổi nghiệp vụ và theo dõi toàn bộ tiến trình một cách có kiểm soát.
+When a DSL clearly describes events, subscriptions, guards, timeouts, and error behavior, the runtime can orchestrate long-running processes without holding continuous synchronous calls. That enables connecting independent services, reacting to business changes, and tracking overall progress in a controlled manner.

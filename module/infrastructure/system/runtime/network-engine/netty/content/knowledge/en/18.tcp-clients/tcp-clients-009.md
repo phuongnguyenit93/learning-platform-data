@@ -1,32 +1,32 @@
-# Tái sử dụng kết nối và thiết kế connection pool
+# Connection Reuse and Connection Pool Design
 
-## 1. Vấn đề: tại sao TCP client không nên mở socket cho mọi request?
+## 1. The Problem: Why Shouldn't a TCP Client Open a Socket for Every Request?
 
-Hãy hình dung một Java service gọi một TCP backend 2.000 lần mỗi giây. Nếu mỗi request đều làm theo chu trình `connect → gửi → nhận → close`, service phải thường xuyên tạo socket, xử lý TCP handshake, chọn ephemeral port, cấp phát `Channel`/`ChannelPipeline` và giải phóng nhiều tài nguyên.
+Imagine a Java service calling a TCP backend 2,000 times per second. If every request followed the cycle `connect → send → receive → close`, the service would constantly create sockets, execute TCP handshakes, allocate ephemeral ports, instantiate `Channel`/`ChannelPipeline` objects, and tear down resources.
 
-Với TLS, mỗi kết nối mới còn có thể cần TLS handshake và xác minh peer. Ngay cả khi dùng TLS session resumption, mở lại kết nối vẫn có chi phí và không đồng nghĩa với việc giữ nguyên một TCP connection.
+With TLS, each new connection may also incur a TLS handshake and peer verification. Even with TLS session resumption, reopening connections still carries overhead and is not equivalent to keeping a persistent TCP connection open.
 
-**Connection reuse** có nghĩa là một TCP connection còn sống được dùng cho nhiều lần trao đổi message theo đúng contract của application protocol. **Connection pool** là cơ chế quản lý một tập kết nối, phân phối chúng cho caller và đặt giới hạn tài nguyên, thường qua ba thao tác `acquire → use → release`.
+**Connection reuse** means keeping a live TCP connection open across multiple message exchanges according to the application protocol contract. A **connection pool** manages a collection of connections, leases them to callers, and enforces resource caps—typically via three operations: `acquire → use → release`.
 
-Bài học **“Tái sử dụng kết nối và thiết kế connection pool”** thuộc chương **TCP client** của module **RUNTIME_NETWORK_ENGINE_NETTY**. Mục tiêu của module `RUNTIME_NETWORK_ENGINE_NETTY` là xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, handler pipeline, codec, TCP/UDP, `ByteBuf`/reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn EventLoop.
+The lesson **"Connection Reuse and Connection Pool Design"** belongs to the **TCP client** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**. The goal of module `RUNTIME_NETWORK_ENGINE_NETTY` is to build asynchronous network clients/servers with Netty; understand `EventLoop`, `Channel`, handler pipelines, codecs, TCP/UDP, `ByteBuf`/reference counting, backpressure, and TLS; test with `EmbeddedChannel`; and avoid blocking the EventLoop.
 
-Sau khi học, bạn cần có khả năng:
+After studying this lesson, you should be able to:
 
-- Phân biệt một Channel TCP persistent với một pool gồm nhiều Channels.
-- Phân biệt `Channel` đang active, Channel thực sự usable và connection **đang rảnh**.
-- Thiết kế giới hạn `maxConnections`, `maxPendingAcquires`, timeout và hàng đợi công việc.
-- Hiểu pool lease chỉ an toàn khi giao thức biết **khi nào exchange hoàn tất**.
-- Sử dụng `Bootstrap`, `FixedChannelPool`, `ChannelPoolHandler`, `Future` và listener mà không blocking EventLoop.
-- Xử lý stale connection, TLS/auth state, backpressure, retry và shutdown.
-- Kiểm thử state isolation bằng `EmbeddedChannel`, kiểm tra pool bằng loopback integration test.
+- Distinguish a single persistent TCP Channel from a pool of multiple Channels.
+- Distinguish an active `Channel`, a truly usable Channel, and an **idle** connection.
+- Configure `maxConnections`, `maxPendingAcquires`, timeouts, and work queues.
+- Understand that pool leasing is safe only when the protocol defines **when an exchange finishes**.
+- Use `Bootstrap`, `FixedChannelPool`, `ChannelPoolHandler`, `Future`s, and listeners without blocking the EventLoop.
+- Handle stale connections, TLS/auth state, backpressure, retries, and shutdown.
+- Test state isolation with `EmbeddedChannel` and pool behavior with loopback integration tests.
 
-## 2. Một TCP connection không đồng nghĩa một request
+## 2. One TCP Connection Does Not Mean One Request
 
-### 2.1. TCP là byte stream, không có message boundary
+### 2.1. TCP Is a Byte Stream with No Message Boundaries
 
-Một `NioSocketChannel` là một kết nối TCP. Nó có thể mang nhiều request/response, nhưng TCP không chỉ ra request nào kết thúc, response nào thuộc request nào hoặc bao giờ có thể tái sử dụng connection.
+An `NioSocketChannel` represents one TCP connection. It can carry many requests and responses, yet TCP itself does not tell you where a request ends, which response matches which request, or when the connection can be reused.
 
-Ví dụ protocol đơn giản:
+Simple protocol example:
 
 ```text
 Client                                  Server
@@ -41,47 +41,47 @@ Client                                  Server
    |--- TCP close ------------------------>|
 ```
 
-Cả ba giao dịch đi trên **một** Channel. Điều đó chỉ đúng khi protocol và server hỗ trợ nhiều giao dịch liên tiếp trên cùng connection.
+All three transactions travel over **one** Channel. That works only when both the protocol and server support consecutive exchanges on the same connection.
 
-Muốn tái sử dụng đúng, hai phía phải thống nhất:
+To reuse safely, both sides must agree on:
 
-- Framing: length-field, fixed length hoặc delimiter.
-- Response completion: một response hoàn chỉnh có nghĩa là kết thúc một request hay còn phần tiếp?
-- In-flight concurrency: có cho phép nhiều request chưa nhận response đồng thời?
-- Correlation: có request ID để ghép response về caller không?
-- Error/close semantics: sau timeout, parse error, authentication failure có còn tái sử dụng được connection không?
-- Session semantics: connection có gắn state theo user, tenant, transaction hoặc authentication không?
+- Framing: length-field, fixed-length, or delimiter-based.
+- Response completion: does one complete response end the request, or do more parts follow?
+- In-flight concurrency: can multiple requests await responses simultaneously?
+- Correlation: is there a request ID to match responses back to callers?
+- Error/close semantics: after a timeout, parse error, or auth failure, is the connection still reusable?
+- Session semantics: does the connection carry per-user, per-tenant, per-transaction, or authentication state?
 
-### 2.2. Channel active không đồng nghĩa reusable
+### 2.2. Active Channel Does Not Mean Reusable
 
-Một Channel có thể `isActive()==true` nhưng chưa sẵn sàng phục vụ exchange mới:
+A Channel can have `isActive() == true` yet still be unready to serve a new exchange:
 
-| Trạng thái | `isActive()` có thể là true? | Có thể cấp cho request mới? |
+| State | Can `isActive()` be true? | Can it be leased to a new request? |
 | --- | --- | --- |
-| TCP connected, chưa TLS handshake xong | Có | Chưa, nếu ứng dụng yêu cầu TLS. |
-| TLS ready, đang làm authentication | Có | Chưa, nếu protocol yêu cầu auth trước business. |
-| Đang chờ response của request trước | Có | Chỉ khi protocol hỗ trợ multiplex/concurrent in-flight. |
-| Đang giữ transaction/session độc quyền | Có | Không, cho caller khác. |
-| Outbound buffer non-writable | Có | Nên giảm/tạm dừng producer, không mặc nhiên usable. |
-| Một response đã decode xong, không còn in-flight | Có | Có thể, nếu state đủ sạch. |
-| Đã vào draining trước shutdown | Có | Không cấp lease mới. |
+| TCP connected, TLS handshake unfinished | Yes | Not yet, if the app requires TLS. |
+| TLS ready, authenticating | Yes | Not yet, if protocol requires auth before business traffic. |
+| Awaiting prior request's response | Yes | Only if protocol supports multiplexing/concurrent in-flight. |
+| Holding an exclusive transaction/session | Yes | No, not for a different caller. |
+| Outbound buffer non-writable | Yes | Throttle/pause producers; do not blindly treat as usable. |
+| Response decoded completely, zero in-flight | Yes | Yes, if state is clean. |
+| Draining prior to shutdown | Yes | Do not grant new leases. |
 
-`Channel.isWritable()` là tín hiệu outbound backpressure, không phải bằng chứng application exchange đã hoàn tất. `Channel.isActive()` cũng không thay thế health-check ở cấp protocol.
+`Channel.isWritable()` signals outbound backpressure, not proof that an application exchange completed. Nor does `Channel.isActive()` replace protocol-level health checks.
 
-### 2.3. Reuse khác reconnect
+### 2.3. Reuse vs. Reconnect
 
-- **Reuse:** dùng lại cùng socket/Channel còn usable, không thực hiện TCP handshake mới.
-- **Reconnect:** tạo socket/Channel mới sau khi socket cũ chết hoặc bị loại khỏi pool.
-- **Retry:** gửi lại một operation; có thể chạy trên connection khác và có rủi ro thực thi trùng.
-- **Pool warm-up:** tạo kết nối sẵn trước khi caller yêu cầu; cần giới hạn và điều kiện sẵn sàng.
+- **Reuse:** using an existing usable socket/Channel again without a new TCP handshake.
+- **Reconnect:** opening a fresh socket/Channel after an old one died or was evicted from the pool.
+- **Retry:** re-executing an operation; may run on a different connection and risks duplicate execution.
+- **Pool warm-up:** pre-opening connections before callers arrive; requires bounds and readiness checks.
 
-Reconnect không làm sống lại một Channel đã close; thường phải tạo Channel mới với pipeline mới. Retry không tự an toàn nếu request không idempotent.
+Reconnecting never revives a closed Channel; you must allocate a new Channel with a fresh pipeline. Retrying is not automatically safe unless requests are idempotent.
 
-## 3. Hai mô hình reuse: tuần tự và multiplex
+## 3. Two Reuse Models: Sequential and Multiplexed
 
-### 3.1. Single-flight / exclusive lease
+### 3.1. Single-Flight / Exclusive Lease
 
-Một connection chỉ có **một request in-flight** tại một thời điểm:
+One connection carries **at most one in-flight request** at a time:
 
 ```mermaid
 sequenceDiagram
@@ -96,16 +96,16 @@ sequenceDiagram
     S-->>C: frame RESPONSE A
     C-->>A: decoded response
     A->>P: release(Channel X)
-    Note over P,C: Chỉ cấp lại khi exchange thực sự kết thúc
+    Note over P,C: Return only once exchange truly finishes
 ```
 
-Đây là mô hình dễ lý giải: pool không cấp cùng Channel cho hai callers đồng thời. Phù hợp với protocol không có request ID, không có out-of-order response hoặc yêu cầu state tuần tự.
+This is easy to reason about: the pool never lends the same Channel to two callers concurrently. It fits protocols lacking request IDs, disallowing out-of-order replies, or requiring sequential state.
 
-**Điểm quan trọng:** `ChannelFuture` từ `writeAndFlush` hoàn tất chỉ cho biết write được Netty/transport xử lý thành công theo contract của nó; **không chứng minh server đã nhận, xử lý hoặc trả response**. Nếu protocol yêu cầu request–response, **không release lease ngay sau write future success**. Hãy release sau khi response hoàn chỉnh hoặc kết thúc exchange theo protocol.
+**Critical point:** `ChannelFuture` completion from `writeAndFlush` only confirms Netty/transport processed the write per contract; **it does not prove the server received, processed, or replied**. For request–response protocols, **never release the lease right after write future success**. Release only after the complete response arrives or the exchange concludes per protocol.
 
-### 3.2. Multiplexing / nhiều request đồng thời
+### 3.2. Multiplexing / Multiple Concurrent Requests
 
-Một Channel mang nhiều in-flight requests. Message thường có request ID hoặc stream ID:
+One Channel carries multiple in-flight requests. Messages typically include a request ID or stream ID:
 
 ```text
 REQUEST id=100  ───────────────>
@@ -114,76 +114,76 @@ REQUEST id=101  ───────────────>
                <─────────────── RESPONSE id=100
 ```
 
-Ở đây hai response có thể đến đảo thứ tự nếu protocol cho phép. Client giữ `pendingById` để ghép mỗi response với promise tương ứng. Khi hỗ trợ multiplexing, **mô hình owner của Channel khác với exclusive connection pool**:
+Here, two responses may arrive out of order if the protocol permits. The client maintains `pendingById` to match each response to its promise. When supporting multiplexing, **the Channel ownership model differs from an exclusive connection pool**:
 
-- Một Channel có thể đồng thời phục vụ nhiều callers.
-- Có giới hạn `maxInFlightPerChannel` và tổng in-flight toàn client.
-- Mỗi response cần correlation ID/stream ID.
-- Timeout/cancel phải loại đúng request, không release sai Channel.
-- Framing, flow control, server push và unsolicited messages cần policy riêng.
+- One Channel can serve multiple callers simultaneously.
+- Enforce `maxInFlightPerChannel` and client-wide total in-flight limits.
+- Each response needs a correlation ID or stream ID.
+- Timeouts/cancellations must evict only that specific request without releasing the Channel prematurely.
+- Framing, flow control, server push, and unsolicited messages need explicit policies.
 
-Không áp dụng máy móc exclusive `FixedChannelPool` để suy ra multiplexing. Ví dụ HTTP/2 có stream multiplexing trong protocol; pool thiết kế theo số connections và streams khác mô hình một request/connection của HTTP/1.1 không pipelining.
+Do not mechanically stretch an exclusive `FixedChannelPool` to represent multiplexing. For example, HTTP/2 multiplexes streams at the protocol layer; pooling connections and streams works differently than non-pipelined HTTP/1.1 one-request-per-connection pools.
 
-### 3.3. Pipelining không đồng nghĩa multiplexing
+### 3.3. Pipelining Is Not Multiplexing
 
-Một protocol có thể cho gửi request A, B liên tiếp trước khi nhận response, nhưng bắt buộc trả response theo đúng thứ tự. Đó là pipelining có ràng buộc thứ tự, không phải multiplexing out-of-order. Nếu request B nhanh nhưng response A chậm, B có thể gặp **head-of-line blocking** tại tầng application.
+A protocol may allow sending requests A and B back-to-back before receiving replies, while requiring responses to return strictly in order. That is ordered pipelining, not out-of-order multiplexing. If request B is fast while response A is slow, B suffers **head-of-line blocking** at the application layer.
 
-Khi chọn mô hình, dựa vào protocol spec và server behavior, không dựa vào việc Netty có thể gọi `writeAndFlush` nhiều lần.
+Pick your model based on the protocol spec and server behavior, not simply because Netty lets you call `writeAndFlush` repeatedly.
 
-## 4. Pool hoạt động như một bộ quản lý lease
+## 4. A Pool Operates as a Lease Manager
 
-### 4.1. Một vòng đời cơ bản
+### 4.1. Basic Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Caller xin connection"] --> B{"Có idle Channel healthy?"}
-    B -->|Có| C["Acquire lease"]
-    B -->|Không| D{"Connections dưới max?"}
-    D -->|Có| E["Connect + TLS/auth readiness"]
-    E -->|Thành công| C
-    E -->|Thất bại| F["Fail request / retry có policy"]
-    D -->|Không| G{"Pending acquires còn quota?"}
-    G -->|Có| H["Queue acquire có timeout"]
+    A["Caller requests connection"] --> B{"Healthy idle Channel available?"}
+    B -->|Yes| C["Acquire lease"]
+    B -->|No| D{"Connections below max?"}
+    D -->|Yes| E["Connect + TLS/auth readiness"]
+    E -->|Success| C
+    E -->|Failure| F["Fail request / retry per policy"]
+    D -->|No| G{"Pending acquires within quota?"}
+    G -->|Yes| H["Queue acquire with timeout"]
     H --> B
-    G -->|Không| I["Reject overload sớm"]
-    C --> J["Gửi request, chờ exchange hoàn tất"]
-    J --> K{"Channel còn usable?"}
-    K -->|Có| L["Release vào idle pool"]
-    K -->|Không| M["Close và loại Channel"]
+    G -->|No| I["Reject overload early"]
+    C --> J["Send request, await full exchange"]
+    J --> K{"Channel still usable?"}
+    K -->|Yes| L["Release back to idle pool"]
+    K -->|No| M["Close and discard Channel"]
     L --> B
 ```
 
-Sơ đồ này là logic tổng quát. Một implementation thực có thể chọn strategy khác về số connections, thứ tự waiter và health checking. Không nên có một vòng polling bận khi không có connection: dùng `Future` và callbacks.
+This diagram shows general logic. Concrete implementations may choose different connection policies, waiter ordering, and health checks. Never spin-poll when no connection is free: use `Future`s and callbacks.
 
-### 4.2. Phân biệt acquire, release và close
+### 4.2. Distinguish acquire, release, and close
 
-| Thao tác | Ý nghĩa | Lỗi phổ biến |
+| Operation | Meaning | Common Mistake |
 | --- | --- | --- |
-| `acquire()` | Xin quyền dùng Channel từ pool. | Xin vô hạn, không có acquire timeout. |
-| `release(ch)` | Trả quyền sử dụng sau khi exchange sạch. | Release ngay sau write, response sau đó bị giao nhầm caller. |
-| `ch.close()` | Đóng socket/Channel. | Nhầm close với release về pool. |
-| `pool.close()` | Ngừng dùng pool, dọn connections theo API. | Đóng khi còn in-flight mà không có drain policy. |
-| Reconnect | Tạo Channel mới thay Channel chết. | Cố tái dùng Channel đã close. |
+| `acquire()` | Borrow exclusive use of a Channel from pool | Unbounded requests without acquire timeout |
+| `release(ch)` | Return Channel after a clean exchange | Releasing right on write, routing late reply to next caller |
+| `ch.close()` | Close the socket/Channel | Confusing close with releasing back to the pool |
+| `pool.close()` | Stop pool, clean up connections per API | Closing while in-flight without a drain policy |
+| Reconnect | Open a new Channel to replace a dead one | Trying to reuse a closed Channel |
 
-Caller không được tự chọn một Channel bất kỳ từ pool và dùng mà không acquire. Channel đã release không còn thuộc ownership của caller cũ; mọi async callback muộn cần bảo vệ khỏi viết vào lease đã cấp cho người khác.
+Callers must never grab an arbitrary Channel from the pool without acquiring it. Once released, a Channel no longer belongs to the prior caller; guard all late async callbacks against writing onto a lease already granted to someone else.
 
-### 4.3. Tài nguyên mà pool cần quản lý
+### 4.3. Resources Managed by a Pool
 
-Mỗi TCP Channel có thể sử dụng:
+Each TCP Channel consumes:
 
-- Socket/file descriptor và kernel buffers.
-- Heap/native buffers, `ByteBuf` allocator state.
-- `ChannelPipeline` với decoder cumulation.
-- TLS handshake/session state và crypto buffers.
-- Timers, idle handlers, application session.
-- Pending writes/responses và request deadlines.
-- Connection-specific metrics và references từ listener.
+- Socket/file descriptor and kernel buffers.
+- Heap/native buffers and `ByteBuf` allocator state.
+- `ChannelPipeline` with decoder cumulation buffers.
+- TLS handshake/session state and crypto buffers.
+- Timers, idle handlers, and application session state.
+- Pending writes/responses and request deadlines.
+- Connection-specific metrics and listener references.
 
-Vì thế `maxConnections` là giới hạn tài nguyên thực, không chỉ là tối ưu throughput. `maxPendingAcquires` cũng quan trọng vì mỗi waiter có thể giữ request payload, callback và object promise.
+Thus `maxConnections` is a real resource bound, not merely a throughput knob. `maxPendingAcquires` is equally vital because every waiter holds request payloads, callbacks, and promise objects.
 
-## 5. Single persistent Channel: bước đơn giản trước khi thêm pool
+## 5. Single Persistent Channel: A Simpler Step Before Pooling
 
-### 5.1. Client Bootstrap tạo một Channel
+### 5.1. Client Bootstrap Opening One Channel
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -224,9 +224,9 @@ public final class PersistentTcpClient {
 }
 ```
 
-`ClientProtocolHandler` là handler ứng dụng do bạn tự viết. Ví dụ nêu rõ cơ chế connect bất đồng bộ và tái sử dụng Channel; trong hệ thống thực, hãy thêm framing/TLS/heartbeat và xử lý close/reconnect.
+`ClientProtocolHandler` is an application-written handler. This example highlights async connect and Channel reuse; in real systems, add framing/TLS/heartbeats and close/reconnect handling.
 
-`connect()` trả `ChannelFuture` ngay. Sử dụng listener:
+`connect()` returns a `ChannelFuture` immediately. Attach a listener:
 
 ```java
 ChannelFuture connecting = client.connect("127.0.0.1", 9000);
@@ -237,79 +237,79 @@ connecting.addListener((ChannelFuture f) -> {
     }
 
     Channel channel = f.channel();
-    // Giữ Channel trong owner có lifecycle rõ ràng.
-    // Chỉ gửi business request sau TLS/auth readiness nếu có.
+    // Retain Channel in an owner with clear lifecycle.
+    // Send business requests only after TLS/auth readiness if required.
 });
 ```
 
-`onConnectFailed` là hàm xử lý lỗi của ứng dụng. Không gọi `sync()`, `await()` hay `Future.get()` bên trong EventLoop để chờ kết nối.
+`onConnectFailed` is an application error handler. Never call `sync()`, `await()`, or `Future.get()` inside the EventLoop to wait for connection completion.
 
-### 5.2. Khi một connection duy nhất là đủ
+### 5.2. When One Connection Is Enough
 
-Một Channel long-lived có thể là lựa chọn hợp lý nếu:
+A single long-lived Channel can be the right choice when:
 
-- Chỉ có một luồng giao dịch tuần tự.
-- Throughput thấp và backend giữ kết nối ổn định.
-- Protocol/session yêu cầu một connection chuyên dụng.
-- Ứng dụng có một writer điều phối và một decoder với request correlation rõ.
+- Transactions occur strictly sequentially on one stream.
+- Throughput is modest and the backend keeps connections stable.
+- The protocol/session requires one dedicated connection.
+- The app has a single coordinating writer and a decoder with clear request correlation.
 
-Nhưng một Channel đơn lẻ có thể trở thành bottleneck khi có nhiều request in-flight bị serialize, client/peer đọc chậm, connection bị head-of-line blocking hoặc một lỗi socket làm gián đoạn mọi request.
+However, a single Channel becomes a bottleneck when concurrent in-flight requests serialize, a slow peer/client stalls reads, head-of-line blocking occurs, or one socket error disrupts all traffic.
 
-**Pool không phải nâng cấp bắt buộc.** Trước khi tạo pool, đo độ trễ request, thời gian handshake, saturation và throughput của một Channel.
+**A pool is not a mandatory upgrade.** Before adding a pool, measure request latency, handshake cost, saturation, and throughput on a single Channel.
 
-## 6. Các tham số quyết định cấu hình pool
+## 6. Parameters Driving Pool Configuration
 
-| Tham số | Mục đích | Hậu quả khi cấu hình sai |
+| Parameter | Purpose | Consequence of Misconfiguration |
 | --- | --- | --- |
-| `maxConnections` | Giới hạn số Channel đồng thời mở tới một origin/pool key. | Quá ít: chờ lease; quá nhiều: FD, TLS, memory, backend load. |
-| `minIdle`/warm connections | Giữ một số connection sẵn sàng nếu implementation hỗ trợ. | Quá lớn gây idle resource footprint; quá nhỏ tăng cold latency. |
-| `maxPendingAcquires` | Giới hạn số caller đợi connection. | Unbounded queue gây memory exhaustion. |
-| `acquireTimeout` | Giới hạn thời gian xếp hàng xin lease. | Thiếu timeout gây latency không giới hạn. |
-| `connectTimeout` | Giới hạn TCP connect. | Không đồng nghĩa TLS/auth/request timeout. |
-| `handshakeTimeout` | Giới hạn TLS handshake. | Handshake treo giữ connection slot. |
-| `requestDeadline` | Thời gian từ đầu request đến kết quả cuối. | Phải bao phủ queue, connect, handshake, write, response. |
-| `maxIdleTime` | Thời gian idle tối đa trước eviction nếu tự cài. | Idle socket stale có thể được cấp lại. |
-| `maxConnectionLifetime` | Tuổi thọ tối đa nếu policy yêu cầu. | Cần drain, không đóng giữa exchange. |
-| Health check | Xác minh Channel usable khi acquire/release. | `isActive()` không phát hiện mọi half-open TCP socket. |
-| `maxInFlightPerChannel` | Số request đồng thời trên Channel nếu protocol multiplex. | Không giới hạn làm backlog/direct memory tăng. |
+| `maxConnections` | Caps concurrent Channels open to one origin/pool key | Too low: lease contention; too high: FD, TLS, memory, backend overload |
+| `minIdle`/warm connections | Keeps idle connections ready if supported | Too large: wasted idle resources; too small: cold-start latency |
+| `maxPendingAcquires` | Caps callers waiting for connections | Unbounded queue risks memory exhaustion |
+| `acquireTimeout` | Caps time queued waiting for a lease | Missing timeout yields unbounded tail latency |
+| `connectTimeout` | Caps TCP connect | Does not cover TLS/auth/request timeouts |
+| `handshakeTimeout` | Caps TLS handshake | Hung handshakes pin connection slots |
+| `requestDeadline` | End-to-end time from request start to final result | Must cover queue, connect, handshake, write, and response |
+| `maxIdleTime` | Max idle time before eviction if implemented | Stale idle sockets may get leased |
+| `maxConnectionLifetime` | Max age if policy rotates connections | Must drain rather than closing mid-exchange |
+| Health check | Verifies Channel usability on acquire/release | `isActive()` misses half-open TCP sockets |
+| `maxInFlightPerChannel` | Concurrent requests per Channel for multiplexed protocols | Unbounded in-flight grows backlogs/direct memory |
 
-Không phải mọi tham số trên là constructor option của `FixedChannelPool`. Một số cần thêm logic trong client manager: idle eviction, TLS readiness, max lifetime, request deadline và multiplex scheduler.
+Not all of these are constructor parameters on `FixedChannelPool`. Several require logic in a client manager: idle eviction, TLS readiness, max lifetime, request deadlines, and multiplex scheduling.
 
-### 6.1. Pool key không được dùng chung tùy tiện
+### 6.1. Pool Keys Must Not Be Shared Arbitrarily
 
-Một pool thường được gắn với **đúng endpoint và context kết nối**:
+A pool usually maps to an **exact endpoint and connection context**:
 
 - Host/IP, port, transport/proxy route.
-- TLS server name (SNI), expected hostname, ALPN và trust/auth policy.
-- Client certificate/identity, tenant hoặc authorization scope nếu connection có state đó.
-- Protocol version/codec profile và compression setting.
-- Các connection-scoped credentials/session nếu protocol yêu cầu.
+- TLS server name (SNI), expected hostname, ALPN, and trust/auth policy.
+- Client certificate/identity, tenant, or authorization scope if connections hold such state.
+- Protocol version/codec profile and compression settings.
+- Connection-scoped credentials/sessions if required by the protocol.
 
-Không dùng chung Channel đã xác thực dưới identity của tenant A cho tenant B chỉ vì cả hai cùng host:port. Nếu transport protocol không gắn identity vào connection, vẫn phải chứng minh mọi request có isolation phù hợp trước khi reuse xuyên tenant.
+Never share a Channel authenticated under tenant A's identity with tenant B just because both share `host:port`. Even if the transport protocol carries no connection-scoped identity, prove complete per-request isolation before reusing across tenants.
 
-### 6.2. Một pool cho một origin hay một pool toàn hệ thống?
+### 6.2. One Pool per Origin or One System-Wide Pool?
 
-Pool riêng theo origin dễ đặt connection cap và tránh một backend chậm chiếm toàn tài nguyên. Tuy nhiên nếu số origin/tenant rất lớn, một pool cho mỗi key cũng có thể gây **pool explosion**: hàng nghìn pools × vài idle connections = rất nhiều sockets/FD/threads/timers.
+Separate pools per origin simplify connection caps and keep one slow backend from starving others. Yet with thousands of origins/tenants, one pool per key causes **pool explosion**: thousands of pools × several idle connections = huge socket/FD/thread/timer counts.
 
-Cần quản lý vòng đời pool theo key: bounded cache, idle eviction, close pool không còn dùng và tổng quota toàn process.
+Manage pool lifecycles by key using bounded caches, idle eviction, closing unused pools, and enforcing process-wide caps.
 
-## 7. Netty FixedChannelPool và ChannelPoolHandler
+## 7. Netty FixedChannelPool and ChannelPoolHandler
 
-### 7.1. Các API cơ bản
+### 7.1. Core APIs
 
-Netty 4.1.x cung cấp các abstraction tiêu biểu:
+Netty 4.1.x provides standard abstractions:
 
-- `SimpleChannelPool`: quản lý tái sử dụng Channels, không phải API đảm bảo hard cap kết nối cố định.
-- `FixedChannelPool`: mở rộng `SimpleChannelPool` với giới hạn connections và quản lý pending acquires.
-- `ChannelPoolHandler`: callback khi Channel được tạo, acquire, release.
-- `Future<Channel>` từ `acquire()`; `Future<Void>` từ `release(channel)`.
-- `ChannelHealthChecker` để đánh giá sức khỏe Channel theo policy.
+- `SimpleChannelPool`: manages Channel reuse without enforcing a fixed cap on concurrent connections.
+- `FixedChannelPool`: extends `SimpleChannelPool` with connection limits and pending acquire management.
+- `ChannelPoolHandler`: callbacks when Channels are created, acquired, or released.
+- `Future<Channel>` from `acquire()`; `Future<Void>` from `release(channel)`.
+- `ChannelHealthChecker`: evaluates whether a Channel is reusable; can be asynchronous.
 
-Pool **không tự viết decoder, không ghép request ID, không bảo đảm retry idempotent**. Đây là cơ chế cung cấp/reclaim connection, không phải RPC client hoàn chỉnh.
+Pools **do not write decoders, correlate request IDs, or ensure idempotent retries**. They handle connection leasing and reclamation, not full RPC client semantics.
 
-### 7.2. Khởi tạo pool tối giản
+### 7.2. Minimal Pool Initialization
 
-Ví dụ protocol minh họa: mỗi request là `[4-byte unsigned length][payload]` và mỗi response cũng vậy, big-endian; payload response tối đa 64 KiB. Backend trả **đúng một response trên mỗi request**, không có server push hoặc pipelining. Một Channel chỉ mang **một request in-flight** khi đang leased.
+Illustrative protocol: each request is `[4-byte unsigned length][payload]`, and each response uses the same big-endian framing, capped at 64 KiB response payloads. The backend returns **exactly one response per request**, with no server push or pipelining. One Channel carries **one in-flight request** while leased.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -352,12 +352,12 @@ final class PooledClientFactory {
 
             @Override
             public void channelAcquired(Channel ch) {
-                // Ghi metrics/gắn lease metadata nếu cần.
+                // Record metrics / attach lease metadata if needed.
             }
 
             @Override
             public void channelReleased(Channel ch) {
-                // Ghi metrics; không tự release ByteBuf thuộc request.
+                // Record metrics; do not manually release request ByteBufs.
             }
         };
 
@@ -365,34 +365,34 @@ final class PooledClientFactory {
             bootstrap, initializer,
             ChannelHealthChecker.ACTIVE,
             FixedChannelPool.AcquireTimeoutAction.FAIL,
-            500L, // Chờ acquire tối đa 500 ms.
-            8,    // Tối đa 8 connections.
-            64    // Tối đa 64 pending acquires.
+            500L, // Wait at most 500 ms to acquire.
+            8,    // Max 8 connections.
+            64    // Max 64 pending acquires.
         );
     }
 }
 ```
 
-`SingleFlightHandler` là handler per-Channel sẽ được định nghĩa ở mục tiếp. Trong ví dụ này:
+`SingleFlightHandler` is the per-Channel handler defined in the next section. Here:
 
-- Frame decoder strip 4 byte length, nên handler nhận payload response thuần.
-- `MAX_PAYLOAD + 4` là giới hạn cả header + payload đối với decoder.
-- Outbound `LengthFieldPrepender` chạy từ `SingleFlightHandler` về HEAD khi handler viết `ByteBuf`.
-- `channelCreated` tạo handler mới khi pool tạo một Channel mới.
-- Các số 8, 64 và 500 ms lần lượt là max connections, max pending acquires và acquire timeout minh họa; điều chỉnh bằng tải, SLA và giới hạn backend.
-- Mỗi Channel có pipeline/decoder state riêng; không chia sẻ `SingleFlightHandler` giữa Channels.
+- The frame decoder strips the 4-byte length, delivering pure response payloads to the handler.
+- `MAX_PAYLOAD + 4` caps header + payload in the decoder.
+- Outbound `LengthFieldPrepender` runs from `SingleFlightHandler` back toward HEAD when writing `ByteBuf`s.
+- `channelCreated` builds fresh handlers whenever the pool opens a new Channel.
+- 8, 64, and 500 ms are illustrative max connections, max pending acquires, and acquire timeout; tune for traffic, SLA, and backend limits.
+- Each Channel keeps its own pipeline/decoder state; never share `SingleFlightHandler` across Channels.
 
-`FixedChannelPool(bootstrap, handler, maxConnections)` là overload đơn giản dùng các default policy của Netty. Ví dụ trên dùng overload có explicit health checker, hành vi `AcquireTimeoutAction.FAIL`, timeout và giới hạn pending acquires (API thường có trong Netty 4.1.x; xác minh version thực tế). Health-check `ACTIVE` chỉ kiểm tra trạng thái Channel, không chứng minh TLS/auth readiness hoặc không còn response cũ. Production còn cần global request quotas ngoài pool.
+`FixedChannelPool(bootstrap, handler, maxConnections)` is a simpler overload using Netty defaults. The example uses the overload specifying an explicit health checker, `AcquireTimeoutAction.FAIL`, timeout, and pending acquire cap (standard in Netty 4.1.x; verify your exact version). `ACTIVE` health checking checks only Channel status—not TLS/auth readiness or leftover stale responses. Production also needs global request quotas outside the pool.
 
-### 7.3. Connection pool không phải một Map chứa Channel
+### 7.3. A Connection Pool Is Not Just a Map of Channels
 
-Một `Map<Host, Channel>` không thể thay thế pool an toàn nếu có concurrent callers: phải quản lý Channel busy/idle, waiter, health, lifecycle, timeout, failure, cleanup và ownership. Pool là một **state machine** cho lease, không chỉ là collection.
+A `Map<Host, Channel>` cannot safely substitute for a pool under concurrent callers: you must manage busy/idle states, waiters, health, lifecycles, timeouts, failures, cleanup, and ownership. A pool is a **lease state machine**, not a mere collection.
 
-## 8. Ví dụ: request–response một lượt trên một leased Channel
+## 8. Example: Single-Flight Request–Response on a Leased Channel
 
-Trong ví dụ này, backend nhận `[4-byte length][payload]` và gửi **đúng một** response frame cho mỗi request. Pool chỉ cho một caller sở hữu một Channel trong mỗi lease. Protocol không có server push hay multiplexing.
+In this example, the backend receives `[4-byte length][payload]` and returns **exactly one** response frame per request. The pool lets only one caller own a Channel per lease. The protocol has no server push or multiplexing.
 
-### 8.1. Handler giữ một pending response cho mỗi Channel
+### 8.1. Handler Holding One Pending Response per Channel
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -413,7 +413,7 @@ public final class SingleFlightHandler
         context = ctx;
     }
 
-    // Gọi trên EventLoop của Channel đã acquire.
+    // Call on the acquired Channel's EventLoop.
     public void send(byte[] request, Promise<byte[]> response) {
         if (!context.executor().inEventLoop()) {
             throw new IllegalStateException("Wrong EventLoop");
@@ -443,21 +443,21 @@ public final class SingleFlightHandler
             ChannelHandlerContext ctx, ByteBuf frame) {
         Promise<byte[]> result = pending;
         if (result == null) {
-            ctx.close(); // Protocol ví dụ cấm unsolicited response.
+            ctx.close(); // Example protocol forbids unsolicited replies.
             return;
         }
         byte[] payload = new byte[frame.readableBytes()];
         frame.getBytes(frame.readerIndex(), payload);
         pending = null;
         result.trySuccess(payload);
-        // SimpleChannelInboundHandler auto-release frame.
+        // SimpleChannelInboundHandler auto-releases frame.
     }
 
     public void abort(Throwable cause) {
         Promise<byte[]> result = pending;
         pending = null;
-        // Đóng xong rồi mới fail promise để listener release
-        // không cấp lại một socket vẫn còn active.
+        // Close before failing promise so the release listener
+        // does not return an active-looking broken socket.
         context.close().addListener((ChannelFutureListener) closed -> {
             if (result != null) {
                 result.tryFailure(cause);
@@ -483,16 +483,16 @@ public final class SingleFlightHandler
 }
 ```
 
-Các đặc tính cần hiểu:
+Key properties to note:
 
-- `pending` là field **riêng mỗi Channel**, nên handler không được `@Sharable`.
-- `send()`, response callback và timeout/abort đều chạy trên EventLoop của Channel.
-- Request `byte[]` được clone trước khi write; response được copy trước khi input `ByteBuf` auto-release.
-- `writeAndFlush` chuyển ownership outbound `ByteBuf` cho pipeline. Không tự release buffer đó ngay sau write.
-- Write failure, timeout, unsolicited response và closed Channel đều cần một failure policy.
-- Khi `abort` đóng connection, request còn in-flight không được chuyển sang caller khác.
+- `pending` is a **per-Channel** field, so the handler must not be `@Sharable`.
+- `send()`, response callbacks, and timeouts/aborts all run on the Channel's EventLoop.
+- Request `byte[]` is cloned before writing; responses are copied before the inbound `ByteBuf` auto-releases.
+- `writeAndFlush` transfers outbound `ByteBuf` ownership to the pipeline. Never manually release it right after write.
+- Write failures, timeouts, unsolicited responses, and closed Channels all need failure handling.
+- When `abort` closes the connection, in-flight requests never leak over to another caller.
 
-### 8.2. Client wrapper acquire → send → response → release
+### 8.2. Client Wrapper: acquire → send → response → release
 
 ```java
 import io.netty.channel.Channel;
@@ -561,7 +561,7 @@ public final class PooledRequestClient implements AutoCloseable {
                     "Response deadline exceeded")),
                 3, TimeUnit.SECONDS);
 
-        // Promise chỉ xong khi response frame đến hoặc thất bại.
+        // Promise finishes only when response frame arrives or fails.
         response.addListener(done -> {
             timeout.cancel(false);
             if (!done.isSuccess()) {
@@ -584,42 +584,42 @@ public final class PooledRequestClient implements AutoCloseable {
 
     @Override
     public void close() {
-        // Trước khi close cần ngừng nhận request mới và drain/abort
-        // các request in-flight theo chính sách shutdown.
+        // Before closing, stop admitting new requests and drain/abort
+        // in-flight requests per shutdown policy.
         pool.close();
         group.shutdownGracefully();
     }
 }
 ```
 
-Đường xử lý là `acquire → send → response → release` và hoàn toàn bất đồng bộ. `response` chỉ thành công khi decoder đã nhận **trọn response frame**, không phải khi TCP write hoàn thành.
+The flow is `acquire → send → response → release`, completely asynchronous. `response` succeeds only when the decoder receives the **full response frame**, not when TCP write completes.
 
-**Giới hạn của ví dụ:** timeout 3 giây chỉ bắt đầu sau acquire; chưa bao gồm queue/connect/TLS/auth, cancel propagation, graceful shutdown race, server push, request ID hay retry. Trong sản phẩm thực, áp dụng absolute deadline từ khi caller bắt đầu, chặn request mới sau close, thêm quota chờ và xử lý mọi branch khi EventLoop/pool đang shutdown. Với Channel đã close do lỗi, vẫn release lease cho pool xử lý loại bỏ theo API; không có nghĩa Channel đó sẽ được tái sử dụng.
+**Example limitations:** the 3-second timeout starts only after acquire; it omits queue/connect/TLS/auth time, cancellation propagation, graceful shutdown races, server push, request IDs, and retries. Production requires an absolute deadline from caller start, rejecting new requests after close, queue caps, and handling every branch when EventLoop/pool is shutting down. Even after closing a broken Channel, still release the lease so the pool evicts it per API; that does not mean the dead Channel gets reused.
 
-### 8.3. Sai lầm: release ngay sau write future success
+### 8.3. Mistake: Releasing Right After Write Future Success
 
-**Sai đối với request–response không multiplex:**
+**Wrong for non-multiplexed request–response:**
 
 ```java
 Channel ch = acquiredChannel;
 ch.writeAndFlush(requestBuffer).addListener(written -> {
-    pool.release(ch); // Sai: chưa chắc đã có full response.
+    pool.release(ch); // Wrong: full response has not arrived yet.
 });
 ```
 
-Nếu pool cấp lại Channel cho caller B trước khi response A tới, handler không có request ID có thể gửi response A sang B. Đây là **lỗi tính đúng đắn**, không chỉ lỗi hiệu năng.
+If the pool leases the Channel to caller B before response A arrives, a handler without request IDs can hand response A to B. This is a **correctness bug**, not merely a performance issue.
 
-**Đúng:** ownership của lease kết thúc sau khi nhận response đầy đủ hoặc operation thất bại kèm state connection được xử lý an toàn (đóng nếu mơ hồ).
+**Right:** lease ownership ends only after receiving the full response or after the operation fails and connection state is safely handled (closed if ambiguous).
 
-### 8.4. Hành vi nếu handler receive response trễ
+### 8.4. Behavior When a Handler Receives a Late Response
 
-Trong single-flight, timeout sau khi request gửi đi khiến trạng thái Channel không chắc chắn. Không được release Channel đang chờ response muộn cho request kế tiếp. Đóng Channel, fail promise và tạo Channel mới ở acquire sau là cách đơn giản hơn việc cố resynchronize một giao thức không có request ID.
+In single-flight mode, timing out after sending leaves the Channel's stream state uncertain. Never return a Channel expecting a late response to the next caller. Closing the Channel, failing the promise, and letting a later acquire open a fresh Channel is far cleaner than trying to resynchronize an ID-less stream.
 
-Nếu protocol có response chunks hoặc streaming response, phải đặt `isExchangeComplete` theo end marker/frame count của protocol; nhận một chunk đầu tiên không đủ điều kiện release.
+If a protocol has response chunks or streaming responses, define `isExchangeComplete` by the protocol's end marker or frame count; receiving only the first chunk does not permit release.
 
-## 9. Timeout, cancellation, stale connections và retry
+## 9. Timeouts, Cancellation, Stale Connections, and Retries
 
-### 9.1. Deadline tổng thể thay vì timeout rời rạc
+### 9.1. Overall Deadline Instead of Disconnected Timeouts
 
 ```mermaid
 flowchart LR
@@ -633,145 +633,145 @@ flowchart LR
     E -. "Response timeout" .-> X
 ```
 
-Một deadline tổng phải tính toàn bộ thời gian:
+An overall deadline must account for total elapsed time:
 
 \[
 T_{\text{total}} = T_{\text{queue}} + T_{\text{connect}} +
 T_{\text{TLS/auth}} + T_{\text{response}} + T_{\text{overhead}}
 \]
 
-Với connection reuse đã ready, một operation có thể không mất thêm thời gian connect/TLS. Tuy nhiên, nếu SLA chỉ 2 giây, không được chờ acquire 2 giây rồi chờ response thêm 2 giây. Mỗi stage nên dùng **remaining deadline**, không bắt đầu ngân sách mới vô hạn.
+When reusing a ready connection, an operation skips connect/TLS time. Even so, if the SLA is 2 seconds, you cannot allow 2 seconds for acquire plus another 2 seconds for response. Pass **remaining deadline** to each stage rather than resetting fresh budgets.
 
-### 9.2. Cancellation trước acquire
+### 9.2. Cancellation Before Acquire
 
-Nếu caller cancel khi `pool.acquire()` chưa thành công:
+If the caller cancels while `pool.acquire()` is still pending:
 
-1. Đánh dấu operation đã hủy theo contract caller.
-2. Nếu có hỗ trợ hủy pending acquire, dùng đúng API và hiểu race semantics.
-3. Nếu callback acquire vẫn thành công sau khi caller cancel, **không gửi request** và release Channel ngay.
-4. Loại references/queued payload sau khi hoàn tất, ghi metrics cho acquire canceled.
+1. Mark the operation cancelled per caller contract.
+2. If pending acquire cancellation is supported, use the right API and understand race semantics.
+3. If the acquire callback still succeeds after caller cancellation, **do not send the request** and release the Channel immediately.
+4. Clear references/queued payloads upon completion and record canceled-acquire metrics.
 
-Không giả định `Future.cancel()` tự rollback TCP connect/write hoặc tự giải quyết mọi race với pool. Wrapper trong mục 8 chưa triển khai đầy đủ cancellation này; đó là hạng mục bắt buộc nếu caller được phép hủy.
+Never assume `Future.cancel()` rolls back TCP connects/writes or automatically resolves pool races. The wrapper in Section 8 omits full cancellation handling; implement it whenever callers are allowed to cancel.
 
-### 9.3. Cancellation sau khi request đã gửi
+### 9.3. Cancellation After Request Was Sent
 
-Nếu một request đã gửi nhưng chưa nhận response, một protocol single-flight không có cancel command/request ID không biết response cũ có đến trễ không. **Đóng Channel** thường an toàn hơn release vào pool.
+Once a request is sent without a reply yet, a single-flight protocol lacking a cancel command or request ID cannot tell if a stale reply will arrive late. **Closing the Channel** is safer than returning it to the pool.
 
-Với multiplexing có request/stream ID, có thể gửi cancel frame hoặc đánh dấu request bị hủy và bỏ qua response muộn, nhưng protocol phải xác định correlation, thứ tự response, cleanup và deadline. Các canceled IDs không được tích lũy vô hạn.
+In multiplexed protocols with request/stream IDs, you can send a cancel frame or mark the request cancelled and ignore late replies, provided the protocol specifies correlation, response ordering, cleanup, and deadlines. Cancelled ID records must never accumulate unboundedly.
 
-### 9.4. Retry không bảo đảm không có side effect
+### 9.4. Retries Do Not Guarantee Zero Side Effects
 
-Một lỗi `Connection reset`, `writeAndFlush` failure hoặc client response timeout có thể xảy ra **sau khi server đã nhận và thực thi request**. Không thể suy ra operation chưa commit chỉ vì client không nhận response.
+`Connection reset`, `writeAndFlush` failures, or client response timeouts can happen **after the server received and executed the request**. You cannot assume the operation didn't commit merely because the client missed the reply.
 
-| Operation | Retry tự động? | Điều kiện |
+| Operation | Auto-Retry? | Condition |
 | --- | --- | --- |
-| Read-only idempotent | Có thể | Deadline/retry budget còn. |
-| Update theo expected version | Có thể | Có conditional update tránh thay đổi trùng. |
-| Tạo order/payment | Không mặc định | Idempotency key, server dedup/result lookup. |
-| Streaming/transaction nhiều bước | Cần state machine riêng | Phân biệt commit/rollback/unknown outcome. |
-| Authentication failure | Không retry vô hạn | Kiểm tra policy/credential. |
+| Read-only idempotent | Possible | Remaining deadline/retry budget available. |
+| Update with expected version | Possible | Conditional update prevents duplicate mutations. |
+| Create order/payment | Not by default | Needs idempotency key, server dedup/result lookup. |
+| Multi-step streaming/transactions | Needs dedicated state machine | Distinguish commit/rollback/unknown outcomes. |
+| Authentication failure | Never retry indefinitely | Inspect policy/credentials. |
 
-Dùng exponential backoff với jitter, giới hạn retry count và total timeout. Nếu mọi caller đồng loạt reconnect/retry sau outage, pool có thể biến thành nguồn **retry storm**.
+Use exponential backoff with jitter, max retry counts, and total timeouts. When many callers reconnect/retry simultaneously after an outage, a pool can easily trigger a **retry storm**.
 
-### 9.5. Half-open TCP và stale Channel
+### 9.5. Half-Open TCP and Stale Channels
 
-`Channel.isActive()==true` không chứng minh peer còn alive. Khi mạng đứt một phía, OS có thể chưa phát hiện cho tới lần I/O sau. Heartbeat, idle timeout và health-check giúp giảm khả năng dùng stale connection nhưng không loại trừ hết race.
+`Channel.isActive() == true` does not prove the peer is alive. When one side silently drops off the network, the OS may not notice until the next I/O attempt. Heartbeats, idle timeouts, and health checks reduce stale connection exposure without eliminating all races.
 
-`SO_KEEPALIVE` hoạt động ở TCP layer; timeout mặc định OS có thể dài hơn application SLA. Application heartbeat cần timeout, rate limit, không chạy blocking và không làm nhiễu giao thức (đặc biệt với single-flight không có control channel riêng).
+`SO_KEEPALIVE` works at the TCP layer; OS default timers typically far exceed application SLAs. Application heartbeats need timeouts, rate limits, non-blocking execution, and protocol safety (especially in single-flight connections lacking a separate control channel).
 
-## 10. TLS, authentication và pool isolation
+## 10. TLS, Authentication, and Pool Isolation
 
-### 10.1. SslContext dùng chung, SslHandler riêng cho mỗi Channel
+### 10.1. Shared SslContext, Per-Channel SslHandler
 
-Trong Netty, `SslContext` có thể được chia sẻ theo contract của nó, nhưng một `SslHandler` phải thuộc **một Channel**:
+In Netty, `SslContext` can be shared per its contract, whereas each `SslHandler` must belong to **one Channel**:
 
 ```java
 p.addFirst("tls", sslContext.newHandler(
     ch.alloc(), expectedHost, expectedPort));
 ```
 
-Với client TLS, cấu hình SNI, trust policy và hostname verification phù hợp với JDK/provider; chỉ tạo `SslHandler` không tự chứng minh certificate/hostname đã được kiểm tra đúng. Cần đợi `handshakeFuture()` hoàn tất thành công và application authentication ready trước khi gửi business request, nếu protocol yêu cầu.
+For TLS clients, configure SNI, trust policies, and hostname verification appropriately for your JDK/provider; creating an `SslHandler` alone does not verify certificates/hostnames properly. Wait for `handshakeFuture()` to succeed and application auth to reach ready before sending business requests if the protocol demands it.
 
-`FixedChannelPool` quản lý kết nối, không tự giải quyết toàn bộ TLS/auth readiness. Một số application có thể cài pending readiness promise riêng và chỉ cho request bắt đầu khi nó thành công.
+`FixedChannelPool` manages connections, not full TLS/auth readiness. Some applications attach a dedicated readiness promise per Channel and permit requests only once it completes.
 
-### 10.2. Không trộn session của các tenant
+### 10.2. Never Mix Tenant Sessions
 
-Nếu protocol có lệnh LOGIN trên TCP socket, server có thể giữ session identity cho **toàn connection**. Đưa Channel của tenant A cho B có thể làm request B chạy với quyền A. Đây là lỗi bảo mật, dù TCP connection vẫn khỏe.
+If a protocol uses a `LOGIN` command over a TCP socket, the server may bind session identity to the **entire connection**. Giving tenant A's Channel to B can execute B's request with A's privileges. That is a security breach even though the TCP connection is healthy.
 
-Các hướng đúng:
+Proper approaches:
 
-- Pool key chứa tenant/credential scope nếu authentication là connection-scoped.
-- Dùng connection chuyên dụng per identity.
-- Dùng per-request authentication nếu giao thức hỗ trợ và được chứng minh không giữ state chéo.
-- Nếu reuse cross-identity được phép, reset session bằng **protocol-level operation** và chờ ACK trước release.
+- Include tenant/credential scope in the pool key whenever authentication is connection-scoped.
+- Dedicate connections per identity.
+- Authenticate per request if the protocol supports it and proves zero cross-request state.
+- If cross-identity reuse is permitted, reset the session via a **protocol-level operation** and wait for ACK before releasing.
 
-Xóa Java attribute trên Channel không tự xóa state LOGIN đã lưu phía server. Một Channel chỉ reusable nếu security context và protocol state đều đúng.
+Clearing a Java attribute on the Channel does not clear `LOGIN` state stored on the server. A Channel is reusable only when both security context and protocol state are valid.
 
-### 10.3. Endpoint/route và DNS changes
+### 10.3. Endpoints/Routes and DNS Changes
 
-Một TCP Channel đã connected tới host/port/route cụ thể. Đổi `Bootstrap.remoteAddress` không chuyển Channel đang mở sang backend khác. Pool key nên phản ánh endpoint, proxy route, TLS server identity, ALPN, client certificate, codec/protocol version và những connection-scoped credentials.
+A TCP Channel is bound to a specific remote host/port/route. Changing `Bootstrap.remoteAddress` does not migrate already-open Channels to a new backend. Pool keys should reflect endpoint, proxy route, TLS server identity, ALPN, client certificate, codec/protocol version, and connection-scoped credentials.
 
-Nếu DNS thay IP, connection cũ có thể tiếp tục tồn tại tới backend cũ. Cần policy draining, connection maximum lifetime hoặc rotation theo discovery event. Không đóng connection giữa exchange.
+When DNS rotates IPs, existing connections continue pointing at old backends. Use draining policies, max connection lifetimes, or rotation on discovery events. Never close connections mid-exchange.
 
-### 10.4. Pool explosion khi số origin lớn
+### 10.4. Pool Explosion with Many Origins
 
-Một pool cho từng tenant/host là dễ cô lập, nhưng hàng nghìn pools với vài idle connections mỗi pool có thể vượt file descriptor/native memory. Dùng bounded pool cache, idle eviction, max total connections, per-origin quotas và lifecycle cleanup. `maxConnections` theo mỗi pool không tự khống chế tổng của 1.000 pools.
+One pool per tenant/host isolates cleanly, yet thousands of pools keeping several idle connections each can exhaust file descriptors or native memory. Use bounded pool caches, idle eviction, global total connection caps, per-origin quotas, and lifecycle cleanup. A per-pool `maxConnections` alone does not cap the sum across 1,000 pools.
 
-## 11. Kích thước pool và throughput
+## 11. Pool Sizing and Throughput
 
-### 11.1. Little's Law làm ước lượng ban đầu
+### 11.1. Little's Law as an Initial Estimate
 
-Với single-flight và tải tương đối ổn định:
+For single-flight under relatively steady load:
 
 \[
 L \approx \lambda W
 \]
 
-- `L`: số operations đang giữ lease trung bình.
+- `L`: average number of leased Channels.
 - `λ`: request completions/s.
-- `W`: thời gian trung bình mỗi operation chiếm Channel (s).
+- `W`: average duration each operation holds a Channel (s).
 
-Ví dụ giả định: 400 requests/s, mỗi request giữ lease 40 ms:
+Hypothetical example: 400 requests/s, each holding a lease for 40 ms:
 
 \[
-400 \times 0.040 = 16\ \text{leased Channels trung bình}
+400 \times 0.040 = 16\ \text{average leased Channels}
 \]
 
-Điều đó **không** chứng minh `maxConnections=16` đủ cho burst, variance, p99 hay backend throttling. Cần đo số Channel busy, acquire wait, p95/p99 và rejection rate trong workload thật.
+This **does not** prove `maxConnections = 16` suffices for bursts, variance, p99 tail latency, or backend throttling. Measure busy Channels, acquire wait times, p95/p99, and rejection rates under real workloads.
 
-### 11.2. Tính toán minh họa
+### 11.2. Illustrative Calculations
 
-| Workload giả định | Throughput | Lease duration | Busy Channels trung bình |
+| Hypothetical Workload | Throughput | Lease Duration | Avg Busy Channels |
 | --- | ---: | ---: | ---: |
-| Nhẹ | 100 req/s | 20 ms | 2 |
-| Trung bình | 400 req/s | 40 ms | 16 |
-| Downstream chậm | 400 req/s | 250 ms | 100 |
-| Đỉnh tải | 1.200 req/s | 80 ms | 96 |
+| Light | 100 req/s | 20 ms | 2 |
+| Medium | 400 req/s | 40 ms | 16 |
+| Slow downstream | 400 req/s | 250 ms | 100 |
+| Peak burst | 1,200 req/s | 80 ms | 96 |
 
-Ở dòng downstream chậm, nếu pool chỉ có 16 connections, queue acquire sẽ lớn lên hoặc requests bị reject, thay vì đạt 400 req/s như kỳ vọng. Không tăng pool size mù quáng để che downstream bottleneck.
+In the slow-downstream row, a pool capped at 16 connections will build acquire queues or reject requests rather than sustaining 400 req/s. Never blindly inflate pool size to mask a downstream bottleneck.
 
-### 11.3. Memory budget và connection cap
+### 11.3. Memory Budgets and Connection Caps
 
-Mỗi Channel có thể tiêu tốn:
+Each Channel can consume:
 
-- Socket/file descriptor và kernel buffers.
-- Handler, decoder cumulation và outbound pending buffers.
-- TLS native/direct memory và handshake objects.
-- Timers, session state, request references và caches.
+- Socket/file descriptor and kernel buffers.
+- Handlers, decoder cumulation, and outbound pending buffers.
+- TLS native/direct memory and handshake objects.
+- Timers, session state, request references, and caches.
 
-Pool `maxConnections` là một resource cap thực nhưng **không phải giới hạn memory tổng thể**. Cần theo dõi heap, direct allocator, RSS/cgroup, file descriptors, active/idle Channels, pending waiters và in-flight payloads.
+A pool's `maxConnections` is a real resource bound, yet **not an overall memory cap**. Monitor heap, direct allocators, RSS/cgroup usage, file descriptors, active/idle Channels, pending waiters, and in-flight payloads.
 
-### 11.4. Exclusive lease khác multiplex cap
+### 11.4. Exclusive Leases vs. Multiplex Caps
 
-Với single-flight: request concurrency xấp xỉ số Channels đang leased. Với multiplexing: một Channel có thể mang nhiều requests, nên cần thêm `maxInFlightPerChannel` và `maxGlobalInFlight`. Không coi pool size là request rate limit hoặc hard memory cap.
+In single-flight, request concurrency roughly equals leased Channels. In multiplexing, one Channel carries many requests, requiring `maxInFlightPerChannel` and `maxGlobalInFlight`. Never treat pool size as a request rate limit or hard memory cap.
 
-### 11.5. Fairness theo tenant và backend
+### 11.5. Fairness Across Tenants and Backends
 
-Một caller có lưu lượng rất cao có thể chiếm hết pending slots. Có thể áp dụng quota theo tenant, priority queues hoặc riêng pools cho classes khác SLA. Tuy nhiên priority có thể gây starvation; cần chính sách fairness và deadline. Theo dõi saturations theo backend, pool key và tenant thay vì chỉ nhìn tổng hệ thống.
+One high-volume caller can monopolize all pending slots. Enforce per-tenant quotas, priority queues, or isolated pools for distinct SLA tiers. Note that strict priorities risk starvation; pair with fairness policies and deadlines. Track saturation per backend, pool key, and tenant rather than only global totals.
 
-## 12. Backpressure ở nhiều tầng
+## 12. Multi-Layer Backpressure
 
-### 12.1. Pool pending queue và outbound queue không giống nhau
+### 12.1. Pool Pending Queue and Outbound Queue Are Distinct
 
 ```mermaid
 flowchart LR
@@ -786,63 +786,63 @@ flowchart LR
     F -. "Non-writable" .-> Z["Pause producer"]
 ```
 
-Pool không ngăn caller tạo vô hạn request objects **trước** acquire. Ngoài giới hạn pending của pool cần quota ở tầng application; mỗi waiter có thể giữ `byte[]`, callback và user metadata.
+A pool does not stop callers from creating unbounded request objects **prior to** `acquire`. Beyond the pool's pending limit, enforce application-layer quotas because each waiter can hold `byte[]`, callbacks, and user metadata.
 
 ### 12.2. WriteBufferWaterMark
 
-Nếu peer đọc chậm, `channel.isWritable()` có thể chuyển false khi pending outbound bytes vượt watermarks. Nhưng writable **không có nghĩa** connection đã trả lời request trước; non-writable cũng không trực tiếp nói pool hết idle Channel.
+If a peer reads slowly, `channel.isWritable()` flips false when pending outbound bytes cross watermarks. Yet writable **does not mean** the connection answered prior requests; non-writable does not directly mean the pool ran out of idle Channels either.
 
-Phải giảm tốc producer qua `channelWritabilityChanged()` và `isWritable()`, dùng bounded queue, per-channel bytes budget. Watermark là tín hiệu chứ không chặn tất cả writes.
+Throttle producers via `channelWritabilityChanged()` and `isWritable()`, bounded queues, and per-channel byte budgets. Watermarks are signals rather than hard write blockers.
 
-### 12.3. Không chặn EventLoop để acquire
+### 12.3. Never Block the EventLoop to Acquire
 
-**Sai:**
+**Wrong:**
 
 ```java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     Channel leased = pool.acquire().syncUninterruptibly().getNow();
-    // Blocking EventLoop, làm cả các Channel khác bị chậm.
+    // Blocks the EventLoop, stalling all other Channels too.
 }
 ```
 
-**Đúng:** gọi `pool.acquire().addListener(...)` và xử lý phần còn lại bất đồng bộ. Không dùng `Thread.sleep()`, busy-wait hoặc `Future.get()` trong handler chờ connection được trả về.
+**Right:** call `pool.acquire().addListener(...)` and handle the remainder asynchronously. Never use `Thread.sleep()`, busy-waits, or `Future.get()` inside handlers to wait for returned connections.
 
-### 12.4. ByteBuf ownership qua async boundaries
+### 12.4. ByteBuf Ownership Across Async Boundaries
 
-Nếu caller lấy request từ `SimpleChannelInboundHandler<ByteBuf>` rồi chuyển sang pool, input có thể được auto-release ngay sau callback. Phải copy hoặc retain trước khi callback kết thúc.
+If a caller extracts a request inside `SimpleChannelInboundHandler<ByteBuf>` and passes it to a pool, the input auto-releases right after the callback. Copy or retain before the callback exits.
 
 ```java
 byte[] snapshot = new byte[msg.readableBytes()];
 msg.getBytes(msg.readerIndex(), snapshot);
 
 pooledClient.request(snapshot).addListener(result -> {
-    // snapshot độc lập với ByteBuf inbound.
+    // snapshot is independent of the inbound ByteBuf.
 });
 ```
 
-Nếu retain ByteBuf để tránh copy, mọi đường timeout, canceled acquire, write failure, close và shutdown phải có release cân bằng. Khi nhiều operations đang chờ acquire, các retained buffers này có thể chiếm trực tiếp nhiều direct memory.
+If retaining `ByteBuf` to avoid copying, every timeout, cancelled acquire, write failure, close, and shutdown path must execute a balanced release. With many operations queued for acquire, retained buffers can consume substantial direct memory.
 
-## 13. Health check, idle eviction và connection lifecycle
+## 13. Health Checks, Idle Eviction, and Connection Lifecycles
 
-### 13.1. Health checker không phải lệnh PING không giới hạn
+### 13.1. Health Checkers Are Not Unconstrained PINGs
 
-Một `ChannelHealthChecker` có thể đánh giá Channel dựa trên `isActive()` hoặc logic application. Nếu health-check gửi PING cần phối hợp với single-flight handler, timeout và pending requests; không vừa chạy PING vừa giao Channel cho caller khác trên protocol không multiplex.
+A `ChannelHealthChecker` can inspect `isActive()` or application state. If a health check sends `PING`, coordinate it with the single-flight handler, timeouts, and pending requests; never run `PING` simultaneously while leasing the Channel to another caller on a non-multiplexed protocol.
 
-Health check khi acquire/release giúp tránh tái sử dụng Channel đã biết hỏng; nhưng có race giữa lúc check pass và request thật. Luôn xử lý read/write failure và response timeout.
+Health checks on acquire/release avoid reusing known-dead Channels, yet races remain between check pass and actual request. Always handle read/write failures and response timeouts.
 
-### 13.2. Idle timeout và max lifetime
+### 13.2. Idle Timeouts and Max Lifetimes
 
-- `maxIdleTime`: đóng connections đã idle quá lâu nếu implementation/policy hỗ trợ.
-- `maxLifetime`: luân phiên connections sau một độ tuổi hoặc thay đổi DNS/cert.
-- `minIdle`: giữ connections warm nếu cần, nhưng tốn file descriptors và TLS state.
-- `server idle close`: server có thể đóng khi client chưa biết; client phải detect/reconnect.
+- `maxIdleTime`: close connections idle too long if supported by implementation/policy.
+- `maxLifetime`: rotate connections after an age limit or DNS/cert changes.
+- `minIdle`: keep connections warm if needed, at the cost of file descriptors and TLS state.
+- `server idle close`: servers can close idle sockets silently; clients must detect and reconnect.
 
-Đừng đóng Channel đang leased giữa transaction chỉ vì đạt max lifetime. Đánh dấu draining; đợi release hoặc deadline rồi close.
+Never close a leased Channel mid-transaction merely because it reached max lifetime. Mark it draining; wait for release or deadline before closing.
 
-### 13.3. Trạng thái pool cần được đo
+### 13.3. Pool States to Track
 
-Một state machine thực tế có thể gồm:
+A realistic state machine:
 
 ```text
 CREATING → CONNECTING → TLS_READY → IDLE → LEASED
@@ -854,79 +854,79 @@ CREATING → CONNECTING → TLS_READY → IDLE → LEASED
 Any state → CLOSING → CLOSED
 ```
 
-Cần phân biệt idle và leased; không cấp connection ở CLOSING. Một `Channel` không còn active phải đóng/loại, thay bằng Channel khác khi có quota và demand.
+Distinguish idle from leased; never lease connections in `CLOSING`. Inactive Channels must be closed/discarded and replaced when quota and demand warrant.
 
-### 13.4. Graceful shutdown
+### 13.4. Graceful Shutdown
 
-Trình tự thường dùng:
+Standard sequence:
 
-1. Đặt client manager vào `DRAINING`, từ chối operations mới.
-2. Hủy/hoàn tất pending acquires theo deadline.
-3. Chờ in-flight responses trong bounded grace period.
-4. Sau deadline, fail operations còn lại và đóng Channels để tránh response lạc.
-5. `pool.close()`, cleanup timers/metrics and listeners.
-6. `EventLoopGroup.shutdownGracefully()` sau khi I/O callbacks không còn cần chạy.
-7. Quan sát futures và giải phóng application executors.
+1. Transition client manager to `DRAINING`, rejecting new operations.
+2. Cancel/complete pending acquires within a deadline.
+3. Wait for in-flight responses within a bounded grace period.
+4. Past deadline, fail remaining operations and close Channels to prevent stray replies.
+5. `pool.close()`, clean up timers/metrics and listeners.
+6. `EventLoopGroup.shutdownGracefully()` once I/O callbacks are no longer needed.
+7. Await futures and shut down application executors.
 
-Không gọi blocking wait trên EventLoop. Một method `close()` chỉ gọi `pool.close()` và `group.shutdownGracefully()` là **tối giản**, không thay thế protocol drain.
+Never perform blocking waits on an EventLoop. A `close()` calling only `pool.close()` and `group.shutdownGracefully()` is **minimal** and does not replace protocol draining.
 
-## 14. Observability: đo pool và từng operation
+## 14. Observability: Measuring the Pool and Every Operation
 
-### 14.1. Các số liệu nền tảng
+### 14.1. Baseline Metrics
 
-| Metric | Ý nghĩa | Khi nào đáng lo? |
+| Metric | Meaning | When to Worry? |
 | --- | --- | --- |
-| Active/open connections | Số TCP Channels đang mở. | Tiệm cận FD/backend cap trong thời gian dài. |
-| Leased/busy connections | Số Channel đang được caller sở hữu. | Gần `maxConnections`, queue tăng. |
-| Idle/available connections | Channels được pool giữ để reuse. | Cao kéo dài, tài nguyên idle lãng phí. |
-| Pending acquires | Callers đang đợi lease. | Tăng liên tục, có nguy cơ queue overload. |
-| Acquire wait p50/p95/p99 | Thời gian chờ nhận Channel. | Cao hơn latency budget. |
-| New connect/s và connect failures | Tốc độ tạo Channel/khả năng kết nối. | Reconnect storm, DNS/TLS/backend sự cố. |
-| TLS handshake p99/failures | Chi phí và lỗi tạo secure connection. | Pool churn, cert/hostname issues. |
-| Request latency và timeout | SLA end-to-end sau arrival. | Backend slow, pool saturation. |
-| Response protocol errors | Wrong frame/correlation/unsolicited response. | Release quá sớm hoặc protocol mismatch. |
-| Channel close reason | Idle, remote close, reset, timeout, draining. | Bất thường theo host/version. |
-| Pending outbound bytes / writable | Backpressure theo Channel. | Slow readers/large payload. |
-| Direct/heap/RSS/FD counts | Tài nguyên process. | Hết memory hoặc file descriptors. |
+| Active/open connections | Open TCP Channels | Approaching FD/backend caps persistently |
+| Leased/busy connections | Channels currently held by callers | Near `maxConnections`, queues growing |
+| Idle/available connections | Channels retained for reuse | Sustained high counts wasting idle resources |
+| Pending acquires | Callers waiting for leases | Growing steadily, risking queue overload |
+| Acquire wait p50/p95/p99 | Wait duration to obtain a Channel | Exceeding latency budget |
+| New connects/s and connect failures | Channel creation rate / reachability | Reconnect storms, DNS/TLS/backend issues |
+| TLS handshake p99/failures | Cost and errors of secure connections | Pool churn, cert/hostname issues |
+| Request latency and timeouts | End-to-end SLA after arrival | Slow backend, pool saturation |
+| Response protocol errors | Bad frames/correlation/unsolicited replies | Premature release or protocol mismatch |
+| Channel close reasons | Idle, remote close, reset, timeout, draining | Spikes tied to specific hosts/versions |
+| Pending outbound bytes / writable | Per-Channel backpressure | Slow readers / large payloads |
+| Direct/heap/RSS/FD counts | Process resource usage | Approaching memory or FD exhaustion |
 
-`FixedChannelPool` không cung cấp sẵn mọi metric trong bảng theo đúng tên trên. Client manager có thể đo acquisition duration, leased count và pending operations của chính ứng dụng, đồng thời dùng metrics/handlers phù hợp phiên bản. Tránh double-count giữa số Channel leased, request in-flight và pending acquire.
+`FixedChannelPool` does not expose all these metrics out of the box under these exact names. The client manager can instrument acquisition duration, leased counts, and pending operations directly, plus handlers/metrics per Netty version. Avoid double-counting leased Channels, in-flight requests, and pending acquires.
 
-### 14.2. Context và request correlation
+### 14.2. Context and Request Correlation
 
-Một operation nên có:
+Each operation should track:
 
-- Logical request ID/trace ID.
-- Pool key/origin và connection ID (không log secrets).
-- Thời gian bắt đầu, acquire wait, connect/TLS nếu tạo mới, response time.
-- Attempt/retry number, timeout stage và kết quả.
+- Logical request ID / trace ID.
+- Pool key/origin and connection ID (no secrets in logs).
+- Start timestamp, acquire wait, connect/TLS time if newly opened, response time.
+- Attempt/retry number, timeout stage, and outcome.
 - Error classification: DNS, connect, TLS, acquire saturation, protocol, remote close, application.
 
-Nếu protocol không có request ID, trace ở client vẫn có thể giúp observability, nhưng **không tạo ra khả năng correlation responses ngoài thứ tự** trên wire. Đây là lý do không được sử dụng trace ID trong log thay cho message ID của protocol.
+Even without wire request IDs, client-side tracing aids observability—though it **never creates out-of-order wire correlation**. Never confuse log trace IDs with protocol message IDs.
 
-### 14.3. Dấu hiệu tái sử dụng hiệu quả
+### 14.3. Signs of Effective Reuse
 
-Khi workload có request đều đặn và pool hoạt động đúng, thường thấy ít kết nối mới hơn số request, acquire latency thấp, idle/busy ổn định và không có nhiều connect/TLS handshakes liên tiếp.
+Under steady request traffic on a healthy pool, you see far fewer new connections than requests, low acquire latency, stable idle/busy counts, and minimal repeated connect/TLS handshakes.
 
-Ngược lại, active connections tăng giảm liên tục dưới tải ổn định có thể do server idle timeout, health-check quá gắt, authentication error, incorrect release, connection maximum lifetime quá ngắn hoặc backend/OS đang đóng sockets. Tìm nguyên nhân trước khi tăng max pool.
+Conversely, active connections churning up and down under steady load suggests server idle timeouts, overly strict health checks, auth errors, improper releases, short max lifetimes, or backends/OS closing sockets. Diagnose the cause before raising max pool size.
 
-## 15. Kiểm thử với EmbeddedChannel và loopback integration
+## 15. Testing with EmbeddedChannel and Loopback Integration
 
-### 15.1. Những gì EmbeddedChannel kiểm chứng được
+### 15.1. What EmbeddedChannel Can Verify
 
-`EmbeddedChannel` thích hợp để kiểm tra:
+`EmbeddedChannel` is well-suited to test:
 
-- `SingleFlightHandler` chỉ chấp nhận một request in-flight trên mỗi Channel.
-- Length-field decoder ghép fragmented responses.
-- Header/payload outbound được encode theo đúng thứ tự.
-- Handler copy inbound payload và auto-release `ByteBuf`.
-- Đóng Channel khiến pending response thất bại.
-- State/promise của hai Channels không bị trộn.
+- `SingleFlightHandler` accepts only one in-flight request per Channel.
+- Length-field decoders reassemble fragmented responses.
+- Outbound headers/payloads encode in the right order.
+- Handlers copy inbound payloads and auto-release `ByteBuf`s.
+- Closing a Channel fails pending responses.
+- State/promises of two Channels never cross-contaminate.
 
-**EmbeddedChannel không tự kiểm thử actual pool acquisition** vì `FixedChannelPool` tạo và quản lý real socket Channels. Pool acquire/release, TCP connect, TLS handshake, server close và maxConnections/pending quotas cần loopback/integration tests.
+**`EmbeddedChannel` does not directly test real pool acquisition**, because `FixedChannelPool` creates and manages real socket Channels. Pool acquire/release, TCP connects, TLS handshakes, server closes, and `maxConnections`/pending quotas require loopback/integration tests.
 
-### 15.2. JUnit 5: một request, một response trên EmbeddedChannel
+### 15.2. JUnit 5: One Request, One Response on EmbeddedChannel
 
-Ví dụ sau giả sử `SingleFlightHandler` ở mục 8 và protocol 4-byte length-prefix. Các import và class có thể đặt trong test riêng:
+This example assumes `SingleFlightHandler` from Section 8 and the 4-byte length-prefix protocol. Place imports and test class in a separate test source:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -967,7 +967,7 @@ class SingleFlightEmbeddedTest {
             handler.send(new byte[] {1, 2, 3}, result);
             assertFalse(result.isDone());
 
-            // LengthFieldPrepender phát header/payload outbound.
+            // LengthFieldPrepender emits outbound header/payload.
             ByteBuf lengthPrefix = ch.readOutbound();
             ByteBuf requestPayload = ch.readOutbound();
             try {
@@ -981,12 +981,12 @@ class SingleFlightEmbeddedTest {
                 if (requestPayload != null) requestPayload.release();
             }
 
-            // Nhận mới 4-byte header và 1 byte payload.
+            // Receive 4-byte header and 1 payload byte so far.
             ch.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] {0, 0, 0, 2, 7}));
             assertFalse(result.isDone());
 
-            // Byte payload cuối làm response hoàn chỉnh.
+            // Final payload byte completes the response.
             ch.writeInbound(Unpooled.wrappedBuffer(new byte[] {8}));
             assertTrue(result.isSuccess());
             assertArrayEquals(new byte[] {7, 8}, result.getNow());
@@ -1041,13 +1041,13 @@ class SingleFlightEmbeddedTest {
 }
 ```
 
-Lưu ý: `LengthFieldPrepender` có thể tạo các outbound `ByteBuf` riêng cho header và data; consumer test phải release tất cả objects đã lấy khỏi queue. Test không nên suy luận rằng `writeAndFlush` đã tới server hoặc đã có response.
+Note: `LengthFieldPrepender` may produce separate outbound `ByteBuf`s for header and data; test consumers must release every object read from the queue. Tests must not infer that `writeAndFlush` reached a server or produced a response.
 
-### 15.3. Test state isolation giữa hai Channels
+### 15.3. Testing State Isolation Between Two Channels
 
-Tạo hai `EmbeddedChannel` bằng `newClientChannel()`, gửi một request khác nhau vào mỗi Channel, chỉ cấp response cho Channel A. Xác nhận Promise A success nhưng Promise B vẫn pending; sau đó close B và xác nhận Promise B failure. Hai Channels có hai instance `SingleFlightHandler` khác nhau và không được chia sẻ `pending`.
+Create two `EmbeddedChannel`s via `newClientChannel()`, send one distinct request on each, and deliver a response only to Channel A. Verify Promise A succeeds while Promise B remains pending; then close B and confirm Promise B fails. The two Channels hold distinct `SingleFlightHandler` instances and must never share `pending`.
 
-Có thể kiểm tra:
+You can assert:
 
 ```java
 EmbeddedChannel a = newClientChannel();
@@ -1062,95 +1062,95 @@ try {
 }
 ```
 
-### 15.4. Integration tests cho FixedChannelPool
+### 15.4. Integration Tests for FixedChannelPool
 
-Trên loopback TCP server thử nghiệm, cần kiểm chứng ít nhất:
+Against a loopback TCP test server, verify at least:
 
-1. **Reuse:** gửi 100 operations tuần tự và xác minh socket accepts ít hơn 100 khi backend giữ kết nối.
-2. **Max connections:** cấu hình `maxConnections=2`, chạy nhiều operations đồng thời, đo số sockets đang mở.
-3. **Acquire timeout:** lease hết quota; operation tiếp theo fail đúng timeout.
-4. **Pending quota:** gửi quá `maxPendingAcquires`; waiter vượt quota bị reject, không chiếm memory vô hạn.
-5. **Delayed response:** xác minh Channel không được cấp lại trước khi nhận full response.
-6. **Remote close:** server đóng socket ngay sau request; client fail và không trả Channel chết như idle reusable.
-7. **Timeout after send:** backend gửi response muộn; client đóng Channel, không giao response cũ cho request mới.
-8. **TLS:** nhiều Channels dùng cùng `SslContext` nhưng khác `SslHandler`/handshake state; kiểm tra cert, hostname, timeout.
-9. **Saturation:** client giữ queue bounded khi backend xử lý chậm, đo heap/direct/RSS, p99, success/error.
-10. **Drain:** khi client manager close, request mới bị reject, requests cũ hoàn tất hoặc thất bại trong deadline, không còn FD/timer leaked.
+1. **Reuse:** send 100 sequential operations and assert fewer than 100 socket accepts when the backend keeps connections open.
+2. **Max connections:** set `maxConnections = 2`, run concurrent operations, and measure open sockets.
+3. **Acquire timeout:** exhaust leases; next operation fails at the acquire timeout.
+4. **Pending quota:** exceed `maxPendingAcquires`; excess waiters reject without unbounded memory growth.
+5. **Delayed response:** verify a Channel is never leased again until its full response arrives.
+6. **Remote close:** server closes socket right after request; client fails and does not return the dead Channel as healthy idle.
+7. **Timeout after send:** backend returns a late response; client closes the Channel and never hands the stale reply to a new request.
+8. **TLS:** multiple Channels share `SslContext` with separate `SslHandler`/handshake states; check certs, hostnames, and timeouts.
+9. **Saturation:** client keeps queues bounded when backend slows down; measure heap/direct/RSS, p99, success/error.
+10. **Drain:** when the client manager closes, new requests reject, in-flight requests finish or fail within deadline, and zero FDs/timers leak.
 
-Nếu muốn kiểm chứng pool limit theo API cụ thể, dùng đúng constructor và health checker của version Netty đã pin. Đừng giả lập `FixedChannelPool` bằng `EmbeddedChannel` rồi xem đó là test socket pooling thực tế.
+To verify pool caps against a specific API, match the constructors and health checkers of your pinned Netty version. Never mock `FixedChannelPool` with `EmbeddedChannel` and call it a real socket pooling test.
 
-## 16. Các anti-pattern và cách chẩn đoán
+## 16. Anti-Patterns and Diagnostics
 
-| Anti-pattern / triệu chứng | Vì sao sai? | Hướng sửa |
+| Anti-pattern / Symptom | Why Is It Wrong? | Fix |
 | --- | --- | --- |
-| Mỗi request gọi `Bootstrap.connect()` rồi close | Handshake/socket churn, TLS overhead. | Reuse Channel nếu protocol cho phép. |
-| Tự dùng chung một global Channel cho mọi request | Responses/state có thể trộn. | Single-flight queue hoặc multiplex theo request ID. |
-| Release Channel sau `writeAndFlush` | Response trước chưa xong. | Release sau full response/application completion. |
-| Chia sẻ một `SingleFlightHandler` giữa Channels | Shared mutable `pending`, race/leak. | Handler per Channel; chỉ share stateless components. |
-| Chờ `pool.acquire().sync()` trong EventLoop | Block I/O của nhiều Channels. | Future listeners. |
-| Pending acquires không giới hạn | Heap/retained buffers tăng. | Bounded pending + admission control. |
-| Tăng pool connections khi backend chậm | Quá tải backend và tăng FD/TLS. | Đo bottleneck, quotas, backpressure. |
-| Xem `isActive()` là healthy/ready | Bỏ qua TLS/auth và half-open socket. | Readiness state + failure handling. |
-| Reuse connection có tenant A cho B | Lộ session/privileges. | Pool key theo identity, reset có ACK. |
-| Retry timeout bất kể loại request | Có thể thực thi side effects nhiều lần. | Idempotency key/retry budget. |
-| Hết timeout chỉ release Channel | Response muộn làm sai request kế. | Close Channel nếu state mơ hồ. |
-| Chỉ cấu hình connect timeout | Acquire queue/response có thể chờ vô hạn. | Overall deadline và stage limits. |
-| Health-check PING trên Channel đang leased | Frame PING/response xen vào business. | Health check chỉ lúc idle hoặc multiplex rõ. |
-| Dùng `isWritable()` để kết luận request đã xong | Chỉ phản ánh outbound buffer pressure. | Dựa vào protocol response completion. |
-| Không close pools theo DNS/tenant key hết hạn | FD/socket/heap retention. | Pool registry có bounded lifecycle. |
-| Pool close trước khi drain in-flight | Request bị fail/trộn lifecycle. | Shutdown orchestration và deadlines. |
+| Calling `Bootstrap.connect()` and close per request | Handshake/socket churn, TLS overhead | Reuse Channels where protocol allows |
+| Sharing one global Channel directly across requests | Responses/state can interleave | Single-flight queue or request-ID multiplexing |
+| Releasing Channel right after `writeAndFlush` | Prior response hasn't arrived yet | Release after full response/app completion |
+| Sharing one `SingleFlightHandler` across Channels | Shared mutable `pending`, races/leaks | Handler per Channel; share only stateless pieces |
+| Calling `pool.acquire().sync()` on EventLoop | Blocks I/O for many Channels | Use Future listeners |
+| Unbounded pending acquires | Heap/retained buffers grow | Bounded pending + admission control |
+| Growing pool connections when backend is slow | Overloads backend and inflates FD/TLS | Measure bottleneck, enforce quotas/backpressure |
+| Treating `isActive()` as healthy/ready | Ignores TLS/auth and half-open sockets | Track readiness state + handle failures |
+| Reusing tenant A's connection for B | Leaks sessions/privileges | Include identity in pool key, or reset with ACK |
+| Retrying timeouts indiscriminately | May re-execute side effects | Idempotency keys / retry budgets |
+| Simply releasing Channel on timeout | Late reply corrupts next request | Close Channel when state is uncertain |
+| Setting only connect timeout | Acquire queue/response can hang forever | Overall deadline and per-stage limits |
+| Sending health-check PING on a leased Channel | PING/response collides with business traffic | Check health only while idle or with explicit mux |
+| Using `isWritable()` to decide request completion | Reflects only outbound buffer pressure | Rely on protocol response completion |
+| Not closing pools for expired DNS/tenant keys | FD/socket/heap retention | Bounded-lifecycle pool registry |
+| Closing pool before draining in-flight | Requests fail or mix lifecycles | Shutdown orchestration and deadlines |
 
-## 17. Bài thực hành
+## 17. Hands-on Exercises
 
-### 17.1. Bài tập A — persistent connection
+### 17.1. Exercise A — Persistent Connection
 
-Dùng `Bootstrap` tạo một Channel tới echo server. Gửi 10 frames tuần tự trên cùng socket; đo số TCP accepts ở server. So sánh với việc tạo/đóng socket cho từng request, giữ cùng payload, TLS setting và offered load. Không suy luận kết quả performance nếu chưa đo p95/p99 và throughput thành công.
+Use `Bootstrap` to open one Channel to an echo server. Send 10 sequential frames over the same socket; count TCP accepts on the server. Compare against opening/closing a socket per request under identical payload, TLS settings, and offered load. Never guess performance numbers without measuring p95/p99 and successful throughput.
 
-### 17.2. Bài tập B — exclusive FixedChannelPool
+### 17.2. Exercise B — Exclusive FixedChannelPool
 
-Dùng `FixedChannelPool` max 4 connections, một request in-flight mỗi Channel. Viết wrapper trả `Future<Response>`, có acquire timeout, overall deadline, max pending waiters. Bất kỳ branch nào sau acquire cũng phải có đúng một release hoặc close+release theo contract.
+Use `FixedChannelPool` with max 4 connections, one in-flight request per Channel. Build a wrapper returning `Future<Response>` with acquire timeout, overall deadline, and max pending waiters. Every post-acquire branch must execute exactly one `release` or `close + release` per contract.
 
-### 17.3. Bài tập C — timeout sau gửi
+### 17.3. Exercise C — Timeout After Send
 
-Server nhận request nhưng cố ý trả response muộn hơn request deadline. Chứng minh client fail request, đóng Channel không reusable và request tiếp theo không nhận response của request cũ. Đo số reconnect attempts có giới hạn.
+Have the server accept a request and deliberately respond past the request deadline. Prove the client fails the request, closes the non-reusable Channel, and ensures the next request never receives the old response. Enforce bounded reconnect attempts.
 
-### 17.4. Bài tập D — multiplex có request ID
+### 17.4. Exercise D — Request-ID Multiplexing
 
-Thiết kế header có request ID, pending map, per-Channel in-flight cap và timeout. Cho server trả response đảo thứ tự; xác minh promises được ghép đúng ID. Sau đó cân nhắc server push, canceled IDs, duplicate ID và unknown response ID. So sánh với exclusive lease của mục 8.
+Design a header with request ID, pending map, per-Channel in-flight cap, and timeouts. Make the server reply out of order; verify promises match exact IDs. Then account for server push, cancelled IDs, duplicate IDs, and unknown response IDs. Contrast with Section 8's exclusive lease.
 
-### 17.5. Bài tập E — overload và pool explosion
+### 17.5. Exercise E — Overload and Pool Explosion
 
-Mô phỏng 20 origins và hàng trăm tenants; mỗi origin có max 8 connections, mỗi tenant có burst. Thiết kế pool registry có bounded key count, per-tenant pending quota, global open sockets cap, idle eviction và fairness. Quan sát memory, file descriptor, acquire p99, rejected count và tỉ lệ requests thành công.
+Simulate 20 origins and hundreds of tenants; each origin allows max 8 connections, each tenant generates bursts. Design a pool registry with bounded key counts, per-tenant pending quotas, a global open-socket cap, idle eviction, and fairness. Observe memory, FDs, acquire p99, rejection counts, and request success rates.
 
-### 17.6. Bài tập F — TLS security isolation
+### 17.6. Exercise F — TLS Security Isolation
 
-Dựng hai test identities có authorization scope khác nhau. Chứng minh pool key không cho phép identity B mượn Channel đang LOGIN của identity A. Với TLS, kiểm tra từng Channel có handshake state riêng, failed verification không cho connection vào trạng thái reusable.
+Set up two test identities with distinct authorization scopes. Prove pool keys prevent identity B from borrowing a Channel logged in as identity A. Under TLS, verify each Channel keeps independent handshake state and failed verification never allows a connection into reusable state.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Assessment Questions
 
-1. Connection reuse khác reconnect và retry ở điểm nào?
-2. Vì sao TCP Channel có thể phục vụ nhiều request nhưng TCP không tự định ranh giới response?
-3. `isActive()` có đủ để chứng minh một Channel reusable không?
-4. Khi nào cần một request in-flight cho mỗi Channel?
-5. Pipelining khác multiplexing như thế nào?
-6. Vì sao release ngay sau `writeAndFlush` có thể gây response misrouting?
-7. `FixedChannelPool` giải quyết phần nào và không tự giải quyết phần nào của RPC client?
-8. `ChannelPoolHandler.channelCreated` nên tạo handler per Channel ra sao?
-9. `maxPendingAcquires` bảo vệ tài nguyên gì?
-10. Acquire timeout khác connect timeout và response timeout như thế nào?
-11. Vì sao tổng deadline phải bao gồm thời gian queue và TLS handshake?
-12. Khi caller cancel sau khi request đã gửi nhưng không có request ID, nên làm gì với Channel?
-13. Vì sao write failure/timeout không chứng minh server chưa xử lý request?
-14. Điều kiện nào làm retry an toàn với operation có side effects?
-15. `SslContext` và `SslHandler` có cùng lifecycle không?
-16. Vì sao session LOGIN theo connection nguy hiểm khi reuse across tenant?
-17. Pool key nên bao gồm những thông tin nào ngoài host và port?
-18. `isWritable()` và response completion trả lời hai câu hỏi khác nhau thế nào?
-19. Vì sao `maxConnections` không phải memory cap hoặc requests-per-second cap?
-20. Little's Law giúp ước lượng pool size thế nào và vì sao chưa đủ?
-21. Half-open TCP được phát hiện bằng những cơ chế nào?
-22. EmbeddedChannel kiểm thử được gì và không thể chứng minh điều gì của FixedChannelPool?
-23. Những paths nào phải cleanup pending promise, buffer hoặc lease?
-24. Khi shutdown client manager, trình tự drain pool và EventLoop là gì?
+1. How does connection reuse differ from reconnect and retry?
+2. Why can a TCP Channel carry many requests while TCP does not define response boundaries?
+3. Is `isActive()` enough to prove a Channel is reusable?
+4. When is single in-flight per Channel required?
+5. How does pipelining differ from multiplexing?
+6. Why can releasing right after `writeAndFlush` cause response misrouting?
+7. What parts of an RPC client does `FixedChannelPool` handle, and what does it not handle?
+8. How should `ChannelPoolHandler.channelCreated` install per-Channel handlers?
+9. What resource does `maxPendingAcquires` protect?
+10. How does acquire timeout differ from connect timeout and response timeout?
+11. Why must overall deadlines cover queue time and TLS handshake time?
+12. When a caller cancels after a request was sent without request IDs, what should happen to the Channel?
+13. Why don't write failures/timeouts prove the server did not execute the request?
+14. What conditions make retrying side-effecting operations safe?
+15. Do `SslContext` and `SslHandler` share the same lifecycle?
+16. Why are connection-scoped `LOGIN` sessions dangerous to reuse across tenants?
+17. Which attributes belong in a pool key besides host and port?
+18. How do `isWritable()` and response completion answer different questions?
+19. Why isn't `maxConnections` a memory cap or requests-per-second cap?
+20. How does Little's Law help estimate pool size, and why is it insufficient alone?
+21. Which mechanisms detect half-open TCP connections?
+22. What can `EmbeddedChannel` test vs. what can it not prove about `FixedChannelPool`?
+23. Which paths must clean up pending promises, buffers, or leases?
+24. During client manager shutdown, what is the proper order for draining the pool and EventLoops?
 
-**Kết luận:** Connection pool trong Netty không chỉ là tập hợp sockets. Nó là cơ chế **quản lý ownership và giới hạn concurrency** của những `Channel` có lifecycle, TLS/session state, decoder, outbound buffers và requests riêng. Chỉ reuse Channel khi protocol và state cho phép; với single-flight, hãy `acquire → send → nhận đủ response → release`, không release sau write future. Giới hạn pending acquires, đặt overall deadline, xử lý stale/failed connections và idempotent retry, dùng future listeners thay vì chặn EventLoop, cách ly identities và kiểm chứng bằng cả `EmbeddedChannel` lẫn TCP integration tests.
+**Conclusion:** A connection pool in Netty is not merely a bucket of sockets. It is a mechanism for **managing ownership and concurrency limits** over `Channel`s with distinct lifecycles, TLS/session state, decoders, outbound buffers, and requests. Reuse Channels only when protocol and state allow; for single-flight, follow `acquire → send → receive full response → release`, never releasing on write future completion. Bound pending acquires, enforce overall deadlines, handle stale/failed connections and idempotent retries, use future listeners instead of blocking the EventLoop, isolate identities, and verify with both `EmbeddedChannel` and real TCP integration tests.

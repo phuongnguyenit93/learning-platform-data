@@ -1,742 +1,742 @@
-# Xác định tín hiệu dừng, quay lui hoặc khôi phục theo kế hoạch
+# Defining Planned Stop, Rollback, or Recovery Signals
 
-Trong module **VALIDATION_TESTING_STRATEGY**, phát hành phần mềm không kết thúc ở thời điểm triển khai hoàn tất. Sau khi bản mới nhận lưu lượng hoặc bắt đầu xử lý dữ liệu thật, nhóm cần quan sát các tín hiệu cho biết hệ thống đang hoạt động đúng, có rủi ro cần ngăn chặn hay đã xảy ra sự cố cần phục hồi. Nếu không xác định trước điều kiện dừng, quay lui và khôi phục, quyết định thường bị đưa ra muộn, thiếu nhất quán hoặc dựa vào cảm tính khi áp lực sự cố tăng cao.
+Within the **VALIDATION_TESTING_STRATEGY** module, software release does not end when deployment finishes. Once a new version receives traffic or begins processing live data, teams must watch signals indicating whether the system is operating properly, whether risk requires containment, or whether an incident demands recovery. Without predefining stop, rollback, and recovery conditions, decisions are often delayed, inconsistent, or driven by gut feel under rising incident pressure.
 
-**Tín hiệu dừng (stop signal)** là điều kiện đã định nghĩa cho biết cần dừng tiến trình phát hành, ngăn tăng thêm lưu lượng hoặc tạm ngừng một hoạt động để đánh giá. **Quay lui (rollback)** là đưa phiên bản, cấu hình hoặc trạng thái triển khai về một trạng thái trước đó đã biết là an toàn, khi việc quay lại còn tương thích và có thể thực hiện. **Khôi phục (recovery)** là tập hành động đưa dịch vụ, dữ liệu và hoạt động nghiệp vụ về trạng thái có thể vận hành chấp nhận được; việc khôi phục có thể cần rollback, forward fix, restore dữ liệu hoặc giao dịch bù trừ.
+A **stop signal** is a predefined condition indicating that release progression must halt, traffic increases must stop, or an operation must pause for evaluation. **Rollback** restores a version, configuration, or deployment state to a prior known-safe state when reverting remains compatible and feasible. **Recovery** is the set of actions restoring the service, data, and business operations to an acceptably operable state; recovery may require rollback, a forward fix, data restore, or compensating transactions.
 
-Ba hành động có liên quan nhưng không đồng nghĩa. Dừng rollout có thể đủ để ngăn tác động lan rộng trong khi điều tra. Rollback có thể khôi phục ứng dụng nhưng không tự hoàn tác giao dịch hoặc dữ liệu đã thay đổi. Khôi phục có thể cần giữ phiên bản mới và sửa tiến về phía trước nếu schema hoặc dữ liệu không thể quay lại an toàn.
+These three actions are related yet not synonymous. Halting a rollout may suffice to prevent impact from spreading while investigating. Rollback may restore the application yet fail to undo transactions or altered data automatically. Recovery may require keeping the new version and fixing forward if schemas or data cannot safely revert.
 
-Bài học này hướng dẫn cách xác định tín hiệu dừng theo kỹ thuật và nghiệp vụ, thiết lập ngưỡng và cửa sổ quan sát, lựa chọn rollback hoặc recovery, phân định quyền quyết định, chuẩn bị runbook, kiểm tra tính sẵn sàng của phương án và ghi nhận bằng chứng sau sự cố. Mục tiêu là giúp nhóm phản ứng nhanh nhưng có kiểm soát, hạn chế tác động đến người dùng và bảo toàn dữ liệu.
+This lesson guides teams on defining technical and business stop signals, setting thresholds and observation windows, choosing between rollback and recovery, assigning decision authority, preparing runbooks, testing plan readiness, and recording post-incident evidence. The goal is to enable fast, controlled responses that limit user impact and preserve data integrity.
 
-## 1. Phân biệt dừng, quay lui và khôi phục
+## 1. Distinguishing Stop, Rollback, and Recovery
 
-### 1.1. Dừng (stop / halt)
+### 1.1. Stop / Halt
 
-Dừng là hành động ngăn một bước tiếp theo hoặc hạn chế hoạt động đang diễn ra để tránh rủi ro tăng thêm. Tùy tình huống, dừng có thể là:
+Stopping prevents a subsequent step or restricts ongoing activity to prevent escalating risk. Depending on the situation, stopping may mean:
 
-- Dừng promotion sang môi trường tiếp theo.
-- Dừng tăng tỷ lệ traffic trong canary.
-- Tạm ngừng rollout các instance còn lại.
-- Tắt feature flag hoặc kill switch đã được thiết kế.
-- Tạm dừng một job, consumer hoặc scheduler gây tác dụng phụ.
-- Ngừng nhận một loại request hoặc giao dịch mới.
-- Dừng migration trước bước không thể đảo ngược.
-- Tạm ngừng một quy trình phát hành để xác minh bằng chứng.
+- Halting promotion to the next environment.
+- Stopping canary traffic percentage increases.
+- Pausing rollout across remaining instances.
+- Disabling a designed feature flag or kill switch.
+- Pausing a job, consumer, or scheduler causing side effects.
+- Rejecting a new class of requests or transactions.
+- Halting a migration before an irreversible step.
+- Pausing a release process to verify evidence.
 
-Dừng không nhất thiết đưa hệ thống về trạng thái trước đó. Nó chủ yếu ngăn tình trạng xấu đi và tạo thời gian để đánh giá. Ví dụ, nếu canary có tỷ lệ lỗi tăng vượt ngưỡng, dừng tăng traffic giúp giới hạn số người dùng tiếp xúc trong khi nhóm xác minh nguyên nhân.
+Stopping does not necessarily return the system to a prior state. It primarily prevents conditions from worsening and buys time to evaluate. For instance, if a canary's error rate breaches a threshold, halting traffic expansion caps user exposure while the team identifies the root cause.
 
-Cần xác định rõ phạm vi dừng. Dừng toàn bộ hệ thống có thể gây tác động lớn hơn việc dừng một tính năng, consumer hoặc một vùng triển khai.
+Clearly define stop scope. Halting the entire system can cause broader disruption than stopping one feature, consumer, or deployment region.
 
-### 1.2. Quay lui (rollback)
+### 1.2. Rollback
 
-Rollback đưa một thành phần về phiên bản hoặc cấu hình trước đó. Ví dụ:
+Rollback reverts a component to a previous version or configuration. Examples:
 
-- Triển khai lại image digest trước đó.
-- Chuyển traffic về blue environment.
-- Khôi phục cấu hình đã biết là ổn định.
-- Tắt feature flag của chức năng mới.
-- Hủy một rollout đang dở và giữ các instance cũ phục vụ.
+- Redeploying the previous image digest.
+- Switching traffic back to the blue environment.
+- Restoring a known-stable configuration.
+- Toggling off the new feature's flag.
+- Aborting an in-progress rollout and keeping old instances serving.
 
-Rollback phù hợp khi phiên bản trước còn tương thích với dữ liệu, giao thức và các thành phần đang chạy. Nó có thể không phù hợp nếu phiên bản mới đã thay đổi schema theo cách không tương thích, đã ghi dữ liệu mới mà phiên bản cũ không đọc được, hoặc đã tạo tác dụng phụ ở hệ thống ngoài.
+Rollback works when the prior version remains compatible with current data, protocols, and running components. It may be unsafe if the new version altered schemas incompatibly, wrote new data the old version cannot read, or triggered side effects in external systems.
 
-Rollback ứng dụng không tự động rollback database, message, giao dịch tài chính, email đã gửi hoặc hành động bên ngoài. Những tác dụng phụ này cần phương án xử lý riêng.
+Application rollback does not automatically roll back databases, messages, financial transactions, sent emails, or external actions. Those side effects require separate handling plans.
 
-### 1.3. Khôi phục (recovery)
+### 1.3. Recovery
 
-Recovery là mục tiêu đưa dịch vụ và nghiệp vụ về trạng thái chấp nhận được sau lỗi. Tùy sự cố, recovery có thể bao gồm:
+Recovery aims to return the service and business operations to an acceptable state after failure. Depending on the incident, recovery may involve:
 
-- Rollback ứng dụng hoặc cấu hình.
-- Forward fix bằng bản sửa mới.
-- Restore database hoặc file từ backup/snapshot.
-- Replay event hoặc xử lý lại hàng đợi.
-- Giao dịch bù trừ để sửa tác dụng phụ.
-- Đối soát và sửa các bản ghi sai.
-- Chuyển traffic sang vùng hoặc cụm dự phòng.
-- Khôi phục secret, certificate hoặc quyền truy cập.
-- Bật lại dịch vụ sau khi xác minh điều kiện an toàn.
+- Application or configuration rollback.
+- Forward fix via a new patch release.
+- Database or file restore from backup/snapshot.
+- Event replay or queue reprocessing.
+- Compensating transactions to correct side effects.
+- Reconciling and repairing corrupted records.
+- Failing over traffic to a backup region or cluster.
+- Restoring secrets, certificates, or access permissions.
+- Re-enabling the service after confirming safe conditions.
 
-Recovery tập trung vào kết quả cuối: dịch vụ hoạt động, dữ liệu nhất quán và quy trình nghiệp vụ được kiểm soát. Nó có thể cần nhiều bước hơn rollback và không nhất thiết quay về đúng phiên bản cũ.
+Recovery focuses on the end outcome: operational service, consistent data, and controlled business workflows. It may take more steps than rollback and does not necessarily revert to the exact old version.
 
-### 1.4. So sánh nhanh
+### 1.4. Quick Comparison
 
-| Hành động | Câu hỏi chính | Mục đích | Ví dụ |
+| Action | Core Question | Purpose | Example |
 |---|---|---|---|
-| Stop | Có cần ngăn bước tiếp theo hoặc tác động lan rộng không? | Giới hạn rủi ro | Dừng canary ở 10% traffic |
-| Rollback | Có thể trở về phiên bản/cấu hình trước an toàn không? | Loại bỏ thay đổi gây lỗi | Deploy lại image digest trước |
-| Recovery | Cần làm gì để dịch vụ và dữ liệu trở lại trạng thái chấp nhận được? | Khôi phục hoạt động | Restore, replay hoặc giao dịch bù trừ |
+| Stop | Do we need to prevent the next step or halt spreading impact? | Cap risk | Halt canary at 10% traffic |
+| Rollback | Can we safely return to the prior version/config? | Remove faulty change | Redeploy prior image digest |
+| Recovery | What is needed to return service and data to an acceptable state? | Restore operations | Restore, replay, or compensating transactions |
 
-Thông thường trình tự có thể là phát hiện tín hiệu, dừng mở rộng, đánh giá, rồi rollback hoặc recovery. Tuy nhiên, với sự cố đang gây nguy hiểm hoặc mất dữ liệu, cần kích hoạt quy trình ứng phó khẩn cấp theo quyền đã quy định.
+Typically the sequence is detecting signals, halting expansion, assessing, then rolling back or recovering. However, for incidents actively causing harm or data loss, trigger emergency response procedures per designated authority.
 
-## 2. Xác định các tín hiệu cần dừng
+## 2. Identifying Signals That Require Stopping
 
-### 2.1. Tín hiệu kỹ thuật
+### 2.1. Technical Signals
 
-Các tín hiệu kỹ thuật có thể cho thấy bản triển khai làm suy giảm khả năng vận hành:
+Technical signals showing a deployment degrades operational capability include:
 
-- Tỷ lệ lỗi request tăng bất thường.
-- Latency p95 hoặc p99 vượt ngưỡng đã duyệt.
-- Tỷ lệ timeout hoặc retry tăng.
-- Crash, restart hoặc container không sẵn sàng.
-- CPU, RAM, connection pool hoặc disk gần cạn.
-- Queue backlog tăng nhanh hoặc consumer không theo kịp.
-- Database replication lag hoặc lỗi transaction tăng.
-- Liveness/readiness liên tục thất bại.
-- Tỷ lệ deploy failure hoặc instance unhealthy vượt ngưỡng.
-- Network error, DNS hoặc TLS handshake bất thường.
-- Số lượng thread, file handle hoặc connection tăng không kiểm soát.
+- Abnormal spike in request error rates.
+- p95 or p99 latency breaching approved thresholds.
+- Rising timeout or retry rates.
+- Crashes, restarts, or unready containers.
+- CPU, RAM, connection pools, or disk nearing exhaustion.
+- Rapidly growing queue backlogs or consumers falling behind.
+- Rising database replication lag or transaction errors.
+- Repeated liveness/readiness failures.
+- Deployment failure rates or unhealthy instances exceeding thresholds.
+- Abnormal network errors, DNS issues, or TLS handshake failures.
+- Uncontrolled growth in threads, file handles, or connections.
 
-Không phải mọi metric bất thường đều cần rollback. Cần liên hệ tín hiệu với tác động, baseline và ngưỡng đã thống nhất. Một spike ngắn trong quá trình warm-up có thể khác với xu hướng kéo dài gây ảnh hưởng người dùng.
+Not every metric anomaly warrants rollback. Tie signals to impact, baselines, and agreed thresholds. A brief warm-up spike differs from a sustained trend harming users.
 
-### 2.2. Tín hiệu nghiệp vụ
+### 2.2. Business Signals
 
-Một bản phát hành có thể có metrics kỹ thuật bình thường nhưng làm sai kết quả nghiệp vụ. Các tín hiệu cần quan sát gồm:
+A release can show normal technical metrics while producing wrong business outcomes. Signals to watch include:
 
-- Tỷ lệ thanh toán thành công giảm.
-- Giao dịch trùng hoặc sai số tiền tăng.
-- Đơn hàng không chuyển trạng thái như mong đợi.
-- Tồn kho bị âm hoặc không khớp.
-- Tỷ lệ hoàn tiền, hủy hoặc từ chối bất thường.
-- Dữ liệu bị mất, sai lệch hoặc không nhất quán.
-- Quy trình phê duyệt hoặc đối soát bị gián đoạn.
-- Số lượng yêu cầu hỗ trợ tăng mạnh.
-- Hành trình cốt lõi không thể hoàn tất.
+- Drop in payment success rate.
+- Rise in duplicate transactions or wrong amounts.
+- Orders failing to transition states as expected.
+- Negative or mismatched inventory.
+- Abnormal rates of refunds, cancellations, or rejections.
+- Lost, corrupted, or inconsistent data.
+- Disrupted approval or reconciliation workflows.
+- Sharp spike in support requests.
+- Core user journeys unable to complete.
 
-Các chỉ số nghiệp vụ cần có định nghĩa và nguồn dữ liệu đáng tin cậy. Ví dụ, tỷ lệ thanh toán thành công phải xác định mẫu số, loại giao dịch và cách xử lý retry.
+Business metrics require clear definitions and reliable data sources. For instance, payment success rate must specify denominator, transaction types, and retry handling.
 
-### 2.3. Tín hiệu bảo mật, quyền riêng tư và tuân thủ
+### 2.3. Security, Privacy, and Compliance Signals
 
-Một số tín hiệu cần kích hoạt dừng hoặc escalation ngay theo chính sách, kể cả khi số người dùng bị ảnh hưởng chưa rõ:
+Certain signals must trigger immediate stop or escalation per policy, even when affected user counts remain unclear:
 
-- Người dùng truy cập được dữ liệu ngoài quyền.
-- Secret, token hoặc dữ liệu nhạy cảm bị lộ.
-- Xác thực hoặc phân quyền bị bỏ qua.
-- Audit log không ghi nhận hoạt động bắt buộc.
-- Mã hóa hoặc xác minh chứng thư không hoạt động đúng.
-- Có dấu hiệu khai thác lỗ hổng hoặc truy cập trái phép.
-- Dữ liệu được lưu hoặc truyền sai phạm vi được phép.
-- Một quy trình vi phạm yêu cầu pháp lý hoặc chính sách bắt buộc.
+- Users accessing data outside their permissions.
+- Exposed secrets, tokens, or sensitive data.
+- Bypassed authentication or authorization.
+- Mandatory actions missing from audit logs.
+- Encryption or certificate verification malfunctioning.
+- Signs of vulnerability exploitation or unauthorized access.
+- Data stored or transmitted outside permitted boundaries.
+- A workflow violating legal requirements or mandatory policies.
 
-Các tín hiệu này cần được chuyển đến nhóm security, privacy hoặc compliance theo quy trình. Không chờ đến khi có thống kê đầy đủ mới giới hạn tác động nếu chính sách yêu cầu hành động ngay.
+Route these signals to security, privacy, or compliance teams per procedure. Never wait for full statistics before containing impact when policy mandates immediate action.
 
-### 2.4. Tín hiệu từ người dùng và vận hành
+### 2.4. User and Operational Signals
 
-Nguồn tín hiệu khác gồm:
+Other signal sources include:
 
-- Ticket hỗ trợ tăng đột biến.
-- Báo cáo từ khách hàng hoặc nhân viên vận hành.
-- Synthetic monitoring thất bại.
-- Alert từ hệ thống quan sát.
-- Nhân viên trực phát hiện hành vi bất thường.
-- Đối tác thông báo lỗi tích hợp.
-- Dashboard nghiệp vụ cho thấy xu hướng bất thường.
-- Sự cố tương tự xuất hiện trên nhiều khu vực hoặc nhóm người dùng.
+- Sudden surge in support tickets.
+- Reports from customers or operations staff.
+- Synthetic monitoring failures.
+- Alerts from observability systems.
+- On-call personnel spotting anomalous behavior.
+- Partners reporting integration failures.
+- Business dashboards showing abnormal trends.
+- Similar incidents appearing across multiple regions or user cohorts.
 
-Một báo cáo đơn lẻ không phải lúc nào cũng đủ để xác định nguyên nhân, nhưng có thể là tín hiệu cần điều tra hoặc kích hoạt ngưỡng bảo vệ. Cần có kênh tiếp nhận và quy tắc xác minh.
+A single report does not always establish root cause, yet can signal a need to investigate or trigger protective thresholds. Establish intake channels and verification rules.
 
-### 2.5. Tín hiệu về chất lượng của chính bằng chứng
+### 2.5. Signals Regarding Evidence Quality Itself
 
-Đôi khi cần dừng promotion vì không còn khả năng xác minh an toàn:
+Sometimes promotion must stop because safe verification is no longer possible:
 
-- Monitoring hoặc alerting quan trọng không hoạt động.
-- Không xác định được version đang phục vụ.
-- Artifact digest không khớp với bản đã kiểm thử.
-- Thiếu log hoặc trace cho hành trình trọng yếu.
-- Test bắt buộc bị blocked hoặc không hợp lệ.
-- Nguồn dữ liệu đo mất hoặc sai lệch.
-- Không thể xác định phạm vi tác động của thay đổi.
+- Critical monitoring or alerting stops working.
+- Unable to identify which version is serving.
+- Artifact digest mismatches the tested build.
+- Missing logs or traces for critical journeys.
+- Mandatory tests blocked or invalid.
+- Measurement data source lost or skewed.
+- Unable to determine change impact scope.
 
-Không có bằng chứng không đồng nghĩa sản phẩm chắc chắn lỗi, nhưng có thể khiến quyết định phát hành không đủ căn cứ. Khi tiêu chí bắt buộc chưa được xác minh, cần dừng gate tương ứng hoặc yêu cầu quyết định ngoại lệ theo thẩm quyền.
+Lacking evidence does not prove the product is faulty, yet can leave release decisions unfounded. When mandatory criteria remain unverified, pause the corresponding gate or require an authorized exception decision.
 
-## 3. Định nghĩa ngưỡng dừng có thể hành động
+## 3. Defining Actionable Stop Thresholds
 
-### 3.1. Đặt ngưỡng trước khi triển khai
+### 3.1. Set Thresholds Before Deployment
 
-Mỗi tín hiệu cần có:
+Each signal needs:
 
-- Metric hoặc sự kiện được theo dõi.
-- Nguồn dữ liệu.
-- Baseline hoặc mức bình thường.
-- Ngưỡng cảnh báo và ngưỡng dừng.
-- Cửa sổ thời gian.
-- Số lượng mẫu tối thiểu nếu phù hợp.
-- Phạm vi áp dụng: toàn hệ thống, một vùng, một tenant hoặc canary.
-- Người hoặc hệ thống chịu trách nhiệm hành động.
-- Hành động khi ngưỡng bị vượt.
+- Tracked metric or event.
+- Data source.
+- Baseline or normal level.
+- Warning threshold and stop threshold.
+- Time window.
+- Minimum sample count where applicable.
+- Applicable scope: system-wide, single region, single tenant, or canary.
+- Person or system responsible for acting.
+- Action when threshold breaches.
 
-Ví dụ, “latency cao” không đủ rõ. Có thể định nghĩa “p95 end-to-end latency của luồng checkout vượt ngưỡng đã duyệt trong 5 phút liên tục với số request tối thiểu, so với baseline cùng loại traffic”. Ngưỡng cụ thể cần dựa trên SLO và đặc điểm hệ thống, không sao chép một con số chung cho mọi dịch vụ.
+For example, "high latency" is too vague. Define "p95 end-to-end latency of checkout flow exceeds approved threshold for 5 consecutive minutes with minimum request volume, compared to same-traffic baseline." Specific thresholds must derive from SLOs and system traits rather than copying a generic number across services.
 
-### 3.2. Dùng cả ngưỡng tuyệt đối và ngưỡng tương đối
+### 3.2. Use Both Absolute and Relative Thresholds
 
-- **Ngưỡng tuyệt đối:** giá trị vượt giới hạn đã xác định, ví dụ error rate lớn hơn mức cho phép.
-- **Ngưỡng tương đối:** thay đổi so với baseline, ví dụ tỷ lệ lỗi tăng gấp nhiều lần so với nhóm đối chứng.
-- **Ngưỡng nghiệp vụ:** số giao dịch sai, số bản ghi không nhất quán hoặc tỷ lệ hoàn tất giảm.
-- **Ngưỡng chính sách:** sự kiện bảo mật hoặc vi phạm bắt buộc phải escalation.
+- **Absolute thresholds:** value exceeds a defined limit, e.g., error rate above permitted level.
+- **Relative thresholds:** shift from baseline, e.g., error rate multiplying compared to control group.
+- **Business thresholds:** count of bad transactions, inconsistent records, or drop in completion rate.
+- **Policy thresholds:** security events or violations requiring mandatory escalation.
 
-Ngưỡng tương đối hữu ích khi tải và traffic thay đổi theo giờ. Ngưỡng tuyệt đối cần thiết khi có giới hạn an toàn hoặc SLO. Có thể dùng kết hợp để giảm false alarm nhưng không bỏ qua sự cố nghiêm trọng.
+Relative thresholds help when load and traffic fluctuate hourly. Absolute thresholds are essential for safety limits or SLOs. Combine them to cut false alarms without missing severe incidents.
 
-### 3.3. Chọn cửa sổ quan sát và số mẫu
+### 3.3. Choose Observation Windows and Sample Counts
 
-Một metric có thể dao động tự nhiên. Nếu dừng theo một mẫu đơn lẻ, nhóm có thể phản ứng quá mức; nếu đợi quá lâu, tác động có thể lan rộng.
+Metrics fluctuate naturally. Stopping on one sample risks overreacting; waiting too long lets impact spread.
 
-Cần quy định:
+Define:
 
-- Cửa sổ đo ngắn và dài nếu có.
-- Số mẫu tối thiểu.
-- Thời gian liên tục vượt ngưỡng.
-- Cách xử lý traffic thấp.
-- Cách xử lý spike khi khởi động hoặc warm-up.
-- Điều kiện dừng ngay không cần chờ cửa sổ.
+- Short and long measurement windows if applicable.
+- Minimum sample counts.
+- Consecutive breach duration.
+- Handling low traffic.
+- Handling startup or warm-up spikes.
+- Immediate stop conditions requiring no window wait.
 
-Với sự cố dữ liệu hoặc bảo mật, một sự kiện được xác minh có thể đủ để dừng ngay. Không nên áp dụng cửa sổ trung bình dài làm chậm phản ứng đối với tín hiệu có hậu quả nghiêm trọng.
+For data or security incidents, a single verified event can justify immediate stop. Never apply long averaging windows that delay response to high-consequence signals.
 
-### 3.4. Phân biệt cảnh báo, điều tra và dừng
+### 3.4. Distinguish Alerting, Investigating, and Stopping
 
-Có thể thiết lập ba mức:
+Three tiers can be established:
 
-| Mức | Ý nghĩa | Hành động |
+| Tier | Meaning | Action |
 |---|---|---|
-| Warning | Có dấu hiệu lệch baseline nhưng chưa vượt điều kiện dừng | Theo dõi, xác minh và tăng tần suất quan sát |
-| Investigate | Có khả năng ảnh hưởng hoặc bằng chứng chưa rõ | Dừng mở rộng, triage nhanh, kiểm tra chéo |
-| Stop / Abort | Đã vượt điều kiện dừng hoặc có sự kiện bắt buộc | Dừng rollout/traffic/hoạt động liên quan và kích hoạt quy trình xử lý |
+| Warning | Baseline drift detected without crossing stop condition | Monitor, verify, and raise observation cadence |
+| Investigate | Potential impact or unclear evidence | Halt expansion, triage rapidly, cross-check |
+| Stop / Abort | Stop condition breached or mandatory event occurred | Halt rollout/traffic/activity and trigger response process |
 
-Tên mức có thể khác theo tổ chức. Quan trọng là mỗi mức có hành động, người nhận và thời gian phản hồi rõ ràng.
+Tier names may vary by organization. What matters is each tier having clear actions, recipients, and response times.
 
-### 3.5. Tránh ngưỡng gây dao động liên tục
+### 3.5. Avoid Flapping Thresholds
 
-Nếu hệ thống tự động dừng và tiếp tục rollout mỗi khi metric dao động quanh một ngưỡng, quyết định có thể không ổn định. Có thể dùng:
+If automation repeatedly stops and resumes rollout as a metric oscillates around a threshold, decisions destabilize. Use:
 
-- Hysteresis: ngưỡng dừng và ngưỡng cho phép tiếp tục khác nhau.
-- Cooldown: khoảng chờ trước khi đánh giá lại.
-- Số mẫu tối thiểu.
-- Điều kiện phục hồi liên tục trong một cửa sổ.
-- Quyết định thủ công với tín hiệu có rủi ro cao.
+- Hysteresis: separate thresholds to stop versus resume.
+- Cooldown: waiting period before re-evaluating.
+- Minimum sample counts.
+- Sustained recovery criteria over a window.
+- Manual decisions for high-risk signals.
 
-Ví dụ, dừng khi error rate vượt ngưỡng A; chỉ xem xét tiếp tục khi metric giảm dưới ngưỡng B thấp hơn A trong một khoảng ổn định. Các ngưỡng phải được thiết kế theo hành vi thực tế của hệ thống.
+For example, halt when error rate crosses threshold A; consider resuming only after the metric stays below a lower threshold B for a stable window. Thresholds must be tailored to real system behavior.
 
-## 4. Xác định khi nào cần dừng rollout hoặc hoạt động
+## 4. Determining When to Halt Rollout or Operations
 
-### 4.1. Dừng tăng traffic trong canary
+### 4.1. Halting Canary Traffic Increases
 
-Trong canary, phiên bản mới chỉ nhận một phần lưu lượng. Khi có tín hiệu bất thường:
+In a canary, the new version serves only a fraction of traffic. When anomalies appear:
 
-1. Dừng tăng tỷ lệ traffic.
-2. Giữ hoặc giảm traffic theo chính sách.
-3. So sánh canary với nhóm baseline hoặc phiên bản cũ.
-4. Kiểm tra metrics kỹ thuật và nghiệp vụ.
-5. Quyết định tiếp tục quan sát, rollback hoặc recovery.
+1. Stop raising traffic percentage.
+2. Hold or reduce traffic per policy.
+3. Compare canary metrics and traces against baseline or old version.
+4. Inspect technical and business metrics.
+5. Decide whether to continue observing, roll back, or recover.
 
-Không cần đợi toàn bộ rollout hoàn tất mới đánh giá. Canary chỉ có giá trị khi có khả năng giới hạn tác động và đủ dữ liệu so sánh.
+Do not wait for full rollout before evaluating. Canary is valuable only when capable of bounding impact and supplying comparative data.
 
-### 4.2. Dừng rollout nhiều instance
+### 4.2. Halting Multi-Instance Rollouts
 
-Với rolling deployment, nếu một số instance mới lỗi:
+In rolling deployments, if some new instances fail:
 
-- Dừng triển khai các instance còn lại.
-- Xác định instance cũ còn khỏe hay không.
-- Kiểm tra traffic đã được gửi đến instance mới chưa.
-- Xác định trạng thái migration và dữ liệu dùng chung.
-- Đánh giá khả năng rollback từng phần hoặc toàn bộ.
-- Giữ bằng chứng của phiên bản và thời điểm xảy ra.
+- Stop deploying remaining instances.
+- Check whether old instances remain healthy.
+- Check whether traffic already routed to new instances.
+- Determine migration and shared-data state.
+- Evaluate partial or full rollback feasibility.
+- Preserve version and timestamp evidence.
 
-Nếu instance cũ và mới cùng phục vụ, cần xem xét tương thích schema, cache, message và session trước khi chuyển traffic.
+While old and new instances both serve, evaluate schema, cache, message, and session compatibility before shifting traffic.
 
-### 4.3. Tắt tính năng bằng feature flag hoặc kill switch
+### 4.3. Disabling Features via Feature Flags or Kill Switches
 
-Feature flag có thể là cách giảm thiểu nhanh nếu:
+Feature flags offer rapid mitigation if:
 
-- Flag được thiết kế để tắt an toàn.
-- Hành vi khi tắt đã được kiểm thử.
-- Việc tắt không làm dữ liệu ở trạng thái dở dang.
-- Có thể áp dụng theo tenant, khu vực hoặc nhóm người dùng.
-- Có log và người chịu trách nhiệm thay đổi.
+- The flag is designed to toggle off safely.
+- Disabled behavior has been tested.
+- Disabling does not leave data stranded mid-state.
+- It can target per tenant, region, or user group.
+- Changes are logged and owned.
 
-Kill switch không phải giải pháp chung cho mọi lỗi. Nếu lỗi nằm trong luồng dữ liệu nền hoặc tác dụng phụ đã xảy ra, tắt giao diện có thể không ngăn được xử lý tiếp tục ở backend. Cần xác định đúng thành phần và đường đi của dữ liệu.
+Kill switches are not a universal cure. If a bug sits in background data pipelines or side effects already fired, turning off the UI may not stop backend processing. Target the right component and data path.
 
-### 4.4. Dừng job, consumer hoặc migration
+### 4.4. Stopping Jobs, Consumers, or Migrations
 
-Với tác vụ nền:
+For background tasks:
 
-- Dừng consumer nếu đang tạo dữ liệu sai hoặc tác dụng phụ trùng.
-- Tạm dừng scheduler nếu job lặp gây tải hoặc thay đổi trạng thái sai.
-- Dừng migration ở checkpoint an toàn nếu có thể.
-- Giữ queue và offset để không mất dấu sự kiện.
-- Xác định message đang xử lý và message chưa xử lý.
-- Kiểm tra tính idempotent trước khi chạy lại.
+- Stop consumers if generating bad data or duplicate side effects.
+- Pause schedulers if recurring jobs overload systems or corrupt states.
+- Stop migrations at safe checkpoints when possible.
+- Preserve queues and offsets to avoid losing event trails.
+- Identify in-flight versus unprocessed messages.
+- Verify idempotency before restarting.
 
-Không xóa queue hoặc reset offset để “làm sạch” sự cố nếu chưa hiểu tác động. Việc đó có thể gây mất dữ liệu hoặc xử lý trùng.
+Never purge queues or reset offsets to "clean up" an incident before understanding impact. Doing so can cause data loss or duplicate processing.
 
-### 4.5. Dừng toàn hệ thống khi cần thiết
+### 4.5. Halting the Entire System When Necessary
 
-Dừng toàn bộ dịch vụ có thể cần thiết khi tiếp tục hoạt động sẽ gây mất dữ liệu, vi phạm bảo mật hoặc hậu quả lớn hơn. Tuy nhiên, cần xem xét:
+A full service shutdown may be required when continuing operation causes data loss, security breaches, or greater harm. However, evaluate:
 
-- Có thể cô lập một tính năng hoặc vùng không?
-- Có cần giữ endpoint read-only?
-- Các dịch vụ phụ thuộc có cần dừng theo thứ tự?
-- Tác động đến giao dịch đang xử lý là gì?
-- Người dùng sẽ nhận thông báo nào?
-- Có thể bảo toàn dữ liệu và bằng chứng không?
-- Điều kiện nào cho phép khởi động lại?
+- Can one feature or region be isolated instead?
+- Should endpoints remain read-only?
+- Must dependent services stop in order?
+- What is the impact on in-flight transactions?
+- What notice will users receive?
+- Can data and evidence be preserved?
+- What conditions permit restart?
 
-Quyết định dừng toàn hệ thống cần theo quyền và runbook đã được xác định.
+Full shutdown decisions must follow defined authority and runbooks.
 
-## 5. Quyết định rollback hay forward fix
+## 5. Deciding Between Rollback and Forward Fix
 
-### 5.1. Khi rollback thường phù hợp
+### 5.1. When Rollback Is Usually Appropriate
 
-Rollback có thể phù hợp khi:
+Rollback fits when:
 
-- Phiên bản trước đã được xác minh ổn định.
-- Artifact trước còn sẵn và có thể triển khai chính xác.
-- Schema và dữ liệu vẫn tương thích.
-- Thay đổi mới là nguyên nhân có khả năng cao.
-- Rollback giảm tác động nhanh hơn sửa nóng.
-- Phụ thuộc và giao thức chưa bị thay đổi theo cách không tương thích.
+- The prior version was verified stable.
+- Prior artifacts remain available and deployable accurately.
+- Schemas and data remain compatible.
+- The new change is the likely cause.
+- Rollback reduces impact faster than a hotfix.
+- Dependencies and protocols have not shifted incompatibly.
 
-Cần xác minh digest hoặc version của artifact cũ, không dựa vào tag có thể thay đổi.
+Verify old artifact digests or immutable versions rather than mutable tags.
 
-### 5.2. Khi rollback có thể không an toàn
+### 5.2. When Rollback May Be Unsafe
 
-Không nên rollback máy móc nếu:
+Never roll back mechanically if:
 
-- Migration đã loại bỏ hoặc biến đổi dữ liệu theo cách phiên bản cũ không đọc được.
-- Phiên bản mới đã tạo event hoặc message mà consumer cũ không hiểu.
-- Đã phát sinh giao dịch thanh toán, hoàn tiền hoặc thông báo bên ngoài.
-- Schema thay đổi không tương thích.
-- Secret, certificate hoặc endpoint đã được luân chuyển.
-- Rollback sẽ đưa lỗ hổng bảo mật đã biết trở lại.
-- Phiên bản cũ không còn tương thích với dịch vụ phụ thuộc hiện tại.
+- Migrations dropped or transformed data into formats unreadable by old code.
+- The new version emitted events or messages old consumers cannot parse.
+- External payments, refunds, or notifications already occurred.
+- Schemas changed incompatibly.
+- Secrets, certificates, or endpoints rotated.
+- Rollback reintroduces a known security vulnerability.
+- The old version is incompatible with current dependent services.
 
-Trong các trường hợp này, forward fix, compatibility mode hoặc recovery có thể an toàn hơn.
+In such cases, forward fix, compatibility mode, or data recovery may be safer.
 
-### 5.3. Forward fix
+### 5.3. Forward Fix
 
-Forward fix là triển khai bản sửa tiến về phía trước thay vì quay lại phiên bản cũ. Có thể chọn khi:
+Forward fix deploys a subsequent patch instead of reverting to the old version. Choose it when:
 
-- Dữ liệu hoặc schema đã chuyển sang trạng thái mới.
-- Bản cũ không tương thích.
-- Lỗi có thể được sửa nhanh và kiểm chứng đủ.
-- Rollback có nguy cơ gây hỏng dữ liệu lớn hơn.
-- Cần giữ một thay đổi nền tảng đã được triển khai.
+- Data or schemas already moved to a new state.
+- The old version is incompatible.
+- The defect can be fixed fast and verified adequately.
+- Rollback risks causing greater data corruption.
+- An already-deployed foundational change must stay.
 
-Forward fix vẫn cần kiểm soát: dừng rollout nếu cần, xác minh artifact, kiểm tra phạm vi, có kế hoạch rollback/recovery cho chính bản sửa và theo dõi sau triển khai.
+Forward fixes still require discipline: halt rollout if needed, verify artifacts, check scope, prepare rollback/recovery for the fix itself, and monitor post-deployment.
 
-### 5.4. Quy tắc ra quyết định
+### 5.4. Decision Rules
 
-| Điều kiện | Hướng xem xét |
+| Condition | Path to Consider |
 |---|---|
-| Artifact cũ tương thích, đã biết ổn định, rollback an toàn | Rollback có thể là lựa chọn ưu tiên |
-| Schema/data đã thay đổi không tương thích | Đánh giá forward fix hoặc recovery dữ liệu |
-| Tác dụng phụ bên ngoài đã xảy ra | Cần đối soát hoặc giao dịch bù trừ; rollback code không đủ |
-| Lỗi chỉ nằm trong một tính năng có kill switch an toàn | Tắt tính năng để giới hạn tác động, sau đó điều tra |
-| Nguyên nhân chưa rõ nhưng tác động đang tăng | Dừng mở rộng, cô lập và thu thập bằng chứng trước quyết định tiếp |
-| Sự cố bảo mật hoặc dữ liệu đang diễn ra | Kích hoạt quy trình chuyên môn và containment ngay |
+| Old artifact compatible, known stable, safe rollback | Rollback may be preferred |
+| Schema/data changed incompatibly | Evaluate forward fix or data recovery |
+| External side effects occurred | Require reconciliation or compensating transactions; code rollback alone insufficient |
+| Fault isolated to a feature with safe kill switch | Disable feature to bound impact, then investigate |
+| Root cause unclear while impact rises | Halt expansion, isolate, and collect evidence before next move |
+| Ongoing security or data incident | Trigger specialist process and immediate containment |
 
-Bảng chỉ hỗ trợ thảo luận. Quyết định cuối cần dựa trên kiến trúc, dữ liệu, quyền và runbook của hệ thống cụ thể.
+This table guides discussion. Final decisions must rest on the specific system's architecture, data, authority, and runbooks.
 
-## 6. Lập kế hoạch khôi phục dữ liệu và nghiệp vụ
+## 6. Planning Data and Business Recovery
 
-### 6.1. Phân biệt khôi phục dịch vụ với khôi phục dữ liệu
+### 6.1. Separating Service Recovery from Data Recovery
 
-Dịch vụ có thể đã hoạt động trở lại nhưng dữ liệu vẫn sai. Ví dụ, API thanh toán trả response bình thường sau rollback, nhưng các giao dịch đã tạo trùng trong khoảng thời gian sự cố vẫn cần đối soát.
+A service may be back online while data remains wrong. For instance, a payment API returns normal responses post-rollback, yet duplicate transactions created during the incident still require reconciliation.
 
-Kế hoạch cần xác định riêng:
+Plans must address separately:
 
-- Khôi phục khả năng phục vụ.
-- Khôi phục hoặc sửa dữ liệu.
-- Xử lý giao dịch đang dở.
-- Replay hoặc loại bỏ event theo quy tắc.
-- Khôi phục quyền và cấu hình.
-- Xác minh các tác dụng phụ với hệ thống ngoài.
-- Thông báo và hỗ trợ người dùng bị ảnh hưởng.
+- Restoring service availability.
+- Restoring or repairing data.
+- Handling in-flight transactions.
+- Replaying or discarding events per rules.
+- Restoring permissions and configurations.
+- Verifying external system side effects.
+- Notifying and supporting affected users.
 
-### 6.2. Backup, snapshot và điểm phục hồi
+### 6.2. Backups, Snapshots, and Recovery Points
 
-Trước thay đổi có rủi ro dữ liệu, xác định:
+Before changes carrying data risk, confirm:
 
-- Backup gần nhất và trạng thái thành công.
-- Snapshot hoặc checkpoint phù hợp.
-- Thời gian tạo và phạm vi dữ liệu.
-- Cách kiểm tra tính toàn vẹn.
-- Quyền truy cập và vị trí lưu.
-- Thời gian cần để restore.
-- Khả năng khôi phục vào môi trường cô lập để kiểm tra trước.
+- Latest backup and its success status.
+- Suitable snapshots or checkpoints.
+- Creation timestamp and data scope.
+- Integrity verification method.
+- Access permissions and storage location.
+- Time required to restore.
+- Ability to restore into an isolated environment for pre-verification.
 
-Backup chưa được thử restore không phải bằng chứng chắc chắn rằng có thể khôi phục khi cần. Cần kiểm tra quy trình restore định kỳ.
+Untested backups are not reliable proof of recoverability when needed. Test restore procedures periodically.
 
-### 6.3. RPO và RTO
+### 6.3. RPO and RTO
 
-Hai mục tiêu thường dùng trong kế hoạch phục hồi:
+Two common objectives in recovery planning:
 
-- **RPO (Recovery Point Objective):** lượng mất dữ liệu tối đa theo thời gian mà tổ chức có thể chấp nhận trong tình huống phục hồi.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ hoặc hoạt động ở mức đã định.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss measured in time during a recovery scenario.
+- **RTO (Recovery Time Objective):** target duration to restore service or operations to a defined level.
 
-Ví dụ, RPO 15 phút có nghĩa tổ chức đặt mục tiêu giới hạn điểm mất dữ liệu ở mức tương đương tối đa 15 phút theo cách đo đã thống nhất. RTO 2 giờ là mục tiêu thời gian khôi phục dịch vụ. Đây là mục tiêu cần xác nhận với chủ sở hữu nghiệp vụ và vận hành; không phải cam kết tự động mà công cụ backup bảo đảm.
+For example, an RPO of 15 minutes means the organization aims to cap data loss at up to 15 minutes per agreed measurement. An RTO of 2 hours is the target service restoration time. These targets require confirmation from business and operations owners; they are not automatic guarantees provided by backup tools.
 
-Cần xác định phạm vi RTO: toàn bộ hệ thống, một chức năng quan trọng hay mức dịch vụ tối thiểu.
+Define RTO scope: entire system, one critical function, or minimum viable service level.
 
-### 6.4. Restore và kiểm tra tính nhất quán
+### 6.4. Restoring and Checking Consistency
 
-Khi restore:
+During restore:
 
-1. Xác định điểm phục hồi và phạm vi dữ liệu.
-2. Cô lập nguồn ghi nếu cần để tránh ghi mới vào trạng thái đang phục hồi.
-3. Thực hiện restore theo runbook.
-4. Kiểm tra schema, ràng buộc và quan hệ.
-5. Đối chiếu số lượng, tổng giá trị hoặc checksum phù hợp.
-6. Xác định dữ liệu phát sinh sau điểm backup.
-7. Replay hoặc xử lý bù theo quy tắc.
-8. Xác nhận với chủ sở hữu dữ liệu trước khi mở lại ghi.
+1. Identify recovery point and data scope.
+2. Isolate write sources if necessary to prevent new writes into restoring state.
+3. Execute restore per runbook.
+4. Check schemas, constraints, and relationships.
+5. Reconcile row counts, aggregate totals, or checksums.
+6. Identify data generated after the backup point.
+7. Replay or apply compensating steps per rules.
+8. Confirm with data owners before reopening writes.
 
-Không mở lại traffic ghi chỉ vì database khởi động thành công. Cần xác minh dữ liệu và các phụ thuộc liên quan.
+Never reopen write traffic solely because the database started cleanly. Verify data and dependencies.
 
-### 6.5. Giao dịch bù trừ và đối soát
+### 6.5. Compensating Transactions and Reconciliation
 
-Với tác dụng phụ không thể xóa hoặc rollback trực tiếp, có thể cần hành động bù trừ:
+For side effects that cannot be deleted or rolled back directly, compensating actions may be required:
 
-- Hủy hoặc hoàn giao dịch theo quy trình tài chính.
-- Phát event điều chỉnh.
-- Sửa trạng thái đơn hoặc tồn kho.
-- Gửi thông báo đính chính.
-- Đối soát với provider hoặc đối tác.
-- Đánh dấu bản ghi cần xử lý thủ công.
+- Cancel or refund transactions per financial procedures.
+- Emit adjustment events.
+- Correct order or inventory states.
+- Send corrective notifications.
+- Reconcile with providers or partners.
+- Flag records for manual handling.
 
-Giao dịch bù trừ cần idempotent hoặc có cơ chế ngăn thực hiện lặp. Phải lưu liên kết giữa hành động gốc, hành động bù và lý do.
+Compensating transactions must be idempotent or guarded against duplicate execution. Retain links between original actions, compensating actions, and rationale.
 
-## 7. Chuẩn bị runbook dừng, rollback và recovery
+## 7. Preparing Stop, Rollback, and Recovery Runbooks
 
-### 7.1. Nội dung tối thiểu của runbook
+### 7.1. Minimum Runbook Contents
 
-Một runbook nên có:
+A runbook should include:
 
-- Tên dịch vụ, thành phần và môi trường.
-- Tín hiệu kích hoạt và ngưỡng.
-- Phạm vi có thể dừng hoặc cô lập.
-- Người phát hiện, người điều phối và người có quyền quyết định.
-- Lệnh hoặc thao tác đã được kiểm chứng.
-- Artifact hoặc cấu hình phiên bản trước.
-- Phụ thuộc và thứ tự thao tác.
-- Cách bảo toàn log, trace và dữ liệu.
-- Phương án rollback hoặc forward fix.
-- Phương án restore/reconcile nếu có.
-- Điều kiện xác minh thành công.
-- Điều kiện mở lại traffic hoặc job.
-- Kênh thông báo và escalation.
-- Hướng xử lý nếu runbook thất bại.
+- Service, component, and environment names.
+- Trigger signals and thresholds.
+- Scope eligible for stopping or isolating.
+- Detector, coordinator, and decision authority.
+- Verified commands or operations.
+- Prior-version artifacts or configurations.
+- Dependencies and execution order.
+- How to preserve logs, traces, and data.
+- Rollback or forward-fix procedures.
+- Restore/reconcile procedures if applicable.
+- Success verification conditions.
+- Conditions for reopening traffic or jobs.
+- Notification and escalation channels.
+- Fallback steps if the runbook fails.
 
-Runbook phải cụ thể cho hệ thống. Không dùng lệnh minh họa chưa được xác minh để thực hiện trên production.
+Runbooks must be system-specific. Never execute unverified illustrative commands on production.
 
-### 7.2. Phân định vai trò và quyền quyết định
+### 7.2. Defining Roles and Decision Authority
 
-Có thể phân công:
+Responsibilities can be assigned as:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Incident commander / Release owner | Điều phối, quyết định theo quyền và giữ liên lạc |
-| On-call / Operations | Thực hiện containment, rollout, rollback và recovery |
-| Developer / Service owner | Phân tích lỗi, tương thích phiên bản và phương án sửa |
-| DBA / Data owner | Đánh giá backup, restore, migration và tính nhất quán |
-| QA / Test lead | Cung cấp bằng chứng, xác minh hành vi và kiểm thử sau phục hồi |
-| Security / Privacy | Xử lý tín hiệu bảo mật, dữ liệu nhạy cảm và nghĩa vụ liên quan |
-| Product / Business owner | Đánh giá tác động nghiệp vụ và chấp nhận rủi ro theo thẩm quyền |
-| Communications / Support | Cập nhật thông tin cho người dùng và nhóm liên quan |
+| Incident commander / Release owner | Coordinates, decides within authority, and maintains communications |
+| On-call / Operations | Executes containment, rollout, rollback, and recovery |
+| Developer / Service owner | Analyzes defects, version compatibility, and fix options |
+| DBA / Data owner | Evaluates backups, restores, migrations, and consistency |
+| QA / Test lead | Supplies evidence, verifies behavior, and tests post-recovery |
+| Security / Privacy | Handles security signals, sensitive data, and compliance duties |
+| Product / Business owner | Evaluates business impact and accepts risk within authority |
+| Communications / Support | Updates users and stakeholders |
 
-Trong sự cố khẩn cấp, người điều phối cần có quyền kích hoạt hành động containment đã được phê duyệt mà không phải tìm nhiều người để xin từng thao tác. Quyền rollback, restore và thay đổi dữ liệu cần được xác định trước.
+In urgent incidents, coordinators must hold pre-approved authority to trigger containment without hunting down multiple approvers per command. Rollback, restore, and data modification permissions must be established upfront.
 
-### 7.3. Chuẩn bị artifact và cấu hình trước phát hành
+### 7.3. Preparing Artifacts and Configs Prior to Release
 
-Lưu sẵn:
+Keep ready:
 
-- Digest của artifact hiện tại và phiên bản trước.
-- Manifest và release metadata.
-- Cấu hình có version.
-- Tham chiếu secret an toàn.
-- Migration scripts và trạng thái tương thích.
-- Runbook đã review.
-- Backup/snapshot reference.
-- Danh sách phụ thuộc và owner.
-- Smoke test sau rollback.
-- Các dashboard và alert cần theo dõi.
+- Digests of current and previous artifacts.
+- Manifests and release metadata.
+- Versioned configurations.
+- Secure secret references.
+- Migration scripts and compatibility states.
+- Reviewed runbooks.
+- Backup/snapshot references.
+- Dependency lists and owners.
+- Post-rollback smoke tests.
+- Dashboards and alerts to watch.
 
-Không để đến lúc sự cố mới tìm artifact cũ hoặc phát hiện rằng phiên bản trước đã bị xóa khỏi registry.
+Do not wait until an incident to hunt for old artifacts or discover the prior version was purged from the registry.
 
-### 7.4. Xác định điều kiện hoàn tất recovery
+### 7.4. Defining Recovery Completion Conditions
 
-Recovery chỉ hoàn tất khi tiêu chí được xác nhận, ví dụ:
+Recovery finishes only when criteria are verified, such as:
 
-- Dịch vụ sẵn sàng và error rate trở về ngưỡng.
-- Hành trình nghiệp vụ cốt lõi hoạt động.
-- Dữ liệu và giao dịch đã được đối soát.
-- Queue không còn backlog bất thường hoặc có kế hoạch xử lý.
-- Không còn tác dụng phụ đang tiếp diễn.
-- Monitoring và alert hoạt động.
-- Chủ sở hữu dịch vụ và nghiệp vụ xác nhận mức vận hành.
-- Rủi ro còn lại và hành động tiếp theo được ghi nhận.
+- Service ready and error rate back within thresholds.
+- Core business journeys functioning.
+- Data and transactions reconciled.
+- Queues free of abnormal backlogs or covered by handling plans.
+- No ongoing unintended side effects.
+- Monitoring and alerts operational.
+- Service and business owners confirm operational level.
+- Residual risks and follow-up actions recorded.
 
-Không chỉ dựa vào việc deployment thành công hoặc pod healthy để tuyên bố phục hồi hoàn tất.
+Never declare recovery complete solely because deployment succeeded or pods report healthy.
 
-## 8. Quy trình ứng phó từ phát hiện đến phục hồi
+## 8. Response Workflow from Detection to Recovery
 
-### 8.1. Các bước xử lý
+### 8.1. Handling Steps
 
-Một quy trình khái quát:
+An overview workflow:
 
-1. **Phát hiện:** alert, test, monitoring hoặc báo cáo người dùng kích hoạt tín hiệu.
-2. **Xác nhận nhanh:** kiểm tra nguồn dữ liệu, phạm vi và khả năng ảnh hưởng.
-3. **Containment:** dừng rollout, giảm traffic, tắt tính năng hoặc dừng job theo runbook.
-4. **Điều phối:** chỉ định incident commander, owner và kênh trao đổi.
-5. **Đánh giá lựa chọn:** rollback, forward fix, restore hoặc giao dịch bù trừ.
-6. **Thực hiện:** theo thứ tự, quyền và checkpoint đã xác định.
-7. **Xác minh:** smoke, functional, data integrity và monitoring.
-8. **Mở lại có kiểm soát:** tăng traffic hoặc bật job theo từng bước.
-9. **Theo dõi:** quan sát đủ cửa sổ và chỉ số đã định.
-10. **Kết thúc và học hỏi:** ghi timeline, bằng chứng, nguyên nhân và hành động phòng ngừa.
+1. **Detection:** alert, test, monitoring, or user report triggers signal.
+2. **Rapid verification:** inspect data source, scope, and potential impact.
+3. **Containment:** halt rollout, shed traffic, disable feature, or stop jobs per runbook.
+4. **Coordination:** designate incident commander, owners, and communication channel.
+5. **Option assessment:** rollback, forward fix, restore, or compensating transactions.
+6. **Execution:** follow defined order, permissions, and checkpoints.
+7. **Verification:** smoke, functional, data integrity, and monitoring checks.
+8. **Controlled reopening:** step up traffic or re-enable jobs gradually.
+9. **Observation:** watch over defined window and metrics.
+10. **Closure and learning:** document timeline, evidence, root cause, and preventive actions.
 
-### 8.2. Sơ đồ quyết định
+### 8.2. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện tín hiệu bất thường] --> B{Tín hiệu có hợp lệ hoặc bắt buộc xử lý ngay?}
-    B -- Không rõ --> C[Dừng mở rộng và xác minh dữ liệu]
-    C --> D{Có nguy cơ tác động tiếp diễn?}
-    B -- Có --> D
-    D -- Có --> E[Containment: dừng traffic, flag, job hoặc rollout]
-    D -- Không --> F[Theo dõi và điều tra trong giới hạn]
-    E --> G{Rollback có an toàn và tương thích?}
-    G -- Có --> H[Rollback theo runbook]
-    G -- Không --> I[Forward fix / Restore / Compensation]
-    H --> J[Kiểm tra dịch vụ và dữ liệu]
+    A[Detect anomalous signal] --> B{Is signal valid or requiring immediate action?}
+    B -- Unclear --> C[Halt expansion and verify data]
+    C --> D{Risk of ongoing impact?}
+    B -- Yes --> D
+    D -- Yes --> E[Containment: halt traffic, flag, job, or rollout]
+    D -- No --> F[Monitor and investigate within bounds]
+    E --> G{Is rollback safe and compatible?}
+    G -- Yes --> H[Roll back per runbook]
+    G -- No --> I[Forward fix / Restore / Compensation]
+    H --> J[Verify service and data]
     I --> J
-    J --> K{Tiêu chí recovery đạt?}
-    K -- Không --> L[Tiếp tục recovery hoặc escalation]
+    J --> K{Recovery criteria met?}
+    K -- No --> L[Continue recovery or escalate]
     L --> J
-    K -- Có --> M[Mở lại có kiểm soát và theo dõi]
-    M --> N[Đóng incident và cải tiến]
+    K -- Yes --> M[Reopen under control and monitor]
+    M --> N[Close incident and improve]
 ~~~
 
-Sơ đồ là hướng dẫn khái quát. Sự cố bảo mật, an toàn hoặc mất dữ liệu có thể yêu cầu quy trình chuyên biệt và quyết định dừng ngay theo chính sách.
+This flowchart is a high-level guide. Security, safety, or data-loss incidents may require specialized workflows and immediate stops per policy.
 
-### 8.3. Bảo toàn bằng chứng trong khi xử lý
+### 8.3. Preserving Evidence During Handling
 
-Trong quá trình containment, không xóa log, reset queue hoặc ghi đè dữ liệu cần điều tra nếu chưa xác định cách bảo toàn. Thu thập:
+During containment, never delete logs, purge queues, or overwrite diagnostic data without preserving evidence first. Capture:
 
-- Release ID, build và artifact digest.
-- Thời điểm phát hiện và timeline.
-- Metric trước, trong và sau sự cố.
-- Log, trace, event và correlation ID.
-- Phạm vi người dùng, tenant hoặc giao dịch.
-- Các thao tác đã thực hiện và người thực hiện.
-- Kết quả rollback, restore hoặc compensation.
-- Các giả định và thông tin chưa xác minh.
+- Release ID, build, and artifact digest.
+- Detection time and timeline.
+- Metrics before, during, and after the incident.
+- Logs, traces, events, and correlation IDs.
+- Affected users, tenants, or transactions.
+- Actions taken and actors.
+- Outcomes of rollback, restore, or compensation.
+- Assumptions and unverified details.
 
-Bảo toàn bằng chứng phải tuân thủ chính sách bảo mật và quyền riêng tư. Không sao chép secret hoặc dữ liệu cá nhân vào kênh không được phép.
+Evidence preservation must comply with security and privacy policies. Never copy secrets or personal data into unauthorized channels.
 
-## 9. Kiểm thử và diễn tập kế hoạch
+## 9. Testing and Rehearsing Plans
 
-### 9.1. Kiểm thử rollback trước khi cần
+### 9.1. Testing Rollback Before It Is Needed
 
-Một kế hoạch chỉ tồn tại trên tài liệu chưa đủ. Cần xác minh:
+A plan existing only on paper is insufficient. Verify:
 
-- Có thể lấy đúng artifact trước không?
-- Thời gian rollback thực tế là bao lâu?
-- Traffic có chuyển về phiên bản cũ đúng không?
-- Phiên bản cũ có tương thích schema và message không?
-- Health, smoke và hành trình chính có đạt sau rollback không?
-- Có tác dụng phụ nào vẫn còn?
-- Ai có quyền và thao tác được trong thời gian yêu cầu không?
+- Can the exact prior artifact be retrieved?
+- How long does actual rollback take?
+- Does traffic route back to the old version properly?
+- Is the old version compatible with schemas and messages?
+- Do health, smoke, and core journeys pass post-rollback?
+- Do any side effects persist?
+- Who holds permissions and can execute within required timeframes?
 
-Thử trong môi trường phù hợp và ghi giới hạn. Không cần tạo sự cố production để chứng minh runbook hoạt động.
+Test in suitable environments and note limitations. You do not need to trigger production outages to prove runbooks work.
 
-### 9.2. Diễn tập restore và phục hồi dữ liệu
+### 9.2. Rehearsing Restores and Data Recovery
 
-Định kỳ thực hiện restore thử trong môi trường cô lập:
+Periodically run test restores in isolated environments:
 
-- Chọn backup hoặc snapshot.
-- Thực hiện restore theo runbook.
-- Đo thời gian thực tế.
-- Kiểm tra tính toàn vẹn và đối soát.
-- Xác minh RPO/RTO mục tiêu.
-- Thử replay hoặc compensation khi phù hợp.
-- Ghi lỗi và cập nhật tài liệu.
+- Select backup or snapshot.
+- Execute restore per runbook.
+- Measure actual duration.
+- Verify integrity and reconciliation.
+- Check RPO/RTO targets.
+- Test replay or compensation where appropriate.
+- Log defects and update documentation.
 
-Backup thành công không bảo đảm restore thành công. Restore test là bằng chứng cần thiết về khả năng phục hồi.
+Successful backups do not guarantee successful restores. Restore tests are essential evidence of recoverability.
 
-### 9.3. Tabletop exercise
+### 9.3. Tabletop Exercises
 
-Tabletop là buổi diễn tập theo kịch bản, trong đó các vai trò cùng đi qua quyết định mà không nhất thiết thao tác trên hệ thống thật.
+Tabletops are scenario-based drills where roles walk through decisions together without necessarily acting on live systems.
 
-Kịch bản có thể gồm:
+Scenarios can include:
 
-- Canary tăng error rate.
-- Thanh toán bị ghi nhận trùng.
-- Migration thất bại giữa chừng.
-- Secret bị lộ.
-- Database mất khả năng ghi.
-- Queue backlog tăng nhanh.
-- Monitoring mất dữ liệu trong lúc rollout.
+- Canary error rate spike.
+- Duplicate payment recording.
+- Mid-execution migration failure.
+- Exposed secret.
+- Database losing write capability.
+- Rapid queue backlog growth.
+- Monitoring telemetry dropout during rollout.
 
-Đánh giá người nhận alert, quyền quyết định, khả năng tìm runbook, thông tin liên lạc và cách ghi nhận quyết định.
+Evaluate alert recipients, decision authority, runbook discoverability, communications, and decision logging.
 
-### 9.4. Tiêu chí đánh giá diễn tập
+### 9.4. Drill Evaluation Criteria
 
-- Tín hiệu được phát hiện đúng và đủ nhanh.
-- Người chịu trách nhiệm được xác định.
-- Quyết định stop/rollback/recovery phù hợp.
-- Thao tác có thể thực hiện với quyền sẵn có.
-- Dữ liệu và bằng chứng được bảo toàn.
-- RTO/RPO mục tiêu được kiểm tra.
-- Recovery được xác minh bằng tiêu chí rõ.
-- Thông báo và cập nhật trạng thái được thực hiện.
-- Bài học được chuyển thành action item có owner và hạn.
+- Signals detected accurately and fast enough.
+- Accountable owners identified.
+- Stop/rollback/recovery decisions appropriate.
+- Operations executable with existing permissions.
+- Data and evidence preserved.
+- Target RTO/RPO verified.
+- Recovery verified against clear criteria.
+- Notifications and status updates executed.
+- Lessons converted into owned, time-bound action items.
 
-## 10. Ví dụ tổng hợp theo tình huống
+## 10. Scenario-Based Integrated Examples
 
-### 10.1. Canary làm tăng lỗi checkout
+### 10.1. Canary Raises Checkout Errors
 
-**Tình huống:** phiên bản mới nhận 10% traffic. Error rate của checkout tăng vượt ngưỡng trong cửa sổ đã định; phiên bản cũ ổn định.
+**Scenario:** the new version takes 10% traffic. Checkout error rate crosses threshold over the defined window; old version remains stable.
 
-**Hành động:**
+**Actions:**
 
-1. Dừng tăng traffic.
-2. So sánh metrics và trace của canary với baseline.
-3. Xác minh lỗi có liên quan đến bản mới.
-4. Nếu artifact cũ tương thích và rollback an toàn, chuyển traffic về bản cũ.
-5. Chạy smoke và hành trình checkout trên phiên bản cũ.
-6. Theo dõi error rate và giao dịch tồn đọng.
+1. Stop increasing traffic.
+2. Compare canary metrics and traces against baseline.
+3. Confirm errors correlate with the new release.
+4. If old artifact is compatible and rollback is safe, route traffic back to the old version.
+5. Run smoke and checkout journeys on the old version.
+6. Monitor error rates and pending transactions.
 
-**Bằng chứng hoàn tất:** đúng version cũ đang phục vụ, tỷ lệ lỗi trở về ngưỡng, hành trình nghiệp vụ đạt và không còn traffic đến bản lỗi ngoài phạm vi kiểm tra.
+**Completion evidence:** exact old version serving, error rate back within thresholds, business journeys passing, and zero traffic reaching the faulty version outside controlled testing.
 
-### 10.2. Giao dịch thanh toán bị tạo trùng
+### 10.2. Duplicate Payment Transactions Created
 
-**Tình huống:** sau triển khai, retry của client tạo hai giao dịch cho cùng một đơn.
+**Scenario:** post-deployment, client retries create two transactions for the same order.
 
-**Hành động:**
+**Actions:**
 
-1. Dừng hoặc giới hạn luồng retry gây lỗi theo cơ chế an toàn.
-2. Cân nhắc tắt phương thức thanh toán hoặc tính năng bị ảnh hưởng.
-3. Giữ log, idempotency key, transaction ID và provider reference.
-4. Đối soát số giao dịch với provider.
-5. Rollback code nếu tương thích, hoặc triển khai forward fix nếu schema/data đã thay đổi.
-6. Xử lý giao dịch trùng bằng quy trình hoàn/hủy được phê duyệt.
-7. Kiểm tra idempotency và hồi quy trước khi mở lại.
+1. Halt or cap the faulty retry path via safe mechanisms.
+2. Consider disabling the affected payment method or feature.
+3. Preserve logs, idempotency keys, transaction IDs, and provider references.
+4. Reconcile transaction counts with the provider.
+5. Roll back code if compatible, or deploy forward fix if schemas/data changed.
+6. Handle duplicate transactions through approved refund/void procedures.
+7. Test idempotency and regression before reopening.
 
-**Bằng chứng hoàn tất:** số giao dịch được đối soát, giao dịch bù trừ có liên kết, không còn tạo trùng trong test và monitoring theo dõi được.
+**Completion evidence:** transaction counts reconciled, compensating transactions linked, duplicates no longer reproduced in testing, and monitoring tracks the signal.
 
-### 10.3. Migration thất bại giữa chừng
+### 10.3. Migration Fails Midway
 
-**Tình huống:** migration đã chuyển một phần dữ liệu rồi dừng do lỗi constraint.
+**Scenario:** migration transformed part of the data then halted on a constraint error.
 
-**Hành động:**
+**Actions:**
 
-1. Dừng các job hoặc deployment tiếp tục ghi vào trạng thái không nhất quán.
-2. Xác định checkpoint và phạm vi bản ghi đã chuyển.
-3. Không tự chạy lại migration nếu chưa xác nhận tính idempotent.
-4. Kiểm tra backup, snapshot và khả năng restore.
-5. Chọn resume, forward repair hoặc restore theo thiết kế migration.
-6. Đối chiếu số lượng, quan hệ và giá trị dữ liệu.
-7. Chỉ mở lại ghi khi data owner xác nhận.
+1. Stop jobs or deployments continuing to write into inconsistent state.
+2. Identify checkpoint and range of migrated records.
+3. Do not rerun migration blindly without confirming idempotency.
+4. Inspect backups, snapshots, and restore capability.
+5. Choose resume, forward repair, or restore per migration design.
+6. Reconcile counts, relationships, and data values.
+7. Reopen writes only when the data owner confirms.
 
-**Bằng chứng hoàn tất:** migration state rõ, dữ liệu được đối chiếu, không còn bản ghi ở trạng thái trung gian ngoài dự kiến và ứng dụng tương thích với schema.
+**Completion evidence:** clear migration state, reconciled data, zero unexpected intermediate records, and application compatible with schema.
 
-### 10.4. Phát hiện truy cập dữ liệu trái quyền
+### 10.4. Unauthorized Data Access Detected
 
-**Tình huống:** người dùng tenant A có thể đọc dữ liệu tenant B.
+**Scenario:** tenant A users can read tenant B data.
 
-**Hành động:**
+**Actions:**
 
-1. Kích hoạt kênh security/privacy và containment ngay.
-2. Tắt hoặc giới hạn endpoint/tính năng bị ảnh hưởng nếu có thể làm an toàn.
-3. Bảo toàn audit log, request và phạm vi tài khoản.
-4. Xác định khoảng thời gian, dữ liệu và tenant có thể bị ảnh hưởng.
-5. Triển khai biện pháp sửa và kiểm tra quyền theo ma trận tenant.
-6. Đánh giá nghĩa vụ thông báo theo chính sách.
-7. Chỉ mở lại khi security và service owner xác nhận điều kiện.
+1. Trigger security/privacy channel and immediate containment.
+2. Disable or restrict affected endpoints/features if safe to do so.
+3. Preserve audit logs, requests, and account scope.
+4. Determine timeframe, data, and potentially affected tenants.
+5. Deploy fix and verify permissions across a tenant matrix.
+6. Evaluate notification obligations per policy.
+7. Reopen only when security and service owners confirm conditions.
 
-**Bằng chứng hoàn tất:** kiểm tra truy cập trái quyền thất bại đúng như mong đợi, quyền hợp lệ vẫn hoạt động, log/audit được xác minh và quy trình xử lý dữ liệu bị ảnh hưởng đã được thực hiện.
+**Completion evidence:** unauthorized access checks fail as expected, legitimate permissions work, logs/audits verified, and affected-data procedures executed.
 
-## 11. Theo dõi sau recovery và cải tiến
+## 11. Post-Recovery Monitoring and Improvement
 
-### 11.1. Xác minh ổn định sau khi mở lại
+### 11.1. Verifying Stability After Reopening
 
-Sau khi dịch vụ phục hồi, không nên lập tức kết thúc theo dõi. Xác định cửa sổ quan sát dựa trên traffic và chu kỳ nghiệp vụ:
+Once service recovers, do not stop monitoring immediately. Set an observation window based on traffic and business cycles:
 
-- Error rate và latency ổn định.
-- Tỷ lệ giao dịch hoàn tất trở về baseline.
-- Queue backlog giảm theo kế hoạch.
-- Không phát sinh lỗi dữ liệu mới.
-- Tài nguyên không tiếp tục tăng bất thường.
-- Alert và dashboard hoạt động.
-- Không có instance hoặc consumer chạy sai phiên bản.
+- Error rate and latency stable.
+- Transaction completion rate back to baseline.
+- Queue backlog draining as planned.
+- No new data errors emerging.
+- Resources not continuing abnormal growth.
+- Alerts and dashboards functioning.
+- No instances or consumers running the wrong version.
 
-Với nghiệp vụ theo chu kỳ ngày hoặc tuần, cần kiểm tra cả những job không xuất hiện ngay sau khi mở lại.
+For daily or weekly business cycles, also verify jobs that do not run immediately upon reopening.
 
-### 11.2. Post-incident review
+### 11.2. Post-Incident Review
 
-Sau sự cố, ghi nhận:
+After the incident, record:
 
-- Timeline và tín hiệu đầu tiên.
-- Tác động người dùng, dữ liệu và nghiệp vụ.
-- Nguyên nhân trực tiếp và yếu tố góp phần.
-- Vì sao tín hiệu có hoặc không phát hiện kịp.
-- Quyết định stop, rollback và recovery.
-- Thời gian containment và phục hồi.
-- Bằng chứng và giới hạn.
-- Điều gì đã hoạt động tốt hoặc chưa tốt.
-- Action item, owner và thời hạn.
+- Timeline and initial signal.
+- Impact on users, data, and business.
+- Direct cause and contributing factors.
+- Why signals did or did not detect early enough.
+- Stop, rollback, and recovery decisions.
+- Containment and restoration durations.
+- Evidence and limitations.
+- What worked well and what fell short.
+- Action items, owners, and deadlines.
 
-Tập trung vào cải thiện hệ thống, quy trình và khả năng phát hiện; tránh quy lỗi cá nhân khi không có phân tích đầy đủ.
+Focus on improving systems, processes, and detection; avoid blaming individuals without thorough analysis.
 
-### 11.3. Cập nhật kế hoạch
+### 11.3. Updating Plans
 
-Sau review, cập nhật:
+Post-review, update:
 
-- Ngưỡng và cửa sổ alert.
-- Canary analysis và quality gate.
-- Runbook và quyền truy cập.
-- Kế hoạch backup/restore.
-- Tương thích schema và quy trình migration.
-- Feature flag và kill switch.
-- Smoke test sau rollback/recovery.
-- Dashboard và bằng chứng bắt buộc.
-- Kịch bản diễn tập tiếp theo.
+- Alert thresholds and windows.
+- Canary analysis and quality gates.
+- Runbooks and access permissions.
+- Backup/restore plans.
+- Schema compatibility and migration processes.
+- Feature flags and kill switches.
+- Post-rollback/recovery smoke tests.
+- Dashboards and mandatory evidence.
+- Next drill scenarios.
 
-Kế hoạch cần được versioning và review khi kiến trúc, nhà cung cấp, dữ liệu hoặc quy trình phát hành thay đổi.
+Plans must be versioned and reviewed whenever architecture, vendors, data, or release workflows change.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Chỉ định nghĩa rollback mà không có stop signal:** nhóm phát hiện vấn đề nhưng không biết khi nào dừng mở rộng.
-2. **Dùng một ngưỡng chung cho mọi dịch vụ:** bỏ qua baseline, SLO và đặc điểm nghiệp vụ.
-3. **Chờ quá lâu để xác minh sự cố nghiêm trọng:** làm tác động lan rộng khi đã có tín hiệu bắt buộc.
-4. **Rollback tự động không kiểm tra tương thích:** phiên bản cũ có thể không đọc được schema hoặc message mới.
-5. **Cho rằng rollback code hoàn tác mọi thứ:** bỏ qua giao dịch, event và tác dụng phụ bên ngoài.
-6. **Không có forward-fix path:** không biết xử lý thế nào khi rollback không an toàn.
-7. **Backup chưa từng restore thử:** không có bằng chứng khả năng phục hồi.
-8. **Không xác định RPO/RTO:** không biết mức mất dữ liệu và thời gian dừng có thể chấp nhận.
-9. **Runbook thiếu owner hoặc quyền:** sự cố bị chậm vì không rõ ai được hành động.
-10. **Tắt tính năng nhưng không dừng backend job:** tác dụng phụ vẫn tiếp tục.
-11. **Xóa queue hoặc dữ liệu để xử lý nhanh:** có thể làm mất bằng chứng hoặc gây mất dữ liệu.
-12. **Mở lại traffic ngay sau deploy rollback:** chưa kiểm tra dữ liệu, hành trình và metrics.
-13. **Không bảo toàn timeline và evidence:** khó phân tích nguyên nhân và nghĩa vụ sau sự cố.
-14. **Không diễn tập:** phát hiện runbook thiếu bước hoặc quyền chỉ khi sự cố thật xảy ra.
-15. **Kết thúc incident khi service healthy:** bỏ qua dữ liệu chưa đối soát hoặc job chưa hoàn tất.
+1. **Defining rollback without stop signals:** teams detect trouble yet do not know when to stop expanding.
+2. **Using one threshold across all services:** ignores baselines, SLOs, and business traits.
+3. **Waiting too long to verify severe incidents:** spreads impact despite mandatory trigger signals.
+4. **Automated rollback without compatibility checks:** old code may fail to read new schemas or messages.
+5. **Assuming code rollback undoes everything:** ignores transactions, events, and external side effects.
+6. **Lacking a forward-fix path:** leaving teams stuck when rollback is unsafe.
+7. **Backups never restore-tested:** zero proof of recovery capability.
+8. **Not defining RPO/RTO:** unknown tolerable data loss and downtime bounds.
+9. **Runbooks missing owners or permissions:** incidents stall over who is allowed to act.
+10. **Disabling features without stopping backend jobs:** side effects keep running.
+11. **Purging queues or data for quick relief:** destroys evidence or causes data loss.
+12. **Reopening traffic immediately after rollback deploy:** skips verifying data, journeys, and metrics.
+13. **Failing to preserve timelines and evidence:** hampers root-cause analysis and post-incident obligations.
+14. **Never rehearsing:** missing runbook steps or permissions surface only during real outages.
+15. **Closing incidents when service reports healthy:** overlooks unreconciled data or unfinished jobs.
 
-## 13. Checklist xác định tín hiệu dừng, quay lui hoặc khôi phục theo kế hoạch
+## 13. Checklist for Defining Planned Stop, Rollback, or Recovery Signals
 
-- [ ] Tín hiệu kỹ thuật, nghiệp vụ, bảo mật và vận hành đã được xác định.
-- [ ] Mỗi tín hiệu có nguồn dữ liệu, baseline, ngưỡng và cửa sổ quan sát.
-- [ ] Có điều kiện dừng ngay cho sự kiện dữ liệu, bảo mật hoặc an toàn trọng yếu.
-- [ ] Warning, investigate và stop có hành động và owner rõ ràng.
-- [ ] Có cơ chế dừng rollout, giảm traffic, tắt flag hoặc dừng job phù hợp.
-- [ ] Artifact và cấu hình phiên bản trước có thể truy xuất.
-- [ ] Đã đánh giá tương thích schema, dữ liệu, message và phụ thuộc trước rollback.
-- [ ] Có lựa chọn forward fix khi rollback không an toàn.
-- [ ] Kế hoạch restore, replay, reconciliation hoặc compensation được xác định khi cần.
-- [ ] Backup/snapshot có kiểm tra restore và tính toàn vẹn.
-- [ ] RPO, RTO và phạm vi phục hồi được chủ sở hữu xác nhận.
-- [ ] Runbook có trình tự, quyền, owner, liên lạc và điều kiện hoàn tất.
-- [ ] Bằng chứng, log, trace và trạng thái dữ liệu được bảo toàn.
-- [ ] Recovery được xác minh bằng smoke, nghiệp vụ, dữ liệu và monitoring.
-- [ ] Mở lại traffic hoặc job theo từng bước và có cửa sổ theo dõi.
-- [ ] Post-incident review có action item, owner và thời hạn.
-- [ ] Rollback, restore và runbook được diễn tập định kỳ.
+- [ ] Technical, business, security, and operational signals are defined.
+- [ ] Each signal has a data source, baseline, thresholds, and observation window.
+- [ ] Immediate stop conditions exist for critical data, security, or safety events.
+- [ ] Warning, investigate, and stop tiers have clear actions and owners.
+- [ ] Mechanisms exist to halt rollout, shed traffic, toggle flags, or stop jobs.
+- [ ] Prior-version artifacts and configurations are retrievable.
+- [ ] Schema, data, message, and dependency compatibility are assessed before rollback.
+- [ ] Forward-fix option exists when rollback is unsafe.
+- [ ] Restore, replay, reconciliation, or compensation plans are defined where needed.
+- [ ] Backups/snapshots have restore and integrity verification.
+- [ ] RPO, RTO, and recovery scope are confirmed by owners.
+- [ ] Runbooks cover sequence, permissions, owners, contacts, and completion criteria.
+- [ ] Evidence, logs, traces, and data states are preserved.
+- [ ] Recovery is verified via smoke, business, data, and monitoring checks.
+- [ ] Traffic or jobs reopen incrementally with an observation window.
+- [ ] Post-incident reviews produce owned, time-bound action items.
+- [ ] Rollback, restore, and runbooks are rehearsed periodically.
 
-Xác định trước tín hiệu dừng, điều kiện rollback và kế hoạch recovery giúp nhóm kiểm soát rủi ro ngay khi bản phát hành có dấu hiệu bất thường. Khi ngưỡng, quyền quyết định, tính tương thích, phương án dữ liệu và tiêu chí xác minh được chuẩn bị rõ ràng, nhóm có thể giới hạn tác động, khôi phục dịch vụ an toàn và đưa ra quyết định dựa trên bằng chứng thay vì ứng biến trong lúc sự cố diễn ra.
+Predefining stop signals, rollback conditions, and recovery plans enables teams to control risk the moment a release shows anomalies. When thresholds, decision authority, compatibility, data plans, and verification criteria are clearly prepared, teams can bound impact, restore service safely, and make evidence-based decisions rather than improvising mid-incident.

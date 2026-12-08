@@ -1,14 +1,14 @@
-# Hành vi chạy lặp khi gọi nhiều target hoặc tạo lần chạy Ant mới
+# Re-execution Behavior When Invoking Multiple Targets or Starting a New Ant Run
 
-Trong một buildfile, nhiều target thường dùng chung các bước chuẩn bị. Chẳng hạn `compile-api` và `compile-web` đều cần target `prepare` tạo thư mục đầu ra. Khi gọi cả hai target trong cùng một lần chạy Ant, bước chuẩn bị dùng chung chỉ cần thực hiện một lần. Nhưng nếu chạy Ant thêm một lần nữa, Ant bắt đầu một lượt build mới và các target cần thiết sẽ được thực hiện lại.
+In a buildfile, multiple targets often share setup steps. For example, both `compile-api` and `compile-web` need the `prepare` target to create output directories. When both targets are invoked within the same Ant run, the shared preparation step only needs to execute once. However, if Ant is run again, Ant starts a new build run and the required targets will be executed again.
 
-Hiểu rõ phạm vi của một lần chạy giúp tránh nhầm lẫn giữa hai tình huống: target được nhiều nhánh phụ thuộc cùng tham chiếu trong một build, và target được gọi lại trong một tiến trình Ant mới.
+Understanding the scope of a single run helps avoid confusion between two situations: a target referenced by multiple dependency branches within one build, and a target invoked again in a new Ant process.
 
-## 1. Một target chỉ được thực hiện một lần trong cùng một lần chạy project
+## 1. A target executes only once within the same project execution
 
-Ant tổ chức các target theo quan hệ phụ thuộc. Khi một target cần target khác chạy trước, khai báo `depends` mô tả mối quan hệ đó.
+Ant organizes targets by dependency relationships. When one target needs another target to run first, the `depends` declaration describes that relationship.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="shared-targets" default="build-all" basedir=".">
@@ -33,7 +33,7 @@ Ví dụ:
 </project>
 ```
 
-Đồ thị phụ thuộc có dạng:
+The dependency graph has the form:
 
 ```text
                   build-all
@@ -45,87 +45,87 @@ Ví dụ:
                    prepare
 ```
 
-Khi chạy:
+When running:
 
 ```sh
 ant build-all
 ```
 
-Ant cần thực hiện `prepare` trước `compile-api` và `compile-web`. Dù `prepare` được tham chiếu từ hai nhánh, target này chỉ được thực hiện một lần trong lượt build hiện tại. Khi Ant đi tới nhánh thứ hai, nó nhận biết `prepare` đã được xử lý và không chạy lại phần thân target đó.
+Ant needs to execute `prepare` before `compile-api` and `compile-web`. Even though `prepare` is referenced by two branches, this target executes only once during the current build run. When Ant reaches the second branch, it recognizes that `prepare` has already been processed and does not run that target's body again.
 
-Đây là quy tắc chung: trong cùng một project execution, mỗi target được thực hiện tối đa một lần, kể cả khi nhiều target phụ thuộc cùng cần nó.
+This is the general rule: within the same project execution, each target is executed at most once, even when multiple dependent targets require it.
 
-## 2. Gọi nhiều target trên cùng một dòng lệnh
+## 2. Invoking multiple targets on the same command line
 
-Ant cho phép truyền nhiều tên target trong một lần gọi:
+Ant allows passing multiple target names in a single invocation:
 
 ```sh
 ant compile-api compile-web
 ```
 
-Với buildfile ở phần trước, thứ tự xử lý là:
+With the buildfile from the previous section, the processing order is:
 
-1. Ant xử lý prerequisite `prepare` của `compile-api`.
-2. Ant thực hiện `compile-api`.
-3. Ant xử lý prerequisite `prepare` của `compile-web`; target này đã chạy nên được bỏ qua.
-4. Ant thực hiện `compile-web`.
+1. Ant processes `compile-api`'s prerequisite `prepare`.
+2. Ant executes `compile-api`.
+3. Ant processes `compile-web`'s prerequisite `prepare`; since this target already ran, it is skipped.
+4. Ant executes `compile-web`.
 
-Vì vậy, thông điệp `Preparing output directories` chỉ xuất hiện một lần trong log của lệnh trên.
+Therefore, the message `Preparing output directories` appears only once in the log of the command above.
 
-Điều tương tự xảy ra nếu cùng một target được yêu cầu trực tiếp nhiều lần trong danh sách:
+The same happens if the same target is requested directly multiple times in the list:
 
 ```sh
 ant prepare compile-api prepare compile-web
 ```
 
-Trong cùng lượt chạy, target `prepare` không được thực hiện lại ở vị trí thứ ba. Ant ghi nhận target đã hoàn thành trong project execution hiện tại.
+Within the same run, target `prepare` is not executed again at the third position. Ant records that the target has completed during the current project execution.
 
-Các target được truyền trên dòng lệnh được xử lý theo thứ tự yêu cầu, đồng thời vẫn tuân thủ prerequisite của từng target. Nếu target thứ hai cần một target đã được chạy bởi target thứ nhất, prerequisite dùng chung đó không chạy lần nữa.
+Targets passed on the command line are processed in the requested order while still respecting each target's prerequisites. If the second target needs a target that was already run by the first target, that shared prerequisite does not run again.
 
-## 3. Tạo một lần chạy Ant mới sẽ thực hiện target lại
+## 3. Starting a new Ant run executes targets again
 
-Quy tắc chạy một lần chỉ áp dụng trong phạm vi một project execution. Mỗi lệnh `ant` chạy riêng tạo một lượt build mới với trạng thái thực thi target mới.
+The run-once rule applies only within the scope of a single project execution. Each separate `ant` command starts a new build run with fresh target execution state.
 
-Ví dụ, chạy hai lệnh sau trong hai lần gọi terminal riêng:
+For example, running the following two commands in two separate terminal invocations:
 
 ```sh
 ant compile-api
 ant compile-web
 ```
 
-Lần thứ nhất:
+First run:
 
-- Ant thực hiện `prepare`.
-- Ant thực hiện `compile-api`.
-- Lượt build kết thúc.
+- Ant executes `prepare`.
+- Ant executes `compile-api`.
+- The build run ends.
 
-Lần thứ hai:
+Second run:
 
-- Ant khởi tạo lượt build mới.
-- Target `prepare` được thực hiện lại vì trạng thái target của lần chạy trước không được giữ để tái sử dụng.
-- Ant thực hiện `compile-web`.
+- Ant initializes a new build run.
+- Target `prepare` executes again because target execution state from the previous run is not retained for reuse.
+- Ant executes `compile-web`.
 
-Do đó, thông điệp `Preparing output directories` xuất hiện trong cả hai lần gọi. Việc `prepare` đã chạy ở tiến trình Ant trước không khiến Ant tự bỏ qua target trong tiến trình mới.
+Therefore, the message `Preparing output directories` appears in both invocations. The fact that `prepare` ran in the previous Ant process does not cause Ant to automatically skip the target in the new process.
 
-Ant không tự lưu một danh sách target đã chạy giữa các lần gọi dòng lệnh để quyết định bỏ qua target ở lần sau. Nếu muốn bỏ qua công việc đã hoàn tất từ một lượt build trước, cần dùng cơ chế kiểm tra trạng thái đầu ra hoặc khả năng incremental của task cụ thể.
+Ant does not store a list of previously executed targets across command-line invocations to skip targets on the next run. If you want to skip work already completed in a prior build run, you must use output-state checking mechanisms or task-specific incremental capabilities.
 
-## 4. So sánh các tình huống gọi target
+## 4. Comparing target invocation scenarios
 
-| Tình huống | Target dùng chung có chạy lại không? | Lý do |
+| Scenario | Does the shared target re-run? | Reason |
 |---|---|---|
-| Một target phụ thuộc được nhiều nhánh tham chiếu trong cùng lượt build | Không | Ant chỉ thực hiện target một lần trong project execution |
-| Gọi hai target trên cùng dòng lệnh, có prerequisite chung | Không | Prerequisite đã chạy ở target trước được tái sử dụng trong cùng lượt |
-| Gọi cùng tên target hai lần trong danh sách target của một lệnh | Không | Target đã được đánh dấu thực hiện trong lượt hiện tại |
-| Chạy cùng lệnh `ant` ở hai lần gọi riêng | Có | Mỗi lần gọi tạo trạng thái thực thi mới |
-| Chạy target thông qua một lời gọi `antcall` | Có thể | `antcall` thực thi target trong project context riêng |
+| A dependency target referenced by multiple branches in the same build run | No | Ant executes a target only once per project execution |
+| Invoking two targets on the same command line with a shared prerequisite | No | The prerequisite already run for the first target is reused in the same run |
+| Passing the same target name twice in one command's target list | No | The target is already marked as executed in the current run |
+| Running `ant` commands in two separate invocations | Yes | Each invocation creates fresh execution state |
+| Running a target via an `antcall` invocation | Potentially yes | `antcall` executes the target in its own project context |
 
-Điểm quan trọng là phải xác định ranh giới lượt chạy. Hai target được gọi liên tiếp trên cùng lệnh không giống hai lệnh Ant riêng biệt.
+The key point is identifying the run boundary. Two targets invoked sequentially in the same command are not the same as two separate Ant commands.
 
-## 5. Phân biệt việc chạy lại target với việc chạy lại task
+## 5. Distinguishing target re-execution from task re-execution
 
-Một target là nhóm task. Khi target được thực hiện, các task bên trong target được xử lý theo thứ tự khai báo. Nếu target không được thực hiện lại trong cùng lượt build, các task của nó cũng không tự chạy lại chỉ vì một nhánh khác tham chiếu target đó.
+A target is a group of tasks. When a target executes, the tasks inside it are processed in their declared order. If the target does not execute again in the same build run, its tasks also do not re-run simply because another branch references that target.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="prepare">
@@ -135,32 +135,32 @@ Ví dụ:
 </target>
 ```
 
-Nếu hai target khác nhau cùng phụ thuộc `prepare`, các task `echo` trong `prepare` chỉ chạy một lần trong cùng lượt Ant. Khi tạo lượt Ant mới, chúng chạy lại.
+If two different targets both depend on `prepare`, the `echo` tasks inside `prepare` run only once within the same Ant run. When a new Ant run is started, they run again.
 
-Tuy nhiên, việc một task được gọi lại không đồng nghĩa lúc nào nó cũng thay đổi tệp. Nhiều task Ant có logic riêng để tránh thao tác không cần thiết. Ví dụ, task sao chép có thể bỏ qua tệp đích đã mới hơn nguồn theo quy tắc timestamp mặc định; task biên dịch Java có thể chỉ biên dịch những nguồn cần cập nhật.
+However, a task being invoked again does not mean it always modifies files. Many Ant tasks have built-in logic to avoid unnecessary operations. For example, the copy task can skip destination files that are already newer than sources under default timestamp rules; the Java compilation task can compile only sources that need updating.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- **Target execution:** Ant có thực hiện target trong lượt build hiện tại hay không.
-- **Task execution:** Các task bên trong target có được gọi hay không.
-- **Task work:** Khi được gọi, task có thực sự ghi lại tệp hoặc thực hiện thay đổi hay tự nhận thấy đầu ra đã cập nhật.
+- **Target execution:** Whether Ant executes the target in the current build run.
+- **Task execution:** Whether the tasks inside the target are invoked.
+- **Task work:** When invoked, whether the task actually rewrites files or makes changes, or detects that outputs are already up to date.
 
-Ant có thể gọi target và task trong một lượt mới, trong khi task cụ thể vẫn không phải ghi lại mọi đầu ra nếu dữ liệu đã mới.
+Ant may invoke a target and its tasks in a new run, while a specific task still does not need to rewrite every output if the data is already up to date.
 
-## 6. Target không tự động trở thành incremental giữa các lần chạy
+## 6. Targets do not automatically become incremental across runs
 
-Giả sử target `generate-report` chứa một task tạo báo cáo. Sau khi chạy thành công, lần gọi Ant tiếp theo vẫn thực hiện target đó nếu target được yêu cầu hoặc là prerequisite của target được yêu cầu.
+Suppose target `generate-report` contains a task that creates a report. After running successfully, the next Ant invocation still executes that target if it is requested or is a prerequisite of a requested target.
 
 ```xml
 <target name="generate-report">
     <echo message="Generating report"/>
-    <!-- Các task tạo báo cáo đặt ở đây. -->
+    <!-- Tasks that generate the report go here. -->
 </target>
 ```
 
-Ant không suy luận rằng báo cáo vẫn còn mới chỉ vì target đã chạy thành công lần trước. Nếu muốn tránh tạo lại báo cáo khi đầu vào không thay đổi, buildfile phải mô tả điều kiện đó bằng các task kiểm tra như `<uptodate>`, `<available>`, `<condition>` hoặc cơ chế incremental của task phù hợp.
+Ant does not infer that the report is still fresh simply because the target succeeded last time. If you want to avoid regenerating the report when inputs have not changed, the buildfile must express that condition using checking tasks such as `<uptodate>`, `<available>`, `<condition>`, or an appropriate task's incremental mechanism.
 
-Ví dụ đơn giản, dùng `<uptodate>` để đặt property khi tệp đầu ra đã mới hơn tệp nguồn:
+As a simple example, use `<uptodate>` to set a property when the output file is already newer than the source file:
 
 ```xml
 <project name="incremental-example" default="build" basedir=".">
@@ -185,15 +185,15 @@ Ví dụ đơn giản, dùng `<uptodate>` để đặt property khi tệp đầu
 </project>
 ```
 
-Trong ví dụ, target `check-output` kiểm tra quan hệ thời gian giữa nguồn và đầu ra. Nếu đầu ra tồn tại và mới hơn nguồn, task `<uptodate>` đặt property `output.current`. Thuộc tính `unless` trên target `generate` khiến phần thân target được bỏ qua khi property đó đã được đặt.
+In this example, target `check-output` checks the timestamp relationship between source and output. If the output exists and is newer than the source, `<uptodate>` sets the `output.current` property. The `unless` attribute on target `generate` causes the target body to be skipped when that property is set.
 
-Lưu ý rằng target prerequisite vẫn được xử lý trước khi điều kiện `if` hoặc `unless` quyết định có thực hiện phần thân target hay không. Điều kiện trên target không ngăn Ant chạy các dependency của target đó.
+Note that prerequisite targets are still processed before the `if` or `unless` condition decides whether to execute the target body. A condition on a target does not prevent Ant from running that target's dependencies.
 
-Đây là một ví dụ minh họa cách tạo quyết định dựa trên trạng thái tệp. Với build thực tế, hãy chọn điều kiện và task phù hợp với loại đầu vào, đầu ra, nhiều nguồn và yêu cầu xóa/cập nhật dữ liệu của dự án.
+This is an example illustrating how to make decisions based on file state. For a real build, choose conditions and tasks suited to your project's input types, outputs, multiple sources, and deletion/update requirements.
 
-## 7. `antcall` và việc gọi target trong project context khác
+## 7. `antcall` and invoking a target in a different project context
 
-Ngoài quan hệ `depends`, Ant có task `<antcall>` để gọi một target khác trong cùng buildfile:
+Besides `depends` relationships, Ant has the `<antcall>` task to invoke another target in the same buildfile:
 
 ```xml
 <project name="antcall-example" default="main" basedir=".">
@@ -210,9 +210,9 @@ Ngoài quan hệ `depends`, Ant có task `<antcall>` để gọi một target kh
 </project>
 ```
 
-`antcall` chạy target được chỉ định trong một project context riêng. Vì mỗi lời gọi tạo ngữ cảnh thực thi riêng, target `prepare` có thể được thực hiện lại ở mỗi lần gọi `antcall`, kể cả khi nó đã được thực hiện trong project context của build chính.
+`antcall` runs the specified target in a separate project context. Because each invocation creates its own execution context, target `prepare` can execute again on each `antcall` invocation, even if it already executed in the main build's project context.
 
-Không nên dùng `<antcall>` chỉ để biểu diễn prerequisite thông thường. Với quan hệ phụ thuộc giữa các target, hãy ưu tiên `depends`:
+Do not use `<antcall>` merely to express ordinary prerequisites. For dependency relationships between targets, prefer `depends`:
 
 ```xml
 <target name="prepare">
@@ -224,26 +224,26 @@ Không nên dùng `<antcall>` chỉ để biểu diễn prerequisite thông thư
 </target>
 ```
 
-`depends` cho Ant biết các target thuộc cùng đồ thị thực thi và cho phép dùng chung prerequisite chỉ một lần trong lượt build. `antcall` phù hợp với những tình huống cần gọi target trong project context riêng, nhưng làm luồng thực thi phức tạp hơn và có quy tắc truyền property riêng.
+`depends` tells Ant that the targets belong to the same execution graph and allows shared prerequisites to run only once per build run. `antcall` is appropriate for situations requiring a target to run in a separate project context, though it makes execution flow more complex and has its own property-passing rules.
 
-## 8. Những tác dụng phụ cần cân nhắc khi target chạy lại
+## 8. Side effects to consider when a target re-runs
 
-Vì target sẽ được thực hiện trong mỗi lượt Ant mới, hãy xem xét các task có tác dụng phụ:
+Because a target will execute in every new Ant run, consider tasks with side effects:
 
-- `<mkdir>` có thể chạy lại an toàn nếu đường dẫn đã là thư mục.
-- `<echo>` sẽ in thông điệp lại mỗi lần target được thực hiện.
-- `<copy>` hoặc `<move>` có thể thay đổi tệp tùy thuộc tùy chọn và trạng thái nguồn/đích.
-- `<delete>` có thể xóa dữ liệu nếu target được gọi lại.
-- Task chạy script hoặc gọi chương trình ngoài có thể lặp lại thao tác bên ngoài Ant.
-- Task tải dữ liệu hoặc gọi dịch vụ từ xa có thể gửi yêu cầu lại ở mỗi lần chạy.
+- `<mkdir>` can re-run safely if the path is already a directory.
+- `<echo>` prints its message again every time the target executes.
+- `<copy>` or `<move>` can modify files depending on options and source/destination state.
+- `<delete>` can remove data if the target is invoked again.
+- Tasks that run scripts or call external programs can repeat actions outside Ant.
+- Tasks that upload/download data or call remote services can send requests again on every run.
 
-Không nên dựa vào việc target chỉ chạy một lần trong lịch sử dự án. Quy tắc chỉ chạy một lần giới hạn trong một project execution; lần chạy mới có thể lặp lại mọi tác dụng phụ của target.
+Do not rely on a target running only once across the project's history. The run-once rule is confined to a single project execution; a new run can repeat every side effect of the target.
 
-Nếu target có thao tác không nên lặp lại, hãy bổ sung điều kiện kiểm tra trạng thái, thiết kế thao tác có thể chạy lặp an toàn hoặc tách riêng bước cần kiểm soát. Với các thao tác có hậu quả bên ngoài, cần xác định rõ điều kiện chạy trước khi đưa vào target mặc định.
+If a target performs operations that should not be repeated, add state-checking conditions, design operations to be safe when re-run, or separate steps that require control. For operations with external consequences, define clear execution conditions before including them in the default target.
 
-## 9. Quan sát số lần target được thực hiện
+## 9. Observing how many times a target executes
 
-Task `<echo>` là cách đơn giản để quan sát target nào được thực hiện và bao nhiêu lần:
+The `<echo>` task is a simple way to observe which targets execute and how many times:
 
 ```xml
 <project name="execution-count" default="all" basedir=".">
@@ -265,7 +265,7 @@ Task `<echo>` là cách đơn giản để quan sát target nào được thực
 </project>
 ```
 
-Thử lần lượt:
+Try running these in turn:
 
 ```sh
 ant all
@@ -274,40 +274,40 @@ ant first
 ant second
 ```
 
-Quan sát số lần xuất hiện của `COMMON TARGET`:
+Observe how many times `COMMON TARGET` appears:
 
-- Trong `ant all`, thông điệp xuất hiện một lần dù cả `first` và `second` cùng phụ thuộc `common`.
-- Trong `ant first second`, thông điệp cũng xuất hiện một lần vì hai target được gọi trong cùng lượt Ant.
-- Trong `ant first` rồi `ant second` bằng hai lệnh riêng, thông điệp xuất hiện một lần trong mỗi lệnh vì mỗi lệnh là một lượt mới.
+- In `ant all`, the message appears once even though both `first` and `second` depend on `common`.
+- In `ant first second`, the message also appears once because both targets are invoked within the same Ant run.
+- In `ant first` followed by `ant second` as two separate commands, the message appears once in each command because each command is a new run.
 
-Có thể tăng mức chi tiết của log bằng:
+You can increase log verbosity with:
 
 ```sh
 ant -verbose all
 ```
 
-Khi cần kiểm tra target được chọn, dependency nào được xử lý và target nào bị bỏ qua do đã chạy, log chi tiết sẽ giúp lần theo thứ tự thực thi.
+When you need to check which targets are selected, which dependencies are processed, and which targets are skipped because they already ran, verbose logs help trace the execution order.
 
-## 10. Lỗi hiểu nhầm thường gặp
+## 10. Common misconceptions
 
-| Hiện tượng | Nguyên nhân | Cách hiểu hoặc xử lý |
+| Symptom | Cause | How to understand or handle |
 |---|---|---|
-| Target chuẩn bị chạy một lần dù có hai nhánh phụ thuộc | Ant chỉ thực hiện target một lần trong cùng project execution | Đây là hành vi dự kiến; dùng `depends` để chia sẻ prerequisite |
-| Target chuẩn bị chạy lại khi gọi lệnh Ant thứ hai | Lệnh mới tạo project execution mới | Nếu cần bỏ qua công việc cũ, thêm cơ chế kiểm tra đầu ra hoặc incremental |
-| Gọi target hai lần trên cùng dòng lệnh nhưng task không chạy lần hai | Target đã được thực hiện trong lượt hiện tại | Muốn thực hiện trong ngữ cảnh riêng, cân nhắc `antcall` khi thực sự cần |
-| Target chạy lại nhưng tệp đầu ra không thay đổi | Task có thể tự bỏ qua thao tác khi đầu ra đã mới | Phân biệt target được thực hiện với task có ghi lại tệp hay không |
-| Target bị thực hiện lại và lặp tác dụng phụ | Build mới thực hiện target lại | Thiết kế task chạy lặp an toàn hoặc kiểm tra điều kiện trước khi thao tác |
-| Dùng `antcall` khiến property hoặc thứ tự thực thi khó hiểu | `antcall` tạo project context riêng và có quy tắc truyền property | Ưu tiên `depends` cho quan hệ prerequisite thông thường |
+| Setup target runs once even with two dependent branches | Ant executes a target only once within the same project execution | This is expected behavior; use `depends` to share prerequisites |
+| Setup target runs again on a second Ant command | A new command creates a new project execution | If old work should be skipped, add output-checking or incremental mechanisms |
+| Calling a target twice on the same command line does not run tasks a second time | The target was already executed in the current run | To run in a separate context, consider `antcall` when truly needed |
+| Target re-runs yet output files do not change | The task may skip work when outputs are already up to date | Distinguish target execution from whether the task rewrites files |
+| Target re-executes and repeats side effects | A new build executes the target again | Design tasks to be idempotent or check conditions before acting |
+| Using `antcall` makes properties or execution order confusing | `antcall` creates a separate project context and has its own property rules | Prefer `depends` for standard prerequisite relationships |
 
-## 11. Checklist khi thiết kế target dùng chung
+## 11. Checklist when designing shared targets
 
-- [ ] Đã xác định target nào là prerequisite dùng chung của nhiều nhánh.
-- [ ] Đã khai báo quan hệ `depends` đúng với các bước thực sự cần chạy trước.
-- [ ] Hiểu rằng target dùng chung chỉ chạy một lần trong cùng project execution.
-- [ ] Hiểu rằng một lệnh Ant mới sẽ có trạng thái thực thi target mới.
-- [ ] Không nhầm việc target chạy lại với việc task chắc chắn ghi lại mọi tệp đầu ra.
-- [ ] Đã bổ sung kiểm tra trạng thái hoặc incremental behavior nếu muốn bỏ qua công việc đã cập nhật ở lượt trước.
-- [ ] Đã xem xét tác dụng phụ khi target được gọi lại ở lần build tiếp theo.
-- [ ] Chỉ dùng `antcall` khi cần project context riêng, không dùng thay cho `depends` thông thường.
+- [ ] Identified which targets are shared prerequisites of multiple branches.
+- [ ] Declared `depends` relationships accurately for steps that truly must run beforehand.
+- [ ] Understood that a shared target runs only once within the same project execution.
+- [ ] Understood that a new Ant command starts with fresh target execution state.
+- [ ] Avoided confusing target re-execution with guaranteed rewriting of all output files.
+- [ ] Added state checks or incremental behavior if work already updated in a previous run should be skipped.
+- [ ] Considered side effects when a target is invoked again in subsequent builds.
+- [ ] Used `antcall` only when a separate project context is needed, not as a substitute for ordinary `depends`.
 
-Khi phân biệt đúng phạm vi của một lần chạy Ant, ta có thể thiết kế target dùng chung rõ ràng, tránh thực hiện lặp không cần thiết trong cùng build và chủ động kiểm soát công việc cần lặp lại ở những lần build tiếp theo.
+When you properly distinguish the scope of a single Ant run, you can design shared targets cleanly, avoid unnecessary repeated execution within the same build, and intentionally control work that needs to repeat in subsequent builds.

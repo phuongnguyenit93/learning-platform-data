@@ -1,43 +1,43 @@
-# Chia đoạn tài liệu, lưu nguồn và chiến lược cập nhật embedding
+# Document Chunking, Source Tracking, and Embedding Update Strategies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Vector và ngữ nghĩa** của module DATABASE_ENGINE_SEARCH_ELASTICSEARCH, tìm kiếm ngữ nghĩa thường bắt đầu từ một kho tài liệu lớn: hướng dẫn, bài viết, hợp đồng, catalog, ticket hỗ trợ hoặc tài liệu kỹ thuật. Mỗi tài liệu có thể dài hơn lượng văn bản mà một mô hình embedding xử lý hiệu quả trong một lần gọi. Vì vậy, hệ thống cần chia tài liệu thành các đoạn nhỏ, lưu quan hệ giữa đoạn và nguồn gốc, rồi duy trì embedding khi nội dung hoặc mô hình thay đổi.
+In the **Vector and Semantic Search** chapter of the DATABASE_ENGINE_SEARCH_ELASTICSEARCH module, semantic search often starts from a large document repository: manuals, articles, contracts, catalogs, support tickets, or technical documentation. Each document can exceed the amount of text an embedding model processes effectively in a single call. Therefore, the system must split documents into smaller passages, store the relationship between passages and their origins, and maintain embeddings when content or models change.
 
-Bài học tập trung vào ba quyết định thiết kế ảnh hưởng trực tiếp tới chất lượng truy xuất và khả năng vận hành:
+This lesson focuses on three design decisions that directly impact retrieval quality and operability:
 
-1. **Chunking:** chia tài liệu thành các đoạn có ngữ cảnh đủ dùng, kích thước phù hợp và ranh giới hợp lý.
-2. **Source tracking:** lưu ID, phiên bản, vị trí, tiêu đề, quyền truy cập và dấu vết để từ một chunk có thể quay lại đúng nguồn.
-3. **Embedding lifecycle:** tạo, cập nhật, tái tạo và loại bỏ vector theo thay đổi nội dung, thuật toán chia đoạn hoặc mô hình embedding.
+1. **Chunking:** splitting documents into passages with sufficient context, appropriate sizes, and reasonable boundaries.
+2. **Source tracking:** storing IDs, versions, positions, titles, access permissions, and provenance so a chunk can be traced back to the exact source.
+3. **Embedding lifecycle:** generating, updating, regenerating, and removing vectors as content, chunking algorithms, or embedding models change.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn chiến lược chunking theo cấu trúc tài liệu và bài toán retrieval.
-- Phân biệt kích thước chunk, overlap và giới hạn token của embedding model.
-- Thiết kế source index và chunk index.
-- Lưu metadata đủ để trích dẫn, hiển thị và kiểm tra nguồn.
-- Tạo ID chunk ổn định và phát hiện nội dung thay đổi bằng hash.
-- Lập kế hoạch cập nhật incremental, xóa chunk cũ và tránh dữ liệu mồ côi.
-- Quản lý phiên bản chunker, embedding model, dimensions và preprocessing.
-- Tổ chức full re-embedding bằng index mới và alias cutover.
-- Xử lý retry, lỗi embedding, cập nhật đồng thời, xóa nguồn và kiểm tra chất lượng.
-- Tích hợp quy trình với Java/Spring Data Elasticsearch.
+- Choose a chunking strategy based on document structure and retrieval goals.
+- Distinguish chunk size, overlap, and embedding model token limits.
+- Design a source index and a chunk index.
+- Store sufficient metadata for citation, display, and source verification.
+- Generate deterministic chunk IDs and detect content changes using hashes.
+- Plan incremental updates, stale chunk deletion, and orphan data prevention.
+- Version chunkers, embedding models, dimensions, and preprocessing.
+- Organize full re-embedding using new indexes and alias cutover.
+- Handle retries, embedding errors, concurrent updates, source deletion, and quality checks.
+- Integrate the pipeline with Java/Spring Data Elasticsearch.
 
-Các ví dụ dùng Elasticsearch REST API trong Kibana Dev Tools. Vector minh họa trong lab chỉ kiểm tra mapping và luồng dữ liệu; chúng không phải embedding có ý nghĩa ngữ nghĩa. Cú pháp vector mapping/query và hành vi lưu source cần được đối chiếu với phiên bản Elasticsearch cùng model provider đang triển khai.
+Examples use the Elasticsearch REST API in Kibana Dev Tools. Illustrative vectors in the lab only verify mappings and data flows; they are not semantically meaningful embeddings. Vector mapping/query syntax and source storage behavior must be verified against your deployed Elasticsearch version and model provider.
 
-## 1. Vì sao phải chia đoạn tài liệu?
+## 1. Why Must Documents Be Chunked?
 
-### 1.1. Tài liệu dài và giới hạn của embedding model
+### 1.1. Long Documents and Embedding Model Limits
 
-Một tài liệu kỹ thuật có thể dài hàng chục trang. Một mô hình embedding chỉ nhận được số token đầu vào tối đa nhất định. Nếu gửi toàn bộ tài liệu vượt giới hạn, request có thể bị từ chối, bị cắt hoặc tạo vector không đại diện cho phần nội dung mong muốn.
+A technical manual can span dozens of pages. An embedding model only accepts a specific maximum number of input tokens. Sending an entire document exceeding that limit can result in rejected requests, truncation, or vectors that fail to represent the intended content.
 
-Ngay cả khi tài liệu nằm trong giới hạn, một vector duy nhất cho cả tài liệu thường làm mất chi tiết. Một cuốn hướng dẫn có thể chứa phần cài đặt, bảo mật, tối ưu truy vấn và xử lý lỗi. Vector tổng hợp có thể trộn các chủ đề đó vào một biểu diễn chung, khiến truy xuất câu hỏi cụ thể khó chính xác.
+Even when a document fits within the limit, a single vector for the whole document often loses detail. A manual may cover installation, security, query optimization, and troubleshooting. A single composite vector mixes those topics into one shared representation, making accurate retrieval for specific questions difficult.
 
-Chunking chia nguồn thành các đoạn nhỏ hơn để mỗi vector đại diện cho một đơn vị nội dung có ý nghĩa.
+Chunking splits the source into smaller passages so each vector represents a meaningful unit of content.
 
-### 1.2. Ví dụ về tài liệu chưa chia đoạn
+### 1.2. Example of an Unchunked Document
 
-Giả sử tài liệu elasticsearch-operations.md có các phần:
+Suppose `elasticsearch-operations.md` has these sections:
 
 ```text
 1. Cài đặt cluster
@@ -48,39 +48,39 @@ Giả sử tài liệu elasticsearch-operations.md có các phần:
 6. Bảo mật
 ```
 
-Nếu tạo một embedding cho toàn bộ tài liệu, câu hỏi “Làm thế nào khôi phục snapshot?” phải cạnh tranh với nội dung của năm chủ đề khác. Khi chia theo heading, đoạn backup có vector riêng, thường dễ được tìm thấy hơn.
+If one embedding is generated for the entire document, the question “How to restore a snapshot?” has to compete with content from the other five topics. When split by heading, the backup passage gets its own vector and is typically much easier to retrieve.
 
-### 1.3. Chunk là đơn vị retrieval, không nhất thiết là đơn vị hiển thị
+### 1.3. A Chunk Is a Retrieval Unit, Not Necessarily a Display Unit
 
-Một chunk là đơn vị được index và truy xuất. Ứng dụng có thể hiển thị đúng đoạn đã match, một vài câu trước/sau, toàn bộ section chứa đoạn hoặc tài liệu gốc sau khi người dùng mở nguồn.
+A chunk is the unit indexed and retrieved. The application can display the exact matched passage, a few sentences before/after it, the entire containing section, or the original document once the user opens the source.
 
-Không nên mặc định chunk retrieval phải là phần nội dung cuối cùng người dùng nhìn thấy. Hãy lưu metadata đủ để lấy lại section hoặc nguồn lớn hơn khi cần.
+Do not assume the retrieval chunk must be the final content shown to the user. Store enough metadata to fetch the enclosing section or larger source when needed.
 
-### 1.4. Sơ đồ tổng quan
+### 1.4. High-Level Diagram
 
 ```mermaid
 flowchart TD
-    A["Nguồn: PDF / HTML / Markdown / DOCX"] --> B["Trích xuất và chuẩn hóa"]
-    B --> C["Tách theo cấu trúc"]
-    C --> D["Chia thành chunks"]
-    D --> E["Gắn source ID, vị trí, phiên bản"]
-    E --> F["Tạo embedding cho từng chunk"]
+    A["Source: PDF / HTML / Markdown / DOCX"] --> B["Extract and normalize"]
+    B --> C["Split by structure"]
+    C --> D["Divide into chunks"]
+    D --> E["Attach source ID, position, version"]
+    E --> F["Generate embedding per chunk"]
     F --> G["Index chunk + vector + metadata"]
     H["Source registry / object storage"] --> G
-    G --> I["Vector hoặc hybrid retrieval"]
-    I --> J["Đọc chunk và provenance"]
-    J --> K["Hiển thị đoạn + trích dẫn nguồn"]
+    G --> I["Vector or hybrid retrieval"]
+    I --> J["Read chunk and provenance"]
+    J --> K["Display passage + source citation"]
 ```
 
-Elasticsearch lưu projection phục vụ tìm kiếm; kho nguồn chuẩn có thể nằm trong object storage, database hoặc một index riêng. Cần giữ một khóa ổn định để nối kết quả retrieval với nguồn gốc.
+Elasticsearch stores a projection serving search; the canonical source repository may reside in object storage, a database, or a separate index. Maintain a stable key linking retrieval results back to the original source.
 
-## 2. Chọn chiến lược Chunking
+## 2. Choosing a Chunking Strategy
 
-### 2.1. Fixed-size chunking
+### 2.1. Fixed-Size Chunking
 
-Fixed-size chunking chia văn bản theo số token mục tiêu, thường có overlap giữa hai đoạn liền nhau.
+Fixed-size chunking splits text by a target token count, usually with overlap between consecutive passages.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Chunk 0: token 0   ───────────────── token 400
@@ -89,143 +89,143 @@ Chunk 2:                                              token 720 ─────�
                          <--- overlap 40 --->
 ```
 
-Ưu điểm:
-- Dễ triển khai và dự đoán số lượng chunk.
-- Kích thước tương đối đồng đều.
-- Phù hợp văn bản không có cấu trúc rõ hoặc làm baseline.
+Advantages:
+- Easy to implement and predict chunk counts.
+- Relatively uniform sizes.
+- Fits unstructured text or serves as a baseline.
 
-Nhược điểm:
-- Có thể cắt giữa câu, bảng hoặc đoạn code.
-- Một ý tưởng có thể bị chia đôi.
-- Ranh giới chunk không phản ánh cấu trúc ngữ nghĩa.
+Disadvantages:
+- Can cut mid-sentence, mid-table, or mid-code block.
+- A single idea can be split in two.
+- Chunk boundaries do not reflect semantic structure.
 
-Fixed-size phù hợp khi cần pipeline đơn giản, dữ liệu tương đối đồng nhất hoặc muốn có baseline để benchmark.
+Fixed-size fits when a simple pipeline is needed, data is relatively uniform, or you want a benchmark baseline.
 
-### 2.2. Sentence/paragraph chunking
+### 2.2. Sentence/Paragraph Chunking
 
-Chiến lược này tách theo câu hoặc đoạn văn, sau đó ghép các đơn vị liên tiếp cho tới khi đạt kích thước mục tiêu.
+This strategy splits by sentences or paragraphs, then groups consecutive units until reaching a target size.
 
-Ưu điểm:
-- Giữ nguyên ranh giới câu/đoạn.
-- Dễ đọc và dễ hiển thị.
-- Ít cắt đôi ý tưởng hơn fixed-size.
+Advantages:
+- Preserves sentence/paragraph boundaries.
+- Easy to read and display.
+- Less likely to split ideas in half than fixed-size.
 
-Nhược điểm:
-- Độ dài chunk có thể dao động.
-- Một đoạn văn quá dài vẫn có thể vượt giới hạn model.
-- Chất lượng phụ thuộc bộ tách câu và ngôn ngữ.
+Disadvantages:
+- Chunk length can vary.
+- An overly long paragraph can still exceed model limits.
+- Quality depends on the sentence splitter and language.
 
-Với tiếng Việt, cần thử bộ tách câu trên dấu chấm trong viết tắt, số thập phân, danh sách và nội dung kỹ thuật.
+For Vietnamese, test the sentence splitter against periods in abbreviations, decimal numbers, lists, and technical content.
 
-### 2.3. Structure-aware chunking
+### 2.3. Structure-Aware Chunking
 
-Structure-aware chunking tận dụng cấu trúc của nguồn:
+Structure-aware chunking leverages the source's structure:
 
-- Markdown: heading, paragraph, list, code fence, table.
-- HTML: title, heading, section, article.
-- PDF: trang, heading, paragraph, bảng, vùng văn bản.
-- DOCX: heading style, paragraph, table, section.
-- Source code: file, class, method, function và comment.
+- Markdown: headings, paragraphs, lists, code fences, tables.
+- HTML: title, headings, sections, articles.
+- PDF: pages, headings, paragraphs, tables, text regions.
+- DOCX: heading styles, paragraphs, tables, sections.
+- Source code: files, classes, methods, functions, and comments.
 
-Một quy trình thường dùng:
-1. Trích xuất nội dung và cấu trúc.
-2. Tách thành section theo heading hoặc node.
-3. Ghép các block nhỏ liên tiếp nếu cần.
-4. Chia block quá lớn theo paragraph/sentence/token.
-5. Giữ metadata về heading, trang, block và offset.
+A typical workflow:
+1. Extract content and structure.
+2. Split into sections by heading or node.
+3. Merge consecutive small blocks if needed.
+4. Split oversized blocks by paragraph/sentence/token.
+5. Keep metadata about heading, page, block, and offset.
 
-Chiến lược này thường tạo chunk dễ hiểu hơn vì mỗi đoạn có chủ đề tương đối thống nhất.
+This strategy usually produces more coherent chunks because each passage has a relatively unified topic.
 
-### 2.4. Semantic chunking
+### 2.4. Semantic Chunking
 
-Semantic chunking cố gắng đặt ranh giới tại nơi chủ đề hoặc nội dung chuyển ý. Có thể dùng embedding similarity giữa câu/đoạn liền kề hoặc heuristic theo cấu trúc để phát hiện điểm chuyển chủ đề.
+Semantic chunking attempts to place boundaries where topics or ideas shift. It can use embedding similarity between adjacent sentences/paragraphs or structural heuristics to detect topic transitions.
 
-Ưu điểm:
-- Có thể giữ các ý liên quan trong cùng chunk.
-- Hạn chế đoạn cắt ngang chủ đề.
+Advantages:
+- Can keep related ideas in the same chunk.
+- Reduces cutting across topics.
 
-Đánh đổi:
-- Tốn thêm bước xử lý.
-- Ngưỡng similarity cần được hiệu chỉnh.
-- Khó tái lập nếu model hoặc thuật toán thay đổi.
-- Có thể tạo chunk kích thước không đồng đều.
+Trade-offs:
+- Adds extra processing steps.
+- Similarity thresholds require calibration.
+- Harder to reproduce if models or algorithms change.
+- Can produce uneven chunk sizes.
 
-Semantic chunking phù hợp khi chất lượng retrieval quan trọng và có dữ liệu đánh giá để so sánh. Không nên mặc định nó luôn tốt hơn cấu trúc heading hoặc paragraph.
+Semantic chunking fits when retrieval quality is critical and evaluation data exists for comparison. Do not assume it always outperforms heading or paragraph structure.
 
-### 2.5. Chunk theo loại nội dung
+### 2.5. Chunking by Content Type
 
-Một corpus thường có nhiều loại tài liệu. Có thể dùng chiến lược khác nhau:
+A corpus often contains multiple document types. Different strategies can be applied:
 
-| Loại nội dung | Cách chia nên thử | Metadata cần giữ |
+| Content type | Split approach to try | Metadata to keep |
 |---|---|---|
-| Tài liệu hướng dẫn | Heading + paragraph | Section path, heading |
-| FAQ | Một câu hỏi cùng câu trả lời | FAQ ID, category |
-| Hợp đồng | Điều/khoản và tiểu mục | Clause number, page |
-| Bài viết | Heading + paragraph | Author, published_at |
-| Bảng dữ liệu | Một bảng hoặc nhóm hàng có header | Table ID, header, row range |
+| Manuals/guides | Heading + paragraph | Section path, heading |
+| FAQ | One question with its answer | FAQ ID, category |
+| Contracts | Articles/clauses and subsections | Clause number, page |
+| Articles | Heading + paragraph | Author, published_at |
+| Data tables | One table or row group with header | Table ID, header, row range |
 | Source code | Class/method/function | File path, symbol, line range |
-| Ticket hỗ trợ | Message hoặc nhóm hội thoại | Ticket ID, speaker, timestamp |
+| Support tickets | Message or conversation turn group | Ticket ID, speaker, timestamp |
 
-Không dùng một chunker duy nhất cho mọi định dạng nếu cấu trúc và mục tiêu retrieval khác nhau rõ rệt.
+Do not apply a single chunker to every format if structures and retrieval objectives differ markedly.
 
-## 3. Chọn kích thước chunk và overlap
+## 3. Choosing Chunk Size and Overlap
 
-### 3.1. Kích thước tính bằng token
+### 3.1. Size Measured in Tokens
 
-Giới hạn của embedding model được tính theo token, không phải số ký tự. Một đoạn 1.000 ký tự tiếng Việt có thể có số token khác một đoạn 1.000 ký tự tiếng Anh hoặc code.
+Embedding model limits are measured in tokens, not characters. A 1,000-character Vietnamese passage can have a different token count than a 1,000-character English passage or code snippet.
 
-Hãy dùng tokenizer phù hợp với embedding model để đếm token trước khi gọi model, chặn chunk vượt giới hạn, ước lượng chi phí embedding và đảm bảo các đoạn không bị cắt ngầm.
+Use a tokenizer matching the embedding model to count tokens before calling the model, block oversized chunks, estimate embedding cost, and ensure passages are not silently truncated.
 
-Nếu không có tokenizer chính xác, hãy dùng ngưỡng an toàn thấp hơn giới hạn model và đo tỷ lệ request bị từ chối.
+If an exact tokenizer is unavailable, use a safe threshold well below the model limit and monitor request rejection rates.
 
-### 3.2. Không có một kích thước đúng cho mọi corpus
+### 3.2. No One Size Fits Every Corpus
 
-Kích thước chunk ảnh hưởng đồng thời tới:
-- Độ tập trung chủ đề của vector.
-- Lượng ngữ cảnh có sẵn khi retrieval.
-- Số lượng vector và dung lượng index.
-- Số chunk phải embedding lại khi nguồn thay đổi.
-- Khả năng xếp hạng đúng đoạn chứa câu trả lời.
+Chunk size simultaneously affects:
+- Topic focus of the vector.
+- Amount of context available at retrieval time.
+- Vector count and index storage size.
+- Number of chunks requiring re-embedding when the source changes.
+- Ability to rank the exact passage containing the answer.
 
-Chunk quá nhỏ có thể thiếu ngữ cảnh. Chunk quá lớn có thể trộn nhiều ý và khiến câu trả lời cụ thể bị chìm.
+Chunks that are too small can lack context. Chunks that are too large can mix multiple ideas and bury the specific answer.
 
-Có thể bắt đầu thử nghiệm với vài trăm token mỗi chunk, sau đó benchmark các mức nhỏ/lớn hơn trên tập câu hỏi đại diện. Con số cụ thể phải dựa trên tokenizer, model, loại tài liệu và context budget của ứng dụng.
+You can start experimenting with a few hundred tokens per chunk, then benchmark smaller/larger levels on a representative question set. Specific numbers must be grounded in the tokenizer, model, document types, and application context budget.
 
-### 3.3. Overlap là gì?
+### 3.3. What Is Overlap?
 
-Overlap là phần token được lặp lại giữa hai chunk liên tiếp. Ví dụ chunk size 400 token và overlap 40 token:
+Overlap is the portion of tokens repeated between two consecutive chunks. For example, chunk size 400 tokens and overlap 40 tokens:
 
 ```text
 Chunk A: [0 ................................ 399]
 Chunk B:                              [360 ................................ 759]
-                                        40 token lặp
+                                        40 repeated tokens
 ```
 
-Overlap giúp giữ ngữ cảnh khi một câu hoặc ý tưởng nằm gần ranh giới. Nhưng overlap lớn làm tăng số chunk, số vector, chi phí embedding và khả năng trả về các đoạn gần trùng nhau.
+Overlap helps preserve context when a sentence or idea sits near a boundary. However, large overlap increases chunk count, vector count, embedding cost, and the likelihood of returning near-duplicate passages.
 
-### 3.4. Chọn overlap theo cấu trúc
+### 3.4. Choosing Overlap by Structure
 
-- Với đoạn văn ngắn, ranh giới theo paragraph có thể không cần overlap.
-- Với văn bản dài liên tục, overlap nhỏ có thể giảm mất ngữ cảnh ở biên.
-- Với code, giữ nguyên function/method thường hữu ích hơn overlap theo token.
-- Với bảng, lặp lại header trong mỗi chunk bảng có thể hữu ích hơn lặp một dải token tùy ý.
-- Với hợp đồng, giữ nguyên số điều/khoản và tiêu đề giúp đoạn độc lập hơn.
+- For short paragraphs, paragraph boundaries may not need overlap.
+- For long continuous prose, small overlap can reduce context loss at boundaries.
+- For code, keeping functions/methods intact is usually more helpful than token overlap.
+- For tables, repeating headers in each table chunk is usually more helpful than repeating an arbitrary span of tokens.
+- For contracts, preserving clause numbers and titles keeps passages self-contained.
 
-Tỷ lệ overlap khoảng 10–20% đôi khi được dùng làm điểm bắt đầu thử nghiệm, không phải quy tắc bắt buộc. Hãy đo retrieval quality và chi phí để chọn.
+An overlap ratio around 10–20% is sometimes used as an experimental starting point, not a mandatory rule. Measure retrieval quality and cost to decide.
 
-### 3.5. Token budget của RAG
+### 3.5. RAG Token Budget
 
-Chunk retrieval không phải toàn bộ context gửi cho LLM. Nếu context window của mô hình sinh là hữu hạn, ứng dụng còn phải dành token cho instructions, câu hỏi người dùng, nhiều chunk được truy xuất, metadata/trích dẫn và phần trả lời sinh ra.
+Retrieved chunks are not the entire context sent to an LLM. Because the generative model's context window is finite, the application also needs tokens for instructions, the user question, multiple retrieved chunks, metadata/citations, and the generated answer.
 
-Vì vậy, chunk size và số chunk top-k phải được thiết kế cùng nhau. Một chunk quá lớn có thể chiếm hết context; nhiều chunk quá nhỏ có thể làm mất mạch lập luận.
+Therefore, chunk size and top-k chunk count must be designed together. Overly large chunks can exhaust context; too many tiny chunks can fragment reasoning.
 
-## 4. Giữ ngữ cảnh và cấu trúc khi chia đoạn
+## 4. Preserving Context and Structure During Chunking
 
-### 4.1. Heading path
+### 4.1. Heading Path
 
-Nếu chunk chỉ lưu paragraph mà không giữ heading, đoạn văn có thể trở nên mơ hồ. Ví dụ câu “Thời gian mặc định là 30 giây” không cho biết đang nói về timeout của request, cache hay retry.
+If a chunk stores only a paragraph without its heading, the text can become ambiguous. For instance, “The default timeout is 30 seconds” does not tell whether it refers to request, cache, or retry timeout.
 
-Lưu đường dẫn heading:
+Store the heading path:
 
 ```json
 {
@@ -238,7 +238,7 @@ Lưu đường dẫn heading:
 }
 ```
 
-Có thể ghép heading vào embedding input:
+You can prepend the heading to the embedding input:
 
 ```text
 Vận hành cluster > Cấu hình client > Timeout
@@ -246,17 +246,17 @@ Vận hành cluster > Cấu hình client > Timeout
 Thời gian mặc định là 30 giây...
 ```
 
-Lưu riêng text để hiển thị nguyên văn và embedding_text để biểu diễn nội dung đã thêm ngữ cảnh. Không ghi đè nội dung nguồn bằng chuỗi đã ghép heading.
+Store `text` separately for verbatim display and `embedding_text` to represent the contextualized input. Do not overwrite the source content with the heading-prepended string.
 
-### 4.2. Bảng
+### 4.2. Tables
 
-Khi chia bảng:
-- Giữ header cùng mỗi nhóm hàng.
-- Không tách một hàng thành hai chunk.
-- Lưu số bảng, số trang hoặc hàng bắt đầu/kết thúc.
-- Chuyển bảng sang dạng text có cấu trúc dễ embedding và dễ hiển thị.
+When splitting tables:
+- Keep the header with each group of rows.
+- Never split a single row across two chunks.
+- Store table number, page number, or start/end row indices.
+- Convert tables into a structured text format that is easy to embed and display.
 
-Ví dụ:
+Example:
 
 ```text
 Bảng: HTTP status code
@@ -266,41 +266,41 @@ Bảng: HTTP status code
 | 404 | Không tìm thấy |
 ```
 
-Nếu bảng quá dài, mỗi chunk có thể chứa header cùng một nhóm hàng. Header lặp lại có chủ đích để mỗi chunk vẫn hiểu được ý nghĩa cột.
+If a table is too long, each chunk can carry the header plus a batch of rows. Repeating headers is intentional so each chunk still conveys column meanings.
 
-### 4.3. Code và cấu hình
+### 4.3. Code and Configuration
 
-Không cắt tùy tiện giữa khai báo class và method, YAML block, JSON object, SQL statement hoặc stack trace có nhiều dòng liên quan.
+Do not cut arbitrarily between class and method declarations, YAML blocks, JSON objects, SQL statements, or multi-line related stack traces.
 
-Ưu tiên tách theo symbol hoặc block. Nếu một function quá dài, chia theo vùng logic nhưng lưu symbol, file_path và line_start/line_end.
+Prefer splitting by symbol or block. If a function is too long, split by logical regions while storing symbol, file_path, and line_start/line_end.
 
-### 4.4. PDF và vị trí trang
+### 4.4. PDFs and Page Positions
 
-Với PDF, cần giữ:
-- Tên tài liệu.
-- Page number bắt đầu/kết thúc.
-- Section hoặc heading nếu trích xuất được.
-- Offset trong văn bản đã chuẩn hóa nếu cần.
-- Vị trí bounding box nếu ứng dụng cần highlight chính xác trên trang.
+For PDFs, retain:
+- Document name.
+- Start/end page numbers.
+- Section or heading if extractable.
+- Offset in normalized text if needed.
+- Bounding box coordinates if the app needs exact on-page highlighting.
 
-Offset ký tự chỉ có ý nghĩa trong một biểu diễn văn bản cụ thể. Nếu normalize Unicode, bỏ header/footer hoặc sửa khoảng trắng, hãy tính offset trên phiên bản đã lưu hoặc giữ mapping offset từ text đã chuẩn hóa về nguồn gốc.
+Character offsets only make sense within a specific text representation. If normalizing Unicode, stripping headers/footers, or collapsing whitespace, compute offsets on the stored version or maintain an offset mapping from normalized text back to the original source.
 
-### 4.5. Ngữ cảnh trước/sau
+### 4.5. Preceding/Following Context
 
-Một chunk có thể được truy xuất riêng nhưng ứng dụng cần thêm chunk kề bên để giải thích đầy đủ. Lưu chunk_index hoặc quan hệ neighbor để lấy đoạn trước/sau khi cần.
+A single chunk may be retrieved on its own while the application needs adjacent chunks for a complete explanation. Store chunk_index or neighbor links to fetch preceding/following passages when needed.
 
-Không nên luôn ghép neighbor vào mọi kết quả retrieval vì điều đó làm tăng token và có thể kéo theo nội dung không liên quan. Chỉ mở rộng khi chunk match cần thêm ngữ cảnh.
+Do not always attach neighbors to every retrieval hit because that inflates tokens and can pull in unrelated content. Expand only when the matched chunk requires additional context.
 
-## 5. Mô hình lưu Source và Chunk
+## 5. Source and Chunk Storage Model
 
-### 5.1. Tách source khỏi chunk
+### 5.1. Separating Source From Chunks
 
-Một thiết kế dễ quản lý là hai loại record:
+A manageable design uses two record types:
 
-- **Source record:** metadata của tài liệu gốc, phiên bản, URI, hash, quyền truy cập và trạng thái xử lý.
-- **Chunk record:** đoạn text, vector, vị trí trong nguồn và khóa tham chiếu về source.
+- **Source record:** original document metadata, version, URI, hash, access permissions, and processing status.
+- **Chunk record:** passage text, vector, position in source, and reference key back to the source.
 
-Ví dụ quan hệ:
+Example relationship:
 
 ```mermaid
 erDiagram
@@ -322,84 +322,84 @@ erDiagram
     }
 ```
 
-Source record thường chỉ có một bản ghi cho mỗi tài liệu hiện hành; chunk index có nhiều document cho một source.
+There is usually one Source record per active document; the chunk index contains many documents for a single source.
 
-### 5.2. Vì sao không lặp toàn bộ nguồn trong mỗi chunk?
+### 5.2. Why Not Repeat the Entire Source in Every Chunk?
 
-Nếu một tài liệu 5 MB được chia thành 100 chunk, lưu toàn bộ nguồn lặp lại trong 100 document sẽ tăng dung lượng index, chi phí update, payload khi đọc và độ phức tạp đồng bộ.
+If a 5 MB document is split into 100 chunks, repeating the entire source across 100 documents multiplies index storage, update cost, read payloads, and synchronization complexity.
 
-Thay vào đó, lưu text chunk và metadata cần thiết trong chunk index. Nguồn gốc đầy đủ có thể nằm ở object storage hoặc source index; mỗi chunk giữ source_id và source_version.
+Instead, store chunk text and necessary metadata in the chunk index. The full original source can live in object storage or a source index; each chunk keeps source_id and source_version.
 
-### 5.3. Source index
+### 5.3. Source Index
 
-Source index có thể lưu:
+The source index can store:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| source_id | ID ổn định của tài liệu |
-| source_version | Phiên bản nội dung |
-| source_hash | Hash nội dung chuẩn hóa |
-| title | Tiêu đề hiển thị |
-| source_uri | Đường dẫn mở nguồn |
+| source_id | Stable identifier of the document |
+| source_version | Content version |
+| source_hash | Hash of normalized content |
+| title | Display title |
+| source_uri | Path to open the source |
 | source_type | PDF, HTML, Markdown, DOCX... |
-| language | Ngôn ngữ |
-| access_groups | Nhóm quyền được đọc |
-| chunker_version | Phiên bản thuật toán chia đoạn |
-| embedding_model | Model tạo vector |
-| embedding_dimensions | Số chiều vector |
-| chunk_count | Số chunk đã tạo |
+| language | Language |
+| access_groups | Groups authorized to read |
+| chunker_version | Version of chunking algorithm |
+| embedding_model | Vector-generating model |
+| embedding_dimensions | Vector dimensionality |
+| chunk_count | Count of generated chunks |
 | status | pending, processing, active, failed... |
-| updated_at | Thời điểm cập nhật |
+| updated_at | Update timestamp |
 
-Nếu nguồn gốc nằm trong object storage, source_uri nên là khóa hoặc URL nội bộ do backend kiểm soát. Không trả URL truy cập trực tiếp nếu nó bỏ qua authorization.
+If the original source resides in object storage, source_uri should be an internal key or backend-controlled URL. Do not return direct access URLs if they bypass authorization.
 
-### 5.4. Chunk index
+### 5.4. Chunk Index
 
-Chunk index có thể lưu:
+The chunk index can store:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| _id | ID chunk ổn định |
-| source_id | Nối về source |
-| source_version | Phiên bản source đã tạo chunk |
-| chunk_index | Vị trí chunk trong source |
-| text | Nội dung chunk hiển thị |
-| embedding_text | Nội dung đưa vào embedding model |
-| content_hash | Hash text/embedding input |
-| heading_path | Cấu trúc heading |
-| page_start, page_end | Vị trí trang |
-| char_start, char_end | Offset trong bản text chuẩn hóa |
-| chunker_version | Phiên bản chunker |
+| _id | Stable chunk ID |
+| source_id | Links back to source |
+| source_version | Source version that generated the chunk |
+| chunk_index | Chunk position within the source |
+| text | Chunk content for display |
+| embedding_text | Content fed into the embedding model |
+| content_hash | Hash of text/embedding input |
+| heading_path | Heading hierarchy |
+| page_start, page_end | Page positions |
+| char_start, char_end | Offsets in normalized text |
+| chunker_version | Chunker version |
 | embedding_model | Model/revision |
 | embedding | Vector |
-| access_groups | Metadata quyền để filter retrieval |
-| created_at | Thời điểm tạo |
+| access_groups | Permission metadata for retrieval filtering |
+| created_at | Creation timestamp |
 
-Không nhất thiết mọi corpus đều cần mọi field. Chọn metadata dựa trên nhu cầu citation, update, filter và audit.
+Not every corpus needs every field. Select metadata based on citation, update, filtering, and auditing needs.
 
-### 5.5. Denormalize metadata cần thiết
+### 5.5. Denormalize Necessary Metadata
 
-Khi truy xuất vector, ứng dụng thường cần filter theo tenant, access group, language hoặc source type trước khi lấy top-k. Nếu metadata chỉ nằm trong source index, một truy vấn vector ở chunk index không tự join sang source index như quan hệ SQL.
+During vector retrieval, applications often need to filter by tenant, access group, language, or source type before taking top-k. If metadata lives only in the source index, a vector query on the chunk index does not automatically join to the source index like a SQL relation.
 
-Vì vậy, thường nên denormalize những metadata lọc cần thiết vào từng chunk, ví dụ tenant_id, access_groups, language, status. Source index vẫn là nơi quản lý chuẩn; chunk metadata là bản sao phục vụ truy vấn và phải được đồng bộ khi quyền hoặc trạng thái nguồn thay đổi.
+Therefore, denormalize required filter metadata onto each chunk, such as tenant_id, access_groups, language, and status. The source index remains the canonical source of truth; chunk metadata is a query-serving copy and must stay synchronized when source permissions or status change.
 
-### 5.6. Join field và parent-child
+### 5.6. Join Fields and Parent-Child
 
-Elasticsearch hỗ trợ quan hệ parent-child bằng join field trong một index và routing theo parent. Tuy nhiên, parent-child có chi phí truy vấn và vận hành cao hơn mô hình document độc lập.
+Elasticsearch supports parent-child relationships via join fields within a single index and parent-based routing. However, parent-child carries higher query and operational overhead than independent document models.
 
-Đối với vector retrieval, cách thường đơn giản hơn là:
-- Index chunk như document độc lập.
-- Lưu source_id để nối nguồn.
-- Denormalize metadata filter vào chunk.
-- Lấy source record hoặc file gốc ở bước sau.
+For vector retrieval, a usually simpler approach is:
+- Index chunks as independent documents.
+- Store source_id to link back to the source.
+- Denormalize filter metadata onto chunks.
+- Fetch source records or original files in a subsequent step.
 
-Dùng parent-child khi quan hệ cần thiết và đã benchmark; không chọn chỉ vì dữ liệu có quan hệ cha-con về mặt nghiệp vụ.
+Use parent-child only when the relationship is strictly necessary and benchmarked; do not pick it merely because data has a business parent-child relation.
 
-## 6. Mapping cho Chunk và Vector
+## 6. Mapping for Chunks and Vectors
 
-### 6.1. Mapping cơ bản
+### 6.1. Basic Mapping
 
-Một chunk index có thể khai báo:
+A chunk index can declare:
 
 ```http
 PUT /knowledge-chunks-v1
@@ -430,50 +430,50 @@ PUT /knowledge-chunks-v1
 }
 ```
 
-dims 3 chỉ dùng cho lab minh họa. Production phải khai báo số chiều đúng với model embedding. Không thể dùng vector có số chiều khác mapping đã khai báo.
+dims 3 is solely for the illustrative lab. Production must declare dimensions matching the embedding model. You cannot ingest vectors whose dimensionality differs from the declared mapping.
 
-Tùy phiên bản Elasticsearch, tùy chọn dense_vector, kiểu lưu source và thuật toán ANN có thể khác. Đọc tài liệu đúng phiên bản trước khi chốt mapping.
+Depending on Elasticsearch version, dense_vector options, source storage behavior, and ANN algorithms may differ. Read version-specific documentation before finalizing mappings.
 
-### 6.2. Vì sao phải lưu model và dimensions?
+### 6.2. Why Must Model and Dimensions Be Stored?
 
-Hai embedding model có thể tạo vector khác số chiều hoặc không gian biểu diễn khác nhau. Ngay cả khi cùng số chiều, vector từ hai model/revision không mặc nhiên tương thích để so sánh cosine/dot product.
+Two embedding models can generate vectors with different dimensions or different representation spaces. Even with identical dimensions, vectors from two models/revisions are not compatible by default for cosine/dot product comparison.
 
-Mỗi chunk cần biết model và revision đã tạo vector, số chiều, cách normalize hoặc preprocessing, phiên bản chunker và embedding input template.
+Each chunk needs to track the model and revision that generated the vector, dimensions, normalization or preprocessing method, chunker version, and embedding input template.
 
-Không trộn vector từ nhiều model vào cùng một field rồi so sánh trực tiếp như cùng một không gian vector.
+Do not mix vectors from multiple models into the same field and compare them directly as a single vector space.
 
-### 6.3. Similarity và chuẩn hóa vector
+### 6.3. Similarity and Vector Normalization
 
-Một số metric thường gặp:
-- Cosine similarity: so sánh hướng vector.
-- Dot product: tích vô hướng; ý nghĩa phụ thuộc chuẩn hóa và model.
-- L2 distance: khoảng cách Euclidean.
+Common metrics:
+- Cosine similarity: compares vector direction.
+- Dot product: scalar product; meaning depends on normalization and model.
+- L2 distance: Euclidean distance.
 
-Chọn metric theo model và cách vector được tạo. Không tự normalize vector nếu model/provider đã quy định cách sử dụng khác. Với dot product, việc chuẩn hóa có thể thay đổi ranking; hãy theo đúng hướng dẫn của model.
+Choose the metric per the model and how vectors are produced. Do not normalize vectors yourself if the model/provider specifies otherwise. With dot product, normalization can change ranking; follow the model's exact guidelines.
 
-### 6.4. Vector không thay thế text
+### 6.4. Vectors Do Not Replace Text
 
-Giữ text của chunk ngay cả khi vector đã được index. Text cần cho hiển thị kết quả, LLM context trong RAG, citation, debug retrieval và tái tạo embedding nếu cần.
+Keep the chunk text even after vectors are indexed. Text is needed for displaying results, LLM context in RAG, citations, debugging retrieval, and regenerating embeddings when needed.
 
-Vector không thể đảo ngược thành câu gốc một cách đáng tin cậy. Nếu chỉ lưu vector, bạn sẽ mất nội dung để giải thích và kiểm tra kết quả.
+Vectors cannot be reliably inverted back into original sentences. Storing only vectors means losing the content needed to explain and verify results.
 
-### 6.5. _source và vector storage
+### 6.5. _source and Vector Storage
 
-Không nên giả định vector luôn được trả về giống field text trong _source. Hành vi lưu/loại vector khỏi _source, truy xuất vector qua fields API và các tùy chọn source có thể phụ thuộc phiên bản/cấu hình Elasticsearch.
+Do not assume vectors are always returned like text fields in `_source`. Behavior for storing/excluding vectors from `_source`, retrieving vectors via the fields API, and source options can vary by Elasticsearch version/configuration.
 
-Ứng dụng nên lưu text nguồn và metadata độc lập; chỉ đọc vector khi thực sự cần. Nếu cần tái tạo vector, hãy dùng embedding_text cùng model version thay vì phụ thuộc vào việc lấy lại vector từ search response.
+Applications should store source text and metadata independently, reading vectors only when truly needed. To regenerate vectors, use embedding_text with the model version rather than relying on fetching vectors back from search responses.
 
-## 7. Định danh Chunk và Provenance
+## 7. Chunk Identification and Provenance
 
-### 7.1. ID ổn định
+### 7.1. Deterministic IDs
 
-ID chunk cần xác định được source và vị trí/version. Một quy tắc đơn giản:
+A chunk ID should identify the source and position/version. A simple convention:
 
 ```text
 chunk_id = source_id + ":" + source_version + ":" + chunk_index
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 manual-42:v3:000
@@ -481,72 +481,72 @@ manual-42:v3:001
 manual-42:v3:002
 ```
 
-ID ổn định giúp retry indexing mà không tạo bản sao, ghi đè đúng chunk khi xử lý lại cùng version, xóa tất cả chunk của một version và phát hiện chunk còn sót sau khi source giảm số đoạn.
+Deterministic IDs enable retrying indexing without creating duplicates, overwriting the exact chunk when reprocessing the same version, deleting all chunks of a version, and detecting leftover chunks after a source shrinks.
 
-Không dùng thứ tự kết quả vector search làm ID; thứ tự ranking có thể thay đổi theo query.
+Do not use vector search result order as IDs; ranking order varies by query.
 
-### 7.2. ID dựa trên hash
+### 7.2. Hash-Based IDs
 
-Có thể tạo ID bằng hash từ source_id, source_version và chunk_index, hoặc từ content hash. Hash giúp ID ngắn và tránh ký tự đặc biệt, nhưng cần lưu các thành phần gốc trong field để debug.
+You can generate IDs by hashing source_id, source_version, and chunk_index, or from a content hash. Hashing keeps IDs short and avoids special characters, though raw components should still be stored in fields for debugging.
 
-Nếu dùng content hash làm ID, hai đoạn giống hệt ở vị trí khác nhau có thể bị gộp ngoài ý muốn. Chỉ dùng cách đó nếu deduplicate cross-source là chủ đích.
+If using content hash as the ID, two identical passages in different locations may collide unexpectedly. Only do so if cross-source deduplication is intentional.
 
-### 7.3. Source version và content hash
+### 7.3. Source Version and Content Hash
 
-source_version xác định bản nguồn được xử lý. source_hash xác định nội dung chuẩn hóa đã xử lý.
+source_version identifies the processed source release. source_hash identifies the processed normalized content.
 
-Hash nên được tính trên biểu diễn đã thống nhất:
-- Byte gốc nếu cần phát hiện mọi thay đổi file.
-- Text đã trích xuất/normalize nếu cần phát hiện thay đổi nội dung retrieval.
-- embedding_text nếu cần xác định vector có phải tạo lại không.
+Hashes should be computed over an agreed representation:
+- Raw bytes if detecting every file-level change.
+- Extracted/normalized text if detecting retrieval content changes.
+- embedding_text if determining whether vectors must be regenerated.
 
-Có thể lưu nhiều hash với mục đích riêng: binary_hash, normalized_text_hash, embedding_input_hash.
+Multiple hashes can be stored for distinct purposes: binary_hash, normalized_text_hash, embedding_input_hash.
 
-### 7.4. Provenance cho citation
+### 7.4. Provenance for Citations
 
-Để trích dẫn chính xác, mỗi chunk nên giữ source ID/version, title, source URI, page range nếu có, heading path, offset hoặc line range và chunk index.
+For accurate citations, each chunk should retain source ID/version, title, source URI, page range if applicable, heading path, offset or line range, and chunk index.
 
-Khi người dùng yêu cầu nguồn, ứng dụng có thể hiển thị tiêu đề, section, trang và liên kết tới đúng tài liệu. Không chỉ trả chunk text mà thiếu thông tin để truy nguyên.
+When a user requests the source, the application can display title, section, page, and link to the exact document. Never return chunk text without traceability metadata.
 
-### 7.5. Offset và chuẩn hóa Unicode
+### 7.5. Offsets and Unicode Normalization
 
-Nếu text được normalize (ví dụ chuẩn hóa Unicode, bỏ header/footer, gộp whitespace), offset của chunk có thể không còn tương ứng trực tiếp với byte hoặc vị trí trong file gốc.
+If text is normalized (e.g., Unicode normalization, stripping headers/footers, collapsing whitespace), chunk offsets may no longer map directly to bytes or positions in the original file.
 
-Hãy định nghĩa rõ offset đo trên byte của file gốc, ký tự trong extracted text, ký tự trong normalized text hay token sequence. Đặt tên field thể hiện rõ quy ước, ví dụ normalized_char_start. Nếu cần highlight nguyên bản PDF/HTML, lưu mapping vị trí hoặc thông tin trang/bounding box từ parser.
+Explicitly define whether offsets measure bytes of the raw file, characters in extracted text, characters in normalized text, or token sequences. Name fields to reflect the convention, e.g., normalized_char_start. If verbatim PDF/HTML highlighting is needed, store position mappings or page/bounding-box metadata from the parser.
 
-## 8. Embedding Lifecycle và các loại thay đổi
+## 8. Embedding Lifecycle and Types of Changes
 
-### 8.1. Những gì làm embedding trở nên stale?
+### 8.1. What Makes an Embedding Stale?
 
-Embedding của chunk cần được tạo lại khi một trong các thành phần ảnh hưởng tới embedding input thay đổi:
+A chunk's embedding must be regenerated whenever any component affecting the embedding input changes:
 
-- Nội dung chunk thay đổi.
-- Chunk boundary thay đổi do chunker update.
-- Heading/context prefix được thêm hoặc sửa.
-- Preprocessing/normalization thay đổi.
-- Embedding model hoặc revision thay đổi.
-- Dimension hoặc similarity strategy thay đổi theo model mới.
+- Chunk content changes.
+- Chunk boundaries change due to a chunker update.
+- Heading/context prefix is added or modified.
+- Preprocessing/normalization changes.
+- Embedding model or revision changes.
+- Dimensions or similarity strategy change with a new model.
 
-Không cần tạo lại vector nếu chỉ metadata hiển thị thay đổi và embedding_input_hash không đổi, trừ khi metadata đó cũng được đưa vào embedding input.
+You do not need to regenerate vectors if only display metadata changes and embedding_input_hash remains unchanged, unless that metadata is also included in the embedding input.
 
-### 8.2. Ma trận thay đổi
+### 8.2. Change Matrix
 
-| Thay đổi | Có cần re-embed? | Hành động |
+| Change | Re-embed needed? | Action |
 |---|---|---|
-| Chỉ đổi URL hiển thị | Thường không | Cập nhật metadata |
-| Chỉ đổi access group | Không | Đồng bộ ACL trên mọi chunk |
-| Đổi title nhưng title không nằm trong embedding input | Không | Cập nhật title |
-| Đổi heading prefix trong embedding input | Có | Tạo vector mới cho chunk liên quan |
-| Sửa một đoạn nội dung | Có cho chunk bị ảnh hưởng | Re-chunk hoặc xác định chunk thay đổi |
-| Đổi chunk size/overlap | Có | Chạy chunker mới và re-embed chunks mới |
-| Đổi tokenizer/normalization | Có nếu embedding input thay đổi | Tạo phiên bản xử lý mới |
-| Đổi model/revision | Có | Re-embed theo model mới |
-| Đổi dimensions | Có và thường cần mapping/index mới | Tạo index tương thích dimensions mới |
-| Xóa nguồn | Không cần re-embed | Xóa source và mọi chunk liên quan |
+| Display URL changed only | Usually no | Update metadata |
+| Access group changed only | No | Sync ACL across all chunks |
+| Title changed yet title is excluded from embedding input | No | Update title |
+| Heading prefix inside embedding input changed | Yes | Generate new vectors for affected chunks |
+| A passage of content edited | Yes for affected chunks | Re-chunk or identify changed chunks |
+| Chunk size/overlap changed | Yes | Run new chunker and re-embed new chunks |
+| Tokenizer/normalization changed | Yes if embedding input changes | Create new processing version |
+| Model/revision changed | Yes | Re-embed using new model |
+| Dimensions changed | Yes, and usually needs new mapping/index | Create index compatible with new dimensions |
+| Source deleted | No re-embed needed | Delete source and all associated chunks |
 
-### 8.3. Phiên bản hóa pipeline
+### 8.3. Pipeline Versioning
 
-Nên lưu các version rõ ràng:
+Store explicit version metadata:
 
 ```json
 {
@@ -560,45 +560,45 @@ Nên lưu các version rõ ràng:
 }
 ```
 
-Tên model/revision trong ví dụ chỉ minh họa. Hãy lưu định danh chính xác do provider cung cấp và cấu hình thực tế.
+Model/revision names in the example are illustrative. Store exact identifiers provided by your vendor and actual configuration.
 
-Version metadata giúp tái tạo pipeline, phân biệt chunk cũ/mới, điều tra chất lượng retrieval, lập kế hoạch re-embedding và tránh trộn vector không tương thích.
+Version metadata helps reproduce pipelines, distinguish old/new chunks, investigate retrieval quality, plan re-embedding, and prevent mixing incompatible vectors.
 
-## 9. Cập nhật Incremental cho một Source
+## 9. Incremental Updates for a Single Source
 
-### 9.1. Quy trình cơ bản
+### 9.1. Basic Workflow
 
-Khi một tài liệu thay đổi:
-1. Nhận sự kiện update và xác thực source.
-2. Tải bản nguồn mới.
-3. Trích xuất và normalize.
-4. Tính source hash.
-5. Nếu nội dung xử lý không đổi, chỉ cập nhật metadata cần thiết.
-6. Nếu nội dung đổi, chunk lại.
-7. So sánh chunk/hash để xác định phần cần embedding.
-8. Tạo embedding cho chunk mới/thay đổi.
-9. Index chunk mới với source_version mới.
-10. Kiểm tra số chunk và trạng thái.
-11. Chuyển source manifest sang version mới.
-12. Dọn chunk version cũ sau khi không còn cần thiết.
+When a document changes:
+1. Receive update event and validate source.
+2. Fetch new source version.
+3. Extract and normalize.
+4. Compute source hash.
+5. If processed content is unchanged, update only required metadata.
+6. If content changed, re-chunk.
+7. Compare chunks/hashes to identify parts needing embedding.
+8. Generate embeddings for new/changed chunks.
+9. Index new chunks under the new source_version.
+10. Verify chunk counts and status.
+11. Flip the source manifest to the new version.
+12. Clean up old version chunks once no longer needed.
 
-### 9.2. Incremental theo chunk hash
+### 9.2. Incremental Updates by Chunk Hash
 
-Nếu chunker tạo các chunk ổn định và một phần tài liệu không đổi, có thể so sánh embedding_input_hash để tái sử dụng vector của chunk không đổi.
+If the chunker produces stable chunks and part of a document is unchanged, you can compare embedding_input_hash to reuse vectors of unchanged chunks.
 
-Tuy nhiên, thay đổi ở đầu tài liệu có thể làm dịch vị trí các chunk phía sau nếu ID dựa trên index. Khi đó, nhiều chunk có thể đổi ID dù nội dung tương tự. Có thể cân nhắc stable section ID + local chunk index, hash nội dung cùng heading path, diff theo block trước khi chunk hoặc reuse vector theo content hash khi embedding input giống hệt.
+However, edits near the beginning of a document can shift indices of trailing chunks if IDs depend on index. Many chunks might change IDs despite identical content. You can consider stable section ID + local chunk index, hashing content together with heading path, diffing by block before chunking, or reusing vectors by content hash when embedding inputs match identically.
 
-Không tái sử dụng vector chỉ vì text nhìn gần giống nếu model input hoặc version khác.
+Do not reuse vectors merely because text looks similar if the model input or version differs.
 
-### 9.3. Xóa chunk cũ sau khi tài liệu ngắn lại
+### 9.3. Deleting Stale Chunks After a Document Shrinks
 
-Ví dụ phiên bản trước có 10 chunk, phiên bản mới còn 7. Nếu chỉ ghi đè chunk 0–6, chunk 7–9 sẽ còn trong index và có thể tiếp tục xuất hiện trong retrieval.
+Suppose the previous version had 10 chunks, and the new version has 7. If you only overwrite chunks 0–6, chunks 7–9 remain in the index and can keep appearing in retrieval.
 
-Phải có bước loại bỏ các chunk thuộc version cũ hoặc xác định chính xác ID không còn tồn tại. Version ID riêng giúp xóa có phạm vi và dễ kiểm tra hơn.
+You must include a step to remove chunks from the old version or explicitly identify IDs that no longer exist. Distinct version IDs make deletions scoped and easier to audit.
 
-### 9.4. Delete by query
+### 9.4. Delete by Query
 
-Có thể xóa chunk theo source và version:
+Chunks can be deleted by source and version:
 
 ```http
 POST /knowledge-chunks-v1/_delete_by_query
@@ -614,50 +614,50 @@ POST /knowledge-chunks-v1/_delete_by_query
 }
 ```
 
-Đây là ví dụ thao tác xóa; cần kiểm tra query và số lượng document trước khi chạy. Với tập lớn, Delete By Query có thể tốn tài nguyên và chạy theo batch. Không dùng query chỉ có source_id nếu mục tiêu là xóa một version cụ thể.
+This is an example delete operation; verify the query and document count before executing. On large datasets, Delete By Query can be resource-intensive and execute in batches. Do not query by source_id alone if the goal is deleting one specific version.
 
-### 9.5. Tính idempotent
+### 9.5. Idempotency
 
-Một job update có thể được retry sau timeout. Thiết kế idempotent nghĩa là chạy lại cùng source version không tạo thêm chunk trùng hoặc làm sai trạng thái.
+An update job may be retried after a timeout. Idempotent design means re-running the same source version neither creates duplicate chunks nor corrupts state.
 
-Các biện pháp:
-- Deterministic chunk ID.
-- Ghi rõ source_version.
-- Dùng index action với _id ổn định để ghi đè cùng chunk.
-- Lưu trạng thái job và hash đầu vào.
-- Chỉ chuyển source manifest active sau khi đủ chunk.
-- Retry theo chunk lỗi thay vì chạy lại toàn bộ khi không cần.
+Measures:
+- Deterministic chunk IDs.
+- Explicitly record source_version.
+- Use index actions with stable _id to overwrite the same chunk.
+- Store job state and input hashes.
+- Mark the source manifest active only after all chunks succeed.
+- Retry failed chunks individually rather than reprocessing everything unnecessarily.
 
-## 10. Chiến lược thay đổi nội dung an toàn
+## 10. Safe Content Update Strategies
 
-### 10.1. Delete-then-insert
+### 10.1. Delete-Then-Insert
 
-Cách đơn giản:
-1. Xóa chunk cũ của source.
-2. Index chunk mới.
-3. Cập nhật source metadata.
+Simple approach:
+1. Delete old chunks of the source.
+2. Index new chunks.
+3. Update source metadata.
 
-Ưu điểm là dễ hiểu và không có duplicate lâu dài. Nhược điểm là có khoảng thời gian không tìm thấy source trong khi đang xử lý, và lỗi giữa chừng có thể khiến source mất khỏi retrieval.
+Pros: easy to understand and no prolonged duplicates. Cons: there is a window where the source is unsearchable during processing, and mid-flight failures can leave the source missing from retrieval.
 
-Phù hợp với corpus nhỏ, thời gian cập nhật ít quan trọng hoặc có thể chấp nhận khoảng trống.
+Fits small corpora, low-sensitivity update windows, or cases tolerating brief gaps.
 
-### 10.2. Insert-then-delete
+### 10.2. Insert-Then-Delete
 
-Cách khác:
-1. Index chunk mới.
-2. Refresh/kiểm tra.
-3. Chuyển ứng dụng sang version mới hoặc đánh dấu version mới active.
-4. Xóa chunk cũ.
+Alternative approach:
+1. Index new chunks.
+2. Refresh/verify.
+3. Switch application to the new version or mark the new version active.
+4. Delete old chunks.
 
-Ưu điểm là có thể tránh khoảng trống. Nhược điểm là trong thời gian chuyển đổi, cả hai version có thể tồn tại và cần filter chính xác để không trả kết quả trùng.
+Pros: avoids search gaps. Cons: during transition, both versions coexist and require accurate filtering to prevent returning duplicate results.
 
-Không chỉ index chunk mới rồi lập tức query tất cả; nếu query không filter version, kết quả có thể chứa cả nội dung cũ và mới.
+Do not simply index new chunks and immediately query everything; if queries do not filter by version, results may mix old and new content.
 
-### 10.3. Source manifest và active version
+### 10.3. Source Manifest and Active Version
 
-Source record có thể giữ active_version. Backend đọc manifest để biết version nào đang được phép truy xuất.
+The source record can track active_version. Backend reads the manifest to know which version is authorized for retrieval.
 
-Ví dụ source manifest:
+Example source manifest:
 
 ```json
 {
@@ -668,33 +668,33 @@ Ví dụ source manifest:
 }
 ```
 
-Khi query một source cụ thể, backend có thể filter theo version đang active. Với vector search trên nhiều source, việc lấy danh sách version active và truyền filter có thể phức tạp khi corpus lớn. Cần thiết kế manifest/cache hoặc chiến lược index phù hợp, không giả định Elasticsearch tự join active_version của source vào mọi vector query.
+When querying a specific source, the backend can filter by the active version. For corpus-wide vector search, fetching active version lists and passing filters can become complex at scale. Design an appropriate manifest/cache or index strategy instead of assuming Elasticsearch joins source active_version into every vector query automatically.
 
-### 10.4. Hai pha với generation
+### 10.4. Two-Phase Generation
 
-Một cách quản lý:
-- Pha 1: tạo generation mới, index toàn bộ chunk cho generation đó.
-- Pha 2: kiểm tra số lượng, metadata, vector và chất lượng; sau đó chuyển traffic sang generation mới.
-- Dọn generation cũ khi không còn reader.
+A management pattern:
+- Phase 1: create a new generation, index all chunks for that generation.
+- Phase 2: verify counts, metadata, vectors, and quality; then route traffic to the new generation.
+- Clean up old generation when readers finish.
 
-Generation giúp rollback và kiểm tra trước cutover. Nó có thể được biểu diễn bằng index riêng, alias hoặc field version tùy quy mô.
+Generations enable rollback and pre-cutover verification. They can be represented by separate indexes, aliases, or version fields depending on scale.
 
-### 10.5. Full index rebuild và alias swap
+### 10.5. Full Index Rebuild and Alias Swap
 
-Khi đổi model hoặc dimensions, tạo index mới là lựa chọn an toàn và dễ rollback:
+When changing models or dimensions, creating a new index is safe and easy to roll back:
 
 ```mermaid
 flowchart TD
-    A["knowledge-chunks-v1 đang phục vụ"] --> B["Tạo knowledge-chunks-v2"]
+    A["knowledge-chunks-v1 serving"] --> B["Create knowledge-chunks-v2"]
     B --> C["Re-chunk / re-embed corpus"]
-    C --> D["Kiểm tra counts, mapping, sample retrieval"]
+    C --> D["Verify counts, mapping, sample retrieval"]
     D --> E["Atomic alias swap"]
-    E --> F["Traffic đọc chuyển sang v2"]
-    F --> G["Giữ v1 trong thời gian rollback"]
-    G --> H["Xóa v1 khi hết thời hạn giữ"]
+    E --> F["Read traffic moves to v2"]
+    F --> G["Keep v1 during rollback window"]
+    G --> H["Delete v1 after retention expires"]
 ```
 
-Alias swap có thể đổi index đích trong một thao tác cluster state:
+An alias swap switches target indexes in a single cluster-state operation:
 
 ```http
 POST /_aliases
@@ -716,97 +716,97 @@ POST /_aliases
 }
 ```
 
-Nếu alias chưa tồn tại, điều chỉnh request theo trạng thái thực tế. Thao tác alias cần quyền phù hợp. Không xóa index cũ ngay sau cutover; giữ một khoảng rollback đã xác định.
+If the alias does not exist yet, adjust the request to match actual state. Alias operations require appropriate permissions. Do not delete the old index immediately after cutover; keep it for a defined rollback window.
 
-### 10.6. Đồng bộ write trong lúc rebuild
+### 10.6. Synchronizing Writes During Rebuilds
 
-Nếu nguồn tiếp tục thay đổi khi đang rebuild toàn corpus, snapshot ban đầu có thể nhanh chóng lỗi thời. Cần một chiến lược đồng bộ:
-- Tạm dừng cập nhật trong thời gian ngắn nếu nghiệp vụ cho phép.
-- Ghi lại change log/event từ thời điểm snapshot rồi replay vào index mới.
-- Dual-write sang index cũ và mới trong giai đoạn chuyển đổi, có cơ chế retry/đối soát.
-- Chụp snapshot, rebuild, replay các event phát sinh, xác minh rồi cutover.
+If sources keep changing during a full corpus rebuild, the initial snapshot quickly goes stale. You need a sync strategy:
+- Briefly pause updates if business permits.
+- Record a change log/events from snapshot timestamp and replay into the new index.
+- Dual-write to old and new indexes during transition with retry/reconciliation mechanisms.
+- Take a snapshot, rebuild, replay accrued events, verify, and cut over.
 
-Không dựa vào một lần export nguồn nếu hệ thống có cập nhật liên tục mà không có change capture.
+Do not rely on a one-off source export without change capture if the system receives continuous updates.
 
-## 11. Xử lý lỗi và tính nhất quán
+## 11. Error Handling and Consistency
 
-### 11.1. Embedding là tác vụ bất đồng bộ
+### 11.1. Embedding Is an Asynchronous Task
 
-Tạo embedding có thể gọi model service bên ngoài, tốn thời gian và có rate limit. Không nên chặn toàn bộ request cập nhật tài liệu cho tới khi hàng trăm chunk được embed nếu nghiệp vụ không yêu cầu đồng bộ tức thời.
+Generating embeddings can call external model services, take time, and hit rate limits. Do not block document update requests waiting for hundreds of chunks to embed unless business requires immediate synchronous behavior.
 
-Một pipeline bất đồng bộ có thể gồm event nhận source change, job extraction/chunking, queue embedding batches, bulk indexing, validation, activation và cleanup.
+An asynchronous pipeline can include source change events, extraction/chunking jobs, embedding batch queues, bulk indexing, validation, activation, and cleanup.
 
-### 11.2. Retry và dead-letter queue
+### 11.2. Retries and Dead-Letter Queues
 
-Retry cho lỗi tạm thời:
-- Timeout.
-- Rate limit.
-- Lỗi kết nối.
-- Provider tạm thời unavailable.
+Retry transient errors:
+- Timeouts.
+- Rate limits.
+- Connection errors.
+- Provider temporarily unavailable.
 
-Không retry vô hạn cho lỗi vĩnh viễn:
-- Input vượt token limit.
-- Mapping sai dimensions.
-- Dữ liệu không parse được.
-- Model không tồn tại hoặc không được phép gọi.
+Do not retry infinitely on permanent errors:
+- Input exceeds token limit.
+- Mapping dimension mismatch.
+- Unparseable data.
+- Model does not exist or unauthorized.
 
-Ghi nhận chunk ID, source version, model version, attempt count và lỗi cuối. Chuyển tác vụ không thể phục hồi vào dead-letter queue để điều tra.
+Record chunk ID, source version, model version, attempt count, and last error. Route unrecoverable tasks to a dead-letter queue for investigation.
 
-### 11.3. Batch và concurrency
+### 11.3. Batching and Concurrency
 
-Batch embedding giúp giảm overhead, nhưng batch quá lớn có thể vượt token/request limit hoặc tăng latency. Chọn số chunk mỗi batch, tổng token mỗi batch, concurrency theo quota provider, retry delay/backoff và giới hạn queue để tránh backlog tăng vô hạn.
+Batch embedding reduces overhead, yet oversized batches can exceed token/request limits or increase latency. Tune chunks per batch, total tokens per batch, concurrency against provider quotas, retry delay/backoff, and queue limits to avoid unbounded backlogs.
 
-Theo dõi chi phí theo source và model để phát hiện một tài liệu bất thường tạo ra hàng nghìn chunk.
+Monitor cost per source and model to catch an anomalous document generating thousands of chunks.
 
-### 11.4. Bulk indexing errors
+### 11.4. Bulk Indexing Errors
 
-Bulk API có thể trả HTTP 200 nhưng một số item thất bại. Luôn kiểm tra errors và từng items[].
+The Bulk API can return HTTP 200 while individual items fail. Always inspect `errors` and each `items[]` entry.
 
-Chỉ đánh dấu source active khi:
-- Tất cả chunk mong đợi đã được index thành công.
-- Mỗi chunk có vector đúng dimensions.
-- Source/version/chunker/model metadata đúng.
-- Số lượng chunk thực tế khớp manifest.
-- Các lỗi đã được retry hoặc ghi nhận rõ.
+Mark a source active only when:
+- All expected chunks indexed successfully.
+- Every chunk has a vector with matching dimensions.
+- Source/version/chunker/model metadata is correct.
+- Actual chunk count matches the manifest.
+- Errors have been retried or explicitly accounted for.
 
-### 11.5. Cập nhật đồng thời
+### 11.5. Concurrent Updates
 
-Hai job có thể cùng xử lý một source. Nếu job cũ hoàn thành sau job mới, nó có thể ghi đè manifest hoặc kích hoạt version lỗi thời.
+Two jobs may process the same source concurrently. If an older job finishes after a newer job, it can overwrite the manifest or activate a stale version.
 
-Giải pháp:
-- Dùng source version tăng đơn điệu hoặc revision từ hệ thống nguồn.
-- Chỉ activate nếu version job vẫn là version mới nhất.
-- Dùng optimistic concurrency control khi cập nhật manifest.
-- Khóa theo source ID hoặc serialize job theo partition.
-- Dọn generation không active sau khi xác nhận không còn reader.
+Solutions:
+- Use monotonically increasing source versions or revisions from the source system.
+- Activate only if the job's version is still the latest version.
+- Use optimistic concurrency control when updating manifests.
+- Lock by source ID or serialize jobs per partition.
+- Clean up inactive generations after confirming no active readers remain.
 
-### 11.6. Xóa nguồn
+### 11.6. Source Deletion
 
-Khi tài liệu bị xóa hoặc thu hồi quyền:
-1. Đánh dấu source là deleted/disabled ngay trong registry.
-2. Đảm bảo retrieval filter loại nguồn đó.
-3. Xóa các chunk liên quan.
-4. Xóa cache và bản sao liên quan nếu có.
-5. Ghi audit event.
+When a document is deleted or access is revoked:
+1. Mark the source deleted/disabled immediately in the registry.
+2. Ensure retrieval filters exclude that source.
+3. Delete associated chunks.
+4. Invalidate related caches and copies if any.
+5. Record an audit event.
 
-Nếu việc xóa vật lý bất đồng bộ, bước đánh dấu disabled phải đủ nhanh để tài liệu không tiếp tục xuất hiện trong kết quả tìm kiếm.
+If physical deletion is asynchronous, marking disabled must be fast enough so the document immediately stops appearing in search results.
 
-## 12. Thực hành: lập chỉ mục source và chunks
+## 12. Practice: Indexing Sources and Chunks
 
-Bài lab dùng Kibana Dev Tools Console. Tạo hai index riêng:
-- es-lab-sources-007: metadata nguồn.
-- es-lab-chunks-007: các đoạn tài liệu cùng vector minh họa.
+The lab uses Kibana Dev Tools Console. Create two separate indexes:
+- es-lab-sources-007: source metadata.
+- es-lab-chunks-007: document passages with illustrative vectors.
 
-Kiểm tra trước khi tạo:
+Check before creating:
 
 ```http
 HEAD /es-lab-sources-007
 HEAD /es-lab-chunks-007
 ```
 
-Nếu index đã tồn tại, chọn tên mới và thay nhất quán trong mọi request. Không xóa hoặc ghi đè index chứa dữ liệu khác.
+If an index already exists, choose new names and replace them consistently across all requests. Never delete or overwrite indexes containing other data.
 
-### 12.1. Tạo source index
+### 12.1. Create the Source Index
 
 ```http
 PUT /es-lab-sources-007
@@ -834,9 +834,9 @@ PUT /es-lab-sources-007
 }
 ```
 
-Trong ví dụ, source_uri không được index để tránh tìm kiếm theo URL. Backend vẫn có thể quản lý đường dẫn nguồn; tùy nhu cầu có thể lưu ở registry riêng hoặc cấu hình mapping phù hợp.
+In this example, source_uri is unindexed to avoid searching by URL. The backend still manages source paths; depending on needs, they can live in a separate registry or use an appropriate mapping.
 
-### 12.2. Tạo chunk index
+### 12.2. Create the Chunk Index
 
 ```http
 PUT /es-lab-chunks-007
@@ -867,9 +867,9 @@ PUT /es-lab-chunks-007
 }
 ```
 
-Số chiều 3 chỉ dùng để dễ đọc fixture. Production phải dùng dimensions thực của embedding model.
+Dimensionality 3 is only for fixture readability. Production must use the actual dimensions of the embedding model.
 
-### 12.3. Tạo source metadata
+### 12.3. Create Source Metadata
 
 ```http
 PUT /es-lab-sources-007/_doc/manual-42
@@ -890,11 +890,11 @@ PUT /es-lab-sources-007/_doc/manual-42
 }
 ```
 
-URI và hash chỉ là dữ liệu giả lập. Trong hệ thống thật, dùng URI do backend quản lý và hash tính từ nội dung thực.
+URI and hash are mock values. In real systems, use backend-managed URIs and hashes computed from actual content.
 
-### 12.4. Index ba chunks với ID xác định
+### 12.4. Index Three Chunks with Deterministic IDs
 
-Dữ liệu dưới đây minh họa một nguồn có ba đoạn. Vector là số giả lập, chỉ để kiểm tra mapping và luồng index.
+The data below illustrates one source with three passages. Vectors are mock numbers solely to verify mappings and indexing flows.
 
 ```http
 POST /es-lab-chunks-007/_bulk
@@ -906,9 +906,9 @@ POST /es-lab-chunks-007/_bulk
 {"source_id":"manual-42","source_version":"v1","chunk_index":2,"title":"Elasticsearch Operations Manual","heading_path":["Security","Access control"],"text":"Phân quyền người dùng theo role và chỉ cấp quyền index cần thiết cho từng service.","embedding_text":"Security > Access control\nPhân quyền người dùng theo role và chỉ cấp quyền index cần thiết cho từng service.","content_hash":"sha256-c2-v1","chunker_version":"heading-token-v1","embedding_model":"demo-embedding-3d","access_groups":["engineering","security"],"page_start":3,"page_end":3,"embedding":[0.31,0.14,0.25]}
 ```
 
-Kiểm tra errors: false và từng bulk item. Nếu có item lỗi, sửa trước khi chuyển source sang trạng thái active.
+Verify errors: false and every bulk item. If any item fails, fix it before transitioning the source to active status.
 
-### 12.5. Refresh và kiểm tra số lượng
+### 12.5. Refresh and Check Counts
 
 ```http
 POST /es-lab-sources-007/_refresh
@@ -921,9 +921,9 @@ GET /es-lab-chunks-007/_count
 Expected:
 - Source index: 1 document.
 - Chunk index: 3 documents.
-- Mọi chunk có source_id=manual-42 và source_version=v1.
+- Every chunk has source_id=manual-42 and source_version=v1.
 
-Sau khi xác nhận đủ ba chunk và không có bulk item lỗi, mới chuyển source sang active:
+Only after confirming all three chunks and zero bulk errors should you transition the source to active:
 
 ```http
 POST /es-lab-sources-007/_update/manual-42
@@ -934,7 +934,7 @@ POST /es-lab-sources-007/_update/manual-42
 }
 ```
 
-### 12.6. Tìm tất cả chunk của một source
+### 12.6. Find All Chunks of a Source
 
 ```http
 GET /es-lab-chunks-007/_search
@@ -954,11 +954,11 @@ GET /es-lab-chunks-007/_search
 }
 ```
 
-Kết quả phải có chunk 0, 1, 2 theo thứ tự. Ứng dụng có thể dùng source_id để lấy metadata nguồn và page_start/heading_path để tạo citation.
+Results must return chunks 0, 1, 2 in order. The application can use source_id to fetch source metadata and page_start/heading_path to build citations.
 
-### 12.7. Lọc theo quyền truy cập
+### 12.7. Filtering by Access Permissions
 
-Một truy vấn retrieval phải áp dụng ACL filter trên chunk documents:
+A retrieval query must enforce ACL filters on chunk documents:
 
 ```http
 GET /es-lab-chunks-007/_search
@@ -975,13 +975,13 @@ GET /es-lab-chunks-007/_search
 }
 ```
 
-Trong production, access group phải được xác định từ identity đã xác thực ở backend. Không nhận tùy ý giá trị access_groups từ client và dùng nó làm quyền quyết định.
+In production, access groups must be determined from the authenticated identity in the backend. Never accept arbitrary access_groups values from the client as authoritative permissions.
 
-### 12.8. Cập nhật source sang v2
+### 12.8. Updating Source to v2
 
-Giả sử tài liệu được sửa: section cài đặt được cập nhật, section snapshot không đổi, và nội dung bảo mật được mở rộng. Để đơn giản hóa lab, tạo ba chunk mới cho version v2 với ID mới.
+Suppose the document is edited: the installation section is updated, the snapshot section is unchanged, and security content is expanded. To simplify the lab, create three new chunks for version v2 with new IDs.
 
-Trước tiên index chunk v2:
+First index v2 chunks:
 
 ```http
 POST /es-lab-chunks-007/_bulk
@@ -993,18 +993,18 @@ POST /es-lab-chunks-007/_bulk
 {"source_id":"manual-42","source_version":"v2","chunk_index":2,"title":"Elasticsearch Operations Manual","heading_path":["Security","Access control"],"text":"Phân quyền theo role, nguyên tắc least privilege và rà soát quyền index của từng service.","embedding_text":"Security > Access control\nPhân quyền theo role, nguyên tắc least privilege và rà soát quyền index của từng service.","content_hash":"sha256-c2-v2","chunker_version":"heading-token-v1","embedding_model":"demo-embedding-3d","access_groups":["engineering","security"],"page_start":3,"page_end":3,"embedding":[0.32,0.15,0.27]}
 ```
 
-Refresh và kiểm tra v2 có đủ ba chunk trước khi kích hoạt:
+Refresh and verify v2 has all three chunks before activation:
 
 ```http
 POST /es-lab-chunks-007/_refresh
 GET /es-lab-chunks-007/_count
 ```
 
-Tổng chunk tạm thời là 6: ba chunk v1 và ba chunk v2. Đây là trạng thái chuyển tiếp có chủ đích.
+Total chunks temporarily equal 6: three v1 chunks and three v2 chunks. This is an intentional transitional state.
 
-### 12.9. Chuyển source manifest sang v2
+### 12.9. Switching the Source Manifest to v2
 
-Sau khi xác minh chunk v2, cập nhật source record:
+After verifying v2 chunks, update the source record:
 
 ```http
 POST /es-lab-sources-007/_update/manual-42
@@ -1019,11 +1019,11 @@ POST /es-lab-sources-007/_update/manual-42
 }
 ```
 
-Trong ứng dụng, đọc active source_version từ manifest rồi thêm điều kiện source_version=v2 khi truy vấn source này. Với truy vấn toàn corpus, cần một chiến lược quản lý active version có thể áp dụng hiệu quả; một document source không tự join vào mọi vector query.
+In the application, read the active source_version from the manifest and add the source_version=v2 condition when querying this source. For corpus-wide queries, an efficient active-version management strategy is needed; a source document does not automatically join into every vector query.
 
-### 12.10. Xóa version cũ sau khi chuyển
+### 12.10. Deleting Old Version After Cutover
 
-Khi không còn request nào cần v1:
+When no requests need v1 anymore:
 
 ```http
 POST /es-lab-chunks-007/_delete_by_query
@@ -1039,18 +1039,18 @@ POST /es-lab-chunks-007/_delete_by_query
 }
 ```
 
-Refresh và đếm lại:
+Refresh and recount:
 
 ```http
 POST /es-lab-chunks-007/_refresh
 GET /es-lab-chunks-007/_count
 ```
 
-Expected chunk count trở về 3; cả ba chunk còn lại thuộc v2. Nếu count khác 3, kiểm tra bulk errors, delete-by-query response và version filter.
+Expected chunk count returns to 3; all three remaining chunks belong to v2. If the count differs from 3, check bulk errors, delete-by-query response, and version filters.
 
-### 12.11. Tạo read alias cho chunk index
+### 12.11. Creating a Read Alias for the Chunk Index
 
-Trong production, ứng dụng có thể đọc qua alias thay vì tên index vật lý:
+In production, applications can read through an alias instead of a physical index name:
 
 ```http
 POST /_aliases
@@ -1066,213 +1066,213 @@ POST /_aliases
 }
 ```
 
-Sau đó query alias:
+Then query the alias:
 
 ```http
 GET /knowledge-chunks-read/_count
 ```
 
-Alias giúp đổi index vật lý mà không phải thay tên trong mọi client. Với full re-embedding, tạo index generation mới, nạp và xác minh, rồi đổi alias bằng một request remove/add.
+Aliases allow changing physical indexes without renaming in every client. For full re-embedding, create a new index generation, ingest and verify, then swap the alias in a single remove/add request.
 
-## 13. Tổ chức Full Re-embedding
+## 13. Organizing Full Re-Embedding
 
-### 13.1. Khi nào cần rebuild toàn bộ?
+### 13.1. When Is a Full Rebuild Needed?
 
-Full re-embedding thường cần khi chuyển sang embedding model mới, model revision thay đổi không tương thích, dimensions thay đổi, similarity/indexing strategy thay đổi, chunker thay đổi đáng kể hoặc preprocessing/embedding template thay đổi trên toàn corpus.
+Full re-embedding is usually required when switching to a new embedding model, incompatible model revision change, dimension change, similarity/indexing strategy change, major chunker change, or preprocessing/embedding template change across the whole corpus.
 
-Nếu chỉ sửa một source, incremental update thường rẻ hơn.
+If editing only a single source, incremental updates are usually cheaper.
 
-### 13.2. Tạo index generation mới
+### 13.2. Creating a New Index Generation
 
-Ví dụ:
-- knowledge-chunks-v1: model cũ, dimensions 768.
-- knowledge-chunks-v2: model mới, dimensions 1024.
+Example:
+- knowledge-chunks-v1: old model, 768 dimensions.
+- knowledge-chunks-v2: new model, 1024 dimensions.
 
-Tạo mapping mới với dimensions đúng. Không cố index vector 1024 chiều vào field 768 chiều.
+Create a new mapping with the right dimensions. Do not attempt to index 1024-dimensional vectors into a 768-dimensional field.
 
-### 13.3. Rebuild và xác minh
+### 13.3. Rebuild and Verification
 
-Trước cutover:
-- Đếm source được xử lý và chunk được tạo.
-- Kiểm tra lỗi embedding và bulk indexing.
-- Kiểm tra dimensions trên sample.
-- So sánh retrieval trên tập query đánh giá.
-- Kiểm tra filter ACL, language, tenant.
-- Kiểm tra latency, memory và dung lượng.
-- Xác nhận source version mới nhất đã được replay.
+Before cutover:
+- Count processed sources and generated chunks.
+- Check embedding and bulk indexing errors.
+- Verify dimensions on samples.
+- Compare retrieval on an evaluation query set.
+- Verify ACL, language, and tenant filters.
+- Check latency, memory, and storage size.
+- Confirm latest source versions have been replayed.
 
-### 13.4. Alias cutover và rollback
+### 13.4. Alias Cutover and Rollback
 
-Alias cho phép chuyển reader sang index mới bằng thao tác metadata. Giữ index cũ trong khoảng rollback; nếu phát hiện vấn đề, đổi alias về index cũ.
+Aliases switch readers to the new index via a metadata operation. Keep the old index during a rollback window; if issues arise, switch the alias back to the old index.
 
-Alias cutover không tự giải quyết dual-write. Cần xử lý event phát sinh trong lúc rebuild và bảo đảm write target sau cutover được cập nhật đúng.
+Alias cutover does not automatically solve dual-writes. Handle events occurring during rebuild and ensure post-cutover write targets update properly.
 
-### 13.5. Dọn index cũ
+### 13.5. Cleaning Up Old Indexes
 
-Chỉ xóa index cũ sau khi thời gian rollback kết thúc, không còn reader sử dụng index cũ, snapshot/backup phù hợp đã được xác nhận nếu cần, chất lượng index mới ổn định và các job đồng bộ/alias đã được kiểm tra.
+Delete old indexes only after the rollback window closes, no readers still use the old index, appropriate snapshots/backups are confirmed if required, quality on the new index is stable, and sync/alias jobs are verified.
 
-## 14. Chất lượng Chunk và Embedding
+## 14. Chunk and Embedding Quality
 
-### 14.1. Đánh giá retrieval, không chỉ kiểm tra index
+### 14.1. Evaluate Retrieval, Not Just Indexing
 
-Index thành công không chứng minh chunking tốt. Cần một tập câu hỏi có relevance labels hoặc kết quả mong đợi.
+Successful indexing does not prove good chunking. You need a question set with relevance labels or expected results.
 
-Đo:
-- Recall@k: có tìm thấy chunk liên quan trong top-k không.
-- Precision@k: bao nhiêu kết quả top-k thực sự liên quan.
-- MRR: vị trí của kết quả liên quan đầu tiên.
-- NDCG: chất lượng thứ tự khi có relevance grade.
-- Citation accuracy: nguồn/trang/section có đúng không.
-- Context completeness: chunk có đủ thông tin để trả lời không.
+Measure:
+- Recall@k: are relevant chunks found in top-k?
+- Precision@k: how many top-k results are actually relevant?
+- MRR: position of the first relevant result.
+- NDCG: ordering quality with graded relevance.
+- Citation accuracy: are source/page/section accurate?
+- Context completeness: do chunks contain enough information to answer?
 
-### 14.2. Phân tích lỗi theo chunk boundary
+### 14.2. Error Analysis by Chunk Boundary
 
-Khi query không tìm được câu trả lời:
-- Kiểm tra nội dung có bị parser bỏ sót không.
-- Câu trả lời có nằm ở ranh giới hai chunk không.
-- Chunk có thiếu heading/context không.
-- Chunk size có quá nhỏ hoặc quá lớn không.
-- Overlap có đủ để giữ ngữ cảnh không.
-- Có filter sai source version hoặc ACL không.
-- Embedding model có phù hợp ngôn ngữ/domain không.
+When queries fail to find answers:
+- Check if the parser missed content.
+- Did the answer sit across a boundary between two chunks?
+- Did the chunk lack heading/context?
+- Is chunk size too small or too large?
+- Is overlap enough to preserve context?
+- Were wrong source versions or ACLs filtered?
+- Does the embedding model fit the language/domain?
 
-Đừng thay model ngay nếu lỗi thực chất đến từ extraction hoặc chunk boundary.
+Do not switch models immediately if the root cause is extraction or chunk boundaries.
 
-### 14.3. Duplicate chunks
+### 14.3. Duplicate Chunks
 
-Overlap tạo ra đoạn gần trùng là bình thường ở một mức độ. Nhưng quá nhiều duplicate có thể khiến top-k bị chiếm bởi các chunk liền kề cùng nội dung.
+Overlap creating near-duplicate passages is normal to a degree. Too many duplicates, however, can crowd top-k with adjacent chunks holding identical content.
 
-Có thể giảm overlap, dedupe exact content hash, giới hạn số chunk cùng source trong top-k, gom kết quả theo source trước khi chọn context hoặc mở rộng chunk sau retrieval thay vì index đoạn quá lớn.
+You can reduce overlap, dedupe exact content hashes, cap chunks per source in top-k, group results by source before selecting context, or expand chunks post-retrieval instead of indexing overly large passages.
 
-### 14.4. Reranking và neighbor expansion
+### 14.4. Reranking and Neighbor Expansion
 
-Một pipeline RAG có thể:
-1. Truy xuất top-k chunk bằng vector/hybrid search.
-2. Loại duplicate và giới hạn số chunk mỗi source.
-3. Rerank bằng model chuyên dụng nếu cần.
-4. Lấy neighbor chunk hoặc section đầy đủ.
-5. Đưa context và citation vào prompt.
+A RAG pipeline can:
+1. Retrieve top-k chunks via vector/hybrid search.
+2. Deduplicate and limit chunks per source.
+3. Rerank with a dedicated model if needed.
+4. Fetch neighbor chunks or the full section.
+5. Pass context and citations into the prompt.
 
-Chunking tốt làm bước retrieval hiệu quả; neighbor expansion giúp phục hồi mạch văn khi câu trả lời trải qua nhiều chunk.
+Good chunking makes retrieval effective; neighbor expansion restores narrative flow when an answer spans multiple chunks.
 
-## 15. Bảo mật và vòng đời dữ liệu
+## 15. Security and Data Lifecycle
 
-### 15.1. ACL phải theo tới chunk
+### 15.1. ACLs Must Follow Every Chunk
 
-Nếu source chỉ được nhóm A đọc, tất cả chunk của source đó phải có ACL tương ứng. Nếu quyền thay đổi, cần cập nhật mọi chunk hoặc có cơ chế filter đảm bảo không trả chunk cũ.
+If a source is readable only by group A, all chunks of that source must carry matching ACLs. When permissions change, update every chunk or have a filtering mechanism preventing stale chunks from being returned.
 
-Không lấy kết quả vector rồi mới kiểm tra quyền ở frontend. Quyền phải được áp dụng trong backend query trước khi nội dung được đưa vào prompt hoặc trả cho client.
+Do not fetch vector results and check permissions only in the frontend. Permissions must be enforced in backend queries before content enters a prompt or is returned to clients.
 
-### 15.2. Xóa và retention
+### 15.2. Deletion and Retention
 
-Xóa source có thể kéo theo chunk documents, vector data, cache retrieval, bản sao trong index generation cũ, embedding job đang chờ và bản export/index summary liên quan.
+Deleting a source may entail cleaning up chunk documents, vector data, retrieval caches, copies in old index generations, pending embedding jobs, and related exports/index summaries.
 
-Dùng tombstone/status để ngăn retrieval ngay lập tức, sau đó dọn dữ liệu theo retention policy. Cần có audit trail để biết source nào bị xóa và job nào đã xử lý.
+Use a tombstone/status to block retrieval immediately, then purge data per retention policies. Maintain an audit trail recording which sources were deleted and which jobs processed them.
 
-### 15.3. Source URI và quyền truy cập
+### 15.3. Source URIs and Access Permissions
 
-Không lưu public URL tạm thời hoặc signed URL có thời hạn dài trong chunk nếu không cần. Lưu source key ổn định; backend kiểm tra quyền rồi tạo link truy cập phù hợp.
+Do not store temporary public URLs or long-lived signed URLs inside chunks unless necessary. Store stable source keys; the backend checks permissions and generates appropriate access links.
 
-### 15.4. Dữ liệu cá nhân trong embedding
+### 15.4. Personal Data in Embeddings
 
-Embedding không phải dữ liệu đã ẩn danh. Không đưa thông tin nhạy cảm vào embedding input nếu chính sách dữ liệu không cho phép. Áp dụng masking/redaction trước embedding nếu nghiệp vụ yêu cầu, đồng thời giữ rõ quy tắc để citation không làm lộ nội dung đã che.
+Embeddings are not anonymized data. Do not feed sensitive information into embedding inputs unless permitted by data policy. Apply masking/redaction before embedding if required by business rules, while keeping clear rules so citations do not leak redacted content.
 
-## 16. Hiệu năng và chi phí
+## 16. Performance and Cost
 
-### 16.1. Số chunk quyết định chi phí
+### 16.1. Chunk Count Drives Cost
 
-Nếu tài liệu có N token, chunk size C và overlap O, số chunk xấp xỉ tăng theo phần token hữu ích mỗi chunk là C-O. Overlap càng lớn, số chunk càng tăng.
+If a document has N tokens, chunk size C, and overlap O, chunk count grows roughly inversely with useful tokens per chunk (C - O). Larger overlap increases chunk count.
 
-Số chunk tăng làm tăng số lần gọi embedding, số vector và graph/index structures, dung lượng metadata, thời gian bulk indexing/refresh và chi phí truy vấn/merge kết quả.
+More chunks increase embedding API calls, vector counts and graph/index structures, metadata storage, bulk indexing/refresh time, and query/merge costs.
 
-### 16.2. Ước lượng vector storage
+### 16.2. Estimating Vector Storage
 
-Một vector float32 có D dimensions cần khoảng D × 4 byte cho phần giá trị thô, chưa tính HNSW graph, metadata, segment, replicas và overhead khác.
+One float32 vector with D dimensions takes roughly D × 4 bytes for raw values alone, excluding HNSW graphs, metadata, segments, replicas, and other overhead.
 
-Ví dụ 1 triệu vector 768 chiều:
-- Phần vector thô xấp xỉ 1,000,000 × 768 × 4 byte.
-- Con số thực tế trên disk/heap có thể cao hơn đáng kể do cấu trúc ANN và các bản sao.
+Example for 1 million 768-dimensional vectors:
+- Raw vectors roughly 1,000,000 × 768 × 4 bytes.
+- Actual disk/heap footprint can be significantly higher due to ANN structures and replicas.
 
-Đây là ước lượng thô để lập ngân sách; hãy benchmark trên mapping, phiên bản và hardware thật.
+This is a rough budgeting estimate; benchmark on real mappings, versions, and hardware.
 
-### 16.3. Tối ưu pipeline indexing
+### 16.3. Optimizing the Indexing Pipeline
 
-- Batch embedding theo giới hạn token/request.
-- Dùng Bulk API cho nhiều chunk.
-- Hạn chế refresh trong lúc ingest lớn.
-- Chọn số shard theo dung lượng và concurrency.
-- Giữ metadata vừa đủ.
-- Tránh index các field không cần search/sort/aggregation.
-- Theo dõi merge, disk watermark và heap.
-- Throttle job re-embedding để không cạnh tranh tài nguyên với search traffic.
+- Batch embeddings within token/request limits.
+- Use the Bulk API for multiple chunks.
+- Limit refreshes during large ingests.
+- Size shard counts for storage and concurrency.
+- Keep metadata lean.
+- Avoid indexing fields not needed for search/sort/aggregation.
+- Monitor merges, disk watermarks, and heap.
+- Throttle re-embedding jobs so they do not contend with search traffic.
 
-### 16.4. Tách workload
+### 16.4. Separating Workloads
 
-Với corpus lớn, có thể tách source registry, chunk/vector index, raw object storage, embedding job queue và evaluation dataset/metrics.
+For large corpora, you can separate the source registry, chunk/vector index, raw object storage, embedding job queue, and evaluation dataset/metrics.
 
-Tách workload giúp mở rộng độc lập, nhưng cần xử lý consistency và observability giữa các thành phần.
+Separating workloads allows independent scaling, though it requires managing consistency and observability across components.
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Embedding request bị từ chối | Chunk vượt token limit | Đếm token bằng tokenizer đúng model và chia lại |
-| Retrieval bỏ sót câu trả lời | Chunk quá lớn/nhỏ hoặc boundary cắt ý | Kiểm tra chunk và thử strategy khác |
-| Kết quả không có citation | Thiếu source_id/page/heading metadata | Bổ sung provenance trong chunk |
-| Chunk cũ vẫn xuất hiện sau update | Không xóa version cũ hoặc stale chunk | Filter active version và cleanup theo source/version |
-| Document ngắn lại nhưng chunk cuối vẫn còn | Chỉ overwrite các ID hiện có | Xóa chunk cũ dư hoặc dùng generation mới |
-| Vector dimension mismatch | Mapping và model không cùng dimensions | Tạo index/mapping đúng hoặc re-embed |
-| Vector từ hai model trộn lẫn | Thiếu model version metadata | Tách index/field hoặc filter model generation |
-| Source active trước khi đủ chunks | Activate quá sớm | Chỉ cập nhật manifest sau validation |
-| Job retry tạo duplicate | ID không deterministic | Dùng ID ổn định và thao tác idempotent |
-| Job cũ ghi đè source mới | Concurrent update không có version guard | Serialize theo source hoặc optimistic concurrency |
-| ACL bị stale ở chunk | Source permission đổi nhưng chunk chưa cập nhật | Đồng bộ ACL và filter backend |
-| Index mới thiếu event trong rebuild | Không capture thay đổi trong thời gian snapshot | Replay change log trước cutover |
-| Alias swap gây lỗi đọc | Index mới chưa được xác minh hoặc mapping không tương thích | Validate trước cutover, giữ rollback |
-| Heap/disk tăng nhanh | Chunk quá nhỏ, overlap lớn hoặc quá nhiều metadata | Điều chỉnh chunking và mapping |
-| Citation sai trang | Offset/page mapping mất khi normalize | Giữ provenance từ extractor và kiểm tra offset |
-| Duplicate top-k | Overlap lớn hoặc chunk lân cận tương tự | Dedupe, diversify theo source và giảm overlap |
+| Embedding request rejected | Chunk exceeds token limit | Count tokens with model's tokenizer and re-split |
+| Retrieval misses answers | Chunks too large/small or boundaries cut ideas | Inspect chunks and try another strategy |
+| Results lack citations | Missing source_id/page/heading metadata | Add provenance to chunks |
+| Old chunks still appear after updates | Failed to delete old version or stale chunks | Filter active version and clean up by source/version |
+| Document shrunk yet trailing chunks remain | Only overwrote existing IDs | Delete leftover old chunks or use new generation |
+| Vector dimension mismatch | Mapping and model dimensions disagree | Create matching index/mapping or re-embed |
+| Vectors from two models mixed | Missing model version metadata | Separate indexes/fields or filter model generation |
+| Source active before all chunks arrive | Activated too early | Update manifest only after validation |
+| Job retry creates duplicates | Non-deterministic IDs | Use deterministic IDs and idempotent operations |
+| Old job overwrites newer source | Concurrent updates lack version guard | Serialize by source or use optimistic concurrency |
+| Stale ACLs on chunks | Source permissions changed without updating chunks | Sync ACLs and filter in backend |
+| New index misses events during rebuild | No change capture during rebuild window | Replay change log before cutover |
+| Alias swap causes read errors | New index unverified or incompatible mapping | Validate before cutover, retain rollback |
+| Heap/disk grows rapidly | Chunks too small, huge overlap, or excessive metadata | Tune chunking and mappings |
+| Wrong page numbers in citations | Offset/page mapping lost during normalization | Keep provenance from extractor and verify offsets |
+| Duplicate top-k results | Large overlap or similar adjacent chunks | Dedupe, diversify by source, and reduce overlap |
 
-### Checklist trước khi đưa chunking/embedding vào production
+### Pre-Production Checklist for Chunking/Embedding
 
 ```text
-[ ] Chunker dùng tokenizer đúng với embedding model?
-[ ] Ranh giới heading/paragraph/table/code được giữ phù hợp?
-[ ] Chunk size và overlap đã được benchmark?
-[ ] Embedding input được lưu/hash riêng với text hiển thị?
-[ ] Mỗi chunk có source_id và source_version?
-[ ] Có page/heading/offset để tạo citation?
-[ ] Chunk ID deterministic và retry idempotent?
-[ ] Model, revision, dimensions và chunker version được lưu?
-[ ] ACL được denormalize và filter ở backend?
-[ ] Update xử lý chunk cũ dư khi source ngắn lại?
-[ ] Source chỉ active sau khi đủ chunk và vector hợp lệ?
-[ ] Có retry/backoff/dead-letter cho embedding failures?
-[ ] Có version guard cho update đồng thời?
-[ ] Full rebuild có change capture/replay và alias rollback?
-[ ] Đã đánh giá Recall@k, MRR, citation accuracy?
-[ ] Đã benchmark vector storage, heap, disk và refresh?
-[ ] Quy trình xóa source bao gồm chunk, cache và job đang chờ?
+[ ] Does the chunker use a tokenizer matching the embedding model?
+[ ] Are heading/paragraph/table/code boundaries preserved appropriately?
+[ ] Have chunk size and overlap been benchmarked?
+[ ] Is embedding input stored/hashed separately from display text?
+[ ] Does every chunk have source_id and source_version?
+[ ] Are page/heading/offset fields present for citations?
+[ ] Are chunk IDs deterministic and retries idempotent?
+[ ] Are model, revision, dimensions, and chunker version stored?
+[ ] Are ACLs denormalized and filtered in the backend?
+[ ] Do updates clean up leftover chunks when a source shrinks?
+[ ] Is a source marked active only after all chunks and valid vectors succeed?
+[ ] Are retries/backoff/dead-letter handling in place for embedding failures?
+[ ] Is there a version guard for concurrent updates?
+[ ] Does full rebuild include change capture/replay and alias rollback?
+[ ] Have Recall@k, MRR, and citation accuracy been evaluated?
+[ ] Have vector storage, heap, disk, and refresh been benchmarked?
+[ ] Does source deletion cover chunks, caches, and pending jobs?
 ```
 
-## 18. Tích hợp Java / Spring Data Elasticsearch
+## 18. Java / Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java, nên tách pipeline xử lý nguồn khỏi request tìm kiếm trực tuyến. Search API chỉ truy xuất chunk đã sẵn sàng; một ingestion worker chịu trách nhiệm trích xuất, chunking, embedding và indexing.
+In Java applications, separate the source processing pipeline from online search requests. The Search API should only retrieve ready chunks; an ingestion worker handles extraction, chunking, embedding, and indexing.
 
-Một cấu trúc component có thể gồm:
-- SourceIngestionService: nhận source event, quản lý source version và trạng thái.
-- DocumentExtractor: trích xuất text/structure từ PDF, HTML, DOCX hoặc Markdown.
-- TextNormalizer: chuẩn hóa whitespace, Unicode và nội dung không cần thiết.
-- ChunkingStrategy: tạo chunk cùng heading/offset metadata.
-- EmbeddingClient: gọi model embedding theo batch.
-- ChunkRepository: bulk index, tìm và xóa chunk theo source/version.
-- SourceRepository: quản lý source manifest, active version và ACL.
-- ReembeddingJob: rebuild theo model/chunker generation.
-- RetrievalService: vector/hybrid retrieval và lấy provenance.
+A component layout might include:
+- SourceIngestionService: receives source events, manages source versions and states.
+- DocumentExtractor: extracts text/structure from PDF, HTML, DOCX, or Markdown.
+- TextNormalizer: normalizes whitespace, Unicode, and removes unnecessary content.
+- ChunkingStrategy: produces chunks with heading/offset metadata.
+- EmbeddingClient: invokes the embedding model in batches.
+- ChunkRepository: bulk indexes, searches, and deletes chunks by source/version.
+- SourceRepository: manages source manifests, active versions, and ACLs.
+- ReembeddingJob: rebuilds per model/chunker generation.
+- RetrievalService: performs vector/hybrid retrieval and fetches provenance.
 
-### 18.1. DTO cho chunk
+### 18.1. Chunk DTO
 
-Một DTO có thể chứa:
+A DTO can contain:
 - chunkId
 - sourceId
 - sourceVersion
@@ -1290,9 +1290,9 @@ Một DTO có thể chứa:
 - accessGroups
 - embedding
 
-Không buộc DTO domain phải giống hệt Elasticsearch mapping. Có thể dùng document model riêng cho persistence và domain model cho ingestion/retrieval.
+Do not force the domain DTO to mirror the Elasticsearch mapping identically. You can use a separate document model for persistence and a domain model for ingestion/retrieval.
 
-### 18.2. Gọi embedding theo batch
+### 18.2. Batch Embedding Invocation
 
 Pseudo flow:
 
@@ -1317,98 +1317,97 @@ List<ChunkDocument> documents = combine(
 chunkRepository.bulkIndex(documents);
 ```
 
-Đây là pseudo code để thể hiện thứ tự xử lý; tên class/method cần điều chỉnh theo implementation thực tế. Trước khi ghép vector, kiểm tra số kết quả bằng số input và dimensions của từng vector.
+This is pseudocode illustrating processing order; adjust class/method names to your actual implementation. Before assembling vectors, verify that the result count matches the input count and check dimensions of each vector.
 
-### 18.3. Lưu trạng thái source
+### 18.3. Tracking Source Status
 
-Source manifest có thể có trạng thái:
-- pending: mới nhận sự kiện.
-- extracting: đang trích xuất.
-- chunking: đang chia đoạn.
-- embedding: đang gọi model.
-- indexing: đang ghi chunks.
-- active: version đã sẵn sàng cho retrieval.
-- failed: xử lý thất bại.
-- deleted: nguồn đã bị thu hồi.
+The source manifest can track statuses:
+- pending: event just received.
+- extracting: currently extracting.
+- chunking: currently chunking.
+- embedding: calling model.
+- indexing: writing chunks.
+- active: version ready for retrieval.
+- failed: processing failed.
+- deleted: source revoked.
 
-Không chuyển active trước khi hoàn tất validation. Nếu lỗi ở giữa, giữ version cũ active cho tới khi version mới sẵn sàng nếu nghiệp vụ cần tính liên tục.
+Do not transition to active before completing validation. If an error occurs mid-way, keep the old version active until the new version is ready if business requires continuity.
 
-### 18.4. Spring Data Elasticsearch và Java API Client
+### 18.4. Spring Data Elasticsearch and Java API Client
 
-Spring Data Elasticsearch cung cấp repository/operations cho thao tác document và search; các phiên bản khác nhau có API builder khác nhau. Với vector field và query mới, có thể cần native query hoặc Elasticsearch Java API Client tùy phiên bản.
+Spring Data Elasticsearch provides repositories/operations for document actions and search; builder APIs vary across versions. For newer vector fields and queries, native queries or the Elasticsearch Java API Client may be needed depending on version.
 
-Nên:
-- Khóa phiên bản Spring Data tương thích với Elasticsearch cluster.
-- Kiểm tra mapping thực tế sau khi tạo index.
-- Dùng bulk operations cho chunk batch.
-- Xử lý item-level bulk errors.
-- Không giả định repository saveAll tự quản lý lifecycle embedding.
-- Viết integration test với Elasticsearch version tương thích.
-- Giữ logic chunking/model invocation ở service layer, không nhúng vào entity callback khó kiểm soát.
+Recommended practices:
+- Pin a Spring Data version compatible with your Elasticsearch cluster.
+- Verify the actual mapping after index creation.
+- Use bulk operations for chunk batches.
+- Handle item-level bulk errors.
+- Do not assume repository `saveAll` manages embedding lifecycle automatically.
+- Write integration tests against a compatible Elasticsearch version.
+- Keep chunking/model invocation logic in the service layer rather than hiding it in hard-to-control entity callbacks.
 
-### 18.5. Integration tests cần có
+### 18.5. Required Integration Tests
 
-- Source mới tạo đúng số chunk.
-- Cùng source version chạy lại không tạo duplicate.
-- Nội dung thay đổi làm chunk/hash và vector được cập nhật.
-- Source ngắn lại không để lại chunk dư.
-- Model version/dimensions mới không bị ghi vào mapping cũ.
-- Job cũ không ghi đè version mới.
-- ACL update áp dụng tới mọi chunk.
-- Delete source loại chunk khỏi retrieval.
-- Bulk partial failure không activate source.
-- Alias cutover có thể rollback.
-- Citation trả đúng source, page và heading.
+- New source creates the expected chunk count.
+- Re-running the same source version produces no duplicates.
+- Content changes update chunks/hashes and vectors.
+- Shrinking source leaves no leftover chunks.
+- New model version/dimensions cannot be written into old mappings.
+- Older jobs cannot overwrite newer versions.
+- ACL updates propagate to all chunks.
+- Deleting a source removes its chunks from retrieval.
+- Partial bulk failures do not activate the source.
+- Alias cutover can be rolled back.
+- Citations return accurate source, page, and heading.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao cần chia tài liệu trước khi tạo embedding?
-2. Fixed-size chunking khác structure-aware chunking như thế nào?
-3. Vì sao chunk size phải tính theo token?
-4. Overlap giúp gì và gây chi phí gì?
-5. Khi nào nên giữ nguyên heading path trong embedding input?
-6. Vì sao bảng cần lặp header khi chia thành nhiều chunk?
-7. Source record và chunk record khác nhau ở trách nhiệm nào?
-8. Vì sao cần denormalize ACL metadata vào chunk?
-9. Parent-child join có phải lựa chọn mặc định cho chunk retrieval không?
-10. Tại sao phải lưu embedding model và dimensions?
-11. Những thay đổi nào làm embedding trở nên stale?
-12. source_version khác content_hash như thế nào?
-13. Vì sao chunk ID cần deterministic?
-14. Điều gì xảy ra nếu tài liệu giảm từ 10 chunk còn 7 mà không xóa chunk cũ?
-15. Delete-then-insert và insert-then-delete có trade-off gì?
-16. Source manifest active version giúp điều gì và có giới hạn gì?
-17. Vì sao đổi dimensions thường cần index mới?
-18. Tại sao cần change capture/replay khi rebuild corpus?
-19. Vì sao bulk HTTP 200 chưa đủ để đánh dấu source active?
-20. Cần đánh giá những metric nào để biết chunking có hiệu quả?
+1. Why must documents be split before generating embeddings?
+2. How does fixed-size chunking differ from structure-aware chunking?
+3. Why must chunk size be measured in tokens?
+4. What does overlap help with and what costs does it add?
+5. When should heading paths be preserved in embedding inputs?
+6. Why do tables need headers repeated when split across multiple chunks?
+7. How do Source records and Chunk records differ in responsibility?
+8. Why must ACL metadata be denormalized onto chunks?
+9. Is parent-child join the default choice for chunk retrieval?
+10. Why must embedding model and dimensions be stored?
+11. What changes cause embeddings to become stale?
+12. How does source_version differ from content_hash?
+13. Why must chunk IDs be deterministic?
+14. What happens if a document shrinks from 10 chunks to 7 without deleting old chunks?
+15. What trade-offs exist between delete-then-insert and insert-then-delete?
+16. What does the source manifest active version accomplish and what are its limits?
+17. Why does changing dimensions usually require a new index?
+18. Why is change capture/replay needed when rebuilding a corpus?
+19. Why is a bulk HTTP 200 not enough to mark a source active?
+20. Which metrics should be evaluated to verify chunking effectiveness?
 
-**Đáp án định hướng:**
+**Guiding answers:**
 
-1. Để mỗi vector đại diện một đơn vị nội dung đủ tập trung và nằm trong token limit.
-2. Fixed-size dùng độ dài; structure-aware giữ heading/paragraph/table/code boundary.
-3. Model giới hạn input bằng token, không phải số ký tự.
-4. Giữ ngữ cảnh ở ranh giới; tăng số chunk, vector và duplicate.
-5. Khi đoạn văn sẽ mơ hồ nếu tách khỏi section chứa nó.
-6. Để mỗi chunk bảng vẫn hiểu ý nghĩa của các cột.
-7. Source giữ metadata/version/URI/trạng thái; chunk giữ text/vector/vị trí để retrieval.
-8. Vì vector query trên chunk index không tự join source index.
-9. Không; chunk độc lập + source_id và metadata denormalized thường đơn giản hơn.
-10. Để biết vector thuộc không gian model nào và tránh so sánh không tương thích.
-11. Nội dung, chunker, preprocessing, embedding template hoặc model/revision thay đổi.
-12. Version nhận diện lần phát hành; hash nhận diện nội dung theo một biểu diễn xác định.
-13. Để retry idempotent, ghi đè đúng chunk và xóa version có phạm vi.
-14. Chunk 7–9 vẫn tồn tại và có thể trả về nội dung cũ.
-15. Delete-first có khoảng trống; insert-first có giai đoạn duplicate và cần version filter.
-16. Xác định version được phục vụ; vector query toàn corpus cần cơ chế áp dụng active version hiệu quả.
-17. Field vector có dimensions cố định theo mapping và model mới có thể tạo vector khác chiều.
-18. Để không mất các thay đổi nguồn phát sinh trong lúc rebuild.
-19. Bulk có thể có item lỗi dù HTTP thành công; cần kiểm tra từng item.
-20. Recall@k, Precision@k, MRR, NDCG, citation accuracy, context completeness và chi phí.
+1. So each vector represents a focused content unit and stays within token limits.
+2. Fixed-size uses length; structure-aware preserves heading/paragraph/table/code boundaries.
+3. Models limit inputs by tokens, not character counts.
+4. Preserves boundary context; increases chunk count, vectors, and duplicates.
+5. When a passage would become ambiguous if separated from its containing section.
+6. So each table chunk still conveys column meanings.
+7. Source holds metadata/version/URI/status; chunk holds text/vector/position for retrieval.
+8. Because vector queries on the chunk index do not automatically join the source index.
+9. No; independent chunks + source_id and denormalized metadata are usually simpler.
+10. To know which model space a vector belongs to and avoid incompatible comparisons.
+11. Content, chunker, preprocessing, embedding template, or model/revision changes.
+12. Version identifies a release; hash identifies content under a defined representation.
+13. For idempotent retries, overwriting exact chunks, and scoped version deletion.
+14. Chunks 7–9 still remain and can return outdated content.
+15. Delete-first creates availability gaps; insert-first creates a duplicate window requiring version filters.
+16. Identifies the served version; corpus-wide vector queries need an efficient mechanism to enforce active versions.
+17. Vector fields have fixed mapped dimensions, and new models may produce different dimensions.
+18. To avoid losing source updates occurring while rebuilding.
+19. Bulk can contain item-level errors despite HTTP success; inspect every item.
+20. Recall@k, Precision@k, MRR, NDCG, citation accuracy, context completeness, and cost.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Chunking quyết định đơn vị nội dung mà vector search có thể tìm thấy; provenance giúp kết quả quay về đúng nguồn; versioning và update strategy giữ embedding đồng bộ với tài liệu.** Chia theo cấu trúc khi có heading/table/code, dùng token budget thay vì ký tự, và chọn overlap bằng thử nghiệm. Mỗi chunk nên có source ID, source version, vị trí, hash, chunker version và embedding model metadata.
+**Chunking defines the unit of content vector search can find; provenance traces results back to the right source; versioning and update strategies keep embeddings synchronized with documents.** Split by structure when headings/tables/code exist, use token budgets rather than characters, and tune overlap experimentally. Every chunk should carry source ID, source version, position, hash, chunker version, and embedding model metadata.
 
-Với thay đổi nhỏ, xử lý incremental theo source/version và chỉ tạo lại vector khi embedding input thay đổi. Với model hoặc dimensions mới, tạo index generation mới, re-embed, xác minh rồi chuyển alias; giữ đường rollback và replay các event phát sinh trong lúc rebuild. Trong Java/Spring Data Elasticsearch, tách ingestion worker khỏi retrieval request, kiểm tra bulk item-level errors, chỉ activate source sau validation và luôn áp dụng ACL trên chunk trước khi đưa nội dung vào context.
-
+For small edits, process incrementally by source/version and regenerate vectors only when embedding inputs change. For new models or dimensions, create a new index generation, re-embed, verify, and swap aliases; keep a rollback path and replay events accrued during rebuild. In Java/Spring Data Elasticsearch, decouple ingestion workers from retrieval requests, inspect bulk item-level errors, activate sources only after validation, and always enforce ACLs on chunks before feeding content into context.

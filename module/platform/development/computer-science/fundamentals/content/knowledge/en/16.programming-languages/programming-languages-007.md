@@ -1,8 +1,8 @@
-# Kiểu hàm, giá trị hàm và đóng gói môi trường bằng closure
+# Function Types, Function Values, and Capturing Environments with Closures
 
-## 1. Hàm không chỉ là một khối lệnh có tên
+## 1. Functions Are More Than Named Blocks of Code
 
-Xét chương trình Python:
+Consider this Python program:
 
 ~~~python
 def square(x: int) -> int:
@@ -14,109 +14,109 @@ print(square(4))  # 16
 print(f(4))       # 16
 ~~~
 
-Ở đây, `square` không chỉ là “tên của một đoạn code”. Sau khi `def` được thực thi, tên `square` được liên kết với **một đối tượng hàm**. Lệnh `f = square` gán một tên khác cho cùng đối tượng hàm; nó **không gọi hàm**. Chỉ khi xuất hiện `f(4)` hoặc `square(4)`, hàm mới được gọi với đối số 4.
+Here, `square` is not just "the name of a block of code". After `def` executes, the name `square` is bound to **a function object**. The statement `f = square` binds another name to that same function object; it **does not call the function**. Only when `f(4)` or `square(4)` appears is the function invoked with argument 4.
 
-Quan sát tưởng chừng đơn giản này dẫn tới ba khái niệm quan trọng trong lý thuyết ngôn ngữ lập trình:
+This seemingly simple observation leads to three foundational concepts in programming language theory:
 
-1. **Kiểu hàm (function type):** mô tả hàm nhận những loại đối số nào và trả kết quả thuộc loại nào; trong những hệ kiểu phong phú, còn có thể diễn đạt tác dụng phụ và ràng buộc khác.
-2. **Giá trị hàm (function value):** hàm được sử dụng như dữ liệu, có thể được gán cho tên, truyền làm đối số, lưu trong cấu trúc dữ liệu hoặc trả về từ một hàm khác.
-3. **Closure (bao đóng):** một giá trị hàm có thể mang theo **môi trường từ vựng** chứa những liên kết cần thiết để thân hàm tiếp tục hoạt động ngay cả khi phạm vi tạo ra nó đã kết thúc.
+1. **Function type:** describes what argument types a function accepts and what result type it returns; in richer type systems, it can also express side effects and other constraints.
+2. **Function value:** a function treated as data—assigned to names, passed as arguments, stored in data structures, or returned from other functions.
+3. **Closure:** a function value that carries along the **lexical environment** containing bindings its body needs to keep working even after the enclosing scope that created it has finished.
 
-Chủ đề này nằm trong chương **Ngôn ngữ lập trình** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Nó kết nối kiểu dữ liệu, logic, biểu diễn thông tin, phạm vi tên, trạng thái chương trình, độ phức tạp, thiết kế API và những vấn đề thực tế như callback trong giao diện, xử lý sự kiện, middleware, giao dịch và lập trình bất đồng bộ.
+This topic belongs to the **Programming Languages** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It connects data types, logic, information representation, name scope, program state, complexity, API design, and practical concerns like UI callbacks, event handling, middleware, transactions, and asynchronous programming.
 
-### 1.1. Phân biệt bốn thao tác dễ nhầm
+### 1.1. Distinguish Four Easily Confused Operations
 
 ~~~python
 def twice(x):
     return 2 * x
 
-name = twice          # 1. Gán một giá trị hàm
-result = twice(3)     # 2. Gọi hàm, nhận số 6
-functions = [twice]   # 3. Lưu giá trị hàm vào list
-other = functions[0]  # 4. Lấy giá trị hàm rồi gán cho tên khác
+name = twice          # 1. Assign a function value
+result = twice(3)     # 2. Call the function, receiving 6
+functions = [twice]   # 3. Store the function value in a list
+other = functions[0]  # 4. Retrieve the function value and bind another name
 
 print(other(5))       # 10
 print(result)         # 6
 ~~~
 
-| Biểu thức | Đang nói tới | Kết quả quan sát |
+| Expression | Refers to | Observed result |
 | --- | --- | --- |
-| `twice` | Giá trị hàm | Có thể gán/truyền mà chưa thực thi thân hàm |
-| `twice(3)` | Lời gọi hàm | Tính và trả số 6 |
-| `[twice]` | List chứa hàm | Không tự gọi `twice` |
-| `functions[0](5)` | Lấy một hàm từ list rồi gọi | Trả số 10 |
+| `twice` | Function value | Can be assigned/passed without executing body |
+| `twice(3)` | Function call | Evaluates and returns 6 |
+| `[twice]` | List containing function | Does not invoke `twice` |
+| `functions[0](5)` | Retrieve a function from list, then call | Returns 10 |
 
-Dấu ngoặc tròn trong lời gọi là một chi tiết **ngữ nghĩa thiết yếu**. Đem `callback()` truyền cho API trong khi API cần **một callback để gọi sau** có thể khiến hàm chạy quá sớm.
+Parentheses in a call are a **crucial semantic detail**. Passing `callback()` to an API expecting **a callback to invoke later** runs the function prematurely.
 
-### 1.2. Kết quả học tập
+### 1.2. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Đọc và viết kiểu hàm ở dạng `A → B` hoặc `(A,B) → C` và đối chiếu với chữ ký code.
-- Nhận ra một giá trị hàm là dữ liệu có thể truyền/nhận, không đồng nhất với kết quả gọi hàm.
-- Giải thích **hàm bậc cao** và các ví dụ `map`, `filter`, `sorted(key=...)`, callback và dependency injection.
-- Xác định **biến tự do, biến cục bộ, môi trường từ vựng** và quá trình tạo closure.
-- Lần vết closure đọc và cập nhật trạng thái qua nhiều lần gọi; phân biệt `nonlocal`, mutation và rebinding.
-- Hiểu **capture**, **late binding**, thời gian sống đối tượng và các khác biệt Python/JavaScript/C.
-- Lựa chọn cách thiết kế closure để kiểm thử được, tránh trạng thái chia sẻ ngoài ý muốn, hiểu giới hạn về hiệu năng và đồng thời.
+- Read and write function types in forms like `A → B` or `(A,B) → C` and match them to code signatures.
+- Recognize function values as passable/storable data distinct from call results.
+- Explain **higher-order functions** and examples such as `map`, `filter`, `sorted(key=...)`, callbacks, and dependency injection.
+- Identify **free variables, bound/local variables, lexical environments**, and closure creation.
+- Trace closures reading and updating state across calls; distinguish `nonlocal`, mutation, and rebinding.
+- Understand **capture**, **late binding**, object lifetimes, and differences across Python, JavaScript, and C.
+- Design testable closures, avoid unintended shared state, and understand performance and concurrency limits.
 
-## 2. Kiểu hàm: mô tả hợp đồng đầu vào–đầu ra
+## 2. Function Types: Describing Input–Output Contracts
 
-Trong toán học, một hàm `f` ánh xạ giá trị từ tập `A` sang tập `B`:
+In mathematics, a function `f` maps values from set `A` to set `B`:
 
 \[
 f:A\rightarrow B.
 \]
 
-Trong ngôn ngữ lập trình, cách ký hiệu tương tự được dùng cho **kiểu hàm**:
+In programming languages, similar notation expresses a **function type**:
 
 \[
 A\rightarrow B.
 \]
 
-Nó thường được đọc là “một hàm nhận đầu vào thuộc kiểu `A` và tạo kết quả thuộc kiểu `B`”.
+It reads as "a function accepting an input of type `A` and producing a result of type `B`".
 
-Ví dụ, hàm tăng một số nguyên:
+For example, a function incrementing an integer:
 
 ~~~python
 def increment(x: int) -> int:
     return x + 1
 ~~~
 
-Được hình dung bằng kiểu:
+is represented as:
 
 \[
 Int\rightarrow Int.
 \]
 
-Nếu hàm nhận hai đối số `int` và trả một `bool`:
+If a function takes two `int` arguments and returns a `bool`:
 
 ~~~python
 def is_greater(a: int, b: int) -> bool:
     return a > b
 ~~~
 
-Có thể mô tả dạng:
+it can be written:
 
 \[
 (Int,Int)\rightarrow Bool.
 \]
 
-**Chú ý:** ký hiệu kiểu hàm là mô hình học thuật. Chữ ký chính xác của ngôn ngữ còn phụ thuộc quy tắc tham số có tên, tham số mặc định, số đối số biến thiên, kiểu generic, phương thức và cơ chế xử lý ngoại lệ.
+**Note:** function type notation is an academic model. Exact language signatures also depend on keyword parameters, default arguments, variadic args, generic types, methods, and exception mechanisms.
 
-### 2.1. Domain, codomain và giá trị trả về
+### 2.1. Domain, Codomain, and Image/Range
 
-Có ba khái niệm liên quan:
+Three related concepts:
 
-- **Miền đầu vào (domain):** tập giá trị được phép đưa vào.
-- **Miền đích (codomain):** tập giá trị được quy định cho đầu ra.
-- **Tập giá trị thực sự đạt được (image/range):** tập những kết quả mà hàm thật sự trả ra khi chạy với các đầu vào hợp lệ.
+- **Domain:** set of allowed input values.
+- **Codomain:** declared target set for outputs.
+- **Image/Range:** set of values the function actually returns on valid inputs.
 
-Ví dụ `absolute(x)=|x|` có miền đầu vào là các số nguyên và kết quả thuộc số nguyên, nhưng giá trị thực sự trả về không âm. Một chữ ký `Int → Int` **không nói hết** tính chất “kết quả luôn không âm”; cần **đặc tả hoặc hệ kiểu phong phú hơn** để biểu diễn ràng buộc ấy.
+For instance, `absolute(x)=|x|` has integer inputs and integer outputs, yet actual return values are non-negative. A signature `Int → Int` **does not state** "result is always non-negative"; expressing that requires **specifications or richer type systems**.
 
-### 2.2. Kiểu không tự chứng minh hàm có đúng nghiệp vụ
+### 2.2. Types Do Not Prove Business Logic
 
-Hai hàm sau có cùng chữ ký Python:
+These two functions share the same Python signature:
 
 ~~~python
 def area_a(width: int, height: int) -> int:
@@ -126,52 +126,52 @@ def area_b(width: int, height: int) -> int:
     return width + height
 ~~~
 
-Cả hai phù hợp với mô tả hình thức `(Int,Int) → Int` trong mô hình đơn giản. Nhưng chỉ `area_a` tính diện tích hình chữ nhật theo công thức mong muốn.
+Both match `(Int,Int) → Int` in a simple type model. Yet only `area_a` computes rectangle area correctly.
 
-**Kiểu** giúp hạn chế những tổ hợp thao tác không hợp lệ; **đặc tả và kiểm thử/chứng minh** mới giúp xác nhận công thức nghiệp vụ.
+**Types** restrict invalid operation combinations; **specifications and tests/proofs** verify business formulas.
 
-### 2.3. Hàm không trả kết quả và hàm có tác dụng phụ
+### 2.3. Void-Returning Functions and Side Effects
 
-Một hàm có thể in ra màn hình, ghi tệp hoặc cập nhật một đối tượng thay vì trả dữ liệu đáng quan tâm:
+A function may print to screen, write files, or mutate an object instead of returning interesting data:
 
 ~~~python
 def show_message(message: str) -> None:
     print(message)
 ~~~
 
-Chữ ký:
+Signature:
 
 ~~~text
 (str) -> None
 ~~~
 
-nói hàm nhận một chuỗi và trả `None` trong Python. Nhưng chỉ nhìn `str → None` chưa biết hàm **in lên stdout**. Một số ngôn ngữ và hệ kiểu dùng **effect system** để ghi nhận hoặc giới hạn những tác dụng phụ như I/O, cập nhật trạng thái, ngoại lệ.
+states it takes a string and returns `None` in Python. Yet reading `str → None` alone does not tell you it **writes to stdout**. Some languages and type systems use **effect systems** to track or constrain side effects like I/O, state mutation, or exceptions.
 
-Không được kết luận “hàm không có tác dụng phụ” chỉ vì nó trả `None`, hoặc “hàm thuần” chỉ vì chữ ký là `Int → Int`.
+Never conclude "a function has no side effects" just because its return type is not `None`, nor "a function is pure" just because its signature is `Int → Int`.
 
-### 2.4. Hàm toàn phần, hàm có điều kiện và ngoại lệ
+### 2.4. Total Functions, Partial Functions, and Exceptions
 
-Hàm toán học toàn phần trên `A` cho kết quả thuộc `B` với **mọi** phần tử `A`. Một hàm lập trình có thể:
+A total mathematical function on `A` produces a `B` for **every** element of `A`. A programming function can:
 
-- Không dừng với một số đầu vào.
-- Ném ngoại lệ.
-- Phụ thuộc trạng thái bên ngoài.
-- Không được định nghĩa đối với một số miền giá trị.
+- Fail to terminate on some inputs.
+- Raise an exception.
+- Depend on external state.
+- Be undefined for parts of its input domain.
 
 ~~~python
 def reciprocal(x: float) -> float:
     return 1.0 / x
 ~~~
 
-Chữ ký gợi `Float → Float` nhưng với `x=0.0`, phép chia Python thường ném `ZeroDivisionError`. Nếu muốn hợp đồng chặt, cần thêm tiền điều kiện `x≠0` hoặc kiểu kết quả thể hiện khả năng lỗi, chẳng hạn `Result[Float, Error]` trong một ngôn ngữ/thư viện thích hợp.
+The signature suggests `Float → Float`, yet with `x=0.0` Python division raises `ZeroDivisionError`. A tighter contract adds precondition `x≠0` or uses a result type encoding errors, such as `Result[Float, Error]` in suitable languages/libraries.
 
-Đây là khác biệt giữa **kiểu chữ ký** và **đặc tả đầy đủ của hành vi**.
+This is the difference between a **type signature** and a **complete behavioral specification**.
 
-## 3. Viết kiểu hàm trong Python, TypeScript và C
+## 3. Writing Function Types in Python, TypeScript, and C
 
-### 3.1. Python: Callable
+### 3.1. Python: `Callable`
 
-Python hỗ trợ kiểu hàm qua `typing.Callable`:
+Python expresses function types via `typing.Callable` (or `collections.abc.Callable`):
 
 ~~~python
 from collections.abc import Callable
@@ -187,9 +187,9 @@ def add_one(x: int) -> int:
 print(apply_twice(add_one, 3))  # 5
 ~~~
 
-`Callable[[int], int]` diễn tả một đối tượng gọi được bằng **một đối số int** và trả `int` trong hệ chú thích kiểu. Bản thân annotation **không bắt Python runtime tự động kiểm tra mọi lời gọi**; công cụ phân tích kiểu như mypy, pyright hoặc bộ kiểm tra runtime riêng mới thực thi phạm vi kiểm tra của chúng.
+`Callable[[int], int]` describes a callable taking **one `int` argument** and returning `int` in type annotations. Annotations **do not force Python runtime to check every call automatically**; static checkers like mypy/pyright or dedicated runtime validators enforce checks within their scopes.
 
-Một hàm cũng có thể nhận nhiều đối số:
+A function can take multiple arguments as well:
 
 ~~~python
 BinaryIntOp = Callable[[int, int], int]
@@ -200,9 +200,9 @@ def calculate(a: int, b: int, op: BinaryIntOp) -> int:
 print(calculate(7, 3, lambda x, y: x - y))  # 4
 ~~~
 
-### 3.2. Kiểu có thể gọi là rộng hơn một hàm thông thường
+### 3.2. Callables Are Broader Than Plain Functions
 
-Trong Python, **đối tượng callable** có thể là một hàm, phương thức, lớp có thể khởi tạo hoặc một thể hiện có phương thức `__call__`:
+In Python, a **callable object** can be a function, method, instantiable class, or an instance defining `__call__`:
 
 ~~~python
 class Multiplier:
@@ -217,9 +217,9 @@ print(triple(5))  # 15
 print(callable(triple))  # True
 ~~~
 
-Vì vậy “giá trị có thể gọi” (`callable`) rộng hơn “đối tượng được tạo bằng `def`”. Đôi khi một đối tượng có `__call__` là cách thay thế closure khi cần trình bày trạng thái và giao diện rõ ràng.
+Thus "callable value" (`callable`) is broader than "object created with `def`". Sometimes a `__call__` object is a clearer alternative to closures when explicit state and interfaces are needed.
 
-### 3.3. TypeScript: kiểu hàm dùng mũi tên
+### 3.3. TypeScript: Arrow Function Types
 
 ~~~typescript
 type IntTransformer = (x: number) => number;
@@ -232,9 +232,9 @@ const plusOne: IntTransformer = (x) => x + 1;
 console.log(twice(plusOne, 3)); // 5
 ~~~
 
-Cú pháp `(x: number) => number` mô tả kiểu hàm nhận một đối số `number` và trả `number`. Khác với Python, TypeScript thường kiểm tra kiểu trước khi phát hành JavaScript; **kiểu TypeScript không tồn tại như một hệ kiểm tra đầu vào tự động lúc runtime**.
+Syntax `(x: number) => number` denotes a function accepting one `number` and returning `number`. Unlike Python, TypeScript checks types before emitting JavaScript; **TypeScript types do not exist as automatic runtime input checks**.
 
-### 3.4. C: con trỏ hàm không tự mang môi trường từ vựng
+### 3.4. C: Function Pointers Do Not Carry Lexical Environments Automatically
 
 ~~~c
 #include <stdio.h>
@@ -253,27 +253,27 @@ int main(void) {
 }
 ~~~
 
-`int (*fn)(int)` là khai báo **con trỏ tới hàm** nhận một `int` và trả `int`. Nó cho phép truyền một hàm như đối số, nhưng **con trỏ hàm C thuần không đóng gói tự động một môi trường với biến được bắt giữ** như một closure lexical của Python hoặc JavaScript.
+`int (*fn)(int)` declares a **pointer to a function** taking `int` and returning `int`. It lets functions be passed as arguments, yet **plain C function pointers do not automatically bundle an environment of captured variables** like lexical closures in Python or JavaScript.
 
-Khi cần callback mang trạng thái trong C, API thường truyền **con trỏ hàm kèm một con trỏ ngữ cảnh**; chi tiết này sẽ được phân tích ở phần sau.
+When a stateful callback is needed in C, APIs typically pass a **function pointer alongside a context pointer**; we examine this pattern later.
 
-## 4. Giá trị hàm và tính chất first-class
+## 4. Function Values and First-Class Functions
 
-Một ngôn ngữ hỗ trợ **first-class functions** khi hàm có thể được sử dụng như những giá trị thường gặp khác ở những vị trí quan trọng: được gán, truyền cho hàm, trả về và lưu trong cấu trúc dữ liệu.
+A language has **first-class functions** when functions can be used like ordinary values in key contexts: assigned, passed to functions, returned, and stored in data structures.
 
-### 4.1. Gán hàm cho tên khác
+### 4.1. Binding a Function to Another Name
 
 ~~~python
 def greet(name: str) -> str:
-    return f"Xin chào, {name}"
+    return f"Hello, {name}"
 
 say_hello = greet
-print(say_hello("Lan"))  # Xin chào, Lan
+print(say_hello("Lan"))  # Hello, Lan
 ~~~
 
-`say_hello = greet` tạo **một liên kết tên**, không tạo một bản sao code hay không gian trạng thái độc lập. Một hàm có thể có nhiều tên cùng trỏ tới đối tượng hàm ấy.
+`say_hello = greet` creates **another name binding**, not a copy of the code or an independent state space. Multiple names can refer to the same function object.
 
-### 4.2. Hàm nằm trong cấu trúc dữ liệu
+### 4.2. Functions Inside Data Structures
 
 ~~~python
 def add(x: int, y: int) -> int:
@@ -291,46 +291,46 @@ print(operations["add"](4, 5))       # 9
 print(operations["multiply"](4, 5))  # 20
 ~~~
 
-Đây là một **bảng ánh xạ thao tác**. Nó tách bước chọn hành vi theo tên khỏi bước thực thi hành vi. Trong một ứng dụng có nhiều phép xử lý, cách này có thể giảm các chuỗi `if/elif` dài.
+This is a **dispatch table**. It separates selecting a behavior by name from executing it. In apps with many operations, it replaces long `if/elif` chains cleanly.
 
-Tuy nhiên, khi tên thao tác đến từ dữ liệu không tin cậy, cần chỉ cho phép những khóa có trong danh sách hợp lệ và kiểm tra quyền/ngữ cảnh; không dùng `eval` với chuỗi từ người dùng để biến chuỗi bất kỳ thành code.
+However, when operation names come from untrusted data, allow only keys in an explicit allowlist and check permissions/context; never pass user strings to `eval`.
 
-### 4.3. Truyền giá trị hàm khác truyền kết quả gọi hàm
+### 4.3. Passing a Function Value vs. Passing a Call Result
 
 ~~~python
 def on_complete():
-    print("Đã hoàn thành")
+    print("Completed")
 
 def register(callback):
-    print("Đăng ký")
+    print("Registering")
     callback()
 
 register(on_complete)
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Đăng ký
-Đã hoàn thành
+Registering
+Completed
 ~~~
 
-Nếu viết `register(on_complete())`, thì:
+If you instead write `register(on_complete())`:
 
-1. Python gọi ngay `on_complete()` và in `Đã hoàn thành`.
-2. Vì `on_complete` không `return` tường minh, kết quả lời gọi là `None`.
-3. `register` nhận `callback=None`, in `Đăng ký` rồi cố gọi `None()`, dẫn tới `TypeError`.
+1. Python immediately invokes `on_complete()` and prints `Completed`.
+2. Because `on_complete` has no explicit `return`, its return value is `None`.
+3. `register` receives `callback=None`, prints `Registering`, then tries calling `None()`, raising `TypeError`.
 
-Sự khác biệt giữa **`on_complete`** và **`on_complete()`** là kiến thức thiết yếu khi thiết kế callback, sự kiện hoặc API bất đồng bộ.
+The difference between **`on_complete`** and **`on_complete()`** is essential when building callbacks, events, or async APIs.
 
-## 5. Hàm bậc cao: hàm nhận hàm hoặc trả hàm
+## 5. Higher-Order Functions: Taking or Returning Functions
 
-**Hàm bậc cao (higher-order function)** là hàm có ít nhất một trong hai đặc tính:
+A **higher-order function** does at least one of the following:
 
-1. Nhận một hàm làm đối số.
-2. Trả về một hàm làm kết quả.
+1. Accepts a function as an argument.
+2. Returns a function as its result.
 
-Ví dụ:
+Example:
 
 ~~~python
 from collections.abc import Callable
@@ -344,9 +344,9 @@ def double(x: int) -> int:
 print(transform([1, 2, 3], double))  # [2, 4, 6]
 ~~~
 
-`transform` không cần biết chính xác người dùng muốn nhân đôi, bình phương hay chuyển đổi cách khác. Nó chỉ cần **hợp đồng rằng `f` nhận `int` và trả `int`**.
+`transform` does not need to know whether callers want doubling, squaring, or something else. It relies solely on **the contract that `f` takes `int` and returns `int`**.
 
-### 5.1. map: biến đổi từng phần tử
+### 5.1. `map`: Transforming Each Element
 
 ~~~python
 nums = [1, 2, 3]
@@ -354,9 +354,9 @@ result = list(map(lambda x: x * x, nums))
 print(result)  # [1, 4, 9]
 ~~~
 
-`lambda x: x*x` là một **biểu thức tạo hàm**. `map` nhận hàm và dãy, còn `list(...)` yêu cầu tiêu thụ các phần tử từ iterator của `map`. Trong Python 3, `map` tạo iterator **lười**; gọi `map` không nhất thiết tính hết mọi kết quả ngay.
+`lambda x: x*x` is a **function-creating expression**. `map` takes a function and iterable, and `list(...)` consumes `map`'s iterator. In Python 3, `map` returns a **lazy** iterator; calling `map` does not immediately evaluate all results.
 
-### 5.2. filter: chọn phần tử thỏa vị từ
+### 5.2. `filter`: Selecting Elements Matching a Predicate
 
 ~~~python
 nums = [1, 2, 3, 4, 5]
@@ -364,9 +364,9 @@ evens = list(filter(lambda x: x % 2 == 0, nums))
 print(evens)  # [2, 4]
 ~~~
 
-Hàm được truyền vào `filter` đóng vai trò **vị từ**: cho biết giữ phần tử nào. Việc kiểm tra từng phần tử có chi phí tùy hàm, nên tổng chi phí không thể suy ra chỉ từ tên `filter` nếu callback tốn kém.
+The function passed to `filter` acts as a **predicate** deciding which elements to keep. Evaluating each item incurs the callback's cost, so overall runtime cannot be guessed from the name `filter` if the predicate is expensive.
 
-### 5.3. sorted(key=...): cung cấp hành vi thay vì viết lại thuật toán
+### 5.3. `sorted(key=...)`: Supplying Behavior Instead of Rewriting Sorting
 
 ~~~python
 students = [
@@ -379,23 +379,23 @@ ordered = sorted(students, key=lambda row: row["score"], reverse=True)
 print([row["name"] for row in ordered])  # ['An', 'Binh', 'Mai']
 ~~~
 
-`sorted` thực hiện việc sắp xếp. Hàm `key` cho biết lấy khóa nào từ mỗi bản ghi. Chúng ta **tùy biến một chi tiết hành vi** mà không phải tự viết lại thuật toán sắp xếp.
+`sorted` executes the sorting algorithm. `key` tells it which key to extract from each record. We **customize one behavioral detail** without rewriting the sorting algorithm.
 
-Trong ví dụ này, kết quả `ordered` là list ngoài mới nhưng các dictionary phần tử vẫn được **chia sẻ tham chiếu** với danh sách `students`. Nếu sau đó sửa một dictionary, cả hai cách nhìn có thể quan sát sửa đổi.
+Here, `ordered` is a new outer list, yet the dictionary elements still **share references** with `students`. Mutating a dict afterward affects both views.
 
-### 5.4. Chi phí của hàm bậc cao
+### 5.4. Cost of Higher-Order Functions
 
-Một lần gọi hàm bên trong mỗi lượt lặp có thể phát sinh chi phí dispatch/call. Nếu duyệt `n` phần tử và `f` có chi phí `T_f(n)` tùy kích thước mỗi phần tử:
+Each loop iteration incurs function call/dispatch overhead. Traversing `n` items where `f` costs `T_f` per item:
 
 \[
 T_{\text{transform}}=O\bigl(n\cdot (1+T_f)\bigr)
 \]
 
-theo mô hình mỗi lần áp dụng `f` có cận `T_f` đồng nhất.
+under a model where every application of `f` has uniform bound `T_f`.
 
-Nếu `f` là thao tác hằng số, tổng là O(n); nếu mỗi lần `f` lại quét một danh sách có `n` phần tử, tổng có thể là O(n²). **Hàm là giá trị** không làm biến mất công việc của thân hàm.
+If `f` is constant time, total cost is `O(n)`; if `f` scans an `n`-element list each call, total cost becomes `O(n²)`. **Passing functions as values** never makes the body's work disappear.
 
-## 6. Lambda và def: hai cách tạo hàm trong Python
+## 6. `lambda` and `def`: Two Ways to Create Functions in Python
 
 ~~~python
 def add_three(x):
@@ -407,20 +407,20 @@ print(add_three(7))         # 10
 print(add_three_lambda(7))  # 10
 ~~~
 
-Cả `def` và `lambda` tạo giá trị hàm. Nhưng chúng khác nhau về cú pháp và khả năng diễn đạt:
+Both `def` and `lambda` create function objects, yet differ in syntax and expressiveness:
 
-- `def` định nghĩa một thân hàm chứa nhiều câu lệnh.
-- `lambda` trong Python chỉ chứa **một biểu thức**, không chứa chuỗi câu lệnh `return`, `for` hay `try` thông thường.
-- `lambda` không tự đồng nghĩa “hàm không có tên” theo ý nghĩa không thể liên kết với tên: ví dụ trên gán đối tượng hàm do `lambda` tạo cho `add_three_lambda`.
-- Hàm tạo từ `def` cũng có thể được dùng như giá trị, truyền hoặc trả về.
+- `def` defines a multi-statement function body.
+- `lambda` in Python holds only **a single expression**, without normal `return`, `for`, or `try` statements.
+- `lambda` does not mean "cannot be named": the example above binds the `lambda` function object to `add_three_lambda`.
+- Functions created with `def` can equally be treated as values, passed, or returned.
 
-**Nên chọn theo độ rõ ràng:** nếu một biểu thức ngắn làm tăng khả năng đọc, `lambda` phù hợp; nếu logic dài, có kiểm tra đầu vào hoặc cần tài liệu/test riêng, `def` thường dễ bảo trì hơn.
+**Choose for clarity:** if a short expression improves readability, `lambda` fits; if logic is long, validates inputs, or needs docstrings/dedicated tests, `def` is far more maintainable.
 
-## 7. Phạm vi từ vựng: tên được tìm từ nơi định nghĩa hàm
+## 7. Lexical Scope: Names Are Resolved from Where the Function Is Defined
 
-**Lexical scope (phạm vi từ vựng, phạm vi tĩnh)** là nguyên tắc liên kết tên dựa vào **vị trí hàm được viết/định nghĩa trong cấu trúc mã**, không phụ thuộc đơn thuần vào nơi hàm được gọi.
+**Lexical scope (static scope)** resolves names based on **where the function is written/defined in source structure**, not merely where it is called.
 
-Xét:
+Consider:
 
 ~~~python
 rate = 2
@@ -437,13 +437,13 @@ pricing = make_price()
 print(pricing(10))  # 50
 ~~~
 
-`calculate` đọc `rate` ở **phạm vi hàm bao quanh `make_price`**, nơi nó được định nghĩa. Sau khi `make_price` trả về, `pricing` vẫn hoạt động và trả 50.
+`calculate` reads `rate` from its **enclosing function scope `make_price`**, where it was defined. After `make_price` returns, `pricing` still works and returns 50.
 
-Nếu ta thay tên `rate` cấp module bằng giá trị khác, điều đó không thay đổi liên kết `rate` trong closure đã tạo.
+Changing the module-level `rate` does not change the `rate` binding captured inside the created closure.
 
-### 7.1. Lexical scope đối chiếu với dynamic scope
+### 7.1. Lexical Scope vs. Dynamic Scope
 
-Một ngôn ngữ có **dynamic scope** có thể tra cứu tên theo chuỗi lời gọi thực tế. Python dùng lexical scope đối với các biến thông thường; không được suy rằng một hàm tự động đọc biến cùng tên từ **hàm đang gọi nó**.
+A language with **dynamic scope** resolves names along the runtime call stack. Python uses lexical scope for normal variables; never assume a function reads same-named local variables from **its caller**.
 
 ~~~python
 x = 10
@@ -458,16 +458,16 @@ def caller():
 print(caller())  # 10
 ~~~
 
-Vì `show` được định nghĩa ở cấp module, `x` trong `show` được tìm ở namespace cấp module, **không** tìm thấy `x=99` cục bộ của `caller`. Đây là minh họa rõ ràng của lexical scope.
+Because `show` is defined at module level, `x` in `show` resolves in the module namespace, **not** `caller`'s local `x=99`. This clearly demonstrates lexical scope.
 
-### 7.2. LEGB trong Python
+### 7.2. LEGB in Python
 
-Một cách nhớ quy tắc tra cứu tên trong tình huống phổ biến của Python:
+A handy mnemonic for Python name lookup in common cases:
 
-1. **L – Local:** phạm vi hàm hiện tại.
-2. **E – Enclosing:** các phạm vi hàm bao quanh về từ vựng.
-3. **G – Global:** namespace của module.
-4. **B – Builtins:** những tên được cung cấp sẵn như `len`, `range`.
+1. **L – Local:** current function scope.
+2. **E – Enclosing:** lexically enclosing function scopes.
+3. **G – Global:** module namespace.
+4. **B – Builtins:** built-in names like `len`, `range`.
 
 ~~~python
 label = "module"
@@ -485,11 +485,11 @@ print(outer())  # inner
 print(label)    # module
 ~~~
 
-Tên ở phạm vi trong **che khuất** tên cùng chữ ở phạm vi ngoài. Điều này khác với việc sửa trực tiếp đối tượng mà tên ngoài đang trỏ tới.
+An inner scope binding **shadows** an outer binding with the same name. Shadowing differs from mutating the object an outer name refers to.
 
-## 8. Biến tự do và biến bị ràng buộc (free/bound variables)
+## 8. Free Variables and Bound Variables
 
-Để giải thích closure chính xác hơn, cần phân biệt tên nào được khai báo trong thân hàm và tên nào đến từ môi trường ngoài.
+To explain closures precisely, separate names declared inside a function body from names drawn from outside.
 
 ~~~python
 def make_adder(offset):
@@ -498,21 +498,21 @@ def make_adder(offset):
     return add
 ~~~
 
-Trong thân `add`:
+Inside `add`:
 
-- `x` là **tham số**, được ràng buộc trong lời gọi `add`.
-- `offset` không được định nghĩa trong chính thân `add`, mà được lấy từ phạm vi `make_adder` bao quanh. Nó là một **biến tự do** của `add` theo góc nhìn thân hàm.
-- Tên toàn cục hoặc builtin cũng có thể được sử dụng trong hàm, nhưng **cách xử lý môi trường và việc lưu các liên kết** tùy ngôn ngữ/runtime.
+- `x` is a **parameter**, bound on each call to `add`.
+- `offset` is not defined inside `add`, but comes from the enclosing `make_adder` scope. It is a **free variable** of `add` from the perspective of `add`'s body.
+- Global or builtin names may also appear inside a function, though **how environments and bindings are stored** depends on the language/runtime.
 
-Về mặt khái niệm, **closure** là cặp:
+Conceptually, a **closure** is a pair:
 
 \[
 \text{Closure}=(\text{code},\ \text{environment}),
 \]
 
-trong đó `code` là thân hàm cùng thông tin thực thi và `environment` cung cấp những liên kết từ môi trường từ vựng mà hàm cần khi chạy.
+where `code` is the function body and execution info, and `environment` supplies the lexical bindings the function needs at runtime.
 
-Khi gọi `make_adder(5)`, ta tạo một giá trị hàm `add` có thể sử dụng `offset=5` dù lời gọi bên ngoài đã kết thúc.
+Calling `make_adder(5)` creates a function value `add` able to access `offset=5` even after the outer call finishes.
 
 ~~~python
 plus_five = make_adder(5)
@@ -522,23 +522,23 @@ print(plus_five(3))  # 8
 print(plus_ten(3))   # 13
 ~~~
 
-Mỗi lần gọi `make_adder` tạo **một môi trường ràng buộc riêng** cho `offset`.
+Each call to `make_adder` creates **its own environment binding** for `offset`.
 
-### 8.1. Vì sao phải mang môi trường theo hàm?
+### 8.1. Why Must the Environment Travel with the Function?
 
-Nếu chỉ trả về **mã nguồn của `add`** mà không biết `offset` ở đâu, biểu thức `x + offset` sẽ không thể đánh giá chính xác. Closure giữ đủ ngữ cảnh từ vựng để lời gọi tiếp theo có thể tìm được `offset`.
+Returning only **`add`'s code** without knowing where `offset` lives would make `x + offset` impossible to evaluate. The closure retains enough lexical context so later calls locate `offset`.
 
-Ví dụ dùng sơ đồ:
+Diagram:
 
 ~~~text
 make_adder(5)
     |
-    | tạo add(x): return x + offset
+    | creates add(x): return x + offset
     v
 closure C1 -----------------------------+
   code: add(x)                          |
   env:  offset -----> 5                 |
-                                       |
+                                        |
 plus_five ------------------------------+
 
 make_adder(10)
@@ -551,9 +551,9 @@ closure C2
 plus_ten ----------> C2
 ~~~
 
-Sơ đồ mô tả **ngữ nghĩa**, không khẳng định một runtime nhất định luôn lưu closure dưới đúng hai trường vật lý. Trình biên dịch có thể tối ưu bằng cách lưu cell, copy dữ liệu, hoặc chọn layout khác mà vẫn giữ hành vi quan sát được.
+This illustrates **semantics**, not a claim that a given runtime physically lays out closures with exact two fields. Compilers may optimize using cells, copies, or flat records while preserving observable behavior.
 
-### 8.2. Không phải biến cục bộ nào cũng cần xuất hiện trong môi trường được giữ
+### 8.2. Not Every Local Variable Needs to Remain in the Captured Environment
 
 ~~~python
 def factory(scale):
@@ -565,24 +565,24 @@ def factory(scale):
     return multiply
 ~~~
 
-`multiply` cần `scale` nhưng không dùng `scratch`. Một cài đặt có thể không giữ `scratch` chỉ vì nó từng là biến cục bộ của `factory`. Cần phân biệt **toàn bộ frame khi đang gọi** và **những liên kết thật sự cần được closure giữ lại**.
+`multiply` uses `scale` but not `scratch`. An implementation need not keep `scratch` alive merely because it was local to `factory`. Distinguish **the active call frame** from **bindings actually retained by closures**.
 
-### 8.3. Hàm bên trong không được trả về vẫn có thể dùng closure
+### 8.3. Inner Functions Not Returned Can Still Form Closures
 
 ~~~python
 def outer(value):
     def inner():
         return value * 2
-    return inner()  # gọi ngay, không trả chính hàm inner
+    return inner()  # called immediately, inner itself is not returned
 
 print(outer(4))  # 8
 ~~~
 
-`inner` vẫn đọc biến từ môi trường ngoài. Điểm khác là hàm được gọi trước khi `outer` kết thúc, nên không cần xem xét việc **thoát khỏi phạm vi tạo ra nó** ở ví dụ này.
+`inner` still reads from the outer environment. The difference is that `inner` runs before `outer` finishes, so **escaping its creating scope** does not arise here.
 
-## 9. Closure sống lâu hơn lời gọi tạo ra nó
+## 9. Closures Outlive the Call That Created Them
 
-Một đặc điểm nổi bật của closure là **thời gian sống của liên kết được bắt giữ** có thể dài hơn thời gian thực thi của hàm bao quanh.
+A hallmark of closures is that the **lifetime of captured bindings** can exceed the execution duration of the enclosing function call.
 
 ~~~python
 def make_greeting(prefix: str):
@@ -593,26 +593,26 @@ def make_greeting(prefix: str):
 
     return greet
 
-hello = make_greeting("Xin chào")
-good_morning = make_greeting("Chào buổi sáng")
+hello = make_greeting("Hello")
+good_morning = make_greeting("Good morning")
 
-print(hello("An"))         # Xin chào, An!
-print(good_morning("Mai")) # Chào buổi sáng, Mai!
+print(hello("An"))         # Hello, An!
+print(good_morning("Mai")) # Good morning, Mai!
 ~~~
 
-Khi `make_greeting("Xin chào")` trả về, biến cục bộ `prefix` không còn nằm trong một lời gọi `make_greeting` đang hoạt động bình thường. Tuy nhiên, closure `hello` vẫn **giữ khả năng tra cứu liên kết `prefix`** của lần gọi đó.
+When `make_greeting("Hello")` returns, local variable `prefix` is no longer on an active `make_greeting` stack frame. Yet closure `hello` still **retains access to that call's `prefix` binding**.
 
-Trong ví dụ, `message_count` không được dùng bởi `greet`, nên không cần thiết phải giữ nó trong môi trường của closure. Các runtime có thể tối ưu hóa khác nhau.
+Here `message_count` is unused by `greet`, so implementations need not keep it alive. Runtimes optimize this differently.
 
-### 9.1. Scope không phải lifetime
+### 9.1. Scope Is Not Lifetime
 
-- **Scope:** đoạn mã mà một tên có thể được tham chiếu theo quy tắc lexical.
-- **Lifetime:** khoảng thời gian một thực thể lưu trữ/đối tượng còn tồn tại.
-- **Reachability:** có đường tham chiếu từ những điểm gốc của runtime đến đối tượng đó hay không.
+- **Scope:** the source region where a name can be referenced under lexical rules.
+- **Lifetime:** the duration a storage slot or object remains alive.
+- **Reachability:** whether reference paths exist from runtime roots to that object.
 
-`prefix` là biến trong scope từ vựng của `make_greeting` nhưng closure được trả ra vẫn sử dụng được giá trị/liên kết này. Vì vậy không đúng khi nói “hàm ngoài kết thúc thì mọi dữ liệu cục bộ chắc chắn bị xóa”.
+`prefix` lies in `make_greeting`'s lexical scope, yet the returned closure still uses that binding. Therefore, it is false to say "once an outer function returns, all of its local data is immediately destroyed".
 
-### 9.2. Các closure tạo từ nhiều lần gọi có môi trường riêng
+### 9.2. Closures from Separate Calls Have Separate Environments
 
 ~~~python
 def factory(value: int):
@@ -627,11 +627,11 @@ print(a())  # 5
 print(b())  # 8
 ~~~
 
-Hai lần gọi `factory` tạo **hai môi trường liên kết `value` riêng**. `a` không tự thay `value` của `b`. Điểm khác này sẽ quan trọng khi closure đóng gói **trạng thái có thể thay đổi**.
+Two calls to `factory` create **two distinct `value` bindings**. `a` does not affect `b`'s `value`. This distinction becomes crucial when closures encapsulate **mutable state**.
 
-## 10. Closure có trạng thái: nonlocal và phép cập nhật liên kết
+## 10. Stateful Closures: `nonlocal` and Rebinding
 
-Closure không bắt buộc thuần hay bất biến. Nó có thể **đọc và cập nhật** một liên kết trong môi trường từ vựng.
+Closures need not be pure or immutable. They can **read and update** a binding in their lexical environment.
 
 ~~~python
 def make_counter(start: int = 0):
@@ -654,22 +654,22 @@ print(counter_b())  # 11
 print(counter_a())  # 3
 ~~~
 
-**Lần vết trạng thái:**
+**State trace:**
 
-| Sự kiện | `count` của A | `count` của B | Trả về |
+| Event | A's `count` | B's `count` | Returned |
 | --- | ---: | ---: | ---: |
-| Tạo `counter_a` | 0 | Chưa có | Hàm A |
-| Tạo `counter_b` | 0 | 10 | Hàm B |
+| Create `counter_a` | 0 | Not yet | Function A |
+| Create `counter_b` | 0 | 10 | Function B |
 | `counter_a()` | 1 | 10 | 1 |
 | `counter_a()` | 2 | 10 | 2 |
 | `counter_b()` | 2 | 11 | 11 |
 | `counter_a()` | 3 | 11 | 3 |
 
-Mỗi lời gọi `make_counter` tạo một môi trường riêng. Mỗi lần gọi `next_value` dùng lại **môi trường đã gắn với closure tương ứng**.
+Each call to `make_counter` creates a fresh environment. Each call to `next_value` reuses **the environment bound to that closure**.
 
-### 10.1. Vì sao cần nonlocal trong Python?
+### 10.1. Why Is `nonlocal` Needed in Python?
 
-Nếu viết:
+If you write:
 
 ~~~python
 def broken_counter():
@@ -682,11 +682,11 @@ def broken_counter():
     return next_value
 ~~~
 
-Vì thân `next_value` có phép gán vào `count`, Python xem `count` là một tên cục bộ trong `next_value` nếu không có `nonlocal` hoặc `global`. Phép `+=` cần đọc giá trị trước khi gán, nhưng tên cục bộ chưa có giá trị, nên `UnboundLocalError`.
+Because `next_value`'s body contains an assignment to `count`, Python treats `count` as local to `next_value` unless `nonlocal` or `global` is declared. `+=` needs to read before assigning, yet the new local variable has no value yet, causing `UnboundLocalError`.
 
-`nonlocal count` thông báo rằng lệnh gán cần dùng **liên kết từ phạm vi hàm bao quanh**, thay vì tạo tên cục bộ mới.
+`nonlocal count` tells Python to **rebind the variable from the enclosing function scope** rather than creating a new local variable.
 
-### 10.2. nonlocal khác global
+### 10.2. `nonlocal` Differs from `global`
 
 ~~~python
 level = 100
@@ -706,14 +706,14 @@ print(f())    # 6
 print(level)  # 100
 ~~~
 
-`nonlocal` trỏ tới liên kết `level` ở phạm vi hàm bao quanh, **không** phải tên cấp module. Dùng `global` trong tình huống này sẽ thay phạm vi đích và thay đổi hành vi.
+`nonlocal` targets `level` in the enclosing function scope, **not** the module-level name. Using `global` here would target the module global and alter behavior.
 
-### 10.3. Một closure có thể cung cấp nhiều thao tác trên cùng trạng thái
+### 10.3. Multiple Closures Sharing the Same Enclosing State
 
 ~~~python
 def make_balance(initial: int = 0):
     if initial < 0:
-        raise ValueError("Số dư phải không âm")
+        raise ValueError("Balance must be non-negative")
 
     balance = initial
 
@@ -723,7 +723,7 @@ def make_balance(initial: int = 0):
     def deposit(amount: int) -> int:
         nonlocal balance
         if amount <= 0:
-            raise ValueError("Số nạp phải dương")
+            raise ValueError("Deposit must be positive")
         balance += amount
         return balance
 
@@ -736,25 +736,25 @@ print(deposit(25))     # 125
 print(read_balance())  # 125
 ~~~
 
-Hai closure `read` và `deposit` được tạo trong **cùng một lần gọi** `make_balance`, nên cùng truy cập liên kết `balance` của lần gọi đó.
+Both `read` and `deposit` were created in **the same invocation** of `make_balance`, so they share access to that invocation's `balance` binding.
 
-Ví dụ này chỉ mô tả trạng thái trong bộ nhớ của một chương trình tuần tự. Nó **không** phải triển khai ví điện tử đầy đủ: thiếu rút tiền, đồng thời, lưu DB, xử lý retry, giao dịch và kiểm soát quyền truy cập.
+This example illustrates in-memory state in a sequential program. It is **not** a complete e-wallet implementation: it lacks withdrawals, concurrency control, DB persistence, retries, transactions, and access control.
 
-### 10.4. Kiểu hàm không cho biết trạng thái ẩn
+### 10.4. Function Types Do Not Reveal Hidden State
 
-Về hình thức, `read` có thể được ghi như:
+Formally, `read` might be typed as:
 
 \[
 ()\rightarrow Int,
 \]
 
-nhưng kết quả phụ thuộc vào **trạng thái được giữ trong closure**, không chỉ đối số (không có) của lời gọi. Vì vậy một chữ ký `() → Int` chưa đủ để biết hàm có thuần hay không.
+yet its output depends on **state held inside the closure**, not just its (empty) argument list. Hence a `() → Int` signature alone never tells you whether a function is pure.
 
-## 11. Rebinding khác mutation: closure giữ liên kết hay đối tượng?
+## 11. Rebinding vs. Mutation: Does a Closure Hold a Binding or an Object?
 
-Quan sát hai trường hợp.
+Compare two cases.
 
-**Trường hợp 1 — gán lại tên ở phạm vi ngoài bằng nonlocal:**
+**Case 1 — rebinding the outer name with `nonlocal`:**
 
 ~~~python
 def make_holder():
@@ -765,7 +765,7 @@ def make_holder():
 
     def replace():
         nonlocal item
-        item = [9]  # gán lại tên item trong môi trường bao quanh
+        item = [9]  # rebinds item in the enclosing environment
 
     return read, replace
 
@@ -777,9 +777,9 @@ print(old_list)  # [1]
 print(read())    # [9]
 ~~~
 
-Sau `replace()`, `item` trỏ tới list mới `[9]`. Tên `old_list` vẫn trỏ tới list cũ `[1]`.
+After `replace()`, `item` points to the new list `[9]`. `old_list` still points to the old list `[1]`.
 
-**Trường hợp 2 — sửa đối tượng đã được chia sẻ:**
+**Case 2 — mutating the shared object:**
 
 ~~~python
 def make_holder():
@@ -789,7 +789,7 @@ def make_holder():
         return item
 
     def update():
-        item.append(9)  # không gán lại tên item
+        item.append(9)  # does not rebind item
 
     return read, update
 
@@ -801,16 +801,16 @@ print(old_list)  # [1, 9]
 print(read())    # [1, 9]
 ~~~
 
-Ở đây `update` sửa **chính list cũ**; cả `old_list` và closure `read` cùng quan sát nội dung mới.
+Here `update` mutates the **existing list itself**; both `old_list` and `read` observe the updated contents.
 
-### 11.1. Không cần nonlocal để sửa đối tượng
+### 11.1. `nonlocal` Is Not Needed to Mutate an Object
 
 ~~~python
 def make_bucket():
     values = []
 
     def add(x):
-        values.append(x)  # mutation đối tượng; không rebinding tên values
+        values.append(x)  # mutates object; does not rebind values
 
     def get():
         return values
@@ -824,9 +824,9 @@ add(5)
 print(get())  # [3, 5]
 ~~~
 
-Không có phép `values = ...` trong các hàm con, nên **không cần `nonlocal values`** chỉ để gọi `values.append(...)`.
+Because there is no `values = ...` assignment inside the inner functions, **`nonlocal values` is unnecessary** just to call `values.append(...)`.
 
-### 11.2. Trả trực tiếp đối tượng nội bộ làm lộ khả năng sửa trạng thái
+### 11.2. Returning Internal Mutable Objects Exposes State Mutation
 
 ~~~python
 add, get = make_bucket()
@@ -835,7 +835,7 @@ external.append(99)
 print(get())  # [99]
 ~~~
 
-Hàm `get` trả về **chính list bên trong**, nên phía gọi có thể bỏ qua `add` mà sửa trạng thái. Nếu cần hợp đồng chỉ đọc, hãy cân nhắc trả **bản sao**, dạng bất biến hoặc một giao diện không cho mutation ngoài ý muốn:
+`get` returns the **internal list itself**, allowing callers to bypass `add` and mutate state. For a read-only contract, return a **copy**, an immutable container, or a read-only view:
 
 ~~~python
 def make_safe_bucket():
@@ -845,16 +845,16 @@ def make_safe_bucket():
         values.append(x)
 
     def snapshot():
-        return tuple(values)  # tạo snapshot nông, ngoài không append được
+        return tuple(values)  # shallow snapshot; callers cannot append
 
     return add, snapshot
 ~~~
 
-`tuple(values)` tạo một tuple mới chứa các tham chiếu tới phần tử, nên nếu phần tử là đối tượng mutable thì nội dung sâu vẫn có thể chia sẻ. Bảo vệ trạng thái cần xét cả **cấu trúc lồng nhau**.
+`tuple(values)` creates a new tuple holding references to elements, so if elements are mutable objects, nested contents remain shared. Protecting state requires considering **nested structures** as well.
 
-## 12. Bẫy late binding trong vòng lặp
+## 12. The Late-Binding Trap in Loops
 
-Trong Python, closure thường tra cứu **liên kết biến ở thời điểm gọi**, không chụp một bản sao của giá trị biến ở thời điểm tạo closure theo cách người mới dễ tưởng.
+In Python, closures look up **variable bindings at call time**, rather than snapshotting the variable's value at closure-creation time as beginners often expect.
 
 ~~~python
 functions = []
@@ -865,19 +865,19 @@ for i in range(3):
 print([f() for f in functions])  # [2, 2, 2]
 ~~~
 
-### 12.1. Lần vết chính xác
+### 12.1. Exact Trace
 
-| Bước | `i` trong phạm vi chứa vòng lặp | Việc thực hiện |
+| Step | `i` in loop's enclosing scope | Action |
 | --- | ---: | --- |
-| Lặp 1 | 0 | Tạo hàm thứ nhất đọc tên `i` |
-| Lặp 2 | 1 | Tạo hàm thứ hai cũng đọc tên `i` |
-| Lặp 3 | 2 | Tạo hàm thứ ba cũng đọc tên `i` |
-| Kết thúc vòng | 2 | Không gán lại `i` nữa |
-| Gọi cả ba hàm | 2 | Mỗi hàm đọc `i` hiện có, đều trả 2 |
+| Iter 1 | 0 | Create first function reading name `i` |
+| Iter 2 | 1 | Create second function also reading name `i` |
+| Iter 3 | 2 | Create third function also reading name `i` |
+| Loop ends | 2 | `i` is not reassigned again |
+| Call all three | 2 | Each reads current `i`, all returning 2 |
 
-Ở cấp module, `i` là tên module được các hàm đọc khi gọi; trong một hàm bao quanh, `i` thường là **biến tự do trong cùng một ô môi trường** được các lambda tạo trong vòng lặp dùng chung. Hai tình huống đều có kết quả cuối như nhau trong ví dụ này.
+At module level, `i` is a module variable read at call time; inside a function, `i` is a **free variable in one shared cell** referenced by all lambdas created in the loop. Both yield the same output here.
 
-### 12.2. Cách 1: dùng tham số mặc định để gắn giá trị hiện tại
+### 12.2. Fix 1: Default Argument Capturing Current Value
 
 ~~~python
 functions = []
@@ -888,11 +888,11 @@ for i in range(3):
 print([f() for f in functions])  # [0, 1, 2]
 ~~~
 
-Biểu thức mặc định `i=i` được đánh giá **khi mỗi lambda được tạo**. Vì vậy mỗi hàm có một giá trị tham số mặc định riêng, thay vì lúc gọi đọc tên `i` đang đổi.
+The default expression `i=i` is evaluated **when each lambda is created**. Each function gets its own default parameter value instead of reading the changing `i` at call time.
 
-Cần hiểu đúng: kỹ thuật này dùng **giá trị mặc định**, không có nghĩa “mọi closure trong Python mặc định đều capture by value”.
+Understand clearly: this relies on **default argument evaluation**, not a claim that "Python closures capture by value".
 
-### 12.3. Cách 2: tạo môi trường mới qua một hàm factory
+### 12.3. Fix 2: Creating a New Environment via a Factory Function
 
 ~~~python
 def make_reader(value: int):
@@ -902,11 +902,11 @@ functions = [make_reader(i) for i in range(3)]
 print([f() for f in functions])  # [0, 1, 2]
 ~~~
 
-Mỗi lần gọi `make_reader` tạo một **liên kết `value` riêng**, nên các closure có kết quả độc lập.
+Each call to `make_reader` creates a **separate `value` binding**, keeping closures independent.
 
-Cách factory thể hiện rõ hơn ý nghĩa capture và dùng tốt khi cần nhiều trạng thái/ràng buộc.
+The factory pattern expresses capture intent clearly and scales well when multiple bindings or validations are needed.
 
-### 12.4. Khi biến được cập nhật sau lúc tạo closure
+### 12.4. When a Variable Is Updated After Closure Creation
 
 ~~~python
 def outer():
@@ -922,13 +922,13 @@ f = outer()
 print(f())  # 20
 ~~~
 
-`read` dùng liên kết `value` của phạm vi bao quanh và đọc giá trị **sau khi nó đã được gán lại**. Nếu mục tiêu là “chụp lại 10”, cần thiết kế khác, ví dụ truyền vào một factory tạo môi trường riêng hoặc dùng giá trị mặc định trong phạm vi thích hợp.
+`read` reads the enclosing `value` binding **after it was reassigned**. To capture `10`, pass it into a factory creating its own binding or bind it via an appropriate default.
 
-## 13. So sánh closure trong JavaScript: var và let
+## 13. Comparing Closures in JavaScript: `var` vs. `let`
 
-JavaScript cũng có lexical scope và closure, nhưng quy tắc tạo binding trong vòng lặp có một điểm rất đáng chú ý.
+JavaScript also has lexical scope and closures, with an important rule for loop bindings.
 
-### 13.1. var dùng một binding trong ví dụ vòng for phổ biến
+### 13.1. `var` Uses One Binding in a Standard `for` Loop
 
 ~~~javascript
 const functions = [];
@@ -940,9 +940,9 @@ for (var i = 0; i < 3; i++) {
 console.log(functions.map((f) => f())); // [3, 3, 3]
 ~~~
 
-Với `var` trong trường hợp này, các hàm đọc cùng liên kết `i`; sau vòng lặp, `i=3` (khác ví dụ Python có `i=2` do cách cập nhật phần tử vòng `for`). Các hàm được gọi **sau khi vòng đã kết thúc**, nên đều trả 3.
+With `var` here, all functions share the same `i` binding; after the loop, `i=3` (unlike Python's `i=2`, due to loop increment semantics). Because the functions are called **after the loop ends**, all return 3.
 
-### 13.2. let tạo binding theo từng lượt trong vòng for
+### 13.2. `let` Creates a Fresh Binding per Iteration in a `for` Loop
 
 ~~~javascript
 const functions = [];
@@ -954,22 +954,22 @@ for (let i = 0; i < 3; i++) {
 console.log(functions.map((f) => f())); // [0, 1, 2]
 ~~~
 
-Với `let` trong cấu trúc `for` này, JavaScript tạo những **binding theo từng lượt lặp** theo ngữ nghĩa của nó, nên các closure giữ giá trị tương ứng 0, 1, 2.
+With `let` in a `for` header, JavaScript creates **per-iteration bindings** per its specification, so each closure retains 0, 1, and 2 respectively.
 
-### 13.3. Capture không chỉ là cú pháp
+### 13.3. Capture Is Not Just Syntax
 
-Không nên kết luận “closure luôn bắt giá trị tại thời điểm định nghĩa” hoặc “closure luôn bắt tham chiếu” cho mọi ngôn ngữ. Các ngôn ngữ có quy tắc khác nhau:
+Never assume "closures always capture values at definition time" or "closures always capture by reference" across all languages. Rules vary:
 
-- Python dùng lexical binding của tên, với `nonlocal` cho phép cập nhật liên kết ngoài.
-- JavaScript có `var`, `let`, `const` với quy tắc scope/binding khác nhau.
-- C++ hỗ trợ lambda với cú pháp bắt biến theo **giá trị** hoặc theo **tham chiếu**.
-- Rust phân biệt các hành vi closure tùy cách sử dụng và quyền sở hữu dữ liệu.
+- Python uses lexical name bindings, with `nonlocal` for rebinding outer locals.
+- JavaScript has distinct scope/binding rules for `var`, `let`, and `const`.
+- C++ lambdas have explicit capture syntax by **value** or **reference**.
+- Rust differentiates closure traits/behavior by usage and data ownership.
 
-Hãy đọc **hợp đồng capture** của ngôn ngữ và kiểu dữ liệu, thay vì suy trực tiếp từ một ví dụ Python.
+Read the **capture contract** of the language and data types instead of generalizing from one Python snippet.
 
-## 14. Partial application: cố định một phần đối số
+## 14. Partial Application: Fixing Some Arguments
 
-**Áp dụng một phần (partial application)** là tạo một hàm mới bằng cách **cố định một số đối số** của một hàm có nhiều đối số.
+**Partial application** creates a new function by **fixing some arguments** of a multi-argument function.
 
 ~~~python
 def calculate_price(base: int, tax_rate: float) -> float:
@@ -979,14 +979,14 @@ from functools import partial
 
 price_with_vat = partial(calculate_price, tax_rate=0.1)
 
-print(price_with_vat(100))  # 110.00000000000001 hoặc biểu diễn float phù hợp
+print(price_with_vat(100))  # 110.00000000000001 or binary float representation
 ~~~
 
-Phép tính toán học là 110, nhưng **định dạng biểu diễn float có thể chịu ảnh hưởng làm tròn nhị phân**; nếu cần tiền tệ chính xác theo đơn vị thập phân, nên dùng loại số/đơn vị biểu diễn phù hợp như số nguyên đơn vị nhỏ nhất hoặc `Decimal` với chính sách làm tròn rõ ràng.
+Mathematically the answer is 110, though **binary float representation can introduce rounding artifacts**; for exact decimal currency, use minor-unit integers or `Decimal` with an explicit rounding policy.
 
-Mục tiêu ở đây là **loại bỏ việc phải lặp lại tham số `tax_rate`** trong những lời gọi tiếp theo.
+The point here is **eliminating repetition of `tax_rate`** across subsequent calls.
 
-Một ví dụ tránh số thực:
+An integer-only example:
 
 ~~~python
 from functools import partial
@@ -998,9 +998,9 @@ double_plus_one = partial(linear, 2, 1)
 print(double_plus_one(5))  # 11
 ~~~
 
-`partial(linear,2,1)` trả về **một đối tượng callable**, có thể được gọi với đối số còn thiếu `x`.
+`partial(linear, 2, 1)` returns a **callable object** expecting the remaining argument `x`.
 
-### 14.1. Partial application bằng closure
+### 14.1. Partial Application via Closure
 
 ~~~python
 def make_linear(a: int, b: int):
@@ -1012,23 +1012,23 @@ f = make_linear(2, 1)
 print(f(5))  # 11
 ~~~
 
-Hàm `transform` bắt các liên kết `a` và `b` từ phạm vi bao quanh, nên có thể dùng trực tiếp như một phép biến đổi một đối số.
+`transform` captures `a` and `b` from the enclosing scope, acting directly as a single-argument transformation.
 
-### 14.2. Partial application không hoàn toàn đồng nghĩa currying
+### 14.2. Partial Application Is Not Identical to Currying
 
-**Currying** chuyển một hàm nhiều đối số thành chuỗi những hàm một đối số:
+**Currying** converts a multi-argument function into a chain of single-argument functions:
 
 \[
 (A,B)\rightarrow C
 \]
 
-được chuyển thành hình thức:
+becomes:
 
 \[
 A\rightarrow(B\rightarrow C).
 \]
 
-Ví dụ:
+Example:
 
 ~~~python
 def curried_add(a: int):
@@ -1039,20 +1039,20 @@ def curried_add(a: int):
 print(curried_add(2)(3))  # 5
 ~~~
 
-- `curried_add(2)` tạo hàm nhận `b`.
-- `curried_add(2)(3)` gọi hàm đó với `b=3`.
+- `curried_add(2)` returns a function expecting `b`.
+- `curried_add(2)(3)` calls it with `b=3`.
 
-**Partial application** cố định một phần đối số; **currying** biến đổi cấu trúc gọi sang các hàm một đối số liên tiếp. Chúng liên hệ chặt nhưng không phải một thuật ngữ đồng nghĩa cho mọi tình huống.
+**Partial application** fixes a subset of arguments; **currying** transforms call structure into nested single-argument functions. They are closely related yet not synonymous in all contexts.
 
-## 15. Hợp thành hàm: xây hành vi từ những thành phần nhỏ
+## 15. Function Composition: Building Behavior from Small Parts
 
-Trong toán học, hợp thành `g∘f` nghĩa là trước hết dùng `f`, rồi truyền kết quả cho `g`:
+Mathematically, composition `g∘f` means applying `f` first, then passing its result to `g`:
 
 \[
 (g\circ f)(x)=g(f(x)).
 \]
 
-Ta có thể mô tả điều này bằng hàm bậc cao:
+We can write this using a higher-order function:
 
 ~~~python
 from collections.abc import Callable
@@ -1084,40 +1084,40 @@ print(first_add_then_double(3))  # 8
 print(first_double_then_add(3))  # 7
 ~~~
 
-### 15.1. Kiểu của phép hợp thành
+### 15.1. Types of Composition
 
-Nếu:
+If:
 
 \[
 f:A\rightarrow B,\qquad g:B\rightarrow C,
 \]
 
-thì:
+then:
 
 \[
 g\circ f:A\rightarrow C.
 \]
 
-Kiểu đầu ra của `f` phải phù hợp với kiểu đầu vào của `g`. Không thể hợp thành tùy ý một hàm trả đối tượng tệp với một hàm chỉ nhận số nguyên nếu không có phép chuyển đổi thích hợp.
+`f`'s output type must align with `g`'s input type. You cannot arbitrarily compose a function returning a file object with one expecting an integer without a valid adapter.
 
-### 15.2. Thứ tự rất quan trọng
+### 15.2. Order Matters Greatly
 
-Trong ví dụ:
+In our example:
 
 - `double(add_one(3))=double(4)=8`.
 - `add_one(double(3))=add_one(6)=7`.
 
-Vì vậy `g∘f` nói “f trước, g sau”. Đây là điều dễ sai khi nhìn cú pháp gọi các hàm lồng nhau.
+Thus `g∘f` means "`f` first, `g` second". That order is easy to flip when reading nested calls.
 
-### 15.3. Khi có tác dụng phụ hoặc ngoại lệ
+### 15.3. Side Effects and Exceptions
 
-Nếu `f` in log, sửa biến toàn cục hoặc ném ngoại lệ, phép hợp thành vẫn là cách tổ chức lời gọi nhưng **không còn có thể suy luận mọi luật đại số thuần một cách vô điều kiện**. Ví dụ đổi thứ tự hai hàm có tác dụng phụ có thể thay đổi log hoặc trạng thái.
+If `f` logs, mutates globals, or raises exceptions, composition still organizes calls yet **no longer obeys pure algebraic laws unconditionally**. Reordering two stateful functions can alter logs or state.
 
-Muốn áp dụng phép biến đổi tương đương trong compiler/refactor, phải xét **hành vi quan sát được**, không chỉ kiểu đầu ra.
+Equivalence transformations in compilers or refactoring must preserve **observable behavior**, not merely output types.
 
-## 16. Decorator: hàm trả hàm để bao bọc hành vi
+## 16. Decorators: Functions Returning Functions to Wrap Behavior
 
-Python hỗ trợ **decorator**, thường là một hàm nhận hàm khác rồi trả về một đối tượng callable thay thế hoặc bao bọc nó.
+Python supports **decorators**, typically a function taking another function and returning a replacement or wrapper callable.
 
 ~~~python
 from functools import wraps
@@ -1139,7 +1139,7 @@ def multiply(a, b):
 print(multiply(3, 4))
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 start multiply
@@ -1147,9 +1147,9 @@ end multiply
 12
 ~~~
 
-### 16.1. @decorator tương đương việc thay giá trị hàm
+### 16.1. `@decorator` Rebinds the Function Value
 
-Về mặt ý tưởng:
+Conceptually:
 
 ~~~python
 @trace_call
@@ -1157,7 +1157,7 @@ def multiply(a, b):
     return a * b
 ~~~
 
-tương đương với việc tạo hàm rồi thực hiện:
+is equivalent to defining the function and running:
 
 ~~~python
 def multiply(a, b):
@@ -1166,17 +1166,17 @@ def multiply(a, b):
 multiply = trace_call(multiply)
 ~~~
 
-`trace_call` trả closure `wrapper`, và `wrapper` giữ liên kết `fn` tới hàm gốc. Khi gọi `multiply(3,4)` sau khi trang trí, tên `multiply` trỏ tới **wrapper** chứ không trực tiếp tới hàm gốc.
+`trace_call` returns closure `wrapper`, capturing `fn` pointing to the original function. Calling `multiply(3,4)` afterward invokes **wrapper**, not the bare original function.
 
-### 16.2. Tại sao dùng wraps?
+### 16.2. Why Use `wraps`?
 
-`functools.wraps` giúp sao chép một số metadata như `__name__` và `__doc__`, đặt `__wrapped__` để công cụ introspection có thể lần tới hàm gốc. Nó **không tự bảo đảm** wrapper duy trì chính xác tất cả ràng buộc kiểu, chữ ký runtime hoặc tính thuần của hàm gốc.
+`functools.wraps` copies metadata such as `__name__` and `__doc__`, and sets `__wrapped__` so introspection tools can locate the original function. It **does not automatically ensure** `wrapper` preserves all type constraints, runtime signatures, or purity.
 
-### 16.3. Một decorator đơn giản có thể làm thay đổi hành vi lỗi
+### 16.3. A Naive Decorator Can Alter Error Behavior
 
-Nếu `fn(*args,**kwargs)` ném ngoại lệ, dòng `print("end",...)` trong ví dụ **không chạy**, vì luồng điều khiển rời wrapper trước khi tới dòng ấy.
+If `fn(*args,**kwargs)` raises an exception, `print("end",...)` in the example **never runs**, because control leaves `wrapper` before reaching that line.
 
-Nếu yêu cầu luôn ghi log kết thúc, có thể dùng:
+If end logging must always execute, use:
 
 ~~~python
 def trace_call(fn):
@@ -1190,13 +1190,13 @@ def trace_call(fn):
     return wrapper
 ~~~
 
-Khi có ngoại lệ, `finally` thường vẫn được thực hiện theo ngữ nghĩa Python, nhưng không có nghĩa chương trình tiếp tục bình thường; ngoại lệ được truyền ra nếu không được xử lý.
+When an exception occurs, `finally` executes under Python semantics, though the program does not resume normally—the exception propagates unless caught.
 
-## 17. Callback: tách thời điểm cung cấp hành vi khỏi thời điểm gọi
+## 17. Callbacks: Separating When Behavior Is Provided from When It Runs
 
-**Callback** là hàm/đối tượng callable được cung cấp cho một thành phần khác để thành phần đó gọi lại vào thời điểm thích hợp.
+A **callback** is a function/callable passed to another component to be invoked at an appropriate time.
 
-Một ví dụ đồng bộ:
+A synchronous example:
 
 ~~~python
 def process_score(score: int, on_result):
@@ -1204,25 +1204,25 @@ def process_score(score: int, on_result):
     on_result(accepted)
 
 def show_result(accepted: bool):
-    print("Đạt" if accepted else "Chưa đạt")
+    print("Passed" if accepted else "Not passed")
 
-process_score(8, show_result)  # Đạt
+process_score(8, show_result)  # Passed
 ~~~
 
-`process_score` quyết định **khi nào** callback được gọi, còn `show_result` quyết định **làm gì khi được gọi**.
+`process_score` decides **when** the callback runs, whereas `show_result` decides **what happens when invoked**.
 
-### 17.1. Callback không mặc nhiên bất đồng bộ
+### 17.1. Callbacks Are Not Automatically Asynchronous
 
-Một callback có thể được gọi:
+A callback might be invoked:
 
-- **Ngay trong** lời gọi hiện tại (đồng bộ).
-- **Sau khi** một sự kiện xảy ra (event-driven).
-- Trong **một lượt event loop** khác.
-- Trên **luồng hoặc tiến trình** khác nếu API có hợp đồng như vậy.
+- **Immediately** inside the current call (synchronous).
+- **Later** when an event fires (event-driven).
+- On a **subsequent event-loop turn**.
+- On **another thread or process** if specified by the API contract.
 
-Không được chỉ nhìn từ `callback` rồi suy ra có thread hay Promise. Điều này phụ thuộc API và mô hình thực thi.
+Never infer threads or Promises merely from the word `callback`. Timing depends on the API and execution model.
 
-### 17.2. Closure giữ ngữ cảnh cho callback
+### 17.2. Closures Carry Context for Callbacks
 
 ~~~python
 def make_score_handler(student_id: str):
@@ -1238,19 +1238,19 @@ handler_a(True)   # S-101 PASS
 handler_b(False)  # S-205 RETRY
 ~~~
 
-`handler_a` và `handler_b` có cùng logic xử lý, nhưng mang các liên kết `student_id` khác nhau. Thành phần gọi callback không cần truyền lại `student_id` ở mỗi lần, vì closure đã có môi trường tương ứng.
+`handler_a` and `handler_b` share the same logic while carrying distinct `student_id` bindings. Callers do not have to pass `student_id` back on every invocation because the closure retains its environment.
 
-### 17.3. Vòng đời callback và tài nguyên được giữ
+### 17.3. Callback Lifetimes and Retained Resources
 
-Nếu một bộ quản lý sự kiện giữ tham chiếu tới callback trong thời gian dài, callback có thể tiếp tục giữ các đối tượng được nó capture. Đó là hành vi mong muốn nếu callback cần trạng thái; nhưng cũng có thể làm những đối tượng lớn **không được giải phóng** cho đến khi callback bị hủy đăng ký hoặc không còn được tham chiếu.
+If an event manager holds references to callbacks long-term, closures keep all captured objects alive. That is intended when state is needed, yet can prevent large objects from being **reclaimed** until the callback is unregistered or dereferenced.
 
-Trong ứng dụng GUI, dịch vụ lâu dài hoặc event system, cần có phương án **unregister/cleanup**. Không nên giữ một closure bắt nguyên một đối tượng ứng dụng lớn chỉ để dùng một số ID nhỏ.
+In GUIs, long-lived services, or event systems, provide **unregister/cleanup** mechanisms. Avoid capturing a massive application object in a closure just to read one small ID.
 
-## 18. Dependency injection: truyền hành vi vào một thành phần
+## 18. Dependency Injection: Passing Behavior into a Component
 
-Trong thiết kế phần mềm, **dependency injection** là cung cấp cho một thành phần những phụ thuộc nó cần từ bên ngoài, thay vì để thành phần tự quyết định tất cả cách lấy dữ liệu hoặc thực hiện I/O.
+In software design, **dependency injection** provides a component's dependencies from outside instead of hard-coding data sources or I/O internally.
 
-Một cách đơn giản là truyền **giá trị hàm**.
+A lightweight way is passing **function values**.
 
 ~~~python
 from collections.abc import Callable
@@ -1281,18 +1281,18 @@ print(eligible("S-002"))  # False
 print(eligible("S-XXX"))  # False
 ~~~
 
-Ở đây:
+Here:
 
-- `make_eligibility_checker` nhận **hành vi lấy dữ liệu** qua `get_scores`.
-- Closure `is_eligible` bắt `get_scores` và `passing_score`.
-- Các lần gọi `is_eligible(student_id)` lấy dữ liệu tại **thời điểm gọi**, rồi áp dụng ngưỡng được cố định lúc tạo closure.
-- Hàm `is_eligible` không cần biết dữ liệu đến từ dictionary, tệp, API hay cơ sở dữ liệu.
+- `make_eligibility_checker` accepts **data-fetching behavior** via `get_scores`.
+- Closure `is_eligible` captures `get_scores` and `passing_score`.
+- Calls to `is_eligible(student_id)` fetch scores at **call time**, applying the threshold captured at closure creation.
+- `is_eligible` does not care whether scores come from a dictionary, file, API, or database.
 
-**Lưu ý nghiệp vụ:** đây là **quy tắc minh họa** “điểm cao nhất ≥ ngưỡng”. Một hệ thống cấp chứng chỉ thật có thể yêu cầu đúng kỳ thi cuối, hoàn thành bài bắt buộc, giới hạn số lần làm và nhiều quy tắc khác; không được tự coi hàm này là đầy đủ.
+**Business note:** this uses a **toy rule** ("max score ≥ threshold"). A real certification engine might require passing the final exam, completing mandatory lessons, attempt limits, and more; do not treat this demo as complete.
 
-### 18.1. Đổi phụ thuộc mà không sửa thuật toán
+### 18.1. Swapping Dependencies Without Touching Core Logic
 
-Có thể thay `fetch_scores` bằng một hàm khác:
+We can swap `fetch_scores` for a test double:
 
 ~~~python
 def mock_scores(student_id: str) -> list[int]:
@@ -1304,9 +1304,9 @@ assert test_checker("TEST") is True
 assert test_checker("OTHER") is False
 ~~~
 
-Đây là lợi ích của **hàm như giá trị**: logic chính không cần phụ thuộc cơ sở dữ liệu thật trong unit test. Việc cung cấp một dependency giả có hành vi kiểm soát được giúp test **nhanh, tái lập và độc lập**.
+This showcases **functions as values**: core logic needs no real database during unit tests. Injecting a controlled dependency makes tests **fast, reproducible, and isolated**.
 
-### 18.2. Closure giữ phiên bản nào của cấu hình?
+### 18.2. Which Version of Configuration Does a Closure Retain?
 
 ~~~python
 passing_score = 7
@@ -1314,33 +1314,33 @@ checker = make_eligibility_checker(fetch_scores, passing_score)
 passing_score = 10
 ~~~
 
-Tham số `passing_score` trong lời gọi `make_eligibility_checker` được liên kết với **đối tượng số nguyên 7**, độc lập với việc tên `passing_score` bên ngoài sau đó được gán lại 10. `checker` tiếp tục sử dụng ngưỡng 7 theo ví dụ này.
+Parameter `passing_score` inside `make_eligibility_checker` binds to **integer object 7**, unaffected by rebinding the outer `passing_score` name to 10 afterward. `checker` continues using threshold 7.
 
-Nhưng `get_scores` là một hàm đọc dictionary `data` ở thời điểm gọi. Nếu `data` bị sửa, dữ liệu mà checker nhìn thấy có thể thay đổi. Như vậy closure có thể đồng thời giữ **một ngưỡng ổn định** và **một phụ thuộc đọc trạng thái động**.
+By contrast, `get_scores` reads dictionary `data` at call time. If `data` is mutated, `checker` sees the updated scores. Thus a closure can combine a **fixed threshold** with a **dynamic data source**.
 
-### 18.3. Truyền hàm không tự tạo ranh giới bảo mật
+### 18.3. Passing Functions Does Not Create Security Boundaries
 
-`get_scores` được truyền vào có thể truy cập dữ liệu nhạy cảm nếu nó được viết như vậy. Một closure không tự kiểm soát người dùng nào được gọi, không tự xác thực đối tượng của `student_id` và không thay thế tầng phân quyền.
+An injected `get_scores` might touch sensitive data if implemented that way. A closure does not authenticate callers, validate ownership of `student_id`, or replace authorization layers.
 
-Nếu đang làm API, phải kiểm tra **quyền truy cập và ràng buộc dữ liệu** tại những điểm tin cậy, không dùng việc “ẩn một hàm trong closure” làm bảo đảm an ninh.
+In APIs, enforce **access control and data validation** at trusted boundaries rather than treating "hiding a function inside a closure" as security.
 
-## 19. Hàm thuần và closure có tác dụng phụ
+## 19. Pure Functions vs. Stateful Closures
 
-Trong lập trình hàm, một **hàm thuần (pure function)** thường được hiểu là:
+In functional programming, a **pure function** is normally understood as:
 
-1. Với cùng đầu vào trong một mô hình xác định, luôn trả cùng kết quả.
-2. Không có tác dụng phụ có thể quan sát được ngoài kết quả trả về.
+1. Given identical inputs in a deterministic model, it always returns the same result.
+2. It produces no observable side effects outside its return value.
 
-Ví dụ:
+Example:
 
 ~~~python
 def square(x: int) -> int:
     return x * x
 ~~~
 
-Tuy nhiên, **không phải mọi closure đều thuần**.
+However, **not every closure is pure**.
 
-### 19.1. Closure thuần theo tham số và trạng thái bất biến đã giữ
+### 19.1. Pure Closures Over Immutable Captured State
 
 ~~~python
 def make_multiplier(factor: int):
@@ -1353,9 +1353,9 @@ print(triple(4))  # 12
 print(triple(4))  # 12
 ~~~
 
-Trong phạm vi số nguyên và không có cập nhật `factor` sau lúc tạo, `triple` hành xử như một hàm thuần từ `int` tới `int`: cùng đối số cho cùng kết quả, không sửa trạng thái.
+For integers and with `factor` never modified after creation, `triple` behaves like a pure `int → int` function: identical arguments produce identical outputs with no side effects.
 
-### 19.2. Closure có trạng thái thay đổi được
+### 19.2. Closures with Mutable State
 
 ~~~python
 def make_counter():
@@ -1374,16 +1374,16 @@ print(f())  # 1
 print(f())  # 2
 ~~~
 
-`f()` có **cùng danh sách đối số rỗng** nhưng trả các kết quả khác nhau do trạng thái trong môi trường thay đổi. Kiểu `() → int` không thể hiện sự phụ thuộc này.
+`f()` receives the **exact same empty argument list** yet returns different outputs because its captured environment changes. The type `() → int` hides this state dependence.
 
-### 19.3. Ảnh hưởng tới kiểm thử
+### 19.3. Impact on Testing
 
-Một test closure stateful phải quyết định:
+Tests for stateful closures must decide:
 
-- Tạo closure **mới** cho mỗi test để cô lập trạng thái?
-- Hay cần kiểm tra **chuỗi sự kiện** trên cùng một closure?
-- Có kiểm tra trường hợp reset, lỗi, retry hoặc dữ liệu không hợp lệ?
-- Có trạng thái ngoài (global, DB, clock, random) làm test không tái lập?
+- Create a **fresh** closure per test for isolation?
+- Or test a **sequence of transitions** on one closure?
+- Test resets, errors, retries, or invalid inputs?
+- Check for external state (globals, DB, clocks, RNG) causing flakiness?
 
 ~~~python
 def test_counter_isolation():
@@ -1395,11 +1395,11 @@ def test_counter_isolation():
     assert b() == 1
 ~~~
 
-Test này xác nhận một số trường hợp cụ thể, không tự chứng minh mọi tính chất của triển khai nếu code hoặc điều kiện đầu vào phức tạp hơn.
+This tests specific cases, without proving every behavior if code or inputs grow more complex.
 
-### 19.4. Memoization: closure dùng trạng thái để tối ưu
+### 19.4. Memoization: Using Closure State to Optimize
 
-**Memoization** lưu kết quả đã tính để tránh tính lại cho cùng đầu vào:
+**Memoization** caches computed results to avoid recomputing identical inputs:
 
 ~~~python
 def memoize(fn):
@@ -1426,20 +1426,20 @@ print(cached_square(5))  # 25
 print(calls["count"])   # 1
 ~~~
 
-`wrapped` là closure giữ **`fn` và dictionary `cache`**. Cùng `x=5`, chỉ lần gọi đầu phải chạy `expensive`. Nhưng ví dụ có điều kiện ngầm quan trọng:
+`wrapped` captures **`fn` and `cache`**. Calling with `x=5` runs `expensive` only once. Yet important hidden assumptions apply:
 
-- Đầu vào phải **hashable** để làm khóa dictionary.
-- `fn` nên có kết quả phù hợp để **tái sử dụng** cho cùng `x`; nếu phụ thuộc clock hoặc dữ liệu DB mới nhất, cache có thể trả kết quả cũ.
-- Cache có thể tăng theo số khóa khác nhau và chiếm bộ nhớ dài hạn.
-- Có vấn đề đồng thời nếu nhiều luồng cùng gọi hàm và cùng sửa cache mà không đồng bộ.
+- Inputs must be **hashable** dictionary keys.
+- `fn`'s result must stay valid to **reuse** for `x`; if `fn` depends on wall-clock time or live DB rows, cached values go stale.
+- The cache can grow unboundedly in memory with distinct keys.
+- Concurrency issues arise if multiple threads read/mutate `cache` unsynchronized.
 
-Vì vậy memoization là một ứng dụng mạnh của **đóng gói trạng thái**, nhưng không tự biến mọi hàm thành hàm thuần hoặc mọi cache thành an toàn.
+Memoization is a powerful application of **encapsulated state**, without automatically making functions pure or caches thread-safe.
 
-## 20. Kiểu hàm nâng cao: generic và tính tương thích
+## 20. Advanced Function Types: Generics and Compatibility
 
-Một lời gọi hàm được coi là phù hợp khi kiểu giá trị đối số, kiểu kết quả và những điều kiện khác của hệ kiểu đều tương thích với chữ ký được yêu cầu.
+A function call is type-compatible when argument types, return types, and other type-system constraints match the expected signature.
 
-### 20.1. Generic: một hợp đồng áp dụng cho nhiều loại
+### 20.1. Generics: One Contract Across Many Types
 
 ~~~python
 from collections.abc import Callable
@@ -1455,67 +1455,67 @@ print(map_one(4, lambda x: x * 2))  # 8
 print(map_one("ab", lambda s: s.upper()))  # AB
 ~~~
 
-`T` và `U` là **biến kiểu**, không phải giá trị runtime. Hợp đồng mô tả: đầu vào có kiểu `T`, callback nhận `T` và trả `U`, toàn hàm trả `U`.
+`T` and `U` are **type variables**, not runtime values. The contract states: input has type `T`, callback maps `T` to `U`, overall function returns `U`.
 
-Trong Python, thông tin `TypeVar` và `Callable` được dùng chủ yếu bởi những công cụ/đặc tả kiểu; nó không làm runtime tự từ chối mọi đối số sai kiểu.
+In Python, `TypeVar` and `Callable` primarily serve static checkers and type specifications; runtime does not automatically reject type-mismatched arguments.
 
-### 20.2. Kiểu hàm có thể chứa hàm ở đầu vào hoặc đầu ra
+### 20.2. Higher-Order Function Types in Inputs or Outputs
 
-Một hàm nhận hàm:
+A function taking a function:
 
 \[
 (A\rightarrow B)\rightarrow C.
 \]
 
-Một hàm trả hàm:
+A function returning a function:
 
 \[
 A\rightarrow(B\rightarrow C).
 \]
 
-Một hàm vừa nhận hàm vừa trả hàm có thể mang dạng:
+A function both taking and returning a function may look like:
 
 \[
 (A\rightarrow B)\rightarrow(A\rightarrow C)
 \]
 
-trong một tình huống thích hợp. Khi đọc các kiểu này, **dấu ngoặc là quan trọng**: `(A→B)→C` không có cùng ý nghĩa với `A→(B→C)`.
+in suitable contexts. When reading these types, **parentheses are crucial**: `(A→B)→C` does not mean the same thing as `A→(B→C)`.
 
-### 20.3. Tính biến thiên của tham số và kết quả trong hệ kiểu có subtyping
+### 20.3. Variance of Parameters and Results Under Subtyping
 
-Giả sử `Dog` là một kiểu con của `Animal`. Một quy tắc tổng quát cho kiểu hàm trong nhiều hệ thống subtyping an toàn là:
+Suppose `Dog` is a subtype of `Animal`. A general rule for function types in sound subtyping systems is:
 
-- Kiểu **đối số** có quan hệ *contravariant*.
-- Kiểu **kết quả** có quan hệ *covariant*.
+- **Parameter** types are *contravariant*.
+- **Return** types are *covariant*.
 
-Ví dụ một hàm có thể xử lý **mọi Animal** phù hợp với nơi chỉ định truyền **Dog**, còn một hàm chắc chắn trả **Dog** phù hợp nơi chỉ cần **Animal**:
+A function handling **any `Animal`** works where a callback expecting **`Dog`** is required; a function guaranteed to return **`Dog`** works where **`Animal`** is needed:
 
 ~~~text
-Hàm nhận Animal có thể dùng nơi yêu cầu callback nhận Dog
-  (vì mọi Dog cũng là Animal).
+Function accepting Animal works where callback expecting Dog is needed
+  (because every Dog is also an Animal).
 
-Hàm trả Dog có thể dùng nơi yêu cầu trả Animal
-  (vì Dog là Animal).
+Function returning Dog works where returning Animal is needed
+  (because Dog is an Animal).
 ~~~
 
-Đây là trực giác về quy tắc kiểu hàm, **không phải khẳng định mọi ngôn ngữ hoặc mọi cách khai báo phương thức tự động dùng cùng kiểm tra biến thiên**. Những hệ thống kiểu thực có quy tắc riêng cho method, generic, optional parameters và overloads.
+This gives the intuition behind function subtyping, **not a claim that every language or method declaration applies identical variance checks**. Real type systems have specific rules for methods, generics, optional parameters, and overloads.
 
-### 20.4. Kiểu không tự biểu diễn tác dụng phụ, độ phức tạp hay quyền truy cập
+### 20.4. Types Do Not Express Side Effects, Complexity, or Permissions
 
-Hai hàm cùng kiểu `(str) → bool` có thể rất khác:
+Two functions both typed `(str) → bool` can differ drastically:
 
-- Một hàm kiểm tra tiền tố của chuỗi trong bộ nhớ.
-- Một hàm gọi API và chờ mạng.
-- Một hàm sửa DB và trả trạng thái.
-- Một hàm đọc một closure có trạng thái biến đổi.
+- One checks a string prefix in memory.
+- One makes an API call over the network.
+- One mutates a DB and returns status.
+- One reads mutable closure state.
 
-**Hợp đồng API tốt** cần mô tả tác dụng phụ, ngoại lệ, thời gian và quyền truy cập liên quan, không chỉ ghi mỗi chữ ký kiểu.
+**Good API contracts** document side effects, exceptions, latency, and permissions, not just type signatures.
 
-## 21. Closure bất đồng bộ: thời điểm gọi và trạng thái đã thay đổi
+## 21. Asynchronous Closures: Call Timing and Changed State
 
-Trong ứng dụng web hoặc dịch vụ có event loop, callback thường được tạo ở một thời điểm và gọi ở một thời điểm khác.
+In web apps or event-loop services, callbacks are often created at one time and invoked later.
 
-Xét JavaScript:
+Consider JavaScript:
 
 ~~~javascript
 let currentCourse = "CS-101";
@@ -1528,9 +1528,9 @@ currentCourse = "CS-202";
 showCurrent(); // CS-202
 ~~~
 
-`showCurrent` đọc binding `currentCourse` khi được gọi, sau khi binding đã được gán lại. Chữ “capture” ở đây không có nghĩa snapshot giá trị `"CS-101"`.
+`showCurrent` reads the `currentCourse` binding when invoked, after it was reassigned. "Capture" here does not mean snapshotting `"CS-101"`.
 
-### 21.1. Snapshot một giá trị bất biến trước khi tạo callback
+### 21.1. Snapshotting an Immutable Value Before Creating a Callback
 
 ~~~javascript
 let currentCourse = "CS-101";
@@ -1544,9 +1544,9 @@ currentCourse = "CS-202";
 showFixed(); // CS-101
 ~~~
 
-Ở đây `fixedCourse` được liên kết với chuỗi nguyên thủy `"CS-101"` và không được gán lại, nên callback in giá trị đó.
+`fixedCourse` binds the primitive string `"CS-101"` and is never reassigned, so the callback prints `"CS-101"`.
 
-**Nhưng với đối tượng mutable**, chỉ lưu một biến `const` trỏ tới đối tượng không có nghĩa đã chụp snapshot sâu:
+**Yet for mutable objects**, storing a `const` reference does not create a deep snapshot:
 
 ~~~javascript
 const state = { course: "CS-101" };
@@ -1556,26 +1556,26 @@ state.course = "CS-202";
 show(); // CS-202
 ~~~
 
-`const` ngăn gán lại binding `state`, không ngăn sửa thuộc tính `course` của đối tượng.
+`const` prevents rebinding `state`, not mutating `state.course`.
 
-### 21.2. Stale closure và kết quả cũ
+### 21.2. Stale Closures and Outdated Data
 
-Một callback có thể giữ một **giá trị từ lần tạo trước** trong khi dữ liệu nghiệp vụ đã thay đổi. Ví dụ, nếu factory tạo callback với `passingScore=7`, sau này hệ thống đổi ngưỡng thành 8, closure cũ vẫn có thể dùng 7. Điều này có thể:
+A callback can retain a **value from when it was created** after business state moves on. For instance, if a factory creates a callback with `passingScore=7` and the system later updates the threshold to `8`, the old closure still uses `7`. This may be:
 
-- **Đúng**, nếu yêu cầu “giữ quy tắc của phiên bản đã cấp”.
-- **Sai**, nếu yêu cầu “luôn dùng quy tắc mới nhất”.
+- **Right**, if the spec says "preserve the rule version active when issued".
+- **Wrong**, if the spec says "always apply the latest rule".
 
-Không có đáp án chung. Cần xác định **hợp đồng về snapshot hay dữ liệu động**.
+There is no universal answer. Clarify the **snapshot vs. live-data contract**.
 
-### 21.3. Vấn đề cleanup và hủy đăng ký
+### 21.3. Cleanup and Unregistering
 
-Nếu một callback bất đồng bộ vẫn còn được hàng đợi/event listener giữ, closure của nó có thể tiếp tục tồn tại ngay cả khi màn hình hoặc đối tượng nghiệp vụ ban đầu đã không còn được dùng.
+If an async callback stays registered in a queue or event listener, its closure keeps running state alive even after the UI view or business object is no longer used.
 
-Trong thiết kế thật, cần có cách **hủy đăng ký**, hủy tác vụ hoặc làm rõ quyền sở hữu vòng đời callback. Không phải cứ một biến cục bộ ra khỏi scope thì callback liên quan được thu gom ngay.
+In real designs, provide **unregister**, task cancellation, or explicit lifecycle ownership. Local variables leaving scope do not automatically clean up registered callbacks.
 
-## 22. Closure và đồng thời: trạng thái kín không đồng nghĩa an toàn
+## 22. Closures and Concurrency: Encapsulated State Is Not Automatically Thread-Safe
 
-Một closure có thể che trạng thái khỏi tên biến ngoài trực tiếp, nhưng **không tự làm các cập nhật thành nguyên tử**.
+A closure hides state from direct external variable names, yet **does not make updates atomic**.
 
 ~~~python
 def make_counter():
@@ -1589,9 +1589,9 @@ def make_counter():
     return next_value
 ~~~
 
-Nếu nhiều luồng cùng gọi `next_value`, phép `count += 1` về mặt logic là **đọc–tính–ghi**. Không được mặc định toàn bộ là thao tác nguyên tử trong mọi bản Python/runtime hoặc trên mọi nền tảng.
+If multiple threads call `next_value` concurrently, `count += 1` is logically **read–compute–write**. Never assume it is atomic across all Python implementations/runtimes or platforms.
 
-### 22.1. Dùng khóa bảo vệ trạng thái chung
+### 22.1. Protecting Shared State with a Lock
 
 ~~~python
 from threading import Lock
@@ -1614,24 +1614,24 @@ print(f())  # 1
 print(f())  # 2
 ~~~
 
-Closure này giữ **`count` và đối tượng `lock`**. Trong cùng một tiến trình, các lời gọi vào đường cập nhật có `with lock` được đồng bộ bởi khóa đó theo ngữ nghĩa `threading.Lock`.
+This closure captures **`count` and `lock`**. Within one process, updates inside `with lock` synchronize under `threading.Lock` semantics.
 
-**Giới hạn:** khóa này không tự đồng bộ trạng thái giữa **nhiều tiến trình hoặc nhiều máy**. Nếu số đếm được lưu trong DB hay dùng bởi nhiều instance, cần cơ chế giao dịch/atomic update ở tầng lưu trữ.
+**Limitation:** this lock does not synchronize across **multiple processes or machines**. If counters live in a DB or serve multiple instances, use storage-layer transactions or atomic updates.
 
-### 22.2. Phân biệt thread safety và reentrancy
+### 22.2. Thread Safety vs. Reentrancy
 
-- **Thread safety:** hành vi đúng khi nhiều luồng truy cập theo mô hình đã nêu.
-- **Reentrancy:** một phép xử lý có thể được gọi lồng nhau hoặc tái nhập trong khi lời gọi trước chưa hoàn tất mà không gây lỗi.
+- **Thread safety:** correct behavior under concurrent access from multiple threads per documented model.
+- **Reentrancy:** an operation can be re-entered or called nested before a prior call finishes without corrupting state.
 
-Một closure giữ state mutable có thể gặp vấn đề ở một hoặc cả hai mặt. Chọn đúng khóa, kiến trúc bất biến hoặc tách mỗi request một môi trường độc lập tùy yêu cầu.
+A stateful closure can fail on either or both counts. Choose locks, immutable designs, or isolated per-request environments based on requirements.
 
-### 22.3. Race condition không bị phát hiện bởi kiểu hàm đơn giản
+### 22.3. Simple Function Types Cannot Detect Race Conditions
 
-Kiểu `() → int` không cho biết callback có thể được gọi đồng thời, có dùng khóa, hay có cập nhật trạng thái chung. Những thuộc tính ấy cần được nêu trong hợp đồng hoặc thể hiện qua kiểu/effect/concurrency model của ngôn ngữ có hỗ trợ.
+`() → int` does not reveal whether a callback may run concurrently, acquire locks, or mutate shared state. Such properties belong in contracts or language effect/concurrency models where supported.
 
-## 23. Cách C biểu diễn callback và ngữ cảnh tường minh
+## 23. How C Represents Callbacks and Explicit Context
 
-C hỗ trợ **con trỏ hàm**, nhưng không tự tạo lexical closure mang môi trường như Python. Một API C phổ biến nhận **hàm callback + con trỏ context**.
+C supports **function pointers**, yet does not automatically construct lexical closures carrying environments like Python. A common C idiom passes **callback function + context pointer**.
 
 ~~~c
 #include <stdio.h>
@@ -1653,39 +1653,39 @@ void print_with_offset(void *context, int value) {
 
 int main(void) {
     struct Offset offset = {5};
-    apply(print_with_offset, &offset, 10); /* in 15 */
+    apply(print_with_offset, &offset, 10); /* prints 15 */
     return 0;
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `print_with_offset` là hàm bình thường có địa chỉ có thể dùng làm callback.
-- `&offset` là con trỏ tới **dữ liệu ngữ cảnh**.
-- `apply` truyền ngữ cảnh đó lại khi gọi callback.
-- Callback dùng ngữ cảnh để đọc `amount=5`.
+- `print_with_offset` is a regular function whose address serves as the callback.
+- `&offset` is a pointer to the **context data**.
+- `apply` forwards that context pointer back when invoking the callback.
+- The callback reads `amount=5` from the context.
 
-Về ý tưởng, cặp:
+Conceptually, the pair:
 
 ~~~text
 (function pointer, context pointer)
 ~~~
 
-đóng vai trò tương tự `(code, environment)`, nhưng **do người lập trình tự xây và quản lý**.
+plays the role of `(code, environment)`, **built and managed manually by the programmer**.
 
-### 23.1. Vòng đời context là trách nhiệm cốt lõi
+### 23.1. Context Lifetime Is a Core Responsibility
 
-Trong ví dụ, `apply` gọi callback **đồng bộ trước khi `main` kết thúc**, nên `&offset` vẫn trỏ tới đối tượng hợp lệ.
+In this example, `apply` invokes the callback **synchronously before `main` returns**, so `&offset` remains valid.
 
-Nếu API lưu `&offset` để gọi **sau khi đối tượng `offset` hết thời gian sống**, con trỏ sẽ không còn hợp lệ, gây nguy cơ truy cập bộ nhớ sai. Lúc đó cần một chiến lược quản lý sở hữu và vòng đời context phù hợp, không thể chỉ sao chép `&offset` vào một hàng đợi.
+If an API stored `&offset` to invoke **after `offset`'s lifetime ended**, the pointer would dangle, causing memory corruption/undefined behavior. You must manage context ownership and lifetimes explicitly rather than pushing stack pointers into queues.
 
-Đây là lý do closure trong ngôn ngữ quản lý bộ nhớ có thể tiện hơn, nhưng **không xóa bỏ mọi vấn đề vòng đời tài nguyên bên ngoài**.
+This explains why closures in memory-managed languages are more convenient—yet they still **do not manage lifetimes of external system resources automatically**.
 
-## 24. Closure hay class/đối tượng có thể gọi?
+## 24. Closure vs. Class / Callable Object
 
-Closure không phải cách duy nhất để đóng gói trạng thái và hành vi.
+Closures are not the only way to bundle state and behavior.
 
-**Dạng closure:**
+**Closure form:**
 
 ~~~python
 def make_multiplier(factor: int):
@@ -1697,7 +1697,7 @@ double = make_multiplier(2)
 print(double(5))  # 10
 ~~~
 
-**Dạng đối tượng có `__call__`:**
+**Callable object (`__call__`) form:**
 
 ~~~python
 class Multiplier:
@@ -1711,52 +1711,52 @@ double = Multiplier(2)
 print(double(5))  # 10
 ~~~
 
-Cả hai cung cấp một **đối tượng gọi được**. Cách lựa chọn phụ thuộc mục tiêu:
+Both produce a **callable object**. The choice depends on your goals:
 
-| Tiêu chí | Closure | Đối tượng/class có `__call__` |
+| Criterion | Closure | Object/class with `__call__` |
 | --- | --- | --- |
-| Số lượng trạng thái ít, hành vi ngắn | Thường súc tích | Có thể nhiều cú pháp hơn |
-| Trạng thái cần nhiều phương thức | Có thể trả nhiều closure | Class thường biểu đạt rõ hơn |
-| Cần introspection và serialization có quy tắc | Tùy runtime, có thể khó | Class với dữ liệu rõ ràng thường thuận tiện hơn, nhưng không tự bảo đảm serialize được |
-| Cần thay cấu hình công khai | Có thể tạo closure mới hoặc API setter | Có thể cung cấp thuộc tính/phương thức rõ |
-| Cần che trạng thái khỏi caller | Biến trong scope bao quanh khó truy cập bằng tên thường | Thuộc tính/private theo quy tắc ngôn ngữ |
-| Nhiều biến thể hành vi | Factory tạo nhiều closure | Nhiều class hoặc cấu hình |
-| Test những chuyển trạng thái | Có thể test qua API closure | Có thể test qua method và trạng thái công khai phù hợp |
+| Small state, concise behavior | Often succinct | More boilerplate syntax |
+| State needing multiple methods | Can return multiple closures | Class usually expresses structure more clearly |
+| Structured introspection and serialization | Varies by runtime, often awkward | Classes with explicit attributes are cleaner, though not automatically serializable |
+| Reconfiguring public parameters | Create new closure or add setter API | Explicit attributes or methods |
+| Hiding state from direct access | Enclosing locals are harder to reach by normal names | Conventions/private visibility per language |
+| Behavioral variants | Factory producing varied closures | Multiple classes or configs |
+| Testing state transitions | Test through closure API | Test via methods and inspectable state |
 
-### 24.1. Closure không phải cơ chế bảo mật
+### 24.1. Closures Are Not a Security Boundary
 
-Biến trong môi trường closure không tự động là bí mật được mã hóa hoặc ngăn mọi introspection. Một số runtime cho phép kiểm tra cấu trúc closure, debug hoặc truy cập metadata. Nếu đang giữ API token, mật khẩu hay dữ liệu nhạy cảm, cần quy tắc an toàn lưu trữ/quyền truy cập **ngoài việc đặt trong closure**.
+Variables in a closure environment are not encrypted secrets or immune to inspection. Many runtimes allow inspecting closure cells via debuggers or metadata. For API tokens, passwords, or secrets, apply proper secret storage and access controls **beyond putting them in a closure**.
 
-### 24.2. Không biến mọi hành vi thành class
+### 24.2. Do Not Turn Every Function into a Class
 
-Ngược lại, nếu chỉ cần “tạo một hàm cộng thêm k” thì closure nhỏ thường rõ ràng hơn việc định nghĩa cả một class. Chọn công cụ dựa trên **hợp đồng, vòng đời và khả năng hiểu mã**, không phải một quy tắc tuyệt đối “functional tốt hơn OOP” hay ngược lại.
+Conversely, if all you need is "make a function that adds k", a small closure is clearer than an entire class definition. Choose based on **contracts, lifetimes, and readability**, not dogma claiming "functional beats OOP" or vice versa.
 
-## 25. Ca thực tế: tạo bộ xử lý kết quả học tập bằng closure
+## 25. Real-World Case Study: Building Learning Result Graders with Closures
 
-Một nền tảng học tập có thể cần nhiều **bộ xử lý điểm** tùy chương trình đào tạo:
+A learning platform may need multiple **score graders** per curriculum:
 
-- Chương trình A đạt khi điểm `≥7`.
-- Chương trình B đạt khi điểm `≥8`.
-- Mỗi bộ xử lý đếm số lượt đánh giá đã thực hiện.
-- Khi đánh giá, hệ thống ghi một sự kiện qua callback do bên ngoài cung cấp.
+- Program A passes at score `≥7`.
+- Program B passes at score `≥8`.
+- Each grader counts how many evaluations it has performed.
+- On evaluation, the system emits an event to an externally supplied callback.
 
-Thay vì lưu ngưỡng và bộ đếm vào biến toàn cục rồi viết nhiều bản sao của cùng một hàm, ta có thể dùng **một factory tạo closure độc lập**.
+Instead of keeping thresholds and counters in globals and copying functions, use **one factory creating independent closures**.
 
-### 25.1. Đặc tả và kiểu hàm
+### 25.1. Specification and Function Types
 
-Đầu vào của factory:
+Factory inputs:
 
-- `min_score`: một số nguyên ngưỡng.
-- `emit`: một callback nhận mã học viên và Boolean đạt/chưa đạt.
+- `min_score`: integer passing threshold.
+- `emit`: callback receiving student ID and pass/fail Boolean.
 
-Đầu ra của factory:
+Factory output:
 
-- Một hàm nhận `student_id` và `score`.
-- Hàm trả về một tuple: (`passed`, `sequence`).
-- `sequence` là **số lượt xử lý của chính closure đó**.
-- Nếu `score` ngoài miền 0..10, ném ngoại lệ và **không tăng bộ đếm**.
+- A function taking `student_id` and `score`.
+- Returns tuple `(passed, sequence)`.
+- `sequence` is the **evaluation count of that specific closure**.
+- If `score` is outside `0..10`, raise an error and **do not increment the counter**.
 
-Một cách mô tả kiểu là:
+Type representation:
 
 \[
 emit:(String,Bool)\rightarrow Unit,
@@ -1766,9 +1766,9 @@ emit:(String,Bool)\rightarrow Unit,
 make\_grader:(Int,\ emit)\rightarrow((String,Int)\rightarrow(Bool,Int)).
 \]
 
-`Unit` ở đây biểu thị “không có dữ liệu trả về đáng quan tâm”, tương ứng ví dụ callback Python trả `None`.
+`Unit` denotes "no meaningful data returned", matching Python's `None` return here.
 
-### 25.2. Cài đặt minh họa
+### 25.2. Illustrative Implementation
 
 ~~~python
 from collections.abc import Callable
@@ -1779,14 +1779,14 @@ Grader = Callable[[str, int], tuple[bool, int]]
 
 def make_grader(min_score: int, emit: EventSink) -> Grader:
     if not (0 <= min_score <= 10):
-        raise ValueError("Ngưỡng phải thuộc 0..10")
+        raise ValueError("Threshold must be in 0..10")
 
     processed = 0
 
     def grade(student_id: str, score: int) -> tuple[bool, int]:
         nonlocal processed
         if not (0 <= score <= 10):
-            raise ValueError("Điểm phải thuộc 0..10")
+            raise ValueError("Score must be in 0..10")
 
         passed = score >= min_score
         emit(student_id, passed)
@@ -1811,37 +1811,37 @@ print(grade_b("S-03", 7))  # (False, 1)
 print(events)
 ~~~
 
-Dòng cuối:
+Last line output:
 
 ~~~text
 [('S-01', True), ('S-02', False), ('S-03', False)]
 ~~~
 
-### 25.3. Bảng lần vết môi trường
+### 25.3. Environment Trace Table
 
-| Sự kiện | `processed` của A | `processed` của B | Kết quả | Sự kiện mới |
+| Event | A's `processed` | B's `processed` | Result | New event |
 | --- | ---: | ---: | --- | --- |
-| Tạo `grade_a` | 0 | Chưa có | Closure A | — |
-| Tạo `grade_b` | 0 | 0 | Closure B | — |
+| Create `grade_a` | 0 | Not yet | Closure A | — |
+| Create `grade_b` | 0 | 0 | Closure B | — |
 | `grade_a("S-01",7)` | 1 | 0 | `(True,1)` | `("S-01",True)` |
 | `grade_a("S-02",6)` | 2 | 0 | `(False,2)` | `("S-02",False)` |
 | `grade_b("S-03",7)` | 2 | 1 | `(False,1)` | `("S-03",False)` |
 
-Có **hai closure và hai bộ đếm riêng**, nhưng cả hai dùng chung **một callback `append_event`**. Callback đó lại sửa **một list `events` chung**. Vì vậy trạng thái “cục bộ” của từng grader không có nghĩa **mọi tác dụng phụ của cả chương trình độc lập nhau**.
+There are **two closures and two independent counters**, yet both share **one `append_event` callback**, which mutates **one shared `events` list**. Thus "local state" inside each grader does not imply **all program-wide side effects are isolated**.
 
-### 25.4. Phân tích trạng thái trong lỗi và tác dụng phụ
+### 25.4. Analyzing State Under Errors and Side Effects
 
-Nếu `grade_a("S-04", 11)` được gọi, kiểm tra điểm xảy ra **trước** callback và trước lệnh `processed += 1`, nên theo hợp đồng:
+If `grade_a("S-04", 11)` is called, range validation runs **before** calling `emit` and before `processed += 1`, so per contract:
 
-- Hàm ném `ValueError`.
-- Không thêm sự kiện nào.
-- Bộ đếm A không tăng.
+- The function raises `ValueError`.
+- No event is emitted.
+- A's counter does not increment.
 
-Nhưng nếu chính callback `emit` gây lỗi **sau khi đã thực hiện một phần tác dụng phụ**, `grade` chưa chạy lệnh tăng bộ đếm, trong khi trạng thái bên ngoài có thể đã thay đổi. Một ứng dụng sản xuất phải quyết định **ngữ nghĩa giao dịch và retry** nếu cần tính nhất quán giữa bộ đếm và kho lưu sự kiện.
+Yet if `emit` itself raises an error **after executing partial side effects**, `grade` has not incremented `processed`, while external state may already have changed. Production apps must define **transaction and retry semantics** when consistency between counters and event stores matters.
 
-### 25.5. Vì sao thiết kế này dễ kiểm thử?
+### 25.5. Why Is This Design Easy to Test?
 
-Có thể cung cấp một callback giả thu thập sự kiện vào list chỉ dùng trong test:
+We can inject a test callback recording events into a test-local list:
 
 ~~~python
 def test_grader():
@@ -1857,52 +1857,52 @@ def test_grader():
     assert seen == [("S-01", True), ("S-02", False)]
 ~~~
 
-Test **không cần gửi dữ liệu tới DB/mạng**, vì hàm `emit` được truyền từ ngoài. Đây là sự kết hợp của **function value**, **higher-order function**, **closure** và **dependency injection**.
+The test **needs no DB or network**, because `emit` is injected from outside. This combines **function values**, **higher-order functions**, **closures**, and **dependency injection**.
 
-### 25.6. Những phần không được suy ra từ demo
+### 25.6. What Cannot Be Inferred from This Demo
 
-Đoạn code minh họa chưa bảo đảm:
+This illustrative snippet does not guarantee:
 
-- Hai luồng gọi `grade_a` đồng thời không xảy ra tranh chấp bộ đếm.
-- Callback ghi DB hoàn tất hoặc giao dịch có tính nguyên tử.
-- Chỉ người có quyền mới gọi grader cho một học viên.
-- Yêu cầu gửi lại không tạo sự kiện trùng.
-- Dữ liệu từ API luôn có đúng kiểu `int`; annotation không thay validation ở ranh giới tin cậy.
-- Hàm thích hợp để cấp chứng chỉ hoặc tính điểm thực tế khi chưa có đặc tả nghiệp vụ tương ứng.
+- Concurrent calls to `grade_a` across threads will not race on the counter.
+- A DB-writing callback completes atomically with counter updates.
+- Callers are authorized to grade a given student.
+- Retried requests do not emit duplicate events.
+- API inputs always arrive as `int`; type hints do not replace boundary validation.
+- The function suffices for real certification or grading without full curriculum rules.
 
-Closure **giúp tổ chức trạng thái và hành vi**, không tự cung cấp những bảo đảm về bảo mật, dữ liệu bền vững hoặc đồng thời.
+Closures **organize state and behavior**, without automatically providing security, durability, or concurrency guarantees.
 
-## 26. Các ngộ nhận phổ biến
+## 26. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`f = g` gọi hàm g.” | Lệnh đó gán một giá trị hàm; `g()` mới là lời gọi không đối số. |
-| “Hàm không thể nằm trong list/dict.” | Trong ngôn ngữ có first-class functions, giá trị hàm có thể được lưu/truyền như dữ liệu. |
-| “Mọi callable đều là hàm khai báo bằng def.” | Đối tượng có `__call__` và một số loại thực thể khác cũng có thể callable. |
-| “Kiểu `Int → Int` bảo đảm tính đúng nghiệp vụ.” | Kiểu chỉ mô tả một phần hợp đồng; cùng kiểu có thể tính khác nhau. |
-| “Kiểu hàm nói rõ mọi tác dụng phụ.” | Chữ ký đơn giản thường không biểu diễn I/O, trạng thái, ngoại lệ hoặc race condition. |
-| “Closure là một hàm không tên.” | Hàm có tên cũng có thể là closure; ý nghĩa nằm ở môi trường được giữ. |
-| “Closure chỉ là một hàm lồng nhau.” | Một hàm lồng nhau dùng liên kết từ scope bên ngoài; closure là giá trị hàm cùng môi trường cần thiết. |
-| “Closure luôn chụp giá trị tại lúc tạo.” | Quy tắc capture phụ thuộc ngôn ngữ; Python thường đọc binding khi gọi. |
-| “Mọi closure tạo trong vòng lặp Python đều giữ i riêng.” | Vòng lặp `for` thường dùng lại binding, nên dễ gặp late binding. |
-| “Python cần nonlocal để sửa list ngoài.” | `nonlocal` cần khi gán lại liên kết ở enclosing scope, không cần chỉ để `list.append`. |
-| “Hai closure tạo ở hai lần gọi factory có chung mọi biến.” | Mỗi lời gọi factory thường tạo môi trường của riêng nó. |
-| “Hai closure từ cùng lần gọi factory không chia sẻ state.” | Chúng có thể chia sẻ đúng liên kết của cùng môi trường. |
-| “Một closure thuần vì chỉ có đầu vào và return.” | Nếu đọc state mutable hoặc gây I/O, có thể không thuần. |
-| “Memoization luôn đúng và không tốn RAM.” | Cache cần hợp đồng về giá trị ổn định, giới hạn bộ nhớ, khóa hợp lệ và đồng thời. |
-| “Callback chắc chắn chạy bất đồng bộ.” | Callback có thể chạy ngay hoặc sau, tùy API. |
-| “`@decorator` chỉ đổi tên hiển thị của hàm.” | Decorator có thể thay giá trị hàm bằng wrapper và đổi hành vi thực thi. |
-| “Partial application và currying là cùng một định nghĩa.” | Partial cố định đối số, currying chuyển cấu trúc kiểu gọi. |
-| “Closure là vùng bảo mật không thể xem/đụng tới.” | Không phải ranh giới bảo mật; runtime/debugger có thể có introspection. |
-| “Một closure có biến kín tự an toàn đa luồng.” | Cần xem atomicity, synchronization và các phụ thuộc ngoài. |
-| “Con trỏ hàm trong C tự bắt mọi biến địa phương.” | C thường cần truyền context tường minh, phải quản lý lifetime. |
-| “Class luôn tốt hơn closure hoặc ngược lại.” | Cần chọn theo số lượng trạng thái, hợp đồng, vòng đời và khả năng bảo trì. |
+| "`f = g` calls function `g`." | It assigns a function value; `g()` calls with zero arguments. |
+| "Functions cannot live in lists/dicts." | In first-class function languages, function values store/pass like data. |
+| "Every callable is a `def` function." | Objects with `__call__` and other entities can also be callable. |
+| "`Int → Int` proves business correctness." | Types express part of a contract; identical types can compute wrong formulas. |
+| "Function types express all side effects." | Simple signatures do not encode I/O, state, exceptions, or races. |
+| "A closure is an anonymous function." | Named functions can be closures; the essence is retaining an environment. |
+| "Any nested function is a closure." | A nested function uses enclosing bindings; a closure is the function value plus needed environment. |
+| "Closures always snapshot values at creation." | Capture rules depend on the language; Python reads bindings when called. |
+| "Every closure created in a Python loop gets its own `i`." | `for` loops reuse one binding, causing late-binding pitfalls. |
+| "Python needs `nonlocal` to mutate an outer list." | `nonlocal` is for rebinding the outer name, not needed for `list.append`. |
+| "Two closures from two factory calls share all variables." | Each factory call normally creates its own environment. |
+| "Two closures from the same factory call never share state." | They can share bindings in that single invocation's environment. |
+| "A closure is pure because it takes inputs and returns." | Reading mutable state or performing I/O makes it impure. |
+| "Memoization is always valid and free of memory cost." | Caches require pure/stable outputs, bounded memory, hashable keys, and concurrency care. |
+| "Callbacks always execute asynchronously." | Callbacks can run synchronously or later depending on the API. |
+| "`@decorator` only changes a function's display name." | Decorators can replace the function with a wrapper changing runtime behavior. |
+| "Partial application and currying mean the same thing." | Partial fixes some args; currying converts to nested single-arg functions. |
+| "Closures are encrypted security sandboxes." | Not security boundaries; runtimes/debuggers may introspect them. |
+| "Private closure state is automatically thread-safe." | Atomicity, synchronization, and external dependencies still matter. |
+| "C function pointers automatically capture local variables." | C requires explicit context pointers and manual lifetime management. |
+| "Classes always beat closures or vice versa." | Choose based on state complexity, contracts, lifetimes, and readability. |
 
-## 27. Bài tập có đáp án và giải thích
+## 27. Exercises with Answers and Explanations
 
-### Bài 1. Hàm hay kết quả hàm?
+### Exercise 1. Function vs. Call Result
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def add_one(x):
@@ -1912,11 +1912,11 @@ f = add_one
 print(f(4))
 ~~~
 
-**Đáp án:** In `5`. Lệnh `f=add_one` gán một giá trị hàm; `f(4)` mới gọi hàm.
+**Answer:** Prints `5`. `f=add_one` binds a function value; `f(4)` calls it.
 
-### Bài 2. Truyền callback đúng cách
+### Exercise 2. Passing Callbacks Properly
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def say():
@@ -1928,17 +1928,17 @@ def call_later(fn):
 call_later(say)
 ~~~
 
-**Đáp án:** In `hello` một lần. Nếu thay đối số bằng `say()`, `say` chạy trước, trả `None`; `call_later` sau đó cố gọi `None` và ném `TypeError`.
+**Answer:** Prints `hello` once. Passing `say()` runs `say` upfront, returns `None`, and `call_later` then tries calling `None` and raises `TypeError`.
 
-### Bài 3. Kiểu hàm
+### Exercise 3. Function Types
 
-**Đề:** Hàm `is_even(x: int) -> bool` có kiểu sơ lược nào? Hàm `combine(a: str,b: str)->str` thì sao?
+**Prompt:** What approximate type does `is_even(x: int) -> bool` have? What about `combine(a: str,b: str)->str`?
 
-**Đáp án:** Lần lượt `Int → Bool` và `(String,String) → String`. Các kiểu này chưa nói hết tác dụng phụ hay điều kiện trước/sau.
+**Answer:** `Int → Bool` and `(String,String) → String` respectively. These types do not specify side effects or pre/postconditions.
 
-### Bài 4. Hàm bậc cao
+### Exercise 4. Higher-Order Functions
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def apply(f, x):
@@ -1947,11 +1947,11 @@ def apply(f, x):
 print(apply(lambda n: n * 3, 4))
 ~~~
 
-**Đáp án:** In `12`. `apply` là hàm bậc cao vì nhận một hàm làm đối số; lambda tạo hàm nhân ba.
+**Answer:** Prints `12`. `apply` is higher-order because it accepts a function argument; the lambda creates a tripling function.
 
-### Bài 5. Closure giữ liên kết
+### Exercise 5. Closures Retain Bindings
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def outer():
@@ -1964,11 +1964,11 @@ f = outer()
 print(f())
 ~~~
 
-**Đáp án:** In `6`. `inner` là closure đọc `x` ở môi trường của lời gọi `outer` đã tạo ra nó.
+**Answer:** Prints `6`. `inner` is a closure reading `x` from the `outer` invocation that created it.
 
-### Bài 6. Hai môi trường độc lập
+### Exercise 6. Independent Environments
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def factory(k):
@@ -1979,11 +1979,11 @@ b = factory(5)
 print(a(3), b(3))
 ~~~
 
-**Đáp án:** In `5 8`. Hai lời gọi `factory` tạo các liên kết `k` riêng.
+**Answer:** Prints `5 8`. Two `factory` calls create distinct `k` bindings.
 
-### Bài 7. nonlocal
+### Exercise 7. `nonlocal`
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def make_counter():
@@ -1998,17 +1998,17 @@ a = make_counter()
 print(a(), a(), a())
 ~~~
 
-**Đáp án:** In `1 2 3`. Cả ba lần gọi dùng cùng liên kết `n` trong một closure, được cập nhật sau mỗi lần.
+**Answer:** Prints `1 2 3`. All three calls share and update the same closure binding `n`.
 
-### Bài 8. Bỏ nonlocal
+### Exercise 8. Omitting `nonlocal`
 
-**Đề:** Nếu xóa `nonlocal n` khỏi hàm `next_value` của bài 7, điều gì xảy ra?
+**Prompt:** Removing `nonlocal n` from `next_value` in Exercise 7 causes what?
 
-**Đáp án:** Khi gọi `next_value`, Python xem `n` là tên cục bộ vì có phép gán `n+=1`. Vế phải cố đọc trước khi biến cục bộ được khởi tạo, nên ném `UnboundLocalError`.
+**Answer:** Calling `next_value` makes Python treat `n` as local due to assignment `n+=1`. Reading the right-hand side before initialization raises `UnboundLocalError`.
 
-### Bài 9. Mutation không cần nonlocal
+### Exercise 9. Mutation Without `nonlocal`
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def make_accumulator():
@@ -2025,34 +2025,34 @@ add(4)
 print(read())
 ~~~
 
-**Đáp án:** In `[2,4]`. `add` sửa list được `values` trỏ tới, không gán lại tên `values` nên không cần `nonlocal`.
+**Answer:** Prints `[2, 4]`. `add` mutates the list `values` points to without rebinding `values`, so `nonlocal` is unnecessary.
 
-### Bài 10. Late binding
+### Exercise 10. Late Binding
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 funcs = [lambda: i for i in range(4)]
 print([f() for f in funcs])
 ~~~
 
-**Đáp án:** Trong Python 3, in `[3,3,3,3]`. Các lambda trong cùng comprehension này cùng tham chiếu tới binding `i` của phạm vi comprehension, cuối cùng mang giá trị 3 khi các hàm được gọi.
+**Answer:** In Python 3, prints `[3, 3, 3, 3]`. The lambdas inside the comprehension share its single `i` binding, which ends at 3 before the functions are called.
 
-### Bài 11. Sửa late binding
+### Exercise 11. Fixing Late Binding
 
-**Đề:** Thay `lambda: i` ở bài 10 bằng `lambda i=i: i` thì kết quả là gì?
+**Prompt:** Replacing `lambda: i` in Exercise 10 with `lambda i=i: i` produces what?
 
-**Đáp án:** In `[0,1,2,3]` vì mỗi giá trị mặc định được đánh giá lúc lambda tương ứng được tạo.
+**Answer:** Prints `[0, 1, 2, 3]` because each default argument evaluates when its lambda is created.
 
-### Bài 12. JavaScript var và let
+### Exercise 12. JavaScript `var` vs. `let`
 
-**Đề:** Hai vòng `for(var i=0;i<3;i++)` và `for(let i=0;i<3;i++)` đều lưu `()=>i` rồi gọi sau khi vòng kết thúc. Kết quả là gì?
+**Prompt:** Both `for(var i=0;i<3;i++)` and `for(let i=0;i<3;i++)` store `()=>i` and invoke after the loop ends. What are the outputs?
 
-**Đáp án:** Với `var` thường là `[3,3,3]`; với `let` theo cấu trúc này là `[0,1,2]`. Quy tắc tạo binding mỗi lượt với `let` là khác biệt chính.
+**Answer:** With `var`, `[3, 3, 3]`; with `let` in this loop header, `[0, 1, 2]`. Per-iteration binding creation for `let` is the key difference.
 
-### Bài 13. Gán lại hay sửa đối tượng?
+### Exercise 13. Rebinding vs. Object Mutation
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def outer():
@@ -2070,11 +2070,11 @@ replace()
 print(old, read())
 ~~~
 
-**Đáp án:** In `[1] [9]`. `replace` gán lại liên kết `xs` với list mới; `old` vẫn giữ list cũ.
+**Answer:** Prints `[1] [9]`. `replace` rebinds `xs` to a new list; `old` keeps referencing the old list.
 
-### Bài 14. Hai closure chia sẻ môi trường
+### Exercise 14. Two Closures Sharing an Environment
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def make_pair():
@@ -2092,11 +2092,11 @@ inc()
 print(read())
 ~~~
 
-**Đáp án:** In `2`. Cả hai hàm dùng cùng liên kết `n` trong môi trường tạo ra chúng.
+**Answer:** Prints `2`. Both closures share the same `n` binding from their creating environment.
 
-### Bài 15. Currying
+### Exercise 15. Currying
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def add(a):
@@ -2105,11 +2105,11 @@ def add(a):
 print(add(4)(7))
 ~~~
 
-**Đáp án:** In `11`. `add(4)` trả một hàm dùng `a=4`; gọi hàm đó với 7 cho 11.
+**Answer:** Prints `11`. `add(4)` returns a function capturing `a=4`; calling it with `7` yields `11`.
 
-### Bài 16. Composition có thứ tự
+### Exercise 16. Ordered Composition
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 def compose(g, f):
@@ -2122,11 +2122,11 @@ print(compose(double, plus_one)(3))
 print(compose(plus_one, double)(3))
 ~~~
 
-**Đáp án:** In `8` rồi `7`. Thứ tự `g(f(x))` rất quan trọng.
+**Answer:** Prints `8` then `7`. Evaluation order `g(f(x))` matters.
 
-### Bài 17. Callback tạo sự kiện
+### Exercise 17. Event Callbacks
 
-**Đề:**
+**Prompt:**
 
 ~~~python
 events = []
@@ -2143,109 +2143,106 @@ b(2)
 print(events)
 ~~~
 
-**Đáp án:** In `[('A',1),('B',2)]` theo biểu diễn list/tuple Python có khoảng trắng thích hợp là `[('A', 1), ('B', 2)]`. Hai closure giữ tag khác nhau nhưng cùng sửa `events` chung.
+**Answer:** Prints `[('A', 1), ('B', 2)]` in standard Python list/tuple spacing. Both closures hold distinct `tag` values while mutating the shared `events` list.
 
-### Bài 18. Bộ nhớ của cache
+### Exercise 18. Cache Memory Growth
 
-**Đề:** Một closure memoization dùng dictionary để lưu một kết quả cho mỗi đầu vào phân biệt. Nếu đã gọi với `m` khóa khác nhau, bộ nhớ cache tăng theo bậc nào, giả sử mỗi khóa và giá trị có kích thước cố định?
+**Prompt:** A memoization closure uses a dictionary storing one result per distinct input. After calls with `m` distinct keys, how does cache memory grow assuming constant-size keys and values?
 
-**Đáp án:** Bộ nhớ cần thiết thường là **O(m)** cho `m` mục, ngoài overhead của dictionary. Việc dùng closure không làm bộ nhớ cache tự biến mất khi hàm còn được giữ và dùng tiếp.
+**Answer:** Memory scales as **O(m)** for `m` entries plus dictionary overhead. Wrapping in a closure does not make cached memory vanish while the function stays alive.
 
-### Bài 19. Callback lỗi
+### Exercise 19. Failing Callback
 
-**Đề:** Một hàm wrapper gọi `callback()` rồi in `"done"`. Nếu callback ném ngoại lệ không được xử lý, `"done"` có chắc được in không?
+**Prompt:** A wrapper calls `callback()` then prints `"done"`. If `callback` raises an unhandled exception, is `"done"` guaranteed to print?
 
-**Đáp án:** Không. Luồng thực thi rời hàm trước khi chạy lệnh in tiếp theo, trừ khi có xử lý ngoại lệ hoặc `finally` phù hợp. Kết quả phụ thuộc cấu trúc kiểm soát lỗi.
+**Answer:** No. Control exits the wrapper before reaching the print statement unless exception handling or `finally` is used.
 
-### Bài 20. Closure và tiền xử lý
+### Exercise 20. Closures and Preprocessing
 
-**Đề:** Một hàm factory xây bảng tra cứu `O(n)` rồi trả closure truy vấn `O(1)`. Nếu có `q` truy vấn, tổng chi phí tính toán trong mô hình này là bao nhiêu?
+**Prompt:** A factory builds an `O(n)` lookup table and returns an `O(1)` query closure. For `q` queries, what is total computational cost in this model?
 
-**Đáp án:** `O(n+q)`, giả sử mỗi lần truy vấn `O(1)` và không tính thêm chi phí I/O. Nếu `q` lớn, đóng gói bảng đã tính trong closure giúp tránh xây lại `O(n)` ở mỗi lần gọi.
+**Answer:** `O(n+q)`, assuming each query is `O(1)` with no extra I/O cost. When `q` is large, holding the prebuilt table in a closure avoids rebuilding `O(n)` on every call.
 
-### Bài 21. C callback và lifetime
+### Exercise 21. C Callbacks and Lifetime
 
-**Đề:** Một API C đăng ký callback với con trỏ ngữ cảnh trỏ tới biến cục bộ của một hàm đã trả về. Về sau API gọi callback. Điều gì có thể sai?
+**Prompt:** A C API registers a callback with a context pointer pointing to a local variable of a function that already returned. Later, the API invokes the callback. What can go wrong?
 
-**Đáp án:** Đối tượng cục bộ có thể đã hết thời gian sống; dereference con trỏ ngữ cảnh khi không còn hợp lệ có thể gây **undefined behavior**. Phải bảo đảm vòng đời dữ liệu context bao phủ mọi lần callback có thể xảy ra hoặc dùng chiến lược sở hữu phù hợp.
+**Answer:** The local variable's lifetime has ended; dereferencing the dangling pointer triggers **undefined behavior**. Ensure context lifetime outlives all possible callbacks or use proper ownership strategies.
 
-### Bài 22. Kiểu hàm và side effect
+### Exercise 22. Function Types and Side Effects
 
-**Đề:** Hai callback đều có kiểu `(str) → bool`. Một callback đọc dữ liệu RAM, callback khác gọi mạng. Chữ ký giống nhau có đủ để kết luận chi phí và tác dụng phụ giống nhau không?
+**Prompt:** Two callbacks share type `(str) → bool`. One reads RAM; the other calls a network API. Do matching signatures imply identical costs and side effects?
 
-**Đáp án:** Không. Kiểu hàm đơn giản không tự mô tả độ trễ, I/O, ngoại lệ, trạng thái bên ngoài hoặc quyền truy cập. Cần hợp đồng bổ sung.
+**Answer:** No. Basic function types do not capture latency, I/O, exceptions, external state, or permissions. Additional contracts are required.
 
-## 28. Checklist thiết kế hàm, closure và callback
+## 28. Checklist for Designing Functions, Closures, and Callbacks
 
-Trước khi dùng một hàm như giá trị hoặc thiết kế factory trả closure, hãy hỏi:
+Before passing functions as values or designing factories returning closures, ask:
 
-1. **Hàm được truyền hay đã được gọi?** `f` và `f()` có được phân biệt?
-2. **Kiểu hàm là gì?** Số lượng, loại đối số, kiểu kết quả, khả năng ném lỗi?
-3. **Hợp đồng nghiệp vụ có gì ngoài kiểu?** Tiền điều kiện, hậu điều kiện, tính thuần, độ trễ?
-4. **Biến tự do nào được dùng?** Chúng đến từ lexical scope nào?
-5. **Môi trường được tạo lúc nào?** Mỗi lần gọi factory hay nhiều closure chung một lần gọi?
-6. **Liên kết có thể bị gán lại không?** Có cần `nonlocal`?
-7. **Đối tượng bị bắt giữ có thể sửa không?** Có alias bên ngoài?
-8. **Capture là snapshot hay liên kết động?** Quy tắc theo ngôn ngữ nào?
-9. **Có bẫy vòng lặp/late binding không?** Python `lambda i=i` hoặc factory có phù hợp?
-10. **Closure có trạng thái ẩn không?** Việc kiểm thử có cần tạo closure mới mỗi ca?
-11. **Callback được gọi khi nào?** Đồng bộ, event loop, thread hay tiến trình khác?
-12. **Hàm có thể ném ngoại lệ không?** Wrapper có cần `try/finally`?
-13. **Tài nguyên nào được giữ lâu?** Có kế hoạch hủy đăng ký callback hoặc giải phóng context không?
-14. **Closure được gọi đồng thời không?** Cần khóa hoặc thiết kế bất biến?
-15. **Có cache không?** Chính sách hết hạn, giới hạn bộ nhớ và nguồn dữ liệu động ra sao?
-16. **Cách giao tiếp với DB/network có an toàn không?** Cần xác thực, phân quyền, transaction, retry?
-17. **Có thể test bằng fake callback/repository không?** Kết quả có tái lập được?
-18. **Nên dùng closure hay class?** Đâu là giao diện đơn giản nhất vẫn rõ vòng đời và trạng thái?
-19. **Có đo chi phí tổng không?** Hàm được gọi bao nhiêu lần, thân hàm có phức tạp thế nào?
-20. **Kết luận có đúng phạm vi không?** Đừng biến ví dụ tuần tự thành bảo đảm đồng thời hoặc bảo mật.
+1. **Passed or already called?** Are `f` and `f()` clearly distinguished?
+2. **What is the function type?** Argument count, types, return type, and error behavior?
+3. **What is the business contract beyond types?** Preconditions, postconditions, purity, latency?
+4. **Which free variables are referenced?** From which lexical scope do they come?
+5. **When is the environment created?** Per factory call, or shared across multiple closures?
+6. **Can bindings be reassigned?** Is `nonlocal` needed?
+7. **Are captured objects mutable?** Could external aliases mutate them?
+8. **Is capture a snapshot or live binding?** Which language rules govern it?
+9. **Is there a loop / late-binding trap?** Would `lambda i=i` or a factory prevent it?
+10. **Does the closure hide state?** Must tests create fresh closures per case?
+11. **When does the callback run?** Synchronously, event loop, another thread, or process?
+12. **Can wrapped calls raise exceptions?** Does a wrapper need `try/finally`?
+13. **Which resources stay retained long-term?** Is there callback cleanup/unregistration?
+14. **Can the closure run concurrently?** Does it need locks or an immutable design?
+15. **Is there caching?** What are eviction, memory bounds, and staleness policies?
+16. **Are DB/network interactions safe?** Are authentication, authorization, transactions, and retries handled?
+17. **Can it be tested with fake callbacks/repositories?** Are results reproducible?
+18. **Closure or class?** Which gives the simplest interface with clear state and lifetimes?
+19. **Have total costs been measured?** How often is the function called and how costly is its body?
+20. **Are claims scoped accurately?** Never mistake a sequential demo for concurrency or security guarantees.
 
-## 29. Bảng thuật ngữ
+## 29. Glossary
 
-| Thuật ngữ | Cách hiểu ngắn gọn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Function type** | Kiểu mô tả cách hàm nhận đối số và trả kết quả |
-| **Signature** | Thông tin khai báo giao diện gọi hàm, có thể gồm tên/kiểu/tham số mặc định |
-| **Function value** | Một giá trị biểu diễn hàm có thể được truyền, lưu hoặc gọi |
-| **First-class function** | Khả năng dùng hàm như một giá trị ở các vị trí chính trong ngôn ngữ |
-| **Higher-order function** | Hàm nhận hàm làm đối số hoặc trả hàm làm kết quả |
-| **Callable** | Đối tượng có thể được gọi theo quy tắc của ngôn ngữ |
-| **Lambda** | Biểu thức tạo giá trị hàm ở một số ngôn ngữ |
-| **Lexical scope** | Phạm vi tên dựa trên cấu trúc từ vựng nơi hàm được định nghĩa |
-| **Dynamic scope** | Phạm vi tên dựa trên đường gọi runtime trong những ngôn ngữ hỗ trợ |
-| **Free variable** | Tên được tham chiếu trong thân hàm nhưng không được ràng buộc ngay tại thân đó |
-| **Binding** | Liên kết một tên với giá trị, vị trí hoặc đối tượng theo mô hình |
-| **Closure** | Giá trị hàm kèm môi trường từ vựng cần thiết để thực thi |
-| **Capture** | Cách một hàm giữ hoặc truy cập các liên kết/dữ liệu từ môi trường ngoài |
-| **Nonlocal** | Cú pháp Python để gán vào liên kết ở phạm vi hàm bao quanh |
-| **Rebinding** | Đổi liên kết tên sang đối tượng/giá trị khác |
-| **Mutation** | Sửa nội dung một đối tượng hoặc vùng trạng thái có thể thay đổi |
-| **Aliasing** | Nhiều đường tham chiếu cùng trỏ một đối tượng |
-| **Late binding** | Đọc liên kết tại thời điểm sử dụng, dễ tạo bẫy closure trong vòng lặp |
-| **Partial application** | Cố định một số đối số để tạo hàm với ít đối số còn lại |
-| **Currying** | Chuyển một hàm nhiều đối số thành chuỗi hàm một đối số |
-| **Composition** | Kết hợp hàm theo quan hệ `g(f(x))` |
-| **Decorator** | Cơ chế nhận hàm/đối tượng rồi trả một đối tượng dùng thay để thay đổi hành vi/metadata |
-| **Callback** | Hàm được chuyển cho thành phần khác để gọi vào thời điểm thích hợp |
-| **Dependency injection** | Cung cấp phụ thuộc từ bên ngoài thay vì tự cố định cách lấy phụ thuộc |
-| **Pure function** | Hàm không có tác dụng phụ quan sát được và có kết quả chỉ do đầu vào quyết định trong mô hình |
-| **Memoization** | Lưu kết quả đã tính để tái sử dụng cho đầu vào tương ứng |
-| **Lifetime** | Khoảng thời gian đối tượng/tài nguyên còn tồn tại hợp lệ |
-| **Environment** | Các liên kết cần thiết để tra cứu biến khi hàm thực thi |
-| **Thread safety** | Khả năng hành xử đúng khi có truy cập đồng thời theo mô hình đã nêu |
-| **Effect system** | Hệ kiểu/cơ chế mô tả hoặc kiểm soát tác dụng phụ của phép tính |
+| **Function type** | Type describing how a function accepts arguments and returns results |
+| **Signature** | Declared call interface info, such as names, types, and default arguments |
+| **Function value** | A value representing a function that can be passed, stored, or invoked |
+| **First-class function** | Treating functions as ordinary values in primary language contexts |
+| **Higher-order function** | A function taking functions as arguments or returning a function |
+| **Callable** | Any entity invocable under language rules |
+| **Lambda** | Expression syntax creating a function value in certain languages |
+| **Lexical scope** | Name resolution determined by source structure where a function is defined |
+| **Dynamic scope** | Name resolution following the runtime call stack in supporting languages |
+| **Free variable** | A name referenced inside a function body yet bound outside that body |
+| **Binding** | Association of a name with a value, location, or object in a model |
+| **Closure** | A function value bundled with the lexical environment needed to run |
+| **Capture** | How a function retains or accesses bindings/data from enclosing scopes |
+| **Nonlocal** | Python syntax for assigning to a binding in an enclosing function scope |
+| **Rebinding** | Changing which object/value a name points to |
+| **Mutation** | Modifying the contents of a mutable object or state location |
+| **Aliasing** | Multiple reference paths pointing to the same object |
+| **Late binding** | Resolving a binding at call time rather than creation time, risking loop bugs |
+| **Partial application** | Fixing some arguments to yield a function of fewer remaining arguments |
+| **Currying** | Transforming a multi-argument function into nested single-argument functions |
+| **Composition** | Combining functions via `g(f(x))` |
+| **Decorator** | Mechanism taking a function/object and returning a wrapper altering behavior/metadata |
+| **Callback** | A function passed to another component to be called at an appropriate time |
+| **Dependency injection** | Supplying dependencies externally rather than hard-coding them |
+| **Pure function** | A function without observable side effects whose result depends solely on inputs |
+| **Memoization** | Caching computed outputs to reuse for matching inputs |
+| **Lifetime** | Duration an object or resource remains valid |
+| **Environment** | Collection of bindings needed to resolve names during execution |
+| **Thread safety** | Correct behavior under concurrent multi-threaded access per documented model |
+| **Effect system** | Type/analysis system describing or constraining computational side effects |
 
-## 30. Tổng kết: hàm là dữ liệu, closure là dữ liệu kèm ngữ cảnh
+## 30. Summary: Functions Are Data, Closures Are Data Plus Context
 
-**Kiểu hàm** trả lời câu hỏi một giá trị có thể được **gọi như thế nào**. Nó mô tả đối số và kiểu kết quả, nhưng không tự cho biết hàm có đúng nghiệp vụ, chạy nhanh, thuần, có an toàn đồng thời hoặc bảo mật hay không.
+**Function types** answer how a value may be **invoked**. They document arguments and return types, without revealing whether a function is business-correct, fast, pure, thread-safe, or secure.
 
-**Giá trị hàm** cho phép truyền hành vi như dữ liệu: dùng `map` và `filter`, chọn thao tác qua dictionary, truyền callback, hợp thành hành vi, tạo decorator hoặc hoán đổi các phụ thuộc trong kiểm thử. Đây là nền tảng của **hàm bậc cao** và nhiều API hiện đại.
+**Function values** let us pass behavior as data: using `map` and `filter`, dispatching via dictionaries, passing callbacks, composing behaviors, writing decorators, or swapping dependencies in tests. This underpins **higher-order functions** and modern APIs.
 
-**Closure** mang thêm một điều thiết yếu: **môi trường từ vựng để thân hàm có thể đọc và, trong điều kiện ngôn ngữ cho phép, cập nhật những liên kết bên ngoài thân hàm**. Nhờ closure, một factory có thể tạo các bộ đếm độc lập, callback ghi nhớ ID học viên, bộ giải với cấu hình riêng hoặc hàm đã cố định một phần tham số.
+**Closures** add one essential ingredient: **the lexical environment allowing a body to read and, where permitted, update bindings from outside its body**. Through closures, a factory creates independent counters, callbacks remember student IDs, evaluators carry custom configs, or functions partially apply arguments.
 
-Nhưng closure không mặc nhiên chụp một bản sao bất biến, không phải cơ chế giữ bí mật tuyệt đối và không tự bảo đảm an toàn đồng thời. Hiểu **binding, mutation, aliasing, lifetime, lỗi và tác dụng phụ** mới giúp dùng nó đúng.
+Yet closures do not automatically snapshot immutable copies, provide security boundaries, or ensure thread safety. Understanding **binding, mutation, aliasing, lifetimes, error handling, and side effects** is essential to using them properly.
 
-Từ nền tảng này, người học có thể nối **kiểu dữ liệu, logic hàm, cấu trúc dữ liệu, tính đúng chương trình, chi phí thuật toán và kiến trúc ứng dụng** thành một mô hình chung: *một hàm là một giá trị có giao diện gọi; một closure là một giá trị hàm giữ đúng ngữ cảnh cần thiết để lời gọi có ý nghĩa ở thời điểm khác và vị trí khác trong chương trình*.
-
-
-
+From this foundation, you can connect **data types, function logic, data structures, correctness, algorithmic cost, and software architecture** into one cohesive model: *a function is a value with a call interface; a closure is a function value carrying the exact context needed for calls to retain meaning across time and space in a program*.

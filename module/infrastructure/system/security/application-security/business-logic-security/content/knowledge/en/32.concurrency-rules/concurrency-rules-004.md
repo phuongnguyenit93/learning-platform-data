@@ -1,75 +1,75 @@
 # Pessimistic lock decision
 
-## 1. Quyết định khóa phải bắt đầu từ bất biến
+## 1. Locking decisions must start from invariants
 
-Hai request đều hợp lệ khi chạy riêng vẫn có thể tạo ra kết quả trái nghiệp vụ khi chạy đồng thời. Người dùng hoặc một chương trình tự động có thể khai thác khoảng thời gian giữa kiểm tra và ghi để vượt hạn mức, duyệt hai lần hoặc chuyển trạng thái không hợp lệ.
+Two requests that are each valid in isolation can still produce a business-violating outcome when run concurrently. Users or automated scripts can exploit the window between checking and writing to exceed limits, double-approve, or perform invalid state transitions.
 
-**Pessimistic lock decision** là quyết định có dùng khóa bi quan cho một thao tác hay không, và nếu dùng thì khóa tài nguyên nào, trong transaction nào, giữ bao lâu và xử lý tranh chấp ra sao. Mục tiêu là làm cho những thao tác cạnh tranh phải tuân theo một thứ tự đủ để giữ bất biến nghiệp vụ.
+A **pessimistic lock decision** is the decision of whether to use pessimistic locking for an operation—and if so, which resource to lock, inside which transaction, for how long, and how to handle contention. The goal is to force competing operations to follow an ordering sufficient to preserve business invariants.
 
-Khóa bi quan thường giành quyền truy cập có xung đột trước khi hoàn tất chuỗi đọc–kiểm tra–ghi. Khác với kiểm tra phiên bản để phát hiện xung đột khi cập nhật, nó có thể khiến thao tác khác phải chờ hoặc bị từ chối ngay khi lấy khóa. Cách này hữu ích khi cần quyết định trên trạng thái được bảo vệ, nhưng cũng tạo chi phí chờ, nguy cơ deadlock và điểm nghẽn có thể bị lạm dụng.
+Pessimistic locking typically acquires conflicting access rights before completing the read–check–write sequence. Unlike version checking that detects conflicts at update time, it may cause other operations to wait or fail immediately upon lock acquisition. This is useful when decisions require a protected state, yet it also introduces waiting costs, deadlock risks, and bottlenecks open to abuse.
 
-Không nên quyết định bằng câu “đây là chức năng quan trọng nên thêm lock”. Cần chỉ ra được:
+Never decide by saying "this is an important feature so add a lock." You must identify:
 
-- Bất biến nào sẽ sai nếu hai thao tác xen kẽ?
-- Dữ liệu nào quyết định bất biến và những đường ghi nào có thể thay đổi nó?
-- Có thể dùng ràng buộc database hoặc một lệnh cập nhật có điều kiện đơn giản hơn không?
-- Nếu phải chờ khóa, hệ thống có thể đáp ứng thời gian phản hồi và giới hạn tài nguyên không?
+- Which invariant will break if two operations interleave?
+- Which data determines the invariant and which write paths can modify it?
+- Can a database constraint or a simpler conditional update be used instead?
+- If waiting for locks is required, can the system meet latency targets and resource limits?
 
-Trong bài, ví dụ chính là phê duyệt phiếu chi trong ngân sách. Các tên bảng, lớp và trạng thái là mô hình minh họa cho bảo vệ logic nghiệp vụ; chúng không giả định một database hay framework duy nhất cho toàn ứng dụng.
+In this lesson, the primary example is approving expense requests against a budget. Table, class, and state names are illustrative models for business logic protection; they do not assume a single database or framework across the entire application.
 
-## 2. Một race condition làm vượt ngân sách
+## 2. A race condition that exceeds the budget
 
-Giả sử ngân sách còn 1.000 đơn vị tiền nhỏ nhất. Có hai phiếu đang chờ: A yêu cầu 700 và B yêu cầu 500. Mỗi phiếu chỉ được duyệt một lần; tổng số tiền đã duyệt không được vượt hạn mức. Người duyệt cũng phải có quyền với dự án và không được tự duyệt phiếu của mình.
+Suppose a budget has 1,000 minor currency units remaining. Two requests are pending: A asks for 700 and B asks for 500. Each request may be approved only once; total approved amount must not exceed the limit. Approvers must also hold permission on the project and cannot self-approve their own requests.
 
-Một implementation không đủ an toàn có thể làm:
+An insufficiently safe implementation might do:
 
 ```text
-đọc ngân sách còn lại
-đọc phiếu đang chờ
-kiểm tra quyền, trạng thái và số tiền
-nếu đủ điều kiện:
-    duyệt phiếu
-    ghi phần ngân sách đã sử dụng
+read remaining budget
+read pending request
+check permission, state, and amount
+if eligible:
+    approve request
+    write used budget amount
 ```
 
-Khi hai transaction chạy đồng thời:
+When two transactions run concurrently:
 
-| Thời điểm | Transaction T1: duyệt A | Transaction T2: duyệt B |
+| Step | Transaction T1: approve A | Transaction T2: approve B |
 |---|---|---|
-| 1 | Đọc còn 1.000 | |
-| 2 | | Đọc còn 1.000 |
-| 3 | Kết luận đủ cho 700 | |
-| 4 | | Kết luận đủ cho 500 |
-| 5 | Ghi A đã duyệt | |
-| 6 | | Ghi B đã duyệt |
-| 7 | Commit nếu không có kiểm soát bổ sung | Commit nếu không có kiểm soát bổ sung |
+| 1 | Read remaining = 1,000 | |
+| 2 | | Read remaining = 1,000 |
+| 3 | Conclude sufficient for 700 | |
+| 4 | | Conclude sufficient for 500 |
+| 5 | Write A approved | |
+| 6 | | Write B approved |
+| 7 | Commit if no additional controls | Commit if no additional controls |
 
-Tổng cam kết trở thành 1.200. Tùy cách cập nhật counter, hệ thống còn có thể bị mất cập nhật, khiến số dư nhìn vẫn không âm trong khi các phiếu đã duyệt vượt ngân sách. Một `CHECK (remaining_amount >= 0)` không tự kiểm tra tổng tác dụng nếu ứng dụng ghi đè số dư từ dữ liệu đã đọc cũ.
+Total commitments become 1,200. Depending on how the counter is updated, the system may also suffer a lost update, making the balance look non-negative while approved requests exceed the budget. A `CHECK (remaining_amount >= 0)` does not verify the aggregate effect if the application overwrites the balance from stale reads.
 
-Khóa riêng từng phiếu chưa giải quyết được: A và B là hai dòng khác nhau nên cả hai vẫn có thể được khóa độc lập. Tài nguyên cạnh tranh ở đây là **ngân sách chung**, bên cạnh trạng thái của từng phiếu.
+Locking each request individually does not solve this: A and B are two different rows so both can still be locked independently. The contended resource here is the **shared budget**, alongside each request's state.
 
-Nếu mọi thao tác làm thay đổi khả năng chi cùng phối hợp trên một dòng ngân sách, T2 phải đợi T1 giải quyết. Sau khi T1 commit, T2 đánh giá trên phần còn lại là 300 và từ chối B. Nếu T1 rollback, T2 có thể được đánh giá trên ngân sách chưa bị tiêu thụ.
+If all operations altering spending capacity coordinate on a single budget row, T2 must wait for T1 to resolve. After T1 commits, T2 evaluates against the remaining 300 and rejects B. If T1 rolls back, T2 can evaluate against the unconsumed budget.
 
-Khóa không thay kiểm tra quyền: một người không có quyền duyệt phải bị từ chối dù họ lấy được khóa trước. Khóa cũng không hợp thức hóa số tiền do client sửa; số tiền dùng để xét ngân sách phải lấy từ phiên bản phiếu mà server kiểm soát.
+Locks do not replace authorization: a user lacking approval permission must be rejected even if they acquire the lock first. Locks also do not legitimize client-modified amounts; the amount evaluated against the budget must come from the server-controlled request version.
 
-## 3. So sánh các lựa chọn trước khi dùng khóa bi quan
+## 3. Compare options before using pessimistic locks
 
-### 3.1. Chọn theo hình dạng bất biến
+### 3.1. Choose by invariant shape
 
-| Nhu cầu | Lựa chọn cần xem xét | Điều vẫn phải bảo đảm |
+| Need | Option to consider | Still must ensure |
 |---|---|---|
-| Không tạo hai bản ghi cho cùng khóa nghiệp vụ | Unique constraint | Khóa có đúng tenant và miền nghiệp vụ; xử lý xung đột an toàn |
-| Một dòng không được có số lượng âm | Cập nhật có điều kiện và constraint phù hợp | Kiểm tra số dòng bị ảnh hưởng; toàn bộ tác dụng liên quan cùng transaction |
-| Người sửa phải dựa trên đúng phiên bản đã xem | Optimistic locking hoặc compare-and-set | Mọi đường cập nhật có liên quan tham gia cơ chế phiên bản |
-| Quyết định ngắn cần đọc nhiều thuộc tính ổn định của một aggregate | Khóa bi quan trên phạm vi phối hợp thích hợp | Khóa trước khi đọc dữ liệu quyết định, kiểm tra lại sau chờ |
-| Bất biến theo tập dữ liệu thay đổi khó gom vào một điểm phối hợp | Thiết kế lại aggregate, ràng buộc chuyên biệt hoặc serializable | Phân tích toàn bộ transaction và retry khi bị hủy do xung đột |
-| Quy trình kéo dài qua mạng, người dùng hoặc dịch vụ ngoài | Reservation, state machine và idempotency | Không giữ transaction database để chờ toàn bộ quy trình |
+| Do not create two records for the same business key | Unique constraint | Key includes proper tenant and business domain; safe conflict handling |
+| A row must not go negative | Conditional update and suitable constraints | Check affected row count; all related effects in same transaction |
+| Editor must rely on exact viewed version | Optimistic locking or compare-and-set | All related write paths participate in versioning |
+| Short decision reading multiple coupled aggregate attributes | Pessimistic lock on appropriate coordination scope | Lock before reading decision data, re-check after waiting |
+| Invariant on changing dataset hard to funnel into one point | Redesign aggregate, specialized constraints, or serializable | Analyze full transaction and retry on conflict aborts |
+| Long workflow spanning network, users, or external services | Reservation, state machine, and idempotency | Never hold database transactions waiting for the whole workflow |
 
-Các lựa chọn có thể kết hợp. Khóa ngân sách không thay unique constraint của quyết định phê duyệt; một unique constraint cũng không tự giữ tổng ngân sách giữa các phiếu khác nhau.
+Options can be combined. Locking the budget does not replace a unique constraint on approval decisions; a unique constraint also does not hold total budget across different requests.
 
-### 3.2. Khi một cập nhật có điều kiện đã đủ
+### 3.2. When a conditional update is already sufficient
 
-Nếu bất biến cốt lõi chỉ là trừ một số tiền dương khỏi số dư có sẵn, có thể dùng một lệnh như sau:
+If the core invariant is purely deducting a positive amount from available balance, a statement like this can be used:
 
 ```sql
 UPDATE budget
@@ -79,88 +79,88 @@ WHERE tenant_id = :tenant_id
   AND remaining_amount >= :amount;
 ```
 
-Đây là placeholder minh họa; implementation thực dùng prepared statement hoặc cơ chế bind tương ứng. `amount` phải dương, đúng đơn vị, trong giới hạn kiểu dữ liệu và được lấy từ ý định nghiệp vụ đã được server kiểm tra. Không nhận số âm để biến thao tác trừ thành cộng.
+These are illustrative placeholders; actual implementations use prepared statements or equivalent parameter binding. `amount` must be positive, in the proper unit, within data-type bounds, and taken from server-validated business intent. Never accept negative amounts to turn subtraction into addition.
 
-Ứng dụng phải kiểm tra số dòng cập nhật. Không cập nhật được không có nghĩa được tiếp tục duyệt phiếu. Ngược lại, cập nhật được một dòng cũng chưa cho phép commit nếu trạng thái phiếu hoặc quyền duyệt không hợp lệ; các thay đổi phải cùng transaction để có thể rollback.
+The application must verify the updated row count. Failing to update must not allow proceeding to approve the request. Conversely, updating one row does not authorize committing if request state or approval permission is invalid; changes must share a transaction so they can roll back.
 
-Một lệnh `UPDATE` vẫn có thể lấy khóa và phải chờ ở database. Lựa chọn ở đây là có cần một bước đọc rồi khóa tường minh cho quyết định phức tạp hay không, không phải “có khóa” đối lập với “không có bất kỳ khóa nào”.
+An `UPDATE` statement may still acquire locks and wait in the database. The choice here is whether an explicit read-then-lock step is needed for a complex decision, not "having locks" versus "no locks at all."
 
-### 3.3. Khi optimistic locking phù hợp hơn
+### 3.3. When optimistic locking fits better
 
-Nếu xung đột hiếm và người dùng đang chỉnh một đối tượng độc lập, kiểm tra `version` thường cho phép nhiều người đọc mà không chờ nhau. Khi version thay đổi, hệ thống trả xung đột để người dùng hoặc service đánh giá lại.
+If conflicts are rare and users edit independent objects, `version` checks usually allow multiple readers without waiting on each other. When version changes, the system returns a conflict for the user or service to re-evaluate.
 
-Tuy nhiên, đặt version riêng trên phiếu A và B không phát hiện việc cả hai cùng vượt ngân sách. Nếu dùng optimistic locking cho ví dụ này, cần có điểm kiểm tra phiên bản chung của ngân sách hoặc một cơ chế khác bảo vệ bất biến tổng hợp. Version phải gắn với dữ liệu quyết định, không chỉ có mặt ở một entity bất kỳ.
+However, placing versions separately on requests A and B does not detect both exceeding the budget together. If using optimistic locking for this example, a shared version check point on the budget or another mechanism protecting the aggregate invariant is required. Version must bind to the decision data, not merely sit on an arbitrary entity.
 
-Không tự retry vô hạn một lệnh người dùng dựa trên dữ liệu cũ. Sau xung đột, ý định “duyệt đúng số tiền và phiên bản tôi đã xem” có thể không còn đúng; cần giữ điều kiện phiên bản hoặc yêu cầu đánh giá lại.
+Do not infinitely auto-retry a user command based on stale data. After a conflict, the intent "approve the exact amount and version I viewed" may no longer hold; preserve the version condition or require re-evaluation.
 
-## 4. Khi nào khóa bi quan là lựa chọn có cơ sở?
+## 4. When is pessimistic locking a justified choice?
 
-Khóa bi quan đáng cân nhắc khi đồng thời có các điều kiện sau:
+Pessimistic locking is worth considering when all of the following hold:
 
-1. Có thể xác định một tập tài nguyên phối hợp nhỏ, chẳng hạn ngân sách theo dự án và kỳ.
-2. Quyết định phụ thuộc vào trạng thái hiện hành mà nhiều thao tác có thể cùng thay đổi.
-3. Thao tác trong vùng bảo vệ ngắn, không chờ người dùng hoặc dịch vụ ngoài có thời gian khó dự đoán.
-4. Các đường ghi cạnh tranh có thể cùng tuân theo một giao thức khóa hoặc được chặn bằng cơ chế tương đương.
-5. Hệ thống có giới hạn chờ, xử lý lỗi và khả năng quan sát tranh chấp.
+1. A small set of coordinating resources can be identified, such as budget by project and period.
+2. Decisions depend on current state that multiple operations can change concurrently.
+3. Work inside the protected region is brief, without waiting on users or external services with unpredictable latency.
+4. Competing write paths can follow the same locking protocol or be blocked by an equivalent mechanism.
+5. The system has wait limits, error handling, and contention observability.
 
-Một mức xung đột cao không tự chứng minh cần thêm khóa. Nó có thể cho thấy thiết kế có một điểm nóng mà việc xếp hàng chỉ làm lộ giới hạn throughput. Đôi khi phải chia miền ngân sách, đặt trước hạn mức hoặc thay cách xử lý thay vì cho nhiều request đứng chờ trên cùng dòng.
+High contention alone does not prove more locks are needed. It may reveal a hot spot where queuing merely exposes throughput limits. Sometimes budgets must be partitioned, limits pre-allocated, or processing redesigned rather than lining up requests on a single row.
 
-Không nên giữ khóa trong lúc:
+Do not hold locks while:
 
-- Gọi cổng thanh toán hoặc gửi email.
-- Tải tệp, quét virus hoặc tạo báo cáo lớn.
-- Chờ người duyệt xác nhận trên giao diện.
-- Chờ sleep/backoff cho một lần retry.
-- Thực hiện phép tính tốn thời gian không cần dữ liệu đang được bảo vệ.
+- Calling a payment gateway or sending emails.
+- Uploading files, scanning viruses, or generating large reports.
+- Waiting for an approver to confirm in the UI.
+- Sleeping/backing off for a retry.
+- Running expensive computations that do not need the protected data.
 
-Nếu cần chống chi trùng trong một quy trình dài, có thể commit một reservation hoặc lệnh đã chốt rồi tiếp tục bằng state machine. Thời hạn reservation, việc giải phóng và idempotency ở tác dụng cuối là những quy tắc cần thiết kế riêng; giữ một database lock lâu không thay thế được chúng.
+If double-spending must be prevented across a long workflow, commit a reservation or confirmed command first and proceed via a state machine. Reservation expiration, release, and end-effect idempotency are rules that must be designed separately; holding a long database lock cannot replace them.
 
-## 5. Xác định tài nguyên khóa và giao thức chung
+## 5. Define locked resources and a shared protocol
 
-### 5.1. Khóa theo miền cạnh tranh nhỏ nhất đủ giữ bất biến
+### 5.1. Lock the smallest contention domain sufficient to hold the invariant
 
-Với ví dụ phê duyệt chi phí, khóa ngân sách theo `(tenant, project, period)` thường phù hợp hơn một khóa toàn hệ thống. Các dự án độc lập vẫn có thể xử lý song song, nhưng mọi phiếu cạnh tranh cùng hạn mức phải gặp cùng điểm phối hợp.
+In the expense approval example, locking budget by `(tenant, project, period)` is usually better than a system-wide lock. Independent projects can still process in parallel, while all requests competing for the same limit meet at the same coordination point.
 
-Dòng ngân sách đóng vai trò **guard row**: một tài nguyên tồn tại ổn định đại diện cho bất biến của một tập bản ghi. Khóa nó chỉ có tác dụng phối hợp nếu các thao tác khác cũng tuân theo giao thức. Dòng con có foreign key đến ngân sách không tự bảo đảm mọi insert hoặc thay đổi nghiệp vụ sẽ lấy đúng loại khóa cần thiết.
+The budget row acts as a **guard row**: a stably existing resource representing the invariant of a set of records. Locking it coordinates only if other operations obey the protocol. Child rows with a foreign key to the budget do not automatically force every insert or business change to acquire the needed lock type.
 
-Các đường cần được rà vào cùng giao thức bao gồm duyệt phiếu, hủy quyết định duyệt, điều chỉnh hạn mức, chuyển ngân sách, import, worker và công cụ quản trị. Chỉ một endpoint dùng khóa trong khi một job nền cập nhật ledger trực tiếp vẫn có thể làm bất biến sai.
+Paths to audit into the same protocol include approving requests, cancelling approvals, adjusting limits, transferring budgets, imports, workers, and admin tools. One endpoint using locks while a background job updates the ledger directly can still violate the invariant.
 
-### 5.2. Đọc và kiểm tra trong đúng vùng được bảo vệ
+### 5.2. Read and check strictly inside the protected region
 
-Thứ tự cơ bản là:
+The basic order is:
 
 ```text
-bắt đầu transaction
-  lấy các khóa cần thiết theo thứ tự chung
-  đọc hoặc làm mới trạng thái được bảo vệ
-  kiểm tra tenant, quyền, phiên bản và state machine
-  kiểm tra bất biến nghiệp vụ
-  ghi thay đổi, kết quả chống trùng và outbox bắt buộc
+begin transaction
+  acquire required locks in shared order
+  read or refresh protected state
+  check tenant, permissions, version, and state machine
+  check business invariants
+  write changes, deduplication result, and required outbox
 commit
-trả kết quả thành công
+return success result
 ```
 
-Đọc số dư ở ngoài transaction rồi chỉ lấy khóa ngay trước lệnh ghi không làm số dư đã đọc trở nên mới. Tương tự, một entity đã nằm trong cache của persistence context có thể cần được tải/làm mới theo hợp đồng của framework; không giả định thêm lock ở đâu đó sẽ thay mọi giá trị mà code đang giữ.
+Reading the balance outside the transaction and only locking right before the write statement does not make the previously read balance fresh. Similarly, an entity already cached in a persistence context may need to be loaded/refreshed per framework contract; never assume adding a lock somewhere magically updates values already held in code.
 
-Ở mức triển khai PostgreSQL, row lock có thể chặn writer và các yêu cầu khóa xung đột, nhưng không ngăn mọi truy vấn đọc thông thường. Thời gian giữ khóa gắn với transaction, với các quy tắc riêng cho rollback tới savepoint. [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+At the PostgreSQL implementation level, row locks can block writers and conflicting lock requests, though they do not block ordinary read queries. Lock retention is tied to the transaction, with specific rules for rollbacks to savepoints. [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
 
-Do đó, `SELECT FOR UPDATE` chạy trong một transaction ngắn đã kết thúc trước khi service kiểm tra và ghi là chưa đủ. Dữ liệu quyết định và tác dụng cần nằm trong cùng ranh giới transaction có hiệu lực.
+Therefore, a `SELECT FOR UPDATE` executed in a short transaction that finishes before the service checks and writes is insufficient. Decision data and effects must live inside the same effective transaction boundary.
 
-### 5.3. Một thứ tự khóa thống nhất
+### 5.3. One unified locking order
 
-Nếu có nhiều ngân sách hoặc phiếu, cần một thứ tự khóa rõ ràng, chẳng hạn theo loại tài nguyên rồi khóa định danh chuẩn hóa. Các đường chuyển tiền/hạn mức phải dùng cùng thứ tự kể cả khi chiều chuyển ngược nhau.
+If multiple budgets or requests are involved, establish a clear lock order, such as by resource type and then normalized identifier order. Transfer/reallocation paths must use the exact same order even when transfer direction is reversed.
 
-Không dựa vào thứ tự phần tử client gửi trong `IN (...)` để kết luận database sẽ lấy khóa theo thứ tự đó. Với tập nhỏ đã biết, có thể khóa từng định danh đã sắp theo thứ tự quy định; với truy vấn tập hợp, cần hiểu execution plan và ngữ nghĩa khóa của database để giữ hợp đồng.
+Do not rely on the order of client-supplied elements in `IN (...)` to assume the database acquires locks in that order. For small known sets, lock identifiers sorted in the prescribed order; for set-based queries, understand the execution plan and database locking semantics to preserve the contract.
 
-Thứ tự tường minh làm giảm vòng chờ nhưng không cho phép tuyên bố hết mọi deadlock: unique index, foreign key, trigger, flush của ORM và những cập nhật ngầm khác cũng có thể tham gia. Giao thức cần tính cả khóa tường minh lẫn tác dụng ngầm có liên quan.
+Explicit ordering reduces wait cycles but does not permit claiming zero deadlocks: unique indexes, foreign keys, triggers, ORM flushes, and other implicit updates can participate too. The protocol must account for both explicit locks and related implicit effects.
 
-## 6. Minh họa SQL: khóa rồi đánh giá trạng thái
+## 6. SQL illustration: lock then evaluate state
 
-Ví dụ sau dùng cú pháp PostgreSQL với placeholder để diễn giải. Nó giả định mỗi phiếu thuộc một ngân sách đã tồn tại, số tiền dùng số nguyên theo đơn vị tiền nhỏ nhất, và một phiếu chỉ có một quyết định duyệt cuối cùng trong vòng đời minh họa.
+The following example uses PostgreSQL syntax with placeholders for illustration. It assumes each request belongs to an existing budget, amounts use integers in minor currency units, and each request has at most one final approval decision in this illustrative lifecycle.
 
-### 6.1. Khóa ngân sách trước, phiếu sau
+### 6.1. Lock budget first, request second
 
-Hai truy vấn nằm trong cùng transaction của service:
+Both queries run in the same service transaction:
 
 ```sql
 SELECT id, tenant_id, remaining_amount, state
@@ -176,15 +176,15 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ```
 
-`budget_id` phải được xác định từ quan hệ tin cậy của phiếu, không phải một ngân sách tùy ý do client gửi để đánh lạc hướng khóa. Nếu cần đọc trước để biết ngân sách nào phải khóa, dữ liệu đọc trước chỉ là gợi ý định tuyến; sau khi lấy khóa, phải xác nhận phiếu vẫn thuộc ngân sách đó và đúng phiên bản yêu cầu.
+`budget_id` must be determined from the request's trusted relationship, not an arbitrary budget sent by the client to misdirect locking. If a pre-read is needed to find which budget to lock, the pre-read data is only a routing hint; after acquiring locks, verify the request still belongs to that budget and matches the required version.
 
-Nếu nghiệp vụ cho phép chuyển phiếu giữa các ngân sách, đường chuyển phải có cùng giao thức khóa. Khi quan hệ thay đổi so với gợi ý ban đầu, không tiếp tục dùng khóa sai ngân sách. Có thể rollback và thử lại có giới hạn bằng quan hệ mới, hoặc trả xung đột để caller đánh giá lại.
+If the business allows moving requests between budgets, the move path must share the locking protocol. When the relationship changed compared to the initial hint, never continue using the wrong budget lock. Roll back and perform a bounded retry using the new relationship, or return a conflict for the caller to re-evaluate.
 
-Sau khi có dữ liệu được bảo vệ, service kiểm tra tenant, quyền duyệt, tách người duyệt, trạng thái `PENDING`, phiên bản được kỳ vọng, số tiền dương, ngân sách còn hiệu lực và số dư đủ dùng. Những điều kiện này phải lấy từ dữ liệu đã xác nhận, không từ bản sao cũ của client.
+Once protected data is obtained, the service checks tenant, approval permission, approver separation, `PENDING` state, expected version, positive amount, open budget state, and sufficient balance. These conditions must come from the verified data, not stale client copies.
 
-### 6.2. Ghi thay đổi với kiểm tra phòng vệ
+### 6.2. Write changes with defensive checks
 
-Ngay cả khi đã khóa, có thể giữ điều kiện trong lệnh ghi để làm rõ cam kết:
+Even when locked, conditions can remain inside the write statements to make commitments explicit:
 
 ```sql
 UPDATE budget
@@ -205,23 +205,23 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ```
 
-Mỗi lệnh phải có đúng số dòng cập nhật mà hợp đồng yêu cầu. Nếu cập nhật ngân sách thành công nhưng cập nhật phiếu không đúng một dòng, phải rollback cả transaction; không giữ phần đã trừ rồi trả lỗi như thể chưa có tác dụng.
+Each statement must update the exact row count required by contract. If updating the budget succeeds while updating the request does not match one row, roll back the entire transaction; never retain the deduction and return an error as if nothing took effect.
 
-Ledger quyết định, kết quả idempotency và sự kiện outbox bắt buộc được ghi cùng transaction. Có thể thêm unique constraint theo `(tenant_id, request_id)` cho quyết định duyệt trong mô hình mỗi phiếu chỉ được duyệt một lần này. Nếu nghiệp vụ có nhiều vòng duyệt, khóa cần thêm vòng/phiên bản quyết định tương ứng, không dùng constraint sai miền.
+Decision ledger, idempotency result, and mandatory outbox events must be written in the same transaction. A unique constraint on `(tenant_id, request_id)` can be added for the approval decision in this single-approval-per-request model. If the business supports multiple approval rounds, the key must include the corresponding decision round/version rather than using a mismatched constraint.
 
-Khóa bảo vệ trạng thái trong lúc đánh giá, còn predicate và constraint phòng vệ trước lỗi đường ghi hoặc sai giả định. Chúng bổ sung cho nhau nhưng không cho phép bỏ qua việc phân tích đường cạnh tranh.
+Locks protect state during evaluation, while predicates and constraints defend against write-path bugs or invalid assumptions. They complement each other but do not excuse skipping concurrent path analysis.
 
-### 6.3. Sau khi chờ phải chấp nhận kết quả khác dự kiến
+### 6.3. After waiting, accept outcomes that differ from expectations
 
-Ở PostgreSQL `READ COMMITTED`, thao tác khóa có thể đợi rồi trả về phiên bản đã được transaction trước cập nhật. Với các mức isolation khác, cùng một tình huống có thể dẫn tới lỗi cần retry. [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+In PostgreSQL `READ COMMITTED`, a locking operation can wait and return the version updated by the preceding transaction. Under other isolation levels, the same situation may trigger an error requiring retry. [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 
-Service phải kiểm tra dữ liệu thực nhận được hoặc xử lý lỗi isolation; không tiếp tục với kết luận “còn đủ tiền” trước lúc chờ. Nếu phiếu đã được duyệt hoặc bị hủy trong thời gian chờ, kết quả phù hợp là replay có kiểm soát hoặc xung đột/trạng thái không hợp lệ, không phải duyệt thêm lần nữa.
+The service must examine the data actually received or handle isolation errors; never proceed with a pre-wait conclusion of "enough funds." If the request was already approved or cancelled during the wait, the proper outcome is controlled replay or a conflict/invalid state error, not approving a second time.
 
-## 7. Mã giả Java và lưu ý khi dùng ORM
+## 7. Java pseudocode and ORM considerations
 
-### 7.1. Transaction phải bao trọn quyết định
+### 7.1. Transaction must encompass the decision
 
-Đoạn sau là mã giả Java để minh họa hợp đồng, không phải một service hoàn chỉnh. `tx.required` chỉ trả kết quả ra ngoài sau khi transaction commit thành công.
+The following is Java pseudocode illustrating the contract, not a complete service. `tx.required` only returns results externally after the transaction commits successfully.
 
 ```java
 public ApprovalReply approve(
@@ -282,22 +282,22 @@ public ApprovalReply approve(
 }
 ```
 
-Các hợp đồng quan trọng của ví dụ:
+Key contracts of the example:
 
-- Context chứa danh tính và tenant đã xác thực; request không được tự khai quyền hoặc approver có thẩm quyền.
-- `lockInTenant` lấy khóa database thật trong transaction hiện tại và cung cấp trạng thái cần thiết đã được làm mới. Không triển khai nó bằng một truy vấn đọc không khóa.
-- `RoutingHint` không thay kiểm tra quan hệ sau khóa. Không gọi một API trả chi tiết ngoài quyền chỉ để tìm ngân sách.
-- Các đường phê duyệt, hủy và điều chỉnh ngân sách tuân cùng thứ tự: ngân sách, phiếu, rồi bản ghi idempotency trong mô hình này. Một thiết kế khác được phép nhưng phải nhất quán giữa các đường cạnh tranh.
-- `rules.evaluate` kiểm tra số tiền, trạng thái, phiên bản, quyền theo đối tượng và điều kiện không tự duyệt. Điều kiện phân quyền có thể thay đổi cần cơ chế phối hợp riêng như phần sau trình bày.
-- Bản ghi idempotency có unique constraint đúng phạm vi và xử lý được cạnh tranh khi chưa tồn tại. Fingerprint gồm hành động, request ID, expected version và các lựa chọn có ý nghĩa.
-- Ví dụ lưu cả kết quả từ chối nghiệp vụ đã xác nhận. Retry cùng khóa trả lại quyết định đó; muốn tạo một ý định đánh giá mới sau khi sửa dữ liệu, caller phải dùng hợp đồng tạo lệnh mới, không sửa payload dưới khóa cũ.
-- Các thay đổi entity, ledger, idempotency và outbox phải commit cùng tài nguyên transaction. Nếu commit lỗi, không được trả `approved` chỉ vì đối tượng kết quả đã được dựng trong bộ nhớ.
+- Context holds verified identity and tenant; requests must not self-declare permissions or authoritative approvers.
+- `lockInTenant` acquires a real database lock inside the current transaction and returns refreshed required state. Never implement it as an unlocked read query.
+- `RoutingHint` does not replace post-lock relationship verification. Never call an API leaking out-of-scope details merely to look up the budget.
+- Approval, cancellation, and budget adjustment paths obey the same order: budget, request, then idempotency record in this model. Another design is permissible if consistent across competing paths.
+- `rules.evaluate` checks amount, state, version, object-level permissions, and non-self-approval. Mutable authorization conditions need a dedicated coordination mechanism as discussed below.
+- The idempotency record has a properly scoped unique constraint and handles concurrency when absent. Fingerprint includes action, request ID, expected version, and meaningful choices.
+- The example stores confirmed business denials as well. Retries with the same key return that decision; to submit a new evaluation intent after editing data, the caller must follow the contract for creating a new command rather than altering payload under the old key.
+- Entity changes, ledger, idempotency, and outbox must commit on the same transaction resource. If commit fails, never return `approved` simply because the result object was built in memory.
 
-Một exception phân quyền làm rollback transaction không thể đồng thời được giả định là đã lưu audit deny trong chính transaction đó. Ví dụ giữ nhánh từ chối nghiệp vụ dưới dạng kết quả; các nhánh exception và lỗi trước vùng này cần cơ chế audit phù hợp riêng.
+An authorization exception that rolls back the transaction cannot simultaneously be assumed to have saved a denial audit inside that same transaction. The example retains the business denial branch as a returned result; exception branches and earlier failures require their own appropriate audit mechanism.
 
-### 7.2. Dùng Jakarta Persistence không miễn kiểm tra SQL thực tế
+### 7.2. Using Jakarta Persistence does not exempt verifying actual SQL
 
-Trong một transaction đang có hiệu lực, truy vấn khóa theo tenant có thể được biểu diễn như sau:
+Inside an active transaction, a tenant-scoped locking query can be expressed as:
 
 ```java
 Budget budget = entityManager.createQuery(
@@ -310,216 +310,216 @@ Budget budget = entityManager.createQuery(
     .getSingleResult();
 ```
 
-Đây là phần repository minh họa, cần entity mapping và transaction phù hợp. Không suy rằng khóa entity ngân sách sẽ khóa mọi entity liên quan được ORM tải. Cần xác định các dòng phải bảo vệ và kiểm tra SQL cùng hành vi trên provider/database sử dụng.
+This is an illustrative repository fragment requiring suitable entity mapping and transactions. Never assume locking the budget entity locks every related entity loaded by the ORM. Identify which rows must be protected and verify SQL and behavior on the actual provider/database used.
 
-Jakarta Persistence cung cấp các chế độ khóa bi quan, nhưng timeout cấu hình qua `jakarta.persistence.lock.timeout` là hint, không phải một cam kết khả chuyển trên mọi provider và database. [Jakarta EE Tutorial: Locking](https://jakarta.ee/learn/jakartaee-tutorial/current/persist/persistence-locking/persistence-locking.html)
+Jakarta Persistence provides pessimistic lock modes, but timeouts configured via `jakarta.persistence.lock.timeout` are hints, not portable guarantees across all providers and databases. [Jakarta EE Tutorial: Locking](https://jakarta.ee/learn/jakartaee-tutorial/current/persist/persistence-locking/persistence-locking.html)
 
-Một annotation hoặc phương thức tên `findForUpdate` không đủ chứng minh transaction thực sự bao trọn kiểm tra và ghi. Cần xác minh ranh giới service, connection, cách flush và vòng đời persistence context; đặc biệt tránh trả entity ra ngoài vùng khóa rồi mới ra quyết định.
+An annotation or method named `findForUpdate` is not proof that the transaction genuinely spans checks and writes. Verify service boundaries, connections, flush behavior, and persistence context lifecycle; especially avoid returning entities outside the locked region before making decisions.
 
-## 8. Những bất biến không được bảo vệ chỉ bằng khóa dòng đã tìm thấy
+## 8. Invariants not protected solely by locking found rows
 
-### 8.1. Không có dòng không có nghĩa đã khóa được sự vắng mặt
+### 8.1. Absence of a row does not lock absence
 
-Giả sử ứng dụng kiểm tra chưa có quyết định duyệt, rồi insert quyết định mới. Một truy vấn row lock không tìm được dòng không tự biến khóa nghiệp vụ chưa tồn tại thành một tài nguyên bị độc quyền. Với PostgreSQL, không thể dựa vào `SELECT ... FOR UPDATE` trả rỗng để ngăn transaction khác insert dòng phù hợp.
+Suppose the application checks that no approval decision exists yet, then inserts a new decision. A row-lock query finding no rows does not turn a non-existent business key into an exclusively held resource. In PostgreSQL, an empty `SELECT ... FOR UPDATE` cannot be relied upon to block another transaction from inserting a matching row.
 
-Nếu yêu cầu là không trùng quyết định, unique constraint đúng miền là lớp bảo vệ trực tiếp. Nếu cần phối hợp nhiều dữ kiện trước khi insert, có thể khóa một guard row đã tồn tại hoặc chọn cơ chế isolation/thiết kế khác phù hợp. Nếu guard row được tạo theo nhu cầu, việc khởi tạo nó cũng phải an toàn bằng ràng buộc và xử lý cạnh tranh.
+If the requirement is no duplicate decisions, a domain-scoped unique constraint is the direct protection layer. If multiple facts must coordinate before inserting, lock an existing guard row or choose another appropriate isolation/design mechanism. If guard rows are created on demand, initializing them must itself be safe via constraints and contention handling.
 
-### 8.2. Khóa từng dòng khác với khóa một điều kiện tổng hợp
+### 8.2. Locking individual rows differs from locking an aggregate condition
 
-Các bất biến như “nhóm luôn còn ít nhất một người có quyền duyệt” hoặc “không quá N reservation đang hoạt động” phụ thuộc vào cả tập dữ liệu. Hai transaction khóa hai dòng khác nhau có thể cùng thỏa kiểm tra trên snapshot của mình rồi làm sai bất biến sau khi commit.
+Invariants such as "a group always retains at least one user with approval rights" or "at most N active reservations" depend on the entire dataset. Two transactions locking two different rows can both pass checks on their snapshots and violate the invariant after commit.
 
-Không giả định thêm `FOR UPDATE` vào một truy vấn `COUNT` hoặc `SUM` sẽ tạo một khóa đại diện cho điều kiện tổng. Cần xác định tài nguyên phối hợp thật, thiết kế lại counter/reservation hoặc dùng một mức isolation có cam kết phù hợp và xử lý lỗi của nó.
+Never assume adding `FOR UPDATE` to a `COUNT` or `SUM` query creates a lock representing the aggregate condition. Identify the true coordinating resource, redesign counters/reservations, or use an isolation level with suitable guarantees and handle its errors.
 
-Một guard row chỉ là một giao thức ứng dụng. Writer không lấy guard vẫn có thể phá quy tắc nếu không có bảo vệ bổ sung ở database hoặc quyền ghi. Ngay cả khi đã khóa mọi dòng hiện có trong tập, cần phân tích insert mới, chuyển trạng thái và chuyển đối tượng vào/ra tập.
+A guard row is merely an application protocol. A writer bypassing the guard can still break rules unless additional database protections or write permissions exist. Even when locking all existing rows in a set, analyze new inserts, state transitions, and items moving into/out of the set.
 
-### 8.3. Snapshot ổn định không đồng nghĩa bất biến tự đúng
+### 8.3. A repeatable snapshot does not automatically make invariants valid
 
-Đọc lặp lại cùng giá trị có thể giúp hiểu một snapshot, nhưng không tự làm mọi quyết định dựa trên nhiều dòng an toàn. Lựa chọn isolation và khóa phải được đánh giá cùng nhau; không dùng tên `REPEATABLE READ` làm bằng chứng rằng các transaction cạnh tranh đã được tuần tự hóa theo yêu cầu nghiệp vụ.
+Repeatedly reading identical values helps reason about a single snapshot, but does not automatically make multi-row decisions safe. Isolation and locking choices must be evaluated together; never cite the name `REPEATABLE READ` as proof that competing transactions are serialized per business requirements.
 
-Nếu chọn `SERIALIZABLE`, phải hiểu phạm vi database bảo đảm, bảo đảm các transaction liên quan dùng giao thức phù hợp và sẵn sàng retry toàn transaction bị hủy. Điều đó vẫn không đưa một lời gọi thanh toán bên ngoài vào transaction, cũng không bỏ được kiểm tra quyền hoặc ý định phiên bản của người dùng.
+If choosing `SERIALIZABLE`, understand what the database guarantees, ensure related transactions follow a compatible protocol, and be ready to retry entire aborted transactions. It still does not bring an external payment call inside the transaction, nor bypass authorization or user version intent checks.
 
-## 9. Khóa, quyền, idempotency và tác dụng ngoài database
+## 9. Locks, permissions, idempotency, and off-database effects
 
-### 9.1. Giữ dữ liệu ổn định không có nghĩa giữ quyền ổn định
+### 9.1. Holding data steady does not hold permissions steady
 
-Khóa ngân sách không tự khóa bảng thành viên dự án, phiên bản chính sách hoặc dữ liệu của dịch vụ phân quyền bên ngoài. Người dùng có thể đủ quyền khi bắt đầu chờ nhưng bị thu hồi trước khi đến lượt thao tác.
+Locking the budget does not lock project membership tables, policy versions, or external authorization service data. A user may have sufficient permissions when entering the queue yet be revoked before their turn arrives.
 
-Cần kiểm tra lại quyền tại điểm quyết định. Nếu chính sách yêu cầu thu hồi quyền phải được phối hợp chặt với commit, các thay đổi quyền cũng phải tham gia cơ chế thích hợp: guard cho phạm vi ủy quyền, version check có hiệu lực trong cùng giao thức hoặc một mandate nghiệp vụ rõ ràng. Chỉ gọi lại dịch vụ quyền một lần trước lệnh ghi không loại bỏ toàn bộ khoảng trống cạnh tranh với một lần thu hồi tiếp theo.
+Re-check permissions at the decision point. If policy requires permission revocation to coordinate tightly with commit, permission changes must also participate in an appropriate mechanism: guards on delegation scope, effective version checks in the same protocol, or an explicit business mandate. Simply calling the permission service once right before the write does not eliminate the entire race window with a subsequent revocation.
 
-Trước khi lấy khóa đắt đỏ, nên kiểm tra xác thực, quyền chức năng và ngữ cảnh tenant để chặn yêu cầu rõ ràng không hợp lệ. Sau khi có dữ liệu được bảo vệ, vẫn kiểm tra quyền theo đối tượng và điều kiện hiện hành. Hai bước giúp giảm lạm dụng tài nguyên mà không dựa vào dữ liệu cũ làm quyết định cuối.
+Before acquiring expensive locks, verify authentication, functional permissions, and tenant context to block obviously invalid requests early. Once protected data is held, still verify object-level permissions and current conditions. Two-step checks reduce resource abuse without relying on stale data for final decisions.
 
-### 9.2. Khóa tuần tự hóa không tự chống tác dụng lặp
+### 9.2. Lock serialization does not automatically prevent duplicate effects
 
-Nếu hai request giống nhau lần lượt lấy được khóa, cả hai vẫn có thể tạo tác dụng nếu state machine cho phép một hành động lặp và không có khóa nghiệp vụ chống trùng. Idempotency bảo vệ việc retry cùng ý định; khóa bảo vệ các thao tác cùng truy cập dữ liệu trong khoảng thời gian nhất định.
+If two identical requests acquire the lock one after another, both can still produce effects if the state machine permits repeated actions and no deduplication key exists. Idempotency protects retries of the same intent; locks protect concurrent data access within a time window.
 
-Với ví dụ, trạng thái `PENDING -> APPROVED`, unique decision và kết quả idempotency cùng ngăn duyệt lặp theo các miền khác nhau. Không gộp mọi request của một người thành một lệnh chỉ vì chúng dùng chung tenant hoặc ngân sách.
+In the example, `PENDING -> APPROVED`, unique decision, and idempotency outcome jointly prevent duplicate approvals across different layers. Do not merge all requests from one user into one command merely because they share a tenant or budget.
 
-Replay không được bỏ qua quyền đọc kết quả hiện tại. Cùng idempotency key nhưng payload khác phải trả conflict, không áp dụng payload mới sau khi chờ khóa.
+Replay must never skip current read permissions on the result. Same idempotency key with a different payload must return a conflict, not apply the new payload after waiting on the lock.
 
-### 9.3. Không giữ database lock để chờ tác dụng từ xa
+### 9.3. Never hold database locks waiting for remote effects
 
-Sau khi duyệt, ứng dụng có thể ghi lệnh chi trả vào outbox trong cùng transaction rồi để worker thực hiện. Khi đó, “đã duyệt” và “đã chi trả” là hai trạng thái khác nhau. Không thông báo đã thanh toán chỉ vì ngân sách được giữ và event đã ghi.
+After approval, the application can write a disbursement command to an outbox in the same transaction and let a worker execute it. Thus, "approved" and "paid" are two distinct states. Never report paid merely because budget was reserved and an event recorded.
 
-Worker ở đích cần idempotency hoặc một giao thức chống chi trùng tương ứng. Nếu mất ACK sau commit hoặc sau lời gọi từ xa, phải đối soát bằng định danh gốc; timeout không chứng minh tác dụng chưa xảy ra.
+Target-side workers require idempotency or an equivalent double-spend prevention protocol. If an ACK is lost after commit or after a remote call, reconcile using the original identifier; timeout does not prove the effect failed to happen.
 
-`synchronized` hoặc một mutex trong JVM chỉ phối hợp những luồng cùng chia sẻ mutex đó. Nó không tự bảo vệ request chạy ở JVM khác, worker khác hay script quản trị. Khóa phân tán cũng cần phân tích lease, mất kết nối và fencing; chuyển sang một công cụ khóa khác không làm mất các câu hỏi về phạm vi bảo vệ.
+`synchronized` or a JVM mutex only coordinates threads sharing that mutex. It does not protect requests running on another JVM, another worker, or an admin script. Distributed locks also require analyzing leases, disconnects, and fencing; switching to another locking tool does not remove questions about protection scope.
 
-## 10. Quyết định hành vi khi không lấy được khóa
+## 10. Deciding behavior when lock acquisition fails
 
-### 10.1. Chờ, từ chối ngay và bỏ qua là ba hợp đồng khác nhau
+### 10.1. Waiting, failing fast, and skipping are three distinct contracts
 
-| Lựa chọn | Ý nghĩa với caller | Trường hợp phù hợp và giới hạn |
+| Option | Meaning to caller | Suitable cases and limitations |
 |---|---|---|
-| Chờ có giới hạn | Có thể đến lượt rồi được đánh giá trên trạng thái mới | Hành động tương tác ngắn, còn đủ ngân sách thời gian |
-| Không chờ khóa dòng | Trả trạng thái bận/xung đột để caller xử lý | Khi phản hồi nhanh quan trọng hơn xếp hàng tại database |
-| Bỏ qua dòng đang khóa | Chọn công việc khác có thể lấy được | Hàng đợi nhiều worker, nếu nghiệp vụ cho phép bỏ qua tạm thời |
+| Bounded wait | May reach turn and evaluate against new state | Short interactive actions with sufficient time budget |
+| Fail fast without waiting for row lock | Returns busy/conflict status for caller to handle | When fast response matters more than database queuing |
+| Skip locked rows | Picks other available work | Multi-worker queues, if business allows temporary skipping |
 
-Trong PostgreSQL, `NOWAIT` báo lỗi khi không thể lấy row lock ngay, còn `SKIP LOCKED` bỏ qua các dòng không lấy được khóa. Chúng không bảo đảm mọi loại khóa liên quan đều không phải chờ; `SKIP LOCKED` cũng không cung cấp một ảnh đầy đủ của tập dữ liệu. [PostgreSQL: SELECT locking clause](https://www.postgresql.org/docs/current/sql-select.html)
+In PostgreSQL, `NOWAIT` raises an error when a row lock cannot be acquired immediately, while `SKIP LOCKED` skips rows whose locks cannot be obtained. They do not guarantee every related lock type is non-blocking; `SKIP LOCKED` also does not provide a complete view of the dataset. [PostgreSQL: SELECT locking clause](https://www.postgresql.org/docs/current/sql-select.html)
 
-Vì vậy, không dùng `SKIP LOCKED` để kết luận “không còn phiếu cần duyệt”, “không có ngân sách” hoặc “người dùng không có quyền” khi dòng chỉ đang bận. Với một lệnh duyệt phiếu cụ thể, bỏ qua phiếu đó có thể làm sai ngữ nghĩa phản hồi. Với worker lấy một job bất kỳ, nó có thể phù hợp nếu có cơ chế quay lại xử lý phần bị bỏ qua và kiểm soát việc chờ quá lâu của một mục tiêu.
+Therefore, never use `SKIP LOCKED` to conclude "no requests left to approve," "no budget," or "user lacks permission" when the row is merely busy. For a command targeting a specific request, skipping that request corrupts response semantics. For workers picking any job, it can fit if a mechanism exists to revisit skipped items and control starvation of a target.
 
-Nếu dùng chế độ chờ, cần phân biệt thời gian lấy connection, chờ khóa, chạy statement và tổng thời gian request. Cấu hình một lock timeout không tự giới hạn mọi công đoạn. Ngân sách retry cũng phải nằm trong tổng thời gian được phép, không phải mỗi lần thử lại có thêm một khoảng chờ không giới hạn.
+If using wait mode, distinguish connection acquisition time, lock wait time, statement execution time, and total request time. Configuring a single lock timeout does not automatically bound all stages. Retry budgets must fit inside the total allowed duration, rather than granting an unbounded wait per retry.
 
-### 10.2. Deadlock cần được dự kiến ngay từ thiết kế
+### 10.2. Deadlocks must be anticipated at design time
 
-Một vòng chờ đơn giản:
+A simple wait cycle:
 
 ```text
-T1 giữ khóa ngân sách X, chờ ngân sách Y.
-T2 giữ khóa ngân sách Y, chờ ngân sách X.
+T1 holds lock on budget X, waits for budget Y.
+T2 holds lock on budget Y, waits for budget X.
 ```
 
-Trong PostgreSQL, hệ thống phát hiện deadlock và hủy một transaction tham gia; ứng dụng không nên dựa vào việc transaction cụ thể nào sẽ bị chọn. [PostgreSQL: Deadlocks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)
+In PostgreSQL, the system detects deadlocks and aborts one participating transaction; the application should not rely on which specific transaction gets chosen. [PostgreSQL: Deadlocks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)
 
-Ứng dụng cần chuyển lỗi thành kết quả an toàn hoặc retry có kiểm soát. Không coi deadlock là một từ chối nghiệp vụ như hết ngân sách. Cũng không ghi “đã duyệt” chỉ vì lệnh cập nhật từng chạy trước khi transaction bị hủy.
+The application must translate the error into a safe outcome or controlled retry. Never treat a deadlock as a business denial like insufficient budget. Also never record "approved" simply because an update statement ran before the transaction aborted.
 
-Thứ tự khóa nhất quán, chọn đúng mức khóa cần ngay từ đầu và thu ngắn vùng giữ khóa giúp giảm rủi ro. Một đường chỉ đọc rồi nâng khóa trong khi đường khác làm tương tự có thể tạo tranh chấp nâng cấp; cần xem các mode thực tế và SQL mà ORM phát sinh thay vì chỉ đếm số truy vấn.
+Consistent lock ordering, requesting the exact needed lock mode upfront, and shortening lock duration reduce risk. A path reading first and upgrading locks while another path does the same can cause upgrade contention; inspect actual lock modes and ORM-generated SQL rather than merely counting queries.
 
-### 10.3. Lỗi khóa không phải lúc nào cũng có cùng hậu quả transaction
+### 10.3. Lock failures do not always have the same transaction consequence
 
-Jakarta Persistence phân biệt `PessimisticLockException` cho trường hợp lỗi khóa dẫn đến rollback transaction với `LockTimeoutException` khi lỗi chỉ rollback statement. Mapping cụ thể còn phải được kiểm chứng trên provider/database và ranh giới transaction của ứng dụng. [Jakarta Persistence: EntityManager](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/persistence/EntityManager.html)
+Jakarta Persistence distinguishes `PessimisticLockException` for lock errors triggering transaction rollback from `LockTimeoutException` when the error only rolls back the statement. Specific mappings still require verification on the provider/database and application transaction boundaries. [Jakarta Persistence: EntityManager](https://jakarta.ee/specifications/platform/11/apidocs/jakarta/persistence/EntityManager.html)
 
-Không catch mọi lỗi khóa rồi tiếp tục ghi như thể transaction luôn khỏe. Một transaction có thể đã bị đánh dấu rollback-only, hoặc framework có chính sách rollback bổ sung. Ngược lại, cũng không dựa vào tên “timeout” để khẳng định chưa có tác dụng ở một dịch vụ từ xa đã gọi trước đó.
+Never catch any lock error and keep writing as if the transaction were always healthy. A transaction may already be marked rollback-only, or the framework may have additional rollback policies. Conversely, never rely on the word "timeout" to assert no effect occurred at a remote service called earlier.
 
-Với một quyết định nghiệp vụ ngắn, chính sách dễ lý giải thường là kết thúc lần transaction gặp lỗi và, nếu lỗi được phân loại là có thể thử lại, bắt đầu một transaction mới cho toàn quyết định. Nếu muốn phục hồi ở mức statement/savepoint, cần một hợp đồng riêng đã được kiểm chứng; không áp dụng tùy tiện trong catch block.
+For a short business decision, the easiest-to-reason policy is typically ending the failed transaction attempt and, if classified retryable, starting a fresh transaction for the whole decision. If statement/savepoint recovery is desired, a verified contract is required; never improvise inside a catch block.
 
-### 10.4. Retry toàn quyết định, giữ nguyên ý định
+### 10.4. Retry the full decision while preserving original intent
 
-Một vòng retry phù hợp cần:
+A proper retry loop must:
 
-1. Chỉ retry loại lỗi cạnh tranh/hạ tầng đã được phân loại, không retry tự động các lỗi thiếu quyền hoặc trạng thái không hợp lệ.
-2. Kết thúc transaction trước, giải phóng tài nguyên rồi mới backoff; không sleep trong lúc đang giữ khóa.
-3. Bắt đầu transaction mới, lấy lại khóa và đọc lại dữ liệu quyết định.
-4. Giữ cùng idempotency key và các điều kiện của ý định gốc, bao gồm expected version khi đó là yêu cầu nghiệp vụ.
-5. Giới hạn số lần, tổng thời gian và tốc độ retry; thêm jitter phù hợp để tránh nhiều request cùng dồn lại.
+1. Retry only classified contention/infrastructure errors, never auto-retrying permission failures or invalid states.
+2. End the transaction first, release resources, and then back off; never sleep while holding locks.
+3. Start a new transaction, re-acquire locks, and re-read decision data.
+4. Keep the same idempotency key and original intent conditions, including expected version when required by the business.
+5. Cap retry count, total time, and rate; add appropriate jitter to prevent synchronized bursts.
 
-Nếu transaction trước chắc chắn rollback do deadlock, một lần thử mới có thể đánh giá lại. Nếu kết nối mất ở thời điểm commit và kết cục chưa rõ, phải đối soát kết quả theo định danh gốc bằng nguồn đọc phù hợp. Không đổi key chỉ để “thử lại cho sạch”.
+If the previous transaction definitely rolled back due to deadlock, a new attempt can re-evaluate. If connectivity dropped at commit time and the outcome is unknown, reconcile by original identifier using an authoritative read source. Never swap keys just to "retry cleanly."
 
-Đọc kết quả từ một replica trễ có thể trả chưa thấy dù transaction đã commit ở nguồn chính. Khi chưa xác định được, hệ thống cần phản ánh đang xác minh hoặc dùng quy trình idempotent có bảo vệ tương ứng, thay vì kết luận thất bại rồi tạo thêm tác dụng.
+Reading outcomes from a lagging replica might return not-found even though the primary committed. When undetermined, reflect verification in progress or use a suitably protected idempotent workflow, instead of concluding failure and creating duplicate effects.
 
-## 11. Đánh giá chi phí chờ và khả năng bị lạm dụng
+## 11. Evaluating waiting cost and abuse potential
 
-### 11.1. Một dòng nóng vẫn là điểm tuần tự hóa
+### 11.1. A hot row remains a serialization point
 
-Giả sử mỗi lần giữ khóa một ngân sách mất trung bình 20 ms. Chỉ xét vùng tuần tự này, trần lý tưởng xấp xỉ 50 lượt mỗi giây trên chính ngân sách đó, chưa tính overhead và biến động. Thêm nhiều instance API không làm hai transaction giữ khóa xung đột cùng lúc trên một dòng.
+Suppose holding a lock on one budget averages 20 ms. Looking solely at this serialized region, the theoretical ceiling is roughly 50 operations per second on that budget, excluding overhead and variance. Adding more API instances does not let two transactions hold conflicting locks on one row simultaneously.
 
-Ví dụ này là phép ước lượng để nhận diện điểm nghẽn, không phải dự báo benchmark. Cần đo thời gian giữ khóa, thời gian chờ và phân bố tải theo từng miền cạnh tranh. Một hệ thống có throughput tổng lớn vẫn có thể chậm nếu phần lớn request dồn vào một ngân sách.
+This example is a bottleneck-estimation calculation, not a benchmark forecast. Measure lock hold time, wait time, and load distribution per contention domain. A system with high aggregate throughput can still stall if most requests target a single budget.
 
-Chọn guard theo tenant có thể đơn giản nhưng làm mọi dự án của tenant tranh nhau. Chọn theo từng phiếu lại có thể quá hẹp để giữ hạn mức chung. Phạm vi đúng xuất phát từ bất biến và cách phân bổ nguồn lực, không chỉ từ mục tiêu giảm số lock.
+Choosing a tenant-wide guard may be simple yet forces all projects in the tenant to contend. Choosing per-request is too narrow to hold a shared limit. The right scope derives from invariants and resource allocation, not purely from minimizing lock count.
 
-Nếu nghiệp vụ cho phép phân bổ ngân sách thành các phần độc lập, có thể tạo các miền cạnh tranh nhỏ hơn. Tuy nhiên, việc phân bổ và thu hồi giữa các phần cũng cần giữ tổng hạn mức; không chia counter tùy ý rồi hy vọng tổng không vượt.
+If the business allows partitioning a budget into independent sub-budgets, smaller contention domains can be created. However, allocating and reclaiming among sub-budgets must still preserve the total limit; never split counters arbitrarily and hope the sum stays bounded.
 
-### 11.2. Hàng chờ khóa là tài nguyên cần bảo vệ
+### 11.2. Lock queues are resources requiring protection
 
-Một người dùng có thể gửi nhiều yêu cầu tới cùng đối tượng để làm cạn connection hoặc kéo dài thời gian chờ của người khác. Việc họ có quyền gửi một lệnh không có nghĩa được sử dụng tài nguyên không giới hạn.
+A user can flood requests against the same object to exhaust connections or prolong wait times for others. Holding permission to send one command does not entitle unlimited resource consumption.
 
-Các biện pháp cần gắn với thiết kế thực tế gồm giới hạn request đồng thời theo chủ thể/tenant, giới hạn kích thước batch, từ chối sớm yêu cầu không hợp lệ, áp dụng deadline và giới hạn retry. Không cho client chọn một “khóa toàn hệ thống” bằng một tham số tùy ý.
+Practical design defenses include per-actor/tenant concurrency limits, batch size limits, early rejection of invalid requests, deadlines, and retry caps. Never let clients pick a "system-wide lock" via an arbitrary parameter.
 
-Giữ khóa trước khi thực hiện nhiều truy vấn không cần thiết làm tăng khả năng gây nghẽn. Có thể chuẩn hóa request, kiểm tra cấu trúc và tính toán thuần trước transaction; những điều phụ thuộc trạng thái thay đổi phải được kiểm tra lại trong vùng bảo vệ, không chuyển ra ngoài chỉ để làm số đo đẹp hơn.
+Acquiring locks before running unnecessary queries increases bottleneck risk. Request normalization, structural validation, and pure calculations can run before the transaction; anything depending on mutable state must be re-checked inside the protected region rather than moved outside just to improve metrics.
 
-### 11.3. Những chỉ số giúp đánh giá quyết định
+### 11.3. Metrics to evaluate the decision
 
-| Chỉ số | Điều cần tìm hiểu |
+| Metric | What to investigate |
 |---|---|
-| Thời gian chờ khóa và thời gian giữ khóa | Nghẽn do nhiều người chờ hay do một transaction giữ quá lâu |
-| Tỷ lệ timeout, deadlock, retry hết ngân sách | Thiết kế tranh chấp có phù hợp hợp đồng phản hồi không |
-| Số request đồng thời theo miền khóa | Có một đối tượng nóng hoặc một nguồn lạm dụng không |
-| Tuổi transaction đang mở | Có đường gọi từ xa, chờ người dùng hoặc lỗi giải phóng tài nguyên không |
-| Connection pool bị bận và hàng chờ ứng dụng | Chờ khóa có đang lan thành cạn tài nguyên toàn service không |
-| Số quyết định và biến động ngân sách/ledger | Có dấu hiệu duyệt lặp, thiếu tác dụng hoặc sai bất biến không |
+| Lock wait time and lock hold time | Is contention caused by many waiters or one long-running transaction? |
+| Timeout, deadlock, and retry-exhaustion rates | Does contention design fit the response contract? |
+| Concurrent requests per lock domain | Is there a hot object or an abusive source? |
+| Open transaction age | Are there remote calls, user waits, or resource-release bugs? |
+| Busy connection pool and application queues | Is lock waiting cascading into service-wide resource exhaustion? |
+| Decision counts and budget/ledger deltas | Any signs of duplicate approval, missing effects, or broken invariants? |
 
-Log chẩn đoán nên có correlation ID, mã thao tác, tham chiếu miền khóa và kết quả phân loại. Không cần ghi toàn bộ SQL chứa literal nhạy cảm hoặc payload tài chính để đo thời gian chờ. Các định danh đối tượng có độ phân biệt cao cũng cần được cân nhắc trước khi dùng làm nhãn metric để tránh số lượng chuỗi nhãn tăng không kiểm soát.
+Diagnostic logs should include correlation ID, operation code, lock domain reference, and classified outcome. Avoid logging full SQL containing sensitive literals or financial payloads just to measure wait times. High-cardinality object identifiers should also be evaluated before using as metric labels to avoid unbounded label series.
 
-## 12. Kiểm thử quyết định khóa bằng tình huống xen kẽ
+## 12. Testing lock decisions with interleaved scenarios
 
-Các tình huống dưới đây mô tả kiểm thử cần có khi triển khai; bài học này không giả định chúng đã được chạy.
+The scenarios below describe tests needed during implementation; this lesson does not claim they have already been run.
 
-### 12.1. Kịch bản hai phiếu cùng ngân sách
+### 12.1. Two requests sharing a budget scenario
 
-Thiết lập số dư 1.000, phiếu A là 700 và B là 500, cả hai chờ duyệt. Chạy hai transaction độc lập trên ít nhất hai connection.
+Set balance to 1,000, request A to 700 and B to 500, both pending approval. Run two independent transactions on at least two connections.
 
-Kỳ vọng sau khi cả hai đã được giải quyết:
+Expected after both resolve:
 
-- Chỉ một phiếu được duyệt, phiếu còn lại bị từ chối do số dư không đủ, nếu không có thay đổi ngân sách khác.
-- Số dư cuối bằng 1.000 trừ tổng số tiền của phiếu đã duyệt.
-- Mỗi quyết định commit có ledger và outbox tương ứng; không có kết quả thành công cho phần đã rollback.
-- Không giả định A luôn thắng nếu không chủ động điều khiển thứ tự lấy khóa.
+- Only one request is approved, and the other is rejected for insufficient balance, assuming no other budget changes.
+- Final balance equals 1,000 minus the approved request's amount.
+- Each committed decision has a matching ledger and outbox; no success results exist for the rolled-back branch.
+- Do not assume A always wins unless lock acquisition order is actively controlled.
 
-Muốn kiểm tra rõ hành vi chờ, cho T1 lấy khóa rồi tạm dừng bằng latch của test; khởi động T2 và quan sát nó đang chờ hoặc nhận lỗi theo chính sách; sau đó mới cho T1 tiếp tục. Không đặt barrier yêu cầu cả hai cùng vào một vùng mà khóa đang cố ngăn không cho chúng cùng vào, vì test sẽ tự tạo tình huống chờ vô ích.
+To observe waiting behavior explicitly, let T1 acquire the lock and pause on a test latch; start T2 and observe it waiting or failing per policy; only then release T1. Never place a barrier requiring both to enter a region the lock specifically prevents them from entering concurrently, as the test will deadlock itself.
 
-### 12.2. Các tình huống bổ sung
+### 12.2. Additional scenarios
 
-| Tình huống | Cam kết cần xác nhận |
+| Scenario | Guarantee to verify |
 |---|---|
-| Hai request duyệt cùng phiếu | Một quyết định logic, một lần giữ ngân sách; replay không trừ thêm |
-| Duyệt cạnh tranh với hủy phiếu | Chỉ một thứ tự chuyển trạng thái hợp lệ; không chi trên phiếu đã hủy |
-| Duyệt cạnh tranh với giảm hạn mức | Không cho hai thao tác cùng vượt bất biến tổng |
-| Hai dự án độc lập | Không tranh nhau một guard quá rộng ngoài thiết kế |
-| Quan hệ ngân sách thay đổi sau khi đọc routing hint | Không dùng khóa của ngân sách cũ để duyệt theo ngân sách mới |
-| Row lock không tìm thấy bản ghi nghiệp vụ | Unique constraint hoặc guard vẫn ngăn insert trùng theo hợp đồng |
-| Một writer import/worker không đi qua API | Vẫn phải tham gia giao thức hoặc bị ràng buộc chặn |
-| Lấy khóa xong rồi thiếu quyền | Không có tác dụng nghiệp vụ; phản hồi và audit không lộ đối tượng ngoài quyền |
-| Quyền bị thu hồi trong lúc chờ | Quyết định tuân thủ điểm có hiệu lực và cơ chế phối hợp đã công bố |
-| Cùng key với payload khác | Trả conflict, không biến thành một ý định mới |
-| Timeout hoặc deadlock ở database | Không trả thành công giả, không tiếp tục trên transaction đã hỏng |
-| Retry sau lỗi cạnh tranh | Transaction mới đọc lại dữ liệu nhưng giữ điều kiện ý định và chống trùng |
-| Mất ACK sau commit | Đối soát theo key gốc, không duyệt hoặc chi lần nữa |
-| Outbox bắt buộc ghi thất bại | Phiếu, ngân sách và kết quả idempotency rollback cùng nhau |
-| `SKIP LOCKED` không trả về phiếu đang bận | Không diễn giải là không tồn tại, hết việc hoặc thiếu quyền |
-| Client gửi nhiều lệnh vào một ngân sách | Deadline và giới hạn tài nguyên có hiệu lực, không retry vô hạn |
+| Two requests approving the same request | One logical decision, one budget reservation; replay does not deduct again |
+| Approval racing with cancellation | Only one valid transition order; no disbursement on cancelled request |
+| Approval racing with limit reduction | Both operations together cannot violate aggregate invariant |
+| Two independent projects | Do not contend on an overly broad guard outside design |
+| Budget relationship changes after reading routing hint | Does not use old budget lock to approve under new budget |
+| Row lock finds no business record | Unique constraint or guard still prevents duplicate inserts per contract |
+| An import/worker writer bypassing API | Must still obey protocol or be blocked by constraints |
+| Acquires lock then lacks permission | No business effect; response and audit do not leak out-of-scope object |
+| Permission revoked while waiting | Decision obeys published effective point and coordination mechanism |
+| Same key with different payload | Returns conflict, does not become a new intent |
+| Database timeout or deadlock | Does not return false success, does not continue on broken transaction |
+| Retry after contention error | New transaction re-reads data while preserving intent and deduplication conditions |
+| ACK lost after commit | Reconciles by original key, does not re-approve or re-disburse |
+| Mandatory outbox write fails | Request, budget, and idempotency result roll back together |
+| `SKIP LOCKED` omits busy request | Not interpreted as non-existent, out of work, or unauthorized |
+| Client sends many commands to one budget | Deadlines and resource limits enforce bounds, no infinite retry |
 
-Không dùng `Thread.sleep` ngẫu nhiên làm bằng chứng duy nhất rằng race đã được tái hiện. Nên điều khiển các điểm xen kẽ có chủ đích, có timeout cho test và bảo đảm rollback/đóng connection khi test thất bại.
+Never use random `Thread.sleep` as the sole evidence that a race was reproduced. Control deliberate interleaving points, set test timeouts, and ensure connections roll back/close on failure.
 
-Kiểm thử khóa cần đúng database, isolation và ORM/driver liên quan. Một database in-memory với ngữ nghĩa khóa khác, một mock repository hoặc toàn bộ test chỉ dùng một connection không xác nhận được giao thức trong môi trường thật.
+Lock testing requires the actual target database, isolation, and ORM/driver. An in-memory database with different lock semantics, a mock repository, or tests using a single connection cannot verify the protocol in real environments.
 
-Sau khi chạy, kiểm tra bất biến trên dữ liệu đã commit, không chỉ đếm HTTP thành công. Nếu dùng test nhiều lần hoặc tải ngẫu nhiên để tăng khả năng phát hiện lỗi, chúng bổ sung cho kịch bản điều khiển được chứ không thay cho việc lý giải tài nguyên nào đang bảo vệ bất biến.
+After execution, check invariants on committed data, not just count HTTP successes. If using repeated runs or randomized load to increase bug detection, they complement controlled scenarios rather than replacing reasoning about which resource protects which invariant.
 
-## 13. Ghi lại quyết định để người khác có thể kiểm chứng
+## 13. Document the decision so others can verify it
 
-Một bản ghi quyết định cho ví dụ có thể trình bày như sau:
+A decision record for the example can be presented as:
 
-| Nội dung | Quyết định minh họa |
+| Item | Illustrative decision |
 |---|---|
-| Bất biến | Tổng cam kết duyệt không vượt ngân sách; một phiếu chỉ được duyệt một lần trong vòng đời này |
-| Miền cạnh tranh | Ngân sách của một tenant, dự án và kỳ |
-| Cách bảo vệ | Khóa dòng ngân sách rồi dòng phiếu trong transaction ngắn, kết hợp predicate và constraint |
-| Các đường phải phối hợp | Duyệt, hủy quyết định, thay hạn mức, chuyển ngân sách, import và công cụ quản trị |
-| Quyền | Kiểm tra tenant, đối tượng, trạng thái, phiên bản và không tự duyệt; phối hợp thay đổi quyền theo hợp đồng riêng |
-| Chống trùng | Request idempotency có fingerprint cùng unique ledger theo miền quyết định |
-| Tác dụng từ xa | Outbox sau quyết định đã commit; worker và đích có kiểm soát lặp tương ứng |
-| Chờ và lỗi | Chờ có giới hạn theo ngân sách thời gian; phân loại timeout/deadlock; retry hữu hạn trong transaction mới |
-| Giới hạn | Một ngân sách nóng vẫn tuần tự hóa; khóa không bảo vệ storage hoặc dịch vụ khác ngoài giao thức |
-| Bằng chứng | Kiểm thử xen kẽ, kiểm tra dữ liệu commit và số đo chờ/giữ khóa trên hạ tầng triển khai |
+| Invariant | Total approved commitments never exceed budget; a request is approved at most once in this lifecycle |
+| Contention domain | Budget of a single tenant, project, and period |
+| Protection method | Lock budget row then request row in a short transaction, combined with predicates and constraints |
+| Paths that must coordinate | Approve, cancel decision, limit change, budget transfer, imports, and admin tools |
+| Authorization | Check tenant, object, state, version, and non-self-approval; coordinate permission changes under separate contract |
+| Deduplication | Request idempotency with fingerprint plus unique ledger per decision domain |
+| Remote effects | Outbox after committed decision; worker and receiver apply corresponding duplicate controls |
+| Waiting and errors | Bounded wait within time budget; classify timeouts/deadlocks; finite retries in new transaction |
+| Limitations | One hot budget still serializes; locks do not protect storage or external services outside the protocol |
+| Evidence | Interleaved tests, committed-data verification, and lock wait/hold metrics on deployment infrastructure |
 
-Trước khi chốt lựa chọn, cần trả lời được:
+Before finalizing the choice, answer:
 
-1. Có thể thay chuỗi đọc–kiểm tra–ghi bằng ràng buộc hoặc một cập nhật có điều kiện đủ rõ không?
-2. Tài nguyên khóa đã bao phủ bất biến chung hay mới chỉ khóa đối tượng của từng request?
-3. Mọi writer cạnh tranh có tuân theo cùng giao thức, kể cả worker và đường quản trị không?
-4. Dữ liệu quyết định có được đọc/làm mới sau khi lấy khóa, trong cùng transaction với tác dụng không?
-5. Phạm vi khóa có bảo vệ cả dữ liệu chưa tồn tại hoặc thay đổi của tập nếu bất biến cần điều đó không?
-6. Thứ tự khóa, thời hạn chờ, xử lý lỗi và retry có cụ thể và kiểm chứng được không?
-7. Quyền, idempotency và tác dụng bên ngoài đã có cơ chế riêng đúng phạm vi chưa?
-8. Điểm nóng có được đo và có hướng xử lý khi mức tải vượt khả năng phục vụ không?
+1. Can the read–check–write sequence be replaced by constraints or a sufficiently clear conditional update?
+2. Does the locked resource cover the shared invariant, or only each request's individual object?
+3. Do all competing writers follow the same protocol, including workers and admin paths?
+4. Is decision data read/refreshed after acquiring locks, inside the same transaction as the effects?
+5. Does locking scope protect non-existent records or set membership changes if the invariant requires it?
+6. Are lock ordering, wait timeouts, error handling, and retries concrete and verifiable?
+7. Do authorization, idempotency, and external effects have their own properly scoped mechanisms?
+8. Are hot spots measured with mitigation plans if load exceeds capacity?
 
-Khóa bi quan là lựa chọn có cơ sở khi nó tạo được một vùng quyết định ngắn, có phạm vi đúng và được mọi thao tác cạnh tranh tôn trọng. Giá trị bảo mật nằm ở việc giữ bất biến trước những lịch thực thi bất lợi, không nằm ở việc code có thêm một annotation hoặc một câu `FOR UPDATE`.
+Pessimistic locking is a justified choice when it establishes a brief, properly scoped decision region respected by every competing operation. Its security value lies in preserving invariants under adverse execution schedules, not in adding an annotation or a `FOR UPDATE` clause to code.

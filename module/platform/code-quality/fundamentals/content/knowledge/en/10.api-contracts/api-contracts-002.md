@@ -1,14 +1,14 @@
-# Tên gọi, kiểu tham số và giá trị trả về thể hiện ý định
+# Naming, Parameter Types, and Return Values That Express Intent
 
-## 1. Hợp đồng API bắt đầu từ điều người gọi có thể hiểu và tin tưởng
+## 1. An API Contract Starts With What Callers Can Understand and Trust
 
-Một phương thức công khai là điểm tiếp xúc giữa hai phần mềm, hai nhóm phát triển hoặc hai thời điểm trong vòng đời sản phẩm. Khi đọc `calculate(String x, double y)`, người gọi phải đoán `x` là mã đơn hàng hay mã khách hàng, `y` là tỷ lệ hay số tiền, và kết quả được tính theo quy tắc nào. Khi đọc `calculateShippingFee(OrderSubtotal subtotal, DeliveryMode mode)`, một phần ý định đã xuất hiện ngay trong chữ ký.
+A public method is a point of contact between two pieces of software, two development teams, or two points in a product's lifecycle. When reading `calculate(String x, double y)`, callers must guess whether `x` is an order ID or a customer ID, whether `y` is a rate or a monetary amount, and by which rules the result is computed. When reading `calculateShippingFee(OrderSubtotal subtotal, DeliveryMode mode)`, part of the intent is already visible right in the signature.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Thuộc chương **Hợp đồng API**, bài này tập trung vào cách **tên gọi, kiểu tham số và giá trị trả về** giúp diễn đạt những cam kết mà bên cung cấp API phải thực hiện và bên sử dụng có quyền dựa vào.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. Under the **API Contracts** chapter, this lesson focuses on how **naming, parameter types, and return values** express the commitments that the API provider must fulfill and the consumer has the right to rely on.
 
-**Hợp đồng API** không chỉ là hàm có thể gọi hoặc JSON có thể phân tích cú pháp. Nó gồm: đầu vào hợp lệ, kết quả có nghĩa gì, lỗi được biểu diễn thế nào, tác dụng phụ nào có thể xảy ra, những bất biến nào được giữ, và điều gì được duy trì qua các phiên bản. Một chữ ký được thiết kế tốt giúp nhiều quy tắc trở nên rõ trước khi phải đọc code bên trong.
+An **API contract** is not merely a callable function or parseable JSON. It includes: valid inputs, what results mean, how errors are represented, what side effects may occur, which invariants are preserved, and what is maintained across versions. A well-designed signature makes many rules clear before anyone has to read the internal code.
 
-Ví dụ, hai cách khai báo dưới đây có mức thông tin rất khác nhau:
+For example, the two declarations below convey vastly different levels of information:
 
 ```java
 boolean process(String id, int n, boolean f);
@@ -16,53 +16,53 @@ boolean process(String id, int n, boolean f);
 CancellationResult cancelOrder(CancelOrderCommand command);
 ```
 
-Với chữ ký đầu, người gọi khó biết `n` là số lượng hay số lần thử; `f` có ý nghĩa nào; `false` nghĩa là yêu cầu bị từ chối hay dịch vụ gặp lỗi. Chữ ký sau ít nhất thể hiện hành động và mô hình dữ liệu riêng. Tuy vậy, **một tên rõ không đủ để chứng minh hợp đồng đúng**: `CancellationResult` phải phân biệt kết quả nghiệp vụ quan trọng; cách xử lý timeout và lặp yêu cầu vẫn cần được thiết kế, tài liệu hóa và kiểm thử.
+With the first signature, callers can hardly tell whether `n` is a quantity or a retry count; what `f` means; or whether `false` means the request was rejected or the service failed. The second signature at least expresses the action and a dedicated data model. However, **a clear name alone is not enough to prove the contract is right**: `CancellationResult` must distinguish important business outcomes; timeout handling and request retries still need to be designed, documented, and tested.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đánh giá tên phương thức và tên miền nghiệp vụ có diễn đạt hành vi, trạng thái và tác dụng phụ hay không.
-- Chọn kiểu tham số giúp tránh nhầm giá trị, sai đơn vị, trạng thái không hợp lệ và danh sách tham số khó hiểu.
-- Thiết kế kiểu trả về để phân biệt có/không có dữ liệu, kết quả nghiệp vụ, lỗi và trạng thái chưa xác định.
-- Đọc và viết ví dụ Java có hợp đồng rõ, cùng ca kiểm thử minh họa hành vi công khai.
-- Nhận diện thay đổi API có nguy cơ phá tương thích dù cú pháp hoặc mã nguồn trông đơn giản hơn.
+- Evaluate whether method names and domain names express behavior, state, and side effects.
+- Choose parameter types that prevent value mix-ups, wrong units, invalid states, and confusing parameter lists.
+- Design return types to distinguish presence/absence of data, business outcomes, errors, and indeterminate states.
+- Read and write Java examples with clear contracts, along with test cases demonstrating public behavior.
+- Recognize API changes that risk breaking compatibility even when the syntax or source code looks simpler.
 
-## 2. Một chữ ký nên trả lời được những câu hỏi nào?
+## 2. What Questions Should a Signature Answer?
 
-Trước khi công bố API, hãy đứng ở góc nhìn của một người chỉ thấy tài liệu và chữ ký phương thức:
+Before publishing an API, look at it from the perspective of someone who sees only the documentation and method signature:
 
-| Thành phần | Câu hỏi của người gọi | Ví dụ nên được thể hiện |
+| Component | Caller's Question | Examples to Express |
 | --- | --- | --- |
-| **Tên hành động** | Phương thức tra cứu, tính toán, xác nhận hay thay đổi dữ liệu? | `findOrderById`, `calculateTax`, `cancelOrder` |
-| **Đối tượng tác động** | Hành động áp dụng lên đối tượng nghiệp vụ nào? | `orderId`, `customerId`, `paymentRequest` |
-| **Kiểu dữ liệu đầu vào** | Giá trị hợp lệ là gì, đơn vị và trạng thái nào được chấp nhận? | `Duration`, `Money`, `OrderId`, `DeliveryMode` |
-| **Kết quả trả về** | Thành công được xác nhận, không tìm thấy, từ chối hoặc chưa rõ kết quả? | `Optional<Order>`, `CancellationResult` |
-| **Tác dụng phụ** | Có ghi dữ liệu, gửi mạng, phát thông báo hay tạo giao dịch không? | `reserveInventory` gợi ý có thay đổi trạng thái |
-| **Hành vi lỗi** | Dữ liệu sai, lỗi nghiệp vụ, timeout và lỗi lập trình được phân biệt ra sao? | Ngoại lệ hợp lệ, kiểu kết quả có trạng thái |
-| **Ràng buộc thời gian** | Có timeout, bất đồng bộ, yêu cầu idempotency hoặc giao dịch không? | `CompletableFuture<Quote>`, `requestId`, tài liệu hợp đồng |
+| **Action name** | Does the method look up, compute, validate, or mutate data? | `findOrderById`, `calculateTax`, `cancelOrder` |
+| **Target object** | Which business entity does the action apply to? | `orderId`, `customerId`, `paymentRequest` |
+| **Input data types** | What values are valid, and what units and states are accepted? | `Duration`, `Money`, `OrderId`, `DeliveryMode` |
+| **Return value** | Is success confirmed, not found, rejected, or outcome unknown? | `Optional<Order>`, `CancellationResult` |
+| **Side effects** | Does it write data, send over the network, emit notifications, or create transactions? | `reserveInventory` implies a state change |
+| **Error behavior** | How are bad inputs, business rejections, timeouts, and programming bugs distinguished? | Valid exceptions, status-bearing result types |
+| **Timing constraints** | Are there timeouts, asynchronicity, idempotency requirements, or transactions? | `CompletableFuture<Quote>`, `requestId`, contract docs |
 
-Không phải mọi quy tắc đều nhét được vào tên hoặc chữ ký. Những điều như “cùng một yêu cầu không được trừ tiền hai lần”, “mã lỗi có ổn định giữa các phiên bản không” hoặc “được phép retry trong trường hợp nào” cần **hợp đồng rõ ở tài liệu, kiểm thử và nơi thực thi**.
+Not every rule can be crammed into names or signatures. Things like "the same request must not charge money twice," "whether error codes stay stable across versions," or "under what conditions retries are allowed" require **explicit contracts in documentation, tests, and execution sites**.
 
-Cách kiểm tra nhanh: người gọi có thể chọn dữ liệu đúng và xử lý mọi kết quả hợp lệ **mà không phải mở implementation** hay không? Nếu luôn phải đọc implementation để biết phải truyền gì, hợp đồng có thể còn thiếu ngữ nghĩa.
+Quick check: can callers choose the right inputs and handle every valid outcome **without opening the implementation**? If they always have to read the implementation to know what to pass, the contract is likely missing semantics.
 
-## 3. Đặt tên theo hành vi thật, đặc biệt là tác dụng phụ
+## 3. Name According to Real Behavior, Especially Side Effects
 
-### 3.1. Động từ giúp phân biệt truy vấn và thay đổi
+### 3.1. Verbs Help Distinguish Queries From Mutations
 
-| Dạng tên | Ý định thường gợi ra | Điều cần kiểm chứng |
+| Name Pattern | Typical Implied Intent | What to Verify |
 | --- | --- | --- |
-| `findOrderById` | Tìm một đơn, có thể không tồn tại | Hành vi không tìm thấy được biểu diễn thế nào? |
-| `getRequiredOrder` | Truy xuất một đơn bắt buộc phải có | Nếu thiếu thì ném lỗi gì? |
-| `calculateShippingFee` | Tính kết quả từ đầu vào | Có đọc cấu hình và có tác dụng phụ không? |
-| `validateOrder` | Kiểm tra dữ liệu hoặc quy tắc | Trả lỗi hay ném ngoại lệ; có ghi dữ liệu không? |
-| `reserveInventory` | Thực hiện thay đổi tồn kho/giữ chỗ | Có giao dịch, chống xử lý trùng và trạng thái chưa rõ không? |
-| `publishOrderCreated` | Phát sự kiện | Kết quả là đã ghi bền vững, đã gửi hay đã được tiêu thụ? |
-| `cancelOrder` | Yêu cầu hủy đơn | Hủy có thể bị từ chối; gọi lại có an toàn không? |
+| `findOrderById` | Look up an order, which might not exist | How is "not found" represented? |
+| `getRequiredOrder` | Retrieve an order that must exist | What error is thrown if missing? |
+| `calculateShippingFee` | Compute a result from inputs | Does it read configuration or have side effects? |
+| `validateOrder` | Check data or rules | Returns errors or throws; does it write data? |
+| `reserveInventory` | Mutate inventory / hold stock | Are there transactions, duplicate protection, and unknown states? |
+| `publishOrderCreated` | Emit an event | Does the result mean durably recorded, sent, or consumed? |
+| `cancelOrder` | Request order cancellation | Can cancellation be rejected; is retrying safe? |
 
-Tên `process`, `handle`, `run` hoặc `execute` không tự động sai. Chúng hợp lý khi ngữ cảnh đã rất cụ thể, chẳng hạn một interface `MessageHandler` có phương thức `handle(Message)`. Nhưng khi một service chứa nhiều nghiệp vụ, `process(String)` không giúp caller phân biệt thao tác và hậu quả.
+Names like `process`, `handle`, `run`, or `execute` are not automatically wrong. They make sense when the context is already very specific, such as a `MessageHandler` interface with a `handle(Message)` method. But when a service holds multiple business operations, `process(String)` does not help callers tell operations and consequences apart.
 
-Đừng đặt tên `isOrderValid` cho phương thức vừa kiểm tra vừa lưu đơn hàng. Tên dạng câu hỏi gợi ra một phép kiểm tra; nếu có tác dụng phụ, cần thiết kế và đặt tên để caller có thể nhận biết.
+Do not name a method `isOrderValid` if it both validates and saves the order. Question-form names suggest a check; if there are side effects, design and name it so callers can recognize them.
 
-### 3.2. Boolean chỉ tốt khi câu hỏi thực sự có hai kết quả
+### 3.2. Booleans Are Only Good When the Question Truly Has Two Outcomes
 
 ```java
 boolean canCancelOrder(Order order);
@@ -70,29 +70,29 @@ boolean isPaymentCaptured(Payment payment);
 boolean hasOutstandingBalance(Customer customer);
 ```
 
-Các tên này diễn đạt mệnh đề rõ. Tuy nhiên, nếu yêu cầu thanh toán có thể ở trạng thái `CAPTURED`, `DECLINED`, `PENDING_RECONCILIATION`, một `boolean wasPaid` không thể phản ánh đầy đủ hợp đồng. Trạng thái chưa rõ không phải đơn giản là `false`.
+These names express clear predicates. However, if a payment request can be in `CAPTURED`, `DECLINED`, or `PENDING_RECONCILIATION` states, a `boolean wasPaid` cannot fully reflect the contract. An indeterminate state is not simply `false`.
 
-Tránh phủ định kép như `if (!isNotAllowed)`; tránh tên `isSuccessful` nếu “thành công” chưa được định nghĩa. Đừng biến một nghiệp vụ ba trạng thái thành boolean chỉ để tên ngắn.
+Avoid double negatives like `if (!isNotAllowed)`; avoid names like `isSuccessful` if "success" is not defined. Do not compress a three-state business outcome into a boolean just to keep the name short.
 
-### 3.3. Sự nhất quán quan trọng hơn sở thích cá nhân
+### 3.3. Consistency Matters More Than Personal Preference
 
-Nếu toàn hệ thống gọi một đối tượng là `reservation`, việc một API mới gọi cùng đối tượng là `booking` có thể khiến người đọc tưởng đó là hai khái niệm khác nhau. Hãy thống nhất thuật ngữ miền nghiệp vụ, tên trạng thái và cách gọi thao tác ở code, tài liệu và hợp đồng mạng.
+If the entire system calls an entity `reservation`, having a new API call the same entity `booking` can make readers think they are two different concepts. Standardize domain terminology, state names, and operation naming across code, documentation, and network contracts.
 
-Với thư viện Java công khai, chọn tên ổn định vì đổi tên phương thức có thể làm code của caller không biên dịch hoặc bytecode cũ không liên kết được. Việc “tên mới hay hơn” cần được cân cùng chi phí chuyển đổi.
+For public Java libraries, choose stable names because renaming a method can cause caller code to fail compilation or break linking with existing bytecode. Whether a "better new name" is worth it must be weighed against migration costs.
 
-## 4. Kiểu tham số: tận dụng hệ thống kiểu để ngăn nhầm lẫn
+## 4. Parameter Types: Leverage the Type System to Prevent Mix-Ups
 
-Một chữ ký chỉ dùng kiểu nguyên thủy có thể cho phép nhiều giá trị **hợp lệ về cú pháp nhưng sai về ý nghĩa**.
+A signature using only primitive types allows many values that are **syntactically valid yet semantically wrong**.
 
-### 4.1. Primitive obsession: nhiều giá trị cùng kiểu nhưng khác nghĩa
+### 4.1. Primitive Obsession: Multiple Same-Typed Values With Different Meanings
 
 ```java
 void transfer(String fromId, String toId, long amount, long timeout);
 ```
 
-Caller có thể đảo `fromId` với `toId` mà trình biên dịch không phát hiện; `amount` là số tiền đơn vị chính hay nhỏ nhất? `timeout` là giây hay mili giây? Không có gì trong chữ ký bảo vệ các nhầm lẫn đó.
+Callers can swap `fromId` and `toId` without the compiler noticing; is `amount` in major or minor currency units? Is `timeout` in seconds or milliseconds? Nothing in the signature guards against those mistakes.
 
-Một hướng rõ hơn là dùng các kiểu miền nghiệp vụ:
+A clearer direction is to use domain types:
 
 ```java
 record AccountId(String value) {}
@@ -105,29 +105,29 @@ void transfer(
         java.time.Duration timeout);
 ```
 
-Các `record` ở đây chỉ nhằm minh họa ý nghĩa kiểu dữ liệu. Bản production phải kiểm tra giá trị rỗng, đơn vị tiền tệ, giới hạn và quy tắc chính xác. Không được cho rằng chỉ tạo `record` là đã có validation hoặc bất biến.
+The `record` types here only illustrate data-type semantics. Production versions must validate blank values, currency codes, limits, and exact rules. Do not assume that merely creating a `record` provides validation or immutability.
 
-Nếu dùng `BigDecimal` cho tiền, cần gắn đơn vị tiền tệ và quy tắc làm tròn; nếu dùng `long` ở đơn vị nhỏ nhất, phải xác định đơn vị cho từng loại tiền và giới hạn tránh tràn số.
+If using `BigDecimal` for money, attach the currency unit and rounding rules; if using `long` in minor units, define the minor unit for each currency and bounds to avoid overflow.
 
-### 4.2. Đơn vị là một phần của hợp đồng
+### 4.2. Units Are Part of the Contract
 
 ```java
-void setTimeout(long value);               // Mơ hồ
-void setTimeoutMillis(long timeoutMillis); // Rõ đơn vị hơn
-void setTimeout(java.time.Duration timeout); // Kiểu diễn đạt ý định
+void setTimeout(long value);               // Ambiguous
+void setTimeoutMillis(long timeoutMillis); // Unit is clearer
+void setTimeout(java.time.Duration timeout); // Type expresses intent
 ```
 
-Nếu tham số là số nguyên ở ranh giới HTTP, tên `timeoutMillis` có thể cần thiết. Trong miền nghiệp vụ Java, `Duration` thường rõ hơn vì không buộc mọi caller tự nhớ quy đổi. Với mốc thời gian, dùng `Instant` hoặc kiểu ngày/lịch phù hợp; không nhầm `Instant` (mốc) với `Duration` (khoảng).
+If a parameter is an integer at an HTTP boundary, a name like `timeoutMillis` may be necessary. In Java domain code, `Duration` is usually clearer because it does not force every caller to remember conversions. For points in time, use `Instant` or an appropriate date/calendar type; do not confuse `Instant` (a point in time) with `Duration` (an amount of time).
 
-Một bug chuyển `30` giây sang `30` mili giây có thể không bị trình biên dịch phát hiện; vì vậy cả tên, kiểu, tài liệu và kiểm thử ranh giới đều quan trọng.
+A bug turning `30` seconds into `30` milliseconds may go undetected by the compiler; therefore, names, types, documentation, and boundary tests all matter.
 
-### 4.3. Tránh tham số điều khiển mơ hồ
+### 4.3. Avoid Ambiguous Control Parameters
 
 ```java
 createOrder(customerId, items, true, false);
 ```
 
-Hai giá trị cuối nghĩa là “gửi email”, “giữ kho”, “bỏ qua kiểm tra” hay “đơn thử nghiệm”? Caller không thể tự hiểu từ lời gọi. Nếu hành vi là những lựa chọn miền nghiệp vụ khác nhau, cân nhắc:
+Do the last two values mean "send email," "reserve stock," "skip checks," or "test order"? Callers cannot tell from the call site alone. If the behaviors are distinct domain choices, consider:
 
 ```java
 enum NotificationPolicy { SEND_CONFIRMATION, SKIP_CONFIRMATION }
@@ -138,16 +138,16 @@ createOrder(customerId, items,
         ReservationPolicy.RESERVE_NOW);
 ```
 
-Nếu nhiều tham số luôn đi cùng nhau và có bất biến chung, một kiểu request có tên có thể tốt hơn nhiều tham số rời. Đừng tạo enum mới cho mọi boolean nội bộ; điều quan trọng là **tránh nhầm lẫn tại ranh giới người khác phải sử dụng**.
+If multiple parameters always travel together and share invariants, a named request type can be better than many separate parameters. Do not create a new enum for every internal boolean; what matters is **preventing confusion at boundaries others must use**.
 
-### 4.4. Nhóm tham số thành một yêu cầu có ý nghĩa
+### 4.4. Group Parameters Into a Meaningful Request
 
 ```java
 cancelOrder(String orderId, String requestId, String reason,
             String operatorId, boolean notifyCustomer);
 ```
 
-Khi chữ ký có nhiều giá trị cùng kiểu, đổi thứ tự hoặc thêm tham số dễ gây lỗi. Một `CancelOrderCommand` có thể gom dữ liệu và giữ quy tắc valid:
+When a signature has many values of the same type, reordering or adding parameters easily introduces bugs. A `CancelOrderCommand` can group the data and enforce validation rules:
 
 ```java
 record CancelOrderCommand(
@@ -157,45 +157,45 @@ record CancelOrderCommand(
         NotificationPolicy notificationPolicy) {}
 ```
 
-Cần phân biệt: kiểu command giúp thể hiện tập dữ liệu **của một hành động nghiệp vụ**, còn DTO tổng quát chứa hàng chục trường tùy chọn có thể che khuất hơn cả danh sách tham số. Tạo command khi các trường thực sự thuộc về một hợp đồng thống nhất.
+Distinguish carefully: a command type expresses the dataset **of a business action**, whereas a generic DTO with dozens of optional fields can obscure even more than a parameter list. Create a command when the fields truly belong to a unified contract.
 
-## 5. Nullability và dữ liệu không tồn tại cần được định nghĩa
+## 5. Nullability and Absent Data Must Be Defined
 
-Java cho phép truyền `null` cho nhiều kiểu tham chiếu; chữ ký thường không biểu thị rõ có chấp nhận hay không. Vì thế cần đặt quy tắc nhất quán và kiểm tra ở ranh giới.
+Java allows passing `null` for many reference types; signatures often do not explicitly indicate whether it is accepted. Hence, establish consistent rules and validate at boundaries.
 
-| Tình huống | Cách biểu diễn thường hữu ích | Hợp đồng cần nói rõ |
+| Situation | Often Useful Representation | What the Contract Must Clarify |
 | --- | --- | --- |
-| Không tìm thấy một thực thể | `Optional<Order>` | Không tồn tại là kết quả bình thường |
-| Tìm thấy danh sách rỗng | `List<Order>` rỗng | Không có phần tử, không đồng nghĩa lỗi truy vấn |
-| Thiếu trường bắt buộc | Validation / exception có nghĩa | Đầu vào bị từ chối; không tiếp tục tác dụng phụ |
-| Lỗi database | Exception hoặc error result được phân loại | Không được biến thành “không tìm thấy” |
-| Có giá trị tùy chọn trong request | Field tùy chọn với quy ước rõ | Không gửi trường, gửi null và gửi rỗng có nghĩa gì? |
-| Kết quả chưa xác định sau timeout | Kiểu trạng thái riêng | Không kết luận thất bại nghiệp vụ |
+| Single entity not found | `Optional<Order>` | Non-existence is a normal outcome |
+| Empty list found | Empty `List<Order>` | Zero elements, not equivalent to a query error |
+| Missing required field | Meaningful validation / exception | Input is rejected; do not proceed to side effects |
+| Database error | Categorized exception or error result | Must not be turned into "not found" |
+| Optional value in request | Optional field with clear convention | What do omitted field, `null`, and empty value mean? |
+| Unknown outcome after timeout | Dedicated status type | Do not conclude business failure |
 
-Ví dụ:
+Example:
 
 ```java
 java.util.Optional<Order> findOrderById(OrderId orderId);
 java.util.List<Order> findOrdersForCustomer(CustomerId customerId);
 ```
 
-`Optional.empty()` phù hợp khi một đơn không tồn tại là tình huống dự kiến. Nếu truy vấn lỗi vì mất kết nối, trả `Optional.empty()` sẽ làm caller tưởng “không có đơn”; đó là một hành vi sai hợp đồng. Tương tự, một danh sách rỗng chỉ có nghĩa khi truy vấn **thành công và không tìm thấy bản ghi**.
+`Optional.empty()` fits when a missing order is an expected situation. If the query fails due to a dropped connection, returning `Optional.empty()` makes callers think "no order exists"; that violates the contract. Likewise, an empty list only makes sense when the query **succeeded and found zero records**.
 
-Không nên dùng `Optional` như một lời giải tự động cho mọi tham số hoặc trường dữ liệu. Tập trung vào việc chọn cách diễn đạt rõ cho trường hợp vắng dữ liệu ở **ranh giới API**.
+Do not use `Optional` as an automatic cure-all for every parameter or data field. Focus on choosing a clear expression for absent data at the **API boundary**.
 
-## 6. Kiểu trả về: cho người gọi đủ thông tin để quyết định
+## 6. Return Types: Give Callers Enough Information to Decide
 
-### 6.1. Tránh trả `boolean` khi nghiệp vụ có nhiều kết quả
+### 6.1. Avoid Returning `boolean` When Business Logic Has Multiple Outcomes
 
-Hãy xét API:
+Consider the API:
 
 ```java
 boolean cancel(String orderId);
 ```
 
-`true` có thể là đã hủy, đã nhận yêu cầu hủy hoặc chỉ gửi thành công một lệnh tới queue. `false` có thể là đơn đã hủy trước đó, không đủ quyền, quá hạn hủy, đơn không tồn tại hoặc dịch vụ lỗi. Nếu caller cần phân biệt để hiển thị thông báo và retry an toàn, boolean thiếu thông tin.
+`true` could mean cancelled, cancellation request accepted, or merely that a command was successfully queued. `false` could mean already cancelled, insufficient permissions, past cancellation deadline, order does not exist, or service failure. If callers need to distinguish these to show messages and retry safely, a boolean lacks information.
 
-Thay vào đó, biểu diễn kết quả có nghĩa:
+Instead, represent meaningful outcomes:
 
 ```java
 enum CancellationOutcome {
@@ -206,42 +206,42 @@ enum CancellationOutcome {
 }
 ```
 
-`PENDING_RECONCILIATION` mô tả tình huống **chưa xác định liệu thao tác ngoài đã hoàn thành**, chẳng hạn mất phản hồi sau khi gửi yêu cầu qua mạng. Nếu API hoàn toàn đồng bộ trong một transaction cục bộ và có thể xác định kết quả, không cần tạo trạng thái này. Chỉ thêm trạng thái phù hợp với mô hình lỗi thật.
+`PENDING_RECONCILIATION` describes a situation where **it is not yet determined whether the external operation completed**, such as losing the response after sending a network request. If the API is completely synchronous inside a local transaction and the outcome can always be determined, there is no need to invent this state. Only add states that match the real failure model.
 
-### 6.2. Phân biệt thành công nghiệp vụ với lỗi kỹ thuật
+### 6.2. Distinguish Business Success From Technical Failure
 
-- **Thành công nghiệp vụ**: thao tác hoàn tất theo hợp đồng, ví dụ `CANCELLED`.
-- **Kết quả nghiệp vụ hợp lệ nhưng không thực hiện**: đơn không được hủy vì đã giao, ví dụ `NOT_ALLOWED`.
-- **Không có dữ liệu**: đối tượng không tồn tại, có thể là `Optional.empty()` hoặc kết quả `NOT_FOUND` tùy hợp đồng.
-- **Lỗi đầu vào**: sai định dạng, thiếu trường, vi phạm bất biến, cần từ chối có thông tin.
-- **Lỗi hạ tầng**: database không sẵn sàng, mạng lỗi, timeout; không được ngụy trang thành từ chối nghiệp vụ.
-- **Kết quả chưa xác định**: yêu cầu ngoài có thể đã chạy dù client không nhận được phản hồi; cần đối soát/idempotency.
+- **Business success**: the operation completed per contract, e.g., `CANCELLED`.
+- **Valid business outcome but not executed**: the order cannot be cancelled because it was already shipped, e.g., `NOT_ALLOWED`.
+- **No data**: the entity does not exist, which may be `Optional.empty()` or a `NOT_FOUND` outcome depending on the contract.
+- **Input error**: malformed, missing fields, or invariant violations, requiring informative rejection.
+- **Infrastructure error**: database unavailable, network error, timeout; must not be disguised as a business rejection.
+- **Indeterminate outcome**: the external request may have run even though the client received no response; requires reconciliation/idempotency.
 
-Một kiểu kết quả tốt cho phép bên gọi chọn hành động đúng. Nhưng **kiểu chỉ mô tả**, không tự thực thi bảo đảm về transaction, lưu bền vững hay đối soát. Trách nhiệm đó thuộc về triển khai phía sau hợp đồng.
+A good result type lets the caller choose the right action. However, **types only describe**; they do not by themselves enforce transaction, durability, or reconciliation guarantees. That responsibility belongs to the implementation behind the contract.
 
-### 6.3. Dùng kiểu trả về ổn định và có ngữ nghĩa
+### 6.3. Use Stable, Semantic Return Types
 
 ```java
-Object getResult();                 // Caller phải ép kiểu và đoán ý nghĩa
-java.util.Map<String, Object> getResult(); // Key và giá trị không được bảo vệ bởi kiểu
-OrderSummary getOrderSummary(OrderId id);  // Hợp đồng có hình dạng cụ thể
+Object getResult();                 // Caller must cast and guess meaning
+java.util.Map<String, Object> getResult(); // Keys and values are not type-protected
+OrderSummary getOrderSummary(OrderId id);  // Contract has a concrete shape
 ```
 
-Dùng `Object` hoặc `Map<String, Object>` đôi khi phù hợp với dữ liệu động có schema bên ngoài, nhưng không nên chọn chỉ vì chưa xác định mô hình kết quả. `OrderSummary` với trường và bất biến có tên giúp review, kiểm thử và refactor rõ ràng hơn.
+Using `Object` or `Map<String, Object>` can sometimes fit dynamic data with external schemas, but should not be chosen simply because the result model has not been defined yet. An `OrderSummary` with named fields and invariants makes reviews, testing, and refactoring clearer.
 
-Với collection, cân nhắc trả `List` hoặc `Set` theo ngữ nghĩa thứ tự và tính duy nhất; không trả implementation cụ thể như `ArrayList` trừ khi hợp đồng thật sự cần nó. Với kết quả bất đồng bộ, `CompletableFuture<T>` cho biết lời gọi trả về tương lai thay vì dữ liệu đã có ngay, nhưng vẫn cần tài liệu về lỗi, timeout và tính hủy bỏ.
+For collections, consider returning `List` or `Set` according to ordering and uniqueness semantics; do not return concrete implementations like `ArrayList` unless the contract truly requires it. For asynchronous results, `CompletableFuture<T>` indicates the call returns a future value rather than immediately available data, yet it still requires documentation on errors, timeouts, and cancellation.
 
-## 7. Ví dụ Java hoàn chỉnh: API hủy đơn có ý định rõ
+## 7. Complete Java Example: An Order Cancellation API With Clear Intent
 
-Giả sử một hệ thống cho phép hủy đơn qua một dịch vụ ngoài. Các điều kiện được **giả định cho bài học**:
+Suppose a system allows cancelling an order through an external service. The rules **assumed for this lesson** are:
 
-1. Mã đơn và mã yêu cầu đều bắt buộc, không được rỗng.
-2. Phía thực thi phải dùng mã yêu cầu để nhận diện các lần gọi lặp của **cùng một yêu cầu logic**.
-3. Kết quả có thể là đã hủy, đã hủy trước đó, không được phép hủy, hoặc chờ đối soát khi chưa biết kết quả.
-4. API ở tầng service không tự coi timeout là `NOT_ALLOWED`; điều đó sẽ sai nghiệp vụ.
-5. Hành vi thực thi giao dịch, lưu trạng thái và đối soát nằm sau ranh giới `CancellationGateway`.
+1. Both order ID and request ID are required and must not be blank.
+2. The executor must use the request ID to recognize repeated calls of the **same logical request**.
+3. Outcomes can be cancelled, already cancelled, not allowed to cancel, or pending reconciliation when the outcome is unknown.
+4. The service-layer API must not treat a timeout as `NOT_ALLOWED`; that would be business-incorrect.
+5. Transaction execution, state persistence, and reconciliation live behind the `CancellationGateway` boundary.
 
-Ví dụ Java 17 sau thể hiện **tên, kiểu tham số và kết quả**. Mọi khai báo nằm trong một tệp `CancellationService.java`:
+The following Java 17 example demonstrates **naming, parameter types, and results**. All declarations are in a single file `CancellationService.java`:
 
 ```java
 import java.util.Objects;
@@ -310,19 +310,19 @@ public final class CancellationService {
 }
 ```
 
-Ở đây:
+Here:
 
-- `OrderId` và `RequestId` tránh nhầm hai chuỗi mã có ý nghĩa khác nhau; constructor kiểm tra rỗng.
-- `CancelOrderCommand` nhóm các dữ liệu thuộc cùng hành động; caller không cần nhớ thứ tự hai tham số `String`.
-- `cancelOrder` diễn đạt đây là một **lệnh thay đổi trạng thái**, không phải truy vấn thuần.
-- `CancellationOutcome` diễn đạt bốn kết quả quan trọng mà boolean khó phân biệt.
-- `CancellationResult` gắn kết quả với đúng đơn hàng và kiểm tra giá trị bắt buộc.
-- `CancellationGateway` là ranh giới có mục đích: nơi xử lý giao tiếp ngoài, idempotency và trạng thái chưa xác định.
-- `CancellationService` không nuốt mọi exception rồi trả kết quả thành công; nó bảo vệ một số điều kiện của hợp đồng đầu ra.
+- `OrderId` and `RequestId` prevent mixing up two ID strings with different meanings; constructors reject blank values.
+- `CancelOrderCommand` groups the data belonging to the same action; callers do not have to remember the order of two `String` parameters.
+- `cancelOrder` expresses that this is a **state-mutating command**, not a pure query.
+- `CancellationOutcome` expresses four important outcomes that a boolean cannot easily distinguish.
+- `CancellationResult` ties the outcome to the exact order and validates required values.
+- `CancellationGateway` is a purposeful boundary: where external communication, idempotency, and indeterminate states are handled.
+- `CancellationService` does not swallow every exception and return success; it enforces some invariants of the output contract.
 
-**Giới hạn phải hiểu rõ:** bản thân interface `cancelOnce` không bảo đảm gọi lặp an toàn. Triển khai thật cần lưu bền vững quan hệ giữa `RequestId`, nội dung yêu cầu và kết quả; xử lý trùng lặp đồng thời; nếu timeout mà bên nhận đã hủy đơn, hệ thống phải có cơ chế tra cứu/đối soát. Có thể cần transaction, unique constraint, outbox hoặc cơ chế tương đương tùy kiến trúc. Không thể chỉ nhìn chữ ký mà khẳng định các bảo đảm vận hành đã hoàn thành.
+**Limitation to understand clearly:** the `cancelOnce` interface itself does not guarantee idempotency. A real implementation must durably persist the relationship between `RequestId`, request payload, and result; handle concurrent duplicates; and if a timeout occurs after the receiver already cancelled the order, the system must have a lookup/reconciliation mechanism. Transactions, unique constraints, an outbox, or equivalent mechanisms may be needed depending on architecture. You cannot look solely at a signature and claim operational guarantees are fulfilled.
 
-### 7.1. Cách dùng mà caller có thể đọc được
+### 7.1. Readable Usage on the Caller Side
 
 ```java
 var orderId = new CancellationService.OrderId("order-42");
@@ -333,17 +333,17 @@ CancellationService.CancellationResult result =
         cancellationService.cancelOrder(command);
 
 switch (result.outcome()) {
-    case CANCELLED -> showMessage("Đã hủy đơn");
-    case ALREADY_CANCELLED -> showMessage("Đơn đã được hủy trước đó");
-    case NOT_ALLOWED -> showMessage("Đơn không thể hủy ở trạng thái hiện tại");
+    case CANCELLED -> showMessage("Order cancelled");
+    case ALREADY_CANCELLED -> showMessage("Order was already cancelled");
+    case NOT_ALLOWED -> showMessage("Order cannot be cancelled in its current state");
     case PENDING_RECONCILIATION ->
-            showMessage("Yêu cầu đang được kiểm tra, không gửi lại tùy tiện");
+            showMessage("Request is being verified; do not resend arbitrarily");
 }
 ```
 
-`showMessage` và biến `cancellationService` đại diện cho các thành phần phía caller, không nằm trong tệp `CancellationService.java` ở trên. Đoạn minh họa nhấn mạnh rằng mỗi kết quả được xử lý theo đúng ngữ nghĩa; một caller khác có thể ghi log, cập nhật UI hoặc phát sự kiện dựa theo cùng hợp đồng.
+`showMessage` and the variable `cancellationService` represent caller-side components not included in `CancellationService.java` above. The snippet highlights that each outcome is handled according to its exact semantics; another caller might log, update the UI, or emit events based on the same contract.
 
-### 7.2. Kiểm thử hợp đồng ở tầng service bằng JUnit 5
+### 7.2. Testing the Service-Layer Contract With JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -392,74 +392,74 @@ class CancellationServiceTest {
 }
 ```
 
-Các test kiểm tra validation, một kết quả nghiệp vụ và một bất biến về mã đơn. Chúng **không chứng minh** idempotency, giao dịch hoặc đối soát trong triển khai thực; các bảo đảm đó đòi hỏi integration test có database/cổng ngoài hoặc mô phỏng mất phản hồi và xử lý đồng thời.
+The tests verify validation, a business outcome, and an invariant on the order ID. They **do not prove** idempotency, transactions, or reconciliation in the real implementation; those guarantees require integration tests with a database/external gateway or simulations of lost responses and concurrent execution.
 
-## 8. Hợp đồng API còn bao gồm hành vi không thể hiện hết trong kiểu
+## 8. API Contracts Also Include Behavior That Types Cannot Fully Express
 
-Kiểu dữ liệu mạnh giúp giảm nhiều sai lầm nhưng không tự trả lời mọi câu hỏi. Bên cung cấp API nên mô tả rõ:
+Strong types reduce many mistakes, yet do not answer every question on their own. The API provider should clearly document:
 
-| Nội dung hợp đồng | Ví dụ cần được nêu |
+| Contract Item | Example to State |
 | --- | --- |
-| Điều kiện trước (*precondition*) | `quantity > 0`; mã đơn phải đúng định dạng |
-| Điều kiện sau (*postcondition*) | Trả `CANCELLED` khi đã lưu được trạng thái hủy theo cam kết |
-| Bất biến (*invariant*) | Một `RequestId` không được gắn với hai yêu cầu logic khác nhau |
-| Lỗi đầu vào | Ném `IllegalArgumentException` hoặc trả lỗi validation có cấu trúc |
-| Lỗi hạ tầng | Timeout không bị biến thành `NOT_ALLOWED` |
-| Tác dụng phụ | Ghi trạng thái, gửi sự kiện, yêu cầu cổng ngoài |
-| Trình tự / thời gian | Kết quả là đã hoàn tất hay chỉ mới được tiếp nhận để xử lý? |
-| Tính lặp an toàn | Retry với cùng khóa có tạo thêm tác dụng phụ không? |
-| Quyền truy cập | Người gọi có được phép hủy đơn này không? |
-| Phiên bản | Hành vi nào được giữ với caller cũ? |
+| Precondition | `quantity > 0`; order ID must match required format |
+| Postcondition | Returns `CANCELLED` once the cancelled state has been saved per commitment |
+| Invariant | One `RequestId` must not be bound to two different logical requests |
+| Input error | Throws `IllegalArgumentException` or returns structured validation errors |
+| Infrastructure error | Timeout is not converted into `NOT_ALLOWED` |
+| Side effects | Persists state, emits events, calls external gateway |
+| Sequence / timing | Does the result mean completed or merely accepted for processing? |
+| Safe repeatability | Does retrying with the same key cause additional side effects? |
+| Access control | Is the caller permitted to cancel this order? |
+| Versioning | Which behaviors are preserved for older callers? |
 
-Một API tên `createPayment` trả HTTP 202 “Accepted” không có nghĩa là thanh toán đã hoàn tất. Tương tự, nhận được HTTP 200 từ một dịch vụ ngoài chưa đủ chứng minh một thay đổi nghiệp vụ đã được ghi bền vững nếu hợp đồng bên ngoài chỉ xác nhận đã tiếp nhận. Cần gắn tên và trạng thái với **điểm cam kết thật** trong hệ thống.
+An API named `createPayment` returning HTTP 202 "Accepted" does not mean payment has completed. Similarly, receiving HTTP 200 from an external service is not enough to prove a business change was durably recorded if the external contract only confirms receipt. Tie names and statuses to **the real commit point** in the system.
 
-### 8.1. Lỗi phải được ánh xạ có chủ đích tại ranh giới HTTP
+### 8.1. Errors Must Be Purposefully Mapped at the HTTP Boundary
 
-Một ví dụ ánh xạ **phụ thuộc hợp đồng cụ thể**:
+An illustrative mapping **depending on the specific contract**:
 
-| Tình huống | Phản hồi có thể phù hợp | Điều cần giữ |
+| Situation | Potentially Suitable Response | What Must Be Preserved |
 | --- | --- | --- |
-| Request sai định dạng hoặc thiếu trường | HTTP 400 với lỗi validation | Không thực hiện tác dụng phụ |
-| Thiếu quyền | HTTP 403 (nếu đã xác thực và biết tài nguyên) | Không tiết lộ dữ liệu ngoài quyền |
-| Không tìm thấy đối tượng | HTTP 404 trong hợp đồng phù hợp | Không nhầm với lỗi database |
-| Xung đột trạng thái hiện tại | HTTP 409 nếu mô hình tài nguyên phù hợp | Diễn đạt điều kiện xung đột |
-| Đã tiếp nhận xử lý bất đồng bộ | HTTP 202 cùng trạng thái/địa chỉ tra cứu | Không báo hoàn tất khi mới tiếp nhận |
-| Phụ thuộc tạm thời không sẵn sàng | HTTP 503 khi phù hợp | Retry có giới hạn, tránh phát sinh tác dụng phụ trùng |
+| Malformed request or missing field | HTTP 400 with validation errors | Perform no side effects |
+| Insufficient permissions | HTTP 403 (if authenticated and resource is known) | Do not leak unauthorized data |
+| Entity not found | HTTP 404 under an appropriate contract | Do not confuse with database error |
+| Conflict with current state | HTTP 409 if the resource model fits | Express the conflicting condition |
+| Accepted for asynchronous processing | HTTP 202 with status/lookup location | Do not report completion when merely accepted |
+| Dependency temporarily unavailable | HTTP 503 when appropriate | Bounded retry, avoid creating duplicate side effects |
 
-Bảng này là ví dụ thiết kế API, **không phải quy định bắt buộc một-một** cho mọi nghiệp vụ và framework. Trường hợp “đã hủy từ trước” có thể được coi là thành công idempotent hoặc là một kết quả riêng tùy hợp đồng. Việc chọn HTTP status cần nhất quán với tài liệu của hệ thống và hành vi client hiện có.
+This table is an API design example, **not a strict one-to-one rule** for all domains and frameworks. "Already cancelled" can be treated as an idempotent success or as a distinct outcome depending on the contract. Choosing HTTP statuses must stay consistent with system documentation and existing client behavior.
 
-### 8.2. Đừng dùng exception như một nơi giấu mọi trạng thái
+### 8.2. Do Not Use Exceptions as a Dumping Ground for Every State
 
-Một API chỉ ném `RuntimeException` khi gặp bất kỳ tình huống nào buộc caller phải bắt lỗi rộng, phân tích chuỗi message và khó phân biệt trạng thái. Ngược lại, xây hàng chục exception cho các kết quả bình thường cũng làm API khó sử dụng.
+An API that throws only `RuntimeException` for every situation forces callers into broad catches, parsing message strings, and struggling to distinguish states. Conversely, creating dozens of exception classes for normal outcomes also makes an API hard to use.
 
-Chọn **enum/kiểu kết quả** cho các khả năng nghiệp vụ mà caller phải quyết định thường xuyên; chọn **ngoại lệ có ý nghĩa** cho đầu vào sai hoặc thất bại không thể tiếp tục, tùy quy ước API. Có thể sử dụng mô hình `Result<T, E>` nếu dự án đã có, nhưng không cần tự tạo framework generic lớn chỉ để xử lý một phương thức.
+Choose **enums/result types** for business possibilities that callers must regularly decide on; choose **meaningful exceptions** for invalid inputs or unrecoverable failures, depending on API conventions. A `Result<T, E>` model can be used if the project already has one, but there is no need to invent a massive generic framework just to handle a single method.
 
-## 9. Tương thích: cải thiện tên hoặc kiểu trả về vẫn có thể phá API
+## 9. Compatibility: Improving Names or Return Types Can Still Break APIs
 
-### 9.1. Những thay đổi tưởng nhỏ nhưng có tác động lớn
+### 9.1. Seemingly Small Changes With Large Impact
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| `find(String)` đổi thành `find(OrderId)` | Caller Java cũ cần biên dịch lại hoặc chuyển đổi tham số |
-| `Order` đổi thành `Optional<Order>` | Caller cũ không còn xử lý được kiểu trả về như trước; bytecode cũ có thể không liên kết được |
-| `getTimeoutMillis()` thành `getTimeoutSeconds()` | Nếu chỉ đổi tên mà không đổi đơn vị thực, hợp đồng trở thành sai |
-| `false` trước đây nghĩa “không tìm thấy”, nay nghĩa “lỗi mạng” | Thay đổi ngữ nghĩa dù chữ ký không đổi |
-| Trả danh sách rỗng thay vì ném lỗi khi truy vấn thất bại | Che giấu lỗi hạ tầng thành kết quả nghiệp vụ |
-| Đổi tên trường JSON từ `customerId` sang `id` | Client cũ có thể không phân tích được |
-| Thêm enum value mới | Caller có thể không xử lý được trạng thái lạ, đặc biệt khi dùng switch không có phương án tương thích |
+| `find(String)` changed to `find(OrderId)` | Old Java callers must recompile or convert arguments |
+| `Order` changed to `Optional<Order>` | Old callers can no longer handle the return type as before; old bytecode may fail to link |
+| `getTimeoutMillis()` to `getTimeoutSeconds()` | If only the name changes without changing the actual unit, the contract becomes wrong |
+| `false` used to mean "not found," now means "network error" | Semantics changed even though signature is unchanged |
+| Returning an empty list instead of throwing when query fails | Disguises infrastructure failure as a business result |
+| Renaming JSON field from `customerId` to `id` | Old clients may fail to parse |
+| Adding a new enum value | Callers may not handle unknown states, especially in switches without a compatible fallback |
 
-Tên tham số trong Java **thường không thuộc chữ ký phương thức ở mức biên dịch**, nhưng có thể xuất hiện trong tài liệu, metadata reflection hoặc cơ chế binding của framework nếu được cấu hình. Vì thế, việc đổi tên tham số nội bộ có thể an toàn với Java caller thông thường nhưng không nên khẳng định luôn an toàn với mọi cách tích hợp.
+Parameter names in Java **are usually not part of the compile-time method signature**, yet they can appear in documentation, reflection metadata, or framework binding mechanisms if configured. Thus, renaming an internal parameter may be safe for ordinary Java callers, but should not be assumed universally safe across all integration mechanisms.
 
-### 9.2. Tiến hóa hợp đồng theo từng bước
+### 9.2. Evolving Contracts Step by Step
 
-Giả sử thư viện lâu đời cung cấp:
+Suppose a long-lived library provides:
 
 ```java
-// Hợp đồng cũ: trả null nếu không tìm thấy.
+// Legacy contract: returns null if not found.
 Order findOrder(String orderId);
 ```
 
-Nhóm muốn người dùng mới xử lý vắng dữ liệu bằng kiểu `Optional<Order>`, đồng thời dùng `OrderId` có validation. Một hướng chuyển đổi:
+The team wants new consumers to handle absence via `Optional<Order>` while using a validated `OrderId`. One transition approach:
 
 ```java
 @Deprecated(since = "2.0")
@@ -468,99 +468,99 @@ Order findOrder(String orderId);
 java.util.Optional<Order> findOrderById(OrderId orderId);
 ```
 
-Các khai báo trên là **phác thảo API**, với `Order` và `OrderId` được định nghĩa trong thư viện. Cần cung cấp adapter hoặc implementation thật cho cả hai phương thức, test hành vi cũ, cập nhật tài liệu và xác định khi nào caller có thể chuyển đổi. Dấu `@Deprecated` không tự bảo đảm rằng xóa API cũ ở bản tiếp theo là an toàn.
+The declarations above are an **API sketch**, with `Order` and `OrderId` defined in the library. You must provide adapters or real implementations for both methods, test the old behavior, update documentation, and determine when callers can migrate. The `@Deprecated` annotation alone does not guarantee that removing the old API in the next release is safe.
 
-Nếu hợp đồng là API HTTP, có thể hỗ trợ trường cũ trong giai đoạn chuyển tiếp, cung cấp versioned endpoint hoặc thực hiện chiến lược expand–migrate–contract. Tương thích phải được kiểm chứng bằng dữ liệu và caller thực tế, kể cả những phiên bản mobile chưa cập nhật.
+If the contract is an HTTP API, you can support the old field during a transition period, provide versioned endpoints, or execute an expand–migrate–contract strategy. Compatibility must be verified against real data and callers, including mobile app versions that have not yet updated.
 
-### 9.3. Không nên thêm overload gây mơ hồ
+### 9.3. Do Not Add Ambiguous Overloads
 
 ```java
 void send(String message);
 void send(java.util.Map<String, String> options);
 ```
 
-Lời gọi `send(null)` bị mơ hồ vì cả hai overload đều nhận kiểu tham chiếu nhưng không kiểu nào cụ thể hơn kiểu kia. Khi thêm overload, cần đánh giá đường gọi hiện có, cách suy diễn kiểu và tình huống `null`. Đôi khi **tên phương thức khác nhau, nêu rõ ý định** tốt hơn nhiều overload có ngữ nghĩa xa nhau.
+A call like `send(null)` is ambiguous because both overloads accept reference types and neither is more specific than the other. When adding overloads, evaluate existing call paths, type inference, and `null` cases. Sometimes **different method names that state intent clearly** are better than multiple overloads with distant semantics.
 
-## 10. Đánh đổi: rõ ý định nhưng vẫn giữ API vừa đủ đơn giản
+## 10. Trade-Offs: Express Intent While Keeping the API Reasonably Simple
 
-Không nên biến mọi chuỗi thành một lớp riêng hoặc mọi kết quả thành một hierarchy lớn. Mục tiêu là giảm **rủi ro nhầm lẫn có tác động**, không phải tăng số kiểu dữ liệu cho bằng nhau.
+Do not turn every string into a separate class or every outcome into a deep hierarchy. The goal is to reduce **impactful mix-up risks**, not to multiply types for their own sake.
 
-| Quyết định | Lợi ích | Chi phí / giới hạn | Khi nên cân nhắc |
+| Decision | Benefit | Cost / Limitation | When to Consider |
 | --- | --- | --- | --- |
-| Kiểu `OrderId` thay `String` | Không nhầm với `CustomerId`; có thể validate | Thêm kiểu và chuyển đổi ở ranh giới | Nhiều mã khác nhau, nhầm lẫn gây lỗi |
-| Dùng `Duration` thay `long` | Tránh sai đơn vị | Cần chuyển đổi khi giao tiếp với API nhận số | Thời gian có ý nghĩa nghiệp vụ |
-| Command record thay danh sách tham số | Nhóm dữ liệu, rõ ràng khi thêm quy tắc | Cần thêm kiểu dữ liệu | Nhiều tham số liên quan hoặc có bất biến |
-| Enum outcome thay boolean | Biểu diễn nhiều trạng thái | Caller phải xử lý các kết quả khác nhau | Nghiệp vụ thật có hơn hai khả năng |
-| `Optional<T>` khi không tìm thấy | Vắng dữ liệu được thể hiện rõ | Cần quy ước nhất quán với API | Không tồn tại là trường hợp dự kiến |
-| Result generic nhiều tầng | Có thể thống nhất xử lý lỗi | Dễ tạo framework quá mức | Nhiều API thật chia sẻ một hợp đồng lỗi ổn định |
-| Interface ranh giới gateway | Cô lập tích hợp bên ngoài | Thêm tầng cần bảo trì | Có dependency ngoại vi hoặc nhiều implementation đáng kể |
+| `OrderId` type instead of `String` | Cannot mix up with `CustomerId`; can validate | Extra types and conversions at boundaries | Multiple distinct IDs where mix-ups cause bugs |
+| `Duration` instead of `long` | Prevents unit errors | Needs conversion when interfacing with numeric APIs | Time values with business meaning |
+| Command record instead of parameter list | Groups data, clear when adding rules | Extra data type needed | Many related parameters or shared invariants |
+| Enum outcome instead of boolean | Represents multiple states | Callers must handle distinct outcomes | Domain genuinely has more than two possibilities |
+| `Optional<T>` when not found | Absence made explicit | Requires consistent convention across APIs | Non-existence is an expected case |
+| Multi-tier generic Result | Can unify error handling | Easy to over-engineer a framework | Multiple APIs genuinely share a stable error contract |
+| Gateway boundary interface | Isolates external integration | Extra layer to maintain | External dependencies or multiple significant implementations |
 
-Với một hàm nội bộ chỉ tính tổng hai số nguyên, `sum(int a, int b)` có thể hoàn toàn đủ. Với hệ thống tài chính có nhiều đồng tiền, `transfer(long a, long b)` lại không đủ an toàn. Chọn độ mạnh của hợp đồng dựa trên **tác động khi dùng sai, phạm vi sử dụng và khả năng thay đổi**, không theo sở thích tuyệt đối.
+For an internal function that simply adds two integers, `sum(int a, int b)` can be completely sufficient. For a financial system with multiple currencies, `transfer(long a, long b)` is not safe enough. Choose contract strength based on **the impact of misuse, scope of usage, and likelihood of change**, not absolute preference.
 
-## 11. Một quy trình thiết kế và review API thực dụng
+## 11. A Practical API Design and Review Workflow
 
-1. **Viết một câu mục đích:** “API này cho phép [ai] thực hiện [hành vi] trên [đối tượng] và nhận [kết quả có nghĩa].”
-2. **Liệt kê đầu vào hợp lệ:** tên trường, đơn vị, kiểu, ràng buộc rỗng, quyền và quan hệ giữa các giá trị.
-3. **Chọn tên và kiểu bộc lộ ý định:** không dùng `String`, `long`, `boolean` cho nhiều khái niệm khó phân biệt nếu có nguy cơ nhầm.
-4. **Vẽ các kết quả nghiệp vụ:** thành công, không tìm thấy, bị từ chối, trạng thái chờ; chỉ đưa vào những trường hợp có thật.
-5. **Phân biệt thất bại kỹ thuật:** timeout, lỗi truy cập dữ liệu và lỗi lập trình; không giả làm từ chối nghiệp vụ.
-6. **Xác định tác dụng phụ và điểm cam kết:** “đã tiếp nhận” khác “đã hoàn tất”; thao tác lặp có an toàn hay không.
-7. **Kiểm thử tại ranh giới:** ca hợp lệ, giá trị biên, thiếu dữ liệu, các kết quả nghiệp vụ và sai lệch kết quả từ dependency.
-8. **Đánh giá tương thích:** caller cũ, thư viện biên dịch sẵn, dữ liệu JSON, phiên bản API và trường hợp enum mới.
-9. **Đặt hợp đồng cạnh nơi dùng:** Javadoc/OpenAPI, ví dụ gọi và ca kiểm thử cần được cập nhật cùng code.
-10. **Quan sát sau phát hành:** metrics lỗi, trạng thái nghiệp vụ và tần suất API cũ; xác nhận hành vi thực khớp hợp đồng.
+1. **Write a one-sentence purpose:** "This API allows [whom] to perform [action] on [object] and receive [meaningful result]."
+2. **List valid inputs:** field names, units, types, nullability constraints, permissions, and relationships between values.
+3. **Choose names and types that reveal intent:** do not use `String`, `long`, or `boolean` for multiple hard-to-distinguish concepts if confusion is risky.
+4. **Map business outcomes:** success, not found, rejected, pending; include only real cases.
+5. **Separate technical failures:** timeouts, data-access failures, and programming bugs; do not disguise them as business rejections.
+6. **Define side effects and commit points:** "accepted" differs from "completed"; whether repeated calls are safe.
+7. **Test at the boundary:** valid cases, boundary values, missing data, business outcomes, and unexpected results from dependencies.
+8. **Evaluate compatibility:** old callers, precompiled libraries, JSON payloads, API versions, and new enum cases.
+9. **Keep the contract next to usage:** Javadoc/OpenAPI, usage examples, and test cases should be updated alongside the code.
+10. **Observe post-release:** error metrics, business status distributions, and old API usage frequency; verify actual behavior matches the contract.
 
 ```mermaid
 flowchart TD
-    A[Mục đích nghiệp vụ được xác nhận] --> B[Tên hành động và đối tượng rõ]
-    B --> C[Kiểu tham số và invariant]
-    C --> D[Kiểu kết quả và lỗi]
-    D --> E[Định nghĩa tác dụng phụ và idempotency]
-    E --> F[Test hợp đồng và giá trị biên]
-    F --> G{Có caller hoặc dữ liệu cũ?}
-    G -->|Có| H[Kế hoạch tương thích và migration]
-    G -->|Không| I[Triển khai và theo dõi]
+    A[Business purpose confirmed] --> B[Clear action and object names]
+    B --> C[Parameter types and invariants]
+    C --> D[Result and error types]
+    D --> E[Define side effects and idempotency]
+    E --> F[Contract and boundary tests]
+    F --> G{Old callers or data exist?}
+    G -->|Yes| H[Compatibility and migration plan]
+    G -->|No| I[Deploy and monitor]
     H --> I
-    I --> J[Đo kết quả và điều chỉnh hợp đồng khi cần]
+    I --> J[Measure outcomes and refine contract if needed]
 ```
 
-Người review nên hỏi bằng ngôn ngữ cụ thể: “`requestId` có được dùng để chống trùng ở phía thực thi không?”, “`PENDING_RECONCILIATION` được lưu và tra cứu ra sao?”, “`Optional.empty()` có thể xuất hiện khi truy vấn database lỗi không?”, “`amount` dùng đơn vị gì?”. Những câu hỏi đó có giá trị hơn nhận xét chung chung rằng “chữ ký chưa sạch”.
+Reviewers should ask in concrete terms: "Is `requestId` actually used for deduplication on the execution side?", "How is `PENDING_RECONCILIATION` persisted and queried?", "Can `Optional.empty()` happen when the database query fails?", "What unit does `amount` use?". Those questions are more valuable than vague comments like "the signature isn't clean."
 
-## 12. Bài tập tình huống tự đánh giá
+## 12. Self-Assessment Scenarios
 
-### Bài 1 — Hai mã đều là chuỗi
+### Exercise 1 — Two Codes Are Both Strings
 
-API hiện tại là `void move(String from, String to, String id)`. Trong hệ thống kho, `from` và `to` là mã vị trí, còn `id` là mã kiện hàng. Hãy đặt lại tên phương thức và các tham số, cân nhắc `LocationId` và `PackageId`, rồi chỉ ra bất biến cần kiểm tra và test khi vô tình đảo hai vị trí.
+The current API is `void move(String from, String to, String id)`. In a warehouse system, `from` and `to` are location codes, and `id` is a package ID. Rename the method and parameters, consider `LocationId` and `PackageId`, then identify invariants to check and tests for accidentally swapping the two locations.
 
-### Bài 2 — Thời gian và đơn vị
+### Exercise 2 — Time and Units
 
-Một phương thức `setRetryDelay(long delay)` nhận giá trị từ JSON là giây, nhưng chuyển thẳng sang `Thread.sleep(delay)`. Hãy đề xuất hợp đồng HTTP và chữ ký Java với `Duration`, cách chuyển đổi đúng đơn vị, và test với `delay = 2`.
+A method `setRetryDelay(long delay)` receives a value in seconds from JSON, yet passes it straight to `Thread.sleep(delay)`. Propose an HTTP contract and a Java signature with `Duration`, the proper unit conversion, and a test with `delay = 2`.
 
-### Bài 3 — Boolean thiếu trạng thái
+### Exercise 3 — Boolean Missing States
 
-Một API thanh toán `boolean charge(PaymentRequest request)` trả `false` khi thẻ bị từ chối **hoặc** khi mất phản hồi cổng thanh toán. Hãy liệt kê trạng thái hợp lệ, chọn mô hình kết quả, mô tả idempotency key và phân biệt trường hợp được phép thử lại.
+A payment API `boolean charge(PaymentRequest request)` returns `false` when the card is declined **or** when the payment gateway response is lost. List the valid states, choose a result model, describe the idempotency key, and distinguish cases where retrying is permitted.
 
-### Bài 4 — Tên tốt nhưng triển khai sai
+### Exercise 4 — Good Name, Wrong Implementation
 
-Một phương thức `Optional<Order> findOrderById(OrderId id)` bắt mọi `Exception` rồi trả `Optional.empty()`. Hãy chỉ ra vì sao tên/kiểu có vẻ rõ nhưng hợp đồng vẫn sai; đề xuất test phân biệt không tìm thấy với database không sẵn sàng.
+A method `Optional<Order> findOrderById(OrderId id)` catches all `Exception`s and returns `Optional.empty()`. Explain why the contract is still broken despite the seemingly clear name/type; propose a test distinguishing not found from an unavailable database.
 
-### Bài 5 — Tương thích public API
+### Exercise 5 — Public API Compatibility
 
-Thư viện có `User getUser(String id)` trả `null` khi không tìm thấy. Nhóm muốn đổi thành `Optional<User> getUser(UserId id)`. Hãy xác định rủi ro tương thích, thiết kế API chuyển tiếp, kiểm thử hai hợp đồng và tiêu chí gỡ bỏ hàm cũ.
+A library has `User getUser(String id)` returning `null` when not found. The team wants to change it to `Optional<User> getUser(UserId id)`. Identify compatibility risks, design a transitional API, tests for both contracts, and criteria for removing the old function.
 
-### Bài 6 — Lựa chọn độ mạnh của kiểu
+### Exercise 6 — Choosing Type Strength
 
-Một ứng dụng quản lý ghi chú nội bộ có hàm `renameNote(String noteId, String newTitle)`; một ứng dụng tài chính có hàm `transfer(String accountId, long amount)`. Hãy so sánh hậu quả nếu caller truyền nhầm, phạm vi sử dụng và chi phí thêm value object; giải thích vì sao hai API có thể cần các mức bảo vệ khác nhau.
+An internal note-taking app has `renameNote(String noteId, String newTitle)`; a financial app has `transfer(String accountId, long amount)`. Compare the consequences if callers pass wrong arguments, scope of usage, and cost of adding value objects; explain why the two APIs may need different protection levels.
 
-Với mỗi tình huống, câu trả lời nên xác định **ý định**, **hợp đồng đầu vào/đầu ra**, **tác dụng phụ**, **tương thích** và **cách kiểm chứng**.
+For each scenario, your answer should identify **intent**, **input/output contract**, **side effects**, **compatibility**, and **verification method**.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Tên gọi** nói lên hành động và đối tượng; đừng dùng tên gợi truy vấn cho thao tác có tác dụng phụ hoặc tên quá chung khi caller cần phân biệt.
-- **Kiểu tham số** có thể ngăn nhầm định danh, đơn vị, trạng thái và tổ hợp giá trị không hợp lệ. Dùng kiểu mạnh có chọn lọc, ở những nơi nó bảo vệ rủi ro thật.
-- **Kiểu trả về** phải thể hiện những tình huống mà caller cần phân biệt; `false` và `null` hiếm khi đủ để biểu diễn lỗi nghiệp vụ, lỗi hạ tầng và kết quả chưa xác định cùng lúc.
-- **Hợp đồng là nhiều hơn chữ ký:** validation, bất biến, lỗi, idempotency, tác dụng phụ, quyền và điểm cam kết phải có cách thực thi và kiểm chứng.
-- **API là cam kết lâu dài:** đổi tên, kiểu tham số, giá trị trả về hoặc ý nghĩa của lỗi có thể phá caller cũ ngay cả khi implementation mới trông gọn hơn.
-- **Chất lượng nằm ở khả năng sử dụng đúng:** một API tốt giúp người mới hiểu cần truyền gì, có thể nhận gì, cần làm gì tiếp theo và có thể tin vào bảo đảm nào mà không phải đoán từ implementation.
+- **Names** convey the action and target object; do not use query-like names for operations with side effects or overly generic names when callers need to distinguish behaviors.
+- **Parameter types** can prevent mixing up identifiers, units, states, and invalid value combinations. Use strong types selectively, where they guard against real risks.
+- **Return types** must express the situations callers need to distinguish; `false` and `null` are rarely sufficient to represent business rejections, infrastructure errors, and indeterminate outcomes at the same time.
+- **A contract is more than a signature:** validation, invariants, errors, idempotency, side effects, permissions, and commit points must have concrete enforcement and verification.
+- **An API is a long-term commitment:** changing names, parameter types, return values, or error meanings can break old callers even when the new implementation looks cleaner.
+- **Quality lies in usability for correctness:** a good API helps newcomers know what to pass, what they can receive, what to do next, and which guarantees they can trust without guessing from the implementation.
 
-Khi thiết kế API, hãy đặt mình vào vị trí một người không thể đọc mã bên trong. Nếu chỉ từ tên, kiểu, tài liệu và test công khai, người đó có thể dùng API đúng, xử lý các kết quả quan trọng và biết ranh giới của cam kết, thì hợp đồng đã hỗ trợ đáng kể cho **độ tin cậy, khả năng đọc và khả năng thay đổi** của toàn bộ phần mềm.
+When designing an API, put yourself in the shoes of someone who cannot read the internal code. If, solely from names, types, documentation, and public tests, that person can use the API properly, handle critical outcomes, and know the limits of the commitments, then the contract contributes significantly to the **reliability, readability, and changeability** of the entire software system.

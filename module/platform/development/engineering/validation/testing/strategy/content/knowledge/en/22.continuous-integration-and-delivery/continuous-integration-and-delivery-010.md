@@ -1,246 +1,246 @@
-# Đối chiếu điều kiện chạy cục bộ với môi trường CI
+# Aligning Local Execution Conditions with the CI Environment
 
-**Chương:** CI/CD  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** CI/CD  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một kiểm thử có thể đạt trên máy của lập trình viên nhưng thất bại trong hệ thống tích hợp liên tục (Continuous Integration, CI). Hiện tượng này thường được mô tả ngắn gọn là “máy tôi chạy được”. Nguyên nhân có thể nằm ở phiên bản runtime, cấu hình, dữ liệu, hệ điều hành, quyền truy cập, mạng, tài nguyên, thứ tự chạy hoặc cách pipeline chuẩn bị môi trường. Nếu nhóm chỉ chạy lại test mà không so sánh điều kiện, lỗi có thể tiếp tục tái diễn và làm giảm niềm tin vào kết quả CI.
+A test can pass on a developer's machine yet fail in the Continuous Integration (CI) system. This phenomenon is commonly summarized as "it works on my machine." The root cause may lie in runtime versions, configuration, data, operating system, access permissions, networking, resources, execution order, or how the pipeline provisions the environment. If the team only re-runs the test without comparing conditions, failures can keep recurring and erode confidence in CI results.
 
-Đối chiếu điều kiện cục bộ với CI là hoạt động xác định những yếu tố có thể ảnh hưởng đến kết quả kiểm thử, ghi nhận chúng ở cả hai môi trường và thu hẹp khác biệt có ý nghĩa. Mục tiêu không phải làm hai môi trường giống nhau tuyệt đối. Mục tiêu là bảo đảm các điều kiện liên quan đến hành vi cần kiểm tra được kiểm soát, có thể tái lập và đủ tương đồng để kết quả có ý nghĩa.
+Aligning local conditions with CI is the practice of identifying factors that can affect test outcomes, recording them across both environments, and narrowing meaningful discrepancies. The goal is not making both environments 100% identical. The goal is ensuring conditions tied to the behavior under test are controlled, reproducible, and sufficiently comparable for results to be meaningful.
 
-Bài học này trình bày cách kiểm kê môi trường, chuẩn hóa lệnh chạy, so sánh runtime và cấu hình, kiểm soát dữ liệu và phụ thuộc, tái hiện lỗi CI ở máy cục bộ, và thiết kế pipeline tạo bằng chứng chẩn đoán. Nội dung cũng phân biệt khác biệt môi trường có chủ đích với sai lệch ngoài ý muốn.
+This lesson covers inventorying environments, standardizing commands, comparing runtimes and configurations, controlling data and dependencies, reproducing CI failures locally, and designing pipelines that emit diagnostic evidence. It also distinguishes intentional environment variations from unintended drift.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao cùng một test có thể cho kết quả khác nhau giữa máy cục bộ và CI.
-- Lập danh sách điều kiện cần đối chiếu theo mục tiêu kiểm thử.
-- Chuẩn hóa runtime, dependency, lệnh chạy, cấu hình và dữ liệu.
-- Nhận diện khác biệt về hệ điều hành, filesystem, locale, múi giờ, quyền, mạng và tài nguyên.
-- Tái hiện lỗi CI trong môi trường cục bộ có kiểm soát.
-- Phân loại lỗi do mã sản phẩm, test, cấu hình, môi trường hoặc pipeline.
-- Thiết kế báo cáo và artifact giúp truy nguyên lần chạy.
-- Duy trì mức tương đồng cần thiết mà vẫn giữ được các kiểm tra đa môi trường có chủ đích.
+- Explain why the exact same test can yield different outcomes between a local machine and CI.
+- List conditions that must be compared based on testing goals.
+- Standardize runtimes, dependencies, execution commands, configuration, and data.
+- Spot differences in operating systems, filesystems, locales, timezones, permissions, networking, and resources.
+- Reproduce CI failures in a controlled local environment.
+- Classify failures stemming from product code, tests, configuration, environments, or pipelines.
+- Design reports and artifacts that make test runs traceable.
+- Maintain required parity while preserving intentional multi-environment matrix checks.
 
-## 1. Vì sao kết quả cục bộ và CI có thể khác nhau?
+## 1. Why Can Local and CI Outcomes Differ?
 
-Máy cục bộ và runner CI có thể cùng chạy một commit nhưng không có cùng điều kiện. Máy cá nhân thường tích lũy trạng thái qua nhiều ngày: dependency đã tải, biến môi trường đã đặt, dữ liệu cũ còn trong cơ sở dữ liệu, tiến trình nền đang chạy hoặc file sinh ra từ lần build trước. Runner CI thường được tạo mới hoặc tái sử dụng theo chính sách của nền tảng, có thư mục làm việc, quyền và giới hạn tài nguyên riêng.
+A local machine and a CI runner may check out the exact same commit yet operate under different conditions. Personal machines accumulate state over days: cached dependencies, set environment variables, leftover database records, running background processes, or outputs from previous builds. CI runners are typically freshly provisioned or recycled per platform policy, with their own working directories, permissions, and resource limits.
 
-Một số khác biệt phổ biến:
+Common differences include:
 
-- **Phiên bản công cụ:** JDK, compiler, build tool, browser, driver hoặc thư viện khác nhau.
-- **Hệ điều hành và kiến trúc:** Windows, Linux, macOS; x86-64 và ARM; cách xử lý đường dẫn và quyền khác nhau.
-- **Cấu hình:** biến môi trường, file cấu hình, profile, feature flag hoặc giá trị mặc định khác nhau.
-- **Dữ liệu và trạng thái:** máy cục bộ có dữ liệu cũ hoặc cache; CI dùng database rỗng hoặc dữ liệu seed mới.
-- **Phụ thuộc ngoài:** CI có proxy, DNS, firewall, quota hoặc đường mạng khác.
-- **Tài nguyên:** runner có ít CPU, RAM, dung lượng đĩa hoặc giới hạn thời gian hơn máy phát triển.
-- **Đồng thời:** CI chạy nhiều test hoặc job song song, làm lộ tranh chấp dữ liệu và tài nguyên.
-- **Thời gian:** múi giờ, locale, đồng hồ, thời điểm chạy và thứ tự sự kiện khác nhau.
-- **Quyền và bảo mật:** người dùng chạy tiến trình, quyền đọc/ghi, chứng thư và secret khác nhau.
-- **Lệnh và phạm vi test:** lập trình viên chạy một test cụ thể, trong khi CI chạy profile, tag hoặc toàn bộ suite khác.
+- **Tool versions:** differing JDK, compiler, build tool, browser, driver, or library versions.
+- **OS and architecture:** Windows, Linux, macOS; x86-64 vs. ARM; differing path handling and permissions.
+- **Configuration:** differing environment variables, config files, profiles, feature flags, or defaults.
+- **Data and state:** local machines hold stale data or caches; CI uses blank databases or fresh seeds.
+- **External dependencies:** CI has differing proxies, DNS, firewalls, quotas, or network paths.
+- **Resources:** runners have less CPU, RAM, disk space, or tighter time limits than developer workstations.
+- **Concurrency:** CI executes multiple tests or jobs in parallel, exposing data and resource contention.
+- **Time:** differing timezones, locales, clocks, execution times, and event ordering.
+- **Permissions and security:** differing process users, read/write permissions, certificates, and secrets.
+- **Commands and test scope:** developers run a single test class, whereas CI runs a different profile, tag, or the full suite.
 
-Một lần chạy cục bộ đạt chỉ chứng minh test đạt trong điều kiện cục bộ đã sử dụng. Nó không tự chứng minh cùng commit sẽ đạt trên mọi runner hoặc mọi cấu hình được hỗ trợ.
+A passing local run only proves the test passed under the specific local conditions used. It does not prove the same commit will pass across every runner or supported configuration.
 
-### 1.1. Phân biệt môi trường và đầu vào
+### 1.1. Distinguishing Environment from Inputs
 
-Kết quả test chịu ảnh hưởng bởi cả môi trường lẫn đầu vào. Ví dụ, test thanh toán có thể thất bại ở CI vì:
+Test outcomes depend on both environment and inputs. For example, a payment test may fail in CI because:
 
-- CI dùng tài khoản thử nghiệm khác.
-- Dữ liệu seed không có phương thức thanh toán mà test mong đợi.
-- Sandbox bị giới hạn tốc độ.
-- Secret không được cấp cho pull request từ nhánh ngoài.
-- Test chạy song song và dùng chung một đơn hàng.
+- CI uses a different test account.
+- Seed data lacks the payment method the test expects.
+- The sandbox is rate-limited.
+- Secrets are withheld from external pull requests.
+- Parallel tests collide over a shared order.
 
-Nếu chỉ nhìn thông báo “payment rejected”, nhóm có thể nhầm lỗi nghiệp vụ với lỗi dữ liệu hoặc cấu hình. Cần ghi lại phiên bản, cấu hình không nhạy cảm, dữ liệu định danh và trạng thái phụ thuộc tại thời điểm chạy.
+Looking solely at "payment rejected," a team might mistake a data or config error for a business-logic bug. Record versions, non-sensitive configs, data identifiers, and dependency health at execution time.
 
-### 1.2. Không phải mọi khác biệt đều cần loại bỏ
+### 1.2. Not Every Difference Should Be Eliminated
 
-Một số khác biệt là mục tiêu kiểm thử. Ví dụ, dự án hỗ trợ Windows và Linux cần chạy trên cả hai hệ điều hành để phát hiện lỗi tương thích. Khi đó, pipeline nên có ma trận môi trường thay vì ép mọi job dùng một hệ điều hành.
+Some differences are deliberate testing targets. For instance, a project supporting Windows and Linux must run on both operating systems to catch compatibility bugs. There, the pipeline should use an environment matrix rather than forcing every job onto one OS.
 
-Ngược lại, nếu mục tiêu của một unit test là xác minh quy tắc tính phí, việc test vô tình phụ thuộc vào múi giờ của runner là nhiễu cần loại bỏ. Cần phân biệt khác biệt có chủ đích trong ma trận kiểm thử với khác biệt không được kiểm soát.
+Conversely, if a unit test aims to verify pricing rules, accidentally depending on the runner's timezone is noise that must be removed. Distinguish intentional differences in the test matrix from uncontrolled drift.
 
-## 2. Xác định phạm vi đối chiếu
+## 2. Defining Comparison Scope
 
-Không cần so sánh mọi chi tiết của hai máy. Hãy bắt đầu từ loại test, hành vi cần xác minh và lỗi đang điều tra.
+You do not need to compare every detail of two machines. Start from the test type, verified behavior, and failure under investigation.
 
-### 2.1. Đối chiếu theo tầng kiểm thử
+### 2.1. Comparing by Test Layer
 
-| Tầng kiểm thử | Điều kiện thường quan trọng |
+| Test Layer | Typically Critical Conditions |
 |---|---|
-| Unit test | JDK/runtime, dependency, locale, múi giờ, seed, trạng thái tĩnh và cấu hình test |
-| Component test | Cấu hình component, fake/stub, file, quyền và dữ liệu cục bộ |
-| Integration test | Database, broker, container, schema, network, credential và thứ tự khởi động |
-| API/contract test | Endpoint, phiên bản API, header, token, dữ liệu và timeout |
-| UI/E2E test | Browser, driver, độ phân giải, font, locale, trạng thái phiên, dữ liệu và tốc độ môi trường |
-| Performance test | CPU, RAM, số worker, giới hạn runner, mạng, tải nền và dữ liệu đại diện |
-| Security test | Quyền, secret, chứng thư, network policy, danh tính và cấu hình bảo mật |
+| Unit test | JDK/runtime, dependencies, locale, timezone, seed, static state, and test config |
+| Component test | Component config, fakes/stubs, files, permissions, and local data |
+| Integration test | Database, broker, containers, schemas, networking, credentials, and startup order |
+| API/contract test | Endpoints, API versions, headers, tokens, data, and timeouts |
+| UI/E2E test | Browser, driver, resolution, fonts, locale, session state, data, and environment speed |
+| Performance test | CPU, RAM, workers, runner caps, network, background load, and representative data |
+| Security test | Permissions, secrets, certificates, network policies, identities, and security config |
 
-Tầng càng cao thường càng có nhiều phụ thuộc môi trường. Tuy nhiên, unit test cũng có thể khác kết quả nếu sử dụng thời gian hệ thống, file, locale hoặc biến môi trường trực tiếp.
+Higher layers generally carry more environment dependencies. Still, even unit tests can diverge if they read system clocks, files, locales, or environment variables directly.
 
-### 2.2. Xác định một lần chạy có thể so sánh
+### 2.2. Defining Comparable Runs
 
-Hai lần chạy chỉ nên được so sánh khi các yếu tố cần thiết tương đương. Ghi nhận tối thiểu:
+Two runs should only be compared when essential factors align. Record at minimum:
 
-- Commit hoặc revision được kiểm thử.
-- Phiên bản test và mã nguồn build.
-- Lệnh, task, profile và bộ lọc test.
-- Runtime, build tool và dependency lock/resolution.
-- Hệ điều hành, kiến trúc và image/container nếu có.
-- Cấu hình, feature flag và profile môi trường.
-- Dữ liệu hoặc định danh dataset.
-- Số worker, mức song song và timeout.
-- Thời điểm chạy và trạng thái dịch vụ phụ thuộc.
+- Tested commit or revision.
+- Test version and built source.
+- Command, task, profile, and test filters.
+- Runtime, build tool, and dependency lock/resolution.
+- Operating system, architecture, and image/container if any.
+- Configuration, feature flags, and environment profile.
+- Dataset or dataset identifier.
+- Worker count, concurrency level, and timeouts.
+- Execution timestamp and dependent-service status.
 
-Nếu commit khác nhau, dependency được cập nhật hoặc dữ liệu thay đổi, kết quả khác nhau chưa chắc do môi trường. Hãy khóa hoặc ghi nhận những yếu tố đó trước khi kết luận.
+If commits differ, dependencies updated, or datasets shifted, differing results may not be environmental. Pin or record these variables before concluding.
 
-## 3. Lập bảng kiểm kê điều kiện môi trường
+## 3. Inventorying Environment Conditions
 
-Một bảng kiểm kê giúp nhóm có điểm xuất phát chung. Không cần thu thập bí mật hoặc toàn bộ thông tin máy; chỉ ghi những thuộc tính liên quan và an toàn để chia sẻ.
+An inventory table establishes a shared baseline. You need not collect secrets or full machine dumps—record only relevant attributes safe to share.
 
-### 3.1. Nhóm thông tin cần ghi
+### 3.1. Information Categories to Record
 
-| Nhóm | Thuộc tính ví dụ | Cách xác minh |
+| Category | Example Attributes | How to Verify |
 |---|---|---|
-| Mã nguồn | Commit, branch, trạng thái working tree | Git revision và trạng thái build |
-| Hệ điều hành | Tên, phiên bản, kiến trúc | Thông tin runner hoặc lệnh hệ thống |
-| Runtime | JDK, JVM, Node hoặc runtime khác | Phiên bản executable và thuộc tính runtime |
-| Build tool | Gradle/Maven và wrapper version | Wrapper trong repository và output phiên bản |
-| Dependency | Phiên bản đã resolve, lockfile, repository | Báo cáo dependency/build log |
-| Container | Image và digest/tag, runtime container | Cấu hình image và metadata runner |
-| Cấu hình | Profile, biến môi trường, feature flag | Danh sách tên và trạng thái đã che giá trị nhạy cảm |
-| Dữ liệu | Dataset, migration, seed, trạng thái khởi tạo | Mã dataset và log setup |
-| Phụ thuộc | Database, broker, API, sandbox | Endpoint đã làm sạch, phiên bản và health check |
-| Tài nguyên | CPU, RAM, disk, worker, timeout | Metadata runner và cấu hình job |
-| Thời gian | UTC timestamp, timezone, locale | Log và thuộc tính tiến trình |
-| Quyền | User, nhóm, quyền file, credential scope | Cấu hình runner và kiểm tra truy cập |
+| Source | Commit, branch, working tree status | Git revision and build status |
+| Operating system | Name, version, architecture | Runner metadata or OS commands |
+| Runtime | JDK, JVM, Node, or other runtime | Executable version and runtime properties |
+| Build tool | Gradle/Maven and wrapper version | Repository wrapper and version output |
+| Dependencies | Resolved versions, lockfile, repositories | Dependency report / build logs |
+| Container | Image and digest/tag, container runtime | Image config and runner metadata |
+| Configuration | Profile, env vars, feature flags | Variable names and masked/present status |
+| Data | Dataset, migrations, seeds, initial state | Dataset ID and setup logs |
+| Dependencies (services) | Database, broker, APIs, sandbox | Sanitized endpoints, versions, and health checks |
+| Resources | CPU, RAM, disk, workers, timeouts | Runner metadata and job config |
+| Time | UTC timestamp, timezone, locale | Logs and process properties |
+| Permissions | User, group, file permissions, credential scope | Runner config and access checks |
 
-### 3.2. Mẫu bảng so sánh
+### 3.2. Comparison Table Template
 
-| Thuộc tính | Cục bộ | CI | Khác biệt có ý nghĩa? | Hành động |
+| Attribute | Local | CI | Meaningful Difference? | Action |
 |---|---|---|---|---|
-| JDK | 21 | 21 | Không | Giữ đồng nhất |
-| Hệ điều hành | Windows | Linux | Có | Kiểm tra tính tương thích đường dẫn và filesystem |
-| Timezone | Asia/Ho_Chi_Minh | UTC | Có thể có | Cố định trong test hoặc xác minh quy tắc múi giờ |
-| Mức song song | 1 worker | 4 workers | Có | Kiểm tra dữ liệu dùng chung và race condition |
-| Database | Có dữ liệu cũ | Database mới | Có | Chuẩn hóa migration và seed |
+| JDK | 21 | 21 | No | Keep uniform |
+| Operating system | Windows | Linux | Yes | Check path and filesystem compatibility |
+| Timezone | Asia/Ho_Chi_Minh | UTC | Potentially | Pin in test or verify timezone rules |
+| Concurrency | 1 worker | 4 workers | Yes | Check shared data and race conditions |
+| Database | Stale existing data | Fresh database | Yes | Standardize migrations and seeds |
 
-Đây là ví dụ minh họa. Giá trị thực tế phải được lấy từ lần chạy đang điều tra. Cột “Khác biệt có ý nghĩa?” cần được đánh giá theo mục tiêu test, không tự động coi mọi khác biệt là lỗi.
+This is an illustrative example. Populate real values from the investigated run. Evaluate "Meaningful Difference?" against the test's objective rather than treating every difference as an error.
 
-### 3.3. Chỉ thu thập thông tin cần thiết
+### 3.3. Collect Only Necessary Information
 
-Không đưa token, mật khẩu, private key, cookie, dữ liệu cá nhân hoặc payload nhạy cảm vào bảng so sánh. Với biến môi trường, có thể ghi tên biến, biến có được đặt hay không, nguồn cấu hình và loại secret; không ghi giá trị. Với endpoint, loại bỏ thông tin xác thực và query chứa dữ liệu nhạy cảm.
+Never place tokens, passwords, private keys, cookies, personal data, or sensitive payloads into comparison tables. For environment variables, log variable names, presence, config source, and secret type—never the raw values. Strip credentials and sensitive query params from endpoints.
 
-## 4. Chuẩn hóa runtime và công cụ build
+## 4. Standardizing Runtimes and Build Tools
 
-Khác biệt phiên bản runtime là một nguyên nhân phổ biến khiến test chỉ thất bại ở CI.
+Runtime version drift is a frequent cause of CI-only failures.
 
-### 4.1. Dùng phiên bản runtime được khai báo rõ
+### 4.1. Use Explicitly Declared Runtime Versions
 
-Với dự án Java, cần đối chiếu:
+For Java projects, compare:
 
-- Phiên bản JDK dùng để chạy build.
-- Phiên bản compiler và `--release` hoặc toolchain target.
-- Phiên bản JVM thực tế của tiến trình test.
-- Phiên bản Gradle/Maven và plugin build.
-- Phiên bản browser/driver nếu chạy UI test.
+- JDK version running the build.
+- Compiler version and `--release` or toolchain target.
+- Actual JVM version of the test process.
+- Gradle/Maven and build plugin versions.
+- Browser/driver versions for UI tests.
 
-JDK dùng để chạy Gradle không nhất thiết giống phiên bản target bytecode. Hãy phân biệt runtime của build với toolchain dùng để biên dịch và chạy test.
+The JDK running Gradle need not match the target bytecode version. Distinguish the build runtime from the toolchain compiling and executing tests.
 
-### 4.2. Ưu tiên wrapper và cấu hình trong repository
+### 4.2. Prefer Repository Wrappers and Configurations
 
-Nếu dự án có Gradle Wrapper hoặc Maven Wrapper, dùng wrapper để cố định phiên bản build tool. Điều này giảm phụ thuộc vào phiên bản cài toàn cục trên máy cá nhân hoặc runner.
+If the project provides a Gradle Wrapper or Maven Wrapper, use it to pin the build tool version. This eliminates dependence on globally installed versions on workstations or runners.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew clean test
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat clean test
 ```
 
-Lệnh thực tế cần theo hướng dẫn build của dự án. Không tự thay bằng một phiên bản Gradle/Maven khác chỉ vì máy cá nhân đã cài sẵn.
+Follow the project's documented build commands. Do not substitute a different local Gradle/Maven installation just because it happens to be pre-installed.
 
-### 4.3. Khóa và kiểm tra dependency
+### 4.3. Lock and Verify Dependencies
 
-Dependency có thể thay đổi nếu build tải phiên bản mới theo khoảng version hoặc repository trả về artifact khác. Để tăng tính tái lập:
+Dependencies can drift when builds resolve version ranges or repositories serve updated artifacts. To improve reproducibility:
 
-- Dùng dependency locking hoặc cơ chế quản lý version phù hợp.
-- Commit lockfile và cấu hình wrapper cần thiết.
-- Hạn chế version động trong build quan trọng.
-- Theo dõi repository và mirror mà CI sử dụng.
-- Kiểm tra cache không làm che một dependency thiếu hoặc artifact sai.
-- Ghi nhận dependency resolution khi cần điều tra.
+- Use dependency locking or strict version management.
+- Commit lockfiles and required wrapper files.
+- Avoid dynamic version ranges in critical builds.
+- Track which repositories and mirrors CI uses.
+- Ensure caches do not mask missing dependencies or serve wrong artifacts.
+- Log dependency resolution trees when investigating.
 
-Không nên xóa cache như phản xạ đầu tiên. Cache có thể chỉ làm lộ hoặc che một vấn đề; cần so sánh lần chạy có cache và lần chạy sạch để xác định nguyên nhân.
+Never clear caches as a knee-jerk first step. Caches may either expose or hide a bug; compare cached runs against clean runs to isolate the cause.
 
-### 4.4. Đối chiếu tham số JVM và môi trường tiến trình
+### 4.4. Compare JVM Flags and Process Environments
 
-Các tham số như heap size, encoding, locale, timezone, system properties và agent có thể khác nhau giữa máy cục bộ và CI. Kiểm tra cấu hình được truyền vào tiến trình test, không chỉ cấu hình của terminal khởi chạy build.
+Heap size, encoding, locale, timezone, system properties, and agents can differ between local machines and CI. Inspect flags passed directly to the test process, not just the terminal launching the build.
 
-Ví dụ, một test giả định charset mặc định là UTF-8 có thể đạt trên máy cá nhân nhưng thất bại trên runner có cấu hình khác. Nên chỉ định encoding rõ trong ứng dụng, test và công cụ xử lý file khi phù hợp.
+For instance, a test assuming a default UTF-8 charset can pass locally yet fail on a differently configured runner. Specify encoding explicitly in application code, tests, and file-handling tools where appropriate.
 
-## 5. Chuẩn hóa lệnh chạy và phạm vi test
+## 5. Standardizing Commands and Test Scope
 
-Một nguồn sai lệch phổ biến là cục bộ và CI thực hiện hai công việc khác nhau.
+A common source of divergence is local runs and CI executing different tasks.
 
-### 5.1. Dùng cùng task và bộ lọc test
+### 5.1. Use Identical Tasks and Test Filters
 
-Lập trình viên có thể chỉ chạy một test class, trong khi CI chạy toàn bộ suite. Một test đạt riêng lẻ vẫn có thể thất bại khi chạy cùng các test khác vì trạng thái tĩnh, dữ liệu dùng chung, thứ tự hoặc song song.
+A developer may run a single test class while CI runs the entire suite. A test passing standalone can still fail alongside others due to static state, shared data, ordering, or concurrency.
 
-Khi điều tra, cần chạy theo các mức:
+During investigation, run incrementally across layers:
 
-1. Test cụ thể từng thất bại.
-2. Nhóm test hoặc module chứa test đó.
-3. Toàn bộ suite tương ứng với CI.
-4. Cùng cấu hình song song hoặc profile mà CI dùng.
+1. The specific failing test.
+2. The test group or module containing it.
+3. The full suite matching CI.
+4. The exact concurrency settings and profile CI uses.
 
-Nếu test chỉ thất bại ở bước 3 hoặc 4, hãy tập trung vào tương tác giữa test, trạng thái chia sẻ và tài nguyên.
+If failure occurs only at step 3 or 4, focus on cross-test interactions, shared state, and resources.
 
-### 5.2. Tạo một lệnh chuẩn
+### 5.2. Establish a Canonical Command
 
-Nhóm nên định nghĩa một lệnh build/test chuẩn trong tài liệu dự án hoặc script dùng chung. Pipeline và lập trình viên gọi cùng task, tham số và profile khi mục tiêu là tái hiện cùng một hành vi.
+Teams should define canonical build/test commands in project docs or shared scripts. Pipelines and developers invoke the exact same tasks, flags, and profiles when reproducing identical behavior.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 ./gradlew clean test
 ```
 
-Nếu CI có bước riêng như integration test hoặc contract test, lệnh chuẩn cần thể hiện rõ các task đó. Không nên giả định `test` tự chạy mọi tầng kiểm thử.
+If CI separates steps like integration or contract tests, canonical commands must expose those tasks explicitly. Never assume `test` runs every verification layer automatically.
 
-### 5.3. Ghi lại lệnh và biến thể
+### 5.3. Log Commands and Variants
 
-Trong log hoặc báo cáo, ghi:
+In logs or reports, capture:
 
-- Lệnh thực tế đã chạy.
-- Task, tag, profile và filter.
-- Tham số JVM và biến môi trường không nhạy cảm.
-- Có dùng cache hay không.
-- Số worker và retry policy.
-- Thư mục làm việc và loại runner.
+- Exact command executed.
+- Tasks, tags, profiles, and filters.
+- JVM arguments and non-sensitive environment variables.
+- Whether caching was active.
+- Worker counts and retry policies.
+- Working directory and runner type.
 
-Khi lệnh quá dài, lưu nó dưới dạng script hoặc cấu hình version-controlled để tránh sai khác do copy thủ công.
+When commands grow complex, store them in version-controlled scripts or configs to eliminate manual copy-paste drift.
 
-## 6. So sánh cấu hình và biến môi trường
+## 6. Comparing Configuration and Environment Variables
 
-Cấu hình quyết định ứng dụng kết nối dịch vụ nào, dùng quy tắc nào và bật tính năng nào. Một giá trị mặc định ở cục bộ có thể khác giá trị pipeline cung cấp.
+Configuration dictates which services the application calls, which rules execute, and which features toggle on. Local defaults often differ from pipeline-injected settings.
 
-### 6.1. Phân biệt cấu hình với secret
+### 6.1. Separate Configuration from Secrets
 
-Chia cấu hình thành:
+Divide configuration into:
 
-- **Cấu hình không nhạy cảm:** profile, timezone, locale, endpoint nội bộ không chứa thông tin xác thực, feature flag và giới hạn timeout.
-- **Secret:** mật khẩu, token, API key, private key, cookie hoặc thông tin xác thực.
+- **Non-sensitive configuration:** profile, timezone, locale, credential-free internal endpoints, feature flags, and timeout caps.
+- **Secrets:** passwords, tokens, API keys, private keys, cookies, or credentials.
 
-Cả hai đều cần được quản lý rõ, nhưng secret phải được cấp qua secret store hoặc cơ chế bảo mật của CI. Không commit secret vào repository và không in giá trị ra log.
+Both require explicit management, yet secrets must come from secret stores or CI secure mechanisms. Never commit secrets to repositories or print them to logs.
 
-### 6.2. Kiểm tra biến bắt buộc
+### 6.2. Validate Mandatory Variables
 
-Ứng dụng nên thất bại sớm với thông báo rõ khi thiếu cấu hình bắt buộc. Tránh tự động dùng endpoint production hoặc giá trị mặc định không an toàn khi biến môi trường không tồn tại.
+Applications should fail fast with clear messages when mandatory configuration is missing. Avoid silently falling back to production endpoints or unsafe defaults if an environment variable is unset.
 
-Có thể kiểm tra sự hiện diện mà không hiển thị giá trị:
+Check presence without revealing values:
 
 ```bash
 if [ -z "${TEST_API_BASE_URL:-}" ]; then
@@ -249,307 +249,307 @@ if [ -z "${TEST_API_BASE_URL:-}" ]; then
 fi
 ```
 
-Không dùng lệnh tương tự để in token hoặc bí mật. Trong PowerShell, có thể kiểm tra biến và chỉ in trạng thái có/không, không in nội dung secret.
+Never use similar commands to print tokens or secrets. In PowerShell, check variables and log only presence/absence without printing secret contents.
 
-### 6.3. So sánh profile và feature flag
+### 6.3. Compare Profiles and Feature Flags
 
-Ví dụ, cục bộ dùng profile `test` nhưng CI vô tình dùng `staging`. Hai profile có thể khác:
+For instance, local runs might use profile `test` while CI accidentally runs `staging`. Profiles can differ across:
 
-- Cơ sở dữ liệu và dữ liệu seed.
-- Cơ chế gửi email hoặc thông điệp.
-- Bật/tắt tính năng.
-- Timeout và retry.
-- Cấu hình xác thực.
+- Databases and seed data.
+- Email or messaging behavior.
+- Enabled/disabled features.
+- Timeouts and retries.
+- Authentication setups.
 
-Hãy ghi profile đang hoạt động và các flag liên quan trong báo cáo. Nếu khác biệt là có chủ đích, test cần xác minh hành vi theo đúng profile đó.
+Log active profiles and relevant flags in reports. Where differences are intentional, tests must assert behavior aligned with that specific profile.
 
-### 6.4. Tránh cấu hình phụ thuộc máy cá nhân
+### 6.4. Avoid Workstation-Specific Config
 
-Không nên dựa vào file cấu hình chỉ tồn tại trên máy một lập trình viên, biến môi trường được đặt thủ công hoặc credential trong thư mục cá nhân. Mọi cấu hình cần thiết để tái lập test phải được khai báo trong repository hoặc cấp qua cơ chế môi trường có kiểm soát.
+Never rely on config files residing only on one developer's machine, manually exported variables, or personal home-directory credentials. Every setting needed to reproduce tests must live in version control or be supplied via controlled environment injection.
 
-## 7. Đối chiếu dữ liệu và trạng thái dịch vụ
+## 7. Comparing Data and Service State
 
-Test có thể đạt cục bộ vì database đã có dữ liệu từ lần chạy trước. CI dùng database mới nên phát hiện thiếu migration hoặc setup không đầy đủ.
+Tests often pass locally because the database retains data from prior runs. CI uses clean databases, exposing missing migrations or incomplete setup.
 
-### 7.1. Bắt đầu từ trạng thái sạch
+### 7.1. Start from a Clean State
 
-Kiểm tra test có chạy được trên database hoặc schema mới không. Pipeline nên có bước:
+Verify tests run cleanly against fresh databases or schemas. Pipelines should include steps to:
 
-1. Khởi tạo dịch vụ dữ liệu.
-2. Áp dụng migration đúng thứ tự.
-3. Nạp seed hoặc fixture cần thiết.
-4. Kiểm tra trạng thái sẵn sàng.
-5. Chạy test.
-6. Dọn dữ liệu hoặc hủy môi trường theo chính sách.
+1. Boot data services.
+2. Apply migrations in order.
+3. Load required seeds or fixtures.
+4. Verify readiness.
+5. Execute tests.
+6. Clean up data or tear down environments per policy.
 
-Không phụ thuộc vào dữ liệu được tạo thủ công từ trước. Nếu test cần dữ liệu tồn tại, phải có bước setup có thể lặp lại.
+Never rely on pre-existing manually created records. If a test requires baseline data, build repeatable setup steps.
 
-### 7.2. Kiểm tra phiên bản schema và migration
+### 7.2. Verify Schema Versions and Migrations
 
-Đối chiếu phiên bản database, schema, extension, collation và migration state. Một test có thể đạt trên database cũ nhưng thất bại khi CI chạy schema mới. Cần kiểm tra cả đường nâng cấp từ phiên bản được hỗ trợ và đường khởi tạo mới nếu đó là yêu cầu sản phẩm.
+Compare database versions, schemas, extensions, collations, and migration states. A test can pass against an older database yet fail on CI's fresh schema. Test both upgrade paths from supported versions and clean-install paths if required by the product.
 
-### 7.3. Cô lập dữ liệu giữa test và worker
+### 7.3. Isolate Data Across Tests and Workers
 
-Test chạy song song có thể cập nhật cùng một tài khoản, bản ghi hoặc mã dùng một lần. Dùng định danh riêng theo test/run, transaction hoặc namespace phù hợp. Nếu cần chia sẻ fixture, xác định rõ quyền sở hữu và vòng đời.
+Parallel tests can mutate the same account, record, or single-use code. Use per-test/run identifiers, transactions, or dedicated namespaces. Where fixtures must be shared, define explicit ownership and lifecycles.
 
-### 7.4. Xác minh readiness, không chỉ process đã khởi động
+### 7.4. Verify Readiness, Not Just Process Boot
 
-Container hoặc service có thể đang chạy nhưng chưa sẵn sàng nhận request. Dùng health check hoặc kiểm tra điều kiện cụ thể như kết nối database, migration hoàn tất và endpoint trả trạng thái sẵn sàng. Một khoảng sleep cố định không bảo đảm dịch vụ đã sẵn sàng.
+A container or service process can be running before it is ready to serve requests. Use health checks or verify explicit conditions—database connectivity, completed migrations, and ready endpoints. Fixed sleeps never guarantee readiness.
 
-### 7.5. Dọn dẹp sau test
+### 7.5. Clean Up After Tests
 
-Test cần cleanup cả khi assertion thất bại. Dữ liệu còn sót có thể làm test sau đạt hoặc thất bại tùy thứ tự. Với môi trường dùng chung, dùng namespace hoặc dữ liệu có định danh riêng để tránh xóa nhầm tài nguyên của job khác.
+Tests must clean up even when assertions fail. Leftover data makes subsequent tests pass or fail depending on order. In shared environments, scope resources by namespace or unique IDs so cleanup never deletes another job's resources.
 
-## 8. Khác biệt hệ điều hành, filesystem và đường dẫn
+## 8. OS, Filesystem, and Path Differences
 
-Các test làm việc với file hoặc tiến trình thường bộc lộ khác biệt giữa Windows và Linux.
+Tests touching files or processes frequently uncover Windows vs. Linux differences.
 
-### 8.1. Phân biệt chữ hoa/chữ thường
+### 8.1. Case Sensitivity
 
-Một số filesystem phân biệt `Config.json` và `config.json`, trong khi một số môi trường mặc định không phân biệt. Import hoặc đường dẫn sai chữ hoa có thể hoạt động cục bộ nhưng thất bại trên Linux runner.
+Some filesystems distinguish `Config.json` from `config.json`, while default environments elsewhere ignore case. Mismatched-case imports or paths work locally yet fail on Linux runners.
 
-Tên file, package, resource và đường dẫn trong mã nên nhất quán chính xác. Nếu dự án hỗ trợ nhiều hệ điều hành, chạy test trên ma trận phù hợp.
+Keep filenames, packages, resources, and code paths strictly consistent. If the product supports multiple OSes, test across a suitable matrix.
 
-### 8.2. Dấu phân cách đường dẫn
+### 8.2. Path Separators
 
-Windows thường dùng dấu `\\`, trong khi Linux/macOS dùng `/`. Dùng API đường dẫn của ngôn ngữ thay vì nối chuỗi thủ công.
+Windows commonly uses `\\`, while Linux/macOS use `/`. Use language path APIs rather than manual string concatenation.
 
-Ví dụ Java:
+Java example:
 
 ```java
 Path report = Paths.get(outputDirectory, "reports", "result.json");
 ```
 
-Không nên giả định thư mục gốc là một đường dẫn cố định trên máy phát triển. Dùng thư mục làm việc được cấu hình hoặc thư mục tạm do test framework cung cấp.
+Never hardcode root directories tied to a workstation path. Use configured working directories or framework-managed temp directories.
 
-### 8.3. Quyền file và thực thi
+### 8.3. File and Execute Permissions
 
-Linux runner có thể yêu cầu bit executable cho script. Quyền đọc/ghi của user CI cũng có thể khác tài khoản cục bộ. Kiểm tra quyền cần thiết và không cấp quyền rộng hơn mức cần dùng.
+Linux runners may require executable bits on scripts. CI user read/write permissions can also differ from local accounts. Check required permissions without over-granting access.
 
-### 8.4. Line ending và encoding
+### 8.4. Line Endings and Encoding
 
-CRLF và LF, BOM hoặc charset mặc định có thể ảnh hưởng script, file fixture và dữ liệu. Cấu hình `.gitattributes`, encoding rõ ràng và cách đọc file nhất quán. Không dựa vào charset mặc định của máy.
+CRLF vs. LF, BOMs, or default charsets affect scripts, fixtures, and data parsing. Configure `.gitattributes`, explicit encodings, and consistent file readers. Never rely on machine-default charsets.
 
-### 8.5. Locale và timezone
+### 8.5. Locale and Timezone
 
-Định dạng ngày, số thập phân, sắp xếp chuỗi và thông báo có thể thay đổi theo locale. Thời gian có thể khác do timezone của runner.
+Date formatting, decimal separators, string sorting, and error messages vary by locale. Timestamps shift with runner timezones.
 
-Test nên đặt locale/timezone rõ khi chúng không phải đối tượng kiểm tra. Nếu mục tiêu là xác minh đa ngôn ngữ hoặc múi giờ, hãy tạo ma trận test có chủ đích và ghi rõ giá trị.
+Tests should pin locale/timezone explicitly whenever those are not under test. If verifying internationalization or timezones is the goal, build an intentional test matrix and log exact values.
 
-## 9. Mạng và dịch vụ phụ thuộc
+## 9. Networking and Dependent Services
 
-Runner CI thường chạy trong mạng có proxy, firewall, DNS, certificate store và chính sách egress riêng. Kết nối cục bộ thành công không bảo đảm CI truy cập được cùng endpoint.
+CI runners often sit behind distinct proxies, firewalls, DNS, certificate stores, and egress rules. Local connectivity success does not guarantee CI reaches the same endpoints.
 
-### 9.1. Kiểm tra DNS, proxy và TLS
+### 9.1. Inspecting DNS, Proxies, and TLS
 
-Khi request thất bại, xác định lỗi xảy ra ở bước phân giải tên, thiết lập kết nối, bắt tay TLS, xác thực hay xử lý response. Không ghi secret hoặc toàn bộ header nhạy cảm khi bật debug.
+When requests fail, pinpoint whether errors occurred during name resolution, TCP connect, TLS handshake, authentication, or response handling. Never log secrets or full sensitive headers when enabling debug logs.
 
-### 9.2. Đối chiếu endpoint và môi trường
+### 9.2. Comparing Endpoints and Environments
 
-Kiểm tra cục bộ và CI có gọi cùng loại endpoint không: local service, test environment, sandbox hay production. Dùng endpoint thử nghiệm theo chính sách và xác minh cấu hình trước khi chạy thao tác có tác dụng phụ.
+Confirm local and CI hit the same environment tier: local service, test environment, sandbox, or production. Use approved test endpoints per policy and verify configuration before triggering side effects.
 
-### 9.3. Timeout, retry và quota
+### 9.3. Timeouts, Retries, and Quotas
 
-Runner chậm hơn có thể làm lộ timeout quá ngắn. Sandbox có thể giới hạn tốc độ hoặc số request. Hãy phân biệt timeout do ứng dụng, do runner, do mạng hay do nhà cung cấp.
+Slower runners expose overly tight timeouts. Sandboxes enforce rate or request quotas. Separate timeouts caused by application code, runners, networks, or external providers.
 
-Retry cần có giới hạn và chỉ áp dụng cho lỗi tạm thời phù hợp. Không retry mù quáng thao tác có tác dụng phụ như thanh toán hoặc gửi thông báo. Giữ kết quả lần đầu để chẩn đoán.
+Bound retries strictly to appropriate transient errors. Never blindly retry operations with side effects such as payments or notifications. Preserve attempt 1 diagnostics.
 
-### 9.4. Không phụ thuộc dịch vụ công cộng không ổn định trong unit test
+### 9.4. Keep Flaky Public Services Out of Unit Tests
 
-Unit test không nên cần internet để chạy. Dùng stub/fake cho logic; giữ contract/integration test với sandbox hoặc dịch vụ thật ở nhóm riêng, có retry và chính sách môi trường phù hợp.
+Unit tests must not require internet access. Use stubs/fakes for logic; isolate sandbox or live-service contract/integration tests into separate suites with proper retry and environment policies.
 
-## 10. Tài nguyên, song song và tính ổn định
+## 10. Resources, Parallelism, and Stability
 
-CI có thể cấp ít tài nguyên hơn máy phát triển và thường chạy nhiều job cùng lúc.
+CI often provisions fewer resources than workstations while running multiple jobs concurrently.
 
-### 10.1. CPU và bộ nhớ
+### 10.1. CPU and Memory
 
-Thiếu CPU hoặc RAM có thể làm test chậm, timeout, garbage collection tăng hoặc tiến trình bị hệ điều hành kết thúc. Ghi nhận tài nguyên runner và giới hạn heap. Tránh đặt timeout dựa trên máy cá nhân mạnh hơn runner.
+CPU or RAM starvation slows tests, triggers timeouts, spikes GC pauses, or leads to OS OOM kills. Log runner capacities and heap caps. Avoid sizing timeouts against faster personal laptops.
 
-### 10.2. Dung lượng đĩa và file tạm
+### 10.2. Disk Space and Temporary Files
 
-Build cache, artifact và dữ liệu test có thể làm đầy đĩa trong job dài. Dùng thư mục tạm phù hợp, dọn file theo vòng đời và ghi nhận dung lượng khi có lỗi ghi file.
+Build caches, artifacts, and test outputs can fill disks during long jobs. Use dedicated temp paths, clean up files along lifecycle boundaries, and log free disk space on write failures.
 
-### 10.3. Mức song song
+### 10.3. Concurrency Levels
 
-CI có thể chạy nhiều test class, worker hoặc job đồng thời. Điều này làm lộ:
+CI may run test classes, workers, or jobs concurrently, surfacing:
 
-- Trạng thái tĩnh hoặc singleton bị chia sẻ.
-- Dữ liệu test dùng chung.
-- Cổng mạng hoặc tên file bị trùng.
-- Quota dịch vụ ngoài bị vượt.
-- Tranh chấp khóa và transaction.
+- Shared static state or singletons.
+- Shared test datasets.
+- Colliding network ports or filenames.
+- Exhausted external service quotas.
+- Lock and transaction contention.
 
-Khi điều tra, thử chạy tuần tự để xác định ảnh hưởng song song, sau đó tăng dần số worker. Chạy tuần tự đạt không chứng minh test an toàn khi chạy song song; cần kiểm tra riêng điều kiện concurrency nếu CI sử dụng nó.
+During debugging, run sequentially to gauge concurrency effects, then ramp worker counts gradually. Passing sequentially does not prove concurrency safety—test explicitly under CI's parallel configuration.
 
-### 10.4. Thời gian chờ và flaky test
+### 10.4. Wait Conditions and Flaky Tests
 
-Không giải quyết mọi lỗi CI bằng cách tăng timeout. Nếu test chờ một trạng thái bất đồng bộ, hãy chờ điều kiện có thể quan sát với thời hạn tối đa rõ ràng. Ghi lại bước cuối cùng, timestamp và trạng thái phụ thuộc khi timeout.
+Never fix CI failures merely by bumping timeouts. When awaiting async state, poll observable conditions up to a clear deadline. Log the last step, timestamps, and dependency states on timeout.
 
-### 10.5. Cache và workspace tái sử dụng
+### 10.5. Caches and Reused Workspaces
 
-Cache giúp tăng tốc nhưng có thể che dependency thiếu hoặc giữ artifact cũ. Workspace tái sử dụng có thể chứa file từ lần chạy trước. Cần xác định rõ:
+Caches speed runs yet can hide missing dependencies or retain stale artifacts. Reused workspaces can carry files from prior jobs. Clarify:
 
-- Cache nào được chia sẻ và theo khóa nào.
-- Artifact nào được tái sử dụng.
-- Bước nào cần clean.
-- Dữ liệu nào phải tạo mới.
-- Cách so sánh lần chạy cache và clean khi điều tra.
+- Which caches are shared and by what keys.
+- Which artifacts are reused.
+- Which steps require cleaning.
+- Which data must be generated fresh.
+- How cached vs. clean runs are compared when debugging.
 
-Không xóa toàn bộ cache ở mọi lần chạy nếu không cần thiết; điều đó làm pipeline chậm và có thể che vấn đề thiết kế cache. Hãy dùng cache key có liên quan đến lockfile, runtime hoặc cấu hình build.
+Avoid purging all caches on every run needlessly; that slows pipelines and masks cache-key flaws. Key caches on lockfiles, runtimes, and build configs.
 
-## 11. Dùng container để tăng tính nhất quán
+## 11. Using Containers for Consistency
 
-Container có thể đóng gói runtime, thư viện hệ thống và công cụ để giảm khác biệt giữa cục bộ và CI.
+Containers package runtimes, system libraries, and tools to shrink local-vs-CI differences.
 
-### 11.1. Lợi ích
+### 11.1. Benefits
 
-- Dùng cùng image và dependency hệ thống.
-- Chuẩn hóa đường dẫn và môi trường tiến trình trong container.
-- Giảm phụ thuộc vào phần mềm cài sẵn trên máy host.
-- Tái hiện runner dễ hơn nếu image và cấu hình được quản lý.
+- Identical base images and system dependencies.
+- Standardized paths and process environments inside containers.
+- Reduced reliance on host pre-installed software.
+- Easier runner reproduction when images and configs are versioned.
 
-### 11.2. Container không làm môi trường giống hệt
+### 11.2. Containers Do Not Make Environments Identical
 
-Vẫn có khác biệt ở:
+Differences still remain across:
 
-- Kernel và hệ điều hành host.
-- Kiến trúc CPU và hỗ trợ instruction set.
-- Network, DNS, proxy và certificate.
-- CPU/RAM/disk limit.
-- Volume mount và quyền file.
-- Secret, biến môi trường và cấu hình runtime.
-- Dịch vụ ngoài container.
+- Host kernels and operating systems.
+- CPU architectures and instruction sets.
+- Networking, DNS, proxies, and certificates.
+- CPU/RAM/disk limits.
+- Volume mounts and file permissions.
+- Runtime secrets, environment variables, and configuration.
+- Services outside the container.
 
-Vì vậy, container giảm một số nguồn khác biệt nhưng không loại bỏ nhu cầu đối chiếu.
+Containers eliminate several drift sources without removing the need for alignment checks.
 
-### 11.3. Cố định image và phiên bản
+### 11.3. Pin Images and Versions
 
-Dùng image có version rõ ràng; với môi trường cần tái lập cao, cân nhắc pin theo digest. Tránh dùng tag thay đổi liên tục như `latest` cho pipeline quan trọng nếu không có cơ chế kiểm soát cập nhật.
+Use explicitly versioned images; for strict reproducibility, pin by digest. Avoid floating tags like `latest` in critical pipelines without controlled update governance.
 
-### 11.4. Dùng cùng cấu hình container cục bộ và CI
+### 11.4. Share Container Configs Between Local and CI
 
-Nếu dự án cung cấp Dockerfile hoặc dev container, dùng cùng image và cách mount/cấu hình phù hợp khi tái hiện lỗi. Không đưa secret vào image hoặc layer build. Cấp secret lúc chạy qua cơ chế an toàn.
+When projects provide Dockerfiles or dev containers, use matching images, mounts, and configs when reproducing bugs. Never bake secrets into images or build layers—inject secrets securely at runtime.
 
-## 12. Quy trình tái hiện lỗi CI ở máy cục bộ
+## 12. Process for Reproducing CI Failures Locally
 
-Khi test thất bại ở CI nhưng đạt cục bộ, cần tái hiện theo thứ tự để tránh thay đổi nhiều yếu tố cùng lúc.
+When a test fails on CI yet passes locally, reproduce methodically without changing multiple variables at once.
 
-### 12.1. Bảo toàn bằng chứng CI
+### 12.1. Preserve CI Evidence
 
-Thu thập:
+Gather:
 
-- Commit SHA và trạng thái checkout.
-- Lệnh/task/profile và danh sách test thực thi.
-- Runtime, build tool, OS và image.
-- Cấu hình không nhạy cảm và tên biến bắt buộc.
-- Mã định danh dữ liệu, migration và seed.
-- Số worker, timeout, retry và thời gian chạy.
-- Log test, log ứng dụng, trace, screenshot và artifact.
-- Trạng thái phụ thuộc, quota và tài nguyên runner.
+- Commit SHA and checkout state.
+- Command/task/profile and executed test list.
+- Runtime, build tool, OS, and image.
+- Non-sensitive configuration and mandatory variable names.
+- Data identifiers, migrations, and seeds.
+- Worker counts, timeouts, retries, and execution duration.
+- Test logs, application logs, traces, screenshots, and artifacts.
+- Dependency health, quotas, and runner resource metrics.
 
-Không bắt đầu bằng việc chạy lại mà chưa lưu log của lần thất bại đầu tiên. Lần chạy sau có thể không tái hiện được trạng thái ban đầu.
+Never start by re-running before saving attempt 1 logs. Reruns may fail to reproduce initial conditions.
 
-### 12.2. Checkout đúng revision
+### 12.2. Check Out the Exact Revision
 
-Đảm bảo máy cục bộ đang kiểm tra đúng commit CI đã chạy. Tránh vô tình dùng thay đổi chưa commit hoặc dependency được resolve khác. Nếu working tree có thay đổi, ghi nhận chúng và tái hiện trên checkout sạch khi phù hợp.
+Ensure local work inspects the exact commit CI ran. Avoid uncommitted edits or differently resolved dependencies. If local changes exist, stash or reproduce on a clean checkout as appropriate.
 
-### 12.3. Chạy đúng lệnh và bộ lọc
+### 12.3. Run the Exact Command and Filters
 
-Chạy cùng task, profile, tag, system property và mức song song. Nếu CI chạy toàn suite, sau khi chạy test đơn lẻ hãy chạy nhóm và suite để tìm tương tác.
+Match task, profile, tags, system properties, and concurrency. If CI runs the full suite, run the group and full suite after running standalone to catch cross-test interactions.
 
-### 12.4. Mô phỏng điều kiện CI từng bước
+### 12.4. Simulate CI Conditions Step by Step
 
-Ưu tiên so sánh từng nhóm:
+Change one group at a time:
 
-1. Dùng cùng JDK và build wrapper.
-2. Dùng cùng dependency và lockfile.
-3. Dùng cùng profile, biến môi trường và feature flag không nhạy cảm.
-4. Dùng database/container và seed tương đương.
-5. Cố định locale, timezone và encoding nếu có liên quan.
-6. Chạy với cùng số worker và timeout.
-7. Dùng container/image giống CI nếu có.
-8. Kiểm tra mạng, sandbox và quota bằng endpoint thử nghiệm.
+1. Match JDK and build wrapper.
+2. Match dependencies and lockfiles.
+3. Match profile, non-sensitive env vars, and feature flags.
+4. Use equivalent databases/containers and seeds.
+5. Pin locale, timezone, and encoding if relevant.
+6. Match worker counts and timeouts.
+7. Run inside the CI container/image if available.
+8. Verify networking, sandboxes, and quotas against test endpoints.
 
-Thay đổi từng yếu tố giúp xác định khác biệt nào có liên quan. Nếu thay đồng thời JDK, database và số worker, kết quả có thể đạt nhưng không biết yếu tố nào đã khắc phục lỗi.
+Varying one factor at a time isolates which difference matters. Changing JDK, database, and workers together may turn the test green without revealing what fixed it.
 
-### 12.5. Tái hiện trên runner hoặc image tương đương
+### 12.5. Reproduce on Equivalent Runners or Images
 
-Nếu có thể, chạy cùng container hoặc runner image trong môi trường cục bộ. Nếu không thể tái hiện vì runner có quyền hoặc mạng đặc thù, tạo một job chẩn đoán trong CI với log bổ sung và phạm vi nhỏ. Không mở quyền hoặc in secret chỉ để chẩn đoán.
+Whenever possible, run the exact CI container or runner image locally. If failures depend on runner-specific networking or permissions, create a tightly scoped diagnostic CI job with extra logging—without loosening permissions or printing secrets.
 
-### 12.6. Xác nhận nguyên nhân và thêm kiểm soát
+### 12.6. Confirm Root Cause and Add Controls
 
-Sau khi tìm ra nguyên nhân:
+Once found:
 
-- Sửa mã, test, cấu hình hoặc pipeline ở đúng nơi.
-- Thêm test hồi quy cho điều kiện từng gây lỗi nếu phù hợp.
-- Giữ lại log hoặc bằng chứng cần thiết.
-- Chạy lại trên điều kiện đã gây lỗi và trên suite liên quan.
-- Kiểm tra không làm yếu cổng chất lượng hoặc che lỗi bằng retry.
+- Fix code, tests, configuration, or pipeline at the true source.
+- Add regression tests for the triggering condition where suitable.
+- Retain necessary logs or evidence.
+- Re-verify under triggering conditions and across related suites.
+- Confirm quality gates were not weakened or faults masked by retries.
 
-## 13. Phân loại lỗi theo nguồn gốc
+## 13. Classifying Failures by Origin
 
-Không phải mọi lỗi chỉ xuất hiện ở CI đều là lỗi CI. Cần phân loại dựa trên bằng chứng.
+Not every CI-only failure is a CI bug. Classify from evidence.
 
-| Nhóm | Dấu hiệu thường gặp | Hướng điều tra |
+| Category | Common Signs | Investigation Direction |
 |---|---|---|
-| Lỗi sản phẩm | Kết quả nghiệp vụ sai, có thể tái hiện khi điều kiện kích hoạt xuất hiện | Kiểm tra logic, dữ liệu, trace và yêu cầu |
-| Lỗi test | Assertion, setup, cleanup hoặc locator sai | Review mã test và oracle |
-| Lỗi cấu hình | Profile, endpoint, feature flag hoặc biến bắt buộc khác | So sánh cấu hình và kiểm tra giá trị mặc định |
-| Lỗi dữ liệu | Thiếu seed, dữ liệu trùng, migration hoặc trạng thái cũ | Tạo môi trường sạch và xác minh setup |
-| Lỗi hạ tầng | Runner, mạng, DNS, disk, CPU hoặc dịch vụ không sẵn sàng | Kiểm tra trạng thái nền tảng và health check |
-| Lỗi tương thích | Khác OS, runtime, charset, timezone hoặc filesystem | Tái hiện trên ma trận và chuẩn hóa API sử dụng |
-| Flaky/race condition | Kết quả thay đổi theo thời điểm, thứ tự hoặc song song | Lưu attempt, seed, worker và timeline |
-| Lỗi pipeline | Sai lệnh, bước bị bỏ qua, artifact thiếu hoặc thứ tự job sai | Kiểm tra cấu hình workflow và dependency giữa job |
+| Product defect | Wrong business outcome, reproducible under triggering conditions | Inspect logic, data, traces, and requirements |
+| Test defect | Broken assertion, setup, cleanup, or locator | Review test code and oracle |
+| Configuration error | Differing profile, endpoint, feature flag, or missing mandatory var | Compare configs and check defaults |
+| Data error | Missing seeds, duplicate data, migration, or stale state | Spin up clean environment and verify setup |
+| Infrastructure failure | Runner, network, DNS, disk, CPU, or backing service unavailable | Check platform status and health checks |
+| Compatibility defect | OS, runtime, charset, timezone, or filesystem mismatch | Reproduce on matrix and standardize APIs |
+| Flaky / race condition | Outcome shifts with timing, ordering, or concurrency | Preserve attempts, seeds, workers, and timelines |
+| Pipeline error | Wrong command, skipped step, missing artifact, or bad job order | Audit workflow config and job dependencies |
 
-Một lỗi có thể thuộc nhiều nhóm. Ví dụ, test thiếu cleanup là lỗi test và có thể tạo ra lỗi dữ liệu ở job kế tiếp. Ghi nhận nguyên nhân gốc và các yếu tố góp phần, tránh chỉ gắn nhãn chung “CI flaky”.
+Failures can span categories. A missing test cleanup is a test defect that triggers data errors in the next job. Log both root cause and contributing factors instead of slapping on a generic "CI flaky" label.
 
-## 14. Thiết kế pipeline hỗ trợ đối chiếu
+## 14. Designing Pipelines That Support Parity Checks
 
-Pipeline nên tạo điều kiện tái lập và cung cấp đủ bằng chứng khi thất bại.
+Pipelines should ease reproduction and emit sufficient diagnostic evidence on failure.
 
-### 14.1. Khai báo môi trường tường minh
+### 14.1. Declare Environments Explicitly
 
-Khai báo phiên bản runtime, image, build tool, profile, biến bắt buộc, timezone và locale nếu chúng ảnh hưởng kết quả. Tránh phụ thuộc giá trị mặc định của runner.
+Declare runtime versions, images, build tools, profiles, required variables, timezones, and locales wherever they affect results. Avoid relying on implicit runner defaults.
 
-### 14.2. Kiểm tra trước khi chạy test
+### 14.2. Run Preflight Checks Before Tests
 
-Thực hiện preflight phù hợp:
+Include suitable preflight checks:
 
-- Xác nhận runtime và build tool đúng phiên bản.
-- Kiểm tra biến cấu hình bắt buộc có tồn tại.
-- Xác minh endpoint thử nghiệm và health check.
-- Xác minh database đã migration và seed.
-- Kiểm tra quyền thư mục và dung lượng cần thiết.
-- Ghi nhận số worker và giới hạn tài nguyên.
+- Confirm runtime and build tool versions.
+- Check presence of mandatory config variables.
+- Verify test endpoints and health checks.
+- Confirm databases are migrated and seeded.
+- Verify directory permissions and required disk space.
+- Log worker counts and resource caps.
 
-Preflight nên thất bại với thông báo có thể hành động nếu điều kiện bắt buộc thiếu. Không in giá trị secret.
+Preflight steps should fail with actionable messages if prerequisites are missing—without printing secrets.
 
-### 14.3. Giữ lệnh chạy nhất quán
+### 14.3. Keep Execution Commands Consistent
 
-Pipeline nên gọi wrapper hoặc script version-controlled của dự án. Các tham số khác nhau theo môi trường cần được khai báo có chủ đích và ghi nhận.
+Pipelines should invoke version-controlled wrappers or project scripts. Intentional per-environment flag variations should be declared explicitly and logged.
 
-### 14.4. Lưu báo cáo và artifact
+### 14.4. Preserve Reports and Artifacts
 
-Tùy tầng kiểm thử, lưu:
+Depending on test layer, store:
 
-- Báo cáo test có trạng thái từng test.
-- Log build và log ứng dụng đã làm sạch.
-- Trace, screenshot hoặc video khi cần.
-- Mã commit, phiên bản image và runtime.
-- Mã dataset/seed và migration version.
-- Thời gian chạy, số lần retry và nguyên nhân retry.
-- Kết quả preflight và trạng thái phụ thuộc.
+- Test reports showing per-test statuses.
+- Scrubbed build and application logs.
+- Traces, screenshots, or videos as needed.
+- Commit SHA, image, and runtime versions.
+- Dataset/seed IDs and migration versions.
+- Execution durations, retry counts, and retry reasons.
+- Preflight outcomes and dependency health.
 
-Đặt thời hạn lưu và quyền truy cập phù hợp. Artifact có thể chứa dữ liệu nhạy cảm; cần lọc hoặc bảo vệ trước khi tải lên.
+Set appropriate retention and access controls. Filter or secure artifacts before upload if they may contain sensitive data.
 
-### 14.5. Không che thất bại bằng retry vô hạn
+### 14.5. Do Not Hide Failures with Infinite Retries
 
-Retry có thể phù hợp với lỗi hạ tầng tạm thời được xác định. Pipeline phải giữ kết quả lần đầu, giới hạn số lần và phân loại trạng thái cuối. Không chuyển một test thất bại thành đạt sạch chỉ vì một lần chạy lại tình cờ thành công.
+Retries fit clearly defined transient infrastructure errors. Pipelines must retain attempt 1 results, cap retry counts, and classify final states properly. Never convert a failing test into a clean pass just because a rerun happened to succeed.
 
-## 15. Ví dụ cấu hình pipeline có preflight và artifact
+## 15. Example Pipeline Configuration with Preflight and Artifacts
 
-Đoạn YAML dưới đây là ví dụ khái niệm, không gắn với một nhà cung cấp CI cụ thể. Tên trường và cú pháp cần điều chỉnh theo nền tảng thực tế.
+The YAML below is a conceptual illustration, independent of any specific CI vendor. Adjust field names and syntax to your actual platform.
 
 ```yaml
 test-job:
@@ -572,11 +572,11 @@ test-job:
           - build/test-results/
 ```
 
-Ví dụ nhấn mạnh ba điểm: môi trường được khai báo, preflight chạy trước test và báo cáo được lưu kể cả khi test thất bại. Trong cấu hình thật, cần bảo đảm image được pin theo chính sách, secret được cấp an toàn và artifact không chứa dữ liệu nhạy cảm.
+This example highlights three points: explicit environment declaration, preflight validation before tests, and artifact publication even on failure. In real setups, pin images per policy, inject secrets safely, and keep sensitive data out of artifacts.
 
-### 15.1. Ví dụ preflight Java
+### 15.1. Java Preflight Example
 
-Có thể ghi nhận phiên bản runtime mà không tiết lộ bí mật:
+Record runtime versions without exposing secrets:
 
 ```bash
 java -version
@@ -584,128 +584,128 @@ java -version
 git rev-parse HEAD
 ```
 
-Với thông tin môi trường, chỉ ghi các biến không nhạy cảm đã được phê duyệt. Không dùng `env`, `printenv` hoặc lệnh dump toàn bộ cấu hình trong job có secret.
+For environment metadata, log only approved non-sensitive variables. Never run `env`, `printenv`, or full config dumps inside jobs holding secrets.
 
-### 15.2. Lưu trạng thái phụ thuộc
+### 15.2. Recording Dependency Status
 
-Preflight có thể kiểm tra health endpoint, truy vấn phiên bản database hoặc xác minh migration state. Nên lưu kết quả ngắn gọn như “database ready”, phiên bản schema và endpoint alias, thay vì log toàn bộ response chứa dữ liệu nhạy cảm.
+Preflight checks can hit health endpoints, query database versions, or inspect migration states. Log concise summaries like "database ready," schema version, and endpoint aliases instead of dumping raw responses containing sensitive payloads.
 
-## 16. Ví dụ điều tra: test chỉ thất bại trên Linux runner
+## 16. Investigation Example: Test Failing Only on Linux Runners
 
-Giả sử test đọc fixture `TestData/Customer.json` đạt trên máy Windows nhưng thất bại ở CI Linux với lỗi không tìm thấy file.
+Suppose a test reading fixture `TestData/Customer.json` passes on Windows yet fails on CI Linux with a file-not-found error.
 
-### 16.1. Thu thập bằng chứng
+### 16.1. Collect Evidence
 
-- Cùng commit và cùng test class.
-- Máy cục bộ dùng Windows; runner dùng Linux.
-- Fixture trong repository có tên `testdata/customer.json`.
-- Test tham chiếu `TestData/Customer.json`.
+- Identical commit and test class.
+- Local machine runs Windows; CI runner runs Linux.
+- The repository fixture is named `testdata/customer.json`.
+- The test references `TestData/Customer.json`.
 
-### 16.2. Xác định khác biệt có ý nghĩa
+### 16.2. Identify the Meaningful Difference
 
-Filesystem trên môi trường cục bộ có thể không phân biệt chữ hoa/chữ thường, còn filesystem Linux thông thường phân biệt. Vì vậy, đường dẫn sai vẫn hoạt động trên máy Windows nhưng không tìm thấy file ở CI.
+Local filesystems may be case-insensitive, whereas standard Linux filesystems are case-sensitive. Thus the mismatched path resolves on Windows yet fails on CI.
 
-### 16.3. Sửa và xác minh
+### 16.3. Fix and Verify
 
-Sửa đường dẫn trong test hoặc đổi tên resource để thống nhất chính xác. Chạy lại trên Windows và Linux. Nếu dự án hỗ trợ cả hai hệ điều hành, giữ test trong ma trận CI để ngăn lỗi quay lại.
+Fix the test path or rename the resource to match exactly. Re-run on both Windows and Linux. If both OSes are supported, retain both in the CI matrix to prevent regressions.
 
-Ví dụ khác: test chỉ thất bại khi chạy song song có thể do hai worker ghi cùng một file tạm. Cách xử lý là tạo thư mục riêng theo test/run, không phải chỉ giảm số worker mãi mãi.
+Another example: a test failing only in parallel might stem from two workers writing the same temp file. The fix is per-test/run temp directories—not permanently capping workers.
 
-## 17. Duy trì mức tương đồng phù hợp
+## 17. Maintaining Appropriate Parity
 
-Môi trường cục bộ và CI không cần giống nhau ở mọi thuộc tính. Cần quyết định yếu tố nào phải thống nhất, yếu tố nào cần kiểm tra đa dạng và yếu tố nào được phép khác.
+Local and CI environments do not need to match on every attribute. Decide what must be standardized, what needs intentional diversity, and what can safely differ.
 
-### 17.1. Thống nhất các yếu tố ảnh hưởng đến kết quả
+### 17.1. Standardize Factors Affecting Determinism
 
-Thường nên chuẩn hóa:
+Typically standardize:
 
-- Phiên bản runtime và build tool.
-- Dependency và cách resolve.
-- Lệnh, task, profile và tham số test.
-- Encoding và cấu hình locale/timezone khi không phải mục tiêu kiểm tra.
-- Migration và cách tạo dữ liệu.
-- Cấu hình dịch vụ phụ thuộc cần thiết.
-- Quy tắc timeout, retry và cách thu thập kết quả.
+- Runtime and build tool versions.
+- Dependencies and resolution behavior.
+- Commands, tasks, profiles, and test flags.
+- Encoding and locale/timezone settings when not under test.
+- Migrations and dataset creation.
+- Required backing-service configurations.
+- Timeout, retry, and result-collection rules.
 
-### 17.2. Kiểm tra đa dạng có chủ đích
+### 17.2. Test Diversity Intentionally
 
-Một số yếu tố cần được kiểm tra trên nhiều cấu hình:
+Certain dimensions belong across multiple configurations:
 
-- Hệ điều hành và kiến trúc CPU được hỗ trợ.
-- Phiên bản runtime được hỗ trợ.
-- Locale và timezone thuộc phạm vi sản phẩm.
-- Browser, thiết bị hoặc độ phân giải.
-- Mức song song và tải.
-- Phiên bản database hoặc broker trong ma trận tương thích.
+- Supported operating systems and CPU architectures.
+- Supported runtime versions.
+- Product-supported locales and timezones.
+- Browsers, devices, or viewport resolutions.
+- Concurrency levels and load profiles.
+- Database or broker versions in the compatibility matrix.
 
-Đưa các biến thể này vào ma trận CI rõ ràng. Không nên vô tình thay đổi môi trường giữa các lần chạy mà không ghi nhận.
+Place these variants explicitly inside a CI matrix rather than letting environments shift silently between runs.
 
-### 17.3. Tạo môi trường phát triển có thể tái lập
+### 17.3. Build Reproducible Development Environments
 
-Các lựa chọn gồm dev container, Docker Compose, script bootstrap, wrapper build và tài liệu setup. Mục tiêu là giúp lập trình viên tạo môi trường đủ gần với CI mà không cần sao chép toàn bộ hạ tầng sản xuất.
+Options include dev containers, Docker Compose, bootstrap scripts, build wrappers, and setup docs. The goal is letting developers approximate CI locally without replicating full production infrastructure.
 
-Mọi công cụ bootstrap cần kiểm tra phiên bản, xử lý lỗi rõ và không tự tải hoặc thực thi script không đáng tin cậy. Secret phải được cấp riêng qua cơ chế an toàn.
+Bootstrap scripts must pin versions, handle errors clearly, and avoid downloading or running untrusted scripts. Inject secrets separately through secure mechanisms.
 
-### 17.4. Rà soát khi pipeline thay đổi
+### 17.4. Re-Evaluate When Pipelines Change
 
-Khi thay runner image, JDK, build plugin, mức song song hoặc cache strategy, cần xem đó là thay đổi môi trường có thể ảnh hưởng kết quả test. Chạy tập kiểm tra đại diện, so sánh báo cáo và cập nhật tài liệu.
+Changing runner images, JDKs, build plugins, concurrency levels, or cache strategies constitutes an environment change that can alter test outcomes. Run representative checks, compare reports, and update docs.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Pitfalls
 
-### 18.1. Cho rằng CI luôn sai khi cục bộ đạt
+### 18.1. Assuming CI Is Always Wrong When Local Passes
 
-CI có thể đang phát hiện lỗi thực do môi trường sạch, quyền chặt hơn hoặc chạy song song. Hãy tái hiện và phân loại trước khi bỏ qua kết quả.
+CI may be exposing genuine bugs via clean environments, tighter permissions, or parallel execution. Reproduce and classify before dismissing results.
 
-### 18.2. Chỉ chạy test thất bại riêng lẻ
+### 18.2. Running Only the Failing Test in Isolation
 
-Test riêng lẻ có thể đạt vì không còn tương tác với test khác. Cần chạy nhóm và suite với mức song song tương đương CI.
+Isolated tests may pass once separated from cross-test interactions. Run the surrounding group and full suite matching CI concurrency.
 
-### 18.3. Dùng cache hoặc dữ liệu cục bộ mà không nhận biết
+### 18.3. Unknowingly Relying on Local Caches or State
 
-Cache và trạng thái cũ có thể che thiếu bước setup. Kiểm tra trên checkout sạch và môi trường dữ liệu mới.
+Local caches and stale state mask missing setup steps. Verify on a clean checkout with fresh data.
 
-### 18.4. In toàn bộ biến môi trường để chẩn đoán
+### 18.4. Dumping All Environment Variables for Debugging
 
-Log có thể làm lộ token, mật khẩu hoặc dữ liệu cá nhân. Chỉ ghi tên biến, trạng thái tồn tại và giá trị không nhạy cảm đã được phê duyệt.
+Logs can leak tokens, passwords, or personal data. Record only variable names, presence, and approved non-sensitive values.
 
-### 18.5. Tăng timeout để che nguyên nhân
+### 18.5. Raising Timeouts to Mask Root Causes
 
-Timeout dài hơn có thể làm pipeline chậm mà không sửa race condition, deadlock hoặc service không sẵn sàng. Chờ điều kiện quan sát được và xác định giới hạn hợp lý.
+Longer timeouts slow pipelines without fixing race conditions, deadlocks, or unready services. Await observable conditions within sensible bounds.
 
-### 18.6. Cố làm môi trường giống hệt mà bỏ qua ma trận tương thích
+### 18.6. Chasing Identical Environments While Dropping Compatibility Matrices
 
-Nếu sản phẩm cần chạy trên nhiều hệ điều hành hoặc runtime, chỉ dùng một image duy nhất có thể bỏ sót lỗi tương thích. Chuẩn hóa phần cần ổn định và kiểm tra biến thể theo ma trận.
+If a product targets multiple OSes or runtimes, running a single image misses compatibility regressions. Standardize stable baselines while testing supported variations via matrices.
 
-### 18.7. Retry cho đến khi đạt
+### 18.7. Retrying Until Green
 
-Retry không giới hạn che mất lần thất bại đầu tiên và có thể bỏ sót lỗi hiếm. Giữ lịch sử từng attempt và giới hạn retry theo loại lỗi.
+Unbounded retries hide attempt 1 failures and overlook rare bugs. Preserve attempt histories and restrict retries by failure category.
 
-### 18.8. Không ghi nhận phần chưa kiểm tra
+### 18.8. Failing to Report Untested Scope
 
-Nếu CI bỏ qua integration test do sandbox không sẵn sàng, báo cáo phải ghi rõ trạng thái blocked và rủi ro còn lại. Không báo cáo toàn bộ suite đạt khi một phần chưa chạy.
+If CI skips integration tests because a sandbox is unavailable, reports must mark `blocked` and residual risk explicitly. Never report full-suite pass when slices never ran.
 
-## 19. Danh sách rà soát khi đối chiếu cục bộ và CI
+## 19. Checklist for Comparing Local and CI Conditions
 
-Khi một test có kết quả khác nhau, hãy kiểm tra:
+When a test produces differing results, check:
 
-- [ ] Cùng commit và trạng thái mã nguồn sạch.
-- [ ] Cùng lệnh, task, profile và phạm vi test.
-- [ ] Cùng phiên bản runtime, build tool và dependency.
-- [ ] Hệ điều hành, kiến trúc và filesystem được ghi nhận.
-- [ ] Cấu hình và feature flag liên quan được so sánh mà không lộ secret.
-- [ ] Locale, timezone, encoding và clock được kiểm soát khi cần.
-- [ ] Database, schema, migration, seed và trạng thái dữ liệu tương đương.
-- [ ] Endpoint, credential scope, network, DNS, TLS và quota được xác minh.
-- [ ] Quyền file, thư mục làm việc và tài nguyên runner được xem xét.
-- [ ] Số worker, mức song song, timeout và retry được đối chiếu.
-- [ ] Cache và workspace cũ không che bước setup thiếu.
-- [ ] Log, trace, báo cáo và artifact của lần thất bại đầu tiên được lưu.
-- [ ] Lỗi được phân loại theo sản phẩm, test, cấu hình, dữ liệu, hạ tầng hoặc pipeline.
-- [ ] Nguyên nhân đã xác minh được sửa và có test hồi quy phù hợp.
-- [ ] Các khác biệt có chủ đích được ghi trong ma trận môi trường.
+- [ ] Identical commit and clean source state.
+- [ ] Identical command, task, profile, and test scope.
+- [ ] Identical runtime, build tool, and dependency versions.
+- [ ] Operating system, architecture, and filesystem noted.
+- [ ] Relevant config and feature flags compared without exposing secrets.
+- [ ] Locale, timezone, encoding, and clocks controlled where needed.
+- [ ] Equivalent database, schema, migrations, seeds, and data state.
+- [ ] Endpoints, credential scopes, networking, DNS, TLS, and quotas verified.
+- [ ] File permissions, working directories, and runner resources reviewed.
+- [ ] Worker counts, parallelism, timeouts, and retries compared.
+- [ ] Caches and reused workspaces do not mask missing setup steps.
+- [ ] Attempt 1 logs, traces, reports, and artifacts preserved.
+- [ ] Failure classified by product, test, config, data, infrastructure, or pipeline.
+- [ ] Verified root cause fixed with appropriate regression coverage.
+- [ ] Intentional differences captured in the environment matrix.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Đối chiếu điều kiện chạy cục bộ với CI giúp nhóm hiểu vì sao cùng một thay đổi có thể tạo kết quả khác nhau và làm cho kiểm thử có thể tái lập. Cần so sánh revision, lệnh chạy, runtime, dependency, cấu hình, dữ liệu, hệ điều hành, thời gian, quyền, mạng, tài nguyên và mức song song theo mục tiêu test.
+Aligning local conditions with CI helps teams understand why identical changes yield differing outcomes and makes testing reproducible. Compare revisions, commands, runtimes, dependencies, configuration, data, operating systems, clocks, permissions, networking, resources, and concurrency according to test goals.
 
-Khi CI thất bại, hãy bảo toàn bằng chứng lần đầu, tái hiện đúng revision và thay đổi từng yếu tố có kiểm soát. Chuẩn hóa những điều kiện cần ổn định; dùng ma trận để kiểm tra những khác biệt là yêu cầu tương thích; và giữ cấu hình, dữ liệu cùng secret trong cơ chế quản lý phù hợp. Một pipeline tốt không chỉ chạy test mà còn ghi lại đủ ngữ cảnh để người phát triển hiểu kết quả, xác định nguyên nhân và sửa lỗi mà không che giấu tín hiệu chất lượng.
+When CI fails, preserve first-attempt evidence, reproduce on the exact revision, and vary one factor at a time under control. Standardize factors needing stability; use matrices to test intentional compatibility variations; and manage configs, data, and secrets through secure mechanisms. A strong pipeline does more than run tests—it records enough context for developers to understand results, isolate root causes, and fix bugs without masking quality signals.

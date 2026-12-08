@@ -1,10 +1,10 @@
-# Mô tả schema
+# Schema Description
 
-Trong một hệ thống sử dụng ngôn ngữ miền đặc thù (Domain-Specific Language — DSL) để định nghĩa API và dữ liệu, các thành phần cần một cách thống nhất để mô tả hình dạng, kiểu, ý nghĩa và quy tắc của dữ liệu được trao đổi. Một request API có thể chứa mã khách hàng, số tiền, thời điểm tạo và danh sách mặt hàng; một response có thể chứa trạng thái, kết quả và thông tin phân trang. Nếu mỗi service tự hiểu các trường theo cách riêng, hệ thống dễ phát sinh sai lệch: cùng một trường nhưng khác kiểu, trường bắt buộc ở service này lại tùy chọn ở service khác, hoặc một thay đổi nhỏ làm hỏng consumer đã triển khai.
+In a system using a Domain-Specific Language (DSL) to define APIs and data, components need a unified way to describe the shape, types, meaning, and rules of exchanged data. An API request might contain a customer ID, an amount, a creation timestamp, and a list of items; a response might contain status, results, and pagination information. If each service interprets fields in its own way, discrepancies easily arise: the same field having different types, a field required in one service being optional in another, or a small change breaking a deployed consumer.
 
-**Mô tả schema** (*schema description*) là việc khai báo có cấu trúc dữ liệu được phép có hình dạng nào, gồm những trường gì, kiểu dữ liệu ra sao, trường nào bắt buộc, các ràng buộc nào phải thỏa mãn, những quan hệ nào tồn tại và cách dữ liệu được biểu diễn khi lưu trữ hoặc truyền qua API. Schema có thể đóng vai trò như một hợp đồng giữa producer và consumer, giữa ứng dụng và database, hoặc giữa các thành phần trong một DSL.
+**Schema description** is the structured declaration of what shape data is allowed to have, what fields it contains, what data types they have, which fields are required, what constraints must be satisfied, what relationships exist, and how the data is represented when stored or transmitted over an API. A schema can serve as a contract between producer and consumer, between an application and a database, or between components within a DSL.
 
-Ví dụ, một schema cho đơn hàng có thể mô tả:
+For example, a schema for an order can describe:
 
 ~~~text
 schema Order {
@@ -19,31 +19,31 @@ schema Order {
 }
 ~~~
 
-Khai báo này cho biết một Order có định danh, khách hàng, thời điểm tạo, tiền tệ, tổng tiền, trạng thái, ít nhất một mặt hàng và một ghi chú tùy chọn. Validator có thể dùng schema để kiểm tra dữ liệu; API tool có thể dùng nó để sinh tài liệu; code generator có thể tạo Java record hoặc DTO; database mapper có thể ánh xạ field sang cột; và editor DSL có thể cung cấp completion theo kiểu trường.
+This declaration states that an Order has an identifier, a customer, a creation timestamp, a currency, a total amount, a status, at least one item, and an optional note. Validators can use the schema to check data; API tools can use it to generate documentation; code generators can produce Java records or DTOs; database mappers can map fields to columns; and DSL editors can provide completion based on field types.
 
-Schema không chỉ là danh sách field. Nó còn có semantics: Decimal khác Float; null khác missing; một identifier khác chuỗi tùy ý; reference khác nested object; một enum có tập giá trị hữu hạn; một field có thể read-only hoặc chỉ xuất hiện trong response; một constraint có thể phụ thuộc nhiều field. Mô tả schema tốt phải làm rõ cả cấu trúc lẫn ý nghĩa này.
+A schema is not just a list of fields. It also has semantics: Decimal differs from Float; null differs from missing; an identifier differs from an arbitrary string; a reference differs from a nested object; an enum has a finite set of values; a field may be read-only or appear only in responses; a constraint may depend on multiple fields. A good schema description must make both this structure and meaning explicit.
 
-## 1. Schema là gì?
+## 1. What is a Schema?
 
-Schema là mô hình khai báo mô tả cấu trúc và quy tắc của một tập dữ liệu. Nó xác định những giá trị nào được xem là hợp lệ trong một ngữ cảnh cụ thể.
+A schema is a declarative model describing the structure and rules of a dataset. It defines which values are considered valid in a specific context.
 
-Một schema thường mô tả:
+A schema typically describes:
 
-- Tên và định danh của kiểu dữ liệu.
-- Các field hoặc property.
-- Kiểu dữ liệu của từng field.
-- Cardinality: một giá trị, tùy chọn hay danh sách nhiều giá trị.
-- Requiredness, nullability, default và computed behavior.
-- Constraint như độ dài, miền số, pattern hoặc quan hệ giữa các field.
-- Reference tới schema hoặc entity khác.
-- Metadata như mô tả, ví dụ, deprecation và sensitivity.
-- Quy tắc serialization và versioning nếu schema được dùng làm hợp đồng trao đổi.
+- The name and identifier of the data type.
+- Fields or properties.
+- The data type of each field.
+- Cardinality: a single value, optional, or a list of multiple values.
+- Requiredness, nullability, default, and computed behavior.
+- Constraints such as length, numeric range, pattern, or relationships between fields.
+- References to other schemas or entities.
+- Metadata such as description, examples, deprecation, and sensitivity.
+- Serialization and versioning rules if the schema is used as an exchange contract.
 
-### Schema và data instance
+### Schema and data instance
 
-Schema mô tả loại dữ liệu; instance là một giá trị cụ thể tuân theo schema.
+A schema describes the kind of data; an instance is a concrete value conforming to the schema.
 
-Ví dụ schema:
+Schema example:
 
 ~~~text
 schema Customer {
@@ -53,7 +53,7 @@ schema Customer {
 }
 ~~~
 
-Instance minh họa:
+Illustrative instance:
 
 ~~~json
 {
@@ -63,73 +63,73 @@ Instance minh họa:
 }
 ~~~
 
-Schema có thể được dùng để kiểm tra nhiều instance. Một instance không trở thành schema chỉ vì nó có đủ các field; schema còn định nghĩa kiểu, constraint và semantics của các field đó.
+A schema can be used to validate many instances. An instance does not become a schema merely because it contains all the fields; a schema also defines the types, constraints, and semantics of those fields.
 
-### Schema và type
+### Schema and type
 
-Type trả lời câu hỏi một giá trị thuộc loại nào, ví dụ Integer, String, Order hoặc Instant. Schema thường kết hợp nhiều type và quy tắc để mô tả một cấu trúc hoàn chỉnh. Trong một DSL, type system có thể là nền tảng để xây schema language.
+A type answers the question of what kind a value belongs to, such as Integer, String, Order, or Instant. A schema typically combines multiple types and rules to describe a complete structure. In a DSL, a type system can serve as the foundation for building a schema language.
 
-### Schema và contract
+### Schema and contract
 
-Contract mô tả thỏa thuận giữa các thành phần. Schema thường là phần cấu trúc quan trọng của contract, nhưng contract API còn có method, path, authentication, status code, error behavior, pagination, idempotency và các quy tắc vận hành khác. Có schema request/response mà chưa có toàn bộ API contract.
+A contract describes the agreement between components. A schema is often an important structural part of a contract, but an API contract also includes method, path, authentication, status codes, error behavior, pagination, idempotency, and other operational rules. Having request/response schemas alone does not constitute the entire API contract.
 
-## 2. Vai trò của schema trong DSL API và dữ liệu
+## 2. The Role of Schemas in API and Data DSLs
 
-Schema là điểm giao giữa nhiều phần của hệ thống.
+A schema is the intersection between many parts of a system.
 
-### Thiết kế dữ liệu
+### Data design
 
-Schema mô tả entity, record, value object, event, command và response. Nó giúp nhóm thống nhất field, kiểu và semantics trước khi viết code.
+Schemas describe entities, records, value objects, events, commands, and responses. They help teams align on fields, types, and semantics before writing code.
 
-### Thiết kế API
+### API design
 
-Request và response schema định nghĩa payload mà client gửi và server trả. Từ đó có thể sinh OpenAPI, tài liệu API, client SDK và validator.
+Request and response schemas define the payloads that clients send and servers return. From them, OpenAPI, API documentation, client SDKs, and validators can be generated.
 
-### Kiểm tra dữ liệu
+### Data validation
 
-Validator kiểm tra payload có đúng kiểu, required fields, enum, format và constraint hay không. Kiểm tra có thể diễn ra ở compile time, request boundary hoặc trước khi lưu dữ liệu.
+Validators check whether payloads have the right types, required fields, enums, formats, and constraints. Validation can happen at compile time, at the request boundary, or before storing data.
 
-### Lưu trữ
+### Storage
 
-Schema có thể ánh xạ sang relational table, document collection, columnar data hoặc binary record. Tuy nhiên, schema API và schema database không nhất thiết giống nhau vì mỗi bên phục vụ mục đích khác.
+A schema can map to relational tables, document collections, columnar data, or binary records. However, API schemas and database schemas do not necessarily have to be identical because each serves a different purpose.
 
-### Sinh mã
+### Code generation
 
-Code generator có thể tạo DTO, Java record, serializer, deserializer, mapper, database migration hoặc test fixture từ schema.
+Code generators can produce DTOs, Java records, serializers, deserializers, mappers, database migrations, or test fixtures from a schema.
 
-### Trao đổi dữ liệu
+### Data exchange
 
-Schema làm rõ cách producer và consumer hiểu payload. Schema registry có thể lưu các phiên bản và kiểm tra compatibility trước khi publish.
+Schemas clarify how producers and consumers interpret payloads. A schema registry can store versions and check compatibility before publishing.
 
-### Quản trị và governance
+### Governance
 
-Schema có thể mang owner, classification, retention, sensitivity, deprecation và lineage metadata để hỗ trợ quản trị dữ liệu.
+Schemas can carry owner, classification, retention, sensitivity, deprecation, and lineage metadata to support data governance.
 
-## 3. Các loại schema thường gặp
+## 3. Common Types of Schemas
 
-Một hệ thống có thể có nhiều loại schema cùng mô tả một miền dữ liệu ở các ranh giới khác nhau.
+A system may have multiple types of schemas describing the same data domain across different boundaries.
 
-| Loại schema | Mục đích | Ví dụ |
+| Schema type | Purpose | Example |
 |---|---|---|
-| Domain schema | Mô hình khái niệm nghiệp vụ | Order, Customer, Invoice. |
-| API request schema | Payload client gửi | CreateOrderRequest. |
-| API response schema | Payload server trả | OrderResponse. |
-| Event schema | Dữ liệu phát qua message/event bus | OrderCreated. |
-| Database schema | Bảng, cột, index và constraint | orders, order_items. |
-| Configuration schema | Cấu trúc file cấu hình | ServiceSettings. |
-| File/document schema | Cấu trúc JSON, XML hoặc tài liệu | ImportBatch. |
-| Binary schema | Cấu trúc dữ liệu nhị phân | Protocol Buffers message. |
-| Analytics schema | Cấu trúc dữ liệu phục vụ phân tích | DailySalesFact. |
+| Domain schema | Business conceptual model | Order, Customer, Invoice. |
+| API request schema | Payload sent by client | CreateOrderRequest. |
+| API response schema | Payload returned by server | OrderResponse. |
+| Event schema | Data emitted via message/event bus | OrderCreated. |
+| Database schema | Tables, columns, indexes, and constraints | orders, order_items. |
+| Configuration schema | Configuration file structure | ServiceSettings. |
+| File/document schema | JSON, XML, or document structure | ImportBatch. |
+| Binary schema | Binary data structure | Protocol Buffers message. |
+| Analytics schema | Data structure for analytics | DailySalesFact. |
 
-### Không dùng một schema cho mọi ranh giới một cách máy móc
+### Do not mechanically use one schema for every boundary
 
-Domain model có thể chứa internal field không nên công khai qua API. API response có thể gom nhiều entity hoặc đổi tên field để thuận tiện cho client. Database có thể chuẩn hóa thành nhiều bảng trong khi API trả một object lồng nhau. Event schema có thể giữ field bất biến để consumer cũ đọc được lịch sử.
+A domain model may contain internal fields that should not be exposed through an API. An API response may aggregate multiple entities or rename fields for client convenience. A database may be normalized into multiple tables while an API returns a nested object. An event schema may keep immutable fields so older consumers can read historical data.
 
-Nên xác định rõ schema nào là source of truth cho từng contract và cách mapping giữa các schema.
+It is best to clearly identify which schema is the source of truth for each contract and how mapping between schemas is performed.
 
-## 4. Thành phần cơ bản của một schema
+## 4. Basic Components of a Schema
 
-Một schema declaration thường có identity, version, field definitions và metadata.
+A schema declaration typically has identity, version, field definitions, and metadata.
 
 ~~~text
 schema Order version "2.1" {
@@ -155,35 +155,35 @@ schema Order version "2.1" {
 
 ### Schema identity
 
-Tên schema giúp người đọc nhận diện, nhưng identity ổn định nên gồm namespace hoặc URI. Ví dụ com.example.commerce.Order tránh nhầm với một schema Order ở miền khác.
+A schema name helps human readers recognize it, but a stable identity should include a namespace or URI. For example, `com.example.commerce.Order` avoids confusion with an `Order` schema in another domain.
 
 ### Version
 
-Version xác định cấu trúc và semantics của schema tại một thời điểm. Không nên giả định tên giống nhau đồng nghĩa nội dung giống nhau.
+A version identifies the structure and semantics of a schema at a point in time. One should not assume identical names imply identical contents.
 
 ### Field identity
 
-Field có thể có tên và stable ID. Nếu field được rename, stable ID hoặc migration metadata giúp phân biệt rename với xóa field cũ và thêm field mới.
+A field can have a name and a stable ID. If a field is renamed, a stable ID or migration metadata helps distinguish a rename from deleting an old field and adding a new one.
 
 ### Description
 
-Description giải thích ý nghĩa nghiệp vụ, đơn vị, nguồn dữ liệu và điều kiện sử dụng. Tên field đơn thuần thường không đủ, ví dụ amount cần biết là gross amount, net amount hay tax amount.
+A description explains business meaning, units, data sources, and usage conditions. A field name alone is often insufficient; for example, `amount` needs clarification on whether it is gross amount, net amount, or tax amount.
 
 ### Metadata
 
-Metadata có thể gồm owner, tags, classification, deprecation, source, retention, examples và generation hints. Cần phân biệt metadata ảnh hưởng semantics với metadata chỉ phục vụ tooling.
+Metadata can include owner, tags, classification, deprecation, source, retention, examples, and generation hints. Metadata that affects semantics must be distinguished from metadata intended only for tooling.
 
-## 5. Kiểu dữ liệu nguyên thủy
+## 5. Primitive Data Types
 
-Một schema language cần tập kiểu dữ liệu cơ bản rõ ràng.
+A schema language needs a clear set of basic data types.
 
 ### Boolean
 
-Boolean biểu diễn true hoặc false. Nếu dữ liệu có thể không biết hoặc chưa cung cấp, không nên ép thành false; cần phân biệt nullable/optional hoặc một kiểu tri-state theo semantics.
+Boolean represents true or false. If data may be unknown or not yet provided, it should not be coerced to false; nullable/optional or a tri-state type should be distinguished according to semantics.
 
 ### Integer
 
-Integer biểu diễn số nguyên. Schema nên xác định miền giá trị và signedness nếu format đích có giới hạn.
+Integer represents whole numbers. A schema should specify the value range and signedness if target formats have limits.
 
 ~~~text
 quantity: Integer(min = 0, max = 1000000);
@@ -193,52 +193,52 @@ sequence: Int64(min = 0);
 
 ### Decimal
 
-Decimal phù hợp với tiền tệ và giá trị cần precision xác định. Nên mô tả precision và scale thay vì dùng binary floating point một cách tùy tiện.
+Decimal is suitable for currency and values requiring exact precision. Precision and scale should be described instead of arbitrarily using binary floating point.
 
 ~~~text
 unitPrice: Decimal(precision = 18, scale = 2);
 taxRate: Decimal(precision = 7, scale = 4);
 ~~~
 
-### Float và Double
+### Float and Double
 
-Float/Double phù hợp với dữ liệu đo lường hoặc tính toán khoa học có sai số dấu phẩy động. Không nên dùng chúng cho tiền tệ nếu yêu cầu làm tròn chính xác.
+Float/Double are suitable for measurement data or scientific calculations where floating-point rounding error is acceptable. They should not be used for currency when exact rounding is required.
 
 ### String
 
-String là chuỗi ký tự. Schema có thể quy định minLength, maxLength, pattern, normalization hoặc alphabet cho phép. Cần xác định độ dài tính theo byte, UTF-16 code unit hay Unicode code point nếu giới hạn có ý nghĩa kỹ thuật.
+String is a sequence of characters. A schema can specify `minLength`, `maxLength`, `pattern`, normalization, or allowed alphabet. It is necessary to specify whether length is measured in bytes, UTF-16 code units, or Unicode code points when limits have technical significance.
 
 ### Bytes
 
-Bytes biểu diễn dữ liệu nhị phân. Khi serialize thành JSON, thường cần một encoding như Base64; schema cần ghi rõ encoding và giới hạn kích thước.
+Bytes represent binary data. When serialized to JSON, an encoding such as Base64 is typically needed; the schema must specify the encoding and size limits.
 
-### Date, Time và DateTime
+### Date, Time, and DateTime
 
-Các kiểu thời gian cần phân biệt:
-- Date: ngày lịch không kèm thời điểm.
-- LocalTime: giờ địa phương không gắn timezone.
-- LocalDateTime: ngày giờ địa phương chưa xác định offset.
-- Instant: một thời điểm trên timeline.
-- OffsetDateTime: ngày giờ kèm UTC offset.
-- ZonedDateTime: ngày giờ gắn với timezone rule set.
+Temporal types need to be distinguished:
+- Date: calendar date without a time of day.
+- LocalTime: local time without a timezone.
+- LocalDateTime: local date and time with an unspecified offset.
+- Instant: a point in time on the timeline.
+- OffsetDateTime: date and time with a UTC offset.
+- ZonedDateTime: date and time bound to a timezone rule set.
 
-Không nên dùng một kiểu String chung cho mọi trường thời gian nếu cần validation và xử lý timezone chính xác.
+A single generic String type should not be used for all temporal fields when accurate validation and timezone handling are required.
 
 ### Duration
 
-Duration biểu diễn khoảng thời gian, ví dụ timeout 30 giây hoặc SLA 4 giờ. Cần xác định đơn vị hoặc format chuẩn.
+Duration represents a span of time, such as a 30-second timeout or a 4-hour SLA. Units or a standard format must be specified.
 
 ### Identifier
 
-Identifier biểu diễn định danh theo miền. Nó có thể được serialize thành string nhưng semantics khác chuỗi tự do. Schema có thể quy định prefix, format, uniqueness scope và tính bất biến.
+Identifier represents a domain identifier. It may be serialized as a string, but its semantics differ from a free-form string. A schema can specify prefix, format, uniqueness scope, and immutability.
 
-### URI, Email, IP và các format chuyên biệt
+### URI, Email, IP, and specialized formats
 
-Các format như URI, email, IPv4/IPv6 hoặc CIDR có thể được mô tả bằng type riêng hoặc String kèm format constraint. Type riêng giúp tooling hiểu semantics tốt hơn.
+Formats such as URI, email, IPv4/IPv6, or CIDR can be described using a dedicated type or a String with a format constraint. Dedicated types help tooling understand semantics better.
 
-## 6. Kiểu tổ hợp: record, object và nested schema
+## 6. Composite Types: Record, Object, and Nested Schema
 
-Một object/record kết hợp nhiều field có tên.
+An object/record combines multiple named fields.
 
 ~~~text
 schema Address {
@@ -258,27 +258,27 @@ schema Customer {
 
 ### Nested object
 
-Nested schema biểu diễn cấu trúc sở hữu. Customer.address chứa một Address object. Nếu Address là value object không có identity riêng, nested representation thường phù hợp.
+A nested schema represents an ownership structure. `Customer.address` contains an `Address` object. If `Address` is a value object without its own identity, a nested representation is usually appropriate.
 
 ### Reusable type
 
-Nếu nhiều schema dùng chung Address, có thể định nghĩa một schema/type riêng và tham chiếu lại. Điều này giảm duplication nhưng cần quản lý version dependency.
+If multiple schemas share `Address`, a separate schema/type can be defined and referenced. This reduces duplication, though version dependencies must be managed.
 
 ### Inline schema
 
-Một object nhỏ chỉ dùng ở một vị trí có thể được khai báo inline. Cần cân nhắc khả năng tái sử dụng và cách sinh tên type.
+A small object used in only one place can be declared inline. Reusability and generated type naming should be considered.
 
-### Record với field động
+### Record with dynamic fields
 
-Một số cấu trúc có tập key không cố định, ví dụ map từ locale sang label. Schema nên dùng Map<K,V> với kiểu key/value rõ thay vì object không có quy tắc.
+Some structures have a non-fixed set of keys, such as a map from locale to label. Schemas should use `Map<K,V>` with explicit key/value types rather than an unconstrained object.
 
-## 7. Collection: list, set và map
+## 7. Collections: List, Set, and Map
 
-Collection mô tả nhiều giá trị. Cần phân biệt collection có thứ tự và không có thứ tự.
+Collections describe multiple values. Ordered and unordered collections must be distinguished.
 
 ### List
 
-List giữ thứ tự và có thể chứa phần tử trùng lặp.
+A list preserves order and can contain duplicate elements.
 
 ~~~text
 items: List<OrderItem> minItems 1 maxItems 200;
@@ -286,7 +286,7 @@ items: List<OrderItem> minItems 1 maxItems 200;
 
 ### Set
 
-Set biểu diễn tập giá trị duy nhất, không phụ thuộc thứ tự. Nếu format trao đổi không có kiểu set riêng, serializer có thể biểu diễn thành array nhưng validator cần kiểm tra uniqueness.
+A set represents a collection of unique values, independent of order. If the exchange format lacks a dedicated set type, the serializer may represent it as an array, while the validator must check uniqueness.
 
 ~~~text
 permissions: Set<Permission>;
@@ -294,32 +294,32 @@ permissions: Set<Permission>;
 
 ### Map
 
-Map ánh xạ key sang value.
+A map associates keys with values.
 
 ~~~text
 localizedNames: Map<LocaleCode, String>;
 quantitiesByWarehouse: Map<WarehouseId, Integer>;
 ~~~
 
-Schema cần xác định key type và quy tắc serialize key. JSON object chỉ cho phép key là string, vì vậy map với key phức tạp cần mapping rõ.
+The schema must specify the key type and key serialization rules. JSON objects only allow string keys, so maps with complex keys require explicit mapping.
 
 ### Tuple
 
-Tuple là tập giá trị theo vị trí với kiểu có thể khác nhau.
+A tuple is a positional collection of values that may have different types.
 
 ~~~text
 coordinate: Tuple<Decimal, Decimal>;
 ~~~
 
-Tuple hữu ích với cấu trúc cố định, nhưng record có field name thường dễ đọc và tiến hóa hơn.
+Tuples are useful for fixed structures, though records with named fields are generally easier to read and evolve.
 
 ### Cardinality
 
-Các constraint minItems/maxItems hoặc exact size xác định số lượng phần tử. Cần phân biệt collection không có phần tử với field bị thiếu hoặc null.
+Constraints such as `minItems`/`maxItems` or exact size specify the number of elements. An empty collection must be distinguished from a missing or null field.
 
-## 8. Enum và kiểu phân biệt hữu hạn
+## 8. Enums and Finite Discriminated Types
 
-Enum giới hạn giá trị vào một tập tên hoặc mã đã định nghĩa.
+An enum restricts values to a defined set of names or codes.
 
 ~~~text
 enum OrderStatus {
@@ -331,21 +331,21 @@ enum OrderStatus {
 }
 ~~~
 
-### Enum code và label
+### Enum code and label
 
-API nên có code ổn định, còn label hiển thị có thể được dịch. Không nên dùng label đã dịch làm giá trị wire vì thay đổi ngôn ngữ sẽ làm thay đổi contract.
+An API should have stable codes, while display labels can be translated. Translated labels should not be used as wire values because language changes would alter the contract.
 
 ### Unknown enum value
 
-Consumer có thể nhận enum value mới từ producer mới. Schema và code generation cần xác định cách xử lý: reject, preserve unknown value hoặc ánh xạ về trạng thái UNKNOWN. Với event contract cần compatibility, khả năng giữ unknown enum có thể quan trọng.
+A consumer might receive a new enum value from a newer producer. Schemas and code generation need to define how to handle it: reject, preserve the unknown value, or map to an `UNKNOWN` state. For event contracts requiring compatibility, the ability to preserve unknown enums can be important.
 
 ### Enum evolution
 
-Thêm enum value có thể là breaking với consumer dùng exhaustive switch. Vì vậy, thêm giá trị không phải lúc nào cũng backward-compatible. Cần xem cách consumer xử lý unknown values.
+Adding an enum value can be breaking for consumers using exhaustive switches. Therefore, adding values is not always backward-compatible. How consumers handle unknown values must be considered.
 
 ### Discriminated union
 
-Một union có nhiều biến thể được phân biệt bằng tag.
+A union has multiple variants distinguished by a tag.
 
 ~~~text
 union PaymentMethod discriminator "kind" {
@@ -355,33 +355,33 @@ union PaymentMethod discriminator "kind" {
 }
 ~~~
 
-Mỗi biến thể có schema riêng. Discriminator giúp deserializer xác định đúng subtype mà không phải đoán dựa trên field tình cờ.
+Each variant has its own schema. The discriminator helps deserializers identify the right subtype without guessing from coincidental fields.
 
-## 9. Optional, nullable, missing và default
+## 9. Optional, Nullable, Missing, and Default
 
-Đây là một trong những phần dễ gây lỗi nhất khi mô tả schema.
+This is one of the most error-prone areas when describing schemas.
 
 ### Required
 
-Required có nghĩa field phải xuất hiện trong payload hoặc object theo contract.
+Required means the field must appear in the payload or object according to the contract.
 
 ### Optional
 
-Optional có nghĩa field có thể không xuất hiện. Nếu field không xuất hiện, consumer có thể dùng một semantics riêng như không cung cấp.
+Optional means the field may be omitted. If the field is omitted, the consumer can apply specific semantics such as "not provided."
 
 ### Nullable
 
-Nullable có nghĩa field có thể hiện diện với giá trị null. Null có thể biểu thị không biết, không áp dụng hoặc cố ý xóa, tùy contract.
+Nullable means the field may be present with a `null` value. `null` may signify unknown, not applicable, or intentional clearing, depending on the contract.
 
-### Missing khác null
+### Missing differs from null
 
-Ví dụ:
+Example:
 
 ~~~json
 {}
 ~~~
 
-Field nickname bị thiếu.
+The `nickname` field is missing.
 
 ~~~json
 {
@@ -389,43 +389,43 @@ Field nickname bị thiếu.
 }
 ~~~
 
-Field có mặt nhưng giá trị null. Hai payload này có thể mang ý nghĩa khác nhau trong PATCH API: missing giữ nguyên giá trị cũ, còn null xóa giá trị.
+The field is present with value `null`. These two payloads can carry different meanings in a PATCH API: missing keeps the old value, whereas `null` clears the value.
 
 ### Default
 
-Default là giá trị được dùng khi field không được cung cấp theo một quy tắc xác định. Cần nói rõ default được áp dụng ở client, server, deserializer hay database.
+A default is the value used when a field is not supplied according to a defined rule. It must be specified whether the default is applied at the client, server, deserializer, or database.
 
 ~~~text
 pageSize: Integer optional default 50;
 enabled: Boolean required default true;
 ~~~
 
-### Required và nullable có thể cùng tồn tại
+### Required and nullable can coexist
 
-Một field có thể bắt buộc phải xuất hiện nhưng giá trị được phép null. Ví dụ middleName phải có trong một export chuẩn nhưng có thể null nếu không biết. Schema cần biểu diễn hai chiều này độc lập.
+A field may be required to appear while its value is allowed to be `null`. For example, `middleName` must be present in a standard export but may be `null` if unknown. Schemas need to express these two dimensions independently.
 
-### Default không thay thế required semantics
+### Default does not replace required semantics
 
-Nếu một field có default, có thể payload thiếu field vẫn hợp lệ. Nhưng hệ thống cần xác định default được vật chất hóa vào model hay chỉ được dùng khi đọc.
+If a field has a default, a payload omitting the field may still be valid. However, the system needs to define whether the default is materialized into the model or only used on read.
 
-## 10. Constraint và validation rule
+## 10. Constraints and Validation Rules
 
-Constraint mô tả điều kiện mà dữ liệu phải thỏa mãn.
+Constraints describe conditions that data must satisfy.
 
-Các nhóm phổ biến:
+Common groups:
 
-- Numeric range: min, max, exclusiveMin, exclusiveMax.
-- String length: minLength, maxLength.
-- Pattern: regular expression hoặc format.
-- Collection size: minItems, maxItems, uniqueItems.
-- Requiredness và nullability.
+- Numeric range: `min`, `max`, `exclusiveMin`, `exclusiveMax`.
+- String length: `minLength`, `maxLength`.
+- Pattern: regular expression or format.
+- Collection size: `minItems`, `maxItems`, `uniqueItems`.
+- Requiredness and nullability.
 - Enum membership.
-- Uniqueness trong scope.
+- Uniqueness within a scope.
 - Cross-field validation.
 - Referential integrity.
-- Business invariant.
+- Business invariants.
 
-Ví dụ:
+Example:
 
 ~~~text
 schema User {
@@ -437,13 +437,13 @@ schema User {
 }
 ~~~
 
-### Constraint theo field
+### Field-level constraints
 
-Field-level constraint kiểm tra một giá trị độc lập, như số tiền không âm hoặc email đúng format.
+Field-level constraints check a single value independently, such as a non-negative amount or a properly formatted email.
 
-### Constraint giữa nhiều field
+### Cross-field constraints
 
-Cross-field constraint kiểm tra quan hệ, ví dụ endAt phải sau startAt, minValue không lớn hơn maxValue hoặc currency phải phù hợp với account.
+Cross-field constraints check relationships, such as `endAt` must be after `startAt`, `minValue` not greater than `maxValue`, or `currency` matching the account.
 
 ~~~text
 constraint validDateRange on Booking {
@@ -453,7 +453,7 @@ constraint validDateRange on Booking {
 
 ### Conditional requirement
 
-Một field có thể bắt buộc khi field khác mang một giá trị cụ thể.
+A field may be required when another field holds a specific value.
 
 ~~~text
 if deliveryMode == PICKUP then pickupLocation required;
@@ -462,27 +462,27 @@ if deliveryMode == SHIPPING then shippingAddress required;
 
 ### Uniqueness
 
-Uniqueness có thể áp dụng trong một object, một batch, một table hoặc toàn hệ thống. Schema cần xác định scope và liệu kiểm tra có cần truy cập storage hay không.
+Uniqueness can apply within an object, a batch, a table, or the entire system. A schema needs to specify the scope and whether checking requires storage access.
 
 ### Referential integrity
 
-Reference phải trỏ đến entity tồn tại và đúng loại. Validation có thể chỉ kiểm tra format ID ở boundary; kiểm tra target tồn tại cần lookup hoặc transaction phù hợp.
+A reference must point to an existing entity of the right type. Validation might only check the ID format at the boundary; checking that the target exists requires a lookup or appropriate transaction.
 
-### Constraint và business rule
+### Constraints and business rules
 
-Schema constraint nên mô tả tính hợp lệ của dữ liệu. Quy tắc nghiệp vụ phụ thuộc trạng thái hoặc thời điểm, ví dụ không thể hủy đơn đã giao, có thể thuộc domain rule thay vì schema thuần. Phân chia rõ giúp schema không trở thành nơi chứa toàn bộ workflow logic.
+Schema constraints should describe data validity. Business rules that depend on state or timing, such as not being able to cancel a shipped order, may belong to domain rules rather than pure schemas. Clear separation keeps the schema from becoming a dumping ground for all workflow logic.
 
-## 11. Reference, relationship và ownership
+## 11. References, Relationships, and Ownership
 
-Một schema cần mô tả khi nào dữ liệu được lồng trực tiếp và khi nào tham chiếu đến entity khác.
+A schema needs to describe when data is nested directly and when it references another entity.
 
 ### Embedded value
 
-Một địa chỉ có thể được nhúng vào Customer nếu nó là một phần giá trị của Customer và không có lifecycle độc lập.
+An address can be embedded in `Customer` if it is a value component of `Customer` and has no independent lifecycle.
 
 ### Entity reference
 
-Order có thể tham chiếu Customer bằng CustomerId. Customer tồn tại độc lập và có thể được nhiều Order sử dụng.
+`Order` can reference `Customer` via `CustomerId`. `Customer` exists independently and can be used by many `Order`s.
 
 ~~~text
 schema Order {
@@ -491,32 +491,32 @@ schema Order {
 }
 ~~~
 
-### One-to-one, one-to-many và many-to-many
+### One-to-one, one-to-many, and many-to-many
 
-Domain model có thể mô tả cardinality quan hệ:
-- Một Order có một Customer.
-- Một Customer có nhiều Order.
-- Một Product có thể xuất hiện trong nhiều Order và một Order có nhiều Product.
+A domain model can describe relationship cardinality:
+- One Order has one Customer.
+- One Customer has many Orders.
+- One Product can appear in many Orders and one Order has many Products.
 
-### Ownership và cascade
+### Ownership and cascade
 
-Nếu child thuộc vòng đời của parent, xóa parent có thể xóa child. Nếu child là entity độc lập được tham chiếu, không nên cascade delete chỉ vì parent bị xóa. Schema metadata có thể mô tả ownership nhưng hành vi xóa thường thuộc persistence/domain policy.
+If a child belongs to the parent's lifecycle, deleting the parent may delete the child. If a child is an independently referenced entity, it should not be cascade-deleted merely because a parent is deleted. Schema metadata can describe ownership, though deletion behavior typically belongs to persistence/domain policies.
 
 ### Circular reference
 
-Các entity có thể tham chiếu vòng. Serializer cần tránh recursion vô hạn, có thể dùng identity reference hoặc graph format. Với JSON tree, cần chọn chiến lược như ID reference thay vì nhúng object vô hạn.
+Entities can reference each other circularly. Serializers must avoid infinite recursion, potentially using identity references or a graph format. For JSON trees, a strategy such as ID references must be chosen instead of infinite object embedding.
 
 ### Reference resolution
 
-Schema có thể định nghĩa reference bằng ID, URI, key tự nhiên hoặc composite key. Cần xác định scope và quy tắc resolve.
+A schema can define references by ID, URI, natural key, or composite key. Scope and resolution rules must be specified.
 
-## 12. Inheritance, composition và polymorphism
+## 12. Inheritance, Composition, and Polymorphism
 
-Schema có thể tái sử dụng cấu trúc thông qua inheritance hoặc composition.
+Schemas can reuse structure through inheritance or composition.
 
 ### Inheritance
 
-Một subtype kế thừa field của base type.
+A subtype inherits fields from a base type.
 
 ~~~text
 schema Person {
@@ -530,11 +530,11 @@ schema Employee extends Person {
 }
 ~~~
 
-Inheritance có thể phù hợp với domain type hierarchy, nhưng khi serialize cần xác định discriminator và cách consumer nhận diện subtype.
+Inheritance can fit a domain type hierarchy, but when serializing, the discriminator and how consumers identify subtypes must be specified.
 
 ### Composition
 
-Composition kết hợp các schema nhỏ thành schema lớn mà không tạo quan hệ subtype.
+Composition combines smaller schemas into larger ones without creating a subtype relationship.
 
 ~~~text
 schema AuditFields {
@@ -550,23 +550,23 @@ schema Order {
 
 ### Polymorphism
 
-Một field có thể nhận một trong nhiều subtype. Discriminator hoặc tagged union thường an toàn hơn việc suy luận subtype từ tập field.
+A field can accept one of several subtypes. A discriminator or tagged union is generally safer than inferring subtypes from the set of present fields.
 
 ### Multiple inheritance
 
-Nếu cho phép nhiều base schema, cần quy định xung đột field, precedence và semantics. Nhiều hệ thống chọn composition để tránh diamond inheritance và ambiguity.
+If multiple base schemas are allowed, field conflicts, precedence, and semantics must be specified. Many systems choose composition to avoid diamond inheritance and ambiguity.
 
 ### Schema composition
 
-Các phép như allOf, anyOf và oneOf trong JSON Schema có semantics riêng. DSL nên định nghĩa rõ cách kết hợp constraint và xử lý field trùng.
+Operators such as `allOf`, `anyOf`, and `oneOf` in JSON Schema have distinct semantics. A DSL should clearly define how constraints combine and how duplicate fields are handled.
 
-## 13. Schema cho API request và response
+## 13. Schemas for API Requests and Responses
 
-API schema mô tả dữ liệu ở biên giao tiếp. Request và response thường có mục đích khác nhau, vì vậy không nên mặc định dùng cùng một schema cho cả hai chiều.
+API schemas describe data at the communication boundary. Requests and responses usually serve different purposes, so the same schema should not be used by default for both directions.
 
 ### Request schema
 
-Request thường chứa field client được phép gửi. Một số field như server-generated ID, audit timestamps hoặc computed status có thể bị cấm.
+A request typically contains fields the client is allowed to send. Certain fields like server-generated IDs, audit timestamps, or computed statuses may be forbidden.
 
 ~~~text
 schema CreateOrderRequest {
@@ -579,7 +579,7 @@ schema CreateOrderRequest {
 
 ### Response schema
 
-Response có thể chứa ID, trạng thái, timestamps, links và dữ liệu tổng hợp.
+A response can contain IDs, status, timestamps, links, and aggregated data.
 
 ~~~text
 schema OrderResponse {
@@ -592,23 +592,23 @@ schema OrderResponse {
 }
 ~~~
 
-### Create, update và patch
+### Create, update, and patch
 
-Create request thường cần dữ liệu đủ để tạo resource. PUT có thể biểu diễn thay thế toàn bộ resource theo contract; PATCH biểu diễn cập nhật một phần. Schema PATCH phải mô tả rõ missing, null và semantics xóa field.
+A create request typically requires enough data to create the resource. `PUT` may represent replacing the entire resource according to the contract; `PATCH` represents a partial update. A `PATCH` schema must clearly describe missing, `null`, and field-clearing semantics.
 
-### Read-only và write-only
+### Read-only and write-only
 
-Field có thể chỉ được trả về hoặc chỉ được nhận vào. Ví dụ password là write-only; createdAt thường read-only. Schema metadata cần được code generator và API documentation hiểu nhất quán.
+A field may be returned only or accepted only. For example, `password` is write-only; `createdAt` is typically read-only. Schema metadata needs to be interpreted consistently by code generators and API documentation.
 
 ### Request context
 
-Một số thông tin thuộc header/path/query thay vì body, ví dụ tenant ID, locale, page token hoặc idempotency key. API contract cần mô tả vị trí truyền dữ liệu và schema tương ứng.
+Some information belongs in headers/path/query rather than the body, such as tenant ID, locale, page token, or idempotency key. The API contract must describe where data is passed and its corresponding schema.
 
-## 14. Schema cho event và message
+## 14. Schemas for Events and Messages
 
-Event schema thường có yêu cầu tiến hóa khác request/response.
+Event schemas often have different evolution requirements than request/response schemas.
 
-Một event có thể gồm envelope và payload:
+An event may consist of an envelope and a payload:
 
 ~~~text
 schema EventEnvelope<T> {
@@ -624,56 +624,56 @@ schema EventEnvelope<T> {
 
 ### Event identity
 
-Event ID hỗ trợ deduplication và truy vết. Event type cùng schema version cho consumer biết payload được diễn giải theo contract nào.
+Event IDs support deduplication and tracing. Event type together with schema version tells the consumer which contract to interpret the payload under.
 
-### Immutable event
+### Immutable events
 
-Event đã publish thường được coi là bất biến. Khi semantics thay đổi, thường tạo event version/type mới hoặc bổ sung event mới thay vì sửa lịch sử.
+Published events are generally treated as immutable. When semantics change, a new event version/type or an additional new event is usually created rather than rewriting history.
 
 ### Additive evolution
 
-Thêm field optional có thể tương thích với consumer bỏ qua field chưa biết, nếu serialization và consumer policy cho phép. Thêm field required thường có rủi ro với producer cũ.
+Adding an optional field can be compatible with consumers that ignore unknown fields, if serialization and consumer policies allow it. Adding a required field usually poses risks for older producers.
 
 ### Unknown fields
 
-Consumer nên có chiến lược với field chưa biết: bỏ qua, giữ lại khi proxy hoặc từ chối theo contract. Với event bus có nhiều consumer độc lập, khả năng forward compatibility thường quan trọng.
+Consumers should have a strategy for unknown fields: ignore, preserve when proxying, or reject according to contract. With an event bus having many independent consumers, forward compatibility is often important.
 
-### Event payload không phải database row
+### Event payload is not a database row
 
-Event mô tả một sự kiện đã xảy ra, không nhất thiết phản ánh toàn bộ trạng thái hiện tại của entity. Schema event cần tên và semantics theo sự kiện, ví dụ OrderPlaced thay vì một bản sao tùy tiện của bảng Order.
+An event describes an occurrence that happened, not necessarily the entire current state of an entity. Event schemas need event-oriented names and semantics, such as `OrderPlaced`, rather than an arbitrary copy of an `Order` table.
 
-## 15. Mô tả schema và serialization format
+## 15. Schema Description and Serialization Formats
 
-Schema mô tả dữ liệu trừu tượng; serialization format xác định cách mã hóa dữ liệu thành bytes hoặc text.
+A schema describes data abstractly; a serialization format determines how data is encoded into bytes or text.
 
-Một schema có thể được serialize bằng JSON, XML, YAML, CBOR, Avro hoặc Protocol Buffers nếu mapping phù hợp.
+One schema can be serialized using JSON, XML, YAML, CBOR, Avro, or Protocol Buffers given an appropriate mapping.
 
-| Format | Đặc điểm | Trường hợp thường dùng |
+| Format | Characteristics | Common use cases |
 |---|---|---|
-| JSON | Dễ đọc, phổ biến trong HTTP API. | REST API, config và document exchange. |
-| XML | Có namespace và hệ sinh thái schema lâu đời. | Enterprise integration, SOAP và document-centric data. |
-| YAML | Dễ viết cho cấu hình, hỗ trợ syntax phong phú. | IaC và config authoring. |
-| Protocol Buffers | Binary compact, field numbering và schema evolution. | RPC và service-to-service. |
-| Avro | Schema-aware binary serialization, thường dùng trong data pipelines. | Event streaming và data platform. |
-| CBOR | Binary representation gần mô hình JSON. | IoT và constrained systems. |
+| JSON | Human-readable, ubiquitous in HTTP APIs. | REST APIs, config, and document exchange. |
+| XML | Has namespaces and a mature schema ecosystem. | Enterprise integration, SOAP, and document-centric data. |
+| YAML | Easy to write for configuration, supports rich syntax. | IaC and config authoring. |
+| Protocol Buffers | Compact binary, field numbering, and schema evolution. | RPC and service-to-service. |
+| Avro | Schema-aware binary serialization, often used in data pipelines. | Event streaming and data platforms. |
+| CBOR | Binary representation close to the JSON model. | IoT and constrained systems. |
 
-### Schema không đồng nhất với format
+### Schema is not identical to format
 
-Một schema domain có thể được ánh xạ sang JSON Schema cho API validation và Avro cho event stream. Hai format có thể biểu diễn cùng ý nghĩa nhưng có khác biệt về nullability, default, union và unknown fields.
+A domain schema can be mapped to JSON Schema for API validation and Avro for event streams. Two formats can express the same meaning while differing in nullability, defaults, unions, and unknown fields.
 
-### Mapping phải có quy tắc
+### Mappings must have rules
 
-Không nên giả định mọi type đều chuyển một-một. Decimal, date-time, map key, enum unknown, recursive reference và polymorphism cần mapping được định nghĩa.
+One should not assume every type converts one-to-one. Decimal, date-time, map keys, unknown enums, recursive references, and polymorphism require defined mappings.
 
 ### Canonical representation
 
-Nếu cần hash, signature hoặc compare bytes, có thể cần canonical serialization. Canonicalization phải xác định field ordering, number representation, Unicode normalization và null/default behavior.
+If hashing, signatures, or byte comparison is needed, canonical serialization may be required. Canonicalization must define field ordering, number representation, Unicode normalization, and null/default behavior.
 
-## 16. Mô tả schema bằng JSON Schema
+## 16. Describing Schemas with JSON Schema
 
-JSON Schema là một vocabulary để mô tả và kiểm tra cấu trúc JSON. Nó hỗ trợ type, properties, required, array constraints, enum, pattern, composition và nhiều keyword khác.
+JSON Schema is a vocabulary for describing and validating JSON structures. It supports `type`, `properties`, `required`, array constraints, `enum`, `pattern`, composition, and many other keywords.
 
-Ví dụ tương ứng:
+Corresponding example:
 
 ~~~json
 {
@@ -707,31 +707,31 @@ Ví dụ tương ứng:
 }
 ~~~
 
-### type và properties
+### type and properties
 
-type xác định loại JSON value; properties mô tả field của object. required là danh sách field phải hiện diện.
+`type` specifies the JSON value kind; `properties` describes the object's fields. `required` is the list of fields that must be present.
 
 ### additionalProperties
 
-Keyword này quyết định object có thể chứa field ngoài danh sách khai báo hay không. Đóng schema bằng false giúp phát hiện typo nhưng có thể ảnh hưởng forward compatibility nếu consumer nhận payload có field mới.
+This keyword determines whether an object can contain fields outside the declared list. Closing the schema with `false` helps catch typos, though it can affect forward compatibility if a consumer receives payloads with new fields.
 
 ### $ref
 
-$ref cho phép tái sử dụng schema khác. Cần quản lý URI, version và resolution policy để không tham chiếu một tài liệu thay đổi ngoài ý muốn.
+`$ref` enables reusing other schemas. URIs, versions, and resolution policies must be managed so as not to reference a document that changes unexpectedly.
 
 ### Composition keywords
 
-allOf, anyOf, oneOf và not hỗ trợ kết hợp schema. Chúng không hoàn toàn giống inheritance trong OOP; cần hiểu semantics validation và discriminator strategy.
+`allOf`, `anyOf`, `oneOf`, and `not` support combining schemas. They are not entirely equivalent to OOP inheritance; validation semantics and discriminator strategies must be understood.
 
 ### Dialect/version
 
-JSON Schema có nhiều dialect/draft. Schema cần khai báo dialect phù hợp và tooling phải hỗ trợ cùng vocabulary. Không nên trộn keyword từ các draft khác nhau mà không xác định behavior.
+JSON Schema has multiple dialects/drafts. A schema should declare the appropriate dialect, and tooling must support the same vocabulary. Keywords from different drafts should not be mixed without defining behavior.
 
-## 17. Mô tả schema bằng OpenAPI
+## 17. Describing Schemas with OpenAPI
 
-OpenAPI mô tả HTTP API: paths, operations, parameters, request bodies, responses, security schemes và schema components. Nó dùng Schema Object để mô tả payload.
+OpenAPI describes HTTP APIs: paths, operations, parameters, request bodies, responses, security schemes, and schema components. It uses the Schema Object to describe payloads.
 
-Một API operation có thể tham chiếu schema:
+An API operation can reference a schema:
 
 ~~~yaml
 paths:
@@ -770,29 +770,29 @@ components:
 
 ### Schema component
 
-Components cho phép reuse schema trong nhiều operation. Cần tránh tạo một schema khổng lồ cho mọi endpoint nếu request/response semantics khác nhau.
+Components allow reusing schemas across multiple operations. Creating one giant schema for every endpoint when request/response semantics differ should be avoided.
 
 ### Parameter schema
 
-Path, query, header và cookie parameters cũng cần schema. Kiểu dữ liệu trên URL có thể có serialization rules khác body JSON.
+Path, query, header, and cookie parameters also need schemas. Data types in URLs may have serialization rules different from JSON bodies.
 
 ### Response schema
 
-Mỗi status code có thể trả payload khác nhau. 200, 201, 400, 404 và 500 không nên bị gộp thành một response shape nếu semantics khác.
+Each status code can return a different payload. `200`, `201`, `400`, `404`, and `500` should not be merged into a single response shape if semantics differ.
 
-### OpenAPI và DSL nguồn
+### OpenAPI and source DSL
 
-Một DSL nội bộ có thể là source of truth rồi sinh OpenAPI; hoặc OpenAPI có thể là nguồn để import vào DSL. Dù hướng nào, cần quy định phần nào được chỉnh sửa trực tiếp và cách xử lý round-trip.
+An internal DSL can be the source of truth from which OpenAPI is generated; or OpenAPI can be the source imported into the DSL. Either way, it must be specified which artifacts may be edited directly and how round-trips are handled.
 
-## 18. Mô tả schema bằng Protocol Buffers và Avro
+## 18. Describing Schemas with Protocol Buffers and Avro
 
-Các format schema-aware thường cần quy tắc identity và evolution riêng.
+Schema-aware formats often require their own identity and evolution rules.
 
 ### Protocol Buffers
 
-Protocol Buffers dùng message và field number. Field name có thể đổi trong source nhưng field number là phần quan trọng của wire compatibility.
+Protocol Buffers uses messages and field numbers. Field names can change in source, but field numbers are critical for wire compatibility.
 
-Ví dụ:
+Example:
 
 ~~~proto
 syntax = "proto3";
@@ -809,13 +809,13 @@ message Order {
 }
 ~~~
 
-Không được tái sử dụng field number đã xóa nếu wire compatibility cần được bảo đảm. Cần đánh giá thay đổi type, cardinality, oneof và default semantics.
+Deleted field numbers must not be reused if wire compatibility must be guaranteed. Changes to type, cardinality, `oneof`, and default semantics must be evaluated.
 
 ### Avro
 
-Avro schema thường định nghĩa record, field, type, default và union. Reader/writer schema resolution cho phép một số dạng evolution, nhưng compatibility phụ thuộc chiều đọc và quy tắc resolution.
+Avro schemas typically define records, fields, types, defaults, and unions. Reader/writer schema resolution allows certain forms of evolution, but compatibility depends on reading direction and resolution rules.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -832,15 +832,15 @@ Ví dụ:
 
 ### Field identity
 
-Trong JSON, field thường được nhận diện bằng tên. Trong Protobuf, field number là wire identity; trong Avro, name và alias tham gia resolution. Một schema DSL trung gian cần giữ metadata đủ để sinh đúng format đích.
+In JSON, fields are typically identified by name. In Protobuf, field numbers serve as wire identity; in Avro, names and aliases participate in resolution. An intermediate schema DSL must retain sufficient metadata to generate the target format properly.
 
 ### Default semantics
 
-Default trong một DSL, JSON Schema, Protobuf và Avro có thể khác nhau. Cần định nghĩa default ở tầng domain và quy tắc mapping thay vì sao chép keyword một cách máy móc.
+Defaults in a DSL, JSON Schema, Protobuf, and Avro can differ. Defaults should be defined at the domain layer along with mapping rules rather than mechanically copying keywords.
 
-## 19. Schema validation trong vòng đời dữ liệu
+## 19. Schema Validation in the Data Lifecycle
 
-Validation có thể diễn ra ở nhiều thời điểm.
+Validation can occur at multiple stages.
 
 ~~~mermaid
 flowchart TD
@@ -856,106 +856,106 @@ flowchart TD
 
 ### Parse-time validation
 
-Kiểm tra cú pháp schema DSL: dấu ngoặc, field declaration, type syntax và annotation format.
+Checks schema DSL syntax: braces, field declarations, type syntax, and annotation formats.
 
 ### Schema-time validation
 
-Kiểm tra tham chiếu type tồn tại, không có field trùng, constraint hợp lệ, dependency resolve được và schema composition không mâu thuẫn.
+Checks that type references exist, there are no duplicate fields, constraints are valid, dependencies resolve, and schema compositions do not conflict.
 
 ### Compile-time validation
 
-Nếu DSL có type system, có thể kiểm tra mapping giữa schema, API operation, serializer và target type trước khi deploy.
+If the DSL has a type system, mappings between schemas, API operations, serializers, and target types can be checked prior to deployment.
 
 ### Runtime validation
 
-Kiểm tra payload thực tế tại trust boundary. Payload bên ngoài không được tin cậy chỉ vì client SDK đã sinh từ schema.
+Checks actual payloads at the trust boundary. External payloads must not be trusted simply because a client SDK was generated from the schema.
 
 ### Persistence validation
 
-Kiểm tra invariant trước khi ghi dữ liệu. Một số constraint như uniqueness hoặc foreign key cần được bảo vệ bằng transaction/database constraint để tránh race giữa validate và write.
+Checks invariants before writing data. Constraints like uniqueness or foreign keys need protection via transactions/database constraints to avoid races between validation and writing.
 
 ### Validation result
 
-Một validation result nên có path, error code, expected constraint, actual type/value summary và source schema version. Không nên chỉ trả một chuỗi invalid data không thể xử lý tự động.
+A validation result should include path, error code, expected constraint, actual type/value summary, and source schema version. Simply returning an "invalid data" string that cannot be processed automatically should be avoided.
 
-## 20. Schema evolution và versioning
+## 20. Schema Evolution and Versioning
 
-Schema thay đổi theo yêu cầu nghiệp vụ. Versioning giúp producer và consumer biết cách diễn giải dữ liệu.
+Schemas change with business requirements. Versioning helps producers and consumers know how to interpret data.
 
 ### Semantic versioning
 
-Có thể dùng major/minor/patch nếu quy tắc compatibility được định nghĩa rõ:
-- Major: thay đổi có thể phá contract.
-- Minor: mở rộng tương thích theo policy.
-- Patch: sửa metadata hoặc mô tả không đổi semantics.
+Major/minor/patch can be used if compatibility rules are clearly defined:
+- Major: changes that may break the contract.
+- Minor: compatible extensions per policy.
+- Patch: metadata or description fixes that do not alter semantics.
 
-Không nên dùng nhãn semver mà không có compatibility rules thực tế.
+Semver labels should not be used without actual compatibility rules.
 
 ### Immutable published schema
 
-Một schema version đã publish nên được coi là bất biến. Nếu cần sửa, tạo version mới. Điều này giúp historical event và client cũ có thể được diễn giải nhất quán.
+A published schema version should be considered immutable. If edits are needed, create a new version. This enables historical events and older clients to be interpreted consistently.
 
 ### Schema registry
 
-Registry lưu schema versions, IDs, metadata, compatibility policy và reference dependencies. Producer có thể đăng ký schema mới; registry kiểm tra compatibility trước khi cho publish.
+A registry stores schema versions, IDs, metadata, compatibility policies, and reference dependencies. Producers can register new schemas; the registry checks compatibility before allowing publication.
 
 ### Version pinning
 
-API hoặc event producer có thể pin schema version. Consumer cần biết version của payload hoặc schema ID để decode đúng.
+APIs or event producers can pin a schema version. Consumers need to know the payload's version or schema ID to decode it accurately.
 
 ### Migration
 
-Migration chuyển dữ liệu hoặc model từ schema cũ sang schema mới. Nó có thể là field rename, split, merge, unit conversion hoặc thay đổi representation.
+Migration transforms data or models from an old schema to a new schema. It may involve field renames, splits, merges, unit conversions, or representation changes.
 
-### Version của schema và version của API
+### Schema version and API version
 
-API version và schema version có liên quan nhưng không nhất thiết trùng. Một endpoint có thể giữ path version trong khi response schema mở rộng; hoặc một schema được dùng bởi nhiều API version.
+API versions and schema versions are related but do not necessarily match. An endpoint can keep its path version while its response schema expands; or one schema can be used by multiple API versions.
 
-## 21. Backward, forward và full compatibility
+## 21. Backward, Forward, and Full Compatibility
 
-Compatibility phải được xét từ góc nhìn producer và consumer.
+Compatibility must be evaluated from both producer and consumer perspectives.
 
 ### Backward compatibility
 
-Consumer mới có thể đọc dữ liệu được tạo theo schema cũ.
+A newer consumer can read data produced under an older schema.
 
-Ví dụ thường tương thích nếu:
-- Thêm field optional với default phù hợp.
-- Consumer mới chấp nhận payload cũ thiếu field mới.
+Examples typically compatible if:
+- Adding an optional field with an appropriate default.
+- The newer consumer accepts older payloads missing the new field.
 
 ### Forward compatibility
 
-Consumer cũ có thể đọc dữ liệu được tạo theo schema mới.
+An older consumer can read data produced under a newer schema.
 
-Ví dụ có thể tương thích nếu:
-- Producer mới thêm field và consumer cũ bỏ qua unknown fields.
-- Enum consumer có chiến lược xử lý unknown values.
+Examples potentially compatible if:
+- The newer producer adds a field and the older consumer ignores unknown fields.
+- The enum consumer has a strategy for handling unknown values.
 
 ### Full compatibility
 
-Cả consumer cũ đọc dữ liệu mới và consumer mới đọc dữ liệu cũ đều hoạt động theo contract.
+Both older consumers reading new data and newer consumers reading old data work according to the contract.
 
-### Breaking changes thường gặp
+### Common breaking changes
 
-- Xóa field đang được consumer dùng.
-- Đổi kiểu field, ví dụ String thành Integer.
-- Đổi semantics hoặc đơn vị mà không đổi tên.
-- Thêm required field không có default cho producer cũ.
-- Thu hẹp miền giá trị.
-- Đổi enum code hoặc discriminator.
-- Đổi nullability.
-- Đổi meaning của missing/null/default.
-- Thay đổi identity hoặc reference resolution.
+- Removing a field in use by consumers.
+- Changing a field's type, such as String to Integer.
+- Changing semantics or units without changing the name.
+- Adding a required field without a default for older producers.
+- Narrowing the value range.
+- Changing enum codes or discriminators.
+- Changing nullability.
+- Changing the meaning of missing/null/default.
+- Changing identity or reference resolution.
 
-### Compatibility phụ thuộc policy
+### Compatibility depends on policy
 
-Thêm field optional có thể vẫn phá consumer strict nếu consumer từ chối unknown properties. Vì vậy, compatibility cần được kiểm tra với behavior thực tế của producer/consumer và format, không chỉ dựa trên một danh sách quy tắc chung.
+Adding an optional field can still break a strict consumer if the consumer rejects unknown properties. Thus, compatibility must be verified against the actual behavior of producers/consumers and formats, not just a generic checklist.
 
-## 22. Thiết kế schema migration
+## 22. Designing Schema Migrations
 
-Migration cần mô tả cách chuyển dữ liệu hiện có mà không mất semantics.
+Migrations must describe how to convert existing data without losing semantics.
 
-Ví dụ field fullName được tách thành givenName và familyName.
+For example, a `fullName` field is split into `givenName` and `familyName`.
 
 ~~~text
 migration Customer_1_to_2 {
@@ -969,138 +969,138 @@ migration Customer_1_to_2 {
 }
 ~~~
 
-Đây là cú pháp minh họa. Migration thực tế cần xử lý tên có nhiều phần, khoảng trắng, dữ liệu thiếu và trường hợp không thể phân tách chắc chắn.
+This syntax is illustrative. Real migrations need to handle multi-part names, whitespace, missing data, and cases that cannot be split deterministically.
 
 ### Expand and contract
 
-Một chiến lược phổ biến:
-1. Thêm field mới mà consumer cũ vẫn hoạt động.
-2. Producer bắt đầu ghi cả field cũ và mới.
-3. Consumer chuyển sang đọc field mới.
-4. Backfill dữ liệu lịch sử.
-5. Ngừng ghi field cũ sau khi mọi consumer đã chuyển.
-6. Xóa field cũ ở một version sau.
+A common strategy:
+1. Add the new field while older consumers continue working.
+2. The producer begins writing both old and new fields.
+3. Consumers switch to reading the new field.
+4. Backfill historical data.
+5. Stop writing the old field once all consumers have migrated.
+6. Remove the old field in a subsequent version.
 
 ### Data backfill
 
-Backfill cập nhật dữ liệu hiện có. Cần idempotency, batching, checkpoint, retry và khả năng resume.
+Backfilling updates existing data. It requires idempotency, batching, checkpoints, retries, and resumability.
 
 ### Dual read/write
 
-Trong giai đoạn chuyển tiếp, service có thể đọc field mới trước rồi fallback field cũ; hoặc ghi cả hai. Cần tránh hai nguồn giá trị mâu thuẫn.
+During the transition period, a service may read the new field first and fall back to the old field, or write both. Conflicting values between the two sources must be avoided.
 
 ### Rollback
 
-Rollback code không nhất thiết rollback dữ liệu đã migrate. Migration cần có chiến lược forward-fix hoặc reverse migration nếu có thể.
+Rolling back code does not necessarily roll back migrated data. Migrations need a forward-fix strategy or reverse migration if possible.
 
 ### Audit migration
 
-Ghi schema version nguồn/đích, migration ID, thời điểm, số record thành công/thất bại và lỗi theo record. Không log dữ liệu nhạy cảm không cần thiết.
+Record source/target schema versions, migration ID, timestamp, succeeded/failed record counts, and per-record errors. Avoid logging sensitive data unnecessarily.
 
-## 23. Schema registry và quản lý dependency
+## 23. Schema Registry and Dependency Management
 
-Khi nhiều team dùng chung schema, registry giúp kiểm soát contract.
+When multiple teams share schemas, a registry helps govern contracts.
 
-Một schema registry có thể quản lý:
-- Schema ID và subject.
-- Namespace và version.
+A schema registry can manage:
+- Schema ID and subject.
+- Namespace and version.
 - Serialization format/dialect.
 - Compatibility mode.
-- Owner và documentation.
-- References đến schema khác.
+- Owner and documentation.
+- References to other schemas.
 - Lifecycle: draft, approved, deprecated, retired.
-- Signature hoặc provenance.
-- Usage và consumer inventory.
+- Signatures or provenance.
+- Usage and consumer inventory.
 
 ### Subject naming
 
-Subject có thể được đặt theo topic, API operation, record type hoặc domain. Quy ước cần tránh trùng tên giữa môi trường và tenant.
+Subjects can be named by topic, API operation, record type, or domain. Conventions must avoid name collisions across environments and tenants.
 
 ### Reference dependency
 
-Schema Order có thể tham chiếu Address, Money và CustomerId. Registry cần biết version dependency nào được dùng để schema Order có thể được resolve tái lập.
+An `Order` schema might reference `Address`, `Money`, and `CustomerId`. The registry needs to know which dependency versions are used so `Order` can be resolved reproducibly.
 
-### Compatibility check trong CI
+### Compatibility check in CI
 
-Khi PR thay schema, CI có thể so version mới với published version và các consumer contract. Nếu breaking change, yêu cầu migration plan hoặc API version mới.
+When a PR changes a schema, CI can compare the new version against the published version and consumer contracts. If there is a breaking change, require a migration plan or a new API version.
 
 ### Deprecation lifecycle
 
-Một field hoặc schema có thể đi qua các trạng thái:
+A field or schema can move through these states:
 - Active.
 - Deprecated.
 - Sunset announced.
 - Retired.
 
-Deprecation cần replacement guidance, ngày sunset và usage metrics nếu có.
+Deprecation requires replacement guidance, a sunset date, and usage metrics if available.
 
-## 24. Metadata và documentation trong schema
+## 24. Metadata and Documentation in Schemas
 
-Schema nên chứa thông tin giúp con người và tooling hiểu dữ liệu.
+Schemas should contain information that helps both humans and tooling understand the data.
 
-Các metadata hữu ích:
-- Description và display name.
+Useful metadata:
+- Description and display name.
 - Owner/team.
 - Example values.
-- Format và unit.
+- Format and unit.
 - Sensitivity classification.
 - Read-only/write-only.
-- Deprecated và replacement.
+- Deprecated and replacement.
 - Data lineage/source.
 - Retention category.
 - PII/secret markers.
 - Validation message key.
-- UI hint như display order hoặc widget type.
+- UI hints such as display order or widget type.
 
-### Description cần có ý nghĩa
+### Meaningful descriptions
 
-Ví dụ amount: Decimal chưa đủ. Nên mô tả “Tổng tiền khách phải thanh toán, chưa gồm phí vận chuyển” hoặc “Giá trị theo đơn vị minor currency unit” để tránh hiểu sai.
+For example, `amount: Decimal` is not enough. Describe it as "Total amount payable by the customer, excluding shipping fees" or "Value in minor currency units" to prevent misinterpretation.
 
-### Unit
+### Units
 
-Field kiểu number nên nêu đơn vị: milliseconds, bytes, meters, percent, basis points hoặc minor currency units. Không nên chỉ dựa vào tên field.
+Numeric fields should state their units: milliseconds, bytes, meters, percent, basis points, or minor currency units. Do not rely solely on field names.
 
 ### Examples
 
-Example giúp người đọc hiểu format nhưng không thay thế validation. Example cần là dữ liệu giả hoặc đã được làm sạch, không chứa thông tin cá nhân thật.
+Examples help readers understand formats, though they do not replace validation. Examples should use synthetic or sanitized data and contain no real personal information.
 
 ### UI metadata
 
-Metadata cho form renderer có thể xác định label, placeholder, order hoặc widget. Nên tách presentation hint khỏi core schema semantics để consumer không phụ thuộc giao diện cụ thể.
+Metadata for form renderers can specify labels, placeholders, ordering, or widgets. Presentation hints should be separated from core schema semantics so consumers do not depend on a specific UI.
 
-## 25. Unknown fields và strictness policy
+## 25. Unknown Fields and Strictness Policy
 
-Khi schema thay đổi, payload có thể chứa field mà consumer chưa biết.
+When schemas evolve, payloads may contain fields unknown to the consumer.
 
 ### Strict mode
 
-Từ chối unknown fields. Phù hợp với boundary cần kiểm soát chặt, phát hiện typo và payload ngoài contract.
+Reject unknown fields. Suitable for boundaries needing tight control, catching typos, and rejecting out-of-contract payloads.
 
 ### Permissive mode
 
-Bỏ qua unknown fields. Có thể giúp consumer cũ tiếp tục đọc payload mới.
+Ignore unknown fields. Can help older consumers keep reading newer payloads.
 
 ### Preserve mode
 
-Giữ unknown fields khi parse rồi serialize lại. Hữu ích với gateway hoặc proxy chuyển tiếp payload mà không hiểu mọi field.
+Retain unknown fields when parsing and re-serializing. Useful for gateways or proxies forwarding payloads without understanding every field.
 
 ### Per-boundary policy
 
-Không nhất thiết dùng một policy cho mọi nơi. API public có thể permissive ở response và strict ở request; config security-critical có thể strict; event consumer có thể preserve unknown fields.
+One policy does not have to apply everywhere. A public API may be permissive on responses and strict on requests; security-critical config may be strict; event consumers may preserve unknown fields.
 
 ### Unknown enum values
 
-Unknown enum value là trường hợp riêng với unknown field. Consumer cần fallback an toàn và không giả định enum luôn chỉ chứa những giá trị đã biết lúc compile.
+Unknown enum values are a separate case from unknown fields. Consumers need a safe fallback and must not assume enums only contain values known at compile time.
 
 ### Forwarding
 
-Nếu service đọc rồi ghi lại payload, việc bỏ unknown fields có thể làm mất dữ liệu do producer mới gửi. Cần cân nhắc preserve behavior cho pass-through service.
+If a service reads and re-writes a payload, dropping unknown fields can lose data sent by newer producers. Consider preserve behavior for pass-through services.
 
-## 26. Schema mapping giữa DSL và Java
+## 26. Schema Mapping Between DSL and Java
 
-Một DSL API/data có thể sinh Java type để giảm boilerplate và tăng type safety.
+An API/data DSL can generate Java types to reduce boilerplate and improve type safety.
 
-Ví dụ schema:
+Schema example:
 
 ~~~text
 schema Order {
@@ -1111,7 +1111,7 @@ schema Order {
 }
 ~~~
 
-Có thể ánh xạ sang Java:
+Can map to Java:
 
 ~~~java
 public record Order(
@@ -1122,132 +1122,132 @@ public record Order(
 ) {}
 ~~~
 
-### Mapping kiểu
+### Type mapping
 
-| Schema type | Java mapping gợi ý |
+| Schema type | Suggested Java mapping |
 |---|---|
-| Boolean | boolean hoặc Boolean |
-| Int32 | int hoặc Integer |
-| Int64 | long hoặc Long |
+| Boolean | boolean or Boolean |
+| Int32 | int or Integer |
+| Int64 | long or Long |
 | Decimal(p,s) | BigDecimal |
 | String | String |
-| Bytes | byte[] hoặc ByteBuffer |
+| Bytes | byte[] or ByteBuffer |
 | Instant | Instant |
 | LocalDate | LocalDate |
 | Duration | Duration |
 | List<T> | List<T> |
 | Set<T> | Set<T> |
 | Map<K,V> | Map<K,V> |
-| Enum | Java enum hoặc extensible value type |
-| Reference<T> | ID type hoặc reference wrapper |
+| Enum | Java enum or extensible value type |
+| Reference<T> | ID type or reference wrapper |
 
-### Primitive và boxed type
+### Primitive and boxed types
 
-Primitive Java không biểu diễn null. Nếu schema nullable hoặc optional, generator cần chọn boxed type, Optional wrapper hoặc một presence-aware representation.
+Java primitives cannot represent `null`. If a schema is nullable or optional, the generator must choose boxed types, `Optional` wrappers, or a presence-aware representation.
 
-### Optional không đơn giản là Optional<T>
+### Optional is not simply Optional<T>
 
-Java Optional thường mô tả sự hiện diện trong API code, nhưng không phải lúc nào cũng phân biệt được missing, explicit null và default đã áp dụng. Với PATCH hoặc schema evolution, có thể cần tri-state wrapper.
+Java `Optional` often represents presence in API code, but it cannot always distinguish missing, explicit `null`, and an applied default. For PATCH or schema evolution, a tri-state wrapper may be needed.
 
 ### Decimal precision
 
-BigDecimal giữ precision/scale tốt hơn double. Generator hoặc validator cần kiểm tra precision/scale theo schema.
+`BigDecimal` preserves precision/scale better than `double`. Generators or validators should check precision/scale according to the schema.
 
 ### Enum extensibility
 
-Java enum đóng có thể gặp khó khi server gửi enum value mới. Có thể dùng unknown constant hoặc value object giữ raw string tùy compatibility requirement.
+Closed Java enums can run into trouble when a server sends a new enum value. An unknown constant or a value object holding the raw string can be used depending on compatibility requirements.
 
 ### Validation annotations
 
-Có thể sinh Jakarta Bean Validation annotations cho constraint cơ bản. Cross-field hoặc reference validation thường cần custom validator và runtime dependency.
+Jakarta Bean Validation annotations can be generated for basic constraints. Cross-field or reference validation typically requires custom validators and runtime dependencies.
 
-## 27. Schema mapping với database
+## 27. Schema Mapping with Databases
 
-Schema API và database schema thường liên quan nhưng không đồng nhất.
+API schemas and database schemas are often related but not identical.
 
 ### Relational mapping
 
-Object có thể ánh xạ thành nhiều bảng:
-- Order thành bảng orders.
-- OrderItem thành bảng order_items.
-- Customer reference thành customer_id foreign key.
+An object may map to multiple tables:
+- `Order` to the `orders` table.
+- `OrderItem` to the `order_items` table.
+- `Customer` reference to a `customer_id` foreign key.
 
 ### Normalization
 
-Database có thể chuẩn hóa dữ liệu để giảm duplication, trong khi API trả nested object thuận tiện cho client.
+Databases may normalize data to reduce duplication, while APIs return nested objects for client convenience.
 
 ### Nullability
 
-Database column NULL và API optional/null có semantics khác nhau. Mapping cần xác định khi nào field thiếu được lưu thành NULL, giữ nguyên giá trị hoặc dùng default.
+Database column `NULL` and API optional/null have different semantics. Mapping must define when an omitted field is stored as `NULL`, left unchanged, or uses a default.
 
 ### Defaults
 
-Database default chỉ chạy khi column bị bỏ khỏi INSERT theo quy tắc database; gửi explicit NULL có thể không kích hoạt default. API deserializer có thể áp default trước khi persistence. Cần tránh áp default hai lần theo cách khác nhau.
+Database defaults only run when a column is omitted from `INSERT` per database rules; sending an explicit `NULL` may not trigger the default. API deserializers may apply defaults before persistence. Avoid applying defaults twice in conflicting ways.
 
 ### Constraints
 
-Unique, check và foreign key constraints ở database bảo vệ dữ liệu trước race condition. Validation ở application giúp trả lỗi dễ hiểu nhưng không thay thế database constraint khi cần đảm bảo toàn vẹn đồng thời.
+Unique, check, and foreign key constraints in the database protect data against race conditions. Application validation helps return user-friendly errors, but does not replace database constraints when concurrent integrity is required.
 
 ### Schema migration
 
-Database migration có thể gồm create/alter table, index, backfill và constraint rollout. Cần đồng bộ với API schema evolution và deployment order.
+Database migrations may include table creation/alteration, indexes, backfills, and constraint rollouts. They must be synchronized with API schema evolution and deployment order.
 
-### Document database
+### Document databases
 
-Với document store, schema có thể linh hoạt hơn nhưng vẫn cần version và validation policy. Không có schema cứng ở database không có nghĩa ứng dụng không cần schema contract.
+With document stores, schemas may be more flexible, but versions and validation policies are still required. Lacking a rigid database schema does not mean the application does not need a schema contract.
 
-## 28. Schema normalization và canonicalization
+## 28. Schema Normalization and Canonicalization
 
-Normalization chuẩn hóa dữ liệu để validation và comparison nhất quán.
+Normalization standardizes data so validation and comparison are consistent.
 
-Ví dụ:
-- Trim hoặc giữ nguyên whitespace theo semantics.
-- Chuẩn hóa Unicode khi identifier yêu cầu.
-- Chuẩn hóa timestamp về UTC hoặc giữ offset.
-- Chuẩn hóa decimal scale.
-- Chuẩn hóa enum code.
-- Chuẩn hóa URI hoặc email theo quy tắc được công bố.
-- Chuẩn hóa map/set ordering khi serialize canonical.
+Examples:
+- Trim or preserve whitespace according to semantics.
+- Normalize Unicode when identifiers require it.
+- Normalize timestamps to UTC or preserve offsets.
+- Normalize decimal scale.
+- Normalize enum codes.
+- Normalize URIs or emails according to published rules.
+- Normalize map/set ordering during canonical serialization.
 
-### Không normalize tùy tiện
+### Do not normalize arbitrarily
 
-Không phải mọi string đều nên trim hoặc lowercase. Password, signature, opaque token và user-entered text có thể cần giữ nguyên byte/character semantics. Normalization phải dựa trên type và contract.
+Not every string should be trimmed or lowercased. Passwords, signatures, opaque tokens, and user-entered text may require preserving exact byte/character semantics. Normalization must be driven by type and contract.
 
-### Validation trước hay sau normalization?
+### Validate before or after normalization?
 
-Thứ tự ảnh hưởng semantics. Ví dụ maxLength có thể được kiểm tra trước hoặc sau Unicode normalization. Schema DSL cần quy định pipeline để producer và consumer cho kết quả giống nhau.
+Order affects semantics. For example, `maxLength` can be checked before or after Unicode normalization. A schema DSL must define the pipeline so producers and consumers produce identical results.
 
 ### Canonical form
 
-Canonical form hữu ích cho hashing, signing, cache key và diff. Cần xác định null, omitted default, number notation, property ordering và Unicode behavior.
+Canonical form is useful for hashing, signing, cache keys, and diffs. Nulls, omitted defaults, number notation, property ordering, and Unicode behavior must be specified.
 
-## 29. Schema và data quality
+## 29. Schemas and Data Quality
 
-Schema validation kiểm tra cấu trúc và một số invariant, nhưng data quality rộng hơn.
+Schema validation checks structure and some invariants, but data quality is broader.
 
-Các chiều data quality có thể gồm:
-- Completeness: trường quan trọng có dữ liệu không.
-- Accuracy: dữ liệu có phản ánh thực tế không.
-- Consistency: các nguồn có thống nhất không.
-- Timeliness: dữ liệu có đủ mới không.
-- Uniqueness: có duplicate không.
-- Validity: dữ liệu có đúng schema và rule không.
+Data quality dimensions can include:
+- Completeness: whether important fields have data.
+- Accuracy: whether data reflects reality.
+- Consistency: whether sources agree.
+- Timeliness: whether data is sufficiently fresh.
+- Uniqueness: whether duplicates exist.
+- Validity: whether data conforms to schemas and rules.
 
-Một schema có thể đảm bảo createdAt là Instant, nhưng không thể tự chứng minh timestamp đó đúng với thời điểm thực tế. Có thể cần data quality rule hoặc provenance.
+A schema can guarantee `createdAt` is an `Instant`, but cannot prove on its own that the timestamp matches the real-world event time. Data quality rules or provenance may be needed.
 
-### Schema validation và semantic validation
+### Schema validation and semantic validation
 
-Schema validation xác nhận dữ liệu có đúng cấu trúc. Semantic validation kiểm tra ý nghĩa, ví dụ Order total phải bằng tổng các line item cộng thuế. Domain invariant thường cần logic riêng.
+Schema validation verifies that data has the right structure. Semantic validation checks meaning, such as an `Order` total equaling the sum of line items plus tax. Domain invariants typically require dedicated logic.
 
 ### Data contract tests
 
-Producer có thể kiểm thử payload thực tế với schema; consumer có thể khai báo assumptions và kiểm thử compatibility. Contract tests giúp phát hiện sai lệch trước deployment.
+Producers can test real payloads against schemas; consumers can declare assumptions and test compatibility. Contract tests help catch discrepancies before deployment.
 
-## 30. Security và privacy metadata
+## 30. Security and Privacy Metadata
 
-Schema có thể là nơi khai báo phân loại dữ liệu và quy tắc xử lý.
+Schemas can serve as the place to declare data classification and handling rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 schema CustomerProfile {
@@ -1268,35 +1268,35 @@ schema CustomerProfile {
 }
 ~~~
 
-### PII và sensitive data
+### PII and sensitive data
 
-Schema có thể đánh dấu field chứa thông tin cá nhân, tài chính hoặc bí mật. Tooling dùng metadata này để cảnh báo khi log, export hoặc expose field.
+Schemas can mark fields containing personal, financial, or secret information. Tooling uses this metadata to warn when fields are logged, exported, or exposed.
 
 ### Secret type
 
-Secret nên có kiểu/reference chuyên biệt thay vì String thông thường. Điều này giúp tránh serialize secret vào response, log hoặc debug output.
+Secrets should have a dedicated type/reference instead of a plain `String`. This helps prevent serializing secrets into responses, logs, or debug output.
 
 ### Read/write access
 
-Field-level access metadata có thể hỗ trợ API projection hoặc authorization policy, nhưng quyết định quyền phải được kiểm tra ở runtime trên server.
+Field-level access metadata can support API projections or authorization policies, though access decisions must be enforced at runtime on the server.
 
 ### Redaction
 
-Redaction có thể thay giá trị bằng placeholder khi hiển thị log hoặc error. Không nên thay đổi payload gốc trước khi validation nếu điều đó làm sai semantics.
+Redaction can replace values with placeholders when displaying logs or errors. The original payload should not be altered before validation if doing so changes semantics.
 
-### Retention và deletion
+### Retention and deletion
 
-Schema metadata có thể chỉ định retention category hoặc deletion policy. Thực thi thực tế cần tích hợp storage, audit và legal policy.
+Schema metadata can specify retention categories or deletion policies. Actual enforcement requires integration with storage, auditing, and legal policies.
 
-### Không để schema tự trở thành security boundary
+### Do not let the schema itself become the security boundary
 
-Một field được đánh dấu internal không tự động ngăn API trả field đó. Runtime serializer, authorization và API contract phải thực thi metadata.
+Marking a field `internal` does not automatically stop an API from returning it. Runtime serializers, authorization, and API contracts must enforce metadata.
 
-## 31. Schema references và dependency graph
+## 31. Schema References and Dependency Graphs
 
-Schema lớn thường tham chiếu các type khác.
+Large schemas often reference other types.
 
-Ví dụ:
+Example:
 
 ~~~text
 schema Order {
@@ -1314,27 +1314,27 @@ schema OrderItem {
 
 ### Namespace
 
-Namespace tránh xung đột tên và hỗ trợ phân chia ownership.
+Namespaces avoid naming conflicts and support ownership boundaries.
 
 ### Import
 
-Schema có thể import type từ module hoặc package khác. Dependency cần pin version để build tái lập.
+Schemas can import types from other modules or packages. Dependencies should be version-pinned for reproducible builds.
 
 ### Circular dependencies
 
-Schema A tham chiếu B và B tham chiếu A có thể hợp lệ với reference identity, nhưng có thể gây khó cho code generation và initialization. Cần hỗ trợ forward declaration hoặc tách shared type module.
+Schema A referencing B and B referencing A can be valid with reference identities, but can complicate code generation and initialization. Forward declarations or extracting shared type modules must be supported.
 
 ### Dependency resolution
 
-Resolver cần phát hiện missing schema, version conflict, duplicate identity và cycle không hợp lệ. Error nên chỉ rõ đường dependency gây vấn đề.
+Resolvers must detect missing schemas, version conflicts, duplicate identities, and invalid cycles. Errors should pinpoint the dependency path causing the problem.
 
 ### Reference URI
 
-Một reference có thể dùng fully qualified name, registry ID hoặc URI. Không nên dùng path file cục bộ làm public identity nếu schema cần trao đổi giữa nhiều repository.
+A reference can use a fully qualified name, registry ID, or URI. Local file paths should not be used as public identities if schemas need to be exchanged across repositories.
 
-## 32. Code generation từ schema
+## 32. Code Generation from Schemas
 
-Schema có thể là đầu vào cho nhiều generator.
+A schema can serve as input to multiple generators.
 
 ~~~mermaid
 flowchart TD
@@ -1351,29 +1351,29 @@ flowchart TD
 
 ### Canonical schema model
 
-Nên chuyển source DSL thành một model chuẩn đã resolve type, reference và metadata. Các generator dùng cùng model để tránh mỗi generator diễn giải source theo cách riêng.
+Source DSL should be converted into a canonical model with resolved types, references, and metadata. Generators share the same model to avoid each generator interpreting the source differently.
 
 ### Deterministic generation
 
-Cùng schema version và generator version nên tạo output ổn định. Thứ tự field, import, annotation và naming cần được xác định.
+The same schema version and generator version should produce stable output. Field ordering, imports, annotations, and naming must be deterministic.
 
 ### Generated code ownership
 
-File generated nên được đánh dấu và không sửa tay nếu lần generate tiếp theo ghi đè. Custom behavior có thể được đặt trong partial class, adapter hoặc extension point được thiết kế.
+Generated files should be marked and not edited manually if subsequent generations overwrite them. Custom behavior can live in partial classes, adapters, or designed extension points.
 
 ### Generator version
 
-Generated artifact có thể thay đổi khi generator được nâng cấp dù schema không đổi. Build cần ghi generator/toolchain version để tái lập.
+Generated artifacts can change when the generator is upgraded even if the schema has not changed. Builds should record generator/toolchain versions for reproducibility.
 
 ### Source mapping
 
-Diagnostic từ generated validator hoặc target schema nên có khả năng trỏ về schema DSL field/constraint nguồn.
+Diagnostics from generated validators or target schemas should be able to point back to the source schema DSL field/constraint.
 
-## 33. API error schema và validation response
+## 33. API Error Schemas and Validation Responses
 
-Khi payload không hợp lệ, API nên trả lỗi có cấu trúc.
+When a payload is invalid, the API should return a structured error.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1394,29 +1394,29 @@ Ví dụ:
 }
 ~~~
 
-### Stable error code
+### Stable error codes
 
-Client nên xử lý error code, không parse message text. Message có thể đổi hoặc dịch.
+Clients should handle error codes rather than parsing message text. Messages can change or be localized.
 
-### JSON Pointer hoặc field path
+### JSON Pointer or field path
 
-Path cần xác định field lỗi trong payload. JSON Pointer hoặc một path syntax chuẩn giúp client focus đúng field.
+Paths must identify the erroneous field in the payload. JSON Pointer or a standard path syntax helps clients focus on the right field.
 
-### Nhiều lỗi
+### Multiple errors
 
-Validator có thể trả nhiều lỗi trong một response. Cần giới hạn số lỗi và payload để tránh phản hồi quá lớn với dữ liệu rất sai.
+Validators can return multiple errors in a single response. Error counts and response sizes must be capped to prevent overly large responses for severely malformed data.
 
-### Không tiết lộ nội bộ
+### Do not leak internals
 
-Không trả stack trace, SQL, secret hoặc internal class name cho client. Có thể trả trace ID để support tra log có quyền.
+Do not return stack traces, SQL, secrets, or internal class names to clients. A trace ID can be returned for authorized support log lookup.
 
 ### Error schema version
 
-Error response cũng là schema contract và cần compatibility. Client cũ phải có fallback khi gặp error code mới.
+Error responses are also schema contracts and require compatibility. Older clients must have fallbacks when encountering new error codes.
 
-## 34. Schema cho pagination, filtering và sorting
+## 34. Schemas for Pagination, Filtering, and Sorting
 
-API collection thường cần contract cho page request và response.
+Collection APIs typically need contracts for page requests and responses.
 
 ~~~text
 schema PageRequest {
@@ -1433,29 +1433,29 @@ schema Page<T> {
 
 ### Offset pagination
 
-Dùng offset và limit đơn giản nhưng có thể gây duplicate/missing khi dữ liệu thay đổi giữa các page và offset lớn có chi phí cao.
+Using `offset` and `limit` is simple, but can cause duplicates/missing items when data changes between pages, and large offsets are costly.
 
 ### Cursor pagination
 
-Cursor biểu diễn vị trí tiếp tục. Nó cần opaque với client và gắn với sort order hoặc snapshot semantics.
+A cursor represents a continuation position. It should be opaque to clients and tied to sort order or snapshot semantics.
 
 ### Filter schema
 
-Filter nên mô tả field nào được phép lọc, operator nào hợp lệ và kiểu operand tương ứng. Không nên cho client gửi tên field tùy ý để tạo query động thiếu kiểm soát.
+Filters should describe which fields are filterable, which operators are valid, and the corresponding operand types. Clients should not be allowed to pass arbitrary field names to build uncontrolled dynamic queries.
 
 ### Sort schema
 
-Sort field và direction cần allowlist. Với nhiều field, cần quy định stable tie-breaker để pagination nhất quán.
+Sort fields and directions need an allowlist. With multiple fields, a stable tie-breaker must be specified for consistent pagination.
 
 ### Query complexity
 
-Schema query có thể giới hạn số filter, độ sâu lồng, số sort field và page size để tránh request tốn tài nguyên.
+Query schemas can limit the number of filters, nesting depth, number of sort fields, and page size to prevent resource-intensive requests.
 
-## 35. Schema cho PATCH và partial update
+## 35. Schemas for PATCH and Partial Updates
 
-Partial update cần semantics rõ vì field có thể missing, null hoặc mang giá trị mới.
+Partial updates require clear semantics because fields can be missing, `null`, or carry a new value.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -1464,212 +1464,211 @@ Ví dụ payload:
 }
 ~~~
 
-Một contract có thể định nghĩa:
-- displayName có mặt: cập nhật tên.
-- phone có mặt và null: xóa số điện thoại.
-- address bị thiếu: giữ nguyên địa chỉ.
+A contract can define:
+- `displayName` present: update the name.
+- `phone` present and `null`: clear the phone number.
+- `address` missing: keep the existing address unchanged.
 
 ### Presence-aware field
 
-Có thể biểu diễn field bằng trạng thái Absent, Present(value) hoặc Present(null) nếu null được phép. Cách này tránh mất thông tin khi deserialize vào object mà field không có mặt.
+Fields can be represented using `Absent`, `Present(value)`, or `Present(null)` states when `null` is allowed. This avoids losing information when deserializing into an object where a field was omitted.
 
-### Merge Patch và JSON Patch
+### Merge Patch and JSON Patch
 
-JSON Merge Patch dùng object merge semantics, trong đó null thường được dùng để xóa member. JSON Patch dùng danh sách operation như add, remove, replace, move và test. Hai format có semantics khác nhau và schema cần mô tả đúng contract.
+JSON Merge Patch uses object merge semantics, where `null` typically deletes a member. JSON Patch uses a list of operations such as `add`, `remove`, `replace`, `move`, and `test`. The two formats have different semantics, and the schema must describe the exact contract.
 
-### Validation sau merge
+### Validation after merge
 
-Với partial update, validation field riêng chưa đủ. Sau khi merge với state hiện tại, cần kiểm tra invariant của toàn object. Ví dụ thay currency mà không cập nhật amount có thể tạo dữ liệu không hợp lệ.
+For partial updates, validating individual fields is insufficient. After merging with the current state, whole-object invariants must be checked. For example, changing `currency` without updating `amount` could yield invalid data.
 
 ### Concurrency
 
-PATCH có thể dùng ETag/If-Match hoặc version field để tránh ghi đè update đồng thời. Schema mô tả payload không thay thế concurrency contract.
+`PATCH` can use `ETag`/`If-Match` or a version field to prevent overwriting concurrent updates. Payload schemas do not replace concurrency contracts.
 
-## 36. Schema và serialization compatibility
+## 36. Schema and Serialization Compatibility
 
-Một schema có thể hợp lệ nhưng serializer/deserializer vẫn không tương thích.
+A schema may be valid while serializers/deserializers remain incompatible.
 
-Các vấn đề thường gặp:
-- Number lớn vượt giới hạn JavaScript safe integer.
-- Decimal bị chuyển thành floating point.
-- Timestamp mất timezone hoặc precision.
-- Null và missing bị gộp.
-- Unknown enum value bị reject.
-- Field order ảnh hưởng signature dù semantics object không đổi.
-- Binary field encode sai Base64 variant.
-- Unicode normalization khác nhau.
-- Map key không phải string bị biến đổi.
-- Polymorphic subtype thiếu discriminator.
+Common issues:
+- Large numbers exceeding JavaScript safe integer limits.
+- Decimals converted to floating point.
+- Timestamps losing timezone or precision.
+- `null` and missing merged together.
+- Unknown enum values rejected.
+- Field order affecting signatures even when object semantics are unchanged.
+- Binary fields encoded with the wrong Base64 variant.
+- Differing Unicode normalization.
+- Non-string map keys being altered.
+- Polymorphic subtypes missing a discriminator.
 
-### Wire compatibility test
+### Wire compatibility tests
 
-Nên kiểm tra payload được tạo bởi version producer cũ có đọc được bởi consumer mới và ngược lại theo compatibility policy.
+Check that payloads produced by an older producer version can be read by a newer consumer and vice versa according to the compatibility policy.
 
-### Golden payload
+### Golden payloads
 
-Lưu các payload đại diện cho schema version. Dùng chúng để kiểm thử serialization, deserialization và migration.
+Store representative payloads for schema versions. Use them to test serialization, deserialization, and migration.
 
 ### Round-trip
 
-Serialize rồi deserialize cần giữ semantics. Với canonicalization hoặc default materialization, byte output có thể khác nhưng model semantics cần được xác định rõ.
+Serializing and then deserializing must preserve semantics. With canonicalization or default materialization, byte output may differ, but model semantics must be clearly defined.
 
-## 37. Quản trị schema và ownership
+## 37. Schema Governance and Ownership
 
-Schema là tài sản dùng chung. Nếu không có ownership, field có thể được thêm/xóa mà không ai biết consumer nào bị ảnh hưởng.
+Schemas are shared assets. Without ownership, fields can be added or removed without anyone knowing which consumers are impacted.
 
 ### Schema owner
 
-Mỗi schema nên có team hoặc domain owner chịu trách nhiệm về meaning và evolution.
+Each schema should have a team or domain owner responsible for its meaning and evolution.
 
 ### Consumer inventory
 
-Registry hoặc catalog nên ghi consumer sử dụng schema nào, version nào và qua API/topic nào. Điều này giúp đánh giá blast radius trước breaking change.
+A registry or catalog should record which consumers use which schemas, which versions, and via which APIs/topics. This helps assess the blast radius before making breaking changes.
 
 ### Review policy
 
-Thay đổi schema public có thể cần review từ producer owner, consumer đại diện, security và data governance tùy loại dữ liệu.
+Public schema changes may require reviews from producer owners, consumer representatives, security, and data governance depending on the data type.
 
 ### Deprecation notice
 
-Thông báo field/schema deprecated cần có replacement, thời gian sunset và kế hoạch hỗ trợ consumer.
+Announcements for deprecated fields/schemas need replacements, sunset timelines, and consumer support plans.
 
 ### Schema catalog
 
-Catalog có thể cho phép tìm theo domain, owner, tag, classification, producer và consumer. Description và example giúp giảm việc tạo schema trùng lặp.
+A catalog can support searching by domain, owner, tag, classification, producer, and consumer. Descriptions and examples help reduce duplicate schemas.
 
 ### Data lineage
 
-Schema có thể liên kết với nguồn dữ liệu và output downstream. Lineage hỗ trợ hiểu tác động khi field thay đổi.
+Schemas can link to data sources and downstream outputs. Lineage helps understand the impact when fields change.
 
-## 38. Kiểm thử schema
+## 38. Testing Schemas
 
-Schema cần được kiểm thử như một contract có thể thực thi.
+Schemas should be tested as executable contracts.
 
 ### Schema compilation tests
 
-Xác nhận cú pháp, reference, namespace, dependency và constraint được resolve.
+Verify syntax, references, namespaces, dependencies, and constraints resolve properly.
 
 ### Positive validation tests
 
-Payload hợp lệ phải được chấp nhận. Bao gồm boundary values, optional fields, defaults và nested structures.
+Valid payloads must be accepted, including boundary values, optional fields, defaults, and nested structures.
 
 ### Negative validation tests
 
-Payload sai kiểu, thiếu required field, enum không hợp lệ, number ngoài range hoặc reference không resolve phải bị từ chối với error code phù hợp.
+Payloads with wrong types, missing required fields, invalid enums, out-of-range numbers, or unresolved references must be rejected with appropriate error codes.
 
 ### Compatibility tests
 
-Kiểm tra schema version mới theo backward/forward/full compatibility policy.
+Verify new schema versions against backward/forward/full compatibility policies.
 
 ### Serialization tests
 
-Kiểm tra round-trip, canonicalization, number precision, timestamp, Unicode, null/missing và unknown fields.
+Verify round-trips, canonicalization, number precision, timestamps, Unicode, null/missing, and unknown fields.
 
 ### Code generation tests
 
-Sinh Java DTO, validator và OpenAPI rồi compile hoặc kiểm tra contract. Cần xác nhận generated code không mất semantics của schema nguồn.
+Generate Java DTOs, validators, and OpenAPI, then compile or verify the contract. Confirm generated code does not lose semantics of the source schema.
 
 ### Migration tests
 
-Dùng fixture schema cũ để migrate sang mới, kiểm tra data loss, default, rename, split/merge và rollback policy.
+Use old schema fixtures to migrate to new ones, checking for data loss, defaults, renames, splits/merges, and rollback policies.
 
 ### Consumer-driven contract tests
 
-Consumer khai báo assumptions quan trọng; producer chạy contract tests để xác nhận response thực tế vẫn đáp ứng. Điều này bổ sung cho schema compatibility tĩnh.
+Consumers declare key assumptions; producers run contract tests to confirm actual responses still satisfy them. This complements static schema compatibility.
 
 ### Security tests
 
-Kiểm tra PII/secret metadata, redaction, read-only/write-only, field authorization và không rò dữ liệu qua validation error.
+Verify PII/secret metadata, redaction, read-only/write-only, field authorization, and no data leakage via validation errors.
 
-## 39. Những lỗi thiết kế thường gặp
+## 39. Common Design Mistakes
 
-**Dùng String cho mọi kiểu.** Identifier, email, date, currency và secret có semantics khác nhau. Kiểu chuyên biệt giúp validation và tooling chính xác hơn.
+**Using String for everything.** Identifiers, emails, dates, currencies, and secrets have distinct semantics. Dedicated types make validation and tooling more accurate.
 
-**Không phân biệt optional với nullable.** Payload missing và explicit null có thể mang ý nghĩa khác, nhất là trong PATCH.
+**Failing to distinguish optional from nullable.** Missing payloads and explicit `null` can carry different meanings, especially in `PATCH`.
 
-**Dùng Float cho tiền tệ.** Sai số dấu phẩy động có thể gây lệch khi tính và serialize. Nên dùng Decimal với precision/scale hoặc integer minor units theo contract.
+**Using Float for currency.** Floating-point errors can cause discrepancies during calculation and serialization. Use `Decimal` with precision/scale or integer minor units per the contract.
 
-**Dùng một schema cho request và response.** Client có thể gửi field server-owned hoặc không nhận được field cần thiết. Tách schema theo direction và use case.
+**Using one schema for both requests and responses.** Clients could send server-owned fields or fail to receive needed fields. Separate schemas by direction and use case.
 
-**Không mô tả đơn vị.** Một field timeout: Integer không cho biết milliseconds hay seconds. Unit phải là một phần semantics.
+**Omitting units.** A field `timeout: Integer` does not indicate milliseconds or seconds. Units must be part of the semantics.
 
-**Dùng enum mà không tính unknown values.** Consumer có thể crash khi producer thêm giá trị mới. Cần chiến lược extensibility phù hợp.
+**Using enums without accounting for unknown values.** Consumers may crash when producers add new values. Provide an appropriate extensibility strategy.
 
-**Thêm required field vào schema đang dùng.** Producer cũ có thể không gửi field mới và consumer mới sẽ từ chối. Cần default, migration hoặc version mới.
+**Adding required fields to an active schema.** Older producers may not send the new field and newer consumers will reject it. Use defaults, migrations, or a new version.
 
-**Đổi semantics mà giữ nguyên tên và kiểu.** Ví dụ amount chuyển từ gross sang net nhưng vẫn Decimal. Đây là breaking change dù schema syntax không đổi.
+**Changing semantics while keeping the same name and type.** For example, changing `amount` from gross to net while keeping it `Decimal`. This is a breaking change even though schema syntax did not change.
 
-**Cho phép unknown fields không có chủ đích.** Strictness cần phù hợp boundary; permissive quá mức có thể che typo hoặc field injection.
+**Allowing unknown fields unintentionally.** Strictness must match the boundary; overly permissive handling can hide typos or field injection.
 
-**Không quản lý schema references.** Dependency không pin version có thể làm cùng một schema resolve ra cấu trúc khác ở các lần build.
+**Not managing schema references.** Unpinned dependency versions can cause the same schema to resolve to different structures across builds.
 
-**Sinh nhiều output từ các parser khác nhau.** OpenAPI, DTO và validator có thể hiểu schema khác nhau. Nên dùng canonical schema model chung.
+**Generating multiple outputs from different parsers.** OpenAPI, DTOs, and validators may interpret the schema differently. Use a shared canonical schema model.
 
-**Coi validation là bảo đảm data quality.** Schema đúng không chứng minh dữ liệu phản ánh sự thật hoặc còn mới.
+**Treating validation as a guarantee of data quality.** Valid schema compliance does not prove data reflects truth or is still fresh.
 
-**Không có owner và consumer inventory.** Breaking change có thể làm hỏng service mà producer không biết.
+**Lacking owners and a consumer inventory.** Breaking changes can break services without the producer knowing.
 
-**Không kiểm thử serialization thực tế.** Schema compatibility trên giấy không bảo đảm wire format giữ đúng number, timestamp, null và enum semantics.
+**Not testing actual serialization.** Schema compatibility on paper does not guarantee the wire format preserves number, timestamp, null, and enum semantics.
 
-## 40. Quy trình thiết kế schema trong một DSL
+## 40. Schema Design Workflow in a DSL
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Xác định mục đích:** domain model, API request/response, event, configuration hay persistence schema.
-2. **Xác định owner và namespace:** chọn identity ổn định và team chịu trách nhiệm.
-3. **Mô hình hóa field:** tên, type, description, unit, requiredness và mutability.
-4. **Chọn type semantics:** integer, decimal, temporal, enum, collection, record, union và reference.
-5. **Định nghĩa constraint:** range, pattern, cardinality, uniqueness và cross-field invariant.
-6. **Định nghĩa null/default:** phân biệt missing, null, default và computed value.
-7. **Thiết kế relationship:** embedded, reference, ownership và cardinality.
-8. **Thiết kế serialization:** JSON, XML, Avro, Protobuf hoặc format khác.
-9. **Định nghĩa validation:** compile-time, boundary, domain và persistence checks.
-10. **Định nghĩa API/event usage:** request/response direction, error, pagination và partial update semantics.
-11. **Thiết kế evolution:** versioning, compatibility, migration và deprecation.
-12. **Thêm metadata:** examples, sensitivity, owner, retention và documentation.
-13. **Sinh artifact:** DTO, validators, OpenAPI, serializer, migration và documentation.
-14. **Kiểm thử:** positive/negative, compatibility, wire, migration, security và consumer contracts.
-15. **Đăng ký và phát hành:** schema registry, review, release notes và consumer notification.
+1. **Identify purpose:** domain model, API request/response, event, configuration, or persistence schema.
+2. **Identify owner and namespace:** choose a stable identity and responsible team.
+3. **Model fields:** name, type, description, unit, requiredness, and mutability.
+4. **Choose type semantics:** integer, decimal, temporal, enum, collection, record, union, and reference.
+5. **Define constraints:** range, pattern, cardinality, uniqueness, and cross-field invariants.
+6. **Define null/default:** distinguish missing, `null`, default, and computed values.
+7. **Design relationships:** embedded, reference, ownership, and cardinality.
+8. **Design serialization:** JSON, XML, Avro, Protobuf, or other formats.
+9. **Define validation:** compile-time, boundary, domain, and persistence checks.
+10. **Define API/event usage:** request/response direction, errors, pagination, and partial update semantics.
+11. **Design evolution:** versioning, compatibility, migration, and deprecation.
+12. **Add metadata:** examples, sensitivity, owner, retention, and documentation.
+13. **Generate artifacts:** DTOs, validators, OpenAPI, serializers, migrations, and documentation.
+14. **Test:** positive/negative, compatibility, wire, migration, security, and consumer contracts.
+15. **Register and publish:** schema registry, review, release notes, and consumer notification.
 
-## 41. Checklist trước khi publish schema
+## 41. Pre-Publish Schema Checklist
 
-Trước khi publish một schema dùng chung, cần xác nhận:
+Before publishing a shared schema, verify:
 
-- Schema có namespace và identity ổn định không?
-- Owner và mục đích sử dụng đã rõ chưa?
-- Mỗi field có type và description đủ cụ thể không?
-- Unit, precision, scale và temporal semantics đã được ghi chưa?
-- Required, optional, nullable và default có phân biệt rõ không?
-- Collection có cardinality và ordering semantics không?
-- Enum có policy cho unknown value không?
-- Reference có identity, scope và resolution policy không?
-- Cross-field constraints có được mô tả và kiểm thử không?
-- Request/response/event schema có tách theo direction không?
-- Unknown field policy có phù hợp boundary không?
-- Serialization mapping có giữ đúng semantics không?
-- Schema version và compatibility mode đã xác định chưa?
-- Migration/backfill có kế hoạch và test không?
-- PII, secret, read-only/write-only và retention được đánh dấu chưa?
-- Generated DTO/validator/OpenAPI có tương đương schema nguồn không?
-- Consumer inventory và deprecation policy có sẵn không?
-- Example payload không chứa dữ liệu nhạy cảm thật không?
+- Does the schema have a stable namespace and identity?
+- Are the owner and intended use clear?
+- Does each field have a sufficiently specific type and description?
+- Are unit, precision, scale, and temporal semantics documented?
+- Are required, optional, nullable, and default clearly distinguished?
+- Do collections specify cardinality and ordering semantics?
+- Do enums have a policy for unknown values?
+- Do references specify identity, scope, and resolution policy?
+- Are cross-field constraints described and tested?
+- Are request/response/event schemas separated by direction?
+- Does the unknown-field policy fit the boundary?
+- Does the serialization mapping preserve semantics?
+- Are the schema version and compatibility mode defined?
+- Are migration/backfill plans and tests in place?
+- Are PII, secrets, read-only/write-only, and retention marked?
+- Are generated DTOs/validators/OpenAPI equivalent to the source schema?
+- Are the consumer inventory and deprecation policy ready?
+- Do example payloads contain no real sensitive data?
 
-## 42. Kết quả cần có sau khi thiết kế mô tả schema
+## 42. Expected Outcomes After Schema Description Design
 
-Một thiết kế schema description hoàn chỉnh cho DSL API và dữ liệu thường cung cấp:
+A complete schema description design for an API and data DSL typically provides:
 
-- **Schema identity:** namespace, name, version và owner.
-- **Type system:** primitive, decimal, temporal, identifier, enum, record, collection, union và reference.
-- **Field contract:** type, requiredness, nullability, default, mutability và direction.
-- **Constraint model:** range, length, pattern, cardinality, uniqueness, cross-field và referential integrity.
-- **Relationship model:** embedded value, entity reference, ownership, inheritance và composition.
-- **Serialization contract:** JSON/XML/binary mapping, encoding, canonicalization và unknown field policy.
-- **API/event contract:** request/response, event envelope, error schema, pagination và partial update semantics.
-- **Validation pipeline:** parse, schema compile, runtime boundary, domain và persistence validation.
-- **Evolution strategy:** schema version, compatibility policy, migration, deprecation và registry.
-- **Generated artifacts:** Java DTO, validators, serializers, OpenAPI, database mapping và documentation.
-- **Governance metadata:** owner, examples, sensitivity, lineage, retention và access policy.
-- **Test strategy:** positive/negative, compatibility, serialization, migration, consumer contract và security.
+- **Schema identity:** namespace, name, version, and owner.
+- **Type system:** primitive, decimal, temporal, identifier, enum, record, collection, union, and reference.
+- **Field contract:** type, requiredness, nullability, default, mutability, and direction.
+- **Constraint model:** range, length, pattern, cardinality, uniqueness, cross-field, and referential integrity.
+- **Relationship model:** embedded value, entity reference, ownership, inheritance, and composition.
+- **Serialization contract:** JSON/XML/binary mapping, encoding, canonicalization, and unknown-field policy.
+- **API/event contract:** request/response, event envelope, error schema, pagination, and partial update semantics.
+- **Validation pipeline:** parse, schema compile, runtime boundary, domain, and persistence validation.
+- **Evolution strategy:** schema version, compatibility policy, migration, deprecation, and registry.
+- **Generated artifacts:** Java DTOs, validators, serializers, OpenAPI, database mappings, and documentation.
+- **Governance metadata:** owner, examples, sensitivity, lineage, retention, and access policy.
+- **Test strategy:** positive/negative, compatibility, serialization, migration, consumer contract, and security.
 
-Mô tả schema là nền tảng để các thành phần trong hệ thống hiểu dữ liệu theo cùng một hợp đồng. Một schema hữu ích cần định nghĩa rõ identity, type, field, cardinality, constraint, reference và semantics của missing/null/default; đồng thời chỉ ra cách dữ liệu được serialize, validate và tiến hóa qua các phiên bản. Trong DSL API và dữ liệu, schema nên được chuyển thành một canonical model để nhiều công cụ cùng sử dụng cho OpenAPI, DTO, validator, persistence mapping và tài liệu. Khi có owner, compatibility policy, migration và contract tests, schema trở thành tài sản có thể quản trị lâu dài, giúp producer và consumer thay đổi độc lập mà vẫn duy trì khả năng tương tác.
-
+Schema description is the foundation for components across a system to understand data under a shared contract. A useful schema must clearly define identity, types, fields, cardinality, constraints, references, and the semantics of missing/null/default, while also specifying how data is serialized, validated, and evolved across versions. In an API and data DSL, schemas should be transformed into a canonical model shared by multiple tools for OpenAPI, DTOs, validators, persistence mappings, and documentation. With ownership, compatibility policies, migrations, and contract tests in place, schemas become assets that can be governed long-term, enabling producers and consumers to evolve independently while maintaining interoperability.

@@ -1,113 +1,113 @@
-# Quản lý vòng đời phiên bản, image và cấu hình triển khai
+# Managing Version Lifecycles, Images, and Deployment Configurations
 
-> **Chương:** Vận hành và quản lý thay đổi  
+> **Chapter:** Operations and Change Management  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Phạm vi:** Quản lý các bản phát hành và cấu hình ứng dụng chạy trên Alibaba Cloud với ECS, VPC, ACR, ACK, RDS, OSS, serverless, RAM, giám sát và kiểm soát chi phí.
+> **Scope:** Managing releases and configurations for applications running on Alibaba Cloud across ECS, VPC, ACR, ACK, RDS, OSS, serverless, RAM, monitoring, and cost control.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Hoàn thành bài học, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Phân biệt **phiên bản mã nguồn, artifact, container image, ECS image, manifest triển khai, cấu hình runtime và schema database**.
-2. Thiết kế một **release record** có thể truy vết từ commit đến image digest, môi trường triển khai, cấu hình, người phê duyệt và kết quả vận hành.
-3. Tổ chức **vòng đời tạo → kiểm thử → phát hành → vận hành → vá lỗi → ngừng hỗ trợ → lưu trữ/xóa** cho container image và ECS custom image.
-4. Sử dụng đúng vai trò của **Alibaba Cloud Container Registry (ACR)**, **Elastic Compute Service (ECS)**, **CloudOps Orchestration Service (OOS)** và **ACK One GitOps** khi quản lý phiên bản.
-5. Quản lý sự khác biệt cấu hình giữa dev, staging và production thông qua nguồn kiểm soát phiên bản và dịch vụ bí mật phù hợp.
-6. Áp dụng nguyên tắc **bất biến của artifact**, kiểm tra bản đang chạy, chặn ghi đè tag, giữ bản rollback và kiểm soát chính sách dọn dẹp.
-7. Lập kế hoạch triển khai, rollback, nâng cấp dependency/schema và xử lý một sự cố do sai phiên bản hoặc cấu hình.
-8. Xây dựng bài thực hành quản lý release mà không cần gây thay đổi rủi ro cho production.
+1. Distinguish **source code version, artifact, container image, ECS image, deployment manifest, runtime configuration, and database schema**.
+2. Design a **release record** traceable from commit to image digest, target environment, configuration, approver, and operational outcome.
+3. Organize the lifecycle of **build → test → release → operate → patch → deprecate → archive/delete** for container images and ECS custom images.
+4. Apply the distinct roles of **Alibaba Cloud Container Registry (ACR)**, **Elastic Compute Service (ECS)**, **CloudOps Orchestration Service (OOS)**, and **ACK One GitOps** in version management.
+5. Manage configuration differences across dev, staging, and production through version control and appropriate secret services.
+6. Enforce **artifact immutability**, verify running workloads, block tag overwrites, preserve rollback versions, and govern cleanup policies.
+7. Plan deployments, rollbacks, dependency/schema upgrades, and troubleshoot incidents caused by wrong versions or misconfigurations.
+8. Design release-management exercises without introducing risky changes to production.
 
-**Bối cảnh xuyên suốt:** Một cửa hàng điện tử có `shop-api` viết bằng Spring Boot, dùng ACR để chứa container image, ACK chạy backend, ALB tiếp nhận HTTP, RDS giữ đơn hàng và OSS lưu ảnh sản phẩm. Một phần batch chạy trên ECS. Ứng dụng được cập nhật định kỳ để sửa lỗi, nâng JDK, cập nhật base image và thay đổi cấu hình. Vận hành cần trả lời: **Phiên bản nào đang chạy, khác gì bản cũ, ai duyệt, có thể khôi phục an toàn không, và khi nào được xóa image?**
+**End-to-end context:** An e-commerce shop runs `shop-api` written in Spring Boot, storing container images in ACR, running backends on ACK, serving HTTP via ALB, storing orders in RDS, and storing product photos in OSS. Batch workloads run on ECS. The application updates regularly for bug fixes, JDK upgrades, base image updates, and config changes. Operations must answer: **Which version is live, how does it differ from the prior one, who approved it, can we safely roll back, and when is it safe to delete an image?**
 
-## 2. Những thành phần có “phiên bản” nhưng không giống nhau
+## 2. Components that carry "versions" yet are not identical
 
-Một bản phát hành thường gồm nhiều thành phần được quản lý độc lập.
+A release typically spans multiple independently managed components.
 
-| Thành phần | Định danh nên ghi | Thay đổi khi nào | Vị trí quản lý minh họa |
+| Component | Identifier to record | When it changes | Illustrative management location |
 | --- | --- | --- | --- |
-| Source code | Git commit SHA | Sửa code, dependency, build script | Git repository |
-| Bản phát hành ứng dụng | Release ID/semver + commit | Phát hành chức năng hoặc vá lỗi | Release record/CI |
-| JAR/ZIP artifact | SHA-256 của byte tệp | Build tạo artifact mới | Artifact repository |
-| OCI container image | Registry/repository + **manifest digest** | Base image, code hoặc layer thay đổi | Alibaba Cloud ACR |
-| ECS custom image | **Image ID**, region, source image/snapshot | Thay OS, middleware, patch hoặc cấu hình image | ECS Images / Image Builder / OOS |
-| Deployment manifest | Git revision + rendered manifests | Thay image, replica, probe, affinity, resource limits | GitOps/Helm/Kustomize |
-| Runtime configuration | Config revision, key values và secret reference | Đổi endpoint, timeout, feature flag | Git, ConfigMap, parameter/secret store |
-| Database schema | Migration/version ID | DDL hoặc dữ liệu chuyển đổi | Migration history của Flyway/Liquibase |
-| Hạ tầng | Terraform commit và state version/plan | VPC, ALB, ECS size, RDS class thay | IaC/terraform backend |
-| Service operations | Thời điểm thay đổi, change ticket, audit ID | Deploy/rollback/scale/config change | Change log/ActionTrail |
+| Source code | Git commit SHA | Code, dependency, or build script edits | Git repository |
+| Application release | Release ID/semver + commit | Feature delivery or bug fix | Release record/CI |
+| JAR/ZIP artifact | Byte-level SHA-256 checksum | Build produces a new artifact | Artifact repository |
+| OCI container image | Registry/repository + **manifest digest** | Base image, code, or layers change | Alibaba Cloud ACR |
+| ECS custom image | **Image ID**, region, source image/snapshot | OS, middleware, patches, or image config change | ECS Images / Image Builder / OOS |
+| Deployment manifest | Git revision + rendered manifests | Image, replicas, probes, affinity, resource limits change | GitOps/Helm/Kustomize |
+| Runtime configuration | Config revision, key values, and secret references | Endpoints, timeouts, feature flags change | Git, ConfigMap, parameter/secret store |
+| Database schema | Migration/version ID | DDL or data transformation runs | Flyway/Liquibase migration history |
+| Infrastructure | Terraform commit and state version/plan | VPC, ALB, ECS size, RDS class change | IaC/Terraform backend |
+| Service operations | Timestamp, change ticket, audit ID | Deploy/rollback/scale/config change | Change log/ActionTrail |
 
-**Không có một con số “v1.9” đại diện hoàn chỉnh cho tất cả.** Hai Pod đều chạy `shop-api:1.9.0` nhưng có thể khác secret, schema RDS, resource limit hoặc feature flag. Ngược lại, có thể thay timeout mà không thay image digest.
+**No single "v1.9" label fully captures all layers.** Two Pods both running `shop-api:1.9.0` may differ in secrets, RDS schema, resource limits, or feature flags. Conversely, a timeout can change without altering the image digest.
 
-### 2.1. Bốn câu hỏi để tái hiện lỗi
+### 2.1. Four questions to reproduce an issue
 
-Khi người dùng báo checkout chậm sau 10:00, ít nhất phải xác minh:
+When users report slow checkouts after 10:00, verify at minimum:
 
-- **Code/artifact:** digest image chính xác và commit nguồn là gì?
-- **Runtime/config:** manifest Git revision, ConfigMap, secret reference và flag nào đã áp dụng?
-- **Infrastructure/dependency:** RDS/ALB/ECS/ACK thay đổi gì và DB schema ở phiên bản nào?
-- **Time/scope:** cluster, namespace, region, nhóm người dùng nào bị tác động? Có rollout dở dang hay nhiều phiên bản cùng tồn tại không?
+- **Code/artifact:** what are the exact image digest and source commit?
+- **Runtime/config:** which manifest Git revision, ConfigMap, secret reference, and flags are active?
+- **Infrastructure/dependencies:** what changed in RDS/ALB/ECS/ACK and what version is the DB schema?
+- **Time/scope:** which cluster, namespace, region, and user group are impacted? Is a partial rollout leaving two versions side by side?
 
-Thiếu một thành phần có thể dẫn đến suy luận sai, chẳng hạn rollback image nhưng giữ một schema đã xóa cột mà image cũ vẫn cần.
+Missing any layer invites flawed conclusions—such as rolling back an image while keeping a schema that dropped a column the old image still requires.
 
-## 3. Vòng đời phát hành từ build đến ngừng sử dụng
+## 3. Release lifecycle from build to retirement
 
-Một mô hình trạng thái có thể dùng cho mọi release candidate:
+A general state machine applicable to every release candidate:
 
 ~~~mermaid
 flowchart LR
     A["Source / dependency change"] --> B["Build + test"]
-    B --> C["Registry: candidate theo digest"]
+    B --> C["Registry: candidate by digest"]
     C --> D["Security scan + QA"]
-    D --> E{"Đủ điều kiện?"}
-    E -->|"Có"| F["Promote Dev → Staging → Production"]
-    E -->|"Không"| X["Rework / build candidate mới"]
-    F --> G["Quan sát và vận hành"]
-    G --> H["Patch / thay thế bằng release mới"]
+    D --> E{"Meets criteria?"}
+    E -->|"Yes"| F["Promote Dev → Staging → Production"]
+    E -->|"No"| X["Rework / build new candidate"]
+    F --> G["Operate and monitor"]
+    G --> H["Patch / replace with new release"]
     H --> I["Deprecated / End of support"]
     I --> J["Retention review"]
-    J --> K["Archive hoặc xóa có kiểm soát"]
-    G --> R["Rollback đến phiên bản còn được giữ"]
+    J --> K["Controlled archive or deletion"]
+    G --> R["Rollback to retained version"]
 ~~~
 
-**Các cổng kiểm soát:**
+**Control gates:**
 
-| Giai đoạn | Điều kiện chuyển tiếp | Bằng chứng |
+| Stage | Promotion criteria | Evidence |
 | --- | --- | --- |
-| Candidate | Build/test thành công, có digest/checksum | CI run + source commit + digest |
-| Approved | Scan/policy, QA và review đạt | Signed-off release record |
-| Deployed | Đích chạy đúng artifact và config | GitOps commit, Pod image, ECS image ID |
-| Stable | Health và chỉ số nghiệp vụ đạt ngưỡng | Metrics, log, synthetic checks |
-| Deprecated | Không nhận bản phát hành mới, có bản thay thế | Thông báo vòng đời và owner |
-| Retained | Cần cho rollback, audit hoặc mục đích pháp lý | Retention policy/exception |
-| Eligible for cleanup | Không còn runtime/DR/rollback phụ thuộc | Checklist và phê duyệt xóa |
+| Candidate | Build/tests pass; digest/checksum recorded | CI run + source commit + digest |
+| Approved | Scans/policies, QA, and review pass | Signed-off release record |
+| Deployed | Target runs exact artifact and config | GitOps commit, Pod image, ECS image ID |
+| Stable | Health and business metrics meet thresholds | Metrics, logs, synthetic checks |
+| Deprecated | Receives no new patches; replacement exists | Lifecycle notice and owner |
+| Retained | Needed for rollback, audit, or legal retention | Retention policy/exception |
+| Eligible for cleanup | Zero runtime/DR/rollback dependencies remain | Cleanup checklist and approval |
 
-**Versioning không đồng nghĩa patching.** Một image cũ vẫn có thể chạy ổn nhưng chứa CVE mới công bố. Chính sách vòng đời phải có cơ chế **quét lại, quyết định nâng cấp và thay thế** theo mức độ phơi bày rủi ro.
+**Versioning does not equal patching.** An older image can run smoothly while harboring newly disclosed CVEs. Lifecycle policies must include **re-scanning, upgrade decisions, and replacement** aligned with risk exposure.
 
-## 4. Chiến lược đặt tên và định danh phiên bản
+## 4. Naming and version identification strategies
 
-### 4.1. Dùng Semantic Versioning cho API khi phù hợp
+### 4.1. Using Semantic Versioning for APIs when appropriate
 
-Với thư viện/ứng dụng tuân thủ SemVer, `MAJOR.MINOR.PATCH` gợi ý:
+For libraries or apps following SemVer, `MAJOR.MINOR.PATCH` conveys:
 
-- **MAJOR:** thay đổi không tương thích hợp đồng API được kiểm soát.
-- **MINOR:** thêm tính năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược.
+- **MAJOR:** incompatible changes to governed API contracts.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** backward-compatible bug fixes.
 
-SemVer có ích khi có hợp đồng phiên bản rõ ràng; **không bắt buộc mọi ứng dụng nội bộ dùng SemVer**. Với batch hoặc ứng dụng được phát hành nhiều lần/ngày, có thể dùng release ID theo thời gian cộng commit, ví dụ `shop-api-2026.11.29-abc123`, miễn là truy vết được.
+SemVer helps when version contracts matter; **internal apps are not required to adopt SemVer**. For batch jobs or services released multiple times daily, date-plus-commit release IDs like `shop-api-2026.11.29-abc123` work well as long as they remain traceable.
 
-### 4.2. Tag, digest và commit đóng vai trò khác nhau
+### 4.2. Tags, digests, and commits serve different roles
 
-| Ví dụ | Ý nghĩa | Bất biến? |
+| Example | Meaning | Immutable? |
 | --- | --- | --- |
-| `main` | Nhánh code đang tiến hóa | Không |
-| `abc123...` | Git commit nhất định | Xác định nguồn, không bảo đảm binary giống nếu build khác |
-| `shop-api:latest` | Nhãn trỏ manifest | Không |
-| `shop-api:v2.4.1` | Nhãn phiên bản dễ nhận | Chỉ ổn định nếu có cơ chế không cho ghi đè |
-| `shop-api@sha256:<digest>` | Địa chỉ OCI manifest cụ thể | Hash gắn với nội dung manifest |
-| `m-xxxxxxxx` | ECS Image ID minh họa | Định danh image trong phạm vi của ECS/region |
-| `release/2.4.1` | Git tag hoặc release event | Cần quy tắc bảo vệ tag/quyền |
+| `main` | Evolving code branch | No |
+| `abc123...` | Specific Git commit | Identifies source; does not guarantee identical binaries across rebuilds |
+| `shop-api:latest` | Mutable pointer to a manifest | No |
+| `shop-api:v2.4.1` | Human-friendly version label | Stable only if tag overwrites are blocked |
+| `shop-api@sha256:<digest>` | Exact OCI manifest address | Hash tied to manifest content |
+| `m-xxxxxxxx` | Illustrative ECS Image ID | Image identifier scoped to ECS/region |
+| `release/2.4.1` | Git tag or release marker | Requires tag protection rules/permissions |
 
-Ví dụ sử dụng cùng image đã phê duyệt:
+Example deploying the exact approved image:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -132,17 +132,17 @@ spec:
             - containerPort: 8080
 ~~~
 
-**Chỉ là ví dụ:** digest gồm 64 chữ `a` và địa chỉ registry là placeholder, không phải image thực. Để deploy phải thay bằng repository/digest do ACR trả về và thêm probes, resources, auth phù hợp.
+**Example only:** the 64-character `a` digest and registry URL are placeholders, not real images. Real deployments must use the repository/digest returned by ACR plus appropriate probes, resource requests/limits, and authentication.
 
-**Tách tag khỏi digest:** Tag giúp vận hành tra cứu; digest cung cấp bằng chứng chính xác về image. Với image đa kiến trúc, cần phân biệt **manifest index digest** và **platform-specific manifest digest** khi so sánh với runtime `imageID`.
+**Separate tags from digests:** Tags aid human lookup; digests provide exact cryptographic proof of image identity. For multi-architecture images, distinguish the **manifest index digest** from the **platform-specific manifest digest** when comparing against runtime `imageID`.
 
-## 5. Container Registry (ACR) quản lý vòng đời image
+## 5. Container Registry (ACR) image lifecycle management
 
-Một repository ACR thường chứa nhiều image tag/manifest tương ứng candidate, release ổn định và những bản còn giữ để rollback.
+An ACR repository typically holds multiple image tags/manifests spanning candidates, stable releases, and rollback versions.
 
-### 5.1. Sắp xếp repository, namespace và quyền
+### 5.1. Organizing repositories, namespaces, and permissions
 
-Ví dụ tổ chức:
+Example hierarchy:
 
 ~~~text
 ACR instance: company-container-prod
@@ -158,139 +158,139 @@ ACR instance: company-container-prod
         v1.7.0
 ~~~
 
-**Tag không phải bản sao image độc lập**: nhiều tag có thể trỏ tới cùng manifest/digest. Quyền đọc/push, cách chia namespace và repository tùy ACR edition và chính sách IAM.
+**A tag is not an independent image copy**: multiple tags can point to the same manifest/digest. Pull/push permissions and namespace/repository structure depend on the ACR edition and IAM policies.
 
-Với môi trường tách tài khoản/region, có thể dùng cơ chế sync/replication hoặc registry riêng. Chỉ coi image tại đích là cùng artifact khi **kiểm tra đúng digest/manifest hoặc xác minh provenance và nội dung tương đương** nếu quá trình phân phối có chuyển đổi manifest.
+Across separate accounts or regions, teams may use replication/sync or separate registries. Treat a replicated image at the destination as identical only after **matching the exact digest/manifest or verifying provenance and content equivalence** if replication transforms manifests.
 
-### 5.2. Immutable tags và ngoại lệ `latest`
+### 5.2. Immutable tags and the `latest` exception
 
-Tài liệu Alibaba Cloud về ACR Enterprise Edition (09/2026) mô tả **tag immutability ở cấp repository**: tag hiện có và tag mới không thể bị ghi đè sau khi bật, **ngoại trừ tag `latest`**.
+Alibaba Cloud documentation for ACR Enterprise Edition (09/2026) describes **repository-level tag immutability**: once enabled, existing and newly pushed tags cannot be overwritten, **except for the `latest` tag**.
 
-Vì vậy:
+Therefore:
 
-1. Không sử dụng `latest` cho production.
-2. Dùng tag theo release/commit để dễ tìm, nhưng **pin digest** khi triển khai.
-3. Hạn quyền **push** chỉ cho CI builder và các principal đáng tin cậy.
-4. Theo dõi lịch sử push và quyền sửa chính sách repository.
-5. Không xóa các manifest còn được workload hoặc quy trình rollback tham chiếu.
+1. Never use `latest` in production.
+2. Keep release/commit tags for discoverability, while **pinning digests** in deployments.
+3. Restrict **push** permissions exclusively to CI builders and trusted principals.
+4. Monitor push history and permissions to modify repository policies.
+5. Never delete manifests still referenced by active workloads or rollback procedures.
 
-**Nếu tag bị ghi đè**, một Pod vừa restart có thể kéo image khác dù Deployment YAML không đổi khi dùng image tag và `imagePullPolicy` phù hợp. Dùng digest hạn chế rủi ro này.
+**If a tag is overwritten**, a restarted Pod pulling by tag with an eligible `imagePullPolicy` may pull different code even though the Deployment YAML never changed. Pinning digests eliminates this risk.
 
-### 5.3. Security scan, SBOM và phản ứng với CVE
+### 5.3. Security scanning, SBOMs, and responding to CVEs
 
-Một chu trình bảo trì điển hình:
+Typical maintenance loop:
 
-1. Kiểm thử dependency ở source; tạo release candidate.
-2. Build image từ **base image được kiểm soát** và lưu digest.
-3. Quét image bằng ACR/Security Center hoặc công cụ tổ chức chấp thuận.
-4. Đánh giá CVE theo **severity, exploitability, phạm vi phơi bày và mức ảnh hưởng**; ghi ngoại lệ có thời hạn khi cần.
-5. Gắn kết quả scan, SBOM và provenance với **digest**.
-6. Khi có bản vá: **build image mới**, kiểm thử, phát hành digest mới và thay workload.
-7. Tiếp tục giám sát image cũ nếu còn được giữ hoặc chạy ở môi trường khác.
+1. Audit dependencies in source code; build a release candidate.
+2. Build from a **governed base image** and record the digest.
+3. Scan the image using ACR/Security Center or an approved organizational scanner.
+4. Triage CVEs by **severity, exploitability, exposure, and impact**; record time-bounded exceptions when needed.
+5. Attach scan reports, SBOMs, and provenance to the **digest**.
+6. When patches arrive: **build a new image**, test, release the new digest, and roll out workloads.
+7. Continue tracking older images if retained or still running in other environments.
 
-Việc quét xong một lần **không làm image an toàn mãi mãi**. Bản vá OS/JDK/base image có thể yêu cầu rebuild ứng dụng. Một số tính năng scan/chặn rủi ro phụ thuộc edition và gói sản phẩm. Đừng mặc định tất cả repository miễn phí có đầy đủ chức năng.
+A passing initial scan **does not keep an image safe forever**. OS/JDK/base-image updates often require rebuilding the app image. Certain scanning and blocking controls depend on edition and product tier; never assume free repositories include every security gate.
 
-### 5.4. Retention và dọn image
+### 5.4. Retention and image cleanup
 
-ACR Enterprise Edition hỗ trợ **tag retention policy** với scope theo instance/namespace/repository và điều kiện lọc. Tự động dọn tag giảm chi phí storage, nhưng phải xác định ranh giới vận hành:
+ACR Enterprise Edition supports **tag retention policies** scoped by instance/namespace/repository and filter rules. Automated cleanup saves storage costs, yet requires firm operational boundaries:
 
-| Nhóm image | Gợi ý quyết định |
+| Image category | Recommended decision |
 | --- | --- |
-| Đang chạy trên prod/staging/dev | Bảo vệ khỏi cleanup |
-| Bản rollback “last known good” | Giữ đến khi hết cửa sổ rollback đã phê duyệt |
-| Release được lưu để điều tra/audit | Giữ theo chính sách, kho lưu trữ và quyền riêng |
-| Candidate bị từ chối | Có thể xóa sau khi lưu đủ bằng chứng cần thiết |
-| Tag `latest` và build trung gian | Dọn theo chính sách nếu không còn runtime nào phụ thuộc |
-| Base image cũ có CVE | Tách trường hợp cần giữ để truy vết khỏi trường hợp được phép xóa |
+| Running in prod/staging/dev | Protect from cleanup |
+| "Last known good" rollback image | Retain until the approved rollback window expires |
+| Releases retained for audit/investigation | Retain per policy in dedicated storage/permissions |
+| Rejected candidates | Eligible for deletion after archiving required evidence |
+| `latest` tags and intermediate builds | Clean per policy once no runtime references remain |
+| Older base images with CVEs | Separate those kept for forensics from those cleared for deletion |
 
-Trước khi bật retention tự động trên production:
+Before enabling automated retention in production:
 
-- Kiểm kê **mọi cluster, namespace, region, tài khoản** có thể đang kéo image.
-- Kiểm tra GitOps revision/Helm rollback history còn tham chiếu digest/tag nào.
-- Đọc chính sách ACR về hậu quả khi xóa tag và cơ chế thu hồi layer/manifest; không suy đoán mọi delete đều xóa byte lập tức.
-- Dùng danh sách ngoại lệ cho artifact cần giữ; thử trên repository dev/test.
-- Ghi **policy owner, ngày rà soát, lịch dọn, chỉ số storage tiết kiệm và rủi ro rollback**.
+- Inventory **all clusters, namespaces, regions, and accounts** that may pull images.
+- Check GitOps revisions and Helm rollback history for referenced digests/tags.
+- Review ACR documentation on tag deletion effects and layer/manifest garbage collection; never assume every tag delete frees bytes immediately.
+- Configure exception lists for protected artifacts and test rules on dev/test repositories first.
+- Document **policy owner, review date, cleanup schedule, storage savings, and rollback risk**.
 
-**Chi phí nhỏ không đủ lý do xóa bản duy nhất có thể giúp khôi phục sự cố production.**
+**Minor storage savings never justify deleting the sole artifact needed to recover a production outage.**
 
-## 6. ECS custom image là một loại image khác
+## 6. ECS custom images are a distinct image type
 
-**Container image** đóng gói filesystem/metadata chạy qua runtime OCI; **ECS custom image** dùng làm nguồn hệ điều hành và phần mềm nền cho ECS instance/system disk. Hai loại image có **ID, cách quản lý, cách cập nhật và tác động khi xóa khác nhau**.
+**Container images** package filesystems/metadata for OCI runtimes; **ECS custom images** provide the OS and baseline software for ECS instances/system disks. Both carry **different IDs, management flows, update mechanisms, and deletion consequences**.
 
-| Thuộc tính | ACR OCI image | ECS custom image |
+| Attribute | ACR OCI image | ECS custom image |
 | --- | --- | --- |
-| Đối tượng tạo | Container/Pod | ECS instance/system disk |
-| Định danh mạnh | Repository + manifest digest | Image ID, region, nguồn snapshot/image |
-| Phân phối | Pull từ registry | Create/copy/share ECS image theo API |
-| Phương pháp cập nhật | Build và push manifest mới, thay image ref | Tạo/cập nhật custom image, khởi tạo instance/disk mới theo kế hoạch |
-| Triển khai | ACK/EDAS/runtime hỗ trợ | ECS, Auto Scaling và các dịch vụ tích hợp |
-| Giữ bản cũ | Rollback ứng dụng | Thay/khôi phục OS image và phục vụ mở rộng VM |
-| Rủi ro khi xóa | Không pull lại được image đã bị dọn khỏi registry | Không thể dùng image để tạo hoặc reinitialize instance tương ứng |
+| Target created | Container/Pod | ECS instance/system disk |
+| Strong identifier | Repository + manifest digest | Image ID, region, source snapshot/image |
+| Distribution | Pulled from registry | Created/copied/shared via ECS APIs |
+| Update mechanism | Build & push new manifest, update image ref | Create/update custom image, roll out new instances/disks per plan |
+| Deployment | ACK/EDAS/supported runtimes | ECS, Auto Scaling, and integrated services |
+| Retaining prior versions | Application rollback | OS image rollback and VM scale-out |
+| Deletion risk | Cannot re-pull purged registry images | Cannot launch or reinitialize instances using that image |
 
-### 6.1. Lifecycle ECS image
+### 6.1. ECS image lifecycle
 
-Alibaba Cloud cung cấp **public, custom, shared và community/Marketplace images** theo trường hợp sử dụng. Với **custom image**, vòng đời thường là:
+Alibaba Cloud provides **public, custom, shared, and community/Marketplace images** depending on use case. A **custom image** typically follows:
 
 ~~~mermaid
 flowchart LR
-    A["Chọn base OS image đáng tin"] --> B["Tạo/cập nhật custom image"]
-    B --> C["Patch, hardening, bỏ secret"]
-    C --> D["Test boot + agent + ứng dụng"]
-    D --> E["Gán Image ID, release metadata"]
-    E --> F["Triển khai theo nhóm ECS"]
-    F --> G["Giám sát và thay thế bằng image mới"]
-    G --> H["Kiểm kê phụ thuộc"]
-    H --> I["Xóa image/snapshot khi đủ điều kiện"]
+    A["Select trusted base OS image"] --> B["Create/update custom image"]
+    B --> C["Patch, harden, strip secrets"]
+    C --> D["Test boot + agents + application"]
+    D --> E["Assign Image ID, release metadata"]
+    E --> F["Roll out across ECS group"]
+    F --> G["Monitor and replace with newer image"]
+    G --> H["Inventory dependencies"]
+    H --> I["Delete image/snapshot when eligible"]
 ~~~
 
-Custom image có phạm vi **region**. Muốn dùng ở region khác thường cần **copy custom image**; public image và Marketplace image không phải lúc nào cũng copy được theo cách tương tự. Sharing/copy phải đánh giá bảo mật, điều kiện license và phí.
+Custom images are **region-scoped**. Using one in another region typically requires **copying the custom image**; public and Marketplace images cannot always be copied identically. Cross-account sharing or copying requires reviewing security, licensing terms, and fees.
 
-### 6.2. Cập nhật image bằng OOS/Image Builder
+### 6.2. Updating images via OOS/Image Builder
 
-Theo tài liệu Alibaba Cloud, **CloudOps Orchestration Service (OOS)** hỗ trợ quy trình tạo/cập nhật custom image. Ví dụ mẫu `ACS-ECS-UpdateImage` có thể tạo ECS tạm, cài cập nhật qua Cloud Assistant, sinh custom image mới rồi kết thúc luồng.
+Per Alibaba Cloud docs, **CloudOps Orchestration Service (OOS)** automates custom image creation and updates. Templates like `ACS-ECS-UpdateImage` can spin up a temporary ECS instance, install updates via Cloud Assistant, capture a new custom image, and clean up.
 
-Lưu ý:
+Notes:
 
-- **Không vá trực tiếp image đang dùng bằng cách giả định image ID cũ đã “đổi nội dung”**. Hãy tạo/nhận diện phiên bản image mới và rollout theo kế hoạch.
-- Kiểm thử khả năng boot, cloud-init, Cloud Assistant Agent, NetworkManager, security baseline, service account và ứng dụng.
-- Nếu cập nhật OS/reboot ảnh hưởng workload, dùng nhóm ECS có health check, batch rollout và khả năng thay instance/disk.
-- Template OOS có thể tạo ECS tạm và phát sinh **phí tài nguyên**; kiểm tra hạn mức và dọn tài nguyên.
-- Kiểm tra lịch hỗ trợ của OS/JDK/middleware; image đã hết hỗ trợ cần kế hoạch thay thế.
+- **Never patch an in-use image assuming the old Image ID silently changed contents.** Mint and track a new image version and roll it out deliberately.
+- Verify booting, cloud-init, Cloud Assistant Agent, NetworkManager, security baselines, service accounts, and application startup.
+- When OS updates/reboots disrupt workloads, use ECS groups with health checks, batch rollouts, and instance/disk replacement.
+- OOS templates can launch temporary ECS instances incurring **resource charges**; check quotas and cleanup.
+- Track OS/JDK/middleware support lifecycles; EOL images require migration plans.
 
-### 6.3. Hậu quả khi xóa ECS image
+### 6.3. Consequences of deleting an ECS image
 
-Tài liệu ECS 2026 nêu: khi xóa một custom image, **instance đang chạy vẫn có thể tiếp tục hoạt động**, nhưng image đó không thể tiếp tục dùng để **tạo instance mới hoặc reinitialize system disk**; với image được share, bên nhận cũng bị ảnh hưởng. Xóa image có thể kéo theo câu hỏi giữ/xóa snapshot và phí snapshot liên quan.
+2026 ECS documentation notes that deleting a custom image allows **already-running instances to keep running**, yet the image can no longer **launch new instances or reinitialize system disks**; for shared images, recipient accounts are affected too. Deletion also raises questions about keeping or deleting underlying snapshots and ongoing snapshot fees.
 
-Do đó, trước khi xóa image cần kiểm tra:
+Therefore, before deleting an image, check:
 
-1. ECS instances nào được tạo từ image?
-2. Launch template, Auto Scaling Configuration, DR runbook hoặc script bootstrap còn tham chiếu image ID không?
-3. Image có được chia sẻ sang tài khoản khác và họ còn phụ thuộc không?
-4. Có bản thay thế đã test và có sẵn ở đúng region không?
-5. Cần giữ snapshot để khôi phục hay đang phải đáp ứng chính sách retention/audit?
-6. Nếu xóa, phương án thay thế trong tình huống scale-out hoặc disaster recovery là gì?
+1. Which ECS instances were launched from this image?
+2. Do any launch templates, Auto Scaling Configurations, DR runbooks, or bootstrap scripts still reference its Image ID?
+3. Was the image shared with other accounts that still depend on it?
+4. Is a tested replacement image available in the target region?
+5. Must the snapshot stay for recovery or retention/audit compliance?
+6. Once deleted, what is the fallback path for peak scale-out or disaster recovery?
 
-**Đừng coi “instance hiện chạy tốt” là chứng cứ image đã được phép xóa.** Nhu cầu tạo thêm instance trong giờ cao điểm có thể bị hỏng về sau.
+**Never treat "running instances look fine" as proof an image is safe to delete.** Peak scale-out hours later could fail abruptly.
 
-## 7. Cấu hình triển khai cũng có vòng đời
+## 7. Deployment configurations also have a lifecycle
 
-Cấu hình triển khai bao gồm môi trường, endpoint, replica, health probe, resource limit, timeout, feature flag, secret reference, domain/TLS và các chính sách vận hành.
+Deployment configurations include environments, endpoints, replicas, health probes, resource limits, timeouts, feature flags, secret references, domain/TLS settings, and operational policies.
 
-Đây là những nội dung phải **version-control, review, áp dụng và rollback** độc lập với binary.
+These elements must be **version-controlled, reviewed, applied, and rolled back** independently of application binaries.
 
-### 7.1. Tách thành ba nhóm
+### 7.1. Separating into three groups
 
-| Nhóm | Ví dụ | Nơi lưu/điều khiển |
+| Category | Examples | Storage/control location |
 | --- | --- | --- |
-| **Non-secret runtime config** | `SPRING_PROFILES_ACTIVE`, timeout, flags, API URL không nhạy cảm | GitOps values/ConfigMap/parameter store |
-| **Secret** | DB password, API token, signing key | KMS Secrets Manager / cơ chế secret được phê duyệt |
-| **Infrastructure/deploy config** | replicas, HPA, storage, ALB, network policy, probes | Helm/Kustomize/ACK manifest, Terraform/ROS |
+| **Non-secret runtime config** | `SPRING_PROFILES_ACTIVE`, timeouts, flags, non-sensitive API URLs | GitOps values/ConfigMap/parameter store |
+| **Secrets** | DB passwords, API tokens, signing keys | KMS Secrets Manager / approved secret backend |
+| **Infrastructure/deploy config** | Replicas, HPA, storage, ALB, network policies, probes | Helm/Kustomize/ACK manifests, Terraform/ROS |
 
-Mỗi thay đổi nên có **change ID** hoặc commit rõ ràng, môi trường áp dụng, người duyệt, tác động dự kiến và rollback plan.
+Every change should carry a **change ID** or clear commit, target environment, approver, expected impact, and rollback plan.
 
 ### 7.2. Spring Boot external configuration
 
-Một image Spring Boot nên đọc các giá trị động từ runtime. Ví dụ trong `application.yml`:
+A Spring Boot image should read dynamic values from runtime. Example in `application.yml`:
 
 ~~~yaml
 spring:
@@ -312,11 +312,11 @@ management:
         include: "health,info"
 ~~~
 
-**Lưu ý cú pháp:** trong file YAML thực tế phải là `${SPRING_DATASOURCE_URL}`, không thêm backslash trước ký tự `$`. Đây là mẫu cấu hình cho Spring Boot; biến phải được runtime cung cấp.
+**Syntax note:** in actual YAML files use `${SPRING_DATASOURCE_URL}` without backslashes before `$`. This is a Spring Boot configuration pattern; variables must be injected at runtime.
 
-**Không hardcode password trong image, Git hoặc `application-prod.yml`.** Những giá trị nhạy cảm cần danh tính truy cập phù hợp và cơ chế xoay vòng/đổi quyền.
+**Never hardcode passwords inside images, Git, or `application-prod.yml`.** Sensitive values need scoped access identities and rotation/revocation mechanisms.
 
-### 7.3. ConfigMap và Secret trên ACK
+### 7.3. ConfigMaps and Secrets on ACK
 
 ~~~yaml
 apiVersion: v1
@@ -356,26 +356,26 @@ spec:
             - containerPort: 8080
 ~~~
 
-**Ví dụ minh họa:** Secret `shop-api-db` cần tồn tại và chứa đúng tên biến; digest chỉ là placeholder. Thêm readiness/liveness, requests/limits, RBAC và TLS theo yêu cầu workload thực.
+**Illustrative example:** Secret `shop-api-db` must exist with the expected keys; the digest is a placeholder. Add readiness/liveness probes, requests/limits, RBAC, and TLS per workload requirements.
 
-**Hành vi thay đổi ConfigMap/Secret:**
+**ConfigMap/Secret update behavior:**
 
-- Container nhận giá trị qua **environment variables** thường chỉ thấy thay đổi sau khi **Pod được tạo lại**.
-- Với volume mount, giá trị ConfigMap/Secret có thể được cập nhật theo cơ chế Kubernetes, nhưng **ứng dụng cần đọc lại** để thay đổi có hiệu lực; `subPath` có hạn chế riêng.
-- Thay ConfigMap trong Git **không bảo đảm Pod tự restart** nếu Deployment pod template không đổi và chưa có cơ chế rollout/reloader.
-- Cần kiểm thử **refresh strategy** cho từng cấu hình quan trọng; không mặc định sửa value là ứng dụng lập tức dùng giá trị mới.
+- Containers injecting values via **environment variables** typically pick up updates only after **Pods are recreated**.
+- With volume mounts, Kubernetes updates mounted ConfigMap/Secret files periodically, yet **the application must reload them** to take effect; `subPath` mounts carry additional limitations.
+- Editing a ConfigMap in Git **does not automatically restart Pods** unless the Deployment pod template changes or a reloader/rollout mechanism triggers it.
+- Test the **refresh strategy** for each critical setting; never assume saving a value immediately updates running apps.
 
-### 7.4. Phân biệt cấu hình thời gian build và runtime
+### 7.4. Distinguishing build-time vs. runtime configuration
 
-Nếu ứng dụng đóng `API_URL` vào frontend bundle ngay khi build, muốn đổi URL ở production có thể phải build lại và tạo artifact khác. Khi chủ đích là **promote cùng artifact**, nên thiết kế một runtime config có bảo vệ và kiểm soát cache hoặc chấp nhận rằng frontend bundle là artifact riêng cho mỗi môi trường với chính sách tương ứng.
+If a frontend bundle bakes `API_URL` at build time, changing the production URL requires rebuilding a different artifact. When aiming to **promote the identical artifact**, design protected runtime configuration with cache control, or explicitly treat per-environment frontend bundles as distinct artifacts with matching policies.
 
-Một thay đổi config runtime **cũng có thể gây downtime**: ví dụ sai RDS endpoint hoặc giới hạn connection pool, dù image không đổi.
+A runtime config change **can still cause downtime**: e.g., a wrong RDS endpoint or misconfigured connection pool limit, even with an unchanged image.
 
-## 8. GitOps và kiểm soát revision trên ACK
+## 8. GitOps and revision control on ACK
 
-**ACK One GitOps** dựa trên Argo CD: Git chứa **desired state** của ứng dụng; controller so sánh với cluster và có thể sync để đưa trạng thái thực về trạng thái mong muốn.
+**ACK One GitOps** builds on Argo CD: Git holds the application's **desired state**; the controller compares live cluster state against Git and syncs discrepancies back toward desired state.
 
-### 8.1. Ví dụ cấu trúc cấu hình
+### 8.1. Example configuration layout
 
 ~~~text
 deploy/
@@ -397,10 +397,10 @@ deploy/
     shop-api-2026.11.29-abc123.yaml
 ~~~
 
-Trong mỗi overlay, ghi đúng **image digest đã được duyệt**, namespace, replicas và cấu hình khác nhau có chủ đích. Bộ thông tin cần lưu là:
+Each overlay records the exact **approved image digest**, namespace, replica counts, and intentional per-environment configs. A release record tracks:
 
 ~~~yaml
-# Release record do tổ chức tự thiết kế, không phải API Alibaba Cloud.
+# Organization-defined release record, not an Alibaba Cloud API object.
 releaseId: "shop-api-2026.11.29-abc123"
 sourceCommit: "abc123...full_commit"
 artifact:
@@ -426,118 +426,118 @@ approval:
 status: "approved"
 ~~~
 
-**Không đưa secret value vào release record**; chỉ lưu ID/version tham chiếu và nơi lấy bằng quyền phù hợp. Thông tin ở đây là placeholder, cần thay bằng giá trị thực và quyền truy cập được phê duyệt.
+**Never store secret values in release records**; store only ID/version references and access procedures. Values above are placeholders requiring real references and authorized access.
 
-### 8.2. GitOps sync và trạng thái rollout
+### 8.2. GitOps sync vs. rollout health
 
-Hai trạng thái không đồng nghĩa:
+Two distinct statuses must not be conflated:
 
-- **Synced:** trạng thái khai báo của application có khớp với revision Git Argo CD đang theo dõi không?
-- **Healthy:** tài nguyên có vượt qua health assessment của công cụ không?
+- **Synced:** do live declarations match the Git revision tracked by Argo CD?
+- **Healthy:** do resources pass the controller's health checks?
 
-Một application **Healthy** vẫn có thể trả HTTP 500 cho checkout; cần thêm synthetic transaction, error rate và APM/logs. Một application **OutOfSync** có thể do ai đó sửa resource bằng `kubectl` hoặc auto-sync chưa chạy.
+A **Healthy** application can still return HTTP 500 on checkout; verify with synthetic transactions, error rates, and APM/logs. An **OutOfSync** application can indicate manual `kubectl` edits or a pending manual sync.
 
-Khi sửa thủ công trên cluster nhưng để Git giữ revision cũ, Argo CD có thể **reconcile lại** và hoàn tác thay đổi thủ công. Khi rollback, cập nhật cả desired state trong Git và vận hành theo quy trình; thao tác rollback trực tiếp trong Argo CD mà Git vẫn trỏ bản lỗi có thể tạo OutOfSync hoặc bị sync trở lại tùy cấu hình.
+If someone patches a live cluster manually while Git keeps the old revision, Argo CD may **reconcile** and revert the manual change. When rolling back, update the desired state in Git following process; triggering rollback directly inside Argo CD while Git still points to the broken version leaves the app OutOfSync or risks auto-sync re-deploying the fault.
 
-### 8.3. Helm chart version và appVersion
+### 8.3. Helm chart `version` vs. `appVersion`
 
-Helm thường có hai trường:
+Helm charts define two separate fields:
 
 ~~~yaml
 apiVersion: v2
 name: shop-api
 version: 0.9.3
 appVersion: "2.4.1"
-description: "Chart triển khai shop-api"
+description: "Deployment chart for shop-api"
 ~~~
 
-- `version` là **phiên bản chart package**: thay khi template/values/defaults thay theo chính sách đóng gói.
-- `appVersion` chỉ là **metadata mô tả phiên bản ứng dụng**, không tự bảo đảm image digest đúng.
-- `image.repository` và `image.digest` hoặc `image.tag` trong values/template mới quyết định image được đưa vào Pod.
+- `version` is the **chart package version**: bump it whenever templates, values, or defaults change under packaging rules.
+- `appVersion` is purely **descriptive metadata** and does not enforce the actual image digest.
+- `image.repository` paired with `image.digest` or `image.tag` in values/templates determines what container actually runs.
 
-Nếu chỉ tăng `appVersion` từ `2.4.0` lên `2.4.1` nhưng image vẫn pin digest cũ, ứng dụng thực tế có thể **không đổi**.
+Bumping `appVersion` from `2.4.0` to `2.4.1` while pinning the old image digest changes **nothing at runtime**.
 
-## 9. Quản lý thay đổi giữa dev, staging và production
+## 9. Managing promotions across dev, staging, and production
 
-### 9.1. Duy trì một artifact có định danh
+### 9.1. Promoting a single identified artifact
 
 ~~~mermaid
 flowchart TD
-    A["Git commit"] --> B["Build + test một lần"]
+    A["Git commit"] --> B["Build + test once"]
     B --> C["ACR image digest D"]
-    C --> D["Deploy Dev bằng D"]
+    C --> D["Deploy Dev with D"]
     D --> E{"Dev gate PASS?"}
-    E -->|"Có"| F["Deploy Staging bằng D"]
-    F --> G{"Staging gate và approval PASS?"}
-    G -->|"Có"| H["Deploy Production bằng D"]
-    G --> I["Dừng, sửa rồi tạo artifact mới"]
+    E -->|"Yes"| F["Deploy Staging with D"]
+    F --> G{"Staging gate and approval PASS?"}
+    G -->|"Yes"| H["Deploy Production with D"]
+    G --> I["Stop, fix, and build new artifact"]
     E --> I
-    H --> J["Quan sát và lưu release record"]
-    J --> K["Kết thúc hoặc rollback phiên bản trước"]
+    H --> J["Observe and save release record"]
+    J --> K["Finalize or rollback to prior version"]
 ~~~
 
-Đừng để mỗi môi trường chạy lại Docker build từ code, vì có thể thay base image, dependency hoặc kết quả biên dịch. **Build once, promote same artifact** cho phép xác nhận Staging đã chạy đúng nội dung sắp đưa vào Production.
+Avoid running separate Docker builds per environment, as base images, dependencies, or compiler outputs can drift. **Build once, promote the same artifact** confirms Staging tested the exact binary entering Production.
 
-### 9.2. Gate cần khác nhau theo mức rủi ro
+### 9.2. Risk-tiered environment gates
 
-| Kiểm tra | Dev | Staging | Production |
+| Check | Dev | Staging | Production |
 | --- | --- | --- | --- |
-| Unit/static tests | Bắt buộc theo dự án | Dùng kết quả CI | Dùng kết quả CI |
-| Artifact digest + SBOM | Ghi nhận | Kiểm tra vẫn cùng digest | Kiểm tra digest trước/sau rollout |
-| Security scan | Bắt đầu tại CI | Kiểm tra policy còn hiệu lực | Cân nhắc quét lại nếu CVE mới |
-| API contract/E2E | Smoke cơ bản | Luồng checkout mô phỏng, DB/test services | Smoke ít tác động và giám sát người dùng |
-| Migration RDS | Thử trên dữ liệu test | Diễn tập nâng/rollback | Phê duyệt tương thích trước deploy |
-| Quyền triển khai | Dev CI role | QA/release role | Prod role độc lập, approval |
-| Rollback | Có thể thử | Diễn tập | Giữ last known good, plan xử lý dữ liệu |
+| Unit/static tests | Required by project | Reuse CI result | Reuse CI result |
+| Artifact digest + SBOM | Recorded | Verify identical digest | Verify digest pre/post rollout |
+| Security scan | Run in CI | Confirm policy validity | Consider re-scan if new CVEs emerged |
+| API contract/E2E | Basic smoke | Simulated checkout flows, test DB/services | Low-impact smoke + user monitoring |
+| RDS migrations | Test on sample data | Rehearse upgrade/rollback | Approve compatibility pre-deploy |
+| Deploy permissions | Dev CI role | QA/release role | Isolated Prod role with approval |
+| Rollback | Optional drill | Rehearsed | Preserve last known good + data recovery plan |
 
-Môi trường staging có thể nhỏ hơn production về tài nguyên, nhưng cần **đủ tương đồng các tính năng quan trọng**. Phải ghi rõ khác biệt endpoint, feature flag, RDS size và network policy.
+Staging may run smaller hardware than production, yet must **mirror critical functional behaviors**. Document intentional differences in endpoints, feature flags, RDS sizing, and network policies.
 
-### 9.3. Kiểm chứng trước khi tuyên bố release hoàn tất
+### 9.3. Verification before declaring a release complete
 
-- **Desired:** GitOps commit và image digest/ConfigMap/Secret reference dự kiến.
-- **Actual:** Deployment/Pod image, ECS image ID, runtime config revision và database migration hiện hành.
-- **Health:** rollout, readiness/liveness và ALB backend health.
-- **Business:** availability, tỷ lệ lỗi, p95/p99 latency, tỷ lệ checkout thành công.
-- **Audit:** người duyệt, thời điểm, identity, change ticket, kết quả và rollback option.
+- **Desired:** expected GitOps commit, image digest, and ConfigMap/Secret references.
+- **Actual:** live Deployment/Pod image, ECS Image ID, runtime config revision, and active database migration version.
+- **Health:** rollout completion, readiness/liveness probes, and ALB backend health.
+- **Business:** availability, error rate, p95/p99 latency, and checkout conversion rate.
+- **Audit:** approver, timestamps, operator identity, change ticket, outcome, and rollback path.
 
-Không chỉ dựa vào việc CI job hiển thị xanh; CI có thể push thành công nhưng một Pod cũ vẫn chưa bị thay trong rolling update.
+Never trust a green CI job alone; CI may push cleanly while an old Pod fails to cycle during a rolling update.
 
-## 10. Kiểm tra phiên bản thực tế trên ACK
+## 10. Verifying running versions on ACK
 
-Các lệnh **chỉ đọc** dưới đây áp dụng khi đã có `kubectl` và kubeconfig được cấp quyền cho cluster tương ứng.
+These **read-only** commands apply with an authorized `kubectl` and cluster kubeconfig:
 
 ~~~bash
-# Kiểm tra image mà Deployment mong muốn sử dụng.
+# Check the desired image on the Deployment.
 kubectl -n shop-prod get deployment shop-api \
   -o jsonpath='{.spec.template.spec.containers[*].image}'
 
-# Theo dõi thay đổi workload.
+# Watch workload rollout progress.
 kubectl -n shop-prod rollout status deployment/shop-api --timeout=180s
 
-# Xem ReplicaSet và trạng thái Pod trong quá trình rollout.
+# Inspect ReplicaSets and Pod states during rollout.
 kubectl -n shop-prod get replicasets -l app=shop-api
 kubectl -n shop-prod get pods -l app=shop-api -o wide
 
-# So sánh tham chiếu image thực tế do container runtime báo.
+# Compare actual resolved image references reported by container runtime.
 kubectl -n shop-prod get pods -l app=shop-api \
   -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].imageID}{"\n"}{end}'
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `Deployment.spec.template.spec.containers[*].image` là **desired image reference**.
-2. `Pod.status.containerStatuses[*].imageID` là **resolved image identity** từ runtime; với multi-arch image, digest này có thể ở mức platform manifest, khác OCI index digest.
-3. Một Deployment có thể tạm thời có **hai ReplicaSet/two versions** trong rolling update; ghi tình trạng theo thời gian.
-4. `rollout status` cho biết tiến độ rollout, **không chứng minh checkout thành công**.
-5. Kubeconfig/namespace phải đúng; lệnh có vẻ thành công trên cluster dev không xác nhận production.
+1. `Deployment.spec.template.spec.containers[*].image` shows the **desired image reference**.
+2. `Pod.status.containerStatuses[*].imageID` shows the runtime's **resolved image identity**; for multi-arch images, this may reflect the platform-specific manifest digest rather than the OCI index digest.
+3. A Deployment can temporarily hold **two ReplicaSets / two versions** during rolling updates; record observations over time.
+4. `rollout status` reports Kubernetes rollout progress, **not whether checkout works**.
+5. Verify kubeconfig/namespace carefully; a command succeeding against dev proves nothing about production.
 
-Đối chiếu thêm lịch sử GitOps/Argo CD, response của API `/actuator/info` nếu ứng dụng xuất thông tin build đã được thiết kế an toàn, và nhật ký mang `releaseId`.
+Cross-check GitOps/Argo CD history, `/actuator/info` (if safely configured to expose build metadata), and logs tagged with `releaseId`.
 
-## 11. Cấu hình rollout, feature flag và thay đổi không cần rebuild
+## 11. Rollout settings, feature flags, and config-only changes
 
-### 11.1. Rolling update
+### 11.1. Rolling updates
 
-Với Kubernetes Deployment:
+In a Kubernetes Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -571,127 +571,127 @@ spec:
             periodSeconds: 10
 ~~~
 
-Đây là cấu hình minh họa: digest `b...` chưa có thật, cần hoàn thiện namespace, security context, resources và probes. `maxUnavailable: 0` giúp giữ số Pod Ready mong muốn theo tính toán rollout, nhưng **không bảo đảm zero downtime** nếu application chưa chuẩn bị shutdown, HPA thiếu tài nguyên hoặc dependency lỗi.
+This is an illustrative snippet: digest `b...` is fake, and namespace, security context, resources, and full probes must be added. `maxUnavailable: 0` aims to preserve desired Ready Pod counts during rollouts, yet **does not guarantee zero downtime** if the app lacks graceful shutdown, HPA lacks node capacity, or dependencies fail.
 
-### 11.2. Feature flag
+### 11.2. Feature flags
 
-Feature flag cho phép bật chức năng qua config mà không thay image. Tuy vậy:
+Feature flags toggle functionality via config without rebuilding images. Still:
 
-- Có chủ sở hữu, mục đích, ngày hết hạn và phương án xóa cờ đã cũ.
-- Thử cả trạng thái **ON/OFF**, đặc biệt với đường checkout.
-- Flag không thay thế phân quyền bảo mật hoặc kiểm soát truy cập server-side.
-- Ghi giá trị flag theo môi trường khi phát hành để tái hiện lỗi.
-- Với cờ có tác động lớn, cần gate/approval và quan sát như một lần deploy.
+- Assign an owner, purpose, expiry date, and plan to retire stale flags.
+- Test both **ON and OFF** states, especially on checkout paths.
+- Flags never replace server-side authorization or security access controls.
+- Record active flag states per environment at release time for reproducibility.
+- High-impact flags require review gates, approvals, and monitoring equivalent to code deploys.
 
-**Một feature flag bị bật nhầm có thể có mức độ sự cố tương tự deploy nhầm image.**
+**A misconfigured feature flag can cause an outage just as severe as deploying a bad image.**
 
-## 12. Bảo trì base image, OS và dependency
+## 12. Maintaining base images, OS, and dependencies
 
-### 12.1. Theo dõi tuổi phiên bản
+### 12.1. Tracking version age
 
-Một inventory nên có:
+An asset inventory should track:
 
-| Asset | Phiên bản/nguồn | Thời điểm build/cập nhật | Trạng thái hỗ trợ | Chủ sở hữu |
+| Asset | Version/source | Build/update date | Support status | Owner |
 | --- | --- | --- | --- | --- |
-| Container image `shop-api` | Digest D, JDK 21 base digest | Build run của release | Supported/Needs patch | Backend team |
-| ECS batch custom image | Image ID X, OS image lineage | Ngày tạo image | Supported/Outdated | Platform |
-| Maven dependencies | SBOM với module/version | Build run | Quét CVE định kỳ | Backend team |
-| ACK node OS/runtime | Node image/version | Ngày node pool cập nhật | Theo support matrix | Platform |
-| Spring Boot | Phiên bản release | Ngày nâng | Theo lịch hỗ trợ upstream | Backend team |
-| RDS engine | Engine/version/config | Ngày maintenance | Theo product lifecycle | DBA |
+| Container image `shop-api` | Digest D, JDK 21 base digest | Release build run | Supported/Needs patch | Backend team |
+| ECS batch custom image | Image ID X, OS image lineage | Image creation date | Supported/Outdated | Platform |
+| Maven dependencies | SBOM with modules/versions | Build run | Periodic CVE scan | Backend team |
+| ACK node OS/runtime | Node image/version | Node pool update date | Per support matrix | Platform |
+| Spring Boot | Release version | Upgrade date | Per upstream support schedule | Backend team |
+| RDS engine | Engine/version/config | Maintenance date | Per product lifecycle | DBA |
 
-**Không nên sử dụng một image không còn được upstream vá** rồi chỉ giám sát CVE. Khi nền tảng hết hỗ trợ, cần kế hoạch chuyển phiên bản/bản phát hành và thử tương thích.
+**Never run an end-of-life image receiving zero upstream security patches** while merely watching CVE dashboards. Plan version upgrades and compatibility testing ahead of EOL dates.
 
-### 12.2. Patching container khác patching ECS VM
+### 12.2. Patching containers vs. patching ECS VMs
 
-- Với **container**, cách nhất quán là tạo image mới từ base đã cập nhật, scan/test và rollout Pod dùng digest mới.
-- Với **ECS VM**, có thể vá tại chỗ có bảo trì/backup; nhưng để quản lý **golden image**, cần tạo bản custom image mới và triển khai thay thế theo nhóm.
-- OOS Patch Management có thể hỗ trợ quét/cập nhật patch trên ECS. Nếu dùng OOS cập nhật custom image, kiểm tra job và tài nguyên tạm.
-- Việc cập nhật **node image trên ACK** phải tuân thủ kế hoạch node pool, drain, PodDisruptionBudget và khả năng workload di chuyển; thay application image không thay node OS.
+- For **containers**, the consistent approach is rebuilding from an updated base image, scanning/testing, and rolling out Pods with the new digest.
+- For **ECS VMs**, in-place patching works with maintenance windows and backups; however, to maintain a **golden image**, build a new custom image and replace instances in batches.
+- OOS Patch Management supports scanning/patching ECS instances. When using OOS to build updated custom images, watch temporary jobs and resource cleanup.
+- Updating **ACK node images** must follow node pool plans, drains, PodDisruptionBudgets, and workload rescheduling; updating an app image never updates the underlying node OS.
 
-### 12.3. Giảm rủi ro chuỗi cung ứng
+### 12.3. Supply-chain risk reduction
 
-- Pin base image theo digest nếu quy trình yêu cầu build tái lập.
-- Chỉ cho phép registry/repository tin cậy và image đã kiểm thử.
-- Không lưu RAM AccessKey, private key, file credential trong Docker build context hoặc ECS custom image.
-- Dùng SBOM, scan/provenance/signing khi tính năng và chính sách hỗ trợ.
-- Tách quyền **build/push image** với quyền **deploy Production**, giới hạn role/token theo thời hạn.
-- Kiểm tra license và chính sách dùng lại các base images/OS.
+- Pin base images by digest when reproducible builds are required.
+- Allow only trusted registries/repositories and tested images.
+- Never bake RAM AccessKeys, private keys, or credential files into Docker build contexts or ECS custom images.
+- Use SBOMs, scanning, provenance, and image signing where supported by tools and policies.
+- Separate **build/push image** permissions from **deploy to Production** permissions, using short-lived roles/tokens.
+- Audit licenses and reuse terms on base images and OS distributions.
 
-## 13. Quản lý schema RDS và tương thích nhiều phiên bản
+## 13. RDS schema management and multi-version compatibility
 
-Image mới thường cần cột/bảng mới. Trong rolling update, Pod cũ và mới **cùng tồn tại**; cần quản lý schema để cả hai phiên bản hoạt động an toàn.
+New images frequently need new columns or tables. During rolling updates, old and new Pods **coexist**; schemas must support both safely.
 
 ### 13.1. Expand → Migrate → Contract
 
-Giả sử phiên bản mới dùng `customer_phone_e164` thay cho `customer_phone`:
+Suppose a new version switches from `customer_phone` to `customer_phone_e164`:
 
-1. **Expand:** thêm cột mới nhưng chưa xóa cột cũ; bản cũ vẫn chạy.
-2. **Migrate:** backfill, cập nhật code hỗ trợ đọc/ghi chuyển tiếp, xác minh dữ liệu.
-3. **Contract:** chỉ xóa cột cũ sau khi mọi ứng dụng và integration không còn tham chiếu.
+1. **Expand:** add the new column while retaining the old column; old code keeps working.
+2. **Migrate:** backfill historical rows, ship code supporting dual-reads/writes, and verify data consistency.
+3. **Contract:** drop the old column only after all applications and integrations stop referencing it.
 
-### 13.2. Bảng quyết định trước rollout
+### 13.2. Pre-rollout decision table
 
-| Thay đổi | Cần kiểm tra |
+| Change | Must check |
 | --- | --- |
-| Thêm cột nullable | Ứng dụng cũ có thể bỏ qua cột mới không? |
-| Cột bắt buộc/not null | Dữ liệu cũ được backfill chưa? |
-| Đổi kiểu dữ liệu | Có mất độ chính xác hoặc hỏng query không? |
-| Tạo index lớn | Ảnh hưởng I/O/lock và thời gian chạy? |
-| Xóa cột/constraint | Bản cũ, BI, batch, API còn dùng không? |
-| Thêm dữ liệu tham chiếu | Idempotency nếu migration chạy lại? |
-| Rollback ứng dụng | Schema hiện có còn tương thích không? |
+| Add nullable column | Can the older app tolerate/ignore the extra column? |
+| Non-null / required column | Has existing data been backfilled? |
+| Change column data type | Does it lose precision or break existing queries? |
+| Create large index | What are the I/O, locking, and runtime impacts? |
+| Drop column/constraint | Do older versions, BI, batch jobs, or APIs still use it? |
+| Seed reference data | Are migrations idempotent if re-run? |
+| Application rollback | Will the live schema still work with the older app? |
 
-**Rollback code không tự rollback database.** Nếu đã chuyển/xóa dữ liệu, cần runbook riêng và quyết định theo RPO/RTO; không tự khôi phục backup trên production chỉ để quay lại ứng dụng.
+**Rolling back code never rolls back database state.** If data was transformed or dropped, follow a dedicated DB runbook guided by RPO/RTO; never blindly restore a production backup merely to revert an app version.
 
-## 14. Rollback, hotfix và emergency change
+## 14. Rollback, hotfix, and emergency changes
 
-### 14.1. Rollback khác với rebuild
+### 14.1. Rollback is not a rebuild
 
-Khi bản 2.4.1 lỗi, rollback chuẩn thường là **triển khai lại artifact/image digest đã biết tốt**, với cấu hình/schema tương thích. **Rebuild từ Git tag 2.4.0** có thể tạo bytes khác do toolchain/base image/dependency. Vì vậy cần giữ image cũ theo retention policy.
+When release 2.4.1 fails, a clean rollback **redeploys the known-good artifact/image digest** paired with compatible configs and schema. **Rebuilding from Git tag 2.4.0** can produce different bytes due to updated toolchains, base images, or dependencies. Retain older images under a defined retention policy for this reason.
 
-Một quy trình rollback ứng dụng:
+Application rollback procedure:
 
-1. Kích hoạt incident theo lỗi người dùng, SLO hoặc release guardrail.
-2. Xác định **artifact mới D2, artifact tốt cũ D1**, revision config mới/cũ và schema DB.
-3. Đánh giá có thể rollback code độc lập hay cần tắt feature flag/cấu hình.
-4. Cập nhật desired state trong GitOps về **D1** hoặc cách rollback đã phê duyệt.
-5. Đồng bộ, kiểm tra rollout, synthetic checkout và error rate.
-6. Ghi lại thời điểm, người thực hiện, tác động và việc xử lý dữ liệu phát sinh trong khoảng release lỗi.
+1. Trigger incident response from user impact, SLO breaches, or release guardrails.
+2. Identify **faulty digest D2, prior good digest D1**, config revisions, and DB schema state.
+3. Determine whether code can roll back independently or whether a feature flag/config toggle suffices.
+4. Update GitOps desired state back to **D1** or follow the approved rollback method.
+5. Sync, monitor rollout progress, synthetic checkout, and error rates.
+6. Log timestamps, operator, impact, and reconciliation steps for data written during the faulty release.
 
-Tài liệu ACK One GitOps hướng dẫn **History and Rollback** trong Argo CD. Khi Git vẫn mô tả bản mới, rollback trực tiếp có thể làm application **OutOfSync**; với auto-sync, phải hiểu nguy cơ controller đưa cluster về desired state cũ trong Git. Phương án bền vững là **điều chỉnh Git revision/manifest theo bản cần chạy**.
+ACK One GitOps docs cover **History and Rollback** in Argo CD. While Git still declares the newer version, triggering an in-UI rollback leaves the app **OutOfSync**; with auto-sync enabled, the controller may force the faulty version right back. The durable fix is **updating the Git revision/manifest to the target good state**.
 
-### 14.2. Hotfix là một release mới
+### 14.2. A hotfix is a new release
 
-Nếu mã nguồn được vá khẩn cấp:
+When source code needs an emergency patch:
 
-- Tạo commit/hotfix branch theo quy định.
-- Build image mới, scan/test tối thiểu và ghi digest mới.
-- Phê duyệt emergency change theo quyền đã định.
-- Thực hiện smoke test, quan sát và cập nhật change record.
-- Sau sự cố, bổ sung test/phòng ngừa và đồng bộ nhánh để tránh mất fix.
+- Commit on the designated hotfix branch per policy.
+- Build a new image, run minimum required scans/tests, and record the new digest.
+- Secure emergency change approval under defined authority.
+- Run smoke tests, observe metrics, and update the change record.
+- Afterward, add regression tests/preventive guards and merge the fix back so future releases do not regress.
 
-**Không ghi đè tag bản 2.4.1** bằng một image khác rồi giữ nguyên báo cáo đã kiểm thử. Nếu artifact đổi nội dung, cần **release ID/digest mới**.
+**Never overwrite tag `2.4.1`** with new bits while keeping old QA sign-offs. Whenever artifact bytes change, issue a **new release ID and digest**.
 
-### 14.3. Roll-forward khi rollback không an toàn
+### 14.3. Roll-forward when rollback is unsafe
 
-Với migration đã thay đổi dữ liệu hoặc tích hợp bên ngoài không thể đảo ngược, có thể phải **roll-forward** bằng bản sửa mới thay vì rollback. Quyết định dựa trên tác động, dữ liệu và phương án đã diễn tập; không áp dụng cứng một quy tắc cho mọi sự cố.
+When migrations altered data irreversibly or triggered external side effects, **rolling forward** with a patched release may be safer than rolling back. Base this decision on impact, data integrity, and rehearsed procedures rather than applying one rigid rule to every incident.
 
-## 15. Gắn giám sát với release và cấu hình
+## 15. Correlating monitoring with releases and configurations
 
-Một dashboard sản xuất cần làm rõ **tại thời điểm nào đã thay image/config/DB schema**. Gắn release metadata vào logs, metrics/traces hoặc hệ thống thay đổi nếu hỗ trợ và không chứa secret.
+Production dashboards must mark **exactly when images, configs, or DB schemas changed**. Emit release metadata into logs, metrics/traces, or change timelines where supported and free of secrets.
 
-| Nguồn | Tín hiệu sau deploy |
+| Source | Post-deploy signal |
 | --- | --- |
-| **ACK/Argo CD** | Synced/Healthy, rollout revision, Pod restart, imageID |
-| **ACR** | Digest/tag, scan status, push event, repository retention |
+| **ACK/Argo CD** | Synced/Healthy, rollout revision, Pod restarts, `imageID` |
+| **ACR** | Digest/tag, scan status, push events, repository retention |
 | **CloudMonitor** | ECS CPU/memory/network, ALB backend health, RDS metrics |
-| **ARMS** | Request rate, p95/p99 latency, trace, error rate |
-| **SLS** | Exception, deployment marker, correlation ID |
-| **ActionTrail/CI audit** | Ai thay cấu hình RAM/ECS/OSS và khi nào |
-| **Synthetic monitoring** | Đăng nhập, tra cứu sản phẩm, checkout thử còn hoạt động không? |
+| **ARMS** | Request rate, p95/p99 latency, traces, error rate |
+| **SLS** | Exceptions, deployment markers, correlation IDs |
+| **ActionTrail/CI audit** | Who changed RAM/ECS/OSS configs and when |
+| **Synthetic monitoring** | Do login, product lookup, and test checkout succeed? |
 
-### 15.1. Release marker gợi ý
+### 15.1. Recommended release marker
 
 ~~~json
 {
@@ -708,33 +708,33 @@ Một dashboard sản xuất cần làm rõ **tại thời điểm nào đã tha
 }
 ~~~
 
-**Đây là log mẫu** do ứng dụng/pipeline định nghĩa, không phải định dạng API mặc định của Alibaba Cloud. Không đưa password, token, AccessKey, PII hoặc nội dung secret vào marker.
+**This is a sample log format** defined by the app/pipeline, not a native Alibaba Cloud API schema. Never include passwords, tokens, AccessKeys, PII, or secret contents in markers.
 
-### 15.2. Điều kiện chốt phát hành
+### 15.2. Release sign-off criteria
 
-Không tuyên bố `SUCCESS` chỉ vì lệnh sync kết thúc. Nên kiểm tra:
+Never mark `SUCCESS` merely because a sync command exited 0. Verify:
 
-- **Rollout completed:** toàn bộ Pod mới Ready theo policy, không có ImagePullBackOff.
-- **Service healthy:** ALB và endpoint readiness ổn định.
-- **Business healthy:** smoke test và tỷ lệ checkout đạt ngưỡng.
-- **No unexpected errors:** 5xx, latency, restart, pool RDS không vượt baseline.
-- **Audit complete:** commit, digest, config revision, approval, thời gian và owner đầy đủ.
+- **Rollout completed:** all new Pods Ready per policy, zero `ImagePullBackOff`.
+- **Service healthy:** ALB and readiness endpoints stable.
+- **Business healthy:** smoke tests and checkout rates meet targets.
+- **No unexpected errors:** 5xx, latency, restarts, and RDS pools remain within baseline.
+- **Audit complete:** commit, digest, config revision, approvals, timestamps, and owners recorded.
 
-Nếu không có dữ liệu quan sát, trạng thái nên là **“chưa xác minh”**, không tự suy thành “không có lỗi”.
+Without observability data, status should be **"unverified"**, never assumed "error-free".
 
-## 16. Kiểm soát lưu trữ image, snapshot và chi phí
+## 16. Controlling image storage, snapshots, and costs
 
 ### 16.1. ACR image retention
 
-Tag retention có thể giúp giảm dung lượng registry nhưng cần kiểm kê:
+Tag retention reduces registry storage costs, yet requires inventorying:
 
-- Image đang chạy ở **mọi môi trường**.
-- Image có trong **GitOps history** và Helm release history còn dùng để rollback.
-- Image đang phục vụ Auto Scaling hoặc hệ thống khởi động lại Pod.
-- Phiên bản cần giữ cho kiểm toán, điều tra bảo mật hoặc yêu cầu hợp đồng.
-- Image cần quét lại vì CVE và bản thay thế đã qua kiểm thử.
+- Images running across **all environments**.
+- Images referenced in **GitOps history** and Helm release history for rollback.
+- Images needed by Auto Scaling or Pod restarts.
+- Releases kept for audits, security forensics, or contractual obligations.
+- Images awaiting CVE re-scans alongside tested replacements.
 
-Một policy ví dụ **do tổ chức tự định nghĩa**, không phải config ACR có thể nhập trực tiếp:
+Example **organization-defined policy**, not a directly importable ACR config:
 
 ~~~yaml
 policy_name: shop-images
@@ -751,43 +751,43 @@ owner: "platform-release-team"
 review: "monthly"
 ~~~
 
-**Con số 3 release và 30 ngày chỉ để minh họa**; thay theo SLA, chu kỳ cập nhật và nhu cầu audit. Trước khi bật chính sách ACR thực tế, xác nhận chính xác syntax/phạm vi và hậu quả xóa tag trên instance đang dùng.
+**Numbers like 3 releases and 30 days are illustrative**; adapt to SLAs, release cadence, and audit needs. Before activating live ACR policies, verify exact syntax, scope, and tag-deletion effects on running instances.
 
-### 16.2. ECS image và snapshot
+### 16.2. ECS images and snapshots
 
-ECS custom image có thể dựa trên snapshot system disk và dữ liệu đĩa được chọn. **Xóa custom image không nhất thiết tự xóa tất cả snapshot**, nên chi phí snapshot có thể tiếp tục. Ngược lại, xóa image đang là nguồn tạo instance có thể làm hỏng quy trình scaling hoặc DR dù ECS cũ chưa dừng.
+ECS custom images often back onto system and data disk snapshots. **Deleting a custom image does not automatically delete every snapshot**, so snapshot storage charges may persist. Conversely, deleting an image referenced by active scaling groups breaks scale-out and DR even while older ECS VMs stay online.
 
-Một quy trình xóa an toàn:
+Safe deletion workflow:
 
-1. Liệt kê image ID và các tài nguyên/scripts/launch templates phụ thuộc.
-2. Xác nhận image thay thế đã triển khai/kiểm thử trong đúng region.
-3. Gỡ liên kết hoặc cập nhật tài nguyên trước khi xóa image.
-4. Xem ảnh hưởng với các tài khoản được share image và yêu cầu hồi phục system disk.
-5. Quyết định **giữ/xóa snapshot** theo backup/retention, ghi khoản phí dự kiến.
-6. Phê duyệt, ghi audit, kiểm tra sau dọn và cập nhật inventory.
+1. List the Image ID and all dependent resources, scripts, and launch templates.
+2. Confirm a replacement image is deployed and tested in the exact region.
+3. Update or detach references before deleting the image.
+4. Check impact on shared recipient accounts and system-disk recovery plans.
+5. Decide whether to **keep or delete snapshots** per backup/retention policy, noting expected cost impact.
+6. Obtain approval, log audit trail, verify post-cleanup health, and update inventory.
 
-### 16.3. Tối ưu storage nhưng vẫn an toàn
+### 16.3. Optimizing storage safely
 
-- Dọn candidate bị từ chối hoặc tag không còn tham chiếu theo chính sách.
-- Duy trì **Golden Image** ECS được vá định kỳ và giới hạn bản quá cũ.
-- Giữ đủ base image/artifact phục vụ debug và rollback.
-- Kiểm tra lưu trữ cross-region: ACR image replication, ECS image copy và log/backup có thể phát sinh phí riêng.
-- Không tối ưu bằng cách dùng tag mutable thay digest hoặc xóa bản tốt duy nhất.
-- Với image chứa phần mềm bản quyền, xem phí OS image/license bên cạnh phí lưu trữ/snapshot.
+- Purge rejected candidates and unreferenced tags per policy.
+- Maintain patched ECS **Golden Images** and prune obsolete generations.
+- Retain enough base images/artifacts for debugging and rollback.
+- Watch cross-region storage: ACR replication, ECS image copies, and logs/backups incur separate charges.
+- Never optimize storage by switching to mutable tags or deleting the sole rollback image.
+- For commercial OS/licensed images, factor OS license fees alongside snapshot storage costs.
 
-## 17. Quy trình thay đổi cấu hình có kiểm soát
+## 17. Controlled configuration change workflow
 
-Một thay đổi được quản lý tốt cần kiểm tra trước, trong và sau khi áp dụng.
+Well-managed changes require pre-, during-, and post-change verification.
 
-### 17.1. Phiếu thay đổi mẫu
+### 17.1. Sample change ticket
 
 ~~~yaml
-# Mẫu nội bộ, không phải tài liệu cấu hình Alibaba Cloud.
+# Internal template, not an Alibaba Cloud config file.
 change_id: "CHG-EXAMPLE-205"
 service: "shop-api"
 environment: "production"
 change_type: "runtime-config"
-reason: "Tăng timeout kết nối database trong giới hạn chấp nhận"
+reason: "Increase database connection timeout within approved limits"
 owner: "platform-team"
 reviewers:
   - "application-owner"
@@ -800,196 +800,196 @@ current:
   image_digest: "sha256:<current>"
   config_revision: "<current-commit>"
 desired:
-  image_digest: "sha256:<same-current>" # Không rebuild.
+  image_digest: "sha256:<same-current>" # No rebuild.
   config_revision: "<new-commit>"
 validation:
-  - "Manifest diff được review"
+  - "Manifest diff reviewed"
   - "Staging smoke test PASS"
-  - "Production p95/error rate ổn định"
+  - "Production p95/error rate stable"
 rollback:
   config_revision: "<current-commit>"
-  prerequisites: "Không có thay đổi DB bất tương thích"
-schedule: "Theo change window được duyệt"
+  prerequisites: "No incompatible DB changes"
+schedule: "Within approved change window"
 ~~~
 
-### 17.2. Các bước thực hành
+### 17.2. Execution steps
 
-1. Ghi **before-state**: digest, config revision, schema, replica, HPA, traffic và dashboard.
-2. Mô tả **diff** và mục tiêu thay đổi, đánh giá tác động tới phụ thuộc.
-3. Đảm bảo rollback hoặc roll-forward có thể thực hiện trong giới hạn RTO.
-4. Triển khai **dev/staging** trước nếu mức rủi ro cần; có review và automated checks.
-5. Phê duyệt theo vai trò/giờ triển khai; tránh nhiều người cùng sửa cùng resource.
-6. Áp dụng bằng pipeline/GitOps/OOS được ủy quyền và quan sát kết quả.
-7. Xác minh cả **đúng cấu hình** và **đúng hành vi hệ thống**; ghi release marker.
-8. Đóng change sau thời gian quan sát; nếu lỗi thì kích hoạt rollback/incident.
+1. Record **before-state**: digest, config revision, schema, replicas, HPA, traffic, and dashboards.
+2. Document the **diff**, change goal, and dependency impact.
+3. Confirm rollback or roll-forward fits within RTO.
+4. Roll out to **dev/staging** first when risk warrants, with peer review and automated checks.
+5. Obtain role-based approval and schedule; prevent concurrent edits to the same resource.
+6. Apply via authorized pipeline/GitOps/OOS and monitor outcomes.
+7. Verify both **config accuracy** and **system behavior**; emit release marker.
+8. Close the change after the observation window; trigger rollback/incident on failure.
 
-**Thay đổi cấu hình có thể cần restart** ứng dụng. Mọi change record phải nói rõ khả năng restart và thời gian tác động dự kiến.
+**Config edits may require application restarts.** Every change record must state whether restarts will occur and their expected impact window.
 
-## 18. Tình huống lỗi thực tế và cách điều tra
+## 18. Real-world failure scenarios and troubleshooting
 
-### 18.1. Tag giống nhau, image khác nhau
+### 18.1. Same tag, different image
 
-**Hiện tượng:** Prod dùng `shop-api:latest`. Staging kiểm thử sáng thứ Hai, nhưng build mới push cùng tag vào buổi chiều. Khi một Pod restart, production kéo bản mới chưa được QA.
+**Symptom:** Prod uses `shop-api:latest`. Staging tested Monday morning, yet a new build pushed the same tag that afternoon. When one Pod restarted, production pulled the untested build.
 
-**Nguyên nhân:** tag mutable, pipeline và deployment không pin digest; `imagePullPolicy` cùng các yếu tố runtime khiến image được resolve lại.
+**Cause:** mutable tag, manifests not pinned by digest, and `imagePullPolicy`/runtime triggers re-resolving the tag.
 
-**Cách khắc phục:** dừng tự động chọn `latest`, tìm digest last-known-good, sửa manifest production sang digest có bằng chứng, kiểm tra rollout và ghi lại các Pod đang chạy. Tăng bảo vệ repository với tag immutability ở edition hỗ trợ, lưu release record và quyền push.
+**Fix:** stop using `latest`, locate the last-known-good digest, update production manifests to the verified digest, verify rollout, and inspect running Pod `imageID`s. Harden repository with tag immutability where edition-supported, plus release records and restricted push permissions.
 
-### 18.2. ConfigMap đổi nhưng ứng dụng vẫn giữ giá trị cũ
+### 18.2. ConfigMap updated yet application retains old values
 
-**Hiện tượng:** Operator sửa `API_TIMEOUT_MS` trong ConfigMap, ACK cho thấy ConfigMap đã cập nhật nhưng Spring Boot vẫn dùng giá trị cũ.
+**Symptom:** Operator edited `API_TIMEOUT_MS` in a ConfigMap; ACK shows the ConfigMap updated, yet Spring Boot still runs with the old timeout.
 
-**Nguyên nhân:** Pod đã nhận biến môi trường tại lúc tạo; cập nhật ConfigMap không tự làm process đọc lại.
+**Cause:** Pods read environment variables at container creation; modifying the ConfigMap does not cause the running JVM process to re-read env vars.
 
-**Cách xử lý:** kiểm tra cách injection/config reload, render Deployment diff, thực hiện controlled rollout/restart khi được phê duyệt, rồi kiểm tra giá trị hiệu lực qua endpoint an toàn hoặc hành vi có thể quan sát. Không bật API trả toàn bộ environment variables.
+**Fix:** inspect config injection/reload mechanics, render the Deployment diff, execute an approved controlled rollout/restart, and verify effective values via a safe endpoint or observable behavior. Never expose an endpoint dumping all environment variables.
 
-### 18.3. Argo CD rollback nhưng production trở lại bản lỗi
+### 18.3. Argo CD rollback reverts production back to the broken version
 
-**Hiện tượng:** On-call rollback qua Argo CD History, image cũ chạy ngắn rồi image mới lại xuất hiện.
+**Symptom:** On-call triggers a rollback in Argo CD History; the old image runs briefly before the broken image returns.
 
-**Giả thuyết:** Git desired state hoặc image updater vẫn trỏ digest mới, auto-sync tiếp tục reconcile.
+**Hypothesis:** Git desired state or an image updater still points to the newer digest, so auto-sync keeps reconciling back to it.
 
-**Khắc phục:** ghi nhận incident, khóa/điều chỉnh automation nếu quy trình cho phép, revert manifest Git về digest tốt đã phê duyệt và kiểm tra sync/health. Không chỉ dựa vào lịch sử ReplicaSet nếu controller luôn áp trạng thái Git hiện tại.
+**Fix:** log the incident, pause/adjust automation if permitted by policy, revert the Git manifest to the approved good digest, and verify sync/health. Never rely solely on ReplicaSet history while the controller enforces live Git state.
 
-### 18.4. Xóa ECS image rồi Auto Scaling không tạo được máy
+### 18.4. Deleting an ECS image breaks Auto Scaling
 
-**Hiện tượng:** ECS hiện tại vẫn chạy, nhưng khi traffic tăng, nhóm mở rộng không tạo được instance mới từ custom image ID trong launch configuration.
+**Symptom:** Existing ECS VMs keep running, yet during a traffic spike Auto Scaling fails to launch new nodes because the custom Image ID in the launch configuration is gone.
 
-**Nguyên nhân:** image bị xóa trong đợt dọn snapshot dù Auto Scaling còn tham chiếu.
+**Cause:** the image was purged during snapshot cleanup while still referenced by Auto Scaling.
 
-**Khắc phục:** xác minh image thay thế đã sẵn tại region, cập nhật cấu hình mở rộng theo quy trình, kiểm thử tạo instance thử, sau đó xử lý ảnh hưởng tới backup/DR. Cập nhật kiểm kê dependency trước mỗi lần dọn image.
+**Fix:** confirm a replacement image exists in the region, update the scaling configuration per change control, test launching an instance, and review backup/DR impact. Audit image dependencies before every cleanup.
 
-### 18.5. Cùng image, production checkout lỗi sau database migration
+### 18.5. Same image passes staging yet fails checkout in production
 
-**Hiện tượng:** image digest đã qua staging nhưng prod trả HTTP 500 sau rollout. Sự cố chỉ xảy ra ở prod.
+**Symptom:** an image digest passes staging, yet production returns HTTP 500 post-rollout—isolated solely to prod.
 
-**Giả thuyết:** schema RDS, dữ liệu, feature flag, secret reference hoặc pool cấu hình prod khác staging.
+**Hypothesis:** RDS schema, live data, feature flags, secret references, or pool configs differ between prod and staging.
 
-**Xử lý:** so sánh **artifact digest + config revision + schema version + runtime telemetry**; không kết luận CI build sai nếu image giống nhau. Nếu schema đã thay đổi không tương thích, xem kế hoạch roll-forward/DB recovery thay vì rollback image một cách máy móc.
+**Fix:** compare **artifact digest + config revision + schema version + runtime telemetry**; do not blame CI builds if digests match. If an incompatible schema change occurred, evaluate roll-forward/DB recovery rather than mechanically rolling back the image.
 
-## 19. Bài thực hành: kiểm kê vòng đời và diễn tập release
+## 19. Hands-on exercise: lifecycle inventory and release drill
 
-**Mục tiêu:** Tạo hồ sơ phiên bản và thay đổi của `shop-api` trong môi trường lab/dev, xác nhận có thể trả lời “đang chạy bản nào” và mô tả quy trình dọn image an toàn.
+**Goal:** Build a version and change dossier for `shop-api` in a lab/dev environment, confirming you can answer "which version is running" and outline a safe image cleanup process.
 
-**Điều kiện:** Có ít nhất repository source/manifest mẫu, quyền đọc ACR/ACK/ECS hoặc sử dụng dữ liệu giả. Các bước đọc thông tin không cần tạo tài nguyên. Nếu triển khai thực tế, chỉ dùng môi trường dev/test được ủy quyền.
+**Prerequisites:** Sample source/manifest repos and read access to ACR/ACK/ECS (or simulated fixtures). Read-only steps create zero resources. Any live deployment must target authorized dev/test environments only.
 
-### Phần A — Xây release inventory
+### Part A — Build a release inventory
 
-Chọn một dịch vụ, lập bảng tối thiểu:
+Pick one service and complete at minimum:
 
-| Trường | Ví dụ cần điền |
+| Field | Example value |
 | --- | --- |
 | Service/owner | `shop-api` / application team |
 | Source | Full Git commit |
-| App release | `2.4.1` hoặc release ID |
+| App release | `2.4.1` or release ID |
 | OCI image | Full repository + digest |
-| ECS image (nếu có) | Image ID + region + snapshot source |
-| Deployment | Cluster, namespace, GitOps revision hoặc ECS launch template |
+| ECS image (if any) | Image ID + region + snapshot source |
+| Deployment | Cluster, namespace, GitOps revision, or ECS launch template |
 | Runtime config | Config revision + secret **reference** |
 | DB | Schema migration version |
 | Status | Candidate/Approved/Deployed/Deprecated |
-| Retention | Khi nào có thể dọn, ai duyệt |
-| Rollback | Last-known-good digest/image ID và điều kiện |
+| Retention | Cleanup eligibility and approver |
+| Rollback | Last-known-good digest/Image ID and conditions |
 
-### Phần B — Kiểm tra thực tế (read-only)
+### Part B — Live inspection (read-only)
 
-1. Tại ACR, ghi tag, digest và scan status của một image lab.
-2. Với ACK, xem Deployment image ref, Pod imageID, số ReplicaSet và trạng thái rollout.
-3. Xem lịch sử GitOps/commit cho overlay dev/staging/prod, xác định digest và config revision từng môi trường.
-4. Với ECS, xem custom image ID, region, thời điểm tạo và các instance đang dùng.
-5. Nếu có thể, kiểm tra **tên/ID secret**, tuyệt đối không in secret value.
-6. Đối chiếu release record với trạng thái thực tế; ghi những điểm lệch hoặc chưa xác minh.
+1. In ACR, record tag, digest, and scan status for a lab image.
+2. In ACK, inspect Deployment image ref, Pod `imageID`, ReplicaSet count, and rollout status.
+3. Check GitOps commit history across dev/staging/prod overlays, noting each environment's digest and config revision.
+4. For ECS, record custom Image ID, region, creation timestamp, and dependent instances.
+5. Where permitted, verify **secret names/IDs**—never print secret values.
+6. Reconcile the release record against live state; note discrepancies or unverified gaps.
 
-### Phần C — Diễn tập thay đổi trên giấy hoặc dev/test
+### Part C — Paper or dev/test change drill
 
-**Tình huống:** Đã có bản 2.4.0 ổn định, chuẩn bị phát hành 2.4.1 với timeout mới và migration RDS thêm cột.
+**Scenario:** `2.4.0` is stable; prepare `2.4.1` introducing a new timeout and an RDS column-addition migration.
 
-1. Thiết kế một **release candidate** theo digest D2 (giả định).
-2. Ghi kế hoạch expand schema, staging E2E, production gate, health và rollback.
-3. Giả lập sau rollout p95 tăng 3 lần: chỉ ra dữ liệu cần xem để phân biệt image, config hay DB.
-4. Lựa chọn rollback về D1 nếu schema tương thích hoặc roll-forward nếu không an toàn.
-5. Xác định ba image **chưa được phép xóa**: bản đang chạy, bản rollback, bản dùng trong DR/Auto Scaling.
-6. Lập chính sách giữ candidate cũ, với owner và cơ chế ngoại lệ.
-7. Viết change record và một đoạn thông báo sự cố ngắn chỉ nêu bằng chứng đã kiểm chứng.
+1. Define a **release candidate** with hypothetical digest D2.
+2. Draft the schema expansion, staging E2E, production gates, health checks, and rollback plan.
+3. Simulate p95 tripling post-rollout: list telemetry needed to separate image, config, and DB causes.
+4. Choose rollback to D1 if schema-compatible, or roll-forward if unsafe.
+5. Identify three images **prohibited from deletion**: active running, rollback target, and DR/Auto Scaling image.
+6. Draft a retention policy for old candidates with owner and exception handling.
+7. Write a change record and brief incident update stating only verified facts.
 
-### Phần D — Tiêu chí đạt
+### Part D — Pass criteria
 
-Người học đạt khi:
+Learners pass when they can:
 
-- Phân biệt được **source commit, image tag/digest, ECS Image ID, Helm chart version, config Git revision**.
-- Giải thích vì sao **pin digest** hỗ trợ tính bất biến.
-- Biết kiểm tra Pod thực chạy và hiểu giới hạn của `Healthy`/`rollout status`.
-- Mô tả được vòng đời custom image ECS và hậu quả xóa.
-- Có cơ chế **review, scan, retention, rollback**, xác nhận tương thích schema RDS.
-- Chỉ rõ những secret/config không được đóng trong artifact.
-- Nêu được một phương án giảm chi phí registry/snapshot **không cắt đường khôi phục**.
+- Distinguish **source commit, image tag/digest, ECS Image ID, Helm chart version, and config Git revision**.
+- Explain how **digest pinning** enforces immutability.
+- Verify running Pods and explain the limits of `Healthy`/`rollout status`.
+- Describe the ECS custom image lifecycle and deletion consequences.
+- Implement **review, scanning, retention, rollback**, and RDS schema compatibility checks.
+- Identify secrets/configs excluded from build artifacts.
+- Propose registry/snapshot cost savings **without breaking recovery paths**.
 
-## 20. Những sai lầm cần tránh
+## 20. Pitfalls to avoid
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Đồng nhất Git commit với binary | Build khác thời điểm có thể ra image khác | Lưu digest/checksum và build provenance |
-| Dùng `latest` tại production | Tag trỏ nội dung khác theo thời gian | Pin digest và hạn quyền push |
-| Chỉ tăng `appVersion` Helm | Pod vẫn có thể dùng image cũ | Kiểm tra `image` trong rendered manifests |
-| Tạo image mới nhưng quên ghi mapping release | Không biết bản nào đang chạy | Release record và deployment marker |
-| Xóa image ACR ngay sau deploy | Mất rollback/pull lại | Policy giữ bản đang chạy và last-known-good |
-| Xóa ECS custom image chỉ vì VM đang chạy | Auto Scaling/DR không tạo instance, không reinitialize | Kiểm kê launch template, share và snapshot |
-| Coi rollback image là rollback database | Schema/data còn thay đổi | Expand–migrate–contract và DB runbook |
-| Sửa ConfigMap rồi nghĩ Pod tự nhận env mới | Process vẫn dùng config cũ | Kiểm thử reload/controlled rollout |
-| Đưa secret vào image/Git | Rò khóa, khó rotate | Secrets Manager/KMS và quyền tối thiểu |
-| Dùng Argo rollback nhưng giữ Git bản lỗi | Controller sync trở lại bản lỗi | Cập nhật desired state Git |
-| Cho developer dùng RAM Admin để deploy | Thiếu kiểm soát production | Tách quyền CI, CD, auditor, prod approver |
-| Bỏ qua CVE của image đã chạy lâu | Rủi ro bảo mật tăng dần | Scan định kỳ, rebuild và rollout |
-| Gộp config và image change trong một PR lớn | Khó tìm nguyên nhân/rollback | Tách diff, release record, đánh giá tác động |
-| Chỉ nhìn Pod Ready | Không thấy lỗi checkout/RDS | Synthetic/API checks và business metrics |
-| Cho rằng dọn tag là xóa sạch chi phí snapshot ECS | Hai dịch vụ có vòng đời khác nhau | Quản lý ACR và ECS snapshots riêng |
-| Đổi image ở nhiều region không kiểm tra | Đích thiếu bản hoặc khác manifest | Verify registry destination và digest/provenance |
+| Equating Git commit with binary | Rebuilds at different times yield different images | Record digests/checksums and build provenance |
+| Using `latest` in production | Tag silently points to different content over time | Pin digests and restrict push rights |
+| Bumping only Helm `appVersion` | Pods continue running the old image | Verify rendered manifest `image` fields |
+| Pushing new images without release mapping | Unknown what runs in production | Maintain release records and deployment markers |
+| Deleting ACR images right after deploy | Loss of rollback/re-pull capability | Retain active and last-known-good images |
+| Deleting ECS custom image because VMs are running | Auto Scaling/DR cannot launch or reinitialize instances | Audit launch templates, shares, and snapshots |
+| Treating image rollback as database rollback | Schema/data edits persist | Expand–migrate–contract and DB runbooks |
+| Editing ConfigMap assuming Pods auto-reload env | Processes keep stale config | Test reloads or trigger controlled rollouts |
+| Baking secrets into images/Git | Credential leaks, painful rotation | Use Secrets Manager/KMS and least privilege |
+| Rolling back in Argo CD while Git keeps broken version | Controller reconciles broken state back | Update Git desired state |
+| Granting devs RAM Admin to deploy | Weak production controls | Separate CI, CD, auditor, and prod approver roles |
+| Ignoring CVEs on long-running images | Rising security exposure | Periodic re-scans, rebuilds, and rollouts |
+| Bundling config and image edits in one large PR | Hard to isolate causes or rollback | Separate diffs, release records, and impact reviews |
+| Watching only Pod Ready | Misses checkout/RDS errors | Synthetic/API checks and business metrics |
+| Assuming tag cleanup clears ECS snapshot bills | Two services have separate lifecycles | Manage ACR and ECS snapshots separately |
+| Switching images across regions blindly | Targets missing or different manifests | Verify destination registry digests/provenance |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. Vì sao `shop-api:latest` không phải định danh đủ tin cậy cho phiên bản production?
-2. Khi một Git commit đã biết, cần thêm bằng chứng gì để xác định chính xác OCI image đã chạy?
-3. ECS custom image và ACR container image có điểm nào khác về đối tượng chạy, phạm vi và cách xóa?
-4. Vì sao xóa ECS custom image có thể không làm tắt instance hiện tại nhưng vẫn phá Auto Scaling?
-5. Một Helm chart tăng `appVersion`, còn Deployment vẫn giữ digest cũ. Code thực tế đã đổi chưa?
-6. ConfigMap đã cập nhật nhưng Spring Boot không đổi `API_TIMEOUT_MS`. Nguyên nhân khả dĩ và cách xác minh là gì?
-7. Một image được scan PASS hôm qua; hôm nay có CVE nghiêm trọng mới. Phải làm gì?
-8. Vì sao cần giữ image rollback sau khi bản mới deploy thành công?
-9. Khi rollback với Argo CD auto-sync, tại sao cần kiểm tra desired state trong Git?
-10. Vì sao một lần rollback image không đủ nếu migration đã xóa cột RDS?
-11. Khi điều tra lỗi sau release, tối thiểu cần lưu những revision nào?
-12. Trong ACR, bật immutable tags có bảo đảm tag `latest` không thể ghi đè không?
-13. Có thể giảm chi phí ACR/snapshot bằng cách nào mà vẫn duy trì đường DR/rollback?
-14. Vì sao cùng digest nhưng Dev PASS và Prod FAIL không tự động chứng minh image hỏng?
-15. Khi nào một bản image được phép chuyển từ `Retained` sang `Eligible for cleanup`?
+1. Why is `shop-api:latest` not a reliable production version identifier?
+2. Given a known Git commit, what extra evidence proves which exact OCI image ran?
+3. How do ECS custom images and ACR container images differ in runtime target, scope, and deletion behavior?
+4. Why can deleting an ECS custom image leave running VMs unaffected yet break Auto Scaling?
+5. A Helm chart bumps `appVersion` while the Deployment keeps the old digest. Did the running code change?
+6. ConfigMap updated, yet Spring Boot did not pick up `API_TIMEOUT_MS`. What are the likely causes and verification steps?
+7. An image passed scans yesterday; today a critical CVE drops. What must happen next?
+8. Why retain the prior image after a new version deploys cleanly?
+9. When rolling back with Argo CD auto-sync enabled, why inspect Git desired state?
+10. Why does an image rollback fail if a migration already dropped an RDS column?
+11. Which revisions should be captured when investigating a post-release incident?
+12. In ACR, does enabling immutable tags block overwriting the `latest` tag?
+13. How can you lower ACR/snapshot costs while preserving DR and rollback paths?
+14. Why does the same digest passing Dev and failing Prod not prove the image is corrupt?
+15. When may an image move from `Retained` to `Eligible for cleanup`?
 
-**Gợi ý trả lời:** (1) Tag có thể đổi nội dung. (2) Full digest, build/run và runtime imageID. (3) OCI cho container, ECS image cho VM/system disk. (4) Image còn được launch template/DR cần để tạo máy. (5) Không nếu image ref không đổi. (6) Env chỉ được nạp khi Pod tạo; cần reload hoặc rollout. (7) Đánh giá rủi ro, quét lại và build/rollout bản vá. (8) Để quay lại artifact đã kiểm thử. (9) Controller có thể reconcile bản Git. (10) DB/schema độc lập. (11) Code commit, digest, deploy/config revision và schema version. (12) Không, tài liệu nêu ngoại lệ. (13) Dọn bản không còn tham chiếu sau kiểm kê. (14) Runtime/config/data khác nhau. (15) Sau khi hết phụ thuộc, retention và có phê duyệt.
+**Answer hints:** (1) Mutable tags change targets. (2) Full digest, build/run record, and runtime `imageID`. (3) OCI serves containers; ECS images boot VMs/system disks. (4) Launch templates/DR need the image to spawn new instances. (5) No, not if image ref stayed unchanged. (6) Env vars load at Pod creation; requires reload or rollout. (7) Assess risk, re-scan, rebuild, and roll out patched image. (8) To revert to a pre-tested artifact. (9) Controller reconciles back to Git state. (10) DB schema evolves independently. (11) Code commit, digest, deploy/config revision, and schema version. (12) No, docs state `latest` is excepted. (13) Purge unreferenced items after dependency audits. (14) Runtime configs, secrets, and data differ. (15) Once dependencies, retention periods clear, and approval is granted.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official documentation references
 
-Các tài liệu dưới đây thuộc **Alibaba Cloud Documentation Center** và tài liệu Kubernetes/Helm. Khi áp dụng cần kiểm tra edition, region, tài khoản, giá, SDK/CLI và phiên bản sản phẩm đang sử dụng.
+The links below belong to **Alibaba Cloud Documentation Center** plus Kubernetes/Helm docs. Always check product edition, region, account, pricing, SDK/CLI, and version specifics before applying:
 
-1. [ACR — Enable image tag immutability](https://www.alibabacloud.com/help/en/acr/user-guide/turn-on-immutable-image-version) — tag bất biến ở repository và ngoại lệ `latest`.
-2. [ACR — Delete image tags using a retention policy](https://www.alibabacloud.com/help/en/acr/user-guide/delete-image-tags) — phạm vi dọn tag và điều kiện áp dụng.
-3. [ACR — Container image security scanning](https://www.alibabacloud.com/help/en/acr/user-guide/scan-container-images) — scan image và kết quả lỗ hổng.
-4. [Security Center — Container image scanning overview](https://www.alibabacloud.com/help/en/security-center/user-guide/overview-8) — rủi ro container images, điều kiện dịch vụ và phí.
-5. [ECS — Custom images](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-36) — tạo, dùng, copy, share, quản lý và xóa custom image.
-6. [ECS — Image lifecycle FAQ](https://www.alibabacloud.com/help/en/ecs/faq-about-image-lifecycle) — giới hạn copy/share, hậu quả xóa, snapshot.
-7. [ECS — Delete a custom image](https://www.alibabacloud.com/help/en/ecs/user-guide/delete-a-custom-image) — tác động lên instance và snapshots.
-8. [OOS — Create and update custom images](https://www.alibabacloud.com/help/en/oos/use-cases/use-oos-to-create-or-update-a-custom-image) — tự động cập nhật image.
-9. [OOS — Update ECS instances with images](https://www.alibabacloud.com/help/en/oos/use-cases/use-images-to-update-ecs-instances) — rollout image trên nhóm ECS.
-10. [OOS — Patch management](https://www.alibabacloud.com/help/en/ecs/user-guide/update-patches-to-improve-ecs-system-security) — quản lý patch OS.
-11. [ACK One GitOps — Overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview) — Git làm nguồn desired state.
-12. [ACK One GitOps — Deploy and rollback an application](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/deploy-an-application-using-ack-one-gitops) — sync và rollback, ảnh hưởng OutOfSync.
-13. [ACK One GitOps — Best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview) — phát hành và rollback.
-14. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/) — tag/digest, pull policy.
-15. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rollout và trạng thái.
-16. [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — config injection và cập nhật giá trị.
-17. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — lưu trữ và sử dụng secret.
-18. [Helm — Chart specification](https://helm.sh/docs/topics/charts/) — chart `version` và `appVersion`.
-19. [Spring Boot — Externalized configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — nạp cấu hình theo runtime.
-20. [Semantic Versioning 2.0.0](https://semver.org/) — cách diễn giải MAJOR.MINOR.PATCH theo API.
+1. [ACR — Enable image tag immutability](https://www.alibabacloud.com/help/en/acr/user-guide/turn-on-immutable-image-version) — repository-level tag immutability and the `latest` exception.
+2. [ACR — Delete image tags using a retention policy](https://www.alibabacloud.com/help/en/acr/user-guide/delete-image-tags) — tag cleanup scope and conditions.
+3. [ACR — Container image security scanning](https://www.alibabacloud.com/help/en/acr/user-guide/scan-container-images) — image scanning and vulnerability findings.
+4. [Security Center — Container image scanning overview](https://www.alibabacloud.com/help/en/security-center/user-guide/overview-8) — container image risks, service prerequisites, and pricing.
+5. [ECS — Custom images](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-36) — creating, using, copying, sharing, managing, and deleting custom images.
+6. [ECS — Image lifecycle FAQ](https://www.alibabacloud.com/help/en/ecs/faq-about-image-lifecycle) — copy/share limits, deletion effects, and snapshots.
+7. [ECS — Delete a custom image](https://www.alibabacloud.com/help/en/ecs/user-guide/delete-a-custom-image) — impact on instances and snapshots.
+8. [OOS — Create and update custom images](https://www.alibabacloud.com/help/en/oos/use-cases/use-oos-to-create-or-update-a-custom-image) — automated image updates.
+9. [OOS — Update ECS instances with images](https://www.alibabacloud.com/help/en/oos/use-cases/use-images-to-update-ecs-instances) — rolling out images across ECS groups.
+10. [OOS — Patch management](https://www.alibabacloud.com/help/en/ecs/user-guide/update-patches-to-improve-ecs-system-security) — OS patch management.
+11. [ACK One GitOps — Overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview) — Git as desired-state source.
+12. [ACK One GitOps — Deploy and rollback an application](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/deploy-an-application-using-ack-one-gitops) — sync and rollback, OutOfSync behavior.
+13. [ACK One GitOps — Best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview) — releases and rollbacks.
+14. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/) — tags/digests and pull policies.
+15. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rollouts and status.
+16. [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — config injection and updates.
+17. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — storing and consuming secrets.
+18. [Helm — Chart specification](https://helm.sh/docs/topics/charts/) — chart `version` and `appVersion`.
+19. [Spring Boot — Externalized configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — runtime config loading.
+20. [Semantic Versioning 2.0.0](https://semver.org/) — interpreting MAJOR.MINOR.PATCH for APIs.
 
 ---
 
-**Điểm cần nhớ:** Quản lý vòng đời phiên bản trên Alibaba Cloud là quản lý **cùng lúc artifact, image, cấu hình và phụ thuộc**, từ khi tạo đến khi ngừng dùng. Mỗi lần thay đổi cần xác định **nội dung chính xác, môi trường áp dụng, bằng chứng kiểm thử, quyền phê duyệt, khả năng rollback và chính sách dọn dẹp**, để tiết kiệm tài nguyên mà không phá khả năng vận hành và khôi phục.
+**Key takeaway:** Version lifecycle management on Alibaba Cloud means governing **artifacts, images, configurations, and dependencies together**, from creation through retirement. Every change requires **exact content identity, target environment, test evidence, approval authority, rollback readiness, and cleanup rules**, saving resources without breaking operations or recovery.

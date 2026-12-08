@@ -1,222 +1,222 @@
-# Dữ liệu lệch, cập nhật động và sự suy giảm hiệu quả của chỉ mục
+# Skewed Data, Dynamic Updates, and Spatial Index Degradation
 
-## 1. Vì sao chỉ mục không gian có thể chậm dần?
+## 1. Why Can Spatial Indexes Slow Down Over Time?
 
-Chỉ mục không gian tổ chức điểm, hình chữ nhật hoặc đối tượng nhiều chiều để tránh quét toàn bộ dữ liệu khi tìm kiếm. Một truy vấn hộp có thể hỏi những điểm nằm trong vùng bản đồ; truy vấn lân cận gần nhất có thể hỏi địa điểm gần một tọa độ; truy vấn giao nhau có thể tìm các hình học cắt một vùng.
+Spatial indexes organize points, rectangles, or multi-dimensional objects to avoid scanning all data during searches. A box query might ask for points inside a map region; a nearest-neighbor query might ask for places closest to a coordinate; an intersection query might find geometries crossing a region.
 
-Khi dữ liệu phân bố tương đối đều và ít thay đổi, cây KD, quadtree hoặc R-tree thường loại bỏ được nhiều vùng không liên quan. Nhưng dữ liệu thực tế hiếm khi đồng đều:
+When data is fairly uniformly distributed and changes little, KD-trees, quadtrees, or R-trees usually prune away many irrelevant regions. However, real-world data is rarely uniform:
 
-- Điểm tập trung dày ở một thành phố, thưa ở vùng nông thôn.
-- Một vài khu vực chứa phần lớn đối tượng.
-- Nhiều điểm có cùng tọa độ hoặc nằm trên một đường.
-- Dữ liệu được thêm theo thời gian và theo một hướng địa lý.
-- Đối tượng di chuyển, bị xóa hoặc thay đổi kích thước.
-- Truy vấn ngày càng tập trung vào một vùng khác với vùng dùng khi thiết kế chỉ mục.
+- Points cluster densely in a city and thinly in rural areas.
+- A few areas hold most of the objects.
+- Many points share identical coordinates or lie along a line.
+- Data is added over time along one geographic direction.
+- Objects move, get deleted, or change size.
+- Queries increasingly concentrate on a region different from the one assumed when designing the index.
 
-Những thay đổi đó có thể làm cây mất cân bằng, các hộp bao phủ ngày càng lớn, các nhánh chồng lấn nhiều hơn hoặc số bản ghi đã xóa tích tụ. Kết quả là truy vấn phải thăm nhiều nút và kiểm tra nhiều ứng viên hơn dù số kết quả trả về không đổi.
+Those changes can unbalance trees, bloat bounding boxes, increase branch overlap, or accumulate deleted records. Consequently, queries must visit more nodes and inspect more candidates even though the number of returned results stays unchanged.
 
-Đây là chủ đề **dữ liệu lệch, cập nhật động và sự suy giảm hiệu quả của chỉ mục** (*skew, dynamic updates, and index degradation*). Bài học thuộc chương **Chỉ mục không gian** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xem xét nguyên nhân suy giảm ở KD-tree, quadtree và R-tree; chọn chỉ số đo phù hợp; rồi áp dụng tái cân bằng, tái xây dựng, gom cập nhật và bảo trì metadata để giữ hiệu năng ổn định.
+This is the topic of **skew, dynamic updates, and index degradation**. This lesson belongs to the **Spatial Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will examine causes of degradation in KD-trees, quadtrees, and R-trees; select suitable metrics; and apply rebalancing, rebuilding, update buffering, and metadata maintenance to keep performance stable.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt lệch phân bố dữ liệu, lệch workload và suy giảm do cập nhật.
-2. Giải thích vì sao KD-tree, quadtree và R-tree phản ứng khác nhau với dữ liệu lệch.
-3. Nhận biết dấu hiệu cây mất cân bằng, vùng bao chồng lấn và metadata quá rộng.
-4. Phân biệt suy giảm hiệu năng với lỗi tính đúng đắn.
-5. Chọn chiến lược rebuild, partial rebuild, reinsertion hoặc compaction.
-6. Thiết kế chỉ số theo dõi dựa trên node visits, candidate count, overlap và tombstone ratio.
-7. Chọn cấu trúc hoặc chính sách cập nhật phù hợp với workload thực tế.
+1. Distinguish data-distribution skew, workload skew, and update-induced degradation.
+2. Explain why KD-trees, quadtrees, and R-trees react differently to skewed data.
+3. Recognize signs of unbalanced trees, overlapping bounding regions, and overly wide metadata.
+4. Distinguish performance degradation from correctness bugs.
+5. Choose strategies among full rebuild, partial rebuild, reinsertion, and compaction.
+6. Design monitoring metrics based on node visits, candidate count, overlap, and tombstone ratio.
+7. Select structures or update policies suited to real workloads.
 
-## 2. Ba loại lệch cần phân biệt
+## 2. Three Types of Skew to Distinguish
 
-Từ "lệch" thường được dùng cho nhiều hiện tượng khác nhau. Trước khi sửa chỉ mục, cần xác định chính xác loại lệch.
+The word "skew" is often used for several distinct phenomena. Before fixing an index, identify the exact type of skew.
 
-### 2.1. Lệch phân bố không gian
+### 2.1. Spatial Distribution Skew
 
-Đây là trường hợp mật độ đối tượng khác nhau đáng kể giữa các vùng.
+This occurs when object density varies substantially across regions.
 
-Ví dụ:
+Example:
 
 ```text
-Vùng A: 80.000 điểm trong một ô nhỏ
-Vùng B: 15.000 điểm trải rộng trên diện tích lớn
-Vùng C:  5.000 điểm nằm rải rác
+Region A: 80,000 points in a small cell
+Region B: 15,000 points spread over a large area
+Region C:  5,000 points scattered sparsely
 
-Tổng: 100.000 điểm
+Total: 100,000 points
 ```
 
-Một phép chia không gian đều có thể tạo ra nhiều ô trống ở vùng thưa và một số ô rất đông ở vùng dày. Nếu cấu trúc chỉ mục chia theo số lượng điểm, hình học của các vùng và kích thước truy vấn cũng ảnh hưởng đến chất lượng phân hoạch.
+Uniform space partitioning can create many empty cells in sparse areas and a few severely crowded cells in dense areas. Even if an index splits by point count, region geometry and query size still affect partition quality.
 
-### 2.2. Lệch theo thuộc tính hoặc hình dạng
+### 2.2. Attribute or Shape Skew
 
-Ngay cả khi số điểm gần đều, hình học dữ liệu vẫn có thể bất lợi:
+Even when point counts appear uniform, data geometry can be adverse:
 
-- Tất cả điểm gần như nằm trên một đường thẳng.
-- Dữ liệu có dạng dải rất dài và hẹp.
-- Hình chữ nhật kéo dài theo một trục.
-- Nhiều đối tượng có bounding box lớn và chồng lấn.
-- Một chiều có rất ít giá trị phân biệt.
+- All points lie nearly on a straight line.
+- Data forms a very long, narrow strip.
+- Rectangles are elongated along one axis.
+- Many objects have large, overlapping bounding boxes.
+- One dimension has very few distinct values.
 
-Với cây phân hoạch theo trục, dữ liệu tập trung trên một đường có thể khiến một số lần chia không tách được các điểm. Với R-tree, các bounding box lớn có thể chồng lên nhiều nhánh.
+In axis-aligned partitioning trees, data concentrated on a line can render some splits unable to separate points. In R-trees, large bounding boxes can overlap many branches.
 
-### 2.3. Lệch workload
+### 2.3. Workload Skew
 
-Workload là tập truy vấn và cập nhật thực tế mà hệ thống nhận được. Workload cũng có thể lệch:
+A workload is the actual stream of queries and updates the system receives. Workloads can also be skewed:
 
-- 90% truy vấn tập trung ở một khu vực nhỏ.
-- Truy vấn gần nhất thường bắt đầu từ trung tâm đô thị.
-- Truy vấn hình chữ nhật rất rộng, gần như bao trùm toàn dữ liệu.
-- Một số đối tượng được cập nhật liên tục, phần còn lại gần như bất biến.
-- Truy vấn yêu cầu liệt kê nhiều kết quả thay vì chỉ đếm hoặc kiểm tra tồn tại.
+- 90% of queries focus on one small area.
+- Nearest-neighbor queries frequently originate from an urban center.
+- Rectangular queries are very wide, nearly covering the entire dataset.
+- Some objects update continuously while the rest remain almost static.
+- Queries ask to list many results rather than merely counting or checking existence.
 
-Một chỉ mục có thể cân bằng theo số lượng nút nhưng vẫn không phù hợp với workload. Ví dụ, các vùng truy vấn thường xuyên có thể đi qua nhiều nhánh hoặc bị nhiều MBR chồng lấn.
+An index can be balanced by node count yet still perform poorly on the workload. For instance, heavily queried areas may traverse many branches or sit under heavy MBR overlap.
 
-### 2.4. Suy giảm do lịch sử cập nhật
+### 2.4. Degradation from Update History
 
-Chỉ mục động có thể trở nên kém hiệu quả theo thời gian:
+Dynamic indexes can grow inefficient over time:
 
-- Chèn điểm tuần tự làm cây lệch.
-- Chèn đối tượng khiến bounding box của các nút ngày càng rộng.
-- Xóa lười để lại tombstone hoặc entry không còn hoạt động.
-- Di chuyển đối tượng được thực hiện như xóa và chèn nhưng thiếu bước co lại vùng bao.
-- Tái phân hoạch không theo kịp phân bố mới.
+- Sequential point insertions skew trees.
+- Object insertions cause node bounding boxes to grow wider and wider.
+- Lazy deletions leave behind tombstones or inactive entries.
+- Object moves are executed as delete-plus-insert without shrinking bounding boxes.
+- Repartitioning fails to keep up with shifting distributions.
 
-Đây là sự khác biệt giữa một chỉ mục được xây tốt từ snapshot hiện tại và một chỉ mục đã trải qua hàng triệu thao tác thay đổi.
+This explains the difference between an index freshly built from a current snapshot and an index that has absorbed millions of mutations.
 
-## 3. Suy giảm hiệu năng trông như thế nào?
+## 3. What Does Performance Degradation Look Like?
 
-Một chỉ mục có thể vẫn trả lời đúng nhưng phải làm nhiều công việc hơn.
+An index can continue returning correct answers while doing far more work.
 
-Ví dụ, truy vấn hộp trả về 40 điểm:
+For example, a box query returning 40 points:
 
-| Chỉ số | Khi chỉ mục còn tốt | Sau thời gian cập nhật |
+| Metric | When Index Is Healthy | After Updates Accumulate |
 | --- | ---: | ---: |
-| Nút được thăm | 120 | 4.800 |
-| Ứng viên kiểm tra chính xác | 65 | 2.900 |
-| Kết quả cuối | 40 | 40 |
-| Thời gian p95 | 3 ms | 42 ms |
+| Nodes visited | 120 | 4,800 |
+| Candidates checked exactly | 65 | 2,900 |
+| Final results | 40 | 40 |
+| p95 latency | 3 ms | 42 ms |
 
-Số kết quả không đổi, nhưng chỉ mục phải mở rộng nhiều nhánh và kiểm tra nhiều đối tượng hơn.
+The result count is unchanged, yet the index must expand many more branches and check many more objects.
 
-### 3.1. Node visits
+### 3.1. Node Visits
 
-Node visits là số nút hoặc node page mà truy vấn phải đọc. Chỉ mục tốt thường loại được nhiều vùng không liên quan sớm.
+Node visits is the number of nodes or node pages a query must read. A healthy index usually discards many irrelevant regions early.
 
-Nếu node visits tăng mạnh trong khi số kết quả tương tự, khả năng cắt tỉa (*pruning*) đang suy giảm.
+If node visits surge while result counts remain similar, pruning effectiveness is degrading.
 
-### 3.2. Candidate count
+### 3.2. Candidate Count
 
-Candidate count là số đối tượng được chỉ mục đưa ra để kiểm tra hình học chính xác. Một đối tượng có MBR giao truy vấn chưa chắc hình học thật sự giao truy vấn.
+Candidate count is the number of objects the index passes to exact geometric checks. An object whose MBR intersects the query may not actually intersect it geometrically.
 
-Candidate count lớn nhưng kết quả thực nhỏ cho thấy bounding box quá rộng hoặc chồng lấn nhiều.
+A high candidate count with a small true result count indicates overly wide or heavily overlapping bounding boxes.
 
 ### 3.3. Selectivity
 
-Selectivity mô tả tỷ lệ dữ liệu phù hợp với truy vấn. Có thể dùng:
+Selectivity describes the fraction of data matching a query. You can use:
 
 \[
-selectivity=\frac{\text{số kết quả}}{\text{tổng số đối tượng}}.
+selectivity=\frac{\text{result count}}{\text{total objects}}.
 \]
 
-Không nên so sánh node visits giữa hai truy vấn có selectivity rất khác nhau mà không chuẩn hóa. Một truy vấn bao phủ 50% bản đồ đương nhiên phải xử lý nhiều dữ liệu hơn truy vấn chỉ bao phủ 0,01%.
+Do not compare node visits across two queries with vastly different selectivities without normalizing. A query covering 50% of a map naturally processes more data than one covering 0.01%.
 
-### 3.4. Latency không đủ để chẩn đoán
+### 3.4. Latency Alone Is Not Enough to Diagnose
 
-Thời gian truy vấn còn phụ thuộc cache, I/O, tải CPU, mạng và kích thước payload. Nên theo dõi latency cùng node visits, candidate count và số kết quả để biết vấn đề nằm ở cấu trúc chỉ mục hay môi trường thực thi.
+Query latency also depends on caches, I/O, CPU load, network, and payload size. Track latency alongside node visits, candidate counts, and result counts to tell whether the bottleneck lies in index structure or execution environment.
 
-## 4. Dữ liệu lệch ảnh hưởng đến KD-tree
+## 4. How Skewed Data Affects KD-Trees
 
-KD-tree phân chia không gian theo từng trục. Mỗi nút thường chọn một tọa độ làm mặt phẳng chia, rồi đưa điểm về hai phía.
+KD-trees partition space axis by axis. Each node typically selects a coordinate as a splitting plane and routes points to two sides.
 
-Ví dụ trong 2D:
+For example, in 2D:
 
-- Tầng đầu chia theo trục x.
-- Tầng tiếp theo chia theo trục y.
-- Các tầng sau luân phiên trục hoặc chọn trục theo quy tắc khác.
+- First level splits along x.
+- Next level splits along y.
+- Deeper levels alternate axes or pick axes by another rule.
 
-### 4.1. Chia theo trung điểm miền có thể tạo nhánh rỗng
+### 4.1. Domain-Midpoint Splitting Can Create Empty Branches
 
-Giả sử miền x kéo dài từ 0 đến 1.000, nhưng 99% điểm nằm trong khoảng x từ 0 đến 10. Chia tại trung điểm 500 sẽ đưa gần như toàn bộ điểm về một phía.
+Suppose the x-domain spans from 0 to 1,000, yet 99% of points lie in x between 0 and 10. Splitting at midpoint 500 puts almost every point on one side.
 
-Nếu tiếp tục chia theo trung điểm hình học, nhiều tầng có thể không tách được tập điểm theo số lượng. Cây vẫn có thể sâu hoặc có các vùng rất ít điểm đối lập với một vùng quá đông.
+Continuing to split by geometric midpoint may leave many levels failing to divide point counts evenly. The tree can still grow deep or end up with nearly empty regions opposite an overcrowded region.
 
-### 4.2. Chia theo median cân bằng số lượng
+### 4.2. Median Splitting Balances Counts
 
-Một lựa chọn là chọn median theo tọa độ của các điểm trong nút. Cách này thường cân bằng số điểm giữa hai phía tốt hơn:
+One option is picking the median coordinate among points at the node. This typically balances point counts on both sides much better:
 
-- Số điểm mỗi cây con gần nhau.
-- Chiều cao cây xây theo median thường ở mức O(log n).
-- Truy vấn có cơ hội thăm ít nút hơn so với cây bị lệch theo số lượng.
+- Subtrees contain similar numbers of points.
+- Median-built tree height is usually around O(log n).
+- Queries have a better chance of visiting fewer nodes than in a count-skewed tree.
 
-Tuy nhiên, cân bằng số lượng không bảo đảm chất lượng hình học tối ưu. Nếu nhiều điểm trùng cùng một tọa độ, median có thể cắt giữa một nhóm điểm đồng vị trí. Phải có quy tắc phá hòa hoặc lưu bucket tại lá.
+However, count balance does not guarantee optimal geometry. If many points share the same coordinate, the median may cut through a co-located group. Tie-breaking rules or leaf buckets are needed.
 
-Nếu chia nhóm điểm có cùng tọa độ bằng ID phụ để giữ số lượng hai phía cân bằng, cả hai phía vẫn có thể nằm trên cùng mặt phẳng hình học. Truy vấn có biên đi qua tọa độ chia phải thăm cả hai phía, trừ khi implementation lưu bucket hoặc có một quy tắc phân vùng hình học bảo đảm không bỏ sót điểm. Tie-break chỉ để xác định thứ tự lưu trữ; nó không tạo ra khoảng cách không gian giữa hai điểm đồng vị trí.
+If a co-located group is split by a secondary ID to keep counts balanced, both sides still lie on the same geometric plane. A query whose boundary crosses that split coordinate must visit both sides, unless the implementation stores buckets or uses a geometric partition rule guaranteed not to drop points. Tie-breaking only sets storage order; it creates no spatial separation between co-located points.
 
-### 4.3. Cân bằng chiều cao chưa đủ
+### 4.3. Height Balance Is Not Enough
 
-Một KD-tree có chiều cao O(log n) vẫn có thể truy vấn kém nếu:
+A KD-tree of height O(log n) can still query poorly if:
 
-- Các bounding region của nhiều nút giao với vùng truy vấn.
-- Mặt phẳng chia tạo vùng chứa phần lớn truy vấn thường gặp.
-- Dữ liệu tập trung sát ranh giới phân hoạch.
-- Truy vấn rất rộng hoặc có hình dạng bất lợi.
+- Bounding regions of many nodes intersect the query region.
+- Splitting planes cut through regions hosting most frequent queries.
+- Data clusters along partition boundaries.
+- Queries are very wide or have unfavorable shapes.
 
-Do đó, cần đánh giá cả chiều cao lẫn số nút thực tế phải thăm.
+Therefore, evaluate both height and actual visited node counts.
 
-### 4.4. Chọn trục chia
+### 4.4. Choosing the Split Axis
 
-Một số heuristic:
+Common heuristics:
 
-- Luân phiên trục x, y, z.
-- Chọn trục có độ trải rộng lớn nhất trong nút.
-- Chọn trục có phương sai lớn nhất.
-- Chọn median trên trục đã chọn.
+- Cycle axes x, y, z.
+- Pick the axis with the largest spread inside the node.
+- Pick the axis with the largest variance.
+- Choose the median along the selected axis.
 
-Chọn trục có độ trải rộng lớn thường tránh chia theo một chiều gần như không biến thiên. Tuy nhiên, phương sai và độ trải rộng nhạy với outlier; một điểm rất xa có thể làm trục đó được chọn liên tục.
+Picking the axis with the largest spread avoids splitting along a nearly invariant dimension. However, variance and spread are sensitive to outliers; one distant point can cause the same axis to be chosen repeatedly.
 
-## 5. Dữ liệu lệch ảnh hưởng đến quadtree
+## 5. How Skewed Data Affects Quadtrees
 
-Quadtree chia mỗi ô thành bốn ô con. Với 2D, một ô được chia thành bốn phần theo hai trục.
+A quadtree splits each cell into four subcells. In 2D, a cell is divided into four quadrants along two axes.
 
-### 5.1. Cụm dày tạo độ sâu lớn
+### 5.1. Dense Clusters Create High Depth
 
-Nếu nhiều điểm tập trung trong một vùng rất nhỏ, quadtree tiếp tục chia ô chứa cụm cho đến khi:
+If many points gather in a tiny region, the quadtree keeps subdividing the cell containing the cluster until:
 
-- Mỗi ô có không quá số điểm cho phép.
-- Đạt độ sâu tối đa.
-- Đạt kích thước ô tối thiểu.
+- Each cell holds at most the allowed number of points.
+- Maximum depth is reached.
+- Minimum cell size is reached.
 
-Nếu không có giới hạn độ sâu và nhiều điểm trùng tọa độ, việc chia có thể tiếp tục mà không bao giờ tách được các điểm.
+Without a depth limit and with duplicate coordinates, splitting could continue forever without ever separating the points.
 
-### 5.2. Điểm trùng tọa độ
+### 5.2. Duplicate-Coordinate Points
 
-Giả sử 10.000 bản ghi cùng tọa độ (x,y). Chia ô không thể tách chúng thành các vùng không gian khác nhau. Cấu trúc cần một chính sách:
+Suppose 10,000 records share coordinates (x,y). Cell splitting cannot separate them into different spatial regions. The structure needs a policy:
 
-- Lưu nhiều bản ghi trong cùng leaf bucket.
-- Giới hạn độ sâu và cho phép leaf vượt capacity.
-- Dùng ID để phân biệt bản ghi nhưng không giả vờ rằng tọa độ đã khác nhau.
+- Store multiple records in the same leaf bucket.
+- Cap depth and allow leaves to exceed capacity.
+- Use IDs to distinguish records without pretending their coordinates differ.
 
-Không nên chia vô hạn chỉ để thỏa capacity nếu dữ liệu không thể phân tách theo không gian.
+Never split infinitely just to satisfy capacity when data cannot be separated spatially.
 
-### 5.3. Kích thước miền và độ phân giải
+### 5.3. Domain Size and Resolution
 
-Quadtree thường bắt đầu từ một bounding square hoặc rectangle gốc. Nếu miền gốc quá rộng so với vùng dữ liệu thực, có thể có nhiều cấp chia không hữu ích. Nếu miền quá hẹp, khi có điểm mới ngoài miền, cây phải mở rộng gốc hoặc tái xây dựng.
+Quadtrees usually start from a root bounding square or rectangle. If the root domain is far wider than the actual data area, many top levels may do little useful work. If the domain is too narrow, points arriving outside the domain force expanding the root or rebuilding.
 
-Một miền cố định cũng cần xác định chính xác cách xử lý điểm nằm trên biên để tránh đưa một điểm vào hai ô hoặc làm mất điểm.
+A fixed domain also requires exact boundary rules to avoid putting a point in two cells or losing it.
 
-Một quy ước thường dùng là các ô con đóng ở cạnh trái/dưới và mở ở cạnh phải/trên; ô ngoài cùng có thể nhận cả biên phải/trên của miền gốc. Điều quan trọng là mọi điểm biên phải được gán vào đúng một ô theo cùng một quy tắc ở cả lúc chèn, truy vấn và rebuild.
+A common convention closes subcells on left/bottom edges and leaves right/top edges open; outermost cells can include the root's right/top borders. What matters is assigning every boundary point to exactly one cell under the same rule during insertion, querying, and rebuilding.
 
-## 6. Dữ liệu lệch ảnh hưởng đến R-tree
+## 6. How Skewed Data Affects R-Trees
 
-R-tree lưu các đối tượng hoặc MBR (*Minimum Bounding Rectangle*) trong các node. Mỗi node trong có MBR bao phủ các MBR con.
+R-trees store objects or MBRs (*Minimum Bounding Rectangles*) inside nodes. Each internal node has an MBR enclosing its child MBRs.
 
-Truy vấn không gian kiểm tra MBR trước. Nếu MBR không giao truy vấn, có thể bỏ qua cả cây con. Nếu MBR giao truy vấn, hệ thống phải đi sâu hơn hoặc kiểm tra đối tượng.
+Spatial queries check MBRs first. If an MBR does not intersect the query, the entire subtree can be skipped. If the MBR intersects the query, the system must descend further or check objects.
 
-### 6.1. MBR chồng lấn làm tăng số nhánh
+### 6.1. Overlapping MBRs Increase Visited Branches
 
-Nếu MBR của nhiều node con chồng lấn, một truy vấn có thể giao với nhiều nhánh cùng lúc. Khi đó, R-tree phải thăm nhiều cây con dù số đối tượng thực sự giao truy vấn nhỏ.
+If MBRs of multiple child nodes overlap, a query can intersect several branches simultaneously. The R-tree must then visit multiple subtrees even when few objects actually match the query.
 
-Ví dụ:
+Example:
 
 ```text
       +----------------------+
@@ -227,244 +227,244 @@ Ví dụ:
       |  |      MBR C      | |
       +--+-----------------+-+
 
-Một truy vấn đi qua vùng chồng lấn có thể
-phải mở rộng cả A, B và C.
+A query passing through the overlap region may
+have to expand A, B, and C.
 ```
 
-### 6.2. Chèn theo thứ tự bất lợi
+### 6.2. Adverse Insertion Order
 
-R-tree thường chọn node con có mức tăng diện tích MBR nhỏ nhất khi chèn đối tượng. Nếu dữ liệu đến theo một thứ tự không gian bất lợi, các MBR có thể ngày càng phình và chồng lấn.
+An R-tree usually picks the child node whose MBR grows least in area when inserting an object. If data arrives in an unfavorable spatial order, MBRs can bloat and overlap increasingly.
 
-Khi node đầy, chính sách split quyết định cách phân phối entry sang các node mới. Một split chỉ cân bằng số entry nhưng tạo MBR chồng lấn lớn có thể khiến truy vấn kém hơn.
+When a node fills, the split policy determines how entries are distributed across the new nodes. A split that only balances entry counts while creating large overlapping MBRs can worsen query performance.
 
-### 6.3. Hình học kéo dài và MBR lớn
+### 6.3. Elongated Geometries and Large MBRs
 
-Đối tượng dài, mảnh hoặc có hình dạng phức tạp có thể có MBR lớn so với diện tích thật. Nhiều MBR lớn dễ giao với truy vấn hơn, làm tăng false positive.
+Long, thin, or complex-shaped objects can have MBRs much larger than their true areas. Large MBRs intersect queries more often, raising false positives.
 
-Đối với hình học phức tạp, chỉ mục thường dùng MBR để lọc sơ bộ rồi kiểm tra giao nhau chính xác trên hình học thật.
+For complex geometries, indexes typically use MBRs for coarse filtering and then run exact intersection checks on true shapes.
 
-### 6.4. R*-tree và các heuristic split
+### 6.4. R*-Trees and Split Heuristics
 
-Các biến thể như R*-tree dùng thêm tiêu chí về margin, overlap và area để cải thiện chất lượng phân hoạch. Một số chính sách còn tái chèn một số entry khi overflow để giảm việc gom nhóm bất lợi.
+Variants like R*-trees incorporate margin, overlap, and area criteria to improve partition quality. Some policies also reinsert certain entries on overflow to reduce poor groupings.
 
-Các heuristic này giảm nguy cơ suy giảm nhưng không loại bỏ hoàn toàn ảnh hưởng của dữ liệu lệch, workload thay đổi hoặc cập nhật kéo dài.
+These heuristics lower degradation risk but do not completely eliminate the impact of skewed data, shifting workloads, or prolonged updates.
 
-## 7. Cập nhật động làm chỉ mục suy giảm như thế nào?
+## 7. How Do Dynamic Updates Degrade an Index?
 
-Một chỉ mục được xây lại từ toàn bộ dữ liệu hiện tại có thể có cấu trúc khác đáng kể so với chỉ mục đã nhận các cập nhật theo thời gian.
+An index rebuilt from all current data can have a markedly different structure than one that has absorbed updates over time.
 
-### 7.1. Chèn tăng dần
+### 7.1. Incremental Insertions
 
-Nếu cấu trúc chèn mỗi điểm vào một nhánh theo quyết định cục bộ, chuỗi điểm đến có quy luật có thể làm cây nghiêng về một phía.
+If a structure inserts each point down a branch via local decisions, a patterned arrival sequence can tilt the tree to one side.
 
-Với KD-tree động đơn giản, chèn điểm tuần tự theo một dãy tọa độ có thể tạo các nhánh sâu. Với R-tree, chèn liên tục vào một khu vực có thể làm MBR ở các node tổ tiên phình lên và tăng overlap.
+In a simple dynamic KD-tree, sequential insertions along coordinate order can create deep branches. In an R-tree, continuous insertions in one region can bloat ancestor MBRs and raise overlap.
 
-### 7.2. Xóa lười và tombstone
+### 7.2. Lazy Deletion and Tombstones
 
-Một số hệ thống đánh dấu entry là đã xóa thay vì loại bỏ ngay khỏi node. Đây là tombstone.
+Some systems mark an entry as deleted instead of immediately removing it from the node. This is a tombstone.
 
-Ưu điểm:
+Advantages:
 
-- Xóa nhanh.
-- Ít phải tái cấu trúc cây ngay tại thời điểm xóa.
-- Có thể hỗ trợ snapshot hoặc đồng bộ cập nhật.
+- Fast deletions.
+- Little immediate tree restructuring at delete time.
+- Can support snapshots or update synchronization.
 
-Nhược điểm:
+Disadvantages:
 
-- Truy vấn vẫn có thể đọc node chứa entry đã chết.
-- Leaf bucket có thể đầy bởi dữ liệu không còn hoạt động.
-- Metadata số lượng và MBR có thể phản ánh dữ liệu cũ.
+- Queries still read nodes holding dead entries.
+- Leaf buckets can fill up with inactive data.
+- Count metadata and MBRs may reflect stale data.
 
-Tombstone cần được tính riêng trong thống kê và được loại bỏ trong một đợt compaction/rebuild.
+Tombstones must be tracked separately in statistics and removed during a compaction/rebuild pass.
 
-### 7.3. MBR quá rộng sau khi xóa
+### 7.3. Overly Wide MBRs After Deletion
 
-Khi xóa đối tượng có tọa độ xa nhất trong một node, MBR của node có thể vẫn giữ biên cũ nếu hệ thống không tính lại.
+When deleting an object with an extreme coordinate in a node, the node's MBR may retain the old boundary if the system does not recompute it.
 
-Một MBR rộng hơn thực tế vẫn bảo toàn tính đúng đắn của truy vấn giao nhau: nó có thể tạo false positive, nhưng không làm mất đối tượng hợp lệ. Tuy nhiên, nó làm giảm khả năng pruning.
+An MBR wider than actual contents still preserves intersection query correctness: it may produce false positives, without losing valid objects. However, it weakens pruning.
 
-Ngược lại, nếu MBR nhỏ hơn vùng thật đang chứa đối tượng, truy vấn có thể bỏ qua một nhánh đáng lẽ phải được thăm. Đó là lỗi tính đúng đắn, không chỉ là vấn đề hiệu năng.
+Conversely, if an MBR is smaller than the region actually containing objects, queries can skip a branch that should have been visited. That is a correctness bug, not merely a performance issue.
 
-### 7.4. Di chuyển đối tượng
+### 7.4. Moving Objects
 
-Di chuyển một đối tượng từ vị trí cũ sang vị trí mới thường tương đương:
+Moving an object from an old location to a new location usually amounts to:
 
-1. Xóa hoặc đánh dấu xóa bản ghi cũ.
-2. Chèn bản ghi mới.
-3. Cập nhật các MBR, split hoặc merge liên quan.
+1. Deleting or marking the old record deleted.
+2. Inserting the new record.
+3. Updating relevant MBRs, splits, or merges.
 
-Nếu chỉ sửa tọa độ tại chỗ mà không cập nhật đường đi và MBR của tổ tiên, đối tượng có thể nằm sai vùng của chỉ mục và bị bỏ sót khi truy vấn.
+If coordinates are simply mutated in place without updating the path and ancestor MBRs, the object may sit in the wrong region of the index and be missed by queries.
 
-## 8. Đo mức suy giảm bằng chỉ số nào?
+## 8. Which Metrics Measure Degradation?
 
-Không có một ngưỡng duy nhất đúng cho mọi loại chỉ mục. Nên lưu baseline sau khi bulk-load và so sánh theo thời gian.
+There is no single threshold valid for every index type. Save a baseline right after bulk-loading and compare over time.
 
-| Chỉ số | Ý nghĩa | Dấu hiệu đáng chú ý |
+| Metric | Meaning | Notable Warning Sign |
 | --- | --- | --- |
-| Tree height | Độ sâu lớn nhất | Tăng nhanh so với log số nút |
-| Leaf occupancy | Số entry trong leaf | Quá nhiều leaf gần rỗng hoặc quá tải |
-| Node visits/query | Số node phải đọc | Tăng trong cùng nhóm query |
-| Candidate/result ratio | Ứng viên chia kết quả | Tăng mạnh, nhiều false positive |
-| MBR overlap | Mức giao giữa bounding boxes | Nhiều node cùng được mở rộng |
-| MBR enlargement | Mức phình vùng bao | Bounding boxes lớn dần sau cập nhật |
-| Tombstone ratio | Tỷ lệ entry đã xóa | Tăng và chiếm chỗ trong leaf |
-| Update cost | Chi phí chèn/xóa | Split, reinsertion hoặc tái cân bằng tăng |
-| Query p95/p99 | Độ trễ đuôi | Một số truy vấn chậm bất thường |
+| Tree height | Maximum depth | Grows rapidly relative to log of node count |
+| Leaf occupancy | Entries per leaf | Too many nearly empty or overloaded leaves |
+| Node visits/query | Nodes read | Rises within the same query group |
+| Candidate/result ratio | Candidates divided by results | Jumps sharply, many false positives |
+| MBR overlap | Intersection among bounding boxes | Many nodes expanded together |
+| MBR enlargement | Bounding box bloat | Bounding boxes grow steadily after updates |
+| Tombstone ratio | Share of deleted entries | Climbs and occupies leaf space |
+| Update cost | Insert/delete cost | Splits, reinsertions, or rebalances spike |
+| Query p95/p99 | Tail latency | Certain queries turn unusually slow |
 
-### 8.1. Đo theo nhóm truy vấn
+### 8.1. Measuring by Query Group
 
-Gom truy vấn theo:
+Group queries by:
 
-- Kích thước vùng truy vấn.
-- Khu vực địa lý.
-- Loại truy vấn: range, intersection, nearest neighbor.
-- Selectivity hoặc số kết quả.
-- Nhóm đối tượng và kích thước hình học.
+- Query region size.
+- Geographic area.
+- Query type: range, intersection, nearest neighbor.
+- Selectivity or result count.
+- Object group and geometric size.
 
-So sánh node visits và candidate count trong cùng nhóm sẽ giúp phát hiện suy giảm cấu trúc rõ hơn so với lấy trung bình tất cả truy vấn.
+Comparing node visits and candidate counts within the same group reveals structural degradation far more clearly than averaging across all queries.
 
-### 8.2. Candidate/result ratio
+### 8.2. Candidate/Result Ratio
 
-Nếu truy vấn trả về k đối tượng và kiểm tra c ứng viên, có thể theo dõi:
+If a query returns k objects after checking c candidates, you can track:
 
 \[
 candidateRatio=\frac{c}{\max(1,k)}.
 \]
 
-Khi k bằng 0, tỷ lệ này được định nghĩa theo quy ước vận hành riêng; nên theo dõi riêng số candidate của truy vấn không có kết quả. Tỷ lệ cao có thể do MBR rộng hoặc truy vấn cắt qua nhiều vùng chồng lấn.
+When k equals 0, this ratio follows an operational convention; track candidate counts of empty-result queries separately. A high ratio can stem from wide MBRs or queries crossing many overlapping regions.
 
-### 8.3. Chuẩn hóa theo kích thước dữ liệu
+### 8.3. Normalizing by Data Size
 
-Node visits tuyệt đối có thể tăng chỉ vì dữ liệu tăng. Hãy theo dõi thêm:
+Absolute node visits can rise simply because data grows. Also track:
 
 \[
-visitsPerQuery=\frac{\text{node visits}}{\text{số truy vấn}}
+visitsPerQuery=\frac{\text{node visits}}{\text{query count}}
 \]
 
-và so sánh với số đối tượng, số kết quả, selectivity và baseline cùng workload.
+and compare against object counts, result counts, selectivity, and baselines on the same workload.
 
-## 9. Tái xây dựng toàn bộ chỉ mục
+## 9. Rebuilding the Entire Index
 
-**Rebuild** là tạo một chỉ mục mới từ tập đối tượng đang hoạt động, thường bằng bulk loading hoặc thuật toán xây dựng cân bằng.
+A **rebuild** constructs a new index from active objects, typically via bulk loading or a balanced construction algorithm.
 
-Quy trình khái quát:
+General workflow:
 
 ```text
-1. Chụp snapshot dữ liệu đang hoạt động.
-2. Xây chỉ mục mới từ snapshot.
-3. Ghi nhận các cập nhật phát sinh trong lúc xây.
-4. Áp dụng phần cập nhật còn thiếu vào chỉ mục mới.
-5. Chuyển truy vấn sang chỉ mục mới một cách nhất quán.
-6. Giải phóng chỉ mục cũ khi không còn reader sử dụng.
+1. Take a snapshot of active data.
+2. Build a new index from the snapshot.
+3. Record updates arriving during the build.
+4. Apply missing updates to the new index.
+5. Switch queries to the new index consistently.
+6. Free the old index once no readers remain.
 ```
 
-Rebuild giúp:
+Rebuilding helps:
 
-- Loại tombstone.
-- Thu gọn MBR.
-- Chọn lại split theo phân bố mới.
-- Khôi phục cân bằng cây.
-- Sắp xếp dữ liệu theo không gian để tăng locality.
+- Remove tombstones.
+- Shrink MBRs tightly.
+- Recompute splits for the new distribution.
+- Restore tree balance.
+- Order data spatially to improve locality.
 
-### 9.1. Chi phí rebuild
+### 9.1. Rebuild Cost
 
-Rebuild cần đọc toàn bộ N đối tượng và cấp phát cấu trúc mới. Thời gian phụ thuộc loại chỉ mục và thuật toán bulk-load:
+Rebuilding requires reading all N objects and allocating the new structure. Time depends on index type and bulk-load algorithm:
 
-- KD-tree median-based thường có chi phí khoảng O(N log N) với cách xây dựng hiệu quả; cách sắp xếp lại ở từng mức có thể lên O(N log² N).
-- Quadtree thường phụ thuộc độ sâu, cách phân bucket và phân bố điểm.
-- R-tree bulk loading thường sắp xếp hoặc nhóm đối tượng theo không gian; chi phí phụ thuộc thuật toán đóng gói và số trang.
+- Median-based KD-trees typically take around O(N log N) with efficient builds; re-sorting at every level can take O(N log² N).
+- Quadtrees depend on depth, bucketing, and point distribution.
+- R-tree bulk loading typically sorts or packs objects spatially; cost depends on packing algorithm and page count.
 
-Ngoài thời gian CPU, cần đủ bộ nhớ tạm để giữ chỉ mục cũ và mới cùng lúc, hoặc có kế hoạch chuyển đổi theo từng phần.
+Beyond CPU time, sufficient temporary memory is needed to hold both old and new indexes simultaneously, or a staged migration plan is required.
 
-### 9.2. Rebuild không phải lúc nào cũng có lợi
+### 9.2. Rebuilding Is Not Always Worth It
 
-Nếu chỉ mục vẫn có node visits thấp và truy vấn đáp ứng SLA, rebuild có thể tốn I/O và CPU không cần thiết. Chỉ nên rebuild khi số liệu cho thấy suy giảm đủ lớn hoặc có thay đổi workload đáng kể.
+If the index still exhibits low node visits and queries meet SLAs, rebuilding can waste I/O and CPU needlessly. Rebuild only when metrics show significant degradation or a major workload shift.
 
-## 10. Rebuild một phần cây
+## 10. Partial Tree Rebuilding
 
-Thay vì xây lại toàn bộ, có thể rebuild một cây con khi vùng đó mất cân bằng hoặc có nhiều tombstone.
+Instead of rebuilding everything, a single subtree can be rebuilt when that region becomes unbalanced or accumulates tombstones.
 
-Quy trình:
+Workflow:
 
-1. Chọn cây con bị suy giảm.
-2. Thu thập các entry đang hoạt động trong cây con.
-3. Xây lại cây con theo dữ liệu hiện tại.
-4. Nối cây con mới vào cha.
-5. Tính lại metadata của các tổ tiên đi lên gốc.
+1. Select the degraded subtree.
+2. Collect active entries within that subtree.
+3. Rebuild the subtree from current data.
+4. Attach the new subtree back to the parent.
+5. Recompute metadata for ancestors up to the root.
 
-### 10.1. Khi nào partial rebuild phù hợp?
+### 10.1. When Does Partial Rebuild Fit?
 
-- Một khu vực có mật độ cập nhật cao.
-- Một nhánh KD-tree có chiều cao bất thường.
-- Một nhóm leaf của quadtree bị chia quá sâu.
-- Một vùng R-tree có overlap cao.
+- One area sees heavy update density.
+- One KD-tree branch has abnormal height.
+- A group of quadtree leaves is subdivided excessively deep.
+- One R-tree region has high overlap.
 
-### 10.2. Giới hạn
+### 10.2. Limitations
 
-Nếu dữ liệu lệch trên toàn miền hoặc root bounding region đã lỗi thời, rebuild một nhánh có thể chỉ chuyển vấn đề sang vùng khác. Cần đánh giá cả nhánh được chọn và các nút tổ tiên.
+If data is skewed globally or the root bounding region is outdated, rebuilding one branch may merely shift the problem elsewhere. Evaluate both the chosen branch and its ancestor nodes.
 
-## 11. Tái cân bằng và chính sách riêng theo cấu trúc
+## 11. Rebalancing and Structure-Specific Policies
 
-### 11.1. KD-tree
+### 11.1. KD-Tree
 
-Các chiến lược:
+Strategies:
 
-- Rebuild subtree khi chiều cao hoặc node visits vượt ngưỡng.
-- Chia theo median để cân bằng số điểm.
-- Chọn trục theo độ trải rộng hoặc phương sai.
-- Dùng bucket leaf để giữ nhóm điểm gần nhau hoặc trùng tọa độ.
-- Tái xây dựng toàn cây khi nhiều nhánh cùng suy giảm.
+- Rebuild subtrees when height or node visits exceed thresholds.
+- Split by median to balance point counts.
+- Select axes by spread or variance.
+- Use bucket leaves to hold nearby or co-located points.
+- Rebuild the entire tree when multiple branches degrade together.
 
-Với KD-tree động, có thể dùng các biến thể có tái cân bằng định kỳ hoặc cấu trúc log-structured gồm nhiều cây tĩnh nhỏ. Cần chọn implementation có bảo đảm phù hợp; không nên mặc định một KD-tree chèn đơn giản tự duy trì O(log n).
+For dynamic KD-trees, use variants with periodic rebalancing or log-structured designs composed of multiple small static trees. Choose an implementation with matching guarantees; never assume a naive insertion KD-tree preserves O(log n) automatically.
 
 ### 11.2. Quadtree
 
-Các chiến lược:
+Strategies:
 
-- Đặt capacity cho leaf.
-- Đặt max depth và min cell size.
-- Dùng bucket cho các điểm trùng tọa độ.
-- Gộp bốn ô con khi tổng số entry giảm dưới ngưỡng.
-- Mở rộng root theo quy tắc nhất quán khi có điểm ngoài miền.
-- Rebuild nếu miền dữ liệu thay đổi quá nhiều.
+- Set leaf capacity.
+- Set max depth and min cell size.
+- Use buckets for duplicate-coordinate points.
+- Merge four child cells when total entries drop below a threshold.
+- Expand the root under consistent rules when out-of-domain points arrive.
+- Rebuild if the data domain shifts substantially.
 
-Merge leaf giúp tránh cây giữ quá nhiều tầng rỗng sau khi xóa dữ liệu.
+Leaf merging avoids keeping empty levels around after data deletions.
 
-### 11.3. R-tree
+### 11.3. R-Tree
 
-Các chiến lược:
+Strategies:
 
-- Chọn child dựa trên mức tăng area/overlap.
-- Chọn split có cân nhắc margin, area và overlap.
-- Reinsert entry khi overflow nếu biến thể hỗ trợ.
-- Condense tree sau xóa: loại node quá ít entry và chèn lại entry còn lại.
-- Bulk-load lại khi MBR overlap hoặc candidate count tăng rõ.
+- Choose children based on area/overlap enlargement.
+- Choose splits accounting for margin, area, and overlap.
+- Reinsert entries on overflow when the variant supports it.
+- Condense the tree after deletion: evict underfull nodes and reinsert remaining entries.
+- Bulk-load again when MBR overlap or candidate count climbs clearly.
 
-R-tree có nhiều biến thể và chính sách split khác nhau. Không nên gán một công thức split duy nhất cho mọi implementation.
+R-trees come with many variants and split policies. Avoid attributing a single split formula to every implementation.
 
-## 12. Compaction và tombstone cleanup
+## 12. Compaction and Tombstone Cleanup
 
-Nếu hệ thống dùng xóa lười, cần có tiến trình dọn dẹp:
+If the system uses lazy deletion, a cleanup process is needed:
 
-1. Đếm entry đang hoạt động và tombstone trong mỗi leaf.
-2. Chọn leaf có tỷ lệ tombstone cao.
-3. Tạo leaf mới chỉ chứa entry còn hoạt động.
-4. Tính lại bounding box từ các entry mới.
-5. Thay leaf cũ và cập nhật metadata tổ tiên.
+1. Count active entries and tombstones in each leaf.
+2. Select leaves with high tombstone ratios.
+3. Create new leaves holding only active entries.
+4. Recompute bounding boxes from active entries.
+5. Replace old leaves and update ancestor metadata.
 
-Một chính sách có thể đặt ngưỡng:
+A policy can define a threshold:
 
 \[
 deadRatio=\frac{deletedEntries}{totalEntries}.
 \]
 
-Khi deadRatio vượt ngưỡng, leaf được đưa vào hàng đợi compaction. Ngưỡng cần điều chỉnh theo kích thước node, tốc độ cập nhật và ngân sách I/O.
+When `deadRatio` exceeds the threshold, queue the leaf for compaction. Tune the threshold based on node size, update rate, and I/O budget.
 
-Nếu xóa vật lý ngay lập tức đã rẻ và không làm gián đoạn workload, không cần thêm tombstone chỉ để rồi phải dọn chúng.
+If immediate physical deletion is already cheap and does not disrupt the workload, do not introduce tombstones only to clean them up later.
 
-## 13. Bộ đệm cập nhật và chỉ mục nền tĩnh
+## 13. Update Buffers and Static Base Indexes
 
-Một cách khác là giữ chỉ mục nền ít thay đổi và một vùng delta nhỏ cho các cập nhật mới:
+Another approach keeps a largely static base index alongside a small delta region for recent updates:
 
 ```text
                  Query
@@ -481,57 +481,57 @@ Một cách khác là giữ chỉ mục nền ít thay đổi và một vùng de
              final results
 ```
 
-Quy trình:
+Workflow:
 
-1. Chỉ mục nền chứa snapshot lớn đã bulk-load.
-2. Chèn mới vào delta index.
-3. Xóa hoặc cập nhật được ghi vào change log/tombstone theo ID.
-4. Truy vấn cả base và delta.
-5. Loại kết quả đã bị xóa hoặc bị thay thế.
-6. Khi delta đủ lớn, merge dữ liệu và xây lại base.
+1. The base index holds a large bulk-loaded snapshot.
+2. New insertions go into the delta index.
+3. Deletions or updates are recorded in a change log/tombstone set by ID.
+4. Queries hit both base and delta.
+5. Filter out deleted or superseded results.
+6. When the delta grows large enough, merge data and rebuild the base.
 
-### 13.1. Ưu điểm
+### 13.1. Advantages
 
-- Chỉ mục nền giữ được chất lượng của bulk loading.
-- Cập nhật mới không cần tái cấu trúc toàn bộ ngay.
-- Có thể gom nhiều cập nhật thành một lần compaction.
+- The base index retains bulk-loading quality.
+- New updates do not trigger immediate global restructuring.
+- Many updates can be batched into one compaction pass.
 
-### 13.2. Nhược điểm
+### 13.2. Disadvantages
 
-- Mỗi truy vấn phải hợp nhất nhiều nguồn.
-- Cần xử lý trùng lặp và xóa nhất quán.
-- Delta quá lớn sẽ làm truy vấn chậm.
-- Cần cơ chế snapshot/version để tránh kết quả trộn giữa hai thời điểm dữ liệu.
+- Every query must merge multiple sources.
+- Deduplication and deletions must be handled consistently.
+- An overly large delta slows down queries.
+- Snapshot/version mechanisms are needed to avoid mixing data from two points in time.
 
-Đây là một trade-off giữa chi phí cập nhật và chi phí truy vấn.
+This is a trade-off between update cost and query cost.
 
-## 14. Chọn thời điểm rebuild
+## 14. Deciding When to Rebuild
 
-Không nên rebuild chỉ dựa vào một con số cố định không xét workload. Một chính sách tốt kết hợp nhiều tín hiệu:
+Never trigger rebuilds from a single fixed number ignoring workload. A sound policy combines multiple signals:
 
-- Chiều cao vượt mức dự kiến.
-- Node visits/query tăng so với baseline.
-- Candidate/result ratio tăng.
-- MBR overlap tăng.
-- Tombstone ratio vượt ngưỡng.
-- p95/p99 latency vượt SLA.
-- Số cập nhật kể từ lần rebuild trước đủ lớn.
+- Height exceeds expected bounds.
+- Node visits/query rise relative to baseline.
+- Candidate/result ratio increases.
+- MBR overlap increases.
+- Tombstone ratio exceeds threshold.
+- p95/p99 latency breaches SLA.
+- Number of updates since the last rebuild is large enough.
 
-### 14.1. Ngưỡng theo dõi minh họa
+### 14.1. Illustrative Monitoring Thresholds
 
-Các giá trị dưới đây chỉ là ví dụ để thiết kế dashboard, không phải ngưỡng chuẩn cho mọi hệ thống:
+The values below are examples for dashboard design, not universal thresholds for all systems:
 
-| Tín hiệu | Ví dụ điều kiện cảnh báo |
+| Signal | Example Alert Condition |
 | --- | --- |
-| KD-tree height | Lớn hơn 2,5 lần log2(N+1) |
-| Tombstone ratio | Trên 25% trong nhiều leaf |
-| Node visits | Cao hơn baseline 2 lần trong cùng nhóm query |
-| Candidate/result | Tăng gấp 3 lần với selectivity tương đương |
-| Query p95 | Vượt SLA liên tục trong một cửa sổ quan sát |
+| KD-tree height | Greater than 2.5 × log2(N+1) |
+| Tombstone ratio | Over 25% across many leaves |
+| Node visits | 2× baseline within the same query group |
+| Candidate/result | 3× higher at comparable selectivity |
+| Query p95 | Exceeds SLA continuously over an observation window |
 
-Nên yêu cầu tín hiệu tồn tại qua nhiều cửa sổ đo hoặc kết hợp ít nhất hai chỉ số để tránh rebuild do một đợt tải bất thường ngắn.
+Require signals to persist across multiple measurement windows or combine at least two metrics to avoid rebuilding on brief load spikes.
 
-### 14.2. Pseudocode chính sách
+### 14.2. Policy Pseudocode
 
 ```python
 def should_rebuild(stats, baseline, limits):
@@ -546,219 +546,219 @@ def should_rebuild(stats, baseline, limits):
     too_many_dead = stats.tombstone_ratio > limits.max_tombstone_ratio
     too_slow = stats.query_p95_ms > limits.query_p95_ms
 
-    # Chỉ là heuristic: kết hợp tín hiệu thay vì dựa vào một số đo.
+    # Heuristic only: combine signals rather than relying on one number.
     return (
         (degraded_queries and poor_candidates)
         or (too_many_dead and too_slow)
     )
 ```
 
-Trong hệ thống thực, cần thêm thời gian duy trì ngưỡng, giới hạn tần suất rebuild và kiểm tra dung lượng tài nguyên trước khi bắt đầu.
+In production systems, add sustain durations, rebuild rate limits, and resource capacity checks before starting.
 
-## 15. Rebuild an toàn khi truy vấn vẫn đang chạy
+## 15. Rebuilding Safely While Queries Are Running
 
-Với dịch vụ trực tuyến, không thể tùy tiện dừng mọi truy vấn trong lúc xây lại chỉ mục.
+For online services, queries cannot be arbitrarily halted during an index rebuild.
 
-Một cách phổ biến:
+A common approach:
 
-1. Ghi nhận version hoặc snapshot tại thời điểm T.
-2. Xây index mới từ snapshot T.
-3. Trong lúc xây, ghi mọi cập nhật mới vào log theo thứ tự.
-4. Phát lại log lên index mới.
-5. Chặn ngắn hoặc đồng bộ tại một điểm chuyển version.
-6. Atomically đổi con trỏ active index sang index mới.
-7. Chỉ giải phóng index cũ sau khi các truy vấn đang dùng nó kết thúc.
+1. Capture a version or snapshot at time T.
+2. Build the new index from snapshot T.
+3. During the build, record all incoming updates in an ordered log.
+4. Replay the log onto the new index.
+5. Briefly pause or synchronize at a version cutover point.
+6. Atomically swap the active index pointer to the new index.
+7. Free the old index only after all queries currently using it finish.
 
-### 15.1. Bảo đảm không mất cập nhật
+### 15.1. Guaranteeing No Lost Updates
 
-Nếu bỏ qua cập nhật phát sinh sau snapshot T, index mới có thể thiếu đối tượng vừa được chèn hoặc vẫn chứa đối tượng đã xóa. Do đó, log cập nhật và version là một phần của tính đúng đắn, không chỉ là chi tiết vận hành.
+If updates arriving after snapshot T are skipped, the new index can miss newly inserted objects or still contain deleted ones. Hence, the update log and versioning are part of correctness, not just operational detail.
 
-### 15.2. Hai bản chỉ mục cùng tồn tại
+### 15.2. Two Index Versions Coexisting
 
-Trong thời gian rebuild, bộ nhớ có thể cần chứa:
+During rebuilding, memory may need to hold:
 
-- Index cũ phục vụ truy vấn.
-- Snapshot hoặc dữ liệu đầu vào.
-- Index mới đang xây.
-- Delta log.
+- The old index serving queries.
+- The snapshot or input data.
+- The new index under construction.
+- The delta log.
 
-Phải ước lượng peak memory và I/O trước khi triển khai. Nếu không đủ tài nguyên, cân nhắc partial rebuild hoặc xây theo partition.
+Estimate peak memory and I/O before deploying. If resources are insufficient, consider partial rebuilds or partitioned builds.
 
-## 16. Chọn cấu trúc theo mức độ thay đổi
+## 16. Choosing a Structure by Update Rate
 
-| Đặc điểm dữ liệu/workload | Lựa chọn nên cân nhắc |
+| Data / Workload Characteristics | Options to Consider |
 | --- | --- |
-| Tĩnh, phân bố ổn định, truy vấn điểm/range | KD-tree hoặc packed R-tree |
-| Lưới miền cố định, phân bố nhiều mật độ | Quadtree có bucket và max depth |
-| Hình chữ nhật/hình học có extent | R-tree hoặc R*-tree |
-| Dữ liệu lớn, cập nhật theo lô | Static base + delta index + periodic rebuild |
-| Chèn/xóa liên tục | Dynamic R-tree hoặc chỉ mục động có bảo trì được kiểm chứng |
-| Điểm trùng tọa độ nhiều | Bucket theo tọa độ hoặc leaf overflow có giới hạn |
-| Phân bố thay đổi mạnh theo thời gian | Rebuild định kỳ hoặc adaptive partitioning |
+| Static, stable distribution, point/range queries | KD-tree or packed R-tree |
+| Fixed domain grid, varying densities | Quadtree with buckets and max depth |
+| Rectangles / geometries with extent | R-tree or R*-tree |
+| Large dataset, batched updates | Static base + delta index + periodic rebuild |
+| Continuous insertions/deletions | Dynamic R-tree or dynamic index with verified maintenance |
+| Many duplicate-coordinate points | Coordinate buckets or bounded leaf overflow |
+| Distribution shifts sharply over time | Periodic rebuild or adaptive partitioning |
 
-Không có cấu trúc nào luôn thắng. Cần đo trên dữ liệu và truy vấn đại diện, gồm cả trường hợp xấu.
+No structure always wins. Measure on representative data and queries, including worst-case scenarios.
 
-## 17. Tính đúng đắn phải được giữ trong mọi chiến lược bảo trì
+## 17. Correctness Must Be Preserved Across All Maintenance Strategies
 
-Tối ưu hiệu năng không được làm mất kết quả hợp lệ.
+Performance optimization must never drop valid results.
 
-Các bất biến quan trọng:
+Key invariants:
 
-1. Mỗi đối tượng đang hoạt động xuất hiện đúng số lần theo mô hình lưu trữ.
-2. Mỗi đối tượng được gán vào vùng hoặc node phù hợp với quy tắc chỉ mục.
-3. MBR của node phải bao phủ mọi đối tượng hoặc MBR con còn hoạt động.
-4. Bounding region của KD-tree/quadtree phải nhất quán với quy tắc phân hoạch.
-5. Tombstone không được trả về như đối tượng đang hoạt động.
-6. Bản ghi cập nhật và xóa phải được áp dụng đúng version.
-7. Sau split, merge, reinsertion hoặc rebuild, mọi con trỏ cha/con và metadata phải nhất quán.
+1. Every active object appears the exact number of times dictated by the storage model.
+2. Every object is assigned to the region or node consistent with index rules.
+3. Node MBRs must enclose all active objects or child MBRs.
+4. Bounding regions of KD-trees/quadtrees must match partitioning rules.
+5. Tombstones must never be returned as active objects.
+6. Update and delete records must be applied at the right version.
+7. After splits, merges, reinsertions, or rebuilds, all parent/child pointers and metadata must be consistent.
 
-### 17.1. MBR rộng và MBR thiếu
+### 17.1. Wide MBRs vs. Missing Coverage
 
-- MBR rộng hơn cần thiết: thường vẫn đúng nhưng tạo false positive và tốn thời gian.
-- MBR nhỏ hơn vùng thật: có thể tạo false negative vì truy vấn bỏ qua nhánh chứa đối tượng.
+- An MBR wider than necessary: usually still correct, though it creates false positives and wastes time.
+- An MBR smaller than the true region: can cause false negatives when queries skip a branch containing objects.
 
-Đây là ranh giới quan trọng giữa suy giảm hiệu năng và lỗi dữ liệu.
+This is the critical line between performance degradation and data corruption.
 
-### 17.2. Kiểm tra sau rebuild
+### 17.2. Post-Rebuild Verification
 
-Có thể xác minh bằng:
+Verify by:
 
-- Đếm số đối tượng hoạt động trước và sau rebuild.
-- So sánh checksum hoặc tập ID.
-- Chạy truy vấn mẫu trên cả index cũ và mới.
-- So sánh kết quả chính xác, không chỉ latency.
-- Kiểm tra MBR bao phủ tất cả entry con.
+- Counting active objects before and after rebuild.
+- Comparing checksums or ID sets.
+- Running sample queries against both old and new indexes.
+- Comparing exact results, not just latency.
+- Checking that MBRs enclose all child entries.
 
-Trong môi trường kiểm thử, có thể so sánh truy vấn chỉ mục với quét brute-force trên một tập dữ liệu nhỏ để phát hiện false negative.
+In test environments, compare index queries against brute-force scans on a small dataset to catch false negatives.
 
-## 18. Ví dụ thực tế: chỉ mục địa điểm của một thành phố
+## 18. Real-World Example: A City Place Index
 
-Giả sử dịch vụ lưu 500.000 địa điểm:
+Suppose a service stores 500,000 places:
 
-- 420.000 địa điểm nằm trong khu vực đô thị.
-- 60.000 địa điểm nằm ở vùng ngoại ô.
-- 20.000 địa điểm rải rác ở khu vực xa.
+- 420,000 places in the urban area.
+- 60,000 places in the suburbs.
+- 20,000 places scattered in outlying areas.
 
-Ban đầu, hệ thống bulk-load một KD-tree theo median. Sau đó, ứng dụng liên tục thêm địa điểm mới vào khu vực đô thị và xóa các địa điểm đóng cửa.
+Initially, the system bulk-loads a median-split KD-tree. Later, the application continuously adds new places in the urban area and deletes closed businesses.
 
-Sau vài tháng:
+After several months:
 
-- Một số leaf trong khu vực trung tâm có nhiều tombstone.
-- Một số nhánh nhận phần lớn điểm mới.
-- Truy vấn trong vùng trung tâm phải thăm nhiều leaf hơn.
-- Mảng kết quả vẫn chỉ có vài chục địa điểm.
+- Several leaves in the central area accumulate many tombstones.
+- A few branches receive most of the new points.
+- Queries in the central region visit far more leaves.
+- Result arrays still contain only a few dozen places.
 
-### 18.1. Chẩn đoán
+### 18.1. Diagnosis
 
-Theo dõi riêng các truy vấn trong đô thị:
+Tracking urban queries separately:
 
-- Node visits tăng 2,8 lần so với baseline.
-- Candidate count tăng 3,4 lần.
-- Tombstone ratio tại các leaf trung tâm đạt 31%.
-- p95 latency tăng dù số kết quả trung vị gần như không đổi.
+- Node visits rose 2.8× compared to baseline.
+- Candidate count rose 3.4×.
+- Tombstone ratio in central leaves reached 31%.
+- p95 latency climbed even though median result count remained flat.
 
-Những tín hiệu này cho thấy index đã suy giảm do cập nhật, không phải chỉ vì tổng số địa điểm tăng.
+These signals show index degradation from updates, not merely growth in total place count.
 
-### 18.2. Biện pháp
+### 18.2. Remediation
 
-1. Compact các leaf có tombstone ratio cao.
-2. Rebuild các subtree trung tâm có node visits bất thường.
-3. Nếu nhiều vùng cùng suy giảm, bulk-load lại toàn KD-tree theo median.
-4. Trong thời gian rebuild, ghi cập nhật mới vào delta log.
-5. Sau khi chuyển index, tiếp tục đo node visits và candidate count theo vùng.
+1. Compact leaves with high tombstone ratios.
+2. Rebuild central subtrees with abnormal node visits.
+3. If many regions degrade together, bulk-load the entire KD-tree by median again.
+4. During rebuild, record new updates in a delta log.
+5. After switching indexes, continue monitoring node visits and candidate counts by region.
 
-### 18.3. Đánh giá sau bảo trì
+### 18.3. Post-Maintenance Evaluation
 
-Không chỉ kiểm tra p95. Cần xác nhận:
+Do not check only p95. Confirm:
 
-- Số ID địa điểm hoạt động trước/sau giống nhau.
-- Kết quả các truy vấn mẫu giống nhau.
-- Node visits và candidate count trở về gần baseline.
-- Không có truy vấn bị bỏ sót do bounding region sai.
+- Active place ID counts match before and after.
+- Sample query results match identically.
+- Node visits and candidate counts return near baseline.
+- No queries miss results due to invalid bounding regions.
 
-## 19. Lỗi thường gặp
+## 19. Common Mistakes
 
-### Lỗi 1 — Cho rằng cây có chiều cao cân bằng thì truy vấn chắc chắn nhanh
+### Mistake 1 — Assuming a height-balanced tree guarantees fast queries
 
-Chiều cao chỉ là một phần. MBR overlap, bounding region và hình dạng truy vấn vẫn quyết định số node visits.
+Height is only one factor. MBR overlap, bounding regions, and query shape still determine node visits.
 
-### Lỗi 2 — Chọn split theo median mà không xử lý tọa độ trùng
+### Mistake 2 — Splitting by median without handling duplicate coordinates
 
-Median có thể nằm giữa một nhóm điểm đồng vị trí. Dùng tie-break bằng ID hoặc giữ bucket để tránh phân hoạch giả.
+The median may fall inside a group of co-located points. Tie-break by ID or use buckets to avoid artificial splits.
 
-### Lỗi 3 — Chia quadtree vô hạn
+### Mistake 3 — Splitting a quadtree infinitely
 
-Các điểm trùng tọa độ không thể tách bằng cách chia ô. Cần max depth, min cell size hoặc bucket overflow.
+Duplicate-coordinate points cannot be separated by cell division. Max depth, min cell size, or bucket overflow is required.
 
-### Lỗi 4 — Chỉ cân bằng số entry trong R-tree
+### Mistake 4 — Balancing only entry counts in an R-tree
 
-Hai node có số entry bằng nhau vẫn có thể có MBR chồng lấn rất lớn. Cần xem cả overlap, area và margin.
+Two nodes with equal entry counts can still have huge overlapping MBRs. Consider overlap, area, and margin as well.
 
-### Lỗi 5 — Xóa entry nhưng không thu nhỏ MBR
+### Mistake 5 — Deleting entries without shrinking MBRs
 
-MBR cũ rộng hơn vẫn có thể đúng nhưng làm truy vấn mở rộng nhánh thừa. Lên kế hoạch recompute, condense hoặc rebuild.
+Stale wider MBRs remain correct but force queries into extra branches. Plan recomputation, condense, or rebuild.
 
-### Lỗi 6 — Thu nhỏ MBR sai
+### Mistake 6 — Shrinking MBRs incorrectly
 
-Nếu MBR không bao phủ đủ đối tượng còn hoạt động, truy vấn có thể bỏ sót kết quả. Tính đúng đắn phải được ưu tiên.
+If an MBR fails to cover active objects, queries can miss results. Correctness must take precedence.
 
-### Lỗi 7 — Rebuild chỉ dựa vào latency
+### Mistake 7 — Triggering rebuilds from latency alone
 
-Latency bị ảnh hưởng bởi tải máy và I/O. Hãy kết hợp node visits, candidate count, selectivity và tombstone ratio.
+Latency is affected by machine load and I/O. Combine node visits, candidate count, selectivity, and tombstone ratio.
 
-### Lỗi 8 — Rebuild liên tục
+### Mistake 8 — Rebuilding continuously
 
-Rebuild tiêu tốn tài nguyên. Dùng ngưỡng có hysteresis, thời gian duy trì và giới hạn tần suất.
+Rebuilds consume heavy resources. Use thresholds with hysteresis, sustain windows, and rate limits.
 
-### Lỗi 9 — Bỏ qua cập nhật trong lúc rebuild
+### Mistake 9 — Ignoring updates during a rebuild
 
-Index mới có thể thiếu hoặc giữ thừa dữ liệu. Cần snapshot, change log và bước đồng bộ version.
+The new index may drop new items or retain deleted ones. Snapshots, change logs, and version synchronization are required.
 
-### Lỗi 10 — Chọn cấu trúc chỉ theo benchmark dữ liệu đều
+### Mistake 10 — Choosing a structure solely from uniform-data benchmarks
 
-Benchmark phải có cụm dày, outlier, điểm trùng, đối tượng dài, cập nhật theo thời gian và truy vấn theo vùng thực tế.
+Benchmarks must include dense clusters, outliers, duplicate points, elongated objects, updates over time, and realistic regional queries.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Bài 1 — Phân biệt lệch.** Nêu khác nhau giữa lệch phân bố không gian và lệch workload.
+**Exercise 1 — Distinguishing skew.** State the difference between spatial distribution skew and workload skew.
 
-**Bài 2 — KD-tree.** Vì sao chia theo trung điểm miền có thể tạo một nhánh chứa gần như toàn bộ điểm?
+**Exercise 2 — KD-tree.** Why can domain-midpoint splitting put nearly all points into one branch?
 
-**Bài 3 — Median.** Median giúp cải thiện điều gì và không bảo đảm điều gì?
+**Exercise 3 — Median.** What does median splitting improve, and what does it not guarantee?
 
-**Bài 4 — Quadtree.** Điều gì xảy ra nếu nhiều điểm trùng tọa độ nhưng quadtree không có giới hạn độ sâu?
+**Exercise 4 — Quadtree.** What happens if many points share coordinates in a quadtree with no depth limit?
 
-**Bài 5 — R-tree.** Vì sao MBR chồng lấn làm truy vấn phải thăm nhiều nhánh?
+**Exercise 5 — R-tree.** Why do overlapping MBRs force queries to visit multiple branches?
 
-**Bài 6 — Xóa lười.** Tombstone làm tăng chi phí truy vấn theo những cách nào?
+**Exercise 6 — Lazy deletion.** In what ways do tombstones increase query costs?
 
-**Bài 7 — MBR.** Vì sao MBR rộng hơn vẫn có thể đúng, còn MBR nhỏ hơn vùng thật có thể làm sai kết quả?
+**Exercise 7 — MBR.** Why can an overly wide MBR remain correct while an overly small MBR can produce wrong results?
 
-**Bài 8 — Metrics.** Nêu ba chỉ số nên theo dõi ngoài latency.
+**Exercise 8 — Metrics.** Name three metrics worth tracking besides latency.
 
-**Bài 9 — Rebuild.** Vì sao cần change log khi xây index mới từ snapshot trong lúc dịch vụ vẫn nhận cập nhật?
+**Exercise 9 — Rebuild.** Why is a change log needed when building a new index from a snapshot while the service still accepts updates?
 
-**Bài 10 — Partial rebuild.** Khi nào rebuild một subtree có thể hiệu quả hơn rebuild toàn cây?
+**Exercise 10 — Partial rebuild.** When can rebuilding a subtree be more effective than rebuilding the entire tree?
 
-**Bài 11 — Base + delta.** Nêu hai lợi ích và hai chi phí của kiến trúc chỉ mục nền tĩnh kết hợp delta index.
+**Exercise 11 — Base + delta.** Give two benefits and two costs of a static base index paired with a delta index.
 
-**Bài 12 — Chọn cấu trúc.** Dữ liệu là tập hình chữ nhật có cập nhật thường xuyên. Vì sao R-tree động là ứng viên hợp lý hơn quadtree thuần?
+**Exercise 12 — Structure choice.** Data is a set of rectangles updated frequently. Why is a dynamic R-tree a more reasonable candidate than a pure quadtree?
 
-### Gợi ý đáp án chọn lọc
+### Selected Suggested Answers
 
-- **Bài 1:** Lệch phân bố nói về mật độ/vị trí dữ liệu; lệch workload nói về nơi và loại truy vấn/cập nhật tập trung.
-- **Bài 2:** Trung điểm hình học không nhất thiết chia đều số điểm; nếu dữ liệu tập trung một phía, hầu hết điểm đi cùng nhánh.
-- **Bài 3:** Median cân bằng số điểm và thường kiểm soát chiều cao; nó không tự tối ưu overlap hoặc pruning cho mọi truy vấn.
-- **Bài 4:** Cây có thể chia mãi mà không tách được các điểm; cần bucket hoặc giới hạn độ sâu.
-- **Bài 5:** Một truy vấn giao nhiều MBR nên phải mở rộng nhiều cây con dù chỉ có ít đối tượng thực sự phù hợp.
-- **Bài 6:** Truy vấn đọc entry đã chết, leaf bị chiếm chỗ và metadata có thể quá rộng.
-- **Bài 7:** MBR rộng tạo false positive nhưng vẫn bao phủ đối tượng; MBR nhỏ có thể khiến nhánh chứa đối tượng bị loại nhầm.
-- **Bài 8:** Node visits, candidate count, MBR overlap, tombstone ratio hoặc query p95/p99 theo nhóm.
-- **Bài 9:** Để phát lại các insert/delete/update phát sinh sau snapshot, tránh mất hoặc hồi sinh dữ liệu.
-- **Bài 10:** Khi suy giảm chỉ tập trung ở một vùng hoặc nhánh, các phần còn lại vẫn hoạt động tốt.
-- **Bài 11:** Lợi ích: base giữ chất lượng bulk-load, cập nhật mới rẻ; chi phí: truy vấn phải hợp nhất nguồn và cần xử lý version/tombstone.
-- **Bài 12:** R-tree tổ chức trực tiếp MBR của hình chữ nhật và hỗ trợ chèn/xóa/split; quadtree chia miền cố định theo ô và có thể tạo nhiều tầng ở vùng mật độ cao.
+- **Exercise 1:** Distribution skew concerns where data is located and its density; workload skew concerns where and what kinds of queries/updates concentrate.
+- **Exercise 2:** A geometric midpoint does not necessarily divide point counts evenly; if data clusters on one side, most points take the same branch.
+- **Exercise 3:** Median balances point counts and usually controls height; it does not automatically optimize overlap or pruning for all queries.
+- **Exercise 4:** The tree can keep splitting endlessly without separating the points; buckets or a depth limit are required.
+- **Exercise 5:** A single query intersects multiple MBRs and must expand multiple subtrees even if few objects actually match.
+- **Exercise 6:** Queries read dead entries, leaves fill up, and metadata can stay overly wide.
+- **Exercise 7:** Wide MBRs cause false positives while still enclosing objects; small MBRs can cause branches holding valid objects to be pruned wrongly.
+- **Exercise 8:** Node visits, candidate count, MBR overlap, tombstone ratio, or per-group query p95/p99.
+- **Exercise 9:** To replay inserts/deletes/updates occurring after the snapshot, preventing lost or resurrected data.
+- **Exercise 10:** When degradation is concentrated in one area or branch while the rest of the tree still performs well.
+- **Exercise 11:** Benefits: base keeps bulk-load quality, new updates are cheap; costs: queries must merge sources and versioning/tombstones must be managed.
+- **Exercise 12:** R-trees directly organize rectangle MBRs and support insert/delete/split; quadtrees subdivide fixed cells and can create many levels in dense areas.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Dữ liệu lệch, workload thay đổi và lịch sử cập nhật có thể làm chỉ mục không gian chậm dần dù vẫn trả kết quả đúng. KD-tree có thể mất cân bằng theo số điểm hoặc có pruning kém; quadtree có thể chia quá sâu ở cụm dày và không tách được điểm trùng; R-tree có thể tích lũy MBR rộng và overlap lớn. Hãy theo dõi node visits, candidate count, selectivity, overlap, tombstone ratio và latency theo nhóm truy vấn. Các biện pháp bảo trì gồm median rebuild, partial rebuild, leaf merge, tombstone compaction, reinsertion và kiến trúc base index kết hợp delta. Khi rebuild trực tuyến, phải đồng bộ mọi cập nhật phát sinh sau snapshot và giữ MBR bao phủ toàn bộ đối tượng đang hoạt động. Chọn thời điểm bảo trì từ số liệu thực tế, giữ tính đúng đắn trước khi tối ưu hiệu năng, và benchmark bằng dữ liệu lệch cùng workload đại diện.
+Skewed data, shifting workloads, and update history can steadily slow down a spatial index even while it continues returning correct results. KD-trees can lose point-count balance or prune poorly; quadtrees can subdivide too deeply on dense clusters and cannot separate duplicate points; R-trees can accumulate wide MBRs and high overlap. Monitor node visits, candidate counts, selectivity, overlap, tombstone ratios, and latency by query group. Maintenance tools include median rebuilds, partial rebuilds, leaf merges, tombstone compaction, reinsertion, and static base plus delta index architectures. During online rebuilds, synchronize all updates occurring after the snapshot and keep MBRs covering all active objects. Schedule maintenance from real metrics, preserve correctness before optimizing speed, and benchmark with skewed data and representative workloads.

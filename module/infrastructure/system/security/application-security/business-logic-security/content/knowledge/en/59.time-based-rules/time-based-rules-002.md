@@ -1,186 +1,186 @@
-# Time zone policy — Chính sách múi giờ trong bảo mật logic nghiệp vụ
+# Time zone policy — Time Zone Policy in Business Logic Security
 
-## 1. Vì sao múi giờ là một phần của quy tắc bảo mật?
+## 1. Why are time zones part of security rules?
 
-Trong chương **Time Based Rules**, chính sách múi giờ xác định cách chuyển các yêu cầu như “mỗi ngày một lần”, “trước giờ đóng sổ” hoặc “hết ngày cuối cùng” thành điều kiện mà server có thể thực thi nhất quán.
+In the **Time Based Rules** chapter, a time zone policy defines how requirements such as "once per day", "before cutoff", or "until the end of the final day" are translated into conditions the server can enforce consistently.
 
-Sai múi giờ có thể làm sai quyền lợi và quyết định nghiệp vụ:
+Wrong time zones can corrupt entitlements and business decisions:
 
-- Người dùng đổi múi giờ hồ sơ để nhận lại khuyến mại trong cùng một chu kỳ.
-- Một node chấp nhận giao dịch sau hạn vì dùng múi giờ hệ điều hành khác node còn lại.
-- Giờ địa phương xuất hiện hai lần khi đổi giờ mùa hè khiến một tác vụ chi trả chạy hai lần.
-- Client gửi ngày quá khứ hoặc một offset khác để làm yêu cầu trông như còn hạn.
-- Worker xử lý lại một sự kiện bằng cấu hình múi giờ mới và tạo thêm tác dụng phụ.
+- A user changes their profile time zone to claim a promotion again within the same cycle.
+- One node accepts a transaction after the deadline because it uses a different OS time zone than another node.
+- A local hour occurs twice during a daylight saving transition, causing a payout job to run twice.
+- A client sends a past date or a different offset to make a request appear within the deadline.
+- A worker reprocesses an event using a new time zone configuration and creates extra side effects.
 
-Vấn đề cần bảo vệ là **bất biến nghiệp vụ theo thời gian**, không chỉ là định dạng ngày giờ. Chính sách đúng phải phối hợp với quyền theo đối tượng, state machine, transaction và idempotency.
+What must be protected is the **time-dependent business invariant**, not just date-time formatting. A sound policy must work together with object-level authorization, state machines, transactions, and idempotency.
 
-Sau bài học, người đọc cần phân biệt được thời điểm tuyệt đối với ngày nghiệp vụ; chọn nguồn múi giờ có thẩm quyền; quy định rõ thời điểm hết hạn; và thiết kế kiểm tra để việc đổi cách hiển thị không tạo thêm quyền.
+After this lesson, readers should be able to distinguish an absolute instant from a business date; choose an authoritative time zone source; clearly specify expiration times; and design checks so that changing display settings never grants additional rights.
 
-## 2. Phân biệt các khái niệm trước khi viết điều kiện
+## 2. Distinguishing concepts before writing conditions
 
-| Khái niệm | Ví dụ | Ý nghĩa trong thiết kế |
+| Concept | Example | Design Meaning |
 |---|---|---|
-| Thời điểm tuyệt đối | `2026-11-21T17:00:00Z` | Một điểm trên trục thời gian; dùng so sánh hạn hiệu lực |
-| UTC offset | `+07:00` | Độ lệch tại một thời điểm; không mô tả đầy đủ lịch sử và quy tắc của một vùng |
-| Múi giờ có tên | `Asia/Ho_Chi_Minh` | Bộ quy tắc chuyển đổi giữa thời gian địa phương và thời điểm |
-| Ngày địa phương | `2026-11-22` | Nhãn ngày theo một lịch; chưa tự xác định một thời điểm |
-| Ngày giờ địa phương | `2026-11-22T09:00:00` | Chưa có offset hoặc múi giờ để xác định thời điểm duy nhất |
-| Thời lượng | 30 phút kể từ khi phát hành | Khoảng thời gian trôi qua, không phải tên ngày trên lịch |
-| Chu kỳ nghiệp vụ | Ngày nhận ưu đãi của chiến dịch | Đơn vị cấp quyền lợi do chính sách nghiệp vụ xác định |
+| Absolute instant | `2026-11-21T17:00:00Z` | A point on the timeline; used for comparing validity boundaries |
+| UTC offset | `+07:00` | Offset at a single point in time; does not fully describe a region's history and rules |
+| Named time zone | `Asia/Ho_Chi_Minh` | Rule set converting between local time and instants |
+| Local date | `2026-11-22` | A calendar date label; does not by itself identify an instant |
+| Local date-time | `2026-11-22T09:00:00` | Lacks an offset or time zone to identify a unique instant |
+| Duration | 30 minutes from issuance | Elapsed time span, not a calendar date label |
+| Business cycle | Promotional claim day of a campaign | Entitlement unit defined by business policy |
 
-Trong Java, các kiểu thường tương ứng là `Instant`, `ZoneOffset`, `ZoneId`, `LocalDate`, `LocalDateTime` và `Duration`. Không chọn kiểu chỉ vì nó dễ serialize; chọn theo ý nghĩa dữ liệu.
+In Java, the corresponding types are typically `Instant`, `ZoneOffset`, `ZoneId`, `LocalDate`, `LocalDateTime`, and `Duration`. Do not pick a type merely because it is easy to serialize; choose based on data semantics.
 
-Một ngày sinh có thể phù hợp với `LocalDate`. Một thời điểm hết hạn thanh toán thường cần `Instant`. Một lịch mở cửa lặp lại theo giờ địa phương cần cả giờ trên lịch và múi giờ áp dụng.
+A date of birth may fit `LocalDate`. A payment expiration timestamp usually needs `Instant`. A recurring opening schedule in local time needs both the calendar clock time and the applicable time zone.
 
-### 2.1. “Lưu UTC” chưa đủ để định nghĩa nghiệp vụ
+### 2.1. "Storing UTC" is not enough to define business logic
 
-UTC giúp lưu và so sánh thời điểm nhất quán. Tuy nhiên, từ một thời điểm đơn lẻ không thể suy ra chiến dịch phải tính ngày theo múi giờ của cửa hàng, tenant hay người dùng.
+UTC enables consistent storage and comparison of instants. However, from a single instant alone you cannot infer whether a campaign calculates days in the store's, tenant's, or user's time zone.
 
-Cần trả lời riêng hai câu hỏi:
+Two questions must be answered separately:
 
-1. **Quy tắc nào tạo ra khoảng hiệu lực?** Ví dụ: ngày 22/11 theo múi giờ chiến dịch.
-2. **Khoảng đó tương ứng những thời điểm nào?** Ví dụ: từ `2026-11-21T17:00:00Z` đến trước `2026-11-22T17:00:00Z`.
+1. **Which rule generates the effective window?** For example: November 22 in the campaign's time zone.
+2. **Which instants correspond to that window?** For example: from `2026-11-21T17:00:00Z` to before `2026-11-22T17:00:00Z`.
 
-Lưu các mốc UTC mà bỏ mất chính sách tạo ra chúng sẽ gây khó khăn khi giải thích, đối soát hoặc sửa lịch tương lai.
+Storing UTC boundaries while discarding the policy that produced them makes it difficult to explain, reconcile, or adjust future schedules.
 
-### 2.2. Múi giờ, ngôn ngữ và vị trí là các cấu hình khác nhau
+### 2.2. Time zone, language, and location are distinct settings
 
-`LANG=vi` hoặc locale tiếng Việt không có nghĩa mọi quy tắc phải dùng giờ Việt Nam. Người dùng có thể đọc tiếng Việt trong khi xử lý hợp đồng của một đơn vị ở nước khác.
+`LANG=vi` or a Vietnamese locale does not mean every rule must use Vietnam time. A user may read in Vietnamese while processing a contract for an entity in another country.
 
-Không tự suy ra múi giờ nghiệp vụ từ:
+Do not automatically infer business time zones from:
 
-- Ngôn ngữ giao diện hoặc `Accept-Language`.
-- IP hoặc vị trí hiện tại.
-- Múi giờ thiết bị hoặc trình duyệt.
-- Giá trị `Time-Zone` do client tự gửi.
-- Múi giờ mặc định của JVM, container hoặc session cơ sở dữ liệu.
+- UI language or `Accept-Language`.
+- IP address or current location.
+- Device or browser time zone.
+- A client-supplied `Time-Zone` header or value.
+- The default time zone of the JVM, container, or database session.
 
-Các tín hiệu này có thể hỗ trợ hiển thị hoặc đề xuất cấu hình. Chúng không tự cấp quyền thay đổi cách tính hạn hoặc chu kỳ quyền lợi.
+These signals can assist display or suggest defaults. They do not grant authority to alter how deadlines or entitlement cycles are calculated.
 
-## 3. Xác định nguồn múi giờ có thẩm quyền
+## 3. Identifying the authoritative time zone source
 
-### 3.1. Gắn múi giờ với đối tượng sở hữu quy tắc
+### 3.1. Bind the time zone to the object owning the rule
 
-Không có một thứ tự ưu tiên phù hợp cho mọi hệ thống. Mỗi loại quy tắc cần chỉ rõ chủ thể quyết định:
+No single precedence order fits every system. Each rule type must designate its authoritative owner:
 
-| Quy tắc | Nguồn có thẩm quyền trong một thiết kế minh họa |
+| Rule | Authoritative Source in an Illustrative Design |
 |---|---|
-| Ưu đãi của chiến dịch | Múi giờ được phê duyệt và chốt trên chiến dịch |
-| Giờ tiếp nhận hồ sơ của chi nhánh | Múi giờ cấu hình của chi nhánh liên quan |
-| Ngày chốt số liệu của tenant | Cấu hình kế toán hoặc vận hành đã được phân quyền |
-| OTP có hiệu lực 5 phút | Thời điểm phát hành và thời lượng; không phụ thuộc múi giờ hiển thị |
-| Cuộc hẹn do người dùng tạo | Múi giờ cuộc hẹn được xác nhận khi tạo, theo quyền đặt lịch |
-| Giờ hiển thị trên trang cá nhân | Sở thích hiển thị của người dùng |
+| Campaign offer | Time zone approved and locked on the campaign |
+| Branch intake hours | Configured time zone of the relevant branch |
+| Tenant accounting cutoff date | Delegated accounting or operations configuration |
+| 5-minute OTP validity | Issuance instant and duration; independent of display time zone |
+| User-created appointment | Appointment time zone confirmed at creation, per scheduling permissions |
+| Profile display time | User's display preference |
 
-Server phải lấy cấu hình từ đúng đối tượng mà người gọi có quyền thao tác. Không tin `tenantId`, `campaignId` hoặc `zoneId` trong body mà bỏ qua quan hệ sở hữu và phân quyền.
+The server must retrieve the configuration from the exact object the caller is authorized to act upon. Do not trust `tenantId`, `campaignId`, or `zoneId` in the request body while bypassing ownership and authorization checks.
 
-Một người có quyền đổi múi giờ hiển thị chưa chắc có quyền sửa múi giờ chiến dịch. Ngay cả quản trị viên cũng có thể chỉ được sửa cấu hình có hiệu lực tương lai, không được diễn giải lại các giao dịch đã chốt.
+Someone authorized to change their display time zone may not be authorized to edit the campaign's time zone. Even an administrator may only be permitted to edit configurations with future effect, never reinterpreting finalized transactions.
 
-### 3.2. Chốt chính sách với đối tượng hoặc chu kỳ
+### 3.2. Lock the policy to the object or cycle
 
-Một chính sách có thể được mô tả như sau:
+A policy can be described as follows:
 
 ~~~text
-Tên chính sách: campaign-local-day-v1
-Đối tượng sở hữu: chiến dịch đã phê duyệt
-Múi giờ nghiệp vụ: lấy từ phiên bản chính sách trên chiến dịch
-Nguồn "hiện tại": nguồn thời gian phía server được hệ thống lựa chọn
-Ngày nghiệp vụ: ngày của thời điểm quyết định trong múi giờ chiến dịch
-Khoảng hiệu lực: gồm mốc bắt đầu, không gồm mốc kết thúc
-Đổi múi giờ hồ sơ: chỉ thay hiển thị
-Đổi chính sách chiến dịch: không hồi tố quyền lợi đã phát sinh
-Ngày địa phương không tồn tại: không tự tạo chu kỳ nhận ưu đãi cho ngày đó
+Policy name: campaign-local-day-v1
+Owning object: approved campaign
+Business time zone: taken from the policy version on the campaign
+"Current" source: server-side time source selected by the system
+Business date: date of the decision instant in the campaign's time zone
+Effective window: start inclusive, end exclusive
+Profile time zone change: changes display only
+Campaign policy change: does not retroactively affect issued entitlements
+Non-existent local date: do not synthesize an entitlement cycle for that date
 ~~~
 
-Các thành phần cần được quy định thêm nếu hệ thống hỗ trợ lịch theo giờ địa phương: cách xử lý giờ không tồn tại, giờ bị lặp, lịch chạy bù và thay đổi dữ liệu múi giờ.
+Additional elements must be specified if the system supports local-time schedules: handling non-existent hours, repeated hours, catch-up runs, and time-zone data updates.
 
-Nếu thiếu múi giờ bắt buộc hoặc cấu hình không hợp lệ, không âm thầm dùng UTC hay múi giờ máy. Hãy báo lỗi cấu hình theo quy trình vận hành; việc đổi sang một múi giờ khác có thể kéo dài quyền sử dụng hoặc mở lại chu kỳ.
+If a required time zone is missing or invalid, do not silently default to UTC or host time. Report a configuration error per operational procedures; switching to another time zone could extend usage rights or reopen a cycle.
 
-## 4. Chuyển ngày nghiệp vụ thành khoảng hiệu lực
+## 4. Converting a business date into an effective window
 
-### 4.1. Sử dụng khoảng nửa mở
+### 4.1. Using half-open intervals
 
-Một lựa chọn dễ kiểm tra là:
+An easily testable choice is:
 
 ~~~text
 [startInclusive, endExclusive)
 
-Hợp lệ khi:
+Valid when:
     now >= startInclusive
     AND now < endExclusive
 ~~~
 
-Với chiến dịch minh họa chạy trong ngày 22/11/2026 theo `Asia/Ho_Chi_Minh`:
+For an illustrative campaign running on 2026-11-22 in `Asia/Ho_Chi_Minh`:
 
 ~~~text
-Bắt đầu địa phương: 2026-11-22T00:00:00+07:00
-Kết thúc loại trừ:  2026-11-23T00:00:00+07:00
+Local start:         2026-11-22T00:00:00+07:00
+Exclusive local end: 2026-11-23T00:00:00+07:00
 
-Bắt đầu UTC:       2026-11-21T17:00:00Z
-Kết thúc UTC:      2026-11-22T17:00:00Z
+UTC start:           2026-11-21T17:00:00Z
+UTC end:             2026-11-22T17:00:00Z
 ~~~
 
-| Thời điểm quyết định | Kết quả kiểm tra khoảng |
+| Decision Instant | Window Check Result |
 |---|---|
-| `2026-11-21T16:59:59Z` | Chưa bắt đầu |
-| `2026-11-21T17:00:00Z` | Được tính vào khoảng |
-| `2026-11-22T16:59:59Z` | Còn trong khoảng |
-| `2026-11-22T17:00:00Z` | Đã ra ngoài khoảng |
+| `2026-11-21T16:59:59Z` | Not yet started |
+| `2026-11-21T17:00:00Z` | Included in window |
+| `2026-11-22T16:59:59Z` | Still within window |
+| `2026-11-22T17:00:00Z` | Outside window |
 
-Bảng chỉ đánh giá thời gian. Người gọi vẫn cần đúng quyền, đúng trạng thái và chưa nhận quyền lợi của chu kỳ.
+This table evaluates time only. The caller still needs valid permissions, valid state, and not to have already claimed the cycle's entitlement.
 
-Tránh biểu diễn “hết ngày” bằng `23:59:59` hoặc `23:59:59.999`. Cách đó phụ thuộc độ chính xác của hệ thống và dễ bỏ sót phần thời gian cuối ngày. Mốc đầu ngày kế tiếp làm biên loại trừ rõ hơn.
+Avoid representing "end of day" as `23:59:59` or `23:59:59.999`. That depends on system precision and easily drops the final fraction of the day. Using the start of the next day as an exclusive bound is cleaner.
 
-### 4.2. Một ngày trên lịch khác một thời lượng 24 giờ
+### 4.2. One calendar day differs from a 24-hour duration
 
-Hai điều kiện sau không tương đương:
+These two conditions are not equivalent:
 
 ~~~text
-A. Hết hạn sau đúng 24 giờ kể từ khi tiếp nhận.
-B. Hết hạn lúc bắt đầu ngày địa phương kế tiếp.
+A. Expires after exactly 24 hours from receipt.
+B. Expires at the start of the next local day.
 ~~~
 
-A là thời lượng. B là quy tắc lịch và phụ thuộc múi giờ. Trong Java, `Duration.ofDays(1)` biểu diễn đúng 24 giờ; không dùng nó để suy ra độ dài mọi ngày địa phương. [Java Duration](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Duration.html)
+A is a duration. B is a calendar rule and depends on time zone. In Java, `Duration.ofDays(1)` represents exactly 24 hours; do not use it to assume the length of every local day. [Java Duration](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Duration.html)
 
-Ngay cả tại nơi không đổi offset trong ví dụ, nếu tạo quyền lúc 23:50 thì “đến hết ngày” chỉ còn khoảng 10 phút, còn “24 giờ” kéo dài sang tối hôm sau. Vì vậy, phải chọn ý nghĩa trước khi chọn phép cộng.
+Even in regions without offset transitions in the example, creating an entitlement at 23:50 leaves only about 10 minutes under "until end of day", whereas "24 hours" stretches into the next night. Therefore, choose the semantic intent before choosing the addition operation.
 
-Tương tự, “ba ngày làm việc” cần lịch ngày nghỉ và quy tắc nghiệp vụ; chỉ có một `ZoneId` chưa giải quyết được yêu cầu đó.
+Similarly, "three business days" requires a holiday calendar and business rules; a `ZoneId` alone does not solve that requirement.
 
-## 5. Giờ không tồn tại và giờ bị lặp
+## 5. Non-existent hours and repeated hours
 
-### 5.1. Không phải mọi giờ địa phương đều ánh xạ một-một
+### 5.1. Not every local time maps one-to-one
 
-Khi quy tắc offset thay đổi, một giá trị ngày giờ địa phương có thể có:
+When offset rules change, a local date-time value may have:
 
-- Một offset hợp lệ: ánh xạ thông thường.
-- Không có offset hợp lệ: nằm trong khoảng giờ bị bỏ qua, gọi là **gap**.
-- Hai offset hợp lệ trong trường hợp overlap thông thường: đồng hồ đã quay lại nên giờ đó xuất hiện hai lần.
+- One valid offset: normal mapping.
+- No valid offset: falls in a skipped hour range, called a **gap**.
+- Two valid offsets in a typical overlap case: clocks moved back, so that hour occurs twice.
 
-Java cung cấp `ZoneRules.getValidOffsets(localDateTime)` để xem các offset hợp lệ, thay vì đoán từ một offset cố định. [Java ZoneRules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/zone/ZoneRules.html)
+Java provides `ZoneRules.getValidOffsets(localDateTime)` to inspect valid offsets instead of guessing from a fixed offset. [Java ZoneRules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/zone/ZoneRules.html)
 
-Ví dụ giả định một vùng chuyển đồng hồ từ 02:00 lên 03:00: 02:30 của ngày đó không tồn tại. Nếu đồng hồ quay từ 02:00 về 01:00, giá trị 01:30 có thể chỉ hai thời điểm khác nhau.
+In a hypothetical region shifting clocks from 02:00 to 03:00, 02:30 on that day does not exist. If clocks shift back from 02:00 to 01:00, 01:30 can refer to two different instants.
 
-Đây là ví dụ mô tả chuyển đổi, không phải khẳng định mọi nơi chuyển giờ theo các mốc này.
+This is a transition illustration, not a claim that all regions switch clocks at these hours.
 
-### 5.2. Chính sách phải chọn hành vi rõ ràng
+### 5.2. Policy must specify clear behavior
 
-| Tình huống | Các lựa chọn có thể có | Điều cần tránh |
+| Situation | Possible Options | What to Avoid |
 |---|---|---|
-| Người dùng đặt một giờ nằm trong gap | Từ chối và yêu cầu chọn lại; hoặc dời theo quy tắc đã thông báo | Thư viện tự dời nhưng giao diện vẫn hứa giờ cũ |
-| Giờ đặt lịch nằm trong overlap | Yêu cầu xác nhận offset hoặc chọn lần đầu/lần sau theo hợp đồng | Mỗi service tự chọn một lần khác nhau |
-| Lịch chạy hằng ngày gặp giờ bị lặp | Chạy một lần cho chu kỳ, hoặc hai lần nếu nghiệp vụ thực sự yêu cầu | Hai lần chi trả chỉ vì scheduler kích hoạt hai lần |
-| Ngày địa phương bị bỏ qua hoàn toàn | Bỏ chu kỳ hoặc chuyển theo chính sách được phê duyệt | Tạo quyền lợi giả cho một ngày không tồn tại |
-| Biên đầu ngày có thay đổi offset | Dùng biên được chính sách định nghĩa và ghi nhận | Luôn giả định đầu ngày phải là 00:00 hợp lệ |
+| User schedules a time inside a gap | Reject and ask to re-select; or shift according to a disclosed rule | Library auto-shifts while UI still promises the old time |
+| Scheduled time falls in an overlap | Require offset confirmation or choose earlier/later occurrence per contract | Each service independently picks a different occurrence |
+| Daily schedule hits a repeated hour | Run once for the cycle, or twice if business genuinely requires it | Double payout just because the scheduler fires twice |
+| Local date is skipped completely | Skip the cycle or transition per approved policy | Creating a synthetic entitlement for a non-existent day |
+| Start-of-day boundary has an offset change | Use policy-defined boundary and record it | Always assuming start of day must be a valid 00:00 |
 
-Một số phép dựng `ZonedDateTime` có quy tắc tự giải quyết gap hoặc overlap. Với hạn chót hoặc lịch nhạy cảm, cần chủ động chọn hành vi; `ofStrict` cho phép kiểm tra sự phù hợp của ngày giờ, offset và múi giờ. [Java ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html)
+Some `ZonedDateTime` constructors have rules that automatically resolve gaps or overlaps. For sensitive deadlines or schedules, explicitly choose the behavior; `ofStrict` validates the consistency of local date-time, offset, and zone. [Java ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html)
 
-Không cho người gọi tự chọn cách giải quyết overlap để kéo dài một hạn chót đã được server chốt. Khả năng chọn offset chỉ phù hợp với thao tác thực sự cho phép họ chọn lịch.
+Do not let callers choose how to resolve an overlap to extend a server-locked deadline. Allowing offset selection is only appropriate for operations that genuinely let users pick a schedule.
 
-## 6. Minh họa Java: khoảng ngày và kiểm tra giờ địa phương
+## 6. Java illustration: day windows and local-time checks
 
-### 6.1. Tạo khoảng ngày theo chính sách đã phê duyệt
+### 6.1. Creating a day window per approved policy
 
-Đoạn mã Java 17+ dưới đây minh họa quy tắc: ngày bắt đầu ở thời điểm hợp lệ sớm nhất của ngày đó; ngày bị bỏ qua hoàn toàn thì từ chối tạo khoảng. Múi giờ và phiên bản chính sách phải đến từ cấu hình đã kiểm tra quyền phía server.
+The Java 17+ snippet below illustrates the rule: a day starts at its earliest valid instant; a completely skipped day is rejected. The time zone and policy version must come from server-side authorization-checked configuration.
 
 ~~~java
 import java.time.Instant;
@@ -233,15 +233,15 @@ final class BusinessCalendar {
 }
 ~~~
 
-`LocalDate.atStartOfDay(zone)` tìm thời gian hợp lệ sớm nhất theo quy tắc vùng, nên không phải lúc nào kết quả cũng là 00:00. Code trên chấp nhận cách xử lý đó trong cùng ngày, nhưng không chấp nhận việc đầu ngày bị dời sang một ngày khác. Đây là chính sách minh họa cần được nghiệp vụ đồng ý. [Java LocalDate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/LocalDate.html)
+`LocalDate.atStartOfDay(zone)` finds the earliest valid time according to zone rules, so the result is not always 00:00. The code above accepts that adjustment within the same date, but rejects shifting the start of day onto a different date. This is an illustrative policy that requires business sign-off. [Java LocalDate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/LocalDate.html)
 
-Nếu ngày kế tiếp bị bỏ qua, biên kết thúc có thể nằm ở đầu ngày hợp lệ sau đó. Không suy ra số giờ của khoảng từ hiệu hai nhãn ngày; tiếp tục dùng các mốc `Instant` đã giải quyết.
+If the next day is skipped, the end boundary may fall at the start of the valid day thereafter. Do not infer the duration in hours from subtracting two date labels; continue using the resolved `Instant` boundaries.
 
-Đoạn mã không bao gồm cơ chế khóa, phân quyền hay lưu quyền lợi. Kiểm tra `contains` đúng vẫn chưa ngăn được hai request cùng nhận ưu đãi.
+This snippet does not include locking, authorization, or entitlement persistence. A correct `contains` check alone does not stop two concurrent requests from claiming the offer.
 
-### 6.2. Giải quyết đầu vào giờ địa phương một cách tường minh
+### 6.2. Resolving local-time input explicitly
 
-Khi một thao tác được phép nhận lịch từ người dùng, có thể dùng cách xử lý nghiêm ngặt sau:
+When an operation is permitted to accept a schedule from a user, strict handling like the following can be used:
 
 ~~~java
 import java.time.Instant;
@@ -279,137 +279,137 @@ final class StrictLocalSchedule {
 }
 ~~~
 
-Ý nghĩa bảo mật của ví dụ là xác nhận tính nhất quán của ba dữ liệu: giờ địa phương, offset và vùng được phép dùng. Một offset có cú pháp hợp lệ chưa chứng minh nó phù hợp với vùng tại ngày giờ đó.
+The security value of this example is confirming consistency across three pieces of data: local time, offset, and allowed zone. A syntactically valid offset does not prove it matches the zone at that date and time.
 
-API thực tế cần chuyển các lỗi xác thực đầu vào thành mã lỗi ổn định và kiểm tra quyền tạo lịch. Không dùng hàm này để nhận một `expiresAt` tùy ý cho mã khuyến mại do server phát hành.
+A real API must translate input validation errors into stable error codes and verify scheduling permissions. Do not use this method to accept an arbitrary `expiresAt` for a server-issued promo code.
 
-## 7. Ngăn việc đổi múi giờ để nhận lại quyền lợi
+## 7. Preventing time-zone changes from re-granting benefits
 
-### 7.1. Kịch bản lạm dụng
+### 7.1. Abuse scenario
 
-Giả sử hệ thống có quy tắc “mỗi tài khoản nhận một mã mỗi ngày”, nhưng triển khai như sau:
+Suppose a system enforces "one code per account per day", but implements it as:
 
 ~~~text
-businessDate = ngày hiện tại theo profile.timeZone
-nếu chưa có bản ghi (accountId, businessDate):
-    cấp mã
+businessDate = current date in profile.timeZone
+if no record exists for (accountId, businessDate):
+    issue code
 ~~~
 
-Người dùng nhận mã, đổi múi giờ hồ sơ sang vùng đang ở một ngày khác rồi nhận tiếp. Nếu múi giờ được gửi theo từng request, họ thậm chí không cần sửa hồ sơ.
+A user claims a code, changes their profile time zone to a region in a different date, and claims again. If the time zone is sent per request, they do not even need to edit their profile.
 
-Việc dùng `ZoneId` hợp lệ hoặc lưu tất cả timestamp ở UTC không tự chặn được hành vi này. Lỗi nằm ở việc người nhận quyền lợi được tự chọn biên chu kỳ.
+Using a valid `ZoneId` or storing all timestamps in UTC does not automatically block this behavior. The flaw is allowing the beneficiary to choose the cycle boundary.
 
-### 7.2. Định danh chu kỳ do server quản lý
+### 7.2. Server-managed cycle identifiers
 
-Một thiết kế minh họa cho chiến dịch:
+An illustrative campaign design:
 
 ~~~text
-campaignId: định danh chiến dịch
-entitlementCycleId: định danh chu kỳ do server tạo và chốt
-businessDate: nhãn ngày để giải thích, báo cáo
-businessZone: vùng được chốt trong chính sách
-startInclusive / endExclusive: biên tuyệt đối đã tính
-policyVersion: phiên bản quy tắc áp dụng
+campaignId: campaign identifier
+entitlementCycleId: server-generated and locked cycle identifier
+businessDate: date label for explanation and reporting
+businessZone: zone locked in policy
+startInclusive / endExclusive: resolved absolute boundaries
+policyVersion: applied rule version
 
-Ràng buộc quyền lợi:
+Entitlement constraint:
     UNIQUE(campaignId, accountId, entitlementCycleId)
 ~~~
 
-Server chọn chu kỳ từ chiến dịch và thời điểm quyết định, không từ ngày hoặc cycle ID tùy ý mà client tự khai. Nếu có tenant, mọi truy vấn và ràng buộc phải giữ đúng phạm vi tenant theo mô hình khóa của hệ thống.
+The server selects the cycle from the campaign and the decision instant, not from an arbitrary date or cycle ID declared by the client. In multi-tenant setups, all queries and constraints must maintain proper tenant scoping per the system's key model.
 
-Không thêm `zoneId` hoặc `policyVersion` vào ràng buộc duy nhất theo cách làm một quyền lợi cũ trở thành quyền lợi mới sau khi đổi cấu hình.
+Do not add `zoneId` or `policyVersion` into the unique constraint in a way that turns a previously claimed entitlement into a fresh entitlement after a config change.
 
-Chỉ tạo cycle ID ổn định chưa đủ nếu một đợt chuyển múi giờ tự tạo thêm chu kỳ chồng lấn. Chính sách di chuyển phải chỉ rõ quyền lợi đang mở được giữ như thế nào và bảo đảm cùng một quyền lợi không được cấp lại.
+Generating a stable cycle ID is still insufficient if a time-zone transition accidentally creates overlapping cycles. Migration policies must specify how open entitlements are preserved and guarantee the same entitlement cannot be re-issued.
 
-### 7.3. Transaction bảo vệ quyết định
+### 7.3. Transaction protecting the decision
 
-Luồng tham chiếu cho thao tác nhận ưu đãi:
+Reference flow for claiming an offer:
 
 ~~~text
-1. Xác thực người gọi và xác định tenant/account từ ngữ cảnh server.
-2. Kiểm tra quyền truy cập chiến dịch.
-3. Mở transaction và điều phối truy cập vào dữ liệu liên quan.
-4. Kiểm tra idempotency key trong đúng phạm vi chủ thể và thao tác.
-5. Nếu đã có kết quả, kiểm tra quyền đọc rồi trả kết quả cũ.
-6. Nếu là ý định mới:
-   - đọc chính sách và trạng thái chiến dịch có hiệu lực;
-   - lấy thời điểm quyết định từ nguồn được hệ thống chọn;
-   - kiểm tra start <= decisionAt < end;
-   - xác định chu kỳ đã chốt;
-   - kiểm tra điều kiện nghiệp vụ và ngân sách;
-   - ghi nhận quyền lợi với ràng buộc duy nhất;
-   - lưu kết quả idempotency và outbox nếu có tác dụng phụ.
-7. Commit; tác dụng phụ bên ngoài được xử lý với cơ chế chống trùng.
+1. Authenticate caller and determine tenant/account from server context.
+2. Verify campaign access permissions.
+3. Open transaction and coordinate access to relevant data.
+4. Check idempotency key within the proper principal and operation scope.
+5. If a result already exists, verify read permission and return the prior result.
+6. If it is a new intent:
+   - read effective campaign policy and state;
+   - obtain decision instant from the system-selected time source;
+   - check start <= decisionAt < end;
+   - determine the locked cycle;
+   - check business eligibility and budget;
+   - record entitlement with a unique constraint;
+   - store idempotency result and outbox if there are side effects.
+7. Commit; external side effects are handled with deduplication.
 ~~~
 
-Hai request khác idempotency key vẫn phải bị ràng buộc quyền lợi chặn nếu thuộc cùng tài khoản và chu kỳ. Idempotency chống lặp cùng ý định; ràng buộc nghiệp vụ chống việc tạo nhiều ý định để nhận quá quyền.
+Two requests with different idempotency keys must still be blocked by the entitlement constraint if they share the same account and cycle. Idempotency prevents repeating the same intent; business constraints prevent creating multiple intents to over-claim.
 
-Kiểm tra trạng thái chiến dịch và ngân sách phải đủ an toàn trước thay đổi đồng thời. `@Transactional` không tự tạo mọi khóa hoặc mức cô lập cần thiết.
+Campaign state and budget checks must be safe under concurrent modifications. `@Transactional` does not automatically provide every lock or isolation level required.
 
-## 8. Chọn thời điểm đánh giá hạn chót
+## 8. Choosing the deadline evaluation milestone
 
-### 8.1. Nhận request, tiếp nhận lệnh và xử lý xong là các mốc khác nhau
+### 8.1. Receiving a request, accepting a command, and finishing processing are distinct milestones
 
-Một request có thể đến gateway trước hạn, nằm trong hàng đợi rồi tới application sau hạn. Hoặc application kiểm tra trước hạn nhưng commit sau hạn.
+A request may reach the gateway before the deadline, sit in a queue, and reach the application after the deadline. Or the application may check before the deadline but commit after the deadline.
 
-Chính sách cần xác định mốc có ý nghĩa:
+The policy must define the meaningful milestone:
 
-| Cách quy định | Hệ quả cần xử lý |
+| Specification | Consequence to Handle |
 |---|---|
-| Dựa trên lúc server có thẩm quyền nhận request | Cần bằng chứng thời gian đáng tin từ đường vào, không tin header công khai |
-| Dựa trên lúc tiếp nhận lệnh nghiệp vụ | Gắn thời điểm với quyết định và bản ghi tiếp nhận |
-| Yêu cầu hoàn thành trước hạn | Cần định nghĩa hoàn thành, kiểm soát thực thi và lỗi sau hạn |
-| Dựa trên thời điểm sự kiện bên ngoài xảy ra | Cần xác thực nguồn sự kiện, chống replay và quy định sự kiện đến muộn |
+| Based on when an authoritative server receives the request | Requires trustworthy time evidence from ingress, not public headers |
+| Based on when the business command is accepted | Binds the timestamp to the decision and acceptance record |
+| Requires completion before the deadline | Requires defining completion, controlling execution, and failing after deadline |
+| Based on when an external event occurred | Requires authenticating the event source, anti-replay, and late-event rules |
 
-Trong ví dụ nhận ưu đãi, có thể chọn **thời điểm quyết định tiếp nhận**, sau khi đã lấy dữ liệu và quyền điều phối cần thiết, rồi lưu `acceptedAt` cùng quyết định. Nếu transaction được phép commit sau mốc đóng cửa, điều đó phải là một phần của hợp đồng, không được mô tả thành “commit trước hạn”.
+In the offer-claim example, one can choose the **acceptance decision time**, after acquiring necessary data and coordination locks, and persist `acceptedAt` with the decision. If the transaction is allowed to commit after closing time, that must be part of the contract, not described as "committed before deadline".
 
-Nếu nghiệp vụ yêu cầu mốc khác, phải thiết kế tương ứng. Đọc `now` ở đầu request rồi xử lý lâu không tự chứng minh thao tác thực sự được tiếp nhận trước hạn.
+If the business requires a different milestone, design accordingly. Reading `now` at request entry and performing slow work afterward does not prove the operation was actually accepted before the deadline.
 
-### 8.2. Không dùng thời gian client làm bằng chứng mặc định
+### 8.2. Do not use client time as default evidence
 
-Các trường như `clientSentAt`, `deviceTime` và `localDate` có thể hữu ích cho chẩn đoán. Chúng không mặc nhiên có thẩm quyền quyết định một yêu cầu còn hạn.
+Fields like `clientSentAt`, `deviceTime`, and `localDate` can be useful for diagnostics. They do not inherently carry authority to determine whether a request is on time.
 
-Nếu cần chấp nhận sự kiện offline hoặc thông báo từ đối tác, hãy quy định riêng:
+If offline events or partner notifications must be accepted, specify separately:
 
-- Nguồn nào được tin và được xác thực bằng cách nào.
-- Thời gian nào là thời gian sự kiện, thời gian nhận và thời gian xử lý.
-- Độ trễ tối đa được chấp nhận.
-- Cách xử lý trùng lặp, sửa đổi, tranh chấp và đối soát.
-- Quyền ghi nhận hồi tố và bằng chứng audit.
+- Which sources are trusted and how they are authenticated.
+- Which times represent event time, receipt time, and processing time.
+- Maximum acceptable delay.
+- Handling of duplicates, corrections, disputes, and reconciliation.
+- Authorization for retroactive recording and audit evidence.
 
-Không thêm một “khoảng dung sai” ngầm vào mọi deadline. Nếu được phép dung sai, nó là một phần của chính sách và phải có phạm vi rõ ràng.
+Do not add a hidden "grace buffer" to every deadline. If tolerance is permitted, it is part of the policy and must have a clear scope.
 
-### 8.3. Clock là phụ thuộc của hệ thống
+### 8.3. Clock is a system dependency
 
-Có thể inject `Clock` để việc đọc thời gian được tập trung và kiểm thử bằng `Clock.fixed`. `Clock.systemUTC()` dùng nguồn đồng hồ hệ thống với vùng UTC; nó không tự bảo đảm mọi node đều đồng bộ chính xác. [Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html)
+`Clock` can be injected to centralize time reads and test with `Clock.fixed`. `Clock.systemUTC()` uses the system clock with UTC zone; it does not guarantee all nodes are accurately synchronized. [Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html)
 
-Thiết kế phân tán cần chọn nguồn thời gian và mức sai lệch có thể chấp nhận. Nếu dùng thời gian của cơ sở dữ liệu, phải hiểu hàm được chọn trả thời điểm bắt đầu transaction, bắt đầu statement hay thời điểm gọi thực tế. Không giả định chúng có cùng ý nghĩa.
+Distributed designs must choose the time source and acceptable skew bounds. If using database time, understand whether the chosen function returns transaction start time, statement start time, or actual invocation time. Do not assume they mean the same thing.
 
-Đổi múi giờ không phải sửa lệch đồng hồ. Hai vấn đề cần quan sát riêng: sai quy tắc chuyển đổi và sai nguồn “hiện tại”.
+Changing time zones does not fix clock skew. Two distinct issues must be monitored separately: wrong conversion rules and wrong "current" time source.
 
-## 9. Lưu trữ, API và hiển thị nhất quán
+## 9. Consistent storage, API, and display
 
-### 9.1. Dữ liệu tối thiểu để giải thích quyết định
+### 9.1. Minimum data to explain a decision
 
-Với đối tượng nhạy cảm theo thời gian, tùy nghiệp vụ có thể cần lưu:
+For time-sensitive objects, depending on business needs, store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `createdAt`, `acceptedAt` | Ghi nhận các sự kiện dưới dạng thời điểm tuyệt đối |
-| `startInclusive`, `endExclusive` | Biên hiệu lực đã được giải quyết |
-| `businessZone` | Vùng dùng để diễn giải quy tắc |
-| `businessDate`, `entitlementCycleId` | Nhãn ngày và định danh quyền lợi |
-| `policyVersion` | Tái dựng quy tắc đã dùng |
-| Giờ địa phương ban đầu và offset được chọn | Giải thích lịch nhập trong trường hợp cần thiết |
-| Thông tin bản dữ liệu múi giờ của môi trường tính toán | Hỗ trợ đối soát lịch tương lai khi quy tắc thay đổi |
+| `createdAt`, `acceptedAt` | Record events as absolute instants |
+| `startInclusive`, `endExclusive` | Resolved effective boundaries |
+| `businessZone` | Zone used to interpret rules |
+| `businessDate`, `entitlementCycleId` | Date label and entitlement identifier |
+| `policyVersion` | Reconstruct the applied rules |
+| Original local time and chosen offset | Explain entered schedules when necessary |
+| Time-zone database version of the compute environment | Support reconciling future schedules when rules change |
 
-Không phải mọi bản ghi đều cần tất cả các trường. Mục tiêu là lưu đủ bằng chứng để giải thích quyết định mà không phải lấy cấu hình hiện tại và giả định quá khứ cũng giống vậy.
+Not every record needs all fields. The goal is to store sufficient evidence to explain the decision without fetching current config and assuming the past looked the same.
 
-Kiểm tra ngữ nghĩa kiểu thời gian của database, driver và serializer. Tên có chữ “time zone” chưa chứng minh cơ sở dữ liệu giữ nguyên tên vùng mà ứng dụng đã nhập; một offset cũng không thay thế được `businessZone`.
+Verify the time-type semantics of the database, driver, and serializer. A type name containing "time zone" does not prove the database preserves the zone name supplied by the application; an offset likewise cannot replace `businessZone`.
 
-Thống nhất độ chính xác lưu trữ và so sánh. Nếu ứng dụng giữ nanosecond nhưng database chỉ giữ microsecond hoặc millisecond, cần chính sách chuẩn hóa rõ ràng và kiểm thử tại biên.
+Standardize storage and comparison precision. If the application keeps nanoseconds while the database keeps only microseconds or milliseconds, an explicit normalization policy and boundary tests are required.
 
-### 9.2. Hợp đồng API minh họa
+### 9.2. Illustrative API contract
 
 ~~~json
 {
@@ -423,119 +423,119 @@ Thống nhất độ chính xác lưu trữ và so sánh. Nếu ứng dụng gi�
 }
 ~~~
 
-Đây là phản hồi đọc chính sách cho đối tượng mà người gọi được phép xem, không phải tập trường client được quyền gửi lại để quyết định hạn.
+This is a policy-read response for an object the caller is authorized to view, not a set of fields the client may submit back to decide the deadline.
 
-Client có thể hiển thị cả giờ nghiệp vụ và giờ của người xem:
+The client can display both business time and the viewer's local time:
 
 ~~~text
-Kết thúc lúc 00:00 ngày 23/11 theo Asia/Ho_Chi_Minh.
-Mốc kết thúc không được tính vào thời gian nhận ưu đãi.
+Ends at 00:00 on Nov 23 in Asia/Ho_Chi_Minh.
+The end instant is excluded from the claim window.
 ~~~
 
-Không chỉ hiện “hết hạn hôm nay” khi người xem và chiến dịch có thể đang ở hai ngày khác nhau. Bộ đếm ngược phía giao diện hỗ trợ trải nghiệm; server vẫn quyết định hiệu lực.
+Do not just display "expires today" when the viewer and the campaign may be on two different calendar dates. UI countdowns aid UX; the server still decides validity.
 
-### 9.3. Cache và khóa dữ liệu
+### 9.3. Caching and data locking
 
-Cache cửa sổ hiệu lực phải gắn với đúng đối tượng và phiên bản chính sách đã được phê duyệt. Tránh cache chỉ theo tên ngày rồi dùng lại giữa tenant hoặc chiến dịch có vùng khác nhau.
+Effective-window caches must be keyed to the exact object and approved policy version. Avoid caching solely by date name and reusing across tenants or campaigns with different zones.
 
-TTL giúp dọn cache; nó không thay thế kiểm tra `endExclusive` khi xử lý thao tác. Một bản ghi chưa bị scheduler xóa vẫn có thể đã hết hạn, và một lần xóa trễ không được kéo dài quyền sử dụng.
+TTL helps evict caches; it does not replace checking `endExclusive` when processing operations. A record not yet evicted by a scheduler may already be expired, and delayed eviction must not extend usage rights.
 
-## 10. Thay đổi múi giờ và cập nhật dữ liệu quy tắc
+## 10. Time-zone changes and rule data updates
 
-### 10.1. Hai loại thay đổi khác nhau
+### 10.1. Two different types of changes
 
-1. **Đổi cấu hình nghiệp vụ:** tenant hoặc chiến dịch được chuyển sang một múi giờ khác.
-2. **Đổi dữ liệu quy tắc múi giờ:** cùng tên vùng nhưng các quy tắc lịch tương lai được cập nhật.
+1. **Business configuration change:** a tenant or campaign is moved to a different time zone.
+2. **Time-zone rule data update:** same zone name, but future calendar rules are updated.
 
-IANA duy trì dữ liệu lịch sử và các quy tắc múi giờ; những quyết định thay đổi có thể được thông báo gấp. Vì vậy, một tên vùng không phải lời hứa rằng mọi lịch tương lai sẽ luôn ánh xạ như lúc triển khai. [IANA Time Zone Database](https://data.iana.org/time-zones/tz-link.html)
+IANA maintains historical data and time-zone rules; change decisions can be announced on short notice. Thus, a zone name is not a promise that every future schedule will map identically to deployment time. [IANA Time Zone Database](https://data.iana.org/time-zones/tz-link.html)
 
-Với một deadline đã chốt thành `Instant`, thường cần giữ nguyên mốc đã cam kết, trừ khi có thay đổi nghiệp vụ được phê duyệt. Với lịch “09:00 địa phương mỗi ngày”, hệ thống có thể cần áp dụng quy tắc vùng mới cho các lần chạy tương lai. Hai cách diễn giải này phải được phân biệt trong hợp đồng.
+For a deadline already locked as an `Instant`, the committed milestone usually remains unchanged unless there is an approved business change. For a "09:00 local time every day" schedule, the system may need to apply updated zone rules to future runs. These two interpretations must be distinguished in the contract.
 
-### 10.2. Di chuyển cấu hình không được tạo lại quyền lợi
+### 10.2. Configuration migration must not recreate entitlements
 
-Một quy trình tham chiếu:
+A reference procedure:
 
-- Phân quyền người sửa và ghi lại lý do, cấu hình cũ, cấu hình mới.
-- Chọn mốc hiệu lực tương lai; không tùy ý diễn giải lại giao dịch đã chốt.
-- Với chiến dịch ngắn hạn đang chạy, cân nhắc giữ nguyên chính sách tới khi kết thúc.
-- Với chương trình dài hạn, xác định cách kết thúc chu kỳ cũ và mở chu kỳ mới.
-- Kiểm tra khoảng trùng hoặc khoảng trống và quyền lợi đã cấp trong giai đoạn chuyển tiếp.
-- Giữ liên kết quyền lợi cũ; không reset bộ đếm chỉ vì phiên bản chính sách thay đổi.
-- Đồng bộ các thành phần tính lịch và kiểm tra các lịch tương lai chịu ảnh hưởng.
+- Authorize the editor and record reason, old config, and new config.
+- Pick a future effective milestone; do not arbitrarily reinterpret finalized transactions.
+- For active short-term campaigns, consider keeping the existing policy until completion.
+- For long-term programs, specify how the old cycle closes and the new cycle opens.
+- Check overlaps or gaps and entitlements already issued during the transition period.
+- Preserve links to past entitlements; do not reset counters merely because the policy version changed.
+- Synchronize scheduling components and check affected future schedules.
 
-Chỉ đặt `effectiveFrom` chưa tự bảo đảm không cấp thêm quyền. Nếu chu kỳ mới bắt đầu ngay sau đổi vùng và mọi người đều được nhận lại dù vừa nhận ở chu kỳ cũ, chính sách chuyển tiếp vẫn có thể sai.
+Setting `effectiveFrom` alone does not guarantee no extra entitlements are granted. If a new cycle begins right after a zone switch and everyone can claim again despite just claiming in the old cycle, the transition policy is still flawed.
 
-Không âm thầm tính lại tất cả `endExclusive` từ múi giờ hồ sơ hiện tại. Hạn chót đã chốt cần có lịch sử thay đổi tường minh.
+Do not silently recompute all `endExclusive` values from the current profile time zone. Locked deadlines require explicit change history.
 
-## 11. Scheduler, retry và state machine
+## 11. Schedulers, retries, and state machines
 
-Scheduler chỉ phát tín hiệu đến hạn; nó không phải bằng chứng cuối cùng rằng thao tác được phép.
+A scheduler only emits a due signal; it is not final proof that the operation is allowed.
 
-Khi thực thi, worker vẫn cần:
+When executing, workers still need to:
 
-1. Đọc đúng đối tượng và chính sách đã gắn với đối tượng.
-2. Kiểm tra trạng thái hiện tại và quyền thực thi của tác vụ.
-3. Kiểm tra mốc thời gian theo hợp đồng tiếp nhận hoặc thực thi.
-4. Dùng định danh lần chạy hoặc chu kỳ ổn định.
-5. Ghi chuyển trạng thái và bảo vệ tác dụng phụ khỏi trùng lặp.
+1. Read the exact object and the policy attached to it.
+2. Verify current state and task execution authorization.
+3. Verify the timestamp against the intake or execution contract.
+4. Use a stable run or cycle identifier.
+5. Record state transitions and protect side effects against duplication.
 
-Ví dụ, worker chi trả hằng ngày cần một khóa nghiệp vụ tương đương `(payoutProgramId, entitlementCycleId)`. Hai lần kích hoạt trong giờ overlap hoặc một lần retry sau khi mất kết nối không được tạo hai khoản chi.
+For example, a daily payout worker needs a business key equivalent to `(payoutProgramId, entitlementCycleId)`. Two triggers during an overlap hour or a retry after connection loss must not produce two payouts.
 
-Với thao tác đã được tiếp nhận trước hạn nhưng worker chạy sau hạn, phải áp dụng hợp đồng đã định: tiếp tục hoàn thành lệnh đã tiếp nhận, hay yêu cầu kiểm tra hiệu lực tại lúc thực thi. Không tự đổi lựa chọn chỉ vì worker đang dùng múi giờ khác.
+For operations accepted before the deadline where the worker runs after the deadline, apply the defined contract: continue completing the accepted command, or require validity checks at execution time. Do not silently change the choice simply because the worker runs in a different time zone.
 
-Các trạng thái tham chiếu có thể là:
+Reference states may look like:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Scheduled
-    Scheduled --> Active: đạt startInclusive
-    Active --> Closed: đạt endExclusive
-    Active --> Suspended: quyết định đình chỉ
-    Suspended --> Closed: hết hiệu lực
-    Active --> Cancelled: hủy theo quyền
+    Scheduled --> Active: reaches startInclusive
+    Active --> Closed: reaches endExclusive
+    Active --> Suspended: suspension decision
+    Suspended --> Closed: expired
+    Active --> Cancelled: authorized cancellation
 ~~~
 
-Không cho việc thay múi giờ hiển thị làm `Closed` quay về `Active`. Nếu chính sách cho phép mở lại, đó phải là chuyển trạng thái được phân quyền và có audit, không phải hệ quả phụ của phép đổi ngày.
+Do not allow changing the display time zone to move `Closed` back to `Active`. If policy allows reopening, that must be an authorized and audited state transition, not a side effect of date conversion.
 
-## 12. Kịch bản kiểm thử tình huống lạm dụng
+## 12. Abuse-case testing scenarios
 
-Bảng này mô tả yêu cầu kiểm thử cho một triển khai, không khẳng định đã chạy kiểm thử hệ thống cụ thể.
+This table describes test requirements for an implementation, not claims that any specific system has been tested.
 
-| Kịch bản | Điều phải xác minh |
+| Scenario | What Must Be Verified |
 |---|---|
-| Đổi múi giờ trình duyệt, hồ sơ hoặc header | Không thay chu kỳ hoặc hạn đã chốt |
-| Gửi một `zoneId` hợp lệ nhưng không thuộc chính sách đối tượng | Không được áp dụng để kéo dài quyền |
-| Đổi `campaignId` hoặc tenant trong body | Không vượt quyền theo đối tượng hoặc đọc nhầm chính sách |
-| Hai node có múi giờ mặc định khác nhau | Cùng thời điểm và cùng chính sách cho cùng quyết định |
-| Đúng mốc bắt đầu | Được tính vào khoảng nếu các điều kiện khác thỏa |
-| Đúng mốc kết thúc | Bị loại khỏi khoảng |
-| Trước/sau biên theo độ chính xác lưu trữ | Không sai do làm tròn hoặc cắt phần lẻ |
-| Một ngày có thay đổi offset | Biên theo lịch được tính đúng, không mặc định cộng 24 giờ |
-| Ngày hoặc giờ địa phương không tồn tại | Thực hiện đúng chính sách từ chối hoặc điều chỉnh |
-| Giờ địa phương có nhiều offset hợp lệ | Giải quyết tường minh, không tạo hai quyền lợi |
-| Hai request đồng thời với key khác nhau | Chỉ một quyền lợi theo ràng buộc chu kỳ |
-| Retry cùng ý định qua thời điểm nửa đêm | Trả kết quả cũ đúng quyền, không biến thành lần nhận mới |
-| Request đến trước hạn nhưng chờ xử lý lâu | Quyết định theo mốc được hợp đồng lựa chọn |
-| Client khai thời điểm gửi trong quá khứ | Không tự trở thành bằng chứng còn hạn |
-| Đổi chính sách giữa chu kỳ | Không nhận thêm quyền do đổi zone, version hoặc cycle |
-| Worker xử lý lặp và scheduler kích hoạt trùng | Chỉ một tác dụng phụ nghiệp vụ |
-| Hệ thống lệch đồng hồ hoặc một node dùng quy tắc vùng cũ | Phát hiện sai lệch và xử lý theo chính sách vận hành |
-| Cleanup hoặc cache hết hạn chậm | Không kéo dài hiệu lực thực tế |
+| Changing browser, profile, or header time zone | Does not alter the locked cycle or deadline |
+| Submitting a valid `zoneId` not belonging to the object's policy | Not applied to extend entitlement |
+| Tampering with `campaignId` or tenant in request body | Cannot bypass object authorization or read wrong policy |
+| Two nodes with different default time zones | Same instant and same policy yield the same decision |
+| Exact start milestone | Included in window if other conditions hold |
+| Exact end milestone | Excluded from window |
+| Before/after boundary at storage precision | No error from rounding or truncation |
+| Day with an offset transition | Calendar bounds calculated correctly, not blindly adding 24 hours |
+| Non-existent local date or time | Follows the defined rejection or adjustment policy |
+| Local time with multiple valid offsets | Resolved explicitly without creating two entitlements |
+| Two concurrent requests with different keys | Only one entitlement per cycle constraint |
+| Retry of same intent across midnight | Returns prior result per authorization, does not become a new claim |
+| Request arrives before deadline but waits long in queue | Decided using the contract-selected milestone |
+| Client declares a past send time | Does not automatically prove timeliness |
+| Policy changed mid-cycle | No extra claims from changing zone, version, or cycle |
+| Worker reprocessing and duplicate scheduler triggers | Only one business side effect |
+| Clock skew or a node using stale zone rules | Skew detected and handled per operational policy |
+| Delayed cleanup or cache expiration | Does not extend effective validity |
 
-Có thể cố định thời gian bằng `Clock.fixed` và truyền `ZoneId` tường minh trong bộ kiểm thử. Đối với gap và overlap, chọn dữ liệu phù hợp với bản quy tắc múi giờ của môi trường kiểm thử và ghi nhận giả định đó.
+Time can be pinned with `Clock.fixed` and explicit `ZoneId` passed in test suites. For gaps and overlaps, choose test fixtures matching the test environment's time-zone data version and document that assumption.
 
-Ngoài HTTP status, cần quan sát sổ quyền lợi, lần chuyển trạng thái và số tác dụng phụ đã commit. Một API trả lỗi đúng ở lần thứ hai vẫn có thể đã cấp quyền lợi hai lần trước khi trả lỗi.
+Beyond HTTP status, inspect the entitlement ledger, state transitions, and committed side effects. An API returning the right error on the second call may still have issued the entitlement twice before failing.
 
-## 13. Những bất biến cần giữ
+## 13. Invariants to preserve
 
-Một chính sách múi giờ phục vụ bảo mật nghiệp vụ phải giữ được các điều sau:
+A time zone policy supporting business logic security must uphold:
 
-- Thay đổi cách hiển thị không thay đổi quyền đã được cấp hoặc hạn đã chốt.
-- Người gọi không tự chọn lịch hoặc múi giờ để vượt điều kiện của đối tượng.
-- Cùng một chính sách và một thời điểm cho quyết định nhất quán giữa các thành phần.
-- Mỗi chu kỳ cấp tối đa quyền lợi đã quy định, kể cả khi có retry hoặc xử lý đồng thời.
-- Việc chuyển múi giờ và phiên bản không tạo quyền lợi bổ sung ngoài chính sách.
-- Hết hạn không bỏ qua kiểm tra trạng thái; còn hạn không thay thế kiểm tra quyền.
-- Quyết định có đủ bằng chứng để giải thích bằng thời điểm, vùng, chu kỳ và phiên bản đã dùng.
+- Display changes do not alter granted entitlements or locked deadlines.
+- Callers cannot choose schedules or time zones to bypass object rules.
+- The same policy and instant yield consistent decisions across components.
+- Each cycle grants at most the specified entitlement, even under retries or concurrency.
+- Time-zone and version transitions do not create extra entitlements outside policy.
+- Expiration does not bypass state checks; timeliness does not replace authorization checks.
+- Decisions carry enough evidence to be explained by the instant, zone, cycle, and version used.
 
-Cốt lõi là chọn **ai có quyền quyết định múi giờ**, **quy tắc lịch nào được áp dụng** và **thời điểm nào quyết định hiệu lực**, rồi lưu và thực thi các lựa chọn đó cùng bất biến nghiệp vụ. Việc chuyển đổi sang UTC là một phần của quá trình này.
+The core is deciding **who has authority to determine the time zone**, **which calendar rule applies**, and **which instant determines validity**, then storing and enforcing those choices alongside business invariants. Converting to UTC is only one part of this process.

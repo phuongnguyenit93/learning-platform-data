@@ -1,98 +1,98 @@
-# Trường hợp một ca sử dụng liên quan đến nhiều aggregate
+# When a Use Case Involves Multiple Aggregates
 
-Trong một hệ thống theo Domain-Driven Design (DDD), một ca sử dụng có thể cần đọc hoặc thay đổi nhiều aggregate. Ví dụ, xử lý một đơn hàng có thể liên quan đến `Order`, `InventoryItem`, `Payment` và `Customer`. Mỗi aggregate bảo vệ quy tắc và trạng thái thuộc trách nhiệm của nó, trong khi ca sử dụng cần phối hợp chúng để đạt mục tiêu của người dùng.
+In a Domain-Driven Design (DDD) system, a single use case may need to read or modify multiple aggregates. For example, processing an order may involve `Order`, `InventoryItem`, `Payment`, and `Customer`. Each aggregate protects the rules and state under its responsibility, while the use case coordinates them to achieve the user's goal.
 
-Đây là lúc cần phân biệt **ranh giới nhất quán của aggregate** với **ranh giới điều phối của use case**. Aggregate root bảo vệ invariant bên trong aggregate. Application layer điều phối các aggregate cần thiết, gọi repository để tải từng root và quyết định thứ tự thao tác. Nếu quy trình có thể kéo dài hoặc đi qua nhiều bounded context, domain event cùng process manager/saga giúp phối hợp các bước bất đồng bộ.
+This is where we must distinguish an **aggregate's consistency boundary** from a **use case's orchestration boundary**. The aggregate root protects invariants inside the aggregate. The application layer orchestrates the required aggregates, calls repositories to load each root, and determines the sequence of operations. If a workflow can be long-running or span multiple bounded contexts, domain events and a process manager/saga coordinate the asynchronous steps.
 
-Không nên gom mọi đối tượng vào một aggregate lớn chỉ vì chúng xuất hiện trong cùng một use case. Cũng không nên giả định mọi thao tác trên nhiều aggregate đều phải dùng một giao dịch cơ sở dữ liệu duy nhất. Cách phối hợp phụ thuộc vào yêu cầu nhất quán, quyền sở hữu nghiệp vụ, thời gian xử lý và ranh giới hệ thống.
+Do not bundle all objects into one large aggregate simply because they appear in the same use case. Nor should you assume every operation across multiple aggregates must use a single database transaction. How you coordinate depends on consistency requirements, business ownership, processing duration, and system boundaries.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Phân biệt use case, aggregate boundary và transaction boundary.
-- Giải thích vì sao application service thường điều phối nhiều aggregate root.
-- Tham chiếu aggregate khác bằng ID và truy cập qua repository tương ứng.
-- Chọn giữa một transaction cục bộ và quy trình nhất quán cuối cùng.
-- Dùng domain event, integration event và process manager/saga để điều phối quy trình kéo dài.
-- Thiết kế hành động bù, retry, timeout và idempotency.
-- Nhận biết khi nào nên xem xét lại ranh giới aggregate vì invariant liên tục phải được bảo vệ cùng nhau.
+- Distinguish use cases, aggregate boundaries, and transaction boundaries.
+- Explain why application services commonly coordinate multiple aggregate roots.
+- Reference other aggregates by ID and access them through their respective repositories.
+- Choose between a local transaction and an eventually consistent workflow.
+- Use domain events, integration events, and process managers/sagas to coordinate long-running workflows.
+- Design compensating actions, retries, timeouts, and idempotency.
+- Recognize when aggregate boundaries should be revisited because invariants continually require protection together.
 
-## 1. Một use case có thể đi qua nhiều aggregate
+## 1. A Use Case Can Span Multiple Aggregates
 
-Aggregate là ranh giới nhất quán của một nhóm entity và value object. Aggregate root là điểm truy cập bên ngoài để yêu cầu thay đổi nhóm đó. Một use case thì mô tả mục tiêu lớn hơn mà hệ thống cần hoàn thành.
+An aggregate is the consistency boundary of a group of entities and value objects. The aggregate root is the external entry point for requesting changes to that group. A use case describes a larger goal the system must accomplish.
 
-Ví dụ, khách hàng đặt một đơn có hai sản phẩm. Để xử lý, hệ thống có thể cần:
+For example, a customer places an order with two products. To fulfill it, the system may need to:
 
-- Kiểm tra khách hàng có được phép đặt hàng hay không.
-- Tạo aggregate `Order` và lưu các dòng hàng cùng giá tại thời điểm đặt.
-- Giữ số lượng trong một hoặc nhiều aggregate tồn kho.
-- Yêu cầu aggregate `Payment` cấp phép thanh toán.
-- Cập nhật trạng thái đơn khi các bước cần thiết hoàn tất.
-- Tạo yêu cầu giao hàng sau khi đơn được xác nhận.
+- Check whether the customer is permitted to place an order.
+- Create the `Order` aggregate and save lines with prices at placement time.
+- Reserve quantities in one or more inventory aggregates.
+- Request the `Payment` aggregate to authorize payment.
+- Update order status once required steps complete.
+- Create a shipping request once the order is confirmed.
 
-Mỗi phần có quy tắc riêng. `Order` bảo vệ vòng đời và dữ liệu đơn; `InventoryItem` bảo vệ số lượng khả dụng; `Payment` bảo vệ trạng thái và số tiền thanh toán. Một use case có thể phối hợp tất cả mà không làm chúng trở thành một aggregate duy nhất.
+Each part has its own rules. `Order` protects order lifecycle and data; `InventoryItem` protects available quantity; `Payment` protects payment status and amount. One use case can coordinate all of them without turning them into a single aggregate.
 
-### Ba tình huống cần phân biệt
+### Three Scenarios to Distinguish
 
-Một use case “liên quan đến nhiều aggregate” có thể mang một trong các dạng:
+A use case "involving multiple aggregates" can take one of the following forms:
 
-1. **Đọc nhiều aggregate:** màn hình chi tiết đơn cần thông tin đơn, hồ sơ khách hàng và trạng thái thanh toán. Không có thay đổi nghiệp vụ nào được thực hiện.
-2. **Thay đổi nhiều aggregate trong cùng một thao tác cục bộ:** một giao dịch trong cùng bounded context cập nhật đơn và giữ hàng trong cùng cơ sở dữ liệu.
-3. **Điều phối quy trình qua nhiều bước hoặc bounded context:** tạo đơn, chờ kho giữ hàng, chờ cổng thanh toán và tiếp tục khi nhận sự kiện.
+1. **Reading multiple aggregates:** an order detail screen needs order details, customer profile, and payment status. No business changes occur.
+2. **Updating multiple aggregates in a single local operation:** a transaction within the same bounded context updates an order and reserves stock in the same database.
+3. **Orchestrating a workflow across multiple steps or bounded contexts:** create an order, wait for warehouse reservation, wait for payment gateway, and continue as events arrive.
 
-Ba trường hợp này có yêu cầu nhất quán khác nhau. Đọc nhiều aggregate thường phù hợp với query/read model. Thay đổi cục bộ có thể dùng một transaction ngắn nếu thực sự cần. Quy trình kéo dài thường cần sự kiện và một cơ chế điều phối có trạng thái.
+These three cases have different consistency requirements. Reading multiple aggregates typically fits a query/read model. Local updates can use a short transaction if genuinely required. Long-running workflows generally require events and a stateful coordination mechanism.
 
-## 2. Aggregate bảo vệ invariant của chính nó
+## 2. Each Aggregate Protects Its Own Invariants
 
-Mỗi aggregate root phải bảo đảm các quy tắc cần luôn đúng trong ranh giới của aggregate. Ví dụ:
+Each aggregate root must guarantee rules that always hold inside its boundary. Examples:
 
-| Aggregate | Invariant có thể bảo vệ |
+| Aggregate | Invariants That Can Be Protected |
 | --- | --- |
-| `Order` | Đơn đã xác nhận không thể thêm dòng hàng; dòng hàng phải có số lượng hợp lệ; chỉ trạng thái cho phép mới có thể hủy. |
-| `InventoryItem` | Số lượng giữ không vượt số lượng có thể phân bổ theo chính sách; không thể giải phóng nhiều hơn số đã giữ. |
-| `Payment` | Không thể capture vượt số tiền được cấp phép; tổng hoàn tiền không vượt số đã thu. |
-| `CustomerAccount` | Tài khoản bị khóa không thể thực hiện những hành động bị chính sách cấm. |
+| `Order` | Confirmed orders cannot add lines; lines must have valid quantities; only allowed statuses can cancel. |
+| `InventoryItem` | Reserved quantity does not exceed allocatable quantity per policy; cannot release more than reserved. |
+| `Payment` | Cannot capture more than authorized amount; total refunds do not exceed captured amount. |
+| `CustomerAccount` | Blocked accounts cannot perform policy-prohibited actions. |
 
-Khi use case cần thay đổi một aggregate, nó tải root qua repository rồi gọi hành vi có ý nghĩa nghiệp vụ. Caller không nên lấy entity con từ aggregate này rồi sửa trực tiếp, cũng không nên tự đặt field trạng thái để bỏ qua invariant.
+When a use case needs to modify an aggregate, it loads the root through a repository and invokes business-meaningful behavior. Callers should not pull a child entity from an aggregate and mutate it directly, nor set status fields manually to bypass invariants.
 
-Ví dụ:
+Example:
 
 ```java
 Order order = orders.findById(orderId)
     .orElseThrow(() -> new OrderNotFoundException(orderId));
 
-order.confirm(); // Order tự kiểm tra điều kiện xác nhận
+order.confirm(); // Order validates confirmation conditions itself
 orders.save(order);
 ```
 
-Nếu cần giữ hàng, application tải `InventoryItem` qua `InventoryRepository` và gọi `reserve(...)`. `Order` không tự sửa số lượng tồn kho; `InventoryItem` không tự quyết định trạng thái đơn hàng.
+When stock reservation is needed, the application loads `InventoryItem` via `InventoryRepository` and invokes `reserve(...)`. `Order` does not mutate stock counts itself; `InventoryItem` does not decide order status itself.
 
-### Không biến aggregate thành một đồ thị object lớn
+### Do Not Turn an Aggregate Into a Giant Object Graph
 
-Một aggregate có thể tham chiếu aggregate khác bằng định danh. Ví dụ, `Order` giữ `CustomerId` hoặc `PaymentId` khi cần liên kết. Nó không nhất thiết giữ toàn bộ object `Customer` hoặc `Payment`.
+One aggregate can reference another aggregate by identifier. For instance, `Order` holds `CustomerId` or `PaymentId` when a link is needed. It does not need to hold the full `Customer` or `Payment` object.
 
-Việc dùng ID giúp mỗi aggregate có thể được tải và thay đổi theo ranh giới riêng. Nó cũng tránh một thao tác vô tình kéo cả đồ thị object lớn vào bộ nhớ và thay đổi nhiều phần không thuộc trách nhiệm của root hiện tại.
+Using IDs allows each aggregate to be loaded and updated within its own boundary. It also avoids a single operation accidentally pulling a huge object graph into memory and mutating parts outside the current root's responsibility.
 
-## 3. Application layer điều phối nhiều aggregate
+## 3. The Application Layer Coordinates Multiple Aggregates
 
-Application service hoặc command handler là nơi phù hợp để điều phối một use case cần nhiều aggregate. Nó hiểu mục tiêu của use case và thứ tự cần thực hiện, nhưng giao việc bảo vệ invariant cho từng aggregate.
+An application service or command handler is the right place to coordinate a use case spanning multiple aggregates. It understands the use case goal and required sequence, while delegating invariant protection to each aggregate.
 
-Một luồng điều phối thường gồm:
+An orchestration flow typically includes:
 
-1. Nhận command và xác định actor/use case.
-2. Tải từng aggregate root cần thiết qua repository.
-3. Gọi hành vi miền trên từng aggregate.
-4. Quyết định các thao tác cần cùng transaction hoặc có thể tách thành bước độc lập.
-5. Lưu các aggregate đã thay đổi.
-6. Ghi nhận domain event hoặc integration event cần công bố.
-7. Trả kết quả hoặc trạng thái xử lý cho caller.
+1. Receive a command and identify the actor/use case.
+2. Load each required aggregate root via its repository.
+3. Invoke domain behaviors on each aggregate.
+4. Decide which operations require the same transaction and which can be split into independent steps.
+5. Save modified aggregates.
+6. Record domain events or integration events to be published.
+7. Return the result or processing status to the caller.
 
-Application service không nên sao chép các quy tắc như “không giữ vượt tồn kho” hoặc “không capture vượt số tiền được cấp phép”. Nó gọi `inventory.reserve(...)` và `payment.capture(...)`, để mỗi aggregate tự kiểm tra điều kiện của mình.
+The application service should not duplicate rules like "never reserve beyond available stock" or "never capture beyond authorized amount." It invokes `inventory.reserve(...)` and `payment.capture(...)`, letting each aggregate enforce its own rules.
 
-### Ví dụ điều phối đồng bộ trong cùng bounded context
+### Example: Synchronous Coordination Within the Same Bounded Context
 
-Giả sử đơn và tồn kho thuộc cùng một bounded context, dùng cùng cơ sở dữ liệu và nghiệp vụ yêu cầu kết quả phân bổ phải nhất quán ngay trong thao tác. Một application service có thể tải cả hai aggregate và cập nhật chúng trong một transaction cục bộ:
+Suppose orders and inventory belong to the same bounded context, share the same database, and the business requires allocation results to be immediately consistent within the operation. An application service can load both aggregates and update them in one local transaction:
 
 ```java
 public final class AllocateOrderHandler {
@@ -120,29 +120,29 @@ public final class AllocateOrderHandler {
 }
 ```
 
-Đây là ví dụ minh họa. Các interface và kiểu dữ liệu được lược giản. Nếu bất kỳ `InventoryItem.reserve(...)` nào thất bại, transaction có thể rollback các cập nhật cục bộ đã thực hiện trước đó. `Order` và `InventoryItem` vẫn tự bảo vệ invariant của riêng mình.
+This is an illustrative example. Interfaces and data types are simplified. If any `InventoryItem.reserve(...)` fails, the transaction can roll back earlier local updates. `Order` and `InventoryItem` still protect their own invariants.
 
-Giao dịch trên có thể hợp lý khi các aggregate cùng bounded context, cùng transactional resource, số lượng aggregate được cập nhật có giới hạn và yêu cầu nghiệp vụ cần kết quả tức thời. Tuy nhiên, nếu một đơn có hàng trăm sản phẩm hoặc tồn kho nằm ở hệ thống khác, giao dịch lớn sẽ làm tăng thời gian giữ lock, tranh chấp và phụ thuộc triển khai.
+That transaction can be reasonable when aggregates share a bounded context and transactional resource, the number of updated aggregates is bounded, and the business demands an immediate result. However, if an order contains hundreds of items or inventory lives in another system, a large transaction increases lock duration, contention, and deployment coupling.
 
-### Một transaction trên nhiều aggregate có bị cấm không?
+### Is a Transaction Spanning Multiple Aggregates Forbidden?
 
-Không nên hiểu hướng dẫn “mỗi transaction thường chỉ sửa một aggregate” thành một luật kỹ thuật tuyệt đối. Đây là nguyên tắc thiết kế hữu ích để giữ aggregate nhỏ và giảm coupling. Một transaction cơ sở dữ liệu cục bộ có thể cập nhật nhiều aggregate khi nghiệp vụ thực sự cần tính nguyên tử và các đối tượng cùng nằm trong một ranh giới vận hành phù hợp.
+Do not turn the guideline "a transaction typically modifies only one aggregate" into an absolute technical law. It is a helpful design principle to keep aggregates small and reduce coupling. A local database transaction can update multiple aggregates when the business genuinely requires atomicity and the objects share a suitable operational boundary.
 
-Trước khi làm vậy, hãy hỏi:
+Before doing so, ask:
 
-- Có invariant nào thực sự cần được bảo vệ nguyên tử giữa các aggregate không?
-- Các aggregate có cùng bounded context và cùng transactional resource không?
-- Số aggregate và thời gian transaction có bị giới hạn không?
-- Có thể biểu diễn quy trình thành các bước độc lập với trạng thái chờ hay không?
-- Việc gom chúng vào một aggregate có làm ranh giới quá lớn hoặc tạo phụ thuộc không hợp lý không?
+- Is there an invariant that genuinely requires atomic protection across those aggregates?
+- Do the aggregates belong to the same bounded context and transactional resource?
+- Are the number of aggregates and transaction duration bounded?
+- Can the workflow be modeled as independent steps with waiting states instead?
+- Would merging them into one aggregate make boundaries too large or create unreasonable coupling?
 
-Nếu các thao tác thường xuyên cần rollback cùng nhau để bảo vệ một invariant, có thể ranh giới aggregate hiện tại chưa đúng. Nếu chỉ cần phối hợp theo quy trình và doanh nghiệp chấp nhận trạng thái trung gian, một workflow bất đồng bộ thường phù hợp hơn.
+If operations frequently need to roll back together to uphold an invariant, current aggregate boundaries may be wrong. If only workflow coordination is required and the business accepts intermediate states, an asynchronous workflow is usually more fitting.
 
-## 4. Tham chiếu và tải aggregate đúng cách
+## 4. Referencing and Loading Aggregates Properly
 
-### Repository tập trung vào aggregate root
+### Repositories Center on Aggregate Roots
 
-Repository thường được định nghĩa cho aggregate root, chẳng hạn `OrderRepository`, `InventoryRepository` và `PaymentRepository`. Application service dùng từng repository để tải root cần thiết.
+Repositories are normally defined per aggregate root, such as `OrderRepository`, `InventoryRepository`, and `PaymentRepository`. The application service uses each repository to load the needed root.
 
 ```java
 Order order = orderRepository.findById(orderId).orElseThrow();
@@ -150,31 +150,31 @@ InventoryItem stock = inventoryRepository.findByProductId(productId).orElseThrow
 Payment payment = paymentRepository.findById(paymentId).orElseThrow();
 ```
 
-Không nên tạo `OrderLineRepository` chỉ vì `OrderLine` được lưu ở một bảng riêng nếu `OrderLine` là entity nội bộ của aggregate `Order`. Việc thay đổi dòng hàng vẫn đi qua `Order` để bảo vệ invariant của đơn.
+Do not create `OrderLineRepository` merely because `OrderLine` is stored in a separate table if `OrderLine` is an internal entity of the `Order` aggregate. Modifying lines still goes through `Order` to protect order invariants.
 
-### Giữ tham chiếu đến aggregate khác bằng ID
+### Hold References to Other Aggregates by ID
 
-Nếu `Order` cần biết khách hàng nào đã đặt đơn, nó có thể giữ `CustomerId`. Khi use case cần thông tin hoặc hành vi của khách hàng, application tải `Customer` qua `CustomerRepository`.
+If `Order` needs to know which customer placed the order, it can hold `CustomerId`. When a use case needs customer info or behavior, the application loads `Customer` via `CustomerRepository`.
 
 ```java
 public final class Order {
     private final OrderId id;
     private final CustomerId customerId;
-    // Các thành phần nội bộ của Order
+    // Internal components of Order
 }
 ```
 
-Cách này làm rõ quan hệ và quyền sở hữu. `Order` không có quyền sửa trạng thái tài khoản khách hàng; `Customer` không có quyền thay đổi các dòng hàng của đơn.
+This clarifies relationships and ownership. `Order` has no authority to modify customer account state; `Customer` has no authority to modify order lines.
 
-### Không gọi repository từ bên trong aggregate
+### Do Not Call Repositories from Inside an Aggregate
 
-Aggregate nên hoạt động trên trạng thái và các đối tượng mà nó sở hữu. Nếu `Order.confirm()` tự gọi `InventoryRepository` hoặc `PaymentGateway`, mô hình miền bị gắn với hạ tầng và khó kiểm soát transaction.
+An aggregate should operate on state and objects it owns. If `Order.confirm()` calls `InventoryRepository` or `PaymentGateway` directly, the domain model becomes coupled to infrastructure and transactions become hard to manage.
 
-Application service tải các aggregate cần thiết và điều phối chúng. Nếu một quy tắc nghiệp vụ cần tính toán từ nhiều dữ liệu, có thể dùng domain service với các giá trị/đối tượng đã được cung cấp, nhưng việc tải và lưu aggregate vẫn thường thuộc application layer.
+The application service loads the required aggregates and coordinates them. If a business rule requires computing across multiple inputs, a domain service can be used with supplied values/objects, while loading and saving aggregates generally remains in the application layer.
 
-### Đọc dữ liệu nội bộ qua root và query model
+### Reading Internal Data via the Root and Query Models
 
-Nếu caller cần xem dòng hàng, root có thể trả snapshot hoặc view bất biến. Không nên trả một collection mutable hoặc entity con có thể sửa trực tiếp từ bên ngoài.
+If callers need to inspect order lines, the root can return immutable snapshots or views. Do not return mutable collections or child entities that callers can modify directly.
 
 ```java
 public List<OrderLineView> lineViews() {
@@ -186,52 +186,52 @@ public List<OrderLineView> lineViews() {
 }
 ```
 
-Với báo cáo hoặc màn hình cần kết hợp nhiều aggregate, query handler có thể đọc từ projection hoặc truy vấn chuyên biệt. Quy tắc “truy cập qua aggregate root” chủ yếu bảo vệ thay đổi và invariant của domain model; nó không có nghĩa mọi truy vấn đọc đều phải tải toàn bộ object graph qua root.
+For reports or screens combining multiple aggregates, query handlers can read from dedicated projections or queries. The rule "access through the aggregate root" primarily protects domain model mutations and invariants; it does not mean every read query must load an entire object graph through the root.
 
-## 5. Khi nào cần nhất quán ngay và khi nào chấp nhận nhất quán cuối cùng?
+## 5. When Is Immediate Consistency Needed vs. Eventual Consistency Acceptable?
 
-Quyết định quan trọng nhất khi use case chạm nhiều aggregate là mức độ nhất quán mà nghiệp vụ yêu cầu.
+The most important decision when a use case touches multiple aggregates is the level of consistency required by the business.
 
-### Nhất quán tức thời (strong/immediate consistency)
+### Strong / Immediate Consistency
 
-Một thay đổi cần được xem là hoàn tất chỉ khi tất cả dữ liệu liên quan được cập nhật thành công trong cùng một transaction cục bộ. Ví dụ, một thao tác nội bộ chuyển tiền giữa hai tài khoản trong cùng sổ cái có thể yêu cầu ghi nợ và ghi có cùng thành công hoặc cùng thất bại.
+A change is considered complete only when all related data is updated successfully within the same local transaction. For example, an internal transfer between two accounts in the same ledger may require debit and credit to succeed or fail together.
 
-Nếu hai aggregate `Account` phải luôn thỏa invariant tổng tiền được chuyển đi bằng tổng tiền nhận, đội cần xem xét kỹ ranh giới mô hình. Có thể dùng một aggregate quản lý giao dịch chuyển tiền hoặc một transaction cục bộ được thiết kế rõ. Không nên để hai cập nhật độc lập tạo ra trạng thái sai mà không có cơ chế bảo vệ.
+If two `Account` aggregates must always uphold the invariant that total debited equals total credited, the team needs to examine model boundaries carefully. A dedicated transfer-transaction aggregate or a clearly designed local transaction can be used. Do not let two independent updates produce invalid state without protection.
 
-### Nhất quán cuối cùng (eventual consistency)
+### Eventual Consistency
 
-Một số quy trình cho phép trạng thái trung gian trong một khoảng thời gian. Ví dụ, đơn đã được tiếp nhận nhưng đang chờ kho giữ hàng; sau đó mới chờ thanh toán và xác nhận. Trong thời gian này, giao diện có thể hiển thị `PENDING_ALLOCATION` hoặc `AWAITING_PAYMENT`.
+Some workflows tolerate intermediate states for a period of time. For example, an order has been accepted and is awaiting warehouse reservation; only afterward does it await payment and confirmation. Meanwhile, the UI can display `PENDING_ALLOCATION` or `AWAITING_PAYMENT`.
 
-Mỗi aggregate cập nhật trạng thái của chính nó trong transaction cục bộ. Khi thành công, nó phát event để phần khác tiếp tục. Các context hội tụ về trạng thái phù hợp sau khi các bước hoàn tất hoặc được xử lý bù.
+Each aggregate updates its own state in a local transaction. On success, it emits an event so other parts continue. Contexts converge to the appropriate state once steps complete or compensations run.
 
-### Bảng lựa chọn
+### Selection Table
 
-| Tiêu chí | Transaction cục bộ trên nhiều aggregate | Quy trình bất đồng bộ |
+| Criterion | Local Transaction Across Aggregates | Asynchronous Workflow |
 | --- | --- | --- |
-| Thời gian | Thường ngắn và hoàn tất trong một request | Có thể kéo dài từ vài giây đến nhiều phút hoặc hơn |
-| Phạm vi | Một transactional resource hoặc bounded context có thể kiểm soát | Có thể qua nhiều service, database hoặc đối tác |
-| Nhất quán | Nguyên tử trong transaction | Nhất quán cuối cùng, có trạng thái trung gian |
-| Xử lý lỗi | Rollback cục bộ khi transaction thất bại | Retry, timeout, compensation và can thiệp thủ công khi cần |
-| Độ phức tạp | Lock, contention và kích thước transaction | Điều phối trạng thái, idempotency, thứ tự event và quan sát vận hành |
-| Phù hợp khi | Cần cập nhật tức thời và phạm vi nhỏ | Quy trình dài hoặc có ranh giới phân tán |
+| Duration | Usually short, completing within one request | Can span seconds, minutes, or longer |
+| Scope | One controllable transactional resource or bounded context | Can cross multiple services, databases, or partners |
+| Consistency | Atomic within the transaction | Eventual consistency, with intermediate states |
+| Error handling | Local rollback when transaction fails | Retries, timeouts, compensation, manual intervention if needed |
+| Complexity | Locks, contention, transaction size | State coordination, idempotency, event ordering, operational observability |
+| Best fit when | Immediate updates needed in a small scope | Long workflows or distributed boundaries |
 
-Không có một lựa chọn đúng cho mọi hệ thống. Quyết định cần dựa trên ý nghĩa nghiệp vụ của trạng thái trung gian và hậu quả khi một bước chưa hoàn tất.
+There is no single right choice for every system. Decisions must be based on the business meaning of intermediate states and the consequences when a step has not yet completed.
 
-## 6. Phối hợp nhiều aggregate bằng domain event
+## 6. Coordinating Multiple Aggregates with Domain Events
 
-Domain event ghi nhận một sự thật đã xảy ra trong mô hình, ví dụ `OrderPlaced`, `StockReserved` hoặc `PaymentAuthorized`. Khi một aggregate hoàn thành hành vi, application có thể lưu aggregate và ghi nhận event cần công bố.
+A domain event records a fact that occurred in the model, such as `OrderPlaced`, `StockReserved`, or `PaymentAuthorized`. Once an aggregate completes a behavior, the application can save the aggregate and record events to publish.
 
-Một event giúp phần khác phản ứng mà không buộc aggregate phát sự kiện phải biết trực tiếp mọi consumer. Ví dụ, khi `OrderPlaced` xảy ra, quy trình có thể yêu cầu giữ hàng. Khi `StockReserved` xảy ra, quy trình tiếp tục sang bước thanh toán.
+Events allow other parts to react without forcing the emitting aggregate to know every consumer directly. For example, when `OrderPlaced` occurs, the workflow can request stock reservation. When `StockReserved` occurs, the workflow proceeds to payment.
 
-### Command và event có ý nghĩa khác nhau
+### Commands and Events Have Different Meanings
 
-- **Command:** yêu cầu một hành động, ví dụ `ReserveStock` hoặc `AuthorizePayment`.
-- **Domain event:** sự thật đã xảy ra bên trong một bounded context, ví dụ `StockReserved`.
-- **Integration event:** thông điệp được công bố qua ranh giới context/hệ thống để bên khác tiêu thụ, ví dụ `StockReservationCompleted`.
+- **Command:** requests an action, such as `ReserveStock` or `AuthorizePayment`.
+- **Domain event:** a fact that happened inside a bounded context, such as `StockReserved`.
+- **Integration event:** a message published across context/system boundaries for external consumption, such as `StockReservationCompleted`.
 
-Command có thể bị từ chối. Event mô tả điều đã xảy ra. Integration event là hợp đồng trao đổi nên cần schema, phiên bản và ngữ nghĩa rõ ràng; không nên tự động công bố mọi domain event nội bộ.
+A command can be rejected. An event describes what has already occurred. Integration events are exchange contracts requiring clear schemas, versioning, and semantics; do not automatically publish every internal domain event.
 
-### Ví dụ luồng sự kiện
+### Example Event Flow
 
 ```mermaid
 flowchart TD
@@ -248,15 +248,15 @@ flowchart TD
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ```
 
-Sơ đồ mô tả một luồng thành công được đơn giản hóa. Thực tế có thể có nhiều sản phẩm, nhiều yêu cầu giữ hàng, nhiều payment attempt và nhiều nhánh thất bại. Một đơn có thể cần chờ tất cả kết quả giữ hàng trước khi tiếp tục.
+The diagram depicts a simplified happy path. In practice there may be multiple products, multiple reservation requests, multiple payment attempts, and multiple failure branches. An order may need to wait for all reservation results before proceeding.
 
-## 7. Process manager và Saga cho quy trình kéo dài
+## 7. Process Managers and Sagas for Long-Running Workflows
 
-Khi một use case có nhiều bước bất đồng bộ, cần một thành phần theo dõi tiến trình và quyết định bước tiếp theo. Thành phần này thường được gọi là **process manager** hoặc được triển khai theo mẫu **Saga**.
+When a use case has multiple asynchronous steps, a component is needed to track progress and decide the next step. This component is often called a **process manager** or implemented following the **Saga** pattern.
 
-Process manager không thay thế aggregate nghiệp vụ. Nó giữ trạng thái của quy trình, nhận event, gửi command và điều phối bước tiếp theo. Các aggregate vẫn bảo vệ invariant của riêng chúng.
+A process manager does not replace business aggregates. It holds workflow state, receives events, dispatches commands, and orchestrates the next step. Aggregates still protect their own invariants.
 
-Ví dụ, quy trình đặt hàng có thể theo dõi:
+For example, an ordering workflow can track:
 
 ```text
 OrderPlaced
@@ -272,162 +272,162 @@ OrderPlaced
             -> RejectOrder
 ```
 
-Nếu thanh toán thất bại sau khi kho đã giữ hàng, hệ thống gửi `ReleaseStock` để giải phóng phần đã giữ và cập nhật đơn sang trạng thái phù hợp.
+If payment fails after inventory has reserved stock, the system sends `ReleaseStock` to release the reservation and transitions the order to the appropriate status.
 
-### Saga không phải transaction phân tán
+### A Saga Is Not a Distributed Transaction
 
-Saga chia một quy trình lớn thành nhiều transaction cục bộ. Mỗi bước commit trong aggregate/context sở hữu nó và phát event để kích hoạt bước tiếp theo. Nếu một bước thất bại, saga thực hiện các hành động bù đã được định nghĩa.
+A saga breaks one large process into multiple local transactions. Each step commits inside the aggregate/context owning it and emits events to trigger the next step. If a step fails, the saga runs defined compensating actions.
 
-Hành động bù không phải rollback thời gian. Ví dụ, nếu kho đã giữ hàng rồi, `ReleaseStock` là một hành động nghiệp vụ mới để giải phóng hàng. Nếu payment đã capture, có thể cần `RefundPayment`, vốn không giống việc xóa giao dịch capture khỏi lịch sử.
+Compensation is not rewinding time. For instance, if inventory has already reserved stock, `ReleaseStock` is a new business action to free the stock. If payment has already been captured, `RefundPayment` may be needed—which is not the same as erasing the capture transaction from history.
 
-### Process manager cần lưu trạng thái
+### A Process Manager Needs to Persist State
 
-Một quy trình kéo dài có thể cần nhớ:
+A long-running workflow may need to remember:
 
-- `orderId` và các ID liên quan.
-- Những bước đã hoàn thành.
-- Những bước đang chờ.
-- Những lần thử và thời điểm timeout.
-- Hành động bù nào đã được thực hiện.
-- Kết quả cuối cùng hoặc trạng thái cần người vận hành can thiệp.
+- `orderId` and related IDs.
+- Which steps have completed.
+- Which steps are pending.
+- Attempts and timeout timestamps.
+- Which compensating actions have been executed.
+- The final outcome or a status requiring operator intervention.
 
-Trạng thái này có thể được lưu trong một process manager record hoặc một aggregate riêng nếu nó có vòng đời và invariant đáng kể. Không nên nhồi trạng thái điều phối vào `Order` nếu nó không thuộc trách nhiệm của đơn hàng.
+This state can be stored in a process manager record or its own aggregate if it has a significant lifecycle and invariants. Do not cram orchestration state into `Order` if it does not belong to the order's responsibilities.
 
-### Khi nào dùng process manager?
+### When to Use a Process Manager?
 
-Với một luồng ngắn, chỉ có một hoặc hai event và không cần nhớ trạng thái phức tạp, một event handler có thể đủ. Khi quy trình có nhiều nhánh, timeout, retry, nhiều aggregate và hành động bù, process manager giúp biểu diễn tiến trình rõ ràng hơn.
+For a short flow involving only one or two events without complex state tracking, an event handler may suffice. When a workflow has multiple branches, timeouts, retries, multiple aggregates, and compensating actions, a process manager makes progress explicit.
 
-## 8. Thiết kế hành động bù và xử lý thất bại
+## 8. Designing Compensating Actions and Failure Handling
 
-Trong quy trình bất đồng bộ, không thể giả định mọi bước đều thành công. Cần mô hình hóa kết quả thất bại như một phần bình thường của nghiệp vụ.
+In asynchronous workflows, you cannot assume every step succeeds. Failure outcomes must be modeled as a normal part of the business.
 
-Ví dụ:
+Example:
 
-| Bước | Thành công | Thất bại hoặc timeout | Hành động tiếp theo có thể có |
+| Step | Success | Failure or Timeout | Possible Next Actions |
 | --- | --- | --- | --- |
-| Giữ hàng | `StockReserved` | `StockReservationRejected` hoặc không có phản hồi | Từ chối đơn hoặc thử lại theo chính sách. |
-| Cấp phép thanh toán | `PaymentAuthorized` | `PaymentRejected` hoặc timeout | Giải phóng hàng; kiểm tra trạng thái giao dịch trước khi thử lại. |
-| Xác nhận đơn | `OrderConfirmed` | Đơn không còn ở trạng thái phù hợp | Đưa quy trình vào trạng thái cần rà soát hoặc thực hiện bù theo chính sách. |
-| Tạo shipment | `ShipmentCreated` | Nhà vận chuyển không nhận yêu cầu | Thử lại hoặc chọn nhà vận chuyển khác nếu nghiệp vụ cho phép. |
+| Stock reservation | `StockReserved` | `StockReservationRejected` or no response | Reject order or retry per policy. |
+| Payment authorization | `PaymentAuthorized` | `PaymentRejected` or timeout | Release stock; check transaction status before retrying. |
+| Order confirmation | `OrderConfirmed` | Order no longer in valid state | Move workflow to review-needed state or run policy-based compensation. |
+| Shipment creation | `ShipmentCreated` | Carrier rejects request | Retry or choose another carrier if business permits. |
 
-### Bù trừ phải dựa trên trạng thái thực tế
+### Compensation Must Be Based on Actual State
 
-Không gửi `ReleaseStock` nếu chưa biết kho đã giữ hàng hay chưa. Không hoàn tiền nếu payment chỉ mới được authorize mà chưa capture. Mỗi hành động bù cần tham chiếu đến kết quả bước trước và được thiết kế sao cho an toàn khi nhận lặp.
+Do not send `ReleaseStock` if it is unknown whether inventory actually reserved stock. Do not refund if payment was only authorized and never captured. Every compensating action must reference the prior step's outcome and be designed safely for duplicate delivery.
 
-### Timeout không đồng nghĩa thất bại
+### Timeouts Do Not Equal Failure
 
-Một request timeout có thể do hệ thống đích đã xử lý nhưng phản hồi bị mất. Trước khi gửi lại command có tác động tài chính hoặc tồn kho, cần tra cứu trạng thái hoặc dùng idempotency key để tránh tạo tác động hai lần.
+A request timeout may happen because the target system processed the request but the response was lost. Before resending a command with financial or inventory side effects, query status or use an idempotency key to avoid applying the effect twice.
 
-### Có trạng thái cần con người xử lý
+### Account for States Requiring Human Intervention
 
-Không phải mọi lỗi đều có thể tự động retry hoặc bù. Ví dụ, dữ liệu đối tác không nhất quán hoặc payment ở trạng thái không xác định có thể cần nhân viên vận hành kiểm tra. Mô hình quy trình nên có trạng thái `MANUAL_REVIEW` hoặc tương đương nếu nghiệp vụ yêu cầu.
+Not every failure can be automatically retried or compensated. For example, inconsistent partner data or an unknown payment status may require operations staff review. Workflow models should include a `MANUAL_REVIEW` state or equivalent if business rules require it.
 
-## 9. Idempotency, thứ tự sự kiện và độ tin cậy
+## 9. Idempotency, Event Ordering, and Reliability
 
-Khi các aggregate phối hợp bất đồng bộ, một event có thể được gửi lại, đến trễ hoặc đến sai thứ tự. Hệ thống cần thiết kế cho những tình huống đó.
+When aggregates coordinate asynchronously, an event can be redelivered, delayed, or arrive out of order. Systems must be designed for those situations.
 
 ### Idempotency
 
-Một command hoặc event handler là idempotent nếu xử lý cùng một yêu cầu nhiều lần không tạo ra tác động nghiệp vụ lặp ngoài ý muốn.
+A command or event handler is idempotent if processing the same request multiple times produces no unintended duplicate business effect.
 
-Ví dụ, `ReserveStock` có thể mang `reservationId` duy nhất. Nếu nhận lại cùng command, `InventoryItem` hoặc reservation store nhận diện thao tác đã xử lý và trả lại kết quả cũ thay vì giữ hàng lần thứ hai.
+For example, `ReserveStock` can carry a unique `reservationId`. If the same command arrives again, `InventoryItem` or the reservation store recognizes the already-processed operation and returns the prior outcome instead of reserving stock a second time.
 
-### Outbox và Inbox
+### Outbox and Inbox
 
-**Transactional Outbox** giúp ghi thay đổi aggregate và thông điệp cần phát trong cùng transaction cục bộ. Một publisher riêng gửi thông điệp sau commit. Cơ chế này giảm rủi ro dữ liệu đã commit nhưng event bị mất.
+**Transactional Outbox** writes aggregate changes and outbound messages within the same local transaction. A separate publisher sends messages after commit. This mechanism reduces the risk of committed data with lost events.
 
-**Inbox/deduplication** giúp consumer lưu dấu event đã xử lý hoặc command đã tiếp nhận để loại bỏ tác động lặp. Việc ghi dấu và cập nhật aggregate nên được thiết kế nhất quán trong transaction của consumer.
+**Inbox/deduplication** lets consumers record processed events or accepted commands to discard duplicate effects. Recording that marker and updating the aggregate should be designed consistently inside the consumer's transaction.
 
-Outbox không bảo đảm broker chỉ nhận đúng một lần. Publisher có thể gửi lại nếu không biết lần gửi trước đã thành công hay chưa; vì vậy consumer vẫn cần idempotency.
+Outbox does not guarantee the broker receives messages exactly once. The publisher can resend if it is uncertain whether a prior send succeeded; therefore consumers still need idempotency.
 
-### Thứ tự sự kiện và phiên bản aggregate
+### Event Ordering and Aggregate Versions
 
-Nếu `OrderConfirmed` đến trước `StockReserved` do sự kiện bị trễ hoặc xử lý song song, consumer không nên mặc định thứ tự nhận là thứ tự nghiệp vụ. Có thể dùng sequence/version, trạng thái quy trình và điều kiện chuyển tiếp để phát hiện sự kiện cũ hoặc chưa đủ điều kiện.
+If `OrderConfirmed` arrives before `StockReserved` due to event delay or parallel processing, consumers must not assume arrival order equals business order. Sequences/versions, workflow states, and transition guards can detect stale or premature events.
 
-Không nên áp dụng quy tắc “bỏ mọi event có timestamp cũ” một cách đơn giản nếu timestamp giữa các máy không đồng bộ. Dùng định danh, version hoặc sequence được cấp trong phạm vi có thẩm quyền phù hợp hơn.
+Do not apply a naive rule like "drop any event with an older timestamp" if clocks across machines are unsynchronized. Use identifiers, versions, or sequences issued within an authoritative scope instead.
 
-### Retry có giới hạn
+### Bounded Retries
 
-Retry nên có giới hạn, khoảng chờ tăng dần và phân loại lỗi có thể thử lại. Lỗi dữ liệu không hợp lệ thường không tự biến mất nếu retry liên tục. Sau số lần thử nhất định, thông điệp có thể được đưa vào dead-letter queue hoặc hàng đợi cần rà soát, kèm cảnh báo và khả năng xử lý lại có kiểm soát.
+Retries should have limits, exponential backoff, and classification of retryable errors. Invalid-data errors generally do not vanish on repeated retries. After a fixed number of attempts, messages can route to a dead-letter queue or review queue with alerts and controlled reprocessing.
 
-## 10. Cập nhật đồng thời và tranh chấp giữa aggregate
+## 10. Concurrent Updates and Contention Between Aggregates
 
-Hai use case có thể cùng cố giữ số lượng của một `InventoryItem`. Mỗi request riêng lẻ có thể đọc thấy còn đủ hàng, nhưng nếu không có kiểm soát đồng thời thì tổng lượng giữ có thể vượt số lượng khả dụng.
+Two use cases may try to reserve quantity on the same `InventoryItem` concurrently. Each individual request may read sufficient stock, yet without concurrency control, total reserved can exceed available quantity.
 
-Aggregate `InventoryItem` cần bảo vệ invariant trong hành vi `reserve(...)`, còn persistence phải bảo vệ cập nhật đồng thời bằng optimistic locking, version hoặc cơ chế atomic update phù hợp. Khi phát hiện xung đột, application có thể tải lại và thử lại nếu thao tác vẫn hợp lệ.
+The `InventoryItem` aggregate must protect invariants in `reserve(...)`, while persistence must protect concurrent updates using optimistic locking, versioning, or an appropriate atomic update mechanism. When conflicts occur, the application can reload and retry if the operation remains valid.
 
-Với quy trình bất đồng bộ, lệnh giữ hàng nên được xử lý tại nơi sở hữu tồn kho. Không để nhiều context tự đọc một bản sao tồn kho rồi cùng kết luận rằng hàng còn đủ. Bản sao đọc có thể phục vụ hiển thị, nhưng quyết định giữ hàng phải do aggregate có thẩm quyền thực hiện.
+In asynchronous workflows, reservation commands should be processed where inventory is owned. Do not let multiple contexts read a stock replica and independently conclude stock is sufficient. Replicas can serve display needs, while reservation decisions must be made by the authoritative aggregate.
 
-## 11. Đọc nhiều aggregate: dùng query/read model phù hợp
+## 11. Reading Multiple Aggregates: Use Appropriate Query/Read Models
 
-Một use case đọc có thể cần kết hợp dữ liệu từ nhiều aggregate mà không cần gọi từng root rồi tải toàn bộ object graph.
+A read use case may need to combine data from multiple aggregates without loading each root and pulling full object graphs.
 
-Ví dụ màn hình đơn hàng có thể hiển thị:
+For example, an order screen might display:
 
-- Thông tin và dòng hàng từ `Order`.
-- Tên hiển thị từ hồ sơ khách hàng.
-- Trạng thái thanh toán từ `Payment`.
-- Trạng thái giao hàng từ `Shipment`.
+- Details and order lines from `Order`.
+- Display name from the customer profile.
+- Payment status from `Payment`.
+- Shipping status from `Shipment`.
 
-Query handler có thể dùng projection hoặc read model kết hợp các dữ liệu cần thiết. Read model có thể được cập nhật đồng bộ từ database hoặc bất đồng bộ từ integration event, tùy yêu cầu.
+A query handler can use a projection or read model combining the needed data. Read models can be updated synchronously from the database or asynchronously from integration events, depending on requirements.
 
-Nếu read model cập nhật bất đồng bộ, giao diện cần hiểu dữ liệu có thể trễ. Không dùng projection có độ trễ để đưa ra quyết định cần dữ liệu có thẩm quyền tức thời nếu chưa có cơ chế xác nhận.
+If a read model updates asynchronously, the UI must understand data may lag. Do not use a lagging projection for decisions requiring immediate authoritative data without a verification step.
 
-Tách query khỏi command giúp tránh tải aggregate chỉ để đọc. Nhưng khi thay đổi trạng thái, application vẫn phải tải aggregate root và gọi hành vi miền để bảo vệ invariant.
+Separating queries from commands avoids loading aggregates solely for reading. When mutating state, however, the application must still load the aggregate root and invoke domain behavior to protect invariants.
 
-## 12. Khi nào nên xem xét lại ranh giới aggregate?
+## 12. When Should Aggregate Boundaries Be Reconsidered?
 
-Nếu nhiều use case liên tục phải tải và cập nhật cùng một nhóm aggregate trong một transaction, đó có thể là dấu hiệu ranh giới aggregate chưa phù hợp. Tuy nhiên, không nên gộp chúng chỉ vì tiện gọi hàm.
+If multiple use cases continually need to load and update the same group of aggregates in one transaction, that can signal misaligned aggregate boundaries. Even so, do not merge them purely for function-call convenience.
 
-Hãy kiểm tra:
+Check:
 
-- Có invariant nào thực sự phải luôn đúng trên toàn bộ các đối tượng đó không?
-- Những thay đổi có cần xảy ra nguyên tử theo quy tắc nghiệp vụ không?
-- Các đối tượng có cùng vòng đời và quyền sở hữu không?
-- Có thể chấp nhận trạng thái trung gian và phối hợp bằng event không?
-- Aggregate lớn hơn có làm tăng tranh chấp, tải dữ liệu và tần suất thay đổi không?
+- Is there an invariant that must genuinely hold true across all of those objects?
+- Must changes happen atomically according to business rules?
+- Do the objects share the same lifecycle and ownership?
+- Can intermediate states and event-based coordination be accepted?
+- Would a larger aggregate increase contention, data loading, and rate of change?
 
-Nếu các đối tượng phải được thay đổi cùng nhau để bảo vệ một invariant cốt lõi, có thể chúng nên nằm trong cùng aggregate. Nếu chúng có quy tắc, vòng đời và chủ sở hữu riêng, hãy giữ ranh giới và dùng quy trình phối hợp.
+If the objects must mutate together to protect a core invariant, they may belong in the same aggregate. If they have separate rules, lifecycles, and owners, preserve boundaries and use a coordination workflow.
 
-### Không nhầm quan hệ dữ liệu với aggregate boundary
+### Do Not Confuse Data Relationships with Aggregate Boundaries
 
-Hai bảng có khóa ngoại hoặc hai entity xuất hiện cùng một màn hình không có nghĩa chúng thuộc cùng aggregate. Ranh giới aggregate được quyết định bởi invariant và consistency requirement, không phải sơ đồ quan hệ cơ sở dữ liệu.
+Two tables linked by a foreign key or two entities appearing on the same screen do not mean they belong to the same aggregate. Aggregate boundaries are decided by invariants and consistency requirements, not database ER diagrams.
 
-### Không dùng một aggregate khổng lồ để tránh điều phối
+### Do Not Use One Giant Aggregate to Avoid Orchestration
 
-Gộp `Order`, `Inventory`, `Payment` và `Shipment` vào một aggregate có thể làm một thao tác phải tải nhiều dữ liệu, khóa quá rộng và tạo phụ thuộc giữa các nhóm. Nó cũng không giải quyết được giao tiếp với hệ thống ngoài hoặc quy trình kéo dài. Điều phối rõ ràng thường dễ thay đổi hơn một aggregate bao trùm nhiều vòng đời độc lập.
+Merging `Order`, `Inventory`, `Payment`, and `Shipment` into one aggregate forces one operation to load massive data, take wide locks, and couple teams together. Nor does it solve communicating with external systems or long-running workflows. Explicit orchestration is usually easier to evolve than one aggregate spanning independent lifecycles.
 
-## 13. Ví dụ xuyên suốt: quy trình đặt hàng qua nhiều aggregate
+## 13. End-to-End Example: Ordering Workflow Across Multiple Aggregates
 
-Giả sử khách hàng đặt một đơn gồm nhiều sản phẩm. Quy trình cần giữ hàng, cấp phép thanh toán rồi xác nhận đơn. Tồn kho và thanh toán có thể là các bounded context riêng.
+Suppose a customer places an order containing multiple products. The workflow must reserve stock, authorize payment, and confirm the order. Inventory and payment may be separate bounded contexts.
 
-### Các aggregate và trách nhiệm
+### Aggregates and Responsibilities
 
-| Aggregate | Trách nhiệm | Hành vi tiêu biểu |
+| Aggregate | Responsibility | Representative Behaviors |
 | --- | --- | --- |
-| `Order` | Lưu yêu cầu mua, dòng hàng, giá tại thời điểm đặt và trạng thái đơn | `place()`, `confirm()`, `reject()`, `cancel()` |
-| `InventoryItem` hoặc `StockReservation` | Bảo vệ số lượng có thể phân bổ và trạng thái giữ hàng | `reserve()`, `release()` |
-| `Payment` | Theo dõi ủy quyền, thu tiền và hoàn tiền | `authorize()`, `capture()`, `voidAuthorization()`, `refund()` |
-| Process manager | Theo dõi tiến trình đặt hàng qua các bước và quyết định command tiếp theo | `onOrderPlaced()`, `onStockReserved()`, `onPaymentRejected()` |
+| `Order` | Stores purchase request, lines, prices at placement, and order status | `place()`, `confirm()`, `reject()`, `cancel()` |
+| `InventoryItem` or `StockReservation` | Protects allocatable quantities and reservation status | `reserve()`, `release()` |
+| `Payment` | Tracks authorization, capture, and refunds | `authorize()`, `capture()`, `voidAuthorization()`, `refund()` |
+| Process manager | Tracks order progress across steps and decides next commands | `onOrderPlaced()`, `onStockReserved()`, `onPaymentRejected()` |
 
-### Luồng thành công
+### Happy Path
 
-1. Application nhận `PlaceOrder` và tạo/lưu `Order` ở trạng thái `PENDING_ALLOCATION`.
-2. `OrderPlaced` được ghi vào outbox trong transaction của đơn.
-3. Process manager nhận event và gửi `ReserveStock` cho Tồn kho.
-4. Tồn kho tải aggregate sở hữu từng mặt hàng, kiểm tra số lượng và ghi nhận reservation. Khi thành công, nó phát `StockReserved`.
-5. Process manager chờ kết quả của tất cả reservation cần thiết. Khi đủ hàng, nó gửi `AuthorizePayment`.
-6. Payment xử lý và phát `PaymentAuthorized` nếu thành công.
-7. Process manager gửi `ConfirmOrder`; aggregate `Order` kiểm tra trạng thái và chuyển sang `CONFIRMED`.
-8. Quy trình hoàn tất và có thể phát `OrderConfirmed` để kích hoạt bước giao hàng.
+1. Application receives `PlaceOrder` and creates/saves `Order` in `PENDING_ALLOCATION`.
+2. `OrderPlaced` is written to the outbox within the order's transaction.
+3. Process manager receives the event and sends `ReserveStock` to Inventory.
+4. Inventory loads aggregates owning each item, checks quantities, and records reservations. On success, it emits `StockReserved`.
+5. Process manager waits for results of all required reservations. Once stock is secured, it sends `AuthorizePayment`.
+6. Payment processes and emits `PaymentAuthorized` on success.
+7. Process manager sends `ConfirmOrder`; `Order` aggregate checks status and transitions to `CONFIRMED`.
+8. The workflow finishes and can emit `OrderConfirmed` to trigger fulfillment.
 
-### Luồng thất bại
+### Failure Paths
 
-Nếu một sản phẩm không đủ hàng, Tồn kho phát `StockReservationRejected`. Process manager có thể yêu cầu giải phóng những reservation đã thành công, sau đó gửi `RejectOrder` hoặc đưa đơn vào trạng thái chờ nhân viên xử lý tùy chính sách.
+If a product lacks sufficient stock, Inventory emits `StockReservationRejected`. The process manager can request releasing any reservations that succeeded, then issue `RejectOrder` or move the order to a staff-review status per policy.
 
-Nếu thanh toán bị từ chối sau khi đã giữ hàng, process manager gửi `ReleaseStock` cho các reservation đã tạo và yêu cầu đơn chuyển sang `PAYMENT_REJECTED` hoặc trạng thái tương ứng. Nếu request thanh toán timeout, cần tra cứu trạng thái hoặc dùng idempotency key trước khi quyết định thử lại hay bù trừ.
+If payment is declined after stock was reserved, the process manager sends `ReleaseStock` for created reservations and asks the order to transition to `PAYMENT_REJECTED` or an equivalent status. If the payment request times out, query status or use an idempotency key before deciding whether to retry or compensate.
 
-### Sơ đồ quy trình
+### Workflow Diagram
 
 ```mermaid
 flowchart TD
@@ -436,99 +436,99 @@ flowchart TD
     C((OrderPlaced))
     D[Process manager]
     E[ReserveStock]
-    F{Tất cả hàng đã giữ?}
+    F{All items reserved?}
     G[AuthorizePayment]
-    H{Thanh toán được cấp phép?}
+    H{Payment authorized?}
     I[ConfirmOrder]
     J((OrderConfirmed))
     K[ReleaseStock]
     L[RejectOrder / ManualReview]
     A --> B --> C --> D --> E --> F
-    F -->|Có| G --> H
-    H -->|Có| I --> J
-    F -->|Không| K --> L
-    H -->|Không| K --> L
+    F -->|Yes| G --> H
+    H -->|Yes| I --> J
+    F -->|No| K --> L
+    H -->|No| K --> L
 ```
 
-Sơ đồ rút gọn bỏ qua một số chi tiết như nhiều reservation, timeout, retry và kết quả không xác định. Trong triển khai thật, process manager cần lưu tiến trình và đảm bảo mỗi event chỉ làm thay đổi trạng thái một cách an toàn.
+This simplified diagram omits details such as multiple reservations, timeouts, retries, and unknown outcomes. In real implementations, the process manager must persist progress and ensure each event mutates state safely.
 
-### Trạng thái trung gian phải có ý nghĩa nghiệp vụ
+### Intermediate States Must Carry Business Meaning
 
-Trong lúc quy trình chạy, đơn có thể ở `PENDING_ALLOCATION`, `AWAITING_PAYMENT` hoặc `REQUIRES_REVIEW`. Những trạng thái này không nhất thiết là lỗi; chúng phản ánh quy trình chưa hoàn tất. Đội cần xác định người dùng được phép làm gì trong từng trạng thái, thời gian chờ tối đa và cách giải quyết khi quy trình bị treo.
+While the workflow runs, an order can sit in `PENDING_ALLOCATION`, `AWAITING_PAYMENT`, or `REQUIRES_REVIEW`. These states are not necessarily errors; they reflect an incomplete workflow. Teams must define what users are allowed to do in each state, maximum wait times, and how stuck workflows are resolved.
 
-Không nên hiển thị `CONFIRMED` ngay khi mới nhận yêu cầu nếu hàng chưa được giữ hoặc điều kiện thanh toán chưa thỏa mãn theo chính sách. Tên trạng thái phải phản ánh đúng sự thật đã xảy ra.
+Do not show `CONFIRMED` right upon receiving a request if stock is not yet reserved or payment conditions are not yet satisfied per policy. State names must accurately reflect facts that have happened.
 
-## 14. Kiểm thử use case nhiều aggregate
+## 14. Testing Multi-Aggregate Use Cases
 
-Kiểm thử cần bao phủ cả hành vi của từng aggregate và quá trình phối hợp giữa chúng.
+Tests must cover both individual aggregate behaviors and the coordination between them.
 
-- **Aggregate unit test:** kiểm tra invariant của `Order`, `InventoryItem`, `Payment` độc lập.
-- **Application test:** kiểm tra use case tải đúng root, gọi đúng hành vi và lưu kết quả theo thứ tự cần thiết.
-- **Process manager test:** kiểm tra event đầu vào tạo command tiếp theo, trạng thái chờ, nhánh thất bại, timeout và compensation.
-- **Integration test:** kiểm tra transaction, outbox/inbox, serialization, broker và repository adapter.
-- **Concurrency test:** kiểm tra hai yêu cầu giữ hàng đồng thời không làm vượt tồn kho.
-- **Contract test:** kiểm tra integration event và consumer tương thích với schema đã công bố.
+- **Aggregate unit tests:** verify invariants of `Order`, `InventoryItem`, and `Payment` independently.
+- **Application tests:** verify use cases load the right roots, invoke the right behaviors, and persist results in the required order.
+- **Process manager tests:** verify incoming events produce subsequent commands, waiting states, failure branches, timeouts, and compensation.
+- **Integration tests:** verify transactions, outbox/inbox, serialization, brokers, and repository adapters.
+- **Concurrency tests:** verify two concurrent reservation requests cannot oversell inventory.
+- **Contract tests:** verify integration events and consumers match published schemas.
 
-Một số tình huống quan trọng:
+Important scenarios:
 
-1. Giữ hàng thành công và thanh toán thành công.
-2. Một trong nhiều sản phẩm không đủ hàng.
-3. Giữ hàng thành công một phần rồi một bước khác thất bại.
-4. Thanh toán bị từ chối.
-5. Thanh toán timeout nhưng phía cổng đã xử lý thành công.
-6. Event được gửi lặp hoặc đến sai thứ tự.
-7. Consumer lỗi sau khi đã nhận message nhưng trước khi commit.
-8. Hai đơn cùng giữ một lượng tồn kho cuối cùng.
-9. Process manager khởi động lại giữa quy trình.
-10. Hành động bù thất bại và cần retry hoặc người vận hành can thiệp.
+1. Stock reservation succeeds and payment succeeds.
+2. One of several products has insufficient stock.
+3. Reservation succeeds partially and another step fails.
+4. Payment is declined.
+5. Payment times out while the gateway processed it successfully.
+6. Events are redelivered or arrive out of order.
+7. Consumer crashes after receiving a message but before committing.
+8. Two orders compete to reserve the last remaining stock.
+9. Process manager restarts mid-workflow.
+10. A compensating action fails and needs retry or operator intervention.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Gộp mọi aggregate vào một aggregate lớn:** làm ranh giới nhất quán quá rộng và tăng coupling.
-- **Để một aggregate sửa aggregate khác trực tiếp:** bỏ qua quyền sở hữu và invariant của root kia.
-- **Để aggregate gọi repository hoặc API bên ngoài:** trộn domain model với điều phối và hạ tầng.
-- **Cho rằng mọi use case phải dùng một transaction:** không phù hợp với quy trình dài hoặc hệ thống phân tán.
-- **Cho rằng mỗi transaction chỉ được phép sửa đúng một aggregate trong mọi trường hợp:** biến một hướng dẫn thiết kế thành luật cứng và có thể tạo độ phức tạp không cần thiết.
-- **Dùng event thay cho command:** event mô tả điều đã xảy ra, không phải yêu cầu hành động.
-- **Coi compensation là rollback:** hành động bù là một hành động nghiệp vụ mới, có thể thất bại và cần theo dõi.
-- **Không idempotent:** event hoặc command gửi lại tạo giữ hàng, thu tiền hoặc hoàn tiền nhiều lần.
-- **Coi timeout là thất bại chắc chắn:** có thể lặp một thao tác đã thành công ở hệ thống đích.
-- **Dùng read model trễ cho quyết định cần dữ liệu tức thời:** có thể ra quyết định dựa trên trạng thái cũ.
-- **Không có trạng thái trung gian:** giao diện và vận hành không biết quy trình đang chờ hay bị kẹt.
-- **Không kiểm thử nhánh thất bại và cạnh tranh:** luồng thành công chạy được nhưng hệ thống sai khi tải hoặc lỗi mạng.
+- **Merging every aggregate into one large aggregate:** makes consistency boundaries too wide and increases coupling.
+- **Letting one aggregate modify another aggregate directly:** bypasses the other root's ownership and invariants.
+- **Letting aggregates call repositories or external APIs:** mixes the domain model with orchestration and infrastructure.
+- **Assuming every use case must use a single transaction:** unsuited to long-running workflows or distributed systems.
+- **Treating "one aggregate per transaction" as an unbreakable rule in every case:** turns a design guideline into dogma and can add unnecessary complexity.
+- **Using events in place of commands:** events describe what happened, not requests for action.
+- **Treating compensation as a rollback:** compensation is a new business action that can fail and needs tracking.
+- **Lacking idempotency:** resent events or commands cause duplicate reservations, charges, or refunds.
+- **Treating timeouts as definite failures:** risks repeating an operation that already succeeded at the target system.
+- **Using lagging read models for decisions needing immediate data:** risks making decisions on stale state.
+- **Missing intermediate states:** UI and operations cannot tell whether a workflow is waiting or stuck.
+- **Skipping failure and concurrency tests:** the happy path works while the system fails under load or network faults.
 
-## 16. Quy trình thiết kế một use case nhiều aggregate
+## 16. Process for Designing a Multi-Aggregate Use Case
 
-Khi một yêu cầu nghiệp vụ chạm đến nhiều aggregate, có thể thực hiện theo trình tự:
+When a business request touches multiple aggregates, follow these steps:
 
-1. **Mô tả mục tiêu use case:** actor muốn đạt kết quả gì và điều kiện hoàn tất là gì?
-2. **Liệt kê aggregate liên quan:** mỗi aggregate sở hữu dữ liệu và quyết định nào?
-3. **Viết invariant riêng:** xác định root nào chịu trách nhiệm bảo vệ từng quy tắc.
-4. **Xác định cách tham chiếu:** dùng ID và repository để tải từng root; tránh giữ object graph xuyên aggregate.
-5. **Xác định yêu cầu nhất quán:** bước nào cần nguyên tử ngay, bước nào chấp nhận trạng thái trung gian?
-6. **Chọn cơ chế điều phối:** application service với transaction cục bộ, event handler hoặc process manager/saga.
-7. **Thiết kế lỗi và bù trừ:** timeout, retry, từ chối, giải phóng tài nguyên và can thiệp thủ công.
-8. **Bảo đảm độ tin cậy:** outbox/inbox, idempotency, version và xử lý thứ tự event.
-9. **Thiết kế trạng thái quan sát được:** người dùng và vận hành cần biết quy trình đang ở bước nào.
-10. **Kiểm thử các nhánh:** thành công, thất bại, lặp, trễ, đồng thời và phục hồi sau restart.
-11. **Rà soát lại aggregate boundary:** nếu invariant liên tục buộc nhiều root thay đổi nguyên tử, xem xét mô hình và quyền sở hữu.
+1. **Describe the use case goal:** what outcome does the actor want, and what defines completion?
+2. **List involved aggregates:** which data and decisions does each aggregate own?
+3. **Write individual invariants:** identify which root is responsible for protecting each rule.
+4. **Define referencing:** use IDs and repositories to load each root; avoid cross-aggregate object graphs.
+5. **Identify consistency requirements:** which steps need immediate atomicity, and which tolerate intermediate states?
+6. **Choose coordination mechanism:** application service with local transaction, event handlers, or process manager/saga.
+7. **Design errors and compensation:** timeouts, retries, rejections, resource releases, and manual intervention.
+8. **Ensure reliability:** outbox/inbox, idempotency, versioning, and event ordering handling.
+9. **Design observable states:** users and operations need to know where the workflow currently stands.
+10. **Test all branches:** success, failure, duplicates, delays, concurrency, and recovery after restart.
+11. **Review aggregate boundaries:** if invariants continually force multiple roots to change atomically, revisit the model and ownership.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Mỗi aggregate có một root và invariant riêng được mô tả rõ.
-- [ ] Application layer điều phối use case và tải aggregate qua repository.
-- [ ] Aggregate khác được tham chiếu bằng ID khi phù hợp.
-- [ ] Không có aggregate nào sửa trạng thái nội bộ của aggregate khác trực tiếp.
-- [ ] Repository tập trung vào aggregate root; entity con không bị truy cập độc lập ngoài ý muốn.
-- [ ] Yêu cầu nhất quán tức thời và nhất quán cuối cùng đã được phân biệt.
-- [ ] Transaction cục bộ có phạm vi và thời gian hợp lý.
-- [ ] Quy trình bất đồng bộ có trạng thái, timeout và compensation rõ.
-- [ ] Command, domain event và integration event được phân biệt.
-- [ ] Handler có idempotency và xử lý event trùng lặp.
-- [ ] Có chiến lược retry, dead-letter và can thiệp thủ công.
-- [ ] Read model trễ không được dùng sai cho quyết định cần dữ liệu có thẩm quyền.
-- [ ] Kiểm thử bao phủ thất bại, cạnh tranh và phục hồi.
+- [ ] Each aggregate has one root and clearly described invariants.
+- [ ] The application layer orchestrates use cases and loads aggregates via repositories.
+- [ ] Other aggregates are referenced by ID where appropriate.
+- [ ] No aggregate directly mutates another aggregate's internal state.
+- [ ] Repositories center on aggregate roots; child entities are not accessed independently by accident.
+- [ ] Immediate consistency and eventual consistency requirements are distinguished.
+- [ ] Local transactions have reasonable scope and duration.
+- [ ] Asynchronous workflows have clear states, timeouts, and compensation.
+- [ ] Commands, domain events, and integration events are distinguished.
+- [ ] Handlers are idempotent and handle duplicate events.
+- [ ] Retry, dead-letter, and manual-intervention strategies exist.
+- [ ] Lagging read models are not misused for decisions needing authoritative data.
+- [ ] Tests cover failures, concurrency, and recovery.
 
-## Kết luận
+## Conclusion
 
-Một use case có thể phối hợp nhiều aggregate mà vẫn giữ mỗi aggregate chịu trách nhiệm bảo vệ invariant của chính nó. Application layer tải và điều phối các root qua repository; mỗi root thay đổi trạng thái bằng hành vi miền của mình. Với thao tác cục bộ cần tính nguyên tử, một transaction trên nhiều aggregate có thể phù hợp nếu phạm vi được kiểm soát. Với quy trình dài hoặc phân tán, domain event cùng process manager/saga giúp phối hợp các transaction cục bộ, xử lý trạng thái trung gian và hành động bù. Thiết kế tốt bắt đầu từ yêu cầu nhất quán và quyền sở hữu nghiệp vụ, không phải từ mong muốn gom mọi đối tượng vào một giao dịch hay một aggregate.
+A use case can coordinate multiple aggregates while keeping each aggregate responsible for protecting its own invariants. The application layer loads and coordinates roots via repositories; each root changes state through its domain behaviors. For local operations requiring atomicity, a multi-aggregate transaction can be appropriate if scope is controlled. For long or distributed workflows, domain events and process managers/sagas coordinate local transactions, intermediate states, and compensating actions. Good design starts from consistency requirements and business ownership, not from a desire to cram every object into a single transaction or aggregate.

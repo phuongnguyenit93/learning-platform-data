@@ -1,33 +1,33 @@
-# Thiết kế tác vụ có thể chạy lại mà không làm sai đầu ra
+# Designing Re-runnable Tasks Without Corrupting Outputs
 
-Trong một dự án dùng Apache Ant, cùng một target có thể được gọi nhiều lần: lập trình viên chạy build ở máy cá nhân, CI chạy lại sau khi có commit mới, hoặc một pipeline được khởi động lại sau khi gặp lỗi. Một build file tốt cần xử lý được những lần chạy lặp này mà không tạo file trùng, nối dữ liệu ngoài ý muốn, giữ lại artifact cũ hoặc làm hỏng kết quả đã tạo.
+In an Apache Ant project, the same target may be invoked many times: a developer runs a build locally, CI re-runs after a new commit, or a pipeline is restarted after a failure. A good build file must handle these repeated runs without creating duplicate files, unintentionally appending data, retaining stale artifacts, or corrupting previously generated results.
 
-Có hai mục tiêu liên quan nhưng khác nhau:
+There are two related but distinct goals:
 
-- **Idempotent (có tính lặp an toàn):** chạy cùng một thao tác nhiều lần với cùng trạng thái đầu vào không làm trạng thái cuối bị thay đổi ngoài ý muốn. Lần chạy sau không tạo thêm bản sao hoặc cộng dồn tác dụng phụ.
-- **Incremental (tăng dần):** chỉ thực hiện lại phần công việc bị ảnh hưởng bởi thay đổi đầu vào, bỏ qua phần đã có kết quả còn hợp lệ.
+- **Idempotent (safe to repeat):** running the same operation multiple times with the same input state does not cause unintended changes to the final state. Subsequent runs do not create extra copies or accumulate side effects.
+- **Incremental:** re-executing only the work affected by input changes, skipping portions whose results are already valid.
 
-Một tác vụ có thể idempotent nhưng không incremental: nó luôn ghi lại cùng một file nên kết quả giống nhau nhưng vẫn tốn thời gian. Ngược lại, một tác vụ có thể incremental nhưng không idempotent: nó chỉ chạy khi có thay đổi, nhưng nếu bị gọi lại trong cùng điều kiện thì có thể nối thêm dòng hoặc tạo bản ghi trùng. Build đáng tin cậy nên hướng tới cả hai mục tiêu.
+A task can be idempotent without being incremental: it always rewrites the same file so the result is identical, yet still spends time doing so. Conversely, a task can be incremental without being idempotent: it runs only when changes occur, yet if invoked again under the same conditions it might append lines or create duplicate records. Reliable builds should aim for both goals.
 
-## 1. Phân biệt idempotence, incremental và reproducibility
+## 1. Distinguishing Idempotence, Incremental Builds, and Reproducibility
 
-Ba khái niệm thường đi cùng nhau nhưng trả lời các câu hỏi khác nhau:
+These three concepts often go together, but they answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Idempotence | Chạy lại có làm trạng thái cuối sai lệch hoặc tích lũy tác dụng phụ không? | Ghi đè một file cấu hình bằng nội dung mong muốn thay vì nối thêm mỗi lần |
-| Incremental build | Khi đầu vào không đổi, có thể bỏ qua công việc đã hoàn tất không? | Chỉ biên dịch source Java mới hơn file `.class` tương ứng |
-| Reproducible build | Cùng source, dependency và cấu hình có tạo ra artifact giống nhau không? | Hai lần build tạo JAR có cùng nội dung và metadata được kiểm soát |
+| Idempotence | Does re-running skew the final state or accumulate side effects? | Overwriting a configuration file with the desired content rather than appending each time |
+| Incremental build | When inputs are unchanged, can already-completed work be skipped? | Compiling only Java sources newer than their corresponding `.class` files |
+| Reproducible build | Do identical sources, dependencies, and configuration produce identical artifacts? | Two builds creating a JAR with identical contents and controlled metadata |
 
-Ví dụ, task `<echo file="build/version.txt">2.4.0</echo>` có thể ghi cùng một nội dung ở mọi lần chạy. Về nội dung file, thao tác có tính lặp an toàn; tuy nhiên file có thể bị ghi lại và timestamp thay đổi mỗi lần, nên task chưa chắc incremental. Ngược lại, một task chỉ chạy khi source mới hơn output nhưng dùng `append="true"` có thể tạo dữ liệu trùng nếu task bị chạy lại vì output bị xóa hoặc trạng thái theo dõi bị mất.
+For example, `<echo file="build/version.txt">2.4.0</echo>` can write the exact same content on every run. In terms of file content, the operation is safe to repeat; however, the file may be rewritten and its timestamp updated every time, so the task is not necessarily incremental. Conversely, a task that runs only when the source is newer than the output yet uses `append="true"` can produce duplicate data if re-run because the output was deleted or tracking state was lost.
 
-Mục tiêu thiết kế là xác định trạng thái đích rõ ràng, tạo output theo cách có thể chạy lại, rồi dùng thông tin phụ thuộc để bỏ qua công việc không cần thiết.
+The design goal is to define target state clearly, produce outputs in a re-runnable manner, and then use dependency information to skip unnecessary work.
 
-## 2. Target Ant không tự động là incremental
+## 2. Ant Targets Are Not Automatically Incremental
 
-Ant xây dựng dependency graph từ các target và thuộc tính `depends`. Trong một lần chạy Ant, target được thực hiện theo thứ tự phụ thuộc và một target thông thường chỉ được thực hiện một lần trong project đó. Tuy nhiên, khi chạy Ant lần tiếp theo, Ant không tự so sánh output của target với input để quyết định target có cần chạy hay không.
+Ant constructs a dependency graph from targets and the `depends` attribute. Within a single Ant run, targets execute in dependency order and a normal target executes at most once in that project invocation. However, on the next Ant run, Ant does not automatically compare a target's outputs against its inputs to decide whether the target needs to run.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile">
@@ -41,24 +41,24 @@ Ví dụ:
 </target>
 ```
 
-Khi gọi `ant jar` nhiều lần, target `compile` và `jar` vẫn được xét và thực thi theo dependency graph ở mỗi lần chạy. Task `<javac>` có cơ chế riêng để chỉ biên dịch source cần thiết, nhưng task `<jar>` mặc định có thể tạo lại archive. `depends` bảo đảm thứ tự; nó không phải cơ chế kiểm tra output còn mới hay không.
+When invoking `ant jar` repeatedly, the `compile` and `jar` targets are still evaluated and executed according to the dependency graph on every run. The `<javac>` task has its own mechanism to compile only needed sources, whereas the `<jar>` task by default may recreate the archive. `depends` guarantees order; it is not a mechanism for checking whether outputs are still fresh.
 
-Có thể thêm điều kiện `if` hoặc `unless` cho target. Các điều kiện target kiểu này kiểm tra **sự tồn tại của property**, không đánh giá chuỗi `true` hoặc `false` theo nghĩa boolean. Ví dụ, nếu property `jar.current` được đặt, target có `unless="jar.current"` sẽ bị bỏ qua.
+`if` or `unless` conditions can be added to a target. These target-level conditions check **property existence**, rather than evaluating `true` or `false` strings in a boolean sense. For example, if property `jar.current` is set, a target with `unless="jar.current"` is skipped.
 
-## 3. Tận dụng hành vi incremental có sẵn của task
+## 3. Leveraging Built-in Task Incremental Behavior
 
-Trước khi tự viết logic kiểm tra timestamp, hãy dùng cơ chế sẵn có của task Ant:
+Before writing custom timestamp-checking logic, use the built-in mechanisms of Ant tasks:
 
-| Task | Hành vi hữu ích khi chạy lặp |
+| Task | Useful Behavior on Repeated Runs |
 |---|---|
-| `<mkdir>` | Nếu thư mục đã tồn tại thì không cần tạo lại |
-| `<delete>` | Xóa file/thư mục được chỉ định; gọi lại khi mục tiêu đã biến mất không tạo thêm tác dụng phụ |
-| `<javac>` | So sánh source và class output để biên dịch các file cần cập nhật |
-| `<copy>` | Mặc định chỉ sao chép khi file đích chưa có hoặc file nguồn mới hơn; `overwrite="true"` buộc ghi đè |
-| `<sync>` | Đồng bộ nội dung thư mục đích với nguồn và có thể xóa file đích không còn trong nguồn |
-| `<uptodate>` | Đặt property khi output được xem là mới hơn hoặc tương ứng với input theo quy tắc kiểm tra |
+| `<mkdir>` | If the directory already exists, nothing needs to be recreated |
+| `<delete>` | Deletes specified files/directories; calling again when the target is already gone causes no extra side effects |
+| `<javac>` | Compares sources and class outputs to compile files needing updates |
+| `<copy>` | By default copies only when the destination file is missing or the source is newer; `overwrite="true"` forces overwriting |
+| `<sync>` | Synchronizes destination directory contents with sources and can delete destination files no longer in source |
+| `<uptodate>` | Sets a property when the output is considered newer than or matching inputs per check rules |
 
-Ví dụ, `mkdir` có thể xuất hiện trong mọi lần chạy mà không cần kiểm tra trước:
+For example, `mkdir` can appear on every run without checking beforehand:
 
 ```xml
 <target name="prepare">
@@ -67,9 +67,9 @@ Ví dụ, `mkdir` có thể xuất hiện trong mọi lần chạy mà không c�
 </target>
 ```
 
-Không cần dùng `<available>` để kiểm tra thư mục rồi mới gọi `<mkdir>`. Task đã xử lý trường hợp thư mục tồn tại.
+There is no need to use `<available>` to check for a directory before calling `<mkdir>`. The task already handles existing directories.
 
-Với `<copy>`, mặc định Ant không ghi đè file đích mới hơn file nguồn. Không bật `overwrite="true"` nếu mục tiêu là tránh copy lại dữ liệu không đổi:
+With `<copy>`, Ant by default does not overwrite destination files newer than source files. Do not enable `overwrite="true"` if the goal is to avoid re-copying unchanged data:
 
 ```xml
 <copy todir="build/config">
@@ -77,13 +77,13 @@ Với `<copy>`, mặc định Ant không ghi đè file đích mới hơn file ng
 </copy>
 ```
 
-Khi bật `overwrite="true"`, Ant copy bất kể timestamp đích. Điều này có thể cần thiết khi muốn bảo đảm nội dung luôn được đồng bộ, nhưng làm mất lợi ích incremental và có thể thay đổi timestamp output ở mọi lần chạy.
+Enabling `overwrite="true"` makes Ant copy regardless of destination timestamps. This may be necessary when guaranteeing content synchronization, but it forfeits incremental benefits and can change output timestamps on every run.
 
-## 4. Dùng `<uptodate>` để bỏ qua công việc đã hoàn tất
+## 4. Using `<uptodate>` to Skip Completed Work
 
-Task `<uptodate>` so sánh thời gian sửa đổi của nguồn và đích. Nếu đích đã mới hơn nguồn theo cách so sánh được cấu hình, task đặt một property. Task không tự chạy lệnh tạo output và cũng không tự bỏ qua target; nó chỉ cung cấp thông tin để build file quyết định.
+The `<uptodate>` task compares modification times of sources and destinations. If the destination is already newer than the source according to the configured comparison, the task sets a property. The task neither executes output-generating commands nor skips targets itself; it merely supplies information for the build file to decide.
 
-Với một nguồn và một output:
+With one source and one output:
 
 ```xml
 <target name="check-report">
@@ -105,9 +105,9 @@ Với một nguồn và một output:
 </target>
 ```
 
-Nếu `build/report.html` đã tồn tại và mới hơn `data/input.csv`, `<uptodate>` đặt property `report.current`; target `generate-report` bị bỏ qua. Nếu output chưa tồn tại hoặc source mới hơn output, property không được đặt và lệnh tạo báo cáo chạy.
+If `build/report.html` already exists and is newer than `data/input.csv`, `<uptodate>` sets the `report.current` property; the `generate-report` target is skipped. If the output does not exist yet or the source is newer than the output, the property is not set and the report-generation command runs.
 
-Với nhiều file nguồn tạo ra một output tổng hợp, có thể dùng nested `<srcfiles>`:
+When multiple source files produce a single aggregate output, nested `<srcfiles>` can be used:
 
 ```xml
 <target name="check-index">
@@ -132,11 +132,11 @@ Với nhiều file nguồn tạo ra một output tổng hợp, có thể dùng n
 </target>
 ```
 
-Property `index.current` chỉ được đặt khi output mới hơn tất cả file nguồn được chọn. Nếu bất kỳ nguồn nào mới hơn output, target tạo lại index.
+The `index.current` property is set only when the output is newer than all selected source files. If any source is newer than the output, the target regenerates the index.
 
-### Kiểm tra nhiều nguồn với mapper
+### Checking multiple sources with a mapper
 
-Khi mỗi file nguồn có một file đích tương ứng, có thể dùng mapper để ánh xạ tên nguồn sang tên output. Ví dụ, một bước biến đổi XML thành HTML có thể so sánh `src/a.xml` với `build/html/a.html`, `src/b.xml` với `build/html/b.html`. Mapper giúp kiểm tra từng cặp thay vì so tất cả nguồn với một output chung.
+When each source file has a corresponding destination file, a mapper can map source names to output names. For example, an XML-to-HTML transformation step can compare `src/a.xml` with `build/html/a.html` and `src/b.xml` with `build/html/b.html`. A mapper checks pairs instead of comparing all sources against one shared output.
 
 ```xml
 <uptodate property="pages.current">
@@ -145,11 +145,11 @@ Khi mỗi file nguồn có một file đích tương ứng, có thể dùng mapp
 </uptodate>
 ```
 
-Khi dùng mapper, hãy chọn pattern phù hợp với cấu trúc thư mục thực tế và bảo đảm mỗi source có output tương ứng. Nếu không có mapper, không nên giả định Ant tự suy ra tên output theo ý muốn của dự án.
+When using a mapper, choose patterns matching the actual directory structure and ensure each source has a corresponding output. Without a mapper, do not assume Ant infers output names according to your project's conventions.
 
-## 5. Dùng `<dependset>` khi một thay đổi làm mất hiệu lực cả nhóm output
+## 5. Using `<dependset>` When One Change Invalidates an Entire Output Group
 
-Với một số quy trình, các file output phụ thuộc lẫn nhau hoặc một thay đổi ở bất kỳ nguồn nào cũng yêu cầu tạo lại toàn bộ nhóm kết quả. Task `<dependset>` có thể kiểm tra source files và target files; nếu một nguồn mới hơn một đích, task xóa toàn bộ target files để các bước sau tạo lại chúng.
+In some workflows, output files depend on each other or a change in any source requires regenerating the entire group of results. The `<dependset>` task checks source files and target files; if one source is newer than one target, the task deletes all target files so subsequent steps recreate them.
 
 ```xml
 <target name="invalidate-generated-classes">
@@ -167,15 +167,15 @@ Với một số quy trình, các file output phụ thuộc lẫn nhau hoặc m�
 </target>
 ```
 
-`dependset` hữu ích khi không thể ánh xạ từng nguồn với một output cụ thể và muốn vô hiệu hóa cả nhóm output khi phát hiện dependency cũ. Vì task xóa các target file, hãy chọn `targetfileset` hẹp và chính xác; không trỏ nó vào thư mục chứa file không được phép xóa.
+`dependset` is useful when individual sources cannot be mapped to specific outputs and you want to invalidate an entire output group upon detecting stale dependencies. Because the task deletes target files, keep `targetfileset` narrow and accurate; never point it at a directory containing files that must not be deleted.
 
-Timestamp comparison không phát hiện mọi thay đổi cấu trúc. Ví dụ, nếu một source bị xóa khỏi thư mục, file đó không còn xuất hiện trong fileset để so sánh. Một output cũ được tạo từ source đã xóa có thể vẫn tồn tại. Khi việc thêm/xóa/đổi tên file làm thay đổi kết quả, cần một cách theo dõi danh sách input hoặc đồng bộ thư mục output, không chỉ so sánh timestamp của các file còn lại.
+Timestamp comparison does not detect every structural change. For example, if a source is deleted from a directory, that file no longer appears in the fileset for comparison. An old output created from the deleted source may still remain. When adding/deleting/renaming files alters results, you need a way to track the input list or synchronize the output directory, not just compare timestamps of remaining files.
 
-## 6. Quản lý output thư mục và file bị xóa khỏi nguồn
+## 6. Managing Output Directories and Files Deleted from Sources
 
-Một lỗi thường gặp trong build tăng dần là output cũ còn sót lại sau khi source tương ứng bị xóa hoặc đổi tên. `<copy>` có thể cập nhật file mới nhưng không tự xóa file đích không còn trong source.
+A common bug in incremental builds is leftover stale outputs after corresponding sources are deleted or renamed. `<copy>` updates new files but does not automatically delete destination files no longer in the source.
 
-Nếu một thư mục đích chỉ dành riêng cho bản sao tài nguyên, dùng `<sync>` để phản chiếu source:
+If a destination directory is dedicated solely to mirroring resources, use `<sync>` to mirror the source:
 
 ```xml
 <target name="sync-resources">
@@ -185,9 +185,9 @@ Nếu một thư mục đích chỉ dành riêng cho bản sao tài nguyên, dù
 </target>
 ```
 
-`<sync>` copy file mới hoặc đã thay đổi và xóa file ở `build/resources` nếu file đó không còn trong `src/main/resources`. Chỉ dùng một thư mục đích chuyên biệt cho loại tài nguyên này. Không đồng bộ resource vào thư mục đang chứa class files nếu fileset nguồn không bao gồm class files, vì các class có thể bị xóa nhầm.
+`<sync>` copies new or changed files and deletes files in `build/resources` if they are no longer in `src/main/resources`. Use a dedicated destination directory for this resource type only. Do not sync resources into a directory holding class files if the source fileset does not include class files, because classes could be deleted by mistake.
 
-Với output phức tạp được sinh từ nhiều nguồn, một cách an toàn là dựng vào staging directory riêng rồi thay thế thư mục output cũ sau khi tạo thành công:
+For complex outputs generated from multiple sources, a safe pattern is building into a separate staging directory and then replacing the old output directory after generation succeeds:
 
 ```xml
 <target name="generate-site">
@@ -208,11 +208,11 @@ Với output phức tạp được sinh từ nhiều nguồn, một cách an to�
 </target>
 ```
 
-Đây là mẫu minh họa quy trình staging và thay thế; thao tác rename thư mục có thể khác nhau giữa hệ thống file, đặc biệt khi thư mục đích đang được tiến trình khác sử dụng. Với release quan trọng, hãy chọn chiến lược triển khai phù hợp hệ điều hành và bảo đảm có bước phục hồi nếu bước move cuối thất bại.
+This illustrates a staging-and-replacement workflow; directory rename behavior can vary across filesystems, especially if another process is using the destination directory. For critical releases, choose a deployment strategy suited to the operating system and ensure recovery steps exist if the final move fails.
 
-## 7. Ví dụ build Java có thể chạy lại
+## 7. Re-runnable Java Build Example
 
-Ví dụ dưới đây minh họa biên dịch incremental, đồng bộ resource vào một thư mục riêng, kiểm tra freshness rồi mới đóng gói JAR. Cấu trúc output được tách để việc xóa resource cũ không ảnh hưởng class đã biên dịch.
+The example below demonstrates incremental compilation, syncing resources into a separate directory, freshness checking, and then packaging the JAR. Output directories are separated so deleting stale resources does not affect compiled classes.
 
 ```xml
 <project name="incremental-java-build" default="jar" basedir=".">
@@ -258,53 +258,53 @@ Ví dụ dưới đây minh họa biên dịch incremental, đồng bộ resourc
 </project>
 ```
 
-Ở mỗi lần chạy:
+On each run:
 
-1. `prepare` bảo đảm các thư mục cần thiết tồn tại.
-2. `compile` để `<javac>` tự biên dịch những source cần cập nhật.
-3. `sync-resources` cập nhật resource và loại bỏ file đích đã bị xóa khỏi nguồn.
-4. `check-jar` đặt `jar.current` nếu JAR mới hơn tất cả file class và resource hiện có.
-5. Target `jar` chỉ chạy khi property `jar.current` chưa được đặt.
+1. `prepare` ensures required directories exist.
+2. `compile` lets `<javac>` compile sources needing updates.
+3. `sync-resources` updates resources and removes destination files deleted from source.
+4. `check-jar` sets `jar.current` if the JAR is newer than all existing class and resource files.
+5. The `jar` target runs only when the `jar.current` property is not set.
 
-Khi source Java thay đổi, `<javac>` cập nhật class tương ứng và timestamp class mới hơn JAR; JAR được tạo lại. Khi resource thay đổi hoặc bị xóa, `sync` cập nhật thư mục resource và freshness check khiến JAR được tạo lại. Nếu không có thay đổi, JAR hiện có được giữ nguyên và task đóng gói bị bỏ qua.
+When Java sources change, `<javac>` updates corresponding classes and class timestamps become newer than the JAR; the JAR is recreated. When resources change or are deleted, `sync` updates the resources directory and the freshness check triggers JAR recreation. When nothing changes, the existing JAR is kept and the packaging task is skipped.
 
-Trong dự án thực tế, cần tính thêm các đầu vào khác có ảnh hưởng đến JAR, chẳng hạn manifest, file cấu hình đóng gói, dependency được nhúng hoặc tùy chọn compiler. Nếu một đầu vào không được đưa vào freshness check, thay đổi của nó có thể không làm JAR được tạo lại.
+In real projects, account for other inputs affecting the JAR, such as manifests, packaging config files, embedded dependencies, or compiler options. If an input is excluded from the freshness check, changes to it may not trigger JAR regeneration.
 
-## 8. Timestamp và giới hạn của kiểm tra up-to-date
+## 8. Timestamps and Limitations of Up-to-Date Checks
 
-Các cơ chế incremental phổ biến của Ant dựa vào thời gian sửa đổi file. Cách này nhanh và phù hợp với nhiều build, nhưng có giới hạn:
+Common incremental mechanisms in Ant rely on file modification times. This is fast and works for many builds, but has limitations:
 
-- Nếu nội dung file thay đổi nhưng timestamp được giữ nguyên hoặc bị đặt lùi, task có thể không nhận ra thay đổi.
-- Đồng hồ giữa các máy hoặc hệ thống file có độ phân giải timestamp khác nhau có thể làm so sánh không chính xác.
-- Một số thao tác copy, checkout hoặc giải nén giữ nguyên timestamp cũ.
-- Việc thêm hoặc xóa file có thể không được phản ánh bởi phép so sánh chỉ xét các file hiện có.
-- Một output có timestamp mới hơn source không chứng minh nó được tạo từ đúng phiên bản dependency hoặc cấu hình hiện tại.
+- If file content changes while the timestamp is preserved or rolled back, tasks may fail to detect the change.
+- Clocks across machines or filesystems with different timestamp granularity can make comparisons inaccurate.
+- Some copy, checkout, or archive-extraction operations preserve old timestamps.
+- Adding or deleting files may not be reflected by comparisons that examine only currently existing files.
+- An output having a newer timestamp than sources does not prove it was built from the current dependency versions or configuration.
 
-Khi độ chính xác quan trọng hơn tốc độ, có thể dùng checksum hoặc manifest đầu vào để theo dõi nội dung. Ví dụ, tạo một file mô tả các input và hash của chúng; chỉ bỏ qua bước build khi manifest hiện tại trùng với manifest được lưu cùng output. Cần cập nhật manifest sau khi output được tạo thành công, không cập nhật trước, nếu không một lần build lỗi có thể để lại dấu hiệu sai rằng output đã mới.
+When accuracy matters more than speed, checksums or input manifests can be used to track content. For example, generate a file describing inputs and their hashes; skip the build step only when the current manifest matches the manifest saved alongside the output. Update the manifest after output creation succeeds, never beforehand, otherwise a failed build could leave a false signal that the output is fresh.
 
-Một lựa chọn đơn giản cho release là chạy clean build trong workspace mới hoặc xóa thư mục output trước khi tạo artifact. Clean build chậm hơn incremental build nhưng giúp phát hiện các dependency bị khai báo thiếu và file cũ còn sót. CI thường có thể dùng incremental build cho vòng phản hồi nhanh và clean build ở các giai đoạn xác minh hoặc phát hành.
+A simple option for releases is running a clean build in a fresh workspace or deleting the output directory before creating artifacts. Clean builds are slower than incremental builds, yet they catch missing dependency declarations and leftover stale files. CI can often use incremental builds for fast feedback loops and clean builds during verification or release stages.
 
-## 9. Thiết kế thao tác file để chạy lặp an toàn
+## 9. Designing File Operations to Be Safe to Repeat
 
-Những thao tác ghi file nên có một trạng thái đích xác định:
+File-writing operations should have a deterministic target state:
 
-### Ghi đè thay vì nối thêm khi tạo file kết quả
+### Overwrite instead of appending when creating result files
 
-Nếu file là kết quả được tạo lại từ đầu, hãy ghi nội dung hoàn chỉnh thay vì append:
+If a file is an output regenerated from scratch, write complete content rather than appending:
 
 ```xml
 <echo file="build/version.txt" encoding="UTF-8">${app.version}</echo>
 ```
 
-Không dùng `append="true"` cho file được tạo lại toàn bộ ở mỗi lần build, trừ khi mục tiêu thật sự là log tích lũy. Với log, có thể dùng tên file theo build number hoặc xóa log cũ trước khi bắt đầu để tránh lẫn nhiều lần chạy.
+Do not use `append="true"` for files regenerated completely on each build, unless the true intent is an accumulated log. For logs, use build-number-based filenames or delete old logs before starting to avoid mixing multiple runs.
 
-### Không dùng timestamp marker như một tác dụng phụ vô điều kiện
+### Do not use timestamp markers as an unconditional side effect
 
-Task `<touch>` cập nhật timestamp file. Nếu target marker được chạm ở mọi lần chạy, các bước phụ thuộc timestamp có thể luôn bị xem là cần chạy lại. Chỉ cập nhật marker sau khi tác vụ tạo output hoàn tất thành công và chỉ khi trạng thái đầu vào thực sự thay đổi.
+The `<touch>` task updates file timestamps. If a marker target is touched on every run, timestamp-dependent steps may always appear in need of re-running. Update markers only after output-generating tasks complete successfully and only when input state actually changed.
 
-### Tạo file tạm rồi thay thế output cuối
+### Create a temporary file then replace the final output
 
-Với chương trình ngoài có thể ghi file dở dang trước khi lỗi, yêu cầu chương trình ghi vào file tạm. Chỉ move file tạm sang tên cuối sau khi exit code thành công:
+For external programs that might write partial files before failing, instruct the program to write to a temporary file. Move the temporary file to the final name only after a successful exit code:
 
 ```xml
 <target name="generate-config">
@@ -321,73 +321,73 @@ Với chương trình ngoài có thể ghi file dở dang trước khi lỗi, y�
 </target>
 ```
 
-Nếu lệnh thất bại, file output cuối vẫn giữ bản trước đó; task `<move>` không được thực hiện. Việc thay thế file có tính nguyên tử hay không còn tùy hệ điều hành và filesystem, nhưng staging giúp tránh để một file kết quả chưa hoàn chỉnh mang tên chính thức.
+If the command fails, the final output file retains its previous version; the `<move>` task is not executed. Whether file replacement is atomic depends on the operating system and filesystem, but staging helps prevent an incomplete result file from taking the official name.
 
-## 10. Tác vụ ngoài và tác dụng phụ
+## 10. External Actions and Side Effects
 
-Task `<exec>` gọi một chương trình khác. Ant không thể tự biết chương trình đó có idempotent hay không. Ví dụ, lệnh `upload --file app.zip` có thể tạo bản phát hành mới mỗi lần chạy; lệnh `append-log` có thể nhân đôi dòng; lệnh `deploy` có thể tạo tài nguyên trùng nếu API không hỗ trợ cập nhật.
+The `<exec>` task invokes an external program. Ant cannot automatically know whether that program is idempotent. For example, `upload --file app.zip` might create a new release on every run; `append-log` might duplicate lines; `deploy` might create duplicate resources if the API does not support updates.
 
-Để lệnh ngoài chạy lặp an toàn:
+To make external commands safe to repeat:
 
-- Ưu tiên chế độ `replace`, `upsert`, `sync` hoặc `--overwrite` nếu công cụ hỗ trợ và semantics phù hợp.
-- Dùng khóa định danh ổn định cho tài nguyên, chẳng hạn version hoặc artifact ID, để lần chạy sau cập nhật đúng đối tượng.
-- Truyền output path tường minh và không phụ thuộc thư mục tạm không xác định.
-- Ghi nhận exit code và chỉ đánh dấu hoàn tất sau khi chương trình kết thúc thành công.
-- Nếu thao tác có thể tạo tác dụng phụ không thể đảo ngược, kiểm tra trạng thái hiện tại trước khi gọi hoặc yêu cầu công cụ hỗ trợ idempotency key.
-- Tách bước tạo artifact khỏi bước publish/deploy để có thể chạy lại phần tạo mà không phát hành trùng.
+- Prefer `replace`, `upsert`, `sync`, or `--overwrite` modes if supported by the tool and semantically appropriate.
+- Use stable resource identifiers, such as version or artifact ID, so subsequent runs update the same object.
+- Pass explicit output paths rather than relying on unspecified temporary directories.
+- Check exit codes and mark completion only after the program exits successfully.
+- If an operation can produce irreversible side effects, inspect current state before invoking or require idempotency-key support from the tool.
+- Separate artifact creation from publish/deploy steps so creation can be re-run without duplicate publishing.
 
-Ví dụ, thay vì gọi upload ở mọi lần build, có thể kiểm tra artifact đã tồn tại ở kho phát hành bằng một công cụ chuyên dụng rồi chỉ upload khi version chưa có. Nếu kho hỗ trợ upload cùng version theo semantics ghi đè an toàn, hãy dùng cơ chế đó và xác minh digest sau upload.
+For instance, instead of calling upload on every build, check whether the artifact already exists in the release repository with a dedicated tool and upload only when that version is absent. If the repository supports uploading the same version with safe-overwrite semantics, use that mechanism and verify digests after upload.
 
-## 11. Tránh output cũ và phụ thuộc bị bỏ sót
+## 11. Avoiding Stale Outputs and Omitted Dependencies
 
-Một build có thể chạy lặp mà không lỗi nhưng vẫn tạo artifact sai nếu đầu vào của freshness check chưa đầy đủ. Ví dụ JAR phụ thuộc vào:
+A build may repeat without errors yet still produce wrong artifacts if the freshness check's inputs are incomplete. For example, a JAR depends on:
 
 - class files;
 - resources;
 - manifest;
-- file cấu hình đóng gói;
-- dependency JAR được nhúng;
-- tùy chọn compiler hoặc biến môi trường ảnh hưởng nội dung.
+- packaging configuration files;
+- embedded dependency JARs;
+- compiler options or environment variables affecting content.
 
-Nếu `<uptodate>` chỉ kiểm tra class files, thay đổi manifest hoặc dependency sẽ không làm property up-to-date mất hiệu lực. Cần đưa mọi đầu vào ảnh hưởng đến output vào dependency model hoặc lưu một manifest cấu hình để so sánh.
+If `<uptodate>` checks only class files, changes to the manifest or dependencies will not invalidate the up-to-date property. Include every input affecting the output in the dependency model or persist a configuration manifest for comparison.
 
-Tương tự, nếu một source bị đổi tên, class cũ có thể còn trong thư mục output. `javac` biên dịch file mới nhưng không nhất thiết xóa class tương ứng với source đã bị xóa. Có thể dùng clean compile, output directory riêng được dựng lại, hoặc cơ chế đồng bộ có ánh xạ rõ ràng để loại file stale.
+Similarly, if a source is renamed, the old class may remain in the output directory. `javac` compiles the new file but does not necessarily delete the class corresponding to the deleted source. You can use clean compilation, a rebuilt dedicated output directory, or an explicitly mapped synchronization mechanism to remove stale files.
 
-Không dùng một marker duy nhất nếu output thực tế gồm nhiều file và marker có thể còn tồn tại khi một phần output bị xóa. Freshness check nên xác nhận các output cần thiết đều tồn tại và mới hơn các input liên quan.
+Do not rely on a single marker if the actual output consists of multiple files and the marker could persist even when part of the output was deleted. Freshness checks should confirm that all required outputs exist and are newer than relevant inputs.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and Fixes
 
-1. **Nghĩ rằng `depends` bỏ qua target không thay đổi.** `depends` chỉ điều phối thứ tự và quan hệ phụ thuộc. Dùng task incremental hoặc `<uptodate>` để quyết định có cần tạo lại output.
-2. **Target chạy lại làm file bị nhân đôi.** Kiểm tra task có `append`, tạo tên file ngẫu nhiên hoặc gọi API tạo mới mỗi lần hay không. Dùng output path ổn định và thao tác replace/upsert phù hợp.
-3. **JAR được đóng gói lại ở mọi lần build.** Thêm freshness check trước `<jar>` hoặc dùng task có cơ chế incremental phù hợp. Đảm bảo mọi đầu vào của JAR đều được kiểm tra.
-4. **File cũ vẫn xuất hiện sau khi xóa source.** `<copy>` không tự xóa file đích stale. Dùng `<sync>` với thư mục đích riêng hoặc clean/rebuild output.
-5. **`<uptodate>` bỏ qua thay đổi.** Kiểm tra timestamp, độ phân giải filesystem và danh sách input. Nếu cần, dùng checksum hoặc manifest nội dung.
-6. **Build bỏ sót thay đổi manifest hoặc cấu hình.** Bổ sung các file cấu hình đó vào `srcfiles` hoặc cơ chế theo dõi dependency.
-7. **Output bị hỏng sau lần chạy thất bại.** Tạo file vào staging hoặc tên tạm, rồi move vào vị trí cuối chỉ sau khi lệnh thành công.
-8. **Marker báo up-to-date dù một output đã mất.** Kiểm tra sự tồn tại của toàn bộ output cần thiết; không chỉ kiểm tra một file marker nếu artifact có nhiều thành phần.
-9. **Dùng `<touch>` làm marker mỗi lần target chạy.** Timestamp bị thay đổi liên tục khiến các bước phụ thuộc luôn bị coi là cũ. Chỉ cập nhật marker sau khi xử lý thành công và khi cần.
-10. **Build trên máy cá nhân đúng nhưng CI sai.** Kiểm tra dependency ngoài, biến môi trường, timezone/clock, filesystem timestamp và sự khác biệt giữa workspace sạch với workspace tái sử dụng.
+1. **Assuming `depends` skips unchanged targets.** `depends` only orchestrates ordering and prerequisite relationships. Use incremental tasks or `<uptodate>` to decide whether outputs need regeneration.
+2. **Re-running a target duplicates files.** Check whether the task uses `append`, generates random filenames, or calls creation APIs every time. Use stable output paths and appropriate replace/upsert operations.
+3. **JAR is repackaged on every build.** Add a freshness check before `<jar>` or use a task with appropriate incremental behavior. Ensure all JAR inputs are checked.
+4. **Old files still appear after deleting sources.** `<copy>` does not automatically delete stale destination files. Use `<sync>` with a dedicated destination directory or clean/rebuild outputs.
+5. **`<uptodate>` misses changes.** Check timestamps, filesystem granularity, and input lists. If needed, use checksums or content manifests.
+6. **Build misses manifest or configuration changes.** Add those configuration files to `srcfiles` or the dependency-tracking mechanism.
+7. **Output is corrupted after a failed run.** Write files into staging or temporary names, then move to final locations only after the command succeeds.
+8. **Marker reports up-to-date even though an output is missing.** Check existence of all required outputs; do not check only a single marker file if an artifact has multiple components.
+9. **Using `<touch>` as a marker every time a target runs.** Continuously changing timestamps cause dependent steps to always appear stale. Update markers only after processing succeeds and when needed.
+10. **Local machine build works while CI fails.** Check external dependencies, environment variables, timezone/clock, filesystem timestamps, and differences between clean workspaces and reused workspaces.
 
-## 13. Quy trình thiết kế tác vụ có thể chạy lại
+## 13. Process for Designing Re-runnable Tasks
 
-Khi thêm một bước mới vào build file, hãy xác định:
+When adding a new step to a build file, identify:
 
-1. Đầu vào chính xác là những file, property, dependency và biến môi trường nào.
-2. Output cuối gồm những file hoặc tác dụng phụ nào, và đường dẫn có ổn định hay không.
-3. Khi chạy lại với cùng đầu vào, task có ghi đè, nối thêm, tạo bản sao hay thay đổi tài nguyên ngoài không.
-4. Task có cơ chế incremental sẵn có hay cần `<uptodate>`, `<dependset>` hoặc checksum.
-5. Việc thêm, xóa, đổi tên input có được phản ánh vào dependency model không.
-6. Nếu task thất bại giữa chừng, output cũ có còn nguyên và lần chạy sau có thể phục hồi không.
-7. Có cần clean build ở một giai đoạn CI để phát hiện output stale hoặc dependency bị bỏ sót không.
-8. Có thể xác minh kết quả cuối bằng cách kiểm tra file, checksum hoặc trạng thái dịch vụ hay không.
+1. Which exact files, properties, dependencies, and environment variables are inputs.
+2. Which files or side effects constitute final outputs, and whether paths are stable.
+3. When re-run with identical inputs, whether the task overwrites, appends, duplicates, or alters external resources.
+4. Whether the task has built-in incremental mechanisms or requires `<uptodate>`, `<dependset>`, or checksums.
+5. Whether adding, deleting, or renaming inputs is reflected in the dependency model.
+6. If the task fails partway through, whether old outputs remain intact and the next run can recover.
+7. Whether a clean build is needed at a CI stage to catch stale outputs or omitted dependencies.
+8. Whether the final result can be verified by checking files, checksums, or service state.
 
-Một tác vụ được thiết kế tốt cho build tăng dần có thể chạy lại an toàn, nhận biết khi nào output đã cũ và chỉ cập nhật đúng phần bị ảnh hưởng. Điều đó làm build nhanh hơn, dễ phục hồi sau lỗi và đáng tin cậy hơn trong CI.
+A task well designed for incremental builds can be re-run safely, recognizes when outputs are stale, and updates only affected parts. That makes builds faster, easier to recover after errors, and more reliable in CI.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — UpToDate Task](https://ant.apache.org/manual/Tasks/uptodate.html): kiểm tra quan hệ thời gian giữa source và target, dùng property để điều khiển target.
-- [Apache Ant Manual — DependSet Task](https://ant.apache.org/manual/Tasks/dependset.html): vô hiệu hóa nhóm output khi dependency source mới hơn.
-- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): biên dịch Java theo trạng thái source/class output.
-- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): sao chép file, overwrite và preserve timestamp.
-- [Apache Ant Manual — Sync Task](https://ant.apache.org/manual/Tasks/sync.html): đồng bộ thư mục và xóa file đích không còn trong nguồn.
-- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): gọi tiến trình ngoài và quản lý output của lệnh.
+- [Apache Ant Manual — UpToDate Task](https://ant.apache.org/manual/Tasks/uptodate.html): checks time relationships between sources and targets, using properties to control targets.
+- [Apache Ant Manual — DependSet Task](https://ant.apache.org/manual/Tasks/dependset.html): invalidates output groups when dependency sources are newer.
+- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): compiles Java according to source/class output state.
+- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): copies files, overwrites, and preserves timestamps.
+- [Apache Ant Manual — Sync Task](https://ant.apache.org/manual/Tasks/sync.html): synchronizes directories and deletes destination files no longer in source.
+- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): invokes external processes and manages command output.

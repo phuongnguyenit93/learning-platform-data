@@ -1,83 +1,83 @@
-# Phân biệt Repository với DAO và tập hàm CRUD theo bảng
+# Distinguishing Repositories from DAOs and Table-Based CRUD Operations
 
-Trong phát triển phần mềm, Repository, DAO và các hàm CRUD đều có thể xuất hiện ở tầng truy cập dữ liệu. Chúng thường cùng tham gia việc đọc và ghi dữ liệu, nhưng đại diện cho những cách nhìn khác nhau về trách nhiệm.
+In software development, Repositories, DAOs, and CRUD functions can all appear in the data access layer. They often participate together in reading and writing data, yet represent different perspectives on responsibility.
 
-Trong Domain-Driven Design (DDD), **Repository** cung cấp cách truy xuất và lưu Aggregate theo ngôn ngữ của mô hình miền. Caller làm việc với Order, Customer hoặc một Aggregate Root khác mà không cần biết dữ liệu được lưu bằng bảng quan hệ, document store hay cơ chế nào.
+In Domain-Driven Design (DDD), a **Repository** provides a way to retrieve and store Aggregates in the language of the domain model. Callers work with `Order`, `Customer`, or another Aggregate Root without needing to know whether data is stored in relational tables, a document store, or another mechanism.
 
-**DAO (Data Access Object)** tập trung vào việc truy cập nguồn dữ liệu. DAO thường phản ánh cấu trúc lưu trữ, câu truy vấn, bảng, view hoặc thao tác persistence. Một tập hàm CRUD theo bảng thường cung cấp các thao tác create, read, update và delete trực tiếp trên bản ghi.
+A **DAO (Data Access Object)** focuses on accessing a data source. A DAO typically reflects storage structures, queries, tables, views, or persistence operations. A set of table-based CRUD functions typically provides create, read, update, and delete operations directly on records.
 
-Repository và DAO có thể phối hợp trong cùng kiến trúc: Repository thể hiện hợp đồng phù hợp với miền, còn implementation có thể dùng một hoặc nhiều DAO để đọc và ghi dữ liệu. Tuy nhiên, đổi tên một lớp CRUD thành `OrderRepository` không tự động biến nó thành Repository theo DDD. Điều quyết định là abstraction đang bảo vệ mô hình nào và cung cấp cách thao tác ở mức nghiệp vụ nào.
+Repositories and DAOs can collaborate within the same architecture: the Repository expresses a contract aligned with the domain, while its implementation may use one or more DAOs to read and write data. However, renaming a CRUD class to `OrderRepository` does not automatically turn it into a DDD Repository. What matters is which model the abstraction protects and at what business level it provides operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Repository trong DDD và vai trò của nó với Aggregate Root.
-- Phân biệt Repository, DAO và các hàm CRUD theo bảng.
-- Nhận biết vì sao một interface chỉ đổi tên `insert`, `update`, `delete` chưa chắc là Repository miền.
-- Thiết kế Repository theo định danh và vòng đời của Aggregate.
-- Hiểu cách Repository implementation phối hợp với DAO hoặc ORM.
-- Phân biệt truy vấn nghiệp vụ với truy vấn báo cáo/read model.
-- Đặt ranh giới transaction ở vị trí phù hợp.
-- Review các anti-pattern như repository cho từng bảng hoặc để domain phụ thuộc SQL.
+- Explain what a Repository is in DDD and its role with respect to Aggregate Roots.
+- Distinguish between Repositories, DAOs, and table-based CRUD functions.
+- Recognize why an interface that merely renames `insert`, `update`, and `delete` may not be a domain Repository.
+- Design Repositories around the identity and lifecycle of an Aggregate.
+- Understand how a Repository implementation collaborates with DAOs or an ORM.
+- Distinguish business queries from reporting/read-model queries.
+- Place transaction boundaries at appropriate locations.
+- Review anti-patterns such as one repository per table or letting the domain depend on SQL.
 
-## 1. Ba cách nhìn về truy cập dữ liệu
+## 1. Three Perspectives on Data Access
 
-### Repository: truy xuất Aggregate theo mô hình miền
+### Repository: Accessing Aggregates Through the Domain Model
 
-Repository là một abstraction cho phép tìm và lưu Aggregate Root. Nó thường được thiết kế với cảm giác như một tập hợp các Aggregate trong bộ nhớ: caller yêu cầu tìm một Order theo ID, thêm hoặc lưu Order sau khi thay đổi.
+A Repository is an abstraction that allows finding and saving Aggregate Roots. It is usually designed to feel like an in-memory collection of Aggregates: callers ask to find an `Order` by ID, add, or save an `Order` after modifying it.
 
-Ví dụ:
+For example:
 
-- `OrderRepository` tìm và lưu Order.
-- `CustomerRepository` tìm và lưu Customer.
-- `ShipmentRepository` tìm và lưu Shipment.
+- `OrderRepository` finds and saves `Order`.
+- `CustomerRepository` finds and saves `Customer`.
+- `ShipmentRepository` finds and saves `Shipment`.
 
-Repository không nhất thiết phải cung cấp mọi thao tác CRUD. Nó chỉ nên cung cấp các thao tác cần thiết để ứng dụng làm việc với Aggregate theo ngôn ngữ miền. Việc một Aggregate có thể bị xóa hay chỉ được đóng/hủy theo nghiệp vụ cần được quyết định từ quy tắc, không phải vì database có lệnh DELETE.
+A Repository does not necessarily have to provide all CRUD operations. It should provide only the operations needed for the application to work with the Aggregate in domain language. Whether an Aggregate can be deleted or only closed/canceled according to business rules must be decided by rules, not because the database has a `DELETE` statement.
 
-### DAO: truy cập nguồn dữ liệu
+### DAO: Accessing a Data Source
 
-DAO đóng gói thao tác truy cập dữ liệu cụ thể. Nó có thể:
+A DAO encapsulates specific data access operations. It can:
 
-- Chạy SQL hoặc gọi stored procedure.
-- Đọc và ghi bảng, view hoặc document.
-- Chuyển đổi dữ liệu lưu trữ thành record/DTO.
-- Tối ưu truy vấn theo chỉ mục hoặc cấu trúc dữ liệu.
-- Thực hiện các thao tác batch hoặc truy vấn chuyên biệt.
+- Run SQL or call stored procedures.
+- Read and write tables, views, or documents.
+- Convert stored data into records/DTOs.
+- Optimize queries for indexes or data structures.
+- Perform batch operations or specialized queries.
 
-DAO thường có thể được thiết kế theo bảng hoặc theo nhóm truy vấn. Ví dụ `OrderHeaderDao`, `OrderLineDao` hoặc `CustomerReadDao`. Cách tổ chức này có thể phù hợp ở tầng persistence vì nó phản ánh cách dữ liệu được lưu hoặc truy xuất.
+DAOs can often be designed per table or per query group. For example, `OrderHeaderDao`, `OrderLineDao`, or `CustomerReadDao`. This organization can be appropriate in the persistence layer because it reflects how data is stored or retrieved.
 
-### Tập hàm CRUD theo bảng: thao tác trực tiếp với bản ghi
+### Table-Based CRUD Operations: Operating Directly on Records
 
-Một lớp CRUD đơn giản thường có các phương thức tương tự:
+A simple CRUD class typically has methods such as:
 
 - `insert(OrderRow row)`
 - `findById(long id)`
 - `update(OrderRow row)`
 - `deleteById(long id)`
 
-Đây là giao diện hữu ích cho thao tác dữ liệu, nhưng nó không diễn đạt đầy đủ ý nghĩa của Aggregate. Caller có thể cập nhật cột trạng thái tùy ý, xóa bản ghi mà không kiểm tra chính sách, hoặc thay đổi bảng con độc lập với bảng cha.
+This is a useful interface for data manipulation, but it does not fully express the meaning of an Aggregate. Callers could update a status column arbitrarily, delete records without checking policy, or modify child tables independently of the parent table.
 
-CRUD là nhóm thao tác kỹ thuật phổ biến; nó không tự xác định ranh giới nghiệp vụ hay bất biến cần bảo vệ.
+CRUD is a common set of technical operations; it does not by itself define business boundaries or invariants to protect.
 
-## 2. So sánh Repository, DAO và CRUD
+## 2. Comparing Repository, DAO, and CRUD
 
-| Tiêu chí | Repository trong DDD | DAO | CRUD theo bảng |
+| Criterion | Repository in DDD | DAO | Table-Based CRUD |
 | --- | --- | --- | --- |
-| Góc nhìn | Mô hình miền và Aggregate | Nguồn dữ liệu | Bản ghi/bảng |
-| Đối tượng chính | Aggregate Root | Row, record, DTO hoặc truy vấn dữ liệu | Một bảng hoặc tài nguyên lưu trữ |
-| Ngôn ngữ | `Order`, `Customer`, `Shipment` | `OrderRow`, `OrderHeader`, query result | `insert`, `update`, `delete` |
-| Trách nhiệm | Truy xuất và lưu Aggregate | Đóng gói truy cập dữ liệu | Thực hiện thao tác CRUD |
-| Quy tắc nghiệp vụ | Được bảo vệ bởi Aggregate; Repository hỗ trợ lưu/truy xuất | Thường không sở hữu quy tắc miền | Thường không sở hữu quy tắc miền |
-| Biết cấu trúc database | Không nên để lộ ra caller | Có thể biết rõ | Thường biết rõ |
-| Phạm vi điển hình | Một Repository cho mỗi Aggregate Root cần lưu trữ | Có thể nhiều DAO theo bảng hoặc truy vấn | Thường một CRUD component cho mỗi bảng |
-| Caller thường gặp | Application Service | Repository implementation hoặc application/query adapter | Service kỹ thuật hoặc DAO consumer |
+| Perspective | Domain model and Aggregates | Data source | Records/tables |
+| Primary object | Aggregate Root | Row, record, DTO, or data query | A table or storage resource |
+| Language | `Order`, `Customer`, `Shipment` | `OrderRow`, `OrderHeader`, query result | `insert`, `update`, `delete` |
+| Responsibility | Retrieving and saving Aggregates | Encapsulating data access | Performing CRUD operations |
+| Business rules | Protected by Aggregate; Repository supports load/save | Usually does not own domain rules | Usually does not own domain rules |
+| Knows database structure | Should not expose to callers | May know it intimately | Typically knows it intimately |
+| Typical scope | One Repository per Aggregate Root requiring persistence | Can be multiple DAOs per table or query | Usually one CRUD component per table |
+| Typical caller | Application Service | Repository implementation or application/query adapter | Technical service or DAO consumer |
 
-Không phải mọi DAO đều bắt buộc theo bảng và cũng không phải mọi Repository đều phải nằm trong package `domain`. Đây là phân biệt về abstraction và trách nhiệm. Trong kiến trúc cụ thể, interface Repository có thể được khai báo ở domain hoặc application layer; implementation thuộc infrastructure. Điều quan trọng là domain/application không phụ thuộc vào chi tiết lưu trữ.
+Not every DAO has to map one-to-one with a table, nor must every Repository reside in a `domain` package. This is a distinction of abstraction and responsibility. In a concrete architecture, the Repository interface may be declared in the domain or application layer; the implementation belongs to infrastructure. What matters is that domain/application does not depend on storage details.
 
-## 3. Repository không chỉ là DAO đổi tên
+## 3. A Repository Is Not Just a Renamed DAO
 
-Hãy xem hai interface sau:
+Consider the following two interfaces:
 
 ```java
 public interface OrderTableCrud {
@@ -88,9 +88,9 @@ public interface OrderTableCrud {
 }
 ```
 
-Interface này làm việc với `OrderRow` và các thao tác bảng. Nó phù hợp với một DAO hoặc CRUD gateway.
+This interface works with `OrderRow` and table operations. It is well suited as a DAO or CRUD gateway.
 
-Một Repository theo DDD có thể có hợp đồng như sau:
+A DDD Repository might have a contract like this:
 
 ```java
 public interface OrderRepository {
@@ -99,49 +99,49 @@ public interface OrderRepository {
 }
 ```
 
-Caller làm việc với Order Aggregate, không cần biết có bao nhiêu bảng, cột trạng thái đang dùng mã gì hay các dòng hàng được lưu ở đâu. Repository implementation chịu trách nhiệm tái tạo Aggregate và ghi trạng thái của nó theo cơ chế lưu trữ.
+Callers work with the `Order` Aggregate without needing to know how many tables exist, what codes the status column uses, or where order lines are stored. The Repository implementation is responsible for reconstituting the Aggregate and persisting its state according to the storage mechanism.
 
-### Khác biệt thể hiện qua hợp đồng
+### Differences Expressed Through the Contract
 
-Một DAO có thể cung cấp `updateStatus(orderId, "C")`. Repository miền thường không nên cung cấp một thao tác tổng quát cho phép caller cập nhật bất kỳ trạng thái nào. Thay vào đó, caller tải Order và yêu cầu hành vi `order.confirm()` hoặc `order.cancel(reason)`. Aggregate kiểm tra điều kiện, còn Repository lưu kết quả sau khi hành vi hợp lệ.
+A DAO might offer `updateStatus(orderId, "C")`. A domain Repository should generally not offer a generic operation allowing callers to set any status arbitrarily. Instead, callers load `Order` and invoke `order.confirm()` or `order.cancel(reason)`. The Aggregate checks preconditions, and the Repository saves the result once the behavior is valid.
 
-Tương tự, một DAO có thể có `insertOrderLine(row)`. Nếu OrderLine là Entity nội bộ của Order Aggregate, caller không nên lưu nó độc lập qua một repository hoặc DAO công khai trong application layer. Repository của Order tải và lưu toàn bộ phần trạng thái thuộc Aggregate theo mapping phù hợp.
+Similarly, a DAO might have `insertOrderLine(row)`. If `OrderLine` is an internal Entity of the `Order` Aggregate, callers should not persist it independently via a public repository or DAO in the application layer. The `Order` Repository loads and saves all state belonging to the Aggregate according to the appropriate persistence mapping.
 
-### Repository có thể dùng DAO bên trong
+### A Repository Can Use DAOs Internally
 
-Repository implementation có thể phối hợp nhiều DAO:
+A Repository implementation can coordinate multiple DAOs:
 
-- `OrderHeaderDao` đọc phần header.
-- `OrderLineDao` đọc các dòng hàng.
-- `OrderRepository` ghép dữ liệu thành Order Aggregate.
-- Khi lưu, Repository ghi header và các dòng hàng trong transaction thích hợp.
+- `OrderHeaderDao` reads the header.
+- `OrderLineDao` reads the order lines.
+- `OrderRepository` assembles the data into an `Order` Aggregate.
+- When saving, the Repository writes the header and order lines within an appropriate transaction.
 
-Việc có nhiều DAO bên trong không làm thay đổi hợp đồng miền. Caller vẫn chỉ làm việc với OrderRepository.
+Having multiple DAOs internally does not change the domain contract. Callers still interact only with `OrderRepository`.
 
-## 4. Repository thường được định nghĩa theo Aggregate Root
+## 4. Repositories Are Typically Defined by Aggregate Root
 
-Trong DDD, Repository thường được cung cấp cho Aggregate Root, không phải cho mọi Entity hoặc mọi bảng. Lý do là Aggregate Root là cổng truy cập và nơi bảo vệ các bất biến trong ranh giới Aggregate.
+In DDD, Repositories are generally provided for Aggregate Roots, not for every Entity or every table. The reason is that the Aggregate Root is the access gateway and the place where invariants within the Aggregate boundary are protected.
 
-Giả sử Order chứa OrderLine:
+Suppose `Order` contains `OrderLine`:
 
-- `Order` là Aggregate Root.
-- `OrderLine` là Entity nội bộ.
-- `OrderLine` chỉ được thêm, sửa hoặc xóa qua hành vi của Order.
-- Repository tải và lưu Order, bao gồm trạng thái các dòng hàng theo mapping persistence.
+- `Order` is the Aggregate Root.
+- `OrderLine` is an internal Entity.
+- `OrderLine` is added, modified, or removed only through `Order`'s behavior.
+- The Repository loads and saves `Order`, including the state of its order lines according to persistence mapping.
 
-Nếu tạo `OrderLineRepository` để application tải một dòng hàng rồi cập nhật trực tiếp, caller có thể bỏ qua quy tắc của Order. Khi đó, ranh giới Aggregate bị suy yếu.
+If an `OrderLineRepository` is created so the application can load a single line and update it directly, callers can bypass `Order`'s rules. That weakens the Aggregate boundary.
 
-Một bảng có khóa chính riêng không đồng nghĩa với việc nó cần một Repository riêng. Quyết định tạo Repository dựa trên vòng đời và trách nhiệm của Aggregate, không dựa trên số lượng bảng.
+A table having its own primary key does not imply it needs its own Repository. The decision to create a Repository is based on the Aggregate's lifecycle and responsibilities, not the number of tables.
 
-### Repository không sở hữu quy tắc nghiệp vụ
+### Repositories Do Not Own Business Rules
 
-Repository không nên quyết định một đơn có được xác nhận hay không. Nó chịu trách nhiệm tìm và lưu Aggregate. Quy tắc xác nhận thuộc Order hoặc một Domain Service phù hợp.
+A Repository should not decide whether an order can be confirmed. It is responsible for finding and saving Aggregates. Confirmation rules belong to `Order` or an appropriate Domain Service.
 
-Một số truy vấn có thể dùng tiêu chí nghiệp vụ như `findPendingOrdersForCustomer(customerId)`. Phương thức này vẫn có thể phù hợp với Repository nếu nó trả về Aggregate và phục vụ use case miền rõ ràng. Tuy nhiên, không nên biến Repository thành nơi chứa mọi phép lọc, báo cáo và truy vấn màn hình.
+Some queries may use business criteria such as `findPendingOrdersForCustomer(customerId)`. This method can still fit a Repository if it returns Aggregates and serves a clear domain use case. However, do not turn a Repository into a dumping ground for every filter, report, and screen query.
 
-## 5. Ví dụ: Application Service làm việc qua Repository
+## 5. Example: Application Service Working Through a Repository
 
-Application Service điều phối use case. Nó tải Aggregate qua Repository, gọi hành vi miền rồi lưu lại:
+The Application Service orchestrates the use case. It loads the Aggregate via the Repository, invokes domain behavior, and saves it back:
 
 ```java
 public final class ConfirmOrderService {
@@ -166,21 +166,21 @@ public interface OrderRepository {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Application Service không biết tên bảng hoặc SQL.
-- Repository trả về Aggregate Order.
-- `order.confirm()` bảo vệ điều kiện nghiệp vụ.
-- `orders.save(order)` yêu cầu lưu trạng thái Aggregate.
-- Repository implementation quyết định cách ghi dữ liệu.
+- The Application Service does not know table names or SQL.
+- The Repository returns the `Order` Aggregate.
+- `order.confirm()` enforces business preconditions.
+- `orders.save(order)` requests persistence of the Aggregate's state.
+- The Repository implementation decides how to write the data.
 
-Repository không cần cung cấp `updateStatus()` vì đó là thao tác thay đổi trạng thái mà Order phải kiểm soát. Nếu đơn không thể xác nhận, Aggregate từ chối hành vi và Application Service xử lý kết quả theo use case.
+The Repository does not need to provide `updateStatus()` because status changes must be controlled by `Order`. If the order cannot be confirmed, the Aggregate rejects the behavior and the Application Service handles the outcome according to the use case.
 
-## 6. DAO và Repository implementation ở tầng hạ tầng
+## 6. DAOs and Repository Implementations in the Infrastructure Layer
 
-Một cách triển khai có thể dùng DAO để đóng gói SQL và Repository để ánh xạ giữa persistence model với domain model.
+One implementation approach uses DAOs to encapsulate SQL and the Repository to map between the persistence model and the domain model.
 
-Giả sử database có hai bảng:
+Suppose the database has two tables:
 
 ```sql
 CREATE TABLE order_header (
@@ -199,7 +199,7 @@ CREATE TABLE order_line (
 );
 ```
 
-DAO có thể làm việc với cấu trúc bảng:
+DAOs can work directly with the table structures:
 
 ```java
 public interface OrderHeaderDao {
@@ -213,7 +213,7 @@ public interface OrderLineDao {
 }
 ```
 
-Repository implementation chuyển đổi giữa row và Aggregate. Đây là phác thảo để thể hiện trách nhiệm; việc tạo lại Aggregate cần constructor/factory hoặc mapping nội bộ phù hợp với mô hình thực tế:
+The Repository implementation converts between rows and the Aggregate. Below is a sketch illustrating responsibilities; reconstituting an Aggregate requires a constructor/factory or internal mapping appropriate for the actual model:
 
 ```java
 public final class SqlOrderRepository implements OrderRepository {
@@ -252,31 +252,31 @@ public final class SqlOrderRepository implements OrderRepository {
 }
 ```
 
-Đoạn code trên cần một số thành phần mapper/DAO bổ sung và cần được thực hiện trong transaction phù hợp. Điểm quan trọng là lớp SqlOrderRepository chịu trách nhiệm chuyển đổi giữa hai mô hình. Application Service không cần ghép `OrderHeaderRow` và `OrderLineRow` hoặc biết cách cập nhật hai bảng.
+The code above requires additional mapper/DAO components and must run inside an appropriate transaction. The key point is that `SqlOrderRepository` is responsible for translating between the two models. The Application Service does not need to combine `OrderHeaderRow` and `OrderLineRow` or know how to update two tables.
 
-## 7. CRUD không phải lúc nào cũng là API nghiệp vụ phù hợp
+## 7. CRUD Is Not Always the Right Business API
 
-Các thao tác CRUD mô tả cách dữ liệu được tạo, đọc, cập nhật và xóa. Nghiệp vụ thường mô tả hành động bằng ý nghĩa cụ thể hơn:
+CRUD operations describe how data is created, read, updated, and deleted. The business domain usually describes actions with more specific meaning:
 
-| CRUD kỹ thuật | Hành vi nghiệp vụ có thể phù hợp |
+| Technical CRUD | Potentially Appropriate Business Behavior |
 | --- | --- |
 | `updateStatus(id, "C")` | `order.confirm()` |
-| `deleteOrder(id)` | `order.cancel(reason)` hoặc `order.archive()` theo chính sách |
+| `deleteOrder(id)` | `order.cancel(reason)` or `order.archive()` per policy |
 | `insertOrderLine(row)` | `order.addItem(productId, quantity, price)` |
 | `updateQuantity(lineId, 4)` | `order.changeLineQuantity(lineId, 4)` |
-| `updateBalance(accountId, amount)` | `account.deposit(amount)` hoặc `account.withdraw(amount)` |
+| `updateBalance(accountId, amount)` | `account.deposit(amount)` or `account.withdraw(amount)` |
 
-Không phải mọi CRUD đều sai. Một màn hình quản trị đơn giản hoặc một bảng dữ liệu tham chiếu có thể phù hợp với CRUD. Vấn đề xuất hiện khi thao tác CRUD cho phép thay đổi một Aggregate mà không thông qua hành vi bảo vệ bất biến.
+Not all CRUD is wrong. A simple admin screen or reference data table may fit CRUD well. The problem arises when CRUD operations allow modifying an Aggregate without going through behaviors that protect invariants.
 
-Hãy hỏi liệu thao tác đó chỉ cập nhật dữ liệu hay đang thay đổi một sự thật nghiệp vụ. Nếu có quy tắc về trạng thái, quyền, điều kiện hoặc tác động liên quan, API cần phản ánh hành vi và để mô hình kiểm soát.
+Ask whether the operation merely updates data or changes a business fact. If there are rules around state, permissions, conditions, or related effects, the API should reflect behavior and let the model control it.
 
-## 8. Repository và truy vấn đọc phức tạp
+## 8. Repositories and Complex Read Queries
 
-Repository trong DDD thường phục vụ việc tải Aggregate để thay đổi hoặc làm việc trong một use case. Nhưng màn hình và báo cáo có thể cần truy vấn nhiều Aggregate, lọc, phân trang, tổng hợp hoặc join nhiều nguồn.
+Repositories in DDD typically serve loading Aggregates for modification or working within a use case. However, screens and reports may need to query multiple Aggregates, filter, paginate, aggregate, or join multiple sources.
 
-Không nên ép mọi truy vấn đó đi qua Repository của Aggregate. Có thể dùng query service, DAO hoặc read model riêng.
+Do not force all such queries through an Aggregate Repository. A dedicated query service, DAO, or read model can be used.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderQueries {
@@ -292,22 +292,22 @@ public interface OrderQueries {
 }
 ```
 
-OrderQueries có thể được triển khai bằng SQL tối ưu, projection hoặc materialized view. Nó trả dữ liệu phục vụ đọc, không nhất thiết trả Aggregate có hành vi.
+`OrderQueries` can be implemented using optimized SQL, projections, or materialized views. It returns data for reading and does not necessarily return Aggregates with behavior.
 
-Đây là cách phân biệt command side và query side:
+This distinguishes the command side from the query side:
 
-- **Command/write:** tải Aggregate Root qua Repository, gọi hành vi miền và lưu thay đổi.
-- **Query/read:** dùng DAO/query service/read model để trả dữ liệu phù hợp với nhu cầu hiển thị hoặc báo cáo.
+- **Command/write:** load Aggregate Root via Repository, invoke domain behavior, and save changes.
+- **Query/read:** use DAO/query service/read model to return data suited to display or reporting needs.
 
-Nếu dự án dùng CQRS, hai đường đọc và ghi có thể được tách rõ hơn. Tuy nhiên, không cần triển khai CQRS chỉ vì có Repository và DAO; một ứng dụng đơn giản có thể dùng cùng database và transaction mà vẫn giữ abstraction riêng.
+If the project uses CQRS, the read and write paths can be separated further. However, you do not need to adopt CQRS solely to have both Repositories and DAOs; a simple application can use the same database and transactions while keeping abstractions separate.
 
-## 9. Transaction và Unit of Work
+## 9. Transactions and Unit of Work
 
-Repository thường hoạt động trong một ranh giới transaction do Application Service hoặc Unit of Work điều phối. Khi lưu một Aggregate gồm nhiều bảng, các thay đổi cần được ghi nhất quán theo chính sách giao dịch của hệ thống.
+Repositories usually operate within a transaction boundary coordinated by an Application Service or Unit of Work. When saving an Aggregate spanning multiple tables, changes must be written consistently according to the system's transaction policy.
 
-Ví dụ, lưu Order và các OrderLine có thể cần cùng một transaction. Nếu ghi header thành công nhưng ghi lines thất bại, database không nên để lại một Aggregate ở trạng thái nửa vời nếu mô hình yêu cầu tính nguyên tử.
+For example, saving `Order` and its `OrderLine`s may require the same transaction. If writing the header succeeds while writing lines fails, the database must not be left with a half-persisted Aggregate when atomicity is required by the model.
 
-Application Service có thể định nghĩa transaction boundary bằng framework hoặc abstraction:
+The Application Service can define the transaction boundary using a framework or abstraction:
 
 ```java
 @Transactional
@@ -320,25 +320,25 @@ public void confirm(OrderId orderId) {
 }
 ```
 
-`@Transactional` là ví dụ với Spring. Trong kiến trúc khác, transaction có thể được quản lý bằng Unit of Work hoặc cơ chế tương đương. Repository không nên tự mở một transaction độc lập cho mỗi câu SQL nếu use case cần nhiều thao tác persistence cùng thành công hoặc cùng rollback.
+`@Transactional` is an example with Spring. In other architectures, transactions may be managed by a Unit of Work or equivalent mechanism. A Repository should not open an independent transaction for each SQL statement if the use case requires multiple persistence operations to succeed or roll back together.
 
-### Không dùng transaction để thay thế ranh giới Aggregate
+### Do Not Use Transactions as a Substitute for Aggregate Boundaries
 
-Một transaction database có thể cập nhật nhiều Aggregate, nhưng điều đó không có nghĩa chúng nên được gộp vào cùng một Aggregate. Ranh giới Aggregate được xác định bởi bất biến cần bảo vệ; transaction boundary là quyết định thực thi. Khi quy trình đi qua nhiều Bounded Context hoặc dịch vụ độc lập, có thể cần eventual consistency và cơ chế điều phối thay vì một transaction phân tán.
+A database transaction can update multiple Aggregates, but that does not mean they should be merged into a single Aggregate. Aggregate boundaries are determined by invariants that must be protected; the transaction boundary is an execution decision. When a workflow spans multiple Bounded Contexts or independent services, eventual consistency and coordination mechanisms may be required instead of a distributed transaction.
 
-## 10. Repository, DAO và các lựa chọn triển khai
+## 10. Repositories, DAOs, and Implementation Choices
 
-Có nhiều cách triển khai Repository:
+There are several ways to implement a Repository:
 
-- Dùng ORM như JPA/Hibernate để tải và lưu Aggregate.
-- Dùng JDBC hoặc SQL mapper để kiểm soát truy vấn.
-- Dùng document database để lưu một Aggregate trong một document.
-- Dùng một hoặc nhiều DAO bên dưới Repository.
-- Dùng adapter gọi một persistence service khác.
+- Use an ORM like JPA/Hibernate to load and save Aggregates.
+- Use JDBC or a SQL mapper for fine-grained query control.
+- Use a document database to store an Aggregate in a single document.
+- Use one or more DAOs beneath the Repository.
+- Use an adapter calling another persistence service.
 
-Công nghệ không quyết định abstraction. Repository có thể dùng SQL hoặc ORM; DAO cũng có thể dùng ORM. Điều quan trọng là caller thấy hợp đồng nào và hợp đồng đó thể hiện trách nhiệm gì.
+Technology does not define the abstraction. A Repository can use SQL or an ORM; a DAO can also use an ORM. What matters is which contract callers see and what responsibility that contract expresses.
 
-Ví dụ với Spring Data JPA:
+Example with Spring Data JPA:
 
 ```java
 public interface SpringDataOrderJpaRepository
@@ -346,9 +346,9 @@ public interface SpringDataOrderJpaRepository
 }
 ```
 
-Interface trên là repository của tầng persistence theo cách gọi của Spring Data. Nó cung cấp các thao tác CRUD trên `OrderJpaEntity`. Nó không tự động là Domain Repository theo nghĩa DDD nếu application/domain trực tiếp sử dụng nó và để lộ persistence entity.
+The interface above is a persistence-layer repository in Spring Data terminology. It provides CRUD operations on `OrderJpaEntity`. It is not automatically a Domain Repository in the DDD sense if application/domain uses it directly and exposes persistence entities.
 
-Một adapter có thể triển khai Domain Repository bằng Spring Data:
+An adapter can implement the Domain Repository using Spring Data:
 
 ```java
 public final class JpaOrderRepository implements OrderRepository {
@@ -375,50 +375,50 @@ public final class JpaOrderRepository implements OrderRepository {
 }
 ```
 
-Ví dụ chỉ minh họa adapter và mapping. Trong ứng dụng JPA thực tế, cần xử lý đúng việc cập nhật Entity đang managed, cascade cho child entity, optimistic locking, version và transaction. Không nên tạo một mapper đơn giản nếu nó làm mất identity hoặc ghi đè trạng thái không mong muốn.
+This example only illustrates the adapter and mapping. In a real JPA application, you must properly handle updating managed Entities, cascading to child entities, optimistic locking, versioning, and transactions. Do not create a naive mapper if it loses identity or overwrites state unintentionally.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Đổi tên DAO thành Repository:** interface vẫn thao tác trực tiếp trên row hoặc bảng, không cung cấp hợp đồng theo Aggregate.
-- **Tạo Repository cho mỗi bảng:** làm lộ cấu trúc lưu trữ và cho phép thao tác child entity độc lập.
-- **Dùng CRUD tổng quát cho mọi thay đổi:** caller có thể cập nhật trạng thái hoặc xóa dữ liệu mà không qua quy tắc miền.
-- **Đưa SQL hoặc ORM type vào domain contract:** mô hình bị khóa vào công nghệ lưu trữ.
-- **Đưa mọi truy vấn báo cáo vào Repository:** Repository trở thành nơi chứa các query không liên quan đến vòng đời Aggregate.
-- **Để Repository chứa quy tắc nghiệp vụ:** việc xác nhận, hủy hoặc định giá không nên được quyết định trong lớp truy cập dữ liệu.
-- **Mỗi DAO tự mở transaction:** một use case nhiều bước có thể không còn tính nguyên tử.
-- **Giả định một bảng là một Aggregate:** ranh giới mô hình không được quyết định bởi schema.
-- **Giả định Repository bắt buộc là một collection đầy đủ trong bộ nhớ:** đó là cách hình dung abstraction, không phải yêu cầu phải tải toàn bộ dữ liệu.
-- **Cho rằng Spring Data JPA tự động thay thế DDD Repository:** CRUD repository của framework là chi tiết persistence; cần adapter nếu hợp đồng miền khác.
+- **Renaming a DAO to Repository:** the interface still operates directly on rows or tables and fails to provide an Aggregate-oriented contract.
+- **Creating a Repository for every table:** exposes storage structure and allows modifying child entities independently.
+- **Using generic CRUD for all changes:** callers can update status or delete data without passing through domain rules.
+- **Putting SQL or ORM types into the domain contract:** locks the model to a storage technology.
+- **Putting all reporting queries into the Repository:** the Repository becomes a container for queries unrelated to Aggregate lifecycles.
+- **Letting Repositories hold business rules:** confirmation, cancellation, or pricing should not be decided in the data access layer.
+- **Each DAO opening its own transaction:** a multi-step use case may lose atomicity.
+- **Assuming one table equals one Aggregate:** model boundaries are not determined by schema.
+- **Assuming a Repository must be a full in-memory collection:** that is a mental model for the abstraction, not a requirement to load all data.
+- **Assuming Spring Data JPA automatically replaces DDD Repositories:** framework CRUD repositories are persistence details; an adapter is needed when the domain contract differs.
 
-## 12. Quy trình thiết kế và review Repository
+## 12. Process for Designing and Reviewing Repositories
 
-Khi thiết kế một Repository, có thể thực hiện theo các bước sau:
+When designing a Repository, you can follow these steps:
 
-1. **Xác định Aggregate Root.** Làm rõ Entity nào đại diện cho ranh giới nhất quán và sở hữu các đối tượng nội bộ.
-2. **Xác định use case cần truy xuất.** Những thao tác nào cần tải hoặc lưu Aggregate?
-3. **Thiết kế hợp đồng theo ngôn ngữ miền.** Dùng kiểu ID và Aggregate thay vì row, table name hoặc SQL type.
-4. **Chỉ cung cấp thao tác cần thiết.** Tránh thêm CRUD hoặc `findAll()` nếu use case không cần.
-5. **Tách truy vấn đọc chuyên biệt.** Dùng query service/DAO/read model cho báo cáo, tìm kiếm hoặc projection.
-6. **Triển khai ở infrastructure.** Dùng ORM, DAO hoặc SQL và chuyển đổi dữ liệu sang mô hình miền.
-7. **Xác định transaction boundary.** Đảm bảo các thay đổi cần nguyên tử được thực hiện trong cùng một Unit of Work.
-8. **Kiểm thử mapping và persistence.** Xác nhận Aggregate được tái tạo đúng, child entity không bị mất và quy tắc miền vẫn được bảo vệ.
-9. **Review phụ thuộc.** Application/domain không nên biết chi tiết bảng, query hoặc provider cụ thể.
+1. **Identify the Aggregate Root.** Clarify which Entity represents the consistency boundary and owns internal objects.
+2. **Identify retrieval use cases.** Which operations need to load or save the Aggregate?
+3. **Design the contract in domain language.** Use ID types and Aggregates instead of rows, table names, or SQL types.
+4. **Provide only necessary operations.** Avoid adding CRUD or `findAll()` if use cases do not need them.
+5. **Separate specialized read queries.** Use query services/DAOs/read models for reporting, search, or projections.
+6. **Implement in infrastructure.** Use ORM, DAO, or SQL and convert data to the domain model.
+7. **Define transaction boundaries.** Ensure changes requiring atomicity execute within the same Unit of Work.
+8. **Test mapping and persistence.** Verify the Aggregate is reconstituted properly, child entities are not lost, and domain rules remain protected.
+9. **Review dependencies.** Application/domain should not know specific tables, queries, or providers.
 
 Checklist:
 
-- [ ] Repository làm việc với Aggregate Root thay vì từng bảng?
-- [ ] Interface dùng thuật ngữ miền và kiểu ID rõ ràng?
-- [ ] Caller không nhận row/ORM entity thay cho Aggregate?
-- [ ] Các hành vi nghiệp vụ được thực hiện trên Aggregate, không qua update cột tùy ý?
-- [ ] Child Entity không có Repository riêng nếu vòng đời thuộc Root?
-- [ ] DAO/SQL/ORM nằm trong implementation hạ tầng?
-- [ ] Truy vấn đọc phức tạp được tách khỏi Repository ghi?
-- [ ] Transaction boundary bao phủ các thao tác cần tính nguyên tử?
-- [ ] Mapping giữ đúng identity, quan hệ và bất biến của Aggregate?
-- [ ] Các thao tác CRUD chỉ được dùng ở nơi phù hợp với ý nghĩa nghiệp vụ?
+- [ ] Does the Repository work with the Aggregate Root rather than individual tables?
+- [ ] Does the interface use domain terminology and explicit ID types?
+- [ ] Do callers avoid receiving rows/ORM entities instead of Aggregates?
+- [ ] Are business behaviors executed on the Aggregate rather than via arbitrary column updates?
+- [ ] Do child Entities lack separate Repositories when their lifecycle belongs to the Root?
+- [ ] Are DAOs/SQL/ORM kept inside the infrastructure implementation?
+- [ ] Are complex read queries separated from write Repositories?
+- [ ] Do transaction boundaries cover operations requiring atomicity?
+- [ ] Does mapping preserve Aggregate identity, relationships, and invariants?
+- [ ] Are CRUD operations used only where appropriate to business meaning?
 
-## Kết luận
+## Conclusion
 
-Repository trong DDD là abstraction để truy xuất và lưu Aggregate Root theo ngôn ngữ của mô hình miền. DAO đóng gói thao tác truy cập nguồn dữ liệu; CRUD theo bảng biểu diễn các thao tác tạo, đọc, cập nhật và xóa bản ghi. Ba khái niệm có thể phối hợp nhưng không thể thay thế nhau chỉ bằng cách đổi tên.
+A Repository in DDD is an abstraction for retrieving and saving Aggregate Roots in the language of the domain model. A DAO encapsulates data source access operations; table-based CRUD represents create, read, update, and delete operations on records. All three concepts can work together, but they cannot replace one another merely by renaming.
 
-Hãy thiết kế hợp đồng Repository theo Aggregate và use case, để Aggregate bảo vệ quy tắc nghiệp vụ, còn implementation dùng DAO, ORM hoặc SQL để xử lý persistence. Dùng query service hoặc read model cho các truy vấn đọc chuyên biệt, đặt transaction ở ranh giới use case phù hợp và giữ chi tiết lưu trữ bên trong infrastructure. Khi đó, mô hình miền không bị chi phối bởi schema, còn tầng dữ liệu vẫn có đủ tự do để tối ưu cách lưu và truy vấn.
+Design Repository contracts around Aggregates and use cases, let Aggregates protect business rules, and let implementations use DAOs, ORMs, or SQL to handle persistence. Use query services or read models for specialized read queries, place transactions at appropriate use case boundaries, and keep storage details inside infrastructure. When done well, the domain model is not dictated by the schema, while the data layer retains freedom to optimize storage and querying.

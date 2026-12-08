@@ -1,215 +1,215 @@
-# Checklist inventory, owner, contract và version
+# Inventory, owner, contract, and version checklist
 
-## 1. Mục tiêu trước khi triển khai API
+## 1. Pre-deployment API goals
 
-Một API chỉ nên được đưa vào production khi tổ chức trả lời được bốn câu hỏi:
+An API should only be promoted to production when the organization can answer four questions:
 
-1. **Inventory:** API, operation và đường truy cập nào thực sự tồn tại?
-2. **Owner:** Ai chịu trách nhiệm về chức năng, contract, bảo mật và vận hành?
-3. **Contract:** Client và server đã thống nhất cấu trúc, semantics, authentication, authorization và lỗi chưa?
-4. **Version:** Phiên bản nào đang được hỗ trợ, client nào đang dùng và kế hoạch ngừng phiên bản cũ là gì?
+1. **Inventory:** Which APIs, operations, and access paths actually exist?
+2. **Owner:** Who is responsible for functionality, contract, security, and operations?
+3. **Contract:** Have the client and server agreed on structure, semantics, authentication, authorization, and errors?
+4. **Version:** Which versions are supported, which clients are using them, and what is the plan for retiring old versions?
 
-Thiếu một trong bốn phần này làm tăng rủi ro triển khai. Một route không có trong inventory có thể bỏ qua review; một endpoint không có owner có thể không được vá; contract không được quản lý có thể lệch giữa gateway và service; version cũ có thể tiếp tục public dù đã bị coi là retired.
+Missing any of these four parts increases deployment risk. A route absent from the inventory can bypass review; an unowned endpoint can go unpatched; an unmanaged contract can drift between gateway and service; an old version can remain public even after being considered retired.
 
-Checklist này áp dụng cho REST/HTTP API, GraphQL, gRPC, webhook và asynchronous API. Cần inventory cả API public, partner, internal, admin, mobile/backend, service-to-service và endpoint do gateway hoặc framework tự sinh.
+This checklist applies to REST/HTTP APIs, GraphQL, gRPC, webhooks, and asynchronous APIs. You must inventory public, partner, internal, admin, mobile/backend, service-to-service APIs, as well as gateway- or framework-generated endpoints.
 
-## 2. Inventory không chỉ là danh sách URL
+## 2. Inventory is not just a list of URLs
 
-API inventory là hồ sơ có thể truy vấn về bề mặt API đang được phát triển, triển khai và sử dụng. Một URL không đủ để mô tả một function. Cùng một path có thể có nhiều HTTP method, permission, request schema, side effect và version khác nhau.
+An API inventory is a queryable record of the API surface being developed, deployed, and consumed. A URL alone is not enough to describe a function. The same path can have multiple HTTP methods, permissions, request schemas, side effects, and versions.
 
-Ví dụ:
+For example:
 
 | Operation | Method/path | Function | Permission |
 |---|---|---|---|
-| getUser | GET /api/users/{id} | Đọc hồ sơ user | users:read |
-| updateUser | PATCH /api/users/{id} | Sửa hồ sơ user | users:update |
-| disableUser | POST /api/users/{id}/disable | Vô hiệu hóa user | users:disable |
-| exportUsers | POST /api/users/export | Export dữ liệu | users:export |
+| getUser | GET /api/users/{id} | Read user profile | users:read |
+| updateUser | PATCH /api/users/{id} | Update user profile | users:update |
+| disableUser | POST /api/users/{id}/disable | Disable user | users:disable |
+| exportUsers | POST /api/users/export | Export data | users:export |
 
-Inventory cần ghi theo operation/route đã resolve, không chỉ theo controller hoặc base path. Với GraphQL, cần ghi query/mutation hoặc resolver nhạy cảm; với gRPC, ghi service/method; với webhook, ghi sender, event type và receiver; với event API, ghi topic, schema và producer/consumer.
+The inventory must record resolved operations/routes, not just controllers or base paths. For GraphQL, record sensitive queries/mutations or resolvers; for gRPC, record service/method; for webhooks, record sender, event type, and receiver; for event APIs, record topic, schema, and producer/consumer.
 
-## 3. Phân biệt các lớp inventory
+## 3. Distinguish inventory layers
 
-Nên quản lý ít nhất các lớp sau:
+At a minimum, maintain the following layers:
 
-| Lớp | Nội dung | Câu hỏi kiểm soát |
+| Layer | Contents | Control question |
 |---|---|---|
-| Service inventory | Service, workload, owner, environment | Ai vận hành service? |
-| API surface inventory | Host, route, method, protocol, exposure | Đường nào có thể được gọi? |
-| Operation inventory | Function, permission, side effect | Caller có thể làm gì? |
-| Data inventory | Object, tenant scope, classification | Dữ liệu nào được trả hoặc thay đổi? |
-| Contract inventory | OpenAPI, protobuf, AsyncAPI, schema | Hình dạng và semantics được phê duyệt là gì? |
-| Version inventory | API version, contract version, lifecycle | Version nào được hỗ trợ? |
-| Consumer inventory | Client, partner, service, SDK | Ai đang phụ thuộc API? |
-| Runtime inventory | Route và version đang nhận traffic | Production thực tế đang chạy gì? |
+| Service inventory | Service, workload, owner, environment | Who operates the service? |
+| API surface inventory | Host, route, method, protocol, exposure | Which paths can be called? |
+| Operation inventory | Function, permission, side effect | What can the caller do? |
+| Data inventory | Object, tenant scope, classification | What data is returned or modified? |
+| Contract inventory | OpenAPI, protobuf, AsyncAPI, schema | What are the approved shape and semantics? |
+| Version inventory | API version, contract version, lifecycle | Which versions are supported? |
+| Consumer inventory | Client, partner, service, SDK | Who depends on the API? |
+| Runtime inventory | Routes and versions receiving traffic | What is actually running in production? |
 
-Các lớp này liên kết bằng ID ổn định. Không dùng tên hiển thị hoặc URL thô làm khóa duy nhất vì tên có thể đổi, route có thể rewrite và path có thể chứa object ID.
+Link these layers using stable IDs. Do not use display names or raw URLs as unique keys because names can change, routes can be rewritten, and paths can contain object IDs.
 
-## 4. Trường dữ liệu tối thiểu của API inventory
+## 4. Minimum API inventory fields
 
-Mỗi API hoặc operation nên có các trường:
+Each API or operation should include the following fields:
 
-| Nhóm | Trường nên có |
+| Group | Recommended fields |
 |---|---|
-| Định danh | API ID, service ID, operation ID, tên hiển thị |
-| Giao thức | REST/HTTP, GraphQL, gRPC, webhook, event/message |
+| Identity | API ID, service ID, operation ID, display name |
+| Protocol | REST/HTTP, GraphQL, gRPC, webhook, event/message |
 | Route | Host, base path, method, route template, protocol |
 | Exposure | Public, partner, internal, admin, private network |
 | Environment | Dev, test, staging, production |
 | Owner | Business owner, technical owner, security contact, on-call |
 | Contract | Artifact URI/version, format, canonical hash |
-| API version | Version được expose và version negotiation rule |
+| API version | Exposed version and version negotiation rules |
 | Lifecycle | Draft, active, deprecated, sunset scheduled, retired |
 | Authentication | Scheme, issuer, audience, client identity |
 | Authorization | Required permission/scope, object/tenant policy |
 | Data | Data classification, PII/sensitive fields, retention |
 | Dependencies | Upstream, downstream, database, queue, external provider |
-| Consumer | Client/partner/service ID và owner |
+| Consumer | Client/partner/service ID and owner |
 | Operations | Rate limit, quota, timeout, payload/page limit |
 | Reliability | SLO, availability tier, retry/idempotency semantics |
 | Deployment | Build, gateway route version, policy version |
 | Review | Last reviewed, next review, approval/evidence links |
 
-Không phải mọi trường đều áp dụng cho mọi protocol. Nếu không áp dụng, ghi rõ not-applicable hoặc để trống theo schema đã định nghĩa; không điền dữ liệu phỏng đoán.
+Not every field applies to every protocol. When a field does not apply, explicitly mark it `not-applicable` or leave it blank according to the defined schema; do not fill in guessed data.
 
-## 5. Khám phá API thực tế
+## 5. Discover actual APIs
 
-Inventory ban đầu thường không đầy đủ. Cần kết hợp nhiều nguồn:
+Initial inventories are usually incomplete. Combine multiple sources:
 
-- OpenAPI/Swagger, protobuf, AsyncAPI và schema registry.
-- Source code route/controller/resolver/interceptor.
-- API Gateway, ingress, load balancer và service mesh config.
-- DNS, certificate và public hostname inventory.
-- Deployment manifest, service discovery và runtime metadata.
-- Access log, metrics, trace và API discovery tooling.
-- Client SDK, mobile app, partner registry và integration documents.
-- Security scan, DAST, penetration test và incident history.
+- OpenAPI/Swagger, protobuf, AsyncAPI, and schema registries.
+- Source code routes/controllers/resolvers/interceptors.
+- API Gateway, ingress, load balancer, and service mesh configurations.
+- DNS, certificate, and public hostname inventories.
+- Deployment manifests, service discovery, and runtime metadata.
+- Access logs, metrics, traces, and API discovery tooling.
+- Client SDKs, mobile apps, partner registries, and integration documents.
+- Security scans, DAST, penetration tests, and incident history.
 
-Không coi một nguồn đơn lẻ là sự thật tuyệt đối. OpenAPI có thể thiếu route cũ; source code có thể có controller không được expose; gateway có thể route tới service khác; runtime có thể còn một endpoint do cấu hình cũ.
+Do not treat any single source as the absolute truth. OpenAPI may miss legacy routes; source code may contain unexposed controllers; gateways may route to different services; runtime may still expose an endpoint from an old configuration.
 
-### 5.1 So sánh declared và observed API
+### 5.1 Compare declared vs. observed APIs
 
-Đối chiếu:
+Cross-check:
 
-| Declared | Observed | Dấu hiệu cần xử lý |
+| Declared | Observed | Signal requiring action |
 |---|---|---|
-| Có trong contract | Có traffic | API được công bố và đang dùng |
-| Có trong contract | Không có traffic | Có thể chưa dùng, client dormant hoặc spec cũ |
-| Không có trong contract | Có traffic | Shadow/undocumented API, route drift hoặc scan |
-| Có trong gateway | Upstream không còn | Route stale hoặc deployment lỗi |
-| Không có trong gateway | Service vẫn expose | Direct upstream/bypass surface |
+| In contract | Receiving traffic | Published and active API |
+| In contract | No traffic | Possibly unused, dormant client, or stale spec |
+| Not in contract | Receiving traffic | Shadow/undocumented API, route drift, or scanning |
+| In gateway | Upstream missing | Stale route or broken deployment |
+| Not in gateway | Service still exposed | Direct upstream/bypass surface |
 
-Traffic không chứng minh API hợp lệ. Request có thể là scan hoặc abuse. Cần xác minh owner, route và caller trước khi đưa một endpoint quan sát được vào danh mục được hỗ trợ.
+Traffic does not prove an API is legitimate. Requests may be scans or abuse. Verify the owner, route, and caller before adding an observed endpoint to the supported catalog.
 
-## 6. Phân loại exposure và mức rủi ro
+## 6. Classify exposure and risk level
 
-Ghi rõ API thuộc nhóm nào:
+Explicitly record which category each API belongs to:
 
-- **Public:** bất kỳ client Internet nào cũng có thể kết nối.
-- **Partner:** chỉ client/đối tác được đăng ký.
-- **Internal:** chỉ workload hoặc user trong tổ chức.
-- **Admin/management:** thay đổi cấu hình, quyền, secret hoặc vận hành.
-- **Webhook receiver:** nhận sự kiện từ hệ thống ngoài.
-- **Async/event:** nhận hoặc phát message qua broker.
+- **Public:** any Internet client can connect.
+- **Partner:** only registered clients/partners.
+- **Internal:** only workloads or users within the organization.
+- **Admin/management:** modifies configuration, permissions, secrets, or operations.
+- **Webhook receiver:** receives events from external systems.
+- **Async/event:** consumes or publishes messages via a broker.
 
-Exposure không phải là authorization. API nằm trong private network vẫn cần xác thực workload và kiểm tra permission. API public không nhất thiết cho phép anonymous operation.
+Exposure is not authorization. An API on a private network still requires workload authentication and permission checks. A public API does not necessarily permit anonymous operations.
 
-Đánh giá rủi ro theo dữ liệu và hành động:
+Assess risk based on data and actions:
 
-| Mức tác động | Ví dụ | Kiểm soát cần chú ý |
+| Impact level | Example | Controls requiring attention |
 |---|---|---|
-| Thấp | Public metadata, health summary tối thiểu | Abuse control, cache, availability |
-| Trung bình | Hồ sơ user, search nội bộ | Authentication, object/tenant authorization, privacy |
-| Cao | Export, billing, approval, account disable | Permission riêng, audit, rate/quota, idempotency |
-| Rất cao | Secret rotation, role assignment, payment/refund, security config | Strong authentication, least privilege, approval, alert và rollback |
+| Low | Public metadata, minimal health summary | Abuse control, caching, availability |
+| Medium | User profile, internal search | Authentication, object/tenant authorization, privacy |
+| High | Export, billing, approval, account disable | Dedicated permissions, audit, rate/quota, idempotency |
+| Critical | Secret rotation, role assignment, payment/refund, security config | Strong authentication, least privilege, approval, alerting, and rollback |
 
-Phân loại phải phản ánh tác động thực tế, không chỉ dựa vào tên endpoint hoặc network location.
+Classification must reflect actual impact, not just endpoint names or network location.
 
-## 7. Owner phải được xác định rõ
+## 7. Owners must be clearly identified
 
-Mỗi API cần một người hoặc nhóm chịu trách nhiệm. Tên team chung chung không đủ nếu không có contact và escalation path.
+Every API needs an accountable individual or group. A generic team name is insufficient without contact details and an escalation path.
 
-Nên phân biệt:
+Distinguish the following roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Business owner | Mục đích, consumer, SLA và lifecycle |
-| API/product owner | Contract, usability, versioning và deprecation |
-| Technical/service owner | Code, deployment, runtime, dependency và reliability |
-| Security owner/contact | Threat model, authz, data handling, findings và exception |
-| Data owner/steward | Classification, purpose, retention và sharing |
-| Consumer owner | Migration và tương thích ở phía client |
-| On-call/operations | Monitoring, incident và rollback |
+| Business owner | Purpose, consumers, SLA, and lifecycle |
+| API/product owner | Contract, usability, versioning, and deprecation |
+| Technical/service owner | Code, deployment, runtime, dependencies, and reliability |
+| Security owner/contact | Threat model, authz, data handling, findings, and exceptions |
+| Data owner/steward | Classification, purpose, retention, and sharing |
+| Consumer owner | Client-side migration and compatibility |
+| On-call/operations | Monitoring, incidents, and rollback |
 
-Một người có thể đảm nhiệm nhiều vai trò ở team nhỏ, nhưng trách nhiệm vẫn phải được ghi riêng để không bỏ sót.
+One person may hold multiple roles in a small team, but each responsibility must still be recorded separately so nothing is overlooked.
 
-## 8. RACI cho thay đổi API
+## 8. RACI for API changes
 
-Trước khi phát hành breaking hoặc security-sensitive change, xác định ai Responsible, Accountable, Consulted và Informed:
+Before releasing a breaking or security-sensitive change, determine who is Responsible, Accountable, Consulted, and Informed:
 
-| Hoạt động | Business/API owner | Service owner | Security | Consumer owner | Operations |
+| Activity | Business/API owner | Service owner | Security | Consumer owner | Operations |
 |---|---|---|---|---|---|
-| Định nghĩa function/contract | A/R | R | C | C | I |
-| Phê duyệt auth/data policy | C | R | A/R | I | C |
+| Define function/contract | A/R | R | C | C | I |
+| Approve auth/data policy | C | R | A/R | I | C |
 | Contract compatibility review | A | R | C | R/C | I |
 | Rollout/rollback | I | A/R | C | I | R |
 | Deprecation/sunset | A/R | R | C | R | C |
-| Incident xử lý API | C | R | R/C | I | A/R theo quy trình |
+| API incident handling | C | R | R/C | I | A/R per procedure |
 
-Ma trận trên là mẫu. Tổ chức cần điều chỉnh theo governance thực tế và bảo đảm mỗi hoạt động có đúng một Accountable owner.
+This matrix is a template. Organizations must adapt it to their actual governance and ensure each activity has exactly one Accountable owner.
 
-## 9. Kiểm tra owner trước khi deploy
+## 9. Check ownership before deployment
 
-- Owner chính và backup còn hoạt động.
-- Có kênh liên lạc/on-call phù hợp mức criticality.
-- Owner có quyền truy cập dashboard, logs và deployment controls cần thiết.
-- Security contact biết API xử lý dữ liệu gì và public surface nào.
-- Data owner đã xác nhận mục đích sử dụng/chia sẻ nếu API xử lý dữ liệu nhạy cảm.
-- Consumer owner đã được đăng ký nếu API có client/partner phụ thuộc.
-- Escalation path khi owner vắng mặt hoặc team giải thể.
-- Có ngày review tiếp theo và quy trình chuyển giao ownership.
+- Primary and backup owners are active.
+- Contact/on-call channels match the criticality level.
+- Owners have access to required dashboards, logs, and deployment controls.
+- Security contact knows what data the API processes and what public surface it exposes.
+- Data owner has confirmed purpose of use/sharing if the API handles sensitive data.
+- Consumer owner is registered if clients/partners depend on the API.
+- An escalation path exists when an owner is unavailable or a team is dissolved.
+- A next review date and ownership handover process are defined.
 
-Không đưa production API vào trạng thái active mà không có owner chịu trách nhiệm. Nếu owner chưa xác định, cần giữ deployment ở trạng thái chưa được phê duyệt hoặc có ngoại lệ có thời hạn và người chịu trách nhiệm tạm thời.
+Do not set a production API to active without an accountable owner. If ownership is undetermined, keep the deployment unapproved or grant a time-bound exception with a temporary accountable owner.
 
-## 10. Contract là nguồn chuẩn được phê duyệt
+## 10. Contract as the approved source of truth
 
-API contract mô tả cách consumer tương tác với provider. Tùy protocol, artifact có thể là:
+The API contract describes how consumers interact with the provider. Depending on the protocol, the artifact may be:
 
-- OpenAPI cho HTTP/REST.
-- GraphQL schema cho query, mutation và subscription.
-- Protobuf/service definition cho gRPC.
-- AsyncAPI và schema format cho message/event.
-- Webhook event catalog và signature/retry contract.
+- OpenAPI for HTTP/REST.
+- GraphQL schema for queries, mutations, and subscriptions.
+- Protobuf/service definitions for gRPC.
+- AsyncAPI and schema formats for messages/events.
+- Webhook event catalog and signature/retry contract.
 
-Contract phải được version control, review và liên kết với source/build. Không để contract chỉ nằm trong wiki hoặc tài liệu không có lịch sử thay đổi.
+Contracts must be version-controlled, reviewed, and linked to source/builds. Do not leave contracts solely in wikis or unversioned documents.
 
-Contract không chỉ gồm field và type. Với API security, cần mô tả:
+Contracts do not consist only of fields and types. For API security, they must describe:
 
-- Authentication scheme và token audience/issuer.
-- Required scopes/permissions cho operation.
+- Authentication scheme and token audience/issuer.
+- Required scopes/permissions per operation.
 - Object/tenant access assumptions.
-- Validation constraints và maximum size.
-- Error status/code và retry behavior.
-- Idempotency và side effect.
-- Rate/quota và pagination.
-- Data classification và field được phép trả.
-- Deprecation/version policy.
+- Validation constraints and maximum sizes.
+- Error statuses/codes and retry behavior.
+- Idempotency and side effects.
+- Rate/quota limits and pagination.
+- Data classification and allowed response fields.
+- Deprecation/versioning policy.
 
-OpenAPI security requirement mô tả security scheme ở mức contract, nhưng không tự chứng minh implementation đã enforce object-level authorization. Cần policy review và test bổ sung.
+OpenAPI security requirements describe security schemes at the contract level, but they do not prove the implementation enforces object-level authorization. Additional policy review and testing are required.
 
-## 11. Version control và contract artifact
+## 11. Version control and contract artifacts
 
-Mỗi contract change cần:
+Every contract change requires:
 
-1. Pull request hoặc change request có owner.
-2. Diff dễ đọc so với phiên bản đã phát hành.
+1. A pull request or change request with an owner.
+2. A readable diff against the released version.
 3. Compatibility classification.
 4. Security/data impact review.
-5. Provider test và consumer contract test phù hợp.
-6. Contract artifact được lưu cùng build/release metadata.
-7. Approval và timestamp.
+5. Appropriate provider tests and consumer contract tests.
+6. Contract artifact stored alongside build/release metadata.
+7. Approval and timestamp.
 
-Ví dụ metadata gắn với artifact:
+Example metadata attached to an artifact:
 
 ~~~yaml
 serviceId: customer-api
@@ -227,81 +227,81 @@ ownership:
 lifecycle: active
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema registry bắt buộc. Hash cần tính từ artifact canonicalized hoặc file release thực tế; không nhập hash giả vào production inventory.
+This is an illustrative structure, not a mandatory registry schema. Hashes must be computed from the canonicalized artifact or actual release file; never enter fake hashes into production inventory.
 
-## 12. Phân biệt API version, contract version và build version
+## 12. Distinguish API version, contract version, and build version
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently confused:
 
-| Version | Mô tả | Ví dụ |
+| Version | Description | Example |
 |---|---|---|
-| API version | Phiên bản được consumer chọn hoặc route expose | /v2/customers |
-| Contract version | Phiên bản artifact/schema đã được review | OpenAPI 2.4.1 |
-| Build/release version | Phiên bản code/artifact được deploy | 2026.11.18.3 hoặc commit SHA |
+| API version | Version selected by the consumer or exposed by the route | /v2/customers |
+| Contract version | Reviewed artifact/schema version | OpenAPI 2.4.1 |
+| Build/release version | Deployed code/artifact version | 2026.11.18.3 or commit SHA |
 
-OpenAPI info.version thường là version của tài liệu/API theo convention của team; nó không tự động có nghĩa route path phải chứa cùng chuỗi. Cần định nghĩa mapping rõ giữa API version, contract artifact và deployed build.
+OpenAPI `info.version` is typically the team's documentation/API version by convention; it does not automatically mean the route path must contain the same string. Define a clear mapping between API version, contract artifact, and deployed build.
 
-Ví dụ một build có thể phục vụ đồng thời /v1 và /v2; mỗi route map tới contract và policy riêng. Một contract version có thể có nhiều build sửa lỗi không breaking. Không dùng build number làm API version nếu client không có semantics ổn định để dựa vào.
+For example, a single build may serve both `/v1` and `/v2` simultaneously, with each route mapping to its own contract and policy. One contract version may span multiple non-breaking bug-fix builds. Do not use a build number as an API version if clients have no stable semantics to rely on.
 
 ## 13. Versioning strategy
 
-Các cách phổ biến:
+Common approaches:
 
-| Cách | Ví dụ | Điểm cần quản lý |
+| Approach | Example | What must be managed |
 |---|---|---|
-| URI path | /api/v2/orders | Rõ ràng, route và gateway phải map đúng |
-| Header | API-Version: 2 | Client/gateway phải resolve header nhất quán |
-| Media type | Accept: application/vnd.example.v2+json | Content negotiation và cache key |
-| Schema/message version | Event schema version | Producer/consumer compatibility và replay |
+| URI path | /api/v2/orders | Clear; routes and gateway must map accurately |
+| Header | API-Version: 2 | Client/gateway must resolve the header consistently |
+| Media type | Accept: application/vnd.example.v2+json | Content negotiation and cache keys |
+| Schema/message version | Event schema version | Producer/consumer compatibility and replay |
 
-Chọn một strategy nhất quán cho từng API family. Không cho client truyền version tùy ý để kích hoạt code path cũ hoặc policy yếu hơn.
+Choose one consistent strategy per API family. Do not allow clients to pass arbitrary versions to trigger older code paths or weaker policies.
 
-Version phải được resolve ở biên tin cậy và ghi vào telemetry. Nếu version không được hỗ trợ, trả lỗi theo contract, không âm thầm fallback sang version gần nhất nếu điều đó thay đổi semantics hoặc security policy.
+Versions must be resolved at a trusted boundary and recorded in telemetry. If a version is unsupported, return an error per the contract—do not silently fall back to the nearest version if doing so alters semantics or security policy.
 
-## 14. Phân loại contract change
+## 14. Classify contract changes
 
-Mỗi thay đổi nên được đánh giá theo consumer compatibility:
+Every change should be evaluated for consumer compatibility:
 
-| Thay đổi | Tác động thường gặp | Cách xử lý |
+| Change | Typical impact | Handling |
 |---|---|---|
-| Thêm optional request field | Có thể tương thích nếu server/client xử lý unknown field phù hợp | Test parser và validation |
-| Thêm required request field | Breaking với client cũ | Version mới hoặc migration |
-| Xóa/đổi tên request field | Breaking nếu client còn gửi | Đo usage, deprecate và chuyển đổi |
-| Thêm response field | Có thể phá strict deserializer | Test client behavior |
-| Xóa response field | Breaking với client đang đọc | Migration/version mới |
-| Đổi type/format | Thường breaking | Version mới hoặc adapter |
-| Thêm enum value | Client cũ có thể không nhận diện | Quy định unknown-value handling |
-| Thu hẹp enum | Có thể làm client lỗi | Đo consumer và migration |
-| Đổi validation rule | Có thể từ chối request trước đây hợp lệ | Compatibility test |
-| Đổi status/error semantics | Có thể làm client retry sai | Contract review |
-| Đổi auth scope/audience | Security và compatibility impact | Security approval |
-| Đổi tenant/object semantics | Nguy cơ truy cập sai dữ liệu | Security/domain review bắt buộc |
+| Add optional request field | May be compatible if server/client handle unknown fields properly | Test parser and validation |
+| Add required request field | Breaking for older clients | New version or migration |
+| Remove/rename request field | Breaking if clients still send it | Measure usage, deprecate, and migrate |
+| Add response field | Can break strict deserializers | Test client behavior |
+| Remove response field | Breaking for clients reading it | Migration/new version |
+| Change type/format | Usually breaking | New version or adapter |
+| Add enum value | Older clients may not recognize it | Define unknown-value handling |
+| Narrow enum | Can break clients | Measure consumers and migrate |
+| Change validation rule | May reject previously valid requests | Compatibility test |
+| Change status/error semantics | Can cause incorrect client retries | Contract review |
+| Change auth scope/audience | Security and compatibility impact | Security approval |
+| Change tenant/object semantics | Risk of unauthorized data access | Mandatory security/domain review |
 
-Additive không đồng nghĩa luôn backward-compatible. Client dùng strict schema, exhaustive enum switch hoặc validator riêng có thể bị lỗi khi xuất hiện field/value mới.
+Additive does not always mean backward-compatible. Clients using strict schemas, exhaustive enum switches, or custom validators can fail when new fields or values appear.
 
-## 15. Kiểm tra security contract
+## 15. Security contract checks
 
-Trước deploy, review từng operation:
+Before deployment, review each operation:
 
-- Authentication bắt buộc hay anonymous được phép?
-- Issuer, audience, signature algorithm và token lifetime có đúng?
-- Required permission/scope là gì?
-- Có kiểm tra object ownership và tenant isolation không?
-- Field nào được client ghi, field nào chỉ server được ghi?
-- Có mass assignment hoặc property-level exposure không?
-- Request size, page size, filter depth và batch size có giới hạn?
-- Endpoint có thể gọi URL ngoài hoặc tạo SSRF không?
-- File upload, webhook, export và async job có policy riêng?
-- Error response có lộ stack, SQL, path hoặc secret không?
-- Audit event có đủ principal, action, object và outcome không?
+- Is authentication mandatory or is anonymous access allowed?
+- Are issuer, audience, signature algorithm, and token lifetime correct?
+- What are the required permissions/scopes?
+- Are object ownership and tenant isolation checked?
+- Which fields are client-writable and which are server-writable only?
+- Is there any mass assignment or property-level exposure risk?
+- Are request size, page size, filter depth, and batch size bounded?
+- Can the endpoint call external URLs or create an SSRF risk?
+- Do file uploads, webhooks, exports, and async jobs have dedicated policies?
+- Do error responses leak stack traces, SQL, paths, or secrets?
+- Do audit events include principal, action, object, and outcome?
 
-Không chỉ so sánh schema. Một field có thể giữ nguyên type nhưng semantics thay đổi từ display label sang permission flag; đó là security-sensitive change dù OpenAPI diff rất nhỏ.
+Do not compare schemas alone. A field can keep the same type while its semantics shift from a display label to a permission flag; that is a security-sensitive change even if the OpenAPI diff is tiny.
 
-## 16. Kiểm tra consumer và dependency
+## 16. Check consumers and dependencies
 
-Mỗi API active nên biết consumer nào đang dùng:
+Every active API should track which consumers use it:
 
-| Consumer | Loại | Thông tin cần có |
+| Consumer | Type | Required information |
 |---|---|---|
 | Web frontend | First-party | Owner, release, API version |
 | Mobile app | First-party | App version, minimum supported version |
@@ -310,87 +310,87 @@ Mỗi API active nên biết consumer nào đang dùng:
 | Batch/worker | Async | Schedule, queue/topic, schema version |
 | Third-party integration | External | Contract, data sharing, retry behavior |
 
-Không coi User-Agent hoặc header tự khai báo là consumer identity đã xác minh. Dùng OAuth client ID, mTLS identity, API key ID đã đăng ký hoặc workload identity; metadata client version chỉ là tín hiệu bổ sung.
+Do not treat `User-Agent` or self-reported headers as verified consumer identity. Use OAuth client IDs, mTLS identities, registered API key IDs, or workload identities; client version metadata is only a supplementary signal.
 
-Ghi nhận dependency ngược: API đang gọi upstream nào, publish event nào, database nào, secret/provider nào. Khi thay đổi contract, cần biết cả producer và consumer downstream.
+Record upstream/downstream dependencies: which upstreams the API calls, which events it publishes, which databases it uses, and which secret/external providers it relies on. When changing a contract, know both producers and downstream consumers.
 
-## 17. Kiểm tra client compatibility trước khi deploy
+## 17. Pre-deployment client compatibility checks
 
-- Consumer đã được liệt kê và có owner.
-- Client SDK/app version được biết nếu có.
-- Contract diff đã được phân loại.
-- Consumer contract test hoặc compatibility test đã chạy.
-- Client có xử lý unknown response field và enum value theo contract không?
-- Retry/backoff và idempotency có tương thích?
-- Client có gửi field cũ đã bị deprecate không?
-- Có consumer không xác định hoặc traffic version cũ không?
-- Partner đã được thông báo nếu thay đổi ảnh hưởng integration?
-- Có migration guide và thời gian chuyển đổi?
+- Consumers are listed and have owners.
+- Client SDK/app versions are known where applicable.
+- Contract diff has been classified.
+- Consumer contract tests or compatibility tests have run.
+- Do clients handle unknown response fields and enum values per contract?
+- Are retry/backoff and idempotency compatible?
+- Are clients still sending deprecated fields?
+- Are there unidentified consumers or traffic on old versions?
+- Have partners been notified if changes affect integrations?
+- Are a migration guide and transition timeline available?
 
-Nếu không thể test mọi consumer, ghi rõ phần chưa xác minh, phạm vi rủi ro và owner chấp nhận. Không đánh dấu compatible chỉ vì provider unit test pass.
+If every consumer cannot be tested, explicitly document unverified scope, risk scope, and owner sign-off. Do not mark as compatible simply because provider unit tests pass.
 
-## 18. Deprecation và sunset
+## 18. Deprecation and sunset
 
-Deprecation là thông báo một version/operation sẽ ngừng được khuyến nghị hoặc hỗ trợ. Sunset là thời điểm dự kiến ngừng phục vụ. Hai mốc này cần được quản lý riêng.
+Deprecation announces that a version/operation will no longer be recommended or supported. Sunset is the scheduled date when serving stops. Manage these two milestones separately.
 
-Inventory nên ghi:
+The inventory should record:
 
-- Version/operation bị deprecated.
-- Ngày công bố.
-- Sunset date/time và timezone.
-- Version/operation thay thế.
-- Consumer/owner bị ảnh hưởng.
+- Deprecated version/operation.
+- Announcement date.
+- Sunset date/time and timezone.
+- Replacement version/operation.
+- Affected consumers/owners.
 - Migration guide.
-- Lý do và security impact.
-- Ngoại lệ đã phê duyệt, người phê duyệt và ngày hết hạn.
+- Rationale and security impact.
+- Approved exceptions, approver, and expiration date.
 
-Có thể dùng trường deprecated trong OpenAPI và header Sunset theo RFC 8594 khi phù hợp. Metadata chỉ có tác dụng nếu client/partner được thông báo và gateway/service thực thi lifecycle đúng kế hoạch.
+Use the `deprecated` field in OpenAPI and the `Sunset` header per RFC 8594 where appropriate. Metadata only works if clients/partners are notified and gateways/services enforce the lifecycle as planned.
 
-Không retire version chỉ vì đã công bố deprecation. Cần đo traffic và xác nhận consumer trọng yếu đã chuyển đổi. Ngược lại, không kéo dài version cũ vô thời hạn nếu nó thiếu security fix hoặc còn auth policy yếu.
+Do not retire a version merely because deprecation was announced. Measure traffic and confirm critical consumers have migrated. Conversely, do not extend an old version indefinitely if it lacks security fixes or retains a weak auth policy.
 
-## 19. Version cũ là một bề mặt bảo mật
+## 19. Old versions are a security surface
 
-Version cũ có thể:
+Old versions may:
 
-- Không có object-level authorization mới.
-- Dùng scope rộng hoặc issuer/audience cũ.
-- Trả field nhạy cảm đã bị loại khỏi version mới.
-- Bỏ qua validation, rate limit hoặc tenant context.
-- Route tới upstream cũ chưa được vá.
-- Không hỗ trợ audit hoặc security headers hiện tại.
+- Lack newer object-level authorization checks.
+- Use overly broad scopes or legacy issuers/audiences.
+- Return sensitive fields removed from newer versions.
+- Bypass validation, rate limits, or tenant context.
+- Route to unpatched legacy upstreams.
+- Lack current audit logging or security headers.
 
-Do đó, inventory version cần gắn security posture:
+Therefore, version inventory must include security posture:
 
-| Version | Lifecycle | Security posture | Quyết định |
+| Version | Lifecycle | Security posture | Decision |
 |---|---|---|---|
-| v3 | Active | Policy hiện hành | Tiếp tục hỗ trợ |
-| v2 | Deprecated | Có migration path, vẫn được vá | Theo dõi consumer và sunset |
-| v1 | Sunset scheduled | Thiếu một số control mới | Chặn consumer mới, migration có deadline |
-| v0/internal-old | Retired | Không còn hỗ trợ | Route phải bị đóng |
+| v3 | Active | Current policy | Continue support |
+| v2 | Deprecated | Has migration path, still patched | Monitor consumers and sunset |
+| v1 | Sunset scheduled | Missing some newer controls | Block new consumers, enforce migration deadline |
+| v0/internal-old | Retired | No longer supported | Route must be closed |
 
-Ví dụ trên chỉ minh họa. Không để version retired vẫn được expose qua direct upstream hoặc gateway route cũ. Mọi ngoại lệ phải có owner, risk acceptance, expiry và compensating control.
+The table above is illustrative. Never leave a retired version exposed via direct upstream or legacy gateway routes. Any exception requires an owner, risk acceptance, expiry, and compensating controls.
 
-## 20. Inventory cho API asynchronous và event
+## 20. Inventory for asynchronous and event APIs
 
-Không chỉ inventory HTTP endpoint. Với message/event API, ghi:
+Do not inventory HTTP endpoints alone. For message/event APIs, record:
 
-- Topic/queue/subject và exposure.
+- Topic/queue/subject and exposure.
 - Producer service/operation.
-- Consumer group/service và owner.
-- Event name, schema format/version và compatibility mode.
-- Tenant/security context trong message.
-- Authentication/integrity của producer.
-- Retention, replay và dead-letter policy.
-- Retry, idempotency và ordering semantics.
-- Data classification và retention.
+- Consumer group/service and owner.
+- Event name, schema format/version, and compatibility mode.
+- Tenant/security context inside messages.
+- Producer authentication/integrity.
+- Retention, replay, and dead-letter policies.
+- Retry, idempotency, and ordering semantics.
+- Data classification and retention.
 
-Consumer có thể replay message cũ sau nhiều ngày/tháng. Khi retire schema version, kiểm tra broker retention, archive, DLQ và backfill workflow. Một schema mới tương thích với message hiện tại vẫn có thể làm replay dữ liệu cũ thất bại.
+Consumers may replay old messages days or months later. When retiring a schema version, check broker retention, archives, DLQs, and backfill workflows. A new schema compatible with current messages can still break replay of historical data.
 
-Với webhook, inventory thêm signing key/secret reference, signature algorithm, timestamp tolerance, retry schedule, event ID và receiver owner. Không ghi secret thực vào inventory.
+For webhooks, also inventory signing key/secret references, signature algorithms, timestamp tolerance, retry schedules, event IDs, and receiver owners. Never store actual secrets in the inventory.
 
-## 21. Contract diff và CI/CD gate
+## 21. Contract diff and CI/CD gate
 
-Mỗi pull request thay đổi API cần qua pipeline:
+Every pull request modifying an API should pass through a pipeline:
 
 ~~~text
 Contract change
@@ -420,56 +420,56 @@ Approval for breaking/high-risk change
 Deploy canary and verify runtime mapping
 ~~~
 
-CI gate nên chặn hoặc yêu cầu approval khi:
+CI gates should block or require approval when:
 
-- Operation mới không có owner hoặc permission.
-- Public/admin route không được đăng ký trong inventory.
-- Contract hash không gắn với build.
-- Breaking change chưa có version/migration plan.
-- Security scheme bị gỡ hoặc scope bị nới rộng ngoài phê duyệt.
-- Response schema thêm field bị phân loại nhạy cảm.
-- API retired vẫn có route active.
-- Consumer contract test thất bại.
-- Version negotiation có fallback không rõ ràng.
+- A new operation lacks an owner or permission.
+- A public/admin route is not registered in the inventory.
+- The contract hash is not linked to the build.
+- A breaking change lacks a version/migration plan.
+- A security scheme is removed or scopes are broadened without approval.
+- A response schema adds a field classified as sensitive.
+- A retired API still has an active route.
+- Consumer contract tests fail.
+- Version negotiation has an ambiguous fallback.
 
-Không chỉ dựa vào một tool diff. Tool có thể phát hiện field/type change nhưng khó hiểu semantics, tenant isolation hoặc thay đổi quyền. Security-sensitive change cần review của owner và security.
+Do not rely solely on a diff tool. Tools can detect field/type changes, but struggle to understand semantics, tenant isolation, or permission shifts. Security-sensitive changes require owner and security review.
 
-## 22. Runtime verification sau deploy
+## 22. Post-deployment runtime verification
 
-Sau deploy, đối chiếu:
+After deployment, verify alignment between:
 
-- Gateway route/version với API inventory.
-- Service build với contract artifact hash.
-- Runtime policy với permission/security metadata.
-- Upstream target với service owner và environment.
-- Client traffic với supported/deprecated version.
-- Error/validation rate với baseline.
-- Response schema sampling với contract.
-- Consumer/schema registry với producer version.
+- Gateway routes/versions and the API inventory.
+- Service build and the contract artifact hash.
+- Runtime policy and permission/security metadata.
+- Upstream targets and service owners/environments.
+- Client traffic and supported/deprecated versions.
+- Error/validation rates and the baseline.
+- Response schema sampling and the contract.
+- Consumer/schema registry and the producer version.
 
-Mọi request nên có route/operation ID, API version, deployed build và request ID trong telemetry. Không ghi token, raw payload hoặc PII chỉ để chứng minh version.
+Every request should carry route/operation ID, API version, deployed build, and request ID in telemetry. Never log tokens, raw payloads, or PII solely to prove version usage.
 
-Nếu gateway và service chạy contract hash khác nhau ngoài kế hoạch, dừng rollout hoặc điều tra trước khi mở traffic rộng. Nếu version retired còn request, xác minh caller và đường truy cập; không tự động cho phép chỉ vì request đến từ private network.
+If gateway and service are running mismatched contract hashes unintentionally, halt rollout or investigate before expanding traffic. If a retired version still receives requests, identify callers and access paths; do not automatically allow them just because traffic originates from a private network.
 
-## 23. Quy trình cập nhật inventory
+## 23. Inventory update lifecycle
 
-Inventory cần được cập nhật theo lifecycle:
+Keep the inventory updated throughout the lifecycle:
 
-1. **Design:** tạo API/operation ID, owner, exposure, contract draft và permission.
-2. **Review:** security/data owner xác nhận policy, classification và consumer impact.
-3. **Build:** gắn contract hash và test evidence vào artifact.
-4. **Deploy:** đăng ký route/version/build/policy được triển khai.
-5. **Operate:** thu thập observed traffic, consumer và drift signals.
-6. **Change:** cập nhật contract/version/lifecycle qua review.
-7. **Deprecate:** ghi sunset, migration guide và owner consumer.
-8. **Retire:** gỡ route, credential, DNS/certificate hoặc subscription không còn dùng.
-9. **Archive:** lưu contract và evidence cần thiết theo retention policy.
+1. **Design:** create API/operation IDs, owner, exposure, contract draft, and permissions.
+2. **Review:** security/data owners confirm policy, classification, and consumer impact.
+3. **Build:** attach contract hash and test evidence to the artifact.
+4. **Deploy:** register deployed route/version/build/policy.
+5. **Operate:** collect observed traffic, consumer data, and drift signals.
+6. **Change:** update contract/version/lifecycle through review.
+7. **Deprecate:** record sunset date, migration guide, and consumer owners.
+8. **Retire:** remove unused routes, credentials, DNS/certificates, or subscriptions.
+9. **Archive:** retain contracts and required evidence per retention policy.
 
-Không xóa lịch sử version cũ khỏi inventory. Lịch sử giúp điều tra incident, xác định consumer đã gọi version nào và chứng minh route đã được retire.
+Do not delete historical version records from the inventory. History aids incident investigation, identifies which consumers called which versions, and proves routes were retired.
 
-## 24. Mẫu hồ sơ inventory
+## 24. Sample inventory record
 
-Ví dụ rút gọn cho một REST API:
+Condensed example for a REST API:
 
 ~~~yaml
 apiId: customer-profile-api
@@ -510,137 +510,137 @@ deployment:
   policyVersion: <authorization-policy-id>
 ~~~
 
-Đây là ví dụ minh họa. sunsetAt và hash phải là dữ liệu thật đã được phê duyệt/tính toán; placeholder không được coi là giá trị production. Bảo vệ inventory vì nó có thể tiết lộ hostname, route admin, owner, data classification và dependency nội bộ.
+This is an illustrative example. `sunsetAt` and `hash` must be real approved/computed values; placeholders must never be treated as production values. Protect the inventory itself because it can expose internal hostnames, admin routes, owners, data classifications, and dependencies.
 
-## 25. Bảo vệ chính inventory
+## 25. Protect the inventory itself
 
-API inventory là tài sản nhạy cảm vì tập trung thông tin về bề mặt tấn công. Áp dụng:
+An API inventory is a sensitive asset because it centralizes attack surface details. Apply:
 
-- Authentication và role-based access cho người xem/sửa.
-- Chỉ owner/governance role được thay đổi lifecycle và contract metadata.
-- Audit thay đổi owner, exposure, version, permission và sunset date.
-- Không lưu credential, private key, token hoặc secret value.
-- Dùng secret reference/identifier nếu cần liên kết secret manager.
-- Phân loại internal route và endpoint quản trị.
-- Hạn chế export hoặc public hóa toàn bộ inventory.
-- Retention/version history và backup phù hợp.
-- Kiểm soát integration tự động ghi inventory để tránh dữ liệu giả mạo.
+- Authentication and role-based access for viewers/editors.
+- Only owners/governance roles may modify lifecycle and contract metadata.
+- Audit changes to owners, exposure, versions, permissions, and sunset dates.
+- Never store credentials, private keys, tokens, or secret values.
+- Use secret references/identifiers if linking to a secret manager is required.
+- Classify internal routes and management endpoints.
+- Restrict exporting or making the full inventory public.
+- Appropriate retention/version history and backups.
+- Control automated integrations writing to the inventory to prevent forged data.
 
-Không dùng API inventory làm nguồn authorization runtime nếu chưa có quy trình đồng bộ, validation và availability phù hợp. Runtime policy cần artifact được build/release và xác minh riêng.
+Do not use the API inventory as a runtime authorization source without proper synchronization, validation, and availability guarantees. Runtime policies require separately built/released and verified artifacts.
 
-## 26. Bằng chứng cần có trong deployment review
+## 26. Required evidence in deployment review
 
-Trước go/no-go, lưu bằng chứng:
+Before go/no-go, store evidence:
 
-- Inventory record và owner approval.
-- Contract artifact/hash đã phát hành.
-- Contract diff và compatibility classification.
-- Security review cho authentication, permission, object/tenant và data fields.
+- Inventory record and owner approval.
+- Released contract artifact/hash.
+- Contract diff and compatibility classification.
+- Security review covering authentication, permissions, object/tenant scope, and data fields.
 - Provider/consumer test results.
-- Version/lifecycle và migration plan.
-- Consumer list và thông báo partner nếu cần.
+- Version/lifecycle and migration plan.
+- Consumer list and partner notifications if required.
 - Gateway route/policy diff.
-- Deployment build, environment và rollback target.
+- Deployment build, environment, and rollback target.
 - Canary/runtime verification.
-- Monitoring dashboard, alert và runbook.
-- Ngoại lệ/risk acceptance có owner và expiry.
+- Monitoring dashboards, alerts, and runbooks.
+- Exceptions/risk acceptances with owner and expiry.
 
-Bằng chứng phải gắn với release cụ thể. Một tài liệu review cũ không chứng minh deployment hiện tại vẫn đúng contract hoặc policy.
+Evidence must be tied to the specific release. An old review document does not prove the current deployment still matches the contract or policy.
 
 ## 27. Go/no-go checklist
 
-### Inventory và exposure
+### Inventory and exposure
 
-- [ ] Service, API và operation có ID ổn định.
-- [ ] Đã inventory route/method/protocol và mọi alias/version.
-- [ ] Đã đối chiếu contract/source/gateway với runtime observed surface.
-- [ ] Public, partner, internal, admin và async exposure được phân loại.
-- [ ] Direct upstream và shadow/undocumented API đã được kiểm tra.
-- [ ] Data classification và object/tenant scope đã được ghi.
+- [ ] Services, APIs, and operations have stable IDs.
+- [ ] Routes/methods/protocols and all aliases/versions are inventoried.
+- [ ] Contract/source/gateway have been reconciled against the observed runtime surface.
+- [ ] Public, partner, internal, admin, and async exposures are classified.
+- [ ] Direct upstream and shadow/undocumented APIs have been checked.
+- [ ] Data classification and object/tenant scope are documented.
 
-### Owner và trách nhiệm
+### Ownership and accountability
 
-- [ ] Business owner và technical owner đã xác nhận.
-- [ ] Security contact và data owner đã được chỉ định khi cần.
-- [ ] On-call/escalation path hoạt động.
-- [ ] Consumer/partner owner đã được đăng ký.
-- [ ] RACI và approval path cho breaking/security change rõ ràng.
-- [ ] Có next review date và quy trình chuyển giao ownership.
+- [ ] Business owner and technical owner are confirmed.
+- [ ] Security contact and data owner are assigned where needed.
+- [ ] On-call/escalation path is active.
+- [ ] Consumer/partner owners are registered.
+- [ ] RACI and approval paths for breaking/security changes are clear.
+- [ ] Next review date and ownership transfer process exist.
 
-### Contract và security policy
+### Contract and security policy
 
-- [ ] Contract artifact có version control và approval.
-- [ ] API version, contract version và build version được phân biệt.
-- [ ] Contract mô tả auth scheme, scope/permission, validation, error và limit.
-- [ ] Object authorization, tenant isolation và writable/readable fields đã được review.
-- [ ] Contract diff đã phân loại breaking, additive và semantic/security change.
-- [ ] Provider/consumer tests pass hoặc gap có owner chấp nhận.
-- [ ] Contract hash gắn với build/deployment evidence.
+- [ ] Contract artifact is version-controlled and approved.
+- [ ] API version, contract version, and build version are clearly distinguished.
+- [ ] Contract describes auth schemes, scopes/permissions, validation, errors, and limits.
+- [ ] Object authorization, tenant isolation, and writable/readable fields have been reviewed.
+- [ ] Contract diff classifies breaking, additive, and semantic/security changes.
+- [ ] Provider/consumer tests pass or any gaps have owner acceptance.
+- [ ] Contract hash is linked to build/deployment evidence.
 
-### Version và consumer
+### Version and consumer
 
-- [ ] Version negotiation chỉ cho phép version được hỗ trợ.
-- [ ] Consumer/client/partner phụ thuộc version đã được nhận diện.
-- [ ] Unknown consumer traffic đã được phân tích.
-- [ ] Deprecated version có sunset date và migration guide.
-- [ ] Retired version không còn route ở gateway hoặc direct upstream.
-- [ ] Ngoại lệ có approver, lý do, compensating control và expiry.
+- [ ] Version negotiation allows only supported versions.
+- [ ] Dependent consumers/clients/partners are identified per version.
+- [ ] Unknown consumer traffic has been analyzed.
+- [ ] Deprecated versions have sunset dates and migration guides.
+- [ ] Retired versions have no active routes at the gateway or direct upstream.
+- [ ] Exceptions have an approver, rationale, compensating controls, and expiry.
 
-### Runtime và vận hành
+### Runtime and operations
 
-- [ ] Gateway route, upstream, build và policy khớp inventory.
-- [ ] Runtime telemetry có route ID, API version, build và request ID.
-- [ ] Có phát hiện contract hash/policy/version drift.
-- [ ] Dashboard, alert và runbook có owner.
-- [ ] Rollback target và cách khôi phục contract đã được xác minh.
-- [ ] Inventory change có audit trail và access control.
+- [ ] Gateway routes, upstreams, builds, and policies match the inventory.
+- [ ] Runtime telemetry includes route ID, API version, build, and request ID.
+- [ ] Detection is in place for contract hash/policy/version drift.
+- [ ] Dashboards, alerts, and runbooks have owners.
+- [ ] Rollback target and contract recovery method are verified.
+- [ ] Inventory changes have an audit trail and access control.
 
-## 28. Các anti-pattern cần tránh
+## 28. Anti-patterns to avoid
 
-1. **Inventory chỉ có URL:** bỏ sót method, function, permission và data scope.
-2. **Chỉ tin OpenAPI:** bỏ sót route cũ, internal hoặc gateway-generated.
-3. **Không có owner cụ thể:** không ai chịu trách nhiệm vá và deprecate.
-4. **Một owner cho mọi API nhưng không có consumer owner:** migration không có người thực hiện.
-5. **Contract nằm ngoài version control:** không biết thay đổi nào đã được phê duyệt.
-6. **Nhầm contract version với build version:** client phụ thuộc version không ổn định.
-7. **Mọi additive change đều coi là safe:** strict client hoặc semantic change có thể lỗi.
-8. **Deprecated không có sunset:** version cũ tồn tại vô thời hạn.
-9. **Retired chỉ xóa khỏi tài liệu:** route vẫn public ở gateway/upstream.
-10. **Tin header client khai báo version/identity:** dễ giả mạo.
-11. **Không inventory async/webhook:** producer/consumer và replay không được quản lý.
-12. **Inventory chứa secret thật:** registry trở thành kho credential.
-13. **Không đối chiếu runtime:** declared surface khác production thực tế.
-14. **Không giữ history:** khó điều tra incident và consumer cũ.
+1. **URL-only inventory:** misses methods, functions, permissions, and data scopes.
+2. **Trusting OpenAPI alone:** misses legacy, internal, or gateway-generated routes.
+3. **No specific owner:** nobody is accountable for patching and deprecation.
+4. **Single owner for all APIs without consumer owners:** nobody executes client migrations.
+5. **Contract outside version control:** impossible to tell which changes were approved.
+6. **Confusing contract version with build version:** clients depend on unstable versions.
+7. **Assuming every additive change is safe:** strict clients or semantic shifts can break.
+8. **Deprecated without sunset:** old versions linger indefinitely.
+9. **Retiring only in docs:** routes remain public at the gateway/upstream.
+10. **Trusting client-declared version/identity headers:** easily spoofed.
+11. **Ignoring async/webhooks in inventory:** producers/consumers and replay go unmanaged.
+12. **Storing real secrets in inventory:** turns the registry into a credential store.
+13. **Not reconciling against runtime:** declared surface diverges from actual production.
+14. **Not retaining history:** hinders incident investigation and tracking legacy consumers.
 
-## 29. Quy trình xử lý khi phát hiện thiếu inventory hoặc contract drift
+## 29. Process when missing inventory or contract drift is detected
 
-Khi phát hiện route không có owner, contract hoặc version:
+When discovering a route without an owner, contract, or version:
 
-1. Xác định route/operation thực tế từ gateway và runtime evidence.
-2. Kiểm tra caller, exposure, data classification và side effect.
-3. Gán owner tạm thời có quyền xử lý.
-4. Xác định contract đang được thực thi từ code/build và client behavior.
-5. Đánh giá auth/authz, tenant isolation, validation và data exposure.
-6. Nếu route không được phê duyệt hoặc có rủi ro cao, hạn chế traffic/disable theo incident/change process.
-7. Tạo inventory record và contract artifact được review.
-8. Xác định version/lifecycle và consumer bị ảnh hưởng.
-9. Thêm contract test, runtime telemetry và CI gate.
-10. Theo dõi tới khi declared và observed state đồng bộ.
+1. Identify the actual route/operation from gateway and runtime evidence.
+2. Inspect callers, exposure, data classification, and side effects.
+3. Assign a temporary owner authorized to handle it.
+4. Determine the enforced contract from code/build and client behavior.
+5. Evaluate auth/authz, tenant isolation, validation, and data exposure.
+6. If the route is unapproved or high-risk, throttle traffic/disable it per the incident/change process.
+7. Create an inventory record and reviewed contract artifact.
+8. Identify version/lifecycle and affected consumers.
+9. Add contract tests, runtime telemetry, and CI gates.
+10. Monitor until declared and observed state are synchronized.
 
-Không tự động xóa route chỉ vì chưa có trong inventory; có thể đó là dependency production chưa được ghi nhận. Cần xác định owner và impact trước khi retire.
+Do not automatically delete a route just because it is missing from the inventory; it might be an undocumented production dependency. Determine ownership and impact before retiring.
 
-## 30. Chu kỳ review định kỳ
+## 30. Periodic review cycle
 
-Inventory không phải tài liệu làm một lần trước release. Review theo chu kỳ và trigger:
+An inventory is not a one-time pre-release document. Review periodically and on triggers:
 
-- Trước mỗi public/partner API release.
-- Khi thêm route, method, permission, field nhạy cảm hoặc consumer mới.
-- Khi đổi auth issuer/audience, gateway, network path hoặc tenant semantics.
-- Khi có incident, security finding hoặc contract drift.
-- Khi owner/team/service thay đổi.
-- Trước deprecation, sunset và retirement.
-- Định kỳ theo criticality; API admin/high-impact cần review thường xuyên hơn.
+- Before each public/partner API release.
+- When adding routes, methods, permissions, sensitive fields, or new consumers.
+- When changing auth issuer/audience, gateway, network paths, or tenant semantics.
+- After an incident, security finding, or contract drift.
+- When owners/teams/services change.
+- Before deprecation, sunset, and retirement.
+- Periodically based on criticality; admin/high-impact APIs require more frequent reviews.
 
-Trong review, so sánh declared inventory, deployed config và observed traffic; xác minh owner còn chịu trách nhiệm; kiểm tra consumer version cũ; rà soát exception đã hết hạn; và xác nhận security policy vẫn phù hợp.
+During reviews, compare declared inventory, deployed configs, and observed traffic; verify owners remain accountable; check consumers on old versions; review expired exceptions; and confirm security policies remain appropriate.
 
-Một deployment chỉ có thể được quản lý tốt khi API surface có thể được tìm thấy, mỗi function có người chịu trách nhiệm, contract được version hóa và consumer biết version nào họ đang dùng. Inventory, ownership, contract và version phải liên kết với bằng chứng build/runtime để phát hiện route bị bỏ quên, thay đổi phá tương thích và API cũ còn mở sau khi đã ngừng hỗ trợ.
+A deployment can only be properly governed when the API surface is discoverable, every function has an accountable owner, contracts are versioned, and consumers know which version they are using. Inventory, ownership, contracts, and versions must link to build/runtime evidence to catch forgotten routes, breaking changes, and legacy APIs left open after support ends.

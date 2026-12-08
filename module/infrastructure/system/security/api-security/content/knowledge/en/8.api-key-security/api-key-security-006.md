@@ -1,165 +1,165 @@
-# Revoke key khi vi phạm hoặc nghi ngờ lộ
+# Revoking Keys on Violation or Suspected Exposure
 
-API key là một credential đại diện cho ứng dụng, đối tác hoặc workload. Khi key bị lộ, được chia sẻ sai quy định, bị dùng vượt quyền hoặc không còn được phép sử dụng, hệ thống phải có khả năng vô hiệu hóa key nhanh chóng và nhất quán. Nếu chỉ xóa key khỏi file cấu hình hoặc phát hành key mới mà key cũ vẫn được chấp nhận ở một số node, nguy cơ vẫn còn nguyên.
+An API key is a credential representing an application, partner, or workload. When a key is leaked, shared against policy, used beyond its permissions, or no longer authorized, the system must be able to disable it quickly and consistently. If the key is only deleted from a config file or a new key is issued while the old key is still accepted on some nodes, the risk remains intact.
 
-Thu hồi (revoke) là hành động chấm dứt quyền sử dụng của một key cụ thể. Xoay vòng (rotation) là quy trình thay key hiện tại bằng key mới. Hai việc thường đi cùng nhau nhưng có mục tiêu khác nhau: rotation có thể có giai đoạn chuyển tiếp để tránh gián đoạn; khi nghi ngờ key bị xâm phạm, cần ưu tiên containment và thu hồi key cũ theo mức độ khẩn cấp, không kéo dài thời gian chấp nhận bí mật đã lộ.
+**Revocation** is the act of terminating usage rights for a specific key. **Rotation** is the process of replacing the current key with a new one. The two often go together, but serve different purposes: rotation can include a transition window to avoid disruption; when key compromise is suspected, prioritize containment and revoke the old key according to urgency rather than extending acceptance of an exposed secret.
 
-Trong bảo mật API, quy trình revoke phải gắn với danh tính client, phạm vi quyền, trạng thái key, các node xác thực, token downstream, log điều tra và quy trình khôi phục. Mục tiêu là chặn credential bị lạm dụng, giới hạn tác động tới client hợp lệ và lưu đủ bằng chứng để hiểu nguyên nhân.
+In API security, the revocation process must tie into client identity, permission scopes, key status, authentication nodes, downstream tokens, forensic logs, and recovery procedures. The goal is to block abused credentials, limit impact on legitimate clients, and retain sufficient evidence to understand the root cause.
 
-## 1. Khi nào cần revoke API key?
+## 1. When must an API key be revoked?
 
-Không cần đợi có bằng chứng chắc chắn rằng kẻ tấn công đã gọi API. Nếu có cơ sở hợp lý cho thấy bí mật đã rơi vào nơi không được phép, nên coi key có nguy cơ bị xâm phạm và đánh giá thu hồi ngay.
+You do not need conclusive proof that an attacker has already called the API. If there is a reasonable basis showing the secret ended up in an unauthorized place, treat the key as at risk of compromise and evaluate immediate revocation.
 
-### 1.1. Key bị lộ hoặc có nguy cơ bị sao chép
+### 1.1. Key is leaked or at risk of being copied
 
-Các tình huống cần xử lý như một sự cố credential:
+Situations to treat as a credential incident:
 
-- Key được commit vào repository công khai, gửi nhầm vào repository hoặc issue không giới hạn quyền.
-- Key xuất hiện trong log, trace, URL, ảnh chụp màn hình, ticket hỗ trợ, chat nhóm hoặc báo cáo lỗi mà người không được phép có thể đọc.
-- Key được đóng gói trong JavaScript frontend, source map, ứng dụng mobile hoặc binary phân phối rộng.
-- Máy build, máy chủ, tài khoản cloud, secret manager hoặc thiết bị lưu key bị xâm nhập.
-- Đối tác thông báo key đã bị lộ, mất thiết bị hoặc không còn kiểm soát được môi trường sử dụng.
-- Key được chia sẻ cho nhân viên, nhà thầu hoặc hệ thống không nằm trong danh sách được phép.
+- Key was committed to a public repository or mistakenly pushed to a repository or issue without access restrictions.
+- Key appeared in logs, traces, URLs, screenshots, support tickets, group chats, or bug reports readable by unauthorized people.
+- Key was bundled into frontend JavaScript, source maps, mobile apps, or widely distributed binaries.
+- Build machine, server, cloud account, secret manager, or device storing the key was compromised.
+- Partner reported the key was exposed, a device was lost, or control over the usage environment was lost.
+- Key was shared with staff, contractors, or systems not on the authorized list.
 
-Xóa nội dung rò rỉ khỏi vị trí hiện tại không làm mất các bản sao đã được tải xuống, clone, cache, backup hoặc chuyển tiếp. Vì vậy, nếu key thật đã xuất hiện ở nơi không đáng tin cậy, cần xử lý credential ở hệ thống xác thực thay vì chỉ dọn dấu vết.
+Deleting the leaked content from its current location does not remove copies already downloaded, cloned, cached, backed up, or forwarded. Therefore, if a real key appeared in an untrusted location, handle the credential in the authentication system instead of merely cleaning up traces.
 
-### 1.2. Có dấu hiệu sử dụng bất thường
+### 1.2. Signs of abnormal usage
 
-Một key vẫn có thể còn nằm trong secret manager của chủ sở hữu nhưng đã bị sao chép. Các dấu hiệu sau cần kích hoạt điều tra và có thể dẫn đến revoke:
+A key may still sit inside its owner's secret manager yet already have been copied. The following signs should trigger investigation and may lead to revocation:
 
-- Lưu lượng tăng đột biến hoặc vượt xa mức sử dụng bình thường của client.
-- Key gọi endpoint, phương thức HTTP hoặc nhóm tài nguyên chưa từng được sử dụng.
-- Request đến từ mạng, ASN, vùng địa lý hoặc thời điểm không phù hợp với hồ sơ tích hợp.
-- Một key truy cập nhiều tenant/object hoặc thử ID tuần tự.
-- Có nhiều lần xác thực thất bại, thử key gần giống hoặc liên tục gọi endpoint bị từ chối.
-- Key được dùng đồng thời từ nhiều môi trường hoặc nguồn không thể giải thích.
-- Xuất hiện hành vi scraping, tải dữ liệu hàng loạt, sửa/xóa bất thường hoặc tiêu hao tài nguyên.
+- Traffic spikes or far exceeds the client's normal usage baseline.
+- Key calls endpoints, HTTP methods, or resource groups it has never used before.
+- Requests originate from networks, ASNs, geographic regions, or times inconsistent with the integration profile.
+- One key accesses multiple tenants/objects or probes sequential IDs.
+- High volume of failed authentications, near-miss key attempts, or repeated calls to denied endpoints.
+- Key is used simultaneously from multiple environments or unexplained sources.
+- Signs of scraping, bulk data downloads, abnormal updates/deletes, or resource exhaustion.
 
-Không nên revoke chỉ dựa vào một IP lạ nếu client thường xuyên dùng NAT, proxy hoặc hạ tầng cloud thay đổi. Hãy kết hợp nhiều tín hiệu, mức nhạy cảm của dữ liệu và khả năng giải thích từ chủ sở hữu. Với key có quyền cao hoặc dấu hiệu xâm nhập rõ ràng, containment có thể cần thực hiện ngay trong lúc điều tra tiếp tục.
+Do not revoke based solely on one unfamiliar IP if the client regularly uses NAT, proxies, or dynamic cloud infrastructure. Combine multiple signals, data sensitivity, and explanations from the owner. For high-privilege keys or clear compromise indicators, containment may need to happen immediately while investigation continues.
 
-### 1.3. Key vi phạm chính sách hoặc không còn hợp lệ
+### 1.3. Policy violations or key no longer valid
 
-Các lý do vận hành cũng có thể yêu cầu revoke:
+Operational reasons may also require revocation:
 
-- Key hết hạn hoặc tới kỳ thay thế theo chính sách.
-- Đối tác chấm dứt hợp đồng, tích hợp bị ngừng hoặc chủ sở hữu không còn được ủy quyền.
-- Key được dùng sai môi trường, sai tenant, sai mục đích hoặc vượt scope được cấp.
-- Client cố tình chia sẻ key, bán lại quyền truy cập hoặc vi phạm điều khoản sử dụng.
-- Key được tạo nhầm với quyền quá rộng hoặc gắn sai chủ sở hữu.
-- Một ứng dụng/service đã bị loại bỏ và không còn lý do giữ credential.
+- Key expired or reached scheduled replacement per policy.
+- Partner terminated contract, integration was decommissioned, or owner is no longer authorized.
+- Key was used in the wrong environment, wrong tenant, wrong purpose, or beyond granted scopes.
+- Client intentionally shared the key, resold access, or violated terms of service.
+- Key was created mistakenly with overly broad permissions or bound to the wrong owner.
+- An application/service was retired and has no reason to keep the credential.
 
-Trong các trường hợp không khẩn cấp, có thể thông báo trước và lập lịch chuyển đổi. Nếu vi phạm gây rủi ro cho dữ liệu hoặc hệ thống, cần khóa ngay theo chính sách sự cố.
+In non-emergency cases, advance notice and a transition schedule can be arranged. If a violation poses a risk to data or systems, lock it immediately under the incident policy.
 
-## 2. Phân biệt revoke, disable, expire và rotate
+## 2. Distinguishing revoke, disable, expire, and rotate
 
-Các trạng thái nên được định nghĩa rõ trong hệ thống quản lý key để người vận hành hiểu hành động nào có thể đảo ngược và key nào còn được chấp nhận.
+States should be clearly defined in the key management system so operators understand which actions are reversible and which keys remain accepted.
 
-| Trạng thái/hành động | Ý nghĩa | Có được xác thực request mới? |
+| State/action | Meaning | Can authenticate new requests? |
 |---|---|---|
-| `ACTIVE` | Key đang hoạt động, còn thời hạn và đúng policy | Có, nếu các kiểm tra khác đạt |
-| `SUSPENDED` / `DISABLED` | Tạm dừng vì điều tra, vi phạm hoặc yêu cầu vận hành | Không, trong thời gian bị dừng |
-| `EXPIRED` | Đã qua thời điểm hết hạn | Không |
-| `REVOKED` | Đã chấm dứt vĩnh viễn quyền sử dụng key | Không; không tái kích hoạt cùng key |
+| `ACTIVE` | Key is operational, unexpired, and compliant with policy | Yes, if other checks pass |
+| `SUSPENDED` / `DISABLED` | Temporarily paused for investigation, violation, or operational request | No, while paused |
+| `EXPIRED` | Past expiration timestamp | No |
+| `REVOKED` | Usage rights permanently terminated | No; cannot reactivate the same key |
 
-`DISABLED` có thể dùng cho tạm khóa có thể mở lại sau khi điều tra. `REVOKED` nên là trạng thái kết thúc: nếu client cần truy cập lại, phát hành một key mới với định danh mới. `EXPIRED` phản ánh thời gian hiệu lực đã kết thúc, không nhất thiết là dấu hiệu key bị xâm phạm. Rotation là một quy trình chuyển đổi giữa key cũ và key mới, không phải trạng thái xác thực của một key; trong thời gian chuyển đổi, key cũ chỉ còn được chấp nhận nếu policy cho phép rõ ràng.
+`DISABLED` can be used for a temporary lock that may be reopened after investigation. `REVOKED` should be a terminal state: if the client needs access again, issue a new key with a new identifier. `EXPIRED` reflects that the validity period ended, not necessarily a sign of compromise. Rotation is a transition process between an old key and a new key, not an authentication state of a single key; during transition, the old key remains accepted only if policy explicitly allows it.
 
-**Revoke** chặn một credential cụ thể. **Rotate** thay credential cũ bằng credential mới và cập nhật consumer. Có thể rotate định kỳ khi chưa có sự cố; khi có nghi ngờ lộ, cần revoke key cũ ngay hoặc sau một khoảng chuyển tiếp cực ngắn chỉ khi có lý do vận hành được đánh giá và phê duyệt theo quy trình tổ chức.
+**Revoke** blocks a specific credential. **Rotate** replaces an old credential with a new one and updates consumers. Periodic rotation can be done when no incident exists; when exposure is suspected, revoke the old key immediately—or after an ultra-short transition window only if an operational reason is evaluated and approved under organizational procedure.
 
-## 3. Mô hình trạng thái và vòng đời key
+## 3. State model and key lifecycle
 
-Một key nên có bản ghi quản lý riêng thay vì chỉ là một chuỗi trong cấu hình. Tối thiểu cần có:
+A key should have its own management record rather than just being a string in configuration. At a minimum, include:
 
-- `keyId` hoặc prefix không bí mật để tra cứu key.
-- `clientId`, chủ sở hữu, đối tác hoặc workload được gắn với key.
-- Môi trường, mục đích, scope, tenant/resource group và quota.
+- `keyId` or non-secret prefix to look up the key.
+- `clientId`, owner, partner, or workload bound to the key.
+- Environment, purpose, scopes, tenant/resource group, and quotas.
 - `createdAt`, `expiresAt`, `lastUsedAt`, `revokedAt`.
-- Trạng thái hiện tại, lý do disable/revoke và người/hệ thống thực hiện.
-- Tham chiếu ticket/sự cố hoặc quyết định phê duyệt, không chứa raw secret.
+- Current state, disable/revoke reason, and the actor/system performing it.
+- Reference to ticket/incident or approval decision, containing no raw secret.
 
-Không lưu raw API key nếu không cần thiết. Với key có entropy cao, có thể lưu hash hoặc HMAC phục vụ xác minh, kèm key ID/prefix không bí mật để tra cứu. Secret chỉ hiển thị một lần khi cấp mới và được chuyển tới client qua kênh quản lý secret. Không đưa key vào audit event hoặc lý do revoke.
+Do not store raw API keys unless necessary. For high-entropy keys, store a hash or HMAC for verification along with a non-secret key ID/prefix for lookup. Secrets are displayed only once upon issuance and delivered to clients via secret management channels. Do not put keys into audit events or revocation reasons.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Cấp key mới
-    ACTIVE --> SUSPENDED: Nghi ngờ lạm dụng / vi phạm
-    SUSPENDED --> ACTIVE: Điều tra xác nhận an toàn
-    SUSPENDED --> REVOKED: Xác nhận lộ hoặc quyết định chấm dứt
-    ACTIVE --> EXPIRED: Hết hạn
-    ACTIVE --> REVOKED: Revoke khẩn cấp / chấm dứt
+    [*] --> ACTIVE: Issue new key
+    ACTIVE --> SUSPENDED: Suspected abuse / violation
+    SUSPENDED --> ACTIVE: Investigation confirms safe
+    SUSPENDED --> REVOKED: Confirmed leak or termination decision
+    ACTIVE --> EXPIRED: Expired
+    ACTIVE --> REVOKED: Emergency revoke / termination
     EXPIRED --> [*]
     REVOKED --> [*]
 ```
 
-Sơ đồ chỉ minh họa các trạng thái thường gặp. Trong hệ thống có yêu cầu cao, nên tách trạng thái `SUSPENDED` và `REVOKED` trong dữ liệu, API quản trị và audit log. Không chuyển một key đã revoke trở lại `ACTIVE`; phát hành key mới để có dấu vết vòng đời rõ ràng.
+The diagram only illustrates common states. In systems with strict requirements, separate `SUSPENDED` and `REVOKED` in data, admin APIs, and audit logs. Never transition a revoked key back to `ACTIVE`; issue a new key to maintain a clear lifecycle trail.
 
-## 4. Quy trình revoke khi nghi ngờ key bị lộ
+## 4. Revocation workflow when exposure is suspected
 
-Một quy trình thực tế cần vừa chặn sử dụng vừa giữ khả năng điều tra. Thứ tự cụ thể có thể thay đổi theo hệ thống, nhưng không nên trì hoãn containment chỉ để hoàn tất báo cáo.
+A practical procedure must both block usage and preserve investigative capability. Specific ordering may vary by system, but containment should not be delayed solely to finish writing a report.
 
-### Bước 1: Nhận diện key mà không làm lộ thêm secret
+### Step 1: Identify the key without exposing the secret further
 
-Xác định key bằng `keyId`, prefix, client ID, môi trường hoặc chủ sở hữu. Không yêu cầu người báo cáo dán raw key vào ticket, chat hoặc log. Nếu chỉ có raw key, dùng quy trình nội bộ được kiểm soát để xác định bản ghi tương ứng và tránh in giá trị ra output.
+Identify the key using `keyId`, prefix, client ID, environment, or owner. Do not ask reporters to paste the raw key into tickets, chats, or logs. If only the raw key is available, use a controlled internal process to identify the matching record and avoid printing the value to output.
 
-Ghi nhận:
+Record:
 
-- Thời điểm phát hiện và thời điểm ước tính bắt đầu rò rỉ.
-- Nơi key xuất hiện hoặc tín hiệu bất thường được quan sát.
-- Client, môi trường, scope, endpoint và tenant mà key có thể truy cập.
-- Ai đã phát hiện, nguồn thông tin và mức độ tin cậy của tín hiệu.
+- Time of discovery and estimated start time of the leak.
+- Where the key appeared or what anomalous signal was observed.
+- Client, environment, scopes, endpoints, and tenants the key can access.
+- Who discovered it, the source of information, and the confidence level of the signal.
 
-### Bước 2: Đánh giá mức độ và quyết định containment
+### Step 2: Assess severity and decide containment
 
-Đánh giá nhanh phạm vi quyền và hậu quả nếu key tiếp tục được sử dụng. Một key chỉ đọc dữ liệu công khai có thể xử lý theo quy trình thông thường; key có quyền đọc dữ liệu cá nhân, ghi giao dịch, quản trị hoặc truy cập nhiều tenant cần ưu tiên cao.
+Quickly evaluate permission scope and consequences if the key continues being used. A key that only reads public data can follow standard procedure; a key with access to personal data, transaction writes, admin operations, or multi-tenant access requires high priority.
 
-Nếu key chắc chắn đã lộ, có dấu hiệu bị lạm dụng hoặc có quyền ảnh hưởng cao, chuyển sang revoke/disable ngay. Nếu tín hiệu chưa rõ và việc dừng key có thể gây gián đoạn nghiêm trọng, có thể tạm suspend trong lúc xác minh, giảm scope hoặc áp hạn mức chặt hơn theo quy trình sự cố. Không dùng việc chờ xác minh làm lý do để tiếp tục chấp nhận một key đã công khai.
+If the key is definitely leaked, shows signs of abuse, or holds high-impact permissions, move to revoke/disable immediately. If signals are unclear and stopping the key would cause severe disruption, temporarily suspend during verification, narrow scopes, or tighten limits under the incident procedure. Never use waiting for verification as an excuse to continue accepting a publicly exposed key.
 
-### Bước 3: Chặn key tại nguồn xác thực
+### Step 3: Block the key at the authentication source
 
-Đổi trạng thái key trong kho quản lý trung tâm sang `REVOKED` hoặc `SUSPENDED`. Authentication service phải từ chối key ở mọi request mới. Nếu hệ thống có API gateway, service mesh hoặc nhiều resource server, trạng thái thu hồi phải được truyền tới tất cả điểm xác thực.
+Change the key status in the central management store to `REVOKED` or `SUSPENDED`. The authentication service must reject the key on all new requests. If the system has API gateways, service meshes, or multiple resource servers, revocation state must propagate to all authentication points.
 
-Các việc cần xác nhận:
+Items to confirm:
 
-- Bản ghi key đã đổi trạng thái và không thể được xác minh như key `ACTIVE`.
-- Gateway và mọi instance ứng dụng đã nhận trạng thái mới.
-- Cache key/credential metadata đã bị vô hiệu hóa hoặc hết hạn theo SLA đã định.
-- Request mới dùng key cũ nhận kết quả từ chối nhất quán.
-- Nếu hệ thống quản lý key không truy cập được, endpoint nhạy cảm áp dụng chính sách fail closed thay vì tự coi key chưa biết là hợp lệ.
+- Key record status has changed and cannot be verified as an `ACTIVE` key.
+- Gateways and all application instances have received the new state.
+- Key/credential metadata caches have been invalidated or expired within the defined SLA.
+- New requests using the old key receive a consistent rejection.
+- If the key management system is unreachable, sensitive endpoints apply a fail-closed policy rather than treating unknown keys as valid.
 
-### Bước 4: Kiểm tra token hoặc credential downstream
+### Step 4: Check downstream tokens or credentials
 
-Một API key có thể được dùng trực tiếp ở API, hoặc được dùng để xác thực với authorization server nhằm lấy access token. Hai trường hợp cần xử lý khác nhau:
+An API key can be used directly at an API, or used to authenticate with an authorization server to obtain access tokens. These two cases require different handling:
 
-- **Key được kiểm tra trực tiếp ở mỗi request:** revoke key sẽ chặn các request mới sau khi trạng thái được truyền tới mọi node.
-- **Key dùng để lấy access token:** revoke key chặn việc lấy token mới, nhưng access token đã phát hành có thể còn hiệu lực tới `exp` hoặc tới khi cơ chế thu hồi token được áp dụng. Cần đánh giá token đang tồn tại, refresh token, token family và session liên quan; thu hồi chúng nếu nguy cơ yêu cầu.
-- **Key dùng để ký request hoặc ký token:** nếu private signing key bị lộ, phải chuyển sang khóa mới, loại khóa cũ khỏi tập khóa tin cậy theo quy trình, đánh giá request/token đã ký và kiểm tra khả năng giả mạo trong khoảng thời gian bị lộ.
+- **Key checked directly on each request:** revoking the key blocks new requests once state propagates to all nodes.
+- **Key used to obtain access tokens:** revoking the key blocks obtaining new tokens, but already-issued access tokens may remain valid until `exp` or until token revocation is applied. Evaluate active tokens, refresh tokens, token families, and related sessions; revoke them if risk requires.
+- **Key used to sign requests or tokens:** if a private signing key is leaked, switch to a new key, remove the old key from the trusted key set per procedure, evaluate signed requests/tokens, and check for possible forgery during the exposure window.
 
-Không giả định revoke một API key sẽ tự động thu hồi mọi access token, refresh token, session hoặc secret downstream mà key từng giúp truy cập.
+Do not assume revoking an API key automatically revokes every access token, refresh token, session, or downstream secret that the key helped obtain.
 
-### Bước 5: Điều tra hành vi trước và sau thời điểm revoke
+### Step 5: Investigate activity before and after revocation
 
-Truy vấn audit/log bằng key ID, client ID, request ID và khoảng thời gian. Tìm:
+Query audits/logs by key ID, client ID, request ID, and time range. Look for:
 
-- IP/ASN, user agent, thời điểm và tần suất khác thường.
-- Endpoint, HTTP method, tenant, object ID và số lượng bản ghi được truy cập.
-- Request thành công, request bị từ chối, lỗi authorization và thao tác ghi/xóa.
-- Dấu hiệu tải dữ liệu hàng loạt, tạo giao dịch, đổi cấu hình hoặc nâng quyền.
-- Các service downstream, database, object storage hoặc webhook bị truy cập qua key.
+- Unusual IPs/ASNs, user agents, timestamps, and frequencies.
+- Endpoints, HTTP methods, tenants, object IDs, and number of records accessed.
+- Successful requests, rejected requests, authorization errors, and write/delete operations.
+- Signs of bulk data downloads, transaction creation, config changes, or privilege escalation.
+- Downstream services, databases, object storage, or webhooks accessed via the key.
 
-Giữ bằng chứng theo chính sách tổ chức. Không xóa log hoặc rewrite lịch sử trước khi xác định nhu cầu điều tra. Nếu log chứa raw key, hạn chế quyền truy cập log, đánh giá ai đã xem và xử lý bản sao log như một nguồn rò rỉ khác.
+Preserve evidence according to organizational policy. Do not delete logs or rewrite history before determining investigative needs. If logs contain raw keys, restrict log access, assess who viewed them, and treat those log copies as another exposure source.
 
-### Bước 6: Xoay vòng các bí mật liên quan và khôi phục
+### Step 6: Rotate related secrets and recover
 
-Nếu client cần tiếp tục hoạt động, cấp key mới với scope tối thiểu, thời hạn phù hợp và chủ sở hữu được xác minh. Chuyển secret qua secret manager hoặc kênh được kiểm soát. Xác minh client đã dùng key mới rồi mới đóng sự cố.
+If the client needs to continue operating, issue a new key with least-privilege scopes, appropriate expiration, and a verified owner. Deliver the secret via a secret manager or controlled channel. Verify the client is using the new key before closing the incident.
 
-Nếu key cũ đã bị lộ, không mở lại key đó để “khôi phục nhanh”. Cần phát hành key mới có ID mới. Nếu secret downstream có thể bị truy cập hoặc lộ cùng lúc, rotate chúng theo mức độ ảnh hưởng. Cuối cùng, theo dõi việc thử dùng key cũ, kiểm tra cảnh báo và cập nhật nguyên nhân gốc.
+If the old key was exposed, never reopen that key for a "quick recovery." Issue a new key with a new ID. If downstream secrets could have been accessed or leaked simultaneously, rotate them according to impact. Finally, monitor attempts to use the old key, check alerts, and address the root cause.
 
-## 5. Thu hồi nhất quán trong hệ thống phân tán
+## 5. Consistent revocation in distributed systems
 
-Một lỗi thường gặp là bản ghi key đã bị revoke ở database trung tâm nhưng một số node vẫn chấp nhận key do cache còn giữ trạng thái `ACTIVE`. Với hệ thống có nhiều gateway, region hoặc service, revoke phải được thiết kế như một luồng phân phối trạng thái bảo mật.
+A common failure is revoking the key record in the central database while some nodes keep accepting the key because their caches still hold `ACTIVE`. In systems with multiple gateways, regions, or services, revocation must be designed as a security state propagation pipeline.
 
-### 5.1. Kiểm tra trạng thái key trên mỗi request
+### 5.1. Checking key status on every request
 
-Luồng đơn giản:
+Simple flow:
 
 ```mermaid
 sequenceDiagram
@@ -169,46 +169,46 @@ sequenceDiagram
     participant R as Resource API
     participant D as Key Store
     C->>G: Request + API key
-    G->>A: Xác minh keyId và secret
-    A->>D: Đọc trạng thái, scope, expiry
+    G->>A: Verify keyId and secret
+    A->>D: Read status, scopes, expiry
     D-->>A: ACTIVE / REVOKED / EXPIRED
-    alt Key ACTIVE và hợp lệ
+    alt Key ACTIVE and valid
         A-->>G: Principal + policy
-        G->>R: Request đã xác thực
-        R-->>C: Response theo authorization
-    else Key không hợp lệ
+        G->>R: Authenticated request
+        R-->>C: Response per authorization
+    else Invalid key
         A-->>G: Authentication failed
         G-->>C: 401 Unauthorized
     end
 ```
 
-Kiểm tra trực tiếp trạng thái ở mỗi request giúp revoke có hiệu lực nhanh nhưng tạo tải lên kho key/auth service. Có thể dùng cache ngắn hạn, nhưng cần chấp nhận và đo lường độ trễ thu hồi tối đa.
+Checking status directly on every request makes revocation take effect rapidly but places load on the key store/auth service. Short-lived caching can be used, provided maximum revocation latency is accepted and measured.
 
-### 5.2. Cache và phát tán sự kiện revoke
+### 5.2. Caching and broadcasting revocation events
 
-Nếu cache trạng thái key, cần thiết kế:
+If caching key status, design for:
 
-- TTL đủ ngắn để giới hạn thời gian key bị revoke vẫn được chấp nhận.
-- Sự kiện revoke/invalidate được phát tới gateway và các instance đang giữ cache.
-- Xử lý sự kiện lặp, đến sai thứ tự hoặc bị mất; node mới khởi động phải tải trạng thái mới nhất.
-- Theo dõi thời gian từ lúc revoke ở nguồn tới lúc tất cả node từ chối key.
-- Cơ chế định kỳ đối soát cache với kho dữ liệu trung tâm.
+- TTL short enough to bound how long a revoked key remains accepted.
+- Revoke/invalidate events broadcast to gateways and instances holding caches.
+- Handling duplicate, out-of-order, or lost events; newly starting nodes must load the latest state.
+- Tracking time from source revocation until all nodes reject the key.
+- Periodic reconciliation of caches against the central data store.
 
-Sự kiện có thể mang `keyId`, trạng thái mới, phiên bản bản ghi và thời điểm thay đổi; tuyệt đối không mang raw key. Khi nhận sự kiện, node loại bỏ cache cũ và không ghi đè trạng thái mới hơn bằng một event cũ.
+Events can carry `keyId`, new status, record version, and change timestamp; never carry the raw key. Upon receiving an event, nodes evict stale caches and never overwrite newer state with an older event.
 
-Với tài nguyên nhạy cảm, cần định nghĩa SLA thu hồi và chính sách khi không thể xác minh trạng thái. Nếu không truy cập được nguồn trạng thái hoặc không chắc cache còn mới, fail closed đối với key có rủi ro cao. Với endpoint công khai ít nhạy cảm, có thể chọn mức sẵn sàng khác nhưng phải nêu rõ giới hạn chấp nhận.
+For sensitive resources, define a revocation SLA and a policy for when status cannot be verified. If the status source is unreachable or cache freshness is uncertain, fail closed for high-risk keys. For less sensitive public endpoints, a different availability trade-off can be chosen, with its acceptance limits explicitly documented.
 
-### 5.3. Request đang xử lý và request mới
+### 5.3. In-flight requests and new requests
 
-Revoke thường ngăn request mới được xác thực sau khi trạng thái có hiệu lực. Request đã vượt qua bước xác thực trước thời điểm revoke có thể đang chạy. Với thao tác nhạy cảm hoặc dài, cân nhắc kiểm tra trạng thái/ủy quyền lần nữa ngay trước điểm commit, hoặc dùng transaction và policy phù hợp để ngăn thao tác hoàn tất sau khi quyền bị thu hồi.
+Revocation typically prevents new requests from authenticating once state takes effect. Requests that passed authentication before the revocation timestamp may still be running. For sensitive or long-running operations, consider rechecking status/authorization right before the commit point, or using transactions and policies to prevent operations from completing after permissions are revoked.
 
-Không phải lúc nào cũng có thể hủy an toàn một request đang thực thi. Hãy xác định ranh giới commit, idempotency và cách xử lý tác vụ bất đồng bộ. Job đã enqueue bằng credential cũ cần mang principal/authorization context đã xác minh, có thời hạn và kiểm tra lại quyền trước khi thực hiện tác động quan trọng.
+An executing request cannot always be canceled safely. Define commit boundaries, idempotency, and handling of asynchronous tasks. Jobs enqueued with an old credential should carry the verified principal/authorization context, have an expiration, and recheck permissions before executing significant effects.
 
-## 6. Thiết kế API quản trị revoke
+## 6. Designing the revocation admin API
 
-Chức năng revoke là thao tác bảo mật có tác động lớn, vì vậy endpoint quản trị cũng phải được bảo vệ.
+Revocation is a high-impact security operation, so admin endpoints themselves must be protected.
 
-Ví dụ giao diện quản trị nội bộ:
+Example internal admin interface:
 
 ```http
 POST /admin/api-keys/key_7f31/revoke HTTP/1.1
@@ -222,17 +222,17 @@ Idempotency-Key: 8d43a6d0-4d7c-4f1e-bfb0-4a1f9a9d7e02
 }
 ```
 
-Thiết kế endpoint cần bảo đảm:
+Endpoint design must ensure:
 
-- Chỉ role hoặc permission quản trị credential mới được revoke key; kiểm tra quyền theo client/tenant và phạm vi được quản lý.
-- Yêu cầu xác thực mạnh hoặc step-up cho hành động revoke hàng loạt hay key có quyền cao.
-- Ghi nhận actor, key ID, lý do chuẩn hóa, thời điểm, incident ID và kết quả; không ghi raw secret.
-- Có idempotency: gọi revoke nhiều lần cho cùng key không tạo trạng thái không nhất quán.
-- Revoke một key cụ thể; tránh endpoint cho phép truyền wildcard khiến vô hiệu hóa nhầm toàn bộ client.
-- Nếu revoke thất bại một phần ở các node, trả trạng thái vận hành rõ ràng và tiếp tục retry/invalidate; không báo thành công hoàn toàn trước khi đạt điều kiện nhất quán đã cam kết.
-- Có audit bảo vệ khỏi sửa/xóa và cảnh báo cho thao tác revoke bất thường.
+- Only credential-management roles or permissions can revoke keys; check permissions against the managed client/tenant and scope.
+- Require strong authentication or step-up for bulk revocation or high-privilege keys.
+- Record actor, key ID, standardized reason, timestamp, incident ID, and outcome; never record the raw secret.
+- Support idempotency: calling revoke multiple times for the same key does not create inconsistent state.
+- Revoke a specific key; avoid endpoints accepting wildcards that could accidentally disable an entire client.
+- If revocation fails partially across nodes, return clear operational status and keep retrying/invalidating; never report full success before committed consistency conditions are met.
+- Protect audit logs from modification/deletion and alert on abnormal revocation operations.
 
-Ví dụ response khi revoke thành công:
+Example response on successful revocation:
 
 ```http
 HTTP/1.1 200 OK
@@ -246,11 +246,11 @@ Content-Type: application/json
 }
 ```
 
-Không trả lại key, hash bí mật hoặc chi tiết nội bộ của hệ thống xác thực. Nếu key không tồn tại hoặc người gọi không có quyền, phản hồi cần tránh tiết lộ thông tin nhạy cảm về key của client khác.
+Never return the key, secret hash, or internal details of the authentication system. If the key does not exist or the caller lacks permission, responses must avoid leaking sensitive information about another client's keys.
 
-## 7. Xử lý lỗi xác thực sau khi revoke
+## 7. Handling authentication errors after revocation
 
-Khi client tiếp tục gửi key đã revoke, API cần từ chối request. Với API key custom, có thể dùng response chung để không tiết lộ key đang sai, hết hạn hay đã bị thu hồi:
+When a client continues sending a revoked key, the API must reject the request. For custom API keys, a generic response can be used to avoid revealing whether the key is wrong, expired, or revoked:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -261,65 +261,65 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/invalid-credential",
   "title": "Unauthorized",
   "status": 401,
-  "detail": "Credential không hợp lệ hoặc không còn hiệu lực."
+  "detail": "Credential is invalid or no longer active."
 }
 ```
 
-Phân biệt các trường hợp:
+Distinguish the cases:
 
-- `401 Unauthorized`: thiếu, sai, hết hạn hoặc đã revoke credential; request chưa được xác thực.
-- `403 Forbidden`: credential hợp lệ và principal đã xác thực nhưng không có quyền thực hiện hành động/tài nguyên.
-- `429 Too Many Requests`: client vượt quota hoặc rate limit theo policy.
-- `503 Service Unavailable`: hệ thống xác minh credential không sẵn sàng và policy yêu cầu fail closed; không được âm thầm chấp nhận key vì không kiểm tra được trạng thái.
+- `401 Unauthorized`: missing, wrong, expired, or revoked credential; request is unauthenticated.
+- `403 Forbidden`: credential is valid and principal is authenticated, but lacks permission for the action/resource.
+- `429 Too Many Requests`: client exceeded quota or rate limit per policy.
+- `503 Service Unavailable`: credential verification system is unavailable and policy requires fail closed; never silently accept keys because status cannot be checked.
 
-Không dùng `403` cho key đã revoke chỉ để phân biệt trạng thái. Thông báo quá chi tiết có thể giúp kẻ tấn công dò xem key nào tồn tại hoặc đã bị thu hồi. Với client hợp lệ, cung cấp hướng dẫn khôi phục qua kênh quản trị đã xác thực, không tiết lộ trạng thái nội bộ cho mọi request.
+Do not use `403` for revoked keys just to distinguish states. Overly detailed messages can help attackers probe which keys exist or have been revoked. For legitimate clients, provide recovery instructions via authenticated admin channels without exposing internal state on every request.
 
-## 8. Phân biệt revoke khẩn cấp với rotation có kế hoạch
+## 8. Distinguishing emergency revocation from planned rotation
 
-| Tình huống | Cách xử lý | Thời gian chấp nhận key cũ |
+| Situation | Handling | Old key acceptance window |
 |---|---|---|
-| Rotation định kỳ, chưa có dấu hiệu lộ | Phát hành key mới, cập nhật consumer, theo dõi, rồi revoke key cũ | Có thể có cửa sổ chuyển tiếp ngắn, được giới hạn trước |
-| Key sắp hết hạn | Thông báo chủ sở hữu, cấp key mới và chuyển đổi theo lịch | Chỉ tới thời điểm hết hạn hoặc hạn chót đã công bố |
-| Nghi ngờ lộ ở nơi công khai | Đánh giá quyền và mức ảnh hưởng; suspend/revoke nhanh, điều tra song song | Không kéo dài nếu key có thể bị sử dụng trái phép |
-| Xác nhận key bị lạm dụng | Revoke ngay, thu hồi token liên quan, điều tra và rotate downstream | Không có thời gian chồng lấp cho key bị xâm phạm |
-| Vi phạm chính sách có chủ ý | Revoke theo quyết định có thẩm quyền, bảo toàn audit và bằng chứng | Theo quyết định xử lý; không tự mở lại key cũ |
+| Scheduled rotation, no signs of leak | Issue new key, update consumer, monitor, then revoke old key | Can have a short, pre-bounded transition window |
+| Key nearing expiration | Notify owner, issue new key, and switch on schedule | Only until expiration timestamp or announced deadline |
+| Suspected public exposure | Assess permissions and impact; suspend/revoke fast, investigate in parallel | Do not extend if the key could be used without authorization |
+| Confirmed key abuse | Revoke immediately, revoke related tokens, investigate, and rotate downstream | Zero overlap window for compromised keys |
+| Intentional policy violation | Revoke per authorized decision, preserve audits and evidence | Per enforcement decision; never reopen the old key |
 
-Trong rotation thông thường, có thể tạm thời cho phép hai key hoạt động để consumer chuyển đổi. Trong sự cố lộ key, việc duy trì key cũ tạo cửa sổ cho kẻ tấn công tiếp tục truy cập. Nếu không thể revoke ngay vì phụ thuộc kỹ thuật, phải có biện pháp containment thay thế như chặn client ở gateway, giảm scope, giới hạn mạng/lưu lượng và thời hạn khắc phục cụ thể; ghi rõ rủi ro còn lại.
+In normal rotation, two keys can temporarily be allowed to work while consumers switch over. In a key-leak incident, keeping the old key active gives attackers a window to retain access. If immediate revocation is impossible due to technical dependencies, compensating containment controls must be applied—such as blocking the client at the gateway, reducing scopes, restricting network/traffic, and setting a concrete remediation deadline—with remaining risks documented.
 
-## 9. Kiểm thử quy trình revoke
+## 9. Testing the revocation process
 
-Không chỉ kiểm thử endpoint quản trị trả `200`. Cần chứng minh key cũ thực sự không còn được chấp nhận ở mọi điểm xác thực và hệ thống vẫn vận hành an toàn.
+Do not test only that the admin endpoint returns `200`. Prove that the old key is genuinely no longer accepted at any authentication point and that the system keeps operating safely.
 
-| Nhóm kiểm thử | Cách kiểm tra | Kết quả mong đợi |
+| Test category | How to test | Expected result |
 |---|---|---|
-| Revoke đơn lẻ | Revoke một key đang active rồi gọi API bằng key đó | Request mới bị từ chối |
-| Phạm vi | Revoke key A rồi gọi bằng key B cùng client hoặc tenant | Key B vẫn hoạt động nếu chưa bị revoke |
-| Toàn bộ node | Gửi request key cũ qua mọi gateway/region/instance sau revoke | Không node nào chấp nhận sau SLA |
-| Cache invalidation | Revoke khi node đang cache trạng thái active | Cache bị xóa/cập nhật; độ trễ nằm trong giới hạn |
-| Mất kết nối auth store | Làm nguồn xác minh không sẵn sàng | Endpoint nhạy cảm fail closed theo policy |
-| Event đến trễ/lặp | Gửi lại event revoke hoặc event cũ | Trạng thái cuối không bị rollback thành active |
-| Token downstream | Dùng API key lấy access token rồi revoke key | Token đã phát hành được xử lý theo chính sách thu hồi/expiry riêng |
-| Request đang chạy | Revoke khi thao tác nhạy cảm đang xử lý | Điểm commit kiểm tra quyền theo thiết kế; không phát sinh tác động ngoài policy |
-| Idempotency | Gọi revoke nhiều lần cho cùng key | Trạng thái ổn định, audit có thể truy vết |
-| Phân quyền quản trị | User thường hoặc admin ngoài phạm vi gọi revoke | Bị từ chối; không tiết lộ key khác |
-| Audit/logging | Kiểm tra log và event sau revoke | Có key ID, actor, lý do, thời điểm; không có raw key |
-| Rotation | Cấp key mới, chuyển consumer, revoke key cũ | Consumer mới hoạt động; key cũ không được chấp nhận |
+| Single revocation | Revoke an active key and call the API with that key | New requests are rejected |
+| Isolation | Revoke key A and call with key B of the same client or tenant | Key B continues working if unrevoked |
+| All nodes | Send requests with old key across all gateways/regions/instances after revocation | No node accepts it after the SLA |
+| Cache invalidation | Revoke while nodes cache active status | Cache is evicted/updated; latency stays within bounds |
+| Auth store disconnect | Make verification source unavailable | Sensitive endpoints fail closed per policy |
+| Delayed/duplicate events | Replay revoke events or out-of-order old events | Final status is not rolled back to active |
+| Downstream tokens | Use API key to get access token then revoke key | Issued tokens are handled per separate revocation/expiry policy |
+| In-flight requests | Revoke while a sensitive operation is processing | Commit point checks permissions per design; no out-of-policy side effects |
+| Idempotency | Call revoke multiple times for the same key | State remains stable, audit is traceable |
+| Admin authorization | Regular user or out-of-scope admin calls revoke | Rejected; does not reveal other keys |
+| Audit/logging | Inspect logs and events after revocation | Contains key ID, actor, reason, timestamp; no raw key |
+| Rotation | Issue new key, switch consumer, revoke old key | Consumer works with new key; old key is rejected |
 
-Nên kiểm thử cả trường hợp nhiều region, cache cục bộ, queue sự kiện bị chậm và node khởi động lại. Nếu SLA revoke là 30 giây, cần đo thời gian thực tế từ lúc ghi trạng thái trung tâm tới lúc request mới bị từ chối ở node chậm nhất.
+Also test multi-region setups, local caches, delayed event queues, and node restarts. If the revocation SLA is 30 seconds, measure actual elapsed time from writing central status until new requests are rejected at the slowest node.
 
-## 10. Checklist vận hành
+## 10. Operations checklist
 
-- [ ] Mỗi key có `keyId`, chủ sở hữu, client, môi trường, scope, thời hạn và trạng thái.
-- [ ] Có quy trình báo cáo key bị lộ hoặc vi phạm, không yêu cầu gửi raw key qua ticket/chat.
-- [ ] Có thể suspend/revoke riêng một key mà không vô hiệu hóa nhầm các key khác.
-- [ ] Revoke được truyền tới gateway, region, service và cache theo SLA xác định.
-- [ ] Endpoint nhạy cảm fail closed nếu không xác minh được trạng thái key.
-- [ ] Có phân biệt key bị revoke với access/refresh token đã được phát hành từ key đó.
-- [ ] Có quy trình phát hành key mới, chuyển consumer và thu hồi key cũ.
-- [ ] Key đã revoke không thể tái kích hoạt; cần cấp key mới nếu muốn khôi phục truy cập.
-- [ ] Có audit actor, lý do, incident ID, thời điểm và kết quả mà không lưu raw secret.
-- [ ] Có điều tra request trước/sau revoke và đánh giá dữ liệu/downstream bị ảnh hưởng.
-- [ ] Có kiểm thử cache, event propagation, nhiều node, mất kết nối auth store và request đang xử lý.
-- [ ] Có cảnh báo khi key bị dùng sau revoke hoặc có nỗ lực sử dụng credential đã bị thu hồi.
+- [ ] Each key has a `keyId`, owner, client, environment, scopes, expiration, and status.
+- [ ] A procedure exists to report leaked or violating keys without requiring raw keys in tickets/chats.
+- [ ] Individual keys can be suspended/revoked without accidentally disabling other keys.
+- [ ] Revocations propagate to gateways, regions, services, and caches within a defined SLA.
+- [ ] Sensitive endpoints fail closed if key status cannot be verified.
+- [ ] Revoked keys are distinguished from access/refresh tokens already issued from those keys.
+- [ ] Procedures exist to issue new keys, migrate consumers, and revoke old keys.
+- [ ] Revoked keys cannot be reactivated; a new key must be issued to restore access.
+- [ ] Actor, reason, incident ID, timestamp, and outcome are audited without storing raw secrets.
+- [ ] Requests before/after revocation are investigated and affected data/downstream systems assessed.
+- [ ] Tests cover caches, event propagation, multi-node setups, auth store disconnects, and in-flight requests.
+- [ ] Alerts trigger when keys are used after revocation or revoked credentials are attempted.
 
-Revoke chỉ có ý nghĩa khi mọi điểm xác thực thực sự ngừng chấp nhận key và các quyền downstream liên quan được đánh giá. Một quy trình tốt nhận diện key bằng ID, chặn sử dụng nhanh, phát tán trạng thái tới toàn hệ thống, điều tra dấu hiệu lạm dụng, cấp credential mới an toàn và xác minh key cũ bị từ chối. Với key nghi ngờ bị lộ, ưu tiên giảm thời gian kẻ khác còn có thể sử dụng bí mật đó.
+Revocation is meaningful only when every authentication point truly stops accepting the key and related downstream permissions are evaluated. A sound workflow identifies keys by ID, blocks usage rapidly, propagates state system-wide, investigates signs of abuse, issues new credentials safely, and verifies the old key is rejected. For keys suspected of exposure, prioritize minimizing the window during which someone else can still use that secret.

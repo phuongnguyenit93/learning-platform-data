@@ -1,14 +1,14 @@
-# META-INF và metadata đi kèm ứng dụng
+# META-INF and Application Metadata
 
-Một ứng dụng Java web được đóng gói thành WAR không chỉ chứa class, thư viện và trang web. Bên cạnh các thư mục như WEB-INF/classes và WEB-INF/lib, gói WAR còn có thể chứa thư mục META-INF với các tệp mô tả cách ứng dụng được xây dựng, triển khai, phát hiện thành phần và tích hợp với thư viện.
+A Java web application packaged as a WAR does not contain only classes, libraries, and web pages. Alongside directories such as WEB-INF/classes and WEB-INF/lib, a WAR package can also contain a META-INF directory with files describing how the application is built, deployed, component-discovered, and integrated with libraries.
 
-Trong Tomcat, META-INF xuất hiện ở nhiều cấp khác nhau và mỗi vị trí có ý nghĩa riêng. META-INF/context.xml ở gốc WAR có thể cung cấp Context descriptor đặc thù Tomcat; META-INF/web-fragment.xml trong một JAR ở WEB-INF/lib khai báo thành phần theo Servlet; META-INF/services đăng ký implementation cho Java Service Provider Interface; còn META-INF/MANIFEST.MF mô tả metadata của archive.
+In Tomcat, META-INF appears at different levels, and each location carries its own meaning. META-INF/context.xml at the WAR root can provide a Tomcat-specific Context descriptor; META-INF/web-fragment.xml inside a JAR in WEB-INF/lib declares components per the Servlet spec; META-INF/services registers implementations for the Java Service Provider Interface; and META-INF/MANIFEST.MF describes archive metadata.
 
-Đặt metadata đúng vị trí giúp Tomcat và framework phát hiện thành phần đúng cách. Đặt sai cấp, sai tên hoặc đóng gói nhầm dependency có thể khiến ServletContainerInitializer không chạy, Filter không được đăng ký, tag library không được tìm thấy hoặc cấu hình môi trường bị đưa nhầm vào artifact.
+Placing metadata in the right location enables Tomcat and frameworks to discover components properly. Putting it at the wrong level, misnaming files, or packaging the wrong dependencies can prevent ServletContainerInitializer from running, stop Filters from registering, cause tag libraries not to be found, or leak environment-specific configuration into the artifact.
 
-## 1. Cấu trúc WAR và vị trí của META-INF
+## 1. WAR Structure and META-INF Locations
 
-Một WAR là archive ZIP có cấu trúc dành cho web application. Cấu trúc cơ bản:
+A WAR is a structured ZIP archive for web applications. Basic structure:
 
 ~~~text
 orders.war
@@ -29,12 +29,12 @@ orders.war
         └── database-driver.jar
 ~~~
 
-Hai khu vực META-INF dễ bị nhầm:
+Two META-INF areas are commonly confused:
 
-1. META-INF ở gốc WAR là metadata của archive hoặc cấu hình triển khai do container hỗ trợ.
-2. META-INF bên trong từng JAR ở WEB-INF/lib là metadata của thư viện đó, ví dụ web-fragment.xml, services, TLD và manifest riêng của JAR.
+1. META-INF at the WAR root holds archive metadata or container-supported deployment configuration.
+2. META-INF inside each JAR in WEB-INF/lib holds that library's metadata, such as web-fragment.xml, services, TLDs, and the JAR's own manifest.
 
-Ví dụ, file sau nằm trong JAR:
+For example, the following files reside inside the JAR:
 
 ~~~text
 WEB-INF/lib/reporting-library.jar
@@ -48,13 +48,13 @@ WEB-INF/lib/reporting-library.jar
             └── report.css
 ~~~
 
-Không chuyển web-fragment.xml từ bên trong JAR ra META-INF ở gốc WAR rồi kỳ vọng Servlet container sẽ đọc nó như một web fragment. Vị trí và cấp archive là một phần của quy tắc phát hiện metadata.
+Do not move web-fragment.xml from inside a JAR out to META-INF at the WAR root expecting the Servlet container to read it as a web fragment. Location and archive level are part of the metadata discovery rules.
 
 ## 2. META-INF/MANIFEST.MF
 
-Manifest là tệp metadata chuẩn của Java archive. Với WAR, manifest thường nằm ở META-INF/MANIFEST.MF tại gốc archive; mỗi JAR thư viện cũng có manifest riêng.
+Manifest is the standard metadata file of a Java archive. For a WAR, the manifest typically sits at META-INF/MANIFEST.MF at the archive root; each library JAR also has its own manifest.
 
-Manifest dùng các cặp thuộc tính tên/giá trị để mô tả archive. Một ví dụ:
+The manifest uses name/value attribute pairs to describe the archive. An example:
 
 ~~~text
 Manifest-Version: 1.0
@@ -65,44 +65,44 @@ Build-Jdk-Spec: 17
 Created-By: Maven JAR Plugin
 ~~~
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Manifest-Version | Phiên bản định dạng manifest; giá trị thường là 1.0 |
-| Main-Class | Lớp có phương thức main để chạy archive executable; thường không có vai trò khởi động WAR trong Tomcat |
-| Class-Path | Danh sách archive phụ thuộc theo cơ chế manifest của Java launcher/classloader; không nên dùng làm cách chính để khai báo thư viện web |
-| Specification-Title / Specification-Version | Metadata về specification mà archive triển khai |
-| Implementation-Title / Implementation-Version | Tên và phiên bản implementation |
-| Implementation-Vendor | Đơn vị cung cấp implementation |
-| Build-Jdk-Spec | Phiên bản Java specification dùng khi build, nếu build tool ghi thuộc tính này |
-| Sealed | Khai báo package trong archive có được sealing hay không, tùy cơ chế Java archive |
+| Manifest-Version | Manifest format version; typically 1.0 |
+| Main-Class | Class with a main method to run an executable archive; typically plays no role in starting a WAR inside Tomcat |
+| Class-Path | List of dependent archives per Java launcher/classloader manifest mechanism; should not be used as the primary way to declare web libraries |
+| Specification-Title / Specification-Version | Metadata about the specification implemented by the archive |
+| Implementation-Title / Implementation-Version | Name and version of the implementation |
+| Implementation-Vendor | Provider/vendor of the implementation |
+| Build-Jdk-Spec | Java specification version used when building, if recorded by the build tool |
+| Sealed | Declares whether packages in the archive are sealed, per Java archive rules |
 
-Manifest có thể chứa metadata bổ ích cho kiểm kê, chẩn đoán và truy vết bản build. Nó không thay thế web.xml, Context descriptor hoặc cấu hình runtime của Tomcat.
+The manifest can contain useful metadata for inventory, diagnostics, and build traceability. It does not replace web.xml, Context descriptors, or Tomcat runtime configuration.
 
-### 2.1. Không dùng Manifest thay cho WEB-INF/lib
+### 2.1. Do Not Use Manifest Instead of WEB-INF/lib
 
-Một lỗi đóng gói là đặt tên JAR vào thuộc tính Class-Path rồi không đưa dependency vào WEB-INF/lib. Cơ chế tìm class của web application trong Tomcat dựa trên webapp classloader và cấu trúc ứng dụng. Để dependency của ứng dụng được quản lý rõ ràng, đặt JAR cần thiết trong WEB-INF/lib hoặc dùng cơ chế classloader/container đã được thiết kế và kiểm thử cho môi trường đó.
+A packaging mistake is listing JAR names in the Class-Path attribute without placing dependencies in WEB-INF/lib. Tomcat's web application class lookup relies on the webapp classloader and application structure. To manage application dependencies cleanly, place required JARs in WEB-INF/lib or use a container/classloader mechanism designed and tested for that environment.
 
-Không dựa vào manifest Class-Path để đưa một thư viện tùy ý từ thư mục ngoài WAR vào webapp. Đường dẫn tương đối, quyền truy cập, cơ chế classloader và cách deploy có thể làm hành vi khác với dự kiến.
+Do not rely on manifest Class-Path to pull an arbitrary library from a directory outside the WAR into the webapp. Relative paths, permissions, classloader mechanics, and deployment methods can make behavior diverge from expectations.
 
-### 2.2. Metadata build không phải bí mật
+### 2.2. Build Metadata Is Not Secrets
 
-Manifest phù hợp để ghi phiên bản, commit/build identifier hoặc thông tin phát hành không nhạy cảm. Không ghi password, token, private key, JDBC credential hay thông tin bí mật vào manifest. Manifest nằm trong artifact và thường có thể được đọc bởi bất kỳ ai tải được WAR hoặc JAR.
+Manifest is suitable for recording version, commit/build identifiers, or non-sensitive release information. Do not write passwords, tokens, private keys, JDBC credentials, or secret data into the manifest. The manifest lives inside the artifact and can generally be read by anyone able to download the WAR or JAR.
 
-Thông tin build nên nhất quán với hệ thống release. Ví dụ, Implementation-Version có thể là version ứng dụng; một thuộc tính riêng như Build-Commit có thể chứa commit hash. Tránh ghi thông tin môi trường production nhạy cảm vào artifact dùng chung cho nhiều môi trường.
+Build information should stay consistent with the release system. For example, Implementation-Version can be the application version; a custom attribute such as Build-Commit can hold the commit hash. Avoid recording sensitive production environment information inside an artifact shared across environments.
 
-## 3. META-INF/context.xml: Context descriptor của Tomcat
+## 3. META-INF/context.xml: Tomcat's Context Descriptor
 
-Tomcat có thể đọc Context descriptor được đóng gói trong WAR tại:
+Tomcat can read a Context descriptor packaged inside the WAR at:
 
 ~~~text
 META-INF/context.xml
 ~~~
 
-File này là cấu hình đặc thù Tomcat, không phải deployment descriptor chuẩn của Jakarta Servlet. Nó có thể chứa các thiết lập Context như Resource, Environment, ResourceLink, CookieProcessor hoặc các thuộc tính triển khai.
+This file is Tomcat-specific configuration, not a standard Jakarta Servlet deployment descriptor. It can contain Context settings such as Resource, Environment, ResourceLink, CookieProcessor, or deployment attributes.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -111,48 +111,48 @@ Ví dụ tối giản:
 </Context>
 ~~~
 
-Host của Tomcat có các thuộc tính triển khai như deployXML để kiểm soát việc xử lý Context descriptor được đóng gói. Chính sách của môi trường có thể tắt việc đọc descriptor từ ứng dụng để tránh WAR tự cung cấp cấu hình container không được quản trị viên phê duyệt.
+Tomcat's Host has deployment attributes such as deployXML to control processing of packaged Context descriptors. Environment policy may disable reading descriptors from applications to prevent a WAR from supplying container configuration unapproved by administrators.
 
-### 3.1. External Context descriptor và descriptor trong WAR
+### 3.1. External Context Descriptor vs. Descriptor Inside the WAR
 
-Tomcat cũng hỗ trợ descriptor bên ngoài trong thư mục cấu hình Host:
+Tomcat also supports external descriptors in the Host configuration directory:
 
 ~~~text
 $CATALINA_BASE/conf/<engine>/<host>/<app>.xml
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-Khi có external descriptor tương ứng, Tomcat ưu tiên cấu hình bên ngoài theo quy tắc deploy của nó. Cách này cho phép giữ WAR giống nhau giữa dev, staging và production, trong khi mỗi môi trường cung cấp DataSource, đường dẫn dữ liệu và thiết lập Context riêng.
+When a corresponding external descriptor exists, Tomcat prioritizes the external configuration according to its deployment rules. This allows keeping the same WAR across dev, staging, and production while each environment provides its own DataSource, data paths, and Context settings.
 
-Các thuộc tính deployXML và copyXML ảnh hưởng việc Tomcat đọc hoặc sao chép Context descriptor đóng gói. Hành vi chi tiết cần đối chiếu tài liệu đúng phiên bản và cấu hình Host. Không giả định file META-INF/context.xml luôn được sử dụng chỉ vì nó có trong WAR.
+The deployXML and copyXML attributes affect whether Tomcat reads or copies packaged Context descriptors. Exact behavior should be verified against documentation for the specific version and Host configuration. Do not assume META-INF/context.xml is always used merely because it is inside the WAR.
 
-### 3.2. Có nên đóng gói thông tin môi trường trong context.xml?
+### 3.2. Should Environment Information Be Packaged in context.xml?
 
-Có thể đóng gói một Context descriptor không chứa bí mật nếu ứng dụng được triển khai trên một môi trường Tomcat đã cho phép cách này. Tuy nhiên, các giá trị như JDBC URL, username, password, đường dẫn file, endpoint nội bộ hoặc cấu hình pool thường khác theo môi trường.
+You may package a secret-free Context descriptor if the application is deployed to a Tomcat environment that explicitly permits this pattern. However, values like JDBC URL, username, password, file paths, internal endpoints, or pool sizing typically vary by environment.
 
-Với production, thường nên quản lý Context descriptor bên ngoài artifact và cấp secret bằng cơ chế phù hợp. Điều này giúp:
+For production, it is usually better to manage the Context descriptor outside the artifact and supply secrets via an appropriate mechanism. This enables:
 
-- Không phải build lại WAR chỉ để đổi thông tin kết nối.
-- Không đưa credential vào kho mã nguồn hoặc artifact.
-- Quản lý quyền đọc cấu hình theo tài khoản vận hành.
-- Review và audit thay đổi cấu hình môi trường độc lập với release ứng dụng.
+- Avoiding WAR rebuilds just to change connection details.
+- Keeping credentials out of source control and artifacts.
+- Managing configuration read permissions per operational account.
+- Reviewing and auditing environment configuration changes independently of application releases.
 
-## 4. META-INF/web-fragment.xml trong thư viện
+## 4. META-INF/web-fragment.xml in Libraries
 
-Servlet specification cho phép một thư viện web đóng gói metadata trong:
+The Servlet specification allows a web library to package metadata in:
 
 ~~~text
 META-INF/web-fragment.xml
 ~~~
 
-File này phải nằm ở gốc META-INF của JAR được đặt trong WEB-INF/lib. Nó cho phép thư viện khai báo các thành phần web như Servlet, Filter, Listener, mapping, context parameter và metadata liên quan.
+This file must reside at the root of META-INF inside a JAR placed in WEB-INF/lib. It allows the library to declare web components such as Servlets, Filters, Listeners, mappings, context parameters, and related metadata.
 
-Ví dụ một JAR có cấu trúc:
+Example JAR structure:
 
 ~~~text
 WEB-INF/lib/audit-web.jar
@@ -161,7 +161,7 @@ WEB-INF/lib/audit-web.jar
     └── web-fragment.xml
 ~~~
 
-Nội dung fragment ví dụ:
+Example fragment content:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -182,15 +182,15 @@ Nội dung fragment ví dụ:
 </web-fragment>
 ~~~
 
-Fragment cho phép thư viện tự mô tả thành phần cần đăng ký thay vì yêu cầu ứng dụng sao chép mọi khai báo vào web.xml. Đây là cách nhiều framework và thư viện tích hợp với Servlet container.
+Fragments let libraries self-describe the components to register instead of requiring the application to copy every declaration into web.xml. This is how many frameworks and libraries integrate with a Servlet container.
 
-### 4.1. Thứ tự web fragment
+### 4.1. Web Fragment Ordering
 
-Nếu có nhiều JAR chứa web-fragment.xml, Servlet container phải xây dựng thứ tự hiệu lực theo quy tắc của Servlet specification. Ứng dụng có thể dùng absolute-ordering trong web.xml để xác định fragment được xét và thứ tự của chúng; relative-ordering trong fragment cũng có thể mô tả quan hệ trước/sau.
+If multiple JARs contain web-fragment.xml, the Servlet container must build an effective order according to the Servlet specification rules. An application can use absolute-ordering in web.xml to specify which fragments are considered and their order; relative ordering in fragments can also describe before/after relationships.
 
-Thứ tự quan trọng khi nhiều fragment khai báo listener, filter hoặc thành phần có phụ thuộc thứ tự. Không dựa vào thứ tự liệt kê file JAR trong hệ thống build nếu ứng dụng cần thứ tự khởi tạo rõ ràng.
+Ordering matters when multiple fragments declare listeners, filters, or order-sensitive components. Do not rely on the JAR listing order in the build system if the application needs deterministic initialization order.
 
-Ví dụ absolute-ordering:
+Example absolute-ordering:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -202,47 +202,47 @@ Ví dụ absolute-ordering:
 </web-app>
 ~~~
 
-Khi dùng absolute-ordering, các fragment không được liệt kê có thể bị loại khỏi quá trình hợp nhất theo quy tắc của specification. Cần kiểm tra tác động tới thư viện đang dựa vào fragment tự đăng ký.
+When using absolute-ordering, unlisted fragments can be excluded from the merging process per specification rules. Check the impact on libraries that rely on fragments for self-registration.
 
 ### 4.2. metadata-complete
 
-Thuộc tính metadata-complete trong web.xml cho phép ứng dụng báo rằng deployment descriptor đã chứa metadata cần thiết và container không cần quét annotation hoặc web fragment theo các quy tắc tương ứng của Servlet specification.
+The metadata-complete attribute in web.xml allows an application to indicate that the deployment descriptor already contains the required metadata and the container does not need to scan annotations or web fragments per the corresponding Servlet specification rules.
 
-Đây có thể là tối ưu trong ứng dụng đã khai báo đầy đủ thành phần bằng descriptor, nhưng có thể làm mất Filter, Servlet, Listener hoặc initializer mà thư viện mong đợi được phát hiện. Chỉ bật sau khi đã kiểm kê metadata từ tất cả dependency và kiểm thử startup.
+This can be an optimization in applications where all components are explicitly declared via descriptor, but it can drop Filters, Servlets, Listeners, or initializers that libraries expect to be discovered. Enable it only after inventorying metadata from all dependencies and testing startup.
 
-## 5. META-INF/services và Java Service Provider Interface
+## 5. META-INF/services and Java Service Provider Interface
 
-Java Service Provider Interface (SPI) cho phép một thư viện cung cấp implementation cho một interface mà không cần ứng dụng biết class cụ thể. Provider được đăng ký bằng file trong:
+Java Service Provider Interface (SPI) enables a library to supply an implementation for an interface without the application needing to know the concrete class. Providers are registered via a file in:
 
 ~~~text
 META-INF/services/<fully-qualified-interface-name>
 ~~~
 
-Ví dụ một thư viện đăng ký ServletContainerInitializer cho Jakarta Servlet:
+For example, a library registering a ServletContainerInitializer for Jakarta Servlet:
 
 ~~~text
 META-INF/services/jakarta.servlet.ServletContainerInitializer
 ~~~
 
-Nội dung file là tên class triển khai:
+The file content is the implementation class name:
 
 ~~~text
 com.example.bootstrap.AuditInitializer
 ~~~
 
-Với nền tảng Servlet cũ sử dụng namespace javax, tên service file tương ứng là:
+For legacy Servlet platforms using the javax namespace, the corresponding service file name is:
 
 ~~~text
 META-INF/services/javax.servlet.ServletContainerInitializer
 ~~~
 
-Tên interface trong service file phải khớp namespace của runtime. Một JAR chỉ đăng ký jakarta.servlet.ServletContainerInitializer sẽ không được container Servlet cũ tìm như provider của javax.servlet.ServletContainerInitializer.
+The interface name in the service file must match the runtime namespace. A JAR that only registers jakarta.servlet.ServletContainerInitializer will not be found by a legacy Servlet container looking for providers of javax.servlet.ServletContainerInitializer.
 
 ### 5.1. ServletContainerInitializer
 
-ServletContainerInitializer (SCI) là extension point của Servlet 3.0 trở lên. Container phát hiện SCI qua cơ chế service provider và gọi onStartup trong giai đoạn khởi tạo ứng dụng. SCI có thể nhận tập class phù hợp với @HandlesTypes và đăng ký Servlet, Filter, Listener hoặc cấu hình khác bằng ServletContext API.
+ServletContainerInitializer (SCI) is an extension point introduced in Servlet 3.0+. The container discovers SCIs through the service provider mechanism and calls onStartup during application initialization. An SCI can receive classes matching @HandlesTypes and register Servlets, Filters, Listeners, or other configuration using the ServletContext API.
 
-Ví dụ khung triển khai:
+Skeleton implementation example:
 
 ~~~java
 package com.example.bootstrap;
@@ -261,32 +261,32 @@ public class AuditInitializer implements ServletContainerInitializer {
 }
 ~~~
 
-Để container phát hiện class trên, JAR cần chứa service provider file đúng tên và đúng nội dung. Nếu file bị đặt sai thư mục, sai tên interface hoặc sai namespace, SCI sẽ không được phát hiện.
+For the container to discover the class above, the JAR must include a service provider file with the exact name and content. If the file is placed in the wrong directory, has a misspelled interface name, or uses the wrong namespace, the SCI will not be discovered.
 
-### 5.2. SPI của Java và ServiceLoader
+### 5.2. Java SPI and ServiceLoader
 
-Nhiều thư viện dùng SPI độc lập với Servlet, chẳng hạn JDBC driver, logging provider, JSON provider hoặc implementation cho một interface của framework. Ứng dụng có thể sử dụng ServiceLoader để tìm provider theo classloader:
+Many libraries use SPI independently of Servlet, such as JDBC drivers, logging providers, JSON providers, or framework interface implementations. Applications can use ServiceLoader to locate providers by classloader:
 
 ~~~java
 ServiceLoader<MyCodec> codecs = ServiceLoader.load(MyCodec.class);
 for (MyCodec codec : codecs) {
-    // Chọn provider phù hợp theo chính sách ứng dụng.
+    // Select the appropriate provider per application policy.
 }
 ~~~
 
-Việc provider có được nhìn thấy hay không phụ thuộc classloader dùng để gọi ServiceLoader và vị trí JAR. Nếu thư viện nằm trong WEB-INF/lib, provider thường thuộc phạm vi web application; nếu Tomcat cần provider ở cấp container, thư viện phải nằm trong classloader mà thành phần container sử dụng.
+Whether a provider is visible depends on the classloader used to invoke ServiceLoader and the JAR's location. If the library is in WEB-INF/lib, the provider usually belongs to the web application scope; if Tomcat needs the provider at the container level, the library must reside in a classloader used by container components.
 
-Không sao chép một service file của thư viện vào WAR một cách tùy tiện nếu không hiểu provider được nạp ở classloader nào. Nhiều thư viện có thể cùng cung cấp một interface; thứ tự tìm thấy không nên được dùng làm cơ chế chọn implementation nếu ứng dụng cần lựa chọn xác định.
+Do not arbitrarily copy a library's service file into the WAR without understanding which classloader loads the provider. Multiple libraries may simultaneously provide the same interface; discovery order should not be used as the selection mechanism if the application requires deterministic choice.
 
-## 6. META-INF/resources: tài nguyên web trong thư viện JAR
+## 6. META-INF/resources: Web Resources in JAR Libraries
 
-Servlet specification cho phép JAR trong WEB-INF/lib cung cấp tài nguyên web qua:
+The Servlet specification allows JARs in WEB-INF/lib to supply web resources via:
 
 ~~~text
 META-INF/resources/
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 WEB-INF/lib/ui-components.jar
@@ -297,24 +297,24 @@ WEB-INF/lib/ui-components.jar
             └── widgets.js
 ~~~
 
-Tài nguyên có thể được truy cập theo đường dẫn ứng dụng, ví dụ:
+The resources can be accessed under application paths, for example:
 
 ~~~text
 /orders/ui/theme.css
 /orders/ui/widgets.js
 ~~~
 
-Tomcat kết hợp web resources của ứng dụng với tài nguyên được cung cấp bởi các thư viện theo quy tắc Servlet. Cơ chế này hữu ích cho thư viện giao diện hoặc component tự đóng gói CSS, JavaScript, ảnh và tài nguyên tĩnh.
+Tomcat combines the application's web resources with resources provided by libraries per Servlet rules. This mechanism is useful for UI or component libraries that self-bundle CSS, JavaScript, images, and static assets.
 
-Nếu nhiều JAR cung cấp cùng một đường dẫn resource, kết quả phụ thuộc quy tắc ưu tiên và cấu hình resource set của container. Tránh để hai thư viện vô tình đóng gói cùng đường dẫn public; đặt namespace riêng cho từng thư viện.
+If multiple JARs provide the same resource path, the outcome depends on precedence rules and the container's resource set configuration. Avoid letting two libraries accidentally package the same public path; give each library its own namespace.
 
-Tài nguyên trong META-INF/resources là nội dung có thể được phục vụ cho client. Không đặt file cấu hình nội bộ, private key, credential hoặc dữ liệu chỉ dành cho server ở đây.
+Resources in META-INF/resources are content that can be served to clients. Do not place internal configuration files, private keys, credentials, or server-only data here.
 
-## 7. Tag Library Descriptor và metadata JSP
+## 7. Tag Library Descriptors and JSP Metadata
 
-Các thư viện JSP custom tag có thể đóng gói TLD trong META-INF của JAR. TLD mô tả tag library URI, tag, function và class handler tương ứng.
+JSP custom tag libraries can package TLDs in a JAR's META-INF. A TLD describes the tag library URI, tags, functions, and corresponding handler classes.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 WEB-INF/lib/report-tags.jar
@@ -323,40 +323,40 @@ WEB-INF/lib/report-tags.jar
     └── report.tld
 ~~~
 
-Một ứng dụng JSP có thể tham chiếu tag library bằng URI được khai báo trong TLD:
+A JSP application can reference the tag library by the URI declared in the TLD:
 
 ~~~jsp
 <%@ taglib prefix="report" uri="https://example.com/tags/report" %>
 <report:summary />
 ~~~
 
-Container/JSP engine tìm TLD theo quy tắc discovery và cấu hình taglib. Nếu TLD sai XML, URI không khớp hoặc class tag handler không có trong JAR, JSP có thể không biên dịch được.
+The container/JSP engine locates TLDs according to discovery rules and taglib configuration. If the TLD has invalid XML, a mismatched URI, or missing tag handler classes in the JAR, the JSP may fail to compile.
 
-Tag files được đóng gói trong JAR có thể đặt dưới META-INF/tags. Cần phân biệt TLD mô tả tag library với tag file là phần triển khai tag.
+Tag files packaged in a JAR can be placed under META-INF/tags. Distinguish a TLD describing a tag library from tag files implementing tags.
 
-## 8. Metadata của framework và thư viện
+## 8. Framework and Library Metadata
 
-Không phải mọi file trong META-INF đều được Tomcat trực tiếp xử lý. Nhiều metadata chỉ được thư viện hoặc framework đọc khi ứng dụng khởi tạo.
+Not every file in META-INF is processed directly by Tomcat. Much metadata is read only by libraries or frameworks during application initialization.
 
-| Metadata | Thành phần đọc | Mục đích |
+| Metadata | Reader Component | Purpose |
 |---|---|---|
-| MANIFEST.MF | Java archive/classloading tools và công cụ build | Metadata archive, version, digest và thuộc tính manifest |
-| context.xml | Tomcat Host/Context deployment | Cấu hình Context đặc thù Tomcat |
-| web-fragment.xml | Servlet container | Khai báo web component từ thư viện |
-| services/* | Java ServiceLoader hoặc container extension discovery | Đăng ký provider cho interface |
-| resources/* | Servlet web resource handling | Công bố tài nguyên tĩnh từ thư viện |
-| *.tld | JSP engine | Mô tả custom tag library |
-| persistence.xml | JPA provider | Khai báo persistence unit |
-| beans.xml | CDI implementation | Metadata và chế độ bean discovery theo CDI |
-| spring.factories hoặc AutoConfiguration.imports | Spring Boot/framework tương ứng | Đăng ký factory hoặc auto-configuration theo phiên bản |
+| MANIFEST.MF | Java archive/classloading tools and build tools | Archive metadata, version, digests, and manifest attributes |
+| context.xml | Tomcat Host/Context deployment | Tomcat-specific Context configuration |
+| web-fragment.xml | Servlet container | Declares web components from libraries |
+| services/* | Java ServiceLoader or container extension discovery | Registers providers for interfaces |
+| resources/* | Servlet web resource handling | Publishes static resources from libraries |
+| *.tld | JSP engine | Describes custom tag libraries |
+| persistence.xml | JPA provider | Declares persistence units |
+| beans.xml | CDI implementation | Metadata and bean discovery mode per CDI |
+| spring.factories or AutoConfiguration.imports | Corresponding Spring Boot/framework | Registers factories or auto-configuration by version |
 
-Tomcat là Servlet container; nó không tự triển khai mọi specification ở trên. Ví dụ, persistence.xml chỉ có tác dụng khi ứng dụng có JPA provider và cấu hình tích hợp phù hợp. beans.xml cần CDI implementation; Tomcat thuần không tự trở thành CDI container chỉ vì file tồn tại.
+Tomcat is a Servlet container; it does not implement every specification listed above out of the box. For example, persistence.xml only takes effect when the application includes a JPA provider and proper integration configuration. beans.xml requires a CDI implementation; plain Tomcat does not become a CDI container simply because the file exists.
 
-Với Spring Boot, metadata auto-configuration đã thay đổi giữa các thế hệ. Thư viện tương thích Spring Boot mới có thể dùng META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports thay cho cơ chế cũ spring.factories cho auto-configuration. Hãy dùng đúng hướng dẫn của phiên bản framework.
+With Spring Boot, auto-configuration metadata has changed across generations. Libraries compatible with newer Spring Boot versions may use META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports instead of the older spring.factories mechanism for auto-configuration. Follow the documentation for your exact framework version.
 
-## 9. Chữ ký số trong META-INF của JAR
+## 9. Digital Signatures in JAR META-INF
 
-JAR có thể được ký số bằng các tệp trong META-INF, thường gặp:
+JARs can be digitally signed using files in META-INF, commonly:
 
 ~~~text
 META-INF/
@@ -366,47 +366,47 @@ META-INF/
 └── APP.DSA
 ~~~
 
-Tên file có thể khác theo alias và thuật toán ký. File .SF chứa digest metadata; file .RSA, .DSA hoặc .EC chứa chữ ký tương ứng. Khi xác minh, công cụ kiểm tra chữ ký và digest của các entry trong archive.
+Filenames can vary by alias and signing algorithm. The .SF file holds digest metadata; the .RSA, .DSA, or .EC file holds the corresponding signature. During verification, tools check the signature and digests of entries in the archive.
 
-Chữ ký giúp phát hiện archive hoặc entry đã bị thay đổi sau khi ký và xác minh chữ ký bằng certificate/key tương ứng. Chữ ký hợp lệ không tự chứng minh code an toàn; vẫn cần đánh giá nguồn phát hành, certificate chain, fingerprint và chính sách trust.
+Signatures help detect whether an archive or entry was modified after signing and verify the signature against the corresponding certificate/key. A valid signature does not by itself prove the code is safe; you must still evaluate publisher origin, certificate chain, fingerprint, and trust policy.
 
-Nếu giải nén JAR đã ký, chỉnh sửa class/resource rồi đóng gói lại, chữ ký cũ sẽ không còn hợp lệ. Không xóa các file chữ ký để che lỗi xác minh. Nếu cần sửa thư viện, phải build và ký lại theo quy trình phát hành được kiểm soát.
+If you unpack a signed JAR, edit classes/resources, and repackage it, the old signature will no longer be valid. Do not delete signature files to hide verification errors. If a library needs modification, rebuild and re-sign it through a controlled release process.
 
-WAR có thể chứa nhiều JAR đã ký bên trong. Chữ ký của từng JAR xác minh archive JAR đó; việc đóng gói JAR vào WAR không tự tạo chữ ký cho toàn bộ WAR. Nếu cần xác minh tính toàn vẹn của WAR, dùng checksum hoặc cơ chế ký artifact của pipeline phát hành.
+A WAR may contain multiple signed JARs inside. Each JAR's signature verifies that specific JAR archive; packaging JARs into a WAR does not automatically sign the entire WAR. If you need to verify the integrity of the WAR itself, use checksums or the release pipeline's artifact signing mechanism.
 
-## 10. Đóng gói dependency đúng vị trí
+## 10. Packaging Dependencies in the Right Location
 
-Tomcat dùng classloader riêng cho từng web application. Các thư viện ứng dụng thường được đặt trong WEB-INF/lib; class ứng dụng nằm trong WEB-INF/classes. Một số thư viện cần được chia sẻ ở cấp container phải đặt trong CATALINA_BASE/lib hoặc CATALINA_HOME/lib theo thiết kế.
+Tomcat uses a separate classloader for each web application. Application libraries are typically placed in WEB-INF/lib; application classes live in WEB-INF/classes. Certain libraries that must be shared at the container level must be placed in CATALINA_BASE/lib or CATALINA_HOME/lib by design.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Dependency chỉ dùng bởi một ứng dụng: đặt trong WEB-INF/lib.
-- Class ứng dụng: đặt trong WEB-INF/classes hoặc JAR nội bộ trong WEB-INF/lib.
-- JDBC driver dùng bởi JNDI DataSource do Tomcat tạo: thường đặt ở classloader cấp container để factory nhìn thấy driver.
-- Thư viện dùng chung giữa nhiều ứng dụng: chỉ đặt ở cấp container khi đã kiểm soát version và tương thích; tránh chia sẻ mutable static state giữa các ứng dụng.
-- Không đóng gói Servlet API hoặc Tomcat implementation JAR vào WEB-INF/lib nếu container đã cung cấp API đó; việc đóng gói trùng có thể gây xung đột classloader.
+- Dependencies used by only one application: place in WEB-INF/lib.
+- Application classes: place in WEB-INF/classes or an internal JAR in WEB-INF/lib.
+- JDBC drivers used by Tomcat-created JNDI DataSources: typically placed in a container-level classloader so the factory can see the driver.
+- Libraries shared across multiple applications: place at the container level only when versions and compatibility are controlled; avoid sharing mutable static state across applications.
+- Do not package Servlet API or Tomcat implementation JARs into WEB-INF/lib if the container already provides that API; redundant packaging can cause classloader conflicts.
 
-Metadata SPI cũng phải ở cùng phạm vi classloader với implementation cần phát hiện. Ví dụ, nếu SCI nằm trong một JAR ở WEB-INF/lib thì service file phải nằm trong META-INF/services của chính JAR đó và dùng namespace Servlet phù hợp.
+SPI metadata must also live in the same classloader scope as the implementation to be discovered. For example, if an SCI resides in a JAR in WEB-INF/lib, its service file must reside in META-INF/services of that same JAR and use the appropriate Servlet namespace.
 
-## 11. Kiểm tra nội dung WAR và JAR
+## 11. Inspecting WAR and JAR Contents
 
-Trước khi triển khai, nên kiểm tra cấu trúc artifact thay vì chỉ nhìn tên file.
+Before deployment, inspect the artifact structure rather than looking only at the filename.
 
-### 11.1. Liệt kê nội dung WAR
+### 11.1. Listing WAR Contents
 
-Với JDK:
+With the JDK:
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 unzip -l orders.war
 ~~~
 
-Kiểm tra các đường dẫn quan trọng:
+Verify key paths:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -416,17 +416,17 @@ WEB-INF/classes/
 WEB-INF/lib/
 ~~~
 
-Không phải ứng dụng nào cũng cần tất cả các file trên. Ví dụ, ứng dụng dùng annotation có thể không cần web.xml; ứng dụng không dùng Context descriptor đóng gói có thể không có META-INF/context.xml.
+Not every application needs all of the files above. For instance, an annotation-based application may omit web.xml; an application without a packaged Context descriptor may omit META-INF/context.xml.
 
-### 11.2. Kiểm tra metadata bên trong một JAR
+### 11.2. Inspecting Metadata Inside a JAR
 
-Ví dụ:
+For example:
 
 ~~~bash
 jar tf WEB-INF/lib/audit-web.jar
 ~~~
 
-Tìm các entry:
+Look for entries:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -436,38 +436,38 @@ META-INF/resources/
 META-INF/*.tld
 ~~~
 
-Nếu cần xem manifest:
+If you need to inspect the manifest:
 
 ~~~bash
 unzip -p WEB-INF/lib/audit-web.jar META-INF/MANIFEST.MF
 ~~~
 
-Nếu cần kiểm tra chữ ký JAR:
+If you need to verify a JAR signature:
 
 ~~~bash
 jarsigner -verify -verbose -certs WEB-INF/lib/signed-library.jar
 ~~~
 
-Đọc kết quả xác minh cẩn thận, đặc biệt cảnh báo certificate hết hạn, self-signed hoặc signer không thuộc trust policy. Một thông báo archive đã ký không đồng nghĩa certificate đã được tổ chức tin cậy.
+Read verification output carefully, especially warnings about expired, self-signed, or untrusted signer certificates. A message stating an archive is signed does not mean the certificate is trusted by your organization.
 
-### 11.3. Kiểm tra sau khi deploy
+### 11.3. Post-Deployment Checks
 
-Sau khi Tomcat deploy WAR, kiểm tra:
+After Tomcat deploys the WAR, verify:
 
-1. Context có trạng thái khởi động thành công hay không.
-2. Log có phát hiện web fragment và ServletContainerInitializer mong đợi hay không.
-3. Filter, Listener và Servlet được đăng ký đúng không.
-4. JNDI resource có được tạo và lookup thành công không.
-5. Static resources trong META-INF/resources có được truy cập đúng URL không.
-6. JSP/tag library có biên dịch được không.
-7. Không có ClassNotFoundException hoặc NoClassDefFoundError do dependency sai vị trí.
-8. Không có cảnh báo chữ ký hoặc classloader leak khi undeploy/redeploy.
+1. Whether the Context reached a successful started state.
+2. Whether logs show expected web fragments and ServletContainerInitializers were discovered.
+3. Whether Filters, Listeners, and Servlets are registered properly.
+4. Whether JNDI resources are created and looked up successfully.
+5. Whether static resources in META-INF/resources are accessible at the expected URLs.
+6. Whether JSPs/tag libraries compile cleanly.
+7. That no ClassNotFoundException or NoClassDefFoundError occurs due to misplaced dependencies.
+8. That no signature warnings or classloader leaks appear on undeploy/redeploy.
 
-Nếu metadata bị bỏ qua, kiểm tra đúng đường dẫn archive, tên service provider, namespace Servlet, metadata-complete, absolute-ordering và thuộc tính deployXML của Host.
+If metadata is ignored, check archive paths, service provider filenames, Servlet namespace, metadata-complete, absolute-ordering, and the Host's deployXML attribute.
 
-## 12. Ví dụ cấu trúc artifact hoàn chỉnh
+## 12. Complete Artifact Structure Example
 
-Giả sử ứng dụng Orders dùng một thư viện audit cung cấp Filter, một thư viện giao diện cung cấp CSS và một DataSource do Tomcat quản lý.
+Suppose the Orders application uses an audit library providing a Filter, a UI library providing CSS, and a DataSource managed by Tomcat.
 
 ~~~text
 orders.war
@@ -494,56 +494,56 @@ orders.war
         └── json-library.jar
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- Manifest ghi version và build metadata của WAR.
-- Context descriptor có thể khai báo resource JNDI nếu Host cho phép; production có thể thay bằng external descriptor.
-- web.xml mô tả cấu hình web cấp ứng dụng.
-- audit-web.jar đóng gói Filter và SCI qua web fragment/service provider.
-- ui-components.jar cung cấp CSS qua META-INF/resources.
-- Các thư viện runtime được đặt trong WEB-INF/lib.
+- Manifest records version and build metadata of the WAR.
+- Context descriptor can declare JNDI resources if Host allows it; production may replace it with an external descriptor.
+- web.xml describes application-level web configuration.
+- audit-web.jar packages its Filter and SCI via web fragment/service provider.
+- ui-components.jar provides CSS via META-INF/resources.
+- Runtime libraries are placed in WEB-INF/lib.
 
-JDBC driver có thể không nằm trong WAR nếu DataSource do Tomcat tạo ở cấp container. Khi đó driver phải được đặt ở classloader mà Tomcat JDBC factory có thể nhìn thấy và được quản lý cùng cấu hình server.
+The JDBC driver may be absent from the WAR if the DataSource is created by Tomcat at the container level. In that case, the driver must be placed in a classloader visible to Tomcat's JDBC factory and managed alongside server configuration.
 
-## 13. Lỗi thường gặp khi đóng gói META-INF
+## 13. Common Errors When Packaging META-INF
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Context descriptor không có tác dụng | deployXML bị tắt hoặc external descriptor được ưu tiên | Kiểm tra Host và CATALINA_BASE/conf |
-| SCI không chạy | Sai tên file service provider, sai package interface hoặc sai namespace | Kiểm tra META-INF/services trong JAR |
-| Filter trong thư viện không xuất hiện | web-fragment.xml đặt sai cấp hoặc bị loại bởi ordering/metadata-complete | Liệt kê JAR, kiểm tra fragment và web.xml |
-| Static resource của thư viện trả 404 | Resource không nằm trong META-INF/resources của JAR ở WEB-INF/lib hoặc URL sai | Kiểm tra cấu trúc JAR và resource path |
-| JSP không tìm thấy custom tag | TLD sai vị trí, URI không khớp hoặc handler class thiếu | Kiểm tra TLD, taglib URI và classpath |
-| ClassNotFoundException | Dependency thiếu hoặc đặt sai classloader scope | Kiểm tra WEB-INF/lib và thư viện cấp container |
-| NoSuchMethodError | Hai phiên bản thư viện/API xung đột | Kiểm tra dependency tree và JAR trùng |
-| JAR signature invalid | Archive bị chỉnh sửa sau khi ký | Xác minh lại artifact nguồn và ký lại đúng quy trình |
-| JPA/CDI metadata không có tác dụng | Chỉ có file metadata nhưng thiếu provider/integration | Kiểm tra framework và implementation tương ứng |
-| Ứng dụng chạy khác giữa môi trường | Manifest/Context metadata hoặc dependency khác nhau | So sánh checksum, build metadata và cấu hình deploy |
+| Context descriptor has no effect | deployXML disabled or external descriptor takes precedence | Check Host and CATALINA_BASE/conf |
+| SCI does not run | Wrong service provider filename, wrong interface package, or wrong namespace | Check META-INF/services in the JAR |
+| Filter from library does not appear | web-fragment.xml at wrong level or excluded by ordering/metadata-complete | List JAR contents, check fragment and web.xml |
+| Library static resource returns 404 | Resource not under META-INF/resources of a JAR in WEB-INF/lib or wrong URL | Check JAR structure and resource path |
+| JSP cannot find custom tag | TLD in wrong location, URI mismatch, or missing handler class | Check TLD, taglib URI, and classpath |
+| ClassNotFoundException | Missing dependency or placed in wrong classloader scope | Check WEB-INF/lib and container-level libraries |
+| NoSuchMethodError | Two library/API versions conflict | Check dependency tree and duplicate JARs |
+| JAR signature invalid | Archive was modified after signing | Verify original artifact and re-sign per process |
+| JPA/CDI metadata has no effect | Metadata file exists but provider/integration is missing | Check corresponding framework and implementation |
+| App behaves differently across environments | Different Manifest/Context metadata or dependencies | Compare checksums, build metadata, and deploy config |
 
-## 14. Nguyên tắc bảo mật và quản lý release
+## 14. Security and Release Management Principles
 
-- Không đưa credential, private key hoặc token vào META-INF hay manifest.
-- Không phục vụ file nội bộ qua META-INF/resources.
-- Chỉ cho phép Context descriptor đóng gói nếu chính sách deploy của môi trường cho phép.
-- Giữ external configuration và secret tách khỏi artifact dùng chung.
-- Xác minh checksum và chữ ký của dependency theo quy trình supply-chain của tổ chức.
-- Không sửa JAR đã ký rồi tiếp tục tin chữ ký cũ.
-- Kiểm tra dependency trùng phiên bản và xung đột namespace javax/jakarta.
-- Ghi version/build identifier không nhạy cảm để truy vết artifact.
-- Dùng cùng một WAR đã kiểm thử để promote qua môi trường; thay cấu hình ngoài artifact theo từng môi trường.
-- Lưu checksum artifact phát hành để có thể xác nhận chính xác WAR đang chạy.
+- Do not place credentials, private keys, or tokens into META-INF or the manifest.
+- Do not serve internal files via META-INF/resources.
+- Allow packaged Context descriptors only if environment deployment policy permits.
+- Keep external configuration and secrets separate from shared artifacts.
+- Verify checksums and signatures of dependencies per your organization's supply-chain process.
+- Do not modify a signed JAR and continue trusting the old signature.
+- Check for duplicate dependency versions and javax/jakarta namespace conflicts.
+- Record non-sensitive version/build identifiers for artifact traceability.
+- Promote the exact same tested WAR across environments; swap externalized configuration outside the artifact per environment.
+- Store release artifact checksums to confirm the exact WAR running in production.
 
-## 15. Ghi nhớ
+## 15. Summary
 
-META-INF là vùng chứa metadata, nhưng ý nghĩa của nó phụ thuộc cấp archive và thành phần đọc metadata:
+META-INF is a metadata container, but its meaning depends on the archive level and the component reading the metadata:
 
-- **META-INF/MANIFEST.MF ở gốc WAR:** metadata của archive và build.
-- **META-INF/context.xml ở gốc WAR:** Context descriptor đặc thù Tomcat, chịu chính sách deploy của Host và có thể bị external descriptor thay thế.
-- **META-INF/web-fragment.xml trong JAR ở WEB-INF/lib:** khai báo Servlet component từ thư viện.
-- **META-INF/services trong JAR:** đăng ký provider cho Java SPI hoặc ServletContainerInitializer.
-- **META-INF/resources trong JAR:** cung cấp tài nguyên web tĩnh.
-- **META-INF/*.tld:** mô tả JSP tag library.
-- **META-INF/*.SF, *.RSA, *.DSA hoặc *.EC:** metadata phục vụ xác minh chữ ký JAR.
-- **Các file như persistence.xml, beans.xml hoặc metadata của framework:** chỉ có tác dụng khi provider/framework tương ứng được tích hợp.
+- **META-INF/MANIFEST.MF at WAR root:** archive and build metadata.
+- **META-INF/context.xml at WAR root:** Tomcat-specific Context descriptor, subject to Host deployment policy and replaceable by external descriptors.
+- **META-INF/web-fragment.xml in a JAR in WEB-INF/lib:** Servlet component declarations from libraries.
+- **META-INF/services in a JAR:** provider registrations for Java SPI or ServletContainerInitializer.
+- **META-INF/resources in a JAR:** static web resources.
+- **META-INF/*.tld:** JSP tag library descriptors.
+- **META-INF/*.SF, *.RSA, *.DSA, or *.EC:** metadata for verifying JAR signatures.
+- **Files like persistence.xml, beans.xml, or framework metadata:** take effect only when the corresponding provider/framework is integrated.
 
-Khi một thành phần không được phát hiện, hãy kiểm tra cấu trúc WAR/JAR, cấp thư mục, tên file, namespace API, classloader và chính sách deploy. Đóng gói đúng metadata giúp ứng dụng có thể triển khai lặp lại, dễ kiểm tra và an toàn hơn qua các môi trường.
+When a component is not discovered, inspect the WAR/JAR structure, directory level, filenames, API namespace, classloaders, and deployment policy. Proper metadata packaging makes applications repeatable to deploy, easier to verify, and safer across environments.

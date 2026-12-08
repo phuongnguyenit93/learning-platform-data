@@ -1,370 +1,370 @@
-# Đo giá trị sản phẩm thông qua mục tiêu có thể kiểm chứng
+# Measuring Product Value Through Verifiable Goals
 
-Một nhóm phát triển nền tảng học trực tuyến hoàn thành tám user story trong Sprint, nâng tốc độ đóng ticket và triển khai nút **“Học tiếp”**. Báo cáo tiến độ rất tốt. Nhưng người học vẫn bỏ dở khóa vì khó tìm bài, còn nhóm không biết nút mới đã giúp ai quay lại học nhanh hơn hay chưa. Một nhóm khác chỉ phát hành một lát cắt nhỏ, song **giảm rõ rệt thời gian tìm lại bài**, không tăng lỗi tiến độ và được người học xác nhận hữu ích. Nhóm nào tạo giá trị hơn?
+An online learning platform development team finishes eight user stories in a Sprint, raises its ticket-closure speed, and ships a **"Resume Learning"** button. The progress report looks great. Yet learners still abandon courses because finding lessons is hard, and the team does not know whether the new button has helped anyone resume studying faster. Another team ships just one small slice, yet **measurably cuts the time to locate the prior lesson**, keeps progress errors flat, and gets confirmation from learners that it helps. Which team created more value?
 
-Khác biệt nằm ở chỗ **đầu ra không tự chứng minh kết quả**. Velocity, số story points, số tính năng, số ticket Done hay số lần triển khai giúp hiểu một phần tiến độ và khả năng giao hàng, nhưng không trả lời người dùng có được lợi không. Đo giá trị đòi hỏi làm rõ **ai cần thay đổi gì, tại sao, bằng chứng nào cho thấy thay đổi đó đã xảy ra, khi nào sẽ đánh giá và những giới hạn chất lượng nào không được đánh đổi**.
+The difference is that **output does not automatically prove outcome**. Velocity, story points, feature counts, Done tickets, or deployment counts help illuminate part of progress and delivery capability, yet they do not answer whether users benefited. Measuring value requires clarifying **who needs what change, why, what evidence shows that change happened, when it will be evaluated, and what quality boundaries must not be traded away**.
 
-Bài thuộc chương **Đo lường Agile** của module **AGILE_DEVELOPMENT**. Chúng ta kết nối Product Goal, Sprint Goal, user story, backlog, phát hành tăng dần, Scrum, Kanban và các thực hành kỹ thuật XP để xây vòng **lập giả thuyết → tạo phần mềm an toàn → đo → học → điều chỉnh**. Thước đo là công cụ giúp ra quyết định, không phải đích đến của sản phẩm.
+This lesson belongs to the **Agile Metrics** chapter of the **AGILE_DEVELOPMENT** module. We connect Product Goal, Sprint Goal, user stories, backlog, incremental release, Scrum, Kanban, and XP technical practices to build the loop **form hypothesis → build software safely → measure → learn → adapt**. Measurements are tools for making decisions, not the destination of the product.
 
-> **Ý chính:** Mục tiêu có thể kiểm chứng là một phát biểu về **kết quả có ích trong bối cảnh xác định**, đi kèm tiêu chuẩn quan sát, thời hạn, mức bất định và guardrails. Một danh sách chức năng cần xây chưa phải mục tiêu giá trị.
+> **Key idea:** A verifiable goal is a statement of a **useful outcome in a defined context**, accompanied by observation criteria, a timeframe, uncertainty bounds, and guardrails. A list of features to build is not yet a value goal.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **activity, output, outcome và impact** khi đo lường phần mềm.
-2. Viết mục tiêu sản phẩm có **đối tượng, hành vi mong muốn, baseline, target, thời hạn và guardrails**.
-3. Chuyển vấn đề người dùng thành **giả thuyết giá trị, chỉ số và kế hoạch kiểm chứng**.
-4. Định nghĩa metric bằng **numerator, denominator, population, đơn vị, cửa sổ thời gian, nguồn dữ liệu và cách loại trừ**.
-5. Phân biệt leading/lagging indicators, số đo kết quả/số đo đầu vào và proxy metrics.
-6. Tính và diễn giải **conversion, task success, retention, funnel, thời gian thực hiện tác vụ** với denominator rõ.
-7. Nhận diện cạm bẫy **mẫu nhỏ, khác biệt cohort/segment, seasonality, thiên lệch và nhầm tương quan với nhân quả**.
-8. Thiết kế vòng đo bằng dữ liệu sự kiện, nghiên cứu định tính, phát hành có kiểm soát và thực nghiệm khi khả thi.
-9. Sử dụng số liệu để **tiếp tục, cải tiến, đổi hướng, dừng hoặc tìm hiểu thêm**, không biến metric thành KPI thao túng.
-10. Kết nối đo giá trị với Scrum, Kanban, XP và các số đo engineering/flow mà không đồng nhất chúng.
+1. Distinguish **activity, output, outcome, and impact** in software measurement.
+2. Write product goals with **target population, desired behavior, baseline, target, timeframe, and guardrails**.
+3. Turn user problems into **value hypotheses, metrics, and verification plans**.
+4. Define metrics with **numerator, denominator, population, unit, time window, data source, and exclusion rules**.
+5. Distinguish leading/lagging indicators, outcome measures/input measures, and proxy metrics.
+6. Calculate and interpret **conversion, task success, retention, funnels, and task duration** with a clear denominator.
+7. Spot pitfalls of **small samples, cohort/segment differences, seasonality, bias, and confusing correlation with causation**.
+8. Design measurement loops using event data, qualitative research, controlled rollouts, and experiments when feasible.
+9. Use data to **continue, improve, pivot, stop, or investigate further**, without turning metrics into manipulative KPIs.
+10. Connect value measurement with Scrum, Kanban, XP, and engineering/flow metrics without conflating them.
 
-## 2. Output không phải outcome, outcome chưa chắc là impact
+## 2. Output Is Not Outcome, and Outcome Is Not Automatically Impact
 
-| Khái niệm | Câu hỏi | Ví dụ nền tảng học trực tuyến | Không được suy ra |
+| Concept | Question | Online learning platform example | Must not infer |
 | --- | --- | --- | --- |
-| **Activity — hoạt động** | Nhóm đã làm gì? | Code, họp refinement, phỏng vấn người học, kiểm thử | Hoạt động nhiều là đã tạo giá trị |
-| **Output — đầu ra** | Đã làm ra thứ gì? | Nút Học tiếp, API tiến độ, 5 PBIs Done | Có tính năng là người dùng đã được lợi |
-| **Outcome — kết quả** | Hành vi/trạng thái người dùng thay đổi thế nào? | Người học mở đúng bài nhanh hơn, ít lần tìm nhầm hơn | Tác động học tập dài hạn đã chắc chắn tăng |
-| **Impact — tác động dài hạn** | Có tiến bộ lớn hơn cho người dùng/tổ chức không? | Người học đạt mục tiêu học tập, kiến thức bền vững, sản phẩm đáng tin | Một tính năng duy nhất là nguyên nhân của toàn bộ tác động |
+| **Activity** | What did the team do? | Coding, refinement meetings, learner interviews, testing | Lots of activity means value was created |
+| **Output** | What was produced? | Resume Learning button, progress API, 5 PBIs Done | Having a feature means users benefited |
+| **Outcome** | How did user behavior/state change? | Learners open the right lesson faster, fewer wrong-lesson clicks | Long-term learning impact definitely increased |
+| **Impact** | Is there a broader gain for users/organization? | Learners achieve learning goals, durable knowledge, trustworthy product | A single feature caused the entire impact |
 
 ~~~mermaid
 flowchart LR
-    A["Vấn đề: khó tìm bài dở"] --> B["Giả thuyết giá trị"]
-    B --> C["Output: Increment đạt Done"]
-    C --> D["Exposure: người học được dùng"]
-    D --> E["Outcome: tiếp tục đúng bài nhanh"]
-    E --> F["Outcome kế tiếp: học có ích"]
-    F --> G["Impact: đạt mục tiêu học tập"]
-    E -. "Phản hồi để điều chỉnh" .-> B
+    A["Problem: hard to find paused lesson"] --> B["Value hypothesis"]
+    B --> C["Output: Done Increment"]
+    C --> D["Exposure: learners can use it"]
+    D --> E["Outcome: resume right lesson fast"]
+    E --> F["Follow-on outcome: useful study"]
+    F --> G["Impact: learning goal achieved"]
+    E -. "Feedback to adapt" .-> B
 ~~~
 
-Đường nối mô tả **giả thuyết về cơ chế tạo giá trị**, không chứng minh quan hệ nhân quả. Người học bấm nút nhanh có thể chưa học tốt hơn; phải tiếp tục xem bước kế tiếp. Đặc biệt, **thời gian ở trong ứng dụng nhiều hơn không luôn có nghĩa học được nhiều hơn**.
+The links describe a **hypothesis about the value-creation mechanism**, not proof of causality. Learners clicking a button quickly may not yet learn better; subsequent steps must still be observed. In particular, **spending more time inside an app does not always mean learning more**.
 
-### Ví dụ đối lập
+### Contrasting Example
 
-Nhóm A hoàn tất 15 ticket UI, nhưng tính năng chưa đến tay người học do chưa đủ kiểm thử phân quyền. Nhóm B hoàn tất ba story dọc, phát hành an toàn cho một nhóm thử và quan sát thấy tác vụ mở lại đúng bài được thực hiện tốt hơn. **Về output**, A có thể có nhiều ticket hơn; **về bằng chứng outcome**, B đang biết nhiều hơn. Tuy vậy, B vẫn phải kiểm tra chất lượng dữ liệu và mức đại diện của nhóm thử trước khi kết luận tác động rộng.
+Team A finishes 15 UI tickets, yet the feature has not reached learners due to incomplete permission testing. Team B finishes three vertical stories, safely releases to a pilot group, and observes that reopening the right lesson improves. **In terms of output**, Team A may have more tickets; **in terms of outcome evidence**, Team B currently knows more. Even so, Team B must still check data quality and pilot-group representativeness before drawing broad conclusions.
 
-## 3. Giá trị phải được định nghĩa theo người nhận
+## 3. Value Must Be Defined by the Recipient
 
-“Giá trị” có thể là tiết kiệm thời gian, tăng khả năng đạt mục tiêu, giảm sai sót, tăng khả năng tiếp cận, bảo vệ quyền riêng tư, duy trì niềm tin hoặc hiệu quả kinh doanh bền vững.
+"Value" can mean saving time, raising goal attainment, reducing errors, improving accessibility, protecting privacy, maintaining trust, or sustainable business effectiveness.
 
-| Người nhận giá trị | Vấn đề cần giải quyết | Bằng chứng khả dĩ | Rủi ro khi đo sai |
+| Value recipient | Problem to solve | Possible evidence | Risk when measured poorly |
 | --- | --- | --- | --- |
-| **Học viên** | Khó quay lại bài, mất tiến độ, không rõ đang học tới đâu | Task success, thời gian tìm bài, lỗi checkpoint, phản hồi, tiến bộ học | Tối ưu click hoặc giờ mở app thay vì học có ích |
-| **Giảng viên** | Khó phát hiện ai cần hỗ trợ | Độ chính xác tiến độ, thời gian tìm thông tin, hành động hỗ trợ | Dashboard nhiều chỉ số nhưng không dẫn tới hỗ trợ thật |
-| **Đội hỗ trợ** | Nhiều sự cố tiến độ, xử lý chậm | Thời gian giải quyết, tỷ lệ sự cố tái diễn, phản hồi người học | Giảm ticket bằng cách làm khó việc báo lỗi |
-| **Đơn vị đào tạo** | Khó biết học viên đạt chuẩn hay không | Kết quả đánh giá năng lực phù hợp, độ hoàn thành có điều kiện | Hạ độ khó để làm đẹp tỷ lệ đạt chứng chỉ |
-| **Đơn vị cung cấp** | Khách hàng không nhận đủ lợi ích | Gia hạn dựa trên giá trị, tỷ lệ sử dụng hữu ích, chi phí phục vụ | Dùng thông báo gây nghiện để tăng engagement ngắn hạn |
+| **Learners** | Hard to resume lessons, lost progress, unclear where they left off | Task success, time to locate lesson, checkpoint errors, feedback, learning progress | Optimizing clicks or app hours instead of useful learning |
+| **Instructors** | Hard to spot who needs help | Progress accuracy, time to find info, support actions | Dashboards with many metrics that lead to no real support |
+| **Support team** | Many progress incidents, slow resolution | Resolution time, recurring incident rate, learner feedback | Lowering tickets by making bug reporting harder |
+| **Training organization** | Hard to tell if learners meet standards | Valid competency assessment results, conditional completion | Lowering difficulty to beautify pass rates |
+| **Provider organization** | Customers do not get sufficient benefit | Value-based renewals, useful adoption rate, cost to serve | Using addictive notifications to spike short-term engagement |
 
-Một mục tiêu tốt cần **chọn ai đang được phục vụ** và xem xét những người khác có thể bị ảnh hưởng. Ví dụ tăng số thông báo nhắc học có thể làm tăng lượt mở nhưng gây phiền. Vì vậy, cần **guardrails** về chất lượng, quyền riêng tư, dữ liệu và trải nghiệm.
+A good goal must **choose whom it serves** and consider others who may be affected. For instance, increasing study-reminder notifications might boost opens while annoying users. Hence **guardrails** for quality, privacy, data, and experience are essential.
 
-### Proxy metric phải giữ đúng vị trí
+### Keeping Proxy Metrics in Their Place
 
-Proxy là chỉ báo gián tiếp cho điều khó đo trực tiếp. **Tỷ lệ hoàn thành khóa học** có thể là proxy cho sự tiến bộ, nhưng việc bấm hoàn thành chưa chắc cho thấy kiến thức được hiểu. Một proxy hữu ích khi nhóm:
+A proxy is an indirect indicator for something hard to measure directly. **Course completion rate** may be a proxy for progress, yet clicking "complete" does not guarantee knowledge was understood. A proxy is useful when the team:
 
-- Nêu rõ **tại sao** tin nó có liên hệ với giá trị.
-- Có cách xem lại liên hệ đó bằng dữ liệu/nghiên cứu khác.
-- Nhìn cả những tác động ngoài ý muốn, không chỉ con số mục tiêu.
-- Không biến proxy thành định nghĩa duy nhất của giá trị.
+- Explicitly states **why** it believes the proxy relates to value.
+- Has a way to re-check that link via other data or research.
+- Watches unintended effects, not just the target number.
+- Does not turn the proxy into the sole definition of value.
 
-## 4. Viết mục tiêu có thể kiểm chứng
+## 4. Writing Verifiable Goals
 
-| Cách phát biểu | Ví dụ | Vấn đề |
+| Phrasing style | Example | Problem |
 | --- | --- | --- |
-| Khẩu hiệu | “Nâng trải nghiệm học tập.” | Không biết ai, trải nghiệm nào và kiểm chứng ra sao |
-| Đầu ra | “Ra mắt nút Học tiếp trong Sprint này.” | Biết thứ sẽ xây, chưa biết lợi ích |
-| Outcome định hướng | “Giúp học viên tìm lại bài dở dễ hơn.” | Gần nhu cầu nhưng thiếu điều kiện đo |
-| Outcome kiểm chứng được | “Trong nhóm học viên đủ quyền và có bài đang dở, tăng tỷ lệ mở đúng bài trong 60 giây từ baseline đã xác minh tới target có ý nghĩa trong bốn tuần, không tăng lỗi checkpoint hoặc truy cập sai quyền.” | Có đối tượng, hành vi, tiêu chí, thời hạn, guardrails |
+| Slogan | "Elevate the learning experience." | Unclear who, which experience, or how to verify |
+| Output | "Launch the Resume Learning button this Sprint." | Clear what will be built, unclear what benefit follows |
+| Directional outcome | "Make it easier for learners to find paused lessons." | Closer to the need, lacks measurement criteria |
+| Verifiable outcome | "Among authorized learners with an in-progress lesson, increase the rate of opening the right lesson within 60 seconds from the verified baseline to a meaningful target in four weeks, without increasing checkpoint errors or unauthorized access." | Has population, behavior, criteria, timeframe, and guardrails |
 
-### Mẫu mô tả mục tiêu
+### Goal Description Template
 
 ~~~text
-ĐỐI TƯỢNG:
-  Ai có nhu cầu? Khi nào họ đủ điều kiện được tính?
+POPULATION:
+  Who has the need? When are they eligible to be counted?
 
-GIÁ TRỊ / VẤN ĐỀ:
-  Công việc nào người dùng muốn hoàn thành?
+VALUE / PROBLEM:
+  What job does the user want to accomplish?
 
 OUTCOME:
-  Hành vi hoặc trạng thái nào cần thay đổi?
+  Which behavior or state should change?
 
 BASELINE:
-  Mức hiện tại, cửa sổ quan sát, phương pháp và độ tin cậy.
+  Current level, observation window, method, and reliability.
 
-TARGET & THỜI HẠN:
-  Thay đổi bao nhiêu là có ý nghĩa? Khi nào sẽ đánh giá?
+TARGET & TIMEFRAME:
+  How much change is meaningful? When will it be evaluated?
 
 GUARDRAILS:
-  Điều gì không được xấu đi, nhất là dữ liệu và bảo mật?
+  What must not degrade, especially data integrity and security?
 
-BẰNG CHỨNG & QUYẾT ĐỊNH:
-  Thu thập thế nào, ai phân tích, kết quả nào khiến đổi hướng?
+EVIDENCE & DECISION:
+  How it is collected, who analyzes, what result triggers a pivot?
 ~~~
 
-**Nếu chưa biết baseline, hãy viết “chưa đo — cần xác minh”, không điền một con số tưởng tượng.** Một Sprint chỉ tập trung thiết lập đo lường, quan sát vấn đề và thống nhất định nghĩa cũng có thể là bước học hỏi có ích.
+**If the baseline is unknown, write "not yet measured — needs verification" rather than filling in an imaginary number.** A Sprint dedicated solely to establishing measurement, observing the problem, and aligning definitions can also be a useful learning step.
 
-## 5. Giả thuyết giá trị và chuỗi bằng chứng
+## 5. Value Hypotheses and Evidence Chains
 
-> **Chúng tôi tin rằng** hiển thị nút Học tiếp cho học viên còn quyền và có bài học dở sẽ **giảm thời gian và số bước để mở đúng bài**, vì hiện họ phải tìm qua danh sách bài. **Chúng tôi sẽ kiểm chứng** bằng đo thời gian tác vụ, tỷ lệ mở đúng bài, quan sát người dùng và số liệu lỗi tiến độ. **Chúng tôi sẽ xem lại** sau khi có đủ dữ liệu cho nhóm thử trong cửa sổ đã chọn.
+> **We believe that** showing the Resume Learning button to authorized learners with an in-progress lesson will **reduce the time and steps to open the right lesson**, because they currently have to search through the lesson list. **We will verify this** by measuring task duration, correct-lesson open rate, user observation, and progress-error data. **We will review** once sufficient data is collected for the trial group within the chosen window.
 
-| Giả định | Bằng chứng cần tìm | Cách kiểm chứng | Hành động nếu không đúng |
+| Assumption | Evidence to seek | How to verify | Action if false |
 | --- | --- | --- | --- |
-| Khó tìm bài là vấn đề chính | Người dùng mất nhiều bước để quay lại bài | Phỏng vấn, quan sát tác vụ, phân tích hành trình | Xem lại vấn đề; có thể khó nội dung hay thiếu thời gian |
-| Người học nhận ra nút | Người dùng đủ điều kiện thấy và hiểu nút | Usability test, events hợp lệ | Thay nhãn/vị trí/thiết kế |
-| Nút giúp mở đúng bài nhanh | Tỷ lệ mở đúng bài, time-to-resume | Task success metric | Điều tra cache, checkpoint, luồng UI |
-| Mở lại nhanh dẫn đến học có ích | Hoạt động học tiếp theo, cohort | Funnel/quan sát/đánh giá học | Kiểm tra giả thuyết khác thay vì làm thêm UI |
-| Chất lượng được giữ | Lỗi dữ liệu, phân quyền và sự cố | Tests, exploratory checks, monitoring | Dừng rollout không an toàn, sửa rồi kiểm chứng lại |
+| Finding the lesson is a major issue | Users take many steps to resume | Interviews, task observation, journey analysis | Revisit the problem; maybe content difficulty or lack of time |
+| Learners notice the button | Eligible users see and understand the button | Usability tests, valid events | Change label, placement, or design |
+| Button opens the right lesson fast | Correct-lesson open rate, time-to-resume | Task success metric | Investigate caching, checkpoints, UI flow |
+| Fast reopening leads to useful study | Subsequent learning activity, cohorts | Funnels, observation, learning assessment | Test a different hypothesis rather than building more UI |
+| Quality is maintained | Data errors, authorization, incidents | Tests, exploratory checks, monitoring | Halt unsafe rollout, fix, then re-verify |
 
-Không xác nhận một giả thuyết **không nhất thiết là thất bại về học hỏi**: nhóm có thể kịp dừng đầu tư sai. Tuy nhiên, không được lấy câu “đã học được” thay cho việc đo có phương pháp, ra quyết định và giảm rủi ro.
+Failing to confirm a hypothesis **is not necessarily a failure in learning**: the team may stop bad investments in time. Still, saying "we learned" must never substitute for methodical measurement, decision-making, and risk reduction.
 
-## 6. Product Goal, Sprint Goal và OKR liên hệ ra sao?
+## 6. How Product Goal, Sprint Goal, and OKRs Relate
 
-Trong Scrum, **Product Goal** mô tả trạng thái tương lai mong muốn của sản phẩm và là commitment của Product Backlog; **Sprint Goal** là mục tiêu đơn nhất cho Sprint, commitment của Sprint Backlog. Chúng không được Scrum Guide quy định là danh sách KPI hoặc OKR bắt buộc.
+In Scrum, the **Product Goal** describes a desired future state of the product and is the commitment of the Product Backlog; the **Sprint Goal** is the single objective for the Sprint, the commitment of the Sprint Backlog. Neither is defined by the Scrum Guide as a mandatory KPI list or OKR set.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 | --- | --- | --- |
-| **Product Goal** | Sản phẩm muốn tiến tới trạng thái nào? | “Học viên có thể quay lại hành trình học thuận tiện, đáng tin.” |
-| **Sprint Goal** | Scrum Team cùng hướng tới mục tiêu gì trong Sprint này? | “Học viên đủ quyền mở lại đúng bài đang dở từ trang khóa học.” |
-| **Product Backlog** | Những việc gì được sắp thứ tự để cải thiện sản phẩm? | Story Học tiếp, kiểm tra sai tiến độ, thử usability, đo funnel |
-| **Increment + Definition of Done** | Phần mềm đã đủ chuẩn tích hợp và sử dụng chưa? | Luồng học tiếp đúng quyền và có test phù hợp |
-| **Outcome metrics** | Kết quả người dùng có thay đổi không? | Tỷ lệ mở đúng bài, thời gian tác vụ, lỗi lưu |
-| **OKR (nếu dùng)** | Objective và kết quả then chốt nào giúp đánh giá? | Objective học tiếp thuận tiện; KR là tác vụ thành công và chất lượng |
+| **Product Goal** | What state should the product move toward? | "Learners can resume their study journey conveniently and reliably." |
+| **Sprint Goal** | What is the Scrum Team aiming for together this Sprint? | "Authorized learners can reopen the right in-progress lesson from the course page." |
+| **Product Backlog** | What work is ordered to improve the product? | Resume Learning story, progress-mismatch checks, usability trial, funnel instrumentation |
+| **Increment + Definition of Done** | Is the software up to integration and usability standards? | Resume flow honors permissions and has appropriate tests |
+| **Outcome metrics** | Did user results change? | Correct-lesson open rate, task time, save errors |
+| **OKRs (if used)** | Which Objective and Key Results help evaluate? | Objective: smooth study resumption; KRs: task success and quality |
 
-**OKR là một kỹ thuật quản lý mục tiêu có thể bổ trợ, không thay trách nhiệm Scrum.** Một Key Result như “Ra mắt nút Học tiếp” chủ yếu đo output, không phải outcome. Một Key Result tốt hơn có thể đo tỷ lệ mở đúng bài, nhưng vẫn cần định nghĩa, baseline và guardrails.
+**OKR is a goal-management technique that can complement, not replace, Scrum accountabilities.** A Key Result like "Launch Resume Learning button" mainly measures output, not outcome. A better Key Result might measure correct-lesson open rate, yet still requires definitions, baselines, and guardrails.
 
-**Ví dụ số để minh họa cách đặt KR, không phải chuẩn ngành:** tăng task-success rate từ 50% lên 70% trong nhóm đủ điều kiện sau bốn tuần, giảm median time-to-resume từ 90 xuống 50 giây, đồng thời không tăng lỗi dữ liệu và không chấp nhận vi phạm phân quyền. Những ngưỡng này chỉ có ý nghĩa nếu được chọn từ baseline, nhu cầu và rủi ro thực.
+**Illustrative numbers showing how to frame KRs, not industry benchmarks:** raise task-success rate from 50% to 70% among eligible users after four weeks, cut median time-to-resume from 90 to 50 seconds, while not increasing data errors and accepting zero authorization violations. Such thresholds only make sense when grounded in actual baselines, needs, and risks.
 
-## 7. Operational definition: một metric phải có mẫu số rõ
+## 7. Operational Definition: A Metric Needs a Clear Denominator
 
-Hai nhóm cùng báo “conversion tăng” nhưng một nhóm tính **lượt bấm**, nhóm kia tính **người dùng duy nhất**; hai kết quả không thể so sánh trực tiếp.
+Two teams both report "conversion rose," yet one counts **clicks** and the other counts **unique users**; the two results cannot be compared directly.
 
-### Mẫu metric contract
+### Sample Metric Contract
 
 ~~~text
 METRIC: task_success_rate_60s
-MỤC ĐÍCH: đo khả năng mở đúng bài trong 60 giây.
-POPULATION: học viên đăng nhập, đủ quyền, có bài dở.
-ĐƠN VỊ: lượt tác vụ hợp lệ (hoặc người duy nhất: chọn một).
-NUMERATOR: số lượt mở đúng bài trong <=60 giây.
-DENOMINATOR: tổng lượt tác vụ hợp lệ đã bắt đầu.
-START: sự kiện bắt đầu tác vụ từ trang khóa học.
-END: bài hợp lệ được mở, hoặc cửa sổ tác vụ hết hạn.
-WINDOW: ví dụ 14 ngày sau khi exposure; múi giờ rõ.
+PURPOSE: measure ability to open the right lesson within 60 seconds.
+POPULATION: signed-in learners, authorized, with an in-progress lesson.
+UNIT: valid task attempts (or unique users: choose one).
+NUMERATOR: valid correct-lesson opens within <=60 seconds.
+DENOMINATOR: total valid task attempts started.
+START: task start event from the course page.
+END: valid lesson opened, or task window expired.
+WINDOW: e.g., 14 days after exposure; clear timezone.
 SOURCES: course_view, continue_attempt, lesson_open,
-         checkpoint_validation; có version cho event schema.
-EXCLUSIONS: tài khoản thử, bot hoặc duplicate theo quy tắc rõ.
-SEGMENTS: thiết bị, mạng, cohort, loại khóa học.
-GUARDRAILS: lỗi checkpoint, truy cập sai quyền, crash.
-OWNER: người chịu trách nhiệm định nghĩa và chất lượng dữ liệu.
+         checkpoint_validation; event schema versioned.
+EXCLUSIONS: test accounts, bots, or duplicates per clear rule.
+SEGMENTS: device, network, cohort, course type.
+GUARDRAILS: checkpoint errors, unauthorized access, crashes.
+OWNER: person accountable for definition and data quality.
 ~~~
 
-Với tỷ lệ thành công của **tác vụ hợp lệ**, công thức là:
+For the success rate of **valid task attempts**, the formula is:
 
 \[
-\text{Task success rate}=\frac{\text{Số tác vụ đạt điều kiện thành công}}{\text{Tổng tác vụ hợp lệ}}\times100\%.
+\text{Task success rate}=\frac{\text{Tasks meeting success criteria}}{\text{Total valid tasks}}\times100\%.
 \]
 
-Nếu quan sát **140 tác vụ hợp lệ** trong đó **98 tác vụ** mở đúng bài trong 60 giây:
+If **140 valid tasks** are observed and **98 tasks** open the right lesson within 60 seconds:
 
 \[
 \frac{98}{140}\times100\%=70\%.
 \]
 
-Đây là **70% tác vụ được quan sát**, không tự đồng nghĩa 70% tất cả học viên đều thành công. Một người thực hiện 20 lần có thể chiếm trọng số lớn hơn 20 người làm một lần. Nếu muốn trả lời “bao nhiêu người được lợi”, phải chuyển đơn vị đo và denominator sang **người dùng duy nhất**, xác định hành vi nào đại diện cho thành công của họ.
+This is **70% of observed tasks**, which does not automatically mean 70% of all learners succeeded. One person performing 20 attempts carries 20 times the weight of someone attempting once. To answer "how many people benefited," switch the unit and denominator to **unique users** and define what behavior represents their success.
 
-### Vì sao định nghĩa phải sống cùng metric?
+### Why Definitions Must Live With the Metric
 
-- **Đủ điều kiện:** người không có bài dở không thể được xem là thất bại của nút Học tiếp.
-- **Thời gian:** lấy từ khi trang mở, khi người dùng nhấn nút hay khi bắt đầu tìm bài sẽ cho câu trả lời khác.
-- **Đa thiết bị:** một người dùng trên hai thiết bị không tự thành hai người.
-- **Sự kiện trùng:** retry hoặc gửi log hai lần cần có quy tắc deduplication.
-- **Tracking lỗi:** event bị mất trên mạng yếu có thể làm tỷ lệ sai có hệ thống.
+- **Eligibility:** someone without an in-progress lesson cannot count as a failure of the Resume Learning button.
+- **Timing:** starting the clock at page open, button click, or when searching begins produces different answers.
+- **Multiple devices:** one person on two devices does not automatically become two people.
+- **Duplicate events:** retries or double-logged events require deduplication rules.
+- **Tracking gaps:** events dropped on weak networks can systematically skew rates.
 
-Định nghĩa vận hành cần được **phiên bản hóa** nếu cách tính thay đổi; không nối liền chuỗi thời gian như thể cùng một metric.
+Operational definitions should be **versioned** when calculation changes; never splice time series as if they were the same metric.
 
-## 8. Baseline, target, threshold và guardrail
+## 8. Baseline, Target, Threshold, and Guardrail
 
-| Thành phần | Để làm gì? | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| **Baseline** | Mức hiện tại theo định nghĩa và cửa sổ rõ | 52% tác vụ đủ điều kiện mở đúng bài trong 60 giây |
-| **Target** | Kết quả mong muốn với thời hạn | Phấn đấu đạt ít nhất 70% trong cửa sổ sau cải tiến |
-| **Decision threshold** | Điều kiện kích hoạt hành động hoặc đánh giá tiếp | Nếu thấp hơn mức có ý nghĩa hoặc bằng chứng quá yếu, điều tra và chưa mở rộng |
-| **Guardrail** | Điều không được đánh đổi | Không tăng lỗi mất checkpoint, không lộ quyền, dịch vụ đủ ổn định |
+| **Baseline** | Current level under clear definition and window | 52% of eligible tasks open the right lesson within 60 seconds |
+| **Target** | Desired outcome with a timeframe | Aim for at least 70% in the post-improvement window |
+| **Decision threshold** | Condition triggering action or further evaluation | If below meaningful gain or evidence is too weak, investigate and do not expand yet |
+| **Guardrail** | What must not be traded away | No rise in lost-checkpoint errors, no permission leaks, service sufficiently stable |
 
-**Target không đến từ một con số đẹp.** Cần xem người dùng có nhận ra mức cải thiện, baseline có ổn định, độ biến thiên tự nhiên, tính khả thi và chi phí cơ hội. Guardrail phải tương xứng rủi ro; riêng vi phạm bảo mật nghiêm trọng không thể được “bù trừ” bằng tăng conversion.
+**Targets do not come from pretty round numbers.** Consider whether users perceive the improvement, baseline stability, natural variance, feasibility, and opportunity cost. Guardrails must match risk; in particular, serious security violations cannot be "offset" by higher conversion.
 
-### Điểm phần trăm khác phần trăm tương đối
+### Percentage Points vs. Relative Percent
 
-Tỷ lệ tăng từ **50% lên 60%** là tăng **10 điểm phần trăm**, nhưng mức tăng tương đối là:
+A rate rising from **50% to 60%** is an increase of **10 percentage points**, whereas the relative increase is:
 
 \[
 \frac{60-50}{50}\times100\%=20\%.
 \]
 
-Vì vậy “tăng 20%” không đồng nghĩa tăng từ 50% lên 70%. Báo cáo cần ghi cả giá trị trước/sau và loại thay đổi.
+Thus "up 20%" does not mean rising from 50% to 70%. Reports should state both before/after values and the change type.
 
-## 9. Leading và lagging indicators: đo sớm, diễn giải đúng
+## 9. Leading and Lagging Indicators: Measure Early, Interpret Carefully
 
-| Tín hiệu | Có thể là leading indicator cho | Chưa đủ chứng minh |
+| Signal | Can be a leading indicator for | Insufficient to prove |
 | --- | --- | --- |
-| Người dùng nhận ra nút Học tiếp | Khả năng bắt đầu hành trình | Có học được kiến thức |
-| Mở đúng bài trong 60 giây | Giảm ma sát tác vụ | Duy trì học dài hạn |
-| Học một phần có ý nghĩa sau khi mở bài | Buổi học được tiếp tục | Kết quả thi dài hạn |
-| D7 retention của người học mới | Người dùng có quay lại sau một tuần | Việc quay lại là có ích cho mọi khóa học |
-| Kết quả đánh giá năng lực phù hợp | Mức đạt mục tiêu học tập | Tác động nghề nghiệp tương lai |
-| Gia hạn một học kỳ | Giá trị kinh doanh lâu hơn | Một thay đổi UI đơn lẻ đã gây ra gia hạn |
+| Users notice Resume Learning button | Likelihood of starting the journey | Knowledge actually learned |
+| Open right lesson within 60 seconds | Lower task friction | Long-term study retention |
+| Meaningful study slice after opening | Session continued | Long-term exam results |
+| D7 retention of new learners | Whether users return after one week | That returning is useful across all courses |
+| Valid competency assessment results | Learning goal attainment | Future career impact |
+| Next-term renewal | Longer-term business value | That a single UI change caused renewal |
 
-Phân loại leading/lagging **phụ thuộc mục tiêu**. Một chỉ số lagging đối với tác vụ tức thời có thể là leading đối với impact dài hạn. Dùng tín hiệu sớm để điều chỉnh, nhưng không tuyên bố tác động lâu dài từ vài lượt nhấn.
+Leading/lagging classification **depends on the goal**. A lagging metric for an immediate task can be a leading indicator for long-term impact. Use early signals to steer, not to claim long-term impact from a few clicks.
 
-### Khi metric trở thành mục đích: Goodhart
+### When Metrics Become the Goal: Goodhart
 
-- Tối ưu thời gian trong app bằng cách khiến thao tác rườm rà.
-- Nâng tỷ lệ hoàn thành bằng cách hạ chuẩn đánh giá.
-- Giảm ticket hỗ trợ bằng cách giấu nút hỗ trợ.
-- Tăng velocity bằng cách chia vụn story hoặc giảm Definition of Done.
+- Optimizing time-in-app by making interactions cumbersome.
+- Raising completion rate by lowering assessment standards.
+- Cutting support tickets by hiding the support button.
+- Boosting velocity by fragmenting stories or weakening the Definition of Done.
 
-Giải pháp: **bộ metric cân đối, guardrails, phản hồi định tính và xem lại tác dụng phụ**, tránh dùng một con số làm mục tiêu thưởng/phạt duy nhất.
+Remedy: **balanced metric sets, guardrails, qualitative feedback, and reviewing side effects**, avoiding a single number as the sole reward/punishment target.
 
-## 10. Funnel: theo dõi hành trình thay vì chỉ số click
+## 10. Funnels: Tracking the Journey Instead of Click Counts
 
-Ví dụ **giả định** có 1.000 lượt tác vụ đủ điều kiện:
+**Hypothetical** example with 1,000 eligible task attempts:
 
-| Bước | Số lượt còn lại | Tỷ lệ so với bước trước | Tỷ lệ từ đầu funnel |
+| Step | Remaining attempts | Step-to-step rate | Rate from funnel start |
 | --- | ---: | ---: | ---: |
-| Mở trang khóa học | 1.000 | — | 100% |
-| Nhìn thấy nút Học tiếp | 900 | 90% | 90% |
-| Nhấn nút | 720 | 80% | 72% |
-| Mở đúng bài | 648 | 90% | 64,8% |
-| Bắt đầu hoạt động học có ý nghĩa | 540 | 83,3% (làm tròn) | 54% |
+| Open course page | 1,000 | — | 100% |
+| See Resume Learning button | 900 | 90% | 90% |
+| Click button | 720 | 80% | 72% |
+| Open right lesson | 648 | 90% | 64.8% |
+| Start meaningful study activity | 540 | 83.3% (rounded) | 54% |
 
-Vì sao tỷ lệ từ 1.000 xuống 900? Có thể **UI không hiển thị**, **tracking lỗi**, **quyền truy cập khác**, **điều kiện bài dở được xác định sai**, hoặc người dùng đi theo luồng hợp lệ khác. Funnel gợi câu hỏi; nó **không tự chỉ ra nguyên nhân**.
+Why did 1,000 drop to 900? Possibly **UI not rendered**, **tracking broken**, **different permissions**, **wrong eligibility criteria for paused lessons**, or users taking another valid path. Funnels prompt questions; they **do not automatically pinpoint the cause**.
 
-Để tính đúng, cần làm rõ: unit là người hay lượt, thời gian giữa các bước tối đa bao lâu, event nào là “thấy nút”, deep links có bị loại không, nhấn hai lần có tính hai không, cohort đã được exposure thật chưa. Với nhiều đường đi hợp lệ, **task-success rate** có thể phù hợp hơn ép mọi hành trình theo một chuỗi click duy nhất.
+To compute accurately, clarify: is the unit users or attempts, maximum time allowed between steps, what event defines "saw button," are deep links excluded, do double clicks count twice, and was the cohort truly exposed? When multiple valid paths exist, **task-success rate** may fit better than forcing every journey into one click sequence.
 
-## 11. Cohort, D7 retention và hành vi thực sự có ý nghĩa
+## 11. Cohorts, D7 Retention, and Truly Meaningful Behavior
 
-**Cohort** là nhóm người được xác định bởi một mốc chung, như tuần đăng ký hoặc ngày đầu tiên sử dụng chức năng. **Retention** phải dựa trên một hành vi có nghĩa, không chỉ mở ứng dụng rồi đóng.
+A **cohort** is a group defined by a shared milestone, such as enrollment week or first day using a feature. **Retention** must be based on meaningful behavior, not merely opening and closing the app.
 
-Giả sử cohort có 200 học viên bắt đầu khóa học tuần W, trong đó 80 người thực hiện một **hoạt động học được định nghĩa rõ** vào cửa sổ D7:
+Suppose a cohort has 200 learners starting a course in week W, of whom 80 perform a **clearly defined learning activity** in the D7 window:
 
 \[
 \text{D7 retention}=\frac{80}{200}\times100\%=40\%.
 \]
 
-Định nghĩa D7 có thể là đúng ngày thứ bảy theo lịch, một cửa sổ 24 giờ quanh mốc 7 ngày hoặc cách khác; **phải công bố chính xác**. Cohort chưa đi qua đầy đủ cửa sổ theo dõi **không thể lấy làm mẫu D7 hoàn chỉnh**.
+D7 might mean exact calendar day seven, a 24-hour window around day 7, or another rule; **state the exact rule**. Cohorts that have not yet passed the full follow-up window **cannot be used as a complete D7 sample**.
 
-| So sánh | Giá trị | Cạm bẫy |
+| Comparison | Value | Pitfall |
 | --- | --- | --- |
-| Người học bắt đầu trước và sau cải tiến | Theo dõi xu hướng | Mùa thi, marketing, cấu trúc khóa học đã đổi |
-| Cohort có/không exposure | Nhìn kết quả khi có khả năng mới | Tự chọn vào nhóm làm xuất hiện thiên lệch |
-| Người học mobile và desktop | Phát hiện trải nghiệm khác nhau | Một người có thể dùng cả hai |
-| Khóa ngắn và khóa dài | Nhu cầu quay lại khác nhau | Retention thấp vì người học đã hoàn thành có thể là tốt |
+| Learners starting before vs. after improvement | Tracks trend | Exam seasons, marketing, course structure may have changed |
+| Cohort with vs. without exposure | Inspects results when new capability is present | Self-selection into groups introduces bias |
+| Mobile vs. desktop learners | Surfaces differing experiences | One user may use both |
+| Short vs. long courses | Different return needs | Low retention because learners finished can be good |
 
-**Người học hoàn thành khóa ngắn rồi không quay lại có thể đã đạt giá trị.** Đừng tự biến retention thành chỉ số tốt tuyệt đối. Phải đối chiếu với **công việc người dùng muốn làm**.
+**Learners finishing a short course and not returning may have already received value.** Never treat retention as an unconditionally good metric. Cross-check against **the job the user wants to accomplish**.
 
-## 12. Phân bố và trải nghiệm ở “đuôi”: đừng chỉ dùng trung bình
+## 12. Distributions and the "Tail" Experience: Do Not Rely Only on Averages
 
-Một thay đổi có thể giúp phần lớn người dùng nhưng làm những người mạng yếu chậm hơn đáng kể. Vì thế, bên cạnh tỷ lệ thành công, nên nhìn **thời gian phân bố, median và những trường hợp chậm bất thường**.
+A change might help most users while making weak-network users substantially slower. Thus, alongside success rates, inspect **time distributions, medians, and unusually slow cases**.
 
-Giả sử thời gian mở bài (giây) của 10 tác vụ:
+Suppose lesson-open times (seconds) for 10 tasks are:
 
 ~~~text
 12, 14, 15, 17, 20, 22, 26, 31, 70, 120
 ~~~
 
-- **Median (trung vị)** = \((20+22)/2=21\) giây.
-- **Mean (trung bình số học)** = \(347/10=34{,}7\) giây.
-- **Hai trong mười tác vụ** mất trên 60 giây, tương đương 20%.
-- Hai trường hợp chậm có thể là vấn đề mạng, dữ liệu hoặc một phân khúc khác; cần tìm hiểu.
+- **Median** = \((20+22)/2=21\) seconds.
+- **Mean (arithmetic average)** = \(347/10=34{,}7\) seconds.
+- **Two of ten tasks** took over 60 seconds, i.e., 20%.
+- Those two slow cases might stem from network, data, or a specific segment; investigate them.
 
-| Thống kê | Hữu ích khi | Giới hạn |
+| Statistic | Useful when | Limitation |
 | --- | --- | --- |
-| **Mean** | Cần trung bình số học trong mục tiêu đã định | Nhạy với ngoại lệ hoặc phân bố lệch |
-| **Median** | Muốn thấy trải nghiệm điển hình ít bị ảnh hưởng bởi đuôi dài | Che những trường hợp rất chậm |
-| **P90/P95** | Muốn nhìn trải nghiệm ở nhóm chậm | Với mẫu nhỏ có thể rất không ổn định |
-| **Success within threshold** | Có ngưỡng thời gian có ý nghĩa với tác vụ | Ngưỡng tùy tiện có thể bỏ qua cảm nhận thực |
-| **Phân bố theo segment** | Phát hiện mobile/mạng yếu hoặc loại khóa khác | Phân khúc nhỏ dễ nhiễu và tăng rủi ro riêng tư |
+| **Mean** | Arithmetic average needed for a defined goal | Sensitive to outliers or skewed distributions |
+| **Median** | Seeing typical experience less affected by long tails | Hides very slow cases |
+| **P90/P95** | Seeing experience in the slower group | Very unstable on small samples |
+| **Success within threshold** | A meaningful time threshold exists for the task | Arbitrary thresholds can miss actual perception |
+| **Distribution by segment** | Spotting mobile/weak-network or course-type issues | Small segments are noisy and raise privacy risk |
 
-**Không một thống kê nào tự nói toàn bộ sự thật.** Nếu tỉ lệ người dùng có trải nghiệm tệ tăng, trung vị không thay đổi cũng không thể coi là đã bảo đảm chất lượng. Cần xem cả phân bố, guardrails và tình huống cá nhân có mức ảnh hưởng lớn.
+**No single statistic tells the whole truth.** If the share of users having a bad experience rises, an unchanged median does not guarantee quality. Check distributions, guardrails, and high-impact edge cases.
 
-### Dữ liệu từ tác vụ và dữ liệu từ người dùng
+### Task-Level Data vs. User-Level Data
 
-Một người làm 30 tác vụ thường không nên có **trọng số bằng 30 người** khi mục tiêu là tỷ lệ học viên được lợi. Nếu hệ thống tính duration cho mỗi tác vụ, một nhóm người sử dụng rất thường xuyên có thể chi phối trung bình. Cần quyết định liệu tính **mỗi tác vụ**, **trung bình mỗi người**, **mỗi phiên**, hay **một cohort người dùng** là phù hợp với câu hỏi sản phẩm.
+One user doing 30 tasks usually should not carry **30 times the weight of one user** when the goal is the share of learners benefiting. If duration is computed per task, a subset of heavy users can dominate the average. Decide whether **per task**, **per-user average**, **per session**, or **a user cohort** fits the product question.
 
-## 13. Phân nhóm và nguy cơ Simpson: tổng thể có thể đánh lừa
+## 13. Segmentation and Simpson's Risk: Aggregates Can Mislead
 
-Metric tổng có thể giảm dù từng phân khúc đều cải thiện, chỉ vì **tỷ trọng phân khúc thay đổi**.
+An overall metric can fall even though every segment improved, simply because **segment weights shifted**.
 
-### Ví dụ có số liệu minh họa
+### Illustrative Numeric Example
 
-| Phân khúc | Kỳ trước thành công / tổng | Tỷ lệ kỳ trước | Kỳ sau thành công / tổng | Tỷ lệ kỳ sau |
+| Segment | Before success / total | Before rate | After success / total | After rate |
 | --- | ---: | ---: | ---: | ---: |
 | **Desktop** | 80/100 | 80% | 18/20 | 90% |
 | **Mobile** | 20/100 | 20% | 80/200 | 40% |
-| **Tổng** | 100/200 | 50% | 98/220 | 44,5% |
+| **Total** | 100/200 | 50% | 98/220 | 44.5% |
 
-Tỷ lệ **cả hai nhóm tăng**, nhưng tỷ lệ tổng **giảm** vì ở kỳ sau mobile chiếm tỷ trọng lớn hơn. Đây là minh họa cho cách **cấu trúc mẫu làm thay đổi kết luận từ số tổng**.
+**Both groups' rates rose**, yet the overall rate **fell** because mobile accounted for a larger share afterward. This illustrates how **sample composition alters conclusions from aggregate totals**.
 
-Điều đó **không chứng minh** tính năng là nguyên nhân của cải thiện trong từng phân khúc. Còn có thể có mùa vụ, mức kinh nghiệm, bản ứng dụng, loại khóa học và thay đổi đo lường. Để hiểu giá trị thật, cần nhìn **kết quả theo nhóm, tỉ trọng mẫu, cách lấy mẫu và điều kiện tiếp xúc**.
+This **does not prove** the feature caused improvement in each segment. Seasonality, experience level, app versions, course types, and measurement shifts could also contribute. To understand real value, check **segment results, sample weights, sampling method, and exposure conditions**.
 
-### Những phân khúc nên xem xét
+### Segments Worth Inspecting
 
-- Học viên mới và người học quay lại.
-- Mobile, desktop và những thiết bị thực sự được hỗ trợ.
-- Kết nối tốt/yếu khi có cách đo hợp lý và tôn trọng riêng tư.
-- Khóa học ngắn/dài, tự chọn/bắt buộc, loại nội dung.
-- Người đã đủ điều kiện thấy tính năng và người chưa được exposure.
-- Cohort theo tuần/tháng bắt đầu học.
+- New learners and returning learners.
+- Mobile, desktop, and actually supported devices.
+- Strong vs. weak connections when measurable reasonably and privacy-safely.
+- Short vs. long courses, elective vs. mandatory, content types.
+- Users eligible to see the feature vs. unexposed users.
+- Cohorts by week/month of starting study.
 
-Không thu thập thuộc tính nhạy cảm chỉ vì dashboard trông thú vị. Mỗi phân khúc cần **mục đích, cơ sở hợp lệ, biện pháp bảo vệ và kích thước mẫu đủ tránh kết luận thiếu căn cứ**.
+Do not collect sensitive attributes merely because a dashboard looks interesting. Every segment needs a **purpose, valid basis, safeguards, and sufficient sample size to avoid unfounded conclusions**.
 
-### Một thay đổi tốt cho trung bình có thể gây hại cho số ít
+### A Change Good on Average Can Harm a Minority
 
-Khi tối ưu cho phần đông, cần kiểm tra những người có nhu cầu tiếp cận khác biệt, ví dụ người sử dụng bàn phím/trình đọc màn hình. Không có bằng chứng trên một nhóm nhỏ **không phải** bằng chứng nhóm ấy không bị ảnh hưởng. Có thể cần kiểm thử khả dụng/accessibility chuyên sâu hơn thay vì chỉ nhìn conversion trung bình.
+When optimizing for the majority, check users with distinct accessibility needs, such as keyboard or screen-reader users. Lack of evidence in a small group **is not** evidence that the group is unaffected. Dedicated usability/accessibility testing may be needed rather than looking only at average conversion.
 
-## 14. Dữ liệu sự kiện: đo cái gì, khi nào và ở đâu?
+## 14. Event Data: What, When, and Where to Measure
 
-Đo lường hành vi sản phẩm đòi hỏi **instrumentation**: sự kiện, định danh, timestamp và trạng thái được ghi đủ để trả lời câu hỏi, không thu thập vô hạn dữ liệu.
+Measuring product behavior requires **instrumentation**: events, identifiers, timestamps, and states recorded sufficiently to answer questions without hoarding unlimited data.
 
-### Sơ đồ sự kiện minh họa
+### Illustrative Event Diagram
 
 ~~~mermaid
 flowchart TD
-    A["User đủ điều kiện<br/>mở trang khóa học"] --> B["course_view"]
+    A["Eligible user<br/>opens course page"] --> B["course_view"]
     B --> C["continue_visible"]
     C --> D["continue_attempt"]
-    D --> E{"Backend kiểm tra<br/>quyền và checkpoint"}
-    E -->|Hợp lệ| F["lesson_open_success"]
-    E -->|Không hợp lệ| G["lesson_open_failure<br/>mã lý do an toàn"]
-    F --> H["Hành vi học tiếp<br/>được định nghĩa"]
-    G --> I["Lỗi/feedback và cải tiến"]
+    D --> E{"Backend verifies<br/>permissions & checkpoint"}
+    E -->|Valid| F["lesson_open_success"]
+    E -->|Invalid| G["lesson_open_failure<br/>safe reason code"]
+    F --> H["Defined follow-on<br/>learning behavior"]
+    G --> I["Errors/feedback & improvements"]
 ~~~
 
-### Event contract minh họa
+### Illustrative Event Contract
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| **event_name** | continue_attempt, lesson_open_success... | Có danh mục và cách đặt tên nhất quán |
-| **event_version** | Phiên bản cấu trúc của event | Thay đổi schema phải được truy vết |
-| **anonymous_actor_id** | ID phân tích đã được bảo vệ và có chính sách | Không mặc định ghi tên/email trong log |
-| **task_id/session_id** | Nối các bước của cùng tác vụ khi hợp lệ | Chống nhầm người khi logout/login |
-| **timestamp** | Thời điểm sự kiện, có múi giờ/nguồn đồng hồ | Đồng hồ thiết bị có thể sai, event đến muộn |
-| **feature_exposure** | Được tiếp cận bản nào/flag nào | Không suy từ có code trên production là đã exposure |
-| **result/status** | Thành công hoặc lý do thất bại | Không đưa token, nội dung nhạy cảm vào lỗi |
-| **device_context** | Loại thiết bị theo mức cần thiết | Tránh fingerprinting quá mức |
+| **event_name** | continue_attempt, lesson_open_success... | Maintain a consistent catalog and naming convention |
+| **event_version** | Structure version of the event | Schema changes must be traceable |
+| **anonymous_actor_id** | Protected analytics ID governed by policy | Do not log names/emails by default |
+| **task_id/session_id** | Links steps of the same task when valid | Prevent user mix-ups across logout/login |
+| **timestamp** | Event time with timezone/clock source | Device clocks can drift; events can arrive late |
+| **feature_exposure** | Which variant/flag was exposed | Do not infer exposure solely from code deployed to prod |
+| **result/status** | Success or failure reason | Never put tokens or sensitive content in error fields |
+| **device_context** | Device class at needed granularity | Avoid excessive fingerprinting |
 
-**Phân biệt event được gửi với sự kiện thật đã xảy ra.** Một callback UI nói “click thành công” không tự chứng minh backend đã mở đúng bài hay dữ liệu đã ghi xuống. Đối với metric quan trọng, cần **nguồn xác nhận phù hợp** và cơ chế nối các sự kiện đúng.
+**Distinguish an emitted event from the real event having occurred.** A UI callback saying "click succeeded" does not prove the backend opened the right lesson or persisted data. For key metrics, use **appropriate confirmation sources** and accurate event linking.
 
-### Ví dụ cách tính bằng giả mã SQL
+### Example Calculation in SQL Pseudocode
 
 ~~~sql
--- Minh họa khái niệm, KHÔNG chạy trực tiếp.
--- eligible_tasks đã lọc tài khoản thử, trùng lặp và điều kiện quyền.
+-- Conceptual illustration, DO NOT run directly.
+-- eligible_tasks has already filtered test accounts, duplicates, and permission criteria.
 SELECT
   COUNT(*) AS eligible_tasks,
   SUM(CASE WHEN opened_correct_lesson = TRUE
@@ -379,641 +379,641 @@ WHERE task_start >= :window_start
   AND task_start < :window_end;
 ~~~
 
-Trước khi diễn giải truy vấn, cần biết **bảng eligible_tasks được tạo thế nào**, độ chính xác elapsed_seconds và hành vi khi một task thiếu sự kiện kết thúc. Nếu chỉ tính các task có event thành công, denominator sẽ bị thiên lệch tăng.
+Before interpreting the query, know **how `eligible_tasks` is constructed**, the accuracy of `elapsed_seconds`, and behavior when a task lacks an end event. Counting only tasks with completion events inflates the rate via denominator bias.
 
-## 15. Chất lượng dữ liệu trước khi ra quyết định
+## 15. Data Quality Before Making Decisions
 
-**Dashboard đẹp có thể hiển thị những số liệu sai.** Kênh ghi sự kiện có thể mất dữ liệu khi mạng yếu, ghi trùng do retry, đổi tên event không đồng bộ giữa web và mobile, hoặc gắn sai cohort.
+**A pretty dashboard can display wrong numbers.** Event pipelines can drop data on weak networks, duplicate on retries, rename events inconsistently between web and mobile, or assign wrong cohorts.
 
-### Bảng kiểm tra chất lượng dữ liệu
+### Data Quality Checklist Table
 
-| Lỗi dữ liệu | Dấu hiệu | Cách xử lý |
+| Data issue | Symptom | Mitigation |
 | --- | --- | --- |
-| **Missing events** | Số tác vụ ghi nhận ít bất thường so với log backend | Đối chiếu nguồn, kiểm tra trình duyệt/mạng và điều kiện consent |
-| **Duplicate events** | Một lần nhấn tạo nhiều bản ghi | Khóa idempotency hoặc dedup theo quy tắc đã xác định |
-| **Schema drift** | Một phiên bản app gửi tên/trường mới | Version schema, kiểm tra tương thích và giám sát |
-| **Clock skew / late arrivals** | Event tới sau hoặc timestamp không theo thứ tự | Chính sách event time/processing time, cửa sổ cập nhật |
-| **Bot/test accounts** | Nhiều tác vụ lặp không đại diện | Loại trừ có tài liệu, tránh xóa nhầm người dùng thật |
-| **Wrong eligibility** | Người không có bài dở vẫn nằm trong denominator | Xác nhận điều kiện ở backend hoặc nguồn đủ tin cậy |
-| **Sample selection bias** | Chỉ những người bật tính năng mới được đo | Ghi rõ cách exposure và cách đối chiếu |
-| **Metric definition changed** | Tỷ lệ “tăng vọt” đúng ngày cập nhật tracking | Chú thích sự kiện, so sánh định nghĩa mới và cũ |
+| **Missing events** | Recorded tasks unusually low vs. backend logs | Reconcile sources, check browsers/networks and consent conditions |
+| **Duplicate events** | One click yields multiple records | Idempotency keys or deduplication by defined rule |
+| **Schema drift** | An app version sends new names/fields | Schema versioning, compatibility checks, monitoring |
+| **Clock skew / late arrivals** | Events arrive late or out-of-order timestamps | Event-time/processing-time policy, update windows |
+| **Bot/test accounts** | Repetitive unrepresentative tasks | Documented exclusions, avoid filtering real users |
+| **Wrong eligibility** | Users without paused lessons sit in denominator | Verify eligibility on backend or trusted source |
+| **Sample selection bias** | Only users who turned on a feature are measured | Document exposure and comparison design |
+| **Metric definition changed** | Rate "jumps" on the exact tracking update day | Annotate event, compare old and new definitions |
 
-### Ba bước kiểm tra tối thiểu trước khi công bố “đã đạt mục tiêu”
+### Three Minimum Checks Before Declaring "Goal Achieved"
 
-1. **Định nghĩa:** numerator, denominator, cửa sổ và population có nhất quán?
-2. **Dữ liệu:** có thiếu, trùng, sai timestamp, thay đổi event schema hay lệch segment?
-3. **Diễn giải:** mức cải thiện lớn hơn biến động thông thường không, và guardrails có ổn?
+1. **Definition:** Are numerator, denominator, window, and population consistent?
+2. **Data:** Are there missing/duplicate events, bad timestamps, schema changes, or segment skew?
+3. **Interpretation:** Is the gain larger than normal noise, and are guardrails healthy?
 
-Nếu tracking chưa đáng tin, kết luận phù hợp có thể là **“chưa đủ bằng chứng”**. Đây là kết luận trung thực, tốt hơn tuyên bố tăng 30% từ dữ liệu sai.
+If tracking is not yet reliable, the right conclusion may be **"insufficient evidence."** That is an honest conclusion, far better than claiming a 30% gain from broken data.
 
-## 16. Kiểm chứng nhân quả: A/B testing và thí nghiệm
+## 16. Verifying Causality: A/B Testing and Experiments
 
-Một dashboard cho thấy sau khi ra nút Học tiếp, tỷ lệ tiếp tục học tăng. Nhưng có thể cùng thời điểm nhà trường mở chiến dịch nhắc học hoặc học kỳ vừa bắt đầu. **Thay đổi cùng thời điểm không chứng minh nút là nguyên nhân**.
+A dashboard shows that after launching Resume Learning, study-continuation rates rose. Yet at the same time the school launched a reminder campaign or a new semester began. **Co-occurring changes do not prove the button was the cause**.
 
-Khi khả thi và an toàn, một **thử nghiệm ngẫu nhiên có đối chứng** giúp tách bớt các nguyên nhân bên ngoài.
+When feasible and safe, a **randomized controlled trial** helps isolate external causes.
 
-### Thiết kế thử nghiệm minh họa
+### Illustrative Experiment Design
 
-| Thành phần | Thiết kế ví dụ |
+| Component | Example design |
 | --- | --- |
-| **Giả thuyết** | Nút Học tiếp giúp học viên đủ điều kiện mở đúng bài trong 60 giây thường xuyên hơn |
-| **Population** | Người dùng được phép tham gia, có bài đang dở, trong phạm vi hỗ trợ |
-| **Đơn vị randomization** | Người dùng, nếu cần giữ trải nghiệm nhất quán qua nhiều phiên |
-| **Control** | Trải nghiệm hiện hành, vẫn đầy đủ an toàn và quyền truy cập |
-| **Treatment** | Có nút Học tiếp mới |
-| **Primary outcome** | Tỷ lệ mở đúng bài trong 60 giây theo một đơn vị đã định |
-| **Guardrails** | Lỗi checkpoint, quyền riêng tư, crash, khả dụng thiết yếu |
-| **Observation window** | Đủ để người dùng có cơ hội trải nghiệm; nêu thời gian trước |
-| **Stop criteria** | Sự cố an toàn, mất dữ liệu, vượt guardrail hoặc kết thúc kế hoạch |
+| **Hypothesis** | Resume Learning button helps eligible learners open the right lesson within 60s more often |
+| **Population** | Users permitted to participate, with an in-progress lesson, within supported scope |
+| **Randomization unit** | User, if consistent experience across sessions is needed |
+| **Control** | Current experience, retaining full safety and access permissions |
+| **Treatment** | Includes new Resume Learning button |
+| **Primary outcome** | Rate of opening right lesson within 60s on a defined unit |
+| **Guardrails** | Checkpoint errors, privacy, crashes, core usability |
+| **Observation window** | Long enough for users to experience; state duration upfront |
+| **Stop criteria** | Safety incident, data loss, guardrail breach, or planned end |
 
-### Ví dụ kết quả đơn giản
+### Simple Outcome Example
 
-Giả sử phân bổ ngẫu nhiên hợp lệ và đủ điều kiện:
+Assuming valid randomization and eligibility:
 
-| Nhóm | Số người đáp ứng tiêu chí | Tổng số người đã có cơ hội | Tỷ lệ |
+| Group | Subjects meeting criteria | Total with opportunity | Rate |
 | --- | ---: | ---: | ---: |
 | Control | 300 | 500 | 60% |
 | Treatment | 360 | 500 | 72% |
 
-**Chênh lệch quan sát được** = **12 điểm phần trăm**, mức tăng tương đối so với control = \( (72-60)/60 \times100\%=20\% \). Đây là ví dụ **số học**, không phải kết luận thống kê rằng treatment chắc chắn làm tăng outcome 12 điểm phần trăm trong toàn bộ dân số.
+**Observed difference** = **12 percentage points**, relative gain over control = \( (72-60)/60 \times100\%=20\% \). This is an **arithmetic** example, not a statistical conclusion that treatment definitely raises the outcome by 12 percentage points across the entire population.
 
-### Những điều phải xét trước khi kết luận
+### Things to Check Before Concluding
 
-- **Randomization thật:** có phân bổ người dùng phù hợp và nhất quán qua thiết bị không?
-- **Sample ratio mismatch:** số người giữa nhóm có chênh lệch bất thường do lỗi triển khai hay lọc?
-- **Exposure thật:** có người ở treatment nhưng chưa từng đủ cơ hội nhìn tính năng?
-- **Mức độ độc lập:** một người nhiều phiên không phải nhiều quan sát độc lập khi đơn vị randomization là người.
-- **Khoảng tin cậy và độ lớn hiệu ứng:** cần nhìn độ bất định, không chỉ một p-value.
-- **Mẫu và thời gian:** có đủ dữ liệu để thấy một mức thay đổi có ý nghĩa không?
-- **Đa chỉ số và nhìn dữ liệu liên tục:** chọn kết quả đẹp nhất trong hàng chục metric hoặc dừng thử ngay khi thấy p-value nhỏ có thể tăng dương tính giả.
-- **Tác động không mong muốn:** metric chính tăng nhưng lỗi dữ liệu hay ảnh hưởng nhóm dễ tổn thương có xấu đi?
+- **True randomization:** were users assigned properly and consistently across devices?
+- **Sample ratio mismatch:** do group counts differ abnormally due to rollout or filtering bugs?
+- **Actual exposure:** were treatment users counted who never had an opportunity to see the feature?
+- **Independence:** one user with multiple sessions is not multiple independent observations when randomized by user.
+- **Confidence intervals and effect size:** inspect uncertainty, not just a p-value.
+- **Sample and time:** was enough data gathered to detect a meaningful change?
+- **Multiple metrics and peeking:** picking the prettiest metric out of dozens or stopping early on a small p-value inflates false positives.
+- **Unintended effects:** did the primary metric rise while data errors or impact on vulnerable groups worsened?
 
-Không phải mọi vấn đề đều phù hợp thử nghiệm ngẫu nhiên. **Quy tắc bảo mật bắt buộc không thể được bỏ cho nhóm control** để “đo tác động”. Với thay đổi có nguy cơ gây hại, cần thực nghiệm phù hợp và **thiết kế bảo vệ**.
+Not every problem suits randomized experimentation. **Mandatory security rules cannot be disabled for a control group** just to "measure impact." For changes carrying harm risk, use appropriate study designs and **protective controls**.
 
-## 17. Nếu không A/B test được: quan sát có cấu trúc
+## 17. When You Cannot A/B Test: Structured Observation
 
-Nhiều đội chỉ có ít người dùng, phạm vi triển khai theo hợp đồng, hoặc không thể phân nhóm ngẫu nhiên. Khi đó vẫn có thể học bằng **đo trước/sau, cohort có thể so sánh, thử nghiệm từng giai đoạn, nghiên cứu tác vụ, nhật ký vận hành và phản hồi định tính**.
+Many teams have few users, contract-fixed rollouts, or cannot randomize groups. They can still learn via **before/after measurement, comparable cohorts, phased rollouts, task studies, operational logs, and qualitative feedback**.
 
-### Một khung phân tích before/after có trách nhiệm
+### A Responsible Before/After Analysis Framework
 
-1. **Định nghĩa cùng metric:** không thay numerator/denominator ở giữa rồi so sánh như cùng thước đo.
-2. **Chọn cửa sổ phù hợp:** xét ngày trong tuần, kỳ thi, kỳ nghỉ và chu kỳ học.
-3. **Ghi những thay đổi đồng thời:** marketing, thay đổi chương trình học, lỗi dịch vụ, đổi đối tượng dùng.
-4. **Xem trend trước thay đổi:** kết quả có đang tăng/giảm từ trước không?
-5. **Phân khúc và cohort:** thành phần người dùng có khác nhau?
-6. **Đối chiếu bằng chứng độc lập:** usability sessions, phản hồi hỗ trợ, lỗi kỹ thuật, học viên thực.
-7. **Nêu giới hạn kết luận:** “phù hợp với giả thuyết” khác “đã chứng minh hoàn toàn do tính năng”.
+1. **Same metric definition:** do not swap numerator/denominator midstream and compare as the same measure.
+2. **Appropriate windows:** account for weekdays, exam periods, holidays, and study cycles.
+3. **Log concurrent changes:** marketing, curriculum changes, service errors, user-mix shifts.
+4. **Check pre-change trend:** was the result already rising or falling beforehand?
+5. **Segments and cohorts:** did user composition differ?
+6. **Triangulate independent evidence:** usability sessions, support feedback, technical logs, real learners.
+7. **State conclusion limits:** "consistent with the hypothesis" differs from "fully proven caused by the feature."
 
-### Ví dụ diễn giải đúng mức
+### Example of Measured Interpretation
 
-**Không nên viết:** “Nút Học tiếp khiến retention tăng 15%.”
+**Do not write:** "The Resume Learning button made retention rise 15%."
 
-**Có thể viết:** “Trong bốn tuần sau khi triển khai, D7 retention đo theo cùng định nghĩa tăng từ 40% lên 46% trong cohort mới; đồng thời có chiến dịch nhắc học và thay đổi lịch khai giảng. Kết quả là tín hiệu khả quan nhưng chưa tách được tác động của nút mới; cần quan sát thêm hoặc thiết kế so sánh phù hợp.”
+**Can write:** "In the four weeks after deployment, D7 retention under the same definition rose from 40% to 46% in new cohorts; concurrently there was a study-reminder campaign and intake-schedule shift. The result is an encouraging signal, yet we cannot isolate the new button's impact; further observation or an appropriate comparison design is needed."
 
-Đây không phải né tránh trách nhiệm. Nó giúp lãnh đạo **đầu tư đúng mức dựa trên độ chắc chắn thật**, thay vì biến tương quan thành nguyên nhân để khóa roadmap.
+This is not avoiding accountability. It helps leadership **invest proportionately to real certainty**, rather than turning correlation into causation to lock a roadmap.
 
-## 18. Độ bất định và ý nghĩa thực tiễn
+## 18. Uncertainty and Practical Significance
 
-Mọi tỷ lệ đo trên một tập người dùng hữu hạn đều có **độ bất định**. Một mức tăng 2 điểm phần trăm có thể rất quan trọng trên sản phẩm lớn; mức tăng 20 điểm phần trăm trên 5 lượt tác vụ có thể chưa đáng tin.
+Every rate measured over a finite user set carries **uncertainty**. A 2-percentage-point gain may matter enormously on a large product; a 20-percentage-point gain across 5 task attempts may not be reliable.
 
-### Tín hiệu và kết luận
+### Signals and Conclusions
 
-| Tình huống | Cách đọc phù hợp |
+| Situation | Appropriate reading |
 | --- | --- |
-| 4/5 tác vụ thành công sau thay đổi | Có thể là phát hiện hữu ích, nhưng mẫu nhỏ để suy rộng |
-| 800/1.000 tác vụ thành công với nguồn dữ liệu ổn định | Có thông tin nhiều hơn, vẫn cần xét tính đại diện và quan hệ nhân quả |
-| Một nhóm cải thiện nhưng nhóm khác xấu đi | Xem phân khúc, tác động và guardrails trước khi mở rộng |
-| Chênh lệch nhỏ nhưng ảnh hưởng chi phí lớn | Xem ý nghĩa kinh tế/thực tiễn và rủi ro, không chỉ ý nghĩa thống kê |
-| Không thấy khác biệt rõ | Có thể không có hiệu ứng đáng kể **hoặc** thí nghiệm thiếu lực đo |
+| 4/5 tasks succeeded after change | May be a useful observation, yet sample is too small to generalize |
+| 800/1,000 tasks succeeded with stable data source | More informative, still check representativeness and causality |
+| One group improved while another worsened | Inspect segments, impacts, and guardrails before scaling |
+| Small difference with major cost impact | Weigh economic/practical significance and risk, not just statistical significance |
+| No clear difference seen | May be no meaningful effect **or** the experiment lacked statistical power |
 
-Đừng thay **thống kê** bằng cảm giác, cũng đừng dùng một test thống kê để khỏi suy nghĩ về **giá trị thật**. Cần trả lời hai câu hỏi: “Bằng chứng cho thấy điều gì?” và “Nếu điều đó đúng, nó có quan trọng với người dùng không?”.
+Do not replace **statistics** with gut feeling, and do not use a statistical test to avoid thinking about **real value**. Answer two questions: "What does the evidence show?" and "If true, does it matter to users?"
 
-## 19. Instrumentation và quyền riêng tư: đo vừa đủ
+## 19. Instrumentation and Privacy: Measure Just Enough
 
-Muốn cá nhân hóa hoặc quan sát tốt không có nghĩa được tự do thu thập mọi dữ liệu học tập. Kết quả học, tiến độ, hành vi đọc và thông tin tài khoản có thể nhạy cảm trong ngữ cảnh.
+Wanting personalization or good visibility does not mean freely collecting all learning data. Learning results, progress, reading behavior, and account details can be sensitive in context.
 
-### Nguyên tắc thực hành
+### Practical Principles
 
-- **Mục đích rõ:** chỉ thu trường cần cho câu hỏi sản phẩm, an toàn và vận hành có căn cứ.
-- **Giảm dữ liệu:** ưu tiên tổng hợp, định danh đã được bảo vệ và chỉ số không cần nội dung cá nhân.
-- **Quyền và kiểm soát:** tuân thủ chính sách, nghĩa vụ pháp lý, đồng ý/cơ sở hợp lệ khi cần.
-- **Bảo vệ:** mã hóa, giới hạn truy cập, chính sách lưu/xóa và tránh ghi dữ liệu nhạy cảm trong log.
-- **Minh bạch:** người dùng không bị dẫn dắt sai về mục đích theo dõi.
-- **Giới hạn phân khúc:** tránh kết luận về cá nhân từ nhóm quá nhỏ hoặc đưa dữ liệu có thể nhận diện vào dashboard rộng.
-- **Kiểm tra tính công bằng:** việc tối ưu có ảnh hưởng xấu tới người ít có dữ liệu/thiết bị cũ hoặc nhu cầu accessibility không?
+- **Clear purpose:** collect only fields needed for justified product, safety, and operational questions.
+- **Data minimization:** prefer aggregates, protected identifiers, and metrics not requiring personal content.
+- **Rights and control:** comply with policies, legal obligations, and consent/lawful basis where required.
+- **Protection:** encryption, access limits, retention/deletion policies, and avoiding sensitive data in logs.
+- **Transparency:** users are not misled about tracking purposes.
+- **Segment limits:** avoid inferring about individuals from tiny groups or putting identifiable data on broad dashboards.
+- **Fairness checks:** does optimization negatively affect users on low bandwidth/older devices or with accessibility needs?
 
-### Ví dụ
+### Example
 
-Để đo thời gian tìm lại bài, có thể cần timestamp bắt đầu tác vụ và event mở thành công, **không cần lưu nội dung toàn bộ ghi chú cá nhân trong bài**. Nếu log cần thông tin để gỡ lỗi checkpoint, hãy chọn dữ liệu tối thiểu và có chính sách hạn chế truy cập.
+To measure time to locate a lesson, task-start timestamp and lesson-open success event may suffice, **without storing the full content of personal lesson notes**. If logs need debugging info for checkpoints, pick minimal data and enforce restricted access.
 
-## 20. Guardrails về chất lượng và outcome ngoài ý muốn
+## 20. Quality Guardrails and Unintended Outcomes
 
-Một tính năng đạt tỷ lệ click cao nhưng làm mất tiến độ hoặc lộ dữ liệu học viên **không phải thành công**. Mỗi mục tiêu giá trị cần những giới hạn liên quan.
+A feature achieving high click rates while losing learner progress or leaking student data **is not a success**. Every value goal needs relevant boundaries.
 
-| Mục tiêu chính | Guardrails cần cân nhắc | Hành động khi vi phạm |
+| Primary goal | Guardrails to consider | Action on breach |
 | --- | --- | --- |
-| Tăng tỷ lệ Học tiếp thành công | Lỗi checkpoint, mở sai bài, phân quyền | Tạm dừng rollout nguy hiểm, điều tra và xử lý |
-| Tăng tốc độ hoàn thành tác vụ | Không làm giảm khả dụng trên thiết bị hỗ trợ | Phân khúc, kiểm tra đuôi phân bố, sửa UI |
-| Tăng D7 retention | Không spam thông báo, không gây áp lực không lành mạnh | Giảm thông báo, đánh giá trải nghiệm và opt-out |
-| Tăng hoàn thành khóa học | Không làm giảm độ tin cậy đánh giá năng lực | Kiểm tra độ khó, gian lận, chất lượng kiến thức |
-| Giảm ticket hỗ trợ | Không làm khó việc tìm hỗ trợ hoặc bỏ lọt sự cố | Theo dõi khảo sát và kênh phản hồi độc lập |
+| Increase Resume Learning task success | Checkpoint errors, wrong lesson opened, permissions | Pause risky rollout, investigate, and fix |
+| Speed up task completion | Do not degrade usability on assistive devices | Segment, inspect distribution tail, fix UI |
+| Increase D7 retention | Do not spam notifications or apply unhealthy pressure | Reduce notifications, evaluate experience and opt-out |
+| Increase course completion | Do not lower competency assessment reliability | Audit difficulty, cheating, knowledge quality |
+| Reduce support tickets | Do not make finding support harder or miss incidents | Monitor surveys and independent feedback channels |
 
-### Dữ liệu “không thấy lỗi” chưa chứng minh tuyệt đối an toàn
+### "Zero Reported Errors" Does Not Prove Absolute Safety
 
-Giả sử sau rollout nhỏ **chưa thấy sự cố rò rỉ dữ liệu**. Đây là thông tin tốt, nhưng có thể do mẫu nhỏ hoặc khả năng phát hiện yếu. Rủi ro bảo mật cần **kiểm thử quyền, threat modeling, review kỹ thuật và giám sát thích hợp**, không chờ sự cố thật xuất hiện như cách đo duy nhất.
+Suppose after a small rollout **no data-leak incidents have been observed**. That is good news, yet it could reflect a small sample or weak detection. Security risks require **permission testing, threat modeling, technical review, and appropriate monitoring**, rather than waiting for real incidents as the only measurement.
 
-Đối với các điều kiện bắt buộc, **Definition of Done và chính sách release** không thể bị hạ vì primary metric đẹp. Một phép đánh đổi “thêm 5% conversion để chấp nhận lộ dữ liệu” không phù hợp.
+For mandatory conditions, **Definition of Done and release policies** cannot be lowered to make a primary metric look good. A trade-off like "5% more conversion in exchange for accepting a data leak" is unacceptable.
 
-## 21. Kỹ thuật giao hàng và đo dòng công việc khác đo giá trị
+## 21. Delivery Engineering and Flow Metrics Differ from Value Metrics
 
-Nhóm cần cả số đo **khả năng giao phần mềm** và số đo **người dùng được lợi**, nhưng không nên gộp chúng.
+Teams need both **software delivery capability** measures and **user benefit** measures, without merging them.
 
-| Số đo | Trả lời câu hỏi | Không tự chứng minh |
+| Measure | Answers the question | Does not automatically prove |
 | --- | --- | --- |
-| **Velocity/story points** | Nhóm Sprint có thể sử dụng lịch sử ước lượng nội bộ thế nào? | Giá trị sản phẩm hay năng suất cá nhân |
-| **Throughput** | Có bao nhiêu work items đạt Done trong một khoảng? | Mỗi item có mức giá trị tương đương |
-| **Cycle time** | Từ start đến finish của work item mất bao lâu? | Người dùng có thích giải pháp không |
-| **WIP / work item age** | Có nhiều việc dở và tắc nghẽn ở đâu? | Chúng ta đang làm đúng vấn đề |
-| **Deployment frequency** | Thay đổi đến production thường xuyên ra sao? | Tính năng đã bật hoặc người dùng nhận giá trị |
-| **Change lead time** | Đưa một thay đổi kỹ thuật từ mốc được xác định đến production mất bao lâu? | Ý tưởng tạo tác động ngay sau deploy |
-| **Change failure/recovery** | Đưa thay đổi lên có đáng tin và phục hồi nhanh không? | Kết quả học tập hoặc sự hài lòng đã tốt |
-| **Task success / retention / outcome** | Người dùng thay đổi hành vi hữu ích thế nào? | Đội đã giao hàng hiệu quả mà không cần xem chi phí/rủi ro |
+| **Velocity/story points** | How might a Scrum team use internal estimation history? | Product value or individual productivity |
+| **Throughput** | How many work items reached Done in a period? | Each item carries equal value |
+| **Cycle time** | How long did a work item take from start to finish? | Users like the solution |
+| **WIP / work item age** | How much unfinished work exists and where is it stuck? | We are working on the right problem |
+| **Deployment frequency** | How often do changes reach production? | Feature is enabled or users get value |
+| **Change lead time** | How long from a defined point to production for a technical change? | Idea creates impact right after deploy |
+| **Change failure/recovery** | Are deployments reliable and fast to recover? | Learning outcomes or satisfaction are good |
+| **Task success / retention / outcome** | How did users usefully change behavior? | Team delivered efficiently without checking cost/risk |
 
-Một nhóm có thể **đẩy throughput lên** bằng cách chia story thành nhiều task nhỏ, trong khi người học vẫn đợi một luồng dùng được. Ngược lại, tỷ lệ thành công tăng nhưng mọi thay đổi mất nhiều tháng có thể cho thấy **nút thắt flow**. Cần đọc các metric như **các góc nhìn bổ trợ**, không coi một số đo đơn lẻ là sức khỏe toàn bộ sản phẩm.
+A team can **push throughput up** by splitting stories into tiny tasks while learners still wait for one usable flow. Conversely, task success rising while every change takes months can signal a **flow bottleneck**. Read metrics as **complementary perspectives**, never treating one single measure as overall product health.
 
-### Liên hệ định luật Little một cách thận trọng
+### Relating Little's Law Cautiously
 
-Trong hệ thống dòng công việc đủ ổn định, có ranh giới và đơn vị nhất quán:
+In a sufficiently stable workflow system with consistent boundaries and units:
 
 \[
 \text{Average WIP}\approx \text{Average Throughput Rate}\times\text{Average Cycle Time}.
 \]
 
-Đây là quan hệ trung bình phục vụ **hiểu flow**, không phải công thức dự báo giá trị. Giảm cycle time bằng cách bỏ bảo mật có thể khiến số flow đẹp hơn nhưng giá trị sản phẩm giảm nghiêm trọng.
+This is an average relationship for **understanding flow**, not a value forecasting formula. Cutting cycle time by dropping security checks might make flow numbers prettier while severely reducing product value.
 
-## 22. Hướng từ Product Goal tới một bộ thước đo cân đối
+## 22. From Product Goal to a Balanced Set of Metrics
 
-Một dashboard có hàng chục biểu đồ không nhất thiết hỗ trợ quyết định tốt. Nên xây **một cây mục tiêu và metric có quan hệ rõ**, mỗi chỉ số trả lời một câu hỏi.
+A dashboard with dozens of charts does not necessarily aid good decisions. Build a **clear goal-and-metric tree**, where each metric answers a specific question.
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal<br/>học viên học tiếp thuận tiện, tin cậy"] --> B["Outcome chính<br/>mở đúng bài nhanh và an toàn"]
+    A["Product Goal<br/>learners resume study smoothly, reliably"] --> B["Primary outcome<br/>open right lesson fast and safely"]
     B --> C["Task success rate"]
     B --> D["Time-to-resume"]
-    A --> E["Outcome theo thời gian<br/>học viên tiếp tục hoạt động học hữu ích"]
+    A --> E["Outcome over time<br/>learners continue useful study"]
     E --> F["Meaningful return / cohort"]
     A --> G["Guardrails"]
-    G --> H["Lỗi dữ liệu tiến độ"]
-    G --> I["Quyền truy cập và an toàn"]
-    G --> J["Khả dụng và ổn định"]
-    A --> K["Khả năng giao thay đổi"]
-    K --> L["Cycle time / WIP<br/>và độ tin cậy pipeline"]
+    G --> H["Progress data errors"]
+    G --> I["Permissions and safety"]
+    G --> J["Availability and stability"]
+    A --> K["Change delivery capability"]
+    K --> L["Cycle time / WIP<br/>and pipeline reliability"]
 ~~~
 
-### Primary metric và diagnostic metrics
+### Primary Metric and Diagnostic Metrics
 
-**Primary metric** phải gắn gần nhất với outcome đang ưu tiên. **Diagnostic metrics** giúp tìm nơi vấn đề xảy ra, ví dụ funnel, độ trễ API, tỷ lệ nhìn thấy nút và thời gian phản hồi. **Guardrails** ngăn đạt mục tiêu bằng cách gây hại.
+The **primary metric** must tie closest to the prioritized outcome. **Diagnostic metrics** help pinpoint where issues occur, e.g., funnels, API latency, button visibility rate, and response times. **Guardrails** prevent hitting the goal by causing harm.
 
-| Vai trò của chỉ số | Ví dụ cho mục tiêu Học tiếp | Quyết định có thể hỗ trợ |
+| Metric role | Example for Resume Learning goal | Decision it can support |
 | --- | --- | --- |
-| **Primary outcome** | Tỷ lệ tác vụ mở đúng bài trong 60 giây | Hành vi có cải thiện đủ có ý nghĩa không? |
-| **Diagnostic** | Tỷ lệ thấy nút, click-to-open latency, lỗi checkpoint | Vấn đề nằm ở discoverability, UI, API hay dữ liệu? |
-| **Longer-term outcome** | Meaningful D7 return của cohort phù hợp | Cải thiện tác vụ có đi cùng giá trị học tiếp không? |
-| **Quality guardrail** | Lỗi tiến độ, quyền truy cập, crash | Có cần tạm dừng rollout hoặc sửa trước không? |
-| **Delivery health** | Work item age, CI reliability, cycle time | Nhóm có thể thử và học từ thay đổi đủ nhanh không? |
+| **Primary outcome** | Share of tasks opening the right lesson within 60s | Did behavior improve meaningfully? |
+| **Diagnostic** | Button seen rate, click-to-open latency, checkpoint errors | Is the issue discoverability, UI, API, or data? |
+| **Longer-term outcome** | Meaningful D7 return of eligible cohorts | Does task gain carry over to continued study value? |
+| **Quality guardrail** | Progress errors, permissions, crashes | Should rollout pause or fix first? |
+| **Delivery health** | Work item age, CI reliability, cycle time | Can the team test and learn from changes fast enough? |
 
-### Có nên chọn một North Star Metric?
+### Should You Pick a North Star Metric?
 
-Một số sản phẩm chọn **North Star Metric** — thước đo đại diện cho giá trị cốt lõi mà khách hàng thường xuyên nhận được. Ví dụ với nền tảng học có thể là **số học viên thực hiện một hoạt động học có ý nghĩa trong tuần**, nhưng nó chỉ là một ứng viên cần kiểm chứng.
+Some products choose a **North Star Metric**—a measure representing core value customers regularly receive. For a learning platform, that might be **number of learners completing a meaningful learning activity per week**, though it is only a candidate requiring validation.
 
-Không phải mọi sản phẩm nên dùng đúng một North Star, nhất là khi có nhiều nhóm người dùng và nghĩa vụ quan trọng. Một metric trung tâm **không được thay thế** các thước đo chất lượng, tác động học tập và quyền riêng tư. Chọn North Star vì nó giúp phối hợp quyết định, không vì phong trào đặt tên.
+Not every product should use one single North Star, especially with multiple user groups and critical obligations. A central metric **must not replace** quality, learning impact, and privacy measures. Choose a North Star because it aligns decisions, not because of naming trends.
 
-## 23. Case study xuyên suốt: từ ý tưởng “Học tiếp” tới quyết định sản phẩm
+## 23. End-to-End Case Study: From "Resume Learning" Idea to Product Decision
 
-Đây là **bài tập giả định** với các con số minh họa. Mục tiêu là thực hành cách lập mục tiêu, chọn metric và diễn giải bằng chứng; không phải báo cáo nghiên cứu thực nghiệm.
+This is a **hypothetical exercise** with illustrative figures. The goal is practicing goal setting, metric selection, and evidence interpretation; not an empirical research report.
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một nền tảng có các khóa ngắn và dài. Nhiều học viên nói rằng sau vài ngày không học, họ quên vị trí bài đang dở. Product Owner muốn nhóm xây trang “Tiến độ học tập” đầy đủ; Developers đề nghị thử một nút nhỏ “Học tiếp” trước.
+A platform offers short and long courses. Many learners say that after several days away, they forget which lesson they paused on. The Product Owner wants the team to build a full "Learning Progress" page; Developers suggest testing a small "Resume Learning" button first.
 
-**Vấn đề cần khám phá:** Người học thật sự bỏ cuộc vì khó tìm bài, vì không hiểu bài hay vì những lý do khác? Nếu giải quyết được việc tìm bài, điều gì có thể thay đổi?
+**Question to explore:** Are learners actually dropping out because finding lessons is hard, because they do not understand lessons, or for other reasons? If lesson-finding is solved, what might change?
 
-### 23.2. Phát biểu giả thuyết
+### 23.2. Hypothesis Statement
 
-> “Đối với học viên đã đăng nhập, còn quyền và có một bài đang dở, nếu đưa nút Học tiếp lên trang khóa học thì họ sẽ tìm và mở đúng bài nhanh hơn. Dấu hiệu ban đầu là tỷ lệ tác vụ thành công trong 60 giây tăng; kết quả theo sau là nhiều người tiếp tục một hoạt động học hữu ích. Chúng ta phải giữ tính đúng đắn checkpoint, bảo mật và khả năng dùng trên thiết bị trong phạm vi hỗ trợ.”
+> "For signed-in, authorized learners with an in-progress lesson, placing a Resume Learning button on the course page will let them find and open the right lesson faster. An early signal is an increase in 60-second task success rate; the follow-on outcome is more learners continuing a useful learning activity. We must preserve checkpoint accuracy, security, and usability across supported devices."
 
-### 23.3. Chọn metric contract
+### 23.3. Selecting the Metric Contract
 
-| Thành phần | Quy định minh họa |
+| Element | Illustrative specification |
 | --- | --- |
-| **Population** | Học viên đăng nhập, đủ quyền, có ít nhất một bài dở hợp lệ |
-| **Task start** | Từ khi người dùng bắt đầu nhiệm vụ tìm bài trong trang khóa học |
-| **Task success** | Đúng bài hợp lệ mở trong không quá 60 giây |
-| **Đơn vị** | Một tác vụ hợp lệ; kèm kết quả theo người dùng để tránh lệch do dùng nhiều |
-| **Baseline window** | Hai tuần quan sát trước khi thêm nút, cùng điều kiện |
-| **Target window** | Bốn tuần sau exposure có kiểm soát; cohort đủ thời gian |
+| **Population** | Signed-in, authorized learners with at least one valid paused lesson |
+| **Task start** | When user starts looking for the lesson on the course page |
+| **Task success** | Valid right lesson opens within 60 seconds or less |
+| **Unit** | One valid task attempt; paired with per-user results to avoid heavy-user skew |
+| **Baseline window** | Two weeks observed before adding button, under identical conditions |
+| **Target window** | Four weeks after controlled exposure; mature cohorts |
 | **Primary metric** | Task success in 60 seconds |
-| **Diagnostics** | Nút visible, attempt, mở đúng bài, elapsed time, error reasons |
-| **Guardrails** | Lỗi checkpoint, sai quyền, crash, usability/accessibility |
-| **Owner** | Product Owner quyết định mục tiêu/giá trị, Developers cùng chuyên môn phân tích dữ liệu bảo đảm kỹ thuật đo |
+| **Diagnostics** | Button visible, attempt, correct lesson open, elapsed time, error reasons |
+| **Guardrails** | Checkpoint errors, wrong permissions, crashes, usability/accessibility |
+| **Owner** | Product Owner decides value goals; Developers with data analytics expertise ensure measurement engineering |
 
-### 23.4. Kiểm tra baseline
+### 23.4. Inspecting Baseline
 
-Giả sử nghiên cứu tác vụ và event tracking đã được đối chiếu đủ tin cậy:
+Suppose task studies and event tracking have been reconciled reliably:
 
-| Kỳ quan sát | Thành công / tác vụ hợp lệ | Tỷ lệ | Trung vị thời gian |
+| Observation period | Success / valid tasks | Rate | Median duration |
 | --- | ---: | ---: | ---: |
-| **Trước cải tiến** | 120/240 | 50% | 92 giây |
-| **Sau cải tiến, nhóm thử** | 168/240 | 70% | 49 giây |
+| **Before improvement** | 120/240 | 50% | 92 seconds |
+| **After improvement, trial group** | 168/240 | 70% | 49 seconds |
 
-Tỷ lệ thành công tăng từ 50% lên 70%, tức **20 điểm phần trăm**, hay **40% tương đối** so với baseline. Trung vị giảm 43 giây. Đây là **chênh lệch mô tả**, chưa mặc nhiên là tác động nhân quả do nút mới vì còn phụ thuộc mẫu, mùa vụ và điều kiện đo.
+Success rate rose from 50% to 70%, i.e., **20 percentage points**, or **40% relative** over baseline. Median dropped 43 seconds. This is a **descriptive difference**, not automatically causal impact from the new button, since sample, seasonality, and measurement conditions also matter.
 
-### 23.5. Không dừng ở metric chính
+### 23.5. Do Not Stop at the Primary Metric
 
-Nhóm cũng kiểm tra:
+The team also checks:
 
-- Người học mobile mạng yếu có cải thiện tương ứng không?
-- Những lỗi checkpoint bị ghi đè hoặc không lưu có xuất hiện thêm?
-- Nút có hoạt động bằng bàn phím/trình đọc màn hình trong phạm vi hỗ trợ?
-- Có người nhấn nút nhưng không bắt đầu học do bài quá khó?
-- Lượt hỗ trợ liên quan mất tiến độ và quyền học có thay đổi?
+- Did mobile learners on weak networks improve correspondingly?
+- Did checkpoint overwrite or save-failure bugs appear?
+- Does the button work via keyboard/screen reader within supported scope?
+- Did some learners click the button yet fail to start studying because the lesson was too hard?
+- Did support inquiries about lost progress or course permissions change?
 
-Giả sử metric chính cải thiện nhưng một nhóm người học mobile báo trạng thái “Đã lưu” sai. Đây là **guardrail nghiêm trọng** cần xử lý trước khi tuyên bố sản phẩm thành công hoặc tăng exposure.
+Suppose the primary metric improves while a mobile learner group reports a false "Saved" status. That is a **serious guardrail breach** requiring resolution before declaring product success or increasing exposure.
 
-### 23.6. Diễn giải kết quả theo nhóm
+### 23.6. Interpreting Results by Group
 
-Ví dụ:
+Example:
 
-| Nhóm | Kỳ trước | Kỳ sau | Câu hỏi tiếp |
+| Group | Before period | After period | Follow-up question |
 | --- | ---: | ---: | --- |
-| **Desktop hợp lệ** | 60% thành công | 82% | Người học có cần ít bước hơn hay chỉ đổi cách tracking? |
-| **Mobile hợp lệ** | 42% | 58% | Vì sao vẫn thấp; UI, tốc độ mạng hay độ chính xác dữ liệu? |
-| **Người dùng mới** | 40% | 55% | Có nhận ra ý nghĩa của nút chưa? |
-| **Người dùng lâu năm** | 64% | 78% | Có thiên lệch do đã quen điều hướng cũ không? |
+| **Valid Desktop** | 60% success | 82% | Did learners need fewer steps or did tracking just change? |
+| **Valid Mobile** | 42% | 58% | Why still lower: UI, network speed, or data accuracy? |
+| **New users** | 40% | 55% | Do they understand what the button means? |
+| **Longtime users** | 64% | 78% | Is there bias from already knowing old navigation? |
 
-Đây là **các số giả định độc lập**, không phải bảng đã tính toán khớp với mẫu ở trên. Trước khi công bố kết quả chính thức, phân khúc phải **được tính từ cùng tập dữ liệu với các denominator cụ thể**; không cộng các tỷ lệ đã làm tròn để suy ra tỷ lệ tổng.
+These are **independent hypothetical figures**, not a table calculated to match the sample above. Before publishing official results, segments must **be computed from the same dataset with explicit denominators**; never average or add rounded percentages to derive an overall rate.
 
-### 23.7. Phản hồi định tính làm thay đổi backlog
+### 23.7. Qualitative Feedback Changes the Backlog
 
-Trong phiên quan sát, một số học viên vẫn mở sai bài vì khóa học có nhiều bài đang dở, còn nút chưa nói rõ sẽ mở bài nào. Product Owner và Developers có thể ưu tiên:
+During observation sessions, some learners still opened the wrong lesson because a course had multiple in-progress lessons and the button did not specify which would open. The Product Owner and Developers can prioritize:
 
-1. Hiển thị tên bài sẽ mở, nếu phù hợp với quyền riêng tư và bố cục.
-2. Làm rõ quy tắc chọn bài và kiểm thử các trường hợp có nhiều checkpoint.
-3. Thử phản hồi thiết kế trên mobile trước khi mở rộng.
-4. Đo task success/guardrails lại theo cùng định nghĩa.
+1. Show the target lesson name, where appropriate for privacy and layout.
+2. Clarify lesson-selection rules and test multi-checkpoint edge cases.
+3. Test design feedback on mobile before expanding.
+4. Re-measure task success/guardrails under the same definitions.
 
-**Một phát hiện định tính có thể giải thích nguyên nhân của thay đổi định lượng**, còn metric giúp xem vấn đề đó phổ biến tới đâu trong tập người dùng đủ điều kiện.
+**A qualitative insight can explain why a quantitative shift occurred**, while metrics show how widespread that issue is across eligible users.
 
-### 23.8. Kết quả theo sau cần cửa sổ dài hơn
+### 23.8. Follow-On Outcomes Need a Longer Window
 
-Giả sử D7 meaningful return tăng từ 40% lên 43% trong kỳ sau. Chênh lệch 3 điểm phần trăm là **tín hiệu cần nghiên cứu**, không đủ để tự khẳng định nút Học tiếp cải thiện khả năng học dài hạn. Cần xem cohort, chiến dịch nhắc học, lịch khai giảng, độ khó khóa và khoảng bất định.
+Suppose D7 meaningful return rises from 40% to 43% in the next period. A 3-percentage-point difference is a **signal to investigate**, insufficient to claim Resume Learning improved long-term study capability. Inspect cohorts, reminder campaigns, intake schedules, course difficulty, and uncertainty intervals.
 
-Không nên giữ nguyên roadmap đồng bộ đa thiết bị chỉ vì đã định trước. Nếu phản hồi cho thấy vấn đề lớn nhất là khó chọn bài tiếp theo, nhóm cần **thương lượng lại thứ tự backlog** bằng bằng chứng.
+Do not rigidly stick to a cross-device sync roadmap just because it was planned earlier. If feedback shows the biggest problem is picking the next lesson, the team should **re-negotiate backlog order** using evidence.
 
-### 23.9. Kết luận đúng mức
+### 23.9. Measured Conclusion
 
-Một báo cáo có trách nhiệm có thể viết:
+A responsible report might state:
 
-> “Trong cửa sổ thử nghiệm đã chọn, nhóm người dùng hợp lệ có cải thiện tỷ lệ mở đúng bài và trung vị thời gian tác vụ. Một vấn đề trạng thái lưu trên mobile cần xử lý trước khi mở rộng. D7 meaningful return mới có tín hiệu nhỏ, chưa đủ để quy kết nhân quả. Đề nghị sửa guardrail, kiểm tra lại trên mobile, sau đó mở rộng có kiểm soát để tiếp tục đánh giá.”
+> "Within the selected trial window, eligible users showed improved correct-lesson open rates and median task duration. A saved-status issue on mobile needs fixing before expanding. D7 meaningful return shows only a small signal, insufficient for causal attribution. Recommend fixing the guardrail, re-verifying on mobile, then expanding under control for continued evaluation."
 
-Đây là **dùng metric để quyết định**, không dùng metric để trang trí cho một quyết định đã được chốt sẵn.
+This is **using metrics to decide**, not using metrics to decorate a pre-decided conclusion.
 
-## 24. Nhịp đo và nhịp ra quyết định
+## 24. Measurement Cadence and Decision Cadence
 
-Không phải số đo nào cũng cần xem mỗi giờ. Nhịp kiểm tra nên theo **rủi ro, thời gian thu được bằng chứng và người có quyền hành động**.
+Not every metric needs hourly inspection. Review cadence should match **risk, time required for evidence, and who holds authority to act**.
 
-| Nhịp / trigger | Thứ nên xem | Người phối hợp | Quyết định có thể đưa ra |
+| Cadence / trigger | What to watch | Collaborators | Possible decision |
 | --- | --- | --- | --- |
-| **Ngay sau deploy / phát hành** | Lỗi dữ liệu, quyền, crash, tình trạng dịch vụ | Developers, vận hành, bảo mật khi cần | Dừng rollout, rollback/roll-forward, sửa sự cố |
-| **Hằng ngày khi có người dùng** | Funnel cơ bản, tracking bất thường, work item age | Product/engineering/data | Điều tra event, nút thắt hoặc lỗi |
-| **Theo Sprint hoặc một vòng phản hồi ngắn** | Outcome gần, phản hồi định tính, tiến triển Sprint Goal | Scrum Team và bên liên quan phù hợp | Điều chỉnh Sprint Backlog trong phạm vi mục tiêu, tinh chỉnh Product Backlog |
-| **Theo cohort đủ thời gian** | D7/D30, completion, tác động tới hành vi học | Product Owner, nghiên cứu, dữ liệu | Tiếp tục/đổi hướng ưu tiên, mở rộng hay dừng |
-| **Theo chu kỳ chiến lược** | Product Goal, kết quả dài hạn, chi phí và tác động | Các bên quyết định sản phẩm/tổ chức | Chọn mục tiêu mới, phân bổ năng lực, hủy giả thuyết |
+| **Right after deploy / release** | Data errors, permissions, crashes, service health | Developers, operations, security as needed | Halt rollout, rollback/roll-forward, fix incident |
+| **Daily when users are active** | Basic funnel, tracking anomalies, work item age | Product/engineering/data | Investigate events, bottlenecks, or bugs |
+| **Per Sprint or short feedback loop** | Near-term outcomes, qualitative feedback, Sprint Goal progress | Scrum Team and relevant stakeholders | Adapt Sprint Backlog within goal scope, refine Product Backlog |
+| **Per mature cohort** | D7/D30, completion, impact on study behavior | Product Owner, research, data | Continue/pivot priorities, expand or stop |
+| **Per strategic cycle** | Product Goal, long-term results, cost and impact | Product/organizational decision-makers | Select new goals, allocate capacity, retire hypotheses |
 
-### Không nhầm dashboard “real time” với khả năng ra quyết định
+### Do Not Confuse "Real-Time" Dashboards with Decision Capability
 
-Retention D30 cần người dùng trải qua **đủ 30 ngày**; xem biểu đồ D30 mỗi 5 phút không làm bằng chứng đến sớm hơn. Ngược lại, sai quyền truy cập là vấn đề phải phản ứng **ngay**. Hãy ghép mỗi metric với **cửa sổ tạo bằng chứng và độ khẩn của hành động**.
+D30 retention requires users to pass **a full 30 days**; watching a D30 chart every 5 minutes does not make evidence arrive sooner. Conversely, an access-permission bug demands **immediate** action. Match each metric to its **evidence window and action urgency**.
 
-### Quy trình đánh giá theo giả thuyết
+### Hypothesis-Driven Evaluation Process
 
 ~~~text
-1. Mục tiêu có thay đổi thực tế và guardrails có đạt không?
-2. Dữ liệu có đủ tin cậy, đủ đại diện và đủ thời gian không?
-3. Độ lớn thay đổi có ý nghĩa với người dùng không?
-4. Còn giải thích thay thế nào chưa kiểm chứng?
-5. Cần ra quyết định gì ngay: sửa, giữ, mở rộng, thử thêm hay dừng?
-6. Ai sở hữu hành động và khi nào sẽ đánh giá lại?
+1. Did the goal actually change and did guardrails hold?
+2. Is the data reliable, representative, and mature enough?
+3. Is the magnitude of change meaningful to users?
+4. What alternative explanations remain untested?
+5. What decision is needed now: fix, keep, expand, test more, or stop?
+6. Who owns the action and when will it be re-evaluated?
 ~~~
 
-Hãy ghi **decision log ngắn**: giả thuyết, bằng chứng, mức bất định, hành động và điều kiện xem lại. Không cần biến nó thành thủ tục nặng cho mọi thay đổi nhỏ, nhưng những quyết định đầu tư lớn cần có dấu vết học hỏi.
+Keep a **short decision log**: hypothesis, evidence, uncertainty level, action, and review criteria. Do not turn it into heavy bureaucracy for minor changes, yet major investment decisions need a learning trail.
 
-## 25. Kết hợp đo giá trị với Scrum, Kanban và XP
+## 25. Combining Value Measurement with Scrum, Kanban, and XP
 
-### Scrum: đo để kiểm tra và thích ứng, không thay Sprint Goal
+### Scrum: Measure to Inspect and Adapt, Not Replace Sprint Goal
 
-Một Scrum Team có thể bắt đầu Sprint Planning bằng câu hỏi:
+A Scrum Team might begin Sprint Planning by asking:
 
-> “Trong Sprint này, chúng ta có thể tạo Increment nào giúp học viên tiếp tục đúng bài, và bằng chứng sớm nào cho biết cách tiếp cận có ích?”
+> "In this Sprint, what Increment can we build to help learners resume the right lesson, and what early evidence will show whether the approach helps?"
 
-Developers tạo Increment đạt **Definition of Done**, có telemetry phù hợp khi cần. Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm, sắp xếp Product Backlog và cùng các bên liên quan học từ outcome. Sprint Review giúp kiểm tra sản phẩm và điều chỉnh hướng; **không phải đợi Sprint Review mới được phát hành một Increment đạt chuẩn**.
+Developers build an Increment meeting the **Definition of Done**, with appropriate telemetry when needed. The Product Owner is accountable for maximizing product value, ordering the Product Backlog, and learning from outcomes with stakeholders. Sprint Review inspects the product and adapts direction; **teams do not have to wait until Sprint Review to release a qualifying Increment**.
 
-Các số đo outcome giúp làm rõ **hướng sản phẩm**, còn Sprint Goal giúp phối hợp các công việc trong một Sprint. Không biến Sprint Goal thành “tăng conversion 20% chắc chắn trong hai tuần” khi outcome cần thời gian dài hoặc phụ thuộc hành vi bên ngoài chưa thể kiểm chứng.
+Outcome metrics clarify **product direction**, while the Sprint Goal coordinates work within a Sprint. Do not turn a Sprint Goal into "guaranteed 20% conversion increase in two weeks" when outcomes take longer or depend on unverified external user behavior.
 
-### Kanban: quản lý dòng học hỏi và đưa giả thuyết tới bằng chứng
+### Kanban: Managing the Learning Flow From Hypothesis to Evidence
 
-Một workflow có thể gồm:
+A workflow might look like:
 
 ~~~text
-Giả thuyết cần kiểm tra
+Hypothesis to test
     → Ready
-    → Thiết kế phép thử / làm lát cắt
-    → Kiểm chứng kỹ thuật
-    → Exposure an toàn
-    → Đo / đánh giá
-    → Quyết định
+    → Design trial / build slice
+    → Technical verification
+    → Safe exposure
+    → Measure / evaluate
+    → Decision
 ~~~
 
-Đây là workflow minh họa, không phải bộ cột Kanban bắt buộc. Nhóm có thể quản lý **WIP, throughput, cycle time và work item age** để tránh bắt đầu quá nhiều thử nghiệm nhưng không kết thúc được vòng học. **Khép vòng học** có ý nghĩa hơn chỉ chuyển thẻ “Đã làm tính năng” sang Done khi chưa ai xem phản hồi.
+This is an illustrative workflow, not a mandatory Kanban column set. Teams can manage **WIP, throughput, cycle time, and work item age** to avoid starting too many experiments without completing any learning loop. **Closing the learning loop** matters more than moving a "Feature built" card to Done before anyone inspects feedback.
 
-### XP: năng lực kỹ thuật để thay đổi giả thuyết nhanh và an toàn
+### XP: Technical Capability to Test New Hypotheses Quickly and Safely
 
-Các thực hành **TDD, CI, refactoring, pair programming, simple design và small releases** giúp một giả thuyết mới được đưa thành phần mềm đáng tin với chi phí thay đổi thấp hơn. Kiểm thử chấp nhận bảo vệ quy tắc đã hiểu; kiểm thử khám phá giúp tìm khoảng trống. **Tự động hóa giao hàng không chứng minh giá trị**, nhưng giúp rút ngắn thời gian từ ý tưởng tới bằng chứng.
+Practices like **TDD, CI, refactoring, pair programming, simple design, and small releases** turn a new hypothesis into reliable software at lower change cost. Acceptance tests protect understood rules; exploratory testing uncovers gaps. **Delivery automation does not prove value**, yet it shortens time from idea to evidence.
 
-### Ba loại câu hỏi bổ trợ
+### Three Complementary Questions
 
-| Câu hỏi | Thực hành hữu ích | Ví dụ |
+| Question | Helpful practices | Example |
 | --- | --- | --- |
-| **Ta đang giải quyết đúng vấn đề?** | Nghiên cứu người dùng, Product Goal, outcome metrics | Người học có thật sự khó tìm bài không? |
-| **Ta có thể giao thay đổi an toàn?** | XP, Definition of Done, CI, testing, rollout | Nút Học tiếp có bảo vệ checkpoint và quyền? |
-| **Ta có thể học và thay đổi đủ nhanh?** | Scrum feedback events, Kanban flow, metrics, cohort review | Bao lâu từ giả thuyết tới dữ liệu đáng tin để quyết định? |
+| **Are we solving the right problem?** | User research, Product Goal, outcome metrics | Do learners truly struggle to find lessons? |
+| **Can we deliver changes safely?** | XP, Definition of Done, CI, testing, rollout | Does Resume Learning protect checkpoints and permissions? |
+| **Can we learn and adapt fast enough?** | Scrum feedback events, Kanban flow, metrics, cohort review | How long from hypothesis to trustworthy decision data? |
 
-## 26. Những phản mẫu phổ biến khi đo giá trị
+## 26. Common Anti-Patterns in Value Measurement
 
-### 26.1. “Velocity tăng nghĩa là giá trị tăng”
+### 26.1. "Higher Velocity Means Higher Value"
 
-Story points là ước lượng nội bộ, không phải đơn vị giá trị khách hàng. **Cải thiện:** xem outcome người dùng song song với khả năng giao việc; không so sánh velocity giữa nhóm để xếp hạng.
+Story points are internal estimates, not customer value units. **Improvement:** inspect user outcomes alongside delivery capability; never compare velocity across teams to rank them.
 
-### 26.2. “Ra mắt 10 features là đã hoàn thành Product Goal”
+### 26.2. "Launching 10 Features Means Completing the Product Goal"
 
-Số features là output. **Cải thiện:** xác nhận người dùng có sử dụng, hoàn thành tác vụ và nhận lợi ích đáng tin không.
+Feature count is output. **Improvement:** verify users actually adopt it, complete tasks, and receive reliable benefits.
 
-### 26.3. “Mục tiêu là tăng engagement càng nhiều càng tốt”
+### 26.3. "The Goal Is to Maximize Engagement as Much as Possible"
 
-Thời gian trong app có thể tăng do khó tìm chức năng hoặc thiết kế gây phụ thuộc. **Cải thiện:** xác định **hoạt động học có ý nghĩa** và các guardrails về trải nghiệm.
+Time in app can rise from hard-to-find functions or addictive design. **Improvement:** define **meaningful learning activities** and experience guardrails.
 
-### 26.4. “Đã lên target thì phải đạt bằng mọi cách”
+### 26.4. "Once a Target Is Set, Hit It at All Costs"
 
-Khi thưởng/phạt theo metric, nhóm có thể thay denominator, chọn mẫu hoặc hạ chất lượng. **Cải thiện:** minh bạch định nghĩa, kiểm tra tác động và giữ mục tiêu học hỏi.
+When rewards/penalties tie to metrics, teams may alter denominators, cherry-pick samples, or lower quality. **Improvement:** keep definitions transparent, inspect side effects, and preserve learning goals.
 
-### 26.5. “Tăng 10% và tăng 10 điểm phần trăm giống nhau”
+### 26.5. "Up 10% and Up 10 Percentage Points Are the Same"
 
-Hai phép đo khác nhau. **Cải thiện:** báo baseline, target và cách tính tăng tương đối/tuyệt đối.
+They are two different measurements. **Improvement:** report baseline, target, and relative/absolute change method.
 
-### 26.6. “Dashboard xanh tức là mọi nhóm người dùng đều tốt”
+### 26.6. "A Green Dashboard Means Every User Group Is Fine"
 
-Metric tổng che vấn đề theo thiết bị hoặc cohort. **Cải thiện:** xem phân khúc và phân bố, đặc biệt nhóm có khả năng gặp rào cản tiếp cận.
+Aggregate metrics mask device or cohort issues. **Improvement:** examine segments and distributions, especially groups facing access barriers.
 
-### 26.7. “Có tương quan thì chắc là tính năng gây ra”
+### 26.7. "Correlation Proves the Feature Caused It"
 
-Seasonality, marketing hoặc thay đổi mẫu có thể giải thích. **Cải thiện:** thử nghiệm có đối chứng khi phù hợp, hoặc before/after có kiểm soát và ghi giới hạn.
+Seasonality, marketing, or sample changes could explain it. **Improvement:** controlled experiments when appropriate, or structured before/after with documented limits.
 
-### 26.8. “Chỉ lấy dữ liệu những người đã hoàn thành”
+### 26.8. "Use Data Only From Users Who Completed"
 
-Lấy người đã thành công làm denominator sẽ thổi phồng task success. **Cải thiện:** thu đủ những người/tác vụ **có cơ hội thất bại** theo quy tắc đã định.
+Using successful users as the denominator inflates task success. **Improvement:** capture all users/tasks **that had the opportunity to fail** under defined rules.
 
-### 26.9. “D7 của cohort mới chưa qua 7 ngày vẫn tính bình thường”
+### 26.9. "Count D7 Normally for New Cohorts Under 7 Days Old"
 
-Cohort chưa đủ thời gian tạo **right censoring** và làm sai tỷ lệ. **Cải thiện:** chỉ báo cáo cohort đủ cửa sổ hoặc dùng phương pháp xử lý dữ liệu chưa quan sát được phù hợp.
+Immature cohorts create **right censoring** and distort rates. **Improvement:** report only mature cohorts or use proper censoring methods.
 
-### 26.10. “Một p-value đẹp là kết luận”
+### 26.10. "One Good p-Value Is a Conclusion"
 
-Chạy thử nhiều metric, nhiều lần nhìn giữa chừng hoặc sample quá nhỏ có thể gây sai lầm. **Cải thiện:** xác định metric, ngưỡng và phương pháp trước; xem khoảng bất định, ý nghĩa thực và guardrails.
+Testing many metrics, peeking repeatedly mid-test, or tiny samples can mislead. **Improvement:** predefine metrics, thresholds, and methods; inspect uncertainty bounds, practical significance, and guardrails.
 
-### 26.11. “Chúng ta cần thu mọi dữ liệu người học để tối ưu”
+### 26.11. "We Must Collect All Learner Data to Optimize"
 
-Thu quá mức gây rủi ro và có thể không giúp câu hỏi sản phẩm. **Cải thiện:** data minimization, mục đích rõ, quyền truy cập, retention policy, kiểm tra riêng tư.
+Over-collection creates risk and may not help product questions. **Improvement:** data minimization, clear purpose, access control, retention policy, privacy checks.
 
-### 26.12. “Không có lỗi được báo nghĩa là không có lỗi”
+### 26.12. "Zero Reported Bugs Means Zero Bugs"
 
-Người dùng có thể không phát hiện hoặc không có kênh báo. **Cải thiện:** automated tests, exploratory testing, monitoring và xem độ nhạy của hệ thống phát hiện.
+Users might not notice or lack a reporting channel. **Improvement:** automated tests, exploratory testing, monitoring, and assessing detector sensitivity.
 
-### 26.13. “Cứ tăng tỷ lệ hoàn thành bằng cách cho qua bài dễ hơn”
+### 26.13. "Boost Completion Rate by Making Assessments Easier"
 
-Metric được tối ưu trong khi năng lực thật giảm. **Cải thiện:** giữ chuẩn đánh giá và đối chiếu với kết quả học đáng tin.
+The metric improves while actual competence drops. **Improvement:** uphold assessment standards and cross-check with trustworthy learning outcomes.
 
-### 26.14. “Mọi sản phẩm phải dùng chung một North Star”
+### 26.14. "Every Product Must Share One North Star"
 
-Một số sản phẩm đa nhóm người dùng hoặc nhiều nghĩa vụ không thể tóm trong một con số. **Cải thiện:** chọn metric phục vụ câu hỏi sản phẩm và nhóm guardrails, không ép theo mẫu.
+Some products serve multiple user groups or obligations that cannot fit one number. **Improvement:** pick metrics serving product questions and guardrails, rather than forcing a template.
 
-### 26.15. “Đo xong mà không đổi gì vẫn là data-driven”
+### 26.15. "Measuring Without Changing Anything Is Still Data-Driven"
 
-Thu dữ liệu nhiều nhưng roadmap không thay đổi tức là vòng phản hồi chưa hoàn chỉnh. **Cải thiện:** mỗi lần review quan trọng phải có quyết định và người chịu trách nhiệm.
+Collecting lots of data while the roadmap never changes means the feedback loop is broken. **Improvement:** every key review must yield a decision and an accountable owner.
 
-### 26.16. “Chỉ xem metric cuối tháng”
+### 26.16. "Check Metrics Only at Month-End"
 
-Một sự cố dữ liệu có thể gây hại ngay. **Cải thiện:** tách nhịp cảnh báo an toàn theo thời gian phù hợp khỏi nhịp đo outcome dài hạn.
+A data incident can cause immediate harm. **Improvement:** separate timely safety alerting from long-term outcome review cadences.
 
-## 27. Workshop 75 phút: thiết kế mục tiêu và bằng chứng
+## 27. 75-Minute Workshop: Designing Goals and Evidence
 
-Đây là **bài thực hành gợi ý**, không phải một sự kiện bắt buộc của Scrum, Kanban hoặc XP.
+This is a **suggested practice exercise**, not a mandatory event in Scrum, Kanban, or XP.
 
-| Bước | Thời lượng | Hoạt động | Đầu ra |
+| Step | Duration | Activity | Output |
 | --- | ---: | --- | --- |
-| **1. Chọn vấn đề** | 10 phút | Người hiểu sản phẩm nêu người dùng và công việc khó khăn | Problem statement có bằng chứng ban đầu |
-| **2. Viết giả thuyết** | 10 phút | Nêu cơ chế từ giải pháp tới outcome | Hypothesis và những giả định có thể sai |
-| **3. Chọn metric** | 15 phút | Xác định numerator, denominator, đơn vị, event, cửa sổ | Metric contract |
-| **4. Baseline/target** | 10 phút | Xem dữ liệu hiện có hoặc nêu kế hoạch đo baseline | Mốc hiện tại, ngưỡng có ý nghĩa hoặc mục cần xác minh |
-| **5. Guardrails** | 10 phút | Xác định chất lượng, an toàn và tác dụng phụ | Ngưỡng dừng, tests/monitoring cần có |
-| **6. Kế hoạch học** | 10 phút | Chọn rollout/thử nghiệm/quan sát người dùng | Cửa sổ bằng chứng, owner, hạn chế nhân quả |
-| **7. Quyết định** | 10 phút | Giả lập kết quả tốt/xấu/mơ hồ | Continue/change/stop/learn-more rules |
+| **1. Pick problem** | 10 min | Product-knowledgeable person describes user and difficult job | Problem statement with initial evidence |
+| **2. Write hypothesis** | 10 min | State mechanism from solution to outcome | Hypothesis and falsifiable assumptions |
+| **3. Choose metrics** | 15 min | Specify numerator, denominator, unit, events, window | Metric contract |
+| **4. Baseline/target** | 10 min | Check existing data or plan baseline measurement | Current mark, meaningful threshold, or verification item |
+| **5. Guardrails** | 10 min | Identify quality, safety, and side effects | Stop thresholds, needed tests/monitoring |
+| **6. Learning plan** | 10 min | Select rollout/experiment/user observation | Evidence window, owner, causal limits |
+| **7. Decision** | 10 min | Simulate good/bad/ambiguous results | Continue/change/stop/learn-more rules |
 
-**Tình huống:** “Người học có bài đang dở không muốn lục tìm thủ công. Nhóm dự định thêm nút Học tiếp.”
+**Scenario:** "Learners with paused lessons do not want to search manually. The team plans to add a Resume Learning button."
 
-Nhóm thực hành cần trả lời:
+The practice group needs to answer:
 
-1. Nếu người học không có bài dở, họ có thuộc denominator không?
-2. Một người bấm ba lần được tính ba người hay một người?
-3. Định nghĩa “mở đúng bài” dựa vào đâu và bao lâu là có ý nghĩa?
-4. Có thể tăng click nhưng tăng lỗi checkpoint không?
-5. Nếu retention chưa đủ cửa sổ, có kết luận gì ngay từ task-success?
-6. Bằng chứng nào khiến nhóm không xây tiếp một trang tiến độ phức tạp?
-7. Ai được quyết định đổi thứ tự Product Backlog và điều kiện nào bảo vệ Done?
+1. If a learner has no paused lesson, do they belong in the denominator?
+2. Does one person clicking three times count as three people or one person?
+3. What defines "opening the right lesson," and what duration is meaningful?
+4. Could clicks rise while checkpoint errors also rise?
+5. If retention lacks a full window, what can be concluded right away from task-success?
+6. What evidence would stop the team from building a complex progress page next?
+7. Who can decide to reorder the Product Backlog, and what criteria protect Done?
 
-**Tiêu chí đạt:** không phải tạo nhiều metrics nhất, mà **định nghĩa được một giả thuyết có thể bác bỏ, bằng chứng tin cậy, guardrails và hành động sau khi học**.
+**Pass criteria:** not generating the most metrics, but **defining a falsifiable hypothesis, reliable evidence, guardrails, and post-learning actions**.
 
-## 28. Bài tập tính toán và diễn giải
+## 28. Calculation and Interpretation Exercises
 
-### Bài tập A — Output, outcome hay impact?
+### Exercise A — Output, Outcome, or Impact?
 
-Phân loại và giải thích:
+Classify and explain:
 
-1. “Deploy tính năng Học tiếp cho 10% người dùng.”
-2. “Thời gian mở đúng bài giảm từ median 95 xuống 55 giây.”
-3. “Số học viên hoàn thành chuẩn năng lực trong học kỳ tăng.”
-4. “Developers đóng được 20 ticket.”
-5. “Một nhóm học viên xác nhận nút mới giúp họ quay lại bài dễ hơn.”
+1. "Deploy the Resume Learning feature to 10% of users."
+2. "Median time to open the right lesson dropped from 95 to 55 seconds."
+3. "The number of learners meeting competency standards in the term rose."
+4. "Developers closed 20 tickets."
+5. "A learner group confirmed the new button made returning to lessons easier."
 
-**Gợi ý:** (1) là delivery/exposure, (4) là output; (2) và (5) là bằng chứng outcome ở mức khác nhau; (3) gần impact về kết quả học nhưng cần kiểm tra cách đo và nguyên nhân.
+**Hint:** (1) is delivery/exposure, (4) is output; (2) and (5) are outcome evidence at different levels; (3) approaches impact on learning results, though measurement and causality must be checked.
 
-### Bài tập B — Tính task-success rate
+### Exercise B — Calculating Task-Success Rate
 
-Có 300 lượt tác vụ được ghi. Trong đó 40 lượt thuộc tài khoản thử, 20 lượt thuộc người không có bài đang dở (không đủ điều kiện), và có 180 lượt hợp lệ mở đúng bài trong 60 giây.
+300 task attempts were logged. Of those, 40 belonged to test accounts, 20 belonged to users without a paused lesson (ineligible), and 180 valid attempts opened the right lesson within 60 seconds.
 
-1. Denominator hợp lệ là bao nhiêu?
-2. Tỷ lệ thành công là bao nhiêu?
-3. Vì sao chưa được kết luận “75% học viên thành công”?
+1. What is the valid denominator?
+2. What is the success rate?
+3. Why can you not yet conclude "75% of learners succeeded"?
 
-**Gợi ý:** Denominator = \(300-40-20=240\); tỷ lệ = \(180/240=75\%\). Đơn vị là **lượt**, không phải người; cần xét người lặp và độ tin cậy tracking.
+**Hint:** Denominator = \(300-40-20=240\); rate = \(180/240=75\%\). The unit is **attempts**, not users; account for repeat users and tracking reliability.
 
-### Bài tập C — Điểm phần trăm và tăng tương đối
+### Exercise C — Percentage Points and Relative Increase
 
-Conversion tăng từ 25% lên 30%.
+Conversion rose from 25% to 30%.
 
-- Tăng bao nhiêu **điểm phần trăm**?
-- Tăng bao nhiêu **phần trăm tương đối**?
-- Khi báo cáo cho Product Owner, câu nào tránh hiểu nhầm?
+- Increase in **percentage points**?
+- Increase in **relative percentage**?
+- When reporting to the Product Owner, which phrasing avoids misunderstanding?
 
-**Gợi ý:** 5 điểm phần trăm và 20% tương đối. Viết “từ 25% lên 30%, tăng 5 điểm phần trăm (20% tương đối)”.
+**Hint:** 5 percentage points and 20% relative. Write "from 25% to 30%, an increase of 5 percentage points (20% relative)."
 
-### Bài tập D — Đọc funnel
+### Exercise D — Reading a Funnel
 
-Có 800 tác vụ đủ điều kiện; 640 lượt thấy nút, 480 lượt nhấn, 432 lượt mở đúng bài.
+There are 800 eligible tasks; 640 saw the button, 480 clicked, 432 opened the right lesson.
 
-1. Tỷ lệ thấy nút so với đầu funnel?
-2. Tỷ lệ nhấn sau khi thấy?
-3. Tỷ lệ mở đúng bài sau khi nhấn?
-4. Tỷ lệ mở đúng bài từ đầu funnel?
-5. Có thể kết luận nguyên nhân rơi rụng ở bước nào chỉ từ bảng này không?
+1. Rate seeing the button from funnel start?
+2. Click rate after seeing?
+3. Right-lesson open rate after clicking?
+4. Right-lesson open rate from funnel start?
+5. Can you conclude the cause of drop-off at a step from this table alone?
 
-**Gợi ý:** 80%, 75%, 90%, 54%; bảng cho biết bước giảm chứ chưa xác định nguyên nhân.
+**Hint:** 80%, 75%, 90%, 54%; the table shows where drop-off occurs but does not identify causes.
 
-### Bài tập E — Cohort retention
+### Exercise E — Cohort Retention
 
-Tuần W có 500 học viên mới, nhưng mới 100 người đã đi qua đủ cửa sổ D7. Trong 100 người đó có 42 người quay lại làm một hoạt động học có nghĩa.
+Week W has 500 new learners, yet only 100 have completed the full D7 window. Among those 100, 42 returned to perform a meaningful learning activity.
 
-1. Vì sao không được tính \(42/500\) như D7 retention hoàn chỉnh?
-2. Với tập đã đủ cửa sổ, tỷ lệ là bao nhiêu?
-3. Hạn chế của kết quả trên là gì?
+1. Why cannot \(42/500\) be computed as complete D7 retention?
+2. For the subset with a full window, what is the rate?
+3. What is the limitation of that result?
 
-**Gợi ý:** Chỉ 100 người có đủ thời gian, nên tỷ lệ mô tả là **42%** trên nhóm đã trưởng thành; nếu thời điểm tham gia có tương quan khác biệt, cần kiểm tra cách chia cohort/cửa sổ.
+**Hint:** Only 100 had enough time, so the descriptive rate is **42%** on the mature group; if join timing correlates with differences, check cohort/window slicing.
 
-### Bài tập F — Guardrail bị vi phạm
+### Exercise F — Breached Guardrail
 
-Một thử nghiệm báo tỷ lệ mở bài nhanh tăng 15 điểm phần trăm, nhưng canary ghi nhận một số tài khoản có thể đọc checkpoint của tài khoản khác.
+An experiment reports quick lesson-open rate jumped 15 percentage points, yet canary monitoring logs that some accounts can read another account's checkpoints.
 
-1. Có được tiếp tục mở rộng chỉ vì primary metric tốt không?
-2. Ai cần phối hợp và kiểm tra gì?
-3. Có thể kết luận lỗi được giải quyết sau khi rollback code không?
+1. Can expansion proceed just because the primary metric is good?
+2. Who must coordinate and what must be checked?
+3. Can you conclude the bug is resolved once code is rolled back?
 
-**Gợi ý:** Không. Phải dừng/giới hạn rollout theo chính sách, xử lý quyền và dữ liệu, xác minh tác động; rollback code không tự xử lý mọi dữ liệu đã bị ảnh hưởng.
+**Hint:** No. Halt/limit rollout per policy, fix permissions and data, verify impact; rolling back code does not automatically remediate already affected data.
 
-### Bài tập G — Tương quan với nhân quả
+### Exercise G — Correlation vs. Causation
 
-Sau khi ra nút Học tiếp, D7 retention tăng 5 điểm phần trăm. Cùng lúc trường tổ chức chiến dịch nhắc học và các khóa học đầu năm học bắt đầu.
+After launching Resume Learning, D7 retention rose 5 percentage points. Simultaneously the university ran a reminder campaign and start-of-term courses opened.
 
-Đề xuất **ba giải thích khác** và **hai cách kiểm chứng tiếp**. Nêu phát biểu kết luận trung thực trước khi có kết quả tiếp theo.
+Propose **three alternative explanations** and **two ways to verify next**. State an honest conclusion before further results arrive.
 
-**Gợi ý:** Mùa vụ, chiến dịch, thành phần cohort, tracking thay đổi; có thể dùng thiết kế thí nghiệm có kiểm soát khi phù hợp và phân tích cohort/trend có cấu trúc, kèm quan sát người học.
+**Hint:** Seasonality, campaign, cohort mix, tracking changes; use controlled experiment design when suitable and structured cohort/trend analysis alongside learner observation.
 
-### Bài tập H — Kết hợp với Scrum và Kanban
+### Exercise H — Combining with Scrum and Kanban
 
-Scrum Team đã đạt Sprint Goal về Increment Học tiếp; Kanban board nội bộ cho thấy nhiều thay đổi còn chờ deploy. Product Owner muốn biết nhóm đã đạt Product Goal hay chưa.
+The Scrum Team met its Sprint Goal for the Resume Learning Increment; the internal Kanban board shows several changes still waiting to deploy. The Product Owner wants to know whether the team achieved the Product Goal.
 
-Hãy tách ba nhóm thông tin:
+Separate three information groups:
 
-1. **Increment/Done và khả năng phát hành**.
-2. **Flow kỹ thuật** (WIP, age, cycle time, hàng đợi deploy).
-3. **Outcome người học** và cửa sổ cần đo.
+1. **Increment/Done and releasability**.
+2. **Technical flow** (WIP, age, cycle time, deploy queue).
+3. **Learner outcomes** and required measurement windows.
 
-Giải thích vì sao Sprint Goal đạt không tự chứng minh Product Goal dài hạn đã hoàn thành.
+Explain why meeting a Sprint Goal does not prove a long-term Product Goal is complete.
 
-## 29. Checklist kiểm tra một mục tiêu giá trị
+## 29. Checklist for Auditing a Value Goal
 
-- [ ] Mục tiêu mô tả **người dùng hoặc đối tượng nhận giá trị**, không chỉ nhóm tính năng.
-- [ ] Có một **vấn đề hoặc cơ hội cụ thể** được hỗ trợ bằng bằng chứng ban đầu.
-- [ ] Phân biệt **activity, output, outcome và impact** trong báo cáo.
-- [ ] Giả thuyết nêu **cơ chế tại sao** một thay đổi có thể cải thiện kết quả.
-- [ ] Mục tiêu có **outcome có thể quan sát**, không chỉ hoàn tất tính năng.
-- [ ] Metric có **numerator/denominator, đơn vị, population, event và time window** rõ.
-- [ ] Có baseline thật hoặc kế hoạch đo baseline được ghi rõ.
-- [ ] Target có lý do và thời hạn, không phải số tròn tùy tiện.
-- [ ] Có **guardrails về chất lượng, dữ liệu, bảo mật và tác dụng phụ**.
-- [ ] Đơn vị lượt tác vụ, phiên và người dùng **không bị trộn**.
-- [ ] Cohort đã đi qua đủ cửa sổ retention trước khi tính.
-- [ ] Có phân khúc thích hợp, xem cả phân bố và nhóm trải nghiệm xấu.
-- [ ] Tracking có kiểm tra missing/duplicate events, phiên bản schema và sai lệch thời gian.
-- [ ] Các sự kiện và dữ liệu người dùng được thu thập tối thiểu, bảo vệ quyền riêng tư.
-- [ ] Chỉ số leading không được tự xem là impact cuối cùng.
-- [ ] Kết quả định lượng được đối chiếu với phản hồi định tính khi cần.
-- [ ] So sánh trước/sau có chú thích thay đổi về mùa vụ, marketing, cohort và môi trường.
-- [ ] Khi dùng A/B test, đã làm rõ randomization, exposure, guardrails và độ bất định.
-- [ ] Không dùng p-value hay số mẫu nhỏ như bằng chứng chắc chắn tuyệt đối.
-- [ ] Số đo flow/velocity/deploy không thay thế outcome sản phẩm.
-- [ ] Nếu dùng Scrum, Product Goal, Sprint Goal và Definition of Done được giữ đúng nghĩa.
-- [ ] Nếu dùng Kanban, flow metrics hỗ trợ khả năng học hỏi thay vì mục tiêu đóng thật nhiều thẻ.
-- [ ] Các kỹ thuật XP giúp triển khai an toàn để kiểm chứng giả thuyết nhanh hơn.
-- [ ] Kết quả đo dẫn đến **quyết định cụ thể**: giữ, sửa, mở rộng, tìm hiểu thêm hoặc dừng.
-- [ ] Có owner, mốc xem lại và giả định cần được kiểm chứng tiếp.
-- [ ] Không dùng một metric làm công cụ thưởng/phạt dẫn tới thao túng hành vi.
+- [ ] Does the goal describe **users or value recipients**, not just a feature list?
+- [ ] Is there a **specific problem or opportunity** backed by initial evidence?
+- [ ] Are **activity, output, outcome, and impact** distinguished in reporting?
+- [ ] Does the hypothesis state the **mechanism why** a change might improve results?
+- [ ] Does the goal include **observable outcomes**, not just finishing features?
+- [ ] Does the metric have clear **numerator/denominator, unit, population, events, and time window**?
+- [ ] Is a real baseline or a baseline measurement plan documented?
+- [ ] Does the target have a rationale and timeframe rather than arbitrary round numbers?
+- [ ] Are **guardrails for quality, data, security, and side effects** included?
+- [ ] Are task attempts, sessions, and users **kept unmixed**?
+- [ ] Did cohorts complete the full retention window before calculation?
+- [ ] Is there appropriate segmentation checking distributions and poor-experience groups?
+- [ ] Does tracking check missing/duplicate events, schema versions, and clock skew?
+- [ ] Are events and user data collected minimally, protecting privacy?
+- [ ] Are leading indicators kept from being treated as final impact?
+- [ ] Are quantitative results triangulated with qualitative feedback when needed?
+- [ ] Do before/after comparisons note changes in seasonality, marketing, cohorts, and environment?
+- [ ] When using A/B tests, are randomization, exposure, guardrails, and uncertainty clear?
+- [ ] Are p-values or small samples avoided as absolute proof?
+- [ ] Are flow/velocity/deploy metrics kept from replacing product outcomes?
+- [ ] When using Scrum, are Product Goal, Sprint Goal, and Definition of Done kept faithful to their meaning?
+- [ ] When using Kanban, do flow metrics support learning rather than closing as many cards as possible?
+- [ ] Do XP techniques enable safe deployment to test hypotheses faster?
+- [ ] Do measurement results lead to a **concrete decision**: keep, revise, expand, investigate more, or stop?
+- [ ] Are there an owner, review milestone, and remaining assumptions to verify?
+- [ ] Is a single metric prevented from serving as a reward/punishment tool driving manipulation?
 
-## 30. Mẫu báo cáo một trang để ra quyết định
+## 30. One-Page Decision Report Template
 
 ~~~text
 PRODUCT GOAL:
-  [Trạng thái tương lai mong muốn của sản phẩm]
+  [Desired future state of the product]
 
 HYPOTHESIS:
-  [Đối tượng] đang gặp [vấn đề].
-  Nếu [lát cắt/giải pháp] thì [outcome] sẽ thay đổi vì [cơ chế].
+  [Target audience] faces [problem].
+  If [slice/solution], then [outcome] will change because [mechanism].
 
 PRIMARY METRIC:
-  [Tên, định nghĩa vận hành, đơn vị, population, cửa sổ]
+  [Name, operational definition, unit, population, window]
 
 BASELINE / TARGET:
-  [Số liệu có căn cứ + lý do chọn ngưỡng]
+  [Grounded figures + rationale for threshold]
 
 QUALITY GUARDRAILS:
-  [Dữ liệu, quyền, ổn định, khả dụng, trải nghiệm]
+  [Data, permissions, stability, usability, experience]
 
 EVIDENCE:
-  [Giá trị quan sát, denominator, cohort, segments,
-   độ tin cậy dữ liệu, định tính và giới hạn nhân quả]
+  [Observed values, denominator, cohorts, segments,
+   data reliability, qualitative notes, and causal limits]
 
 DECISION:
-  [Tiếp tục / đổi / dừng / thử thêm] + lý do
+  [Continue / revise / stop / test more] + rationale
 
 NEXT ACTION:
-  [Owner, việc cần làm, thời điểm đánh giá lại]
+  [Owner, tasks, re-evaluation timing]
 ~~~
 
-### Một bảng điều hành minh họa
+### An Illustrative Executive Table
 
-| Thông tin | Kỳ trước | Kỳ hiện tại | Trạng thái diễn giải |
+| Information | Prior period | Current period | Interpretation status |
 | --- | ---: | ---: | --- |
-| Task success 60s | 50% | 70% | Tín hiệu tốt, cần bảo đảm cùng population và phân tích nhân quả |
-| Median time-to-resume | 92 giây | 49 giây | Ít ma sát hơn trong mẫu đã đo |
-| Mobile task success | 42% | 58% | Có tiến bộ nhưng còn thua desktop; cần điều tra |
-| Lỗi checkpoint | Theo baseline riêng | Theo kỳ hiện tại | Chỉ đánh giá sau khi kiểm tra nguồn và ngưỡng rủi ro |
-| D7 meaningful return | 40% | 43% | Tín hiệu nhỏ, chưa đủ để khẳng định tác động |
-| WIP/flow đến release | Theo workflow thật | Theo workflow thật | Đo năng lực giao, không thay outcome |
+| Task success 60s | 50% | 70% | Positive signal; ensure identical population and causal analysis |
+| Median time-to-resume | 92 seconds | 49 seconds | Less friction in measured sample |
+| Mobile task success | 42% | 58% | Improved yet trails desktop; investigate |
+| Checkpoint errors | Per own baseline | Per current period | Evaluate only after checking source and risk threshold |
+| D7 meaningful return | 40% | 43% | Small signal, insufficient to confirm impact |
+| WIP/flow to release | Per real workflow | Per real workflow | Measures delivery capability, not outcome |
 
-Những số trên **không phải một báo cáo thực có dữ liệu đồng bộ**; chúng chỉ minh họa cách đặt các câu hỏi cạnh nhau. Khi triển khai thực tế phải gắn mỗi giá trị với **cùng nguồn, cửa sổ, định nghĩa và kích thước mẫu cụ thể**; không được sao chép bảng giả định này để làm báo cáo dự án.
+The figures above **are not an actual report with synchronized data**; they merely illustrate placing questions side by side. In real implementation, tie every figure to **the same source, window, definition, and concrete sample size**; never copy this hypothetical table as a project report.
 
-## 31. Tài liệu đọc tiếp và tổng kết
+## 31. Further Reading and Summary
 
-- [Agile Manifesto](https://agilemanifesto.org/): các giá trị về phần mềm hoạt động, hợp tác, phản hồi và thích ứng với thay đổi.
-- [The Scrum Guide](https://scrumguides.org/): Product Goal, Sprint Goal, Increment, Definition of Done và các sự kiện kiểm tra/thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age và Service Level Expectation.
-- [DORA](https://dora.dev/): nghiên cứu năng lực giao phần mềm, tốc độ và độ ổn định; hữu ích để phân biệt engineering metrics với product outcomes.
-- Eric Ries, *The Lean Startup* (2011): build–measure–learn, giả thuyết giá trị, học hỏi đã được kiểm chứng và các quyết định thay đổi hướng.
-- Teresa Torres, *Continuous Discovery Habits* (2021): cơ hội người dùng, outcome và nghiên cứu liên tục cùng đội sản phẩm.
-- Jeff Patton, *User Story Mapping* (2014): phân chia lát cắt tạo giá trị và học từ phát hành tăng dần.
-- Dan Olsen, *The Lean Product Playbook* (2015): product-market fit, giả thuyết, đo kết quả và phương pháp học từ người dùng.
-- Ronald A. Fisher và các tài liệu hiện đại về thiết kế thí nghiệm/ngẫu nhiên: nền tảng cho việc phân biệt chênh lệch quan sát với bằng chứng nhân quả.
-- [Google SRE Books](https://sre.google/books/): đo reliability, SLI/SLO, vận hành và guardrails khi thay đổi phần mềm.
+- [Agile Manifesto](https://agilemanifesto.org/): values on working software, collaboration, feedback, and responding to change.
+- [The Scrum Guide](https://scrumguides.org/): Product Goal, Sprint Goal, Increment, Definition of Done, and inspection/adaptation events.
+- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age, and Service Level Expectation.
+- [DORA](https://dora.dev/): software delivery performance research, speed and stability; helpful for distinguishing engineering metrics from product outcomes.
+- Eric Ries, *The Lean Startup* (2011): build–measure–learn, value hypotheses, validated learning, and pivot/persevere decisions.
+- Teresa Torres, *Continuous Discovery Habits* (2021): user opportunities, outcomes, and continuous research with product teams.
+- Jeff Patton, *User Story Mapping* (2014): slicing value increments and learning from incremental releases.
+- Dan Olsen, *The Lean Product Playbook* (2015): product-market fit, hypotheses, outcome measurement, and user learning methods.
+- Ronald A. Fisher and modern literature on experimental/randomized design: foundation for distinguishing observed differences from causal evidence.
+- [Google SRE Books](https://sre.google/books/): measuring reliability, SLI/SLO, operations, and guardrails when changing software.
 
-**Tổng kết:** Đo giá trị sản phẩm trong Agile bắt đầu từ **vấn đề và kết quả có ích đối với con người**, không bắt đầu từ số lượng story points hay dashboard. Một mục tiêu có thể kiểm chứng cần **giả thuyết rõ, đơn vị đo và denominator đúng, baseline, target có ý nghĩa, cửa sổ đánh giá, guardrails và mức bất định được công bố trung thực**.
+**Summary:** Measuring product value in Agile begins with **human problems and useful results**, not story-point counts or dashboards. A verifiable goal requires **clear hypotheses, proper units and denominators, baselines, meaningful targets, evaluation windows, guardrails, and honestly stated uncertainty**.
 
-Các chỉ số về **flow, chất lượng kỹ thuật và tốc độ phát hành** giúp nhóm giao và học nhanh hơn; chúng không thay thế **bằng chứng người dùng được lợi**. Các phương pháp định tính, cohort, funnel, phân khúc và thử nghiệm giúp thấy những gì số tổng che giấu, nhưng phải được dùng có phương pháp và bảo vệ dữ liệu.
+Metrics on **flow, technical quality, and release speed** help teams ship and learn faster; they do not replace **evidence that users benefited**. Qualitative methods, cohorts, funnels, segmentation, and experiments reveal what aggregate totals hide, provided they are used methodically with data protection.
 
-**Điểm cốt lõi:** **Đo để học và ra quyết định, không đo để làm đẹp thành tích.** Khi dữ liệu cho thấy giả thuyết đúng, nhóm có thể tiếp tục hoặc mở rộng an toàn. Khi giả thuyết sai hoặc bằng chứng chưa đủ, nhóm chủ động điều chỉnh Product Backlog, thử giải pháp khác hoặc dừng việc không tạo giá trị. Đó là cách đo lường giúp Agile thực sự **thích ứng bằng phản hồi sớm và cải tiến liên tục**.
+**Core takeaway:** **Measure to learn and decide, not to polish achievements.** When data supports the hypothesis, the team can continue or expand safely. When the hypothesis is wrong or evidence is insufficient, the team proactively adapts the Product Backlog, tests another solution, or stops non-value-adding work. That is how measurement helps Agile truly **adapt through early feedback and continuous improvement**.

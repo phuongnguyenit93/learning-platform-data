@@ -1,106 +1,106 @@
-# Load test và cost guardrail cho endpoint đắt
+# Load Testing and Cost Guardrails for Expensive Endpoints
 
-Một endpoint có thể hoạt động đúng với vài request mỗi giây nhưng làm cạn CPU, database connection, bộ nhớ hoặc ngân sách dịch vụ khi tải tăng. Những endpoint như tìm kiếm nhiều bộ lọc, tạo báo cáo, export dữ liệu, xử lý tệp, tính toán tổng hợp hoặc gọi nhiều service bên ngoài thường tiêu tốn tài nguyên lớn hơn một thao tác đọc đơn giản.
+An endpoint may work fine at a few requests per second yet exhaust CPU, database connections, memory, or service budgets as load grows. Endpoints such as multi-filter searches, report generation, data exports, file processing, aggregations, or multi-service fan-out calls consume far more resources than a simple read.
 
-Load test giúp xác định hệ thống chịu được mức tải nào, độ trễ và tỷ lệ lỗi thay đổi ra sao khi tải tăng, cũng như điểm bắt đầu bão hòa. Cost guardrail đặt giới hạn để một caller, tenant hoặc luồng nghiệp vụ không thể tiêu thụ tài nguyên vượt ngân sách dự kiến. Hai việc cần đi cùng nhau: load test đo hành vi dưới tải; guardrail giới hạn công việc mà hệ thống chấp nhận và thực thi.
+Load testing determines how much load the system can handle, how latency and error rates change under growing load, and where saturation begins. Cost guardrails enforce limits so no single caller, tenant, or business flow can consume resources beyond the planned budget. Both belong together: load testing measures behavior under load; guardrails bound the work the system accepts and executes.
 
-Trong API Security, đây là cách giảm nguy cơ *Unrestricted Resource Consumption*. Một người dùng đã xác thực vẫn có thể lạm dụng endpoint đắt bằng cách gửi request quá thường xuyên, yêu cầu phạm vi dữ liệu quá lớn, tạo nhiều job song song hoặc khiến service gọi dependency tốn phí. Authentication và authorization cần được kết hợp với giới hạn tài nguyên theo endpoint, caller và tenant.
+In API Security, this mitigates *Unrestricted Resource Consumption*. An authenticated user can still abuse an expensive endpoint by calling it too frequently, requesting oversized data ranges, spawning many parallel jobs, or forcing the service to call paid dependencies. Authentication and authorization must be paired with resource limits per endpoint, caller, and tenant.
 
-## 1. Nhận diện endpoint có chi phí cao
+## 1. Identifying high-cost endpoints
 
-Không nên chỉ dựa vào thời gian phản hồi trung bình để xác định endpoint đắt. Một request có thể trả nhanh nhưng kích hoạt nhiều công việc bất đồng bộ, truy vấn lớn hoặc lời gọi dịch vụ tính phí sau khi response đã được gửi.
+Do not rely solely on average response time to spot expensive endpoints. A request can return quickly yet trigger heavy asynchronous work, large queries, or paid service calls after the response is sent.
 
-Các nhóm endpoint thường cần guardrail riêng:
+Endpoint groups that typically need dedicated guardrails:
 
-| Nhóm | Ví dụ | Tài nguyên có thể bị tiêu hao |
+| Group | Example | Resources that can be exhausted |
 |---|---|---|
-| Search/filter | Tìm kiếm với nhiều điều kiện, wildcard hoặc sort tùy ý | CPU, RAM, index I/O, database I/O |
-| Report/aggregate | Tổng hợp doanh thu, thống kê theo thời gian dài | CPU, database scan, memory, temporary storage |
-| Export | CSV/PDF hoặc tải toàn bộ dữ liệu tenant | Database, CPU, storage, network egress, queue worker |
-| File processing | OCR, chuyển đổi định dạng, nén hoặc quét tệp | CPU, RAM, storage, thời gian worker |
-| Fan-out API | Một request gọi nhiều service hoặc provider | Connection pool, network, chi phí provider, retry |
-| Batch/bulk | Một request chứa hàng nghìn ID hoặc thao tác | Database, lock, transaction log, queue |
-| AI/compute task | Phân tích hoặc tính toán theo payload lớn | GPU/CPU, token hoặc phí theo lần gọi |
+| Search/filter | Searches with many conditions, wildcards, or arbitrary sorts | CPU, RAM, index I/O, database I/O |
+| Report/aggregate | Revenue summaries, long-range statistics | CPU, database scans, memory, temporary storage |
+| Export | CSV/PDF or full tenant data downloads | Database, CPU, storage, network egress, queue workers |
+| File processing | OCR, format conversion, compression, or scanning | CPU, RAM, storage, worker time |
+| Fan-out API | One request calling multiple services or providers | Connection pools, network, provider fees, retries |
+| Batch/bulk | One request containing thousands of IDs or operations | Database, locks, transaction logs, queues |
+| AI/compute tasks | Analysis or computation over large payloads | GPU/CPU, tokens, or per-call fees |
 
-Với mỗi endpoint, hãy xác định yếu tố làm chi phí tăng: số bản ghi, khoảng thời gian, kích thước tệp, số service được gọi, số bước xử lý, độ sâu lồng nhau, số lần retry hay mức độ song song. Đó là các đầu vào cần giới hạn và đưa vào kịch bản kiểm thử.
+For each endpoint, identify the cost drivers: record count, date range, file size, downstream calls, processing steps, nesting depth, retry count, or parallelism. Those are the inputs to bound and include in test scenarios.
 
-## 2. Đặt SLO và ngân sách trước khi chạy load test
+## 2. Setting SLOs and budgets before running load tests
 
-Load test chỉ có ý nghĩa khi biết hệ thống cần đạt điều gì. Trước khi chạy, hãy thống nhất:
+Load tests are only meaningful when you know what the system must achieve. Before running, agree on:
 
-- **Throughput:** số request hoặc job hoàn tất mỗi giây/phút.
-- **Latency:** thời gian phản hồi ở p50, p95 và p99; với job bất đồng bộ, đo cả thời gian chờ trong queue và thời gian hoàn tất.
-- **Error rate:** tỷ lệ lỗi tổng thể và theo loại lỗi, gồm timeout, `429`, `5xx` và lỗi nghiệp vụ.
-- **Availability:** tỷ lệ request hợp lệ được xử lý trong điều kiện tải mục tiêu.
-- **Resource saturation:** CPU, memory, thread, connection pool, database IOPS, queue depth và network.
-- **Cost:** chi phí hoặc đơn vị tài nguyên cho mỗi request/job thành công và theo tenant.
+- **Throughput:** Requests or jobs completed per second/minute.
+- **Latency:** Response times at p50, p95, and p99; for async jobs, measure both queue wait time and completion time.
+- **Error rate:** Overall error rate and breakdown by error type, including timeouts, `429`, `5xx`, and business errors.
+- **Availability:** Percentage of valid requests processed under target load.
+- **Resource saturation:** CPU, memory, threads, connection pools, database IOPS, queue depth, and network.
+- **Cost:** Monetary cost or resource units per successful request/job and per tenant.
 
-Ví dụ mục tiêu cho một endpoint xem trước báo cáo có thể là p95 dưới 800 ms, p99 dưới 2 giây, tỷ lệ lỗi dưới 1% ở tải 20 request/giây, đồng thời không vượt ngưỡng CPU hoặc database connection đã thống nhất. Đây chỉ là số minh họa; SLO thật phải dựa trên nhu cầu sản phẩm, dependency và năng lực hạ tầng.
+For example, a report preview endpoint might target p95 under 800 ms, p99 under 2 seconds, and error rate under 1% at 20 requests/second, without breaching agreed CPU or database connection thresholds. These are only illustrative figures; real SLOs must reflect product needs, dependencies, and infrastructure capacity.
 
-Không chỉ đặt mục tiêu latency. Một hệ thống có thể đạt p95 thấp bằng cách từ chối nhiều request với `429`; khi đó cần đánh giá cả throughput được chấp nhận và tỷ lệ request bị từ chối. Với endpoint export trả `202 Accepted`, SLO nên đo thời gian nhận job và thời gian hoàn tất job riêng biệt.
+Do not set latency goals alone. A system can achieve low p95 by rejecting most requests with `429`; therefore, evaluate both accepted throughput and rejection rate. For export endpoints returning `202 Accepted`, SLOs should measure job acceptance latency and job completion time separately.
 
-## 3. Xây dựng workload model sát thực tế
+## 3. Building a realistic workload model
 
-Kịch bản tải cần phản ánh cách người dùng và hệ thống tích hợp thực sự gọi API. Chỉ lặp một request nhỏ với một tài khoản duy nhất thường không phát hiện được các vấn đề về tenant fairness, cache, connection pool hoặc dữ liệu lớn.
+Load scenarios should mirror how users and integrations actually call the API. Simply repeating one tiny request with a single account usually misses issues with tenant fairness, caching, connection pools, or large datasets.
 
-Xác định các thành phần sau:
+Define these components:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 |---|---|
-| Arrival rate | Có bao nhiêu request mới được gửi mỗi giây? Tải có tăng theo giờ cao điểm không? |
-| Concurrency | Có bao nhiêu request hoặc job đang chạy cùng lúc? |
-| Mix endpoint | Bao nhiêu phần trăm là preview, search, export, polling và thao tác thông thường? |
-| Payload | Request nhỏ, trung bình và lớn có tỷ lệ ra sao? |
-| Data cardinality | Tenant có 1 nghìn, 100 nghìn hay hàng triệu bản ghi? |
-| Tenant distribution | Tải phân bố đều hay có một vài tenant lớn tạo phần lớn traffic? |
-| Caller distribution | Một người dùng, nhiều người dùng, API key hoặc service account? |
-| Cache behavior | Request lặp lại có cache hit hay thường truy vấn dữ liệu mới? |
-| Dependency behavior | Service ngoài có độ trễ, lỗi và quota như thế nào? |
-| Retry behavior | Client/proxy có retry khi timeout hoặc nhận `429`/`5xx` không? |
+| Arrival rate | How many new requests arrive per second? Does traffic spike during peak hours? |
+| Concurrency | How many requests or jobs run simultaneously? |
+| Endpoint mix | What percentages are previews, searches, exports, polling, and routine operations? |
+| Payloads | What is the ratio of small, medium, and large requests? |
+| Data cardinality | Do tenants have 1,000, 100,000, or millions of records? |
+| Tenant distribution | Is load evenly spread or dominated by a few large tenants? |
+| Caller distribution | Single user, multiple users, API keys, or service accounts? |
+| Cache behavior | Do repeated requests hit caches or query fresh data? |
+| Dependency behavior | What are external service latencies, error rates, and quotas? |
+| Retry behavior | Do clients/proxies retry on timeouts or `429`/`5xx`? |
 
-Hãy đưa vào cả trường hợp trung bình và trường hợp biên hợp lệ: khoảng thời gian báo cáo dài nhất được cho phép, page size tối đa, số filter tối đa, file gần giới hạn và tenant có dữ liệu lớn. Không tạo payload vượt hợp đồng chỉ để làm hệ thống quá tải; mục tiêu là xác minh server xử lý đầu vào hợp lệ trong giới hạn đã công bố.
+Include both typical cases and valid boundary cases: longest permitted report date range, maximum page size, maximum filter count, near-limit files, and high-volume tenants. Do not send out-of-contract payloads merely to overload the system; the goal is to verify the server handles valid inputs within published limits.
 
-### Open model và closed model
+### Open model vs. closed model
 
-- **Closed workload model:** một số lượng virtual users cố định gửi request tiếp theo sau khi request trước hoàn tất hoặc sau think time. Khi hệ thống chậm, tốc độ gửi request tự giảm.
-- **Open workload model:** đặt trước tốc độ request đến, ví dụ 20 request/giây, bất kể response trước nhanh hay chậm. Mô hình này phù hợp để kiểm tra hệ thống trước một arrival rate xác định và phát hiện queue tăng khi service không theo kịp.
+- **Closed workload model:** A fixed number of virtual users send the next request only after the previous request completes or after think time. When the system slows down, the request rate naturally drops.
+- **Open workload model:** Requests arrive at a pre-configured rate, such as 20 requests/second, regardless of whether prior responses are fast or slow. This model better tests the system against a fixed arrival rate and exposes queue growth when the service falls behind.
 
-Với API có traffic đến từ webhook, scheduler hoặc nhiều client độc lập, open model thường giúp mô phỏng offered load rõ hơn. Closed model vẫn hữu ích khi muốn mô phỏng số người dùng đồng thời và hành vi chờ của người dùng. Nên chọn mô hình theo câu hỏi cần trả lời, không coi một mô hình là đúng cho mọi bài test.
+For APIs receiving traffic from webhooks, schedulers, or many independent clients, open models usually represent offered load more accurately. Closed models remain useful for simulating fixed concurrent users and user wait behavior. Choose the model based on the question being answered rather than treating one as universal.
 
-## 4. Chọn loại load test phù hợp
+## 4. Choosing the right load test types
 
-| Loại test | Cách chạy | Mục đích |
+| Test type | Execution approach | Purpose |
 |---|---|---|
-| Smoke/load sanity | Tải nhỏ trong thời gian ngắn | Xác minh script, dữ liệu, authentication và metric hoạt động |
-| Baseline | Tải ổn định ở mức thông thường | Ghi nhận latency, throughput và cost cơ sở |
-| Load test | Tải dự kiến trong giờ cao điểm | Kiểm tra SLO ở điều kiện vận hành mục tiêu |
-| Stress test | Tăng dần vượt mức dự kiến | Tìm điểm bão hòa và cách hệ thống suy giảm |
-| Spike test | Tăng tải đột ngột | Kiểm tra burst, queue, autoscaling và admission control |
-| Soak test | Duy trì tải trong thời gian dài | Phát hiện memory leak, pool exhaustion và queue tích tụ |
-| Capacity test | Tăng tải theo bước có kiểm soát | Xác định năng lực tối đa trước khi SLO không còn đạt |
-| Dependency failure test | Làm chậm hoặc mô phỏng lỗi dependency | Kiểm tra timeout, circuit breaker, retry và load shedding |
+| Smoke/load sanity | Small load for a short duration | Verify scripts, test data, authentication, and metrics work |
+| Baseline | Steady load at normal levels | Capture baseline latency, throughput, and cost |
+| Load test | Expected peak-hour load | Verify SLOs under target operating conditions |
+| Stress test | Gradually ramp past expected load | Find saturation point and observe degradation behavior |
+| Spike test | Sudden load surge | Verify bursts, queues, autoscaling, and admission control |
+| Soak test | Sustain load over an extended period | Catch memory leaks, pool exhaustion, and queue accumulation |
+| Capacity test | Step-wise controlled load increases | Determine maximum capacity before SLOs fail |
+| Dependency failure test | Slow down or inject faults into dependencies | Verify timeouts, circuit breakers, retries, and load shedding |
 
-Nên bắt đầu bằng smoke test rồi baseline trước khi tăng tải. Stress và spike test cần có ngưỡng dừng để không làm ảnh hưởng môi trường dùng chung. Soak test giúp phát hiện vấn đề không xuất hiện trong bài test vài phút.
+Start with a smoke test and baseline before ramping up. Stress and spike tests require stop thresholds to avoid impacting shared environments. Soak tests uncover issues that do not surface in short few-minute runs.
 
-## 5. Chuẩn bị môi trường và dữ liệu an toàn
+## 5. Preparing safe environments and test data
 
-Ưu tiên môi trường load test có cấu hình gần production nhưng được cô lập về dữ liệu và dependency. Nếu cần dùng production-like service hoặc dữ liệu có dung lượng tương tự, tạo dữ liệu giả lập có phân bố và kích thước gần thực tế.
+Prefer a load test environment matching production configuration while isolated in data and dependencies. When production-like scale is required, generate synthetic datasets with realistic distributions and volumes.
 
-Trước khi chạy:
+Before running:
 
-- Dùng tenant và tài khoản thử nghiệm được cấp riêng; không dùng token hoặc dữ liệu cá nhân production.
-- Xác định rõ môi trường, endpoint, thời gian chạy, tốc độ tối đa và người chịu trách nhiệm.
-- Kiểm tra test có thể gửi email, webhook, SMS, thanh toán hoặc gọi provider thật hay không; thay bằng sandbox/mock khi có thể.
-- Đặt giới hạn dừng khi error rate, CPU, queue depth, DB connection hoặc chi phí vượt ngưỡng.
-- Tắt hoặc giới hạn autoscaling ngoài dự kiến nếu mục tiêu là đo năng lực cố định; nếu mục tiêu là kiểm tra autoscaling, ghi lại cấu hình và giới hạn scale.
-- Đồng bộ thời gian và correlation ID để nối request với trace, log và metric.
-- Thông báo cho nhóm vận hành và tránh chạy đồng thời với migration hoặc release lớn.
+- Use dedicated test tenants and accounts; never use production tokens or personal data.
+- Document target environment, endpoints, duration, maximum rate, and owner.
+- Verify whether the test can send real emails, webhooks, SMS, payments, or provider calls; substitute sandboxes/mocks wherever possible.
+- Set stop thresholds when error rates, CPU, queue depth, DB connections, or costs exceed limits.
+- Disable or bound unexpected autoscaling if measuring fixed capacity; if testing autoscaling, record scaling config and ceilings.
+- Synchronize clocks and correlation IDs to link requests to traces, logs, and metrics.
+- Notify operations and avoid running concurrently with migrations or major releases.
 
-Không chạy stress test vào production nếu chưa có phê duyệt, cửa sổ thử nghiệm và cơ chế dừng an toàn. Một bài test có thể tạo chi phí provider thật hoặc ảnh hưởng tenant khác dù endpoint chỉ đọc.
+Never run stress tests against production without explicit approval, a maintenance window, and a kill switch. Even read-only endpoints can incur real provider charges or impact other tenants.
 
-## 6. Ví dụ load test bằng k6
+## 6. Load testing example with k6
 
-Ví dụ dưới đây mô phỏng một endpoint xem trước báo cáo bằng open model với tốc độ 10 request/giây trong 5 phút. Token và base URL được truyền qua biến môi trường, không ghi bí mật vào source code.
+The example below simulates a report preview endpoint using an open model at 10 requests/second for 5 minutes. Tokens and base URLs are passed via environment variables, keeping secrets out of source code.
 
 ```javascript
 import http from 'k6/http';
@@ -147,7 +147,7 @@ export default function () {
 }
 ```
 
-Chạy trong môi trường đã chuẩn bị, ví dụ:
+Run in a prepared environment, for example:
 
 ```bash
 BASE_URL=https://load-test.example.test \
@@ -155,122 +155,122 @@ ACCESS_TOKEN="$LOAD_TEST_ACCESS_TOKEN" \
 k6 run report-preview.js
 ```
 
-Đây là ví dụ kịch bản, không phải tải mục tiêu áp dụng cho mọi hệ thống. `preAllocatedVUs` và `maxVUs` cần đủ để tạo arrival rate mong muốn; nếu thiếu VU, k6 có thể không phát đủ request và kết quả phải được đọc cùng metric dropped iterations. Hãy bắt đầu ở tốc độ thấp, tăng theo từng bước và kiểm tra giới hạn dừng.
+This is an example scenario, not a universal target load. `preAllocatedVUs` and `maxVUs` must be large enough to sustain the desired arrival rate; with insufficient VUs, k6 may fail to issue enough requests, so always inspect `dropped_iterations` alongside results. Start at a low rate, ramp in steps, and verify abort thresholds.
 
-Để kiểm tra tenant fairness, chuẩn bị nhiều access token/tenant thử nghiệm và phân phối request giữa các tenant. Không dùng một tenant duy nhất nếu production có nhiều tenant với quy mô khác nhau. Cũng nên có kịch bản payload nhỏ, trung bình và lớn theo giới hạn contract.
+To test tenant fairness, prepare multiple test access tokens/tenants and distribute requests across them. Avoid using a single tenant if production hosts tenants of varying sizes. Also include scenarios for small, medium, and large payloads within contract limits.
 
-## 7. Đo cả response và tài nguyên phía sau
+## 7. Measuring both responses and backend resources
 
-Client load generator chỉ cho biết những gì client quan sát. Nó không cho biết database scan bao nhiêu dòng, queue tăng bao nhiêu hoặc provider tính phí bao nhiêu. Cần kết hợp metric, trace và log phía server.
+Client load generators show only what the client observes. They do not show how many rows the database scanned, how deep queues grew, or how much providers billed. Combine server-side metrics, traces, and logs.
 
-| Nhóm đo | Metric nên theo dõi |
+| Measurement group | Metrics to monitor |
 |---|---|
-| API | Request rate, accepted/rejected rate, p50/p95/p99, status code, timeout |
-| Application | CPU, heap, allocation, GC pause, thread pool, worker utilization |
-| Database | Query latency, rows scanned/returned, connection usage, lock wait, IOPS, temp spill |
-| Cache | Hit ratio, miss rate, eviction, memory và key cardinality |
-| Queue | Queue depth, age of oldest message, enqueue/dequeue rate, retry và dead-letter |
-| Dependency | Request count, latency, error, quota usage và phí theo provider |
-| Network/storage | Egress bytes, storage read/write, temporary file và file size |
-| Tenant fairness | Accepted work, rejected work, concurrency và cost theo tenant |
+| API | Request rate, accepted/rejected rate, p50/p95/p99, status codes, timeouts |
+| Application | CPU, heap, allocation, GC pauses, thread pools, worker utilization |
+| Database | Query latency, rows scanned/returned, connection usage, lock waits, IOPS, temp spills |
+| Cache | Hit ratio, miss rate, evictions, memory, and key cardinality |
+| Queue | Queue depth, oldest message age, enqueue/dequeue rates, retries, and dead-letters |
+| Dependency | Request count, latency, errors, quota usage, and per-provider fees |
+| Network/storage | Egress bytes, storage reads/writes, temporary files, and file sizes |
+| Tenant fairness | Accepted work, rejected work, concurrency, and cost per tenant |
 
-Dùng distributed tracing để tìm đoạn xử lý chiếm phần lớn latency/cost. Một endpoint có thể trả chậm do database, nhưng cũng có thể do chờ một service ngoài hoặc retry nhiều lần. Correlation ID cần đi qua các service và background job để kết nối thời gian xử lý với chi phí.
+Use distributed tracing to identify which processing step dominates latency/cost. A slow endpoint may be bottlenecked on the database, or waiting on an external service or repeated retries. Correlation IDs should flow across services and background jobs to tie runtime to cost.
 
-Metric nên có nhãn tenant ở dạng an toàn và có cardinality được kiểm soát. Không tạo label cho mọi user ID hoặc object ID trên metric hệ thống vì cardinality cao có thể tự làm tăng chi phí monitoring. Với tenant lớn hoặc điều tra riêng, dùng log/audit có kiểm soát hoặc bảng tổng hợp thay vì đưa mọi ID vào metric label.
+Metrics should carry tenant labels in a safe, cardinality-controlled way. Never put every user ID or object ID into system metric labels, as high cardinality can drive up monitoring costs itself. For large tenants or specific investigations, use access-controlled logs/audits or summary tables instead of labeling metrics with every ID.
 
-## 8. Đo cost per request, job và tenant
+## 8. Measuring cost per request, job, and tenant
 
-Chi phí của một endpoint có thể đến từ nhiều thành phần. Mô hình đơn giản:
+An endpoint's cost can arise from multiple components. Simple model:
 
 \[
 C_{total}=\sum_i Q_i\times P_i
 \]
 
-Trong đó `Q_i` là lượng tài nguyên loại `i` đã sử dụng và `P_i` là đơn giá hoặc hệ số quy đổi tương ứng. Tài nguyên có thể là CPU-second, GB-second, database I/O, storage byte-month, network egress, số lần gọi provider hoặc đơn vị compute chuyên dụng.
+Where `Q_i` is the quantity of resource type `i` consumed and `P_i` is the corresponding unit price or conversion weight. Resources may be CPU-seconds, GB-seconds, database I/O, storage byte-months, network egress, provider call counts, or specialized compute units.
 
-Một số cách nhìn hữu ích:
+Useful perspectives:
 
-- **Cost per request:** tổng chi phí phân bổ cho endpoint chia cho số request hoàn tất thành công.
-- **Cost per job:** chi phí thực tế của một báo cáo/export, gồm thời gian queue, worker, database và storage.
-- **Cost per tenant:** chi phí tài nguyên được quy cho tenant trong một khoảng thời gian.
-- **Marginal cost:** chi phí tăng thêm khi nhận thêm một request/job, hữu ích để đặt quota.
-- **Fixed/shared cost:** chi phí nền hoặc hạ tầng dùng chung; cần quy tắc phân bổ rõ nếu muốn so sánh tenant.
+- **Cost per request:** Total cost attributed to an endpoint divided by successful completed requests.
+- **Cost per job:** Actual cost of a report/export, covering queue time, workers, database, and storage.
+- **Cost per tenant:** Resource cost attributed to a tenant over a time period.
+- **Marginal cost:** Incremental cost of accepting one additional request/job, useful for setting quotas.
+- **Fixed/shared cost:** Baseline or shared infrastructure cost; requires clear allocation rules when comparing tenants.
 
-Không nên lấy tổng hóa đơn cloud chia cho tổng request rồi coi đó là chi phí chính xác của từng endpoint. Hạ tầng dùng chung, autoscaling, cache và batch processing khiến việc phân bổ chỉ là ước tính nếu không có instrumentation. Hãy ghi rõ phương pháp phân bổ và dùng cùng một phương pháp khi so sánh trước/sau tối ưu.
+Never divide the total cloud bill by total requests and treat that as accurate per-endpoint cost. Shared infrastructure, autoscaling, caching, and batch processing make allocation approximate without proper instrumentation. Document the allocation methodology and apply it consistently when comparing before and after optimizations.
 
-Ví dụ, một report job dùng 12 CPU-second, 0,5 GB-hour temporary storage, 3 database read-unit và 2 provider calls. Có thể quy đổi từng loại sang cost unit nội bộ để so sánh với budget. Nếu provider có phí theo request, ghi nhận số lần gọi và model/operation tương ứng. Không hardcode đơn giá cloud vào logic nghiệp vụ; lấy đơn giá từ billing/configuration hoặc dùng đơn vị nội bộ ổn định.
+For instance, a report job uses 12 CPU-seconds, 0.5 GB-hours of temporary storage, 3 database read units, and 2 provider calls. Each can be converted into internal cost units to compare against budgets. If providers bill per request, record call counts and the corresponding model/operation. Never hardcode cloud prices in business logic; pull pricing from billing/configuration or use stable internal units.
 
-## 9. Thiết kế cost budget theo endpoint
+## 9. Designing cost budgets per endpoint
 
-Mỗi endpoint đắt nên có ngân sách công việc tối đa. Budget có thể bao gồm:
+Every expensive endpoint should have a maximum work budget. Budgets can cover:
 
-- Số bản ghi tối đa được đọc hoặc xuất.
-- Khoảng thời gian tối đa của báo cáo.
-- Số filter, sort key và điều kiện lồng nhau tối đa.
-- Kích thước request, file upload và response tối đa.
-- Số item tối đa trong batch.
-- Số dependency call tối đa cho một request.
-- Thời gian xử lý và deadline tổng.
-- Số job đang chạy và số job đang chờ trên mỗi tenant.
-- Cost unit tối đa cho một request/job và quota theo thời gian.
+- Maximum records read or exported.
+- Maximum report date range.
+- Maximum filters, sort keys, and nested conditions.
+- Maximum request, upload file, and response sizes.
+- Maximum items per batch.
+- Maximum dependency calls per request.
+- Processing duration and overall deadline.
+- Running jobs and queued jobs per tenant.
+- Maximum cost units per request/job and periodic quotas.
 
-Ví dụ guardrail cho endpoint export:
+Example guardrails for an export endpoint:
 
-| Giới hạn | Giá trị minh họa | Lý do |
+| Limit | Illustrative value | Rationale |
 |---|---:|---|
-| Khoảng thời gian tối đa | 90 ngày | Hạn chế scan dữ liệu quá rộng |
-| Số dòng tối đa | 100.000 | Giới hạn database và file output |
-| Kích thước file tối đa | 100 MB | Hạn chế storage và egress |
-| Job đang chạy mỗi tenant | 2 | Ngăn một tenant chiếm worker pool |
-| Job đang chờ mỗi tenant | 5 | Giới hạn queue backlog |
-| Deadline xử lý | 10 phút | Ngăn worker bị giữ vô hạn |
-| Cost unit mỗi job | 50 | Bảo vệ ngân sách tài nguyên |
+| Maximum date range | 90 days | Restrict overly wide data scans |
+| Maximum row count | 100,000 | Bound database work and output file size |
+| Maximum file size | 100 MB | Cap storage and egress |
+| Running jobs per tenant | 2 | Stop one tenant from monopolizing the worker pool |
+| Queued jobs per tenant | 5 | Bound queue backlog |
+| Processing deadline | 10 minutes | Prevent workers from being held indefinitely |
+| Cost units per job | 50 | Protect resource budget |
 
-Các con số chỉ để minh họa cách viết policy. Giá trị thật phải dựa trên benchmark, nhu cầu nghiệp vụ, dung lượng dữ liệu và hạ tầng. Giới hạn cần được công bố trong contract hoặc tài liệu API để client có thể chia nhỏ yêu cầu.
+These figures only illustrate policy phrasing. Real values must come from benchmarks, business needs, data volumes, and infrastructure capacity. Limits should be published in contracts or API documentation so clients can split requests accordingly.
 
-## 10. Rate limit theo request cost, không chỉ theo số request
+## 10. Rate limiting by request cost, not just request count
 
-Rate limit kiểu “100 request/phút” coi mọi request có giá như nhau. Nhưng một request đọc một object và một request export 100.000 dòng có mức tiêu hao rất khác nhau.
+A "100 requests/minute" rate limit treats every request as equal. Yet reading a single object and exporting 100,000 rows have vastly different consumption profiles.
 
-Có thể gán cost weight theo loại thao tác:
+Assign cost weights by operation type:
 
-| Operation | Cost weight minh họa |
+| Operation | Illustrative cost weight |
 |---|---:|
-| Đọc chi tiết một object | 1 |
-| Search có filter và page size giới hạn | 3 |
+| Read single object details | 1 |
+| Filtered search with bounded page size | 3 |
 | Report preview | 8 |
-| Export dữ liệu | 30 |
-| Bulk operation lớn | 40 |
+| Data export | 30 |
+| Large bulk operation | 40 |
 
-Token bucket hoặc quota theo cost unit có thể giới hạn tổng công việc trong một cửa sổ thời gian. Ví dụ tenant có budget 500 cost unit/phút; request export tiêu thụ 30 unit, request đọc chi tiết tiêu thụ 1 unit. Khi hết budget, server trả `429 Too Many Requests` và có thể cung cấp `Retry-After` nếu biết thời điểm quota được bổ sung.
+A token bucket or cost-unit quota can cap total work within a time window. For example, a tenant has a 500 cost-unit/minute budget; an export request consumes 30 units while a detail read consumes 1 unit. Once exhausted, the server returns `429 Too Many Requests` and can include `Retry-After` if replenishment timing is known.
 
-Một policy thực tế thường có nhiều tầng:
+Practical policies usually span multiple layers:
 
-- Per principal hoặc API key để giới hạn một caller.
-- Per tenant để bảo đảm fairness giữa các tenant.
-- Per endpoint/operation để bảo vệ chức năng đắt.
-- Global limit để bảo vệ capacity của service và dependency.
-- Per dependency/provider quota để tránh vượt giới hạn hoặc phí của bên ngoài.
+- Per principal or API key to cap a single caller.
+- Per tenant to ensure fairness across tenants.
+- Per endpoint/operation to protect expensive features.
+- Global limits to safeguard service and dependency capacity.
+- Per dependency/provider quotas to avoid exceeding external limits or spend caps.
 
-Không dùng IP làm khóa duy nhất: nhiều người dùng có thể chung NAT, còn attacker có thể đổi IP. Với API key hoặc principal, kết hợp tenant và loại operation. Khi tenant vượt quota, không để một caller khác trong cùng tenant né giới hạn bằng cách dùng credential thứ hai nếu quota nghiệp vụ áp dụng ở cấp tenant.
+Never use IP as the sole key: many users share NAT, while attackers rotate IPs. For API keys or principals, combine tenant and operation type. When a tenant hits quota, prevent another caller in the same tenant from bypassing limits with a second credential if the business quota applies at the tenant level.
 
-## 11. Giới hạn concurrency và dùng queue có backpressure
+## 11. Limiting concurrency and using queues with backpressure
 
-Rate limit kiểm soát tốc độ nhận request; concurrency limit kiểm soát số công việc đang chạy cùng lúc. Cả hai đều cần thiết. Nếu một endpoint xử lý 30 giây, chỉ 5 request/giây cũng có thể tích tụ nhiều công việc đang chạy.
+Rate limits regulate arrival rates; concurrency limits cap tasks executing simultaneously. Both are required. If an endpoint takes 30 seconds to process, just 5 requests/second can accumulate many active operations.
 
-Với tác vụ nặng như export, mô hình bất đồng bộ thường phù hợp:
+For heavy work like exports, an asynchronous model is usually appropriate:
 
-1. API xác thực caller, kiểm tra permission và object/tenant scope.
-2. Server validate kích thước, phạm vi và cost estimate.
-3. Kiểm tra quota, số job đang chạy và queue capacity.
-4. Tạo job với idempotency key và trạng thái `QUEUED`.
-5. Trả `202 Accepted` cùng job ID.
-6. Worker lấy job theo concurrency limit và kiểm tra lại tenant/lifecycle trước khi đọc dữ liệu.
-7. Khi hoàn tất, lưu kết quả có TTL và cho phép tải qua endpoint kiểm tra authorization.
+1. API authenticates the caller and checks permissions and object/tenant scope.
+2. Server validates size, scope, and cost estimate.
+3. Check quota, active jobs, and queue capacity.
+4. Create the job with an idempotency key and `QUEUED` status.
+5. Return `202 Accepted` with the job ID.
+6. Worker pulls jobs under concurrency limits and re-checks tenant/lifecycle before reading data.
+7. Upon completion, store output with a TTL and allow downloads via an authorized endpoint.
 
-Queue phải có giới hạn độ dài, tuổi message, số retry và dead-letter policy. Queue không giới hạn chỉ chuyển overload từ API sang worker và storage. Khi queue đầy, server nên từ chối công việc mới có kiểm soát thay vì tiếp tục nhận rồi để backlog tăng vô hạn.
+Queues must enforce length caps, message age limits, retry counts, and dead-letter policies. Unbounded queues merely shift overload from the API to workers and storage. When the queue is full, the server should reject new work cleanly rather than letting backlogs grow infinitely.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 ExportResponse requestExport(Principal principal, ExportRequest request) {
@@ -288,164 +288,164 @@ ExportResponse requestExport(Principal principal, ExportRequest request) {
 }
 ```
 
-Đây là pseudocode. Việc reserve quota/concurrency slot và tạo job cần xử lý nguyên tử hoặc có cơ chế bù khi enqueue thất bại. Không giữ slot vĩnh viễn nếu client bỏ polling; slot phải được giải phóng khi job kết thúc, timeout hoặc bị hủy.
+This is pseudocode. Reserving quota/concurrency slots and creating jobs must be atomic or include compensating cleanup if enqueuing fails. Never hold slots indefinitely if clients stop polling; release slots when jobs finish, time out, or get cancelled.
 
-## 12. Kiểm soát query và kích thước công việc
+## 12. Controlling queries and work size
 
-Endpoint đắt thường cho phép caller chọn nhiều điều kiện. Server cần giới hạn chúng trước khi tạo truy vấn hoặc công việc:
+Expensive endpoints often let callers specify multiple criteria. The server must constrain them before executing queries or jobs:
 
-- Bắt buộc giới hạn page size và số trang tối đa; không hỗ trợ `pageSize=all`.
-- Giới hạn khoảng ngày, số filter, số sort key và loại phép tìm kiếm.
-- Không cho client tự chọn SQL expression, field tùy ý hoặc script query.
-- Đặt statement timeout và query deadline; hủy query khi caller đã hủy request nếu framework hỗ trợ.
-- Dùng index phù hợp và kiểm tra query plan trên dữ liệu gần production.
-- Tránh N+1 query và truy vấn không có tenant filter.
-- Giới hạn số ID và độ sâu object lồng nhau trong batch.
-- Giới hạn số dòng export và kích thước file sau khi tạo.
+- Enforce page size and maximum page limits; never support `pageSize=all`.
+- Cap date ranges, filter counts, sort keys, and search operators.
+- Never allow clients to supply raw SQL expressions, arbitrary fields, or script queries.
+- Set statement timeouts and query deadlines; cancel queries if the caller disconnects where frameworks support it.
+- Use proper indexes and inspect query plans on production-like data.
+- Avoid N+1 queries and queries missing tenant filters.
+- Cap ID counts and object nesting depth in batches.
+- Cap exported row counts and generated file sizes.
 
-Validation cần xảy ra trước khi service tiêu tốn tài nguyên lớn. Tuy nhiên, đừng chỉ tin `limit` do client gửi; server áp dụng giới hạn tối đa bất kể giá trị request. Nếu request vượt giới hạn, trả lỗi rõ ràng như `400` hoặc `422` theo contract và không bắt đầu job.
+Validation must occur before the service spends heavy resources. Never blindly trust a client-sent `limit`; the server enforces its own maximum regardless of request values. If a request exceeds limits, return a clear error like `400` or `422` per contract without starting the job.
 
-## 13. Deadline, timeout và retry budget
+## 13. Deadlines, timeouts, and retry budgets
 
-Một request có thể chờ nhiều dependency. Nếu mỗi dependency có timeout dài và retry độc lập, tổng thời gian/chi phí có thể nhân lên.
+A single request can wait on multiple dependencies. If each dependency has long timeouts and independent retries, total duration and cost multiply.
 
-Hãy thiết kế:
+Design for:
 
-- **End-to-end deadline:** tổng thời gian tối đa từ lúc nhận request đến lúc hoàn tất hoặc chuyển thành job.
-- **Per dependency timeout:** timeout riêng cho database, search, storage và provider.
-- **Retry budget:** giới hạn số lần retry và tổng thời gian retry; chỉ retry lỗi tạm thời phù hợp.
-- **Exponential backoff và jitter:** tránh nhiều client retry đồng thời theo cùng nhịp.
-- **Idempotency:** bảo đảm retry thao tác tạo job, thanh toán hoặc bulk action không tạo side effect trùng.
-- **Cancellation propagation:** khi request/job bị hủy, dừng công việc downstream nếu có thể.
+- **End-to-end deadline:** Total maximum time from receiving the request to completing or transitioning to a job.
+- **Per-dependency timeout:** Dedicated timeouts for databases, search, storage, and providers.
+- **Retry budget:** Cap on retry attempts and total retry duration; retry only suitable transient errors.
+- **Exponential backoff and jitter:** Prevent multiple clients from retrying in lockstep.
+- **Idempotency:** Ensure retries of job creation, payments, or bulk actions do not cause duplicate side effects.
+- **Cancellation propagation:** When a request/job is cancelled, stop downstream work whenever possible.
 
-Không retry `400`, `401`, `403` hoặc `429` ngay lập tức. Với `429`, client phải tôn trọng `Retry-After` hoặc backoff. Với `5xx`, retry chỉ khi thao tác an toàn và còn deadline. Retry ở nhiều tầng (client, gateway, service, SDK) có thể khuếch đại tải; cần xác định một ngân sách retry tổng.
+Never immediately retry `400`, `401`, `403`, or `429`. On `429`, clients must respect `Retry-After` or back off. On `5xx`, retry only when the operation is safe and deadline headroom remains. Retries across multiple layers (client, gateway, service, SDK) amplify load; establish a single aggregate retry budget.
 
-## 14. Cache và tái sử dụng kết quả có kiểm soát
+## 14. Controlled caching and result reuse
 
-Cache có thể giảm chi phí cho report/search lặp lại, nhưng cache sai có thể làm rò rỉ dữ liệu giữa tenant hoặc trả kết quả sau khi quyền đã thay đổi.
+Caching cuts costs for repeated reports/searches, yet improper caching can leak data across tenants or return stale results after permissions change.
 
-Các nguyên tắc:
+Principles:
 
-- Cache key phải bao gồm tenant và mọi tham số ảnh hưởng đến kết quả; nếu response phụ thuộc principal/permission, cần phân vùng theo security context phù hợp.
-- Chỉ cache kết quả có thể tái sử dụng an toàn; không dùng key chung cho dữ liệu riêng tư.
-- Giới hạn TTL, kích thước object và tổng dung lượng cache.
-- Invalidate khi dữ liệu, quyền hoặc tenant lifecycle thay đổi.
-- Chống cache stampede bằng request coalescing, single-flight hoặc refresh có giới hạn.
-- Không cache lỗi authorization như một quyết định allow lâu dài.
-- Đo cache hit ratio cùng cost; cache hit cao nhưng invalidation sai vẫn là lỗi bảo mật.
+- Cache keys must include the tenant and every parameter affecting output; if responses depend on principal/permissions, partition by the appropriate security context.
+- Cache only safely reusable results; never use shared keys for private data.
+- Cap TTLs, object sizes, and total cache capacity.
+- Invalidate when data, permissions, or tenant lifecycle change.
+- Prevent cache stampedes using request coalescing, single-flight, or bounded refreshes.
+- Never cache authorization allowances indefinitely.
+- Measure cache hit ratio alongside cost; a high hit rate with broken invalidation is still a security vulnerability.
 
-Với report nặng, có thể cache kết quả theo tenant, bộ lọc chuẩn hóa và data version. Khi caller yêu cầu lại, server vẫn kiểm tra authorization trước khi trả kết quả cache.
+For heavy reports, results can be cached by tenant, normalized filters, and data version. When callers request again, the server still checks authorization before returning cached results.
 
-## 15. Tenant fairness và ngăn noisy neighbor
+## 15. Tenant fairness and noisy-neighbor prevention
 
-Trong hệ thống multi-tenant, một tenant có dữ liệu lớn hoặc gửi nhiều job có thể chiếm worker, connection pool và cache của tenant khác. Rate limit global không đủ để bảo đảm công bằng.
+In multi-tenant systems, a tenant with large datasets or heavy job volume can monopolize workers, connection pools, and caches used by other tenants. Global rate limits alone cannot guarantee fairness.
 
-Các biện pháp thường dùng:
+Common controls:
 
-- Quota riêng theo tenant và loại operation.
-- Giới hạn số job chạy đồng thời của mỗi tenant.
-- Weighted fair queue hoặc scheduler để một tenant không chiếm toàn bộ worker.
-- Reserved capacity hoặc priority class cho thao tác quan trọng.
-- Pool hoặc semaphore riêng cho dependency dễ bị một tenant làm cạn.
-- Theo dõi cost, latency, queue age và reject rate theo tenant.
-- Giới hạn burst nhưng cho phép mức sử dụng ổn định phù hợp gói dịch vụ.
+- Dedicated quotas per tenant and operation type.
+- Caps on concurrently running jobs per tenant.
+- Weighted fair queues or schedulers so one tenant cannot claim all workers.
+- Reserved capacity or priority classes for critical operations.
+- Separate pools or semaphores for dependencies easily exhausted by a single tenant.
+- Monitoring cost, latency, queue age, and rejection rates per tenant.
+- Capping bursts while permitting steady usage aligned with service tiers.
 
-Không để tenant tự khai `tenantId` để chọn quota. Tenant key phải đến từ principal đã xác minh. Nếu có tenant parent/child hoặc delegated client, cần quy định quota áp dụng ở cấp nào để không thể né giới hạn bằng cách tạo nhiều sub-account.
+Never let tenants self-declare `tenantId` to select quotas. Tenant keys must come from verified principals. When parent/child tenants or delegated clients exist, define which level enforces the quota so callers cannot evade limits by creating sub-accounts.
 
-## 16. Load shedding và graceful degradation
+## 16. Load shedding and graceful degradation
 
-Khi service gần bão hòa, tiếp tục nhận mọi request có thể khiến latency tăng, timeout lan rộng và retry tạo thêm tải. Load shedding từ chối công việc mới trước khi toàn hệ thống mất khả năng phục vụ.
+When a service nears saturation, continuing to accept every request spikes latency, spreads timeouts, and fuels retry load. Load shedding rejects excess work before the entire system loses availability.
 
-Có thể áp dụng:
+Options include:
 
-- Từ chối sớm request vượt quota bằng `429`.
-- Từ chối tạm thời request khi service hoặc queue đã quá tải bằng `503 Service Unavailable` và `Retry-After` nếu có thể ước lượng.
-- Tắt tạm tính năng phụ tốn tài nguyên, ví dụ export định dạng hiếm hoặc thống kê không thiết yếu.
-- Trả dữ liệu cache đã được xác minh còn phù hợp nếu nghiệp vụ cho phép.
-- Giảm mức chi tiết hoặc kích thước kết quả theo quy tắc công bố, không âm thầm bỏ qua điều kiện lọc bảo mật.
-- Dùng circuit breaker để ngừng gọi dependency đang lỗi và tránh retry storm.
-- Dùng bulkhead để lỗi ở endpoint export không chiếm hết thread/connection của API đăng nhập hoặc thao tác thiết yếu.
+- Rejecting quota-exceeding requests early with `429`.
+- Temporarily rejecting requests when the service or queue is overloaded with `503 Service Unavailable` and `Retry-After` if estimable.
+- Temporarily disabling resource-heavy secondary features, such as rare export formats or non-essential analytics.
+- Serving verified cached data if still suitable and permitted by business rules.
+- Reducing detail or result size per documented rules, without silently dropping security filters.
+- Using circuit breakers to stop calling failing dependencies and prevent retry storms.
+- Using bulkheads so failures in export endpoints do not consume threads/connections needed by login or critical APIs.
 
-Graceful degradation không được bỏ qua authentication, authorization, tenant filter hoặc validation. Khi quá tải, server có thể từ chối; không được trả dữ liệu rộng hơn hoặc dùng quyền mặc định để duy trì response.
+Graceful degradation must never bypass authentication, authorization, tenant filters, or validation. Under overload, the server may reject; it must never return broader data or fall back to default permissions just to keep responding.
 
-## 17. Cost guardrail ở nhiều lớp
+## 17. Multi-layered cost guardrails
 
-Không đặt mọi giới hạn trong một middleware duy nhất. Một số kiểm soát cần thực thi ở các lớp khác nhau:
+Do not place every limit in a single middleware. Controls belong across different layers:
 
-| Lớp | Guardrail |
+| Layer | Guardrails |
 |---|---|
-| API gateway | Rate limit, body size, request timeout, burst limit |
-| Application | Permission, per-tenant quota, cost estimate, max page/range/batch |
-| Worker scheduler | Concurrency, queue capacity, fairness, job deadline |
-| Database | Statement timeout, connection pool, query plan, row limit và tenant filter |
-| Cache | TTL, memory budget, key namespace và stampede control |
-| External provider | Quota, timeout, retry budget, circuit breaker và spend limit |
-| Storage/network | File size, retention, egress budget và signed URL TTL |
-| Operations | Budget alert, anomaly detection, kill switch và runbook |
+| API gateway | Rate limits, body size, request timeouts, burst limits |
+| Application | Permissions, per-tenant quotas, cost estimates, max page/range/batch |
+| Worker scheduler | Concurrency, queue capacity, fairness, job deadlines |
+| Database | Statement timeouts, connection pools, query plans, row limits, and tenant filters |
+| Cache | TTLs, memory budgets, key namespaces, and stampede controls |
+| External provider | Quotas, timeouts, retry budgets, circuit breakers, and spend limits |
+| Storage/network | File sizes, retention, egress budgets, and signed URL TTLs |
+| Operations | Budget alerts, anomaly detection, kill switches, and runbooks |
 
-Gateway có thể chặn burst trước khi vào service, nhưng không biết chính xác số dòng hoặc số lần provider call mà một request sẽ tạo. Application cần ước lượng cost dựa trên tham số và áp dụng quota nghiệp vụ. Database và worker vẫn cần giới hạn riêng để bảo vệ khi application logic có lỗi.
+Gateways can stop bursts before reaching the service, yet lack exact visibility into how many rows or provider calls a request triggers. Applications estimate cost from parameters and enforce business quotas. Databases and workers still require independent limits to guard against application bugs.
 
-## 18. Theo dõi ngân sách và cảnh báo chi phí
+## 18. Monitoring budgets and cost alerts
 
-Cost guardrail cần có quan sát để biết nó đang bảo vệ hệ thống hay chặn nhầm hoạt động hợp lệ. Theo dõi:
+Cost guardrails need telemetry to verify whether they protect the system or wrongly block valid activity. Track:
 
-- Cost unit theo endpoint, tenant, client và loại job.
-- Số request/job được nhận, từ chối, hủy và hoàn tất.
-- Ước lượng cost trước khi chạy so với cost thực tế.
-- Tỷ lệ job vượt thời gian hoặc budget.
-- Provider spend, quota usage và egress theo thời gian.
-- Queue age, worker saturation và retry count.
-- Tỷ lệ `429`/`503` theo tenant và operation.
+- Cost units by endpoint, tenant, client, and job type.
+- Accepted, rejected, cancelled, and completed requests/jobs.
+- Pre-execution cost estimates versus actual costs.
+- Rate of jobs exceeding time or budget limits.
+- Provider spend, quota usage, and egress over time.
+- Queue age, worker saturation, and retry counts.
+- `429`/`503` rates by tenant and operation.
 
-Đặt alert ở nhiều ngưỡng: cảnh báo sớm khi dùng 70% budget, cảnh báo cao khi dùng 90%, và hành động giới hạn khi chạm 100% nếu policy yêu cầu. Các tỷ lệ này chỉ là ví dụ; cần dựa trên tốc độ tiêu thụ, thời gian phản ứng và khả năng tăng budget hợp lệ.
+Set multi-tier alerts: early warning at 70% of budget, high-severity alert at 90%, and enforcement actions at 100% if policy dictates. These ratios are illustrative; base thresholds on burn rate, response time, and valid budget expansion workflows.
 
-Phân biệt spike hợp lệ do chiến dịch hoặc kỳ báo cáo với hành vi bất thường. Có thể dùng baseline theo giờ/ngày, tenant size và operation mix. Không tự động khóa toàn bộ tenant chỉ vì một metric tăng; policy nên ưu tiên giới hạn operation đắt và giữ khả năng truy cập chức năng thiết yếu.
+Distinguish legitimate spikes from campaigns or reporting cycles from anomalous behavior. Use hourly/daily baselines, tenant size, and operation mix. Never automatically lock an entire tenant simply because one metric rises; policies should prioritize throttling expensive operations while keeping essential access intact.
 
-## 19. Đọc kết quả load test và tìm bottleneck
+## 19. Reading load test results and finding bottlenecks
 
-Khi tải tăng theo từng bước, hãy xem latency, throughput và saturation cùng nhau:
+As load steps up, examine latency, throughput, and saturation together:
 
-- Nếu throughput tăng tuyến tính và latency ổn định, service còn capacity ở vùng tải đó.
-- Nếu throughput gần như không tăng nhưng latency/queue tăng nhanh, một thành phần đã bão hòa.
-- Nếu CPU thấp nhưng latency cao, kiểm tra lock wait, connection pool, network hoặc dependency.
-- Nếu CPU cao và DB scan lớn, kiểm tra query plan, index, payload và phép tính lặp.
-- Nếu `429` tăng nhưng latency của request được nhận vẫn ổn định, guardrail đang giới hạn tải; đánh giá quota có phù hợp SLO và fairness không.
-- Nếu `5xx` hoặc timeout tăng cùng retry count, kiểm tra retry amplification và deadline propagation.
-- Nếu cost per successful job tăng khi tải tăng, kiểm tra cache miss, contention, duplicate work và autoscaling.
+- If throughput scales linearly and latency stays flat, the service still has capacity in that load range.
+- If throughput plateaus while latency/queues climb rapidly, a component has saturated.
+- If CPU is low while latency is high, inspect lock waits, connection pools, networking, or dependencies.
+- If CPU is high alongside heavy DB scans, inspect query plans, indexes, payloads, and repeated computations.
+- If `429`s rise while latency for accepted requests stays steady, guardrails are capping load; evaluate whether quotas match SLOs and fairness goals.
+- If `5xx` or timeouts rise alongside retry counts, inspect retry amplification and deadline propagation.
+- If cost per successful job rises with load, inspect cache misses, contention, duplicate work, and autoscaling.
 
-Không chỉ lấy giá trị trung bình. p95/p99 và queue age thường cho thấy người dùng bị ảnh hưởng trước khi average latency thay đổi rõ. Ghi lại cấu hình, phiên bản ứng dụng, dataset, load profile và dependency để so sánh lần chạy.
+Never look solely at averages. p95/p99 and queue age show user impact long before average latency shifts noticeably. Record configuration, app version, dataset, load profile, and dependencies to compare runs accurately.
 
-## 20. Tiêu chí dừng và kế hoạch rollback guardrail
+## 20. Stop criteria and guardrail rollback plans
 
-Một guardrail quá chặt có thể làm hỏng chức năng hợp lệ; một guardrail quá lỏng không bảo vệ được capacity. Khi rollout:
+An overly tight guardrail can break valid functionality; an overly loose guardrail fails to protect capacity. When rolling out:
 
-1. Đo baseline trước khi bật giới hạn mới.
-2. Bật metric/shadow mode nếu có thể để quan sát request nào sẽ bị từ chối.
-3. Triển khai giới hạn theo từng endpoint hoặc nhóm tenant.
-4. Theo dõi tỷ lệ reject, support issue, latency và cost.
-5. Điều chỉnh quota dựa trên dữ liệu và policy gói dịch vụ.
-6. Giữ kill switch hoặc cấu hình rollback có kiểm soát; không tắt mọi giới hạn khi có sự cố.
+1. Measure a baseline before enabling new limits.
+2. Enable metrics/shadow mode where feasible to observe which requests would be rejected.
+3. Roll out limits per endpoint or tenant cohort.
+4. Monitor rejection rates, support tickets, latency, and cost.
+5. Tune quotas based on telemetry and tier policies.
+6. Maintain kill switches or controlled rollback configs; never disable all limits during an incident.
 
-Dừng load test nếu error rate vượt ngưỡng đã thống nhất, dependency sandbox gần quota, queue age vượt giới hạn, CPU/memory chạm ngưỡng an toàn hoặc test bắt đầu ảnh hưởng workload khác. Người vận hành phải biết cách dừng generator và hủy job đã tạo.
+Abort load tests if error rates breach agreed thresholds, dependency sandboxes near quotas, queue age exceeds limits, CPU/memory touch safety ceilings, or tests begin affecting other workloads. Operators must know how to stop load generators and cancel spawned jobs.
 
-## 21. Checklist load test và cost guardrail
+## 21. Load testing and cost guardrail checklist
 
-- [ ] Endpoint đắt, yếu tố tạo chi phí và dependency đã được xác định.
-- [ ] SLO cho latency, throughput, error rate và job completion đã được thống nhất.
-- [ ] Workload model phản ánh arrival rate, concurrency, payload, data size và tenant distribution.
-- [ ] Có smoke, baseline, load, stress/spike và soak test phù hợp.
-- [ ] Môi trường, dữ liệu và provider được cô lập; có ngưỡng dừng an toàn.
-- [ ] Metric phía client và server được thu thập, gồm database, queue, cache, network và provider.
-- [ ] Có cost model và phương pháp phân bổ cost per request/job/tenant rõ ràng.
-- [ ] Có giới hạn page size, date range, batch, payload, rows, file size và dependency calls.
-- [ ] Có weighted quota/rate limit, concurrency limit và bounded queue.
-- [ ] Retry, timeout, deadline, cancellation và idempotency được kiểm soát.
-- [ ] Cache key tách tenant/security context và có invalidation phù hợp.
-- [ ] Tenant fairness, noisy-neighbor protection và global capacity được kiểm tra.
-- [ ] Load shedding không bỏ qua authentication, authorization hoặc tenant isolation.
-- [ ] Có dashboard, alert, kill switch, rollout plan và runbook.
-- [ ] Test xác minh cả request được nhận, request bị từ chối và chi phí/side effect thực tế.
+- [ ] Expensive endpoints, cost drivers, and dependencies are identified.
+- [ ] SLOs for latency, throughput, error rate, and job completion are agreed upon.
+- [ ] Workload models capture arrival rates, concurrency, payloads, data sizes, and tenant distributions.
+- [ ] Smoke, baseline, load, stress/spike, and soak tests are planned as appropriate.
+- [ ] Environments, data, and providers are isolated with safe abort thresholds.
+- [ ] Client-side and server-side metrics are collected, covering databases, queues, caches, networks, and providers.
+- [ ] Clear cost models and allocation methods per request/job/tenant exist.
+- [ ] Limits cover page sizes, date ranges, batches, payloads, rows, file sizes, and dependency calls.
+- [ ] Weighted quotas/rate limits, concurrency limits, and bounded queues are enforced.
+- [ ] Retries, timeouts, deadlines, cancellation, and idempotency are controlled.
+- [ ] Cache keys isolate tenant/security contexts with proper invalidation.
+- [ ] Tenant fairness, noisy-neighbor protection, and global capacity are tested.
+- [ ] Load shedding never bypasses authentication, authorization, or tenant isolation.
+- [ ] Dashboards, alerts, kill switches, rollout plans, and runbooks are in place.
+- [ ] Tests verify accepted requests, rejected requests, and actual costs/side effects.
 
-## Kết luận
+## Conclusion
 
-Load test cho biết endpoint đắt hoạt động ra sao khi arrival rate, concurrency, dữ liệu và dependency thay đổi. Cost guardrail giới hạn công việc theo caller, tenant, operation và capacity của hệ thống. Để bảo vệ API hiệu quả, cần đo cả latency lẫn tài nguyên phía sau, đặt budget theo cost thực tế, giới hạn kích thước và phạm vi truy vấn, kiểm soát concurrency/queue/retry, đồng thời bảo đảm fairness giữa tenant. Khi các giới hạn được kiểm thử, quan sát và rollout có kiểm soát, hệ thống có thể từ chối tải vượt ngưỡng sớm mà vẫn giữ chất lượng cho các request hợp lệ.
+Load testing reveals how expensive endpoints behave as arrival rates, concurrency, data volumes, and dependencies vary. Cost guardrails bound work by caller, tenant, operation, and system capacity. Protecting APIs effectively requires measuring both latency and backend resource usage, budgeting by real costs, bounding query scopes and sizes, controlling concurrency/queues/retries, and ensuring tenant fairness. When limits are tested, observed, and rolled out deliberately, systems can shed excess load early while preserving quality for legitimate requests.

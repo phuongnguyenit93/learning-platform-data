@@ -1,247 +1,247 @@
-# Nhận biết tối ưu hóa sớm và thời điểm cần đổi cách biểu diễn
+# Recognizing Premature Optimization and When to Change Representation
 
-Trong chương **Lựa chọn và thiết kế** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta học cách chọn cấu trúc dữ liệu dựa trên thao tác thực tế, bất biến và chi phí thời gian, bộ nhớ. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời rèn cách phân tích để lựa chọn cấu trúc phù hợp với từng bài toán.
+In the **Selection and Design** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we learn to select data structures based on actual operations, invariants, and time and memory costs. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while developing the analytical skill to match structures to specific problems.
 
-Một chương trình chạy chậm không tự động có nghĩa là cấu trúc dữ liệu đang dùng sai. Ngược lại, một cấu trúc có độ phức tạp lý thuyết tốt cũng không bảo đảm chương trình sẽ nhanh trên dữ liệu và phần cứng thực tế. Thiết kế tốt cần biết khi nào nên giữ cách biểu diễn đơn giản, khi nào cần đo đạc, và khi nào bằng chứng cho thấy nên thay đổi cấu trúc dữ liệu.
+A slow program does not automatically mean the wrong data structure is being used. Conversely, a structure with strong theoretical complexity does not guarantee fast execution on real data and hardware. Good design requires knowing when to keep a representation simple, when to measure, and when evidence shows it is time to change the data structure.
 
-**Tối ưu hóa sớm** là việc thêm độ phức tạp nhằm cải thiện hiệu năng trước khi hiểu rõ workload hoặc xác định được nút thắt. **Đổi cách biểu diễn** là thay đổi cách lưu và tổ chức dữ liệu để phù hợp hơn với những thao tác chiếm phần lớn chi phí. Hai việc này có liên quan nhưng không giống nhau: tối ưu hóa có thể chỉ thay đổi một đoạn mã, còn đổi biểu diễn thường ảnh hưởng đến bất biến, API, bộ nhớ và nhiều thao tác cùng lúc.
+**Premature optimization** is adding complexity to improve performance before understanding the workload or identifying bottlenecks. **Changing representation** is altering how data is stored and organized to better fit the operations accounting for most of the cost. The two are related yet distinct: optimization may change only a small code snippet, whereas changing representation affects invariants, APIs, memory, and many operations simultaneously.
 
-## 1. Vì sao tối ưu hóa sớm dễ gây lãng phí?
+## 1. Why Premature Optimization Easily Causes Waste
 
-Khi bắt đầu một bài toán, ta thường chưa biết đầy đủ:
+At the start of a problem, we often do not yet know:
 
-- Kích thước dữ liệu điển hình và kích thước cực đại.
-- Tỷ lệ đọc, ghi, chèn, xóa và duyệt.
-- Phân bố khóa, mức độ trùng lặp và tính cục bộ của truy cập.
-- Giới hạn độ trễ, thông lượng và bộ nhớ.
-- Phần nào của chương trình thực sự tiêu tốn thời gian.
+- Typical and maximum data sizes.
+- Ratios of reads, writes, inserts, deletes, and traversals.
+- Key distribution, duplicate rates, and access locality.
+- Latency, throughput, and memory limits.
+- Which parts of the program actually spend the time.
 
-Nếu tối ưu khi chưa có những thông tin này, ta có thể giải quyết một vấn đề không tồn tại. Ví dụ, thay một mảng động đơn giản bằng cấu trúc cây phức tạp để tăng tốc chèn giữa, trong khi ứng dụng gần như chỉ thêm ở cuối và duyệt tuần tự. Cấu trúc mới làm tăng chi phí cấp phát, quản lý con trỏ, kiểm thử và bảo trì mà không cải thiện workload chính.
+Optimizing without this information risks solving a problem that does not exist. For example, replacing a simple dynamic array with a complex tree structure to speed up middle insertions when the application almost exclusively appends at the end and traverses sequentially. The new structure increases allocation overhead, pointer management, testing, and maintenance without improving the primary workload.
 
-Tối ưu quá sớm còn có thể khóa thiết kế vào một giả định sai. Một thuật toán dùng bảng băm có thể nhanh khi khóa phân bố tốt, nhưng nếu dữ liệu thực tế có nhiều va chạm hoặc cần duyệt theo thứ tự thì chi phí và yêu cầu thay đổi. Nếu ta viết quá nhiều mã phụ thuộc vào chi tiết nội bộ của bảng băm, việc chuyển sang cây có thứ tự sẽ khó hơn.
+Optimizing too early can also lock a design into a false assumption. A hash-table-based algorithm may be fast when keys distribute evenly, yet if real data has heavy collisions or requires ordered traversal, costs and requirements change. If too much code depends on internal hash table details, switching to an ordered tree becomes harder.
 
-Điều này không có nghĩa là bỏ qua hiệu năng khi thiết kế. Cần chọn một cấu trúc có độ phức tạp phù hợp với quy mô dự kiến, tránh những lựa chọn rõ ràng không thể đáp ứng giới hạn. Điều cần tránh là xây dựng tối ưu phức tạp mà chưa có bằng chứng rằng nó cần thiết.
+This does not mean ignoring performance during design. Choose a structure whose complexity fits the expected scale, avoiding options clearly incapable of meeting limits. What to avoid is building complex optimizations without evidence that they are necessary.
 
-## 2. Phân biệt ba mức quyết định
+## 2. Distinguish Three Levels of Decisions
 
-Có thể suy nghĩ về quyết định hiệu năng theo ba mức.
+Performance decisions can be viewed at three levels.
 
-### Mức 1: chọn cấu trúc phù hợp ngay từ đầu
+### Level 1: Choose an Appropriate Structure from the Start
 
-Đây là thiết kế cơ bản dựa trên yêu cầu đã biết. Nếu cần truy cập phần tử theo chỉ số thường xuyên, mảng động thường là lựa chọn tự nhiên. Nếu cần lấy phần tử ưu tiên cao nhất lặp đi lặp lại, heap có thể phù hợp. Nếu cần kiểm tra thành viên nhanh theo khóa, bảng băm có thể phù hợp.
+This is basic design grounded in known requirements. If indexed access is frequent, a dynamic array is usually natural. If repeatedly retrieving the highest-priority element is needed, a heap may fit. If fast membership checks by key are required, a hash table may fit.
 
-Ở mức này, ta không cần biết từng mili giây. Ta cần tránh một cấu trúc có độ phức tạp rõ ràng không phù hợp với quy mô và thao tác bắt buộc.
+At this level, we do not need millisecond precision. We need to avoid a structure whose complexity is clearly mismatched to the required scale and operations.
 
-### Mức 2: giữ thiết kế đơn giản và đo thực tế
+### Level 2: Keep the Design Simple and Measure in Practice
 
-Khi nhiều lựa chọn đều hợp lý, hãy triển khai cách dễ hiểu, dễ kiểm tra trước. Đo thời gian, bộ nhớ và số lần thực hiện các thao tác trên dữ liệu đại diện. Kết quả đo cho biết chi phí đang tập trung ở đâu.
+When several options are reasonable, implement the easiest-to-understand, easiest-to-verify version first. Measure time, memory, and operation counts on representative data. Measurements reveal where costs actually concentrate.
 
-Ví dụ, một chương trình tìm kiếm tuyến tính trong danh sách có thể đủ nhanh với vài chục phần tử. Chuyển sang bảng băm có thể làm tăng thời gian khởi tạo, bộ nhớ và độ phức tạp của mã. Nếu số phần tử nhỏ và truy vấn hiếm, thay đổi đó có thể không đem lại lợi ích.
+For instance, linear search in a list may be fast enough for a few dozen elements. Switching to a hash table can raise initialization time, memory, and code complexity. If element counts are small and queries are rare, that change may yield no benefit.
 
-### Mức 3: thay đổi khi có bằng chứng
+### Level 3: Change When Evidence Demands It
 
-Nếu phép đo cho thấy một thao tác thường xuyên chiếm phần lớn thời gian hoặc cấu trúc hiện tại vượt giới hạn bộ nhớ, ta có lý do để đổi thuật toán hoặc biểu diễn. Khi đó, quyết định cần gắn với một mục tiêu có thể kiểm tra, chẳng hạn giảm thời gian tra cứu p95, giảm số lần cấp phát, hoặc giới hạn bộ nhớ đỉnh.
+If measurements show a frequent operation dominates runtime or the current structure exceeds memory budgets, there is concrete reason to change algorithm or representation. Tie the decision to a testable goal, such as reducing p95 lookup latency, cutting allocation counts, or capping peak memory.
 
-Ba mức này tạo thành một vòng lặp: hiểu yêu cầu, chọn thiết kế hợp lý, đo workload, tìm nút thắt, thay đổi và đo lại.
+These three levels form a loop: understand requirements, pick a sensible design, measure the workload, find bottlenecks, change, and re-measure.
 
-## 3. Độ phức tạp là bộ lọc đầu tiên, không phải kết quả benchmark
+## 3. Complexity Is the First Filter, Not a Benchmark Result
 
-Phân tích Big-O giúp dự đoán cách chi phí tăng theo kích thước đầu vào. Nó đặc biệt hữu ích khi so sánh những thuật toán có tốc độ tăng trưởng khác nhau.
+Big-O analysis predicts how cost grows with input size. It is especially useful when comparing algorithms with different growth rates.
 
-| Thao tác | Mảng động | Danh sách liên kết đơn | Bảng băm điển hình |
+| Operation | Dynamic Array | Singly Linked List | Typical Hash Table |
 |---|---:|---:|---:|
-| Truy cập theo chỉ số | O(1) | O(n) | Không phải thao tác tự nhiên |
-| Tìm theo giá trị/khóa | O(n) nếu không có chỉ mục | O(n) | O(1) kỳ vọng |
-| Thêm cuối | O(1) khấu hao nếu có dung lượng dự phòng | O(n) nếu không giữ con trỏ cuối; O(1) nếu có | O(1) kỳ vọng |
-| Chèn đầu | O(n) do dịch phần tử | O(1) nếu đã có nút mới | Không áp dụng trực tiếp |
-| Xóa một phần tử đã định vị | O(n) do dịch phần tử | O(1) nếu đã có nút trước nó và quản lý đúng liên kết | O(1) kỳ vọng theo khóa |
+| Access by index | O(1) | O(n) | Not a natural operation |
+| Search by value/key | O(n) without index | O(n) | O(1) expected |
+| Append at end | O(1) amortized with spare capacity | O(n) without tail pointer; O(1) with one | O(1) expected |
+| Insert at front | O(n) due to shifting | O(1) once new node is created | Not directly applicable |
+| Delete a located element | O(n) due to shifting | O(1) once predecessor is held and links updated properly | O(1) expected by key |
 
-Các độ phức tạp trong bảng là mô hình khái quát. Chúng bỏ qua kích thước phần tử, chi phí băm, va chạm, cấp phát, cache và cách cài đặt. Danh sách liên kết có thể xóa một nút trong O(1) khi đã có đúng con trỏ đến nút trước; nếu phải tìm nút đó, tổng thao tác vẫn là O(n).
+Complexities in the table are high-level models. They omit element size, hashing cost, collisions, allocations, caching, and implementation details. A linked list can delete a node in O(1) once a pointer to its predecessor is held; if that node must be searched for first, total work remains O(n).
 
-Big-O không cho biết hệ số hằng, chi phí cấp phát hay mức độ tận dụng cache. Với n nhỏ, một vòng lặp tuyến tính trên mảng liên tục có thể nhanh hơn một cấu trúc cây dù cây có thời gian tìm kiếm O(log n). Khi n rất lớn hoặc thao tác lặp lại đủ nhiều, xu hướng tăng trưởng có thể trở thành yếu tố quyết định.
+Big-O does not reveal constant factors, allocation overhead, or cache utilization. For small n, a linear loop over a contiguous array can beat a tree structure even though the tree has O(log n) search time. When n grows very large or operations repeat often enough, growth trends become decisive.
 
-Vì vậy, hãy dùng phân tích độ phức tạp để loại lựa chọn không phù hợp, sau đó dùng đo đạc để đánh giá những lựa chọn còn lại.
+Therefore, use complexity analysis to filter out unsuitable options, then use measurements to evaluate the remaining candidates.
 
-## 4. Vì sao biểu diễn liên tục thường nhanh hơn dự đoán?
+## 4. Why Contiguous Representations Are Often Faster Than Expected
 
-Một mảng động lưu phần tử liên tiếp trong bộ nhớ. Khi duyệt, CPU có thể đọc các phần tử gần nhau, tận dụng cache line và khả năng prefetch. Việc truy cập theo chỉ số cũng không cần lần theo con trỏ.
+A dynamic array stores elements contiguously in memory. During traversal, the CPU reads nearby elements, exploiting cache lines and hardware prefetching. Indexed access also avoids pointer chasing.
 
-Danh sách liên kết lưu các nút ở những vị trí có thể rải rác. Mỗi bước duyệt phải đọc con trỏ next để biết địa chỉ tiếp theo. CPU khó dự đoán địa chỉ của nút kế tiếp, và một lần cache miss có thể làm luồng duyệt phải chờ bộ nhớ.
+A linked list stores nodes in potentially scattered locations. Each traversal step must read the `next` pointer to discover the next address. The CPU struggles to predict the next node's address, and a cache miss can stall the traversal thread waiting on memory.
 
-Vì vậy, dù cả hai cách duyệt đều có độ phức tạp O(n), chi phí thực tế có thể khác đáng kể. Một ví dụ đơn giản:
+Hence, even though both traversals have O(n) complexity, real-world cost can differ dramatically. A simple illustration:
 
 ~~~text
-Mảng:
+Array:
 [ A ][ B ][ C ][ D ][ E ][ F ]
    ->   ->   ->   ->   ->
 
-Danh sách liên kết:
+Linked list:
 [ A ] -> [ D ] -> [ B ] -> [ F ] -> [ C ] -> [ E ]
-  mỗi nút có thể nằm ở một vùng nhớ khác
+  each node may reside in a different memory region
 ~~~
 
-Điều này không có nghĩa mảng luôn tốt hơn. Danh sách liên kết có thể chèn hoặc xóa tại vị trí đã biết mà không cần dịch cả dãy phần tử. Nhưng nếu workload chủ yếu là duyệt, tính cục bộ bộ nhớ có thể quan trọng hơn lợi ích cập nhật tại chỗ.
+This does not mean arrays are always better. Linked lists can insert or delete at a known position without shifting an entire sequence of elements. However, if the workload is traversal-heavy, memory locality can outweigh in-place update advantages.
 
-Khi chọn biểu diễn, hãy hỏi không chỉ “thao tác có O(1) hay O(log n)?” mà còn “dữ liệu nằm ở đâu, có được truy cập tuần tự không, có bao nhiêu lần cấp phát, và mỗi thao tác phải chạm đến bao nhiêu cache line?”
+When choosing a representation, ask not only “is the operation O(1) or O(log n)?” but also “where does the data sit, is it accessed sequentially, how many allocations occur, and how many cache lines does each operation touch?”
 
-## 5. Ví dụ: khi nào đổi danh sách liên kết thành mảng động?
+## 5. Example: When to Switch from a Linked List to a Dynamic Array
 
-Giả sử một ứng dụng lưu danh sách tác vụ. Ban đầu, ta chọn danh sách liên kết vì nghĩ rằng thường xuyên thêm và xóa phần tử. Sau khi đo, thấy chương trình thực tế:
+Suppose an application stores a task list. Initially, a linked list was chosen under the assumption that elements would be inserted and deleted frequently. After measuring, the program actually:
 
-- Duyệt gần như toàn bộ danh sách ở mỗi vòng xử lý.
-- Thêm phần tử chủ yếu ở cuối.
-- Xóa phần tử chỉ xảy ra thỉnh thoảng.
-- Số tác vụ thường nằm trong một khoảng tương đối ổn định.
+- Traverses nearly the entire list on every processing tick.
+- Appends elements mostly at the end.
+- Deletes elements only occasionally.
+- Keeps task counts within a relatively stable range.
 
-Danh sách liên kết có thể không còn phù hợp. Mảng động cho phép duyệt tuần tự nhanh, giảm số lần cấp phát nút và truy cập theo chỉ số trực tiếp. Thêm cuối có chi phí O(1) khấu hao; thỉnh thoảng mảng phải cấp phát vùng lớn hơn và sao chép phần tử, nhưng chi phí này được phân bổ trên nhiều lần thêm.
+A linked list may no longer fit. A dynamic array enables fast sequential traversal, cuts per-node allocations, and supports direct indexed access. Appending has O(1) amortized cost; occasionally the array allocates a larger region and copies elements, yet that cost amortizes across many appends.
 
-Ngược lại, nếu ứng dụng cần chèn/xóa ở giữa rất thường xuyên, giữ con trỏ đến vị trí và không cần truy cập ngẫu nhiên, danh sách liên kết có thể vẫn hợp lý.
+Conversely, if the application frequently inserts/deletes in the middle, holds position pointers, and needs no random access, a linked list may still make sense.
 
-Trước khi đổi, cần xác định:
+Before switching, check:
 
-1. Thứ tự phần tử có được giữ nguyên không?
-2. Các thành phần khác có lưu con trỏ hoặc iterator đến nút không?
-3. Có yêu cầu địa chỉ phần tử ổn định không?
-4. Dung lượng tối đa có thể biết trước để dự trữ không?
-5. Chi phí dịch phần tử khi xóa có chấp nhận được không?
+1. Must element order stay unchanged?
+2. Do other components hold pointers or iterators to nodes?
+3. Are stable element addresses required?
+4. Can maximum capacity be estimated ahead of time to reserve space?
+5. Is the element-shifting cost on deletion acceptable?
 
-Một thay đổi biểu diễn không chỉ thay cấu trúc bên trong. Nó có thể thay đổi tính hợp lệ của tham chiếu, thứ tự, chi phí xóa và cách các thành phần khác tương tác.
+Changing representation alters more than internal structure. It can change reference validity, ordering, deletion costs, and how other components interact with the structure.
 
-## 6. Ví dụ: bảng băm, cây có thứ tự và mảng đã sắp xếp
+## 6. Example: Hash Table, Ordered Tree, and Sorted Array
 
-Ba cấu trúc có thể cùng lưu các cặp khóa–giá trị nhưng phục vụ workload khác nhau.
+All three structures can store key–value pairs yet serve different workloads.
 
-| Nhu cầu | Bảng băm | Cây tìm kiếm cân bằng | Mảng đã sắp xếp |
+| Need | Hash Table | Balanced Search Tree | Sorted Array |
 |---|---|---|---|
-| Tra cứu một khóa | O(1) kỳ vọng | O(log n) | O(log n) bằng tìm kiếm nhị phân |
-| Duyệt theo thứ tự khóa | Không tự nhiên | O(n) | O(n) |
-| Lấy khóa nhỏ nhất/lớn nhất | Không tự nhiên nếu không có cấu trúc phụ | O(log n) hoặc O(1) nếu giữ đầu mút | O(1) |
-| Chèn khóa mới | O(1) kỳ vọng, có thể cần resize | O(log n) | O(n) do dịch phần tử |
-| Bộ nhớ phụ | Bucket và vùng dự phòng | Nút, con trỏ và metadata cân bằng | Có thể thấp, nhưng cần dung lượng liên tục |
+| Look up a key | O(1) expected | O(log n) | O(log n) via binary search |
+| Traverse in key order | Not natural | O(n) | O(n) |
+| Get min/max key | Not natural without auxiliary structure | O(log n), or O(1) if ends cached | O(1) |
+| Insert new key | O(1) expected, may resize | O(log n) | O(n) due to shifting |
+| Auxiliary memory | Buckets and spare capacity | Nodes, pointers, and balance metadata | Can be low, though needs contiguous capacity |
 
-Nếu workload chủ yếu tra cứu chính xác theo khóa và không cần thứ tự, bảng băm thường là lựa chọn tốt. Nếu cần truy vấn khoảng, lấy phần tử nhỏ nhất, hoặc duyệt theo thứ tự, cây cân bằng phù hợp hơn. Nếu dữ liệu ít thay đổi nhưng đọc và quét rất nhiều, mảng đã sắp xếp có thể tiết kiệm bộ nhớ và tận dụng tính cục bộ.
+If the workload is mainly exact key lookups without needing order, a hash table is usually a good choice. If range queries, minimum retrieval, or ordered traversal are needed, a balanced tree fits better. If data changes little while reads and scans dominate, a sorted array can save memory and exploit locality.
 
-Đừng đổi bảng băm thành cây chỉ vì cây có Big-O ổn định hơn trong trường hợp xấu nhất. Hãy đổi khi yêu cầu thứ tự, truy vấn khoảng, giới hạn độ trễ hoặc phân bố khóa thực tế khiến cây đáp ứng mục tiêu tốt hơn.
+Do not swap a hash table for a tree merely because trees have steadier worst-case Big-O. Switch when ordering requirements, range queries, latency bounds, or actual key distributions make a tree meet goals better.
 
-## 7. Ví dụ: chọn biểu diễn đồ thị theo mật độ
+## 7. Example: Choosing a Graph Representation by Density
 
-Đồ thị có thể được lưu bằng ma trận kề hoặc danh sách kề.
+Graphs can be stored using an adjacency matrix or an adjacency list.
 
-- **Ma trận kề** dùng O(V²) ô nhớ. Kiểm tra cạnh giữa hai đỉnh có thể O(1), nhưng với đồ thị thưa, phần lớn ô là rỗng.
-- **Danh sách kề** dùng O(V + E) bộ nhớ. Duyệt các cạnh đi ra từ một đỉnh tốn thời gian tỷ lệ với bậc của đỉnh; kiểm tra một cạnh có thể phải quét danh sách kề.
+- **Adjacency matrix** uses O(V²) storage cells. Checking an edge between two vertices is O(1), yet for sparse graphs most cells are empty.
+- **Adjacency list** uses O(V + E) memory. Traversing outgoing edges from a vertex takes time proportional to its degree; checking an edge may require scanning the adjacency list.
 
-Nếu đồ thị dày, số cạnh E gần V² và cần kiểm tra cạnh liên tục, ma trận kề có thể phù hợp. Nếu đồ thị thưa, danh sách kề thường tiết kiệm bộ nhớ đáng kể và phù hợp với BFS/DFS.
+If the graph is dense (edge count E approaches V²) and edge checks are constant, an adjacency matrix may fit. If the graph is sparse, an adjacency list saves substantial memory and suits BFS/DFS.
 
-Một lựa chọn khác là lưu danh sách kề bằng mảng liên tục như CSR (*Compressed Sparse Row*). CSR lưu các cạnh của từng đỉnh trong các vùng liên tiếp, nhờ đó giảm overhead con trỏ và cải thiện duyệt tuần tự. Tuy nhiên, cập nhật cạnh động có thể khó hơn vì phải sắp xếp hoặc xây dựng lại vùng lưu trữ.
+Another option is storing adjacency lists in contiguous arrays such as CSR (*Compressed Sparse Row*). CSR packs each vertex's edges into contiguous segments, reducing pointer overhead and improving sequential scans. However, dynamic edge updates can be harder because storage segments must be re-sorted or rebuilt.
 
-Đây là ví dụ rõ ràng về việc biểu diễn phụ thuộc vào workload: cùng một đồ thị logic, nhưng yêu cầu truy vấn và cập nhật khác nhau có thể dẫn đến cách lưu khác nhau.
+This clearly illustrates workload-driven representation: the same logical graph can warrant different storage layouts depending on query and update demands.
 
-## 8. Dấu hiệu cho thấy đã đến lúc đổi cách biểu diễn
+## 8. Signs It Is Time to Change Representation
 
-Không nên đổi cấu trúc chỉ vì có một lựa chọn khác nghe có vẻ tối ưu hơn. Hãy tìm các dấu hiệu có thể đo hoặc quan sát được:
+Do not change structures simply because an alternative sounds more optimal. Look for measurable or observable signs:
 
-- **Một thao tác chiếm phần lớn thời gian:** ví dụ, phần lớn thời gian nằm trong tìm kiếm tuyến tính hoặc duyệt nhiều nút rời rạc.
-- **Kích thước dữ liệu đã vượt giả định ban đầu:** cấu trúc phù hợp với vài trăm phần tử nhưng không còn phù hợp với hàng triệu phần tử.
-- **Bộ nhớ vượt ngân sách:** overhead của con trỏ, object header, bucket dự phòng hoặc bản sao tạm chiếm phần đáng kể.
-- **Tỷ lệ thao tác đã thay đổi:** hệ thống từ đọc nhiều chuyển sang ghi nhiều, hoặc bắt đầu cần truy vấn theo khoảng.
-- **Chi phí đuôi quá cao:** độ trễ trung vị tốt nhưng p95/p99 vượt yêu cầu do resize, cấp phát, compaction hoặc các trường hợp xấu.
-- **Cấu trúc phụ trợ ngày càng phức tạp:** nhiều cache, chỉ mục và bản sao được thêm vào chỉ để bù cho cách biểu diễn ban đầu.
-- **Bất biến khó giữ:** nhiều đoạn mã phải đồng bộ dữ liệu giữa các cấu trúc song song, làm tăng nguy cơ sai lệch.
+- **One operation dominates runtime:** for example, most time is spent in linear search or traversing scattered nodes.
+- **Data scale has outgrown initial assumptions:** a structure suited for hundreds of items no longer scales to millions.
+- **Memory exceeds budget:** pointer overhead, object headers, spare buckets, or temporary copies consume a large share.
+- **Operation ratios shifted:** the system moved from read-heavy to write-heavy, or began requiring range queries.
+- **Tail costs are too high:** median latency looks fine, yet p95/p99 violate targets due to resizes, allocations, compaction, or worst cases.
+- **Auxiliary structures grow overly complex:** extra caches, indexes, and copies are bolted on just to compensate for the original representation.
+- **Invariants become hard to maintain:** multiple code paths must synchronize parallel structures, raising bug risk.
 
-Một dấu hiệu đơn lẻ chưa đủ để kết luận. Ví dụ, thời gian tăng có thể do I/O, mạng, khóa tranh chấp hoặc thuật toán khác chứ không phải cấu trúc dữ liệu. Cần xác định chi phí nằm ở đâu trước khi thay đổi.
+A single symptom is insufficient proof. Rising latency might stem from I/O, networking, lock contention, or another algorithm rather than the data structure. Pinpoint where the cost lies before changing.
 
-## 9. Đo đúng trước khi tối ưu
+## 9. Measure Properly Before Optimizing
 
-Một benchmark có ích phải đại diện cho cách chương trình được sử dụng.
+A useful benchmark must represent how the program is actually used.
 
-### 9.1. Dùng dữ liệu đại diện
+### 9.1. Use Representative Data
 
-Kích thước, phân bố và mẫu truy cập cần gần với môi trường thực. Nếu bảng băm được thử trên khóa phân bố đều nhưng production có nhiều khóa tập trung, kết quả có thể không phản ánh hiệu năng thật. Nếu đồ thị thử nghiệm dày nhưng dữ liệu thực tế rất thưa, phép so sánh ma trận và danh sách kề sẽ sai lệch.
+Size, distribution, and access patterns should match production. Testing a hash table on uniformly distributed keys when production sees skewed keys will misrepresent real performance. Comparing matrix and list representations on dense test graphs when real graphs are sparse will skew results.
 
-### 9.2. Đo nhiều chỉ số
+### 9.2. Measure Multiple Metrics
 
-Tùy mục tiêu, nên theo dõi:
+Depending on goals, track:
 
-- Thời gian trung vị, p95 và p99.
-- Thông lượng, số thao tác mỗi giây.
-- Bộ nhớ đỉnh và bộ nhớ trung bình.
-- Số lần cấp phát, giải phóng và resize.
-- Số cache miss hoặc chỉ số phần cứng có thể đo.
-- Số lần đọc/ghi I/O nếu dữ liệu nằm ngoài RAM.
-- Mức sử dụng CPU và thời gian chờ khóa.
+- Median, p95, and p99 latency.
+- Throughput, operations per second.
+- Peak and average memory.
+- Allocation, deallocation, and resize counts.
+- Cache misses or measurable hardware counters.
+- I/O read/write counts if data exceeds RAM.
+- CPU utilization and lock wait time.
 
-Một cấu trúc có thể giảm thời gian trung bình nhưng tăng p99 hoặc bộ nhớ đỉnh. Nếu mục tiêu là đáp ứng thời hạn, các giá trị đuôi có thể quan trọng hơn trung bình.
+A structure may lower mean time while raising p99 or peak memory. If the goal is meeting deadlines, tail values can matter more than averages.
 
-### 9.3. So sánh công bằng
+### 9.3. Compare Fairly
 
-Khi so sánh hai cách biểu diễn, giữ nguyên dữ liệu, thao tác, môi trường chạy và điều kiện đo. Chạy đủ lần để giảm ảnh hưởng của nhiễu hệ thống. Tách thời gian khởi tạo khỏi thời gian thao tác nếu ứng dụng thực tế có vòng đời dài; nếu chương trình chạy một lần rồi thoát, chi phí khởi tạo lại là một phần của workload.
+When comparing two representations, keep data, operations, runtime environment, and measurement conditions identical. Run enough iterations to reduce system noise. Separate initialization time from operation time if the real application is long-lived; if the program runs once and exits, initialization is part of the workload.
 
-Không nên kết luận từ một lần chạy duy nhất hoặc một microbenchmark quá nhỏ. Benchmark vi mô hữu ích để tìm hiểu một thao tác, nhưng cần xác nhận kết quả trong ứng dụng hoàn chỉnh.
+Do not conclude from a single run or an overly tiny microbenchmark. Microbenchmarks help understand individual operations, yet results must be confirmed inside the full application.
 
-## 10. Đổi biểu diễn mà không làm hỏng hành vi
+## 10. Changing Representation Without Breaking Behavior
 
-Khi bằng chứng cho thấy cần đổi, hãy tiến hành theo từng bước có thể kiểm tra.
+Once evidence shows a change is needed, proceed in verifiable steps.
 
-1. **Ghi lại hành vi hiện tại:** xác định thứ tự, quy tắc trùng lặp, cách xử lý khóa không tồn tại và các bảo đảm về tham chiếu.
-2. **Đặt mục tiêu đo được:** ví dụ giảm thời gian tra cứu p95 30%, giảm bộ nhớ 20%, hoặc xử lý một kích thước dữ liệu cụ thể trong ngân sách.
-3. **Tạo một lớp truy cập ổn định:** để phần còn lại của chương trình gọi các thao tác như insert, find, erase, iterate thay vì phụ thuộc trực tiếp vào con trỏ hoặc layout nội bộ.
-4. **Thay biểu diễn bên trong:** giữ nguyên hành vi quan sát được nếu yêu cầu không đổi.
-5. **Kiểm tra bất biến:** sau mỗi thao tác, dữ liệu phải thỏa điều kiện về thứ tự, duy nhất, liên kết hoặc heap property tương ứng.
-6. **So sánh kết quả và hiệu năng:** xác nhận cả tính đúng đắn lẫn mục tiêu hiệu năng.
-7. **Theo dõi sau triển khai:** workload thực có thể khác benchmark; tiếp tục quan sát và sẵn sàng điều chỉnh.
+1. **Document current behavior:** specify ordering, duplicate rules, missing-key handling, and reference guarantees.
+2. **Set measurable targets:** e.g., reduce p95 lookup latency by 30%, cut memory by 20%, or handle a target dataset size within budget.
+3. **Establish a stable access layer:** have the rest of the program call operations like `insert`, `find`, `erase`, `iterate` instead of coupling directly to pointers or internal layout.
+4. **Swap the internal representation:** keep observable behavior identical unless requirements changed.
+5. **Verify invariants:** after every operation, data must satisfy ordering, uniqueness, link, or heap conditions.
+6. **Compare outputs and performance:** confirm both correctness and performance targets.
+7. **Monitor after rollout:** production workloads can differ from benchmarks; keep observing and stay ready to adjust.
 
-Ví dụ, khi thay danh sách liên kết bằng mảng động, một iterator hoặc con trỏ đến phần tử có thể bị vô hiệu hóa sau khi resize. API nên làm rõ quy tắc tham chiếu, hoặc dùng chỉ số/handle ổn định hơn nếu các thành phần khác cần giữ vị trí lâu dài.
+For instance, replacing a linked list with a dynamic array can invalidate element iterators or pointers on resize. The API should clarify reference rules or adopt more stable indices/handles if other components hold long-lived references.
 
-Nếu cần chuyển dữ liệu đang chạy, có thể phải xây dựng biểu diễn mới song song, sao chép dữ liệu, đồng bộ các cập nhật phát sinh trong lúc chuyển, rồi chuyển điểm truy cập sang cấu trúc mới. Đây là bài toán riêng về nhất quán và đồng thời; không nên giả định chỉ cần copy một lần là đủ khi có writer đang hoạt động.
+If live data must be migrated while running, you may have to build the new representation in parallel, copy data, synchronize concurrent updates during migration, and cut over access to the new structure. That is a dedicated consistency and concurrency problem; never assume a single copy suffices when active writers exist.
 
-## 11. Ngưỡng chuyển đổi và tránh dao động
+## 11. Switching Thresholds and Avoiding Oscillation
 
-Một số hệ thống chọn biểu diễn dựa trên kích thước hoặc mật độ dữ liệu. Ví dụ, một tập hợp nhỏ có thể dùng mảng tuyến tính vì tiết kiệm bộ nhớ và duyệt nhanh; khi số phần tử tăng, nó chuyển sang bảng băm hoặc cây.
+Some systems choose representations based on data size or density. For example, a small set can use a linear array to save memory and scan quickly; as element count grows, it switches to a hash table or tree.
 
-Nếu ngưỡng chuyển đổi quá sát nhau, hệ thống có thể liên tục đổi qua đổi lại khi kích thước dao động. Việc chuyển đổi có chi phí sao chép, cấp phát và giải phóng. Có thể dùng **hysteresis**: đặt ngưỡng chuyển sang cấu trúc lớn cao hơn ngưỡng chuyển ngược lại.
+If switching thresholds sit too close together, the system can thrash back and forth when size fluctuates. Switching incurs copying, allocation, and deallocation costs. You can use **hysteresis**: set the threshold for upgrading to the larger structure higher than the threshold for downgrading.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-n < 64       -> lưu bằng mảng nhỏ
-n >= 96      -> chuyển sang bảng băm
-n <= 48      -> có thể chuyển về mảng nhỏ
-48 < n < 96  -> giữ biểu diễn hiện tại
+n < 64       -> store as small array
+n >= 96      -> switch to hash table
+n <= 48      -> may switch back to small array
+48 < n < 96  -> keep current representation
 ~~~
 
-Các con số chỉ để minh họa. Ngưỡng thực tế phải được đo trên workload và nền tảng mục tiêu. Khoảng hysteresis giúp tránh đổi cấu trúc liên tục khi n dao động quanh một mốc.
+Numbers are illustrative only. Actual thresholds must be measured on the target workload and platform. The hysteresis band prevents thrashing when `n` oscillates around a single cutoff.
 
-Ngoài kích thước, quyết định có thể dựa trên mật độ đồ thị, tỷ lệ cập nhật, số lần truy vấn hoặc ngân sách bộ nhớ. Hãy bảo đảm quá trình chuyển đổi giữ nguyên dữ liệu và các bất biến.
+Beyond size, decisions can rely on graph density, update ratio, query count, or memory budget. Ensure transitions preserve data and invariants.
 
-## 12. Bảng câu hỏi trước khi thay đổi
+## 12. Pre-Change Questionnaire
 
-Trước khi đổi biểu diễn, hãy trả lời các câu hỏi sau:
+Before changing a representation, answer these questions:
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Determine |
 |---|---|
-| Thao tác nào chiếm nhiều thời gian nhất? | Tần suất và chi phí thực tế của từng thao tác |
-| Quy mô dữ liệu là bao nhiêu? | Kích thước thường gặp, cực đại và tốc độ tăng |
-| Dữ liệu có cần thứ tự không? | Duyệt có thứ tự, truy vấn khoảng, min/max |
-| Có cần địa chỉ ổn định không? | Con trỏ, iterator, handle và thời gian sống của tham chiếu |
-| Tỷ lệ đọc/ghi ra sao? | Workload thiên đọc, thiên ghi hay hỗn hợp |
-| Bộ nhớ có giới hạn nào? | Dữ liệu chính, overhead, cache và bộ nhớ đỉnh |
-| Độ trễ nào cần đạt? | Trung vị, p95, p99, thông lượng |
-| Chuyển đổi có an toàn không? | Cách sao chép, đồng bộ cập nhật và công bố cấu trúc mới |
-| Có thể quay lui không? | Khả năng phục hồi khi kết quả thực tế không đạt mục tiêu |
+| Which operation takes the most time? | Frequency and actual cost of each operation |
+| What is the data scale? | Typical size, peak size, and growth rate |
+| Does the data need ordering? | Ordered traversal, range queries, min/max |
+| Are stable addresses needed? | Pointers, iterators, handles, and reference lifetimes |
+| What is the read/write ratio? | Read-heavy, write-heavy, or mixed workload |
+| What memory limits exist? | Primary data, overhead, caches, and peak memory |
+| What latency must be met? | Median, p95, p99, throughput |
+| Is migration safe? | Copying, synchronizing updates, and publishing the new structure |
+| Is rollback possible? | Ability to revert if real-world results miss targets |
 
-Nếu chưa trả lời được câu hỏi về nút thắt, hãy đo thêm trước khi viết một cơ chế tối ưu mới. Nếu đã có bằng chứng rõ ràng, hãy chọn thay đổi nhỏ nhất có thể giải quyết nguyên nhân và kiểm tra lại các bất biến.
+If bottleneck questions cannot yet be answered, measure further before writing a new optimization. Once evidence is clear, pick the smallest change addressing the root cause and re-verify invariants.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao tối ưu hóa trước khi biết workload có thể làm chương trình phức tạp hơn mà không nhanh hơn?
-2. Big-O giúp ích gì và bỏ sót những yếu tố hiệu năng nào?
-3. Vì sao duyệt mảng liên tục có thể nhanh hơn duyệt danh sách liên kết dù cả hai đều O(n)?
-4. Khi nào bảng băm phù hợp hơn cây tìm kiếm cân bằng, và khi nào điều ngược lại đúng?
-5. Vì sao danh sách kề thường tiết kiệm bộ nhớ hơn ma trận kề trên đồ thị thưa?
-6. Hãy nêu ba dấu hiệu đo được cho thấy một cấu trúc dữ liệu hiện tại không còn phù hợp.
-7. Vì sao benchmark cần dữ liệu và mẫu truy cập đại diện?
-8. Khi thay mảng động bằng cấu trúc khác, những tham chiếu hoặc iterator nào có thể bị ảnh hưởng?
-9. Hysteresis giúp tránh vấn đề gì khi tự động đổi biểu diễn?
-10. Làm thế nào để chứng minh thay đổi vừa cải thiện hiệu năng vừa giữ nguyên hành vi?
+1. Why can optimizing before knowing the workload make a program more complex without making it faster?
+2. What does Big-O help with, and which performance factors does it omit?
+3. Why can traversing a contiguous array outperform traversing a linked list even though both are O(n)?
+4. When does a hash table fit better than a balanced search tree, and when is the reverse true?
+5. Why do adjacency lists typically save memory over adjacency matrices on sparse graphs?
+6. Name three measurable signs that a current data structure is no longer suitable.
+7. Why do benchmarks require representative data and access patterns?
+8. When replacing a dynamic array with another structure, which references or iterators may be affected?
+9. What problem does hysteresis prevent when switching representations automatically?
+10. How can you prove a change both improves performance and preserves behavior?
 
-Khi thiết kế cấu trúc dữ liệu, hãy bắt đầu từ thao tác và bất biến, dùng độ phức tạp để sàng lọc, rồi đo trên workload đại diện. Đổi cách biểu diễn khi dữ liệu cho thấy chi phí hiện tại không còn phù hợp với mục tiêu. Quy trình đó giúp cân bằng hiệu năng, bộ nhớ, độ rõ ràng và khả năng bảo trì của chương trình.
+When designing data structures, start from operations and invariants, use complexity to screen options, and measure on representative workloads. Change representation when data demonstrates current costs no longer fit goals. This process balances performance, memory, clarity, and maintainability.

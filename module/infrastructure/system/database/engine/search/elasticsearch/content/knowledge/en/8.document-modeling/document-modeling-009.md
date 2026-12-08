@@ -1,49 +1,49 @@
-# Routing theo miền dữ liệu và nguy cơ phân bố lệch trong Elasticsearch
+# Domain-Based Routing and Data Skew Risks in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta học cách lập chỉ mục, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu hiệu năng, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Những khả năng đó đều phụ thuộc vào cách document được **phân bổ giữa các primary shard**.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we learn indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, shard management, performance optimization, security, backup, and Java/Spring Data Elasticsearch integration. All of those capabilities depend on how documents are **distributed across primary shards**.
 
-Bài thuộc chương **Mô hình tài liệu** và tập trung vào **routing theo miền dữ liệu và nguy cơ phân bố lệch**. Một hệ thống đa khách hàng (*multi-tenant*) có thể lựa chọn đưa các document thuộc cùng khách hàng đến một shard để truy vấn nhanh hơn. Nhưng khi một khách hàng trở nên quá lớn hoặc quá hoạt động, shard đó có thể thành điểm nghẽn, dù cluster vẫn có nhiều node nhàn rỗi.
+This lesson belongs to the **Document Modeling** chapter and focuses on **domain-based routing and skew risks**. A multi-tenant system may choose to route all documents belonging to the same customer to a single shard for faster querying. However, when one customer becomes overwhelmingly large or active, that shard turns into a bottleneck even while other nodes in the cluster sit idle.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **routing mặc định theo `_id`** và **custom routing** theo tenant, organization, account hoặc miền nghiệp vụ.
-2. Biết routing được dùng khi **index, get, update, delete, search**; không nhầm routing với filter hoặc cơ chế phân quyền.
-3. Chỉ ra lợi ích của routing có chủ đích đối với phạm vi truy vấn, cache và phân bố tác vụ.
-4. Phân tích **data skew**, **hot shard** và hậu quả của một khóa routing có lưu lượng quá lớn.
-5. So sánh các giải pháp: giữ routing mặc định, routing theo tenant, **partitioned routing**, tách index cho tenant lớn, hoặc phân chia theo thời gian.
-6. Dùng REST API để thiết kế index, gửi document, tìm kiếm đúng routing và quan sát phân bố shard.
-7. Lập kế hoạch thay đổi routing an toàn khi cần reindex, di chuyển alias và đồng bộ dữ liệu từ Java/Spring Boot.
+1. Explain the difference between **default routing by `_id`** and **custom routing** by tenant, organization, account, or business domain.
+2. Understand how routing is used during **index, get, update, delete, and search**, without confusing routing with filters or access control.
+3. Identify the benefits of deliberate routing for query scope, caching, and workload locality.
+4. Analyze **data skew**, **hot shards**, and the impact of an overloaded routing key.
+5. Compare approaches: keeping default routing, tenant routing, **partitioned routing**, dedicated indices for mega-tenants, or time-based splitting.
+6. Use the REST API to design indices, send documents, search with proper routing, and inspect shard distribution.
+7. Plan safe routing changes involving reindexing, alias swaps, and data sync from Java/Spring Boot.
 
-> **Nguyên tắc:** Routing là một quyết định về **vị trí lưu document và phạm vi truy vấn**. Chọn routing theo miền nghiệp vụ có thể làm truy vấn hiệu quả hơn, nhưng phải kiểm tra tính cân bằng về **kích thước dữ liệu**, **số lần ghi** và **tải tìm kiếm**.
+> **Principle:** Routing is a decision about **document storage placement and query scope**. Domain-based routing can make queries more efficient, yet you must verify balance across **data size**, **write rates**, and **search load**.
 
-## 2. Routing nằm ở đâu trong mô hình document?
+## 2. Where Does Routing Sit in the Document Model?
 
-Một **index** Elasticsearch chứa một hoặc nhiều **primary shard**; mỗi primary có thể có các **replica shard** tương ứng. Khi một document được ghi, hệ thống xác định **một primary shard logic** chịu trách nhiệm chứa document đó. Các replica giữ bản sao tương ứng để hỗ trợ tính sẵn sàng và năng lực phục vụ đọc.
+An Elasticsearch **index** contains one or more **primary shards**; each primary can have corresponding **replica shards**. When a document is written, the system picks **one logical primary shard** responsible for holding it. Replicas maintain copies for high availability and read throughput.
 
-Khái niệm trọng tâm:
+Core concepts:
 
-| Thành phần | Vai trò | Cần phân biệt |
+| Component | Role | Distinction |
 |---|---|---|
-| `_id` | Định danh document trong ngữ cảnh index/routing | Không nhất thiết là khóa routing khi đã dùng custom routing |
-| `_routing` | Giá trị để xác định shard logic sẽ chứa document | Là metadata định tuyến, không phải ràng buộc phân quyền |
-| `number_of_shards` | Số primary shard của index | Không trực tiếp bằng số tenant hoặc số node |
-| Primary shard | Đơn vị giữ một tập con document | Thường gồm nhiều tenant nếu nhiều routing key cùng ánh xạ vào một shard |
-| Replica shard | Bản sao của primary tương ứng | Không chia nhỏ tải **ghi** của primary thành nhiều primary mới |
-| Search routing | Thu hẹp tập shard được search | Không tương đương `term` filter để kiểm tra nội dung hay quyền truy cập |
-| Shard allocation | Đặt primary và replica copy trên data node | Chọn node vật lý khác với quyết định document thuộc shard ID nào |
+| `_id` | Document identifier within an index/routing context | Not necessarily the routing key when custom routing is used |
+| `_routing` | Value used to determine the logical shard holding a document | Routing metadata, not an access-control constraint |
+| `number_of_shards` | Number of primary shards in the index | Not directly equal to tenant count or node count |
+| Primary shard | Unit storing a subset of documents | Often holds multiple tenants if multiple routing keys map to the same shard |
+| Replica shard | Copy of its primary shard | Does not split a primary's **write** load into multiple primaries |
+| Search routing | Narrows the set of shards queried | Not equivalent to a `term` filter checking content or permissions |
+| Shard allocation | Places primary and replica copies onto data nodes | Choosing physical nodes differs from deciding a document's shard ID |
 
-Trong kiến trúc phân tán, routing thường trải qua hai bước khái niệm:
+In a distributed architecture, routing conceptually proceeds in two steps:
 
-1. Từ giá trị routing xác định **shard ID** bằng thuật toán băm và các tham số routing của index.
-2. Từ shard ID, cluster xác định **node hiện đang giữ** primary/replica phù hợp để phục vụ request.
+1. From the routing value, compute the **shard ID** using a hash function and index routing parameters.
+2. From the shard ID, the cluster locates the **node currently holding** an appropriate primary or replica copy to serve the request.
 
-Do đó, **routing quyết định shard logic**, còn **allocation quyết định vị trí shard copy trên node**. Chuyển một shard từ Node A sang Node B không đồng nghĩa đổi routing của document. Thêm data node cũng không tự thay đổi số primary shard hoặc phân phối lại document giữa các primary đã tồn tại.
+Thus, **routing determines the logical shard**, while **allocation determines where shard copies sit on physical nodes**. Moving a shard from Node A to Node B does not change document routing. Adding data nodes also does not automatically change primary shard counts or redistribute existing documents across primaries.
 
-## 3. Routing mặc định theo `_id`
+## 3. Default Routing by `_id`
 
-Nếu ứng dụng không gửi custom routing, Elasticsearch thường dùng giá trị `_id` làm routing. Ví dụ:
+When an application omits custom routing, Elasticsearch defaults to using `_id` for routing. Example:
 
 ```http
 PUT /product-events/_doc/e-1001
@@ -54,20 +54,20 @@ PUT /product-events/_doc/e-1001
 }
 ```
 
-Document có `_id=e-1001` được ánh xạ đến một primary shard dựa trên routing mặc định. Document khác có ID `e-1002` có thể đến shard khác dù cùng `tenant_id=tenant-a`.
+Document `_id=e-1001` maps to one primary shard via default routing. Another document `e-1002` can land on a different shard even with the same `tenant_id=tenant-a`.
 
-**Tính chất:**
+**Characteristics:**
 
-- Dễ sử dụng; Get/Update/Delete theo ID thường không cần truyền custom routing.
-- Với ID có phân bố băm tốt, dữ liệu của một tenant có thể được trải ra nhiều primary.
-- Search theo tenant cần quét **các shard liên quan đến index**, trừ khi có cơ chế định tuyến bổ sung có cơ sở.
-- Vì tenant có document ở nhiều shard, một query theo `tenant_id` không thể mặc nhiên chỉ gửi đến một shard.
+- Easy to use; Get/Update/Delete by ID do not require passing custom routing.
+- With well-distributed IDs, one tenant's data spreads evenly across primaries.
+- Searching for a single tenant must scan **all relevant shards of the index**, unless justified supplementary routing exists.
+- Because a tenant's documents reside across many shards, a `tenant_id` query cannot automatically hit just one shard.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
-    T["Tenant A có nhiều event ID"] --> E1["event-1001"]
+    T["Tenant A has many event IDs"] --> E1["event-1001"]
     T --> E2["event-1002"]
     T --> E3["event-1003"]
     E1 --> S0["Primary shard 0"]
@@ -75,25 +75,25 @@ flowchart LR
     E3 --> S1["Primary shard 1"]
 ```
 
-Đường đi là minh họa. Giá trị shard thực tế phụ thuộc hàm hash và cấu hình index; không thể suy shard ID chính xác chỉ từ sơ đồ.
+Paths are illustrative. Actual shard assignment depends on the hash function and index configuration; never deduce exact shard IDs solely from a diagram.
 
-### 3.1. Routing không có nghĩa dữ liệu được xếp theo từ khóa
+### 3.1. Routing Does Not Partition Data by Keywords
 
-Với full-text search, analyzer và inverted index quyết định cách từ khóa được lập chỉ mục bên **trong từng shard**. Routing **không phân phối document theo mức liên quan của văn bản**. Một index chứa `name:text`, `category:keyword` và `tenant_id:keyword` vẫn có thể dùng các kiểu query như `match`, `term`, `range`, aggregation hoặc vector search như thông thường.
+For full-text search, analyzers and inverted indices determine how terms are indexed **inside each shard**. Routing **does not group documents by text relevance**. An index with `name:text`, `category:keyword`, and `tenant_id:keyword` still supports `match`, `term`, `range`, aggregations, and vector search as usual.
 
-Routing thay đổi **shard nào cần tham gia xử lý**, chứ không tự làm BM25 chính xác hơn, sửa analyzer tiếng Việt hay tạo bảo đảm rằng mọi kết quả trả về đều thuộc đúng người dùng.
+Routing alters **which shards participate in execution**; it does not make BM25 more accurate, fix Vietnamese analyzers, or guarantee that every returned hit belongs to the right user.
 
-## 4. Custom routing theo tenant hoặc miền dữ liệu
+## 4. Custom Routing by Tenant or Business Domain
 
-Trong một hệ thống SaaS có nhiều tổ chức, một ứng dụng có thể chọn:
+In a multi-organization SaaS platform, an application might choose:
 
 ```text
 routing = tenant_id
 ```
 
-Khi đó, mọi document cùng `tenant_id` và cùng giá trị routing được định tuyến đến **cùng một primary shard** trong một index không cấu hình partitioned routing. Những tenant khác vẫn có thể trùng shard do các giá trị routing khác nhau băm đến cùng shard ID.
+Then every document with the same `tenant_id` and routing value is directed to **the same primary shard** in a standard index (without partitioned routing). Other tenants can still land on that shard if their routing keys hash to the same shard ID.
 
-Ví dụ request:
+Example request:
 
 ```http
 PUT /tenant-events-v1/_doc/event-a-001?routing=tenant-a
@@ -101,16 +101,16 @@ PUT /tenant-events-v1/_doc/event-a-001?routing=tenant-a
   "event_id": "event-a-001",
   "tenant_id": "tenant-a",
   "event_type": "purchase",
-  "message": "Đặt mua tai nghe",
+  "message": "Purchased headphones",
   "created_at": "2026-11-29T09:00:00Z"
 }
 ```
 
-Có thể làm tương tự với các miền nghiệp vụ như `organization_id`, `account_id`, `store_id`, `project_id` hoặc `customer_group_id` nếu các truy vấn và vòng đời dữ liệu thực sự thường xuyên gắn với miền đó.
+The same pattern applies to business domains like `organization_id`, `account_id`, `store_id`, `project_id`, or `customer_group_id` whenever queries and lifecycles genuinely center on that domain.
 
-### 4.1. Tại sao co-location theo miền dữ liệu có ích?
+### 4.1. Why Can Domain Co-Location Help?
 
-Giả sử phần lớn request tìm sự kiện chỉ của một tenant:
+Suppose most requests fetch events for a single tenant:
 
 ```http
 GET /tenant-events-v1/_search?routing=tenant-a
@@ -123,117 +123,117 @@ GET /tenant-events-v1/_search?routing=tenant-a
 }
 ```
 
-Nếu index dùng custom routing thông thường, Elasticsearch có thể gửi truy vấn này đến **shard group chứa routing `tenant-a`** thay vì mọi shard group của index. Lợi ích tiềm năng:
+With standard custom routing, Elasticsearch routes this query to **the shard group holding `tenant-a`** instead of every shard group in the index. Potential benefits:
 
-- Giảm số shard phải thực thi mỗi request, từ đó giảm một phần **fan-out và chi phí điều phối**.
-- Cho phép những shard khác tránh một số công việc không liên quan đến tenant.
-- Có thể cải thiện độ trễ và sử dụng cache khi workload theo tenant phù hợp.
-- Thuận lợi khi toàn bộ truy vấn thường tập trung vào một miền dữ liệu.
+- Fewer shards execute each request, reducing **fan-out and coordination overhead**.
+- Other shards skip work unrelated to that tenant.
+- Can improve latency and cache locality when workloads are tenant-scoped.
+- Useful when nearly all queries target one domain slice.
 
-Tuy nhiên, một shard group vẫn có primary và replica; Elasticsearch thường chọn **một shard copy** phù hợp cho mỗi shard group trong request, không bắt buộc truy vấn mọi replica.
+Still, a shard group comprises a primary and replicas; Elasticsearch picks **one eligible shard copy** per shard group for the request rather than querying every replica.
 
-### 4.2. Routing khác filter như thế nào?
+### 4.2. How Routing Differs from Filtering
 
-Đây là khác biệt quan trọng nhất khi triển khai:
+This is the most critical distinction in practice:
 
-| Khía cạnh | `routing=tenant-a` | `term tenant_id: tenant-a` |
+| Aspect | `routing=tenant-a` | `term tenant_id: tenant-a` |
 |---|---|---|
-| Mục tiêu | Chọn shard cần truy vấn | Chọn document thỏa điều kiện |
-| Dựa trên | Metadata routing đã dùng khi index | Trường được lập chỉ mục trong document |
-| Nếu thiếu | Có thể tìm trên nhiều shard hơn | Có thể trả document của tenant khác nếu quyền/filter không được bảo vệ |
-| Nếu routing sai | Có thể bỏ sót document cần tìm | Có thể không có hit hoặc lọc đúng theo dữ liệu, tùy truy vấn |
-| Là kiểm soát truy cập? | **Không** | **Không đủ** nếu chỉ tin filter do client truyền |
-| Có thể kết hợp? | **Có, thường nên** | **Có, cùng với kiểm soát quyền server-side** |
+| Purpose | Selects which shards to query | Selects which documents match |
+| Based on | Routing metadata supplied at index time | Indexed field inside the document |
+| If omitted | Searches more shards | Can leak other tenants' docs if permissions/filters aren't enforced |
+| If wrong routing | Can miss matching documents | Returns zero hits or filters accurately, depending on query |
+| Is it access control? | **No** | **Insufficient** if trusting client-supplied filters |
+| Can they be combined? | **Yes, usually recommended** | **Yes, paired with server-side authorization** |
 
-**Routing là tối ưu hóa vị trí truy vấn, không phải bảo mật.** Không cho client tự chọn một `tenant_id` hay routing key tùy ý rồi coi đó là bằng chứng có quyền đọc. Ứng dụng phải lấy tenant từ danh tính đã xác thực và áp dụng kiểm soát truy cập trên backend. Nếu dùng các tính năng phân quyền cấp document/field của Elasticsearch, phải cấu hình theo chính sách tương ứng; routing đơn thuần không thay thế các cơ chế đó.
+**Routing is a query-locality optimization, not security.** Never allow clients to supply an arbitrary `tenant_id` or routing key and treat it as authorization. Applications must derive the tenant from authenticated identity and enforce access checks on the backend. If using Elasticsearch document/field-level security, configure explicit policies; routing alone never replaces them.
 
-### 4.3. Vì sao custom routing có thể gây nguy hiểm khi chọn nhầm khóa?
+### 4.3. Why Custom Routing Is Dangerous with the Wrong Key
 
-Nếu lấy `routing=country_code` cho một hệ thống nhiều triệu document:
+Suppose you use `routing=country_code` in a system with millions of documents:
 
-- Chỉ có số lượng ít các giá trị như `VN`, `US`, `JP`.
-- Một quốc gia có thể chiếm phần lớn dữ liệu.
-- Mọi document của quốc gia đó cùng định tuyến đến một shard group.
-- Dù index có nhiều primary shard, một số primary có thể gần như không có dữ liệu hoặc hoạt động.
+- There are only a handful of values such as `VN`, `US`, `JP`.
+- One country may dominate the dataset.
+- Every document for that country routes to a single shard group.
+- Even with many primary shards, several primaries may sit nearly empty and idle.
 
-Nếu lấy `routing=tenant_id` cho 100.000 tenant có quy mô tương đối đồng đều thì phân bố **có thể** tốt hơn. Nhưng số lượng routing key cao **không bảo đảm cân bằng** khi có một tenant chiếm 80% lượt ghi hoặc dữ liệu.
+Using `routing=tenant_id` across 100,000 similarly sized tenants **may** distribute well. Yet high routing-key cardinality **does not guarantee balance** if a single tenant generates 80% of writes or data.
 
-Quyết định routing cần xem cả:
+Routing decisions must evaluate all five factors:
 
-1. **Cardinality**: số lượng routing key thực tế.
-2. **Distribution**: kích thước dữ liệu và traffic của từng key.
-3. **Query locality**: tỷ lệ request thực sự chỉ cần dữ liệu của một key.
-4. **Growth**: khả năng một tenant/miền trở thành quá lớn theo thời gian.
-5. **Lifecycle**: tenant có di chuyển, sáp nhập, đổi ID hoặc bị xóa không?
+1. **Cardinality**: actual number of distinct routing keys.
+2. **Distribution**: data size and traffic per key.
+3. **Query locality**: fraction of requests scoped to a single key.
+4. **Growth**: likelihood of one tenant/domain growing massive over time.
+5. **Lifecycle**: can tenants migrate, merge, change IDs, or be deleted?
 
-## 5. Data skew và hot shard
+## 5. Data Skew and Hot Shards
 
-**Data skew** nghĩa là dữ liệu hoặc khối lượng công việc không phân bố đều giữa các shard. Có thể lệch theo số document, tổng byte, tốc độ ghi, tần suất tìm kiếm, lượng tính toán cho aggregation hoặc áp lực tài nguyên.
+**Data skew** means data or workload is unevenly distributed across shards—by document count, total bytes, write rate, search frequency, aggregation compute, or resource pressure.
 
-**Hot shard** là shard nhận lượng công việc lớn đến mức tạo điểm nghẽn so với các shard còn lại. Shard nóng có thể xuất hiện ngay cả khi các shard tương đương về dung lượng.
+A **hot shard** is a shard receiving so much workload that it bottlenecks relative to sibling shards. A shard can run hot even when byte sizes look balanced.
 
-### 5.1. Ví dụ tenant lớn dồn vào một shard
+### 5.1. Example: One Mega-Tenant Filling a Single Shard
 
-Giả sử index có **4 primary shard** và **1 replica**; công việc đang phân bố như sau:
+Suppose an index has **4 primary shards** and **1 replica**, distributed as follows:
 
-| Primary shard | Dung lượng primary | Ghi mới/giây (minh họa) | Tải search tương đối |
+| Primary Shard | Primary Size | New Writes/sec (Illustrative) | Relative Search Load |
 |---|---:|---:|---:|
 | `p0` | 20 GiB | 100 | 10% |
 | `p1` | 22 GiB | 120 | 12% |
-| `p2` | 116 GiB | 1.500 | 65% |
+| `p2` | 116 GiB | 1,500 | 65% |
 | `p3` | 22 GiB | 130 | 13% |
-| **Tổng** | **180 GiB** | **1.850** | **100%** |
+| **Total** | **180 GiB** | **1,850** | **100%** |
 
-Nếu tenant lớn được định tuyến tới `p2`:
+When a mega-tenant routes to `p2`:
 
-- Primary `p2` phải xử lý phần lớn việc lập chỉ mục, update, tạo segment và merge.
-- Replica của `p2` cũng cần thực hiện công việc sao chép và hỗ trợ đọc.
-- Node đang giữ `p2` có thể chạm giới hạn CPU, I/O, heap hoặc queue sớm hơn các node khác.
-- Truy vấn theo tenant lớn có thể vẫn bị giới hạn bởi khả năng một shard group phục vụ một request.
-- Khi shard cần relocation/recovery, bản copy ~116 GiB có thể tốn nhiều thời gian và mạng hơn các shard ~20 GiB.
+- Primary `p2` absorbs most indexing, updates, segment creation, and merges.
+- `p2`'s replica also performs heavy replication and read work.
+- The node hosting `p2` hits CPU, I/O, heap, or queue limits earlier than peer nodes.
+- Single-tenant queries for that giant tenant remain bounded by how fast one shard group serves a request.
+- During shard relocation or recovery, copying ~116 GiB takes far longer and consumes more network bandwidth than ~20 GiB shards.
 
-**Dữ liệu lệch không chỉ do routing.** Dynamic mapping bùng nổ field, nested document nhiều, analyzer nặng, vector index, wildcard query hoặc aggregation phức tạp cũng có thể tạo shard nóng dù số document cân bằng.
+**Skew is not caused by routing alone.** Dynamic mapping explosion, massive nested documents, heavy analyzers, vector indices, wildcard queries, or complex aggregations can also create hot shards even with uniform document counts.
 
-### 5.2. Một chỉ số lệch tải dễ hiểu
+### 5.2. An Intuitive Skew Ratio
 
-Có thể dùng tỷ số minh họa:
+An illustrative metric:
 
 ```text
 skew_ratio_bytes = max(primary_shard_size) / avg(primary_shard_size)
 
-Với ví dụ:
+In the example:
 avg_size = 180 GiB / 4 = 45 GiB
-skew_ratio_bytes = 116 / 45 ≈ 2,58
+skew_ratio_bytes = 116 / 45 ≈ 2.58
 ```
 
-Tỷ số này cho thấy shard lớn nhất gấp khoảng 2,58 lần kích thước trung bình, nhưng **không phải ngưỡng cảnh báo chuẩn của Elasticsearch**. Nó cũng chưa nói lên tải ghi/tìm kiếm.
+This shows the largest shard is ~2.58× the average size, though it is **not a universal Elasticsearch alert threshold**, nor does it capture write or query skew.
 
-Một hệ thống tốt nên đo thêm:
+A well-instrumented system also tracks:
 
-- `max(write_ops_per_sec) / avg(write_ops_per_sec)` hoặc tỷ lệ ghi theo shard.
-- `max(search_time_per_shard)`, thời gian xử lý shard chậm nhất, P95/P99 của truy vấn.
-- Dung lượng đĩa và dung lượng trống từng node, disk watermark.
-- Thời gian refresh, merge, indexing, search, thread-pool rejection, mức CPU/heap và I/O.
-- Bất cân xứng theo tenant: `top tenant by document_count, bytes, write_rate, search_rate`.
+- `max(write_ops_per_sec) / avg(write_ops_per_sec)` or per-shard write share.
+- `max(search_time_per_shard)`, slowest-shard duration, and query P95/P99.
+- Disk usage and free disk per node, disk watermarks.
+- Refresh, merge, indexing, and search times; thread-pool rejections; CPU/heap and I/O.
+- Per-tenant asymmetry: `top tenant by document_count, bytes, write_rate, search_rate`.
 
-Chỉ số chuẩn nên được thiết kế theo SLO và phương pháp thu thập của hệ thống, không dựa vào một tỷ lệ lý thuyết duy nhất.
+Alert thresholds should reflect your own SLOs and telemetry collection rather than a single theoretical ratio.
 
-### 5.3. Vì sao thêm replica không sửa hot shard ghi?
+### 5.3. Why Adding Replicas Does Not Fix a Write Hot Shard
 
-Nếu một tenant có custom routing cố định, mọi ghi của tenant đó vẫn đến **primary shard được chọn**. Thêm replica:
+If a tenant uses fixed custom routing, all its writes still go through **its assigned primary shard**. Adding replicas:
 
-- Tạo thêm bản sao phục vụ tính sẵn sàng.
-- Có thể giúp chia tải **truy vấn đồng thời**, nếu node và cache có năng lực.
-- **Không biến một primary thành nhiều primary** để chia độc lập lượng ghi của cùng routing key.
-- Làm tăng chi phí sao chép, lưu trữ, network và công việc merge trên các bản sao.
+- Adds copies for availability.
+- Helps scale **concurrent read queries** if nodes and caches have headroom.
+- **Does not turn one primary into multiple primaries** to split writes for the same routing key.
+- Increases replication, storage, network, and merge work across all copies.
 
-Vì vậy, khi nghẽn vì **write hot spot** của một tenant, chỉ tăng `number_of_replicas` thường không giải quyết gốc rễ. Cần thay đổi thiết kế phân phối document hoặc xử lý ghi, đồng thời đo từng thành phần.
+Thus, for a **write hotspot** caused by one tenant, simply raising `number_of_replicas` rarely solves the root issue. You must redesign document distribution or write handling while measuring each component.
 
-## 6. Rủi ro đúng đắn dữ liệu khi sử dụng custom routing
+## 6. Data Correctness Risks When Using Custom Routing
 
-### 6.1. Get/Update/Delete phải dùng routing tương ứng
+### 6.1. Get/Update/Delete Must Supply Matching Routing
 
-Nếu index document với `routing=tenant-a`:
+If a document was indexed with `routing=tenant-a`:
 
 ```http
 PUT /tenant-events-v1/_doc/event-a-001?routing=tenant-a
@@ -244,7 +244,7 @@ PUT /tenant-events-v1/_doc/event-a-001?routing=tenant-a
 }
 ```
 
-Thì khi lấy, sửa hoặc xóa document, cần cung cấp **routing key phù hợp**:
+Then fetching, updating, or deleting it must supply the **matching routing key**:
 
 ```http
 GET /tenant-events-v1/_doc/event-a-001?routing=tenant-a
@@ -263,28 +263,28 @@ POST /tenant-events-v1/_update/event-a-001?routing=tenant-a
 DELETE /tenant-events-v1/_doc/event-a-001?routing=tenant-a
 ```
 
-Nếu truyền sai routing, request có thể tìm đến shard khác và **không tìm thấy document** hoặc gây ra hệ quả ngoài ý muốn tùy API/thao tác. Đây là lý do nên quy định routing ngay trong repository/service layer, tránh mỗi caller tự suy đoán.
+Passing the wrong routing checks a different shard and **fails to find the document** or produces unexpected behavior depending on the API. Centralize routing inside the repository/service layer so callers never guess.
 
-### 6.2. Có thể trùng `_id` logic khi routing khác nhau
+### 6.2. Logical `_id` Collisions Across Different Routing Keys
 
-Elasticsearch không bảo đảm **uniqueness toàn index của `_id` đối với mọi routing key** trong mọi cách sử dụng custom routing. Ví dụ cùng ID `invoice-001` nhưng được ghi với routing `tenant-a` và `tenant-b` có thể nằm ở **hai shard khác nhau**, tạo hai document có cùng `_id` tại hai shard.
+Elasticsearch does not guarantee **index-wide `_id` uniqueness across distinct routing keys** under custom routing. Writing `invoice-001` with `routing=tenant-a` and again with `routing=tenant-b` can place them on **two different shards**, creating two documents sharing `_id=invoice-001`.
 
-Điều này có thể là hành vi có chủ đích nếu ID chỉ duy nhất **bên trong tenant**, nhưng dễ gây lỗi nếu ứng dụng kỳ vọng `_id` là duy nhất toàn hệ thống.
+That might be intentional if IDs are unique only **within a tenant**, yet it causes subtle bugs if the application expects `_id` to be globally unique.
 
-Biện pháp:
+Safeguards:
 
-- Thiết kế `_id` **ổn định và duy nhất theo phạm vi nghiệp vụ**, ví dụ `tenant-a:invoice-001`.
-- Gửi routing key thống nhất trong mọi thao tác CRUD, Bulk và reindex.
-- Dùng ràng buộc duy nhất trong nguồn dữ liệu giao dịch nếu nghiệp vụ cần uniqueness mạnh.
-- Với entity có thể chuyển tenant, phải thiết kế quy trình xóa/ghi lại đúng routing, đồng bộ và xử lý xung đột.
+- Design **stable `_id`s unique within the business scope**, e.g., `tenant-a:invoice-001`.
+- Supply consistent routing keys across all CRUD, Bulk, and reindex paths.
+- Enforce uniqueness constraints in the transactional source if strong uniqueness is required.
+- For entities that can transfer between tenants, implement controlled delete/re-index, sync, and conflict handling.
 
-Không coi `op_type=create` với một `_id` đơn lẻ là ràng buộc duy nhất toàn index khi ứng dụng có thể dùng nhiều routing key khác nhau.
+Never treat `op_type=create` on a bare `_id` as an index-wide uniqueness guarantee when multiple routing keys exist.
 
-### 6.3. Field `tenant_id` và routing có thể lệch nhau
+### 6.3. `tenant_id` Field and Routing Can Drift Apart
 
-Elasticsearch không tự kiểm tra `_routing=tenant-a` có trùng `_source.tenant_id=tenant-a` hay không.
+Elasticsearch does not automatically verify whether `_routing=tenant-a` matches `_source.tenant_id=tenant-a`.
 
-Ví dụ sai logic:
+Logic bug example:
 
 ```http
 PUT /tenant-events-v1/_doc/event-002?routing=tenant-a
@@ -295,18 +295,18 @@ PUT /tenant-events-v1/_doc/event-002?routing=tenant-a
 }
 ```
 
-Document này đi theo routing `tenant-a` nhưng nội dung lại khai báo `tenant-b`. Truy vấn đúng filter tenant B nhưng sử dụng `routing=tenant-b` có thể **bỏ sót** nó.
+This document routes to `tenant-a`'s shard while its body declares `tenant-b`. A valid tenant B query passing `routing=tenant-b` will **miss** it.
 
-Do đó phải:
+Therefore:
 
-1. Lấy tenant/routing từ một nguồn đã xác thực và kiểm chứng.
-2. Kiểm tra ràng buộc giữa routing metadata và document body ở tầng ứng dụng/ingestion.
-3. Xử lý sự kiện sai tenant trước khi lập chỉ mục.
-4. Đo số lượng document không khớp quy ước khi thực hiện audit/reindex.
+1. Derive tenant and routing from one authenticated, verified source.
+2. Validate consistency between routing metadata and document body at ingestion.
+3. Quarantine or reject mismatched-tenant events before indexing.
+4. Count mismatched documents during audits and reindexes.
 
-### 6.4. Mapping yêu cầu routing bắt buộc
+### 6.4. Mapping Setting Requiring Routing
 
-Khi tất cả document của index phải dùng routing tùy biến, có thể cấu hình:
+When every document in an index must use custom routing, configure:
 
 ```json
 {
@@ -318,69 +318,69 @@ Khi tất cả document của index phải dùng routing tùy biến, có thể 
 }
 ```
 
-Cấu hình này giúp phát hiện thao tác ghi thiếu routing (thường thành lỗi kiểu `routing_missing_exception`), giảm nguy cơ một số document dùng mặc định theo ID.
+This catches writes missing a routing parameter (raising `routing_missing_exception`), preventing documents from silently falling back to ID-based routing.
 
-Tuy nhiên, nó **không xác thực quyền tenant** hoặc chứng minh body chứa đúng tenant. Ngoài ra, ứng dụng phải chuẩn hóa tất cả code paths: realtime Get, Update, Delete, Bulk, ingestion pipeline, reindex, test và các job dọn dữ liệu.
+However, it **does not verify tenant permissions** or check that the JSON body matches the routing value. You must still standardize every code path: realtime Get, Update, Delete, Bulk, ingest pipelines, reindex, tests, and cleanup jobs.
 
-## 7. Lựa chọn mô hình routing cho từng miền dữ liệu
+## 7. Choosing a Routing Strategy per Data Domain
 
-Không phải mọi hệ thống multi-tenant đều nên dùng `routing=tenant_id`. So sánh các chiến lược:
+Not every multi-tenant system should use `routing=tenant_id`. Compare strategies:
 
-| Chiến lược | Khi phù hợp | Lợi ích | Chi phí/rủi ro |
+| Strategy | Best Suited When | Benefits | Costs / Risks |
 |---|---|---|---|
-| Routing mặc định theo `_id` | Tenant có quy mô lớn hoặc truy vấn thường xuyên xuyên tenant | Phân bố dữ liệu theo ID, dễ CRUD | Truy vấn từng tenant phải search nhiều shard; phụ thuộc phân bố ID |
-| Custom routing theo `tenant_id` | Nhiều tenant vừa/nhỏ, truy vấn chủ yếu theo một tenant | Giảm fan-out cho query theo tenant, truy vấn có locality | Tenant lớn gây hot shard; routing phải nhất quán |
-| Custom routing theo khóa có độ phân tán cao hơn | Có thể tạo miền truy vấn nhỏ hơn, hoặc chia workload | Giảm tập trung vào một routing key | Truy vấn tenant tổng thể có thể cần nhiều routing key |
-| Partitioned routing | Tenant lớn hơn mức một shard có thể xử lý, nhưng vẫn cần giới hạn tập shard tìm kiếm | Một key có thể phân bố qua một **nhóm shard** | Fan-out tăng so với một shard; đòi hỏi cấu hình/thiết kế trước |
-| Index riêng cho tenant lớn | Ít tenant rất lớn, cần tùy chỉnh capacity và lifecycle | Cách ly tài nguyên/retention tương đối rõ | Quá nhiều index/shard nếu tách mọi tenant nhỏ |
-| Tách theo thời gian/data stream | Log/event, dữ liệu truy vấn theo thời gian, retention rõ | Rollover, quản lý dữ liệu tăng trưởng | Nhiều backing index và query xuyên thời gian; routing vẫn phải thiết kế |
+| Default routing by `_id` | Large tenants or frequent cross-tenant queries | Distributes documents by ID; simple CRUD | Single-tenant queries scan all shards; depends on ID distribution |
+| Custom routing by `tenant_id` | Many small/medium tenants; queries mostly single-tenant | Reduces single-tenant query fan-out; improves locality | Large tenants cause hot shards; routing must stay consistent |
+| Custom routing by a finer-grained key | Smaller query units exist or workload must split | Reduces concentration on a single key | Whole-tenant queries may need multiple routing keys |
+| Partitioned routing | A tenant exceeds one shard's capacity yet still benefits from bounded fan-out | Spreads one key across a **subset of shards** | Larger fan-out than one shard; must configure at index creation |
+| Dedicated index for large tenants | Few massive tenants needing custom capacity and lifecycles | Clear resource/retention boundaries | Too many indices/shards if applied to every tiny tenant |
+| Time-based splitting / data streams | Logs/events queried by time with clear retention | Rollover, bounded growth management | Multiple backing indices and cross-time queries; routing still matters |
 
-### 7.1. Hybrid: shared index cho phần lớn tenant, index riêng cho tenant rất lớn
+### 7.1. Hybrid: Shared Index for Most Tenants, Dedicated Index for Mega-Tenants
 
-Ví dụ 100.000 tenant, nhưng chỉ 20 tenant đặc biệt lớn:
+Suppose there are 100,000 tenants, of which only 20 are enormous:
 
-- Phần lớn tenant dùng **shared index** và routing theo tenant.
-- Các tenant lớn được chuyển sang index riêng hoặc nhóm index theo workload.
-- Ứng dụng có **tenant-to-index routing registry** để xác định index phù hợp khi CRUD/search.
-- Khi tenant tăng quy mô, dùng một quy trình reindex/catch-up/chuyển read-write target có kiểm soát.
+- Most tenants share a **shared index** with tenant routing.
+- Mega-tenants move to dedicated indices or workload-specific index groups.
+- The application consults a **tenant-to-index routing registry** on CRUD and search.
+- As a tenant outgrows the shared tier, run a controlled reindex, catch-up, and read/write target swap.
 
-Giải pháp này giúp hạn chế số shard quá lớn do tạo mỗi tenant một index, đồng thời tránh để tenant khổng lồ chiếm hầu hết một shared shard.
+This avoids spawning hundreds of thousands of tiny shards while keeping giant tenants from monopolizing shared shards.
 
-**Cần lưu ý:** tách index không tự bảo đảm cô lập tài nguyên mạnh nếu tất cả index cùng dùng data node; muốn có mức cách ly cao hơn có thể cần data tier/node placement hoặc cluster độc lập theo SLO.
+**Note:** separate indices alone do not guarantee strong resource isolation if all indices share the same data nodes; stronger isolation may require dedicated data tiers, node placement, or separate clusters per SLA.
 
-### 7.2. Routing theo khóa nhóm nhỏ hơn tenant
+### 7.2. Routing by a Sub-Tenant Grouping Key
 
-Nếu truy vấn thường ở phạm vi một **project** bên trong tenant, ứng dụng có thể dùng routing như:
+If queries usually stay within a single **project** inside a tenant, you might route by:
 
 ```text
 routing = tenant_id + ":" + project_id
 ```
 
-Khi đó event của các project khác nhau có thể trải sang nhiều shard. Nhưng truy vấn **toàn tenant** không còn giới hạn vào một shard đơn lẻ; muốn giới hạn fan-out phải biết danh sách routing keys liên quan hoặc truy vấn toàn index.
+Events from different projects spread across shards. However, **whole-tenant** queries are no longer confined to a single shard; to bound fan-out, you must supply the list of relevant routing keys or query the full index.
 
-Không nên thêm một giá trị ngẫu nhiên vào routing chỉ để làm đều dữ liệu nếu chức năng tìm kiếm không biết cách tìm đủ các phân vùng đó. Mọi thay đổi routing phải được đánh giá cùng các **đường truy vấn chủ đạo**.
+Never append a random suffix to routing just to spread data if search paths cannot enumerate all partitions. Every routing design must align with **dominant query paths**.
 
-## 8. Partitioned routing: chia một khóa routing lên nhiều shard
+## 8. Partitioned Routing: Spreading One Routing Key Across Multiple Shards
 
-Elasticsearch cung cấp cơ chế **partitioned routing** thông qua `index.routing_partition_size` khi tạo index. Thay vì ánh xạ mỗi routing key vào một primary shard, cơ chế này cho phép một routing key được phân bố trên **một tập con các primary shard**. Vị trí của document còn được phân biệt bởi `_id` theo cơ chế phân vùng.
+Elasticsearch supports **partitioned routing** via `index.routing_partition_size` at index creation. Instead of mapping each routing key to a single primary shard, it distributes a routing key across **a subset of primary shards**, using `_id` to pick a shard within that subset.
 
-Ví dụ khái niệm: một index có 8 primary và `routing_partition_size=2`. Khi đó tenant A có thể phân tán document trên một nhóm hai shard thay vì chỉ một shard.
+Conceptual example: an index has 8 primaries and `routing_partition_size=2`. Tenant A's documents spread across a two-shard subset rather than piling onto one shard.
 
-Để hình dung:
+Visualization:
 
 ```mermaid
 flowchart TD
-    A["Routing: tenant-a"] --> G["Nhóm shard của tenant A"]
+    A["Routing: tenant-a"] --> G["Tenant A shard subset"]
     G --> S2["Primary 2"]
     G --> S3["Primary 3"]
-    B["Routing: tenant-b"] --> H["Nhóm shard của tenant B"]
+    B["Routing: tenant-b"] --> H["Tenant B shard subset"]
     H --> S0["Primary 0"]
     H --> S6["Primary 6"]
 ```
 
-Sơ đồ chỉ minh họa **số shard trong nhóm**, không thể hiện kết quả hash thực tế. Các nhóm có thể chồng nhau; không có một shard riêng biệt được cấp phát cho mỗi tenant.
+The diagram illustrates **subset size**, not exact hash outputs. Subsets can overlap; tenants do not receive exclusive private shards.
 
-Cấu hình mẫu **khi tạo index mới**:
+Sample configuration **when creating a new index**:
 
 ```http
 PUT /tenant-events-partitioned-v1
@@ -404,21 +404,21 @@ PUT /tenant-events-partitioned-v1
 }
 ```
 
-Các điều kiện cần nhớ:
+Rules to remember:
 
-- `index.routing_partition_size` được đặt **lúc tạo index**; cấu hình phải tương thích số primary shard và các yêu cầu của phiên bản Elasticsearch.
-- Partitioned routing yêu cầu **routing bắt buộc** khi index document.
-- Một truy vấn `?routing=tenant-a` có thể cần gửi tới **nhóm shard** tương ứng (trong ví dụ là hai shard), nên lợi thế giảm fan-out nhỏ hơn so với custom routing một shard nhưng có khả năng phân tán tải tốt hơn.
-- Cần đánh giá những hạn chế của partitioned routing, bao gồm khả năng kết hợp với mapping kiểu `join` và mô hình parent-child; không tự giả định mọi thiết kế quan hệ document vẫn hoạt động như index thông thường.
-- Khả năng phân bố tải thực tế còn phụ thuộc ID document, hash, kích thước tenant, shard allocation và tài nguyên node.
+- `index.routing_partition_size` is set **at index creation** and must satisfy primary shard count and version constraints.
+- Partitioned routing makes **custom routing mandatory** at index time.
+- A `?routing=tenant-a` query hits **that subset of shards** (two shards in this example)—offering less fan-out reduction than single-shard routing, in exchange for better load spreading.
+- Evaluate compatibility restrictions, including interactions with `join` mappings and parent-child models; never assume every document relationship works identically to unpartitioned indices.
+- Actual load balance still depends on document IDs, hashing, tenant sizes, shard allocation, and node resources.
 
-**Không thể bật partitioned routing như một “công tắc” để tách những document đã được định tuyến và lập chỉ mục ở một thiết kế khác.** Khi thay routing policy hoặc kiểu index, thường cần index mới và reindex dữ liệu theo quy tắc mới.
+**You cannot flip partitioned routing on like a switch for already-indexed data.** Changing routing policies or index types generally requires a new index and reindexing under the new rules.
 
-## 9. Thực hành từ đầu với REST API
+## 9. End-to-End REST Lab
 
-Ví dụ này xây dựng một **shared index cho nhiều tenant** với custom routing thông thường; các request phù hợp khi chạy trong Kibana Dev Tools hoặc chuyển sang HTTP client. Đây là môi trường lab: cần quyền tạo index, ghi và đọc tương ứng.
+This walkthrough builds a **multi-tenant shared index** with standard custom routing; requests run in Kibana Dev Tools or any HTTP client. In a lab environment, ensure permissions to create, write, and read indices.
 
-### 9.1. Tạo index và yêu cầu routing bắt buộc
+### 9.1. Create the Index with Mandatory Routing
 
 ```http
 PUT /tenant-events-v1
@@ -444,11 +444,11 @@ PUT /tenant-events-v1
 }
 ```
 
-**Ý nghĩa:** một index có 4 primary, 1 replica trên mỗi primary (tổng 8 shard copy nếu được phân bổ đầy đủ). `_routing.required=true` giúp ngăn ghi document không kèm routing.
+**Meaning:** 4 primary shards with 1 replica each (8 total shard copies when fully allocated). `_routing.required=true` blocks writes lacking routing.
 
-Nếu lab chỉ có một data node, trạng thái có thể `yellow` do không thể đặt replica cùng node với primary; đây là trạng thái allocation, không làm thay đổi quy tắc routing.
+On a single-node lab cluster, health stays `yellow` because replicas cannot co-locate on the same node as primaries; that is an allocation state and does not affect routing rules.
 
-### 9.2. Ghi document của hai tenant
+### 9.2. Index Documents for Two Tenants
 
 ```http
 PUT /tenant-events-v1/_doc/tenant-a:event-001?routing=tenant-a&refresh=wait_for
@@ -456,7 +456,7 @@ PUT /tenant-events-v1/_doc/tenant-a:event-001?routing=tenant-a&refresh=wait_for
   "event_id": "event-001",
   "tenant_id": "tenant-a",
   "event_type": "purchase",
-  "message": "Mua tai nghe Bluetooth",
+  "message": "Purchased Bluetooth headphones",
   "amount_minor": 1590000,
   "created_at": "2026-11-29T09:00:00Z"
 }
@@ -468,7 +468,7 @@ PUT /tenant-events-v1/_doc/tenant-a:event-002?routing=tenant-a&refresh=wait_for
   "event_id": "event-002",
   "tenant_id": "tenant-a",
   "event_type": "search",
-  "message": "Tìm kiếm tai nghe chống ồn",
+  "message": "Searched noise-cancelling headphones",
   "amount_minor": 0,
   "created_at": "2026-11-29T09:05:00Z"
 }
@@ -480,15 +480,15 @@ PUT /tenant-events-v1/_doc/tenant-b:event-001?routing=tenant-b&refresh=wait_for
   "event_id": "event-001",
   "tenant_id": "tenant-b",
   "event_type": "purchase",
-  "message": "Mua bàn phím cơ",
+  "message": "Purchased mechanical keyboard",
   "amount_minor": 990000,
   "created_at": "2026-11-29T09:10:00Z"
 }
 ```
 
-Ở đây `_id` được cấu tạo theo `tenant_id:event_id` để tránh trùng ID logic giữa các tenant. Giá tiền là `long` tính theo đơn vị nhỏ nhất để không phụ thuộc vào phép làm tròn số thực khi lọc/tổng hợp.
+Here `_id` follows `tenant_id:event_id` to prevent logical ID collisions across tenants. Currency amounts use `long` in minor units to avoid floating-point rounding in filters and aggregations.
 
-### 9.3. Tìm kiếm có routing và filter
+### 9.3. Searching with Both Routing and Filter
 
 ```http
 GET /tenant-events-v1/_search?routing=tenant-a
@@ -496,7 +496,7 @@ GET /tenant-events-v1/_search?routing=tenant-a
   "query": {
     "bool": {
       "must": [
-        { "match": { "message": "tai nghe" } }
+        { "match": { "message": "headphones" } }
       ],
       "filter": [
         { "term": { "tenant_id": "tenant-a" } },
@@ -511,16 +511,16 @@ GET /tenant-events-v1/_search?routing=tenant-a
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `routing=tenant-a` thu hẹp tập shard cần tìm.
-- `term tenant_id=tenant-a` giới hạn document theo nội dung đã lập chỉ mục.
-- `match message` sử dụng analyzer để tìm toàn văn; chất lượng tiếng Việt còn phụ thuộc mapping/analyzer thực tế.
-- `range created_at` lọc theo thời gian.
-- `sort` theo thời điểm; vì chỉ sắp xếp theo date, `_score` có thể không được theo dõi hoặc không dùng để xếp hạng theo độ liên quan.
-- Ứng dụng phải kiểm tra authorization ngoài việc gửi filter/routing, rồi xử lý `timed_out` và `_shards.failed` nếu cần kết quả đầy đủ.
+- `routing=tenant-a` narrows the queried shards.
+- `term tenant_id=tenant-a` restricts hits by indexed field value.
+- `match message` runs full-text search via the analyzer; Vietnamese search quality depends on real analyzer mappings.
+- `range created_at` filters by timestamp.
+- `sort` orders by date; when sorting purely by date, `_score` may not be tracked or used for ranking.
+- Applications must enforce authorization alongside filters/routing, and inspect `timed_out` and `_shards.failed` for completeness.
 
-### 9.4. Tìm kiếm không truyền routing
+### 9.4. Searching Without Routing
 
 ```http
 GET /tenant-events-v1/_search
@@ -533,25 +533,25 @@ GET /tenant-events-v1/_search
 }
 ```
 
-Nếu mọi document của tenant A được index với cùng routing `tenant-a`, query này vẫn có thể tìm thấy chúng vì sẽ tìm trên các shard liên quan của toàn index. Nhưng nó có thể phải làm nhiều shard work hơn.
+Even if tenant A's documents were written with `routing=tenant-a`, this query still finds them because it searches across all shards in the index—at the cost of extra shard work.
 
-**So sánh:** Hai query có thể trả dữ liệu giống nhau nhưng khác số shard đã tham gia, chi phí điều phối và thời gian thực thi. Dữ liệu lab ít document không đủ để chứng minh lợi thế hiệu năng; cần chạy với tập dữ liệu có phân bố và traffic giống thật.
+**Comparison:** both queries return identical hits, yet differ in participating shards, coordinator overhead, and execution cost. Tiny lab datasets cannot prove performance gains; test with realistic distributions and traffic.
 
-### 9.5. Kiểm tra đọc theo ID và routing
+### 9.5. Testing Reads by ID and Routing
 
 ```http
 GET /tenant-events-v1/_doc/tenant-a:event-001?routing=tenant-a
 ```
 
-Với mapping `_routing.required=true`, thử thiếu routing:
+With `_routing.required=true`, test omitting routing:
 
 ```http
 GET /tenant-events-v1/_doc/tenant-a:event-001
 ```
 
-Mục đích là quan sát Elasticsearch xử lý request thiếu routing ở endpoint này trong phiên bản đang chạy. Đừng tự suy ra nếu client nhận `404` rằng document chắc chắn không tồn tại; với custom routing, thiếu hoặc sai routing là một nguyên nhân quan trọng cần kiểm tra.
+Observe how your Elasticsearch version handles missing routing on this endpoint. Never conclude from a `404` that a document does not exist; with custom routing, missing or wrong routing is a primary suspect.
 
-Thử indexing một document **thiếu routing**:
+Try indexing a document **without routing**:
 
 ```http
 PUT /tenant-events-v1/_doc/tenant-a:event-003
@@ -559,108 +559,108 @@ PUT /tenant-events-v1/_doc/tenant-a:event-003
   "event_id": "event-003",
   "tenant_id": "tenant-a",
   "event_type": "view",
-  "message": "Xem sản phẩm",
+  "message": "Viewed product",
   "amount_minor": 0,
   "created_at": "2026-11-29T09:15:00Z"
 }
 ```
 
-Với `_routing.required=true`, request này phải bị từ chối thay vì âm thầm dùng routing mặc định. Đọc HTTP status cùng `error.type` và `error.reason` để xác nhận lý do.
+With `_routing.required=true`, this request is rejected rather than silently falling back to default routing. Inspect the HTTP status alongside `error.type` and `error.reason` to confirm why.
 
-### 9.6. Quan sát phân bố shard
+### 9.6. Inspecting Shard Distribution
 
 ```http
 GET /_cat/shards/tenant-events-v1?v&h=index,shard,prirep,state,docs,store,node
 ```
 
-Để xem thống kê ở mức shard:
+For shard-level stats:
 
 ```http
 GET /tenant-events-v1/_stats?level=shards
 ```
 
-Để xem cluster health của index:
+For shard-level cluster health:
 
 ```http
 GET /_cluster/health/tenant-events-v1?level=shards
 ```
 
-Các trường đáng xem:
+Key fields to inspect:
 
-| Nguồn | Dữ liệu | Cách diễn giải |
+| Source | Fields | How to Interpret |
 |---|---|---|
-| `_cat/shards` | `shard`, `prirep`, `docs`, `store`, `node` | Shard nào lớn, có bao nhiêu bản copy, nằm trên node nào |
-| `_stats?level=shards` | Thống kê indexing, search, store theo shard copy | Có shard nào xử lý nhiều công việc hơn phần còn lại không |
-| `_cluster/health` | `status`, `active_shards`, `unassigned_shards` | Có bản copy chưa được gán, index `green/yellow/red` không |
-| Log/metrics ứng dụng | Tenant ID, QPS, tốc độ ingest, thời gian truy vấn | Tenant nào tạo tải và request pattern nào gây nóng |
+| `_cat/shards` | `shard`, `prirep`, `docs`, `store`, `node` | Which shards are largest, how many copies exist, and where they live |
+| `_stats?level=shards` | Per-shard-copy indexing, search, store metrics | Whether one shard bears far more work than siblings |
+| `_cluster/health` | `status`, `active_shards`, `unassigned_shards` | Whether copies are unassigned or index is `green/yellow/red` |
+| App logs/metrics | Tenant ID, QPS, ingest rate, query latency | Which tenant drives load and which query patterns run hot |
 
-Không chỉ dựa vào counter tích lũy của `_stats` để kết luận tốc độ hiện tại. Muốn tính **ops/s**, phải so sánh số đếm ở hai mốc thời gian phù hợp, xử lý restart/reset counter và phân biệt primary/replica để tránh đếm trùng.
+Never use cumulative counters from `_stats` directly as current rates. To compute **ops/s**, take deltas across two timestamps, handle counter resets/restarts, and separate primaries from replicas to avoid double-counting.
 
-### 9.7. Kiểm thử bằng dữ liệu lệch tải
+### 9.7. Testing with Skewed Load
 
-Tạo dữ liệu mô phỏng:
+Generate synthetic skewed data:
 
-- Tenant A: khoảng 60% document và 75% thao tác ghi.
-- Tenant B–Z: tổng cộng 40% document và 25% thao tác ghi.
-- Các tenant có cùng schema, nhưng tần suất truy vấn và kích thước message khác nhau.
+- Tenant A: ~60% of documents and 75% of writes.
+- Tenants B–Z: ~40% of documents and 25% of writes combined.
+- Identical schemas across tenants, with varying query rates and message sizes.
 
-Đo ít nhất hai thiết kế trên **hai index mới độc lập**:
+Benchmark at least two designs on **two independent fresh indices**:
 
-1. Index A: routing mặc định theo ID.
-2. Index B: routing theo `tenant_id`.
+1. Index A: default routing by ID.
+2. Index B: custom routing by `tenant_id`.
 
-Giữ tương đương số primary/replica, mapping, kích thước dữ liệu và cấu hình refresh. Đo **tốc độ ghi**, **P95/P99 search theo tenant**, **dung lượng/shard**, **CPU/I/O/node**, **thời gian recovery** và mức độ lệch tải. Không xem chênh lệch trong một vài truy vấn lab là benchmark đã đủ tin cậy.
+Keep primary/replica counts, mappings, dataset sizes, and refresh settings equivalent. Measure **write throughput**, **per-tenant P95/P99 search latency**, **bytes/shard**, **CPU/I/O per node**, **recovery time**, and skew ratios. Never treat a handful of lab queries as a sufficient benchmark.
 
-## 10. Có thể đo routing tới shard nào không?
+## 10. Can You Inspect Which Shard a Routing Key Targets?
 
-Trong vận hành, đôi khi cần xác định document được gửi tới shard ID nào. Có thể dùng API giải thích routing của một request tìm kiếm với tùy chọn phù hợp hoặc quan sát `_shard` trong một số API/response hỗ trợ, nhưng nên kiểm tra **hợp đồng API theo phiên bản** và tránh suy luận từ `_id` bằng hàm hash viết lại không khớp cấu hình cluster.
+In operations, you occasionally need to see which shard ID a document or routing key maps to. You can inspect shard targeting via search-shard APIs or `_shard` fields where supported, but check **version-specific API contracts** rather than re-implementing Elasticsearch's hash function manually in application code.
 
-Một cách có thể thực hành là dùng **Search Shards API**:
+A practical check is the **Search Shards API**:
 
 ```http
 GET /tenant-events-v1/_search_shards?routing=tenant-a
 ```
 
-Response cho thấy shard group có thể tham gia khi search với routing tương ứng. Khi đối chiếu với request:
+The response shows the shard group participating in a search for that routing value. Compare against:
 
 ```http
 GET /tenant-events-v1/_search_shards?routing=tenant-b
 ```
 
-Có thể thấy hai tenant nằm cùng hoặc khác shard group; **routing key khác nhau không có nghĩa chắc chắn khác shard**. Với partitioned routing, một key có thể ánh xạ tới nhiều shard group. Công cụ này hữu ích cho kiểm chứng routing nhưng không thay cho đo latency/CPU.
+You can observe whether two tenants map to the same or different shard groups; **distinct routing keys do not guarantee distinct shards**. With partitioned routing, one key maps to multiple shard groups. This is useful for verifying routing behavior, though it does not replace latency or CPU profiling.
 
-### 10.1. Khi shard allocation đổi node thì sao?
+### 10.1. What Happens When Shard Allocation Moves Nodes?
 
-Nếu node chứa một shard bị lỗi hoặc cluster cân bằng lại, shard copy có thể chuyển vị trí vật lý. Routing vẫn xác định **shard ID** theo cấu hình index; cluster điều phối đến node đang nắm copy phù hợp. Ứng dụng không nên hardcode tên node để định tuyến document.
+If a node hosting a shard fails or the cluster rebalances, shard copies move physically across nodes. Routing still determines the **logical shard ID** per index configuration; the cluster routes requests to whichever node currently holds an eligible copy. Applications should never hardcode node names to route documents.
 
-Đó là lý do một Java/Spring Boot client thường kết nối qua endpoint cluster/load balancer theo thiết kế triển khai và để Elasticsearch giải quyết shard placement, thay vì tự lưu bảng `tenant → node`.
+That is why Java/Spring Boot clients connect via the cluster endpoint or load balancer and let Elasticsearch handle shard placement, rather than maintaining a `tenant → node` table.
 
-## 11. Thay đổi routing khi dữ liệu đã tồn tại
+## 11. Changing Routing on Existing Data
 
-Routing là một phần của **địa chỉ logic** của document trong index. Không thể chỉ sửa `tenant_id` trong `_source` và mong Elasticsearch chuyển document sang shard khác đúng với tenant mới.
+Routing is part of a document's **logical address** in the index. You cannot merely update `tenant_id` inside `_source` and expect Elasticsearch to move the document onto the new tenant's shard.
 
-Ví dụ document trước đó được index với `routing=tenant-a` nhưng sau này chuyển quyền sở hữu sang `tenant-b`. Cách xử lý phải được thiết kế rõ, thường gồm:
+For example, if a document was indexed with `routing=tenant-a` and ownership transfers to `tenant-b`, implement a controlled transfer workflow:
 
-1. Xác định document bằng `_id` và routing cũ.
-2. Kiểm tra quyền chuyển tenant và trạng thái nguồn dữ liệu giao dịch.
-3. Tạo document mới với routing mới; xử lý ID và uniqueness.
-4. Xóa document cũ bằng **routing cũ**.
-5. Kiểm tra kết quả tìm kiếm theo cả tenant cũ/mới và xử lý retry/rollback.
+1. Locate the document using `_id` and the old routing key.
+2. Verify transfer authorization and source transactional state.
+3. Index the new document with the new routing key, handling ID and uniqueness rules.
+4. Delete the old document using **the old routing key**.
+5. Verify search results under both old and new tenants, with retry and rollback support.
 
-Các thao tác này **không phải transaction ACID đa document** của Elasticsearch. Với yêu cầu nhất quán cao, cần một source of truth và quy trình sự kiện/điều phối phù hợp. Không thực hiện chuyển tenant bằng các thao tác rời rạc không có chiến lược xử lý lỗi.
+These steps are **not a multi-document ACID transaction** in Elasticsearch. For strict consistency, rely on an authoritative source of truth and an event/orchestration workflow. Never perform ad-hoc cross-routing moves without error recovery.
 
-### 11.1. Reindex giữa hai cách routing
+### 11.1. Reindexing Between Two Routing Designs
 
-Khi chuyển từ routing mặc định sang routing theo tenant:
+When migrating from default routing to tenant-based custom routing:
 
-- Tạo **index mới** với mapping, số primary, replica và `_routing.required` theo thiết kế đích.
-- Tổ chức một pipeline **đọc dữ liệu từ nguồn** và ghi document với `routing=tenant_id` chính xác.
-- Nếu dùng `_reindex`, phải kiểm tra kỹ **chính sách giữ/thay routing** cho destination và cách lấy tenant key; mặc định không tự suy `tenant_id` thành routing mong muốn.
-- Bảo đảm không bỏ sót **create/update/delete** xuất hiện trong khi đang chuyển dữ liệu, ví dụ qua transactional outbox/CDC, dual-write có kiểm soát hoặc tạm dừng ghi.
-- Kiểm tra số document, uniqueness, trường `tenant_id` và kết quả truy vấn/aggregation ở cả hai index.
-- Chuyển **read/write alias** khi có bằng chứng index đích đã sẵn sàng, rồi theo dõi sai lệch và kế hoạch rollback.
+- Create a **new index** with target mappings, primary/replica counts, and `_routing.required`.
+- Build a pipeline that **reads from the source** and writes documents with the right `routing=tenant_id`.
+- If using `_reindex`, carefully configure **destination routing preservation/override** and how the tenant key is extracted; by default `_reindex` does not automatically turn `tenant_id` into custom routing.
+- Ensure **creates, updates, and deletes** occurring during migration are captured via transactional outbox/CDC, controlled dual-writes, or brief write pauses.
+- Reconcile document counts, uniqueness, `tenant_id` values, and query/aggregation parity across both indices.
+- Swap **read/write aliases** once the target index is verified, while monitoring drift and keeping a rollback plan ready.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -670,29 +670,29 @@ flowchart LR
     IX --> V2[("events-v2: tenant routing")]
     API["Spring Boot Search API"] --> ALIAS["Alias events-read"]
     ALIAS --> V1
-    ALIAS -. "Chuyển có kiểm soát" .-> V2
+    ALIAS -. "Controlled cutover" .-> V2
 ```
 
-Sơ đồ minh họa giai đoạn di chuyển; không bắt buộc một hệ thống thực luôn đồng thời ghi cả v1 và v2. Tùy cấu trúc nguồn, có thể reindex rồi replay sự kiện bù trước khi cutover.
+The diagram illustrates a migration window; live systems do not have to dual-write v1 and v2 indefinitely. Depending on your source, you can backfill and replay catch-up events prior to cutover.
 
-### 11.2. Alias với routing là một khả năng, nhưng không thay thế quy tắc ở ứng dụng
+### 11.2. Aliases with Routing Work, but Do Not Replace App Rules
 
-Elasticsearch hỗ trợ alias có các thuộc tính routing cho index/search theo trường hợp phù hợp. Một alias theo tenant có thể giúp đóng gói một routing key; tuy nhiên, **số lượng alias rất lớn** tạo chi phí metadata/quản trị, và alias không phải ranh giới bảo mật tự thân.
+Elasticsearch supports aliases carrying index/search routing values. A per-tenant alias can encapsulate a routing key; however, **huge numbers of aliases** add metadata/management overhead, and aliases are not standalone security boundaries.
 
-Trước khi dùng alias trên nhiều index hoặc tạo nhiều alias tenant, cần đánh giá:
+Before using routing aliases widely, evaluate:
 
-- Tên alias/index và quy tắc write target (ví dụ `is_write_index`).
-- Routing được áp dụng cho search và indexing có khớp không.
-- Tính an toàn của việc ghi document qua alias và khả năng truy vấn cross-tenant.
-- Chi phí cluster state và vòng đời tạo/xóa alias.
+- Alias/index naming and write targets (e.g., `is_write_index`).
+- Whether search routing and indexing routing match.
+- Write safety via aliases and cross-tenant query risks.
+- Cluster state cost and alias creation/deletion lifecycles.
 
-## 12. Tích hợp trong Java / Spring Boot
+## 12. Java / Spring Boot Integration
 
-Mô hình hóa routing một cách **nhất quán ở tầng ứng dụng** quan trọng hơn việc viết thêm một query parameter trong từng controller.
+Enforcing routing **consistently at the application layer** matters more than sprinkling query parameters across individual controllers.
 
-### 12.1. Hợp đồng rõ ràng cho định danh và tenant
+### 12.1. Explicit Contracts for Identity and Tenant
 
-Một DTO có thể biểu diễn:
+A DTO representation:
 
 ```java
 public record TenantEvent(
@@ -705,17 +705,17 @@ public record TenantEvent(
 ) {}
 ```
 
-Thiết kế repository/search gateway nên quy định:
+Your repository/search gateway contract should enforce:
 
-- `tenantId` lấy từ **security context** hoặc nguồn đã xác thực, không chấp nhận tự do từ query string nếu không kiểm tra.
-- `routing` được tạo từ `tenantId` theo một hàm duy nhất.
-- `_id` theo quy tắc ổn định, ví dụ `tenantId + ":" + eventId`.
-- Mọi Get/Update/Delete đều truyền routing đó.
-- Search theo tenant vừa chỉ định routing, vừa đưa bộ lọc tenant vào Query DSL và kiểm tra quyền ở backend.
+- `tenantId` comes from the **security context** or verified source, never unvalidated query strings.
+- `routing` is derived from `tenantId` by a single shared helper.
+- `_id` follows a stable rule, such as `tenantId + ":" + eventId`.
+- Every Get, Update, and Delete passes that routing key.
+- Tenant searches pass both routing and a Query DSL tenant filter alongside backend authorization checks.
 
-### 12.2. Ví dụ Java API Client
+### 12.2. Java API Client Example
 
-Ví dụ sử dụng **Elasticsearch Java API Client** kiểu fluent. Chi tiết các method và overload phụ thuộc phiên bản client phù hợp với Elasticsearch đang dùng:
+Fluent **Elasticsearch Java API Client** example. Exact methods and overloads depend on the client version matching your Elasticsearch server:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -769,132 +769,132 @@ public class TenantEventGateway {
 }
 ```
 
-**Điều kiện của ví dụ:** dữ liệu gửi đi có tên JSON field `tenant_id`, `event_id`... khớp mapping; Java record dùng camelCase nên **cần cấu hình serializer/annotation hoặc DTO phù hợp**. Không giả định client Java tự đổi `tenantId` thành `tenant_id`. Trong triển khai thật phải thống nhất cách serialization trước khi chạy ví dụ này.
+**Prerequisite for this example:** serialized JSON field names (`tenant_id`, `event_id`, etc.) must match the mapping; because Java records use camelCase, **configure serializers, annotations, or a matching DTO**. Do not assume the Java client automatically translates `tenantId` into `tenant_id`. Standardize serialization before running this code.
 
-Để tránh lỗi schema có thể:
+To prevent schema mismatches:
 
-- Sử dụng Java record với tên property trùng JSON, hoặc
-- Tạo DTO dành riêng cho Elasticsearch với annotation của mapper, hoặc
-- Dùng converter rõ ràng giữa domain object và document JSON.
+- Name Java record properties to match JSON field names, or
+- Create a dedicated Elasticsearch DTO with mapper annotations, or
+- Write explicit converters between domain models and JSON documents.
 
-Khi dùng Spring Data Elasticsearch, có thể chỉ định routing trong entity/annotation hoặc qua các API ElasticsearchOperations/IndexQuery tùy phiên bản. Quan trọng là **mọi đường ghi/đọc đều dùng cùng routing**, kể cả job đồng bộ hoặc Bulk API. Trước khi lựa chọn cụ thể, đối chiếu phiên bản Spring Data và Elasticsearch Java API Client.
+With Spring Data Elasticsearch, routing can be set on entities/annotations or via `ElasticsearchOperations`/`IndexQuery` depending on version. What matters is that **every write and read path uses the exact same routing**, including sync jobs and Bulk API calls. Always check compatibility between your Spring Data and Elasticsearch Java API Client versions.
 
-### 12.3. Một lỗi dễ bỏ sót: Bulk không có routing cho từng action
+### 12.3. An Easy-to-Miss Bug: Bulk Requests Missing Per-Action Routing
 
-Bulk dùng NDJSON, và routing thuộc **metadata của action**, không tự động lấy từ JSON body. Ví dụ:
+Bulk payloads use NDJSON, where routing belongs in **the action metadata line**, not inferred automatically from the JSON body. Example:
 
 ```http
 POST /_bulk
 { "index": { "_index": "tenant-events-v1", "_id": "tenant-a:event-010", "routing": "tenant-a" } }
-{ "event_id": "event-010", "tenant_id": "tenant-a", "event_type": "view", "message": "Xem tai nghe", "amount_minor": 0, "created_at": "2026-11-29T10:00:00Z" }
+{ "event_id": "event-010", "tenant_id": "tenant-a", "event_type": "view", "message": "Viewed headphones", "amount_minor": 0, "created_at": "2026-11-29T10:00:00Z" }
 { "index": { "_index": "tenant-events-v1", "_id": "tenant-b:event-010", "routing": "tenant-b" } }
-{ "event_id": "event-010", "tenant_id": "tenant-b", "event_type": "view", "message": "Xem chuột", "amount_minor": 0, "created_at": "2026-11-29T10:01:00Z" }
+{ "event_id": "event-010", "tenant_id": "tenant-b", "event_type": "view", "message": "Viewed mouse", "amount_minor": 0, "created_at": "2026-11-29T10:01:00Z" }
 ```
 
-Payload Bulk cần định dạng NDJSON và kết thúc bằng newline khi gửi qua HTTP client phù hợp. Trong Dev Tools, cách hiển thị có thể khác cURL.
+Bulk payloads must be valid NDJSON ending with a newline when sent over HTTP clients. Formatting in Dev Tools may differ slightly from cURL.
 
-Bulk HTTP `200` có thể chứa `errors:true` và item thất bại. Hãy kiểm tra từng item `status`/`error`; nếu thiếu routing mà mapping yêu cầu, item đó có thể lỗi trong khi item khác thành công.
+A Bulk HTTP `200` response can still report `errors: true` with failed items. Inspect each item's `status` and `error`; if routing is omitted when required by the mapping, those items fail while sibling items succeed.
 
-## 13. Bảo mật, nhất quán và giới hạn của routing
+## 13. Security, Consistency, and Routing Boundaries
 
-Routing giúp hiệu năng và locality, nhưng có ba ranh giới phải được bảo vệ:
+Routing improves performance and locality, yet three boundaries must still be protected:
 
-**Ranh giới quyền truy cập:** Bất kỳ request nào chỉ cần thêm `routing=tenant-b` mà không có kiểm soát truy cập thích hợp đều có thể bị dùng để thử đọc dữ liệu khác tenant. Bảo mật phải đặt ở xác thực, phân quyền, network/TLS và các lớp kiểm tra tenant của ứng dụng.
+**Access-control boundary:** Any request that merely appends `routing=tenant-b` without proper access checks could probe another tenant's data. Security must live in authentication, authorization, network/TLS, and application-layer tenant checks.
 
-**Ranh giới nhất quán:** Routing theo tenant không tạo transaction cho nhiều document. Elasticsearch vẫn có near real-time visibility, các thao tác qua nhiều shard hoặc hệ thống khác không tự có strong consistency.
+**Consistency boundary:** Tenant routing does not create multi-document transactions. Elasticsearch remains near real-time in visibility, and operations spanning shards or external systems do not automatically achieve strong consistency.
 
-**Ranh giới vận hành:** Routing giúp giảm fan-out nhưng có thể làm nóng một shard, kéo dài relocation/recovery và tạo vùng lỗi không cân bằng. Khi dùng vector search/aggregation, tải cũng phụ thuộc cấu trúc index và phân bố dữ liệu, không chỉ số document.
+**Operational boundary:** Routing cuts fan-out, yet can overheat a single shard, slow relocations/recovery, and create unbalanced failure domains. For vector search and aggregations, load also depends on index structures and data distribution—not just document counts.
 
-Quy trình kiểm tra trước production:
+Pre-production checklist:
 
-| Câu hỏi | Nếu trả lời chưa rõ |
+| Question | If Unanswered |
 |---|---|
-| Mỗi tenant lớn nhất hiện có bao nhiêu document/GB, ghi và truy vấn/giây? | Chưa đủ dữ liệu để chọn `routing=tenant_id` |
-| Tỷ lệ request query một tenant so với query toàn bộ index là bao nhiêu? | Chưa biết fan-out sẽ giảm được bao nhiêu |
-| Nếu một tenant gấp 10 lần lưu lượng, shard nào sẽ nóng? | Cần thử dữ liệu lệch và benchmark |
-| Client có dùng routing trong GET/UPDATE/DELETE và Bulk? | Có nguy cơ bỏ sót hoặc tạo trùng document |
-| Có kiểm tra tenant ID trong body bằng danh tính đã xác thực? | Có nguy cơ rò rỉ dữ liệu hoặc sai partition logic |
-| Tenant có chuyển chủ sở hữu hoặc cần di chuyển sang index khác không? | Cần quy trình migrate, reindex, catch-up và rollback |
-| Có đủ node/capacity và snapshot/restore không? | Routing không tự đảm bảo chịu lỗi hoặc phục hồi |
+| How many docs/GB and writes/queries per second does the largest tenant generate? | Insufficient data to pick `routing=tenant_id` |
+| What percentage of queries target one tenant vs. the entire index? | Unclear how much fan-out routing saves |
+| If one tenant grows 10× in traffic, which shard overheats? | Must test skewed workloads and benchmark |
+| Do clients pass routing across GET/UPDATE/DELETE and Bulk? | Risk of missing documents or creating duplicates |
+| Is body `tenant_id` checked against authenticated identity? | Risk of data leaks or partition corruption |
+| Can tenants transfer ownership or move to dedicated indices? | Need migration, reindex, catch-up, and rollback plans |
+| Are node capacity and snapshot/restore verified? | Routing alone does not provide fault tolerance or recovery |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Phân biệt routing mặc định và custom routing
+### Exercise 1 — Default Routing vs. Custom Routing
 
-Một index có 6 primary shard, mỗi tenant có 20.000 document. Hãy mô tả vị trí dữ liệu khi:
+An index has 6 primary shards, and each tenant has 20,000 documents. Describe document placement when:
 
-1. Không truyền `routing`, `_id` là ID ngẫu nhiên.
-2. Truyền `routing=tenant_id` cho mọi document.
-3. Truyền `routing=tenant_id + ":" + project_id`.
+1. No `routing` is passed and `_id` is random.
+2. `routing=tenant_id` is passed on all documents.
+3. `routing=tenant_id + ":" + project_id` is passed.
 
-Với mỗi phương án, phân tích query toàn tenant và query theo một project cần đến những shard nào, cùng rủi ro phân bố lệch.
+For each option, analyze which shards are hit by whole-tenant queries vs. single-project queries, along with data-skew risks.
 
-### Bài 2 — Sự cố GET không tìm thấy
+### Exercise 2 — Missing Document on GET
 
-Indexer ghi document `_id=tenant-a:invoice-001` với `routing=tenant-a`. API đọc theo ID nhưng không truyền routing và trả lỗi/không tìm thấy.
+An indexer writes `_id=tenant-a:invoice-001` with `routing=tenant-a`. A read API fetches by ID without passing routing and fails / returns not found.
 
-Xác định nguyên nhân có thể, cách kiểm tra trên REST API và cách sửa tầng repository. Vì sao việc đổi `_routing.required` không thay thế trách nhiệm client gửi đúng routing?
+Identify the likely cause, how to verify via REST API, and how to fix the repository layer. Why does toggling `_routing.required` not remove the client's obligation to pass accurate routing?
 
-### Bài 3 — Dữ liệu sai tenant và routing
+### Exercise 3 — Mismatched Tenant and Routing
 
-Một document có `tenant_id=tenant-b` trong `_source` nhưng được ghi bằng `routing=tenant-a`.
+A document has `tenant_id=tenant-b` in `_source` yet was indexed with `routing=tenant-a`.
 
-- Kết quả truy vấn `?routing=tenant-b` và `term tenant_id=tenant-b` có thể như thế nào?
-- Truy vấn toàn index chỉ dùng filter `tenant_id=tenant-b` có thể thấy điều gì?
-- Thiết kế validation, log/quarantine và cách sửa dữ liệu đã index sai.
+- What happens on `?routing=tenant-b` with `term tenant_id=tenant-b`?
+- What happens on an index-wide query filtering only `tenant_id=tenant-b`?
+- Design validation, quarantine/logging, and remediation for misrouted data.
 
-### Bài 4 — Phân tích hot shard
+### Exercise 4 — Analyzing a Hot Shard
 
-Một cluster có 8 primary shard và 1 replica. Chỉ một tenant chiếm 70% dữ liệu và 80% lượng ghi của index; hệ thống dùng `routing=tenant_id`.
+A cluster has 8 primary shards and 1 replica. One tenant accounts for 70% of data and 80% of writes; the system uses `routing=tenant_id`.
 
-1. Vì sao tăng thêm replica chưa chắc giảm bottleneck ghi?
-2. Tăng data node có nhất thiết khiến tenant đó phân bố đều giữa nhiều primary không?
-3. So sánh partitioned routing, tách index cho tenant lớn và routing theo project.
-4. Đề xuất các metrics chứng minh một phương án cải thiện P95/P99, throughput và recovery.
+1. Why won't adding replicas solve the write bottleneck?
+2. Does adding data nodes automatically distribute that tenant evenly across primaries?
+3. Compare partitioned routing, a dedicated index for the large tenant, and project-level routing.
+4. Propose metrics demonstrating improvements in P95/P99 latency, throughput, and recovery.
 
-### Bài 5 — Partitioned routing
+### Exercise 5 — Partitioned Routing
 
-Thiết kế index mới có 8 primary và `routing_partition_size=2`. Ghi một tập document với `routing=tenant-large` và ID đa dạng.
+Design a new index with 8 primaries and `routing_partition_size=2`. Ingest documents with `routing=tenant-large` and varied IDs.
 
-- Dùng `_search_shards` để kiểm chứng số shard group tham gia khi query có routing.
-- So sánh với index custom routing thường chỉ dùng một shard group.
-- Giải thích đánh đổi giữa tính locality và năng lực phân tán dữ liệu.
-- Kiểm tra các điều kiện mapping/routing và giới hạn với parent-child.
+- Use `_search_shards` to verify how many shard groups participate when querying with routing.
+- Compare against standard custom routing hitting one shard group.
+- Explain the trade-off between locality and load-spreading capacity.
+- Check mapping/routing prerequisites and parent-child limitations.
 
-### Bài 6 — Di chuyển index theo routing mới
+### Exercise 6 — Migrating an Index to New Routing
 
-Một hệ thống Spring Boot đã chạy shared index với routing mặc định. Giờ cần custom routing theo tenant.
+A Spring Boot application currently runs a shared index with default routing and needs tenant custom routing.
 
-Lập kế hoạch: mapping/index mới, chiến lược reindex bảo đảm routing đích đúng, CDC/outbox để theo kịp update/delete, kiểm tra số lượng dữ liệu, chuyển alias có kiểm soát và rollback. Giải thích vì sao **chỉ reindex một lần rồi đổi alias** có thể bỏ sót thay đổi.
+Plan the migration: new index/mapping, reindex strategy guaranteeing proper destination routing, CDC/outbox for concurrent updates/deletes, reconciliation checks, controlled alias cutover, and rollback. Explain why **a single `_reindex` followed immediately by an alias swap** risks losing changes.
 
-### Bài 7 — Thiết kế bảo mật
+### Exercise 7 — Security Design
 
-Trong multi-tenant API, người dùng chỉ được phép truy cập dữ liệu tenant A.
+In a multi-tenant API, a user is authorized only for tenant A.
 
-- Vì sao không nên cho người dùng tự truyền `routing=tenant-b` rồi tin request đó?
-- Thiết kế cách lấy tenant từ security context và kiểm tra nhất quán với `_source.tenant_id`.
-- Phân biệt tenant filter ở Elasticsearch với thực thi authorization.
-- Nêu cách giám sát và điều tra truy vấn hoặc document có tenant metadata bất thường.
+- Why must users never be trusted to supply `routing=tenant-b` directly?
+- Design how tenant context is pulled from the security context and validated against `_source.tenant_id`.
+- Distinguish Elasticsearch tenant filtering from authorization enforcement.
+- Describe how to monitor and investigate queries or documents with anomalous tenant metadata.
 
-### Bài 8 — Chọn chiến lược theo dữ liệu
+### Exercise 8 — Choosing Strategy from Data Shape
 
-Có 100.000 tenant nhỏ, 10 tenant rất lớn; phần lớn query chỉ tìm một tenant nhưng 10% request tổng hợp xuyên tenant. Đề xuất ít nhất hai kiến trúc và giải thích khi nào chọn:
+You have 100,000 small tenants and 10 massive tenants; most queries target one tenant while 10% aggregate across all tenants. Propose at least two architectures and explain when to choose:
 
-- Shared index routing theo tenant.
-- Shared index + dedicated index cho tenant lớn.
-- Partitioned routing hoặc routing theo project.
-- Default routing + filter nếu workload phù hợp.
+- Shared index with tenant routing.
+- Shared index + dedicated indices for massive tenants.
+- Partitioned routing or project-level routing.
+- Default routing + filters if workload warrants it.
 
-Trình bày rõ giả định dung lượng, QPS, tài nguyên, độ lệch và quy trình migration khi tenant tăng trưởng.
+Explicitly state assumptions on storage, QPS, resources, skew, and migration paths as tenants grow.
 
-## 15. Kiến thức cần nhớ
+## 15. Key Takeaways
 
-- **Default routing** thường dựa trên `_id`; document của một tenant có thể nằm ở nhiều shard.
-- **Custom routing** gom document theo khóa miền dữ liệu về cùng shard group trong cách định tuyến thông thường, có thể giảm fan-out cho truy vấn gắn với miền đó.
-- **Routing khác filtering và authorization**: phải dùng filter và kiểm soát quyền đúng ở backend.
-- **Data skew/hot shard** xuất hiện khi kích thước hoặc workload lệch; thêm replica không biến một routing key thành nhiều primary để chia tải ghi.
-- **Partitioned routing** cho phép một routing key trải trên tập con shard, đổi lấy thêm fan-out và yêu cầu thiết kế trước.
-- **CRUD và Bulk** cần routing thống nhất; cùng `_id` với routing khác có thể tạo nhiều document logic ngoài ý muốn.
-- **Reindex, alias cutover và đồng bộ dữ liệu** cần kế hoạch khi thay routing hoặc di chuyển tenant; kiểm tra kết quả truy vấn và dữ liệu trước khi hoàn tất.
+- **Default routing** uses `_id`; one tenant's documents spread across shards.
+- **Custom routing** co-locates documents by domain key onto one shard group under standard routing, reducing fan-out for domain-scoped queries.
+- **Routing differs from filtering and authorization**: still enforce filters and backend access checks.
+- **Data skew and hot shards** arise when data or workload concentrates unevenly; adding replicas does not turn one routing key into multiple primaries for writes.
+- **Partitioned routing** spreads one routing key over a shard subset, trading higher fan-out and requiring upfront creation-time setup.
+- **CRUD and Bulk** must supply consistent routing; identical `_id`s with different routing keys create unintended duplicate logical documents.
+- **Reindexing, alias cutover, and data sync** require structured planning when changing routing or moving tenants; verify query results and document counts before completion.
 
-Chọn routing nên bắt đầu bằng **đơn vị truy vấn chủ đạo, phân bố tenant thực tế và khả năng tăng trưởng**, rồi mới quyết định nên gom hay chia dữ liệu. Với Elasticsearch trong ứng dụng Java/Spring Data Elasticsearch, một routing policy nhất quán và có kiểm thử là điều kiện quan trọng để vừa đạt hiệu năng, vừa bảo đảm dữ liệu được đọc và cập nhật đúng miền nghiệp vụ.
+Choosing routing should begin with **dominant query units, real tenant distribution, and growth trajectories**, before deciding whether to group or scatter data. In Java/Spring Data Elasticsearch applications, a consistent, well-tested routing policy is essential for both strong performance and accurate domain-scoped reads and writes.

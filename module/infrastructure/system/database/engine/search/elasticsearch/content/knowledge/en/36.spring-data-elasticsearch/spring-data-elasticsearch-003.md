@@ -1,14 +1,14 @@
-# Ánh xạ entity bằng @Document, @Field và bộ chuyển đổi
+# Mapping Entities with @Document, @Field, and Converters
 
-Spring Data Elasticsearch ánh xạ một Java object thành JSON document được lưu trong Elasticsearch và chuyển document nhận về thành object. Cơ chế này dựa trên metadata của entity và lớp trung tâm `MappingElasticsearchConverter`.
+Spring Data Elasticsearch maps a Java object into a JSON document stored in Elasticsearch and converts returned documents back into objects. This mechanism is based on entity metadata and the central `MappingElasticsearchConverter` class.
 
-Các annotation `@Document`, `@Id` và `@Field` mô tả index, định danh và mapping của từng thuộc tính. Khi kiểu dữ liệu trong domain model không trùng với kiểu lưu trữ, Spring Data cung cấp hai cách chuyển đổi: converter dùng chung được đăng ký trong `ElasticsearchCustomConversions`, hoặc converter chỉ áp dụng cho một property bằng `@ValueConverter`.
+The `@Document`, `@Id`, and `@Field` annotations describe the index, identifier, and mapping of each property. When data types in the domain model do not match the storage types, Spring Data provides two conversion approaches: shared converters registered in `ElasticsearchCustomConversions`, or a converter applied to a single property via `@ValueConverter`.
 
-Thiết kế mapping đúng ngay từ đầu giúp query có kiểu dữ liệu phù hợp, tránh dynamic mapping ngoài ý muốn và giữ dữ liệu có thể đọc lại nhất quán. Bài này thuộc chương **Spring Data Elasticsearch** của module DATABASE_ENGINE_SEARCH_ELASTICSEARCH; ví dụ dùng một catalog sản phẩm để minh họa entity, field mapping, date format, nested object và custom conversion.
+Designing the mapping correctly from the start ensures queries have appropriate data types, avoids unintended dynamic mappings, and keeps data consistently readable. This lesson belongs to the **Spring Data Elasticsearch** chapter of the DATABASE_ENGINE_SEARCH_ELASTICSEARCH module; examples use a product catalog to illustrate entities, field mappings, date formats, nested objects, and custom conversions.
 
-## 1. Luồng ánh xạ object và document
+## 1. Object and document mapping flow
 
-Khi lưu một entity, Spring Data Elasticsearch đọc metadata của class, chuyển từng property sang kiểu Elasticsearch hiểu được rồi tạo JSON document. Khi đọc, converter thực hiện chiều ngược lại để khôi phục domain object.
+When saving an entity, Spring Data Elasticsearch reads class metadata, converts each property into a type Elasticsearch understands, and produces a JSON document. When reading, the converter performs the reverse direction to reconstruct the domain object.
 
 ~~~mermaid
 flowchart LR
@@ -22,24 +22,24 @@ flowchart LR
     H --> I["Java entity"]
 ~~~
 
-`MappingElasticsearchConverter` chịu trách nhiệm:
+`MappingElasticsearchConverter` is responsible for:
 
-- Đọc annotation và metadata của entity.
-- Chuyển property name thành tên field trong document.
-- Chuyển kiểu dữ liệu Java thành kiểu dữ liệu có thể serialize.
-- Áp dụng custom converter khi đọc và ghi.
-- Xử lý type hint cho các aggregate root và kiểu polymorphic.
-- Ánh xạ kết quả truy vấn trở lại entity.
+- Reading entity annotations and metadata.
+- Translating property names into field names in the document.
+- Converting Java data types into serializable data types.
+- Applying custom converters during reads and writes.
+- Handling type hints for aggregate roots and polymorphic types.
+- Mapping query results back into entities.
 
-Vì mapping được dùng ở cả chiều ghi, chiều đọc và một số thao tác xử lý query, converter là một phần của persistence model. Không nên xem annotation chỉ là cách đổi tên field JSON.
+Because mappings are used during writes, reads, and some query-processing operations, the converter is part of the persistence model. Do not treat annotations merely as a way to rename JSON fields.
 
-## 2. Khai báo entity với @Document và @Id
+## 2. Declaring entities with @Document and @Id
 
-`@Document` đánh dấu class là entity có thể được lưu trong Elasticsearch. Thuộc tính quan trọng nhất là `indexName`, chỉ định index đích. Có thể dùng biểu thức SpEL hoặc property placeholder khi tên index phụ thuộc cấu hình.
+`@Document` marks a class as an entity that can be stored in Elasticsearch. The most important attribute is `indexName`, specifying the target index. SpEL expressions or property placeholders can be used when the index name depends on configuration.
 
-`@Id` đánh dấu property làm định danh document và được dùng làm Elasticsearch `_id`. Trong Spring Data Elasticsearch hiện hành, `storeIdInSource` mặc định là `true`, vì vậy ID cũng được ghi vào `_source`; có thể đặt `@Document(storeIdInSource = false)` nếu không muốn lưu bản sao này trong source.
+`@Id` marks the property serving as the document identifier and is used as the Elasticsearch `_id`. In current Spring Data Elasticsearch, `storeIdInSource` defaults to `true`, so the ID is also written into `_source`; you can set `@Document(storeIdInSource = false)` if you do not want to store this duplicate in `_source`.
 
-Ví dụ entity cơ bản:
+Basic entity example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -82,18 +82,18 @@ public class ProductDocument {
 }
 ~~~
 
-Các thuộc tính `@Document` thường được dùng:
+Commonly used `@Document` attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `indexName` | Tên index hoặc biểu thức xác định index |
-| `createIndex` | Cho phép Spring Data tạo index khi repository bootstrap; mặc định là true |
-| `dynamic` | Chính sách dynamic mapping cho document |
-| `writeTypeHint` | Điều khiển việc ghi type hint `_class` |
-| `storeIdInSource` | Điều khiển việc lưu ID trong `_source` |
-| `alwaysWriteMapping` | Cho phép ghi mapping khi repository bootstrap ngay cả khi index đã tồn tại |
+| `indexName` | Index name or expression determining the index |
+| `createIndex` | Allows Spring Data to create the index during repository bootstrap; defaults to true |
+| `dynamic` | Dynamic mapping policy for the document |
+| `writeTypeHint` | Controls writing the `_class` type hint |
+| `storeIdInSource` | Controls storing the ID inside `_source` |
+| `alwaysWriteMapping` | Allows writing mappings during repository bootstrap even if the index already exists |
 
-Nếu index được quản lý bằng template, migration hoặc quy trình triển khai hạ tầng, có thể đặt `createIndex = false` và tạo index riêng bằng `IndexOperations`. Cách này giúp mapping được kiểm soát trước khi ứng dụng bắt đầu ghi dữ liệu.
+If the index is managed by templates, migrations, or infrastructure deployment workflows, you can set `createIndex = false` and create the index separately using `IndexOperations`. This ensures mappings are controlled before the application starts writing data.
 
 ~~~java
 @Document(indexName = "products", createIndex = false)
@@ -102,13 +102,13 @@ public class ProductDocument {
 }
 ~~~
 
-`createIndex = false` không có nghĩa entity không được lưu. Nó chỉ tắt việc tự tạo index khi bootstrap; index phải tồn tại trước khi ứng dụng ghi document.
+`createIndex = false` does not mean the entity will not be saved. It only disables automatic index creation during bootstrap; the index must already exist before the application writes documents.
 
-### Type hint và @TypeAlias
+### Type hints and @TypeAlias
 
-Spring Data mặc định ghi type hint vào field `_class` ở aggregate root. Type hint giúp converter biết class cần khôi phục, đặc biệt khi property có kiểu interface, `Object` hoặc mô hình polymorphic.
+Spring Data writes a type hint to the `_class` field on aggregate roots by default. The type hint tells the converter which class to instantiate, especially when a property is typed as an interface, `Object`, or uses a polymorphic model.
 
-Có thể thay tên class đầy đủ bằng alias:
+The fully qualified class name can be replaced with an alias:
 
 ~~~java
 @Document(indexName = "customers")
@@ -122,7 +122,7 @@ public class CustomerDocument {
 }
 ~~~
 
-Document được ghi có thể chứa:
+The written document may contain:
 
 ~~~json
 {
@@ -132,33 +132,33 @@ Document được ghi có thể chứa:
 }
 ~~~
 
-Khi dùng cấu hình thủ công và đọc document có `@TypeAlias` ngay từ đầu, cần đưa các entity đó vào initial entity set của mapping context để alias được nhận diện.
+When using manual configuration and reading documents with `@TypeAlias` right away, include those entities in the mapping context's initial entity set so the alias is recognized.
 
-Không tắt type hint một cách tùy tiện. Với dữ liệu polymorphic, bỏ `_class` có thể khiến Spring Data không khôi phục đúng kiểu hoặc không đọc được document. Chỉ tắt khi index có mapping `strict` đã tồn tại và không cho phép field `_class`, đồng thời ứng dụng có cách xác định kiểu thay thế.
+Do not disable type hints arbitrarily. With polymorphic data, omitting `_class` can prevent Spring Data from reconstructing the correct type or reading the document. Only disable it when an existing index has a `strict` mapping that disallows `_class`, and the application has an alternative way to determine the type.
 
-## 3. Chọn kiểu field bằng @Field
+## 3. Choosing field types with @Field
 
-`@Field` mô tả tên và kiểu của property trong Elasticsearch mapping. Nếu không khai báo `type`, Spring Data dùng `FieldType.Auto`: không ghi một mapping field cụ thể và để Elasticsearch dynamic mapping khi document đầu tiên được index.
+`@Field` describes the name and type of a property in the Elasticsearch mapping. If `type` is not declared, Spring Data uses `FieldType.Auto`: it does not write a specific field mapping and lets Elasticsearch apply dynamic mapping when the first document is indexed.
 
-Các kiểu thường gặp:
+Common types:
 
-| Kiểu Elasticsearch | Mục đích |
+| Elasticsearch Type | Purpose |
 |---|---|
-| `Text` | Nội dung cần analyzer để full-text search |
-| `Keyword` | Exact match, filter, sort và aggregation |
-| `Long`, `Integer`, `Short`, `Byte` | Số nguyên |
-| `Double`, `Float`, `Scaled_Float` | Số thực |
-| `Boolean` | Giá trị đúng/sai |
-| `Date`, `Date_Nanos` | Thời điểm |
-| `Object` | Object thông thường |
-| `Nested` | Mảng object cần giữ quan hệ field trong từng phần tử |
-| `Ip` | Địa chỉ IP |
-| `@GeoPoint`, `GeoPoint` và các kiểu `GeoJson` | Dữ liệu không gian; `@GeoPoint` đánh dấu geo-point, các kiểu GeoJSON được ánh xạ thành geo-shape |
-| `Flattened` | Object có nhiều key động, cần kiểm soát chi phí mapping |
+| `Text` | Content requiring an analyzer for full-text search |
+| `Keyword` | Exact matching, filtering, sorting, and aggregations |
+| `Long`, `Integer`, `Short`, `Byte` | Integers |
+| `Double`, `Float`, `Scaled_Float` | Floating-point numbers |
+| `Boolean` | True/false values |
+| `Date`, `Date_Nanos` | Points in time |
+| `Object` | Standard object |
+| `Nested` | Array of objects requiring field relationships within each element to be preserved |
+| `Ip` | IP addresses |
+| `@GeoPoint`, `GeoPoint`, and `GeoJson` types | Spatial data; `@GeoPoint` marks geo-point, GeoJSON types map to geo-shape |
+| `Flattened` | Objects with many dynamic keys needing mapping cost control |
 
-### Phân biệt text và keyword
+### Distinguishing text and keyword
 
-Dùng `Text` cho nội dung cần phân tích token, ví dụ tên sản phẩm hoặc mô tả. Dùng `Keyword` cho mã SKU, trạng thái, email hoặc giá trị cần so khớp chính xác.
+Use `Text` for content requiring tokenization, such as product names or descriptions. Use `Keyword` for SKUs, statuses, emails, or values requiring exact matching.
 
 ~~~java
 @Field(type = FieldType.Text, analyzer = "standard")
@@ -168,24 +168,24 @@ private String description;
 private String status;
 ~~~
 
-Nếu dùng `Text` cho trường cần exact match hoặc aggregation, query có thể không hoạt động như mong muốn. Ngược lại, dùng `Keyword` cho nội dung dài khiến full-text search không có hành vi phân tích từ như mong đợi.
+If `Text` is used for a field that needs exact matching or aggregations, queries may not behave as intended. Conversely, using `Keyword` for long-form content prevents full-text search from performing expected word analysis.
 
-### Đổi tên field trong document
+### Renaming fields in the document
 
-Mặc định property `productName` được ánh xạ thành field `productName`. Có thể chỉ định tên lưu trữ:
+By default, property `productName` maps to field `productName`. A storage name can be specified explicitly:
 
 ~~~java
 @Field(name = "product_name", type = FieldType.Text)
 private String productName;
 ~~~
 
-Có thể cấu hình `FieldNamingStrategy` ở cấp ứng dụng, ví dụ chuyển tất cả property sang snake_case. Tên khai báo trực tiếp trong `@Field(name = "...")` sẽ ghi đè naming strategy cho property đó.
+An application-wide `FieldNamingStrategy` can be configured, for example converting all properties to snake_case. A name declared directly in `@Field(name = "...")` overrides the naming strategy for that property.
 
-Khi đổi tên field đã tồn tại, hãy kiểm tra mapping hiện có và dữ liệu cũ. Spring Data không tự đổi tên các field trong document đã index.
+When renaming an existing field, inspect existing mappings and legacy data. Spring Data does not automatically rename fields in already indexed documents.
 
-### Multi-field: vừa full-text vừa exact match
+### Multi-field: supporting both full-text and exact match
 
-Một chuỗi có thể cần được tìm kiếm toàn văn và đồng thời dùng cho sort/aggregation. Dùng `@MultiField` để tạo field chính cùng một hoặc nhiều subfield.
+A string may need to be full-text searched while also being used for sorting/aggregations. Use `@MultiField` to define a main field along with one or more subfields.
 
 ~~~java
 @MultiField(
@@ -197,7 +197,7 @@ Một chuỗi có thể cần được tìm kiếm toàn văn và đồng thời
 private String name;
 ~~~
 
-Elasticsearch mapping tương ứng có dạng khái quát:
+The corresponding Elasticsearch mapping has the general form:
 
 ~~~json
 {
@@ -213,11 +213,11 @@ Elasticsearch mapping tương ứng có dạng khái quát:
 }
 ~~~
 
-Dùng `name` cho match query và `name.keyword` cho term query, sort hoặc terms aggregation. Multi-field không tạo hai property Java; nó tạo nhiều cách lập chỉ mục cho cùng một giá trị.
+Use `name` for match queries and `name.keyword` for term queries, sorting, or terms aggregations. A multi-field does not create two Java properties; it creates multiple ways to index the same value.
 
-### Analyzer và normalizer
+### Analyzers and normalizers
 
-`@Field` có thể khai báo `analyzer`, `searchAnalyzer` và `normalizer`. Analyzer phải được định nghĩa trong index settings trước khi tạo index. Annotation chỉ tham chiếu tên analyzer; nó không tự cài plugin hoặc tạo tokenizer/filter.
+`@Field` can declare `analyzer`, `searchAnalyzer`, and `normalizer`. The analyzer must be defined in the index settings before creating the index. The annotation only references the analyzer name; it does not install plugins or create tokenizers/filters automatically.
 
 ~~~java
 @Field(
@@ -231,18 +231,18 @@ private String description;
 private String brand;
 ~~~
 
-Nếu thay analyzer của field đã tồn tại, không thể chỉ cập nhật annotation rồi mong các term cũ tự được phân tích lại. Cần tạo index mới với mapping/settings mới và reindex dữ liệu.
+If changing the analyzer of an existing field, you cannot just update the annotation and expect old terms to be re-analyzed automatically. You must create a new index with the new mapping/settings and reindex the data.
 
-## 4. Ánh xạ ngày và thời gian
+## 4. Mapping dates and times
 
-Các property có kiểu `TemporalAccessor` hoặc `java.util.Date` cần được ánh xạ thành `FieldType.Date` hoặc có custom converter phù hợp.
+Properties of type `TemporalAccessor` or `java.util.Date` need to be mapped as `FieldType.Date` or have an appropriate custom converter.
 
 ~~~java
 @Field(type = FieldType.Date)
 private Instant createdAt;
 ~~~
 
-Khi không khai báo format, Spring Data dùng các format mặc định `date_optional_time` và `epoch_millis`. Nếu muốn định nghĩa format riêng, dùng `format` và `pattern`.
+When no format is declared, Spring Data uses the default formats `date_optional_time` and `epoch_millis`. To define a custom format, use `format` and `pattern`.
 
 ~~~java
 @Field(
@@ -253,24 +253,24 @@ Khi không khai báo format, Spring Data dùng các format mặc định `date_o
 private LocalDate businessDate;
 ~~~
 
-Khi chỉ dùng custom pattern, phải đặt `format = {}` để bỏ các format mặc định. Dùng `uuuu` cho năm thay vì `yyyy` trong custom date format.
+When using only a custom pattern, set `format = {}` to omit the default formats. Use `uuuu` for the year instead of `yyyy` in custom date formats.
 
-Lựa chọn kiểu thời gian theo ý nghĩa nghiệp vụ:
+Choose the temporal type according to business semantics:
 
-- `Instant`: một thời điểm tuyệt đối trên timeline, phù hợp event timestamp.
-- `OffsetDateTime`: thời điểm kèm offset đã biết.
-- `LocalDate`: ngày lịch không mang giờ hoặc múi giờ.
-- `LocalDateTime`: ngày giờ địa phương, không xác định một thời điểm tuyệt đối nếu thiếu timezone.
+- `Instant`: an absolute point on the timeline, suitable for event timestamps.
+- `OffsetDateTime`: a point in time with a known offset.
+- `LocalDate`: a calendar date without time or time zone.
+- `LocalDateTime`: local date and time, which does not identify an absolute instant without a time zone.
 
-Các converter mặc định cho một số kiểu thời gian cục bộ có thể dựa vào timezone mặc định của JVM. Nếu dữ liệu được ghi ở nhiều timezone hoặc chuyển môi trường, hãy quy định timezone rõ ràng hoặc đăng ký converter riêng. Không lưu `LocalDateTime` rồi giả định Elasticsearch có thể tự suy ra timezone ban đầu.
+Default converters for some local temporal types may rely on the JVM's default time zone. If data is written across multiple time zones or moved across environments, specify the time zone explicitly or register a custom converter. Do not store `LocalDateTime` and assume Elasticsearch can automatically infer the original time zone.
 
-## 5. Ánh xạ object, collection và nested
+## 5. Mapping objects, collections, and nested types
 
-Một property object có thể được ánh xạ thành `Object` hoặc `Nested`. Hai kiểu này có semantics query khác nhau.
+An object property can be mapped as `Object` or `Nested`. These two types have different query semantics.
 
-Với `Object`, các field của object trong một mảng được Elasticsearch làm phẳng. Điều này có thể khiến điều kiện trên hai field vô tình khớp ở hai phần tử khác nhau. Dùng `Nested` khi cần giữ mối quan hệ giữa các field trong từng object của mảng.
+With `Object`, fields of objects inside an array are flattened by Elasticsearch. This can cause conditions on two fields to accidentally match across two different elements. Use `Nested` when the relationship between fields within each array element must be preserved.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProductVariant {
@@ -296,40 +296,40 @@ public class ProductDocument {
 }
 ~~~
 
-Khi dùng `Nested`, query phải dùng nested query trên path `variants` để bảo toàn quan hệ giữa `color`, `size` và `price`. Việc chọn `Nested` có chi phí lưu trữ và truy vấn cao hơn object thông thường; chỉ dùng khi semantics dữ liệu yêu cầu.
+When using `Nested`, queries must use a nested query on path `variants` to preserve the relationship between `color`, `size`, and `price`. Choosing `Nested` carries higher storage and query costs than standard objects; use it only when data semantics require it.
 
-Spring Data cũng ánh xạ collection và map theo metadata của phần tử. Key của `Map` phải là `String` để có thể biểu diễn thành tên field trong JSON document.
+Spring Data also maps collections and maps based on element metadata. Keys of a `Map` must be `String` so they can be represented as field names in a JSON document.
 
 ### Range types
 
-Spring Data Elasticsearch hỗ trợ các range field như `Integer_Range`, `Long_Range`, `Date_Range` và các kiểu range khác. Có thể dùng `Range<T>`:
+Spring Data Elasticsearch supports range fields such as `Integer_Range`, `Long_Range`, `Date_Range`, and other range types. `Range<T>` can be used:
 
 ~~~java
 @Field(type = FieldType.Integer_Range)
 private Range<Integer> validAge;
 ~~~
 
-Hoặc dùng class có các property mang tên `gte`, `gt`, `lte`, `lt` phù hợp với range cần lưu. Kiểu phần tử hỗ trợ gồm số và một số kiểu thời gian được tài liệu Spring Data quy định.
+Or use a class with properties named `gte`, `gt`, `lte`, and `lt` matching the range to store. Supported element types include numbers and certain temporal types specified in the Spring Data documentation.
 
-## 6. Kiểm soát property được đọc và ghi
+## 6. Controlling which properties are read and written
 
-Không phải property nào trong domain object cũng nên được lưu vào Elasticsearch. Spring Data cung cấp các annotation để điều khiển chiều ánh xạ:
+Not every property in a domain object should be stored in Elasticsearch. Spring Data provides annotations to control mapping direction:
 
-| Annotation | Ghi vào Elasticsearch | Đọc từ document |
+| Annotation | Written to Elasticsearch | Read from document |
 |---|---:|---:|
-| Mặc định | Có | Có |
-| `@Transient` | Không | Không |
-| `@ReadOnlyProperty` | Không | Có |
-| `@WriteOnlyProperty` | Có | Không |
+| Default | Yes | Yes |
+| `@Transient` | No | No |
+| `@ReadOnlyProperty` | No | Yes |
+| `@WriteOnlyProperty` | Yes | No |
 
-Ví dụ property chỉ dùng trong ứng dụng:
+Example of a property used only inside the application:
 
 ~~~java
 @Transient
 private String displayLabel;
 ~~~
 
-Ví dụ property được tính từ runtime field hoặc được tạo bởi một quy trình khác:
+Example of a property computed from a runtime field or generated by another process:
 
 ~~~java
 @ReadOnlyProperty
@@ -337,7 +337,7 @@ Ví dụ property được tính từ runtime field hoặc được tạo bởi 
 private String normalizedStatus;
 ~~~
 
-Ví dụ property tính toán chỉ cần ghi vào index:
+Example of a computed property that only needs to be written to the index:
 
 ~~~java
 @WriteOnlyProperty
@@ -345,9 +345,9 @@ Ví dụ property tính toán chỉ cần ghi vào index:
 private String searchKey;
 ~~~
 
-`@ReadOnlyProperty` không có nghĩa Elasticsearch cấm cập nhật field. Nó chỉ điều khiển converter khi Spring Data ghi entity. Tương tự, `@WriteOnlyProperty` không phải cơ chế bảo mật để che dữ liệu khỏi người có quyền đọc index.
+`@ReadOnlyProperty` does not mean Elasticsearch forbids updating the field. It only controls the converter when Spring Data writes the entity. Similarly, `@WriteOnlyProperty` is not a security mechanism to hide data from users with index read permissions.
 
-Có thể ánh xạ property tính toán từ getter thay vì field. Trong trường hợp này, getter cần `@Field`, `@AccessType(AccessType.Type.PROPERTY)` và `@WriteOnlyProperty`:
+A computed property can be mapped from a getter instead of a field. In this case, the getter requires `@Field`, `@AccessType(AccessType.Type.PROPERTY)`, and `@WriteOnlyProperty`:
 
 ~~~java
 @Field(type = FieldType.Keyword)
@@ -358,11 +358,11 @@ public String getSearchKey() {
 }
 ~~~
 
-## 7. Type hint và polymorphic mapping
+## 7. Type hints and polymorphic mapping
 
-Spring Data mặc định ghi `_class` cho aggregate root để biết kiểu Java cần khôi phục. Với nested object có kiểu khai báo cụ thể, type hint thường không cần ghi. Nếu property được khai báo là `Object`, interface hoặc giá trị runtime khác kiểu khai báo, type hint có thể cần thiết để xác định kiểu thực tế.
+Spring Data writes `_class` for aggregate roots by default so it knows which Java type to reconstruct. For nested objects with a concrete declared type, a type hint usually does not need to be written. If a property is declared as `Object`, an interface, or has a runtime value differing from the declared type, a type hint may be needed to determine the actual type.
 
-`@TypeAlias` cho phép dùng tên ổn định thay cho fully-qualified class name:
+`@TypeAlias` allows using a stable name instead of a fully-qualified class name:
 
 ~~~java
 @TypeAlias("product")
@@ -372,38 +372,38 @@ public class ProductDocument {
 }
 ~~~
 
-Nếu đổi package hoặc đổi tên class, alias giúp giảm phụ thuộc của document vào tên class Java. Tuy nhiên, khi đọc dữ liệu cũ, ứng dụng phải biết alias đó ánh xạ tới class nào. Đưa entity có alias vào initial entity set khi dùng cấu hình mapping thủ công.
+If packages or class names are refactored, aliases reduce the document's coupling to Java class names. However, when reading legacy data, the application must know which class that alias maps to. Include aliased entities in the initial entity set when using manual mapping configuration.
 
-Chỉ tắt type hints khi mapping index hiện tại không chấp nhận `_class` và ứng dụng không phụ thuộc polymorphic mapping. Trước khi tắt, kiểm tra dữ liệu hiện có và test đọc lại document qua repository/operations.
+Disable type hints only when the existing index mapping rejects `_class` and the application does not rely on polymorphic mapping. Before disabling, inspect existing data and test reading documents back through repositories/operations.
 
-## 8. Khi nào cần custom converter?
+## 8. When do you need a custom converter?
 
-Spring Data đã có các converter mặc định cho nhiều kiểu Java phổ biến, gồm các kiểu JSR-310. Không nên tạo converter mới chỉ để đổi một kiểu dữ liệu đã được hỗ trợ.
+Spring Data already includes default converters for many common Java types, including JSR-310 types. Do not create a new converter just to transform a type that is already supported.
 
-Custom converter hữu ích khi:
+Custom converters are useful when:
 
-- Domain model dùng value object như EmailAddress, PhoneNumber hoặc Money.
-- Định dạng lưu trữ khác kiểu Java, ví dụ enum code thay vì tên enum.
-- Một hệ thống legacy yêu cầu định dạng ngày hoặc số riêng.
-- Nhiều entity dùng chung một quy tắc chuyển đổi.
-- Chỉ một property cần biểu diễn theo định dạng đặc biệt mà không muốn thay đổi các property khác cùng kiểu.
+- The domain model uses value objects such as `EmailAddress`, `PhoneNumber`, or `Money`.
+- The storage format differs from the Java type, such as storing an enum code instead of the enum name.
+- A legacy system requires a custom date or number format.
+- Multiple entities share a single conversion rule.
+- Only one property needs a special representation without changing other properties of the same type.
 
-Có hai phạm vi:
+There are two scopes:
 
-| Cơ chế | Phạm vi áp dụng | Đăng ký |
+| Mechanism | Scope of application | Registration |
 |---|---|---|
-| Spring `Converter<S, T>` | Theo cặp source/target type trong conversion service | `ElasticsearchCustomConversions` |
-| `PropertyValueConverter` qua `@ValueConverter` | Chỉ property được gắn annotation | Khai báo class trên property |
+| Spring `Converter<S, T>` | By source/target type pair in the conversion service | `ElasticsearchCustomConversions` |
+| `PropertyValueConverter` via `@ValueConverter` | Only the annotated property | Declare the class on the property |
 
-Chọn converter toàn cục khi mọi property cùng kiểu cần chung một cách biểu diễn. Chọn property converter khi chỉ một field cần quy tắc riêng hoặc hai property cùng kiểu nhưng có format khác nhau.
+Choose a global converter when all properties of the same type need a single shared representation. Choose a property converter when only one field needs a special rule or two properties of the same type have different formats.
 
-## 9. Đăng ký converter dùng chung với ElasticsearchCustomConversions
+## 9. Registering shared converters with ElasticsearchCustomConversions
 
-Spring Data yêu cầu đăng ký converter tường minh. Converter không tự động được quét và đăng ký chỉ vì class nằm trong component scan. Điều này tránh việc một converter bất ngờ ảnh hưởng đến mọi thao tác chuyển đổi trong ứng dụng.
+Spring Data requires explicit converter registration. Converters are not automatically scanned and registered merely because their classes lie under component scan. This prevents a converter from unexpectedly affecting every conversion operation in the application.
 
-### Ví dụ value object EmailAddress
+### Value object EmailAddress example
 
-Giả sử domain model dùng kiểu `EmailAddress`, còn Elasticsearch lưu giá trị dưới dạng string:
+Suppose the domain model uses an `EmailAddress` type, while Elasticsearch stores the value as a string:
 
 ~~~java
 public record EmailAddress(String value) {
@@ -416,7 +416,7 @@ public record EmailAddress(String value) {
 }
 ~~~
 
-Converter chiều ghi:
+Write-direction converter:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -433,7 +433,7 @@ public class EmailAddressWriteConverter
 }
 ~~~
 
-Converter chiều đọc:
+Read-direction converter:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -450,7 +450,7 @@ public class EmailAddressReadConverter
 }
 ~~~
 
-Đăng ký hai converter:
+Registering the two converters:
 
 ~~~java
 import java.util.List;
@@ -472,23 +472,23 @@ public class ElasticsearchConversionConfiguration {
 }
 ~~~
 
-Với cấu hình Java tự quản lý dựa trên `ElasticsearchConfiguration`, có thể override method `elasticsearchCustomConversions()` và trả về cùng loại `ElasticsearchCustomConversions`. Khi dùng Spring Boot auto-configuration, khai báo bean này để mapping converter được cấu hình nhận custom conversions.
+With self-managed Java configuration based on `ElasticsearchConfiguration`, you can override the `elasticsearchCustomConversions()` method and return the same `ElasticsearchCustomConversions` type. When using Spring Boot auto-configuration, declare this bean so the configured mapping converter picks up the custom conversions.
 
-Khi property được ghi, `EmailAddress` trở thành string. Khi đọc document, string được chuyển thành `EmailAddress`. `@WritingConverter` và `@ReadingConverter` xác định rõ chiều chuyển đổi.
+When the property is written, `EmailAddress` becomes a string. When reading the document, the string is converted into `EmailAddress`. `@WritingConverter` and `@ReadingConverter` clearly specify the conversion direction.
 
-### Vì sao cần phân biệt chiều đọc và ghi?
+### Why distinguish read and write directions?
 
-Nếu cả source và target đều là kiểu mà conversion service có thể xử lý native, Spring Data không luôn suy ra được converter được dùng cho chiều nào. Ví dụ `Converter<String, Long>` có thể gây mơ hồ nếu không khai báo ý định.
+If both source and target are types that the conversion service can handle natively, Spring Data cannot always infer which direction a converter is meant for. For example, `Converter<String, Long>` can be ambiguous without declaring intent.
 
-Dùng `@ReadingConverter` và `@WritingConverter` để giới hạn chiều áp dụng. Tránh đăng ký cùng một converter hai chiều khi logic chuyển đổi không đối xứng.
+Use `@ReadingConverter` and `@WritingConverter` to restrict the direction of application. Avoid registering the same converter bidirectionally when the conversion logic is not symmetric.
 
-Converter phải bảo toàn ý nghĩa dữ liệu. Nếu EmailAddress được chuẩn hóa chữ thường khi ghi, hãy quyết định rõ việc đọc có cần trả về đúng giá trị gốc hay giá trị canonical. Không thay đổi dữ liệu âm thầm nếu domain logic phụ thuộc vào chữ hoa/chữ thường.
+Converters must preserve data meaning. If `EmailAddress` is normalized to lowercase on write, explicitly decide whether reading needs to return the original value or the canonical value. Do not silently alter data if domain logic depends on casing.
 
-## 10. Converter chỉ áp dụng cho một property bằng @ValueConverter
+## 10. Applying a converter to a single property with @ValueConverter
 
-`@ValueConverter` gắn một class triển khai `PropertyValueConverter` lên property. Converter này chỉ chạy cho property được annotation, không áp dụng cho mọi property cùng kiểu.
+`@ValueConverter` attaches a class implementing `PropertyValueConverter` onto a property. This converter runs only for the annotated property, not for all properties of the same type.
 
-Ví dụ domain value object:
+Example domain value object:
 
 ~~~java
 public record PhoneNumber(String value) {
@@ -525,7 +525,7 @@ public final class PhoneNumberValueConverter
 }
 ~~~
 
-Gắn converter vào entity:
+Attaching the converter to the entity:
 
 ~~~java
 @ValueConverter(PhoneNumberValueConverter.class)
@@ -533,30 +533,30 @@ Gắn converter vào entity:
 private PhoneNumber supportPhone;
 ~~~
 
-Với converter class thông thường, cần có constructor không tham số để Spring Data khởi tạo. `write` chuyển property Java thành giá trị Elasticsearch; `read` chuyển giá trị Elasticsearch thành property Java. Hợp đồng của `PropertyValueConverter` yêu cầu giá trị truyền vào và trả về không null; việc xử lý null được thực hiện ở tầng mapping trước khi gọi converter.
+For standard converter classes, a no-arg constructor is required so Spring Data can instantiate it. `write` converts the Java property to the Elasticsearch value; `read` converts the Elasticsearch value to the Java property. The `PropertyValueConverter` contract requires non-null input and return values; null handling is performed at the mapping layer before invoking the converter.
 
-`@ValueConverter` phù hợp với property-specific representation. Nếu nhiều field cùng kiểu PhoneNumber đều phải được lưu theo cùng format, converter toàn cục thường dễ quản lý hơn.
+`@ValueConverter` fits property-specific representations. If multiple fields of type `PhoneNumber` must all be stored in the same format, a global converter is usually easier to manage.
 
-## 11. Converter ảnh hưởng đến query như thế nào?
+## 11. How do converters affect queries?
 
-Khi dùng Spring Data mapping, converter không chỉ tác động lúc serialize entity. `MappingElasticsearchConverter` còn có thể cập nhật field path và giá trị query theo metadata property.
+When using Spring Data mapping, converters do not only take effect when serializing entities. `MappingElasticsearchConverter` can also update field paths and query values according to property metadata.
 
-Ví dụ entity có property Java `supportPhone` nhưng document lưu thành field `support_phone`. Nếu query được xây dựng theo property metadata qua abstraction của Spring Data, mapping layer có thể chuyển tên field và giá trị theo cấu hình.
+For example, an entity has Java property `supportPhone` while the document stores it as field `support_phone`. If a query is built using property metadata through a Spring Data abstraction, the mapping layer can translate field names and values according to configuration.
 
-Với query viết trực tiếp bằng tên field Elasticsearch hoặc dùng raw JSON/native query, hãy dùng đúng tên field và định dạng đã lưu trong index. Không giả định mọi query string đều tự động được chuyển đổi giống entity property.
+For queries written directly with Elasticsearch field names or using raw JSON/native queries, use the exact field name and format stored in the index. Do not assume every query string is automatically converted like an entity property.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Dùng tên property Java khi API query của Spring Data nhận domain property path và có thể áp dụng mapping metadata.
-- Dùng tên field Elasticsearch khi viết query trực tiếp theo mapping thực tế.
-- Kiểm tra query được sinh ra khi có custom field name hoặc property converter.
-- Với converter dùng cho range/filter/sort, bảo đảm giá trị chuyển đổi giữ đúng semantics so sánh.
+- Use the Java property name when a Spring Data query API accepts domain property paths and applies mapping metadata.
+- Use the Elasticsearch field name when writing queries directly against the actual mapping.
+- Inspect the generated query when custom field names or property converters are used.
+- For converters used in range/filter/sort operations, ensure the converted values preserve comparison semantics.
 
-Ví dụ một PhoneNumber được lưu thành string keyword có thể dùng term query trên `support_phone` với số điện thoại đã canonicalize. Không gửi object PhoneNumber chưa chuyển đổi vào raw JSON query.
+For example, a `PhoneNumber` stored as a keyword string can use a term query on `support_phone` with the canonicalized phone number. Do not pass an unconverted `PhoneNumber` object into a raw JSON query.
 
-## 12. Kết hợp annotation và converter trong một entity
+## 12. Combining annotations and converters in one entity
 
-Ví dụ tổng hợp cho catalog sản phẩm:
+Consolidated example for the product catalog:
 
 ~~~java
 import java.time.Instant;
@@ -616,18 +616,18 @@ public class ProductDocument {
 }
 ~~~
 
-Ví dụ này kết hợp:
+This example combines:
 
-- `@Document`: index đích.
-- `@TypeAlias`: type hint ổn định.
+- `@Document`: target index.
+- `@TypeAlias`: stable type hint.
 - `@Id`: document ID.
-- `@Field`: kiểu keyword, double, date và nested.
-- `@MultiField`: tên vừa full-text vừa exact match.
-- Global converter: `EmailAddress` được lưu thành string.
-- `@ValueConverter`: chỉ property `supportPhone` dùng converter riêng.
-- `@Transient`: `displayLabel` không được ghi hoặc đọc từ Elasticsearch.
+- `@Field`: keyword, double, date, and nested types.
+- `@MultiField`: name supporting both full-text and exact matching.
+- Global converter: `EmailAddress` stored as a string.
+- `@ValueConverter`: only the `supportPhone` property uses a dedicated converter.
+- `@Transient`: `displayLabel` is neither written to nor read from Elasticsearch.
 
-Một document có thể được lưu dưới dạng:
+A document may be stored as:
 
 ~~~json
 {
@@ -653,13 +653,13 @@ Một document có thể được lưu dưới dạng:
 }
 ~~~
 
-`_id` vẫn là định danh metadata của Elasticsearch; với mặc định `storeIdInSource = true`, property ID cũng xuất hiện trong `_source`. Field thực tế có thể khác ví dụ nếu entity dùng `@Field(name = "...")` hoặc `FieldNamingStrategy`.
+`_id` remains the Elasticsearch metadata identifier; with the default `storeIdInSource = true`, the ID property also appears inside `_source`. Actual field names may differ from the example if the entity uses `@Field(name = "...")` or a `FieldNamingStrategy`.
 
-## 13. Tạo index và mapping từ metadata entity
+## 13. Creating indices and mappings from entity metadata
 
-Annotation chỉ mô tả mapping metadata. Để Elasticsearch thực sự có mapping, index cần được tạo với mapping đó hoặc mapping phải được gửi lên index hiện có.
+Annotations only describe mapping metadata. For Elasticsearch to actually have the mapping, the index must be created with that mapping or the mapping must be pushed to an existing index.
 
-Khi dùng `ElasticsearchOperations`, có thể tạo index và mapping tường minh:
+When using `ElasticsearchOperations`, indices and mappings can be created explicitly:
 
 ~~~java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -685,77 +685,77 @@ public class ProductIndexInitializer {
 }
 ~~~
 
-`createMapping()` sinh mapping document dựa trên metadata entity. `putMapping()` gửi mapping lên Elasticsearch. Nếu index đã tồn tại, đoạn code không tự thay đổi mapping của index đó.
+`createMapping()` generates a mapping document based on entity metadata. `putMapping()` sends the mapping to Elasticsearch. If the index already exists, this snippet does not automatically alter that index's mapping.
 
-Với repository bootstrap, `@Document(createIndex = true)` cho phép Spring Data tự tạo index theo cấu hình và metadata. Khi muốn quản lý index bằng migration hoặc template, dùng `createIndex = false` và gọi quy trình tạo index riêng.
+During repository bootstrap, `@Document(createIndex = true)` allows Spring Data to create the index automatically based on configuration and metadata. When managing indices via migrations or templates, use `createIndex = false` and invoke a separate index creation workflow.
 
-Có thể kiểm tra mapping ở Elasticsearch:
+You can inspect the mapping in Elasticsearch:
 
 ~~~http
 GET /products/_mapping
 ~~~
 
-Nếu index được tạo từ trước với mapping khác, hãy đối chiếu mapping thực tế với annotation. Annotation không phải migration engine và không tự sửa mọi khác biệt trong index hiện có.
+If the index was created previously with a different mapping, compare the actual mapping against the annotations. Annotations are not a migration engine and do not automatically resolve every discrepancy in an existing index.
 
-## 14. Thay đổi mapping và chiến lược reindex
+## 14. Changing mappings and reindex strategies
 
-Elasticsearch không cho phép thay đổi tùy ý type của một field đã được tạo. Ví dụ field `price` đã là `keyword` thì đổi annotation sang `double` không biến dữ liệu cũ thành số.
+Elasticsearch does not allow arbitrarily changing the type of a field that has already been created. For example, if field `price` is already `keyword`, changing the annotation to `double` does not turn existing data into numbers.
 
-Khi cần thay đổi schema:
+When a schema change is required:
 
-1. Xác định mapping hiện tại bằng `GET /index/_mapping`.
-2. So sánh với mapping mong muốn được sinh từ entity.
-3. Xác định thay đổi có thể bổ sung trực tiếp hay cần index mới.
-4. Tạo index mới với mapping/settings mới.
-5. Reindex dữ liệu và kiểm tra lỗi chuyển đổi.
-6. Chạy truy vấn kiểm chứng và đối chiếu số document.
-7. Chuyển alias hoặc traffic sang index mới theo kế hoạch.
-8. Giữ phương án rollback cho đến khi xác nhận ổn định.
+1. Inspect the current mapping via `GET /index/_mapping`.
+2. Compare it with the desired mapping generated from the entity.
+3. Determine whether the change can be added directly or requires a new index.
+4. Create a new index with the new mapping/settings.
+5. Reindex the data and check for conversion errors.
+6. Run verification queries and reconcile document counts.
+7. Switch the alias or traffic to the new index according to plan.
+8. Keep a rollback plan until stability is confirmed.
 
-Một số thay đổi additive có thể được cập nhật bằng Put Mapping, nhưng đổi type, analyzer hoặc cấu trúc field thường cần reindex. Nếu đổi converter mà không reindex, document mới có thể có format khác document cũ; reader phải xử lý được cả hai format hoặc dữ liệu phải được chuẩn hóa.
+Some additive changes can be applied via Put Mapping, but changing types, analyzers, or field structures typically requires reindexing. If a converter is changed without reindexing, new documents may have a different format from old documents; the reader must handle both formats or the data must be normalized.
 
-## 15. Các lỗi ánh xạ thường gặp
+## 15. Common mapping errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | How to check and fix |
 |---|---|---|
-| Field tự xuất hiện với type không mong muốn | `FieldType.Auto` và dynamic mapping | Kiểm tra `_mapping`, khai báo `@Field(type = ...)` trước khi ghi |
-| Exact match không tìm thấy | Query trên `text` field hoặc analyzer làm thay đổi token | Dùng `keyword` subfield và term query |
-| Aggregation trên text field báo lỗi | Aggregation trên field `text` không có fielddata | Dùng multi-field `keyword` |
-| Date parse exception | Pattern annotation không khớp payload | Đồng bộ `@Field(format/pattern)` với dữ liệu thực |
-| Không đọc lại được polymorphic entity | Thiếu hoặc không nhận diện `_class`/`@TypeAlias` | Kiểm tra type hint và initial entity set |
-| Document bị từ chối khi mapping strict | Converter ghi thêm field không được khai báo | Khai báo field trong mapping hoặc điều chỉnh type hint theo thiết kế |
-| Converter không chạy | Chưa đăng ký converter hoặc property chưa gắn `@ValueConverter` | Kiểm tra bean `ElasticsearchCustomConversions` và mapping metadata |
-| Converter chạy sai chiều | Source/target native type gây mơ hồ | Gắn `@ReadingConverter` hoặc `@WritingConverter` |
-| Đọc entity lỗi constructor | Spring Data không tìm được constructor phù hợp | Dùng constructor duy nhất, `@PersistenceConstructor` hoặc record |
-| Query dùng sai tên field | Java property khác tên field trong index | Dùng mapping-aware query hoặc tên field Elasticsearch thực tế |
-| Field trong entity không có trong document | Property có `@Transient` hoặc cấu hình read/write | Kiểm tra annotation điều khiển property |
+| Field appears automatically with an unexpected type | `FieldType.Auto` and dynamic mapping | Check `_mapping`, declare `@Field(type = ...)` before writing |
+| Exact match finds nothing | Querying a `text` field or analyzer alters tokens | Use a `keyword` subfield and term query |
+| Aggregation on text field throws an error | Aggregation on a `text` field without fielddata | Use a `keyword` multi-field |
+| Date parse exception | Annotation pattern does not match payload | Align `@Field(format/pattern)` with actual data |
+| Cannot read back polymorphic entity | Missing or unrecognized `_class`/`@TypeAlias` | Check type hints and the initial entity set |
+| Document rejected when mapping is strict | Converter writes an undeclared extra field | Declare the field in the mapping or adjust type hints by design |
+| Converter does not run | Converter not registered or property lacks `@ValueConverter` | Check `ElasticsearchCustomConversions` bean and mapping metadata |
+| Converter runs in the wrong direction | Native source/target types are ambiguous | Add `@ReadingConverter` or `@WritingConverter` |
+| Entity read fails on constructor | Spring Data cannot find a suitable constructor | Use a single constructor, `@PersistenceConstructor`, or a record |
+| Query uses wrong field name | Java property differs from field name in index | Use a mapping-aware query or the actual Elasticsearch field name |
+| Entity field missing in document | Property has `@Transient` or read/write configuration | Check property-control annotations |
 
-### Dynamic mapping không phải lúc nào cũng an toàn
+### Dynamic mapping is not always safe
 
-Nếu cho phép mọi field mới tự động xuất hiện, một lỗi đặt tên field hoặc dữ liệu JSON bất thường có thể tạo rất nhiều mapping field. Với schema có cấu trúc rõ ràng, nên khai báo type cụ thể và cân nhắc dynamic policy phù hợp.
+If every new field is allowed to appear automatically, a field naming typo or malformed JSON payload can create a huge number of mapping fields. For well-structured schemas, declare explicit types and consider an appropriate dynamic policy.
 
-`@Document(dynamic = Dynamic.STRICT)` có thể dùng khi muốn Elasticsearch từ chối field không khai báo. Chỉ bật strict sau khi đã khai báo đầy đủ các field mà ứng dụng hoặc converter sẽ ghi. Nếu converter sinh thêm field, mapping phải cho phép các field đó.
+`@Document(dynamic = Dynamic.STRICT)` can be used when Elasticsearch should reject undeclared fields. Only enable strict after declaring every field that the application or converters will write. If converters emit extra fields, the mapping must allow those fields.
 
-### Không dùng @Transient thay cho bảo mật
+### Do not use @Transient in place of security
 
-`@Transient` chỉ điều khiển việc mapping property. Nó không xóa field đã tồn tại trong index và không ngăn user khác truy vấn trực tiếp dữ liệu nếu họ có quyền Elasticsearch. Phân quyền đọc/ghi phải được thực hiện ở Elasticsearch security và tầng ứng dụng.
+`@Transient` only controls property mapping. It does not remove existing fields from the index and does not prevent other users from querying data directly if they have Elasticsearch permissions. Read/write access control must be enforced in Elasticsearch security and at the application layer.
 
-## 16. Kiểm thử mapping và converter
+## 16. Testing mappings and converters
 
-Kiểm thử mapping nên xác nhận cả hai chiều chuyển đổi, không chỉ kiểm tra annotation có mặt.
+Mapping tests should verify both conversion directions, not merely check that annotations are present.
 
-Một vòng kiểm thử cơ bản:
+A basic test cycle:
 
-1. Tạo index từ metadata entity hoặc mapping fixture.
-2. Lưu entity có đủ property thường, value object, nested object và date.
-3. Đọc document thô bằng `_source` để kiểm tra field name, type và format.
-4. Đọc lại entity qua `ElasticsearchOperations` hoặc repository.
-5. So sánh các property sau round-trip với giá trị ban đầu.
-6. Chạy term/full-text/date/nested query để xác nhận mapping có semantics đúng.
-7. Thử dữ liệu không hợp lệ để kiểm tra converter và mapping reject đúng.
-8. Kiểm tra index đã tồn tại với mapping cũ để xác nhận ứng dụng không vô tình giả định annotation tự migrate schema.
+1. Create the index from entity metadata or a mapping fixture.
+2. Save an entity containing regular properties, value objects, nested objects, and dates.
+3. Read the raw document via `_source` to verify field names, types, and formats.
+4. Read the entity back via `ElasticsearchOperations` or a repository.
+5. Compare round-tripped properties with the original values.
+6. Run term/full-text/date/nested queries to confirm the mapping has the right semantics.
+7. Test invalid inputs to verify converters and mappings reject them properly.
+8. Test against an existing index with an older mapping to ensure the application does not accidentally assume annotations migrate schemas automatically.
 
-Ví dụ kiểm tra round-trip ở mức service:
+Service-level round-trip test example:
 
 ~~~java
 ProductDocument saved = operations.save(product);
@@ -771,45 +771,45 @@ assertThat(loaded.getSupportPhone()).isEqualTo(product.getSupportPhone());
 assertThat(loaded.getCreatedAt()).isEqualTo(product.getCreatedAt());
 ~~~
 
-Các assertion trên cần domain object triển khai equality phù hợp. Với timestamp có độ chính xác khác nhau giữa Java và Elasticsearch, hãy so sánh theo độ chính xác được lưu thay vì yêu cầu equality tuyệt đối nếu format làm mất phần fractional seconds.
+The assertions above require domain objects to implement proper equality. For timestamps with different precision between Java and Elasticsearch, compare at the stored precision rather than asserting exact equality if the format drops fractional seconds.
 
-## 17. Nguyên tắc thiết kế entity và converter
+## 17. Design principles for entities and converters
 
-- Chọn Elasticsearch field type theo cách query và aggregation sẽ sử dụng, không chỉ theo kiểu Java.
-- Dùng `Text` cho full-text, `Keyword` cho exact match, sort và aggregation.
-- Dùng multi-field khi một giá trị cần nhiều cách lập chỉ mục.
-- Khai báo date format rõ ràng và thống nhất timezone.
-- Chỉ dùng `Nested` khi query cần giữ quan hệ giữa các field trong từng phần tử.
-- Đăng ký converter tường minh; dùng annotation phân biệt chiều khi cần.
-- Dùng `@ValueConverter` khi conversion chỉ thuộc về một property.
-- Đảm bảo converter đọc được dữ liệu cũ nếu format đã được triển khai.
-- Không thay đổi mapping type trong index hiện có bằng cách chỉ sửa annotation.
-- Quản lý mapping như schema có version và có kế hoạch reindex.
-- Kiểm tra type hints khi dùng interface, `Object` hoặc polymorphic domain model.
-- Giữ converter thuần, xác định và có thể round-trip; tránh phụ thuộc network hoặc trạng thái mutable bên ngoài.
+- Choose Elasticsearch field types based on how queries and aggregations will use them, not solely on the Java type.
+- Use `Text` for full-text, `Keyword` for exact matches, sorting, and aggregations.
+- Use multi-fields when a single value needs multiple indexing representations.
+- Declare date formats explicitly and standardize time zones.
+- Use `Nested` only when queries need to preserve relationships between fields within each element.
+- Register converters explicitly; use directional annotations when needed.
+- Use `@ValueConverter` when a conversion belongs only to a single property.
+- Ensure converters can read legacy data if a format has already been deployed.
+- Do not change mapping types in an existing index merely by editing annotations.
+- Manage mappings as versioned schemas with a reindexing plan.
+- Check type hints when using interfaces, `Object`, or polymorphic domain models.
+- Keep converters pure, deterministic, and round-trippable; avoid network calls or external mutable state.
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-- [ ] Đánh dấu entity bằng `@Document` và khai báo `indexName`.
-- [ ] Chọn `createIndex` phù hợp với quy trình quản lý schema.
-- [ ] Đánh dấu ID bằng `@Id`.
-- [ ] Khai báo `@Field(type = ...)` cho field quan trọng thay vì phụ thuộc dynamic mapping.
-- [ ] Dùng `@MultiField` cho text cần cả full-text và exact matching.
-- [ ] Kiểm tra analyzer và normalizer đã tồn tại trong index settings.
-- [ ] Định nghĩa date format và timezone nhất quán.
-- [ ] Chọn `Object` hay `Nested` theo semantics truy vấn.
-- [ ] Quyết định có cần `@TypeAlias` và type hint hay không.
-- [ ] Dùng `@Transient`, `@ReadOnlyProperty` và `@WriteOnlyProperty` đúng mục đích.
-- [ ] Đăng ký global converter bằng `ElasticsearchCustomConversions`.
-- [ ] Gắn `@ReadingConverter`/`@WritingConverter` khi chiều chuyển đổi mơ hồ.
-- [ ] Dùng `@ValueConverter` cho property-specific conversion.
-- [ ] Kiểm tra converter theo cả hai chiều write/read.
-- [ ] Tạo index mapping trước khi ghi dữ liệu.
-- [ ] So sánh mapping thực tế với metadata entity.
-- [ ] Có kế hoạch reindex khi đổi field type, analyzer hoặc representation.
-- [ ] Kiểm thử round-trip và truy vấn trên Elasticsearch phiên bản mục tiêu.
+- [ ] Annotate entities with `@Document` and declare `indexName`.
+- [ ] Choose `createIndex` to match the schema management workflow.
+- [ ] Mark the ID with `@Id`.
+- [ ] Declare `@Field(type = ...)` for critical fields instead of relying on dynamic mapping.
+- [ ] Use `@MultiField` for text needing both full-text and exact matching.
+- [ ] Verify analyzers and normalizers exist in index settings.
+- [ ] Define consistent date formats and time zones.
+- [ ] Choose `Object` or `Nested` according to query semantics.
+- [ ] Decide whether `@TypeAlias` and type hints are needed.
+- [ ] Use `@Transient`, `@ReadOnlyProperty`, and `@WriteOnlyProperty` for their intended purposes.
+- [ ] Register global converters via `ElasticsearchCustomConversions`.
+- [ ] Attach `@ReadingConverter`/`@WritingConverter` when conversion direction is ambiguous.
+- [ ] Use `@ValueConverter` for property-specific conversions.
+- [ ] Test converters in both write and read directions.
+- [ ] Create the index mapping before writing data.
+- [ ] Compare actual mappings against entity metadata.
+- [ ] Have a reindexing plan when changing field types, analyzers, or representations.
+- [ ] Test round-trip behavior and queries against the target Elasticsearch version.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Elasticsearch: Elasticsearch Object Mapping](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/object-mapping.html)
 - [Spring Data Elasticsearch: Custom Conversions](https://docs.spring.io/spring-data/elasticsearch/reference/data-commons/custom-conversions.html)
@@ -820,4 +820,3 @@ Các assertion trên cần domain object triển khai equality phù hợp. Với
 - [Spring Data Elasticsearch API: PropertyValueConverter](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/mapping/PropertyValueConverter.html)
 - [Elasticsearch: Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping)
 - [Elasticsearch: Dynamic mapping](https://www.elastic.co/docs/manage-data/data-store/mapping/dynamic-mapping)
-

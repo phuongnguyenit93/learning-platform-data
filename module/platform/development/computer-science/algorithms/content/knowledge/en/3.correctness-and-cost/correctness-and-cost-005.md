@@ -1,173 +1,173 @@
-# Chứng minh tối ưu bằng cận và đối chiếu lời giải
+# Proving Optimality via Bounds and Solution Verification
 
-## 1. “Tối ưu” nghĩa là gì?
+## 1. What Does "Optimal" Mean?
 
-Một thuật toán **đúng** tạo ra kết quả thỏa đặc tả. Một thuật toán **tối ưu** còn phải đạt một tiêu chí tốt nhất đã được nêu rõ. Trong khoa học thuật toán, hai câu hỏi sau khác nhau:
+A **correct** algorithm produces a result satisfying the specification. An **optimal** algorithm must also achieve a clearly stated best criterion. In algorithmics, the following two questions are distinct:
 
-1. **Thuật toán có chi phí tính toán tối ưu không?** Ví dụ: để tìm phần tử lớn nhất trong mảng chưa sắp xếp, có thể dùng ít hơn n − 1 phép so sánh trong trường hợp xấu nhất hay không?
-2. **Lời giải mà thuật toán trả về có giá trị mục tiêu tối ưu không?** Ví dụ: cách đổi tiền trả về có dùng ít đồng xu nhất trong tất cả các cách đổi hợp lệ hay không?
+1. **Does the algorithm have optimal computational cost?** For example: to find the maximum element in an unsorted array, can fewer than n − 1 comparisons be used in the worst case?
+2. **Does the solution returned by the algorithm have an optimal objective value?** For example: does the returned coin change use the fewest coins among all valid ways to make change?
 
-Một thuật toán có thể tìm đúng nghiệm tối ưu nhưng chạy chậm; ngược lại, một thuật toán chạy nhanh có thể chỉ đưa ra nghiệm gần tối ưu. Phải xác định đang chứng minh tính chất nào, với **đầu vào**, **mô hình tính toán**, **hàm mục tiêu**, **giả định** và **kiểu đánh giá chi phí** nào.
+An algorithm can find the true optimal solution yet run slowly; conversely, a fast algorithm might return only a near-optimal solution. You must specify which property is being proven, under what **inputs**, **model of computation**, **objective function**, **assumptions**, and **cost evaluation type**.
 
-Bài học này tập trung vào hai công cụ hỗ trợ nhau:
+This lesson focuses on two mutually supporting tools:
 
-- **Chứng minh bằng cận:** đưa ra giới hạn mà mọi lời giải hoặc mọi thuật toán thuộc phạm vi xét phải tuân theo, rồi đối chiếu với phương án cụ thể.
-- **Đối chiếu lời giải:** dùng một lời giải tham chiếu độc lập, cách kiểm tra khác hoặc phép liệt kê đầy đủ để phát hiện sai sót và kiểm nghiệm các điều kiện đã đặc tả.
+- **Proof via bounds:** establish a limit that every solution or every algorithm in scope must obey, then match it against a specific approach.
+- **Solution verification:** use an independent reference solution, an alternative checker, or exhaustive enumeration to catch bugs and validate the specified conditions.
 
-Đối chiếu bằng kiểm thử tăng độ tin cậy; bản thân số lượng lớn các ca kiểm thử **không thay thế** chứng minh tổng quát.
+Verification through testing increases confidence; a large number of test cases alone **does not replace** a general proof.
 
-## 2. Chuẩn hóa bài toán trước khi tìm cận
+## 2. Formalizing the Problem Before Seeking Bounds
 
-Một tuyên bố “tối ưu” có ý nghĩa khi trả lời đủ các câu hỏi sau.
+An "optimality" claim is meaningful only when all of the following questions are answered.
 
-| Câu hỏi | Ví dụ cần làm rõ |
+| Question | Examples to clarify |
 | --- | --- |
-| Đầu vào hợp lệ là gì? | Mảng có thể rỗng, trùng giá trị, sắp xếp sẵn hay không? |
-| Đầu ra đúng là gì? | Trả giá trị lớn nhất, chỉ số đầu tiên của nó, hay mọi chỉ số đồng hạng? |
-| Mục tiêu tối ưu là gì? | Ít phép so sánh nhất, ít thời gian nhất, ít bộ nhớ nhất, hay giá trị nghiệm nhỏ nhất? |
-| Chi phí đo thế nào? | Số phép so sánh, thời gian RAM, số truy cập đĩa, số bước đệ quy? |
-| Phạm vi so sánh là gì? | Mọi thuật toán so sánh, mọi thuật toán tất định, hay thuật toán đã biết? |
-| Phân tích trường hợp nào? | Tốt nhất, xấu nhất, trung bình, kỳ vọng hay amortized? |
-| Kích thước dữ liệu là gì? | n phần tử, số đỉnh V và cạnh E, giá trị đích T, hay độ dài bit? |
-| Có cho phép tiền xử lý? | Dữ liệu đã sắp xếp từ trước hay chi phí sắp xếp phải tính vào tác vụ? |
+| What are valid inputs? | Can the array be empty, have duplicates, or be pre-sorted? |
+| What is the right output? | Return the max value, its first index, or all tied indices? |
+| What is the optimality criterion? | Fewest comparisons, least time, least memory, or smallest solution value? |
+| How is cost measured? | Comparisons, RAM time, disk accesses, recursion steps? |
+| What is the comparison scope? | All comparison-based algorithms, all deterministic algorithms, or known algorithms? |
+| Which case is analyzed? | Best, worst, average, expected, or amortized? |
+| What is the data size? | n elements, vertices V and edges E, target value T, or bit length? |
+| Is preprocessing allowed? | Is data already sorted, or must sorting cost be included in the task? |
 
-Ví dụ, khẳng định “tìm kiếm nhị phân là tối ưu O(log n)” phải nói rằng dữ liệu **đã sắp xếp**, phép truy cập vị trí bất kỳ là O(1) và kết quả cần xác định được vị trí/biên cần tìm theo mô hình so sánh. Nếu đầu vào là mảng bất kỳ hoặc thời gian tạo cấu trúc tra cứu chưa được tính, kết luận ấy không tự áp dụng.
+For example, claiming "binary search is optimal O(log n)" requires stating that the data is **already sorted**, arbitrary position access is O(1), and the goal is locating the target position/boundary in the comparison model. If the input is an arbitrary array or the time to build a lookup structure has not been counted, that conclusion does not apply automatically.
 
-Cũng cần phân biệt:
+We also must distinguish:
 
-- **Cận trên của chi phí thuật toán:** bảo đảm thuật toán cụ thể dùng *không quá* một mức chi phí tiệm cận, chẳng hạn O(n).
-- **Cận dưới của độ khó bài toán:** chứng minh *mọi* thuật toán được phép trong mô hình phải tốn *ít nhất* một mức chi phí trên trường hợp được định lượng, chẳng hạn Ω(n).
-- **Cận chặt:** khi cận trên và cận dưới trùng bậc, chi phí tối ưu trong phạm vi xét là Θ(n).
+- **Upper bound on algorithm cost:** guarantees a specific algorithm uses *at most* an asymptotic cost level, such as O(n).
+- **Lower bound on problem difficulty:** proves *every* permitted algorithm in the model must spend *at least* a cost level on a quantified case, such as Ω(n).
+- **Tight bound:** when upper and lower bounds match in order, optimal cost within the scope is Θ(n).
 
-Ký hiệu O, Ω và Θ mô tả **tốc độ tăng tiệm cận**; chúng không tự khẳng định hai thuật toán có hằng số thời gian như nhau. Kết luận trong trường hợp xấu nhất cũng không tự suy ra tối ưu ở trung bình hoặc về bộ nhớ.
+Big O, Ω, and Θ describe **asymptotic growth rates**; they do not imply two algorithms share the same constant time factors. A worst-case conclusion also does not automatically imply average-case or memory optimality.
 
-## 3. Khuôn chứng minh chi phí thuật toán tối ưu
+## 3. Template for Proving Optimal Algorithm Cost
 
-Giả sử một lớp bài toán có kích thước đầu vào n và mô hình chi phí C.
+Suppose a problem class has input size n and cost model C.
 
-**Bước 1 — Xây dựng thuật toán và cận trên.** Chỉ ra thuật toán A đúng, kết thúc và có chi phí xấu nhất U(n). Điều này chứng tỏ bài toán *có thể* giải với chi phí không vượt cận ấy.
+**Step 1 — Construct an algorithm and upper bound.** Exhibit a correct, terminating algorithm A with worst-case cost U(n). This proves the problem *can* be solved within that bound.
 
-**Bước 2 — Chứng minh cận dưới cho mọi thuật toán hợp lệ.** Thiết lập L(n) sao cho bất kỳ thuật toán nào trong mô hình cũng cần ít nhất L(n) chi phí trong trường hợp xấu nhất. Cách chứng minh phải lượng hóa trên **mọi thuật toán**, không chỉ chỉ ra một tình huống khiến thuật toán A chạy chậm.
+**Step 2 — Prove a lower bound for all valid algorithms.** Establish L(n) such that any algorithm in the model needs at least L(n) cost in the worst case. The proof must quantify over **all algorithms**, not merely exhibit one situation making algorithm A slow.
 
-**Bước 3 — So khớp cận.** Nếu U(n) = O(f(n)) và L(n) = Ω(f(n)), thì độ phức tạp tối ưu xấu nhất trong mô hình là Θ(f(n)). Nếu chỉ biết O(n log n) và Ω(n), chưa đủ để khẳng định thuật toán tối ưu tiệm cận: khoảng cách giữa hai cận có thể còn cải thiện được.
+**Step 3 — Match the bounds.** If U(n) = O(f(n)) and L(n) = Ω(f(n)), then the optimal worst-case complexity in the model is Θ(f(n)). Knowing only O(n log n) and Ω(n) is insufficient to claim asymptotic optimality: the gap between the bounds might still be improvable.
 
-**Bước 4 — Nêu đúng phạm vi kết luận.** Ghi rõ giả định về phép toán, dữ liệu, thuật toán được xét và thước đo chi phí. Một cận dưới cho *thuật toán dựa trên so sánh* không tự trở thành cận dưới cho thuật toán sử dụng bảng tra hoặc cấu trúc miền khóa đặc biệt.
+**Step 4 — State the exact scope of the conclusion.** Record assumptions about operations, data, algorithms considered, and cost metric. A lower bound for *comparison-based algorithms* does not automatically become a lower bound for algorithms using lookup tables or specialized key-domain structures.
 
-Những kỹ thuật phổ biến để dựng cận dưới gồm:
+Common techniques for establishing lower bounds include:
 
-- **Lập luận đối kháng (adversary):** sau mỗi thao tác, chỉ ra còn bao nhiêu khả năng chưa thể loại trừ.
-- **Cây quyết định / lượng thông tin:** nếu phải phân biệt K khả năng, cây có nhánh hữu hạn cần đủ độ sâu để có ít nhất K lá.
-- **Quy giản (reduction):** nếu giải được bài toán B quá nhanh sẽ kéo theo cách giải bài toán A nhanh hơn cận dưới đã chứng minh của A; phải tính cả chi phí biến đổi đầu vào/đầu ra.
-- **Lập luận phải khảo sát dữ liệu:** chứng minh mỗi phần tử hoặc phần thông tin có thể làm đổi kết quả; không chỉ nói “dường như phải đọc tất cả”.
+- **Adversary argument:** after each operation, show how many possibilities still cannot be ruled out.
+- **Decision tree / information content:** if K possibilities must be distinguished, a bounded-branching tree needs enough depth to have at least K leaves.
+- **Reduction:** solving problem B too fast would yield a way to solve problem A faster than A's proven lower bound; input/output transformation costs must be counted.
+- **Must-inspect-data argument:** prove each element or piece of information can alter the result; do not merely say "it seems you must read everything."
 
-## 4. Ví dụ 1: tìm phần tử lớn nhất cần n − 1 phép so sánh
+## 4. Example 1: Finding the Maximum Needs n − 1 Comparisons
 
-### 4.1. Đặc tả
+### 4.1. Specification
 
-Cho mảng số nguyên không rỗng, chưa giả định đã sắp xếp, độ dài n ≥ 1. Trả về **chỉ số nhỏ nhất** của một phần tử có giá trị lớn nhất; không sửa mảng. Ta đếm phép so sánh **giữa hai phần tử dữ liệu**; phép kiểm tra điều kiện vòng lặp và xử lý null không tính vào thước đo này.
+Given a nonempty integer array, not assumed sorted, of length n ≥ 1. Return the **smallest index** of an element holding the maximum value; do not modify the array. We count comparisons **between two data elements**; loop condition checks and null handling are excluded from this metric.
 
-Một cách giải: giữ chỉ số best, lần lượt so sánh a[i] với a[best], cập nhật best khi gặp giá trị **lớn hơn**. Dùng dấu > thay vì >= giúp giữ chỉ số đầu tiên nếu nhiều phần tử cùng lớn nhất.
+One approach: maintain index `best`, sequentially compare `a[i]` with `a[best]`, and update `best` when encountering a **greater** value. Using `>` instead of `>=` preserves the first index if multiple elements tie for maximum.
 
-### 4.2. Cận trên và tính đúng
+### 4.2. Upper Bound and Correctness
 
-Ban đầu best = 0. Sau khi xét i phần tử đầu tiên, bất biến là: **best chỉ đến phần tử lớn nhất đầu tiên trong đoạn a[0..i−1]**.
+Initially `best = 0`. After inspecting the first i elements, the invariant is: **`best` points to the first maximum element in segment `a[0..i−1]`**.
 
-- Khởi tạo: với một phần tử, best = 0 là đúng.
-- Duy trì: khi xét a[i], nếu lớn hơn cực đại cũ thì cập nhật; nếu bằng hoặc nhỏ hơn thì giữ best. Do đó cực đại đầu tiên của đoạn đã xét luôn được lưu.
-- Kết thúc: sau khi duyệt đủ n phần tử, best là chỉ số cực đại đầu tiên của toàn mảng.
+- Initialization: for one element, `best = 0` holds.
+- Maintenance: when inspecting `a[i]`, if greater than the old maximum, update; if equal or smaller, keep `best`. Thus the first maximum of the inspected segment is always stored.
+- Termination: after traversing all n elements, `best` is the index of the first maximum of the whole array.
 
-Vòng lặp chạy với i = 1, 2, …, n − 1, đúng **n − 1 lần so sánh giữa phần tử dữ liệu**. Vậy chi phí theo thước đo đã chốt là n − 1, thời gian O(n), bộ nhớ phụ O(1). Với n = 1, số so sánh bằng 0.
+The loop runs for `i = 1, 2, …, n − 1`, making **n − 1 comparisons between data elements**. Thus cost under the chosen metric is n − 1, time O(n), auxiliary space O(1). For n = 1, comparison count is 0.
 
-### 4.3. Cận dưới bằng đối kháng
+### 4.3. Lower Bound via Adversary
 
-Xét trước tập con đầu vào có **n giá trị đôi một khác nhau**. Ban đầu, bất kỳ phần tử nào cũng có thể là lớn nhất. Sau một phép so sánh hai phần tử, phần tử nhỏ hơn được chứng minh **không thể** là cực đại; một phép so sánh có thể loại khỏi danh sách ứng viên nhiều nhất **một** phần tử trước đó chưa bị loại. Để xác định duy nhất cực đại, phải loại ít nhất n − 1 ứng viên. Bởi vậy mọi thuật toán chỉ dựa vào so sánh cần **ít nhất n − 1 phép so sánh trong trường hợp xấu nhất**.
+Consider first the input subset with **n pairwise distinct values**. Initially, any element could be the maximum. After one comparison between two elements, the smaller element is proven **unable** to be the maximum; one comparison can eliminate from the candidate list at most **one** previously uneliminated element. To uniquely identify the maximum, at least n − 1 candidates must be eliminated. Hence every comparison-only algorithm requires **at least n − 1 comparisons in the worst case**.
 
-Lập luận trên tập con các giá trị phân biệt đủ để chứng minh cận dưới cho bài toán tổng quát có thể chứa giá trị trùng: thuật toán giải mọi đầu vào cũng phải giải đúng tập con ấy.
+Reasoning over the subset of distinct values suffices to prove a lower bound for the general problem that allows duplicates: an algorithm solving all inputs must also solve that subset accurately.
 
-Ta đã có:
+We now have:
 
 ~~~text
-Cận dưới cho bài toán (mô hình so sánh): n - 1.
-Cận trên của thuật toán duyệt:           n - 1.
-Kết luận: thuật toán đạt số so sánh tối ưu xấu nhất.
+Lower bound for the problem (comparison model): n - 1.
+Upper bound of the scan algorithm:            n - 1.
+Conclusion: the algorithm achieves the optimal worst-case comparison count.
 ~~~
 
-Cần phát biểu chính xác: thuật toán duyệt **tối ưu về số phép so sánh** trong mô hình này; nhận định không đồng nghĩa tối ưu về thời gian máy thực tế trong mọi hệ thống, về số lần truy cập bộ nhớ hoặc với đầu vào đã có cấu trúc bổ sung. Nếu mảng được bảo đảm tăng dần và chỉ cần giá trị lớn nhất, đọc phần tử cuối đã đủ; giả định bài toán đã đổi.
+State it precisely: the scan algorithm is **optimal in comparison count** within this model; this statement does not mean optimal real machine time on every system, memory accesses, or inputs with additional structure. If the array is guaranteed ascending and only the maximum value is needed, reading the last element suffices; the problem assumptions have changed.
 
-## 5. Ví dụ 2: sắp xếp dựa trên so sánh có cận dưới Ω(n log n)
+## 5. Example 2: Comparison-Based Sorting Has Lower Bound Ω(n log n)
 
-Với n khóa **phân biệt**, có n! thứ tự đầu vào khác nhau. Một thuật toán sắp xếp chỉ xác định thứ tự qua so sánh hai khóa có thể được biểu diễn bằng **cây quyết định**; ở tập con khóa phân biệt, mỗi phép so sánh có hai kết quả (< hoặc >).
+With n **distinct** keys, there are n! distinct input orders. A sorting algorithm that determines order solely by comparing two keys can be modeled by a **decision tree**; on the distinct-keys subset, each comparison has two outcomes (< or >).
 
-Để phân biệt đúng n! hoán vị, cây cần ít nhất n! lá. Cây nhị phân có độ sâu xấu nhất h chứa tối đa 2^h lá, vì thế:
+To distinguish all n! permutations, the tree needs at least n! leaves. A binary tree of worst-case depth h contains at most 2^h leaves, so:
 
 ~~~text
 2^h >= n!
 h >= ceil(log2(n!))
 log2(n!) = Theta(n log n)
-=> Số phép so sánh trong trường hợp xấu nhất là Omega(n log n).
+=> Worst-case number of comparisons is Omega(n log n).
 ~~~
 
-Merge sort dựa trên so sánh chạy O(n log n), nên kết hợp cận dưới với cận trên chứng minh bậc Θ(n log n) là tối ưu **trong mô hình sắp xếp bằng so sánh**.
+Comparison-based merge sort runs in O(n log n), so combining lower and upper bounds proves Θ(n log n) is optimal **in the comparison sorting model**.
 
-Điều này không phủ nhận counting sort O(n + k) khi các khóa là số nguyên thuộc miền hữu hạn có k giá trị, vì thuật toán ấy tận dụng trực tiếp **giá trị khóa và miền khóa**, không bị giới hạn vào so sánh cặp khóa. Muốn so sánh công bằng còn phải tính bộ nhớ O(k), điều kiện đầu vào và cách biểu diễn khóa.
+This does not contradict O(n + k) counting sort when keys are integers in a finite range of k values, because that algorithm directly exploits **key values and key domain**, not restricted to pairwise key comparisons. A fair comparison must also account for O(k) memory, input conditions, and key representation.
 
-**Lỗi suy luận hay gặp:** “Merge sort là O(n log n), nên không thuật toán nào nhanh hơn.” Cận trên của một thuật toán không chứng minh giới hạn của mọi thuật toán. Kết luận tối ưu chỉ xuất hiện sau khi chứng minh cận dưới độc lập.
+**Common reasoning mistake:** "Merge sort is O(n log n), so no algorithm can be faster." An upper bound on one algorithm does not prove a limit on all algorithms. An optimality conclusion emerges only after an independent lower bound proof.
 
-## 6. Tối ưu **giá trị nghiệm** bằng cận dưới và cận trên
+## 6. Optimal **Solution Value** via Lower and Upper Bounds
 
-Với bài toán cực tiểu, đặt F là tập mọi nghiệm khả thi và f(x) là chi phí của nghiệm x:
+For a minimization problem, let F be the set of all feasible solutions and f(x) the cost of solution x:
 
 ~~~text
-OPT = min { f(x) : x thuộc F }.
+OPT = min { f(x) : x in F }.
 ~~~
 
-Để xác nhận một nghiệm ứng viên x* là tối ưu, cần:
+To certify a candidate solution x* as optimal, we need:
 
-1. **Chứng nhận khả thi:** x* ∈ F.
-2. **Cận trên từ nghiệm:** U = f(x*) nên OPT ≤ U.
-3. **Cận dưới hợp lệ:** chứng minh L ≤ f(x) với mọi x ∈ F, tức L ≤ OPT.
-4. **Khớp cận:** nếu L = U, suy ra L ≤ OPT ≤ U và do đó OPT = f(x*).
+1. **Feasibility certificate:** x* ∈ F.
+2. **Upper bound from solution:** U = f(x*) so OPT ≤ U.
+3. **Valid lower bound:** prove L ≤ f(x) for all x ∈ F, i.e., L ≤ OPT.
+4. **Matching bounds:** if L = U, it follows that L ≤ OPT ≤ U and hence OPT = f(x*).
 
-Đối với bài toán **cực đại**, chiều cận đảo lại: nghiệm khả thi cho **cận dưới** L = f(x*) ≤ OPT, còn một lập luận trên mọi nghiệm khả thi cho **cận trên** OPT ≤ U. Khi L = U, nghiệm tối ưu.
+For a **maximization** problem, bound directions flip: a feasible solution gives a **lower bound** L = f(x*) ≤ OPT, while an argument over all feasible solutions gives an **upper bound** OPT ≤ U. When L = U, the solution is optimal.
 
-Nếu L < U trong bài toán cực tiểu, **chưa thể kết luận** x* không tối ưu. Cận dưới có thể còn quá yếu. Đồng thời, dù nghiệm đã được chứng minh tối ưu về giá trị, thuật toán tìm ra nó vẫn có thể tốn thời gian không tối ưu.
+If L < U in a minimization problem, **we cannot conclude** x* is suboptimal. The lower bound might simply be too weak. Also, even when a solution is proven optimal in value, the algorithm that found it may still take suboptimal time.
 
-### Ví dụ: đổi tiền với số đồng xu ít nhất
+### Example: Coin Change with Fewest Coins
 
-Giả sử có số lượng không giới hạn các đồng xu mệnh giá {1, 4, 6}, mỗi đồng xu có giá trị dương, và cần đổi **đúng 8 đơn vị** với **ít đồng xu nhất**.
+Suppose we have an unlimited supply of coins with denominations {1, 4, 6}, each coin positive, and must make **exact sum 8** using **the fewest coins**.
 
-**Cận dưới:** một đồng xu trị giá tối đa 6; dùng k đồng thì tổng giá trị nhiều nhất là 6k. Muốn đạt 8, bắt buộc k × 6 ≥ 8, nên:
+**Lower bound:** one coin has value at most 6; using k coins gives total value at most 6k. To reach 8, we must have k × 6 ≥ 8, so:
 
 ~~~text
 OPT >= ceil(8 / 6) = 2.
 ~~~
 
-**Cận trên:** cách đổi [4, 4] có tổng bằng 8, dùng đúng 2 đồng; đó là một nghiệm khả thi, nên OPT ≤ 2.
+**Upper bound:** the change [4, 4] sums to 8 and uses exactly 2 coins; it is a feasible solution, so OPT ≤ 2.
 
-**Kết luận:** 2 ≤ OPT ≤ 2, vậy **OPT = 2**; [4, 4] là nghiệm tối ưu toàn cục.
+**Conclusion:** 2 ≤ OPT ≤ 2, hence **OPT = 2**; [4, 4] is a globally optimal solution.
 
-Nếu áp dụng tham lam chọn mệnh giá lớn nhất trước, ta nhận [6, 1, 1] với 3 đồng. Nghiệm đó vẫn khả thi nhưng **không tối ưu**. Đây là phản ví dụ cụ thể cho quy tắc tham lam trên hệ mệnh giá này.
+If we apply greedy by picking the largest denomination first, we get [6, 1, 1] with 3 coins. That solution is feasible yet **not optimal**. This is a concrete counterexample to the greedy rule on this denomination system.
 
-Cận ceil(T / maxCoin) là hợp lệ cho mọi T ≥ 0 và mọi hệ mệnh giá dương nhưng **không phải lúc nào cũng chặt**. Nếu chưa tìm được nghiệm đạt cận, phải dùng chứng minh mạnh hơn hoặc phương pháp giải chính xác như duyệt đầy đủ, quy hoạch động hay branch-and-bound. Không được ép kết quả ứng viên khớp cận bằng cách bỏ qua ràng buộc “đổi đúng T”.
+The bound ceil(T / maxCoin) is valid for all T ≥ 0 and all positive denomination systems, yet is **not always tight**. If no solution reaching the bound is found, a stronger proof or exact method such as exhaustive search, dynamic programming, or branch-and-bound must be used. Never force a candidate to match a bound by violating the "sum exactly to T" constraint.
 
-## 7. Đối chiếu lời giải: oracle, vét cạn và kiểm tra thuộc tính
+## 7. Solution Verification: Oracle, Exhaustive Search, and Property Checks
 
-**Oracle** là cách độc lập cho biết đáp án đúng của các trường hợp kiểm tra. Nó có thể chậm hơn thuật toán cần kiểm chứng nhưng phải dễ lý giải và có miền áp dụng rõ ràng.
+An **oracle** is an independent way to obtain the right answer for test cases. It may be slower than the algorithm under test, yet must be easy to justify and have a clear domain of applicability.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xây baseline đơn giản:** ví dụ, duyệt đầy đủ tất cả nghiệm cho kích thước nhỏ; so sánh với thuật toán chính.
-2. **Định nghĩa tiêu chuẩn tương đương:** nếu có nhiều nghiệm tối ưu, so sánh **tính khả thi và giá trị mục tiêu**, không bắt buộc hai phương pháp trả cùng một biểu diễn.
-3. **Bao phủ biên:** n = 1, giá trị trùng, âm, tất cả bằng nhau, nghiệm không tồn tại, chi phí bằng nhau, dữ liệu tối đa trong phạm vi kiểm thử.
-4. **Kiểm thử có hệ thống:** liệt kê mọi đầu vào trong miền nhỏ hoặc sinh dữ liệu ngẫu nhiên có seed cố định, giữ lại phản ví dụ nhỏ nhất khi có khác biệt.
-5. **Kiểm tra tính chất:** kết quả không vi phạm tiền/hậu điều kiện, mảng không bị sửa khi hợp đồng cấm, nghiệm luôn khả thi; có thể áp dụng biến đổi bảo toàn tính chất (metamorphic test).
-6. **Phân tích riêng chi phí:** đếm thao tác theo mô hình hoặc chạy benchmark có kiểm soát; không dùng thời gian một vài đầu vào làm chứng minh cận dưới cho mọi thuật toán.
+1. **Build a simple baseline:** e.g., exhaustive search over all solutions for small sizes; compare against the main algorithm.
+2. **Define an equivalence criterion:** if multiple optimal solutions exist, compare **feasibility and objective value**, without requiring both methods to return the same representation.
+3. **Cover boundaries:** n = 1, duplicates, negatives, all equal, no solution exists, tied costs, maximum data within test scope.
+4. **Systematic testing:** enumerate all inputs in a small domain or generate random data with a fixed seed, preserving the smallest counterexample when discrepancies appear.
+5. **Property checks:** output does not violate pre/postconditions, array is unmodified when forbidden by contract, solution is always feasible; property-preserving transformations (metamorphic testing) can be applied.
+6. **Analyze cost separately:** count operations under the model or run controlled benchmarks; do not use timings on a few inputs as a lower bound proof for all algorithms.
 
-Với bài tìm cực đại, thư viện duyệt dòng dữ liệu để lấy giá trị max, sau đó tìm **lần xuất hiện đầu tiên** của giá trị ấy có thể làm oracle độc lập cho chỉ số. Với bài đổi tiền nhỏ, vét cạn mọi lựa chọn đồng xu là oracle cho số lượng tối thiểu. Vét cạn có thể tốn thời gian rất lớn khi mục tiêu T tăng, nên chỉ dùng làm đối chứng nhỏ hoặc thay bằng một phương pháp chính xác đã được chứng minh.
+For finding the maximum, streaming the data with a library to get the max value and then finding its **first occurrence** can serve as an independent oracle for the index. For small coin change, exhaustively trying all coin choices is an oracle for the minimum count. Exhaustive search can become very slow as target T grows, so use it only as a small cross-check or replace it with a proven exact method.
 
-### 7.1. Ví dụ Java 17: đối chiếu cả hai dạng tối ưu
+### 7.1. Java 17 Example: Verifying Both Forms of Optimality
 
-Chương trình dưới đây thực hiện bốn việc: duyệt tìm chỉ số cực đại đầu tiên và đếm phép so sánh; đối chiếu với oracle từ thư viện; kiểm tra **toàn bộ** mảng độ dài 1..5 trên miền giá trị {−1, 0, 1}; và dùng vét cạn để đối chiếu nghiệm đổi tiền cùng cận chứng nhận.
+The program below does four things: scans for the first maximum index while counting comparisons; compares against a library-based oracle; tests **all** arrays of length 1..5 over value domain {−1, 0, 1}; and uses exhaustive search to verify the coin-change solution alongside the bounding certificate.
 
 ~~~java
 import java.util.Arrays;
@@ -315,14 +315,14 @@ public final class BoundsAndOracleDemo {
 }
 ~~~
 
-Lưu dưới tên **BoundsAndOracleDemo.java**, sau đó biên dịch và chạy:
+Save as **BoundsAndOracleDemo.java**, then compile and run:
 
 ~~~bash
 javac BoundsAndOracleDemo.java
 java BoundsAndOracleDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 maximum: index=1, value=9, comparisons=4
@@ -330,84 +330,84 @@ verifiedArrays=363
 coins: lowerBound=2, feasible=2, oracle=2, greedy=3
 ~~~
 
-Vì 3¹ + 3² + 3³ + 3⁴ + 3⁵ = 363, chương trình đã kiểm tra đủ 363 mảng trong miền đã chọn. Mỗi trường hợp xác minh chỉ số, số phép so sánh và việc không sửa mảng. Kết quả ấy **không chứng minh** phương thức đúng trên mọi mảng int dài tùy ý; chứng minh tổng quát đến từ bất biến và lập luận cận ở mục 4.
+Since 3¹ + 3² + 3³ + 3⁴ + 3⁵ = 363, the program checked all 363 arrays in the chosen domain. Each case verified the index, comparison count, and array immutability. That result **does not prove** the method works on arbitrary-length `int` arrays; the general proof comes from the invariant and bounding argument in Section 4.
 
-Oracle đổi tiền vét cạn các khả năng chọn đồng xu đầu tiên, sau đó xét phần còn lại. Vì mọi mệnh giá dương nên mỗi lời gọi giảm remaining; quy nạp theo remaining cho thấy cách duyệt này tìm được số đồng xu ít nhất nếu có lời giải. Với remaining nhỏ như 8, dùng oracle này hợp lý; không dùng không kiểm soát cho mục tiêu lớn vì số nhánh đệ quy có thể tăng theo cấp số mũ.
+The coin-change oracle exhaustively tries choices for the first coin and then handles the remainder. Because every denomination is positive, each call decreases `remaining`; induction on `remaining` shows this traversal finds the minimum coin count if a solution exists. For small `remaining` like 8, this oracle is reasonable; do not use it unchecked for large targets because recursive branches can grow exponentially.
 
-Trong ví dụ này, **chứng nhận hai cận L = U = 2 mới là lý do toán học xác nhận nghiệm tối ưu**. Giá trị oracle = 2 đóng vai trò đối chiếu bổ sung và phát hiện sai sót trong chương trình.
+In this example, **the matching-bounds certificate L = U = 2 is the mathematical reason confirming optimality**. The value oracle = 2 serves as an additional cross-check and bug detector in the program.
 
-## 8. Các cách dựng cận cho bài toán tối ưu tổ hợp
+## 8. Ways to Construct Bounds for Combinatorial Optimization
 
-Không phải bài toán nào cũng có cận đơn giản như số đồng xu. Có thể dùng các hướng sau, luôn chỉ rõ chiều cận:
+Not every problem has a bound as simple as coin count. The following approaches can be used, always stating the bound direction:
 
-| Kỹ thuật | Cách sử dụng | Điểm cần chứng minh |
+| Technique | How it is used | What must be proven |
 | --- | --- | --- |
-| Thư giãn ràng buộc (relaxation) | Cho phép nhiều nghiệm hơn; với bài **cực tiểu**, giá trị tối ưu thư giãn là **cận dưới**; với bài **cực đại**, là **cận trên** | Mọi nghiệm gốc vẫn khả thi trong bài thư giãn; hàm mục tiêu giữ tương ứng |
-| Nghiệm khả thi | Bất kỳ nghiệm hợp lệ cho **cận trên** của cực tiểu hoặc **cận dưới** của cực đại | Kiểm tra mọi ràng buộc và tính đúng giá trị mục tiêu |
-| Phân nhánh và cận (branch-and-bound) | Ước lượng giá trị tốt nhất có thể đạt ở một nhánh, loại nhánh nếu không thể thắng nghiệm hiện tại | Cận phải đúng cho **toàn bộ** nghiệm trong nhánh |
-| Đối ngẫu / bất đẳng thức | Suy ra giới hạn mục tiêu từ các ràng buộc; ví dụ cận đối ngẫu yếu trong quy hoạch tuyến tính | Điều kiện áp dụng và chiều bất đẳng thức |
-| Lập luận trao đổi (exchange argument) | Chứng minh một lựa chọn tham lam có thể xuất hiện trong nghiệm tối ưu, rồi quy nạp cho phần còn lại | Phép trao đổi không phá tính khả thi hoặc làm xấu mục tiêu |
-| Quy hoạch động | Dựa trên cấu trúc con tối ưu để tính giá trị tốt nhất qua các trạng thái | Trạng thái đủ thông tin, chuyển trạng thái đầy đủ, cơ sở và thứ tự tính đúng |
+| Constraint relaxation | Allow more solutions; for **minimization**, the relaxed optimum is a **lower bound**; for **maximization**, an **upper bound** | Every original solution remains feasible in the relaxed problem; objective matches accordingly |
+| Feasible solution | Any valid solution gives an **upper bound** for minimization or a **lower bound** for maximization | Check all constraints and compute objective value accurately |
+| Branch-and-bound | Estimate the best possible value in a branch, prune if it cannot beat the current best | Bound must hold for **all** solutions in the branch |
+| Duality / inequalities | Derive objective limits from constraints; e.g., weak duality in linear programming | Applicability conditions and inequality direction |
+| Exchange argument | Show a greedy choice can appear in an optimal solution, then induct on the remainder | Swapping neither breaks feasibility nor worsens the objective |
+| Dynamic programming | Rely on optimal substructure to compute best values across states | State holds enough info, transitions are complete, base cases and evaluation order are right |
 
-**Ví dụ thư giãn:** bài ba lô 0/1 tối đa hóa giá trị dưới giới hạn trọng lượng. Nếu tạm cho phép lấy **phân số** vật phẩm, tập nghiệm rộng hơn; giá trị tối ưu của bài thư giãn là một **cận trên** cho tối ưu 0/1. Nếu một nghiệm 0/1 khả thi có giá trị đúng bằng cận trên ấy, nó tối ưu. Nếu không khớp, kết quả thư giãn chỉ là giới hạn, chưa phải chứng minh nghiệm ứng viên tối ưu.
+**Relaxation example:** the 0/1 knapsack problem maximizes value under a weight limit. If we temporarily allow taking **fractions** of items, the solution set widens; the optimal value of the relaxed problem is an **upper bound** on the 0/1 optimum. If a feasible 0/1 solution achieves that exact upper bound, it is optimal. If they do not match, the relaxed result is only a limit, not a proof that a candidate is optimal.
 
-Khi branch-and-bound tìm ra nghiệm khả thi U cho bài cực tiểu và mọi nhánh chưa thăm đều có cận dưới L_branch ≥ U, ta có thể loại hết các nhánh đó, từ đó chứng minh U tối ưu. Nếu cận bị tính sai hoặc có nhánh khả thi chưa được xem xét, chứng nhận tối ưu không còn hợp lệ.
+When branch-and-bound finds a feasible solution U for a minimization problem and every unvisited branch has lower bound L_branch ≥ U, all those branches can be pruned, thereby certifying U as optimal. If a bound is miscomputed or a feasible branch was overlooked, the optimality certificate becomes invalid.
 
-## 9. Đối chiếu đúng cách khi có nhiều đáp án tối ưu
+## 9. Verifying Properly When Multiple Optimal Answers Exist
 
-Ví dụ bài đường đi ngắn nhất có hai đường khác nhau nhưng cùng tổng trọng số tối thiểu. Nếu thuật toán chính trả đường A còn oracle trả đường B, phép so sánh chuỗi đỉnh trực tiếp sẽ báo “khác” dù cả hai đều đúng.
+For example, in a shortest-path problem there may be two different paths with the same minimum total weight. If the main algorithm returns path A and the oracle returns path B, directly comparing vertex sequences will report "mismatch" even though both are right.
 
-Phải tách hai lớp:
+Two layers must be separated:
 
-1. **Tính khả thi:** đường bắt đầu/kết thúc đúng, từng cạnh tồn tại, không vi phạm ràng buộc; nghiệm đổi tiền cộng đúng T; lịch chọn không chồng lấn.
-2. **Giá trị mục tiêu:** tổng trọng số, số đồng xu, số công việc hoặc chi phí có bằng giá trị tối ưu oracle không.
+1. **Feasibility:** path starts/ends properly, each edge exists, no constraints are violated; coin change sums to T; selected intervals do not overlap.
+2. **Objective value:** does total weight, coin count, job count, or cost equal the oracle's optimal value?
 
-Chỉ bắt buộc so sánh **cùng biểu diễn** khi hợp đồng quy định thêm tiêu chí phá hòa, chẳng hạn “trả đường đi có thứ tự từ điển nhỏ nhất trong số các đường tối ưu”.
+Comparing **identical representations** is required only when the contract specifies an extra tie-breaking rule, such as "return the lexicographically smallest path among optimal paths."
 
-Một số phép biến đổi hữu ích để kiểm tra tính chất:
+Useful transformations for property testing:
 
-- Với bài tìm cực đại, hoán vị mảng không làm đổi **giá trị** cực đại, dù chỉ số có thể đổi.
-- Thêm một phần tử nhỏ hơn cực đại hiện tại không làm đổi **giá trị** cực đại; vị trí cực đại đầu tiên có thể thay đổi nếu chèn trước nó.
-- Với bài đổi tiền có mệnh giá dương, thay đổi **thứ tự liệt kê** các mệnh giá không được thay đổi số đồng tối ưu.
-- Với bài tìm đường ngắn nhất, đổi tên các đỉnh theo song ánh bảo toàn cạnh/trọng số không được làm đổi độ dài tối ưu giữa các đỉnh tương ứng.
+- For finding the maximum, permuting the array must not change the maximum **value**, though the index may change.
+- Appending an element smaller than the current maximum must not change the maximum **value**; the first maximum's position may change if inserted before it.
+- For coin change with positive denominations, changing the **listing order** of denominations must not change the optimal coin count.
+- For shortest paths, renaming vertices by a bijection preserving edges/weights must not change the optimal distance between corresponding vertices.
 
-Các phép thử này giúp phát hiện lỗi nhưng vẫn phải đi cùng tiền điều kiện và chứng minh cần thiết.
+These tests help detect bugs yet must still accompany necessary preconditions and proofs.
 
-## 10. Sai lầm phổ biến
+## 10. Common Pitfalls
 
-1. **Nhầm “đầu ra đúng” với “đầu ra tối ưu”.** Một nghiệm khả thi không chắc đạt giá trị mục tiêu tốt nhất; cần cận, chứng minh trao đổi, quy hoạch động hoặc phương pháp chính xác.
-2. **Nhầm thuật toán nhanh với thuật toán trả nghiệm tốt.** Tham lam có thể chạy nhanh nhưng không tối ưu về nghiệm, như đổi tiền {1, 4, 6}.
-3. **Dùng cận trên của một thuật toán làm cận dưới của mọi thuật toán.** Việc A chạy O(n²) không loại trừ một thuật toán khác O(n log n).
-4. **Không nêu mô hình tính toán.** Cận dưới so sánh cho sắp xếp không áp dụng nguyên xi cho counting sort hoặc các phép toán khai thác miền khóa.
-5. **Gộp các thước đo không tương đương.** Ít phép so sánh không bảo đảm ít thời gian thực tế nếu tốn cấp phát, I/O hoặc truy cập bộ nhớ; tối ưu worst-case không đồng nghĩa tối ưu average-case.
-6. **Đánh giá thiếu tiền xử lý.** Tìm kiếm nhanh trong cấu trúc đã xây có thể không tối ưu nếu nhiệm vụ thực tế chỉ có một truy vấn và chi phí xây dựng chưa được tính.
-7. **Dùng cận không hợp lệ.** Cận phải đúng cho *mọi* nghiệm khả thi trong phạm vi xét; một ước lượng dựa trên trực giác hoặc chỉ một mẫu kiểm thử không đủ.
-8. **Suy ra nghiệm không tối ưu chỉ vì cận chưa khớp.** Khi L < U, có thể nghiệm đã tối ưu nhưng cận còn lỏng.
-9. **Đối chiếu nhầm các nghiệm đồng hạng.** So sánh biểu diễn thay vì khả thi và giá trị mục tiêu sẽ gây báo lỗi giả.
-10. **Dùng oracle cũng chưa được kiểm chứng.** Hai phương thức cùng mắc lỗi hoặc cùng dựa trên một giả định sai có thể đồng ý trên nhiều ca; hãy xây oracle đơn giản, có lý giải độc lập và kiểm thử biên.
-11. **Đánh đồng vét cạn miền nhỏ với chứng minh tổng quát.** Kiểm tra 363 ca chỉ bao phủ đúng 363 ca; bất biến, quy nạp hoặc lập luận cận mới giúp tổng quát hóa.
-12. **Quên trường hợp không có nghiệm.** Khi F rỗng, “nghiệm tối ưu” có thể không tồn tại; hợp đồng phải định nghĩa rõ cách báo không khả thi thay vì tự gán một giá trị mục tiêu hữu hạn.
+1. **Confusing "valid output" with "optimal output."** A feasible solution need not achieve the best objective value; bounds, exchange proofs, DP, or exact methods are needed.
+2. **Confusing a fast algorithm with one returning good solutions.** Greedy can run fast yet fail to optimize the solution, as in coin change {1, 4, 6}.
+3. **Treating one algorithm's upper bound as every algorithm's lower bound.** Algorithm A running in O(n²) does not preclude another algorithm running in O(n log n).
+4. **Omitting the model of computation.** Comparison sorting lower bounds do not apply verbatim to counting sort or operations exploiting the key domain.
+5. **Equating non-equivalent metrics.** Fewer comparisons do not guarantee less real time if allocations, I/O, or memory accesses dominate; worst-case optimality does not mean average-case optimality.
+6. **Ignoring preprocessing costs.** Fast querying in a prebuilt structure may not be optimal if the real task has only one query and build cost was omitted.
+7. **Using invalid bounds.** A bound must hold for *every* feasible solution in scope; an intuitive estimate or single test sample is insufficient.
+8. **Concluding a solution is suboptimal just because bounds do not meet.** When L < U, the solution may already be optimal while the bound is still loose.
+9. **Comparing tied solutions wrongly.** Comparing representations rather than feasibility and objective value triggers false failures.
+10. **Using an unverified oracle.** Two methods sharing the same bug or wrong assumption may agree on many cases; build a simple, independently justified oracle and test boundaries.
+11. **Equating small-domain exhaustion with a general proof.** Checking 363 cases covers only those 363 cases; invariants, induction, or bounding arguments generalize.
+12. **Forgetting the no-solution case.** When F is empty, an "optimal solution" may not exist; the contract must define how infeasibility is reported instead of fabricating a finite objective value.
 
-## 11. Quy trình thực hành và bảng kiểm
+## 11. Practical Workflow and Checklist
 
-Khi cần khẳng định một thuật toán hoặc lời giải tối ưu:
+When needing to assert that an algorithm or solution is optimal:
 
-1. Viết đặc tả đầu vào, đầu ra và các trường hợp lỗi; xác định biến kích thước.
-2. Chốt tiêu chí tối ưu: chi phí tính toán hay giá trị nghiệm; cực tiểu hay cực đại.
-3. Với **chi phí tính toán**, chứng minh thuật toán đúng và đạt cận trên; riêng biệt chứng minh cận dưới trên mọi thuật toán cùng mô hình và cùng loại trường hợp; đối chiếu bậc cận.
-4. Với **giá trị nghiệm**, kiểm tra nghiệm khả thi, xác định giá trị ứng viên và cận đúng chiều trên toàn bộ miền nghiệm; nếu hai cận bằng nhau, ghi chứng nhận tối ưu.
-5. Tạo oracle độc lập cho bộ dữ liệu nhỏ; kiểm tra ca biên, ca cố ý đánh lừa trực giác và các thuộc tính bất biến.
-6. Nếu có sai khác, thu nhỏ phản ví dụ và kiểm tra hợp đồng, cách phá hòa, hướng cận, điều kiện đầu vào.
-7. Viết kết luận đủ phạm vi: **tối ưu về đại lượng nào, trong mô hình nào, ở trường hợp nào, nhờ chứng minh nào**.
+1. Write the input, output, and error-case specification; identify the size variable.
+2. Lock down the optimality criterion: computational cost or solution value; minimization or maximization.
+3. For **computational cost**, prove the algorithm is correct and achieves the upper bound; separately prove a lower bound over all algorithms in the same model and case type; match bound orders.
+4. For **solution value**, verify solution feasibility, record the candidate value and a properly directed bound over the full solution domain; if both bounds match, record the optimality certificate.
+5. Build an independent oracle for small datasets; check boundary cases, intuition-trapping cases, and invariant properties.
+6. If discrepancies arise, shrink the counterexample and check the contract, tie-breaking rules, bound direction, and input conditions.
+7. Write a properly scoped conclusion: **optimal in which quantity, in which model, in which case, and by which proof**.
 
-| Câu tự kiểm | Dấu hiệu đã đáp ứng |
+| Self-check question | Sign it is satisfied |
 | --- | --- |
-| Đã xác định rõ đối tượng tối ưu? | Nêu được thời gian/so sánh/bộ nhớ hoặc hàm mục tiêu f |
-| Cận dưới có thực sự áp dụng cho mọi phương án đang so sánh? | Có giả định, lượng hóa và lập luận độc lập |
-| Cận trên có được chứng minh? | Có thuật toán đúng hoặc nghiệm khả thi đã kiểm tra |
-| Hai cận có khớp? | Nếu có, kết luận tối ưu; nếu chưa, chỉ báo khoảng cách còn lại |
-| Oracle có độc lập và có giới hạn sử dụng rõ? | Có vét cạn hoặc tham chiếu dễ chứng minh cho trường hợp nhỏ |
-| Đối chiếu có xử lý nhiều đáp án đồng hạng? | Kiểm tra tính khả thi và giá trị mục tiêu, xét tie-breaking nếu có |
-| Có phân biệt kiểm thử với chứng minh? | Nêu rõ kiểm thử bao phủ miền nào và chứng minh bao phủ miền nào |
+| Is the optimization target clearly identified? | Time/comparisons/memory or objective function f is stated |
+| Does the lower bound truly apply to all compared methods? | Assumptions, quantification, and independent argument are provided |
+| Is the upper bound proven? | Correct algorithm or verified feasible solution is provided |
+| Do both bounds match? | If yes, conclude optimality; if not, report only the remaining gap |
+| Is the oracle independent with clear usage limits? | Exhaustive or easily proven reference for small cases exists |
+| Does verification handle multiple tied answers? | Checks feasibility and objective value, plus tie-breaking if specified |
+| Are testing and proof kept distinct? | Clearly states which domain testing covers and which domain the proof covers |
 
-Điểm cốt lõi của tư duy chứng minh tối ưu là **không chỉ trình bày một phương án tốt**, mà còn xác lập điều gì là giới hạn tốt nhất *có thể đạt*. Cận hợp lệ tạo nên chứng nhận toán học; lời giải tham chiếu và kiểm thử độc lập giúp tìm phản ví dụ, xác nhận cài đặt tuân thủ đặc tả và phát hiện chỗ chứng minh còn thiếu.
+The core of optimality-proof thinking is **not merely presenting a good option**, but establishing what the best *achievable* limit is. Valid bounds form a mathematical certificate; reference solutions and independent tests help find counterexamples, verify adherence to specifications, and spot gaps in proofs.

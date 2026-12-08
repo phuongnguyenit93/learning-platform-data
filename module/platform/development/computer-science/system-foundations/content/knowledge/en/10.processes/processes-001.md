@@ -1,216 +1,216 @@
-# Tiến trình là gì và hệ điều hành cần lưu những thông tin nào
+# What a Process Is and What Information the Operating System Must Store
 
-Khi một máy tính chạy nhiều chương trình cùng lúc, hệ điều hành phải biết chương trình nào đang chạy, chương trình nào đang chờ, mỗi chương trình được phép dùng tài nguyên nào và cần tiếp tục thực thi từ đâu sau khi CPU chuyển sang công việc khác. Hệ điều hành giải quyết bài toán đó bằng cách quản lý **tiến trình** (*process*) cùng các luồng thực thi bên trong tiến trình.
+When a computer runs multiple programs at the same time, the operating system must know which program is running, which program is waiting, which resources each program is allowed to use, and where execution should resume after the CPU switches to another job. The operating system solves this problem by managing **processes** along with the execution threads inside each process.
 
-Tiến trình là một trong những khái niệm trung tâm của hệ điều hành. Nó kết nối việc thực thi lệnh của CPU với bộ nhớ, thiết bị vào/ra, cơ chế bảo vệ và lập lịch. Hiểu tiến trình giúp giải thích vì sao nhiều ứng dụng có thể cùng hoạt động, vì sao một ứng dụng bị treo không nhất thiết làm dừng toàn bộ máy tính, và vì sao hệ điều hành cần lưu một lượng lớn trạng thái khi CPU đổi từ công việc này sang công việc khác.
+A process is one of the central concepts of an operating system. It connects CPU instruction execution with memory, input/output devices, protection mechanisms, and scheduling. Understanding processes helps explain why multiple applications can operate concurrently, why a hung application does not necessarily halt the entire computer, and why the operating system must save a substantial amount of state when the CPU switches from one job to another.
 
-## 1. Chương trình và tiến trình khác nhau như thế nào?
+## 1. How Do a Program and a Process Differ?
 
-**Chương trình** (*program*) là tập hợp lệnh và dữ liệu được lưu dưới dạng tệp, chẳng hạn một ứng dụng soạn thảo văn bản trên ổ đĩa. Bản thân tệp chương trình chưa phải là một hoạt động đang diễn ra.
+A **program** is a collection of instructions and data stored as a file, such as a text editor application on disk. The program file itself is not an ongoing activity.
 
-**Tiến trình** (*process*) là một thể hiện của chương trình đang được thực thi, cùng với trạng thái và các tài nguyên mà hệ điều hành cấp cho thể hiện đó. Khi người dùng mở ứng dụng, hệ điều hành tạo hoặc khởi chạy một tiến trình, thiết lập không gian địa chỉ, chuẩn bị tài nguyên cần thiết và đưa tiến trình vào hệ thống lập lịch.
+A **process** is an instance of a program currently in execution, together with the state and resources allocated to that instance by the operating system. When a user opens an application, the operating system creates or launches a process, sets up its address space, prepares the required resources, and places the process into the scheduling system.
 
-Một chương trình có thể tạo ra nhiều tiến trình. Ví dụ, mở hai cửa sổ của một ứng dụng có thể tạo hai tiến trình riêng, tùy cách ứng dụng được thiết kế. Mỗi tiến trình có mã chương trình giống nhau nhưng có thể có dữ liệu, trạng thái thực thi và tài nguyên riêng. Vì vậy, lỗi dữ liệu trong một tiến trình không mặc nhiên làm thay đổi dữ liệu của tiến trình còn lại.
+A single program can create multiple processes. For example, opening two windows of an application may create two separate processes, depending on how the application is designed. Each process has the same program code, but can have its own data, execution state, and resources. Therefore, a data error in one process does not automatically alter the data of the other process.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Chương trình | Tệp chứa mã lệnh và dữ liệu tĩnh | Tệp thực thi của trình duyệt |
-| Tiến trình | Một lần thực thi chương trình với trạng thái và tài nguyên cụ thể | Trình duyệt đang chạy với một PID |
-| Luồng (*thread*) | Một luồng điều khiển thực thi bên trong tiến trình | Luồng giao diện, luồng xử lý mạng |
+| Program | A file containing instruction code and static data | Browser executable file |
+| Process | An execution instance of a program with specific state and resources | A running browser with a PID |
+| Thread | A thread of execution control inside a process | UI thread, network processing thread |
 
-Tiến trình thường là đơn vị mà hệ điều hành dùng để cô lập không gian địa chỉ và quản lý nhiều loại tài nguyên. Luồng là đơn vị thực thi mà bộ lập lịch có thể phân phối lên CPU. Một tiến trình có thể chỉ có một luồng hoặc có nhiều luồng.
+A process is usually the unit the operating system uses to isolate address spaces and manage various types of resources. A thread is the execution unit that the scheduler can dispatch onto a CPU. A process may have only one thread or multiple threads.
 
-### Tiến trình và luồng
+### Processes and Threads
 
-Các luồng thuộc cùng một tiến trình thường chia sẻ mã chương trình, vùng dữ liệu, heap và các tài nguyên cấp tiến trình như tệp đang mở. Tuy nhiên, mỗi luồng có trạng thái thực thi riêng: bộ đếm chương trình, các thanh ghi CPU, ngăn xếp và trạng thái lập lịch.
+Threads belonging to the same process typically share program code, the data region, the heap, and process-level resources such as open files. However, each thread has its own execution state: program counter, CPU registers, stack, and scheduling state.
 
-Chia sẻ bộ nhớ giúp các luồng trao đổi dữ liệu nhanh, nhưng cũng tạo ra yêu cầu đồng bộ. Nếu hai luồng cùng cập nhật một biến mà không có cơ chế phối hợp phù hợp, kết quả có thể phụ thuộc vào thứ tự chạy của chúng. Đây là lý do quản lý tiến trình luôn gắn với quản lý luồng và đồng bộ.
+Sharing memory allows threads to exchange data quickly, but also introduces synchronization requirements. If two threads update a variable concurrently without proper coordination mechanisms, the result may depend on their execution order. This is why process management is always tied to thread management and synchronization.
 
 ```text
-Tiến trình A
-├── Không gian địa chỉ chung
-│   ├── Mã chương trình
-│   ├── Dữ liệu và heap
-│   └── Các vùng bộ nhớ được ánh xạ
-├── Tài nguyên chung: tệp mở, socket, thư mục làm việc...
-├── Luồng 1: bộ đếm lệnh, thanh ghi, stack riêng
-└── Luồng 2: bộ đếm lệnh, thanh ghi, stack riêng
+Process A
+├── Shared address space
+│   ├── Program code
+│   ├── Data and heap
+│   └── Mapped memory regions
+├── Shared resources: open files, sockets, working directory...
+├── Thread 1: own instruction pointer, registers, stack
+└── Thread 2: own instruction pointer, registers, stack
 ```
 
-Sơ đồ trên mô tả mô hình khái niệm. Chi tiết tổ chức cấu trúc dữ liệu phụ thuộc hệ điều hành, nhưng sự phân biệt giữa tài nguyên chung của tiến trình và trạng thái riêng của từng luồng là nền tảng quan trọng.
+The diagram above illustrates the conceptual model. The details of how data structures are organized depend on the operating system, but the distinction between shared process resources and per-thread private state is an important foundation.
 
-## 2. Vì sao hệ điều hành cần quản lý tiến trình?
+## 2. Why Does the Operating System Need to Manage Processes?
 
-Hệ điều hành quản lý tiến trình để nhiều công việc có thể cùng tồn tại và sử dụng CPU, bộ nhớ, thiết bị một cách có kiểm soát.
+The operating system manages processes so that multiple jobs can coexist and use the CPU, memory, and devices in a controlled manner.
 
-- **Chia sẻ CPU:** CPU thường chỉ thực thi một luồng trên mỗi lõi tại một thời điểm. Bộ lập lịch luân phiên các luồng để tạo khả năng đáp ứng và khai thác CPU hiệu quả.
-- **Cô lập và bảo vệ:** mỗi tiến trình có không gian địa chỉ ảo và quyền truy cập tài nguyên được kiểm soát. Một tiến trình thông thường không thể tùy ý đọc hoặc ghi bộ nhớ riêng của tiến trình khác.
-- **Quản lý tài nguyên:** hệ điều hành theo dõi bộ nhớ, tệp, socket, thiết bị và các đối tượng mà tiến trình đang sử dụng để cấp phát, thu hồi và kiểm tra quyền truy cập.
-- **Phối hợp công việc:** tiến trình có thể trao đổi thông tin qua cơ chế giao tiếp liên tiến trình (*IPC*) như pipe, socket, hàng đợi thông điệp hoặc bộ nhớ chia sẻ.
-- **Theo dõi vòng đời:** hệ điều hành cần biết tiến trình được tạo khi nào, tiến trình nào là cha, tiến trình đã kết thúc hay chưa và mã kết thúc là gì.
+- **CPU sharing:** A CPU typically executes only one thread per core at a time. The scheduler alternates among threads to provide responsiveness and utilize the CPU effectively.
+- **Isolation and protection:** Each process has a virtual address space and controlled resource access permissions. A normal process cannot arbitrarily read or write the private memory of another process.
+- **Resource management:** The operating system tracks memory, files, sockets, devices, and objects that a process is using in order to allocate, reclaim, and enforce access permissions.
+- **Work coordination:** Processes can exchange information through inter-process communication (*IPC*) mechanisms such as pipes, sockets, message queues, or shared memory.
+- **Lifecycle tracking:** The operating system must know when a process was created, which process is its parent, whether the process has terminated, and what its exit code is.
 
-Tiến trình vì thế là một ranh giới quản lý quan trọng, nhưng không phải mọi hệ điều hành đều tổ chức mọi tài nguyên theo cùng một cách. Một số tài nguyên được gắn trực tiếp với tiến trình; một số khác được quản lý bởi đối tượng kernel riêng rồi được tiến trình tham chiếu.
+A process is therefore an important management boundary, though not every operating system organizes every resource in the exact same way. Some resources are attached directly to the process; others are managed by separate kernel objects and referenced by the process.
 
-## 3. Vòng đời và trạng thái của tiến trình
+## 3. Process Lifecycle and States
 
-Một tiến trình thay đổi trạng thái trong suốt vòng đời. Mô hình cơ bản thường gồm các trạng thái sau:
+A process changes state throughout its lifecycle. The basic model typically consists of the following states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Mới (*new*) | Tiến trình đang được tạo và khởi tạo tài nguyên |
-| Sẵn sàng (*ready*) | Đã đủ điều kiện chạy và đang chờ được cấp CPU |
-| Đang chạy (*running*) | Một luồng của tiến trình đang được CPU thực thi |
-| Chờ (*waiting/blocked*) | Tiến trình hoặc luồng đang đợi sự kiện, chẳng hạn thao tác vào/ra hoàn tất |
-| Kết thúc (*terminated*) | Tiến trình đã hoàn thành hoặc bị chấm dứt; hệ điều hành đang thu hồi hoặc hoàn tất việc thu hồi tài nguyên |
+| New | The process is being created and its resources are being initialized |
+| Ready | Eligible to run and waiting to be assigned a CPU |
+| Running | A thread of the process is currently being executed by the CPU |
+| Waiting/Blocked | The process or thread is waiting for an event, such as an I/O operation to complete |
+| Terminated | The process has finished or been terminated; the operating system is reclaiming or completing reclamation of its resources |
 
 ```mermaid
 stateDiagram-v2
     [*] --> New
-    New --> Ready: Khởi tạo xong
-    Ready --> Running: Được cấp CPU
-    Running --> Ready: Hết lát thời gian / bị thu hồi CPU
-    Running --> Waiting: Chờ I/O hoặc sự kiện
-    Waiting --> Ready: Sự kiện hoàn tất
-    Running --> Terminated: Thoát hoặc bị kết thúc
+    New --> Ready: Initialization complete
+    Ready --> Running: CPU assigned
+    Running --> Ready: Time slice expired / CPU preempted
+    Running --> Waiting: Waiting for I/O or event
+    Waiting --> Ready: Event completed
+    Running --> Terminated: Exited or terminated
     Terminated --> [*]
 ```
 
-Ví dụ, khi một ứng dụng yêu cầu đọc dữ liệu từ đĩa, luồng thực hiện yêu cầu có thể chuyển sang trạng thái chờ. CPU được trao cho một luồng sẵn sàng khác. Khi dữ liệu đọc xong và hệ điều hành nhận được thông báo hoàn tất, luồng đang chờ có thể trở lại hàng đợi sẵn sàng.
+For example, when an application requests to read data from disk, the thread making the request may transition to the waiting state. The CPU is given to another ready thread. Once the data read completes and the operating system receives the completion notification, the waiting thread can return to the ready queue.
 
-Đây là mô hình khái quát để hiểu luồng điều khiển. Hệ điều hành thực tế có thể chia nhỏ hoặc đặt tên trạng thái khác nhau; một số hệ thống còn có trạng thái tạm dừng (*suspended*). Với tiến trình đa luồng, các luồng trong cùng một tiến trình có thể ở những trạng thái khác nhau tại cùng một thời điểm.
+This is a generalized model for understanding control flow. Real operating systems may subdivide or name states differently; some systems also have a *suspended* state. For multithreaded processes, threads within the same process may be in different states at the same time.
 
-## 4. Hệ điều hành cần lưu những thông tin nào?
+## 4. What Information Must the Operating System Store?
 
-Để quản lý và khôi phục hoạt động của tiến trình, hệ điều hành phải duy trì một tập hợp thông tin quản lý. Trong giáo trình hệ điều hành, tập hợp này thường được mô tả bằng **khối điều khiển tiến trình** (*Process Control Block – PCB*).
+To manage and resume process activity, the operating system must maintain a set of management information. In operating systems textbooks, this set is commonly described as the **Process Control Block (PCB)**.
 
-PCB là mô hình khái niệm cho thông tin mà kernel cần để quản lý tiến trình. Không nên hiểu rằng mọi byte dữ liệu của tiến trình đều được chép vào một cấu trúc PCB duy nhất. Mã chương trình, dữ liệu trong RAM, bảng trang, đối tượng tệp và trạng thái từng luồng có thể nằm ở các vùng nhớ hoặc cấu trúc kernel khác nhau; PCB hoặc cấu trúc tương ứng lưu các trường cần thiết và tham chiếu đến những đối tượng đó.
+The PCB is a conceptual model for the information the kernel needs to manage a process. It should not be understood as every byte of process data being copied into a single PCB structure. Program code, data in RAM, page tables, file objects, and per-thread state may reside in different memory regions or kernel structures; the PCB or corresponding structure stores the necessary fields and references to those objects.
 
-| Nhóm thông tin | Dữ liệu hệ điều hành cần quản lý | Mục đích |
+| Information group | Data the operating system must manage | Purpose |
 |---|---|---|
-| Định danh và quan hệ | PID, PID của tiến trình cha (PPID), người dùng và nhóm sở hữu, quan hệ cha–con, nhóm tiến trình hoặc phiên | Phân biệt tiến trình, tra cứu, gửi tín hiệu và quản lý vòng đời |
-| Trạng thái | Trạng thái hiện tại, lý do chờ hoặc sự kiện đang đợi | Quyết định tiến trình có đủ điều kiện chạy hay không |
-| Ngữ cảnh CPU của luồng | Bộ đếm chương trình, con trỏ ngăn xếp, thanh ghi đa dụng, cờ trạng thái và các thanh ghi cần thiết khác | Tiếp tục thực thi đúng vị trí sau khi CPU chuyển sang luồng khác |
-| Lập lịch | Độ ưu tiên, chính sách lập lịch, thông tin hàng đợi, thời điểm hoặc ngân sách CPU, mức độ phù hợp với lõi CPU | Chọn luồng nào được chạy tiếp và trong bao lâu |
-| Bộ nhớ | Tham chiếu đến không gian địa chỉ, bảng trang, các vùng ánh xạ, quyền truy cập và thông tin bộ nhớ liên quan | Dịch địa chỉ ảo, bảo vệ vùng nhớ và quản lý cấp phát |
-| Tài nguyên và vào/ra | Bảng mô tả tệp hoặc handle, socket, pipe, thư mục làm việc, thiết bị và các đối tượng kernel đang dùng | Theo dõi quyền sở hữu, chia sẻ và thu hồi tài nguyên |
-| Giao tiếp và sự kiện | Tín hiệu, trạng thái IPC, thông tin đồng bộ và các sự kiện đang chờ xử lý | Hỗ trợ phối hợp giữa tiến trình và xử lý sự kiện bất đồng bộ |
-| Bảo mật | Danh tính người dùng/nhóm, quyền, capability hoặc thông tin kiểm soát truy cập tương đương | Kiểm tra tiến trình được phép làm gì và truy cập tài nguyên nào |
-| Thống kê và vòng đời | Thời điểm tạo, thời gian CPU đã dùng, giới hạn tài nguyên, trạng thái thoát và mã thoát | Giám sát, tính toán mức sử dụng và thông báo kết quả cho tiến trình cha |
+| Identity and relationships | PID, parent process PID (PPID), owning user and group, parent–child relationship, process group or session | Distinguish processes, look them up, send signals, and manage lifecycles |
+| State | Current state, reason for waiting, or event being awaited | Decide whether the process is eligible to run |
+| Thread CPU context | Program counter, stack pointer, general-purpose registers, status flags, and other required registers | Resume execution at the exact position after the CPU switches to another thread |
+| Scheduling | Priority, scheduling policy, queue info, CPU time or budget, CPU core affinity | Choose which thread runs next and for how long |
+| Memory | References to address space, page tables, mapped regions, access permissions, and related memory info | Translate virtual addresses, protect memory regions, and manage allocation |
+| Resources and I/O | File descriptor or handle table, sockets, pipes, working directory, devices, and kernel objects in use | Track ownership, sharing, and resource reclamation |
+| Communication and events | Signals, IPC state, synchronization info, and pending events | Support coordination between processes and asynchronous event handling |
+| Security | User/group identity, permissions, capabilities, or equivalent access control information | Check what the process is allowed to do and which resources it may access |
+| Statistics and lifecycle | Creation time, CPU time used, resource limits, exit status, and exit code | Monitor, account for usage, and report results to the parent process |
 
-Các trường cụ thể và cách tổ chức phụ thuộc hệ điều hành. Một số thông tin được lưu ở mức tiến trình, một số ở mức luồng, và một số nằm trong đối tượng kernel dùng chung. Bảng trên mô tả các nhóm thông tin về mặt chức năng.
+Specific fields and organization depend on the operating system. Some information is stored at the process level, some at the thread level, and some resides in shared kernel objects. The table above describes the information groups functionally.
 
-### 4.1. Định danh và quan hệ giữa các tiến trình
+### 4.1. Identity and Relationships Between Processes
 
-Mỗi tiến trình cần một định danh để hệ điều hành và các công cụ quản trị có thể tham chiếu đến nó. Trên nhiều hệ điều hành kiểu Unix, định danh này được gọi là **PID** (*Process ID*). **PPID** (*Parent Process ID*) cho biết PID của tiến trình cha.
+Every process needs an identifier so the operating system and administrative tools can reference it. On many Unix-style operating systems, this identifier is called a **PID** (*Process ID*). **PPID** (*Parent Process ID*) indicates the PID of the parent process.
 
-Quan hệ cha–con hình thành cây tiến trình. Chẳng hạn, một trình thông dịch lệnh có thể tạo tiến trình con để chạy chương trình người dùng. Tiến trình cha có thể chờ tiến trình con kết thúc và đọc mã thoát của nó. Một số hệ điều hành còn quản lý nhóm tiến trình, phiên đăng nhập hoặc không gian tên để tổ chức các tiến trình theo mục đích quản trị.
+Parent–child relationships form a process tree. For instance, a command-line interpreter can create a child process to run a user program. The parent process can wait for the child process to finish and read its exit code. Some operating systems also manage process groups, login sessions, or namespaces to organize processes for administrative purposes.
 
-### 4.2. Ngữ cảnh thực thi của CPU
+### 4.2. CPU Execution Context
 
-Khi một luồng đang chạy bị ngắt, hết lát thời gian hoặc phải chờ một sự kiện, hệ điều hành cần lưu đủ trạng thái CPU để có thể khôi phục luồng đó sau này. Trạng thái này thường bao gồm:
+When a running thread is interrupted, runs out of its time slice, or must wait for an event, the operating system needs to save enough CPU state so it can restore that thread later. This state typically includes:
 
-- **Bộ đếm chương trình** (*program counter*): địa chỉ lệnh sẽ được thực thi tiếp theo.
-- **Con trỏ ngăn xếp** (*stack pointer*): vị trí hiện tại của ngăn xếp luồng.
-- **Các thanh ghi CPU:** chứa toán hạng, địa chỉ và kết quả trung gian mà lệnh đang sử dụng.
-- **Thanh ghi cờ và trạng thái:** phản ánh các điều kiện thực thi của CPU.
-- **Trạng thái dấu phẩy động hoặc vector**, nếu luồng đã sử dụng và kiến trúc CPU yêu cầu lưu trạng thái đó.
+- **Program counter:** the address of the instruction to be executed next.
+- **Stack pointer:** the current position of the thread's stack.
+- **CPU registers:** holding operands, addresses, and intermediate results used by instructions.
+- **Flags and status registers:** reflecting the CPU's execution conditions.
+- **Floating-point or vector state**, if the thread used them and the CPU architecture requires saving that state.
 
-Những thông tin này chủ yếu thuộc về **luồng**, vì mỗi luồng có vị trí thực thi và bộ thanh ghi riêng. Tiến trình chứa một hoặc nhiều luồng; vì vậy, nói chính xác hơn, hệ điều hành lưu ngữ cảnh CPU cho từng luồng và liên kết các luồng đó với tiến trình sở hữu chúng.
+This information primarily belongs to the **thread**, because each thread has its own execution position and register set. A process contains one or more threads; therefore, more precisely, the operating system saves CPU context per thread and associates those threads with their owning process.
 
-### 4.3. Thông tin lập lịch
+### 4.3. Scheduling Information
 
-Hệ điều hành cần biết luồng nào đang sẵn sàng, luồng nào đang chờ, độ ưu tiên của chúng và chính sách lập lịch đang áp dụng. Khi có CPU rảnh hoặc một luồng vừa bị chặn, bộ lập lịch sử dụng các thông tin này để chọn luồng tiếp theo.
+The operating system needs to know which threads are ready, which are waiting, their priorities, and the active scheduling policy. When a CPU becomes free or a thread becomes blocked, the scheduler uses this information to select the next thread.
 
-Ví dụ, một hệ thống có thể ưu tiên luồng tương tác để giao diện phản hồi nhanh, đồng thời vẫn phân phối thời gian CPU cho các tác vụ nền. Độ ưu tiên chỉ là một yếu tố; bộ lập lịch còn có thể cân nhắc thời gian đã chạy, mức công bằng, hạn chót hoặc lõi CPU phù hợp.
+For example, a system may prioritize interactive threads so the UI responds quickly, while still allocating CPU time to background tasks. Priority is only one factor; the scheduler may also consider elapsed execution time, fairness, deadlines, or suitable CPU cores.
 
-### 4.4. Thông tin bộ nhớ
+### 4.4. Memory Information
 
-Mỗi tiến trình thông thường có một **không gian địa chỉ ảo** (*virtual address space*) riêng. Không gian này mô tả những địa chỉ mà mã đang chạy có thể sử dụng và cách chúng được ánh xạ đến bộ nhớ vật lý hoặc vùng lưu trữ hỗ trợ.
+Each normal process has its own **virtual address space**. This space describes which addresses running code can use and how they map to physical memory or backing storage.
 
-Hệ điều hành cần quản lý tham chiếu đến bảng trang, các vùng ánh xạ, kích thước và quyền của từng vùng. Một bố cục thường gặp gồm vùng mã, vùng dữ liệu, heap, stack và các vùng ánh xạ khác. Tùy kiến trúc và hệ điều hành, bố cục thực tế có thể khác.
+The operating system must manage references to page tables, mapped regions, and the size and permissions of each region. A common layout includes code, data, heap, stack, and other mapped regions. Depending on the architecture and operating system, the actual layout may vary.
 
-Điểm quan trọng là thông tin quản lý bộ nhớ không đồng nghĩa với việc PCB chứa toàn bộ nội dung RAM của tiến trình. Kernel quản lý các trang và vùng nhớ bằng những cấu trúc chuyên biệt; thông tin tiến trình liên kết đến các cấu trúc đó để kiểm soát việc ánh xạ và bảo vệ.
+An important point is that memory management information does not mean the PCB contains the entire RAM contents of the process. The kernel manages pages and memory regions with specialized structures; process information links to those structures to control mapping and protection.
 
-### 4.5. Tài nguyên vào/ra và tệp đang mở
+### 4.5. I/O Resources and Open Files
 
-Một tiến trình có thể mở tệp, tạo socket mạng, sử dụng pipe hoặc giữ tham chiếu đến thiết bị. Hệ điều hành phải lưu bảng mô tả hoặc handle tương ứng để biết thao tác đọc/ghi tiếp theo liên quan đến đối tượng nào và tiến trình có quyền gì.
+A process can open files, create network sockets, use pipes, or hold references to devices. The operating system must store the corresponding descriptor or handle table to know which object subsequent read/write operations refer to and what permissions the process has.
 
-Trên hệ thống Unix, chương trình thường truy cập các tệp và socket thông qua **file descriptor**. Số descriptor là một chỉ mục trong bảng của tiến trình; bản thân dữ liệu tệp và trạng thái đối tượng mở được quản lý ở những cấu trúc khác của kernel. Khi tiến trình kết thúc, hệ điều hành đóng hoặc giải phóng các tham chiếu theo quy tắc của hệ thống.
+On Unix systems, programs typically access files and sockets through a **file descriptor**. A descriptor number is an index into the process's table; the file data itself and open object state are managed in other kernel structures. When the process terminates, the operating system closes or releases the references according to system rules.
 
-### 4.6. Bảo mật, giao tiếp và thống kê
+### 4.6. Security, Communication, and Statistics
 
-Thông tin định danh và quyền hạn cho phép kernel quyết định một tiến trình có thể đọc tệp, gửi tín hiệu, tạo socket hoặc thực hiện thao tác đặc quyền hay không. Cơ chế cụ thể có thể dùng UID/GID, access token, capability, nhãn bảo mật hoặc mô hình tương đương.
+Identity and permission information enables the kernel to decide whether a process can read a file, send a signal, create a socket, or perform a privileged operation. Specific mechanisms may use UID/GID, access tokens, capabilities, security labels, or equivalent models.
 
-Hệ điều hành cũng theo dõi tín hiệu, yêu cầu IPC và trạng thái đồng bộ để các tiến trình có thể phối hợp. Các bộ đếm thời gian chạy, thời gian CPU, giới hạn tài nguyên và mã thoát phục vụ giám sát cũng như quản lý vòng đời.
+The operating system also tracks signals, IPC requests, and synchronization state so processes can coordinate. Counters for elapsed time, CPU time, resource limits, and exit codes support monitoring as well as lifecycle management.
 
-## 5. Vì sao phải lưu và khôi phục ngữ cảnh?
+## 5. Why Must Context Be Saved and Restored?
 
-Một lõi CPU chỉ thực thi một luồng tại một thời điểm, nhưng hệ điều hành có thể luân phiên nhiều luồng trên lõi đó. Khi chuyển từ luồng A sang luồng B, kernel thực hiện **chuyển ngữ cảnh** (*context switch*): lưu trạng thái cần thiết của luồng A, cập nhật trạng thái lập lịch, chọn luồng B rồi khôi phục trạng thái của B để CPU tiếp tục chạy.
+A CPU core executes only one thread at a time, yet the operating system can alternate multiple threads on that core. When switching from thread A to thread B, the kernel performs a **context switch**: saving the necessary state of thread A, updating scheduling state, selecting thread B, and restoring B's state so the CPU continues running.
 
 ```mermaid
 sequenceDiagram
     participant CPU
-    participant Kernel as Hệ điều hành
-    participant A as Luồng A
-    participant B as Luồng B
-    CPU->>A: Thực thi lệnh
-    CPU->>Kernel: Ngắt hoặc A phải chờ
-    Kernel->>Kernel: Lưu ngữ cảnh A và cập nhật trạng thái
-    Kernel->>Kernel: Chọn luồng B
-    Kernel->>B: Khôi phục ngữ cảnh B
-    B->>CPU: Tiếp tục thực thi
+    participant Kernel as Operating System
+    participant A as Thread A
+    participant B as Thread B
+    CPU->>A: Execute instructions
+    CPU->>Kernel: Interrupt or A must wait
+    Kernel->>Kernel: Save A's context and update state
+    Kernel->>Kernel: Select thread B
+    Kernel->>B: Restore B's context
+    B->>CPU: Resume execution
 ```
 
-Nếu hệ điều hành không lưu đủ ngữ cảnh, luồng có thể tiếp tục từ sai địa chỉ, dùng sai giá trị thanh ghi hoặc làm hỏng dữ liệu trên ngăn xếp. Lưu và khôi phục trạng thái giúp nhiều luồng chia sẻ CPU mà mỗi luồng vẫn có cảm giác như hoạt động liên tục.
+If the operating system fails to save sufficient context, a thread might resume from the wrong address, use wrong register values, or corrupt data on the stack. Saving and restoring state allows multiple threads to share the CPU while each thread still perceives continuous operation.
 
-Chuyển ngữ cảnh có chi phí: CPU phải thực hiện công việc trong kernel, và việc đổi không gian địa chỉ hoặc dữ liệu làm việc có thể ảnh hưởng đến cache và bộ đệm dịch địa chỉ. Vì vậy, chuyển ngữ cảnh là cần thiết cho đa nhiệm nhưng không miễn phí. Chuyển giữa hai luồng cùng tiến trình cũng có thể cần lưu và khôi phục thanh ghi, dù không nhất thiết phải đổi không gian địa chỉ.
+Context switching has a cost: the CPU must execute kernel code, and switching address spaces or working data can affect caches and address translation buffers. Therefore, context switching is necessary for multitasking, but it is not free. Switching between two threads of the same process may also require saving and restoring registers, even if switching address spaces is not required.
 
-## 6. Ví dụ: điều gì xảy ra khi chạy một lệnh từ cửa sổ dòng lệnh?
+## 6. Example: What Happens When Running a Command from the Command Line?
 
-Giả sử người dùng nhập một lệnh trong cửa sổ dòng lệnh:
+Suppose a user enters a command in a command-line window:
 
-1. Trình thông dịch lệnh nhận chuỗi lệnh và yêu cầu hệ điều hành tạo một tiến trình con hoặc cơ chế thực thi tương đương.
-2. Kernel cấp định danh, thiết lập trạng thái ban đầu, chuẩn bị không gian địa chỉ và liên kết các tài nguyên cần thiết.
-3. Chương trình được nạp hoặc thay thế ảnh tiến trình hiện tại theo cơ chế của hệ điều hành. Các tham số dòng lệnh và môi trường được cung cấp cho chương trình.
-4. Luồng của tiến trình được đưa vào hàng đợi sẵn sàng. Khi được bộ lập lịch chọn, CPU bắt đầu thực thi mã của chương trình.
-5. Nếu chương trình đọc tệp hoặc chờ dữ liệu mạng, luồng có thể bị chặn. Hệ điều hành chuyển CPU sang một luồng khác trong lúc chờ.
-6. Khi chương trình kết thúc, kernel ghi nhận trạng thái thoát, thu hồi các tài nguyên thuộc tiến trình và cho phép tiến trình cha nhận kết quả nếu nó đang chờ.
+1. The command interpreter receives the command string and requests the operating system to create a child process or equivalent execution mechanism.
+2. The kernel assigns an identifier, sets initial state, prepares the address space, and links necessary resources.
+3. The program is loaded or replaces the current process image according to the operating system's mechanism. Command-line arguments and environment are provided to the program.
+4. The process's thread is placed into the ready queue. When selected by the scheduler, the CPU begins executing the program's code.
+5. If the program reads a file or waits for network data, the thread may block. The operating system switches the CPU to another thread while waiting.
+6. When the program finishes, the kernel records the exit status, reclaims process resources, and allows the parent process to receive the result if it is waiting.
 
-Các bước chi tiết như tạo tiến trình, nạp chương trình và kế thừa tệp đang mở khác nhau giữa các hệ điều hành. Ví dụ trên mô tả các trách nhiệm phổ biến mà hệ điều hành phải đảm nhận.
+Detailed steps such as process creation, program loading, and inheritance of open files differ across operating systems. The example above describes the common responsibilities that an operating system must handle.
 
-Trên hệ thống Linux, có thể quan sát một phần thông tin tiến trình bằng các lệnh sau:
+On Linux systems, part of a process's information can be observed using the following commands:
 
 ```bash
-# Xem PID, tiến trình cha, trạng thái, độ ưu tiên và tên lệnh
+# View PID, parent process, state, priority, and command name
 ps -o pid,ppid,stat,ni,comm -p <PID>
 
-# Xem thông tin tổng quát của tiến trình
+# View general process information
 cat /proc/<PID>/status
 
-# Xem các vùng địa chỉ ảo được ánh xạ
+# View mapped virtual address regions
 cat /proc/<PID>/maps
 
-# Xem các descriptor mà tiến trình đang giữ
+# View descriptors held by the process
 ls -l /proc/<PID>/fd
 ```
 
-`/proc` là giao diện hệ thống tệp ảo do Linux cung cấp để hiển thị thông tin kernel. Các lệnh trên chỉ minh họa một phần trạng thái có thể quan sát; chúng không hiển thị toàn bộ cấu trúc nội bộ của kernel và không phải giao diện dùng chung cho mọi hệ điều hành.
+`/proc` is a virtual filesystem interface provided by Linux to expose kernel information. The commands above only illustrate part of the observable state; they do not display all internal kernel structures and are not a universal interface across all operating systems.
 
-## 7. Những điểm dễ nhầm lẫn
+## 7. Common Points of Confusion
 
-- **Tiến trình không phải tệp chương trình.** Tệp chương trình chứa mã; tiến trình là một lần thực thi với trạng thái và tài nguyên cụ thể.
-- **Tiến trình không đồng nghĩa với luồng.** Tiến trình cung cấp môi trường tài nguyên và cô lập; luồng có trạng thái thực thi riêng và được lập lịch lên CPU.
-- **PCB không chứa toàn bộ bộ nhớ của tiến trình.** Nó đại diện cho thông tin quản lý và các tham chiếu cần thiết; nội dung bộ nhớ được quản lý ở các cấu trúc riêng.
-- **Trạng thái tiến trình và trạng thái luồng có thể khác nhau.** Trong tiến trình đa luồng, một luồng có thể đang chạy trong khi luồng khác chờ I/O.
-- **Chờ không có nghĩa là CPU đang chờ thay tiến trình.** Khi một luồng bị chặn, CPU có thể chạy luồng khác trong thời gian sự kiện được xử lý.
-- **Chuyển ngữ cảnh không phải lúc nào cũng đổi tiến trình.** Kernel cũng có thể chuyển giữa hai luồng thuộc cùng một tiến trình.
+- **A process is not a program file.** A program file contains code; a process is an execution instance with specific state and resources.
+- **A process is not synonymous with a thread.** A process provides the resource and isolation environment; a thread has its own execution state and is scheduled onto the CPU.
+- **The PCB does not contain all of a process's memory.** It represents management information and necessary references; memory contents are managed in separate structures.
+- **Process state and thread state can differ.** In a multithreaded process, one thread may be running while another thread is waiting on I/O.
+- **Waiting does not mean the CPU is waiting on behalf of the process.** When one thread is blocked, the CPU can run another thread while the event is being handled.
+- **A context switch does not always switch processes.** The kernel can also switch between two threads belonging to the same process.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Vì sao hai tiến trình được tạo từ cùng một chương trình vẫn có thể có trạng thái và dữ liệu khác nhau?
-2. Những thông tin nào cần được lưu theo từng luồng để luồng có thể tiếp tục chạy sau khi mất CPU?
-3. Vì sao hệ điều hành cần tham chiếu đến bảng trang và các vùng ánh xạ thay vì chỉ lưu tên tệp thực thi?
-4. Khi một luồng chờ thao tác đọc đĩa, bộ lập lịch có thể làm gì để CPU tiếp tục có việc?
-5. Hãy phân loại PID, bộ đếm chương trình, bảng mô tả tệp và độ ưu tiên vào nhóm thông tin phù hợp trong bảng PCB.
+1. Why can two processes created from the same program still have different state and data?
+2. What information must be saved per thread so that a thread can resume running after losing the CPU?
+3. Why does the operating system need references to page tables and mapped regions instead of only storing the executable filename?
+4. When a thread waits for a disk read operation, what can the scheduler do to keep the CPU busy?
+5. Classify PID, program counter, file descriptor table, and priority into the appropriate information groups in the PCB table.
 
-Khi trả lời được các câu hỏi này, người học đã nắm được mối liên hệ cốt lõi: tiến trình là thực thể thực thi mà hệ điều hành quản lý; các cấu trúc điều khiển lưu định danh, trạng thái, ngữ cảnh CPU, thông tin bộ nhớ, tài nguyên, quyền hạn và dữ liệu lập lịch để hệ thống có thể chia sẻ CPU an toàn và tiếp tục công việc đúng chỗ.
+By answering these questions, learners grasp the core relationship: a process is the execution entity managed by the operating system; control structures store identity, state, CPU context, memory information, resources, permissions, and scheduling data so the system can safely share the CPU and resume work in the right place.

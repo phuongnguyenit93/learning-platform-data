@@ -1,57 +1,57 @@
-# Build chạy được trong Maven Reactor nhưng thất bại khi build riêng mô-đun
+# Build Works in Maven Reactor Yet Fails When Building a Single Module
 
-## 1. Tình huống: root `verify` xanh, nhưng chạy từ thư mục module lại đỏ
+## 1. Scenario: Root `verify` Is Green, Running from a Module Folder Turns Red
 
-Một repository chứa nhiều Maven modules:
+A repository holds multiple Maven modules:
 
 ~~~text
 catalog-workspace/
-├── pom.xml                  (aggregator và parent)
+├── pom.xml                  (aggregator and parent)
 ├── catalog-api/
-│   └── pom.xml              (thư viện nội bộ)
+│   └── pom.xml              (internal library)
 └── catalog-app/
-    └── pom.xml              (ứng dụng dùng catalog-api)
+    └── pom.xml              (application using catalog-api)
 ~~~
 
-Ở root, lệnh:
+At root, running:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-thành công. Nhưng khi thử:
+succeeds. Yet when trying:
 
 ~~~bash
 mvn -B -ntp -f catalog-app/pom.xml clean verify
 ~~~
 
-Maven 3 có thể báo:
+Maven 3 can report:
 
 ~~~text
 Could not find artifact com.example.catalog:catalog-api:jar:1.0.0
 ~~~
 
-Điều này **không tự chứng minh** source code của `catalog-app` bị sai. Có thể `catalog-app` đang phụ thuộc vào **artifact của một module anh em** mà Maven Reactor đã cung cấp trong build chung, nhưng khi build riêng, Maven không còn module đó trong tập dự án đang build và cần resolve nó từ local/remote repository.
+This **does not prove** `catalog-app`'s source code is broken. `catalog-app` likely depends on **a sibling module's artifact** that the Maven Reactor supplied during the full build, whereas when built alone, Maven no longer has that module in the active build set and must resolve it from local/remote repositories.
 
-Đây là một trong các lỗi thường gặp của nhóm **Chẩn đoán lỗi Maven**. Bài học hướng dẫn cách phân biệt:
+This is a classic failure in **Maven Troubleshooting**. This lesson teaches how to distinguish:
 
-1. **Reactor resolution:** Maven biết và build các module có quan hệ dependency ngay trong một invocation.
-2. **Repository resolution:** Maven tìm một artifact theo GAV từ local/remote Maven repositories.
-3. **Parent inheritance:** child cần một parent POM để tạo effective model, nhưng đó là bài toán khác việc tìm sibling JAR.
-4. **Reactor aggregation:** `<modules>` mô tả những dự án được tập hợp, không tự biến mọi module thành một Java dependency.
-5. **Các lớp lỗi khác**: sai GAV/version, plugin/code generation, profile, reactor CLI selection, test-jar/classifier, JDK hoặc môi trường CI.
+1. **Reactor resolution:** Maven knows and builds dependent modules together within a single invocation.
+2. **Repository resolution:** Maven locates an artifact by GAV from local/remote Maven repositories.
+3. **Parent inheritance:** a child needs a parent POM to build its effective model, which is separate from finding a sibling JAR.
+4. **Reactor aggregation:** `<modules>` lists aggregated projects; it does not turn every module into a Java dependency automatically.
+5. **Other failure layers:** wrong GAV/version, plugin/code generation, profiles, reactor CLI selection, test-jar/classifiers, JDK, or CI environment.
 
-**Phạm vi và phiên bản:** ví dụ runnable dưới đây dùng **Maven 3.9+, JDK 17+, Maven Compiler Plugin 3.13.0, Surefire Plugin 3.5.2, JUnit Jupiter 5.11.4**. Cơ chế Maven 4 khác Maven 3 về root discovery và project-local repository; bài sẽ ghi rõ ở phần riêng, không lấy một cách tái hiện lỗi của Maven 3 áp cho mọi Maven 4.
+**Scope and versions:** the runnable examples below use **Maven 3.9+, JDK 17+, Maven Compiler Plugin 3.13.0, Surefire Plugin 3.5.2, JUnit Jupiter 5.11.4**. Maven 4 differs from Maven 3 in root discovery and project-local repositories; a dedicated section covers those differences so Maven 3 reproduction behavior is not misapplied to Maven 4.
 
-## 2. Reactor là gì và hoạt động khi nào?
+## 2. What Is the Reactor and When Does It Apply?
 
-Theo tài liệu Apache Maven, **Reactor** là cơ chế Maven dùng để:
+Per Apache Maven documentation, the **Reactor** is the mechanism Maven uses to:
 
-- Thu thập các projects/modules thuộc một multi-module build.
-- Xác định thứ tự build dựa trên quan hệ dependency thực tế.
-- Build các projects đã chọn theo đúng thứ tự và goal/lifecycle yêu cầu.
+- Collect projects/modules belonging to a multi-module build.
+- Determine build order based on actual dependency relationships.
+- Build the selected projects in the right order for the requested goals/lifecycle.
 
-Với graph:
+Given the graph:
 
 ~~~text
 catalog-parent (packaging=pom)
@@ -63,21 +63,21 @@ catalog-parent (packaging=pom)
                 +-- depends on catalog-api:1.0.0
 ~~~
 
-Một root reactor build có thể build `catalog-api` trước `catalog-app`, dù app nằm trên API trong danh sách `<modules>` (Maven có dependency ordering). `catalog-app` có thể lấy output của `catalog-api` từ **reactor của chính invocation đó**.
+A root reactor build builds `catalog-api` before `catalog-app`, even if app precedes API in `<modules>` (Maven performs dependency ordering). `catalog-app` consumes `catalog-api`'s output from **that same invocation's reactor**.
 
-Nhưng chạy:
+However, running:
 
 ~~~bash
 mvn -f catalog-app/pom.xml verify
 ~~~
 
-trên Maven 3 thường chỉ build project bắt đầu từ child POM đó (và những submodules của chính nó, nếu có). Parent POM có thể được Maven đọc để inherit cấu hình, nhưng **đọc parent không đồng nghĩa Maven cũng đã tập hợp mọi sibling modules thành reactor**.
+on Maven 3 normally builds only starting from that child POM (and its own submodules, if any). The parent POM is read to inherit configuration, yet **reading the parent does not mean Maven has assembled all sibling modules into the reactor**.
 
-Vì vậy dependency `catalog-api:jar:1.0.0` có thể không tồn tại trong tập đang build. Maven sẽ chuyển sang repository resolution theo graph và settings hiện hành.
+Therefore, dependency `catalog-api:jar:1.0.0` may be absent from the build set. Maven falls back to repository resolution per the active graph and settings.
 
-### 2.1. Không phải cứ có `<modules>` là các module tự phụ thuộc nhau
+### 2.1. Having `<modules>` does not mean modules automatically depend on each other
 
-Ví dụ root có:
+For instance, root has:
 
 ~~~xml
 <modules>
@@ -86,9 +86,9 @@ Ví dụ root có:
 </modules>
 ~~~
 
-nhưng nếu POM của app **không khai báo** dependency tới API, Maven không tự thêm `catalog-api.jar` vào `catalog-app` compile/runtime classpath. `<modules>` là thông tin aggregation. `<dependencies>` là mối quan hệ library.
+yet if app's POM **does not declare** a dependency on API, Maven does not automatically put `catalog-api.jar` on `catalog-app`'s compile/runtime classpath. `<modules>` expresses aggregation. `<dependencies>` expresses library relationships.
 
-Muốn app dùng class của API, cần declaration GAV phù hợp:
+For app to use API classes, it needs a matching GAV declaration:
 
 ~~~xml
 <dependency>
@@ -98,11 +98,11 @@ Muốn app dùng class của API, cần declaration GAV phù hợp:
 </dependency>
 ~~~
 
-Các tên thư mục `catalog-api` và tên package Java không thay thế GAV.
+Directory names like `catalog-api` and Java package names never substitute for GAV.
 
-## 3. Căn cứ chẩn đoán: ba biểu đồ khác nhau
+## 3. Diagnostic Basis: Three Distinct Graphs
 
-### 3.1. Cây thư mục
+### 3.1. Directory tree
 
 ~~~text
 root/
@@ -111,20 +111,20 @@ root/
 └── catalog-app/pom.xml
 ~~~
 
-Cây thư mục chỉ nói có files ở đâu. Nó **không chứng minh** child POM nhận đúng parent hoặc app dependency dùng đúng GAV.
+A directory tree only tells you where files live. It **does not prove** child POMs point to the right parent or app dependencies use the right GAV.
 
-### 3.2. Quan hệ parent
+### 3.2. Parent relationship
 
 ~~~text
 catalog-parent:1.0.0
     |
-    +-- parent của catalog-api
-    +-- parent của catalog-app
+    +-- parent of catalog-api
+    +-- parent of catalog-app
 ~~~
 
-Quan hệ parent truyền properties, plugin configuration, dependencyManagement và các phần inheritable khác. Nó **không tự tạo classpath dependency từ app sang API**.
+Parent relationships pass down properties, plugin configurations, dependencyManagement, and other inheritable items. They **do not create a classpath dependency from app to API**.
 
-### 3.3. Quan hệ dependency
+### 3.3. Dependency relationship
 
 ~~~text
 catalog-app:jar:1.0.0
@@ -132,44 +132,44 @@ catalog-app:jar:1.0.0
     +-- com.example.catalog:catalog-api:jar:1.0.0
 ~~~
 
-Đây là đồ thị quyết định `catalog-api` phải được cung cấp cho app. Trong một reactor đủ modules, Maven lấy từ reactor; ngoài reactor, Maven cần artifact từ repository. **Sự khác nhau nằm ở resolution scope**, không nhất thiết ở source Java.
+This graph dictates that `catalog-api` must be supplied to app. Inside a reactor containing all modules, Maven obtains it from the reactor; outside the reactor, Maven needs the artifact from a repository. **The difference lies in resolution scope**, not necessarily in Java source.
 
-## 4. Bốn loại lệnh có ý nghĩa khác nhau
+## 4. Four Commands with Different Meanings
 
-| Lệnh chạy từ root | Dự án được chọn trên Maven 3 | Điều cần lưu ý |
+| Command run from root | Selected projects on Maven 3 | Notes |
 | --- | --- | --- |
-| `mvn clean verify` | Root + tất cả modules được aggregate | Reactor build đầy đủ |
-| `mvn -pl :catalog-app verify` | Chọn app, không tự kéo API vào build | Cần API có sẵn trong repo, hoặc có thể fail |
-| `mvn -pl :catalog-app -am verify` | App **và** các modules mà app phụ thuộc thuộc reactor | Cách chính để build chọn lọc có upstream |
-| `mvn -f catalog-app/pom.xml verify` | Build bắt đầu từ child POM | Maven 3 không tự xem mọi sibling là reactor |
-| `mvn -pl :catalog-api -amd verify` | API và các modules downstream phụ thuộc API | `-amd` khác `-am` |
-| `mvn -N verify` | Chỉ project hiện tại, không recurse modules | Không kiểm đủ multi-module build |
-| `mvn -rf :catalog-app verify` | Tiếp tục từ app theo reactor đã chọn | Có thể bỏ qua API nếu không kèm `-am`/repository |
-| `mvn -fn verify` | Cố tiếp tục và có thể trả exit code 0 dù lỗi | **Không dùng** để tạo CI gate xanh |
+| `mvn clean verify` | Root + all aggregated modules | Full reactor build |
+| `mvn -pl :catalog-app verify` | Selects app, does not pull API into build | Requires API in repo, or may fail |
+| `mvn -pl :catalog-app -am verify` | App **and** reactor modules app depends on | Primary way to build selectively with upstreams |
+| `mvn -f catalog-app/pom.xml verify` | Builds starting from child POM | Maven 3 does not automatically include siblings in reactor |
+| `mvn -pl :catalog-api -amd verify` | API and downstream modules depending on API | `-amd` differs from `-am` |
+| `mvn -N verify` | Only current project, does not recurse modules | Does not verify multi-module builds |
+| `mvn -rf :catalog-app verify` | Resumes from app in selected reactor | May skip API unless paired with `-am`/repository |
+| `mvn -fn verify` | Tries to continue and may exit 0 despite errors | **Never use** as a green CI gate |
 
-Các CLI options quan trọng:
+Important CLI options:
 
-- `-pl` / `--projects`: chọn project theo path hoặc tọa độ.
-- `-pl :catalog-app`: selector theo `artifactId`; tránh nhập nhầm một path.
-- `-am` / `--also-make`: chọn cả những **reactor dependencies** cần thiết.
-- `-amd` / `--also-make-dependents`: chọn những projects **phụ thuộc vào** project được chọn.
-- `-rf` / `--resume-from`: bắt đầu từ một module; **không tự bảo đảm upstream được build lại**.
-- `-N` / `--non-recursive`: build project hiện tại và không đi vào child modules.
+- `-pl` / `--projects`: select projects by path or coordinates.
+- `-pl :catalog-app`: selector by `artifactId`; avoids typing paths wrong.
+- `-am` / `--also-make`: include required **reactor dependencies**.
+- `-amd` / `--also-make-dependents`: include projects **depending on** the selected project.
+- `-rf` / `--resume-from`: start from a module; **does not guarantee upstream modules were rebuilt**.
+- `-N` / `--non-recursive`: build current project without recursing into child modules.
 
-**Không sửa lỗi “thiếu `catalog-api`” bằng `-amd`** nếu mục tiêu là build app. App **phụ thuộc vào** API, nên dùng `-am` từ reactor root.
+**Do not fix “missing `catalog-api`” with `-amd`** when your goal is building app. App **depends on** API, so use `-am` from the reactor root.
 
-## 5. Lab Java 17: tạo một project có thể tái hiện lỗi
+## 5. Java 17 Lab: Reproducible Multi-Module Project
 
-Ta xây một Maven multi-module project với:
-- Root `catalog-parent` đóng vai trò **aggregator + parent**.
-- `catalog-api` là JAR cung cấp `MoneyMath`.
-- `catalog-app` là JAR dùng `MoneyMath`.
-- JUnit 5 có tests trong cả hai modules.
-- Không database, không private repository, không external runtime services.
+Let us build a Maven multi-module project with:
+- Root `catalog-parent` acting as **aggregator + parent**.
+- `catalog-api` as a JAR providing `MoneyMath`.
+- `catalog-app` as a JAR using `MoneyMath`.
+- JUnit 5 tests in both modules.
+- No database, no private repository, no external runtime services.
 
-**Tình huống dự kiến:** root reactor build pass từ local Maven repository chưa chứa `catalog-api:1.0.0`; build `catalog-app` độc lập bằng Maven 3 fail nếu artifact chưa được install/deploy hoặc cached sẵn. Sau đó `-pl ... -am` build pass mà không cần cài sibling artifact vào repository.
+**Expected scenario:** the root reactor build passes from a local Maven repository that does not yet contain `catalog-api:1.0.0`; building `catalog-app` standalone with Maven 3 fails if the artifact is neither installed/deployed nor cached. Afterward, `-pl ... -am` passes without installing the sibling artifact into the repository.
 
-### 5.1. Cấu trúc đầy đủ
+### 5.1. Complete layout
 
 ~~~text
 catalog-workspace/
@@ -186,11 +186,11 @@ catalog-workspace/
         └── test/java/com/example/catalog/app/AppTest.java
 ~~~
 
-Các tên file Java **phải khớp package và public class** trong source. Cấu trúc dưới đây là một project hoàn chỉnh; không cần một module `third-party` hay `lib/` chứa JAR thủ công.
+Java filenames **must match package declarations and public classes** in source. The layout below is a complete project; no `third-party` module or manual `lib/` JAR folder is needed.
 
-## 6. Root `pom.xml` — parent và aggregator
+## 6. Root `pom.xml` — Parent and Aggregator
 
-Tạo `catalog-workspace/pom.xml`:
+Create `catalog-workspace/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -257,33 +257,33 @@ Tạo `catalog-workspace/pom.xml`:
 </project>
 ~~~
 
-### 6.1. Vì sao `packaging=pom`?
+### 6.1. Why `packaging=pom`?
 
-Root chỉ tổng hợp và quản lý cấu hình. Nó không chứa Java source để tạo JAR; `pom` packaging phù hợp với parent/aggregator. Hai children mặc định dùng `jar` packaging.
+Root only aggregates and manages configuration. It holds no Java source to produce a JAR; `pom` packaging fits a parent/aggregator. Both children default to `jar` packaging.
 
-### 6.2. Vì sao cố tình khai báo `catalog-app` trước `catalog-api`?
+### 6.2. Why intentionally list `catalog-app` before `catalog-api`?
 
-Đây là một **thử nghiệm về Reactor sorting**. Mặc dù `<modules>` liệt kê app trước API, Maven vẫn phải build API trước app vì app khai báo dependency lên API trong POM. **Không dùng thứ tự `<modules>` để thay thế khai báo dependency**.
+This is a **Reactor sorting experiment**. Even though `<modules>` lists app before API, Maven must build API before app because app declares a dependency on API in its POM. **Do not rely on `<modules>` order instead of declaring dependencies**.
 
-Maven chỉ dùng thứ tự `<modules>` làm tie-break khi không có quan hệ khác buộc thứ tự. Một module không có dependency rõ ràng có thể bị sort theo thứ tự khai báo mà không có classpath thích hợp.
+Maven uses `<modules>` order only as a tie-breaker when no other constraints enforce ordering. A module missing explicit dependencies can get sorted by declaration order without the right classpath.
 
-### 6.3. `dependencyManagement` có tải JAR không?
+### 6.3. Does `dependencyManagement` download JARs?
 
-Không. Root `dependencyManagement` chỉ quản lý version của `catalog-api` cho các child POM có khai báo dependency. **Nó không tự đưa API vào app classpath và không tự build API**.
+No. Root `dependencyManagement` manages only `catalog-api`'s version for child POMs that declare the dependency. **It neither puts API on app's classpath nor triggers building API**.
 
-App phải có `<dependencies>` thực tế. Và version `1.0.0` mà dependencyManagement chọn vẫn phải resolve được từ Reactor hoặc repository.
+App must declare an actual `<dependencies>` entry. And version `1.0.0` chosen by dependencyManagement must still resolve from the Reactor or a repository.
 
-### 6.4. `pluginManagement` có tự chạy plugin không?
+### 6.4. Does `pluginManagement` run plugins automatically?
 
-Không theo nghĩa kích hoạt tùy ý goals mới. Nó quản lý version/configuration của plugins khi chúng được dùng (bao gồm các plugins từ default lifecycle bindings của `jar` packaging). Compiler/Surefire/JAR Plugin vẫn được gọi theo lifecycle tương ứng, với versions đã pin.
+Not in the sense of triggering arbitrary new goals. It manages versions/configurations for plugins when used (including plugins from default `jar` lifecycle bindings). Compiler/Surefire/JAR Plugins still run per lifecycle with pinned versions.
 
-Nếu một module cần goal riêng như `generate-sources` hoặc `maven-dependency-plugin:copy`, không chỉ đưa execution vào `pluginManagement` rồi mặc định rằng mọi child sẽ chạy goal ấy. Cần xem plugin declaration/execution và inheritance thực tế.
+If a module needs a custom goal such as `generate-sources` or `maven-dependency-plugin:copy`, do not put the execution in `pluginManagement` assuming every child will run it. Verify actual plugin declarations/executions and inheritance.
 
-### 6.5. JUnit trong parent
+### 6.5. JUnit in parent
 
-JUnit Jupiter được đặt ở root `<dependencies>` với scope `test`, vì vậy children thừa hưởng test dependency. **Nó không được đưa vào runtime dependencies của application JAR**. Đây là lựa chọn demo; dự án thực có thể quản lý version trong dependencyManagement và để từng module chọn có khai báo JUnit hay không.
+JUnit Jupiter is declared in root `<dependencies>` with `test` scope, so children inherit the test dependency. **It is not added to the application JAR's runtime dependencies**. This is a demo convenience; real projects may manage the version in `dependencyManagement` and let each module declare JUnit as needed.
 
-## 7. `catalog-api/pom.xml` — thư viện được app sử dụng
+## 7. `catalog-api/pom.xml` — Library Used by App
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -304,17 +304,17 @@ JUnit Jupiter được đặt ở root `<dependencies>` với scope `test`, vì 
 </project>
 ~~~
 
-`groupId` và `version` của API được thừa hưởng từ parent, nên GAV là:
+API's `groupId` and `version` are inherited from parent, giving GAV:
 
 ~~~text
 com.example.catalog:catalog-api:jar:1.0.0
 ~~~
 
-**`<relativePath>../pom.xml</relativePath>` trỏ đến POM cha**, không phải đến JAR của `catalog-app`. Maven có thể tìm parent POM bằng đường dẫn filesystem khi tọa độ parent khớp. Parent lookup và sibling artifact lookup là hai việc khác nhau.
+**`<relativePath>../pom.xml</relativePath>` points to the parent POM**, not to `catalog-app`'s JAR. Maven locates the parent POM via filesystem path when parent coordinates match. Parent lookup and sibling artifact lookup are two separate operations.
 
-Nếu bạn di chuyển riêng thư mục `catalog-api` ra một repository không chứa `../pom.xml`, Maven có thể cần parent POM đã được install/deploy vào repository hoặc cần cấu hình parent phù hợp. Xem phần 17.
+If you move `catalog-api` standalone into a repository without `../pom.xml`, Maven may require the parent POM to be installed/deployed in a repository or adjusted parent config. See section 17.
 
-## 8. `catalog-app/pom.xml` — child phụ thuộc `catalog-api`
+## 8. `catalog-app/pom.xml` — Child Depending on `catalog-api`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -342,27 +342,27 @@ Nếu bạn di chuyển riêng thư mục `catalog-api` ra một repository khô
 </project>
 ~~~
 
-Chú ý `<dependency>` không ghi `<version>` ở child: root parent **quản lý version** của `catalog-api` trong `dependencyManagement`, nên effective POM của app dùng `1.0.0`.
+Notice `<dependency>` omits `<version>` in the child: the root parent **manages the version** of `catalog-api` in `dependencyManagement`, so app's effective POM resolves `1.0.0`.
 
-Đây vẫn là **một dependency thật**, khác với chỉ khai báo API trong root `<modules>` hoặc `dependencyManagement`.
+This is still **a real dependency**, distinct from merely listing API in root `<modules>` or `dependencyManagement`.
 
-### 8.1. Nếu bỏ `<dependency>` khỏi app?
+### 8.1. What if `<dependency>` is removed from app?
 
-Compiler sẽ báo không tìm thấy class/package API (nếu app import API). Reactor **không tự thêm classpath chỉ vì hai directories nằm chung root**. Đừng sửa lỗi này bằng cách thêm `-am` khi Maven còn không thấy dependency edge trong model.
+The compiler reports missing API classes/packages (if app imports API). The Reactor **does not add classpaths just because two directories share a root**. Do not try to fix this with `-am` when Maven sees no dependency edge in the model.
 
-### 8.2. Nếu version bị lệch?
+### 8.2. What if the version mismatches?
 
-Nếu app yêu cầu:
+If app requests:
 
 ~~~xml
 <version>1.0.1</version>
 ~~~
 
-nhưng reactor chỉ có `catalog-api:1.0.0`, Maven không coi hai tọa độ này là cùng artifact. Nó có thể tìm `1.0.1` trong repository và fail nếu không có. Sửa GAV/version theo release contract, không thêm `-U` như một cách tự động biến version khác thành đúng.
+while the reactor only builds `catalog-api:1.0.0`, Maven does not treat those two coordinates as the same artifact. It searches repositories for `1.0.1` and fails if absent. Fix GAV/version per release contract; do not add `-U` expecting it to turn one version into another.
 
-## 9. `MoneyMath.java` — Java17 API module
+## 9. `MoneyMath.java` — Java 17 API Module
 
-Tạo `catalog-api/src/main/java/com/example/catalog/api/MoneyMath.java`:
+Create `catalog-api/src/main/java/com/example/catalog/api/MoneyMath.java`:
 
 ~~~java
 package com.example.catalog.api;
@@ -393,19 +393,19 @@ public final class MoneyMath {
 }
 ~~~
 
-Ví dụ dùng integer cents, tránh sự không chính xác của floating-point khi tính số tiền. `Math.multiplyExact` và `Math.addExact` giúp phát hiện overflow cho tính toán demo. Đây không phải library thuế đầy đủ: với tỷ lệ tạo phân số cent, phép chia integer ở ví dụ **truncates**; hệ thống tài chính thật cần quy định rounding, tax jurisdiction và tiền tệ.
+The example uses integer cents to avoid floating-point imprecision with money. `Math.multiplyExact` and `Math.addExact` catch arithmetic overflow in the demo. This is not a full tax library: when rates yield fractional cents, integer division here **truncates**; real financial systems need explicit rounding, tax jurisdiction, and currency rules.
 
-Tại `subtotalCents=10_000` và `taxPercent=10`, kết quả là:
+At `subtotalCents=10_000` and `taxPercent=10`, the result is:
 
 ~~~text
 11000
 ~~~
 
-`MoneyMath` không có Java `main`, vì nó là API class. Việc thư viện không có `main` không gây lỗi compile/package JAR.
+`MoneyMath` has no Java `main` because it is an API class. Lacking `main` causes no compile or JAR packaging errors.
 
-## 10. `MoneyMathTest.java` — tests trong API module
+## 10. `MoneyMathTest.java` — Tests in the API Module
 
-Tạo `catalog-api/src/test/java/com/example/catalog/api/MoneyMathTest.java`:
+Create `catalog-api/src/test/java/com/example/catalog/api/MoneyMathTest.java`:
 
 ~~~java
 package com.example.catalog.api;
@@ -437,13 +437,13 @@ class MoneyMathTest {
 }
 ~~~
 
-API module có **2 JUnit 5 test methods**. Method thứ hai kiểm nhiều invalid inputs trong một test, không tạo ba test methods riêng. JUnit được thừa hưởng với `test` scope từ root parent POM.
+The API module has **2 JUnit 5 test methods**. The second checks multiple invalid inputs in one test rather than creating three separate methods. JUnit is inherited with `test` scope from the root parent POM.
 
-Trong báo cáo Surefire của `catalog-api`, kỳ vọng `Tests run: 2, Failures: 0, Errors: 0` khi project được cấu hình đúng.
+In `catalog-api`'s Surefire report, expect `Tests run: 2, Failures: 0, Errors: 0` when configured cleanly.
 
-## 11. `App.java` — sử dụng class từ sibling module
+## 11. `App.java` — Consuming a Class from a Sibling Module
 
-Tạo `catalog-app/src/main/java/com/example/catalog/app/App.java`:
+Create `catalog-app/src/main/java/com/example/catalog/app/App.java`:
 
 ~~~java
 package com.example.catalog.app;
@@ -466,19 +466,19 @@ public final class App {
 }
 ~~~
 
-`App` import API class từ **một Maven dependency**, không từ source folder `../catalog-api/src/main/java` bằng path thủ công. Chính sự phụ thuộc này tạo ra trường hợp reactor pass còn standalone resolve fail.
+`App` imports the API class from **a Maven dependency**, not manually via path from `../catalog-api/src/main/java`. That dependency creates the scenario where the reactor passes while standalone resolution fails.
 
-**Stdout chính xác của `App.main`:**
+**Exact stdout of `App.main`:**
 
 ~~~text
 total-cents=11000
 ~~~
 
-Đây là output chương trình Java, không bao gồm Maven logs. Không chạy `java -jar catalog-app/target/catalog-app-1.0.0.jar` ở demo: POM chưa có `Main-Class` manifest và JAR app không phải fat JAR. Phần chạy đúng classpath nằm ở mục 14.
+This is the Java program's output, excluding Maven logs. Do not run `java -jar catalog-app/target/catalog-app-1.0.0.jar` in the demo: the POM has no `Main-Class` manifest and the app JAR is not a fat JAR. Running with the right classpath is covered in section 14.
 
-## 12. `AppTest.java` — kiểm app và API dependency
+## 12. `AppTest.java` — Testing App and API Dependency
 
-Tạo `catalog-app/src/test/java/com/example/catalog/app/AppTest.java`:
+Create `catalog-app/src/test/java/com/example/catalog/app/AppTest.java`:
 
 ~~~java
 package com.example.catalog.app;
@@ -504,13 +504,13 @@ class AppTest {
 }
 ~~~
 
-App module có **2 test methods**. Tổng hai modules là **4 JUnit methods**. Root `packaging=pom` không có Java test class, nên không được cộng thêm tests ảo cho parent.
+The app module has **2 test methods**. Across both modules, the total is **4 JUnit methods**. Root `packaging=pom` has no Java test classes, so do not add imaginary tests for parent.
 
-Nếu API không resolve được, Maven có thể fail ở **dependency resolution hoặc compilation** trước khi đến phase `test`; “không có báo cáo JUnit” không phải bằng chứng test suite rỗng, có thể đơn giản vì build chưa tới Surefire.
+If API fails to resolve, Maven fails at **dependency resolution or compilation** before reaching `test`; “no JUnit report” does not prove the test suite is empty, simply that the build never reached Surefire.
 
-## 13. Chạy root Reactor build
+## 13. Run the Root Reactor Build
 
-Đứng trong `catalog-workspace/`, dùng Maven 3.9+ và JDK17+:
+From `catalog-workspace/`, using Maven 3.9+ and JDK 17+:
 
 ~~~bash
 mvn -version
@@ -518,7 +518,7 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Một reactor summary **theo ý nghĩa**:
+A reactor summary **in terms of meaning**:
 
 ~~~text
 catalog-parent ........................ SUCCESS
@@ -527,21 +527,21 @@ catalog-app ........................... SUCCESS
 BUILD SUCCESS
 ~~~
 
-Tùy Maven version, CLI và log styling, các dòng, thời lượng và tên project có thể khác. Quan trọng là **API build trước app**, dù `<modules>` đặt app trước API.
+Exact lines, timings, and project names vary by Maven version, CLI, and log formatting. The key fact is **API builds before app**, despite `<modules>` listing app before API.
 
-Điều xảy ra:
-1. Maven đọc POM root, thu thập hai modules.
-2. Maven tính effective model và dependency graph.
-3. Maven sắp xếp API trước app theo dependency.
-4. Compiler tạo `MoneyMath.class` và `catalog-api-1.0.0.jar`.
-5. App được cung cấp artifact của API từ reactor.
-6. Compiler tìm import `MoneyMath`, Surefire chạy 2 tests trong app.
-7. `catalog-api` chạy 2 tests của nó.
-8. Build `verify` pass khi mọi phase/plugin goal liên quan pass.
+What happens:
+1. Maven reads the root POM and collects both modules.
+2. Maven computes effective models and the dependency graph.
+3. Maven sorts API ahead of app based on dependencies.
+4. Compiler produces `MoneyMath.class` and `catalog-api-1.0.0.jar`.
+5. App receives API's artifact from the reactor.
+6. Compiler resolves the `MoneyMath` import; Surefire runs 2 tests in app.
+7. `catalog-api` runs its 2 tests.
+8. `verify` passes when all bound phases/plugin goals succeed.
 
-Một **root `verify` không tự install** API JAR vào local Maven repository. Do đó bước 5 diễn ra nhờ reactor, không phải vì Maven vừa copy JAR vào `~/.m2/repository`.
+A **root `verify` does not automatically install** the API JAR into the local Maven repository. Step 5 succeeds via the reactor, not because Maven copied the JAR into `~/.m2/repository`.
 
-### 13.1. Ba output đáng quan sát
+### 13.1. Three notable outputs
 
 ~~~text
 catalog-api/target/catalog-api-1.0.0.jar
@@ -549,11 +549,11 @@ catalog-app/target/catalog-app-1.0.0.jar
 catalog-app/target/surefire-reports/TEST-com.example.catalog.app.AppTest.xml
 ~~~
 
-Artifact JAR đã được package trong `target`. **Có file tại `target` khác với có artifact trong Maven local repository** dưới GAV tương ứng.
+The JAR artifacts are packaged inside `target`. **Having a file in `target` differs from having an artifact in the Maven local repository** under the corresponding GAV.
 
-## 14. Chạy `App` bằng classpath đúng trên Java17+
+## 14. Run `App` with the Right Classpath on Java 17+
 
-Sau reactor build thành công, đứng ở root:
+After a successful reactor build, from root:
 
 POSIX/Linux/macOS:
 
@@ -561,37 +561,37 @@ POSIX/Linux/macOS:
 java -cp catalog-app/target/classes:catalog-api/target/classes com.example.catalog.app.App
 ~~~
 
-Windows PowerShell hoặc `cmd.exe`:
+Windows PowerShell or `cmd.exe`:
 
 ~~~powershell
 java -cp "catalog-app/target/classes;catalog-api/target/classes" com.example.catalog.app.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 total-cents=11000
 ~~~
 
-Dấu phân cách classpath là `:` trên POSIX và `;` trên Windows. Lệnh này minh họa runtime dùng cả hai module outputs; JUnit không cần có trong runtime classpath của App.
+The classpath separator is `:` on POSIX and `;` on Windows. This command demonstrates runtime execution using both module outputs; JUnit is unnecessary on App's runtime classpath.
 
-**Một lỗi khác có thể xảy ra:** nếu chạy:
+**Another failure you can trigger:** running:
 
 ~~~bash
 java -cp catalog-app/target/classes com.example.catalog.app.App
 ~~~
 
-mà bỏ `catalog-api/target/classes`, JVM không tìm `MoneyMath` ở runtime và có thể báo `NoClassDefFoundError`. Đây là **runtime classpath error**, khác với Maven dependency resolution failure khi build module riêng.
+omitting `catalog-api/target/classes`, causes the JVM to fail finding `MoneyMath` at runtime with `NoClassDefFoundError`. That is a **runtime classpath error**, distinct from Maven dependency resolution failing when building a single module.
 
-## 15. Cách tái hiện lỗi build riêng trên Maven 3
+## 15. Reproducing the Single-Module Build Error on Maven 3
 
-Để thấy khác biệt, sau khi root `verify` đã pass, chạy:
+To observe the difference, after root `verify` passes, run:
 
 ~~~bash
 mvn -B -ntp -f catalog-app/pom.xml clean verify
 ~~~
 
-Nếu `com.example.catalog:catalog-api:1.0.0` chưa được install trong local repository và chưa có remote repository cung cấp nó, Maven 3 sẽ fail với thông báo có dạng:
+If `com.example.catalog:catalog-api:1.0.0` has not been installed into the local repository and no remote repository serves it, Maven 3 fails with a message like:
 
 ~~~text
 Could not resolve dependencies for project
@@ -601,106 +601,106 @@ Could not find artifact
 com.example.catalog:catalog-api:jar:1.0.0
 ~~~
 
-Đây là **log dạng minh họa**, không cam kết Maven in từng dòng đúng tuyệt đối. Ở thời điểm fail, parent POM vẫn có thể được đọc qua `../pom.xml`, nhưng Maven **không build API sibling** vì API không nằm trong selected reactor của invocation đó.
+This is an **illustrative log**, not a guarantee of verbatim Maven output lines. At the point of failure, the parent POM may still resolve via `../pom.xml`, yet Maven **does not build sibling API** because API is outside that invocation's selected reactor.
 
-**Điều kiện tái hiện phải được hiểu rõ:** nếu đã chạy `mvn install` từ root trước đó, hoặc API version `1.0.0` đã nằm trong local/remote repository, build child riêng **có thể pass**. Vì vậy “chạy riêng fail” không phải đặc tính bắt buộc của mọi dự án đa module; nó phụ thuộc trạng thái repository và Maven version.
+**Reproduction precondition must be clear:** if `mvn install` was run from root earlier, or API version `1.0.0` already exists in the local/remote repository, building the child alone **can pass**. Thus “standalone fails” is not universal across every multi-module project; it depends on repository state and Maven version.
 
-### 15.1. Vì sao `mvn package` của root trước đó chưa đủ?
+### 15.1. Why wasn't root `mvn package` enough?
 
 ~~~text
 mvn clean package
   -> target/catalog-api-1.0.0.jar
-  -> reactor dùng artifact trong invocation
-  -> không bắt buộc có com/.../catalog-api/1.0.0 trong ~/.m2/repository
+  -> reactor uses artifact within invocation
+  -> does not place com/.../catalog-api/1.0.0 into ~/.m2/repository
 ~~~
 
-Chạy `mvn -f catalog-app/pom.xml` sau đó trong Maven 3 bắt đầu một invocation mới với scope khác; việc API JAR tồn tại trong thư mục sibling `target/` **không khiến Maven tự gắn nó vào classpath**.
+Running `mvn -f catalog-app/pom.xml` afterward in Maven 3 starts a new invocation with a narrower scope; having the API JAR sitting in sibling `target/` **does not make Maven attach it to the classpath**.
 
-### 15.2. Lỗi có thể bị che bởi local cache
+### 15.2. Local cache can hide the bug
 
-Một developer đã từng `mvn install` API version đó có thể thấy app standalone pass, trong khi developer khác và CI agent sạch fail. Đây là một **local repository contamination/hidden precondition**.
+A developer who previously ran `mvn install` for that API version sees standalone app pass, whereas teammates and clean CI agents fail. That is **local repository contamination / a hidden precondition**.
 
-Đừng tuyên bố “đã sửa được” chỉ vì chạy trên laptop đã chứa dependencies nội bộ. Hãy kiểm workflow từ môi trường sạch và xác định artifact thực sự đến từ đâu.
+Never claim “it's fixed” just because it ran on a laptop already populated with internal dependencies. Test workflows in a clean environment and verify where artifacts actually come from.
 
-## 16. Cách sửa thứ nhất: chọn app cùng upstream modules bằng `-pl` và `-am`
+## 16. Fix 1: Select App Plus Upstream Modules via `-pl` and `-am`
 
-Từ **root aggregator**:
+From the **aggregator root**:
 
 ~~~bash
 mvn -B -ntp -pl :catalog-app -am clean verify
 ~~~
 
-Ý nghĩa:
-- `-pl :catalog-app`: muốn kiểm target app.
-- `-am`: kéo những reactor projects mà app phụ thuộc, trong đó có `catalog-api` và parent cần thiết.
-- `clean verify`: dùng lifecycle có compile, tests và package.
-- Không cần cài API JAR vào repository trước, vì API được build trong **cùng reactor invocation**.
+Meaning:
+- `-pl :catalog-app`: targets the app module.
+- `-am`: pulls in reactor projects that app depends on, including `catalog-api` and required parents.
+- `clean verify`: runs lifecycle through compile, tests, and package.
+- No prior repository install of the API JAR is needed, because API builds inside the **same reactor invocation**.
 
-Đây là phương án ưu tiên cho **monorepo/multi-module source đang phát triển cùng nhau**.
+This is the preferred approach for **monorepos / multi-module sources developed together**.
 
-### 16.1. Dùng `-f` đúng cách
+### 16.1. Using `-f` properly
 
-Nếu đang đứng ở một working directory khác nhưng vẫn muốn reactor từ root, trỏ `-f` đến **root POM**:
+If standing in a different working directory while still wanting the reactor from root, point `-f` to the **root POM**:
 
 ~~~bash
 mvn -B -ntp -f /path/to/catalog-workspace/pom.xml -pl :catalog-app -am clean verify
 ~~~
 
-`/path/to/catalog-workspace` là placeholder đường dẫn, phải thay bằng đường dẫn thật. Điểm cốt lõi là **POM được chỉ định làm entrypoint phải là aggregator root**, không phải child POM, trong kịch bản Maven 3 đang phân tích.
+`/path/to/catalog-workspace` is a path placeholder; substitute your real path. The key point is that **the specified entrypoint POM must be the aggregator root**, not a child POM, in this Maven 3 scenario.
 
-Nếu dùng Maven Wrapper, chạy wrapper từ vị trí phù hợp với repository và bảo đảm file `.mvn/wrapper` thực sự tồn tại. Không dùng một `./mvnw` không có trong project rồi kết luận Maven build lỗi.
+If using Maven Wrapper, invoke the wrapper from the proper location in the repository and ensure `.mvn/wrapper` actually exists. Do not run a non-existent `./mvnw` and blame Maven for failing.
 
-### 16.2. Vì sao chỉ `-pl` có thể vẫn thất bại?
+### 16.2. Why can `-pl` alone still fail?
 
 ~~~bash
 mvn -B -ntp -pl :catalog-app clean verify
 ~~~
 
-`-pl` **chỉ chọn** app; nó không mặc định build API. App vẫn cần `catalog-api` JAR trong local/remote repo nếu không có `-am`. Trên laptop có API đã install, lệnh này có thể pass; trên agent sạch fail.
+`-pl` **only selects** app; it does not build API by default. App still needs the `catalog-api` JAR in a local/remote repo without `-am`. On a laptop with API installed, it passes; on a clean agent, it fails.
 
-Công thức nhớ: **`-pl` chọn, `-am` mang theo upstream**.
+Rule of thumb: **`-pl` selects, `-am` brings upstreams**.
 
-## 17. Cách sửa thứ hai: publish upstream artifact và parent POM vào repository
+## 17. Fix 2: Publish Upstream Artifacts and Parent POM to a Repository
 
-Khi `catalog-app` thực sự cần được build như một **project độc lập**, không mang toàn bộ sibling source vào CI, cần làm cho dependencies của nó có thể resolve từ repository.
+When `catalog-app` genuinely needs to build as an **independent project** without checking out sibling sources in CI, make its dependencies resolvable from a repository.
 
-Một cách thử local trên workstation:
+Local workstation test:
 
 ~~~bash
 mvn -B -ntp -f pom.xml clean install
 mvn -B -ntp -f catalog-app/pom.xml clean verify
 ~~~
 
-Lệnh `install` cài artifacts/POM đã build vào local Maven repository. Khi đó app riêng có thể resolve `catalog-api:jar:1.0.0` và parent POM từ local state.
+`install` places built artifacts/POMs into the local Maven repository. Standalone app can then resolve `catalog-api:jar:1.0.0` and the parent POM from local state.
 
-**Nhưng đây chưa phải giải pháp CI sạch lâu dài.** Local `~/.m2/repository` chỉ thuộc máy/job hiện tại. Nếu CI khác không chạy install/provisioning và không có internal repository, app vẫn fail.
+**However, this is not a clean long-term CI solution.** Local `~/.m2/repository` belongs only to the current machine/job. Clean CI agents without prior install/provisioning or internal repositories still fail.
 
-Giải pháp có khả năng tái tạo cho các dự án độc lập:
-1. Build/test `catalog-api` theo pipeline riêng.
-2. Publish **POM và JAR** với GAV/version bất biến đến hosted Maven repository được phép.
-3. Nếu parent/BOM không nằm trong source được checkout, publish các **parent/BOM POMs cần thiết**.
-4. Cấu hình consumer repositories/mirrors trong Maven settings theo policy.
-5. Pin dependency versions; không override cùng release GAV bằng bytes mới.
-6. Test consumer từ local repo sạch, không dùng installed artifact tình cờ.
-7. Dùng version alignment/release process để app biết chính xác API binary nào được kiểm.
+Reproducible solution for independent projects:
+1. Build/test `catalog-api` in its own pipeline.
+2. Publish **POM and JAR** with immutable GAV/version to an authorized hosted Maven repository.
+3. If parents/BOMs are outside the checked-out source, publish the **required parent/BOM POMs**.
+4. Configure consumer repositories/mirrors in Maven settings per policy.
+5. Pin dependency versions; never overwrite the same release GAV with new bytes.
+6. Test consumers against a clean local repo rather than accidental installed artifacts.
+7. Follow version alignment/release processes so app knows exactly which API binary is tested.
 
-Với monorepo cùng phát triển, `-pl -am` thường đúng và đơn giản hơn việc publish mọi snapshot sang repository chỉ để local compile.
+For monorepos evolving together, `-pl -am` is usually cleaner and simpler than publishing snapshots on every edit just to compile locally.
 
-### 17.1. `install` khác `package`
+### 17.1. `install` vs. `package`
 
-| Lệnh | Làm gì | Có làm artifact dùng được cho invocation khác qua local repo? |
+| Command | Action | Makes artifact available to other invocations via local repo? |
 | --- | --- | --- |
-| `mvn package` | Tạo JAR ở module `target/` | Không mặc định |
-| `mvn install` | Đi qua package rồi cài artifact vào local Maven repository | Có, trong môi trường local đó |
-| `mvn deploy` | Theo lifecycle publish artifact lên configured remote repository | Có, cho consumers được cấp quyền |
-| `mvn -pl :catalog-app -am verify` | Build selected reactor upstream + app trong một invocation | Không cần install để reactor dùng được |
-| `mvn -f catalog-app/pom.xml verify` | Build child với repository-based resolution khi ngoài reactor | Cần artifact tương ứng có thể resolve |
+| `mvn package` | Creates JAR in module `target/` | Not by default |
+| `mvn install` | Runs through package then installs artifact to local Maven repo | Yes, on that local environment |
+| `mvn deploy` | Publishes artifact to configured remote repo per lifecycle | Yes, for authorized consumers |
+| `mvn -pl :catalog-app -am verify` | Builds selected reactor upstreams + app in one invocation | No install needed for reactor consumption |
+| `mvn -f catalog-app/pom.xml verify` | Builds child with repository resolution outside reactor | Requires resolvable artifacts |
 
-Không sửa bằng `system` scope hoặc `systemPath` trỏ thẳng sang `../catalog-api/target/catalog-api.jar`; điều đó trói POM vào filesystem và khiến CI khó tái tạo.
+Never hack around this with `system` scope or `systemPath` pointing at `../catalog-api/target/catalog-api.jar`; that couples the POM to filesystem paths and breaks CI reproducibility.
 
-## 18. Một vấn đề khác: parent POM resolve thất bại
+## 18. Another Failure: Parent POM Resolution Fails
 
-Không phải mọi lỗi child standalone đều do sibling JAR. Nếu log là:
+Not every standalone child failure comes from a sibling JAR. If the log reads:
 
 ~~~text
 Non-resolvable parent POM for ...
@@ -708,9 +708,9 @@ Could not find artifact com.example.catalog:catalog-parent:pom:1.0.0
 and 'parent.relativePath' points at wrong local POM
 ~~~
 
-thì **parent model** chưa resolve được; Maven chưa thể tính effective POM để biết dependencies/plugin rules.
+then the **parent model** failed to resolve; Maven cannot even compute the effective POM to discover dependencies/plugin rules.
 
-Kiểm:
+Check:
 
 ~~~xml
 <parent>
@@ -721,42 +721,42 @@ Kiểm:
 </parent>
 ~~~
 
-`relativePath` phải trỏ đúng POM cha **và GAV POM đó phải khớp** với `<parent>`. Maven có default `../pom.xml` nếu không ghi `<relativePath>`; ghi explicit giúp intent rõ trong lab.
+`relativePath` must point to the right parent POM **and that POM's GAV must match** `<parent>`. Maven defaults to `../pom.xml` if `<relativePath>` is omitted; writing it explicitly makes intent clear in the lab.
 
-### 18.1. Child được tách sang repo riêng thì sao?
+### 18.1. What if the child is split into its own repo?
 
-Nếu chỉ checkout `catalog-app` vào một folder không có root POM ở `../pom.xml`, muốn build độc lập phải có **parent POM** trong Maven repository hoặc thay quan hệ parent theo kiến trúc mới. Khi parent được publish, có thể dùng:
+If only `catalog-app` is checked out into a folder lacking `../pom.xml`, standalone building requires the **parent POM** in a Maven repository or changing the parent relationship under the new architecture. Once the parent is published, use:
 
 ~~~xml
 <relativePath/>
 ~~~
 
-để yêu cầu Maven 3 tìm parent trong repositories thay vì tìm filesystem. **Đây là một quyết định phân phối POM**, không phải mẹo sửa sibling JAR.
+to tell Maven 3 to search repositories instead of the filesystem. **This is a POM distribution decision**, not a trick for sibling JARs.
 
-Nếu parent POM chưa có trong repository, `<relativePath/>` chỉ làm Maven bỏ qua parent local và có thể khiến lỗi xảy ra sớm hơn. Cần chứng minh parent POM tồn tại đúng GAV trong repository được dùng.
+If the parent POM is not yet in any repository, `<relativePath/>` simply skips local lookup and fails sooner. Verify the parent POM exists with the right GAV in an active repository.
 
-### 18.2. Đừng nhầm parent với aggregator
+### 18.2. Do not confuse parent with aggregator
 
-Một POM có thể:
-- Chỉ là aggregator (`<modules>`) mà không làm parent.
-- Chỉ là parent (`<parent>` từ children) mà không aggregate.
-- Là cả hai như root demo.
+A POM can be:
+- An aggregator only (`<modules>`) without serving as parent.
+- A parent only (`<parent>` from children) without aggregating.
+- Both, as in our demo root.
 
-Nhiều projects tách hai vai trò để quản lý khác nhau. **`-am` chỉ giải quyết selected reactor graph**, không biến một missing parent POM bên ngoài root thành classpath artifact.
+Many projects separate the two roles for distinct governance. **`-am` only resolves the selected reactor graph**; it does not turn a missing external parent POM outside root into a classpath artifact.
 
-## 19. Sai GAV và version làm Reactor không ghép được modules
+## 19. Wrong GAV and Version Prevent Reactor Module Matching
 
-Một dependency chỉ match project artifact khi coordinates tương ứng:
+A dependency matches a project artifact only when coordinates align:
 
 ~~~text
 groupId        com.example.catalog
 artifactId     catalog-api
 version        1.0.0
-type           jar (mặc định)
-classifier     không có
+type           jar (default)
+classifier     none
 ~~~
 
-Nếu app khai báo:
+If app declares:
 
 ~~~xml
 <dependency>
@@ -766,17 +766,17 @@ Nếu app khai báo:
 </dependency>
 ~~~
 
-trong khi Reactor có API `1.0.0`, Maven phải tìm **một artifact khác**. Tương tự:
-- Group `com.example` khác `com.example.catalog`.
-- Artifact `catalog-api-test` khác `catalog-api`.
-- `jar:tests` classifier khác main `jar`.
-- Một module đổi version khi build theo profile nhưng consumer vẫn pin version cũ.
+while the Reactor builds API `1.0.0`, Maven must look up **a different artifact**. Similarly:
+- Group `com.example` differs from `com.example.catalog`.
+- Artifact `catalog-api-test` differs from `catalog-api`.
+- `jar:tests` classifier differs from main `jar`.
+- One module changes version under a profile while the consumer still pins the old version.
 
-**`-am` không tự rewrite một GAV sai.** Sửa model/dependency declaration, profile và release version alignment; xem effective POM để biết version sau khi interpolation/management.
+**`-am` does not automatically rewrite a wrong GAV.** Fix model/dependency declarations, profiles, and release version alignment; inspect the effective POM to see versions after interpolation/management.
 
-### 19.1. `dependencyManagement` không cung cấp artifact
+### 19.1. `dependencyManagement` does not supply artifacts
 
-Trong root:
+In root:
 
 ~~~xml
 <dependencyManagement>
@@ -790,11 +790,11 @@ Trong root:
 </dependencyManagement>
 ~~~
 
-đây chỉ là **version policy**. Cần `<dependency>` trong app. Nếu dependency đã có nhưng API module không nằm trong reactor, POM version management **không** cài JAR hộ bạn.
+this is strictly **version policy**. App still needs `<dependency>`. If the dependency exists yet the API module is outside the reactor, POM version management **will not** install the JAR for you.
 
-### 19.2. BOM `import` có thể là một artifact thiếu khác
+### 19.2. Imported BOM can be another missing artifact
 
-Một module có thể cần:
+A module may need:
 
 ~~~xml
 <dependency>
@@ -806,41 +806,41 @@ Một module có thể cần:
 </dependency>
 ~~~
 
-**Đây là fragment nằm trong `<dependencyManagement><dependencies>`**, không phải ordinary runtime dependency. Nếu `catalog-bom` chỉ được cung cấp qua root reactor hoặc local repo, standalone model building có thể fail khi BOM không resolve được.
+**This fragment sits inside `<dependencyManagement><dependencies>`**, not ordinary runtime dependencies. If `catalog-bom` is only available via the root reactor or local repo, standalone model building fails when the BOM cannot resolve.
 
-Publish BOM/parent POM đúng repo hoặc build đúng aggregator. Không cố loại BOM rồi hardcode những version tùy tiện để chỉ cho một máy build xanh.
+Publish BOMs/parent POMs to the right repo or build from the aggregator. Never strip out a BOM and hardcode random versions just to turn one machine green.
 
-## 20. `pluginManagement` và plugins tự viết trong Reactor
+## 20. `pluginManagement` and In-Reactor Custom Plugins
 
-Một số multi-module projects có module tạo **Maven plugin**, annotation processor hoặc build extension dùng trong modules khác.
+Some multi-module projects include a module producing a **Maven plugin**, annotation processor, or build extension consumed by sibling modules.
 
-Reactor sorting có thể xét:
-- Actual dependency giữa modules.
-- **Plugin declaration** của một module trỏ đến plugin artifact được build bởi module khác.
-- Plugin dependency hoặc build extension.
-- Parent relation.
-- `<modules>` order khi không có ràng buộc khác.
+Reactor sorting considers:
+- Actual dependencies between modules.
+- **Plugin declarations** in a module pointing to a plugin artifact built by another module.
+- Plugin dependencies or build extensions.
+- Parent relationships.
+- `<modules>` order when no other constraint applies.
 
-Nhưng **chỉ những references thực sự được instantiate** mới ảnh hưởng Reactor sorting. Một mục nằm riêng trong `dependencyManagement` hoặc `pluginManagement` **không tự tạo ordering edge**.
+However, **only actually instantiated references** create Reactor sorting edges. Entries sitting solely in `dependencyManagement` or `pluginManagement` **do not create ordering edges**.
 
-Khi build child standalone, missing artifact có thể là:
+When building a child standalone, the missing artifact may be:
 
 ~~~text
 Plugin org.example:internal-codegen-plugin:1.0.0
 or one of its dependencies could not be resolved
 ~~~
 
-Đây là **plugin resolution**, không giống API `jar` dependency resolution. Nếu plugin tự viết chỉ nằm trong Reactor, child alone cần plugin đã install/deploy, hoặc cần build từ root reactor phù hợp.
+This is **plugin resolution**, distinct from API `jar` dependency resolution. If the custom plugin exists only in the Reactor, building the child alone requires installing/deploying the plugin first or building from the right root reactor.
 
-### 20.1. Plugin chạy ở phase nào cũng quan trọng
+### 20.1. Which phase a plugin runs in also matters
 
-Ví dụ generated sources được tạo ở `generate-sources`, nhưng build riêng chạy một goal khác mà bỏ phase đó. Compiler có thể fail `cannot find symbol` dù artifact dependency chính không thiếu.
+For example, generated sources are produced in `generate-sources`, yet a separate build invokes a goal that skips that phase. Compilation can fail with `cannot find symbol` even though the main dependency artifact is present.
 
-Đọc lifecycle/plugin executions: `mvn test` đi qua `generate-sources`, `compile`, `test-compile`, `test` theo binding; gọi `mvn compiler:compile` trực tiếp **không tự chạy mọi goal trước compile** trong POM. Trước khi kết luận reactor khác standalone chỉ vì module selection, so **lệnh/phases/profiles được chạy**.
+Check lifecycle/plugin executions: `mvn test` runs `generate-sources`, `compile`, `test-compile`, `test` via bindings; invoking `mvn compiler:compile` directly **does not run goals bound before compile** in the POM. Before assuming reactor vs. standalone differs purely by module selection, compare **commands/phases/profiles executed**.
 
-## 21. Test JAR và classifier: một biến thể khó hơn main JAR
+## 21. Test JARs and Classifiers: Harder Than Main JARs
 
-Có projects chia sẻ test helpers qua một module có Maven JAR Plugin `test-jar` execution. Consumer khai báo:
+Some projects share test helpers via a module with a Maven JAR Plugin `test-jar` execution. Consumers declare:
 
 ~~~xml
 <dependency>
@@ -852,111 +852,111 @@ Có projects chia sẻ test helpers qua một module có Maven JAR Plugin `test-
 </dependency>
 ~~~
 
-Đây chỉ là fragment minh họa; demo runnable **không** dùng test-jar. Artifact có classifier `tests` và thường được attach trong phase `package` theo cấu hình plugin.
+This is an illustrative fragment only; our runnable demo **does not** use `test-jar`. This artifact carries classifier `tests` and is typically attached during `package` per plugin config.
 
-Nếu consumer test compile cần classified test JAR **trước khi producer đã attach nó**, chỉ có module trong Reactor chưa đủ để bảo đảm artifact đã sẵn ở phase cần. Một số multi-module setups có lifecycle timing vấn đề ngay cả khi `-am`.
+If consumer test compilation needs the classified test JAR **before the producer has attached it**, having the module in the Reactor alone may not guarantee availability in the needed phase. Some multi-module setups face lifecycle timing issues even with `-am`.
 
-Phân tích:
-1. Artifact là **main jar** hay `test-jar` classifier?
-2. Producer có execution tạo classifier đúng không?
-3. Artifact được attach ở phase nào?
-4. Consumer cần nó tại `test-compile` hay integration-test?
-5. Build phase target có đi đủ để producer tạo artifact không?
-6. Có thể thay shared test helpers bằng module `test-support` JAR chính riêng để tránh phase coupling không?
+Analyze:
+1. Is the artifact a **main jar** or a `test-jar` classifier?
+2. Does the producer have an execution generating that classifier?
+3. Which phase attaches the artifact?
+4. Does the consumer need it at `test-compile` or `integration-test`?
+5. Does the target build phase go far enough for the producer to build the artifact?
+6. Could shared test helpers live in a dedicated `test-support` main JAR module to avoid phase coupling?
 
-Không đổi `type=test-jar` thành default `jar` nếu thực sự cần tests helper mà main JAR không chứa.
+Never change `type=test-jar` to default `jar` if you genuinely need test helpers absent from the main JAR.
 
-## 22. Một cách kiểm tra từ Maven local repository sạch
+## 22. Testing Against a Clean Maven Local Repository
 
-Dù app standalone pass trên máy cá nhân, bạn có thể chưa biết nó đang dùng artifact nào. Một môi trường local repository cách ly giúp phát hiện dependency nội bộ bị che bởi cache.
+Even when standalone app passes on your workstation, you may not know where the artifact came from. An isolated local repository exposes internal dependencies masked by cache.
 
-POSIX minh họa:
+POSIX example:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/catalog-isolated-m2 -pl :catalog-app -am clean verify
 ~~~
 
-Chạy từ root. Một local repo mới có thể cần tải Maven plugins và JUnit từ Internet/internal mirror. **Nếu network unavailable, lỗi tải plugin không phải bằng chứng sibling artifact thiếu**.
+Run from root. A fresh local repo must download Maven plugins and JUnit from the internet/internal mirror. **If network is unavailable, plugin download errors do not prove a sibling artifact is missing**.
 
-Để thử standalone tương ứng (Maven 3):
+To test the corresponding standalone build (Maven 3):
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/catalog-isolated-m2 -f catalog-app/pom.xml clean verify
 ~~~
 
-Lần đầu với `-pl -am` **không tự install API** vào local repo cách ly, nên standalone vẫn có thể fail vì API JAR chưa available. Tuy nhiên nếu đã có remote repository cung cấp API (hoặc người dùng đã chạy install), lệnh có thể pass. Đây là mục tiêu của phép thử: tách **reactor availability** khỏi **repository availability**.
+Running `-pl -am` first **does not install API** into the isolated local repo, so standalone still fails due to the absent API JAR. Conversely, if a remote repo serves API (or someone ran `install`), standalone passes. That is the test's goal: separate **reactor availability** from **repository availability**.
 
-**Không dùng đường dẫn `/tmp/...` trên Windows nguyên văn.** PowerShell có thể dùng một thư mục cách ly được quyền ghi, chẳng hạn `C:\temp\catalog-isolated-m2`, và chọn đường dẫn này trong `-Dmaven.repo.local=...`.
+**Do not use `/tmp/...` paths verbatim on Windows.** In PowerShell, use an isolated writable directory like `C:\temp\catalog-isolated-m2` in `-Dmaven.repo.local=...`.
 
-### 22.1. Đừng xóa bừa `~/.m2/repository`
+### 22.1. Do not delete `~/.m2/repository` recklessly
 
-Local Maven repository có thể lớn và dùng chung nhiều dự án. Không cần xóa nó để debug. Dùng một temporary repo path riêng cho thử nghiệm, hoặc quan sát artifact coordinates/provenance trước. Nếu cần cleanup, chỉ xóa chính thư mục thử nghiệm đã xác nhận đường dẫn an toàn.
+The local Maven repository can be huge and shared across projects. You do not need to wipe it to debug. Use a dedicated temporary repo path for testing, or inspect artifact coordinates/provenance first. If cleaning up afterward, delete only the exact verified temporary test folder.
 
-## 23. `mvn dependency:tree` và effective POM
+## 23. `mvn dependency:tree` and Effective POM
 
-Để kiểm app dependency đã được model đúng, từ root có thể chạy:
+To verify app's dependency is modeled properly, from root run:
 
 ~~~bash
 mvn -B -ntp -pl :catalog-app -am dependency:tree
 ~~~
 
-Điều cần tìm ở app's dependency tree là:
+Look in app's dependency tree for:
 
 ~~~text
 com.example.catalog:catalog-app:jar:1.0.0
   com.example.catalog:catalog-api:jar:1.0.0:compile
 ~~~
 
-Đây chỉ là **trích dạng ý nghĩa**; logs thực tế còn có JUnit test dependency và các dòng khác. `dependency:tree` không thay runtime tests.
+This is a **meaningful excerpt**; actual logs also include JUnit test dependencies and other lines. `dependency:tree` does not replace runtime tests.
 
-Để xem effective POM của app ở root:
+To inspect app's effective POM from root:
 
 ~~~bash
 mvn -B -ntp -pl :catalog-app help:effective-pom
 ~~~
 
-Kiểm:
-- Parent POM được thừa hưởng chưa.
-- `groupId`, `artifactId`, `version`, `packaging` sau interpolation.
-- Dependency `catalog-api` có version `1.0.0` không.
-- Compiler/Surefire/JAR plugin versions, executions và profiles.
-- Repository/mirror settings (lưu ý diagnostics có thể chứa thông tin nội bộ).
+Check:
+- Was the parent POM inherited?
+- `groupId`, `artifactId`, `version`, `packaging` after interpolation.
+- Does `catalog-api` resolve to version `1.0.0`?
+- Compiler/Surefire/JAR plugin versions, executions, and profiles.
+- Repository/mirror settings (note diagnostics may include internal info).
 
-**Không in secrets khi debug `settings.xml`.** `mvn -X` hoặc `help:effective-settings` có thể ghi thông tin nhạy cảm trong environments có credentials. Dùng diagnostics hẹp, redact trước khi chia sẻ logs.
+**Never print secrets when debugging `settings.xml`.** `mvn -X` or `help:effective-settings` can print sensitive details in authenticated environments. Keep diagnostics narrow and redact before sharing logs.
 
-### 23.1. Một loại lỗi do negative caching
+### 23.1. A negative caching case
 
-Nếu Maven đã cố tìm `catalog-api:1.0.0` trong remote repo và nhận “not found”, nó có thể cache kết quả resolution failure với `.lastUpdated` metadata. Người dùng đôi khi thử:
+If Maven previously queried `catalog-api:1.0.0` in a remote repo and received “not found”, it may cache the resolution failure in `.lastUpdated` metadata. People sometimes try:
 
 ~~~bash
 mvn -U -B -ntp -f catalog-app/pom.xml verify
 ~~~
 
-`-U` yêu cầu cập nhật checks cho snapshots/metadata và có thể giúp retry resolution khi remote đã được publish. **Nó không tự tạo artifact chưa tồn tại** và không thay `-am`, `install` hoặc `deploy`.
+`-U` forces checking snapshots/metadata updates and helps retry once published remotely. **It does not conjure up non-existent artifacts** and does not replace `-am`, `install`, or `deploy`.
 
-Nếu artifact là release chưa có trên bất kỳ repo nào, lệnh vẫn fail dù `-U`.
+If a release artifact exists in no repository, the command still fails even with `-U`.
 
-## 24. CI: đừng chạy child POM khi source sibling đang ở cùng checkout
+## 24. CI: Do Not Build Child POMs Directly When Sibling Sources Share the Checkout
 
-Một CI step không tối ưu:
+Suboptimal CI step:
 
 ~~~yaml
 - name: Build only catalog app from child POM
   run: mvn -B -ntp -f catalog-app/pom.xml clean verify
 ~~~
 
-Nếu Jenkins/GitHub Actions/GitLab CI checkout cả monorepo nhưng chạy Maven 3 từ POM child, nó có thể thiếu API artifact chưa publish.
+If Jenkins/GitHub Actions/GitLab CI checks out the entire monorepo yet runs Maven 3 from the child POM, it can fail on unpublished sibling API artifacts.
 
-Step đề xuất cho monorepo:
+Recommended monorepo step:
 
 ~~~yaml
 - name: Verify app and required reactor modules
   run: mvn -B -ntp -pl :catalog-app -am clean verify
 ~~~
 
-Điều kiện: CI working directory phải là **aggregator root**. Nếu script `cd catalog-app`, thì cùng chuỗi `-pl :catalog-app -am` không chắc có root reactor như mong muốn trong Maven 3.
+Condition: the CI working directory must be the **aggregator root**. If a script runs `cd catalog-app`, the same `-pl :catalog-app -am` flags will not discover the root reactor as intended in Maven 3.
 
-### 24.1. Ví dụ GitHub Actions workflow cho Maven 3/JDK17
+### 24.1. Example GitHub Actions workflow for Maven 3/JDK 17
 
 ~~~yaml
 name: Catalog Maven reactor verification
@@ -992,282 +992,282 @@ jobs:
         run: mvn -B -ntp -pl :catalog-app -am clean verify
 ~~~
 
-Workflow này dùng Maven mà CI runner cung cấp. **Nếu cần cố định Maven chính xác**, dùng Maven Wrapper đã commit hoặc toolchain setup trong workflow. Ví dụ ở đây nhắm vào Maven 3 semantics; trên runner Maven 4, behavior root discovery khác và phải đối chiếu docs/compatibility.
+This workflow uses whatever Maven the CI runner provides. **To pin an exact Maven version**, commit and use Maven Wrapper or explicit toolchain setup. The example targets Maven 3 semantics; on Maven 4 runners, root discovery differs and requires checking compatibility docs.
 
-`cache: maven` của `setup-java` chủ yếu cache dependencies dưới Maven local repository, **không tự bật reactor hoặc lấy API sibling source vào graph**. Chính `-pl ... -am` mới giải quyết upstream trong build hiện tại.
+`setup-java`'s `cache: maven` mainly caches dependencies in the local Maven repository; it **does not enable reactor builds or bring sibling API sources into the graph**. `-pl ... -am` is what resolves in-flight upstream modules.
 
-### 24.2. Nếu CI cố tình chỉ checkout app module?
+### 24.2. What if CI intentionally checks out only the app module?
 
-Khi `catalog-api` source không được checkout, không có root aggregator và cần build app độc lập, **đúng giải pháp là phân phối API artifact + parent POM** vào repository được phép, không thể dùng `-am` tạo một module không tồn tại.
+When `catalog-api` source is not checked out, no root aggregator exists, and app must build standalone, **the right solution is publishing the API artifact + parent POM** to an authorized repository; `-am` cannot build a module whose source isn't there.
 
-Đó là thay đổi kiến trúc release/dependency management, không chỉ CLI typo.
+That is a release/dependency-management architectural choice, not a CLI typo.
 
-## 25. Maven 4: không áp dụng máy móc cách giải thích của Maven 3
+## 25. Maven 4: Do Not Mechanically Apply Maven 3 Explanations
 
-**Điểm phiên bản rất quan trọng:** tài liệu chính thức Maven 4 mô tả cơ chế **tìm project root** từ POM hiện tại bằng cách đi ngược lên các thư mục cho đến POM root có `.mvn` sibling hoặc root attribute thích hợp. Điều này cho phép Maven 4 tìm sibling subprojects ngay cả khi invocation bắt đầu trong module con.
+**Critical version note:** official Maven 4 documentation describes **project root discovery** walking upward from the current POM until finding a root POM with `.mvn` or a matching `root` attribute. This allows Maven 4 to locate sibling subprojects even when invoked from a child module.
 
-Maven 4 cũng có **project-local repository** tại vị trí tương tự:
+Maven 4 also introduces a **project-local repository** at a path like:
 
 ~~~text
 .mvn/target/project-local-repo
 ~~~
 
-trong root project. Theo tài liệu Maven 4, sau khi một reactor build đạt `package` hoặc phase muộn hơn, artifacts của subprojects có thể được lưu ở project-local repository, hỗ trợ việc dùng lại chúng trong những invocation khác của cùng multi-project setup.
+in the root project. Per Maven 4 documentation, once a reactor build reaches `package` or later phases, subproject artifacts can be stored in the project-local repository and reused by subsequent invocations within the same multi-project workspace.
 
-Vì vậy trên Maven 4, chỉ dựa vào:
+Therefore, on Maven 4, assuming:
 
 ~~~bash
 mvn -f catalog-app/pom.xml verify
 ~~~
 
-để dự đoán chắc chắn fail là **không chính xác**. Maven 4 có thể tìm root, làm selection khác hoặc resolve sibling từ project-local repo đã được build trước đó.
+will inevitably fail is **incorrect**. Maven 4 can locate the root, compute selections differently, or resolve siblings from an earlier build's project-local repo.
 
-Cần xác minh:
-1. `mvn -version` cho biết Maven major 3 hay 4.
-2. Root project được Maven 4 tìm thấy chưa (`.mvn`/root marker).
-3. Project-local repo có artifact đúng GAV sau package không.
-4. Trước đó đã build phase nào (`compile` chưa chắc lưu artifact; `package` có thể đã lưu).
-5. `mvn clean` có xóa project-local outputs/cache liên quan không.
-6. Invocation đang bắt đầu từ POM nào và selected subprojects nào.
-7. Dependency graph và GAV có khớp không.
+Verify:
+1. `mvn -version` shows Maven major 3 or 4.
+2. Whether Maven 4 located a root project (`.mvn`/root marker).
+3. Whether the project-local repo holds the exact GAV artifact from a `package` run.
+4. Which phase ran previously (`compile` may not store artifacts; `package` may have).
+5. Whether `mvn clean` wiped relevant project-local outputs/caches.
+6. Which POM the invocation started from and which subprojects were selected.
+7. Whether dependency graphs and GAVs match.
 
-**Bài lab và cách tái hiện lỗi child standalone ở các phần trước đặt trọng tâm vào Maven 3.9+**, không nhận định Maven 4 sai khi hành vi khác. Khi nâng Maven major, phải kiểm lại scripts, workflows và local/CI reproducibility.
+**The lab and standalone failure reproduction above focus on Maven 3.9+**; do not call Maven 4 “broken” when its behavior differs. When upgrading Maven majors, re-test scripts, workflows, and local/CI reproducibility.
 
-## 26. Thứ tự debug nên bắt đầu từ lỗi đầu tiên, không từ log cuối
+## 26. Debugging Should Start from the First Error, Not the Last Log Line
 
-Khi build module riêng thất bại:
+When building a single module fails:
 
-**Bước 1 — ghi chính xác hai lệnh đối chiếu:**
+**Step 1 — record the two contrasting commands verbatim:**
 
 ~~~bash
 mvn -B -ntp -f pom.xml clean verify
 mvn -B -ntp -f catalog-app/pom.xml clean verify
 ~~~
 
-**Bước 2 — kiểm phiên bản Maven/JDK và working directory:**
+**Step 2 — check Maven/JDK versions and working directory:**
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-**Bước 3 — phân loại failed artifact:**
+**Step 3 — classify the failed artifact:**
 - Parent POM?
 - Sibling `jar` dependency?
 - BOM `pom` import?
 - Maven plugin/extension?
-- Attached classifier `test-jar`?
-- Generated source/resources?
+- Attached `test-jar` classifier?
+- Generated sources/resources?
 
-**Bước 4 — đối chiếu effective GAV**, không đoán theo folder name.
+**Step 4 — verify effective GAV**, rather than guessing from folder names.
 
-**Bước 5 — chọn hướng xử lý theo mục tiêu:**
-- Monorepo: dùng root reactor với `-pl ... -am`.
-- Independent repo/CI checkout: publish upstream/parent/BOM đúng repository.
-- Version mismatch: sửa GAV, profiles, dependencyManagement.
-- Plugin execution/codegen: sửa phase/goal/configuration.
-- Maven4: xem root/project-local-repo specifics.
+**Step 5 — choose the remediation matching your goal:**
+- Monorepo: use root reactor with `-pl ... -am`.
+- Independent repo/CI checkout: publish upstream/parent/BOM to the right repository.
+- Version mismatch: fix GAV, profiles, dependencyManagement.
+- Plugin execution/codegen: fix phase/goal/configuration.
+- Maven 4: account for root discovery/project-local-repo specifics.
 
-**Bước 6 — xác minh từ môi trường sạch** và chạy tests, không chỉ compile.
+**Step 6 — verify from a clean environment** and run tests, not just compile.
 
-Một lỗi “Could not resolve dependencies” thường xuất hiện trước compiler/tests. Đừng debug Java source khi Maven còn chưa có JAR cần để tạo compile classpath.
+“Could not resolve dependencies” normally precedes compilation/tests. Never debug Java source before Maven even has the JAR needed for the compile classpath.
 
-## 27. Bảng lỗi nhanh
+## 27. Quick Error Table
 
-| Triệu chứng | Nguyên nhân có thể | Điều nên kiểm |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Root Reactor pass, child standalone fail missing API JAR | API chỉ có trong Reactor, chưa install/deploy | `-pl :app -am` hoặc artifact repo |
-| `Non-resolvable parent POM` | Parent path/GAV/repo sai | `<parent>`, `<relativePath>`, parent availability |
-| `Could not find artifact ...:pom` | Parent/BOM descriptor chưa có | Effective POM, BOM import, repositories |
-| `Could not find artifact ...:jar` | Dependency không có repo hoặc GAV lệch | GAV, reactor module list, `-am` |
-| Root `package` pass nhưng child fail | Package không install vào local repo (Maven 3) | `install` vs `package` |
-| Laptop child pass nhưng CI fail | Local repo có artifact cũ từ `install` | Isolated local repo, provenance |
-| `-pl :app` fail, `-pl :app -am` pass | Thiếu upstream modules trong selection | Dùng `-am` từ root |
-| `-amd` không fix app missing API | `-amd` chọn downstream | Phân biệt `-am` |
-| `-rf :app` sau failure không resolve API | Resume không build earlier prereqs | Chọn lại root + upstream |
-| Package import missing dù API folder tồn tại | App POM không khai báo `<dependency>` | Dependencies vs modules |
-| Plugin not found | Internal plugin chỉ có trong Reactor hoặc không deploy | Plugin artifacts, plugin repo |
-| `cannot find symbol` generated class | Plugin generate-sources không chạy/khác profile | Lifecycle, executions, generated-sources |
-| JUnit test-jar missing | Classifier/phase/attachment mismatch | `type=test-jar`, producer package |
-| `UnsupportedClassVersionError` | JDK runtime thấp hơn classfile | `mvn -version`, compiler release, javap |
+| Root Reactor passes, standalone child fails missing API JAR | API exists only in Reactor, not installed/deployed | `-pl :app -am` or artifact repo |
+| `Non-resolvable parent POM` | Wrong parent path/GAV/repo | `<parent>`, `<relativePath>`, parent availability |
+| `Could not find artifact ...:pom` | Missing parent/BOM descriptor | Effective POM, BOM import, repositories |
+| `Could not find artifact ...:jar` | Dependency absent from repo or GAV mismatch | GAV, reactor module list, `-am` |
+| Root `package` passes yet child fails | `package` doesn't install to local repo (Maven 3) | `install` vs. `package` |
+| Laptop child passes yet CI fails | Local repo holds stale artifact from prior `install` | Isolated local repo, provenance |
+| `-pl :app` fails, `-pl :app -am` passes | Upstream modules omitted from selection | Use `-am` from root |
+| `-amd` fails to fix app missing API | `-amd` selects downstream modules | Distinguish from `-am` |
+| `-rf :app` after failure fails to resolve API | Resume skips earlier prereqs | Re-select root + upstream |
+| Package import missing despite API folder | App POM lacks `<dependency>` | Dependencies vs. modules |
+| Plugin not found | Internal plugin exists only in Reactor or unpublished | Plugin artifacts, plugin repo |
+| `cannot find symbol` generated class | `generate-sources` plugin skipped/profile mismatch | Lifecycle, executions, generated-sources |
+| JUnit `test-jar` missing | Classifier/phase/attachment mismatch | `type=test-jar`, producer package |
+| `UnsupportedClassVersionError` | Runtime JDK older than classfile | `mvn -version`, compiler release, `javap` |
 | HTTP 401/403 repo | Credentials/repository permissions | Server id/settings/secret scopes |
-| `-o` build fail | Offline repo không chứa artifact/plugin | Offline mode vs actual repo |
-| `-U` vẫn fail | Artifact thực tế không tồn tại | Publish GAV hoặc reactor build |
-| Maven 4 child khác Maven 3 | Root discovery/project-local-repo | Maven 4 docs và root marker |
-| `-fn` CI xanh giả | Fail-never bỏ exit failure | Không dùng với protected checks |
-| Root POM `packaging=jar` và modules lỗi | Aggregator packaging sai | Đặt aggregator `pom` |
-| Reactor cycle detected | Dependency graph có vòng | Tách module/rào kiến trúc, không dùng `-am` để chữa |
-| `Could not find artifact` version khác | POM dependency version không khớp module | So exact GAV/effective model |
-| POM chỉ có dependencyManagement | Chưa tạo dependency edge thật | Thêm `<dependency>` đúng trong consumer |
+| `-o` build fails | Offline repo lacks artifact/plugin | Offline mode vs. actual repo |
+| `-U` still fails | Artifact genuinely does not exist | Publish GAV or reactor build |
+| Maven 4 child differs from Maven 3 | Root discovery/project-local-repo | Maven 4 docs and root marker |
+| `-fn` false green CI | Fail-never drops failure exit code | Never use on protected checks |
+| Root POM `packaging=jar` with modules fails | Wrong aggregator packaging | Set aggregator to `pom` |
+| Reactor cycle detected | Circular dependency graph | Break module cycle architecturally; `-am` won't fix |
+| `Could not find artifact` different version | POM dependency version mismatches module | Compare exact GAV/effective model |
+| POM only has `dependencyManagement` | No actual dependency edge created | Add `<dependency>` in consumer |
 
-## 28. Lưu ý về plugins/phases khi các lệnh không thật sự tương đương
+## 28. Watch Out for Non-Equivalent Commands Across Phases/Plugins
 
-Để đối chiếu root vs child, hai invocations nên:
-- Dùng cùng Maven major/version, Java/JDK, profiles và properties.
-- Đều chạy `clean verify` hoặc ít nhất cùng lifecycle target.
-- Không một bên `-DskipTests` còn bên kia chạy tests.
-- Dùng cùng repository/mirror/credentials/flags.
-- Ghi working directory và selected modules.
-- Đọc modules được liệt kê trong reactor summary.
-- Xác minh local repository có từng artifact trước/sau không.
+To compare root vs. child fairly, both invocations must:
+- Use the same Maven major/version, Java/JDK, profiles, and properties.
+- Both run `clean verify` or at least the same target lifecycle phase.
+- Not pass `-DskipTests` on one side while running tests on the other.
+- Use the same repositories/mirrors/credentials/flags.
+- Record working directory and selected modules.
+- Inspect modules listed in the reactor summary.
+- Check whether the local repository held each artifact beforehand.
 
-Một lần `mvn -f root/pom.xml package` và một lần `mvn -f app/pom.xml test` không phải hai phép thử hoàn toàn tương đương; mục tiêu phases khác. Nếu root build có active profile tạo generated sources còn child build không có, lỗi có thể nằm ở **profile activation**, không phải Reactor artifact availability.
+`mvn -f root/pom.xml package` and `mvn -f app/pom.xml test` are not equivalent tests; target phases differ. If root activates a profile generating sources while child does not, the root cause is **profile activation**, not Reactor artifact availability.
 
 ### 28.1. Environment-dependent profiles
 
-Một POM có profile active theo JDK, OS, property hoặc file presence. Khi chạy root và child ở working directories khác nhau, file-based activation hoặc relative paths có thể chọn profile khác; plugin configuration sẽ thay đổi.
+A POM may activate profiles based on JDK, OS, property, or file presence. When running root vs. child from different working directories, file-based activations or relative paths can trigger different profiles, altering plugin configuration.
 
-Kiểm:
+Check:
 
 ~~~bash
 mvn -B -ntp help:active-profiles
 mvn -B -ntp -f catalog-app/pom.xml help:active-profiles
 ~~~
 
-Đừng chỉ nhìn source Java giống nhau rồi bỏ qua differences trong effective model/profiles.
+Do not look solely at identical Java source while ignoring differences in effective models/profiles.
 
-### 28.2. Maven Wrapper và version drift
+### 28.2. Maven Wrapper and version drift
 
-Nếu root CI dùng `./mvnw` với Maven 3 nhưng local child command dùng system `mvn` Maven4, bạn đang so hai engines khác nhau. Pin Maven distribution và in `mvn -version` trong mỗi environment. Dữ liệu từ Maven4 project-local-repo sẽ làm kết luận Maven3 sai nếu không phân biệt.
+If root CI uses `./mvnw` on Maven 3 while your local child test invokes system `mvn` on Maven 4, you are comparing two different engines. Pin the Maven distribution and print `mvn -version` in each environment. Artifacts cached in a Maven 4 project-local repo can mislead Maven 3 conclusions if unchecked.
 
-## 29. Quyết định sửa lỗi theo mục tiêu công việc
+## 29. Choose the Fix Based on Your Workflow Goal
 
-| Mục tiêu | Giải pháp phù hợp | Vì sao |
+| Goal | Suitable solution | Why |
 | --- | --- | --- |
-| Chỉ cần nhanh build app trong monorepo | Root `-pl :catalog-app -am verify` | Build upstream cần thiết trong Reactor |
-| Build toàn bộ source | Root `mvn clean verify` | Full Reactor verification |
-| Làm API độc lập, app ở repo khác | Publish API JAR + POM và parent/BOM cần thiết | Consumer resolve từ repository có thể tái tạo |
-| Debug version mismatch | So exact GAV, effective POM, profiles | Reactor không map sai version |
-| Child standalone fail parent | Sửa `relativePath` hoặc publish parent POM | Parent model resolution là lỗi riêng |
-| Build trên agent sạch | Dùng Reactor hoặc repo được phê duyệt | Không phụ thuộc laptop local install |
-| Chỉ muốn kiểm test class trong module | Reactor `-pl :catalog-app -am -Dtest=...` cần policy về tests upstream | Không bỏ upstream/tests ngoài ý muốn |
-| Tiếp tục sau lỗi Reactor | Review `-rf` kết hợp selection/upstream | Resume không phải build-from-scratch |
-| Nâng từ Maven3 lên4 | Kiểm root marker/project-local-repo và semantics | Lệnh child có thể hành xử khác |
-| Giảm thời gian CI | `-pl -am` + measured cache policy | Không sửa dependency bằng `-DskipTests` |
+| Quickly build app inside monorepo | Root `-pl :catalog-app -am verify` | Builds needed upstreams inside the Reactor |
+| Build entire source tree | Root `mvn clean verify` | Full Reactor verification |
+| Make API independent, app in another repo | Publish API JAR + POM and needed parent/BOMs | Consumer resolves reproducibly from repository |
+| Debug version mismatch | Compare exact GAV, effective POM, profiles | Reactor never maps mismatched versions |
+| Standalone child fails on parent | Fix `relativePath` or publish parent POM | Parent model resolution is a separate issue |
+| Build on clean agent | Use Reactor or approved repository | No reliance on laptop local installs |
+| Test one class in a module | Reactor `-pl :catalog-app -am -Dtest=...` per upstream test policy | Avoid silently skipping needed upstreams/tests |
+| Resume after Reactor error | Review `-rf` combined with selection/upstreams | Resume is not a build-from-scratch |
+| Upgrade Maven 3 to 4 | Check root marker/project-local-repo semantics | Child invocations behave differently |
+| Speed up CI | `-pl -am` + measured cache policy | Never fix dependency bugs with `-DskipTests` |
 
-**Không có một flag duy nhất chữa mọi loại lỗi.** Xác định missing artifact là parent, sibling JAR, BOM, plugin hay classified attachment trước; sau đó chọn Reactor hoặc repository model đúng với cách team phân phối code.
+**No single flag cures all failure modes.** Identify whether the missing artifact is a parent, sibling JAR, BOM, plugin, or classified attachment first; then apply the Reactor or repository model fitting how your team ships code.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Câu 1.** Root Reactor `mvn verify` pass có nghĩa mọi child build riêng luôn pass không?
+**Q1.** Does a passing root Reactor `mvn verify` guarantee every child builds cleanly standalone?
 
-**Đáp:** Không. Reactor cung cấp các modules nội bộ trong cùng invocation; standalone cần resolve dependencies/parent theo context của nó.
+**Answer:** No. The Reactor supplies internal modules within the same invocation; standalone builds resolve dependencies/parents per their own context.
 
-**Câu 2.** `-pl :catalog-app` làm gì?
+**Q2.** What does `-pl :catalog-app` do?
 
-**Đáp:** Chọn project `catalog-app` theo artifactId; không tự kèm upstream dependencies.
+**Answer:** Selects `catalog-app` by artifactId; does not pull upstream dependencies automatically.
 
-**Câu 3.** `-am` và `-amd` khác nhau thế nào?
+**Q3.** How do `-am` and `-amd` differ?
 
-**Đáp:** `-am` build các reactor dependencies của project được chọn; `-amd` build các projects phụ thuộc vào project đó.
+**Answer:** `-am` builds reactor dependencies of the selected project; `-amd` builds projects that depend on the selected project.
 
-**Câu 4.** Vì sao Maven có thể build API trước app dù `<modules>` liệt kê app trước?
+**Q4.** Why does Maven build API before app even when `<modules>` lists app first?
 
-**Đáp:** Reactor sorting ưu tiên actual project dependencies, không chỉ thứ tự khai báo.
+**Answer:** Reactor sorting prioritizes actual project dependencies over declaration order.
 
-**Câu 5.** `dependencyManagement` có tự thêm API vào app classpath không?
+**Q5.** Does `dependencyManagement` automatically put API on app's classpath?
 
-**Đáp:** Không. Phải có `<dependency>` trong app.
+**Answer:** No. App must declare `<dependency>`.
 
-**Câu 6.** `mvn package` đã install API vào `~/.m2` chưa?
+**Q6.** Does `mvn package` install API into `~/.m2`?
 
-**Đáp:** Không theo Maven 3 lifecycle mặc định. `install` mới cài vào local repository.
+**Answer:** Not in the default Maven 3 lifecycle. `install` places it in the local repository.
 
-**Câu 7.** Nếu laptop standalone pass còn CI sạch fail, nên kiểm gì?
+**Q7.** If standalone passes on a laptop yet fails on clean CI, what should you inspect?
 
-**Đáp:** Artifact API/parent/BOM có tồn tại trong laptop local repo do build trước không, và CI lấy dependency từ đâu.
+**Answer:** Whether API/parent/BOM artifacts sit in the laptop's local repo from prior builds, and where CI resolves dependencies.
 
-**Câu 8.** `-U` có tự tạo một JAR chưa từng được publish không?
+**Q8.** Can `-U` create an unpublished JAR?
 
-**Đáp:** Không. Nó chỉ ảnh hưởng retry/update resolution trong phạm vi thích hợp.
+**Answer:** No. It only affects retry/update resolution within normal rules.
 
-**Câu 9.** `relativePath` giải quyết gì?
+**Q9.** What does `relativePath` resolve?
 
-**Đáp:** Tìm parent POM trên filesystem cho inheritance; không tự tạo sibling JAR.
+**Answer:** Finds the parent POM on the filesystem for inheritance; it does not produce sibling JARs.
 
-**Câu 10.** Nếu chỉ checkout `catalog-app`, `-am` có tự dựng API source không?
+**Q10.** If only `catalog-app` is checked out, can `-am` build API from source?
 
-**Đáp:** Không. Source module phải có trong reactor; nếu không cần repository artifact đã publish.
+**Answer:** No. The source module must exist in the reactor; otherwise a published repository artifact is needed.
 
-**Câu 11.** `pluginManagement` có tự sắp xếp Reactor như một plugin dependency thực tế không?
+**Q11.** Does `pluginManagement` affect Reactor ordering like an active plugin dependency?
 
-**Đáp:** Không. Chỉ các instantiated references được Maven Reactor sorting xét.
+**Answer:** No. Only instantiated references affect Maven Reactor sorting.
 
-**Câu 12.** `NoClassDefFoundError` khi tự gọi `java -cp` thường khác gì `Could not find artifact`?
+**Q12.** How does `NoClassDefFoundError` during `java -cp` differ from `Could not find artifact`?
 
-**Đáp:** Lỗi đầu ở runtime classpath; lỗi sau xảy ra trong Maven artifact resolution.
+**Answer:** The former is a runtime classpath failure; the latter occurs during Maven artifact resolution.
 
-**Câu 13.** Vì sao Maven4 có thể khác Maven3 khi chạy từ child?
+**Q13.** Why might Maven 4 behave differently from Maven 3 when run from a child?
 
-**Đáp:** Maven4 có root discovery và project-local repository; nó có thể thấy/reuse siblings ngoài pattern Maven3.
+**Answer:** Maven 4 has root discovery and a project-local repository, allowing it to locate/reuse siblings beyond Maven 3 patterns.
 
-**Câu 14.** `mvn -rf :catalog-app` có luôn build lại API không?
+**Q14.** Does `mvn -rf :catalog-app` always rebuild API?
 
-**Đáp:** Không. Resume có thể bỏ các modules đã đi qua; kiểm upstream availability và dùng root selection phù hợp.
+**Answer:** No. Resuming can skip earlier modules; verify upstream availability and select from root appropriately.
 
-**Câu 15.** API JAR `1.0.0` có thỏa app đang yêu cầu `1.0.1` không?
+**Q15.** Does API JAR `1.0.0` satisfy an app requesting `1.0.1`?
 
-**Đáp:** Không. Version là một phần artifact coordinates.
+**Answer:** No. Version is part of the artifact coordinates.
 
-**Câu 16.** Nếu Maven log là `Non-resolvable parent POM`, có nên chỉ thêm API dependency không?
+**Q16.** If Maven logs `Non-resolvable parent POM`, should you just add the API dependency?
 
-**Đáp:** Không. Phải giải quyết parent POM trước.
+**Answer:** No. Resolve the parent POM first.
 
-**Câu 17.** Có nên sửa lỗi bằng `systemPath=../catalog-api/target/...`?
+**Q17.** Should you fix this with `systemPath=../catalog-api/target/...`?
 
-**Đáp:** Không. Nó phụ thuộc local filesystem và làm build thiếu tính tái tạo.
+**Answer:** No. It couples the build to local filesystem paths and breaks reproducibility.
 
-**Câu 18.** Vì sao phải kiểm test-jar classifier?
+**Q18.** Why inspect `test-jar` classifiers?
 
-**Đáp:** Classified artifact không giống main JAR, và có thể chỉ được tạo/attach ở phase package.
+**Answer:** Classified artifacts differ from main JARs and may only be created/attached during `package`.
 
-**Câu 19.** `mvn -fn` có phù hợp với required CI checks?
+**Q19.** Is `mvn -fn` suitable for required CI checks?
 
-**Đáp:** Không. Nó có thể cho exit code thành công dù modules bị lỗi.
+**Answer:** No. It can return a success exit code even when modules fail.
 
-**Câu 20.** Cách kiểm app từ monorepo mà không cần install API local trước là gì?
+**Q20.** How do you verify app in a monorepo without installing API locally first?
 
-**Đáp:** Từ aggregator root, `mvn -B -ntp -pl :catalog-app -am clean verify`.
+**Answer:** From the aggregator root: `mvn -B -ntp -pl :catalog-app -am clean verify`.
 
-## 31. Checklist khắc phục triệt để
+## 31. Comprehensive Resolution Checklist
 
-1. Ghi hai lệnh root và child gây khác biệt.
-2. Chạy `mvn -version` để phân biệt Maven3/Maven4.
-3. Ghi Java/JDK/OS/profiles/working directory và effective CLI flags.
-4. Xác minh root aggregator có `packaging=pom`.
-5. Kiểm `<modules>` chứa đúng sibling source modules.
-6. Kiểm GAV parent, child và dependency chính xác.
-7. Không suy luận dependency chỉ từ tên folder.
-8. Kiểm `<dependencies>` trong consumer, không chỉ dependencyManagement.
-9. Đọc reactor summary để biết modules build và thứ tự.
-10. Nếu xây trong monorepo, thử `-pl :catalog-app -am`.
-11. Không nhầm `-am` và `-amd`.
-12. Tránh `-N` khi thật sự cần siblings.
-13. Cẩn trọng với `-rf` resume và missing upstream.
-14. Kiểm parent `<relativePath>` với tọa độ parent.
-15. Với standalone checkout, publish parent POM nếu cần.
-16. Với standalone dependency, publish API JAR/POM đúng GAV.
-17. Nếu dùng BOM, bảo đảm BOM import POM resolve được.
-18. Với internal plugins, kiểm plugin artifacts/pluginRepositories.
-19. Kiểm generated-sources goals và active profiles.
-20. Kiểm classified `test-jar` và phase attachment.
-21. Tách runtime classpath lỗi khỏi Maven resolution lỗi.
-22. Không dùng `systemPath` để che missing repository artifact.
-23. Không dùng `-DskipTests` thay QA.
-24. Không dùng `-fn` ở protected CI checks.
-25. Dùng local repo cách ly để phát hiện cache che lỗi.
-26. Đừng xóa toàn bộ Maven local repository bừa bãi.
-27. Dùng `dependency:tree` và `help:effective-pom`.
-28. Nếu `-U` không giúp, kiểm artifact có tồn tại thật không.
-29. Với Maven4, kiểm root discovery và project-local repository.
-30. Chạy Maven từ đúng aggregator root trong CI.
-31. Pin Java/Maven/plugin versions nếu cần reproducibility.
-32. Kiểm API classpath, run smoke test sau compile.
-33. Kiểm Surefire reports của API và app (demo tổng 4 tests).
-34. Khi tách modules thành repositories riêng, thiết kế publication/versions.
-35. Xác nhận kết quả cuối trên CI agent sạch, không chỉ laptop.
+1. Record the two contrasting root and child commands.
+2. Run `mvn -version` to distinguish Maven 3 vs. Maven 4.
+3. Record Java/JDK/OS/profiles/working directory and effective CLI flags.
+4. Verify the root aggregator has `packaging=pom`.
+5. Verify `<modules>` lists the sibling source modules.
+6. Verify exact parent, child, and dependency GAVs.
+7. Never infer dependencies purely from folder names.
+8. Check `<dependencies>` in the consumer, not just `dependencyManagement`.
+9. Read the reactor summary to confirm built modules and order.
+10. Inside a monorepo, try `-pl :catalog-app -am`.
+11. Do not confuse `-am` with `-amd`.
+12. Avoid `-N` when siblings are required.
+13. Be careful with `-rf` resumes and missing upstreams.
+14. Check parent `<relativePath>` against parent coordinates.
+15. For standalone checkouts, publish the parent POM if needed.
+16. For standalone dependencies, publish the API JAR/POM at the exact GAV.
+17. If using a BOM, ensure the imported BOM POM resolves.
+18. For internal plugins, check plugin artifacts/`pluginRepositories`.
+19. Check `generate-sources` goals and active profiles.
+20. Check classified `test-jar` artifacts and phase attachment.
+21. Separate runtime classpath errors from Maven resolution errors.
+22. Never use `systemPath` to mask missing repository artifacts.
+23. Never use `-DskipTests` in place of QA.
+24. Never use `-fn` on protected CI checks.
+25. Use an isolated local repo to detect cache masking bugs.
+26. Do not wipe the entire Maven local repository indiscriminately.
+27. Use `dependency:tree` and `help:effective-pom`.
+28. If `-U` does not help, check whether the artifact actually exists.
+29. For Maven 4, check root discovery and the project-local repository.
+30. Run Maven from the right aggregator root in CI.
+31. Pin Java/Maven/plugin versions when reproducibility matters.
+32. Check API classpath and run a smoke test after compilation.
+33. Verify Surefire reports for both API and app (demo total: 4 tests).
+34. When splitting modules into separate repos, design publication/versioning properly.
+35. Confirm the final result on a clean CI agent, not just a laptop.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
 - [Apache Maven 3 — Guide to Working with Multiple Modules (Reactor)](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven 4 — Guide to Working with Multiple Subprojects](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html)
@@ -1283,4 +1283,3 @@ Nếu root CI dùng `./mvnw` với Maven 3 nhưng local child command dùng syst
 - [Apache Maven Dependency Plugin — Dependency Tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
 - [Apache Maven Help Plugin — Effective POM](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
 - [JUnit Jupiter — User Guide](https://docs.junit.org/5.11.4/user-guide/)
-

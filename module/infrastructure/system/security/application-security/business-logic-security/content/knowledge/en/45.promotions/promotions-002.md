@@ -1,74 +1,74 @@
-# Promotion audience — Bảo vệ nhóm đối tượng được nhận khuyến mãi
+# Promotion audience — Protecting the eligible audience of a promotion
 
-## 1. Promotion audience trả lời câu hỏi nào?
+## 1. What question does promotion audience answer?
 
-**Promotion audience** là tập chủ thể mà một chương trình khuyến mãi được phép hướng tới. Chủ thể có thể là tài khoản khách hàng, tổ chức mua hàng hoặc một nhóm thành viên đã được định nghĩa rõ. Việc xác định chủ thể nào thuộc tập này là một phần của chính sách nghiệp vụ, cần được thực thi ở máy chủ.
+**Promotion audience** is the set of subjects a promotional campaign is permitted to target. A subject may be a customer account, a purchasing organization, or a clearly defined membership group. Determining which subjects belong to this set is part of business policy and must be enforced on the server.
 
-Ví dụ, doanh nghiệp gửi ưu đãi quay lại mua hàng cho một nhóm khách đã lâu không giao dịch. Người ngoài nhóm có thể nhìn thấy ảnh quảng cáo, biết mã hoặc nhận được liên kết chuyển tiếp. Những điều đó không tự tạo quyền hưởng ưu đãi.
+For example, an enterprise sends a win-back offer to customers who have not transacted for a long time. People outside the group might see the promotional banner, learn the code, or receive a forwarded link. None of those automatically grant entitlement to the offer.
 
-Một lỗi logic xuất hiện khi hệ thống chọn đúng nhóm để gửi thông báo nhưng lại cho mọi tài khoản biết mã áp dụng chương trình. Luồng gửi tin và luồng cấp lợi ích đã sử dụng hai quy tắc khác nhau.
+A logic flaw occurs when the system selects the right group for sending notifications yet allows any account knowing the code to apply the promotion. The messaging flow and the benefit-granting flow used two different rules.
 
-Trong phạm vi bảo mật logic nghiệp vụ, cần giữ bất biến:
+Within business logic security, the following invariant must hold:
 
 ```text
-Mỗi cam kết cấp lợi ích của chương trình
-  => đúng chủ thể hưởng lợi thuộc audience được chấp nhận
-  AND quyết định sử dụng đúng phạm vi và phiên bản chính sách
-  AND quyền chưa bị thu hồi tại mốc cam kết do chính sách quy định.
+Every benefit commitment for a campaign
+  => the exact beneficiary belongs to the accepted audience
+  AND the decision uses the right scope and policy version
+  AND entitlement has not been revoked at the policy-defined commitment point.
 ```
 
-Việc hiển thị chương trình có thể dùng dữ liệu gợi ý. Việc cam kết lợi ích cần dữ liệu đủ thẩm quyền và mức nhất quán để bảo vệ bất biến trên.
+Displaying a campaign may use suggestive data. Committing a benefit requires authoritative data and sufficient consistency to protect the invariant above.
 
-## 2. Phân biệt audience, điều kiện áp dụng và quyền thao tác
+## 2. Distinguishing audience, order eligibility, and action authorization
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| Phân khúc marketing | Nhóm khách có đặc điểm gì để phân tích hoặc tiếp cận? | Khách từng xem sản phẩm thể thao |
-| Audience của chương trình | Chủ thể này có nằm trong nhóm được chương trình cho phép không? | Khách có tên trong đợt cấp ưu đãi quay lại mua |
-| Điều kiện áp dụng trên đơn | Đơn và bối cảnh hiện tại có thỏa các điều kiện còn lại không? | Giỏ đủ mức mua tối thiểu, đúng mặt hàng, đúng thời gian |
-| Quyền theo đối tượng | Người thực hiện có được thao tác trên đơn hoặc tài khoản đó không? | Nhân viên hỗ trợ có quyền sửa đơn của khách này hay không |
-| Quyền sử dụng và giới hạn | Chủ thể còn lượt, chương trình còn ngân sách không? | Mỗi khách một lượt; tổng ngân sách chưa hết |
+| Marketing segment | What characteristics define a customer group for analysis or outreach? | Customers who viewed sports products |
+| Promotion audience | Is this subject in the group permitted by the campaign? | Customers listed in the win-back offer batch |
+| Order applicability conditions | Do the order and current context satisfy remaining rules? | Cart meets minimum spend, right items, valid time window |
+| Object-level authorization | Is the actor allowed to operate on that order or account? | Whether a support agent may modify this customer's order |
+| Usage rights and limits | Does the subject have remaining uses and the campaign have budget? | One use per customer; total budget not exhausted |
 
-Một phân khúc dùng cho quảng cáo không mặc nhiên là nguồn cấp quyền. Dữ liệu phân tích có thể cập nhật chậm, thiếu một phần hoặc được thiết kế để chấp nhận sai số. Nếu dùng phân khúc đó làm audience chính thức, cần xác định cách công bố phiên bản, độ đầy đủ của dữ liệu và thời điểm quyết định có hiệu lực.
+A segment used for advertising is not automatically an authorization source. Analytics data may lag, be partially incomplete, or be designed to tolerate approximations. If such a segment is used as the official audience, version publication, data completeness, and effective decision timing must be defined.
 
-Thuộc audience cũng không đồng nghĩa chắc chắn được giảm tiền. Khách đúng nhóm vẫn có thể không đạt ngưỡng mua, đã dùng hết lượt hoặc đang áp dụng một ưu đãi xung đột.
+Being in the audience also does not guarantee a discount. An eligible-group customer may still fail minimum spend, have exhausted their usage limit, or have a conflicting promotion applied.
 
-Ngược lại, có quyền quản trị hoặc hỗ trợ không tự biến nhân viên thành người được hưởng ưu đãi của khách. Cần phân biệt:
+Conversely, holding admin or support privileges does not turn an employee into the beneficiary of a customer offer. Distinguish between:
 
-- **Actor:** người thực hiện hành động, lấy từ ngữ cảnh xác thực phía máy chủ.
-- **Beneficiary:** chủ thể thực sự nhận lợi ích, thường lấy từ chủ đơn hoặc tổ chức mua hàng.
+- **Actor:** the principal performing the action, taken from server-side authentication context.
+- **Beneficiary:** the subject actually receiving the benefit, typically derived from the order owner or purchasing organization.
 
-Trong luồng đại diện, actor và beneficiary có thể khác nhau. Hệ thống phải kiểm tra quyền của actor trên đối tượng, sau đó đánh giá audience theo beneficiary mà chính sách quy định.
+In delegated flows, actor and beneficiary may differ. The system must authorize the actor on the target object, then evaluate the audience against the policy-defined beneficiary.
 
-## 3. Viết chính sách đối tượng đủ rõ để kiểm tra
+## 3. Writing an audience policy clear enough to verify
 
-Xét chương trình minh họa `RECONNECT15`. Các quy tắc dưới đây được lựa chọn để minh họa, không phải quy tắc mặc định cho mọi chương trình.
+Consider an illustrative campaign `RECONNECT15`. The rules below are chosen for illustration, not as defaults for every campaign.
 
-| Thành phần | Chính sách minh họa |
+| Component | Illustrative policy |
 | --- | --- |
-| Chủ thể hưởng lợi | Tài khoản khách hàng sở hữu đơn hàng |
-| Phạm vi | Cùng tenant và cửa hàng được chương trình cấu hình |
-| Nhóm bao gồm | Khách VIP tại mốc `T0`, **hoặc** khách từng thanh toán nhưng không có đơn mới đạt `PAID` trong 90 ngày trước `T0` |
-| Quy ước biên 90 ngày | Nhóm quay lại yêu cầu `lastPaidAt <= T0 - 90 ngày`; đã từng thanh toán ít nhất một lần |
-| Cách chọn đối tượng | Chốt nhóm bao gồm bằng một snapshot được công bố với phiên bản cụ thể |
-| Nhóm loại trừ | Tài khoản nhân viên hoặc tài khoản thử nghiệm theo dữ liệu loại trừ của phiên bản audience |
-| Điều kiện hiện tại | Tài khoản còn hoạt động, còn xác minh, không bị chặn và không bị thu hồi quyền chương trình |
-| Thứ tự ưu tiên | Loại trừ hoặc thu hồi có ưu tiên cao hơn nhóm bao gồm |
-| Mốc kiểm tra cuối | Ngay khi tạo cam kết ưu đãi cho đơn; cam kết thành công được ghi nhận cùng giao dịch nghiệp vụ |
-| Sau khi đã cam kết | Không tự thay đổi cam kết cũ chỉ vì audience được cập nhật; hủy cam kết nếu có là một quy trình riêng |
+| Beneficiary | Customer account owning the order |
+| Scope | Same tenant and store configured on the campaign |
+| Inclusion group | VIP customers at `T0`, **or** customers with prior payment and no new `PAID` order in the 90 days before `T0` |
+| 90-day boundary convention | Returning group requires `lastPaidAt <= T0 - 90 days`; at least one prior payment |
+| Audience selection method | Freeze the inclusion group in a published snapshot with a specific version |
+| Exclusion group | Staff accounts or test accounts per the audience version's exclusion data |
+| Current guards | Account is active, verified, not blocked, and not revoked from the program |
+| Precedence | Exclusion or revocation takes precedence over inclusion |
+| Final check point | Immediately when creating the benefit commitment for the order; successful commitment is persisted in the business transaction |
+| Post-commitment | Do not retroactively alter an old commitment merely because the audience updates; revoking an existing commitment, if any, is a separate workflow |
 
-Chính sách ví dụ phân biệt hai loại dữ liệu:
+The example policy distinguishes two kinds of data:
 
-1. Nhóm bao gồm và các nhóm loại trừ đã chốt trong một phiên bản audience.
-2. Những điều kiện an toàn còn phải đúng tại thời điểm cam kết, như tài khoản bị chặn hoặc quyền bị thu hồi.
+1. Inclusion and exclusion groups frozen in an audience version.
+2. Safety conditions that must still hold at commitment time, such as blocked accounts or revoked access.
 
-Việc khách VIP tại `T0` không còn VIP sau đó không tự xóa tư cách trong snapshot này. Ngược lại, tài khoản bị chặn hiện tại vẫn bị từ chối, kể cả trước đó có tên trong snapshot.
+A customer who was VIP at `T0` losing VIP status later does not automatically remove their membership in this snapshot. Conversely, a currently blocked account is still rejected even if it appeared in the earlier snapshot.
 
-Nếu doanh nghiệp muốn việc trở thành nhân viên sau `T0` cũng lập tức loại khách khỏi chương trình, trạng thái nhân viên phải được đưa vào nhóm điều kiện hiện tại hoặc phát sinh một sự kiện thu hồi. Không được chỉ sửa cách diễn đạt chính sách mà vẫn dùng bản snapshot cũ để quyết định.
+If the business wants becoming staff after `T0` to also disqualify a customer immediately, staff status must be included in current guards or trigger a revocation event. Never change the policy phrasing while still deciding from the old snapshot alone.
 
-### 3.1. Quy tắc bao gồm và loại trừ
+### 3.1. Inclusion and exclusion rules
 
-Biểu thức của chính sách ví dụ có thể viết:
+The example policy expression can be written as:
 
 ```text
 inclusion = VIP_AT_T0 OR RETURNING_INACTIVE_AT_T0
@@ -82,49 +82,49 @@ audienceAllowed = correctScope
                   AND NOT programRevoked
 ```
 
-Trong nhóm quay lại, điều kiện là đã từng thanh toán **và** đủ thời gian không phát sinh lần thanh toán mới. Tài khoản chưa từng mua không được suy thành khách quay lại chỉ vì `lastPaidAt` rỗng.
+In the returning group, the condition is having paid before **and** having gone long enough without a new payment. An account that has never purchased must not be inferred as a returning customer simply because `lastPaidAt` is null.
 
-Đối với dữ liệu chưa biết, không thể chỉ thay bằng `false` ở mọi nơi. Nếu `accountBlocked` chưa đọc được rồi bị gán thành `false`, biểu thức `NOT accountBlocked` sẽ mở quyền ngoài ý muốn.
+For unknown data, never simply substitute `false` everywhere. If `accountBlocked` could not be read and gets defaulted to `false`, the expression `NOT accountBlocked` inadvertently grants access.
 
-### 3.2. Dùng ba kết quả thay vì một boolean mơ hồ
+### 3.2. Using three outcomes instead of an ambiguous boolean
 
-| Kết quả | Ý nghĩa | Hành vi tại bước cam kết |
+| Outcome | Meaning | Behavior at commitment step |
 | --- | --- | --- |
-| `ALLOW` | Có đủ bằng chứng chủ thể thuộc audience và các điều kiện bắt buộc còn đúng | Tiếp tục kiểm tra điều kiện đơn, lượt dùng và ngân sách |
-| `DENY` | Có bằng chứng không thuộc nhóm, bị loại trừ, sai phạm vi hoặc đã bị thu hồi | Không tạo cam kết lợi ích |
-| `INDETERMINATE` | Thiếu dữ liệu bắt buộc, chưa công bố snapshot hoặc không thể đọc nguồn quyết định | Không cấp lợi ích; trả trạng thái phù hợp để thử lại hoặc xử lý lỗi |
+| `ALLOW` | Sufficient evidence that the subject is in the audience and required conditions hold | Proceed to check order conditions, usage limits, and budget |
+| `DENY` | Evidence of not being in the group, being excluded, out of scope, or revoked | Do not create benefit commitment |
+| `INDETERMINATE` | Missing required data, snapshot not yet published, or decision source unreadable | Do not grant benefit; return appropriate status for retry or error handling |
 
-Kết quả không xác định không được coi là đủ điều kiện. Tuy nhiên, nó cũng không nên bị lưu vĩnh viễn thành kết luận “khách không thuộc nhóm”, vì nguyên nhân có thể chỉ là dịch vụ tạm thời không sẵn sàng.
+An indeterminate result must not be treated as eligible. However, it also should not be permanently persisted as “customer not in group,” since the cause may be a transient service outage.
 
-Khi đã biết có một điều kiện từ chối, như sai tenant hoặc quyền bị thu hồi, điều kiện đó đủ để ngăn cấp lợi ích. Không cần chờ nguồn dữ liệu khác khôi phục để coi yêu cầu là an toàn.
+When a denying condition is already known, such as wrong tenant or revoked entitlement, that condition is sufficient to block the benefit. There is no need to wait for other data sources to recover to consider the request rejected.
 
-## 4. Xác định đúng chủ thể và nguồn dữ liệu
+## 4. Identifying the exact subject and data sources
 
-### 4.1. Chủ thể là một khóa có phạm vi
+### 4.1. A subject is a scoped key
 
-Một định danh như `customer-42` có thể không duy nhất trên toàn hệ thống. Khóa dùng để tra audience cần thể hiện đủ phạm vi:
+An identifier like `customer-42` may not be globally unique. The key used to look up audience membership should express full scope:
 
 ```text
 (tenant_id, subject_type, subject_id)
 ```
 
-Trong ví dụ chỉ có tài khoản khách hàng nên `subject_type` có thể được cố định trong mô hình. Với audience cho tổ chức, khóa tổ chức phải được phân biệt với khóa tài khoản cá nhân, dù phần chuỗi định danh giống nhau.
+In the example there are only customer accounts, so `subject_type` may be fixed in the model. For organizational audiences, an organization key must be distinct from an individual account key, even when the identifier strings match.
 
-Không dùng email, tên hiển thị hoặc số điện thoại chưa xác minh làm bằng chứng chắc chắn rằng hai bản ghi là cùng chủ thể. Các giá trị đó có thể đổi, được tái sử dụng hoặc có cách chuẩn hóa khác nhau. Việc hợp nhất tài khoản cần có quy trình chuyển quyền rõ ràng; không sao chép audience chỉ vì trùng một thuộc tính liên hệ.
+Never use unverified email addresses, display names, or phone numbers as definitive proof that two records represent the same subject. Those values can change, be recycled, or normalize differently. Account merging requires an explicit entitlement-transfer workflow; do not copy audience membership merely because a contact attribute matches.
 
-### 4.2. Dữ liệu nào được dùng để quyết định?
+### 4.2. Which data is used to decide?
 
-| Dữ liệu | Nguồn có thẩm quyền cho bước cam kết | Dữ liệu không đủ để cấp quyền |
+| Data | Authoritative source for commitment step | Data insufficient to grant entitlement |
 | --- | --- | --- |
-| Actor | Phiên xác thực và thông tin quyền phía máy chủ | `actorId` tùy ý trong request |
-| Beneficiary | Chủ đơn hoặc tổ chức mua hàng đã được kiểm tra quyền | `customerId` do client tự chọn |
-| Tenant và cửa hàng | Đối tượng đơn hàng và cấu hình chương trình được tải đúng phạm vi | Header hay tham số tenant chưa được đối chiếu quyền |
-| Nhóm bao gồm | Membership thuộc phiên bản audience đã công bố | Tên segment trong cookie hoặc local storage |
-| Trạng thái xác minh | Dịch vụ hoặc bản ghi tài khoản chịu trách nhiệm về trạng thái đó | Cờ `verified=true` gửi từ trình duyệt |
-| Chặn hoặc thu hồi | Nguồn kiểm soát hiện tại có bảo đảm nhất quán phù hợp | Bản sao cũ không phản ánh việc thu hồi |
-| Quyền nhận mã cá nhân | Bản ghi cấp quyền gắn với đúng chủ thể | Việc biết mã hoặc có email chuyển tiếp |
+| Actor | Server-side authenticated session and permission info | Arbitrary `actorId` in the request |
+| Beneficiary | Authorized order owner or purchasing organization | Client-selected `customerId` |
+| Tenant and store | Scoped order object and campaign configuration | Unverified tenant header or parameter |
+| Inclusion group | Membership in a published audience version | Segment name in cookie or local storage |
+| Verification status | Account service or record responsible for that status | Flag `verified=true` sent from browser |
+| Block or revocation | Current control source with appropriate consistency guarantees | Stale replica not reflecting revocations |
+| Personal code entitlement | Grant record bound to the exact subject | Knowing the code or having a forwarded email |
 
-Một request có thể chỉ biểu đạt ý định:
+A request may simply express intent:
 
 ```http
 POST /orders/order-203/confirm-promotion
@@ -137,57 +137,57 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ lấy actor từ phiên, tải đơn theo phạm vi được phép, kiểm tra quyền thao tác và lấy beneficiary từ đơn. Sau đó mới chọn chương trình và audience tương ứng.
+The server extracts the actor from the session, loads the order within authorized scope, verifies action permissions, and derives the beneficiary from the order. Only then does it select the campaign and corresponding audience.
 
-Các trường như `audienceId`, `segment=VIP`, `beneficiaryId` hoặc `audienceApproved=true` do client gửi không được dùng để thay kết luận phía máy chủ. Nếu API có mục đích cho phép chọn tổ chức mua hàng, việc chọn đó phải được xác thực như một thay đổi đối tượng nghiệp vụ trước khi đánh giá chương trình.
+Client-sent fields such as `audienceId`, `segment=VIP`, `beneficiaryId`, or `audienceApproved=true` must never replace server-side evaluation. If an API intentionally allows selecting a purchasing organization, that selection must be authorized as a business-object change before evaluating promotions.
 
-## 5. Chọn audience động hay audience chốt theo thời điểm
+## 5. Choosing dynamic audience vs. point-in-time snapshot audience
 
-Hai cách thiết kế sau đều có thể hợp lệ khi chính sách và bảo đảm kỹ thuật khớp nhau.
+Both design approaches are valid when policy and technical guarantees align.
 
-| Đặc điểm | Audience động | Audience theo snapshot |
+| Characteristic | Dynamic audience | Snapshot audience |
 | --- | --- | --- |
-| Cách xác định | Đánh giá điều kiện trên dữ liệu hiện tại tại mốc quy định | Tra tập đối tượng đã chốt ở một thời điểm |
-| Ví dụ | Thành viên gói trả phí đang còn hiệu lực | Khách VIP tại ngày mở chiến dịch |
-| Khi dữ liệu thay đổi | Có thể vào hoặc ra khỏi nhóm | Không tự đổi membership của phiên bản đã chốt |
-| Rủi ro chính | Dữ liệu đọc lệch thời điểm hoặc cập nhật trễ | Dùng sai phiên bản, dữ liệu chưa đủ hoặc quên thu hồi |
-| Bằng chứng cần lưu | Phiên bản quy tắc và các dữ kiện quan trọng lúc đánh giá | Phiên bản audience, chủ thể và kết quả tra membership |
+| Determination method | Evaluates conditions against current data at a defined point | Looks up a set of subjects frozen at a point in time |
+| Example | Active paid-plan subscribers | VIP customers on campaign launch day |
+| When data changes | Subjects can enter or leave the group | Membership of a frozen version does not auto-change |
+| Primary risk | Reading data at mismatched times or stale updates | Using wrong version, incomplete data, or forgetting revocation |
+| Evidence to store | Rule version and key facts at evaluation time | Audience version, subject, and membership lookup result |
 
-### 5.1. Snapshot không có nghĩa bỏ qua mọi thay đổi sau đó
+### 5.1. Snapshot does not mean ignoring all subsequent changes
 
-Một chính sách có thể chốt điều kiện marketing nhưng vẫn kiểm tra thu hồi hoặc trạng thái bị chặn ở thời điểm sử dụng. Đây là lựa chọn chính sách rõ ràng, không phải lý do để trộn tùy ý dữ liệu cũ và mới.
+A policy may freeze marketing conditions while still checking revocation or blocked status at redemption time. This is an explicit policy choice, not an excuse to arbitrarily mix old and new data.
 
-Với `RECONNECT15`, hệ thống không tính lại thời gian ngừng mua mỗi lần xác nhận, vì nhóm bao gồm đã chốt ở `T0`. Nó vẫn đọc trạng thái tài khoản và quyền thu hồi hiện tại. Hai loại kiểm tra này cần được đặt tên và lưu dấu vết riêng.
+With `RECONNECT15`, the system does not recalculate inactivity duration at every confirmation because the inclusion group was frozen at `T0`. It still reads current account status and program revocation. These two check types should be named and logged separately.
 
-Nếu nghiệp vụ chuyển sang yêu cầu khách phải còn ngừng mua đủ 90 ngày tại lúc xác nhận, đó là một chính sách khác. Cần phiên bản mới, cách giải thích với người dùng và đánh giá tác động đến các cam kết đang tồn tại.
+If the business shifts to requiring the customer to still be inactive for 90 days at confirmation time, that is a different policy. It requires a new version, user-facing explanation, and impact assessment on existing commitments.
 
-### 5.2. Công bố snapshot hoàn chỉnh
+### 5.2. Publishing a complete snapshot
 
-Một snapshot thường được tạo theo nhiều lô. Trong lúc đang nạp lô thứ nhất, việc không tìm thấy khách ở lô đó chưa chứng minh khách nằm ngoài tập cuối cùng.
+A snapshot is often built in multiple batches. While loading the first batch, not finding a customer in that batch does not prove the customer is absent from the final set.
 
-Luồng công bố có thể là:
+A publication flow can be:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> BUILDING: Tạo phiên bản audience
-    BUILDING --> VALIDATED: Kiểm tra cấu trúc và độ đầy đủ
-    VALIDATED --> RELEASED: Công bố cho bước cam kết
-    BUILDING --> REJECTED: Lỗi nguồn hoặc nhập dữ liệu
-    VALIDATED --> REJECTED: Không đạt điều kiện công bố
-    RELEASED --> RETIRED: Ngừng dùng cho cam kết mới
+    [*] --> BUILDING: Create audience version
+    BUILDING --> VALIDATED: Check structure and completeness
+    VALIDATED --> RELEASED: Release for commitment step
+    BUILDING --> REJECTED: Source or ingestion error
+    VALIDATED --> REJECTED: Fails release criteria
+    RELEASED --> RETIRED: Retire from new commitments
 ```
 
-Chỉ phiên bản `RELEASED` được dùng để kết luận membership trong ví dụ. `BUILDING` không được dùng như một allowlist hoàn chỉnh. Có thể dùng bảng manifest ghi phiên bản nguồn, số lô dự kiến, số bản ghi, thời điểm chốt và trạng thái công bố.
+Only the `RELEASED` version is used to evaluate membership in the example. `BUILDING` must not be used as a complete allowlist. A manifest table can record the source version, expected batch count, record count, freeze timestamp, and release state.
 
-Khi xuất bản phiên bản mới, con trỏ phiên bản mà chương trình sử dụng cần chuyển một cách nhất quán. Không đọc danh sách bao gồm của phiên bản mới cùng danh sách loại trừ của phiên bản cũ.
+When publishing a new version, the version pointer used by the campaign must switch consistently. Never read the inclusion list of a new version alongside the exclusion list of an old version.
 
-Tập rỗng phải có nghĩa cụ thể. Với chương trình nhắm đích, tập bao gồm rỗng nghĩa là không ai được nhận, hoặc bản cấu hình chưa hợp lệ nếu chính sách cấm tập rỗng. Nó không có nghĩa “áp dụng toàn bộ khách hàng”. Chương trình công khai nên có chế độ `PUBLIC` rõ ràng, được cấu hình và phân quyền riêng.
+An empty set must have a concrete meaning. For a targeted campaign, an empty inclusion set means nobody receives it, or the configuration is invalid if policy forbids empty sets. It does not mean “applies to all customers.” Public campaigns should have an explicit `PUBLIC` mode, separately configured and authorized.
 
-## 6. Ví dụ Java: đánh giá audience đã chốt
+## 6. Java example: evaluating a frozen audience
 
-Ví dụ dùng Java 17, chỉ mô tả phần quyết định trên dữ liệu do lớp ứng dụng chuẩn bị. Nó không tải dữ liệu, không kiểm tra lượt dùng và không tự kiểm tra quyền trên đơn. Các record bên dưới không phải DTO được phép nhận trực tiếp từ client.
+The example uses Java 17 and illustrates only the decision logic over data prepared by the application layer. It does not load data, check usage limits, or check order authorization itself. The records below are not DTOs permitted to be bound directly from clients.
 
-`Facts` chứa membership của đúng snapshot và kết quả đọc các điều kiện hiện tại. `ReadState.COMPLETE` chỉ được gán khi toàn bộ dữ liệu bắt buộc đã được đọc thành công theo hợp đồng nguồn dữ liệu. Các tập membership được cung cấp dưới dạng bất biến.
+`Facts` contains membership for the exact snapshot and read results of current conditions. `ReadState.COMPLETE` is assigned only when all required data was successfully read per the data source contract. Membership sets are supplied as immutable collections.
 
 ```java
 import java.util.Objects;
@@ -322,30 +322,30 @@ public final class PromotionAudience {
 }
 ```
 
-Khách thuộc cả `VIP_AT_T0` và `STAFF_AT_T0` bị từ chối do loại trừ có ưu tiên. Khách không có nhóm bao gồm nào bị từ chối ngay cả khi tài khoản đã xác minh. Dữ liệu của đúng khách nhưng sai `audienceVersion` cũng không được dùng để cấp quyền.
+A customer in both `VIP_AT_T0` and `STAFF_AT_T0` is denied because exclusion takes precedence. A customer in no inclusion group is denied even if the account is verified. Facts for the right customer under the wrong `audienceVersion` are also never used to grant access.
 
-Ví dụ dùng một cờ đầy đủ dữ liệu cho cả gói facts để giữ mô hình ngắn gọn. Nếu hệ thống cần giải thích trạng thái từng nguồn riêng, có thể dùng kiểu `KNOWN_TRUE`, `KNOWN_FALSE`, `UNKNOWN` hoặc kết quả đọc riêng cho từng điều kiện. Không để giá trị boolean mặc định che mất lỗi đọc dữ liệu.
+The example uses a single completeness flag for the whole facts bundle to keep the model concise. If a system needs to report the state of each source separately, types such as `KNOWN_TRUE`, `KNOWN_FALSE`, `UNKNOWN` or per-condition read results can be used. Never let default boolean values mask data read errors.
 
-Biến `released` trong ví dụ biểu thị audience sẵn sàng phục vụ quyết định. Trạng thái chiến dịch, thời hạn, cửa hàng, giỏ hàng và giới hạn sử dụng vẫn là những kiểm tra khác. `ALLOW` từ hàm này chỉ cho phép tiếp tục luồng, không phải lệnh giảm giá cuối cùng.
+The `released` flag in the example indicates that the audience is ready to serve decisions. Campaign status, schedule, store, cart rules, and usage limits remain separate checks. `ALLOW` from this function only permits continuing the flow, not issuing the final discount.
 
-## 7. Gắn quyết định vào điểm cam kết nghiệp vụ
+## 7. Binding the decision to the business commitment point
 
-### 7.1. Không chỉ kiểm tra ở trang danh sách
+### 7.1. Do not check only on the listing page
 
-Các endpoint có thể phục vụ những mục đích khác nhau:
+Endpoints can serve different purposes:
 
-- Danh sách chương trình gợi ý: giúp khách khám phá ưu đãi.
-- Trang chi tiết hoặc báo giá: giải thích điều kiện trên dữ liệu hiện có.
-- Xác nhận ưu đãi cho đơn: tạo quyền hoặc lợi ích có giá trị nghiệp vụ.
-- Callback hoặc bước hoàn tất: tiêu thụ quyền đã được giữ theo state machine.
+- Suggested campaign list: helps customers discover offers.
+- Detail or quote page: explains eligibility against currently available data.
+- Confirming an offer on an order: creates an entitlement or benefit with business value.
+- Callback or completion step: consumes the reserved entitlement per the state machine.
 
-Không thể bảo vệ bước thứ ba chỉ bằng cách lọc chương trình khỏi danh sách ở bước thứ nhất. Một yêu cầu đi thẳng đến API xác nhận vẫn phải kiểm tra đầy đủ.
+You cannot protect step three merely by filtering campaigns out of the list in step one. A request hitting the confirmation API directly must still run full verification.
 
-Nếu trang chi tiết là nội dung công khai, việc đọc được nội dung không đồng nghĩa được hưởng ưu đãi. Nếu bản thân chương trình là thông tin riêng, endpoint đọc cũng cần quyền truy cập riêng để tránh tiết lộ danh sách khách hoặc chiến dịch nội bộ.
+If the detail page is public content, being able to read it does not mean being entitled to the offer. If the campaign itself is private information, read endpoints also require separate access control to avoid leaking customer lists or internal campaigns.
 
-### 7.2. Luồng cam kết với dữ liệu cùng ranh giới giao dịch
+### 7.2. Commitment flow with data in the same transaction boundary
 
-Pseudocode sau thể hiện một cách đặt kiểm tra. Nó giả định dữ liệu quan trọng có thể được điều phối trong cùng cơ sở dữ liệu hoặc một cơ chế có bảo đảm tương đương.
+The pseudocode below illustrates check placement. It assumes critical data can be coordinated within the same database or a mechanism with equivalent guarantees.
 
 ```text
 confirmPromotion(actor, orderId, campaignCode, expectedVersion, key):
@@ -378,207 +378,207 @@ confirmPromotion(actor, orderId, campaignCode, expectedVersion, key):
     return stored result
 ```
 
-Các bước kiểm tra quyền và suy ra beneficiary cần được đối chiếu lại khi khóa hoặc kiểm tra phiên bản đơn, vì chủ đơn hay trạng thái đơn có thể thay đổi giữa lần đọc đầu và điểm cam kết.
+Authorization checks and beneficiary derivation must be re-verified when locking or checking the order version, since the order owner or state may change between the initial read and the commitment point.
 
-### 7.3. Tranh chấp giữa thu hồi và xác nhận
+### 7.3. Contention between revocation and confirmation
 
-Xét tình huống:
+Consider this scenario:
 
 ```text
-A: đọc rằng khách chưa bị thu hồi quyền
-B: thu hồi quyền của khách và commit
-A: tạo cam kết ưu đãi dựa trên lần đọc cũ
+A: reads that the customer has not been revoked
+B: revokes the customer's access and commits
+A: creates a benefit commitment based on the stale read
 ```
 
-Nếu chính sách yêu cầu mọi cam kết mới sau thu hồi phải bị chặn, lần đọc cũ của A không đủ. Luồng thu hồi và luồng cam kết cần tranh chấp trên cùng một điểm điều phối, như bản ghi guard ổn định của khách/chương trình, hoặc dùng cơ chế phiên bản và cập nhật có điều kiện bảo đảm tương đương.
+If policy requires blocking all new commitments after revocation, A's stale read is insufficient. Both revocation and commitment paths must contend on the same coordination point, such as a stable customer/campaign guard record, or use versioning and conditional updates with equivalent guarantees.
 
-Thứ tự hợp lệ được xác định tại điểm cam kết có bảo đảm nhất quán:
+Valid ordering is determined at the consistency-guaranteed commitment point:
 
-- Thu hồi hoàn tất trước điểm tạo cam kết: yêu cầu mới phải bị từ chối.
-- Cam kết hoàn tất trước thu hồi: xử lý cam kết đã tồn tại theo chính sách riêng; không giả định thu hồi đã tự hủy nó.
+- Revocation completes before commitment creation: the new request must be rejected.
+- Commitment completes before revocation: handle the existing commitment under a separate policy; do not assume revocation automatically voids it.
 
-Một dòng annotation transaction không tự chứng minh được thứ tự này. Cần xem dữ liệu được đọc, cách khóa, mức cô lập và việc các luồng thu hồi có cùng tham gia giao thức hay không.
+A transaction annotation alone does not prove this ordering. One must inspect what data is read, how locks are taken, isolation levels, and whether all revocation paths participate in the same protocol.
 
-Nếu bản ghi thu hồi chưa tồn tại, việc truy vấn không có kết quả không mặc nhiên khóa được khả năng một giao dịch khác chèn bản ghi đó trên mọi cơ sở dữ liệu. Guard tồn tại ổn định hoặc cơ chế chống xung đột tương đương giúp tránh phụ thuộc vào giả định này.
+If a revocation record does not yet exist, querying and finding nothing does not automatically prevent another transaction from inserting that record in all databases. A stable existing guard or equivalent anti-conflict mechanism avoids relying on that assumption.
 
-### 7.4. Không đánh đồng retry với một cam kết mới
+### 7.4. Do not equate retry with a new commitment
 
-Request gửi lại sau khi đã commit thành công cần nhận kết quả cũ theo hợp đồng idempotency. Nó không tự tạo thêm quyền và không trở thành cam kết mới chỉ vì phản hồi trước đó bị mất.
+A request resent after a successful commit should receive the prior result under the idempotency contract. It neither creates extra entitlement nor becomes a new commitment simply because the previous response was lost.
 
-Với ý định chưa commit, việc thử lại phải đánh giá điều kiện hiện tại. Không dùng một bản ghi `ALLOW` từ lần thử thất bại làm quyền vĩnh viễn để vượt qua thu hồi.
+For uncommitted intents, retrying must re-evaluate current conditions. Never use an `ALLOW` record from a failed attempt as a permanent pass to bypass revocation.
 
-Nếu doanh nghiệp muốn hủy quyền đã giữ khi khách bị loại khỏi audience, cần state machine và quy trình hủy rõ ràng: xác định trạng thái nào có thể hủy, xử lý thanh toán đang diễn ra và tránh callback cũ phục hồi quyền đã hủy.
+If the business wants to cancel reserved entitlements when a customer is removed from the audience, an explicit state machine and cancellation workflow are required: define cancellable states, handle in-flight payments, and prevent stale callbacks from restoring cancelled entitlements.
 
-## 8. Cache, token và kiến trúc nhiều dịch vụ
+## 8. Caches, tokens, and multi-service architectures
 
-### 8.1. Cache phải gắn với đúng ngữ cảnh
+### 8.1. Caches must be bound to the full context
 
-Một khóa cache quyết định audience có thể cần:
+An audience decision cache key may require:
 
 ```text
 tenant_id
 campaign_id
 audience_version
 subject_type + subject_id
-revision của các điều kiện hiện tại nếu quyết định có dùng chúng
+revision of current conditions if the decision relies on them
 ```
 
-Chỉ dùng `campaignCode` làm khóa có thể khiến kết quả của một khách được dùng cho khách khác hoặc tenant khác. Chỉ dùng `customerId` lại có thể trộn quyết định giữa hai chương trình.
+Using only `campaignCode` as the key can cause one customer's result to be served to another customer or tenant. Using only `customerId` can mix decisions across two campaigns.
 
-Membership của snapshot bất biến có thể được cache theo đúng phiên bản. Trạng thái thu hồi và bị chặn hiện tại có yêu cầu khác. TTL ngắn chỉ giới hạn khoảng dữ liệu cũ có thể được dùng; nó không bảo đảm thu hồi có hiệu lực ngay tại mọi cam kết.
+Immutable snapshot membership can be cached by exact version. Current revocation and block status have different requirements. Short TTLs only bound the staleness window; they do not guarantee immediate revocation across all commitments.
 
-Nếu hệ thống chấp nhận một cửa sổ trì hoãn thu hồi, đó phải là đặc tính được xác định trong chính sách. Nếu yêu cầu thu hồi tức thời cho cam kết mới, bước cuối cần đọc hoặc xác nhận phiên bản từ nguồn có thẩm quyền với giao thức nhất quán phù hợp.
+If the system accepts a revocation delay window, that must be explicitly defined in policy. If immediate revocation is required for new commitments, the final step must read or verify the version from an authoritative source using an appropriate consistency protocol.
 
-Khi snapshot đổi phiên bản, cần tránh để quyết định phủ định cũ tồn tại dưới khóa thiếu phiên bản. Cache `NOT_IN_AUDIENCE` nhầm ngữ cảnh cũng là lỗi nghiệp vụ, dù không trực tiếp cấp thêm lợi ích.
+When a snapshot changes versions, ensure old negative decisions do not linger under keys lacking the version. Caching `NOT_IN_AUDIENCE` in the wrong context is also a business flaw, even though it does not directly grant extra benefits.
 
-### 8.2. Token có chữ ký không thay thế quyền hiện tại
+### 8.2. Signed tokens do not replace current authorization
 
-Một liên kết ưu đãi có chữ ký có thể giúp chống sửa nội dung. Nếu token được dùng như bằng chứng cấp quyền, nó cần gắn với mục đích, issuer, beneficiary, tenant, chương trình, phiên bản audience hoặc grant, thời hạn và định danh để theo dõi sử dụng khi cần.
+A signed offer link helps prevent tampering with its payload. If a token is used as entitlement proof, it must bind to purpose, issuer, beneficiary, tenant, campaign, audience or grant version, expiration, and an identifier for usage tracking if needed.
 
-Máy chủ vẫn phải kiểm tra token được dùng cho đúng hành động và đúng chủ thể. Token được ký cho khách A không được chấp nhận trên đơn của B chỉ vì chữ ký hợp lệ.
+The server must still verify the token is used for the right action and right subject. A token signed for customer A must not be accepted on customer B's order solely because the signature is valid.
 
-Chữ ký không tự giải quyết:
+Signatures do not by themselves solve:
 
-- Token bị chuyển tiếp cho người khác.
-- Quyền đã bị thu hồi sau khi token được phát hành.
-- Token bị phát lại để tạo thêm cam kết.
-- Đơn hoặc beneficiary đã đổi.
-- Ngân sách và lượt dùng không còn.
+- A token being forwarded to someone else.
+- Entitlement being revoked after token issuance.
+- A token being replayed to create additional commitments.
+- The order or beneficiary having changed.
+- Budget and usage limits being exhausted.
 
-Nếu sản phẩm chủ đích cho phép ưu đãi chuyển nhượng, cần mô hình chuyển quyền riêng. Không âm thầm biến mọi mã cá nhân thành quyền chuyển nhượng chỉ vì ai có mã cũng gọi được API.
+If the product intentionally supports transferable offers, a dedicated entitlement-transfer model is needed. Do not silently turn every personal code into a transferable entitlement simply because anyone possessing the code can call the API.
 
-### 8.3. Khi audience và checkout thuộc hai dịch vụ
+### 8.3. When audience and checkout belong to separate services
 
-Một lần gọi `checkAudience` trả `ALLOW`, sau đó checkout ghi đơn ở cơ sở dữ liệu khác, vẫn có khoảng thời gian để quyền bị thu hồi. Hai thao tác này không tự trở thành giao dịch nguyên tử.
+If a `checkAudience` call returns `ALLOW` and checkout then writes the order in another database, a window remains in which entitlement can be revoked. Those two operations do not automatically form an atomic transaction.
 
-Một phương án là dịch vụ sở hữu quyền cấp một quyết định hoặc grant có thời hạn, được ràng buộc với đơn và chủ thể, đồng thời định nghĩa rõ cam kết nào đã được bảo đảm. Bước sử dụng grant cần kiểm tra trạng thái hoặc tiêu thụ có điều kiện; khi bước sau thất bại, có luồng giải phóng hoặc bù trừ.
+One option is for the entitlement-owning service to issue a time-bounded decision or grant bound to the order and subject, explicitly defining what commitments have been secured. Grant redemption checks state or consumes conditionally; on downstream failure, a release or compensation flow runs.
 
-Phương án khác là xác định điểm điều phối cuối tại một dịch vụ, nơi nó chịu trách nhiệm cho bất biến và các dịch vụ còn lại chấp nhận hợp đồng đó. Dù chọn cách nào, phải nêu rõ thứ tự giữa thu hồi, cấp grant và tạo đơn. Sự kiện đồng bộ bất chợt hoặc một lần đọc cache không phải bảo đảm thay thế.
+Another option is designating a final coordination point at one service responsible for the invariant, with other services honoring that contract. Regardless of choice, explicitly specify the ordering between revocation, grant issuance, and order creation. Best-effort sync events or a single cache read are not substitute guarantees.
 
-## 9. Bảo vệ đường tạo và chỉnh sửa audience
+## 9. Protecting audience creation and editing paths
 
-Lỗ hổng không chỉ nằm ở API người mua. Nếu người có quyền xem báo cáo cũng sửa được audience đang hoạt động, họ có thể tự đưa tài khoản vào nhóm nhận lợi ích.
+Vulnerabilities do not lie solely in buyer APIs. If someone with report-viewing permissions can also edit an active audience, they can add their own account to the beneficiary group.
 
-Cần tách quyền cho các thao tác có ảnh hưởng khác nhau:
+Separate permissions for operations with different impact:
 
-| Thao tác | Yêu cầu bảo vệ |
+| Operation | Protection requirement |
 | --- | --- |
-| Xem số lượng đối tượng | Chỉ trả thông tin trong phạm vi được phép |
-| Xem danh sách chi tiết | Kiểm tra quyền dữ liệu khách hàng; tránh lộ danh sách qua export |
-| Soạn quy tắc và nhập danh sách | Kiểm tra phạm vi tenant, kiểu chủ thể và định dạng nguồn |
-| Công bố phiên bản | Kiểm tra quyền thay đổi chính sách đang dùng; lưu người thực hiện và phiên bản |
-| Chuyển chương trình sang công khai | Hành động riêng, không suy từ danh sách rỗng hoặc lỗi cấu hình |
-| Thu hồi hoặc cấp ngoại lệ | Quyền cụ thể, lý do và dấu vết; tuân theo giao thức cam kết |
+| View audience counts | Return information only within authorized scope |
+| View detailed list | Check customer data permissions; prevent list leaks via export |
+| Author rules and import lists | Check tenant scope, subject type, and source format |
+| Publish version | Check permission to modify active policy; log actor and version |
+| Switch campaign to public | Dedicated action, never inferred from empty lists or config errors |
+| Revoke or grant exceptions | Specific permission, reason, and audit trail; follow commitment protocol |
 
-Không cho request từ trình duyệt dùng cờ `skipAudienceCheck=true` để đi qua mọi điều kiện. Nếu có ngoại lệ hợp lệ cho chăm sóc khách hàng, nên biểu diễn bằng một quyền hoặc chương trình ngoại lệ có phạm vi, giới hạn và bằng chứng rõ ràng.
+Do not allow browser requests to pass `skipAudienceCheck=true` to bypass all conditions. If valid customer-support exceptions exist, model them with a scoped exception permission or program with limits and clear evidence.
 
-### 9.1. Những lỗi dễ xuất hiện khi nhập danh sách
+### 9.1. Common pitfalls during list import
 
-- Dòng không có `tenant_id` được gán sang tenant mặc định không phù hợp.
-- Bản ghi trùng làm tăng nhầm số quyền được cấp.
-- Cột email bị dùng làm khóa tài khoản mà không giải quyết sai lệch định danh.
-- Import thất bại giữa chừng nhưng phiên bản vẫn được công bố.
-- Tập loại trừ bị bỏ qua vì nguồn của nó timeout.
-- Quy tắc không hợp lệ bị bộ đánh giá chuyển thành “khớp tất cả”.
-- Một bản import cũ hoàn tất muộn ghi đè con trỏ phiên bản mới hơn.
+- Rows missing `tenant_id` get assigned to an inappropriate default tenant.
+- Duplicate records inadvertently multiply granted entitlements.
+- Email columns are used as account keys without resolving identity mismatches.
+- An import fails mid-way yet the version still gets published.
+- Exclusion sets are skipped because their source timed out.
+- Invalid rules are turned into “match all” by the evaluator.
+- An older slow-finishing import overwrites the pointer to a newer version.
 
-Việc công bố cần kiểm tra đúng phiên bản nguồn, độ đầy đủ, phạm vi và xung đột với lần công bố khác. Xem trước số lượng bao gồm, loại trừ và giao nhau giúp người vận hành hiểu tác động trước khi kích hoạt theo quy trình của tổ chức.
+Publishing must verify the right source version, completeness, scope, and conflicts with concurrent releases. Previewing inclusion, exclusion, and overlap counts helps operators understand impact before activation per organizational process.
 
-### 9.2. Khóa membership không phải khóa lượt dùng
+### 9.2. Membership locks are not usage-limit locks
 
-Với snapshot, ràng buộc duy nhất theo `(tenant, campaign, audienceVersion, subject)` giúp tránh trùng một membership nếu mô hình dùng một dòng cho mỗi chủ thể. Nếu một chủ thể có nhiều lý do vào nhóm, có thể lưu các lý do trong cấu trúc con với khóa phù hợp.
+For snapshots, a unique constraint on `(tenant, campaign, audienceVersion, subject)` avoids duplicate memberships when modeling one row per subject. If a subject has multiple qualification reasons, those reasons can be stored in a child structure with an appropriate key.
 
-Ràng buộc membership đó không ngăn một khách nhận hai lần lợi ích. Giới hạn sử dụng vẫn cần sổ quyền hoặc bản ghi tiêu thụ với khóa và giao dịch riêng. Audience chứng minh “ai thuộc nhóm”; sổ sử dụng chứng minh “đã giữ hoặc dùng bao nhiêu”.
+That membership constraint does not prevent a customer from receiving benefits twice. Usage limits still require an entitlement ledger or consumption records with separate keys and transactions. Audience proves “who is in the group”; the usage ledger proves “how much has been reserved or used.”
 
-## 10. Các tình huống cần kiểm thử
+## 10. Scenarios to test
 
-Kiểm thử cần quan sát cả kết quả API lẫn dữ liệu đã commit. Thông báo từ chối đúng trên giao diện không đủ nếu request vẫn tạo một grant hoặc đơn giảm giá ở phía sau.
+Tests must inspect both API responses and committed data. A proper rejection message in the UI is insufficient if the request still creates a grant or discounted order in the backend.
 
-| Tình huống | Dữ liệu hoặc hành động kiểm thử | Kết quả mong đợi |
+| Scenario | Test data or action | Expected outcome |
 | --- | --- | --- |
-| Gọi thẳng API | Tài khoản ngoài nhóm biết mã và bỏ qua trang gợi ý | Không tạo cam kết ưu đãi |
-| Giả segment | Client gửi `segment=VIP` hoặc `audienceApproved=true` | Không thay kết quả phía máy chủ |
-| Đúng nhóm VIP | Khách có membership đúng phiên bản, không bị loại trừ | Audience cho phép; vẫn phải qua điều kiện đơn |
-| Giao giữa hai nhóm | Khách vừa VIP vừa là tài khoản thử nghiệm | Loại trừ thắng nhóm bao gồm |
-| Chưa từng mua | Không có `lastPaidAt`, không thuộc VIP | Không tự được xếp vào nhóm khách quay lại |
-| Biên thời gian | Lần thanh toán cuối đúng `T0 - 90 ngày` | Được đưa vào nhóm theo quy ước biên đã chọn |
-| Sai tenant | Cùng chuỗi customer ID ở tenant khác | Không dùng chung membership hoặc cache |
-| Sai chủ thể hưởng lợi | A thao tác đơn của B hoặc thay beneficiary sau báo giá | Kiểm tra quyền và audience theo chủ thể thực tế |
-| Nhân viên đại diện | Actor là nhân viên hỗ trợ, beneficiary là khách | Không dùng membership của actor để cấp cho khách |
-| Token chuyển tiếp | Token của A được dùng cho đơn của B | Bị từ chối do không khớp chủ thể |
-| Snapshot đang nạp | Khách chưa xuất hiện trong các lô đã nhập | Không kết luận bằng tập chưa hoàn chỉnh |
-| Sai phiên bản | Membership v3 đi cùng chương trình đang dùng v4 | Không cấp quyền từ dữ liệu trộn phiên bản |
-| Tập bao gồm rỗng | Snapshot nhắm đích hoàn chỉnh có 0 chủ thể | Không mở chương trình cho toàn bộ khách |
-| Thiếu tập loại trừ | Nguồn loại trừ không đọc được | Không cấp quyền chỉ dựa trên nhóm bao gồm |
-| Cache của người khác | Hai khách gọi cùng mã liên tiếp | Không dùng kết quả ALLOW của khách trước |
-| Thu hồi sau xem trước | Xem ưu đãi rồi thu hồi trước cam kết | Cam kết mới bị chặn theo chính sách |
-| Thu hồi đồng thời | Thu hồi và xác nhận được điều phối để tranh chấp | Kết quả tuân theo thứ tự tại điểm cam kết |
-| Replay sau thành công | Commit xong nhưng mất phản hồi rồi retry cùng key | Trả kết quả cũ; không cấp thêm quyền |
-| Retry sau thất bại | Lần đầu chưa commit, sau đó khách bị thu hồi | Lần thử mới không dùng quyết định ALLOW cũ |
-| Hai key khác nhau | Hai đơn cùng khách thuộc audience | Audience đúng nhưng giới hạn lượt vẫn được bảo vệ riêng |
-| Import trái quyền | Vai trò chỉ xem báo cáo cố công bố audience | Bị chặn trước khi thay đổi phiên bản hoạt động |
+| Direct API call | Out-of-group account learns code and skips suggestion page | No benefit commitment created |
+| Spoofed segment | Client sends `segment=VIP` or `audienceApproved=true` | Does not alter server-side outcome |
+| Valid VIP group | Customer has exact-version membership, not excluded | Audience allows; still must pass order conditions |
+| Overlap of two groups | Customer is both VIP and test account | Exclusion wins over inclusion |
+| Never purchased | No `lastPaidAt`, not VIP | Not automatically classified as returning customer |
+| Time boundary | Last payment at exact `T0 - 90 days` | Included per chosen boundary convention |
+| Wrong tenant | Same customer ID string in a different tenant | Does not share membership or cache |
+| Wrong beneficiary | A acts on B's order or swaps beneficiary after quote | Authorization and audience checked against actual beneficiary |
+| Delegated staff | Actor is support staff, beneficiary is customer | Does not use actor's membership to grant to customer |
+| Forwarded token | A's token used on B's order | Rejected due to subject mismatch |
+| Snapshot still loading | Customer not yet present in ingested batches | Does not decide against an incomplete set |
+| Version mismatch | v3 membership used with campaign on v4 | Does not grant access from version-mixed data |
+| Empty inclusion set | Complete targeted snapshot with 0 subjects | Does not open campaign to all customers |
+| Missing exclusion set | Exclusion source unreadable | Does not grant access based on inclusion group alone |
+| Another user's cache | Two customers invoke the same code consecutively | Does not reuse prior customer's ALLOW result |
+| Revoked after preview | Preview offer then revoke before commitment | New commitment blocked per policy |
+| Concurrent revocation | Coordinate revocation and confirmation to contend | Outcome obeys ordering at commitment point |
+| Replay after success | Commit completes but response lost, retry with same key | Returns old result; grants no extra entitlement |
+| Retry after failure | First attempt did not commit, customer then revoked | New attempt does not reuse old ALLOW decision |
+| Two different keys | Two orders for same eligible customer | Audience passes, yet usage limit still enforced separately |
+| Unauthorized import | Report-viewer role attempts to publish audience | Blocked before changing active version |
 
-### 10.1. Kiểm thử đồng thời phải kiểm tra thứ tự và tác dụng phụ
+### 10.1. Concurrency tests must verify ordering and side effects
 
-Với thu hồi và xác nhận, có thể đặt điểm đồng bộ trong môi trường kiểm thử để tạo hai thứ tự có kiểm soát:
+For revocation and confirmation, synchronization points can be placed in the test environment to force two controlled orderings:
 
-1. Thu hồi commit trước khi xác nhận được phép tạo cam kết.
-2. Xác nhận commit trước khi thu hồi có hiệu lực.
+1. Revocation commits before confirmation is allowed to create a commitment.
+2. Confirmation commits before revocation takes effect.
 
-Kiểm tra đúng kết quả cho cả hai thứ tự theo chính sách. Ngoài mã phản hồi, cần kiểm tra bản ghi cam kết, phiên bản audience, revision thu hồi và số quyền giữ hoặc đã dùng.
+Verify the right outcome for both orderings per policy. Beyond response codes, check the commitment record, audience version, revocation revision, and reserved or used usage counts.
 
-Trong trường hợp transaction xác nhận rollback, không được để lại lợi ích có thể tiêu thụ như một cam kết thành công. Nếu có cấp grant qua dịch vụ khác, kiểm tra thêm luồng giải phóng hoặc đối soát theo mô hình phân tán đã chọn.
+When a confirmation transaction rolls back, no consumable benefit may remain as if committed. If a grant was issued across another service, also test release or reconciliation flows per the chosen distributed model.
 
-### 10.2. Những thuộc tính hữu ích cho bộ quyết định
+### 10.2. Useful properties for the decision evaluator
 
-Với cùng chính sách và giữ nguyên các dữ kiện khác:
+Under the same policy and holding other facts constant:
 
-- Thêm một lý do loại trừ không được biến kết quả từ chối thành cho phép.
-- Đổi tenant hoặc beneficiary sang giá trị không khớp facts không được tạo `ALLOW`.
-- Thay đổi thứ tự phần tử trong tập membership không đổi quyết định.
-- Bỏ một nguồn bắt buộc khỏi facts không được giữ kết quả `ALLOW` nhờ giá trị mặc định.
-- Membership của một phiên bản không được tự thỏa chính sách yêu cầu phiên bản khác.
-- Khi mọi dữ liệu đều đầy đủ, khách không thuộc bất kỳ nhóm bao gồm nào phải nhận `DENY`.
+- Adding an exclusion reason must never turn a denial into an allowance.
+- Changing tenant or beneficiary to a value mismatching facts must never produce `ALLOW`.
+- Changing element order in membership sets must not change the decision.
+- Omitting a required source from facts must not retain `ALLOW` via default values.
+- Membership from one version must not automatically satisfy a policy requiring another version.
+- When all data is complete, a customer belonging to no inclusion group must receive `DENY`.
 
-Các thuộc tính này kiểm tra phần quyết định. Kiểm thử quyền theo đối tượng, cache, import và transaction cần kiểm tra ở ranh giới tích hợp tương ứng.
+These properties test the decision function. Object-level authorization, caches, imports, and transactions require testing at their respective integration boundaries.
 
-## 11. Giải thích quyết định mà không tiết lộ danh sách khách
+## 11. Explaining decisions without leaking customer lists
 
-Một thông báo như “Ưu đãi này không áp dụng cho tài khoản hiện tại” có thể phù hợp với chương trình nhắm đích. Không cần trả về tên nhóm nội bộ, tên tài khoản được mời hoặc toàn bộ lý do khách bị đánh dấu trong hệ thống chống lạm dụng.
+A message like “This offer does not apply to the current account” can be appropriate for targeted campaigns. There is no need to return internal group names, invited account names, or full abuse-scoring reasons.
 
-Các lỗi không xác định, như không đọc được audience, nên có mã riêng để client biết có thể thử lại. Không tự chuyển thành ưu đãi công khai; cũng không âm thầm thu số tiền cao hơn mức khách đã xác nhận khi ưu đãi không áp dụng được.
+Indeterminate errors, such as inability to read the audience, should have distinct codes so clients know they can retry. Never fall back to making the offer public; nor silently charge a higher amount than the customer confirmed when an offer cannot apply.
 
-Để giải thích một cam kết sau này, bản ghi quyết định có thể chứa:
+To explain a commitment later, the decision record may contain:
 
-- Định danh yêu cầu, đơn hàng, tenant, actor và beneficiary trong phạm vi truy cập log được phép.
-- Chương trình, phiên bản chính sách và phiên bản audience được sử dụng.
-- Kết quả `ALLOW`, `DENY` hoặc `INDETERMINATE` cùng mã lý do nội bộ.
-- Revision hoặc tham chiếu dữ liệu thu hồi và trạng thái tài khoản tại mốc quyết định.
-- Tham chiếu grant hoặc cam kết và kết quả giao dịch.
+- Request, order, tenant, actor, and beneficiary identifiers within authorized log access scope.
+- Campaign, policy version, and audience version used.
+- Outcome `ALLOW`, `DENY`, or `INDETERMINATE` with internal reason code.
+- Revision or reference to revocation data and account state at decision time.
+- Grant or commitment reference and transaction outcome.
 
-Chỉ lưu dữ liệu cần để giải thích và đối soát. Không chép toàn bộ danh sách audience vào mỗi log, không ghi token truy cập và không dùng địa chỉ email làm nhãn metric cho từng khách.
+Store only data necessary for explanation and reconciliation. Never copy the entire audience list into every log, log access tokens, or use email addresses as per-customer metric labels.
 
-Theo dõi sự tăng đột biến của `FACTS_BINDING_MISMATCH`, lỗi thiếu dữ liệu, tỷ lệ tài khoản ngoài nhóm thử cùng mã và xung đột phiên bản có thể giúp phát hiện lỗi tích hợp hoặc lạm dụng. Rate limit giảm dò mã và tải bất thường, nhưng không thay kiểm tra audience tại bước cấp lợi ích.
+Monitoring spikes in `FACTS_BINDING_MISMATCH`, missing-data errors, rate of out-of-group accounts trying the same code, and version conflicts helps detect integration bugs or abuse. Rate limits slow code guessing and abnormal load, but never replace audience checks at benefit issuance.
 
-## 12. Những cách triển khai cần tránh
+## 12. Implementation anti-patterns to avoid
 
-| Cách triển khai | Lỗ hổng hoặc sai lệch tạo ra | Cách thiết kế phù hợp hơn |
+| Anti-pattern | Vulnerability or discrepancy introduced | Better design approach |
 | --- | --- | --- |
-| Chỉ gửi email cho đúng nhóm, API áp dụng cho ai biết mã | Audience chỉ tồn tại ở kênh truyền thông | Kiểm tra membership theo beneficiary khi cam kết |
-| Tin vào segment trong JWT quá lâu mà không có chính sách cập nhật | Vai trò nhóm cũ tiếp tục cấp quyền sau thay đổi | Định nghĩa mốc chốt, thời hạn và kiểm tra hiện tại cần thiết |
-| Nhận customer ID từ client rồi tra membership | Có thể lấy tư cách của tài khoản khác | Suy ra beneficiary từ đối tượng đã được kiểm tra quyền |
-| Danh sách rỗng hoặc lỗi parse nghĩa là mọi khách | Lỗi dữ liệu mở rộng quyền | Phân biệt PUBLIC, tập rỗng và lỗi cấu hình |
-| Đọc bao gồm mới nhưng loại trừ cũ | Tạo quyết định chưa từng có trong một phiên bản hoàn chỉnh | Công bố và tra theo phiên bản nhất quán |
-| Trả `true` khi dịch vụ phân khúc timeout | Sự cố trở thành đường cấp ưu đãi | Trả không xác định và không tạo cam kết |
-| Dùng TTL để tuyên bố thu hồi tức thời | Còn cửa sổ chấp nhận dữ liệu cũ | Kiểm tra nguồn hiện tại tại mốc yêu cầu nhất quán |
-| Thu hồi bằng cách chỉ xóa khỏi cache | Nguồn dữ liệu vẫn có thể cấp lại quyền | Ghi trạng thái thu hồi có thẩm quyền, rồi vô hiệu hóa bản sao |
-| Audience đúng được xem là đã còn lượt dùng | Khách thuộc nhóm có thể nhận nhiều lần | Bảo vệ riêng giới hạn và state machine sử dụng |
-| Sửa trực tiếp phiên bản snapshot đã công bố | Không thể giải thích lại quyết định cũ | Tạo phiên bản mới và lưu dấu vết thay đổi |
+| Email only the target group; API accepts anyone knowing the code | Audience exists only in the messaging channel | Check membership by beneficiary at commitment |
+| Trusting segments inside a JWT indefinitely without refresh policy | Stale group roles keep granting access after changes | Define freeze point, TTL, and needed live checks |
+| Taking customer ID from client to look up membership | Allows claiming another account's eligibility | Derive beneficiary from an authorized object |
+| Empty list or parse error treated as all customers | Data error widens entitlement | Distinguish `PUBLIC`, empty set, and config errors |
+| Reading new inclusions with old exclusions | Produces decisions that never existed in any complete version | Publish and query consistently by version |
+| Returning `true` when the segment service times out | Outage becomes an offer-granting bypass | Return indeterminate and create no commitment |
+| Using TTL while claiming immediate revocation | Leaves a window accepting stale data | Check live source at required consistency point |
+| Revoking by merely deleting from cache | Backing source can still re-issue entitlement | Persist authoritative revocation state, then invalidate replicas |
+| Treating valid audience as having remaining uses | Eligible customer can claim multiple times | Protect usage limits and consumption state machine separately |
+| Editing a published snapshot version in place | Cannot reconstruct past decisions | Create a new version and record change history |
 
-## 13. Áp dụng vào một chương trình thực tế
+## 13. Applying to a real-world campaign
 
-Khi rà soát một chương trình nhắm đích, hãy xác định rõ chủ thể hưởng lợi, phạm vi định danh, các nhóm bao gồm, nhóm loại trừ và cách xử lý dữ liệu chưa biết. Tiếp theo, chốt xem membership được tính tại thời điểm nào, dữ liệu nào phải còn đúng khi cấp lợi ích và việc thu hồi tác động đến cam kết mới hay cả quyền đã tồn tại.
+When reviewing a targeted campaign, clearly define the beneficiary, identifier scope, inclusion groups, exclusion groups, and unknown-data handling. Next, pin down when membership is evaluated, what data must still hold at benefit issuance, and whether revocation affects new commitments only or also existing entitlements.
 
-Sau đó lần theo đường đi từ request đến dữ liệu đã commit: quyền của actor trên đơn, beneficiary được suy ra ở đâu, phiên bản audience nào được chọn, cache có gắn đủ ngữ cảnh và thu hồi có tranh chấp đúng với bước cam kết hay không.
+Then trace the path from request to committed data: actor authorization on the order, where beneficiary is derived, which audience version is selected, whether caches carry full context, and whether revocation contends properly with the commitment step.
 
-Một chương trình bảo vệ audience tốt vẫn giữ đúng nhóm người được nhận lợi ích khi mã bị chia sẻ, client gọi thẳng API, dữ liệu phân khúc cập nhật trễ hoặc hai thao tác cùng chạy. Điều đó đòi hỏi quy tắc đối tượng được thực thi trong luồng nghiệp vụ, cùng các kiểm tra quyền, giao dịch, idempotency và giới hạn sử dụng có liên quan.
+A campaign with solid audience protection preserves the right beneficiary group even when codes are shared, clients call APIs directly, segment data lags, or concurrent requests race. That requires enforcing object rules in the business flow alongside the relevant authorization, transaction, idempotency, and usage-limit controls.

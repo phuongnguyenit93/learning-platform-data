@@ -1,196 +1,196 @@
-# Clock failure — Kiểm thử lỗi đồng hồ
+# Clock failure — Testing clock failures
 
-Bài học thuộc chương **Failure Testing** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Nội dung tập trung vào những trường hợp nguồn thời gian bị sai, đứng, nhảy hoặc không đủ tin cậy, khiến hệ thống quyết định sai về thời hạn, quyền, giá và số lần thực hiện nghiệp vụ.
+This lesson belongs to the **Failure Testing** chapter of the business logic security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). It focuses on scenarios where a time source is inaccurate, frozen, jumps, or is untrusted, causing the system to make wrong decisions about deadlines, permissions, pricing, and business execution counts.
 
-Một báo giá có thể hết hạn nhưng vẫn được dùng nếu đồng hồ worker chạy chậm. Một bản ghi idempotency có thể bị dọn sớm khi đồng hồ nhảy tiến, rồi cùng thao tác được thực hiện thêm lần nữa. Một quyết định phê duyệt cũ có thể tưởng như hợp lệ trở lại khi thời gian bị lùi.
+A quote may be expired yet still accepted if a worker's clock runs behind. An idempotency record may be purged early when a clock jumps forward, allowing the same operation to execute a second time. An old approval decision may appear valid again when time jumps backward.
 
-Kiểm thử clock failure cần kiểm tra **quyết định nghiệp vụ và tác động sau lỗi**, không chỉ xác nhận timestamp đã thay đổi.
+Clock failure testing must verify **business decisions and post-failure effects**, not merely confirm that timestamps changed.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt thời gian tuyệt đối, thời gian địa phương và nguồn đo khoảng thời gian.
-- Xác định nguồn thời gian có thẩm quyền cho từng quy tắc.
-- Mô phỏng nhảy tiến, nhảy lùi, đứng đồng hồ, sai lệch giữa node và lỗi đọc nguồn thời gian.
-- Dùng Java `Clock` để viết test xác định, không cần sleep hoặc chỉnh đồng hồ máy phát triển.
-- Kiểm tra hành vi khi không thể xác nhận độ tin cậy của thời gian.
-- Bảo vệ bất biến về hết hạn, chuyển trạng thái, idempotency và transaction.
-- Xác định phần cần kiểm thử tích hợp với database, queue và các hệ thống ngoài.
+- Distinguish absolute time, calendar local time, and elapsed-time sources.
+- Identify the authoritative time source for each business rule.
+- Simulate forward jumps, backward jumps, frozen clocks, cross-node skew, and time-source read failures.
+- Use Java `Clock` to write deterministic tests without sleeping or altering the development machine's clock.
+- Verify system behavior when time trustworthiness cannot be confirmed.
+- Protect invariants around expiration, state transitions, idempotency, and transactions.
+- Identify what requires integration testing with databases, queues, and external systems.
 
-## 1. Clock failure có thể gây lỗi nghiệp vụ như thế nào?
+## 1. How can clock failures cause business logic defects?
 
-Xét một báo giá có hiệu lực trong khoảng:
+Consider a quote valid over the interval:
 
 ```text
 validFrom = 10:00:00Z
 expiresAt = 10:01:00Z
 
-Hợp đồng:
-  validFrom ≤ thời điểm quyết định < expiresAt
+Contract:
+  validFrom ≤ decision time < expiresAt
 ```
 
-Nếu thời điểm tham chiếu thực tế đã là 10:01:10Z nhưng worker đọc 10:00:40Z, phép so sánh có thể đúng theo số liệu đầu vào nhưng sai với thời hạn cần bảo vệ.
+If the actual reference time is already 10:01:10Z while the worker reads 10:00:40Z, the comparison may evaluate as true against the input values yet violate the deadline meant to be enforced.
 
-Một số đường tác động:
+Several impact paths:
 
-| Quy tắc | Clock failure | Hậu quả có thể xảy ra |
+| Rule | Clock failure | Possible consequence |
 |---|---|---|
-| Báo giá phải còn hiệu lực | Worker chậm hoặc bị đứng | Chấp nhận giá đã hết hạn |
-| Phê duyệt có thời hạn | Đồng hồ lùi | Quyết định cũ bị dùng lại |
-| Chỉ dùng ưu đãi trong một cửa sổ | Node phát và node dùng lệch nhau | Mở sớm hoặc kéo dài ưu đãi |
-| Retry không tạo tác động mới | Cleanup idempotency chạy sớm | Mất dấu thao tác đã thực hiện |
-| Lease chỉ có một chủ thể hợp lệ | Node đánh giá hạn không nhất quán | Hai worker cùng nghĩ mình có quyền xử lý |
-| Timeout phải kết thúc một lần thử | Dùng wall clock bị lùi để đo elapsed | Chờ quá lâu hoặc retry sai |
-| Hạn mức theo ngày | Sai timezone hoặc ngày bị lặp | Đếm sai kỳ hoặc cấp lại hạn mức |
-| Audit phải giải thích được diễn biến | Timestamp giữa node không nhất quán | Khó nối hành động với tác động |
+| Quote must still be valid | Worker runs slow or is frozen | Accepting an expired price |
+| Time-limited approval | Clock jumps backward | Stale decision gets reused |
+| Promotion usable only within a window | Issuing node and consuming node skewed | Opening early or extending the promotion |
+| Retry must create no new effect | Idempotency cleanup runs early | Losing track of already-executed operations |
+| Lease must have only one valid holder | Nodes evaluate expiration inconsistently | Two workers both believe they hold processing rights |
+| Timeout must end an attempt | Using wall clock that jumped backward to measure elapsed time | Waiting too long or retrying erroneously |
+| Daily quota/limit | Wrong timezone or repeated day | Counting wrong period or re-granting quota |
+| Audit must explain event sequence | Inconsistent timestamps across nodes | Hard to correlate actions with effects |
 
-Những hậu quả này là giả thuyết cần kiểm tra trong kiến trúc cụ thể. Không phải mọi lệch đồng hồ đều tự động gây tác động; còn phụ thuộc nguồn quyết định, guard, trạng thái bền vững và cơ chế lưu.
+These consequences are hypotheses to test in a specific architecture. Not every clock skew automatically causes an impact; it also depends on the decision source, guards, durable state, and storage mechanisms.
 
-## 2. Ba khái niệm thời gian phải tách riêng
+## 2. Three time concepts that must be separated
 
-### 2.1. Thời gian tuyệt đối
+### 2.1. Absolute time
 
-Dùng để biểu diễn một điểm trên timeline, chẳng hạn:
+Used to represent a point on a timeline, such as:
 
-- Báo giá hết hiệu lực lúc nào.
-- Một ủy quyền bắt đầu và kết thúc lúc nào.
-- Job được nhận hoặc giao dịch được ghi nhận khi nào.
+- When a quote expires.
+- When an authorization begins and ends.
+- When a job was claimed or a transaction was recorded.
 
-Trong Java, thường dùng `Instant` cho timestamp tuyệt đối và `Duration` cho độ dài.
+In Java, `Instant` is typically used for absolute timestamps and `Duration` for lengths of time.
 
-UTC là cách biểu diễn nhất quán, nhưng một timestamp ghi UTC vẫn có thể sai nếu nguồn đồng hồ sai. Đổi timezone không sửa được độ chính xác của thời gian.
+UTC is a consistent representation, but a timestamp recorded in UTC can still be wrong if the clock source is wrong. Switching timezones does not fix time accuracy.
 
-### 2.2. Thời gian địa phương theo lịch
+### 2.2. Calendar local time
 
-Dùng cho quy tắc như:
+Used for rules such as:
 
 ```text
-Hạn mức tính theo ngày kinh doanh tại một timezone đã xác định.
-Cửa sổ nhận yêu cầu đóng lúc 17:00 theo lịch của đơn vị vận hành.
+Quotas are calculated per business day in a specified timezone.
+The request intake window closes at 17:00 per the operating unit's calendar.
 ```
 
-Quy tắc này cần timezone và chính sách lịch rõ ràng. Một `LocalDateTime` không tự xác định duy nhất một instant khi thiếu timezone hoặc offset cần thiết.
+This rule requires an explicit timezone and calendar policy. A `LocalDateTime` does not uniquely identify a single instant without the required timezone or offset.
 
-Không mặc định timezone của máy chạy ứng dụng là timezone nghiệp vụ.
+Do not assume the application host machine's timezone is the business timezone.
 
-### 2.3. Nguồn đo khoảng thời gian
+### 2.3. Elapsed-time source
 
-Dùng để đo một lần thử đã chạy bao lâu hoặc còn bao nhiêu ngân sách timeout trong tiến trình.
+Used to measure how long an attempt has run or how much timeout budget remains within a process.
 
-Java cung cấp `System.nanoTime()` để đo elapsed time. Giá trị này không phải epoch timestamp; chỉ chênh lệch giữa các lần đọc trong cùng JVM mới có ý nghĩa tương ứng. Không lưu giá trị đó làm hạn dùng chung giữa node hoặc dùng lại sau restart. [Java System: nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()).
+Java provides `System.nanoTime()` to measure elapsed time. This value is not an epoch timestamp; only differences between readings within the same JVM carry corresponding meaning. Do not persist that value as a shared deadline across nodes or reuse it after a restart. [Java System: nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()).
 
-Một thiết kế thường cần đồng thời:
+A design often needs both simultaneously:
 
 ```text
 Instant / Clock:
-  kiểm tra deadline tuyệt đối của nghiệp vụ
+  check absolute business deadlines
 
-Nguồn elapsed time:
-  giới hạn thời gian chờ của một lần xử lý cục bộ
+Elapsed-time source:
+  bound wait duration of a local processing attempt
 ```
 
-Dùng nguồn elapsed time cho timeout không tự giải quyết tính đúng của hạn tuyệt đối trên báo giá.
+Using an elapsed-time source for timeouts does not by itself ensure the correctness of an absolute expiration deadline on a quote.
 
-## 3. Chốt hợp đồng thời gian trước khi gây lỗi
+## 3. Lock down the time contract before injecting faults
 
-### 3.1. Xác định biên rõ ràng
+### 3.1. Define boundaries clearly
 
-Với cửa sổ nửa kín:
+For a half-open window:
 
 ```text
 [validFrom, expiresAt)
 ```
 
-Kỳ vọng:
+Expectations:
 
-| Thời điểm | Kết quả |
+| Timestamp | Outcome |
 |---|---|
-| Trước validFrom | Chưa được dùng |
-| Đúng validFrom | Có thể dùng nếu các guard khác đúng |
-| Ngay trước expiresAt | Có thể dùng nếu các guard khác đúng |
-| Đúng expiresAt | Đã hết hạn |
-| Sau expiresAt | Đã hết hạn |
+| Before validFrom | Not yet usable |
+| Exactly validFrom | Usable if other guards pass |
+| Immediately before expiresAt | Usable if other guards pass |
+| Exactly expiresAt | Expired |
+| After expiresAt | Expired |
 
-Độ chính xác của “ngay trước” phải phù hợp lớp đang kiểm tra. Policy dùng `Instant` có thể xét nano giây; dữ liệu qua database chỉ giữ mili giây cần ca tích hợp theo độ chính xác thực tế đó.
+The precision of "immediately before" must match the layer under test. A policy using `Instant` can evaluate nanoseconds; data persisted through a database keeping only milliseconds needs integration tests matching that actual precision.
 
-### 3.2. Chọn thời điểm quyết định có ý nghĩa
+### 3.2. Choose a meaningful decision point
 
-Một hệ thống có thể đánh giá hiệu lực tại:
+A system may evaluate validity at:
 
-- Lúc tiếp nhận command.
-- Lúc worker bắt đầu thực hiện.
-- Lúc ghi nhận quyết định bền vững.
-- Lúc tạo tác động không thể đảo ngược.
+- Command intake time.
+- When the worker begins execution.
+- When recording the durable decision.
+- When creating an irreversible effect.
 
-Các lựa chọn không tương đương khi có queue hoặc I/O dài. Hợp đồng phải quy định rõ quyết định ở đâu có giá trị và bước nào cần kiểm tra lại.
+These choices are not equivalent when queues or long I/O exist. The contract must state clearly where the decision holds authority and which steps must re-check.
 
-Đọc một instant cho một quyết định giúp nhất quán nội bộ. Điều đó không đóng băng thời gian suốt transaction hoặc bảo đảm nguồn ngoài hoàn tất trước hạn.
+Reading one instant for one decision provides internal consistency. It does not freeze time throughout a transaction or guarantee an external source finishes before expiration.
 
-Nếu chính sách yêu cầu kiểm tra lại sau một bước chờ dài, test phải đặt biến động thời gian đúng giữa hai bước đó.
+If policy requires re-checking after a long wait step, tests must inject the time shift right between those two steps.
 
-### 3.3. Chọn nguồn có thẩm quyền
+### 3.3. Choose the authoritative source
 
-Với mỗi thời hạn, ghi rõ:
+For each deadline, state explicitly:
 
 ```text
-Ai tạo deadline?
-Ai được dùng deadline để quyết định?
-Nguồn thời gian nào được tin?
-Mức sai số nào được chấp nhận?
-Khi không xác nhận được thời gian thì làm gì?
+Who creates the deadline?
+Who may use the deadline to decide?
+Which time source is trusted?
+What margin of error is acceptable?
+What happens when time cannot be confirmed?
 ```
 
-Không coi timestamp do client gửi là “hiện tại” của máy chủ. Timestamp trong message cũng cần nguồn gốc rõ: thời gian phát event, thời gian nhận và thời gian thực hiện có vai trò khác nhau.
+Do not treat a client-sent timestamp as the server's "now." Timestamps inside messages also need clear provenance: event emission time, receipt time, and execution time play different roles.
 
-Database hoặc dịch vụ thời gian tập trung có thể là nguồn quyết định theo thiết kế, nhưng chúng vẫn cần được giám sát và kiểm thử. Chuyển mọi phép so sánh vào database không có nghĩa nguồn thời gian tuyệt đối không thể sai.
+A database or centralized time service may be the decision source by design, yet they still require monitoring and testing. Moving every comparison into the database does not mean absolute time sources cannot be wrong.
 
-## 4. Ma trận lỗi đồng hồ
+## 4. Clock failure matrix
 
-| Loại lỗi | Mô phỏng | Điều cần kiểm tra |
+| Failure type | Simulation | What to verify |
 |---|---|---|
-| Offset cố định | Một node nhanh/chậm một khoảng | Các node có quyết định trái hợp đồng không |
-| Nhảy tiến | Thời gian tăng đột ngột | Hết hạn hàng loạt, cleanup sớm, retry và tác động |
-| Nhảy lùi | Thời gian giảm đột ngột | Tái kích hoạt quyền cũ, lặp kỳ hạn mức |
-| Drift | Sai lệch tăng dần | Giám sát phát hiện và chính sách suy giảm |
-| Đứng đồng hồ | Instant không đổi khi thời gian tham chiếu tiến | Deadline không bị giữ sống vô hạn |
-| Đọc nguồn thất bại | Nguồn được bọc ném lỗi | Không bỏ kiểm tra rồi tiếp tục nghiệp vụ nhạy cảm |
-| Nguồn không còn được xác nhận | Health signal suy giảm | Xử lý theo chính sách đã định |
-| Sai timezone | Cùng instant, cách chuyển ngày khác | Không đổi hạn tuyệt đối; kỳ kinh doanh đúng lịch |
-| Mất độ chính xác | Timestamp bị cắt/làm tròn | Biên hạn không lệch ngoài hợp đồng |
-| Lệch giữa hệ thống | App, DB, worker, provider dùng giờ khác nhau | Không dựa vào giả định các nguồn luôn giống nhau |
-| Restart/suspend | Thay đổi vòng đời và nguồn elapsed | Không tái dùng timestamp cục bộ sai ngữ nghĩa |
+| Fixed offset | One node fast/slow by an interval | Do nodes make decisions violating the contract |
+| Forward jump | Time increases suddenly | Mass expirations, premature cleanup, retries, and effects |
+| Backward jump | Time decreases suddenly | Reactivating old permissions, repeating quota periods |
+| Drift | Gradually growing skew | Monitoring detection and degradation policy |
+| Frozen clock | Instant stays unchanged as reference time advances | Deadlines are not kept alive indefinitely |
+| Source read failure | Wrapped source throws an error | Checks are not skipped to proceed with sensitive business logic |
+| Source no longer confirmed | Health signal degrades | Handled according to defined policy |
+| Wrong timezone | Same instant, different day conversion | Absolute deadline unchanged; business period matches calendar |
+| Precision loss | Timestamp truncated/rounded | Expiration boundaries do not shift outside contract |
+| Cross-system skew | App, DB, worker, provider use different clocks | Do not rely on assuming sources always match |
+| Restart/suspend | Lifecycle changes and elapsed source shifts | Local timestamps are not reused with wrong semantics |
 
-Phải tách lỗi không đọc được nguồn với lỗi đọc được một giá trị sai. Đồng hồ hệ thống thường vẫn trả timestamp khi dịch vụ đồng bộ thời gian gặp vấn đề; không giả định ứng dụng sẽ nhận exception để biết thời gian đã mất độ tin cậy.
+You must separate failing to read a source from reading an inaccurate value. System clocks normally still return timestamps when time-sync services malfunction; do not assume the application will receive an exception to know time lost trustworthiness.
 
-## 5. Tách việc đọc thời gian khỏi logic nghiệp vụ bằng Java Clock
+## 5. Decoupling time reads from business logic using Java Clock
 
-Java `Clock` cho phép thay nguồn thời gian, và các clock cố định hoặc có offset hỗ trợ kiểm thử. Tuy nhiên, `Clock` không bảo đảm giá trị trả về là thời gian hiện tại chính xác; đó là một abstraction để cung cấp thời gian. [Java Clock](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html).
+Java `Clock` allows swapping the time source, and fixed or offset clocks support testing. However, `Clock` does not guarantee the returned value is the accurate current time; it is an abstraction for supplying time. [Java Clock](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html).
 
-Thay vì để logic miền gọi thời gian toàn cục ở nhiều nơi:
+Instead of having domain logic call global time in many places:
 
 ```java
 Instant now = Instant.now();
 ```
 
-hãy truyền `Clock` hoặc truyền một thời điểm đã lấy từ nguồn phù hợp vào quyết định:
+inject `Clock` or pass an instant obtained from the appropriate source into the decision:
 
 ```java
 Instant now = clock.instant();
 ```
 
-Lợi ích:
+Benefits:
 
-- Test kiểm soát được từng bước thời gian.
-- Không cần sleep để vượt qua thời hạn.
-- Có thể kiểm tra cùng dữ liệu với nhiều nguồn clock.
-- Dễ phát hiện chỗ còn dùng nguồn thời gian khác ngoài thiết kế.
+- Tests control every step of time.
+- No sleeping needed to cross deadlines.
+- Can test the same data against multiple clock sources.
+- Easy to spot places still using unintended time sources.
 
-Việc inject `Clock` không thay thế kiểm tra state machine, quyền theo đối tượng hoặc tính nguyên tử khi lưu.
+Injecting `Clock` does not replace state machine checks, object-level authorization, or persistence atomicity.
 
-## 6. Test double điều khiển được đồng hồ
+## 6. Controllable clock test double
 
-Lớp dưới đây dùng cho môi trường test, với Java 17 trở lên. Nó hỗ trợ đặt thời gian, nhảy một khoảng và mô phỏng không đọc được nguồn.
+The class below is for test environments, using Java 17 or newer. It supports setting time, jumping by a duration, and simulating an unreadable source.
 
-Các view tạo bằng `withZone` chia sẻ cùng trạng thái nguồn, chỉ khác cách diễn giải timezone. Trạng thái dùng `AtomicReference` để một lần đọc nhận được một cặp instant/khả dụng nhất quán.
+Views created via `withZone` share the same source state, differing only in timezone interpretation. State uses `AtomicReference` so a single read obtains a consistent instant/availability pair.
 
 ```java
 import java.time.Clock;
@@ -260,18 +260,18 @@ final class ControlledClock extends Clock {
 }
 ```
 
-`set` trong fixture này đồng thời khôi phục khả năng đọc. `jump` giữ trạng thái khả dụng hiện có. Đó là hợp đồng của test double, không phải mô tả cách một đồng hồ hệ điều hành thực tế hoạt động.
+`set` in this fixture also restores availability. `jump` preserves the current availability state. That is the test double's contract, not a description of how a real operating system clock behaves.
 
-Một clock trả cùng instant trong test giúp mô phỏng frozen time, nhưng bản thân giá trị cố định chưa đủ để xác định lỗi trong production. Hai lần đọc gần nhau có thể bằng nhau do độ phân giải của nguồn.
+A clock returning the same instant in a test simulates frozen time, but a fixed value alone is insufficient to detect failures in production. Two consecutive reads close together can be equal due to source resolution.
 
-## 7. Ví dụ gate thời gian cho báo giá
+## 7. Example time gate for quotes
 
-Giả sử nghiệp vụ yêu cầu:
+Suppose business requirements specify:
 
-- Báo giá chỉ dùng trong `[validFrom, expiresAt)`.
-- Khi nguồn thời gian bị đánh dấu không tin cậy, thao tác nhạy cảm không được thực hiện.
-- Khi không đọc được nguồn, trả một kết quả riêng để hệ thống xử lý.
-- Gate chỉ quyết định về thời gian; các guard khác được thực hiện ở lớp miền tương ứng.
+- A quote is usable only within `[validFrom, expiresAt)`.
+- When the time source is marked untrusted, sensitive operations must not execute.
+- When the source cannot be read, return a distinct outcome for the system to handle.
+- The gate decides only on time; other guards are enforced at the corresponding domain layer.
 
 ```java
 import java.time.Clock;
@@ -333,15 +333,15 @@ final class QuoteTimeGate {
 }
 ```
 
-Mã tách tình trạng nguồn thời gian khỏi kết quả hết hạn. Hệ thống có thể ánh xạ những kết quả này thành lỗi nghiệp vụ, tạm hoãn hoặc phản hồi phù hợp theo hợp đồng.
+The code separates time-source condition from expiration results. The system can map these outcomes to business errors, deferrals, or appropriate responses per contract.
 
-`timeTrusted` là cổng nhận health signal trong ví dụ, không phải một thuật toán phát hiện clock failure. Trong triển khai thật, dữ liệu health, độ mới và cách đọc cần được thiết kế rõ. Ví dụ cũng giả định adapter health trả được boolean; lỗi lấy health phải được ánh xạ theo chính sách, không âm thầm coi là tin cậy.
+`timeTrusted` is an input port for health signals in this example, not a clock-failure detection algorithm. In a real implementation, health data, freshness, and reading mechanisms must be designed clearly. The example also assumes the health adapter returns a boolean; failures retrieving health must be mapped per policy, not silently treated as trusted.
 
-Gate không lưu lịch sử đã dùng/đã hết hạn, không kiểm soát version và không tạo transaction. Các bảo đảm đó cần được bổ sung ở lớp chịu trách nhiệm.
+The gate does not persist used/expired history, check versions, or create transactions. Those guarantees must be added in the responsible layer.
 
-## 8. Unit test xác định cho biên, bước nhảy và nguồn lỗi
+## 8. Deterministic unit tests for boundaries, jumps, and failing sources
 
-Đặt các lớp ví dụ trong cùng package. Test dùng JUnit Jupiter:
+Place the example classes in the same package. Tests use JUnit Jupiter:
 
 ```java
 import java.time.Duration;
@@ -439,7 +439,7 @@ class QuoteTimeGateTest {
                 QuoteTimeGate.Decision.ALLOWED,
                 gate.evaluate(window));
 
-        // Clock vẫn giữ cùng instant; health đến từ cơ chế độc lập.
+        // Clock still holds the same instant; health comes from an independent mechanism.
         trusted.set(false);
 
         assertEquals(
@@ -476,67 +476,67 @@ class QuoteTimeGateTest {
 }
 ```
 
-### 8.1. Bộ test này chứng minh gì?
+### 8.1. What does this test suite prove?
 
-Nó kiểm tra chính sách của gate với thời gian và health do test cung cấp. Nó không chứng minh hệ thống giám sát thực tế phát hiện được đồng hồ đứng hoặc nhảy lùi.
+It verifies the gate's policy given test-supplied time and health. It does not prove the real monitoring system detects frozen clocks or backward jumps.
 
-Test frozen time cố ý cấp health signal mất tin cậy. Muốn kiểm tra cơ chế phát hiện, cần test riêng cho monitor với nguồn tham chiếu hoặc nguồn elapsed time điều khiển được.
+The frozen-time test intentionally feeds an untrusted health signal. To test the detection mechanism, write dedicated tests for the monitor using a reference source or controllable elapsed-time source.
 
-### 8.2. Không được biến health thành cờ luôn true
+### 8.2. Never turn health into an always-true flag
 
-Nếu adapter production luôn báo true, các test đơn vị vẫn có thể pass trong khi lỗi thực tế không bị nhận biết. Vì vậy, test tích hợp phải kiểm tra đường truyền trạng thái health và hành vi của service khi trạng thái đó thay đổi.
+If the production adapter always returns true, unit tests can still pass while real failures go unnoticed. Therefore, integration tests must verify the health-status propagation path and service behavior when that status changes.
 
-### 8.3. Kiểm tra không có tác động ở service
+### 8.3. Verify zero side effects at the service layer
 
-Ở lớp application service, bổ sung assert rằng các kết quả `TIME_UNTRUSTED`, `TIME_UNAVAILABLE` hoặc hết hạn theo hợp đồng không tạo:
+At the application service layer, add assertions that `TIME_UNTRUSTED`, `TIME_UNAVAILABLE`, or contractually expired outcomes produce none of:
 
-- Chuyển trạng thái thành công.
-- Khoản thu/chi.
-- Bản ghi cấp quyền sử dụng.
-- Event thành công không được phép.
+- Successful state transitions.
+- Charges or payouts.
+- Entitlement-grant records.
+- Unauthorized success events.
 
-Audit về việc từ chối có thể được ghi nếu đó là thiết kế. Không đánh đồng audit với tác động nghiệp vụ thành công.
+Rejection audits may be recorded if that is by design. Do not equate an audit entry with a successful business side effect.
 
-## 9. Frozen clock và bài toán nguồn tham chiếu
+## 9. Frozen clocks and the reference-source problem
 
-### 9.1. Không thể xác nhận chính mình bằng cùng nguồn lỗi
+### 9.1. You cannot verify yourself using the same failing source
 
-Nếu cả logic hết hạn và health monitor đều chỉ hỏi cùng một wall clock bị đứng, hệ thống có thể thấy mọi thứ vẫn bình thường.
+If both expiration logic and the health monitor query the same frozen wall clock, the system may see everything as normal.
 
-Cần một cơ sở kiểm tra khác phù hợp, chẳng hạn:
+An alternative checking basis is needed, such as:
 
-- So sánh mức tiến của wall clock với nguồn elapsed time trong cùng tiến trình.
-- Theo dõi trạng thái và độ mới của thông tin đồng bộ thời gian.
-- Đối chiếu nguồn thời gian được quản lý theo kiến trúc.
-- Phát hiện sai lệch giữa các node theo chính sách.
+- Comparing wall-clock progression against an elapsed-time source in the same process.
+- Monitoring status and freshness of time-synchronization metadata.
+- Cross-checking against an architecturally managed time source.
+- Detecting inter-node skew per policy.
 
-So sánh wall clock với elapsed time giúp phát hiện một số bước nhảy hoặc tốc độ tiến bất thường. Nó không tự xác nhận offset tuyệt đối so với UTC nếu cả hai đều tiến bình thường nhưng wall clock đã lệch một khoảng cố định.
+Comparing wall clock to elapsed time helps catch certain jumps or abnormal advance rates. It does not confirm absolute offset against UTC if both advance normally while the wall clock has a fixed offset.
 
-### 9.2. Health cũng có thời hạn sử dụng
+### 9.2. Health also has an expiration
 
-Một kết quả “đồng hồ khỏe” từ lâu không nhất thiết còn áp dụng. Độ mới của health phải được kiểm tra bằng cơ chế không phụ thuộc hoàn toàn vào nguồn đang bị nghi ngờ.
+An old "clock healthy" result does not necessarily still apply. Health freshness must be checked using a mechanism that does not depend entirely on the suspected source.
 
-Trong cùng tiến trình, có thể dùng nguồn elapsed time để giới hạn tuổi của mẫu health. Khi restart hoặc chuyển node, cần dựng lại ngữ cảnh theo thiết kế; không tái dùng giá trị tick cục bộ cũ.
+Within the same process, an elapsed-time source can bound the age of health samples. Upon restart or node switch, rebuild context by design; do not reuse stale local tick values.
 
-Không tự đặt một ngưỡng rất nhỏ rồi coi mọi lần đọc bằng nhau là frozen. Ngưỡng cần phù hợp độ phân giải, khoảng quan sát, tải và đặc tính môi trường.
+Do not set an arbitrarily tiny threshold and treat any equal consecutive reads as frozen. Thresholds must fit resolution, observation window, load, and environment characteristics.
 
-### 9.3. Khi không đủ tin cậy, giữ kết quả tường minh
+### 9.3. Keep outcomes explicit when trustworthiness is insufficient
 
-Với thao tác cần chứng minh chưa hết hạn, hợp đồng có thể yêu cầu từ chối hoặc tạm hoãn khi thời gian không đáng tin.
+For operations requiring proof of non-expiration, the contract may require rejection or deferral when time is untrusted.
 
-Những thao tác chỉ đọc hoặc tác vụ không phụ thuộc thời hạn có thể có chính sách khác. Không cần biến mọi clock failure thành ngừng toàn bộ ứng dụng, nhưng phải tránh đường fallback vô điều kiện cho nghiệp vụ nhạy cảm.
+Read-only operations or deadline-independent tasks may have different policies. You do not need to turn every clock failure into a full application outage, yet you must avoid unconditional fallback paths for sensitive business flows.
 
-Các fallback như dùng epoch 0, giữ mãi giá trị “lần cuối còn hợp lệ” hoặc bỏ qua guard đều cần được xem xét vì có thể kéo dài hiệu lực ngoài hợp đồng.
+Fallbacks such as using epoch 0, keeping the "last valid value" forever, or skipping guards must all be scrutinized because they can extend validity outside the contract.
 
-## 10. Sai số thời gian và vùng chưa thể kết luận
+## 10. Clock uncertainty and inconclusive regions
 
-Giả sử kiến trúc có một ước lượng thời gian `t` và giới hạn sai số có cơ sở là `ε`:
+Suppose the architecture has a time estimate `t` and a grounded error bound `ε`:
 
 ```text
-Thời điểm cần quyết định nằm trong [t - ε, t + ε]
+The decision point lies within [t - ε, t + ε]
 ```
 
-Với cửa sổ hợp lệ `[validFrom, expiresAt)`, điều kiện bảo thủ để chắc chắn toàn bộ khoảng ước lượng còn hợp lệ là:
+For a valid window `[validFrom, expiresAt)`, the conservative condition guaranteeing the entire estimate interval is still valid is:
 
 ```text
 t - ε ≥ validFrom
@@ -544,46 +544,46 @@ AND
 t + ε < expiresAt
 ```
 
-Nếu khoảng ước lượng cắt qua biên, kết quả có thể là “chưa xác nhận được hiệu lực” theo hợp đồng.
+If the estimate interval crosses a boundary, the outcome may be "validity unconfirmed" per contract.
 
-Ví dụ:
+Example:
 
 ```text
 t = 10:00:59.500Z
-ε = 1 giây
+ε = 1 second
 expiresAt = 10:01:00Z
 
-Khoảng có thể:
-  10:00:58.500Z đến 10:01:00.500Z
+Possible interval:
+  10:00:58.500Z to 10:01:00.500Z
 ```
 
-Không đủ cơ sở để khẳng định yêu cầu chắc chắn chưa hết hạn. Việc tự cộng “grace period một giây” có thể cho phép dùng sau hạn; đó là thay đổi chính sách, không chỉ sửa sai số kỹ thuật.
+There are insufficient grounds to confirm the request is definitely unexpired. Arbitrarily adding a "one-second grace period" can allow post-expiration usage; that is a policy change, not merely a technical error correction.
 
-Giới hạn `ε` phải đến từ mô hình tin cậy được xác định, không phải con số đoán để test xanh. Offset đo được từ một lần đồng bộ không tự chứng minh một giới hạn sai số tuyệt đối cho mọi thời điểm sau đó.
+The bound `ε` must come from a defined trust model, not a number guessed to make tests pass. An offset measured during a single sync does not prove an absolute error bound for all future instants.
 
-Các ca cần thử:
+Cases to test:
 
-- Toàn khoảng nằm trong cửa sổ hợp lệ.
-- Cận trên đúng bằng thời điểm hết hạn.
-- Toàn khoảng ở trước hoặc sau cửa sổ.
-- Sai số lớn hơn giới hạn chính sách.
-- Không còn mẫu sai số đủ mới.
-- Phép cộng/trừ thời gian gần giới hạn biểu diễn.
+- Entire interval lies inside the valid window.
+- Upper bound equals the exact expiration instant.
+- Entire interval lies before or after the window.
+- Uncertainty exceeds policy limit.
+- No sufficiently fresh uncertainty sample exists.
+- Time addition/subtraction near representation limits.
 
-## 11. Timeout cục bộ phải độc lập với wall clock
+## 11. Local timeouts must be independent of wall clock
 
-### 11.1. Tránh đo elapsed bằng timestamp tuyệt đối
+### 11.1. Avoid measuring elapsed time with absolute timestamps
 
-Một vòng chờ kiểu:
+A wait loop like:
 
 ```text
 deadline = wallClockNow + timeout
-lặp khi wallClockNow < deadline
+loop while wallClockNow < deadline
 ```
 
-có thể bị kéo dài hoặc kết thúc sớm khi wall clock thay đổi.
+can be prolonged or terminated early when the wall clock changes.
 
-Với ngân sách một lần thử trong cùng JVM, có thể dùng chênh lệch tick:
+For a single-attempt budget within the same JVM, tick differences can be used:
 
 ```java
 long started = System.nanoTime();
@@ -593,9 +593,9 @@ boolean expired =
         System.nanoTime() - started >= timeoutNanos;
 ```
 
-Java khuyến nghị so sánh chênh lệch thay vì cộng `started + timeout` để tránh vấn đề tràn ở phép cộng. Phải giữ khoảng đo và cấu hình trong phạm vi biểu diễn phù hợp. [Java System: Measuring Elapsed Time](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()).
+Java recommends comparing differences rather than computing `started + timeout` to avoid overflow issues in addition. Measurements and configurations must stay within appropriate representation bounds. [Java System: Measuring Elapsed Time](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()).
 
-### 11.2. Inject nguồn tick để test
+### 11.2. Inject a tick source for testing
 
 ```java
 import java.time.Duration;
@@ -623,7 +623,7 @@ final class ElapsedBudget {
 }
 ```
 
-Một test không cần sleep:
+A test without sleeping:
 
 ```java
 import java.time.Duration;
@@ -648,22 +648,22 @@ class ElapsedBudgetTest {
 }
 ```
 
-Nguồn tick phải đáp ứng hợp đồng elapsed time. Lớp này không kiểm tra nguồn có tiến đúng hay không và không phải deadline bền vững sau restart.
+The tick source must satisfy elapsed-time semantics. This class does not verify whether the source advances properly and is not a durable deadline across restarts.
 
-Hành vi khi máy hoặc tiến trình bị suspend cần được kiểm tra trên nền tảng thực tế nếu nó ảnh hưởng mục tiêu timeout. Không mặc định mọi nguồn đo thời gian tính thời gian suspend giống nhau.
+Behavior when the host or process is suspended must be verified on the actual platform if it affects timeout goals. Do not assume every time-measurement source accounts for suspend time the same way.
 
-## 12. Nhảy lùi không được làm sống lại trạng thái đã kết thúc
+## 12. Backward jumps must not revive terminal states
 
-Một gate chỉ so timestamp có thể trả:
+A gate that only compares timestamps may return:
 
 ```text
 10:01:01Z → EXPIRED
-đồng hồ lùi về 10:00:30Z → ALLOWED
+clock jumps back to 10:00:30Z → ALLOWED
 ```
 
-Đây có thể là hành vi đúng của phép so sánh thuần với đầu vào mới nhưng không đủ cho một workflow có trạng thái hết hạn không thể đảo ngược.
+That may be accurate for a pure function given new inputs, yet insufficient for a workflow with irreversible expiration states.
 
-Nếu hợp đồng quy định báo giá hoặc ủy quyền đã kết thúc không tự hoạt động lại, cần bảo vệ bằng trạng thái bền vững hoặc cơ chế tương đương:
+If the contract specifies that an ended quote or authorization does not reactivate automatically, protect it with durable state or an equivalent mechanism:
 
 ```text
 ACTIVE → EXPIRED
@@ -671,153 +671,153 @@ ACTIVE → USED
 ACTIVE → CANCELLED
 
 EXPIRED / USED / CANCELLED
-  không tự quay lại ACTIVE vì timestamp lùi
+  never revert to ACTIVE just because timestamp moved backward
 ```
 
-Test chuỗi:
+Test sequence:
 
 ```text
-Tạo đối tượng có hạn
-→ ghi nhận hết hạn hoặc đã dùng theo hợp đồng
-→ làm thời gian lùi
-→ thử dùng lại
-→ vẫn bị chặn, không tạo tác động mới
+Create time-limited object
+→ record expired or used per contract
+→ jump time backward
+→ attempt reuse
+→ still blocked, no new side effect created
 ```
 
-Ví dụ gate ở trên không triển khai state machine này. Cần kiểm thử aggregate/service/repository thật để xác nhận tính nguyên tử khi nhiều node tranh sử dụng.
+The gate example above does not implement this state machine. Real aggregates/services/repositories must be tested to verify atomicity when multiple nodes contend for usage.
 
-Không tự áp cách lấy `max(now, previousNow)` cho toàn hệ thống mà bỏ qua thiết kế. Một giá trị nhảy quá xa vào tương lai có thể làm mốc đó mắc kẹt và gây từ chối kéo dài. Cơ chế watermark nếu dùng cần phạm vi, nguồn tin cậy, lưu trữ, cạnh tranh và chính sách phục hồi riêng.
+Do not blindly apply `max(now, previousNow)` system-wide without design analysis. A value jumping far into the future can pin that watermark and cause prolonged denials. Any watermark mechanism, if used, requires its own scope, trust source, persistence, concurrency handling, and recovery policy.
 
-## 13. Clock failure với queue, idempotency và lease
+## 13. Clock failure with queues, idempotency, and leases
 
-### 13.1. Job đến sau thời hạn
+### 13.1. Jobs arriving past deadline
 
-Chuỗi test:
+Test sequence:
 
 ```text
-API nhận command khi báo giá còn hạn
-→ job chờ trong queue
-→ worker đọc clock lệch hoặc nhận job sau hạn
-→ quyết định thực hiện
+API accepts command while quote is valid
+→ job waits in queue
+→ worker reads skewed clock or picks up job after deadline
+→ execution decision
 ```
 
-Expected phụ thuộc thời điểm có thẩm quyền đã chốt. Nếu yêu cầu còn hạn lúc thực hiện, kiểm tra worker không chỉ tin timestamp tiếp nhận.
+Expected behavior depends on the established authoritative decision point. If the requirement is validity at execution time, verify the worker does not blindly trust the intake timestamp.
 
-Nếu message là event của quyết định đã commit, xử lý theo hợp đồng event; không tự bỏ một sự kiện lịch sử hợp lệ chỉ vì nó được giao muộn.
+If the message is an event of an already-committed decision, process it per the event contract; do not drop a valid historical event solely because it was delivered late.
 
-### 13.2. Dọn idempotency sớm
+### 13.2. Premature idempotency cleanup
 
-Kịch bản:
+Scenario:
 
 ```text
-Thao tác K đã tạo tác động thành công
-→ clock cleanup nhảy tiến
-→ bản ghi chống trùng bị xóa sớm
-→ cùng thao tác được giao lại
+Operation K completed effect successfully
+→ cleanup clock jumps forward
+→ deduplication record deleted early
+→ same operation redelivered
 ```
 
-Kiểm tra tác động không bị tạo lại. Một ràng buộc nghiệp vụ bền vững trên đối tượng có thể là lớp bảo vệ cần thiết bên cạnh TTL của key.
+Verify the effect is not recreated. A durable business constraint on the object may be a necessary defense alongside key TTLs.
 
-Ở chiều ngược lại, clock lùi có thể làm dữ liệu chống trùng giữ lâu hơn dự kiến, ảnh hưởng tài nguyên hoặc tái sử dụng key theo hợp đồng. Đừng chỉ kiểm tra một hướng.
+Conversely, a backward clock jump can retain deduplication data longer than expected, impacting resources or key reuse per contract. Do not test only one direction.
 
-### 13.3. Lease hết hạn và worker cũ tiếp tục chạy
+### 13.3. Expired lease while old worker keeps running
 
-Nếu worker A tin lease còn hạn còn worker B tin lease đã hết, có thể xuất hiện hai bên cùng thực hiện.
+If worker A believes the lease is valid while worker B believes it expired, both may execute concurrently.
 
-Kiểm thử không chỉ đọc trạng thái lease. Quan sát nơi ghi dữ liệu hoặc tạo tác động cuối:
+Tests must not read only lease state. Observe where data is written or final effects are created:
 
-- Worker cũ có bị từ chối khi đã mất quyền xử lý không?
-- Version/fencing hoặc cơ chế tương ứng có được nơi nhận kiểm tra không?
-- Tác động ngoài có idempotency hoặc giới hạn nghiệp vụ phù hợp không?
+- Is the stale worker rejected once it lost processing ownership?
+- Is versioning/fencing or an equivalent check enforced at the destination?
+- Do external effects have appropriate idempotency or business bounds?
 
-Chỉ gắn một số fencing vào request mà nơi ghi không thực thi nó chưa tạo bảo đảm.
+Attaching a fencing token to a request without the writer enforcing it provides no guarantee.
 
-## 14. Clock skew giữa app, database và provider
+## 14. Clock skew across app, database, and provider
 
-Dựng ít nhất hai nguồn clock có thể điều khiển:
+Set up at least two controllable clock sources:
 
 ```text
-Clock A: node tạo yêu cầu
-Clock B: node thực hiện
-Clock C: nguồn quyết định hoặc dữ liệu tham chiếu trong test
+Clock A: request-receiving node
+Clock B: executing node
+Clock C: decision source or reference data in test
 ```
 
-Thử các tổ hợp:
+Test combinations:
 
-| Node tạo | Node thực hiện | Mục tiêu |
+| Receiving node | Executing node | Goal |
 |---|---|---|
-| Bình thường | Chậm | Không dùng quá hạn theo nguồn quyết định |
-| Nhanh | Bình thường | Không tạo deadline sai hoặc hiệu lực kéo dài |
-| Chậm | Nhanh | Không từ chối trái hợp đồng mà không có trạng thái rõ |
-| Đứng | Tiến bình thường | Phát hiện nguồn mất độ mới |
-| Cùng offset sai | Cùng offset sai | Không nhầm đồng thuận giữa node với đúng thời gian tuyệt đối |
+| Normal | Slow | Do not use past expiration per decision source |
+| Fast | Normal | Do not produce wrong deadlines or extended validity |
+| Slow | Fast | Do not reject against contract without clear status |
+| Frozen | Normal advance | Detect source losing freshness |
+| Same wrong offset | Same wrong offset | Do not confuse node agreement with absolute time accuracy |
 
-Nếu database là nguồn so thời hạn, kiểm tra kiểu dữ liệu, độ chính xác và ý nghĩa hàm thời gian của sản phẩm đang dùng. Thời gian được giữ cố định trong transaction và thời gian tại từng statement có thể có ngữ nghĩa khác nhau tùy hệ quản trị.
+If the database is the deadline comparison source, verify data types, precision, and semantics of the time functions in the product used. Fixed transaction time versus per-statement time can carry different semantics depending on the DBMS.
 
-Provider có thể quyết định timeout hoặc hạn giao dịch bằng nguồn riêng. Test cần phân biệt hạn ứng dụng, hạn request và kết quả giao dịch thực tế. HTTP timeout không chứng minh provider chưa thực hiện tác động.
+Providers may enforce timeouts or transaction expirations using their own sources. Tests must distinguish application deadlines, request timeouts, and actual transaction outcomes. An HTTP timeout does not prove the provider did not execute the effect.
 
-Không thể sửa mọi khác biệt bằng cách tăng tolerance vô hạn. Tolerance làm thay đổi cửa sổ hành vi và phải có chính sách rõ.
+Not every discrepancy can be fixed by endlessly increasing tolerance. Tolerance alters the behavior window and requires an explicit policy.
 
-## 15. Timezone, DST và độ chính xác
+## 15. Timezones, DST, and precision
 
-### 15.1. Cùng instant không được đổi hạn tuyệt đối
+### 15.1. Same instant must not alter absolute expiration
 
-Đổi cách hiển thị từ UTC sang một timezone khác không được làm báo giá tuyệt đối có thêm hiệu lực.
+Changing display from UTC to another timezone must not extend an absolute quote's validity.
 
-Test cùng `Instant` dưới nhiều `ZoneId` để phát hiện logic vô tình dùng ngày/giờ mặc định của máy.
+Test the same `Instant` under multiple `ZoneId` values to catch logic accidentally relying on machine default date/time.
 
-### 15.2. Quy tắc theo lịch cần xử lý gap và overlap
+### 15.2. Calendar rules must handle gaps and overlaps
 
-Trong timezone có DST, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần. Java `ZonedDateTime` có quy tắc xử lý các trường hợp gap/overlap, nhưng mặc định thư viện không thay thế quyết định nghiệp vụ về cách áp hạn mức hoặc lịch chạy. [Java ZonedDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZonedDateTime.html).
+In timezones observing DST, a local hour may not exist or may occur twice. Java `ZonedDateTime` defines rules for gaps and overlaps, yet library defaults do not replace business decisions on applying quotas or schedules. [Java ZonedDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZonedDateTime.html).
 
-Với hạn mức theo ngày, cần xác định:
+For daily quotas, define:
 
-- Ngày được tính theo timezone nào.
-- Mốc bắt đầu/kết thúc kỳ.
-- Cách xử lý chuyển đổi lịch.
-- Cách nhận diện kỳ bằng dữ liệu bền vững.
-- Clock lùi có được mở lại kỳ cũ hay không.
+- Which timezone defines the day.
+- Period start/end boundaries.
+- How calendar transitions are handled.
+- How periods are identified via durable data.
+- Whether backward clock jumps may reopen an old period.
 
-Không coi một ngày theo lịch luôn là một `Duration` 24 giờ trong mọi timezone.
+Do not assume a calendar day is always a 24-hour `Duration` in every timezone.
 
-### 15.3. Chuỗi qua storage và serialization
+### 15.3. Round-trip through storage and serialization
 
 Test:
 
 ```text
-Tạo expiresAt
+Create expiresAt
 → serialize
-→ lưu database
-→ đọc lại ở node khác
-→ so tại đúng biên
+→ persist to database
+→ read back on another node
+→ compare at exact boundary
 ```
 
-Kiểm tra offset bị mất, trường epoch nhầm giây/mili giây, timestamp bị cắt và local time bị diễn giải bằng timezone khác.
+Check for dropped offsets, seconds/milliseconds confusion in epoch fields, truncated timestamps, and local times interpreted with another timezone.
 
-Đây là lỗi tích hợp về ngữ nghĩa thời gian dù clock phần cứng có thể vẫn hoạt động bình thường.
+These are integration defects in time semantics even while hardware clocks operate normally.
 
-## 16. Kịch bản failure test đầy đủ
+## 16. Complete failure test scenario
 
-Một quy trình thực hành:
+A practical procedure:
 
-1. **Chọn bất biến:** ví dụ báo giá hết hạn không tạo giao dịch mới.
-2. **Chốt nguồn và điểm quyết định:** lúc nhận, lúc xử lý hoặc lúc ghi nhận theo hợp đồng.
-3. **Dựng fixture:** actor, tenant, trạng thái, số tiền, version và deadline hợp lệ.
-4. **Chạy đối chứng:** thời gian tin cậy, trong cửa sổ, nghiệp vụ thành công đúng một lần.
-5. **Chèn một loại lỗi:** nhảy lùi, nhảy tiến, đứng hoặc nguồn không đọc được.
-6. **Thực hiện thao tác:** giữ các guard khác đúng để cô lập vấn đề thời gian.
-7. **Quan sát tác động:** dữ liệu lưu, event thành công, ledger/provider nếu thuộc phạm vi.
-8. **Phục hồi nguồn:** kiểm tra cách trở lại hoạt động, không tự kéo dài deadline hoặc hồi sinh trạng thái.
-9. **Đối soát:** mọi thao tác có kết quả, không mất truy vết hoặc tạo tác động trùng.
-10. **Giữ regression case:** lưu trace và các mốc thời gian cụ thể.
+1. **Choose invariant:** e.g., an expired quote creates no new transaction.
+2. **Lock source and decision point:** at intake, processing, or persistence per contract.
+3. **Build fixture:** valid actor, tenant, state, amount, version, and deadline.
+4. **Run control:** trusted time, inside window, operation succeeds exactly once.
+5. **Inject one fault type:** backward jump, forward jump, freeze, or unreadable source.
+6. **Execute operation:** keep other guards valid to isolate the time issue.
+7. **Observe effects:** persisted data, success events, ledger/provider if in scope.
+8. **Recover source:** verify restoration behavior without extending deadlines or reviving states.
+9. **Reconcile:** every operation has an outcome, no lost audit trail or duplicate effects.
+10. **Keep regression case:** record traces and exact timestamps.
 
-Dùng nguồn clock test ở lớp có thể inject trước. Nếu cần kiểm thử thay đổi thời gian hệ thống, thực hiện trong môi trường cô lập có kế hoạch và đo cả các thành phần bị ảnh hưởng. Một thay đổi toàn máy có thể tác động đến database, broker, chứng thực và công cụ quan sát, làm nguyên nhân khó phân biệt.
+Use injectable test clocks first. If testing system-clock changes is necessary, run in an isolated planned environment and measure all affected components. Machine-wide clock shifts can impact databases, brokers, authentication, and observability tools, making root causes hard to distinguish.
 
-### 16.1. Ca tích hợp: dùng báo giá một lần khi clock biến động
+### 16.1. Integration case: single-use quote under fluctuating clock
 
-Ca này nối quyết định thời gian với quyền theo đối tượng, giá và transaction. Dùng application service cùng repository thật trong môi trường test; gate thuần ở phần 7 chỉ là một thành phần của đường xử lý.
+This case connects time decisions with object-level authorization, pricing, and transactions. Use the real application service with real repositories in a test environment; the pure gate in section 7 is only one component of the processing path.
 
-Fixture cố định:
+Fixed fixture:
 
 ```text
 Quote Q:
@@ -828,129 +828,129 @@ Quote Q:
 
 Approval A:
   state = APPROVED
-  gắn với Q, T, U, version 7 và amount 100000 VND
+  bound to Q, T, U, version 7, and amount 100000 VND
 
 Command:
   actor = U, tenant = T, quoteId = Q, idempotencyKey = K
 ```
 
-Chốt hợp đồng cho bài thực hành: cửa sổ hiệu lực được đánh giá tại bước service quyết định tiêu thụ báo giá, sau khi đã lấy dữ liệu cần thiết. Việc tiêu thụ báo giá, tiêu thụ phê duyệt, tạo đơn và lưu kết quả cho K phải nhất quán trong transaction theo thiết kế. Nếu dùng outbox, bản ghi yêu cầu phát event thành công thuộc cùng transaction. Thời điểm guard được đánh giá và thời điểm commit vật lý cần được phân biệt; ca này không đặt điều kiện provider phải hoàn tất trước `expiresAt`.
+Lock the contract for this lab: the validity window is evaluated when the service decides to consume the quote, after fetching required data. Consuming the quote, consuming the approval, creating the order, and saving the result for K must be consistent within the transaction by design. If using an outbox, the record requesting success-event emission belongs to the same transaction. Guard evaluation time and physical commit time must be distinguished; this case does not require the provider to finish before `expiresAt`.
 
-Để tái hiện đúng vị trí lỗi, đặt barrier do test điều khiển ngay trước bước quyết định. Đợi service đến barrier, đổi clock hoặc health rồi cho tiếp tục. Không dùng sleep để đoán rằng service đã đọc báo giá xong.
+To reproduce the exact fault position, place a test-controlled barrier right before the decision step. Wait for the service to reach the barrier, mutate clock or health, then release it. Do not use sleep to guess that the service has finished reading the quote.
 
-Mỗi hàng dưới đây dùng fixture mới, trừ hàng ghi rõ chạy tiếp sau một lần thành công. Clock tham chiếu và health do test điều khiển độc lập với clock đang bị gây lỗi.
+Each row below uses a fresh fixture, unless noted as continuing after a success. Reference clock and health are controlled by the test independently of the faulted clock.
 
-| Chuỗi thử | Kết quả kỳ vọng theo hợp đồng |
+| Test sequence | Expected outcome per contract |
 |---|---|
-| Nguồn tin cậy, quyết định tại `10:00:30Z` | Tạo một đơn giá 100000 VND; Q được dùng và A được tiêu thụ đúng một lần |
-| Đọc Q lúc `10:00:59Z`, dừng ở barrier, nhảy đến đúng `10:01:00Z` | Từ chối hết hạn; không dùng lại kết quả kiểm tra từ trước barrier |
-| Clock worker đứng ở `10:00:30Z`, nguồn tham chiếu tiến qua hạn và monitor báo mất tin cậy | Tạm hoãn hoặc từ chối theo chính sách; không tạo đơn |
-| Tại barrier, nguồn clock không đọc được | Kết quả nguồn thời gian không khả dụng; không tiêu thụ Q hoặc A |
-| Cùng instant còn hạn nhưng actor hoặc tenant không khớp fixture | Từ chối theo quyền đối tượng; clock tốt không thay thế kiểm tra quyền |
-| Client gửi giá 1 VND hoặc sửa version báo giá nhưng giữ A cũ | Không tạo đơn sai giá hoặc dùng phê duyệt không còn gắn với dữ liệu được duyệt |
-| Sau khi K thành công và kết quả đã commit, retry K lúc đã hết hạn | Trả kết quả đã lưu cho cùng command theo hợp đồng idempotency; không tạo đơn mới |
-| Sau khi thành công, lùi clock về trước hạn rồi dùng Q với key khác | Trạng thái đã dùng vẫn chặn lần tiêu thụ thứ hai |
+| Trusted source, decision at `10:00:30Z` | Creates one order of 100000 VND; Q is used and A is consumed exactly once |
+| Read Q at `10:00:59Z`, pause at barrier, jump to `10:01:00Z` | Reject as expired; do not reuse check result from before barrier |
+| Worker clock frozen at `10:00:30Z`, reference passes expiry and monitor signals untrusted | Defer or reject per policy; create no order |
+| At barrier, clock source becomes unreadable | Outcome time unavailable; consume neither Q nor A |
+| Same valid instant but actor or tenant mismatches fixture | Reject per object authorization; good clock does not replace permission checks |
+| Client sends price 1 VND or alters quote version while keeping old A | Do not create wrong-price order or use approval no longer bound to approved data |
+| After K succeeds and commits, retry K once expired | Return stored result for same command per idempotency contract; create no new order |
+| After success, jump clock backward before expiry then use Q with a different key | Used state still blocks second consumption |
 
-Đối với ca bị từ chối trước khi có quyết định thành công, đọc lại storage để xác nhận Q vẫn `ACTIVE`, A vẫn `APPROVED`, không có đơn và không có bản ghi outbox thành công. Audit từ chối hoặc bản ghi theo dõi lần thử có thể tồn tại theo thiết kế. Với ca thành công và các lần retry, tổng số đơn cho Q phải bằng một, số lần tiêu thụ A bằng một và số ý định phát event thành công bằng một. Nếu broker giao event nhiều lần, kiểm tra thêm số tác động cuối tại consumer; không suy ra số lần giao message từ số dòng outbox.
+For cases rejected before a successful decision, read back storage to confirm Q remains `ACTIVE`, A remains `APPROVED`, no order exists, and no success outbox record exists. Rejection audits or attempt-tracking records may exist by design. For the success case and retries, total orders for Q must equal one, consumptions of A equal one, and success-event intents equal one. If the broker redelivers events multiple times, also check final effects at consumers; do not infer message delivery counts from outbox row counts.
 
-Ca retry sau hạn chỉ áp dụng khi K đã gắn với một kết quả thành công bền vững và cùng nội dung command. Key đang xử lý, kết quả chưa rõ hoặc key được dùng lại với payload khác cần nhánh xử lý riêng; không được mặc định chúng đều là thành công cũ.
+The post-expiry retry case applies only when K is bound to a durable success result with identical command content. In-progress keys, uncertain outcomes, or keys reused with different payloads need separate branches; never assume they all represent prior success.
 
-## 17. Tiêu chí pass/fail và bằng chứng
+## 17. Pass/fail criteria and evidence
 
-### 17.1. Tính đúng nghiệp vụ
+### 17.1. Business correctness
 
-- Không dùng thời gian client để tự cấp thêm hiệu lực.
-- Không thực hiện thao tác nhạy cảm khi điều kiện thời gian chưa được xác nhận theo chính sách.
-- Biên bắt đầu và kết thúc được thực thi đúng.
-- Trạng thái kết thúc không tự quay lại chỉ vì clock lùi.
-- Cleanup và retry không tạo tác động trùng.
-- Guard về quyền, đối tượng, version và hạn mức vẫn được áp dụng.
-- Phục hồi clock không âm thầm đổi deadline đã lưu.
+- Client time is never used to grant extra validity.
+- Sensitive operations do not run when time conditions are unconfirmed per policy.
+- Start and end boundaries are strictly enforced.
+- Terminal states do not revert merely because a clock jumps backward.
+- Cleanup and retries create no duplicate effects.
+- Guards on permissions, objects, versions, and limits still apply.
+- Clock recovery does not silently alter stored deadlines.
 
-### 17.2. Hành vi khi suy giảm
+### 17.2. Degradation behavior
 
-- Phân biệt hết hạn, chưa đến hạn, nguồn không đọc được và nguồn không tin cậy.
-- Có trạng thái tạm hoãn hoặc từ chối rõ theo hợp đồng.
-- Không retry vô hạn một lỗi thời gian không thể tự khắc phục bằng retry nhanh.
-- Không coi mọi exception là một quyết định nghiệp vụ hợp lệ.
-- Có tín hiệu quan sát đủ để điều tra.
+- Distinguish expired, not yet valid, unreadable source, and untrusted source.
+- Explicit deferral or rejection states exist per contract.
+- Do not infinitely retry a clock error that fast retries cannot fix.
+- Do not treat every exception as a valid business decision.
+- Sufficient observability signals exist for investigation.
 
-### 17.3. Bằng chứng cần lưu
+### 17.3. Evidence to retain
 
 ```text
-Loại lỗi và timeline chèn lỗi
-Clock từng node và nguồn tham chiếu trong test
-Health/uncertainty cùng độ mới
-Deadline, timezone, độ chính xác và version dữ liệu
-Thời điểm quyết định theo nguồn được chọn
-Kết quả expected/actual
-Operation ID và tác động bền vững
-Thời điểm phục hồi và kết quả sau phục hồi
-Giới hạn: unit, fake, database, queue hoặc provider sandbox
+Fault type and injection timeline
+Each node's clock and reference source in the test
+Health/uncertainty along with freshness
+Deadline, timezone, precision, and data version
+Decision timestamp per selected source
+Expected/actual outcomes
+Operation ID and durable effects
+Recovery timestamp and post-recovery results
+Scope limits: unit, fake, database, queue, or provider sandbox
 ```
 
-Không dùng duy nhất timestamp từ node đang lỗi để chứng minh thứ tự toàn bộ sự kiện. Kết hợp correlation, số thứ tự, version hoặc nguồn thời gian tham chiếu phù hợp.
+Do not rely solely on timestamps from a failing node to prove total ordering of events. Combine correlation IDs, sequence numbers, versions, or an appropriate reference time source.
 
-## 18. Những sai lầm thường gặp
+## 18. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Pitfall | Consequence | How to improve |
 |---|---|---|
-| Inject Clock rồi cho rằng đã giải quyết clock failure | Chỉ có điểm thay nguồn, chưa có chính sách tin cậy | Test health, sai lệch và tác động |
-| Test chỉ dùng sleep | Chậm, không xác định, khó chạm biên | Điều khiển clock và nguồn elapsed |
-| Cả monitor và nghiệp vụ dùng cùng nguồn bị đứng | Không nhận ra thời gian không tiến | Có cơ sở kiểm tra độc lập phù hợp |
-| Dùng UTC như bảo đảm chính xác | Timestamp vẫn có thể lệch | Tách timezone và chất lượng nguồn |
-| Dùng nanoTime làm deadline chia sẻ | Giá trị không có cùng gốc giữa JVM | Dùng đúng ngữ nghĩa từng nguồn |
-| Dùng wall clock cho elapsed budget | Timeout sai khi clock nhảy | Dùng nguồn đo khoảng thời gian phù hợp |
-| Mọi lỗi đọc clock đều được bỏ qua | Tạo đường cho nghiệp vụ không đủ điều kiện | Kết quả suy giảm tường minh |
-| Cộng grace period để test pass | Kéo dài quyền ngoài hợp đồng | Xác định chính sách sai số và biên |
-| Chỉ test timestamp, không test tác động | Có thể vẫn ghi đơn hoặc gửi tiền sai | Đối soát dữ liệu và tác động |
-| Clock lùi làm đối tượng hết hạn hoạt động lại | Dùng lại quyền hoặc giá cũ | State machine/ràng buộc bền vững phù hợp |
-| TTL idempotency là lớp bảo vệ duy nhất | Cleanup sớm mở đường xử lý trùng | Giữ bất biến đối tượng và kiểm tra vòng đời |
-| Cho rằng transaction làm mọi đồng hồ nhất quán | Không bảo vệ thời gian của nguồn ngoài | Chốt điểm quyết định và test tích hợp |
+| Injecting Clock and thinking clock failure is solved | Only added a swap point, no trust policy | Test health, skew, and effects |
+| Tests relying only on sleep | Slow, non-deterministic, hard to hit boundaries | Control clocks and elapsed sources |
+| Both monitor and business logic use the same frozen source | Fails to detect time not advancing | Have an appropriate independent check basis |
+| Treating UTC as an accuracy guarantee | Timestamps can still be skewed | Separate timezone from source quality |
+| Using nanoTime as a shared deadline | Values lack a common origin across JVMs | Use each source with proper semantics |
+| Using wall clock for elapsed budgets | Wrong timeouts when clocks jump | Use an appropriate elapsed-time source |
+| Ignoring all clock read errors | Opens paths for ineligible business actions | Explicit degraded outcomes |
+| Adding grace periods to make tests pass | Extends authority outside contract | Define uncertainty and boundary policies |
+| Testing only timestamps, not side effects | Orders or payments may still be written wrongly | Reconcile data and effects |
+| Backward clock jump reactivates expired objects | Reuses stale permissions or prices | Proper state machines/durable constraints |
+| Idempotency TTL as the sole defense | Early cleanup opens duplicate processing | Keep object invariants and check lifecycles |
+| Assuming transactions synchronize all clocks | Does not protect external-source time | Lock decision points and integration test |
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài tập 1: Biên hiệu lực
+### Exercise 1: Validity boundaries
 
-Dùng cửa sổ `[validFrom, expiresAt)` và viết các ca đúng đầu, trước đầu, ngay trước hạn, đúng hạn và sau hạn.
+Use the `[validFrom, expiresAt)` window and write cases for exactly at start, before start, immediately before expiry, at expiry, and after expiry.
 
-Bổ sung vòng lưu/đọc timestamp với độ chính xác mili giây và giải thích sự khác biệt với unit test nano giây.
+Add a storage/readback round-trip at millisecond precision and explain differences from nanosecond unit tests.
 
-### Bài tập 2: Frozen clock
+### Exercise 2: Frozen clock
 
-Giữ wall clock cố định nhưng cho nguồn elapsed trong test tiến. Thiết kế expected cho monitor sau khoảng quan sát đã định.
+Hold the wall clock constant while advancing the elapsed source in a test. Design expectations for the monitor after a defined observation interval.
 
-Nêu vì sao monitor chỉ đọc cùng wall clock không đủ xác nhận độ mới.
+Explain why a monitor reading only the same wall clock cannot confirm freshness.
 
-### Bài tập 3: Nhảy lùi sau trạng thái kết thúc
+### Exercise 3: Backward jump after terminal state
 
-Dựng đối tượng đã hết hạn hoặc đã dùng theo hợp đồng. Lùi clock về trước hạn rồi thử thực hiện lại.
+Create an object that is expired or used per contract. Jump the clock backward before expiry and attempt to re-execute.
 
-Kiểm tra trạng thái bền vững và số tác động, thay vì chỉ gọi lại gate thuần.
+Verify durable state and effect counts instead of only calling the pure gate again.
 
-### Bài tập 4: Idempotency cleanup
+### Exercise 4: Idempotency cleanup
 
-Một thao tác đã hoàn tất, rồi clock của tiến trình cleanup nhảy tiến. Mô tả cách kiểm tra retry không tạo tác động lần hai.
+An operation completes, then the cleanup process's clock jumps forward. Describe how to verify retries create no second effect.
 
-Phân biệt việc giữ key trong thời hạn với ràng buộc nghiệp vụ của đối tượng.
+Distinguish retaining keys within a window from business constraints on the object itself.
 
-### Bài tập 5: Hai node lệch nhau
+### Exercise 5: Two skewed nodes
 
-Node nhận và worker có clock khác nhau. Chốt nguồn có thẩm quyền, mô phỏng hai chiều lệch và định nghĩa expected.
+The receiving node and worker have different clocks. Lock down the authoritative source, simulate skew in both directions, and define expected outcomes.
 
-Nếu không thể xác nhận thời gian trong giới hạn sai số, viết hành vi suy giảm thay vì tự nới thời hạn.
+If time cannot be confirmed within error bounds, specify degraded behavior instead of loosely extending deadlines.
 
-## 20. Tiêu chí tự kiểm tra bài làm
+## 20. Self-check criteria
 
-- Mỗi quy tắc thời gian có nguồn và thời điểm quyết định rõ.
-- Đã phân biệt wall clock, lịch địa phương và elapsed time.
-- Có test biên cùng test nhảy tiến, lùi, đứng và không đọc được.
-- Health không bị coi là đúng chỉ vì clock trả một Instant.
-- Mẫu suy giảm được kiểm tra với tác động nghiệp vụ thật ở lớp thích hợp.
-- Phục hồi không hồi sinh trạng thái hoặc kéo dài deadline ngoài hợp đồng.
-- Queue, cleanup, retry và restart được xét nếu có ảnh hưởng.
-- Expected không dựa hoàn toàn vào cùng nguồn thời gian đang bị gây lỗi.
-- Bằng chứng nối được thao tác, dữ liệu, nguồn thời gian và tác động.
-- Những bảo đảm chưa được unit test chứng minh có kiểm thử tích hợp tương ứng.
+- Every time rule has a clear source and decision point.
+- Distinguished wall clock, local calendar, and elapsed time.
+- Included boundary tests plus forward jump, backward jump, freeze, and unreadable tests.
+- Health is not assumed valid merely because the clock returns an Instant.
+- Degradation patterns are tested against real business effects at the proper layer.
+- Recovery neither revives states nor extends deadlines outside contract.
+- Queues, cleanup, retries, and restarts are evaluated where impactful.
+- Expectations do not rely entirely on the same time source being faulted.
+- Evidence links operation, data, time source, and effect.
+- Guarantees not proven by unit tests have corresponding integration tests.
 
-Clock failure testing giúp kiểm tra điều kiện thời gian như một phần của hợp đồng nghiệp vụ. Kết quả cần đạt là hệ thống quyết định đúng khi nguồn còn đủ tin cậy, xử lý rõ khi không thể xác nhận và giữ nguyên các bất biến về quyền, trạng thái, tiền và số lần thực hiện.
+Clock failure testing tests time conditions as part of the business contract. The desired outcome is that the system decides accurately when sources remain trustworthy, handles unconfirmable cases explicitly, and upholds invariants on permissions, state, money, and execution counts.

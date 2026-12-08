@@ -1,34 +1,34 @@
-# Đánh số phần tử và kết hợp dữ liệu với thông tin vị trí
+# Indexing Elements and Combining Data with Positional Information
 
-Trong một luồng reactive, đôi khi giá trị chưa đủ để xử lý nghiệp vụ. Bạn có thể cần biết phần tử đang đứng ở vị trí nào trong luồng, ghép phần tử thứ nhất của nguồn này với phần tử thứ nhất của nguồn khác, hoặc giữ lại vị trí ban đầu khi lọc và xử lý bất đồng bộ. Reactor cung cấp `index()` để gắn số thứ tự cho từng phần tử và `zip`/`zipWith` để kết hợp các nguồn theo thứ tự phát.
+In a reactive stream, sometimes values alone are not enough for business processing. You may need to know which position an element occupies in the stream, pair the first element of one source with the first element of another source, or preserve the original position when filtering and processing asynchronously. Reactor provides `index()` to attach a sequence index to each element and `zip`/`zipWith` to combine sources by emission order.
 
-Bài học thuộc chương **Biến đổi dữ liệu** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là cách bổ sung thông tin vị trí và kết hợp dữ liệu theo vị trí mà vẫn giữ đúng semantics của từng luồng.
+This lesson belongs to the **Data Transformations** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is on adding positional metadata and combining data by position while preserving the proper semantics of each stream.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đánh số phần tử của `Flux` bằng `index()` và sử dụng chỉ số zero-based.
-- Chọn vị trí đặt `index()` để giữ số thứ tự gốc hoặc đánh số lại sau khi lọc.
-- Kết hợp các luồng cùng thứ tự bằng `zip` hoặc `zipWith`.
-- Hiểu hành vi khi một nguồn ngắn hơn, chậm hơn hoặc không phát dữ liệu.
-- Phân biệt vị trí trong một lần subscribe với định danh bền vững của dữ liệu.
-- Kiểm thử thứ tự, số thứ tự và việc ghép cặp bằng `StepVerifier`.
+- Number `Flux` elements with `index()` and use zero-based indices.
+- Choose where to place `index()` to keep original indices or renumber after filtering.
+- Combine streams in matching order using `zip` or `zipWith`.
+- Understand behavior when one source is shorter, slower, or emits no data.
+- Distinguish position within a single subscription from durable data identifiers.
+- Test ordering, indices, and pairing with `StepVerifier`.
 
-## 1. Vì sao cần thông tin vị trí?
+## 1. Why Is Positional Information Needed?
 
-Giả sử một luồng chứa các đơn hàng. Ứng dụng có thể cần đánh số dòng khi xuất báo cáo, gắn số thứ tự cho kết quả hiển thị, hoặc ghép từng đơn hàng với một luồng thông tin bổ sung đã được chuẩn bị theo đúng thứ tự. Trong các trường hợp đó, vị trí là metadata của phần tử.
+Suppose a stream contains orders. An application may need to number rows when exporting a report, attach sequence numbers for displayed results, or pair each order with a stream of supplementary information already prepared in the exact same order. In those cases, position is metadata of the element.
 
-Tuy nhiên, vị trí không giống định danh nghiệp vụ. Chỉ số `0` có thể chỉ phần tử đầu tiên của một lần subscribe, nhưng không chứng minh đó là cùng một đơn hàng ở lần chạy sau. Nếu nguồn thay đổi thứ tự hoặc thêm phần tử, vị trí cũng thay đổi.
+However, position is not the same as a business identifier. Index `0` may refer to the first element of a single subscription, but it does not prove that it is the same order on a later run. If the source changes order or adds elements, positions also change.
 
-Hai thao tác chính trong bài này là:
+The two main operations in this lesson are:
 
-| Thao tác | Mục đích | Toán tử Reactor |
+| Operation | Purpose | Reactor Operator |
 |---|---|---|
-| Gắn vị trí cho từng phần tử | Biến một giá trị `T` thành cặp gồm chỉ số và giá trị | `index()` |
-| Ghép các nguồn theo vị trí phát | Kết hợp phần tử thứ n của nguồn này với phần tử thứ n của nguồn khác | `zip`, `zipWith` |
+| Attach position to each element | Turns a value `T` into a pair of index and value | `index()` |
+| Pair sources by emission position | Combines the n-th element of one source with the n-th element of another source | `zip`, `zipWith` |
 
-## 2. Đánh số phần tử bằng `index()`
+## 2. Numbering Elements with `index()`
 
-`Flux.index()` phát một `Tuple2<Long, T>` cho mỗi phần tử upstream. Thành phần thứ nhất là chỉ số bắt đầu từ `0`; thành phần thứ hai là giá trị ban đầu.
+`Flux.index()` emits a `Tuple2<Long, T>` for each upstream element. The first component is a zero-based index starting from `0`; the second component is the original value.
 
 ```java
 Flux<String> names = Flux.just("An", "Bình", "Chi");
@@ -36,15 +36,15 @@ Flux<String> names = Flux.just("An", "Bình", "Chi");
 Flux<Tuple2<Long, String>> numbered = names.index();
 ```
 
-Luồng kết quả tương đương về mặt dữ liệu với:
+The resulting stream is equivalent in data to:
 
-| Chỉ số | Giá trị |
+| Index | Value |
 |---:|---|
 | 0 | An |
 | 1 | Bình |
 | 2 | Chi |
 
-Bạn có thể đọc hai thành phần bằng `getT1()` và `getT2()`:
+You can read the two components using `getT1()` and `getT2()`:
 
 ```java
 numbered.subscribe(tuple -> {
@@ -55,11 +55,11 @@ numbered.subscribe(tuple -> {
 });
 ```
 
-`index()` đánh số theo thứ tự mà toán tử nhận được các phần tử. Nó không cần thu thập toàn bộ `Flux` vào một danh sách trước khi phát kết quả. Khi một phần tử đi qua toán tử, chỉ số tương ứng được gắn vào phần tử đó.
+`index()` numbers elements in the order the operator receives them. It does not need to collect the entire `Flux` into a list before emitting results. As each element passes through the operator, the corresponding index is attached to that element.
 
-### Chuyển tuple thành kiểu dữ liệu có tên rõ ràng
+### Converting Tuples into Explicitly Named Types
 
-Trong code nghiệp vụ, tuple với `getT1()` và `getT2()` đôi khi khó đọc. Bạn có thể chuyển sang một record mô tả ý nghĩa của hai trường:
+In business code, tuples with `getT1()` and `getT2()` can sometimes be hard to read. You can map them into a record that describes the meaning of the two fields:
 
 ```java
 record Numbered<T>(long position, T value) {}
@@ -69,54 +69,54 @@ Flux<Numbered<String>> numberedNames = Flux.just("An", "Bình", "Chi")
     .map(tuple -> new Numbered<>(tuple.getT1(), tuple.getT2()));
 ```
 
-Record giúp tên trường thể hiện ý nghĩa rõ ràng hơn và làm cho các bước sau của pipeline dễ đọc:
+A record makes field names express their meaning more clearly and makes subsequent pipeline steps easier to read:
 
 ```java
 numberedNames
     .doOnNext(item -> log.info(
-        "Dòng {}: {}", item.position() + 1, item.value()
+        "Line {}: {}", item.position() + 1, item.value()
     ))
     .subscribe();
 ```
 
-Ở ví dụ này, giá trị `position()` vẫn bắt đầu từ `0`; chỉ khi hiển thị cho người dùng mới cộng thêm `1`. Cách này giữ quy ước zero-based nhất quán trong xử lý dữ liệu và tránh trộn lẫn chỉ số kỹ thuật với số thứ tự hiển thị.
+In this example, `position()` still starts at `0`; `1` is added only when displaying to users. This approach keeps zero-based indexing consistent throughout data processing and avoids mixing technical indices with display sequence numbers.
 
-## 3. Đánh số trước hay sau khi lọc?
+## 3. Indexing Before or After Filtering?
 
-Vị trí của `index()` trong pipeline quyết định chỉ số biểu diễn điều gì. Nếu đặt `index()` trước `filter`, chỉ số giữ vị trí trong nguồn ban đầu. Nếu đặt sau `filter`, các phần tử còn lại được đánh số lại từ `0`.
+The placement of `index()` in the pipeline determines what the index represents. Placing `index()` before `filter` preserves positions in the original source. Placing it after `filter` renumbers the remaining elements starting from `0`.
 
 ```java
 Flux<String> source = Flux.just("A", "B", "C", "D");
 
-// Giữ vị trí gốc trong nguồn.
+// Keep original positions in the source.
 Flux<Tuple2<Long, String>> originalPositions = source
     .index()
     .filter(tuple -> !tuple.getT2().equals("B"));
 
-// Đánh số lại sau khi loại bỏ B.
+// Renumber after removing B.
 Flux<Tuple2<Long, String>> compactPositions = source
     .filter(value -> !value.equals("B"))
     .index();
 ```
 
-Hai kết quả khác nhau:
+The two results differ:
 
-| Giá trị | `index()` trước `filter` | `index()` sau `filter` |
+| Value | `index()` before `filter` | `index()` after `filter` |
 |---|---:|---:|
 | A | 0 | 0 |
 | C | 2 | 1 |
 | D | 3 | 2 |
 
-Hãy chọn theo ý nghĩa nghiệp vụ:
+Choose according to business meaning:
 
-- **Giữ vị trí gốc:** dùng khi cần truy vết phần tử về vị trí trong dữ liệu đầu vào, ví dụ báo lỗi ở dòng nào của file import.
-- **Đánh số lại:** dùng khi cần đánh số danh sách kết quả sau khi lọc, ví dụ hiển thị thứ tự các mục đang được chọn.
+- **Keep original position:** use when you need to trace an element back to its position in the input data, for example reporting which line of an import file had an error.
+- **Renumber:** use when you need to number the resulting list after filtering, for example displaying the order of selected items.
 
-Nguyên tắc này cũng áp dụng với các toán tử biến đổi số lượng phần tử. Nếu `flatMap` tạo nhiều kết quả từ một phần tử, đặt `index()` trước `flatMap` sẽ gắn vị trí cho phần tử nguồn; đặt sau `flatMap` sẽ đánh số từng kết quả đã bung ra.
+This principle also applies to operators that change element cardinality. If `flatMap` produces multiple results from a single element, placing `index()` before `flatMap` attaches the position of the source element; placing it after `flatMap` numbers each flattened result.
 
-## 4. Kết hợp dữ liệu theo vị trí bằng `zipWith`
+## 4. Combining Data by Position with `zipWith`
 
-`zipWith` kết hợp hai Publisher bằng cách ghép các phần tử theo thứ tự phát: phần tử thứ nhất của nguồn A với phần tử thứ nhất của nguồn B, phần tử thứ hai với phần tử thứ hai, và tiếp tục như vậy.
+`zipWith` combines two Publishers by pairing elements in emission order: the first element of source A with the first element of source B, the second with the second, and so on.
 
 ```java
 record Order(String id, long amount) {}
@@ -139,18 +139,18 @@ Flux<PlannedDelivery> plan = orders.zipWith(
 );
 ```
 
-Kết quả ghép theo vị trí:
+Results paired by position:
 
-| Vị trí | Đơn hàng | Khung giao hàng |
+| Position | Order | Delivery Window |
 |---:|---|---|
 | 0 | O-101 | 09:00-11:00 |
 | 1 | O-102 | 13:00-15:00 |
 
-`zipWith` không tìm khóa chung giữa hai phần tử. Nó chỉ ghép theo thứ tự phát. Vì vậy, ví dụ trên đúng khi hai nguồn đã được chuẩn bị sao cho vị trí tương ứng mang cùng ý nghĩa nghiệp vụ.
+`zipWith` does not look for a common key between two elements. It only pairs by emission order. Therefore, the example above is valid when the two sources have been prepared so that corresponding positions carry the same business association.
 
-### Kết hợp chỉ số với một luồng khác
+### Combining an Index with Another Stream
 
-Bạn cũng có thể gắn số thứ tự cho nguồn chính rồi kết hợp với metadata ở cùng vị trí:
+You can also attach a sequence number to the primary source and then combine it with metadata at the same position:
 
 ```java
 record IndexedOrder(long position, Order order) {}
@@ -165,11 +165,11 @@ Flux<ExportRow> rows = orders
     ));
 ```
 
-Ở đây, `regions` phải phát vùng tương ứng theo đúng thứ tự với `orders`. Nếu dữ liệu cần ghép theo `orderId`, hãy dùng khóa đó để tra cứu hoặc join ở tầng phù hợp thay vì dựa vào vị trí.
+Here, `regions` must emit corresponding regions in the exact same order as `orders`. If data must be matched by `orderId`, use that key to look up or join at an appropriate layer rather than relying on position.
 
-### Dùng `zip` cho nhiều nguồn
+### Using `zip` for Multiple Sources
 
-`Flux.zip` kết hợp nhiều Publisher cùng lúc. Kết quả thường là tuple chứa một phần tử từ mỗi nguồn:
+`Flux.zip` combines multiple Publishers simultaneously. The result is typically a tuple containing one element from each source:
 
 ```java
 Flux<Tuple3<Order, Customer, DeliveryWindow>> fullPlan = Flux.zip(
@@ -179,7 +179,7 @@ Flux<Tuple3<Order, Customer, DeliveryWindow>> fullPlan = Flux.zip(
 );
 ```
 
-Nếu muốn một kiểu dữ liệu nghiệp vụ, có thể ánh xạ tuple:
+If you want a domain type, you can map the tuple:
 
 ```java
 record DeliveryPlan(Order order, Customer customer, DeliveryWindow window) {}
@@ -192,11 +192,11 @@ Flux<DeliveryPlan> plans = Flux.zip(orders, customers, windows)
     ));
 ```
 
-`Mono.zip` cũng có thể kết hợp các kết quả đơn lẻ, chẳng hạn lấy hồ sơ khách hàng và hạn mức tài khoản rồi tạo một DTO. Với `Mono`, nếu một nguồn hoàn tất empty, tổ hợp không thể tạo đủ bộ giá trị nên cũng hoàn tất empty; nếu một nguồn báo lỗi, lỗi được truyền xuống. Với `Flux.zip`, việc ghép tiếp tục cho đến khi không thể tạo thêm một bộ đầy đủ, thường là khi một nguồn hoàn tất và không còn phần tử đã đệm để ghép.
+`Mono.zip` can also combine single results, such as fetching a customer profile and account limit and then constructing a DTO. With `Mono`, if one source completes empty, the combination cannot form a complete tuple and also completes empty; if one source signals an error, the error is propagated downstream. With `Flux.zip`, pairing continues until a complete tuple can no longer be formed, typically when one source completes and has no buffered elements left to pair.
 
-## 5. Điều gì xảy ra khi các nguồn không cùng độ dài?
+## 5. What Happens When Sources Have Different Lengths?
 
-`zip` chỉ phát một kết quả khi có đủ một phần tử từ mỗi nguồn. Khi một nguồn hoàn tất, không thể tạo thêm bộ ghép sau khi phần tử đã đệm của nguồn đó được dùng hết. Vì vậy, kết quả thường có số phần tử bằng độ dài của nguồn ngắn nhất.
+`zip` only emits a result when one element is available from every source. Once a source completes, no further pairs can be formed after that source's buffered elements are exhausted. Consequently, the result typically has as many elements as the shortest source.
 
 ```java
 Flux<String> products = Flux.just("Book", "Pen", "Bag");
@@ -208,32 +208,32 @@ Flux<String> lines = products.zipWith(
 );
 ```
 
-Kết quả chỉ có hai dòng:
+The output has only two lines:
 
 ```text
 Book x 2
 Pen x 5
 ```
 
-`Bag` không có quantity tương ứng nên không tạo được cặp. Nếu nghiệp vụ cần giữ tất cả sản phẩm, hãy xác định rõ giá trị mặc định cho phần thiếu hoặc chuẩn hóa dữ liệu trước khi zip. Không nên giả định `zip` tự điền giá trị mặc định.
+`Bag` has no corresponding quantity so no pair is formed. If business rules require keeping all products, explicitly define a default value for missing parts or normalize the data before zipping. Do not assume `zip` fills in default values automatically.
 
-Một số trường hợp cần phân biệt:
+Several cases to distinguish:
 
-| Tình huống | Hành vi cần nhớ |
+| Scenario | Behavior to remember |
 |---|---|
-| Một nguồn empty | Không có bộ giá trị đầy đủ; kết quả zip hoàn tất mà không tạo phần tử. |
-| Một nguồn error | Kết quả zip kết thúc bằng lỗi. |
-| Một nguồn never | Không thể ghép nếu nguồn đó không phát phần tử; pipeline có thể chờ vô hạn nếu không có timeout hoặc cancellation. |
-| Một nguồn chậm | Nguồn nhanh có thể phải chờ phần tử tương ứng; zip có thể giữ phần tử đã đến trong hàng đợi nội bộ. |
-| Một nguồn ngắn hơn | Sau khi không còn phần tử để ghép, zip kết thúc và hủy các nguồn còn lại theo semantics của operator. |
+| One source is empty | No complete tuple can be formed; the zip result completes without emitting elements. |
+| One source errors | The zip result terminates with an error. |
+| One source never emits | Cannot pair if that source emits nothing; the pipeline can wait indefinitely without a timeout or cancellation. |
+| One source is slow | Faster sources may have to wait for the corresponding element; `zip` can buffer arriving elements in an internal queue. |
+| One source is shorter | Once no more elements remain to pair, `zip` completes and cancels the remaining sources per operator semantics. |
 
-Khi các nguồn có tốc độ phát rất khác nhau hoặc một nguồn có thể im lặng lâu, hãy cân nhắc timeout, giới hạn prefetch và chính sách lưu dữ liệu. `zip` phù hợp khi cần bộ giá trị đồng bộ theo vị trí; nó không phải công cụ ghép sự kiện theo thời gian hoặc theo khóa nghiệp vụ.
+When sources have very different emission rates or one source may go silent for a long time, consider timeouts, prefetch limits, and buffering policies. `zip` is suited when you need tuples synchronized by position; it is not a tool for correlating events by time or by business key.
 
-## 6. Thứ tự phát và các toán tử bất đồng bộ
+## 6. Emission Order and Asynchronous Operators
 
-`index()` đánh số theo thứ tự phần tử đi qua vị trí đặt toán tử. Nếu phía sau có xử lý bất đồng bộ và cho phép hoàn tất không theo thứ tự, thứ tự quan sát đầu ra có thể khác thứ tự chỉ số.
+`index()` numbers elements in the order they pass through the operator's position. If asynchronous processing follows and allows out-of-order completion, the observed output order may differ from the index order.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<IndexedResult> results = source
@@ -242,9 +242,9 @@ Flux<IndexedResult> results = source
         .map(value -> new IndexedResult(tuple.getT1(), value)));
 ```
 
-`flatMap` cho phép các inner Publisher chạy đồng thời. Một phần tử có chỉ số `5` có thể hoàn tất trước phần tử có chỉ số `4`. Chỉ số vẫn cho biết vị trí nguồn, nhưng thứ tự phát kết quả có thể khác thứ tự nguồn.
+`flatMap` allows inner Publishers to run concurrently. An element with index `5` may complete before an element with index `4`. The index still indicates the source position, but the emission order of results may differ from source order.
 
-Nếu cần chạy đồng thời nhưng giữ thứ tự đầu ra theo nguồn, cân nhắc `flatMapSequential`:
+If you need to run concurrently while preserving output order according to the source, consider `flatMapSequential`:
 
 ```java
 Flux<IndexedResult> orderedResults = source
@@ -253,15 +253,15 @@ Flux<IndexedResult> orderedResults = source
         .map(value -> new IndexedResult(tuple.getT1(), value)), 8);
 ```
 
-`flatMapSequential` có thể subscribe và thực thi nhiều inner Publisher đồng thời, nhưng phát kết quả theo thứ tự các inner Publisher trong nguồn. Nếu cần thực thi tuần tự từng tác vụ, `concatMap` là lựa chọn khác, đổi lại không có concurrency giữa các inner Publisher.
+`flatMapSequential` can subscribe to and execute multiple inner Publishers concurrently, while emitting results in the order of inner Publishers in the source. If you need tasks executed strictly one at a time, `concatMap` is another option, at the cost of no concurrency between inner Publishers.
 
-Không nên dùng chỉ số để che giấu việc mất thứ tự. Nếu nghiệp vụ yêu cầu sắp xếp theo timestamp, sequence number từ hệ thống nguồn hoặc một khóa cụ thể, hãy dùng trường dữ liệu đó và xác định quy tắc xử lý khi dữ liệu đến trễ.
+Do not use indices to mask out-of-order data. If business rules require sorting by timestamp, sequence number from the source system, or a specific key, use that data field and define rules for handling late-arriving data.
 
-## 7. Vị trí là metadata theo subscription, không phải ID bền vững
+## 7. Position Is Per-Subscription Metadata, Not a Durable ID
 
-`index()` tạo chỉ số cho mỗi lần subscribe. Khi pipeline được subscribe lại, quá trình đánh số bắt đầu lại từ đầu. Nếu nguồn là cold và phát lại cùng dữ liệu, các vị trí có thể giống nhau; nếu nguồn thay đổi, vị trí cũng thay đổi.
+`index()` creates indices per subscription. When the pipeline is subscribed to again, numbering restarts from the beginning. If the source is cold and replays the same data, positions may match; if the source changes, positions also change.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Tuple2<Long, String>> indexed = Flux.just("A", "B").index();
@@ -270,36 +270,36 @@ indexed.subscribe(System.out::println);
 indexed.subscribe(System.out::println);
 ```
 
-Mỗi subscriber nhận một lần đánh số riêng bắt đầu từ `0`. Điều này hữu ích cho xử lý theo từng lần chạy, nhưng không đủ để tạo ID giao dịch, ID message hoặc khóa lưu trữ lâu dài.
+Each subscriber receives its own numbering starting from `0`. This is useful for per-run processing, but insufficient for generating transaction IDs, message IDs, or long-term storage keys.
 
-Hãy dùng:
+Use:
 
-- `index()` cho vị trí tương đối trong một lần phát hoặc một lần xử lý.
-- ID nghiệp vụ như `orderId`, `customerId` cho định danh bản ghi.
-- Sequence number do nguồn phát cấp khi cần thứ tự ổn định xuyên qua retry, phân vùng hoặc nhiều lần chạy.
-- Timestamp cùng quy tắc tie-break khi cần sắp xếp sự kiện theo thời gian.
+- `index()` for relative position within a single emission sequence or processing run.
+- Business IDs such as `orderId` and `customerId` for record identification.
+- Source-issued sequence numbers when stable ordering across retries, partitions, or multiple runs is needed.
+- Timestamps together with tie-breaking rules when ordering events chronologically.
 
-Nếu cần báo lỗi ở dòng nào trong file import, chỉ số có thể là thông tin phù hợp cho lần import đó. Nếu cần cập nhật lại chính đơn hàng ấy vào ngày mai, hãy dùng ID đơn hàng, không dùng vị trí `17`.
+If you need to report which line in an import file failed, the index can be suitable information for that import run. If you need to update that same order tomorrow, use the order ID, not position `17`.
 
-## 8. Backpressure và chi phí của việc kết hợp nguồn
+## 8. Backpressure and the Cost of Combining Sources
 
-`index()` là phép biến đổi một-một: mỗi phần tử được nhận sẽ tạo một phần tử có thêm chỉ số. Nó không cần gom toàn bộ luồng vào bộ nhớ. Demand downstream tiếp tục được truyền qua toán tử theo cơ chế backpressure của Reactor.
+`index()` is a one-to-one transformation: each received element produces one element with an added index. It does not need to collect the entire stream into memory. Downstream demand continues propagating through the operator according to Reactor's backpressure mechanism.
 
-`zip` phải chờ đủ phần tử ở các nguồn để tạo bộ ghép. Vì vậy, nếu một nguồn nhanh hơn nguồn khác, phần tử từ nguồn nhanh có thể được giữ lại trong hàng đợi nội bộ cho đến khi có phần tử tương ứng. Với nguồn có tốc độ chênh lệch lớn, cần để ý prefetch và dung lượng bộ đệm.
+`zip` must wait for one element from each source to form a tuple. Therefore, if one source is faster than another, elements from the faster source may be held in an internal queue until the corresponding element arrives. For sources with a large speed mismatch, pay attention to prefetch and buffer capacity.
 
-Một số nguyên tắc vận hành:
+Some operational principles:
 
-- Không ghép theo vị trí hai nguồn nếu chúng không có cùng quy tắc sắp xếp và cùng ý nghĩa thứ tự.
-- Tránh ghép một nguồn nhanh, không giới hạn với một nguồn có thể ngừng phát vô thời hạn mà không có timeout hoặc chính sách hủy.
-- Giữ giới hạn concurrency và prefetch phù hợp khi các nhánh có xử lý bất đồng bộ.
-- Đo độ trễ, số phần tử đang chờ và số lần timeout khi pipeline phụ thuộc nhiều nguồn.
-- Nếu dữ liệu có thể được ghép theo khóa, ưu tiên khóa rõ ràng thay vì đồng bộ hóa ngầm bằng vị trí.
+- Do not pair two sources by position if they do not share the same ordering rule and positional semantics.
+- Avoid zipping a fast, unbounded source with a source that may stop emitting indefinitely without a timeout or cancellation policy.
+- Keep appropriate concurrency and prefetch limits when branches involve asynchronous processing.
+- Measure latency, queued element counts, and timeouts when a pipeline depends on multiple sources.
+- If data can be matched by a key, prefer an explicit key rather than implicit synchronization by position.
 
-## 9. Kiểm thử đánh số và kết hợp dữ liệu
+## 9. Testing Numbering and Combining Data
 
-`StepVerifier` giúp xác nhận chỉ số, thứ tự và hành vi khi một nguồn ngắn hơn.
+`StepVerifier` helps verify indices, ordering, and behavior when one source is shorter.
 
-### Kiểm thử `index()`
+### Testing `index()`
 
 ```java
 StepVerifier.create(Flux.just("A", "B", "C").index())
@@ -318,9 +318,9 @@ StepVerifier.create(Flux.just("A", "B", "C").index())
     .verifyComplete();
 ```
 
-Các assertion bên trong `assertNext` có thể dùng AssertJ hoặc thư viện assertion mà dự án đang sử dụng. Nếu không dùng AssertJ, thay bằng kiểm tra điều kiện tương đương của framework kiểm thử.
+Assertions inside `assertNext` can use AssertJ or whichever assertion library the project uses. If not using AssertJ, replace with equivalent checks from your testing framework.
 
-### Kiểm thử `zipWith` khi một nguồn ngắn hơn
+### Testing `zipWith` When One Source Is Shorter
 
 ```java
 StepVerifier.create(
@@ -331,9 +331,9 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử xác nhận chỉ có hai cặp được tạo vì nguồn quantity chỉ có hai phần tử.
+The test confirms that only two pairs are produced because the `quantity` source has only two elements.
 
-### Kiểm thử vị trí sau filter
+### Testing Positions After Filtering
 
 ```java
 StepVerifier.create(
@@ -346,30 +346,30 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Hãy bổ sung kiểm thử cho trường hợp `index()` đứng trước `filter` nếu ứng dụng cần bảo toàn vị trí gốc. Với pipeline bất đồng bộ, cũng nên kiểm tra rõ liệu đầu ra phải giữ thứ tự hay chỉ cần mang theo chỉ số nguồn.
+Add tests for the case where `index()` precedes `filter` if the application needs to preserve original positions. For asynchronous pipelines, also explicitly test whether the output must preserve order or only carry the source index along.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ chỉ số bắt đầu từ `1` | Dùng sai vị trí khi truy cập mảng hoặc đối chiếu dữ liệu. | `index()` bắt đầu từ `0`; chỉ cộng `1` ở tầng hiển thị nếu cần. |
-| Đặt `index()` sau `filter` nhưng mong giữ vị trí gốc | Phần tử còn lại được đánh số lại. | Đặt `index()` trước `filter` để giữ chỉ số nguồn. |
-| Dùng `zipWith` để join theo ID | Hai phần tử cùng vị trí có thể thuộc hai thực thể khác nhau. | Join theo khóa nghiệp vụ hoặc tra cứu bằng ID. |
-| Cho rằng `zip` chờ nguồn dài nhất | Nguồn ngắn hơn khiến không thể tạo thêm bộ ghép. | Chuẩn hóa độ dài hoặc định nghĩa chính sách cho phần thiếu. |
-| Dùng `flatMap` rồi giả định đầu ra giữ thứ tự | Inner Publisher có thể hoàn tất không theo thứ tự. | Dùng `flatMapSequential` hoặc `concatMap` khi cần giữ thứ tự. |
-| Dùng chỉ số làm định danh lâu dài | Vị trí có thể thay đổi giữa các lần subscribe hoặc khi nguồn thay đổi. | Dùng ID ổn định do nghiệp vụ hoặc nguồn dữ liệu cung cấp. |
+| Assuming indices start at `1` | Off-by-one errors when indexing arrays or matching data. | `index()` starts at `0`; add `1` only at the display layer if needed. |
+| Placing `index()` after `filter` while expecting original positions | Remaining elements are renumbered. | Place `index()` before `filter` to keep source indices. |
+| Using `zipWith` to join by ID | Two elements at the same position may belong to different entities. | Join by business key or look up by ID. |
+| Assuming `zip` waits for the longest source | Shorter source prevents forming further pairs. | Normalize lengths or define a policy for missing entries. |
+| Using `flatMap` and assuming output preserves order | Inner Publishers may complete out of order. | Use `flatMapSequential` or `concatMap` when ordering must be preserved. |
+| Using index as a durable identifier | Position can change across subscriptions or when the source changes. | Use a stable ID provided by business logic or the data source. |
 
-## 11. Checklist lựa chọn toán tử
+## 11. Operator Selection Checklist
 
-Trước khi đưa thông tin vị trí hoặc kết hợp nhiều nguồn vào pipeline, hãy kiểm tra:
+Before introducing positional information or combining multiple sources into a pipeline, check:
 
-- Chỉ số cần biểu diễn vị trí ban đầu hay vị trí sau khi lọc?
-- Vị trí bắt đầu từ `0` hay cần chuyển sang số thứ tự hiển thị từ `1`?
-- Hai nguồn có cùng thứ tự và cùng số phần tử không?
-- Nếu một nguồn empty, error, never hoặc ngắn hơn, kết quả mong muốn là gì?
-- Việc xử lý bất đồng bộ có làm thay đổi thứ tự đầu ra không?
-- Vị trí chỉ dùng trong một lần subscribe hay cần định danh bền vững?
-- Bộ đệm và prefetch có phù hợp khi tốc độ các nguồn khác nhau không?
-- Đã kiểm thử các trường hợp lọc, ghép cặp, nguồn ngắn và thứ tự chưa?
+- Should the index represent the original position or the position after filtering?
+- Should the position be zero-based or converted to a 1-based display number?
+- Do the two sources have the same ordering and the same number of elements?
+- If one source is empty, errors, never emits, or is shorter, what is the expected result?
+- Will asynchronous processing alter the output order?
+- Is the position only used within a single subscription, or is a durable identifier needed?
+- Are buffer sizes and prefetch suitable when sources run at different speeds?
+- Have filtering, pairing, shorter-source, and ordering cases been tested?
 
-Khi hiểu đúng `index()` và `zipWith`, bạn có thể bổ sung vị trí cho từng phần tử, kết hợp dữ liệu theo thứ tự có chủ đích và giữ được khả năng truy vết trong pipeline `Flux`. Điều quan trọng là luôn gắn ý nghĩa nghiệp vụ rõ ràng cho vị trí, đồng thời kiểm soát độ dài, tốc độ và thứ tự của các nguồn tham gia kết hợp.
+When you understand `index()` and `zipWith` accurately, you can attach positions to individual elements, combine data in intentional order, and maintain traceability in `Flux` pipelines. The key is always giving positions clear business meaning while controlling the length, speed, and ordering of the sources involved in the combination.

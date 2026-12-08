@@ -1,1072 +1,1070 @@
-# Biến Daily Scrum thành báo cáo cho người quản lý
+# Turning the Daily Scrum into a Status Report for Managers
 
-## 1. Một Daily Scrum tưởng như đúng quy trình nhưng không giúp nhóm tiến lên
+## 1. A Daily Scrum That Looks by-the-Book Yet Fails to Move the Team Forward
 
-08:45 sáng, Scrum Team phát triển nền tảng học trực tuyến bắt đầu cuộc họp 15 phút. Mười người đứng trước bảng công việc. Scrum Master lần lượt gọi tên:
+At 08:45 AM, a Scrum Team building an online learning platform starts its 15-minute meeting. Ten people stand in front of the work board. The Scrum Master calls each person in turn:
 
-> “Hôm qua em làm gì? Hôm nay làm gì? Có khó khăn gì không?”
+> “What did you do yesterday? What will you do today? Do you have any blockers?”
 
-Một Developer đáp: “Hôm qua em sửa API, hôm nay tiếp tục sửa”. Một tester đáp: “Em viết test, không có blocker”. Product Owner nghe, người quản lý ghi số lượng task hoàn thành. Khi đến lượt cuối, mọi người đã hết thời gian. Không ai nhắc đến **Sprint Goal**, dù lỗi cấp quyền trong API đang khiến tính năng “Tiếp tục học” không thể đạt Definition of Done. Hai pull request chờ review từ hôm trước vẫn chưa có người nhận. Cuộc họp kết thúc với câu: “Cảm ơn, cố gắng hoàn thành đúng hạn”.
+One Developer replies: “Yesterday I fixed the API, today I’ll keep fixing it.” A tester replies: “I wrote tests, no blockers.” The Product Owner listens, and the manager logs closed task counts. By the final turn, time runs out. Nobody mentioned the **Sprint Goal**, even though an authorization bug in the API prevents the “Resume Learning” feature from meeting the Definition of Done. Two pull requests awaiting review since yesterday still have no reviewer. The meeting wraps up with: “Thanks, try to finish on time.”
 
-Đến cuối Sprint, nhóm không tạo được Increment có thể dùng, nhưng Daily Scrum nào cũng diễn ra đúng giờ và có đủ ba câu trả lời.
+At Sprint end, the team produces no usable Increment, even though every Daily Scrum ran on schedule with all three answers given.
 
-Đây là sai lầm phổ biến: **biến Daily Scrum thành phiên báo cáo tiến độ cá nhân cho Scrum Master, Product Owner hoặc người quản lý**, thay vì dùng nó để **Developers tự kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog**. Vấn đề không phải mọi câu hỏi cập nhật trạng thái đều sai; vấn đề là **mục đích cuộc họp đã bị thay thế**.
+This is a widespread mistake: **turning the Daily Scrum into an individual progress report for the Scrum Master, Product Owner, or manager**, instead of using it for **Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog**. The problem is not that every status question is wrong; the problem is that **the meeting’s purpose has been replaced**.
 
-Trong module **AGILE_DEVELOPMENT**, Daily Scrum hỗ trợ tính minh bạch, kiểm tra–thích ứng và giao sản phẩm tăng dần qua phản hồi sớm. Nếu chỉ tạo báo cáo, nhóm có thể có nhiều dữ liệu về hoạt động cá nhân nhưng thiếu **quyết định chung để đưa một Increment đạt DoD tới người dùng**.
+In the **AGILE_DEVELOPMENT** module, the Daily Scrum supports transparency, inspection-adaptation, and incremental delivery via early feedback. When reduced to reporting, a team accumulates data on individual activity while missing **shared decisions to deliver a DoD-compliant Increment to users**.
 
-> **Thông điệp chính:** Daily Scrum thành công không phải khi ai cũng đã “báo cáo xong”, mà khi Developers hiểu rõ **Sprint Goal đang ở đâu, điều gì cản trở và kế hoạch hành động nào cần thay đổi ngay**.
+> **Key message:** A Daily Scrum succeeds not when everyone has “finished reporting,” but when Developers clearly understand **where the Sprint Goal stands, what threatens it, and what in the action plan must change immediately**.
 
-## 2. Daily Scrum theo Scrum Guide có mục đích gì?
+## 2. What Is the Daily Scrum’s Purpose According to the Scrum Guide?
 
-Theo Scrum Guide 2020, **Daily Scrum** là sự kiện dành cho **Developers của Scrum Team**, được tổ chức mỗi ngày làm việc của Sprint, **timebox 15 phút**, ở cùng một thời điểm và địa điểm nhằm giảm độ phức tạp trong điều phối.
+According to the 2020 Scrum Guide, the **Daily Scrum** is an event for the **Developers of the Scrum Team**, held every working day of the Sprint, **timeboxed to 15 minutes**, at the same time and place to reduce complexity in coordination.
 
-Mục đích của nó là:
+Its purpose is to:
 
-- **Kiểm tra tiến triển hướng tới Sprint Goal**.
-- **Thích ứng Sprint Backlog khi cần**, điều chỉnh công việc dự kiến tiếp theo.
-- Tạo ra một **kế hoạch hành động có thể thực hiện cho ngày làm việc tiếp theo**.
+- **Inspect progress toward the Sprint Goal**.
+- **Adapt the Sprint Backlog as necessary**, adjusting upcoming planned work.
+- Produce an **actionable plan for the next day of work**.
 
-Developers có thể chọn **cấu trúc và kỹ thuật bất kỳ** cho Daily Scrum, miễn tập trung vào tiến triển tới Sprint Goal và tạo ra kế hoạch có thể hành động. Scrum Guide không yêu cầu mọi người phải đứng, nói ba câu cố định, lần lượt điểm danh hay báo cáo cho một người điều phối.
+Developers may select **whatever structure and techniques** they want for the Daily Scrum, provided it focuses on progress toward the Sprint Goal and yields an actionable plan. The Scrum Guide does not require standing up, answering three fixed questions, taking roll call in turn, or reporting to a facilitator.
 
-### Bốn điểm dễ bị hiểu sai
+### Four Easy-to-Misunderstand Points
 
-| Nhận định | Đánh giá | Giải thích |
+| Statement | Assessment | Explanation |
 | --- | --- | --- |
-| “Daily Scrum là cuộc họp báo cáo hằng ngày cho Scrum Master” | **Sai** | Developers dùng sự kiện để kiểm tra và thích ứng kế hoạch, không phải để gửi báo cáo lên Scrum Master |
-| “Ba câu hỏi hôm qua–hôm nay–blocker là bắt buộc” | **Sai** | Đó là một kỹ thuật có thể dùng, không phải cấu trúc bắt buộc của Scrum Guide 2020 |
-| “Daily Scrum phải kéo dài đúng 15 phút” | **Không chính xác** | 15 phút là **timebox tối đa**, không phải thời lượng tối thiểu |
-| “Trong Daily Scrum phải giải quyết xong mọi vấn đề kỹ thuật” | **Sai** | Có thể xác định vấn đề và người phối hợp, rồi trao đổi chuyên sâu ngay sau đó |
-| “Sprint Backlog không được thay đổi trong Sprint” | **Sai** | Developers thích ứng Sprint Backlog khi học được điều mới, cùng bảo vệ Sprint Goal và trao đổi với PO nếu phạm vi cần thương lượng |
-| “Daily Scrum là thời điểm duy nhất Developers được điều chỉnh kế hoạch” | **Sai** | Developers có thể gặp và điều chỉnh kế hoạch bất cứ lúc nào trong Sprint |
-| “Có quản lý ngồi nghe thì tự động không còn là Daily Scrum” | **Quá đơn giản** | Cần xem người tham gia có làm lệch mục đích, áp đặt báo cáo hoặc cản quyền tự quản hay không |
+| “Daily Scrum is a daily report meeting for the Scrum Master” | **False** | Developers use the event to inspect and adapt their plan, not to report upward to the Scrum Master |
+| “The three questions yesterday–today–blockers are mandatory” | **False** | That is an optional technique, not a mandatory structure in the 2020 Scrum Guide |
+| “Daily Scrum must last exactly 15 minutes” | **Inaccurate** | 15 minutes is a **maximum timebox**, not a minimum duration |
+| “Every technical issue must be solved inside Daily Scrum” | **False** | Issues and collaborators can be identified, then discussed in depth immediately afterward |
+| “The Sprint Backlog cannot change during a Sprint” | **False** | Developers adapt the Sprint Backlog as they learn, protecting the Sprint Goal and negotiating scope with the PO if needed |
+| “Daily Scrum is the only moment Developers may adjust plans” | **False** | Developers can meet and adapt plans anytime during the Sprint |
+| “If a manager listens in, it automatically stops being a Daily Scrum” | **Oversimplified** | Check whether attendees distort the purpose, impose reporting, or hinder self-management |
 
-### Ai thực sự tham gia?
+### Who Actually Participates?
 
-Daily Scrum là sự kiện cho **Developers**. Nếu Product Owner hoặc Scrum Master đang tích cực làm các công việc trong Sprint Backlog thì họ **tham gia như Developers**. Nếu họ không làm công việc ấy, họ không phải người nhận báo cáo mặc định, cũng không có lý do dùng Daily Scrum để giao task hoặc đánh giá từng người.
+The Daily Scrum is an event for **Developers**. If the Product Owner or Scrum Master is actively working on items in the Sprint Backlog, they **participate as Developers**. If they are not doing that work, they are not default report recipients, nor should they use the Daily Scrum to assign tasks or evaluate individuals.
 
-Tổ chức có thể có quy định hợp lý về người quan sát, phối hợp hoặc cập nhật tình hình, nhưng những quy định đó **không nên biến sự kiện thành cuộc họp kiểm soát công việc cá nhân**. Scrum Master hỗ trợ hiểu và thực hành Scrum đúng; trách nhiệm tiến hành Daily Scrum thuộc Developers.
+An organization may have reasonable norms for observers, coordination, or updates, yet those norms **must not turn the event into an individual-oversight meeting**. The Scrum Master supports understanding and practicing Scrum well; accountability for running the Daily Scrum belongs to the Developers.
 
-### Kết quả thực chất cần thấy
+### Concrete Outcomes to Look For
 
-Sau 15 phút hoặc ít hơn, Developers nên nắm được:
+After 15 minutes or less, Developers should know:
 
-1. **Sprint Goal còn đạt được không và bằng chứng là gì?**
-2. **Việc nào quan trọng nhất để tiến tới mục tiêu**, không chỉ việc của từng người?
-3. **Điều gì cần đổi ngay trong kế hoạch**: thứ tự, phối hợp, review, test, giúp tháo blocker?
-4. **Ai sẽ làm gì tiếp theo cùng ai**, đặc biệt với những việc không thể hoàn thành bằng một người?
+1. **Is the Sprint Goal still achievable, and what is the evidence?**
+2. **Which work matters most to advance the goal**, not merely one’s own tasks?
+3. **What needs changing immediately in the plan**: order, pairing, reviews, testing, unblocking?
+4. **Who will do what next with whom**, especially for work one person cannot finish alone?
 
-Không cần một biên bản dài nếu kế hoạch và bảng công việc đã minh bạch.
+No lengthy minutes are needed if the plan and board are already transparent.
 
-## 3. Phân biệt Daily Scrum với cuộc họp trạng thái
+## 3. Distinguishing Daily Scrum from a Status Meeting
 
-Một cuộc họp trạng thái có thể hợp lệ cho một mục đích quản trị riêng. Sai lầm xảy ra khi nó **chiếm chỗ của Daily Scrum**, khiến Developers không còn không gian kiểm tra–thích ứng.
+A status meeting can be valid for a separate governance purpose. The mistake occurs when it **replaces the Daily Scrum**, leaving Developers with no space to inspect and adapt.
 
-| Tiêu chí | Daily Scrum phục vụ Developers | Cuộc họp status/reporting |
+| Criterion | Daily Scrum Serving Developers | Status / Reporting Meeting |
 | --- | --- | --- |
-| **Câu hỏi trung tâm** | Cần điều chỉnh gì để đạt Sprint Goal? | Ai đã làm gì, tiến độ cá nhân ra sao? |
-| **Người hưởng lợi chính** | Developers đang tạo Increment | Người quản lý/người yêu cầu báo cáo |
-| **Đối tượng kiểm tra** | Mục tiêu chung, Sprint Backlog, chất lượng, phụ thuộc | Danh sách hoạt động và mức hoàn thành của từng cá nhân |
-| **Cách nói** | “PR quyền học đang chặn hai PBI; ai giúp review/test?” | “Em đã hoàn thành ba task; đang làm task thứ tư” |
-| **Quyền ra quyết định** | Developers tự phối hợp và thích ứng kế hoạch | Người nghe có thể phân công, phê duyệt, chấm tiến độ |
-| **Dữ liệu cần nhìn** | Sprint Goal, board, work item age, DoD, blockers | Báo cáo nhân sự, deadline, số task |
-| **Đầu ra** | Kế hoạch có thể hành động cho ngày tới | Bản cập nhật tình hình |
-| **Rủi ro khi dùng sai** | Nếu không tập trung thì mất tính thực nghiệm | Nếu chiếm Daily Scrum thì tạo micromanagement |
+| **Central question** | What must we adjust to meet the Sprint Goal? | Who did what, and what is individual progress? |
+| **Primary beneficiaries** | Developers building the Increment | Managers / report requesters |
+| **Object inspected** | Shared goal, Sprint Backlog, quality, dependencies | Individual activity lists and completion rates |
+| **How people speak** | “Access PR is blocking two PBIs; who can help review/test?” | “I finished three tasks; I’m working on the fourth” |
+| **Decision authority** | Developers self-coordinate and adapt the plan | Listeners assign work, approve, or grade progress |
+| **Data viewed** | Sprint Goal, board, work item age, DoD, blockers | Staffing reports, deadlines, task counts |
+| **Output** | Actionable plan for the coming day | Situation update |
+| **Risk if misused** | Loses empiricism if unfocused | Creates micromanagement if overtaking Daily Scrum |
 
-### Ví dụ cùng một sự kiện, hai cách diễn đạt
+### Same Situation, Two Ways to Express It
 
-**Cách báo cáo cá nhân:**
+**Individual-reporting style:**
 
-> “Hôm qua em viết hai unit tests. Hôm nay em sửa controller. Em không có blocker”.
+> “Yesterday I wrote two unit tests. Today I’ll fix the controller. No blockers.”
 
-**Cách hướng tới Sprint Goal:**
+**Sprint Goal–oriented style:**
 
-> “Mục tiêu Sprint yêu cầu học viên PENDING không mở được bài. API authorization chưa có test tích hợp, nên story chưa thể Done. Hôm nay em và một bạn tester sẽ tái hiện request trực tiếp; cần một Developer review policy trước khi merge”.
+> “The Sprint Goal requires PENDING learners not to open lessons. The authorization API lacks integration tests, so the story isn’t Done. Today a tester and I will reproduce the direct request; we need a Developer to review the policy before merging.”
 
-Phiên bản thứ hai **kết nối công việc với kết quả và nhu cầu phối hợp**. Nó không đòi hỏi mọi người phải nói nhiều hơn; nó cho thấy **hệ quả với kế hoạch chung**.
+The second version **links work to outcomes and coordination needs**. It does not demand more talking; it reveals **consequences for the shared plan**.
 
-### Báo cáo không phải xấu, nhưng phải đúng nơi
+### Reporting Is Not Bad, Just Put It in the Right Place
 
-Người quản lý có thể cần thông tin về ngân sách, ngày phát hành, phụ thuộc và rủi ro. Những thông tin đó nên đến từ **Sprint Backlog minh bạch, Increment, Sprint Review, báo cáo rủi ro và các cuộc trao đổi phù hợp**. Không nên buộc mỗi Developer **đọc lại lịch sử task** trước toàn nhóm để một người bên ngoài cập nhật spreadsheet.
+Managers may need budget, release date, dependency, and risk information. Those should come from a **transparent Sprint Backlog, Increments, Sprint Review, risk updates, and suitable discussions**. Never force every Developer to **recite task histories** in front of the group so an outsider can update a spreadsheet.
 
-## 4. Vì sao “ba câu hỏi” dễ biến thành điểm danh?
+## 4. Why Do “Three Questions” Easily Degenerate into Roll Call?
 
-Cách hỏi:
+Asking:
 
-1. Hôm qua tôi làm gì?
-2. Hôm nay tôi làm gì?
-3. Tôi có trở ngại gì?
+1. What did I do yesterday?
+2. What will I do today?
+3. Do I have any impediments?
 
-có thể hữu ích nếu được dùng để **kết nối công việc với Sprint Goal và điều chỉnh kế hoạch**. Nhưng trong nhiều nhóm, nó trở thành **bộ câu hỏi hành chính**: từng người kể việc, các thành viên khác chờ đến lượt, không có quyết định chung.
+can work when used to **connect work to the Sprint Goal and adapt plans**. Yet in many teams, it becomes an **administrative script**: each person recites tasks, others wait their turn, and no joint decision emerges.
 
-### Bốn tín hiệu câu hỏi đã lệch mục đích
+### Four Signals the Questions Have Drifted Off-Purpose
 
-- Mọi người **nhìn người quản lý** khi trả lời, thay vì trao đổi với đồng đội.
-- Sau mỗi lượt, người điều phối chỉ nói “OK, người tiếp theo”, dù vừa xuất hiện một blocker quan trọng.
-- Những nhiệm vụ đang chờ review hoặc test **không có người tiếp sức**, vì ai cũng chỉ nói về task mình sở hữu.
-- Cuộc họp kết thúc khi **đã điểm danh đủ người**, không phải khi đã thống nhất việc cần đổi để đạt Sprint Goal.
+- People **look at the manager** while answering instead of talking to teammates.
+- After each turn, a facilitator merely says “OK, next,” even when a major blocker surfaced.
+- Items awaiting review or testing **get no handoff support** because everyone discusses only their own task.
+- The meeting ends when **everyone has spoken**, not when adjustments toward the Sprint Goal are agreed.
 
-### Ba câu hỏi là công cụ, không phải tội lỗi
+### The Three Questions Are a Tool, Not a Sin
 
-Không cần cấm hẳn cách hỏi này. Một nhóm mới có thể dùng nó để làm quen với việc nói rõ blocker. Điều cần bổ sung là:
+There is no need to ban the format outright. A newer team might use it to practice surfacing blockers. What must be added is:
 
-> “Những thông tin vừa nghe **có ảnh hưởng gì tới Sprint Goal**? Chúng ta có cần **đổi kế hoạch hôm nay** không?”
+> “How does what we just heard **affect the Sprint Goal**? Do we need to **change today’s plan**?”
 
-Nếu câu hỏi sau cùng không được hỏi, Daily Scrum có thể chỉ còn là **những bài độc thoại nối tiếp**.
+If that closing question goes unasked, the Daily Scrum often remains **consecutive monologues**.
 
-### Khi “không có blocker” không có nghĩa là dòng công việc trôi chảy
+### When “No Blockers” Does Not Mean Work Is Flowing
 
-Một Developer có thể không bị chặn trên phần việc của mình, nhưng PBI chung đang chờ review của họ. Người ấy nói “không có blocker” vẫn có thể đúng ở cấp cá nhân, trong khi **Sprint Goal đang bị chặn ở cấp luồng**.
+A Developer may have no blocker on their own coding task while a shared PBI waits for their review. Saying “no blockers” can be individually true even while **the Sprint Goal is blocked at the flow level**.
 
-Hãy xem việc đang chờ, việc gần Done và phụ thuộc liên nhóm, không chỉ cảm nhận chủ quan của từng người.
+Watch waiting items, near-Done items, and cross-team dependencies—not merely each individual’s subjective feeling.
 
-## 5. Những nguyên nhân tổ chức khiến Daily Scrum thành họp báo cáo
+## 5. Organizational Causes Turning Daily Scrum Into Status Reporting
 
-Sai lệch hiếm khi chỉ đến từ “Scrum Master hỏi sai câu”. Nhiều khi nó phản ánh **cơ chế quản lý, văn hóa và thiếu minh bạch của hệ thống**.
+Drift rarely comes solely from “the Scrum Master asking the wrong questions.” Often it reflects **management mechanisms, culture, and missing system transparency**.
 
-| Nguyên nhân có thể | Biểu hiện | Cách xác minh |
+| Potential Cause | Symptom | How to Verify |
 | --- | --- | --- |
-| **Không có Sprint Goal thực chất** | Buổi họp chỉ còn danh sách task riêng | Xem Sprint Goal có mô tả giá trị và được dùng để ra quyết định không |
-| **Lãnh đạo cần báo cáo theo người** | Từng thành viên phải đọc task để được đánh giá | Kiểm tra chính sách đánh giá, biểu mẫu và quyền quản lý |
-| **Board không phản ánh thực tế** | Người quản lý phải hỏi miệng vì trạng thái cũ | Đối chiếu ticket với PR, CI, blocker và DoD |
-| **Scrum Master bị hiểu là project manager** | SM giao việc và hỏi “đã xong chưa?” | Xem accountability và cách phân quyền trong Scrum Team |
-| **Không có an toàn tâm lý** | Người làm ngại báo sai sót, luôn nói “đang đúng kế hoạch” | Phỏng vấn, quan sát phản ứng khi có cảnh báo |
-| **Nhiều WIP và việc cá nhân hóa** | Ai cũng bận nhưng PBI không về Done | Xem WIP, aging, review/test queues |
-| **Thiếu quyền tự quản** | Developers không được đổi thứ tự hoặc phân công | Xác định ai thực sự quyết định cách đạt Sprint Goal |
-| **Phụ thuộc ngoài nhóm** | Người làm chỉ báo “đang chờ” mỗi ngày | Xem owner, thời gian chờ và kênh escalation |
-| **Lịch họp phục vụ sếp hơn nhóm** | Daily Scrum dời giờ theo lịch quản lý | Hỏi ai sử dụng đầu ra và ai có quyền thay đổi lịch |
+| **No substantive Sprint Goal** | Meeting shrinks to separate task lists | Check if Sprint Goal states value and guides decisions |
+| **Leadership demands per-person reports** | Members recite tasks for evaluation | Inspect appraisal policies, forms, and management authority |
+| **Board lags reality** | Manager asks verbally due to stale statuses | Compare tickets against PRs, CI, blockers, and DoD |
+| **Scrum Master treated as project manager** | SM assigns work and asks “is it done yet?” | Review accountabilities and decision rights in Scrum Team |
+| **Low psychological safety** | Workers fear reporting flaws, always claim “on track” | Interview, observe reactions when warnings arise |
+| **High WIP and individualized tasks** | Everyone busy while PBIs miss Done | Inspect WIP, aging, review/test queues |
+| **Lack of self-management authority** | Developers cannot reorder or reassign | Check who actually decides how to meet the Sprint Goal |
+| **External dependencies** | Members only report “still waiting” daily | Check owners, wait duration, escalation paths |
+| **Schedule serves boss over team** | Daily Scrum shifts around manager calendar | Ask who uses the output and who can reschedule |
 
-### Chẩn đoán trước khi sửa nghi thức
+### Diagnose Before Fixing the Ritual
 
-Nếu quản lý yêu cầu báo cáo vì dashboard hiện tại không đáng tin, việc chỉ tuyên bố “quản lý không được dự” có thể khiến **thiếu minh bạch và mất niềm tin**. Giải pháp có thể gồm:
+If managers demand verbal reports because current dashboards are untrustworthy, simply declaring “managers are banned” can breed **opacity and distrust**. Solutions may include:
 
-- Cập nhật board ngay khi trạng thái công việc thay đổi.
-- Định nghĩa rõ trạng thái Review, Test, Done và availability.
-- Có kênh trao đổi về rủi ro phù hợp với nhu cầu quản trị.
-- Huấn luyện phân biệt trách nhiệm của Product Owner, Developers và Scrum Master.
-- Trao quyền để Developers **thực sự điều chỉnh kế hoạch**, không chỉ trao quyền nói.
+- Updating the board immediately as work status truly changes.
+- Defining Review, Test, Done, and availability clearly.
+- Providing risk communication channels suited to governance needs.
+- Coaching to distinguish Product Owner, Developer, and Scrum Master accountabilities.
+- Empowering Developers to **actually adapt plans**, not merely speak.
 
-### Không đổ lỗi cho người ít phát biểu
+### Do Not Blame Quiet Members
 
-Nếu một tester từ xa không dám nhắc lỗi quyền khi quản lý đang nghe, không nên kết luận họ “không chịu phát biểu”. Cần xem **điều gì xảy ra sau lần trước họ báo lỗi** và họ có con đường nêu vấn đề an toàn hay không.
+If a remote tester hesitates to mention an authorization bug while a manager listens, do not conclude they “won’t speak up.” Check **what happened last time they reported a bug** and whether they have a safe channel to raise issues.
 
-## 6. Hậu quả đối với dòng giá trị và khả năng thích ứng
+## 6. Consequences for Value Flow and Adaptability
 
-Một Daily Scrum biến thành báo cáo có thể tạo ra **cảm giác kiểm soát** mà không cải thiện việc giao Increment.
+A Daily Scrum turned into reporting creates an **illusion of control** without improving Increment delivery.
 
-### 6.1. Chậm nhận biết lệch Sprint Goal
+### 6.1. Late Awareness of Sprint Goal Drift
 
-Mọi người báo “task của tôi đúng tiến độ”, trong khi một điều kiện chấp nhận quan trọng chưa có cách kiểm thử. Lệch mục tiêu được phát hiện quá muộn, khiến Sprint Review mới là lúc cả nhóm biết Increment chưa dùng được.
+Everyone reports “my task is on schedule,” while a critical acceptance condition lacks any way to test. Goal drift surfaces too late, leaving Sprint Review as the moment everyone discovers the Increment is unusable.
 
-### 6.2. Tối ưu công việc cá nhân, không tối ưu kết quả chung
+### 6.2. Optimizing Individual Work Over Shared Outcomes
 
-Một Developer mở thêm PBI vì “xong task của mình” dù hàng đợi review đầy. WIP tăng, thời gian chờ kéo dài, nhưng báo cáo hoạt động cá nhân vẫn đẹp.
+A Developer opens another PBI because “my task is done” even while the review queue overflows. WIP climbs, wait times stretch, yet individual activity logs look spotless.
 
-### 6.3. Blocker biến thành thông tin thụ động
+### 6.3. Blockers Become Passive Status Notes
 
-“Em đang chờ đội Identity” được lặp lại năm ngày liên tiếp. Nếu không ai quyết định **người liên hệ, thời điểm escalation, phương án tạm thời an toàn**, Daily Scrum chỉ ghi nhận việc chờ.
+“I’m waiting on the Identity team” repeats for five straight days. Without deciding **who contacts whom, escalation timing, or safe interim steps**, Daily Scrum merely logs waiting.
 
-### 6.4. Giảm an toàn tâm lý
+### 6.4. Eroding Psychological Safety
 
-Khi người quản lý dùng lời báo cáo để phê bình công khai hoặc đánh giá năng suất, thành viên có thể tránh nói:
+When managers use daily remarks for public criticism or productivity scoring, members avoid saying:
 
-- “Tôi không hiểu quy tắc PENDING/ACTIVE”.
-- “Tôi tạo ra lỗi rồi, cần người giúp xác minh”.
-- “Sprint Goal đang có rủi ro”.
-- “Kế hoạch ban đầu không còn phù hợp”.
+- “I don’t understand the PENDING/ACTIVE rule.”
+- “I introduced a bug and need help verifying.”
+- “The Sprint Goal is at risk.”
+- “Our original plan no longer fits.”
 
-Thiếu tín hiệu thật khiến Scrum mất khả năng **inspection và adaptation**.
+Without honest signals, Scrum loses **inspection and adaptation**.
 
-### 6.5. Chất lượng bị đẩy về cuối
+### 6.5. Quality Pushed to the End
 
-Nhóm kể nhiều task “code complete” nhưng không ưu tiên integration tests, DoD và review. Báo cáo phần trăm hoàn thành **che đi** khoảng cách từ code tới Increment có thể dùng.
+Teams cite many “code complete” tasks while neglecting integration tests, DoD, and reviews. Percentage-complete reports **mask** the gap from code to usable Increment.
 
-### 6.6. Phản hồi đến muộn, rework tăng
+### 6.6. Late Feedback, Rising Rework
 
-Sai giả định nghiệp vụ hoặc contract API không được đưa ra để phối hợp sớm. Nhóm phát hiện ở cuối Sprint hoặc sau release, phải quay lại sửa những phần đã tưởng hoàn thành.
+Faulty business assumptions or API contracts are not raised early for alignment. Discovered late in the Sprint or post-release, the team must rework supposedly finished parts.
 
-**Lưu ý:** Daily Scrum tốt không đảm bảo tự nó sẽ giảm lead time hay lỗi. Nó là **một cơ chế điều phối** cần kết hợp Product Backlog rõ, kỹ thuật chất lượng, quyền quyết định và phản hồi người dùng.
+**Note:** A good Daily Scrum does not single-handedly cut lead time or defects. It is **one coordination mechanism** needing a clear Product Backlog, sound engineering, decision rights, and user feedback.
 
-## 7. Tín hiệu quan sát trong một Daily Scrum thật
+## 7. Observable Signals in a Real Daily Scrum
 
-Đừng chỉ hỏi “nhóm có đang dùng ba câu hỏi không?”. Hãy quan sát **người nào đang nhận thông tin và cuộc họp tạo ra quyết định gì**.
+Do not merely ask “are they using the three questions?” Observe **who receives information and what decisions the meeting produces**.
 
-| Tín hiệu | Daily Scrum bị kéo thành báo cáo | Daily Scrum đang phục vụ tự quản |
+| Signal | Daily Scrum Pulled Toward Reporting | Daily Scrum Serving Self-Management |
 | --- | --- | --- |
-| **Hướng nhìn** | Mọi người nhìn một người điều hành | Trao đổi với các Developers cần phối hợp |
-| **Điểm bắt đầu** | “Đến lượt bạn A báo cáo” | “Sprint Goal đang ở trạng thái nào?” |
-| **Đối tượng chú ý** | Task cá nhân và thời gian đã dùng | PBI, blocker, review/test, rủi ro đối với Done |
-| **Cách nói về khó khăn** | “Em bị chặn, chờ chỉ đạo” | “Cần ai giúp và khi nào quyết định?” |
-| **Kết thúc** | “Đã đủ người báo cáo” | “Kế hoạch hôm nay đã được điều chỉnh” |
-| **Board** | Chỉ là ảnh nền hoặc công cụ quản lý người | Thể hiện công việc thực, WIP, age và phụ thuộc |
-| **DoD** | Không xuất hiện trong thảo luận | Cản trở chất lượng được nhận diện và xử lý |
-| **Hành vi của SM/PO** | Chấm điểm, giao task, đòi báo cáo | Hỗ trợ minh bạch, tháo trở ngại trong đúng phạm vi |
+| **Eye contact / focus** | Everyone faces one moderator | Developers speak to teammates they coordinate with |
+| **Opening line** | “Your turn to report, A” | “Where does the Sprint Goal stand?” |
+| **Attention target** | Individual tasks and hours spent | PBIs, blockers, review/test, risks to Done |
+| **How issues are framed** | “I’m blocked, awaiting orders” | “Who can help and when do we decide?” |
+| **Ending** | “Everyone has reported” | “Today’s plan has been adapted” |
+| **Board** | Wallpaper or people-tracking tool | Shows real work, WIP, age, and dependencies |
+| **DoD** | Absent from discussion | Quality obstacles identified and handled |
+| **SM/PO behavior** | Grading, assigning tasks, demanding reports | Supporting transparency, clearing impediments within scope |
 
-### Một câu kiểm tra ngắn sau cuộc họp
+### One Quick Post-Meeting Check
 
-Hỏi một Developer:
+Ask a Developer:
 
-> “Sau Daily Scrum, điều gì trong kế hoạch tiến tới Sprint Goal đã thay đổi so với trước buổi họp?”
+> “After Daily Scrum, what changed in our plan toward the Sprint Goal compared to before the meeting?”
 
-Không bắt buộc mọi ngày phải đổi thứ tự task lớn. Đôi khi kế hoạch vẫn phù hợp. Nhưng nếu nhiều ngày liên tiếp **không ai biết kế hoạch chung là gì**, cần xem lại chất lượng cuộc họp.
+Large task reordering is unnecessary every single day; sometimes the current plan still holds. Yet if for consecutive days **nobody knows what the shared plan is**, re-examine meeting quality.
 
-### Không dùng checklist để xếp hạng người
+### Do Not Use Checklists to Rank People
 
-Những tín hiệu này là căn cứ để cải tiến **cơ chế cộng tác**, không phải cơ sở chấm “Developer A đạt 8/10 điểm Daily Scrum”.
+These signals inform improving **collaboration mechanisms**, never scoring “Developer A scored 8/10 at Daily Scrum.”
 
-## 8. Phân biệt minh bạch hợp lệ với quản lý vi mô
+## 8. Separating Legitimate Transparency from Micromanagement
 
-Người quản lý không sai khi cần biết sản phẩm có đang đúng cam kết, có rủi ro hay chi phí đang vượt mức. Tình huống trở thành sai lầm khi **lấy Daily Scrum làm kênh thu báo cáo nhân sự**, khiến Developers không còn không gian ra quyết định.
+Managers are not wrong to ask whether products meet commitments, face risks, or exceed budgets. The mistake is **using the Daily Scrum as a personal status feed**, stripping Developers of space to make decisions.
 
-### Những thông tin stakeholder có thể cần
+### Information Stakeholders Legitimately Need
 
-- Sprint Goal và rủi ro có đạt được không.
-- Increment nào đã thực sự đạt DoD và có thể dùng.
-- Product Backlog thay đổi vì phản hồi nào.
-- Có phụ thuộc, quyết định vượt quyền hoặc rủi ro phát hành nào cần hỗ trợ.
-- Có guardrail bảo mật, dữ liệu, ngân sách hoặc chất lượng đang bị đe dọa không.
-- Dự báo có điều kiện về thời điểm giao giá trị.
+- Sprint Goal status and risks to achieving it.
+- Which Increments truly meet DoD and are usable.
+- How feedback reshaped the Product Backlog.
+- Dependencies, out-of-scope decisions, or release risks needing support.
+- Any threatened security, data, budget, or quality guardrails.
+- Conditional forecasts on when value will land.
 
-### Nên lấy thông tin từ đâu?
+### Where Should That Information Come From?
 
-| Nhu cầu | Kênh có thể phù hợp | Vì sao |
+| Need | Suitable Channel | Why |
 | --- | --- | --- |
-| Theo dõi Sprint Goal | Sprint Backlog/board, trao đổi với Scrum Team | Thấy kế hoạch và tiến triển chung |
-| Xem Increment và điều chỉnh hướng sản phẩm | Sprint Review, Product Backlog | Kiểm tra kết quả và nhận phản hồi |
-| Rủi ro cần quyết định ngay | Kênh escalation/incident và người có thẩm quyền | Không chờ đến Daily Scrum hay Sprint Review |
-| Phụ thuộc liên nhóm kéo dài | Dependency/decision log, trao đổi giữa người có quyền xử lý | Có owner và mốc chốt |
-| Năng lực, chi phí và thời hạn | Dự báo và báo cáo quản trị có ngữ cảnh | Không nhầm số task cá nhân với giá trị |
-| Hiệu quả cách làm | Sprint Retrospective, flow/quality metrics | Tập trung cải tiến hệ thống |
+| Tracking Sprint Goal | Sprint Backlog/board, dialogue with Scrum Team | Shows shared plan and progress |
+| Inspecting Increments & product direction | Sprint Review, Product Backlog | Inspects results and gathers feedback |
+| Risks needing immediate decisions | Incident/escalation paths and authorized owners | Doesn’t wait for Daily Scrum or Sprint Review |
+| Persistent cross-team dependencies | Dependency/decision logs, owner-to-owner alignment | Establishes owners and decision dates |
+| Capacity, cost, and timelines | Contextual forecasts and governance reporting | Avoids equating task count with value |
+| Effectiveness of ways of working | Sprint Retrospective, flow/quality metrics | Focuses on systemic improvement |
 
-### Có thể báo cáo riêng mà không tạo thêm gánh nặng lớn
+### Separate Reporting Without Heavy Overhead
 
-Một dashboard đủ tin cậy hoặc bản tóm tắt rủi ro ngắn đôi khi thay được nhiều cuộc họp điểm danh. Nhưng **không nên tạo bộ giấy tờ song song** bắt Developers cập nhật cùng một dữ liệu ở ba nơi.
+A reliable dashboard or concise risk summary often replaces multiple roll-call meetings. Yet **never create parallel paperwork** forcing Developers to re-enter identical data across three tools.
 
-### Nếu có yêu cầu quản trị bắt buộc
+### When Mandatory Governance Reports Exist
 
-Một số tổ chức cần báo cáo theo hợp đồng, bảo mật hoặc nghĩa vụ pháp lý. Nhóm nên **đáp ứng qua quy trình thích hợp**, phân định rõ đầu mối, dữ liệu cần thiết và quyền xem. Điều đó **không có nghĩa phải biến Daily Scrum thành buổi giao nộp báo cáo**.
+Some organizations require contractual, security, or regulatory reporting. Teams should **fulfill them via proper processes**, clarifying owners, required fields, and access rights. That **does not require turning the Daily Scrum into a reporting handover**.
 
-## 9. Ai có trách nhiệm gì khi Daily Scrum lệch mục đích?
+## 9. Who Is Accountable for What When the Daily Scrum Drifts?
 
 ### Developers
 
-Developers **chịu trách nhiệm tiến hành Daily Scrum**, kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog. Họ cũng cần:
+Developers are **accountable for conducting the Daily Scrum**, inspecting progress toward the Sprint Goal, and adapting the Sprint Backlog. They also need to:
 
-- Minh bạch về khó khăn, chất lượng và điều chưa chắc chắn.
-- Đề nghị giúp nhau để đưa PBI về Done, không chỉ bảo vệ task cá nhân.
-- Đưa ra kế hoạch có thể thực hiện cho thời gian làm việc tiếp theo.
-- Điều chỉnh công việc khi xuất hiện thông tin mới và trao đổi phạm vi với Product Owner khi cần.
+- Be transparent about difficulties, quality, and uncertainties.
+- Offer help to move PBIs to Done rather than guarding solo tasks.
+- Form an actionable plan for the next work period.
+- Adjust work on new facts and engage the Product Owner on scope when needed.
 
 ### Scrum Master
 
-Scrum Master có accountability giúp Scrum Team và tổ chức hiểu, áp dụng Scrum hiệu quả. Khi Daily Scrum thành báo cáo, Scrum Master có thể:
+The Scrum Master is accountable for helping the Scrum Team and organization understand and apply Scrum effectively. When Daily Scrum becomes reporting, the Scrum Master can:
 
-- Giúp nhóm phân biệt mục đích sự kiện với cập nhật status.
-- Huấn luyện Developers tự điều phối.
-- Giúp lãnh đạo nhận báo cáo minh bạch qua kênh phù hợp.
-- Hỗ trợ loại bỏ trở ngại vượt khả năng của Developers.
-- Quan sát xu hướng WIP, chất lượng phản hồi và Retrospective để hỗ trợ cải tiến.
+- Help the team distinguish event purpose from status updates.
+- Coach Developers to self-facilitate.
+- Help leadership gain transparent reporting through proper channels.
+- Help remove impediments beyond Developers’ reach.
+- Watch WIP trends, feedback quality, and Retrospectives to drive improvement.
 
-**Scrum Master không phải chủ tọa bắt buộc** và không có quyền tự biến Daily Scrum thành cuộc họp giao task. Scrum Master cũng không cần đọc “status của từng người” để có thể hỗ trợ nhóm.
+**The Scrum Master is not a mandatory chair** and has no authority to turn the Daily Scrum into task assignment. Nor does the Scrum Master need to hear “everyone’s personal status” to support the team.
 
 ### Product Owner
 
-Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả. PO có thể giúp Developers:
+The Product Owner is accountable for maximizing value and managing the Product Backlog effectively. The PO helps Developers by:
 
-- Làm rõ Sprint Goal và mục tiêu giá trị.
-- Xác nhận quy tắc nghiệp vụ, thứ tự backlog, trade-off phạm vi.
-- Phản hồi nhanh nếu nhu cầu hoặc rủi ro thay đổi.
+- Clarifying the Sprint Goal and value objectives.
+- Confirming business rules, backlog order, and scope trade-offs.
+- Responding promptly if needs or risks shift.
 
-PO không cần dùng Daily Scrum để **phân việc hằng ngày** hoặc yêu cầu tất cả Developers báo từng hoạt động.
+The PO does not need the Daily Scrum to **assign daily tasks** or quiz every Developer on activities.
 
-### Người quản lý và stakeholder
+### Managers and Stakeholders
 
-Người quản lý có thể:
+Managers can:
 
-- Làm rõ mục tiêu tổ chức, ngân sách và ràng buộc.
-- Cung cấp năng lực và giúp xử lý phụ thuộc vượt quyền của team.
-- Nhận thông tin rủi ro qua kênh phù hợp.
-- Tránh dùng phát biểu tại Daily Scrum làm cơ sở công kích/xếp hạng cá nhân.
+- Clarify organizational goals, budgets, and constraints.
+- Provide capacity and help clear cross-team dependencies beyond team authority.
+- Receive risk updates through appropriate channels.
+- Avoid using Daily Scrum remarks to criticize or rank individuals.
 
-Nếu người quản lý muốn tăng khả năng dự đoán, cần làm rõ **mục tiêu, định nghĩa Done, flow và phụ thuộc**, không mặc định tăng tần suất truy vấn từng người sẽ làm delivery nhanh hơn.
+If managers want higher predictability, clarify **goals, Definition of Done, flow, and dependencies**, rather than assuming frequent individual check-ins accelerate delivery.
 
-### Một tình huống tinh tế
+### A Nuanced Case
 
-PO hoặc Scrum Master có thể đồng thời là Developer trong một Scrum Team nhỏ, khi họ **thực sự làm những PBI của Sprint Backlog**. Khi đó, họ có thể tham gia Daily Scrum **theo trách nhiệm Developers**, nhưng không nên dùng vai trò khác để đảo mục đích thành báo cáo.
+A PO or Scrum Master may simultaneously serve as a Developer on a small Scrum Team when they **actively work on Sprint Backlog PBIs**. Then they join the Daily Scrum **in their Developer accountability**, without using another title to twist the meeting into reporting.
 
-## 10. Chuẩn bị trước Daily Scrum: dữ liệu phải giúp ra quyết định
+## 10. Preparing Before Daily Scrum: Data Must Support Decisions
 
-Daily Scrum không cần 15 phút để **ngồi nhớ lại từng task** nếu Sprint Backlog không được cập nhật. Minh bạch công việc phải là hoạt động liên tục, không chỉ diễn ra vào giờ họp.
+Daily Scrum should not spend 15 minutes **trying to recall every task** because the Sprint Backlog sat stale. Work transparency must be continuous, not reserved for meeting time.
 
-### Những gì nên có sẵn
+### What Should Be Readily Visible
 
-| Dữ liệu | Câu hỏi nó hỗ trợ |
+| Data | Question It Supports |
 | --- | --- |
-| **Sprint Goal ở nơi dễ thấy** | Tại sao các PBI này quan trọng? |
-| **Sprint Backlog hiện hành** | Developers đã chọn kế hoạch nào, điều gì thay đổi? |
-| **Trạng thái PBI và DoD** | Cái gì thật sự Done, cái gì mới code complete? |
-| **Blocked flag + lý do** | Công việc nào đang chờ quyết định hay môi trường? |
-| **PR/review/test/CI** | Công việc nào chưa thể tích hợp hoặc chưa đủ chất lượng? |
-| **Work Item Age và WIP** | Có việc nào đang già, quá nhiều việc mở đồng thời? |
-| **Phụ thuộc và owner** | Ai cần hỗ trợ, điều kiện nào nằm ngoài quyền team? |
-| **Rủi ro cần xác minh** | Có chuyện gì có thể làm Sprint Goal không đạt? |
+| **Sprint Goal prominently placed** | Why do these PBIs matter? |
+| **Current Sprint Backlog** | What plan did Developers pick, and what shifted? |
+| **PBI and DoD status** | What is truly Done vs. merely code-complete? |
+| **Blocked flag + reason** | Which items await decisions or environments? |
+| **PR/review/test/CI** | What cannot integrate or lacks quality yet? |
+| **Work Item Age and WIP** | Are items aging, or are too many open at once? |
+| **Dependencies and owners** | Who needs help, and what sits outside team control? |
+| **Risks to verify** | What could stop the Sprint Goal from being met? |
 
-### Board không phải bảng thành tích cá nhân
+### The Board Is Not an Individual Trophy Case
 
-Thẻ công việc nên phản ánh **trạng thái thật** của giá trị và chất lượng. Nếu story chưa đạt DoD vì thiếu API authorization test, không đánh Done chỉ vì người viết controller đã commit.
+Work cards should reflect **true value and quality state**. If a story fails DoD for lacking API authorization tests, never mark it Done just because the controller author committed code.
 
-### Trạng thái phải có định nghĩa
+### States Must Have Explicit Definitions
 
-Ví dụ:
+Example:
 
 ~~~text
-To Do: Chưa bắt đầu theo chính sách nhóm
-In Progress: Đang thực hiện và còn trách nhiệm tạo Increment
-Review: Thay đổi đủ điều kiện để người khác xem xét
-Test/Integration: Đang kiểm chứng theo DoD
-Blocked: Không tiến triển vì điều kiện cụ thể, có owner theo dõi
-Done: Đã đạt Definition of Done hiện hành
+To Do: Not started per team policy
+In Progress: Actively worked on with ownership toward Increment
+Review: Change ready for peer inspection
+Test/Integration: Verifying against DoD
+Blocked: Halted by a specific condition with an assigned owner
+Done: Meets current Definition of Done
 ~~~
 
-Nếu board dùng trạng thái khác, không sao; điều quan trọng là **chính sách rõ và nhất quán**, không phải đủ năm cột.
+If a board uses different state names, that is fine; what matters is **clear, consistent policies**, not having exactly five columns.
 
-### Dữ liệu tự động hóa nên hỗ trợ, không thay cuộc trao đổi
+### Automated Data Should Aid, Not Replace, Dialogue
 
-CI có thể tự báo pipeline đỏ, pull request có thể hiện thời gian chờ, nhưng Developers vẫn cần xác định **điều gì quan trọng nhất để giúp Sprint Goal**, không chỉ đọc từng dòng log.
+CI can flag red pipelines and pull requests can show wait times, yet Developers still need to decide **what matters most for the Sprint Goal** instead of reading log lines aloud.
 
-## 11. Một cấu trúc Daily Scrum 15 phút tập trung vào Sprint Goal
+## 11. A 15-Minute Daily Scrum Structure Focused on the Sprint Goal
 
-Scrum Guide cho Developers **tự chọn cấu trúc**. Dưới đây là một phương án tham khảo khi nhóm đang bị kéo về status reporting.
+The Scrum Guide leaves **structure choice** to Developers. Below is a reference option when a team is being pulled back toward status reporting.
 
-| Khoảng minh họa | Câu hỏi | Kết quả cần có |
+| Sample Window | Question | Expected Output |
 | --- | --- | --- |
-| **Phút 0–2** | Sprint Goal là gì, còn cơ sở để đạt không? | Nhận biết hướng và rủi ro chung |
-| **Phút 2–7** | PBI nào gần Done nhất; điều gì cản trở review/test/tích hợp? | Ưu tiên hoàn tất, tránh thêm WIP |
-| **Phút 7–11** | Có blocker, phụ thuộc hoặc phát hiện mới nào ảnh hưởng kế hoạch? | Người theo dõi và bước xử lý cụ thể |
-| **Phút 11–14** | Hôm nay cần điều chỉnh gì: phối hợp, kéo việc, thứ tự, kiểm chứng? | Kế hoạch hành động cho thời gian tới |
-| **Phút 14–15** | Chủ đề sâu nào chuyển sang trao đổi ngay sau họp? | Người tham gia và mục tiêu follow-up |
+| **Minutes 0–2** | What is the Sprint Goal, and is it still achievable? | Shared awareness of direction and overall risk |
+| **Minutes 2–7** | Which PBI is nearest Done; what blocks review/test/integration? | Prioritize finishing, avoid adding WIP |
+| **Minutes 7–11** | What blockers, dependencies, or discoveries impact the plan? | Assigned owners and concrete next steps |
+| **Minutes 11–14** | What changes today: pairing, pulling, ordering, verification? | Actionable plan for the coming hours |
+| **Minutes 14–15** | Which deep topics move right after the meeting? | Participants and follow-up goals |
 
-Đây là **phân bổ thời gian tham khảo**, không phải cấu trúc bắt buộc. Nhóm có ba Developers có thể chỉ cần năm phút; nhóm nhiều phụ thuộc có thể dùng cấu trúc board-first khác mà vẫn ở trong 15 phút.
+This is a **reference allocation**, not a mandatory script. Three Developers might finish in five minutes; a dependency-heavy team might use another board-first flow within 15 minutes.
 
-### Tránh biến thành buổi giải pháp kỹ thuật
+### Avoid Turning It Into a Deep Technical-Design Session
 
-Nếu một API cần 20 phút phân tích race condition, không bắt toàn nhóm ngồi nghe ngay trong timebox. Hãy:
+If an API needs 20 minutes to analyze a race condition, do not keep the whole team listening inside the timebox. Instead:
 
-1. Xác định **rủi ro với Sprint Goal**.
-2. Chọn **người phối hợp** và thời điểm trao đổi tiếp.
-3. Cập nhật **Sprint Backlog hoặc blocker** cho rõ.
-4. Mời đúng người ở lại sau Daily Scrum để xử lý sâu.
+1. Identify the **Sprint Goal risk**.
+2. Pick **collaborators** and follow-up timing.
+3. Update the **Sprint Backlog or blocker** clearly.
+4. Keep only relevant people after Daily Scrum for deep analysis.
 
-### Không buộc cuộc họp phải có “nghi thức kết”
+### Do Not Force a “Closing Ritual”
 
-Không cần mọi người hô “Scrum!” hoặc nói một câu cam kết cá nhân. Kết thúc tốt khi cả nhóm **cùng hiểu kế hoạch và trách nhiệm hỗ trợ**, rồi quay lại delivery.
+Nobody needs to chant “Scrum!” or recite an individual pledge. A meeting ends well when the team **shares understanding of the plan and support duties**, then returns to delivery.
 
-## 12. Đi theo công việc thay vì điểm danh từng người
+## 12. Walk the Work Instead of Calling Roll
 
-Một cách thường hữu ích là **walk the board**: quan sát công việc từ phía gần hoàn tất trở ngược về phía mới bắt đầu, ưu tiên những hạng mục đang cản Sprint Goal.
+A frequently helpful technique is **walk the board**: inspect work from closest-to-completion back toward newly started, prioritizing items threatening the Sprint Goal.
 
-### Ví dụ board Sprint
+### Sample Sprint Board
 
 ~~~text
 SPRINT GOAL:
-Học viên ACTIVE khóa tuyến tính có thể "Tiếp tục học" đúng bài,
-đúng quyền và đạt DoD để thử trong cohort đã thống nhất.
+ACTIVE learners in linear courses can "Resume Learning" to the right lesson,
+with proper authorization and DoD met for the agreed pilot cohort.
 
 DONE:
-  ST-01: Quy tắc chọn bài tiếp theo (đã tích hợp và test)
+  ST-01: Next-lesson selection rule (integrated and tested)
 
 TEST / INTEGRATION:
-  ST-02: API quyền mở bài — thiếu kiểm thử PENDING gọi trực tiếp
+  ST-02: Lesson-access permission API — missing direct PENDING request test
 
 REVIEW:
-  ST-03: UI trạng thái hoàn tất — PR chờ review 2 ngày
+  ST-03: Completion status UI — PR waiting review 2 days
 
 IN PROGRESS:
-  ST-04: Đồng bộ tiến độ phiên web — đang chờ quyết định conflict
+  ST-04: Web session progress sync — awaiting conflict resolution rule
 
 TO DO:
-  ST-05: Đo tỷ lệ học viên mở đúng bài theo cohort
+  ST-05: Measure share of cohort opening right lesson
 ~~~
 
-Thay vì hỏi tuần tự “Hôm qua ai làm gì?”, Developers có thể bắt đầu:
+Instead of asking sequentially “who did what yesterday?”, Developers can start:
 
-> “ST-02 đang chặn một điều kiện DoD và liên quan quyền truy cập. Hôm nay ai có thể cùng tester xác minh request trực tiếp? ST-03 chờ review đã hai ngày; ai có thể nhận trước khi mở thêm ST-05?”
+> “ST-02 blocks a DoD condition and touches access security. Who can pair with our tester today to verify direct requests? ST-03 has sat in review for two days; who can pick that up before opening ST-05?”
 
-### Một vòng quan sát công việc hiệu quả
+### An Effective Work-Inspection Pass
 
-- **Done:** chỉ ghi nhận khi đạt chuẩn; không lặp báo cáo về việc đã xong.
-- **Test/Review:** hỏi việc gì cần để hoàn tất và ai có thể hỗ trợ.
-- **In Progress:** xem phụ thuộc, rủi ro và khả năng hoàn thành.
-- **To Do:** chỉ kéo thêm nếu phục vụ Sprint Goal và **năng lực thực tế cho phép**.
+- **Done:** note only what meets standards; skip recapping finished work.
+- **Test/Review:** ask what is needed to finish and who can help.
+- **In Progress:** check dependencies, risks, and completion outlook.
+- **To Do:** pull more only if it serves the Sprint Goal and **real capacity allows**.
 
-Đây là một kỹ thuật có thể mượn từ tư duy flow/Kanban. Không có yêu cầu Scrum bắt buộc phải đi bảng từ phải sang trái.
+This borrows from flow/Kanban thinking. Scrum imposes no mandate to read boards right-to-left.
 
-### Khi board có nhiều thẻ
+### When the Board Has Many Cards
 
-Không cần đọc hết mọi PBI. Ưu tiên **việc đe dọa Sprint Goal, lâu chưa tiến triển, đang gần Done hoặc có phụ thuộc cần xử lý ngay**.
+No need to read every PBI. Focus on **items threatening the Sprint Goal, stalled long, nearest Done, or carrying immediate dependencies**.
 
-## 13. Tập trung vào Sprint Goal thay vì hoàn thành càng nhiều task càng tốt
+## 13. Focus on the Sprint Goal Rather Than Closing as Many Tasks as Possible
 
-Một Sprint có thể có nhiều PBI nhưng cần một **Sprint Goal thống nhất**. Nếu mỗi người chỉ bảo vệ việc của mình, Daily Scrum không giúp lựa chọn khi năng lực có hạn.
+A Sprint may contain multiple PBIs while needing one **unifying Sprint Goal**. If everyone only protects their own tasks, Daily Scrum fails to guide trade-offs under limited capacity.
 
-### Ví dụ đánh đổi thực
+### Real Trade-Off Example
 
-Trong Sprint phát triển “Tiếp tục học”, Developers có ba lựa chọn cho ngày hôm nay:
+Mid-Sprint on “Resume Learning,” Developers have three choices today:
 
-1. Mở thêm story làm màu sắc nút mới vì dễ hoàn thành.
-2. Cùng review và kiểm thử API phân quyền đang chặn Done.
-3. Thử nghiên cứu hệ thống gợi ý AI cho quý sau.
+1. Start a new button-color story because it finishes easily.
+2. Co-review and test the authorization API blocking Done.
+3. Prototype an AI recommendation engine for next quarter.
 
-Nếu **Sprint Goal phụ thuộc API phân quyền**, lựa chọn 2 có thể có giá trị cao nhất cho hôm nay, dù **số task cá nhân hoàn tất** ít hơn.
+If the **Sprint Goal hinges on the authorization API**, choice 2 likely holds highest value today, even if **individual closed task count** is lower.
 
-### Một Sprint Goal có thể làm rõ thứ tự quyết định
+### A Sprint Goal Clarifies Decision Order
 
-**Sprint Goal yếu:** “Hoàn thành 10 user stories”.
+**Weak Sprint Goal:** “Finish 10 user stories.”
 
-**Sprint Goal có hướng giá trị:** “Học viên đủ điều kiện có thể tiếp tục khóa tuyến tính từ bài tiếp theo một cách an toàn và kiểm chứng được”.
+**Value-oriented Sprint Goal:** “Eligible learners can safely and verifiably continue linear courses from the next lesson.”
 
-Với mục tiêu thứ hai, nhóm dễ hỏi **story nào cần hoàn tất để đạt giá trị**, chứ không chỉ ai còn task chưa tích.
+With the second goal, teams naturally ask **which stories must finish for value**, rather than who has unchecked tasks.
 
-### Sprint Goal không phải giấy phép bỏ DoD
+### Sprint Goal Is No License to Drop DoD
 
-Nếu “Tiếp tục học” mở được bài tiếp theo nhưng người PENDING cũng truy cập bài hạn chế, Increment chưa đáp ứng điều kiện an toàn. Developers không nên báo “đã đạt mục tiêu” dựa trên UI happy path. Cần **kiểm tra quyền ở backend, dữ liệu và acceptance criteria**.
+If “Resume Learning” opens the next lesson yet PENDING users can access restricted content, the Increment violates safety conditions. Developers must not report “goal achieved” off a UI happy path. **Verify backend permissions, data, and acceptance criteria.**
 
-### Nếu Sprint Goal không còn đạt được?
+### What If the Sprint Goal Becomes Unachievable?
 
-Daily Scrum là nơi phát hiện và minh bạch nguy cơ sớm. Developers trao đổi với Product Owner để **thương lượng phạm vi trong Sprint** mà không tự ý đổi giá trị chung. Nếu Sprint Goal trở nên lỗi thời, **Product Owner có quyền hủy Sprint** theo Scrum, nhưng đó không phải quyết định cá nhân của một Developer hoặc quản lý đứng nghe Daily Scrum.
+Daily Scrum surfaces risks early. Developers collaborate with the Product Owner to **renegotiate Sprint scope** without unilaterally changing shared value. If the Sprint Goal turns obsolete, **the Product Owner has the authority to cancel the Sprint** in Scrum—never a unilateral decision by one Developer or a listening manager.
 
-## 14. Blocker cần hành động, không chỉ một dòng “đang chờ”
+## 14. Blockers Need Action, Not Just a “Waiting” Note
 
-Blocker được ghi lại nhưng không có người xử lý sẽ trở thành **nợ điều phối**.
+A logged blocker with no owner becomes **coordination debt**.
 
-### Một mẫu blocker hữu ích
+### A Useful Blocker Template
 
 ~~~text
-PBI: ST-04 – Đồng bộ tiến độ đa phiên
-Tác động: Không thể chứng minh điều kiện Done liên quan tiến độ nhất quán
-Đang chờ: Team Learning xác nhận semantics khi hai thiết bị ghi xung đột
-Người theo dõi: Developer A
-Cần ai: Đại diện Learning và Product Owner nếu ảnh hưởng quy tắc nghiệp vụ
-Việc tiếp theo: Gửi ví dụ request/response + câu hỏi cụ thể
-Mốc cần trả lời: Trước lúc test tích hợp bắt đầu theo kế hoạch
-Phương án trong quyền nhóm: Có thể hoàn tất lát online-only đã được xác nhận?
-Escalation: Theo kênh phụ thuộc đã thống nhất nếu chờ vượt mốc
+PBI: ST-04 – Multi-session progress sync
+Impact: Cannot verify Done condition for consistent progress
+Waiting on: Learning team confirmation of semantics when two devices conflict
+Tracker: Developer A
+Needed from: Learning rep and Product Owner if business rules change
+Next step: Send request/response examples + specific questions
+Reply needed by: Before planned integration testing begins
+Option within team control: Can we finish the confirmed online-only slice?
+Escalation: Via agreed dependency channel if waiting passes deadline
 ~~~
 
-### Câu hỏi tốt khi gặp blocker
+### Better Questions When Blocked
 
-Không chỉ: “Em còn blocker không?”.
+Beyond “Do you have blockers?”, ask:
 
-Hãy hỏi:
+- **What exactly is blocked?** A PBI, DoD, Sprint Goal, or minor task?
+- **Is the cause verified or guessed?**
+- **What can we solve ourselves?**
+- **Who holds decision or support authority?**
+- **If no answer arrives today, how must the plan adapt?**
 
-- **Điều gì đang bị chặn?** PBI, DoD, Sprint Goal hay một task phụ?
-- **Nguyên nhân đã xác nhận hay chỉ là phỏng đoán?**
-- **Chúng ta tự giải quyết được gì?**
-- **Ai có quyền quyết định hoặc hỗ trợ?**
-- **Nếu chưa có câu trả lời hôm nay, kế hoạch cần đổi thế nào?**
+### External Blockers Are Not Personal Failures
 
-### Blocker ngoài nhóm không phải lỗi cá nhân
+A Developer cannot unilaterally rewrite another team’s API contract. The tracker’s job is to **clarify the ask, decision-maker, and support milestone**, not promise to fix everything solo.
 
-Một Developer không thể tự quyết định hợp đồng API của team khác. Đầu mối theo dõi cần **làm rõ yêu cầu, người quyết định và mốc hỗ trợ**, không phải hứa chắc mình sẽ sửa tất cả.
+### Urgent Risks Do Not Wait for Daily Scrum
 
-### Rủi ro khẩn không chờ Daily Scrum
+Discovered an API leaking another learner’s data? Trigger **security/incident procedures immediately**, mitigate within authority, notify proper owners, and verify the fix. Never wait until 08:45 tomorrow to “report a blocker.”
 
-Phát hiện API cho phép xem dữ liệu học viên khác? Dùng **quy trình bảo mật/incident ngay**, giảm tác động theo thẩm quyền, thông báo đúng người và kiểm chứng cách khắc phục. Không chờ tới 08:45 hôm sau để “báo blocker”.
+## 15. Protecting Time: 15 Minutes to Coordinate, Deep Dives Afterward
 
-## 15. Bảo vệ thời gian: 15 phút để điều phối, trao đổi sâu sau đó
+Daily Scrum sometimes drags because people solve detailed engineering issues in front of the entire group. The remedy is not **silencing critical risks**, but separating **coordination decisions** from **in-depth analysis**.
 
-Daily Scrum bị kéo dài đôi khi do mọi người giải quyết từng chi tiết kỹ thuật trước toàn nhóm. Cách xử lý không phải **cắt lời rủi ro quan trọng**, mà là phân định **quyết định điều phối** và **phân tích chuyên sâu**.
+### Example
 
-### Ví dụ
+Developer A: “The API rejects PENDING normally, yet two concurrent requests can trigger a wrong ACTIVE state.”
 
-Developer A: “API từ chối PENDING nhưng khi hai request đến cùng lúc có thể tạo trạng thái ACTIVE sai”.
+That is severe. Daily Scrum must quickly clarify:
 
-Đây là vấn đề nghiêm trọng. Daily Scrum cần nhanh chóng làm rõ:
+- Which PBIs are impacted and fail DoD?
+- Who will reproduce and inspect transaction design?
+- Must merges/rollouts halt or immediate risk response start?
+- What updates on the Sprint Backlog?
 
-- PBI nào chịu ảnh hưởng và có thể đạt DoD không?
-- Ai sẽ tái hiện và xem thiết kế transaction?
-- Có cần dừng merge/rollout hay kích hoạt xử lý rủi ro ngay?
-- Điều gì cần cập nhật trên Sprint Backlog?
+Then only the relevant people dive into concurrency and integration tests afterward—never turning 15 minutes into all-hands debugging.
 
-Sau đó, đúng những người liên quan trao đổi chi tiết concurrency và kiểm thử tích hợp. Không biến 15 phút thành buổi debug cho tất cả.
-
-### “Parking lot” là công cụ giúp không bỏ quên
+### “Parking Lot” Prevents Dropping Follow-Ups
 
 ~~~text
-FOLLOW-UP SAU DAILY SCRUM
+POST-DAILY SCRUM FOLLOW-UP
 
-09:05 – A + tester: tái hiện API PENDING/concurrency
-09:20 – B + C: review PR ST-03
-Trước 11:00 – D liên hệ Learning về contract tiến độ
-Sau khi có kết quả – cập nhật Sprint Backlog và cảnh báo PO nếu phạm vi đổi
+09:05 – A + tester: reproduce PENDING/concurrency API bug
+09:20 – B + C: review ST-03 PR
+Before 11:00 – D contacts Learning on progress contract
+Once results land – update Sprint Backlog and alert PO if scope shifts
 ~~~
 
-Thời điểm chỉ là **ví dụ**. Follow-up cần có **người và hành động**, không phải danh sách “để sau” rồi mất dấu.
+Times are **illustrative**. Follow-ups need **owners and actions**, not a “later” list that fades away.
 
-### Không ép mọi vấn đề chỉ có thể bàn sau họp
+### Do Not Force Everything to Wait Until After the Meeting
 
-Nếu một nguy cơ cần dừng release ngay, nhóm xử lý theo kênh khẩn. Timebox Daily Scrum **không có quyền ưu tiên cao hơn an toàn người dùng**.
+If a hazard requires halting a release immediately, act via emergency channels. The Daily Scrum timebox **never outranks user safety**.
 
-## 16. Minh họa một Daily Scrum trước và sau khi chỉnh cách làm
+## 16. Before and After Adjusting Daily Scrum Habits
 
-### 16.1. Trước: 15 phút báo cáo cho trưởng nhóm
+### 16.1. Before: 15 Minutes Reporting to a Lead
 
 ~~~text
-Manager: Lần lượt mọi người báo hôm qua làm gì.
-A: Em code controller, hôm nay code tiếp.
-B: Em review một PR, chiều nay làm task mới.
-Tester: Em chạy test, hiện không có gì thêm.
-Manager: Còn lỗi quyền hôm qua thì ai chịu trách nhiệm?
-A: Em đang xử lý ạ.
-Manager: Nhớ xong trước thứ Sáu. Người tiếp theo.
+Manager: Everyone report yesterday's work in turn.
+A: I coded the controller, continuing today.
+B: I reviewed a PR, starting a new task this afternoon.
+Tester: I ran tests, nothing new.
+Manager: Who owns yesterday's permission bug?
+A: I'm looking into it.
+Manager: Finish before Friday. Next person.
 ...
-Manager: Cảm ơn, đã đủ status.
+Manager: Thanks, got everyone's status.
 ~~~
 
-Những điều cuộc họp này **không trả lời**:
+What this meeting **failed to answer**:
 
-- Lỗi quyền có làm Sprint Goal không thể đạt không?
-- Cần dừng/giới hạn việc merge hay release gì?
-- Tester cần ai giúp tái hiện?
-- Nếu review đang chờ, có cần bớt WIP và hỗ trợ hoàn tất?
-- Developers đã điều chỉnh Sprint Backlog hay chưa?
+- Does the permission bug block the Sprint Goal?
+- Should merges or releases pause or narrow?
+- Does the tester need help reproducing?
+- With reviews waiting, should WIP drop to help finish?
+- Did Developers adapt the Sprint Backlog?
 
-### 16.2. Sau: Developers kiểm tra tiến triển và tự phối hợp
+### 16.2. After: Developers Inspect Progress and Self-Coordinate
 
 ~~~text
-Developer A: Sprint Goal là "Tiếp tục học đúng quyền".
-             ST-02 chưa Done vì test PENDING còn đỏ.
+Developer A: Sprint Goal is "Authorized Resume Learning."
+             ST-02 isn't Done because PENDING tests remain red.
 
-Tester: Tôi có request trực tiếp tái hiện được đường cấp nội dung.
-        Hôm nay cần A cùng xác minh ở service và B xem policy.
+Tester: I have a direct request reproducing the content leak.
+        Today I need A to verify in the service and B to check policy.
 
-Developer B: ST-03 đang chờ tôi review. Tôi sẽ hoàn thành review
-             trước khi kéo PBI mới để không tăng WIP.
+Developer B: ST-03 awaits my review. I'll finish that review
+             before pulling a new PBI to avoid raising WIP.
 
-Developer C: ST-04 chờ Learning xác nhận contract.
-             Tôi gửi hai ví dụ conflict và đề nghị trao đổi ngắn.
+Developer C: ST-04 awaits Learning's contract answer.
+             I sent two conflict examples and requested a brief sync.
 
-Developer A: Vậy kế hoạch hôm nay ưu tiên bảo vệ quyền,
-             review ST-03 và theo dõi contract ST-04.
-             Chúng ta cập nhật blocker, ai cần làm sâu ở lại sau họp.
+Developer A: So today's plan prioritizes securing permissions,
+             reviewing ST-03, and tracking ST-04's contract.
+             Let's update blockers; anyone needed for deep dives stay after.
 ~~~
 
-Đây **không phải một kịch bản bắt buộc phải diễn**. Nó minh họa thay đổi về **trung tâm cuộc nói chuyện: từ báo cáo cá nhân sang kế hoạch chung**.
+This is **not a script to act out**. It shows shifting the **conversation’s center from solo reports to shared plans**.
 
-### 16.3. Đầu ra khác nhau thế nào?
+### 16.3. How Outputs Differ
 
-| Trước | Sau |
+| Before | After |
 | --- | --- |
-| Ai cũng đã trả lời câu hỏi | Nhóm có ưu tiên hành động cùng nhau |
-| Quản lý biết một vài task đang làm | Developers thấy rủi ro đối với Sprint Goal |
-| Blocker được nhắc nhưng không xử lý | Blocker có owner, bước tiếp và mốc phản hồi |
-| Chưa rõ ai hỗ trợ test/review | Có người phối hợp ngay sau sự kiện |
-| DoD nằm ngoài cuộc họp | Chất lượng quyết định khả năng Done |
+| Everyone answered questions | Team shares prioritized joint action |
+| Manager heard a few active tasks | Developers see risks to Sprint Goal |
+| Blockers noted yet untouched | Blockers have owners, next steps, reply dates |
+| Unclear who helps test/review | Collaborators pair immediately after event |
+| DoD stayed outside discussion | Quality drives Done status |
 
-## 17. Tình huống thực tế: Daily Scrum phát hiện kế hoạch Sprint cần thay đổi
+## 17. Realistic Scenario: Daily Scrum Surfaces Needed Sprint Plan Changes
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Scrum Team phát triển nền tảng học có Sprint Goal:
+A learning-platform Scrum Team’s Sprint Goal:
 
-> “Đối với học viên có đăng ký ACTIVE của khóa tuyến tính, tính năng ‘Tiếp tục học’ mở đúng bài tiếp theo, kiểm tra quyền ở API và đạt DoD để dùng trong cohort thử”.
+> “For learners with ACTIVE enrollment in linear courses, ‘Resume Learning’ opens the right next lesson, enforces API authorization, and meets DoD for pilot-cohort use.”
 
-Sprint có bảy ngày làm việc còn lại. Các PBI:
+Seven working days remain in the Sprint. PBIs:
 
-| PBI | Giá trị | Trạng thái | Rủi ro |
+| PBI | Value | Status | Risk |
 | --- | --- | --- | --- |
-| **ST-01** | Chọn bài tiếp theo từ tiến độ | Done | Không có rủi ro đã biết lớn |
-| **ST-02** | API kiểm tra quyền trước khi cấp nội dung | Test/Integration | PENDING gọi trực tiếp vẫn lấy được nội dung |
-| **ST-03** | UI hiển thị hoàn tất và điều hướng | Review | PR chờ hai ngày, có thể cần sửa theo API |
-| **ST-04** | Đồng bộ tiến độ đa thiết bị | In Progress | Chờ hợp đồng conflict từ Learning |
-| **ST-05** | Instrumentation đo outcome của cohort | To Do | Cần bảo vệ dữ liệu và định nghĩa event |
+| **ST-01** | Select next lesson from progress | Done | No major known risk |
+| **ST-02** | API authorization check before serving content | Test/Integration | Direct PENDING calls still retrieve content |
+| **ST-03** | Completion display and navigation UI | Review | PR waiting two days, may change with API |
+| **ST-04** | Multi-device progress sync | In Progress | Waiting on conflict contract from Learning |
+| **ST-05** | Instrumentation measuring cohort outcomes | To Do | Needs data protection and event definitions |
 
-### 17.2. Daily Scrum kiểu báo cáo che điều gì?
+### 17.2. What Would a Status-Style Daily Scrum Hide?
 
-A nói đã code gần xong. B nói PR “trên 80%”. Tester nói đã test UI. C nói đang chờ đội khác. Nếu không ai **liên kết các mảnh ấy với Sprint Goal**, nhóm có thể lầm rằng Sprint đang tiến rất tốt.
+A says coding is nearly done. B says PR is “over 80%.” Tester says UI tests ran. C says waiting on another team. Without **connecting pieces to the Sprint Goal**, the team might assume the Sprint looks healthy.
 
-Trong thực tế:
+In reality:
 
-- ST-02 **không thể Done** khi kiểm soát quyền còn sai.
-- ST-03 có thể phát sinh rework nếu UI giả định quyền không đúng.
-- ST-04 đang tiêu tốn WIP nhưng chưa có câu trả lời nghiệp vụ/contract.
-- ST-05 chưa được làm, nhưng điều kiện đo outcome có thể cần chuẩn bị sớm để đánh giá pilot.
+- ST-02 **cannot be Done** while access control fails.
+- ST-03 faces rework if UI assumes incorrect permissions.
+- ST-04 consumes WIP without business/contract answers.
+- ST-05 remains unstarted, yet outcome instrumentation may need early prep to evaluate the pilot.
 
-### 17.3. Cuộc kiểm tra theo Sprint Goal
+### 17.3. Inspecting Against the Sprint Goal
 
-Nhóm thảo luận ba câu hỏi:
+The team discusses three questions:
 
-1. **Điều gì đang cản Increment an toàn?** ST-02 là rủi ro ưu tiên.
-2. **Điều gì cần thay đổi hôm nay?** Hai Developers hỗ trợ test/review ST-02, một Developer review ST-03, người còn lại liên hệ contract cho ST-04.
-3. **Có cần PO xác nhận trade-off phạm vi không?** Nếu đồng bộ đa thiết bị chưa thể đạt DoD đúng thời điểm, PO và Developers cần trao đổi về lát giá trị khả thi mà vẫn giữ Sprint Goal và guardrails; không tự bỏ kiểm thử.
+1. **What blocks a safe Increment?** ST-02 is the priority risk.
+2. **What changes today?** Two Developers help reproduce/fix/test ST-02, one reviews ST-03, another follows up ST-04’s contract.
+3. **Should the PO confirm a scope trade-off?** If multi-device sync cannot meet DoD in time, PO and Developers discuss a viable value slice preserving Sprint Goal and guardrails—without dropping tests.
 
-### 17.4. Sprint Backlog được thích ứng
+### 17.4. Adapting the Sprint Backlog
 
 ~~~mermaid
 flowchart TD
-    A["Daily Scrum: xem Sprint Goal và DoD"] --> B{"Rủi ro quan trọng nhất?"}
-    B -->|"API quyền chưa đúng"| C["Ưu tiên tái hiện, sửa và kiểm thử ST-02"]
-    B -->|"PR bị chờ"| D["Ghép reviewer để hoàn tất ST-03"]
-    B -->|"Contract chưa rõ"| E["Chốt owner, gửi ví dụ và mốc phản hồi ST-04"]
-    C --> F["Cập nhật Sprint Backlog"]
+    A["Daily Scrum: inspect Sprint Goal and DoD"] --> B{"Top risk?"}
+    B -->|"Auth API broken"| C["Prioritize reproducing, fixing, testing ST-02"]
+    B -->|"PR waiting"| D["Pair reviewer to finish ST-03"]
+    B -->|"Contract unclear"| E["Confirm owner, send examples and deadline for ST-04"]
+    C --> F["Update Sprint Backlog"]
     D --> F
     E --> F
-    F --> G["Theo dõi DoD và tiến triển tới Sprint Goal"]
-    G --> H{"Phạm vi cần thương lượng?"}
-    H -->|"Có"| I["Trao đổi Product Owner, giữ guardrails"]
-    H -->|"Không"| J["Tiếp tục kế hoạch điều chỉnh"]
+    F --> G["Track DoD and progress toward Sprint Goal"]
+    G --> H{"Scope negotiation needed?"}
+    H -->|"Yes"| I["Align with Product Owner, keep guardrails"]
+    H -->|"No"| J["Continue adapted plan"]
 ~~~
 
-### 17.5. Không được dùng Daily Scrum để hợp thức hóa lỗi quyền
+### 17.5. Never Use Daily Scrum to Excuse Authorization Bugs
 
-Nếu nhóm đề xuất tắt kiểm tra quyền để có demo đẹp, quyết định ấy **vi phạm điều kiện an toàn** trong bối cảnh bài học. Không phải “vì Sprint Goal nên bỏ DoD”. Hãy thu hẹp phạm vi được phép, hoãn phần chưa an toàn hoặc sử dụng quy trình rủi ro phù hợp.
+If anyone suggests turning off permission checks for a clean demo, that **violates safety guardrails** in this lesson’s context. Never “drop DoD for the Sprint Goal.” Narrow allowed scope, defer unsafe parts, or follow appropriate risk processes.
 
-### 17.6. Hai ngày sau nên kiểm tra điều gì?
+### 17.6. What to Inspect Two Days Later?
 
-Không chỉ “A đã code thêm bao nhiêu”. Hãy xem:
+Not just “how much more did A code?” Check:
 
-- API từ chối PENDING ở tầng máy chủ qua test thực thi chưa?
-- ST-03 có được review/tích hợp và đạt DoD chưa?
-- Contract ST-04 có người xác nhận, hay vẫn bị treo?
-- WIP có giảm, hay nhóm mở thêm story để tạo cảm giác bận rộn?
-- Với những thay đổi đã được tích hợp, còn điều gì cản đạt Sprint Goal?
+- Do executable server tests confirm PENDING rejection?
+- Was ST-03 reviewed, integrated, and brought to DoD?
+- Did someone confirm ST-04’s contract, or is it still hanging?
+- Did WIP fall, or did the team open extra stories to feel busy?
+- With integrated changes in place, what still blocks the Sprint Goal?
 
-Daily Scrum **lặp lại mỗi ngày làm việc của Sprint** chính để phát hiện sự thay đổi và điều chỉnh kế hoạch sớm, không chỉ ghi nhận số task vừa đóng.
+The Daily Scrum **repeats every working day of the Sprint** precisely to catch shifts and adapt plans early, not just count closed tasks.
 
-## 18. Work Item Age, WIP và Kanban bổ trợ Daily Scrum như thế nào?
+## 18. How Work Item Age, WIP, and Kanban Complement the Daily Scrum
 
-Không cần biến Scrum thành Kanban thuần túy để sử dụng tư duy **flow**. Một Scrum Team có thể đưa các tín hiệu dòng công việc vào cách quan sát Sprint Backlog.
+You do not need to turn Scrum into pure Kanban to use **flow thinking**. A Scrum Team can bring workflow signals directly into Sprint Backlog inspection.
 
-### Những tín hiệu nên hỏi
+### Signals Worth Asking About
 
-| Tín hiệu | Câu hỏi trong Daily Scrum | Hành động ứng viên |
+| Signal | Question in Daily Scrum | Candidate Action |
 | --- | --- | --- |
-| **WIP cao** | Vì sao nhiều PBI đang mở mà ít PBI tới Done? | Giảm kéo việc mới, hỗ trợ hoàn tất |
-| **Work Item Age tăng** | Item nào lâu không có thay đổi quan trọng? | Làm rõ blocker, giảm phụ thuộc |
-| **Review queue lớn** | Ai có thể review trước khi mở task mới? | Swarm hoặc ưu tiên review |
-| **Test queue lớn** | Có thiếu dữ liệu/môi trường/test năng lực? | Pairing, tự động hóa hoặc điều chỉnh cách kéo việc |
-| **Blocked time cao** | Quyết định nào cần người ngoài team? | Escalation có owner và mốc |
-| **CI đỏ liên tục** | Chất lượng đang chặn Increment nào? | Tập trung khôi phục phản hồi kỹ thuật |
+| **High WIP** | Why are many PBIs open while few reach Done? | Curb pulling new work, help finish |
+| **Rising Work Item Age** | Which item has gone longest without meaningful progress? | Clarify blockers, reduce dependencies |
+| **Large Review queue** | Who can review before opening a new task? | Swarm or prioritize review |
+| **Large Test queue** | Are test data/environments/capacity missing? | Pair, automate, or adjust pull |
+| **High Blocked time** | Which decisions require people outside the team? | Escalate with owner and deadline |
+| **Persistent red CI** | Which Increment is blocked by quality? | Focus on restoring technical feedback |
 
-### WIP limit không phải công thức tự động
+### WIP Limits Are Not Automatic Formulas
 
-Một nhóm có thể thử giới hạn hai PBI ở Review/Test, nhưng con số phải phù hợp với dòng công việc thực tế. Không có “WIP tối ưu cho mọi Scrum Team”. Mục tiêu là **giảm chia nhỏ chú ý và hoàn tất đúng chất lượng**, không biến WIP thành công cụ trách phạt.
+A team might trial limiting Review/Test to two PBIs, yet numbers must match actual flow. There is no “universal optimal WIP for every Scrum Team.” The goal is **reducing split attention and finishing at quality**, never turning WIP into a punitive tool.
 
-### Work Item Age khác cycle time
+### Work Item Age Differs from Cycle Time
 
-- **Work Item Age:** thời gian một hạng mục **chưa hoàn tất** đã ở trong luồng theo điểm bắt đầu được định nghĩa.
-- **Cycle time:** thời gian của hạng mục đã hoàn tất từ điểm bắt đầu tới điểm kết thúc theo chính sách.
+- **Work Item Age:** how long an **unfinished** item has been in flow since its defined start point.
+- **Cycle time:** duration of a finished item from start point to finish point under policy.
 
-Nếu chỉ nhìn cycle time của các story đã Done, item bị kẹt 12 ngày ở Review có thể **biến mất khỏi dashboard**. Daily Scrum cần thấy cả những thứ đang già.
+Watching only cycle time of Done stories makes a story stuck 12 days in Review **vanish from dashboards**. Daily Scrum needs visibility into aging work.
 
-### Không phải Daily Scrum phải tính phân vị hằng ngày
+### Daily Scrum Need Not Compute Percentiles Daily
 
-Median/P85 cycle time và SLE hữu ích để cải tiến xu hướng, nhưng không cần dùng 15 phút để đọc nhiều biểu đồ. Chỉ mang **tín hiệu liên quan tới kế hoạch hôm nay** vào Daily Scrum; phân tích sâu làm ở thời điểm phù hợp như Retrospective hoặc workshop flow.
+Median/P85 cycle time and SLE help trend improvement, yet 15 minutes should not be spent reading complex charts. Bring only **signals relevant to today’s plan** into Daily Scrum; save deeper analysis for Retrospectives or flow workshops.
 
-## 19. DoD, XP và phản hồi kỹ thuật trong cuộc họp ngắn
+## 19. DoD, XP, and Technical Feedback Inside Short Meetings
 
-Một dấu hiệu Daily Scrum thành báo cáo là nhóm nói nhiều về phần trăm code hoàn thành nhưng bỏ qua **Definition of Done**.
+One sign Daily Scrum became status reporting is talking heavily about % code complete while ignoring **Definition of Done**.
 
-### Kết nối kỹ thuật với Increment
+### Linking Engineering to the Increment
 
-Với story phân quyền học:
+For the learning-access story:
 
-- **Unit tests** xác minh quy tắc thuần của trạng thái và điều kiện.
-- **API/security integration tests** xác minh người PENDING không xem được nội dung qua đường trực tiếp.
-- **Contract tests** kiểm tra tương thích với các dịch vụ liên quan.
-- **CI** cho tín hiệu sớm khi thay đổi làm sai hành vi.
-- **Refactoring/TDD/pairing** giúp cải thiện an toàn thay đổi khi rủi ro và chi phí phù hợp.
+- **Unit tests** verify pure state and rule logic.
+- **API/security integration tests** verify PENDING users cannot fetch content directly.
+- **Contract tests** verify compatibility with related services.
+- **CI** gives early alerts when changes break behavior.
+- **Refactoring/TDD/pairing** improve change safety where risk and cost justify them.
 
-Những thực hành này gắn với XP và continuous quality. Daily Scrum không phải nơi tranh luận hết chi tiết test, nhưng phải giúp Developers **nhận diện khi phản hồi kỹ thuật cho thấy kế hoạch không còn hợp lệ**.
+These practices link to XP and continuous quality. Daily Scrum is not for debating every test line, yet it must help Developers **spot when technical feedback invalidates the plan**.
 
-### “Unit test xanh” chưa phải “Done”
+### “Green Unit Tests” Does Not Mean “Done”
 
-Một API có unit tests xanh vẫn có thể cấp dữ liệu sai quyền vì thiếu kiểm tra ở tầng request hoặc transaction. Nếu DoD yêu cầu integration/security tests liên quan, PBI chưa Done khi thiếu chúng.
+An API with passing unit tests can still leak data if request-layer or transaction checks are missing. If DoD requires relevant integration/security tests, the PBI is not Done without them.
 
-### Một mẫu báo rủi ro kỹ thuật hữu ích
-
-~~~text
-Mục tiêu ảnh hưởng:
-  Đạt Increment "Tiếp tục học" đúng quyền.
-
-Bằng chứng mới:
-  API test cho request trực tiếp PENDING đang đỏ.
-
-Tác động:
-  ST-02 chưa đáp ứng DoD; release cohort không an toàn.
-
-Kế hoạch cần điều chỉnh:
-  Ưu tiên hai người cùng tái hiện/sửa/test;
-  hoãn bắt đầu PBI ít liên quan tới Sprint Goal.
-
-Phụ thuộc:
-  Cần người nghiệp vụ xác nhận ngoại lệ nếu quy tắc mơ hồ.
-~~~
-
-Đây không phải báo cáo chi tiết mọi lần chạy test. Nó là **thông tin đủ để tự quản và bảo vệ giá trị**.
-
-## 20. Daily Scrum với nhóm phân tán và nhiều múi giờ
-
-Nhóm phân tán có thể gặp khó vì giờ làm ít chồng lấn và chat bất đồng bộ. Chỉ chuyển ba câu hỏi thành một bot điểm danh **không tự đảm bảo mục đích Daily Scrum**.
-
-### Những điều cần bảo vệ
-
-- Các Developers có **cách kiểm tra Sprint Goal và thích ứng kế hoạch cùng nhau**.
-- Sprint Backlog, blocker và quyết định được cập nhật ở nơi cả nhóm truy cập.
-- Người ở xa có kênh nêu rủi ro **trước khi quyết định khó đảo ngược được chốt**.
-- Lịch đồng bộ không mặc định khiến một khu vực phải làm ngoài giờ liên tục.
-- Các vấn đề khẩn có đường xử lý riêng, không phụ thuộc thời điểm Daily Scrum.
-
-### Async có thể bổ trợ nhưng không nên tráo mục đích
-
-Một cập nhật ngắn bất đồng bộ trước giờ đồng bộ giúp mọi người đọc ngữ cảnh, giảm thời gian kể task. Tuy nhiên, **chỉ gửi ba câu trả lời vào chat rồi không ai cùng kiểm tra hay điều chỉnh kế hoạch** là hoạt động cập nhật trạng thái, chưa tự chứng minh đã đạt mục đích Daily Scrum theo Scrum.
-
-Nếu nhóm dùng Scrum, cần **bảo đảm Daily Scrum 15 phút theo nhịp và mục đích được Scrum Guide mô tả**, hoặc minh bạch rằng họ đang sử dụng một cách làm khác thay vì tuyên bố đúng Scrum vì có bot.
-
-### Ví dụ phối hợp thực tế
+### Helpful Technical-Risk Update Format
 
 ~~~text
-Trước Daily Scrum:
-  Developers cập nhật board khi công việc thực sự thay đổi.
-  Người khác múi giờ để lại blocker rõ tác động, owner và câu hỏi.
+Affected goal:
+  Authorized "Resume Learning" Increment.
 
-Trong Daily Scrum:
-  Developers trong nhịp làm việc cùng kiểm tra Sprint Goal,
-  chọn ưu tiên, người hỗ trợ và quyết định cần follow-up.
+New evidence:
+  API test for direct PENDING request is failing.
 
-Sau Daily Scrum:
-  Kết luận được ghi lên Sprint Backlog/decision log.
-  Người không có mặt vì điều kiện hợp lệ theo kịp và phản hồi.
-  Chủ đề cần chuyên gia được giải quyết trong cuộc trao đổi riêng.
+Impact:
+  ST-02 misses DoD; cohort release is unsafe.
+
+Plan adjustment:
+  Two people prioritize reproducing/fixing/testing;
+  defer starting PBIs less tied to Sprint Goal.
+
+Dependency:
+  Need business confirmation on edge exceptions if rules are ambiguous.
 ~~~
 
-### Đừng dùng camera làm bằng chứng đóng góp
+This is not a verbose log of every test run. It is **just enough information to self-manage and protect value**.
 
-Người không bật camera có thể đóng góp bằng test, bình luận PR và giải quyết blocker. Không nên xem thời gian online hay số tin nhắn là KPI đóng góp Daily Scrum. Điều quan trọng là **sự minh bạch, khả năng phối hợp và tiến triển tới mục tiêu**.
+## 20. Daily Scrum for Distributed and Multi-Timezone Teams
 
-## 21. Khi một người quản lý yêu cầu mọi người báo cáo trong Daily Scrum
+Distributed teams struggle with limited overlap hours and async chat. Turning the three questions into a roll-call bot **does not automatically fulfill the Daily Scrum’s purpose**.
 
-Đây là tình huống rất thực tế. Phản ứng “quản lý bị cấm dự” thường không giải quyết lý do họ cần thông tin. Cần **thương lượng mục đích và kênh minh bạch**.
+### What Must Be Protected
 
-### Cách trao đổi hướng giải pháp
+- Developers have a **way to inspect the Sprint Goal and adapt plans together**.
+- Sprint Backlog, blockers, and decisions stay updated where the whole team can access them.
+- Remote members have a channel to flag risks **before hard-to-reverse choices lock in**.
+- Sync schedules do not force one region into chronic out-of-hours work.
+- Urgent issues follow separate channels without waiting for Daily Scrum timing.
+
+### Async Can Support, Not Swap Purposes
+
+A short async update before syncing lets everyone read context instead of reciting tasks. However, **merely posting three answers in chat with nobody inspecting or adjusting plans together** is status updating, not proof of fulfilling Scrum’s Daily Scrum purpose.
+
+If using Scrum, **ensure a 15-minute Daily Scrum matching the cadence and purpose in the Scrum Guide**, or state transparently that a different method is used instead of claiming proper Scrum via a bot.
+
+### Practical Coordination Example
 
 ~~~text
-Chúng tôi hiểu anh/chị cần thấy tiến độ và rủi ro Sprint để
-đưa quyết định đúng lúc.
+Before Daily Scrum:
+  Developers update the board when work status genuinely shifts.
+  Other-timezone members leave clear blockers with impact, owner, and questions.
 
-Daily Scrum là 15 phút Developers kiểm tra Sprint Goal và
-điều chỉnh Sprint Backlog, nên nếu dùng để từng người báo cáo,
-chúng tôi sẽ mất cơ hội phối hợp và xử lý blocker ngay.
+During Daily Scrum:
+  Developers in the sync window inspect the Sprint Goal,
+  pick priorities, collaborators, and needed follow-ups.
 
-Đề xuất:
-  - Sprint Goal, board, DoD và blocker luôn được cập nhật.
-  - Những rủi ro vượt quyền được báo qua kênh escalation ngay.
-  - Chúng tôi có thể cung cấp bản tóm tắt theo nhịp đã thống nhất,
-    tập trung Increment, điều chưa chắc và quyết định cần hỗ trợ.
-  - Sau một hoặc hai Sprint, cùng xem dữ liệu có đủ minh bạch không.
+After Daily Scrum:
+  Conclusions are logged on the Sprint Backlog/decision log.
+  Members absent for valid constraints catch up and respond.
+  Topics needing specialists are tackled in focused breakouts.
 ~~~
 
-### Từ yêu cầu “ai làm gì” sang “công việc có tiến triển không”
+### Do Not Treat Webcams as Proof of Contribution
 
-| Câu hỏi quản lý thường đặt | Phiên bản giúp quyết định |
+Someone off-camera may contribute via tests, PR reviews, and unblocking teammates. Never treat online time or message counts as Daily Scrum KPIs. What counts is **transparency, coordination capability, and progress toward goals**.
+
+## 21. When a Manager Demands Individual Reporting in Daily Scrum
+
+This happens often in practice. Simply saying “managers are banned” rarely addresses why they want visibility. **Negotiate purpose and transparent channels.**
+
+### Solution-Focused Conversation Script
+
+~~~text
+We understand you need Sprint progress and risk visibility to
+make timely decisions.
+
+Daily Scrum is 15 minutes for Developers to inspect the Sprint Goal
+and adapt the Sprint Backlog; using it for individual reporting costs us
+our chance to coordinate and clear blockers immediately.
+
+Proposal:
+  - Sprint Goal, board, DoD, and blockers remain continuously updated.
+  - Risks exceeding team authority escalate immediately via our risk channel.
+  - We can share a concise summary on an agreed cadence focusing on
+    Increments, uncertainties, and support decisions needed.
+  - After one or two Sprints, let's check whether visibility feels sufficient.
+~~~
+
+### Shifting from “Who Did What” to “Is Work Flowing?”
+
+| Typical Manager Question | Decision-Friendly Version |
 | --- | --- |
-| “Hôm qua A làm mấy task?” | “PBI quan trọng nào đã tiến tới Done và còn chờ gì?” |
-| “B có rảnh không?” | “Có chỗ nào cần tăng năng lực để giảm hàng đợi?” |
-| “Tại sao C chưa xong?” | “Điều gì làm work item age tăng và ai có thể hỗ trợ?” |
-| “Bao nhiêu phần trăm Sprint đã hoàn thành?” | “Sprint Goal đang được chứng minh bằng Increment và DoD ở mức nào?” |
-| “Có chắc thứ Sáu xong không?” | “Có những giả định, phụ thuộc và rủi ro nào trong forecast?” |
+| “How many tasks did A do yesterday?” | “Which key PBIs moved closer to Done and what remains waiting?” |
+| “Is B free?” | “Where do we need added capacity to shrink queues?” |
+| “Why isn’t C finished yet?” | “What is raising work item age, and who can help?” |
+| “What % of the Sprint is done?” | “How much of the Sprint Goal is backed by DoD Increments?” |
+| “Will it definitely finish Friday?” | “What assumptions, dependencies, and risks sit in our forecast?” |
 
-### Khi quản lý là người giải quyết blocker thực
+### When the Manager Actually Resolves Real Blockers
 
-Nếu team cần quyền truy cập môi trường hoặc quyết định ngân sách nằm ở người quản lý, họ **có vai trò hỗ trợ thật**. Nhóm nên làm rõ blocker và yêu cầu cụ thể, có thể trao đổi ngay sau Daily Scrum hoặc qua kênh phù hợp. **Giúp tháo cản trở khác với bắt mọi Developer báo cáo cho người đó**.
+If the team needs environment access or budget approval held by a manager, they play a **real supporting role**. Clarify the blocker and concrete ask, either right after Daily Scrum or through an agreed channel. **Clearing impediments differs from making every Developer report to that person.**
 
-## 22. Huấn luyện nhóm chuyển từ status meeting sang Daily Scrum có giá trị
+## 22. Coaching a Team from Status Meetings to Valuable Daily Scrums
 
-Đổi câu hỏi trong một ngày có thể chưa đủ nếu văn hóa và quyền quyết định không thay đổi. Nên thử **một cải tiến nhỏ có mốc xem lại**.
+Changing questions for one day rarely suffices if culture and decision rights stay untouched. Trial **one small improvement with a review checkpoint**.
 
-### Một kế hoạch thử trong hai Sprint
+### Two-Sprint Trial Plan
 
-| Bước | Hành động | Bằng chứng hoặc tín hiệu |
+| Step | Action | Evidence or Signal |
 | --- | --- | --- |
-| **Quan sát hiện trạng** | Xem vài Daily Scrum với mục đích kiểm tra cách làm, không đánh giá cá nhân | Cuộc họp có bao nhiêu quyết định điều chỉnh kế hoạch? |
-| **Làm rõ Sprint Goal** | Hiển thị Goal và DoD trên board | Developers có thể diễn đạt mục tiêu và rủi ro |
-| **Cập nhật Sprint Backlog liên tục** | Ghi blocked item, trạng thái review/test thật | Giảm việc đọc lại tình hình đã có trên bảng |
-| **Thử walk the board** | Đi theo PBI gần Done và rủi ro lớn | Có sự phân công hỗ trợ và giảm việc chờ |
-| **Tách follow-up** | Các chủ đề kỹ thuật sâu chuyển sau 15 phút | Không mất thông tin, timebox vẫn hữu ích |
-| **Trao đổi với quản lý** | Tạo kênh báo cáo rủi ro/Increment phù hợp | Minh bạch tăng mà không chiếm Daily Scrum |
-| **Retrospective kiểm tra** | Hỏi liệu Developers có tự chủ và giúp nhau tốt hơn | Quyết định giữ/điều chỉnh/dừng thử nghiệm |
+| **Observe baseline** | Watch a few Daily Scrums to inspect practice, not grade people | How many plan-adjustment decisions emerge? |
+| **Clarify Sprint Goal** | Display Goal and DoD prominently on board | Developers articulate the goal and risks |
+| **Update Sprint Backlog continuously** | Flag blocked items and true review/test state | Less verbal reading of info already on board |
+| **Trial walk-the-board** | Focus on near-Done PBIs and top risks | Collaborators step up and waits drop |
+| **Split follow-ups** | Deep technical topics move after 15 minutes | Context preserved, timebox stays useful |
+| **Align with management** | Establish suitable risk/Increment channels | Transparency improves without hijacking Daily Scrum |
+| **Inspect in Retrospective** | Ask if Developers self-manage and help each other better | Decide to keep, tune, or stop trial |
 
-### Đừng đặt KPI “mỗi Daily Scrum phải có ba quyết định”
+### Do Not Set a KPI “Three Decisions Per Daily Scrum”
 
-Có ngày Sprint đang đi đúng kế hoạch và không cần điều chỉnh đáng kể. Ép mỗi buổi phải tạo một số lượng action cố định sẽ dẫn tới **hành động giả**. Chỉ cần **có khả năng kiểm tra và thích ứng khi thông tin đòi hỏi**.
+Some days the Sprint runs smoothly and needs no major changes. Forcing a quota of actions creates **fake actions**. What matters is **maintaining the capacity to inspect and adapt whenever facts call for it**.
 
-### Một câu hỏi Retrospective hữu ích
+### A Useful Retrospective Question
 
-> “Trong hai Sprint vừa rồi, có trở ngại nào Daily Scrum đã giúp chúng ta phát hiện và xử lý sớm? Có vấn đề nào được lặp lại trong báo cáo nhưng không hề dẫn tới quyết định?”
+> “Over the last two Sprints, which impediment did Daily Scrum help us spot and solve early? Which issues repeated in reports without ever triggering a decision?”
 
-Đây là cách học dựa trên thực tế hơn khảo sát “mọi người có thích kiểu họp mới không?”.
+This teaches from real behavior far better than asking “do you like the new meeting format?”
 
-### Ghi nhận hành vi lãnh đạo tích cực
+### Acknowledge Constructive Leadership Behavior
 
-Nếu quản lý giúp bỏ một cổng phê duyệt thừa, cấp môi trường test hoặc hỗ trợ người phụ trách API liên nhóm, hãy ghi rõ kết quả. Một thay đổi thành công không chỉ là **Developers nói với nhau**, mà còn là tổ chức giảm ma sát thật.
+If a manager removes an unneeded approval gate, grants a test environment, or backs a cross-team API owner, document the outcome. Successful change is not just **Developers talking differently**, but the organization genuinely lowering friction.
 
-## 23. Đo Daily Scrum có giúp delivery không?
+## 23. Measuring Whether Daily Scrum Helps Delivery
 
-Không thể kết luận hiệu quả chỉ từ số phút họp hoặc độ hài lòng sau một tuần. Chọn **vài tín hiệu phản ánh mục tiêu và hậu quả**, tránh biến quan sát thành giám sát cá nhân.
+Effectiveness cannot be proven from meeting duration or one-week satisfaction scores. Pick **a few signals reflecting goals and outcomes**, avoiding turning observation into personal surveillance.
 
-### Ba loại bằng chứng
+### Three Evidence Categories
 
-| Loại | Gợi ý theo dõi | Giới hạn |
+| Category | Suggested Tracking | Limitations |
 | --- | --- | --- |
-| **Thực hành cuộc họp** | Developers có bắt đầu từ Sprint Goal? Có kế hoạch hành động và owner cho blocker? | Không nên chấm điểm cứng hay đếm số câu phát biểu |
-| **Flow và phối hợp** | Work Item Age, WIP, thời gian chờ review/test, số blocker kéo dài | Nhiều yếu tố khác Daily Scrum cũng ảnh hưởng |
-| **Kết quả và chất lượng** | PBI đạt DoD, Increment, Sprint Goal, lỗi hồi quy, quyền và dữ liệu | Có thể chịu ảnh hưởng phạm vi, sự cố và nhu cầu biến động |
+| **Meeting practice** | Do Developers start from Sprint Goal? Are action plans and blocker owners clear? | Avoid rigid grading or counting utterances |
+| **Flow & coordination** | Work Item Age, WIP, review/test wait times, persistent blockers | Many factors outside Daily Scrum also affect these |
+| **Outcomes & quality** | PBIs meeting DoD, Increments, Sprint Goal, regressions, auth/data | Affected by scope, incidents, and shifting demand |
 
-### Một ví dụ số liệu minh họa
+### Illustrative Numeric Example
 
-Giả sử trước khi cải tiến, nhóm đo thời gian chờ review từ khi PR **Ready for Review** tới feedback đầu tiên có thể hành động trên **20 PR tiêu chuẩn**:
+Suppose before the trial, a team measured review wait from PR **Ready for Review** to first actionable feedback across **20 standard PRs**:
 
 ~~~text
-Trước thử:
-  Trung vị chờ review = 2,0 ngày lịch
-  Số PR trong mẫu = 20
+Before trial:
+  Median review wait = 2.0 calendar days
+  PRs in sample      = 20
 
-Sau thử walk-the-board + hỗ trợ review:
-  Trung vị chờ review = 1,2 ngày lịch
-  Số PR trong mẫu = 18
+After walk-the-board + review swarming:
+  Median review wait = 1.2 calendar days
+  PRs in sample      = 18
 
-Chênh lệch trung vị = 2,0 - 1,2 = 0,8 ngày
-Giảm tương đối = 0,8 / 2,0 × 100% = 40%
+Median difference   = 2.0 - 1.2 = 0.8 days
+Relative reduction  = 0.8 / 2.0 × 100% = 40%
 ~~~
 
-Đây là dữ liệu **hoàn toàn giả định**. Nó gợi ý hàng đợi có thể giảm, nhưng **không chứng minh** thay đổi Daily Scrum gây ra toàn bộ mức giảm: kích thước PR, lượng sự cố, số reviewer và độ khó có thể thay đổi.
+This data is **purely hypothetical**. It hints queues may have shrunk, yet **does not prove** Daily Scrum caused the entire drop: PR sizes, incident rates, reviewer count, and complexity may have changed.
 
-### Không chỉ đo PR đã xong
+### Do Not Measure Only Finished PRs
 
-Cần nhìn những PR chưa có feedback và **tuổi của chúng**. Nếu sau thử chỉ các PR dễ được review nhanh, còn PR khó chờ lâu hơn, trung vị các PR đã hoàn tất có thể tạo ấn tượng sai.
+Check PRs still lacking feedback and **their ages**. If post-trial only easy PRs get fast reviews while hard ones wait longer, completed-PR medians create false optimism.
 
-### Guardrails quan trọng
+### Important Guardrails
 
-- Không tăng lỗi security/authorization.
-- Không giảm DoD hoặc bỏ integration tests để tăng số Done.
-- Không chuyển chờ từ Review sang Test/Release.
-- Không ép mọi người online ngoài giờ để số liệu đẹp.
-- Không dùng dữ liệu Daily Scrum để chấm năng suất từng người.
+- No increase in security/authorization defects.
+- No diluting DoD or skipping integration tests to raise Done count.
+- No shifting waits from Review into Test/Release.
+- No pressuring out-of-hours presence for prettier numbers.
+- No using Daily Scrum data to grade individual performance.
 
-### Điều gì có thể kết luận?
+### What Can Be Concluded?
 
-Một câu phù hợp là: **“Sau khi làm rõ Sprint Goal và ưu tiên review ở Daily Scrum, thời gian chờ review của tập quan sát giảm; chúng tôi cần tiếp tục theo dõi tác dụng phụ và điều kiện tương đồng trước khi quy toàn bộ thay đổi cho một nguyên nhân”**.
+An accurate statement: **“After clarifying the Sprint Goal and prioritizing reviews in Daily Scrum, observed review wait fell; we will keep monitoring side effects and comparable conditions before attributing the change to one cause.”**
 
-## 24. Daily Scrum phối hợp với các Scrum events khác, không thay thế chúng
+## 24. Daily Scrum Works Alongside Other Scrum Events, Not Instead of Them
 
-Một hiểu lầm dẫn tới status reporting là cố dùng Daily Scrum để xử lý **mọi thông tin quản trị và sản phẩm**.
+A misunderstanding feeding status reporting is trying to pack **every governance and product concern** into the Daily Scrum.
 
 ### Sprint Planning
 
-Scrum Team cùng xác định **tại sao Sprint có giá trị**, những PBI phù hợp và kế hoạch ban đầu. Nếu Sprint Goal mơ hồ, Daily Scrum khó có điểm tựa; việc chữa chỉ ở giờ họp hằng ngày là chưa đủ.
+The Scrum Team defines **why the Sprint is valuable**, suitable PBIs, and an initial plan. If the Sprint Goal is vague, Daily Scrum lacks an anchor; fixing it solely at daily meetings will not suffice.
 
 ### Daily Scrum
 
-Developers kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog, tạo kế hoạch hành động phù hợp cho ngày tới.
+Developers inspect progress toward the Sprint Goal and adapt the Sprint Backlog, producing a fit action plan for the next day.
 
 ### Sprint Review
 
-Scrum Team và stakeholder kiểm tra **kết quả Sprint**, tình hình môi trường, thay đổi quan trọng và cùng xác định hướng điều chỉnh tiếp theo. Đây không phải cổng phê duyệt để hợp thức hóa Increment không đạt DoD.
+The Scrum Team and stakeholders inspect **Sprint outcomes**, environment conditions, and important shifts, deciding next adaptations together. It is not an approval gate validating non-DoD Increments.
 
 ### Sprint Retrospective
 
-Scrum Team kiểm tra cách làm, con người, phối hợp, quy trình, công cụ và chất lượng để **đề xuất cải tiến hiệu quả**. Nếu Daily Scrum chỉ là điểm danh, Retrospective nên khám phá cơ chế tạo ra điều ấy và chọn một thay đổi nhỏ có owner.
+The Scrum Team inspects practices, people, collaboration, processes, tools, and quality to **plan effectiveness improvements**. If Daily Scrum feels like roll call, Retrospective should uncover what drives that habit and pick one owned small change.
 
-### Product Backlog và Product Goal
+### Product Backlog and Product Goal
 
-Product Owner giữ trọng tâm giá trị. Khi Developers phát hiện Sprint Backlog cần thay đổi vì thông tin mới, **trao đổi với Product Owner khi ảnh hưởng phạm vi hoặc ưu tiên sản phẩm**; không biến Daily Scrum thành buổi tái ưu tiên toàn bộ Product Backlog theo một người bên ngoài.
+The Product Owner keeps value focus. When Developers discover the Sprint Backlog must change from new facts, **engage the Product Owner whenever product scope or priority is affected**; never turn Daily Scrum into reprioritizing the whole Product Backlog for an outside requester.
 
-### Sự kiện không thay thế công việc hằng ngày
+### Events Do Not Replace Daily Work
 
-Developers có thể phối hợp, ghép cặp, debug, code review và điều chỉnh kế hoạch ngoài Daily Scrum. **Scrum không cho phép chỉ giúp nhau trong 15 phút mỗi ngày**.
+Developers collaborate, pair, debug, review code, and adjust plans outside Daily Scrum. **Scrum does not restrict helping each other to 15 minutes a day.**
 
-## 25. Những phản mẫu thường gặp và cách xử lý
+## 25. Common Anti-Patterns and Fixes
 
-| Phản mẫu | Tác hại | Thay đổi có thể thử |
+| Anti-Pattern | Harm | Change to Trial |
 | --- | --- | --- |
-| **Scrum Master gọi tên và ghi task của từng người** | Cuộc họp lệ thuộc một người, không tự quản | Developers tự nhìn Sprint Goal và board |
-| **Manager đòi báo cáo từng ngày** | Hướng chú ý lên cấp trên, tạo áp lực | Cung cấp minh bạch qua Sprint Backlog, risk reporting |
-| **Đọc ba câu hỏi như một kịch bản bắt buộc** | Nhiều độc thoại, ít quyết định | Thêm câu hỏi về Sprint Goal và kế hoạch chung |
-| **Không có Sprint Goal rõ** | Mỗi người tối ưu task của mình | Làm rõ Goal trong Sprint Planning và giữ dễ nhìn |
-| **Mọi người chỉ nói “không blocker”** | Blocker cấp luồng bị che | Xem PBI già, review/test queue, phụ thuộc |
-| **Daily Scrum kéo dài 45 phút để debug** | Tốn thời gian cả đội, mất timebox | Chọn người theo follow-up, trao đổi sâu riêng |
-| **Không xử lý blocker lặp lại** | Cuộc họp ghi nhận mà không thích ứng | Gắn owner, mốc và escalation |
-| **Story Done ngay khi code xong** | Che chất lượng, Increment chưa dùng được | Nhìn DoD và các tầng test bắt buộc |
-| **Báo “80% hoàn thành” theo cảm giác** | Không thấy phần rủi ro còn lại | Xem acceptance criteria và Done thật |
-| **Mở thêm việc để ai cũng bận** | WIP tăng, lead time dài | Ưu tiên hoàn tất trước khi bắt đầu |
-| **PO giao task trong Daily Scrum** | Sai trọng tâm accountability, giảm tự quản | PO làm rõ mục tiêu/ưu tiên, Developers tự chọn cách |
-| **Stakeholder đổi scope trực tiếp trong giờ họp** | Phá Sprint Goal và kế hoạch | Trao đổi theo Product Backlog/PO và Sprint Goal |
-| **SM phải có mặt để cuộc họp được diễn ra** | Team phụ thuộc facilitator | Developers sở hữu sự kiện, SM hỗ trợ khi cần |
-| **Cấm mọi người ngoài Developers nói trong mọi hoàn cảnh** | Có thể bỏ lỡ thông tin quan trọng | Giữ sự kiện phục vụ Developers, phối hợp theo bối cảnh |
-| **Chỉ đo thời lượng cuộc họp** | Có thể họp ngắn nhưng vô ích | Xem kế hoạch, blocker, flow và chất lượng |
-| **Chỉ đo số action sau cuộc họp** | Tạo hành động hình thức | Quan sát vấn đề thực được xử lý |
-| **Biến Daily Scrum thành đánh giá nhân sự** | Mọi người giấu vấn đề và báo số đẹp | Tách báo cáo/đánh giá khỏi inspection–adaptation |
-| **Bot ba câu hỏi được gọi là Scrum đầy đủ** | Không chắc có kiểm tra và điều chỉnh chung | Dùng async bổ trợ, bảo đảm mục đích Scrum |
-| **Chờ Daily Scrum để báo lỗi nghiêm trọng** | Chậm giảm tác động người dùng | Kích hoạt incident/security workflow ngay |
-| **Không ghi quyết định sau cuộc họp** | Người vắng mặt không theo kịp, blocker lặp lại | Cập nhật Sprint Backlog/decision log gọn |
-| **Bỏ quality guardrails để kịp Sprint Goal** | Sai quyền, lỗi dữ liệu, tăng rework | Giữ DoD, thương lượng scope an toàn |
-| **Họp đều nhưng backlog thiếu ưu tiên** | Daily Scrum không thể chữa vấn đề sản phẩm | PO làm rõ Product Goal và thứ tự backlog |
+| **Scrum Master calls names and logs individual tasks** | Meeting depends on one person, no self-management | Developers look at Sprint Goal and board themselves |
+| **Manager demands daily individual reports** | Turns attention upward, creates pressure | Provide transparency via Sprint Backlog and risk reports |
+| **Reading three questions as a mandatory script** | Monologues, few decisions | Add Sprint Goal and shared-plan questions |
+| **No clear Sprint Goal** | Everyone optimizes solo tasks | Craft clear Goal in Planning and keep it visible |
+| **Everyone just says “no blockers”** | Flow-level blockers stay hidden | Inspect aging PBIs, review/test queues, dependencies |
+| **Daily Scrum runs 45 minutes to debug** | Wastes full team’s time, breaks timebox | Pick follow-up collaborators, deep-dive separately |
+| **Recurring blockers go unaddressed** | Meeting logs waiting without adapting | Assign owners, deadlines, escalation |
+| **Story marked Done at code complete** | Hides quality, unusable Increment | Check DoD and required test layers |
+| **Reporting gut-feel “80% done”** | Conceals remaining risk | Inspect acceptance criteria and real Done |
+| **Opening more work so everyone stays busy** | Rising WIP, long lead time | Prioritize finishing before starting |
+| **PO assigns tasks during Daily Scrum** | Misaligned accountability, lower self-management | PO clarifies goals/order; Developers choose how |
+| **Stakeholder alters scope directly in meeting** | Disrupts Sprint Goal and plan | Route through Product Backlog/PO and Sprint Goal |
+| **SM must attend for meeting to happen** | Facilitator dependency | Developers own the event; SM supports as needed |
+| **Banning non-Developers from speaking ever** | Risks missing vital facts | Keep event serving Developers, coordinate in context |
+| **Measuring only meeting duration** | Short yet useless meetings | Inspect plans, blockers, flow, and quality |
+| **Measuring only post-meeting action count** | Generates performative actions | Observe real problems resolved |
+| **Turning Daily Scrum into performance appraisal** | People hide flaws and report rosy numbers | Separate reporting/evaluation from inspect–adapt |
+| **Calling a 3-question bot full Scrum** | Lacks shared inspection and adaptation | Use async as supplement, preserve Scrum intent |
+| **Waiting for Daily Scrum to report severe bugs** | Slows user protection | Trigger incident/security workflow immediately |
+| **Never recording post-meeting decisions** | Absentees miss context, blockers repeat | Keep Sprint Backlog/decision log updated concisely |
+| **Dropping quality guardrails to hit Sprint Goal** | Broken permissions, bad data, high rework | Protect DoD, negotiate safe scope |
+| **Regular meetings on an unordered backlog** | Daily Scrum cannot fix product confusion | PO clarifies Product Goal and backlog order |
 
-## 26. Bài thực hành: biến một Daily Scrum status thành phiên kiểm tra–thích ứng
+## 26. Practice Exercise: Turning a Status Daily Scrum Into Inspect-and-Adapt
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Scrum Team có bảy Developers, một Product Owner và một Scrum Master. Sprint Goal là:
+A Scrum Team has seven Developers, one Product Owner, and one Scrum Master. Sprint Goal:
 
-> “Học viên đã có quyền trong khóa tuyến tính có thể dùng ‘Tiếp tục học’ mở đúng bài, kể cả các trường hợp hoàn tất khóa, và không được mở bài khi đang chờ duyệt”.
+> “Eligible learners in linear courses can use ‘Resume Learning’ to open the right lesson, including completed-course cases, and cannot open lessons while pending approval.”
 
-Trong Daily Scrum hôm nay:
+In today’s Daily Scrum:
 
-1. Developer A nói “controller xong 90%”, nhưng test quyền truy cập trực tiếp chưa được viết.
-2. Developer B có pull request ở Review ba ngày, nhưng vẫn muốn mở story mới.
-3. Tester C phát hiện người PENDING có thể lấy nội dung bài qua API.
-4. Developer D đang chờ team Learning xác nhận cơ chế cập nhật tiến độ.
-5. Product Owner muốn đưa chức năng AI gợi ý khóa vào Sprint ngay lập tức.
-6. Người quản lý tham gia yêu cầu mỗi người báo số task hoàn thành và cam kết ngày xong.
-7. Scrum Master dự định dùng toàn bộ 15 phút lần lượt gọi tên từng người.
+1. Developer A says “controller is 90% done,” yet direct access-permission tests remain unwritten.
+2. Developer B has a PR waiting in Review for three days, yet wants to start a new story.
+3. Tester C discovered PENDING users can fetch lesson content via the API.
+4. Developer D waits on the Learning team to confirm progress-update semantics.
+5. The Product Owner wants to insert an AI course-recommendation feature into the Sprint immediately.
+6. A manager joins demanding everyone report finished task counts and commit to completion dates.
+7. The Scrum Master plans to spend all 15 minutes calling each person in turn.
 
-### 26.2. Nhiệm vụ
+### 26.2. Tasks
 
-1. Chỉ ra **ít nhất năm dấu hiệu** cuộc họp có nguy cơ lệch mục đích.
-2. Giải thích **ai là người sử dụng Daily Scrum** và trách nhiệm điều phối thuộc về ai.
-3. Viết **hai câu mở đầu** tập trung Sprint Goal thay vì điểm danh.
-4. Sắp xếp thứ tự ba vấn đề cần làm rõ trong 15 phút, nêu lý do.
-5. Đề xuất một **kế hoạch hành động cho ngày tiếp theo** với người phối hợp và việc follow-up.
-6. Với lỗi PENDING, chỉ ra **cơ chế xử lý khẩn** và điều kiện không được đánh đổi.
-7. Cho biết B có nên mở story mới khi PR chờ ba ngày hay không; cần thêm thông tin gì?
-8. Khi PO đề nghị AI giữa Sprint, Developers nên phản hồi và phối hợp thế nào?
-9. Đề xuất cách đáp ứng nhu cầu minh bạch của người quản lý **mà không biến Daily Scrum thành báo cáo**.
-10. Viết một mẫu trao đổi ngắn trong Daily Scrum **không vượt mục đích 15 phút**.
-11. Chọn **hai chỉ số flow/quality** để xem thử nghiệm cải tiến có ích.
-12. Nếu sau hai Sprint cuộc họp ngắn hơn nhưng vẫn không có hành động nào giúp tháo blocker, bạn sẽ điều chỉnh gì?
+1. Identify **at least five signs** the meeting risks drifting off-purpose.
+2. Explain **who the Daily Scrum is for** and who owns facilitating it.
+3. Write **two opening questions** focused on the Sprint Goal instead of roll call.
+4. Order the top three issues to clarify inside 15 minutes, with rationale.
+5. Propose an **action plan for the next day** with collaborators and follow-ups.
+6. For the PENDING bug, identify the **urgent handling path** and non-negotiable condition.
+7. Should B open a new story while the PR waits three days; what else do you need to check?
+8. When the PO proposes AI mid-Sprint, how should Developers respond and collaborate?
+9. Propose how to satisfy the manager’s need for transparency **without turning Daily Scrum into reporting**.
+10. Write a short sample Daily Scrum exchange **staying within the 15-minute purpose**.
+11. Select **two flow/quality metrics** to verify whether improvements help.
+12. If after two Sprints the meeting is shorter yet still produces zero unblocking actions, what would you adjust?
 
-### 26.3. Đáp án tham khảo – chẩn đoán
+### 26.3. Reference Answers – Diagnosis
 
-**Dấu hiệu nguy cơ:** báo phần trăm controller mà thiếu DoD; PR chờ lâu không được ưu tiên; test quyền phát hiện rủi ro nhưng không được nêu như vấn đề Sprint Goal; phụ thuộc không có bước escalation; PO có thể làm lệch trọng tâm Sprint; quản lý đòi status cá nhân; Scrum Master định dùng toàn thời gian để điểm danh.
+**Risk signs:** reporting controller % without DoD; stale PR unprioritized; permission test risk not framed as a Sprint Goal blocker; dependency lacks escalation; PO risking Sprint focus; manager demanding individual status; SM planning full-time roll call.
 
-**Mục đích và sở hữu:** Developers kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog. Scrum Master hỗ trợ Scrum được hiểu và vận hành hiệu quả, không phải chủ tọa bắt buộc hoặc người nhận status. PO tham gia làm rõ giá trị và phạm vi khi cần, không giao việc chi tiết trong Daily Scrum.
+**Purpose and ownership:** Developers inspect progress toward the Sprint Goal and adapt the Sprint Backlog. Scrum Master supports Scrum understanding and effectiveness, not serving as mandatory chair or status receiver. PO engages to clarify value and scope as needed, not assign tasks in Daily Scrum.
 
-**Hai câu mở đầu:**
+**Two opening questions:**
 
-> “Mục tiêu Sprint là tiếp tục học đúng quyền. Những PBI nào hiện ngăn chúng ta tạo Increment đáp ứng DoD?”
+> “Our Sprint Goal is authorized Resume Learning. Which PBIs currently block us from a DoD-compliant Increment?”
 >
-> “Có thông tin nào mới từ test, review hoặc phụ thuộc khiến kế hoạch hôm nay cần thay đổi?”
+> “What new facts from tests, reviews, or dependencies require adapting today’s plan?”
 
-### 26.4. Đáp án tham khảo – ưu tiên
+### 26.4. Reference Answers – Prioritization
 
-1. **Lỗi API cấp nội dung cho PENDING:** rủi ro quyền truy cập, cần ứng phó theo chính sách ngay khi phát hiện và bảo vệ DoD.
-2. **PR Review ba ngày:** có thể là chỗ nghẽn làm PBI không tới Done; hỏi người hỗ trợ và nguyên nhân.
-3. **Phụ thuộc contract của Learning:** ghi câu hỏi rõ, đầu mối và thời điểm cần quyết định; kiểm tra tác động lên Sprint Goal.
+1. **API leaking content to PENDING:** access-security risk, requires policy-compliant immediate response upon discovery and DoD protection.
+2. **Three-day PR in Review:** potential bottleneck preventing a PBI reaching Done; ask who can help and why it waits.
+3. **Learning contract dependency:** log clear questions, contact owner, and response deadline; check impact on Sprint Goal.
 
-Đây là thứ tự tham khảo. Nếu tình huống quyền trái phép đang ảnh hưởng production, **việc giảm tác động có ưu tiên ngay** và không cần đợi đủ 15 phút để quyết định.
+This is a reference order. If unauthorized access affects production right now, **mitigation takes immediate priority** without waiting for the 15-minute slot.
 
-**Không tự động kéo thêm story mới** khi Review đang nghẽn. B cần xem PR thuộc PBI quan trọng nào, khả năng giúp review/test, WIP thực và nhu cầu của Sprint Goal. Nếu có lý do hợp lý để mở việc mới, nhóm có thể quyết định minh bạch; WIP limit không phải luật mù quáng.
+**Do not automatically pull a new story** while Review is jammed. B must inspect which critical PBI the PR serves, review/test capacity, real WIP, and Sprint Goal needs. If valid grounds exist to start new work, decide transparently; WIP limits are not blind rules.
 
-### 26.5. Đáp án tham khảo – kế hoạch
-
-~~~text
-Mục tiêu: "Tiếp tục học" đúng quyền, đáp ứng DoD
-
-Ngay khi phát hiện vấn đề:
-  - Tester C và Developer A phối hợp tái hiện API PENDING.
-  - Dùng quy trình sự cố/bảo mật nếu có nguy cơ ảnh hưởng thực.
-  - Không gọi story Done hoặc release khi điều kiện quyền chưa đạt.
-
-Trong ngày:
-  - Developer B ưu tiên review PR đang chờ với một đồng đội phù hợp.
-  - Developer D gửi ví dụ contract cho Learning, có mốc phản hồi.
-  - Team cập nhật Sprint Backlog, blocked flag và kế hoạch.
-
-Sau Daily Scrum:
-  - A + C phân tích nguyên nhân kỹ thuật và bổ sung integration tests.
-  - PO và Developers trao đổi riêng về đề nghị AI,
-    ảnh hưởng tới Sprint Goal và Product Backlog.
-  - Người cần hỗ trợ ngoài nhóm được thông báo theo kênh escalation.
-~~~
-
-### 26.6. Đáp án tham khảo – minh bạch và đo lường
-
-**Người quản lý:** nhận Sprint Goal, Increment đã đạt DoD, board có trạng thái thật, blocker vượt quyền, forecast có điều kiện và rủi ro phát hành. Nếu cần báo cáo riêng theo yêu cầu tổ chức, tạo kênh phù hợp, **không buộc từng Developer đọc task trong Daily Scrum**.
-
-**Chỉ số ứng viên:** trung vị/P85 thời gian chờ Review (có định nghĩa mốc), Work Item Age của các PBI chưa xong, số lỗi quyền ở các môi trường phù hợp, tỷ lệ PBI đạt DoD. Không suy nhân quả chỉ từ một con số; xem cả WIP và guardrails.
-
-**Nếu họp ngắn mà không giúp tháo blocker:** xem lại Sprint Goal có rõ không, board có đúng trạng thái không, Developers có quyền điều chỉnh không, ai quyết phụ thuộc ngoài nhóm, người quản lý có còn kiểm soát chi tiết không. Có thể thử **walk the board và owner cho blocker**, rồi kiểm tra lại trong Retrospective. Rút ngắn họp **không phải mục tiêu cuối cùng**.
-
-### 26.7. Ví dụ hội thoại cải tiến
+### 26.5. Reference Answers – Plan
 
 ~~~text
-Developer A: Sprint Goal đang bị đe dọa vì API PENDING chưa đạt DoD.
-Tester C: Tôi có test tái hiện request trực tiếp. A cùng tôi xử lý ngay.
-Developer B: Tôi ưu tiên PR đang Review, không mở thêm story trước.
-Developer D: Tôi liên hệ Learning về contract, có mốc cần trả lời.
-Developer A: Cập nhật Sprint Backlog theo các việc này.
-             Ai cần phân tích sâu sẽ ở lại sau Daily Scrum.
+Goal: Authorized "Resume Learning" meeting DoD
+
+Upon discovery:
+  - Tester C and Developer A pair to reproduce PENDING API call.
+  - Trigger security/incident process if live impact risk exists.
+  - Never mark story Done or release while permission checks fail.
+
+During the day:
+  - Developer B prioritizes reviewing the waiting PR with a qualified peer.
+  - Developer D sends contract examples to Learning with a reply milestone.
+  - Team updates Sprint Backlog, blocked flags, and plan.
+
+After Daily Scrum:
+  - A + C analyze technical root cause and add integration tests.
+  - PO and Developers discuss the AI proposal separately regarding
+    impact on Sprint Goal and Product Backlog.
+  - External supporters notified via escalation channel.
 ~~~
 
-Cuộc nói chuyện ngắn có tác dụng vì **dẫn tới thay đổi trong kế hoạch**, không phải vì câu chữ đẹp hoặc đúng đủ ba câu hỏi.
+### 26.6. Reference Answers – Transparency and Measurement
 
-## 27. Mẫu hướng dẫn dùng ngay cho Developers
+**For the manager:** share the Sprint Goal, DoD-compliant Increments, true board state, out-of-team blockers, conditional forecasts, and release risks. If formal reporting is required, establish an appropriate channel—**never force Developers to recite tasks in Daily Scrum**.
 
-Một nhóm đang có thói quen báo cáo có thể đặt mẫu sau cạnh Sprint Backlog, tự điều chỉnh sau vài Sprint.
+**Candidate metrics:** median/P85 Review wait time (with clear boundary rules), Work Item Age of open PBIs, authorization defects across appropriate environments, and DoD-compliant PBI rate. Never infer causality from one number; watch WIP and guardrails too.
+
+**If short meetings still fail to clear blockers:** inspect Sprint Goal clarity, board honesty, Developers’ authority to adjust, who resolves external dependencies, and lingering micromanagement. Try **walk-the-board and blocker owners**, then inspect in Retrospective. Shortening meetings **is not the end goal**.
+
+### 26.7. Sample Improved Dialogue
 
 ~~~text
-DAILY SCRUM – GỢI Ý KHỞI ĐẦU (15 phút tối đa)
-
-1. Sprint Goal là gì? Chúng ta đang tiến gần hay rời xa mục tiêu?
-2. PBI nào gần Done nhất? Chúng ta cần hỗ trợ gì để hoàn tất đúng DoD?
-3. Có rủi ro mới từ test, review, CI, dữ liệu hoặc người dùng không?
-4. Work item nào bị chặn hoặc già nhất? Ai có thể giúp ngay?
-5. Hôm nay nên dừng, bắt đầu, phối hợp hoặc đổi thứ tự việc gì?
-6. Chủ đề sâu nào cần follow-up với đúng người sau cuộc họp?
-
-KẾT THÚC KHI:
-  - Developers hiểu kế hoạch hành động cho ngày làm việc tiếp theo.
-  - Sprint Backlog và blocker được cập nhật theo thực tế.
-  - Những vấn đề khẩn được chuyển đúng kênh ngay.
-  - Không có task nào bị coi Done khi chưa đạt DoD.
-
-KHÔNG DÙNG ĐỂ:
-  - Chấm năng suất của từng cá nhân.
-  - Xin quản lý giao việc từng giờ.
-  - Debug mọi chi tiết trước toàn nhóm.
-  - Thay Sprint Planning, Review, Retrospective hoặc incident process.
+Developer A: Sprint Goal is threatened because PENDING API fails DoD.
+Tester C: I have a test reproducing the direct request. A, let's tackle this now.
+Developer B: I'll prioritize the PR in Review and hold opening new stories.
+Developer D: I'm reaching out to Learning on the contract with a reply deadline.
+Developer A: Updating Sprint Backlog with these actions.
+             Anyone needed for deep analysis stays after Daily Scrum.
 ~~~
 
-### Có thể bắt đầu theo nhiều cách
+The short exchange works because **it changes the plan**, not because of polished phrasing or three scripted questions.
 
-Một ngày nhóm có thể hỏi **“Sprint Goal đang có rủi ro gì?”**. Ngày khác có thể mở board và xem những PBI đang chờ review. Một nhóm nhỏ có thể dùng ba câu hỏi nếu kết quả vẫn là kế hoạch chung. **Cấu trúc cần phục vụ mục đích, không phải trở thành nghi lễ mới**.
+## 27. Ready-to-Use Developer Guide Template
 
-## 28. Checklist: Daily Scrum còn là kiểm tra–thích ứng hay đã thành báo cáo?
+A team stuck in reporting habits can place this guide beside the Sprint Backlog and refine it over Sprints.
 
-- [ ] Sprint Goal có được nhắc tới khi **cần ra quyết định**, không chỉ treo làm khẩu hiệu?
-- [ ] Developers có thực sự **sở hữu Daily Scrum** và cách tiến hành?
-- [ ] Mọi người nói với nhau về công việc chung, không chỉ trả lời một người quản lý?
-- [ ] Câu hỏi chính là **kế hoạch cần điều chỉnh gì** để đạt Sprint Goal?
-- [ ] Daily Scrum được giữ trong **timebox 15 phút**, không yêu cầu phải đủ 15 phút?
-- [ ] Ba câu hỏi truyền thống chỉ được dùng như **một tùy chọn**, không là nghĩa vụ máy móc?
-- [ ] Có nhìn thấy PBI gần Done, review/test, CI và phụ thuộc thật?
-- [ ] Một story chưa đạt DoD **không bị báo Done** vì phần coding đã xong?
-- [ ] Blocker có tác động, owner, bước tiếp và mốc phản hồi rõ?
-- [ ] Vấn đề kỹ thuật cần phân tích sâu được **theo dõi sau sự kiện** với đúng người?
-- [ ] Rủi ro bảo mật/dữ liệu nghiêm trọng được **báo ngay**, không chờ giờ Daily Scrum?
-- [ ] Developers có quyền tự phối hợp, đổi thứ tự và điều chỉnh Sprint Backlog trong phạm vi?
-- [ ] Khi phạm vi ảnh hưởng mục tiêu hoặc Product Backlog, có trao đổi với Product Owner đúng trách nhiệm?
-- [ ] Scrum Master hỗ trợ hiệu quả Scrum, không biến Daily Scrum thành điểm danh?
-- [ ] Người quản lý có **kênh minh bạch phù hợp** mà không làm lệch mục đích sự kiện?
-- [ ] Có tránh dùng lời báo cáo hoặc số task để **đánh giá năng suất cá nhân**?
-- [ ] Những người ở xa có quyền truy cập thông tin và kênh phản hồi có tác dụng?
-- [ ] Không mặc định camera, số tin nhắn hay thời gian online phản ánh đóng góp?
-- [ ] Work Item Age và WIP có được xem khi có việc chờ lâu hoặc quá nhiều việc mở?
-- [ ] Có ưu tiên **hoàn tất giá trị** trước khi mở thêm việc để ai cũng bận?
-- [ ] Khi CI/test báo lỗi, kế hoạch có điều chỉnh để **bảo vệ chất lượng và quyền**?
-- [ ] Daily Scrum có giúp phát hiện lệch Sprint Goal **sớm hơn cuối Sprint**?
-- [ ] Sprint Review kiểm tra Increment và phản hồi, không biến thành cuộc báo cáo cá nhân khác?
-- [ ] Retrospective xem hành động cải tiến **có được thực hiện và tạo tác dụng** hay chưa?
-- [ ] Có theo dõi flow/outcome/quality mà không dùng chỉ số để gây áp lực làm số đẹp?
-- [ ] Nếu Daily Scrum chưa có ích, nhóm có thể **thử cách khác và đánh giá bằng bằng chứng**?
+~~~text
+DAILY SCRUM – STARTER GUIDE (15 minutes max)
 
-**Ghi nhớ:** Daily Scrum **không phải cuộc họp báo cáo cá nhân cho người quản lý**. Đây là sự kiện ngắn để **Developers kiểm tra tiến triển tới Sprint Goal và thích ứng Sprint Backlog**, từ đó có kế hoạch hành động cho ngày làm việc tiếp theo. Ba câu hỏi, bảng Kanban, báo cáo status hay công cụ họp từ xa chỉ là phương tiện. Khi nhóm tập trung vào **Increment đạt DoD, phối hợp tháo blocker, giảm WIP, phản hồi kỹ thuật sớm và mục tiêu chung**, Daily Scrum mới hỗ trợ các giá trị Agile: minh bạch, học hỏi, giao giá trị tăng dần và cải tiến liên tục.
+1. What is the Sprint Goal? Are we moving closer to or further from it?
+2. Which PBI is nearest Done? What help is needed to finish meeting DoD?
+3. Are there new risks from tests, reviews, CI, data, or users?
+4. Which work item is blocked or oldest? Who can help immediately?
+5. What should we stop, start, pair on, or reorder today?
+6. Which deep topics need post-meeting follow-up with the right people?
+
+DONE WHEN:
+  - Developers understand the actionable plan for the next working day.
+  - Sprint Backlog and blockers match reality.
+  - Urgent issues move immediately to proper channels.
+  - No task is called Done before meeting DoD.
+
+NOT USED FOR:
+  - Grading individual productivity.
+  - Asking managers for hourly task orders.
+  - Debugging every detail in front of the entire group.
+  - Replacing Sprint Planning, Review, Retrospective, or incident response.
+~~~
+
+### Many Ways to Start
+
+One day a team may ask **“What risks our Sprint Goal?”** Another day they open the board and inspect PBIs waiting in review. A small team may use the three questions if it still yields a shared plan. **Structure must serve purpose, never become a new ritual.**
+
+## 28. Checklist: Is Daily Scrum Still Inspect-and-Adapt or Has It Become Reporting?
+
+- [ ] Is the Sprint Goal referenced when **making decisions**, not just hung as a slogan?
+- [ ] Do Developers genuinely **own the Daily Scrum** and how it runs?
+- [ ] Do people talk to each other about shared work rather than answering one manager?
+- [ ] Is the main question **what must change in the plan** to meet the Sprint Goal?
+- [ ] Does Daily Scrum stay within its **15-minute timebox**, without padding to hit 15 minutes?
+- [ ] Are the traditional three questions treated as **one option**, not a mechanical mandate?
+- [ ] Are near-Done PBIs, reviews/tests, CI, and real dependencies visible?
+- [ ] Are stories missing DoD **never reported Done** merely because coding finished?
+- [ ] Do blockers carry clear impact, owner, next step, and response deadline?
+- [ ] Are deep technical discussions **moved after the event** with the right people?
+- [ ] Are severe security/data risks **escalated immediately**, never held for Daily Scrum?
+- [ ] Do Developers have authority to self-coordinate, reorder, and adapt the Sprint Backlog within bounds?
+- [ ] When scope affects goals or Product Backlog, is the Product Owner engaged properly?
+- [ ] Does the Scrum Master support Scrum effectiveness instead of turning Daily Scrum into roll call?
+- [ ] Do managers have **appropriate transparency channels** without distorting the event?
+- [ ] Are remarks or task counts kept out of **individual productivity evaluations**?
+- [ ] Do remote members have equal access to information and effective feedback paths?
+- [ ] Are webcams, message counts, and online hours avoided as proxies for contribution?
+- [ ] Are Work Item Age and WIP checked when items stall or too many sit open?
+- [ ] Is **finishing value** prioritized over opening new tasks just to look busy?
+- [ ] When CI/tests fail, does the plan adjust to **protect quality and permissions**?
+- [ ] Does Daily Scrum surface Sprint Goal drift **well before Sprint end**?
+- [ ] Does Sprint Review inspect Increments and feedback rather than becoming another status report?
+- [ ] Does Retrospective inspect whether improvement actions **were executed and had real effect**?
+- [ ] Are flow/outcome/quality tracked without pressuring teams to game metrics?
+- [ ] When Daily Scrum stops helping, can the team **try another format and evaluate with evidence**?
+
+**Remember:** The Daily Scrum **is not an individual status-report meeting for managers**. It is a short event for **Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog**, creating an actionable plan for the next working day. The three questions, Kanban boards, status reports, and remote tools are only media. Only when a team centers on **DoD-compliant Increments, collaborative unblocking, lower WIP, early technical feedback, and shared goals** does the Daily Scrum uphold Agile values: transparency, learning, incremental value delivery, and continuous improvement.

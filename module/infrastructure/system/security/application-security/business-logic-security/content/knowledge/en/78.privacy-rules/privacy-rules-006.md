@@ -1,143 +1,143 @@
-# Deletion consequence — Hệ quả của việc xóa dữ liệu
+# Deletion consequence — Consequences of data deletion
 
-## 1. Xóa dữ liệu là một thay đổi nghiệp vụ
+## 1. Data deletion is a business state change
 
-Một người dùng yêu cầu xóa tài khoản. Hệ thống xóa hàng `user`, nhưng một khoản thưởng vẫn đang chờ chi, một nhân viên khác vẫn giữ URL tải hồ sơ và hàng đợi vẫn có event cập nhật địa chỉ. Sau đó consumer xử lý event cũ rồi tạo lại hồ sơ, hoặc luồng trả thưởng mất khóa chống trùng và cấp tiền lần nữa.
+A user requests account deletion. The system deletes the `user` row, yet a reward payout is still pending, another staff member still holds a profile download URL, and the queue still contains an address-update event. Later, a consumer processes the stale event and recreates the profile, or the payout flow loses its deduplication key and pays out again.
 
-Vấn đề không chỉ là câu lệnh xóa thành công hay thất bại. **Deletion consequence** là các hệ quả của việc xóa đối với dữ liệu liên quan, quyền, trạng thái nghiệp vụ, nghĩa vụ đang xử lý và khả năng vận hành hệ thống sau đó. Một luồng xóa an toàn cần xác định trước cái gì phải biến mất, cái gì phải được tách hoặc thay đổi, cái gì được giữ theo chính sách và cách chứng minh kết quả thực tế.
+The issue is not merely whether the delete statement succeeds or fails. **Deletion consequence** covers the effects of deletion on related data, permissions, business states, in-flight obligations, and subsequent system operations. A safe deletion flow must determine beforehand what must disappear, what must be decoupled or altered, what is retained under policy, and how to prove actual results.
 
-Bài thuộc chương **Privacy Rules**, module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử lạm dụng logic trong luồng xóa. Các trạng thái và chính sách dưới đây là mô hình kỹ thuật minh họa; phạm vi, căn cứ giữ/xóa và thời hạn phải được xác định cho hệ thống thực tế.
+This lesson belongs to the **Privacy Rules** chapter, module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The focus is on business invariants, state machines, object-level authorization, transactions, idempotency, and logic abuse testing in deletion flows. The states and policies below are illustrative technical models; scope, retention/deletion bases, and durations must be defined for the real system.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Đánh giá tác động trước khi xóa chủ thể hoặc tài nguyên.
-- Giữ đúng quy tắc tiền, quyền, phê duyệt và chống trùng trong khi giảm dữ liệu cá nhân.
-- Thiết kế workflow xóa có version, ranh giới không thể hoàn tác và kết quả theo từng nguồn dữ liệu.
-- Ngăn request đồng thời, event cũ và restore backup làm dữ liệu xuất hiện trở lại.
-- Phân biệt đã nhận yêu cầu, đã xử lý dữ liệu đang dùng và đã hoàn tất toàn bộ phạm vi cam kết.
+- Assess impacts before deleting a subject or resource.
+- Preserve financial, permission, approval, and deduplication rules while reducing personal data.
+- Design deletion workflows with versions, irreversible boundaries, and per-source results.
+- Prevent concurrent requests, stale events, and backup restores from bringing data back.
+- Distinguish between request received, active data processed, and full committed scope completed.
 
-Ví dụ xuyên suốt: tài khoản **U-42** có khoản thưởng **R-204**, hồ sơ hỗ trợ **C-17**, ảnh xác minh và các bản sao trong search index, cache, hàng đợi và backup. Yêu cầu **D-81** phải có kế hoạch cho từng nhóm, thay vì chỉ xóa một bảng.
+Running example: account **U-42** has reward **R-204**, support case **C-17**, verification photos, and copies in search indexes, caches, queues, and backups. Request **D-81** must plan for each group rather than deleting a single table.
 
-## 2. Những thao tác dễ bị gọi chung là “xóa”
+## 2. Operations often lumped together as “deletion”
 
-| Thao tác | Tác dụng chính | Hệ quả cần kiểm tra |
+| Operation | Primary effect | Consequences to check |
 | --- | --- | --- |
-| Vô hiệu hóa/soft delete | Đánh dấu không còn hoạt động hoặc ẩn khỏi một số luồng | Dữ liệu còn tồn tại; API, export và job nền có thể vẫn truy cập |
-| Hard delete | Loại bản ghi hoặc object khỏi nguồn đang xử lý | Không tự xử lý mọi replica, version, log hay backup |
-| Redaction | Loại bỏ hoặc thay thế những trường cụ thể | Nội dung còn lại có thể vẫn nhận diện hoặc tiết lộ chủ thể |
-| Tách liên kết | Bỏ quan hệ giữa hồ sơ cá nhân và bản ghi nghiệp vụ | Bản ghi nghiệp vụ vẫn cần nghĩa rõ ràng; liên kết khác có thể còn tồn tại |
-| Giả danh hóa | Thay định danh bằng token/tham chiếu | Không mặc nhiên là ẩn danh; mapping hoặc dữ liệu phụ có thể nối lại |
-| Tombstone | Giữ dấu vết tối thiểu rằng một định danh/phiên bản đã bị xóa | Có thể cần để chặn replay; bản thân dấu vết cũng cần mục đích và retention |
-| Xóa khóa mã hóa | Làm mất khả năng giải mã dữ liệu trong phạm vi khóa | Chỉ có ý nghĩa nếu không còn bản rõ hoặc bản khóa có thể khôi phục, và phạm vi khóa đúng |
+| Deactivation / soft delete | Marks inactive or hides from some flows | Data still exists; APIs, exports, and background jobs may still access it |
+| Hard delete | Removes record or object from active store | Does not automatically handle all replicas, versions, logs, or backups |
+| Redaction | Removes or replaces specific fields | Remaining content may still identify or disclose the subject |
+| Unlinking / decoupling | Removes link between personal profile and business record | Business record still needs clear semantics; other links may remain |
+| Pseudonymization | Replaces identifier with token/reference | Not automatically anonymous; mapping or auxiliary data can re-link |
+| Tombstone | Keeps minimal marker that an identifier/version was deleted | May be needed to block replays; the marker itself needs purpose and retention |
+| Encryption key deletion | Renders data undecipherable within key scope | Meaningful only if no plaintext or recoverable key copies remain, and key scope fits |
 
-Không coi `deleted_at != null` là bằng chứng dữ liệu đã được loại khỏi mọi nơi. Ngược lại, cũng không mặc định mọi quan hệ dữ liệu đều phải bị cascade vì người dùng yêu cầu xóa hồ sơ.
+Never treat `deleted_at != null` as proof that data has been removed everywhere. Conversely, never assume every data relationship must cascade simply because a user requested profile deletion.
 
-Nếu hệ thống dùng object storage có versioning, cần hiểu semantics của thao tác xóa. Chẳng hạn, trong S3 bucket bật versioning, một `DELETE` không chỉ định version thường tạo delete marker và không xóa vĩnh viễn các version đã có. Tham khảo [Amazon S3 — Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html). Đây là ví dụ cụ thể cho sự khác biệt giữa “không thấy qua đường đọc mặc định” và “đã xử lý các bản dữ liệu thuộc phạm vi xóa”.
+If the system uses versioned object storage, understand deletion semantics. For example, in an S3 bucket with versioning enabled, a `DELETE` without specifying a version typically creates a delete marker and does not permanently remove existing versions. See [Amazon S3 — Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html). This is a concrete example of the difference between “invisible via default read paths” and “having processed data versions within deletion scope.”
 
-## 3. Invariant phải giữ trong suốt luồng xóa
+## 3. Invariants to preserve throughout deletion flows
 
-| Mã | Invariant | Tình huống phải ngăn |
+| Code | Invariant | Scenario to prevent |
 | --- | --- | --- |
-| D1 | Người yêu cầu có quyền trên đúng chủ thể, tenant và loại tài nguyên | Sửa `subjectId` để xóa dữ liệu người khác |
-| D2 | Phạm vi được server xác định, không lấy danh sách đường dẫn tùy ý từ client | Dùng prefix object storage của tenant khác trong yêu cầu xóa |
-| D3 | Xóa dữ liệu cá nhân không tự xóa nghĩa vụ hay làm sai ledger | Mất bản ghi hoàn tiền khiến một giao dịch được hoàn lần nữa |
-| D4 | Phê duyệt và quyền sở hữu còn ý nghĩa sau khi người dùng rời hệ thống | Xóa approver làm quy trình hiểu nhầm rằng không cần phê duyệt |
-| D5 | Các luồng ghi phối hợp với trạng thái xóa và generation | Event cũ tạo lại hồ sơ đã xóa |
-| D6 | Retry chỉ tiếp tục cùng công việc hợp lệ | Gửi lại D-81 tạo hai lần chuyển quyền hoặc hai hành động bù trừ |
-| D7 | Hệ quả không thể hoàn tác có ranh giới và bằng chứng rõ ràng | Nhận hủy đơn sau khi dữ liệu đã bị xóa rồi báo đã khôi phục đầy đủ |
-| D8 | Kết quả phản ánh đúng từng nguồn và ngoại lệ | Báo “đã xóa hết” khi backup hoặc nhà cung cấp vẫn chưa được xử lý |
-| D9 | Audit và marker chỉ giữ dữ liệu cần thiết trong phạm vi cho phép | Sao chép nguyên hồ sơ cá nhân vào log để chứng minh đã xóa |
-| D10 | Restore và replay không làm dữ liệu cũ quay lại phục vụ | Khôi phục backup rồi bỏ qua các yêu cầu xóa đã hoàn thành sau mốc backup |
+| D1 | Requester has permission on the exact subject, tenant, and resource type | Changing `subjectId` to delete someone else's data |
+| D2 | Scope is server-determined, not arbitrary path lists from clients | Supplying another tenant's object storage prefix in a delete request |
+| D3 | Deleting personal data does not erase obligations or corrupt ledgers | Losing refund records, allowing a transaction to be refunded twice |
+| D4 | Approvals and ownership remain meaningful after a user leaves | Deleting an approver causes workflow to assume no approval needed |
+| D5 | Write paths coordinate with deletion status and generation | Old event recreates deleted profile |
+| D6 | Retries only continue the same valid job | Resubmitting D-81 causes two ownership transfers or two compensations |
+| D7 | Irreversible effects have explicit boundaries and evidence | Accepting cancellation after data is deleted and claiming full restore |
+| D8 | Outcomes accurately reflect each source and exception | Reporting “all deleted” while backups or providers remain unhandled |
+| D9 | Audits and markers retain only necessary data within permitted scope | Copying full personal profile into logs to prove deletion |
+| D10 | Restores and replays do not bring old data back into service | Restoring backup and skipping deletions completed after backup timestamp |
 
-Các invariant này không phải lý do giữ toàn bộ dữ liệu vô hạn. Phải thiết kế bản ghi nghiệp vụ, tham chiếu và thời hạn lưu sao cho chỉ giữ phần cần thiết, thay vì phụ thuộc lâu dài vào hồ sơ cá nhân đầy đủ.
+These invariants are not a reason to retain all data indefinitely. Business records, references, and retention periods must be designed to keep only what is necessary instead of relying long-term on full personal profiles.
 
-## 4. Lập bản đồ hệ quả trước khi thực thi
+## 4. Mapping consequences before execution
 
-### 4.1. Một chủ thể có nhiều loại quan hệ
+### 4.1. One subject has many types of relationships
 
-Không chỉ tìm các bảng có cột `user_id`. Cần xác định dữ liệu do chủ thể sở hữu, dữ liệu nói về chủ thể, dữ liệu dùng chung và dữ liệu nghiệp vụ chỉ đang tham chiếu đến họ.
+Do not just search for tables with a `user_id` column. Identify data owned by the subject, data about the subject, shared data, and business records that merely reference them.
 
-| Nhóm dữ liệu của U-42 | Câu hỏi cần trả lời | Hướng xử lý minh họa |
+| Data group for U-42 | Question to answer | Illustrative handling |
 | --- | --- | --- |
-| Hồ sơ, địa chỉ, ảnh đại diện | Có còn mục đích được phép giữ trường nào không? | Xóa hoặc redaction theo từng trường và nguồn |
-| Phiên, refresh token, API key | Có thể tiếp tục đọc/ghi sau khi yêu cầu được thực thi không? | Thu hồi và kiểm tra hiệu lực theo cơ chế xác thực thực tế |
-| R-204 và ledger | Tiền đang ở trạng thái nào; khóa chống trùng nằm ở đâu? | Xử lý operation theo quy tắc, giảm thông tin cá nhân được giữ |
-| C-17 và bằng chứng | Phần nào thuộc U-42, phần nào là thông tin của người khác? | Xử lý theo trường/phạm vi, tách quyền truy cập |
-| Workspace dùng chung | U-42 có phải owner duy nhất không? | Chuyển quyền hoặc xử lý vòng đời workspace theo chính sách |
-| Approval đang mở | Ai có quyền tiếp tục; quyết định cũ còn hợp lệ không? | Hủy/chuyển nhiệm vụ hoặc đánh giá lại có audit |
-| Search, cache, file export | Có bản sao hoặc URL còn đọc được không? | Xóa/invalidate, chặn đường đọc và kiểm tra kết quả |
-| Event, log, backup, bên nhận dữ liệu | Bản sao tồn tại ở đâu, ai xử lý, thời hạn nào? | Công việc theo từng nguồn, có trạng thái và trách nhiệm rõ |
+| Profile, address, avatar | Is there any permitted purpose to keep any field? | Delete or redact per field and source |
+| Sessions, refresh tokens, API keys | Can reads/writes continue after request execution? | Revoke and verify validity under actual auth mechanisms |
+| R-204 and ledger | What state is funds in; where is the deduplication key? | Handle operation per rules; minimize retained personal info |
+| C-17 and evidence | Which parts belong to U-42 vs. others? | Handle by field/scope; separate access permissions |
+| Shared workspace | Is U-42 the sole owner? | Transfer ownership or handle workspace lifecycle per policy |
+| Open approvals | Who may proceed; are old decisions still valid? | Cancel/reassign tasks or re-evaluate with audit |
+| Search, cache, export files | Are copies or URLs still readable? | Delete/invalidate, block read paths, verify outcomes |
+| Events, logs, backups, data recipients | Where do copies exist, who handles them, what durations? | Per-source jobs with clear status and accountability |
 
-Trì hoãn xử lý một loại chứng từ không đồng nghĩa giữ nguyên mọi trường trong hồ sơ. Nếu có dữ liệu được giữ theo căn cứ áp dụng, cần xác định chính xác loại dữ liệu, mục đích, người được đọc và thời điểm xem lại/xóa. Một trường ghi chú “security” không tự làm toàn bộ hồ sơ thành ngoại lệ.
+Delaying processing of one document class does not mean keeping every field in the profile intact. Where data is retained under an applicable basis, specify exact data types, purpose, authorized readers, and review/deletion timing. A note reading “security” does not automatically turn the whole profile into an exception.
 
-### 4.2. Cascade chỉ thực thi quan hệ đã cấu hình
+### 4.2. Cascades execute only configured relationships
 
-`ON DELETE CASCADE`, `RESTRICT`, `NO ACTION` hoặc `SET NULL` thể hiện các lựa chọn khác nhau về quan hệ dữ liệu. Chúng không tự hiểu hậu quả nghiệp vụ. Tài liệu [PostgreSQL — Foreign Keys](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK) mô tả các hành vi này; cần chọn chúng theo ý nghĩa của từng quan hệ.
+`ON DELETE CASCADE`, `RESTRICT`, `NO ACTION`, or `SET NULL` express different data relationship choices. They do not inherently understand business consequences. [PostgreSQL — Foreign Keys](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK) describes these behaviors; choose them based on each relationship's semantics.
 
-Cascade có thể hợp lý với dữ liệu phụ thuộc hoàn toàn vào một tài nguyên, nhưng nguy hiểm nếu kéo theo ledger, lịch sử phê duyệt hoặc dữ liệu dùng chung cần được xử lý riêng. `SET NULL` cũng có thể làm mất dấu quyền sở hữu hoặc điều kiện unique nếu logic trước đây dựa vào liên kết đó.
+Cascading can make sense for data wholly dependent on a resource, yet is dangerous if it sweeps away ledgers, approval histories, or shared data needing dedicated handling. `SET NULL` can also erase ownership trails or unique constraints if prior logic depended on that link.
 
-Cần kiểm tra cả cascade ở DB, ORM, trigger, job nền và event consumer. Giữ foreign key nguyên vẹn chỉ chứng minh một phần tính toàn vẹn tham chiếu, không chứng minh đã giữ đúng invariant về tiền, quyền hoặc quyền riêng tư.
+Inspect cascades across databases, ORMs, triggers, background jobs, and event consumers. Keeping foreign keys intact proves only part of referential integrity; it does not prove financial, permission, or privacy invariants held.
 
-## 5. Giữ invariant nghiệp vụ sau khi dữ liệu biến mất
+## 5. Preserving business invariants after data disappears
 
-### 5.1. Tiền, thưởng và idempotency
+### 5.1. Funds, rewards, and idempotency
 
-R-204 đang được chi thì yêu cầu xóa U-42 đến. Không được xóa khoản thưởng hoặc receipt chỉ để thao tác xóa tài khoản hết lỗi foreign key. Trước hết phải xác định operation đã được chấp nhận chưa, có thể hủy không, kết quả đã biết chưa và hệ thống nào có thẩm quyền trả lời.
+R-204 is being paid out when U-42's deletion request arrives. Do not delete the reward or receipt just to clear a foreign-key error on account deletion. First determine whether the operation was accepted, whether it can be canceled, whether its outcome is known, and which system is authoritative to answer.
 
-Nếu payout đã commit nhưng phản hồi bị mất, xóa tài khoản không biến operation đó thành chưa từng xảy ra. Cần đối soát bằng operation ID cũ; không tạo payout mới hoặc tự hoàn tiền như một tác dụng phụ của việc xóa hồ sơ.
+If the payout committed yet the response was lost, deleting the account does not turn that operation into never having happened. Reconcile using the old operation ID; never issue a new payout or auto-refund as a side effect of profile deletion.
 
-Khóa chống cấp thưởng trùng nên gắn với điều kiện/entitlement nghiệp vụ phù hợp, thay vì phụ thuộc hoàn toàn vào một hàng profile có thể bị xóa. Bản ghi còn giữ phải được đánh giá về dữ liệu cá nhân và retention; một ID ngẫu nhiên vẫn có thể liên kết lại với chủ thể qua nguồn khác.
+Duplicate-reward prevention keys should bind to the appropriate business eligibility/entitlement rather than relying entirely on a deletable profile row. Retained records must be assessed for personal data and retention; a random ID can still re-link to a subject via other sources.
 
-Nếu quy tắc là “một người chỉ nhận một lần”, việc xóa tài khoản rồi đăng ký lại đặt ra bài toán định danh và chính sách giữ dữ liệu. Không thể hứa xóa toàn bộ dấu vết nhưng âm thầm giữ fingerprint hoặc hash email vĩnh viễn để thi hành quy tắc đó. Cần làm rõ dữ liệu tối thiểu nào được phép giữ, giữ bao lâu và giới hạn của khả năng chống lạm dụng; nếu không còn dữ liệu cần thiết, phải thiết kế lại điều kiện nghiệp vụ tương ứng.
+If the rule is “one per person,” deleting an account and re-registering raises identity and data-retention questions. You cannot promise to erase all traces while silently keeping device fingerprints or email hashes forever to enforce that rule. Clarify what minimal data is permitted to be kept, for how long, and the limits of abuse prevention; if necessary data is no longer retained, redesign the corresponding business condition.
 
-Xóa một coupon hoặc liên kết sử dụng coupon cũng không được tự phục hồi lượt ưu đãi đã tiêu thụ. Các bản ghi chống lặp cần có vòng đời độc lập phù hợp, đồng thời không trở thành kho lưu hồ sơ cá nhân ngoài mục đích.
+Deleting a coupon or coupon-usage link must also not restore consumed promotional turns. Deduplication records need appropriate independent lifecycles without becoming out-of-purpose personal profile archives.
 
-### 5.2. Quyền và phê duyệt
+### 5.2. Permissions and approvals
 
-Nếu U-42 là owner duy nhất của workspace, cần quy trình chuyển quyền hoặc kết thúc workspace rõ ràng. Người nhận quyền mới phải đủ điều kiện; client không được gửi một `newOwnerId` bất kỳ rồi được cấp quyền. Kiểm tra owner duy nhất và thay đổi membership cần chịu được request đồng thời.
+If U-42 is a workspace's sole owner, an explicit ownership transfer or workspace termination flow is needed. The new owner must be eligible; clients cannot send an arbitrary `newOwnerId` and gain ownership. Sole-owner checks and membership changes must withstand concurrent requests.
 
-Nếu U-42 từng phê duyệt một hành động, xóa profile không làm phê duyệt tự biến thành “không cần kiểm tra”. Bản ghi quyết định cần giữ ý nghĩa đã xác định theo chính sách: phạm vi, phiên bản, thời điểm và mức thẩm quyền cần thiết. Những thông tin hiển thị không còn cần thiết có thể bị redaction; không sửa lịch sử thành một người khác đã phê duyệt.
+If U-42 previously approved an action, deleting their profile must not turn the approval into “no check needed.” Decision records must preserve policy-defined meaning: scope, version, timestamp, and required authority level. Display details no longer needed may be redacted; never rewrite history to claim someone else approved it.
 
-Với nhiệm vụ đang chờ U-42 duyệt, có thể phải hủy, phân công lại hoặc yêu cầu phê duyệt mới. Việc chuyển nhiệm vụ không tự tính là đã hoàn tất bước duyệt. Tất cả thay đổi phải đi qua state machine và quyền theo đối tượng.
+For tasks awaiting U-42's approval, cancellation, reassignment, or fresh approval may be required. Reassigning a task does not count as completing the approval step. All changes must go through state machines and object-level permissions.
 
-### 5.3. Số liệu lịch sử và dữ liệu dùng chung
+### 5.3. Historical figures and shared data
 
-Một hóa đơn hoặc đơn hàng đã xác nhận cần giữ ý nghĩa lịch sử theo thiết kế. Xóa hồ sơ, sản phẩm hoặc chương trình giá không được khiến hệ thống tính lại số tiền cũ theo giá hiện tại hoặc biến giá thiếu thành 0. Snapshot nghiệp vụ cần được tách khỏi dữ liệu cá nhân có thể xóa, với các trường giữ lại đã được xác định rõ.
+A confirmed invoice or order must retain its historical meaning as designed. Deleting a profile, product, or pricing plan must not cause the system to recalculate past amounts using current prices or turn missing prices into `0`. Business snapshots must be separated from deletable personal data, with explicitly defined retained fields.
 
-Tài liệu hoặc hội thoại dùng chung có thể chứa thông tin của nhiều người. Xóa toàn bộ tài nguyên chỉ vì có một người yêu cầu có thể làm mất dữ liệu của người khác; ngược lại, đổi tên người gửi chưa chắc loại hết thông tin cá nhân trong nội dung và tệp. Cần đánh giá quyền sở hữu, nội dung và phạm vi xử lý, không dùng một quy tắc cascade chung cho mọi loại dữ liệu.
+Shared documents or conversations may contain multiple people's information. Deleting the entire resource because one person asked can destroy others' data; conversely, renaming the sender may leave personal information inside content and files. Evaluate ownership, content, and processing scope rather than applying one blanket cascade rule to every data type.
 
-## 6. State machine và ranh giới không thể hoàn tác
+## 6. State machine and irreversible boundaries
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> VERIFIED: Xác minh danh tính và phạm vi
-    VERIFIED --> PLANNED: Đánh giá hệ quả và lập plan
-    PLANNED --> READY: Đủ điều kiện và phê duyệt cần thiết
-    READY --> RUNNING: Chấp nhận thực thi plan hiện tại
-    RUNNING --> VERIFYING: Hoàn tất các task có thể thực hiện
-    RUNNING --> NEEDS_ACTION: Lỗi hoặc điều kiện thay đổi
-    NEEDS_ACTION --> RUNNING: Tiếp tục công việc còn lại đã được cho phép
-    VERIFYING --> TRACKING_DEFERRED: Còn nguồn chờ xử lý theo kế hoạch
-    TRACKING_DEFERRED --> VERIFYING: Có kết quả và bằng chứng mới
-    VERIFYING --> COMPLETED: Đã xác minh phạm vi và ngoại lệ được phép
-    REQUESTED --> CANCELLED: Hủy hợp lệ trước thực thi
-    READY --> CANCELLED: Hủy thắng tranh chấp với bước bắt đầu
+    REQUESTED --> VERIFIED: Verify identity and scope
+    VERIFIED --> PLANNED: Assess consequences and build plan
+    PLANNED --> READY: Conditions and required approvals met
+    READY --> RUNNING: Accept execution of current plan
+    RUNNING --> VERIFYING: Complete executable tasks
+    RUNNING --> NEEDS_ACTION: Error or conditions changed
+    NEEDS_ACTION --> RUNNING: Resume permitted remaining work
+    VERIFYING --> TRACKING_DEFERRED: Sources pending per plan
+    TRACKING_DEFERRED --> VERIFYING: New results and evidence arrive
+    VERIFYING --> COMPLETED: Scope and allowed exceptions verified
+    REQUESTED --> CANCELLED: Valid cancellation before execution
+    READY --> CANCELLED: Cancellation wins race with start step
     CANCELLED --> [*]
     COMPLETED --> [*]
 ```
 
-Sơ đồ là mô hình minh họa; các chuyển trạng thái bổ sung như hủy ở `VERIFIED` hay `PLANNED` vẫn phải được quy định và kiểm tra phía server. Không cho client tự đặt `state=COMPLETED`, đánh dấu đã xác minh hay bỏ qua bước đánh giá hệ quả.
+This diagram is an illustrative model; additional transitions such as canceling in `VERIFIED` or `PLANNED` must still be specified and enforced server-side. Never let clients set `state=COMPLETED`, mark verification complete, or skip consequence assessment.
 
-Trước khi bắt đầu, có thể cần xác nhận lại một plan có tác động không thể hoàn tác theo chính sách sản phẩm. Xác nhận phải gắn với đúng chủ thể, phạm vi, plan version và thời hạn; nếu plan thay đổi đáng kể thì xác nhận cũ không tự áp dụng cho bản mới.
+Before starting, re-confirming an irreversible plan may be required per product policy. Confirmation must bind to exact subject, scope, plan version, and expiration; if the plan changes materially, old confirmations do not apply to the new version.
 
-Một khi task không thể hoàn tác đã thực hiện, hủy yêu cầu không thể khôi phục dữ liệu đã xóa. Hệ thống phải báo đúng trạng thái và khả năng dừng các task còn lại. Không dùng rollback của workflow để chép lại hồ sơ từ snapshot sau khi đã xác nhận xóa.
+Once an irreversible task has executed, canceling the request cannot restore deleted data. The system must accurately report state and ability to halt remaining tasks. Never use workflow rollbacks to copy profiles back from snapshots after deletion has been confirmed.
 
-`NEEDS_ACTION` phải có lý do, người chịu trách nhiệm và thời điểm xử lý tiếp. Một vướng mắc ở một nguồn không tự cho phép giữ mọi nguồn khác không thời hạn. Có thể tiếp tục phần độc lập an toàn, đồng thời theo dõi phần chưa giải quyết.
+`NEEDS_ACTION` must have a reason, accountable owner, and follow-up time. An issue at one source does not authorize keeping all other sources indefinitely. Safe independent parts can proceed while unresolved parts are tracked.
 
-`COMPLETED` có nghĩa phạm vi đã cam kết được xử lý và các ngoại lệ giữ lại đã được khai báo, kiểm tra theo chính sách. Nó không có nghĩa mọi bit liên quan đều biến mất nếu còn ngoại lệ. Nếu backup hoặc bên nhận dữ liệu vẫn đang chờ xử lý trong phạm vi cam kết, phải báo riêng trạng thái đó và tiếp tục theo dõi thay vì tuyên bố đã xóa toàn bộ.
+`COMPLETED` means the committed scope has been processed and retention exceptions have been declared and verified per policy. It does not mean every related bit vanished if exceptions exist. If backups or data recipients are still pending within committed scope, report that status separately and keep tracking rather than declaring total deletion.
 
-## 7. Plan, manifest và generation
+## 7. Plans, manifests, and generations
 
 ```text
 DeletionRequest
@@ -162,29 +162,29 @@ DeletionTask
   lastErrorCategory, resultReference, verifiedAt
 ```
 
-`subjectId` là định danh nội bộ ổn định, không phải email có thể đổi hoặc tái sử dụng. `subjectGeneration` phân biệt các vòng đời có thể trùng định danh bên ngoài. `deletionEpoch` hoặc một fencing token tương đương giúp nhận biết các lệnh thuộc lần thực thi hiện tại.
+`subjectId` is a stable internal identifier, not a changeable or reusable email. `subjectGeneration` distinguishes lifecycles that might share an external identifier. `deletionEpoch` or an equivalent fencing token identifies commands belonging to the current execution run.
 
-Nếu cùng email được đăng ký lại hợp lệ, tài khoản mới phải có danh tính/generation mới theo mô hình. Event, URL, job và lệnh xóa của U-42 cũ không được áp dụng sang tài khoản mới chỉ vì email giống nhau.
+If the same email is legitimately re-registered, the new account must receive a new identity/generation under the model. Events, URLs, jobs, and deletion commands from old U-42 must not apply to the new account simply because the email matches.
 
-Manifest cần mô tả nguồn dữ liệu, loại hành động, trạng thái và bằng chứng kết quả mà không sao chép toàn bộ dữ liệu cần xóa vào chính manifest. Các mục giữ lại phải có phạm vi trường, mục đích, quyền truy cập và retention/reference chính sách; các mục trì hoãn phải có chủ sở hữu và điều kiện hoàn tất.
+Manifests should describe data sources, action types, states, and outcome evidence without copying all to-be-deleted data into the manifest itself. Retained items need field scope, purpose, access permissions, and policy retention/references; deferred items need owners and completion criteria.
 
-`confirmedScopeDigest` hỗ trợ phát hiện nội dung plan thay đổi, nhưng không tự chứng minh có quyền hoặc phê duyệt. Server phải đọc plan đã lưu và đối chiếu với principal, version và các bằng chứng xác nhận hợp lệ. Không nhận danh sách đường dẫn, câu SQL hoặc bucket prefix do client tự khai để thực thi trực tiếp.
+`confirmedScopeDigest` helps detect changes in plan content, yet does not prove authorization or approval. The server must read the stored plan and verify against principal, version, and valid confirmation proofs. Never accept client-supplied path lists, SQL statements, or bucket prefixes for direct execution.
 
-Một task có operation ID ổn định qua các lần retry. Nếu plan thay đổi, chỉ tạo task mới cho công việc thực sự mới và giữ liên kết với kết quả trước đó; không phát lại mọi task như chưa từng xóa gì.
+A task carries a stable operation ID across retries. If a plan changes, create new tasks only for genuinely new work and preserve links to prior results; do not replay all tasks as if nothing had been deleted.
 
-## 8. Chấp nhận thực thi bằng transaction và idempotency
+## 8. Accepting execution with transactions and idempotency
 
-### 8.1. Kiểm tra quyền trên từng thao tác
+### 8.1. Checking permissions per operation
 
-Gửi yêu cầu, xác nhận plan, bắt đầu xóa, hủy, đọc tiến độ và thao tác hỗ trợ là các quyền riêng. Server kiểm tra đúng tenant, chủ thể và scope ở từng endpoint. Một UUID khó đoán hoặc một đường link trong email không tự cấp quyền xóa.
+Submitting requests, confirming plans, starting deletion, canceling, reading progress, and support actions are distinct permissions. The server checks exact tenant, subject, and scope at each endpoint. An unguessable UUID or email link does not grant deletion rights by itself.
 
-Nếu cần xác thực tăng cường, bằng chứng xác thực phải gắn với hành động và phạm vi theo thiết kế. Đổi `subjectId`, plan hoặc phạm vi không được dùng lại một xác nhận vốn dành cho đối tượng khác. Người hỗ trợ cũng phải có quyền rõ ràng; `admin=true` hoặc `force=true` trong body không tạo ngoại lệ.
+Where step-up authentication is needed, authentication proof must bind to the action and scope per design. Changing `subjectId`, plan, or scope must not reuse a confirmation meant for another target. Support staff also require explicit permissions; `admin=true` or `force=true` in the body creates no exception.
 
-Khi thu hồi phiên đăng nhập của U-42, có thể cần kênh theo dõi yêu cầu riêng: capability giới hạn hoặc phiên hỗ trợ đã xác minh, chỉ được xem trạng thái thích hợp của D-81. Kênh này không được khôi phục quyền tài khoản hoặc trả lại hồ sơ đã xóa.
+When U-42's login sessions are revoked, a separate request-tracking channel may be needed: a constrained capability or verified support session permitted only to view appropriate status for D-81. This channel must never restore account rights or return deleted profile data.
 
-### 8.2. Ghi mốc bắt đầu, không giả vờ đã xóa xong
+### 8.2. Recording start milestone, not pretending completion
 
-Pseudocode Java sau minh họa chấp nhận thực thi trong một DB điều phối. Các lớp và repository biểu diễn hợp đồng, không phải mã hoàn chỉnh của một framework:
+Java pseudocode below illustrates accepting execution inside an orchestrating DB. Classes and repositories express contracts, not complete framework code:
 
 ```java
 StartReceipt beginDeletion(Principal actor, StartDeletion command) {
@@ -218,7 +218,7 @@ StartReceipt beginDeletion(Principal actor, StartDeletion command) {
         policy.requireExecutable(actor, subject, request, plan);
         confirmations.requireValidIfRequired(actor, plan);
 
-        long epoch = subject.beginErasure(); // Tăng version và đặt mốc điều phối
+        long epoch = subject.beginErasure(); // Increments version and sets orchestration epoch
         request.markRunning(plan.id(), epoch);
         plans.recordAcceptedExecution(plan.id(), plan.version(), epoch);
         lifecycles.save(subject);
@@ -233,169 +233,169 @@ StartReceipt beginDeletion(Principal actor, StartDeletion command) {
 }
 ```
 
-Transaction commit mốc bắt đầu, audit, receipt và outbox cùng nhau. Nó chưa chứng minh các nguồn đã xóa dữ liệu. Nếu rollback trước commit, các bản ghi này không được tồn tại một phần và chưa được phát lệnh qua một đường ngoài transaction.
+The transaction commits the start milestone, audit, receipt, and outbox together. It does not prove sources have deleted data yet. If rolled back before commit, none of these records may persist partially and no commands may be emitted outside the transaction.
 
-Receipt key phải có scope tenant, chủ thể và loại thao tác, đồng thời lưu hash của nội dung có nghĩa, gồm cả ID trên route. Cùng key với nội dung khác bị từ chối. Dùng key mới vẫn chịu state/version và ràng buộc một lần thực thi hợp lệ cho cùng yêu cầu/lượt đời chủ thể.
+Receipt keys must be scoped by tenant, subject, and operation type while storing a hash of meaningful content, including route IDs. Same key with different content is rejected. Using a new key remains subject to state/version checks and single-valid-execution constraints for that request/subject lifecycle.
 
-Nếu hai transaction tranh một receipt key, unique constraint cần làm transaction thua rollback trước khi server đọc lại kết quả. Không bắt lỗi unique rồi tiếp tục commit phần thay đổi còn lại. Retry cũng phải có quyền đọc kết quả ở thời điểm retry; idempotency không thay thế xác thực.
+If two transactions race on a receipt key, the unique constraint must roll back the losing transaction before the server reads the prior result. Never catch a unique error and proceed to commit remaining changes. Retries must also hold read permission at retry time; idempotency does not replace authentication.
 
-### 8.3. Cần ranh giới theo từng dịch vụ
+### 8.3. Per-service boundaries are needed
 
-Transaction trên không bao trùm file storage, DB của dịch vụ khác hoặc nhà cung cấp ngoài hệ thống. Coordinator phải theo dõi các task bền vững, phát lại an toàn và đối soát kết quả. Outbox có thể phát event lặp, nên worker cần kiểm tra task, operation ID, plan version và epoch trước khi thực hiện.
+The transaction above does not span file storage, other services' databases, or external providers. The coordinator must track durable tasks, redeliver safely, and reconcile outcomes. Outboxes can deliver duplicate events, so workers must verify task, operation ID, plan version, and epoch before executing.
 
-Trước khi một task tác động dữ liệu, xác minh target thuộc đúng tenant, chủ thể/generation và phạm vi hiện tại. Không dùng lệnh “xóa mọi dữ liệu dưới prefix email” nếu prefix có thể trùng, bị tái sử dụng hoặc chứa tài nguyên của người khác.
+Before a task mutates data, verify the target belongs to the right tenant, subject/generation, and current scope. Never issue “delete everything under email prefix” if prefixes can collide, be reused, or hold others' resources.
 
-Task đã hoàn tất trả lại kết quả của operation trước đó cho retry được phép. Tài nguyên không còn tồn tại có thể là kết quả idempotent phù hợp nếu đúng target và ngữ nghĩa task; không biến mọi lỗi `not found`, sai quyền hoặc lỗi kết nối thành bằng chứng đã xóa thành công.
+Completed tasks return the prior operation's result on authorized retries. Nonexistent resources may be an appropriate idempotent result if target and task semantics match; never turn arbitrary `not found`, permission, or connectivity errors into proof of successful deletion.
 
-Nếu lệnh remote có thể đã thực hiện nhưng phản hồi mất, ghi `UNKNOWN` và tra cứu/đối soát bằng cùng operation ID hoặc tham chiếu đích cụ thể. Không tạo lệnh mới với scope rộng hơn để “dọn cho chắc”.
+If a remote command might have executed yet its response was lost, record `UNKNOWN` and query/reconcile using the same operation ID or exact target reference. Never create a broader-scoped command to “clean up just in case.”
 
-## 9. Chặn ghi đồng thời và ngăn dữ liệu sống lại
+## 9. Blocking concurrent writes and preventing data resurrection
 
-### 9.1. Đặt hàng rào ghi trước khi dọn dữ liệu
+### 9.1. Setting write fences before cleaning data
 
-Các luồng cập nhật profile, upload, export, cấp quyền và job nền cần biết chủ thể đang trong vòng đời xóa. Chỉ chặn màn hình hoặc đăng xuất không ngăn service account và consumer tiếp tục ghi.
+Profile updates, uploads, exports, permission grants, and background jobs all need to know the subject is in a deletion lifecycle. Blocking the UI or logging out alone does not stop service accounts and consumers from continuing writes.
 
-Một giao thức minh họa:
+An illustrative protocol:
 
-1. Coordinator chấp nhận plan và tạo epoch mới.
-2. Từng dịch vụ sở hữu dữ liệu cài guard/fence bền vững cho đúng chủ thể và generation.
-3. Dịch vụ kiểm tra các operation đang bay, hủy hoặc hoàn tất/đối soát chúng theo quy tắc; xác nhận mốc mà ghi cũ không còn được chấp nhận.
-4. Coordinator chỉ cho các task phụ thuộc đi tiếp sau khi đủ điều kiện chuẩn bị của nguồn tương ứng.
-5. Worker xóa/redact theo manifest, xử lý bản sao và thu thập kết quả.
-6. Bước verify kiểm tra lại scope, đường đọc và khả năng tái tạo dữ liệu.
+1. Coordinator accepts plan and creates a new epoch.
+2. Each data-owning service installs a durable guard/fence for the exact subject and generation.
+3. Services check in-flight operations, canceling or completing/reconciling them per rules; confirm the point after which old writes are no longer accepted.
+4. Coordinator advances dependent tasks only after corresponding sources satisfy preparation conditions.
+5. Workers delete/redact per manifest, process copies, and collect results.
+6. Verification step re-checks scope, read paths, and ability to recreate data.
 
-Đổi lifecycle trong DB trung tâm không tức thì khóa mọi DB khác. Trong khoảng truyền fence, có thể còn operation commit; kế hoạch cần xử lý các dữ liệu đó và chỉ báo đã đạt hàng rào khi các nguồn thực sự xác nhận. Một cache trạng thái `ACTIVE` cũ không phải căn cứ tiếp tục ghi vô hạn.
+Changing lifecycle in a central DB does not instantaneously lock every other DB. During fence propagation, operations can still commit; the plan must handle that data and report fence completion only once sources actually confirm. A stale `ACTIVE` status cache is no basis to continue writes indefinitely.
 
-Với transaction đang chạy, kiểm tra vòng đời chỉ ở đầu request có thể chưa đủ. Dịch vụ sở hữu dữ liệu cần kiểm tra generation/epoch hoặc điều kiện tương đương tại điểm chấp nhận ghi, phối hợp với các transaction khác của chính nó. Nếu kiểm tra nằm ở dịch vụ khác rồi ghi ở DB riêng, phải xét khoảng đua giữa hai bước.
+For running transactions, checking lifecycle only at request start may be insufficient. Data-owning services must check generation/epoch or equivalent conditions at the point of write acceptance, coordinating with their own transactions. If checks happen in another service before writing to a local DB, address the race window between the two steps.
 
-### 9.2. Thu hồi quyền có semantics thực tế
+### 9.2. Permission revocation with real semantics
 
-Xóa refresh token không mặc nhiên làm mọi access token đã phát hết hiệu lực ngay. Tùy cơ chế, cần kiểm tra revocation/version trực tuyến, thay đổi authorization state, thời hạn token hoặc kết hợp các cách đó. Phải xác định độ trễ và đường kiểm tra, đặc biệt cho thao tác nhạy cảm.
+Deleting refresh tokens does not automatically invalidate already-issued access tokens immediately. Depending on mechanism, online revocation/version checks, authorization state updates, token lifetimes, or a combination may be required. Define latency and check paths, especially for sensitive operations.
 
-URL chia sẻ, pre-signed URL, cache CDN và phiên export cũng có vòng đời riêng. Kế hoạch phải nêu khả năng thu hồi, hết hạn hoặc chặn tại nguồn theo cơ chế thực sự có; không hứa một thao tác xóa DB sẽ thu hồi mọi URL đã cấp. Dữ liệu đã được người khác tải về không tự biến mất vì server xóa bản gốc.
+Shared URLs, pre-signed URLs, CDN caches, and export sessions also have separate lifecycles. Plans must state actual revocation, expiration, or origin-blocking capabilities; never promise that a DB delete revokes every issued URL. Data already downloaded by someone else does not disappear because the server deleted the original.
 
-### 9.3. Event cũ, retry và tài khoản đăng ký lại
+### 9.3. Stale events, retries, and re-registered accounts
 
-Một event `ProfileUpdated` cũ không được làm consumer `upsert` hồ sơ U-42 sau khi đã xóa. Consumer phải xét định danh đời chủ thể, deletion marker/epoch và thẩm quyền tái tạo. Những event không còn hợp lệ có thể bị loại hoặc chuyển xử lý riêng với metadata tối thiểu, thay vì chép lại payload cá nhân vào một dead-letter queue không có retention.
+An old `ProfileUpdated` event must not make a consumer `upsert` U-42's profile after deletion. Consumers must inspect subject lifecycle identity, deletion marker/epoch, and recreation authority. Invalid events can be dropped or routed separately with minimal metadata instead of copying personal payloads into an unretained dead-letter queue.
 
-Tombstone hoặc suppression record giúp ngăn tái tạo, nhưng phải được giữ theo phạm vi và thời gian đủ cho hợp đồng replay/backup cần hỗ trợ. Nếu marker bị dọn trước khi vẫn còn nguồn có thể phát event cũ, cần cơ chế khác chặn replay ngoài phạm vi, không mặc định coi bản cũ là dữ liệu của chủ thể mới.
+Tombstones or suppression records prevent recreation, yet must be kept in scope and duration sufficient for supported replay/backup contracts. If markers are purged while sources can still emit old events, another mechanism is needed to block out-of-scope replays rather than assuming old payloads belong to a new subject.
 
-Đăng ký mới cùng email không được nhận các job xóa, token, quyền owner hoặc event của tài khoản cũ. Dùng email làm khóa nối cho mọi consumer sẽ tạo nguy cơ vừa xóa nhầm người mới, vừa làm lộ dữ liệu người cũ.
+New registrations using the same email must not inherit deletion jobs, tokens, ownership rights, or events of the old account. Using email as the join key for every consumer creates risks of both mistakenly deleting the new user and leaking the old user's data.
 
-### 9.4. Tiếp tục xử lý thay vì hồi sinh dữ liệu đã xóa
+### 9.4. Continuing forward instead of reviving deleted data
 
-Workflow phân tán có thể xóa xong profile nhưng chưa xóa search index. Cách phục hồi thường là retry phần còn thiếu hoặc điều chỉnh plan được phép, không khôi phục profile để “rollback saga”.
+A distributed workflow might finish deleting the profile before deleting the search index. Recovery usually means retrying the missing step or adjusting the permitted plan, not restoring the profile to “roll back the saga.”
 
-Nếu một thay đổi nghiệp vụ khác cần bù trừ, ví dụ chuyển quyền sai, phải có hành động riêng được cấp quyền và kiểm tra invariant. Không dùng cơ chế bù trừ chung để lấy lại bản sao hồ sơ đã cam kết xóa. Mọi quyết định sửa plan phải giữ lịch sử phần đã thực hiện và không giả vờ toàn bộ thao tác vẫn có thể hoàn tác.
+If another business change needs compensation, such as a wrong ownership transfer, it requires an authorized separate action checking invariants. Never use generic compensation to pull back copies of profiles committed for deletion. Any plan adjustment must preserve history of executed steps and never pretend all operations remain reversible.
 
-## 10. Bản sao, backup và các nguồn nằm ngoài DB chính
+## 10. Copies, backups, and sources outside the primary DB
 
-### 10.1. Search, cache, export và log
+### 10.1. Search, caches, exports, and logs
 
-Xóa trong nguồn chính cần kéo theo xử lý các bản sao phục vụ đọc như search index, cache, materialized view và file export. Cache invalidation là công việc riêng; cache miss không được tự nạp lại dữ liệu từ replica hoặc nguồn chưa áp dụng trạng thái xóa.
+Deleting in primary stores must trigger handling of read replicas such as search indexes, caches, materialized views, and export files. Cache invalidation is a distinct task; cache misses must never reload data from replicas or sources that have not applied deletion state.
 
-Một replica còn lag có thể trả dữ liệu mà primary đã xóa. Bước verify cần dựa trên hợp đồng đồng bộ, checkpoint hoặc điều kiện an toàn của các đường đọc, không chỉ chạy một câu `SELECT` trên primary rồi kết luận xong.
+A lagging replica can return data the primary deleted. Verification steps must rely on sync contracts, checkpoints, or safety conditions across read paths rather than running one `SELECT` on primary and declaring done.
 
-Log, tracing, event payload và dead-letter queue có thể chứa bản sao ngoài dự kiến. Nên giảm dữ liệu cá nhân ngay từ thiết kế producer, dùng tham chiếu có quyền và retention phù hợp. Việc event store được thiết kế append-only không tự tạo quyền giữ mọi payload cá nhân mãi mãi; cần chiến lược dữ liệu, redaction, mã hóa hoặc tách payload phù hợp với kiến trúc.
+Logs, tracing, event payloads, and dead-letter queues can contain unexpected copies. Minimize personal data at producer design, using authorized references and proper retention. An append-only event store design does not grant rights to keep all personal payloads forever; choose data minimization, redaction, encryption, or payload separation suited to the architecture.
 
-File export tồn tại như một object riêng cần có chủ sở hữu, TTL/quy trình xóa và kiểm soát link. Dọn index chỉ loại đường tìm kiếm, không nhất thiết loại file hoặc bản version vẫn có thể tải trực tiếp.
+Export files exist as distinct objects requiring owners, TTL/deletion workflows, and link controls. Cleaning indexes only removes search discovery, not necessarily directly downloadable files or versions.
 
-### 10.2. Backup cần kế hoạch riêng
+### 10.2. Backups need a separate plan
 
-Một backup có thể chứa nhiều chủ thể và nhiều mốc dữ liệu. Khả năng sửa chọn lọc phụ thuộc hệ thống lưu trữ, định dạng và cơ chế bảo vệ backup; không giả định có thể xóa một hàng trong mọi snapshot.
+A backup can span multiple subjects and timestamps. Selective modification capability depends on storage systems, formats, and backup protections; never assume individual rows can be deleted in every snapshot.
 
-Kế hoạch cần chỉ rõ backup nào thuộc phạm vi, quyền sử dụng trong thời gian chờ, thời hạn và cơ chế loại bỏ, cách ghi nhận tiến độ và cách xử lý khi restore. Nếu phương án được phê duyệt là chờ hết vòng đời backup, người yêu cầu phải được thông tin đúng về phần còn lại đó; “đã lên lịch” không đồng nghĩa “đã xóa vật lý”.
+Plans must identify in-scope backups, usage rights while waiting, expiration and disposal mechanisms, progress tracking, and restore handling. If the approved approach is waiting out backup lifecycles, requesters must be accurately informed of that remainder; “scheduled” is not “physically deleted.”
 
-Một restore an toàn về mặt nghiệp vụ cần có các bước như:
+A business-safe restore needs steps such as:
 
-1. Khôi phục vào môi trường chưa mở cho người dùng và chưa chạy các job có thể phát side effect.
-2. Nạp danh mục yêu cầu xóa/marker và policy có thẩm quyền, bao gồm các yêu cầu mới hơn mốc của backup.
-3. Áp dụng lại các thay đổi xóa/redaction/suppression cần thiết cho đúng chủ thể và generation.
-4. Rebuild hoặc đồng bộ các bản sao từ trạng thái đã được xử lý, không từ dữ liệu cũ chưa lọc.
-5. Kiểm tra quyền, đường đọc, event replay và checkpoint trước khi mở lại dịch vụ.
+1. Restore into an environment closed to users and without side-effect-emitting jobs running.
+2. Load authoritative deletion/marker catalog and policies, including requests newer than the backup point.
+3. Re-apply required deletion/redaction/suppression changes for exact subjects and generations.
+4. Rebuild or sync copies from processed state, not from unfiltered old data.
+5. Verify permissions, read paths, event replays, and checkpoints before reopening service.
 
-Nếu danh mục yêu cầu xóa cũng chỉ được restore từ chính backup cũ, các yêu cầu phát sinh sau mốc đó có thể bị mất. Cần cách khôi phục nguồn điều phối mới nhất và chứng minh đã đối chiếu đủ phạm vi trước khi phục vụ dữ liệu trở lại. Danh mục này cũng có dữ liệu nhạy cảm hoặc có thể liên kết với chủ thể, nên cần tối thiểu hóa và bảo vệ riêng.
+If the deletion catalog itself is restored from the same old backup, requests created after that point may be lost. A way to restore the latest coordination source and prove full-scope reconciliation is needed before serving data again. This catalog may also hold sensitive or subject-linkable data, requiring dedicated minimization and protection.
 
-### 10.3. Dịch vụ bên ngoài và xóa khóa
+### 10.3. External services and key deletion
 
-Với bên nhận dữ liệu hoặc nhà cung cấp ngoài hệ thống, phân biệt đã gửi yêu cầu, đã được tiếp nhận và đã có kết quả xử lý theo hợp đồng. Timeout không chứng minh đã xóa; acknowledgment tiếp nhận cũng không tự là bằng chứng hoàn tất. Cần theo dõi ngoại lệ, retry phù hợp và kết quả có thể đối soát.
+For data recipients or external providers, distinguish request sent, acknowledged, and processed per contract. Timeouts do not prove deletion; receipt acknowledgments are not completion proof either. Track exceptions, appropriate retries, and reconcilable outcomes.
 
-Xóa khóa mã hóa có thể là một phần của thiết kế, nhưng chỉ khi kiểm soát được phạm vi khóa và các bản sao khóa. Khóa dùng chung cho nhiều người có thể không cho phép xóa riêng U-42; bản rõ trong cache/log/export hoặc khóa còn phục hồi từ backup làm thay đổi kết luận. Metadata và quan hệ nghiệp vụ cũng có thể còn nhận diện chủ thể dù payload không còn giải mã được.
+Encryption key deletion can be part of the design, yet only when key scope and key copies are controlled. Keys shared across many users may not permit isolating U-42; plaintext in caches/logs/exports or keys recoverable from backups alter conclusions. Business metadata and relationships may also remain identifiable even when payloads are undecryptable.
 
-Không tự coi “đã mất một khóa trong DB hiện tại” là bằng chứng mọi bản dữ liệu đã không thể truy cập. Cách kết luận cần dựa trên thiết kế khóa, các nguồn bản sao và tiêu chí xử lý dữ liệu đã được xác định.
+Never equate “lost a key in current DB” with proof that all data copies are inaccessible. Conclusions must rest on key design, copy sources, and defined data-handling criteria.
 
-## 11. Bằng chứng hoàn tất và audit tối thiểu
+## 11. Completion evidence and minimal auditing
 
-### 11.1. Verify theo từng nguồn
+### 11.1. Verifying per source
 
-Mỗi task cần kết quả cụ thể như đã xóa đúng object/version, đã redaction các trường được chỉ định, đã thu hồi quyền hoặc đã ghi nhận ngoại lệ giữ lại có căn cứ. Những kết quả này khác nhau và không nên bị gom thành một cờ `success=true` duy nhất.
+Each task requires concrete outcomes such as exact object/version deleted, specified fields redacted, permissions revoked, or justified retention exception recorded. These outcomes differ and must not be collapsed into a single `success=true` flag.
 
-Verify nên kiểm tra các target từ manifest có nguồn, đúng tenant và generation. Không xóa quét theo email để “bắt mọi bản còn sót” nếu email đã được người khác dùng lại hoặc có tài nguyên dùng chung. Các truy vấn kiểm chứng cũng phải có quyền, giới hạn dữ liệu và phạm vi phù hợp.
+Verification should check targets from an authoritative manifest with matching tenant and generation. Never sweep-delete by email to “catch remaining copies” if the email could be reused or shared resources exist. Verification queries themselves must also have proper permissions, data limits, and scope.
 
-Với D-81, báo cáo có thể nêu:
+For D-81, a report might state:
 
-| Hạng mục | Kết quả minh họa |
+| Item | Illustrative outcome |
 | --- | --- |
-| Profile và ảnh thuộc U-42 cũ | Đã xử lý và kiểm tra theo các nguồn/phiên bản trong manifest |
-| Search và cache | Đã đồng bộ tới mốc kiểm chứng; không phục vụ profile cũ |
-| Phiên và quyền | Đã xử lý theo phạm vi và semantics thu hồi đã công bố |
-| Ledger của R-204 | Giữ các trường nghiệp vụ tối thiểu theo policy được phê duyệt; quyền đọc bị giới hạn |
-| Backup thuộc kế hoạch | Đang theo dõi tới điều kiện loại bỏ; chưa tuyên bố hoàn tất phần này |
-| Một bên nhận dữ liệu chưa phản hồi | Chưa biết kết quả; có người chịu trách nhiệm và bước đối soát tiếp |
+| Old U-42 profile and photos | Processed and checked across sources/versions in manifest |
+| Search and caches | Synced to verification checkpoint; stale profile not served |
+| Sessions and permissions | Processed per declared scope and revocation semantics |
+| R-204 ledger | Minimal business fields retained under approved policy; read access restricted |
+| In-scope backups | Tracked toward disposal criteria; not yet declared complete |
+| One unresponsive data recipient | Outcome unknown; accountable owner and follow-up reconciliation assigned |
 
-Hệ thống có thể thông báo đã xử lý xong dữ liệu đang phục vụ trong phạm vi kiểm chứng, đồng thời giữ request ở trạng thái theo dõi phần trì hoãn. Không bắt người dùng suy diễn rằng mọi bản sao đều đã mất từ một thông báo chung “tài khoản không tồn tại”.
+The system can report that serving data within the verified scope is complete while keeping the request tracking deferred items. Never force users to infer every copy is gone from a generic “account does not exist” notice.
 
-### 11.2. Audit không được trở thành bản sao hồ sơ
+### 11.2. Audits must not become profile copies
 
-Audit có thể gồm request/plan/task/operation ID, tenant, actor thực hiện, version/epoch, loại hành động, thời gian, outcome và tham chiếu bằng chứng. Không chép địa chỉ, giấy tờ, ảnh, token hoặc toàn bộ bản ghi trước khi xóa vào log để “phục vụ đối chiếu”.
+Audits may contain request/plan/task/operation IDs, tenant, executing actor, version/epoch, action type, timestamp, outcome, and evidence references. Never copy addresses, ID documents, photos, tokens, or full pre-deletion records into logs “for reconciliation.”
 
-Hash hoặc ID cũng có thể là dữ liệu có khả năng liên kết; chúng cần được đánh giá theo mục đích và nguồn đối chiếu thực tế. Một hash của dataset hay một chứng thư do chính job tạo chỉ hỗ trợ truy vết, không tự chứng minh không còn bản sao ở nơi khác.
+Hashes or IDs can still be linkable data; evaluate them against purpose and real cross-reference sources. A dataset hash or job-generated certificate only aids traceability; it does not prove no copies exist elsewhere.
 
-Người thực thi không được tự sửa audit để che task thất bại. Quyền đọc, sửa policy giữ lại, xác nhận ngoại lệ và xem bằng chứng phải được phân tách phù hợp với mức tác động. Báo cáo cho người yêu cầu chỉ hiển thị thông tin họ được quyền biết, không tiết lộ dữ liệu của người khác trong workspace hoặc case dùng chung.
+Executors must not edit audits to hide failed tasks. Viewing rights, editing retention policies, confirming exceptions, and inspecting evidence must be separated by impact level. Reports shown to requesters must display only what they are authorized to see, never exposing others' data in shared workspaces or cases.
 
-Các chỉ số nên theo dõi gồm tuổi task, số `UNKNOWN`, độ trễ của từng nguồn, phần giữ lại quá hạn xem lại, restore chưa đối chiếu và dữ liệu bị phát hiện tái tạo sau xóa. Số request được đánh dấu hoàn tất không tự chứng minh chất lượng xóa.
+Metrics to track include task age, `UNKNOWN` counts, per-source latency, overdue retention reviews, unreconciled restores, and post-deletion data resurrection incidents. Count of requests marked complete alone does not prove deletion quality.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Logic attack scenario testing
 
-Các ca dưới đây là đặc tả kiểm thử cho môi trường thử nghiệm có dữ liệu giả lập. Cần kiểm tra trạng thái cuối và invariant, không chỉ việc API trả về thành công.
+The cases below are test specifications for test environments with synthetic data. Check final states and invariants, not merely API success returns.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| A sửa subject/request ID thành của B | Không đọc hoặc xóa được dữ liệu ngoài quyền; không lộ chi tiết của B |
-| Tenant hợp lệ nhưng ghép target tenant khác | Server từ chối liên kết sai scope |
-| Client gửi đường dẫn, SQL hoặc bucket prefix tùy ý | Không được thực thi trực tiếp; target đến từ manifest được kiểm soát |
-| Body thêm `force`, `verified`, `COMPLETED` | Không bỏ qua xác minh, quyền hoặc state machine |
-| Cùng key và nội dung gửi lại sau timeout | Trả cùng receipt/công việc đã chấp nhận, không tạo hành động trùng |
-| Cùng key nhưng đổi chủ thể hoặc plan | Báo xung đột, không ghi đè yêu cầu trước |
-| Dùng key mới để bắt đầu lại request đang chạy | State/version và ràng buộc workflow ngăn lần thực thi mới ngoài quy trình |
-| Xóa owner duy nhất khi request khác đang đổi membership | Không để workspace rơi vào trạng thái quyền trái invariant |
-| Xóa approver khi task đang chờ duyệt | Task được xử lý theo quy tắc, không tự coi đã duyệt |
-| Payout đã commit nhưng phản hồi mất | Đối soát cùng operation; không tạo chi/hoàn tiền trùng do xóa profile |
-| Cascade DB/ORM đi qua quan hệ nghiệp vụ | Không làm mất ledger, entitlement hoặc dữ liệu dùng chung ngoài plan |
-| Hủy đua với bước bắt đầu thực thi | Chỉ chuyển trạng thái hợp lệ thắng; không báo khôi phục phần đã xóa |
-| Worker cũ giữ plan version/epoch lỗi thời | Không tác động target bằng quyền thực thi cũ |
-| Request cập nhật đang bay khi fence được cài | Ghi được tuần tự hóa hoặc xử lý trong bước đối soát; không bị bỏ sót khỏi scope |
-| Consumer nhận event cập nhật cũ sau khi xóa | Không upsert lại hồ sơ hoặc đưa payload vào kho không có kiểm soát |
-| Tài khoản mới dùng lại cùng email | Không nhận job xóa, token hoặc dữ liệu của chủ thể cũ |
-| Task remote hoàn tất nhưng mất phản hồi | Theo dõi `UNKNOWN` rồi xác nhận đúng target/operation, không báo thành công mù |
-| Xóa object có nhiều version | Kiểm tra các version thuộc phạm vi, không chỉ kiểm tra đường GET mặc định |
-| Cache/replica chưa theo kịp primary | Không tuyên bố hoàn tất đường phục vụ trước điều kiện đồng bộ đã cam kết |
-| Restore backup cũ | Áp dụng các yêu cầu xóa mới hơn backup trước khi mở đọc hoặc chạy side effect |
-| Restore đồng thời làm mất danh mục xóa mới | Quy trình khôi phục phát hiện thiếu và ngăn mở dịch vụ quá sớm |
-| Phần giữ lại hoặc backup chưa hoàn tất | Báo cáo thể hiện đúng ngoại lệ/phần chờ, không gộp thành đã xóa toàn bộ |
-| Audit ghi nguyên payload cá nhân | Kiểm tra thất bại; audit phải tuân thủ schema tối thiểu đã quy định |
+| A alters subject/request ID to B's | Cannot read or delete unauthorized data; leaks no details of B |
+| Valid tenant paired with another tenant's target | Server rejects cross-scope linkage |
+| Client sends arbitrary paths, SQL, or bucket prefixes | Not executed directly; targets come from controlled manifest |
+| Body includes `force`, `verified`, `COMPLETED` | Cannot bypass verification, permissions, or state machine |
+| Same key and content resent after timeout | Returns same accepted receipt/job without duplicate effects |
+| Same key with altered subject or plan | Reports conflict; does not overwrite prior request |
+| New key used to restart running request | State/version and workflow constraints block out-of-process execution |
+| Deleting sole owner while concurrent request changes membership | Does not leave workspace in invariant-violating permission state |
+| Deleting approver while task awaits approval | Task handled per rules; never auto-approved |
+| Payout committed yet response lost | Reconciled on same operation; no duplicate payout/refund on profile delete |
+| DB/ORM cascade crosses business relations | Does not drop ledgers, entitlements, or shared data outside plan |
+| Cancellation races with execution start | Only valid transition wins; never claims deleted parts restored |
+| Stale worker holds outdated plan version/epoch | Cannot affect targets with stale execution authority |
+| In-flight update request when fence installed | Writes serialized or handled in reconciliation; never missed from scope |
+| Consumer receives old update event after deletion | Never upserts profile or dumps payload into uncontrolled store |
+| New account reuses same email | Does not inherit old subject's deletion jobs, tokens, or data |
+| Remote task completes yet response lost | Tracks `UNKNOWN` then confirms exact target/operation; no blind success |
+| Deleting multi-version object | Checks all in-scope versions, not just default GET path |
+| Cache/replica lags behind primary | Does not declare serving path complete before committed sync condition |
+| Restoring old backup | Applies deletions newer than backup before opening reads or side effects |
+| Restore simultaneously loses newer deletion catalog | Restoration workflow detects gap and prevents premature service opening |
+| Retained items or backups incomplete | Report accurately shows exceptions/pending items, not full deletion |
+| Audit records raw personal payload | Test fails; audit must follow defined minimal schema |
 
-Dùng barrier hoặc điều phối có kiểm soát để kiểm thử tranh chấp, thay vì `sleep` ngẫu nhiên. Thử crash ở sau commit mốc bắt đầu nhưng trước phát outbox, sau tác động remote nhưng trước lưu kết quả và giữa các task độc lập. Mục tiêu là tiếp tục đúng công việc còn thiếu mà không tái tạo dữ liệu hoặc nhân đôi hiệu lực nghiệp vụ.
+Use barriers or controlled coordination to test races instead of random `sleep` calls. Inject crashes after committing start milestone before outbox emission, after remote effect before saving result, and between independent tasks. The goal is resuming missing work cleanly without resurrecting data or doubling business effects.
 
-Kiểm tra cả đường hỗ trợ, thao tác hàng loạt và job vận hành. Chặn tốt API công khai nhưng cho một công cụ nội bộ xóa theo email không kiểm tra tenant vẫn để hở cùng một invariant.
+Test support paths, bulk operations, and ops jobs as well. Tightly locking public APIs while letting an internal tool delete by email without tenant checks still leaves the exact same invariant exposed.
 
-## 13. Điểm kiểm tra trước khi thực thi một yêu cầu xóa
+## 13. Pre-execution checklist for deletion requests
 
-- Đã xác minh ai có quyền yêu cầu và đúng chủ thể/generation nào chưa?
-- Manifest đã bao gồm nguồn chính, quan hệ dùng chung, bản sao và công việc đang bay chưa?
-- Có biết tác động lên tiền, điều kiện hưởng lợi, owner và phê duyệt không?
-- Phần xóa, redaction, giữ lại và trì hoãn có scope, policy và người chịu trách nhiệm rõ ràng không?
-- Transaction, receipt, outbox và operation có giữ đúng trạng thái qua retry/crash không?
-- Các dịch vụ có fence, xử lý event cũ và bảo vệ tài khoản đăng ký lại không?
-- Backup/restore và các nguồn bên ngoài có đường đối soát, không chỉ một lời gọi xóa không biết kết quả không?
-- Kết quả đã được verify theo từng nguồn, với audit tối thiểu và thông báo đúng phạm vi thực tế chưa?
+- Have requester authority and exact subject/generation been verified?
+- Does the manifest cover primary sources, shared relations, copies, and in-flight jobs?
+- Are impacts on funds, entitlements, ownership, and approvals understood?
+- Do deletions, redactions, retentions, and deferrals have clear scopes, policies, and accountable owners?
+- Do transactions, receipts, outboxes, and operations preserve state across retries/crashes?
+- Do services enforce fences, handle stale events, and protect re-registered accounts?
+- Do backups/restores and external sources have reconciliation paths rather than blind fire-and-forget delete calls?
+- Have outcomes been verified per source, with minimal audits and reporting reflecting actual scope?

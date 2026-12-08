@@ -1,18 +1,18 @@
-# Thứ tự classpath, JAR trùng lặp và xung đột phiên bản
+# Classpath order, duplicate JARs, and version conflicts
 
-Một ứng dụng Java có thể biên dịch thành công nhưng vẫn chạy sai hoặc phát sinh lỗi ngay khi khởi động nếu classpath chứa nhiều phiên bản của cùng một thư viện. Nguyên nhân thường không nằm ở một dòng mã Java riêng lẻ mà ở cách các file JAR được đưa vào classpath và thứ tự mà compiler hoặc class loader tìm kiếm chúng.
+A Java application may compile cleanly yet still behave incorrectly or fail right at startup if the classpath contains multiple versions of the same library. The root cause often does not lie in a single line of Java code, but in how JAR files are placed on the classpath and the order in which the compiler or class loader searches them.
 
-Trong Apache Ant, classpath thường được mô tả bằng kiểu dữ liệu `<path>` rồi truyền vào các task như `<javac>` và `<java>`. Khi nhiều JAR có cùng tên class, thứ tự các phần tử có thể quyết định phiên bản nào được sử dụng. Vì vậy, cần hiểu ba vấn đề liên quan với nhau: classpath dùng để làm gì, thứ tự tìm kiếm ảnh hưởng ra sao và cách phát hiện JAR trùng lặp hoặc không tương thích phiên bản.
+In Apache Ant, a classpath is typically described using the `<path>` data type and passed to tasks such as `<javac>` and `<java>`. When multiple JARs contain the same class name, the order of elements can determine which version gets used. Therefore, it is important to understand three interrelated aspects: what the classpath is for, how search order affects resolution, and how to detect duplicate JARs or incompatible versions.
 
-## 1. Classpath là gì?
+## 1. What is a classpath?
 
-Classpath là danh sách các vị trí mà Java dùng để tìm lớp và tài nguyên cần thiết. Một phần tử classpath có thể là:
+A classpath is a list of locations where Java searches for required classes and resources. A classpath entry can be:
 
-- Thư mục chứa các file `.class` đã biên dịch.
-- Một file JAR chứa bytecode và tài nguyên.
-- Một số dạng archive mà công cụ Java hỗ trợ.
+- A directory containing compiled `.class` files.
+- A JAR file containing bytecode and resources.
+- Certain other archive types supported by Java tooling.
 
-Ví dụ một ứng dụng có cấu trúc:
+For example, suppose an application has the structure:
 
 ```text
 hello-ant/
@@ -25,120 +25,120 @@ hello-ant/
     └── main/java/
 ```
 
-Khi biên dịch, `javac` cần tìm các class mà mã nguồn tham chiếu trong những thư viện ngoài. Khi chạy ứng dụng, JVM cũng cần tìm các class đó để nạp và thực thi. Nếu một thư viện không có trong classpath thích hợp, compiler có thể báo không tìm thấy package hoặc class; khi chạy, JVM có thể ném `ClassNotFoundException` hoặc `NoClassDefFoundError` tùy tình huống.
+During compilation, `javac` needs to find the classes referenced by source code in external libraries. When running the application, the JVM also needs to find those classes to load and execute them. If a library is missing from the appropriate classpath, the compiler may report that a package or class was not found; at runtime, the JVM may throw `ClassNotFoundException` or `NoClassDefFoundError` depending on the situation.
 
-Classpath có thể được dùng ở nhiều giai đoạn, nhưng các classpath này không nhất thiết giống hệt nhau:
+Classpaths can be used across multiple stages, and these classpaths are not necessarily identical:
 
-| Loại classpath | Mục đích | Ví dụ đầu vào |
+| Classpath type | Purpose | Example inputs |
 |---|---|---|
-| Compile classpath | Giúp compiler tìm class và API mà mã nguồn sử dụng | JAR thư viện, class đã biên dịch của module phụ thuộc |
-| Runtime classpath | Giúp JVM tìm class khi ứng dụng chạy | Thư mục class của ứng dụng và các JAR runtime cần thiết |
-| Test classpath | Cung cấp class ứng dụng cùng thư viện và framework kiểm thử | `build/classes`, `build/test-classes`, JUnit và dependency test |
-| Ant task classpath | Giúp chính tiến trình Ant nạp task hoặc extension bổ sung | JAR chứa custom task, thư viện mà task đó cần |
+| Compile classpath | Helps the compiler find classes and APIs used by source code | Library JARs, compiled classes of dependent modules |
+| Runtime classpath | Helps the JVM find classes when the application runs | Application class directory and required runtime JARs |
+| Test classpath | Provides application classes along with testing libraries and frameworks | `build/classes`, `build/test-classes`, JUnit, and test dependencies |
+| Ant task classpath | Helps the Ant process itself load tasks or additional extensions | JARs containing custom tasks, libraries required by those tasks |
 
-Không nên nhầm classpath của ứng dụng với classpath dùng để nạp task cho Ant. Thêm một JAR vào nested `<classpath>` của task `javac` không tự động làm cho Ant nhận diện một task tùy chỉnh nằm trong JAR đó.
+Do not confuse the application's classpath with the classpath used to load tasks for Ant. Adding a JAR to the nested `<classpath>` of the `javac` task does not automatically make Ant recognize a custom task located inside that JAR.
 
-## 2. Thứ tự classpath ảnh hưởng như thế nào?
+## 2. How does classpath order affect resolution?
 
-Trong classpath truyền thống của Java, các phần tử được tìm kiếm theo thứ tự xuất hiện. Khi cùng một class có mặt trong nhiều phần tử, class loader hoặc compiler thường sử dụng bản tìm thấy đầu tiên theo quy tắc tìm kiếm của môi trường đó.
+In a traditional Java classpath, elements are searched in the order they appear. When the same class is present in multiple entries, the class loader or compiler typically uses the first one found according to that environment's lookup rules.
 
-Ví dụ, hai thư viện đều chứa class:
+For example, suppose two libraries both contain the class:
 
 ```text
 com/example/client/ApiClient.class
 ```
 
-Classpath được sắp xếp như sau:
+If the classpath is ordered as follows:
 
 ```text
 lib/client-v1.jar
 lib/client-v2.jar
 ```
 
-Nếu cả hai JAR đều cung cấp `com.example.client.ApiClient`, bản trong `client-v1.jar` thường được tìm thấy trước. Đổi thứ tự:
+If both JARs provide `com.example.client.ApiClient`, the version in `client-v1.jar` is typically found first. Reversing the order:
 
 ```text
 lib/client-v2.jar
 lib/client-v1.jar
 ```
 
-có thể khiến bản trong `client-v2.jar` được chọn. Điều này áp dụng cho việc phân giải class trong classpath thông thường; cơ chế class loader cha-con, module system hoặc class loader tùy chỉnh có thể bổ sung quy tắc tìm kiếm riêng.
+may cause the version in `client-v2.jar` to be selected. This applies to class resolution in a standard classpath; parent-child class loaders, the module system, or custom class loaders may add their own lookup rules.
 
-### 2.1. Ví dụ xung đột API
+### 2.1. API conflict example
 
-Giả sử:
+Suppose:
 
-- `client-v1.jar` có phương thức `connect(String)`.
-- `client-v2.jar` có phương thức `connect(String)` và bổ sung `connect(URI)`.
-- Mã nguồn ứng dụng gọi `connect(URI)`.
+- `client-v1.jar` has the method `connect(String)`.
+- `client-v2.jar` has `connect(String)` and adds `connect(URI)`.
+- Application source code calls `connect(URI)`.
 
-Nếu compile classpath đặt `client-v2.jar` trước, compiler nhìn thấy API mới và biên dịch thành công. Nhưng nếu runtime classpath lại đặt `client-v1.jar` trước, JVM có thể nạp class cũ. Khi mã đã biên dịch gọi phương thức chỉ tồn tại trong v2, chương trình có thể gặp `NoSuchMethodError`.
+If the compile classpath puts `client-v2.jar` first, the compiler sees the new API and compiles successfully. However, if the runtime classpath puts `client-v1.jar` first, the JVM may load the old class. When the compiled code calls the method that only exists in v2, the program may encounter `NoSuchMethodError`.
 
-Đây là lý do compile classpath và runtime classpath cần thống nhất phiên bản thư viện. Chỉ kiểm tra việc biên dịch thành công là chưa đủ để bảo đảm ứng dụng có thể chạy.
+This is why compile classpath and runtime classpath need to agree on library versions. Simply verifying that compilation succeeds is not enough to guarantee the application can run.
 
-### 2.2. Sơ đồ minh họa
+### 2.2. Illustrative diagram
 
 ```text
 Compile classpath
-  1. client-v2.jar  -> tìm thấy ApiClient mới
+  1. client-v2.jar  -> finds new ApiClient
   2. client-v1.jar
           |
           v
-  javac biên dịch lời gọi connect(URI)
+  javac compiles call to connect(URI)
 
 Runtime classpath
-  1. client-v1.jar  -> JVM nạp ApiClient cũ
+  1. client-v1.jar  -> JVM loads old ApiClient
   2. client-v2.jar
           |
           v
-  lời gọi connect(URI) không tồn tại
+  call to connect(URI) does not exist
           |
           v
   NoSuchMethodError
 ```
 
-Sơ đồ cho thấy hai giai đoạn có thể chọn hai phiên bản khác nhau nếu cấu hình classpath không nhất quán.
+The diagram shows how two stages can pick two different versions if classpath configuration is inconsistent.
 
-## 3. JAR trùng lặp và các dạng xung đột
+## 3. Duplicate JARs and types of conflicts
 
-Không phải mọi trường hợp có nhiều file JAR đều là lỗi. Một ứng dụng bình thường có thể cần hàng chục hoặc hàng trăm thư viện khác nhau. Vấn đề xuất hiện khi nhiều phần tử classpath cung cấp cùng class, hoặc khi các thư viện được biên dịch để dùng với những phiên bản API không tương thích.
+Not every case with multiple JAR files is an error. A normal application can require dozens or hundreds of different libraries. Problems arise when multiple classpath entries provide the same class, or when libraries were compiled against incompatible API versions.
 
-### 3.1. Trùng chính cùng một JAR
+### 3.1. Exact duplicate of the same JAR
 
-Ví dụ:
+Example:
 
 ```text
 lib/client.jar
 lib/legacy/client.jar
 ```
 
-Hai đường dẫn có thể trỏ đến cùng một bản sao hoặc hai bản sao giống hệt nhau. Việc đưa cả hai vào classpath thường không mang lại lợi ích; nó làm cấu hình khó hiểu và gây khó khăn khi điều tra nguồn gốc class được nạp.
+Two paths may point to the same copy or two identical copies. Including both on the classpath usually brings no benefit; it makes configuration harder to understand and complicates investigating where a loaded class came from.
 
-### 3.2. Hai phiên bản khác nhau của cùng thư viện
+### 3.2. Two different versions of the same library
 
-Ví dụ:
+Example:
 
 ```text
 lib/http-client-4.x.jar
 lib/http-client-5.x.jar
 ```
 
-Hai phiên bản có thể có package, class hoặc chữ ký phương thức khác nhau. Nếu cả hai cùng xuất hiện, kết quả phụ thuộc vào class nào bị trùng và thứ tự tìm kiếm. Một module có thể cần API v4 trong khi module khác đã được biên dịch với API v5.
+Two versions may have different packages, classes, or method signatures. If both appear together, the outcome depends on which classes collide and the search order. One module might require the v4 API while another module was compiled against the v5 API.
 
-### 3.3. Hai thư viện khác tên nhưng chứa cùng class
+### 3.3. Two differently named libraries containing the same class
 
-Tên file không đủ để xác định xung đột. Hai JAR có thể mang tên khác nhưng cùng đóng gói một class, ví dụ thư viện được shade hoặc copy class vào một archive khác.
+Filenames are not sufficient to identify conflicts. Two JARs can carry different names while packaging the same class—for instance, a shaded library or a class copied into another archive.
 
 ```text
 lib/vendor-client.jar
 lib/application-bundle.jar
 ```
 
-Cả hai có thể chứa `com/vendor/Client.class`. Vì vậy, khi điều tra class trùng, cần kiểm tra nội dung JAR chứ không chỉ so sánh tên file.
+Both may contain `com/vendor/Client.class`. Therefore, when investigating duplicate classes, inspect JAR contents rather than comparing filenames alone.
 
-### 3.4. Xung đột dependency bắc cầu
+### 3.4. Transitive dependency conflicts
 
-Một thư viện có thể phụ thuộc vào thư viện khác. Ví dụ:
+A library may depend on another library. Example:
 
 ```text
 application
@@ -146,13 +146,13 @@ application
 └── library-B -> common-utils 2.x
 ```
 
-Nếu buildfile tự đưa cả `common-utils-1.x.jar` và `common-utils-2.x.jar` vào classpath, ứng dụng có thể gặp xung đột API. Ant core không tự giải quyết toàn bộ đồ thị dependency như một dependency manager chuyên dụng; người viết build phải quản lý những JAR được đưa vào path, hoặc kết hợp Ant với công cụ quản lý dependency phù hợp.
+If the buildfile puts both `common-utils-1.x.jar` and `common-utils-2.x.jar` onto the classpath, the application may face API conflicts. Ant core does not automatically resolve the full dependency graph like a dedicated dependency manager; the build author must manage which JARs are added to the path, or combine Ant with an appropriate dependency management tool.
 
-## 4. Khai báo classpath trong Ant bằng Path
+## 4. Declaring a classpath in Ant with Path
 
-Ant cung cấp kiểu dữ liệu `<path>` để gom nhiều thư mục và JAR thành một path có thể tái sử dụng. Ta thường khai báo `id` ở cấp project, sau đó truyền `refid` cho task cần classpath.
+Ant provides the `<path>` data type to group multiple directories and JARs into a reusable path. You typically declare an `id` at the project level, then pass `refid` to tasks that need a classpath.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="compile.classpath">
@@ -170,11 +170,11 @@ Ví dụ:
 </target>
 ```
 
-Các phần tử `<pathelement>` được khai báo theo thứ tự mong muốn. Khi cần kiểm soát thứ tự classpath, cách liệt kê từng JAR tường minh giúp người đọc biết chính xác thư viện nào được đặt trước.
+`<pathelement>` elements are declared in the desired order. When classpath order needs to be controlled, listing each JAR explicitly lets readers see exactly which library comes first.
 
-### 4.1. Dùng property để quản lý vị trí thư viện
+### 4.1. Using properties to manage library locations
 
-Có thể khai báo thư mục thư viện một lần:
+You can declare the library directory once:
 
 ```xml
 <property name="lib.dir" location="lib"/>
@@ -186,11 +186,11 @@ Có thể khai báo thư mục thư viện một lần:
 </path>
 ```
 
-Nếu thư mục `lib` thay đổi, chỉ cần sửa property `lib.dir`. Các phần tử path sẽ được xây dựng từ giá trị đó.
+If the `lib` directory changes, you only need to update the `lib.dir` property. Path elements will be constructed from that value.
 
-### 4.2. Dùng FileSet để thêm nhiều JAR
+### 4.2. Using FileSet to add multiple JARs
 
-Nếu muốn đưa tất cả JAR trong một thư mục vào classpath, có thể dùng FileSet bên trong Path:
+If you want to include all JARs in a directory on the classpath, you can use a FileSet inside Path:
 
 ```xml
 <path id="all.libs.classpath">
@@ -198,33 +198,33 @@ Nếu muốn đưa tất cả JAR trong một thư mục vào classpath, có th�
 </path>
 ```
 
-Cách này thuận tiện khi thư mục chứa các thư viện độc lập, không có xung đột class và không cần kiểm soát thứ tự. Tuy nhiên, không nên dựa vào thứ tự file được FileSet quét để quyết định phiên bản nào thắng khi có class trùng lặp. Thứ tự duyệt file có thể phụ thuộc cách hệ thống file và scanner trả kết quả; nếu thứ tự có ý nghĩa, hãy liệt kê JAR tường minh bằng các phần tử `pathelement`.
+This is convenient when the directory contains independent libraries with no class conflicts and no ordering requirements. However, do not rely on the file order scanned by FileSet to decide which version wins when duplicate classes exist. Traversal order can depend on how the file system and scanner return results; if order matters, list JARs explicitly with `pathelement` elements.
 
-### 4.3. Kết hợp phần tử tường minh và FileSet
+### 4.3. Combining explicit elements and FileSet
 
-Một path có thể kết hợp các phần tử:
+A path can combine elements:
 
 ```xml
 <path id="compile.classpath">
-    <!-- Đặt API được chọn lên trước. -->
+    <!-- Place the chosen API first. -->
     <pathelement location="lib/client-v2.jar"/>
 
-    <!-- Thêm các thư viện plugin không xung đột. -->
+    <!-- Add non-conflicting plugin libraries. -->
     <fileset dir="lib/plugins" includes="*.jar"/>
     <pathelement location="lib/logging-api.jar"/>
 </path>
 ```
 
-Các phần tử của Path được kết hợp theo thứ tự khai báo, nhưng thứ tự nội bộ của FileSet không nên được dùng để giải quyết xung đột phiên bản. Hãy tách những thư viện có xung đột ra và khai báo chúng tường minh.
+Path elements are combined in the order declared, but the internal order of FileSet should not be relied upon to resolve version conflicts. Separate conflicting libraries and declare them explicitly.
 
-## 5. Tách compile classpath và runtime classpath
+## 5. Separating compile classpath and runtime classpath
 
-Một buildfile thường nên mô tả rõ hai classpath riêng:
+A buildfile should usually describe two separate classpaths clearly:
 
-- Compile classpath: các thư viện mà compiler cần để kiểm tra và biên dịch mã nguồn.
-- Runtime classpath: các class và thư viện cần có khi JVM thực thi ứng dụng.
+- Compile classpath: the libraries the compiler needs to type-check and compile source code.
+- Runtime classpath: the classes and libraries needed when the JVM executes the application.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="compile.classpath">
@@ -254,32 +254,32 @@ Ví dụ:
 </target>
 ```
 
-Trong ví dụ, compiler dùng hai JAR thư viện; khi chạy, JVM cần thêm `build/classes` để tìm class ứng dụng. Cả hai classpath dùng cùng phiên bản `client-v2.jar` và `json-parser.jar`, tránh tình trạng compile với một phiên bản rồi chạy với phiên bản khác.
+In this example, the compiler uses the two library JARs; when running, the JVM also needs `build/classes` to find application classes. Both classpaths use the same versions of `client-v2.jar` and `json-parser.jar`, avoiding the scenario of compiling against one version and running against another.
 
-### 5.1. Vai trò của includeantruntime
+### 5.1. Role of includeantruntime
 
-Task `<javac>` của Ant có thuộc tính `includeantruntime`. Khi bật, các thư viện runtime của chính Ant có thể được đưa vào classpath biên dịch. Với ứng dụng thông thường, nên đặt:
+Ant's `<javac>` task has the `includeantruntime` attribute. When enabled, Ant's own runtime libraries may be included on the compilation classpath. For regular applications, you should set:
 
 ```xml
 <javac includeantruntime="false" ...>
 ```
 
-Điều này tránh việc mã nguồn vô tình phụ thuộc vào class chỉ có mặt vì Ant đang chạy. Nếu ứng dụng thực sự cần một thư viện nào đó, hãy khai báo thư viện đó trong classpath của dự án một cách tường minh.
+This prevents source code from accidentally depending on classes present only because Ant is running. If the application genuinely needs a library, declare that library explicitly in the project's classpath.
 
-### 5.2. Test classpath cũng cần nhất quán
+### 5.2. Test classpath also needs consistency
 
-Nếu có target kiểm thử, test classpath thường cần:
+If there is a test target, the test classpath typically needs:
 
-- Class đã biên dịch của ứng dụng.
-- Class đã biên dịch của test.
-- Framework test và các dependency cần thiết.
-- Cùng phiên bản các thư viện mà ứng dụng dùng khi chạy.
+- Compiled application classes.
+- Compiled test classes.
+- The test framework and required dependencies.
+- The same library versions that the application uses at runtime.
 
-Nếu test classpath nạp phiên bản mới của thư viện nhưng runtime production lại dùng phiên bản cũ, test có thể thành công trong khi ứng dụng triển khai thất bại. Vì vậy, nên dùng chung các định nghĩa path cho dependency chính và chỉ bổ sung thư viện test ở phần riêng.
+If the test classpath loads a newer version of a library while production runtime uses an older version, tests may pass while the deployed application fails. Therefore, share path definitions for main dependencies and only add test libraries in a separate section.
 
-## 6. Ví dụ xung đột phiên bản và cách khắc phục
+## 6. Version conflict example and resolution
 
-Giả sử thư mục `lib` có:
+Suppose the `lib` directory contains:
 
 ```text
 lib/
@@ -288,7 +288,7 @@ lib/
 └── app-support.jar
 ```
 
-Hai bản `xml-core` cùng chứa class `org.example.xml.Parser`. Nếu buildfile viết:
+Both `xml-core` versions contain the class `org.example.xml.Parser`. If the buildfile says:
 
 ```xml
 <path id="compile.classpath">
@@ -296,9 +296,9 @@ Hai bản `xml-core` cùng chứa class `org.example.xml.Parser`. Nếu buildfil
 </path>
 ```
 
-thì cả hai phiên bản có thể xuất hiện trong classpath. Ta không nên dựa vào thứ tự scanner để quyết định bản nào được sử dụng.
+then both versions can appear on the classpath. You should not rely on scanner order to determine which one gets used.
 
-Nếu ứng dụng đã được nâng cấp để dùng API của phiên bản 2.1, hãy chọn một phiên bản duy nhất:
+If the application has been upgraded to use the version 2.1 API, choose a single version:
 
 ```xml
 <path id="compile.classpath">
@@ -307,51 +307,51 @@ Nếu ứng dụng đã được nâng cấp để dùng API của phiên bản 
 </path>
 ```
 
-Đồng thời loại `xml-core-1.8.jar` khỏi path thực tế của compile, test và runtime. Nếu `app-support.jar` chỉ tương thích với phiên bản 1.8, cần chọn lại phiên bản tương thích của `app-support` hoặc nâng cấp nó; chỉ đổi thứ tự classpath có thể che lỗi trong một số tình huống nhưng không giải quyết sự không tương thích.
+At the same time, remove `xml-core-1.8.jar` from the active paths of compile, test, and runtime. If `app-support.jar` is only compatible with version 1.8, select a compatible version of `app-support` or upgrade it; merely reordering the classpath may mask the error in some situations without resolving the incompatibility.
 
-### 6.1. Cùng một class nhưng khác chữ ký phương thức
+### 6.1. Same class with different method signatures
 
-Giả sử mã nguồn biên dịch với API 2.1:
+Suppose source code compiles against the 2.1 API:
 
 ```java
 Parser parser = new Parser();
 parser.parse(input, strictMode);
 ```
 
-Nếu runtime lại nạp `Parser` từ phiên bản 1.8 không có phương thức `parse` với chữ ký tương ứng, JVM có thể ném `NoSuchMethodError` khi lời gọi được thực hiện.
+If runtime loads `Parser` from version 1.8, which lacks a `parse` method with that matching signature, the JVM may throw `NoSuchMethodError` when the call is executed.
 
-Điều này là lỗi tương thích nhị phân: mã bytecode đã được biên dịch dựa trên một API, nhưng runtime cung cấp class không có thành viên mà bytecode yêu cầu.
+This is a binary compatibility error: the bytecode was compiled against one API, while runtime supplies a class missing the member required by the bytecode.
 
-### 6.2. Class trùng trong thư viện khác tên
+### 6.2. Duplicate classes in differently named libraries
 
-Nếu hai JAR khác tên cùng chứa một class, hãy xác định class nào đang được nạp và JAR nào là nguồn dự kiến. Có thể dùng `jar tf` để liệt kê nội dung từng JAR:
+If two differently named JARs contain the same class, determine which class is being loaded and which JAR is the intended source. You can use `jar tf` to list the contents of each JAR:
 
 ```bash
 jar tf lib/vendor-client.jar
 jar tf lib/application-bundle.jar
 ```
 
-Tìm đường dẫn class, ví dụ `com/vendor/Client.class`. Nếu class xuất hiện ở cả hai archive, cần xác định liệu đó có phải bản đóng gói có chủ ý hay một bản copy không cần thiết.
+Look for the class path, such as `com/vendor/Client.class`. If the class appears in both archives, determine whether it is an intentional packaging or an unnecessary copy.
 
-## 7. Những lỗi runtime thường liên quan đến classpath
+## 7. Common runtime errors related to classpath
 
-| Lỗi | Ý nghĩa thường gặp | Điều cần kiểm tra |
+| Error | Common meaning | What to check |
 |---|---|---|
-| `ClassNotFoundException` | Một thao tác nạp class theo tên không tìm thấy class | Runtime classpath, tên class và class loader được dùng |
-| `NoClassDefFoundError` | JVM không thể dùng một class cần thiết trong lúc liên kết hoặc thực thi; có thể class thiếu hoặc khởi tạo class trước đó thất bại | Dependency runtime, lỗi khởi tạo trước đó và log gốc |
-| `NoSuchMethodError` | Class được nạp không có phương thức mà bytecode đang gọi | Phiên bản JAR runtime so với phiên bản dùng lúc compile |
-| `NoSuchFieldError` | Class được nạp không có field mà bytecode yêu cầu | JAR trùng class hoặc API không tương thích |
-| `AbstractMethodError` | Class thực tế không cung cấp implementation tương thích cho phương thức cần gọi | Các phiên bản interface và implementation |
-| `ClassCastException` | Hai kiểu không tương thích khi ép kiểu; có thể liên quan đến cùng tên class do class loader khác nhau định nghĩa | Nguồn class, class loader và ranh giới module/plugin |
-| `UnsupportedClassVersionError` | JVM hiện tại không hỗ trợ phiên bản bytecode của class | JDK dùng để chạy ứng dụng so với JDK dùng để biên dịch |
+| `ClassNotFoundException` | An attempt to load a class by name could not find the class | Runtime classpath, class name, and the class loader used |
+| `NoClassDefFoundError` | The JVM cannot use a needed class during linking or execution; the class may be missing or earlier class initialization may have failed | Runtime dependencies, earlier initialization errors, and original logs |
+| `NoSuchMethodError` | The loaded class does not have the method the bytecode is calling | Runtime JAR version compared to compile-time version |
+| `NoSuchFieldError` | The loaded class does not have the field required by bytecode | Duplicate-class JARs or incompatible APIs |
+| `AbstractMethodError` | The actual class does not provide a compatible implementation for the called method | Interface and implementation versions |
+| `ClassCastException` | Two types are incompatible during casting; may involve the same class name defined by different class loaders | Class source, class loader, and module/plugin boundaries |
+| `UnsupportedClassVersionError` | The current JVM does not support the class's bytecode version | JDK used to run the application versus JDK used to compile |
 
-Những lỗi này không phải lúc nào cũng do thứ tự classpath. Ví dụ, `ClassNotFoundException` cũng có thể do thiếu JAR hoàn toàn; `UnsupportedClassVersionError` thường liên quan đến phiên bản bytecode. Tuy nhiên, classpath và phiên bản thư viện là những điểm cần kiểm tra sớm khi lỗi chỉ xuất hiện trên một môi trường.
+These errors are not always caused by classpath order. For instance, `ClassNotFoundException` can also come from a completely missing JAR; `UnsupportedClassVersionError` usually relates to bytecode version. However, classpath and library versions are early items to check when an error appears only in a specific environment.
 
-## 8. Kiểm tra classpath thực tế mà Ant tạo ra
+## 8. Inspecting the actual classpath generated by Ant
 
-Khi buildfile có nhiều path được ghép từ property, FileSet và các file khác, classpath cuối cùng có thể khó nhìn bằng mắt. Ant có task `pathconvert` để chuyển Path thành một chuỗi có thể in ra log.
+When a buildfile has multiple paths assembled from properties, FileSets, and other files, the final classpath can be hard to see by eye. Ant provides the `pathconvert` task to convert a Path into a string that can be printed to the log.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="compile.classpath">
@@ -367,54 +367,54 @@ Ví dụ:
 </target>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant show-classpath
 ```
 
-Thông báo giúp kiểm tra các đường dẫn đã được Ant phân giải và thứ tự các phần tử trong Path. Khi classpath được tạo động, đây là cách hữu ích để xác định một JAR có thực sự được đưa vào hay không.
+The message lets you inspect the paths resolved by Ant and the order of elements in the Path. When a classpath is constructed dynamically, this is a helpful way to verify whether a JAR is actually included.
 
-Có thể tăng mức log của Ant khi điều tra:
+You can increase Ant's log verbosity when investigating:
 
 ```bash
 ant -verbose compile
 ant -debug compile
 ```
 
-Log chi tiết giúp quan sát hoạt động của task và các lệnh compiler được gọi. Tùy phiên bản Ant và compiler adapter, cách hiển thị classpath có thể khác nhau.
+Detailed logs help observe task behavior and invoked compiler commands. Depending on the Ant version and compiler adapter, how the classpath is displayed may vary.
 
-## 9. Tìm class thực sự được nạp từ JAR nào
+## 9. Finding which JAR a class is actually loaded from
 
-Khi nghi ngờ runtime đang chọn sai JAR, cần biết class được nạp từ vị trí nào. Với Java, có thể bật log class loading.
+When you suspect runtime is picking the wrong JAR, you need to know where the class is being loaded from. With Java, you can enable class loading logs.
 
-Trên JDK 8, tùy chọn thường dùng là `-verbose:class`. Ví dụ trên Windows:
+On JDK 8, the commonly used option is `-verbose:class`. Example on Windows:
 
 ```powershell
 java -verbose:class -cp "build/classes;lib/*" com.example.Main
 ```
 
-Trên Linux và macOS, dùng dấu hai chấm làm ký tự phân cách classpath:
+On Linux and macOS, use a colon as the classpath separator:
 
 ```bash
 java -verbose:class -cp "build/classes:lib/*" com.example.Main
 ```
 
-Trên JDK 9 trở lên, có thể dùng unified logging. Ví dụ trên Windows:
+On JDK 9 and later, you can use unified logging. Example on Windows:
 
 ```powershell
 java -Xlog:class+load=info -cp "build/classes;lib/*" com.example.Main
 ```
 
-Và trên Linux/macOS:
+And on Linux/macOS:
 
 ```bash
 java -Xlog:class+load=info -cp "build/classes:lib/*" com.example.Main
 ```
 
-Ký tự phân cách classpath khác nhau theo hệ điều hành: Windows thường dùng dấu chấm phẩy `;`, Linux và macOS dùng dấu hai chấm `:`. Trong script Ant, nên để Ant tạo classpath từ Path thay vì tự nối chuỗi bằng dấu phân cách cố định.
+The classpath separator differs by operating system: Windows typically uses a semicolon `;`, while Linux and macOS use a colon `:`. In Ant scripts, let Ant construct the classpath from a Path instead of manually concatenating strings with a fixed separator.
 
-Nếu chạy qua task `<java>`, có thể truyền tùy chọn JVM:
+If running via the `<java>` task, you can pass a JVM option:
 
 ```xml
 <java classname="com.example.Main" fork="true">
@@ -423,21 +423,21 @@ Nếu chạy qua task `<java>`, có thể truyền tùy chọn JVM:
 </java>
 ```
 
-Tùy chọn `-Xlog:class+load=info` dành cho các JDK hỗ trợ unified logging. Nếu ứng dụng chạy trên JDK 8, dùng tùy chọn phù hợp với phiên bản đó.
+The `-Xlog:class+load=info` option is for JDKs that support unified logging. If the application runs on JDK 8, use the option suited to that version.
 
-Khi xem log, tìm tên đầy đủ của class đáng ngờ và kiểm tra nguồn archive hoặc thư mục mà JVM báo đã nạp. Nếu class đến từ một JAR cũ ngoài dự kiến, hãy lần ngược cấu hình runtime classpath và class loader liên quan.
+When reading the log, look for the fully qualified name of the suspicious class and check the source archive or directory reported by the JVM. If the class comes from an unexpected older JAR, trace back the runtime classpath configuration and relevant class loader.
 
-## 10. Kiểm tra nội dung và phiên bản JAR
+## 10. Checking JAR contents and versions
 
-Tên file JAR có thể chứa số phiên bản nhưng không phải lúc nào cũng đáng tin cậy. File có thể được đổi tên, copy hoặc đóng gói lại. Nên kết hợp nhiều cách kiểm tra.
+JAR filenames may contain version numbers, but they are not always reliable. Files can be renamed, copied, or repackaged. It is good to combine multiple checks.
 
-### 10.1. Liệt kê class trong JAR
+### 10.1. Listing classes inside a JAR
 
 ```bash
 jar tf lib/client-v2.jar
 ```
 
-Lệnh `jar tf` liệt kê nội dung archive. Có thể tìm một class cụ thể bằng công cụ lọc của shell:
+The `jar tf` command lists archive contents. You can search for a specific class using shell filtering tools:
 
 ```bash
 # Linux/macOS
@@ -449,25 +449,25 @@ jar tf lib/client-v2.jar | grep 'com/example/ApiClient.class'
 jar tf lib/client-v2.jar | Select-String 'com/example/ApiClient.class'
 ```
 
-### 10.2. Xem API mà compiler nhìn thấy
+### 10.2. Viewing the API seen by the compiler
 
-`javap` có thể hiển thị chữ ký class từ một classpath được chỉ định:
+`javap` can display class signatures from a specified classpath:
 
 ```bash
 javap -classpath lib/client-v2.jar com.example.client.ApiClient
 ```
 
-Kết quả cho biết những constructor, method và field mà JAR đó cung cấp. Khi có nhiều JAR trùng class, hãy kiểm tra từng JAR riêng và kiểm tra lại classpath theo đúng thứ tự thực tế.
+The output shows the constructors, methods, and fields provided by that JAR. When multiple JARs have duplicate classes, inspect each JAR individually and recheck the classpath in its actual order.
 
-### 10.3. Kiểm tra metadata và checksum
+### 10.3. Checking metadata and checksums
 
-Một số JAR chứa metadata trong `META-INF`, manifest hoặc thư mục metadata của thư viện. Có thể xem:
+Some JARs contain metadata in `META-INF`, the manifest, or a library metadata directory. You can inspect:
 
 ```bash
 jar tf lib/client-v2.jar
 ```
 
-và giải nén hoặc đọc `META-INF/MANIFEST.MF` khi cần. Tuy nhiên, manifest không phải lúc nào cũng ghi phiên bản thư viện đáng tin cậy. Để xác định hai file có giống hệt nhau hay không, có thể so sánh checksum:
+and extract or read `META-INF/MANIFEST.MF` when needed. However, manifests do not always record reliable library versions. To determine whether two files are identical, you can compare checksums:
 
 ```bash
 # Linux
@@ -480,24 +480,24 @@ Get-FileHash .\lib\client-v1.jar -Algorithm SHA256
 Get-FileHash .\lib\client-v2.jar -Algorithm SHA256
 ```
 
-Checksum giống nhau là bằng chứng mạnh cho thấy nội dung file giống hệt; checksum khác nhau không nhất thiết chứng minh hai JAR chứa class khác nhau, vì metadata hoặc thứ tự entry cũng có thể khác.
+Identical checksums are strong evidence that the file contents are identical; different checksums do not necessarily prove two JARs contain different classes, because metadata or entry ordering may also differ.
 
-## 11. Cách xử lý xung đột phiên bản
+## 11. How to resolve version conflicts
 
-Khi phát hiện nhiều JAR chứa cùng class, hãy xử lý từ nguồn dependency và cấu hình path:
+When you discover multiple JARs containing the same class, address the issue from the dependency source and path configuration:
 
-1. Xác định class nào bị trùng và các JAR chứa class đó.
-2. Xác định phiên bản thư viện mà mã nguồn và các module thực sự cần.
-3. Chọn một phiên bản tương thích làm phiên bản chuẩn.
-4. Loại phiên bản cũ hoặc không cần thiết khỏi compile, test và runtime classpath.
-5. Kiểm tra các thư viện phụ thuộc vào phiên bản được chọn.
-6. Chạy lại build và test; sau đó chạy ứng dụng với log class loading nếu cần xác nhận nguồn class.
+1. Identify which class is duplicated and which JARs contain that class.
+2. Determine the library version actually needed by the source code and modules.
+3. Select a compatible version as the standard version.
+4. Remove older or unnecessary versions from the compile, test, and runtime classpaths.
+5. Check libraries that depend on the chosen version.
+6. Re-run the build and tests; then run the application with class loading logs if needed to confirm the class source.
 
-Không nên chỉ đảo thứ tự JAR để làm lỗi biến mất rồi dừng điều tra. Việc đảo thứ tự có thể khiến class cũ bị che đi, nhưng các thư viện khác vẫn có thể được biên dịch với API không tương thích. Cần làm cho toàn bộ đồ thị dependency dùng các phiên bản có thể làm việc cùng nhau.
+Do not simply reorder JARs to make an error disappear and stop investigating. Reordering may hide an old class, yet other libraries might still have been compiled against incompatible APIs. Align the entire dependency graph to versions that can work together.
 
-### 11.1. Dùng một property để chọn phiên bản
+### 11.1. Using a property to choose a version
 
-Nếu dự án quản lý phiên bản thư viện thủ công, có thể dùng property để tránh lặp tên phiên bản:
+If the project manages library versions manually, you can use a property to avoid repeating version strings:
 
 ```xml
 <property name="client.version" value="2.1.0"/>
@@ -509,51 +509,51 @@ Nếu dự án quản lý phiên bản thư viện thủ công, có thể dùng 
 </path>
 ```
 
-Khi cần nâng cấp, thay `client.version` và kiểm tra các dependency liên quan. Cách này làm rõ phiên bản được chọn trong buildfile.
+When upgrading, change `client.version` and check related dependencies. This makes the selected version clear in the buildfile.
 
-### 11.2. Tránh đưa toàn bộ thư mục lib vào path một cách thiếu kiểm soát
+### 11.2. Avoiding putting an entire lib directory on the path without control
 
-Một cấu hình tiện lợi như:
+A convenient configuration such as:
 
 ```xml
 <fileset dir="lib" includes="*.jar"/>
 ```
 
-có thể vô tình đưa cả bản cũ và bản mới vào classpath nếu thư mục còn lưu file từ lần nâng cấp trước. Khi thư viện có xung đột, hãy dọn cấu hình và chỉ đưa những JAR cần thiết vào path. Nếu vẫn dùng wildcard để thêm nhóm thư viện, cần bảo đảm thư mục đó chỉ chứa các phiên bản hợp lệ và không có class trùng ngoài ý muốn.
+can accidentally put both old and new versions onto the classpath if the directory still holds files from an earlier upgrade. When libraries conflict, clean up the configuration and put only the required JARs onto the path. If still using wildcards to add library groups, ensure that directory only holds valid versions without unintended duplicate classes.
 
-## 12. Phân biệt classpath ứng dụng và thư viện của Ant
+## 12. Distinguishing application classpath and Ant libraries
 
-Ant là một chương trình Java, vì vậy bản thân tiến trình Ant cũng có classpath để nạp core và các task. Classpath này khác với classpath mà buildfile truyền cho ứng dụng.
+Ant is a Java program, so the Ant process itself also has a classpath to load Ant core and tasks. This classpath is distinct from the classpath the buildfile passes to the application.
 
-Một số cách cung cấp thư viện cho Ant:
+Some ways to provide libraries to Ant:
 
-- Đặt JAR extension hoặc task phù hợp vào thư mục thư viện của Ant theo hướng dẫn của task.
-- Dùng tùy chọn `-lib` khi khởi động Ant để bổ sung thư viện cho Ant.
-- Dùng `taskdef` hoặc `typedef` với classpath phù hợp để nạp task hoặc type tùy chỉnh.
+- Place appropriate extension or task JARs into Ant's library directory according to the task instructions.
+- Use the `-lib` option when starting Ant to add libraries for Ant.
+- Use `taskdef` or `typedef` with an appropriate classpath to load custom tasks or types.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 ant -lib tools/ant-tasks/custom-task.jar verify
 ```
 
-Tùy chọn `-lib` bổ sung thư viện vào môi trường Ant. Nó không thay thế việc khai báo dependency runtime cho ứng dụng. Nếu ứng dụng cần `custom-task.jar` khi chạy, vẫn phải đưa nó vào runtime classpath của ứng dụng theo đúng nhu cầu.
+The `-lib` option adds libraries to the Ant environment. It does not replace declaring runtime dependencies for the application. If the application needs `custom-task.jar` at runtime, it must still be placed on the application's runtime classpath as needed.
 
-## 13. Nguyên tắc tổ chức classpath dễ bảo trì
+## 13. Principles for organizing maintainable classpaths
 
-- Khai báo Path có `id` để tái sử dụng giữa các target.
-- Liệt kê tường minh những JAR có nguy cơ chứa class trùng hoặc có yêu cầu thứ tự.
-- Dùng FileSet wildcard cho nhóm thư viện độc lập, không phụ thuộc vào thứ tự tìm kiếm.
-- Tránh để nhiều phiên bản của cùng thư viện cùng nằm trong classpath.
-- Giữ compile, test và runtime classpath nhất quán về phiên bản dependency chính.
-- Đặt `includeantruntime="false"` cho `javac` nếu ứng dụng không cần classpath runtime của Ant.
-- Kiểm tra classpath thực tế bằng `pathconvert`, log Ant và log class loading khi cần.
-- Xác minh nội dung JAR thay vì chỉ dựa vào tên file.
-- Ghi rõ lý do nếu thứ tự classpath đặc biệt là một phần có chủ ý của cấu hình.
-- Không coi việc đổi thứ tự là cách sửa lâu dài cho một dependency không tương thích.
+- Declare Paths with `id` for reuse across targets.
+- Explicitly list JARs that risk containing duplicate classes or have ordering requirements.
+- Use FileSet wildcards for independent library groups that do not depend on search order.
+- Avoid having multiple versions of the same library on the classpath at the same time.
+- Keep compile, test, and runtime classpaths consistent regarding core dependency versions.
+- Set `includeantruntime="false"` for `javac` if the application does not need Ant's runtime classpath.
+- Inspect the actual classpath with `pathconvert`, Ant logs, and class loading logs when needed.
+- Verify JAR contents rather than relying solely on filenames.
+- Document the reason if a specific classpath order is an intentional part of the configuration.
+- Do not treat reordering as a permanent fix for an incompatible dependency.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Classpath xác định nơi compiler và JVM tìm class, còn thứ tự các phần tử quyết định class nào có thể được chọn trước khi nhiều JAR cung cấp cùng một tên class. JAR trùng lặp, nhiều phiên bản của cùng thư viện và dependency bắc cầu không tương thích có thể khiến build biên dịch thành công nhưng ứng dụng lỗi khi chạy.
+The classpath determines where the compiler and JVM look for classes, while element order determines which class may be chosen first when multiple JARs provide the same class name. Duplicate JARs, multiple versions of the same library, and incompatible transitive dependencies can cause a build to compile successfully while failing at runtime.
 
-Trong Ant, hãy dùng `<path>` để mô tả classpath có thể tái sử dụng, dùng `<pathelement>` để kiểm soát thứ tự rõ ràng và tách compile classpath khỏi runtime classpath khi mục đích khác nhau. Khi phát hiện lỗi, hãy xác định nguồn class thực tế, kiểm tra nội dung JAR và thống nhất phiên bản dependency trên các giai đoạn build, test và chạy ứng dụng. Cách quản lý này giúp giảm xung đột và làm cho kết quả build nhất quán giữa máy phát triển và môi trường CI.
+In Ant, use `<path>` to describe reusable classpaths, use `<pathelement>` for explicit ordering control, and separate compile classpaths from runtime classpaths when their purposes differ. When an error occurs, identify the actual class source, inspect JAR contents, and align dependency versions across build, test, and runtime stages. This management style reduces conflicts and keeps build results consistent between developer machines and CI environments.

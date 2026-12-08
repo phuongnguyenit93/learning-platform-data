@@ -1,16 +1,16 @@
-# Phân biệt mô hình miền thiếu hành vi với mô hình đơn giản có chủ đích
+# Distinguishing an Anemic Domain Model from an Intentionally Simple Model
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Sai lầm và đánh giá thiết kế**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng: presentation tiếp nhận yêu cầu, application điều phối ca sử dụng, business/domain biểu diễn quy tắc và data access/infrastructure làm việc với nơi lưu trữ hoặc hệ thống bên ngoài. Trọng tâm ở đây là đánh giá một mô hình miền đang thiếu hành vi hay đang được giữ đơn giản một cách hợp lý.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Design Pitfalls and Review** chapter. The module focuses on organizing software with a layered architecture: presentation receives requests, application orchestrates use cases, business/domain expresses rules, and data access/infrastructure interacts with storage or external systems. The focus here is evaluating whether a domain model is lacking behavior (anemic) or is being kept reasonably simple.
 
-Một mô hình miền thiếu hành vi (anemic domain model) thường chỉ chứa dữ liệu và getter/setter; các quy tắc nghiệp vụ lại nằm rải rác trong các service hoặc lớp điều phối. Tuy nhiên, mô hình dữ liệu đơn giản không tự động là thiết kế kém. Với ứng dụng CRUD ít quy tắc, một entity đơn giản cùng application service có thể là lựa chọn rõ ràng và tiết kiệm. Cần đánh giá dựa trên độ phức tạp nghiệp vụ, bất biến cần bảo vệ và chi phí thay đổi, không dựa trên số lượng phương thức hay việc có áp dụng đầy đủ DDD hay không.
+An anemic domain model typically contains only data and getters/setters; business rules are scattered across services or orchestration classes. However, a simple data model is not automatically a poor design. For a CRUD application with few rules, a simple entity paired with an application service can be a clear and economical choice. Evaluation should be based on business complexity, invariants to protect, and the cost of change—not on method count or whether full DDD is applied.
 
-## 1. Hai tình huống dễ bị nhầm lẫn
+## 1. Two Situations Easily Confused
 
-### 1.1. Mô hình miền thiếu hành vi
+### 1.1. Anemic Domain Model
 
-Trong mô hình thiếu hành vi, đối tượng nghiệp vụ chủ yếu là nơi chứa dữ liệu. Nó cho phép bên ngoài đọc, thay đổi trường và tự quyết định trạng thái. Các quy tắc quan trọng được thực hiện ở service khác, đôi khi lặp lại ở nhiều nơi.
+In an anemic model, business objects serve primarily as data containers. They allow external callers to read and modify fields and decide state transitions on their own. Important rules are executed in other services, sometimes duplicated across multiple places.
 
-Ví dụ, `Order` chỉ có các thuộc tính và setter:
+For example, `Order` has only properties and setters:
 
 ```java
 public class Order {
@@ -35,17 +35,17 @@ public class Order {
 }
 ```
 
-Một service bên ngoài tự tính tổng, tự kiểm tra trạng thái và tự gán kết quả:
+An external service computes the total, checks the status, and assigns the result itself:
 
 ```java
 public void confirm(Order order) {
     if (order.getStatus() != OrderStatus.DRAFT) {
-        throw new IllegalStateException("Đơn hàng không ở trạng thái nháp");
+        throw new IllegalStateException("Order is not in draft status");
     }
 
     BigDecimal total = calculateTotal(order);
     if (total.signum() <= 0) {
-        throw new IllegalArgumentException("Tổng tiền không hợp lệ");
+        throw new IllegalArgumentException("Invalid total amount");
     }
 
     order.setTotal(total);
@@ -53,13 +53,13 @@ public void confirm(Order order) {
 }
 ```
 
-Nếu có nhiều service cùng thay đổi đơn hàng, mỗi service có thể tự viết một phần kiểm tra. Một luồng quên kiểm tra trạng thái, luồng khác tính tổng theo cách khác. Đối tượng không tự bảo vệ được các điều kiện mà nó phải luôn thỏa mãn.
+If multiple services modify orders, each service might write its own partial checks. One flow forgets to check status, while another computes totals differently. The object cannot protect the conditions it must always satisfy.
 
-### 1.2. Mô hình đơn giản có chủ đích
+### 1.2. Intentionally Simple Model
 
-Trong một ứng dụng quản lý danh mục nội bộ, một bản ghi có thể chỉ gồm mã, tên hiển thị và thời điểm cập nhật. Không có quy tắc chuyển trạng thái phức tạp, không có phép tính nghiệp vụ hoặc bất biến liên quan nhiều trường. Application service có thể thực hiện CRUD và repository lưu entity đơn giản.
+In an internal catalog management application, a record might consist only of a code, display name, and update timestamp. There are no complex state transitions, no business calculations, and no invariants spanning multiple fields. An application service can perform CRUD while a repository saves the simple entity.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -73,50 +73,50 @@ class CategoryEntity {
 }
 ```
 
-Nếu ca sử dụng chỉ tạo, đổi tên, bật hoặc tắt danh mục theo quyền truy cập đã được application kiểm tra, việc thêm aggregate, factory, domain service và nhiều lớp mapper có thể không đem lại lợi ích tương xứng.
+If the use cases are merely creating, renaming, enabling, or disabling categories according to permissions already checked at the application layer, adding aggregates, factories, domain services, and multiple mapper classes may not yield commensurate benefits.
 
-Mô hình đơn giản có chủ đích vẫn cần các quy tắc cần thiết. Ví dụ, tên danh mục không được để trống hoặc mã phải duy nhất. Những điều kiện này có thể được bảo vệ bằng validation, application service và ràng buộc database ở mức phù hợp. Không nhất thiết phải tạo một mô hình domain giàu hành vi cho mọi bảng.
+An intentionally simple model still needs necessary rules. For instance, category names cannot be blank or codes must be unique. These conditions can be protected via validation, application services, and database constraints at an appropriate level. There is no need to build a behavior-rich domain model for every table.
 
-Điểm phân biệt cốt lõi là: mô hình thiếu hành vi làm các quy tắc quan trọng bị phân tán và khó bảo vệ; mô hình đơn giản có chủ đích phản ánh đúng một miền ít quy tắc, với trách nhiệm được đặt rõ ở nơi phù hợp.
+The core distinction is: an anemic model causes important rules to be scattered and hard to protect; an intentionally simple model accurately reflects a low-rule domain, with responsibilities placed clearly where they belong.
 
-## 2. Dấu hiệu mô hình miền đang thiếu hành vi
+## 2. Signs a Domain Model Is Anemic
 
-Không nên kết luận chỉ vì một class có nhiều getter/setter. Hãy xem xét cách hệ thống thực hiện các quy tắc.
+Do not conclude a model is anemic merely because a class has many getters/setters. Examine how the system enforces its rules.
 
-### 2.1. Quy tắc cùng một khái niệm bị lặp ở nhiều nơi
+### 2.1. Rules for the Same Concept Are Duplicated Across Multiple Places
 
-Ví dụ, nhiều service đều tự kiểm tra `status == DRAFT` trước khi xác nhận đơn hàng. Khi quy tắc thay đổi để cho phép một trạng thái khác, nhóm phải tìm và sửa nhiều nơi. Một luồng có thể bị bỏ sót.
+For example, multiple services check `status == DRAFT` before confirming an order. When the rule changes to allow another status, the team must hunt down and update multiple places. A flow can easily be missed.
 
-### 2.2. Đối tượng có thể đi vào trạng thái không hợp lệ
+### 2.2. Objects Can Enter Invalid States
 
-Nếu bất kỳ caller nào cũng có thể gọi `setStatus(CONFIRMED)`, hệ thống có thể xác nhận một đơn hàng rỗng, chưa tính tiền hoặc đã bị hủy. Nếu đối tượng phải luôn thỏa mãn một số điều kiện, constructor và phương thức thay đổi trạng thái nên bảo vệ các điều kiện đó.
+If any caller can invoke `setStatus(CONFIRMED)`, the system could confirm an empty order, an uncalculated order, or an already cancelled order. If an object must always satisfy certain conditions, its constructors and state-changing methods should protect those conditions.
 
-### 2.3. Service chứa quá nhiều quyết định nghiệp vụ
+### 2.3. Services Contain Too Many Business Decisions
 
-Một application service có thể điều phối nhiều bước, nhưng nếu nó tự tính giá, áp dụng chiết khấu, quyết định chuyển trạng thái, kiểm tra giới hạn và thay đổi từng trường của nhiều đối tượng, phần nghiệp vụ đang bị kéo ra khỏi mô hình.
+An application service can coordinate multiple steps, but if it computes prices, applies discounts, decides state transitions, checks limits, and mutates individual fields across multiple objects, business logic is being pulled out of the model.
 
-Tên như `OrderManager`, `OrderHelper` hoặc `OrderService` không nói rõ trách nhiệm. Điều đáng xem là service đang điều phối ca sử dụng hay đang trở thành nơi chứa toàn bộ quy tắc của domain.
+Names like `OrderManager`, `OrderHelper`, or `OrderService` do not clarify responsibility. What matters is checking whether the service is orchestrating use cases or becoming the container for all domain rules.
 
-### 2.4. Cùng một quy tắc cho kết quả khác nhau giữa các luồng
+### 2.4. The Same Rule Produces Different Results Across Flows
 
-Nếu API, tác vụ nền và message consumer đều có cách tính phí riêng, kết quả có thể không nhất quán. Một quy tắc dùng chung nên được đặt tại mô hình hoặc chính sách nghiệp vụ mà các luồng có thể gọi.
+If APIs, background jobs, and message consumers each have their own fee calculation logic, results can diverge. A shared rule should live in a domain model or business policy that all flows can invoke.
 
-### 2.5. Kiểm thử quy tắc phải khởi động quá nhiều hạ tầng
+### 2.5. Testing Rules Requires Booting Too Much Infrastructure
 
-Nếu muốn kiểm tra “đơn hàng không được xác nhận khi thiếu dòng hàng” mà phải khởi động Spring, mock nhiều repository và tạo database, có thể quy tắc đang bị gắn vào application/infrastructure quá chặt. Một bất biến thuần nghiệp vụ thường có thể được kiểm thử trực tiếp trên đối tượng domain.
+If verifying that "an order cannot be confirmed without order lines" requires starting Spring, mocking multiple repositories, and creating a database, the rule may be tied too tightly to application/infrastructure. A pure business invariant can usually be unit tested directly on the domain object.
 
-Các dấu hiệu này nên được xem xét cùng nhau. Một service dài có thể là dấu hiệu trách nhiệm chưa rõ, nhưng không phải bằng chứng duy nhất. Một ứng dụng CRUD có service điều phối đơn giản không nhất thiết cần tái cấu trúc.
+These signs should be considered together. A long service can signal unclear responsibility, but it is not sole proof. A CRUD application with a simple orchestration service does not necessarily need restructuring.
 
-## 3. Ví dụ chuyển quy tắc về mô hình miền
+## 3. Example of Moving Rules to the Domain Model
 
-Giả sử hệ thống bán hàng có các quy tắc:
+Suppose a sales system has the following rules:
 
-- Đơn hàng phải có ít nhất một dòng hợp lệ.
-- Số lượng mỗi dòng phải lớn hơn không.
-- Chỉ đơn hàng ở trạng thái nháp mới được xác nhận.
-- Tổng tiền được tính từ các dòng hàng và không được sửa tùy ý từ bên ngoài.
+- An order must have at least one valid line.
+- Each line's quantity must be greater than zero.
+- Only orders in draft status can be confirmed.
+- The total amount is computed from order lines and cannot be modified arbitrarily from outside.
 
-Thay vì để service tự sửa từng trường, có thể để domain model sở hữu hành vi:
+Instead of letting a service mutate individual fields, let the domain model own the behavior:
 
 ```java
 public final class Order {
@@ -127,7 +127,7 @@ public final class Order {
     private Order(OrderId id, List<OrderLine> lines) {
         if (lines == null || lines.isEmpty()) {
             throw new InvalidOrderException(
-                    "Đơn hàng phải có ít nhất một dòng");
+                    "Order must have at least one line");
         }
         this.id = id;
         this.lines = new ArrayList<>(lines);
@@ -143,7 +143,7 @@ public final class Order {
     public void confirm() {
         if (status != OrderStatus.DRAFT) {
             throw new InvalidOrderStateException(
-                    "Chỉ đơn hàng nháp mới được xác nhận");
+                    "Only draft orders can be confirmed");
         }
         status = OrderStatus.CONFIRMED;
     }
@@ -164,7 +164,7 @@ public final class Order {
 }
 ```
 
-`OrderLine` có thể tự bảo vệ số lượng và tính thành tiền:
+`OrderLine` can protect its own quantity and compute its subtotal:
 
 ```java
 public record OrderLine(
@@ -178,7 +178,7 @@ public record OrderLine(
 
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                    "Số lượng phải lớn hơn không");
+                    "Quantity must be greater than zero");
         }
     }
 
@@ -188,7 +188,7 @@ public record OrderLine(
 }
 ```
 
-Application service vẫn tồn tại và vẫn có vai trò quan trọng. Nó tải dữ liệu cần thiết, gọi domain, lưu kết quả và xác định ranh giới giao dịch:
+The application service still exists and still plays an important role. It loads required data, invokes the domain, saves the result, and defines transaction boundaries:
 
 ```java
 @Service
@@ -211,110 +211,110 @@ class ConfirmOrderService {
 }
 ```
 
-Trong thiết kế này:
+In this design:
 
-- Domain bảo vệ trạng thái và quy tắc của đơn hàng.
-- Application service điều phối việc tải, gọi hành vi và lưu.
-- Repository chịu trách nhiệm truy cập dữ liệu.
-- Controller chuyển giao thức HTTP thành lời gọi ca sử dụng.
+- The domain protects order state and rules.
+- The application service orchestrates loading, invoking behavior, and saving.
+- The repository is responsible for data access.
+- The controller translates the HTTP protocol into a use case call.
 
-Mô hình domain không cần biết Spring MVC, JSON, tên bảng hoặc annotation ORM nếu nhóm muốn cô lập các chi tiết đó. Tuy vậy, có thể dùng JPA entity trực tiếp làm mô hình nghiệp vụ trong một ứng dụng đơn giản nếu các yêu cầu và vòng đời dữ liệu phù hợp. Việc tách entity và domain object là quyết định dựa trên lợi ích thực tế, không phải điều kiện để có hành vi nghiệp vụ.
+The domain model does not need to know about Spring MVC, JSON, table names, or ORM annotations if the team wishes to isolate those details. Still, JPA entities can be used directly as business models in simple applications if requirements and data lifecycles align. Separating entities and domain objects is a decision based on practical benefit, not a prerequisite for having business behavior.
 
-## 4. Không biến mọi logic thành phương thức của entity
+## 4. Do Not Turn Every Piece of Logic into an Entity Method
 
-Chuyển quy tắc về domain không có nghĩa mọi dòng code đều phải nằm trong một entity. Cần phân biệt một số trách nhiệm:
+Moving rules to the domain does not mean every line of code must live inside an entity. Distinguish between responsibilities:
 
-| Loại trách nhiệm | Vị trí thường phù hợp | Ví dụ |
+| Responsibility Type | Usually Suitable Location | Example |
 |---|---|---|
-| Bất biến của một đối tượng | Entity hoặc value object | Số lượng dòng hàng phải dương |
-| Quy tắc chuyển trạng thái | Entity/aggregate | Chỉ đơn nháp mới được xác nhận |
-| Quy tắc dùng dữ liệu của nhiều đối tượng | Domain service hoặc chính sách domain | Tính điều kiện đủ tư cách thành viên |
-| Điều phối ca sử dụng | Application service | Tải đơn, kiểm tra quyền, lưu và phát lệnh |
-| Truy cập hệ thống bên ngoài | Adapter/infrastructure | Đọc database, gọi dịch vụ vận chuyển |
-| Chuyển đổi hợp đồng | Mapper tại biên | Request DTO thành command |
+| Single-object invariant | Entity or value object | Line item quantity must be positive |
+| State transition rule | Entity/aggregate | Only draft orders can be confirmed |
+| Rule using data from multiple objects | Domain service or domain policy | Calculating membership eligibility |
+| Use case orchestration | Application service | Load order, check permissions, save, and emit command |
+| External system access | Adapter/infrastructure | Read database, call shipping service |
+| Contract conversion | Boundary mapper | Request DTO to command |
 
-Ví dụ, chính sách chiết khấu có thể cần loại khách hàng, tổng tiền và chương trình khuyến mại. Nếu quy tắc không tự nhiên thuộc về một `Order` hoặc `Customer` cụ thể, một domain service hoặc đối tượng policy có tên rõ ràng có thể phù hợp.
+For example, a discount policy might require customer type, total amount, and promotional campaigns. If the rule does not naturally belong to a specific `Order` or `Customer`, a domain service or clearly named policy object can be appropriate.
 
-Không nên để entity tự gọi repository, gửi email hoặc gọi HTTP. Những thao tác đó là I/O và thường thuộc application/infrastructure. Domain có thể trả về domain event hoặc kết quả để application xử lý sau khi lưu.
+Do not let entities directly call repositories, send emails, or make HTTP calls. Those operations are I/O and typically belong in application/infrastructure. The domain can return domain events or outcomes for the application layer to process after saving.
 
-## 5. Khi mô hình dữ liệu đơn giản là lựa chọn đúng
+## 5. When a Simple Data Model Is the Right Choice
 
-Mô hình đơn giản có chủ đích thường phù hợp khi:
+An intentionally simple model is usually appropriate when:
 
-- Dữ liệu chủ yếu được tạo, đọc, cập nhật và xóa.
-- Quy tắc nghiệp vụ ít, rõ và không thay đổi thường xuyên.
-- Không có nhiều trạng thái hoặc chuyển đổi phức tạp.
-- Các thao tác không cần phối hợp nhiều đối tượng để giữ bất biến.
-- Một application service ngắn có thể diễn đạt đầy đủ ca sử dụng.
-- Mô hình API, mô hình lưu trữ và khái niệm nội bộ có vòng đời gần giống nhau.
-- Chi phí thêm abstraction, mapper và lớp domain lớn hơn lợi ích nhận được.
+- Data is primarily created, read, updated, and deleted.
+- Business rules are few, straightforward, and rarely change.
+- There are few states or complex transitions.
+- Operations do not require coordinating multiple objects to uphold invariants.
+- A short application service can fully express the use case.
+- The API model, persistence model, and internal concepts share nearly identical lifecycles.
+- The cost of adding abstractions, mappers, and domain classes outweighs the benefits gained.
 
-Ví dụ quản lý danh sách tỉnh/thành, danh mục màu sắc hoặc cấu hình hiển thị có thể không cần aggregate phức tạp. Một service với các thao tác CRUD, validation và repository là đủ rõ ràng.
+For instance, managing a list of provinces/cities, color catalogs, or display settings may not need complex aggregates. A service with CRUD operations, validation, and a repository is clear enough.
 
-Cũng có thể giữ entity JPA đơn giản nếu dữ liệu không mang nhiều hành vi. Ràng buộc database vẫn cần thiết để bảo vệ tính duy nhất, khóa ngoại và tính toàn vẹn dữ liệu. Validation ở application vẫn cần kiểm tra quyền và điều kiện của ca sử dụng. “Đơn giản” không có nghĩa là bỏ qua kiểm tra.
+Simple JPA entities can also be kept if the data carries little behavior. Database constraints are still needed to protect uniqueness, foreign keys, and data integrity. Application-level validation is still needed to check permissions and use case preconditions. "Simple" does not mean skipping checks.
 
-## 6. Khi nào nên tăng hành vi cho mô hình miền?
+## 6. When Should You Enrich the Domain Model with Behavior?
 
-Việc chuyển từ mô hình đơn giản sang mô hình có hành vi thường đáng giá khi xuất hiện một hoặc nhiều dấu hiệu:
+Moving from a simple model to a behavioral model is usually worthwhile when one or more of these signs appear:
 
-- Nhiều quy tắc phải luôn đúng với cùng một đối tượng.
-- Có nhiều trạng thái và các chuyển đổi trạng thái bị ràng buộc.
-- Quy tắc tính toán hoặc chính sách được dùng bởi nhiều ca sử dụng.
-- Các luồng API, tác vụ nền và message consumer cần cùng một hành vi.
-- Một service bắt đầu chứa nhiều nhánh nghiệp vụ và thao tác sửa trực tiếp trường của entity.
-- Bug thường xuất hiện do một đường gọi quên kiểm tra hoặc áp dụng quy tắc.
-- Nhóm cần kiểm thử nghiệp vụ độc lập với framework và database.
-- Các khái niệm miền có ngôn ngữ và ý nghĩa ổn định cần được thể hiện bằng kiểu dữ liệu rõ ràng.
+- Multiple rules must always hold true for the same object.
+- There are multiple states with constrained state transitions.
+- Calculation rules or policies are reused across multiple use cases.
+- API flows, background jobs, and message consumers require the exact same behavior.
+- A service begins accumulating business branches and direct mutations of entity fields.
+- Bugs frequently occur because one call path forgot to check or apply a rule.
+- The team needs to test business logic independently of frameworks and databases.
+- Domain concepts with stable language and meaning need to be expressed using clear data types.
 
-Không nhất thiết phải tái cấu trúc toàn bộ module. Có thể bắt đầu bằng một bất biến đang bị lặp, chuyển nó vào một phương thức domain, thêm test, rồi tiếp tục khi có bằng chứng về lợi ích.
+There is no need to restructure the entire module at once. You can start with one duplicated invariant, move it into a domain method, add tests, and continue when there is evidence of benefit.
 
-## 7. DDD không phải tiêu chí duy nhất để đánh giá
+## 7. DDD Is Not the Only Criterion for Evaluation
 
-Domain-Driven Design cung cấp các kỹ thuật hữu ích như entity, value object, aggregate, domain service, repository và ubiquitous language. Những kỹ thuật này có thể hỗ trợ miền phức tạp, nhưng không phải mọi ứng dụng đều cần áp dụng đầy đủ.
+Domain-Driven Design provides useful techniques such as entities, value objects, aggregates, domain services, repositories, and ubiquitous language. These techniques can support complex domains, but not every application needs full adoption.
 
-Có thể chọn mức độ phù hợp:
+An appropriate level can be chosen:
 
-| Độ phức tạp | Thiết kế có thể phù hợp |
+| Complexity | Potentially Suitable Design |
 |---|---|
-| CRUD đơn giản | DTO/entity và application service ngắn |
-| Có một số quy tắc dùng chung | Đối tượng domain nhỏ hoặc policy thuần Java |
-| Nhiều bất biến và trạng thái | Entity/aggregate có hành vi rõ, value object |
-| Quy tắc phối hợp nhiều khái niệm | Domain service hoặc policy có tên rõ |
-| Nhiều miền nghiệp vụ và nhóm độc lập | Cân nhắc bounded context và ranh giới module |
+| Simple CRUD | DTOs/entities and short application services |
+| A few shared rules | Small domain objects or plain Java policies |
+| Many invariants and states | Entities/aggregates with clear behavior, value objects |
+| Rules coordinating multiple concepts | Clearly named domain services or policies |
+| Multiple business domains and independent teams | Consider bounded contexts and module boundaries |
 
-Không nên tạo aggregate cho mọi bảng, repository cho mọi entity hoặc interface cho mọi service chỉ để mô phỏng một kiến trúc lý tưởng. Ngược lại, không nên dùng lý do “ứng dụng CRUD” để bỏ qua một quy tắc quan trọng đã bắt đầu xuất hiện.
+Do not create aggregates for every table, repositories for every entity, or interfaces for every service just to mimic an idealized architecture. Conversely, do not use "it's a CRUD app" as an excuse to ignore an important rule that has started to emerge.
 
-Một thiết kế tốt có thể đơn giản ở phần lớn hệ thống và có mô hình domain giàu hành vi ở một số khu vực nghiệp vụ phức tạp. Không cần mọi package có cùng mức độ trừu tượng.
+A good design can be simple across most of the system and have a rich behavioral domain model in a few complex business areas. Not every package needs the same level of abstraction.
 
-## 8. Những sai lầm khi tái cấu trúc mô hình miền
+## 8. Mistakes When Refactoring a Domain Model
 
-### 8.1. Chuyển toàn bộ code từ service vào entity
+### 8.1. Moving All Code from Services into Entities
 
-Một entity khổng lồ biết cách truy cập database, gửi email, gọi dịch vụ ngoài và điều phối toàn bộ quy trình sẽ khó kiểm thử và khó thay đổi. Chỉ chuyển các quy tắc và hành vi thuộc khái niệm domain vào mô hình. Application vẫn điều phối; adapter vẫn xử lý I/O.
+A giant entity that knows how to access the database, send emails, call external services, and orchestrate the entire workflow will be hard to test and hard to change. Move only rules and behaviors belonging to the domain concept into the model. Application still orchestrates; adapters still handle I/O.
 
-### 8.2. Tạo phương thức chỉ để bọc setter
+### 8.2. Creating Methods Just to Wrap Setters
 
-Một phương thức như `changeName(String name)` chỉ gọi `this.name = name` mà không bảo vệ quy tắc hoặc thể hiện ý nghĩa có thể không mang lại nhiều giá trị. Phương thức nên diễn đạt hành vi hoặc bảo vệ một điều kiện có ý nghĩa.
+A method like `changeName(String name)` that only calls `this.name = name` without protecting any rule or expressing business meaning may offer little value. Methods should express behavior or enforce a meaningful condition.
 
-### 8.3. Giữ service khổng lồ nhưng đổi tên thành domain service
+### 8.3. Keeping a Giant Service and Renaming It to a Domain Service
 
-Đổi tên class không làm thay đổi trách nhiệm. Nếu lớp vẫn điều phối HTTP, transaction, repository, gửi email và quy tắc, cần phân tách theo trách nhiệm thực tế.
+Renaming a class does not change its responsibility. If the class still coordinates HTTP, transactions, repositories, emails, and rules, it needs to be split according to actual responsibilities.
 
-### 8.4. Tạo abstraction trước khi có nhu cầu
+### 8.4. Creating Abstractions Before They Are Needed
 
-Thêm interface và nhiều implementation dự phòng làm tăng chi phí đọc và điều hướng. Hãy tạo abstraction khi có ranh giới thay thế, kiểm thử hoặc phụ thuộc cần bảo vệ.
+Adding interfaces and multiple speculative implementations increases reading and navigation overhead. Create abstractions when there is a substitution boundary, testing need, or dependency to protect.
 
-### 8.5. Dùng entity JPA làm nơi chứa mọi quyết định chỉ vì nó đã có dữ liệu
+### 8.5. Using a JPA Entity to Hold Every Decision Just Because It Already Has the Data
 
-Entity ORM có thể là một lựa chọn thực dụng, nhưng cần chú ý lifecycle, lazy loading và việc framework có thể tạo object ở trạng thái chưa đầy đủ. Nếu constructor hoặc factory không bảo vệ được bất biến, cần thiết kế cách tạo và khôi phục trạng thái phù hợp.
+An ORM entity can be a pragmatic choice, but pay attention to lifecycle, lazy loading, and the fact that frameworks may instantiate objects in incomplete states. If constructors or factories cannot protect invariants, design appropriate creation and reconstitution mechanisms.
 
-### 8.6. Để validation ở controller thay cho bảo vệ domain
+### 8.6. Relying on Controller Validation Instead of Domain Protection
 
-Validation HTTP giúp phản hồi đầu vào sai sớm. Nhưng một message consumer hoặc tác vụ nền có thể gọi application mà không đi qua controller. Bất biến nghiệp vụ cần được bảo vệ ở domain hoặc nơi thực thi ca sử dụng để mọi đường gọi đều tuân thủ.
+HTTP validation provides early feedback on malformed input. However, a message consumer or background job can invoke the application without passing through the controller. Business invariants need to be protected in the domain or where the use case executes so all call paths comply.
 
-## 9. Kiểm thử để xác nhận mô hình có trách nhiệm phù hợp
+## 9. Testing to Confirm the Model Has Appropriate Responsibilities
 
-Khi quy tắc nằm trong domain, có thể kiểm thử trực tiếp hành vi:
+When rules reside in the domain, behavior can be tested directly:
 
 ```java
 class OrderConfirmationTest {
@@ -336,53 +336,52 @@ class OrderConfirmationTest {
 }
 ```
 
-Test này không cần Spring hoặc database. Nó bảo vệ một quy tắc chuyển trạng thái. Application service vẫn cần test riêng để xác minh tải đơn, gọi hành vi và lưu kết quả. Repository cần integration test khi cần kiểm tra mapping hoặc transaction.
+This test does not need Spring or a database. It protects a state transition rule. The application service still needs its own tests to verify loading the order, invoking behavior, and saving the result. The repository needs integration tests when mapping or transactions need verification.
 
-Nếu mô hình đơn giản có chủ đích, kiểm thử có thể tập trung vào application service, validation và repository contract. Không cần tạo unit test cho từng getter/setter nếu không có hành vi cần bảo vệ.
+If the model is intentionally simple, testing can focus on application services, validation, and repository contracts. There is no need to write unit tests for individual getters/setters when there is no behavior to protect.
 
-Hãy đánh giá test theo điều nó chứng minh:
+Evaluate tests by what they prove:
 
-- Unit test domain chứng minh quy tắc ở đối tượng hoạt động đúng với dữ liệu đầu vào.
-- Application test chứng minh các bước điều phối và xử lý lỗi.
-- Repository integration test chứng minh truy vấn, mapping và ràng buộc lưu trữ.
-- Web/contract test chứng minh hợp đồng với caller.
-- E2E test chọn lọc chứng minh luồng quan trọng qua nhiều tầng.
+- Domain unit tests prove that rules on objects work correctly with input data.
+- Application tests prove orchestration steps and error handling.
+- Repository integration tests prove queries, mappings, and storage constraints.
+- Web/contract tests prove the contract with callers.
+- Selective E2E tests prove critical flows across layers.
 
-Không loại bỏ integration test chỉ vì domain đã có unit test. Một mô hình giàu hành vi không thể tự chứng minh transaction hoặc SQL đúng.
+Do not eliminate integration tests just because the domain has unit tests. A behavior-rich model cannot by itself prove that transactions or SQL are correct.
 
-## 10. Quy trình đánh giá và cải thiện từng bước
+## 10. Step-by-Step Evaluation and Improvement Process
 
-Khi review một module, có thể tiến hành theo thứ tự:
+When reviewing a module, you can proceed in this order:
 
-1. **Liệt kê quy tắc thực tế:** tìm các điều kiện, phép tính và chuyển trạng thái đang được thực hiện trong service, controller hoặc repository.
-2. **Tìm nơi quy tắc bị lặp:** xác định các luồng cùng xử lý một khái niệm nhưng có logic khác nhau.
-3. **Xác định bất biến:** hỏi đối tượng nào phải luôn giữ điều kiện nào, kể cả khi được gọi từ API, tác vụ nền hoặc message consumer.
-4. **Chọn trách nhiệm phù hợp:** đưa bất biến vào entity/value object, chính sách liên quan vào domain service, còn điều phối giữ ở application.
-5. **Giữ mô hình đơn giản khi không có quy tắc:** không tạo class hoặc abstraction chỉ để làm cấu trúc đồng đều.
-6. **Thêm test bảo vệ hành vi:** tạo test cho quy tắc trước hoặc cùng lúc với refactor.
-7. **Theo dõi chi phí sau thay đổi:** xem số lớp, mapper, độ phức tạp và khả năng hiểu luồng có thực sự cải thiện không.
+1. **List actual rules:** find conditions, calculations, and state transitions currently executed in services, controllers, or repositories.
+2. **Find duplicated rules:** identify flows handling the same concept with differing logic.
+3. **Identify invariants:** ask which object must always uphold which conditions, even when invoked from APIs, background jobs, or message consumers.
+4. **Choose appropriate responsibilities:** put invariants in entities/value objects, cross-concept policies in domain services, and keep orchestration in application.
+5. **Keep models simple when there are no rules:** do not create classes or abstractions merely for structural uniformity.
+6. **Add tests protecting behavior:** create tests for rules before or alongside refactoring.
+7. **Monitor post-change costs:** see if class count, mappers, complexity, and flow comprehensibility genuinely improved.
 
-Có thể dùng bảng review sau:
+You can use the following review table:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng xem xét |
+| Question | If the Answer Is "Yes" | Direction to Examine |
 |---|---|---|
-| Quy tắc của cùng một khái niệm bị lặp ở nhiều service? | Có nguy cơ lệch hành vi | Đưa về domain/policy dùng chung |
-| Đối tượng có thể bị sửa thành trạng thái không hợp lệ? | Bất biến chưa được bảo vệ | Giới hạn setter, dùng hành vi có kiểm tra |
-| Service chỉ tải, gọi và lưu? | Có thể là application orchestration hợp lý | Giữ service đơn giản |
-| Service chứa nhiều nhánh và phép tính nghiệp vụ? | Có thể đang ôm trách nhiệm domain | Tách hành vi hoặc policy theo khái niệm |
-| Dữ liệu chỉ CRUD, ít quy tắc? | Domain model giàu hành vi có thể dư thừa | Giữ mô hình đơn giản |
-| Một thay đổi framework buộc sửa quy tắc nghiệp vụ? | Phụ thuộc kỹ thuật có thể đã rò rỉ | Cân nhắc adapter và mô hình riêng |
-| Tách mô hình làm tăng mapper nhưng không tạo ranh giới? | Chi phí có thể lớn hơn lợi ích | Cân nhắc dùng chung mô hình |
+| Are rules for the same concept duplicated across services? | Risk of behavioral drift | Move to a shared domain model/policy |
+| Can an object be mutated into an invalid state? | Invariants are unprotected | Restrict setters, use checked behavioral methods |
+| Does the service only load, invoke, and save? | May be reasonable application orchestration | Keep the service simple |
+| Does the service contain many business branches and calculations? | May be taking on domain responsibilities | Extract behaviors or policies by concept |
+| Is the data purely CRUD with few rules? | A behavior-rich domain model may be overkill | Keep the model simple |
+| Does a framework change force editing business rules? | Technical dependencies may have leaked | Consider adapters and separate models |
+| Does splitting models increase mappers without creating a boundary? | Cost may outweigh benefit | Consider sharing a model |
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- Mô hình miền thiếu hành vi thường để quy tắc quan trọng nằm rải rác trong service và cho phép đối tượng đi vào trạng thái không hợp lệ.
-- Mô hình dữ liệu đơn giản không tự động là anemic; CRUD ít quy tắc có thể dùng entity đơn giản và application service ngắn.
-- Đánh giá dựa trên bất biến, chuyển trạng thái, quy tắc dùng chung, rủi ro thay đổi và khả năng kiểm thử, không dựa trên số phương thức hoặc class.
-- Domain nên sở hữu hành vi và quy tắc của khái niệm; application service điều phối; adapter thực hiện I/O.
-- Không chuyển toàn bộ điều phối vào entity hoặc tạo phương thức chỉ để bọc setter.
-- DDD cung cấp công cụ cho miền phức tạp nhưng không bắt buộc cho mọi module.
-- Có thể nâng cấp mô hình từng bước: chọn một quy tắc bị lặp, đưa về đúng nơi và thêm test bảo vệ.
-- Unit test domain không thay thế integration test cho repository, transaction hoặc hợp đồng giữa các tầng.
-- Giữ mức trừu tượng vừa đủ với rủi ro và độ phức tạp thực tế của từng khu vực phần mềm.
-
+- An anemic domain model typically leaves critical rules scattered in services and allows objects to enter invalid states.
+- A simple data model is not automatically anemic; low-rule CRUD can use simple entities and short application services.
+- Evaluate based on invariants, state transitions, shared rules, change risk, and testability—not on method or class counts.
+- Domain should own behavior and concept rules; application services orchestrate; adapters perform I/O.
+- Do not move all orchestration into entities or create methods merely to wrap setters.
+- DDD provides tools for complex domains but is not mandatory for every module.
+- Models can be enriched incrementally: pick one duplicated rule, move it to its rightful place, and add protective tests.
+- Domain unit tests do not replace integration tests for repositories, transactions, or cross-layer contracts.
+- Keep abstraction levels proportional to the actual risk and complexity of each area of software.

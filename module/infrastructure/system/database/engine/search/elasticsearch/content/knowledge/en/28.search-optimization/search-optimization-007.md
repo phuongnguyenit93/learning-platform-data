@@ -1,37 +1,37 @@
-# Index sorting, routing và thu hẹp tập shard cần truy vấn
+# Index Sorting, Routing, and Narrowing Queried Shards
 
-Một truy vấn Elasticsearch thường được điều phối đến nhiều shard của các index đích. Mỗi shard phải nhận request, thực hiện phần việc của mình và gửi kết quả về node điều phối để hợp nhất. Khi một truy vấn chỉ cần dữ liệu của một tenant hoặc một khoảng thời gian nhỏ, việc gửi request đến toàn bộ shard có thể tạo ra chi phí mạng, CPU và bộ nhớ không cần thiết.
+An Elasticsearch search query is typically coordinated across multiple shards of the target indices. Each shard receives the request, performs its share of the work, and sends results back to the coordinating node to merge. When a query only needs data for a single tenant or a small time window, sending the request to every shard creates unnecessary network, CPU, and memory overhead.
 
-Có ba kỹ thuật thường được phối hợp để giảm chi phí này:
+Three techniques are commonly combined to cut this cost:
 
-- **Routing** đưa thao tác ghi và truy vấn đến shard chứa nhóm dữ liệu liên quan.
-- **Index sorting** sắp xếp document trong segment theo thứ tự phù hợp với truy vấn, giúp lấy top kết quả nhanh hơn trong một số trường hợp.
-- **Shard pre-filtering** và lựa chọn index đích giúp Elasticsearch bỏ qua shard mà metadata cho thấy chắc chắn không có kết quả.
+- **Routing** directs writes and queries to the shard holding a related group of documents.
+- **Index sorting** orders documents inside segments according to a query-friendly sort order, enabling faster top-N retrieval in certain cases.
+- **Shard pre-filtering** and targeting specific indices allow Elasticsearch to skip shards whose metadata proves they cannot contain matches.
 
-Ba kỹ thuật giải quyết các phần khác nhau của quá trình tìm kiếm. Routing và pre-filtering có thể giảm số shard được truy vấn; index sorting tối ưu việc tìm và thu thập kết quả bên trong shard đã được chọn. Vì vậy, index sorting không thay thế routing, còn một filter trong Query DSL tự nó không đảm bảo Elasticsearch bỏ qua shard.
+These three techniques address different parts of the search path. Routing and pre-filtering can reduce how many shards are queried; index sorting optimizes finding and collecting results inside each selected shard. Therefore, index sorting does not replace routing, and a filter inside Query DSL alone does not guarantee Elasticsearch skips shards.
 
-## 1. Elasticsearch chọn shard cho một search request như thế nào?
+## 1. How Does Elasticsearch Pick Shards for a Search Request?
 
-Client gửi search request đến một node bất kỳ. Node đó đóng vai trò coordinator, xác định các index hoặc data stream đích, xác định shard cần tham gia, gửi request đến các shard copy phù hợp và hợp nhất kết quả trả về.
+A client sends a search request to any node. That node acts as coordinator, resolves the target indices or data streams, determines which shards must participate, dispatches the request to appropriate shard copies, and merges returned results.
 
-Với một truy vấn không có routing và nhắm đến một index gồm sáu primary shard, Elasticsearch thường phải gửi phần truy vấn đến cả sáu shard logic. Replica giúp hệ thống có thêm shard copy để phân phối tải và duy trì khả năng phục vụ; replica không làm giảm số primary shard logic mà truy vấn phải xét.
+For a query without routing targeting an index with six primary shards, Elasticsearch generally dispatches the query across all six logical shards. Replicas provide additional shard copies to distribute read load and preserve availability; replicas do not reduce the number of logical primary shards the query must inspect.
 
-Có thể hình dung chi phí tìm kiếm qua hai phần:
+Search cost can be split into two parts:
 
-1. **Fan-out:** coordinator phải gửi request đến bao nhiêu shard và nhận bao nhiêu phản hồi.
-2. **Work per shard:** mỗi shard phải đọc bao nhiêu dữ liệu, đánh giá bao nhiêu document và thu thập bao nhiêu kết quả.
+1. **Fan-out:** how many shards the coordinator must query and gather responses from.
+2. **Work per shard:** how much data each shard reads, how many documents it evaluates, and how many results it collects.
 
-Routing và việc thu hẹp index/shard đích tác động chủ yếu đến fan-out. Index sorting tác động chủ yếu đến work per shard khi thứ tự sort của truy vấn phù hợp với thứ tự index.
+Routing and narrowing target indices/shards primarily reduce fan-out. Index sorting primarily reduces work per shard when the query's sort order aligns with the index sort order.
 
-## 2. Custom routing: đưa dữ liệu liên quan về cùng shard
+## 2. Custom Routing: Co-Locating Related Data on the Same Shard
 
-Mặc định, Elasticsearch dùng document ID làm giá trị routing. Giá trị này được băm để chọn một primary shard trong index. Khi ghi document với custom routing, ứng dụng truyền một giá trị như `tenant_id`, `customer_id` hoặc `account_id`; Elasticsearch dùng giá trị đó để chọn shard.
+By default, Elasticsearch uses the document ID as the routing value. That value is hashed to select one primary shard in the index. When indexing documents with custom routing, the application supplies a value such as `tenant_id`, `customer_id`, or `account_id`; Elasticsearch uses that value to select the shard.
 
-Nếu nhiều document của cùng tenant được ghi với cùng routing value, chúng sẽ được đưa về cùng một shard khi index dùng routing thông thường. Khi truy vấn chỉ cần tenant đó, client truyền lại routing value để Elasticsearch chỉ gửi search request đến shard tương ứng.
+When documents for the same tenant are indexed with the same routing value, they land on the same shard under standard routing. When querying only that tenant, the client passes the same routing value so Elasticsearch routes the search request only to that shard.
 
-### 2.1. Khai báo mapping và ghi document
+### 2.1. Declaring the Mapping and Indexing Documents
 
-Ví dụ index đơn hàng có trường `tenant_id`. Mapping yêu cầu routing để một request ghi thiếu routing bị từ chối sớm, tránh vô tình lưu document theo routing mặc định là `_id`.
+For example, consider an orders index with a `tenant_id` field. Setting routing as required rejects write requests missing routing early, preventing accidental indexing under the default `_id` routing.
 
 ```http
 PUT orders-v1
@@ -53,7 +53,7 @@ PUT orders-v1
 }
 ```
 
-Ghi document với routing là `tenant-42`:
+Index a document with routing `tenant-42`:
 
 ```http
 PUT orders-v1/_doc/order-100?routing=tenant-42
@@ -65,7 +65,7 @@ PUT orders-v1/_doc/order-100?routing=tenant-42
 }
 ```
 
-Với Bulk API, routing được đặt trong metadata của từng action:
+With the Bulk API, routing is specified in each action's metadata:
 
 ```http
 POST _bulk
@@ -73,9 +73,9 @@ POST _bulk
 { "tenant_id": "tenant-42", "created_at": "2026-11-28T10:00:00Z", "status": "pending", "total": 80.00 }
 ```
 
-### 2.2. Truy vấn với cùng routing value
+### 2.2. Querying With the Same Routing Value
 
-Khi chỉ đọc đơn hàng của `tenant-42`, truyền cùng routing value vào search request:
+When reading only orders for `tenant-42`, pass the same routing value on the search request:
 
 ```http
 GET orders-v1/_search?routing=tenant-42
@@ -91,21 +91,21 @@ GET orders-v1/_search?routing=tenant-42
 }
 ```
 
-`routing=tenant-42` giúp coordinator xác định shard cần truy vấn. Điều kiện `term` trên `tenant_id` vẫn cần thiết để biểu đạt điều kiện nghiệp vụ và kiểm tra dữ liệu. Routing là cơ chế định tuyến request, không phải cơ chế phân quyền hay bộ lọc bảo mật.
+`routing=tenant-42` lets the coordinator narrow which shard to query. The `term` condition on `tenant_id` is still needed to express the business filter and verify matching data. Routing is a request-routing mechanism, not an authorization or security boundary.
 
-Giá trị routing phải nhất quán giữa lúc ghi và lúc đọc. Nếu ghi bằng `routing=tenant-42` nhưng search bằng một routing value khác, shard được truy vấn có thể không chứa document cần tìm và kết quả sẽ thiếu. Nếu bỏ routing khi search, Elasticsearch có thể phải truy vấn tất cả shard, nhưng query filter vẫn tìm được document đã ghi đúng. Các thao tác Get, Update và Delete theo ID cũng cần truyền đúng routing value nếu document được ghi bằng custom routing.
+Routing values must stay consistent between writes and reads. If a document is written with `routing=tenant-42` but searched with a different routing value, the queried shard may not hold that document and results will be missing. Omitting routing on search forces Elasticsearch to query all shards, though the query filter will still locate properly written documents. Get, Update, and Delete operations by ID also require the matching routing value when documents were indexed with custom routing.
 
-Một search request có thể nhận nhiều routing value, phân tách bằng dấu phẩy:
+A search request can accept multiple comma-separated routing values:
 
 ```http
 GET orders-v1/_search?routing=tenant-42,tenant-43
 ```
 
-Mỗi routing value có thể ánh xạ đến một shard khác nhau. Khi số routing value tăng, số shard được chọn cũng có thể tăng; truyền danh sách tất cả tenant vào request thường làm mất lợi ích của việc thu hẹp fan-out.
+Each routing value can hash to a different shard. As the list of routing values grows, the number of selected shards grows too; passing all tenants in a single request usually defeats fan-out reduction.
 
-### 2.3. Routing qua alias
+### 2.3. Routing via Aliases
 
-Alias có thể lưu routing mặc định cho thao tác ghi và tìm kiếm. Cách này hữu ích khi một ứng dụng hoặc một thành phần chỉ làm việc với một tenant cụ thể:
+Aliases can store default routing for writes and searches. This is handy when an application or component works exclusively with one specific tenant:
 
 ```http
 POST _aliases
@@ -123,7 +123,7 @@ POST _aliases
 }
 ```
 
-Ứng dụng có thể truy vấn alias mà không phải lặp lại routing trong mọi request:
+The application can query the alias without repeating the routing parameter on every request:
 
 ```http
 GET tenant-42-orders/_search
@@ -136,15 +136,15 @@ GET tenant-42-orders/_search
 }
 ```
 
-`index_routing` áp dụng cho thao tác ghi qua alias; `search_routing` áp dụng cho thao tác tìm kiếm qua alias. Nếu alias trỏ đến nhiều index, cần bảo đảm routing convention tương thích trên tất cả index đó. Alias filter có thể giới hạn document phù hợp nhưng không nên được xem là thay thế cho search routing khi mục tiêu là giảm số shard được gọi.
+`index_routing` applies to writes through the alias; `search_routing` applies to searches through the alias. If an alias points to multiple indices, ensure routing conventions are compatible across all of them. Alias filters can restrict matching documents, but should not be treated as a substitute for `search_routing` when the goal is reducing queried shards.
 
-## 3. Partitioned routing cho tenant lớn
+## 3. Partitioned Routing for Large Tenants
 
-Routing thông thường đưa tất cả document có cùng routing value về một shard trong mỗi index. Cách này rất hiệu quả khi tenant có kích thước và lưu lượng tương đối đồng đều. Tuy nhiên, một tenant rất lớn hoặc có tốc độ ghi cao có thể biến shard đó thành hot shard, trong khi các shard khác vẫn còn dư tài nguyên.
+Standard routing sends every document sharing a routing value to a single shard in each index. This works great when tenants have roughly uniform sizes and traffic. However, a very large or write-heavy tenant can turn that shard into a hot shard while other shards sit with spare capacity.
 
-Elasticsearch hỗ trợ `index.routing_partition_size` để phân tán document có cùng routing value trên một nhóm shard giới hạn. Khi partition size lớn hơn một, routing value xác định partition shard; document ID tiếp tục được dùng để chọn shard bên trong partition. Vì vậy, document của một tenant có thể nằm trên một vài shard thay vì chỉ một shard.
+Elasticsearch supports `index.routing_partition_size` to spread documents sharing one routing value across a bounded subset of shards. When partition size exceeds one, the routing value selects a shard partition; the document ID then selects a shard within that partition. Thus, one tenant's documents span a few shards instead of just one.
 
-Ví dụ tạo index có tám primary shard và partition size bằng hai:
+Example creating an index with eight primary shards and a partition size of two:
 
 ```http
 PUT orders-partitioned-v1
@@ -166,7 +166,7 @@ PUT orders-partitioned-v1
 }
 ```
 
-Khi ghi, ứng dụng vẫn truyền routing theo tenant:
+When writing, the application still passes the tenant routing value:
 
 ```http
 PUT orders-partitioned-v1/_doc/order-200?routing=tenant-42
@@ -177,19 +177,19 @@ PUT orders-partitioned-v1/_doc/order-200?routing=tenant-42
 }
 ```
 
-Khi search với `routing=tenant-42`, Elasticsearch truy vấn các shard thuộc partition của tenant đó. Số shard được truy vấn lớn hơn routing thông thường nhưng vẫn có thể nhỏ hơn nhiều so với toàn bộ tám shard.
+When searching with `routing=tenant-42`, Elasticsearch queries the shards belonging to that tenant's partition. More shards are queried than with single-shard routing, yet still far fewer than all eight shards.
 
-Partition size là quyết định thiết kế index và cần được đặt khi tạo index. Giá trị phải nhỏ hơn số primary shard. Tăng partition size có thể phân tán tải ghi của tenant lớn tốt hơn, nhưng cũng làm tăng số shard phải truy vấn cho mỗi request của tenant đó. Hãy chọn giá trị dựa trên phân bố kích thước tenant, tốc độ ghi và tỷ lệ truy vấn; không tăng partition size chỉ vì một shard có lúc sử dụng CPU cao.
+Partition size is an index-design choice that must be set at index creation. Its value must be less than `number_of_shards`. Raising partition size spreads a large tenant's write load better, while increasing the shards queried per request for that tenant. Choose the value based on tenant size skew, write throughput, and query rates; do not raise partition size merely because one shard occasionally spikes CPU.
 
-## 4. Index sorting: sắp xếp document để lấy top kết quả hiệu quả hơn
+## 4. Index Sorting: Ordering Documents for Faster Top-N Retrieval
 
-Elasticsearch lưu document trong Lucene segment. Index sorting cho phép cấu hình thứ tự sắp xếp document khi segment được tạo và duy trì thứ tự đó qua quá trình merge. Ví dụ, một index log có thể được sắp xếp theo `@timestamp` giảm dần để phục vụ truy vấn lấy các log mới nhất.
+Elasticsearch stores documents in Lucene segments. Index sorting configures the sort order of documents when segments are created and maintains that order across merges. For example, a logs index can be sorted by `@timestamp` descending to serve queries fetching the newest logs.
 
-Index sorting là cấu hình ở cấp index và phải được thiết lập khi tạo index. Không thể bật hoặc thay đổi thứ tự index sort cho một index đã tồn tại bằng cách cập nhật setting thông thường. Khi cần đổi cách sắp xếp, hãy tạo index mới với setting phù hợp rồi chuyển dữ liệu theo quy trình reindex hoặc rollover của hệ thống.
+Index sorting is an index-level setting configured at index creation. You cannot enable or change index sort order on an existing index via normal settings updates. To change the sort order, create a new index with the desired settings and migrate data via reindex or rollover.
 
-### 4.1. Cấu hình index sort
+### 4.1. Configuring Index Sort
 
-Ví dụ index đơn hàng được sắp xếp theo thời gian tạo giảm dần:
+Example orders index sorted by creation time descending:
 
 ```http
 PUT orders-sorted-v1
@@ -214,9 +214,9 @@ PUT orders-sorted-v1
 }
 ```
 
-Các field dùng để index sort cần có kiểu dữ liệu hỗ trợ sắp xếp và có doc values. Những kiểu thường dùng gồm `keyword`, kiểu số, `date` và `boolean`. Field `text` được phân tích thành token không phù hợp để dùng trực tiếp; nếu cần sort theo nội dung chuỗi, hãy dùng một field `keyword` riêng hoặc multi-field. Nested field không được hỗ trợ làm index sort field.
+Fields used for index sorting must support sorting and have doc values. Common types include `keyword`, numeric types, `date`, and `boolean`. Analyzed `text` fields are unsuitable directly; if sorting by string content is required, use a separate `keyword` field or multi-field. Nested fields are not supported as index sort fields.
 
-Có thể cấu hình nhiều field và thứ tự tăng/giảm cho từng field:
+You can specify multiple fields and ascending/descending orders per field:
 
 ```json
 {
@@ -227,11 +227,11 @@ Có thể cấu hình nhiều field và thứ tự tăng/giảm cho từng field
 }
 ```
 
-Thứ tự field có ý nghĩa. Với ví dụ trên, `tenant_id` là tiêu chí sắp xếp chính; `created_at` chỉ phân thứ tự tiếp theo trong cùng tenant. Khi field có nhiều giá trị, có thể cấu hình `index.sort.mode` với `min` hoặc `max` để xác định giá trị dùng khi sắp xếp. Cần giữ cho cách xử lý field nhiều giá trị nhất quán với sort của truy vấn.
+Field order matters. In this example, `tenant_id` is the primary sort key; `created_at` orders documents within each tenant. For multi-valued fields, `index.sort.mode` can be set to `min` or `max` to pick the value used during sorting. Keep multi-valued sort handling consistent with query sorts.
 
-### 4.2. Để query sort khớp với index sort
+### 4.2. Matching Query Sort With Index Sort
 
-Index sorting có thể giúp Elasticsearch kết thúc sớm việc thu thập top document trong từng segment khi sort của truy vấn khớp với thứ tự index sort. Ví dụ, với index sort `created_at desc`, truy vấn lấy hai mươi đơn hàng mới nhất nên dùng cùng thứ tự:
+Index sorting allows Elasticsearch to terminate early when collecting top documents inside each segment if the query's sort matches the index sort order. For example, with index sort `created_at desc`, a query fetching the 20 newest orders should use the same order:
 
 ```http
 GET orders-sorted-v1/_search
@@ -249,23 +249,23 @@ GET orders-sorted-v1/_search
 }
 ```
 
-`track_total_hits: false` cho phép bỏ qua việc tính tổng số hit chính xác. Nếu ứng dụng yêu cầu tổng hit chính xác, Elasticsearch có thể phải tiếp tục đánh giá document phù hợp thay vì chỉ dừng sau khi đã thu thập đủ top kết quả. Do đó, khả năng early termination phụ thuộc cả vào thứ tự sort và yêu cầu đếm hit.
+`track_total_hits: false` skips computing exact total hits. If the application requests exact total hits, Elasticsearch may need to continue evaluating matching documents rather than stopping once top results are collected. Therefore, early termination depends on both sort alignment and hit-counting requirements.
 
-Index sort không tạo ra một thứ tự toàn cục cho toàn index. Document được sắp xếp trong từng segment; search vẫn phải kết hợp kết quả từ các segment và shard tham gia. Nếu sort của truy vấn khác thứ tự index sort, Elasticsearch vẫn trả kết quả đúng theo sort được yêu cầu nhưng có thể không tận dụng được lợi ích early termination.
+Index sort does not create a global order across the entire index. Documents are sorted within each segment; searches still combine results across segments and participating shards. If a query's sort differs from the index sort, Elasticsearch still returns properly sorted results without leveraging early termination.
 
-### 4.3. Chi phí của index sorting
+### 4.3. Cost of Index Sorting
 
-Sắp xếp document làm tăng công việc trong quá trình indexing, tạo segment và merge. Điều này có thể làm giảm tốc độ ingest hoặc tăng áp lực merge, đặc biệt khi index nhận lưu lượng ghi lớn. Index sort thường phù hợp với workload đọc nhiều, truy vấn top N lặp lại theo một vài thứ tự ổn định.
+Sorting documents adds work during indexing, segment creation, and merges. This can reduce ingest throughput or increase merge pressure, especially on write-heavy indices. Index sorting typically fits read-heavy workloads running repeated top-N queries with a few stable sort orders.
 
-Không nên cấu hình index sort theo mọi field mà ứng dụng có thể sort. Hãy bắt đầu từ truy vấn quan trọng nhất, xác định thứ tự sort thực tế, rồi đo cả thời gian search lẫn tốc độ indexing trước và sau thay đổi.
+Do not configure index sorting for every field an application might ever sort on. Start from your most critical queries, determine their real sort order, and measure both search latency and indexing speed before and after the change.
 
-## 5. Thu hẹp tập index và shard được truy vấn
+## 5. Narrowing Target Indices and Queried Shards
 
-Routing là một cách chọn shard có chủ đích. Ngoài ra, có thể giảm fan-out bằng cách giới hạn index đích và để Elasticsearch loại shard không thể có kết quả.
+Routing is one deliberate way to select shards. In addition, you can reduce fan-out by restricting target indices and letting Elasticsearch prune shards that cannot match.
 
-### 5.1. Chọn index hoặc data stream phù hợp
+### 5.1. Targeting Appropriate Indices or Data Streams
 
-Nếu dữ liệu được chia theo thời gian, hãy nhắm đến data stream, alias hoặc nhóm index có phạm vi thời gian cần thiết. Ví dụ, truy vấn dữ liệu ngày 28/11 không nên vô tình nhắm đến toàn bộ index log của nhiều năm.
+If data is partitioned by time, target the data stream, alias, or subset of indices covering the required time span. For instance, querying November 28 data should not accidentally hit years of historical log indices.
 
 ```http
 GET logs-2026.11.28,logs-2026.11.29/_search
@@ -281,15 +281,15 @@ GET logs-2026.11.28,logs-2026.11.29/_search
 }
 ```
 
-Tên index trong ví dụ chỉ là minh họa. Trong hệ thống thực tế, nên dùng data stream hoặc alias ổn định để ứng dụng không phải tự quản lý danh sách index vật lý sau mỗi lần rollover.
+The index names above are illustrative. In real systems, use data streams or stable aliases so the application does not manage physical index lists manually across rollovers.
 
-### 5.2. Shard pre-filtering và `can_match`
+### 5.2. Shard Pre-Filtering and `can_match`
 
-Khi request nhắm đến nhiều shard, Elasticsearch có thể chạy một bước pre-filter trước pha query chính. Ở bước này, shard kiểm tra liệu query có khả năng khớp dữ liệu dựa trên metadata mà shard nắm giữ hay không. Nếu shard xác định chắc chắn không thể có kết quả, coordinator có thể bỏ qua shard đó trong pha query chính.
+When a request targets many shards, Elasticsearch can run a pre-filter step before the main query phase. During this step, shards check whether the query can possibly match based on shard metadata. If a shard proves it cannot have matches, the coordinator skips that shard during the main query phase.
 
-Ví dụ thường gặp là query range trên field thời gian đối với các index hoặc shard có phạm vi dữ liệu khác nhau. Nếu khoảng thời gian truy vấn không giao với phạm vi dữ liệu của một shard, shard đó có thể bị loại khỏi request chính.
+A classic example is a time-range `range` query across indices or shards with disjoint date spans. If the query's time window does not intersect a shard's data bounds, that shard can be skipped from the main request.
 
-Tham số `pre_filter_shard_size` điều khiển ngưỡng số shard để kích hoạt bước pre-filter. Ví dụ:
+The `pre_filter_shard_size` parameter controls the shard-count threshold triggering pre-filtering. Example:
 
 ```http
 GET logs-*/_search?pre_filter_shard_size=64
@@ -305,36 +305,36 @@ GET logs-*/_search?pre_filter_shard_size=64
 }
 ```
 
-Pre-filtering không đảm bảo loại được shard trong mọi query. Khả năng bỏ qua phụ thuộc vào query và metadata có sẵn. Hãy giữ điều kiện thời gian rõ ràng, chọn phạm vi index hợp lý và chỉ thay đổi ngưỡng pre-filter sau khi quan sát workload thực tế.
+Pre-filtering is not guaranteed to prune shards for every query. Pruning ability depends on the query and available metadata. Keep time conditions explicit, select sensible index scopes, and adjust the pre-filter threshold only after observing real workloads.
 
-### 5.3. Phân biệt shard pruning với các tham số khác
+### 5.3. Distinguishing Shard Pruning From Other Parameters
 
-Một số tham số có thể thay đổi cách search được thực thi nhưng không trực tiếp thu hẹp tập shard logic:
+Several parameters alter search execution without directly reducing the logical shard set:
 
-| Cơ chế | Tác động chính | Có tự giảm số shard cần query không? |
+| Mechanism | Primary Effect | Automatically Reduces Queried Shards? |
 | --- | --- | --- |
-| `routing` | Chọn shard theo routing value | Có |
-| `search_routing` của alias | Áp dụng routing mặc định cho search qua alias | Có |
-| Giới hạn index/data stream đích | Giảm số index và shard nằm trong phạm vi request | Có |
-| `can_match` pre-filter | Bỏ qua shard được xác định chắc chắn không thể khớp | Có, khi đủ điều kiện |
-| Query `term` hoặc `range` trong filter | Giảm document phù hợp bên trong shard | Không đảm bảo |
-| `preference` | Ảnh hưởng việc chọn shard copy/replica phục vụ request | Không |
-| `size` | Giới hạn số hit trả về client | Không |
-| `terminate_after` | Giới hạn số document được thu thập trên mỗi shard | Không |
+| `routing` | Selects shards by routing value | Yes |
+| Alias `search_routing` | Applies default routing for searches via alias | Yes |
+| Restricting target indices/data streams | Reduces indices and shards in request scope | Yes |
+| `can_match` pre-filter | Skips shards proven unable to match | Yes, when eligible |
+| `term` or `range` query filter | Reduces matching docs within a shard | Not guaranteed |
+| `preference` | Influences which shard copy/replica serves the request | No |
+| `size` | Caps hits returned to the client | No |
+| `terminate_after` | Caps documents collected per shard | No |
 
-Phân biệt các cơ chế này giúp tránh tối ưu nhầm chỗ. Ví dụ, giảm `size` từ 100 xuống 10 không làm coordinator bớt gửi request đến shard. Thêm `term` filter có thể giảm lượng document cần đánh giá, nhưng nếu không có routing hoặc điều kiện pre-filter phù hợp thì toàn bộ shard trong phạm vi index vẫn có thể được gọi.
+Distinguishing these prevents optimizing in the wrong place. For example, shrinking `size` from 100 to 10 does not stop the coordinator from dispatching requests to shards. Adding a `term` filter reduces documents evaluated per shard, but without routing or eligible pre-filtering, all shards in the index scope may still be called.
 
-## 6. Kết hợp routing và index sorting trong một luồng truy vấn
+## 6. Combining Routing and Index Sorting in One Query Flow
 
-Giả sử hệ thống quản lý đơn hàng có nhiều tenant. Phần lớn truy vấn lấy các đơn mới nhất của một tenant, trong khi một số tenant lớn tạo ra lượng ghi cao. Có thể thiết kế như sau:
+Suppose an order management system serves many tenants. Most queries fetch recent orders for a single tenant, while a few large tenants produce heavy write traffic. You can design it as follows:
 
-1. Dùng `tenant_id` làm custom routing để truy vấn tenant không phải fan-out đến mọi shard.
-2. Dùng partitioned routing nếu một tenant đơn lẻ tạo ra hot shard; chọn partition size dựa trên số shard và lưu lượng thực tế.
-3. Sắp xếp index theo `created_at desc` nếu truy vấn top đơn hàng mới nhất chiếm tỷ trọng lớn.
-4. Giữ điều kiện `tenant_id` trong filter để biểu đạt phạm vi dữ liệu của nghiệp vụ.
-5. Với dữ liệu lưu theo thời gian, giới hạn index hoặc data stream theo khoảng thời gian và tận dụng pre-filter khi metadata cho phép.
+1. Use `tenant_id` as custom routing so single-tenant queries avoid fanning out to every shard.
+2. Use partitioned routing if a single large tenant creates a hot shard; choose partition size based on shard count and traffic.
+3. Sort the index by `created_at desc` if newest-orders top-N queries dominate.
+4. Keep the `tenant_id` condition in `filter` to enforce business data scoping.
+5. For time-based data, narrow indices or data streams by time range and leverage pre-filtering when metadata allows.
 
-Một request kết hợp routing và index sort có thể trông như sau:
+A request combining routing and index sort might look like:
 
 ```http
 GET orders-sorted-v1/_search?routing=tenant-42
@@ -361,62 +361,62 @@ GET orders-sorted-v1/_search?routing=tenant-42
 }
 ```
 
-Trong request này, routing thu hẹp shard được gọi; filter xác định tenant, khoảng thời gian và trạng thái cần lấy; sort khớp với index sort để hỗ trợ thu thập top kết quả. Mỗi phần có vai trò riêng, và hiệu quả cuối cùng phụ thuộc vào phân bố dữ liệu cũng như tỷ lệ truy vấn thực tế.
+In this request, routing narrows which shards are queried; filters select the tenant, time range, and status; and the sort matches the index sort to support early top-hit collection. Each part plays a distinct role, and overall effectiveness depends on data distribution and real query ratios.
 
-## 7. Các lỗi thiết kế thường gặp
+## 7. Common Design Mistakes
 
-### Dùng một routing value cho gần như toàn bộ dữ liệu
+### Sending Almost All Data Through One Routing Value
 
-Nếu tất cả document đều dùng cùng một routing value, phần lớn dữ liệu sẽ dồn vào một shard. Shard đó có thể trở thành điểm nóng về indexing, search và merge. Chọn routing key có khả năng phân tán workload; với dữ liệu multi-tenant, cần xem xét cả số lượng tenant và chênh lệch kích thước giữa các tenant.
+If every document shares the same routing value, most data piles onto a single shard. That shard becomes a hotspot for indexing, search, and merges. Pick a routing key that distributes workload well; in multi-tenant systems, evaluate both tenant count and tenant size skew.
 
-### Không truyền routing nhất quán
+### Inconsistent Routing Across Paths
 
-Một đường ghi dùng `tenant_id`, trong khi đường ghi khác bỏ routing hoặc dùng một biểu thức khác có thể làm dữ liệu cùng tenant nằm trên nhiều shard. Khi search theo một routing value, các document bị ghi sai routing sẽ không xuất hiện. Hãy chuẩn hóa routing tại lớp truy cập dữ liệu và kiểm tra cả Bulk API, retry, reindex cũng như các tác vụ cập nhật/xóa.
+One write path using `tenant_id` while another omits routing or uses a different expression scatters a tenant's documents across shards. Searching with one routing value will then miss misrouted documents. Standardize routing in the data access layer and audit Bulk API calls, retries, reindexing, and updates/deletes.
 
-### Dùng routing làm ranh giới bảo mật
+### Using Routing as a Security Boundary
 
-Routing chỉ chọn shard. Người dùng có thể gửi request với routing value khác nếu API cho phép họ tự chỉ định tham số đó. Backend phải xác thực tenant từ danh tính đã được kiểm tra, tự gắn routing và vẫn áp dụng điều kiện phân quyền tương ứng trong query.
+Routing only selects shards. Users could supply a different routing value if an API lets them control that parameter. The backend must resolve the authenticated tenant from verified identity, attach routing server-side, and still apply tenant authorization filters in the query.
 
-### Chọn partition size quá lớn
+### Choosing Too Large a Partition Size
 
-Partition size lớn giúp một tenant phân tán tải trên nhiều shard nhưng làm tăng số shard phải tham gia vào mỗi truy vấn tenant đó. Chọn partition size bằng cách cân bằng giữa hot shard và fan-out, sau đó đo lại p95/p99 latency và tốc độ ingest.
+A large partition size spreads one tenant's load across more shards, but increases how many shards participate in every query for that tenant. Pick partition size by balancing hot-shard risk against fan-out, then measure p95/p99 latency and ingest throughput.
 
-### Mong đợi index sorting giảm số shard
+### Expecting Index Sorting to Reduce Shard Count
 
-Index sorting không chọn shard. Nếu request vẫn nhắm đến hàng trăm shard, mỗi shard vẫn phải nhận và xử lý phần việc của nó. Hãy xử lý fan-out bằng index target, routing hoặc pre-filter; dùng index sorting để tối ưu công việc trên shard được chọn.
+Index sorting does not select shards. If a request still targets hundreds of shards, every shard still receives and processes its share of work. Address fan-out via target indices, routing, or pre-filtering; use index sorting to optimize work inside each selected shard.
 
-### Bật index sorting mà không đo chi phí ghi
+### Enabling Index Sorting Without Measuring Write Cost
 
-Index sorting có thể cải thiện top-N search nhưng làm tăng công việc khi tạo và merge segment. Nếu workload ingest là ưu tiên chính hoặc các query dùng nhiều kiểu sort khác nhau, lợi ích có thể không bù được chi phí. Đo cả search latency, indexing throughput và merge activity.
+Index sorting can speed up top-N searches, but increases segment creation and merge work. If ingest throughput is the primary priority or queries sort in many varied ways, the gains may not outweigh the cost. Measure search latency, indexing throughput, and merge activity together.
 
-## 8. Quy trình đánh giá trong môi trường thực tế
+## 8. Evaluation Workflow in Real Environments
 
-Trước khi thay đổi index hoặc routing strategy, hãy lấy baseline từ workload đại diện: tỷ lệ truy vấn theo tenant, số shard trung bình mỗi request chạm tới, kích thước tenant lớn nhất, tốc độ ghi, p50/p95/p99 search latency và indexing throughput.
+Before changing index or routing strategies, establish a baseline on a representative workload: query share per tenant, average shards touched per request, largest tenant size, write rate, p50/p95/p99 search latency, and indexing throughput.
 
-Sau khi thay đổi, kiểm tra các điểm sau:
+After making changes, verify:
 
-- **Tính đúng:** so sánh kết quả truy vấn có routing với truy vấn đầy đủ trên cùng tập dữ liệu; kiểm tra các trường hợp tenant lớn, nhiều routing value và thao tác Get/Update/Delete.
-- **Phân bố shard:** quan sát document count, indexing rate và tải search theo shard để phát hiện hot shard hoặc phân bố mất cân bằng.
-- **Fan-out:** xác nhận request theo tenant thực sự chỉ chạm vào shard dự kiến; kiểm tra số index/shard đích của truy vấn theo thời gian.
-- **Lợi ích index sort:** dùng cùng query, dữ liệu và tải để so sánh latency trước/sau; giữ nguyên yêu cầu `track_total_hits` trong các lần so sánh.
-- **Chi phí ingest:** theo dõi tốc độ bulk indexing, segment creation và merge sau khi bật index sorting.
-- **Độ ổn định:** chạy thử với tải đồng thời và phân bố tenant gần với production, không chỉ với một tenant nhỏ trong môi trường phát triển.
+- **Correctness:** compare routed query results against full-index queries on the same dataset; test large tenants, multi-routing values, and Get/Update/Delete paths.
+- **Shard balance:** inspect document counts, indexing rates, and search load per shard to spot hot shards or skew.
+- **Fan-out:** confirm single-tenant requests actually hit only expected shards; track queried index/shard counts over time.
+- **Index sort gain:** compare latency before and after using identical queries, data, and load; keep `track_total_hits` unchanged across comparisons.
+- **Ingest cost:** monitor bulk indexing rates, segment creation, and merge activity after enabling index sorting.
+- **Stability:** test with production-like concurrency and tenant skew rather than a single small tenant in dev.
 
-Có thể dùng Profile API để hiểu query phase của một truy vấn cụ thể, nhưng Profile tạo thêm overhead và không nên là phép đo latency duy nhất. Kết hợp số liệu cluster, shard, slow logs và benchmark ngoài để đánh giá toàn bộ request path.
+You can use the Profile API to inspect the query phase of a specific request, though Profile adds overhead and should not be the sole latency measurement. Combine cluster/shard stats, slow logs, and external benchmarks to evaluate the full request path.
 
-Khi tạo index mới qua rollover, cần áp dụng lại các setting index sort và routing partition tương ứng cho index mới. Kiểm tra mapping và setting của tất cả backing index phía sau alias hoặc data stream; một alias có thể trỏ đến các index được tạo ở những thời điểm khác nhau với cấu hình khác nhau.
+When rollover creates new indices, ensure index sort and routing partition settings carry over via index templates. Inspect mappings and settings across all backing indices behind an alias or data stream; an alias can point to indices created at different times with differing configurations.
 
-## 9. Checklist thiết kế
+## 9. Design Checklist
 
-- [ ] Truy vấn có phạm vi tenant hoặc nhóm dữ liệu rõ ràng và có routing key ổn định.
-- [ ] Tất cả đường ghi, Bulk API, retry và tác vụ cập nhật/xóa dùng đúng routing value.
-- [ ] Mapping yêu cầu routing nếu ứng dụng không cho phép document thiếu custom routing.
-- [ ] Routing key không dồn phần lớn lưu lượng vào một shard; tenant lớn đã được đánh giá riêng.
-- [ ] Partition size được chọn dựa trên fan-out và mức độ phân tán tải.
-- [ ] Index sort phản ánh thứ tự sort phổ biến, dùng field có doc values và được cấu hình từ lúc tạo index.
-- [ ] Query sort khớp với index sort; yêu cầu đếm total hits được cân nhắc rõ ràng.
-- [ ] Search target được giới hạn bằng index, alias hoặc data stream phù hợp; query thời gian có khoảng `gte`/`lt` rõ ràng.
-- [ ] Đã phân biệt routing, pre-filtering, query filter, `preference`, `size` và `terminate_after` khi phân tích fan-out.
-- [ ] Đã đo cả search latency, indexing throughput, merge activity và tính đúng của kết quả.
+- [ ] Queries have a clear tenant or data-group scope and a stable routing key.
+- [ ] All write paths, Bulk APIs, retries, and updates/deletes pass the right routing value.
+- [ ] Mapping enforces routing if the application forbids documents lacking custom routing.
+- [ ] Routing keys do not concentrate most traffic onto one shard; large tenants are evaluated separately.
+- [ ] Partition size balances fan-out against load distribution.
+- [ ] Index sort reflects common sort orders, uses doc-values-enabled fields, and is set at index creation.
+- [ ] Query sort aligns with index sort; total-hit counting requirements are weighed explicitly.
+- [ ] Search targets are bounded with appropriate indices, aliases, or data streams; time queries use explicit `gte`/`lt` bounds.
+- [ ] Routing, pre-filtering, query filters, `preference`, `size`, and `terminate_after` are clearly distinguished when analyzing fan-out.
+- [ ] Search latency, indexing throughput, merge activity, and result correctness are all measured.
 
-Khi routing, index sorting và shard pre-filtering được thiết kế theo đúng workload, Elasticsearch có thể giảm lượng shard phải tham gia và giảm công việc cần làm trên từng shard. Hiệu quả phụ thuộc vào routing convention, phân bố dữ liệu, cấu hình index và hình dạng truy vấn; cần xác nhận bằng số liệu của chính hệ thống trước khi áp dụng rộng rãi.
+When routing, index sorting, and shard pre-filtering are tailored to the actual workload, Elasticsearch can cut participating shards and per-shard work. Outcomes depend on routing conventions, data distribution, index settings, and query shapes; verify gains against your own system's metrics before broad rollout.

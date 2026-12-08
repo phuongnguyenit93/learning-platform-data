@@ -1,64 +1,64 @@
-# Chuỗi như dãy ký hiệu và các lựa chọn biểu diễn
+# Strings as Symbol Sequences and Representation Choices
 
-**Chuỗi** (*string*) là một dãy ký hiệu có thứ tự. Ta có thể xem chuỗi là dãy chữ cái trong một tên người, dãy điểm mã Unicode của một câu, dãy byte trong gói tin hoặc dãy bit mô tả các trạng thái bật/tắt. Những trường hợp ấy có chung bản chất **thứ tự và vị trí của ký hiệu quan trọng**, nhưng khác nhau ở việc **một ký hiệu là gì**, **được mã hóa thế nào** và **được đặt trong bộ nhớ ra sao**.
+A **string** is an ordered sequence of symbols. We can view a string as a sequence of letters in a person's name, a sequence of Unicode code points in a sentence, a sequence of bytes in a network packet, or a sequence of bits describing on/off states. Those cases share the fundamental property that **the order and position of symbols matter**, yet they differ in **what a symbol is**, **how it is encoded**, and **how it is laid out in memory**.
 
-Trong chương **Chuỗi và dãy bit** của mô-đun cấu trúc dữ liệu, mục tiêu không chỉ là dùng kiểu chuỗi có sẵn. Ta cần phân biệt các lựa chọn biểu diễn, bất biến và chi phí thời gian/bộ nhớ của chúng để chọn phù hợp với thao tác duyệt, tìm kiếm, nối, cắt, chèn, xóa hoặc so sánh. Đây cũng là cách tư duy dùng khi học mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị: xác định đặc tả trước, đánh giá thao tác và độ phức tạp sau.
+In the **Strings and Bit Sequences** chapter of the Data Structures module, the goal is not merely to use a built-in string type. We need to distinguish representation choices, invariants, and their time/space costs so we can choose appropriately for traversal, search, concatenation, slicing, insertion, deletion, or comparison. This is also the mindset used when studying arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs: define the specification first, then evaluate operations and complexity.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chuỗi như một dãy ký hiệu trên bảng ký hiệu (*alphabet*).
-2. Phân biệt **byte**, **đơn vị mã hóa** (*code unit*), **điểm mã Unicode** (*code point*) và **cụm ký tự hiển thị** (*grapheme cluster*).
-3. Giải thích các cách lưu chuỗi: bộ đệm liên tiếp, ký hiệu kết thúc, độ dài lưu riêng, bộ đệm động, lát cắt, rope và gap buffer.
-4. So sánh thời gian truy cập, duyệt, nối, chèn, xóa, tìm kiếm và bộ nhớ của những biểu diễn.
-5. Chọn biểu diễn chuỗi hoặc dãy bit từ yêu cầu thực tế và giữ đúng các bất biến dữ liệu.
+1. Describe a string as a sequence of symbols over an *alphabet*.
+2. Distinguish **byte**, **code unit**, **Unicode code point**, and **grapheme cluster**.
+3. Explain string storage approaches: contiguous buffers, sentinel termination, explicit-length storage, dynamic buffers, slices, ropes, and gap buffers.
+4. Compare access, traversal, concatenation, insertion, deletion, search, and memory costs across those representations.
+5. Choose a string or bit-sequence representation from practical requirements while preserving data invariants.
 
-## 1. Chuỗi là dãy ký hiệu có thứ tự
+## 1. A String Is an Ordered Sequence of Symbols
 
-Gọi **Σ** là bảng ký hiệu gồm các ký hiệu được phép xuất hiện. Một chuỗi độ dài **n** là:
+Let **Σ** be the alphabet of symbols allowed to appear. A string of length **n** is:
 
 \[
 S=(s_0,s_1,\ldots,s_{n-1}),\qquad s_i\in\Sigma.
 \]
 
-Nếu **Σ = {A, B, C}**, chuỗi **ABCA** có độ dài 4, ký hiệu ở vị trí 2 là C khi đánh chỉ số từ 0. Chuỗi rỗng **ε** có độ dài 0. Hai chuỗi **AB** và **BA** khác nhau vì thứ tự ký hiệu khác nhau; **AA** là chuỗi hợp lệ vì một ký hiệu có thể xuất hiện nhiều lần.
+If **Σ = {A, B, C}**, the string **ABCA** has length 4, and the symbol at position 2 is C under 0-based indexing. The empty string **ε** has length 0. The two strings **AB** and **BA** are different because their symbol orders differ; **AA** is a valid string because a symbol may appear multiple times.
 
-| Phép toán logic | Ý nghĩa | Ví dụ |
+| Logical operation | Meaning | Example |
 | --- | --- | --- |
-| **length(S)** | Đếm số ký hiệu theo đơn vị đã quy định | length(ABC) = 3 |
-| **S[i]** | Lấy ký hiệu thứ i | ABC[1] = B |
-| **concat(S, T)** | Ghép T vào sau S | AB + CA = ABCA |
-| **slice(S, l, r)** | Lấy đoạn từ l đến trước r | slice(ABCA, 1, 3) = BC |
-| **equal(S, T)** | Kiểm tra các ký hiệu tương ứng có bằng nhau | AB khác BA |
-| **find(S, P)** | Tìm mẫu P trong S | find(ABCA, BC) = 1 |
-| **insert/delete** | Thêm hoặc loại bỏ một đoạn | Chèn X vào AB tạo AXB |
+| **length(S)** | Count symbols in the specified unit | length(ABC) = 3 |
+| **S[i]** | Get the i-th symbol | ABC[1] = B |
+| **concat(S, T)** | Append T after S | AB + CA = ABCA |
+| **slice(S, l, r)** | Extract the range from l up to before r | slice(ABCA, 1, 3) = BC |
+| **equal(S, T)** | Check whether corresponding symbols are equal | AB differs from BA |
+| **find(S, P)** | Search for pattern P in S | find(ABCA, BC) = 1 |
+| **insert/delete** | Insert or remove a segment | Inserting X into AB yields AXB |
 
-**Câu hỏi bắt buộc trước khi cài đặt:** độ dài và chỉ số đang tính theo ký hiệu nào? Nếu một ký hiệu là *byte*, chuỗi UTF-8 tiếng Việt có thể dài hơn số điểm mã Unicode. Nếu ký hiệu là *cụm người dùng nhìn thấy*, lại cần quy tắc phân đoạn văn bản phức tạp hơn.
+**Essential question before implementation:** which unit are length and indices measured in? If a symbol is a *byte*, a UTF-8 Vietnamese string can be longer than its number of Unicode code points. If a symbol is a *user-perceived cluster*, more complex text segmentation rules are required.
 
-## 2. Byte, code unit, code point và grapheme cluster
+## 2. Byte, Code Unit, Code Point, and Grapheme Cluster
 
-Khi xử lý văn bản, bốn khái niệm dưới đây thường bị gọi chung là “ký tự”, nhưng không tương đương:
+When processing text, the four concepts below are often lumped together as "characters", yet they are not equivalent:
 
-| Khái niệm | Đơn vị | Ví dụ và hệ quả |
+| Concept | Unit | Example and consequence |
 | --- | --- | --- |
-| **Byte** | 8 bit dữ liệu | UTF-8 dùng từ 1 đến 4 byte để biểu diễn một code point Unicode. |
-| **Code unit** | Đơn vị của dạng mã hóa, như byte trong UTF-8 hoặc nhóm 16 bit trong UTF-16 | Điểm mã ngoài BMP trong UTF-16 cần hai code unit (*surrogate pair*). |
-| **Code point** | Giá trị số Unicode, ví dụ U+00E1 | Chữ **á** có dạng điểm mã dựng sẵn U+00E1. |
-| **Grapheme cluster** | Cụm các điểm mã thường được người đọc nhìn như một ký tự | Chữ a cộng dấu sắc kết hợp có thể hiển thị thành một chữ á. |
+| **Byte** | 8 bits of data | UTF-8 uses 1 to 4 bytes to represent one Unicode code point. |
+| **Code unit** | Unit of an encoding form, such as a byte in UTF-8 or a 16-bit group in UTF-16 | Code points outside the BMP in UTF-16 require two code units (*surrogate pair*). |
+| **Code point** | Unicode numeric value, e.g., U+00E1 | The letter **á** has a precomposed code point U+00E1. |
+| **Grapheme cluster** | Group of code points typically viewed by a reader as one character | The letter a plus a combining acute accent can render as a single á. |
 
-Ví dụ cùng nhìn như chữ **á** nhưng có hai dãy điểm mã:
+For example, the same visual letter **á** has two code point sequences:
 
 ~~~text
-Dạng dựng sẵn:        "\u00E1"  = U+00E1             (1 code point)
-Dạng dấu kết hợp:     "a\u0301" = U+0061 + U+0301     (2 code point)
+Precomposed form:        "\u00E1"  = U+00E1             (1 code point)
+Combining mark form:     "a\u0301" = U+0061 + U+0301     (2 code points)
 ~~~
 
-Ở dạng dấu kết hợp, ký hiệu U+0301 là dấu sắc đặt sau chữ a. Hai dãy có thể hiển thị giống nhau nhưng **không bằng nhau khi so sánh từng code point**. Nếu ứng dụng muốn xem chúng tương đương, có thể áp dụng quy tắc **chuẩn hóa Unicode** như NFC trước khi so sánh. Không được tự mặc định mọi chuẩn hóa hoặc chuyển chữ thường đều phù hợp với mọi yêu cầu định danh, tìm kiếm hay bảo mật.
+In the combining mark form, U+0301 is a combining acute accent placed after the letter a. Two sequences can display identically yet **not be equal when compared code point by code point**. If an application wants to treat them as equivalent, it can apply **Unicode normalization** rules such as NFC before comparing. One must not blindly assume that every normalization or case conversion suits all identifier, search, or security requirements.
 
 ~~~python
 import unicodedata
 
 composed = "\u00E1"       # á, 1 code point
-decomposed = "a\u0301"    # a + dấu sắc kết hợp, 2 code points
+decomposed = "a\u0301"    # a + combining acute accent, 2 code points
 
 print(len(composed))         # 1
 print(len(decomposed))       # 2
@@ -69,29 +69,29 @@ print(
 )  # True
 ~~~
 
-Trong Python 3, **len(str)** đếm số code point trong chuỗi, không đếm số byte UTF-8 hay số grapheme cluster. Một emoji có thể được tạo từ nhiều code point và dấu nối; số lần bấm Backspace trong trình soạn thảo không nhất thiết bằng len của chuỗi.
+In Python 3, **len(str)** counts the number of code points in a string, not the number of UTF-8 bytes or grapheme clusters. An emoji can be formed from multiple code points and joiners; the number of Backspace presses in an editor does not necessarily equal the `len` of the string.
 
-Nếu yêu cầu là “đặt con trỏ ở ký tự thứ 5”, hệ thống phải xác định rõ vị trí thứ 5 được đếm theo **byte**, **code unit**, **code point** hay **grapheme**. Nhầm đơn vị có thể đặt con trỏ giữa một mã hóa nhiều byte hoặc tách dấu kết hợp khỏi chữ nền.
+If the requirement is "place the cursor at the 5th character", the system must explicitly specify whether the 5th position is counted by **byte**, **code unit**, **code point**, or **grapheme**. Confusing units can place the cursor in the middle of a multi-byte encoding or split a combining mark from its base letter.
 
-## 3. Mã hóa ký tự khác với cách tổ chức bộ nhớ
+## 3. Character Encoding Differs from Memory Organization
 
-**Mã hóa** quyết định một code point được chuyển thành các đơn vị lưu trữ nào. **Cấu trúc dữ liệu** quyết định các đơn vị đó được đặt trong một vùng liên tiếp, nhiều mảnh, nút cây hay bộ đệm chia sẻ.
+**Encoding** determines which storage units a code point is converted into. **Data structure** determines whether those units are placed in a contiguous region, multiple chunks, tree nodes, or a shared buffer.
 
-| Dạng mã hóa | Đơn vị lưu trữ | Đặc điểm | Rủi ro khi đánh chỉ số |
+| Encoding form | Storage unit | Characteristics | Indexing risk |
 | --- | --- | --- | --- |
-| **ASCII** | Một byte cho ký hiệu ASCII | Đơn giản và gọn cho dữ liệu chỉ thuộc ASCII | Không biểu diễn trực tiếp đầy đủ chữ tiếng Việt có dấu. |
-| **UTF-8** | 1–4 byte/code point | Tương thích ASCII cho mã 0–127, phổ biến trong tệp và mạng | Byte thứ i không nhất thiết là code point thứ i. |
-| **UTF-16** | 1–2 code unit 16 bit/code point | Dùng surrogate pair cho code point ngoài BMP | Chỉ số code unit có thể nằm giữa một cặp surrogate. |
-| **UTF-32** | 1 code unit 32 bit/code point | Vị trí code point thuận tiện vì code unit cố định | Tốn nhiều byte với văn bản chủ yếu ASCII. |
+| **ASCII** | One byte per ASCII symbol | Simple and compact for ASCII-only data | Cannot directly represent full Vietnamese accented letters. |
+| **UTF-8** | 1–4 bytes/code point | ASCII-compatible for codes 0–127, ubiquitous in files and networks | The i-th byte is not necessarily the i-th code point. |
+| **UTF-16** | 1–2 16-bit code units/code point | Uses a surrogate pair for code points outside the BMP | A code unit index may land in the middle of a surrogate pair. |
+| **UTF-32** | 1 32-bit code unit/code point | Convenient code point positioning due to fixed-size code units | Wastes many bytes for mostly ASCII text. |
 
 ~~~python
 word = "Aá"
 print(len(word))                   # 2 code points
-print(list(word.encode("utf-8")))  # [65, 195, 161] => 3 byte
+print(list(word.encode("utf-8")))  # [65, 195, 161] => 3 bytes
 print(word.encode("utf-16-le"))    # b'A\x00\xe1\x00'
 ~~~
 
-Với UTF-8, A là byte **0x41**, còn á là hai byte **0xC3 0xA1**. Cắt chỉ một byte **0xC3** rồi giải mã độc lập sẽ gây lỗi vì thiếu byte tiếp nối.
+With UTF-8, A is byte **0x41**, while á is the two bytes **0xC3 0xA1**. Slicing just the single byte **0xC3** and decoding it standalone fails due to the missing continuation byte.
 
 ~~~python
 data = "Aá".encode("utf-8")   # b'A\xc3\xa1'
@@ -99,50 +99,50 @@ print(data[:1].decode("utf-8"))  # A
 print(data[1:].decode("utf-8"))  # á
 
 # data[1:2].decode("utf-8")
-# UnicodeDecodeError: cắt giữa một code point
+# UnicodeDecodeError: sliced in the middle of a code point
 ~~~
 
-Dùng UTF-8 **không buộc** phải dùng một buffer nguyên khối: chuỗi UTF-8 cũng có thể được lưu dưới dạng nhiều mảnh của rope hoặc view tham chiếu tới bộ đệm gốc. Cần phân biệt **quy tắc diễn giải byte** và **bố trí các byte**.
+Using UTF-8 **does not force** a monolithic buffer: a UTF-8 string can also be stored as multiple chunks in a rope or as a view referencing an original buffer. One must distinguish **byte interpretation rules** from **the physical layout of bytes**.
 
-## 4. Lưu chuỗi trong vùng byte liên tiếp
+## 4. Storing Strings in a Contiguous Byte Region
 
-Một biểu diễn phổ biến là dãy byte nằm liên tục trong bộ nhớ. Với địa chỉ gốc **B**, byte thứ **i** có địa chỉ **B + i**, với **0 ≤ i < byte_length**.
+A common representation is a sequence of bytes laid out contiguously in memory. With base address **B**, the **i**-th byte has address **B + i**, for **0 ≤ i < byte_length**.
 
 ~~~text
-Văn bản "CAT" ở ASCII hoặc UTF-8:
+Text "CAT" in ASCII or UTF-8:
 
-Địa chỉ:       B       B+1     B+2
+Address:       B       B+1     B+2
              ┌──────┬──────┬──────┐
 Byte:        │ 0x43 │ 0x41 │ 0x54 │
              └──────┴──────┴──────┘
-Ký hiệu:       C       A       T
+Symbol:        C       A       T
 ~~~
 
-Vùng liên tiếp thuận lợi cho việc đọc byte theo chỉ số trong **O(1)**, duyệt tuần tự và tận dụng cache. Nhưng chương trình cần biết **dữ liệu kết thúc ở đâu**. Hai lựa chọn cơ bản là **ký hiệu canh gác** và **độ dài tường minh**.
+A contiguous region is favorable for reading a byte by index in **O(1)**, sequential traversal, and cache locality. However, the program must know **where the data ends**. Two fundamental choices are a **sentinel symbol** and **explicit length**.
 
-### 4.1. Chuỗi kết thúc bằng byte NUL
+### 4.1. NUL-Terminated Strings
 
-Chuỗi kiểu C truyền thống kết thúc bằng byte **NUL** (giá trị 0, ký hiệu trong C là **'\0'**):
+Traditional C-style strings end with a **NUL** byte (value 0, written in C as **'\0'**):
 
 ~~~c
 char name[] = "CAT";
 ~~~
 
-Mảng thực tế chứa **4 byte**: C, A, T và NUL.
+The array actually holds **4 bytes**: C, A, T, and NUL.
 
 ~~~text
 name[]      = [ 'C' ][ 'A' ][ 'T' ][ '\0' ]
-chỉ số            0      1      2       3
+index             0      1      2       3
 strlen(name) = 3
-sizeof(name) = 4     (ngay nơi name là mảng char)
+sizeof(name) = 4     (where name is a char array)
 ~~~
 
-Ưu điểm: API chỉ cần nhận con trỏ tới byte đầu và có thể quét tới NUL. Hạn chế:
+Advantage: an API only needs a pointer to the first byte and can scan until NUL. Limitations:
 
-- **strlen** phải quét tới NUL nên mất **O(n)** theo số byte trước NUL, nếu không có metadata độ dài.
-- Một byte NUL ở giữa làm các hàm chuỗi C truyền thống xem dữ liệu kết thúc tại đó, dù các byte phía sau vẫn tồn tại.
-- Nếu vùng không chứa NUL trong phạm vi có thể đọc, việc dùng hàm yêu cầu chuỗi C kết thúc hợp lệ có thể gây truy cập ngoài vùng nhớ và hành vi không xác định.
-- **strlen đếm byte**, không phải số code point hay “chữ” trong tiếng Việt.
+- **strlen** must scan up to NUL, taking **O(n)** in the number of bytes before NUL if no length metadata is available.
+- A NUL byte in the middle causes traditional C string functions to treat the data as ending there, even though subsequent bytes still exist.
+- If the region contains no NUL within readable bounds, calling functions that expect a properly terminated C string can cause out-of-bounds memory access and undefined behavior.
+- **strlen counts bytes**, not code points or Vietnamese "letters".
 
 ~~~c
 #include <stdio.h>
@@ -150,17 +150,17 @@ sizeof(name) = 4     (ngay nơi name là mảng char)
 
 int main(void) {
     const char payload[] = {'A', '\0', 'B'};
-    printf("sizeof = %zu\n", sizeof payload);   /* 3 byte */
+    printf("sizeof = %zu\n", sizeof payload);   /* 3 bytes */
     printf("strlen = %zu\n", strlen(payload));  /* 1 byte */
     return 0;
 }
 ~~~
 
-**strlen(payload)** trả 1 vì gặp NUL sau A, trong khi toàn bộ payload có 3 byte. Dữ liệu nhị phân nên dùng dãy byte kèm **độ dài tường minh**, không dùng strlen để tính kích thước.
+**strlen(payload)** returns 1 because it hits NUL after A, whereas the entire payload has 3 bytes. Binary data should use a byte sequence paired with an **explicit length**, not `strlen`, to determine size.
 
-### 4.2. Chuỗi lưu độ dài riêng (*counted string*)
+### 4.2. Counted Strings (Explicit Length Storage)
 
-Một cách biểu diễn khác ghi rõ số đơn vị dữ liệu logic:
+Another representation explicitly records the number of logical data units:
 
 ~~~text
 StringBuffer
@@ -168,41 +168,41 @@ StringBuffer
  └── length = 3
 ~~~
 
-Lợi ích: lấy **length** trong **O(1)** nếu metadata đã được duy trì, có thể chứa byte NUL ở giữa và thuận tiện cho API nhận cặp **(pointer, length)**. Đổi lại, sau mọi thao tác sửa, metadata phải tiếp tục phản ánh **đúng đơn vị đang đếm**.
+Benefits: retrieving **length** in **O(1)** if metadata is maintained, ability to contain embedded NUL bytes, and convenience for APIs taking a **(pointer, length)** pair. In return, after every mutation, the metadata must continue to reflect **the exact unit being counted**.
 
-Nếu buffer chứa UTF-8 và length tính theo byte, nó không tự động cho biết số code point hoặc grapheme. Một thư viện cũng có thể dùng **cả length riêng và NUL cuối** để tương thích với nhiều API; cần quy định rõ NUL có được tính trong length hay không.
+If a buffer holds UTF-8 and `length` is measured in bytes, it does not automatically tell you the number of code points or graphemes. A library may also store **both explicit length and a trailing NUL** for compatibility across APIs; it must specify clearly whether the NUL is included in `length`.
 
-## 5. Chuỗi động với buffer, size và capacity
+## 5. Dynamic Strings with Buffer, Size, and Capacity
 
-Khi thường xuyên nối thêm dữ liệu, một buffer chỉ vừa đủ có thể buộc cấp phát mới ở mỗi lần nối. Chuỗi động có thể áp dụng cơ chế của **mảng động**:
+When appending data frequently, a tightly sized buffer forces a new allocation on every append. A dynamic string can apply the mechanism of a **dynamic array**:
 
 ~~~text
 ByteString
   buffer   ─────→ [ H ][ e ][ l ][ l ][ o ][ -- ][ -- ][ -- ]
-  size     = 5        số byte dữ liệu có hiệu lực
-  capacity = 8        tổng số ô byte được cấp
+  size     = 5        number of valid data bytes
+  capacity = 8        total allocated byte slots
 
-Bất biến: 0 ≤ size ≤ capacity
+Invariant: 0 ≤ size ≤ capacity
 ~~~
 
-Thêm một byte khi **size < capacity** thường chỉ cần ghi vào ô đang trống và tăng size, mất **O(1)**. Khi buffer đầy, hệ thống cấp phát vùng lớn hơn, sao chép dữ liệu cũ và cập nhật metadata, một lần có thể tốn **O(n)** theo số byte hiện có. Với chính sách tăng dung lượng hình học (chẳng hạn gấp đôi), thêm từng byte vào cuối có chi phí **O(1) khấu hao** qua một chuỗi thao tác.
+Appending one byte when **size < capacity** typically only writes into the next free slot and increments `size`, taking **O(1)**. When the buffer is full, the system allocates a larger region, copies old data, and updates metadata, which for a single call can cost **O(n)** in the existing byte count. With a geometric growth policy (such as doubling), appending byte by byte at the end has **amortized O(1)** cost over a sequence of operations.
 
-Với chuỗi UTF-8, nối một code point có thể ghi từ 1 đến 4 byte; nối thêm chuỗi dài **m byte** cần tối thiểu **Ω(m)** để ghi các byte mới trong buffer liền khối, ngoài chi phí mở rộng nếu có. Không thể kết luận “nối hai chuỗi bất kỳ luôn O(1)” chỉ vì còn capacity.
+For UTF-8 strings, appending one code point can write 1 to 4 bytes; appending a string of **m bytes** requires at least **Ω(m)** to write the new bytes into a monolithic buffer, aside from any expansion cost. One cannot conclude that "concatenating any two strings is always O(1)" merely because capacity remains.
 
-Chèn **XY** vào giữa buffer đang chứa **ABCD**:
+Inserting **XY** into the middle of a buffer containing **ABCD**:
 
 ~~~text
-Trước: [ A ][ B ][ C ][ D ][ -- ][ -- ]
-Sau:   [ A ][ B ][ X ][ Y ][ C ][ D ]
+Before: [ A ][ B ][ C ][ D ][ -- ][ -- ]
+After:  [ A ][ B ][ X ][ Y ][ C ][ D ]
 ~~~
 
-Phải dịch phần đuôi **CD** sang phải. Với n byte và vị trí chèn i, có thể phải dịch **n-i** byte, nên chèn đầu mảng có chi phí **Θ(n)** trong trường hợp xấu. Xóa giữa cũng có thể phải dịch phần đuôi để giữ thứ tự. Với văn bản UTF-8, vị trí chèn/xóa phải ở **ranh giới code point hợp lệ**, hoặc phải chấp nhận dữ liệu không còn là văn bản UTF-8 hợp lệ.
+The suffix **CD** must be shifted right. With n bytes and insertion position i, up to **n-i** bytes may need shifting, so inserting at the front costs **Θ(n)** in the worst case. Deleting in the middle may also require shifting the suffix to preserve order. With UTF-8 text, insertion/deletion positions must lie on **valid code point boundaries**, or else one must accept that the data is no longer valid UTF-8 text.
 
-Các bất biến quan trọng gồm **0 ≤ size ≤ capacity**, chỉ vùng **[0,size)** chứa dữ liệu logic và, nếu ứng dụng yêu cầu chuỗi UTF-8 hợp lệ, không được tạo trạng thái công khai chứa byte cắt dở một code point.
+Key invariants include **0 ≤ size ≤ capacity**, only the range **[0,size)** contains logical data, and—if the application requires valid UTF-8 strings—never exposing a public state containing bytes split mid-code-point.
 
-## 6. Chuỗi bất biến, lát cắt và chia sẻ bộ nhớ
+## 6. Immutable Strings, Slices, and Memory Sharing
 
-Một **chuỗi bất biến** (*immutable string*) không cho phép thay đổi nội dung của giá trị chuỗi sau khi tạo. Nhiều ngôn ngữ cấp cao dùng mô hình này để dễ chia sẻ, tránh sửa ngoài ý muốn và hỗ trợ các API chỉ đọc.
+An **immutable string** does not allow modifying the content of a string value after creation. Many high-level languages use this model to simplify sharing, prevent accidental mutation, and support read-only APIs.
 
 ~~~python
 s = "HELLO"
@@ -213,67 +213,67 @@ print(t)  # HELLO
 print(s)  # HELLO!
 ~~~
 
-Theo ngữ nghĩa Python, phép nối tạo **giá trị chuỗi mới**; biến t vẫn giữ giá trị cũ. Chi tiết tối ưu bên trong phụ thuộc triển khai, nhưng với biểu diễn chuỗi nguyên khối, tạo chuỗi mới từ hai chuỗi dài n và m đơn vị thường phải sao chép **Θ(n+m)** đơn vị.
+Under Python semantics, concatenation produces a **new string value**; variable `t` retains its old value. Internal optimization details depend on the implementation, but in a monolithic string representation, creating a new string from two strings of lengths n and m units typically copies **Θ(n+m)** units.
 
-### Lát cắt sao chép và lát cắt dạng view
+### Copied Slices and View Slices
 
-Giả sử ta cần đoạn từ chỉ số l đến trước r của chuỗi S, độ dài k = r-l. Có hai nhóm biểu diễn kết quả:
+Suppose we need the segment from index l up to before r of string S, of length k = r-l. There are two families of representations for the result:
 
-| Lựa chọn | Cách lưu | Lợi ích | Đánh đổi |
+| Option | Storage | Benefit | Trade-off |
 | --- | --- | --- | --- |
-| **Copy** | Vùng nhớ mới chứa đúng đoạn được chọn | Sở hữu dữ liệu riêng, không phụ thuộc tuổi thọ nguồn | Thời gian và bộ nhớ dữ liệu **Θ(k)**. |
-| **View chia sẻ** | Giữ tham chiếu đến nguồn, offset và length | Có thể tạo bằng **O(1)** metadata | Phải bảo đảm nguồn còn sống; có thể giữ cả bộ đệm lớn trong bộ nhớ; không bảo đảm có NUL cuối view. |
+| **Copy** | A new memory region containing the exact selected segment | Owns its own data, independent of source lifetime | Data time and memory **Θ(k)**. |
+| **Shared view** | Holds a reference to the source, offset, and length | Can be created with **O(1)** metadata | Must ensure the source remains alive; may retain a huge buffer in memory; no guarantee of a trailing NUL at the end of the view. |
 
 ~~~text
-Bộ đệm gốc:  [ A ][ B ][ C ][ D ][ E ][ F ]
-                  └───────┬───────┘
-View "BCD":       offset = 1, length = 3
-                  dùng chung vùng dữ liệu gốc
+Original buffer: [ A ][ B ][ C ][ D ][ E ][ F ]
+                      └───────┬───────┘
+View "BCD":           offset = 1, length = 3
+                      shares the original data region
 ~~~
 
-View có thể chỉ chứa vài trường metadata nhưng vẫn khiến **toàn bộ bộ đệm gốc** hàng chục megabyte được giữ lại nếu view tiếp tục tham chiếu nó. Khi nguồn có thể sửa hoặc cấp phát lại, cần hợp đồng rõ ràng: cấm sửa trong thời gian view tồn tại, sao chép dữ liệu, dùng cơ chế quản lý vòng đời, hoặc cung cấp snapshot bất biến.
+A view may hold only a few metadata fields yet keep an **entire original buffer** of tens of megabytes alive as long as the view continues to reference it. When the source can be mutated or reallocated, a clear contract is required: forbid mutation while views exist, copy the data, use a lifetime management mechanism, or provide an immutable snapshot.
 
-**String interning** là kỹ thuật dùng chung một bản lưu cho nhiều chuỗi bằng nhau (chẳng hạn tên trường hoặc định danh lặp lại). Nó tiết kiệm dữ liệu trùng nhưng cần bảng quản lý, có thể làm tăng thời gian sống của các đối tượng và không tự động giúp mọi phép xử lý chuỗi nhanh hơn.
+**String interning** is a technique that shares one stored instance across multiple equal strings (such as repeated field names or identifiers). It saves duplicate data but requires a management table, may extend object lifetimes, and does not automatically speed up every string operation.
 
-## 7. Cấu trúc phù hợp khi sửa văn bản dài
+## 7. Structures Suited for Editing Long Text
 
-Buffer liền nhau có lợi khi duyệt, tìm kiếm hoặc đọc byte ngẫu nhiên; nhưng nếu liên tục chèn/xóa ở giữa văn bản dài, việc dịch phần đuôi có thể tốn kém. Một số biểu diễn khác chấp nhận thêm metadata để giảm việc di chuyển dữ liệu.
+Contiguous buffers are advantageous for traversal, searching, or random byte reads; however, if you repeatedly insert/delete in the middle of long text, shifting the tail can be expensive. Several other representations accept extra metadata to reduce data movement.
 
-### 7.1. Gap buffer: giữ vùng trống ở vị trí đang chỉnh sửa
+### 7.1. Gap Buffer: Keeping an Empty Region at the Editing Position
 
-**Gap buffer** duy trì một khoảng trống ở giữa bộ đệm. Nội dung logic là phần trước gap **ghép với** phần sau gap:
+A **gap buffer** maintains a gap in the middle of the buffer. The logical content is the part before the gap **followed by** the part after the gap:
 
 ~~~text
-Nội dung logic ban đầu: "HELLOWORLD"
+Initial logical content: "HELLOWORLD"
 
 buffer: [ H ][ E ][ L ][ L ][ O ][ -- ][ -- ][ -- ][ W ][ O ][ R ][ L ][ D ]
-                                khoảng trống (gap)
+                                       gap
 
-Gõ "!" ngay tại gap:
+Type "!" right at the gap:
 buffer: [ H ][ E ][ L ][ L ][ O ][ ! ][ -- ][ -- ][ W ][ O ][ R ][ L ][ D ]
 logic:  "HELLO!WORLD"
 ~~~
 
-Khi con trỏ vẫn gần gap và gap còn chỗ, chèn/xóa có thể rất nhanh. Muốn chỉnh sửa tại vị trí xa, hệ thống phải **di chuyển gap** bằng cách dịch các phần tử, tốn thời gian theo khoảng cách di chuyển. Khi hết gap cần mở rộng bộ đệm. Bất biến quan trọng: **byte trong gap không phải dữ liệu logic**; các thao tác truy cập phải ánh xạ chỉ số logic qua gap đúng cách.
+When the cursor stays near the gap and space remains in the gap, insertions/deletions can be very fast. To edit at a distant position, the system must **move the gap** by shifting elements, taking time proportional to the distance moved. When the gap runs out, the buffer must be expanded. Key invariant: **bytes inside the gap are not logical data**; access operations must map logical indices across the gap properly.
 
-### 7.2. Rope: biểu diễn chuỗi bằng cây các mảnh
+### 7.2. Rope: Representing a String as a Tree of Chunks
 
-**Rope** tổ chức chuỗi qua một cây, mỗi lá thường lưu một đoạn văn bản. Các nút chứa thông tin độ dài hoặc trọng số để định vị phần tử dựa trên vị trí:
+A **rope** organizes a string via a tree where each leaf typically stores a text chunk. Nodes store length or weight information to locate elements by position:
 
 ~~~text
-                  [ tổng 11 đơn vị ]
-                    /           \
-               [ "HELLO" ]   [ " WORLD" ]
-                  5                6
+                  [ total 11 units ]
+                    /            \
+               [ "HELLO" ]    [ " WORLD" ]
+                   5               6
 ~~~
 
-Thay vì sao chép cả hai chuỗi khi nối, rope có thể tạo một nút mới nối hai cây con. Việc tạo nút có thể **O(1)** nếu tạm bỏ qua cân bằng, nhưng giữ cây có chiều cao hợp lý và cập nhật metadata có thể cần thêm công việc. Trên rope cân bằng, thao tác định vị theo chỉ số thường là **O(log n)**, so với **O(1)** để lấy byte theo chỉ số trong mảng liên tiếp. Rope phù hợp khi văn bản lớn cần nối, chia, chèn, xóa nhiều.
+Instead of copying both strings on concatenation, a rope can create a new node joining the two subtrees. Creating the node can be **O(1)** if balancing is temporarily ignored, though keeping tree height bounded and updating metadata may require extra work. On a balanced rope, indexed lookup is typically **O(log n)**, compared to **O(1)** for fetching a byte by index in a contiguous array. Ropes suit large texts with heavy concatenation, splitting, insertion, and deletion.
 
-Rope cũng phải chọn đơn vị trọng số: **byte, code unit hay code point**. Nếu từng nút chỉ lưu số byte mà API lại yêu cầu tìm grapheme thứ k, dữ liệu metadata đó chưa đủ để thực hiện trực tiếp yêu cầu.
+A rope must also choose its weight unit: **bytes, code units, or code points**. If nodes only store byte counts while an API asks for the k-th grapheme, that metadata alone cannot directly answer the request.
 
-### 7.3. Piece table: kết hợp những đoạn dữ liệu bất biến
+### 7.3. Piece Table: Combining Immutable Data Segments
 
-**Piece table** thường có một buffer chứa văn bản ban đầu, một buffer chứa văn bản mới được thêm, cùng danh sách hoặc cây các “mảnh” tham chiếu đến những đoạn của hai buffer:
+A **piece table** typically has one buffer holding the original text, one buffer holding newly added text, and a list or tree of "pieces" referencing spans within the two buffers:
 
 ~~~text
 original = "HELLOWORLD"
@@ -284,50 +284,50 @@ pieces:
  (add,      start=0, length=1) -> "!"
  (original, start=5, length=5) -> "WORLD"
 
-Chuỗi logic = "HELLO!WORLD"
+Logical string = "HELLO!WORLD"
 ~~~
 
-Khi chèn thêm, hệ thống có thể chỉ thêm dữ liệu vào buffer add và chỉnh danh sách mảnh, thay vì chép lại toàn bộ original. Việc tìm mảnh chứa một vị trí, gộp mảnh, hoàn tác và duy trì chỉ mục vẫn có chi phí. Nếu dùng danh sách mảnh đơn giản, truy cập vị trí xa có thể phải duyệt nhiều mảnh; dùng cây với tổng độ dài lưu ở nút có thể giảm chi phí định vị nhưng phức tạp hơn.
+On insertion, the system can simply append data to the `add` buffer and adjust the piece list rather than rewriting all of `original`. Locating the piece containing a position, merging pieces, undo, and maintaining indices still carry costs. With a simple piece list, accessing a distant position may scan many pieces; using a tree with subtree length totals reduces lookup cost at the price of added complexity.
 
-| Biểu diễn | Thao tác thường thuận lợi | Chi phí cần cân nhắc |
+| Representation | Typically favorable operations | Costs to consider |
 | --- | --- | --- |
-| **Buffer liên tiếp** | Duyệt nhanh; lấy byte tại chỉ số | Chèn/xóa giữa dịch nhiều phần tử; cấp phát lại khi tăng dung lượng. |
-| **Gap buffer** | Chèn/xóa gần con trỏ hiện tại | Di chuyển gap xa có thể tốn O(n). |
-| **Rope** | Nối/chia/sửa chuỗi dài bằng mảnh | Quản lý cây, cân bằng, metadata; truy cập vị trí không còn đơn giản O(1). |
-| **Piece table** | Chỉnh sửa, giữ tham chiếu văn bản gốc, phục vụ undo | Tìm vị trí và quản lý nhiều mảnh; xuất chuỗi hoàn chỉnh phải ghép dữ liệu. |
+| **Contiguous buffer** | Fast traversal; indexed byte access | Mid-buffer insert/delete shifts many elements; reallocation on growth. |
+| **Gap buffer** | Insert/delete near the current cursor | Moving the gap far can cost O(n). |
+| **Rope** | Concatenating/splitting/editing long strings by chunks | Tree management, balancing, metadata; indexed access is no longer simple O(1). |
+| **Piece table** | Editing, preserving original text references, supporting undo | Position lookup and managing many pieces; exporting the full string must assemble data. |
 
-Không có biểu diễn nào luôn tốt hơn các biểu diễn khác. Số lượng mảnh, chiến lược cân bằng, kiểu mã hóa, kích thước văn bản và tần suất thao tác thực tế đều ảnh hưởng đến hiệu năng.
+No representation dominates all others. Chunk count, balancing strategy, encoding, text size, and actual operation frequencies all affect performance.
 
-## 8. Dãy bit là một kiểu chuỗi đặc biệt
+## 8. Bit Sequences Are a Special Kind of String
 
-Nếu bảng ký hiệu chỉ có **Σ = {0, 1}**, ta có **chuỗi nhị phân** (*bit string*), chẳng hạn **10110010**. Một sự khác biệt lớn nằm ở việc chọn biểu diễn:
+When the alphabet is strictly **Σ = {0, 1}**, we have a **bit string**, such as **10110010**. A major distinction lies in the choice of representation:
 
-- **Văn bản** gồm ký tự '0' và '1': với ASCII/UTF-8, tám ký hiệu chiếm tám byte dữ liệu.
-- **Dãy bit đóng gói** (*packed bit sequence*): mỗi ký hiệu là một bit thực, nên tám bit logic có thể chứa trong một byte.
+- **Text** consisting of characters `'0'` and `'1'`: in ASCII/UTF-8, eight symbols occupy eight bytes of data.
+- **Packed bit sequence**: each symbol is an actual bit, so eight logical bits fit into a single byte.
 
 ~~~text
-8 ký hiệu logic:  1 0 1 1 0 0 1 0
+8 logical symbols:  1 0 1 1 0 0 1 0
 
-Dạng ASCII:  [ '1' ][ '0' ][ '1' ][ '1' ][ '0' ][ '0' ][ '1' ][ '0' ]
-                          8 byte
+ASCII form:  [ '1' ][ '0' ][ '1' ][ '1' ][ '0' ][ '0' ][ '1' ][ '0' ]
+                           8 bytes
 
-Dạng bit:    [ 1 0 1 1 0 0 1 0 ]
+Bit form:    [ 1 0 1 1 0 0 1 0 ]
                     1 byte
 ~~~
 
-**Quy ước thứ tự bit phải được nói rõ.** Nếu bit logic thứ 0 được xếp ở **bit cao nhất (MSB)**, dãy 10110010 tạo byte 0xB2. Nếu bit logic thứ 0 xếp vào **bit thấp nhất (LSB)**, cùng một dãy theo thứ tự chỉ số cho byte có giá trị khác.
+**The bit-ordering convention must be stated explicitly.** If logical bit 0 is placed at the **most significant bit (MSB)**, the sequence `10110010` yields byte `0xB2`. If logical bit 0 is placed at the **least significant bit (LSB)**, the same indexed sequence yields a different byte value.
 
-### Ví dụ: đóng gói dãy bit theo thứ tự LSB trước
+### Example: Packing a Bit Sequence in LSB-First Order
 
-Quy ước ở ví dụ: bit logic tại chỉ số i nằm trong byte thứ **i // 8**, tại vị trí **i % 8** đếm từ bit thấp nhất.
+Example convention: the logical bit at index `i` resides in byte **i // 8**, at bit position **i % 8** counted from the least significant bit.
 
 ~~~python
 def pack_bits(bits):
-    """Đóng gói bit logic thứ 0 vào bit thấp nhất của byte đầu."""
+    """Pack logical bit 0 into the least significant bit of the first byte."""
     data = bytearray((len(bits) + 7) // 8)
     for i, bit in enumerate(bits):
         if bit not in (0, 1):
-            raise ValueError("Mỗi phần tử phải là 0 hoặc 1")
+            raise ValueError("Each element must be 0 or 1")
         if bit:
             data[i // 8] |= 1 << (i % 8)
     return bytes(data), len(bits)
@@ -342,109 +342,109 @@ def get_bit(data, bit_length, i):
 bits = [1, 0, 1, 1, 0, 0, 1, 0, 1]
 packed, length = pack_bits(bits)
 print(packed.hex())                  # 4d01
-print(length)                        # 9 bit logic
+print(length)                        # 9 logical bits
 print(get_bit(packed, length, 8))    # 1
 ~~~
 
-Dãy 9 bit cần **2 byte**, có tổng cộng 16 vị trí bit; bảy vị trí cuối là **bit đệm**, không phải dữ liệu. Bởi vậy cần lưu **bit_length** riêng hoặc truyền độ dài logic qua giao thức. Bất biến: chỉ số hợp lệ là **0 ≤ i < bit_length**, thao tác đọc không được xem các bit đệm là phần tử thực.
+A 9-bit sequence needs **2 bytes**, totaling 16 bit positions; the last seven positions are **padding bits**, not data. Hence **bit_length** must be stored separately or conveyed via the protocol. Invariant: valid indices are **0 ≤ i < bit_length**, and read operations must never treat padding bits as real elements.
 
-Đóng gói tiết kiệm gần tám lần phần bộ nhớ **dữ liệu ký hiệu** so với chuỗi ASCII '0'/'1' cho dãy lớn. Bù lại, đọc/ghi bit cần mặt nạ và dịch bit; chèn giữa có thể buộc dịch nhiều bit. Các phép AND, OR, XOR và đếm bit 1 có thể tận dụng thao tác trên từ máy, thích hợp cho tập cờ trạng thái, bitmap và một số chỉ mục.
+Packing saves nearly eightfold on **symbol data memory** compared to an ASCII `'0'`/`'1'` string for large sequences. In exchange, reading/writing bits requires masking and shifting; mid-sequence insertion may force shifting many bits. AND, OR, XOR, and population count can leverage machine-word operations, making packed bit sequences well suited for status flag sets, bitmaps, and certain indices.
 
-## 9. Chi phí thao tác phụ thuộc vào đơn vị và biểu diễn
+## 9. Operation Costs Depend on Unit and Representation
 
-Gọi **n** là độ dài chuỗi theo **đơn vị được phân tích**, **m** là độ dài chuỗi nối vào hoặc mẫu cần tìm, **k** là độ dài đoạn cắt. Trong cột mảng liên tiếp, đơn vị được xem là có kích thước cố định; với UTF-8, **byte** là đơn vị cố định nhưng **code point** có độ dài từ 1 đến 4 byte.
+Let **n** be string length in the **analyzed unit**, **m** be the length of an appended string or search pattern, and **k** be the slice length. In the contiguous-array column, units are assumed fixed-size; in UTF-8, a **byte** is fixed-size, whereas a **code point** spans 1 to 4 bytes.
 
-| Phép toán | Buffer các đơn vị cố định | Cấu trúc nhiều mảnh hoặc mã hóa biến độ dài |
+| Operation | Fixed-unit buffer | Multi-chunk structure or variable-length encoding |
 | --- | --- | --- |
-| Lấy đơn vị tại chỉ số i | **O(1)** sau kiểm tra biên | Rope cân bằng định vị thường **O(log n)**; tìm code point thứ i trong UTF-8 có thể cần quét nếu thiếu chỉ mục. |
-| Lấy length đã lưu riêng | **O(1)** | Cũng có thể **O(1)** nếu metadata luôn đúng; không có nghĩa số grapheme tính ra miễn phí. |
-| Duyệt toàn bộ n đơn vị | **Θ(n)** | Phải xem n đơn vị, có thêm chi phí đi qua nút/mảnh. |
-| Nối để tạo buffer mới | **Θ(n+m)** khi phải chép dữ liệu | Rope có thể chỉ tạo nút kết nối, nhưng còn chi phí cân bằng/cập nhật. |
-| Thêm m đơn vị vào cuối buffer còn chỗ | **Θ(m)** để ghi dữ liệu | Có thể nối mảnh mới tùy cấu trúc. |
-| Chèn/xóa ở giữa buffer | **O(n+m)** trong trường hợp xấu | Gap buffer rẻ khi gần gap; rope/piece table tránh dịch toàn bộ nhưng phải tìm vị trí. |
-| Cắt và **sao chép** k đơn vị | **Θ(k)** | View chia sẻ có thể tạo bằng **O(1)** metadata; vật liệu hóa lại tốn Θ(k). |
-| Tìm mẫu bằng thử mọi vị trí và so sánh tuần tự | Có thể **O(nm)** ở trường hợp xấu | KMP có thể tìm trong **O(n+m)** theo số ký hiệu; chi phí giải mã/chỉ mục phụ tính riêng. |
+| Read unit at index i | **O(1)** after bounds check | Balanced rope lookup is typically **O(log n)**; finding the i-th code point in UTF-8 may require scanning without an index. |
+| Read separately stored length | **O(1)** | Also **O(1)** if metadata is kept accurate; does not mean grapheme count is free. |
+| Traverse all n units | **Θ(n)** | Must visit n units, plus node/chunk traversal overhead. |
+| Concatenate to create a new buffer | **Θ(n+m)** when data must be copied | A rope can just create a join node, plus balancing/metadata update costs. |
+| Append m units to a buffer with spare capacity | **Θ(m)** to write data | May append a new chunk depending on the structure. |
+| Insert/delete in the middle of buffer | **O(n+m)** in the worst case | Gap buffer is cheap near the gap; rope/piece table avoids full shifting but must locate position. |
+| Slice and **copy** k units | **Θ(k)** | A shared view can be created in **O(1)** metadata; materializing it costs Θ(k). |
+| Pattern search by trying every position and comparing sequentially | Can be **O(nm)** in the worst case | KMP can search in **O(n+m)** symbols; decoding or auxiliary indexing cost is separate. |
 
-Với mảng phần tử cố định kích thước w, địa chỉ phần tử là:
+For an array of fixed-size elements of width w, element address is:
 
 \[
 \operatorname{ADDR}(A[i])=B+i\,w.
 \]
 
-Trong UTF-8, code point thứ i có thể chiếm từ 1 đến 4 byte: **không thể dùng một w cố định cho mọi code point**. Muốn lấy code point thứ i, có thể duyệt qua các ranh giới mã hóa từ đầu, hoặc duy trì bảng offset/chỉ mục phụ (đổi lấy bộ nhớ và chi phí cập nhật). Truy cập **byte thứ i** và truy cập **grapheme thứ i** là hai phép toán khác nhau.
+In UTF-8, the i-th code point can occupy 1 to 4 bytes: **a single fixed w cannot be used for all code points**. To fetch the i-th code point, one can scan encoding boundaries from the start or maintain an offset table/auxiliary index (trading off memory and update cost). Accessing the **i-th byte** and accessing the **i-th grapheme** are two different operations.
 
-**Một tên hàm không xác định đủ ngữ nghĩa.** Chẳng hạn substring(start, count) có thể đếm start theo byte, UTF-16 code unit, code point hoặc grapheme. Khi thiết kế API, nên dùng tên/kiểu rõ ràng như **byte_offset**, **code_point_index**, **grapheme_range** để tránh dịch sai vị trí giữa các hệ thống.
+**A function name alone does not sufficiently specify semantics.** For instance, `substring(start, count)` could count `start` by bytes, UTF-16 code units, code points, or graphemes. When designing APIs, use explicit names/types such as **byte_offset**, **code_point_index**, or **grapheme_range** to prevent position mismatches across systems.
 
-## 10. Bất biến cấu trúc và an toàn khi xử lý chuỗi
+## 10. Structural Invariants and Safety in String Handling
 
-Một biểu diễn đúng cần giữ **bất biến về bộ nhớ**, **ngữ nghĩa chuỗi** và **mã hóa** (nếu dữ liệu được công bố là văn bản).
+A correct representation must preserve **memory invariants**, **string semantics**, and **encoding** (if the data is declared to be text).
 
-| Bất biến | Ví dụ | Hậu quả khi vi phạm |
+| Invariant | Example | Consequence of violation |
 | --- | --- | --- |
-| Phạm vi lưu trữ | **0 ≤ length ≤ capacity**; vùng [0,length) hợp lệ | Đọc/ghi vượt vùng cấp phát. |
-| Quy ước kết thúc | Chuỗi C có NUL trong phạm vi cấp phát | Hàm strlen quét vượt biên. |
-| Metadata độ dài | length đúng theo số byte/code unit được chọn | Cắt thiếu hoặc xử lý thừa dữ liệu. |
-| Mã hóa hợp lệ | Dữ liệu công bố UTF-8 phải tạo thành dãy byte UTF-8 hợp lệ | Cắt giữa code point tạo lỗi giải mã. |
-| Ranh giới sửa văn bản | Vị trí thao tác phù hợp đơn vị chỉnh sửa đã quy định | Xóa nửa grapheme, tách dấu kết hợp. |
-| Chia sẻ và vòng đời | View không tham chiếu vùng đã giải phóng | Con trỏ treo hoặc giá trị bị sửa ngoài ý muốn. |
-| Rope/gap buffer | Độ dài nút con đúng; gap bị bỏ qua khi dựng chuỗi logic | Sai vị trí hoặc mất đoạn văn bản. |
-| Dãy bit | bit_length đúng, thứ tự bit nhất quán | Đọc bit đệm hoặc đảo sai bit. |
+| Storage bounds | **0 ≤ length ≤ capacity**; range [0,length) is valid | Out-of-bounds read/write. |
+| Termination convention | C string has NUL within allocated bounds | `strlen` scans past the buffer boundary. |
+| Length metadata | `length` accurately counts the chosen byte/code unit | Truncated processing or reading garbage data. |
+| Valid encoding | Data declared as UTF-8 must form a valid UTF-8 byte sequence | Slicing mid-code-point causes decoding errors. |
+| Text edit boundaries | Operation positions align with the defined editing unit | Deleting half a grapheme, splitting combining marks. |
+| Sharing and lifetime | Views do not reference freed memory | Dangling pointers or unintended value mutation. |
+| Rope/gap buffer | Subtree lengths are accurate; gap is skipped when assembling logical string | Wrong positions or missing text segments. |
+| Bit sequence | `bit_length` is accurate; bit order is consistent | Reading padding bits or flipping the wrong bit. |
 
-**Xử lý dữ liệu không hợp lệ:** khi nhận byte từ mạng/tệp, hệ thống cần chính sách rõ ràng: báo lỗi, từ chối, hoặc thay ký tự lỗi theo mục đích. Việc tự sửa văn bản trước khi dùng làm định danh có thể tạo ra các trường hợp không mong muốn.
+**Handling invalid data:** when receiving bytes from a network/file, a system needs a clear policy: raise an error, reject, or replace malformed sequences according to purpose. Silently altering text before using it as an identifier can produce unintended behavior.
 
-**Chuẩn hóa và so sánh:** với tìm kiếm, có thể cần NFC, NFD, casefold hoặc quy tắc ngôn ngữ cụ thể. Chuyển hoa/thường không luôn có ánh xạ một-một; so sánh theo thứ tự từ điển tự nhiên không đồng nghĩa với so sánh byte. Hãy tách rõ **so sánh dữ liệu chính xác** và **so sánh văn bản dành cho người dùng**.
+**Normalization and comparison:** search may require NFC, NFD, case folding, or locale-specific rules. Case conversion is not always a one-to-one mapping; natural lexicographical order is not synonymous with byte order. Keep **exact data comparison** separate from **user-facing text comparison**.
 
-## 11. Lựa chọn biểu diễn theo ứng dụng
+## 11. Choosing a Representation by Application
 
-| Tình huống | Thao tác và yêu cầu | Biểu diễn nên cân nhắc |
+| Scenario | Operations and requirements | Representation to consider |
 | --- | --- | --- |
-| **Gói dữ liệu mạng** | Giữ nguyên byte 0x00, đọc/ghi theo byte offset, biết kích thước gói | Byte buffer kèm length; có thể có capacity nếu ghép gói. |
-| **Tên người dùng, tên sản phẩm** | Hiển thị Unicode, tìm kiếm, so sánh có chính sách chuẩn hóa | Kiểu chuỗi Unicode thư viện; quy định rõ code point/grapheme và normalization. |
-| **Trình biên tập văn bản** | Chèn/xóa tại con trỏ, undo/redo, tài liệu dài | Gap buffer, rope hoặc piece table. |
-| **Tập cờ trạng thái lớn** | Truy cập bit, AND/OR, đếm bit 1 | Dãy bit đóng gói với bit_length tường minh. |
-| **Từ khóa trùng lặp nhiều lần** | Lưu nhiều bản giống hệt, thường so sánh theo khóa | Cân nhắc interning hoặc chia sẻ chuỗi bất biến. |
+| **Network data packets** | Preserve `0x00` bytes, read/write by byte offset, know packet size | Byte buffer with length; optionally capacity if assembling packets. |
+| **Usernames, product names** | Unicode display, search, comparison with normalization policy | Library Unicode string type; explicitly define code point/grapheme and normalization. |
+| **Text editor** | Insert/delete at cursor, undo/redo, long documents | Gap buffer, rope, or piece table. |
+| **Large status flag set** | Bit access, AND/OR, popcount | Packed bit sequence with explicit `bit_length`. |
+| **Highly repeated keywords** | Store many identical copies, frequent key comparisons | Consider interning or sharing immutable strings. |
 
-Quy trình chọn:
+Selection process:
 
-1. **Định nghĩa ký hiệu:** byte, code unit, code point, grapheme hay bit? Length tính đơn vị gì?
-2. **Xác định phép toán chủ đạo:** đọc ngẫu nhiên, duyệt, tìm kiếm, nối, chèn/xóa, tạo view hay thao tác bit?
-3. **Chọn quy tắc mã hóa:** UTF-8/UTF-16/UTF-32, ASCII hoặc nhị phân; có cần byte NUL ở giữa không?
-4. **Chọn cách giữ bộ nhớ và bất biến:** buffer liên tiếp, length/capacity, view, rope, gap buffer hay piece table?
-5. **So sánh chi phí:** thời gian đọc/ghi, chuyển dữ liệu, bộ nhớ bổ sung, chỉ mục phụ và chi phí giải mã/chuẩn hóa.
-6. **Thử các ca biên:** chuỗi rỗng, rất dài, dấu kết hợp, emoji nhiều điểm mã, NUL ở giữa, chuỗi lỗi mã hóa và thất bại cấp phát.
+1. **Define the symbol:** byte, code unit, code point, grapheme, or bit? What unit does `length` count?
+2. **Identify dominant operations:** random read, traversal, search, concatenation, insert/delete, creating views, or bit manipulation?
+3. **Choose encoding rules:** UTF-8/UTF-16/UTF-32, ASCII, or binary; must embedded NUL bytes be supported?
+4. **Choose memory layout and invariants:** contiguous buffer, length/capacity, view, rope, gap buffer, or piece table?
+5. **Compare costs:** read/write time, data movement, extra memory, auxiliary indices, and decoding/normalization overhead.
+6. **Test edge cases:** empty strings, very long strings, combining marks, multi-code-point emoji, embedded NUL, malformed encodings, and allocation failures.
 
-Không có một kiểu chuỗi luôn tối ưu. Buffer liền nhau có thể đơn giản và nhanh cho chuỗi nhỏ chủ yếu để đọc; với tài liệu lớn thường xuyên sửa giữa, cấu trúc chia mảnh có thể phù hợp hơn. **Ngữ nghĩa của đơn vị chỉ số và tính đúng đắn** cần được làm rõ trước khi đo hiệu năng.
+No single string type is always optimal. A contiguous buffer can be simple and fast for small, mostly read-only strings; for large documents frequently edited in the middle, chunked structures may be more suitable. **Index unit semantics and correctness** must be clarified before measuring performance.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Thứ tự ký hiệu.** Với **Σ={0,1}**, có bao nhiêu chuỗi độ dài 3? Chuỗi 010 có giống 100 không?
+**Exercise 1 — Symbol order.** Over **Σ={0,1}**, how many strings of length 3 exist? Is `010` equal to `100`?
 
-*Đáp án:* Có **2³ = 8** chuỗi. Hai chuỗi khác nhau vì các vị trí ký hiệu khác nhau.
+*Answer:* There are **2³ = 8** strings. The two strings differ because the symbols at corresponding positions differ.
 
-**Bài 2 — Byte và Unicode.** Trong Python, len("Aá") và len("Aá".encode("utf-8")) bằng bao nhiêu?
+**Exercise 2 — Bytes and Unicode.** In Python, what are `len("Aá")` and `len("Aá".encode("utf-8"))`?
 
-*Đáp án:* Lần lượt **2 điểm mã** và **3 byte**; A chiếm 1 byte và á chiếm 2 byte trong UTF-8.
+*Answer:* **2 code points** and **3 bytes**, respectively; `A` takes 1 byte and `á` takes 2 bytes in UTF-8.
 
-**Bài 3 — NUL ở giữa.** Vùng byte **['X', 0x00, 'Y']** có 3 byte. Hàm strlen của C sẽ trả bao nhiêu? Có nên dùng nó để tính kích thước gói?
+**Exercise 3 — Embedded NUL.** A byte region **['X', 0x00, 'Y']** has 3 bytes. What will C's `strlen` return? Should it be used to measure packet size?
 
-*Đáp án:* Trả **1**, vì gặp NUL sau X. Muốn tính đủ ba byte phải lưu hoặc truyền độ dài riêng.
+*Answer:* It returns **1**, because it stops at NUL after `X`. To account for all three bytes, length must be stored or passed separately.
 
-**Bài 4 — Chèn giữa.** Buffer đang có 100.000 byte và muốn chèn 10 byte ngay đầu. Một mảng liên tiếp giữ thứ tự có thể phải dịch bao nhiêu byte? Cấu trúc nào giảm chi phí nếu thường sửa ở gần con trỏ?
+**Exercise 4 — Mid-buffer insertion.** A buffer holds 100,000 bytes and we want to insert 10 bytes right at the beginning. How many bytes might an order-preserving contiguous array have to shift? Which structures reduce cost when edits typically occur near a cursor?
 
-*Đáp án:* Có thể phải dịch gần **100.000 byte**, ngoài ghi 10 byte mới. **Gap buffer** giúp sửa gần gap hiệu quả; rope/piece table phù hợp trong các trường hợp khác.
+*Answer:* Nearly **100,000 bytes** may need shifting, in addition to writing the 10 new bytes. A **gap buffer** makes edits near the gap efficient; a rope/piece table suits other scenarios.
 
-**Bài 5 — View chia sẻ.** Vì sao một view dài 10 byte vẫn có thể khiến chương trình giữ hàng chục MB dữ liệu?
+**Exercise 5 — Shared views.** Why can a 10-byte view still cause a program to retain tens of MB of data?
 
-*Đáp án:* View có thể giữ tham chiếu tới buffer nguồn lớn, khiến toàn bộ buffer chưa được giải phóng.
+*Answer:* A view may hold a reference to a large source buffer, preventing the entire buffer from being freed.
 
-**Bài 6 — Dãy bit.** Dãy 9 bit đóng gói cần ít nhất bao nhiêu byte? Vì sao cần bit_length?
+**Exercise 6 — Bit sequences.** How many bytes at minimum does a packed 9-bit sequence require? Why is `bit_length` needed?
 
-*Đáp án:* Cần **ceil(9/8) = 2 byte**. Hai byte có 16 vị trí bit, nên phải biết 9 bit nào là dữ liệu logic và 7 bit nào là đệm.
+*Answer:* It requires **ceil(9/8) = 2 bytes**. Two bytes provide 16 bit positions, so we must know which 9 bits are logical data and which 7 bits are padding.
 
-**Bài 7 — Chuẩn hóa.** Vì sao hai chuỗi gồm **U+00E1** và **U+0061 U+0301** có thể nhìn giống nhau nhưng không bằng nhau khi so sánh code point?
+**Exercise 7 — Normalization.** Why can two strings consisting of **U+00E1** and **U+0061 U+0301** look identical yet compare unequal by code point?
 
-*Đáp án:* Một chuỗi gồm một điểm mã, chuỗi kia gồm hai điểm mã. Nếu ứng dụng cần xem chúng tương đương theo chuẩn Unicode, có thể chuẩn hóa cả hai về **NFC** trước khi so sánh.
+*Answer:* One string consists of a single code point, while the other consists of two code points. If the application needs to treat them as canonically equivalent under Unicode, both can be normalized to **NFC** before comparison.
 
 ---
 
-**Ghi nhớ:** Chuỗi là **dãy ký hiệu có thứ tự**; biểu diễn vật lý có thể là **byte liên tiếp, chuỗi có độ dài, buffer động, view chia sẻ, rope, gap buffer, piece table hoặc dãy bit đóng gói**. Khi phân tích, luôn xác định **đơn vị ký hiệu và chỉ số**, **mã hóa**, **bất biến** và **phép toán chủ đạo**. Chính những lựa chọn đó quyết định chi phí thời gian, bộ nhớ và tính đúng đắn của giải pháp.
+**Remember:** A string is an **ordered sequence of symbols**; physical representations include **contiguous bytes, counted strings, dynamic buffers, shared views, ropes, gap buffers, piece tables, or packed bit sequences**. When analyzing, always identify the **symbol and index unit**, **encoding**, **invariants**, and **dominant operations**. Those choices determine the time cost, memory footprint, and correctness of the solution.

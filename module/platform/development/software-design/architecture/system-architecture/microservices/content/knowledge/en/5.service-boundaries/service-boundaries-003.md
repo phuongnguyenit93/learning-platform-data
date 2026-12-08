@@ -1,100 +1,100 @@
-# Quyền sở hữu hành vi, dữ liệu và hợp đồng trong ranh giới microservices
+# Ownership of Behavior, Data, and Contracts Within Microservice Boundaries
 
-## 1. Vấn đề kiến trúc: ranh giới service thực sự nằm ở đâu?
+## 1. Architectural Problem: Where Do Service Boundaries Actually Lie?
 
-Trong kiến trúc microservices, một sơ đồ có nhiều ô mang tên Order Service, Payment Service và Inventory Service chưa chứng minh rằng hệ thống đã phân tách trách nhiệm tốt. Nếu Order vẫn sửa bảng thanh toán, Payment vẫn quyết định đơn hàng có được xác nhận hay không, và mọi thay đổi trường dữ liệu đều buộc các service triển khai cùng lúc, các ranh giới được vẽ ra chỉ tồn tại ở mức tiến trình.
+In a microservices architecture, a diagram containing boxes labeled Order Service, Payment Service, and Inventory Service does not prove that the system has separated responsibilities well. If Order still modifies payment tables, Payment still decides whether an order is confirmed, and every data field change forces services to deploy together, the drawn boundaries exist only at the process level.
 
-Một ranh giới có ý nghĩa phải trả lời được ba câu hỏi liên kết với nhau:
+A meaningful boundary must answer three interconnected questions:
 
-1. **Ai sở hữu hành vi?** Service nào quyết định quy tắc, bất biến và kết quả nghiệp vụ?
-2. **Ai sở hữu dữ liệu?** Service nào có quyền cập nhật trạng thái chuẩn và giải thích ý nghĩa của dữ liệu đó?
-3. **Ai sở hữu hợp đồng?** Service nào công bố giao diện dùng để yêu cầu hành vi hoặc quan sát thông tin, đồng thời chịu trách nhiệm về ngữ nghĩa và khả năng tương thích của giao diện?
+1. **Who owns behavior?** Which service decides rules, invariants, and business outcomes?
+2. **Who owns data?** Which service has authority to update the canonical state and interpret the meaning of that data?
+3. **Who owns the contract?** Which service publishes the interface used to request behavior or observe information, while taking responsibility for the interface's semantics and compatibility?
 
-Ba quyền sở hữu này giúp biến một bản đồ năng lực nghiệp vụ thành các đơn vị có khả năng thay đổi độc lập. Chúng cũng là cơ sở để giải quyết tranh chấp khi một chức năng cần dữ liệu hoặc quy tắc của nhiều năng lực.
+These three ownerships turn a business capability map into units capable of independent change. They also provide the basis for resolving disputes when a feature requires data or rules from multiple capabilities.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể lập bản đồ quyền sở hữu của một hệ thống, phát hiện những phụ thuộc xuyên ranh giới, thiết kế API/sự kiện theo ngữ nghĩa nghiệp vụ, tách quyền đọc khỏi quyền ghi, đánh giá tác động của thay đổi hợp đồng, và lựa chọn cách xử lý một quy trình đi qua nhiều service.
+**Learning objectives:** After this lesson, you can map ownership across a system, detect cross-boundary dependencies, design APIs/events with business semantics, separate read authority from write authority, assess the impact of contract changes, and choose how to handle a workflow spanning multiple services.
 
-**Phạm vi:** Bài xem xét quyền sở hữu **trong thiết kế phần mềm**. “Sở hữu dữ liệu” ở đây là quyền kiểm soát trạng thái nghiệp vụ và giao diện truy cập, không tự động đồng nghĩa với quyền sở hữu pháp lý, quyền riêng tư của khách hàng hay quyền quản trị toàn bộ hạ tầng vật lý.
+**Scope:** This lesson examines ownership **in software design**. “Data ownership” here refers to control over business state and access interfaces, and does not automatically equate to legal ownership, customer privacy rights, or administrative control over all physical infrastructure.
 
-## 2. Mô hình tư duy: một ranh giới có ba mặt
+## 2. Mental Model: A Boundary Has Three Faces
 
-Hãy hình dung mỗi service như một đơn vị chịu trách nhiệm trước các service khác:
+Imagine each service as an accountable unit facing other services:
 
-    Người gọi / hệ thống bên ngoài
+    Callers / external systems
                  |
                  | Command, Query, Event
                  v
         +-----------------------+
-        | HỢP ĐỒNG CÔNG BỐ      |
+        | PUBLISHED CONTRACT    |
         | API / event schema    |
         +-----------+-----------+
                     |
         +-----------v-----------+
-        | HÀNH VI NGHIỆP VỤ     |
-        | Quy tắc / bất biến    |
-        | Quyết định / trạng thái|
+        | BUSINESS BEHAVIOR     |
+        | Rules / invariants    |
+        | Decisions / states    |
         +-----------+-----------+
                     |
         +-----------v-----------+
-        | DỮ LIỆU DO SERVICE    |
-        | CÓ THẨM QUYỀN QUẢN LÝ |
+        | AUTHORITATIVELY       |
+        | MANAGED SERVICE DATA  |
         | Aggregate / state     |
         +-----------------------+
 
-Service không nhất thiết sở hữu *mọi* dữ liệu mà nó đọc. Nó có thể nhận thông tin từ dịch vụ khác, lưu bản sao phục vụ truy vấn hoặc tính toán kết quả. Điều quan trọng là phải biết **giá trị nào có thẩm quyền**, **ai được phép thay đổi** và **hợp đồng nào cho phép người khác tác động hoặc quan sát**.
+A service does not necessarily own *all* the data it reads. It may receive information from other services and store replicas for querying or computing results. What matters is knowing **which values are authoritative**, **who is allowed to modify them**, and **which contracts allow others to act on or observe them**.
 
-Ví dụ:
-- Inventory quyết định có đủ số lượng để giữ chỗ và cập nhật lượng đã giữ.
-- Order quyết định trạng thái đơn hàng dựa trên các kết quả nghiệp vụ đã nhận.
-- Payment quyết định trạng thái một giao dịch thanh toán từ bằng chứng và quy tắc của hệ thanh toán.
-- Notification quyết định trạng thái gửi thông báo, nhưng không được quyết định “thanh toán đã thành công” chỉ vì email gửi được.
+Examples:
+- Inventory decides whether there is sufficient quantity to reserve and updates reserved quantities.
+- Order decides order status based on received business outcomes.
+- Payment decides the status of a payment transaction based on evidence and payment-system rules.
+- Notification decides notification delivery status, but must not decide “payment succeeded” simply because an email was sent.
 
-Mỗi service cần một câu mô tả trách nhiệm ngắn và có thể kiểm thử. Nếu câu đó có nhiều động từ thuộc những lĩnh vực không liên quan, ranh giới có thể quá rộng. Nếu một quy tắc duy nhất phải hỏi năm service rồi mới trả lời được, ranh giới có thể bị chia quá nhỏ hoặc đặt sai chỗ.
+Each service needs a short, testable responsibility statement. If that sentence contains multiple verbs from unrelated domains, the boundary may be too broad. If a single rule must query five services before answering, the boundary may be split too finely or placed incorrectly.
 
-### 2.1. Bounded context không phải tên công nghệ
+### 2.1. A Bounded Context Is Not a Technology Name
 
-Trong thiết kế hướng miền, **bounded context** là phạm vi mà một mô hình và bộ thuật ngữ có nghĩa nhất quán. Từ “Customer” có thể mang nghĩa khác nhau ở Billing, Marketing và Support; không cần ép cả ba dùng một thực thể hay một lớp Java chung.
+In domain-driven design, a **bounded context** is the boundary within which a model and a set of terms have consistent meaning. The word “Customer” can mean different things in Billing, Marketing, and Support; there is no need to force all three to share a single entity or common Java class.
 
-Một bounded context là ứng viên cho ranh giới service, nhưng **không bắt buộc** một bounded context tương đương một microservice hoặc một repository. Tổ chức có thể thực hiện các ranh giới này dưới dạng module trong modular monolith trước, rồi tách tiến trình khi nhu cầu phát hành/vận hành thực sự xuất hiện.
+A bounded context is a candidate for a service boundary, but **it is not mandatory** that one bounded context equals one microservice or one repository. An organization can implement these boundaries as modules in a modular monolith first, then split processes when release or operational needs genuinely arise.
 
-### 2.2. Quyền sở hữu phải đi kèm quyền quyết định
+### 2.2. Ownership Must Come with Decision Authority
 
-Một service được gọi là “chủ sở hữu” khi nó có thẩm quyền:
-- Xác thực yêu cầu và cho phép hoặc từ chối chuyển trạng thái.
-- Bảo vệ những bất biến thuộc trách nhiệm của mình.
-- Cập nhật trạng thái chuẩn qua transaction/đơn vị ghi do mình kiểm soát.
-- Công bố hợp đồng và chính sách thay đổi tương thích cho người dùng hợp đồng đó.
-- Quan sát, khắc phục, đối soát sự cố và giải thích vì sao trạng thái trở thành như hiện tại.
+A service is considered an “owner” when it holds the authority to:
+- Validate requests and allow or reject state transitions.
+- Protect the invariants under its responsibility.
+- Update the canonical state via transactions/write units under its control.
+- Publish contracts and backward-compatibility policies for contract consumers.
+- Observe, troubleshoot, reconcile incidents, and explain why the state reached its current value.
 
-Nếu service khác có thể trực tiếp sửa dữ liệu, bỏ qua quyết định hoặc tự diễn giải quy tắc của chủ sở hữu, quyền sở hữu vẫn chưa được thực thi.
+If other services can directly mutate data, bypass decisions, or interpret the owner's rules on their own, ownership is not yet enforced.
 
-## 3. Sở hữu hành vi: nơi quy tắc nghiệp vụ được quyết định
+## 3. Behavior Ownership: Where Business Rules Are Decided
 
-### 3.1. Hành vi khác với CRUD
+### 3.1. Behavior Differs from CRUD
 
-“Có bảng orders nên có Order Service” là cách đặt ranh giới theo dữ liệu. Cách đặt tốt hơn hỏi: **Order có trách nhiệm đưa ra những quyết định nghiệp vụ nào?**
+“There is an `orders` table, so there is an Order Service” is a data-first way to draw boundaries. A better approach asks: **Which business decisions is Order responsible for making?**
 
-Ví dụ một Order có thể chịu trách nhiệm:
-- Nhận yêu cầu tạo đơn và kiểm tra hợp lệ theo quy tắc đặt hàng.
-- Chuyển trạng thái từ DRAFT sang PENDING hoặc từ PENDING sang CONFIRMED khi đủ điều kiện.
-- Ngăn các chuyển trạng thái trái phép, ví dụ xác nhận đơn đã hủy.
-- Quản lý hạn chót xác nhận đơn và các tác động cần diễn ra khi hết hạn.
-- Công bố kết quả chuyển trạng thái cho năng lực khác.
+For example, Order may be responsible for:
+- Receiving order creation requests and validating them against ordering rules.
+- Transitioning state from DRAFT to PENDING or from PENDING to CONFIRMED when conditions are met.
+- Preventing unauthorized transitions, such as confirming a canceled order.
+- Managing order confirmation deadlines and the actions required upon expiration.
+- Publishing state-transition outcomes for other capabilities.
 
-Các thao tác HTTP như POST, PATCH hay DELETE chỉ là cách vận chuyển yêu cầu. Hợp đồng nên thể hiện **ý định**: ConfirmOrder, CancelOrder hoặc ReserveInventory, thay vì cho mọi client quyền sửa tùy ý một trường status.
+HTTP methods such as POST, PATCH, or DELETE are merely transport mechanisms. Contracts should express **intent**: `ConfirmOrder`, `CancelOrder`, or `ReserveInventory`, rather than granting every client arbitrary permission to edit a `status` field.
 
-### 3.2. Bất biến nằm ở nơi có quyền bảo vệ
+### 3.2. Invariants Live Where Authority to Protect Them Resides
 
-**Bất biến (invariant)** là điều bắt buộc đúng ở thời điểm quyết định quan trọng. Chẳng hạn:
+An **invariant** is a condition that must hold true at critical decision points. For instance:
 
-- Một chỗ ngồi không được giữ cho hai đơn hợp lệ cùng lúc.
-- Không được hoàn tiền vượt số tiền có thể hoàn.
-- Đơn đã bị hủy cuối cùng không thể tự trở lại trạng thái đang xử lý chỉ vì một sự kiện cũ đến trễ.
-- Một yêu cầu thu tiền có cùng idempotency key không được tạo hai khoản thu độc lập.
+- One seat must not be reserved for two valid orders simultaneously.
+- A refund must not exceed the refundable amount.
+- A finally canceled order must not revert to processing merely because an old event arrives late.
+- A charge request with the same idempotency key must not create two independent charges.
 
-Nếu Inventory sở hữu lượng hàng khả dụng, Inventory phải kiểm tra và áp dụng quy tắc không bán vượt tại thời điểm giữ chỗ. Order không thể dùng số lượng đọc từ cache rồi tự trừ cột tồn kho tại một schema được chia sẻ.
+If Inventory owns available stock quantity, Inventory must check and enforce the no-overselling rule at reservation time. Order cannot read quantities from a cache and directly subtract from a stock column in a shared schema.
 
-Ví dụ thao tác tại nguồn tồn kho:
+Example operation at the inventory source:
 
 ~~~sql
 UPDATE inventory_stock
@@ -105,100 +105,100 @@ WHERE sku = :sku
   AND available >= :quantity;
 ~~~
 
-Đây là minh họa về **ghi có điều kiện và tính nguyên tử** tại Inventory. Triển khai thực tế còn phải xác thực quantity dương, kiểm tra số hàng được cập nhật, xử lý retry, kiểm tra chỗ giữ còn hạn và quan hệ giữa tổng tồn/đã giữ. Nếu không cập nhật được hàng nào, Inventory trả kết quả hết hàng hoặc xung đột theo hợp đồng.
+This illustrates **conditional writing and atomicity** inside Inventory. A real implementation must also validate positive quantities, check updated row counts, handle retries, verify active reservation expirations, and enforce relationships between total and reserved stock. If no row is updated, Inventory returns an out-of-stock or conflict result according to its contract.
 
-Quy tắc “không bán vượt” được bảo vệ ở **nơi sở hữu dữ liệu**. Một kết quả tìm kiếm cũ không thể thay thế quyết định này.
+The “no overselling” rule is protected **where data ownership resides**. A stale search result cannot replace this decision.
 
-### 3.3. Ai sở hữu hành vi khi cần nhiều năng lực?
+### 3.3. Who Owns Behavior When Multiple Capabilities Are Needed?
 
-Ví dụ “đặt hàng” bao gồm:
-1. Order nhận yêu cầu và ghi đơn ở trạng thái đang xử lý.
-2. Inventory xử lý việc giữ hàng.
-3. Payment xử lý thu tiền.
-4. Order xác nhận hoặc từ chối đơn dựa trên các kết quả.
-5. Notification gửi thông báo.
+For example, “placing an order” involves:
+1. Order receives the request and records the order in a processing state.
+2. Inventory handles stock reservation.
+3. Payment handles payment collection.
+4. Order confirms or rejects the order based on the outcomes.
+5. Notification sends notifications.
 
-Không service nào nên tự ý thực hiện công việc nội bộ của service khác. Một bộ điều phối quy trình (orchestrator) hoặc state machine có thể **sở hữu tiến trình phối hợp**, nhưng không tự nhận quyền quyết định “thanh toán thành công” hoặc “còn hàng” thay cho các service chuyên trách.
+No service should arbitrarily execute internal work belonging to another service. A workflow orchestrator or state machine can **own the coordination process**, but must not claim authority to decide “payment succeeded” or “stock is available” on behalf of the specialized services.
 
-Cần phân biệt:
-- **Sở hữu quyết định tại năng lực:** Payment chấp nhận, từ chối, hoàn tiền và giải thích trạng thái giao dịch.
-- **Sở hữu quy trình xuyên năng lực:** Order hoặc workflow component quyết định bước nào gọi tiếp, thời điểm chờ, bù trừ và khi nào đơn được xác nhận.
-- **Sở hữu trình bày:** BFF/UI kết hợp thông tin và quản lý trải nghiệm, nhưng không phải nơi đảm bảo các bất biến thanh toán hay tồn kho.
+Distinguish between:
+- **Capability decision ownership:** Payment accepts, declines, refunds, and explains transaction status.
+- **Cross-capability process ownership:** Order or a workflow component decides which step runs next, when to wait, how to compensate, and when the order is confirmed.
+- **Presentation ownership:** A BFF/UI aggregates information and manages user experience, but is not where payment or inventory invariants are guaranteed.
 
-Một quy trình có thể được phối hợp theo lệnh trung tâm hoặc các bên phản ứng theo sự kiện (choreography). Chọn cơ chế theo độ phức tạp và khả năng quan sát; dù chọn cách nào, quyền quyết định tại mỗi năng lực vẫn cần rõ ràng.
+A workflow can be coordinated via central commands (orchestration) or by parties reacting to events (choreography). Choose the mechanism based on complexity and observability; regardless of the choice, decision authority within each capability must remain clear.
 
-### 3.4. Tránh đặt quy tắc ở client hoặc gateway
+### 3.4. Avoid Placing Business Rules in Clients or Gateways
 
-API gateway có thể xác thực danh tính, định tuyến, giới hạn tốc độ và thực thi chính sách truy cập chung. BFF có thể chuẩn bị dữ liệu dành cho giao diện. Nhưng nếu gateway chứa thuật toán định giá, hoặc client tự kết luận hoàn tiền được phép dựa trên dữ liệu cũ, quy tắc sẽ bị nhân bản và khó kiểm soát.
+An API gateway can authenticate identities, route traffic, apply rate limits, and enforce shared access policies. A BFF can shape data for the UI. However, if the gateway contains pricing algorithms, or the client concludes a refund is allowed based on stale data, rules become duplicated and hard to control.
 
-Bên gọi có thể kiểm tra sớm để cải thiện trải nghiệm; **service có thẩm quyền vẫn phải kiểm tra lại** trước khi thực hiện hành động.
+Callers may perform early checks to improve UX; **the authoritative service must still revalidate** before executing the action.
 
-## 4. Sở hữu dữ liệu: ai quyết định bản ghi nào có hiệu lực?
+## 4. Data Ownership: Who Decides Which Record Is Authoritative?
 
-### 4.1. Sở hữu dữ liệu nghĩa là quyền ghi và diễn giải
+### 4.1. Data Ownership Means Write Authority and Interpretation
 
-Một mô hình thực hành hữu ích:
-- Mỗi phần dữ liệu nghiệp vụ quan trọng có **một nguồn sự thật được chỉ định**.
-- Service sở hữu là bên **duy nhất cấp quyền ghi hợp lệ** cho phần dữ liệu đó thông qua giao diện hoặc công việc nội bộ mà nó kiểm soát.
-- Các service khác có thể đọc qua API, đăng ký sự kiện hoặc giữ **bản sao phục vụ đọc** theo hợp đồng.
-- Thay đổi schema vật lý, ràng buộc, ý nghĩa và vòng đời dữ liệu thuộc trách nhiệm chủ sở hữu.
+A practical model:
+- Every important piece of business data has **one designated source of truth**.
+- The owning service is the **only party authorized to perform valid writes** for that data through interfaces or internal jobs it controls.
+- Other services can read via APIs, subscribe to events, or maintain **read replicas** under contract.
+- Physical schema changes, constraints, semantics, and data lifecycle belong to the owner's responsibility.
 
-Không có nghĩa mỗi service bắt buộc có một máy database riêng. Hai service có thể đặt schema trong cùng một cụm database để giảm chi phí hạ tầng, nhưng vẫn phải có **quyền truy cập, migration và trách nhiệm logic tách biệt**. Nếu Order có quyền UPDATE trực tiếp bảng Payment, tách instance sau này cũng không tự khôi phục ranh giới.
+This does not mean every service must have a dedicated database server. Two services can place separate schemas inside the same database cluster to reduce infrastructure costs, while still maintaining **isolated access permissions, migrations, and logical accountability**. If Order has permission to run `UPDATE` directly on Payment's table, separating instances later will not automatically restore the boundary.
 
-### 4.2. Một bảng có thể có nhiều người đọc nhưng nên có một nơi ra quyết định ghi
+### 4.2. A Table Can Have Many Readers, but Should Have One Write Authority
 
-Ví dụ:
-- Customer sở hữu hồ sơ liên hệ hiện tại.
-- Shipping cần địa chỉ giao nhận tại thời điểm giao.
-- Billing cần địa chỉ xuất hóa đơn theo chứng từ.
-- Order cần địa chỉ giao hàng được khách xác nhận khi đặt đơn.
+Example:
+- Customer owns current contact profiles.
+- Shipping needs the delivery address at the time of delivery.
+- Billing needs the invoicing address for accounting records.
+- Order needs the shipping address confirmed by the customer when placing the order.
 
-Không nên suy ra tất cả chỉ được giữ một bản địa chỉ. Có khác biệt giữa **hồ sơ hiện tại** và **snapshot theo nghiệp vụ**. Order có thể sở hữu bản chụp địa chỉ khi tạo đơn vì đây là sự thật lịch sử của đơn, kể cả sau này Customer thay địa chỉ.
+Do not conclude that everyone may hold only one address record. There is a difference between a **current profile** and a **business snapshot**. Order can own a snapshot of the address taken at order creation because that is historical fact for the order, even if Customer later changes its address.
 
-Một mô hình:
+A model:
 
-    Customer (thông tin liên hệ hiện tại)
+    Customer (current contact information)
          |
-         | cung cấp thông tin / hợp đồng xác nhận
+         | provides info / confirmation contract
          v
-    Order (snapshot địa chỉ đã chốt cho đơn)
+    Order (address snapshot locked for the order)
          |
-         +--> Shipping (địa chỉ dùng giao vận)
-         +--> Billing  (địa chỉ theo chứng từ)
+         +--> Shipping (address used for delivery)
+         +--> Billing  (address for accounting documents)
 
-Việc có nhiều bản sao không trái với quyền sở hữu nếu:
-- Mỗi bản sao có **mục đích và thời điểm hiệu lực** rõ ràng.
-- Service không dùng bản sao để tùy tiện sửa trạng thái chuẩn của người khác.
-- Có chính sách cập nhật hoặc giữ nguyên snapshot phù hợp với nghiệp vụ.
+Having multiple copies does not violate ownership if:
+- Each copy has a clear **purpose and effective timestamp**.
+- Services do not use copies to arbitrarily alter another service's canonical state.
+- Policies for updating or freezing snapshots align with business rules.
 
-### 4.3. Data ownership không phải cấm mọi bản sao
+### 4.3. Data Ownership Does Not Forbid All Replicas
 
-Các trường hợp sao chép hợp lệ:
-- **Read model:** Một service nhận sự kiện OrderConfirmed để lập bảng lịch sử đơn hàng phục vụ truy vấn.
-- **Cache:** Giá hoặc thông tin sản phẩm được lưu tạm với thời hạn cụ thể.
-- **Snapshot:** Đơn hàng giữ tên sản phẩm, đơn giá và địa chỉ tại thời điểm chốt.
-- **Analytics:** Kho dữ liệu được nạp từ các nguồn nghiệp vụ cho báo cáo và phân tích.
-- **Search index:** Chỉ mục được tạo lại từ dữ liệu sản phẩm và dữ liệu liên quan.
+Valid replication cases:
+- **Read model:** A service consumes `OrderConfirmed` events to build an order-history table for queries.
+- **Cache:** Prices or product info stored temporarily with an explicit TTL.
+- **Snapshot:** Orders store product names, unit prices, and addresses at checkout confirmation time.
+- **Analytics:** Data warehouses fed from operational sources for reporting and analysis.
+- **Search index:** Indexes rebuilt from product data and related attributes.
 
-Điều cần xác định là **mức nhất quán** và khả năng truy xuất nguồn:
-- Bản sao có thể trễ bao lâu?
-- Dữ liệu nào có thể dùng để ra quyết định và dữ liệu nào chỉ để hiển thị?
-- Làm sao xử lý sự kiện trùng, đến trễ, thiếu hoặc sai thứ tự?
-- Khi có mâu thuẫn, nguồn nào được tin và cách đối soát?
-- Khi có yêu cầu xóa hoặc thay đổi dữ liệu, các bản sao được cập nhật theo nghĩa vụ nào?
+What must be specified is **consistency level** and lineage traceability:
+- How stale can the replica be?
+- Which data can drive decisions and which data are display-only?
+- How are duplicate, late, missing, or out-of-order events handled?
+- When conflicts occur, which source is trusted and how is reconciliation performed?
+- When deletion or modification is requested, under what obligations are replicas updated?
 
-### 4.4. Không chia sẻ bảng để tiết kiệm một lời gọi API
+### 4.4. Do Not Share Tables Just to Save an API Call
 
-Một lỗi thường gặp:
+A common mistake:
 
     order-service  ----\
                         +---- shared_db.orders + payments + stock
     payment-service ----/
     inventory-service--/
 
-Đây là **chia sẻ dữ liệu ở mức triển khai nội bộ**. Những thay đổi tên cột, chỉ mục, ràng buộc hoặc transaction của một service có thể phá vỡ service khác. Nó cũng cho phép một service bỏ qua chính sách nghiệp vụ của chủ sở hữu.
+This is **data sharing at the internal implementation level**. Column renames, index changes, constraints, or transactions in one service can break another. It also allows a service to bypass the owner's business policies.
 
-Mô hình ranh giới rõ hơn:
+A clearer boundary model:
 
     Order ---> Order DB / Order schema
       |
@@ -206,34 +206,34 @@ Mô hình ranh giới rõ hơn:
       |
       +-- reserve request --> Inventory --> Inventory data
 
-Service có thể dùng cùng hạ tầng database vật lý, nhưng chỉ đi qua hợp đồng công bố khi tương tác xuyên ranh giới nghiệp vụ. Khi cần báo cáo tổng hợp, hãy xem xét read model, query composition hoặc kho phân tích, thay vì nối trực tiếp bảng nội bộ của nhiều service trong một truy vấn nghiệp vụ trực tuyến.
+Services may share physical database infrastructure, but must cross business boundaries only through published contracts. When consolidated reporting is needed, consider read models, query composition, or an analytical warehouse rather than directly joining internal tables of multiple services in an online business query.
 
-### 4.5. Tham chiếu xuyên service
+### 4.5. Cross-Service References
 
-Order cần biết customerId và skuId nhưng không nhất thiết sở hữu mọi chi tiết Customer hoặc Catalog. Thay vì foreign key vật lý xuyên database service, có thể dùng **tham chiếu định danh** cùng cơ chế xác thực nghiệp vụ:
-- Khi tạo đơn, kiểm tra mã sản phẩm có thể giao dịch được theo quy tắc được công bố.
-- Lưu những thuộc tính cần giữ làm snapshot.
-- Chấp nhận rằng thông tin tham khảo có thể thay đổi sau.
-- Thiết kế cách xử lý trường hợp bản ghi nguồn bị vô hiệu hóa hoặc không còn đọc được.
+Order needs to know `customerId` and `skuId`, yet does not need to own every Customer or Catalog detail. Instead of physical foreign keys across service databases, use **identifier references** alongside business validation mechanisms:
+- At order creation, verify that product SKUs are sellable under published rules.
+- Store required attributes as snapshots.
+- Accept that reference information may change later.
+- Design handling for cases where the source record is deactivated or no longer readable.
 
-Không dùng “không có foreign key xuyên service” để bỏ qua tính đúng đắn. Bất biến liên quan vẫn phải có cơ chế kiểm tra phù hợp, ví dụ xác nhận tại thời điểm đặt hàng hoặc quy trình giữ chỗ.
+Do not use “no cross-service foreign keys” as an excuse to ignore correctness. Related invariants must still have proper verification mechanisms, such as confirmation at order placement or reservation workflows.
 
-## 5. Sở hữu hợp đồng: ai công bố cách tương tác?
+## 5. Contract Ownership: Who Publishes How to Interact?
 
-**Hợp đồng (contract)** là cam kết mà bên gọi có thể dựa vào khi tương tác với một service. Nó gồm nhiều hơn hình dạng JSON:
-- Ý nghĩa nghiệp vụ của lệnh, kết quả và trạng thái.
-- Trường dữ liệu, kiểu, đơn vị đo, giá trị hợp lệ, ý nghĩa thiếu/null.
-- Mã lỗi và khả năng thử lại.
-- Quy tắc xác thực và phân quyền.
-- Idempotency, thứ tự, độ trễ, phân trang, timeout và giới hạn tải khi có cam kết.
-- Phiên bản và cách thay đổi tương thích.
-- Với sự kiện: thời điểm sự kiện được coi là xảy ra, chủ thể phát, cách đọc phiên bản, khả năng gửi trùng hoặc phát lại.
+A **contract** is the commitment callers can rely on when interacting with a service. It encompasses more than JSON shape:
+- Business meaning of commands, outcomes, and statuses.
+- Data fields, types, units of measurement, valid values, and semantics of missing/null values.
+- Error codes and retryability.
+- Authentication and authorization rules.
+- Idempotency, ordering, latency, pagination, timeouts, and rate limits when committed.
+- Versioning and compatible evolution paths.
+- For events: when the event is considered to have occurred, publishing authority, how versions are read, and duplicate delivery or replay behavior.
 
-Một API trả HTTP 200 vẫn có thể vi phạm hợp đồng nếu nó trả “đã thanh toán” khi mới chỉ tiếp nhận yêu cầu từ nhà cung cấp thanh toán.
+An API returning HTTP 200 can still violate its contract if it returns “paid” when it has only queued the request with a payment provider.
 
-### 5.1. Hợp đồng lệnh khác hợp đồng truy vấn
+### 5.1. Command Contracts Differ from Query Contracts
 
-**Command:** Yêu cầu một service *thử thực hiện hành vi*.
+**Command:** Requests a service to *attempt to perform a behavior*.
 
 ~~~http
 POST /inventory/reservations
@@ -247,7 +247,7 @@ Idempotency-Key: reserve-order-ord-123
 }
 ~~~
 
-Ví dụ phản hồi thành công:
+Example success response:
 
 ~~~json
 {
@@ -257,9 +257,9 @@ Ví dụ phản hồi thành công:
 }
 ~~~
 
-Ý nghĩa: Inventory đã áp dụng các điều kiện nghiệp vụ và thực hiện giữ chỗ theo chính sách, không chỉ nhận JSON hợp lệ. Idempotency key ngăn cùng một yêu cầu được thử lại tạo ra hai lần giữ chỗ không chủ ý, **trong phạm vi chính sách lưu giữ và nhận diện request mà API công bố**.
+Meaning: Inventory applied business conditions and performed the reservation according to policy, not merely validated JSON syntax. The idempotency key prevents retried requests from creating unintended duplicate reservations, **within the retention and request-matching policy published by the API**.
 
-**Query:** Yêu cầu xem dữ liệu đã biết, có thể qua read model.
+**Query:** Requests to view known data, possibly via a read model.
 
 ~~~http
 GET /orders/ord-123/summary
@@ -274,11 +274,11 @@ GET /orders/ord-123/summary
 }
 ~~~
 
-Nếu summary là projection bất đồng bộ, hợp đồng phải chỉ rõ độ trễ có thể xảy ra. Việc Query trả giá trị cũ **không cấp quyền** cho bên gọi tự sửa trạng thái chuẩn để “làm cho khớp”.
+If the summary is an asynchronous projection, the contract must specify potential lag. A Query returning stale data **does not grant callers permission** to directly edit canonical state to “make it match.”
 
-### 5.2. Event contract mô tả sự thật đã xảy ra
+### 5.2. Event Contracts Describe Facts That Have Happened
 
-Sự kiện miền (domain event) nên diễn đạt một điều đã xảy ra dưới thẩm quyền service sở hữu:
+A domain event should express something that has already happened under the owning service's authority:
 
 ~~~json
 {
@@ -295,63 +295,63 @@ Sự kiện miền (domain event) nên diễn đạt một điều đã xảy ra
 }
 ~~~
 
-Inventory có quyền công bố InventoryReserved vì chính nó quyết định việc giữ hàng. Order có thể nhận sự kiện để tiếp tục quy trình, nhưng không nên diễn giải nó thành “PaymentSucceeded”.
+Inventory has the authority to publish `InventoryReserved` because it decides stock reservation. Order can consume the event to continue the workflow, but must not interpret it as “PaymentSucceeded.”
 
-**Sự kiện khác lệnh:** InventoryReserved nói việc giữ hàng đã xảy ra; ReserveInventory là yêu cầu để việc đó xảy ra. Trộn lẫn hai ý nghĩa khiến consumer khó biết có được phép từ chối hay cần tự thực hiện thao tác nào.
+**Events differ from commands:** `InventoryReserved` states that reservation already occurred; `ReserveInventory` is a request for it to occur. Mixing the two meanings makes it unclear to consumers whether they may reject it or must execute an operation themselves.
 
-Một sự kiện integration không cần công bố toàn bộ model nội bộ. Trường dữ liệu nên đủ cho mục đích hợp đồng, tránh lộ chi tiết bảng, khóa nội bộ không cần thiết hoặc dữ liệu nhạy cảm.
+An integration event does not need to expose the entire internal model. Fields should suffice for contract purposes, avoiding leakage of table details, unnecessary internal keys, or sensitive data.
 
-### 5.3. Chủ sở hữu hợp đồng chịu trách nhiệm gì?
+### 5.3. What Does a Contract Owner Bear Responsibility For?
 
-Với API/sự kiện do service công bố, đội sở hữu:
-- Viết tài liệu mô tả ngữ nghĩa thay vì chỉ liệt kê trường.
-- Định nghĩa lỗi, trạng thái trung gian và điều kiện hoàn tất.
-- Duy trì phiên bản/hướng tiến hóa tương thích trong thời gian thỏa thuận.
-- Xây dựng kiểm thử hợp đồng với những cách sử dụng đã biết.
-- Công bố kế hoạch bỏ tính năng, thời hạn và đường chuyển đổi.
-- Theo dõi sự cố hợp đồng, tăng độ trễ và thay đổi hành vi.
-- Phối hợp người tiêu thụ hợp đồng khi có thay đổi phá vỡ tương thích.
+For APIs/events published by a service, the owning team:
+- Writes documentation describing semantics rather than merely listing fields.
+- Defines errors, intermediate states, and completion conditions.
+- Maintains versions/compatible evolution paths for an agreed support window.
+- Builds contract tests against known usage patterns.
+- Publishes deprecation plans, timelines, and migration paths.
+- Monitors contract errors, latency increases, and behavioral changes.
+- Coordinates with contract consumers when breaking changes occur.
 
-**Người tiêu thụ cũng có trách nhiệm:** Dùng trường theo nghĩa đã công bố, chịu được trường không liên quan nếu định dạng cho phép, công bố những kỳ vọng quan trọng và kiểm thử các luồng của mình. Quyền sở hữu contract không có nghĩa bên cung cấp được đổi tùy ý không thông báo.
+**Consumers also carry responsibilities:** Use fields according to published semantics, tolerate irrelevant fields if the format allows, declare critical expectations, and test their own flows. Contract ownership does not entitle the provider to make arbitrary unannounced changes.
 
-## 6. Ba quyền sở hữu phải ăn khớp nhau
+## 6. The Three Ownerships Must Align
 
-Một thiết kế có thể mắc lỗi ngay cả khi từng mặt nhìn riêng có vẻ hợp lý.
+A design can be flawed even when each dimension looks reasonable in isolation.
 
-| Tình huống | Quyền sở hữu nào đang lệch? | Hệ quả |
+| Scenario | Which Ownership Is Misaligned? | Consequence |
 |---|---|---|
-| Order gửi UPDATE trực tiếp vào bảng Inventory | Dữ liệu và hành vi | Bỏ qua quy tắc giữ chỗ, khó thay schema |
-| Payment trả trường rawGatewayStatus, client tự kết luận giao dịch hoàn tất | Hợp đồng và hành vi | Mỗi consumer hiểu trạng thái theo cách khác |
-| Hai service cùng có endpoint SetCustomerStatus, cùng ghi một bảng | Hành vi và dữ liệu | Không có nơi giải quyết xung đột có thẩm quyền |
-| Inventory phát event ProductPriceChanged dù không quản lý giá | Hợp đồng và trách nhiệm nghiệp vụ | Người nhận tin nhầm nguồn sự thật |
-| Catalog sở hữu giá, Checkout lưu đơn giá đã chốt | Có thể đúng nếu phân biệt snapshot | Mỗi dữ liệu có thời điểm và nghĩa riêng |
-| BFF tập hợp thông tin Order, Payment, Inventory để trình bày | Có thể đúng nếu chỉ là đọc | BFF không được tự quyết định bất biến |
-| Order điều phối giữ hàng và thanh toán | Có thể đúng nếu Order chỉ sở hữu quy trình | Mỗi service vẫn kiểm tra lệnh của mình |
+| Order sends `UPDATE` directly to Inventory's table | Data and behavior | Bypasses reservation rules; hard to change schema |
+| Payment returns `rawGatewayStatus`; client infers completion | Contract and behavior | Every consumer interprets status differently |
+| Two services expose `SetCustomerStatus` and write the same table | Behavior and data | No authoritative conflict resolution point |
+| Inventory publishes `ProductPriceChanged` without managing pricing | Contract and business responsibility | Consumers trust the wrong source of truth |
+| Catalog owns prices; Checkout saves locked unit prices | Can be valid if snapshots are distinguished | Each record has its own timestamp and meaning |
+| BFF aggregates Order, Payment, and Inventory info for display | Can be valid if read-only | BFF must not decide invariants itself |
+| Order orchestrates stock reservation and payment | Can be valid if Order only owns the workflow | Each service still validates its own commands |
 
-Một câu hỏi kiểm tra nhanh: **Nếu đổi quy tắc nghiệp vụ này, ai phải sửa code? Nếu đổi cách lưu dữ liệu, ai phải deploy? Nếu đổi định dạng hợp đồng, ai cần được thông báo?** Nếu câu trả lời mặc định luôn là “mọi service”, ranh giới có vấn đề.
+A quick check question: **If this business rule changes, who must modify code? If data storage changes, who must deploy? If the contract format changes, who must be notified?** If the default answer is always “every service,” the boundaries have a problem.
 
-## 7. Ví dụ xuyên suốt: đặt hàng, thanh toán và tồn kho
+## 7. End-to-End Example: Ordering, Payment, and Inventory
 
-Giả sử một hệ thống thương mại điện tử gồm Catalog, Pricing, Order, Inventory, Payment và Notification.
+Suppose an e-commerce system consists of Catalog, Pricing, Order, Inventory, Payment, and Notification.
 
-### 7.1. Bản đồ trách nhiệm
+### 7.1. Responsibility Map
 
-| Năng lực | Hành vi sở hữu | Dữ liệu có thẩm quyền | Hợp đồng công bố |
+| Capability | Owned Behavior | Authoritative Data | Published Contracts |
 |---|---|---|---|
-| Catalog | Quản lý thông tin danh mục và trạng thái công bố sản phẩm | Product, category, mô tả hiện tại | ProductPublished, GetProduct |
-| Pricing | Định giá và áp dụng chính sách giá tại thời điểm được yêu cầu | Price rule, price list, version | QuotePrice, PriceChanged |
-| Order | Tạo, quản lý vòng đời và xác nhận đơn theo kết quả nghiệp vụ | Order, order lines, trạng thái đơn, snapshot đã chốt | CreateOrder, CancelOrder, OrderConfirmed |
-| Inventory | Quyết định lượng khả dụng và giữ/giải phóng hàng | Stock, reservation, movement | ReserveStock, ReleaseReservation, InventoryReserved |
-| Payment | Thu tiền, lưu trạng thái giao dịch và hoàn tiền | PaymentAttempt, transaction, refund | ChargePayment, RefundPayment, PaymentSucceeded |
-| Notification | Gửi thông báo, quản lý template và trạng thái giao | Message, delivery attempt, template | SendNotification, MessageDelivered |
+| Catalog | Manage catalog info and product publication states | Product, category, current descriptions | `ProductPublished`, `GetProduct` |
+| Pricing | Calculate prices and apply pricing policies on request | Price rules, price lists, versions | `QuotePrice`, `PriceChanged` |
+| Order | Create, manage lifecycle, and confirm orders from business results | Order, order lines, order state, locked snapshots | `CreateOrder`, `CancelOrder`, `OrderConfirmed` |
+| Inventory | Decide available stock and reserve/release items | Stock, reservations, movements | `ReserveStock`, `ReleaseReservation`, `InventoryReserved` |
+| Payment | Collect funds, track transaction states, and issue refunds | PaymentAttempt, transactions, refunds | `ChargePayment`, `RefundPayment`, `PaymentSucceeded` |
+| Notification | Send notifications; manage templates and delivery status | Messages, delivery attempts, templates | `SendNotification`, `MessageDelivered` |
 
-Bảng trên chỉ là **một cách phân ranh giới**. Một tổ chức có thể kết hợp Catalog và Pricing nếu quy tắc liên quan chặt và nhịp thay đổi giống nhau. Điều quan trọng là bảo đảm một quyết định không bị tách thành nhiều nơi cùng có quyền sửa.
+The table above is just **one way to draw boundaries**. An organization may combine Catalog and Pricing if rules are tightly coupled and change at the same cadence. What matters is ensuring a single decision is not split across multiple parties with shared write rights.
 
-### 7.2. Giá hiển thị và giá chốt đơn
+### 7.2. Displayed Price vs. Order-Lock Price
 
-Khách xem giá 100.000 đồng từ danh mục. Sau đó Pricing cập nhật giá còn 95.000 đồng. Khi tạo đơn, Order không nên lấy “giá hiện trên trình duyệt” làm thẩm quyền cuối cùng nếu chính sách buộc xác minh giá tại thời điểm chốt.
+A customer sees a price of 100,000 VND in the catalog. Pricing then updates the price to 95,000 VND. When creating an order, Order should not treat the “price displayed in the browser” as the final authority if policy requires price verification at checkout time.
 
-Luồng có thể là:
+A flow could be:
 
     Client -- CreateOrder(items) --> Order
                                      |
@@ -365,94 +365,94 @@ Luồng có thể là:
                                            |
                                            +-- Proceed Payment
 
-Order lưu snapshot đơn giá có hiệu lực cho đơn đã được chấp nhận, còn Pricing vẫn sở hữu chính sách tính giá hiện tại. Khi Pricing đổi cách tính thuế, khuyến mãi hay bảng giá, Order không nên sao chép toàn bộ thuật toán ấy vào code để tránh lời gọi API.
+Order stores a snapshot of the effective unit prices for an accepted order, while Pricing still owns current pricing policies. When Pricing changes tax, promotion, or price-list calculations, Order should not duplicate that entire algorithm into its codebase just to avoid an API call.
 
-Nếu nghiệp vụ cho phép báo giá có thời hạn, hợp đồng QuotePrice cần nói rõ:
-- Giá trị, đơn vị tiền tệ, thuế/phí đã gồm hay chưa.
-- Thời điểm hết hiệu lực hoặc điều kiện thay đổi.
-- Định danh/version để xác minh hoặc ghi vào đơn.
-- Cách xử lý khi mã khuyến mãi không còn hợp lệ.
-- Một đơn nhiều mặt hàng cần tính nhất quán tổng thể ra sao.
+If the business allows time-limited price quotes, the `QuotePrice` contract must specify:
+- Amount, currency, and whether taxes/fees are included.
+- Expiration time or conditions under which the quote changes.
+- Identifier/version for verification or recording on the order.
+- Handling when a promo code is no longer valid.
+- How multi-item orders maintain overall consistency.
 
-### 7.3. Inventory không có quyền thu tiền
+### 7.3. Inventory Does Not Have Authority to Collect Money
 
-Sau khi giữ hàng, Order có thể yêu cầu Payment thực hiện thu tiền. Payment phải bảo vệ idempotency, theo dõi trạng thái tại nhà cung cấp và xử lý trường hợp timeout không rõ đã thu hay chưa.
+After reserving stock, Order can request Payment to collect payment. Payment must enforce idempotency, track provider status, and handle timeouts where collection outcome is unknown.
 
-Nếu Payment trả trạng thái PENDING, Order không được tự suy ra FAILED và thử thu tiền mới bằng khóa khác ngay lập tức. Cần theo dõi hoặc đối soát theo hợp đồng. PaymentSucceeded chỉ được công bố khi Payment có bằng chứng đủ theo chính sách của mình.
+If Payment returns `PENDING`, Order must not assume `FAILED` and immediately retry charging with a new key. It must monitor or reconcile according to the contract. `PaymentSucceeded` may be published only when Payment has sufficient evidence under its own policies.
 
-Khi Payment thất bại, Order điều phối việc giải phóng tồn kho. Nhưng Order không cập nhật trực tiếp inventory_reservation thành RELEASED. Nó gửi yêu cầu phù hợp cho Inventory; Inventory thực hiện chuyển trạng thái và công bố kết quả.
+When Payment fails, Order coordinates releasing inventory. However, Order does not directly update `inventory_reservation` to `RELEASED`. It sends the appropriate request to Inventory; Inventory executes the state transition and publishes the outcome.
 
-### 7.4. Notification không kiểm soát trạng thái đơn
+### 7.4. Notification Does Not Control Order Status
 
-Một consumer nhận OrderConfirmed để gửi email xác nhận. Nó có thể retry, dùng template và cập nhật delivery log. Nếu email thất bại, tùy chính sách, đơn vẫn có thể giữ CONFIRMED. Gửi email không thành công không đủ để tự hủy một đơn đã hoàn tất nghiệp vụ.
+A consumer receives `OrderConfirmed` to send a confirmation email. It can retry, render templates, and update delivery logs. If the email fails, depending on policy, the order can remain `CONFIRMED`. Email delivery failure is insufficient to automatically cancel a business-completed order.
 
-Tách bạch này tránh tình trạng lỗi nhà cung cấp email lan truyền thành lỗi đặt hàng.
+This separation prevents email provider outages from cascading into order-placement failures.
 
-## 8. Đặt ranh giới theo quy tắc và sự thay đổi
+## 8. Setting Boundaries by Rules and Change
 
-Không có thuật toán duy nhất chọn đúng microservice. Có thể tiến hành theo các bước:
+There is no single algorithm for picking the right microservices. Proceed with these steps:
 
-### Bước 1 — Xác định năng lực và ngôn ngữ nghiệp vụ
+### Step 1 — Identify Capabilities and Business Language
 
-Phỏng vấn người làm sản phẩm và chuyên gia miền: đâu là các sự kiện quan trọng, quyết định có hậu quả, dữ liệu và điều kiện thành công? Ghi thuật ngữ theo ngữ cảnh. Ví dụ “trạng thái thanh toán” ở Payment có thể có AUTHORIZED, CAPTURED, REFUNDED; ở Order có thể chỉ cần AWAITING_PAYMENT, PAID hoặc FAILED theo nghĩa quản lý đơn.
+Interview product managers and domain experts: what are the major events, consequential decisions, data, and success criteria? Record terminology per context. For example, “payment status” in Payment may have `AUTHORIZED`, `CAPTURED`, `REFUNDED`; in Order, it may only need `AWAITING_PAYMENT`, `PAID`, or `FAILED` in order-management terms.
 
-Tránh cố dùng một enum trạng thái toàn công ty khi các ngữ cảnh có nghĩa khác nhau.
+Avoid forcing a company-wide status enum when contexts carry different meanings.
 
-### Bước 2 — Gom các quy tắc cần cùng thay đổi
+### Step 2 — Group Rules That Must Change Together
 
-Xem lịch sử thay đổi và tình huống nghiệp vụ. Những quy tắc thường phải thay cùng nhau, cùng bảo vệ một bất biến và cùng dùng một ngôn ngữ miền có thể nên ở cùng ranh giới.
+Examine change history and business scenarios. Rules that frequently change together, jointly protect an invariant, and share a domain language likely belong within the same boundary.
 
-Các gợi ý:
-- Quy tắc chuyển trạng thái và dữ liệu aggregate nên gần nhau.
-- Những chức năng chỉ gắn với nhau do màn hình UI chưa chắc thuộc một service.
-- Những dữ liệu cùng nằm trong một database cũ chưa chắc có cùng chủ sở hữu miền.
-- Một nhóm kỹ sư sở hữu nhiều năng lực chưa có nghĩa cần gộp hết thành một service.
+Hints:
+- State-transition rules and aggregate data should stay close together.
+- Features grouped solely on a UI screen do not necessarily belong in one service.
+- Data co-located in an old database do not necessarily share a domain owner.
+- One engineering team owning multiple capabilities does not mean they must all be merged into one service.
 
-### Bước 3 — Vẽ bảng quyền quyết định
+### Step 3 — Draw a Decision Authority Table
 
-Với từng hành vi, ghi:
-- Ai nhận command?
-- Ai có quyền đồng ý/từ chối và tại sao?
-- Bất biến nào phải luôn đúng?
-- Dữ liệu chuẩn nào cần đọc/ghi trong quyết định?
-- Ai phát sự kiện xác nhận đã xảy ra?
-- Service nào chỉ quan sát/kết hợp thông tin?
+For each behavior, record:
+- Who receives the command?
+- Who has authority to approve/reject and why?
+- Which invariants must always hold?
+- Which canonical data must be read/written during the decision?
+- Who emits the event confirming it occurred?
+- Which services only observe or compose information?
 
-Nếu một hàng có hai service đều mang vai trò quyết định cuối cùng, cần tìm nguyên nhân. Có thể đó là hai quyết định khác nhau đang dùng cùng tên; cũng có thể ranh giới chưa xác định rõ.
+If a row shows two services both acting as final decision makers, investigate why. They may be two distinct decisions sharing the same name, or the boundary may be poorly defined.
 
-### Bước 4 — Liệt kê phụ thuộc xuyên ranh giới
+### Step 4 — List Cross-Boundary Dependencies
 
-Phân biệt:
-- **Phụ thuộc tại thời điểm quyết định:** Order phải biết Inventory có thể giữ hàng không.
-- **Phụ thuộc dữ liệu:** Reporting cần tổng hợp Order và Payment.
-- **Phụ thuộc sự kiện:** Notification cần biết khi OrderConfirmed.
-- **Phụ thuộc phát hành:** Một đổi schema Order luôn buộc Payment triển khai cùng lúc.
-- **Phụ thuộc quy trình:** Hai service phải phối hợp để hoàn thành một công việc có nhiều bước.
+Distinguish:
+- **Decision-time dependency:** Order must know whether Inventory can reserve stock.
+- **Data dependency:** Reporting needs to aggregate Order and Payment.
+- **Event dependency:** Notification needs to know when `OrderConfirmed` occurs.
+- **Release dependency:** An Order schema change always forces Payment to deploy simultaneously.
+- **Process dependency:** Two services must coordinate to complete a multi-step job.
 
-Mỗi loại có giải pháp khác nhau: hợp đồng đồng bộ, read model, sự kiện, thay đổi tương thích theo giai đoạn hoặc workflow/state machine. Không nên xử lý mọi phụ thuộc bằng cách nối thêm API đồng bộ.
+Each type has a different solution: synchronous contracts, read models, events, phased compatible changes, or workflows/state machines. Do not resolve every dependency by chaining more synchronous APIs.
 
-### Bước 5 — Thử một thay đổi nghiệp vụ
+### Step 5 — Test with a Business Change
 
-Chọn ví dụ: “Thêm chính sách giữ hàng 15 phút cho đơn chưa thanh toán”. Hỏi:
-- Có sửa mỗi Inventory và phần điều phối ở Order theo hợp đồng đã có không?
-- Payment có cần đổi schema vì lý do không liên quan không?
-- Có service nào truy cập trực tiếp trường expires_at của Inventory rồi phụ thuộc cách lưu nội bộ?
-- Có thể thử nghiệm và triển khai thay đổi theo giai đoạn mà consumer phiên bản cũ vẫn hoạt động?
+Pick an example: “Add a 15-minute stock-hold policy for unpaid orders.” Ask:
+- Can only Inventory and Order's coordination logic be edited under the existing contract?
+- Does Payment need schema changes for unrelated reasons?
+- Does any service directly access Inventory's `expires_at` column and depend on internal storage?
+- Can the change be tested and rolled out in phases while old consumer versions keep working?
 
-Một ranh giới tốt làm cho thay đổi có liên quan **tập trung ở nơi chịu trách nhiệm**, và ảnh hưởng lên phần còn lại được kiểm soát qua hợp đồng.
+Good boundaries keep relevant changes **focused where accountability lies**, with impact on the rest controlled through contracts.
 
-## 9. Thiết kế API để giữ quyền sở hữu hành vi
+## 9. Designing APIs to Preserve Behavior Ownership
 
-### 9.1. Công bố ý định, không mở cổng sửa bảng
+### 9.1. Publish Intent, Do Not Open a Table-Editing Gate
 
-API kiểu:
+An API like:
 
 ~~~http
 PATCH /inventory/items/SKU-7
 { "available": 100 }
 ~~~
 
-cho phép client áp một giá trị có thể bỏ qua quy tắc nghiệp vụ. Với phần mềm chỉ dành cho quản trị kho có kiểm soát, API như vậy có thể hợp lý nếu quy tắc được thực thi phía server. Nhưng với consumer nghiệp vụ như Order, API sau thường rõ ý hơn:
+lets clients force a value that can bypass business rules. For tightly controlled inventory-admin tooling, such an API might make sense if server-side rules are enforced. For business consumers like Order, however, the following API is clearer in intent:
 
 ~~~http
 POST /inventory/reservations
@@ -463,167 +463,167 @@ POST /inventory/reservations
 }
 ~~~
 
-Ý định “giữ 2 đơn vị” cho phép Inventory thực hiện kiểm tra tồn, xung đột đồng thời, hạn giữ, tồn bị khóa, quy tắc phân bổ và audit. API không cần để lộ cách lưu bảng tồn kho.
+The intent “reserve 2 units” lets Inventory run stock checks, concurrency conflict handling, expiration rules, locked stock checks, allocation rules, and auditing. The API need not expose how inventory tables are structured.
 
-### 9.2. Hợp đồng lỗi là một phần của quyền quyết định
+### 9.2. Error Contracts Are Part of Decision Authority
 
-Ví dụ ReserveStock có thể trả:
-- **RESERVED:** Giữ hàng thành công; có reservationId và hạn giữ.
-- **INSUFFICIENT_STOCK:** Quy tắc nghiệp vụ từ chối, thử lại ngay với cùng điều kiện thường không hữu ích.
-- **CONFLICT:** Trạng thái thay đổi đồng thời, có thể thử lại sau khi đọc/đánh giá lại.
-- **PENDING:** Hệ thống đã nhận yêu cầu nhưng chưa hoàn thành; client cần tra trạng thái theo requestId.
-- **UNAVAILABLE:** Không thể quyết định tại thời điểm này; không được tự suy thành hết hàng hoặc đã giữ hàng.
+For example, `ReserveStock` may return:
+- **RESERVED:** Reservation succeeded; includes `reservationId` and expiration.
+- **INSUFFICIENT_STOCK:** Rejected by business rule; immediate retry under identical conditions is usually unhelpful.
+- **CONFLICT:** Concurrent state modification; retryable after re-reading/re-evaluating.
+- **PENDING:** Request accepted but not yet finished; client must check status via `requestId`.
+- **UNAVAILABLE:** Unable to decide right now; must not infer out-of-stock or reserved.
 
-Mã HTTP, error body và semantics phải được cụ thể hóa. Không nên để client dựa vào chuỗi thông báo tiếng Anh rồi suy ra quyết định giao dịch.
+HTTP status codes, error bodies, and semantics must be explicit. Never let clients parse English message strings to infer transactional decisions.
 
-### 9.3. Tính lặp an toàn và giới hạn hiệu lực
+### 9.3. Idempotency and Validity Limits
 
-Khi mạng lỗi, client có thể gửi cùng lệnh nhiều lần. Chủ sở hữu command cần quyết định idempotency:
-- Khóa định danh yêu cầu theo caller/tenant/phạm vi phù hợp.
-- Cùng khóa với cùng nội dung trả về kết quả cũ hoặc trạng thái tương ứng.
-- Cùng khóa nhưng payload khác phải được xử lý theo chính sách xung đột.
-- Có thời hạn lưu khóa được công bố khi cần.
-- Tác động phụ như gửi thông điệp hoặc gọi payment provider cũng phải được bảo vệ theo ranh giới tương ứng.
+When networks fail, clients may send the same command multiple times. The command owner must define idempotency:
+- Key identifying the request scoped appropriately by caller/tenant/operation.
+- Same key with identical payload returns the prior outcome or matching state.
+- Same key with different payload must be handled under a conflict policy.
+- Published key-retention window when needed.
+- Side effects such as emitting messages or calling payment providers must also be guarded within their corresponding boundaries.
 
-Không nên tuyên bố “exactly once” toàn hệ thống chỉ vì message broker hỗ trợ một tính năng tên tương tự. Tác động qua nhiều datastore, HTTP và nhà cung cấp bên ngoài cần thiết kế chống trùng và đối soát.
+Do not claim system-wide “exactly once” just because a message broker advertises a similarly named feature. Effects spanning multiple datastores, HTTP calls, and external providers require explicit deduplication and reconciliation.
 
-### 9.4. Ngữ nghĩa hợp đồng quan trọng hơn DTO
+### 9.4. Contract Semantics Matter More Than DTOs
 
-Một DTO chứa trường status, amount hoặc version vẫn chưa đủ. Người dùng API cần biết:
-- amount tính theo đơn vị nhỏ nhất hay đơn vị tiền tệ thông thường?
-- status đã xác nhận cuối cùng hay mới được xử lý cục bộ?
-- createdAt do client hay server quyết định?
-- Có thể thấy bản ghi vừa tạo trên endpoint query lập tức không?
-- Quy trình có thể kết thúc bằng trạng thái chưa xác định không?
-- Điều gì xảy ra khi nhận nhiều lệnh hủy cùng một giao dịch?
+A DTO containing `status`, `amount`, or `version` fields is not enough. API users need to know:
+- Is `amount` in minor units or standard currency units?
+- Is `status` finally confirmed or only locally accepted?
+- Is `createdAt` decided by client or server?
+- Is a newly created record immediately visible on query endpoints?
+- Can the process end in an undetermined state?
+- What happens when multiple cancel commands arrive for the same transaction?
 
-Tài liệu OpenAPI, AsyncAPI hoặc schema registry giúp diễn tả cấu trúc; quy tắc nghiệp vụ vẫn cần mô tả và kiểm thử bằng trường hợp cụ thể.
+OpenAPI, AsyncAPI, or schema registries help describe structure; business rules still require prose specification and test cases.
 
-## 10. Hợp đồng sự kiện và quyền sở hữu dữ liệu phát sinh
+## 10. Event Contracts and Ownership of Derived Data
 
-### 10.1. Event không nên là bản sao nguyên bảng
+### 10.1. Events Should Not Be Raw Table Replicas
 
-Một lỗi thiết kế là dùng sự kiện như cơ chế nhân bản mọi cột của bảng nội bộ: mỗi lần thay schema cần cập nhật hàng loạt consumer. Event nên cho consumer biết **sự thật nghiệp vụ có ích** và dữ liệu tối thiểu mà hợp đồng cho phép phụ thuộc.
+A common design flaw is using events to replicate every column of an internal table: every schema change breaks a batch of consumers. Events should tell consumers **useful business facts** and the minimal data the contract permits them to depend on.
 
-Ví dụ OrderConfirmed có thể gồm orderId, version, thời điểm, tham chiếu khách hàng và những dữ liệu cần thiết cho use case đã thống nhất. Những trường nhạy cảm hoặc cấu trúc nội bộ không liên quan nên được loại trừ; consumer cần thêm dữ liệu có thể yêu cầu qua hợp đồng khác hoặc được bổ sung có kiểm soát.
+For instance, `OrderConfirmed` can contain `orderId`, `version`, timestamp, customer reference, and data needed for agreed use cases. Sensitive fields or unrelated internal structures should be excluded; consumers needing more data can request them through another contract or controlled additions.
 
-### 10.2. Ai có quyền phát sự kiện?
+### 10.2. Who Has Authority to Publish Events?
 
-Quy tắc hữu ích: service nào có thẩm quyền kết luận một sự thật thì service đó nên là **nguồn công bố đáng tin cậy** cho sự thật ấy.
+A helpful rule: whichever service has authority to conclude a fact should be the **trusted publishing source** for that fact.
 
-- Payment phát PaymentCaptured sau khi trạng thái giao dịch đủ điều kiện.
-- Inventory phát StockReserved khi quyền giữ chỗ được cấp.
-- Order phát OrderConfirmed khi đơn đạt điều kiện xác nhận.
-- Notification phát NotificationDelivered khi bằng chứng gửi thông báo đủ theo định nghĩa hợp đồng.
+- Payment publishes `PaymentCaptured` after transaction state satisfies criteria.
+- Inventory publishes `StockReserved` when reservation rights are granted.
+- Order publishes `OrderConfirmed` when the order meets confirmation criteria.
+- Notification publishes `NotificationDelivered` when delivery evidence satisfies the contract definition.
 
-Một service trung gian có thể chuyển tiếp, kết hợp hoặc biến đổi sự kiện cho mục đích integration, nhưng cần định danh rõ **sự kiện nguồn**, **thẩm quyền** và quy tắc biến đổi. Tránh “event tên giống nhau” do nhiều service tự công bố từ các phỏng đoán khác nhau.
+An intermediary service may forward, aggregate, or transform events for integration purposes, but must clearly identify the **source event**, **authority**, and transformation rules. Avoid “same-named events” independently published by multiple services based on guesses.
 
-### 10.3. Đồng bộ transaction và phát thông điệp
+### 10.3. Synchronizing Transactions and Message Publishing
 
-Nếu một service ghi OrderConfirmed vào database rồi gọi broker như hai thao tác độc lập, có nguy cơ commit thành công nhưng sự kiện không phát được. Một cách giảm rủi ro là **transactional outbox**:
+If a service writes `OrderConfirmed` to its database and then calls the broker as two separate operations, there is a risk the commit succeeds while the event fails to publish. One way to mitigate this is the **transactional outbox**:
 
 ~~~text
-Transaction của Order:
-  1. Kiểm tra trạng thái và bất biến của Order.
-  2. Chuyển trạng thái hợp lệ.
-  3. Ghi bản ghi outbox với eventId và payload hợp đồng.
-  4. Commit cùng một transaction.
+Order Transaction:
+  1. Check Order state and invariants.
+  2. Perform valid state transition.
+  3. Write outbox record with eventId and contract payload.
+  4. Commit in the same transaction.
 
 Publisher:
-  5. Đọc outbox và chuyển sự kiện sang broker.
-  6. Đánh dấu đã phát theo cơ chế khôi phục.
+  5. Read outbox and forward events to broker.
+  6. Mark as published with recovery handling.
 ~~~
 
-Publisher có thể gửi trùng khi crash sau broker ACK. Consumer phải nhận diện trùng và cập nhật read model an toàn. Outbox giải quyết sự nhất quán giữa trạng thái cục bộ và ý định phát thông điệp trong phạm vi transaction; không tự bảo đảm mọi consumer đã xử lý đúng.
+The publisher may emit duplicates if it crashes after the broker ACKs. Consumers must detect duplicates and update read models safely. Outbox solves consistency between local state and publishing intent within a transaction boundary; it does not by itself guarantee every consumer processed the event correctly.
 
-### 10.4. Đừng để thứ tự đến quyết định ý nghĩa nghiệp vụ
+### 10.4. Do Not Let Arrival Order Dictate Business Meaning
 
-Ví dụ PaymentSucceeded có version 8 đến trước PaymentPending version 7; consumer không được làm đơn “quay ngược”. Hợp đồng nên có aggregateId và version hoặc cơ chế thứ tự phù hợp. Nếu event biểu diễn **snapshot trạng thái đầy đủ**, consumer có thể bỏ qua version thấp hơn. Nếu event là **delta** phụ thuộc chuỗi trước, consumer phải đảm bảo replay đầy đủ hoặc thiết kế lại cách áp dụng.
+For example, `PaymentSucceeded` version 8 arrives before `PaymentPending` version 7; consumers must not let the order “regress.” Contracts should include `aggregateId` and `version` or suitable ordering mechanisms. If events carry **full state snapshots**, consumers can ignore lower versions. If events are **deltas** dependent on prior sequence, consumers must ensure complete replay or redesign how updates are applied.
 
-Đồng thời, cần phân biệt sự kiện của **hai aggregate khác nhau**: không nên kỳ vọng thứ tự toàn cục nếu broker chỉ đảm bảo thứ tự trong một key/partition.
+Also distinguish events from **different aggregates**: do not expect global ordering if the broker only guarantees ordering within a single key/partition.
 
-## 11. Tiến hóa hợp đồng mà không buộc triển khai đồng bộ
+## 11. Evolving Contracts Without Forcing Synchronized Deployments
 
-Quyền sở hữu hợp đồng chỉ đem lại quyền tự chủ khi API/event có đường tiến hóa cho phép client và server chạy khác phiên bản trong một khoảng chuyển đổi.
+Contract ownership grants autonomy only when APIs/events have an evolution path allowing clients and servers to run different versions across a transition period.
 
-### 11.1. Thay đổi thường tương thích
+### 11.1. Usually Compatible Changes
 
-Tùy hợp đồng và cách parse của consumer, ví dụ:
-- Bổ sung trường tùy chọn có mặc định/ngữ nghĩa rõ ràng.
-- Bổ sung endpoint mới mà không thay đổi endpoint cũ.
-- Bổ sung phiên bản schema/event mới có cơ chế consumer chuyển tiếp.
-- Giữ hành vi cũ trong lúc giới thiệu một lệnh mới.
+Depending on the contract and consumer parsers, examples include:
+- Adding optional fields with clear defaults/semantics.
+- Adding new endpoints without changing existing ones.
+- Adding a new schema/event version with a consumer migration path.
+- Preserving old behavior while introducing a new command.
 
-Nhưng “thêm trường” không phải lúc nào cũng vô hại. Consumer dùng parser nghiêm ngặt, switch exhaustive trên enum, signature checking hoặc kiểm tra kích thước payload có thể bị ảnh hưởng. **Tương thích phải được xác nhận theo consumer thực tế**, không dựa trên một quy tắc chung mơ hồ.
+However, “adding a field” is not always harmless. Consumers using strict parsers, exhaustive enum switches, signature checking, or payload size limits may break. **Compatibility must be verified against real consumers**, not assumed from a vague rule of thumb.
 
-### 11.2. Thay đổi có thể phá vỡ
+### 11.2. Potentially Breaking Changes
 
-Ví dụ:
-- Đổi tên hoặc xóa trường mà client đang dùng.
-- Thay kiểu number thành string hoặc đổi đơn vị tiền tệ.
-- Đổi ý nghĩa status từ “đã nhận yêu cầu” sang “đã hoàn tất”.
-- Thêm giá trị enum mà consumer coi là không hợp lệ.
-- Biến endpoint từng có tính idempotent thành tạo nhiều tác động.
-- Thay thứ tự hoặc ý nghĩa sự kiện mà consumer phụ thuộc.
+Examples:
+- Renaming or deleting a field that clients use.
+- Changing number types to strings or changing currency units.
+- Changing `status` meaning from “request received” to “completed.”
+- Adding an enum value that consumers treat as invalid.
+- Turning a previously idempotent endpoint into one causing multiple side effects.
+- Changing event ordering or semantics that consumers rely on.
 
-Đây là các thay đổi ở **hợp đồng quan sát**, ngay cả khi schema JSON vẫn hợp lệ.
+These are changes to the **observable contract**, even when the JSON schema remains valid.
 
-### 11.3. Quy trình expand – migrate – contract
+### 11.3. The Expand – Migrate – Contract Process
 
-Với thay đổi làm ảnh hưởng consumer:
-1. **Expand:** Service cung cấp hỗ trợ đồng thời cũ/mới, hoặc bổ sung trường/endpoint mới.
-2. **Migrate:** Consumer chuyển dần; có kiểm thử hợp đồng, canary và giám sát thực tế.
-3. **Contract:** Chỉ bỏ đường cũ sau khi đáp ứng thời hạn và chứng minh consumer liên quan đã chuyển.
+For changes affecting consumers:
+1. **Expand:** Provider supports both old and new simultaneously, or adds new fields/endpoints.
+2. **Migrate:** Consumers switch gradually; backed by contract tests, canaries, and live monitoring.
+3. **Contract:** Remove the old path only after meeting deadlines and proving relevant consumers have migrated.
 
-Ví dụ đổi displayName sang legalName và preferredName:
-- Giai đoạn đầu tiếp tục trả displayName như trước, bổ sung hai trường mới.
-- Các consumer cập nhật để hiểu hai trường mới.
-- Theo dõi nơi còn sử dụng displayName.
-- Xóa field cũ khi hợp đồng và thời điểm ngừng hỗ trợ đã được thống nhất.
+Example: replacing `displayName` with `legalName` and `preferredName`:
+- Initially keep returning `displayName` as before while adding the two new fields.
+- Consumers update to understand the two new fields.
+- Monitor remaining callers of `displayName`.
+- Remove the old field once contracts and end-of-support dates are agreed upon.
 
-Đối với database schema nội bộ, cũng cần phương án tương thích giữa code và schema khi rollout/rollback. Chủ sở hữu dữ liệu quyết định migration; consumer không được viết migration trực tiếp vào schema của service khác.
+For internal database schemas, also maintain code-schema compatibility during rollouts and rollbacks. The data owner decides migrations; consumers must never write migrations directly against another service's schema.
 
-### 11.4. Consumer-driven contract tests
+### 11.4. Consumer-Driven Contract Tests
 
-Một consumer có thể công bố kỳ vọng như:
-- Với ReserveStock số lượng 2 còn đủ, phản hồi chứa reservationId và trạng thái RESERVED.
-- Với khóa request đã xử lý, gửi lại không tạo thêm reservation.
-- Trong giai đoạn schema mới, field cũ vẫn giữ ý nghĩa đã công bố.
+A consumer can publish expectations such as:
+- For `ReserveStock` of quantity 2 when available, the response contains `reservationId` and status `RESERVED`.
+- For an already-processed request key, resending does not create another reservation.
+- During the new schema window, legacy fields retain published semantics.
 
-Provider kiểm thử những kỳ vọng được chấp nhận trong pipeline. Đây là công cụ kiểm chứng **mức giao diện**; không thay thế kiểm thử quy tắc nghiệp vụ, thử tương tác thực tế hoặc quan sát sự cố khi triển khai.
+The provider validates accepted expectations in its pipeline. This verifies the **interface level**; it does not replace business-rule testing, realistic integration testing, or production observability during rollout.
 
-## 12. Khi dịch vụ cần dữ liệu của nhau
+## 12. When Services Need Each Other's Data
 
-### 12.1. Gọi API đồng bộ khi cần quyết định tức thời
+### 12.1. Synchronous API Calls for Immediate Decisions
 
-Order có thể cần một báo giá chắc chắn trước khi nhận đơn. Gọi Pricing để lấy quote là hợp lý nếu nghiệp vụ cần kết quả tức thời và hệ thống có chính sách timeout/fallback rõ.
+Order may need a firm quote before accepting an order. Calling Pricing to obtain a quote is reasonable if the business requires an immediate outcome and the system has clear timeout/fallback policies.
 
-Tuy nhiên, hãy tránh chuỗi:
+However, avoid chains like:
 
     API -> Order -> Pricing -> Customer -> Loyalty -> Promotion -> Tax -> Inventory
 
-Nếu mọi service phải sẵn sàng mới trả được một response, latency và khả năng lỗi tăng theo các phụ thuộc. Cần xem lại liệu một số quy tắc cùng thuộc một năng lực, có thể được gom vào quote, dùng snapshot hợp lệ hoặc xử lý theo trạng thái đang chờ.
+If every service must be available to return a response, latency and failure probability grow across dependencies. Re-examine whether some rules belong to the same capability, can be folded into a quote, can use valid snapshots, or can be processed via pending states.
 
-### 12.2. Read model để ghép dữ liệu khi hiển thị
+### 12.2. Read Models to Join Data for Display
 
-Trang “Đơn hàng của tôi” có thể cần Order status, Payment status và thông tin giao vận. Có ba lựa chọn điển hình:
-- **API composition:** BFF/query service gọi các service liên quan rồi ghép kết quả tại thời điểm truy vấn.
-- **Materialized view:** Consumer xây bảng đọc riêng từ sự kiện do các chủ sở hữu phát.
-- **Hybrid:** Một số dữ liệu được sao chép, một số được truy vấn khi cần xác nhận.
+A “My Orders” page may need Order status, Payment status, and shipping details. There are three typical options:
+- **API composition:** A BFF/query service calls the relevant services and combines results at query time.
+- **Materialized view:** A consumer builds a dedicated read table from events published by the owners.
+- **Hybrid:** Some data are replicated while some are queried when confirmation is needed.
 
-Lựa chọn phụ thuộc yêu cầu độ tươi, độ trễ, quy mô truy vấn và khả năng chịu lỗi. BFF có thể sở hữu **trải nghiệm kết hợp**, nhưng không vì thế sở hữu bất biến của Payment.
+The choice depends on freshness requirements, latency, query scale, and fault tolerance. A BFF can own the **composite experience**, without thereby owning Payment's invariants.
 
-### 12.3. Snapshot cho ngữ nghĩa lịch sử
+### 12.3. Snapshots for Historical Semantics
 
-Một đơn được chốt với giá, tên sản phẩm hoặc điều khoản vận chuyển tại thời điểm đặt hàng. Khi Catalog hoặc Pricing đổi, bản ghi đơn cũ không nên tự thay đổi nếu hợp đồng nghiệp vụ yêu cầu giữ lịch sử. Order sở hữu **snapshot đơn đã xác nhận**, còn Catalog/Pricing sở hữu trạng thái hiện tại và quy tắc định giá.
+An order is finalized with the price, product name, or shipping terms at the time of placement. When Catalog or Pricing changes, historical order records must not mutate automatically if business rules require preserving history. Order owns the **confirmed order snapshot**, while Catalog/Pricing own current state and pricing rules.
 
-Việc sao chép này hợp lệ khi được diễn giải theo thời điểm. Nếu consumer coi snapshot là nguồn giá hiện tại cho mọi đơn tương lai, đó là lẫn lộn quyền sở hữu.
+This replication is valid when interpreted by timestamp. If a consumer treats a snapshot as the current price source for future orders, ownership is confused.
 
-## 13. Quy trình nhiều service: trách nhiệm, lỗi và bù trừ
+## 13. Multi-Service Workflows: Accountability, Failures, and Compensation
 
-Một nghiệp vụ xuyên service không có transaction ACID tự động. Khi mỗi service sở hữu dữ liệu, quy trình thường dùng nhiều transaction cục bộ kết hợp trạng thái trung gian.
+A cross-service business process has no automatic ACID transaction. When each service owns its data, workflows typically combine multiple local transactions with intermediate states.
 
-Ví dụ đơn hàng:
+Example order flow:
 
     NEW
       |
@@ -638,189 +638,189 @@ Ví dụ đơn hàng:
       v
     CONFIRMED
 
-Order điều phối tiến trình nhưng Inventory vẫn là nơi duy nhất cấp/giải phóng reservation; Payment vẫn là nơi quyết định kết quả thu tiền. Sự kiện cũ đến sau phải được chặn bằng version và trạng thái chuyển hợp lệ.
+Order orchestrates the flow, yet Inventory remains the sole party granting/releasing reservations, and Payment remains the authority deciding charge results. Stale events arriving late must be blocked by version numbers and valid state transitions.
 
-### 13.1. Bù trừ không luôn đảo ngược hoàn hảo
+### 13.1. Compensation Does Not Always Undo Cleanly
 
-Nếu Payment đã thu tiền nhưng Order không thể xác nhận, hành động phù hợp có thể là yêu cầu refund. **Refund** là một nghiệp vụ mới với trạng thái và tác động riêng, không phải xóa transaction cũ. Nếu email đã gửi, không thể “unsend” một cách đảm bảo. Vì vậy cần thiết kế trạng thái có thể đối soát và cách xử lý thủ công.
+If Payment already collected funds yet Order cannot confirm, the appropriate action may be requesting a refund. **Refund** is a new business operation with its own state and effects, not deleting the prior transaction. If an email has been sent, it cannot be reliably “unsent.” Therefore, design reconcilable states and manual handling procedures.
 
-### 13.2. Không nhầm lỗi mạng với từ chối nghiệp vụ
+### 13.2. Do Not Confuse Network Errors with Business Rejections
 
-Timeout khi gọi Payment có thể có nghĩa:
-- Lệnh chưa được nhận.
-- Lệnh đã nhận nhưng đang xử lý.
-- Đã thu tiền nhưng phản hồi bị mất.
-- Provider chưa xác nhận kết quả.
+A timeout calling Payment can mean:
+- The command was never received.
+- The command was received and is still processing.
+- Funds were collected, but the response was lost.
+- The provider has not yet confirmed the outcome.
 
-Không nên tự cho timeout là PaymentFailed. Chủ sở hữu Payment cần cung cấp cách kiểm tra trạng thái theo paymentAttemptId hoặc idempotency key và chính sách thử lại an toàn.
+Never assume a timeout means `PaymentFailed`. Payment's owner must provide status lookup by `paymentAttemptId` or idempotency key and a safe retry policy.
 
-### 13.3. Ai sở hữu sự thật cuối cùng của quy trình?
+### 13.3. Who Owns the Final Truth of the Process?
 
-Sự thật “PaymentCaptured” thuộc Payment. Sự thật “OrderConfirmed” thuộc Order sau khi kết hợp những điều kiện nghiệp vụ cần thiết. Những sự thật này có thể được ghi ở những thời điểm khác nhau; nếu màn hình tổng hợp chưa nhận event, nó có thể chậm hơn. API phải diễn đạt trạng thái đủ chính xác để người dùng không bị hứa sai.
+The fact `PaymentCaptured` belongs to Payment. The fact `OrderConfirmed` belongs to Order after combining necessary business conditions. These facts may be recorded at different moments; if a composite screen has not yet received an event, it may lag behind. APIs must represent state accurately enough not to mislead users.
 
-## 14. Tách service khỏi database hoặc monolith cũ
+## 14. Extracting Services from Legacy Databases or Monoliths
 
-Khi bắt đầu từ monolith, dữ liệu và hành vi thường đan xen; tách tiến trình ngay có thể tạo các lời gọi vòng quanh database chung. Nên dùng cách chuyển đổi theo giai đoạn.
+When starting from a monolith, data and behavior are often intertwined; splitting processes immediately can create circular calls around a shared database. Use a phased transition approach.
 
-### 14.1. Xác định vùng sở hữu trước
+### 14.1. Identify Ownership Zones First
 
-Lập danh mục hành vi và bảng:
-- Bảng nào có một owner nghiệp vụ rõ ràng?
-- Bảng nào nhiều module đang ghi?
-- Rule nào được lặp trong controller, job, trigger hoặc stored procedure?
-- Những transaction nào kéo qua nhiều phần nghiệp vụ?
-- Những truy vấn join nào phục vụ nghiệp vụ tức thời, những truy vấn nào chỉ để báo cáo?
+Catalog behaviors and tables:
+- Which tables have a clear single business owner?
+- Which tables are written by multiple modules?
+- Which rules are duplicated in controllers, jobs, triggers, or stored procedures?
+- Which transactions span multiple business areas?
+- Which joins serve real-time business decisions versus reporting only?
 
-Mục tiêu là hiểu **vì sao** mã phụ thuộc, không chỉ đếm số bảng.
+The goal is to understand **why** code is coupled, not just count tables.
 
-### 14.2. Dựng giao diện trước khi chuyển dữ liệu
+### 14.2. Build Interfaces Before Moving Data
 
-Đưa hành vi qua một module/API sở hữu trong cùng codebase. Ví dụ thay các chỗ sửa trực tiếp cột tồn kho bằng ReserveStock tại module Inventory. Tại giai đoạn này có thể vẫn là một deployment và một database, nhưng ranh giới quyền ghi đã rõ hơn.
+Route behavior through an owning module/API within the same codebase. For example, replace direct edits to stock columns with `ReserveStock` in the Inventory module. At this stage there may still be one deployment and one database, yet write boundaries are clearer.
 
-Có thể dùng **anti-corruption layer** để dịch mô hình bên ngoài sang thuật ngữ của miền hiện tại, tránh để model của hệ legacy lan vào service mới. Đây là lớp chuyển đổi có mục tiêu, không phải nơi chứa toàn bộ logic nghiệp vụ mới.
+An **anti-corruption layer** can translate external models into the current domain's terminology, preventing legacy models from leaking into new services. This is a targeted translation layer, not a dumping ground for all new business logic.
 
-### 14.3. Chuyển nguồn ghi và bản sao đọc có kiểm soát
+### 14.3. Migrate Write Authority and Read Replicas Under Control
 
-Một lộ trình minh họa:
-1. Chuẩn hóa command và hợp đồng đọc của năng lực.
-2. Xác định source of truth và thực thi quyền ghi qua owner.
-3. Đưa schema/migration dưới trách nhiệm owner và thu hồi đường ghi chéo.
-4. Khi cần, tạo projection/CDC cho những consumer từng đọc bảng trực tiếp.
-5. So sánh kết quả cũ/mới bằng đối soát và log trong giai đoạn chuyển đổi.
-6. Chuyển traffic từng phần bằng feature flag, route hoặc strangler pattern.
-7. Chỉ loại bỏ đường cũ sau khi không còn consumer phụ thuộc và có phương án phục hồi.
+An illustrative path:
+1. Standardize the capability's commands and read contracts.
+2. Designate the source of truth and enforce writes through the owner.
+3. Bring schemas/migrations under the owner's responsibility and revoke cross-module write paths.
+4. Where needed, build projections/CDC for consumers that used to query tables directly.
+5. Compare old/new results via reconciliation and logs during transition.
+6. Shift traffic gradually via feature flags, routing, or the strangler pattern.
+7. Remove legacy paths only when no consumers depend on them and recovery paths exist.
 
-Cần thận trọng với dual write ở giai đoạn chuyển đổi: ghi cùng một thay đổi vào hai database theo hai lệnh độc lập có thể gây lệch trạng thái. Ưu tiên một nguồn ghi chuẩn và cơ chế sao chép/đồng bộ có khả năng replay/đối soát. Khi phải dùng dual write, cần chính sách xung đột và phục hồi được thiết kế rõ.
+Be cautious with dual writes during transition: writing the same change to two databases via two independent commands can cause state divergence. Prefer a single authoritative writer and replayable/reconcilable synchronization. When dual writes are unavoidable, design conflict and recovery policies explicitly.
 
-### 14.4. Không lấy tách hạ tầng làm thước đo duy nhất
+### 14.4. Do Not Use Infrastructure Separation as the Sole Yardstick
 
-Sau khi tách, các dấu hiệu quyền sở hữu thực sự là:
-- Không có cập nhật trực tiếp vào schema của service khác.
-- Quy tắc miền và state transition nằm tại nơi có thẩm quyền.
-- API/event được quản trị và thay đổi tương thích.
-- Service có thể triển khai thay đổi bình thường mà không buộc consumer nâng cấp cùng một lúc.
-- Lỗi, bản sao chậm và quy trình dài được quan sát và khôi phục có chủ sở hữu.
+After extraction, real signs of ownership are:
+- No direct updates to another service's schema.
+- Domain rules and state transitions live at the authoritative service.
+- APIs/events are governed and evolved compatibly.
+- Services can deploy normal changes without forcing consumers to upgrade simultaneously.
+- Failures, stale replicas, and long-running workflows are observed and recovered by an owner.
 
-Một database riêng mà vẫn chia sẻ Java entity/domain library và buộc synchronized deployment chưa phải ranh giới tốt.
+A separate database that still shares Java entity/domain libraries and forces synchronized deployments is not yet a good boundary.
 
-## 15. Quyền sở hữu trong tổ chức và phân quyền hạ tầng
+## 15. Organizational Ownership and Infrastructure Access Control
 
-### 15.1. Đội chịu trách nhiệm sản phẩm và vận hành
+### 15.1. Product and Operational Accountability Teams
 
-Ngoài mô hình code, cần chỉ định đội/người chịu trách nhiệm:
-- Sự chính xác của quy tắc nghiệp vụ và trạng thái.
-- Khả năng hoạt động của API/event đã cam kết.
-- Thời gian phản hồi, sức chứa, bảo mật và xử lý sự cố.
-- Lịch migration, deprecation và thông báo đến consumer.
-- Runbook khôi phục, backfill và đối soát dữ liệu.
+Beyond code models, designate teams/individuals accountable for:
+- Correctness of business rules and state.
+- Availability of committed APIs/events.
+- Response times, capacity, security, and incident response.
+- Migration schedules, deprecations, and consumer notifications.
+- Recovery runbooks, backfills, and data reconciliation.
 
-Một đội có thể sở hữu nhiều service; một service có thể cần nhiều chuyên gia phối hợp. Nhưng **quyền quyết định cuối cùng** cho một thay đổi và người nhận cảnh báo phải rõ ràng. Tránh mô hình “tất cả cùng sở hữu” khiến không ai có trách nhiệm cuối.
+One team may own multiple services; one service may require multiple specialists collaborating. However, **final decision authority** for a change and the alert responder must be unambiguous. Avoid “everyone owns it together,” which leaves nobody ultimately accountable.
 
-### 15.2. Ownership là quyền kiểm soát, không phải quyền truy cập vô hạn
+### 15.2. Ownership Is Control, Not Unlimited Access
 
-Service Order có thể được phép **đọc thông tin tối thiểu** từ Customer nhưng không được truy cập mọi thông tin cá nhân. Payment có thể cần token thanh toán nhưng không vì thế cho Order quyền đọc secret hoặc dữ liệu thẻ. Các service phải có quyền hệ thống theo nguyên tắc cần đến đâu cấp đến đó.
+Order may be permitted to **read minimal info** from Customer without accessing all personal data. Payment may need payment tokens without granting Order permission to read secrets or cardholder data. Services must hold system privileges under least-privilege principles.
 
-Biện pháp thực thi có thể gồm:
-- Credential riêng theo service, hạn chế SELECT/UPDATE/DDL theo schema.
-- Authentication và authorization giữa các service.
-- Kiểm tra phạm vi tenant và quyền người dùng khi xử lý command.
-- Audit log cho hành động nhạy cảm.
-- Mã hóa, lưu giữ và xóa dữ liệu theo yêu cầu áp dụng.
+Enforcement measures can include:
+- Per-service credentials restricting SELECT/UPDATE/DDL by schema.
+- Service-to-service authentication and authorization.
+- Tenant scope and user permission checks when handling commands.
+- Audit logs for sensitive actions.
+- Encryption, retention, and deletion according to applicable requirements.
 
-Ranh giới dữ liệu chỉ đáng tin khi quyền truy cập kỹ thuật không cho phép các đường vòng vô tình.
+Data boundaries are trustworthy only when technical permissions block accidental bypasses.
 
-### 15.3. Platform team không thay thế business owner
+### 15.3. Platform Teams Do Not Replace Business Owners
 
-Đội nền tảng có thể sở hữu Kubernetes, CI/CD, observability, quản lý secret và hướng dẫn triển khai. Nhưng việc một pipeline do platform team vận hành không khiến họ sở hữu quy tắc hoàn tiền, hợp đồng Order API hay việc giao hàng.
+A platform team may own Kubernetes, CI/CD, observability, secret management, and deployment guidelines. Operating a pipeline does not make the platform team owner of refund policies, Order API contracts, or shipping fulfillment.
 
-Phân tách **quyền sở hữu năng lực** với **dịch vụ hạ tầng dùng chung** giúp tránh tranh chấp trong vận hành.
+Separating **capability ownership** from **shared infrastructure services** prevents operational disputes.
 
-## 16. Ma trận đánh giá ranh giới dịch vụ
+## 16. Service Boundary Evaluation Matrix
 
-Có thể dùng bảng này trong cuộc họp kiến trúc hoặc khi review một proposal:
+Use this table in architecture meetings or proposal reviews:
 
-| Câu hỏi | Dấu hiệu ranh giới rõ | Dấu hiệu cần xem lại |
+| Question | Sign of Clear Boundary | Sign Needing Review |
 |---|---|---|
-| Ai quyết định nghiệp vụ? | Một service có authority cho từng bất biến quan trọng | Nhiều service cùng quyết định một trạng thái |
-| Ai ghi dữ liệu chuẩn? | Chỉ owner có quyền ghi logic | Người khác UPDATE bảng trực tiếp |
-| Dữ liệu đọc từ đâu? | Có nguồn và mức nhất quán rõ | Các consumer đọc schema nội bộ tùy ý |
-| API công bố điều gì? | Command/query có ngữ nghĩa, lỗi và kết quả cụ thể | Chỉ phơi CRUD theo cột bảng |
-| Ai phát event? | Chủ sự thật công bố sự kiện đã xảy ra | Nhiều bên tự suy đoán và phát cùng event |
-| Thay hợp đồng thế nào? | Có kiểm thử tương thích và giai đoạn chuyển tiếp | Phải deploy đồng loạt mọi consumer |
-| Ai chịu sự cố? | Có owner, metric, alert, runbook | Không đội nào nhận trách nhiệm |
-| Bảo vệ bất biến khi mạng lỗi? | Có state machine, timeout, retry và đối soát | Timeout bị xem là kết quả nghiệp vụ |
-| Reporting kết hợp dữ liệu ra sao? | Projection/API composition có độ tươi rõ | Reporting sửa thẳng dữ liệu nguồn |
-| Có cần tách vật lý ngay? | Nhu cầu phát hành/vận hành được chứng minh | Tách theo số bảng hoặc theo team chart |
+| Who decides business logic? | One service holds authority for each key invariant | Multiple services jointly decide one state |
+| Who writes canonical data? | Only the owner has logical write authority | Others execute `UPDATE` directly on tables |
+| Where are data read from? | Explicit source and consistency level | Consumers query internal schemas arbitrarily |
+| What do APIs publish? | Commands/queries with business semantics, errors, outcomes | Exposed CRUD mirroring table columns |
+| Who emits events? | Fact owner announces events that occurred | Multiple parties guess and emit identical events |
+| How do contracts change? | Compatibility tests and transition phases exist | All consumers must deploy simultaneously |
+| Who handles incidents? | Clear owner, metrics, alerts, runbooks | No team takes responsibility |
+| How are invariants guarded on network errors? | State machines, timeouts, retries, reconciliation | Timeouts are treated as business outcomes |
+| How does Reporting combine data? | Projections/API composition with clear freshness | Reporting modifies source data directly |
+| Is immediate physical separation needed? | Release/operational need is evidenced | Split by table count or org chart |
 
-Đừng dùng số lượng endpoint, bảng, class hoặc repository làm điểm đánh giá trực tiếp. Hãy dùng **khả năng giải thích quyền quyết định và cách thay đổi độc lập**.
+Do not use endpoint, table, class, or repository counts as direct scoring metrics. Evaluate by **clarity of decision authority and independence of change**.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-### 17.1. “Database per service” nhưng schema vẫn dùng chung
+### 17.1. “Database per Service” While Schemas Remain Shared
 
-Mỗi service có một database riêng trên sơ đồ, song mọi service cùng dùng một thư viện entity JPA hoặc cùng phải thêm cột theo một lần release. Dữ liệu có thể nằm khác máy nhưng **hợp đồng đã rò rỉ thành cấu trúc nội bộ**.
+Each service gets its own database on the diagram, yet every service shares a JPA entity library or must add columns in the same release. Data may reside on separate machines, yet **contracts have leaked into internal structures**.
 
-Hướng xử lý: Dùng contract DTO/event rõ, tránh chia sẻ domain model giữa các service, migration từng bước và kiểm soát tương thích.
+Remedy: Use explicit contract DTOs/events, avoid sharing domain models across services, migrate in phases, and verify compatibility.
 
-### 17.2. Shared kernel quá rộng
+### 17.2. Overly Broad Shared Kernel
 
-Một thư viện chứa chung Customer, Order, PaymentStatus, PricingRules và tất cả enum có vẻ giúp tránh trùng code. Trên thực tế nó khiến từng service mất tự chủ thay đổi.
+A common library containing `Customer`, `Order`, `PaymentStatus`, `PricingRules`, and all enums looks like it avoids duplication. In practice, it strips each service of change autonomy.
 
-Chỉ chia sẻ phần thật sự ổn định, ví dụ tiện ích kỹ thuật chung hoặc giao thức được thống nhất. Không bắt buộc các bounded context dùng một model nghiệp vụ duy nhất. Chấp nhận **lặp lại biểu diễn có chủ đích** khi hai miền có nghĩa khác nhau.
+Share only truly stable pieces, such as common technical utilities or agreed protocols. Do not force bounded contexts to share one business model. Accept **intentional representation duplication** when two domains have distinct meanings.
 
-### 17.3. Service “chuyển tiếp” không có trách nhiệm rõ
+### 17.3. Pass-Through Services Without Clear Responsibility
 
-Một service chỉ gọi sang ba service khác rồi trả kết quả, không sở hữu quy tắc, dữ liệu hay hợp đồng có nghĩa riêng, có thể chỉ làm tăng network hop. Tuy nhiên một BFF hoặc workflow orchestrator vẫn hợp lý nếu nó sở hữu một trách nhiệm rõ như trải nghiệm khách hàng hoặc trạng thái phối hợp.
+A service that merely calls three other services and forwards results, owning no rules, data, or meaningful contracts of its own, may just add network hops. Conversely, a BFF or workflow orchestrator is justified if it owns a clear responsibility such as customer experience or coordination state.
 
-Hãy hỏi: **Nếu bỏ service này, quyết định nghiệp vụ hay trách nhiệm nào sẽ bị mất?** Nếu không có, xem lại sự cần thiết.
+Ask: **If this service were removed, which business decision or responsibility would be lost?** If none, reconsider its necessity.
 
-### 17.4. Consumer tự tính lại quy tắc của provider
+### 17.4. Consumers Recomputing Provider Rules
 
-Order tự nhân số lượng với giá được cache, bỏ qua chính sách Pricing; hoặc Shipping tự suy “đơn đã trả tiền” dựa trên cột tổng tiền dương. Khi quy tắc đổi, hai bên bất đồng và dữ liệu không nhất quán.
+Order multiplies quantity by a cached price while bypassing Pricing policies; or Shipping infers “paid” from a positive total column. When rules change, both sides disagree and data become inconsistent.
 
-Hướng xử lý: Chủ sở hữu cung cấp quote, authorization, reservation hoặc event kết quả với ngữ nghĩa đủ để consumer sử dụng.
+Remedy: The owner provides quotes, authorizations, reservations, or outcome events with sufficient semantics for consumers to act on.
 
-### 17.5. Event như RPC trá hình
+### 17.5. Events as Disguised RPC
 
-Service A phát DoPaymentNow và xem đó là “PaymentSucceeded”, hoặc dùng một topic với hàng loạt lệnh tùy ý để điều khiển logic nội bộ Payment. Không phải mọi message đều là event. Phân biệt lệnh yêu cầu hành động với sự kiện nói rằng một sự thật đã xảy ra.
+Service A emits `DoPaymentNow` and treats it as `PaymentSucceeded`, or uses a topic full of arbitrary commands to steer Payment's internal logic. Not every message is an event. Distinguish commands requesting action from events stating a fact that has occurred.
 
-### 17.6. Tách quá nhỏ quanh mỗi endpoint
+### 17.6. Splitting Too Finely Around Every Endpoint
 
-Mỗi controller hoặc bảng trở thành một service. Một đơn giản hóa “cập nhật tên” có thể đi qua nhiều network call vì các quy tắc thuộc cùng aggregate bị phân mảnh.
+Every controller or table becomes a service. A simple “update name” operation may traverse multiple network calls because rules of the same aggregate are fragmented.
 
-Hướng xử lý: Nhóm hành vi theo bất biến và mô hình miền; dùng module nội bộ khi chưa có nhu cầu triển khai độc lập.
+Remedy: Group behavior by invariants and domain models; use internal modules until independent deployment is needed.
 
-### 17.7. Mặc định “một nguồn sự thật” nghĩa là mọi bản sao luôn giống nhau
+### 17.7. Assuming “One Source of Truth” Means All Replicas Always Match
 
-Một read model nhận sự kiện sau 2 giây là bình thường nếu hợp đồng cho phép. Sai là dùng read model đó làm nguồn quyết định nơi đòi thông tin mới nhất hoặc không có cách nhận biết/đối soát khi bản sao kẹt.
+A read model receiving events 2 seconds late is normal if the contract permits it. What is wrong is using that read model as a decision source where up-to-the-moment truth is required, or lacking ways to detect and reconcile stalled replicas.
 
-### 17.8. Contract version chỉ là số trong URL
+### 17.8. Contract Versioning as Just a Number in the URL
 
-Đặt /v2 không bảo đảm tương thích nếu ý nghĩa nghiệp vụ đổi ngầm, lỗi khác hoặc consumer không có cửa sổ chuyển đổi. Cần quản trị **hành vi quan sát được** cùng với schema và phiên bản.
+Adding `/v2` does not guarantee compatibility if business semantics silently shift, errors differ, or consumers lack a migration window. Manage **observable behavior** alongside schemas and versions.
 
-### 17.9. Một quyết định có hai người sở hữu ngang nhau
+### 17.9. Two Co-Equal Owners for One Decision
 
-Khi Inventory và Order đều có quyền “xác nhận còn hàng”, kết quả có thể xung đột. Phân biệt **kiểm tra sơ bộ để hiển thị** với **quyết định giữ chỗ có hiệu lực**. Chỉ một nơi có thẩm quyền đối với cùng một bất biến trong cùng phạm vi.
+When both Inventory and Order hold authority to “confirm stock availability,” outcomes can conflict. Distinguish **preliminary display checks** from **authoritative reservation decisions**. Only one party holds authority over the same invariant within the same scope.
 
-## 18. Kiểm chứng quyền sở hữu bằng tình huống thay đổi
+## 18. Validating Ownership with Change Scenarios
 
-Để xác minh ranh giới, thử một số thay đổi có kết quả quan sát được.
+To verify boundaries, run observable change scenarios.
 
-**Tình huống A — Thêm lý do từ chối giữ chỗ:** Inventory cần báo thêm STOCK_RESTRICTED. Kiểm tra service nào sửa quy tắc, thêm trường/hợp đồng theo cách tương thích, và consumer xử lý lý do mới thế nào. Nếu Order phải biết cách truy vấn cột nội bộ restricted_stock, ranh giới dữ liệu bị rò rỉ.
+**Scenario A — Adding a reservation rejection reason:** Inventory needs to report `STOCK_RESTRICTED`. Check which service updates the rule, adds the field/contract compatibly, and how consumers handle the new reason. If Order must know how to query an internal `restricted_stock` column, the data boundary has leaked.
 
-**Tình huống B — Thay phương thức thanh toán:** Payment thêm cổng thanh toán mới. Nếu Order chỉ phụ thuộc ChargePayment/PaymentSucceeded và các trạng thái đã thỏa thuận, Order không cần hiểu mọi trạng thái riêng của provider.
+**Scenario B — Changing payment methods:** Payment adds a new payment gateway. If Order depends only on `ChargePayment`/`PaymentSucceeded` and agreed statuses, Order does not need to understand all gateway-specific statuses.
 
-**Tình huống C — Đổi tên sản phẩm:** Catalog đổi displayName, nhưng Order cũ giữ snapshot tên khi chốt; việc hiển thị hóa đơn lịch sử không nên tự biến theo thay đổi Catalog nếu nghiệp vụ yêu cầu snapshot.
+**Scenario C — Renaming a product:** Catalog changes `displayName`, yet past Orders retain the name snapshot from checkout; historical invoice display should not change automatically when Catalog updates if business rules require a snapshot.
 
-**Tình huống D — Triển khai hai phiên bản:** Provider triển khai field mới trong khi consumer cũ vẫn chạy. Kiểm thử hợp đồng xác nhận consumer cũ hoạt động đến khi hết giai đoạn chuyển đổi.
+**Scenario D — Running two versions simultaneously:** Provider rolls out a new field while old consumers remain running. Contract tests confirm old consumers keep functioning until the transition period ends.
 
-**Tình huống E — Consumer kẹt sự kiện:** OrderConfirmed đã ghi ở nguồn nhưng projection chưa xử lý. Phải có alert, retry, theo dõi lag và cách đối soát; việc trễ projection không làm Notification được quyền sửa status của Order.
+**Scenario E — Consumer stalled on events:** `OrderConfirmed` is written at the source, yet the projection has not processed it. Alerts, retries, lag monitoring, and reconciliation must exist; projection lag does not grant Notification permission to alter Order's status.
 
-**Tình huống F — Database từ chối truy cập chéo:** Vô hiệu quyền ghi schema Payment đối với credential Order. Nếu chức năng đặt hàng bình thường vẫn hoạt động qua hợp đồng, quyền sở hữu dữ liệu được thực thi tốt hơn.
+**Scenario F — Database denies cross-schema access:** Revoke write privileges to the Payment schema from Order's credentials. If normal ordering flows keep working through contracts, data ownership is well enforced.
 
-## 19. Gợi ý cấu trúc mã cho một service Java
+## 19. Suggested Code Structure for a Java Service
 
-Ví dụ một ranh giới Inventory trong ứng dụng Spring có thể chia theo trách nhiệm:
+For example, an Inventory boundary in a Spring application can be organized by responsibility:
 
 ~~~text
 inventory/
@@ -843,21 +843,21 @@ inventory/
     InventoryReservedEvent.java
 ~~~
 
-Tên thư mục và lớp chỉ để minh họa. Điểm chính:
-- **api:** Chuyển request/response thành command và trả lỗi theo hợp đồng; không tự quyết định tồn kho.
-- **application:** Điều phối một use case, transaction cục bộ và các adapter cần thiết.
-- **domain:** Bảo vệ các quy tắc và trạng thái thuộc năng lực.
-- **infrastructure:** Lưu dữ liệu, nói chuyện với broker và triển khai các giao tiếp kỹ thuật.
-- **contract:** Định nghĩa nội dung được phép phụ thuộc từ bên ngoài; không công bố entity persistence như API chung.
+Directory and class names are illustrative only. Key points:
+- **api:** Translates requests/responses into commands and returns contract-compliant errors; does not decide stock logic itself.
+- **application:** Orchestrates one use case, local transactions, and required adapters.
+- **domain:** Protects rules and states belonging to the capability.
+- **infrastructure:** Persists data, talks to brokers, and implements technical interfaces.
+- **contract:** Defines what external parties may depend on; never exposes persistence entities as a shared API.
 
-Trong Java, không nên để Payment import trực tiếp lớp InventoryPersistenceEntity rồi dùng nó làm nguồn tạo bảng hoặc schema. Nếu hai service cùng dùng một thư viện kỹ thuật, cần chắc chắn thư viện đó không buộc mô hình miền thay đổi đồng loạt.
+In Java, Payment should not directly import `InventoryPersistenceEntity` and use it to generate tables or schemas. If two services share a technical library, ensure it does not force domain models to change in lockstep.
 
-### 19.1. Mã giả use case theo quyền sở hữu
+### 19.1. Ownership-Aligned Use Case Pseudocode
 
 ~~~java
 public ReservationResult reserve(ReserveInventory command) {
-    // Kiểm tra quyền và dữ liệu đầu vào theo chính sách.
-    // Tìm request đã xử lý theo idempotency key nếu có.
+    // Check permissions and validate inputs per policy.
+    // Look up an already-processed request by idempotency key if present.
 
     return transaction.execute(() -> {
         StockAggregate stock = stockRepository.loadForUpdate(command.sku());
@@ -878,83 +878,83 @@ public ReservationResult reserve(ReserveInventory command) {
 }
 ~~~
 
-Đây là mã giả Java nhằm cho thấy trách nhiệm, không phải một phương thức Spring/JPA hoàn chỉnh để copy chạy ngay. Điều kiện race, transaction isolation, unique constraint, bảo vệ idempotency, clock, policy hết hạn và lỗi giao dịch phải được triển khai theo datastore và nghiệp vụ thực tế.
+This is Java pseudocode illustrating responsibility, not a complete production-ready Spring/JPA method. Race conditions, transaction isolation, unique constraints, idempotency protection, clocks, expiration policies, and transaction failures must be implemented according to the actual datastore and business rules.
 
-Service Order chỉ dùng command/result công bố; nó không gọi trực tiếp repository của Inventory và không tự quyết định quantity có thể giữ.
+Order only uses published commands/results; it never calls Inventory's repository directly and never decides reserveable quantities on its own.
 
-## 20. Bài thực hành: thiết kế ranh giới cho nền tảng học trực tuyến
+## 20. Hands-On Exercise: Designing Boundaries for an Online Learning Platform
 
-Một nền tảng có ba nhóm chức năng:
-- **Enrollment:** Ghi danh học viên vào khóa học và giữ chỗ.
-- **Billing:** Tính tiền, tạo hóa đơn, thu và hoàn tiền.
-- **LearningProgress:** Ghi nhận tiến độ học và điều kiện hoàn thành.
+A platform has three functional groups:
+- **Enrollment:** Enrolls students into courses and reserves seats.
+- **Billing:** Calculates fees, issues invoices, collects payments, and processes refunds.
+- **LearningProgress:** Records learning progress and completion criteria.
 
-Hiện tại cả ba dùng chung bảng student, course, enrollment, invoice và progress. Nhóm frontend gọi trực tiếp một API PATCH /students/{id} để đổi nhiều trường. Khi khách trả tiền, hệ thống đồng thời đổi invoice.status, enrollment.status và student.active trong một transaction.
+Currently all three share the `student`, `course`, `enrollment`, `invoice`, and `progress` tables. The frontend team calls a single `PATCH /students/{id}` API to edit multiple fields directly. When a customer pays, the system updates `invoice.status`, `enrollment.status`, and `student.active` in one transaction.
 
-### Yêu cầu
+### Requirements
 
-1. Viết một câu mô tả hành vi mà mỗi service phải sở hữu. Nêu ít nhất một bất biến cho từng năng lực.
-2. Phân công chủ sở hữu cho từng dữ liệu: hồ sơ học viên, số chỗ khóa học, bản ghi ghi danh, hóa đơn, trạng thái thanh toán và tiến độ. Nếu có hai chủ sở hữu cho dữ liệu tưởng như cùng tên, giải thích khác biệt ngữ nghĩa.
-3. Thiết kế command/event giữa Enrollment và Billing. Chỉ rõ ai phát PaymentSucceeded, ai quyết định EnrollmentActivated và trạng thái khi thanh toán đang chờ.
-4. Đề xuất cách thay API PATCH chung bằng các hợp đồng thể hiện ý định, tránh cho frontend tự sửa các trường trạng thái không thuộc quyền.
-5. Xác định cách hiển thị dashboard “Khóa học của tôi” có thể dùng read model mà vẫn thông báo trạng thái đang đồng bộ.
-6. Đề xuất các bước tách dần từ database chung đến quyền ghi riêng, xử lý vấn đề dữ liệu chuyển đổi và giai đoạn triển khai tương thích.
-7. Viết tối thiểu ba phép thử chứng minh service không còn phụ thuộc vào bảng nội bộ của nhau.
+1. Write a one-sentence description of the behavior each service must own. State at least one invariant per capability.
+2. Assign owners to each piece of data: student profile, course seat capacity, enrollment record, invoice, payment status, and learning progress. If two owners exist for seemingly same-named data, explain the semantic difference.
+3. Design commands/events between Enrollment and Billing. Specify who emits `PaymentSucceeded`, who decides `EnrollmentActivated`, and the state while payment is pending.
+4. Propose how to replace the generic `PATCH` API with intent-expressing contracts so the frontend cannot directly edit unauthorized status fields.
+5. Describe how the “My Courses” dashboard can use a read model while still indicating syncing states.
+6. Propose incremental steps to move from a shared database to isolated write authority, handling transition data and compatible deployment phases.
+7. Write at least three tests proving services no longer depend on each other's internal tables.
 
-### Một hướng tiếp cận
+### One Possible Approach
 
-Enrollment có thể sở hữu trạng thái ghi danh, giới hạn số chỗ và điều kiện kích hoạt, còn Billing sở hữu yêu cầu thu tiền và hóa đơn. Khi Billing xác nhận thanh toán thành công, Enrollment xử lý sự kiện/kết quả và quyết định kích hoạt ghi danh theo quy tắc của mình; nó không tự ghi invoice. LearningProgress nhận thông tin rằng học viên đủ điều kiện tham gia và quản lý tiến độ, nhưng không tự đảo ngược giao dịch thanh toán.
+Enrollment can own enrollment status, seat limits, and activation criteria, while Billing owns payment collection requests and invoices. When Billing confirms successful payment, Enrollment processes the event/outcome and decides to activate the enrollment per its own rules; it does not write invoices directly. LearningProgress receives confirmation that the student is eligible to participate and manages progress, without reversing payment transactions.
 
-Một bảng dashboard có thể là read model từ Enrollment và LearningProgress; bản sao trễ không cấp quyền dùng trạng thái hiển thị để bỏ qua kiểm tra truy cập lúc học viên mở một nội dung yêu cầu điều kiện cụ thể.
+A dashboard table can be a read model fed by Enrollment and LearningProgress; a lagging replica does not grant permission to rely on display state to bypass access checks when a student opens gated content.
 
-## 21. Mẫu ghi nhận quyết định kiến trúc (ADR)
+## 21. Architecture Decision Record (ADR) Template
 
-Dùng một mẫu ngắn cho từng ranh giới quan trọng:
+Use a short template for each key boundary:
 
 ~~~text
-ADR: Quyền sở hữu của <năng lực>
+ADR: Ownership of <capability>
 
-Bối cảnh:
-- Quy tắc nghiệp vụ và tình huống thay đổi:
-- Những hệ thống/các nhóm liên quan:
+Context:
+- Business rules and change scenarios:
+- Related systems/teams:
 
-Quyền sở hữu hành vi:
-- Các command và quyết định:
-- Bất biến:
-- Những điều KHÔNG thuộc service này:
+Behavior Ownership:
+- Commands and decisions:
+- Invariants:
+- What does NOT belong to this service:
 
-Quyền sở hữu dữ liệu:
+Data Ownership:
 - Source of truth, aggregate/schema:
-- Ai được phép ghi:
-- Snapshot/read models/replicas:
-- Mức nhất quán và chính sách đối soát:
+- Who has write authority:
+- Snapshots/read models/replicas:
+- Consistency level and reconciliation policy:
 
-Hợp đồng:
-- API commands và queries:
-- Events công bố / events tiêu thụ:
-- Ý nghĩa trạng thái, lỗi, idempotency và ordering:
-- Chính sách versioning/deprecation:
+Contracts:
+- API commands and queries:
+- Published events / consumed events:
+- State semantics, errors, idempotency, and ordering:
+- Versioning/deprecation policy:
 
-Phụ thuộc:
-- Các lời gọi đồng bộ cần thiết:
-- Các bước bất đồng bộ:
-- Khi timeout, retry, trùng event hoặc mất mạng:
+Dependencies:
+- Required synchronous calls:
+- Asynchronous steps:
+- Handling timeouts, retries, duplicate events, or network loss:
 
-Vận hành:
-- Owner, alerts và runbooks:
-- Chiến lược thử nghiệm và chuyển đổi:
-- Tiêu chí kiểm tra độc lập phát hành:
+Operations:
+- Owner, alerts, and runbooks:
+- Testing and transition strategy:
+- Criteria to verify independent release:
 
-Phương án thay thế và lý do chưa chọn:
-Rủi ro, giả định và thời điểm đánh giá lại:
+Alternatives Considered and Why Not Chosen:
+Risks, Assumptions, and Review Date:
 ~~~
 
-## 22. Những nguyên tắc cần nhớ
+## 22. Principles to Remember
 
-- **Hành vi có chủ sở hữu:** Quy tắc và bất biến cần được quyết định ở nơi có thẩm quyền, không nằm rải rác trong client, gateway hoặc các service tiêu thụ.
-- **Dữ liệu có chủ sở hữu:** Xác định nơi ghi trạng thái chuẩn, còn bản sao, snapshot và projection phục vụ mục đích cụ thể với hợp đồng độ tươi phù hợp.
-- **Hợp đồng có chủ sở hữu:** API và event phải diễn tả ý nghĩa nghiệp vụ, trạng thái và lỗi; thay đổi cần có đường tương thích, không chỉ cập nhật DTO.
-- **Phối hợp không phải chiếm quyền:** Orchestrator có thể quản lý tiến trình nhưng các service con vẫn quyết định phần nghiệp vụ và dữ liệu của mình.
-- **Bản sao không phải nguồn quyết định mặc định:** Hiển thị có thể trễ; bất biến phải được bảo vệ ở điểm thực hiện hành động.
-- **Độc lập có thể kiểm chứng:** Thay quy tắc, chuyển schema, triển khai một phiên bản mới hoặc làm consumer trễ đều là bài thử để phát hiện ranh giới đang rò rỉ.
-- **Ranh giới tiến hóa theo nhu cầu:** Có thể bắt đầu bằng các module có quyền sở hữu rõ trong modular monolith, rồi tách service khi lợi ích và năng lực vận hành đủ vững.
+- **Behavior has an owner:** Rules and invariants must be decided where authority resides, not scattered across clients, gateways, or consuming services.
+- **Data has an owner:** Designate where canonical state is written, while replicas, snapshots, and projections serve specific purposes with appropriate freshness contracts.
+- **Contracts have an owner:** APIs and events must express business meaning, states, and errors; changes require compatibility paths, not merely DTO edits.
+- **Coordination is not usurpation:** An orchestrator can manage workflow progress while child services still decide their own domain logic and data.
+- **Replicas are not default decision sources:** Display views may lag; invariants must be enforced at the point of action.
+- **Independence is testable:** Changing rules, migrating schemas, deploying a new version, or delaying a consumer are all tests that expose leaking boundaries.
+- **Boundaries evolve with need:** Start with modules having clear ownership in a modular monolith, then extract services when benefits and operational maturity are solid.

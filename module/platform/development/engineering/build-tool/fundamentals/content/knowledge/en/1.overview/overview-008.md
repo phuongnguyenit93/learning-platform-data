@@ -1,118 +1,118 @@
-# Thế nào là một build đúng, có thể lặp lại và dễ chẩn đoán
+# What Makes a Build Correct, Repeatable, and Diagnosable
 
-Trong một dự án Java, build là quá trình biến mã nguồn, tài nguyên, cấu hình và các dependency thành những đầu ra có thể sử dụng được: class đã biên dịch, JAR, báo cáo kiểm thử, tài liệu hoặc các artifact khác. Một lệnh build kết thúc với mã thoát `0` là tín hiệu tốt, nhưng chưa đủ để kết luận hệ thống build đáng tin cậy. Ta còn cần biết đầu ra có đúng với mục tiêu hay không, lần chạy sau có tái tạo được kết quả hay không, và khi có lỗi thì có thể xác định nguyên nhân từ bằng chứng rõ ràng hay không.
+In a Java project, a build is the process of turning source code, resources, configuration, and dependencies into usable outputs: compiled classes, JARs, test reports, documentation, or other artifacts. A build command ending with exit code `0` is a good sign, yet not enough to conclude the build system is reliable. We also need to know whether outputs match the goal, whether the next run can reproduce the result, and whether failures provide clear evidence to pinpoint the root cause.
 
-Ba thuộc tính này bổ sung cho nhau:
+These three properties complement one another:
 
-- **Đúng (correct):** build thực hiện đúng yêu cầu, dùng đúng mã nguồn và cấu hình, áp dụng đúng dependency, chạy đúng các bước kiểm tra, đồng thời tạo ra artifact có nội dung và đặc tính mong đợi.
-- **Có thể lặp lại (repeatable):** cùng một đầu vào đã xác định, trong cùng điều kiện được kiểm soát, có thể chạy build nhiều lần và nhận được kết quả tương đương. Nếu yêu cầu reproducible theo nghĩa chặt, artifact tạo ra phải giống hệt về byte.
-- **Dễ chẩn đoán (diagnosable):** khi build thất bại hoặc tạo ra kết quả sai, log, task graph, báo cáo và thông tin môi trường đủ rõ để khoanh vùng bước lỗi, nguyên nhân và cách tái hiện.
+- **Correct:** the build fulfills requirements, uses the right source code and configuration, applies the right dependencies, runs the right verification steps, and produces artifacts with the expected contents and traits.
+- **Repeatable:** given the same defined inputs under controlled conditions, the build can be run multiple times and yield equivalent results. If strictly reproducible, generated artifacts must be byte-for-byte identical.
+- **Diagnosable:** when a build fails or produces wrong results, logs, the task graph, reports, and environment info are clear enough to isolate the failing step, root cause, and reproduction steps.
 
-Một build tốt cần cả ba. Build đúng một lần nhưng lần sau cho kết quả khác là rủi ro. Build luôn chạy xanh nhưng bỏ qua test hoặc đóng gói nhầm module cũng không đúng. Build có thể tái hiện lỗi nhưng chỉ in một thông báo chung chung thì vẫn tốn nhiều thời gian điều tra.
+A good build needs all three. A build that is correct once but yields different results next time is risky. A build that always passes green yet skips tests or packages the wrong module is also incorrect. A build that reproduces failures reliably yet prints only a generic error message still wastes investigation time.
 
-## 1. Build đúng bắt đầu từ việc xác định đúng đầu vào và đầu ra
+## 1. A Correct Build Starts with Defining Inputs and Outputs
 
-Build không chỉ phụ thuộc vào các file `.java`. Kết quả thường chịu ảnh hưởng của nhiều đầu vào:
+A build depends on more than `.java` files. Results are typically affected by many inputs:
 
-| Nhóm đầu vào | Ví dụ | Câu hỏi cần kiểm soát |
+| Input Group | Examples | Questions to Control |
 |---|---|---|
-| Mã nguồn | `src/main/java`, `src/test/java` | Đang build đúng commit và đúng module chưa? |
-| Tài nguyên | `src/main/resources`, file cấu hình | Tài nguyên nào được đưa vào classpath hoặc artifact? |
-| Build logic | `settings.gradle`, `build.gradle`, convention plugin | Quy tắc nào quyết định task và dependency? |
-| Dependency | Thư viện Maven, Gradle plugin, project dependency | Phiên bản được chọn có xác định và hợp lệ không? |
-| Toolchain | JDK, Gradle Wrapper, compiler | Có đúng phiên bản công cụ mà dự án yêu cầu không? |
-| Môi trường | OS, biến môi trường, system property | Có giá trị bên ngoài nào làm thay đổi kết quả không? |
-| Tham số chạy | task, property, profile, flag | Lệnh có thực hiện đúng mục tiêu mong muốn không? |
+| Source code | `src/main/java`, `src/test/java` | Are we building the right commit and the right module? |
+| Resources | `src/main/resources`, configuration files | Which resources are included on the classpath or in the artifact? |
+| Build logic | `settings.gradle`, `build.gradle`, convention plugins | Which rules decide tasks and dependencies? |
+| Dependencies | Maven libraries, Gradle plugins, project dependencies | Are selected versions deterministic and valid? |
+| Toolchain | JDK, Gradle Wrapper, compiler | Is this the exact tool version required by the project? |
+| Environment | OS, environment variables, system properties | Are any external values altering the output? |
+| Run arguments | tasks, properties, profiles, flags | Does the command execute the intended goal? |
 
-Đầu ra cũng cần được định nghĩa. Ví dụ, `test` thành công chỉ chứng minh các test thuộc task đó đã chạy và vượt qua theo cấu hình hiện tại. Nó không tự chứng minh rằng `bootJar` đã được tạo, rằng JAR chứa đúng tài nguyên, hoặc rằng module khác cũng build được.
+Outputs also need to be defined. For example, `test` succeeding only proves that tests belonging to that task ran and passed under the current configuration. It does not automatically prove that `bootJar` was created, that the JAR contains the right resources, or that other modules also build.
 
-Vì vậy, trước khi đánh giá kết quả, hãy viết rõ mục tiêu:
+Therefore, before evaluating results, write down the goal clearly:
 
 ```text
-Đầu vào: commit hiện tại, JDK 21, Gradle Wrapper của repository
-Phạm vi: module orders-api
-Yêu cầu: biên dịch production code, chạy unit test, đóng gói executable JAR
-Đầu ra cần có: test report và boot JAR của orders-api
-Điều kiện: không bỏ qua test, không dùng dependency động ngoài kiểm soát
+Inputs: current commit, JDK 21, repository's Gradle Wrapper
+Scope: orders-api module
+Requirements: compile production code, run unit tests, package executable JAR
+Expected outputs: test report and boot JAR of orders-api
+Conditions: do not skip tests, do not use uncontrolled dynamic dependencies
 ```
 
-Mục tiêu cụ thể giúp chọn đúng task, đọc đúng kết quả và tránh kết luận quá rộng từ một lệnh build hẹp.
+A specific goal helps choose the right tasks, interpret results accurately, and avoid drawing overly broad conclusions from a narrow build command.
 
-## 2. Các tiêu chí của một build đúng
+## 2. Criteria of a Correct Build
 
-### 2.1. Chọn đúng project và task
+### 2.1. Select the Right Project and Tasks
 
-Trong Gradle multi-project, tên task có thể xuất hiện ở nhiều project. Chạy `test` ở root có thể kích hoạt nhiều task `test`; chạy `:orders-api:test` chỉ rõ phạm vi một project. Khi cần build một module cụ thể, dùng task path đầy đủ để tránh nhầm phạm vi:
+In a Gradle multi-project build, task names can appear in multiple projects. Running `test` at root may trigger multiple `test` tasks; running `:orders-api:test` targets a single project explicitly. When needing to build a specific module, use full task paths to avoid scoping mistakes:
 
 ```bash
 ./gradlew :orders-api:clean :orders-api:test :orders-api:bootJar
 ```
 
-Trên Windows có thể dùng wrapper tương ứng:
+On Windows, the corresponding wrapper can be used:
 
 ```powershell
 .\gradlew.bat :orders-api:clean :orders-api:test :orders-api:bootJar
 ```
 
-Không phải dự án nào cũng có `bootJar`; module library có thể chỉ tạo JAR thông thường. Hãy kiểm tra loại project và task thực tế trước khi dùng một lệnh mẫu.
+Not every project has `bootJar`; a library module may only produce a standard JAR. Verify the project type and actual tasks before using an example command.
 
-### 2.2. Không bỏ qua bước xác minh cần thiết
+### 2.2. Do Not Skip Required Verification Steps
 
-Một build chỉ được xem là đúng khi đã thực hiện đủ các bước theo yêu cầu. Ví dụ:
+A build is only considered correct when it has executed all required steps. For example:
 
-- `compileJava` kiểm tra biên dịch mã nguồn production.
-- `test` chạy test được gắn với task đó.
-- `check` thường gom các kiểm tra chất lượng mà plugin và build logic đã cấu hình.
-- `jar` hoặc `bootJar` đóng gói artifact theo loại module.
+- `compileJava` verifies compilation of production source code.
+- `test` runs tests attached to that task.
+- `check` usually aggregates quality checks configured by plugins and build logic.
+- `jar` or `bootJar` packages the artifact according to module type.
 
-`-x test` loại task test khỏi execution graph. `-DskipTests` hoặc một property riêng của plugin có thể thay đổi hành vi kiểm thử tùy dự án. Những lựa chọn này hữu ích trong một số workflow có chủ đích, nhưng không thể dùng kết quả đó để tuyên bố rằng test đã pass.
+`-x test` excludes the test task from the execution graph. `-DskipTests` or a plugin-specific property can alter testing behavior depending on the project. These options are useful in deliberate workflows, yet their results cannot be used to claim tests passed.
 
-Hãy phân biệt rõ ba trạng thái:
+Distinguish three outcomes clearly:
 
-1. **PASS:** bước cần thiết đã chạy và hoàn tất thành công.
-2. **SKIPPED:** bước không chạy, do up-to-date, điều kiện task, cấu hình hoặc lệnh loại trừ. Cần hiểu lý do trước khi kết luận.
-3. **FAILED:** bước đã chạy và thất bại; cần giữ lại lỗi gốc và bằng chứng liên quan.
+1. **PASS:** the required step ran and completed successfully.
+2. **SKIPPED:** the step did not run, due to up-to-date status, task conditions, configuration, or exclusion flags. Understand the reason before drawing conclusions.
+3. **FAILED:** the step ran and failed; preserve the original error and related evidence.
 
-### 2.3. Xác minh artifact, không chỉ nhìn dòng BUILD SUCCESSFUL
+### 2.3. Verify the Artifact, Not Just the BUILD SUCCESSFUL Line
 
-Sau khi build, kiểm tra artifact có thực sự tồn tại ở vị trí mong đợi, có kích thước hợp lý và có nội dung phù hợp. Ví dụ với JAR:
+After building, check that the artifact actually exists at the expected location, has a reasonable size, and has proper contents. For example, with a JAR:
 
 ```bash
 jar tf build/libs/orders-api.jar
 ```
 
-Có thể kiểm tra manifest:
+You can inspect the manifest:
 
 ```bash
 unzip -p build/libs/orders-api.jar META-INF/MANIFEST.MF
 ```
 
-Tên file thực tế có thể chứa version hoặc classifier. Đừng giả định đường dẫn artifact khi chưa kiểm tra cấu hình task. Với Spring Boot executable JAR, cấu trúc thường có các thành phần như `BOOT-INF/classes` và `BOOT-INF/lib`; JAR library thông thường có cấu trúc khác.
+Actual filenames may include a version or classifier. Do not assume artifact paths without checking task configuration. For a Spring Boot executable JAR, the layout typically contains components like `BOOT-INF/classes` and `BOOT-INF/lib`; standard library JARs have a different layout.
 
-Nếu yêu cầu là chạy được, có thể thực hiện smoke test ở môi trường phù hợp:
+If the requirement is runnability, you can perform a smoke test in a safe environment:
 
 ```bash
 java -jar build/libs/orders-api.jar
 ```
 
-Smoke test chỉ xác nhận một luồng khởi động cơ bản trong môi trường thử nghiệm; nó không thay thế unit test, integration test hoặc kiểm tra hành vi nghiệp vụ.
+A smoke test only confirms a basic startup flow in a test environment; it does not replace unit tests, integration tests, or business behavior checks.
 
-## 3. Build có thể lặp lại
+## 3. Repeatable Builds
 
-Một lần chạy thành công chỉ là một quan sát. Khả năng lặp lại đòi hỏi xác định được những yếu tố có thể làm kết quả thay đổi và kiểm soát chúng.
+A single successful run is just one observation. Repeatability requires identifying factors that can alter results and controlling them.
 
-### 3.1. Khóa phiên bản công cụ
+### 3.1. Pin Tool Versions
 
-Gradle Wrapper (`gradlew`, `gradlew.bat` và `gradle/wrapper/gradle-wrapper.properties`) giúp mọi thành viên dùng cùng phiên bản Gradle được dự án chỉ định. Hãy gọi wrapper của repository thay vì phụ thuộc vào Gradle cài toàn cục:
+The Gradle Wrapper (`gradlew`, `gradlew.bat`, and `gradle/wrapper/gradle-wrapper.properties`) ensures all team members use the same Gradle version specified by the project. Invoke the repository's wrapper rather than relying on a globally installed Gradle:
 
 ```bash
 ./gradlew --version
 java -version
 ```
 
-Đối với Java, cần phân biệt JDK dùng để chạy Gradle với Java toolchain dùng để biên dịch hoặc chạy test. Cấu hình toolchain giúp yêu cầu một phiên bản compiler cụ thể, nhưng máy chạy build vẫn phải có khả năng cung cấp toolchain đó, tải về theo cấu hình hoặc trỏ tới một installation hợp lệ.
+For Java, distinguish the JDK used to run Gradle from the Java toolchain used to compile or run tests. Toolchain configuration requests a specific compiler version, yet the build machine must still be able to provide that toolchain, download it per configuration, or point to a valid installation.
 
-Ví dụ cấu hình toolchain trong Gradle:
+Example toolchain configuration in Gradle:
 
 ```groovy
 java {
@@ -122,11 +122,11 @@ java {
 }
 ```
 
-Đây là ví dụ minh họa; hãy theo cấu hình hiện hành của dự án. Không tự ý thay JDK chỉ vì máy cá nhân đang có phiên bản khác.
+This is an illustrative example; follow the project's existing configuration. Do not arbitrarily change the JDK just because your local machine has a different version.
 
-### 3.2. Quản lý dependency có kiểm soát
+### 3.2. Controlled Dependency Management
 
-Dependency ảnh hưởng trực tiếp tới classpath và artifact. Một khai báo phiên bản động như `2.+`, `latest.release` hoặc một snapshot có thể resolve thành phiên bản khác ở những thời điểm khác nhau. Khi cần tính ổn định cao, hãy ưu tiên phiên bản cụ thể và cân nhắc Gradle dependency locking:
+Dependencies directly affect classpaths and artifacts. A dynamic version declaration like `2.+`, `latest.release`, or a snapshot can resolve to different versions at different times. When high stability is needed, prefer explicit versions and consider Gradle dependency locking:
 
 ```groovy
 dependencyLocking {
@@ -134,94 +134,94 @@ dependencyLocking {
 }
 ```
 
-Sau khi bật locking, dự án cần tạo và quản lý lock state theo workflow đã thống nhất. Lockfile phải được cập nhật có chủ đích khi nâng dependency; không nên xóa lockfile để “sửa” một build đang lỗi.
+After enabling locking, the project must generate and manage lock state according to an agreed workflow. Lockfiles must be updated intentionally when upgrading dependencies; do not delete lockfiles to "fix" a failing build.
 
-Dependency verification có thể kiểm tra checksum hoặc chữ ký của artifact đã tải về. Nó giúp phát hiện artifact thay đổi ngoài dự kiến, nhưng cần thiết lập và duy trì metadata xác minh đúng cách.
+Dependency verification can check checksums or signatures of downloaded artifacts. It helps detect unexpected artifact changes, though verification metadata must be set up and maintained properly.
 
-### 3.3. Tránh đầu vào ẩn và hành vi không xác định
+### 3.3. Avoid Hidden Inputs and Non-Deterministic Behavior
 
-Một build khó lặp lại khi kết quả phụ thuộc vào trạng thái máy mà không được ghi nhận, ví dụ:
+A build becomes hard to repeat when results depend on unrecorded machine state, such as:
 
-- Đọc file nằm ngoài repository mà không khai báo.
-- Dựa vào biến môi trường cá nhân hoặc system property chưa được tài liệu hóa.
-- Dùng thời gian hiện tại, số ngẫu nhiên hoặc thứ tự duyệt file không ổn định để sinh nội dung.
-- Ghi output vào một thư mục dùng chung khiến lần chạy trước ảnh hưởng lần chạy sau.
-- Tải một script hoặc dependency không khóa phiên bản trong lúc build.
-- Dựa vào cache cũ che giấu đầu vào đã thay đổi.
+- Reading files outside the repository without declaring them.
+- Relying on personal environment variables or undocumented system properties.
+- Using current timestamps, random numbers, or unstable file traversal order to generate content.
+- Writing outputs into a shared directory so previous runs affect subsequent runs.
+- Downloading unpinned scripts or dependencies during the build.
+- Relying on stale caches that hide changed inputs.
 
-Gradle incremental build và build cache giúp tiết kiệm thời gian bằng cách tái sử dụng kết quả khi đầu vào được mô tả chính xác. Chúng không phải bằng chứng tự động rằng task được khai báo đúng. Nếu task tùy biến đọc thêm một file nhưng không khai báo input, Gradle có thể coi task vẫn up-to-date dù nội dung cần xử lý đã đổi.
+Gradle incremental builds and the build cache save time by reusing results when inputs are accurately described. They are not automatic proof that tasks are configured correctly. If a custom task reads an additional file without declaring it as an input, Gradle may still treat the task as up-to-date even though the content to process has changed.
 
-Với task tùy biến, hãy khai báo input và output bằng các annotation hoặc property API phù hợp, chẳng hạn `@InputFile`, `@Input`, `@OutputDirectory`. Không đọc trạng thái tùy tiện từ filesystem hoặc môi trường trong action mà bỏ qua mô hình input/output của Gradle.
+For custom tasks, declare inputs and outputs using appropriate annotations or property APIs, such as `@InputFile`, `@Input`, `@OutputDirectory`. Do not arbitrarily read filesystem or environment state inside an action while bypassing Gradle's input/output model.
 
-### 3.4. Phân biệt repeatable và reproducible
+### 3.4. Distinguish Repeatable from Reproducible
 
-Hai thuật ngữ thường được dùng gần nhau nhưng mức yêu cầu khác nhau:
+The two terms are often used closely, yet their requirements differ:
 
-| Thuộc tính | Ý nghĩa | Ví dụ kiểm chứng |
+| Property | Meaning | Verification Example |
 |---|---|---|
-| Repeatable build | Chạy lại trong điều kiện được kiểm soát cho kết quả tương đương | Cùng test pass, cùng danh sách dependency và cùng nội dung logic của artifact |
-| Reproducible artifact | Các lần build độc lập tạo artifact giống hệt từng byte | So sánh SHA-256 của hai JAR được tạo từ cùng source và môi trường chuẩn hóa |
+| Repeatable build | Re-running under controlled conditions yields equivalent results | Same tests pass, same dependency list, and same logical contents in the artifact |
+| Reproducible artifact | Independent builds produce byte-for-byte identical artifacts | Comparing SHA-256 of two JARs built from the same source and standardized environment |
 
-Artifact có thể khác byte vì timestamp, thứ tự entry trong archive, đường dẫn tuyệt đối được ghi vào metadata hoặc thông tin build được chèn vào manifest. Muốn đạt reproducible artifact, cần chuẩn hóa các yếu tố đó và kiểm chứng bằng hash. Không nên tuyên bố build reproducible chỉ vì hai lần chạy đều thành công.
+Artifacts can differ by bytes due to timestamps, archive entry ordering, absolute paths written into metadata, or build info injected into manifests. To achieve reproducible artifacts, those factors must be standardized and verified via hashes. Do not claim a build is reproducible merely because two runs succeeded.
 
-Ví dụ so sánh checksum trên các hệ thống có `sha256sum`:
+Example comparing checksums on systems with `sha256sum`:
 
 ```bash
 sha256sum build/libs/orders-api.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash .\build\libs\orders-api.jar -Algorithm SHA256
 ```
 
-So sánh có ý nghĩa khi hai artifact được tạo từ cùng commit, cùng cấu hình, cùng dependency resolution và điều kiện môi trường đã xác định. Nếu các điều kiện khác nhau, hash khác nhau chưa đủ để kết luận build không reproducible.
+Comparison is meaningful when two artifacts are created from the same commit, same configuration, same dependency resolution, and defined environmental conditions. If conditions differ, differing hashes are not enough to conclude a build is non-reproducible.
 
-## 4. Build dễ chẩn đoán
+## 4. Diagnosable Builds
 
-Chẩn đoán tốt là khả năng trả lời nhanh bốn câu hỏi: task nào lỗi, lỗi ở giai đoạn nào, lỗi do đầu vào hay do thực thi, và có thể tái hiện bằng lệnh nào?
+Good diagnosability is the ability to quickly answer four questions: which task failed, at which phase did it fail, was it caused by inputs or execution, and which command reproduces it?
 
-### 4.1. Đọc log theo thứ tự
+### 4.1. Reading Logs in Order
 
-Khi Gradle báo lỗi, bắt đầu từ:
+When Gradle reports a failure, start from:
 
-1. Task thất bại, ví dụ `:orders-api:compileJava` hay `:orders-api:test`.
-2. Loại exception và thông báo nguyên nhân gần nhất.
-3. `Caused by` đầu tiên có ý nghĩa, thay vì chỉ nhìn dòng cuối cùng.
-4. File, class, dependency hoặc cấu hình được nêu trong stack trace.
-5. Những task trước đó đã chạy thành công hay bị skip.
+1. The failing task, e.g., `:orders-api:compileJava` or `:orders-api:test`.
+2. The exception type and nearest cause message.
+3. The first meaningful `Caused by`, rather than looking only at the final line.
+4. Files, classes, dependencies, or configurations mentioned in the stack trace.
+5. Whether earlier tasks succeeded or were skipped.
 
-Các cờ hữu ích:
+Helpful flags:
 
 ```bash
-# Hiển thị thông tin tổng quát hơn
+# Display more general info
 ./gradlew :orders-api:test --info
 
-# Hiển thị stack trace của lỗi
+# Display the error stack trace
 ./gradlew :orders-api:test --stacktrace
 
-# Kết hợp thông tin và stack trace khi cần
+# Combine info and stack trace when needed
 ./gradlew :orders-api:test --info --stacktrace
 ```
 
-`--debug` tạo log rất chi tiết và có thể chứa thông tin nhạy cảm từ môi trường hoặc cấu hình. Chỉ bật khi thật sự cần, kiểm tra nội dung trước khi chia sẻ log ra ngoài.
+`--debug` generates very verbose logs and may contain sensitive information from the environment or configuration. Only enable it when truly needed, and inspect contents before sharing logs externally.
 
-### 4.2. Kiểm tra task graph và dependency
+### 4.2. Inspecting the Task Graph and Dependencies
 
-Nếu không chắc lệnh sẽ chạy task nào, dùng dry run:
+If unsure which tasks a command will run, use dry run:
 
 ```bash
 ./gradlew :orders-api:bootJar --dry-run
 ```
 
-Dry run cho thấy task graph dự kiến, nhưng không thực thi task và không chứng minh artifact tạo được. Khi cần hiểu dependency được resolve, có thể dùng:
+Dry run reveals the planned task graph, yet does not execute tasks and does not prove the artifact can be built. When needing to understand resolved dependencies, you can use:
 
 ```bash
 ./gradlew :orders-api:dependencies --configuration runtimeClasspath
 ```
 
-Để tìm lý do một dependency được chọn:
+To trace why a dependency was chosen:
 
 ```bash
 ./gradlew :orders-api:dependencyInsight \
@@ -229,33 +229,33 @@ Dry run cho thấy task graph dự kiến, nhưng không thực thi task và kh�
   --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp phân biệt lỗi do source code với lỗi do dependency graph, version conflict hoặc cấu hình project.
+These commands help distinguish errors in source code from errors in the dependency graph, version conflicts, or project configuration.
 
-### 4.3. Dùng test report và build scan đúng cách
+### 4.3. Using Test Reports and Build Scans Properly
 
-Gradle Test thường tạo báo cáo HTML/XML trong thư mục build của project. Báo cáo giúp biết test class nào thất bại, assertion nào không đúng và stack trace tại thời điểm test. Khi CI lưu test report làm artifact, người điều tra có thể xem kết quả mà không cần chạy lại ngay.
+Gradle Test typically generates HTML/XML reports in the project's build directory. Reports show which test class failed, which assertion failed, and the stack trace at test time. When CI saves test reports as artifacts, investigators can inspect results without having to re-run immediately.
 
-Build scan có thể cung cấp task timeline, dependency resolution, môi trường và hiệu năng chi tiết. Việc xuất bản scan có thể gửi dữ liệu build tới một dịch vụ bên ngoài; chỉ sử dụng theo chính sách của tổ chức và hiểu rõ dữ liệu được chia sẻ.
+A build scan can provide detailed task timelines, dependency resolution, environment, and performance metrics. Publishing a scan may send build data to an external service; use it only per organizational policy and understand what data is shared.
 
-### 4.4. Giữ lại lệnh và bối cảnh tái hiện
+### 4.4. Preserving Reproduction Commands and Context
 
-Một báo cáo lỗi hữu ích nên ghi:
+A useful bug report should record:
 
-- Commit hoặc branch đang kiểm tra.
-- Phiên bản JDK và Gradle Wrapper.
-- OS hoặc môi trường CI liên quan.
-- Lệnh chính xác đã chạy, bao gồm task và property.
-- Task thất bại đầu tiên và thông báo lỗi gốc.
-- Test report, stack trace hoặc artifact liên quan.
-- Build có phụ thuộc service, secret hoặc biến môi trường nào không (chỉ ghi tên/nguồn, không ghi giá trị bí mật).
+- Commit or branch being verified.
+- JDK and Gradle Wrapper versions.
+- Relevant OS or CI environment.
+- Exact command executed, including tasks and properties.
+- First failing task and root error message.
+- Related test reports, stack traces, or artifacts.
+- Whether the build relies on any services, secrets, or environment variables (record only names/sources, never secret values).
 
-Không chỉ gửi ảnh chụp dòng `BUILD FAILED`. Người khác cần có đủ thông tin để chạy lại cùng một tình huống.
+Do not send just a screenshot of the `BUILD FAILED` line. Others need enough information to reproduce the exact same situation.
 
-## 5. Quy trình thực hành để đánh giá một build
+## 5. Practical Workflow to Evaluate a Build
 
-Có thể áp dụng quy trình sau khi kiểm tra một thay đổi hoặc điều tra một lỗi build.
+You can apply the following workflow when verifying a change or investigating a build failure.
 
-### Bước 1: Xác nhận môi trường
+### Step 1: Confirm the Environment
 
 ```bash
 git rev-parse --short HEAD
@@ -263,76 +263,76 @@ java -version
 ./gradlew --version
 ```
 
-Ghi nhận commit, JVM và Gradle. Nếu dự án có toolchain, kiểm tra thêm cấu hình và JVM thực sự được task sử dụng.
+Record the commit, JVM, and Gradle version. If the project uses a toolchain, also check the configuration and actual JVM used by tasks.
 
-### Bước 2: Xác định phạm vi
+### Step 2: Determine Scope
 
-Xem project path, loại module và task cần thiết. Nếu chỉ cần xác minh một module, chạy task có project path rõ ràng. Nếu yêu cầu là toàn repository, dùng lifecycle task phù hợp của repository.
+Check project paths, module types, and required tasks. If verifying only one module, run tasks with an explicit project path. If the requirement covers the whole repository, use the appropriate repository lifecycle task.
 
-### Bước 3: Chạy build với các kiểm tra cần thiết
+### Step 3: Run the Build with Required Checks
 
 ```bash
 ./gradlew :orders-api:clean :orders-api:check :orders-api:bootJar
 ```
 
-`clean` hữu ích khi cần loại bỏ output cũ để kiểm tra từ trạng thái sạch. Nó không phải lúc nào cũng cần trong workflow hằng ngày; incremental build là một phần bình thường của Gradle. `check` chỉ bao gồm những verification task đã được gắn vào lifecycle của project.
+`clean` is useful when removing stale outputs to verify from a clean state. It is not always needed in daily workflows; incremental builds are a normal part of Gradle. `check` only includes verification tasks wired into the project's lifecycle.
 
-### Bước 4: Xác minh kết quả
+### Step 4: Verify Outputs
 
-Kiểm tra exit code, task outcome, test report và artifact. Xác nhận đúng file được tạo, đúng project, đúng loại package và có nội dung mong đợi. Nếu cần, chạy smoke test trong môi trường an toàn.
+Check the exit code, task outcomes, test reports, and artifacts. Confirm the right file was created, for the right project, with the right package type and expected contents. If needed, run a smoke test in a safe environment.
 
-### Bước 5: Chạy lại để kiểm tra tính ổn định
+### Step 5: Re-Run to Check Stability
 
-Chạy lại cùng lệnh trong điều kiện tương đương. Quan sát task nào là `UP-TO-DATE` hoặc `FROM-CACHE`, task nào thực thi lại và liệu kết quả có thay đổi ngoài dự kiến không. Nếu đang điều tra vấn đề cache, thử một lần với `--no-build-cache` hoặc trạng thái output sạch để so sánh; ghi rõ đây là phép thử có điều kiện khác.
+Re-run the same command under equivalent conditions. Observe which tasks are `UP-TO-DATE` or `FROM-CACHE`, which re-execute, and whether results change unexpectedly. If investigating a cache issue, try once with `--no-build-cache` or a clean output state for comparison; explicitly note that this is a test under different conditions.
 
-### Bước 6: Lưu bằng chứng
+### Step 6: Save Evidence
 
-Lưu lệnh, phiên bản công cụ, log cần thiết, test report và checksum artifact nếu yêu cầu mức reproducibility. Bằng chứng nên đủ để người khác hiểu phạm vi kết luận và tái hiện khi cần.
+Save the command, tool versions, necessary logs, test reports, and artifact checksums if reproducibility is required. Evidence should be sufficient for others to understand the scope of conclusions and reproduce if needed.
 
-## 6. Những tình huống dễ gây kết luận sai
+## 6. Situations Prone to False Conclusions
 
-| Hiện tượng | Kết luận vội thường gặp | Cách kiểm tra đúng |
+| Symptom | Common Hasty Conclusion | Proper Verification |
 |---|---|---|
-| Có `BUILD SUCCESSFUL` | Toàn bộ sản phẩm đã được xác minh | Xem task graph, task outcome và yêu cầu đầu ra |
-| `test` là `UP-TO-DATE` | Test đã chạy lại ở lần này | Kiểm tra test report và lần chạy trước; up-to-date nghĩa là Gradle tái sử dụng output hợp lệ theo input đã khai báo |
-| Build trên máy cá nhân pass | CI chắc chắn sẽ pass | So sánh JDK, OS, biến môi trường, dependency cache và service phụ thuộc |
-| Xóa cache thì build chạy được | Cache luôn là nguyên nhân | Tìm input thiếu, dependency thay đổi hoặc trạng thái cũ; xóa cache chỉ là biện pháp chẩn đoán |
-| Hai lần build đều pass | Artifact reproducible | So sánh đầu vào và hash artifact nếu cần byte-for-byte reproducibility |
-| Không thấy lỗi trong log ngắn | Không có lỗi gốc | Mở stack trace, test report và log task thất bại đầu tiên |
+| `BUILD SUCCESSFUL` appears | The entire product has been verified | Inspect task graph, task outcomes, and output requirements |
+| `test` is `UP-TO-DATE` | Tests ran again during this execution | Check test reports and the previous run; up-to-date means Gradle reused valid outputs based on declared inputs |
+| Build passes on local machine | CI will definitely pass | Compare JDK, OS, environment variables, dependency cache, and dependent services |
+| Clearing cache makes the build work | Cache is always the culprit | Look for missing inputs, changed dependencies, or stale state; clearing cache is only a diagnostic step |
+| Two builds both pass | The artifact is reproducible | Compare inputs and artifact hashes if byte-for-byte reproducibility is needed |
+| No error visible in short logs | There is no underlying error | Open stack traces, test reports, and logs of the first failing task |
 
-Một điểm quan trọng: cache không làm build sai theo bản chất. Cache đáng tin khi task mô tả chính xác input/output và các task tuân thủ contract đó. Nếu task có side effect hoặc phụ thuộc trạng thái ẩn, cache có thể làm lỗi khó nhận ra hơn.
+An important point: caching does not make a build inherently incorrect. Caching is reliable when tasks describe inputs/outputs accurately and respect that contract. If a task has side effects or relies on hidden state, caching can make bugs harder to notice.
 
-## 7. Ví dụ: phân tích một build không ổn định
+## 7. Example: Analyzing an Unstable Build
 
-Giả sử một module đôi lúc pass, đôi lúc fail ở `processResources`. Log cho thấy file cấu hình được sinh ra có giá trị timestamp khác nhau. Điều tra có thể tiến hành như sau:
+Suppose a module sometimes passes and sometimes fails in `processResources`. Logs show that a generated configuration file contains differing timestamp values. Investigation can proceed as follows:
 
-1. Ghi nhận commit, JDK, Gradle Wrapper và lệnh chạy.
-2. Xác định task tạo file cấu hình và nơi lấy timestamp.
-3. Kiểm tra timestamp có phải dữ liệu nghiệp vụ cần thiết hay chỉ là metadata build.
-4. Nếu không cần thời gian chạy thực tế, thay bằng giá trị được truyền vào rõ ràng hoặc bỏ metadata biến thiên.
-5. Khai báo đầy đủ input/output cho task sinh file.
-6. Chạy hai build sạch với cùng đầu vào, so sánh file sinh ra và checksum artifact.
-7. Nếu kết quả vẫn khác, kiểm tra thêm thứ tự archive entry, manifest và các metadata khác.
+1. Record commit, JDK, Gradle Wrapper, and exact command.
+2. Identify the task generating the configuration file and where the timestamp comes from.
+3. Check whether the timestamp is required business data or merely build metadata.
+4. If actual execution time is unnecessary, replace it with an explicitly passed value or omit variable metadata.
+5. Declare complete inputs/outputs for the file-generating task.
+6. Run two clean builds with identical inputs, comparing generated files and artifact checksums.
+7. If results still differ, inspect archive entry ordering, manifests, and other metadata.
 
-Qua ví dụ này, ta thấy ba tiêu chí gắn với nhau: đầu ra phải đúng yêu cầu, đầu vào biến thiên phải được kiểm soát để lặp lại, và log/task model phải giúp xác định chính xác nơi tạo ra sai khác.
+Through this example, we see the three criteria connecting: outputs must match requirements, variable inputs must be controlled for repeatability, and logs/task models must accurately pinpoint where differences arise.
 
-## 8. Checklist đánh giá
+## 8. Evaluation Checklist
 
-Trước khi nói một build đáng tin cậy, hãy tự kiểm tra:
+Before calling a build reliable, check for yourself:
 
-- [ ] Đã xác định đúng commit, module, task và đầu ra cần tạo.
-- [ ] Đã dùng đúng Gradle Wrapper và JDK/toolchain theo yêu cầu.
-- [ ] Dependency và plugin được resolve theo quy tắc có thể kiểm soát.
-- [ ] Các bước compile, test, check và packaging cần thiết đã thực sự chạy hoặc có lý do rõ ràng khi skip.
-- [ ] Artifact tồn tại, thuộc đúng module và có cấu trúc mong đợi.
-- [ ] Không có đầu vào ẩn hoặc trạng thái máy chưa được ghi nhận làm thay đổi kết quả.
-- [ ] Task tùy biến khai báo input/output chính xác để incremental build và cache hoạt động đúng.
-- [ ] Có thể chạy lại với cùng điều kiện và nhận kết quả tương đương.
-- [ ] Nếu cần reproducible artifact, đã chuẩn hóa metadata và so sánh checksum.
-- [ ] Khi lỗi xảy ra, có lệnh tái hiện, stack trace, test report và thông tin môi trường cần thiết.
+- [ ] Identified the exact commit, module, tasks, and expected outputs.
+- [ ] Used the required Gradle Wrapper and JDK/toolchain.
+- [ ] Resolved dependencies and plugins using controllable rules.
+- [ ] Required compile, test, check, and packaging steps actually ran, or have clear reasons when skipped.
+- [ ] Artifact exists, belongs to the right module, and has the expected structure.
+- [ ] No hidden inputs or unrecorded machine state alter results.
+- [ ] Custom tasks declare accurate inputs/outputs so incremental builds and caching work properly.
+- [ ] Can re-run under the same conditions and obtain equivalent results.
+- [ ] If reproducible artifacts are required, standardized metadata and compared checksums.
+- [ ] When failures occur, reproduction command, stack trace, test reports, and needed environment info are available.
 
-Không phải dự án nào cũng cần byte-for-byte reproducibility cho mọi artifact. Mức yêu cầu phụ thuộc vào mục đích: build local để phát triển, CI để xác minh pull request, hay pipeline phát hành phần mềm. Tuy nhiên, mọi mức độ đều cần phạm vi rõ ràng, đầu vào có thể giải thích và bằng chứng đủ để hiểu kết quả.
+Not every project needs byte-for-byte reproducibility for every artifact. The required level depends on purpose: local build for development, CI to verify pull requests, or software release pipelines. However, every level needs clear scope, explainable inputs, and sufficient evidence to interpret results.
 
-## Kết luận
+## Conclusion
 
-Một build đúng trả lời được câu hỏi **đã tạo đúng thứ cần tạo và đã kiểm tra đúng điều cần kiểm tra chưa**. Một build có thể lặp lại trả lời được **với cùng đầu vào, ta có thể nhận lại kết quả tương đương không**. Một build dễ chẩn đoán trả lời được **nếu kết quả sai, ta có thể tìm ra nguyên nhân và tái hiện nó bằng bằng chứng nào**. Khi thiết kế task, quản lý dependency, kiểm soát toolchain và lưu báo cáo theo ba tiêu chí này, build trở thành một phần đáng tin cậy của quy trình phát triển thay vì chỉ là một lệnh cần chạy cho đến khi thấy màu xanh.
+A correct build answers **did we create the right thing and verify what needed verifying**. A repeatable build answers **given the same inputs, can we get equivalent results again**. A diagnosable build answers **if the result is wrong, what evidence lets us find the cause and reproduce it**. When designing tasks, managing dependencies, controlling toolchains, and saving reports according to these three criteria, the build becomes a dependable part of the development workflow rather than just a command run until it turns green.

@@ -1,10 +1,10 @@
-# Kiểm soát quyền truy cập
+# Access Control
 
-## 1. Kiểm soát quyền truy cập trong DSL truy vấn là gì?
+## 1. What Is Access Control in a Query DSL?
 
-Kiểm soát quyền truy cập (access control) là tập hợp cơ chế xác định ai được phép truy vấn nguồn dữ liệu nào, đọc trường nào, nhìn thấy bản ghi nào và thực hiện những thao tác nào. Với DSL truy vấn, quyền truy cập là một phần của ngữ nghĩa thực thi: một query có thể hợp lệ về cú pháp và kiểu nhưng vẫn không được phép chạy đối với người gọi hiện tại.
+Access control is the set of mechanisms determining who is permitted to query which data sources, read which fields, view which records, and execute which operations. In a query DSL, access permissions are part of execution semantics: a query may be syntactically and type-wise valid yet still forbidden for the current caller.
 
-Ví dụ, một người dùng có thể viết:
+For example, a user might write:
 
 ~~~text
 from Orders
@@ -12,42 +12,42 @@ where status == APPROVED
 select orderId, customerId, total
 ~~~
 
-Query engine cần xác định người gọi có quyền đọc Orders hay không, có được xem total hay không, và có được xem đơn hàng của mọi khách hàng hay chỉ các đơn thuộc tenant hoặc khu vực được cấp quyền. Chỉ kiểm tra query có parse được hay không là chưa đủ.
+The query engine must verify whether the caller is allowed to read `Orders`, view `total`, and see orders across all customers or only those belonging to an authorized tenant or region. Checking only whether the query parses is insufficient.
 
-Trong hệ thống thực tế, DSL thường được gửi từ editor, dashboard, API hoặc một service khác tới query engine. Nội dung query và tham số có thể do người dùng kiểm soát, vì vậy engine phải thực thi policy ở ranh giới tin cậy. Việc ẩn nút hoặc field trên giao diện không thay thế được kiểm tra quyền ở backend.
+In production systems, DSL queries arrive from editors, dashboards, APIs, or other services. Because query text and parameters can be user-controlled, the engine must enforce policies at a trusted boundary. Hiding buttons or fields in the UI does not replace backend authorization checks.
 
-## 2. Mục tiêu của access control
+## 2. Goals of Access Control
 
-Một mô hình kiểm soát quyền truy cập tốt cần đạt các mục tiêu:
+A sound access control model should achieve these goals:
 
-1. Chỉ người gọi đã được xác thực mới có thể truy cập chức năng cần bảo vệ.
-2. Mỗi người gọi chỉ được thực hiện hành động phù hợp với quyền được cấp.
-3. Quyền được áp dụng nhất quán dù query đến từ IDE, API, batch job hay dashboard.
-4. Dữ liệu được giới hạn theo tenant, tổ chức, chủ sở hữu hoặc phạm vi nghiệp vụ.
-5. Trường nhạy cảm được bảo vệ ở tầng dữ liệu, không chỉ ở giao diện.
-6. Function và operator có side effect được kiểm soát theo capability.
-7. Query tốn kém được giới hạn bằng timeout, quota và cost budget.
-8. Quyết định cho phép hoặc từ chối có thể được giải thích và audit.
-9. Policy có thể thay đổi mà không cần sửa từng query source.
-10. Các thay đổi quyền có thể được kiểm thử và triển khai có kiểm soát.
+1. Only authenticated callers can access protected features.
+2. Each caller can perform only actions matching their granted permissions.
+3. Permissions are enforced consistently whether queries come from IDEs, APIs, batch jobs, or dashboards.
+4. Data is scoped by tenant, organization, owner, or business boundary.
+5. Sensitive fields are protected at the data layer, not merely in the UI.
+6. Functions and operators with side effects are capability-controlled.
+7. Expensive queries are bounded by timeouts, quotas, and cost budgets.
+8. Allow and deny decisions are explainable and auditable.
+9. Policies can evolve without editing individual query sources.
+10. Permission changes can be tested and rolled out safely.
 
-Các mục tiêu này cần cân bằng. Nếu policy quá rộng, dữ liệu có thể bị lộ; nếu quá chặt hoặc khó cấu hình, người dùng hợp lệ không thể hoàn thành công việc. Một thiết kế tốt làm rõ chủ thể, tài nguyên, hành động, điều kiện và nơi policy được thực thi.
+These goals must be balanced. Overly broad policies expose data; overly rigid or hard-to-configure policies block legitimate users from completing work. A clear design identifies subjects, resources, actions, conditions, and enforcement points.
 
-## 3. Các khái niệm cơ bản
+## 3. Core Concepts
 
-Một quyết định truy cập thường dựa trên các thành phần:
+Access decisions typically evaluate these components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Subject / Principal | Người hoặc tiến trình đang yêu cầu | user-104, service-reporting |
-| Resource | Dữ liệu hoặc chức năng được truy cập | Orders, field customer.email |
-| Action | Hành động được yêu cầu | read, export, aggregate, execute |
-| Context | Thông tin của request và môi trường | tenant, thời gian, thiết bị, source IP |
-| Policy | Quy tắc quyết định quyền | Analyst chỉ đọc đơn hàng trong tenant |
-| Decision | Kết quả đánh giá | Permit hoặc Deny |
-| Obligation | Điều kiện phải áp dụng khi cho phép | Mask email, giới hạn 100 dòng |
+| Subject / Principal | Requesting user or process | user-104, service-reporting |
+| Resource | Accessed data or capability | Orders, field customer.email |
+| Action | Requested operation | read, export, aggregate, execute |
+| Context | Request and environment attributes | tenant, time, device, source IP |
+| Policy | Rule governing access | Analysts read orders only in their tenant |
+| Decision | Evaluation outcome | Permit or Deny |
+| Obligation | Required constraint when permitted | Mask email, limit to 100 rows |
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
 authorize(
@@ -58,7 +58,7 @@ authorize(
 ) -> decision
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 subject: user-104
@@ -73,18 +73,18 @@ obligations:
   maxRows: 10000
 ~~~
 
-Quyết định permit không nhất thiết có nghĩa người dùng được đọc toàn bộ resource. Policy có thể cho phép truy vấn nhưng kèm row filter, field masking, giới hạn kết quả hoặc yêu cầu audit.
+A `permit` decision does not necessarily grant unrestricted access to the entire resource. Policies can permit queries accompanied by row filters, field masking, result limits, or auditing obligations.
 
-## 4. Authentication và authorization
+## 4. Authentication vs. Authorization
 
-Authentication và authorization giải quyết hai câu hỏi khác nhau:
+Authentication and authorization answer two distinct questions:
 
-- **Authentication:** người gọi là ai?
-- **Authorization:** người gọi đó được phép làm gì?
+- **Authentication:** who is the caller?
+- **Authorization:** what is that caller allowed to do?
 
-Một hệ thống có thể xác thực người dùng bằng session, token, certificate hoặc identity provider. Sau khi xác thực, hệ thống tạo principal có định danh và các claim cần thiết. Query engine dùng principal này để đánh giá policy.
+Systems authenticate users via sessions, tokens, certificates, or identity providers. Once authenticated, the system constructs a principal carrying an identity and verified claims. The query engine evaluates policies against this principal.
 
-Ví dụ:
+Example:
 
 ~~~text
 authenticated principal:
@@ -96,11 +96,11 @@ authenticated principal:
     - finance-readers
 ~~~
 
-DSL không nên cho người dùng tự khai báo principal hoặc role trong query rồi xem đó là bằng chứng quyền. Những thuộc tính identity phải đến từ nguồn xác thực đáng tin cậy, không lấy từ tham số mà client có thể tùy ý sửa.
+A DSL must never let users self-declare principals or roles inside a query and treat them as proof of permission. Identity attributes must originate from trusted authentication sources, never from client-editable parameters.
 
-### 4.1. Không tin dữ liệu identity từ query
+### 4.1. Never Trust Identity Data Embedded in Queries
 
-Một query như sau không thể tự cấp quyền:
+A query like the following cannot grant itself permissions:
 
 ~~~text
 from Orders
@@ -110,17 +110,17 @@ options {
 }
 ~~~
 
-Giá trị role trong query chỉ là dữ liệu do caller gửi. Server phải lấy principal từ authentication context và áp dụng policy tương ứng. Nếu client có thể tự đặt role hoặc tenant trong payload rồi backend tin giá trị đó, người dùng có thể giả mạo quyền.
+A `role` value in the query is merely caller-supplied data. The server must obtain the principal from the authentication context and enforce policies accordingly. Trusting client-supplied role or tenant fields lets users forge privileges.
 
-### 4.2. Service identity
+### 4.2. Service Identities
 
-Không phải mọi query đều do người dùng tương tác trực tiếp. Batch job, scheduler hoặc service có thể gửi query bằng service identity. Cần cấp quyền tối thiểu cho từng service và ghi nhận service nào đã thực hiện truy vấn.
+Not all queries come from interactive users. Batch jobs, schedulers, or microservices may submit queries using service identities. Grant least privilege per service and log which service executed each query.
 
-Nếu service thực hiện hành động thay mặt người dùng, hệ thống nên giữ cả caller identity và delegated identity để audit. Không nên ghi mọi truy vấn dưới một tài khoản service chung mà không có thông tin người khởi tạo.
+When a service acts on a user's behalf, preserve both caller identity and delegated identity for auditing. Avoid running all queries under a shared service account lacking initiator metadata.
 
-## 5. Authentication context trong query execution
+## 5. Authentication Context in Query Execution
 
-Sau khi xác thực, hệ thống có thể tạo một execution context bất biến cho mỗi request:
+After authentication, the system can construct an immutable execution context for each request:
 
 ~~~text
 QueryExecutionContext
@@ -134,47 +134,47 @@ QueryExecutionContext
   expiresAt: ...
 ~~~
 
-Context được truyền qua các lớp parse, validation, planning và execution theo một cách có kiểm soát. Query source không được ghi đè identity hoặc claim trong context.
+The context passes cleanly through parsing, validation, planning, and execution. Query source code cannot overwrite identities or claims in the context.
 
-Các thuộc tính có thể được dùng để:
+Context attributes are used to:
 
-- Kiểm tra quyền trên source.
-- Áp dụng row-level filter.
-- Xác định field được phép đọc.
-- Giới hạn function có thể gọi.
-- Tính quota và cost budget.
-- Gắn audit event với request.
+- Check source-level permissions.
+- Inject row-level filters.
+- Determine readable fields.
+- Restrict callable functions.
+- Compute quotas and cost budgets.
+- Correlate audit events with requests.
 
-Nếu query engine phân tán qua nhiều service, context cần được truyền qua kênh xác thực và bảo vệ tính toàn vẹn. Không nên tin một header do client gửi nếu nó chưa được gateway hoặc identity service xác minh.
+If the query engine spans distributed services, propagate the context over authenticated, integrity-protected channels. Never trust raw client headers unverified by a gateway or identity service.
 
-## 6. Authorization theo source và action
+## 6. Source- and Action-Based Authorization
 
-Trước khi truy vấn dữ liệu, engine cần xác định caller có quyền thực hiện action trên source hay không.
+Before reading data, the engine must check whether the caller is allowed to perform the requested action on the source.
 
-Các action thường gặp:
+Common actions include:
 
-- Discover: xem tên source hoặc schema.
-- Read: đọc dữ liệu.
-- Filter: dùng field trong điều kiện.
-- Project: trả field trong kết quả.
-- Aggregate: tính toán trên field.
-- Join: kết hợp source.
-- Export: tải hoặc xuất dữ liệu.
-- Subscribe: đăng ký nhận dữ liệu liên tục.
-- Execute: gọi function hoặc stored query.
-- Administer: thay đổi policy hoặc metadata.
+- `Discover`: view source names or schemas.
+- `Read`: read data.
+- `Filter`: reference fields in conditions.
+- `Project`: return fields in output.
+- `Aggregate`: compute summaries over fields.
+- `Join`: combine sources.
+- `Export`: download or export data.
+- `Subscribe`: subscribe to continuous data streams.
+- `Execute`: invoke functions or stored queries.
+- `Administer`: alter policies or metadata.
 
-Không nên mặc định quyền read bao gồm mọi hành động khác. Ví dụ, người dùng có thể được xem một số trường nhưng không được export toàn bộ kết quả hoặc tạo truy vấn streaming lâu dài.
+Do not assume `read` automatically grants every other action. For instance, a user may view specific fields onscreen without permission to export full datasets or launch long-running streaming subscriptions.
 
-### 6.1. Phân biệt discover và read
+### 6.1. Separating Discover from Read
 
-Có trường hợp người dùng được biết một nguồn tồn tại nhưng không được đọc dữ liệu, hoặc không được biết tên nguồn đó. Policy cần xác định riêng quyền khám phá metadata.
+Sometimes users may know a source exists without reading its rows, or may not even be permitted to see the source's name. Policies must separately govern metadata discovery.
 
-Completion và schema browser cũng có thể tiết lộ tên bảng, field hoặc API. Language server cần dùng quyền phù hợp khi hiển thị thông tin từ workspace hoặc remote schema registry.
+Autocomplete and schema browsers can also expose table, field, or API names. Language servers must apply appropriate permissions when surfacing workspace or remote schema registry metadata.
 
-### 6.2. Join và nhiều nguồn
+### 6.2. Joins and Multiple Sources
 
-Một query có thể đọc nhiều source:
+A query can read multiple sources:
 
 ~~~text
 from Orders as o
@@ -182,15 +182,15 @@ join Customers as c on o.customerId == c.id
 select o.orderId, c.name
 ~~~
 
-Engine cần kiểm tra quyền trên cả Orders và Customers, cũng như các field được dùng trong join, filter và projection. Quyền đọc Orders không tự động cấp quyền đọc Customers.
+The engine must verify permissions on both `Orders` and `Customers`, plus all fields referenced in joins, filters, and projections. Permission to read `Orders` does not imply permission to read `Customers`.
 
-Nếu một source bị từ chối, query thường phải bị từ chối toàn bộ thay vì trả kết quả một phần mà không có semantics rõ ràng. Nếu DSL hỗ trợ partial result, policy và diagnostic cần mô tả chính xác điều đó.
+If any source is denied, the entire query should generally fail rather than returning silent partial results without clear semantics. If the DSL supports partial results, policies and diagnostics must make that explicit.
 
 ## 7. Role-Based Access Control (RBAC)
 
-RBAC cấp quyền thông qua vai trò. Người dùng được gán một hoặc nhiều role; role được gán các permission.
+RBAC grants permissions via roles. Users are assigned one or more roles, and roles carry permissions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Role Analyst:
@@ -209,26 +209,26 @@ Role Administrator:
   Policies.manage
 ~~~
 
-Một principal có role Analyst có thể đọc dữ liệu và tạo báo cáo nhưng không được sửa policy.
+A principal with `Analyst` can read data and build reports, yet cannot modify policies.
 
-### 7.1. Ưu điểm của RBAC
+### 7.1. Advantages of RBAC
 
-- Dễ hiểu và dễ quản lý khi tổ chức có nhóm vai trò ổn định.
-- Permission được định nghĩa tập trung.
-- Dễ audit việc gán role.
-- Có thể tái sử dụng role giữa nhiều ứng dụng.
+- Easy to understand and manage when organizational roles are stable.
+- Permissions are centrally defined.
+- Role assignments are straightforward to audit.
+- Roles can be reused across applications.
 
-### 7.2. Hạn chế của RBAC
+### 7.2. Limitations of RBAC
 
-RBAC có thể tạo ra quá nhiều role nếu quyền phụ thuộc vào tenant, khu vực, dự án, thời gian hoặc thuộc tính dữ liệu. Một role Analyst có thể được đọc Orders ở tenant A nhưng không được đọc tenant B; role đơn thuần không diễn đạt đầy đủ khác biệt đó.
+RBAC suffers from role explosion when permissions depend on tenants, regions, projects, time, or data attributes. An `Analyst` role might allow reading `Orders` in tenant A but not tenant B; bare roles cannot capture that distinction cleanly.
 
-Có thể kết hợp RBAC với ABAC: role xác định nhóm quyền cơ bản, còn thuộc tính của principal, resource và context quyết định phạm vi cụ thể.
+RBAC can be paired with ABAC: roles grant baseline capabilities while attributes of the principal, resource, and context scope access dynamically.
 
 ## 8. Attribute-Based Access Control (ABAC)
 
-ABAC đánh giá quyền dựa trên thuộc tính của subject, resource, action và environment.
+ABAC evaluates permissions using attributes of the subject, resource, action, and environment.
 
-Ví dụ policy:
+Policy example:
 
 ~~~text
 permit read Orders
@@ -238,18 +238,18 @@ when
     and resource.classification <= subject.clearance
 ~~~
 
-Thuộc tính có thể gồm:
+Attributes can cover:
 
 - Subject: department, role, tenant, clearance, employment status.
 - Resource: owner, tenant, classification, region, data category.
 - Action: read, export, aggregate, update.
-- Environment: thời gian, network zone, device trust, request purpose.
+- Environment: time, network zone, device trust, request purpose.
 
-ABAC phù hợp khi quyền phụ thuộc vào nhiều yếu tố động. Ví dụ, analyst chỉ được đọc dữ liệu thuộc tenant của mình và chỉ được xem trường tài chính khi có mục đích báo cáo được phê duyệt.
+ABAC fits scenarios where access depends on dynamic factors—for instance, analysts reading only their own tenant's data and viewing financial fields only under an approved reporting purpose.
 
-### 8.1. Policy evaluation
+### 8.1. Policy Evaluation
 
-Một policy engine có thể đánh giá:
+A policy engine may evaluate:
 
 ~~~text
 decision = policyEngine.evaluate(
@@ -260,19 +260,19 @@ decision = policyEngine.evaluate(
 )
 ~~~
 
-Kết quả có thể là Permit, Deny hoặc NotApplicable. Hệ thống cần có quy tắc kết hợp nhiều policy, chẳng hạn deny-overrides hoặc permit-overrides. Với dữ liệu nhạy cảm, deny-overrides thường là lựa chọn dễ kiểm soát hơn khi có policy từ chối rõ ràng.
+Outcomes may be `Permit`, `Deny`, or `NotApplicable`. Combining rules (such as deny-overrides or permit-overrides) must be defined when multiple policies apply. For sensitive data, deny-overrides is usually safer when explicit denials exist.
 
-### 8.2. Thuộc tính phải có nguồn đáng tin cậy
+### 8.2. Attributes Must Come from Trusted Sources
 
-ABAC chỉ an toàn khi thuộc tính được xác minh. Ví dụ tenantId lấy từ token đã xác thực hoặc identity service; classification lấy từ metadata do data owner quản lý; purpose có thể cần workflow phê duyệt.
+ABAC is safe only when attributes are verified—for example, `tenantId` from verified tokens or identity services, `classification` from owner-managed metadata, and `purpose` from approved workflows.
 
-Không nên cho client gửi clearance hoặc department tùy ý rồi dùng trực tiếp để quyết định quyền.
+Never accept arbitrary `clearance` or `department` claims straight from clients to drive access decisions.
 
 ## 9. Capability-Based Access Control
 
-Capability là quyền cụ thể được cấp cho một chủ thể hoặc tiến trình để thực hiện một thao tác trên một resource. Thay vì chỉ dựa trên role tổng quát, hệ thống truyền capability đã được giới hạn phạm vi.
+A capability is a scoped token granting a subject or process permission to perform an operation on a resource. Instead of relying solely on broad roles, the system passes tightly scoped capabilities.
 
-Ví dụ:
+Example:
 
 ~~~text
 capability:
@@ -286,36 +286,36 @@ capability:
   expiresAt: ...
 ~~~
 
-Capability có thể được cấp cho một service hoặc query session. Nó cần được bảo vệ khỏi giả mạo, sao chép ngoài phạm vi hoặc sử dụng sau khi hết hạn.
+Capabilities can be issued to a service or query session. They must be protected against forgery, unauthorized copying, or use past expiration.
 
-Capability hữu ích khi:
+Capabilities are useful when:
 
-- Một service chỉ cần quyền hẹp cho một tác vụ.
-- Người dùng chia sẻ quyền truy cập có thời hạn.
-- Query chạy trong môi trường plugin hoặc sandbox.
-- Hệ thống cần hạn chế function được gọi.
+- A service needs narrow permissions for a single task.
+- Users grant time-limited access.
+- Queries run in plugin or sandbox environments.
+- Callable functions must be strictly constrained.
 
-Capability không thay thế authentication. Hệ thống vẫn cần xác định ai đang trình capability và kiểm tra tính hợp lệ, thời hạn, audience và phạm vi của nó.
+Capabilities do not replace authentication. The system must still verify who presents the capability, its validity, expiration, audience, and scope.
 
 ## 10. Row-Level Security
 
-Row-Level Security (RLS) giới hạn bản ghi mà caller được phép nhìn thấy. Cùng một query source có thể trả về các tập bản ghi khác nhau cho hai người dùng.
+Row-Level Security (RLS) restricts which records a caller can view. The same query source can return different record sets to two users.
 
-Ví dụ, policy yêu cầu mỗi người chỉ xem đơn hàng trong tenant của mình:
+For example, a policy restricts users to their own tenant's orders:
 
 ~~~text
 policy Orders.read:
     rowFilter = Orders.tenantId == context.tenantId
 ~~~
 
-Người dùng gửi:
+User submits:
 
 ~~~text
 from Orders
 select orderId, total
 ~~~
 
-Engine thực thi tương đương:
+The engine executes the equivalent of:
 
 ~~~text
 from Orders
@@ -323,13 +323,13 @@ where tenantId == authenticatedContext.tenantId
 select orderId, total
 ~~~
 
-Filter bảo mật được thêm ở phía server. Caller không được xóa hoặc ghi đè filter này bằng cách sửa query.
+Security filters are injected server-side. Callers must not be able to remove or override them by altering query text.
 
-### 10.1. Policy filter và query filter
+### 10.1. Policy Filters vs. Query Filters
 
-Query filter là điều kiện do người dùng yêu cầu; policy filter là điều kiện bắt buộc do hệ thống áp dụng. Hai loại cần được giữ riêng trong query plan để optimizer không vô tình loại bỏ policy.
+Query filters are conditions requested by users; policy filters are mandatory system conditions. Keep both separated in the query plan so the optimizer never strips out policies.
 
-Ví dụ:
+Example:
 
 ~~~text
 userPredicate:
@@ -343,19 +343,19 @@ effectivePredicate:
     and tenantId == context.tenantId
 ~~~
 
-Engine có thể tối ưu biểu thức kết hợp nhưng phải bảo đảm security predicate luôn được áp dụng trên mọi đường thực thi.
+The engine can optimize the combined expression while guaranteeing that the security predicate executes on every execution path.
 
-### 10.2. Filter ở database
+### 10.2. Database-Level Filtering
 
-Nếu backend hỗ trợ RLS, có thể thực thi policy ngay tại database. Cách này tạo thêm lớp bảo vệ nếu ứng dụng vô tình bỏ sót filter. Tuy nhiên, phải bảo đảm database session nhận đúng identity context và không thể bị caller giả mạo.
+When backends support RLS, enforce policies directly in the database as an extra layer of defense in case the application misses a filter. Ensure database sessions receive verified identity contexts that callers cannot spoof.
 
-Nếu engine tự lọc sau khi tải dữ liệu, nó có thể đọc quá nhiều dữ liệu nhạy cảm vào bộ nhớ ứng dụng. Ưu tiên push policy xuống nguồn dữ liệu tin cậy khi backend hỗ trợ semantics tương đương.
+Filtering solely in the application after fetching raw rows risks loading excessive sensitive data into application memory. Prefer pushing policies down to trusted data sources when semantics match.
 
-## 11. Column-Level Security và Field Masking
+## 11. Column-Level Security and Field Masking
 
-Column-Level Security giới hạn field mà người dùng có thể đọc. Một principal có thể được phép xem orderId và status nhưng không được xem customer.email hoặc paymentCard.
+Column-Level Security restricts which fields a user may read. A principal may view `orderId` and `status` while being barred from `customer.email` or `paymentCard`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Role Support:
@@ -369,45 +369,45 @@ Role Support:
     - payment.cardNumber
 ~~~
 
-Engine cần kiểm tra field ở nhiều vị trí:
+The engine must check field permissions in every position:
 
-- Projection: field có được trả về không?
-- Filter: caller có được dùng field nhạy cảm để suy luận dữ liệu không?
-- Join: field có được dùng để liên kết source không?
-- Grouping: aggregation có làm lộ thông tin qua nhóm nhỏ không?
-- Ordering: thứ tự có tiết lộ giá trị của field bị cấm không?
+- Projection: can the field be returned?
+- Filter: can the caller infer sensitive values via predicates?
+- Join: can the field link sources?
+- Grouping: can small group sizes leak values through aggregates?
+- Ordering: can sort order reveal restricted field values?
 
-Chỉ chặn field trong SELECT là chưa đủ. Nếu người dùng không được đọc salary nhưng có thể lọc salary > 100000 rồi quan sát số dòng, họ vẫn có thể suy luận thông tin.
+Blocking a field solely in `SELECT` is insufficient. If a user cannot read `salary` yet can filter `salary > 100000` and count rows, they can still infer restricted values.
 
 ### 11.1. Masking
 
-Masking thay đổi cách hiển thị giá trị:
+Masking transforms displayed values:
 
 ~~~text
 customer.email = "a***@example.com"
 ~~~
 
-Masking có thể được áp dụng cho output hoặc qua một view an toàn. Cần xác định field đã mask có được dùng trong filter, sort hoặc join không. Nếu vẫn cho phép các thao tác đó, kết quả có thể tiết lộ thông tin gốc.
+Masking can run on outputs or via secure views. Specify whether masked fields may appear in filters, sorts, or joins—allowing raw values there can leak the unmasked data.
 
-### 11.2. Aggregation và inference
+### 11.2. Aggregation and Inference
 
-Một người dùng có thể không được xem bản ghi cá nhân nhưng vẫn được phép xem thống kê. Tuy nhiên, nhóm có một phần tử hoặc các truy vấn khác biệt nhỏ có thể làm lộ dữ liệu cá nhân.
+A user barred from individual records may still access statistics. However, single-element groups or closely overlapping queries can still leak personal records.
 
-Có thể áp dụng:
+Controls include:
 
-- Minimum group size.
+- Minimum group sizes.
 - Query rate limits.
-- Suppression cho nhóm nhỏ.
-- Differential privacy nếu use case cần bảo vệ thống kê.
-- Kiểm soát các truy vấn liên tiếp có thể kết hợp để suy luận.
+- Suppressing small groups.
+- Differential privacy when statistical privacy is required.
+- Auditing sequences of queries that could be combined for inference.
 
-Không nên coi aggregation tự động là an toàn chỉ vì output không chứa trực tiếp tên người.
+Never assume aggregation is automatically safe simply because direct identifiers are absent from outputs.
 
 ## 12. Tenant Isolation
 
-Trong hệ thống multi-tenant, dữ liệu của mỗi khách hàng hoặc tổ chức phải được cô lập. Tenant identity nên đến từ authentication context đáng tin cậy và được áp dụng cho mọi truy vấn liên quan.
+In multi-tenant systems, each customer's or organization's data must remain isolated. Tenant identity must come from trusted authentication contexts and apply to every relevant query.
 
-Ví dụ:
+Example:
 
 ~~~text
 context.tenantId = "tenant-A"
@@ -416,29 +416,29 @@ from Orders
 where status == APPROVED
 ~~~
 
-Query engine tự áp dụng tenant constraint. Người dùng không thể thay tenant bằng cách thêm điều kiện tenantId khác vào query.
+The query engine automatically enforces tenant constraints. Users cannot switch tenants by writing another `tenantId` predicate in the query.
 
-### 12.1. Các lớp cô lập
+### 12.1. Isolation Layers
 
-Tenant isolation có thể được thực hiện bằng:
+Tenant isolation can be implemented via:
 
-- Database hoặc schema riêng cho từng tenant.
-- Partition hoặc collection riêng.
-- Shared table với tenant key và RLS.
-- Service layer có policy enforcement.
-- Kết hợp nhiều lớp.
+- Dedicated databases or schemas per tenant.
+- Dedicated partitions or collections.
+- Shared tables with tenant keys and RLS.
+- Service layers enforcing policies.
+- Defense-in-depth combinations.
 
-Mỗi cách có chi phí và đặc tính vận hành khác nhau. Shared table tiết kiệm tài nguyên nhưng cần bảo đảm mọi truy vấn và index đều tuân thủ tenant boundary. Database riêng tạo ranh giới rõ hơn nhưng tăng chi phí quản lý.
+Each approach carries distinct operational costs. Shared tables save resources yet demand that every query and index respect tenant boundaries. Separate databases provide stronger isolation at higher management overhead.
 
-### 12.2. Tenant context phải đi xuyên suốt
+### 12.2. Propagating Tenant Context End-to-End
 
-Khi query được chia thành nhiều bước hoặc gọi nhiều service, tenant context phải được truyền một cách xác thực. Một bước trung gian không được vô tình bỏ context rồi truy vấn nguồn ở phạm vi toàn hệ thống.
+When queries span multiple steps or services, tenant context must propagate authentically. Intermediate steps must never drop context and query sources system-wide.
 
-Test cần kiểm tra cả join, subquery, view, export, cache và background execution để tránh rò dữ liệu giữa tenant.
+Tests must verify joins, subqueries, views, exports, caches, and background executions to prevent cross-tenant leaks.
 
-## 13. Quyền trên function và operator
+## 13. Function and Operator Permissions
 
-Query DSL có thể cho phép gọi function tích hợp:
+A query DSL may allow built-in function calls:
 
 ~~~text
 from Orders
@@ -446,19 +446,19 @@ where geoDistance(customer.location, store.location) < kilometers(10)
 select orderId
 ~~~
 
-Function có thể:
+Functions can:
 
-- Chỉ tính toán thuần.
-- Đọc dữ liệu từ nguồn khác.
-- Gọi service bên ngoài.
-- Tạo bản ghi hoặc gửi thông báo.
-- Truy cập file hoặc tài nguyên hệ thống.
+- Perform pure computations.
+- Read data from other sources.
+- Call external services.
+- Create records or dispatch notifications.
+- Access files or system resources.
 
-Các function có side effect hoặc truy cập dữ liệu cần được kiểm soát riêng. Không nên cho phép query gọi mọi method có sẵn trong host application.
+Functions with side effects or data access require dedicated controls. Queries must never call arbitrary methods exposed in the host application.
 
-### 13.1. Function registry
+### 13.1. Function Registry
 
-Một function registry có thể mô tả:
+A function registry can declare:
 
 ~~~text
 Function: requireManualReview
@@ -470,60 +470,60 @@ Function: requireManualReview
     - workflow-service
 ~~~
 
-Khi compile hoặc execute, engine kiểm tra function có được export và caller có capability tương ứng hay không.
+During compilation or execution, the engine verifies that the function is exported and the caller holds the required capability.
 
-### 13.2. Pure function và side effect
+### 13.2. Pure Functions vs. Side Effects
 
-Pure function chỉ phụ thuộc đầu vào và không thay đổi trạng thái bên ngoài. Chúng thường dễ tối ưu và cache hơn. Function có side effect cần execution policy, audit và có thể cần xác nhận hoặc idempotency.
+Pure functions depend solely on inputs and alter no external state, making them easier to optimize and cache. Side-effecting functions need execution policies, auditing, and often explicit confirmation or idempotency.
 
-Nếu query DSL được thiết kế cho việc đọc dữ liệu, nên tách thao tác ghi hoặc hành động bên ngoài thành command DSL hoặc API riêng, hoặc yêu cầu capability rõ ràng cho từng action.
+If a query DSL is intended for reading data, isolate writes and external actions into a separate command DSL or API, or require explicit per-action capabilities.
 
-## 14. Parameter Binding và ngăn chặn injection
+## 14. Parameter Binding and Preventing Injection
 
-Query DSL không nên tạo source bằng cách nối chuỗi input:
+Never construct query DSL source by concatenating input strings:
 
 ~~~text
 query = "from Users where name == '" + userInput + "'"
 ~~~
 
-Input có thể chứa dấu nháy hoặc đoạn cú pháp làm thay đổi query. Thay vào đó, dùng parameter binding:
+Inputs containing quotes or syntax fragments can alter query structure. Instead, use parameter binding:
 
 ~~~text
 from Users
 where name == :name
 ~~~
 
-Engine parse cấu trúc query một lần và truyền giá trị name qua parameter object. Backend có thể dùng prepared statement hoặc API tham số tương ứng.
+The engine parses the query structure once and passes `name` via a parameter object. Backends can use prepared statements or parameterized APIs.
 
-Parameter binding giúp:
+Parameter binding helps:
 
-- Tách cú pháp khỏi dữ liệu.
-- Giảm nguy cơ injection.
-- Hỗ trợ cache query plan.
-- Giữ kiểu dữ liệu rõ ràng.
-- Tránh lỗi escaping.
+- Separate syntax from data.
+- Prevent injection.
+- Reuse cached query plans.
+- Keep data types explicit.
+- Avoid escaping bugs.
 
-Parameter không thể thay thế tên source, tên field hoặc keyword nếu grammar không cho phép. Nếu cần chọn cột động, engine phải resolve identifier qua allowlist và kiểm tra quyền, không ghép một chuỗi tùy ý vào query.
+Parameters cannot substitute source names, field names, or keywords unless permitted by the grammar. When dynamic column selection is needed, resolve identifiers via an allowlist and check permissions—never splice arbitrary strings into queries.
 
-## 15. Kiểm soát truy cập schema và metadata
+## 15. Controlling Access to Schemas and Metadata
 
-Metadata cũng có thể nhạy cảm. Tên bảng, field, quan hệ và mô tả schema có thể tiết lộ cấu trúc nghiệp vụ hoặc hệ thống.
+Metadata itself can be sensitive. Table names, fields, relationships, and schema descriptions can reveal business models or system internals.
 
-Language server, schema browser và completion provider nên áp dụng quyền discover:
+Language servers, schema browsers, and completion providers should enforce discovery permissions:
 
-- Source nào được liệt kê?
-- Field nào được hiển thị?
-- Có được xem comment hoặc business description không?
-- Có được xem relationship hoặc foreign key không?
-- Có được tìm symbol trong module private không?
+- Which sources are listed?
+- Which fields are displayed?
+- Are comments or business descriptions visible?
+- Are relationships or foreign keys visible?
+- Are symbols in private modules searchable?
 
-Một editor không nên nhận toàn bộ schema nhạy cảm rồi chỉ ẩn bớt trên UI. Nếu metadata không được phép tiết lộ, server không nên gửi nó tới client.
+An editor should not receive the entire sensitive schema and hide portions in the UI. If metadata is restricted, the server must never send it to the client.
 
-Khi completion chỉ hiển thị một phần schema, diagnostics cũng cần tránh tiết lộ tên field bị cấm qua gợi ý hoặc thông báo lỗi.
+When completion exposes only a subset of the schema, diagnostics must likewise avoid leaking restricted field names in suggestions or error messages.
 
-## 16. Query planning và enforcement point
+## 16. Query Planning and Enforcement Points
 
-Quyền cần được kiểm tra ở nơi có thể kiểm soát thực thi. Một pipeline minh họa:
+Permissions must be enforced wherever execution is controlled. An illustrative pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -539,45 +539,45 @@ flowchart TD
     J --> K["Audit decision and outcome"]
 ~~~
 
-Các điểm kiểm soát:
+Control points:
 
-1. Trước planning: xác minh source, action và field.
-2. Trong planning: thêm policy predicate và capability constraint.
-3. Trước execution: kiểm tra cost, quota và function permission.
-4. Tại backend: áp dụng RLS hoặc policy tương đương nếu có.
-5. Sau execution: mask output, giới hạn export và ghi audit.
+1. Before planning: verify sources, actions, and fields.
+2. During planning: inject policy predicates and capability constraints.
+3. Before execution: verify costs, quotas, and function permissions.
+4. At the backend: enforce RLS or equivalent policies where supported.
+5. Post-execution: mask outputs, bound exports, and write audit records.
 
-Không nên chỉ kiểm tra quyền một lần ở UI hoặc lúc parse. Quyết định cần gắn với execution context và được bảo vệ trong suốt quá trình thực thi.
+Never check permissions solely once in the UI or at parse time. Access decisions must travel with the execution context and hold throughout execution.
 
-### 16.1. Policy-aware optimizer
+### 16.1. Policy-Aware Optimizers
 
-Optimizer có thể đẩy filter hoặc đổi thứ tự join. Nó phải giữ nguyên security predicate và không tạo plan có thể bỏ qua policy.
+Optimizers may push filters down or reorder joins. They must preserve security predicates and never emit a plan that bypasses policies.
 
-Một lựa chọn là đánh dấu policy node trong logical plan và yêu cầu mọi rewrite bảo toàn node đó. Một lựa chọn khác là biên dịch policy thành view hoặc source đã giới hạn quyền ở backend.
+One approach tags policy nodes in the logical plan and requires every rewrite to preserve them. Another compiles policies into restricted backend views or sources.
 
-### 16.2. Time-of-check và time-of-use
+### 16.2. Time-of-Check vs. Time-of-Use
 
-Quyền có thể thay đổi giữa lúc kiểm tra và lúc query thực thi. Với truy vấn dài hoặc job chạy nền, hệ thống cần quyết định policy được snapshot tại thời điểm bắt đầu hay được kiểm tra lại theo thời gian.
+Permissions can change between initial checks and actual execution. For long-running queries or background jobs, decide whether policies snapshot at start time or re-evaluate over time.
 
-Đối với thao tác nhạy cảm, có thể cần kiểm tra lại quyền ngay trước side effect hoặc export. Token và capability cần có thời hạn phù hợp.
+For sensitive operations, re-check permissions immediately before side effects or exports. Tokens and capabilities need appropriate lifetimes.
 
-## 17. Query cost, quota và resource limits
+## 17. Query Costs, Quotas, and Resource Limits
 
-Quyền truy cập dữ liệu không chỉ là được đọc hay không. Một người dùng được phép đọc source vẫn có thể gửi query tiêu tốn quá nhiều tài nguyên.
+Data access control goes beyond read permissions. An authorized user can still submit a query that exhausts system resources.
 
-Các giới hạn thường gặp:
+Common limits include:
 
 - Maximum execution time.
 - Maximum rows scanned.
 - Maximum result rows.
 - Maximum bytes returned.
-- Maximum joins hoặc subquery depth.
-- Concurrent query limit.
-- Per-user hoặc per-tenant quota.
-- Rate limit theo API.
-- Memory và CPU budget.
+- Maximum joins or subquery depth.
+- Concurrent query limits.
+- Per-user or per-tenant quotas.
+- API rate limits.
+- Memory and CPU budgets.
 
-Ví dụ:
+Example:
 
 ~~~text
 queryOptions {
@@ -587,23 +587,23 @@ queryOptions {
 }
 ~~~
 
-Các giá trị phải được engine thực sự thực thi. Không nên chỉ ghi trong query option mà không có enforcement ở runtime.
+Limits must be actively enforced by the engine—never merely accepted in query options without runtime enforcement.
 
-### 17.1. Cost-based authorization
+### 17.1. Cost-Based Authorization
 
-Policy có thể cho phép một query nhỏ nhưng yêu cầu phê duyệt hoặc từ chối query có estimated cost vượt ngưỡng. Ví dụ, analyst được phép đọc tối đa một khoảng thời gian hoặc số partition nhất định.
+Policies can permit small queries while requiring approval or rejecting queries whose estimated cost exceeds thresholds. For example, analysts may query at most a specific date range or partition count.
 
-Cost estimate không hoàn hảo, vì vậy vẫn cần runtime guard để dừng query nếu thực tế vượt ngân sách.
+Cost estimates are imperfect, so runtime guards remain essential to abort queries exceeding budgets.
 
 ### 17.2. Cancellation
 
-Khi client đóng trang hoặc hủy request, engine nên hỗ trợ cancel query và giải phóng tài nguyên. Nếu query tiếp tục chạy sau khi client đã rời đi, nó có thể tiêu tốn quota và gây ảnh hưởng người dùng khác.
+When a client closes a page or aborts a request, the engine should cancel the query and release resources. Queries left running after clients disconnect waste quotas and degrade service for other users.
 
-## 18. Auditing và accountability
+## 18. Auditing and Accountability
 
-Audit ghi nhận ai đã yêu cầu truy vấn, truy vấn loại nào, policy nào được áp dụng và kết quả quyết định ra sao.
+Auditing records who requested a query, what type of query ran, which policies applied, and the outcome.
 
-Một audit event có thể chứa:
+An audit event may include:
 
 ~~~json
 {
@@ -619,30 +619,30 @@ Một audit event có thể chứa:
 }
 ~~~
 
-Thông tin audit có thể gồm:
+Audit fields can include:
 
-- Principal và tenant.
-- Resource và action.
+- Principal and tenant.
+- Resource and action.
 - Policy version.
-- Decision và lý do.
-- Query ID hoặc normalized query hash.
-- Thời gian, số dòng và bytes trả về.
-- Kết quả thực thi hoặc lỗi.
+- Decision and reason.
+- Query ID or normalized query hash.
+- Duration, rows, and bytes returned.
+- Execution outcome or error.
 - Request/correlation ID.
 
-### 18.1. Không ghi dữ liệu nhạy cảm không cần thiết
+### 18.1. Avoid Logging Unnecessary Sensitive Data
 
-Audit log không nên lưu toàn bộ kết quả query hoặc literal nhạy cảm nếu không có nhu cầu và kiểm soát phù hợp. Có thể lưu query template hoặc hash cùng metadata đã lọc.
+Audit logs should not store full query results or sensitive literals unless explicitly justified and protected. Log normalized query templates or hashes alongside redacted metadata.
 
-Audit store cần có quyền truy cập riêng, retention policy và khả năng phát hiện sửa đổi nếu dùng cho điều tra hoặc tuân thủ.
+Audit stores require dedicated access controls, retention policies, and tamper-evidence if used for compliance or investigations.
 
-### 18.2. Audit cả deny
+### 18.2. Audit Denials Too
 
-Các lần từ chối có thể cho thấy cấu hình sai hoặc hành vi dò tìm dữ liệu. Nên ghi nhận deny event với thông tin đủ để điều tra, nhưng tránh trả cho caller quá nhiều chi tiết về resource mà họ không được phép biết.
+Denials can signal misconfigurations or probing attempts. Log deny events with enough detail for investigation, without exposing restricted resource details back to unauthorized callers.
 
-## 19. Policy administration và quản lý thay đổi
+## 19. Policy Administration and Change Management
 
-Policy có thể được quản lý trong file cấu hình, policy service hoặc một DSL riêng. Ví dụ:
+Policies can be managed in config files, a policy service, or a dedicated DSL. Example:
 
 ~~~text
 policy orders-read {
@@ -652,59 +652,59 @@ policy orders-read {
 }
 ~~~
 
-Policy language cần có semantics rõ, parser và validator riêng nếu được viết như DSL. Cần tránh để policy tự cấp quyền cho chính nó hoặc cho phép người không có quyền sửa policy.
+If written as a DSL, the policy language needs clear semantics, a parser, and a validator. Prevent policies from granting themselves privileges or allowing unauthorized users to edit policies.
 
-### 19.1. Separation of duties
+### 19.1. Separation of Duties
 
-Người viết query không nhất thiết là người quản trị policy. Người quản lý role không nhất thiết có quyền đọc mọi dữ liệu. Tách vai trò giúp giảm nguy cơ một cá nhân vừa thay đổi policy vừa tự truy cập dữ liệu ngoài phạm vi.
+Query authors need not be policy administrators. Role managers need not hold read rights to all data. Separating duties reduces the risk of one individual altering policies to access unauthorized data.
 
-### 19.2. Versioning policy
+### 19.2. Policy Versioning
 
-Policy cần có version, owner, trạng thái và lịch sử thay đổi. Một query audit nên cho biết policy version nào đã quyết định permit hoặc deny.
+Policies need versions, owners, statuses, and change histories. Audit records should identify which policy version produced a permit or deny decision.
 
-### 19.3. Policy rollout
+### 19.3. Policy Rollouts
 
-Thay đổi policy quan trọng có thể được thử ở chế độ shadow hoặc dry-run:
+Major policy changes can run first in shadow or dry-run mode:
 
-- Đánh giá policy mới nhưng chưa áp dụng.
-- So sánh quyết định mới và cũ.
-- Xem số request bị ảnh hưởng.
-- Sau review mới chuyển sang enforcement.
+- Evaluate the new policy without enforcing it.
+- Compare new vs. old decisions.
+- Measure affected request volume.
+- Promote to enforcement after review.
 
-Điều này giúp phát hiện policy quá rộng hoặc quá chặt trước khi ảnh hưởng người dùng.
+This catches overly permissive or overly restrictive rules before disrupting users.
 
-## 20. Fail-open và fail-closed
+## 20. Fail-Open vs. Fail-Closed
 
-Nếu policy service không khả dụng, hệ thống phải quyết định có tiếp tục query hay không.
+If the policy service becomes unavailable, the system must decide whether queries proceed.
 
-- **Fail-closed:** không có quyết định hợp lệ thì từ chối truy cập.
-- **Fail-open:** cho phép truy cập khi không thể kiểm tra policy.
+- **Fail-closed:** without a valid permit decision, deny access.
+- **Fail-open:** allow access when policy checks cannot run.
 
-Với dữ liệu nhạy cảm, fail-closed thường an toàn hơn. Fail-open có thể được cân nhắc cho một số dữ liệu ít rủi ro hoặc chức năng không nhạy cảm, nhưng cần policy được phê duyệt rõ ràng.
+For sensitive data, fail-closed is normally safer. Fail-open may be considered for low-risk public data under explicitly approved policies.
 
-Không nên biến timeout của authorization service thành quyền truy cập mặc định. Cần timeout, retry có giới hạn, circuit breaker và diagnostic riêng cho lỗi policy service.
+Never let an authorization timeout default to granted access. Implement timeouts, bounded retries, circuit breakers, and distinct diagnostics for policy service errors.
 
-## 21. Cache và quyền truy cập
+## 21. Caching and Access Control
 
-Cache có thể làm query nhanh hơn nhưng cũng tạo rủi ro rò dữ liệu nếu key không chứa đủ context.
+Caching speeds up queries yet risks leaking data if cache keys omit security context.
 
-Cache key có thể cần:
+Cache keys may need to include:
 
-- Query plan hoặc normalized query.
-- Parameter values hoặc hash an toàn.
-- Principal hoặc security scope.
+- Query plan or normalized query.
+- Parameter values or secure hashes.
+- Principal or security scope.
 - Tenant ID.
 - Policy version.
 - Schema version.
 - Data snapshot/version.
 
-Nếu cache kết quả của tenant A rồi trả cho tenant B chỉ vì query giống nhau, dữ liệu sẽ bị lộ. Một lựa chọn là cache dữ liệu đã phân vùng theo tenant; lựa chọn khác là cache kết quả chỉ trong security context tương ứng.
+Returning tenant A's cached output to tenant B simply because query texts match leaks data. Partition caches by tenant or scope cached results strictly to matching security contexts.
 
-Khi policy thay đổi, cache có thể cần invalidation. Nếu policy version không được tính vào key, kết quả đã được cho phép theo policy cũ có thể tiếp tục được trả sau khi quyền bị thu hồi.
+When policies change, invalidate affected caches. If policy version is missing from cache keys, previously permitted results can continue serving after access is revoked.
 
-## 22. Quyền truy cập với subquery, view và stored query
+## 22. Permissions in Subqueries, Views, and Stored Queries
 
-Query DSL thường hỗ trợ query lồng, view hoặc named query:
+Query DSLs often support nested queries, views, or named queries:
 
 ~~~text
 view ActiveOrders {
@@ -716,152 +716,152 @@ from ActiveOrders
 select orderId, total
 ~~~
 
-Engine cần xác định quyền được đánh giá theo caller hiện tại hay theo owner của view.
+The engine must define whether permissions evaluate under the caller or the view owner.
 
-Hai mô hình phổ biến:
+Two common models:
 
-- **Invoker rights:** query chạy với quyền của người gọi.
-- **Definer rights:** query chạy với quyền của chủ sở hữu hoặc service đã định nghĩa view.
+- **Invoker rights:** the query executes under the caller's permissions.
+- **Definer rights:** the query executes under the permissions of the view's owner or service.
 
-Definer rights có thể hữu ích cho view được kiểm soát, nhưng cần giới hạn rõ để tránh tạo đường vòng vượt quyền. Một view không nên vô tình cấp quyền đọc source mà caller không được phép truy cập nếu policy không chủ đích cho phép.
+Definer rights work well for curated views, provided tight bounds prevent privilege-escalation bypasses. A view must never accidentally grant read access to underlying sources barred to the caller unless intentionally designed to do so.
 
-Subquery cũng không được bỏ qua row policy của source bên trong. Policy cần được áp dụng xuyên suốt mọi cấp query.
+Subqueries must never bypass row policies on inner sources. Policies must apply across every query nesting level.
 
-## 23. Export và chia sẻ kết quả
+## 23. Exporting and Sharing Results
 
-Quyền xem kết quả trong editor không tự động bao gồm quyền export hoặc chia sẻ dữ liệu. Export có thể làm dữ liệu rời khỏi hệ thống kiểm soát ban đầu.
+Permission to view results in an editor does not imply permission to export or share data. Exporting moves data outside initial system controls.
 
-Có thể tách action:
+Actions can be separated into:
 
-- query:execute.
-- result:view.
-- result:download.
-- result:share.
-- result:schedule.
-- result:publish.
+- `query:execute`.
+- `result:view`.
+- `result:download`.
+- `result:share`.
+- `result:schedule`.
+- `result:publish`.
 
-Policy export có thể giới hạn:
+Export policies can restrict:
 
-- Số dòng hoặc kích thước.
-- Định dạng file.
-- Trường nhạy cảm.
-- Đích lưu trữ.
-- Thời hạn link chia sẻ.
-- Người nhận.
-- Yêu cầu watermark hoặc audit.
+- Row counts or file sizes.
+- File formats.
+- Sensitive fields.
+- Target storage destinations.
+- Share link lifetimes.
+- Recipients.
+- Watermarking or auditing requirements.
 
-Nếu kết quả được lưu trong object storage, access control cần áp dụng cả khi tải file trực tiếp, không chỉ ở endpoint tạo export.
+When exports land in object storage, enforce access control on direct file downloads as well—not solely on the export-creation endpoint.
 
-## 24. Kiểm thử access control
+## 24. Testing Access Control
 
-Kiểm thử cần bao gồm cả trường hợp được phép và bị từ chối. Chỉ test happy path sẽ bỏ sót lỗi rò dữ liệu.
+Testing must verify both allowed and denied cases. Testing only happy paths misses data leaks.
 
-### 24.1. Authentication test
+### 24.1. Authentication Tests
 
-Kiểm tra request không có identity, token hết hạn, token sai audience hoặc principal không hợp lệ bị xử lý đúng.
+Verify unauthenticated requests, expired tokens, wrong audiences, and invalid principals are handled properly.
 
-### 24.2. Source authorization test
+### 24.2. Source Authorization Tests
 
-Kiểm tra role hoặc principal được phép đọc source nào, không được đọc source nào và không thể truy cập bằng alias hoặc subquery để né policy.
+Verify which sources each role or principal can and cannot read, and ensure aliases or subqueries cannot bypass policies.
 
-### 24.3. Row-level test
+### 24.3. Row-Level Tests
 
-Tạo dữ liệu của nhiều tenant. Chạy cùng query bằng hai principal và xác nhận mỗi principal chỉ thấy record trong phạm vi của mình.
+Populate multi-tenant data. Run identical queries as two principals and confirm each sees only records in their own scope.
 
-### 24.4. Column-level test
+### 24.4. Column-Level Tests
 
-Kiểm tra field bị cấm không thể lấy qua projection, filter, join, group, sort hoặc aggregate nếu policy không cho phép suy luận.
+Verify restricted fields cannot be extracted via projections, filters, joins, grouping, sorting, or aggregates if inference is prohibited.
 
-### 24.5. Function capability test
+### 24.5. Function Capability Tests
 
-Kiểm tra function thuần và function có side effect. Principal thiếu capability không được gọi action nhạy cảm.
+Test pure and side-effecting functions. Principals lacking required capabilities must be blocked from sensitive actions.
 
-### 24.6. Injection test
+### 24.6. Injection Tests
 
-Thử parameter chứa dấu nháy, delimiter và đoạn cú pháp. Xác nhận giá trị không thể thay đổi cấu trúc query.
+Pass parameters containing quotes, delimiters, and syntax fragments. Confirm values cannot alter query structure.
 
-### 24.7. Tenant isolation test
+### 24.7. Tenant Isolation Tests
 
-Kiểm tra join, view, subquery, export, cache và background job không làm lộ dữ liệu giữa tenant.
+Verify joins, views, subqueries, exports, caches, and background jobs never leak data across tenants.
 
-### 24.8. Policy failure test
+### 24.8. Policy Failure Tests
 
-Mô phỏng policy service timeout hoặc lỗi. Xác nhận fail-open/fail-closed đúng policy đã chọn.
+Simulate policy service timeouts and errors. Verify fail-open/fail-closed matches the configured policy.
 
-### 24.9. Audit test
+### 24.9. Audit Tests
 
-Xác nhận cả permit và deny được ghi với principal, resource, policy version và request ID; đồng thời không ghi dữ liệu nhạy cảm ngoài policy.
+Verify both permits and denies record principal, resource, policy version, and request ID without leaking restricted sensitive values.
 
-### 24.10. Concurrency và revocation test
+### 24.10. Concurrency and Revocation Tests
 
-Thu hồi quyền trong lúc query dài hoặc giữa lúc tạo export. Xác nhận hệ thống áp dụng semantics đã công bố: snapshot quyền, kiểm tra lại hoặc hủy tác vụ.
+Revoke permissions mid-flight during long queries or exports. Confirm the system obeys documented semantics: permission snapshot, re-evaluation, or task cancellation.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Pitfalls
 
-### Chỉ ẩn field ở giao diện
+### Only Hiding Fields in the UI
 
-Client vẫn có thể gửi query trực tiếp tới backend. Thực thi policy ở server và data source.
+Clients can still send queries directly to the backend. Enforce policies on the server and data source.
 
-### Tin tenant hoặc role do client gửi
+### Trusting Client-Sent Tenant or Role Claims
 
-Người dùng có thể giả mạo context. Lấy identity và claim từ authentication provider đáng tin cậy.
+Users can forge context values. Obtain identities and claims from trusted authentication providers.
 
-### Chỉ kiểm tra field trong projection
+### Checking Fields Only in Projections
 
-Field cấm vẫn có thể bị suy luận qua filter, sort hoặc aggregate. Kiểm tra mọi cách sử dụng field.
+Restricted fields can still be inferred through filters, sorts, or aggregates. Check every field usage.
 
-### Để query tự thêm security filter
+### Expecting Queries to Add Their Own Security Filters
 
-Caller có thể xóa hoặc sửa điều kiện. Inject policy predicate ở tầng server và bảo vệ nó qua optimizer.
+Callers can delete or edit conditions. Inject policy predicates server-side and protect them through the optimizer.
 
-### Bỏ policy trong subquery hoặc view
+### Skipping Policies in Subqueries or Views
 
-Query lồng có thể trở thành đường vòng. Áp dụng policy trên mọi source node.
+Nested queries can become bypass paths. Enforce policies on every source node.
 
-### Cache không phân biệt tenant
+### Caches Ignoring Tenant Boundaries
 
-Kết quả của người dùng này có thể được trả cho người dùng khác. Phân vùng cache theo security context và policy version.
+One user's results can be served to another. Partition caches by security context and policy version.
 
-### Cho phép function tùy ý
+### Allowing Arbitrary Functions
 
-Query có thể gọi API hoặc side effect không được kiểm soát. Dùng function registry và capability allowlist.
+Queries can trigger uncontrolled APIs or side effects. Enforce a function registry and capability allowlists.
 
-### Fail-open khi policy service lỗi
+### Failing Open on Policy Service Errors
 
-Sự cố hạ tầng trở thành quyền truy cập ngoài ý muốn. Chọn fail behavior theo mức độ nhạy cảm và công bố rõ.
+Infrastructure outages become unintended access grants. Pick fail behavior by data sensitivity and document clearly.
 
-### Audit ghi quá nhiều dữ liệu
+### Over-Logging in Audits
 
-Log có thể trở thành nguồn rò rỉ mới. Ghi metadata cần thiết và mask parameter/result nhạy cảm.
+Logs can become a new leak vector. Log required metadata and mask sensitive parameters and results.
 
-### Không kiểm thử đường vòng
+### Failing to Test Bypass Paths
 
-Test chỉ trên query đơn giản bỏ qua join, alias, view, export và cache. Kiểm thử toàn bộ execution path.
+Tests limited to simple queries miss joins, aliases, views, exports, and caches. Test every execution path.
 
-## 26. Quy trình thiết kế access control cho query DSL
+## 26. Process for Designing Access Control in a Query DSL
 
-Khi triển khai kiểm soát quyền truy cập, có thể thực hiện theo trình tự:
+Implement access control in this sequence:
 
-1. **Xác định principal.** Người dùng, service hoặc workload được xác thực bằng cách nào?
-2. **Lập danh mục resource.** Source, field, view, function và artifact nào cần bảo vệ?
-3. **Định nghĩa action.** Discover, read, filter, export, execute, subscribe và administer có quyền riêng nào?
-4. **Chọn mô hình policy.** RBAC, ABAC, capability hoặc kết hợp.
-5. **Xác định context đáng tin cậy.** Tenant, role, clearance và purpose đến từ đâu?
-6. **Thiết kế row và field policy.** Quy định filter, masking và inference protection.
-7. **Đánh dấu function effect.** Phân biệt pure function với thao tác có side effect.
-8. **Chọn enforcement point.** Query planner, runtime, backend RLS và output layer.
-9. **Đặt resource limits.** Timeout, quota, scan budget và result size.
-10. **Thiết kế audit.** Ghi permit/deny, policy version và execution metadata.
-11. **Quản lý cache và revocation.** Phân vùng theo security context và xử lý thay đổi quyền.
-12. **Kiểm thử âm và dương.** Bao gồm tenant, subquery, export, cache và policy failure.
+1. **Identify principals.** How are users, services, and workloads authenticated?
+2. **Inventory resources.** Which sources, fields, views, functions, and artifacts require protection?
+3. **Define actions.** Which distinct permissions govern discover, read, filter, export, execute, subscribe, and administer?
+4. **Select a policy model.** RBAC, ABAC, capability-based, or hybrid.
+5. **Define trusted context.** Where do tenant, role, clearance, and purpose originate?
+6. **Design row and field policies.** Specify filters, masking, and inference protections.
+7. **Classify function effects.** Separate pure functions from side-effecting operations.
+8. **Pick enforcement points.** Query planner, runtime, backend RLS, and output layers.
+9. **Enforce resource limits.** Timeouts, quotas, scan budgets, and result sizes.
+10. **Design auditing.** Record permits/denies, policy versions, and execution metadata.
+11. **Manage caches and revocation.** Partition by security context and handle permission changes.
+12. **Test positive and negative cases.** Cover tenants, subqueries, exports, caches, and policy failures.
 
-Policy nên được triển khai theo nguyên tắc least privilege: cấp đúng quyền cần thiết cho công việc và giảm phạm vi khi không còn cần.
+Enforce least privilege: grant strictly the permissions required for the task and narrow scope when no longer needed.
 
-## 27. Ví dụ end-to-end: analyst truy vấn đơn hàng
+## 27. End-to-End Example: Analyst Querying Orders
 
-Giả sử một analyst chỉ được đọc đơn hàng trong tenant của mình, xem các field orderId, status và total, không được xem email khách hàng và chỉ được export tối đa 5.000 dòng.
+Suppose an analyst may read orders only within their tenant, view `orderId`, `status`, and `total`, must not view customer emails, and cannot export results—with a read cap of 5,000 rows.
 
-Query người dùng viết:
+Query submitted by user:
 
 ~~~text
 from Orders
@@ -871,7 +871,7 @@ order by total descending
 limit 10000
 ~~~
 
-Execution context từ identity provider:
+Execution context from identity provider:
 
 ~~~text
 principalId: user-104
@@ -898,19 +898,19 @@ export:
   denied
 ~~~
 
-Query engine xử lý:
+Query engine steps:
 
-1. Xác thực principal và tạo context.
-2. Parse query và resolve Orders.
-3. Kiểm tra action read trên source.
-4. Phát hiện customerEmail không nằm trong allowedFields và từ chối query hoặc báo field không được phép theo policy.
-5. Nếu caller sửa query để bỏ customerEmail, engine vẫn thêm tenant row filter.
-6. Giới hạn limit hiệu lực tối đa 5.000 dòng.
-7. Tạo plan có policy predicate được bảo vệ.
-8. Thực thi ở backend có RLS nếu khả dụng.
-9. Ghi audit event với principal, policy version và kết quả.
+1. Authenticate principal and build execution context.
+2. Parse query and resolve `Orders`.
+3. Authorize `read` action on the source.
+4. Detect that `customerEmail` is outside `allowedFields` and reject the query or report a field-access error per policy.
+5. Once the caller removes `customerEmail`, the engine still injects the tenant row filter.
+6. Clamp effective `limit` to at most 5,000 rows.
+7. Build a plan with protected policy predicates.
+8. Execute against a backend enforcing RLS where available.
+9. Record an audit event with principal, policy version, and outcome.
 
-Query sau khi người dùng sửa:
+Revised user query:
 
 ~~~text
 from Orders
@@ -920,14 +920,14 @@ order by total descending
 limit 10000
 ~~~
 
-Query vẫn chỉ trả dữ liệu tenant-A. Giới hạn policy khiến số dòng tối đa không vượt quá 5.000. Người dùng có thể xem kết quả trong phạm vi quyền nhưng yêu cầu export vẫn bị từ chối.
+The query returns only `tenant-A` data. Policy limits cap returned rows at 5,000. The user can inspect results within scope, while export requests remain denied.
 
-Ví dụ này cho thấy quyền truy cập được áp dụng xuyên suốt source, field, row, result size và action, không phụ thuộc vào việc người dùng có tự viết filter hay không.
+This illustrates how access control operates across sources, fields, rows, result sizes, and actions regardless of whether the user writes filters themselves.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Kiểm soát quyền truy cập trong DSL truy vấn xác định principal nào được khám phá, đọc, lọc, kết hợp, export hoặc thực thi trên từng resource. Một thiết kế an toàn kết hợp authentication context đáng tin cậy với authorization policy theo source, action, row, field, function và tenant.
+Access control in a query DSL determines which principals may discover, read, filter, join, export, or execute against each resource. A secure design pairs trusted authentication contexts with authorization policies across sources, actions, rows, fields, functions, and tenants.
 
-RBAC phù hợp với nhóm vai trò ổn định; ABAC biểu đạt quyền phụ thuộc thuộc tính; capability giới hạn quyền cho một tác vụ cụ thể. Các mô hình có thể kết hợp với row-level security, column-level security, masking, quota và audit. Policy cần được áp dụng ở phía server và backend tin cậy, bảo toàn qua subquery, view, optimizer, cache và export.
+RBAC suits stable role groups; ABAC expresses attribute-driven access; capabilities scope permissions to concrete tasks. Together with row-level security, column-level security, masking, quotas, and auditing, policies must be enforced on trusted servers and backends and preserved across subqueries, views, optimizers, caches, and exports.
 
-Khi xây dựng, hãy áp dụng least privilege, parameter binding, policy-aware planning, resource limits và audit có kiểm soát. Kiểm thử cả trường hợp permit lẫn deny, đặc biệt là tenant isolation, field inference, cache và function side effect. Nhờ vậy, query DSL có thể cung cấp khả năng truy vấn linh hoạt mà vẫn giữ dữ liệu và tài nguyên trong phạm vi được phép.
+When building, apply least privilege, parameter binding, policy-aware planning, resource limits, and controlled auditing. Test both permit and deny paths—especially tenant isolation, field inference, caching, and function side effects—so your query DSL delivers flexible querying while keeping data and resources strictly within authorized boundaries.

@@ -1,148 +1,148 @@
-# Microservices với DDD trong thiết kế ranh giới nghiệp vụ
+# Microservices with DDD in Designing Business Boundaries
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Quan hệ kiến trúc.  
-> **Mục tiêu:** sử dụng Domain-Driven Design (DDD) để tìm ranh giới microservice dựa trên nghiệp vụ; phân biệt subdomain, bounded context, aggregate và service boundary; thiết kế ubiquitous language, context map, integration contracts và ownership dữ liệu; nhận diện các cách chia service sai khiến hệ thống trở thành distributed monolith.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Architectural Relationships.  
+> **Goal:** use Domain-Driven Design (DDD) to identify microservice boundaries based on business needs; distinguish subdomains, bounded contexts, aggregates, and service boundaries; design ubiquitous language, context maps, integration contracts, and data ownership; recognize flawed service decompositions that turn a system into a distributed monolith.
 
-## 1. Bài toán: chia service theo bảng dữ liệu chưa tạo ra ranh giới nghiệp vụ
+## 1. The Problem: Splitting Services by Database Tables Does Not Create Business Boundaries
 
-Một nền tảng thương mại điện tử có các bảng Customer, Order, OrderItem, Payment, Inventory, Shipment và Product. Nhóm phát triển tách mỗi nhóm bảng thành một service:
+An e-commerce platform has tables for `Customer`, `Order`, `OrderItem`, `Payment`, `Inventory`, `Shipment`, and `Product`. The development team splits each table group into a service:
 
-- Customer Service sở hữu bảng Customer.
-- Order Service sở hữu Order và OrderItem.
-- Payment Service sở hữu Payment.
-- Inventory Service sở hữu Inventory.
-- Shipping Service sở hữu Shipment.
-- Product Service sở hữu Product.
+- Customer Service owns the `Customer` table.
+- Order Service owns `Order` and `OrderItem`.
+- Payment Service owns `Payment`.
+- Inventory Service owns `Inventory`.
+- Shipping Service owns `Shipment`.
+- Product Service owns `Product`.
 
-Sơ đồ ban đầu trông có vẻ hợp lý, nhưng các câu hỏi nghiệp vụ nhanh chóng làm lộ vấn đề:
+The initial diagram looks reasonable, but business questions quickly expose problems:
 
-- Order Service cần đọc và cập nhật Customer address trực tiếp để xác nhận đơn.
-- Payment Service import OrderEntity để kiểm tra trạng thái.
-- Inventory Service phải tham gia transaction cùng Order để giữ hàng.
-- Shipping Service cập nhật trực tiếp Order.status khi tạo vận đơn.
-- Một thay đổi nhỏ ở Customer schema buộc nhiều service cùng release.
-- Các service dùng chung enum OrderStatus nhưng mỗi nơi hiểu trạng thái khác nhau.
+- Order Service needs to read and update Customer addresses directly to confirm orders.
+- Payment Service imports `OrderEntity` to inspect status.
+- Inventory Service must join a transaction with Order to reserve stock.
+- Shipping Service directly updates `Order.status` when creating a shipment.
+- A minor change to the Customer schema forces multiple services to release together.
+- Services share an `OrderStatus` enum, yet each interprets statuses differently.
 
-Hệ thống có nhiều process và deployment, nhưng quyền sở hữu nghiệp vụ vẫn bị chia sẻ. Một thay đổi ở một domain lan sang các nhóm khác; transaction xuyên database và shared model làm giảm khả năng triển khai độc lập.
+The system has multiple processes and deployments, yet business ownership remains shared. A change in one domain ripples across other teams; cross-database transactions and shared models erode independent deployability.
 
-**Domain-Driven Design (DDD)** cung cấp cách suy nghĩ để xác định ranh giới theo mô hình và ngôn ngữ nghiệp vụ. Mục tiêu là tìm những vùng mà một nhóm có thể sở hữu quy tắc, dữ liệu và vòng đời thay đổi một cách nhất quán.
+**Domain-Driven Design (DDD)** provides a way to define boundaries around business models and language. The goal is to find areas where a single team can consistently own rules, data, and change lifecycles.
 
-DDD không phải công thức tự động biến mỗi bounded context thành một microservice. Nó giúp hiểu domain trước, rồi mới quyết định cách triển khai.
+DDD is not a mechanical formula that turns every bounded context into a microservice. It helps you understand the domain first before deciding how to deploy.
 
-## 2. DDD là gì?
+## 2. What Is DDD?
 
-**Domain-Driven Design** là cách tiếp cận phát triển phần mềm đặt domain nghiệp vụ làm trung tâm. Nhóm kỹ thuật và chuyên gia nghiệp vụ cùng xây dựng mô hình phản ánh cách doanh nghiệp vận hành, dùng ngôn ngữ chung và điều chỉnh mô hình khi hiểu biết thay đổi.
+**Domain-Driven Design** is a software development approach centered on the business domain. Engineers and domain experts collaborate to build models reflecting how the business operates, using a shared language and refining models as understanding evolves.
 
-DDD thường được trình bày qua hai nhóm:
+DDD is typically presented in two parts:
 
-- **Strategic design:** hiểu domain, chia subdomain, xác định bounded context, quan hệ giữa context và ownership.
-- **Tactical design:** xây dựng entity, value object, aggregate, repository, domain service, domain event và application service bên trong một context.
+- **Strategic design:** understanding the domain, partitioning subdomains, identifying bounded contexts, context relationships, and ownership.
+- **Tactical design:** building entities, value objects, aggregates, repositories, domain services, domain events, and application services within a context.
 
-Trong thiết kế microservices, strategic design đặc biệt quan trọng vì nó giúp tìm service boundary. Tactical patterns giúp giữ các invariant bên trong boundary đó.
+In microservices design, strategic design is especially critical because it identifies service boundaries. Tactical patterns help enforce invariants within those boundaries.
 
-Không nên bắt đầu bằng việc chọn framework, số lượng container hoặc số database. Bắt đầu bằng câu hỏi: **nghiệp vụ nào có mô hình, quy tắc và ngôn ngữ riêng?**
+Do not begin by choosing a framework, container count, or database count. Start by asking: **which business areas have their own models, rules, and language?**
 
-## 3. Domain, subdomain và bounded context
+## 3. Domain, Subdomain, and Bounded Context
 
-Ba khái niệm liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ thương mại điện tử |
+| Concept | Meaning | E-Commerce Example |
 | --- | --- | --- |
-| **Domain** | Toàn bộ lĩnh vực nghiệp vụ mà hệ thống phục vụ | Bán hàng trực tuyến |
-| **Subdomain** | Một phần bài toán nghiệp vụ có mục tiêu và quy tắc riêng | Catalog, Order, Payment, Inventory |
-| **Bounded Context** | Ranh giới nơi một model và ubiquitous language có ý nghĩa nhất quán | Context Fulfillment dùng mô hình shipment riêng |
-| **Microservice** | Đơn vị triển khai và vận hành phần mềm | Shipping Service |
-| **Aggregate** | Nhóm đối tượng được quản lý như một đơn vị consistency trong domain model | Shipment aggregate |
+| **Domain** | The entire business area served by the system | Online retail |
+| **Subdomain** | A sub-problem with distinct goals and rules | Catalog, Order, Payment, Inventory |
+| **Bounded Context** | A boundary within which a model and ubiquitous language have consistent meaning | Fulfillment context uses its own shipment model |
+| **Microservice** | A software deployment and operational unit | Shipping Service |
+| **Aggregate** | A cluster of objects managed as a single consistency unit in the domain model | Shipment aggregate |
 
-Một subdomain là khái niệm phân tích nghiệp vụ. Bounded context là ranh giới mô hình và ngôn ngữ. Microservice là lựa chọn triển khai. Chúng thường được ánh xạ gần nhau, nhưng không bắt buộc quan hệ một-một.
+A subdomain belongs to business analysis. A bounded context is a boundary of model and language. A microservice is a deployment choice. They often align closely, though a one-to-one mapping is not mandatory.
 
-Một bounded context có thể được triển khai bằng modular monolith trước, sau đó tách thành service khi có nhu cầu độc lập. Ngược lại, một microservice đôi khi phục vụ nhiều context rất nhỏ nếu chúng có cùng ownership và lifecycle; cần xem xét kỹ trước khi gộp.
+A bounded context can be deployed inside a modular monolith first and extracted into a service when independence is needed. Conversely, a single microservice may occasionally serve multiple very small contexts if they share ownership and lifecycles—evaluate carefully before merging.
 
-## 4. Phân loại subdomain
+## 4. Subdomain Classification
 
-DDD thường phân biệt:
+DDD commonly distinguishes:
 
-### 4.1. Core domain
+### 4.1. Core Domain
 
-Đây là năng lực tạo lợi thế cạnh tranh và có ảnh hưởng trực tiếp tới chiến lược kinh doanh.
+Capabilities that create competitive advantage and directly impact business strategy.
 
-Ví dụ:
+Examples:
 
-- Thuật toán định giá hoặc khuyến mãi độc quyền.
-- Quy tắc phân bổ hàng theo mạng lưới kho.
-- Cách tối ưu trải nghiệm mua hàng và fulfillment.
+- Proprietary pricing or promotion algorithms.
+- Inventory allocation rules across a warehouse network.
+- Differentiated purchasing and fulfillment experiences.
 
-Core domain cần đầu tư mô hình và đội ngũ hiểu sâu. Không nên đưa toàn bộ quy tắc tạo lợi thế vào một shared library generic.
+The core domain warrants strong modeling investment and deep team expertise. Do not bury differentiating rules inside a generic shared library.
 
-### 4.2. Supporting subdomain
+### 4.2. Supporting Subdomain
 
-Năng lực cần cho doanh nghiệp nhưng không phải điểm khác biệt chính.
+Capabilities needed by the business that are not primary differentiators.
 
-Ví dụ:
+Examples:
 
-- Quản lý yêu cầu hoàn trả theo policy.
-- Điều phối thông báo.
-- Quy trình quản trị catalog nội bộ.
+- Policy-based return request management.
+- Notification orchestration.
+- Internal catalog administration workflows.
 
-Có thể xây dựng nội bộ hoặc dùng sản phẩm phù hợp, tùy độ đặc thù và chi phí.
+Can be built in-house or use suitable off-the-shelf products depending on specificity and cost.
 
-### 4.3. Generic subdomain
+### 4.3. Generic Subdomain
 
-Năng lực phổ biến, có thể mua hoặc dùng giải pháp chuẩn nếu phù hợp.
+Common capabilities where standard or purchased solutions often work well.
 
-Ví dụ:
+Examples:
 
-- Xác thực danh tính.
-- Gửi email/SMS thông dụng.
-- Lưu trữ file cơ bản.
-- Một số chức năng lập lịch hoặc audit chuẩn.
+- Identity authentication.
+- Standard email/SMS delivery.
+- Basic file storage.
+- Standard scheduling or auditing functions.
 
-Phân loại này giúp ưu tiên đầu tư. Nó không phải bảng xếp hạng giá trị của service; một generic subdomain vẫn có thể rất quan trọng về availability hoặc security.
+This classification guides investment priorities. It is not a ranking of operational criticality; a generic subdomain can still be vital for availability or security.
 
-## 5. Bounded Context: ranh giới của mô hình và ngôn ngữ
+## 5. Bounded Context: A Boundary of Model and Language
 
-Một bounded context xác định nơi mô hình domain có nghĩa nhất quán. Cùng một từ có thể mang ý nghĩa khác nhau ở các context:
+A bounded context defines where a domain model carries consistent meaning. The same term can mean different things across contexts:
 
-| Từ | Sales Context | Warehouse Context | Finance Context |
+| Term | Sales Context | Warehouse Context | Finance Context |
 | --- | --- | --- | --- |
-| Product | Sản phẩm khách hàng chọn mua | SKU và đơn vị lưu kho | Mặt hàng trên chứng từ |
-| Order | Cam kết bán hàng | Yêu cầu picking | Cơ sở ghi nhận doanh thu |
-| Customer | Người mua và trải nghiệm | Người nhận hàng | Bên thanh toán/công nợ |
-| Available | Có thể bán theo chính sách | Tồn có thể cấp phát | Số lượng được ghi nhận theo kỳ |
+| Product | Item a customer selects to buy | SKU and storage unit | Line item on accounting documents |
+| Order | Sales commitment | Picking request | Basis for revenue recognition |
+| Customer | Buyer and shopping experience | Consignee | Payer / receivables party |
+| Available | Sellable under policy | Allocatable stock | Quantity recognized per period |
 
-Nếu ép mọi context dùng một class Product chung, một context có thể phải chứa field không có ý nghĩa hoặc phụ thuộc vào logic của context khác.
+Forcing every context to share a single `Product` class causes some contexts to carry meaningless fields or depend on another context's logic.
 
-**Bounded context không chỉ là package namespace.** Nó cần ownership, model, rules, language và integration boundary được xác định.
+**A bounded context is more than a package namespace.** It requires defined ownership, models, rules, language, and integration boundaries.
 
-## 6. Ubiquitous Language: một ngôn ngữ chung trong từng context
+## 6. Ubiquitous Language: One Shared Language per Context
 
-**Ubiquitous Language** là ngôn ngữ mà domain experts và developers cùng dùng trong một bounded context, thể hiện nhất quán trong thảo luận, tài liệu, code và tests.
+**Ubiquitous Language** is the language shared by domain experts and developers within a bounded context, reflected consistently across discussions, documentation, code, and tests.
 
-Ví dụ trong Order Context:
+Example in the Order Context:
 
-- PlaceOrder
-- ConfirmOrder
-- CancelOrder
-- OrderLine
-- OrderTotal
-- OrderConfirmed
+- `PlaceOrder`
+- `ConfirmOrder`
+- `CancelOrder`
+- `OrderLine`
+- `OrderTotal`
+- `OrderConfirmed`
 
-Trong Payment Context:
+In the Payment Context:
 
-- AuthorizePayment
-- CapturePayment
-- RefundPayment
-- PaymentAttempt
-- Settlement
-- Chargeback
+- `AuthorizePayment`
+- `CapturePayment`
+- `RefundPayment`
+- `PaymentAttempt`
+- `Settlement`
+- `Chargeback`
 
-Không cần mọi context dùng cùng một từ hoặc cùng một class. Cần đảm bảo **mỗi context có ngôn ngữ rõ**, còn khi giao tiếp giữa context thì contract giải thích ý nghĩa và mapping.
+Every context does not need to use the same terms or classes. What matters is that **each context has a clear language**, while cross-context communication uses contracts that explain meanings and mappings.
 
-Một dấu hiệu model yếu là nhóm phát triển liên tục hỏi “status này nghĩa là gì?” hoặc dùng một enum có giá trị không được mọi consumer hiểu giống nhau.
+A sign of a weak model is developers constantly asking "what does this status mean?" or sharing an enum whose values are interpreted differently by consumers.
 
-### 6.1. Ngôn ngữ trong code
+### 6.1. Language in Code
 
-Tên class, method, event và test nên phản ánh nghiệp vụ:
+Class, method, event, and test names should reflect the business:
 
 ~~~java
 public final class Order {
@@ -155,13 +155,13 @@ public final class Order {
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong model thật, policy có thể thuộc aggregate hoặc domain service tùy quy tắc. Điểm chính là method nói về hành vi nghiệp vụ thay vì chỉ cung cấp setter để bên ngoài tùy ý đổi trạng thái.
+This is an illustrative example. In a real model, the policy may reside in the aggregate or a domain service depending on the rules. The key point is that methods express business behavior rather than exposing setters that let external code mutate state arbitrarily.
 
-## 7. Tìm boundary qua capability và business workflow
+## 7. Discovering Boundaries via Capabilities and Business Workflows
 
-Một cách thực tế để khám phá context là phân tích business capability và workflow.
+A practical way to discover contexts is to analyze business capabilities and workflows.
 
-Ví dụ workflow mua hàng:
+Example purchasing workflow:
 
 ~~~mermaid
 flowchart LR
@@ -173,56 +173,56 @@ flowchart LR
   S --> D[Deliver]
 ~~~
 
-Sơ đồ thể hiện chuỗi nghiệp vụ, không nhất thiết là một distributed transaction. Mỗi bước có owner và có thể trao đổi bằng command/event.
+The diagram shows a business sequence, not necessarily a single distributed transaction. Each step has an owner and can communicate via commands/events.
 
-Hãy hỏi:
+Ask:
 
-- Ai quyết định một đơn đủ điều kiện xác nhận?
-- Ai sở hữu số lượng tồn và reservation?
-- Ai quyết định payment được capture/refund?
-- Ai sở hữu shipment và trạng thái giao?
-- Quy tắc nào thay đổi cùng nhau?
-- Những team nào cần phối hợp để thay đổi một feature?
-- Dữ liệu nào phải nhất quán ngay lập tức?
-- Dữ liệu nào có thể cập nhật bất đồng bộ?
+- Who decides whether an order qualifies for confirmation?
+- Who owns stock quantities and reservations?
+- Who decides whether a payment is captured/refunded?
+- Who owns shipments and delivery statuses?
+- Which rules change together?
+- Which teams must coordinate to change a feature?
+- Which data must be immediately consistent?
+- Which data can be updated asynchronously?
 
-Boundary tốt thường bao quanh một nhóm quy tắc thay đổi cùng nhau và có thể thực thi invariant nội bộ.
+Good boundaries typically enclose a group of rules that change together and can enforce internal invariants.
 
-## 8. Không chia service theo danh từ hoặc bảng
+## 8. Do Not Split Services by Nouns or Tables
 
-Các cách chia thường gây vấn đề:
+Common problematic decompositions:
 
-- Một service cho mỗi table.
-- Một service cho mỗi entity.
-- Một service cho mỗi CRUD endpoint.
-- Một service cho mỗi team mà không xét workflow.
-- Một service cho mỗi bounded context nhỏ đến mức không tự có ý nghĩa.
-- Gộp mọi thứ vào Common Service vì các nhóm cùng dùng một class.
+- One service per table.
+- One service per entity.
+- One service per CRUD endpoint.
+- One service per team without considering workflows.
+- One service per tiny bounded context that lacks standalone meaning.
+- Dumping everything into a Common Service because teams share a class.
 
-Ví dụ tách OrderHeader Service và OrderItem Service thường không tạo hai capability độc lập. Mỗi lần thêm/xóa line item có thể cần kiểm tra tổng tiền, discount, shipping và trạng thái order; hai service phải phối hợp thường xuyên.
+For example, splitting `OrderHeader Service` and `OrderItem Service` rarely produces two independent capabilities. Adding or removing a line item often requires checking totals, discounts, shipping, and order status; the two services must coordinate constantly.
 
-Ngược lại, Payment thường có security, ledger, idempotency, external provider integration và lifecycle riêng. Nó có lý do nghiệp vụ để sở hữu boundary riêng.
+Conversely, Payment typically has its own security, ledger, idempotency, external provider integrations, and lifecycle. It has clear business justification for its own boundary.
 
-**Một bảng không phải một service boundary.** Hãy xem ai sở hữu invariant và ai có quyền thay đổi dữ liệu.
+**A table is not a service boundary.** Look at who owns invariants and who has authority to change data.
 
-## 9. Context map: mô tả quan hệ giữa bounded contexts
+## 9. Context Map: Describing Relationships Between Bounded Contexts
 
-Context map là bản đồ thể hiện cách các bounded contexts phụ thuộc và hợp tác.
+A context map illustrates how bounded contexts depend on and collaborate with one another.
 
-Các quan hệ phổ biến trong DDD gồm:
+Common DDD relationships include:
 
-- **Partnership:** hai nhóm phụ thuộc và phối hợp chặt, cùng điều chỉnh model.
-- **Shared Kernel:** một phần model nhỏ được nhiều context đồng sở hữu.
-- **Customer–Supplier:** upstream cung cấp model/contract, downstream tiêu thụ.
-- **Conformist:** downstream chấp nhận model upstream mà ít khả năng ảnh hưởng.
-- **Anti-Corruption Layer (ACL):** downstream chuyển đổi model bên ngoài thành model nội bộ.
-- **Open Host Service:** upstream cung cấp một protocol/interface ổn định cho nhiều consumer.
-- **Published Language:** schema/contract công khai dùng để giao tiếp.
-- **Separate Ways:** hai context không cần tích hợp trực tiếp.
+- **Partnership:** two teams depend on each other and coordinate closely, co-evolving their models.
+- **Shared Kernel:** a small model slice jointly owned by multiple contexts.
+- **Customer–Supplier:** upstream provides a model/contract; downstream consumes it.
+- **Conformist:** downstream adopts the upstream model with little influence over it.
+- **Anti-Corruption Layer (ACL):** downstream translates external models into its internal model.
+- **Open Host Service:** upstream provides a stable protocol/interface for many consumers.
+- **Published Language:** a public schema/contract used for communication.
+- **Separate Ways:** two contexts require no direct integration.
 
-Các tên quan hệ này mô tả organizational/semantic relationship; chúng không bắt buộc phải dùng một công nghệ cụ thể.
+These relationship names describe organizational and semantic ties; they do not mandate specific technologies.
 
-### 9.1. Ví dụ context map
+### 9.1. Context Map Example
 
 ~~~mermaid
 flowchart LR
@@ -235,27 +235,27 @@ flowchart LR
   EXT[External tax provider] -->|ACL| S
 ~~~
 
-Sales có thể là upstream của một số event nhưng downstream của Catalog. Quan hệ không nhất thiết là một chiều cố định cho cả hệ thống; cần ghi rõ theo từng contract.
+Sales may be upstream for some events while downstream of Catalog. Relationships do not have to be strictly unidirectional across the whole system; document them per contract.
 
-## 10. Customer–Supplier và Open Host Service
+## 10. Customer–Supplier and Open Host Service
 
-Trong quan hệ Customer–Supplier, nhóm upstream cung cấp API/schema, còn nhóm downstream cần nó. Downstream có thể truyền yêu cầu contract, nhưng upstream vẫn sở hữu model và lịch phát hành.
+In a Customer–Supplier relationship, the upstream team provides an API/schema that the downstream team needs. Downstream can communicate contract requirements, while upstream retains ownership of the model and release schedule.
 
-**Open Host Service** là giao diện ổn định được upstream thiết kế để nhiều consumer sử dụng, thay vì buộc từng consumer truy cập database hoặc internal classes.
+**Open Host Service** is a stable interface designed by upstream for multiple consumers, instead of forcing each consumer to access its database or internal classes.
 
-Ví dụ Catalog cung cấp:
+For example, Catalog provides:
 
-- GET product summary.
-- GET price display data theo currency/region.
-- ProductUpdated event theo schema version.
+- `GET` product summary.
+- `GET` price display data by currency/region.
+- `ProductUpdated` events following schema versions.
 
-Order không truy cập bảng Catalog trực tiếp. Nếu cần dữ liệu snapshot tại thời điểm mua, Order có thể lưu các field cần thiết trong order line theo contract của nghiệp vụ.
+Order does not access Catalog tables directly. If it needs snapshot data at purchase time, Order stores the required fields on the order line according to business contracts.
 
-Điều này giảm runtime/build coupling vào storage nội bộ của Catalog.
+This reduces runtime and build coupling to Catalog's internal storage.
 
-## 11. Anti-Corruption Layer: bảo vệ model của downstream
+## 11. Anti-Corruption Layer: Protecting Downstream Models
 
-Khi tích hợp legacy hoặc một provider có model khác, ACL chuyển đổi dữ liệu và hành vi:
+When integrating with legacy systems or external providers using different models, an ACL translates data and behavior:
 
 ~~~text
 Legacy ERP API
@@ -267,39 +267,39 @@ ACL adapter
 Order domain model
 ~~~
 
-Ví dụ ERP dùng status A, B, X; Order dùng CREATED, CONFIRMED, CANCELLED. ACL chịu trách nhiệm mapping và xử lý trạng thái không biết.
+For example, the ERP uses statuses `A`, `B`, `X`; Order uses `CREATED`, `CONFIRMED`, `CANCELLED`. The ACL handles mapping and unknown statuses.
 
-ACL giúp:
+An ACL helps:
 
-- Tránh model legacy lan vào domain mới.
-- Cô lập protocol/auth/serialization của provider.
-- Có thể thay provider mà ít ảnh hưởng domain.
-- Viết tests cho mapping và lỗi.
-- Bảo vệ semantics khi upstream đổi field.
+- Prevent legacy models from leaking into new domains.
+- Isolate provider protocols/auth/serialization.
+- Swap providers with minimal domain impact.
+- Write tests for mappings and errors.
+- Protect semantics when upstream changes fields.
 
-ACL không nên biến thành một lớp chứa toàn bộ business logic của downstream. Quy tắc thuộc Order vẫn nên ở Order.
+An ACL should not turn into a layer holding all downstream business logic. Rules belonging to Order should stay in Order.
 
-## 12. Shared Kernel: dùng khi ownership chung thật sự
+## 12. Shared Kernel: Use Only for Genuine Shared Ownership
 
-Shared Kernel là phần model/code nhỏ được hai context cùng quản lý. Ví dụ hai context có thể chia sẻ một value object ổn định về **PostalCode** nếu semantics thực sự giống nhau.
+A Shared Kernel is a small piece of model/code jointly managed by two contexts. For instance, two contexts might share a stable `PostalCode` value object if its semantics are truly identical.
 
-Nhưng cần:
+Requirements:
 
-- Phạm vi nhỏ và được liệt kê rõ.
-- Owner/decision process chung.
-- Compatibility tests cho tất cả consumer.
-- Lịch phát hành và deprecation.
-- Không đưa entity/repository toàn hệ thống vào kernel.
+- Small, explicitly listed scope.
+- Joint ownership/decision process.
+- Compatibility tests for all consumers.
+- Release and deprecation schedules.
+- Keep system-wide entities/repositories out of the kernel.
 
-Nếu hai nhóm không có cách phối hợp thay đổi, Shared Kernel dễ trở thành một common library làm mọi nhóm bị khóa cùng version.
+If two teams lack coordination mechanisms, a Shared Kernel easily turns into a common library locking every team to the same version.
 
-Không phải mọi type giống tên đều có cùng semantics. Một CustomerId trong Sales có thể không tương đương AccountId trong Finance.
+Not every identically named type has identical semantics. A `CustomerId` in Sales may not equal an `AccountId` in Finance.
 
-## 13. Aggregate: ranh giới consistency bên trong context
+## 13. Aggregate: Consistency Boundary Within a Context
 
-**Aggregate** là nhóm entity/value object được quản lý như một đơn vị consistency. Một aggregate có root để bảo vệ invariant và điều phối thay đổi nội bộ.
+An **Aggregate** is a cluster of entities/value objects managed as a single consistency unit. An aggregate has a root that enforces invariants and coordinates internal changes.
 
-Ví dụ Order aggregate:
+Example Order aggregate:
 
 ~~~text
 Order (Aggregate Root)
@@ -311,34 +311,34 @@ Order (Aggregate Root)
   - total
 ~~~
 
-Order root có thể bảo vệ:
+The Order root can enforce:
 
-- Không thêm line item khi order đã cancelled.
-- Số lượng mỗi line phải hợp lệ.
-- Tổng tiền được tính theo policy.
-- Chỉ cho phép transition trạng thái hợp lệ.
+- No adding line items once the order is cancelled.
+- Each line quantity must be valid.
+- Totals are computed according to policy.
+- Only valid state transitions are permitted.
 
-Các thao tác qua aggregate root giúp không để caller thay đổi entity con tùy ý và phá invariant.
+Routing operations through the aggregate root prevents callers from mutating child entities arbitrarily and breaking invariants.
 
-### 13.1. Aggregate không đồng nghĩa database table
+### 13.1. An Aggregate Is Not a Database Table
 
-Một aggregate có thể trải qua nhiều tables; một table có thể lưu field của aggregate. Ranh giới được xác định bởi consistency requirement và domain behavior, không phải cách ORM mapping.
+An aggregate may span multiple tables; one table may store fields of an aggregate. Boundaries are determined by consistency requirements and domain behavior, not ORM mappings.
 
-### 13.2. Aggregate nhỏ và transaction ngắn
+### 13.2. Small Aggregates and Short Transactions
 
-Aggregate quá lớn làm mọi thay đổi tranh chấp lock và transaction. Aggregate quá nhỏ có thể khiến invariant xuyên aggregate khó bảo vệ.
+Oversized aggregates cause lock contention across unrelated updates. Undersized aggregates make cross-aggregate invariants hard to protect.
 
-Một nguyên tắc thường hữu ích: **một transaction cập nhật một aggregate**; nếu cần thay đổi nhiều aggregate/service, cân nhắc domain event, saga hoặc quy trình eventual consistency thay vì mở transaction xuyên mọi database.
+A commonly useful guideline: **one transaction updates one aggregate**; when changes must span multiple aggregates/services, consider domain events, sagas, or eventual consistency workflows instead of spanning transactions across databases.
 
-Đây là guideline, không phải luật tuyệt đối. Cần dựa vào invariant và khả năng của persistence.
+This is a guideline, not an absolute law. Base decisions on invariants and persistence capabilities.
 
-## 14. Entity và Value Object
+## 14. Entity and Value Object
 
-**Entity** có identity và lifecycle. Hai entity có cùng thuộc tính nhưng ID khác vẫn là hai đối tượng khác nhau.
+An **Entity** has identity and a lifecycle. Two entities with identical attributes but different IDs are distinct objects.
 
-**Value Object** được xác định bởi giá trị, thường immutable và không có identity riêng.
+A **Value Object** is defined by its values, is typically immutable, and has no separate identity.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record Money(
@@ -356,18 +356,18 @@ public record Money(
 }
 ~~~
 
-Đây là ví dụ đơn giản; domain thật phải xử lý refund/negative amounts, currency scale, overflow và rounding theo nghiệp vụ.
+This is a simplified example; a real domain must handle refunds/negative amounts, currency scales, overflow, and business rounding rules.
 
-Một Order là entity; Money, AddressSnapshot hoặc Quantity có thể là value objects. Không nên biến mọi object thành JPA entity chỉ vì cần persist.
+An Order is an entity; `Money`, `AddressSnapshot`, or `Quantity` can be value objects. Do not turn every object into a JPA entity just to persist it.
 
-## 15. Domain Service và Application Service
+## 15. Domain Service and Application Service
 
-Hai loại service thường bị nhầm:
+Two service types that are often confused:
 
-- **Domain Service:** chứa quy tắc nghiệp vụ không tự nhiên thuộc một entity/aggregate cụ thể.
-- **Application Service:** điều phối use case, transaction, authorization context, repository và external ports.
+- **Domain Service:** holds business rules that do not naturally belong to a single entity or aggregate.
+- **Application Service:** orchestrates use cases, transactions, authorization context, repositories, and external ports.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class PlaceOrderHandler {
@@ -386,18 +386,18 @@ public final class PlaceOrderHandler {
     }
 
     public OrderResult handle(PlaceOrderCommand command) {
-        // Điều phối use case; production cần transaction,
-        // idempotency, retry và workflow policy rõ ràng.
+        // Orchestrate the use case; production requires explicit transaction,
+        // idempotency, retry, and workflow policies.
         return OrderResult.pending(command.orderId());
     }
 }
 ~~~
 
-Đây là skeleton, không phải implementation đầy đủ. Application service điều phối; aggregate/domain service bảo vệ quy tắc nội bộ. Không đẩy toàn bộ logic vào controller hoặc application service rồi gọi đó là DDD.
+This is a skeleton, not a complete implementation. The application service orchestrates; aggregates/domain services guard internal rules. Do not push all logic into controllers or application services and call it DDD.
 
-## 16. Repository thuộc về aggregate/domain
+## 16. Repositories Belong to Aggregates/Domains
 
-Repository cung cấp abstraction để domain/application làm việc với aggregate persistence:
+A repository provides an abstraction for the domain/application to work with aggregate persistence:
 
 ~~~java
 public interface OrderRepository {
@@ -406,23 +406,23 @@ public interface OrderRepository {
 }
 ~~~
 
-Implementation có thể dùng JPA, JDBC hoặc document database. Domain không cần import Hibernate annotations hoặc entity của Payment.
+The implementation may use JPA, JDBC, or a document database. The domain does not need to import Hibernate annotations or Payment entities.
 
-Một repository thường nên tập trung vào aggregate root; không tạo repository chung cho mọi bảng chỉ để có CRUD endpoint.
+A repository should generally focus on an aggregate root; avoid creating generic repositories for every table merely to expose CRUD endpoints.
 
-Với read-heavy queries, có thể dùng query model/projection riêng thay vì ép mọi query đi qua aggregate repository. Command model và read model có thể khác nhau nếu contract rõ.
+For read-heavy queries, use separate query models/projections rather than forcing every query through aggregate repositories. Command models and read models can differ when contracts are clear.
 
-## 17. Domain Event: thông báo điều đã xảy ra
+## 17. Domain Events: Announcing What Happened
 
-Domain event biểu diễn một sự kiện có ý nghĩa trong domain, thường ở quá khứ:
+A domain event represents a meaningful occurrence within the domain, typically in the past tense:
 
-- OrderPlaced
-- OrderConfirmed
-- PaymentCaptured
-- StockReserved
-- ShipmentDispatched
+- `OrderPlaced`
+- `OrderConfirmed`
+- `PaymentCaptured`
+- `StockReserved`
+- `ShipmentDispatched`
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderPlaced(
@@ -433,79 +433,79 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Một domain event thường được tạo bởi aggregate/use case. Khi publish ra ngoài context, cần định nghĩa integration event contract. Hai khái niệm liên quan nhưng không bắt buộc giống nhau; integration event có thể là schema được thiết kế để consumer không phụ thuộc internal model.
+A domain event is usually raised by an aggregate or use case. When publishing outside the context, define an integration event contract. The two concepts are related but do not have to be identical; an integration event can be a designed schema so consumers do not depend on internal models.
 
-### 17.1. Domain event và integration event
+### 17.1. Domain Events vs. Integration Events
 
-- **Domain event:** mô tả thay đổi trong domain model nội bộ.
-- **Integration event:** thông điệp public gửi sang bounded context khác.
+- **Domain event:** describes a change within the internal domain model.
+- **Integration event:** a public message sent to other bounded contexts.
 
-Integration event cần versioning, ownership, schema compatibility, event ID, timestamp/sequence và quy tắc duplicate/order phù hợp.
+Integration events require versioning, ownership, schema compatibility, event IDs, timestamps/sequences, and appropriate duplicate/ordering rules.
 
-Không phát toàn bộ object aggregate thành event. Điều đó làm lộ internal model và khiến consumer phụ thuộc sâu.
+Do not publish an entire aggregate object as an event. That leaks internal models and tightly couples consumers.
 
-## 18. Context boundary và microservice boundary
+## 18. Context Boundaries and Microservice Boundaries
 
-Một bounded context có thể được triển khai thành một service khi:
+A bounded context can be deployed as a service when it has:
 
-- Có ownership team rõ.
-- Có model và language riêng.
-- Có lifecycle thay đổi đủ độc lập.
-- Có data ownership.
-- Có API/event contract ổn định.
-- Có lý do vận hành để deploy/scale/isolate riêng.
+- Clear team ownership.
+- Its own model and language.
+- Sufficiently independent change lifecycle.
+- Data ownership.
+- Stable API/event contracts.
+- Operational reasons for independent deployment, scaling, or isolation.
 
-Có thể giữ nhiều bounded contexts trong modular monolith khi:
+Multiple bounded contexts can remain in a modular monolith when:
 
-- Chưa có nhu cầu scale/deploy độc lập.
-- Team còn nhỏ.
-- Giao dịch nghiệp vụ cần consistency cục bộ.
-- Chi phí vận hành distributed system lớn hơn lợi ích tách service.
+- Independent scaling/deployment is not yet needed.
+- The team is still small.
+- Business operations require local consistency.
+- Distributed operational costs outweigh service-splitting benefits.
 
-**DDD không yêu cầu phải có nhiều microservices.** Một modular monolith có module boundary tốt thường là bước trung gian hiệu quả và có thể tách sau.
+**DDD does not require many microservices.** A modular monolith with clean module boundaries is often an effective intermediate step that can be split later.
 
-## 19. Một bounded context có luôn bằng một microservice?
+## 19. Does One Bounded Context Always Equal One Microservice?
 
-Không nhất thiết.
+Not necessarily.
 
 ### 1:1
 
-Một context được triển khai bằng một service. Đây là mapping dễ hiểu khi ownership và lifecycle rõ.
+One context deployed as one service. This is an intuitive mapping when ownership and lifecycles are clear.
 
 ### 1:N
 
-Một context lớn có thể được triển khai thành nhiều process/service vì yêu cầu scale, isolation hoặc team ownership, nhưng phải giữ model và authority nhất quán. Ví dụ read/query component có thể tách khỏi write model.
+A large context may be deployed across multiple processes/services for scaling, isolation, or team ownership while preserving a consistent model and authority. For example, read/query components may separate from the write model.
 
 ### N:1
 
-Một deployment có thể chứa nhiều context nhỏ trong modular monolith hoặc một service khi chúng có lifecycle và ownership gần nhau. Cần giữ module boundaries để tránh shared database logic tràn lan.
+A single deployment may host multiple small contexts in a modular monolith or one service when their lifecycles and ownership align closely. Maintain module boundaries to avoid sprawling shared database logic.
 
-Đừng dùng số service làm thước đo maturity. Đo bằng khả năng thay đổi, reliability, ownership và mức coupling.
+Do not use service count as a measure of maturity. Measure changeability, reliability, ownership, and coupling.
 
-## 20. Data ownership: service sở hữu dữ liệu của mình
+## 20. Data Ownership: Services Own Their Data
 
-Một service nên là authority cho dữ liệu domain mà nó sở hữu. Consumer truy cập qua API, event hoặc read model được cung cấp có chủ đích.
+A service should be the authority for the domain data it owns. Consumers access it through APIs, events, or intentionally provided read models.
 
-Ví dụ:
+Examples:
 
-- Order sở hữu order state và snapshot thông tin mua hàng.
-- Payment sở hữu payment attempt, capture/refund status và ledger references.
-- Inventory sở hữu stock/reservation/movement.
-- Shipping sở hữu shipment/tracking.
+- Order owns order state and purchase-time snapshots.
+- Payment owns payment attempts, capture/refund statuses, and ledger references.
+- Inventory owns stock/reservations/movements.
+- Shipping owns shipments/tracking.
 
-Không để Order update trực tiếp Payment table hoặc Shipping sửa Order row. Hãy gửi command/request hoặc phát event và để owner thực thi invariant.
+Do not let Order directly update the Payment table or let Shipping modify Order rows. Send commands/requests or emit events and let the owner enforce invariants.
 
-### 20.1. Database-per-service không nhất thiết là server riêng
+### 20.1. Database-per-Service Does Not Require a Separate Server
 
-Mỗi service có thể dùng database/schema/collection riêng trên cùng hạ tầng managed, nếu quyền truy cập và ownership được tách rõ. Điều quan trọng là service khác không phụ thuộc vào cấu trúc nội bộ hoặc tự ghi dữ liệu của owner.
+Each service can use a separate database/schema/collection on shared managed infrastructure, provided permissions and ownership are cleanly separated. What matters is that other services do not depend on internal schemas or write directly to the owner's data.
 
-Nếu shared DB server gây contention hoặc failure domain chung, đó là vấn đề vận hành cần đánh giá riêng.
+If a shared DB server causes contention or a shared failure domain, that is an operational trade-off to evaluate separately.
 
-## 21. Cross-context workflow: đừng mở transaction toàn hệ thống
+## 21. Cross-Context Workflows: Avoid System-Wide Transactions
 
-Đặt hàng có thể cần Order, Inventory và Payment. Một transaction ACID xuyên ba service/database thường tạo coupling và khó vận hành.
+Placing an order may involve Order, Inventory, and Payment. A single ACID transaction across three services/databases typically introduces coupling and operational fragility.
 
-Có thể dùng **Saga**:
+Use a **Saga** instead:
 
 ~~~mermaid
 flowchart LR
@@ -517,46 +517,46 @@ flowchart LR
   C --> E[Emit OrderConfirmed]
 ~~~
 
-Nếu Payment thất bại, workflow có thể release inventory và cancel pending order. Đây là **compensation**, không phải rollback vật lý một transaction toàn cục.
+If Payment fails, the workflow releases inventory and cancels the pending order. This is **compensation**, not a physical rollback of a global transaction.
 
-Cần định nghĩa timeout, retry, idempotency, state machine, compensation failure và manual recovery. Một saga có thể chạy dài hơn HTTP request ban đầu.
+Define timeouts, retries, idempotency, state machines, compensation failures, and manual recovery. A saga may outlive the initial HTTP request.
 
-## 22. Orchestration và choreography
+## 22. Orchestration and Choreography
 
-**Orchestration:** một coordinator điều phối các bước và lưu workflow state.
+**Orchestration:** a coordinator directs the steps and stores workflow state.
 
-Ưu điểm: flow dễ quan sát, logic timeout/compensation tập trung. Nhược điểm: coordinator có thể trở thành nơi chứa quá nhiều domain logic hoặc điểm nghẽn.
+Pros: clear flow visibility, centralized timeout/compensation logic. Cons: the coordinator can accumulate too much domain logic or become a bottleneck.
 
-**Choreography:** services phản ứng với events và phát events tiếp theo.
+**Choreography:** services react to events and emit follow-up events.
 
-Ưu điểm: ít coordinator trung tâm, mỗi context phản ứng với event của nó. Nhược điểm: flow phân tán, khó nhìn toàn bộ và dễ tạo event chain phức tạp.
+Pros: no central coordinator; each context reacts to its events. Cons: distributed flow is harder to see globally and can produce complex event chains.
 
-Chọn theo workflow:
+Choose by workflow:
 
-- Nhiều bước, compensation rõ và cần theo dõi trạng thái: orchestration có thể phù hợp.
-- Phản ứng đơn giản với domain events: choreography có thể phù hợp.
-- Tránh để một event dẫn đến chuỗi 15 service khó debug mà không có workflow visibility.
+- Many steps, explicit compensation, and state tracking needed: orchestration may fit.
+- Simple reactions to domain events: choreography may fit.
+- Avoid letting one event trigger a 15-service chain that is hard to debug without workflow visibility.
 
-Dù chọn cách nào, mỗi context vẫn sở hữu state và invariant của mình.
+Either way, each context still owns its own state and invariants.
 
-## 23. Integration patterns giữa bounded contexts
+## 23. Integration Patterns Between Bounded Contexts
 
-| Pattern | Dùng khi | Lưu ý |
+| Pattern | When to Use | Considerations |
 | --- | --- | --- |
-| Synchronous API | Cần kết quả ngay hoặc query theo nhu cầu | Timeout, availability, coupling runtime |
-| Command | Yêu cầu owner thực hiện một hành động | Idempotency và outcome |
-| Domain/integration event | Thông báo thay đổi bất đồng bộ | Duplicate, ordering, schema evolution |
-| Published Language | Nhiều consumer cần contract ổn định | Version và governance |
-| ACL | Model upstream/legacy khác domain nội bộ | Mapping và ownership |
-| Shared Kernel | Một model nhỏ được đồng sở hữu | Coordination và release coupling |
-| Read model/projection | Consumer cần query dữ liệu tổng hợp | Eventual consistency và freshness |
-| Separate Ways | Không cần integration trực tiếp | Chấp nhận dữ liệu riêng |
+| Synchronous API | Immediate result or on-demand query needed | Timeouts, availability, runtime coupling |
+| Command | Requesting an owner to perform an action | Idempotency and outcome |
+| Domain/integration event | Asynchronous change notifications | Duplicates, ordering, schema evolution |
+| Published Language | Multiple consumers need a stable contract | Versioning and governance |
+| ACL | Upstream/legacy model differs from internal domain | Mapping and ownership |
+| Shared Kernel | Small model slice genuinely co-owned | Coordination and release coupling |
+| Read model/projection | Consumer needs aggregated queries | Eventual consistency and freshness |
+| Separate Ways | No direct integration needed | Accept separate data |
 
-Không chọn event-driven chỉ vì muốn giảm HTTP calls. Nếu client cần biết ngay reservation thành công hay không, synchronous request có thể phù hợp; nếu workflow dài, asynchronous process có thể tốt hơn.
+Do not pick event-driven just to reduce HTTP calls. If the client needs to know immediately whether stock was reserved, a synchronous request may fit; if the workflow is long-running, an asynchronous process may be better.
 
-## 24. Thiết kế contract từ domain, không từ ORM
+## 24. Designing Contracts from the Domain, Not the ORM
 
-Một API public nên thể hiện use case:
+A public API should express use cases:
 
 ~~~http
 POST /orders/ORD-100/confirmation
@@ -577,85 +577,85 @@ Response:
 }
 ~~~
 
-Contract không nên để client gửi mọi field nội bộ của OrderEntity rồi server copy thẳng vào database. Owner phải quyết định field nào được sửa và transition nào hợp lệ.
+Contracts should not accept all internal fields of `OrderEntity` and copy them straight into the database. The owner must decide which fields can change and which transitions are valid.
 
-Một contract tốt:
+A good contract:
 
-- Dùng terms của bounded context.
-- Có validation/error semantics.
-- Có idempotency cho command thích hợp.
-- Có concurrency/version strategy nếu cần.
-- Có backward compatibility.
-- Không lộ persistence details.
+- Uses terms of the bounded context.
+- Defines validation/error semantics.
+- Supports idempotency for appropriate commands.
+- Specifies concurrency/version strategies if needed.
+- Maintains backward compatibility.
+- Hides persistence details.
 
-## 25. Model boundary và versioning
+## 25. Model Boundaries and Versioning
 
-Một public contract có thể evolve theo hướng additive:
+A public contract can evolve additively:
 
-- Thêm optional field.
-- Thêm endpoint mới.
-- Thêm event type mới có consumer fallback rõ.
-- Deprecate field cũ trước khi xóa.
-- Giữ enum evolution an toàn.
+- Add optional fields.
+- Add new endpoints.
+- Add new event types with clear consumer fallbacks.
+- Deprecate old fields before removing them.
+- Evolve enums safely.
 
-Breaking changes cần version/migration strategy. Nhưng version hóa API không sửa được model boundary sai. Nếu consumer phải biết toàn bộ internal entity của provider, hai service vẫn ghép chặt dù có /v2.
+Breaking changes need versioning/migration strategies. However, API versioning cannot fix broken model boundaries. If consumers must know the provider's entire internal entity, the two services remain tightly coupled even with `/v2`.
 
-Một số client parser có thể fail khi nhận enum value chưa biết; cần test tolerant/strict policy. Với event consumers, unknown event phải được xử lý có chủ đích, không silently drop event quan trọng.
+Some client parsers fail on unknown enum values; test tolerant vs. strict parsing policies. Event consumers should handle unknown events intentionally rather than silently dropping important events.
 
-## 26. Ownership trong team và Conway's Law
+## 26. Team Ownership and Conway's Law
 
-Kiến trúc thường phản ánh cấu trúc giao tiếp của tổ chức. Nếu ba team cùng sửa một database/model, ranh giới service có thể không phản ánh ownership thật.
+Architecture often mirrors an organization's communication structure. If three teams edit the same database/model, service boundaries probably do not reflect real ownership.
 
-DDD giúp đặt câu hỏi:
+DDD prompts the questions:
 
-- Ai là domain expert?
-- Ai chịu trách nhiệm business rule?
-- Ai trực on-call khi dữ liệu sai?
-- Ai phê duyệt thay đổi contract?
-- Ai sở hữu migration và incident?
-- Ai quyết định deprecation?
+- Who is the domain expert?
+- Who owns the business rules?
+- Who is on call when data is wrong?
+- Who approves contract changes?
+- Who owns migrations and incidents?
+- Who decides deprecation?
 
-Một service boundary tốt nên có một team có thể đưa ra quyết định và chịu trách nhiệm end-to-end. Có thể có shared platform team, nhưng platform nên cung cấp capabilities chung, không nắm mọi domain rules.
+A good service boundary should have one team able to make decisions and own it end-to-end. A shared platform team can exist, but the platform should provide shared capabilities rather than owning domain rules.
 
-## 27. Context map và tổ chức thay đổi
+## 27. Context Maps and Organizing Change
 
-Context map nên được duy trì như tài liệu sống:
+Context maps should be maintained as living documentation:
 
-- Context name và owner.
-- Mô hình/terms chính.
-- Upstream/downstream.
+- Context name and owner.
+- Key models/terms.
+- Upstream/downstream relationships.
 - API/event contracts.
 - Data ownership.
-- Consistency expectation.
-- Team và escalation.
-- Known coupling và migration plan.
+- Consistency expectations.
+- Team and escalation paths.
+- Known coupling and migration plans.
 
-Khi một service cần thay đổi contract, map giúp xác định consumer bị ảnh hưởng và lịch tương thích. Không nhất thiết vẽ sơ đồ lớn cho mọi class; tập trung vào boundary và dependency quan trọng.
+When a service needs to change a contract, the map identifies impacted consumers and compatibility timelines. You do not need giant diagrams of every class; focus on critical boundaries and dependencies.
 
-Một context map lỗi thời có thể nguy hiểm như không có map: nhóm tưởng mình sở hữu dữ liệu nhưng thực tế một batch job khác vẫn ghi trực tiếp.
+An outdated context map can be as dangerous as having none: a team believes it owns data while a batch job still writes directly to it.
 
-## 28. Cách khám phá bounded context trong workshop
+## 28. Discovering Bounded Contexts in a Workshop
 
-Một workshop thực tế có thể theo trình tự:
+A practical workshop sequence:
 
-1. Chọn một business capability hoặc workflow.
-2. Mời domain experts, operators và developers.
-3. Liệt kê commands, events, policies, rules và states.
-4. Đặt tên theo ubiquitous language.
-5. Đánh dấu nơi một từ đổi nghĩa.
-6. Xác định invariant cần consistency ngay.
-7. Xác định dữ liệu/logic owner.
-8. Vẽ context map và integration points.
-9. Ghi những phần chưa chắc chắn.
-10. Thử boundary bằng một thay đổi nghiệp vụ thật: team nào cần sửa, deploy nào cần phối hợp?
-11. Xem xét modular monolith hay service deployment.
-12. Chốt ownership và đo coupling sau khi triển khai.
+1. Pick a business capability or workflow.
+2. Invite domain experts, operators, and developers.
+3. List commands, events, policies, rules, and states.
+4. Name items using ubiquitous language.
+5. Mark places where a term changes meaning.
+6. Identify invariants requiring immediate consistency.
+7. Identify data/logic owners.
+8. Draw a context map and integration points.
+9. Note open uncertainties.
+10. Test boundaries against a real business change: which teams must edit, and which deployments must coordinate?
+11. Decide between modular monolith and service deployment.
+12. Finalize ownership and measure coupling after rollout.
 
-Event Storming là một kỹ thuật workshop hữu ích: người tham gia đặt domain events theo timeline, sau đó xác định commands, policies, aggregates, external systems và bounded contexts. Nó là công cụ khám phá, không tự tạo ra kiến trúc đúng nếu thiếu domain expertise.
+Event Storming is a useful workshop technique: participants lay out domain events on a timeline, then identify commands, policies, aggregates, external systems, and bounded contexts. It is a discovery tool and will not produce the right architecture without domain expertise.
 
-## 29. Event Storming: ví dụ đặt hàng
+## 29. Event Storming: Ordering Example
 
-Một đoạn event flow:
+An event flow segment:
 
 ~~~text
 ProductViewed
@@ -672,76 +672,76 @@ ShipmentRequested
 ShipmentCreated
 ~~~
 
-Các câu hỏi:
+Questions:
 
-- Command nào có thể bị từ chối?
-- Event nào chỉ phát khi transaction commit?
-- Ai phát và ai sở hữu event?
-- Có policy tự động phản ứng với event không?
-- Những event nào là integration contracts?
-- Bước nào cần compensation?
-- Aggregate nào bảo vệ invariant?
-- Những state nào có thể eventual consistent?
+- Which commands can be rejected?
+- Which events are emitted only upon transaction commit?
+- Who emits and owns each event?
+- Are there automated policies reacting to events?
+- Which events are integration contracts?
+- Which steps require compensation?
+- Which aggregates protect invariants?
+- Which states can be eventually consistent?
 
-Khi workshop phát hiện một event có hai cách hiểu, hãy quay lại ngôn ngữ và ownership. Đừng chỉ đổi tên topic rồi bỏ qua bất đồng semantics.
+When a workshop uncovers an event with two interpretations, revisit language and ownership. Do not simply rename a topic while ignoring semantic disagreements.
 
-## 30. Ví dụ thiết kế Order Context
+## 30. Example Design: Order Context
 
-Order Context có thể sở hữu:
+The Order Context may own:
 
 - Order aggregate.
 - OrderLine value/entity model.
 - Order state machine.
-- Pricing snapshot tại thời điểm đặt hàng theo policy.
-- Shipping address snapshot cần cho đơn.
+- Pricing snapshot at order placement per policy.
+- Shipping address snapshot needed for the order.
 - Order repository.
 - Place/confirm/cancel use cases.
-- OrderPlaced/OrderConfirmed integration events.
+- `OrderPlaced`/`OrderConfirmed` integration events.
 
-Order không nhất thiết sở hữu:
+Order does not necessarily own:
 
-- Customer profile hiện tại.
-- Payment ledger nội bộ.
-- Inventory physical stock.
+- Current customer profile.
+- Internal payment ledger.
+- Physical inventory stock.
 - Carrier tracking internals.
 
-Order có thể lưu reference và snapshot cần thiết để giữ lịch sử giao dịch. Việc lưu snapshot là quyết định domain: địa chỉ và giá tại lúc đặt hàng có thể phải bất biến theo đơn, dù Customer/Product sau đó thay đổi.
+Order can store references and snapshots needed to preserve transaction history. Storing snapshots is a domain decision: price and address at order time may need to stay immutable for the order even if Customer or Product changes later.
 
-## 31. Ví dụ thiết kế Payment Context
+## 31. Example Design: Payment Context
 
-Payment Context có thể sở hữu:
+The Payment Context may own:
 
 - Payment aggregate/attempt.
-- Authorization, capture, refund và chargeback lifecycle.
-- Provider adapter.
-- Idempotency key và transaction references.
-- Payment ledger/audit.
-- PaymentAuthorized/PaymentCaptured/PaymentFailed events.
+- Authorization, capture, refund, and chargeback lifecycles.
+- Provider adapters.
+- Idempotency keys and transaction references.
+- Payment ledger/auditing.
+- `PaymentAuthorized`/`PaymentCaptured`/`PaymentFailed` events.
 
-Payment không cần import OrderEntity. Nó nhận command với order reference, amount, currency và idempotency key theo contract. Payment phải tự xác minh các ràng buộc của nó; Order chịu trách nhiệm workflow trạng thái đơn.
+Payment does not need to import `OrderEntity`. It accepts commands with an order reference, amount, currency, and idempotency key per contract. Payment validates its own constraints; Order owns the order-state workflow.
 
-Một event PaymentCaptured có thể khiến Order cập nhật state, nhưng Order không tự sửa payment record.
+A `PaymentCaptured` event may cause Order to update its state, but Order does not directly modify payment records.
 
-## 32. Ví dụ thiết kế Inventory Context
+## 32. Example Design: Inventory Context
 
-Inventory Context sở hữu:
+The Inventory Context owns:
 
 - SKU/warehouse stock.
-- Reservation aggregate hoặc allocation model.
-- Stock movement.
+- Reservation aggregate or allocation model.
+- Stock movements.
 - Reservation expiry/release.
 - Available-to-promise policy.
-- InventoryReserved/ReservationRejected events.
+- `InventoryReserved`/`ReservationRejected` events.
 
-Order gửi yêu cầu reserve theo contract. Inventory tự kiểm tra availability và thực hiện invariant. Không cho Order giảm stock trực tiếp bằng SQL.
+Order sends reservation requests per contract. Inventory verifies availability and enforces invariants. Never allow Order to decrement stock directly via SQL.
 
-Một số hệ cần inventory partition theo warehouse/SKU để scale; ranh giới aggregate và consistency cần xét theo khả năng oversell, reservation và fulfillment.
+Some systems partition inventory by warehouse/SKU to scale; aggregate and consistency boundaries must weigh oversell tolerance, reservations, and fulfillment.
 
-## 33. Tách read model khỏi domain model
+## 33. Separating Read Models from Domain Models
 
-Query cho màn hình có thể cần dữ liệu từ nhiều context. Không nên vì UI muốn một JSON duy nhất mà ép mọi domain dùng chung aggregate.
+UI queries often need data from multiple contexts. Do not force multiple domains into a single aggregate just because a screen wants one JSON payload.
 
-Có thể tạo projection:
+Create a projection instead:
 
 ~~~text
 Catalog events ----\
@@ -750,56 +750,56 @@ Payment events -----/
 Shipping events ----/
 ~~~
 
-Projection có thể được sở hữu bởi một read/query context và có eventual consistency. Nó không phải source of truth cho các write nghiệp vụ.
+A projection can be owned by a read/query context and be eventually consistent. It is not the source of truth for business writes.
 
-Cần định nghĩa freshness, replay, schema version, data lineage và quyền truy cập. Nếu projection lag, UI nên hiển thị trạng thái cập nhật phù hợp.
+Define freshness, replay, schema versioning, data lineage, and access controls. If a projection lags, the UI should display appropriate freshness status.
 
-## 34. Các dấu hiệu boundary sai
+## 34. Signs of Wrong Boundaries
 
-- Một use case đơn giản cần sửa 5 service và 4 database.
-- Hai service cùng ghi một bảng hoặc cùng quyết định một invariant.
-- Shared domain model phình to.
-- Consumer đọc trực tiếp database của provider.
-- Mỗi deploy yêu cầu nhiều team release đồng thời.
-- Một service chỉ làm CRUD proxy không có ownership rõ.
-- Service quá nhỏ, mọi request phải gọi nhiều service chỉ để hoàn thành một thao tác nội bộ.
-- Một service quá lớn chứa nhiều ngôn ngữ và policy không liên quan.
-- API contract phản chiếu JPA entities.
-- Event chứa toàn bộ object nội bộ.
-- Domain rule nằm trong gateway hoặc shared utility.
-- Team không biết ai chịu trách nhiệm khi dữ liệu sai.
-- Integration test luôn cần khởi động toàn bộ hệ thống.
-- Một thay đổi field nhỏ gây coordinated release trên toàn bộ platform.
+- A simple use case requires modifying 5 services and 4 databases.
+- Two services write to the same table or jointly enforce the same invariant.
+- Shared domain models keep growing.
+- Consumers directly read provider databases.
+- Every deployment requires multiple teams to release together.
+- A service acts purely as a CRUD proxy without clear ownership.
+- Services are so tiny that every request fans out across many services just to finish one internal operation.
+- One oversized service holds multiple unrelated languages and policies.
+- API contracts mirror JPA entities.
+- Events carry entire internal objects.
+- Domain rules live in gateways or shared utilities.
+- Teams do not know who owns bad data.
+- Integration tests always require booting the entire system.
+- A minor field change triggers coordinated releases across the platform.
 
-Một dấu hiệu riêng lẻ không đủ kết luận; hãy xem tần suất, mức độ ảnh hưởng và business change thực tế.
+No single symptom is conclusive on its own; examine frequency, blast radius, and actual business changes.
 
-## 35. Distributed monolith do DDD bị áp dụng sai
+## 35. Distributed Monoliths from Misapplied DDD
 
-Một distributed monolith có thể có:
+A distributed monolith often exhibits:
 
-- Nhiều service/repository/container.
-- Một shared database hoặc shared domain library.
-- Synchronous calls nối tiếp ở mọi use case.
+- Multiple services/repositories/containers.
+- A shared database or shared domain library.
+- Sequential synchronous calls for every use case.
 - Coordinated releases.
-- Shared transaction semantics không rõ.
-- Một nhóm trung tâm quyết định mọi model.
-- Failure ở một service lan qua chain.
+- Unclear shared transaction semantics.
+- A central group dictating every model.
+- Failures cascading across service chains.
 
-Tách deployment mà không tách ownership/model chỉ làm distributed system phức tạp hơn.
+Splitting deployments without separating ownership and models only makes a distributed system harder to operate.
 
-Cách giảm:
+Mitigation:
 
-1. Xác định boundary theo capability/invariant.
-2. Thu hồi quyền truy cập trực tiếp dữ liệu owner.
-3. Đưa contract rõ vào API/event.
-4. Giảm synchronous dependencies.
-5. Chọn consistency theo use case.
-6. Có team ownership và release lifecycle.
-7. Giữ module boundaries nếu chưa cần deploy riêng.
+1. Define boundaries by capability/invariants.
+2. Revoke direct access to owner data.
+3. Place explicit contracts on APIs/events.
+4. Reduce synchronous dependencies.
+5. Choose consistency per use case.
+6. Establish team ownership and release lifecycles.
+7. Keep module boundaries if separate deployment isn't needed yet.
 
-## 36. Modular monolith là bước đi hợp lệ
+## 36. Modular Monolith Is a Valid Step
 
-Có thể triển khai các bounded contexts trong một codebase/process nhưng giữ module boundaries:
+Bounded contexts can be implemented inside a single codebase/process while preserving module boundaries:
 
 ~~~text
 application
@@ -809,146 +809,146 @@ application
   payment-context
   inventory-context
   shipping-context
-  shared-kernel (nếu thật sự cần)
+  shared-kernel (only if genuinely needed)
 ~~~
 
-Quy tắc:
+Rules:
 
-- Module khác không truy cập internal package.
-- Giao tiếp qua interface/event nội bộ rõ.
-- Persistence ownership theo module.
-- Không import entity nội bộ xuyên context.
+- Modules do not access other modules' internal packages.
+- Communication goes through explicit internal interfaces/events.
+- Persistence ownership belongs to each module.
+- Do not import internal entities across contexts.
 - Test architecture rules.
-- Có thể tách deployment sau khi hiểu operational needs.
+- Extract deployments later once operational needs are understood.
 
-Modular monolith giảm network/operational complexity trong giai đoạn domain chưa ổn định, nhưng cần kỷ luật module để tránh trở lại big ball of mud.
+A modular monolith reduces network and operational complexity while the domain is still stabilizing, though it requires module discipline to avoid sliding back into a big ball of mud.
 
-## 37. Đo chất lượng ranh giới bằng thay đổi thực tế
+## 37. Measuring Boundary Quality via Real Changes
 
-Một boundary tốt giúp:
+Good boundaries ensure:
 
-- Feature thuộc một context thường thay đổi trong một team.
-- Schema migration có owner.
-- Contract changes có danh sách consumer.
-- Deploy một service không buộc release không liên quan.
-- Failure của dependency có timeout/fallback phù hợp.
-- Data invariants được bảo vệ bên trong owner.
-- Số lượng cross-context synchronous calls được kiểm soát.
+- Features in one context usually change within one team.
+- Schema migrations have an owner.
+- Contract changes have an inventory of consumers.
+- Deploying one service does not force unrelated releases.
+- Dependency failures have proper timeouts/fallbacks.
+- Data invariants are protected inside the owner.
+- Cross-context synchronous calls are controlled.
 
-Có thể theo dõi:
+Track:
 
-- Số service phải đổi cho một business change.
-- Số coordinated deployments.
-- Số direct database dependencies.
-- Số shared entity/model packages.
+- Number of services changed per business feature.
+- Count of coordinated deployments.
+- Count of direct database dependencies.
+- Count of shared entity/model packages.
 - Contract breaking changes.
 - Cross-service transaction/workflow failures.
-- Lead time từ merge đến production.
-- MTTR khi một dependency suy giảm.
+- Lead time from merge to production.
+- MTTR when a dependency degrades.
 
-Không tối ưu bằng cách ép số service hoặc số call xuống một con số bất kỳ; phải hiểu trade-off.
+Do not optimize by forcing service or call counts to an arbitrary target; understand the trade-offs.
 
-## 38. Migration từ boundary cũ sang boundary DDD mới
+## 38. Migrating from Legacy Boundaries to DDD Boundaries
 
-Một lộ trình thực tế:
+A practical roadmap:
 
-1. **Discover:** map workflow, domain language, tables, teams và dependencies.
-2. **Model:** đề xuất subdomains/bounded contexts và invariants.
-3. **Validate:** thử với use case thật và domain experts.
-4. **Modularize:** tạo module boundaries trong monolith nếu phù hợp.
-5. **Expose contract:** API/event thay cho direct DB access.
-6. **Backfill/CDC:** chuyển dữ liệu theo owner mới.
-7. **Strangler:** route capability sang service mới.
-8. **Observe:** đo behavior, latency, data mismatch và team coordination.
-9. **Cut ownership:** một owner duy nhất cho writes.
-10. **Retire coupling:** gỡ shared entity, direct DB access và compatibility code cũ.
+1. **Discover:** map workflows, domain language, tables, teams, and dependencies.
+2. **Model:** propose subdomains/bounded contexts and invariants.
+3. **Validate:** test against real use cases and domain experts.
+4. **Modularize:** establish module boundaries inside the monolith where appropriate.
+5. **Expose contracts:** replace direct DB access with APIs/events.
+6. **Backfill/CDC:** migrate data to new owners.
+7. **Strangler:** route capabilities to new services.
+8. **Observe:** measure behavior, latency, data mismatches, and team coordination.
+9. **Cut ownership:** establish a single write owner.
+10. **Retire coupling:** remove shared entities, direct DB access, and legacy compatibility code.
 
-Không cần tách tất cả domain cùng lúc. Chọn capability có boundary rõ, lợi ích rõ và rủi ro migration kiểm soát được.
+You do not need to split every domain at once. Pick capabilities with clear boundaries, clear value, and manageable migration risk.
 
-## 39. Checklist đánh giá một bounded context
+## 39. Checklist for Evaluating a Bounded Context
 
-### Domain model
+### Domain Model
 
-- [ ] Có ubiquitous language được domain experts hiểu.
-- [ ] Terms và state có nghĩa nhất quán.
-- [ ] Có subdomain classification.
-- [ ] Invariants và business rules được xác định.
-- [ ] Aggregate boundaries bảo vệ consistency.
-- [ ] Entity/value object có identity/semantics rõ.
+- [ ] Ubiquitous language understood by domain experts.
+- [ ] Terms and states carry consistent meaning.
+- [ ] Subdomain classification exists.
+- [ ] Invariants and business rules are defined.
+- [ ] Aggregate boundaries protect consistency.
+- [ ] Entities/value objects have clear identity/semantics.
 
 ### Ownership
 
-- [ ] Có một owner team chịu trách nhiệm.
-- [ ] Dữ liệu và schema có authority.
-- [ ] Service khác không ghi trực tiếp storage nội bộ.
-- [ ] Domain rules không nằm trong shared utility/gateway.
-- [ ] Có chính sách thay đổi và support.
+- [ ] A single owner team is accountable.
+- [ ] Data and schema have clear authority.
+- [ ] Other services do not write directly to internal storage.
+- [ ] Domain rules are not buried in shared utilities/gateways.
+- [ ] Change and support policies exist.
 
 ### Integration
 
-- [ ] Context map và upstream/downstream rõ.
-- [ ] API/event contract có version.
-- [ ] ACL được dùng khi model ngoài khác nội bộ.
-- [ ] Shared Kernel nhỏ và có governance.
-- [ ] Timeout/retry/idempotency phù hợp.
-- [ ] Eventual consistency và read freshness được công bố.
+- [ ] Context map and upstream/downstream ties are clear.
+- [ ] API/event contracts are versioned.
+- [ ] ACLs are used when external models differ from internal ones.
+- [ ] Shared Kernel is small and governed.
+- [ ] Timeouts/retries/idempotency are appropriate.
+- [ ] Eventual consistency and read freshness are documented.
 
 ### Deployment
 
-- [ ] Có lý do vận hành cho deployment boundary.
-- [ ] Có thể release độc lập khi cần.
-- [ ] Có observability và runbook.
-- [ ] Failure domain và scaling needs được xác định.
-- [ ] Nếu chưa cần tách, module boundary trong monolith vẫn được bảo vệ.
+- [ ] Operational justification exists for the deployment boundary.
+- [ ] Can release independently when required.
+- [ ] Observability and runbooks are in place.
+- [ ] Failure domains and scaling needs are defined.
+- [ ] If not yet split, module boundaries in the monolith remain protected.
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-**1. Domain và subdomain khác nhau thế nào?**  
-Domain là toàn bộ lĩnh vực; subdomain là phần bài toán có mục tiêu/quy tắc riêng bên trong lĩnh vực đó.
+**1. How do a domain and a subdomain differ?**  
+A domain is the overall business area; a subdomain is a portion of the problem with distinct goals/rules within that domain.
 
-**2. Bounded context có đồng nghĩa microservice?**  
-Không. Bounded context là ranh giới model/ngôn ngữ; microservice là lựa chọn triển khai. Một context có thể nằm trong modular monolith.
+**2. Is a bounded context synonymous with a microservice?**  
+No. A bounded context is a model/language boundary; a microservice is a deployment choice. A context can live inside a modular monolith.
 
-**3. Vì sao một từ có thể có nhiều model theo context?**  
-Vì Sales, Warehouse và Finance quan tâm những thuộc tính/quy tắc khác nhau; ép chung một model tạo coupling và field không có ý nghĩa.
+**3. Why can one word have different models across contexts?**  
+Because Sales, Warehouse, and Finance care about different attributes/rules; forcing one shared model creates coupling and meaningless fields.
 
-**4. Ubiquitous Language dùng ở đâu?**  
-Trong thảo luận domain, tài liệu, code, tests và event/API terms của cùng context.
+**4. Where is Ubiquitous Language used?**  
+In domain discussions, documentation, code, tests, and event/API terms within the same context.
 
-**5. Core, supporting và generic subdomain giúp gì?**  
-Giúp quyết định nơi đầu tư mô hình, nơi tự xây và nơi có thể dùng giải pháp phổ biến.
+**5. How do core, supporting, and generic subdomains help?**  
+They guide where to invest in modeling, where to build in-house, and where standard solutions can be used.
 
-**6. Context map thể hiện điều gì?**  
-Các bounded contexts, upstream/downstream và quan hệ hợp tác/tích hợp giữa chúng.
+**6. What does a context map show?**  
+Bounded contexts, upstream/downstream directions, and collaborative/integration relationships among them.
 
-**7. Anti-Corruption Layer giải quyết vấn đề gì?**  
-Chuyển đổi model/protocol bên ngoài để bảo vệ domain nội bộ khỏi semantics không phù hợp.
+**7. What problem does an Anti-Corruption Layer solve?**  
+Translating external models/protocols to protect the internal domain from incompatible semantics.
 
-**8. Shared Kernel có nên chứa tất cả entity chung?**  
-Không. Nó chỉ nên là phần model nhỏ thực sự được các context cùng sở hữu và có governance.
+**8. Should a Shared Kernel contain all common entities?**  
+No. It should only contain a small model slice genuinely co-owned by contexts under clear governance.
 
-**9. Aggregate root bảo vệ điều gì?**  
-Invariant của aggregate và kiểm soát các thay đổi hợp lệ qua một entry point.
+**9. What does an aggregate root protect?**  
+Aggregate invariants, ensuring valid state transitions go through a single entry point.
 
-**10. Vì sao một transaction xuyên ba microservices nguy hiểm?**  
-Nó tạo coupling và failure handling phức tạp; thường dùng saga/compensation cho workflow xuyên service.
+**10. Why is a single transaction spanning three microservices dangerous?**  
+It introduces tight coupling and complex failure handling; sagas/compensation are typically used for cross-service workflows instead.
 
-**11. Domain event và integration event có giống nhau?**  
-Không nhất thiết. Integration event là contract public được thiết kế để context khác tiêu thụ.
+**11. Are domain events and integration events the same?**  
+Not necessarily. Integration events are public contracts designed for consumption by other contexts.
 
-**12. Khi nào modular monolith phù hợp?**  
-Khi domain/team/deployment chưa cần phân tách vận hành nhưng vẫn cần module ownership rõ.
+**12. When is a modular monolith appropriate?**  
+When domains/teams/deployments do not yet require operational separation, while clear module ownership is still needed.
 
-**13. Dấu hiệu distributed monolith?**  
-Nhiều service nhưng thay đổi nhỏ phải release đồng loạt, truy cập shared DB và gọi đồng bộ chặt chẽ.
+**13. What are the signs of a distributed monolith?**  
+Multiple services where small changes require coordinated releases, shared DB access, and tightly coupled synchronous calls.
 
-**14. Có nên tạo service riêng cho mỗi table?**  
-Không; boundary nên dựa trên capability và invariant, không dựa trên cấu trúc storage.
+**14. Should you create a separate service for every table?**  
+No; boundaries should follow capabilities and invariants rather than storage structures.
 
-**15. Làm sao biết boundary tốt?**  
-Thử một business change thật: owner, data, model và release có thể thay đổi trong phạm vi hợp lý mà không kéo các context không liên quan.
+**15. How do you know boundaries are well-designed?**  
+Test with a real business change: owners, data, models, and releases can evolve within a contained scope without dragging in unrelated contexts.
 
-## 41. Tài liệu tham khảo
+## 41. References
 
 - Eric Evans — Domain-Driven Design: https://www.domainlanguage.com/ddd/
 - Vaughn Vernon — Implementing Domain-Driven Design: https://vaughnvernon.com/
@@ -962,4 +962,4 @@ Thử một business change thật: owner, data, model và release có thể tha
 - EventStorming: https://www.eventstorming.com/
 - Domain-Driven Design Community: https://dddcommunity.org/
 
-**Ghi nhớ:** DDD giúp tìm microservice boundary bằng **ngôn ngữ, capability, invariant và ownership nghiệp vụ**. Bounded context định nghĩa model; aggregate bảo vệ consistency nội bộ; context map làm rõ quan hệ; API/event và ACL bảo vệ ranh giới. Chỉ tách thành deployment riêng khi lợi ích về ownership, thay đổi, scaling hoặc isolation đủ lớn để bù chi phí vận hành distributed system.
+**Takeaway:** DDD helps discover microservice boundaries through **business language, capabilities, invariants, and ownership**. Bounded contexts define models; aggregates protect internal consistency; context maps clarify relationships; APIs/events and ACLs guard boundaries. Only split into separate deployments when the benefits of ownership, change velocity, scaling, or isolation outweigh distributed system operational costs.

@@ -1,80 +1,80 @@
-# Cấp quyền cho pipeline bằng danh tính tạm thời
+# Granting Pipeline Permissions Using Temporary Identities
 
-## 1. Vì sao pipeline không nên giữ AccessKey dài hạn?
+## 1. Why Shouldn't Pipelines Store Long-Lived AccessKeys?
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học thực hành triển khai và vận hành ứng dụng trên Alibaba Cloud: từ tài khoản, RAM, VPC, ECS, OSS, RDS, container, serverless, giám sát đến kiểm soát chi phí. Ở chương **CI/CD và GitOps**, hệ thống build/deploy tự động thường cần quyền **đẩy image lên Container Registry (ACR)**, **cập nhật ứng dụng trên Container Service for Kubernetes (ACK)** hoặc **đọc/ghi các artifact trong OSS**. Câu hỏi chính là: *làm sao cấp đủ quyền cho một lần chạy pipeline mà không phải lưu khóa truy cập vĩnh viễn?*
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners practice deploying and operating applications on Alibaba Cloud: from accounts, RAM, VPC, ECS, OSS, RDS, containers, and serverless to monitoring and cost control. In the **CI/CD and GitOps** chapter, automated build/deploy systems often require permissions to **push images to Container Registry (ACR)**, **update applications on Container Service for Kubernetes (ACK)**, or **read/write artifacts in OSS**. The core question is: *how do we grant sufficient permissions for a single pipeline run without storing permanent access keys?*
 
-Ví dụ: nhóm phát triển `orders-api` bằng Spring Boot, chạy trên ACK. Mỗi lần merge vào nhánh phát hành, workflow trên GitHub Actions cần build image, push tới ACR và cập nhật manifest GitOps. Một phương án cũ là tạo RAM user có `AliyunContainerRegistryFullAccess`, đưa `AccessKeyId` và `AccessKeySecret` vào CI secrets. Khóa có thể tồn tại nhiều năm; nếu một job chạy script độc hại hoặc logs tiết lộ secret, kẻ tấn công có thể sử dụng khóa **ngoài khoảng thời gian workflow**, có thể ngoài cả repository.
+For example, a team develops `orders-api` using Spring Boot, running on ACK. Whenever a merge happens on the release branch, a GitHub Actions workflow needs to build an image, push it to ACR, and update the GitOps manifest. A legacy approach creates a RAM user with `AliyunContainerRegistryFullAccess` and puts `AccessKeyId` and `AccessKeySecret` into CI secrets. Such keys can exist for years; if a job runs a malicious script or logs leak the secret, an attacker can use the key **outside the workflow's execution window**, and potentially even outside the repository.
 
-Phương án an toàn hơn là **danh tính tạm thời (temporary identity)**:
+A safer approach is **temporary identity**:
 
-1. Pipeline chứng minh nó đến từ repository/nhánh/environment được tin cậy thông qua **OpenID Connect (OIDC)**, hoặc chạy trên hạ tầng Alibaba Cloud đã gắn **RAM role**.
-2. **Alibaba Cloud Security Token Service (STS)** xác minh quyền giả định role rồi cấp `AccessKeyId`, `AccessKeySecret` và `SecurityToken` **có hạn sử dụng**.
-3. Pipeline dùng bộ credentials tạm để gọi API cần thiết; chỉ được làm những việc mà **RAM policy** của role cho phép.
-4. Khi job kết thúc, credentials hết hạn theo phiên; không cần lưu một AccessKey dài hạn trong repository/secret store.
+1. The pipeline proves it originates from a trusted repository/branch/environment via **OpenID Connect (OIDC)**, or runs on Alibaba Cloud infrastructure with an attached **RAM role**.
+2. **Alibaba Cloud Security Token Service (STS)** verifies permission to assume the role and issues an `AccessKeyId`, `AccessKeySecret`, and `SecurityToken` **with an expiration time**.
+3. The pipeline uses these temporary credentials to call required APIs; it is only allowed to perform actions permitted by the role's **RAM policy**.
+4. When the job finishes, the credentials expire with the session; no long-lived AccessKey needs to be stored in the repository/secret store.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Phân biệt RAM user, RAM role, **trust policy**, **permission policy**, OIDC token và STS credentials.
-- Thiết kế quyền theo **job, môi trường và tài nguyên** với principle of least privilege.
-- Thiết lập OIDC federation giữa một CI provider và Alibaba Cloud RAM, đặc biệt với **GitHub Actions**.
-- Giải thích `iss`/`aud`/`sub`, cách tránh tin cậy mọi branch, fork hoặc workflow không được phê duyệt.
-- Dùng `aliyun/configure-aliyun-credentials-action` và Alibaba Cloud CLI xác minh role tạm thời.
-- Phân chia trách nhiệm giữa CI build/push, CD deploy và **GitOps reconciliation** trên ACK One.
-- Quản lý TTL, credential exposure, audit/ActionTrail, emergency revocation và sự cố STS.
-- Tự kiểm chứng access denial, thử nghiệm phân quyền staging/production và thiết lập runbook.
+- Distinguish between RAM user, RAM role, **trust policy**, **permission policy**, OIDC token, and STS credentials.
+- Design permissions scoped by **job, environment, and resource** following the principle of least privilege.
+- Configure OIDC federation between a CI provider and Alibaba Cloud RAM, specifically with **GitHub Actions**.
+- Explain `iss`/`aud`/`sub` and how to avoid trusting arbitrary branches, forks, or unapproved workflows.
+- Use `aliyun/configure-aliyun-credentials-action` and Alibaba Cloud CLI to verify temporary roles.
+- Separate responsibilities among CI build/push, CD deploy, and **GitOps reconciliation** on ACK One.
+- Manage TTL, credential exposure, audit/ActionTrail, emergency revocation, and STS incidents.
+- Self-verify access denials, test staging/production authorization, and establish runbooks.
 
-Ví dụ dùng Alibaba Cloud RAM/STS, ACR Enterprise Edition, ACK/ACK One và GitHub Actions. Với GitLab/Jenkins/CI khác, **nguyên lý giữ nguyên** nhưng claim, runner, OIDC issuer và credential plugin khác; không sao chép mẫu GitHub vào nhà cung cấp CI khác.
+Examples use Alibaba Cloud RAM/STS, ACR Enterprise Edition, ACK/ACK One, and GitHub Actions. With GitLab/Jenkins/other CI tools, **the principles remain the same**, while claims, runners, OIDC issuers, and credential plugins differ; do not copy GitHub templates directly into other CI providers.
 
-## 2. Threat model: pipeline là một principal có quyền cao
+## 2. Threat Model: A Pipeline Is a High-Privilege Principal
 
-Một pipeline có thể xử lý source code chưa được kiểm duyệt, dependencies từ Internet, container build steps, shell scripts, tokens của Git hosting và cloud credentials. Một bước `npm install`/`mvn package`, Dockerfile `RUN` hay third-party action có thể thực thi mã tùy ý trong runner.
+A pipeline may process unreviewed source code, Internet dependencies, container build steps, shell scripts, Git hosting tokens, and cloud credentials. An `npm install`/`mvn package` step, Dockerfile `RUN`, or third-party action can execute arbitrary code inside the runner.
 
-| Rủi ro | Hậu quả | Biện pháp chính |
+| Risk | Consequence | Primary Mitigation |
 | --- | --- | --- |
-| AccessKey cố định bị lộ trong logs/CI variables | Kẻ tấn công tái sử dụng sau khi job kết thúc | OIDC/STS short-lived, không cấp permanent AK cho pipeline. |
-| Workflow từ fork/PR không tin cậy được cấp role production | Chiếm quyền push image hoặc triển khai mã độc | Không cấp `id-token: write` cho untrusted jobs; giới hạn `oidc:sub` và GitHub environment protection. |
-| Trust policy quá rộng (`sub=*`, chỉ kiểm tra issuer) | Bất kỳ repo/workflow thuộc IdP có thể nhận role | Match chính xác issuer, audience, subject; tách role theo environment. |
-| Role có `AdministratorAccess`/`cr:*` mọi repo | Lỗi một pipeline thành quyền phá hủy tài nguyên | Chỉ cấp verbs/resources tối thiểu; tách build, push, deploy. |
-| STS token có TTL quá dài | Cửa sổ lạm dụng khi token rò rỉ | TTL ngắn đủ job, bảo vệ logs, mask và xóa cấu hình credentials khi xong. |
-| Build job có thể sửa approval/trust policy | Bỏ qua kiểm soát phát hành | Phân tách IAM admin, CI, CD; dùng protected branches/environments. |
-| Kubeconfig cố định được commit vào CI | Truy cập cluster còn hiệu lực ngoài thời gian job | Dùng danh tính tạm/short-lived kubeconfig, thu hồi khi không sử dụng. |
-| Third-party action hoặc artifact không kiểm soát | Supply-chain compromise và exfiltrate credentials | Pin action bằng commit SHA, scan code, protected dependencies, hạn chế egress. |
-| GitOps controller được cấp cluster-admin không cần thiết | Một repo sai có thể đổi toàn bộ cluster | Repo/project/RBAC theo namespace, bảo vệ deployment repo và controller. |
+| Static AccessKey leaked in logs/CI variables | Attacker reuses it after the job finishes | Short-lived OIDC/STS; never issue permanent AKs to pipelines. |
+| Workflow from untrusted fork/PR receives production role | Hijacks push rights or deploys malicious code | Do not grant `id-token: write` to untrusted jobs; restrict `oidc:sub` and use GitHub environment protection. |
+| Overly broad trust policy (`sub=*`, issuer-only check) | Any repo/workflow under the IdP can assume the role | Match exact issuer, audience, subject; separate roles by environment. |
+| Role has `AdministratorAccess`/`cr:*` on all repos | Compromise of one pipeline allows destroying resources | Grant minimal verbs/resources; separate build, push, and deploy. |
+| STS token has overly long TTL | Larger abuse window if token leaks | Keep TTL short enough for the job; protect logs, mask and clear credential configs upon completion. |
+| Build job can modify approvals/trust policies | Bypasses release controls | Separate IAM admin, CI, and CD; use protected branches/environments. |
+| Static kubeconfig committed to CI | Cluster access remains valid after the job finishes | Use temporary identities/short-lived kubeconfigs; revoke when unused. |
+| Uncontrolled third-party action or artifact | Supply-chain compromise and credential exfiltration | Pin actions by commit SHA, scan code, protect dependencies, restrict egress. |
+| GitOps controller granted unnecessary cluster-admin | One bad repo can alter the entire cluster | Scope repo/project/RBAC by namespace; protect the deployment repo and controller. |
 
-**Credentials ngắn hạn không có nghĩa “không thể lộ”.** STS vẫn gồm AccessKey ID, AccessKey Secret và SecurityToken có thể bị đánh cắp trong khoảng hiệu lực. OIDC giảm thời gian sử dụng và bỏ bí mật dài hạn, nhưng trust configuration, quyền role, tính toàn vẹn workflow và sự bảo vệ runner vẫn là các lớp quan trọng.
+**Short-lived credentials do not mean "unleakable."** STS still includes an AccessKey ID, AccessKey Secret, and SecurityToken that can be stolen during their validity window. OIDC reduces lifetime and eliminates long-lived secrets, but trust configuration, role permissions, workflow integrity, and runner protection remain critical layers.
 
-## 3. Cấu trúc quyền Alibaba Cloud: danh tính, trust và permissions
+## 3. Alibaba Cloud Permission Structure: Identity, Trust, and Permissions
 
-### 3.1. RAM role không chứa AccessKey vĩnh viễn
+### 3.1. A RAM Role Has No Permanent AccessKey
 
-**RAM user** có thể có AccessKey dài hạn. **RAM role** không tự sở hữu khóa dài hạn: trusted principal phải **assume role** để nhận credentials tạm do STS cấp.
+A **RAM user** can have long-lived AccessKeys. A **RAM role** does not own permanent keys: a trusted principal must **assume the role** to receive temporary credentials issued by STS.
 
-| Khái niệm | Vai trò | Câu hỏi phải trả lời |
+| Concept | Role | Question It Must Answer |
 | --- | --- | --- |
-| **OIDC Identity Provider (IdP)** | Nguồn phát hành JWT đáng tin cậy | Token do GitHub/CI issuer thật phát hành hay không? |
-| **Trust policy** của RAM role | Chọn ai được assume role và theo điều kiện nào | Repository, environment, audience nào được tin cậy? |
-| **Permission policy** gắn trên role | Chọn vai trò có thể gọi API nào trên resource nào | Chỉ push repo ACR cụ thể hay được xóa cả ACK cluster? |
-| **STS session policy** (tùy chọn) | Thu hẹp quyền trong một phiên | Job phát hành cụ thể chỉ cần subset quyền nào? |
-| **STS credentials** | Cặp khóa tạm và security token hết hạn | Credentials còn hiệu lực bao lâu, thuộc role/session nào? |
-| **Kubernetes RBAC** | Kiểm soát thao tác trong cluster ACK | Pipeline có được `patch deployments` trong namespace `orders`? |
+| **OIDC Identity Provider (IdP)** | Trusted source issuing JWTs | Was the token issued by the real GitHub/CI issuer? |
+| RAM role **trust policy** | Controls who can assume the role and under what conditions | Which repository, environment, and audience are trusted? |
+| **Permission policy** attached to role | Controls which APIs the role can call on which resources | Can it only push to a specific ACR repo, or delete the entire ACK cluster? |
+| **STS session policy** (optional) | Narrows permissions within a single session | Which subset of permissions does this specific release job need? |
+| **STS credentials** | Expiring temporary key pair and security token | How long are the credentials valid, and which role/session do they belong to? |
+| **Kubernetes RBAC** | Controls operations inside an ACK cluster | Can the pipeline `patch deployments` in namespace `orders`? |
 
-**Trust policy** và **permission policy** là **hai tài liệu khác nhau**. Một role có thể tin cậy đúng GitHub repo nhưng vẫn bị cấp quyền quá rộng. Ngược lại, role chỉ cho phép push đúng ACR repository nhưng nếu trust policy chấp nhận mọi GitHub repo, attacker có thể dùng chính quyền push hẹp đó để thay image của bạn.
+The **trust policy** and **permission policy** are **two separate documents**. A role might trust the exact GitHub repo yet still be granted overly broad permissions. Conversely, a role may only allow pushing to a specific ACR repository, but if its trust policy accepts any GitHub repo, an attacker can use that narrow push permission to overwrite your image.
 
-### 3.2. AssumeRole và AssumeRoleWithOIDC
+### 3.2. AssumeRole and AssumeRoleWithOIDC
 
-| Cơ chế | Principal chứng minh danh tính bằng gì? | Khi thích hợp |
+| Mechanism | How the Principal Proves Identity | When Appropriate |
 | --- | --- | --- |
-| `AssumeRole` | Một RAM user/role đã có credentials và được trust policy cho phép | Self-hosted runner trên ECS, delegated role, cross-account từ một principal Alibaba Cloud hợp lệ. |
-| `AssumeRoleWithOIDC` | JWT do external OIDC IdP phát hành | GitHub Actions/GitLab CI/OIDC-capable workload không có AccessKey Alibaba Cloud. |
-| **ECS instance RAM role** | Instance metadata/credential provider của ECS cấp STS tạm | Runner self-hosted trên ECS có identity riêng được gắn sẵn. |
-| **ACK RRSA/OIDC** | ServiceAccount projected OIDC token để assume RAM role | Runner/automation chạy trong Pod ACK với service account tách biệt. |
+| `AssumeRole` | An existing RAM user/role with credentials allowed by the trust policy | Self-hosted runner on ECS, delegated role, cross-account from a valid Alibaba Cloud principal. |
+| `AssumeRoleWithOIDC` | JWT issued by an external OIDC IdP | GitHub Actions/GitLab CI/OIDC-capable workloads without an Alibaba Cloud AccessKey. |
+| **ECS instance RAM role** | ECS instance metadata/credential provider issues temporary STS | Self-hosted runner on ECS with an attached dedicated identity. |
+| **ACK RRSA/OIDC** | ServiceAccount projected OIDC token used to assume a RAM role | Runner/automation running in an ACK Pod with an isolated service account. |
 
-Lệnh **`AssumeRoleWithOIDC` không yêu cầu ký request bằng AccessKey**: danh tính được chứng minh bằng JWT của IdP, role ARN, provider ARN và trust conditions. RAM/STS sẽ trả bộ credentials tạm khi tất cả điều kiện hợp lệ. Với `AssumeRole` thông thường, principal gọi phải có quyền `sts:AssumeRole` theo policy và được role trust.
+The **`AssumeRoleWithOIDC` call does not require signing the request with an AccessKey**: identity is proven using the IdP's JWT, role ARN, provider ARN, and trust conditions. RAM/STS returns temporary credentials when all conditions pass. With standard `AssumeRole`, the calling principal must have `sts:AssumeRole` permission via policy and be trusted by the role.
 
-Theo tài liệu API STS hiện hành, thời lượng `DurationSeconds` mặc định **3600 giây**, thấp nhất **900 giây**, cao nhất theo `MaxSessionDuration` của role; ví dụ `1800` phù hợp job ngắn. Session policy chỉ **giảm**, không tăng quyền của role: quyền hiệu lực là giao của role policies và session policy. Một token STS mới không tự vô hiệu token cũ; các token cùng role có thể cùng tồn tại tới khi hết hạn.
+Per current STS API documentation, the default `DurationSeconds` is **3600 seconds**, minimum **900 seconds**, and maximum per the role's `MaxSessionDuration`; for instance, `1800` suits short jobs. A session policy only **restricts**—never expands—role permissions: effective permissions are the intersection of role policies and the session policy. Issuing a new STS token does not automatically invalidate older tokens; multiple tokens for the same role can coexist until they expire.
 
-## 4. Luồng OIDC từ GitHub Actions tới Alibaba Cloud
+## 4. OIDC Flow from GitHub Actions to Alibaba Cloud
 
 ```mermaid
 sequenceDiagram
@@ -95,46 +95,46 @@ sequenceDiagram
     Note over GH,ACR: Logs must never expose JWT/STS/registry password
 ```
 
-Một GitHub Actions job xin ID token bằng quyền `permissions: id-token: write`. Điều này cho phép job **nhận JWT từ GitHub OIDC provider**, **không** mặc nhiên cấp quyền ghi tài nguyên trên Alibaba Cloud. Phía Alibaba Cloud quyết định có chấp nhận JWT cho RAM role hay không; role permission policy quyết định phạm vi sau khi assume.
+A GitHub Actions job requests an ID token using `permissions: id-token: write`. This allows the job to **receive a JWT from the GitHub OIDC provider**; it does **not** implicitly grant write permissions on Alibaba Cloud resources. Alibaba Cloud decides whether to accept the JWT for the RAM role; the role permission policy determines the scope after assumption.
 
-Claims quan trọng:
+Important claims:
 
-| Claim | Giá trị minh họa | Cách sử dụng |
+| Claim | Illustrative Value | Usage |
 | --- | --- | --- |
-| `iss` | `https://token.actions.githubusercontent.com` | Phải bằng issuer URL trong OIDC IdP và `oidc:iss` trust policy. |
-| `aud` | `sts.aliyuncs.com` | Phải khớp audience mà action yêu cầu và client ID trong IdP/`oidc:aud`. |
-| `sub` | `repo:example-org/orders-api:environment:production` | Match đúng workload context được cho phép; định dạng phụ thuộc GitHub repository và job environment. |
-| `iat`, `exp` | Mốc phát hành/hết hạn JWT | STS chỉ chấp nhận token hợp lệ về thời gian. |
-| `repository`, `ref`, `environment` | GitHub metadata theo job | Có ích cho audit và policy; Alibaba Cloud trust conditions hỗ trợ khóa `oidc:iss`, `oidc:aud`, `oidc:sub`. |
+| `iss` | `https://token.actions.githubusercontent.com` | Must match the issuer URL in the OIDC IdP and `oidc:iss` trust policy. |
+| `aud` | `sts.aliyuncs.com` | Must match the audience requested by the action and the client ID in the IdP/`oidc:aud`. |
+| `sub` | `repo:example-org/orders-api:environment:production` | Matches the exact allowed workload context; format depends on GitHub repository and job environment. |
+| `iat`, `exp` | JWT issued-at/expiration timestamps | STS only accepts time-valid tokens. |
+| `repository`, `ref`, `environment` | Per-job GitHub metadata | Useful for auditing and policies; Alibaba Cloud trust conditions support keys `oidc:iss`, `oidc:aud`, `oidc:sub`. |
 
-### 4.1. Chi tiết quan trọng năm 2026: GitHub `sub` có thể có ID bất biến
+### 4.1. Important 2026 Detail: GitHub `sub` May Contain Immutable IDs
 
-Theo [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc), repository **tạo từ ngày 15/07/2026** có dạng subject mặc định **chứa owner ID và repository ID**; repo cũ giữ format cũ trừ khi bật thay đổi, và repository được đổi tên/chuyển chủ có thể chuyển format. Do đó **không giả định mọi GitHub repo đều dùng `repo:owner/name:...`**.
+According to the [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc), repositories **created on or after July 15, 2026** have a default subject format **containing owner ID and repository ID**; older repos keep the legacy format unless changed, and renamed/transferred repositories may switch formats. Therefore, **do not assume every GitHub repo uses `repo:owner/name:...`**.
 
-| Ngữ cảnh | Ví dụ subject cũ | Ví dụ dạng mới có ID |
+| Context | Legacy Subject Example | New Format Example with IDs |
 | --- | --- | --- |
-| Push branch `main` | `repo:example-org/orders-api:ref:refs/heads/main` | `repo:example-org@123456/orders-api@789012:ref:refs/heads/main` |
-| Job dùng environment `production` | `repo:example-org/orders-api:environment:production` | `repo:example-org@123456/orders-api@789012:environment:production` |
-| Job từ pull request | `repo:example-org/orders-api:pull_request` | Tương tự nhưng có phần owner/repo ID trong namespace. |
+| Push to branch `main` | `repo:example-org/orders-api:ref:refs/heads/main` | `repo:example-org@123456/orders-api@789012:ref:refs/heads/main` |
+| Job using environment `production` | `repo:example-org/orders-api:environment:production` | `repo:example-org@123456/orders-api@789012:environment:production` |
+| Job from pull request | `repo:example-org/orders-api:pull_request` | Similar, with owner/repo IDs in the namespace segment. |
 
-Các ID trong bảng là **ví dụ**, không phải ID của tổ chức thật. Trước khi chốt trust policy, xác minh cấu hình OIDC subject thực tế của repo trong GitHub; nếu phải kiểm tra token trong job test, **chỉ giải mã claims đã được phép xem, không lưu/print raw JWT**. Nên dùng **`StringEquals` với một `sub` chính xác** (và issuer/audience), tránh wildcard mở cho cả organization. Khi một job sử dụng environment, giá trị `sub` thường dựa trên environment thay vì branch; khi đó phải dùng **GitHub environment protection/branch restrictions/required reviewers** để ngăn branch không tin cậy chiếm quyền production.
+The IDs in the table are **examples**, not real organization IDs. Before finalizing a trust policy, verify the repo's actual OIDC subject configuration in GitHub; if inspecting the token in a test job, **only decode permitted claims—never store/print raw JWTs**. Use **`StringEquals` with an exact `sub`** (plus issuer/audience), avoiding wildcards open to the whole organization. When a job uses an environment, `sub` is typically based on the environment rather than the branch; therefore, use **GitHub environment protection/branch restrictions/required reviewers** to prevent untrusted branches from claiming production access.
 
-## 5. Cấu hình OIDC Identity Provider và trust policy trong RAM
+## 5. Configuring the OIDC Identity Provider and Trust Policy in RAM
 
-### 5.1. Tạo IdP
+### 5.1. Creating the IdP
 
-Một RAM administrator thực hiện trong **RAM console → Integrations → SSO → Role-based SSO → OIDC → Create IdP**, hoặc API tương ứng:
+A RAM administrator navigates in **RAM console → Integrations → SSO → Role-based SSO → OIDC → Create IdP**, or uses the corresponding API:
 
 1. **Issuer URL:** `https://token.actions.githubusercontent.com`.
-2. **Client ID/audience:** `sts.aliyuncs.com` nếu GitHub action được cấu hình yêu cầu audience này. Một organization có thể chọn audience khác như `github-actions`, nhưng **IdP + trust policy + action input** phải thống nhất.
-3. **Fingerprint/CA thumbprint:** lấy và kiểm tra theo cơ chế console RAM; theo dõi khi issuer cập nhật certificates.
-4. Ghi lại **OIDC provider ARN** từ console, ví dụ `acs:ram::1234567890123456:oidc-provider/github-ci`.
+2. **Client ID/audience:** `sts.aliyuncs.com` if the GitHub action is configured to request this audience. An organization can choose another audience like `github-actions`, but **IdP + trust policy + action input** must align.
+3. **Fingerprint/CA thumbprint:** retrieve and verify via the RAM console mechanism; monitor when the issuer updates certificates.
+4. Record the **OIDC provider ARN** from the console, e.g., `acs:ram::1234567890123456:oidc-provider/github-ci`.
 
-Chỉ người quản trị được phép tạo/chỉnh sửa trust provider; pipeline thông thường **không** cần quyền tạo OIDC IdP hoặc thay trust policies.
+Only administrators should be allowed to create/modify trust providers; regular pipelines do **not** need permission to create OIDC IdPs or alter trust policies.
 
-### 5.2. Tạo role có trusted entity là IdP
+### 5.2. Creating a Role with the IdP as Trusted Entity
 
-Trong RAM → Roles, tạo một role dành riêng cho production push, ví dụ `orders-acr-push-prod`, chọn **OIDC identity provider** làm trusted entity. Sau đó cấu hình trust policy:
+In RAM → Roles, create a dedicated role for production pushes, e.g., `orders-acr-push-prod`, selecting **OIDC identity provider** as the trusted entity. Then configure the trust policy:
 
 ```json
 {
@@ -158,30 +158,30 @@ Trong RAM → Roles, tạo một role dành riêng cho production push, ví dụ
 }
 ```
 
-**Đây là mẫu cho repository dùng `sub` cũ**. Với repository mới có immutable IDs, thay `oidc:sub` bằng giá trị thực như `repo:example-org@123456/orders-api@789012:environment:production`. Thay account ID, IdP name, repo/environment bằng giá trị thật đã xác minh, không sao chép placeholder. Alibaba Cloud dùng `Action: "sts:AssumeRole"` cho OIDC trust policy theo tài liệu tạo RAM role cho IdP, trong khi **API được gọi bên ngoài là `AssumeRoleWithOIDC`**.
+**This template is for repositories using the legacy `sub`.** For newer repositories with immutable IDs, replace `oidc:sub` with the actual value like `repo:example-org@123456/orders-api@789012:environment:production`. Replace account ID, IdP name, and repo/environment with verified real values—do not copy placeholders. Alibaba Cloud uses `Action: "sts:AssumeRole"` in the OIDC trust policy per the RAM role creation documentation for IdPs, while the **externally invoked API is `AssumeRoleWithOIDC`**.
 
-**Không** cấu hình chỉ có `oidc:iss` và `oidc:aud` mà bỏ `oidc:sub`: bất kỳ GitHub repo/job nào có thể xin JWT với cùng audience sẽ có cơ hội thử assume role. Không dùng `StringLike: {"oidc:sub":"repo:example-org/*"}` cho role production khi không có yêu cầu và kiểm soát bổ sung thật sự.
+**Do not** configure only `oidc:iss` and `oidc:aud` without `oidc:sub`: any GitHub repo/job able to request a JWT with the same audience could attempt to assume the role. Do not use `StringLike: {"oidc:sub":"repo:example-org/*"}` for a production role without genuine justification and additional controls.
 
-### 5.3. Trust role production không thay thế bảo vệ GitHub environment
+### 5.3. Production Role Trust Does Not Replace GitHub Environment Protection
 
-Trong GitHub repository settings:
+In GitHub repository settings:
 
-- Tạo **environment `production`**, đặt required reviewers, hạn chế branch/tag được deploy, bật các protection rules mà gói GitHub hỗ trợ.
-- Dùng **protected main** và review bắt buộc để không thể sửa workflow rồi chạy mã độc.
-- Job deploy chạy với `environment: production`; phần OIDC `sub` phải tương ứng chính xác.
-- Chỉ **job cần cloud role** có `id-token: write`, không cấp cả workflow untrusted PR quyền này.
-- Chặn workflow từ fork/PR hoặc `pull_request_target` execute code không tin cậy với quyền cloud; tách build/test PR với release/publish.
-- Pin third-party actions theo **full commit SHA** đã thẩm định trong production; tag `@v1` chỉ nên dùng để minh họa, có thể thay đổi khi upstream tag được cập nhật.
+- Create a **`production` environment**, configure required reviewers, restrict deployable branches/tags, and enable protection rules supported by your GitHub plan.
+- Use **protected main** and mandatory reviews so workflows cannot be altered to run malicious code.
+- Run the deploy job with `environment: production`; the OIDC `sub` must match accurately.
+- Grant `id-token: write` only to **jobs that need a cloud role**, never to untrusted PR workflows.
+- Block fork/PR workflows or `pull_request_target` from executing untrusted code with cloud permissions; separate PR build/test from release/publish.
+- Pin third-party actions by vetted **full commit SHA** in production; `@v1` tags are for illustration only and can shift when upstream tags move.
 
-**Giới hạn cần nhớ:** nếu subject khớp environment, nhánh `main` không nhất thiết được mã hóa trong `sub` mặc định. Chính sách môi trường, branch protection và workflow trigger là lớp bắt buộc. Khi cần chính sách chặt hơn, cân nhắc custom OIDC subject claims theo GitHub và khả năng `oidc:sub` matching của RAM.
+**Limitation to remember:** if the subject matches an environment, the `main` branch is not necessarily encoded in the default `sub`. Environment policies, branch protection, and workflow triggers are mandatory layers. When stricter policies are needed, consider GitHub custom OIDC subject claims alongside RAM's `oidc:sub` matching capabilities.
 
-## 6. Gắn permission policy tối thiểu theo nhiệm vụ
+## 6. Attaching Least-Privilege Permission Policies by Task
 
-### 6.1. Quyền ACR push không cần quản trị registry
+### 6.1. ACR Push Permissions Without Registry Administration
 
-Với ACR, **`cr:GetAuthorizationToken`** cấp thông tin login tạm cho registry, còn **`cr:PushRepository`** cho phép đẩy image vào repository. Theo tài liệu API `GetAuthorizationToken` của ACR Enterprise Edition, action này có `Resource: "*"`; push repository có thể được giới hạn theo repository ARN dựa trên edition/region.
+For ACR, **`cr:GetAuthorizationToken`** issues temporary registry login credentials, while **`cr:PushRepository`** allows pushing images to a repository. Per ACR Enterprise Edition `GetAuthorizationToken` API docs, this action uses `Resource: "*"`; repository pushes can be scoped by repository ARN depending on edition/region.
 
-Ví dụ **minh họa để quản trị viên chuyển thành policy chính thức**:
+An **illustrative template for administrators to convert into a formal policy**:
 
 ```json
 {
@@ -203,48 +203,48 @@ Ví dụ **minh họa để quản trị viên chuyển thành policy chính th�
 }
 ```
 
-Thay ARN placeholder bằng tài nguyên thực từ [ACR repository access control](https://www.alibabacloud.com/help/en/acr/user-guide/repository-access-control) và công cụ kiểm tra policy. Với ACR Enterprise Edition có thể cần quyền đọc metadata hoặc thao tác khác cho flow của bạn; **tăng từng action theo lỗi thực sự và API docs**, không gán `AliyunContainerRegistryFullAccess` chỉ để sửa một lỗi push. Nếu pipeline cũng cần **pull** image private làm base, cấp `cr:PullRepository` đúng repository nguồn (hoặc dùng mirror/credentials riêng).
+Replace the ARN placeholder with real resources from [ACR repository access control](https://www.alibabacloud.com/help/en/acr/user-guide/repository-access-control) and policy validation tools. ACR Enterprise Edition may require additional metadata read or flow-specific actions; **add actions incrementally based on actual errors and API docs**, rather than attaching `AliyunContainerRegistryFullAccess` just to fix one push failure. If the pipeline also needs to **pull** a private base image, grant `cr:PullRepository` on the specific source repository (or use a separate mirror/credentials).
 
-Đối với ACR Enterprise Edition, `GetAuthorizationToken` trả `TempUsername` và `AuthorizationToken`, token registry thường có thời hạn mặc định khoảng **1 giờ**; nếu API được gọi bằng STS, hiệu lực không dài hơn STS được dùng. Bộ registry username/password **không đồng nhất** với STS AccessKey; không dùng trực tiếp `ALIBABA_CLOUD_ACCESS_KEY_SECRET` làm password Docker.
+For ACR Enterprise Edition, `GetAuthorizationToken` returns `TempUsername` and `AuthorizationToken`, and the registry token typically defaults to roughly **1 hour** validity; if called via STS, its validity cannot exceed the STS token's remaining lifetime. Temporary registry username/password **are not identical** to STS AccessKeys; never pass `ALIBABA_CLOUD_ACCESS_KEY_SECRET` directly as the Docker password.
 
-### 6.2. Vai trò tách theo môi trường và giai đoạn
+### 6.2. Roles Separated by Environment and Stage
 
-| Role | Principal được trust | Quyền tối thiểu điển hình | Không nên có |
+| Role | Trusted Principal | Typical Minimum Permissions | Should Not Have |
 | --- | --- | --- | --- |
-| `ci-read-pr` | Workflow từ PR không tin cậy; thường **không cấp cloud role** | Build/test public deps với token Git chỉ đọc | `cr:PushRepository`, ACK deploy, KMS secret admin. |
-| `ci-acr-push-staging` | Protected staging workflow | Push repo staging, đọc registry metadata cần thiết | Production deploy, delete registry instance. |
-| `ci-acr-push-prod` | Environment production có approval | Push đúng repo production hoặc promote digest được duyệt | Cấp/quản trị RAM policies, cluster-admin. |
-| `cd-ack-deploy-prod` | Protected deploy workflow hoặc CD controller phù hợp | ACK cluster access + namespace-level RBAC để update Deployment | Sửa Node/CRD/cluster roles, đọc mọi Kubernetes Secrets. |
-| `ci-oss-artifact` | Build job riêng | `oss:PutObject` đúng artifact prefix/bucket | `oss:*` trên mọi bucket hoặc quyền xóa production data. |
+| `ci-read-pr` | Untrusted PR workflow; usually **no cloud role** | Build/test public deps with read-only Git token | `cr:PushRepository`, ACK deploy, KMS secret admin. |
+| `ci-acr-push-staging` | Protected staging workflow | Push staging repo, read needed registry metadata | Production deploy, delete registry instance. |
+| `ci-acr-push-prod` | Approved production environment | Push exact production repo or promote approved digest | Manage RAM policies, cluster-admin. |
+| `cd-ack-deploy-prod` | Protected deploy workflow or appropriate CD controller | ACK cluster access + namespace-level RBAC to update Deployment | Edit Nodes/CRDs/cluster roles, read all Kubernetes Secrets. |
+| `ci-oss-artifact` | Dedicated build job | `oss:PutObject` on exact artifact prefix/bucket | `oss:*` across all buckets or delete production data. |
 
-Một STS role có **permission policy trên tài nguyên cloud**, một phiên nếu có **session policy** thì chỉ hẹp hơn. Tách role cho staging và production giúp tránh một workflow bị lợi dụng để vượt qua kiểm soát phát hành. Pipeline không cần quyền `ram:CreateRole`, `ram:AttachPolicyToRole` hoặc `ram:UpdateAssumeRolePolicy`.
+An STS role holds a **permission policy on cloud resources**, and an optional **session policy** can only narrow it. Separating staging and production roles prevents a compromised workflow from bypassing release controls. Pipelines do not need `ram:CreateRole`, `ram:AttachPolicyToRole`, or `ram:UpdateAssumeRolePolicy`.
 
-### 6.3. ACK yêu cầu đồng thời RAM và Kubernetes RBAC
+### 6.3. ACK Requires Both RAM and Kubernetes RBAC
 
-Trong ACK, quyền deploy không chỉ là gán `AliyunCSFullAccess`. Cần phân biệt:
+In ACK, deployment permissions are not just assigning `AliyunCSFullAccess`. You must distinguish:
 
-1. **RAM cloud permissions:** vai trò có thể truy cập ACK API/kubeconfig, truy vấn cluster theo phạm vi được cấp.
-2. **Kubernetes RBAC:** user/role được làm gì trong cluster, namespace nào, với resources/verbs nào.
+1. **RAM cloud permissions:** whether the role can access ACK APIs/kubeconfig and query clusters within its granted scope.
+2. **Kubernetes RBAC:** what the user/role can do inside the cluster, in which namespaces, and on which resources/verbs.
 
-Một deployer thường chỉ cần `get/list/watch/patch/update` **Deployments** trong namespace `orders`, xem Pods/events và có thể cập nhật ConfigMaps tùy quy trình. Không được mặc định cấp `cluster-admin` hoặc quyền đọc mọi Kubernetes Secrets. **ACK console có mô hình quản lý custom ClusterRoles/RBAC theo RAM identities**; nếu thiết kế cần custom RoleBindings, kiểm tra chức năng được cluster/edition hỗ trợ thay vì tự giả định một RoleBinding tiêu chuẩn sẽ map đúng identity từ kubeconfig.
+A deployer typically only needs `get/list/watch/patch/update` on **Deployments** in namespace `orders`, viewing Pods/events, and possibly updating ConfigMaps depending on workflow. Never grant `cluster-admin` or read access to all Kubernetes Secrets by default. **The ACK console manages custom ClusterRoles/RBAC mapped to RAM identities**; if your design needs custom RoleBindings, verify cluster/edition support rather than assuming a standard RoleBinding automatically maps the kubeconfig identity.
 
-**Kubeconfig cũng là credential.** ACK có thể cấp kubeconfig có thời hạn hoặc credential material riêng; chỉ dùng `AssumeRoleWithOIDC` không tự động khiến một kubeconfig tĩnh hiện có trở thành short-lived. Ưu tiên kubeconfig tạm trong pipeline và xác minh kubeconfig được phát hành cho **đúng assumed role**, không lưu trong repository/artifact hay GitHub Actions caches. Khi cần revoke, thực hiện riêng theo [ACK kubeconfig management](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/).
+**Kubeconfig is also a credential.** ACK can issue time-limited kubeconfigs or separate credential material; merely using `AssumeRoleWithOIDC` does not automatically make an existing static kubeconfig short-lived. Prefer temporary kubeconfigs in pipelines and verify the kubeconfig is issued for **the exact assumed role**; never store it in repositories, artifacts, or GitHub Actions caches. When revocation is needed, handle it separately per [ACK kubeconfig management](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/).
 
-## 7. GitHub Actions: xin STS theo job, không lưu AccessKey
+## 7. GitHub Actions: Requesting STS Per Job Without Storing AccessKeys
 
-### 7.1. Điều kiện trước khi chạy workflow
+### 7.1. Prerequisites Before Running the Workflow
 
-Nhóm bảo mật/platform tạo trước:
+The security/platform team creates upfront:
 
-1. OIDC IdP từ `https://token.actions.githubusercontent.com`, đăng ký audience `sts.aliyuncs.com`.
-2. RAM role `orders-acr-push-prod` với trust policy khớp `sub` thực của GitHub `production` environment.
-3. Role policy `GetAuthorizationToken` và push đúng ACR repo.
-4. GitHub environment `production` có required approvals và branch restrictions.
-5. GitHub repository variables `ALIBABA_OIDC_PROVIDER_ARN`, `ALIBABA_ROLE_ARN` và `ACR_INSTANCE_ID` (các ARN/ID có thể là non-secret metadata nhưng vẫn cần hạn chế xem/sửa theo chính sách). Không tạo `ALIBABA_CLOUD_ACCESS_KEY_SECRET` lâu dài.
+1. OIDC IdP for `https://token.actions.githubusercontent.com`, registering audience `sts.aliyuncs.com`.
+2. RAM role `orders-acr-push-prod` with a trust policy matching the actual `sub` of the GitHub `production` environment.
+3. Role policy allowing `GetAuthorizationToken` and pushing to the exact ACR repo.
+4. GitHub `production` environment with required approvals and branch restrictions.
+5. GitHub repository variables `ALIBABA_OIDC_PROVIDER_ARN`, `ALIBABA_ROLE_ARN`, and `ACR_INSTANCE_ID` (ARNs/IDs may be non-secret metadata, but view/edit permissions should still be restricted per policy). Do not create a long-lived `ALIBABA_CLOUD_ACCESS_KEY_SECRET`.
 
-### 7.2. Workflow xác nhận danh tính tạm thời
+### 7.2. Workflow Verifying Temporary Identity
 
-Ví dụ workflow chỉ thực hiện **STS identity check**; không push hoặc deploy thật. Chỉ áp dụng sau khi đã có trust policy và environment protection:
+Example workflow performing only an **STS identity check**—no actual push or deployment. Apply only after trust policies and environment protections are in place:
 
 ```yaml
 name: Verify temporary Alibaba Cloud identity
@@ -280,34 +280,34 @@ jobs:
         run: aliyun sts GetCallerIdentity --region ap-southeast-1
 ```
 
-Phải thay `@v4`/`@v1` bằng **full commit SHA đã được duyệt** ở production và xác minh action version/SDK hỗ trợ Node runtime của GitHub. Ở đây dùng các tag để người học dễ theo dõi tài liệu public. `role-session-name` chỉ nên chứa ký tự mà RAM chấp nhận và có thể giúp ActionTrail tương quan workflow run.
+Replace `@v4`/`@v1` with vetted **full commit SHAs** in production and verify action/SDK compatibility with GitHub's Node runtime. Tags are used here for readability in public documentation. `role-session-name` should only contain characters accepted by RAM and helps ActionTrail correlate workflow runs.
 
-Kết quả `GetCallerIdentity` cho thấy assumed-role ARN/session mà job đang dùng, **không in AccessKey Secret hoặc SecurityToken**. Không cố kiểm thử bằng cách `echo` toàn bộ environment; action có thể export STS credentials vào biến môi trường của những bước sau, vốn có thể bị đọc bởi code trong job. Vì vậy **chỉ đặt bước build/deploy đáng tin cậy sau khi credentials đã được cấp**, kiểm soát dependencies/scripts/third-party actions.
+The `GetCallerIdentity` output displays the assumed-role ARN/session used by the job **without printing AccessKey Secret or SecurityToken**. Never test by running `echo` on the whole environment; actions may export STS credentials into environment variables accessible to subsequent steps in the same job. Therefore, **place only trusted build/deploy steps after credentials are obtained**, and control dependencies, scripts, and third-party actions.
 
-### 7.3. Vì sao `id-token: write` không cần có ở PR job?
+### 7.3. Why Doesn't a PR Job Need `id-token: write`?
 
-Một mẫu chia jobs an toàn:
+A safe job-splitting pattern:
 
-- `test-pr` chạy unit tests, SCA, linter và xây dựng image **không push**, không có `id-token: write` và không được truy cập production environment.
-- `publish-staging` chạy sau merge vào protected branch, có OIDC role chỉ push staging.
-- `publish-prod` hoặc `promote-prod` chạy sau approval environment, nhận production role với scope hẹp và ghi nhận image digest.
+- `test-pr` runs unit tests, SCA, linter, and builds images **without pushing**, has no `id-token: write`, and cannot access the production environment.
+- `publish-staging` runs after merging to a protected branch, with an OIDC role restricted to pushing to staging.
+- `publish-prod` or `promote-prod` runs after environment approval, receives a narrowly scoped production role, and records the image digest.
 
-Ngay cả khi `id-token: write` chỉ cấp JWT từ GitHub, tin cậy role ở phía Alibaba Cloud mới là điểm quyết định; **tránh cho untrusted PR tiếp cận role có side effect**, vì một branch trong repo có thể chạy script không tin cậy nếu workflow thiếu kiểm soát.
+Even though `id-token: write` only requests a JWT from GitHub, role trust on the Alibaba Cloud side is the decisive boundary; **avoid exposing side-effect roles to untrusted PRs**, since a branch in the repo can run untrusted scripts if workflows lack controls.
 
-## 8. Đẩy image ACR bằng token ngắn hạn sau khi assume role
+## 8. Pushing ACR Images with Short-Lived Tokens After Role Assumption
 
-### 8.1. Có hai lớp credentials, không phải một
+### 8.1. Two Credential Layers, Not One
 
-Ngay sau OIDC role assumption, pipeline nhận **STS temporary credentials** để gọi Alibaba Cloud API. Docker Registry protocol lại cần **registry username/password**. Với ACR Enterprise Edition, API `GetAuthorizationToken` cấp thông tin login tạm, có trường `TempUsername` và `AuthorizationToken`; thời hạn hiệu lực bị giới hạn bởi TTL của STS nếu gọi qua STS. Vì vậy một luồng push dùng hai bước:
+Immediately after OIDC role assumption, the pipeline receives **STS temporary credentials** to call Alibaba Cloud APIs. However, the Docker Registry protocol requires a **registry username/password**. With ACR Enterprise Edition, the `GetAuthorizationToken` API issues temporary login credentials containing `TempUsername` and `AuthorizationToken`; their validity is capped by the STS TTL when called via STS. Thus, a push flow takes two steps:
 
-1. OIDC JWT → STS credentials → gọi API `cr:GetAuthorizationToken` với đúng ACR instance.
-2. Lấy registry username/password tạm → `docker login --password-stdin` → `docker push` đúng repository được role cho phép.
+1. OIDC JWT → STS credentials → call `cr:GetAuthorizationToken` API for the specific ACR instance.
+2. Extract temporary registry username/password → `docker login --password-stdin` → `docker push` to the repository permitted by the role.
 
-Không dùng `ALIBABA_CLOUD_ACCESS_KEY_SECRET` (STS secret) làm password của Docker Registry và không nhầm registry password tạm với API key để gọi ACK/KMS. Đặc biệt, `cr:GetAuthorizationToken` là một quyền cho phép tạo thông tin login registry, nhưng **vẫn cần `cr:PushRepository`** để được thực hiện push trên tài nguyên được phép.
+Do not use `ALIBABA_CLOUD_ACCESS_KEY_SECRET` (STS secret) as the Docker Registry password, and do not confuse the temporary registry password with an API key for ACK/KMS. Notably, `cr:GetAuthorizationToken` grants permission to generate registry login credentials, yet **`cr:PushRepository` is still required** to push to the allowed resource.
 
-### 8.2. Ví dụ bước publish trong GitHub Actions
+### 8.2. Example Publish Step in GitHub Actions
 
-Giả sử job publish đã **chạy build/test/scan trước khi nhận cloud credentials**, đã có image local với tag `orders-api:candidate` và bước `aliyun/configure-aliyun-credentials-action` đã assume thành công. Đoạn sau đặt dưới `steps` của **job đã được phê duyệt**; biến `ACR_REGISTRY` là domain chính xác lấy từ ACR console:
+Assume the publish job has **run build/test/scan before receiving cloud credentials**, already holds a local image tagged `orders-api:candidate`, and `aliyun/configure-aliyun-credentials-action` succeeded. Place the following under `steps` in an **approved job**; `ACR_REGISTRY` is the exact domain from the ACR console:
 
 ```yaml
 - name: Publish vetted image to ACR
@@ -321,8 +321,8 @@ Giả sử job publish đã **chạy build/test/scan trước khi nhận cloud c
     set -euo pipefail
     set +x
 
-    # STS credentials đã được action OIDC cung cấp cho CLI.
-    # Cần Alibaba Cloud CLI và jq có sẵn trong runner.
+    # STS credentials have been provided to the CLI by the OIDC action.
+    # Requires Alibaba Cloud CLI and jq available on the runner.
     response="$(aliyun cr GetAuthorizationToken \
       --InstanceId "$ACR_INSTANCE_ID" \
       --region "$CLOUD_REGION")"
@@ -343,69 +343,69 @@ Giả sử job publish đã **chạy build/test/scan trước khi nhận cloud c
     docker logout "$ACR_REGISTRY"
 ```
 
-Đây là **mảnh pipeline minh họa**, chưa phải workflow xây dựng/kiểm thử đầy đủ. Xác minh API name, CLI version, cách truyền `--region` và response schema theo ACR instance/edition đã dùng. Không in biến `response` vì chứa password; runner container/VM cũng phải được bảo vệ khỏi dump hoặc log tracing. Khi dùng self-hosted runner, bảo vệ Docker credentials/cache và xóa workspace sau job; nếu command fail trước `docker logout`, phải có **cleanup/finally step** hoặc `trap` bảo đảm logout/cleanup.
+This is an **illustrative pipeline snippet**, not a complete build/test workflow. Verify the API name, CLI version, `--region` syntax, and response schema for your ACR instance/edition. Never print the `response` variable since it contains a password; runner containers/VMs must also be protected from dumps or log tracing. On self-hosted runners, protect Docker credentials/caches and wipe the workspace after the job; if a command fails before `docker logout`, include a **cleanup/`finally` step** or `trap` to ensure logout/cleanup.
 
-**Không push với tag `latest` mutable** làm định danh phát hành duy nhất. Đẩy image được tag theo commit SHA hoặc release version, ghi lại **OCI digest** của artifact sau push và sử dụng **chính digest** cho manifest staging/production. ACR scan, SBOM, signing và admission gate nên tham chiếu digest; pipeline phải đợi scan completed/approved trước khi đưa digest sang production.
+**Do not push with a mutable `latest` tag** as the sole release identifier. Push images tagged by commit SHA or release version, record the artifact's **OCI digest** after pushing, and use **that exact digest** in staging/production manifests. ACR scanning, SBOMs, signing, and admission gates should reference the digest; the pipeline must wait for scan completion/approval before promoting the digest to production.
 
-### 8.3. Chọn TTL theo độ dài thao tác
+### 8.3. Choosing TTL Based on Operation Duration
 
-Trong ví dụ OIDC action dùng `role-session-expiration: 1800`, tức 30 phút. Nếu build/test kéo dài 25 phút rồi mới assume role, còn đủ thời gian để push; nếu **assume ngay từ đầu** rồi dành 40 phút chạy integration tests, STS có thể hết hạn trước khi gọi ACR.
+The OIDC action example uses `role-session-expiration: 1800` (30 minutes). If build/test takes 25 minutes before assuming the role, plenty of time remains for pushing; if you **assume upfront** and spend 40 minutes running integration tests, STS may expire before calling ACR.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Thực hiện compile/test/scan **trước** bước nhận credentials production.
-- Assume role **gần thời điểm sử dụng**, chọn TTL ngắn nhưng đủ thao tác, không cần đặt 12 giờ chỉ vì job đôi khi chậm.
-- Với job kéo dài vượt TTL, chia thành jobs/stages và xin STS phiên mới tại stage kế tiếp. Nếu cơ chế credential provider có auto-refresh, **kiểm chứng thực tế**, không giả định mọi action hoặc CLI tự refresh.
-- Theo dõi hạn session; lỗi `InvalidSecurityToken.Expired`/`ExpiredToken` cần xem lại thời gian, đồng hồ và refresh, không tự fallback sang static AccessKey.
-- Khi job kết thúc, Docker logout, xóa file cấu hình credentials tạm và hủy runner tạm theo chính sách. STS token có thể vẫn hiệu lực đến thời hạn, vì vậy **không** coi cleanup như một thao tác revoke token ngay lập tức.
+- Run compile/test/scan **before** the step that obtains production credentials.
+- Assume the role **close to usage time**, picking a TTL short enough for the task—no need to set 12 hours just because jobs are occasionally slow.
+- For jobs exceeding the TTL, split into jobs/stages and request a fresh STS session in the next stage. If a credential provider claims auto-refresh, **verify it in practice** rather than assuming every action or CLI refreshes automatically.
+- Monitor session expiration; `InvalidSecurityToken.Expired`/`ExpiredToken` errors warrant checking timing, clock sync, and refresh logic, not falling back to static AccessKeys.
+- At job end, run Docker logout, delete temporary credential config files, and destroy ephemeral runners per policy. STS tokens remain valid until expiration, so **do not** treat cleanup as immediate token revocation.
 
-## 9. Self-hosted runner trên ECS/ACK và các CI provider khác
+## 9. Self-Hosted Runners on ECS/ACK and Other CI Providers
 
-Không phải pipeline nào cũng chạy trên GitHub-hosted runner. Một số tổ chức dùng Jenkins, GitLab CI hoặc GitHub self-hosted runner trên ECS/ACK:
+Not every pipeline runs on GitHub-hosted runners. Some organizations use Jenkins, GitLab CI, or GitHub self-hosted runners on ECS/ACK:
 
-| Runner | Phương thức ưu tiên | Kiểm soát quan trọng |
+| Runner | Preferred Method | Key Controls |
 | --- | --- | --- |
-| **ECS self-hosted runner** | ECS instance RAM role + SDK/CLI credential provider, hoặc AssumeRole tách quyền | Không để nhiều project không tin cậy chia sẻ một instance có role mạnh; bảo vệ metadata endpoint. |
-| **ACK Pod runner** | RAM Roles for Service Accounts (RRSA)/OIDC từ đúng ServiceAccount | Quyền riêng theo namespace/SA, hạn chế hostPath/privileged/pod escape, tránh node role rộng. |
-| **GitHub-hosted runner** | GitHub OIDC → `AssumeRoleWithOIDC` | Bảo vệ repo/branch/environment, kiểm tra `iss/aud/sub` và action supply chain. |
-| **GitLab/Jenkins có OIDC issuer** | Tạo RAM OIDC IdP đúng issuer/audience/subject mà runner cấp | Không copy GitHub issuer/subject; xác minh claims thực và trust policy. |
-| **Runner bên ngoài không hỗ trợ OIDC** | Xem xét federation hoặc credential broker có quản trị; tạm dùng role assumption từ principal ít quyền khi bắt buộc | Không chấp nhận permanent root AccessKey; có roadmap loại bỏ key bootstrap và rotation. |
+| **ECS self-hosted runner** | ECS instance RAM role + SDK/CLI credential provider, or scoped AssumeRole | Do not let multiple untrusted projects share one instance with a privileged role; protect the metadata endpoint. |
+| **ACK Pod runner** | RAM Roles for Service Accounts (RRSA)/OIDC from the exact ServiceAccount | Scope permissions per namespace/SA, restrict hostPath/privileged/pod escape, avoid broad node roles. |
+| **GitHub-hosted runner** | GitHub OIDC → `AssumeRoleWithOIDC` | Protect repo/branch/environment, verify `iss/aud/sub` and action supply chain. |
+| **GitLab/Jenkins with OIDC issuer** | Create RAM OIDC IdP matching issuer/audience/subject issued by the runner | Do not copy GitHub issuer/subject; verify actual claims and trust policies. |
+| **External runner without OIDC** | Consider federation or a governed credential broker; temporarily assume roles from a low-privilege principal when forced | Reject permanent root AccessKeys; maintain a roadmap to eliminate bootstrap keys and enforce rotation. |
 
-### 9.1. ECS instance role không tự giải quyết shared-runner isolation
+### 9.1. ECS Instance Roles Do Not Solve Shared-Runner Isolation
 
-Một ECS instance RAM role cấp credentials tạm thông qua instance metadata. Bất kỳ process nào trên máy có khả năng lấy credentials từ metadata hoặc credential broker đều có thể tranh quyền đó nếu không có isolation bổ sung. Do đó:
+An ECS instance RAM role supplies temporary credentials via instance metadata. Any process on the machine able to reach the metadata endpoint or credential broker can claim those credentials without additional isolation. Therefore:
 
-- Dùng **ephemeral runner theo project/trust level**, không chạy fork PR vô danh cùng runner có production role.
-- Tách OS user/process namespace/container isolation và network egress.
-- Chỉ gắn role **ít quyền**, không để CI runner có `AdministratorAccess`.
-- Hạn chế truy cập instance metadata từ container không cần; kiểm tra SDK behavior khi metadata request thất bại.
-- Không cho job tùy ý gọi RAM `AssumeRole` sang production role nếu không có trust policy/approval chặt.
+- Use **ephemeral runners per project/trust level**; never run anonymous fork PRs on the same runner that holds a production role.
+- Separate OS users/process namespaces/container isolation and restrict network egress.
+- Attach only **least-privilege roles**, never `AdministratorAccess` on CI runners.
+- Restrict instance metadata access from containers that do not need it; test SDK behavior when metadata requests fail.
+- Prevent arbitrary jobs from calling RAM `AssumeRole` into production roles without strict trust policies/approvals.
 
-### 9.2. ACK RRSA cho job chạy trong Pod
+### 9.2. ACK RRSA for Jobs Running in Pods
 
-Với runner chạy trên ACK:
+For runners executing on ACK:
 
-1. Bật/cấu hình OIDC issuer và RRSA theo ACK version được hỗ trợ.
-2. Tạo RAM role có trust cho **ServiceAccount xác định**, không cho toàn namespace/cluster trừ khi có nhu cầu.
-3. Gắn policy chỉ phục vụ bước cần thực hiện (ACR push, OSS artifact hoặc ACK read).
-4. Cho runner dùng SDK/CLI credential provider hỗ trợ OIDC token file; tránh tạo RAM user AccessKey trong Kubernetes Secret.
-5. Hạn chế container privileges, volume mounts, service account token automount và việc scheduler ghép job tin cậy với job không tin cậy.
+1. Enable/configure the OIDC issuer and RRSA per your supported ACK version.
+2. Create a RAM role trusting a **specific ServiceAccount**, not an entire namespace/cluster unless required.
+3. Attach policies solely for the needed steps (ACR push, OSS artifacts, or ACK reads).
+4. Configure the runner to use an SDK/CLI credential provider supporting OIDC token files; avoid storing RAM user AccessKeys in Kubernetes Secrets.
+5. Restrict container privileges, volume mounts, service account token automounting, and co-scheduling trusted jobs with untrusted jobs.
 
-**Pod ServiceAccount token** và **Alibaba Cloud STS** là hai loại token khác nhau; RRSA trao đổi token OIDC của workload để có STS credentials. Một identity đã được pod dùng thành công không đồng nghĩa có quyền gọi API mỗi sản phẩm: RAM policies vẫn quyết định.
+A **Pod ServiceAccount token** and **Alibaba Cloud STS** are two different tokens; RRSA exchanges the workload's OIDC token for STS credentials. Successfully obtaining an identity inside a Pod does not guarantee permission to call every product API: RAM policies still govern authorization.
 
-### 9.3. So sánh OIDC và AssumeRole chaining
+### 9.3. Comparing OIDC and AssumeRole Chaining
 
-Trong hệ có runner ECS role, SDK có thể lấy STS từ ECS rồi thực hiện `AssumeRole` sang role công việc hẹp. Điều này hữu ích cho **cross-account**, tách môi trường và audit theo session. Tuy nhiên mỗi lần role chaining cần trust hai phía, TTL phù hợp và policy ít quyền; chuỗi quá dài làm debug khó và có thể gây giảm thời hạn phiên.
+In setups with ECS-role runners, the SDK can obtain STS from ECS and then call `AssumeRole` into a narrow task role. This helps with **cross-account**, environment isolation, and session auditing. However, every role chain requires mutual trust, appropriate TTLs, and least-privilege policies; overly long chains complicate debugging and may cap session lifetimes.
 
-**OIDC federation** trực tiếp từ CI job thường là lựa chọn tốt hơn nếu nhà cung cấp CI cho phép, vì **không cần một RAM user AccessKey làm bootstrap**.
+Direct **OIDC federation** from CI jobs is usually preferable when the CI provider supports it, because **no RAM user AccessKey is needed for bootstrapping**.
 
-## 10. Phân quyền cho CI và GitOps CD là hai bài toán khác nhau
+## 10. Permissions for CI and GitOps CD Are Two Different Problems
 
-**CI (build & publish)** tạo và kiểm tra artifact. **CD/GitOps** khiến cluster thực thi version đã được phê duyệt. Với **ACK One GitOps**, Argo CD được quản lý sẽ theo dõi khai báo Git repository và reconcile trạng thái mong muốn tới cluster.
+**CI (build & publish)** builds and verifies artifacts. **CD/GitOps** makes the cluster run the approved version. With **ACK One GitOps**, managed Argo CD watches a declarative Git repository and reconciles desired state onto the cluster.
 
 ```mermaid
 flowchart TD
-    C["Developer PR"] --> T["CI tests + SCA + image scan<br/>không có production credentials"]
+    C["Developer PR"] --> T["CI tests + SCA + image scan<br/>no production credentials"]
     T --> B["Build image + SBOM"]
     B --> P["Trusted publish job<br/>OIDC → STS ACR push role"]
     P --> A["ACR image@sha256:digest<br/>scan/sign policy"]
@@ -416,19 +416,19 @@ flowchart TD
     K --> V["Verify image digest, health and SLO"]
 ```
 
-### 10.1. GitOps theo pull model
+### 10.1. Pull-Model GitOps
 
-Mô hình khuyến nghị khi dùng ACK One GitOps:
+Recommended model when using ACK One GitOps:
 
-1. CI dùng **STS role chỉ push ACR**, không cần kubeconfig production.
-2. Pipeline ghi nhận image digest, tạo PR thay đổi manifest/Helm/Kustomize version trong **deployment Git repository**.
-3. Người được phép review phê duyệt PR và protected branch; policy admission/scan/signing kiểm tra artifact.
-4. **Argo CD/ACK One GitOps** sử dụng **danh tính riêng** để reconcile vào namespace/cluster, không dùng lại STS token của job CI vốn đã hết hạn.
-5. Nếu rollout lỗi, rollback bằng commit/GitOps state được quản lý và chọn digest đã được bảo mật chấp nhận; theo dõi SLO.
+1. CI uses an **STS role that only pushes to ACR**, needing no production kubeconfig.
+2. The pipeline records the image digest and opens a PR updating the manifest/Helm/Kustomize version in the **deployment Git repository**.
+3. Authorized reviewers approve the PR and protected branch; admission/scan/signing policies verify the artifact.
+4. **Argo CD/ACK One GitOps** uses its **own identity** to reconcile into the namespace/cluster, never reusing the CI job's already-expired STS token.
+5. If rollout fails, roll back via managed Git/GitOps state selecting a security-approved digest; monitor SLOs.
 
-Điểm mạnh: **developer chỉ cần quyền Git**, không nhất thiết có quyền truy cập Kubernetes API. Tuy nhiên Git deployment repo và Argo CD token là bề mặt bảo mật nhạy cảm: phải bảo vệ branch rules, project permissions, repository credentials, admission policies và quyền của GitOps controller.
+Key advantage: **developers only need Git permissions**, not Kubernetes API access. However, the Git deployment repo and Argo CD tokens are sensitive security surfaces: protect branch rules, project permissions, repository credentials, admission policies, and GitOps controller permissions.
 
-Mẫu manifest trong deployment repo:
+Sample manifest in the deployment repo:
 
 ```yaml
 apiVersion: apps/v1
@@ -453,31 +453,31 @@ spec:
             - containerPort: 8080
 ```
 
-`my-registry.example.invalid` và `<approved-digest>` là placeholder; chỉ dùng digest thật từ artifact đã scan và được phê duyệt. GitOps repo không được chứa STS credentials, ACR registry password, kubeconfig, API token, OSS keys hoặc Kubernetes Secret plaintext. Dùng External Secrets/Secrets Manager/secret references phù hợp nếu ứng dụng cần secrets tại runtime.
+`my-registry.example.invalid` and `<approved-digest>` are placeholders; use only real digests from scanned and approved artifacts. The GitOps repo must never contain STS credentials, ACR registry passwords, kubeconfigs, API tokens, OSS keys, or plaintext Kubernetes Secrets. Use External Secrets/Secrets Manager/approved secret references if the application needs secrets at runtime.
 
-### 10.2. Pipeline trực tiếp `kubectl apply` (push model)
+### 10.2. Direct `kubectl apply` Pipeline (Push Model)
 
-Một hệ thống chưa dùng GitOps có thể cho **deploy job** quyền tạm để lấy kubeconfig theo quy trình ACK, rồi chạy `kubectl apply`. Khi đó:
+A system not yet using GitOps can grant a **deploy job** temporary permission to obtain a kubeconfig per ACK procedures and run `kubectl apply`. In that case:
 
-- Role `cd-ack-deploy-prod` **khác** role `ci-acr-push-prod`.
-- Identity có RAM quyền xem/lấy access tới **đúng cluster**, đồng thời có **RBAC namespace-scoped**.
-- Ưu tiên kubeconfig tạm; lưu trong workspace kín, không in hoặc upload artifact, xóa khi kết thúc.
-- Kiểm tra `kubectl auth can-i patch deployments -n orders` và lệnh thực tế với identity đã assume. Cẩn thận: `kubectl` có thể đang dùng một **kubeconfig khác** với assumed role trên CLI, nên kiểm tra identity/credential thực của kubeconfig.
-- Áp dụng dry-run/policy-as-code, review manifests, canary/rollout status và audit.
+- The `cd-ack-deploy-prod` role is **distinct** from `ci-acr-push-prod`.
+- The identity holds RAM permissions to view/access **only the target cluster**, paired with **namespace-scoped RBAC**.
+- Prefer temporary kubeconfigs; store in a private workspace, never print or upload as artifacts, and delete upon completion.
+- Check `kubectl auth can-i patch deployments -n orders` and actual commands under the assumed identity. Watch out: `kubectl` might be using a **different kubeconfig** from the CLI's assumed role, so verify the kubeconfig's actual identity/credentials.
+- Apply dry-run/policy-as-code, manifest reviews, canary/rollout status checks, and auditing.
 
-Đây là một lựa chọn vận hành, nhưng nếu tổ chức chọn **GitOps là source of truth**, tránh cho pipeline trực tiếp `kubectl apply` rồi để Argo CD lập tức ghi đè; các thay đổi production nên đi qua Git khi không có break-glass process.
+This is a valid operational option, but if the organization designates **GitOps as the source of truth**, avoid letting pipelines run `kubectl apply` directly only for Argo CD to immediately overwrite it; production changes should flow through Git outside break-glass procedures.
 
-### 10.3. Cross-account deployment
+### 10.3. Cross-Account Deployment
 
-Nếu CI chạy ở account A, ACR/ACK production ở account B, dùng **RAM role thuộc account B** với trust policy chặt cho IdP hoặc principal phù hợp. Role permissions gắn tài nguyên account B, người quản trị account B giữ quyền phê duyệt; không chia sẻ permanent AccessKey của account B cho team build.
+If CI runs in account A while production ACR/ACK reside in account B, use a **RAM role owned by account B** with a strict trust policy for the appropriate IdP or principal. Role permissions bind to account B resources, and account B administrators retain approval authority; never share account B permanent AccessKeys with the build team.
 
-**Một OIDC issuer không tự giải quyết cross-account:** phải thiết lập provider/trust role trong account đích theo mô hình federated access được hỗ trợ, kiểm tra audience và issuer, resource policy bổ sung của OSS/ACR nếu cần. Hạn chế role chaining/TTL và ghi session name rõ nguồn workflow.
+**A single OIDC issuer does not automatically solve cross-account access:** you must configure providers/trust roles in the target account following supported federated access models, verify audience and issuer, and check supplemental OSS/ACR resource policies if needed. Limit role chaining/TTL and use clear session names indicating the workflow source.
 
-## 11. Thiết kế vòng đời và cách sử dụng STS credentials
+## 11. Designing STS Credential Lifecycle and Usage
 
-### 11.1. Những gì thực sự có trong một phiên STS
+### 11.1. What Is Actually Inside an STS Session
 
-Kết quả `AssumeRoleWithOIDC` có thể chứa:
+An `AssumeRoleWithOIDC` response may look like:
 
 ```json
 {
@@ -493,9 +493,9 @@ Kết quả `AssumeRoleWithOIDC` có thể chứa:
 }
 ```
 
-Đây là JSON **mô phỏng để học**, không phải response đầy đủ hay credential thật. SDK/CLI phải sử dụng **cả ba**: ID, secret, security token. Chỉ export `ALIBABA_CLOUD_ACCESS_KEY_ID` và `ALIBABA_CLOUD_ACCESS_KEY_SECRET` mà thiếu `ALIBABA_CLOUD_SECURITY_TOKEN` khiến STS authentication thất bại.
+This is **simulated JSON for learning**, not a complete response or real credentials. The SDK/CLI must use **all three**: ID, secret, and security token. Exporting only `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET` without `ALIBABA_CLOUD_SECURITY_TOKEN` causes STS authentication to fail.
 
-Alibaba Cloud CLI nhận các biến môi trường:
+Alibaba Cloud CLI recognizes these environment variables:
 
 ```text
 ALIBABA_CLOUD_ACCESS_KEY_ID
@@ -503,196 +503,196 @@ ALIBABA_CLOUD_ACCESS_KEY_SECRET
 ALIBABA_CLOUD_SECURITY_TOKEN
 ```
 
-Không in giá trị ba biến này. Với CLI v3, hỗ trợ `StsToken` và cấu hình theo default credential chain tùy mode; tính năng auto-refresh **không áp dụng cho mọi mode**. Nếu token hết hạn giữa job, yêu cầu **phiên mới**; không lưu trữ lâu dài bộ STS đã hết hạn để “dùng lại” ở job khác.
+Never print the values of these three variables. CLI v3 supports `StsToken` and default credential chain configuration depending on mode; auto-refresh **does not apply to all modes**. If a token expires mid-job, request a **new session**; do not persist expired STS bundles for "reuse" in another job.
 
-### 11.2. Quy tắc an toàn trong runner
+### 11.2. Runner Safety Rules
 
-- Giữ token trong memory/environment của **job cần thiết**, không xuất sang outputs/artifacts có thể đọc bởi jobs khác.
-- Không bật `set -x` hoặc debug trace shell trong step đang giữ credentials; mask cả các biến token không mặc định được runner masking.
-- Không commit `~/.aliyun/config.json`, kubeconfig, `~/.docker/config.json` hoặc GitHub OIDC JWT. Dùng secret masking không thay thế việc **không in**.
-- Bảo vệ build logs, process list, dump files, artifacts, CI cache, workspace và self-hosted runner filesystem.
-- Pin actions/containers theo digest/SHA, hạn chế quyền sửa workflow và deployment repo, dùng ephemeral runners cho job nhạy cảm.
-- Kiểm soát dependency supply chain: build scripts, Dockerfile và third-party Actions có thể đọc secrets được cấp sau đó trong cùng job.
-- Xóa credentials local sau job và theo dõi expiry; cleanup không lập tức hủy STS còn hợp lệ.
+- Keep tokens in memory/environment of the **exact job that needs them**; never expose them to outputs/artifacts readable by other jobs.
+- Never enable `set -x` or shell debug tracing in steps holding credentials; mask token variables not masked automatically by the runner.
+- Never commit `~/.aliyun/config.json`, kubeconfig, `~/.docker/config.json`, or GitHub OIDC JWTs. Secret masking does not replace **not printing them**.
+- Protect build logs, process lists, dump files, artifacts, CI caches, workspaces, and self-hosted runner filesystems.
+- Pin actions/containers by digest/SHA, restrict edit rights to workflows and deployment repos, and use ephemeral runners for sensitive jobs.
+- Control the dependency supply chain: build scripts, Dockerfiles, and third-party Actions can read secrets issued earlier in the same job.
+- Delete local credentials after the job and track expiration; cleanup does not immediately revoke still-valid STS tokens.
 
-### 11.3. Sự cố token bị lộ
+### 11.3. Token Exposure Incident Response
 
-Nếu STS bị lộ, cần **chặn khả năng sử dụng ngay** theo mức nghiêm trọng: thu hồi/thu hẹp permission của RAM role, sửa trust conditions hoặc vô hiệu role theo quy trình IR; sau đó tạo role mới/khôi phục chính sách với approvals thích hợp. Việc chỉ cấp token mới **không hủy token cũ**. Theo FAQ của RAM, xóa role hoặc gỡ quyền của role có thể làm các session chưa hết hạn mất quyền; tác động này có thể ảnh hưởng cả những pipeline hợp lệ đang chạy.
+If an STS token leaks, **block usage immediately** commensurate with severity: revoke/narrow the RAM role's permissions, modify trust conditions, or disable the role per IR procedures; afterward, recreate the role/restore policies with proper approvals. Simply issuing a new token **does not revoke old tokens**. Per RAM FAQ, deleting a role or removing its permissions causes unexpired sessions to lose access; this impact may also affect legitimate running pipelines.
 
-Đồng thời, rà soát ActionTrail/ACR/ACK events, xác định image/repository/cluster bị ảnh hưởng, audit các image digests vừa push và rotate **các token registry/kubeconfig riêng** khi có nguy cơ bị lộ. Không suy đoán rằng chỉ vì STS TTL là 30 phút thì không cần điều tra việc đã thực hiện trong khoảng 30 phút đó.
+At the same time, review ActionTrail/ACR/ACK events, identify affected images/repositories/clusters, audit recently pushed image digests, and rotate **separate registry/kubeconfig tokens** if exposed. Never assume that just because STS TTL is 30 minutes you do not need to investigate actions taken during those 30 minutes.
 
-## 12. Quan sát, audit và phân định trách nhiệm
+## 12. Observability, Auditing, and Accountability
 
-### 12.1. Role session name giúp truy tìm nguồn phát hành
+### 12.1. Role Session Name Helps Trace Release Origins
 
-Đặt `RoleSessionName` theo CI provider và pipeline run, ví dụ `ci-prod-583102`; chỉ sử dụng ký tự RAM chấp nhận (chữ, số, dấu chấm, `@`, `-`, `_`) và giới hạn độ dài theo API. Có thể liên kết `AssumedRoleUser.Arn` với **ActionTrail** và GitHub Actions run ID để điều tra hành động cụ thể.
+Set `RoleSessionName` based on the CI provider and pipeline run, e.g., `ci-prod-583102`; use only RAM-accepted characters (letters, digits, `.`, `@`, `-`, `_`, `` ` ``) within API length limits. `AssumedRoleUser.Arn` can be correlated with **ActionTrail** and GitHub Actions run IDs to investigate specific actions.
 
-| Dữ liệu | Nguồn | Câu hỏi |
+| Data | Source | Question |
 | --- | --- | --- |
-| STS `AssumeRoleWithOIDC` succeeded/failed | RAM/STS API events qua ActionTrail theo phạm vi hỗ trợ | Ai cố assume role lúc nào? |
-| `GetCallerIdentity` | CLI output không nhạy cảm | Job đang dùng role/account nào? |
-| ACR token issue/push/digest | ACR logs/events và API audit | Ai đã đẩy digest nào vào repo? |
-| ACK kubeconfig access và RBAC failures | ACK audit/control-plane và API events | Role nào thay Deployment/ConfigMap nào? |
-| Git branch/environment approval | GitHub Actions/repository audit | Ai phê duyệt production release? |
-| GitOps reconciliation | ACK One GitOps/Argo CD logs/events | Desired commit nào được sync đến cluster? |
-| Pod imageID và SLO metrics | ACK/ARMS/Prometheus/SLS | Cluster thực sự chạy digest nào, có hồi quy không? |
+| STS `AssumeRoleWithOIDC` succeeded/failed | RAM/STS API events via ActionTrail per supported scope | Who tried to assume the role and when? |
+| `GetCallerIdentity` | Non-sensitive CLI output | Which role/account is the job using? |
+| ACR token issue/push/digest | ACR logs/events and API audit | Who pushed which digest into the repo? |
+| ACK kubeconfig access and RBAC failures | ACK audit/control-plane and API events | Which role modified which Deployment/ConfigMap? |
+| Git branch/environment approval | GitHub Actions/repository audit | Who approved the production release? |
+| GitOps reconciliation | ACK One GitOps/Argo CD logs/events | Which desired commit was synced to the cluster? |
+| Pod imageID and SLO metrics | ACK/ARMS/Prometheus/SLS | Which digest is the cluster actually running, and is there a regression? |
 
-Từng nguồn có retention/độ phủ khác nhau; không mặc định mọi KMS/ACR/STS/ACK event đều xuất hiện trong cùng log. Bật trails, bảo vệ SLS/OSS audit logs, đồng bộ UTC và dùng request IDs/sessions làm khóa điều tra. Tránh log cả OIDC JWT, STS response hoặc Docker registry AuthorizationToken.
+Each source has different retention/coverage; do not assume all KMS/ACR/STS/ACK events appear in the same log. Enable trails, protect SLS/OSS audit logs, synchronize UTC timestamps, and use request IDs/sessions as correlation keys. Avoid logging full OIDC JWTs, STS responses, or Docker registry AuthorizationTokens.
 
-### 12.2. Các chỉ số/cảnh báo nên có
+### 12.2. Recommended Metrics and Alerts
 
-- Số lần OIDC assume thất bại theo repo/environment/error category; phát hiện token từ chủ thể không tin cậy.
-- `AccessDenied`/`Unauthorized` tăng trên ACR/ACK sau thay đổi policy.
-- Tỷ lệ pipeline thất bại vì **STS expiration** hoặc không kịp cấp registry token.
-- Số production deployments dùng role không đúng hoặc thiếu environment approvals.
-- Số image digest chưa scan/sign được promote, số image tag mutable dùng trong manifest.
-- Số session/credential sử dụng ngoài khung giờ pipeline và các thay đổi policy/trust bất thường.
-- Tỷ lệ rollout lỗi, Pod imageID khác digest được duyệt, p95/p99/error rate tăng sau release.
+- Failed OIDC assumptions by repo/environment/error category; detects tokens from untrusted subjects.
+- Spikes in `AccessDenied`/`Unauthorized` on ACR/ACK following policy changes.
+- Pipeline failure rate due to **STS expiration** or inability to issue registry tokens in time.
+- Count of production deployments using incorrect roles or missing environment approvals.
+- Count of unscanned/unsigned image digests promoted, or mutable image tags used in manifests.
+- Sessions/credentials used outside pipeline windows and abnormal policy/trust changes.
+- Rollout failure rate, Pod imageIDs differing from approved digests, and post-release p95/p99/error rate spikes.
 
-**Đừng** dùng session token, JWT, full commit ID hoặc request ID làm metric label cardinality cao; để thông tin tra cứu chi tiết trong logs/audit có kiểm soát, dùng các nhãn thấp cardinality như `environment`, `service`, `error_type`.
+**Do not** use session tokens, JWTs, full commit IDs, or request IDs as high-cardinality metric labels; keep detailed lookup fields in access-controlled logs/audits and use low-cardinality labels like `environment`, `service`, `error_type`.
 
-## 13. Troubleshooting: role assumption, ACR và ACK
+## 13. Troubleshooting: Role Assumption, ACR, and ACK
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `AssumeRoleWithOIDC` thất bại: issuer không hợp lệ | `oidc:iss` khác token issuer/IdP URL | GitHub issuer chính xác, RAM IdP URL và certificate/fingerprint. |
-| Audience không khớp | Action dùng `sts.aliyuncs.com` nhưng IdP/trust dùng `github-actions` hoặc ngược lại | Cùng một audience tại action input, IdP client IDs và `oidc:aud`. |
-| Subject không khớp | Nhầm branch với environment, repo mới dùng immutable owner/repo IDs | Kiểm tra định dạng `sub` thực và `oidc:sub` chính xác; protected environment. |
-| Job không xin được OIDC JWT | Thiếu `id-token: write`, trigger/untrusted context hoặc job permissions sai | GitHub Actions job permissions, event, environment settings, Action logs đã che token. |
-| `AccessDenied` khi gọi ACR | Role đã assume nhưng thiếu `cr:GetAuthorizationToken` hoặc `cr:PushRepository` | `GetCallerIdentity`, role policies, target repo ARN, resource constraints. |
-| `docker login` 401 | Dùng STS AccessKey thay registry token, URL sai hoặc token hết hạn | GetAuthorizationToken result metadata, registry domain, time/region, không log password. |
-| `docker push` denied/403 | Đã login nhưng role không có quyền push repo hoặc repo/namespace sai | Policy PushRepository, repo tồn tại, ACR edition/region. |
-| STS `InvalidSecurityToken.Expired` | Assume role quá sớm, stage kéo dài | Kiểm tra Expiration, đồng hồ, TTL role; xin token mới gần bước dùng. |
-| `kubectl` 403 nhưng Alibaba CLI gọi ACK được | Chỉ có RAM cloud permissions, thiếu Kubernetes RBAC | ACK Authorizations, namespace role, kubeconfig identity. |
-| `kubectl` dùng nhầm quyền admin | Runner giữ kubeconfig tĩnh cũ hoặc `KUBECONFIG` trỏ sai file | Xác minh kubeconfig context/user, bỏ credential admin, cấp tạm đúng role. |
-| GitOps revert thay đổi thủ công | Direct `kubectl apply` mâu thuẫn Git desired state | Đưa thay đổi qua deployment Git repo; kiểm tra Argo CD sync. |
-| STS token rò rỉ ở logs | Debug mode/`set -x` hoặc in toàn bộ env | Ngừng pipeline, khóa quyền role theo IR, bảo vệ logs và điều tra. |
-| `InvalidIdentityToken` do thời gian | JWT hết hạn, runner clock sai, pipeline delay dài | Xin JWT mới và assume ngay, đồng bộ thời gian runner, kiểm tra issuance/expiration. |
+| `AssumeRoleWithOIDC` fails: invalid issuer | `oidc:iss` differs from token issuer/IdP URL | Exact GitHub issuer, RAM IdP URL, and certificate/fingerprint. |
+| Audience mismatch | Action uses `sts.aliyuncs.com` while IdP/trust uses `github-actions` or vice versa | Align audience across action input, IdP client IDs, and `oidc:aud`. |
+| Subject mismatch | Confusing branch with environment, or new repo using immutable owner/repo IDs | Inspect actual `sub` format and exact `oidc:sub`; check protected environment. |
+| Job cannot request OIDC JWT | Missing `id-token: write`, wrong trigger/untrusted context, or wrong job permissions | GitHub Actions job permissions, event, environment settings, token-masked Action logs. |
+| `AccessDenied` calling ACR | Role assumed, but missing `cr:GetAuthorizationToken` or `cr:PushRepository` | `GetCallerIdentity`, role policies, target repo ARN, resource constraints. |
+| `docker login` 401 | Using STS AccessKey instead of registry token, wrong URL, or expired token | GetAuthorizationToken metadata, registry domain, time/region; never log passwords. |
+| `docker push` denied/403 | Logged in, but role lacks push permission on repo or wrong repo/namespace | PushRepository policy, repo existence, ACR edition/region. |
+| STS `InvalidSecurityToken.Expired` | Assumed role too early, long-running stage | Check Expiration, clock, role TTL; request a fresh token closer to usage. |
+| `kubectl` 403 while Alibaba CLI calls ACK fine | Has RAM cloud permissions, lacks Kubernetes RBAC | ACK Authorizations, namespace role, kubeconfig identity. |
+| `kubectl` uses unintended admin rights | Runner kept an old static kubeconfig or `KUBECONFIG` points to wrong file | Verify kubeconfig context/user, remove admin credentials, issue scoped temporary kubeconfig. |
+| GitOps reverts manual change | Direct `kubectl apply` conflicts with Git desired state | Apply changes via deployment Git repo; check Argo CD sync. |
+| STS token leaked in logs | Debug mode/`set -x` or printing entire env | Stop pipeline, lock role permissions per IR, secure logs, investigate. |
+| `InvalidIdentityToken` due to time | Expired JWT, runner clock skew, long pipeline delay | Request fresh JWT and assume immediately, sync runner time, check issuance/expiration. |
 
-### Quy trình chẩn đoán nhanh
+### Quick Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Pipeline denied/failed"] --> B{"Có nhận được OIDC JWT?"}
-    B -->|Không| C["id-token permission, CI event,<br/>environment policy"]
-    B -->|Có| D{"STS assume role thành công?"}
-    D -->|Không| E["OIDC IdP: iss/aud/sub,<br/>trust role, immutable subject"]
-    D -->|Có| F{"GetCallerIdentity đúng role?"}
-    F -->|Không| G["Wrong role ARN, stale CLI profile<br/>or leaked/static credentials"]
-    F -->|Có| H{"ACR hay ACK action bị từ chối?"}
+    A["Pipeline denied/failed"] --> B{"Received OIDC JWT?"}
+    B -->|No| C["id-token permission, CI event,<br/>environment policy"]
+    B -->|Yes| D{"STS assume role succeeded?"}
+    D -->|No| E["OIDC IdP: iss/aud/sub,<br/>trust role, immutable subject"]
+    D -->|Yes| F{"GetCallerIdentity shows right role?"}
+    F -->|No| G["Wrong role ARN, stale CLI profile<br/>or leaked/static credentials"]
+    F -->|Yes| H{"ACR or ACK action denied?"}
     H -->|ACR| I["GetAuthorizationToken, resource ARN,<br/>registry login, PushRepository"]
     H -->|ACK| J["RAM access + Kubernetes RBAC,<br/>kubeconfig identity/expiry"]
 ```
 
-**Không sửa bằng cách tạm cấp `AdministratorAccess` cho pipeline** rồi quên thu hồi. Hãy xác định chính xác API/verb/resource thiếu, điều chỉnh policy và thêm negative tests xác minh những thao tác không được phép vẫn bị từ chối.
+**Never fix issues by temporarily granting `AdministratorAccess` to the pipeline** and forgetting to revoke it. Identify the exact missing API/verb/resource, adjust the policy, and add negative tests confirming unauthorized actions remain denied.
 
-## 14. Case study: một đợt triển khai bị chặn
+## 14. Case Study: A Blocked Deployment
 
-**Bối cảnh:** repository `example-org/orders-api` được tạo trong tháng 11/2026. RAM trust policy dùng `oidc:sub = repo:example-org/orders-api:environment:production` và CI job có `environment: production`. Khi job gọi `aliyun/configure-aliyun-credentials-action`, STS từ chối.
+**Context:** Repository `example-org/orders-api` was created in November 2026. The RAM trust policy uses `oidc:sub = repo:example-org/orders-api:environment:production` and the CI job specifies `environment: production`. When the job invokes `aliyun/configure-aliyun-credentials-action`, STS rejects it.
 
-**Dữ liệu:** issuer `https://token.actions.githubusercontent.com` và audience `sts.aliyuncs.com` đều đúng. Repo mới dùng **immutable subject** có `owner ID/repo ID`, khác chuỗi cũ. Đây là thay đổi định dạng GitHub OIDC, không phải lỗi KMS, ACR hay STS outage.
+**Evidence:** Issuer `https://token.actions.githubusercontent.com` and audience `sts.aliyuncs.com` are both correct. The new repo uses an **immutable subject** containing `owner ID/repo ID`, differing from the legacy string. This is a GitHub OIDC format change, not a KMS, ACR, or STS outage.
 
-**Khắc phục:** kiểm chứng `sub` thật trong môi trường được bảo vệ (không in JWT), cập nhật `oidc:sub` bằng chuỗi có IDs, giữ `StringEquals` chính xác và GitHub environment protection. Chạy lại job `GetCallerIdentity`, sau đó negative test từ một repo/branch không được phép; xác nhận STS **từ chối**.
+**Resolution:** Verify the real `sub` in a protected environment (without printing raw JWTs), update `oidc:sub` with the ID-bearing string, keep exact `StringEquals` and GitHub environment protection. Re-run `GetCallerIdentity`, then run a negative test from an unauthorized repo/branch; confirm STS **denies** it.
 
-**Tình huống tiếp:** STS assume thành công và ACR `GetAuthorizationToken` thành công, nhưng `docker push` bị `denied`. Kiểm tra role permission policy thấy chưa có `cr:PushRepository` trên ARN repo đích. Thêm **đúng action và resource**, không gắn `AliyunContainerRegistryFullAccess`. Cuối cùng ghi image digest, scan, chuyển qua GitOps PR và verify production Pod imageID.
+**Follow-up situation:** STS assumption and ACR `GetAuthorizationToken` both succeed, yet `docker push` fails with `denied`. Inspecting the role permission policy shows `cr:PushRepository` is missing on the target repo ARN. Add **the exact action and resource**, without attaching `AliyunContainerRegistryFullAccess`. Finally, record the image digest, scan, promote via GitOps PR, and verify production Pod imageIDs.
 
-**Bài học:** OIDC có nhiều tầng—token issuance, trust, role permissions, registry login và GitOps/RBAC. Một tầng hoạt động không chứng minh các tầng còn lại đã đúng.
+**Takeaway:** OIDC spans multiple layers—token issuance, trust, role permissions, registry login, and GitOps/RBAC. One layer working does not prove the remaining layers are configured properly.
 
-## 15. Bài thực hành có kiểm chứng
+## 15. Verified Hands-On Labs
 
-Chỉ thực hành trên **Alibaba Cloud account/ACR/ACK test** được cấp quyền, repository CI test và image giả. Không triển khai lên production nếu chưa có approval của tổ chức. Nếu bật ACK One GitOps hoặc ACR Enterprise Edition cho lab, kiểm tra phí tài nguyên trước và dọn khi hoàn tất.
+Practice only on an authorized **test Alibaba Cloud account/ACR/ACK**, test CI repository, and dummy images. Never deploy to production without organizational approval. If enabling ACK One GitOps or ACR Enterprise Edition for the lab, check resource pricing beforehand and clean up when done.
 
-### Bài A — Trust policy OIDC an toàn
+### Lab A — Secure OIDC Trust Policy
 
-1. Tạo GitHub repository test và một **environment `staging`** có quy tắc bảo vệ phù hợp.
-2. Tạo OIDC IdP trong Alibaba RAM với GitHub issuer và audience `sts.aliyuncs.com`.
-3. Tạo RAM role chỉ dành cho lab, khai báo `oidc:iss`, `oidc:aud` và `oidc:sub` chính xác; xác minh repo của mình dùng subject cũ hay mới có immutable IDs.
-4. Chạy workflow với `aliyun/configure-aliyun-credentials-action@v1` và `GetCallerIdentity`, ghi **role ARN/session name**, không lưu token.
-5. Chạy negative test từ repo khác, branch/PR không hợp lệ hoặc environment khác; chứng minh không nhận STS production role.
-6. Nếu có GitHub environment approvals, chứng minh job không thể lấy role trước khi approval có hiệu lực.
+1. Create a test GitHub repository and a **`staging` environment** with appropriate protection rules.
+2. Create an OIDC IdP in Alibaba RAM with the GitHub issuer and audience `sts.aliyuncs.com`.
+3. Create a lab-only RAM role declaring exact `oidc:iss`, `oidc:aud`, and `oidc:sub`; verify whether your repo uses the legacy subject or the new immutable-ID format.
+4. Run a workflow with `aliyun/configure-aliyun-credentials-action@v1` and `GetCallerIdentity`, logging **role ARN/session name** without saving tokens.
+5. Run negative tests from another repo, invalid branch/PR, or different environment; prove it cannot obtain the production STS role.
+6. If GitHub environment approvals are configured, prove the job cannot obtain the role before approval takes effect.
 
-### Bài B — ACR push với quyền tối thiểu
+### Lab B — Least-Privilege ACR Push
 
-1. Tạo một ACR repository test và một image demo không chứa secrets.
-2. Gắn role policy chỉ có `cr:GetAuthorizationToken` và `cr:PushRepository` đúng repo ARN theo edition.
-3. Trong job protected, sau khi build/test, assume role 30 phút, gọi `GetAuthorizationToken` và `docker login --password-stdin` để push image theo commit SHA.
-4. Xác minh repo đích xuất hiện digest; thử push một repository **không được phép**, xác nhận `denied`.
-5. Thử khi STS hết hạn trên test (không cố kéo dài job production); giải thích vì sao cần xin token mới thay vì lưu static key.
-6. Xóa artifact demo và registry credentials local, kiểm tra policy/chi phí liên quan.
+1. Create a test ACR repository and a secret-free demo image.
+2. Attach a role policy with only `cr:GetAuthorizationToken` and `cr:PushRepository` on the exact repo ARN per edition.
+3. In a protected job, after build/test, assume the role for 30 minutes, call `GetAuthorizationToken`, and run `docker login --password-stdin` to push the image tagged by commit SHA.
+4. Verify the digest appears in the target repo; attempt to push to an **unauthorized repository** and confirm `denied`.
+5. Test STS expiration in a test setup (without artificially stretching production jobs); explain why requesting a fresh token beats storing static keys.
+6. Delete demo artifacts and local registry credentials; review related policies/costs.
 
-### Bài C — Phân tách CI và GitOps
+### Lab C — Separating CI and GitOps
 
-1. Tạo deployment repo có `orders-api` Deployment dùng digest được duyệt.
-2. Cho CI job **chỉ có quyền ACR push**, không có kubeconfig/ACK cluster-admin.
-3. Mở PR thay `image@sha256` trong deployment repo; thêm review và required checks.
-4. Với ACK One GitOps/Argo CD trên môi trường test đã cấu hình, sync manifest và xem Pod imageID.
-5. Thử thay đổi trực tiếp `kubectl` ngoài Git nếu được phép trên test và quan sát reconciliation/drift; giải thích vì sao push-based deploy có thể xung đột GitOps.
-6. Vẽ trust boundaries giữa Git hosting, CI OIDC role, ACR repo, GitOps controller và Kubernetes namespace RBAC.
+1. Create a deployment repo containing an `orders-api` Deployment using an approved digest.
+2. Grant the CI job **only ACR push permissions**, without kubeconfig/ACK cluster-admin.
+3. Open a PR changing `image@sha256` in the deployment repo; require reviews and checks.
+4. With ACK One GitOps/Argo CD in a configured test environment, sync the manifest and inspect Pod imageID.
+5. Attempt an out-of-band `kubectl` change if permitted in test and observe reconciliation/drift; explain why push-based deploys conflict with GitOps.
+6. Diagram the trust boundaries between Git hosting, CI OIDC role, ACR repo, GitOps controller, and Kubernetes namespace RBAC.
 
-### Bài D — Audit và incident token leak giả lập
+### Lab D — Simulated Token Leak Audit and Incident
 
-1. Tạo giả thuyết `STS credentials bị lộ 10 phút sau khi phát hành`, **không dùng token thật** để demo lộ dữ liệu.
-2. Lập timeline từ `RoleSessionName`, GitHub run ID và các API events được ActionTrail/ACR ghi nhận.
-3. Đánh giá thao tác đã xảy ra trong thời gian token hợp lệ; xác định image digests hoặc config cần review.
-4. Diễn tập gỡ role permission/sửa trust role ở test, kiểm tra tác động với session đang chạy và recovery workflow.
-5. Viết runbook thông báo incident, rollback artifact không tin cậy, phê duyệt cấp role lại và kiểm tra không có persistent keys.
+1. Hypothesize `STS credentials leaked 10 minutes after issuance`—**do not use real tokens** to demonstrate exposure.
+2. Build a timeline from `RoleSessionName`, GitHub run ID, and API events recorded by ActionTrail/ACR.
+3. Assess operations that occurred while the token was valid; identify image digests or configs requiring review.
+4. Drill removing role permissions/editing the trust role in test, observing impacts on active sessions and recovery workflows.
+5. Write a runbook for incident notification, untrusted artifact rollback, role re-issuance approvals, and verifying no persistent keys exist.
 
-### Bài E — So sánh ECS/ACK self-hosted với GitHub-hosted runner
+### Lab E — Comparing ECS/ACK Self-Hosted vs. GitHub-Hosted Runners
 
-1. Thiết kế 3 cách chứng minh danh tính: GitHub OIDC, ECS instance RAM role, ACK RRSA.
-2. Nêu nơi JWT/STS được phát hành, ai gán quyền và thời hạn tồn tại.
-3. Với self-hosted runner, xác định cách một job không tin cậy có thể đọc instance metadata/Pod token.
-4. Lập chính sách cách ly runners, chống SSRF, quản lý container privileges và cleanup.
-5. Chọn phương án phù hợp với mô hình hạ tầng và quy định dữ liệu của tổ chức, có bảng đối chiếu rủi ro.
+1. Design 3 identity proof mechanisms: GitHub OIDC, ECS instance RAM role, and ACK RRSA.
+2. State where the JWT/STS is issued, who assigns permissions, and their lifetimes.
+3. For self-hosted runners, identify how an untrusted job could read instance metadata/Pod tokens.
+4. Define policies for runner isolation, SSRF prevention, container privilege management, and cleanup.
+5. Select the approach fitting the organization's infrastructure model and data regulations, supported by a risk comparison table.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Không có Alibaba Cloud permanent AccessKey trong repo, CI variables, Dockerfile, GitOps repo hoặc log.
-- [ ] Role trust policy kiểm tra đúng OIDC `iss/aud/sub`, kể cả immutable GitHub subject nếu dùng repo mới.
-- [ ] Job `id-token: write` chỉ có ở bước đáng tin cậy, environment/branch được bảo vệ và có approval cần thiết.
-- [ ] STS credentials có TTL phù hợp và `GetCallerIdentity` xác minh đúng assumed role, không in token.
-- [ ] Quyền ACR chỉ cho phép push repo test được giao; thử push repo khác bị từ chối.
-- [ ] CI role tách biệt CD role, RAM cloud permissions và ACK Kubernetes RBAC được phân biệt.
-- [ ] Không dùng kubeconfig tĩnh admin hoặc credentials làm artifact/caches; chứng minh Pod chạy đúng image digest.
-- [ ] Có logging/audit theo session, alert lỗi STS và runbook thu hồi credential bị lộ.
-- [ ] Đã kiểm tra negative tests, cleanup runner/tài nguyên lab, phí dịch vụ và chính sách fallback an toàn.
+- [ ] No permanent Alibaba Cloud AccessKeys in repos, CI variables, Dockerfiles, GitOps repos, or logs.
+- [ ] Role trust policy checks exact OIDC `iss/aud/sub`, including immutable GitHub subjects for new repos.
+- [ ] `id-token: write` exists only on trusted steps, with protected environments/branches and required approvals.
+- [ ] STS credentials use appropriate TTLs and `GetCallerIdentity` verifies the assumed role without printing tokens.
+- [ ] ACR permissions allow pushing only to the assigned test repo; pushing to another repo is denied.
+- [ ] CI roles are separated from CD roles, and RAM cloud permissions are distinguished from ACK Kubernetes RBAC.
+- [ ] No static admin kubeconfigs or credentials stored in artifacts/caches; Pods proven to run the exact image digest.
+- [ ] Per-session logging/auditing, STS failure alerts, and a leaked-credential revocation runbook are in place.
+- [ ] Negative tests, runner/lab resource cleanup, service costs, and safe fallback policies have been verified.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. RAM role khác RAM user AccessKey ở điểm nào? Vì sao role cần **trust policy** và **permission policy** riêng?
-2. JWT OIDC và STS credentials khác nhau về nơi phát hành, mục đích và thời hạn thế nào?
-3. Vì sao không thể chỉ cấu hình `oidc:iss` mà bỏ `oidc:sub` khi tin cậy GitHub Actions?
-4. Nếu job dùng `environment: production`, có thể giả định `sub` chứa `refs/heads/main` không? Cần cơ chế bổ sung nào?
-5. GitHub repository mới tạo tháng 11/2026 có định dạng `sub` khác repo tạo tháng 01/2026 ở điểm nào?
-6. Vì sao `permissions: id-token: write` không tự trao quyền ACR push?
-7. Đã assume đúng role nhưng Docker push bị denied: cần kiểm tra những quyền/tài nguyên gì?
-8. Vì sao `cr:GetAuthorizationToken` và `cr:PushRepository` có trách nhiệm khác nhau?
-9. Nếu build job mất 45 phút còn STS TTL là 30 phút, nên bố trí bước assume role khi nào?
-10. Vì sao token STS mới không lập tức làm token STS cũ mất hiệu lực?
-11. Nếu chạy Jenkins trên ECS với instance RAM role, mã do PR không tin cậy có thể tạo rủi ro gì?
-12. Vì sao ACK cần cả RAM và RBAC, và vì sao kubeconfig có thể vẫn là credential dài hạn?
-13. Trong GitOps, pipeline có nhất thiết phải có quyền `kubectl apply` tới production không? Ai thực hiện reconcile?
-14. Khi một image đã push theo tag mutable nhưng GitOps manifest chưa đổi digest, Pod production có tự nhận bản vá không?
-15. Những bằng chứng nào cần giữ để biết workflow run nào đã push digest và người nào phê duyệt production?
+1. How does a RAM role differ from a RAM user AccessKey? Why does a role need separate **trust** and **permission** policies?
+2. How do OIDC JWTs and STS credentials differ in issuer, purpose, and lifetime?
+3. Why can't you configure only `oidc:iss` without `oidc:sub` when trusting GitHub Actions?
+4. If a job uses `environment: production`, can you assume `sub` contains `refs/heads/main`? What additional controls are needed?
+5. How does the `sub` format of a GitHub repository created in November 2026 differ from one created in January 2026?
+6. Why does `permissions: id-token: write` not automatically grant ACR push access?
+7. You assumed the right role, yet Docker push is denied: which permissions/resources should you inspect?
+8. Why do `cr:GetAuthorizationToken` and `cr:PushRepository` carry separate responsibilities?
+9. If a build job takes 45 minutes while STS TTL is 30 minutes, when should the role assumption step occur?
+10. Why does issuing a new STS token not immediately invalidate an older STS token?
+11. If running Jenkins on ECS with an instance RAM role, what risks can code from an untrusted PR pose?
+12. Why does ACK require both RAM and RBAC, and why might a kubeconfig still act as a long-lived credential?
+13. In GitOps, must the pipeline have `kubectl apply` rights to production? Who performs reconciliation?
+14. When an image is pushed to a mutable tag without changing the digest in the GitOps manifest, do production Pods automatically pick up the patch?
+15. What evidence must be retained to trace which workflow run pushed a digest and who approved production?
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-Các tài liệu chính thức và repository công khai nên được đối chiếu theo **ngày, edition, region, phiên bản CI provider và RAM/STS API** khi triển khai:
+Official documentation and public repositories should be verified against **date, edition, region, CI provider version, and RAM/STS APIs** when implementing:
 
-1. [Alibaba Cloud RAM — Overview of OIDC-based SSO](https://www.alibabacloud.com/help/en/ram/overview-of-oidc-based-sso) — federation giữa IdP và temporary RAM role.
-2. [Alibaba Cloud RAM — Manage OIDC identity providers](https://www.alibabacloud.com/help/en/ram/manage-an-oidc-idp) — issuer URL, audience/client ID và fingerprint.
-3. [Alibaba Cloud RAM — Create a RAM role for a trusted IdP](https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-role-for-a-trusted-idp) — trust policy `oidc:iss/aud/sub`.
-4. [Alibaba Cloud STS — AssumeRoleWithOIDC API](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc) — OIDC JWT exchange, session policy và token TTL.
-5. [Alibaba Cloud RAM — RAM roles and STS FAQ](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens) — effective permissions, session validity và revocation.
-6. [Alibaba Cloud CLI — Environment variables](https://www.alibabacloud.com/help/en/cli/environment-variables) — cách CLI dùng STS `AccessKeyId/Secret/SecurityToken`.
-7. [Alibaba Cloud CLI — StsToken credentials](https://www.alibabacloud.com/help/en/cli/temporary-security-credentials-sts-token) — cấu hình, token expiration và không tự refresh.
-8. [Alibaba Cloud ACR — Repository access control](https://www.alibabacloud.com/help/en/acr/user-guide/repository-access-control) — RAM policies cho push/pull theo repository.
-9. [Alibaba Cloud ACR — GetAuthorizationToken API](https://www.alibabacloud.com/help/en/acr/developer-reference/api-cr-2018-12-01-getauthorizationtoken) — registry username/password tạm và TTL khi dùng STS.
-10. [Alibaba Cloud ACK — RAM and Kubernetes RBAC](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/grant-rbac-permissions-to-ram-users-or-ram-roles) — phân tầng quyền cloud/cluster.
-11. [Alibaba Cloud ACK — Kubeconfig management](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/) — quyền, thời hạn, revoke credentials.
+1. [Alibaba Cloud RAM — Overview of OIDC-based SSO](https://www.alibabacloud.com/help/en/ram/overview-of-oidc-based-sso) — federation between IdP and temporary RAM roles.
+2. [Alibaba Cloud RAM — Manage OIDC identity providers](https://www.alibabacloud.com/help/en/ram/manage-an-oidc-idp) — issuer URL, audience/client ID, and fingerprint.
+3. [Alibaba Cloud RAM — Create a RAM role for a trusted IdP](https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-role-for-a-trusted-idp) — `oidc:iss/aud/sub` trust policy.
+4. [Alibaba Cloud STS — AssumeRoleWithOIDC API](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc) — OIDC JWT exchange, session policy, and token TTL.
+5. [Alibaba Cloud RAM — RAM roles and STS FAQ](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens) — effective permissions, session validity, and revocation.
+6. [Alibaba Cloud CLI — Environment variables](https://www.alibabacloud.com/help/en/cli/environment-variables) — how CLI uses STS `AccessKeyId/Secret/SecurityToken`.
+7. [Alibaba Cloud CLI — StsToken credentials](https://www.alibabacloud.com/help/en/cli/temporary-security-credentials-sts-token) — configuration, token expiration, and non-auto-refresh.
+8. [Alibaba Cloud ACR — Repository access control](https://www.alibabacloud.com/help/en/acr/user-guide/repository-access-control) — per-repository RAM policies for push/pull.
+9. [Alibaba Cloud ACR — GetAuthorizationToken API](https://www.alibabacloud.com/help/en/acr/developer-reference/api-cr-2018-12-01-getauthorizationtoken) — temporary registry username/password and TTL under STS.
+10. [Alibaba Cloud ACK — RAM and Kubernetes RBAC](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/grant-rbac-permissions-to-ram-users-or-ram-roles) — cloud/cluster permission layering.
+11. [Alibaba Cloud ACK — Kubeconfig management](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/) — permissions, expiration, and revoking credentials.
 12. [Alibaba Cloud ACK One — GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview) — Argo CD pull-based reconciliation.
-13. [Alibaba Cloud ACK One — GitOps pipeline](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/fast-multi-cluster-cd-with-ack-one-gitops) — CI/CD và multi-environment deployment.
-14. [Alibaba Cloud — configure-aliyun-credentials-action](https://github.com/aliyun/configure-aliyun-credentials-action) — GitHub OIDC/STS action, input names và ví dụ.
-15. [Alibaba Cloud — setup-aliyun-cli-action](https://github.com/aliyun/setup-aliyun-cli-action) — cài CLI trong GitHub Actions runner.
-16. [GitHub Docs — OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc) — JWT claims, issuer, subject mới có immutable IDs và môi trường.
+13. [Alibaba Cloud ACK One — GitOps pipeline](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/fast-multi-cluster-cd-with-ack-one-gitops) — CI/CD and multi-environment deployment.
+14. [Alibaba Cloud — configure-aliyun-credentials-action](https://github.com/aliyun/configure-aliyun-credentials-action) — GitHub OIDC/STS action, input names, and examples.
+15. [Alibaba Cloud — setup-aliyun-cli-action](https://github.com/aliyun/setup-aliyun-cli-action) — installing CLI in GitHub Actions runners.
+16. [GitHub Docs — OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc) — JWT claims, issuer, new subject with immutable IDs, and environments.
 17. [GitHub Docs — OpenID Connect deployment security](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-docker) — OIDC workflow permissions, subject/branch/environment.

@@ -1,49 +1,49 @@
-# Giới hạn build đệ quy bằng -N trong Maven Reactor nhiều mô-đun
+# Limiting Recursive Builds with `-N` in a Multi-Module Maven Reactor
 
-## 1. Mục tiêu
+## 1. Objective
 
-Một dự án Maven có nhiều mô-đun thường khai báo các thư mục con trong phần `<modules>` của POM gốc. Khi chạy một phase từ thư mục gốc, Maven có thể tạo **reactor build**: thu thập các project, sắp thứ tự theo những dependency/parent relationships, rồi thực hiện lifecycle trên nhiều module.
+A multi-module Maven project typically declares its subdirectories in the `<modules>` section of the root POM. When running a phase from the root directory, Maven can create a **reactor build**: collecting the projects, ordering them by dependency/parent relationships, and executing the lifecycle across multiple modules.
 
-Tuy nhiên, có lúc bạn chỉ muốn xử lý **POM hiện tại**: kiểm tra cấu hình parent, cài đặt riêng parent POM, xem effective POM hoặc thực thi một goal của project tổng hợp. Cờ `-N` giải quyết đúng nhu cầu ấy:
+However, sometimes you only want to process the **current POM**: validating parent configuration, installing only the parent POM, inspecting the effective POM, or executing a goal on the aggregator project itself. The `-N` flag solves this exact need:
 
 ~~~bash
 mvn -N validate
 ~~~
 
-`-N` viết đầy đủ là **`--non-recursive`**. Nó yêu cầu Maven không đệ quy vào những module con từ project bắt đầu. Với Maven 3.9.x, hiểu đơn giản: **chỉ build project của starting POM, không build toàn bộ các project được liệt kê trong `<modules>`**.
+`-N` stands for **`--non-recursive`**. It instructs Maven not to recurse into child modules from the starting project. In Maven 3.9.x, put simply: **build only the starting POM's project, without building all projects listed in `<modules>`**.
 
-Cần nhớ hai ý song song:
+Keep two parallel points in mind:
 
-- `-N` giúp hạn chế **tập project được build**, không phải nút tắt mọi Maven plugin.
-- `mvn -N verify` trên root POM packaging `pom` có thể báo **BUILD SUCCESS** mà không compile/test bất kỳ module Java con nào.
+- `-N` restricts the **set of projects built**, not a switch turning off all Maven plugins.
+- `mvn -N verify` on a `pom`-packaged root POM can report **`BUILD SUCCESS`** without compiling or testing any child Java module.
 
-Vì vậy cờ này hữu ích cho công việc root-only, nhưng có thể gây chất lượng giả nếu vô tình đưa vào lệnh CI “verify toàn repository”.
+Thus this flag is helpful for root-only tasks, yet can produce false quality signals if accidentally placed in a "verify entire repository" CI command.
 
-## 2. -N làm gì và không làm gì?
+## 2. What `-N` Does and Does Not Do
 
-Hai cách viết tương đương:
+Two equivalent forms:
 
 ~~~bash
 mvn -N validate
 mvn --non-recursive validate
 ~~~
 
-Maven xác định starting POM theo working directory hoặc `-f`. Nó tạo effective model cho project ấy, gồm parent inheritance, properties, profiles và cấu hình plugins cần thiết. Khi có `-N`, Maven không thu thập những submodules để chạy một reactor build đệ quy như thông thường.
+Maven identifies the starting POM from the working directory or `-f`. It constructs the effective model for that project, including parent inheritance, properties, profiles, and required plugin configurations. With `-N`, Maven does not collect submodules to run a normal recursive reactor build.
 
-**Điều -N không bảo đảm:**
+**What `-N` does not guarantee:**
 
-1. Không tắt các plugin goals đang bind vào lifecycle của starting project.
-2. Không tắt dependency/plugin resolution từ local hoặc remote repositories.
-3. Không bỏ qua parent inheritance của starting project.
-4. Không skip unit tests của chính starting project nếu project ấy có tests và goal được chạy.
-5. Không giới hạn tác dụng phụ của plugin vào một thư mục duy nhất; plugin riêng có thể ghi file hoặc gọi dịch vụ bên ngoài.
-6. Không tự chọn một child module; muốn chọn starting POM khác phải dùng `-f`, hoặc dùng reactor project selection như `-pl`.
+1. Does not disable plugin goals bound to the starting project's lifecycle.
+2. Does not disable dependency/plugin resolution from local or remote repositories.
+3. Does not ignore the starting project's parent inheritance.
+4. Does not skip unit tests of the starting project itself if it has tests and the goal runs.
+5. Does not restrict plugin side effects to a single directory; custom plugins can still write files or call external services.
+6. Does not automatically select a child module; to choose another starting POM use `-f`, or use reactor project selection like `-pl`.
 
-**Nói gọn:** `-N` điều khiển **module recursion**, không thay thế chính sách plugin, test, dependency hay bảo mật của build.
+**In short:** `-N` controls **module recursion**, not build policies for plugins, tests, dependencies, or security.
 
-## 3. Aggregator, parent và reactor khác nhau
+## 3. Aggregator, Parent, and Reactor Differ
 
-Giả sử project:
+Suppose the project is:
 
 ~~~text
 reactor-n-lab/
@@ -54,7 +54,7 @@ reactor-n-lab/
     └── pom.xml              packaging=jar
 ~~~
 
-Root là **aggregator** nếu khai báo:
+Root is an **aggregator** if it declares:
 
 ~~~xml
 <packaging>pom</packaging>
@@ -64,9 +64,9 @@ Root là **aggregator** nếu khai báo:
 </modules>
 ~~~
 
-`<modules>` gồm những đường dẫn thư mục mà Maven thu thập, **không phải dependency declaration**.
+`<modules>` holds directory paths that Maven collects, **not dependency declarations**.
 
-Root cũng có thể là **parent** nếu child POM khai báo:
+Root can also be a **parent** if child POMs declare:
 
 ~~~xml
 <parent>
@@ -77,54 +77,54 @@ Root cũng có thể là **parent** nếu child POM khai báo:
 </parent>
 ~~~
 
-Parent quản lý properties, dependencyManagement, pluginManagement và cấu hình được kế thừa. Quan hệ này **không biến mất** khi chạy child-only với `-N`.
+The parent manages properties, `dependencyManagement`, `pluginManagement`, and inherited configuration. This relationship **does not vanish** when running child-only with `-N`.
 
-**Reactor** là danh sách project trong một invocation multi-module, với thứ tự build do Maven tính dựa trên relationships đã khai báo. Nếu `app` phụ thuộc `core`, reactor cần build core trước app.
+The **Reactor** is the project list in a multi-module invocation, with build order computed by Maven based on declared relationships. If `app` depends on `core`, the reactor must build `core` before `app`.
 
-Cùng một POM có thể làm cả parent và aggregator, nhưng **đọc parent để kế thừa** không giống **build parent như một reactor project**.
+The same POM can serve as both parent and aggregator, yet **reading a parent to inherit** differs from **building the parent as a reactor project**.
 
-## 4. Trực quan hóa phạm vi lệnh
+## 4. Visualizing Command Scope
 
-Từ thư mục root:
+From the root directory:
 
 ~~~text
 mvn verify
   |
   +-- reactor-n-lab (root POM)
-  +-- core          (module JAR)
-  +-- app           (module JAR)
+  +-- core          (JAR module)
+  +-- app           (JAR module)
 
 mvn -N verify
   |
   +-- reactor-n-lab (root POM)
 ~~~
 
-Nếu root đóng vai trò aggregator packaging `pom`, `mvn -N verify` không tự biên dịch mã của core/app. Dù vậy một plugin execution được bind trên root có thể chạy và in log.
+If root acts as a `pom`-packaged aggregator, `mvn -N verify` does not compile `core`/`app` code. Even so, a plugin execution bound on root can still run and print logs.
 
-### Một số lệnh dễ nhầm
+### Easily Confused Commands
 
-| Lệnh | Điều khiển |
+| Command | Controls |
 | --- | --- |
-| `mvn -N verify` | Chặn đệ quy vào submodules từ starting POM |
-| `mvn -q verify` | Giảm log, **không chặn modules** |
-| `mvn -ntp verify` | Bỏ transfer progress, **không chặn modules** |
-| `mvn verify -DskipTests` | Có thể skip test execution theo plugin hỗ trợ, **vẫn build modules** |
-| `mvn -pl :app verify` | Chọn module bằng reactor selector |
-| `mvn -pl :app -am verify` | Chọn app và các reactor prerequisites của nó |
-| `mvn -N -f core/pom.xml verify` | Chọn core làm starting POM và không đệ quy từ core |
+| `mvn -N verify` | Blocks recursion into submodules from the starting POM |
+| `mvn -q verify` | Reduces logging; **does not block modules** |
+| `mvn -ntp verify` | Suppresses transfer progress; **does not block modules** |
+| `mvn verify -DskipTests` | Skips test execution per supporting plugins; **still builds modules** |
+| `mvn -pl :app verify` | Selects module via reactor selector |
+| `mvn -pl :app -am verify` | Selects `app` and its reactor prerequisites |
+| `mvn -N -f core/pom.xml verify` | Selects `core` as starting POM and does not recurse from `core` |
 
-## 5. Bài thực hành Java 17 với hai module
+## 5. Java 17 Practice Lab with Two Modules
 
-Để thấy rõ điều gì được build, ta tạo một project có:
+To clearly observe what gets built, let us create a project with:
 
-- Root `pom.xml` packaging `pom`, quản lý hai modules.
-- Module `core` chứa class `Greeting` và một JUnit test.
-- Module `app` phụ thuộc core, chứa `App.main` và một JUnit test.
-- Maven AntRun Plugin chạy ở phase `validate` và in tên `project.artifactId` đang thực thi.
+- Root `pom.xml` with `pom` packaging, managing two modules.
+- Module `core` containing class `Greeting` and one JUnit test.
+- Module `app` depending on `core`, containing `App.main` and one JUnit test.
+- Maven AntRun Plugin running in the `validate` phase and printing the executing `project.artifactId`.
 
-Dự án không cần Spring Boot, database hoặc network runtime. Lần build đầu vẫn cần Maven resolve những plugins và JUnit từ Maven repositories hợp lệ.
+The project needs no Spring Boot, database, or network runtime. The first build still requires Maven to resolve plugins and JUnit from valid Maven repositories.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 reactor-n-lab/
@@ -141,7 +141,7 @@ reactor-n-lab/
         └── test/java/dev/example/app/AppTest.java
 ~~~
 
-### 5.1. Root pom.xml đầy đủ
+### 5.1. Complete Root `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -210,16 +210,16 @@ reactor-n-lab/
 </project>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Root khai báo `<modules>core/app</modules>` thông qua hai phần tử module riêng.
-2. Root packaging `pom` không tự tạo một application JAR khi chạy root-only.
-3. Plugin versions được ghim trong `pluginManagement`. Các Maven lifecycle bindings của child packaging `jar` dùng những plugins cần thiết theo effective model.
-4. AntRun Plugin nằm trong `<build><plugins>` và bind goal `run` vào `validate`. Vì execution được kế thừa theo mặc định, full reactor build có thể in marker ở cả root/core/app.
-5. Giá trị `${project.artifactId}` thay đổi theo Maven project hiện tại. Markers làm bằng chứng về những project thực sự được Maven xử lý.
-6. Không có lệnh nào trong AntRun tự biên dịch/test Java; nó chỉ in thông tin.
+1. Root declares `core` and `app` under `<modules>` via two separate `<module>` elements.
+2. Root `pom` packaging does not create an application JAR when running root-only.
+3. Plugin versions are pinned in `pluginManagement`. Maven lifecycle bindings of `jar`-packaged children use the needed plugins per effective model.
+4. AntRun Plugin sits in `<build><plugins>` and binds goal `run` to `validate`. Because executions are inherited by default, a full reactor build prints markers in root, `core`, and `app`.
+5. `${project.artifactId}` changes with the current Maven project. Markers serve as proof of which projects Maven actually processed.
+6. Nothing in AntRun compiles or tests Java; it only prints information.
 
-### 5.2. Module core: core/pom.xml
+### 5.2. Module `core`: `core/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -248,9 +248,9 @@ reactor-n-lab/
 </project>
 ~~~
 
-Parent cung cấp `groupId`, `version` và cấu hình Java release. Module core dùng JUnit trong scope test.
+Parent provides `groupId`, `version`, and Java release configuration. Module `core` uses JUnit in `test` scope.
 
-### 5.3. core/src/main/java/dev/example/core/Greeting.java
+### 5.3. `core/src/main/java/dev/example/core/Greeting.java`
 
 ~~~java
 package dev.example.core;
@@ -265,7 +265,7 @@ public final class Greeting {
 }
 ~~~
 
-### 5.4. core/src/test/java/dev/example/core/GreetingTest.java
+### 5.4. `core/src/test/java/dev/example/core/GreetingTest.java`
 
 ~~~java
 package dev.example.core;
@@ -281,7 +281,7 @@ class GreetingTest {
 }
 ~~~
 
-### 5.5. Module app: app/pom.xml
+### 5.5. Module `app`: `app/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -316,9 +316,9 @@ class GreetingTest {
 </project>
 ~~~
 
-**Chú ý:** `<modules>` chỉ liệt kê các thư mục. Để Java code `app` import classes của core, cần **dependency declaration** như trên.
+**Note:** `<modules>` only lists directories. For Java code in `app` to import `core`'s classes, the **dependency declaration** above is required.
 
-### 5.6. app/src/main/java/dev/example/app/App.java
+### 5.6. `app/src/main/java/dev/example/app/App.java`
 
 ~~~java
 package dev.example.app;
@@ -339,7 +339,7 @@ public final class App {
 }
 ~~~
 
-### 5.7. app/src/test/java/dev/example/app/AppTest.java
+### 5.7. `app/src/test/java/dev/example/app/AppTest.java`
 
 ~~~java
 package dev.example.app;
@@ -355,22 +355,22 @@ class AppTest {
 }
 ~~~
 
-**Kết quả chạy Java chính xác:** với runtime classpath có cả app và core, `App.main` in một dòng:
+**Exact Java output:** with a runtime classpath containing both `app` and `core`, `App.main` prints one line:
 
 ~~~text
 Hello, Maven Reactor
 ~~~
 
-## 6. Lần chạy thứ nhất: full reactor
+## 6. First Run: Full Reactor
 
-Đứng tại root `reactor-n-lab`:
+Standing at root `reactor-n-lab`:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Với dependency app → core, reactor build order hợp lý là:
+With the `app → core` dependency, the logical reactor build order is:
 
 ~~~text
 reactor-n-lab   pom
@@ -378,7 +378,7 @@ core            jar
 app             jar
 ~~~
 
-Các marker AntRun sẽ xuất hiện trong log tại từng project, không nhất thiết liền nhau:
+AntRun markers will appear in the log for each project, not necessarily adjacent:
 
 ~~~text
 [echo] ACTIVE_PROJECT=reactor-n-lab
@@ -386,25 +386,25 @@ Các marker AntRun sẽ xuất hiện trong log tại từng project, không nh�
 [echo] ACTIVE_PROJECT=app
 ~~~
 
-Đây là **trích các dòng dự kiến**, không phải toàn bộ log Maven.
+These are **excerpts of expected lines**, not the full Maven log.
 
-Kết quả mong đợi:
+Expected results:
 
-- Core compile, chạy `GreetingTest`.
-- App compile với core dependency trong reactor, chạy `AppTest`.
-- Các module `jar` tạo `core/target/core-1.0.0.jar` và `app/target/app-1.0.0.jar`.
-- Root POM được xử lý theo lifecycle.
-- Maven báo `BUILD SUCCESS` nếu các steps đều đạt.
+- `core` compiles and runs `GreetingTest`.
+- `app` compiles using the `core` dependency in the reactor and runs `AppTest`.
+- `jar` modules produce `core/target/core-1.0.0.jar` and `app/target/app-1.0.0.jar`.
+- Root POM is processed through the lifecycle.
+- Maven reports `BUILD SUCCESS` if all steps pass.
 
-### Chạy ứng dụng sau full build
+### Running the Application After a Full Build
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 java -cp "app/target/classes:core/target/classes" dev.example.app.App
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -cp "app\target\classes;core\target\classes" dev.example.app.App
@@ -416,245 +416,245 @@ Stdout:
 Hello, Maven Reactor
 ~~~
 
-Dấu phân tách classpath là `:` trên Unix-like và `;` trên Windows. Không dùng `java -jar app/target/app-1.0.0.jar` như thể đó là fat/executable JAR: trong POM demo chưa có Main-Class và app JAR không tự đóng core dependency.
+The classpath separator is `:` on Unix-like systems and `;` on Windows. Never run `java -jar app/target/app-1.0.0.jar` as if it were a fat/executable JAR: the demo POM has no `Main-Class` and the app JAR does not bundle the core dependency.
 
-## 7. Lần chạy thứ hai: root-only -N
+## 7. Second Run: Root-Only `-N`
 
-Từ root:
+From root:
 
 ~~~bash
 mvn -B -ntp -N clean verify
 ~~~
 
-Lệnh này chỉ build project root, nên AntRun marker kỳ vọng:
+This command builds only the root project, so the expected AntRun marker is:
 
 ~~~text
 [echo] ACTIVE_PROJECT=reactor-n-lab
 ~~~
 
-Không có AntRun marker từ core/app trong **invocation này**. Không có chuyện Maven tự chạy JUnit tests của child modules vì bạn đã yêu cầu chặn recursion.
+There are no AntRun markers from `core`/`app` in **this invocation**. Maven does not run JUnit tests of child modules because you requested blocking recursion.
 
-Root có `packaging=pom`, nên `BUILD SUCCESS` lúc này chỉ chứng minh **root lifecycle/goals đã hoàn tất**. Nó **không chứng minh**:
+Root has `packaging=pom`, so `BUILD SUCCESS` here only proves the **root lifecycle/goals completed**. It **does not prove**:
 
-- Core compile.
-- App compile.
-- Hai JUnit tests chạy.
-- Hai child JARs được tạo mới.
-- Reactor dependency app → core được kiểm chứng.
+- `core` compiled.
+- `app` compiled.
+- Both JUnit tests ran.
+- Both child JARs were freshly created.
+- Reactor dependency `app → core` was verified.
 
-Đặc biệt, nếu chạy full build trước đó, các file dưới `core/target` và `app/target` có thể vẫn tồn tại. `-N clean` ở root không cam kết xóa output của child modules, vì chúng không được build/clean trong reactor này.
+In particular, if you ran a full build earlier, files under `core/target` and `app/target` may still exist. `-N clean` at root does not guarantee deleting child module outputs, because they were not built/cleaned in this reactor.
 
-## 8. Chỉ validate root POM
+## 8. Validating Only the Root POM
 
 ~~~bash
 mvn -B -ntp -N validate
 ~~~
 
-Đây là cách dùng phổ biến khi muốn thực hiện root-only checks nhanh. Trong demo, AntRun ở `validate` vẫn chạy:
+This is a common pattern for fast root-only checks. In the demo, AntRun at `validate` still executes:
 
 ~~~text
 [echo] ACTIVE_PROJECT=reactor-n-lab
 ~~~
 
-Nếu root còn có Enforcer Plugin, validation của parent config hoặc goal được bind vào `validate`, những goal ấy vẫn có thể chạy. **`-N` không vô hiệu hóa plugin executions của root.**
+If root also configures the Enforcer Plugin, parent config validation, or goals bound to `validate`, those goals still run. **`-N` does not disable root plugin executions.**
 
-**Giới hạn:** Một child POM bị lỗi hoặc mã Java module con không compile được có thể không bị phát hiện bởi lần validate root-only. Vì vậy job này không nên mang tên “validate all modules”.
+**Limitation:** a broken child POM or uncompilable child Java module will go undetected by a root-only validate run. Thus this job should never be named "validate all modules."
 
-## 9. Chỉ install parent POM bằng -N
+## 9. Installing Only the Parent POM with `-N`
 
 ~~~bash
 mvn -B -ntp -N install
 ~~~
 
-Với root packaging `pom`, Maven tiến đến phase `install` của **root project**. Artifact có coordinates:
+With root `pom` packaging, Maven proceeds to the `install` phase of the **root project**. The artifact has coordinates:
 
 ~~~text
 dev.example:reactor-n-lab:pom:1.0.0
 ~~~
 
-Một đường dẫn local repository mặc định thường có dạng:
+A default local repository path typically looks like:
 
 ~~~text
 ~/.m2/repository/dev/example/reactor-n-lab/1.0.0/
 ~~~
 
-với file `reactor-n-lab-1.0.0.pom`. Trên Windows, custom repository hoặc CI runner, đường dẫn thực tế có thể khác.
+with file `reactor-n-lab-1.0.0.pom`. On Windows, custom repositories, or CI runners, the exact path may differ.
 
-**Lệnh này không tạo/install `core.jar` và `app.jar`.** Cài riêng parent POM có ích nếu cần resolve parent inheritance của một project khác, nhưng không thay thế việc build/install artifacts của modules.
+**This command does not build or install `core.jar` and `app.jar`.** Installing the parent POM alone is useful when another project needs to resolve parent inheritance, yet does not replace building/installing module artifacts.
 
-Muốn install toàn reactor:
+To install the entire reactor:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-Khi lệnh này thành công, core và app artifacts cũng được install theo reactor project selection.
+When this command succeeds, `core` and `app` artifacts are also installed per reactor project selection.
 
-## 10. -f chọn một starting POM khác
+## 10. `-f` Selects Another Starting POM
 
-Muốn build/test module core từ root:
+To build/test module `core` from root:
 
 ~~~bash
 mvn -B -ntp -N -f core/pom.xml test
 ~~~
 
-Starting POM bây giờ là **core**. Maven vẫn đọc parent qua `relativePath` để kế thừa cấu hình; nhưng lifecycle test chỉ được chạy trên core, không phải parent như một reactor project riêng.
+The starting POM is now **`core`**. Maven still reads the parent via `relativePath` to inherit configuration; however, the test lifecycle runs only on `core`, not on the parent as a separate reactor project.
 
-Dòng marker của AntRun:
+AntRun marker line:
 
 ~~~text
 [echo] ACTIVE_PROJECT=core
 ~~~
 
-Kết quả test:
+Test result:
 
-- `GreetingTest` chạy.
-- App module không được build.
-- Core vẫn kế thừa compiler release 17 và Surefire version từ parent.
+- `GreetingTest` runs.
+- `app` module is not built.
+- `core` still inherits compiler release 17 and Surefire version from parent.
 
-Tương tự:
+Similarly:
 
 ~~~bash
 mvn -B -ntp -N -f app/pom.xml test
 ~~~
 
-chọn **app**. Nhưng app cần `dev.example:core:jar:1.0.0`, nên Maven phải resolve core từ local/remote repository nếu core không có trong reactor build này.
+selects **`app`**. However, `app` requires `dev.example:core:jar:1.0.0`, so Maven must resolve `core` from local/remote repositories since `core` is absent from this reactor build.
 
-Nếu core chưa được install, có thể gặp:
+If `core` is not yet installed, you may encounter:
 
 ~~~text
 Could not find artifact dev.example:core:jar:1.0.0
 ~~~
 
-Đây là lỗi dependency resolution có thể dự đoán, không phải lỗi `-N`.
+This is a predictable dependency resolution error, not a `-N` bug.
 
-### Stale dependency là một rủi ro
+### Stale Dependencies Are a Risk
 
-Sau một lần full install:
+After a full install:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-app-only `-N -f app/pom.xml test` có thể PASS nhờ core đã có trong local repository. Tuy nhiên core JAR ấy có thể **cũ hơn source code core hiện tại**. Vì vậy để kiểm tra cùng revision của repository, dùng `-pl :app -am` từ root.
+an app-only `-N -f app/pom.xml test` can PASS thanks to `core` sitting in the local repository. Yet that `core` JAR may be **older than the current `core` source code**. Therefore, to verify against the same repository revision, run `-pl :app -am` from root.
 
-## 11. -pl chọn child module trong reactor
+## 11. `-pl` Selects a Child Module in the Reactor
 
-`-pl`/`--projects` dùng để chọn các project thay vì build toàn reactor:
+`-pl`/`--projects` selects projects instead of building the full reactor:
 
 ~~~bash
 mvn -B -ntp -pl :core test
 mvn -B -ntp -pl :app test
 ~~~
 
-`:core` là artifactId selector. Dạng:
+`:core` is an `artifactId` selector. The form:
 
 ~~~bash
 mvn -B -ntp -pl core test
 ~~~
 
-thường chọn module theo **relative path** `core`. Hai dạng có thể khác nhau nếu directory name và artifactId không trùng.
+normally selects a module by **relative path** `core`. The two forms can behave differently if directory name and `artifactId` do not match.
 
-**Điều khác với -N:** `-pl` là bộ lọc reactor projects. `-N` chặn đệ quy từ starting POM. Nếu muốn kiểm soát một child trong multi-module repo, `-pl` là công cụ thích hợp hơn thay vì chỉ dùng `-N` ở root.
+**How it differs from `-N`:** `-pl` is a filter over reactor projects. `-N` stops recursion from the starting POM. To target a child within a multi-module repo, `-pl` is the proper tool rather than relying solely on `-N` at root.
 
-## 12. -am đi theo chiều dependencies
+## 12. `-am` Follows Dependencies
 
-Muốn build app **và core mà app cần**:
+To build `app` **and the `core` that `app` needs**:
 
 ~~~bash
 mvn -B -ntp -pl :app -am clean verify
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `-pl :app` chọn app.
-- `-am` bổ sung các projects cần thiết cho app trong reactor, gồm core khi dependency thật được khai báo.
-- Maven sắp thứ tự, compile/test core rồi app.
-- Không cần install core thủ công vào local repository trước khi chạy.
+- `-pl :app` selects `app`.
+- `-am` adds projects required by `app` in the reactor, including `core` when an actual dependency is declared.
+- Maven orders, compiles, and tests `core` and then `app`.
+- No need to manually install `core` into the local repository beforehand.
 
-Cách này thường tốt hơn `-N -f app/pom.xml test` nếu bạn đang sửa code ở cả hai module và cần xác nhận cùng source revision.
+This is usually better than `-N -f app/pom.xml test` when you are editing code across both modules and need to verify the same source revision.
 
-Một root parent POM có thể cũng xuất hiện trong selected reactor theo Maven version/model relationships; hãy đọc log thật để biết tập projects chính xác.
+The root parent POM may also appear in the selected reactor depending on Maven version/model relationships; read the real log to confirm the exact project set.
 
-## 13. -amd đi theo chiều dependents
+## 13. `-amd` Follows Dependents
 
-Nếu bạn sửa `core`, muốn kiểm tra những module đang dùng core:
+If you edit `core` and want to check modules using `core`:
 
 ~~~bash
 mvn -B -ntp -pl :core -amd clean verify
 ~~~
 
-`-amd`/`--also-make-dependents` bổ sung các module **phụ thuộc vào** module đã chọn. Trong lab, app phụ thuộc core nên app cũng được build/test.
+`-amd`/`--also-make-dependents` adds modules that **depend on** the selected module. In the lab, `app` depends on `core`, so `app` is also built/tested.
 
-Nhớ chiều:
+Remember the directions:
 
-| Cờ | Đối tượng bổ sung |
+| Flag | Added Projects |
 | --- | --- |
-| `-am` | Các dependencies/prerequisites mà selected project cần |
-| `-amd` | Những dependents/consumers sử dụng selected project |
+| `-am` | Dependencies/prerequisites that the selected project needs |
+| `-amd` | Dependents/consumers that use the selected project |
 
-Không nhầm hai cờ. Một thư viện có hàng trăm consumers có thể khiến `-amd` chọn một tập lớn hơn dự kiến.
+Do not confuse the two flags. A library with hundreds of consumers can cause `-amd` to select a larger set than expected.
 
-## 14. Maven 3 và Maven 4: cẩn thận khi kết hợp -N với -pl
+## 14. Maven 3 and Maven 4: Be Careful Combining `-N` with `-pl`
 
-Trong tài liệu reactor Maven 3, `--non-recursive` được mô tả là **không dùng reactor build ngay cả khi current POM khai báo modules**. Vì vậy với Maven 3.9.x, những cách viết rõ ràng là:
+In the Maven 3 reactor guide, `--non-recursive` is described as **not using a reactor build even when the current POM declares modules**. Thus in Maven 3.9.x, clear invocations are:
 
 - Root-only: `mvn -N validate`.
-- Child-only: `mvn -pl :core test` hoặc `mvn -N -f core/pom.xml test`.
-- App cùng dependencies: `mvn -pl :app -am verify`.
-- Core và dependents: `mvn -pl :core -amd verify`.
+- Child-only: `mvn -pl :core test` or `mvn -N -f core/pom.xml test`.
+- App with dependencies: `mvn -pl :app -am verify`.
+- Core and dependents: `mvn -pl :core -amd verify`.
 
-**Maven 4 có nuance khác:** hướng dẫn chính thức Working with Multiple Subprojects in Maven 4 mô tả `-N` có thể kết hợp với `-pl` để ngăn việc một aggregator được chọn tự kéo descendants vào tập build.
+**Maven 4 has a different nuance:** the official guide *Working with Multiple Subprojects in Maven 4* describes combining `-N` with `-pl` to prevent a selected aggregator from automatically pulling its descendants into the build set.
 
-Vì vậy không nên khẳng định “`-N` và `-pl` không bao giờ kết hợp được”; nhưng cũng **không nên mang tổ hợp `-N -pl ...` từ Maven 4 sang Maven 3 mà không kiểm tra**.
+Therefore you should not claim "`-N` and `-pl` can never be combined"; yet you should **also not port `-N -pl ...` combinations from Maven 4 to Maven 3 without testing**.
 
-Luôn xác minh:
+Always verify:
 
 ~~~bash
 mvn -version
 ~~~
 
-và đọc Reactor Build Order/summary của đúng Maven version. Nếu dự án dùng Maven Wrapper, dùng version được wrapper ghim để tránh lệch local/CI.
+and read Reactor Build Order/Summary for the exact Maven version. If a project uses the Maven Wrapper, use the version pinned by the wrapper to avoid local/CI drift.
 
-## 15. Bảng chọn lệnh cho lab
+## 15. Command Selection Table for the Lab
 
-| Lệnh từ root | Root | Core | App |
+| Command from Root | Root | Core | App |
 | --- | :---: | :---: | :---: |
-| `mvn validate` | Có | Có | Có |
-| `mvn -N validate` | Có | Không | Không |
-| `mvn clean verify` | Có | Có | Có |
-| `mvn -N clean verify` | Có | Không | Không |
-| `mvn -N install` | Có | Không | Không |
-| `mvn -N -f core/pom.xml test` | Chỉ đọc làm parent | Có | Không |
-| `mvn -N -f app/pom.xml test` | Chỉ đọc làm parent | Không | Có |
-| `mvn -pl :app -am verify` | Tùy reactor parent selection | Có | Có |
-| `mvn -pl :core -amd verify` | Tùy reactor parent selection | Có | Có |
+| `mvn validate` | Yes | Yes | Yes |
+| `mvn -N validate` | Yes | No | No |
+| `mvn clean verify` | Yes | Yes | Yes |
+| `mvn -N clean verify` | Yes | No | No |
+| `mvn -N install` | Yes | No | No |
+| `mvn -N -f core/pom.xml test` | Read as parent only | Yes | No |
+| `mvn -N -f app/pom.xml test` | Read as parent only | No | Yes |
+| `mvn -pl :app -am verify` | Per reactor parent selection | Yes | Yes |
+| `mvn -pl :core -amd verify` | Per reactor parent selection | Yes | Yes |
 
-Bảng mô tả mục đích và hiệu ứng chính theo Maven 3.9.x. Riêng dòng `-pl/-am/-amd`, Maven cũng có thể chọn parent POM theo quan hệ reactor; đừng hard-code số lượng projects thay cho kiểm tra log.
+The table describes primary intent and behavior in Maven 3.9.x. Specifically for `-pl/-am/-amd`, Maven may also select the parent POM via reactor relationships; do not hardcode project counts instead of inspecting logs.
 
-Với `-f child/pom.xml`, root parent có thể được **đọc để inherit**, nhưng điều đó không phải lifecycle build root.
+With `-f child/pom.xml`, the root parent is **read for inheritance**, which is not executing the root reactor project's lifecycle.
 
-## 16. -N khác skipTests
+## 16. `-N` Differs from `skipTests`
 
-Hai lệnh sau **không tương đương**:
+These two commands **are not equivalent**:
 
 ~~~bash
 mvn -B -ntp -N verify
 mvn -B -ntp verify -DskipTests
 ~~~
 
-Ở root lab:
+At the lab root:
 
-- Câu đầu chỉ build root POM, **không compile/package child modules**.
-- Câu sau vẫn thu thập/build nhiều module theo reactor; Surefire thường bỏ qua **test execution**, nhưng compilation/packaging vẫn có thể diễn ra theo cấu hình.
+- The first builds only the root POM, **without compiling/packaging child modules**.
+- The second still collects/builds multiple modules via the reactor; Surefire normally skips **test execution**, while compilation/packaging still happen per config.
 
-`-Dmaven.test.skip=true` có thể bỏ cả test compilation trong những plugins hỗ trợ, nhưng cũng không phải một bộ chọn reactor.
+`-Dmaven.test.skip=true` can skip test compilation as well in supporting plugins, yet is likewise not a reactor selector.
 
-Khi cần skip test vì một tình huống ngoại lệ, chọn cờ kiểm thử phù hợp và ghi rõ rủi ro; **không dùng -N để giả vờ toàn bộ module đã được build**.
+When tests must be skipped in an exceptional situation, choose the proper test flag and document the risk; **never use `-N` to pretend all modules were built**.
 
-## 17. Dependency resolution không bị tắt bởi -N
+## 17. Dependency Resolution Is Not Disabled by `-N`
 
-App POM có:
+App's POM has:
 
 ~~~xml
 <dependency>
@@ -664,96 +664,96 @@ App POM có:
 </dependency>
 ~~~
 
-Khi chạy app-only:
+When running app-only:
 
 ~~~bash
 mvn -B -ntp -N -f app/pom.xml test
 ~~~
 
-Maven vẫn phải tìm core JAR cho compile/test classpath. Nếu không có reactor core trong lần build, artifact phải có từ local hoặc remote repository.
+Maven still must locate the `core` JAR for the compile/test classpath. Without `core` in the reactor for this build, the artifact must come from a local or remote repository.
 
-Hệ quả:
+Consequences:
 
-- `-N` không xóa dependency declaration.
-- `-N` không có nghĩa build offline.
-- `-N` không bảo đảm test đang dùng core source mới nhất.
-- `-N` có thể giúp giảm thời gian khi artifact dependency đã có, nhưng đổi lại giảm mức kiểm chứng source trong repository.
+- `-N` does not remove dependency declarations.
+- `-N` does not mean an offline build.
+- `-N` does not guarantee tests use the latest `core` source.
+- `-N` can save time when dependency artifacts already exist, at the cost of reduced verification of repository source.
 
-Trong CI quality gate cho một PR sửa cả app/core, nên dùng reactor `-am` để bảo đảm những dependencies được build đúng từ source revision.
+In a CI quality gate for a PR touching both `app` and `core`, use reactor `-am` to ensure dependencies are built from the exact source revision.
 
-## 18. -N clean và output cũ
+## 18. `-N clean` and Stale Outputs
 
-Hai câu:
+Two commands:
 
 ~~~bash
 mvn -B -ntp clean
 mvn -B -ntp -N clean
 ~~~
 
-khác nhau ở module collection:
+differ in module collection:
 
-- Full reactor clean có thể chạy Clean Plugin trên root và các selected modules.
-- Root-only `-N clean` chỉ yêu cầu clean đối với starting project.
+- Full reactor `clean` runs the Clean Plugin on root and selected modules.
+- Root-only `-N clean` requests cleaning only the starting project.
 
-Nếu core/app targets còn tồn tại từ lần trước, root-only clean **không bảo đảm** xóa chúng. Vì vậy:
+If `core`/`app` targets remain from an earlier run, root-only clean **does not guarantee** deleting them. Therefore:
 
-- Không nhìn thấy `core/target/core-1.0.0.jar` rồi kết luận lần root-only vừa build core.
-- Không sử dụng child test reports từ lần chạy cũ như bằng chứng lần build hiện tại.
-- Khi điều tra cache/stale output, cần full reactor `mvn clean verify`.
+- Do not see `core/target/core-1.0.0.jar` and assume the root-only run just built `core`.
+- Do not treat child test reports from an older run as evidence of the current build.
+- When investigating cache/stale outputs, run a full reactor `mvn clean verify`.
 
-Plugin/script tùy biến ở root có thể xóa những đường dẫn khác, nhưng đó là **side effect riêng**, không nên được coi là hành vi mặc định của `-N`.
+Custom plugins/scripts in root might delete other paths, yet that is a **custom side effect**, not default `-N` behavior.
 
-## 19. -N và các goal đọc thông tin Maven
+## 19. `-N` and Maven Inspection Goals
 
-Một lệnh root-only hữu ích:
+A useful root-only command:
 
 ~~~bash
 mvn -B -ntp -N help:effective-pom -Doutput=effective-root.xml
 ~~~
 
-Lệnh giúp xem effective POM của **starting root project**. Nó không có nghĩa đã kiểm tra effective POM của core/app. Child có thể khai báo những dependency/profiles riêng.
+This inspects the effective POM of the **starting root project**. It does not mean you verified the effective POMs of `core`/`app`. Children can declare their own dependencies/profiles.
 
-Tương tự:
+Similarly:
 
 ~~~bash
 mvn -B -ntp -N dependency:tree
 ~~~
 
-ở root packaging `pom` có thể in rất ít thông tin nếu root không có dependencies. Không coi output đó là dependency graph tổng hợp của cả repository.
+on a `pom`-packaged root may print very little if root has no dependencies. Do not treat its output as an aggregated dependency graph of the entire repository.
 
-Muốn xem dependency tree của app:
+To inspect `app`'s dependency tree:
 
 ~~~bash
 mvn -B -ntp -N -f app/pom.xml dependency:tree
 ~~~
 
-Những goals này có thể resolve plugin artifacts và dependencies khi cần; `-N` không làm chúng chạy “không dùng repository”.
+These goals may still resolve plugin artifacts and dependencies as needed; `-N` does not make them run "without repositories."
 
-**Lưu ý:** Với một plugin goal có logic aggregator hoặc thao tác nhiều POM/files, hãy đọc tài liệu goal trước khi coi kết quả `-N` là phạm vi tác dụng phụ tuyệt đối.
+**Note:** for a plugin goal with aggregator logic or multi-POM/file operations, read the goal's documentation before assuming `-N` strictly bounds all side effects.
 
-## 20. Plugin inheritance vẫn có hiệu lực
+## 20. Plugin Inheritance Remains Active
 
-Ở root lab, AntRun Plugin được khai báo trong `<build><plugins>`, có execution tại `validate`. Child modules kế thừa execution theo quy tắc Maven plugin inheritance.
+In the lab root, AntRun Plugin is declared in `<build><plugins>` with an execution at `validate`. Child modules inherit the execution per Maven plugin inheritance rules.
 
-Chạy:
+Running:
 
 ~~~bash
 mvn -B -ntp -N -f core/pom.xml validate
 ~~~
 
-có marker:
+prints marker:
 
 ~~~text
 [echo] ACTIVE_PROJECT=core
 ~~~
 
-Điều này **không chứng minh root project đã chạy lifecycle**. Nó chứng minh child đang thực thi goal được kế thừa, và Maven property `project.artifactId` lấy giá trị của child.
+This **does not prove the root project ran its lifecycle**. It proves the child executed the inherited goal, and Maven property `project.artifactId` resolved to the child's value.
 
-Nếu goal chỉ nên chạy tại root, cần thiết kế inheritance/plugin execution phù hợp (chẳng hạn `<inherited>false</inherited>` khi áp dụng đúng) thay vì bật `-N` trong mọi job để che việc goal bị kế thừa nhầm.
+If a goal should run only at root, design inheritance/plugin execution properly (for example `<inherited>false</inherited>` where appropriate) rather than passing `-N` in every job to hide accidental goal inheritance.
 
-## 21. Với nested aggregators
+## 21. With Nested Aggregators
 
-Một repository có thể chứa nhiều tầng:
+A repository may have multiple layers:
 
 ~~~text
 platform/
@@ -768,35 +768,35 @@ platform/
     └── service-b/pom.xml
 ~~~
 
-Root platform liệt kê api/services; mỗi sub-aggregator lại liệt kê module của riêng nó.
+Root `platform` lists `api`/`services`; each sub-aggregator lists its own modules.
 
-Từ platform root:
+From `platform` root:
 
 ~~~bash
 mvn -N validate
 ~~~
 
-chỉ xử lý starting POM platform theo Maven 3, không đệ quy xuống children/grandchildren.
+processes only the starting `platform` POM in Maven 3, without recursing into children/grandchildren.
 
-Muốn chỉ xử lý aggregator api:
+To process only the `api` aggregator:
 
 ~~~bash
 mvn -N -f api/pom.xml validate
 ~~~
 
-starting POM bây giờ là api, và Maven không đi vào model/client như child modules.
+the starting POM is now `api`, and Maven does not descend into `model`/`client` child modules.
 
-Muốn toàn bộ reactor:
+To run the full reactor:
 
 ~~~bash
 mvn validate
 ~~~
 
-không kèm `-N`.
+without `-N`.
 
-## 22. Profiles chứa modules
+## 22. Profiles Containing Modules
 
-Một profile có thể điều khiển modules được thu thập:
+A profile can conditionally control collected modules:
 
 ~~~xml
 <profiles>
@@ -809,208 +809,208 @@ Một profile có thể điều khiển modules được thu thập:
 </profiles>
 ~~~
 
-Đây là một đoạn POM **minh họa riêng**, không phải phần của lab runnable vì lab không có thư mục integration-tests.
+This is a **separate illustrative POM snippet**, not part of the runnable lab since the lab has no `integration-tests` directory.
 
-Khi dùng:
+When running:
 
 ~~~bash
 mvn -Pwith-integration-tests verify
 ~~~
 
-profile có thể góp thêm module vào reactor. Nhưng:
+the profile can contribute the extra module to the reactor. However:
 
 ~~~bash
 mvn -N -Pwith-integration-tests verify
 ~~~
 
-vẫn yêu cầu không đệ quy child modules từ starting POM. Profile **vẫn có thể thay đổi properties/plugins** của starting project, nên `-N` không có nghĩa tắt tất cả profiles.
+still requests no recursion into child modules from the starting POM. The profile **can still modify properties/plugins** of the starting project, so `-N` does not disable all profiles.
 
-## 23. -N với -T và parallel build
+## 23. `-N` with `-T` and Parallel Builds
 
 ~~~bash
 mvn -T 4 verify
 ~~~
 
-cho phép Maven dùng nhiều threads cho các modules thích hợp trong reactor, tùy dependency constraints và thread safety.
+lets Maven use multiple threads across eligible modules in the reactor, subject to dependency constraints and thread safety.
 
 ~~~bash
 mvn -N -T 4 verify
 ~~~
 
-khi chỉ có một starting project sẽ không tạo thêm child modules để chạy song song. `-T` không hủy ý nghĩa non-recursive của `-N`.
+with only a single starting project creates no child modules to run in parallel. `-T` does not override the non-recursive behavior of `-N`.
 
-Nhưng một plugin bên trong starting project có thể tự dùng threads/processes, nên `-N` **không phải lệnh giới hạn mọi hoạt động đồng thời**.
+However, a plugin inside the starting project may spawn its own threads/processes, so `-N` is **not a command limiting all concurrent activity**.
 
-## 24. Cẩn thận với install/deploy trong CI
+## 24. Be Careful with `install`/`deploy` in CI
 
-So sánh:
+Compare:
 
 ~~~bash
 mvn -B -ntp -N install
 mvn -B -ntp install
 ~~~
 
-Lệnh đầu trên root packaging `pom` chỉ install root POM. Lệnh sau build/install modules được thu thập.
+The first on a `pom`-packaged root installs only the root POM. The second builds/installs collected modules.
 
-Tương tự:
+Similarly:
 
 ~~~bash
 mvn -B -ntp -N deploy
 mvn -B -ntp deploy
 ~~~
 
-Nếu mục tiêu là phát hành **toàn bộ module artifacts**, `-N deploy` trên root là sai phạm vi: nó không tự deploy child JARs. Nếu mục tiêu là phát hành riêng parent POM, `-N` có thể hữu ích nhưng vẫn cần cấu hình distributionManagement, credentials và version release phù hợp.
+If the goal is publishing **all module artifacts**, `-N deploy` at root has the wrong scope: it will not deploy child JARs. If the goal is publishing only the parent POM, `-N` can be helpful yet still requires valid `distributionManagement`, credentials, and release version.
 
-**Không chạy thử deploy lên production chỉ để xem lệnh nào chọn module nào.** Dùng `validate`/`verify` và log để kiểm tra tập project trước, rồi thực hiện release trong môi trường được cấp quyền.
+**Never test-deploy to production just to see which command selects which modules.** Use `validate`/`verify` and logs to confirm the project set first, then release in an authorized environment.
 
-## 25. Những lỗi phổ biến và xử lý
+## 25. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Hướng sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `-N verify` xanh nhưng không có test reports | Child modules không chạy | Full reactor verify hoặc `-pl ... -am` |
-| `-N install` không có core.jar | Chỉ parent POM được install | Chạy full install nếu cần child artifacts |
-| `-N` không build module bạn mong | Cờ không chọn child | Dùng `-f` hoặc `-pl` |
-| App-only fail thiếu core | Core chưa install, không ở reactor | Dùng `-pl :app -am` |
-| App-only PASS nhưng dùng core cũ | Maven local repo chứa JAR cũ | Build cùng reactor/source |
-| `-N clean` không xóa target con | Clean chỉ ở starting project | Dùng full reactor clean |
-| `-N validate` vẫn in AntRun log | Root execution vẫn active | Đây là behavior đúng; xem effective POM |
-| Child-only vẫn kế thừa parent config | Inheritance không bị -N tắt | Kiểm tra parent/relativePath |
-| `-N dependency:tree` không liệt kê app deps | Goal chạy trên root project | Chọn app POM |
-| `-N -pl` kết quả không như dự kiến | Maven version/project selection khác | Xem tài liệu Maven 3/4 và reactor log |
-| Deploy thiếu module artifacts | Dùng root-only deploy nhầm | Bỏ -N khi cần toàn reactor |
-| Plugin sửa file ngoài root | Side effects riêng của goal | Kiểm tra plugin docs và quyền ghi |
-| Root-only success nhưng child mã lỗi | Không compile/test child | Full verify hoặc chọn child |
-| Log quá ít nên không thấy phạm vi | Dùng -q hoặc CI che output | Bỏ quiet, đọc Reactor Summary |
-| Child target vẫn còn sau root clean | Stale build output | Clean các module được yêu cầu |
+| `-N verify` is green yet no test reports exist | Child modules did not run | Full reactor verify or `-pl ... -am` |
+| `-N install` produces no `core.jar` | Only parent POM installed | Run full install if child artifacts are needed |
+| `-N` does not build the module you expected | Flag does not select children | Use `-f` or `-pl` |
+| App-only fails missing `core` | `core` not installed, absent from reactor | Use `-pl :app -am` |
+| App-only PASSES yet uses old `core` | Maven local repo held stale JAR | Build in same reactor/source |
+| `-N clean` leaves child `target` intact | Clean runs only on starting project | Use full reactor clean |
+| `-N validate` still prints AntRun log | Root execution remains active | Expected behavior; inspect effective POM |
+| Child-only still inherits parent config | Inheritance is not disabled by `-N` | Check parent/`relativePath` |
+| `-N dependency:tree` omits app deps | Goal runs on root project | Target app POM |
+| `-N -pl` yields unexpected result | Maven version/project selection differs | Check Maven 3/4 docs and reactor log |
+| Deploy missing module artifacts | Accidentally ran root-only deploy | Drop `-N` when full reactor is needed |
+| Plugin modifies files outside root | Goal-specific side effects | Check plugin docs and write permissions |
+| Root-only succeeds while child has compile errors | Children weren't compiled/tested | Full verify or target children |
+| Logs too terse to see scope | Used `-q` or CI hid output | Remove quiet flag; read Reactor Summary |
+| Child target remains after root clean | Stale build output | Clean required modules |
 
-## 26. Tình huống chọn lệnh
+## 26. Command Selection Scenarios
 
-**Tình huống A — Chỉ validate parent POM:** chọn `mvn -N validate`. Kết quả không thay thế child verification.
+**Scenario A — Validate only the parent POM:** choose `mvn -N validate`. Results do not substitute for child verification.
 
-**Tình huống B — Cài parent POM để project khác kế thừa:** chọn `mvn -N install` nếu parent packaging `pom` và không cần module artifacts.
+**Scenario B — Install the parent POM so another project can inherit it:** choose `mvn -N install` if parent uses `pom` packaging and module artifacts are not needed.
 
-**Tình huống C — Sửa app, cần core từ cùng repo:** chọn `mvn -pl :app -am verify`.
+**Scenario C — Edit `app`, needing `core` from the same repo:** choose `mvn -pl :app -am verify`.
 
-**Tình huống D — Sửa core API, cần kiểm tra consumers:** chọn `mvn -pl :core -amd verify`.
+**Scenario D — Edit `core` API, needing to verify consumers:** choose `mvn -pl :core -amd verify`.
 
-**Tình huống E — Muốn build riêng core trong CLI:** chọn `mvn -f core/pom.xml test` và có thể thêm `-N` nếu core có module con và bạn muốn tránh đệ quy.
+**Scenario E — Build only `core` via CLI:** choose `mvn -f core/pom.xml test`, optionally adding `-N` if `core` itself has submodules you want to skip recursing into.
 
-**Tình huống F — CI quality gate cho toàn repository:** chọn `mvn clean verify` không kèm `-N`.
+**Scenario F — CI quality gate for the full repository:** choose `mvn clean verify` without `-N`.
 
-**Tình huống G — Kiểm tra effective POM của root:** chọn `mvn -N help:effective-pom -Doutput=effective-root.xml`.
+**Scenario G — Inspect root's effective POM:** choose `mvn -N help:effective-pom -Doutput=effective-root.xml`.
 
-**Tình huống H — Phát hành mọi child artifacts:** không dùng `-N deploy` trên root; kiểm chứng reactor rồi mới publish có kiểm soát.
+**Scenario H — Publish all child artifacts:** do not use `-N deploy` at root; verify the reactor first, then publish in a controlled step.
 
-## 27. Checklist khi đưa -N vào build pipeline
+## 27. Checklist Before Putting `-N` into a Build Pipeline
 
-- [ ] Tôi biết starting POM chính xác và working directory hoặc `-f`.
-- [ ] Tôi hiểu root là parent, aggregator hay cả hai.
-- [ ] Tôi biết modules được khai báo trong `<modules>`.
-- [ ] Tôi thật sự muốn bỏ qua child modules, không chỉ muốn giảm output log.
-- [ ] Tôi phân biệt `-N` với `-pl`, `-am`, `-amd` và `-DskipTests`.
-- [ ] Tôi biết root plugin executions vẫn có thể chạy.
-- [ ] Tôi biết parent inheritance vẫn áp dụng khi chọn child POM.
-- [ ] Tôi hiểu dependency artifacts vẫn phải được resolve.
-- [ ] Tôi không coi root-only BUILD SUCCESS là bằng chứng tests ở modules PASS.
-- [ ] Tôi không dùng child target files từ lần build cũ làm bằng chứng mới.
-- [ ] Tôi biết `-N clean` không mặc nhiên xóa child outputs.
-- [ ] Tôi biết `-N install` ở root POM không tạo child JARs.
-- [ ] Tôi biết `-N deploy` chỉ phát hành project được chọn theo build hiện tại.
-- [ ] Tôi đã kiểm tra Maven version khi phối hợp `-N` với `-pl`.
-- [ ] Tôi đọc Reactor Build Order/Summary và các module markers trong log.
-- [ ] Job root-only và job full reactor được đặt tên và mục tiêu riêng.
-- [ ] CI vẫn có gate build/test các modules bắt buộc.
-- [ ] Tôi kiểm tra plugin-specific side effects nếu goal có thể ghi files.
-- [ ] Tôi dùng Maven Wrapper nếu cần Maven version thống nhất giữa CI/local.
-- [ ] Tôi kiểm tra lệnh bằng `validate`/`verify` trước khi deploy thật.
+- [ ] I know the exact starting POM and working directory or `-f`.
+- [ ] I understand whether root is parent, aggregator, or both.
+- [ ] I know which modules are declared in `<modules>`.
+- [ ] I truly want to skip child modules, not merely reduce log verbosity.
+- [ ] I distinguish `-N` from `-pl`, `-am`, `-amd`, and `-DskipTests`.
+- [ ] I know root plugin executions can still run.
+- [ ] I know parent inheritance still applies when targeting a child POM.
+- [ ] I understand dependency artifacts must still be resolved.
+- [ ] I never treat root-only `BUILD SUCCESS` as proof that module tests PASSED.
+- [ ] I never use child `target` files from an earlier build as evidence of the current build.
+- [ ] I know `-N clean` does not automatically delete child outputs.
+- [ ] I know `-N install` at root POM does not create child JARs.
+- [ ] I know `-N deploy` publishes only the project selected by the current build.
+- [ ] I checked Maven version behavior when combining `-N` with `-pl`.
+- [ ] I read Reactor Build Order/Summary and module markers in logs.
+- [ ] Root-only jobs and full-reactor jobs have distinct names and purposes.
+- [ ] CI still enforces a gate building/testing mandatory modules.
+- [ ] I check plugin-specific side effects if a goal can write files.
+- [ ] I use Maven Wrapper when consistent Maven versions across CI/local are needed.
+- [ ] I verify commands with `validate`/`verify` before actual deployment.
 
-## 28. Bài tập có đáp án
+## 28. Exercises with Answers
 
-1. **`-N` là gì?**  
-   **Đáp án:** Dạng ngắn của `--non-recursive`.
+1. **What is `-N`?**  
+   **Answer:** Short form of `--non-recursive`.
 
-2. **Từ root, `mvn -N validate` có build core/app của lab không?**  
-   **Đáp án:** Không.
+2. **From root, does `mvn -N validate` build the lab's `core`/`app`?**  
+   **Answer:** No.
 
-3. **Vì sao `-N validate` vẫn in ACTIVE_PROJECT ở root?**  
-   **Đáp án:** AntRun goal của root được bind vào validate và vẫn chạy.
+3. **Why does `-N validate` still print `ACTIVE_PROJECT` at root?**  
+   **Answer:** Root's AntRun goal is bound to `validate` and still runs.
 
-4. **`mvn -N verify` thành công có chứng minh GreetingTest và AppTest đã chạy không?**  
-   **Đáp án:** Không.
+4. **Does a successful `mvn -N verify` prove `GreetingTest` and `AppTest` ran?**  
+   **Answer:** No.
 
-5. **`mvn -N install` trên root packaging pom tạo gì?**  
-   **Đáp án:** Install parent/root POM, không tự build/install child JARs.
+5. **What does `mvn -N install` on a `pom`-packaged root do?**  
+   **Answer:** Installs the parent/root POM without building/installing child JARs.
 
-6. **Muốn build toàn repo?**  
-   **Đáp án:** `mvn clean verify` không kèm -N.
+6. **Want to build the whole repo?**  
+   **Answer:** `mvn clean verify` without `-N`.
 
-7. **Muốn chọn riêng core từ reactor?**  
-   **Đáp án:** `mvn -pl :core test`.
+7. **Want to select only `core` from the reactor?**  
+   **Answer:** `mvn -pl :core test`.
 
-8. **Muốn chạy core từ POM của nó?**  
-   **Đáp án:** `mvn -N -f core/pom.xml test`.
+8. **Want to run `core` from its own POM?**  
+   **Answer:** `mvn -N -f core/pom.xml test`.
 
-9. **Muốn app cùng core từ source hiện tại?**  
-   **Đáp án:** `mvn -pl :app -am verify`.
+9. **Want `app` along with `core` from current source?**  
+   **Answer:** `mvn -pl :app -am verify`.
 
-10. **Muốn core cùng các dependents?**  
-    **Đáp án:** `mvn -pl :core -amd verify`.
+10. **Want `core` along with its dependents?**  
+    **Answer:** `mvn -pl :core -amd verify`.
 
-11. **-N có tắt dependency resolution không?**  
-    **Đáp án:** Không.
+11. **Does `-N` disable dependency resolution?**  
+    **Answer:** No.
 
-12. **-N có tắt parent inheritance không?**  
-    **Đáp án:** Không.
+12. **Does `-N` disable parent inheritance?**  
+    **Answer:** No.
 
-13. **-N có giống -DskipTests không?**  
-    **Đáp án:** Không; một cờ điều khiển project set, cờ còn lại điều khiển test execution theo plugin.
+13. **Is `-N` the same as `-DskipTests`?**  
+    **Answer:** No; one controls the project set, while the other controls test execution per plugin.
 
-14. **Vì sao app-only build có thể fail khi core chưa install?**  
-    **Đáp án:** Core không được reactor build nên dependency cần được resolve từ repository.
+14. **Why can an app-only build fail when `core` is not installed?**  
+    **Answer:** `core` is not built by the reactor, so the dependency must resolve from repositories.
 
-15. **Vì sao app-only build có thể PASS với core cũ?**  
-    **Đáp án:** Maven lấy artifact từ local repository, không tự build core source.
+15. **Why can an app-only build PASS against an old `core`?**  
+    **Answer:** Maven fetches the artifact from the local repository rather than building `core` source.
 
-16. **-N clean có dọn child targets không?**  
-    **Đáp án:** Không mặc nhiên.
+16. **Does `-N clean` clean child targets?**  
+    **Answer:** Not by default.
 
-17. **-f dùng để làm gì?**  
-    **Đáp án:** Chọn starting POM.
+17. **What is `-f` used for?**  
+    **Answer:** Selecting the starting POM.
 
-18. **-pl :app khác -pl app thế nào?**  
-    **Đáp án:** Dạng có dấu hai chấm chọn artifactId, dạng còn lại có thể chọn theo relative path.
+18. **How does `-pl :app` differ from `-pl app`?**  
+    **Answer:** The form with a colon selects by `artifactId`; the other form selects by relative path.
 
-19. **-am bổ sung module theo hướng nào?**  
-    **Đáp án:** Những dependencies mà selected project cần.
+19. **In which direction does `-am` add modules?**  
+    **Answer:** Dependencies needed by the selected project.
 
-20. **-amd bổ sung module theo hướng nào?**  
-    **Đáp án:** Những dependents phụ thuộc selected project.
+20. **In which direction does `-amd` add modules?**  
+    **Answer:** Dependents that depend on the selected project.
 
-21. **Maven 4 có nuance gì với -N và -pl?**  
-    **Đáp án:** Có trường hợp tài liệu cho phép kết hợp để kiểm soát việc tự chọn descendants của aggregator.
+21. **What nuance does Maven 4 have with `-N` and `-pl`?**  
+    **Answer:** Documented cases allow combining them to prevent a selected aggregator from automatically pulling in descendants.
 
-22. **-N có làm mọi plugin chỉ đọc root files?**  
-    **Đáp án:** Không; goal-specific side effects vẫn có thể xảy ra.
+22. **Does `-N` force every plugin to read only root files?**  
+    **Answer:** No; goal-specific side effects can still occur.
 
-23. **Vì sao parent được đọc nhưng không nhất thiết được build khi chọn core?**  
-    **Đáp án:** Đọc để inherit model khác với chạy lifecycle của parent reactor project.
+23. **Why is the parent read yet not necessarily built when targeting `core`?**  
+    **Answer:** Reading for model inheritance differs from running the lifecycle of the parent reactor project.
 
-24. **Nên kiểm tra gì để biết đúng project nào đã build?**  
-    **Đáp án:** Maven version, starting POM, Reactor Build Order/Summary và plugin markers.
+24. **What should you check to confirm which exact projects were built?**  
+    **Answer:** Maven version, starting POM, Reactor Build Order/Summary, and plugin markers.
 
-25. **Khi nào không dùng -N?**  
-    **Đáp án:** Khi cần compile/test/package/deploy toàn bộ modules hoặc cùng build reactor dependencies.
+25. **When should you not use `-N`?**  
+    **Answer:** When needing to compile/test/package/deploy all modules or build reactor dependencies together.
 
-## 29. Nguồn tham khảo
+## 29. References
 
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, -N, -pl, -am, -amd và thứ tự modules.
-- [Apache Maven — Working with Multiple Subprojects in Maven 4](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html): Maven 4 project collection và sự kết hợp -N với -pl.
-- [Apache Maven — Maven CLI Options Reference](https://maven.apache.org/ref/3.9.9/maven-embedder/cli.html): short/long command line flags cho Maven 3.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, `-N`, `-pl`, `-am`, `-amd`, and module order.
+- [Apache Maven — Working with Multiple Subprojects in Maven 4](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html): Maven 4 project collection and combining `-N` with `-pl`.
+- [Apache Maven — Maven CLI Options Reference](https://maven.apache.org/ref/3.9.9/maven-embedder/cli.html): short/long command-line flags for Maven 3.
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): parent/aggregation/inheritance.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): modules, parent, packaging, pluginManagement.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): lifecycle phases và packaging.
-- [Apache Maven — Maven AntRun Plugin](https://maven.apache.org/plugins/maven-antrun-plugin/): AntRun execution bind vào phase validate.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): modules, parent, packaging, `pluginManagement`.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): lifecycle phases and packaging.
+- [Apache Maven — Maven AntRun Plugin](https://maven.apache.org/plugins/maven-antrun-plugin/): AntRun execution bound to the `validate` phase.
 - [Apache Maven — Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): effective POM.
-- [Apache Maven — Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit tests trong Maven lifecycle.
+- [Apache Maven — Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit tests in the Maven lifecycle.
 
-**Kết luận:** `-N`/`--non-recursive` làm Maven **không đệ quy build các module con**. Nó thích hợp với root-only checks hoặc install riêng parent POM, nhưng **không thay thế** một full reactor verification. Để chọn một module và các dependency liên quan, dùng `-pl` kết hợp `-am`; để test những module phụ thuộc vào một thư viện, dùng `-amd`. Khi đánh giá chất lượng build, phải nhìn **project set thực tế**, không chỉ dòng BUILD SUCCESS.
+**Conclusion:** `-N`/`--non-recursive` tells Maven **not to recurse into child modules**. It fits root-only checks or installing the parent POM alone, yet **does not replace** a full reactor verification. To select a module and its needed dependencies, combine `-pl` with `-am`; to test modules depending on a library, use `-amd`. When assessing build quality, examine the **actual project set**, not just the `BUILD SUCCESS` line.

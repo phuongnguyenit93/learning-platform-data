@@ -1,25 +1,25 @@
-# Gradle CLI: phân biệt `clean`, `check`, `assemble` và `build` theo plugin
+# Gradle CLI: Distinguishing `clean`, `check`, `assemble`, and `build` by Plugin
 
-## 1. Mục tiêu và điểm mấu chốt
+## 1. Objective and Key Takeaway
 
-Bốn tên `clean`, `check`, `assemble` và `build` thường xuất hiện trong một dự án Gradle, nhưng **chúng là tên task do plugin cung cấp/cấu hình**, không phải bốn thao tác cố định áp dụng y hệt cho mọi mã nguồn. Plugin quyết định task nào tồn tại, task nào được nối vào task nào và sản phẩm cuối cùng là gì.
+The four names `clean`, `check`, `assemble`, and `build` commonly appear in Gradle projects, yet **they are task names provided/configured by plugins**, not four fixed operations applied identically to every codebase. Plugins decide which tasks exist, which task is wired to which, and what the final artifacts are.
 
-Sau bài này, bạn có thể:
-- Chọn đúng lệnh khi chỉ muốn xóa output, chỉ muốn kiểm tra chất lượng, chỉ muốn đóng gói hoặc muốn thực hiện build đầy đủ.
-- Phân biệt **lifecycle task** (task điều phối) với **task thực thi** (biên dịch, chạy test, tạo JAR/ZIP...).
-- Giải thích vì sao cùng `gradlew build` nhưng một dự án Java, một ứng dụng và một project chỉ dùng Base plugin có kết quả khác nhau.
-- Đọc task graph và nhận ra test, kiểm tra tĩnh, coverage, phân phối ứng dụng được tích hợp vào build hay chưa.
-- Dùng task path đúng trong build nhiều project và tránh suy luận sai từ dòng `BUILD SUCCESSFUL`.
+After this lesson, you will be able to:
+- Choose the right command when you only want to delete outputs, only want quality checks, only want packaging, or want to run a full build.
+- Distinguish a **lifecycle task** (an orchestrating task) from an **action/worker task** (compiling, running tests, building a JAR/ZIP, etc.).
+- Explain why running the same `gradlew build` yields different outcomes across a Java library, an application, and a project applying only the Base plugin.
+- Read the task graph and recognize whether tests, static analysis, coverage, and application distributions are wired into the build.
+- Use proper task paths in multi-project builds and avoid drawing wrong conclusions from a `BUILD SUCCESSFUL` line.
 
-**Quy ước lệnh:** Chạy từ thư mục gốc có Gradle Wrapper. Linux/macOS: `./gradlew`; Windows PowerShell: `.\gradlew.bat`. Nếu chưa có Wrapper, có thể dùng Gradle đã cài để tạo nó bằng `gradle :wrapper`, rồi sử dụng Wrapper cho các lần chạy tiếp theo.
+**Command convention:** Run from the root directory containing the Gradle Wrapper. Linux/macOS: `./gradlew`; Windows PowerShell: `.\gradlew.bat`. If there is no Wrapper yet, you can use an installed Gradle to generate it with `gradle :wrapper`, then use the Wrapper for subsequent runs.
 
-## 2. Task và plugin: tại sao tên giống mà việc làm khác?
+## 2. Tasks and Plugins: Why Identical Names Do Different Work
 
-Plugin `base` tạo các lifecycle task chuẩn. Plugin `java` tự áp dụng Base plugin rồi móc các task Java vào; `java-library` kế thừa hành vi Java; `application` cũng áp dụng Java và Distribution plugin. Các plugin kiểm tra chất lượng như Checkstyle có thể nối thêm task kiểm tra vào `check`.
+The `base` plugin creates the standard lifecycle tasks. The `java` plugin automatically applies the Base plugin and hooks Java tasks into them; `java-library` inherits Java behavior; `application` also applies the Java and Distribution plugins. Quality-check plugins such as Checkstyle can attach additional check tasks to `check`.
 
-**Lifecycle task** thường chỉ có ý nghĩa ở *các task mà nó phụ thuộc* (`dependsOn`). Nó không nhất thiết chứa hành động biên dịch/kiểm thử/đóng gói trong chính task đó. Khi chạy `build`, Gradle dựng đồ thị phụ thuộc và thực thi những task cần thiết để hoàn thành `build`.
+A **lifecycle task** usually derives its meaning from *the tasks it depends on* (`dependsOn`). It does not necessarily contain compilation/testing/packaging actions inside itself. When you run `build`, Gradle constructs the dependency graph and executes the tasks needed to satisfy `build`.
 
-Đồ thị **khái niệm** với Java plugin:
+**Conceptual** graph with the Java plugin:
 
 ~~~text
                   build
@@ -32,103 +32,103 @@ Plugin `base` tạo các lifecycle task chuẩn. Plugin `java` tự áp dụng B
                  \      /
                compileJava ...
              
-clean  (task riêng, KHÔNG phải dependency mặc định của build)
+clean  (separate task, NOT a default dependency of build)
 ~~~
 
-Đây là hình giản lược để thấy mối quan hệ; thực tế `test` còn cần classpath và các task biên dịch/copy resource phù hợp. **Không mặc định `assemble` phải chạy trước `check` hoặc ngược lại**: hai nhánh không có quan hệ thứ tự trực tiếp, Gradle sắp xếp theo dependency graph và thông tin về input/output.
+This is a simplified diagram to show relationships; in practice, `test` also needs the classpath and the corresponding compilation/resource-copying tasks. **Do not assume `assemble` always runs before `check` or vice versa**: the two branches have no direct ordering constraint between them; Gradle schedules according to the dependency graph and input/output information.
 
-## 3. So sánh nhanh bốn task
+## 3. Quick Comparison of the Four Tasks
 
-| Task | Ý nghĩa chuẩn từ Base plugin | Trong dự án Java thông thường | Điều **không** nên suy ra |
+| Task | Standard Meaning from Base Plugin | In a Typical Java Project | What You Should **Not** Infer |
 | --- | --- | --- | --- |
-| `clean` | Xóa thư mục output `layout.buildDirectory` của project (mặc định là `build/`) | Xóa các sản phẩm biên dịch, JAR, report... nằm trong build directory | Không xóa source, không xóa dependency cache của Gradle, không tự chạy `build` |
-| `check` | Điểm gom tác vụ **xác minh** chất lượng | Java plugin nối `test`; plugin khác có thể thêm lint/static analysis | Không tự tạo JAR vì ý nghĩa của `check` là kiểm tra; cũng không đồng nghĩa mọi loại test đã được cấu hình |
-| `assemble` | Điểm gom tác vụ **tạo sản phẩm** để sử dụng/phân phối | Java plugin nối `jar`; Application/Distribution plugin có thể thêm ZIP/TAR | Không mặc định chạy test hoặc đảm bảo sản phẩm có chất lượng |
-| `build` | Lifecycle task phụ thuộc **`check` và `assemble`** | Tập hợp kiểm thử/xác minh và sản phẩm từ các plugin đang áp dụng | Không tự deploy, publish, chạy app hay xóa sạch output trước |
+| `clean` | Deletes the project's `layout.buildDirectory` output directory (default `build/`) | Deletes compiled outputs, JARs, reports, etc. inside the build directory | Does not delete sources, Gradle dependency caches, or automatically run `build` |
+| `check` | Aggregation point for quality **verification** tasks | Java plugin wires `test`; other plugins may add lint/static analysis | Does not create a JAR by itself since `check` is for verification; nor does it mean every kind of test is configured |
+| `assemble` | Aggregation point for **producing artifacts** for consumption/distribution | Java plugin wires `jar`; Application/Distribution plugins may add ZIP/TAR | Does not run tests by default or guarantee artifact quality |
+| `build` | Lifecycle task depending on **`check` and `assemble`** | Combines verification/tests and artifacts from applied plugins | Does not automatically deploy, publish, run the app, or clean outputs first |
 
-**Tóm quan hệ:** `build = check + assemble` ở cấp task dependency; đây **không phải phép cộng hai câu lệnh shell chạy tách biệt**. `clean` độc lập. Thực tế các nhánh có thể dùng chung task `classes`, nên Gradle không cần biên dịch cùng một đầu vào hai lần chỉ vì `build` có hai dependency.
+**Relationship summary:** `build = check + assemble` at the task-dependency level; this is **not the sum of two separate shell commands**. `clean` is independent. In practice, both branches can share the `classes` task, so Gradle does not need to compile the same inputs twice just because `build` has two dependencies.
 
-### 3.1. `clean` — dọn output, không dọn toàn bộ hệ thống
+### 3.1. `clean` — Cleans Outputs, Not the Whole System
 
-Với Base plugin, `clean` là task kiểu `Delete`, xóa **build directory của project**; đường dẫn có thể được đổi bằng `layout.buildDirectory`. Trong một build nhiều project, mỗi project có build directory riêng. Lệnh task selector `clean` từ root có thể chọn các `clean` tương ứng trong cây project; còn `:app:clean` chỉ đích danh project `:app`.
+With the Base plugin, `clean` is a `Delete`-type task that deletes the **project's build directory**; its path can be changed via `layout.buildDirectory`. In a multi-project build, each project has its own build directory. The `clean` task selector from root can select matching `clean` tasks across the project tree; `:app:clean` targets only `:app`.
 
 ~~~bash
 ./gradlew clean
 ./gradlew clean build
 ~~~
 
-Hai lệnh không tương đương: lệnh đầu chỉ dọn; lệnh sau yêu cầu dọn rồi build. `build` không tự gọi `clean`. Gradle tôn trọng thứ tự an toàn được yêu cầu ở `clean build`, nên `clean` không thể xóa sản phẩm vừa được `build` tạo.
+These two commands are not equivalent: the first only cleans; the second requests cleaning and then building. `build` does not invoke `clean` automatically. Gradle respects the safe ordering requested in `clean build`, so `clean` cannot delete artifacts just produced by `build`.
 
-Sau `clean`, build kế tiếp thường tốn công biên dịch lại vì các output đã bị xóa. Nhưng dependency được tải về trong Gradle user home (thường `~/.gradle/caches`), dữ liệu source, VCS và các output bên ngoài build directory **không tự biến mất**. Vì thế:
-- `clean` không phải lệnh “xóa mọi cache”, cũng không thay `--refresh-dependencies`.
-- Không cần chạy `clean` trước mọi `build`; Gradle có cơ chế kiểm tra up-to-date và build cache.
-- Không nên dùng `clean` như cách chữa mọi lỗi dependency hoặc lỗi cấu hình.
+After `clean`, the next build usually has to recompile because outputs were deleted. However, downloaded dependencies in Gradle User Home (typically `~/.gradle/caches`), source files, VCS data, and outputs outside the build directory **do not disappear**. Therefore:
+- `clean` is not a "clear all caches" command, nor does it replace `--refresh-dependencies`.
+- You do not need to run `clean` before every `build`; Gradle has up-to-date checks and a build cache.
+- Do not treat `clean` as a universal fix for dependency or configuration errors.
 
-### 3.2. `check` — xác minh theo những gì đã được nối vào
+### 3.2. `check` — Verifies Whatever Is Wired Into It
 
-Base plugin cho `check` một điểm tập hợp các tác vụ verification. **Bản thân Base plugin không tạo test Java**. Khi áp dụng `java`, `check` sẽ phụ thuộc vào `test`. Khi áp dụng Checkstyle trong dự án Java, `check` có thể gọi thêm `checkstyleMain` và `checkstyleTest`. Các bộ kiểm thử bổ sung, kiểm tra coverage hoặc task tự tạo **chỉ tham gia `check` nếu plugin hoặc build script thực sự kết nối chúng**.
+The Base plugin gives `check` as a gathering point for verification tasks. **The Base plugin itself does not create Java tests**. When `java` is applied, `check` depends on `test`. When Checkstyle is applied in a Java project, `check` can also invoke `checkstyleMain` and `checkstyleTest`. Additional test suites, coverage checks, or custom tasks **participate in `check` only if a plugin or build script actually connects them**.
 
 ~~~bash
 ./gradlew check
 ./gradlew check --dry-run
 ~~~
 
-`--dry-run` hiển thị các task dự định được yêu cầu/chạy nhưng **không thực thi hành động của task**. Sử dụng nó để kiểm chứng `check` có nối đến `test`, `checkstyleMain`... hay không; đừng coi `--dry-run` là kiểm thử thành công.
+`--dry-run` shows the tasks planned to be requested/run without **executing task actions**. Use it to verify whether `check` connects to `test`, `checkstyleMain`, etc.; do not treat `--dry-run` as passing tests.
 
-Quan trọng: `check` có thể kích hoạt `compileJava` và `compileTestJava` gián tiếp để test chạy được. “`check` không đóng gói” **không có nghĩa** “`check` không biên dịch”.
+Important: `check` can indirectly trigger `compileJava` and `compileTestJava` so tests can run. "`check` does not package" **does not mean** "`check` does not compile".
 
-### 3.3. `assemble` — tạo artifact, không thay thế kiểm thử
+### 3.3. `assemble` — Builds Artifacts, Does Not Replace Testing
 
-Base plugin tạo lifecycle task `assemble` và cho plugin khác gắn nhiệm vụ tạo sản phẩm. Với Java plugin, `assemble` phụ thuộc `jar`; `jar` lại cần `classes`, nên Gradle biên dịch mã rồi tạo JAR khi cần.
+The Base plugin creates the `assemble` lifecycle task and lets other plugins attach artifact-building duties. With the Java plugin, `assemble` depends on `jar`; `jar` in turn needs `classes`, so Gradle compiles code and builds the JAR as needed.
 
 ~~~bash
 ./gradlew assemble
 ./gradlew assemble --dry-run
 ~~~
 
-Với Java plugin, sản phẩm thường ở `build/libs/`. `assemble` **không mặc định phụ thuộc `test`**: việc tạo được JAR không chứng minh test chạy hoặc đỗ. Nếu dùng `application`, còn có các gói phân phối ZIP/TAR do Distribution plugin nối vào `assemble`.
+With the Java plugin, outputs typically land in `build/libs/`. `assemble` **does not depend on `test` by default**: producing a JAR does not prove tests ran or passed. If `application` is used, ZIP/TAR distribution archives from the Distribution plugin are also wired into `assemble`.
 
-### 3.4. `build` — tổng hợp artifact và verification
+### 3.4. `build` — Combines Artifacts and Verification
 
-Base plugin định nghĩa `build` phụ thuộc `check` và `assemble`. Với Java, điều này thường gồm cả `test` và `jar`. Nếu các plugin khác gắn task vào hai nhánh đó, `build` bao gồm chúng một cách tự nhiên.
+The Base plugin defines `build` as depending on `check` and `assemble`. With Java, this usually includes both `test` and `jar`. If other plugins attach tasks to those two branches, `build` naturally includes them.
 
 ~~~bash
 ./gradlew build
 ./gradlew build --dry-run
 ~~~
 
-Gradle **không tự hiểu** kiểm thử tích hợp, kiểm tra bảo mật, Docker image, code coverage, upload artifact, triển khai production... phải nằm trong `build`. Chúng chỉ xuất hiện khi được plugin hoặc build script gắn vào đồ thị. Nếu test thất bại, `build` thất bại; không được giả định artifact đã/ chưa tạo xong tại thời điểm lỗi vì thứ tự hai nhánh không cố định.
+Gradle **does not automatically know** that integration tests, security scans, Docker images, code coverage, artifact uploads, or production deployment belong in `build`. They appear only when a plugin or build script wires them into the graph. If tests fail, `build` fails; do not assume artifacts have or have not been built at the moment of failure because the order between the two branches is not fixed.
 
-## 4. Ý nghĩa đổi theo plugin
+## 4. How Meanings Change by Plugin
 
-| Plugin ở project | `clean` | `check` | `assemble` | `build` |
+| Plugin on Project | `clean` | `check` | `assemble` | `build` |
 | --- | --- | --- | --- | --- |
-| `base` | Xóa build directory | Có sẵn điểm móc verification; mặc định chưa có test Java | Có sẵn điểm móc artifact; mặc định chưa có JAR | Phụ thuộc hai lifecycle task `check` và `assemble`; có thể gần như không làm gì nếu không gắn task |
-| `java` | Như Base | Gọi `test`, kèm những kiểm tra được gắn thêm | Gọi `jar` (và artifact bổ sung nếu cấu hình) | Bao gồm `check` và `assemble`, tức test và JAR trong cấu hình Java điển hình |
-| `java-library` | Như Java | Kế thừa kiểm thử từ Java | Kế thừa JAR và có mô hình `api`/`implementation` cho thư viện | Như Java cộng các task được plugin khác nối thêm |
-| `application` | Như Java | Kiểm tra Java như trên | JAR cùng các phân phối ZIP/TAR của Distribution plugin | Bao gồm kiểm tra và đóng gói ứng dụng; **không có nghĩa tự chạy task `run`** |
-| `checkstyle` cùng `java` | Không thay ý nghĩa cơ bản | Nối thêm các task phân tích Checkstyle của các source set | Không biến `assemble` thành tác vụ kiểm tra | `build` sẽ bao gồm Checkstyle vì gọi `check` |
-| `jacoco` cùng `java` | Không thay ý nghĩa cơ bản | **Không tự** nối `jacocoTestCoverageVerification` vào `check` | Không tự tạo report coverage qua `assemble` | Muốn chặn build theo coverage thì phải thiết lập rule và wiring phù hợp |
+| `base` | Deletes build directory | Provides verification hook; no Java tests by default | Provides artifact hook; no JAR by default | Depends on lifecycle tasks `check` and `assemble`; may do virtually nothing if no tasks are attached |
+| `java` | Same as Base | Runs `test`, plus any attached checks | Runs `jar` (and extra artifacts if configured) | Includes `check` and `assemble`, i.e., tests and JAR in a typical Java setup |
+| `java-library` | Same as Java | Inherits Java verification | Inherits JAR and provides `api`/`implementation` model for libraries | Same as Java plus tasks wired by other plugins |
+| `application` | Same as Java | Java verification as above | JAR plus ZIP/TAR distributions from Distribution plugin | Includes verification and app packaging; **does not automatically execute the `run` task** |
+| `checkstyle` with `java` | No change to basic meaning | Attaches Checkstyle analysis tasks for source sets | Does not turn `assemble` into a verification task | `build` will include Checkstyle because it invokes `check` |
+| `jacoco` with `java` | No change to basic meaning | Does **not automatically** wire `jacocoTestCoverageVerification` into `check` | Does not generate coverage reports via `assemble` | To fail the build on coverage, you must configure rules and wire them appropriately |
 
-Lưu ý ở hàng `base`: một build chỉ áp dụng Base plugin có thể báo `BUILD SUCCESSFUL` nhưng **không có một test hay artifact nào**. Bốn tên task là **quy ước mở rộng của plugin**, không phải bằng chứng build đã đáp ứng yêu cầu chất lượng.
+Note on the `base` row: a build applying only the Base plugin can report `BUILD SUCCESSFUL` while running **zero tests and producing zero artifacts**. The four task names are **extensible plugin conventions**, not proof that the build meets quality requirements.
 
-### 4.1. Java Library và Application: chọn đúng sản phẩm
+### 4.1. Java Library and Application: Choosing the Right Output
 
-- `java-library`: dành cho thư viện Java. `assemble` tạo JAR; `check` chạy những kiểm tra được cấu hình. Plugin này cho phép công bố dependency qua `api` khi public API của thư viện yêu cầu.
-- `application`: dành cho ứng dụng JVM có main class. Plugin này áp dụng Java và Distribution plugin, tạo thêm `run`, `startScripts`, `distZip`, `distTar`, `installDist`. Các gói phân phối nối với `assemble`, vì vậy `build` cũng tạo chúng.
-- `run` là **task riêng để chạy ứng dụng**; `build` không mặc định gọi `run`. `installDist` cũng là task riêng nếu muốn cài ứng dụng vào thư mục local để kiểm tra.
+- `java-library`: for Java libraries. `assemble` produces a JAR; `check` runs configured verifications. This plugin lets you expose dependencies via `api` when the library's public API requires it.
+- `application`: for JVM applications with a main class. This plugin applies the Java and Distribution plugins, adding `run`, `startScripts`, `distZip`, `distTar`, and `installDist`. Distribution packages wire into `assemble`, so `build` produces them too.
+- `run` is a **separate task for running the application**; `build` does not invoke `run` by default. `installDist` is likewise a separate task when you want to install the application into a local directory for inspection.
 
-### 4.2. Checkstyle và JaCoCo: tránh suy luận “đã bật plugin thì check hết”
+### 4.2. Checkstyle and JaCoCo: Avoiding "Plugin Enabled Means Everything Is Checked"
 
-Checkstyle plugin gắn `checkstyleMain` và `checkstyleTest` vào `check` khi dùng với Java. Nhưng bạn phải cung cấp cấu hình Checkstyle thích hợp (mặc định ở `config/checkstyle/checkstyle.xml`) và xử lý lỗi quy tắc như một bước kiểm chứng thực sự.
+The Checkstyle plugin attaches `checkstyleMain` and `checkstyleTest` to `check` when used with Java. However, you must provide an appropriate Checkstyle configuration (by default at `config/checkstyle/checkstyle.xml`) and treat rule violations as real verification failures.
 
-JaCoCo lại có khác biệt đáng nhớ: `jacocoTestReport` không mặc định phụ thuộc `test`; `jacocoTestCoverageVerification` cũng **không mặc định** là dependency của `check`. Vì vậy chỉ thêm `id 'jacoco'` chưa thể kết luận `./gradlew build` sẽ chặn bản build khi coverage dưới ngưỡng. Cần cấu hình violation rules và gắn task verification vào `check` một cách chủ động.
+JaCoCo has a notable difference: `jacocoTestReport` does not depend on `test` by default; `jacocoTestCoverageVerification` is also **not** a default dependency of `check`. Thus, merely adding `id 'jacoco'` does not mean `./gradlew build` will fail the build when coverage is below threshold. You must configure violation rules and explicitly wire the verification task into `check`.
 
-## 5. Phòng thực hành: quan sát 4 lệnh trên cùng một dự án Java 17
+## 5. Practice Lab: Observing the 4 Commands on the Same Java 17 Project
 
-### 5.1. Tạo dự án nhỏ
+### 5.1. Create a Small Project
 
-Ví dụ dùng **Gradle Groovy DSL**. Giữ Gradle Wrapper ở gốc dự án; nếu không có Wrapper, dùng Gradle đã cài để chạy `gradle :wrapper` một lần. Các file cần có:
+This example uses **Gradle Groovy DSL**. Keep the Gradle Wrapper at the project root; if there is no Wrapper, use an installed Gradle to run `gradle :wrapper` once. Required files:
 
 ~~~text
 task-lifecycle-lab/
@@ -178,7 +178,7 @@ tasks.named('test') {
 }
 ~~~
 
-Các phiên bản JUnit chỉ dùng cho bài thực hành, không phải tuyên bố phiên bản mới nhất. Cần có JDK 17 được Gradle toolchain nhận diện (hoặc cơ chế tải toolchain được cấu hình) và mạng khi tải dependency lần đầu.
+The JUnit versions are for this lab only, not a claim of the latest release. You need a JDK 17 recognized by Gradle toolchains (or a configured toolchain download mechanism) and network access the first time dependencies are downloaded.
 
 **`src/main/java/example/Calculator.java`:**
 
@@ -205,7 +205,7 @@ public final class App {
     }
 
     public static void main(String[] args) {
-        System.out.println("Kết quả: " + Calculator.sum(2, 3));
+        System.out.println("Result: " + Calculator.sum(2, 3));
     }
 }
 ~~~
@@ -226,9 +226,9 @@ class CalculatorTest {
 }
 ~~~
 
-Ba file Java có package khớp với thư mục, dùng cú pháp hợp lệ với Java 17. Plugin `java` biên dịch được hai file nguồn, plugin test dùng JUnit Jupiter để chạy `CalculatorTest`. `main` được chạy độc lập sau khi build; `java` không tự cung cấp task `run`.
+The three Java files have packages matching their directories and use valid Java 17 syntax. The `java` plugin compiles the two main source files, and the test task uses JUnit Jupiter to run `CalculatorTest`. `main` is executed independently after building; `java` does not provide a `run` task automatically.
 
-### 5.2. Đọc task graph trước khi chạy thật
+### 5.2. Read the Task Graph Before Running for Real
 
 ~~~bash
 ./gradlew tasks --all
@@ -237,15 +237,15 @@ Ba file Java có package khớp với thư mục, dùng cú pháp hợp lệ v�
 ./gradlew build --dry-run
 ~~~
 
-Mục tiêu quan sát (không phải bản sao nguyên văn log Gradle):
-- `assemble` kéo `classes` và `jar`.
-- `check` kéo `test`; `test` cần `testClasses`, nên cũng biên dịch mã và test khi cần.
-- `build` có cả nhánh `assemble` và `check`.
-- `clean` không tự xuất hiện trong `build --dry-run` vì `build` không phụ thuộc `clean`.
+What to observe (not a verbatim copy of Gradle logs):
+- `assemble` pulls in `classes` and `jar`.
+- `check` pulls in `test`; `test` needs `testClasses`, so it also compiles main and test code as needed.
+- `build` includes both the `assemble` and `check` branches.
+- `clean` does not appear automatically in `build --dry-run` because `build` does not depend on `clean`.
 
-Số lượng, thứ tự và trạng thái task trên console còn tùy Gradle, plugin, source set và các tùy biến khác. Đừng học thuộc một danh sách task log cố định thay cho cách đọc quan hệ dependency.
+The exact number, order, and status of tasks on the console depend on Gradle, plugins, source sets, and other customizations. Do not memorize a fixed list of task log lines instead of reading dependency relationships.
 
-### 5.3. Chạy từng lệnh và quan sát kết quả
+### 5.3. Run Each Command and Observe the Output
 
 ~~~bash
 ./gradlew clean
@@ -254,28 +254,28 @@ Số lượng, thứ tự và trạng thái task trên console còn tùy Gradle,
 ./gradlew build
 ~~~
 
-1. Sau `clean`, output trong `build/` của project được xóa. Nếu chưa có output, task vẫn có thể hoàn thành.
-2. Sau `assemble`, kiểm tra thư mục `build/libs/` có JAR. Với ví dụ `java`, bước này không chủ động yêu cầu test.
-3. Sau `check`, kiểm tra task `test` có được chạy hoặc xác định trạng thái `UP-TO-DATE`; kết quả test thường có tại `build/reports/tests/test/index.html` nếu test đã thực thi.
-4. Sau `build`, kiểm tra tổng thể; những task đã chạy ở bước 2–3 có thể báo `UP-TO-DATE` vì input/output không đổi.
+1. After `clean`, outputs in the project's `build/` are deleted. Even if no outputs existed yet, the task can still succeed.
+2. After `assemble`, check `build/libs/` for the JAR. In this `java` example, this step does not actively request tests.
+3. After `check`, check whether the `test` task executed or was determined `UP-TO-DATE`; test results are normally at `build/reports/tests/test/index.html` if tests ran.
+4. After `build`, inspect the overall result; tasks already run in steps 2–3 may report `UP-TO-DATE` because inputs/outputs did not change.
 
-Chạy class Java bằng `java` để kiểm chứng output ứng dụng (sau khi đã chạy `assemble`, `build` hoặc `classes`):
+Run the Java class with `java` to verify application output (after running `assemble`, `build`, or `classes`):
 
 ~~~bash
 java -cp build/classes/java/main example.App
 ~~~
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ~~~text
-Kết quả: 5
+Result: 5
 ~~~
 
-Các lệnh Gradle có thêm log task, thời gian và thông tin runtime khác nhau; không nên nhầm log `BUILD SUCCESSFUL` với stdout của `App`. Nếu muốn chạy qua Gradle, cần áp dụng plugin `application` và đặt `application.mainClass` đúng.
+Gradle commands include additional task logs, timing, and runtime messages; do not confuse `BUILD SUCCESSFUL` logs with the stdout of `App`. To run via Gradle, apply the `application` plugin and set `application.mainClass` appropriately.
 
-### 5.4. Thí nghiệm có kiểm soát: build artifact có thay được test không?
+### 5.4. Controlled Experiment: Can Building Artifacts Substitute for Tests?
 
-Trong **bản sao của dự án thực hành**, tạm sửa assertion ở `CalculatorTest` thành `assertEquals(6, Calculator.sum(2, 3));`, trong khi mã thật vẫn trả 5.
+In a **copy of the practice project**, temporarily change the assertion in `CalculatorTest` to `assertEquals(6, Calculator.sum(2, 3));`, while the production code still returns 5.
 
 ~~~bash
 ./gradlew assemble
@@ -283,18 +283,18 @@ Trong **bản sao của dự án thực hành**, tạm sửa assertion ở `Calc
 ./gradlew build
 ~~~
 
-Kỳ vọng:
-- `assemble` vẫn có thể thành công vì nhánh tạo JAR **không mặc định chạy `test`**.
-- `check` thất bại khi `test` chạy assertion sai.
-- `build` thất bại vì phụ thuộc `check`, dù các task tạo artifact có thể hoàn tất hoặc chưa tùy lịch task.
+Expected results:
+- `assemble` can still succeed because the JAR-building branch **does not run `test` by default**.
+- `check` fails when `test` runs the failing assertion.
+- `build` fails because it depends on `check`, regardless of whether artifact-building tasks have finished or not depending on task scheduling.
 
-Khôi phục `assertEquals(5, ...)` rồi chạy lại `./gradlew check`. **Đây là bằng chứng thực tế** cho ý nghĩa khác nhau của `assemble` và `check`.
+Restore `assertEquals(5, ...)` and re-run `./gradlew check`. **This is practical proof** of the difference in meaning between `assemble` and `check`.
 
-## 6. Quan sát sự thay đổi khi đổi hoặc thêm plugin
+## 6. Observing Changes When Swapping or Adding Plugins
 
-### 6.1. Chỉ áp dụng Base plugin
+### 6.1. Applying Only the Base Plugin
 
-Trong một dự án **thực hành riêng**, `build.gradle` có thể đơn giản là:
+In a **separate practice project**, `build.gradle` can simply be:
 
 ~~~groovy
 plugins {
@@ -302,11 +302,11 @@ plugins {
 }
 ~~~
 
-Chạy `./gradlew tasks`, `./gradlew check`, `./gradlew assemble` và `./gradlew build`. Có các lifecycle task chuẩn, nhưng không có `compileJava`, `test` hoặc `jar` do Base plugin tự tạo. Nếu chưa thêm task tùy biến, việc báo build thành công không chứng minh mã Java đã được kiểm thử hay đóng gói.
+Run `./gradlew tasks`, `./gradlew check`, `./gradlew assemble`, and `./gradlew build`. Standard lifecycle tasks exist, but there is no `compileJava`, `test`, or `jar` created by the Base plugin. Without custom tasks, a successful build message does not prove Java code was tested or packaged.
 
-### 6.2. Đổi dự án Java thành Application
+### 6.2. Changing the Java Project to an Application
 
-Trong dự án phần 5, **thay** khối plugin và thêm cấu hình application (giữ nguyên toolchain, dependencies, test):
+In the Section 5 project, **replace** the plugins block and add application configuration (keeping toolchain, dependencies, and test config):
 
 ~~~groovy
 plugins {
@@ -318,7 +318,7 @@ application {
 }
 ~~~
 
-Đây là đoạn thay thế `plugins { id 'java' }` cũ, không phải tệp build đầy đủ độc lập. `application` tự kéo Java plugin và Distribution plugin.
+This replaces the previous `plugins { id 'java' }` block, not a standalone complete build file. `application` automatically pulls in the Java plugin and the Distribution plugin.
 
 ~~~bash
 ./gradlew run
@@ -328,17 +328,17 @@ application {
 ./gradlew installDist
 ~~~
 
-`run` in `Kết quả: 5` từ ứng dụng; `assemble` sẽ đóng gói cả JAR và phân phối ZIP/TAR (đầu ra thường có ở `build/distributions/`); `installDist` tạo một thư mục cài ứng dụng (thường trong `build/install/`). `build` vẫn phụ thuộc `check` và `assemble` nhưng **không tự gọi `run` hoặc `installDist`**. Sự khác biệt đến từ plugin, không phải tên lệnh `build` thay đổi.
+`run` prints `Result: 5` from the application; `assemble` packages both the JAR and ZIP/TAR distributions (outputs typically in `build/distributions/`); `installDist` creates an installation directory for the app (typically in `build/install/`). `build` still depends on `check` and `assemble` but **does not automatically invoke `run` or `installDist`**. The difference comes from the plugins, not from the meaning of the `build` command name changing.
 
-### 6.3. Tự nối một task kiểm tra vào `check`
+### 6.3. Wiring a Custom Verification Task Into `check`
 
-Với dự án Java phần 5, thêm đoạn sau **vào cuối `build.gradle`** khi vẫn có Java plugin:
+In the Section 5 Java project, append the following **at the end of `build.gradle`** while keeping the Java plugin:
 
 ~~~groovy
 tasks.register('verifyMainSource') {
     doLast {
         if (!project.file('src/main/java/example/App.java').isFile()) {
-            throw new GradleException('Thiếu App.java')
+            throw new GradleException('Missing App.java')
         }
     }
 }
@@ -348,20 +348,20 @@ tasks.named('check') {
 }
 ~~~
 
-Giờ `./gradlew check` **và** `./gradlew build` đều yêu cầu `verifyMainSource`, còn `./gradlew assemble` không tự yêu cầu nó. Đây là cách mở rộng quy ước Gradle: **gắn kiểm tra vào `check`**. Task kiểm tra này chỉ minh họa kiểm tra tồn tại file, chưa thay thế kiểm thử hành vi.
+Now both `./gradlew check` **and** `./gradlew build` require `verifyMainSource`, whereas `./gradlew assemble` does not require it. This is how Gradle conventions are extended: **attach verifications to `check`**. This check task merely illustrates verifying file existence and does not replace behavioral tests.
 
-Đối với artifact do task tùy biến tạo, nguyên tắc tương tự: nối task tạo artifact vào `assemble` thay vì nối tùy tiện trực tiếp vào `build`, để `assemble` và `build` cùng phản ánh sản phẩm cần phát hành.
+For artifacts produced by custom tasks, follow the analogous principle: wire artifact-producing tasks into `assemble` instead of arbitrarily wiring them directly into `build`, so that `assemble` and `build` both reflect the releasable outputs.
 
-## 7. Dùng lệnh trong build nhiều project
+## 7. Using Commands in Multi-Project Builds
 
-Giả sử `settings.gradle` có:
+Suppose `settings.gradle` has:
 
 ~~~groovy
 rootProject.name = 'multi-task-lab'
 include 'core', 'app'
 ~~~
 
-Trong `core/build.gradle` có `java-library`, còn `app/build.gradle` có `application`. Khi đứng ở root:
+`core/build.gradle` uses `java-library`, and `app/build.gradle` uses `application`. From root:
 
 ~~~bash
 ./gradlew projects
@@ -373,17 +373,17 @@ Trong `core/build.gradle` có `java-library`, còn `app/build.gradle` có `appli
 ./gradlew clean build
 ~~~
 
-- `./gradlew build` là **task selector**: chọn các task `build` phù hợp ở root/các subproject bên dưới, nên giúp build nhiều project trong cùng cây.
-- `:core:check` chỉ yêu cầu task verification của `:core` và những dependency cần thiết.
-- `:core:assemble` tạo các artifact của `:core`, không mặc định kiểm thử `:app`.
-- `:app:build` yêu cầu build của ứng dụng và các task dependency cần để build nó. **Không tự suy ra `:core:check` sẽ chạy** chỉ vì `:app` có dependency mã vào `:core`.
-- `:app:clean` dọn build directory của riêng `:app`; nếu muốn dọn nhiều project từ root, dùng task selector `clean` phù hợp.
+- `./gradlew build` is a **task selector**: it selects matching `build` tasks at root and subprojects beneath it, building multiple projects across the tree.
+- `:core:check` requests only `:core`'s verification tasks and their required dependencies.
+- `:core:assemble` produces `:core`'s artifacts and does not test `:app` by default.
+- `:app:build` requests the application's build and the task dependencies needed to build it. **Do not assume `:core:check` will run** merely because `:app` has a code dependency on `:core`.
+- `:app:clean` cleans only `:app`'s build directory; to clean multiple projects from root, use the `clean` task selector appropriately.
 
-**Lưu ý:** Project dependency (`implementation project(':core')`) giúp Gradle lấy đúng output và thứ tự biên dịch cần thiết, nhưng nó không tự tạo một chính sách “kiểm thử mọi project phụ thuộc” khi chỉ gọi `:app:build`. Khi CI phải kiểm thử tất cả project, hãy chạy task phù hợp trên toàn build hoặc xác định rõ các task cần yêu cầu.
+**Note:** Project dependencies (`implementation project(':core')`) let Gradle obtain the needed outputs and compilation order, but they do not automatically establish a policy of "verify all depended-upon projects" when invoking `:app:build`. When CI must verify every project, run the appropriate task across the whole build or explicitly list the required tasks.
 
-## 8. Đọc log và kiểm tra đúng task thực thi
+## 8. Reading Logs and Confirming Which Tasks Actually Executed
 
-Những lệnh hữu ích để không đoán mò:
+Useful commands to avoid guessing:
 
 ~~~bash
 ./gradlew help --task build
@@ -394,68 +394,68 @@ Những lệnh hữu ích để không đoán mò:
 ./gradlew build --rerun-tasks
 ~~~
 
-- `help --task build`: hỏi Gradle task đó thuộc project nào và dùng để làm gì.
-- `tasks --all`: xem task khả dụng; sự hiện diện của task **chưa chắc** có dependency bạn mong muốn.
-- `--dry-run`: xem kế hoạch thực thi không chạy hành động của task. Các task được liệt kê thường hiển thị `SKIPPED` do dry run; đây không phải dấu hiệu test bị lỗi.
-- `--info`: xem thông tin chi tiết hơn về việc chọn task, cache, up-to-date và dependency.
-- `--rerun-tasks`: buộc chạy lại những task trong đồ thị mà không cần xóa build directory như `clean`.
+- `help --task build`: asks Gradle which projects own that task and what it does.
+- `tasks --all`: inspects available tasks; a task's presence **does not guarantee** it has the dependencies you expect.
+- `--dry-run`: previews the execution plan without running task actions. Listed tasks typically show `SKIPPED` due to dry-run; this is not a sign of failing tests.
+- `--info`: shows more detail on task selection, caching, up-to-date checks, and dependencies.
+- `--rerun-tasks`: forces tasks in the graph to re-run without deleting the build directory like `clean`.
 
-Các trạng thái thường gặp:
+Common task statuses:
 
-| Trạng thái | Cách hiểu đúng |
+| Status | Accurate Interpretation |
 | --- | --- |
-| `UP-TO-DATE` | Input/output theo khai báo cho phép Gradle bỏ qua hành động vì kết quả đang còn hiệu lực; thường là tối ưu bình thường |
-| `FROM-CACHE` | Gradle phục hồi output task từ build cache thay vì thực thi lại hành động |
-| `NO-SOURCE` | Task nguồn không có file đầu vào phù hợp; nếu là `test`, phải kiểm tra test thật sự được phát hiện hay chưa |
-| `SKIPPED` | Task bị bỏ qua vì điều kiện, cấu hình hoặc chế độ chạy; tra log/task config để biết lý do |
-| `FAILED` | Có task thất bại; cần đọc task path và nguyên nhân cụ thể, không mặc định lỗi ở `build` lifecycle |
+| `UP-TO-DATE` | Declared inputs/outputs allow Gradle to skip the action because outputs remain valid; normal optimization |
+| `FROM-CACHE` | Gradle restored task outputs from the build cache instead of re-executing the action |
+| `NO-SOURCE` | Source task had no matching input files; if this is `test`, check whether tests are actually being discovered |
+| `SKIPPED` | Task was skipped due to conditions, configuration, or execution mode; check logs/task config for why |
+| `FAILED` | A task failed; read the exact task path and root cause rather than blaming the `build` lifecycle by default |
 
-Đặc biệt, `BUILD SUCCESSFUL` chỉ nói những **task đã được yêu cầu và chạy hợp lệ** đã hoàn thành. Nếu project chưa khai báo test, bộ kiểm thử không được phát hiện hoặc ai đó dùng `-x test`, kết quả thành công **không chứng minh chất lượng sản phẩm**.
+In particular, `BUILD SUCCESSFUL` only states that **the requested and validly scheduled tasks** completed. If a project declares no tests, tests are not discovered, or someone passed `-x test`, a successful result **does not prove product quality**.
 
-### Các nhầm lẫn cần tránh
+### Misconceptions to Avoid
 
-1. **“`build` luôn xóa build directory trước.”** Sai; muốn dọn, gọi `clean`. Dùng `clean build` khi thật sự cần build sạch.
-2. **“`assemble` chạy đủ test.”** Sai trong cấu hình Java chuẩn. `assemble` thiên về sản phẩm; `check` thiên về xác minh.
-3. **“`check` luôn kiểm tra bảo mật, integration test và coverage.”** Sai; chỉ chạy task được nối vào `check`, trực tiếp hoặc qua plugin.
-4. **“`build` đồng nghĩa chạy ứng dụng.”** Sai; muốn chạy với Application plugin thì dùng `run`.
-5. **“Thêm JaCoCo là `build` tự chặn coverage thấp.”** Sai; task kiểm chứng coverage phải được cấu hình và nối vào `check`.
-6. **“`clean` xóa cache dependency và sửa được mọi lỗi.”** Sai; clean chỉ xử lý output của project theo cấu hình.
-7. **“`:app:build` luôn chạy `:core:check`.”** Sai; cần phân biệt project dependency phục vụ biên dịch với chính sách chạy verification của từng project.
-8. **“`build -x test` vẫn xác minh toàn bộ test.”** Sai; `-x test` loại task `test` được chỉ định. Không dùng đó như bằng chứng test đã qua.
+1. **"`build` always cleans the build directory first."** False; to clean, invoke `clean`. Use `clean build` when you genuinely need a clean rebuild.
+2. **"`assemble` runs all tests."** False in standard Java setups. `assemble` focuses on artifacts; `check` focuses on verification.
+3. **"`check` always runs security scans, integration tests, and coverage."** False; it only runs tasks wired into `check`, directly or via plugins.
+4. **"`build` means running the application."** False; to run with the Application plugin, use `run`.
+5. **"Adding JaCoCo makes `build` fail on low coverage automatically."** False; the coverage verification task must be configured and wired into `check`.
+6. **"`clean` clears the dependency cache and fixes all errors."** False; `clean` only handles the project's configured build output directory.
+7. **"`:app:build` always runs `:core:check`."** False; distinguish compilation project dependencies from per-project verification policies.
+8. **"`build -x test` still verifies all tests."** False; `-x test` excludes the specified `test` task. Never use it as proof that tests passed.
 
-## 9. Checklist và bài luyện
+## 9. Checklist and Practice Exercises
 
-### Chọn lệnh theo nhu cầu
+### Choosing Commands by Need
 
-| Cần làm gì? | Lệnh khởi đầu | Điều cần xác minh |
+| What do you need? | Starting Command | What to Verify |
 | --- | --- | --- |
-| Dọn output trước khi phân tích lỗi sản phẩm cũ | `./gradlew clean` | Đường dẫn build directory cần dọn |
-| Kiểm tra test/lint mà không yêu cầu đóng gói đầy đủ | `./gradlew check` | Các task đã gắn vào `check` |
-| Tạo JAR/gói phân phối để thử nhanh | `./gradlew assemble` | Plugin, artifact và path đầu ra |
-| Kiểm tra + tạo các artifact chuẩn | `./gradlew build` | Hai nhánh `check`/`assemble` và mọi kiểm tra cần thiết |
-| Kiểm tra và đóng gói từ output mới | `./gradlew clean build` | Đúng thứ tự, chấp nhận chi phí rebuild |
-| Chỉ build một project trong monorepo | `./gradlew :app:build` | Không bỏ sót test của các project khác nếu CI yêu cầu |
+| Clean outputs before analyzing stale build artifacts | `./gradlew clean` | The build directory path being cleaned |
+| Run tests/lint without requiring full packaging | `./gradlew check` | Which tasks are attached to `check` |
+| Build JAR/distribution packages for quick testing | `./gradlew assemble` | Plugins, artifacts, and output paths |
+| Run standard verification + produce standard artifacts | `./gradlew build` | Both `check`/`assemble` branches and all required checks |
+| Verify and package from fresh outputs | `./gradlew clean build` | Proper ordering, accepting the rebuild cost |
+| Build only one project in a monorepo | `./gradlew :app:build` | Not missing tests of other projects if CI requires them |
 
-### Bài luyện tự kiểm tra
+### Self-Check Exercises
 
-**Bài 1.** Một project chỉ áp dụng `base`, không task tự tạo. `./gradlew build` thành công. Có thể kết luận JUnit test đã chạy không? **Đáp án:** Không. Base plugin chỉ cung cấp lifecycle task; chưa có Java test.
+**Exercise 1.** A project applies only `base`, with no custom tasks. `./gradlew build` succeeds. Can you conclude JUnit tests ran? **Answer:** No. The Base plugin provides only lifecycle tasks; there are no Java tests.
 
-**Bài 2.** Project `java` có test thất bại. Vì sao `assemble` có thể thành công nhưng `build` thất bại? **Đáp án:** `assemble` phụ thuộc `jar`, còn `build` phụ thuộc thêm `check`, và `check` phụ thuộc `test`.
+**Exercise 2.** A `java` project has a failing test. Why can `assemble` succeed while `build` fails? **Answer:** `assemble` depends on `jar`, whereas `build` additionally depends on `check`, and `check` depends on `test`.
 
-**Bài 3.** Khi thay `java` bằng `application`, `assemble` có thể có thêm sản phẩm gì? **Đáp án:** Gói phân phối ứng dụng ZIP/TAR cùng script chạy, bên cạnh JAR.
+**Exercise 3.** When replacing `java` with `application`, what additional artifacts can `assemble` produce? **Answer:** Application distribution ZIP/TAR archives along with launch scripts, in addition to the JAR.
 
-**Bài 4.** Sau khi áp dụng JaCoCo, `check` đã tự chặn coverage dưới ngưỡng chưa? **Đáp án:** Chưa. Cần cấu hình `jacocoTestCoverageVerification` và nối nó vào `check`.
+**Exercise 4.** After applying JaCoCo, does `check` automatically fail when coverage is below threshold? **Answer:** Not yet. You must configure `jacocoTestCoverageVerification` and wire it into `check`.
 
-**Bài 5.** Trong build có `:core` và `:app`, muốn chạy verification toàn bộ project thì nên bắt đầu từ lệnh nào ở root? **Đáp án:** `./gradlew check` (task selector), rồi kiểm tra task graph của từng project; không coi `:app:check` là đương nhiên chạy `:core:check`.
+**Exercise 5.** In a build with `:core` and `:app`, to run verification across the entire project from root, which command should you start with? **Answer:** `./gradlew check` (task selector), then inspect each project's task graph; do not assume `:app:check` runs `:core:check`.
 
-**Tiêu chí hoàn thành:** Bạn tự vẽ được quan hệ `build -> {check, assemble}`, xác nhận được `jar`/`test`/`distZip` trong đồ thị theo plugin, biết vì sao `clean` độc lập và giải thích được đúng phạm vi của `:project:task`.
+**Completion criteria:** You can sketch `build -> {check, assemble}`, verify `jar`/`test`/`distZip` in the graph by plugin, explain why `clean` is independent, and accurately state the scope of `:project:task`.
 
-## Tài liệu chính thức để đối chiếu
+## Official Documentation for Reference
 
-- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): nguồn định nghĩa `clean`, `check`, `assemble`, `build`.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): task `jar`, `test` và liên kết lifecycle.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `distZip`, `distTar` và phân phối ứng dụng.
-- [Gradle — Checkstyle Plugin](https://docs.gradle.org/current/userguide/checkstyle_plugin.html): kết nối kiểm tra chất lượng vào `check`.
-- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): coverage report và verification không tự thuộc `check`.
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/gradle_command_line.html): task selector, `--dry-run`, `--rerun-tasks` và thứ tự an toàn.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): task name so với fully qualified task path.
+- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): source defining `clean`, `check`, `assemble`, and `build`.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `jar`, `test` tasks and lifecycle wiring.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `distZip`, `distTar`, and application distributions.
+- [Gradle — Checkstyle Plugin](https://docs.gradle.org/current/userguide/checkstyle_plugin.html): connecting quality checks to `check`.
+- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): coverage reports and verification not automatically attached to `check`.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/gradle_command_line.html): task selectors, `--dry-run`, `--rerun-tasks`, and safe ordering.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): task names vs. fully qualified task paths.

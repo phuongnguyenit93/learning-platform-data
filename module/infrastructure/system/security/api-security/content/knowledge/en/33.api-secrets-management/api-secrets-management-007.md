@@ -1,147 +1,147 @@
-# Quét secret trong source, image và artifact
+# Scanning for Secrets in Source, Images, and Artifacts
 
-Secret như API key, access token, private key, mật khẩu database, OAuth client secret và webhook signing key thường xuất hiện trong quá trình phát triển, build và phát hành phần mềm. Một secret có thể bị commit vào Git, đóng gói trong JAR, nằm trong một layer cũ của container image, xuất hiện trong source map hoặc bị ghi vào build log. Xóa dòng chứa secret khỏi source hiện tại không có nghĩa secret đã biến mất khỏi Git history, image layer, cache hoặc artifact đã được phát hành.
+Secrets such as API keys, access tokens, private keys, database passwords, OAuth client secrets, and webhook signing keys routinely surface during software development, builds, and releases. A secret may be committed to Git, packaged in a JAR, left inside an old container image layer, emitted in a source map, or printed to a build log. Deleting the line containing a secret from current source does not erase it from Git history, image layers, caches, or already-published artifacts.
 
-Quét secret (secret scanning) là quá trình tìm credential và dữ liệu xác thực nhạy cảm trong các nguồn lưu trữ và sản phẩm build, đánh giá mức độ phơi lộ, rồi xử lý bằng cách thu hồi/thay thế credential và loại bỏ đường phát tán. Việc quét cần bao phủ toàn bộ vòng đời: **source repository, lịch sử Git, pull request, build context, container image, image layer, package và artifact phát hành**.
+Secret scanning is the process of finding credentials and sensitive authentication data across storage sources and build outputs, assessing exposure severity, and remediating by revoking/replacing credentials and eliminating distribution paths. Scanning must cover the entire lifecycle: **source repositories, Git history, pull requests, build contexts, container images, image layers, packages, and release artifacts**.
 
-Secret scanning không chỉ là tìm chuỗi giống API key. Một chương trình hiệu quả phải kết hợp pattern detection, entropy/context, provider verification có kiểm soát, phân loại false positive, quản lý ngoại lệ, quy trình rotation và kiểm tra lại sau remediation. Không để báo cáo scanner làm lộ chính secret mà nó phát hiện.
+Secret scanning is not merely searching for strings that look like API keys. An effective program combines pattern detection, entropy/context, controlled provider verification, false-positive triage, exception governance, rotation workflows, and post-remediation verification. Never let scanner reports leak the very secrets they detect.
 
-## 1. Mục tiêu và phạm vi quét
+## 1. Objectives and Scanning Scope
 
-Một chương trình secret scanning cần trả lời:
+A secret scanning program must answer:
 
-- Secret nào đang tồn tại trong source, Git history, image hoặc artifact?
-- Secret thuộc loại nào, provider/service nào và môi trường nào?
-- Secret nằm trong file, layer, package hay build metadata nào?
-- Nó đã được commit, push, publish hoặc deploy chưa?
-- Credential còn hiệu lực không, có quyền gì và có thể truy cập tài nguyên nào?
-- Ai là owner chịu trách nhiệm thu hồi và thay thế?
-- Secret đã xuất hiện ở những bản build, image digest, release hoặc registry nào?
-- Sau khi xử lý, còn bản sao trong cache, history, fork, mirror hoặc artifact cũ không?
+- Which secrets exist in source, Git history, images, or artifacts?
+- What type, provider/service, and environment does each secret belong to?
+- Which file, layer, package, or build metadata contains the secret?
+- Has it been committed, pushed, published, or deployed?
+- Is the credential still valid, what permissions does it carry, and what resources can it access?
+- Who is the owner responsible for revoking and replacing it?
+- Which builds, image digests, releases, or registries contain the secret?
+- After remediation, do copies still linger in caches, history, forks, mirrors, or older artifacts?
 
-Phạm vi tối thiểu nên gồm:
+Minimum scope should include:
 
-| Vùng | Nội dung cần quét |
+| Area | What to Scan |
 |---|---|
-| Source working tree | File đang được theo dõi, file mới, config, test fixture và script |
-| Git repository | Branch, tag, commit history, merge request/pull request và ref khác |
-| Build context | File được gửi vào Docker/build system, generated config và dependency bundle |
-| Container image | Image config, metadata, filesystem và tất cả layer có thể kiểm tra |
-| Package | JAR, WAR, ZIP, TAR, wheel, npm package, binary và archive lồng nhau |
-| Release artifact | Static bundle, source map, debug symbol, installer, chart và manifest |
-| Artifact/Container registry | Artifact đã publish, các version cũ và digest đang được deploy |
-| CI/CD output | Build log, test report, cache, workspace snapshot và exported environment |
+| Source working tree | Tracked files, new files, configs, test fixtures, and scripts |
+| Git repository | Branches, tags, commit history, merge/pull requests, and other refs |
+| Build context | Files sent into Docker/build systems, generated configs, and dependency bundles |
+| Container image | Image config, metadata, filesystem, and all inspectable layers |
+| Package | JAR, WAR, EAR, ZIP, TAR, wheels, npm packages, binaries, and nested archives |
+| Release artifact | Static bundles, source maps, debug symbols, installers, charts, and manifests |
+| Artifact/Container registry | Published artifacts, older versions, and deployed digests |
+| CI/CD output | Build logs, test reports, caches, workspace snapshots, and exported environments |
 
-Chỉ quét thư mục source hiện tại sẽ bỏ sót secret trong lịch sử, image layer cũ và gói phát hành. Chỉ quét container filesystem cuối cùng cũng có thể bỏ sót dữ liệu đã bị xóa ở layer trên nhưng vẫn tồn tại trong layer dưới.
+Scanning only the current source directory misses secrets in history, older image layers, and release packages. Scanning only the final container filesystem can likewise miss data deleted in a top layer yet still present in an underlying layer.
 
-## 2. Secret nào cần phát hiện?
+## 2. Which Secrets Must Be Detected?
 
-Secret không chỉ là password. Các loại thường gặp:
+Secrets are not limited to passwords. Common types:
 
-| Loại | Ví dụ | Rủi ro |
+| Type | Examples | Risk |
 |---|---|---|
-| API key | Key của payment, email, maps hoặc SaaS API | Gọi API thay mặt tổ chức, tiêu tốn quota hoặc đọc dữ liệu |
-| OAuth credential | Client secret, refresh token, access token | Giả danh client/user hoặc truy cập resource server |
-| Signing key | JWT HMAC secret, RSA/EC private key | Ký token hoặc assertion giả |
-| Encryption key | KEK/DEK, application encryption key | Giải mã dữ liệu hoặc phá vỡ bảo mật dữ liệu |
-| Database credential | Username/password, connection string | Truy cập, sửa hoặc xóa dữ liệu |
-| Cloud credential | Access key, service account key, workload token | Truy cập cloud resource và control plane |
-| Webhook secret | HMAC signing secret | Giả mạo webhook hoặc xác thực callback |
-| SSH/TLS key | Private key, client certificate key | Giả danh máy chủ, workload hoặc operator |
-| Personal access token | Git hosting, package registry, CI token | Đọc repository, publish package hoặc thay đổi pipeline |
-| Session/bearer token | Cookie, bearer token, temporary credential | Chiếm phiên hoặc gọi API bằng quyền của người khác |
+| API key | Payment, email, maps, or SaaS API keys | Call APIs on the organization's behalf, consume quotas, or read data |
+| OAuth credential | Client secrets, refresh tokens, access tokens | Impersonate clients/users or access resource servers |
+| Signing key | JWT HMAC secrets, RSA/EC private keys | Forge tokens or assertions |
+| Encryption key | KEKs/DEKs, application encryption keys | Decrypt data or break data confidentiality |
+| Database credential | Usernames/passwords, connection strings | Access, modify, or delete data |
+| Cloud credential | Access keys, service account keys, workload tokens | Access cloud resources and control planes |
+| Webhook secret | HMAC signing secrets | Spoof webhooks or forge callback verification |
+| SSH/TLS key | Private keys, client certificate keys | Impersonate hosts, workloads, or operators |
+| Personal access token | Git hosting, package registry, CI tokens | Read repositories, publish packages, or alter pipelines |
+| Session/bearer token | Cookies, bearer tokens, temporary credentials | Hijack sessions or invoke APIs with another party's rights |
 
-Một chuỗi có vẻ ngẫu nhiên chưa chắc là secret; ngược lại, secret có thể có entropy thấp hoặc được lưu trong file có tên bình thường. Hãy dùng nhiều tín hiệu thay vì chỉ dựa vào regex hoặc entropy.
+A random-looking string is not necessarily a secret; conversely, a secret may have low entropy or live in an ordinary-looking filename. Use multiple signals rather than relying solely on regex or entropy.
 
-## 3. Các vị trí secret thường bị bỏ sót trong source
+## 3. Commonly Overlooked Secret Locations in Source
 
-Secret có thể xuất hiện trong:
+Secrets can appear in:
 
-- File cấu hình như YAML, JSON, TOML, XML, properties và dotenv.
-- Source code, comment, test, sample, fixture, mock và notebook.
-- Script shell, PowerShell, SQL migration và automation.
-- Dockerfile, compose file, build script và pipeline YAML.
-- Helm chart, Kubernetes manifest, Terraform/Pulumi configuration và plan/state.
-- README, tài liệu nội bộ, code snippet và generated documentation.
-- Frontend JavaScript bundle, source map và static configuration.
-- File certificate/private key, keystore, PEM, P12/PFX và JKS.
-- Binary, archive, backup, dump và file export.
+- Config files such as YAML, JSON, TOML, XML, properties, and dotenv.
+- Source code, comments, tests, samples, fixtures, mocks, and notebooks.
+- Shell scripts, PowerShell, SQL migrations, and automation.
+- Dockerfiles, compose files, build scripts, and pipeline YAML.
+- Helm charts, Kubernetes manifests, Terraform/Pulumi configurations, and plans/states.
+- READMEs, internal docs, code snippets, and generated documentation.
+- Frontend JavaScript bundles, source maps, and static configuration.
+- Certificate/private key files, keystores, PEM, P12/PFX, and JKS.
+- Binaries, archives, backups, dumps, and export files.
 
-Các tên file như **.env.example**, **application-test.yml** hoặc **config.sample.json** không tự động an toàn. Developer có thể copy secret thật vào ví dụ rồi quên thay bằng placeholder. Test credential cũng có thể được dùng lại ở staging/production.
+Filenames such as **.env.example**, **application-test.yml**, or **config.sample.json** are not automatically safe. Developers may copy real secrets into examples and forget to replace them with placeholders. Test credentials can also get reused in staging/production.
 
-Không chỉ quét phần mở rộng file quen thuộc. Có thể đổi tên file, nhúng secret vào binary hoặc archive. Scanner nên nhận diện file theo nội dung/magic bytes khi phù hợp, đồng thời có giới hạn kích thước, độ sâu giải nén và thời gian để tránh bị lợi dụng bằng archive bomb.
+Do not scan only familiar file extensions. Files can be renamed, or secrets embedded inside binaries or archives. Scanners should detect file types by content/magic bytes where appropriate, while enforcing size, extraction depth, and timeout limits to guard against archive bombs.
 
-## 4. Quét Git working tree và pull request
+## 4. Scanning Git Working Trees and Pull Requests
 
-Quét working tree giúp phát hiện secret trước khi commit. Quét pull request giúp chặn secret mới trước khi merge vào nhánh chính.
+Scanning the working tree catches secrets before commit. Scanning pull requests blocks new secrets before merging into main branches.
 
-Các điểm kiểm soát:
+Control points:
 
-1. Developer chạy scanner ở pre-commit hoặc pre-push để nhận phản hồi sớm.
-2. CI quét diff của pull request, gồm file mới, file sửa và rename.
-3. Branch protection yêu cầu secret scan pass trước khi merge.
-4. Scanner kiểm tra cả file tracked và các loại file được đưa vào build context.
-5. Báo cáo chỉ chứa path, line, rule ID, fingerprint và phần giá trị đã mask.
-6. Bypass phải có owner, lý do, thời hạn và audit.
+1. Developers run scanners in pre-commit or pre-push hooks for early feedback.
+2. CI scans pull request diffs, covering added, modified, and renamed files.
+3. Branch protection requires secret scans to pass before merge.
+4. Scanners inspect both tracked files and files included in build contexts.
+5. Reports contain only path, line, rule ID, fingerprint, and masked portions of values.
+6. Bypasses require an owner, justification, expiration, and audit.
 
-Pre-commit hook là lớp hỗ trợ, không phải ranh giới tin cậy: hook có thể bị bỏ qua, máy developer có thể không cài scanner hoặc commit được tạo từ automation khác. CI ở phía server cần là kiểm soát bắt buộc.
+Pre-commit hooks are an assistive layer, not a trust boundary: hooks can be bypassed, developer machines may lack the scanner, or commits may come from other automation. Server-side CI must be the mandatory control.
 
-Không chỉ scan dòng diff khi một secret có thể được ghép từ nhiều phần hoặc được đưa vào file qua generated step. Hãy chọn chế độ quét phù hợp: diff scan cho phản hồi nhanh, full repository scan theo lịch và khi cấu hình scanner thay đổi.
+Do not scan only diff lines when a secret could be assembled across parts or introduced via a generated build step. Choose scanning modes appropriately: diff scans for fast feedback, full repository scans on schedule and whenever scanner configuration changes.
 
-## 5. Quét toàn bộ Git history
+## 5. Scanning Full Git History
 
-Xóa secret khỏi file hiện tại không xóa commit cũ. Git lưu snapshot trong các commit; secret có thể còn trong:
+Deleting a secret from a current file does not remove old commits. Git stores snapshots across commits; secrets can remain in:
 
-- Commit cũ và nhánh chưa merge.
-- Tag/release và branch đã bị bỏ quên.
-- Merge commit, reflog hoặc object chưa được garbage collect.
-- Fork, mirror, clone của developer và CI workspace.
-- Pull request diff, review comment hoặc patch đã lưu.
-- Git LFS object hoặc submodule repository.
+- Older commits and unmerged branches.
+- Tags/releases and abandoned branches.
+- Merge commits, reflogs, or un-garbage-collected objects.
+- Forks, mirrors, developer clones, and CI workspaces.
+- Pull request diffs, review comments, or saved patches.
+- Git LFS objects or submodule repositories.
 
-Full-history scan giúp tìm secret đã tồn tại trước khi scanner được đưa vào CI. Nên quét tất cả ref mà hệ thống có thể truy cập, không chỉ default branch. Với Git LFS và submodule, cần quét nội dung ở kho tương ứng theo quyền được cấp.
+Full-history scans uncover secrets predating CI scanner adoption. Scan all accessible refs, not just the default branch. For Git LFS and submodules, scan contents in the respective repositories within granted permissions.
 
-Nếu phát hiện secret trong history:
+If a secret is detected in history:
 
-1. Xem secret là đã bị lộ; ưu tiên thu hồi hoặc rotate ngay.
-2. Xác định commit, branch, tag, thời gian push và ai có thể đã clone.
-3. Kiểm tra audit log của provider để đánh giá việc sử dụng.
-4. Sau khi credential đã bị vô hiệu hóa, mới cân nhắc rewrite history để giảm phát tán.
-5. Phối hợp developer, CI, mirror, fork và downstream consumer để đồng bộ lịch sử mới.
-6. Quét lại tất cả ref và artifact có liên quan.
+1. Treat the secret as exposed; prioritize revoking or rotating immediately.
+2. Identify the commit, branch, tag, push timestamp, and who could have cloned it.
+3. Check provider audit logs to assess usage.
+4. Only after the credential is invalidated, consider rewriting history to limit further spread.
+5. Coordinate across developers, CI, mirrors, forks, and downstream consumers to sync clean history.
+6. Re-scan all relevant refs and artifacts.
 
-History rewrite không thu hồi credential và không thể xóa bản sao đã được clone hoặc cache. Rotation/revocation mới là biện pháp vô hiệu hóa secret bị lộ. Không yêu cầu rewrite history trước rồi mới xử lý credential vì thao tác đó làm chậm containment.
+History rewriting does not revoke credentials and cannot erase already-cloned or cached copies. Rotation/revocation is what neutralizes an exposed secret. Never require rewriting history first before handling the credential, as that delays containment.
 
-## 6. Phát hiện secret: pattern, entropy và ngữ cảnh
+## 6. Secret Detection: Patterns, Entropy, and Context
 
-Scanner thường kết hợp nhiều kỹ thuật:
+Scanners typically combine multiple techniques:
 
-| Kỹ thuật | Cách hoạt động | Điểm yếu |
+| Technique | How It Works | Weaknesses |
 |---|---|---|
-| Pattern/regex | Nhận diện prefix, cấu trúc hoặc tên field của provider | Có thể bỏ sót secret tùy biến hoặc phát hiện placeholder |
-| Entropy | Tìm chuỗi có độ ngẫu nhiên cao | Hash, ID, checksum và dữ liệu ngẫu nhiên khác có thể bị false positive |
-| Context | Xét tên biến, key, file path và vị trí như api_key, Authorization | Secret có thể dùng tên biến chung hoặc bị encode |
-| Provider-specific detector | Nhận diện format token/key của một dịch vụ cụ thể | Không bao phủ credential tự tạo và format mới |
-| Validation/check | Gọi provider để kiểm tra credential còn hiệu lực | Có thể tạo audit event, rate limit, lockout hoặc phát sinh side effect |
-| Custom rule | Pattern riêng cho secret nội bộ | Cần bảo trì và kiểm soát false positive |
+| Pattern/regex | Matches provider prefixes, structures, or field names | Can miss custom secrets or flag placeholders |
+| Entropy | Finds high-randomness strings | Hashes, IDs, checksums, and other random data cause false positives |
+| Context | Inspects variable names, keys, file paths, and positions like `api_key`, `Authorization` | Secrets may use generic variable names or encoding |
+| Provider-specific detector | Recognizes a specific service's token/key format | Does not cover custom credentials and new formats |
+| Validation/check | Queries provider to check if credential is still valid | Can generate audit events, hit rate limits, cause lockouts, or trigger side effects |
+| Custom rule | Patterns tailored to internal secrets | Requires maintenance and false-positive tuning |
 
-Không có một kỹ thuật nào phát hiện được mọi secret. Ví dụ private key có marker rõ; API token có thể có prefix; một password có thể chỉ là chuỗi ngắn trong URL; credential nội bộ có thể không theo format công khai.
+No single technique detects every secret. For example, private keys have clear markers; API tokens may carry prefixes; passwords can be short strings inside URLs; internal credentials may follow no public format.
 
-### Secret verification có kiểm soát
+### Controlled Secret Verification
 
-Một số scanner hỗ trợ xác minh credential với provider. Chỉ bật khi có quy trình được phê duyệt và scanner dùng kênh an toàn. Cần cân nhắc:
+Some scanners support verifying credentials against providers. Enable this only under an approved process where the scanner uses a secure channel. Consider:
 
-- Có gửi credential tới bên thứ ba hay không và dữ liệu được lưu thế nào.
-- Credential bị kiểm tra có thể tạo audit event hoặc trigger alert không.
-- Provider có rate limit, account lockout hoặc side effect không.
-- Có thể dùng endpoint read-only hoặc metadata introspection không.
-- Kết quả có lưu raw token trong report hay log không.
+- Whether credentials are sent to a third party and how data is stored.
+- Whether checking the credential emits audit events or triggers alerts.
+- Whether the provider enforces rate limits, account lockouts, or side effects.
+- Whether read-only endpoints or metadata introspection can be used.
+- Whether results log or store raw tokens in reports.
 
-Nếu không thể xác minh an toàn, đánh dấu trạng thái unverified và xử lý theo exposure/risk. Không thử gọi API bằng credential nghi ngờ trên production tùy tiện.
+If safe verification is not possible, mark status as unverified and triage based on exposure/risk. Never arbitrarily probe production APIs with suspected credentials.
 
-## 7. Quét container image: filesystem cuối cùng chưa đủ
+## 7. Scanning Container Images: Final Filesystem Is Not Enough
 
-Container image thường gồm nhiều layer bất biến. Ví dụ:
+Container images consist of immutable layers. Example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -151,49 +151,49 @@ RUN rm -f /tmp/build-token
 ENTRYPOINT ["java", "-jar", "/app/application.jar"]
 ~~~
 
-Lệnh xóa file ở layer sau không nhất thiết loại bỏ byte của file khỏi layer trước. Khi image được phân phối, các layer có thể vẫn chứa dữ liệu cũ. Vì vậy, quét chỉ filesystem sau khi tất cả layer được áp dụng có thể không nhìn thấy file đã bị xóa, trong khi người có image vẫn có thể truy xuất nội dung từ layer.
+Deleting a file in a later layer does not necessarily remove the file's bytes from the earlier layer. When the image is distributed, earlier layers still carry the old data. Consequently, scanning only the final merged filesystem can miss the deleted file, whereas anyone holding the image can still extract its contents from the layer.
 
-Quét image nên xem xét:
+Image scanning should examine:
 
-- Filesystem sau khi unpack.
-- Từng layer và whiteout/deletion metadata.
-- Image configuration, history, labels và environment metadata.
-- Entrypoint/CMD, build arguments bị lưu hoặc render vào config.
-- File được copy vào image trong build stage rồi bị xóa ở stage sau.
-- Multi-stage build và intermediate image nếu được lưu trong cache/registry.
-- Image tag cũ, digest cũ và image đang được deploy.
+- The unpacked filesystem.
+- Individual layers and whiteout/deletion metadata.
+- Image configuration, history, labels, and environment metadata.
+- Entrypoint/CMD and build arguments persisted or rendered into config.
+- Files copied into images during build stages and deleted later.
+- Multi-stage builds and intermediate images if persisted in caches/registries.
+- Old image tags, old digests, and currently deployed images.
 
-Quét image cuối cùng là cần thiết nhưng không thay thế việc quét build context, layer và build cache. Nếu secret từng tồn tại trong layer đã publish, cần xử lý credential và phát hành image mới sạch; chỉ xóa tag không đảm bảo mọi bản sao đã biến mất.
+Scanning the final image is necessary, yet it does not replace scanning build contexts, layers, and build caches. If a secret ever resided in a published layer, handle the credential and release a clean new image; deleting a tag alone does not guarantee all copies are gone.
 
-## 8. Các cách secret lọt vào Docker build
+## 8. How Secrets Leak into Docker Builds
 
-Những pattern thường gặp:
+Common patterns:
 
 ~~~dockerfile
-# Không an toàn: secret bị lưu trong image layer/config.
+# Insecure: secret is stored in image layer/config.
 ARG API_TOKEN
 ENV API_TOKEN=$API_TOKEN
 
-# Không an toàn: secret bị copy vào image.
+# Insecure: secret is copied into the image.
 COPY .env /app/.env
 
-# Không an toàn: secret có thể lưu trong layer hoặc build log.
+# Insecure: secret can persist in layer or build logs.
 RUN curl -H "Authorization: Bearer $API_TOKEN" https://service.example/
 ~~~
 
-ARG và ENV không phải secret store. Build argument có thể xuất hiện trong metadata, build history hoặc log tùy builder và cách dùng; ENV thường được lưu trong image configuration. Không truyền secret qua command line hoặc ghi vào layer.
+`ARG` and `ENV` are not secret stores. Build arguments can appear in metadata, build history, or logs depending on builder and usage; `ENV` is commonly saved in image configuration. Never pass secrets via command lines or bake them into layers.
 
-Các biện pháp:
+Measures:
 
-- Giữ secret ngoài build context; kiểm tra .dockerignore nhưng không xem đây là kiểm soát duy nhất.
-- Dùng BuildKit secret mount hoặc cơ chế secret mount tương đương của builder.
-- Không echo secret, bật shell tracing hoặc in environment trong build step.
-- Không dùng secret để tạo file config chứa credential trong final image nếu runtime có thể inject.
-- Dùng multi-stage build để loại bỏ tool và file tạm, nhưng vẫn quét intermediate layers/cache.
-- Xóa build cache có chứa secret sau khi credential đã rotate và theo quy trình của builder.
-- Dùng workload identity/short-lived credential thay vì long-lived key khi có thể.
+- Keep secrets outside the build context; verify `.dockerignore`, though never treat it as the sole control.
+- Use BuildKit secret mounts or equivalent builder secret mount mechanisms.
+- Never echo secrets, enable shell tracing, or print environments during build steps.
+- Never use secrets to generate credentialed config files inside the final image if runtime can inject them.
+- Use multi-stage builds to exclude tools and temporary files, while still scanning intermediate layers/caches.
+- Purge build caches containing secrets after rotating credentials and per builder procedures.
+- Use workload identities/short-lived credentials instead of long-lived keys where possible.
 
-Ví dụ BuildKit secret mount:
+BuildKit secret mount example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -203,69 +203,69 @@ RUN --mount=type=secret,id=repo_token \
     fetch-private-dependency --token "$TOKEN"
 ~~~
 
-Secret mount giúp không đưa secret thành một layer thông thường, nhưng command vẫn có thể làm lộ token qua process arguments, output, crash dump hoặc file do tool tạo ra. Công cụ được gọi phải hỗ trợ cách nhận credential an toàn; không in token ra log.
+Secret mounts avoid baking secrets into normal layers, yet commands can still leak tokens via process arguments, output, crash dumps, or tool-generated files. Invoked tools must support secure credential ingestion; never print tokens to logs.
 
-## 9. Quét package và build artifact
+## 9. Scanning Packages and Build Artifacts
 
-Artifact có thể chứa source, cấu hình, metadata hoặc tài liệu đã được đóng gói. Các dạng cần quan tâm:
+Artifacts can bundle source, config, metadata, or documentation. Areas of concern:
 
-- Java: JAR, WAR, EAR, executable archive và nested JAR.
-- JavaScript: npm tarball, browser bundle, source map và static asset.
-- Python: wheel, sdist, virtual environment và bytecode package.
-- .NET: assembly, publish directory, NuGet package và config transform.
-- Native: executable, shared library, debug symbol và installer.
-- Archive: ZIP, TAR, GZIP, 7z và archive lồng nhau.
-- Deployment: Helm chart, Kubernetes manifest, Terraform plan/state và generated YAML.
-- Release: CLI bundle, desktop/mobile package, backup và export.
+- Java: JAR, WAR, EAR, executable archives, and nested JARs.
+- JavaScript: npm tarballs, browser bundles, source maps, and static assets.
+- Python: wheels, sdists, virtual environments, and bytecode packages.
+- .NET: assemblies, publish directories, NuGet packages, and config transforms.
+- Native: executables, shared libraries, debug symbols, and installers.
+- Archives: ZIP, TAR, GZIP, 7z, and nested archives.
+- Deployment: Helm charts, Kubernetes manifests, Terraform plans/states, and generated YAML.
+- Releases: CLI bundles, desktop/mobile packages, backups, and exports.
 
-Quét artifact sau build giúp phát hiện secret được sinh ra bởi template, resource filtering, code generation hoặc packaging. Cần scan đúng artifact cuối cùng được upload/publish, không chỉ source trước build.
+Post-build artifact scanning catches secrets introduced by templates, resource filtering, code generation, or packaging. Scan the exact final artifact uploaded/published, not only pre-build source.
 
-### Kiểm tra nested archive an toàn
+### Safely Inspecting Nested Archives
 
-Artifact có thể chứa archive khác. Scanner cần:
+Artifacts may contain nested archives. Scanners must:
 
-- Giới hạn tổng số file, số cấp lồng nhau và tổng dung lượng sau giải nén.
-- Chặn path traversal và symlink trỏ ra ngoài workspace.
-- Không thực thi file hoặc script trong artifact để tìm secret.
-- Xác định file type theo nội dung khi phù hợp.
-- Không giải nén vô hạn hoặc theo symlink tùy ý.
-- Ghi nhận file không thể scan do giới hạn hoặc định dạng không hỗ trợ.
+- Cap total file count, nesting depth, and total extracted size.
+- Block path traversal and symlinks pointing outside the workspace.
+- Never execute files or scripts inside artifacts to find secrets.
+- Identify file types by content where appropriate.
+- Avoid unbounded extraction or following arbitrary symlinks.
+- Record files skipped due to limits or unsupported formats.
 
-Kết quả scan passed chỉ có nghĩa là các vùng đã quét không có finding theo rule hiện tại. Nếu một phần artifact bị bỏ qua do quá lớn hoặc định dạng không hỗ trợ, trạng thái phải thể hiện partial/incomplete, không báo pass tuyệt đối.
+A `passed` scan result means only that scanned areas had no findings under current rules. If part of an artifact was skipped due to size or unsupported format, status must reflect `partial`/`incomplete`, never reporting an absolute pass.
 
-## 10. Frontend bundle, source map và cấu hình public
+## 10. Frontend Bundles, Source Maps, and Public Configurations
 
-Mọi giá trị được đóng gói vào browser bundle đều có thể được người dùng tải xuống và đọc. Không đưa private API key, OAuth client secret, signing key, database password hoặc service token vào JavaScript frontend.
+Anything bundled into a browser bundle can be downloaded and read by users. Never put private API keys, OAuth client secrets, signing keys, database passwords, or service tokens into frontend JavaScript.
 
-Các vị trí dễ bỏ sót:
+Easy-to-miss locations:
 
-- File .env.production được build tool inject vào bundle.
-- Source map chứa source gốc và comment có credential.
-- Static JSON config được copy nguyên vào output.
-- Public runtime config có trường nội bộ do template render.
-- Debug endpoint hoặc sourcemap public từ release.
+- `.env.production` files injected into bundles by build tools.
+- Source maps containing original source and comments with credentials.
+- Static JSON configs copied verbatim into build output.
+- Public runtime configs containing internal fields rendered by templates.
+- Debug endpoints or publicly exposed release source maps.
 
-Một số key được thiết kế để public (ví dụ publishable key có giới hạn domain/API) không tương đương secret. Cần xác nhận semantics của provider và quyền thực tế. Đừng gắn nhãn mọi API key là an toàn để public chỉ vì nó được gọi là client key.
+Some keys designed to be public (such as domain/API-restricted publishable keys) are not equivalent to secrets. Confirm provider semantics and actual permissions. Never label every API key as safe to publish just because it is called a client key.
 
-Quét thư mục output cuối cùng, source map, manifest và asset đã minify. Kiểm tra cả domain allowlist, quota và restriction của public key. Nếu một credential có thể thực hiện thao tác privileged hoặc đọc dữ liệu, nó không được đặt trong browser bundle.
+Scan final output directories, source maps, manifests, and minified assets. Also verify domain allowlists, quotas, and restrictions on public keys. If a credential can perform privileged operations or read sensitive data, it must never reside in a browser bundle.
 
-## 11. Quét Terraform, Helm và deployment artifact
+## 11. Scanning Terraform, Helm, and Deployment Artifacts
 
-Deployment artifact có thể chứa secret ngay cả khi source application không có:
+Deployment artifacts can contain secrets even when application source does not:
 
-- Terraform state/plan lưu giá trị resource argument, đôi khi gồm password hoặc token.
-- Helm values và rendered manifest có thể chứa Secret data hoặc inline credential.
-- Kubernetes manifest có thể chứa base64-encoded Secret; Base64 không phải encryption.
-- Cloud-init/user-data và startup script có thể chứa credential.
-- CI-generated config có thể ghi secret vào file rồi publish cùng artifact.
+- Terraform state/plan files store resource argument values, sometimes including passwords or tokens.
+- Helm values and rendered manifests can contain `Secret` data or inline credentials.
+- Kubernetes manifests can contain base64-encoded `Secret`s; Base64 is not encryption.
+- Cloud-init/user-data and startup scripts may contain credentials.
+- CI-generated configs may write secrets to files and publish them with artifacts.
 
-Scanner cần decode các encoding được hỗ trợ trong giới hạn an toàn để phát hiện secret được che bằng Base64 hoặc escape. Không xem encoding là biện pháp bảo vệ.
+Scanners should decode supported encodings within safe bounds to uncover secrets obscured via Base64 or escaping. Never treat encoding as protection.
 
-Với Kubernetes Secret, kiểm tra source of truth, manifest được render và artifact đã publish. Tránh lưu raw secret trong chart hoặc Git. Dùng external secret controller, workload identity hoặc secret store integration phù hợp. Terraform state cần backend được mã hóa, access-controlled và có retention phù hợp; secret vẫn phải được rotate nếu state bị lộ.
+For Kubernetes Secrets, inspect the source of truth, rendered manifests, and published artifacts. Avoid storing raw secrets in charts or Git. Use external secret controllers, workload identities, or appropriate secret store integrations. Terraform state requires an encrypted, access-controlled backend with appropriate retention; secrets must still be rotated if state is exposed.
 
-## 12. Tổ chức pipeline secret scanning
+## 12. Organizing the Secret Scanning Pipeline
 
-Một pipeline nhiều lớp giúp phát hiện sớm và bao phủ cả sản phẩm cuối:
+A multi-layered pipeline catches issues early and covers final outputs:
 
 ~~~mermaid
 flowchart TD
@@ -286,272 +286,272 @@ flowchart TD
     X --> R[Revoke, rotate, rebuild and verify]
 ~~~
 
-Các lớp có vai trò khác nhau:
+Each layer plays a distinct role:
 
-| Điểm quét | Mục tiêu | Điều kiện gate gợi ý |
+| Scan Point | Objective | Suggested Gate Condition |
 |---|---|---|
-| Developer/pre-commit | Phản hồi nhanh trước commit | Cảnh báo và hướng dẫn sửa |
-| Pull request | Chặn secret mới trước merge | Block finding có confidence cao, trừ exception được duyệt |
-| Scheduled full-history | Tìm secret cũ và ref bị bỏ sót | Tạo finding theo severity/owner |
-| Build output | Tìm secret do build/generate/package | Không publish artifact có secret nghiêm trọng |
-| Container image | Quét layer/config/history | Không deploy image có credential rủi ro cao |
-| Registry | Quét lại image/artifact đã publish | Cách ly digest có finding mới |
-| Periodic inventory | Theo dõi artifact tồn tại lâu và scanner rule mới | Mở lại finding nếu secret mới được phát hiện |
+| Developer/pre-commit | Fast feedback before commit | Warn and guide remediation |
+| Pull request | Block new secrets prior to merge | Block high-confidence findings unless an approved exception applies |
+| Scheduled full-history | Find legacy secrets and overlooked refs | Create findings by severity/owner |
+| Build output | Find secrets introduced by build/codegen/packaging | Do not publish artifacts with critical secrets |
+| Container image | Scan layers/config/history | Do not deploy images with high-risk credentials |
+| Registry | Re-scan published images/artifacts | Quarantine digests with new findings |
+| Periodic inventory | Track long-lived artifacts and new scanner rules | Re-open findings if new secrets are detected |
 
-Không dùng một kết quả scan cũ cho mọi digest. Mỗi artifact nên được nhận diện bằng immutable digest, scanner version, rule-set version, thời điểm scan và trạng thái coverage.
+Never reuse an old scan result across different digests. Identify each scan by immutable digest, scanner version, ruleset version, scan timestamp, and coverage status.
 
-## 13. Ví dụ công cụ và cách dùng
+## 13. Example Tools and Usage
 
-Các công cụ phổ biến có thể đảm nhiệm những phần khác nhau:
+Common tools address different portions:
 
-| Công cụ/nhóm | Công dụng thường gặp |
+| Tool/Group | Common Usage |
 |---|---|
-| Gitleaks | Quét secret trong Git repository và commit history |
-| TruffleHog | Phát hiện secret trong repository và một số nguồn dữ liệu khác; có detector/verification tùy cấu hình |
-| detect-secrets | Baseline và phát hiện secret trong file/repository |
-| GitHub/GitLab secret scanning | Quét repository, pull request hoặc push theo tính năng nền tảng |
-| Trivy | Quét image/filesystem, có secret scanner cùng các loại scan khác |
-| Scanner của cloud/provider | Phát hiện credential của provider và hỗ trợ quy trình revoke |
+| Gitleaks | Scan secrets in Git repositories and commit history |
+| TruffleHog | Detect secrets in repositories and other data sources; supports configurable detectors/verification |
+| detect-secrets | Baseline and detect secrets in files/repositories |
+| GitHub/GitLab secret scanning | Platform-native scanning on repositories, pull requests, or pushes |
+| Trivy | Scan images/filesystems; includes secret scanning alongside other scan types |
+| Cloud/provider scanners | Detect provider credentials and assist revocation workflows |
 
-Ví dụ lệnh minh họa, cần pin phiên bản và kiểm tra cú pháp theo công cụ đang triển khai:
+Illustrative commands; pin versions and verify syntax for the deployed tool:
 
 ~~~bash
-# Quét Git repository; yêu cầu scanner không in giá trị secret.
+# Scan a Git repository; require the scanner not to print raw secret values.
 gitleaks detect --source . --redact
 
-# Quét image với secret scanner; dùng digest bất biến trong pipeline.
+# Scan an image with a secret scanner; use immutable digests in pipelines.
 trivy image --scanners secret registry.example.com/team/api@sha256:...
 ~~~
 
-Tên lệnh, cờ và mặc định có thể thay đổi theo phiên bản. Cần chạy scanner trong CI với output đã redact, không đưa token của registry/provider vào command line hoặc report. Một scanner quét Git không thay thế scanner hiểu image layer; một image scanner cũng không thay thế full Git history scan.
+Commands, flags, and defaults can vary across versions. Run scanners in CI with redacted output, and never pass registry/provider tokens in command lines or reports. A Git scanner does not replace a layer-aware image scanner; an image scanner does not replace a full Git history scan.
 
-## 14. Quản lý finding và false positive
+## 14. Managing Findings and False Positives
 
-Scanner có thể phát hiện:
+Scanners may detect:
 
-- Credential thật đang hoạt động.
-- Credential đã hết hạn hoặc đã revoke nhưng vẫn tồn tại trong history.
-- Test token chỉ dùng trong môi trường cô lập.
-- Placeholder/documentation sample.
-- Random ID, hash hoặc checksum bị nhận nhầm.
+- Active real credentials.
+- Expired or revoked credentials persisting in history.
+- Test tokens used only in isolated environments.
+- Placeholders/documentation samples.
+- Misidentified random IDs, hashes, or checksums.
 
-Mỗi finding nên có metadata:
+Each finding should capture metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Finding ID | Định danh không chứa secret |
-| Detector/rule ID | Biết rule nào phát hiện |
-| Repository/artifact digest | Xác định nguồn |
-| File path/layer/package | Xác định vị trí |
-| Line/range hoặc layer index | Hỗ trợ remediation |
-| Secret type/provider | Phân loại credential |
-| Fingerprint | Gộp finding trùng mà không lưu raw secret |
+| Finding ID | Secret-free identifier |
+| Detector/rule ID | Identifies which rule triggered |
+| Repository/artifact digest | Identifies source |
+| File path/layer/package | Identifies location |
+| Line/range or layer index | Aids remediation |
+| Secret type/provider | Classifies credential |
+| Fingerprint | Deduplicates findings without storing raw secrets |
 | Confidence/status | Confirmed, likely, unverified, false positive |
 | Exposure | Local, committed, pushed, published, deployed |
-| Owner/severity/deadline | Điều phối xử lý |
-| First seen/last seen | Theo dõi thời gian tồn tại |
+| Owner/severity/deadline | Coordinates remediation |
+| First seen/last seen | Tracks persistence duration |
 
-### Allowlist có kiểm soát
+### Controlled Allowlists
 
-Không tắt rule hoặc ignore toàn bộ file chỉ vì có false positive. Exception nên:
+Do not disable rules or ignore entire files merely because of false positives. Exceptions should:
 
-- Gắn với fingerprint cụ thể và rule ID.
-- Giới hạn path/repository/artifact cần thiết.
-- Có owner, lý do và ngày hết hạn.
-- Được review khi secret type hoặc detector thay đổi.
-- Không chứa raw secret trong cấu hình exception.
-- Có audit người tạo, người duyệt và lần gia hạn.
+- Bind to a specific fingerprint and rule ID.
+- Restrict to the necessary path/repository/artifact.
+- Carry an owner, justification, and expiration date.
+- Be reviewed when secret types or detectors change.
+- Never include raw secrets in exception configurations.
+- Audit creator, approver, and renewals.
 
-Không dùng một allowlist rộng như **/*.yml hoặc test/** nếu trong đó vẫn có thể xuất hiện credential thật. Test fixture nên dùng giá trị giả không thể xác thực ở bất kỳ provider nào.
+Never apply broad allowlists such as `**/*.yml` or `test/**` if real credentials could still appear there. Test fixtures should use dummy values that cannot authenticate against any provider.
 
-## 15. Đánh giá mức độ nghiêm trọng
+## 15. Assessing Severity
 
-Không phải mọi finding đều có cùng rủi ro. Có thể đánh giá theo:
+Not all findings carry equal risk. Evaluate by:
 
-- **Credential type:** signing/encryption key, cloud admin key hoặc production token thường có tác động cao.
-- **Privilege:** read-only, write, admin, publish, impersonation hay key management.
-- **Environment:** production, staging, development hoặc local.
-- **Exposure:** chỉ local, commit chưa push, đã push, public repository, published artifact hay image đang deploy.
-- **Validity:** active, expired, revoked hoặc chưa xác minh.
-- **Scope:** một resource, một tenant hay toàn bộ organization.
-- **Age:** thời gian tồn tại và khả năng đã bị sao chép.
-- **Evidence of use:** provider audit log cho thấy credential được sử dụng bất thường hay không.
+- **Credential type:** production signing/encryption keys, cloud admin keys, or production tokens generally carry high impact.
+- **Privilege:** read-only, write, admin, publish, impersonation, or key management.
+- **Environment:** production, staging, development, or local.
+- **Exposure:** local only, unpushed commit, pushed, public repository, published artifact, or deployed image.
+- **Validity:** active, expired, revoked, or unverified.
+- **Scope:** single resource, single tenant, or entire organization.
+- **Age:** duration of exposure and likelihood of copying.
+- **Evidence of use:** whether provider audit logs show anomalous credential activity.
 
-Một private signing key production đã push vào public repository cần ưu tiên cao ngay cả khi chưa có bằng chứng bị sử dụng. Một test placeholder trong fixture có thể là false positive nếu chứng minh không phải credential và không thể dùng được.
+A production private signing key pushed to a public repository requires top priority even without evidence of misuse. A test placeholder in a fixture may be a false positive if proven not to be a credential and unusable.
 
-Không hạ severity chỉ vì secret đã bị xóa khỏi source hiện tại. Nếu credential vẫn active hoặc artifact cũ vẫn được phân phối, rủi ro vẫn tồn tại.
+Never downgrade severity simply because a secret was removed from current source. As long as the credential remains active or older artifacts remain distributed, risk persists.
 
-## 16. Xử lý khi phát hiện secret
+## 16. Responding to Detected Secrets
 
-Quy trình ứng phó nên theo thứ tự ưu tiên:
+Follow a prioritized response order:
 
-1. **Xác nhận finding an toàn:** xem detector, fingerprint, vị trí và context đã mask; không copy secret vào ticket/chat.
-2. **Xác định owner/provider:** tìm service owner và nơi credential được cấp.
-3. **Contain credential:** revoke, disable hoặc rotate theo khả năng provider; với key dùng để ký, chuẩn bị key rollover và xử lý token/certificate liên quan.
-4. **Đánh giá exposure:** local/commit/push/public/artifact/deployed; xác định branch, image digest, release và người có thể đã tải.
-5. **Kiểm tra hoạt động:** xem provider audit log, API usage, source IP, scope và thời gian sử dụng.
-6. **Thay thế an toàn:** chuyển sang secret manager, workload identity hoặc short-lived credential; cập nhật consumer.
-7. **Loại bỏ nguồn phát tán:** sửa source/config, build lại artifact/image và loại bỏ release có secret.
-8. **Xử lý bản sao:** registry, cache, mirror, fork, package CDN, CI workspace và backup theo retention policy.
-9. **Quét lại:** source, Git history, artifact, image digest mới và registry.
-10. **Đóng finding:** chỉ đóng khi credential đã vô hiệu hóa/thay thế, artifact rủi ro đã được xử lý và evidence được ghi nhận.
+1. **Confirm finding safely:** inspect detector, fingerprint, location, and masked context; never copy secrets into tickets/chats.
+2. **Identify owner/provider:** locate the service owner and credential issuer.
+3. **Contain credential:** revoke, disable, or rotate per provider capability; for signing keys, prepare key rollover and address related tokens/certificates.
+4. **Assess exposure:** local/committed/pushed/public/artifact/deployed; identify branches, image digests, releases, and who could have downloaded them.
+5. **Audit activity:** inspect provider audit logs, API usage, source IPs, scopes, and usage timestamps.
+6. **Replace safely:** migrate to secret managers, workload identities, or short-lived credentials; update consumers.
+7. **Eliminate distribution sources:** fix source/config, rebuild artifacts/images, and pull releases containing secrets.
+8. **Handle copies:** registries, caches, mirrors, forks, package CDNs, CI workspaces, and backups per retention policies.
+9. **Re-scan:** source, Git history, artifacts, new image digests, and registries.
+10. **Close finding:** close only once the credential is invalidated/replaced, risky artifacts are handled, and evidence is recorded.
 
-Không coi việc xóa file, rotate scanner baseline hoặc thêm ignore rule là remediation hoàn chỉnh. Nếu secret từng được public, giả định attacker có thể đã sao chép nó.
+Never treat deleting a file, rotating a scanner baseline, or adding an ignore rule as complete remediation. If a secret was ever public, assume attackers may have copied it.
 
-## 17. Xử lý secret trong Git history và bản sao
+## 17. Handling Secrets in Git History and Copies
 
-Sau khi credential đã được revoke/rotate, có thể cân nhắc rewrite history để giảm việc secret tiếp tục xuất hiện trong clone mới:
+After the credential has been revoked/rotated, consider rewriting history to reduce continued exposure in future clones:
 
-- Thống nhất thời điểm rewrite và thông báo cho contributor/CI.
-- Rewrite các branch/tag liên quan bằng công cụ phù hợp.
-- Force-push theo quy trình được phê duyệt và xử lý branch protection.
-- Yêu cầu developer clone/fetch lại lịch sử sạch; tránh merge lại commit cũ.
-- Làm sạch mirror, fork và automation cache trong phạm vi tổ chức kiểm soát.
-- Kiểm tra pull request, issue, comment, CI log và package đã phát hành.
-- Chạy full-history scan sau rewrite.
+- Align on rewrite timing and notify contributors/CI.
+- Rewrite affected branches/tags using appropriate tooling.
+- Force-push under an approved procedure while handling branch protections.
+- Require developers to re-clone/fetch clean history; avoid merging old commits back in.
+- Clean mirrors, forks, and automation caches within organizational control.
+- Check pull requests, issues, comments, CI logs, and published packages.
+- Run a full-history scan after rewriting.
 
-Không thể đảm bảo xóa mọi bản sao đã được clone, fork hoặc archive bên ngoài. Vì vậy, credential phải được coi là compromised và rotation là bắt buộc theo mức rủi ro. Việc rewrite history chủ yếu giảm tái phát tán và giảm khả năng secret bị copy lại.
+You cannot guarantee deletion of every external clone, fork, or archive. Therefore, treat the credential as compromised and make rotation mandatory based on risk. History rewriting primarily reduces re-exposure and prevents copying the secret again.
 
-## 18. Làm sạch container image và registry
+## 18. Cleaning Container Images and Registries
 
-Nếu secret xuất hiện trong image:
+If a secret appears in an image:
 
-1. Revoke/rotate credential trước.
-2. Xác định digest, tag, layer và pipeline đã tạo image.
-3. Sửa Dockerfile/build script/build context để secret không được đưa vào layer/config.
-4. Build image mới từ base và dependency phù hợp, không tái sử dụng cache có nguy cơ chứa secret.
-5. Scan image mới, bao gồm layer và metadata.
-6. Publish image mới, ký/attest digest theo quy trình release.
-7. Cập nhật deployment để dùng digest mới.
-8. Xóa/retire tag cũ và image không còn cần theo chính sách registry.
-9. Kiểm tra node cache, mirror và registry replication.
+1. Revoke/rotate the credential first.
+2. Identify the digest, tag, layer, and pipeline that produced the image.
+3. Fix the Dockerfile/build script/build context so secrets never enter layers/configs.
+4. Build a fresh image from clean base and dependencies without reusing potentially tainted caches.
+5. Scan the new image, including layers and metadata.
+6. Publish the new image and sign/attest the digest per release process.
+7. Update deployments to reference the new digest.
+8. Delete/retire old tags and unneeded images per registry policy.
+9. Check node caches, mirrors, and registry replication.
 
-Xóa tag không nhất thiết xóa manifest/layer đã được tham chiếu bởi digest khác hoặc cache. Registry garbage collection và retention phải theo cơ chế của nền tảng. Nếu image cũ đã được tải xuống, không thể thu hồi bản sao đó; credential phải bị vô hiệu hóa.
+Deleting a tag does not necessarily delete manifests/layers referenced by other digests or caches. Registry garbage collection and retention follow platform mechanics. If the old image was already pulled, those copies cannot be recalled; the credential must be invalidated.
 
-## 19. Bảo vệ scanner và kết quả scan
+## 19. Protecting Scanners and Scan Results
 
-Scanner cũng có thể trở thành nguồn rò rỉ secret nếu được cấu hình sai:
+Scanners themselves can leak secrets if misconfigured:
 
-- Không in raw match vào CI console hoặc pull request comment.
-- Dùng chế độ redact; chỉ lưu fingerprint, loại secret, path và line.
-- Giới hạn quyền truy cập report/SARIF và artifact chứa finding.
-- Không gửi toàn bộ repository/artifact lên dịch vụ bên ngoài nếu chưa đánh giá data handling.
-- Dùng scanner credential có quyền read-only tối thiểu và thời hạn ngắn.
-- Không cho scanner credential có quyền publish, merge hoặc revoke nếu không cần.
-- Không cho untrusted pull request đọc secret của pipeline.
-- Tránh đưa secret vào command-line arguments, environment dump hoặc debug trace.
-- Pin scanner version và quản lý rule updates.
-- Ghi nhận scan coverage, scanner version, ruleset và exit status.
+- Never print raw matches to CI consoles or pull request comments.
+- Use redaction mode; store only fingerprints, secret types, paths, and line numbers.
+- Restrict access to reports/SARIF files and finding artifacts.
+- Never send entire repositories/artifacts to external services without evaluating data handling.
+- Give scanner credentials minimal read-only permissions and short lifetimes.
+- Do not grant scanner credentials publish, merge, or revoke permissions if unnecessary.
+- Never allow untrusted pull requests to read pipeline secrets.
+- Avoid placing secrets in command-line arguments, environment dumps, or debug traces.
+- Pin scanner versions and govern rule updates.
+- Record scan coverage, scanner version, ruleset, and exit status.
 
-Với pull request từ fork, pipeline không nên expose production secret chỉ để chạy scanner. Có thể dùng scan mode không cần credential, sandbox hoặc token chỉ đọc repository được cấp scope phù hợp.
+For pull requests from forks, pipelines should not expose production secrets just to run scanners. Use credential-free scan modes, sandboxes, or appropriately scoped repository read-only tokens.
 
-## 20. Quản lý coverage và trạng thái scan
+## 20. Managing Scan Coverage and Status
 
-Không nên chỉ lưu kết quả pass/fail. Cần thể hiện scanner đã kiểm tra những gì:
+Do not store only pass/fail. Indicate what the scanner actually inspected:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| passed | Toàn bộ phạm vi bắt buộc đã scan, không có finding chặn |
-| findings | Có một hoặc nhiều secret finding cần triage |
-| partial | Một phần file/layer/archive không được scan hoặc bị giới hạn |
-| failed | Scanner lỗi, timeout hoặc không đọc được nguồn |
-| not_scanned | Chưa có lần scan hợp lệ |
-| suppressed | Finding cụ thể được exception có kiểm soát; cần expiry/review |
+| passed | Entire required scope scanned, zero blocking findings |
+| findings | One or more secret findings requiring triage |
+| partial | Some files/layers/archives skipped or hit limits |
+| failed | Scanner errored, timed out, or could not read source |
+| not_scanned | No valid scan executed yet |
+| suppressed | Specific finding covered by controlled exception; requires expiry/review |
 
-Các metadata nên lưu:
+Metadata to persist:
 
-- Source commit/ref hoặc artifact/image digest.
-- Scanner name/version và ruleset version.
-- Thời gian bắt đầu/kết thúc và pipeline run ID.
+- Source commit/ref or artifact/image digest.
+- Scanner name/version and ruleset version.
+- Start/end timestamps and pipeline run ID.
 - Scope: branch/history/layer/package/path.
-- File/layer bị bỏ qua, lý do và giới hạn áp dụng.
-- Số finding theo severity/confidence/type.
-- Kết quả exception/allowlist.
+- Skipped files/layers, reasons, and applied limits.
+- Finding counts by severity/confidence/type.
+- Exception/allowlist outcomes.
 
-Không đánh dấu release là sạch nếu scanner không chạy, chỉ quét filesystem cuối cùng nhưng bỏ layer, hoặc archive không được giải nén. Gate release có thể quy định mức coverage tối thiểu theo loại artifact.
+Never mark a release as clean if the scanner failed to run, scanned only the final filesystem while skipping layers, or failed to unpack archives. Release gates can mandate minimum coverage thresholds per artifact type.
 
-## 21. Ngăn secret xuất hiện trở lại
+## 21. Preventing Secrets from Reappearing
 
-Phòng ngừa hiệu quả hơn việc liên tục xóa secret sau khi đã phát hiện:
+Prevention is more effective than repeatedly removing secrets after detection:
 
-- Dùng secret manager hoặc platform secret store thay cho hardcode.
-- Ưu tiên workload identity, federated identity và short-lived credential.
-- Dùng build secret mount, không truyền secret qua Docker ARG/ENV hoặc image layer.
-- Giữ secret ngoài repository và build context; .gitignore/.dockerignore là hỗ trợ, không phải secret store.
-- Tạo test credential riêng, có scope thấp và tự hết hạn; không dùng lại production secret.
-- Dùng template placeholder rõ ràng, ví dụ REPLACE_WITH_TEST_VALUE, không dùng credential thật đã revoke.
-- Bật secret scanning ở pull request và registry.
-- Có custom detector cho format nội bộ.
-- Đào tạo developer cách xử lý khi commit nhầm secret.
-- Có playbook revoke/rotate đã được diễn tập.
+- Use secret managers or platform secret stores instead of hardcoding.
+- Prefer workload identities, federated identities, and short-lived credentials.
+- Use build secret mounts; never pass secrets via Docker `ARG`/`ENV` or image layers.
+- Keep secrets out of repositories and build contexts; `.gitignore`/`.dockerignore` are aids, not secret stores.
+- Create dedicated, low-privilege, auto-expiring test credentials; never reuse production secrets.
+- Use explicit placeholder templates like `REPLACE_WITH_TEST_VALUE`, never real revoked credentials.
+- Enable secret scanning on pull requests and registries.
+- Maintain custom detectors for internal formats.
+- Train developers on how to respond if they accidentally commit a secret.
+- Maintain drilled revoke/rotate playbooks.
 
-Không tạo long-lived credential cho pipeline nếu có thể dùng OIDC/workload federation. Nếu buộc phải dùng token, giới hạn repository, environment, action và lifetime; không cấp quyền admin chỉ để chạy build.
+Never create long-lived pipeline credentials when OIDC/workload federation is available. If a token is unavoidable, constrain repository, environment, actions, and lifetime; never grant admin permissions just to run builds.
 
-## 22. Chỉ số và cảnh báo cho chương trình secret scanning
+## 22. Metrics and Alerts for Secret Scanning Programs
 
-Nên theo dõi:
+Track:
 
-- Số finding mới theo source, image, artifact và environment.
-- Số secret đã xác nhận active, expired, revoked hoặc chưa xác minh.
-- Thời gian từ first seen tới revoke/rotate.
-- Thời gian remediation theo severity.
-- Số artifact/image digest có finding đang được deploy.
-- Tỷ lệ repository/branch/tag/registry được scan.
-- Tỷ lệ scan partial/failed và số file/layer bị bỏ qua.
-- Số exception còn hiệu lực, sắp hết hạn và quá hạn review.
-- Số secret tái xuất hiện sau remediation.
-- Số credential có provider audit event bất thường sau khi phát hiện.
+- New findings by source, image, artifact, and environment.
+- Confirmed active, expired, revoked, or unverified secrets.
+- Time from first seen to revoke/rotate.
+- Remediation time by severity.
+- Deployed artifact/image digests carrying active findings.
+- Percentage of repositories/branches/tags/registries scanned.
+- Rate of `partial`/`failed` scans and skipped files/layers.
+- Active, expiring-soon, and overdue-review exceptions.
+- Secrets reappearing post-remediation.
+- Credentials showing anomalous provider audit events after detection.
 
-Alert ngay khi production signing key, cloud admin credential hoặc credential có quyền truy cập dữ liệu bị phát hiện trong public source/artifact. Cảnh báo riêng khi scanner không chạy hoặc coverage giảm; một pipeline im lặng do scanner outage không phải là trạng thái an toàn.
+Alert immediately when production signing keys, cloud admin credentials, or data-access credentials are detected in public sources/artifacts. Alert separately when scanners fail to run or coverage drops; a silent pipeline caused by a scanner outage is not a safe state.
 
-Không dùng raw secret hoặc fingerprint có thể đảo ngược làm metric label. Dùng detector type, severity, repository/service, environment và status với cardinality có kiểm soát.
+Never use raw secrets or reversible fingerprints as metric labels. Use detector type, severity, repository/service, environment, and status with controlled cardinality.
 
-## 23. Kiểm thử chương trình secret scanning
+## 23. Testing the Secret Scanning Program
 
-Test nên bao phủ cả khả năng phát hiện, khả năng không làm lộ secret và quy trình remediation:
+Tests must cover detection capability, non-leakage of secrets, and remediation workflows:
 
-| Nhóm test | Kịch bản | Kết quả mong đợi |
+| Test Group | Scenario | Expected Outcome |
 |---|---|---|
-| Source | Credential test giả trong file code/config | Scanner phát hiện đúng rule/path |
-| Git history | Secret đã xóa ở commit cũ | Full-history scan vẫn phát hiện |
-| Pull request | Secret mới trong diff | CI gate chặn merge theo policy |
-| Branch/tag | Secret chỉ có ở branch/tag không mặc định | Full-ref scan phát hiện |
-| Archive | Secret nằm trong ZIP/JAR nested archive | Scanner tìm thấy trong giới hạn an toàn |
-| Image layer | Secret được tạo ở layer rồi xóa ở layer sau | Layer-aware scan phát hiện |
-| Image config | Secret nằm trong ENV/label/history | Image metadata scan phát hiện |
-| Build output | Secret được template/codegen tạo ra | Artifact scan phát hiện trước publish |
-| Frontend | Secret trong bundle/source map | Release scan phát hiện |
-| IaC | Base64 Secret/Terraform state có credential | Scanner decode/parse và phát hiện |
-| False positive | Placeholder hoặc hash ngẫu nhiên | Có thể triage/allowlist theo fingerprint |
-| Redaction | CI report và console output | Không có raw secret |
-| Scanner failure | Timeout, file quá lớn, unsupported format | Trạng thái partial/failed, không báo pass |
-| Exception expiry | Allowlist quá hạn | Finding được mở lại hoặc gate cảnh báo |
-| Rotation | Credential bị lộ được revoke/thay mới | Credential cũ không còn dùng được |
-| Re-scan | Source/image/artifact sau remediation | Không còn finding active trong phạm vi đã scan |
-| Registry | Image digest cũ vẫn được lưu/deploy | Finding được gắn đúng digest và deployment |
+| Source | Dummy test credential in code/config file | Scanner flags exact rule/path |
+| Git history | Secret deleted in an older commit | Full-history scan still detects it |
+| Pull request | New secret in diff | CI gate blocks merge per policy |
+| Branch/tag | Secret present only on non-default branch/tag | Full-ref scan detects it |
+| Archive | Secret inside nested ZIP/JAR archive | Scanner detects within safe limits |
+| Image layer | Secret created in one layer and deleted in a later layer | Layer-aware scan detects it |
+| Image config | Secret inside ENV/label/history | Image metadata scan detects it |
+| Build output | Secret emitted by template/codegen | Artifact scan detects prior to publish |
+| Frontend | Secret in bundle/source map | Release scan detects it |
+| IaC | Base64 Secret/Terraform state holding credential | Scanner decodes/parses and detects |
+| False positive | Placeholder or random hash | Can be triaged/allowlisted by fingerprint |
+| Redaction | CI reports and console output | No raw secrets present |
+| Scanner failure | Timeout, oversized file, unsupported format | Status is `partial`/`failed`, never reports pass |
+| Exception expiry | Expired allowlist | Finding re-opens or gate warns |
+| Rotation | Exposed credential revoked/replaced | Old credential no longer works |
+| Re-scan | Source/image/artifact post-remediation | Zero active findings within scanned scope |
+| Registry | Older image digest still stored/deployed | Finding tied to exact digest and deployment |
 
-Nên dùng canary/test secret do tổ chức tự tạo, không thể truy cập tài nguyên thật và có thể revoke. Không dùng secret production để kiểm tra scanner. Test integration phải xác nhận report được redact trước khi ghi ra log hoặc upload.
+Use organization-generated canary/test secrets that cannot access real resources and can be revoked. Never use production secrets to test scanners. Integration tests must confirm reports are redacted before logging or uploading.
 
-## 24. Checklist quét secret trong source, image và artifact
+## 24. Checklist for Scanning Secrets in Source, Images, and Artifacts
 
-- [ ] Xác định secret types và custom detector phù hợp với hệ thống.
-- [ ] Quét working tree, pull request và toàn bộ Git history/ref cần quản lý.
-- [ ] Bao gồm branch, tag, fork/mirror, submodule và Git LFS trong phạm vi cho phép.
-- [ ] Quét build context, generated config, test fixture và pipeline output.
-- [ ] Quét image filesystem, config, history và từng layer; không chỉ filesystem cuối cùng.
-- [ ] Quét package/archive lồng nhau, frontend bundle, source map và deployment artifact.
-- [ ] Có giới hạn an toàn cho giải nén, file size, nesting depth và symlink.
-- [ ] Gắn finding với fingerprint, path/layer, artifact digest, owner và exposure.
-- [ ] Không in raw secret vào CI log, PR comment, ticket hoặc scanner report.
-- [ ] Có triage false positive và allowlist hẹp, có owner/expiry/audit.
-- [ ] Ưu tiên revoke/rotate trước khi rewrite Git history hoặc xóa artifact.
-- [ ] Rebuild image/artifact sạch và cập nhật deployment sang digest mới.
-- [ ] Xem xét fork, mirror, cache, registry, CDN và bản sao đã phát hành.
-- [ ] Quét lại sau remediation và xác minh credential cũ không còn hiệu lực.
-- [ ] Theo dõi scanner coverage, version, ruleset và trạng thái partial/failed.
-- [ ] Dùng secret manager/workload identity và short-lived credential để ngăn tái phát.
-- [ ] Có alert cho secret production nghiêm trọng và scanner pipeline bị lỗi.
+- [ ] Secret types and custom detectors suited to the system are defined.
+- [ ] Working trees, pull requests, and all managed Git history/refs are scanned.
+- [ ] Branches, tags, forks/mirrors, submodules, and Git LFS are included where permitted.
+- [ ] Build contexts, generated configs, test fixtures, and pipeline outputs are scanned.
+- [ ] Image filesystems, configs, history, and individual layers are scanned—not just the final filesystem.
+- [ ] Nested packages/archives, frontend bundles, source maps, and deployment artifacts are scanned.
+- [ ] Safe limits exist for extraction, file size, nesting depth, and symlinks.
+- [ ] Findings record fingerprint, path/layer, artifact digest, owner, and exposure.
+- [ ] Raw secrets are never printed to CI logs, PR comments, tickets, or scanner reports.
+- [ ] False-positive triage and narrow allowlists exist with owner/expiry/audit.
+- [ ] Revocation/rotation takes priority before rewriting Git history or deleting artifacts.
+- [ ] Clean images/artifacts are rebuilt and deployments updated to new digests.
+- [ ] Forks, mirrors, caches, registries, CDNs, and published copies are addressed.
+- [ ] Post-remediation re-scans run and confirm old credentials no longer work.
+- [ ] Scanner coverage, versions, rulesets, and `partial`/`failed` statuses are tracked.
+- [ ] Secret managers/workload identities and short-lived credentials prevent recurrence.
+- [ ] Alerts fire on critical production secrets and failing scanner pipelines.
 
-## Kết luận
+## Conclusion
 
-Quét secret phải bao phủ toàn bộ đường đi của phần mềm: source và Git history, build context, container image/layer, package, release artifact và registry. Pattern, entropy, context và provider-specific detector bổ sung cho nhau; kết quả cần được triage mà không làm lộ raw credential. Khi phát hiện secret, hãy thu hồi hoặc rotate trước, đánh giá exposure, thay thế bằng secret manager/workload identity, build lại artifact sạch và quét lại mọi digest liên quan. Quét định kỳ cùng CI/CD gate, coverage rõ ràng, exception có thời hạn và audit remediation giúp giảm khả năng secret lọt vào production hoặc tiếp tục tồn tại trong các bản phát hành cũ.
+Secret scanning must span the entire software supply chain: source and Git history, build contexts, container images/layers, packages, release artifacts, and registries. Patterns, entropy, context, and provider-specific detectors complement one another; results must be triaged without exposing raw credentials. When a secret is detected, revoke or rotate it first, assess exposure, migrate to secret managers/workload identities, rebuild clean artifacts, and re-scan all relevant digests. Periodic scanning combined with CI/CD gates, explicit coverage tracking, time-bounded exceptions, and remediation audits minimizes the chance of secrets reaching production or lingering in legacy releases.

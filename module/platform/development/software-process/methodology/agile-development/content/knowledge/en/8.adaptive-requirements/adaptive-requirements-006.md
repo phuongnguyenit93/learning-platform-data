@@ -1,547 +1,547 @@
-# Đưa yêu cầu chất lượng, bảo mật và vận hành vào kế hoạch
+# Building Quality, Security, and Operational Requirements into Plans
 
-Một sản phẩm có thể đáp ứng đầy đủ các tính năng trên giấy nhưng vẫn không sẵn sàng để người dùng sử dụng. Chức năng đăng ký workshop có thể hiển thị nút **Đăng ký** và lưu một bản ghi đúng quy trình, nhưng nếu hai người cùng lấy chỗ cuối, hệ thống có thể xác nhận vượt số chỗ. Một trang tiến độ học có thể đẹp và dễ hiểu, nhưng nếu học viên xem được dữ liệu của người khác bằng cách đổi mã định danh trên URL, sản phẩm có lỗi bảo mật nghiêm trọng. Một lần phát hành có thể chạy tốt trong môi trường kiểm thử, nhưng nếu không có cách phát hiện và khôi phục sự cố, vận hành thực tế vẫn chịu rủi ro lớn.
+A product can tick every functional checkbox on paper and still be unready for users. A workshop registration feature might render an **Enroll** button and save a record properly, yet if two people grab the last spot at once, the system might confirm over capacity. A study progress page might look clean and intuitive, yet if a learner can view someone else’s data by changing an ID in the URL, the product carries a severe security flaw. A release might pass all tests in staging, yet without a way to detect and recover from incidents, live operations still carry major risk.
 
-Trong **Agile**, nhu cầu và giải pháp được làm rõ dần qua phản hồi, giao phần mềm hoạt động được theo từng phần và cải tiến liên tục. Điều đó không có nghĩa chất lượng, bảo mật và vận hành được để tới cuối dự án mới xử lý. Ngược lại, những yêu cầu này phải xuất hiện **ngay khi nhóm định nghĩa giá trị, sắp xếp backlog, chia nhỏ user story, xây Increment và quyết định phát hành**.
+In **Agile**, needs and solutions are refined iteratively through feedback, incremental working software, and continuous improvement. That never means pushing quality, security, and operations to the end of a project. On the contrary, those requirements must appear **right when the team defines value, orders the backlog, slices user stories, builds Increments, and plans releases**.
 
-Bài học thuộc chương **Yêu cầu thích ứng** trong module **AGILE_DEVELOPMENT**. Mục tiêu là biết cách biến những kỳ vọng như “nhanh”, “an toàn”, “dễ bảo trì” hay “sẵn sàng vận hành” thành yêu cầu rõ ràng, có người chịu trách nhiệm và có bằng chứng kiểm chứng; sau đó tích hợp chúng vào Scrum, Kanban, XP và cách đo lường dòng công việc phù hợp.
+This lesson belongs to the **Adaptive Requirements** chapter in **AGILE_DEVELOPMENT**. The goal is learning how to turn expectations like “fast,” “secure,” “maintainable,” or “operationally ready” into explicit requirements with clear owners and verifiable evidence—then integrating them into Scrum, Kanban, XP, and appropriate workflow metrics.
 
-## 1. Yêu cầu tính năng chưa đủ để tạo ra giá trị
+## 1. Functional Requirements Alone Do Not Create Value
 
-Hãy xét một nền tảng học tập cần chức năng **đăng ký workshop có giới hạn số chỗ**.
+Consider a learning platform needing a **capacity-limited workshop registration** feature.
 
-Một user story ban đầu:
+An initial user story:
 
-> **Là** học viên, **tôi muốn** chọn workshop còn chỗ và đăng ký, **để** biết chắc mình có thể tham gia.
+> **As a** learner, **I want** to pick a workshop with open spots and register, **so that** I know for sure I can attend.
 
-Story này mô tả giá trị người dùng, nhưng chưa trả lời các câu hỏi quan trọng:
+This story describes user value, yet leaves crucial questions unanswered:
 
-- Nếu hai học viên gửi yêu cầu gần như đồng thời khi chỉ còn một chỗ, điều gì xảy ra?
-- Nếu học viên sửa mã workshop hoặc mã người khác trong yêu cầu, hệ thống có kiểm tra quyền không?
-- Nếu dịch vụ gửi email xác nhận bị lỗi, giao dịch đăng ký và trạng thái người dùng có còn đúng không?
-- Khi lượng truy cập tăng cao, thời gian chờ và tỷ lệ lỗi nào là chấp nhận được?
-- Khi triển khai phiên bản mới phát sinh lỗi, ai nhận cảnh báo, cách dừng và khôi phục ra sao?
-- Nếu dữ liệu bị mất hoặc hỏng, có thể phục hồi phần nào, trong bao lâu?
+- If two learners submit nearly simultaneously when only one spot remains, what happens?
+- If a learner alters a workshop ID or another user’s ID in the request, does the system check permissions?
+- If the confirmation email service fails, do registration state and user status stay accurate?
+- Under traffic spikes, what wait times and error rates are acceptable?
+- When a new deployment triggers errors, who gets alerted, and how is it halted or rolled back?
+- If data is lost or corrupted, what can be restored, and how quickly?
 
-Các câu hỏi trên **không phải phần trang trí thêm**. Chúng quyết định liệu tính năng có thực sự sử dụng được, đáng tin và bền vững khi mở rộng hay không.
+These questions **are not optional polish**. They decide whether the feature is genuinely usable, trustworthy, and sustainable at scale.
 
-### Ba nhóm yêu cầu cần nhìn cùng nhau
+### Requirement Groups to View Together
 
-| Nhóm yêu cầu | Câu hỏi chính | Ví dụ trong đăng ký workshop |
+| Requirement Group | Core Questions | Workshop Registration Example |
 | --- | --- | --- |
-| **Chức năng** (*functional requirements*) | Hệ thống phải làm được việc gì? | Xem workshop, kiểm tra điều kiện, đăng ký, hủy và xem trạng thái |
-| **Chất lượng** (*quality attributes*) | Hệ thống phải thực hiện những việc đó tốt đến mức nào, trong điều kiện nào? | Không xác nhận vượt số chỗ; phản hồi đủ nhanh; dễ sử dụng; truy cập được trên thiết bị mục tiêu |
-| **Bảo mật và quyền riêng tư** (*security and privacy*) | Ai được làm gì, dữ liệu được bảo vệ ra sao và hệ thống chống các hành vi không hợp lệ thế nào? | Kiểm tra quyền ở máy chủ; không lộ thông tin học viên khác; bảo vệ dữ liệu và dấu vết thao tác |
-| **Vận hành** (*operability*) | Làm sao triển khai, quan sát, hỗ trợ, khôi phục và duy trì dịch vụ? | Theo dõi lỗi đăng ký, có cảnh báo, quy trình xử lý sự cố, sao lưu và thử khôi phục |
+| **Functional** (*functional requirements*) | What must the system do? | Browse workshops, check eligibility, register, cancel, view status |
+| **Quality attributes** (*quality attributes*) | How well must it perform those actions, and under what conditions? | Never confirm over capacity; respond fast enough; usable; accessible on target devices |
+| **Security and privacy** (*security and privacy*) | Who can do what, how is data protected, and how are invalid actions blocked? | Server-side authorization; hide other learners’ info; protect data and audit trails |
+| **Operability** (*operability*) | How do we deploy, observe, support, recover, and sustain the service? | Track registration errors, alerts, incident runbooks, backups, restore drills |
 
-Ranh giới giữa các nhóm **có thể giao nhau**: bảo mật là một chiều chất lượng; vận hành tác động tới độ tin cậy; tính nhất quán khi đặt chỗ vừa là quy tắc nghiệp vụ vừa là yêu cầu chất lượng. Phân loại giúp không bỏ sót; không nên dùng phân loại để đẩy trách nhiệm từ nhóm này sang nhóm khác.
+Boundaries across groups **can overlap**: security is a quality dimension; operability affects reliability; reservation consistency is both a business rule and a quality attribute. Categorizing prevents blind spots; never use categories to pass accountability from one team to another.
 
-## 2. Từ tính từ mơ hồ tới tiêu chí kiểm chứng được
+## 2. Turning Vague Adjectives into Verifiable Criteria
 
-Những yêu cầu như “hệ thống phải nhanh, bảo mật cao, dễ dùng và ổn định” rất khó lập kế hoạch, khó kiểm thử và dễ dẫn tới bất đồng khi nghiệm thu. Một yêu cầu có ích cần thể hiện **bối cảnh, hành vi mong đợi, giới hạn hoặc mục tiêu đo được và cách thu bằng chứng**.
+Statements like “the system must be fast, highly secure, easy to use, and stable” are hard to plan, hard to test, and prone to disputes at acceptance. A useful requirement states **context, expected behavior, measurable limits or targets, and how evidence is collected**.
 
-### Công thức diễn đạt một yêu cầu chất lượng
+### Formula for Expressing a Quality Requirement
 
-> **Trong [điều kiện sử dụng]**, khi **[sự kiện xảy ra]**, hệ thống phải **[hành vi mong đợi]** với **[ngưỡng/tiêu chí rõ ràng]**, được kiểm chứng bằng **[phương pháp]**.
+> **Under [usage conditions]**, when **[event occurs]**, the system must **[expected behavior]** within **[clear threshold/criteria]**, verified by **[method]**.
 
-Ví dụ:
+Examples:
 
-| Phát biểu mơ hồ | Phát biểu có thể kiểm chứng | Bằng chứng dự kiến |
+| Vague Statement | Verifiable Statement | Expected Evidence |
 | --- | --- | --- |
-| “Đăng ký phải nhanh” | Trong kịch bản tải đại diện đã thống nhất, 95% yêu cầu đăng ký hợp lệ có thời gian phản hồi từ phía dịch vụ không vượt mục tiêu được chấp thuận | Kết quả kiểm thử tải theo dữ liệu và cấu hình được ghi rõ |
-| “Không được trùng chỗ” | Khi chỉ còn một chỗ và có nhiều yêu cầu đồng thời, tổng số đăng ký được xác nhận không vượt sức chứa | Kiểm thử đồng thời; kiểm tra ràng buộc dữ liệu |
-| “Bảo mật tốt” | Người dùng chỉ truy cập và hủy đăng ký thuộc quyền của mình; mọi yêu cầu thay đổi thông tin phải được kiểm tra quyền phía máy chủ | Kiểm thử ủy quyền với người dùng khác vai trò và đối tượng |
-| “Dễ khôi phục” | Có quy trình khôi phục được diễn tập theo thời gian và mức mất dữ liệu tối đa do tổ chức chấp thuận | Kết quả diễn tập sao lưu/khôi phục, biên bản vấn đề và cải tiến |
-| “Dễ vận hành” | Lỗi đăng ký vượt ngưỡng đã thống nhất được ghi nhận, cảnh báo tới đúng người và có hướng dẫn xử lý | Kiểm tra sự kiện, ngưỡng cảnh báo, kênh nhận và runbook |
-| “Dễ dùng” | Người học thuộc nhóm mục tiêu thực hiện được tác vụ đăng ký và hiểu rõ trạng thái thành công/thất bại | Thử tác vụ với người dùng phù hợp, quan sát lỗi thao tác |
+| “Registration must be fast” | Under the agreed representative load scenario, 95% of valid registration requests respond server-side within the approved target | Load test results with recorded dataset and configuration |
+| “No double-booking” | When one spot remains and multiple concurrent requests arrive, total confirmed registrations never exceed capacity | Concurrency tests; database constraint checks |
+| “Strong security” | Users can access and cancel only their own registrations; every mutating request enforces server-side authorization | Authorization tests across roles and resource IDs |
+| “Easy recovery” | A practiced recovery procedure meets the organization’s maximum downtime and data-loss targets | Backup/restore drill results, issue logs, and improvements |
+| “Easy to operate” | Registration errors exceeding agreed thresholds are logged, alerted to the right owner, and backed by a runbook | Event checks, alert routing, channels, and runbook |
+| “Easy to use” | Target learners complete registration and clearly understand success/failure status | Task testing with target users, observing friction errors |
 
-**Không tự chọn ngưỡng chỉ để có con số.** Độ trễ, tỷ lệ thành công, thời gian khôi phục hay tỷ lệ hoàn thành tác vụ phải xuất phát từ nhu cầu, rủi ro, chi phí và năng lực thực tế. Khi chưa có dữ liệu nền, hãy ghi yêu cầu dưới dạng **mục tiêu cần hiệu chỉnh** và đưa việc đo cơ sở vào backlog.
+**Do not invent numbers just to have metrics.** Latency, success rate, recovery time, or task completion must reflect real needs, risks, costs, and capacity. When baseline data is missing, state the requirement as a **target to calibrate** and add baseline measurement to the backlog.
 
-### Một ví dụ về ngưỡng minh họa
+### An Illustrative Threshold Example
 
-Giả sử sản phẩm có mục tiêu **95% yêu cầu đăng ký phản hồi trong 800 ms** với 100 người dùng đồng thời, trên môi trường và dữ liệu đại diện. Đây chỉ là **giả định dạy học**, không phải ngưỡng chuẩn cho mọi hệ thống. Trước khi chấp nhận, nhóm cần làm rõ:
+Suppose a product targets **95% of registration requests responding within 800 ms** at 100 concurrent users on a representative environment and dataset. This is purely a **teaching assumption**, not a universal standard. Before accepting it, the team must clarify:
 
-1. Đồng hồ đo bắt đầu/kết thúc tại đâu: trên trình duyệt, gateway hay trong dịch vụ?
-2. Yêu cầu nào được tính: đăng ký thành công, lỗi nghiệp vụ hợp lệ, hay cả lỗi hạ tầng?
-3. Kiểm thử với khối lượng dữ liệu, phần cứng và hành vi người dùng như thế nào?
-4. Có cần bảo vệ thêm tỷ lệ lỗi, tính đúng đắn dữ liệu và độ trễ ở phần đuôi phân phối?
-5. Khi kết quả chưa đạt, ai quyết định giảm tải, tối ưu, mở rộng hoặc điều chỉnh kỳ vọng?
+1. Where does the timer start and stop: browser, gateway, or inside the service?
+2. Which requests count: successful registrations, valid business rejections, or infrastructure errors too?
+3. Under what data volume, hardware, and user behavior is it tested?
+4. Do error rates, data correctness, and tail latencies also need protection?
+5. If results miss the target, who decides whether to shed load, optimize, scale, or revise expectations?
 
-Ngưỡng có thể điều chỉnh khi nhóm có bằng chứng mới, nhưng **không được hạ ngưỡng sau khi thất bại chỉ để tuyên bố hoàn thành mà bỏ qua tác động với người dùng**.
+Thresholds may evolve as new evidence arrives, yet **never lower a threshold after a failure just to declare victory while ignoring user impact**.
 
-## 3. Khám phá yêu cầu phi chức năng cùng người có liên quan
+## 3. Discovering Non-Functional Requirements with Stakeholders
 
-Trong cách làm thích ứng, yêu cầu chất lượng, bảo mật và vận hành không phải một phụ lục cố định do một bộ phận viết ở đầu dự án. Chúng được khám phá dần, từ khi hiểu nhu cầu tới khi sử dụng phần mềm thật.
+In adaptive approaches, quality, security, and operational needs are not a static appendix written upfront by a separate department. They are discovered progressively from initial need analysis through real software usage.
 
-### 3.1. Ai có thông tin cần thiết?
+### 3.1. Who Holds Essential Information?
 
-| Người hoặc vai trò | Kiến thức cần khai thác | Câu hỏi ví dụ |
+| Person or Role | Knowledge to Elicit | Example Questions |
 | --- | --- | --- |
-| Học viên và người dùng thực | Hành vi, mức độ chấp nhận chờ đợi, khả năng sử dụng và tiếp cận | Khi đăng ký không thành công, thông điệp nào giúp bạn biết phải làm gì? |
-| Product Owner hoặc người phụ trách sản phẩm | Giá trị, mức độ ưu tiên, chính sách và đánh đổi | Mất một đăng ký hoặc xác nhận sai chỗ gây thiệt hại gì? |
-| Developers và QA | Luồng dữ liệu, lỗi kỹ thuật, cách kiểm chứng và rủi ro tích hợp | Có tình huống cạnh tranh nào làm số chỗ sai lệch? |
-| Người phụ trách bảo mật và quyền riêng tư | Mô hình truy cập, dữ liệu nhạy cảm, kịch bản tấn công, yêu cầu kiểm soát | Ai có thể xem danh sách đăng ký; cần lưu dấu vết gì? |
-| Vận hành/SRE/hỗ trợ | Triển khai, cảnh báo, khôi phục, ca trực, giới hạn hạ tầng | Khi dịch vụ đăng ký lỗi lúc cao điểm, ai phát hiện và xử lý? |
-| Nhóm tích hợp hoặc nền tảng | Hợp đồng API, phụ thuộc và khả năng chịu lỗi | Dịch vụ email chậm có được làm chậm xác nhận đăng ký không? |
-| Bên quản lý rủi ro hoặc pháp lý khi áp dụng | Ràng buộc hợp đồng, thời gian lưu dữ liệu, quy trình phê duyệt | Dữ liệu nào phải xóa hoặc lưu theo chính sách đã xác nhận? |
+| Learners and real users | Behaviors, waiting tolerance, usability, accessibility | When registration fails, what message helps you know what to do? |
+| Product Owner or product lead | Value, priority, policies, trade-offs | What damage occurs if a registration is lost or overbooked? |
+| Developers and QA | Data flows, failure modes, verification methods, integration risks | Which race conditions could corrupt spot counts? |
+| Security and privacy leads | Access models, sensitive data, attack vectors, control requirements | Who may view registrant lists; what audit trail is needed? |
+| Operations / SRE / support | Deployments, alerts, recovery, on-call, infra limits | When registration fails during peak traffic, who notices and acts? |
+| Integration or platform teams | API contracts, dependencies, fault tolerance | May a slow email service delay registration confirmation? |
+| Risk or legal owners when applicable | Contractual duties, data retention, approval flows | Which data must be deleted or retained per confirmed policy? |
 
-Một nhóm liên chức năng nên tham gia cùng nhau khi làm rõ các rủi ro quan trọng. Mời chuyên gia tư vấn **không đồng nghĩa chuyển toàn bộ chất lượng hoặc bảo mật thành công việc của riêng chuyên gia đó**.
+A cross-functional group should collaborate when clarifying major risks. Consulting a specialist **does not mean offloading all quality or security onto that specialist alone**.
 
-### 3.2. Từ hành trình người dùng tới tình huống thất bại
+### 3.2. From User Journey to Failure Modes
 
-Với mỗi bước chính trong hành trình, đặt câu hỏi: **Nếu bước này không xảy ra như dự định, điều gì hỏng, ai bị ảnh hưởng và chúng ta phát hiện bằng cách nào?**
+For each key step in the journey, ask: **If this step fails to happen as intended, what breaks, who is affected, and how do we detect it?**
 
 ~~~mermaid
 flowchart LR
-    A["Xem workshop"] --> B["Chọn chỗ"]
-    B --> C["Gửi đăng ký"]
-    C --> D["Kiểm tra quyền và điều kiện"]
-    D --> E["Ghi đăng ký nhất quán"]
-    E --> F["Trả trạng thái rõ ràng"]
-    F --> G["Gửi thông báo"]
-    C -.-> H["Lỗi kết nối hoặc tải cao"]
-    D -.-> I["Truy cập sai quyền"]
-    E -.-> J["Hai yêu cầu tranh chỗ cuối"]
-    G -.-> K["Dịch vụ email không khả dụng"]
+    A["Browse workshop"] --> B["Select spot"]
+    B --> C["Submit registration"]
+    C --> D["Check access and eligibility"]
+    D --> E["Persist registration consistently"]
+    E --> F["Return clear status"]
+    F --> G["Send notification"]
+    C -.-> H["Connection drop or high load"]
+    D -.-> I["Unauthorized access"]
+    E -.-> J["Two requests compete for last spot"]
+    G -.-> K["Email service unavailable"]
 ~~~
 
-Mỗi đường lỗi tạo ra câu hỏi cho backlog và kiểm thử. Chẳng hạn, lỗi email có thể cần **ghi việc gửi để thử lại**, trong khi giao dịch đăng ký vẫn hoàn tất và học viên nhìn thấy trạng thái đúng. Quyết định cụ thể phụ thuộc yêu cầu nghiệp vụ, nhưng nhóm phải **định nghĩa rõ trạng thái nào đã cam kết**, không hứa “đã đăng ký” khi dữ liệu chưa được lưu chắc chắn.
+Each failure path generates backlog and testing questions. For instance, an email failure might require **queuing for retry**, while the registration transaction still completes and the learner sees accurate status. Exact choices depend on business needs, yet the team must **clearly define which state is committed**, never claiming “registered” before data is safely persisted.
 
-## 4. Phân loại yêu cầu theo cách nhóm có thể lập kế hoạch
+## 4. Categorizing Requirements So the Team Can Plan
 
-Thay vì gom mọi yêu cầu vào một tài liệu “NFR” khó cập nhật, hãy quyết định **yêu cầu nào gắn trực tiếp với story, yêu cầu nào cần được thỏa mãn trên mọi Increment, yêu cầu nào cần công việc hỗ trợ riêng**.
+Rather than dumping every requirement into a hard-to-maintain “NFR” document, decide **which requirements attach directly to a story, which apply across every Increment, and which need dedicated enabling work**.
 
-| Loại yêu cầu | Cách biểu diễn thích hợp | Ví dụ |
+| Requirement Type | Appropriate Representation | Example |
 | --- | --- | --- |
-| **Điều kiện của một hành vi cụ thể** | Tiêu chí chấp nhận của user story | Đăng ký không vượt sức chứa; chỉ học viên sở hữu đăng ký được hủy |
-| **Chuẩn chất lượng áp dụng xuyên suốt** | Definition of Done (DoD), tiêu chuẩn kỹ thuật và checklist kiểm chứng | Code review, kiểm thử tự động phù hợp, không để lộ bí mật trong mã, ghi log không chứa dữ liệu nhạy cảm |
-| **Khả năng nền tảng cần xây** | Product Backlog Item kỹ thuật hoặc lát cắt hỗ trợ rõ kết quả | Thêm cơ chế kiểm soát đồng thời, thiết lập chỉ số và cảnh báo cho API đăng ký |
-| **Giả định chưa kiểm chứng** | Spike/experiment có giới hạn thời gian, mục tiêu học được | Kiểm tra khả năng chịu tải với mẫu giao dịch và tập dữ liệu đại diện |
-| **Ràng buộc phát hành hoặc vận hành** | Điều kiện phát hành/hoạt động, kế hoạch triển khai và vận hành | Cơ chế rollback đã thử, quy trình xử lý sự cố, người chịu trách nhiệm nhận cảnh báo |
-| **Sự cố hoặc khoảng trống đã phát hiện** | Bug, risk hoặc hạng mục cải tiến được ưu tiên | Có thể đọc dữ liệu người khác; thiếu sao lưu; cảnh báo bỏ sót lỗi |
+| **Condition of a specific behavior** | User story acceptance criteria | Registration never exceeds capacity; only registrant may cancel |
+| **Cross-cutting quality standard** | Definition of Done (DoD), engineering standards, verification checklists | Code review, relevant automated tests, no secrets in code, no sensitive data in logs |
+| **Foundational capability to build** | Technical Product Backlog Item or clear enabling slice | Add concurrency control, instrument metrics and alerts for registration API |
+| **Unverified assumption** | Timeboxed spike/experiment with explicit learning goal | Test load handling with representative transaction patterns and dataset |
+| **Release or operational constraint** | Release/operational readiness criteria, rollout and ops plan | Tested rollback, incident runbook, designated alert owner |
+| **Discovered incident or gap** | Prioritized bug, risk, or improvement item | Other users’ data readable; missing backups; alerts missing failures |
 
-Một yêu cầu có thể xuất hiện ở **nhiều lớp bổ trợ**, miễn mỗi lớp có mục đích riêng. Ví dụ kiểm tra quyền khi hủy nằm trong tiêu chí chấp nhận của story; DoD yêu cầu kiểm thử quyền truy cập cho các endpoint phù hợp; còn hoạt động đánh giá phân quyền toàn hệ thống có thể là hạng mục riêng. Tránh ghi ba bản mô tả mâu thuẫn nhau.
+A requirement can appear across **multiple complementary layers**, provided each layer has a distinct purpose. For example, cancellation authorization sits in story acceptance criteria; DoD requires authorization tests on relevant endpoints; and a system-wide access audit can be its own item. Avoid writing three conflicting descriptions.
 
-### Ba cấp điều kiện thường bị lẫn
+### Three Frequently Confused Levels
 
-| Cấp | Trả lời câu hỏi | Ví dụ |
+| Level | Question Answered | Example |
 | --- | --- | --- |
-| **Tiêu chí chấp nhận** (*acceptance criteria*) | Hạng mục cụ thể phải thể hiện hành vi nào? | Học viên A không hủy được đăng ký của học viên B |
-| **Definition of Done** | Công việc phải đạt mức chất lượng chung nào để tính là Increment hoàn chỉnh? | Kiểm thử phù hợp đã chạy, tích hợp xong, review hoàn thành, tài liệu vận hành liên quan đã cập nhật |
-| **Điều kiện phát hành** (*release readiness / operational readiness*) | Increment đã hoàn chỉnh có thể mở tới đối tượng hoặc môi trường mục tiêu an toàn chưa? | Cảnh báo và runbook hoạt động, có phương án khôi phục, đã hoàn tất kiểm tra bắt buộc cho lần phát hành |
+| **Acceptance criteria** (*acceptance criteria*) | What behavior must this specific item exhibit? | Learner A cannot cancel Learner B’s registration |
+| **Definition of Done** | What general quality bar must work meet to count as a complete Increment? | Relevant tests pass, integrated, reviewed, related ops docs updated |
+| **Release readiness** (*release readiness / operational readiness*) | Can the complete Increment safely open to the target audience or environment? | Alerts and runbooks active, recovery plan ready, mandatory release checks passed |
 
-Trong **Scrum**, Increment phải đáp ứng Definition of Done mới được xem là hoàn chỉnh; Sprint Review không phải cổng duy nhất cho phép release. Một tổ chức có thể có thủ tục phát hành riêng theo rủi ro, nhưng không nên biến điều kiện phát hành thành lý do để coi công việc **chưa đạt DoD** là đã Done.
+In **Scrum**, an Increment must meet the Definition of Done to be considered complete; Sprint Review is not the sole release gate. An organization may apply risk-based release procedures, yet must never use release gates as an excuse to mark work **failing DoD** as Done.
 
-## 5. Bảo mật phải đi từ thiết kế tới kiểm chứng
+## 5. Security Must Span from Design to Verification
 
-Một câu “bảo mật là quan trọng” không đủ để bảo vệ hệ thống. Yêu cầu bảo mật cần đi qua **mô hình đối tượng, quyền truy cập, luồng dữ liệu, khả năng tấn công và quy trình phản ứng sự cố**.
+Saying “security is important” does not protect a system. Security requirements must address **asset models, access rights, data flows, attack surfaces, and incident response**.
 
-### 5.1. Xác định tài sản, tác nhân và ranh giới tin cậy
+### 5.1. Identifying Assets, Actors, and Trust Boundaries
 
-Trong đăng ký workshop:
+In workshop registration:
 
-- **Tài sản cần bảo vệ:** Tài khoản, danh sách học viên đăng ký, lịch học, dữ liệu liên hệ, trạng thái chỗ trống và dấu vết thao tác.
-- **Tác nhân:** Học viên, mentor, nhân viên quản trị, dịch vụ thông báo và hệ thống tích hợp.
-- **Hành vi hợp lệ:** Học viên xem/hủy đăng ký của mình; người quản trị có quyền xem hoặc điều chỉnh theo chính sách; dịch vụ gửi thông báo chỉ sử dụng dữ liệu cần thiết.
-- **Ranh giới tin cậy:** Trình duyệt không thể được tin chỉ vì đã ẩn một nút; dữ liệu từ API bên ngoài cũng phải được xác minh; quyền ở máy chủ không phụ thuộc lời khai của người dùng.
+- **Assets to protect:** Accounts, registrant lists, schedules, contact info, spot counts, and audit trails.
+- **Actors:** Learners, mentors, administrators, notification services, and integrated systems.
+- **Valid behaviors:** Learners view/cancel their own registrations; admins view or adjust per policy; notification services read only needed fields.
+- **Trust boundaries:** The browser cannot be trusted just because a button is hidden; external API inputs must be validated; server authorization never relies on client claims.
 
-Câu hỏi đe dọa đơn giản: **Điều gì có thể bị đọc sai người, sửa sai người, giả mạo, làm gián đoạn hoặc bị ghi nhận sai?** Đây là cách bắt đầu phân tích mối đe dọa (*threat modeling*) ở mức phù hợp, chưa phải một bài đánh giá an toàn đầy đủ cho mọi hệ thống.
+A simple threat prompt: **What could be read by the wrong person, modified by the wrong person, spoofed, disrupted, or logged inaccurately?** This starts *threat modeling* at a practical depth, without claiming to be a full security audit for every system.
 
-### 5.2. Mẫu yêu cầu bảo mật kiểm chứng được
+### 5.2. Verifiable Security Requirement Patterns
 
-| Rủi ro | Yêu cầu/kiểm soát | Bằng chứng |
+| Risk | Requirement / Control | Evidence |
 | --- | --- | --- |
-| Thay mã đăng ký trong URL để truy cập của người khác | Mọi thao tác đọc/hủy kiểm tra quyền ở backend theo đối tượng cụ thể | Kiểm thử bằng hai tài khoản khác nhau; xác minh trạng thái từ chối |
-| Gửi dữ liệu đầu vào không hợp lệ | Kiểm tra dữ liệu phía server, ràng buộc nghiệp vụ và xử lý lỗi an toàn | Kiểm thử giá trị thiếu, sai loại, sai miền, trường hợp biên |
-| Chia sẻ quá nhiều thông tin | API chỉ trả dữ liệu cần cho vai trò hiện tại; log và thông báo không chứa bí mật | Review trường dữ liệu, kiểm thử phân quyền và mẫu log |
-| Rò rỉ khóa hoặc mật khẩu dịch vụ | Bí mật được quản lý qua cơ chế phù hợp, không đưa vào mã hay thông tin ghi log | Quét secret, kiểm tra cấu hình và quyền truy cập |
-| Thành phần phụ thuộc có lỗ hổng đã biết | Có cơ chế đánh giá phụ thuộc và xử lý lỗ hổng theo mức rủi ro | Kết quả kiểm tra, quyết định xử lý hoặc ngoại lệ đã chấp thuận |
-| Hành động quản trị không truy vết được | Ghi các sự kiện nghiệp vụ quan trọng với người thực hiện và thời gian phù hợp | Kiểm tra audit log và quyền xem log |
+| Altering registration ID in URL to access another’s data | All read/cancel actions enforce object-level authorization on backend | Tests with two distinct accounts verifying rejection status |
+| Submitting malformed input | Server-side validation, business constraints, safe error handling | Tests for missing, wrong-type, out-of-range, and boundary inputs |
+| Over-sharing data | API returns only fields needed for current role; logs/errors omit secrets | Field reviews, authorization tests, log sampling |
+| Leaked keys or service passwords | Secrets managed via proper vaulting, never hardcoded or logged | Secret scanning, config and access audits |
+| Dependencies with known vulnerabilities | Process to scan dependencies and remediate based on risk | Scan results, remediation decisions, or approved exceptions |
+| Untraceable admin actions | Log key business events with actor and timestamp | Audit log verification and log-access controls |
 
-Các hoạt động bảo mật phải được **ưu tiên theo tác động và khả năng xảy ra**, chứ không chỉ đếm số công cụ quét đã chạy. Đặc biệt với lỗi đọc/sửa dữ liệu của người khác, nhóm không nên chờ phát hành rộng rồi mới xem đó là ưu tiên.
+Security activities must be **prioritized by impact and likelihood**, not by counting scanners run. Especially for flaws allowing reading or altering another user’s data, never wait until broad release to treat them as high priority.
 
-### 5.3. Bảo mật trong mỗi vòng phát triển
+### 5.3. Security in Every Development Loop
 
-1. **Khám phá:** Làm rõ dữ liệu cần bảo vệ, tác nhân, quyền và rủi ro chính khi viết story.
-2. **Thiết kế:** Chọn giải pháp giữ ranh giới quyền, cách xác thực/ủy quyền, tính nhất quán và phương án xử lý lỗi.
-3. **Triển khai:** Thực hiện kiểm tra đầu vào, quyền, cấu hình và xử lý bí mật ở nơi đáng tin cậy.
-4. **Kiểm chứng:** Dùng kiểm thử tự động, review và kiểm tra chuyên sâu theo rủi ro.
-5. **Phát hành và vận hành:** Theo dõi hành vi bất thường phù hợp, có quy trình xử lý và cập nhật khi xuất hiện mối đe dọa mới.
+1. **Discovery:** Clarify protected data, actors, permissions, and key risks while writing stories.
+2. **Design:** Choose boundary enforcement, authentication/authorization, consistency, and error-handling approaches.
+3. **Implementation:** Implement input checks, authorization, configuration, and secret handling in trusted layers.
+4. **Verification:** Apply automated tests, reviews, and risk-appropriate deeper checks.
+5. **Release and operations:** Monitor abnormal behavior, maintain response procedures, and update as new threats appear.
 
-**Shift left** có nghĩa đưa các thảo luận và kiểm tra phù hợp đến sớm hơn; không có nghĩa mọi kiểm thử bảo mật chỉ làm ở đầu dự án. Hệ thống vẫn cần giám sát, kiểm chứng và cải tiến sau khi hoạt động.
+**Shift left** means bringing relevant discussions and checks earlier; it does not mean security testing happens only at project start. Systems still need monitoring, verification, and improvement while running.
 
-## 6. Yêu cầu vận hành là một phần của hành vi sản phẩm
+## 6. Operational Requirements Are Part of Product Behavior
 
-Người dùng không phân biệt một lỗi bắt nguồn từ giao diện, cơ sở dữ liệu, mạng hay quá trình triển khai; họ chỉ thấy sản phẩm thất bại. Vì vậy, nhóm cần xem **khả năng vận hành và khôi phục** là phần của chất lượng dịch vụ.
+Users do not distinguish whether a failure came from the UI, database, network, or deployment; they only experience a broken product. Teams must therefore treat **operability and recoverability** as part of service quality.
 
-### 6.1. Những yêu cầu vận hành cơ bản
+### 6.1. Core Operational Requirements
 
-| Khía cạnh | Cần làm rõ | Ví dụ yêu cầu hoặc sản phẩm công việc |
+| Dimension | What to Clarify | Example Requirement or Work Output |
 | --- | --- | --- |
-| **Quan sát** (*observability*) | Làm sao phát hiện hệ thống đang lỗi hoặc suy giảm? | Chỉ số số yêu cầu, tỷ lệ lỗi, độ trễ, số chỗ xác nhận sai; log có mã tương quan |
-| **Cảnh báo** | Điều gì đủ nghiêm trọng để gọi người xử lý? | Cảnh báo khi tỷ lệ lỗi vượt ngưỡng trong thời gian đã xác định hoặc xuất hiện lỗi dữ liệu nghiêm trọng |
-| **Triển khai** | Làm sao đưa thay đổi vào môi trường mục tiêu? | Pipeline kiểm thử; cấu hình môi trường; thay đổi schema có kế hoạch |
-| **Khôi phục** | Làm sao quay lại trạng thái ổn định? | Rollback hoặc tắt tính năng; quy trình phục hồi có tập dượt |
-| **Sao lưu và phục hồi dữ liệu** | Cho phép mất dữ liệu bao nhiêu và ngừng dịch vụ bao lâu? | Chính sách backup, thử restore và mục tiêu phục hồi đã thống nhất |
-| **Phụ thuộc bên ngoài** | Dịch vụ khác lỗi thì phần chính phản ứng ra sao? | Timeout, retry có kiểm soát, trạng thái rõ ràng, tránh lặp giao dịch |
-| **Hỗ trợ và trách nhiệm** | Ai nhận, phân loại và xử lý sự cố? | Runbook, owner, kênh liên hệ và mức ưu tiên sự cố |
-| **Chi phí và năng lực** | Hạ tầng có đáp ứng tải với chi phí cho phép? | Kịch bản tải, theo dõi tài nguyên và khả năng mở rộng |
+| **Observability** (*observability*) | How do we detect errors or degradation? | Request volume, error rate, latency, overbooking counts; logs with correlation IDs |
+| **Alerting** | What is severe enough to page a responder? | Alert when error rate crosses threshold over defined window or critical data mismatch occurs |
+| **Deployment** | How are changes safely promoted to target environments? | Test pipeline; environment config; planned schema migrations |
+| **Recovery** | How do we return to a stable state? | Rollback or feature kill-switch; rehearsed recovery procedure |
+| **Backup and data restore** | How much data loss and downtime are tolerable? | Backup policy, tested restores, agreed recovery targets |
+| **External dependencies** | How does the core flow react if a partner service fails? | Timeouts, controlled retries, clear user status, duplicate prevention |
+| **Support and ownership** | Who receives, triages, and resolves incidents? | Runbooks, owners, contact channels, incident severity tiers |
+| **Cost and capacity** | Does infra handle load within budget? | Load scenarios, resource tracking, scaling capacity |
 
-Một dashboard có nhiều đồ thị không chứng minh hệ thống đã vận hành tốt. Nhóm cần chứng minh **có tín hiệu phát hiện vấn đề, có người nhận tín hiệu và có hành động khôi phục khả thi**.
+A dashboard packed with charts does not prove operational readiness. Teams must show **problem-detection signals, designated responders, and feasible recovery actions**.
 
-### 6.2. SLI, SLO và SLA khác nhau ở đâu?
+### 6.2. Where Do SLI, SLO, and SLA Differ?
 
-- **SLI (Service Level Indicator):** Chỉ số đo một mặt dịch vụ, ví dụ tỷ lệ yêu cầu đăng ký hợp lệ được xử lý thành công.
-- **SLO (Service Level Objective):** Mục tiêu nội bộ của SLI trong một khoảng thời gian, ví dụ một mục tiêu độ sẵn sàng được nhóm và bên liên quan thống nhất.
-- **SLA (Service Level Agreement):** Thỏa thuận dịch vụ với bên liên quan hoặc khách hàng, thường nêu nghĩa vụ và hệ quả nếu không đạt, tùy hợp đồng.
+- **SLI (Service Level Indicator):** A measured aspect of service, e.g., proportion of valid registration requests processed successfully.
+- **SLO (Service Level Objective):** An internal target for an SLI over a time window, e.g., an availability goal agreed by team and stakeholders.
+- **SLA (Service Level Agreement):** A service commitment with stakeholders or customers, often stating obligations and consequences of misses per contract.
 
-Không phải mọi tính năng đều cần SLA riêng. SLO chỉ có ý nghĩa khi định nghĩa SLI, phạm vi đo và tác động người dùng rõ. Ví dụ một tỷ lệ lỗi tổng hợp có thể che việc API đăng ký bị hỏng trong khi các trang ít quan trọng vẫn hoạt động; hãy đo những luồng **quan trọng với người dùng**.
+Not every feature needs its own SLA. An SLO is meaningful only when the SLI, measurement scope, and user impact are clearly defined. For example, an aggregate error rate might mask a broken registration endpoint while low-importance pages stay up; measure **user-critical flows**.
 
-### 6.3. RTO và RPO khi lên kế hoạch khôi phục
+### 6.3. RTO and RPO in Recovery Planning
 
-- **RTO (Recovery Time Objective):** Mục tiêu thời gian tối đa để phục hồi hoạt động sau sự cố theo phạm vi đã định nghĩa.
-- **RPO (Recovery Point Objective):** Mức dữ liệu có thể chấp nhận mất tính từ điểm khôi phục so với thời điểm sự cố.
+- **RTO (Recovery Time Objective):** Maximum target time to restore operations after an incident within defined scope.
+- **RPO (Recovery Point Objective):** Acceptable data-loss window measured back from the incident to the recovery point.
 
-Hai mục tiêu này thường bị nhầm. Khôi phục dịch vụ trong 30 phút không tự nói lên dữ liệu có thể mất bao nhiêu. Với đăng ký có sức chứa giới hạn, cả **thời gian gián đoạn** và **tính đúng đắn của dữ liệu sau phục hồi** đều quan trọng. Mọi ngưỡng cụ thể phải do tổ chức quyết trên cơ sở tác động, năng lực và chi phí, rồi được kiểm tra bằng diễn tập.
+These two are often confused. Restoring service in 30 minutes says nothing on its own about how much data may be lost. For capacity-limited registration, both **downtime** and **post-recovery data accuracy** matter. Concrete targets must be set by the organization based on impact, capability, and cost, then verified through drills.
 
-### 6.4. Khả năng khôi phục không chỉ là nút rollback
+### 6.4. Recovery Is More Than a Rollback Button
 
-Nếu phiên bản mới đã thay đổi dữ liệu hoặc cấu trúc bảng theo cách không tương thích, rollback phần mềm chưa chắc đưa dữ liệu trở lại đúng trạng thái. Một kế hoạch phát hành cần cân nhắc:
+If a new version altered data or schemas incompatibly, rolling back app code alone may leave data corrupted. A release plan should evaluate:
 
-1. Thay đổi schema có tương thích với phiên bản cũ trong giai đoạn chuyển đổi không?
-2. Việc gửi thông báo hoặc thanh toán có thể xảy ra lặp khi thử lại không?
-3. Khi tắt tính năng, dữ liệu phát sinh trong thời gian mở sẽ được xử lý thế nào?
-4. Ai quyết định rollback, theo tín hiệu nào, và ai thông báo cho người bị ảnh hưởng?
+1. Are schema changes compatible with the prior version during transition?
+2. Could retries trigger duplicate notifications or payments?
+3. When toggling off a feature flag, what happens to data created while it was live?
+4. Who authorizes rollback, on which signals, and who notifies affected users?
 
-Làm rõ những câu hỏi này trước khi phát hành sẽ giảm rủi ro, đặc biệt với hệ thống có dữ liệu khó phục hồi.
+Clarifying these upfront cuts risk, especially when data is hard to reconstruct.
 
-## 7. Ưu tiên chất lượng, bảo mật và vận hành trong backlog
+## 7. Prioritizing Quality, Security, and Operations in the Backlog
 
-Một Product Backlog không chỉ có màn hình và API phục vụ tính năng trực tiếp. Nó cần phản ánh các công việc **tạo khả năng giao giá trị bền vững**.
+A Product Backlog holds more than user-facing screens and APIs. It must include work that **enables sustainable value delivery**.
 
-### 7.1. Xem yêu cầu qua giá trị, rủi ro và phụ thuộc
+### 7.1. Viewing Items Through Value, Risk, and Dependencies
 
-Khi cân nhắc một hạng mục chất lượng, hãy hỏi:
+When weighing a quality item, ask:
 
-1. **Nếu bỏ hạng mục này, điều gì có thể xảy ra với người dùng hoặc tổ chức?**
-2. **Rủi ro có thể xuất hiện ngay trong lát cắt sắp giao hay chỉ khi quy mô lớn hơn?**
-3. **Hạng mục này là điều kiện bắt buộc để giao an toàn hay là tối ưu có thể làm sau?**
-4. **Có thể thử một phần nhỏ để giảm bất định trước khi đầu tư toàn bộ không?**
-5. **Bỏ qua bây giờ có tạo phụ thuộc hoặc chi phí làm lại lớn không?**
+1. **If we skip this item, what could happen to users or the organization?**
+2. **Could the risk hit in the upcoming slice, or only at larger scale?**
+3. **Is this mandatory for safe delivery, or an optimization deferrable for later?**
+4. **Can we test a small piece to cut uncertainty before full investment?**
+5. **Will skipping it now create major dependencies or rework cost later?**
 
-Một lỗ hổng cho phép xem dữ liệu người khác thường cần xử lý trước khi mở tính năng cho người dùng thật. Trái lại, việc tối ưu thời gian tải từ mức đã đáp ứng mục tiêu xuống thấp hơn nữa có thể được ưu tiên sau một nhu cầu thiết yếu hơn. **Không có bảng xếp hạng cố định áp dụng được cho mọi sản phẩm**.
+A flaw exposing other users’ data usually must be fixed before opening to real users. Conversely, shaving load time down further when targets are already met can wait behind more pressing needs. **No fixed ranking formula fits every product.**
 
-### 7.2. Minh họa backlog cân bằng cho chức năng đăng ký
+### 7.2. Illustrative Balanced Backlog for Registration
 
-| Hạng mục backlog | Loại | Kết quả kỳ vọng | Bằng chứng hoàn thành |
+| Backlog Item | Type | Expected Outcome | Completion Evidence |
 | --- | --- | --- | --- |
-| Học viên đăng ký một workshop còn chỗ | Lát cắt chức năng | Người học tự hoàn thành luồng chính | Kiểm thử hành vi đầu cuối và dữ liệu |
-| Ngăn xác nhận vượt sức chứa khi yêu cầu đồng thời | Điều kiện nghiệp vụ/chất lượng | Không xuất hiện chỗ được xác nhận vượt giới hạn | Kiểm thử cạnh tranh, ràng buộc lưu trữ |
-| Chỉ chủ sở hữu được hủy đăng ký | Bảo mật gắn vào story | Không sửa được dữ liệu của người khác | Kiểm thử ủy quyền với nhiều tài khoản |
-| Xây chỉ số và cảnh báo lỗi đăng ký | Năng lực vận hành | Nhóm phát hiện và xử lý sự cố sớm | Kiểm tra sự kiện, tuyến cảnh báo và runbook |
-| Khảo sát tải giờ cao điểm | Spike | Hiểu ngưỡng đáp ứng và điểm nghẽn | Báo cáo kịch bản tải, đo lường, quyết định tiếp theo |
-| Thử khôi phục dữ liệu đăng ký | Năng lực vận hành | Có bằng chứng phục hồi đúng dữ liệu | Diễn tập restore và xác minh nhất quán |
-| Tối ưu bộ lọc tìm workshop | Chức năng/khả năng dùng | Học viên dễ tìm sự kiện phù hợp | Quan sát sử dụng, kiểm thử tác vụ |
+| Learner registers for an open workshop | Functional slice | Learner completes main flow independently | End-to-end behavioral and data tests |
+| Prevent overbooking under concurrent requests | Business/quality rule | Zero confirmed registrations beyond capacity | Concurrency tests, storage constraints |
+| Only owner may cancel registration | Story-embedded security | Cannot alter another person’s records | Multi-account authorization tests |
+| Add metrics and alerts for registration errors | Operational capability | Team detects and responds to incidents early | Event checks, alert routing, runbook |
+| Peak-load capacity investigation | Spike | Understand latency limits and bottlenecks | Load test report, metrics, next decision |
+| Test registration data restore | Operational capability | Proven accurate data restoration | Restore drill and consistency check |
+| Improve workshop search filters | Functional/usability | Learners find relevant events faster | Usage observation, task testing |
 
-Nếu những hạng mục chất lượng và vận hành bị ẩn thành “việc nội bộ làm khi rảnh”, người phụ trách sản phẩm dễ đánh giá sai khả năng bàn giao. Cần giải thích **giá trị hoặc rủi ro mà chúng giải quyết** để ưu tiên cùng các tính năng khác.
+If quality and operational items get hidden as “internal chores done in spare time,” product leads misjudge true delivery capacity. Explain **the value or risk each addresses** so they are prioritized alongside features.
 
-### 7.3. Không biến mọi kiểm tra nhỏ thành một story riêng
+### 7.3. Do Not Turn Every Small Check into a Separate Story
 
-Một số yêu cầu phải gắn trực tiếp vào user story và DoD. Nếu nhóm tách “xác thực quyền”, “kiểm thử”, “bảo mật” và “viết log” thành các việc luôn thực hiện sau khi story được đánh dấu Done, họ có thể tạo ra nhiều mục “hoàn thành” nhưng chưa có Increment đủ chất lượng.
+Some requirements belong straight inside the user story and DoD. If a team splits “authorization,” “testing,” “security,” and “logging” into tasks always done after marking a story Done, it creates many “finished” tickets without a usable-quality Increment.
 
-Tách riêng khi công việc thực sự cần được **lập kế hoạch độc lập**: xây cơ chế giám sát chung, nâng cấp khả năng thử tải, diễn tập phục hồi, xử lý một lỗ hổng hiện có. Với hành vi bảo mật và chất lượng thiết yếu của story mới, hãy đưa vào **định nghĩa hoàn thành của chính story đó**.
+Split out items only when work truly requires **independent planning**: building shared monitoring, upgrading load-testing infra, running restore drills, or fixing an existing flaw. For essential security and quality behavior of a new story, put it inside **that story’s own definition of completion**.
 
-## 8. Chia nhỏ theo lát cắt chức năng mà vẫn giữ chất lượng
+## 8. Slicing Functionally Without Dropping Quality
 
-Đặt mục tiêu giao tăng dần dễ tạo cám dỗ: “Sprint này làm giao diện, Sprint sau mới thêm kiểm tra quyền, cuối dự án mới viết cảnh báo.” Đây là cách trì hoãn chất lượng, không phải chia nhỏ giá trị.
+Incremental delivery brings a temptation: “This Sprint we build UI, next Sprint we add auth checks, end of project we add alerts.” That is deferring quality, not slicing value.
 
-**Lát cắt dọc** (*vertical slice*) nên đi qua đủ tầng cần thiết để người dùng hoàn thành một việc có ý nghĩa, đồng thời giữ các điều kiện chất lượng bắt buộc của phạm vi ấy.
+A **vertical slice** should cross enough layers for users to complete a meaningful action while keeping the mandatory quality conditions for that scope.
 
-### Ví dụ lộ trình tăng dần
+### Example Incremental Roadmap
 
-Các mốc dưới đây chỉ minh họa trình tự học hỏi, **không quy định mọi nhóm phải dùng Sprint một tuần hoặc phải phát hành công khai sau từng mốc**.
+The stages below illustrate a learning sequence; **they do not require every team to use one-week Sprints or release publicly after every slice**.
 
-| Lát cắt | Giá trị được giao | Chất lượng và bảo mật đi kèm | Vận hành và học hỏi |
+| Slice | Delivered Value | Accompanying Quality & Security | Operations & Learning |
 | --- | --- | --- | --- |
-| **1. Đăng ký cơ bản** | Một học viên đủ điều kiện đăng ký workshop còn chỗ và biết kết quả | Kiểm tra quyền, không vượt chỗ, dữ liệu nhất quán, thông báo lỗi rõ | Log/metric cho luồng chính, cách vô hiệu hóa khi sự cố, kiểm thử đầu cuối |
-| **2. Xem và hủy đăng ký** | Học viên quản lý đăng ký của mình | Không xem/hủy của người khác; cập nhật chỗ an toàn; kiểm tra trường hợp đồng thời | Theo dõi tỷ lệ hủy lỗi, xác minh dấu vết thay đổi |
-| **3. Thông báo và phụ thuộc** | Gửi xác nhận/nhắc lịch theo chính sách | Không lộ dữ liệu; tránh gửi nhầm hoặc gửi trùng; lỗi email không làm sai giao dịch | Theo dõi hàng đợi, thử lại có kiểm soát, cảnh báo khi lỗi kéo dài |
-| **4. Mở rộng tải** | Phục vụ nhiều nhóm học viên hơn | Kiểm chứng độ trễ, độ tin cậy và giới hạn đã thống nhất | Thử tải, xem xét năng lực, diễn tập khôi phục và mở rộng có kiểm soát |
+| **1. Basic registration** | Eligible learner registers for an open workshop and sees clear outcome | Auth checks, no overbooking, data consistency, clear errors | Main-flow logs/metrics, incident disable switch, end-to-end tests |
+| **2. View and cancel** | Learner manages their own registration | Cannot view/cancel others’; safe spot release; concurrency checks | Track cancellation error rate, verify audit trail |
+| **3. Notifications & dependencies** | Send confirmations/reminders per policy | No data leaks; prevent duplicate/wrong sends; email failure keeps booking intact | Queue monitoring, controlled retries, alerts on sustained failure |
+| **4. Scale load** | Serve larger learner cohorts | Verify latency, reliability, and agreed limits | Load testing, capacity review, recovery drill, controlled scaling |
 
-Mỗi lát cắt có thể có **điều kiện riêng theo rủi ro của phạm vi mở ra**. Nếu một luồng cho phép hủy và hoàn tiền đã được mở ở lát cắt đầu, các kiểm soát liên quan phải nằm ngay ở lát cắt ấy; không được viện lý do “sẽ làm bảo mật ở lát cắt 3”.
+Each slice carries **criteria matched to the risk of its exposed scope**. If cancellation and refunds open in slice one, their controls must live in slice one—never excuse it with “we’ll add security in slice three.”
 
-### Sơ đồ kết hợp ba chiều trong một Increment
+### Combining All Three Dimensions in One Increment
 
 ~~~mermaid
 flowchart TD
-    A["Chọn kết quả người dùng có giá trị"] --> B["Xác định rủi ro chất lượng, bảo mật, vận hành"]
-    B --> C["Viết tiêu chí chấp nhận + DoD + điều kiện phát hành"]
-    C --> D["Chia lát cắt dọc và đưa việc cần thiết vào backlog"]
-    D --> E["Xây dựng, kiểm thử và tích hợp"]
-    E --> F{"Bằng chứng đạt điều kiện đã thống nhất?"}
-    F -->|"Chưa"| G["Sửa lỗi hoặc điều chỉnh phạm vi chưa mở"]
+    A["Select valuable user outcome"] --> B["Identify quality, security, and ops risks"]
+    B --> C["Write acceptance criteria + DoD + release conditions"]
+    C --> D["Slice vertically and put needed work in backlog"]
+    D --> E["Build, test, and integrate"]
+    E --> F{"Does evidence meet agreed criteria?"}
+    F -->|"No"| G["Fix defects or adjust unreleased scope"]
     G --> E
-    F -->|"Đạt"| H["Bàn giao/phát hành phù hợp rủi ro"]
-    H --> I["Quan sát, phản hồi, cập nhật backlog"]
+    F -->|"Yes"| H["Deliver/release commensurate with risk"]
+    H --> I["Observe, gather feedback, update backlog"]
     I --> A
 ~~~
 
-Agile cho phép **thích ứng giải pháp và thứ tự công việc** khi có bằng chứng mới. Nó không cho phép gọi phần việc chưa an toàn là hoàn thành chỉ vì thời hạn Sprint đã tới.
+Agile allows **adapting solutions and work order** on new evidence. It never allows calling unsafe work complete simply because the Sprint clock ran out.
 
-## 9. Ví dụ tiêu chí chấp nhận tích hợp chất lượng và bảo mật
+## 9. Example Acceptance Criteria Integrating Quality and Security
 
-Với user story “Là học viên, tôi muốn đăng ký workshop còn chỗ để biết chắc mình có thể tham gia”, nhóm có thể xác định các kịch bản đủ để bắt đầu triển khai:
+For the user story “As a learner, I want to register for an open workshop so I know I can attend,” the team can establish scenarios sufficient to begin implementation:
 
 ~~~gherkin
-Feature: Dang ky workshop
+Feature: Workshop registration
 
-  Scenario: Hoc vien du dieu kien dat cho thanh cong
-    Given hoc vien A da dang nhap va du dieu kien dang ky
-    And workshop W con cho trong
-    When hoc vien A gui yeu cau dang ky hop le
-    Then he thong ghi nhan dang ky da xac nhan
-    And hoc vien A nhan trang thai ro rang
+  Scenario: Eligible learner books a spot successfully
+    Given learner A is logged in and eligible to register
+    And workshop W has open spots
+    When learner A submits a valid registration request
+    Then the system records a confirmed registration
+    And learner A receives a clear confirmation status
 
-  Scenario: Hai yeu cau tranh cho cuoi cung
-    Given workshop W chi con 1 cho
-    When hai hoc vien khac nhau gui yeu cau gan nhu dong thoi
-    Then tong so dang ky duoc xac nhan khong vuot suc chua
-    And yeu cau khong thanh cong nhan thong bao phu hop
+  Scenario: Two requests compete for the last spot
+    Given workshop W has only 1 spot left
+    When two different learners submit requests near-simultaneously
+    Then total confirmed registrations do not exceed capacity
+    And the unsuccessful request receives an appropriate message
 
-  Scenario: Khong duoc huy dang ky cua nguoi khac
-    Given hoc vien A co dang ky R
-    And hoc vien B khong co quyen quan ly dang ky R
-    When hoc vien B gui yeu cau huy dang ky R
-    Then he thong tu choi thao tac
-    And trang thai dang ky R khong thay doi
+  Scenario: Cannot cancel another user's registration
+    Given learner A owns registration R
+    And learner B has no permission to manage registration R
+    When learner B sends a request to cancel registration R
+    Then the system rejects the action
+    And registration R's status remains unchanged
 ~~~
 
-Các kịch bản trên mô tả **hành vi nghiệp vụ có thể kiểm chứng**; chúng chưa đủ bao quát tất cả đe dọa bảo mật, tình huống lỗi hoặc yêu cầu vận hành. Nhóm còn cần xác định điều kiện kiểm thử phù hợp, chẳng hạn trạng thái chưa đăng nhập, yêu cầu lặp, lỗi cơ sở dữ liệu và sự cố tích hợp.
+These scenarios define **verifiable business behavior**; they do not exhaust all security threats, error modes, or operational needs. The team still needs tests for unauthenticated states, duplicate submissions, database errors, and integration failures.
 
-### Chất lượng của tiêu chí chấp nhận
+### Quality of Acceptance Criteria
 
-Một tiêu chí tốt nên có:
+Strong criteria include:
 
-1. **Điều kiện đầu vào rõ:** Người dùng, trạng thái dữ liệu, quyền và điều kiện môi trường.
-2. **Hành vi quan sát được:** Yêu cầu nào được gửi, hệ thống phải trả lời và lưu trạng thái gì.
-3. **Trường hợp lỗi quan trọng:** Thiếu quyền, hết chỗ, yêu cầu trùng, dịch vụ phụ thuộc không hoạt động.
-4. **Bằng chứng kiểm chứng:** Kiểm thử tự động/thủ công phù hợp, log/metric hoặc buổi thử người dùng.
+1. **Clear preconditions:** Users, data state, permissions, environment conditions.
+2. **Observable behavior:** Request sent, response returned, state persisted.
+3. **Critical failure modes:** Missing permissions, full capacity, duplicates, unavailable dependencies.
+4. **Verification evidence:** Appropriate automated/manual tests, logs/metrics, or user tests.
 
-Không cần viết mọi trường hợp dưới dạng Gherkin. Bảng ví dụ, mô hình trạng thái, sơ đồ luồng, checklist hoặc mô tả bằng lời rõ ràng cũng có thể phù hợp, miễn các bên hiểu thống nhất và biết cách kiểm chứng.
+Not everything must be written in Gherkin. Example tables, state models, flowcharts, checklists, or crisp prose work just as well if all sides agree on meaning and verification.
 
-## 10. Definition of Done cần bảo vệ khả năng giao Increment
+## 10. Definition of Done Must Protect Increment Delivery
 
-DoD là thỏa thuận minh bạch về chất lượng cần đạt trước khi một phần sản phẩm được coi là hoàn chỉnh. Một DoD thực dụng cho nhóm phát triển có thể đề cập:
+DoD is a transparent agreement on quality required before part of the product counts as complete. A pragmatic DoD for a development team can address:
 
-| Nhóm kiểm tra | Câu hỏi trước khi đánh dấu Done |
+| Check Group | Questions Before Marking Done |
 | --- | --- |
-| Hành vi và dữ liệu | Story đạt tiêu chí chấp nhận? Các ràng buộc dữ liệu và lỗi quan trọng đã được xử lý? |
-| Tích hợp | Code được tích hợp vào phiên bản chung? Phụ thuộc hoạt động theo hợp đồng đã thống nhất? |
-| Kiểm thử | Kiểm thử tự động và kiểm tra cần thiết theo rủi ro đã qua? Có lỗi nghiêm trọng chưa xử lý? |
-| Bảo mật | Quyền truy cập và đầu vào được kiểm tra? Bí mật không bị lộ? Các yêu cầu bảo mật liên quan đã được xác minh? |
-| Khả năng sử dụng | Luồng chính và thông báo lỗi đủ rõ, truy cập được với nhóm người dùng mục tiêu? |
-| Vận hành | Có log/metric, xử lý lỗi và tài liệu vận hành cần thiết cho thay đổi? |
-| Minh bạch | Những giới hạn, quyết định kỹ thuật và thông tin cần bàn giao đã được cập nhật? |
+| Behavior & data | Does the story meet acceptance criteria? Are data constraints and critical errors handled? |
+| Integration | Is code integrated into the shared branch? Do dependencies follow agreed contracts? |
+| Testing | Have risk-appropriate automated and manual checks passed? Any unresolved critical defects? |
+| Security | Are access permissions and inputs checked? No exposed secrets? Relevant security requirements verified? |
+| Usability | Are main flows and error messages clear and accessible to target users? |
+| Operations | Are needed logs/metrics, error handling, and ops docs in place for the change? |
+| Transparency | Are limitations, technical decisions, and handoff notes updated? |
 
-DoD **không phải văn bản bất biến**. Nhóm có thể nâng tiêu chuẩn khi trưởng thành, sản phẩm thay đổi hoặc phát hiện rủi ro mới. Nếu tổ chức có tiêu chuẩn DoD chung, Scrum Team phải tuân thủ tối thiểu tiêu chuẩn đó; tiêu chuẩn thêm của nhóm không nên thấp hơn phần bắt buộc.
+DoD is **not immutable**. Teams raise standards as they mature, products evolve, or new risks surface. If an organization sets a shared baseline DoD, the Scrum Team must meet at least that baseline; team additions must not drop below mandatory standards.
 
-**Không đánh đồng “đã chạy đủ công cụ” với “đủ an toàn”.** Một kết quả quét tĩnh sạch không bảo đảm endpoint kiểm tra đúng quyền đối tượng; kiểm thử hiệu năng thành công trên dữ liệu quá nhỏ không bảo đảm tải thực tế; pipeline xanh không bảo đảm yêu cầu nghiệp vụ đã hiểu đúng.
+**Do not equate “ran all tools” with “safe enough.”** A clean static scan does not verify object-level endpoint authorization; passing load tests on tiny datasets does not prove production readiness; a green pipeline does not prove business requirements were understood correctly.
 
-## 11. Lập kế hoạch theo rủi ro và bằng chứng, không chờ đến cuối
+## 11. Planning by Risk and Evidence Rather Than Waiting Until the End
 
-Những yêu cầu chưa chắc chắn cần **được kiểm chứng sớm**, nhất là khi quyết định có chi phí đổi lớn. Nhóm có thể lập một bảng rủi ro gọn:
+Uncertain requirements need **early validation**, especially when decisions are costly to reverse. A compact risk table helps:
 
-| Giả định/rủi ro | Hậu quả nếu sai | Điều cần làm sớm | Khi nào mới đủ yên tâm? |
+| Assumption / Risk | Consequence If Wrong | Early Action | When Are We Confident Enough? |
 | --- | --- | --- | --- |
-| Cách trừ chỗ vẫn đúng dưới truy cập đồng thời | Xác nhận vượt sức chứa, khiếu nại | Thiết kế invariant và kiểm thử giao dịch đồng thời | Kiểm thử các kịch bản cạnh tranh quan trọng đạt; cách xử lý lỗi rõ |
-| Có thể giới hạn quyền theo từng đăng ký | Rò rỉ hoặc sửa dữ liệu người khác | Làm rõ chính sách, viết kiểm thử ủy quyền ngay từ story đầu | Vai trò, đối tượng và thao tác được kiểm chứng |
-| Dịch vụ email ổn định | Người học không nhận thông báo | Kiểm thử lỗi/timeout, định nghĩa trạng thái và xử lý thử lại | Luồng đăng ký đúng dù email lỗi; cảnh báo phù hợp |
-| Tải giờ cao điểm đáp ứng được | Độ trễ cao, bỏ dở đăng ký | Đo tải cơ sở, thử mẫu tải đại diện | Đạt ngưỡng dịch vụ đã thống nhất hoặc có kế hoạch giảm rủi ro được chấp thuận |
-| Có thể khôi phục nếu lỗi phát hành | Gián đoạn kéo dài, dữ liệu sai | Thử rollback/restore với kịch bản đại diện | Diễn tập đạt mục tiêu phục hồi liên quan |
+| Spot deduction stays accurate under concurrency | Overbooking, user complaints | Design invariant and concurrent transaction tests | Key race scenarios pass; error handling is clear |
+| Access can be enforced per registration | Data leak or tampering | Clarify policy, write auth tests from story one | Roles, objects, and actions verified |
+| Email service is reliable | Learners miss confirmations | Test timeouts/errors, define states and retry logic | Registration succeeds even when email fails; alerts set |
+| Peak load targets can be met | High latency, abandoned sign-ups | Measure baseline, run representative load sample | Agreed service target met or approved mitigation plan |
+| Can recover from bad release | Extended outage, corrupted data | Rehearse rollback/restore on representative scenario | Drill meets relevant recovery targets |
 
-Không phải mọi rủi ro cần một đợt nghiên cứu lớn. Có thể dùng **spike có giới hạn**, bản mẫu, mô hình dữ liệu nhỏ, kiểm thử tự động hoặc chạy thử trong môi trường cô lập. Kết quả spike nên là **quyết định và bằng chứng**, không phải lời hứa “phần đó chắc chắn xong”.
+Not every risk needs a huge research phase. Use **timeboxed spikes**, prototypes, small data models, automated tests, or isolated trials. A spike’s output should be **decisions and evidence**, not a vague promise that “it’ll probably work.”
 
-### Khi các ràng buộc mâu thuẫn nhau
+### When Constraints Conflict
 
-Đôi khi yêu cầu “phản hồi dưới một ngưỡng rất thấp” xung đột với “kiểm tra nhiều điều kiện và ghi dấu vết đầy đủ”; hoặc “lưu log chi tiết để điều tra” xung đột với “không lưu dữ liệu nhạy cảm”.
+Sometimes “respond below a very low threshold” clashes with “run thorough validation and full audit logging”; or “log details for debugging” clashes with “never log sensitive data.”
 
-Nhóm cần:
+The team should:
 
-1. Làm rõ **mục đích của từng yêu cầu**, không chỉ câu chữ.
-2. Phân biệt **điều bắt buộc** (ví dụ quyền truy cập đúng) với **mục tiêu có thể đàm phán** (ví dụ ngưỡng độ trễ chưa có dữ liệu).
-3. Tìm phương án kỹ thuật giảm xung đột: ghi sự kiện đã được làm sạch dữ liệu; tối ưu kiểm tra quyền; xử lý bất đồng bộ những việc không cần chặn giao dịch.
-4. Khi vẫn có đánh đổi, đưa phương án, tác động và bằng chứng cho **người có quyền quyết định**; ghi quyết định và điều kiện xem lại.
+1. Clarify **the intent behind each requirement**, not just literal wording.
+2. Distinguish **mandatory rules** (e.g., proper authorization) from **negotiable targets** (e.g., unvalidated latency goals).
+3. Seek technical designs reducing conflict: log sanitized events; optimize auth checks; offload non-blocking work asynchronously.
+4. Where trade-offs remain, present options, impacts, and evidence to **decision owners**; log the decision and review condition.
 
-Agile giúp phản hồi và điều chỉnh lựa chọn, nhưng **không trao quyền tự ý bỏ nghĩa vụ bảo mật, quyền riêng tư hay các cam kết đã được xác định**.
+Agile enables adapting choices, yet **never grants license to silently drop security, privacy, or established commitments**.
 
-## 12. Gắn yêu cầu vào kế hoạch Sprint, dòng công việc và phát hành
+## 12. Embedding Requirements into Sprint Plans, Flow, and Releases
 
-### 12.1. Với Scrum
+### 12.1. With Scrum
 
-Product Owner làm rõ giá trị và sắp xếp Product Backlog; Developers cùng phân tích tính khả thi, rủi ro và công việc cần thiết để tạo Increment đạt DoD. Trong Sprint Planning, Scrum Team xác định Sprint Goal và chọn cách triển khai phù hợp với năng lực hiện có.
+The Product Owner clarifies value and orders the Product Backlog; Developers analyze feasibility, risks, and work needed to create an Increment meeting DoD. During Sprint Planning, the Scrum Team defines a Sprint Goal and picks an approach matching current capacity.
 
-Ví dụ, nếu Sprint Goal là **“Học viên đăng ký được workshop và biết chắc trạng thái”**, Developers không nên chỉ đưa giao diện và API cơ bản vào Sprint Backlog rồi hoãn kiểm soát cạnh tranh và phân quyền sang Sprint sau. Những kiểm soát ấy là một phần của chức năng có thể giao an toàn.
+For example, if the Sprint Goal is **“Learners register for a workshop and see reliable status”**, Developers should not pull only UI and basic API into the Sprint Backlog while deferring concurrency control and authorization to next Sprint. Those controls are part of delivering the feature safely.
 
-Nếu giữa Sprint phát hiện thêm rủi ro nghiêm trọng, nhóm trao đổi với Product Owner về phạm vi và kế hoạch, giữ Sprint Goal làm định hướng. Công việc được xem lại minh bạch; **không hạ DoD để làm đẹp báo cáo**.
+If severe new risks surface mid-Sprint, the team collaborates with the Product Owner on scope and plan while keeping the Sprint Goal as anchor. Work is inspected transparently; **never lower DoD just to make reports look good**.
 
-### 12.2. Với Kanban
+### 12.2. With Kanban
 
-Trực quan hóa toàn bộ các bước cần để hạng mục thực sự hoàn tất: làm rõ yêu cầu, triển khai, review, kiểm thử phù hợp, xác minh vận hành, sẵn sàng bàn giao. Đặt chính sách cụ thể cho điểm vào/ra của từng trạng thái và giới hạn WIP.
+Visualize every step required for an item to truly finish: clarification, implementation, review, appropriate testing, operational verification, delivery readiness. Define explicit entry/exit policies and WIP limits per state.
 
-Một bảng công việc chỉ có cột “Đang code” và “Done” có thể che khuất hàng đợi kiểm thử bảo mật hoặc khâu phê duyệt triển khai. Đo **cycle time** và tuổi công việc đang làm giúp tìm nơi bị chờ. Việc giảm WIP có thể tạo năng lực hoàn thành các hạng mục chất lượng, thay vì khởi động quá nhiều tính năng.
+A board with just “Coding” and “Done” hides queues for security reviews or deployment approvals. Tracking **cycle time** and work item age reveals where work stalls. Lowering WIP creates capacity to finish quality items rather than starting too many half-baked features.
 
-### 12.3. Với XP và thực hành kỹ thuật
+### 12.3. With XP and Engineering Practices
 
-Kiểm thử tự động, refactoring, tích hợp liên tục, thiết kế đơn giản và phản hồi nhanh giúp nhóm đưa thay đổi nhỏ vào phần mềm mà vẫn kiểm soát rủi ro. Nhưng kỹ thuật tốt phải đi cùng **câu hỏi kiểm thử đúng**. Kiểm thử chỉ đường đi thành công không thay thế kiểm thử quyền, dữ liệu đồng thời hoặc lỗi tích hợp.
+Automated testing, refactoring, continuous integration, simple design, and rapid feedback let teams introduce small changes safely while managing risk. Good engineering must pair with **the right test questions**. Happy-path tests never replace authorization, concurrency, or integration-failure checks.
 
-### 12.4. Với kế hoạch phát hành
+### 12.4. With Release Planning
 
-Nên nhìn kế hoạch như chuỗi lựa chọn:
+View planning as a chain of choices:
 
-**Kết quả người dùng cần đạt → ràng buộc và rủi ro → lát cắt và backlog → DoD → điều kiện phát hành → quan sát thực tế → thay đổi ưu tiên.**
+**Target user outcome → constraints and risks → slices and backlog → DoD → release conditions → live observation → reprioritization.**
 
-Không nhất thiết cứ kết thúc Sprint là phải mở cho mọi người dùng. Một Increment đạt DoD có thể được kiểm chứng hoặc phát hành ở phạm vi giới hạn, còn việc phát hành công khai phụ thuộc mức độ sẵn sàng, chính sách và rủi ro.
+Ending a Sprint does not automatically mean opening features to all users. A DoD-compliant Increment may be tested or released to a limited group, while public launch depends on readiness, policy, and risk.
 
-## 13. Đo lường cả dòng công việc, độ tin cậy và giá trị
+## 13. Measuring Flow, Reliability, and Value Together
 
-Nếu chỉ đo số story hoàn thành hoặc tốc độ triển khai, nhóm có thể tăng tốc làm tính năng trong khi vấn đề chất lượng và vận hành tích tụ. Cần theo dõi một tập chỉ báo cân bằng.
+Tracking only completed stories or velocity lets teams speed up feature output while quality and operational debt pile up. Monitor a balanced set of indicators.
 
-| Góc nhìn | Chỉ số hoặc tín hiệu gợi ý | Cách tránh diễn giải sai |
+| Perspective | Suggested Metric or Signal | Avoiding Misinterpretation |
 | --- | --- | --- |
-| **Dòng công việc** | Lead time, cycle time, WIP, throughput và thời gian chờ review/kiểm thử | Thống nhất điểm đầu/cuối, không dùng số lượng việc làm thước đo chất lượng cá nhân |
-| **Chất lượng** | Lỗi lọt sau phát hành, lỗi dữ liệu, tỷ lệ làm lại, kiểm thử bị lỗi | Xem mức ảnh hưởng và xu hướng; số lỗi thấp có thể vì quan sát kém |
-| **Bảo mật** | Lỗi phân quyền phát hiện, thời gian xử lý rủi ro, độ phủ của kiểm tra liên quan | Không coi “0 cảnh báo” là bằng chứng chắc chắn an toàn |
-| **Vận hành** | Tỷ lệ yêu cầu thành công, độ trễ, thời gian phát hiện và phục hồi sự cố | Đo những luồng quan trọng, phân biệt nhiễu cảnh báo với vấn đề thật |
-| **Giá trị** | Tỷ lệ đăng ký thành công hợp lệ, giảm xử lý hỗ trợ, cảm nhận người dùng | Không đồng nhất nhiều click hoặc nhiều deploy với giá trị |
-| **Khả năng thích ứng** | Thời gian từ khi phát hiện rủi ro tới khi có kiểm chứng hoặc quyết định | Nhanh mà thiếu bằng chứng không hẳn tốt hơn |
+| **Workflow** | Lead time, cycle time, WIP, throughput, review/test wait time | Align start/end definitions; never use item counts to measure individual output |
+| **Quality** | Escaped defects, data bugs, rework rate, flaky/broken tests | Look at impact and trends; low bug counts can reflect weak observation |
+| **Security** | Auth flaws found, risk remediation time, relevant check coverage | Never treat “0 alerts” as proof of absolute security |
+| **Operations** | Success rate, latency, incident detection and recovery times | Measure critical flows; separate alert noise from real issues |
+| **Value** | Valid registration completion rate, reduced support load, user sentiment | Do not equate high clicks or deploys with real value |
+| **Adaptability** | Time from spotting a risk to verification or decision | Speed without evidence is not better |
 
-Một ví dụ diễn giải: nếu cycle time giảm nhưng lỗi sau phát hành và thời gian khôi phục cùng tăng, nhóm cần kiểm tra liệu các bước chất lượng đang bị bỏ qua hoặc trở thành điểm nghẽn ẩn. Nếu hệ thống xử lý ít sự cố hơn sau khi bổ sung kiểm thử và quan sát, đó là tín hiệu tích cực nhưng cần xét các yếu tố như thay đổi lưu lượng, loại công việc và cách ghi nhận.
+An interpretation example: if cycle time shrinks while escaped defects and recovery times rise, check whether quality steps are being bypassed or piling up in hidden queues. If incidents drop after adding tests and observability, that is encouraging, though traffic shifts, work mix, and reporting changes must also be weighed.
 
-**Chỉ số phục vụ học hỏi và quyết định**, không nên biến thành cuộc thi xếp hạng cá nhân. Một nhóm phát hiện nhiều lỗ hổng nhờ cải thiện kiểm tra chưa chắc kém an toàn hơn nhóm không phát hiện gì.
+**Metrics serve learning and decisions**, never individual rankings. A team finding more vulnerabilities via better testing is not automatically less secure than one finding nothing.
 
-## 14. Quy trình thực hành bảy bước
+## 14. Seven-Step Practical Workflow
 
-### Bước 1. Chọn luồng tạo giá trị và điều kiện sử dụng
+### Step 1. Choose a Value Flow and Usage Conditions
 
-Viết user story hoặc mô tả kết quả cụ thể, xác định nhóm người dùng, thiết bị, dữ liệu, tải, giờ cao điểm và phụ thuộc chính. Ví dụ: một học viên đủ điều kiện đăng ký một workshop còn chỗ và nhận kết quả rõ ràng.
+Write a user story or concrete outcome description; identify user segments, devices, data, load, peak hours, and key dependencies. Example: an eligible learner registers for an open workshop and receives clear status.
 
-### Bước 2. Hỏi “điều gì phải đúng?” và “điều gì có thể hỏng?”
+### Step 2. Ask “What Must Stay True?” and “What Could Break?”
 
-Xác định bất biến dữ liệu, quyền truy cập, yêu cầu sử dụng, thời gian phản hồi, lỗi tích hợp, cách phát hiện và phục hồi. Mời đúng người có thông tin cùng trao đổi, nhất là khi thay đổi chạm tới dữ liệu nhạy cảm hoặc các nhóm khác.
+Identify data invariants, access permissions, usability needs, response times, integration failures, detection, and recovery. Bring the right experts together, especially when changes touch sensitive data or external teams.
 
-### Bước 3. Biến yêu cầu thành điều kiện kiểm chứng
+### Step 3. Turn Requirements into Verifiable Conditions
 
-Với từng yêu cầu, ghi điều kiện, hành vi, mức chấp nhận, bằng chứng và người có quyền xác nhận. Nếu chưa có thông tin để đặt ngưỡng, tạo hạng mục đo cơ sở hoặc thử nghiệm, không tự bịa thông số.
+For each requirement, record conditions, behavior, acceptance levels, evidence, and who confirms it. If data is lacking to set a threshold, create a baseline-measurement or experiment item rather than inventing numbers.
 
-### Bước 4. Phân bổ vào story, DoD, backlog hỗ trợ và điều kiện phát hành
+### Step 4. Allocate Across Story, DoD, Supporting Backlog, and Release Criteria
 
-Yêu cầu gắn với một hành vi nên có trong tiêu chí chấp nhận; tiêu chuẩn chung nằm trong DoD; năng lực nền tảng hoặc rủi ro chưa rõ trở thành hạng mục được ưu tiên; ràng buộc triển khai được đưa vào điều kiện phát hành và kế hoạch vận hành.
+Behavior-specific rules go into acceptance criteria; shared standards go into DoD; foundational capabilities or unresolved risks become prioritized backlog items; rollout constraints enter release criteria and operational plans.
 
-### Bước 5. Chia lát cắt dọc có thể sử dụng và kiểm chứng
+### Step 5. Slice Vertically for Usability and Verification
 
-Chọn phạm vi nhỏ nhất tạo giá trị mà vẫn đáp ứng yêu cầu an toàn bắt buộc. Nếu chưa thể triển khai đủ năng lực, **giảm phạm vi người dùng hoặc chức năng được mở**, không loại bỏ kiểm soát quan trọng.
+Pick the smallest scope creating value while preserving mandatory safety checks. If full capacity is not ready yet, **narrow the user or feature scope**, never strip essential controls.
 
-### Bước 6. Tích hợp, kiểm thử, quan sát và diễn tập phù hợp
+### Step 6. Integrate, Test, Observe, and Rehearse Appropriately
 
-Thực hiện kiểm thử chức năng, bảo mật, tải hoặc khôi phục theo rủi ro. Với thay đổi lớn, chuẩn bị cảnh báo, runbook, rollback và kiểm tra dữ liệu trước khi mở rộng. Ghi lại bằng chứng và giới hạn chưa được xác nhận.
+Execute functional, security, load, or recovery checks commensurate with risk. For major changes, prepare alerts, runbooks, rollback, and data checks before expanding rollout. Record evidence and unverified limits.
 
-### Bước 7. Đánh giá bằng kết quả và điều chỉnh backlog
+### Step 7. Evaluate Outcomes and Adjust the Backlog
 
-Sau khi người dùng thực sự sử dụng, quan sát hiệu năng, lỗi, hành vi và tác động. Cập nhật ưu tiên: có thể thêm kiểm soát, cải thiện trải nghiệm, xử lý nợ kỹ thuật hoặc dừng một phương án chưa tạo giá trị. Việc cập nhật có người chịu trách nhiệm và lý do rõ ràng.
+Once real users interact with it, observe performance, errors, behavior, and impact. Update priorities: add controls, refine UX, pay down technical debt, or drop low-value approaches. Keep updates anchored to clear owners and rationale.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết “nhanh, an toàn, ổn định” rồi không định nghĩa thêm | Không thể kiểm chứng hoặc thống nhất nghiệm thu | Viết điều kiện, hành vi, mục tiêu và cách thu bằng chứng |
-| Chờ hết dự án mới kiểm tra bảo mật và tải | Phát hiện muộn, sửa tốn kém, nguy cơ hoãn phát hành | Khám phá rủi ro sớm, kiểm chứng theo lát cắt |
-| Mọi yêu cầu chất lượng đều nằm trong một epic không được ưu tiên | Công việc quan trọng bị trì hoãn vô hạn | Đưa vào story/DoD hoặc backlog rõ kết quả và rủi ro |
-| Đánh dấu Done khi mới code xong | Increment chưa tích hợp hoặc chưa an toàn | Giữ DoD rõ và kiểm chứng được |
-| Tuyên bố “Agile nên không cần tài liệu” | Không có căn cứ vận hành, quyền và quyết định khó truyền đạt | Ghi vừa đủ: tiêu chí, ranh giới, quyết định, runbook và bằng chứng |
-| Ép mọi rủi ro có một ngưỡng duy nhất | Bỏ qua bối cảnh, độ nguy hiểm và chi phí | Chọn ngưỡng theo dịch vụ, nhóm người dùng và hậu quả |
-| Chỉ dùng kết quả scan làm bằng chứng bảo mật | Bỏ sót lỗi nghiệp vụ và sai quyền đối tượng | Kết hợp phân tích đe dọa, review và kiểm thử hành vi |
-| Chỉ nhìn trung bình độ trễ | Che các yêu cầu chậm ở phần đuôi và lỗi giờ cao điểm | Xem phân phối, tải, tỷ lệ lỗi và kịch bản đại diện |
-| Có dashboard nhưng không có người nhận cảnh báo | Sự cố được ghi nhưng không được xử lý | Xác định owner, ngưỡng, kênh cảnh báo và runbook |
-| Có backup nhưng chưa từng thử restore | Không biết dữ liệu có phục hồi được đúng yêu cầu không | Diễn tập và kiểm chứng tính nhất quán theo rủi ro |
-| Ép release đúng lịch dù không đạt điều kiện an toàn | Tổn thất người dùng và công sức phục hồi tăng | Thương lượng giảm phạm vi hoặc hoãn mở tính năng; không che rủi ro |
-| Chất lượng là “việc của QA”, bảo mật là “việc của security”, vận hành là “việc của ops” | Quyết định phân mảnh, phản hồi chậm | Trách nhiệm phối hợp xuyên suốt và ranh giới chuyên môn rõ |
+| Writing “fast, secure, stable” with no further definition | Impossible to verify or agree on acceptance | Specify conditions, behavior, targets, and how evidence is collected |
+| Waiting until project end to check security and load | Late discovery, costly fixes, delayed launches | Surface risks early, verify slice by slice |
+| Burying all quality work in an unprioritized epic | Critical work delayed indefinitely | Embed into stories/DoD or backlog items with clear value and risk |
+| Marking Done as soon as coding finishes | Unintegrated or unsafe Increment | Uphold clear, verifiable DoD |
+| Claiming “Agile means no documentation” | Ops context, permissions, and decisions get lost | Record just enough: criteria, boundaries, decisions, runbooks, evidence |
+| Forcing one uniform threshold on every risk | Ignores context, severity, and cost | Tailor thresholds by service, user segment, and impact |
+| Relying solely on scan outputs as security proof | Misses business-logic and object-auth flaws | Combine threat analysis, reviews, and behavioral testing |
+| Looking only at average latency | Hides slow tail requests and peak-hour failures | Inspect distributions, load, error rates, and representative scenarios |
+| Building dashboards with no alert responder | Incidents get logged while nobody acts | Define owners, thresholds, alert channels, and runbooks |
+| Having backups never tested via restore | Unknown if data actually recovers cleanly | Run drills and verify consistency by risk level |
+| Forcing scheduled launch despite failing safety checks | User harm and costly cleanup increase | Negotiate reduced scope or delay launch; never hide risks |
+| Treating quality as “QA’s job,” security as “security’s job,” ops as “ops’ job” | Fragmented decisions, slow response | Collaborate across roles with clear specialist boundaries |
 
-## 16. Mẫu kế hoạch một lát cắt có thể dùng lại
+## 16. Reusable Slice Planning Template
 
-Mẫu sau giúp nhóm đặt yêu cầu chất lượng, bảo mật và vận hành **cạnh giá trị người dùng**, thay vì ghi ở cuối tài liệu.
+This template helps teams place quality, security, and operational requirements **right beside user value**, instead of tacking them onto the end.
 
 ~~~text
-TÊN LÁT CẮT:
-NGƯỜI DÙNG / GIÁ TRỊ CẦN GIAO:
-ĐIỀU KIỆN SỬ DỤNG VÀ PHẠM VI:
+SLICE NAME:
+USERS / VALUE TO DELIVER:
+USAGE CONDITIONS & SCOPE:
 
-HÀNH VI CHÍNH VÀ TIÊU CHÍ CHẤP NHẬN:
-- Trường hợp thành công:
-- Trường hợp không hợp lệ / lỗi quan trọng:
+CORE BEHAVIOR & ACCEPTANCE CRITERIA:
+- Success cases:
+- Invalid / critical error cases:
 
-YÊU CẦU CHẤT LƯỢNG:
-- Tính đúng đắn / nhất quán:
-- Khả năng sử dụng / tiếp cận:
-- Tải và thời gian phản hồi:
-- Bằng chứng kiểm chứng:
+QUALITY REQUIREMENTS:
+- Correctness / consistency:
+- Usability / accessibility:
+- Load & response time:
+- Verification evidence:
 
-YÊU CẦU BẢO MẬT VÀ QUYỀN RIÊNG TƯ:
-- Dữ liệu, tác nhân, quyền được phép:
-- Rủi ro chính và kiểm soát cần có:
-- Bằng chứng kiểm tra:
+SECURITY & PRIVACY REQUIREMENTS:
+- Data, actors, permitted access:
+- Key risks & required controls:
+- Verification evidence:
 
-YÊU CẦU VẬN HÀNH:
-- Sự kiện / chỉ số / cảnh báo:
-- Lỗi phụ thuộc và cách phục hồi:
-- Runbook / người chịu trách nhiệm:
-- Điều kiện phát hành:
+OPERATIONAL REQUIREMENTS:
+- Events / metrics / alerts:
+- Dependency failures & recovery:
+- Runbook / owner:
+- Release conditions:
 
-GIẢ ĐỊNH CHƯA BIẾT:
-- Cách thử nhỏ nhất để kiểm chứng:
+UNVERIFIED ASSUMPTIONS:
+- Smallest experiment to validate:
 
-RÀNG BUỘC PHẢI GIỮ:
-MỤC BACKLOG / PHỤ THUỘC:
-DEFINITION OF DONE ÁP DỤNG:
-NGƯỜI CÓ QUYỀN XÁC NHẬN ĐIỀU KIỆN:
-KẾT QUẢ QUAN SÁT SAU BÀN GIAO:
-QUYẾT ĐỊNH VÀ LẦN XEM XÉT TIẾP:
+MANDATORY CONSTRAINTS TO PRESERVE:
+BACKLOG ITEMS / DEPENDENCIES:
+APPLICABLE DEFINITION OF DONE:
+AUTHORIZED SIGN-OFF OWNER:
+POST-DELIVERY OBSERVATIONS:
+DECISION & NEXT REVIEW DATE:
 ~~~
 
-Mẫu cần được **tinh chỉnh theo mức rủi ro**. Một nhãn giao diện ít tác động không cần hồ sơ dài bằng thay đổi phân quyền hoặc thanh toán. Nhưng yêu cầu ít giấy tờ hơn không đồng nghĩa được bỏ kiểm soát cần thiết.
+Tailor the template **to risk level**. A low-impact UI label needs far less overhead than changing authorization or payments. Less paperwork, however, never justifies skipping necessary controls.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-**Bối cảnh:** Nhóm xây chức năng cho học viên tải chứng chỉ hoàn thành khóa học. Bên liên quan muốn phát hành trong hai tuần. Bản đầu tiên cho phép nhấn **Tải chứng chỉ** để tạo tệp PDF và trả về cho người dùng.
+**Context:** A team is building a feature for learners to download course completion certificates. Stakeholders want to launch in two weeks. The first version lets users click **Download Certificate** to generate and return a PDF.
 
-Hãy lập kế hoạch cho một lát cắt đầu tiên theo các câu hỏi:
+Plan the first slice using these questions:
 
-1. **Giá trị người dùng:** Ai được tải chứng chỉ, điều kiện đủ và kết quả cần nhìn thấy là gì?
-2. **Tính đúng đắn:** Chứng chỉ có thể bị tạo nhầm cho học viên chưa hoàn thành không? Làm sao kiểm chứng dữ liệu đầu vào?
-3. **Bảo mật/quyền riêng tư:** Nếu học viên đổi mã chứng chỉ trên URL, có thể tải tệp của người khác không? Dữ liệu nào được phép xuất hiện trong tệp và log?
-4. **Chất lượng:** Nếu việc tạo PDF mất nhiều thời gian hoặc thất bại, người dùng sẽ nhận trạng thái nào? Ngưỡng chờ nào cần đo trước khi cam kết?
-5. **Vận hành:** Nhóm phát hiện tỷ lệ tạo tệp lỗi ra sao? Có giới hạn tài nguyên, cơ chế thử lại và cách xử lý khi dịch vụ tạo PDF không hoạt động không?
-6. **Backlog:** Điều nào là tiêu chí chấp nhận của story, điều nào thuộc DoD, điều nào cần spike hoặc hạng mục hỗ trợ riêng?
-7. **Phát hành:** Nếu PDF đã tạo được nhưng kiểm thử quyền truy cập không đạt, có nên mở cho toàn bộ học viên chỉ để giữ lịch không? Có thể thay đổi phạm vi hoặc kế hoạch thế nào?
+1. **User value:** Who may download certificates, what makes them eligible, and what result should they see?
+2. **Correctness:** Could a certificate be generated by mistake for an incomplete learner? How is input data verified?
+3. **Security/privacy:** If a learner changes a certificate ID in the URL, can they download someone else’s PDF? Which data may appear in the file and logs?
+4. **Quality:** If PDF generation takes too long or fails, what status does the user see? Which latency threshold must be measured before committing?
+5. **Operations:** How does the team spot generation failure rates? Are there resource limits, retry mechanisms, and fallback handling if the PDF service goes down?
+6. **Backlog:** What belongs in story acceptance criteria, what in DoD, and what needs a spike or separate enabling item?
+7. **Release:** If PDFs generate cleanly yet authorization tests fail, should it open to all learners just to hit the date? How can scope or plans adjust?
 
-### Gợi ý hướng giải
+### Suggested Approach
 
-Một lát cắt có giá trị có thể là **học viên đã hoàn thành khóa được tải chứng chỉ của chính mình**, hiển thị dữ liệu đúng, tải an toàn và có trạng thái rõ khi lỗi. Kiểm tra quyền tại backend và điều kiện hoàn thành là những yêu cầu thiết yếu ngay từ lát cắt đầu tiên; không được chuyển thành “giai đoạn bảo mật sau”. Nếu hiệu năng tạo PDF chưa rõ, nhóm có thể thử tải nhỏ và đo cơ sở, sau đó thống nhất mục tiêu; nếu cần tạo bất đồng bộ, phải làm rõ khi nào tệp sẵn sàng và cách tránh gửi nhầm. Phần quan sát lỗi, giới hạn tài nguyên và hướng xử lý sự cố nên có mức phù hợp với phạm vi mở. Nếu chưa đạt kiểm soát quyền, cần sửa hoặc hoãn phát hành tính năng đó; có thể tiếp tục thử trong môi trường phù hợp thay vì mở rộng rủi ro cho học viên.
+A valuable first slice is **a course-completing learner downloads their own certificate**, showing accurate data, safe delivery, and clear error status. Backend authorization and completion eligibility checks are essential in slice one—never defer them to a “later security phase.” If PDF generation performance is unknown, run a small load check to measure baseline first, then agree on targets; if async generation is needed, clarify readiness states and avoid sending wrong files. Error observability, resource caps, and incident response should match the exposed scope. If authorization controls fail, fix them or hold launch; continue testing in safe environments rather than exposing learners to risk.
 
-## 18. Ghi nhớ và tự kiểm tra
+## 18. Takeaways and Self-Check
 
-**Ý chính:** Trong phát triển Agile, yêu cầu chất lượng, bảo mật và vận hành là một phần của giá trị sản phẩm, **không phải những công việc còn thừa sau khi hoàn tất tính năng**. Nhóm cần khám phá chúng cùng người có liên quan, chuyển từ khái niệm mơ hồ thành điều kiện có thể kiểm chứng, đưa vào tiêu chí chấp nhận, Definition of Done, backlog và kế hoạch phát hành. Mỗi Increment cần có phạm vi vừa đủ để giao sớm **và** có chất lượng phù hợp với phạm vi đã mở.
+**Key point:** In Agile development, quality, security, and operational requirements are part of product value, **not leftover chores after features are done**. Teams uncover them with stakeholders, convert vague ideas into verifiable conditions, and embed them in acceptance criteria, Definition of Done, backlogs, and release plans. Every Increment needs scope tight enough for early delivery **and** quality suited to the exposed scope.
 
-Tự kiểm tra:
+Self-check:
 
-1. Vì sao một user story “đăng ký workshop thành công” chưa đầy đủ nếu không nói rõ khi hai yêu cầu tranh chỗ cuối?
-2. Hãy chuyển câu “dịch vụ phải nhanh và ổn định” thành hai yêu cầu có thể kiểm chứng, đồng thời nêu điều kiện đo.
-3. Sự khác nhau giữa **tiêu chí chấp nhận**, **Definition of Done** và **điều kiện phát hành** là gì?
-4. Lỗ hổng cho phép đọc dữ liệu người khác nên nằm ở đâu trong kế hoạch của một story mới?
-5. Vì sao “có backup” chưa chứng minh hệ thống có thể phục hồi đúng RTO và RPO?
-6. Khi nào tạo một backlog item kỹ thuật riêng, khi nào đưa yêu cầu chất lượng vào story hiện tại?
-7. Tại sao kiểm thử tải với dữ liệu không đại diện có thể dẫn tới quyết định sai?
-8. Scrum, Kanban và XP giúp việc thực hiện các yêu cầu này bằng những cơ chế khác nhau như thế nào?
-9. Nếu một Increment đạt chức năng nhưng chưa đạt DoD, nhóm nên xử lý và báo cáo ra sao?
-10. Đo lường nào giúp phân biệt “giao mã nhanh hơn” với “người dùng nhận giá trị ổn định hơn”?
+1. Why is a user story “register for workshop successfully” incomplete without specifying what happens when two requests compete for the last spot?
+2. Rewrite “the service must be fast and stable” into two verifiable requirements, specifying measurement conditions.
+3. What distinguishes **acceptance criteria**, **Definition of Done**, and **release readiness**?
+4. Where in a new story’s plan should a flaw allowing reading another user’s data be addressed?
+5. Why does “having backups” fail to prove a system meets RTO and RPO?
+6. When do you create a separate technical backlog item versus putting a quality requirement inside the current story?
+7. Why can load testing on unrepresentative data lead to bad decisions?
+8. Through what distinct mechanisms do Scrum, Kanban, and XP support these requirements?
+9. If an Increment meets functional checks yet fails DoD, how should the team handle and report it?
+10. What measurements distinguish “shipping code faster” from “users receiving more reliable value”?
 
-Trước khi tuyên bố một lát cắt đã sẵn sàng, nhóm nên trả lời ba câu hỏi: **“Người dùng làm được gì?”, “Chúng ta có bằng chứng gì rằng việc đó đủ đúng và đủ an toàn?”, “Nếu xảy ra sự cố sau bàn giao, ai sẽ phát hiện và khôi phục bằng cách nào?”** Trả lời được cả ba là nền tảng của phát triển thích ứng có trách nhiệm.
+Before declaring a slice ready, answer three questions: **“What can users do?”, “What evidence shows it is accurate and safe enough?”, “If an incident occurs post-delivery, who detects it and how is it recovered?”** Answering all three is the bedrock of responsible adaptive development.

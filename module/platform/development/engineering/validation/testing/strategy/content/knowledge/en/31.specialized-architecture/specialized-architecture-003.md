@@ -1,788 +1,788 @@
-# Phân bổ bằng chứng cho hệ thống microservices và nhiều nhóm phát hành
+# Distributing Evidence Across Microservices and Multi-Team Releases
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao hệ thống microservices cần phân bổ bằng chứng kiểm thử theo ranh giới service, hợp đồng và hành trình nghiệp vụ.
-- Phân biệt bằng chứng ở cấp service, contract, integration, system/E2E và vận hành production.
-- Xác định trách nhiệm tạo, review, lưu trữ và sử dụng bằng chứng giữa service owner, consumer team, platform team và release owner.
-- Lựa chọn kiểm thử phù hợp với khả năng triển khai độc lập và tình trạng nhiều phiên bản cùng tồn tại.
-- Thiết kế ma trận bằng chứng cho API đồng bộ, event bất đồng bộ, dữ liệu dùng chung và dependency bên ngoài.
-- Đánh giá rủi ro tương thích giữa provider, consumer, schema, cấu hình và phiên bản triển khai.
-- Xây dựng bộ bằng chứng phát hành có thể truy nguyên đến commit, artifact, cấu hình, môi trường và kết quả kiểm thử.
-- Điều phối cổng chất lượng khi nhiều nhóm phát hành theo lịch khác nhau.
-- Xử lý khoảng trống bằng chứng, test flaky, môi trường không đồng nhất và rủi ro chưa được kiểm chứng.
-- Sử dụng telemetry sau phát hành để bổ sung bằng chứng và cải thiện chiến lược kiểm thử.
+- Explain why microservices systems require distributing test evidence across service boundaries, contracts, and business journeys.
+- Distinguish evidence at the service, contract, integration, system/E2E, and production operational levels.
+- Define responsibilities for generating, reviewing, storing, and consuming evidence across service owners, consumer teams, platform teams, and release owners.
+- Select tests aligned with independent deployability and coexisting multiple versions.
+- Design an evidence matrix for synchronous APIs, asynchronous events, shared data, and external dependencies.
+- Assess compatibility risks across providers, consumers, schemas, configurations, and deployed versions.
+- Build a release evidence package traceable to commits, artifacts, configurations, environments, and test results.
+- Coordinate quality gates when multiple teams release on different schedules.
+- Address evidence gaps, flaky tests, inconsistent environments, and unverified risks.
+- Use post-release telemetry to supplement evidence and refine the testing strategy.
 
-## 1. Vì sao cần phân bổ bằng chứng trong microservices?
+## 1. Why distribute evidence in microservices?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, bằng chứng kiểm thử là thông tin có thể kiểm tra được, hỗ trợ kết luận rằng một yêu cầu, rủi ro hoặc thuộc tính chất lượng đã được xác minh trong điều kiện xác định. Bằng chứng có thể là kết quả test, báo cáo contract, dữ liệu đối soát, log, metric, trace, kết quả migration, kiểm tra bảo mật hoặc tín hiệu sau triển khai.
+Within **VALIDATION_TESTING_STRATEGY**, test evidence is verifiable information supporting the conclusion that a requirement, risk, or quality attribute has been verified under defined conditions. Evidence can be test results, contract reports, reconciliation data, logs, metrics, traces, migration results, security checks, or post-deployment signals.
 
-Trong hệ thống microservices, một hành trình nghiệp vụ thường đi qua nhiều service do các nhóm khác nhau sở hữu. Mỗi service có mã nguồn, dữ liệu, API, event, pipeline và nhịp phát hành riêng. Một thay đổi ở service A có thể ảnh hưởng đến consumer B, event handler C, báo cáo D và trải nghiệm người dùng cuối. Không một nhóm đơn lẻ có thể kiểm tra đầy đủ mọi chi tiết nội bộ của tất cả service, nhưng mỗi nhóm vẫn cần bằng chứng đủ mạnh để biết phần mình sở hữu hoạt động đúng và không phá vỡ hợp đồng với phần còn lại.
+In a microservices architecture, a single business journey often traverses multiple services owned by different teams. Each service has its own codebase, data, APIs, events, pipeline, and release cadence. A change in service A can impact consumer B, event handler C, report D, and the end-user experience. No single team can thoroughly verify every internal detail of all services, yet each team still needs sufficiently strong evidence to know its owned portion works properly and does not break contracts with the rest of the system.
 
-Ví dụ, hành trình đặt hàng có thể đi qua API Gateway, Order service, Pricing service, Payment service, Inventory service và Notification service. Order team có thể kiểm tra logic tạo đơn và trạng thái đơn; Payment team xác minh xử lý giao dịch và callback; Inventory team xác minh giữ hàng và giải phóng hàng; nhóm tích hợp xác minh event và luồng xuyên service. Một số kiểm tra cần chạy độc lập trong pipeline từng nhóm, một số cần chạy ở môi trường tích hợp và một số cần được quan sát sau khi phát hành.
+For example, an order placement journey might cross an API Gateway, Order service, Pricing service, Payment service, Inventory service, and Notification service. The Order team can verify order creation logic and order states; the Payment team verifies transaction processing and callbacks; the Inventory team verifies stock reservation and release; integration efforts verify cross-service events and flows. Some checks must run independently in each team's pipeline, some in an integration environment, and some must be observed post-release.
 
-Nếu mọi bằng chứng chỉ tập trung ở một bộ E2E lớn, pipeline có thể chậm, lỗi khó định vị và trách nhiệm không rõ. Nếu mỗi nhóm chỉ kiểm tra service của mình mà không có bằng chứng hợp đồng hoặc hành trình xuyên service, lỗi tích hợp có thể lọt. Vì vậy, cần phân bổ bằng chứng theo rủi ro và ranh giới trách nhiệm, đồng thời giữ liên kết giữa các lớp kiểm tra.
+If all evidence is concentrated in one large E2E suite, pipelines become slow, failures are hard to localize, and ownership blurs. If each team tests only its own service without contract or cross-service journey evidence, integration defects slip through. Therefore, evidence must be distributed by risk and ownership boundary while maintaining links across testing layers.
 
-Phân bổ tốt giúp:
+Good distribution enables:
 
-- Mỗi nhóm chịu trách nhiệm rõ về chất lượng service và hợp đồng do mình cung cấp hoặc tiêu thụ.
-- Phát hiện lỗi sớm ở cấp phù hợp, giảm phụ thuộc vào E2E.
-- Kiểm tra được tương thích khi provider và consumer phát hành độc lập.
-- Tạo bộ bằng chứng phát hành có thể tổng hợp qua nhiều pipeline.
-- Giảm việc chạy lại toàn bộ hệ thống cho mọi thay đổi nhỏ.
-- Nhận diện phần chưa có bằng chứng và rủi ro còn lại trước khi phát hành.
-- Duy trì khả năng truy nguyên từ yêu cầu đến test, artifact và phiên bản production.
+- Each team to take clear ownership of the quality of services and contracts it provides or consumes.
+- Early defect detection at the right level, reducing reliance on E2E.
+- Compatibility verification when providers and consumers release independently.
+- Assembling release evidence packages aggregated across multiple pipelines.
+- Reducing full-system re-runs for every minor change.
+- Identifying missing evidence and residual risks prior to release.
+- Maintaining traceability from requirements to tests, artifacts, and production versions.
 
-## 2. Hiểu bằng chứng kiểm thử và đơn vị cần phân bổ
+## 2. Understanding test evidence and units of distribution
 
-Bằng chứng không chỉ là dòng “test passed”. Một kết quả có giá trị cần cho biết đã kiểm tra điều gì, trong điều kiện nào, với phiên bản nào và giới hạn kết luận ra sao.
+Evidence is more than a “test passed” line. A valuable result shows what was verified, under what conditions, against which versions, and what the limits of the conclusion are.
 
-### 2.1. Thành phần của một bằng chứng có thể sử dụng
+### 2.1. Components of usable evidence
 
-Một bản ghi bằng chứng nên có các thông tin phù hợp:
+An evidence record should include appropriate details:
 
-- **Mục tiêu**: yêu cầu, rủi ro, hợp đồng hoặc thuộc tính chất lượng cần xác minh.
-- **Phạm vi**: service, API, event, hành trình, dữ liệu hoặc môi trường.
-- **Phiên bản**: commit, build, artifact, schema và cấu hình liên quan.
-- **Phương pháp**: loại test, công cụ, kịch bản hoặc phép đo.
-- **Điều kiện**: dữ liệu, dependency, tải, feature flag và topology.
-- **Kết quả**: Pass, Fail, Blocked, Skipped hoặc Inconclusive cùng thông tin chi tiết.
-- **Nguồn**: report, log, trace, artifact hoặc liên kết đến hệ thống lưu trữ.
-- **Thời điểm**: lúc chạy, thời hạn hiệu lực và cửa sổ quan sát nếu có.
-- **Người sở hữu**: nhóm tạo bằng chứng và người review khi cần.
-- **Giới hạn**: điều chưa được kiểm tra, mock/fake đã dùng và giả định còn tồn tại.
+- **Objective:** requirement, risk, contract, or quality attribute being verified.
+- **Scope:** service, API, event, journey, data, or environment.
+- **Version:** associated commit, build, artifact, schema, and configuration.
+- **Method:** test type, tool, scenario, or measurement.
+- **Conditions:** data, dependencies, load, feature flags, and topology.
+- **Outcome:** Pass, Fail, Blocked, Skipped, or Inconclusive with details.
+- **Source:** report, log, trace, artifact, or link to storage system.
+- **Timestamp:** execution time, validity period, and observation window if applicable.
+- **Owner:** team producing the evidence and reviewer when needed.
+- **Limitations:** untested areas, mocks/fakes used, and remaining assumptions.
 
-Một báo cáo chỉ có “142 tests passed” không cho biết những rủi ro nào được kiểm tra. Một báo cáo tốt hơn liên kết tập test với service, commit, hợp đồng, môi trường và các điều kiện thực thi.
+A report stating only “142 tests passed” does not tell which risks were verified. A better report links the test set to the service, commit, contracts, environment, and execution conditions.
 
-### 2.2. Các đơn vị bằng chứng
+### 2.2. Units of evidence
 
-| Đơn vị | Ví dụ | Câu hỏi cần trả lời |
+| Unit | Examples | Question to answer |
 |---|---|---|
-| Service | Order service, Payment service | Logic và trạng thái nội bộ của service có đúng không? |
-| Interface/contract | REST API, gRPC, event schema | Provider và consumer có hiểu cùng một hợp đồng không? |
-| Dependency | Database, queue, cache, external API | Tương tác với dependency có đúng trong điều kiện liên quan không? |
-| Hành trình nghiệp vụ | Đặt hàng, thanh toán, hoàn tiền | Các service phối hợp có tạo ra kết quả người dùng cần không? |
-| Thuộc tính hệ thống | Latency, availability, security, recovery | Hệ thống có đáp ứng mục tiêu phi chức năng không? |
-| Release unit | Một service, nhóm service hoặc sản phẩm | Bộ bằng chứng có đủ cho phiên bản và phạm vi phát hành không? |
+| Service | Order service, Payment service | Are the service's internal logic and state correct? |
+| Interface/contract | REST API, gRPC, event schema | Do provider and consumer share the same understanding of the contract? |
+| Dependency | Database, queue, cache, external API | Is interaction with the dependency correct under relevant conditions? |
+| Business journey | Order placement, payment, refund | Do collaborating services produce the outcome users need? |
+| System attribute | Latency, availability, security, recovery | Does the system meet non-functional targets? |
+| Release unit | A service, group of services, or product | Is the evidence sufficient for the release version and scope? |
 
-### 2.3. Bằng chứng khác với coverage
+### 2.3. Evidence differs from coverage
 
-Coverage cho biết phần mã hoặc yêu cầu nào đã được thực thi hay liên kết với test theo một định nghĩa cụ thể. Coverage không tự chứng minh assertion có đúng hoặc kết quả nghiệp vụ đã được xác minh. Một service có 90% line coverage vẫn có thể thiếu test cho tương thích API, retry, dữ liệu cũ hoặc tương tác với consumer.
+Coverage indicates which parts of code or requirements were executed or linked to tests under a specific definition. Coverage alone does not prove assertions are accurate or business outcomes were verified. A service with 90% line coverage can still lack tests for API compatibility, retries, legacy data, or consumer interactions.
 
-Hãy dùng coverage như một tín hiệu để tìm khoảng trống, kết hợp với chất lượng assertion, rủi ro, hợp đồng và kết quả tích hợp. Không dùng một tỷ lệ coverage đơn lẻ làm bằng chứng duy nhất cho quyết định phát hành.
+Use coverage as a signal to locate gaps, combined with assertion quality, risk, contracts, and integration outcomes. Do not use a standalone coverage percentage as the sole evidence for a release decision.
 
-## 3. Các lớp bằng chứng trong kiến trúc microservices
+## 3. Evidence layers in a microservices architecture
 
-Mỗi lớp trả lời một loại câu hỏi. Phân bổ hợp lý giúp kiểm tra nhanh ở nơi có thể và giữ kiểm tra xuyên hệ thống cho những rủi ro chỉ xuất hiện khi các thành phần phối hợp.
+Each layer answers a distinct class of questions. Proper distribution keeps checks fast where possible while reserving cross-system checks for risks that only manifest when components collaborate.
 
-### 3.1. Bằng chứng cấp service
+### 3.1. Service-level evidence
 
-Service owner tạo bằng chứng cho logic và hành vi mà service kiểm soát:
+Service owners generate evidence for logic and behavior controlled by their service:
 
-- Unit test cho quy tắc nghiệp vụ, validation, mapping và chuyển trạng thái.
-- Component test cho tương tác nội bộ trong service.
-- Test với database adapter, repository hoặc transaction theo phạm vi.
-- Test bảo mật cho authorization, tenant isolation và dữ liệu nhạy cảm.
-- Test migration và tương thích dữ liệu do service sở hữu.
-- Kiểm tra cấu hình, startup, health và hành vi khi dependency lỗi.
+- Unit tests for business rules, validation, mapping, and state transitions.
+- Component tests for internal interactions within the service.
+- Tests with database adapters, repositories, or transactions within scope.
+- Security tests for authorization, tenant isolation, and sensitive data.
+- Migration and data compatibility tests for service-owned data.
+- Configuration, startup, health, and dependency-failure behavior checks.
 
-Bằng chứng cấp service nên chạy nhanh và gắn với commit hoặc artifact. Các test cần dependency thật có thể dùng container hoặc môi trường cô lập. Mục tiêu là xác minh trách nhiệm nội bộ của service mà không phải dựng toàn bộ hệ thống.
+Service-level evidence should execute fast and tie directly to a commit or artifact. Tests needing real dependencies can use containers or isolated environments. The goal is verifying internal service responsibilities without standing up the entire system.
 
-### 3.2. Bằng chứng contract
+### 3.2. Contract evidence
 
-Contract test xác minh provider và consumer cùng tuân theo hợp đồng giao tiếp. Hợp đồng có thể bao gồm:
+Contract tests verify that providers and consumers adhere to the communication contract. Contracts may cover:
 
-- HTTP method, path, header, status và schema.
-- Kiểu dữ liệu, nullability, enum và trường bắt buộc/tùy chọn.
-- Quy tắc xác thực, authorization và error response.
-- gRPC method, message và status code.
-- Event name, schema version, key và semantics.
-- Quy tắc tương thích và deprecation.
+- HTTP methods, paths, headers, statuses, and schemas.
+- Data types, nullability, enums, and required/optional fields.
+- Authentication, authorization, and error response rules.
+- gRPC methods, messages, and status codes.
+- Event names, schema versions, keys, and semantics.
+- Compatibility and deprecation rules.
 
-Contract test đặc biệt quan trọng khi nhóm phát hành độc lập. Consumer có thể kiểm tra nhu cầu của mình với contract; provider xác minh implementation đáp ứng những contract đã được chấp nhận. Kết quả cần gắn với phiên bản contract và consumer/provider version.
+Contract tests are especially crucial when teams release independently. Consumers can validate their expectations against the contract; providers verify their implementations satisfy accepted contracts. Results must bind to the contract version and consumer/provider versions.
 
-Contract test không chứng minh mọi hành vi runtime, hiệu năng hay độ tin cậy của dependency thật. Nó là bằng chứng về giao diện và semantics đã mô tả, cần bổ sung integration test cho rủi ro ở tầng thực thi.
+Contract tests do not prove all runtime behavior, performance, or reliability of real dependencies. They provide evidence for the specified interface and semantics, requiring supplemental integration tests for execution-layer risks.
 
-### 3.3. Bằng chứng integration
+### 3.3. Integration evidence
 
-Integration test xác minh service tương tác với dependency hoặc service khác trong một môi trường có kiểm soát. Ví dụ:
+Integration tests verify a service interacting with dependencies or other services in a controlled environment. Examples:
 
-- Order service ghi dữ liệu và phát event qua outbox.
-- Payment adapter gọi sandbox provider và xử lý callback.
-- Consumer đọc message từ broker và cập nhật trạng thái.
-- Service sử dụng cache hoặc database theo cấu hình triển khai.
+- Order service writes data and emits events via an outbox.
+- Payment adapter calls a provider sandbox and processes callbacks.
+- Consumer reads messages from a broker and updates state.
+- Service uses cache or database under deployment-like configuration.
 
-Nên chọn ranh giới có rủi ro thực tế và kiểm soát dữ liệu, phiên bản, quota. Không cần dựng mọi service thật cho mọi test; fake hoặc stub có thể phù hợp khi câu hỏi chỉ liên quan đến logic service. Khi cần xác minh giao thức, transaction hoặc serialization thật, phải có kiểm tra với dependency thực tương ứng.
+Select boundaries with genuine risk and control data, versions, and quotas. Do not spin up every real service for every test; fakes or stubs can suffice when the question concerns only service logic. When verifying real protocols, transactions, or serialization, test with the actual corresponding dependency.
 
-### 3.4. Bằng chứng system/E2E
+### 3.4. System/E2E evidence
 
-System hoặc E2E test xác minh hành trình quan trọng qua nhiều thành phần từ góc nhìn người dùng hoặc client tích hợp. Ví dụ tạo đơn, thanh toán, giữ hàng và nhận xác nhận.
+System or E2E tests verify critical journeys across multiple components from the perspective of an end user or integrating client—for example, placing an order, paying, reserving stock, and receiving confirmation.
 
-Giữ E2E cho những rủi ro cần chứng minh sự phối hợp xuyên ranh giới. Bộ E2E nên tập trung vào hành trình quan trọng, trạng thái cuối và một số nhánh lỗi có hậu quả lớn. Nếu E2E thất bại, cần có correlation ID, log và trace để xác định service hoặc ranh giới gây lỗi.
+Reserve E2E for risks that require proving cross-boundary coordination. E2E suites should focus on critical journeys, final states, and a few high-consequence failure branches. When an E2E test fails, correlation IDs, logs, and traces are needed to pinpoint the offending service or boundary.
 
-### 3.5. Bằng chứng vận hành sau phát hành
+### 3.5. Post-release operational evidence
 
-Telemetry production cung cấp bằng chứng về điều kiện thực tế:
+Production telemetry supplies evidence under live conditions:
 
-- SLI/SLO, latency, error rate và availability.
-- Queue lag, retry, dead-letter và dependency health.
-- Business metric như đơn hàng hoàn tất, thanh toán trùng hoặc đối soát lệch.
-- Trace và log có cấu trúc.
-- Canary analysis, synthetic monitoring và phản hồi người dùng.
+- SLIs/SLOs, latency, error rates, and availability.
+- Queue lag, retries, dead-letter queues, and dependency health.
+- Business metrics such as completed orders, duplicate payments, or reconciliation mismatches.
+- Structured traces and logs.
+- Canary analysis, synthetic monitoring, and user feedback.
 
-Telemetry không thay thế kiểm thử trước phát hành. Nó giúp xác nhận giả định, phát hiện điều kiện chưa được mô phỏng và bổ sung dữ liệu cho chu kỳ kiểm thử tiếp theo.
+Telemetry does not replace pre-release testing. It validates assumptions, catches unsimulated conditions, and feeds data back into subsequent test cycles.
 
-### 3.6. Phân bổ theo rủi ro, không theo số lượng test cố định
+### 3.6. Distribute by risk, not fixed test counts
 
-Không cần mọi service có cùng tỷ lệ unit, contract, integration và E2E. Service tính toán thuần có thể cần nhiều unit test; service phát event cho nhiều consumer cần contract/schema test; service xử lý thanh toán có thể cần thêm integration, idempotency, reconciliation và security test. Phân bổ dựa trên ranh giới và hậu quả lỗi.
+Not every service needs the same ratio of unit, contract, integration, and E2E tests. A pure computation service may need extensive unit tests; a service publishing events to many consumers needs contract/schema tests; a payment service may require extra integration, idempotency, reconciliation, and security tests. Base distribution on boundaries and failure consequences.
 
-## 4. Xác định ranh giới trách nhiệm giữa các nhóm
+## 4. Defining responsibility boundaries across teams
 
-Trong tổ chức có nhiều nhóm phát hành, bằng chứng cần có owner rõ. Trách nhiệm không nên bị bỏ trống ở ranh giới giữa provider và consumer.
+In a multi-team release organization, evidence requires clear ownership. No gap should be left at the boundary between provider and consumer.
 
 ### 4.1. Provider team
 
-Nhóm sở hữu service cung cấp interface chịu trách nhiệm:
+The team owning a service that exposes an interface is responsible for:
 
-- Công bố và version hóa API/event contract.
-- Kiểm tra implementation tuân theo contract.
-- Duy trì compatibility policy và thông tin deprecation.
-- Kiểm tra thay đổi schema, dữ liệu và hành vi lỗi.
-- Cung cấp release notes, artifact và bằng chứng liên quan.
-- Theo dõi lỗi phát sinh từ service và phản hồi cho consumer.
+- Publishing and versioning API/event contracts.
+- Verifying implementation compliance with contracts.
+- Maintaining compatibility policies and deprecation notices.
+- Testing schema, data, and error-behavior changes.
+- Providing release notes, artifacts, and relevant evidence.
+- Monitoring service-originated errors and responding to consumers.
 
 ### 4.2. Consumer team
 
-Nhóm sử dụng interface chịu trách nhiệm:
+The team calling or subscribing to an interface is responsible for:
 
-- Mô tả nhu cầu thực tế của consumer trong contract.
-- Kiểm tra client mapping, error handling, timeout và retry.
-- Xác minh consumer xử lý trường mới, enum mới và trạng thái không biết theo chính sách.
-- Duy trì test cho hành vi mà consumer yêu cầu.
-- Theo dõi thay đổi provider có thể ảnh hưởng đến hành trình của mình.
+- Expressing real consumer expectations in contracts.
+- Testing client mapping, error handling, timeouts, and retries.
+- Verifying the consumer handles new fields, new enums, and unknown states per policy.
+- Maintaining tests for behaviors the consumer depends upon.
+- Tracking provider changes that may impact its journeys.
 
-Consumer không nên giả định provider luôn giữ nguyên implementation; provider cũng không nên giả định mọi consumer nâng cấp cùng lúc.
+Consumers must not assume providers never change implementations; providers must not assume all consumers upgrade simultaneously.
 
 ### 4.3. Platform/SRE team
 
-Nhóm nền tảng hoặc vận hành thường chịu trách nhiệm về:
+Platform or operations teams typically own:
 
-- Runner, môi trường tích hợp, service discovery và network.
-- Observability, telemetry pipeline và dashboard dùng chung.
-- Secret, identity, certificate và cơ chế truy cập môi trường.
-- Năng lực, quota, autoscaling và độ tin cậy nền tảng.
-- Công cụ điều phối bằng chứng hoặc quality gate cấp tổ chức.
-- Runbook, incident coordination và khả năng phục hồi nền tảng.
+- Runners, integration environments, service discovery, and networking.
+- Observability, telemetry pipelines, and shared dashboards.
+- Secrets, identities, certificates, and environment access controls.
+- Capacity, quotas, autoscaling, and platform reliability.
+- Evidence orchestration tools or organization-wide quality gates.
+- Runbooks, incident coordination, and platform resiliency.
 
-Platform team không sở hữu mọi kết quả nghiệp vụ của service. Service owner vẫn phải xác minh hành vi và tín hiệu nghiệp vụ do service tạo ra.
+The platform team does not own every service's business outcomes. Service owners remain responsible for verifying business behavior and signals emitted by their services.
 
-### 4.4. Release owner hoặc release coordinator
+### 4.4. Release owner or release coordinator
 
-Release owner tổng hợp trạng thái và xác nhận bộ bằng chứng cần thiết đã có:
+The release owner aggregates status and confirms the required evidence package is complete:
 
-- Phạm vi release và service version liên quan.
-- Danh sách test bắt buộc cùng kết quả.
-- Contract compatibility và migration status.
-- Rủi ro còn lại, ngoại lệ và người chấp nhận.
-- Kế hoạch rollout, monitoring và rollback.
-- Xác nhận của các owner cần thiết theo chính sách.
+- Release scope and involved service versions.
+- List of mandatory tests alongside results.
+- Contract compatibility and migration status.
+- Residual risks, exceptions, and approvers.
+- Rollout, monitoring, and rollback plans.
+- Sign-offs from required owners per policy.
 
-Release owner không thay thế trách nhiệm chuyên môn của từng service owner. Vai trò này bảo đảm các mảnh bằng chứng được kết nối thành quyết định phát hành có thể giải thích.
+The release owner does not replace the domain responsibility of individual service owners. This role ensures fragmented evidence connects into an explainable release decision.
 
-### 4.5. Ma trận trách nhiệm tham khảo
+### 4.5. Reference responsibility matrix
 
-| Hoạt động | Provider | Consumer | Platform/SRE | Release owner |
+| Activity | Provider | Consumer | Platform/SRE | Release owner |
 |---|---|---|---|---|
-| Định nghĩa contract | A/R | C | I | I |
-| Consumer expectation test | C | A/R | I | I |
+| Contract definition | A/R | C | I | I |
+| Consumer expectation tests | C | A/R | I | I |
 | Provider contract verification | A/R | C | I | I |
-| Service unit/component test | A/R | A/R cho service của mình | I | I |
-| Môi trường tích hợp dùng chung | C | C | A/R | I |
-| End-to-end hành trình liên nhóm | R theo service | R theo service | C | A |
-| Tổng hợp bằng chứng release | R cung cấp | R cung cấp | C | A |
-| Rollout/rollback service | A/R cho service của mình | C nếu bị ảnh hưởng | R theo nền tảng | A điều phối |
+| Service unit/component tests | A/R | A/R for own service | I | I |
+| Shared integration environment | C | C | A/R | I |
+| Cross-team journey E2E | R per service | R per service | C | A |
+| Release evidence aggregation | R provides | R provides | C | A |
+| Service rollout/rollback | A/R for own service | C if impacted | R for platform | A coordinates |
 
-Trong bảng, A là người chịu trách nhiệm cuối cùng cho hoạt động, R là người thực hiện, C là người được tham vấn và I là người được thông báo. Tổ chức cần điều chỉnh vai trò theo mô hình quản trị thực tế; mỗi hoạt động nên có một người hoặc vai trò chịu trách nhiệm cuối cùng rõ ràng.
+In this table, A is Accountable (final accountability for the activity), R is Responsible (executes), C is Consulted, and I is Informed. Organizations must tailor roles to their actual governance model; every activity should have one clearly accountable person or role.
 
-## 5. Phân bổ bằng chứng cho API đồng bộ
+## 5. Distributing evidence for synchronous APIs
 
-API đồng bộ như REST hoặc gRPC có provider trả response trực tiếp cho consumer. Rủi ro không chỉ nằm ở schema mà còn ở semantics, lỗi, timeout và hành vi phiên bản.
+Synchronous APIs such as REST or gRPC return responses directly from provider to consumer. Risks lie not only in schemas, but also in semantics, errors, timeouts, and versioning behavior.
 
-### 5.1. Những gì cần xác minh
+### 5.1. What to verify
 
-- Method, route, request/response schema.
-- Trường bắt buộc, nullable, default và enum.
-- HTTP status hoặc gRPC status.
-- Authentication, authorization và tenant scope.
-- Error model, retryability và idempotency.
-- Timeout, pagination, ordering và rate limit.
-- Ngữ nghĩa dữ liệu: đơn vị, timezone, tiền tệ và trạng thái.
-- Hành vi khi provider trả trường bổ sung hoặc giá trị chưa biết.
+- Methods, routes, request/response schemas.
+- Required, nullable, default, and enum fields.
+- HTTP statuses or gRPC statuses.
+- Authentication, authorization, and tenant scope.
+- Error models, retryability, and idempotency.
+- Timeouts, pagination, ordering, and rate limits.
+- Data semantics: units, timezones, currencies, and states.
+- Behavior when providers return additional fields or unknown values.
 
-### 5.2. Bằng chứng từ provider
+### 5.2. Evidence from the provider
 
-Provider team có thể cung cấp:
+The provider team can supply:
 
-- Unit/component test cho logic xử lý request.
-- Schema validation và provider contract verification.
-- Integration test với database hoặc dependency quan trọng.
-- Test authorization và error response.
-- Test tương thích với contract đã công bố.
-- Release note về thay đổi và deprecation.
+- Unit/component tests for request handling logic.
+- Schema validation and provider contract verification.
+- Integration tests with databases or key dependencies.
+- Authorization and error response tests.
+- Compatibility tests against published contracts.
+- Release notes covering changes and deprecations.
 
-### 5.3. Bằng chứng từ consumer
+### 5.3. Evidence from the consumer
 
-Consumer team có thể cung cấp:
+The consumer team can supply:
 
-- Consumer-driven contract hoặc test request/response expectation.
-- Test mapping và xử lý response/error.
-- Test timeout, retry và fallback ở phía consumer.
-- Test khi provider trả enum hoặc trường mới theo quy tắc tương thích.
-- Test hành trình của consumer với phiên bản provider được hỗ trợ.
+- Consumer-driven contracts or request/response expectation tests.
+- Tests for mapping and handling responses/errors.
+- Client-side timeout, retry, and fallback tests.
+- Tests verifying behavior when providers return new enums or fields per compatibility rules.
+- Consumer journey tests against supported provider versions.
 
-### 5.4. Tương thích ngược và nhiều phiên bản
+### 5.4. Backward compatibility and multiple versions
 
-Trong rolling deployment, provider version mới và consumer version cũ có thể cùng tồn tại. Cần xác minh:
+During rolling deployments, a new provider version and an old consumer version may coexist. Verify:
 
-- Provider mới vẫn phục vụ consumer cũ trong thời gian chuyển tiếp.
-- Consumer mới có thể làm việc với provider cũ nếu rollout theo thứ tự đó.
-- Trường mới có default hoặc được triển khai theo cách không phá consumer.
-- Trường/enum bị loại bỏ chỉ sau khi consumer cũ không còn sử dụng.
-- API version và deprecation window được quản lý rõ.
+- The new provider still serves old consumers during the transition window.
+- New consumers can work with old providers if rollout happens in that order.
+- New fields have defaults or are introduced without breaking consumers.
+- Removed fields/enums are dropped only after old consumers cease using them.
+- API versions and deprecation windows are clearly managed.
 
-Một contract test chạy với cặp version duy nhất chưa đủ nếu production có nhiều cặp version hợp lệ. Hãy xác định ma trận tương thích được hỗ trợ và chọn các cặp có rủi ro cao để kiểm tra.
+A contract test running against a single version pair is insufficient if multiple valid pairs coexist in production. Define the supported compatibility matrix and select high-risk pairs to test.
 
-## 6. Phân bổ bằng chứng cho event và message bất đồng bộ
+## 6. Distributing evidence for asynchronous events and messages
 
-Trong hệ thống event-driven, producer và consumer không nhất thiết chạy cùng thời điểm hoặc cùng phiên bản. Message có thể bị trễ, lặp, đảo thứ tự hoặc được replay sau nhiều ngày.
+In event-driven systems, producers and consumers do not necessarily run at the same time or at the same version. Messages can be delayed, duplicated, reordered, or replayed days later.
 
-### 6.1. Những gì cần xác minh
+### 6.1. What to verify
 
-- Event name, schema version và compatibility rules.
-- Event key, partition key và ordering guarantee.
-- Event ID, correlation ID và causation ID.
-- Delivery semantics: at-most-once, at-least-once hoặc cơ chế cụ thể của nền tảng.
-- Idempotency và xử lý duplicate.
-- Retry, backoff, dead-letter và replay.
-- Consumer offset, acknowledgement và trạng thái xử lý.
-- Dữ liệu nhạy cảm và quyền truy cập vào topic.
+- Event names, schema versions, and compatibility rules.
+- Event keys, partition keys, and ordering guarantees.
+- Event IDs, correlation IDs, and causation IDs.
+- Delivery semantics: at-most-once, at-least-once, or platform-specific guarantees.
+- Idempotency and duplicate handling.
+- Retries, backoff, dead-lettering, and replay.
+- Consumer offsets, acknowledgements, and processing state.
+- Sensitive data and topic access permissions.
 
-### 6.2. Bằng chứng từ producer
+### 6.2. Evidence from the producer
 
-- Unit/component test cho logic phát event.
-- Schema validation trước khi publish.
-- Integration test cho outbox hoặc transaction boundary.
-- Test bảo đảm event chỉ phát khi thay đổi nghiệp vụ được commit theo thiết kế.
-- Test event version và dữ liệu mặc định.
+- Unit/component tests for event emission logic.
+- Schema validation prior to publishing.
+- Integration tests for outbox or transaction boundaries.
+- Tests ensuring events emit only when business changes commit as designed.
+- Tests for event versions and default data.
 
-### 6.3. Bằng chứng từ consumer
+### 6.3. Evidence from the consumer
 
-- Contract/schema test cho các version event được hỗ trợ.
-- Test duplicate, retry, event trễ và sai thứ tự.
-- Test replay và xử lý message cũ.
-- Test idempotency và dead-letter handling.
-- Test trạng thái cuối và side effect nghiệp vụ.
+- Contract/schema tests for supported event versions.
+- Duplicate, retry, late-arrival, and out-of-order tests.
+- Replay and legacy-message handling tests.
+- Idempotency and dead-letter handling tests.
+- Final state and business side-effect tests.
 
-### 6.4. Bằng chứng tích hợp giữa producer và consumer
+### 6.4. Integration evidence between producer and consumer
 
-Với event quan trọng, cần có bằng chứng cho thấy producer phát event đúng và consumer xử lý được trong một môi trường tích hợp. Tuy nhiên, không nhất thiết mọi event đều cần E2E toàn hệ thống. Có thể dùng schema registry validation, consumer contract, broker integration và một số hành trình đại diện.
+For critical events, obtain evidence showing the producer emits valid events and the consumer processes them in an integrated environment. However, not every event requires full-system E2E. Use schema registry validation, consumer contracts, broker integration, and selected representative journeys.
 
-### 6.5. Quản lý backlog và phiên bản event
+### 6.5. Managing backlogs and event versions
 
-Consumer có thể phải xử lý event được tạo bởi phiên bản producer cũ sau khi producer đã nâng cấp. Do đó, kiểm thử cần dùng dữ liệu event lưu trữ hoặc fixture từ các schema version trước. Không chỉ test event mới nhất.
+Consumers may need to process events generated by an older producer version after the producer upgrades. Therefore, testing must use archived event payloads or fixtures from prior schema versions, rather than testing only the latest event format.
 
-## 7. Bằng chứng cho dữ liệu và migration xuyên service
+## 7. Evidence for cross-service data and migrations
 
-Microservices thường sở hữu database riêng, nhưng dữ liệu có thể được sao chép, đồng bộ hoặc tổng hợp qua event, ETL và read model. Thay đổi dữ liệu ở một service có thể làm ảnh hưởng consumer downstream.
+Microservices usually own separate databases, yet data may be replicated, synchronized, or aggregated via events, ETL, and read models. Data changes in one service can impact downstream consumers.
 
 ### 7.1. Data ownership
 
-Xác định service nào là nguồn có thẩm quyền (system of record) cho từng thực thể hoặc trường dữ liệu. Consumer nên sử dụng API/event được công bố thay vì đọc trực tiếp database nội bộ của service khác, trừ khi kiến trúc có quy định rõ.
+Identify which service serves as the system of record for each entity or field. Consumers should rely on published APIs/events instead of directly reading another service's internal database, unless explicitly mandated by the architecture.
 
-### 7.2. Bằng chứng cần có
+### 7.2. Required evidence
 
-- Migration test với dữ liệu cũ và dữ liệu biên.
-- Schema compatibility với phiên bản ứng dụng cũ/mới.
-- Backfill completeness và correctness.
-- Referential integrity và business invariants.
-- Đối soát dữ liệu giữa nguồn và read model.
-- Event replay hoặc rebuild projection nếu áp dụng.
-- Backup/restore và khả năng rollback hoặc forward-fix.
-- Kiểm tra quyền truy cập và phân tách tenant.
+- Migration tests with legacy and boundary data.
+- Schema compatibility across old/new application versions.
+- Backfill completeness and correctness.
+- Referential integrity and business invariants.
+- Data reconciliation between sources and read models.
+- Event replay or projection rebuilds, if applicable.
+- Backup/restore and rollback or forward-fix capabilities.
+- Access permissions and tenant isolation checks.
 
-### 7.3. Thay đổi theo nhiều giai đoạn
+### 7.3. Multi-phase changes
 
-Với schema change cần tương thích, có thể dùng expand-and-contract:
+For schema changes requiring compatibility, use expand-and-contract:
 
-1. Expand cấu trúc mới theo cách phiên bản cũ vẫn hoạt động.
-2. Deploy code có thể đọc/ghi cấu trúc mới và xử lý dữ liệu chuyển tiếp.
-3. Backfill dữ liệu theo lô, đối soát và quan sát.
-4. Chuyển consumer hoặc read model sang cấu trúc mới.
-5. Contract và xóa cấu trúc cũ sau khi xác nhận không còn consumer sử dụng.
+1. Expand the new structure so the old version still operates.
+2. Deploy code able to read/write the new structure and handle transition data.
+3. Backfill data in batches, reconcile, and monitor.
+4. Switch consumers or read models to the new structure.
+5. Contract and remove the old structure once verified no consumers remain.
 
-Mỗi bước cần bằng chứng riêng. Một migration script chạy thành công trên database rỗng không chứng minh dữ liệu production hiện hữu được chuyển đổi đúng hoặc ứng dụng cũ vẫn hoạt động.
+Each phase requires its own evidence. A migration script succeeding on an empty database does not prove existing production data converts accurately or old applications keep running.
 
-## 8. Quản lý ma trận phiên bản và khả năng tương thích
+## 8. Managing the version matrix and compatibility
 
-Khi nhiều nhóm phát hành độc lập, hệ thống có thể tồn tại nhiều phiên bản service cùng lúc. Bộ bằng chứng cần phản ánh các tổ hợp version được phép.
+When multiple teams release independently, multiple service versions may coexist in the system. The evidence package must reflect permitted version combinations.
 
-### 8.1. Xác định version matrix
+### 8.1. Defining the version matrix
 
-Ma trận có thể bao gồm:
+The matrix may include:
 
-- Provider version.
-- Consumer version.
-- API/event schema version.
-- Database schema version.
-- Client/mobile version.
-- Feature flag và cấu hình rollout.
-- Phiên bản dependency hoặc runtime quan trọng.
+- Provider versions.
+- Consumer versions.
+- API/event schema versions.
+- Database schema versions.
+- Client/mobile versions.
+- Feature flags and rollout configurations.
+- Critical dependency or runtime versions.
 
-Không phải mọi tổ hợp đều cần hỗ trợ. Hãy định nghĩa các tổ hợp hợp lệ, tổ hợp chuyển tiếp và tổ hợp không được hỗ trợ. Điều này tránh test quá nhiều tổ hợp vô nghĩa hoặc bỏ sót tổ hợp thực sự tồn tại trong rollout.
+Not every combination needs support. Define valid combinations, transitional combinations, and unsupported combinations. This prevents testing meaningless permutations or missing pairs that actually occur during rollout.
 
-### 8.2. Chọn tổ hợp cần kiểm tra
+### 8.2. Selecting combinations to test
 
-Ưu tiên:
+Prioritize:
 
-- Phiên bản đang chạy phổ biến nhất.
-- Phiên bản cũ vẫn còn trong thời hạn hỗ trợ.
-- Provider mới với consumer cũ trong rolling deployment.
-- Consumer mới với provider cũ nếu rollout có thể xảy ra theo thứ tự đó.
-- Event backlog chứa schema cũ.
-- Phiên bản có thay đổi breaking hoặc deprecation.
-- Tổ hợp có rủi ro bảo mật hoặc dữ liệu cao.
+- Most widely running versions.
+- Older versions still within support windows.
+- New provider with old consumer during rolling deployment.
+- New consumer with old provider if rollouts can proceed in that order.
+- Event backlogs containing older schemas.
+- Versions introducing breaking changes or deprecations.
+- Combinations with high security or data risks.
 
-Có thể dùng pairwise/combinatorial testing để giảm số tổ hợp, nhưng các đường tương thích có rủi ro cao cần được kiểm tra riêng.
+Pairwise/combinatorial testing can trim combinations, but high-risk compatibility paths must be tested explicitly.
 
-### 8.3. Gắn bằng chứng với version cụ thể
+### 8.3. Tying evidence to specific versions
 
-Một kết quả contract test chỉ có ý nghĩa khi biết contract version, provider artifact và consumer expectation đã dùng. Một báo cáo E2E không có commit hoặc deployment identifier khó chứng minh release cụ thể nào đã được kiểm tra.
+A contract test result is meaningful only when paired with the contract version, provider artifact, and consumer expectations used. An E2E report lacking commit or deployment identifiers struggles to prove which specific release was validated.
 
-## 9. Bằng chứng cho hành trình nghiệp vụ xuyên service
+## 9. Evidence for cross-service business journeys
 
-Hành trình nghiệp vụ thường đi qua nhiều nhóm sở hữu. Cần chọn một số hành trình trọng yếu và chia trách nhiệm xác minh theo từng bước.
+Business journeys frequently cross multiple owning teams. Select key journeys and partition verification responsibility step by step.
 
-### 9.1. Phân rã hành trình
+### 9.1. Decomposing a journey
 
-Ví dụ hành trình đặt hàng:
+Example order placement journey:
 
-1. Client gửi yêu cầu tạo đơn.
-2. Order service xác minh và tạo đơn ở trạng thái chờ.
-3. Pricing service tính tổng tiền và khuyến mại.
-4. Payment service tạo giao dịch và nhận kết quả.
-5. Inventory service giữ hoặc trừ tồn kho.
-6. Order service cập nhật trạng thái cuối.
-7. Notification service gửi xác nhận.
+1. Client sends an order creation request.
+2. Order service validates and creates the order in a pending state.
+3. Pricing service calculates totals and promotions.
+4. Payment service creates a transaction and receives the outcome.
+5. Inventory service reserves or deducts stock.
+6. Order service updates the final status.
+7. Notification service sends confirmation.
 
-Với mỗi bước, xác định input, output, state transition, event và owner. Bằng chứng cấp service xác minh từng bước; contract test xác minh ranh giới; integration test xác minh tương tác quan trọng; E2E xác minh kết quả mà người dùng cần.
+For each step, define inputs, outputs, state transitions, events, and owners. Service-level evidence verifies individual steps; contract tests verify boundaries; integration tests verify key interactions; E2E verifies the outcome users require.
 
-### 9.2. Không đặt toàn bộ logic vào E2E
+### 9.2. Do not push all logic into E2E
 
-E2E nên kiểm tra các hành trình có giá trị cao, không nên lặp lại mọi biến thể logic đã được kiểm tra tốt ở cấp thấp. Nếu một phép tính phí có hàng chục trường hợp biên, unit/component test có thể kiểm tra chi tiết; E2E chỉ cần một số trường hợp đại diện để xác nhận các service truyền và sử dụng kết quả đúng.
+E2E should validate high-value journeys rather than repeating every logic variant already thoroughly tested at lower levels. If a fee calculation has dozens of edge cases, unit/component tests can cover the details; E2E only needs representative cases confirming services pass and consume results properly.
 
-### 9.3. Xác minh trạng thái cuối và side effect
+### 9.3. Verifying final state and side effects
 
-Không chỉ kiểm tra response đầu tiên. Với hành trình bất đồng bộ, cần xác minh trạng thái cuối, dữ liệu đã ghi, event đã phát và side effect quan trọng. Ví dụ, response “đã tiếp nhận” không chứng minh đơn hàng đã thanh toán hoặc notification đã được gửi.
+Do not inspect only the initial response. For asynchronous journeys, verify final states, persisted records, emitted events, and critical side effects. For example, an “accepted” response does not prove the order was paid or the notification sent.
 
-### 9.4. Bằng chứng cho failure path
+### 9.4. Evidence for failure paths
 
-Chọn các lỗi có thể lan truyền:
+Select faults that can propagate:
 
-- Payment provider timeout hoặc từ chối.
-- Inventory service không sẵn sàng.
-- Event bị gửi lặp hoặc đến trễ.
-- Một service deploy trong lúc request đang xử lý.
-- Consumer bị restart khi đang nhận message.
-- Một bước commit thành công nhưng acknowledgement thất bại.
+- Payment provider timeout or decline.
+- Inventory service unavailability.
+- Duplicate or delayed events.
+- A service deploying while a request is in flight.
+- Consumer restarting mid-message processing.
+- A step committing successfully while acknowledgement fails.
 
-Test failure path cần xác minh tính nhất quán, retry, compensation, trạng thái cuối và khả năng phục hồi, không chỉ xác nhận hệ thống trả mã lỗi.
+Failure-path tests must confirm consistency, retries, compensation, final states, and recovery—not just confirm the system returns an error code.
 
-## 10. Môi trường tích hợp và dữ liệu dùng chung
+## 10. Integration environments and shared data
 
-Môi trường tích hợp là nơi nhiều service và nhóm cùng kiểm tra tương tác. Nó thường có giá trị cao nhưng cũng dễ trở thành điểm nghẽn nếu không quản lý version, dữ liệu và quyền sử dụng.
+Integration environments are where multiple services and teams test interactions together. They offer high value yet easily become bottlenecks if versions, data, and usage permissions go unmanaged.
 
-### 10.1. Môi trường theo mục đích
+### 10.1. Purpose-built environments
 
-Có thể phân tách:
+You can separate:
 
-- Môi trường service-local cho unit/component.
-- Môi trường contract provider/consumer.
-- Môi trường integration theo nhóm service.
-- Môi trường staging hoặc pre-production cho hành trình đại diện.
-- Môi trường performance/resilience riêng để tránh nhiễu.
-- Sandbox hoặc môi trường đối tác theo giới hạn được phép.
+- Service-local environments for unit/component tests.
+- Provider/consumer contract environments.
+- Service-group integration environments.
+- Staging or pre-production environments for representative journeys.
+- Dedicated performance/resilience environments to avoid noise.
+- Partner sandboxes or environments within allowed limits.
 
-Không cần một môi trường duy nhất cho mọi loại test. Mỗi môi trường cần mô tả service version, dependency, dữ liệu, quota và mức độ tương đồng với production.
+A single environment does not need to host every test type. Each environment should specify service versions, dependencies, data, quotas, and production parity.
 
-### 10.2. Quản lý topology và version
+### 10.2. Managing topology and versions
 
-Ghi lại service nào đang chạy phiên bản nào, cấu hình và feature flag nào đang bật. Khi test thất bại, nhóm cần biết đó là lỗi code, sai tổ hợp version hay môi trường đang ở trạng thái chuyển tiếp.
+Record which service runs which version, configuration, and active feature flags. When tests fail, teams need to know whether it is a code defect, an invalid version combination, or an environment in transition.
 
-### 10.3. Dữ liệu kiểm thử
+### 10.3. Test data
 
-- Dùng dữ liệu riêng theo run, tenant hoặc namespace khi phù hợp.
-- Tránh nhiều nhóm cập nhật cùng một thực thể.
-- Quản lý seed và fixture theo version.
-- Giữ event lịch sử cho consumer compatibility test.
-- Có cleanup và ownership rõ.
-- Không dùng dữ liệu production nhạy cảm ngoài chính sách.
+- Use run-, tenant-, or namespace-scoped data where appropriate.
+- Avoid multiple teams updating the same entity.
+- Version-control seeds and fixtures.
+- Retain historical events for consumer compatibility testing.
+- Maintain clear cleanup and ownership.
+- Do not use sensitive production data outside policy.
 
-### 10.4. Quản lý dependency dùng chung
+### 10.4. Managing shared dependencies
 
-Database, broker, identity provider và sandbox có quota hữu hạn. Cần phân bổ lịch, giới hạn concurrency và cơ chế cô lập. Nếu nhiều nhóm cùng triển khai migration hoặc thay đổi feature flag toàn cục, cần điều phối để tránh kết quả test không xác định.
+Databases, brokers, identity providers, and sandboxes have finite quotas. Allocate schedules, concurrency limits, and isolation mechanisms. When multiple teams deploy migrations or flip global feature flags concurrently, coordinate to prevent non-deterministic test results.
 
-### 10.5. Môi trường không đồng nhất
+### 10.5. Non-homogeneous environments
 
-Nếu staging không giống production về phiên bản, topology, network policy hoặc dữ liệu, hãy ghi rõ giới hạn. Không dùng kết quả staging để khẳng định những thuộc tính chưa được mô phỏng, chẳng hạn failover đa vùng hoặc quota production.
+If staging differs from production in versions, topology, network policies, or data, document the limitations. Never use staging results to assert unsimulated attributes such as multi-region failover or production quotas.
 
-## 11. Tổng hợp bằng chứng cho release độc lập
+## 11. Aggregating evidence for independent releases
 
-Nhiều nhóm có thể phát hành service ở thời điểm khác nhau. Mỗi release cần bằng chứng riêng và có thể cần xác nhận tương thích với các service đang chạy.
+Teams may release services at different times. Each release requires its own evidence and may require compatibility checks against currently running services.
 
-### 11.1. Release evidence package của một service
+### 11.1. Service release evidence package
 
-Một gói bằng chứng có thể bao gồm:
+An evidence package may include:
 
-- Service name, owner, version, commit và artifact digest.
-- Phạm vi thay đổi và impact analysis.
-- Unit/component test result.
-- Provider/consumer contract result.
-- Integration test result.
-- Security, performance hoặc migration evidence khi rủi ro yêu cầu.
-- Dependency và schema version.
-- Các test bị skip/blocked và lý do.
-- Rủi ro còn lại, ngoại lệ và người phê duyệt.
-- Rollout, monitoring và rollback plan.
+- Service name, owner, version, commit, and artifact digest.
+- Change scope and impact analysis.
+- Unit/component test results.
+- Provider/consumer contract results.
+- Integration test results.
+- Security, performance, or migration evidence when risk demands it.
+- Dependency and schema versions.
+- Skipped/blocked tests and justifications.
+- Residual risks, exceptions, and approvers.
+- Rollout, monitoring, and rollback plans.
 
-### 11.2. Release manifest ở cấp sản phẩm
+### 11.2. Product-level release manifest
 
-Khi phát hành nhiều service cùng nhau, release manifest có thể ghi:
+When releasing multiple services together, a release manifest can record:
 
-| Service | Version/artifact | Contract/schema | Bằng chứng bắt buộc | Trạng thái |
+| Service | Version/artifact | Contract/schema | Mandatory evidence | Status |
 |---|---|---|---|---|
-| Order | Artifact digest và commit | Order API/event vN | Service, contract, integration, E2E | Pending/Pass/Fail |
-| Payment | Artifact digest và commit | Payment API/event vN | Service, provider sandbox, idempotency, security | Pending/Pass/Fail |
-| Inventory | Artifact digest và commit | Inventory event vN | Consumer contract, queue integration, data integrity | Pending/Pass/Fail |
-| Notification | Artifact digest và commit | Notification event vN | Consumer contract, delivery/failure handling | Pending/Pass/Fail |
+| Order | Artifact digest and commit | Order API/event vN | Service, contract, integration, E2E | Pending/Pass/Fail |
+| Payment | Artifact digest and commit | Payment API/event vN | Service, provider sandbox, idempotency, security | Pending/Pass/Fail |
+| Inventory | Artifact digest and commit | Inventory event vN | Consumer contract, queue integration, data integrity | Pending/Pass/Fail |
+| Notification | Artifact digest and commit | Notification event vN | Consumer contract, delivery/failure handling | Pending/Pass/Fail |
 
-Đây là cấu trúc minh họa. Manifest thật cần tham chiếu artifact và báo cáo cụ thể thay vì chỉ ghi trạng thái thủ công.
+This is an illustrative structure. Real manifests should reference concrete artifacts and reports instead of relying solely on manual status entries.
 
-### 11.3. Không gộp trạng thái khác nghĩa
+### 11.3. Do not conflate distinct statuses
 
-Phải phân biệt:
+Distinguish clearly:
 
-- Pass: test bắt buộc đã chạy và đạt.
-- Fail: test chạy và không đạt.
-- Blocked: không thể chạy do điều kiện hoặc dependency.
-- Skipped: được bỏ qua theo chính sách, có lý do.
-- Inconclusive: kết quả không đủ để kết luận.
-- Not applicable: không áp dụng theo phạm vi đã xác định.
+- Pass: mandatory test ran and succeeded.
+- Fail: test ran and did not succeed.
+- Blocked: unable to run due to conditions or dependencies.
+- Skipped: omitted per policy with documented reason.
+- Inconclusive: results insufficient to draw a conclusion.
+- Not applicable: outside the defined scope.
 
-Blocked hoặc Skipped không tự động tương đương Pass. Nếu release vẫn tiếp tục, cần ghi rõ rủi ro và người có thẩm quyền chấp nhận.
+Blocked or Skipped does not automatically equal Pass. If a release proceeds anyway, document the risk and obtain authorized approval.
 
-### 11.4. Hiệu lực của bằng chứng
+### 11.4. Evidence validity
 
-Bằng chứng có thể mất hiệu lực khi code, contract, schema, cấu hình hoặc môi trường thay đổi. Cần xác định điều kiện làm hết hiệu lực và chạy lại các kiểm tra liên quan. Không tái sử dụng báo cáo cũ nếu artifact đã thay đổi mà không có cơ sở chứng minh tính tương đương.
+Evidence can become invalid when code, contracts, schemas, configurations, or environments change. Define invalidation triggers and re-run affected checks. Never reuse stale reports if the artifact changed without a substantiated basis proving equivalence.
 
-## 12. Điều phối cổng chất lượng giữa nhiều nhóm
+## 12. Coordinating quality gates across multiple teams
 
-Cổng chất lượng cần tổng hợp các bằng chứng bắt buộc theo phạm vi release mà không tạo một điểm phê duyệt mơ hồ.
+Quality gates need to aggregate mandatory evidence by release scope without creating an ambiguous approval bottleneck.
 
-### 12.1. Cổng cấp service
+### 12.1. Service-level gate
 
-Service owner xác nhận:
+The service owner confirms:
 
-- Build/artifact được xác định rõ.
-- Test bắt buộc của service đã chạy.
-- Contract không phá vỡ consumer được hỗ trợ.
-- Migration và cấu hình có bằng chứng phù hợp.
-- Lỗi nghiêm trọng và rủi ro còn lại đã được xử lý hoặc chấp nhận.
+- Build/artifact is clearly identified.
+- Mandatory service tests have executed.
+- Contracts do not break supported consumers.
+- Migrations and configurations have appropriate evidence.
+- Critical defects and residual risks are resolved or accepted.
 
-### 12.2. Cổng cấp hành trình hoặc sản phẩm
+### 12.2. Journey- or product-level gate
 
-Release owner xác nhận:
+The release owner confirms:
 
-- Các service liên quan đã cung cấp evidence package.
-- Các contract và version combination quan trọng tương thích.
-- Hành trình nghiệp vụ trọng yếu có bằng chứng xuyên service.
-- Môi trường và dữ liệu đủ đại diện cho mục tiêu release.
-- Monitoring, rollout và rollback sẵn sàng.
-- Các ngoại lệ được phê duyệt đúng thẩm quyền.
+- Involved services submitted evidence packages.
+- Key contracts and version combinations are compatible.
+- Critical business journeys have cross-service evidence.
+- Environment and data are sufficiently representative of release goals.
+- Monitoring, rollout, and rollback are ready.
+- Exceptions are approved by proper authority.
 
-### 12.3. Điều kiện bắt buộc và điều kiện theo rủi ro
+### 12.3. Mandatory versus risk-based conditions
 
-Không phải mọi test đều phải chạy trong mọi release. Có thể chia:
+Not every test must execute for every release. Conditions can be split into:
 
-- Bắt buộc cho mọi commit hoặc service release.
-- Bắt buộc khi thay đổi một contract, schema hoặc dependency cụ thể.
-- Bắt buộc trước khi mở traffic rộng.
-- Chạy định kỳ hoặc theo lịch.
-- Chỉ áp dụng khi impact analysis xác định rủi ro.
+- Mandatory for every commit or service release.
+- Mandatory when modifying a specific contract, schema, or dependency.
+- Mandatory before expanding traffic broadly.
+- Executed periodically or on a schedule.
+- Applied only when impact analysis identifies risk.
 
-Quy tắc cần được tự động hóa và version hóa khi có thể. Việc chọn test theo thay đổi phải có đường fallback khi dependency map hoặc metadata không đáng tin cậy.
+Rules should be automated and versioned where feasible. Change-based test selection must include a fallback path when dependency maps or metadata are unreliable.
 
-### 12.4. Quản lý ngoại lệ
+### 12.4. Managing exceptions
 
-Nếu một bằng chứng bắt buộc bị thiếu hoặc không đạt, ngoại lệ cần nêu:
+When mandatory evidence is missing or failing, an exception must specify:
 
-- Phần bằng chứng chưa có hoặc thất bại.
-- Lý do và tác động có thể xảy ra.
-- Biện pháp giảm thiểu tạm thời.
-- Phạm vi người dùng/service bị ảnh hưởng.
-- Người có thẩm quyền chấp nhận.
-- Thời hạn và điều kiện xem xét lại.
+- Missing or failing evidence piece.
+- Reason and potential impact.
+- Temporary mitigations.
+- Affected user/service scope.
+- Authorized approver.
+- Expiration and review conditions.
 
-Không dùng “đã trao đổi trong chat” làm hồ sơ chấp nhận rủi ro duy nhất. Quyết định cần được lưu ở nơi có thể truy nguyên.
+Do not use “discussed in chat” as the sole risk-acceptance record. Decisions must be stored in a traceable location.
 
-## 13. Truy nguyên bằng chứng từ yêu cầu đến production
+## 13. Tracing evidence from requirements to production
 
-Một chuỗi truy nguyên hữu ích kết nối:
+A useful traceability chain connects:
 
-**Yêu cầu/rủi ro → service/contract → test hoặc phép đo → kết quả → artifact/version → release → telemetry sau triển khai.**
+**Requirement/risk → service/contract → test or measurement → result → artifact/version → release → post-deployment telemetry.**
 
-### 13.1. Định danh nhất quán
+### 13.1. Consistent identifiers
 
-Sử dụng định danh ổn định cho:
+Use stable identifiers for:
 
-- Requirement, risk hoặc acceptance criterion.
-- Service, API, event và schema.
-- Test case, test suite và test run.
-- Commit, build, artifact và deployment.
-- Release, incident và action item.
+- Requirements, risks, or acceptance criteria.
+- Services, APIs, events, and schemas.
+- Test cases, test suites, and test runs.
+- Commits, builds, artifacts, and deployments.
+- Releases, incidents, and action items.
 
-Định danh giúp liên kết báo cáo từ nhiều công cụ mà không cần sao chép nội dung.
+Identifiers link reports across tools without duplicating content.
 
-### 13.2. Metadata cần gắn vào kết quả
+### 13.2. Metadata to attach to results
 
-- Git commit hoặc source revision.
-- Artifact digest hoặc immutable build ID.
-- Service version và contract/schema version.
-- Environment và deployment identifier.
-- Feature flag/configuration snapshot phù hợp.
-- Test data version hoặc seed.
-- Thời điểm chạy và tool version.
-- Link đến log, trace, report và owner.
+- Git commit or source revision.
+- Artifact digest or immutable build ID.
+- Service version and contract/schema version.
+- Environment and deployment identifier.
+- Relevant feature flag/configuration snapshot.
+- Test data version or seed.
+- Execution timestamp and tool version.
+- Links to logs, traces, reports, and owners.
 
-Không đưa secret hoặc dữ liệu cá nhân vào metadata. Nếu cần tham chiếu cấu hình nhạy cảm, dùng version hoặc identifier không tiết lộ giá trị.
+Do not place secrets or personal data inside metadata. If referencing sensitive configuration, use non-disclosing versions or identifiers.
 
-### 13.3. Giữ lại bằng chứng có thời hạn phù hợp
+### 13.3. Retaining evidence for appropriate durations
 
-Thời gian lưu phụ thuộc nhu cầu điều tra, audit, hợp đồng và chi phí. Bằng chứng phát hành quan trọng cần đủ lâu để điều tra lỗi sau triển khai hoặc tái dựng trạng thái release. Dữ liệu log chi tiết có thể có thời hạn khác với manifest và kết quả kiểm thử tổng hợp.
+Retention periods depend on investigation needs, audits, contracts, and cost. Critical release evidence must last long enough to investigate post-deployment defects or reconstruct release states. Detailed logs may follow a different retention schedule than manifests and summary test results.
 
-### 13.4. Bằng chứng không còn hợp lệ
+### 13.4. Invalidated evidence
 
-Đánh dấu hoặc thay thế bằng chứng khi:
+Flag or replace evidence when:
 
-- Artifact được rebuild hoặc thay đổi digest.
-- Contract/schema thay đổi.
-- Cấu hình hoặc feature flag khác với lần test.
-- Dependency hoặc môi trường đã thay phiên bản.
-- Test bị sửa làm thay đổi assertion.
-- Dữ liệu test không còn tái tạo được.
+- The artifact is rebuilt or its digest changes.
+- Contracts/schemas change.
+- Configuration or feature flags differ from the tested run.
+- Dependencies or environment versions change.
+- Tests are modified in ways that alter assertions.
+- Test data is no longer reproducible.
 
-## 14. Xử lý khoảng trống và mâu thuẫn bằng chứng
+## 14. Handling evidence gaps and conflicts
 
-Trong hệ thống nhiều nhóm, các báo cáo có thể không đồng nhất. Cần xử lý rõ thay vì lấy trạng thái thuận lợi nhất.
+In multi-team systems, reports may conflict. Address discrepancies explicitly rather than taking the most convenient status.
 
-### 14.1. Consumer contract Pass nhưng E2E Fail
+### 14.1. Consumer contract passes but E2E fails
 
-Có thể contract đúng nhưng cấu hình runtime, authentication, network, dữ liệu hoặc thứ tự sự kiện sai. Dùng trace và log để xác định ranh giới; không kết luận contract test vô ích hoặc E2E chắc chắn sai.
+The contract may be accurate while runtime configuration, authentication, networking, data, or event ordering fails. Use traces and logs to pinpoint the boundary; do not conclude contract tests are useless or E2E is inherently wrong.
 
-### 14.2. Provider test Pass nhưng consumer bị lỗi
+### 14.2. Provider tests pass but consumer fails
 
-Có thể provider chỉ kiểm tra contract mới, trong khi consumer cũ vẫn đang chạy. Xác minh version matrix và compatibility window. Cần kiểm tra cặp provider/consumer thực tế đang triển khai.
+The provider may have checked only the newest contract while older consumers remain active. Verify the version matrix and compatibility window. Test against the actual deployed provider/consumer pair.
 
-### 14.3. Integration test Blocked
+### 14.3. Integration tests blocked
 
-Ghi rõ dependency hoặc môi trường nào không sẵn sàng. Nếu có thể, dùng contract hoặc component evidence để thu hẹp rủi ro, nhưng không xem chúng thay thế hoàn toàn integration evidence cần thiết. Quyết định tiếp tục cần dựa trên severity và chính sách release.
+Record which dependency or environment is unavailable. If possible, use contract or component evidence to narrow risk, but do not treat them as full substitutes for required integration evidence. Decisions to proceed must follow severity and release policy.
 
-### 14.4. Test flaky giữa các lần chạy
+### 14.4. Flaky tests across runs
 
-Giữ lại kết quả lần đầu, môi trường, dữ liệu và trace. Xác định nguyên nhân do race condition, dữ liệu dùng chung, dependency, timing hoặc assertion không ổn định. Không xóa lịch sử bằng cách chỉ ghi kết quả retry cuối cùng.
+Preserve the initial result, environment, data, and trace. Identify causes across race conditions, shared data, dependencies, timing, or unstable assertions. Do not erase history by recording only the final passing retry.
 
-### 14.5. Telemetry production mâu thuẫn với test
+### 14.5. Production telemetry contradicts tests
 
-Test có thể chạy trong môi trường nhỏ hoặc dữ liệu khác; telemetry có thể bị sampling hoặc định nghĩa metric không chính xác. So sánh điều kiện, phạm vi và cách đo trước khi quyết định nguồn nào hỗ trợ kết luận nào.
+Tests may run in scaled-down environments or with different data; telemetry may suffer from sampling or inaccurate metric definitions. Compare conditions, scopes, and measurement methods before deciding which source supports which conclusion.
 
-### 14.6. Không có đủ bằng chứng
+### 14.6. Insufficient evidence
 
-Phân loại phần thiếu:
+Classify the gap:
 
-- Chưa có test hoặc phép đo.
-- Test có nhưng không chạy.
-- Test chạy nhưng kết quả không đủ tin cậy.
-- Không có môi trường hoặc dependency phù hợp.
-- Không truy nguyên được version/config.
-- Owner hoặc trách nhiệm chưa rõ.
+- No test or measurement exists.
+- Test exists but did not run.
+- Test ran but results are unreliable.
+- Suitable environment or dependency is missing.
+- Version/config cannot be traced.
+- Owner or accountability is unclear.
 
-Sau đó tạo hành động có owner và deadline. Không diễn giải “không có lỗi được báo” thành “đã chứng minh không có lỗi”.
+Then create an action item with an owner and deadline. Never interpret “no defects reported” as “proven defect-free.”
 
-## 15. Bảo mật và tính toàn vẹn của bằng chứng
+## 15. Security and integrity of evidence
 
-Bằng chứng kiểm thử có thể chứa dữ liệu người dùng, thông tin kiến trúc, lỗ hổng hoặc secret. Việc chia sẻ liên nhóm cần bảo vệ dữ liệu và tránh thay đổi kết quả.
+Test evidence may contain user data, architectural details, vulnerabilities, or secrets. Cross-team sharing requires protecting data and preventing tampering.
 
-- Chỉ thu thập dữ liệu cần thiết cho mục tiêu kiểm thử.
-- Dùng dữ liệu tổng hợp hoặc đã xử lý khi có thể.
-- Redact token, password, key, cookie và payload nhạy cảm.
-- Phân quyền xem báo cáo security, log và trace chi tiết.
-- Lưu bằng chứng ở nơi có audit và chính sách retention.
-- Dùng artifact immutable hoặc checksum khi cần bảo đảm tính toàn vẹn.
-- Phân biệt dữ liệu gốc với bản sao đã xử lý.
-- Không dùng chung credential giữa các nhóm để tạo thuận tiện.
-- Ghi lại nguồn và phép biến đổi của dữ liệu bằng chứng.
+- Collect only data necessary for the test objective.
+- Use synthetic or sanitized data whenever possible.
+- Redact tokens, passwords, keys, cookies, and sensitive payloads.
+- Restrict access to detailed security reports, logs, and traces.
+- Store evidence in locations with auditing and retention policies.
+- Use immutable artifacts or checksums where integrity assurance is needed.
+- Distinguish raw data from sanitized copies.
+- Never share credentials across teams for convenience.
+- Document data lineage and transformations applied to evidence data.
 
-Với kiểm thử bảo mật, một báo cáo có thể tiết lộ lỗ hổng chưa được khắc phục. Chỉ chia sẻ chi tiết cho người cần biết và dùng kênh xử lý phù hợp.
+For security testing, a report may expose unpatched vulnerabilities. Share details strictly on a need-to-know basis via appropriate channels.
 
-## 16. Ví dụ xuyên suốt: phát hành độc lập các service trong hành trình đặt hàng
+## 16. End-to-end example: independent service releases in an order placement journey
 
-Giả sử một tổ chức có bốn nhóm sở hữu Order, Payment, Inventory và Notification. Mỗi nhóm phát hành service độc lập, nhưng sản phẩm cần duy trì hành trình đặt hàng xuyên suốt.
+Suppose an organization has four teams owning Order, Payment, Inventory, and Notification. Each team releases independently, yet the product must preserve the end-to-end order placement journey.
 
-### 16.1. Phạm vi thay đổi
+### 16.1. Change scope
 
-Payment team thay đổi API để thêm trạng thái `PENDING` và phát event `PaymentCompleted` sau khi provider xác nhận. Order team có thể chưa phát hành phiên bản mới ngay; Inventory team tiêu thụ event `OrderConfirmed`; Notification team tiêu thụ event `PaymentCompleted`.
+The Payment team updates its API to add a `PENDING` status and emit `PaymentCompleted` upon provider confirmation. The Order team might not release a new version immediately; the Inventory team consumes `OrderConfirmed`; the Notification team consumes `PaymentCompleted`.
 
-### 16.2. Rủi ro cần kiểm tra
+### 16.2. Risks to verify
 
-- Order service cũ có hiểu trạng thái pending hay không.
-- Event mới có tương thích với consumer hiện tại không.
-- Event có thể bị phát lặp hoặc đến trễ không.
-- Inventory có giữ hàng trước khi thanh toán hoàn tất không.
-- Notification có gửi xác nhận quá sớm không.
-- Release theo thứ tự khác nhau có tạo trạng thái không hợp lệ không.
+- Does the older Order service understand the `pending` status?
+- Is the new event compatible with current consumers?
+- Could events be emitted redundantly or arrive late?
+- Does Inventory reserve stock before payment completes?
+- Does Notification send confirmation prematurely?
+- Do differing release orders produce invalid states?
 
-### 16.3. Phân bổ bằng chứng
+### 16.3. Evidence distribution
 
-| Nhóm | Bằng chứng cấp nhóm | Bằng chứng tại ranh giới |
+| Team | Team-level evidence | Boundary evidence |
 |---|---|---|
-| Payment | Unit/component cho trạng thái, retry và idempotency | Provider contract, event schema, sandbox integration. |
-| Order | Unit/component cho state transition và xử lý pending | Consumer contract cho Payment API/event; integration với order store. |
-| Inventory | Unit/component cho reserve/release | Consumer contract cho event OrderConfirmed; duplicate/replay test. |
-| Notification | Unit/component cho nội dung và điều kiện gửi | Consumer contract cho PaymentCompleted; delivery/failure handling. |
-| Platform/SRE | Health, broker, trace, quota và môi trường | Integration topology, observability và rollback capability. |
-| Release owner | Tổng hợp version matrix và trạng thái evidence | E2E hành trình đặt hàng, canary và quyết định phát hành. |
+| Payment | Unit/component tests for state, retries, and idempotency | Provider contracts, event schemas, sandbox integration |
+| Order | Unit/component tests for state transitions and pending handling | Consumer contract for Payment API/events; integration with order store |
+| Inventory | Unit/component tests for reserve/release | Consumer contract for `OrderConfirmed` event; duplicate/replay tests |
+| Notification | Unit/component tests for content and dispatch criteria | Consumer contract for `PaymentCompleted`; delivery/failure handling |
+| Platform/SRE | Health, broker, tracing, quotas, and environments | Integration topology, observability, and rollback capability |
+| Release owner | Aggregated version matrix and evidence status | Order journey E2E, canary, and release decision |
 
-### 16.4. Thứ tự rollout có kiểm soát
+### 16.4. Controlled rollout sequence
 
-1. Công bố event schema mới theo quy tắc tương thích.
-2. Triển khai consumer có khả năng xử lý cả event cũ và mới.
-3. Xác minh contract và consumer integration.
-4. Triển khai Payment provider/adapter mới với feature flag hoặc canary.
-5. Quan sát event delivery, trạng thái order, reserve inventory và notification.
-6. Chạy E2E hành trình đại diện trên tổ hợp version thực tế.
-7. Mở rộng rollout khi quality gate đạt và không có tín hiệu bất thường.
+1. Publish the new event schema per compatibility rules.
+2. Deploy consumers capable of handling both old and new events.
+3. Verify contracts and consumer integration.
+4. Deploy the new Payment provider/adapter behind a feature flag or canary.
+5. Observe event delivery, order state, inventory reservation, and notifications.
+6. Execute representative journey E2E against the real version combination.
+7. Expand rollout once quality gates pass and no anomalies appear.
 
-Thứ tự cụ thể phụ thuộc semantics của contract và khả năng tương thích. Nếu consumer không thể xử lý event mới trước provider, cần điều chỉnh kế hoạch hoặc cung cấp versioning/translation phù hợp.
+Exact sequencing depends on contract semantics and compatibility capabilities. If consumers cannot process new events ahead of the provider, adjust the plan or supply versioning/translation accordingly.
 
-### 16.5. Bộ bằng chứng phát hành
+### 16.5. Release evidence package
 
-Release package cần gắn commit và artifact digest của từng service, contract/schema version, kết quả test bắt buộc, tổ hợp version đã xác minh, migration status, rủi ro còn lại và kế hoạch theo dõi. Khi một service phát hành riêng, package của service đó cần xác nhận compatibility với các phiên bản đang được hỗ trợ, không chỉ với phiên bản mới nhất trên staging.
+The release package must attach each service's commit and artifact digest, contract/schema versions, mandatory test results, verified version combinations, migration status, residual risks, and monitoring plan. When a service releases independently, its package must validate compatibility with currently supported versions—not solely the latest version in staging.
 
-## 17. Chỉ số đánh giá hiệu quả phân bổ bằng chứng
+## 17. Metrics for evaluating evidence distribution effectiveness
 
-Đo lường giúp xác định bằng chứng đang được tạo đúng nơi và đúng thời điểm hay không.
+Measurement reveals whether evidence is generated in the right places and at the right times.
 
-### 17.1. Độ phủ theo ranh giới
+### 17.1. Boundary coverage
 
-- Tỷ lệ API/event quan trọng có contract test.
-- Tỷ lệ service có test cho hành vi và trạng thái trọng yếu.
-- Tỷ lệ hành trình nghiệp vụ quan trọng có E2E hoặc bằng chứng xuyên service tương ứng.
-- Tỷ lệ migration có kiểm tra dữ liệu cũ và đối soát.
-- Tỷ lệ rủi ro có bằng chứng được liên kết.
+- Percentage of critical APIs/events with contract tests.
+- Percentage of services with tests covering key behaviors and states.
+- Percentage of critical business journeys with corresponding E2E or cross-service evidence.
+- Percentage of migrations tested with legacy data and reconciliation.
+- Percentage of risks linked to evidence.
 
-### 17.2. Chất lượng và tính kịp thời
+### 17.2. Quality and timeliness
 
-- Thời gian từ commit đến khi có bằng chứng service/contract.
-- Thời gian tổng hợp release evidence package.
-- Tỷ lệ test flaky, blocked hoặc không có kết quả.
-- Tỷ lệ bằng chứng không truy nguyên được artifact/version.
-- Số lỗi tương thích phát hiện sau phát hành.
-- Thời gian định vị service hoặc contract gây lỗi.
+- Time from commit to service/contract evidence.
+- Time to aggregate the release evidence package.
+- Rate of flaky, blocked, or inconclusive tests.
+- Rate of evidence untraceable to artifacts/versions.
+- Compatibility defects discovered post-release.
+- Time to localize a faulty service or contract.
 
-### 17.3. Hiệu quả phối hợp
+### 17.3. Coordination effectiveness
 
-- Số lần release bị chờ vì thiếu owner hoặc bằng chứng.
-- Tỷ lệ consumer được thông báo về breaking/deprecation change.
-- Tỷ lệ ngoại lệ có owner, thời hạn và phê duyệt.
-- Tỷ lệ hành động sau incident được xác minh.
-- Số lần môi trường tích hợp bị xung đột hoặc không đồng nhất.
+- Releases delayed due to missing owners or evidence.
+- Percentage of consumers notified of breaking/deprecation changes.
+- Percentage of exceptions having an owner, expiration, and approval.
+- Percentage of post-incident action items verified.
+- Frequency of shared integration environment conflicts or inconsistencies.
 
-### 17.4. Diễn giải cẩn trọng
+### 17.4. Cautious interpretation
 
-Tỷ lệ contract test cao không tự chứng minh runtime ổn định; số E2E thấp không nhất thiết là thiếu nếu các rủi ro đã được kiểm tra ở cấp phù hợp. Mục tiêu không phải tối đa hóa số test hay số báo cáo, mà là có đủ bằng chứng chất lượng, đúng phạm vi và chi phí hợp lý.
+A high contract test rate alone does not guarantee runtime stability; low E2E counts are not necessarily a gap if risks are verified at appropriate lower levels. The aim is not maximizing test or report counts, but securing quality evidence at proper scope and reasonable cost.
 
-## 18. Những sai lầm thường gặp
+## 18. Common pitfalls
 
-- **Để một nhóm chịu trách nhiệm cho toàn bộ chất lượng xuyên service**: làm mất ownership tại ranh giới. Hãy phân chia trách nhiệm provider, consumer và release owner.
-- **Chỉ kiểm thử bên trong từng service**: bỏ sót lỗi contract và phối hợp. Hãy bổ sung contract, integration và hành trình trọng yếu.
-- **Dùng E2E làm bằng chứng duy nhất**: chậm và khó định vị lỗi. Hãy phân bổ test ở cấp phù hợp.
-- **Cho rằng contract Pass nghĩa là tích hợp hoàn chỉnh**: bỏ sót runtime, cấu hình, network và dữ liệu. Hãy bổ sung integration evidence khi cần.
-- **Chỉ kiểm tra version mới nhất**: bỏ sót consumer cũ hoặc event backlog. Hãy xác định version matrix được hỗ trợ.
-- **Không gắn kết quả với artifact**: không biết chính xác code nào đã được kiểm tra. Hãy dùng commit, digest và deployment ID.
-- **Gộp Blocked/Skipped thành Pass**: tạo cảm giác an toàn giả. Hãy giữ trạng thái riêng và quản lý ngoại lệ.
-- **Giả định staging giống production**: bỏ qua khác biệt topology, quota và dữ liệu. Hãy ghi giới hạn và bổ sung bằng chứng vận hành phù hợp.
-- **Không có owner cho contract**: thay đổi không được thông báo hoặc xác minh. Hãy xác định provider và consumer owner.
-- **Phát hành đồng thời mà không điều phối schema**: tạo version incompatibility. Hãy dùng compatibility policy và rollout theo giai đoạn.
-- **Chia sẻ log/trace không kiểm soát**: làm lộ dữ liệu hoặc secret. Hãy redaction và phân quyền.
-- **Tái sử dụng bằng chứng cũ sau khi artifact đổi**: kết luận không còn đúng với release. Hãy xác định điều kiện hết hiệu lực.
-- **Chỉ nhìn số lượng test**: không biết rủi ro nào được bảo vệ. Hãy liên kết test với yêu cầu, contract và impact analysis.
-- **Không dùng telemetry sau phát hành**: mất cơ hội xác minh giả định trong điều kiện thật. Hãy đóng vòng với monitoring và phản hồi người dùng.
+- **Holding one team accountable for all cross-service quality:** erodes ownership at boundaries. Divide responsibilities among providers, consumers, and release owners.
+- **Testing only inside each service:** misses contract and coordination defects. Supplement with contract, integration, and key journey tests.
+- **Using E2E as sole evidence:** slow and hard to localize failures. Distribute tests to suitable layers.
+- **Assuming passing contracts mean full integration:** misses runtime, configuration, networking, and data issues. Add integration evidence as needed.
+- **Testing only latest versions:** misses older consumers or event backlogs. Define the supported version matrix.
+- **Not tying results to artifacts:** obscures which exact code was verified. Use commits, digests, and deployment IDs.
+- **Lumping Blocked/Skipped into Pass:** creates false safety. Keep statuses distinct and manage exceptions.
+- **Assuming staging mirrors production:** overlooks topology, quota, and data differences. Document limits and supplement with operational evidence.
+- **No contract owners:** changes go unannounced or unverified. Assign provider and consumer owners.
+- **Concurrent releases without schema coordination:** causes version incompatibilities. Apply compatibility policies and phased rollouts.
+- **Uncontrolled sharing of logs/traces:** leaks data or secrets. Apply redaction and access controls.
+- **Reusing stale evidence after artifact changes:** invalidates release conclusions. Define invalidation triggers.
+- **Looking only at test counts:** hides which risks are protected. Link tests to requirements, contracts, and impact analysis.
+- **Ignoring post-release telemetry:** misses the chance to verify assumptions under live conditions. Close the loop with monitoring and user feedback.
 
-## 19. Hồ sơ phân bổ và tổng hợp bằng chứng
+## 19. Evidence distribution and aggregation record
 
-Một hồ sơ chung giúp các nhóm trao đổi theo cùng cấu trúc.
+A shared record structure helps teams communicate consistently.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Evidence ID | Định danh bằng chứng. |
-| Requirement/Risk ID | Yêu cầu hoặc rủi ro được xác minh. |
-| Service/Interface | Service, API, event hoặc hành trình liên quan. |
-| Owner | Nhóm tạo và chịu trách nhiệm về bằng chứng. |
-| Provider/Consumer | Các bên giao tiếp qua contract nếu áp dụng. |
-| Version | Commit, artifact digest, schema và dependency version. |
-| Test level | Unit, component, contract, integration, E2E hoặc operational. |
-| Environment | Topology, cấu hình, dữ liệu và dependency. |
-| Result | Pass, Fail, Blocked, Skipped, Inconclusive hoặc N/A. |
-| Artifact | Report, log, trace, metric snapshot hoặc reconciliation. |
-| Limitation | Mock/fake, version chưa kiểm tra và giả định còn lại. |
-| Validity | Điều kiện hết hiệu lực và thời hạn sử dụng. |
-| Approval/Exception | Reviewer, người chấp nhận rủi ro và thời hạn. |
+| Evidence ID | Evidence identifier |
+| Requirement/Risk ID | Requirement or risk being verified |
+| Service/Interface | Relevant service, API, event, or journey |
+| Owner | Team generating and accountable for the evidence |
+| Provider/Consumer | Communicating parties across the contract, if applicable |
+| Version | Commit, artifact digest, schema, and dependency versions |
+| Test level | Unit, component, contract, integration, E2E, or operational |
+| Environment | Topology, configuration, data, and dependencies |
+| Result | Pass, Fail, Blocked, Skipped, Inconclusive, or N/A |
+| Artifact | Report, log, trace, metric snapshot, or reconciliation |
+| Limitation | Mocks/fakes, untested versions, and remaining assumptions |
+| Validity | Invalidation triggers and usage expiration |
+| Approval/Exception | Reviewer, risk acceptor, and expiration |
 
-## 20. Quy trình phân bổ bằng chứng cho nhiều nhóm phát hành
+## 20. Process for distributing evidence in multi-team releases
 
-Nhóm có thể áp dụng trình tự sau:
+Teams can adopt this sequence:
 
-1. **Lập bản đồ service và hành trình**: xác định owner, API, event, data flow và dependency.
-2. **Xác định yêu cầu và rủi ro**: nêu hành vi, thuộc tính chất lượng và hậu quả cần bảo vệ.
-3. **Chọn lớp bằng chứng**: phân bổ service, contract, integration, E2E, migration và operational evidence.
-4. **Phân công provider/consumer**: xác định ai định nghĩa, kiểm tra và duy trì từng contract.
-5. **Lập version matrix**: xác định tổ hợp provider, consumer, schema và database cần hỗ trợ.
-6. **Chuẩn bị môi trường và dữ liệu**: version hóa topology, fixture, quota và quyền truy cập.
-7. **Tạo evidence package theo service**: gắn kết quả với commit, artifact, cấu hình và giới hạn.
-8. **Tổng hợp ở cấp release**: kiểm tra hành trình, compatibility, migration, rollout và ngoại lệ.
-9. **Ra quyết định có truy vết**: giữ rõ Pass/Fail/Blocked/Skipped và người chấp nhận rủi ro.
-10. **Theo dõi sau phát hành**: dùng telemetry và phản hồi để xác minh giả định, bổ sung test và cập nhật ma trận.
+1. **Map services and journeys:** identify owners, APIs, events, data flows, and dependencies.
+2. **Identify requirements and risks:** state behaviors, quality attributes, and consequences to protect.
+3. **Select evidence layers:** distribute service, contract, integration, E2E, migration, and operational evidence.
+4. **Assign provider/consumer duties:** clarify who defines, tests, and maintains each contract.
+5. **Build the version matrix:** specify supported provider, consumer, schema, and database combinations.
+6. **Prepare environments and data:** version topology, fixtures, quotas, and access permissions.
+7. **Produce service evidence packages:** tie results to commits, artifacts, configurations, and limits.
+8. **Aggregate at release level:** verify journeys, compatibility, migrations, rollouts, and exceptions.
+9. **Make traceable decisions:** keep Pass/Fail/Blocked/Skipped distinct alongside risk acceptors.
+10. **Monitor post-release:** use telemetry and feedback to verify assumptions, add tests, and update the matrix.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-Trước khi chấp nhận bộ bằng chứng cho một release microservices, hãy tự hỏi:
+Before accepting an evidence package for a microservices release, ask:
 
-- Các service, API, event, data flow và owner liên quan đã được xác định chưa?
-- Mỗi service có bằng chứng cho logic và trạng thái mà nó sở hữu chưa?
-- Provider và consumer đã xác minh contract theo đúng version chưa?
-- Có kiểm tra runtime integration cho các ranh giới rủi ro cao không?
-- Hành trình nghiệp vụ trọng yếu có bằng chứng xuyên service và trạng thái cuối không?
-- Version matrix có phản ánh rolling deployment và consumer cũ không?
-- Migration, event backlog và dữ liệu lịch sử đã được xem xét chưa?
-- Mỗi kết quả có gắn commit, artifact digest, schema, config và môi trường không?
-- Blocked, Skipped và Inconclusive có được giữ riêng và giải thích không?
-- Bằng chứng có owner, thời hạn hiệu lực và điều kiện hết hiệu lực không?
-- Các ngoại lệ có người chấp nhận, biện pháp giảm thiểu và ngày xem xét lại không?
-- Release owner có thể truy nguyên từ yêu cầu/rủi ro đến test, artifact và deployment không?
-- Có kế hoạch monitoring, canary, rollback và phản hồi sau phát hành không?
-- Dữ liệu và báo cáo có được bảo vệ theo chính sách không?
+- Are relevant services, APIs, events, data flows, and owners identified?
+- Does each service have evidence for the logic and state it owns?
+- Have providers and consumers verified contracts against the right versions?
+- Is runtime integration verified for high-risk boundaries?
+- Do critical business journeys have cross-service evidence and final state checks?
+- Does the version matrix account for rolling deployments and older consumers?
+- Have migrations, event backlogs, and historical data been considered?
+- Is every result tied to a commit, artifact digest, schema, configuration, and environment?
+- Are Blocked, Skipped, and Inconclusive kept separate and explained?
+- Does evidence have an owner, validity period, and invalidation triggers?
+- Do exceptions have an acceptor, mitigations, and a review date?
+- Can the release owner trace from requirement/risk to test, artifact, and deployment?
+- Are monitoring, canary, rollback, and post-release feedback plans in place?
+- Are data and reports protected per policy?
 
-## Kết luận
+## Conclusion
 
-Trong microservices và tổ chức có nhiều nhóm phát hành, bằng chứng kiểm thử cần được phân bổ theo service ownership, hợp đồng giao tiếp, dependency và hành trình nghiệp vụ. Mỗi nhóm xác minh phần mình sở hữu; provider và consumer cùng bảo vệ contract; platform hỗ trợ môi trường và observability; release owner tổng hợp bằng chứng theo đúng tổ hợp phiên bản và phạm vi phát hành. Kết quả phải gắn với commit, artifact, schema, cấu hình và điều kiện thực thi, đồng thời giữ rõ phần chưa được kiểm tra hoặc chưa đủ kết luận. Khi kết hợp test cấp service, contract, integration, E2E có chọn lọc và telemetry sau triển khai, tổ chức có thể phát hành độc lập với tốc độ phù hợp mà vẫn duy trì khả năng truy nguyên và kiểm soát rủi ro xuyên hệ thống.
+In microservices and multi-team release organizations, test evidence must be distributed across service ownership, communication contracts, dependencies, and business journeys. Each team verifies what it owns; providers and consumers jointly safeguard contracts; platform teams support environments and observability; release owners aggregate evidence across exact version combinations and release scopes. Results must tie to commits, artifacts, schemas, configurations, and execution conditions while transparently preserving gaps and inconclusive areas. By combining service-level, contract, integration, selective E2E tests, and post-deployment telemetry, organizations can release independently at sustainable speed while retaining traceability and cross-system risk control.

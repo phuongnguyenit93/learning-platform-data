@@ -1,102 +1,102 @@
-# Nội dung sự kiện: định danh, dữ liệu cần thiết và tính bất biến
+# Event Contents: Identity, Necessary Data, and Immutability
 
-Trong Domain-Driven Design (DDD), **domain event (sự kiện miền)** mô tả một sự việc nghiệp vụ có ý nghĩa đã xảy ra. Ví dụ: đơn hàng đã được xác nhận, khoản thanh toán đã được ghi nhận hoặc hợp đồng đã hết hiệu lực. Một event tốt giúp người đọc hiểu sự việc nào đã xảy ra, đối tượng nào bị tác động, sự việc diễn ra khi nào và những dữ liệu nào cần thiết để diễn giải nó.
+In Domain-Driven Design (DDD), a **domain event** describes a meaningful business occurrence that has happened. For example: an order has been confirmed, a payment has been recorded, or a contract has expired. A good event helps readers understand what happened, which subject was affected, when it took place, and what data is needed to interpret it.
 
-Thiết kế nội dung event cần cân bằng nhiều yêu cầu. Event phải có đủ thông tin để bên nhận hiểu sự kiện mà không phải đoán; đồng thời không nên mang toàn bộ object graph hoặc dữ liệu không cần thiết. Event cần có định danh để truy vết và chống xử lý trùng, có thời điểm và thông tin phiên bản phù hợp, và phải giữ nguyên ý nghĩa sau khi đã được công bố. Nếu một sự kiện đã xảy ra mà sau đó dữ liệu bị sửa trực tiếp, lịch sử sẽ không còn đáng tin cậy.
+Designing event contents requires balancing multiple requirements. An event must have enough information for recipients to understand it without guessing; at the same time, it should not carry the entire object graph or unnecessary data. An event needs an identifier for tracing and deduplication, appropriate timing and versioning information, and must preserve its meaning once published. If an event has already happened and its data is later edited directly, history ceases to be trustworthy.
 
-Bài học này tập trung vào cách thiết kế payload của domain event: định danh sự kiện và aggregate, dữ liệu nghiệp vụ cần thiết, thời gian và thứ tự, metadata phục vụ truy vết, tính bất biến, snapshot và reference, bảo vệ dữ liệu nhạy cảm, cũng như sự khác nhau giữa domain event nội bộ và integration event công bố cho hệ thống khác.
+This lesson focuses on designing domain event payloads: event and aggregate identities, necessary business data, timing and ordering, tracing metadata, immutability, snapshots versus references, protecting sensitive data, as well as the differences between internal domain events and integration events published to other systems.
 
-## 1. Một event cần trả lời những câu hỏi nào?
+## 1. What Questions Should an Event Answer?
 
-Khi đọc một event, người nhận cần hiểu ít nhất:
+When reading an event, recipients need to understand at least:
 
-- **Điều gì đã xảy ra?** Tên event phải diễn đạt một sự việc nghiệp vụ cụ thể, thường ở thì quá khứ.
-- **Đối tượng nào liên quan?** Cần biết aggregate hoặc đối tượng nghiệp vụ nào là nguồn phát sinh sự kiện.
-- **Sự việc xảy ra khi nào?** Thời điểm nghiệp vụ xảy ra khác với thời điểm hệ thống ghi nhận hoặc chuyển event.
-- **Những dữ liệu nào làm rõ sự việc?** Payload phải chứa các thông tin cần thiết để hiểu và xử lý event.
-- **Event được nhận diện và truy vết ra sao?** Cần định danh sự kiện và có thể cần correlation, causation hoặc sequence.
-- **Ý nghĩa của payload có ổn định không?** Bên nhận cần biết schema/version và cách diễn giải các trường.
+- **What happened?** The event name must express a specific business occurrence, usually in the past tense.
+- **Which object is involved?** It must identify which aggregate or business object originated the event.
+- **When did it happen?** Business occurrence time differs from system recording or delivery time.
+- **What data clarifies the occurrence?** The payload must contain the information needed to understand and handle the event.
+- **How is the event identified and traced?** An event identifier is needed, and correlation, causation, or sequence may be required.
+- **Is the payload's meaning stable?** Recipients need to know the schema/version and how to interpret the fields.
 
-Ví dụ, `OrderConfirmed` có ý nghĩa rõ hơn `OrderUpdated`. Tuy nhiên, chỉ tên event chưa đủ. Nếu event không có `orderId`, người nhận khó xác định đơn nào đã được xác nhận. Nếu event chỉ có `orderId` nhưng bên nhận cần biết tổng tiền đã xác nhận, họ có thể phải truy vấn ngược hoặc lấy dữ liệu hiện tại có thể đã thay đổi.
+For example, `OrderConfirmed` has clearer meaning than `OrderUpdated`. However, the event name alone is not enough. If the event lacks `orderId`, recipients cannot tell which order was confirmed. If the event only has `orderId` while recipients need to know the confirmed total, they might have to query back and potentially read current data that has since changed.
 
-Một event thường có hai nhóm thông tin:
+An event typically has two groups of information:
 
-1. **Nội dung nghiệp vụ (payload):** các sự kiện và giá trị liên quan đến điều đã xảy ra.
-2. **Metadata:** thông tin phục vụ định danh, thời gian, nguồn phát sinh, tương quan, phiên bản và vận chuyển.
+1. **Business content (payload):** facts and values related to what happened.
+2. **Metadata:** information for identity, timing, origin, correlation, versioning, and transport.
 
-Hai nhóm này có thể được biểu diễn trong cùng một object hoặc tách thành envelope tùy kiến trúc. Điều quan trọng là không trộn lẫn dữ liệu nghiệp vụ với chi tiết vận chuyển một cách tùy tiện.
+These two groups can be represented in the same object or separated into an envelope depending on the architecture. What matters is not arbitrarily mixing business data with transport details.
 
-## 2. Đặt tên event theo sự việc đã xảy ra
+## 2. Naming Events After What Happened
 
-Tên event nên diễn đạt một sự thật nghiệp vụ đã xảy ra, thường dùng dạng quá khứ hoặc cụm từ biểu thị trạng thái đã đạt được.
+An event name should express a business fact that has happened, usually using past tense or a phrase indicating an achieved state.
 
-| Tên event | Ý nghĩa |
+| Event Name | Meaning |
 | --- | --- |
-| `OrderPlaced` | Đơn hàng đã được đặt |
-| `OrderConfirmed` | Đơn hàng đã được xác nhận |
-| `OrderCancelled` | Đơn hàng đã bị hủy theo chính sách |
-| `PaymentCaptured` | Khoản thanh toán đã được thu/ghi nhận thành công theo định nghĩa của context |
-| `StockReserved` | Tồn kho đã được giữ cho yêu cầu cụ thể |
-| `ShipmentDispatched` | Kiện hàng đã được bàn giao để vận chuyển |
-| `ContractExpired` | Hợp đồng đã hết hiệu lực do thời hạn hoặc điều kiện |
+| `OrderPlaced` | An order has been placed |
+| `OrderConfirmed` | An order has been confirmed |
+| `OrderCancelled` | An order has been cancelled according to policy |
+| `PaymentCaptured` | A payment has been successfully captured/recorded as defined by the context |
+| `StockReserved` | Inventory has been reserved for a specific request |
+| `ShipmentDispatched` | A shipment has been handed over for delivery |
+| `ContractExpired` | A contract has expired due to term or conditions |
 
-Không nên dùng tên command như `ConfirmOrder`, `CancelOrder` hoặc `ReserveStock` làm tên event. Command thể hiện ý định hoặc yêu cầu; event mô tả kết quả đã xảy ra. `ConfirmOrder` có thể bị từ chối, trong khi `OrderConfirmed` chỉ được phát ra khi đơn thực sự đã được xác nhận.
+Do not use command names like `ConfirmOrder`, `CancelOrder`, or `ReserveStock` as event names. A command expresses intent or a request; an event describes an outcome that occurred. `ConfirmOrder` can be rejected, whereas `OrderConfirmed` is only emitted when the order has actually been confirmed.
 
-### 2.1. Tránh event quá chung chung
+### 2.1. Avoid Overly Generic Events
 
-Tên như `EntityChanged`, `OrderUpdated`, `StatusChanged` hoặc `DataSaved` thường không nói rõ sự việc nghiệp vụ. Người nhận phải đọc thêm trạng thái hoặc so sánh dữ liệu trước/sau mới đoán được ý nghĩa.
+Names like `EntityChanged`, `OrderUpdated`, `StatusChanged`, or `DataSaved` usually do not explain the business occurrence. Recipients must read additional state or compare before/after data to guess the meaning.
 
-Nếu một đơn hàng chuyển từ `DRAFT` sang `CONFIRMED`, event `OrderConfirmed` diễn đạt kết quả rõ ràng hơn `OrderStatusChanged`. Nếu có nhiều loại thay đổi thực sự cần được phân biệt, hãy tạo event có ý nghĩa tương ứng như `OrderAddressChanged`, `OrderLineRemoved` hoặc `OrderCancelled`.
+If an order transitions from `DRAFT` to `CONFIRMED`, the event `OrderConfirmed` expresses the outcome more clearly than `OrderStatusChanged`. If multiple types of changes genuinely need to be distinguished, create corresponding meaningful events such as `OrderAddressChanged`, `OrderLineRemoved`, or `OrderCancelled`.
 
-### 2.2. Không biến mọi thay đổi kỹ thuật thành domain event
+### 2.2. Do Not Turn Every Technical Change Into a Domain Event
 
-Không phải thao tác lưu database, cập nhật cache hoặc thay đổi một trường nội bộ nào cũng là sự kiện miền. Domain event cần có ý nghĩa đối với nghiệp vụ hoặc các phần khác của mô hình. Event `OrderRowUpdated` có thể chỉ là chi tiết persistence; `OrderConfirmed` là một sự kiện nghiệp vụ.
+Not every database save, cache update, or internal field modification is a domain event. A domain event must have meaning for the business or other parts of the model. An `OrderRowUpdated` event may merely be a persistence detail; `OrderConfirmed` is a business event.
 
-## 3. Định danh sự kiện (Event ID)
+## 3. Event Identifier (Event ID)
 
-Mỗi event nên có một định danh ổn định để có thể nhận diện chính event đó qua lưu trữ, truyền tải, retry và xử lý. Định danh này thường được gọi là `eventId`.
+Every event should have a stable identifier so that exact event can be recognized across storage, transmission, retries, and processing. This identifier is commonly called `eventId`.
 
-Event ID hữu ích cho:
+An Event ID is useful for:
 
-- Nhận diện event trong log, trace và công cụ giám sát.
-- Phát hiện cùng một event được gửi hoặc nhận nhiều lần.
-- Xây dựng cơ chế idempotency ở consumer.
-- Đối soát giữa event store, outbox, broker và hệ thống nhận.
-- Tham chiếu event trong điều tra sự cố.
+- Identifying the event in logs, traces, and monitoring tools.
+- Detecting when the same event is sent or received multiple times.
+- Implementing idempotency mechanisms in consumers.
+- Reconciling between the event store, outbox, broker, and receiving systems.
+- Referencing the event during incident investigations.
 
-Ví dụ:
+Example:
 
 ```text
 eventId = 9d1a5a0d-9f6b-4c9c-9c5a-2a4b9b8f1d11
 eventType = OrderConfirmed
 ```
 
-### 3.1. Event ID khác Aggregate ID
+### 3.1. Event ID Differs From Aggregate ID
 
-`eventId` nhận diện một lần phát sinh sự kiện. `aggregateId` nhận diện aggregate mà sự kiện thuộc về. Một aggregate có thể phát sinh rất nhiều event trong vòng đời.
+`eventId` identifies a single event occurrence. `aggregateId` identifies the aggregate to which the event belongs. One aggregate can emit many events over its lifecycle.
 
-| Trường | Trả lời câu hỏi | Ví dụ |
+| Field | Answers the Question | Example |
 | --- | --- | --- |
-| `eventId` | Đây là event cụ thể nào? | `EVT-9001` |
-| `aggregateId` | Event thuộc aggregate nào? | `ORD-501` |
-| `aggregateType` | Aggregate thuộc loại nào? | `Order` |
-| `eventType` | Sự việc nào đã xảy ra? | `OrderConfirmed` |
+| `eventId` | Which specific event is this? | `EVT-9001` |
+| `aggregateId` | Which aggregate does the event belong to? | `ORD-501` |
+| `aggregateType` | What type of aggregate is it? | `Order` |
+| `eventType` | What happened? | `OrderConfirmed` |
 
-Không dùng `orderId` làm `eventId`, vì một đơn có thể phát sinh `OrderPlaced`, `OrderConfirmed`, `OrderCancelled` hoặc nhiều event khác. Nếu dùng cùng ID cho tất cả, consumer không thể phân biệt từng sự kiện.
+Do not use `orderId` as `eventId`, because an order can emit `OrderPlaced`, `OrderConfirmed`, `OrderCancelled`, and many other events. If the same ID is used for all of them, consumers cannot distinguish individual events.
 
-### 3.2. Chọn cách tạo Event ID
+### 3.2. Choosing How to Generate Event IDs
 
-Các lựa chọn thường gặp gồm UUID, ULID hoặc một định danh do hệ thống phát sinh theo quy tắc riêng. Lựa chọn phụ thuộc nhu cầu phân tán, khả năng sắp xếp, mức độ duy nhất và công nghệ lưu trữ.
+Common choices include UUID, ULID, or a system-generated identifier following custom rules. The choice depends on distribution requirements, sortability, uniqueness guarantees, and storage technology.
 
-Event ID cần được tạo một lần cho một sự kiện logic và giữ nguyên khi event được gửi lại. Nếu retry tạo event ID mới cho cùng một sự việc, consumer khó nhận diện đó là bản gửi trùng.
+An Event ID should be generated once for a logical event and preserved when the event is resent. If a retry generates a new Event ID for the same occurrence, consumers cannot easily detect it as a duplicate delivery.
 
-Không nên coi thứ tự từ UUID hoặc ULID là thứ tự nghiệp vụ tuyệt đối. Nếu cần thứ tự trong một aggregate stream, hãy dùng sequence hoặc version riêng.
+Do not treat the order derived from UUID or ULID as absolute business order. If ordering within an aggregate stream is needed, use an explicit sequence or version.
 
-## 4. Định danh aggregate và nguồn phát sinh
+## 4. Aggregate Identity and Origin
 
-Event thường cần chỉ ra aggregate đã tạo ra nó. Thông tin này giúp truy vết vòng đời, nhóm event theo một đối tượng và xử lý đúng thứ tự trong phạm vi aggregate.
+An event usually needs to indicate which aggregate produced it. This information helps trace lifecycles, group events by object, and process them in the right order within an aggregate's scope.
 
-Một envelope có thể chứa:
+An envelope may contain:
 
 ```json
 {
@@ -108,146 +108,146 @@ Một envelope có thể chứa:
 }
 ```
 
-`aggregateId` nên là định danh thuộc mô hình sở hữu event. Khi event được công bố ra context khác, định danh này có thể trở thành external reference trong hợp đồng tích hợp. Bên nhận không nên giả định ID đó là khóa nội bộ của mô hình mình.
+`aggregateId` should be an identifier belonging to the model that owns the event. When the event is published to another context, this identifier can serve as an external reference in the integration contract. Recipients should not assume that ID is an internal key of their own model.
 
-### 4.1. Aggregate version và event sequence
+### 4.1. Aggregate Version and Event Sequence
 
-`aggregateVersion` thường biểu thị phiên bản aggregate sau một lần thay đổi. Nó hữu ích để phát hiện event cũ, event đến sai thứ tự hoặc cập nhật dựa trên snapshot không còn mới.
+`aggregateVersion` usually represents the aggregate's version after a change. It is useful for detecting stale events, out-of-order events, or updates based on an outdated snapshot.
 
-Tuy nhiên, một lần commit có thể phát ra nhiều event. Nếu hai event cùng được phát từ một aggregate version, chỉ dùng `aggregateVersion` có thể không phân biệt được thứ tự giữa chúng. Khi cần thứ tự duy nhất trong stream, có thể bổ sung `eventSequence` hoặc `streamPosition`.
+However, a single commit can emit multiple events. If two events are emitted from the same aggregate version, using only `aggregateVersion` may not distinguish their order. When unique ordering within a stream is required, `eventSequence` or `streamPosition` can be added.
 
-Ví dụ:
+Example:
 
-| Event | Aggregate ID | Aggregate version | Event sequence |
+| Event | Aggregate ID | Aggregate Version | Event Sequence |
 | --- | --- | ---: | ---: |
 | `OrderPlaced` | ORD-501 | 1 | 1 |
 | `OrderLineAdded` | ORD-501 | 2 | 2 |
 | `PromotionApplied` | ORD-501 | 3 | 3 |
 | `OrderConfirmed` | ORD-501 | 4 | 4 |
 
-Nếu một thay đổi ở version 4 phát ra hai event, sequence có thể là 5 và 6 trong khi cả hai cùng ghi nhận version 4, tùy cách hệ thống định nghĩa version. Nhóm cần ghi rõ semantics thay vì giả định mọi hệ thống dùng version giống nhau.
+If a change at version 4 emits two events, the sequence numbers might be 5 and 6 while both record version 4, depending on how the system defines version. The team should document the semantics explicitly rather than assuming every system uses version identically.
 
-### 4.2. Source context và tenant
+### 4.2. Source Context and Tenant
 
-Trong hệ thống có nhiều bounded context, có thể cần `source` hoặc `producer` để biết context nào phát event, ví dụ `sales` hoặc `billing`. Với hệ thống multi-tenant, `tenantId` có thể cần thiết để xác định phạm vi dữ liệu và ngăn xử lý chéo tenant.
+In systems with multiple bounded contexts, `source` or `producer` may be needed to indicate which context emitted the event, such as `sales` or `billing`. In multi-tenant systems, `tenantId` may be necessary to scope data and prevent cross-tenant processing.
 
-Chỉ thêm các trường này khi chúng có ý nghĩa cho hợp đồng, bảo mật hoặc vận hành. Không đưa metadata không được kiểm soát từ client vào event như thể đó là nguồn phát đáng tin cậy.
+Add these fields only when they are meaningful for contracts, security, or operations. Do not pass untrusted metadata from clients into events as if it were a trusted origin.
 
-## 5. Dữ liệu nghiệp vụ trong payload
+## 5. Business Data in the Payload
 
-Payload cần chứa các sự kiện và giá trị cần thiết để hiểu ý nghĩa event. Không có một danh sách trường cố định cho mọi event; dữ liệu phụ thuộc vào câu hỏi mà event trả lời và cách các consumer cần sử dụng nó.
+The payload should contain the facts and values necessary to understand the event's meaning. There is no fixed field list for every event; data depends on the question the event answers and how consumers need to use it.
 
-Ví dụ `OrderConfirmed` có thể cần:
+For example, `OrderConfirmed` might need:
 
-- `orderId`: đơn nào đã được xác nhận.
-- `customerId` hoặc buyer reference: chủ thể liên quan, nếu cần cho consumer.
-- `confirmedAt`: thời điểm xác nhận theo nghiệp vụ.
-- `total`: tổng tiền đã xác nhận, nếu cần cho downstream.
-- `currency`: loại tiền của tổng tiền.
-- Các dòng hàng hoặc snapshot cần thiết nếu consumer phải thực hiện hành động dựa trên nội dung đã xác nhận.
+- `orderId`: which order was confirmed.
+- `customerId` or buyer reference: the related party, if needed by consumers.
+- `confirmedAt`: business time of confirmation.
+- `total`: confirmed total amount, if needed downstream.
+- `currency`: currency of the total amount.
+- Required order lines or snapshot if consumers must act on the confirmed contents.
 
-Một event khác như `OrderAddressChanged` có thể cần `orderId`, địa chỉ mới và thời điểm thay đổi. Nếu cần audit, có thể cần địa chỉ cũ hoặc người yêu cầu thay đổi. Nhưng không nên mặc định mọi event đều phải chứa toàn bộ dữ liệu trước và sau.
+Another event like `OrderAddressChanged` might need `orderId`, the new address, and the change timestamp. If auditing is needed, it might include the old address or the requester. However, do not default to making every event contain full before-and-after data.
 
-### 5.1. Payload cần đủ để diễn giải sự kiện
+### 5.1. Payloads Should Be Sufficient to Interpret the Event
 
-Hãy thử đọc payload mà không mở database của producer. Người nhận có thể hiểu:
+Try reading the payload without opening the producer's database. Can recipients understand:
 
-- Sự việc nào đã xảy ra?
-- Đối tượng nào bị tác động?
-- Giá trị nào đã được xác nhận tại thời điểm đó?
-- Có điều kiện hoặc ngữ cảnh nào cần thiết để xử lý không?
+- What happened?
+- Which object was affected?
+- What values were confirmed at that moment?
+- Are there any conditions or context required for processing?
 
-Nếu thiếu thông tin thiết yếu, consumer có thể phải truy vấn ngược. Việc truy vấn ngược đôi khi hợp lý, nhưng có rủi ro lấy trạng thái hiện tại thay vì trạng thái tại thời điểm event xảy ra.
+If essential information is missing, consumers may have to query back. Querying back is sometimes reasonable, but carries the risk of reading current state instead of the state at the time the event occurred.
 
-Ví dụ, `OrderConfirmed` được phát lúc 10:00 với tổng tiền 500.000 VND. Đến 10:15, đơn được điều chỉnh hoặc có một thay đổi khác. Consumer xử lý event lúc 10:20 và truy vấn đơn hiện tại có thể nhận tổng tiền mới, không phải tổng tiền đã xác nhận lúc 10:00. Nếu consumer cần con số lịch sử, event nên mang snapshot tổng tiền tại thời điểm xác nhận.
+For example, `OrderConfirmed` is emitted at 10:00 with a total of 500,000 VND. At 10:15, the order is adjusted or undergoes another change. A consumer processing the event at 10:20 and querying the current order might receive the new total, not the total confirmed at 10:00. If consumers need the historical figure, the event should carry a snapshot of the total at confirmation time.
 
-### 5.2. Payload không nên là bản sao toàn bộ aggregate
+### 5.2. Payloads Should Not Be a Copy of the Entire Aggregate
 
-Không nên serialize toàn bộ `Order` entity graph vào event chỉ vì nó có sẵn trong bộ nhớ. Aggregate có thể chứa dữ liệu nội bộ, quan hệ lazy, thông tin không liên quan và kiểu persistence. Việc gửi toàn bộ object graph khiến hợp đồng phụ thuộc cấu trúc nội bộ và thay đổi nhỏ cũng có thể phá consumer.
+Do not serialize the entire `Order` entity graph into an event just because it is available in memory. Aggregates may contain internal data, lazy relationships, unrelated information, and persistence types. Sending the whole object graph couples the contract to internal structure, so even small changes can break consumers.
 
-Thay vào đó, hãy tạo một payload có chủ đích với các trường phản ánh sự kiện. Payload là hợp đồng dữ liệu, không phải bản dump của object.
+Instead, create an intentional payload with fields reflecting the event. A payload is a data contract, not an object dump.
 
-### 5.3. Tránh payload quá nghèo thông tin
+### 5.3. Avoid Payloads That Are Too Sparse
 
-Ngược lại, event chỉ có `orderId` có thể buộc mọi consumer phải gọi lại producer. Nếu producer không còn sẵn sàng hoặc trạng thái đã thay đổi, consumer khó xử lý event độc lập.
+Conversely, an event containing only `orderId` may force every consumer to call back to the producer. If the producer is unavailable or the state has already changed, consumers cannot process the event independently.
 
-Hãy cân bằng giữa:
+Balance between:
 
-- Tính tự mô tả và khả năng xử lý của consumer.
-- Kích thước payload và chi phí truyền tải.
-- Mức độ ổn định của hợp đồng.
-- Quyền sở hữu dữ liệu và chính sách bảo mật.
-- Khả năng thay đổi mô hình nội bộ của producer.
+- Self-descriptiveness and independent processing capability of consumers.
+- Payload size and transmission cost.
+- Contract stability.
+- Data ownership and security policies.
+- Ability to evolve the producer's internal model.
 
-## 6. Snapshot hay reference?
+## 6. Snapshot or Reference?
 
-Một quyết định quan trọng là event nên mang giá trị tại thời điểm xảy ra (snapshot) hay chỉ mang ID để consumer tra cứu (reference).
+An important decision is whether an event should carry values as of the time of occurrence (snapshot) or only IDs for consumers to look up (reference).
 
-**Snapshot** là bản ghi giá trị liên quan tại thời điểm event xảy ra. **Reference** là định danh hoặc khóa để truy cập đối tượng ở nguồn khác.
+A **snapshot** is a record of relevant values at the time the event occurred. A **reference** is an identifier or key for accessing an object at another source.
 
-| Cách | Ưu điểm | Rủi ro hoặc chi phí |
+| Approach | Advantages | Risks or Costs |
 | --- | --- | --- |
-| Chỉ reference | Payload nhỏ, giảm lặp dữ liệu, producer giữ quyền sở hữu dữ liệu | Consumer phụ thuộc khả năng truy vấn; có thể đọc trạng thái mới thay vì trạng thái lịch sử |
-| Snapshot | Consumer hiểu được dữ liệu tại thời điểm event; giảm truy vấn ngược | Payload lớn hơn, dữ liệu có thể lặp và cần quản lý schema |
-| Kết hợp | Có ID để truy vết và snapshot các giá trị quan trọng | Cần xác định rõ trường nào là nguồn sự thật và trường nào chỉ phục vụ sự kiện |
+| Reference only | Small payload, reduces data duplication, producer retains data ownership | Consumers depend on query availability; may read new state instead of historical state |
+| Snapshot | Consumers understand data as of event time; reduces callbacks | Larger payload, potential data duplication, requires schema management |
+| Hybrid | Has IDs for tracing and snapshots of critical values | Must clearly define which fields are source of truth and which only serve the event |
 
-Ví dụ, `OrderPlaced` có thể chứa `orderId` cùng snapshot tên sản phẩm, SKU, số lượng, đơn giá và tiền tệ đã chốt. Tên sản phẩm có thể thay đổi trong catalog sau đó, nhưng hóa đơn hoặc báo cáo lịch sử vẫn cần biết khách đã đặt mặt hàng nào với giá nào tại thời điểm đặt.
+For example, `OrderPlaced` may contain `orderId` along with a snapshot of product name, SKU, quantity, unit price, and agreed currency. The product name might later change in the catalog, but invoices or historical reports still need to know which item the customer ordered and at what price at placement time.
 
-Ngược lại, nếu consumer chỉ cần biết một hồ sơ khách hàng đã được đánh dấu không hoạt động và sau đó sẽ truy vấn dữ liệu mới nhất, ID có thể đủ. Quyết định phải dựa trên ngữ nghĩa của sự kiện và nhu cầu consumer.
+Conversely, if consumers only need to know that a customer profile was marked inactive and will subsequently fetch the latest data, an ID may suffice. The decision must be based on event semantics and consumer needs.
 
-### 6.1. Snapshot không phải bản sao tùy tiện
+### 6.1. A Snapshot Is Not an Arbitrary Copy
 
-Chỉ chụp những giá trị cần thiết để giải thích sự kiện hoặc thực hiện hợp đồng. Không sao chép toàn bộ hồ sơ cá nhân, thông tin thanh toán hoặc dữ liệu nội bộ nếu consumer không cần.
+Capture only the values needed to explain the event or fulfill the contract. Do not copy entire personal profiles, payment details, or internal data if consumers do not need them.
 
-### 6.2. Reference cần chỉ rõ phạm vi
+### 6.2. References Must Clarify Scope
 
-Một `customerId` có thể chỉ có ý nghĩa trong context bán hàng. Nếu event được gửi cho context khác, hợp đồng cần nói rõ nguồn hoặc loại ID. Có thể dùng `sourceCustomerId`, `buyerReference` hoặc một external reference có namespace để tránh nhầm với ID nội bộ của bên nhận.
+A `customerId` might only make sense within the sales context. If the event is sent to another context, the contract must specify the source or type of ID. You can use `sourceCustomerId`, `buyerReference`, or a namespaced external reference to avoid confusion with the recipient's internal IDs.
 
-## 7. Metadata: thời gian, tương quan và nguồn gốc
+## 7. Metadata: Timing, Correlation, and Origin
 
-Metadata cung cấp thông tin để xử lý, truy vết và vận hành event. Nó thường được đặt trong envelope bên ngoài payload nghiệp vụ.
+Metadata provides information for processing, tracing, and operating events. It is usually placed in an envelope outside the business payload.
 
-### 7.1. Phân biệt các mốc thời gian
+### 7.1. Distinguishing Timestamps
 
-Không nên dùng một trường `timestamp` cho mọi mục đích mà không định nghĩa. Có thể cần phân biệt:
+Do not use a single `timestamp` field for all purposes without definition. You may need to distinguish:
 
-- **`occurredAt`:** thời điểm sự việc nghiệp vụ thực sự xảy ra theo nguồn có thẩm quyền.
-- **`recordedAt`:** thời điểm producer ghi nhận hoặc lưu event.
-- **`publishedAt`:** thời điểm event được gửi ra broker hoặc kênh tích hợp.
-- **`receivedAt`:** thời điểm consumer nhận event.
-- **`processedAt`:** thời điểm consumer xử lý xong.
+- **`occurredAt`:** time when the business occurrence actually happened per the authoritative source.
+- **`recordedAt`:** time when the producer recorded or persisted the event.
+- **`publishedAt`:** time when the event was sent to the broker or integration channel.
+- **`receivedAt`:** time when the consumer received the event.
+- **`processedAt`:** time when the consumer finished processing.
 
-Các thời điểm này có thể khác nhau do xử lý bất đồng bộ, retry, nhập dữ liệu lịch sử hoặc chênh lệch đồng hồ giữa hệ thống. Nếu nghiệp vụ yêu cầu thời gian chính xác, cần xác định nguồn thời gian có thẩm quyền và quy tắc múi giờ.
+These times can differ due to asynchronous processing, retries, historical data imports, or clock skew across systems. If the business requires precise timing, identify the authoritative time source and time zone rules.
 
-Nên dùng định dạng thời gian có timezone hoặc UTC, chẳng hạn ISO 8601 với offset hoặc `Instant` trong Java. Không nên gửi một chuỗi ngày giờ không có thông tin múi giờ rồi để consumer tự đoán.
+Use a time format with time zone or UTC, such as ISO 8601 with offset or `Instant` in Java. Do not send a date-time string without time zone information and leave consumers to guess.
 
 ### 7.2. Correlation ID
 
-`correlationId` liên kết các message hoặc event thuộc cùng một luồng nghiệp vụ hoặc yêu cầu cấp cao. Ví dụ, một yêu cầu đặt hàng có thể dẫn đến event xác nhận đơn, giữ hàng, thanh toán và giao hàng. Correlation ID giúp truy vết cả chuỗi.
+`correlationId` links messages or events belonging to the same business flow or high-level request. For example, an order placement request may lead to order confirmation, stock reservation, payment, and shipping events. Correlation ID helps trace the entire chain.
 
-Correlation ID không nhất thiết là event ID hoặc aggregate ID. Một correlation có thể bao gồm nhiều aggregate và nhiều event.
+Correlation ID does not have to be an event ID or aggregate ID. One correlation can span multiple aggregates and multiple events.
 
 ### 7.3. Causation ID
 
-`causationId` chỉ ra command hoặc event trực tiếp gây ra event hiện tại, nếu hệ thống có thể xác định. Nó giúp lần theo quan hệ nguyên nhân trong chuỗi xử lý.
+`causationId` indicates the command or event that directly caused the current event, if the system can determine it. It helps trace causal relationships in a processing chain.
 
-Ví dụ, `StockReserved` có thể có `causationId` trỏ đến command `ReserveStock` hoặc message đã kích hoạt việc giữ hàng. Nếu event phát sinh từ một quy trình không có message cụ thể, cách ghi causation cần được định nghĩa phù hợp.
+For example, `StockReserved` can have a `causationId` pointing to the `ReserveStock` command or the message that triggered the reservation. If an event originates from a process without a specific message, how causation is recorded should be defined appropriately.
 
-### 7.4. Actor hoặc initiator
+### 7.4. Actor or Initiator
 
-Trong một số miền, cần biết ai đã khởi tạo hành động: khách hàng, nhân viên, hệ thống tự động hoặc một service account. Thông tin này có thể thuộc payload nếu là sự kiện nghiệp vụ quan trọng, hoặc metadata nếu chỉ phục vụ audit và truy vết.
+In some domains, it is necessary to know who initiated the action: a customer, an employee, an automated system, or a service account. This information can belong in the payload if it is a critical business fact, or in metadata if it is only for auditing and tracing.
 
-Không đưa thông tin xác thực bí mật như access token, mật khẩu hoặc session credential vào event. Nếu cần lưu chủ thể thực hiện, chỉ lưu định danh hoặc vai trò tối thiểu theo chính sách.
+Do not put secret authentication credentials such as access tokens, passwords, or session credentials into events. If the acting principal must be recorded, store only an identifier or minimal role according to policy.
 
-### 7.5. Schema version và event type
+### 7.5. Schema Version and Event Type
 
-`eventType` xác định loại sự kiện. `schemaVersion` hoặc một cơ chế versioning tương đương cho biết cấu trúc payload theo phiên bản nào. Tên event và schema version có vai trò khác nhau: một event type có thể tiến hóa schema qua nhiều phiên bản nếu semantics tương thích.
+`eventType` identifies the kind of event. `schemaVersion` or an equivalent versioning mechanism indicates which version the payload structure follows. Event name and schema version serve different roles: a single event type can evolve its schema across multiple versions if semantics remain compatible.
 
-Không nên dựa duy nhất vào tên class Java đã serialize làm hợp đồng lâu dài. Tên package hoặc class có thể đổi khi refactor dù ý nghĩa nghiệp vụ không đổi.
+Do not rely solely on serialized Java class names as a long-term contract. Package or class names can change during refactoring even when business meaning does not change.
 
-## 8. Ví dụ một event có payload và metadata
+## 8. Example of an Event With Payload and Metadata
 
-Một envelope JSON có thể được thiết kế như sau:
+A JSON envelope can be designed as follows:
 
 ```json
 {
@@ -286,37 +286,37 @@ Một envelope JSON có thể được thiết kế như sau:
 }
 ```
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, event envelope có thể do framework hoặc message platform quản lý; một số metadata có thể nằm trong message headers thay vì body. Các giá trị thời gian, ID và trường payload cần tuân theo hợp đồng thật.
+This is an illustrative example. In real systems, the event envelope may be managed by a framework or messaging platform; some metadata may reside in message headers rather than the body. Timestamps, IDs, and payload fields must adhere to the actual contract.
 
-Điểm cần chú ý:
+Key points to note:
 
-- `eventId` nhận diện event cụ thể.
-- `aggregate.id` chỉ ra nguồn aggregate.
-- `aggregate.version` và `sequence` hỗ trợ kiểm tra phiên bản/thứ tự theo semantics đã định nghĩa.
-- `occurredAt` khác `recordedAt`.
-- `correlationId` và `causationId` giúp truy vết luồng.
-- `confirmedTotal` là snapshot giá trị đã được xác nhận tại thời điểm event.
-- Payload không chứa toàn bộ thông tin của buyer hoặc aggregate `Order`.
+- `eventId` identifies the specific event.
+- `aggregate.id` indicates the originating aggregate.
+- `aggregate.version` and `sequence` support version/order checks according to defined semantics.
+- `occurredAt` differs from `recordedAt`.
+- `correlationId` and `causationId` enable flow tracing.
+- `confirmedTotal` is a snapshot of the confirmed value at the time of the event.
+- The payload does not contain full buyer details or the entire `Order` aggregate.
 
-## 9. Tính bất biến của event
+## 9. Event Immutability
 
-Một domain event mô tả một sự thật đã xảy ra. Sau khi được ghi nhận hoặc công bố, nội dung event không nên bị sửa để phản ánh trạng thái mới. Nếu dữ liệu cần được điều chỉnh, hệ thống nên ghi nhận một sự kiện mới thể hiện việc điều chỉnh.
+A domain event describes a fact that has happened. Once recorded or published, event contents should not be modified to reflect a new state. If data needs to be adjusted, the system should record a new event representing the adjustment.
 
-Ví dụ:
+For example:
 
-1. `OrderConfirmed` ghi nhận đơn đã được xác nhận với tổng tiền 1.250.000 VND.
-2. Sau đó phát hiện lỗi tính giá và nghiệp vụ chấp thuận điều chỉnh.
-3. Hệ thống ghi nhận `OrderPriceAdjusted` hoặc một sự kiện điều chỉnh phù hợp.
+1. `OrderConfirmed` records that the order was confirmed with a total of 1,250,000 VND.
+2. Later, a pricing calculation error is discovered and the business approves an adjustment.
+3. The system records `OrderPriceAdjusted` or an appropriate adjustment event.
 
-Không sửa payload của `OrderConfirmed` thành 1.200.000 VND như thể đơn ban đầu đã được xác nhận với giá đó. Làm như vậy sẽ làm sai lịch sử và khiến consumer đã xử lý event cũ không thể biết điều gì đã thay đổi.
+Do not edit the payload of `OrderConfirmed` to 1,200,000 VND as if the order had originally been confirmed at that price. Doing so falsifies history and prevents consumers that already processed the old event from knowing what changed.
 
-### 9.1. Event là fact, command là request
+### 9.1. Events Are Facts, Commands Are Requests
 
-Command có thể bị từ chối, sửa đổi hoặc hết hiệu lực trước khi thực hiện. Event là điều đã xảy ra. Vì vậy, event không nên bị thay đổi sau khi công bố để làm cho nó giống một command mới.
+Commands can be rejected, modified, or expire before execution. An event is something that has happened. Therefore, an event should not be altered after publication to make it look like a new command.
 
-### 9.2. Immutable object trong mã nguồn
+### 9.2. Immutable Objects in Source Code
 
-Trong Java, có thể dùng `record` hoặc class bất biến để biểu diễn event. Các trường nên được khởi tạo đầy đủ và không cung cấp setter. Với collection, cần tạo bản sao bất biến thay vì chỉ khai báo trường `final` chứa một list mutable.
+In Java, you can use `record` or immutable classes to represent events. Fields should be fully initialized and expose no setters. For collections, create an unmodifiable copy rather than merely declaring a `final` field holding a mutable list.
 
 ```java
 public record OrderConfirmed(
@@ -346,161 +346,161 @@ public record ConfirmedOrderLine(
 ) {}
 ```
 
-Đây là ví dụ minh họa. `List.copyOf` bảo vệ cấu trúc danh sách khỏi việc sửa từ bên ngoài, nhưng các phần tử bên trong cũng cần bất biến hoặc được sao chép phù hợp. Nếu `Money`, `ProductId` hoặc `ConfirmedOrderLine` là kiểu mutable, event vẫn có thể bị thay đổi gián tiếp.
+This is an illustrative example. `List.copyOf` protects the list structure from external modification, but the elements inside must also be immutable or properly copied. If `Money`, `ProductId`, or `ConfirmedOrderLine` were mutable types, the event could still be modified indirectly.
 
-### 9.3. Sửa sai bằng sự kiện bù hoặc sự kiện điều chỉnh
+### 9.3. Correcting Mistakes With Compensating or Adjustment Events
 
-Event bất biến không có nghĩa hệ thống không thể sửa sai. Nó có nghĩa không sửa lịch sử đã ghi. Nếu một fact trước đó sai hoặc cần điều chỉnh, hãy ghi nhận fact mới như `PaymentReversed`, `InvoiceCorrected` hoặc `OrderPriceAdjusted`, tùy ngôn ngữ nghiệp vụ.
+Event immutability does not mean the system cannot correct errors. It means not rewriting recorded history. If an earlier fact was wrong or needs adjustment, record a new fact such as `PaymentReversed`, `InvoiceCorrected`, or `OrderPriceAdjusted`, depending on the business language.
 
-Các consumer có thể xử lý sự kiện mới để cập nhật projection hoặc trạng thái hiện tại. Cách này giữ được chuỗi sự kiện giải thích vì sao trạng thái hiện tại có giá trị như vậy.
+Consumers can process the new event to update projections or current state. This preserves a sequence of events explaining why current state holds its value.
 
-## 10. Event bất biến và Event Sourcing không phải cùng một khái niệm
+## 10. Event Immutability and Event Sourcing Are Not the Same Concept
 
-Domain event thường được thiết kế bất biến dù hệ thống không sử dụng Event Sourcing.
+Domain events are typically designed to be immutable even when the system does not use Event Sourcing.
 
-- Trong mô hình thông thường, domain event có thể được phát ra sau khi aggregate thay đổi để thông báo cho phần khác của ứng dụng hoặc context.
-- Trong Event Sourcing, chuỗi event được lưu làm nguồn dữ liệu chính để tái dựng trạng thái aggregate.
+- In a conventional model, domain events may be emitted after an aggregate changes to notify other parts of the application or contexts.
+- In Event Sourcing, the event stream is stored as the primary data source to reconstruct aggregate state.
 
-Vì vậy, dùng domain event không có nghĩa hệ thống phải lưu mọi thay đổi thành event store hoặc xây dựng toàn bộ ứng dụng theo Event Sourcing. Event có thể chỉ tồn tại trong bộ nhớ, được lưu vào outbox hoặc được công bố qua broker tùy nhu cầu.
+Therefore, using domain events does not mean the system must store every change in an event store or build the entire application around Event Sourcing. Events may exist only in memory, be saved to an outbox, or be published through a broker depending on requirements.
 
-Nếu dùng Event Sourcing, yêu cầu về schema evolution, replay, thứ tự, khả năng tương thích ngược và bảo vệ dữ liệu trở nên quan trọng hơn vì event lịch sử có thể được đọc lại trong nhiều năm.
+If Event Sourcing is used, requirements for schema evolution, replay, ordering, backward compatibility, and data protection become even more critical because historical events may be read back years later.
 
-## 11. Domain event nội bộ và integration event
+## 11. Internal Domain Events and Integration Events
 
-Hai khái niệm này có liên quan nhưng không nên mặc định là một.
+These two concepts are related but should not be assumed to be identical.
 
-**Domain event** diễn đạt sự việc có ý nghĩa trong mô hình của một bounded context. Nó có thể dùng kiểu miền nội bộ và được xử lý trong cùng ứng dụng.
+A **domain event** expresses a meaningful occurrence within the model of one bounded context. It can use internal domain types and be handled within the same application.
 
-**Integration event** là hợp đồng được công bố qua ranh giới để context hoặc hệ thống khác tiêu thụ. Nó cần ổn định, có schema rõ và không làm lộ cấu trúc nội bộ không cần thiết.
+An **integration event** is a contract published across boundaries for other contexts or systems to consume. It needs to be stable, have a clear schema, and avoid exposing unnecessary internal structure.
 
-| Tiêu chí | Domain event | Integration event |
+| Criterion | Domain Event | Integration Event |
 | --- | --- | --- |
-| Phạm vi | Bên trong domain model/bounded context | Qua ranh giới context hoặc hệ thống |
-| Mục đích | Thể hiện fact nghiệp vụ cho mô hình nội bộ | Thông báo fact cần thiết cho bên tiêu thụ |
-| Ngôn ngữ | Ubiquitous Language nội bộ | Ngôn ngữ/hợp đồng công bố đã thống nhất |
-| Cấu trúc | Có thể dùng kiểu miền nội bộ | Nên có schema độc lập và được quản lý phiên bản |
-| Mức độ ổn định | Có thể thay đổi cùng mô hình nội bộ | Cần cân nhắc tương thích với consumer |
-| Chuyển đổi | Không nhất thiết cần | Có thể cần mapping hoặc ACL tại ranh giới |
+| Scope | Inside a domain model / bounded context | Across context or system boundaries |
+| Purpose | Expresses business facts for the internal model | Notifies consumers of necessary facts |
+| Language | Internal Ubiquitous Language | Agreed published language / contract |
+| Structure | Can use internal domain types | Should have an independent, versioned schema |
+| Stability | Can evolve alongside the internal model | Must consider consumer compatibility |
+| Translation | Not necessarily required | May require mapping or an ACL at the boundary |
 
-Ví dụ, context bán hàng có domain event `OrderConfirmed`. Khi công bố cho kho, nó có thể tạo integration event `SalesOrderConfirmationPublished` với các trường cần thiết theo hợp đồng kho. Hai event có liên quan nhưng không nhất thiết có cùng tên hoặc payload.
+For example, the sales context has a domain event `OrderConfirmed`. When publishing to the warehouse, it may produce an integration event `SalesOrderConfirmationPublished` with the fields required by the warehouse contract. The two events are related but do not need the same name or payload.
 
-### 11.1. Không công bố trực tiếp mọi domain event
+### 11.1. Do Not Directly Publish Every Domain Event
 
-Một số event nội bộ chứa chi tiết phục vụ xử lý trong context, không có ý nghĩa hoặc không nên được tiết lộ cho bên ngoài. Nhóm nên chọn những fact cần chia sẻ và thiết kế integration contract riêng.
+Some internal events contain details meant for processing within the context that are meaningless or should not be exposed externally. The team should select which facts need to be shared and design separate integration contracts.
 
-### 11.2. Không để consumer phụ thuộc class nội bộ
+### 11.2. Do Not Let Consumers Depend on Internal Classes
 
-Consumer bên ngoài không nên phải import class Java hoặc package domain của producer. Hợp đồng cần được biểu diễn bằng schema hoặc message format độc lập, có quy tắc versioning và ví dụ rõ ràng.
+External consumers should not have to import Java classes or domain packages from the producer. Contracts should be expressed using an independent schema or message format, with clear versioning rules and examples.
 
-## 12. Chọn payload: tối thiểu nhưng đủ nghĩa
+## 12. Choosing Payloads: Minimal Yet Meaningful
 
-Một payload tốt không phải payload có ít trường nhất, cũng không phải payload đầy đủ nhất. Nó là payload chứa đủ thông tin để bên nhận hiểu và thực hiện trách nhiệm của mình mà không phụ thuộc quá mức vào trạng thái nội bộ của producer.
+A good payload is neither the one with the fewest fields nor the one with the most fields. It is a payload containing enough information for recipients to understand and fulfill their responsibilities without overly depending on the producer's internal state.
 
-Hãy xem xét từng trường theo các câu hỏi:
+Evaluate each field with these questions:
 
-1. Trường này giúp xác định hoặc diễn giải sự kiện nào?
-2. Consumer nào cần nó và để làm gì?
-3. Giá trị cần phản ánh tại thời điểm event hay có thể truy vấn hiện tại?
-4. Trường có thể thay đổi sau khi event xảy ra không?
-5. Có thể tính lại từ các trường khác một cách chắc chắn không?
-6. Trường có chứa dữ liệu cá nhân, bí mật hoặc thông tin nhạy cảm không?
-7. Nếu bỏ trường này, consumer có phải gọi ngược producer không?
-8. Khi schema thay đổi, trường này có thể được thêm, bỏ hoặc đổi ý nghĩa như thế nào?
+1. Which event does this field help identify or interpret?
+2. Which consumers need it and for what purpose?
+3. Does the value need to reflect the time of the event or can current state be queried?
+4. Can the field change after the event occurs?
+5. Can it be deterministically derived from other fields?
+6. Does the field contain personal data, secrets, or sensitive information?
+7. If this field is omitted, will consumers have to call back to the producer?
+8. When the schema changes, how can this field be added, removed, or have its meaning altered?
 
-### 12.1. Không đưa toàn bộ entity graph vào payload
+### 12.1. Do Not Put the Entire Entity Graph Into the Payload
 
-Một event không nên mang mọi quan hệ của aggregate chỉ vì serializer có thể duyệt object graph. Việc này có thể:
+An event should not carry all relationships of an aggregate simply because a serializer can traverse the object graph. Doing so can:
 
-- Tạo payload rất lớn.
-- Làm lộ thông tin không liên quan.
-- Tạo vòng tham chiếu hoặc serialization lỗi.
-- Gắn hợp đồng bên ngoài với cấu trúc nội bộ.
-- Khiến thay đổi nhỏ trong entity phá consumer.
-- Tạo nhiều dữ liệu trùng lặp khó đồng bộ.
+- Create huge payloads.
+- Expose unrelated information.
+- Cause circular references or serialization errors.
+- Couple external contracts to internal structures.
+- Cause small entity changes to break consumers.
+- Create duplicated data that is hard to keep synchronized.
 
-Hãy tạo một DTO/event payload riêng với các trường được chọn có chủ đích.
+Create a dedicated DTO/event payload with intentionally selected fields.
 
-### 12.2. Tránh các trường không có định nghĩa
+### 12.2. Avoid Undefined Fields
 
-Các trường như `status`, `type`, `value`, `data`, `timestamp` hoặc `description` quá chung nếu không có schema giải thích. Nên đặt tên cụ thể như `paymentStatus`, `currency`, `occurredAt` hoặc `cancellationReason`.
+Fields like `status`, `type`, `value`, `data`, `timestamp`, or `description` are too generic without an explanatory schema. Use specific names such as `paymentStatus`, `currency`, `occurredAt`, or `cancellationReason`.
 
-Nếu một trường có đơn vị, tiền tệ hoặc phạm vi, hãy thể hiện rõ. `amount: 100` không đủ nếu consumer không biết đó là 100 VND, 100 USD, đồng hay đơn vị nhỏ nhất của tiền tệ.
+If a field has units, currency, or scope, make it explicit. `amount: 100` is insufficient if consumers do not know whether it means 100 VND, 100 USD, whole currency units, or minor units.
 
-### 12.3. Không dùng số thực cho tiền
+### 12.3. Do Not Use Floating-Point Numbers for Money
 
-Payload tiền nên biểu diễn số thập phân chính xác hoặc minor units kèm tiền tệ và quy tắc scale rõ. Tránh dùng floating-point như `double` cho giá trị tiền nếu có thể gây sai số. Ví dụ `"amount": "1250000.00", "currency": "VND"` hoặc một số nguyên minor unit theo hợp đồng đã định nghĩa.
+Money payloads should represent exact decimals or minor units along with currency and clear scaling rules. Avoid floating-point types like `double` for monetary values where rounding errors can occur. For example, `"amount": "1250000.00", "currency": "VND"` or an integer minor unit per an agreed contract.
 
-## 13. Bảo vệ dữ liệu nhạy cảm trong event
+## 13. Protecting Sensitive Data in Events
 
-Event có thể được lưu lâu, sao chép sang broker, log, data lake và nhiều consumer. Vì vậy, dữ liệu được đưa vào event có thể lan rộng hơn dữ liệu trong aggregate gốc.
+Events may be retained long-term and replicated across brokers, logs, data lakes, and multiple consumers. Consequently, data placed into an event can spread much further than data in the original aggregate.
 
-Trước khi thêm trường, hãy xác định nó có thực sự cần cho consumer hay không. Không đưa mật khẩu, access token, session secret, thông tin thẻ đầy đủ hoặc bí mật xác thực vào payload.
+Before adding a field, determine whether consumers genuinely need it. Do not put passwords, access tokens, session secrets, full card details, or authentication secrets into payloads.
 
-Với dữ liệu cá nhân như email, số điện thoại, địa chỉ hoặc tên, cần xem xét:
+For personal data such as email, phone number, address, or name, consider:
 
-- Consumer nào thật sự cần trường đó?
-- Có thể dùng ID tham chiếu thay thế không?
-- Có thể dùng snapshot tối thiểu thay vì toàn bộ hồ sơ không?
-- Dữ liệu được lưu và giữ trong bao lâu?
-- Ai có quyền đọc event và log?
-- Khi có yêu cầu xóa hoặc ẩn danh, bản sao ở broker, event store, backup và consumer được xử lý thế nào?
+- Which consumer actually needs that field?
+- Can a reference ID be used instead?
+- Can a minimal snapshot be used instead of the full profile?
+- How long is the data stored and retained?
+- Who has permission to read events and logs?
+- When a deletion or anonymization request arrives, how are copies in brokers, event stores, backups, and consumers handled?
 
-Nếu event chứa dữ liệu cá nhân cần được giữ bất biến để kiểm toán, nhóm cần thiết kế chính sách phù hợp ngay từ đầu. Có thể cân nhắc mã hóa trường nhạy cảm, lưu dữ liệu ở kho riêng với tham chiếu, giới hạn retention hoặc cơ chế xóa khóa/ẩn danh theo yêu cầu đã được xác nhận. Không có một kỹ thuật duy nhất giải quyết mọi nghĩa vụ lưu trữ và bảo vệ dữ liệu.
+If events contain personal data that must remain immutable for auditing, the team must design an appropriate policy from the start. Consider encrypting sensitive fields, storing data in a separate store with references, limiting retention, or implementing key-shredding/anonymization upon verified requests. No single technique solves all storage and data protection obligations.
 
-## 14. Versioning và tiến hóa schema event
+## 14. Versioning and Event Schema Evolution
 
-Consumer có thể triển khai độc lập và không cập nhật cùng lúc với producer. Vì vậy, thay đổi payload cần được quản lý như thay đổi hợp đồng.
+Consumers may be deployed independently and not updated simultaneously with producers. Therefore, payload changes must be managed as contract changes.
 
-### 14.1. Thay đổi thường có tính tương thích
+### 14.1. Typically Compatible Changes
 
-Trong nhiều schema, thêm một trường optional với default rõ ràng có thể tương thích với consumer cũ, nhưng điều này phụ thuộc định dạng và quy tắc validation. Producer cũng cần biết consumer mới xử lý event cũ thiếu trường ra sao.
+In many schemas, adding an optional field with a clear default can be compatible with old consumers, though this depends on the format and validation rules. Producers also need to know how new consumers handle old events missing that field.
 
-Các thay đổi rủi ro cao gồm:
+High-risk changes include:
 
-- Đổi tên hoặc xóa trường đang được consumer sử dụng.
-- Đổi kiểu dữ liệu hoặc đơn vị đo.
-- Thay đổi ý nghĩa của một trường mà vẫn giữ nguyên tên.
-- Đổi enum value hoặc loại bỏ trạng thái cũ.
-- Chuyển trường từ optional thành required mà event lịch sử không có.
-- Đổi semantics của event nhưng giữ nguyên `eventType`.
+- Renaming or removing a field used by consumers.
+- Changing a data type or unit of measurement.
+- Changing a field's meaning while keeping the same name.
+- Changing enum values or removing old statuses.
+- Turning a field from optional to required when historical events lack it.
+- Changing event semantics while keeping the same `eventType`.
 
-### 14.2. Thêm schema version
+### 14.2. Adding a Schema Version
 
-Có thể thêm `schemaVersion` hoặc version trong tên schema. Version nên mô tả cấu trúc và quy tắc diễn giải của payload. Không nên tăng version cho mọi thay đổi nội bộ không ảnh hưởng hợp đồng; cũng không nên giữ version cũ khi ý nghĩa đã thay đổi không tương thích.
+You can add `schemaVersion` or include a version in the schema name. The version should describe the payload structure and interpretation rules. Do not bump the version for internal changes that do not affect the contract; conversely, do not keep the old version when meaning changes incompatibly.
 
-### 14.3. Consumer cần chịu được event cũ
+### 14.3. Consumers Must Tolerate Old Events
 
-Nếu consumer phải đọc event lịch sử, cần có chiến lược cho schema cũ: giữ nhiều reader, chuyển đổi qua upcaster, migrate dữ liệu hoặc duy trì hợp đồng tương thích. Không nên giả định tất cả message trong broker hoặc event store đều được tạo bằng schema mới nhất.
+If consumers must read historical events, a strategy for older schemas is required: maintaining multiple readers, transforming via upcasters, migrating data, or preserving compatible contracts. Do not assume every message in a broker or event store was produced using the latest schema.
 
-### 14.4. Event type ổn định với ngôn ngữ nghiệp vụ
+### 14.4. Event Types Stable With Business Language
 
-Tên class Java có thể đổi package hoặc refactor. Event type công bố nên là định danh hợp đồng ổn định, ví dụ `sales.order-confirmed.v1`, thay vì phụ thuộc vào tên class đầy đủ. Cách đặt tên cụ thể tùy nền tảng, nhưng phải có quy tắc nhất quán.
+Java class names can change packages or be refactored. The published event type should be a stable contract identifier, such as `sales.order-confirmed.v1`, instead of relying on a fully qualified class name. Specific naming conventions depend on the platform, but must follow a consistent rule.
 
-## 15. Thứ tự, trùng lặp và xử lý event
+## 15. Ordering, Duplicates, and Event Processing
 
-Event có thể được gửi nhiều lần, đến trễ hoặc sai thứ tự, đặc biệt trong hệ thống phân tán. Payload và metadata cần hỗ trợ consumer nhận biết tình huống đó.
+Events can be delivered multiple times, arrive late, or arrive out of order, especially in distributed systems. Payloads and metadata must help consumers detect those situations.
 
-### 15.1. Event delivery thường không bảo đảm exactly-once ở mọi tầng
+### 15.1. Event Delivery Does Not Usually Guarantee Exactly-Once at Every Layer
 
-Nhiều broker và hệ thống tích hợp cung cấp delivery semantics như at-most-once hoặc at-least-once; một số nền tảng có cơ chế gần exactly-once trong phạm vi nhất định. Nhưng hiệu quả cuối cùng còn phụ thuộc database, consumer và tác dụng phụ bên ngoài.
+Many brokers and integration systems provide delivery semantics such as at-most-once or at-least-once; some platforms offer near exactly-once mechanisms within certain scopes. However, end-to-end behavior also depends on databases, consumers, and external side effects.
 
-Thiết kế an toàn thường giả định consumer có thể nhận cùng event nhiều lần và cần idempotent handling. Consumer có thể lưu `eventId` đã xử lý trong inbox hoặc bảng deduplication cùng transaction cập nhật projection.
+Safe designs usually assume consumers can receive the same event multiple times and require idempotent handling. Consumers can store processed `eventId` values in an inbox or deduplication table within the same transaction that updates projections.
 
-### 15.2. Kiểm tra sequence hoặc version
+### 15.2. Checking Sequence or Version
 
-Nếu consumer cần áp dụng event theo thứ tự của một aggregate, có thể kiểm tra `aggregateId` cùng sequence. Event có sequence thấp hơn trạng thái đã xử lý có thể là bản trùng hoặc đến muộn; event có sequence nhảy có thể cho thấy bị thiếu event.
+If a consumer needs to apply an aggregate's events in order, it can check `aggregateId` along with sequence. An event with a sequence lower than the already-processed state may be a duplicate or late arrival; an event whose sequence jumps ahead may indicate a missing event.
 
-Không nên sắp xếp mọi event toàn hệ thống bằng timestamp rồi giả định đó là thứ tự nhân quả. Đồng hồ giữa máy chủ có thể lệch và nhiều aggregate hoạt động song song. Thứ tự thường chỉ được bảo đảm trong phạm vi stream hoặc partition mà hệ thống định nghĩa.
+Do not sort all events system-wide by timestamp and assume that represents causal order. Clocks across servers can skew and multiple aggregates operate concurrently. Ordering is typically guaranteed only within a defined stream or partition.
 
-### 15.3. Event ID và idempotency
+### 15.3. Event ID and Idempotency
 
-Consumer có thể dùng `eventId` làm khóa chống xử lý trùng. Nhưng nếu một sự kiện nghiệp vụ mới được phát lại với ID mới, deduplication theo event ID không nhận ra đó là cùng một yêu cầu nghiệp vụ. Vì vậy, cần phân biệt event identity với command idempotency key hoặc business key.
+Consumers can use `eventId` as a deduplication key. However, if a new business event is re-emitted with a new ID, deduplication by event ID will not recognize it as the same business request. Therefore, distinguish event identity from a command idempotency key or business key.
 
-## 16. Tạo và công bố event trong ứng dụng
+## 16. Creating and Publishing Events in an Application
 
-Trong một mô hình DDD thông thường, aggregate có thể ghi nhận domain event khi hành vi nghiệp vụ thành công. Application layer thu thập event và công bố sau khi transaction lưu aggregate được commit theo cơ chế đã chọn.
+In a typical DDD model, an aggregate can record domain events when business behavior succeeds. The application layer collects events and publishes them after the transaction persisting the aggregate commits according to the chosen mechanism.
 
-Một luồng khái quát:
+An overview flow:
 
 ```text
 Command
@@ -528,9 +528,9 @@ Commit transaction
 Publish event / write Outbox
 ```
 
-Không nên công bố event ra broker trước khi thay đổi nghiệp vụ được xác nhận nếu điều đó có thể khiến consumer nhận một sự kiện mà transaction sau đó rollback. Với hệ thống cần độ tin cậy cao, Transactional Outbox thường được dùng để ghi thay đổi aggregate và bản ghi event trong cùng transaction database; publisher riêng gửi event sau đó.
+Do not publish events to a broker before business changes are confirmed if that could cause consumers to receive an event whose transaction subsequently rolls back. For systems needing high reliability, Transactional Outbox is commonly used to write aggregate changes and event records in the same database transaction; a separate publisher sends events afterward.
 
-### 16.1. Ví dụ aggregate ghi nhận event
+### 16.1. Example of Aggregate Recording Events
 
 ```java
 public final class Order {
@@ -562,11 +562,11 @@ public final class Order {
 }
 ```
 
-Đây là phác thảo. Trong triển khai thực tế, `occurredAt` có thể được cung cấp qua clock abstraction để kiểm thử; event cần snapshot đúng dữ liệu đã xác nhận; event collection chỉ được xóa sau khi application layer đã xử lý theo cơ chế tin cậy; và việc publish cần được phối hợp với transaction/outbox.
+This is a sketch. In real implementations, `occurredAt` can be supplied via a clock abstraction for testing; the event must snapshot the exact confirmed data; the event collection should only be cleared after the application layer has handled it reliably; and publishing must be coordinated with the transaction/outbox.
 
-## 17. Ví dụ Java: tách event payload khỏi metadata envelope
+## 17. Java Example: Separating Event Payload From Metadata Envelope
 
-Một cách tổ chức là để domain event chứa dữ liệu nghiệp vụ và dùng envelope khi lưu hoặc truyền event:
+One way to organize this is to let domain events contain business data and use an envelope when storing or transmitting events:
 
 ```java
 public interface DomainEvent {}
@@ -592,97 +592,97 @@ public record EventEnvelope<T>(
 ) {}
 ```
 
-Ở đây `OrderConfirmed` diễn đạt fact nghiệp vụ. `EventEnvelope` bổ sung thông tin để định danh, truy vết và vận chuyển. Khi event được chuyển thành integration event, adapter có thể ánh xạ sang một contract DTO khác thay vì gửi trực tiếp class domain.
+Here `OrderConfirmed` expresses the business fact. `EventEnvelope` adds information for identity, tracing, and transport. When the event is translated into an integration event, an adapter can map it to another contract DTO instead of sending domain classes directly.
 
-Không nhất thiết phải tạo đúng hai lớp này trong mọi dự án. Một số framework quản lý metadata bằng message header; một số event store có stream position riêng. Hãy giữ rõ sự khác nhau về ý nghĩa dù cách lưu trữ có thể khác.
+It is not necessary to create these exact two classes in every project. Some frameworks manage metadata using message headers; some event stores have a separate stream position. Keep the semantic distinctions clear even when storage mechanisms differ.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Dùng aggregate ID làm event ID | Không phân biệt được nhiều event của cùng aggregate | Tạo event ID riêng cho từng sự kiện logic |
-| Chỉ có ID mà không có payload cần thiết | Consumer phải truy vấn ngược và có thể đọc trạng thái hiện tại sai thời điểm | Thêm snapshot cho những giá trị lịch sử cần thiết |
-| Serialize toàn bộ aggregate | Lộ dữ liệu, payload lớn và hợp đồng phụ thuộc cấu trúc nội bộ | Thiết kế payload riêng theo ý nghĩa event |
-| Dùng tên `Updated` hoặc `Changed` cho mọi sự kiện | Consumer không hiểu thay đổi nào đã xảy ra | Đặt tên event cụ thể theo fact nghiệp vụ |
-| Sửa event cũ khi dữ liệu thay đổi | Lịch sử mất tính đáng tin cậy | Ghi event điều chỉnh hoặc bù mới |
-| Dùng `timestamp` không định nghĩa | Consumer nhầm thời điểm xảy ra với thời điểm gửi/nhận | Phân biệt `occurredAt`, `recordedAt`, `publishedAt` |
-| Dùng aggregate version như event sequence trong mọi trường hợp | Không phân biệt được nhiều event trong cùng một commit | Định nghĩa sequence/stream position nếu cần |
-| Công bố domain event nội bộ trực tiếp cho mọi consumer | Hợp đồng bên ngoài phụ thuộc mô hình nội bộ | Tạo integration event và schema phù hợp |
-| Đưa dữ liệu nhạy cảm vào event không cần thiết | Dữ liệu lan sang broker, log và nhiều bản sao | Tối thiểu hóa payload và xác định retention/access |
-| Không quản lý schema evolution | Consumer cũ bị lỗi khi producer thay đổi payload | Versioning, contract test và chiến lược tương thích |
-| Giả định event chỉ được giao đúng một lần | Tác dụng phụ bị lặp khi retry | Dùng event ID, inbox/deduplication và xử lý idempotent |
-| Công bố event trước khi transaction commit | Consumer thấy fact của thay đổi đã rollback | Dùng after-commit hoặc transactional outbox |
+| Using aggregate ID as event ID | Cannot distinguish multiple events from the same aggregate | Generate a separate event ID for each logical event |
+| Having only an ID without necessary payload | Consumers must query back and may read current state at the wrong point in time | Add snapshots for necessary historical values |
+| Serializing the entire aggregate | Data exposure, large payloads, and contracts coupled to internal structure | Design a dedicated payload matching event meaning |
+| Using `Updated` or `Changed` names for all events | Consumers do not understand which change occurred | Name events specifically after business facts |
+| Modifying old events when data changes | History loses trustworthiness | Record new adjustment or compensating events |
+| Using an undefined `timestamp` | Consumers confuse occurrence time with send/receive time | Distinguish `occurredAt`, `recordedAt`, `publishedAt` |
+| Using aggregate version as event sequence in all cases | Cannot distinguish multiple events within the same commit | Define sequence/stream position if needed |
+| Publishing internal domain events directly to all consumers | External contracts depend on internal model | Create appropriate integration events and schemas |
+| Putting unnecessary sensitive data into events | Data spreads to brokers, logs, and many copies | Minimize payloads and define retention/access |
+| Not managing schema evolution | Old consumers fail when producer changes payload | Versioning, contract tests, and compatibility strategies |
+| Assuming events are delivered strictly once | Side effects are duplicated on retries | Use event ID, inbox/deduplication, and idempotent processing |
+| Publishing events before transaction commit | Consumers see facts for rolled-back changes | Use after-commit or transactional outbox |
 
-## 19. Quy trình thiết kế payload event
+## 19. Process for Designing Event Payloads
 
-Khi tạo một domain event mới, nhóm có thể đi theo các bước sau.
+When creating a new domain event, a team can follow these steps.
 
-### Bước 1: Xác định fact nghiệp vụ
+### Step 1: Identify the Business Fact
 
-Viết một câu mô tả điều đã xảy ra. Xác nhận với chuyên gia rằng sự việc có ý nghĩa và thời điểm phát sinh rõ ràng.
+Write one sentence describing what happened. Confirm with domain experts that the occurrence is meaningful and has a clear trigger point.
 
-### Bước 2: Xác định aggregate nguồn
+### Step 2: Identify the Source Aggregate
 
-Làm rõ aggregate hoặc đối tượng miền nào sở hữu hành vi tạo event. Xác định loại và ID của nó. Nếu event phát sinh từ một quy trình không thuộc riêng một aggregate, ghi rõ source context và chủ thể phù hợp.
+Clarify which aggregate or domain object owns the behavior that creates the event. Identify its type and ID. If the event originates from a process not belonging to a single aggregate, specify the source context and appropriate subject.
 
-### Bước 3: Xác định người tiêu thụ và mục đích
+### Step 3: Identify Consumers and Purpose
 
-Liệt kê phần nào trong ứng dụng hoặc context khác cần event. Với mỗi consumer, xác định nó cần biết gì để thực hiện trách nhiệm.
+List which parts of the application or other contexts need the event. For each consumer, determine what it needs to know to fulfill its responsibility.
 
-### Bước 4: Chọn dữ liệu payload
+### Step 4: Select Payload Data
 
-Chọn các trường đủ để diễn giải fact và hỗ trợ consumer. Quyết định trường nào cần snapshot, trường nào chỉ cần reference và trường nào không nên công bố.
+Choose fields sufficient to interpret the fact and support consumers. Decide which fields need snapshots, which need only references, and which should not be published.
 
-### Bước 5: Bổ sung định danh và metadata
+### Step 5: Add Identity and Metadata
 
-Xác định event ID, aggregate ID/type, thời điểm nghiệp vụ, version hoặc sequence nếu cần, source, correlation và causation. Phân biệt metadata nghiệp vụ với metadata vận chuyển.
+Determine event ID, aggregate ID/type, business time, version or sequence if needed, source, correlation, and causation. Distinguish business metadata from transport metadata.
 
-### Bước 6: Bảo đảm tính bất biến
+### Step 6: Ensure Immutability
 
-Dùng kiểu dữ liệu bất biến, không cung cấp setter và bảo vệ collection lồng nhau. Khi có điều chỉnh, tạo event mới thay vì sửa fact đã ghi nhận.
+Use immutable data types, provide no setters, and protect nested collections. When adjustments occur, create a new event instead of editing recorded facts.
 
-### Bước 7: Xác định ranh giới domain/integration event
+### Step 7: Define Domain/Integration Event Boundaries
 
-Nếu event đi qua bounded context, định nghĩa hợp đồng công bố riêng khi cần. Không để consumer bên ngoài phụ thuộc class hoặc object graph nội bộ.
+If the event crosses bounded contexts, define a separate published contract when needed. Do not let external consumers depend on internal classes or object graphs.
 
-### Bước 8: Xem xét bảo mật và retention
+### Step 8: Review Security and Retention
 
-Kiểm tra dữ liệu cá nhân, bí mật, quyền truy cập, nơi lưu và thời hạn giữ. Chỉ thêm dữ liệu cần thiết cho mục đích đã xác định.
+Check personal data, secrets, access permissions, storage locations, and retention periods. Add only data needed for the identified purpose.
 
-### Bước 9: Quản lý schema và delivery
+### Step 9: Manage Schema and Delivery
 
-Định nghĩa version, khả năng tương thích, thứ tự cần thiết, idempotency và cơ chế publish đáng tin cậy. Kiểm thử consumer với event cũ, event trùng và event đến muộn nếu các trường hợp đó có thể xảy ra.
+Define versioning, compatibility, required ordering, idempotency, and reliable publishing mechanisms. Test consumers with old events, duplicate events, and late events if those scenarios can happen.
 
-## 20. Nguyên tắc thực hành
+## 20. Practical Principles
 
-Khi thiết kế nội dung domain event, nhóm nên nhớ:
+When designing domain event contents, teams should remember:
 
-- **Mô tả fact cụ thể.** Tên event thể hiện điều đã xảy ra, không phải yêu cầu thực hiện.
-- **Định danh riêng từng event.** Event ID khác aggregate ID, command ID và correlation ID.
-- **Ghi rõ nguồn và phạm vi.** Aggregate type/ID và source context giúp diễn giải event đúng mô hình.
-- **Chọn payload có chủ đích.** Đủ thông tin để hiểu fact, không serialize toàn bộ aggregate.
-- **Quyết định snapshot hay reference.** Dùng snapshot khi cần giữ nghĩa tại thời điểm xảy ra; dùng reference khi truy vấn hiện tại là phù hợp.
-- **Phân biệt các mốc thời gian.** `occurredAt` không đồng nghĩa `recordedAt`, `publishedAt` hoặc `receivedAt`.
-- **Định nghĩa version và thứ tự.** Aggregate version và event sequence có thể có semantics khác nhau.
-- **Giữ event bất biến.** Sửa sai bằng event điều chỉnh hoặc bù, không viết lại lịch sử.
-- **Tách domain event và integration event khi cần.** Hợp đồng bên ngoài cần ổn định và độc lập với cấu trúc nội bộ.
-- **Bảo vệ dữ liệu nhạy cảm.** Event có thể được sao chép và lưu lâu ở nhiều hệ thống.
-- **Thiết kế consumer idempotent.** Event có thể được gửi lại hoặc đến trễ.
-- **Công bố sau khi thay đổi được xác nhận.** Dùng after-commit hoặc outbox để tránh phát fact của transaction đã rollback.
+- **Describe a specific fact.** Event names express what happened, not a request to act.
+- **Identify each event individually.** Event ID differs from aggregate ID, command ID, and correlation ID.
+- **Specify origin and scope.** Aggregate type/ID and source context help interpret the event within the right model.
+- **Choose payloads intentionally.** Enough information to understand the fact without serializing the entire aggregate.
+- **Decide between snapshot and reference.** Use snapshots when preserving meaning at occurrence time; use references when querying current state is appropriate.
+- **Distinguish timestamps.** `occurredAt` is not synonymous with `recordedAt`, `publishedAt`, or `receivedAt`.
+- **Define versions and ordering.** Aggregate version and event sequence can have different semantics.
+- **Keep events immutable.** Fix errors with adjustment or compensating events, not by rewriting history.
+- **Separate domain events and integration events when needed.** External contracts must be stable and independent of internal structure.
+- **Protect sensitive data.** Events can be replicated and retained long-term across many systems.
+- **Design idempotent consumers.** Events may be resent or arrive late.
+- **Publish after changes are confirmed.** Use after-commit or outbox to avoid emitting facts from rolled-back transactions.
 
-Payload event là một phần của mô hình và hợp đồng giao tiếp. Khi định danh, dữ liệu nghiệp vụ, thời gian, metadata và schema được thiết kế rõ, event có thể được diễn giải chính xác, truy vết qua nhiều thành phần và xử lý an toàn ngay cả khi hệ thống hoạt động bất đồng bộ. Tính bất biến giúp lịch sử giữ nguyên ý nghĩa, còn snapshot/reference và versioning giúp cân bằng giữa tính tự mô tả, khả năng tiến hóa và quyền sở hữu dữ liệu.
+An event payload is part of the model and communication contract. When identity, business data, timing, metadata, and schema are clearly designed, events can be interpreted accurately, traced across components, and handled safely even when systems operate asynchronously. Immutability preserves the meaning of history, while snapshots/references and versioning help balance self-descriptiveness, evolvability, and data ownership.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Một domain event cần trả lời những câu hỏi nào để người nhận hiểu đúng sự việc đã xảy ra?
-2. Vì sao `OrderConfirmed` thường có ý nghĩa rõ hơn `OrderUpdated`?
-3. Phân biệt `eventId`, `aggregateId`, `commandId` và `correlationId`.
-4. Vì sao aggregate version chưa chắc đủ để xác định thứ tự của nhiều event được phát trong cùng một commit?
-5. Payload cần chứa những dữ liệu nào để consumer không phải truy vấn trạng thái hiện tại sai thời điểm?
-6. Khi nào nên dùng snapshot, khi nào reference là đủ?
-7. Vì sao không nên serialize toàn bộ aggregate vào event?
-8. Phân biệt `occurredAt`, `recordedAt`, `publishedAt` và `receivedAt`.
-9. Tính bất biến của event có nghĩa gì? Làm thế nào để ghi nhận một điều chỉnh mà không sửa event cũ?
-10. Domain event khác integration event ở phạm vi và yêu cầu ổn định như thế nào?
-11. Vì sao event ID và idempotent consumer quan trọng khi message có thể được giao nhiều lần?
-12. Hãy thiết kế payload cho `PaymentCaptured`, nêu event ID, aggregate/source identity, thời điểm, correlation, dữ liệu snapshot và những thông tin không nên đưa vào payload.
+1. What questions should a domain event answer so recipients accurately understand what happened?
+2. Why is `OrderConfirmed` usually clearer in meaning than `OrderUpdated`?
+3. Distinguish `eventId`, `aggregateId`, `commandId`, and `correlationId`.
+4. Why might aggregate version not be enough to determine the order of multiple events emitted in the same commit?
+5. What data should a payload contain so consumers do not have to query current state at the wrong point in time?
+6. When should snapshots be used, and when are references sufficient?
+7. Why should you not serialize an entire aggregate into an event?
+8. Distinguish `occurredAt`, `recordedAt`, `publishedAt`, and `receivedAt`.
+9. What does event immutability mean? How do you record an adjustment without modifying an old event?
+10. How does a domain event differ from an integration event in scope and stability requirements?
+11. Why are event IDs and idempotent consumers important when messages can be delivered multiple times?
+12. Design a payload for `PaymentCaptured`, specifying event ID, aggregate/source identity, timing, correlation, snapshot data, and information that should not be included in the payload.

@@ -1,98 +1,98 @@
-# Giao diện POSIX, khác biệt giữa các hệ điều hành và tính khả chuyển
+# POSIX Interfaces, Operating System Differences, and Portability
 
-Một chương trình thường phải tương tác với hệ điều hành để mở tệp, đọc dữ liệu, tạo tiến trình, đồng bộ luồng, nhận tín hiệu hoặc giao tiếp qua mạng. Nếu mỗi chương trình phụ thuộc trực tiếp vào cách riêng của từng hệ điều hành, cùng một chức năng sẽ phải được viết và bảo trì nhiều lần. POSIX cung cấp một tập giao diện và quy tắc hành vi chung để phần mềm có thể dùng các dịch vụ hệ thống theo cách nhất quán hơn.
+A program often has to interact with the operating system to open files, read data, create processes, synchronize threads, handle signals, or communicate over the network. If every program depended directly on the proprietary interfaces of each OS, the same functionality would have to be rewritten and maintained multiple times. POSIX provides a common set of interfaces and behavioral rules so software can use system services more consistently.
 
-Hiểu POSIX giúp người phát triển phân biệt phần nào của chương trình có thể dùng chung, phần nào phụ thuộc nền tảng và cách tổ chức mã để chuyển chương trình giữa Linux, macOS, các hệ BSD và những môi trường tương thích trên Windows. Đây là kiến thức quan trọng khi học hệ điều hành, tiến trình, luồng, hệ thống tệp, mạng và độ tin cậy của phần mềm.
+Understanding POSIX helps developers distinguish which parts of a program can be shared, which parts depend on the platform, and how to structure code for portability across Linux, macOS, BSD systems, and compatibility environments on Windows. This is essential knowledge when studying operating systems, processes, threads, filesystems, networking, and software reliability.
 
-## 1. Vì sao cần giao diện hệ điều hành?
+## 1. Why Are Operating System Interfaces Needed?
 
-Hệ điều hành quản lý tài nguyên và cung cấp dịch vụ cho chương trình. Một ứng dụng không nên tự điều khiển trực tiếp ổ đĩa, bộ nhớ vật lý hay bộ xử lý. Thay vào đó, ứng dụng yêu cầu hệ điều hành thực hiện các thao tác như:
+An operating system manages resources and exposes services to programs. An application should not directly drive disks, physical memory, or processors on its own. Instead, applications ask the OS to perform operations such as:
 
-- Tạo, kết thúc và theo dõi tiến trình.
-- Mở, đọc, ghi, đổi tên và xóa tệp.
-- Cấp phát không gian địa chỉ, ánh xạ tệp vào bộ nhớ.
-- Tạo luồng và phối hợp truy cập tài nguyên dùng chung.
-- Nhận và xử lý tín hiệu.
-- Tạo kết nối, gửi và nhận dữ liệu qua mạng.
-- Đọc đồng hồ hệ thống và chờ đến một thời điểm nhất định.
+- Creating, terminating, and monitoring processes.
+- Opening, reading, writing, renaming, and deleting files.
+- Allocating address space and mapping files into memory.
+- Creating threads and coordinating access to shared resources.
+- Receiving and handling signals.
+- Establishing connections, sending, and receiving data over networks.
+- Reading system clocks and sleeping until a given time.
 
-Các dịch vụ này được cung cấp qua những giao diện lập trình. Nếu giao diện, tên hàm, kiểu dữ liệu, quy tắc lỗi và hành vi của chúng khác nhau hoàn toàn giữa các hệ điều hành, mã nguồn sẽ khó tái sử dụng.
+These services are exposed through programming interfaces. If their names, signatures, data types, error conventions, and behaviors differed completely across operating systems, source code would be hard to reuse.
 
-POSIX là tên thường dùng cho họ tiêu chuẩn IEEE 1003.1. Tiêu chuẩn này mô tả các giao diện và hành vi mà một hệ điều hành hoặc môi trường tương thích cần cung cấp, bao gồm các giao diện hệ thống, thư viện, shell và một số tiện ích dòng lệnh. Mục tiêu là tạo ra một nền tảng chung cho phần mềm, đặc biệt trong môi trường Unix-like.
+POSIX is the common name for the IEEE 1003.1 family of standards. This standard specifies the interfaces and behaviors an operating system or compatible environment should provide, covering system interfaces, libraries, shells, and certain command-line utilities. The goal is to establish a common foundation for software, particularly across Unix-like environments.
 
-POSIX không phải là một hệ điều hành, một nhân hệ điều hành hay một thư viện duy nhất. Linux, macOS và các hệ BSD có cách triển khai nội bộ khác nhau, nhưng có thể cung cấp nhiều giao diện POSIX giống nhau. Nhờ vậy, chương trình dùng các giao diện chuẩn có cơ hội chạy trên nhiều hệ thống mà không cần thay đổi lớn.
+POSIX is not an operating system, a kernel, or a single library. Linux, macOS, and BSD systems have different internal implementations, yet can provide many identical POSIX interfaces. Consequently, programs written against standard interfaces have a strong chance of running across multiple systems without major rewrites.
 
-## 2. POSIX nằm ở đâu trong kiến trúc hệ thống?
+## 2. Where Does POSIX Sit in the System Architecture?
 
-Khi chương trình C gọi một hàm như open(), lời gọi thường đi qua thư viện hệ thống trước khi yêu cầu nhân hệ điều hành thực hiện thao tác. Với một số giao diện, thư viện có thể xử lý hoàn toàn ở không gian người dùng; với giao diện khác, thư viện chuyển yêu cầu qua cơ chế gọi hệ thống. Không nên giả định mỗi hàm POSIX tương ứng đúng một system call.
+When a C program calls a function like open(), the call typically goes through a system library before requesting the OS kernel to perform the operation. For some interfaces, the library can handle the work completely in user space; for others, it forwards the request via a system call mechanism. Never assume every POSIX function corresponds to a single system call.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["API và khai báo trong header"]
-    B --> C["Thư viện C hoặc thư viện hệ thống"]
-    C --> D["Giao diện gọi hệ thống khi cần"]
-    D --> E["Nhân hệ điều hành"]
-    E --> F["Bộ nhớ, CPU, thiết bị và hệ thống tệp"]
+    A["Application"] --> B["APIs and header declarations"]
+    B --> C["C library or system library"]
+    C --> D["System call interface when needed"]
+    D --> E["Operating system kernel"]
+    E --> F["Memory, CPU, devices, and file system"]
 ~~~
 
-Có thể hiểu các lớp như sau:
+The layers can be understood as follows:
 
-1. **Ứng dụng** gọi các hàm đã được khai báo trong header, chẳng hạn open(), read(), fork() hoặc pthread_create().
-2. **Thư viện hệ thống** cung cấp phần triển khai mà chương trình liên kết khi biên dịch. Trên Linux, chương trình thường dùng glibc hoặc musl; trên macOS, các giao diện hệ thống được cung cấp qua thư viện của nền tảng.
-3. **Cơ chế gọi hệ thống** chuyển những yêu cầu cần đặc quyền sang nhân hệ điều hành. Chi tiết và số hiệu system call là đặc thù của từng nền tảng.
-4. **Nhân hệ điều hành** kiểm tra quyền, quản lý trạng thái và điều phối tài nguyên.
-5. **Phần cứng và các lớp quản lý tài nguyên** thực hiện hoặc hỗ trợ thao tác được yêu cầu.
+1. **Application** calls functions declared in headers, such as open(), read(), fork(), or pthread_create().
+2. **System library** supplies the implementation linked at compile time. On Linux, programs commonly link against glibc or musl; on macOS, system interfaces are provided through the platform's system libraries.
+3. **System call mechanism** forwards requests requiring privilege into the OS kernel. Specifics and system call numbers are platform-dependent.
+4. **Operating system kernel** validates permissions, manages state, and coordinates resources.
+5. **Hardware and resource management layers** carry out or support the requested operation.
 
-Điểm quan trọng là ứng dụng nên phụ thuộc vào hợp đồng giao diện công khai. Nếu ứng dụng gọi trực tiếp system call đặc thù, đọc cấu trúc nội bộ của nhân hoặc giả định một thư viện cụ thể, khả năng chuyển sang nền tảng khác sẽ giảm.
+The key point is that applications should depend on public interface contracts. If an application invokes platform-specific system calls directly, reads internal kernel structures, or assumes a specific library implementation, portability to other platforms decreases.
 
-## 3. Những nhóm giao diện POSIX thường gặp
+## 3. Common POSIX Interface Groups
 
-Các giao diện POSIX được chia thành nhiều nhóm. Bảng dưới đây nêu những thao tác thường xuất hiện trong chương trình hệ thống.
+POSIX interfaces span many areas. The table below highlights operations frequently used in systems programming.
 
-| Nhóm | Giao diện tiêu biểu | Mục đích |
+| Group | Representative interfaces | Purpose |
 |---|---|---|
-| Tệp và bộ mô tả tệp | open(), read(), write(), close(), lseek(), fcntl() | Mở tệp, đọc ghi dữ liệu và điều khiển bộ mô tả tệp |
-| Thông tin hệ thống tệp | stat(), fstat(), mkdir(), unlink(), rename() | Truy vấn thuộc tính và thay đổi cấu trúc tệp/thư mục |
-| Tiến trình | fork(), execve(), waitpid(), getpid(), kill() | Tạo tiến trình, thay thế chương trình, chờ và gửi tín hiệu |
-| Luồng | pthread_create(), pthread_join() | Tạo luồng và chờ luồng kết thúc |
-| Đồng bộ | pthread_mutex_lock(), pthread_cond_wait(), các giao diện semaphore | Bảo vệ dữ liệu dùng chung và phối hợp luồng |
-| Tín hiệu | sigaction(), sigprocmask(), sigwait() | Thiết lập và tiếp nhận sự kiện bất đồng bộ |
-| IPC | pipe(), mkfifo(), shm_open() | Trao đổi dữ liệu giữa các tiến trình |
-| Bộ nhớ | mmap(), munmap() | Ánh xạ tệp hoặc vùng nhớ vào không gian địa chỉ |
-| Thời gian | clock_gettime(), nanosleep() | Đọc đồng hồ và tạm dừng thực thi |
-| Mạng | socket(), bind(), connect(), accept(), send(), recv() | Giao tiếp qua socket trên các nền tảng hỗ trợ |
+| Files and file descriptors | open(), read(), write(), close(), lseek(), fcntl() | Open files, read/write data, and control file descriptors |
+| File system metadata | stat(), fstat(), mkdir(), unlink(), rename() | Query attributes and modify file/directory structures |
+| Processes | fork(), execve(), waitpid(), getpid(), kill() | Create processes, replace program images, wait, and send signals |
+| Threads | pthread_create(), pthread_join() | Spawn threads and wait for thread completion |
+| Synchronization | pthread_mutex_lock(), pthread_cond_wait(), semaphore interfaces | Guard shared data and coordinate threads |
+| Signals | sigaction(), sigprocmask(), sigwait() | Configure and receive asynchronous events |
+| IPC | pipe(), mkfifo(), shm_open() | Exchange data between processes |
+| Memory | mmap(), munmap() | Map files or memory regions into address spaces |
+| Time | clock_gettime(), nanosleep() | Read clocks and pause execution |
+| Networking | socket(), bind(), connect(), accept(), send(), recv() | Communicate via sockets on supporting platforms |
 
-Các giao diện trong bảng là điểm khởi đầu để đọc tài liệu. Một số chức năng có thể thuộc nhóm tùy chọn hoặc có điều kiện hỗ trợ. Vì vậy, chương trình cần xác định phiên bản và các tùy chọn POSIX mà nó yêu cầu, thay vì suy luận rằng mọi hệ điều hành đều cung cấp toàn bộ giao diện.
+The interfaces in this table are a starting point for reading documentation. Certain features are optional or conditionally supported. Programs should verify which POSIX version and options they require rather than assuming every OS supports the entire standard.
 
-### 3.1. Bộ mô tả tệp
+### 3.1. File Descriptors
 
-POSIX dùng **file descriptor** (bộ mô tả tệp) để đại diện cho một đối tượng I/O đang mở. Đây thường là một số nguyên không âm thuộc về tiến trình. Ba bộ mô tả phổ biến là:
+POSIX uses a **file descriptor** to represent an open I/O object. It is typically a non-negative integer scoped to the process. Three standard descriptors are:
 
-- 0: đầu vào chuẩn (stdin).
-- 1: đầu ra chuẩn (stdout).
-- 2: đầu ra lỗi chuẩn (stderr).
+- 0: standard input (stdin).
+- 1: standard output (stdout).
+- 2: standard error (stderr).
 
-Một thao tác điển hình là gọi open() để nhận bộ mô tả, dùng read() hoặc write() để truyền dữ liệu rồi gọi close() khi hoàn tất. Bộ mô tả tệp khác với luồng C FILE *: FILE * thuộc thư viện I/O chuẩn của C và thường có bộ đệm riêng, còn file descriptor là giao diện mức thấp hơn của hệ điều hành.
+A typical flow calls open() to obtain a descriptor, uses read() or write() to transfer data, and calls close() when done. File descriptors differ from C `FILE *` streams: `FILE *` belongs to the C standard I/O library and usually buffers data, while file descriptors are the lower-level OS interface.
 
-Không được giả định một lần read() luôn trả về đủ số byte yêu cầu. Hàm có thể trả về ít byte hơn do dữ liệu hiện có, đặc điểm của pipe hoặc socket, hoặc do thao tác bị ngắt. Tương tự, write() có thể chỉ ghi được một phần dữ liệu. Chương trình cần xử lý giá trị trả về và tiếp tục cho đến khi hoàn tất hoặc gặp lỗi.
+Never assume a single read() always returns the full byte count requested. It can return fewer bytes due to available data, pipe or socket behavior, or signal interruption. Similarly, write() may write only part of the data. Programs must inspect return values and continue until complete or an error occurs.
 
-### 3.2. Tiến trình và chương trình
+### 3.2. Processes and Programs
 
-POSIX phân biệt tiến trình đang chạy với tệp chương trình được lưu trên đĩa. Trên hệ thống có hỗ trợ mô hình tiến trình Unix:
+POSIX separates a running process from a program file on disk. On systems supporting the Unix process model:
 
-- fork() tạo một tiến trình con từ tiến trình gọi.
-- Một hàm thuộc họ exec nạp chương trình khác vào tiến trình hiện tại.
-- wait() hoặc waitpid() cho phép tiến trình cha thu nhận trạng thái kết thúc của tiến trình con.
+- fork() creates a child process from the calling process.
+- A function in the exec family loads another program into the current process.
+- wait() or waitpid() lets the parent collect the child's exit status.
 
-fork() không phải là cách duy nhất để tạo tiến trình trên mọi hệ điều hành. Windows API gốc thường dùng CreateProcess() để tạo tiến trình mới. Vì vậy, mã nguồn dựa trực tiếp vào chuỗi fork() rồi exec() sẽ cần một lớp tương thích hoặc một cách triển khai riêng khi chuyển sang Windows native.
+fork() is not the only way to create processes across all operating systems. Native Windows APIs normally use CreateProcess() to launch a new process. Therefore, code relying directly on a fork()-then-exec() sequence requires a compatibility layer or separate implementation when targeting native Windows.
 
-Các bộ mô tả tệp đang mở thường được kế thừa qua fork(). Bản sao trong tiến trình cha và con có thể cùng tham chiếu một mô tả tệp đang mở ở cấp hệ thống, do đó trạng thái như vị trí đọc ghi có thể được chia sẻ. Khi thiết kế chương trình nhiều tiến trình, cần hiểu rõ tài nguyên nào được kế thừa và cách đóng những bộ mô tả không còn cần thiết.
+Open file descriptors are normally inherited across fork(). Copies in the parent and child can point to the same system-wide open file description, sharing state such as the read/write offset. When designing multi-process programs, know which resources are inherited and close descriptors that are no longer needed.
 
-### 3.3. Luồng và đồng bộ
+### 3.3. Threads and Synchronization
 
-POSIX Threads (pthreads) cung cấp giao diện tạo và quản lý luồng. Các luồng trong cùng một tiến trình chia sẻ không gian địa chỉ và nhiều tài nguyên tiến trình, nhưng mỗi luồng có luồng thực thi và ngăn xếp riêng.
+POSIX Threads (pthreads) provide interfaces to create and manage threads. Threads in the same process share an address space and many process resources, while each thread has its own execution flow and stack.
 
-Mutex bảo vệ vùng dữ liệu dùng chung; condition variable giúp một luồng chờ đến khi điều kiện trở thành đúng. Mẫu sử dụng condition variable thường phải kiểm tra điều kiện trong vòng lặp, vì luồng có thể thức dậy khi điều kiện vẫn chưa thỏa mãn:
+Mutexes protect shared data; condition variables let a thread wait until a condition becomes true. The standard condition-variable pattern checks the condition inside a loop because a thread can wake up before the condition holds:
 
 ~~~c
 pthread_mutex_lock(&mutex);
@@ -101,97 +101,97 @@ while (!ready) {
     pthread_cond_wait(&condition, &mutex);
 }
 
-/* Sử dụng dữ liệu khi điều kiện đã được xác nhận. */
+/* Use data once the condition is confirmed. */
 
 pthread_mutex_unlock(&mutex);
 ~~~
 
-pthread_cond_wait() tạm nhả mutex trong lúc chờ và khóa lại mutex trước khi trả về. Luồng gọi phải kiểm tra lại điều kiện sau khi thức dậy. Chỉ chờ một lần bằng câu lệnh if có thể tạo ra lỗi đồng bộ khó tái hiện.
+pthread_cond_wait() temporarily releases the mutex while waiting and reacquires it before returning. The caller must re-check the condition upon waking. Checking only once with an `if` statement can cause hard-to-reproduce synchronization bugs.
 
-### 3.4. Tín hiệu
+### 3.4. Signals
 
-Signal là cơ chế thông báo một sự kiện đến tiến trình hoặc luồng. Chương trình có thể thiết lập cách xử lý tín hiệu bằng sigaction(), chặn tín hiệu trong một khoảng thời gian hoặc chờ tín hiệu bằng giao diện đồng bộ.
+Signals are a mechanism for notifying a process or thread of an event. A program can configure handling via sigaction(), block signals temporarily, or wait for signals synchronously.
 
-Hàm xử lý tín hiệu có giới hạn nghiêm ngặt. Không phải hàm thư viện nào cũng an toàn khi gọi từ signal handler. Ví dụ, gọi printf() trong handler có thể gây hành vi không an toàn vì hàm này dùng trạng thái nội bộ và bộ đệm. Với chương trình cần xử lý tín hiệu đáng tin cậy, nên ghi nhận một trạng thái tối thiểu trong handler bằng cơ chế phù hợp hoặc dùng sigwait() để tiếp nhận tín hiệu trong luồng điều khiển thông thường.
+Signal handlers face strict constraints. Not all library functions are safe to call inside a signal handler. For instance, calling printf() in a handler can trigger unsafe behavior because it uses internal state and buffers. For reliable signal handling, either set minimal state inside the handler using safe mechanisms or use sigwait() to handle signals on a regular thread of control.
 
-### 3.5. Thời gian
+### 3.5. Time
 
-Khi đo thời lượng, nên chọn đồng hồ đơn điệu như CLOCK_MONOTONIC thay vì lấy hiệu hai lần đọc đồng hồ lịch. Đồng hồ lịch (CLOCK_REALTIME) có thể thay đổi khi thời gian hệ thống được điều chỉnh; đồng hồ đơn điệu phù hợp hơn để đo khoảng thời gian trôi qua.
+When measuring durations, pick a monotonic clock such as CLOCK_MONOTONIC rather than taking the difference of two wall-clock readings. The wall clock (CLOCK_REALTIME) can jump when system time is adjusted; monotonic clocks are better suited for measuring elapsed intervals.
 
-Phân biệt này quan trọng với timeout, đo hiệu năng và lập lịch. Một chương trình dùng đồng hồ không phù hợp có thể tính thời gian chờ sai khi đồng hồ hệ thống được đồng bộ hoặc chỉnh lại.
+This distinction matters for timeouts, benchmarking, and scheduling. Using the wrong clock can miscalculate wait intervals whenever the system clock is synced or reset.
 
-## 4. Những khác biệt giữa các hệ điều hành
+## 4. Differences Across Operating Systems
 
-POSIX tạo ra một mặt bằng chung, nhưng không làm cho các hệ điều hành trở thành một hệ thống duy nhất. Mỗi nền tảng có lịch sử, kiến trúc nhân, thư viện, hệ thống tệp và phần mở rộng riêng.
+POSIX creates common ground, yet does not turn all operating systems into one identical platform. Each platform has its own history, kernel architecture, libraries, file systems, and extensions.
 
-| Nền tảng | Giao diện và đặc điểm thường gặp | Điều cần chú ý |
+| Platform | Common interfaces and characteristics | Things to watch out for |
 |---|---|---|
-| Linux | Cung cấp nhiều giao diện POSIX qua glibc hoặc musl; có các phần mở rộng như epoll, inotify và eventfd | Phân biệt API POSIX với API riêng của Linux; không đưa phần mở rộng vào lớp dùng chung nếu chưa có phương án thay thế |
-| macOS | Cung cấp nhiều giao diện POSIX và giao diện có nguồn gốc BSD; có kqueue cùng các framework riêng của Apple | Một số hành vi, công cụ dòng lệnh và thuộc tính hệ thống tệp khác Linux; định dạng nhị phân và cơ chế đóng gói cũng khác |
-| FreeBSD, OpenBSD và các hệ BSD | Có nền tảng Unix-like, giao diện POSIX cùng các phần mở rộng BSD; thường có kqueue | Phần mở rộng BSD không mặc nhiên có trên Linux hoặc macOS |
-| Windows native | API hệ thống gốc chủ yếu là Win32/NT, với handle, mô hình tạo tiến trình và đồng bộ riêng | Mã dùng POSIX cần lớp tương thích, thư viện bổ sung hoặc phần triển khai riêng |
-| Môi trường tương thích POSIX trên Windows | Cygwin, MSYS2 hoặc môi trường Linux trên Windows cung cấp những mức tương thích khác nhau | Chương trình chạy trong môi trường tương thích không đồng nghĩa đã trở thành ứng dụng Windows native |
+| Linux | Provides many POSIX interfaces via glibc or musl; offers extensions like epoll, inotify, and eventfd | Distinguish POSIX APIs from Linux-specific APIs; keep extensions out of shared layers without fallbacks |
+| macOS | Provides many POSIX interfaces and BSD-derived APIs; offers kqueue and Apple-specific frameworks | Some behaviors, CLI tool flags, and filesystem properties differ from Linux; binary formats and packaging also differ |
+| FreeBSD, OpenBSD, and BSDs | Unix-like base, POSIX interfaces plus BSD extensions; commonly offer kqueue | BSD extensions are not automatically present on Linux or macOS |
+| Native Windows | Primary native APIs are Win32/NT, with handles, distinct process creation, and synchronization objects | POSIX code needs compatibility layers, extra libraries, or native platform implementations |
+| POSIX compatibility layers on Windows | Cygwin, MSYS2, or Windows Subsystem for Linux offer varying compatibility levels | Running under a compatibility layer does not make software a native Windows application |
 
-### 4.1. POSIX và API gốc của Windows
+### 4.1. POSIX vs. Native Windows APIs
 
-Trên hệ Unix-like, thao tác mở tệp thường dùng open() và nhận về một file descriptor. Trên Windows native, chương trình thường dùng CreateFile() và nhận về một HANDLE. Hai khái niệm có mục đích tương tự ở mức ứng dụng nhưng không đồng nhất về kiểu dữ liệu, vòng đời, quyền truy cập hay các thao tác đi kèm.
+On Unix-like systems, opening a file typically calls open() and returns a file descriptor. On native Windows, programs typically call CreateFile() and receive a HANDLE. The concepts serve similar application goals yet differ in data types, lifecycles, permissions, and supporting operations.
 
-Khác biệt còn xuất hiện ở nhiều nơi:
+Differences also appear elsewhere:
 
-- **Tạo tiến trình:** Unix-like thường kết hợp fork() và exec(); Windows native thường tạo tiến trình bằng CreateProcess().
-- **Đồng bộ:** pthread mutex và condition variable có mô hình sử dụng riêng; Windows có các đối tượng đồng bộ như mutex, event và critical section.
-- **Đường dẫn:** POSIX dùng dấu / làm dấu phân cách thành phần đường dẫn; Windows native thường hỗ trợ dấu \, ký tự ổ đĩa và các dạng đường dẫn riêng.
-- **Quyền truy cập:** mode bits của POSIX và ACL của Windows không ánh xạ hoàn toàn một-một.
-- **Mạng:** giao diện socket trên Windows được cung cấp qua Winsock, có quy trình khởi tạo và kiểu dữ liệu riêng.
-- **I/O:** chế độ văn bản và nhị phân của thư viện C trên Windows có thể xử lý ký tự xuống dòng khác với I/O byte trên Unix-like.
+- **Process creation:** Unix-like systems typically combine fork() and exec(); native Windows creates processes with CreateProcess().
+- **Synchronization:** pthread mutexes and condition variables have their own usage model; Windows has synchronization objects like mutexes, events, and critical sections.
+- **Paths:** POSIX uses `/` as the path separator; native Windows typically supports `\`, drive letters, and specialized path forms.
+- **Permissions:** POSIX mode bits and Windows ACLs do not map cleanly one-to-one.
+- **Networking:** Windows sockets are exposed through Winsock, which has its own initialization steps and data types.
+- **I/O:** C library text and binary modes on Windows can translate newline characters differently from raw byte I/O on Unix-like systems.
 
-Nếu cần chạy mã POSIX trên Windows, có thể dùng một lớp tương thích hoặc một môi trường cung cấp API POSIX. Cần xác định rõ sản phẩm sẽ chạy trong môi trường đó hay chạy như ứng dụng Windows native, vì lựa chọn này ảnh hưởng đến cách đóng gói, triển khai và hỗ trợ người dùng.
+To run POSIX code on Windows, you can use a compatibility layer or an environment supplying POSIX APIs. Decide clearly whether the product targets that environment or native Windows, as the choice affects packaging, deployment, and user support.
 
-### 4.2. POSIX và phần mở rộng của từng nền tảng
+### 4.2. POSIX vs. Platform-Specific Extensions
 
-Một hệ điều hành có thể cung cấp nhiều API ngoài tiêu chuẩn. Chúng thường giải quyết một nhu cầu cụ thể tốt hơn hoặc tận dụng cơ chế riêng của nhân:
+Operating systems often provide non-standard APIs. They usually solve specific problems better or leverage kernel-specific capabilities:
 
-- Linux có epoll cho mô hình chờ nhiều sự kiện I/O, inotify để theo dõi thay đổi hệ thống tệp và eventfd để thông báo giữa các luồng hoặc tiến trình.
-- BSD và macOS có kqueue để theo dõi nhiều loại sự kiện.
-- Windows có I/O Completion Ports (IOCP) cho mô hình I/O bất đồng bộ.
+- Linux has epoll for waiting on many I/O events, inotify for watching filesystem changes, and eventfd for thread/process notifications.
+- BSDs and macOS have kqueue for monitoring diverse event types.
+- Windows has I/O Completion Ports (IOCP) for asynchronous I/O models.
 
-Các giao diện này không thể thay thế trực tiếp cho nhau. Nếu ứng dụng cần dùng chúng để đạt hiệu năng hoặc khả năng mở rộng, nên đặt chúng sau một giao diện nội bộ thống nhất, chẳng hạn một lớp event loop. Lớp này có thể có một triển khai cho Linux, một triển khai cho BSD/macOS và một triển khai cho Windows.
+These interfaces are not drop-in replacements for one another. If an application needs them for performance or scalability, wrap them behind a unified internal interface, such as an event loop abstraction. That abstraction can have one implementation for Linux, one for BSD/macOS, and one for Windows.
 
-Không nên gọi một API là “POSIX” chỉ vì nó xuất hiện trên một hệ Unix-like. Hãy kiểm tra tiêu chuẩn, tài liệu của thư viện và header của nền tảng. Ví dụ, getopt_long() phổ biến trên Linux nhưng không thuộc giao diện POSIX cơ bản; getopt() là lựa chọn phù hợp hơn khi cần phân tích tùy chọn dòng lệnh theo chuẩn.
+Never label an API as "POSIX" simply because it appears on a Unix-like system. Verify against the standard, library documentation, and platform headers. For example, getopt_long() is common on Linux yet outside core POSIX; getopt() is more appropriate when standard command-line parsing is required.
 
-### 4.3. Khác biệt của hệ thống tệp
+### 4.3. File System Differences
 
-Cùng một thao tác tệp có thể có kết quả khác nhau do cấu hình hoặc đặc điểm hệ thống tệp:
+The same file operation can behave differently depending on configuration or filesystem properties:
 
-- Phân biệt chữ hoa và chữ thường trong tên tệp có thể khác nhau giữa volume hoặc cấu hình. Không nên tạo đồng thời Data.txt và data.txt rồi kỳ vọng chúng là hai tệp riêng trên mọi máy.
-- Quyền truy cập có thể dựa trên mode bits, ACL, nhóm người dùng hoặc chính sách của hệ điều hành.
-- Khả năng tạo symbolic link, quyền sở hữu, thuộc tính mở rộng và cách xử lý tệp đang được tiến trình khác mở có thể khác nhau.
-- Độ dài tối đa của tên thành phần và đường dẫn phụ thuộc giới hạn của hệ thống tệp và môi trường. Không nên giả định một hằng số đường dẫn cố định luôn mô tả mọi đường dẫn hợp lệ.
-- Các trường mở rộng trong struct stat hoặc struct dirent có thể khác nhau. Chỉ dựa vào các trường được tiêu chuẩn bảo đảm nếu mục tiêu là mã nguồn di động.
+- Case sensitivity in filenames can vary by volume or settings. Never create `Data.txt` and `data.txt` simultaneously expecting two distinct files on every machine.
+- Access permissions may rely on mode bits, ACLs, groups, or OS security policies.
+- Support for symbolic links, ownership, extended attributes, and handling of files currently open by another process can differ.
+- Maximum filename component and path lengths depend on filesystem and environment limits. Never assume a single hardcoded constant describes every valid path.
+- Extended fields in `struct stat` or `struct dirent` can vary. Rely solely on standard-guaranteed fields when targeting portable source code.
 
-Ví dụ, d_type trong struct dirent không phải trường POSIX bảo đảm có mặt trên mọi nền tảng. Nếu chương trình cần biết một mục là thư mục hay tệp, hãy dùng giao diện truy vấn thuộc tính phù hợp thay vì phụ thuộc vào trường mở rộng này.
+For example, `d_type` in `struct dirent` is not a POSIX-guaranteed field across every platform. If a program needs to know whether an entry is a directory or file, use appropriate attribute-querying interfaces instead of relying on that extension field.
 
-## 5. Tính khả chuyển có nhiều mức
+## 5. Portability Exists at Multiple Levels
 
-Một chương trình “chạy được trên nhiều hệ điều hành” có thể mang nhiều ý nghĩa. Cần xác định rõ mức khả chuyển đang nhắm tới.
+Saying a program "runs on multiple operating systems" can mean different things. Clarify which level of portability is targeted.
 
-1. **Khả chuyển mã nguồn:** cùng mã nguồn có thể được biên dịch trên nhiều nền tảng sau khi chọn đúng header, thư viện và cờ biên dịch. Đây là mục tiêu thường gặp khi dùng POSIX.
-2. **Khả chuyển khi xây dựng:** quy trình cấu hình, biên dịch, liên kết và đóng gói có thể chạy trên nhiều hệ thống xây dựng. Mã nguồn có thể di động nhưng script build lại phụ thuộc một lệnh riêng của GNU hoặc một đường dẫn cố định.
-3. **Khả chuyển ABI:** chương trình đã biên dịch có thể tương thích với kiến trúc, quy ước gọi hàm, định dạng nhị phân và phiên bản thư viện của môi trường đích. Đây là vấn đề khác với khả chuyển mã nguồn.
-4. **Khả chuyển hành vi:** chương trình cho kết quả và xử lý lỗi đúng trên các nền tảng khác nhau, kể cả khi hệ thống tệp, lập lịch, quyền truy cập hoặc thời điểm I/O khác nhau.
-5. **Khả chuyển khi triển khai:** chương trình có thể được cài đặt, tìm thư viện phụ thuộc, đọc cấu hình và chạy trong môi trường thực tế của người dùng.
+1. **Source portability:** the same source code compiles across multiple platforms given the right headers, libraries, and compiler flags. This is the primary goal of using POSIX.
+2. **Build portability:** configuration, compilation, linking, and packaging work across multiple build environments. Source code may be portable while build scripts rely on a GNU-only command or hardcoded path.
+3. **ABI portability:** compiled binaries match the target environment's architecture, calling conventions, binary format, and library versions. This is distinct from source portability.
+4. **Behavioral portability:** the program produces accurate results and handles errors properly across platforms despite differences in filesystems, scheduling, permissions, or I/O timing.
+5. **Deployment portability:** the program can be installed, locate shared libraries, read configuration, and run in real user environments.
 
-Một chương trình C chỉ dùng các hàm POSIX vẫn phải được biên dịch cho từng nền tảng và kiến trúc. Linux thường dùng định dạng ELF, macOS dùng Mach-O, còn Windows dùng PE/COFF. Tệp thực thi được tạo trên một hệ điều hành thường không thể chạy trực tiếp trên hệ điều hành khác chỉ vì mã nguồn ban đầu dùng POSIX.
+A C program using only POSIX functions still has to be compiled separately per platform and architecture. Linux typically uses ELF, macOS uses Mach-O, and Windows uses PE/COFF. An executable built on one OS cannot normally run directly on another simply because the source code used POSIX.
 
-Vì vậy, POSIX chủ yếu giúp tăng khả năng dùng chung mã nguồn và hành vi giao diện. Nó không bảo đảm khả năng tương thích nhị phân.
+POSIX therefore primarily improves source sharing and interface behavior. It does not guarantee binary compatibility.
 
-## 6. Cách thiết kế chương trình có tính khả chuyển
+## 6. Designing Portable Programs
 
-### 6.1. Chọn rõ chuẩn và tập giao diện cần hỗ trợ
+### 6.1. Explicitly Pick the Standard and Feature Set
 
-Trước khi viết mã, xác định phiên bản POSIX tối thiểu và những tùy chọn mà chương trình cần. Một chương trình dùng pthread, shared memory hoặc một giao diện thời gian cụ thể cần kiểm tra nền tảng mục tiêu có hỗ trợ các chức năng đó hay không.
+Before coding, decide the minimum POSIX version and options the program needs. A program using pthreads, shared memory, or specific time interfaces must verify whether target platforms support them.
 
-Trong C, có thể dùng feature test macro để yêu cầu header công bố tập giao diện tương ứng. Ví dụ sau yêu cầu các khai báo theo POSIX.1-2008 trên những thư viện hỗ trợ quy ước này:
+In C, feature test macros instruct headers to expose the matching interface set. The example below requests POSIX.1-2008 declarations on libraries supporting this convention:
 
 ~~~c
 #define _POSIX_C_SOURCE 200809L
@@ -200,59 +200,59 @@ Trong C, có thể dùng feature test macro để yêu cầu header công bố t
 #include <fcntl.h>
 ~~~
 
-Macro phải được định nghĩa trước khi đưa vào bất kỳ header hệ thống nào. Nếu định nghĩa sau đó, các khai báo đã bị header xử lý sẽ không tự xuất hiện trở lại. Tùy thư viện C và chế độ biên dịch, feature test macro còn ảnh hưởng đến việc hiển thị các phần mở rộng khác.
+The macro must be defined before including any system header. Defining it afterward will not retroactively reveal declarations already skipped by earlier headers. Depending on the C library and compiler flags, feature test macros can also affect visibility of other extensions.
 
-### 6.2. Ưu tiên giao diện chuẩn
+### 6.2. Prefer Standard Interfaces
 
-Nếu một giao diện POSIX đáp ứng yêu cầu, hãy ưu tiên nó trong phần mã dùng chung. Chỉ dùng phần mở rộng nền tảng khi có lý do rõ ràng, chẳng hạn cần một khả năng hiệu năng hoặc sự kiện mà giao diện chuẩn không đáp ứng.
+When a POSIX interface meets the requirement, prefer it in shared code. Use platform extensions only for clear reasons, such as needing performance or event capabilities unavailable in standard interfaces.
 
-Khi dùng phần mở rộng, đặt lời gọi trong một module riêng. Phần còn lại của chương trình chỉ gọi giao diện nội bộ ổn định. Cách tổ chức này giới hạn phạm vi phải sửa khi thêm nền tảng mới.
+When using extensions, isolate those calls inside a dedicated module. The rest of the program calls only a stable internal interface. This bounds the edits needed when adding a new platform.
 
 ~~~c
-/* event_backend.h: giao diện nội bộ do ứng dụng định nghĩa */
+/* event_backend.h: internal interface defined by the application */
 int event_backend_init(void);
 int event_backend_wait(int timeout_ms);
 void event_backend_destroy(void);
 ~~~
 
-Các tệp triển khai có thể dùng epoll, kqueue hoặc IOCP tương ứng. Tệp gọi event_backend_wait() không cần biết chi tiết của từng cơ chế.
+Backend files can implement this using epoll, kqueue, or IOCP respectively. Files calling `event_backend_wait()` do not need to know the details of each mechanism.
 
-### 6.3. Phát hiện tính năng thay vì đoán theo tên hệ điều hành
+### 6.3. Detect Features Rather Than Guessing by OS Name
 
-Một hệ điều hành có thể có nhiều phiên bản, thư viện C và cấu hình khác nhau. Hai máy cùng chạy Linux vẫn có thể khác nhau về thư viện, header hoặc tính năng nhân. Vì vậy, kiểm tra xem một hàm hoặc hằng số có biên dịch và liên kết được hay không thường đáng tin cậy hơn việc chỉ kiểm tra tên hệ điều hành.
+A single OS spans multiple versions, C libraries, and configurations. Two machines both running Linux may differ in libraries, headers, or kernel features. Testing whether a function or constant compiles and links is therefore more reliable than merely checking OS names.
 
-Hệ thống build như Autoconf hoặc CMake có thể kiểm tra sự tồn tại của header, symbol và khả năng biên dịch một đoạn mã nhỏ. Với các tính năng tùy chọn POSIX, có thể kết hợp macro do header công bố và truy vấn runtime bằng sysconf() khi tiêu chuẩn cung cấp cách kiểm tra tương ứng.
+Build systems such as Autoconf or CMake can probe for headers, symbols, and whether small code snippets compile. For optional POSIX features, combine header-provided macros with runtime queries via sysconf() when the standard provides them.
 
-Các macro như __linux__, __APPLE__ hoặc _WIN32 vẫn hữu ích khi chọn module triển khai theo nền tảng. Tuy nhiên, nên dùng chúng ở ranh giới giữa các backend, không rải điều kiện nền tảng khắp logic nghiệp vụ.
+Macros such as `__linux__`, `__APPLE__`, or `_WIN32` remain useful for selecting platform implementation modules. Use them at backend boundaries rather than scattering platform `#ifdef`s across business logic.
 
-### 6.4. Xử lý lỗi và I/O đúng quy tắc
+### 6.4. Handle Errors and I/O by the Rules
 
-Các thao tác hệ thống thường báo lỗi bằng giá trị trả về và đặt errno. Chỉ đọc errno khi hàm đã báo lỗi theo quy ước của nó. Không giả định mọi lỗi đều có nghĩa giống nhau trên mọi nền tảng.
+System operations typically signal errors via return values and setting `errno`. Only inspect `errno` after a function reports an error per its contract. Never assume all error codes carry identical meanings across every platform.
 
-Với I/O mức thấp:
+For low-level I/O:
 
-- Kiểm tra giá trị trả về của từng thao tác.
-- Chấp nhận việc read() hoặc write() xử lý ít byte hơn số byte yêu cầu.
-- Xử lý EINTR theo ngữ nghĩa của thao tác; có thể cần thử lại khi lời gọi bị ngắt bởi tín hiệu.
-- Không lặp vô hạn nếu write() trả về 0 trong khi vẫn còn dữ liệu cần ghi.
-- Đóng bộ mô tả tệp khi không còn sử dụng; kiểm tra lỗi đóng khi kết quả ghi cần được xác nhận.
-- Không tự động thử lại close() khi gặp lỗi mà chưa hiểu trạng thái bộ mô tả, vì số hiệu đó có thể đã được tái sử dụng.
+- Check the return value of every operation.
+- Handle partial reads or writes from read() and write().
+- Handle EINTR according to operation semantics; retrying may be required when interrupted by a signal.
+- Avoid infinite loops if write() returns 0 while bytes remain to be written.
+- Close file descriptors when finished; check close errors when write durability matters.
+- Never automatically retry close() on error without understanding descriptor state, as the FD number might already be reused.
 
-### 6.5. Tránh giả định về cấu trúc dữ liệu và đường dẫn
+### 6.5. Avoid Assumptions About Data Layouts and Paths
 
-Không sao chép toàn bộ struct stat vào một định dạng lưu trữ do ứng dụng tự định nghĩa. Không giả định các trường mở rộng có cùng vị trí hoặc ý nghĩa giữa các hệ điều hành. Hãy chuyển dữ liệu cần thiết sang kiểu nội bộ do chương trình quản lý.
+Never serialize a raw `struct stat` into a custom storage format. Never assume extension fields share the same offsets or meanings across operating systems. Copy needed fields into internal types managed by the application.
 
-Đối với đường dẫn, tránh ghép chuỗi bằng cách giả định mọi hệ thống có cùng dấu phân cách hoặc cùng quy tắc đặt tên. Nếu ứng dụng có lớp quản lý đường dẫn riêng, hãy để lớp đó chuyển đổi biểu diễn theo nền tảng. Khi cần xác định giới hạn của hệ thống tệp, dùng giao diện truy vấn giới hạn thay vì dựa vào một con số cố định.
+For paths, avoid string concatenation assuming uniform separators or naming rules. If the application has a path abstraction layer, let it convert representations per platform. When checking filesystem limits, query limits dynamically instead of hardcoding a single constant.
 
-### 6.6. Tách thời gian, locale và biểu diễn dữ liệu
+### 6.6. Separate Time, Locale, and Data Representations
 
-Dùng đồng hồ đơn điệu để đo thời lượng và đồng hồ lịch để hiển thị thời điểm. Không so sánh chuỗi ngày tháng được định dạng theo locale như thể chúng luôn có cùng thứ tự.
+Use a monotonic clock to measure intervals and a wall clock to display timestamps. Do not compare locale-formatted date strings expecting universal sorting order.
 
-POSIX cung cấp mô hình locale, nhưng không nên mặc định mọi máy đều có cùng locale hoặc cùng cách sắp xếp chuỗi. Tương tự, UTF-8 rất phổ biến nhưng không phải mọi môi trường POSIX đều được cấu hình giống nhau. Nếu dữ liệu trao đổi cần một encoding cụ thể, hãy quy định encoding đó trong giao thức hoặc định dạng tệp của ứng dụng.
+POSIX provides a locale model, yet you should not assume every machine shares the same locale or collation rules. Similarly, UTF-8 is widespread, yet not all POSIX environments are configured identically. When exchanging data, specify the encoding explicitly in your application protocol or file format.
 
-## 7. Ví dụ: sao chép dữ liệu bằng giao diện POSIX
+## 7. Example: Copying Data Using POSIX Interfaces
 
-Ví dụ sau minh họa việc sao chép dữ liệu từ một tệp sang tệp khác bằng open(), read(), write() và close(). Hàm ghi xử lý trường hợp write() chỉ ghi được một phần dữ liệu và thử lại khi lời gọi bị ngắt bởi tín hiệu (EINTR).
+The following example demonstrates copying data from one file to another using open(), read(), write(), and close(). The write helper handles partial writes and retries when interrupted by signals (EINTR).
 
 ~~~c
 #define _POSIX_C_SOURCE 200809L
@@ -297,7 +297,7 @@ static int copy_data(int input_fd, int output_fd)
         ssize_t n = read(input_fd, buffer, sizeof buffer);
 
         if (n == 0) {
-            return 0; /* Đã đến cuối tệp. */
+            return 0; /* Reached end of file. */
         }
 
         if (n < 0) {
@@ -320,24 +320,24 @@ int main(int argc, char **argv)
     int result = EXIT_FAILURE;
 
     if (argc != 3) {
-        fprintf(stderr, "Cach dung: %s tep-nguon tep-dich\n", argv[0]);
+        fprintf(stderr, "Usage: %s source-file dest-file\n", argv[0]);
         return EXIT_FAILURE;
     }
 
     input_fd = open(argv[1], O_RDONLY);
     if (input_fd < 0) {
-        perror("open tep nguon");
+        perror("open source file");
         goto cleanup;
     }
 
     output_fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (output_fd < 0) {
-        perror("open tep dich");
+        perror("open dest file");
         goto cleanup;
     }
 
     if (copy_data(input_fd, output_fd) < 0) {
-        perror("sao chep");
+        perror("copy");
         goto cleanup;
     }
 
@@ -345,12 +345,12 @@ int main(int argc, char **argv)
 
 cleanup:
     if (output_fd >= 0 && close(output_fd) < 0) {
-        perror("close tep dich");
+        perror("close dest file");
         result = EXIT_FAILURE;
     }
 
     if (input_fd >= 0 && close(input_fd) < 0) {
-        perror("close tep nguon");
+        perror("close source file");
         result = EXIT_FAILURE;
     }
 
@@ -358,82 +358,82 @@ cleanup:
 }
 ~~~
 
-Biên dịch trên hệ thống có trình biên dịch C và thư viện POSIX phù hợp:
+Compile on a system with a C compiler and compatible POSIX library:
 
 ~~~sh
 cc -std=c11 -Wall -Wextra -Wpedantic copy.c -o copy
 ./copy input.bin output.bin
 ~~~
 
-Một số điểm cần quan sát:
+Points to observe:
 
-- open() trả về file descriptor; giá trị âm cho biết có lỗi.
-- read() trả về số byte thực tế đã đọc, 0 biểu thị cuối tệp và giá trị âm biểu thị lỗi.
-- write_all() tiếp tục ghi phần dữ liệu còn lại nếu một lần ghi chưa hoàn tất.
-- EINTR được xử lý bằng cách thử lại thao tác đọc hoặc ghi.
-- Quyền 0666 là quyền yêu cầu ban đầu; quyền thực tế của tệp mới còn chịu ảnh hưởng của umask của tiến trình.
-- Mẫu này minh họa I/O cơ bản. Một chương trình sao chép dùng trong sản phẩm còn cần xem xét trường hợp tệp nguồn và tệp đích là cùng một tệp, cách bảo toàn metadata, xử lý tệp lớn, ghi an toàn qua tệp tạm và yêu cầu đồng bộ dữ liệu xuống thiết bị lưu trữ.
+- open() returns a file descriptor; negative values indicate errors.
+- read() returns the actual number of bytes read, 0 signals end-of-file, and negative values indicate errors.
+- write_all() continues writing remaining bytes if a single write is incomplete.
+- EINTR is handled by retrying the read or write operation.
+- Mode 0666 is the initial requested permission; actual permissions on the newly created file are also affected by the process's umask.
+- This pattern illustrates basic I/O. A production copy utility also needs to handle cases where source and destination are the same file, preserving metadata, large files, atomic writes via temporary files, and syncing data to storage hardware.
 
-Mã nguồn trên dùng các giao diện POSIX phổ biến nên có thể biên dịch trên nhiều hệ Unix-like. Để chạy trên Windows native, cần một môi trường cung cấp các giao diện đó hoặc thay phần I/O bằng backend Windows tương ứng.
+The code above uses common POSIX interfaces and can compile across many Unix-like systems. Running on native Windows requires an environment supplying those interfaces or replacing the I/O layer with a Windows backend.
 
-## 8. Khả chuyển của shell và công cụ dòng lệnh
+## 8. Shell and Command-Line Tool Portability
 
-POSIX không chỉ liên quan đến API C. Shell và một số tiện ích dòng lệnh cũng có các quy tắc chuẩn hóa. Một script bắt đầu bằng #!/bin/sh nên dùng cú pháp shell POSIX nếu mục tiêu là chạy trên nhiều hệ Unix-like.
+POSIX covers more than C APIs. Shells and command-line utilities also have standardized rules. A script starting with `#!/bin/sh` should stick to POSIX shell syntax if meant to run across diverse Unix-like systems.
 
-Một số cú pháp thường gặp trong Bash nhưng không thuộc shell POSIX gồm mảng Bash, [[ ... ]] và một số dạng mở rộng tham số. Ví dụ, [ ... ] có tính khả chuyển rộng hơn [[ ... ]]. Dùng printf để định dạng đầu ra thường ổn định hơn việc dựa vào các tùy chọn mở rộng của echo.
+Features common in Bash yet outside POSIX shell include Bash arrays, `[[ ... ]]`, and certain parameter expansions. For example, `[ ... ]` is far more portable than `[[ ... ]]`. Using `printf` to format output is generally more consistent than relying on non-standard `echo` flags.
 
-Tiện ích cùng tên cũng có thể có tùy chọn khác nhau. Chẳng hạn, cú pháp sed -i có khác biệt giữa các bản GNU và BSD. Script cần chạy trên nhiều nền tảng nên dùng tập tùy chọn chuẩn hoặc kiểm tra khả năng của công cụ trước khi gọi phần mở rộng.
+Utilities with the same name can also differ in flags. For instance, `sed -i` syntax differs between GNU and BSD implementations. Cross-platform scripts should stick to standard flags or probe tool capabilities before invoking extensions.
 
-Vì vậy, một dự án có mã C dùng POSIX vẫn có thể mất tính khả chuyển nếu script build, script cài đặt hoặc công cụ kiểm thử phụ thuộc riêng vào GNU/Linux.
+Thus, even a project with portable POSIX C code can lose portability if build, installation, or test scripts depend strictly on GNU/Linux tools.
 
-## 9. Kiểm thử tính khả chuyển
+## 9. Testing Portability
 
-Khả năng biên dịch trên một máy không chứng minh chương trình đúng trên mọi hệ điều hành. Nên kiểm thử theo ma trận gồm nền tảng, trình biên dịch, thư viện và tình huống sử dụng.
+Compiling cleanly on one machine does not prove correctness across all operating systems. Test across a matrix of platforms, compilers, libraries, and scenarios.
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Biên dịch với chế độ cảnh báo nghiêm ngặt:** dùng các cảnh báo của trình biên dịch để phát hiện khai báo thiếu, chuyển đổi kiểu và phần mở rộng không mong muốn.
-2. **Biên dịch trên nhiều hệ Unix-like:** ví dụ Linux và macOS hoặc một hệ BSD, nếu các nền tảng đó thuộc phạm vi hỗ trợ.
-3. **Kiểm tra nền tảng đích khác:** nếu hỗ trợ Windows, kiểm tra riêng Windows native hoặc môi trường tương thích đã chọn.
-4. **Kiểm thử lỗi I/O:** thử tệp không tồn tại, thiếu quyền, hết dung lượng, dữ liệu rỗng, dữ liệu lớn và thao tác bị gián đoạn.
-5. **Kiểm thử đồng bộ:** chạy nhiều luồng hoặc tiến trình, kiểm tra tranh chấp dữ liệu, deadlock và timeout.
-6. **Kiểm thử hệ thống tệp:** thử tên tệp có chữ hoa/thường khác nhau, symbolic link, đường dẫn dài và quyền truy cập.
-7. **Kiểm thử thời gian và locale:** kiểm tra timeout, thay đổi đồng hồ, locale khác nhau và dữ liệu có encoding đã quy định.
-8. **Kiểm thử đóng gói:** xác nhận định dạng nhị phân, thư viện động, đường dẫn cấu hình và quyền thực thi phù hợp với môi trường triển khai.
+1. **Compile with strict warnings:** enable compiler warnings to catch missing declarations, implicit conversions, and unintended extensions.
+2. **Compile across multiple Unix-like systems:** such as Linux and macOS or a BSD, if supported.
+3. **Test non-Unix targets:** if supporting Windows, test native Windows or the chosen compatibility environment separately.
+4. **Test I/O failure cases:** missing files, permission denials, disk full, empty data, large data, and interrupted operations.
+5. **Test concurrency:** run multiple threads or processes, checking data races, deadlocks, and timeouts.
+6. **Test file system behaviors:** case sensitivity differences, symbolic links, long paths, and permissions.
+7. **Test time and locales:** verify timeouts, clock jumps, varying locales, and defined data encodings.
+8. **Test packaging:** confirm binary formats, dynamic libraries, config paths, and executable permissions fit the deployment target.
 
-Khi một kiểm thử thất bại trên một nền tảng, cần phân loại nguyên nhân: mã dùng API ngoài chuẩn, khác biệt hành vi được tiêu chuẩn cho phép, thiếu tùy chọn POSIX, lỗi trong giả định của chương trình hay lỗi riêng của môi trường build. Phân loại đúng giúp chọn cách sửa phù hợp.
+When a test fails on one platform, classify the cause: code using non-standard APIs, standard-permitted behavioral differences, missing POSIX options, flawed program assumptions, or build-environment bugs. Accurate classification leads to the right fix.
 
-## 10. Các lỗi thiết kế thường làm giảm tính khả chuyển
+## 10. Design Mistakes That Commonly Hurt Portability
 
-- **Gọi trực tiếp API đặc thù trong logic chính:** khiến mã nghiệp vụ phụ thuộc vào một nhân hoặc thư viện cụ thể.
-- **Dựa vào phần mở rộng mà không kiểm tra:** ví dụ dùng epoll hoặc kqueue trong phần mã được kỳ vọng chạy ở mọi nơi.
-- **Giả định một lần đọc hoặc ghi luôn hoàn tất:** có thể làm mất dữ liệu khi thao tác chỉ xử lý một phần.
-- **Bỏ qua errno và giá trị trả về:** khiến lỗi quyền truy cập, lỗi tệp hoặc gián đoạn bị hiểu thành kết quả hợp lệ.
-- **Giả định hệ thống tệp giống nhau:** đặc biệt về phân biệt hoa/thường, symbolic link, ACL và quyền sở hữu.
-- **Dùng cấu trúc hệ thống như định dạng dữ liệu riêng:** làm dữ liệu phụ thuộc layout của một nền tảng.
-- **Dùng thời gian lịch để đo timeout:** có thể sai khi đồng hồ hệ thống thay đổi.
-- **Dùng cú pháp Bash trong script /bin/sh:** làm script không chạy trên shell POSIX tối giản.
-- **Cho rằng mã nguồn POSIX tạo ra một tệp thực thi dùng chung:** bỏ qua khác biệt ABI, kiến trúc và định dạng nhị phân.
+- **Calling platform-specific APIs directly in core logic:** couples business logic to one kernel or library.
+- **Using extensions without checks:** e.g., using epoll or kqueue in code expected to run everywhere.
+- **Assuming single reads or writes always finish:** can silently lose data on partial transfers.
+- **Ignoring errno and return values:** causes permission errors, file errors, or interruptions to be treated as valid results.
+- **Assuming uniform file systems:** especially regarding case sensitivity, symbolic links, ACLs, and ownership.
+- **Using OS structs as custom data formats:** binds stored data to one platform's memory layout.
+- **Using wall-clock time for timeouts:** breaks when system clocks are adjusted.
+- **Using Bash syntax in `/bin/sh` scripts:** breaks on minimal POSIX shells.
+- **Assuming POSIX source yields one universal executable:** overlooks ABI, architecture, and binary format differences.
 
-Một lưu ý khác là khả năng khả chuyển không đồng nghĩa với an toàn. Ví dụ, kiểm tra quyền hoặc kiểm tra sự tồn tại của đường dẫn rồi mới mở tệp có thể tạo ra khoảng thời gian để đối tượng bị thay đổi (TOCTOU). Khi xử lý tệp trong môi trường nhiều người dùng hoặc có đối thủ, cần dùng các thao tác nguyên tử và giao diện kiểm soát đường dẫn phù hợp, đồng thời kiểm tra quyền theo mô hình bảo mật của nền tảng.
+Also note that portability does not equal security. For example, checking permissions or path existence before opening a file creates a window where the target can be swapped (TOCTOU). When handling files in multi-user or adversarial settings, use atomic operations, constrained path-resolution interfaces, and check permissions according to the platform's security model.
 
-## 11. Checklist khi xây dựng phần mềm dùng POSIX
+## 11. Checklist for Building POSIX Software
 
-Trước khi phát hành một chương trình cho nhiều hệ điều hành, hãy kiểm tra:
+Before releasing a program for multiple operating systems, verify:
 
-- [ ] Đã xác định hệ điều hành, kiến trúc và phiên bản POSIX tối thiểu cần hỗ trợ.
-- [ ] Đã liệt kê các tùy chọn POSIX hoặc phần mở rộng mà chương trình phụ thuộc.
-- [ ] Các header và feature test macro được khai báo đúng thứ tự.
-- [ ] Phần mở rộng nền tảng được giới hạn trong module triển khai riêng.
-- [ ] Mọi thao tác I/O đều kiểm tra giá trị trả về và xử lý I/O một phần.
-- [ ] Lỗi hệ thống được xử lý theo errno và ngữ nghĩa của từng giao diện.
-- [ ] Không giả định cấu trúc stat, dirent, quyền tệp hoặc đường dẫn giống nhau.
-- [ ] Script build và script vận hành dùng cú pháp, tùy chọn có tính khả chuyển.
-- [ ] Đã biên dịch và chạy kiểm thử trên các nền tảng thuộc phạm vi hỗ trợ.
-- [ ] Đã kiểm tra thư viện phụ thuộc, ABI và cách đóng gói cho từng nền tảng.
+- [ ] Target operating systems, architectures, and minimum POSIX version are defined.
+- [ ] POSIX options or extensions the program depends on are documented.
+- [ ] Headers and feature test macros are ordered properly.
+- [ ] Platform extensions are isolated inside dedicated backend modules.
+- [ ] Every I/O operation checks return values and handles partial I/O.
+- [ ] System errors are handled per errno and each interface's semantics.
+- [ ] No assumptions are made about identical stat/dirent layouts, permissions, or paths.
+- [ ] Build and operational scripts use portable syntax and flags.
+- [ ] Code is compiled and tested across all supported target platforms.
+- [ ] Library dependencies, ABIs, and packaging are verified per platform.
 
-## 12. Kết luận
+## 12. Conclusion
 
-POSIX tạo ra một hợp đồng giao diện chung cho nhiều dịch vụ hệ điều hành. Nhờ dùng các giao diện chuẩn như file descriptor, thao tác tiến trình, pthread, tín hiệu, thời gian và socket, chương trình có thể chia sẻ phần lớn mã nguồn giữa các hệ Unix-like.
+POSIX establishes a shared interface contract across many operating system services. By using standard interfaces such as file descriptors, process operations, pthreads, signals, clocks, and sockets, programs can share the bulk of their source code across Unix-like systems.
 
-Tính khả chuyển vẫn phụ thuộc vào cách chương trình xử lý khác biệt về hệ thống tệp, quyền truy cập, phần mở rộng, ABI, shell và môi trường triển khai. Thiết kế tốt bắt đầu bằng việc chọn rõ chuẩn cần hỗ trợ, cô lập phần phụ thuộc nền tảng, xử lý lỗi theo đúng hợp đồng và kiểm thử trên các hệ điều hành mục tiêu.
+Portability still depends on how programs handle differences in file systems, access rights, platform extensions, ABIs, shells, and deployment environments. Good design starts by picking the target standard clearly, isolating platform dependencies, handling errors per contract, and testing on all target operating systems.

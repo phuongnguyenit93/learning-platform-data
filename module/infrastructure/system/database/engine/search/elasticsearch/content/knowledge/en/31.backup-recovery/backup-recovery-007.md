@@ -1,76 +1,76 @@
-# Ma trận tương thích snapshot giữa các phiên bản
+# Snapshot Compatibility Matrix Across Versions
 
-## 1. Vì sao phải kiểm tra tương thích trước khi restore?
+## 1. Why check compatibility before restoring?
 
-Một snapshot có thể được tạo thành công trên cluster nguồn nhưng không thể khôi phục nguyên trạng lên cluster đích. Nguyên nhân thường nằm ở khác biệt phiên bản giữa snapshot, index được chứa trong snapshot và phiên bản Elasticsearch đích.
+A snapshot may be created successfully on a source cluster yet fail to restore as-is onto a target cluster. The cause usually lies in version differences between the snapshot, the indices contained in the snapshot, and the target Elasticsearch version.
 
-Ví dụ, cluster Elasticsearch 7.17 tạo snapshot chứa hai index: `orders-2025` được tạo bởi 7.17 và `audit-legacy` được tạo bởi 6.8. Snapshot version 7.17 có thể tương thích với cluster 8.18, nhưng index 6.8 có thể cần archive functionality. Chỉ nhìn phiên bản snapshot là chưa đủ.
+For example, an Elasticsearch 7.17 cluster creates a snapshot containing two indices: `orders-2025` created on 7.17 and `audit-legacy` created on 6.8. Snapshot version 7.17 may be compatible with an 8.18 cluster, yet the 6.8 index may require archive functionality. Looking only at the snapshot version is not enough.
 
-Khi lập kế hoạch restore, cần kiểm tra ba lớp:
+When planning a restore, inspect three layers:
 
-1. **Snapshot version**: phiên bản Elasticsearch đã tạo snapshot.
-2. **Index creation version**: phiên bản đã tạo từng index nằm trong snapshot.
-3. **Feature-state compatibility**: khả năng tương thích của dữ liệu hệ thống như Kibana saved objects, Security, Fleet và các feature state khác.
+1. **Snapshot version**: the Elasticsearch version that created the snapshot.
+2. **Index creation version**: the version that created each index inside the snapshot.
+3. **Feature-state compatibility**: compatibility of system data such as Kibana saved objects, Security, Fleet, and other feature states.
 
-Bài học thuộc chương **Sao lưu và khôi phục** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Nắm được ma trận tương thích giúp xây dựng kế hoạch phục hồi và di chuyển dữ liệu giữa các phiên bản một cách an toàn.
+This lesson belongs to the **Backup and Recovery** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. Mastering the compatibility matrix enables planning safe data recovery and migration across versions.
 
-Sau bài học, bạn có thể đọc ma trận snapshot compatibility, phân biệt snapshot version với index creation version, nhận diện archive indices và searchable snapshots, chọn đường restore hoặc reindex phù hợp, và lập kế hoạch chuyển dữ liệu qua major version.
+After this lesson, you will be able to read the snapshot compatibility matrix, distinguish snapshot version from index creation version, recognize archive indices and searchable snapshots, choose the right restore or reindex path, and plan data migrations across major versions.
 
-## 2. Ba lớp tương thích cần phân biệt
+## 2. Three compatibility layers to distinguish
 
-| Lớp | Câu hỏi cần trả lời | Nếu không tương thích |
+| Layer | Question to answer | If incompatible |
 |---|---|---|
-| Snapshot version | Cluster đích có thể đọc snapshot do phiên bản nguồn tạo không? | Không thể restore snapshot lên phiên bản Elasticsearch cũ hơn phiên bản đã tạo snapshot. |
-| Index creation version | Cluster đích có thể mở index với định dạng nội bộ và mapping của nó không? | Index restore có thể thất bại hoặc chỉ có thể truy cập ở dạng archive/searchable snapshot. |
-| Feature-state compatibility | Kibana hoặc feature khác có hiểu dữ liệu hệ thống được restore không? | Elasticsearch có thể restore thành công nhưng ứng dụng có thể không khởi động hoặc không dùng được dữ liệu đó. |
+| Snapshot version | Can the target cluster read a snapshot created by the source version? | Cannot restore a snapshot onto an Elasticsearch version older than the version that created the snapshot. |
+| Index creation version | Can the target cluster open the index with its internal format and mapping? | Index restore may fail or only be accessible as an archive/searchable snapshot. |
+| Feature-state compatibility | Can Kibana or another feature understand the restored system data? | Elasticsearch may restore successfully, yet the application may fail to start or use that data. |
 
-Ba lớp này độc lập với nhau. Snapshot version hợp lệ không bảo đảm tất cả index trong snapshot đều tương thích. Index tương thích ở tầng Elasticsearch cũng không bảo đảm Kibana saved objects hoặc dữ liệu nội bộ của một feature có thể được sử dụng ngay.
+These three layers are independent. A valid snapshot version does not guarantee all indices inside the snapshot are compatible. An index compatible at the Elasticsearch layer also does not guarantee Kibana saved objects or a feature's internal data can be used immediately.
 
-Khi phân tích lỗi, hãy xác định lỗi xảy ra ở lớp nào trước khi chọn cách khắc phục.
+When analyzing errors, determine which layer failed before choosing a remediation path.
 
-## 3. Quy tắc tương thích của snapshot version
+## 3. Snapshot version compatibility rules
 
-Quy tắc cơ bản: **không thể restore snapshot vào phiên bản Elasticsearch cũ hơn phiên bản đã tạo snapshot**.
+Basic rule: **you cannot restore a snapshot into an Elasticsearch version older than the version that created the snapshot**.
 
-Ví dụ:
+Examples:
 
-| Snapshot được tạo trên | Cluster đích | Kết quả ở lớp snapshot version |
+| Snapshot created on | Target cluster | Result at snapshot version layer |
 |---|---|---|
-| 7.17.0 | 8.19.x | Có thể, nếu các index và feature state cũng tương thích. |
-| 8.18.0 | 9.5.7 | Có thể, nếu các index và feature state cũng tương thích. |
-| 9.2.0 | 9.5.7 | Có thể, nếu các index và feature state cũng tương thích. |
-| 9.5.7 | 9.2.0 | Không thể. |
-| 8.19.0 | 8.18.0 | Không thể. |
-| 8.18.0 | 8.19.0 | Có thể, nếu các index cũng tương thích. |
+| 7.17.0 | 8.19.x | Possible, if indices and feature states are also compatible. |
+| 8.18.0 | 9.5.7 | Possible, if indices and feature states are also compatible. |
+| 9.2.0 | 9.5.7 | Possible, if indices and feature states are also compatible. |
+| 9.5.7 | 9.2.0 | Not possible. |
+| 8.19.0 | 8.18.0 | Not possible. |
+| 8.18.0 | 8.19.0 | Possible, if indices are also compatible. |
 
-Quy tắc này áp dụng cả khi khác patch hoặc minor trong cùng major. Không xem snapshot được tạo ở phiên bản cao hơn như một phương án downgrade.
+This rule applies even across patch or minor versions within the same major version. Do not treat a snapshot created on a higher version as a downgrade mechanism.
 
-Nếu cần rollback sau một lần nâng cấp thất bại, hãy restore snapshot được tạo trước khi bắt đầu nâng cấp vào cluster chạy phiên bản cũ. Không nâng cấp cluster lên phiên bản mới rồi cố restore snapshot mới hơn vào cluster cũ.
+If you need to roll back after a failed upgrade, restore a snapshot created before starting the upgrade onto a cluster running the older version. Never upgrade a cluster to a newer version and then attempt to restore a newer snapshot onto an older cluster.
 
-## 4. Index creation version ảnh hưởng đến điều gì?
+## 4. How does index creation version affect restores?
 
-Mỗi index lưu metadata về phiên bản đã tạo nó. Metadata này phản ánh định dạng index và các giả định mà Elasticsearch dùng khi đọc segment, mapping và metadata.
+Every index stores metadata recording the version that created it. This metadata reflects the index format and assumptions Elasticsearch uses when reading segments, mappings, and metadata.
 
-Một index được tạo từ lâu có thể vẫn tồn tại trong cluster đã nâng cấp nhiều lần. Phiên bản cluster hiện tại không làm thay đổi creation version của index.
+An index created long ago may still exist in a cluster upgraded multiple times. The current cluster version does not alter an index's creation version.
 
-Ví dụ:
+Example:
 
 ```text
-Cluster hiện tại: Elasticsearch 8.19
+Current cluster: Elasticsearch 8.19
   orders-2026       created version: 8.19
   orders-2024       created version: 7.17
   audit-archive     created version: 6.8
 ```
 
-Khi tạo snapshot ở 8.19, snapshot version là 8.19 nhưng từng index vẫn giữ creation version riêng. Vì vậy, một snapshot có thể chứa cả index hiện đại và index legacy.
+When creating a snapshot on 8.19, the snapshot version is 8.19, yet each index retains its own creation version. Consequently, a single snapshot can contain both modern indices and legacy indices.
 
-Trước khi nâng cấp major hoặc di chuyển snapshot sang cluster khác, hãy lập inventory index creation version. Không suy ra creation version từ tên index, ngày tạo hoặc phiên bản cluster hiện tại.
+Before a major upgrade or moving snapshots to another cluster, build an index creation version inventory. Never infer creation version from index names, creation dates, or the current cluster version.
 
-## 5. Ma trận tương thích index khi restore
+## 5. Index compatibility matrix during restore
 
-Bảng dưới đây là ma trận chính thức trong tài liệu Elastic hiện hành tại thời điểm biên soạn, với các dải phiên bản đích đến Elasticsearch 9.5.7. Cột là phiên bản cluster đích; hàng là phiên bản đã tạo index.
+The table below reflects the official matrix in Elastic documentation current at the time of writing, covering target version ranges up to Elasticsearch 9.5.7. Columns represent the target cluster version; rows represent the version that created the index.
 
-| Index được tạo trong | Đích 9.0.0–9.5.7 | Đích 8.3–8.19 | Đích 8.0–8.2 | Đích 7.2–7.17 | Đích 7.0–7.1 | Đích 6.8 |
+| Index created in | Target 9.0.0–9.5.7 | Target 8.3–8.19 | Target 8.0–8.2 | Target 7.2–7.17 | Target 7.0–7.1 | Target 6.8 |
 |---|---:|---:|---:|---:|---:|---:|
 | 5.0–5.6 | ✓¹ | ✓¹ | ✗ | ✗ | ✗ | ✓ |
 | 6.0–6.7 | ✓¹ | ✓¹ | ✗ | ✓ | ✓ | ✓ |
@@ -80,117 +80,117 @@ Bảng dưới đây là ma trận chính thức trong tài liệu Elastic hiệ
 | 8.0–8.19 | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | 9.0.0–9.5.7 | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
 
-Chú thích:
+Legend:
 
-- **✓**: có thể restore theo cơ chế index thông thường.
-- **✓¹**: được hỗ trợ bằng **archive indices**; index legacy có dạng chỉ đọc.
-- **✓¹ ²**: được hỗ trợ bằng archive indices hoặc **searchable snapshots**.
-- **✗**: không tương thích với cluster đích trong ma trận này.
+- **✓**: can be restored as a regular index.
+- **✓¹**: supported via **archive indices**; legacy indices are read-only.
+- **✓¹ ²**: supported via archive indices or **searchable snapshots**.
+- **✗**: incompatible with the target cluster in this matrix.
 
-Ma trận thay đổi khi Elastic phát hành phiên bản mới. Trước khi thực hiện production restore, hãy đối chiếu lại tài liệu Snapshot compatibility đúng phiên bản đích đang chạy.
+The matrix changes as Elastic releases new versions. Before executing a production restore, verify the Snapshot compatibility documentation for the exact target version running.
 
-## 6. Cách đọc ma trận: ví dụ thực tế
+## 6. How to read the matrix: practical examples
 
-**Ví dụ A — Index 8.18 restore vào 9.5.7**
+**Example A — 8.18 index restored into 9.5.7**
 
-Hàng `8.0–8.19`, cột `9.0.0–9.5.7` là ✓. Index có thể được restore như index thông thường nếu snapshot version và các điều kiện restore khác hợp lệ.
+Row `8.0–8.19`, column `9.0.0–9.5.7` is ✓. The index can be restored as a regular index if the snapshot version and other restore conditions are valid.
 
-**Ví dụ B — Index 6.8 restore vào 8.18**
+**Example B — 6.8 index restored into 8.18**
 
-Hàng `6.8`, cột `8.3–8.19` là ✓¹. Cần archive functionality. Nếu cố restore như index thông thường, thao tác có thể thất bại.
+Row `6.8`, column `8.3–8.19` is ✓¹. Archive functionality is required. Attempting to restore as a regular index may fail.
 
-**Ví dụ C — Index 7.17 restore vào 9.5.7**
+**Example C — 7.17 index restored into 9.5.7**
 
-Hàng `7.2–7.17`, cột `9.0.0–9.5.7` là ✓¹ ². Có thể dùng archive index hoặc searchable snapshot. Đây không đồng nghĩa index được mở như một regular writable index.
+Row `7.2–7.17`, column `9.0.0–9.5.7` is ✓¹ ². Archive indices or searchable snapshots can be used. This does not mean the index opens as a regular writable index.
 
-**Ví dụ D — Index 8.18 restore về 8.15**
+**Example D — 8.18 index restored back to 8.15**
 
-Không có đường restore ngược phiên bản. Index được tạo bởi 8.18 không thể restore vào cluster 8.15, dù cùng major.
+There is no backward-version restore path. An index created by 8.18 cannot be restored into an 8.15 cluster, even within the same major version.
 
-## 7. Snapshot 7.17 có thể tương thích nhưng index 6.8 vẫn bị từ chối
+## 7. A 7.17 snapshot may be compatible while a 6.8 index is still rejected
 
-Đây là tình huống dễ gây nhầm nhất.
+This is the most easily misunderstood scenario.
 
-Giả sử cluster Elasticsearch 7.17 chứa:
+Suppose an Elasticsearch 7.17 cluster contains:
 
-- `orders-v7`, tạo bởi 7.17.
-- `audit-v6`, tạo bởi 6.8.
+- `orders-v7`, created by 7.17.
+- `audit-v6`, created by 6.8.
 
-Cluster 7.17 tạo snapshot `pre-upgrade-717`. Snapshot version 7.17 nhỏ hơn 8.18 nên không vi phạm quy tắc snapshot version.
+The 7.17 cluster creates snapshot `pre-upgrade-717`. Snapshot version 7.17 is lower than 8.18, so it does not violate the snapshot version rule.
 
-Tuy nhiên:
+However:
 
-- `orders-v7`: hàng 7.2–7.17, cột 8.3–8.19 là ✓, có thể restore như index thông thường.
-- `audit-v6`: hàng 6.8, cột 8.3–8.19 là ✓¹, cần archive functionality.
+- `orders-v7`: row 7.2–7.17, column 8.3–8.19 is ✓, and can be restored as a regular index.
+- `audit-v6`: row 6.8, column 8.3–8.19 is ✓¹, requiring archive functionality.
 
-Nếu restore toàn bộ snapshot mà không xử lý index legacy, một index không tương thích có thể làm request restore thất bại. Hãy kiểm kê từng index và tách nhóm restore.
+If you restore the entire snapshot without handling the legacy index, one incompatible index can cause the restore request to fail. Inventory each index and separate restore batches.
 
-## 8. Archive indices trên Elasticsearch 8 và 9
+## 8. Archive indices on Elasticsearch 8 and 9
 
-Archive indices cho phép truy cập dữ liệu cũ trong các trường hợp index creation version không còn được hỗ trợ như regular index.
+Archive indices allow accessing old data when an index creation version is no longer supported as a regular index.
 
-Đặc điểm chính:
+Key characteristics:
 
-- Dữ liệu được truy cập ở chế độ **read-only**.
-- Dùng cho compliance, audit, điều tra hoặc tra cứu lịch sử ít thường xuyên.
-- Không hỗ trợ Get API và các write APIs.
-- Có thể chạy Search API và Field Capabilities API.
-- Query và aggregation chỉ hoạt động trên các field type được hỗ trợ.
-- Có thể dùng `_source` để reindex dữ liệu sang một regular index mới.
+- Data is accessed in **read-only** mode.
+- Used for compliance, auditing, investigations, or infrequent historical lookups.
+- Does not support the Get API or write APIs.
+- Can run the Search API and Field Capabilities API.
+- Queries and aggregations work only on supported field types.
+- `_source` can be used to reindex data into a new regular index.
 
-Trong Elasticsearch 9, archive functionality có thể import các index cũ tạo bởi Elasticsearch 5, 6 hoặc 7. Mapping cũ được chuyển đổi ở mức tốt nhất có thể; nếu không thể tự động import, mapping gốc có thể được lưu trong `_meta` để người vận hành xem và điều chỉnh.
+In Elasticsearch 9, archive functionality can import old indices created by Elasticsearch 5, 6, or 7. Old mappings are converted on a best-effort basis; if automatic import fails, the original mapping can be stored in `_meta` for operators to inspect and adapt.
 
-Archive index không phù hợp làm index giao dịch hiện hành. Nếu ứng dụng cần update, delete, Get API hoặc các field/query capabilities đầy đủ, hãy reindex sang regular index.
+An archive index is unsuitable as a live transactional index. If the application needs updates, deletes, the Get API, or full field/query capabilities, reindex into a regular index.
 
-## 9. Field capabilities của archive indices
+## 9. Field capabilities of archive indices
 
-Archive indices không bảo đảm toàn bộ mapping cũ có hành vi giống regular index mới. Các field type được tài liệu Elastic liệt kê cho khả năng query thông thường bao gồm:
+Archive indices do not guarantee that all legacy mappings behave like new regular indices. Field types listed by Elastic documentation for general query support include:
 
 - Numeric types.
 - `boolean`, `ip`, `geo_point`.
-- `date` với định dạng hoạt động tương thích.
-- `keyword` với normalizer tương thích.
-- `text` với giới hạn về scoring; các query trả constant score 1.0.
-- Multi-fields, field aliases và object fields.
-- Một số metadata fields cơ bản.
-- Runtime fields và `_source`.
+- `date` with compatible formats.
+- `keyword` with compatible normalizers.
+- `text` with scoring limitations; queries return a constant score of 1.0.
+- Multi-fields, field aliases, and object fields.
+- Certain basic metadata fields.
+- Runtime fields and `_source`.
 
-Mapping cũ được import gần nhất có thể. Nếu mapping không được hỗ trợ hoặc tự động chuyển đổi thất bại, Elasticsearch có thể tạo archive index mà không áp dụng mapping cũ, đồng thời lưu mapping gốc trong `_meta`.
+Old mappings are imported as closely as possible. If a mapping is unsupported or automatic conversion fails, Elasticsearch may create the archive index without applying the old mapping, while saving the original mapping in `_meta`.
 
-Khi điều tra dữ liệu legacy, kiểm tra mapping và field capabilities thực tế trước khi dựa vào analyzer, normalizer, scoring hoặc aggregation.
+When investigating legacy data, check actual mappings and field capabilities before relying on analyzers, normalizers, scoring, or aggregations.
 
-## 10. Searchable snapshots cho index legacy
+## 10. Searchable snapshots for legacy indices
 
-Searchable snapshots cho phép mount dữ liệu từ snapshot repository thành index chỉ đọc có thể tìm kiếm.
+Searchable snapshots allow mounting data from a snapshot repository as a searchable read-only index.
 
-Trong ma trận hiện hành, index tạo bởi Elasticsearch 7.x có thể được truy cập trên Elasticsearch 9.x qua searchable snapshots. Đây là một lựa chọn khi cần truy vấn dữ liệu legacy mà không chuyển toàn bộ dữ liệu thành regular index.
+In the current matrix, indices created by Elasticsearch 7.x can be accessed on Elasticsearch 9.x via searchable snapshots. This is an option when you need to query legacy data without converting all data into regular indices.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Searchable snapshots yêu cầu Enterprise license.
-- Index được mount ở chế độ read-only.
-- Repository chứa snapshot gốc phải được đăng ký và truy cập được.
-- Không xóa snapshot gốc khi vẫn còn index đang mount dựa trên snapshot đó.
-- Có thể dùng fully mounted hoặc partially mounted tùy mục tiêu lưu trữ và hiệu năng.
-- Searchable snapshots không thay thế quy trình backup; snapshot repository vẫn là bản dữ liệu đầy đủ.
+- Searchable snapshots require an Enterprise license.
+- The index is mounted in read-only mode.
+- The repository containing the original snapshot must be registered and accessible.
+- Do not delete the original snapshot while any index mounted on that snapshot still exists.
+- Can use fully mounted or partially mounted tiers depending on storage and performance goals.
+- Searchable snapshots do not replace backup procedures; the snapshot repository remains the complete data copy.
 
-Nếu cần sửa document hoặc dùng index như dữ liệu hiện hành, hãy rehydrate searchable snapshot thành regular index hoặc reindex sang index mới.
+If you need to modify documents or use the index as live data, rehydrate the searchable snapshot into a regular index or reindex into a new index.
 
-## 11. Reindex để chuyển dữ liệu legacy thành regular index
+## 11. Reindexing to convert legacy data into a regular index
 
-Khi archive index hoặc searchable snapshot chỉ cung cấp quyền đọc, có thể tạo index mới trên phiên bản đích và nạp lại document.
+When an archive index or searchable snapshot provides only read access, you can create a new index on the target version and reload the documents.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Restore hoặc mount index legacy trên một cluster có khả năng đọc nó.
-2. Xác nhận `_source` được bật và dữ liệu cần thiết có thể đọc.
-3. Tạo regular index mới trên cluster đích với mapping/settings đã thiết kế lại.
-4. Dùng Reindex from remote hoặc pipeline di chuyển dữ liệu để đọc document từ cluster nguồn và ghi vào index đích.
-5. So sánh document count, mẫu dữ liệu, mapping, aggregation và kết quả query.
-6. Chuyển alias hoặc ứng dụng sang index mới sau khi xác minh.
-7. Giữ snapshot nguồn theo chính sách retention.
+1. Restore or mount the legacy index on a cluster capable of reading it.
+2. Confirm `_source` is enabled and required data is readable.
+3. Create a new regular index on the target cluster with redesigned mappings/settings.
+4. Use Reindex from remote or a data migration pipeline to read documents from the source cluster and write into the target index.
+5. Compare document counts, sample data, mappings, aggregations, and query results.
+6. Switch aliases or applications to the new index after verification.
+7. Retain the source snapshot per retention policy.
 
-Ví dụ tạo index đích trước khi reindex:
+Example creating the target index before reindexing:
 
 ```http
 PUT /orders-v2
@@ -219,64 +219,64 @@ PUT /orders-v2
 }
 ```
 
-Reindex from remote cần `_source` ở index nguồn. Nó có thể mất nhiều thời gian hơn snapshot restore; hãy chạy thử với một tập con để ước lượng thời gian, băng thông và tải cluster.
+Reindex from remote requires `_source` on the source index. It can take much longer than a snapshot restore; test with a subset to estimate duration, bandwidth, and cluster load.
 
-## 12. Snapshot compatibility không phải upgrade compatibility
+## 12. Snapshot compatibility is not upgrade compatibility
 
-Restore snapshot và upgrade cluster là hai quy trình khác nhau.
+Restoring snapshots and upgrading clusters are two different processes.
 
-- **Restore compatibility** trả lời liệu dữ liệu từ snapshot có thể được đưa vào cluster đích hay không.
-- **Upgrade path** xác định phiên bản nguồn được phép nâng cấp trực tiếp lên phiên bản đích và các bước chuẩn bị bắt buộc.
+- **Restore compatibility** answers whether data from a snapshot can be loaded into the target cluster.
+- **Upgrade path** defines which source versions are permitted to upgrade directly to the target version and the mandatory preparation steps.
 
-Ví dụ, ma trận cho thấy index tạo bởi 8.x có thể restore vào Elasticsearch 9.x. Điều đó không có nghĩa mọi cluster 8.x đều được phép nâng cấp trực tiếp lên mọi bản 9.x.
+For example, the matrix shows indices created by 8.x can be restored into Elasticsearch 9.x. That does not mean every 8.x cluster is allowed to upgrade directly to every 9.x release.
 
-Theo hướng dẫn nâng cấp hiện hành:
+Per current upgrade guidance:
 
-- Nâng cấp major từ 8.x lên 9.1 hoặc mới hơn yêu cầu cluster nguồn ở 8.19.x.
-- Với mục tiêu 9.0.x, 8.18.x là đường tương thích được hỗ trợ.
-- Trước khi nâng cấp, xử lý index được tạo trước 8.0.0 theo yêu cầu Upgrade Assistant; các index cũ phải được reindex, xóa hoặc archive trước khi nâng cấp lên 9.x.
+- Major upgrades from 8.x to 9.1 or newer require the source cluster to be on 8.19.x.
+- For target 9.0.x, 8.18.x is the supported path.
+- Before upgrading, resolve indices created before 8.0.0 per Upgrade Assistant requirements; legacy indices must be reindexed, deleted, or archived before upgrading to 9.x.
 
-Không dùng restore snapshot như một cách bỏ qua quy trình nâng cấp hoặc các bước migration bắt buộc.
+Do not use snapshot restore as a way to bypass upgrade procedures or mandatory migration steps.
 
-## 13. Kibana và feature-state compatibility
+## 13. Kibana and feature-state compatibility
 
-Elasticsearch có thể chấp nhận một snapshot nhưng Kibana vẫn từ chối khởi động sau khi restore. Kibana áp dụng quy tắc tương thích riêng cho saved objects và system indices.
+Elasticsearch may accept a snapshot while Kibana still refuses to start after restore. Kibana enforces its own compatibility rules for saved objects and system indices.
 
-Ví dụ:
+Example:
 
-- Snapshot được tạo trên cluster Elasticsearch/Kibana 8.1.
-- Restore sang Elasticsearch 9.2 có thể thành công ở tầng Elasticsearch.
-- Kibana 9.x có thể không chạy migration nếu `.kibana` và `.kibana_task_manager` được ghi lần cuối bởi phiên bản cũ hơn 8.18.
+- A snapshot was created on an Elasticsearch/Kibana 8.1 cluster.
+- Restoring to Elasticsearch 9.2 may succeed at the Elasticsearch layer.
+- Kibana 9.x may fail to run migrations if `.kibana` and `.kibana_task_manager` were last written by a version older than 8.18.
 
-Để chuyển Kibana state từ 8.x sang 9.x, dùng cluster trung gian:
+To move Kibana state from 8.x to 9.x, use an intermediate cluster:
 
-1. Restore snapshot vào cluster chạy Kibana 8.19.x. Nếu đích là 9.0.x, tài liệu hướng dẫn có thể dùng 8.18.x.
-2. Khởi động Kibana và chờ saved object migrations hoàn tất.
-3. Tạo snapshot mới từ cluster trung gian đã migrate.
-4. Restore snapshot mới sang cluster 9.x.
-5. Khởi động Kibana 9.x và chờ migration tiếp theo hoàn tất.
+1. Restore the snapshot onto a cluster running Kibana 8.19.x. If the target is 9.0.x, guidance may allow 8.18.x.
+2. Start Kibana and wait for saved object migrations to finish.
+3. Take a new snapshot from the migrated intermediate cluster.
+4. Restore the new snapshot onto the 9.x cluster.
+5. Start Kibana 9.x and wait for subsequent migrations to complete.
 
-Nếu chỉ cần dữ liệu nghiệp vụ và chấp nhận cấu hình Kibana mới, có thể restore mà không restore feature state `kibana`.
+If you only need business data and accept a fresh Kibana setup, you can restore without restoring the `kibana` feature state.
 
-## 14. Feature states và system indices từ Elasticsearch 8.0
+## 14. Feature states and system indices starting in Elasticsearch 8.0
 
-Từ Elasticsearch 8.0, system indices và system data streams chỉ được backup/restore thông qua feature states tương ứng. Không restore chúng như regular index.
+Starting in Elasticsearch 8.0, system indices and system data streams may only be backed up/restored through their corresponding feature states. Do not restore them as regular indices.
 
-Feature state chứa dữ liệu và cấu hình mà một Elastic feature sử dụng, ví dụ:
+A feature state holds data and configurations used by an Elastic feature, such as:
 
 - Security.
 - Kibana.
 - Fleet.
 - Watcher.
-- Các feature khác tùy phiên bản.
+- Other features depending on version.
 
-Liệt kê feature states:
+List feature states:
 
 ```http
 GET /_features
 ```
 
-Khi restore, dùng tham số `feature_states` để chọn feature cần khôi phục. Ví dụ khái quát:
+During restore, use the `feature_states` parameter to choose which features to recover. General example:
 
 ```http
 POST /_snapshot/backup_repo/pre_upgrade/_restore
@@ -288,18 +288,18 @@ POST /_snapshot/backup_repo/pre_upgrade/_restore
 }
 ```
 
-Chỉ khôi phục feature state khi có kế hoạch rõ ràng. Security feature state có thể chứa dữ liệu xác thực và phân quyền; Kibana feature state chứa saved objects và dữ liệu quản trị. Restore nhầm vào cluster đang hoạt động có thể ghi đè hoặc làm thay đổi trạng thái ứng dụng.
+Restore feature states only with a clear plan. The Security feature state may hold authentication and authorization data; the Kibana feature state holds saved objects and management data. Restoring mistakenly onto a live cluster can overwrite or alter application state.
 
-## 15. Global state có ảnh hưởng đến cluster đích
+## 15. Global state affects the target cluster
 
-Snapshot mặc định có thể chứa cluster state gồm persistent cluster settings, index templates, ingest pipelines, ILM policies, stored scripts và feature states (đối với snapshot tạo từ 7.12.0 trở đi).
+By default, a snapshot can include cluster state comprising persistent cluster settings, index templates, ingest pipelines, ILM policies, stored scripts, and feature states (for snapshots created from 7.12.0 onward).
 
-Khi restore vào cluster có sẵn, tham số `include_global_state` cần được chọn có chủ đích:
+When restoring into an existing cluster, set `include_global_state` intentionally:
 
-- `false`: không thay cluster global state bằng state từ snapshot; đây là mặc định của Restore API.
-- `true`: restore global state và các feature states theo quy tắc API; có thể thay thế persistent settings, composable templates, ingest pipelines và ILM policies hiện có.
+- `false`: do not replace cluster global state with state from the snapshot; this is the default of the Restore API.
+- `true`: restore global state and feature states per API rules; can replace existing persistent settings, composable templates, ingest pipelines, and ILM policies.
 
-Ví dụ restore một index nghiệp vụ mà không thay cấu hình cluster:
+Example restoring a business index without changing cluster configurations:
 
 ```http
 POST /_snapshot/backup_repo/nightly_2026_11_29/_restore
@@ -309,68 +309,68 @@ POST /_snapshot/backup_repo/nightly_2026_11_29/_restore
 }
 ```
 
-Snapshot không chứa transient cluster settings, registered snapshot repositories, node configuration files hoặc security configuration files. Hãy lưu các cấu hình ngoài snapshot theo quy trình quản lý hạ tầng.
+Snapshots do not include transient cluster settings, registered snapshot repositories, node configuration files, or security configuration files. Save external configurations via infrastructure management procedures.
 
-## 16. Kiểm tra snapshot và repository trước restore
+## 16. Checking snapshot and repository before restore
 
-Trước tiên, xác nhận repository đã được đăng ký và truy cập được. Restore chỉ chạy trên cluster đang hoạt động và đã bầu được master; global metadata của cluster phải cho phép ghi, không có cluster block ngăn thay đổi metadata. Snapshot chỉ backup các index đang mở; index đã đóng tại thời điểm snapshot sẽ không có dữ liệu trong snapshot để restore.
+First, confirm the repository is registered and accessible. Restore only runs on a live cluster with an elected master; cluster global metadata must be writable with no cluster blocks preventing metadata changes. Snapshots only back up open indices; indices closed at snapshot time have no data in the snapshot to restore.
 
-Cluster đích cũng cần đủ dung lượng cho index/data stream được khôi phục. Nếu restore data stream, chuẩn bị matching index template như mục 19. Khi chuyển repository từ cluster nguồn sang cluster đích, dùng chế độ read-only nếu cluster nguồn vẫn có quyền ghi repository.
+The target cluster also needs sufficient disk space for restored indices/data streams. When restoring a data stream, prepare a matching index template as described in Section 19. When transferring a repository from source to target cluster, use read-only mode if the source cluster still has write access to the repository.
 
 ```http
 GET /_snapshot
 ```
 
-Liệt kê snapshot:
+List snapshots:
 
 ```http
 GET /_snapshot/backup_repo/_all?verbose=false
 ```
 
-Đọc metadata của một snapshot cụ thể:
+Inspect metadata for a specific snapshot:
 
 ```http
 GET /_snapshot/backup_repo/pre_upgrade_2026_11_29
 ```
 
-Kiểm tra các thông tin:
+Check these fields:
 
-- `version`: phiên bản Elasticsearch tạo snapshot.
-- `state`: trạng thái snapshot.
-- `indices`: danh sách index trong snapshot.
-- `feature_states`: các feature state có trong snapshot.
-- `start_time` và `end_time`: khoảng thời gian snapshot được thực hiện.
-- Shard counts và failure details.
+- `version`: Elasticsearch version that created the snapshot.
+- `state`: snapshot status.
+- `indices`: list of indices in the snapshot.
+- `feature_states`: feature states present in the snapshot.
+- `start_time` and `end_time`: time window when the snapshot ran.
+- Shard counts and failure details.
 
-Nếu cluster nguồn vẫn ghi vào repository, đăng ký repository ở cluster đích dưới dạng read-only. Không để hai cluster cùng ghi vào một repository tại cùng thời điểm; thao tác ngoài Elasticsearch có thể làm hỏng repository.
+If the source cluster still writes to the repository, register the repository on the target cluster as read-only. Never let two clusters write to one repository simultaneously; operations outside Elasticsearch can corrupt the repository.
 
-## 17. Kiểm kê index creation version
+## 17. Inventorying index creation versions
 
-Nếu còn truy cập được cluster nguồn, lấy creation version của từng index trước khi snapshot hoặc trước khi nâng cấp:
+If you still have access to the source cluster, retrieve the creation version of each index before snapshotting or upgrading:
 
 ```http
 GET /orders-*/_settings?filter_path=*.settings.index.version.created
 ```
 
-Kết quả chứa version ID nội bộ trong `index.version.created`. Lưu inventory này cùng snapshot metadata và kế hoạch restore.
+The output contains the internal version ID in `index.version.created`. Save this inventory with snapshot metadata and the restore plan.
 
-Nếu chỉ còn repository snapshot, metadata snapshot cho biết danh sách index và snapshot version nhưng không nên giả định snapshot version là creation version của từng index. Có thể cần restore vào cluster trung gian tương thích để kiểm tra index settings hoặc đọc metadata index.
+If only the snapshot repository remains, snapshot metadata shows the index list and snapshot version, but do not assume the snapshot version equals each index's creation version. You may need to restore into a compatible intermediate cluster to inspect index settings or read index metadata.
 
-Tạo bảng inventory:
+Create an inventory table:
 
-| Index | Creation version | Loại dữ liệu | Cách phục hồi dự kiến |
+| Index | Creation version | Data type | Planned recovery method |
 |---|---|---|---|
-| `orders-2026` | 8.x | Nghiệp vụ hiện hành | Regular restore |
-| `orders-2024` | 7.17 | Lịch sử thường tra cứu | Archive hoặc searchable snapshot; reindex nếu cần ghi |
-| `audit-legacy` | 6.8 | Audit dài hạn | Archive; reindex nếu cần regular index |
+| `orders-2026` | 8.x | Live business data | Regular restore |
+| `orders-2024` | 7.17 | Frequently queried history | Archive or searchable snapshot; reindex if writes needed |
+| `audit-legacy` | 6.8 | Long-term audit | Archive; reindex if regular index needed |
 
-Đây là ví dụ minh họa. Hãy lấy creation version thực tế từ từng index.
+This is an illustrative example. Always retrieve actual creation versions from each index.
 
-## 18. Restore một index và đổi tên để tránh xung đột
+## 18. Restoring an index and renaming to avoid conflicts
 
-Khi cluster đích đã có index cùng tên, restore có thể thất bại. Không restore đè lên một index đang mở.
+When the target cluster already has an index with the same name, restore may fail. Do not restore over an open index.
 
-Một cách an toàn để kiểm tra dữ liệu lịch sử là restore với tên mới:
+A safe way to inspect historical data is restoring with a new name:
 
 ```http
 POST /_snapshot/backup_repo/nightly_2026_11_29/_restore
@@ -382,155 +382,154 @@ POST /_snapshot/backup_repo/nightly_2026_11_29/_restore
 }
 ```
 
-Sau đó kiểm tra:
+Then check:
 
 ```http
 GET /_cat/indices/recovered-*?v
 GET /recovered-orders-2026/_count
 ```
 
-Rename restore hữu ích khi so sánh dữ liệu trước/sau một thay đổi hoặc khôi phục một phần mà không xóa dữ liệu hiện tại.
+Rename restores are useful when comparing data before and after a change or performing partial recovery without deleting existing data.
 
-Nếu muốn restore vào tên index đang tồn tại, index đích phải được đóng và có cùng số primary shards với index trong snapshot. Restore tự mở index sau khi hoàn tất. Hãy dừng indexing hoặc điều phối ghi để tránh ứng dụng tạo lại index trong lúc restore.
+If you must restore onto an existing index name, the target index must be closed and have the same number of primary shards as the index in the snapshot. Restore automatically opens the index upon completion. Pause indexing or coordinate writes to avoid the application recreating the index during restore.
 
-## 19. Điều kiện riêng khi restore data stream
+## 19. Specific requirements when restoring data streams
 
-Khi restore data stream, snapshot cũng chứa các backing indices của stream.
+When restoring a data stream, the snapshot also contains the stream's backing indices.
 
-Trước restore, cluster đích phải có index template phù hợp với data stream và có `data_stream` enabled. Kiểm tra template:
+Before restoring, the target cluster must have an index template matching the data stream with `data_stream` enabled. Check templates:
 
 ```http
 GET /_index_template/*?filter_path=index_templates.name,index_templates.index_template.index_patterns,index_templates.index_template.data_stream
 ```
 
-Nếu không có template khớp, data stream có thể được restore nhưng không thể rollover hoặc tạo backing index mới đúng cách.
+Without a matching template, the data stream may restore yet fail to roll over or create new backing indices properly.
 
-Có thể restore một backing index riêng lẻ, nhưng thao tác này không tự thêm index đó vào data stream đang tồn tại. Việc thêm backing index thủ công cần dùng Modify Data Streams API và phải kiểm tra kỹ thứ tự, generation và write index.
+You can restore an individual backing index, but doing so does not automatically add it to an existing data stream. Manually adding a backing index requires using the Modify Data Streams API and carefully verifying order, generation, and write index.
 
-## 20. Searchable snapshot và repository gốc
+## 20. Searchable snapshots and the original repository
 
-Khi restore snapshot chứa searchable snapshot index, index được khôi phục dưới dạng searchable snapshot và vẫn tham chiếu đến snapshot gốc.
+When restoring a snapshot containing a searchable snapshot index, the index is restored as a searchable snapshot and still references the original snapshot.
 
-Trước khi restore:
+Before restoring:
 
-- Đăng ký repository chứa snapshot gốc.
-- Xác nhận snapshot gốc vẫn tồn tại.
-- Bảo đảm repository có thể truy cập từ cluster đích.
-- Không xóa snapshot hoặc unregister repository khi còn index mounted phụ thuộc vào nó.
-- Xác nhận license và node/data tier hỗ trợ searchable snapshots.
+- Register the repository containing the original snapshot.
+- Confirm the original snapshot still exists.
+- Ensure the repository is accessible from the target cluster.
+- Do not delete the snapshot or unregister the repository while mounted indices depend on it.
+- Verify license and nodes/data tiers support searchable snapshots.
 
-Snapshot backup của một searchable snapshot index chủ yếu lưu metadata trỏ đến snapshot gốc, không sao chép toàn bộ data của index mounted. Nếu snapshot gốc không còn, restore searchable snapshot có thể thất bại hoặc dữ liệu không thể phục hồi.
+A backup snapshot of a searchable snapshot index mainly stores metadata pointing to the original snapshot rather than copying all data of the mounted index. If the original snapshot is gone, restoring the searchable snapshot may fail or data may be unrecoverable.
 
-## 21. Chọn chiến lược theo mục tiêu khôi phục
+## 21. Choosing a strategy by recovery goal
 
-| Mục tiêu | Cách tiếp cận |
+| Goal | Approach |
 |---|---|
-| Khôi phục regular index cùng phiên bản hoặc lên phiên bản mới tương thích | Restore trực tiếp index. |
-| Khôi phục index legacy chỉ để tra cứu | Dùng archive index nếu ma trận cho phép. |
-| Tra cứu dữ liệu 7.x trên Elasticsearch 9.x với dữ liệu đặt trong repository | Dùng searchable snapshot nếu license và deployment hỗ trợ. |
-| Cần update/write hoặc full API support cho dữ liệu legacy | Restore/mount trên phiên bản trung gian rồi reindex sang regular index mới. |
-| Di chuyển Kibana saved objects qua major version | Dùng cluster trung gian để Kibana chạy migration rồi snapshot lại. |
-| Rollback sau upgrade thất bại | Dùng snapshot trước upgrade và khởi động cluster ở phiên bản trước upgrade. |
-| Khôi phục toàn bộ cluster sau thảm họa | Chọn global state và feature states theo kế hoạch DR; kiểm tra cấu hình node/repository riêng. |
+| Recover regular index on same version or newer compatible version | Restore index directly. |
+| Recover legacy index solely for lookup | Use archive index if allowed by the matrix. |
+| Query 7.x data on Elasticsearch 9.x with data kept in repository | Use searchable snapshot if license and deployment support it. |
+| Need updates/writes or full API support for legacy data | Restore/mount on an intermediate version, then reindex into a new regular index. |
+| Migrate Kibana saved objects across major versions | Use an intermediate cluster for Kibana to run migrations, then re-snapshot. |
+| Roll back after a failed upgrade | Use a pre-upgrade snapshot and start the cluster on the pre-upgrade version. |
+| Recover entire cluster after disaster | Select global state and feature states per DR plan; handle node/repository config separately. |
 
-Không chọn archive hoặc searchable snapshot chỉ vì ma trận có dấu ✓. Hãy dựa trên cách ứng dụng sẽ đọc và sử dụng dữ liệu sau restore.
+Do not choose archive or searchable snapshots merely because the matrix shows a ✓. Base the decision on how applications will read and use data after restore.
 
-## 22. Lỗi thường gặp và cách xử lý
+## 22. Common errors and troubleshooting
 
-| Lỗi hoặc hiện tượng | Nguyên nhân | Cách xử lý |
+| Error or symptom | Cause | Resolution |
 |---|---|---|
-| Snapshot mới hơn cluster đích | Vi phạm snapshot version compatibility. | Dùng cluster đích cùng phiên bản hoặc mới hơn snapshot source. |
-| Một index làm restore thất bại | Index creation version không tương thích. | Đối chiếu hàng/cột ma trận; dùng archive, searchable snapshot hoặc reindex. |
-| Snapshot 7.17 có index 6.8 không restore vào 8.18 | Snapshot version hợp lệ nhưng index 6.8 cần archive functionality. | Tách index legacy và dùng archive hoặc chuyển qua cluster trung gian. |
-| Index 8.18 không restore vào 8.15 | Không hỗ trợ restore index về phiên bản cũ hơn. | Dùng snapshot/index phù hợp với phiên bản đích; không downgrade bằng restore. |
-| Kibana không khởi động sau restore | Saved objects/system indices quá cũ so với Kibana đích. | Restore vào phiên bản Kibana trung gian và hoàn tất migration trước khi snapshot lại. |
-| Restore system index bị từ chối | Từ Elasticsearch 8.0, system indices chỉ restore qua feature states. | Chọn feature state tương ứng, không restore như regular index. |
-| Data stream không rollover sau restore | Thiếu matching data stream index template. | Restore hoặc tạo template có `data_stream` enabled. |
-| Index đích đã tồn tại và đang mở | Restore không ghi đè open index hiện hữu. | Restore với rename; hoặc xử lý index đích theo kế hoạch rồi restore. |
-| Searchable snapshot không mount được | Repository gốc không được đăng ký hoặc snapshot gốc không còn. | Đăng ký đúng repository, xác minh snapshot và quyền truy cập. |
-| Restore global state làm thay đổi cấu hình hiện tại | `include_global_state: true` thay thế một số cluster settings/templates/pipelines/policies. | Dùng `false` khi chỉ phục hồi dữ liệu; restore global state trong DR có kiểm soát. |
-| Reindex từ xa thiếu document | `_source` không được bật hoặc source query không đọc đủ dữ liệu. | Kiểm tra `_source`, query filter, số lượng và kết quả đối soát. |
+| Snapshot newer than target cluster | Violates snapshot version compatibility. | Use a target cluster at the same version or newer than the snapshot source. |
+| One index causes restore to fail | Incompatible index creation version. | Check matrix row/column; use archive, searchable snapshot, or reindex. |
+| 7.17 snapshot with 6.8 index fails to restore on 8.18 | Snapshot version valid, but 6.8 index needs archive functionality. | Separate legacy indices and use archive or migrate via intermediate cluster. |
+| 8.18 index fails to restore on 8.15 | Restoring indices backward to older versions is unsupported. | Use snapshot/indices compatible with target version; do not downgrade via restore. |
+| Kibana fails to start after restore | Saved objects/system indices too old for target Kibana. | Restore into an intermediate Kibana version and complete migrations before re-snapshotting. |
+| System index restore rejected | Starting in Elasticsearch 8.0, system indices restore only via feature states. | Select the corresponding feature state instead of restoring as regular indices. |
+| Data stream fails to roll over after restore | Missing matching data stream index template. | Restore or create a template with `data_stream` enabled. |
+| Target index already exists and is open | Restore does not overwrite existing open indices. | Restore with rename; or handle the target index per plan then restore. |
+| Searchable snapshot fails to mount | Original repository unregistered or original snapshot missing. | Register the correct repository, verify snapshot, and check permissions. |
+| Global state restore alters current configuration | `include_global_state: true` replaces some cluster settings/templates/pipelines/policies. | Use `false` when restoring data only; restore global state in controlled DR. |
+| Remote reindex missing documents | `_source` disabled or source query did not read all data. | Verify `_source`, query filter, counts, and reconciliation results. |
 
-## 23. Quy trình ra quyết định trước khi restore
+## 23. Decision workflow before restoring
 
-Thực hiện theo thứ tự sau:
+Follow this sequence:
 
-1. Xác định phiên bản cluster đã tạo snapshot.
-2. Xác định phiên bản cluster đích.
-3. Nếu đích cũ hơn snapshot, dừng kế hoạch restore và chọn target tương thích.
-4. Liệt kê toàn bộ index và feature states trong snapshot.
-5. Thu thập creation version của từng index nếu có thể.
-6. Đối chiếu từng index với ma trận tương thích.
-7. Chia index thành regular restore, archive, searchable snapshot và reindex.
-8. Xác định có cần restore feature states hay global state không.
-9. Kiểm tra repository, license, quyền, dung lượng và data stream templates.
-10. Thử restore trên staging, kiểm tra dữ liệu và ứng dụng.
-11. Thực hiện production restore theo thứ tự và kế hoạch rollback đã phê duyệt.
-12. Đối soát document count, mapping, alias, template, feature state và kết quả truy vấn.
+1. Identify the cluster version that created the snapshot.
+2. Identify the target cluster version.
+3. If target is older than snapshot, halt the restore plan and pick a compatible target.
+4. List all indices and feature states in the snapshot.
+5. Collect creation versions of each index if possible.
+6. Check each index against the compatibility matrix.
+7. Categorize indices into regular restore, archive, searchable snapshot, and reindex.
+8. Determine whether feature states or global state must be restored.
+9. Check repository, license, permissions, disk capacity, and data stream templates.
+10. Test restore on staging, verifying data and applications.
+11. Execute production restore in sequence following an approved rollback plan.
+12. Reconcile document counts, mappings, aliases, templates, feature states, and query outputs.
 
-Lưu lại phiên bản nguồn/đích, snapshot name, repository, danh sách index, creation version, phương thức restore và kết quả kiểm tra. Đây là bằng chứng quan trọng khi diễn tập DR và audit.
+Record source/target versions, snapshot name, repository, index list, creation versions, restore method, and verification results. This provides essential evidence for DR drills and audits.
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-**Bài 1 — Snapshot version.** Snapshot tạo bởi Elasticsearch 9.2 có thể restore vào cluster 9.1 không?
+**Exercise 1 — Snapshot version.** Can a snapshot created by Elasticsearch 9.2 be restored into a 9.1 cluster?
 
-*Đáp án:* Không. Không thể restore snapshot vào phiên bản Elasticsearch cũ hơn phiên bản tạo snapshot.
+*Answer:* No. A snapshot cannot be restored into an Elasticsearch version older than the version that created the snapshot.
 
-**Bài 2 — Index creation version.** Snapshot tạo trên 7.17 có chứa index 6.8. Restore vào 8.18 có tự động thành công cho cả hai index không?
+**Exercise 2 — Index creation version.** A snapshot created on 7.17 contains a 6.8 index. Will restoring onto 8.18 succeed automatically for both indices?
 
-*Đáp án:* Không. Snapshot version có thể tương thích, nhưng index 6.8 cần archive functionality trên 8.18.
+*Answer:* No. The snapshot version may be compatible, but the 6.8 index requires archive functionality on 8.18.
 
-**Bài 3 — Ma trận.** Index tạo bởi 8.18 restore vào 9.5.7 theo dạng nào?
+**Exercise 3 — Matrix.** In what form can an index created by 8.18 be restored into 9.5.7?
 
-*Đáp án:* Regular index restore, nếu snapshot version và các điều kiện khác tương thích.
+*Answer:* Regular index restore, provided snapshot version and other conditions are compatible.
 
-**Bài 4 — Archive.** Index 6.8 restore vào 9.5.7 có thể được dùng như regular writable index không?
+**Exercise 4 — Archive.** Can a 6.8 index restored into 9.5.7 be used as a regular writable index?
 
-*Đáp án:* Không theo ma trận. Đường hỗ trợ là archive index, chỉ đọc; nếu cần ghi, hãy reindex sang regular index mới.
+*Answer:* No, per the matrix. The supported path is an archive index, which is read-only; if writes are needed, reindex into a new regular index.
 
-**Bài 5 — Searchable snapshot.** Index 7.17 có thể truy cập trên Elasticsearch 9.5.7 qua lựa chọn nào?
+**Exercise 5 — Searchable snapshot.** Through which options can a 7.17 index be accessed on Elasticsearch 9.5.7?
 
-*Đáp án:* Archive index hoặc searchable snapshot. Searchable snapshots yêu cầu Enterprise license và repository gốc còn khả dụng.
+*Answer:* Archive index or searchable snapshot. Searchable snapshots require an Enterprise license and an available original repository.
 
-**Bài 6 — Downgrade.** Có thể restore index tạo bởi 8.18 vào cluster 8.15 không?
+**Exercise 6 — Downgrade.** Can an index created by 8.18 be restored into an 8.15 cluster?
 
-*Đáp án:* Không. Index không thể restore về phiên bản Elasticsearch cũ hơn.
+*Answer:* No. Indices cannot be restored to an older Elasticsearch version.
 
-**Bài 7 — Upgrade path.** Ma trận cho thấy index 8.x có thể restore vào 9.x. Điều này có nghĩa cluster 8.10 được nâng cấp trực tiếp lên 9.5 không?
+**Exercise 7 — Upgrade path.** The matrix shows 8.x indices can restore into 9.x. Does that mean an 8.10 cluster can upgrade directly to 9.5?
 
-*Đáp án:* Không. Restore compatibility và supported upgrade path là hai quy tắc khác nhau; nâng cấp lên 9.1+ yêu cầu nguồn 8.19.x theo hướng dẫn hiện hành.
+*Answer:* No. Restore compatibility and supported upgrade paths are separate rules; upgrading to 9.1+ requires an 8.19.x source per current guidance.
 
-**Bài 8 — Kibana.** Vì sao restore snapshot 8.1 vào Elasticsearch 9.2 có thể thành công nhưng Kibana 9.2 không khởi động?
+**Exercise 8 — Kibana.** Why might restoring an 8.1 snapshot into Elasticsearch 9.2 succeed while Kibana 9.2 fails to start?
 
-*Đáp án:* Kibana có quy tắc saved-object migration riêng. Cần restore vào cluster Kibana trung gian tương thích, chạy migration, snapshot lại rồi restore sang 9.x.
+*Answer:* Kibana enforces its own saved-object migration rules. You must restore into a compatible intermediate Kibana cluster, run migrations, re-snapshot, and then restore to 9.x.
 
-**Bài 9 — System indices.** Từ Elasticsearch 8.0, khôi phục system indices bằng cách đưa tên `.kibana` vào `indices` có đúng không?
+**Exercise 9 — System indices.** Starting in Elasticsearch 8.0, is it valid to recover system indices by putting `.kibana` in `indices`?
 
-*Đáp án:* Không. System indices và system data streams phải được khôi phục thông qua feature states.
+*Answer:* No. System indices and system data streams must be recovered via feature states.
 
-**Bài 10 — Data stream.** Điều kiện quan trọng nào cần có trước khi restore data stream sang cluster mới?
+**Exercise 10 — Data streams.** What critical prerequisite is needed before restoring a data stream to a new cluster?
 
-*Đáp án:* Matching index template có `data_stream` enabled để stream có thể rollover và tạo backing indices.
+*Answer:* A matching index template with `data_stream` enabled so the stream can roll over and create backing indices.
 
-**Bài 11 — Reindex.** Điều kiện quan trọng ở source khi dùng reindex-from-remote là gì?
+**Exercise 11 — Reindex.** What critical requirement applies to the source when using reindex-from-remote?
 
-*Đáp án:* `_source` phải được bật và dữ liệu cần thiết phải đọc được từ cluster nguồn.
+*Answer:* `_source` must be enabled and the required data must be readable from the source cluster.
 
-**Bài 12 — Global state.** Khi chỉ muốn restore index nghiệp vụ vào cluster đang hoạt động, nên chọn `include_global_state` thế nào?
+**Exercise 12 — Global state.** When restoring only business indices into a running cluster, how should `include_global_state` be set?
 
-*Đáp án:* Thường dùng `false` để không thay cluster settings, templates, pipelines và lifecycle policies hiện có.
+*Answer:* Typically `false`, to avoid replacing existing cluster settings, templates, pipelines, and lifecycle policies.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Elastic — Snapshot compatibility](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore#snapshot-compatibility): snapshot version rule, index compatibility matrix, archive/searchable snapshots và Kibana compatibility.
-- [Elastic — Reading indices from older Elasticsearch versions](https://www.elastic.co/docs/deploy-manage/upgrade/deployment-or-cluster/reading-indices-from-older-elasticsearch-versions): archive indices, field types, read-only APIs và cách chuyển index legacy.
-- [Elastic — Searchable snapshots](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/searchable-snapshots): license, mount options, repository dependency và phục hồi searchable snapshot.
-- [Elastic — Restore a snapshot](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot): restore index/data stream, feature states, rename và global state.
-- [Elastic — Restore snapshot API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore): request parameters, `include_global_state`, `feature_states`, `indices` và rename options.
-- [Elastic — Prepare to upgrade Elasticsearch](https://www.elastic.co/docs/deploy-manage/upgrade/prepare-to-upgrade): upgrade path 8.x lên 9.x và yêu cầu xử lý index cũ.
-- [Elastic — Upgrade Assistant issues](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-upgrade-assistant): index compatibility blockers trước major upgrade.
-- [Elastic — Restore from snapshot troubleshooting](https://www.elastic.co/docs/troubleshoot/elasticsearch/restore-from-snapshot): quy trình khôi phục index/data stream bị thiếu hoặc hỏng.
-- [Elastic — Reindex from remote](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices): chuyển document giữa các cluster và yêu cầu `_source`.
+- [Elastic — Snapshot compatibility](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore#snapshot-compatibility): snapshot version rules, index compatibility matrix, archive/searchable snapshots, and Kibana compatibility.
+- [Elastic — Reading indices from older Elasticsearch versions](https://www.elastic.co/docs/deploy-manage/upgrade/deployment-or-cluster/reading-indices-from-older-elasticsearch-versions): archive indices, field types, read-only APIs, and migrating legacy indices.
+- [Elastic — Searchable snapshots](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/searchable-snapshots): licensing, mount options, repository dependencies, and restoring searchable snapshots.
+- [Elastic — Restore a snapshot](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot): restoring indices/data streams, feature states, renaming, and global state.
+- [Elastic — Restore snapshot API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore): request parameters, `include_global_state`, `feature_states`, `indices`, and rename options.
+- [Elastic — Prepare to upgrade Elasticsearch](https://www.elastic.co/docs/deploy-manage/upgrade/prepare-to-upgrade): 8.x to 9.x upgrade paths and legacy index handling requirements.
+- [Elastic — Upgrade Assistant issues](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-upgrade-assistant): index compatibility blockers before a major upgrade.
+- [Elastic — Restore from snapshot troubleshooting](https://www.elastic.co/docs/troubleshoot/elasticsearch/restore-from-snapshot): procedures for recovering missing or damaged indices/data streams.
+- [Elastic — Reindex from remote](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices): transferring documents between clusters and `_source` requirements.
 
-**Ghi nhớ:** Snapshot version chỉ cho biết cluster đích có đọc được snapshot container hay không. Mỗi index còn phải được kiểm tra theo creation version; một snapshot tương thích vẫn có thể chứa index cần archive hoặc searchable snapshot. Feature states như Kibana có quy tắc riêng. Hãy dùng ma trận đúng phiên bản, kiểm kê từng index, phân biệt restore với upgrade path và thử phục hồi trên staging trước khi thao tác production.
-
+**Remember:** Snapshot version only indicates whether the target cluster can read the snapshot container. Every index must also be checked by its creation version; a compatible snapshot can still contain indices requiring archive or searchable snapshots. Feature states like Kibana follow separate rules. Always use the matrix for your exact versions, inventory every index, distinguish restore from upgrade paths, and test recovery on staging before touching production.

@@ -1,108 +1,108 @@
-# Sao chép, phân vùng dữ liệu và mục tiêu mở rộng
+# Replication, Partitioning, and Scaling Goals
 
-Một nền tảng học tập ban đầu chạy trên một máy chủ: ứng dụng truy vấn một cơ sở dữ liệu chứa học viên, khóa học và tiến độ. Khi số người dùng tăng, hai triệu lượt đọc danh sách bài học mỗi ngày cùng xuất hiện với hàng nghìn lượt cập nhật tiến độ. Một máy chủ cơ sở dữ liệu có thể gặp giới hạn CPU, I/O, bộ nhớ, dung lượng hoặc mạng; một lần hỏng máy cũng có thể làm cả dịch vụ ngừng hoạt động. Tổ chức dự định mở rộng sang nhiều máy.
+A learning platform initially runs on a single server: the application queries one database containing learners, courses, and progress. As the user base grows, two million daily reads of lesson lists occur alongside thousands of progress updates. A single database server may hit limits in CPU, I/O, memory, storage capacity, or networking; a single machine failure can also take down the entire service. The organization plans to scale across multiple machines.
 
-Có ít nhất hai câu hỏi khác nhau:
+There are at least two distinct questions:
 
-- **Sao chép (replication):** Nếu nhiều máy cùng giữ **các bản sao** của dữ liệu, hệ thống đọc nhanh hơn, chịu lỗi ra sao, và khi hai bản chưa đồng nhất thì tin bản nào?
-- **Phân vùng dữ liệu (partitioning/sharding):** Nếu mỗi máy giữ **một phần** dữ liệu, làm thế nào chọn phần dữ liệu cho từng máy, mở rộng dung lượng/ghi, tìm đúng máy và chuyển dữ liệu khi thêm máy?
+- **Replication:** If multiple machines hold **copies** of the data, how does the system read faster, tolerate failures, and know which copy to trust when two copies diverge?
+- **Partitioning (sharding):** If each machine holds **a subset** of the data, how do we choose which subset belongs to each machine, scale capacity and writes, locate the right machine, and move data when adding machines?
 
-Hai kỹ thuật thường **được kết hợp**, nhưng không phải từ đồng nghĩa. Sao chép một cơ sở dữ liệu 1 TB lên năm máy không làm mỗi máy chỉ cần lưu 200 GB; phân vùng dữ liệu trên năm máy không tự đảm bảo mỗi phần còn bản sao khác khi một máy hỏng.
+These two techniques are often **combined**, yet they are not synonyms. Replicating a 1 TB database onto five machines does not reduce each machine's storage to 200 GB; partitioning data across five machines does not automatically ensure each piece has another copy if one machine fails.
 
-Bài thuộc chương **Hệ thống phân tán** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Ta dùng các kiến thức về thuật toán, cấu trúc dữ liệu, mô hình bộ nhớ, đồng thời, hệ điều hành, mạng và dữ liệu bền vững để hiểu cách thiết kế nhiều máy cùng phục vụ một workload.
+This lesson belongs to the **Distributed Systems** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. We draw on algorithms, data structures, memory models, concurrency, operating systems, networking, and durable storage to understand how multiple machines cooperate to serve a workload.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu rõ *mục tiêu mở rộng* theo **throughput, latency, dung lượng, số người dùng, tính sẵn sàng và khả năng chịu lỗi**.
-2. Phân biệt **scale-up**, **scale-out**, **read replica**, **shard**, **bản sao**, **backup** và **network partition**.
-3. Giải thích replication **leader–follower**, **đa leader**, **không leader** ở mức mô hình; không nhầm propagation với commit.
-4. Phân tích **synchronous/asynchronous/semi-synchronous replication**, replica lag và tình huống failover làm mất bản ghi đã được xác nhận.
-5. Phân biệt **strong/linearizable read**, **stale read**, **eventual consistency**, **read-your-writes** và quan hệ giữa chúng.
-6. Giải thích quorum, các điều kiện **R + W > N** và **W > N/2** cùng giả định để chúng thực sự hữu ích.
-7. Nhận diện **split-brain, stale leader, fencing token, failover, log replication, snapshot** và giới hạn của backup.
-8. So sánh partitioning theo **range, hash, directory/lookup, consistent hashing, virtual shards**, và phân biệt **partition logic** với **máy vật lý**.
-9. Chọn khóa sharding theo **truy vấn, locality, phân bố, hotspot, tenant, tính ổn định**.
-10. Mô phỏng ánh xạ key → shard bằng Python theo thuật toán hash **ổn định**, không lệ thuộc `hash()` không phù hợp cho định tuyến bền vững.
-11. Diễn giải **resharding/rebalancing**, migration với cutover, cùng những rủi ro dual-write, replay, version và rollback.
-12. Lý giải giới hạn **cross-shard JOIN, transaction, unique constraint, secondary index, aggregate**.
-13. Phân tích những chọn lựa giữa mở rộng và nhất quán, chi phí vận hành, **RPO/RTO** và miền lỗi.
-14. Thiết kế phương án kết hợp shard + replica cho tình huống dịch vụ học trực tuyến và xây bộ kiểm thử lỗi.
+1. Specify *scaling goals* in terms of **throughput, latency, capacity, user count, availability, and fault tolerance**.
+2. Distinguish **scale-up**, **scale-out**, **read replica**, **shard**, **replica**, **backup**, and **network partition**.
+3. Explain **leader–follower**, **multi-leader**, and **leaderless** replication at the model level; avoid confusing propagation with commit.
+4. Analyze **synchronous/asynchronous/semi-synchronous replication**, replica lag, and failover scenarios that lose acknowledged writes.
+5. Distinguish **strong/linearizable reads**, **stale reads**, **eventual consistency**, **read-your-writes**, and their relationships.
+6. Explain quorums, **R + W > N** and **W > N/2**, and the assumptions needed for them to be effective.
+7. Identify **split-brain, stale leaders, fencing tokens, failover, log replication, snapshots**, and the limits of backups.
+8. Compare partitioning by **range, hash, directory/lookup, consistent hashing, virtual shards**, and separate **logical partitions** from **physical machines**.
+9. Choose sharding keys based on **query patterns, locality, distribution, hotspots, tenancy, and stability**.
+10. Simulate key-to-shard mapping in Python using a **deterministic** hash algorithm, without relying on built-in `hash()` that is unsuitable for persistent routing.
+11. Explain **resharding/rebalancing**, migrations with cutover, and risks of dual-writes, replay, versioning, and rollback.
+12. Explain limitations of **cross-shard JOINs, transactions, unique constraints, secondary indexes, and aggregates**.
+13. Analyze trade-offs between scalability and consistency, operational cost, **RPO/RTO**, and fault domains.
+14. Design a combined sharding + replication strategy for an online learning service and construct failure tests.
 
-## 1. Mục tiêu mở rộng phải được đo bằng đại lượng cụ thể
+## 1. Scaling Goals Must Be Measured Quantitatively
 
-“Hệ thống cần scale” là câu nói chưa đủ để chọn kiến trúc. **Scale cái gì, theo hướng nào và với mức cam kết nào?**
+"The system needs to scale" is too vague to pick an architecture. **Scale what, in what dimension, and under what commitments?**
 
-| Mục tiêu | Câu hỏi đo lường | Ví dụ |
+| Goal | Measurement Question | Example |
 | --- | --- | --- |
-| **Throughput** | Xử lý bao nhiêu request/ghi mỗi giây? | 20.000 đọc/s, 2.000 ghi/s |
-| **Latency** | p50/p95/p99 cho thao tác nào? | p99 đọc tiến độ dưới 200 ms |
-| **Dung lượng** | Bao nhiêu byte/record, tăng nhanh đến đâu? | 8 TB sau 2 năm |
-| **Khả dụng** | Tỷ lệ thời gian phục vụ được request hợp lệ? | Mục tiêu uptime theo kỳ |
-| **Chịu lỗi** | Hỏng máy/zone nào mà dịch vụ vẫn hoạt động? | Mất một node không mất toàn bộ đọc |
-| **Durability** | Sau khi báo thành công, dữ liệu chịu được lỗi gì? | Không mất giao dịch đã commit khi một node crash, theo cấu hình |
-| **Geographic latency** | Người dùng ở những vùng nào? | Đọc gần người dùng ở hai châu lục |
-| **Chi phí** | Bao nhiêu máy, egress, vận hành, khôi phục? | Tăng công suất nhưng kiểm soát tổng chi phí |
+| **Throughput** | How many reads/writes per second? | 20,000 reads/s, 2,000 writes/s |
+| **Latency** | p50/p95/p99 for which operation? | p99 progress read under 200 ms |
+| **Capacity** | How many bytes/records, how fast does it grow? | 8 TB after 2 years |
+| **Availability** | Percentage of time valid requests are served? | Period uptime target |
+| **Fault tolerance** | Which machine/zone failures can be survived? | Losing one node keeps reads running |
+| **Durability** | After success is reported, what faults can committed data survive? | No committed transaction lost on single-node crash, per config |
+| **Geographic latency** | Where are users located? | Low-latency reads across two continents |
+| **Cost** | How many machines, egress, ops, recovery? | Increase capacity while controlling total cost |
 
-### 1.1. Throughput không đồng nghĩa latency
+### 1.1. Throughput Does Not Mean Latency
 
-Một hệ thống xử lý 10.000 request/s có thể vẫn trả một số request sau nhiều giây do hàng đợi. Khi đánh giá mở rộng, cần **đo cả tốc độ xử lý và độ trễ phần đuôi** trong một tải xác định, không chỉ tổng lượt request.
+A system handling 10,000 requests/s might still take multiple seconds to answer some requests due to queueing. When evaluating scaling, **measure both processing rate and tail latency** under a specified load, not just total request rate.
 
-### 1.2. Đặt SLO trước khi mua thêm máy
+### 1.2. Define SLOs Before Buying More Machines
 
-Ví dụ một SLO (*Service Level Objective*) có thể là: “Trong 30 ngày, 99,9% thao tác đọc tiến độ hợp lệ có latency dưới 250 ms, đo tại API gateway, với lưu lượng nằm trong kế hoạch công suất.” Muốn khả thi cần nói rõ **cửa sổ đo, mức tải, điều kiện ngoại lệ và nơi đo**.
+An example SLO (*Service Level Objective*) could be: "Over 30 days, 99.9% of valid progress read requests have latency below 250 ms, measured at the API gateway, within planned traffic capacity." To make it actionable, state the **measurement window, load level, exclusions, and measurement point**.
 
-SLO không tự xác định replication hay sharding; nó giúp biết **vấn đề nào cần giải quyết**.
+An SLO does not automatically dictate replication or sharding; it tells you **which problem actually needs solving**.
 
-## 2. Scale-up và scale-out
+## 2. Scale-Up and Scale-Out
 
-**Scale-up (vertical scaling):** nâng tài nguyên một node: thêm RAM, CPU, SSD, băng thông hoặc thay thiết bị nhanh hơn.
+**Scale-up (vertical scaling):** upgrading one node's resources: adding RAM, CPU, SSDs, bandwidth, or faster hardware.
 
-**Scale-out (horizontal scaling):** thêm node để cùng phục vụ tải, có thể đặt nhiều replica hoặc nhiều shard.
+**Scale-out (horizontal scaling):** adding nodes to jointly serve the load, using multiple replicas or multiple shards.
 
 ~~~mermaid
 flowchart LR
     A["1 DB node: CPU 4, RAM 16 GB"] -->|"Scale-up"| B["1 DB node: CPU 32, RAM 128 GB"]
-    A -->|"Scale-out"| C["3 DB nodes + phân phối yêu cầu/dữ liệu"]
+    A -->|"Scale-out"| C["3 DB nodes + request/data distribution"]
 ~~~
 
-### 2.1. Tại sao scale-up thường là bước đầu tốt?
+### 2.1. Why Is Scale-Up Often a Good First Step?
 
-- Ít thành phần, vận hành/backup đơn giản hơn.
-- Không cần thay đổi mô hình giao dịch xuyên node.
-- Có thể nhanh chóng giảm nghẽn RAM, CPU hoặc I/O.
-- Dễ đo vì ít yếu tố mạng/phân tán.
+- Fewer components; simpler operations and backups.
+- No need to change single-node transaction models.
+- Can quickly relieve RAM, CPU, or I/O bottlenecks.
+- Easier to benchmark with fewer network/distributed variables.
 
-Nhưng nó gặp giới hạn phần cứng, chi phí mỗi cấp máy có thể tăng nhanh, và **không giải quyết tự động single point of failure**.
+However, it hits hardware ceilings, unit costs at high tiers can rise steeply, and it **does not automatically eliminate a single point of failure**.
 
-### 2.2. Vì sao scale-out không phải “cứ thêm máy là nhanh”?
+### 2.2. Why Scale-Out Is Not "Just Add Machines and Go Faster"
 
-Các node phải phối hợp:
+Nodes must coordinate:
 
-- Dữ liệu nằm ở đâu?
-- Request đi tới node nào?
-- Bản sao nào mới nhất?
-- Khi ghi bị mất/timeout, xác nhận thế nào?
-- Khi node mất mạng, ai được tiếp tục ghi?
+- Where does each piece of data live?
+- Which node receives a given request?
+- Which replica is up to date?
+- When a write is lost or times out, how is it verified?
+- When a node loses connectivity, who may continue accepting writes?
 
-Chi phí định tuyến, mạng, replication, coordination và rebalancing có thể làm hiệu năng kém hơn nếu workload quá nhỏ hoặc kiến trúc chưa phù hợp.
+Routing, networking, replication, coordination, and rebalancing overhead can actually degrade performance if the workload is small or the architecture is ill-suited.
 
-### 2.3. Scale-out ứng dụng và scale-out dữ liệu là khác nhau
+### 2.3. Application Scale-Out Differs from Data Scale-Out
 
-Thêm mười web servers để phục vụ static/API **không tự làm database ghi nhanh hơn** nếu tất cả vẫn ghi vào một DB node đang bão hòa. Phải đo đúng bottleneck trước khi quyết định đặt replica hay shard.
+Adding ten web servers for static/API traffic **does not automatically speed up database writes** if everything still writes to one saturated DB node. Measure the real bottleneck before adding replicas or shards.
 
-## 3. Phân biệt replication và sharding bằng một hình
+## 3. Distinguishing Replication and Sharding in One Picture
 
-Giả sử tập dữ liệu là `{A, B, C, D, E, F}`.
+Suppose the dataset is `{A, B, C, D, E, F}`.
 
 ~~~text
-REPLICATION — nhiều bản giống nhau (ở một mốc đồng bộ):
+REPLICATION — multiple identical copies (at a given sync point):
 Node 1: A B C D E F
 Node 2: A B C D E F
 Node 3: A B C D E F
 
-SHARDING — chia dữ liệu:
+SHARDING — dividing the data:
 Shard 1: A B
 Shard 2: C D
 Shard 3: E F
@@ -113,110 +113,110 @@ Shard 2 -> replica 2A: C D; replica 2B: C D
 Shard 3 -> replica 3A: E F; replica 3B: E F
 ~~~
 
-### 3.1. Replication hữu ích cho điều gì?
+### 3.1. What Is Replication Good For?
 
-- **Read scaling:** một số lượt đọc có thể chuyển sang bản sao.
-- **Fault tolerance:** một bản sao khác có thể tiếp tục phục vụ theo giao thức nếu một bản hỏng.
-- **Đặt dữ liệu gần người đọc:** có thể giảm latency và chi phí một số đường đọc.
-- **Nâng khả năng bảo vệ trước lỗi node:** nếu bản sao được cập nhật và đặt ở các miền lỗi độc lập.
+- **Read scaling:** certain reads can be offloaded to replicas.
+- **Fault tolerance:** another replica can take over per protocol if one fails.
+- **Placing data closer to readers:** reduces latency and cost on some read paths.
+- **Protecting against node loss:** when replicas are updated and placed across independent fault domains.
 
-Nhưng replication cũng tiêu tốn **dung lượng, băng thông đồng bộ và công điều phối**.
+However, replication consumes **storage capacity, sync bandwidth, and coordination overhead**.
 
-### 3.2. Sharding hữu ích cho điều gì?
+### 3.2. What Is Sharding Good For?
 
-- **Chia dung lượng:** mỗi shard chỉ chứa một phần dữ liệu.
-- **Chia tải ghi/CPU/I/O** nếu key và workload được phân bố phù hợp.
-- **Quản lý dữ liệu theo miền:** tenant, khu vực, thời gian hoặc ranh giới sử dụng.
+- **Splitting capacity:** each shard stores only part of the dataset.
+- **Splitting write/CPU/I/O load** when keys and workloads distribute well.
+- **Organizing data by domain:** tenant, region, time, or usage boundaries.
 
-Nhưng sharding khiến **JOIN, aggregate, transaction, constraint và migration** giữa các shard khó hơn.
+However, sharding makes **JOINs, aggregates, transactions, constraints, and migrations** across shards harder.
 
-### 3.3. Hai mục tiêu không tự kéo theo nhau
+### 3.3. Neither Goal Automatically Delivers the Other
 
-Nếu chỉ thêm read replicas, **writer chính vẫn có thể là bottleneck**. Nếu chỉ chia dữ liệu thành shards không replica, mất một shard có thể khiến **một phần dữ liệu không thể phục vụ**.
+If you only add read replicas, **the primary writer can remain a bottleneck**. If you only shard data without replicas, losing one shard can make **that portion of data unavailable**.
 
-## 4. Các từ “phân vùng” có nhiều nghĩa
+## 4. The Word "Partition" Has Multiple Meanings
 
-Trong hệ phân tán, từ **partition** có thể nói tới:
+In distributed systems, **partition** can refer to:
 
-1. **Data partition/shard:** một phần tập dữ liệu được phân cho đơn vị lưu trữ.
-2. **Network partition:** mạng bị chia cắt, một nhóm node không trao đổi được với nhóm khác.
-3. **Partition trong DB engine:** chia bảng theo range/hash/time trên một hoặc nhiều máy.
-4. **Partition của message broker:** một luồng log logic có thứ tự riêng, có thể được replicate.
+1. **Data partition/shard:** a subset of the dataset assigned to a storage unit.
+2. **Network partition:** a split in the network where one group of nodes cannot communicate with another.
+3. **DB-engine table partition:** dividing a table by range/hash/time on one or more machines.
+4. **Message broker partition:** an independently ordered logical log stream, which can itself be replicated.
 
-**Network partition không phải data sharding.** Một database có thể chia dữ liệu rất đều mà vẫn bị network partition khi các node không liên lạc.
+**A network partition is not data sharding.** A database can shard data evenly and still suffer a network partition when nodes lose connectivity.
 
-### 4.1. Shard logic và node vật lý
+### 4.1. Logical Shards vs. Physical Nodes
 
-Một **shard** là ranh giới phân chia dữ liệu. Một node vật lý có thể chứa nhiều shard; một shard có thể có nhiều replica trên các node khác nhau. Đặt “shard 7 = máy số 7 mãi mãi” khiến chuyển tải và thay máy khó hơn.
+A **shard** is a data division boundary. One physical node can host multiple shards; one shard can have multiple replicas on different nodes. Hardcoding "shard 7 = machine 7 forever" makes load balancing and hardware replacement much harder.
 
-### 4.2. Partitioning theo thời gian không nhất thiết là scale-out
+### 4.2. Time-Based Partitioning Is Not Automatically Scale-Out
 
-Một bảng lớn chia thành partition theo tháng trên **cùng một DB server** giúp quản lý/loại bỏ dữ liệu, pruning và một số truy vấn, nhưng không tự tạo thêm CPU hoặc disk từ những máy mới. Muốn scale-out thực phải có **tài nguyên ở nhiều node** hoặc kiến trúc lưu trữ tương ứng.
+Splitting a large table into monthly partitions on **the same DB server** aids retention drops, pruning, and certain queries, yet adds no extra CPU or disk from additional machines. True scale-out requires **resources across multiple nodes** or a corresponding distributed storage architecture.
 
-## 5. Bản sao dữ liệu không phải bản backup
+## 5. Replicas Are Not Backups
 
-Replica thường phục vụ đọc hoặc failover, thường xuyên nhận thay đổi gần với nguồn; backup là **bản phục hồi ở một thời điểm/phạm vi** có chính sách lưu giữ độc lập.
+Replicas typically serve reads or failover and continuously track changes from the source; backups are **point-in-time/scoped recovery copies** with independent retention policies.
 
-| Tình huống | Replica có chắc giúp? | Backup có thể giúp gì? |
+| Scenario | Does a Replica Necessarily Help? | How Can a Backup Help? |
 | --- | --- | --- |
-| Một máy chủ đột ngột hỏng | Có thể, nếu replica đủ dữ liệu và failover an toàn | Khôi phục nhưng thường chậm hơn failover |
-| Xóa nhầm 10.000 bản ghi hợp lệ | Xóa có thể **nhân sang replica** | Khôi phục mốc trước khi xóa |
-| Lỗi phần mềm ghi dữ liệu sai | Lỗi có thể lan qua replication | Phục hồi phiên bản trước, cần đối soát |
-| Ransomware phá dữ liệu các node cùng quyền | Replica có thể cùng bị ảnh hưởng | Bản sao tách quyền/miền lỗi có thể hữu ích |
-| Mất cả vùng chứa mọi replica | Không, nếu cùng vùng | Backup hoặc replica ở vùng độc lập theo thiết kế |
+| A server fails suddenly | Possibly, if the replica has enough data and failover is safe | Restores data, though usually slower than failover |
+| Accidental deletion of 10,000 valid rows | Deletions can **replicate to replicas** | Restores to a timestamp before deletion |
+| Software bug writes corrupted data | Corruption can propagate via replication | Recovers prior version, requires reconciliation |
+| Ransomware wipes nodes sharing credentials | Replicas can be compromised too | Isolated credentials/fault-domain backup can help |
+| Entire region holding all replicas fails | No, if all are in one region | Cross-region backup or replica per design |
 
-### 5.1. Replication không tự đồng nghĩa durability
+### 5.1. Replication Does Not Automatically Mean Durability
 
-Ghi vào nhiều bản sao có thể **giảm rủi ro mất dữ liệu do một node**, nhưng chỉ khi commit protocol, placement, storage durability và failure model phù hợp. Một lời xác nhận đã ghi vào RAM của hai node **không tương đương** hai bản bền vững độc lập nếu cả hai cùng mất điện trước flush.
+Writing to multiple replicas can **reduce single-node data-loss risk**, but only if commit protocols, placement, storage durability, and failure models match. An acknowledgment written only to RAM on two nodes **is not equivalent** to two durable independent copies if both lose power before flushing.
 
-### 5.2. RPO và RTO
+### 5.2. RPO and RTO
 
-- **RPO:** lượng dữ liệu/mốc thời gian có thể mất khi phục hồi theo mục tiêu.
-- **RTO:** thời gian đưa hệ thống trở lại sau một sự cố theo mục tiêu.
+- **RPO:** target bound on how much data/time may be lost during recovery.
+- **RTO:** target time to restore service after an incident.
 
-Asynchronous replica có thể giảm downtime nhưng vẫn có **RPO khác 0** khi follower chưa nhận thay đổi. Replication/quorum có thể hướng tới những bảo đảm mạnh hơn nhưng vẫn cần xác định failure model, quorum và đường commit.
+Asynchronous replicas may shorten downtime yet still have **non-zero RPO** when followers lag behind. Quorum replication can target stronger guarantees, yet still requires defining the failure model, quorum rules, and commit path.
 
-## 6. Kiến trúc leader–follower replication
+## 6. Leader–Follower Replication Architecture
 
-Trong mô hình **single leader**, các request ghi đi tới một **leader**. Leader ghi log/trạng thái rồi truyền các thay đổi cho những **follower**.
+In a **single-leader** model, write requests go to one **leader**. The leader records logs/state and streams changes to **followers**.
 
 ~~~mermaid
 flowchart LR
-    W["Client ghi"] --> L["Leader"]
+    W["Write client"] --> L["Leader"]
     L --> F1["Follower A"]
     L --> F2["Follower B"]
-    R["Client đọc"] --> L
+    R["Read client"] --> L
     R -.-> F1
     R -.-> F2
 ~~~
 
-### 6.1. Luồng ghi đơn giản
+### 6.1. Simple Write Flow
 
 ~~~text
 Client -> Leader: UPDATE score=95
-Leader: kiểm tra và ghi thay đổi theo DB engine
-Leader -> Follower A: replicate bản ghi/thay đổi
-Leader -> Follower B: replicate bản ghi/thay đổi
-Follower: nhận, ghi log, áp dụng theo giao thức
+Leader: validates and writes change per DB engine
+Leader -> Follower A: replicate record/change
+Leader -> Follower B: replicate record/change
+Follower: receives, logs, applies per protocol
 ~~~
 
-**Thứ tự xác nhận client** là quyết định thiết kế riêng: leader có thể trả thành công **trước hoặc sau** khi follower xác nhận, tùy chế độ.
+**When the client receives acknowledgment** is an explicit design choice: the leader may confirm success **before or after** followers acknowledge, depending on mode.
 
-### 6.2. Đọc ở follower có thể cũ
+### 6.2. Reading from a Follower Can Be Stale
 
-Giả sử leader đã có `score=95`, follower còn `score=90`. Client ghi thành công rồi đọc follower ngay có thể thấy `90` nếu giao thức **cho phép stale read**.
+Suppose the leader has `score=95` while a follower still has `score=90`. A client writing successfully and immediately reading from the follower can see `90` if the protocol **permits stale reads**.
 
-Đọc cũ không đồng nghĩa file hỏng; có thể là **replication lag** dự kiến. Điều quan trọng là ứng dụng **có chấp nhận** kết quả này không.
+A stale read does not mean file corruption; it may be expected **replication lag**. What matters is whether the application **tolerates** that outcome.
 
-### 6.3. Một leader không đồng nghĩa một máy vật lý cố định
+### 6.3. A Leader Is Not Bound Forever to One Physical Machine
 
-Khi leader hỏng, một follower thích hợp có thể được **bầu/chỉ định thành leader mới** theo giao thức failover. Quá trình này cần xử lý dữ liệu chưa đồng bộ, client kết nối cũ và tránh hai leader cùng ghi trái phép.
+When the leader fails, a suitable follower can be **elected/promoted as the new leader** via failover. This process must account for un-replicated data, stale client connections, and preventing two leaders from writing concurrently.
 
-## 7. Đồng bộ và bất đồng bộ khi sao chép
+## 7. Synchronous vs. Asynchronous Replication
 
-### 7.1. Asynchronous replication
+### 7.1. Asynchronous Replication
 
-Leader có thể xác nhận commit cho client rồi truyền dữ liệu đến follower sau:
+The leader can confirm commit to the client and transmit changes to followers afterward:
 
 ~~~mermaid
 sequenceDiagram
@@ -224,17 +224,17 @@ sequenceDiagram
     participant L as Leader
     participant F as Follower
     C->>L: WRITE(k,v)
-    Note over L: Commit cục bộ theo cấu hình
+    Note over L: Commit locally per config
     L-->>C: OK
     L->>F: Replicate change
-    F-->>L: Đã nhận / áp dụng
+    F-->>L: Received / applied
 ~~~
 
-**Ưu điểm:** latency ghi không phải đợi follower ở xa trong đường xác nhận thông thường. **Đánh đổi:** nếu leader hỏng trước khi change đến follower được chọn failover, dữ liệu đã trả **OK có thể bị mất** khỏi trạng thái được khôi phục.
+**Advantage:** write latency does not wait for distant followers on the normal acknowledgment path. **Trade-off:** if the leader crashes before changes reach the follower chosen during failover, data already acknowledged **OK may be lost** from recovered state.
 
-### 7.2. Synchronous replication
+### 7.2. Synchronous Replication
 
-Leader đợi điều kiện xác nhận từ bản sao khác **trước khi báo thành công**, theo hợp đồng cụ thể.
+The leader waits for required acknowledgments from other replicas **before reporting success**, according to a specific contract.
 
 ~~~mermaid
 sequenceDiagram
@@ -243,44 +243,44 @@ sequenceDiagram
     participant F as Follower
     C->>L: WRITE(k,v)
     L->>F: Replicate change
-    F-->>L: Xác nhận theo giao thức
-    L-->>C: OK sau điều kiện commit
+    F-->>L: Acknowledge per protocol
+    L-->>C: OK after commit condition
 ~~~
 
-**Ưu điểm tiềm năng:** tăng khả năng thay leader mà không mất write đã xác nhận **nếu** xác nhận gắn với độ bền, quorum giao nhau và failover đúng.
+**Potential advantage:** improves ability to change leaders without losing acknowledged writes **provided** acknowledgment ties to durability, intersecting quorums, and safe failover.
 
-**Đánh đổi:** độ trễ phụ thuộc các bản sao phải chờ; nếu replica cần thiết không sẵn sàng, hệ thống có thể **không chấp nhận ghi** theo hợp đồng để bảo vệ tính đúng.
+**Trade-off:** latency depends on the awaited replicas; if required replicas are unavailable, the system may **refuse writes** under contract to protect correctness.
 
-### 7.3. “Sync” chưa có một nghĩa duy nhất
+### 7.3. "Sync" Does Not Have One Universal Meaning
 
-Một số triển khai phân biệt:
+Different implementations distinguish:
 
-- Replica đã **nhận vào RAM**.
-- Đã **ghi log** lên storage.
-- Đã **flush/durable**.
-- Đã **apply** vào trạng thái truy vấn được.
+- Replica **received into RAM**.
+- **Logged** to storage.
+- **Flushed/durable**.
+- **Applied** into queryable state.
 
-Vì vậy “follower đã ACK” không tự cho biết nó đã apply và phục vụ read mới, hay byte đã bền vững trước mất điện. Phải xem **chính xác điểm ACK** trong DBMS/giao thức.
+Thus "follower ACKed" does not automatically clarify whether it has applied changes for fresh reads or persisted bytes across power loss. Check the **exact ACK point** in the DBMS/protocol.
 
-### 7.4. Semi-synchronous và kết hợp linh hoạt
+### 7.4. Semi-Synchronous and Hybrid Modes
 
-Hệ thống có thể đợi **một số follower** thay vì tất cả, hoặc có điều kiện chuyển chế độ theo sự cố. Cái tên *semi-synchronous* thay đổi giữa sản phẩm; không suy một cơ chế mặc định cho mọi DB.
+Systems may wait for **a subset of followers** rather than all, or switch modes conditionally under faults. The term *semi-synchronous* varies across products; never assume one default mechanism across every DB.
 
-### 7.5. Bảng đánh đổi
+### 7.5. Trade-Off Table
 
-| Đặc điểm | Async thường gặp | Sync/quorum thường gặp |
+| Characteristic | Typical Async | Typical Sync / Quorum |
 | --- | --- | --- |
-| Độ trễ ghi | Thấp hơn nếu không phải chờ replica | Cao hơn do chờ xác nhận |
-| Read lag follower | Có thể cao | Vẫn có thể xảy ra nếu ACK trước apply |
-| Leader hỏng ngay sau OK | Có nguy cơ mất write chưa replicate | Có thể bảo vệ tốt hơn theo protocol |
-| Mất liên lạc với follower | Leader có thể vẫn ghi | Có thể chặn ghi để giữ cam kết |
-| Hợp với | Đọc dữ liệu có thể chậm cập nhật, DR không đòi RPO=0 | Dữ liệu cần bảo đảm commit mạnh hơn |
+| Write latency | Lower when not waiting for replicas | Higher due to waiting for ACKs |
+| Follower read lag | Can be significant | Can still occur if ACK precedes apply |
+| Leader crash right after OK | Risk of losing un-replicated writes | Better protected under proper protocol |
+| Lost contact with followers | Leader can keep accepting writes | May block writes to preserve guarantees |
+| Suited for | Stale-tolerant reads, DR without RPO=0 | Data needing stronger commit guarantees |
 
-Không chọn chỉ theo nhãn sync/async; phải làm rõ **điều kiện client được nhận OK** và **kịch bản failover**.
+Do not choose merely by the sync/async label; specify **when the client receives OK** and **what happens on failover**.
 
-## 8. Log replication, snapshot và thứ tự áp dụng
+## 8. Log Replication, Snapshots, and Apply Order
 
-Nhiều hệ thống sao chép **chuỗi thay đổi có thứ tự** dưới dạng log, WAL/binlog/operation log hoặc protocol riêng, thay vì truyền toàn bộ tệp DB sau mỗi write.
+Many systems replicate an **ordered sequence of changes** as a log—WAL, binlog, operation log, or custom protocol—instead of transferring the entire database file on every write.
 
 ~~~text
 Leader log:
@@ -288,397 +288,397 @@ index 101: SET score(SV001)=80
 index 102: SET score(SV002)=70
 index 103: SET score(SV001)=95
 
-Follower đã apply đến 101:
-SV001=80, chưa biết index 103
+Follower applied up to 101:
+SV001=80, unaware of index 103
 
-Follower apply tới 103:
+Follower applies up to 103:
 SV001=95
 ~~~
 
-### 8.1. Vì sao thứ tự quan trọng?
+### 8.1. Why Does Order Matter?
 
-Hai thao tác `balance = balance + 10` và `balance = balance * 2` nói chung **không giao hoán**. Áp dụng sai thứ tự có thể tạo kết quả khác. Protocol replication cần định nghĩa thứ tự, xung đột và commit index/offset.
+Two operations `balance = balance + 10` and `balance = balance * 2` generally **do not commute**. Applying them out of order yields a different result. Replication protocols must define ordering, conflict rules, and commit index/offset.
 
-### 8.2. Snapshot và catch-up
+### 8.2. Snapshots and Catch-Up
 
-Khi một follower mới tham gia hoặc đã bỏ xa leader, nó có thể:
+When a new follower joins or falls far behind the leader, it can:
 
-1. Nhận **snapshot nhất quán** tại một log position.
-2. Tải dữ liệu tương ứng snapshot.
-3. Nhận/apply **log sau position ấy**.
-4. Chỉ được phục vụ những kiểu request phù hợp sau khi đạt điều kiện sẵn sàng.
+1. Obtain a **consistent snapshot** at a log position.
+2. Load the snapshot data.
+3. Receive and apply **logs after that position**.
+4. Serve only appropriate requests until readiness criteria are met.
 
-Nếu snapshot và log không cùng mốc hoặc bỏ sót một phần, bản sao có thể sai dù từng gói mạng được chuyển đầy đủ.
+If the snapshot and log stream are misaligned or skip entries, the replica can diverge even when every network packet arrived intact.
 
-### 8.3. CDC không hoàn toàn giống transaction commit
+### 8.3. CDC Is Not Identical to Transaction Commit
 
-**Change Data Capture (CDC)** có thể phát thay đổi từ DB sang search index, cache hoặc analytics. CDC hữu ích nhưng pipeline có thể **trễ, gửi lại hoặc ngắt**, nên consumer cần idempotency/version và cơ chế backfill. Một thay đổi đã được phát tới consumer **không nhất thiết** chứng minh mọi consumer đã áp dụng xong.
+**Change Data Capture (CDC)** streams DB changes to search indexes, caches, or analytics. CDC is valuable, yet pipelines can **lag, redeliver, or stall**, so consumers need idempotency/version checks and backfill mechanisms. Emitting a change toward consumers **does not prove** all consumers have applied it.
 
-## 9. Replica lag: đo ở đúng vị trí
+## 9. Replica Lag: Measuring at the Right Point
 
-**Replica lag** là khoảng chênh giữa nguồn và bản sao theo một metric đã định, chẳng hạn:
+**Replica lag** is the gap between source and replica under a defined metric, such as:
 
-- Chênh **log index/byte offset**.
-- Chênh **thời gian** giữa commit nguồn và apply follower.
-- Số transaction chưa apply.
-- **Độ cũ quan sát** từ một client.
+- Difference in **log index/byte offset**.
+- **Time difference** between source commit and follower apply.
+- Number of unapplied transactions.
+- **Observed staleness** seen by a client.
 
-Các metric này **không đồng nghĩa**. Một log backlog 1.000 bytes có thể rất nhỏ, nhưng nếu follower bị khóa bởi một transaction dài, thời gian apply có thể vẫn cao.
+These metrics are **not synonymous**. A 1,000-byte log backlog looks tiny, yet if the follower is blocked by a long transaction, apply time lag may still be high.
 
-### 9.1. Ba mốc thời gian của một write
+### 9.1. Three Timestamps of One Write
 
 ~~~text
-t=10.000: Leader xác nhận client theo chế độ async
-t=10.015: Follower nhận log record
-t=10.120: Follower apply và có thể phục vụ read mới
+t=10.000: Leader acknowledges client in async mode
+t=10.015: Follower receives log record
+t=10.120: Follower applies and makes new read visible
 ~~~
 
-Tại t=10.050, nếu client đọc follower, nó **có thể** nhìn thấy giá trị cũ. Mốc receive log khác mốc apply.
+At t=10.050, if a client reads the follower, it **can** observe the stale value. Log receipt differs from apply visibility.
 
-### 9.2. Replica lag và client viết rồi đọc
+### 9.2. Replica Lag and Read-After-Write Clients
 
-Một người vừa hoàn thành bài thi rồi mở trang tiến độ. Nếu request ghi đi tới leader và request đọc tới follower chưa bắt kịp, màn hình có thể hiện “Chưa hoàn thành”. Đây là **vi phạm trải nghiệm read-your-writes** nếu ứng dụng đã hứa đọc thấy kết quả chính mình vừa lưu.
+A learner finishes a quiz and opens the progress page. If the write hits the leader while the read hits a lagging follower, the screen may display "Incomplete." This **violates read-your-writes** if the product promises users immediately see what they just saved.
 
-Các giải pháp phụ thuộc hệ thống:
+System solutions depend on requirements:
 
-- Đọc leader trong một khoảng thời gian/phiên quan trọng.
-- Mang theo **version/commit position** và chỉ đọc follower đã đạt mốc tương ứng.
-- Dùng giao thức đọc tuyến tính hoặc session consistency của DB có hỗ trợ.
-- Chấp nhận hiển thị “đang đồng bộ” nếu sản phẩm công bố rõ tính nhất quán yếu.
+- Route reads to the leader during critical windows/sessions.
+- Carry a **version/commit position** and read only from a follower that has caught up to that position.
+- Use DB-supported linearizable or session consistency reads.
+- Explicitly show "syncing" if the product advertises weak consistency.
 
-### 9.3. Giới hạn “delay 100 ms là chắc đã sync”
+### 9.3. Limits of "Wait 100 ms and It Will Be Synced"
 
-Không có hằng số sleep 100 ms đảm bảo replica bắt kịp trong mọi lỗi/tải. Nếu cần **bảo đảm**, dựa vào version/LSN/commit index và API tương ứng, hoặc đọc nguồn có consistency phù hợp.
+No fixed `sleep(100ms)` guarantees replica catch-up under all loads or faults. When you need a **guarantee**, rely on versions/LSNs/commit indexes and matching APIs, or read from a source providing the required consistency.
 
-## 10. Mô hình đọc và tính nhất quán
+## 10. Read Models and Consistency Guarantees
 
-Để thảo luận rõ ràng, hãy phân biệt:
+To speak clearly, distinguish:
 
-| Mô hình/thuộc tính | Mô tả dễ hiểu | Ví dụ |
+| Model / Property | Plain Description | Example |
 | --- | --- | --- |
-| **Linearizable operation** | Mỗi thao tác trông như xảy ra tại một điểm giữa invoke/response, tôn trọng thứ tự thực của các thao tác không chồng lấp | Đọc sau khi một write hoàn tất phải thấy write ấy hoặc giá trị mới hơn |
-| **Sequential consistency** | Có một thứ tự toàn cục giữ thứ tự chương trình từng client, nhưng không nhất thiết tôn trọng thứ tự thời gian thực giữa client | Mô hình yếu hơn linearizability theo điều kiện thời gian |
-| **Eventual consistency** | Nếu không có cập nhật mới và điều kiện hội tụ thỏa, các replica cuối cùng có thể hội tụ | Feed/metadata có thể tạm cũ |
-| **Read-your-writes** | Client đọc thấy các cập nhật mình vừa thực hiện trong phiên theo hợp đồng | Tiến độ đã bấm lưu phải xuất hiện |
-| **Monotonic reads** | Một client không đọc ngược về phiên bản cũ hơn đã từng thấy | Không hiện score 95 rồi quay lại 90 |
-| **Consistent prefix** | Reader không quan sát dữ liệu sau mà thiếu phần bắt buộc trước trong một chuỗi nhân quả/thứ tự | Event 103 mà chưa có tác động cần thiết từ 102 |
+| **Linearizable operation** | Each operation appears to take effect at one instant between invoke and response, respecting real-time order of non-overlapping ops | A read starting after a write finishes sees that write or newer |
+| **Sequential consistency** | A global order preserves each client's program order, though not necessarily real-time order across clients | Weaker timing condition than linearizability |
+| **Eventual consistency** | Without new updates and under convergence conditions, replicas eventually converge | Feeds/metadata can be temporarily stale |
+| **Read-your-writes** | A client sees updates it made within its session per contract | Saved progress appears immediately |
+| **Monotonic reads** | A client never reads an older version after having seen a newer one | Score doesn't show 95 then revert to 90 |
+| **Consistent prefix** | Readers never observe later data missing causal/ordered predecessors | Seeing event 103 without required effect of 102 |
 
-### 10.1. “Strong consistency” phải có định nghĩa
+### 10.1. "Strong Consistency" Needs a Definition
 
-Thuật ngữ **strong consistency** đôi khi được dùng không chính xác để chỉ linearizability hoặc chế độ đọc/ghi mạnh của một DBMS. Khi viết kiến trúc, hãy ghi rõ **bảo đảm nào áp dụng cho read, write, transaction, key hay toàn bộ hệ**.
+The phrase **strong consistency** is sometimes used loosely for linearizability or a DBMS's strong read/write mode. When documenting architecture, specify **which guarantee applies to reads, writes, transactions, single keys, or the whole system**.
 
-### 10.2. Eventual không đồng nghĩa “mọi thứ sẽ đúng dù mạng mãi hỏng”
+### 10.2. Eventual Does Not Mean "Everything Works Even If the Network Stays Broken"
 
-Hội tụ cần những điều kiện như các replica **cuối cùng trao đổi được**, dữ liệu/metadata cần thiết không bị bỏ mất và có quy tắc giải quyết xung đột phù hợp. Mạng phân vùng vĩnh viễn hoặc bug replication có thể phá giả định hội tụ.
+Convergence requires conditions such as replicas **eventually communicating**, metadata/updates not being dropped, and valid conflict-resolution rules. Permanent partitions or replication bugs can break convergence assumptions.
 
-### 10.3. Bảo đảm thường có phạm vi
+### 10.3. Guarantees Usually Have a Scope
 
-Một hệ có thể cung cấp **linearizable read/write cho một key**, nhưng transaction trên nhiều key hoặc nhiều shard **không có cùng bảo đảm** nếu không dùng cơ chế thêm. Không lấy ví dụ “SET một khóa nguyên tử” để suy cả ứng dụng có serializable transaction.
+A system may offer **linearizable single-key reads/writes**, while multi-key or cross-shard transactions **do not share that guarantee** without extra mechanisms. Never extrapolate "atomic single-key SET" to mean the whole app has serializable transactions.
 
-## 11. Hỏng node, mất kết nối và failover
+## 11. Node Failures, Disconnects, and Failover
 
-Một node “không trả lời” có thể:
+A "non-responsive" node could be:
 
-- **Đã crash**.
-- Đang quá tải hoặc GC pause.
-- Mạng mất packet hoặc bị network partition.
-- Bị cô lập một chiều.
-- Vẫn hoạt động nhưng request/response trễ.
+- **Crashed**.
+- Overloaded or in a GC pause.
+- Experiencing packet loss or a **network partition**.
+- Partially isolated in one direction.
+- Running fine while requests/responses are delayed.
 
-**Timeout không phân biệt chắc chắn** giữa các tình huống này.
+**Timeouts cannot reliably distinguish** among these scenarios.
 
-### 11.1. Tình huống failover nguy hiểm với async replication
+### 11.1. Dangerous Failover with Async Replication
 
 ~~~text
-T1: Leader L ghi enrollment E và trả OK cho client.
-T2: Follower F chưa nhận E.
-T3: L bị cách ly hoặc hỏng.
-T4: F được chọn làm leader mới.
-T5: Client đọc F -> không thấy E.
+T1: Leader L records enrollment E and returns OK to client.
+T2: Follower F has not received E yet.
+T3: L becomes isolated or crashes.
+T4: F is promoted to new leader.
+T5: Client reads F -> does not see E.
 ~~~
 
-Nếu không có quy tắc bảo vệ dữ liệu đã acknowledged, đây là **data loss sau failover** hoặc một trạng thái nhất quán yếu theo hợp đồng. Không được hứa **RPO=0** dựa trên asynchronous replication kiểu này.
+Without rules protecting acknowledged data, this results in **post-failover data loss** or weak consistency under contract. One must never promise **RPO=0** on top of this type of asynchronous replication.
 
-### 11.2. Split-brain
+### 11.2. Split-Brain
 
-**Split-brain** xảy ra khi nhiều node hoặc nhóm node cùng cho rằng mình có quyền leader/ghi trong lúc giao thức yêu cầu chỉ một nguồn chính. Hai phía có thể xác nhận thay đổi mâu thuẫn.
+**Split-brain** happens when multiple nodes or groups simultaneously believe they hold leader/write authority while the protocol allows only one primary source. Both sides can confirm conflicting changes.
 
 ~~~text
 Network partition:
-Nhóm A: Leader cũ L vẫn nhận WRITE từ client A
-Nhóm B: Follower F được nâng leader, nhận WRITE từ client B
+Group A: Old leader L keeps accepting WRITEs from client A
+Group B: Follower F is promoted to leader, accepts WRITEs from client B
 
-Hai “leader” ghi cho cùng dữ liệu -> cần cơ chế ngăn hoặc hòa giải xung đột.
+Two "leaders" write to the same data -> mechanisms are needed to prevent or reconcile conflicts.
 ~~~
 
-### 11.3. Fencing/epoch/term
+### 11.3. Fencing / Epochs / Terms
 
-Một giao thức có thể gắn **term/epoch tăng đơn điệu** với quyền leader; bên nhận write/storage phải từ chối **owner cũ** sau khi nhận owner mới, theo cơ chế fencing có hiệu lực.
+Protocols can attach a **monotonically increasing term/epoch** to leadership; write targets/storage must reject **old owners** after acknowledging a newer owner through enforced fencing.
 
-Chỉ “gửi tín hiệu bảo leader cũ dừng” không đủ vì node cũ **có thể chưa nhận tín hiệu** do chính lỗi mạng đang xảy ra.
+Simply "sending a message telling the old leader to step down" is insufficient because the old node **may never receive it** due to the very network fault in progress.
 
-### 11.4. Failover không đơn giản là đổi DNS
+### 11.4. Failover Is More Than Updating DNS
 
-Cần:
+It requires:
 
-- Chọn một replica có log/trạng thái phù hợp.
-- Ngăn leader cũ tiếp tục commit trái phép.
-- Cập nhật tuyến định tuyến client.
-- Xử lý các request đang bay và timeout.
-- Đảm bảo retry/idempotency cho thao tác có side effect.
-- Rebuild những replica khác rồi phục hồi redundancy.
+- Selecting a replica with appropriate log/state.
+- Blocking the old leader from committing unauthorized writes.
+- Updating client routing.
+- Handling in-flight requests and timeouts.
+- Ensuring retries/idempotency for side-effecting operations.
+- Rebuilding remaining replicas and restoring redundancy.
 
-DNS/cache/client connection pooling có thể khiến kết nối tới leader cũ tồn tại một lúc; DB/protocol phải có cơ chế quyền ghi đúng, không chỉ trông chờ client cập nhật endpoint tức thì.
+DNS caching and client connection pooling can keep connections open to the old leader for a while; the DB/protocol must enforce write authority directly rather than expecting instant client endpoint switches.
 
-## 12. Consensus và replication không đồng nghĩa
+## 12. Consensus and Replication Are Not Synonyms
 
-**Replication** là duy trì nhiều bản sao dữ liệu/trạng thái. **Consensus** là bài toán đạt thỏa thuận về quyết định/thứ tự dưới một mô hình lỗi. Một số hệ dùng consensus như Raft hoặc Paxos để **chọn leader và sao chép log có điều kiện commit**, nhưng không phải mọi replication đều dùng consensus.
+**Replication** means maintaining multiple copies of data/state. **Consensus** is the problem of reaching agreement on a decision/order under a fault model. Some systems use consensus algorithms like Raft or Paxos to **elect leaders and replicate logs under commit rules**, yet not all replication uses consensus.
 
-### 12.1. Ví dụ Raft ở mức tư duy
+### 12.1. Raft at a Conceptual Level
 
-- Các node có **term** và leader.
-- Leader đề xuất entry trong log.
-- Entry được công nhận theo **quy tắc commit** gắn với một quorum và các điều kiện của thuật toán.
-- Follower đồng bộ log theo quy tắc an toàn, kể cả sau khi bầu leader mới.
+- Nodes track **terms** and a leader.
+- The leader proposes log entries.
+- Entries become committed under a **commit rule** tied to a quorum and safety conditions of the algorithm.
+- Followers synchronize logs under safety rules, including after leader changes.
 
-Không thể suy `quorum=2/3` đơn lẻ là đã cài xong Raft: còn cần **election restriction, log matching, term handling, persistence, apply** và nhiều invariant khác.
+You cannot reduce Raft to `quorum=2/3` alone: you also need **election restrictions, log matching, term handling, durable persistence, state-machine apply**, and numerous invariants.
 
-### 12.2. Majority intersect
+### 12.2. Majority Intersection
 
-Với 3 voter, hai majority có ít nhất một node chung. Với 5 voter, hai majority có ít nhất một node chung. Thuộc tính **giao nhau của quorum** là nền tảng để thuật toán dùng metadata, log và quy tắc an toàn giữ thứ tự; **giao nhau một mình không tự chứng minh mọi dữ liệu đã bền**.
+With 3 voters, any two majorities share at least one node. With 5 voters, any two majorities share at least one node. **Quorum intersection** underpins how protocols preserve order using metadata, logs, and safety rules; **intersection alone does not prove all data is durable**.
 
-### 12.3. Không tự xây consensus cho sản phẩm chỉ từ ví dụ học
+### 12.3. Do Not Build Production Consensus from Toy Examples
 
-Đây là chủ đề thuật toán phức tạp: đồng hồ, timeout, crash, retry, thay thành viên và đồng bộ đĩa đều quan trọng. Nên dùng DB/distributed store/coordination library được kiểm chứng theo yêu cầu thay vì tự viết giao thức leader/failover “vài dòng code”.
+This is a subtle algorithmic domain: clocks, timeouts, crashes, retries, membership changes, and disk fsyncs all matter. Use battle-tested databases, distributed stores, or coordination libraries rather than hand-rolling a "few lines of leader/failover code."
 
-## 13. Quorum đọc/ghi: con số và những giả định
+## 13. Read/Write Quorums: Numbers and Assumptions
 
-Trong một mô hình quorum replication có N replica:
+In a quorum replication model with N replicas:
 
-- **W:** số replica phải xác nhận một write để write thành công.
-- **R:** số replica phải tham gia một read.
-- **N:** số replica trong tập replication đang xét.
+- **W:** number of replicas that must acknowledge a write for it to succeed.
+- **R:** number of replicas queried on a read.
+- **N:** total replicas in the replication group.
 
-Điều kiện thường gặp:
+A common condition is:
 
 \[
 R+W>N.
 \]
 
-Khi membership cố định, mọi tập R replica và W replica **giao nhau ít nhất một node**. Điều kiện \(W>N/2\) còn làm cho **hai tập write quorum** phải giao nhau.
+Under fixed membership, any set of R replicas and any set of W replicas **intersect in at least one node**. Requiring \(W>N/2\) also ensures **any two write quorums** intersect.
 
-### 13.1. Ví dụ N=3, W=2, R=2
+### 13.1. Example N=3, W=2, R=2
 
 ~~~text
 Replicas: A, B, C
-Write nhận ACK từ A và B (W=2).
-Read hỏi B và C (R=2).
-Hai tập giao nhau tại B.
+Write gets ACK from A and B (W=2).
+Read queries B and C (R=2).
+Both sets intersect at B.
 ~~~
 
-Nếu B giữ version mới, reader có quy tắc **so sánh version chính xác** và read thật sự chờ đủ responses, quorum có thể giúp phát hiện dữ liệu mới. Nhưng điều kiện giao nhau **không tự chứng minh** mọi thao tác đọc đều linearizable.
+If B holds the latest version, readers apply a **correct version-comparison rule**, and reads truly wait for R responses, quorums help surface newer versions. Yet intersection **does not automatically prove** all reads are linearizable.
 
-### 13.2. Điều gì còn thiếu trong phép cộng R+W?
+### 13.2. What Is Missing from Simple R+W Arithmetic?
 
-- Replica ACK khi **nhận, ghi bền hay apply**?
-- Membership có thay đổi giữa read và write không?
-- Có **sloppy quorum** chấp nhận node thay thế ngoài tập replica dự kiến không?
-- Có write **đồng thời** và quy tắc giải quyết xung đột đúng không?
-- Version có theo **thứ tự logic** hay chỉ dựa vào clock có thể lệch?
-- Reader có đợi đủ R response và chọn dữ liệu theo hợp đồng không?
-- Failover/leader election có giữ những write đã commit không?
+- Do replicas ACK on **receive, durable write, or apply**?
+- Can membership change between a read and a write?
+- Is there **sloppy quorum** accepting fallback nodes outside the replica group?
+- Are there **concurrent** writes, and is conflict resolution sound?
+- Do versions follow **logical ordering** or potentially skewed clocks?
+- Does the reader wait for all R responses and resolve according to contract?
+- Do failovers/leader elections preserve all committed writes?
 
-Vì vậy R+W>N là **điều kiện giao nhau**, không phải phép màu biến mọi DB thành strongly consistent.
+Thus R+W>N is an **intersection condition**, not magic turning any DB into a strongly consistent one.
 
-### 13.3. Ví dụ N=5
+### 13.3. Example N=5
 
-| N | R | W | R+W>N? | Hai write quorum bắt buộc giao nhau? |
+| N | R | W | R+W>N? | Must Two Write Quorums Intersect? |
 | ---: | ---: | ---: | --- | --- |
-| 5 | 1 | 5 | Có | Có |
-| 5 | 3 | 3 | Có | Có |
-| 5 | 4 | 2 | Có | **Không** |
-| 5 | 2 | 2 | Không | Không |
+| 5 | 1 | 5 | Yes | Yes |
+| 5 | 3 | 3 | Yes | Yes |
+| 5 | 4 | 2 | Yes | **No** |
+| 5 | 2 | 2 | No | No |
 
-Với R=4 và W=2, read/write quorum giao nhau theo các tập tĩnh, nhưng hai write quorum gồm hai node mỗi tập có thể **rời nhau**. Nếu có nhiều writer không phối hợp, cần cơ chế khác để bảo vệ thứ tự và conflict.
+With R=4 and W=2, read and write quorums intersect under static membership, yet two write quorums of size 2 can be **disjoint**. With uncoordinated concurrent writers, extra mechanisms are needed for ordering and conflicts.
 
-### 13.4. Quorum và khả dụng
+### 13.4. Quorums and Availability
 
-Với 3 voting nodes cần majority 2, khi 2 voter còn liên lạc và hoạt động, cluster **có thể** tiếp tục commit theo giao thức. Nếu chỉ còn 1, hệ thống thường từ chối write để bảo vệ safety.
+With 3 voting nodes needing a majority of 2, when 2 voters remain reachable and healthy, the cluster **can** keep committing per protocol. If only 1 survives, the system normally rejects writes to protect safety.
 
-Từ chối request có thể là **đúng về mặt tính nhất quán** dù phía client thấy giảm availability.
+Rejecting requests can be **correct for consistency** even though clients experience reduced availability.
 
-## 14. CAP: đánh đổi trong lúc mạng bị chia cắt
+## 14. CAP: Trade-Offs When the Network Partitions
 
-**CAP theorem** nghiên cứu hệ dữ liệu phân tán khi xảy ra **network partition**, với:
+The **CAP theorem** analyzes distributed data stores during a **network partition**, with:
 
-- **C (Consistency)** trong phát biểu CAP thường gắn với **linearizability** của thao tác.
-- **A (Availability)** theo mô hình liên quan việc request tới node không hỏng nhận được phản hồi; không đơn thuần là uptime SLO.
-- **P (Partition tolerance)** là xét khả năng giao tiếp có thể bị chia cắt trong hệ.
+- **C (Consistency)** in CAP typically referring to **linearizability** of operations.
+- **A (Availability)** in the formal model meaning every non-failing node returns a non-error response; not simply an uptime SLO.
+- **P (Partition tolerance)** capturing that communication across the network can split.
 
-### 14.1. Vì sao không thể hứa mọi thứ trong partition?
+### 14.1. Why You Cannot Promise Everything During a Partition
 
 ~~~text
 Client X -> Node A: WRITE score=95
 Client Y -> Node B: READ score
 
-A <--- mất liên lạc ---> B
+A <--- disconnected ---> B
 ~~~
 
-Nếu B phải phục vụ read ngay mà không thể liên lạc A, B **không biết chắc** A đã commit write mới nào. Hệ thống phải xác định hành vi:
+If B must answer reads immediately without reaching A, B **cannot know** what new writes A committed. The system must define behavior:
 
-- Từ chối/trì hoãn request không thể đáp ứng một cam kết nhất quán mạnh.
-- Hoặc trả bản có thể cũ/nhận các write xung đột, sau đó hòa giải theo quy tắc đã công bố.
+- Reject or delay requests that cannot satisfy a strong consistency guarantee.
+- Or return a potentially stale copy / accept conflicting writes, reconciling afterward per published rules.
 
-### 14.2. Những ngộ nhận CAP
+### 14.2. CAP Misconceptions
 
-- Câu “chọn hai trong ba” là khẩu hiệu **thiếu ngữ cảnh**; phân tích hệ nhiều máy phải xét network partitions.
-- **CAP Availability** khác với tỷ lệ uptime trong SLO của dịch vụ.
-- Một hệ ưu tiên phản hồi khi partition vẫn có thể cung cấp consistency mạnh ở những trường hợp/đường đi khác.
-- CAP **không tự trả lời** mọi bài toán latency bình thường, throughput, backup, giá hoặc triển khai.
+- "Pick two of three" is a **contextless** slogan; real multi-node networks can always partition.
+- **CAP Availability** differs from a service's uptime SLO.
+- A system choosing availability during a partition can still offer strong consistency on other paths or cases.
+- CAP **does not answer** normal-case latency, throughput, backups, cost, or operational concerns.
 
-### 14.3. Các đánh đổi nằm ngoài CAP
+### 14.3. Trade-Offs Outside CAP
 
-Đợi ACK của replica ở xa có thể tăng latency; async replication giảm chờ nhưng cho phép stale read. Những đánh đổi này còn có trong thời gian mạng bình thường, không thể tóm lược hoàn toàn bằng CAP.
+Waiting for remote replica ACKs increases latency even when no partition exists; async replication lowers latency while permitting stale reads. These trade-offs exist during healthy networking and cannot be captured completely by CAP.
 
-## 15. Multi-leader replication và conflict
+## 15. Multi-Leader Replication and Conflicts
 
-Trong mô hình **multi-leader**, nhiều node nhận write và phát cập nhật cho nhau, chẳng hạn phục vụ những vùng địa lý khác nhau hoặc ứng dụng cộng tác/offline.
+In a **multi-leader** setup, multiple nodes accept writes and propagate updates to each other—for example across geographic regions or offline/collaborative apps.
 
 ~~~text
 Region A: nickname="Lan"
 Region B: nickname="Mai"
-Hai thay đổi xảy ra đồng thời khi mất mạng.
-Khi kết nối lại, phải có quy tắc giải quyết xung đột.
+Both changes occur concurrently during a disconnect.
+When connectivity returns, conflict resolution rules must decide.
 ~~~
 
-### 15.1. Last-write-wins (LWW)
+### 15.1. Last-Write-Wins (LWW)
 
-Chọn giá trị gắn timestamp “muộn nhất” nghe đơn giản, nhưng:
+Picking the value with the "latest" timestamp sounds simple, yet:
 
-- Đồng hồ hai máy có thể **lệch**.
-- Timestamp không tự diễn đạt **quan hệ nhân quả**.
-- Một ghi hợp lệ có thể bị loại dù có ý nghĩa nghiệp vụ.
+- Clocks across machines can **diverge**.
+- Timestamps do not express **causality**.
+- Valid updates can be silently dropped despite business meaning.
 
-LWW có thể phù hợp với một số field chấp nhận ghi đè; không nên tự áp cho **số dư, ghế cuối hoặc quyền sở hữu**.
+LWW may fit overwrite-tolerant fields; never apply it blindly to **balances, last seats, or ownership**.
 
-### 15.2. Version vector và causal ordering
+### 15.2. Version Vectors and Causal Ordering
 
-Một số giao thức dùng metadata giúp phân biệt version nào **phụ thuộc** version khác và hai cập nhật nào **đồng thời**. Nhận ra conflict chưa có nghĩa hệ biết **cách hòa giải nghiệp vụ**.
+Some protocols carry metadata distinguishing whether one version **depends on** another or two updates are **concurrent**. Detecting a conflict does not mean the system automatically knows **how to reconcile business semantics**.
 
-### 15.3. CRDT là gì?
+### 15.3. What Are CRDTs?
 
-**Conflict-free Replicated Data Types (CRDTs)** là nhóm cấu trúc dữ liệu dùng phép cập nhật/hợp nhất có thuộc tính đại số thích hợp để các replica hội tụ theo giả định giao thức. Một số set/counter có thể tổ chức như CRDT.
+**Conflict-free Replicated Data Types (CRDTs)** are data structures whose update/merge operations satisfy algebraic properties allowing replicas to converge under protocol assumptions. Certain counters or sets can be structured as CRDTs.
 
-Nhưng CRDT **không tự giải quyết** mọi yêu cầu uniqueness, một ghế chỉ bán một lần, hay transaction nhiều tài khoản. Những bất biến đó có thể cần coordination hoặc thiết kế miền khác.
+However, CRDTs **do not automatically enforce** global uniqueness, single-seat capacity, or multi-account transactions. Those invariants may require coordination or different domain modeling.
 
-## 16. Leaderless replication và hòa giải phiên bản
+## 16. Leaderless Replication and Version Reconciliation
 
-Trong một mô hình **leaderless**, client/coordinator có thể gửi write tới nhiều replica, chờ đủ ACK theo chính sách; read có thể hỏi nhiều replica và hòa giải version.
+In a **leaderless** model, clients or coordinators send writes to multiple replicas, waiting for configured ACKs; reads query multiple replicas and reconcile versions.
 
-Những kỹ thuật thường gặp:
+Common techniques:
 
-- **Hinted handoff:** giữ tạm cập nhật để chuyển tới node mục tiêu khi phục hồi.
-- **Read repair:** khi đọc phát hiện replica cũ rồi cập nhật.
-- **Anti-entropy:** đồng bộ nền giữa các replica.
-- **Version metadata:** timestamp, logical clock hoặc cấu trúc khác để xử lý conflict.
+- **Hinted handoff:** temporarily holding updates to deliver once a target node recovers.
+- **Read repair:** updating stale replicas discovered during a read.
+- **Anti-entropy:** background synchronization across replicas.
+- **Version metadata:** timestamps, logical clocks, or structures for handling conflicts.
 
-### 16.1. Khác phiên bản không nhất thiết là corruption
+### 16.1. Divergent Versions Are Not Automatically Corruption
 
-Replica A có write #8, replica B mới tới #7. Nếu hệ cho phép R thấp và W thấp, client có thể thấy hai kết quả khác nhau. Đó có thể là hành vi đã công bố của mô hình nhất quán yếu.
+Replica A has write #8 while replica B is at #7. With low R and W settings, clients may observe two different values. That can be documented behavior of weak consistency.
 
-### 16.2. Đồng bộ không sửa được mọi sai lầm nghiệp vụ
+### 16.2. Synchronization Does Not Undo Business Side Effects
 
-Nếu hai replica cùng xác nhận một ghế cho hai khách và đã gửi email, việc hòa giải cuối cùng chọn một version không tự **thu hồi** email hoặc bù trừ giao dịch còn lại.
+If two replicas both confirmed the last seat for two customers and sent emails, later reconciliation picking one winner does not **unsend** the email or compensate the losing booking.
 
-## 17. Đặt replica theo miền lỗi
+## 17. Placing Replicas Across Fault Domains
 
-**Fault domain** là tập thành phần có thể hỏng cùng nguyên nhân:
+A **fault domain** is a group of components that can fail together from a common cause:
 
-- Cùng host/ổ đĩa/nguồn điện.
-- Cùng rack hoặc availability zone.
-- Cùng region.
-- Cùng bộ credential/quyền admin.
-- Cùng lỗi triển khai logic/code.
+- Shared host/disk/power supply.
+- Shared rack or availability zone.
+- Shared region.
+- Shared credentials/admin privileges.
+- Shared code/deployment logic bug.
 
-### 17.1. Ba bản sao trên một máy chưa chịu được lỗi cả máy
+### 17.1. Three Copies on One Machine Do Not Survive Host Failure
 
-Nếu ba bản sao cùng nằm trên một host, mất host có thể làm cả ba không sử dụng được. Muốn chịu được hỏng một host phải đặt trên **nhiều host độc lập** theo yêu cầu.
+If all three replicas sit on one host, losing that host takes down all three. Tolerating single-host failure requires placement on **independent hosts** per requirement.
 
-### 17.2. Giữa các zone và region
+### 17.2. Across Zones and Regions
 
-Replication cùng zone thường có độ trễ thấp nhưng không chịu mất toàn zone. Qua zone hoặc region giúp tách miền lỗi theo cấu hình, đổi lại là RTT, mạng, egress và chi phí vận hành.
+Same-zone replication offers low latency yet fails if the entire zone goes down. Cross-zone or cross-region placement separates fault domains as configured, trading higher RTT, networking, egress, and operational complexity.
 
-**Ba replica ở ba region không bảo vệ khỏi lỗi logic đã replicate** hoặc một tài khoản quản trị bị chiếm quyền trên cả ba.
+**Three replicas across three regions still do not protect against a replicated logic bug** or a compromised admin credential across all three.
 
-### 17.3. Majority qua nhiều region
+### 17.3. Multi-Region Majorities
 
-Nếu ba voter ở ba region và cần majority hai, một region bị cô lập khỏi hai vùng còn lại thường **không thể tự commit** mà vẫn giữ quy tắc majority. Client cần được route tới nhóm có quorum hoặc chấp nhận từ chối write.
+If three voters span three regions needing a majority of two, one region isolated from the other two generally **cannot commit alone** under majority rules. Clients must route to the quorum-holding group or accept write failures.
 
-## 18. Read replicas giúp chia tải, không tạo công suất vô hạn
+## 18. Read Replicas Scale Reads, Not Infinite Capacity
 
-Giả sử leader phục vụ 12.000 read/s và 2.000 write/s. Thêm ba read replicas có thể chuyển một phần read tương thích consistency, nhưng:
+Suppose a leader serves 12,000 reads/s and 2,000 writes/s. Adding three read replicas offloads consistency-compatible reads, yet:
 
-- Replica cần CPU, RAM, I/O để **apply thay đổi**.
-- Leader vẫn là nơi nhận write trong mô hình single-leader.
-- Query nóng/cache miss có thể làm tải không đều.
-- Mỗi replica tiêu tốn storage/băng thông/operations.
-- Đọc follower có thể vi phạm read-your-writes khi lag.
+- Replicas consume CPU, RAM, and I/O simply **applying changes**.
+- The leader still handles all writes in single-leader setups.
+- Hot queries or cache misses can skew load unevenly.
+- Each replica adds storage, bandwidth, and operational cost.
+- Reading followers can break read-your-writes under lag.
 
-### 18.1. Chia tải lý tưởng
+### 18.1. Idealized Load Split
 
-Nếu 12.000 read/s chia đều cho ba replica:
+If 12,000 reads/s split evenly across three replicas:
 
 \[
-12\,000/3=4\,000 \text{ read/s/replica}.
+12\,000/3=4\,000 \text{ reads/s/replica}.
 \]
 
-Đây là **giả định minh họa**, không phải kết quả benchmark. Trong thực tế request thường khác chi phí, không có bảo đảm load balancer chia công việc đều theo CPU.
+This is an **illustrative assumption**, not a benchmark guarantee. Real requests vary in cost, and load balancers rarely equalize CPU load uniformly.
 
-### 18.2. Tăng replica không bảo đảm tăng throughput tuyến tính
+### 18.2. Adding Replicas Does Not Guarantee Linear Throughput
 
-Leader có chi phí tạo/gửi log; cache và query khác nhau; network có giới hạn. Phải đo read p99, lag, apply throughput và write impact sau khi mở rộng.
+The leader spends work producing and streaming logs; caches and queries differ; networks have limits. Always measure read p99, lag, apply throughput, and write impact after scaling.
 
-### 18.3. Đọc sau khi ghi
-
-~~~text
-POST /progress -> leader commit version 41
-GET /progress -> follower chỉ apply đến version 40
-~~~
-
-Muốn đảm bảo read-your-writes cần **đọc leader**, chọn replica đã đạt version cần thiết, hoặc dùng consistency mode của DB có hợp đồng phù hợp. Không nên giải bằng sleep cố định rồi coi dữ liệu chắc chắn đã đồng bộ.
-
-## 19. Khi nào cần sharding thay vì chỉ thêm replicas?
-
-Replication tạo **nhiều bản sao của cùng dữ liệu trong một replication group**. Nếu tập dữ liệu vượt công suất một group hoặc write CPU/IOPS dồn vào một leader, cần cân nhắc **chia write và dung lượng thành nhiều shards**.
+### 18.3. Reading Immediately After Writing
 
 ~~~text
-Dataset 12 TB, một node chứa an toàn khoảng 4 TB
-
-Replicate toàn bộ:
-  mỗi replica vẫn cần khoảng 12 TB — chưa giải quyết capacity.
-
-Shard thành 4 phần minh họa:
-  shard A khoảng 3 TB
-  shard B khoảng 3 TB
-  shard C khoảng 3 TB
-  shard D khoảng 3 TB
+POST /progress -> leader commits version 41
+GET /progress -> follower has applied up to version 40
 ~~~
 
-Các con số là ví dụ giả định. Dữ liệu thực có **index, metadata, replica overhead**, và có thể phân bố rất không đều.
+To ensure read-your-writes, **read from the leader**, select a replica caught up to the needed version, or use a DB consistency mode with matching guarantees. Do not rely on a fixed sleep to assume synchronization completed.
 
-### 19.1. Không giúp nếu mọi tải tới cùng key
+## 19. When Do You Need Sharding Instead of More Replicas?
 
-Nếu mọi client cùng cập nhật một record `global_leaderboard`, chia theo hash của record ID vẫn đưa **toàn bộ write đó vào một shard**. Có thể cần tách/batch trạng thái, mô hình aggregation khác hoặc thay yêu cầu consistency.
+Replication keeps **multiple copies of the same data inside one replication group**. When dataset size outgrows one group or write CPU/IOPS saturate one leader, consider **partitioning data and writes across multiple shards**.
 
-### 19.2. Trước khi sharding
+~~~text
+12 TB dataset; one node safely holds ~4 TB
 
-Hãy kiểm tra: query/index chưa tối ưu? Cache có giảm read? Read replica có đáp ứng? Scale-up còn hiệu quả? Thời gian I/O/lock mới là bottleneck? **Sharding sớm** làm truy vấn, migration và transaction khó hơn.
+Full replication:
+  each replica still needs ~12 TB — does not solve capacity.
 
-## 20. Ba chiến lược phân vùng dữ liệu thường gặp
+Illustrative 4-way sharding:
+  shard A ~3 TB
+  shard B ~3 TB
+  shard C ~3 TB
+  shard D ~3 TB
+~~~
 
-### 20.1. Range partitioning
+These figures are hypothetical. Real datasets incur **indexes, metadata, replica overhead**, and often distribute unevenly.
 
-Chia theo khoảng khóa:
+### 19.1. Sharding Does Not Help When All Load Hits One Key
+
+If every client updates one `global_leaderboard` row, hashing by record ID still routes **all those writes to one shard**. You may need split/batched state, a different aggregation model, or relaxed consistency requirements.
+
+### 19.2. Before Sharding
+
+Check first: are queries/indexes unoptimized? Can caching cut reads? Do read replicas suffice? Is scale-up still viable? Are I/O or locks the real bottleneck? **Premature sharding** complicates queries, migrations, and transactions.
+
+## 20. Three Common Data Partitioning Strategies
+
+### 20.1. Range Partitioning
+
+Partition by key ranges:
 
 ~~~text
 Shard A: user_id 000000..099999
@@ -686,21 +686,21 @@ Shard B: user_id 100000..199999
 Shard C: user_id 200000..299999
 ~~~
 
-**Ưu điểm:** range query theo khóa có thể giới hạn vào một số shard. **Nhược điểm:** ID tăng tuần tự khiến phần lớn write mới dồn vào shard cuối.
+**Pros:** range queries on the key can target only relevant shards. **Cons:** monotonically increasing IDs concentrate most new writes onto the last shard.
 
-### 20.2. Hash partitioning
+### 20.2. Hash Partitioning
 
-Ánh xạ bằng hàm hash:
+Map keys using a hash function:
 
 \[
 \operatorname{shard}(k)=H(k)\bmod N.
 \]
 
-**Ưu điểm:** các key khác nhau có thể phân bố đều hơn khi hash phù hợp. **Nhược điểm:** truy vấn range theo key gốc thường phải đọc nhiều shard; đổi N có thể làm **nhiều key đổi nơi**.
+**Pros:** distinct keys can spread evenly under a suitable hash. **Cons:** range queries on the raw key usually hit all shards; changing N can cause **most keys to move**.
 
-### 20.3. Directory/lookup partitioning
+### 20.3. Directory / Lookup Partitioning
 
-Metadata lưu key/tenant → shard:
+Metadata maps key/tenant → shard:
 
 ~~~text
 tenant-01 -> shard-A
@@ -708,33 +708,33 @@ tenant-02 -> shard-C
 tenant-03 -> shard-B
 ~~~
 
-**Ưu điểm:** dễ di chuyển một tenant cụ thể, kiểm soát placement/locality. **Nhược điểm:** cần metadata đáng tin, version, cache invalidation và giao thức cutover khi thay đổi mapping.
+**Pros:** easy to relocate specific tenants and control placement/locality. **Cons:** requires reliable metadata, versioning, cache invalidation, and a cutover protocol when mappings change.
 
-### 20.4. Bảng tổng hợp
+### 20.4. Summary Table
 
-| Yêu cầu | Range | Hash | Directory |
+| Requirement | Range | Hash | Directory |
 | --- | --- | --- | --- |
-| Query khoảng khóa | Có thể tốt | Thường nhiều shard | Phụ thuộc mapping |
-| Phân phối nhiều key khác nhau | Phụ thuộc khóa | Có thể tốt | Phụ thuộc placement |
-| Thêm/bớt node | Cần di chuyển range | Modulo có thể đổi nhiều key | Di chuyển mapping và dữ liệu |
-| Chỉ định riêng tenant lớn | Có thể khó | Không tự xử lý | Dễ theo chính sách |
-| Metadata định tuyến | Ranh giới range | Hash algorithm và N | Bảng mapping có version |
+| Key-range queries | Can perform well | Usually hits many shards | Depends on mapping |
+| Spreading many distinct keys | Depends on key shape | Can spread well | Depends on placement |
+| Adding/removing nodes | Must split/move ranges | Modulo moves many keys | Updates mapping and moves data |
+| Isolating a large tenant | Can be awkward | Not handled automatically | Easy per policy |
+| Routing metadata | Range boundaries | Hash function and N | Versioned lookup table |
 
-## 21. Chọn shard key theo workload
+## 21. Choosing a Shard Key Based on Workload
 
-Shard key quyết định dữ liệu nào được đặt chung, loại query nào chỉ đi **một shard** và loại nào phải **fan-out**. Những tiêu chí quan trọng:
+The shard key dictates which data lives together, which queries hit **one shard**, and which must **fan out**. Key criteria:
 
-- **Cardinality:** có đủ giá trị khác nhau không?
-- **Distribution:** những key có đồng đều theo byte/ghi/đọc không?
-- **Stability:** key có thể đổi sau khi tạo record không?
-- **Query locality:** ứng dụng có biết key trong request không?
-- **Transaction boundary:** record cần cập nhật cùng nhau có nằm chung shard được không?
-- **Tenancy:** dữ liệu theo tổ chức có cần được quản lý/di chuyển riêng không?
-- **Growth:** key/tenant nào có khả năng thành hotspot?
+- **Cardinality:** are there enough distinct values?
+- **Distribution:** are keys balanced across bytes, writes, and reads?
+- **Stability:** can the key change after record creation?
+- **Query locality:** does the application know the key on incoming requests?
+- **Transaction boundary:** do records updated together stay on the same shard?
+- **Tenancy:** does organization data require isolated management or relocation?
+- **Growth:** which keys or tenants might turn into hotspots?
 
-### 21.1. Ví dụ sharding tiến độ theo user_id
+### 21.1. Example: Sharding Progress by user_id
 
-Đa số request:
+Most requests:
 
 ~~~sql
 SELECT * FROM progress WHERE user_id = ?;
@@ -743,77 +743,77 @@ SET score = ?
 WHERE user_id = ? AND lesson_id = ?;
 ~~~
 
-Shard theo `user_id` giúp các record của một user **cùng shard**, giảm nhu cầu transaction xuyên shard khi update tiến độ user đó.
+Sharding by `user_id` keeps a user's records on the **same shard**, reducing cross-shard transaction needs when updating that user's progress.
 
-### 21.2. Đổi lại: thống kê toàn khóa học
+### 21.2. Trade-Off: Course-Wide Analytics
 
-Query “có bao nhiêu học viên đã hoàn thành lesson X?” có thể phải **quét/tổng hợp trên mọi shard** hoặc dựa vào một pipeline analytics riêng. Không thể tự suy query theo `lesson_id` được route một shard khi shard key là `user_id`.
+A query asking "how many learners finished lesson X?" may need to **scan/aggregate across every shard** or rely on a separate analytics pipeline. You cannot assume queries filtering by `lesson_id` hit a single shard when the shard key is `user_id`.
 
-### 21.3. Tenant_id trong SaaS
+### 21.3. Tenant_id in SaaS
 
-Sharding theo `tenant_id` có thể giúp dữ liệu/transaction trong một tổ chức đi cùng nơi, đồng thời hỗ trợ yêu cầu residency hoặc di chuyển tenant. Nhưng một tenant rất lớn vẫn có thể vượt giới hạn một shard, cần subpartition hoặc placement khác.
+Sharding by `tenant_id` co-locates an organization's data and transactions while supporting data residency or tenant migration. Yet one huge tenant can outgrow a single shard, requiring sub-partitioning or dedicated placement.
 
-### 21.4. Khóa tăng tuần tự và hotspot
+### 21.4. Monotonic Keys and Hotspots
 
-Với range theo timestamp hoặc auto-increment ID, write hiện tại có thể dồn vào cuối range. Nếu truy vấn cần chia theo thời gian để retention, có thể **partition theo thời gian rồi chia phụ theo hash/key** tùy khả năng engine.
+With timestamp or auto-increment range partitioning, current writes pile onto the trailing range. If retention demands time-based drops, you can **partition by time and sub-partition by hash/key** depending on engine support.
 
-## 22. Skew và hotspot: bốn shard không có nghĩa bốn lần công suất
+## 22. Skew and Hotspots: Four Shards Do Not Mean Four Times the Capacity
 
 ~~~text
-Tải request/giây theo shard:
+Requests/second load by shard:
 Shard A:  4%
 Shard B:  6%
 Shard C: 85%  <- hotspot
 Shard D:  5%
 ~~~
 
-Đặt thêm node cho shard D không giảm nghẽn C. Cần phân biệt:
+Adding nodes to Shard D will not relieve Shard C. Distinguish:
 
-- **Data skew:** byte/record tập trung một nơi.
-- **Read skew:** một key/tenant bị đọc quá nhiều.
-- **Write skew:** nhiều cập nhật cùng một nơi, gây contention.
-- **Temporal skew:** điểm nóng dịch chuyển theo giờ/ngày.
+- **Data skew:** bytes/rows concentrated in one place.
+- **Read skew:** one key/tenant receives disproportionate reads.
+- **Write skew:** heavy updates target one place, causing contention.
+- **Temporal skew:** hotspots shift by hour or day.
 
-### 22.1. Cách xử lý tương ứng
+### 22.1. Targeted Mitigations
 
-- Read hotspot: cache, read replicas, giới hạn request khi cần.
-- Write hotspot: batching, sharded counters/aggregation nếu bất biến cho phép, thay key hoặc đường ghi.
-- Một tenant lớn: chuyển tenant sang hardware riêng, subshard theo workload.
-- Skew theo thời gian: phân vùng thời gian kết hợp secondary hash.
-- Quá tải theo CPU/DB lock: tối ưu query/transaction trước khi thêm máy.
+- Read hotspot: caching, read replicas, rate limiting where needed.
+- Write hotspot: batching, sharded counters/aggregations if invariants allow, changing keys or write paths.
+- One huge tenant: dedicated hardware, workload-based sub-sharding.
+- Temporal skew: time partitioning combined with secondary hashing.
+- CPU/DB lock saturation: optimize queries and transactions before adding servers.
 
-### 22.2. Salting cũng làm query phức tạp
+### 22.2. Salting Complicates Queries Too
 
-Thêm salt/bucket vào một key nóng giúp tách nhiều write, nhưng query theo key gốc phải **đọc và gộp nhiều bucket**. Nếu cần uniqueness hoặc transaction mạnh cho toàn key, kỹ thuật này có thể gây thêm coordination.
+Adding a salt/bucket suffix to a hot key splits writes across buckets, yet reading by the original key must **query and aggregate multiple buckets**. If strict global uniqueness or multi-bucket transactions are needed, salting adds coordination overhead.
 
-## 23. Consistent hashing và virtual shards
+## 23. Consistent Hashing and Virtual Shards
 
-Với `H(key) % N`, khi đổi N từ 3 sang 4, **nhiều key có thể đổi shard**. **Consistent hashing** dùng một vòng không gian hash để node/vnode đại diện cho các vị trí; key được ánh xạ theo vị trí tương đối trên vòng.
+With `H(key) % N`, changing N from 3 to 4 can **remap most keys**. **Consistent hashing** arranges hash space on a ring where nodes/vnodes occupy positions; keys map to positions on the ring relative to them.
 
 ~~~text
-Hash ring minh họa:
+Illustrative hash ring:
 ... Node A --- keys --- Node B --- keys --- Node C ...
 
-Thêm Node D vào giữa A và B:
-Một khoảng key từ owner cũ chuyển tới D,
-không buộc mọi key được định tuyến lại.
+Adding Node D between A and B:
+A slice of keys moves from its prior owner to D,
+without forcing all keys to reroute.
 ~~~
 
-### 23.1. Không cam kết phân bố hoàn hảo
+### 23.1. No Guarantee of Perfect Balance
 
-Khoảng hash giữa node có thể không đồng đều; một key nóng vẫn là một key nóng. **Virtual nodes (vnodes)** và placement theo trọng số công suất có thể làm việc phân bổ/rebalancing mềm dẻo hơn.
+Ring intervals between nodes can still be uneven; a single hot key stays hot. **Virtual nodes (vnodes)** and capacity-weighted placement make distribution and rebalancing more flexible.
 
-### 23.2. Shard logic khác máy vật lý
+### 23.2. Logical Shards vs. Physical Machines
 
-Một logical shard/bucket có thể có nhiều replicas trên các physical nodes. Nhờ tách **key → logical shard** khỏi **logical shard → physical placement**, việc chuyển máy dễ hơn mà không cần thay hàm tính bucket.
+One logical shard/bucket can have multiple replicas on physical nodes. Separating **key → logical shard** from **logical shard → physical placement** makes migrating hosts easier without altering the bucket function.
 
-### 23.3. Router cần metadata version
+### 23.3. Routers Need Versioned Metadata
 
-Nếu client vẫn dùng routing map cũ trong lúc di chuyển shard, nó có thể gửi ghi tới owner cũ. Hệ cần một giao thức **redirect, epoch, fencing hoặc forwarding có điều kiện**, không chỉ đổi một dictionary mapping trong RAM rồi hy vọng mọi client cập nhật ngay.
+If a client uses an outdated routing map during a shard move, it may write to the old owner. Systems need **redirects, epochs, fencing, or conditional forwarding**, not merely mutating an in-memory map and hoping every client updates instantly.
 
-## 24. Python: định tuyến key tới bucket một cách ổn định
+## 24. Python: Routing Keys to Buckets Deterministically
 
-Hàm built-in `hash()` của Python **không thích hợp làm routing bền qua các process/phiên**, vì hash chuỗi có thể bị randomize. Ta dùng SHA-256 trên UTF-8 theo quy tắc định trước:
+Python's built-in `hash()` **is unsuitable for persistent cross-process routing**, because string hashing is randomized per process. Use SHA-256 over UTF-8 with an explicit rule:
 
 ~~~python
 import hashlib
@@ -821,9 +821,9 @@ import hashlib
 
 def stable_bucket(key: str, count: int) -> int:
     if not isinstance(key, str) or not key:
-        raise ValueError("key phải là chuỗi không rỗng")
+        raise ValueError("key must be a non-empty string")
     if type(count) is not int or count <= 0:
-        raise ValueError("count phải là số nguyên dương")
+        raise ValueError("count must be a positive integer")
 
     digest = hashlib.sha256(key.encode("utf-8")).digest()
     number = int.from_bytes(digest[:8], "big")
@@ -837,7 +837,7 @@ assert all(0 <= bucket < 16 for bucket in route.values())
 assert stable_bucket("SV001", 16) == stable_bucket("SV001", 16)
 ~~~
 
-### 24.1. Tách bucket khỏi máy
+### 24.1. Decoupling Buckets from Machines
 
 ~~~text
 Logical buckets 00..03 -> node A
@@ -846,119 +846,119 @@ Logical buckets 08..11 -> node C
 Logical buckets 12..15 -> node D
 ~~~
 
-Khi thêm node E, có thể di chuyển một số **bucket** sang E mà không thay kết quả của `stable_bucket(user, 16)`. Đây là mô hình logic, chưa có network, replication hoặc transaction.
+When adding node E, several **buckets** can migrate to E without changing `stable_bucket(user, 16)`. This is a logical routing model only, without networking, replication, or transactions.
 
-### 24.2. Quy tắc hash cũng cần version
+### 24.2. Hashing Rules Also Need Versioning
 
-Nếu phiên bản cũ hash chuỗi `SV001` còn bản mới chuyển thành chữ thường trước hash, key có thể đổi bucket. Cần ghi rõ normalization, encoding và version của mapping, không đổi âm thầm khi đã có dữ liệu sản xuất.
+If version 1 hashes `SV001` as-is while version 2 lowercases it first, keys will switch buckets. Document normalization, encoding, and mapping versions explicitly, never changing them silently once production data exists.
 
-### 24.3. Hash tốt không đảm bảo workload cân
+### 24.3. Even Hashing Does Not Guarantee Balanced Load
 
-Năm key trong 16 bucket có thể trùng bucket. Hơn nữa một key có 1 triệu request/s và bốn key mỗi key 1 request/s vẫn tạo hotspot, dù hash phân bố **key count** hợp lý.
+Five keys across 16 buckets can still collide. Moreover, one key receiving 1 million requests/s alongside four keys at 1 request/s still causes a hotspot even if **key counts** look balanced.
 
-## 25. Rebalancing: chuyển shard khi thêm hoặc bỏ máy
+## 25. Rebalancing: Moving Shards When Adding or Removing Machines
 
-Khi một node quá tải hoặc cần thêm node, hệ thống có thể **chuyển quyền quản lý một số shard**. Công việc không chỉ là copy dữ liệu:
+When a node saturates or new machines join, the system can **transfer ownership of selected shards**. This involves more than copying files:
 
 ~~~mermaid
 flowchart TD
-    A["Source đang phục vụ shard S"] --> B["Copy snapshot nhất quán tới target"]
-    B --> C["Stream/replay thay đổi từ log position"]
-    C --> D["Bắt kịp và kiểm tra invariant/checksum"]
-    D --> E["Cutover owner theo epoch/metadata"]
-    E --> F["Client route sang owner mới"]
-    F --> G["Theo dõi, làm sạch source khi an toàn"]
+    A["Source actively serving shard S"] --> B["Copy consistent snapshot to target"]
+    B --> C["Stream/replay changes from log position"]
+    C --> D["Catch up and verify invariants/checksums"]
+    D --> E["Cut over ownership with epoch/metadata"]
+    E --> F["Clients route to new owner"]
+    F --> G["Monitor and clean up source safely"]
 ~~~
 
-### 25.1. Tại sao copy snapshot chưa đủ?
+### 25.1. Why Copying a Snapshot Alone Is Not Enough
 
-Trong lúc target copy 100 GB dữ liệu, source có thể nhận thêm hàng nghìn write. Nếu target chỉ có snapshot ban đầu, nó **thiếu write xảy ra trong thời gian copy**.
+While copying 100 GB to the target, the source may accept thousands of new writes. If the target only holds the initial snapshot, it **misses writes made during the copy**.
 
-Một cách phổ biến là **snapshot tại log offset K**, sau đó **replay log sau K** cho tới khi bắt kịp. Phải xác định bản sao nào có quyền commit trong từng pha.
+A standard pattern is taking a **snapshot at log offset K** and then **replaying log entries after K** until caught up. One must define which replica may commit during each phase.
 
-### 25.2. Cutover không chỉ là sửa một trường owner
+### 25.2. Cutover Is Not Just Updating an Owner Field
 
-Khi đổi owner:
+During ownership handoff:
 
-- Ghi nào đang bay tới owner cũ?
-- Router/client cũ có thể tiếp tục gửi write không?
-- Có được phép đọc từ target trước khi apply đủ log không?
-- Ai là nguồn sự thật khi cần rollback?
-- Nếu metadata update thành công nhưng target crash thì làm gì?
+- Which writes are in flight to the old owner?
+- Can stale routers/clients keep sending writes there?
+- Are reads permitted from the target before full log catch-up?
+- Which node is authoritative if rollback is needed?
+- What if metadata updates succeed yet the target crashes?
 
-Thường cần **epoch/generation, fencing, protocol chuyển quyền và trạng thái rollback**.
+You typically need **epochs/generations, fencing, an ownership transfer protocol, and rollback states**.
 
-### 25.3. Không xóa source ngay sau cutover
+### 25.3. Do Not Delete the Source Immediately After Cutover
 
-Giữ source theo chính sách cho tới khi đối soát dữ liệu, giao thức rollback/retention và backup đã được xác minh. Tuy nhiên source cũ phải **không còn được nhận ghi trái phép**.
+Retain the source per policy until data reconciliation, rollback windows, retention rules, and backups are verified. Meanwhile, the old source must **block unauthorized new writes**.
 
-### 25.4. Mục tiêu của rebalancing
+### 25.4. Goals of Rebalancing
 
-Rebalance có thể nhằm cân:
+Rebalancing may aim to equalize:
 
-- Byte dữ liệu.
-- IOPS hoặc write/s.
-- CPU và cache miss.
+- Data bytes.
+- IOPS or writes/s.
+- CPU and cache misses.
 - Network traffic.
-- Mức ưu tiên của tenant.
-- Fault-domain placement và redundancy.
+- Tenant isolation priorities.
+- Fault-domain placement and redundancy.
 
-Phân đều **số lượng shard** không chắc đã phân đều **tải thực tế**.
+Equalizing **shard count** rarely equalizes **actual workload**.
 
-## 26. Hai cách chuyển shard và rủi ro dual-write
+## 26. Two Shard-Migration Approaches and Dual-Write Risks
 
-Rebalancing có nhiều giao thức, tùy mức downtime và consistency mà ứng dụng chấp nhận.
+Rebalancing protocols vary with acceptable downtime and consistency guarantees.
 
-### 26.1. Dừng ghi ngắn để chuyển quyền
+### 26.1. Brief Write Freeze for Ownership Handoff
 
-Với một shard có thể tạm dừng ghi:
+When a shard can pause writes briefly:
 
-1. Đánh dấu shard **đang chuyển**.
-2. Dừng hoặc xếp hàng những write mới trong phạm vi shard.
-3. Copy dữ liệu và áp dụng phần chênh nếu có.
-4. Đối chiếu số record, version, log position và bất biến.
-5. Chuyển owner bằng metadata có epoch/fencing.
-6. Mở write ở owner mới; router chuyển hướng.
+1. Mark the shard as **migrating**.
+2. Pause or queue new writes in that shard's scope.
+3. Copy remaining data and delta changes.
+4. Reconcile row counts, versions, log positions, and invariants.
+5. Switch ownership via versioned metadata with epoch/fencing.
+6. Re-open writes on the new owner and redirect routers.
 
-Phương án này có thể dễ suy luận hơn một migration hoàn toàn không dừng, nhưng có **khoảng gián đoạn write**.
+This is simpler to reason about than zero-downtime migration, at the cost of a **brief write pause**.
 
-### 26.2. Chuyển trực tuyến với catch-up
-
-~~~text
-Phase A: source vẫn là writer duy nhất; target copy snapshot.
-Phase B: source ship log; target replay các thay đổi.
-Phase C: target bắt kịp log source, chuẩn bị cutover.
-Phase D: chuyển owner bằng epoch/giao thức có fencing.
-Phase E: target là owner; source từ chối write trái phép.
-~~~
-
-**Không để source và target cùng tự xác nhận những write mâu thuẫn** nếu chưa có giao thức multi-writer giải quyết đúng.
-
-### 26.3. Dual-write có thể thất bại một nửa
+### 26.2. Online Catch-Up Migration
 
 ~~~text
-Client ghi source thành công
-Client ghi target thất bại
-Client timeout rồi retry
+Phase A: source remains sole writer; target copies snapshot.
+Phase B: source ships logs; target replays changes.
+Phase C: target catches up to source log, prepares cutover.
+Phase D: ownership transfers via epoch/fenced protocol.
+Phase E: target is owner; source rejects stale writes.
 ~~~
 
-Hai nơi đã **lệch dữ liệu**. Nếu thiếu idempotency và version, retry có thể ghi trùng hoặc ghi đè. Chỉ dùng dual-write khi có **giao thức reconciliation, idempotency và commit** được thiết kế rõ, không phải “gọi hai API trong cùng một hàm”.
+**Never allow source and target to independently confirm conflicting writes** without a sound multi-writer conflict protocol.
 
-### 26.4. Đối soát sau migration
+### 26.3. Dual-Writes Can Fail Halfway
 
-- Count theo range/bucket, không chỉ tổng count.
-- Checksum/hash trên dữ liệu đã chuẩn hóa cùng schema version.
-- Log position và số entry đã apply.
-- Bất biến như tổng số dư, uniqueness, số đăng ký.
-- Sampling key nóng, record vừa sửa.
+~~~text
+Client writes source -> succeeds
+Client writes target -> fails
+Client times out and retries
+~~~
 
-Hai shard có **cùng số row** chưa chắc **cùng dữ liệu**.
+The two stores have **diverged**. Without idempotency and version checks, retries can duplicate or overwrite state. Use dual-writes only with an explicit **reconciliation, idempotency, and commit protocol**, never by casually "calling two APIs in one function."
 
-### 26.5. Request đang bay qua thời điểm cutover
+### 26.4. Post-Migration Verification
 
-Một request gửi tới owner cũ trước cutover nhưng timeout sau cutover có thể được retry tới owner mới. Hợp đồng cần **request ID, cách tra commit status, epoch và retry an toàn**, không xác nhận thao tác nghiệp vụ hai lần.
+- Counts per range/bucket, not merely global row counts.
+- Checksums/hashes over normalized records sharing the same schema version.
+- Log positions and applied entry counts.
+- Invariants such as sum of balances, uniqueness, or registration counts.
+- Sampling hot keys and recently modified records.
 
-## 27. Mỗi shard có nhiều replica: kết hợp hai kỹ thuật
+Two shards having **identical row counts** do not guarantee **identical data**.
+
+### 26.5. Requests In Flight Across Cutover
+
+A request sent to the old owner before cutover that times out afterward may be retried against the new owner. Contracts require **request IDs, commit-status lookup, epochs, and safe retries** rather than confirming a business operation twice.
+
+## 27. Replicating Each Shard: Combining Both Techniques
 
 ~~~mermaid
 flowchart TD
@@ -971,38 +971,38 @@ flowchart TD
     S3 --> F3["Shard 3 follower"]
 ~~~
 
-Mỗi shard quản lý **một phần tập key**; các replica trong shard đó quản lý **cùng phần key** tại các thời điểm đồng bộ khác nhau.
+Each shard owns **a slice of the keyspace**; replicas within that shard hold **that same key slice** at varying sync points.
 
-### 27.1. Placement minh họa
+### 27.1. Illustrative Placement
 
-| Shard | Phần key | Replica trên node |
+| Shard | Key Slice | Replicas on Nodes |
 | --- | --- | --- |
-| S1 | Bucket 00–03 | A, D, G |
-| S2 | Bucket 04–07 | B, E, H |
-| S3 | Bucket 08–11 | C, F, I |
+| S1 | Buckets 00–03 | A, D, G |
+| S2 | Buckets 04–07 | B, E, H |
+| S3 | Buckets 08–11 | C, F, I |
 
-Muốn chịu lỗi một host thì các replica của shard phải đặt trên **nhiều host độc lập**. Placement còn cần cân tải CPU/IOPS giữa node, không chỉ đếm số shard.
+To survive a host crash, a shard's replicas must reside on **independent hosts**. Placement must also balance CPU/IOPS across nodes, not just shard counts.
 
-### 27.2. Hai nhóm metadata
+### 27.2. Two Metadata Layers
 
-1. **Shard routing:** key/bucket thuộc logical shard nào?
-2. **Replica placement/leadership:** shard có những replica nào, leader hiện tại là ai, term/log tới đâu?
+1. **Shard routing:** which logical shard owns a key/bucket?
+2. **Replica placement/leadership:** which replicas belong to the shard, who is the current leader, and what is the term/log progress?
 
-Chuyển một follower sang máy khác không nhất thiết thay hàm key → shard. Thay owner của shard là thay đổi khác về quyền commit và định tuyến.
+Moving a follower to another machine need not alter the key → shard function. Transferring shard ownership changes commit authority and routing.
 
-### 27.3. Một máy có thể liên quan nhiều shard
+### 27.3. One Machine Can Serve Multiple Shards
 
-Nếu node A chứa leader S1 và follower S2, lỗi node A ảnh hưởng **hai shard** theo các mức độ khác nhau. Phân tích fault tolerance phải theo **từng replication group**.
+If node A hosts S1's leader and S2's follower, losing node A affects **both shards** differently. Evaluate fault tolerance **per replication group**.
 
-### 27.4. Mỗi shard có nhóm consensus riêng
+### 27.4. Per-Shard Consensus Groups
 
-Một số hệ dùng mỗi shard một consensus group, có term, log, leader, membership độc lập. Nhiều group làm tăng overhead heartbeat, metadata, election và scheduling. Không mặc nhiên có một quorum toàn cluster chịu trách nhiệm commit mọi shard.
+Some systems run an independent consensus group per shard with separate terms, logs, leaders, and memberships. Many groups increase heartbeat, metadata, election, and scheduling overhead. There is not necessarily a single cluster-wide quorum committing every shard.
 
-## 28. Truy vấn một shard và truy vấn nhiều shard
+## 28. Single-Shard vs. Multi-Shard Queries
 
-### 28.1. Single-shard query
+### 28.1. Single-Shard Query
 
-Nếu shard theo user ID:
+When sharded by user ID:
 
 ~~~sql
 SELECT lesson_id, score
@@ -1010,11 +1010,11 @@ FROM progress
 WHERE user_id = ?;
 ~~~
 
-Router xác định đúng shard và query tới **một shard**; việc đặt index và dữ liệu theo user tăng locality khi workload phù hợp.
+The router targets **one shard**; co-locating indexes and data by user improves locality when workloads fit this access pattern.
 
-### 28.2. Scatter–gather
+### 28.2. Scatter–Gather
 
-Nếu cần đếm toàn bộ học viên đã hoàn thành từng bài:
+To count how many learners completed each lesson:
 
 ~~~sql
 SELECT lesson_id, COUNT(*)
@@ -1023,53 +1023,53 @@ WHERE completed = 1
 GROUP BY lesson_id;
 ~~~
 
-và dữ liệu chia theo user, coordinator có thể:
+when partitioned by user, a coordinator may:
 
-1. Gửi subquery tới mọi shard (**scatter**).
-2. Mỗi shard tính partial aggregate.
-3. Nhận response và cộng kết quả (**gather**).
-4. Xử lý shard chậm/lỗi và điều kiện snapshot nhất quán.
+1. Dispatch subqueries to every shard (**scatter**).
+2. Have each shard compute partial aggregates.
+3. Collect and combine responses (**gather**).
+4. Handle slow/failed shards and consistent-snapshot rules.
 
-### 28.3. Fan-out làm độ trễ phần đuôi khó kiểm soát
+### 28.3. Fan-Out Makes Tail Latency Harder to Control
 
-Nếu request phải đợi **tất cả 20 shard**, latency chịu ảnh hưởng shard chậm nhất và overhead gộp. “Mỗi shard có 1/20 data” **không suy ra** một aggregate toàn cluster nhanh gấp 20 lần.
+If a query must wait for **all 20 shards**, latency is gated by the slowest shard plus merge overhead. "Each shard holds 1/20th of the data" **does not imply** a cluster-wide aggregate runs 20x faster.
 
-### 28.4. Secondary index toàn cục
+### 28.4. Global Secondary Indexes
 
-Nếu thường tìm theo lesson ID nhưng shard theo user ID, có thể cần:
+If lookups frequently filter by lesson ID while sharding by user ID, options include:
 
 - Global secondary index/registry.
-- Materialized read model cập nhật qua CDC/event.
-- Analytics store riêng.
+- Materialized read model updated via CDC/events.
+- Separate analytics store.
 
-Mỗi giải pháp phải định nghĩa **độ trễ cập nhật index, repair, duplicate, consistency và backup**.
+Each solution must define **index update lag, repair, duplicates, consistency, and backups**.
 
-### 28.5. Snapshot nhất quán xuyên shard
+### 28.5. Cross-Shard Consistent Snapshots
 
-Một báo cáo đọc shard A ở thời điểm t1, shard B ở t2 có thể kết hợp dữ liệu **không cùng mốc**. Nếu báo cáo cần consistent global snapshot, phải dùng giao thức isolation/snapshot xuyên shard hoặc watermark theo thiết kế hệ.
+A report reading shard A at t1 and shard B at t2 may combine data **from inconsistent points in time**. If a report requires a consistent global snapshot, use cross-shard snapshot isolation protocols or watermarks per system design.
 
-## 29. Transaction xuyên shard là bài toán riêng
+## 29. Cross-Shard Transactions Are a Distinct Problem
 
-Ví dụ ví điện tử A nằm ở shard 1, B ở shard 2. Chuyển 50 đơn vị cần:
+For example, wallet A lives on shard 1 and wallet B on shard 2. Transferring 50 units requires:
 
-- Trừ A đúng 50.
-- Cộng B đúng 50.
-- Không báo chuyển thành công khi chỉ một nửa thao tác được commit.
+- Deducting exactly 50 from A.
+- Crediting exactly 50 to B.
+- Never reporting success if only half committed.
 
-Hai transaction độc lập không đủ:
+Two independent local transactions are insufficient:
 
 ~~~text
-Shard 1: trừ A 50, COMMIT thành công
-Shard 2: cộng B 50, lỗi mạng / ROLLBACK
-Kết quả: tiền đã rời A nhưng chưa tới B
+Shard 1: debit A 50, COMMIT succeeds
+Shard 2: credit B 50, network error / ROLLBACK
+Outcome: money left A without arriving at B
 ~~~
 
-### 29.1. Two-Phase Commit (2PC) ở mức khái niệm
+### 29.1. Two-Phase Commit (2PC) Conceptually
 
-Một **coordinator** có thể tổ chức giao dịch gồm:
+A **coordinator** orchestrates:
 
-1. **Prepare:** các participant kiểm tra/ghi thông tin chuẩn bị và hứa có thể thực hiện commit hoặc abort theo giao thức.
-2. **Commit/abort:** coordinator quyết định; participants làm theo và khôi phục quyết định nếu gặp sự cố.
+1. **Prepare:** participants validate/persist preparation state and promise they can commit or abort per protocol.
+2. **Commit/abort:** coordinator decides; participants obey and recover the decision across crashes.
 
 ~~~mermaid
 sequenceDiagram
@@ -1086,651 +1086,645 @@ sequenceDiagram
     B-->>C: ACK
 ~~~
 
-Đây chỉ là nhánh **thành công** để minh họa. 2PC thực còn cần durable log, retry, recovery, xử lý participant crash/timeout và trường hợp prepared nhưng chưa biết quyết định.
+This illustrates only the **happy path**. Real 2PC requires durable logs, retries, recovery, participant crash/timeout handling, and resolving prepared participants unsure of the outcome.
 
-### 29.2. Chi phí và giới hạn
+### 29.2. Costs and Limits
 
-- Thêm round trips và độ trễ.
-- Có thể giữ locks/tài nguyên khi prepared.
-- 2PC cổ điển có thể **block** nếu coordinator không sẵn sàng tại giai đoạn nhạy cảm.
-- Cần phân biệt transaction manager của DB với một coordinator do ứng dụng tự viết.
+- Extra round trips and higher latency.
+- Locks/resources held while prepared.
+- Classic 2PC can **block** if the coordinator fails at a critical phase.
+- Distinguish a DB engine's transaction manager from an application-written coordinator.
 
-Một số distributed DB cung cấp transaction đa shard, nhưng **không mặc định mọi hệ nhiều node đều hỗ trợ cùng tính chất isolation**.
+Some distributed databases support multi-shard transactions, yet **not all multi-node engines provide the same isolation guarantees**.
 
-### 29.3. Co-location giúp tránh phối hợp
+### 29.3. Co-Location Avoids Coordination
 
-Nếu phần lớn transaction chỉ liên quan một user/tenant, shard theo user/tenant có thể giữ những record cần cập nhật cùng nhau ở **một shard**, giảm nhu cầu 2PC. Nhưng giao dịch chuyển tiền giữa hai user khác shard vẫn cần thiết kế tương ứng.
+If most transactions touch one user or tenant, sharding by user/tenant keeps records updated together on **the same shard**, reducing 2PC usage. Still, transfers between two users on different shards require an explicit design.
 
-## 30. Saga và workflow có thể bù trừ
+## 30. Sagas and Compensable Workflows
 
-Nếu một giao dịch nghiệp vụ đi qua nhiều dịch vụ không có transaction toàn cục, **Saga** chia nó thành các bước commit cục bộ và hành động **compensating** theo chính sách.
+When a business workflow spans services lacking a global transaction, a **Saga** splits it into local commits paired with **compensating** actions per policy.
 
 ~~~text
 Reserve seat -> Charge card -> Create itinerary
 
-Nếu Create itinerary thất bại:
-    Refund/void charge nếu được
+If Create itinerary fails:
+    Refund/void charge if possible
     Release seat
-    Ghi rõ trạng thái lỗi/đang bù trừ
+    Record failed/compensating status explicitly
 ~~~
 
-### 30.1. Compensation không đồng nghĩa rollback nguyên tử
+### 30.1. Compensation Is Not Atomic Rollback
 
-Một email đã gửi **không thể rút về hoàn toàn**. Hoàn tiền có thể mất thời gian hoặc cũng thất bại. Workflow cần trạng thái trung gian, **retry/idempotency và giám sát** thay vì hứa mọi bước đồng thời biến mất khi lỗi.
+An email already sent **cannot be truly unsent**. Refunds take time or can fail themselves. Workflows require intermediate statuses, **retries/idempotency, and monitoring**, rather than pretending every step vanishes cleanly on error.
 
-### 30.2. Transactional outbox
+### 30.2. Transactional Outbox
 
-Trong một service, có thể ghi **outbox event cùng DB transaction** với thay đổi nghiệp vụ. Worker publish event sau commit; consumer phải xử lý **duplicate** theo ID vì một event có thể được gửi lại.
+Within one service, write an **outbox event in the same DB transaction** as the domain mutation. A worker publishes events post-commit; consumers must handle **duplicates** by ID because events may be redelivered.
 
-Outbox giúp đối phó “DB commit rồi publish lỗi”, nhưng **không tự biến** hai service thành một transaction distributed exactly-once.
+Outbox solves "DB commits then publish fails," yet **does not automatically turn** two services into a distributed exactly-once transaction.
 
-### 30.3. Khi nào Saga phù hợp?
+### 30.3. When Are Sagas Appropriate?
 
-Khi các bước có thể bù trừ một cách **có nghĩa nghiệp vụ** và chấp nhận trạng thái tạm thời. Những bất biến đòi atomicity mạnh như **không tạo hay mất số dư tiền** cần một mô hình kế toán và giao thức an toàn, không được thay bằng vài lệnh “refund nếu có lỗi”.
+When steps have **meaningful business compensations** and temporary intermediate states are acceptable. Invariants demanding strict atomicity—such as **never creating or losing monetary balances**—need ledger accounting and safe protocols rather than ad-hoc "refund on error" scripts.
 
-## 31. Uniqueness và khóa ngoại trên nhiều shard
+## 31. Uniqueness and Foreign Keys Across Shards
 
-Một DB single-node có thể dùng:
+A single-node DB can enforce:
 
 ~~~sql
 UNIQUE(email)
 FOREIGN KEY (course_id) REFERENCES courses(course_id)
 ~~~
 
-Khi shard theo user ID, hai user có cùng email có thể nằm **hai shard khác nhau**. Một unique constraint chỉ được áp ở từng shard **không làm email unique toàn cluster**.
+When sharded by user ID, two users sharing an email could land on **different shards**. A shard-local unique constraint **does not enforce cluster-wide uniqueness**.
 
-### 31.1. Cách xử lý uniqueness
+### 31.1. Handling Global Uniqueness
 
-- Chọn shard key là trường cần uniqueness nếu hợp workload và toàn bộ writer route đúng.
-- Dùng **global unique registry/index** với giao thức cập nhật nguyên tử.
-- Dùng distributed DB cung cấp **global constraints** được hỗ trợ.
-- Nếu nghiệp vụ chỉ cần unique **trong tenant**, có thể đặt phạm vi constraint tại tenant tương ứng.
+- Shard by the unique field if workload-compatible and all writers route consistently.
+- Maintain a **global unique registry/index** with atomic updates.
+- Use a distributed DB supporting **global constraints**.
+- If uniqueness is only required **per tenant**, scope the constraint to that tenant.
 
-### 31.2. Foreign key xuyên shard
+### 31.2. Cross-Shard Foreign Keys
 
-Một enrollment ở shard A tham chiếu course ở shard B. Một số hệ không thực thi foreign key xuyên shard, ứng dụng phải có transaction/validation hoặc thiết kế dữ liệu lại. Không thể mặc định FK trong SQL schema được kiểm tra toàn cluster nếu DBMS chỉ kiểm tra tại local shard.
+An enrollment on shard A references a course on shard B. Many sharded systems do not enforce cross-shard foreign keys, requiring application-level validation/transactions or schema redesign. Never assume SQL `FOREIGN KEY` declarations enforce cluster-wide integrity if the engine checks locally.
 
-### 31.3. ID toàn cục
+### 31.3. Global IDs
 
-UUID, ID có timestamp và bộ đếm cấp phát tập trung đều có đánh đổi về:
+UUIDs, timestamp-embedded IDs, and centralized counters carry trade-offs regarding:
 
-- Tính duy nhất theo giả định.
-- Thứ tự và locality của index.
-- Phụ thuộc clock.
-- Khôi phục khi node restart.
-- Trùng node ID hoặc partition của dịch vụ cấp ID.
+- Uniqueness assumptions.
+- Ordering and index locality.
+- Clock dependence.
+- Recovery across restarts.
+- Node ID collisions or ID-service partitions.
 
-Một ID duy nhất **không tự đồng nghĩa có thứ tự thời gian thực tuyệt đối**.
+A unique ID **does not automatically imply strict real-time chronological order**.
 
-## 32. Cache, replica và dữ liệu nóng/lạnh
+## 32. Caching, Replicas, and Hot/Cold Data
 
-Không phải mọi read cần chạm DB:
+Not every read must hit the database:
 
 ~~~text
 Client
-  -> CDN/edge cache cho ảnh và bài đọc tĩnh
-  -> Application cache cho metadata phù hợp
-  -> Read replica cho query cho phép stale
-  -> Leader/quorum read cho thao tác cần dữ liệu mới
+  -> CDN/edge cache for images and static lessons
+  -> Application cache for suitable metadata
+  -> Read replica for stale-tolerant queries
+  -> Leader/quorum read for operations requiring fresh data
 ~~~
 
-### 32.1. Cache có thể giảm tải trước khi sharding
+### 32.1. Caching Can Relieve Load Before Sharding
 
-Một danh sách bài học ít đổi nhưng được đọc hàng triệu lần có thể phục vụ tốt bằng cache với **TTL/version/invalidation** được thiết kế rõ, giúp DB tập trung cho ghi và query khác.
+A rarely changing course catalog read millions of times fits well behind caches with well-designed **TTLs, versions, and invalidation**, letting the DB focus on writes and dynamic queries.
 
-### 32.2. Cache invalidation là bài toán nhất quán
+### 32.2. Cache Invalidation Is a Consistency Problem
 
-Giả sử giáo viên sửa đáp án, leader đã commit nhưng cache và follower còn bản cũ. Cần hỏi:
+Suppose an instructor edits a quiz answer; the leader commits while caches and followers hold the old version. Ask:
 
-- Ai là source of truth?
-- Cache có thể trễ bao lâu?
-- Sau ghi có cần đọc được version mới?
-- Cache nhận invalidation bằng event nào, nếu event mất thì sao?
+- What is the source of truth?
+- How stale may the cache be?
+- Must writers read the new version right away?
+- How do caches receive invalidations, and what if an invalidation event drops?
 
-Không dùng cache cũ để quyết định **quyền cấp phép, thanh toán hoặc bán chỗ cuối** nếu không có bước xác minh mạnh tại thời điểm commit.
+Never rely on stale caches for **authorization decisions, payments, or last-seat sales** without strict validation at commit time.
 
-### 32.3. Cache không phải backup
+### 32.3. Caches Are Not Backups
 
-Cache thường được phép eviction và không cam kết durability. Read replica mới nhất cũng có thể **sao chép luôn thao tác xóa nhầm**. Backup là cơ chế riêng với retention/recovery.
+Caches allow eviction and offer no durability promise. And up-to-date read replicas **replicate accidental deletions too**. Backups remain an independent layer with retention and restore testing.
 
-## 33. Công suất: một ví dụ định lượng có giả định
+## 33. Capacity Planning: An Illustrative Quantitative Example with Assumptions
 
-Giả sử:
+Assume:
 
-- Có 60.000 read/s, 6.000 write/s.
-- Mỗi node **lý tưởng** xử lý tối đa 12.000 read/s hoặc 2.000 write/s trong loại tải đang xét.
-- Bỏ qua overhead replication, coordination, skew và failure headroom **chỉ để minh họa**.
+- 60,000 reads/s and 6,000 writes/s.
+- Each node **ideally** handles up to 12,000 reads/s or 2,000 writes/s for this workload type.
+- Ignoring replication overhead, coordination, skew, and failure headroom **for illustration only**.
 
-### 33.1. Read replicas
+### 33.1. Read Replicas
 
-Nếu write vẫn do một leader xử lý, leader chịu **6.000 write/s**, vượt giới hạn ví dụ 2.000 write/s. Thêm read replica không xóa nghẽn writer này.
+If writes still go to one leader, that leader receives **6,000 writes/s**, exceeding the illustrative 2,000 writes/s limit. Adding read replicas does not remove this writer bottleneck.
 
-### 33.2. Sharding write
+### 33.2. Write Sharding
 
-Nếu chia đều write cho bốn shards:
-
-\[
-6\,000/4=1\,500\text{ write/s/shard}.
-\]
-
-Như vậy tải ghi trung bình thấp hơn giới hạn giả định 2.000 write/s, **trước khi tính overhead và dự phòng**.
-
-### 33.3. Phân chia read
-
-Nếu 60.000 read/s chia đều cho sáu nơi phục vụ read:
+Splitting writes evenly across four shards:
 
 \[
-60\,000/6=10\,000\text{ read/s/node}.
+6\,000/4=1\,500\text{ writes/s/shard}.
 \]
 
-Nhưng một node vừa apply log vừa đọc, và một số query có thể đắt hơn nhiều. Đây **không phải phép tính sizing production**, chỉ chỉ ra rằng số replicas phục vụ read và số shards phục vụ write có hai mục tiêu khác nhau.
+Average write load falls under the assumed 2,000 writes/s cap **before counting overhead and headroom**.
 
-### 33.4. Headroom cho lỗi node
+### 33.3. Splitting Reads
 
-Một cluster chạy 100% công suất khi đủ mọi node sẽ không còn headroom khi một node mất và tải phải chuyển đi. Khi lập kế hoạch capacity nên tính **N+1 failure, p99, compaction, backup, rebalancing và giờ cao điểm** theo tình huống.
+Splitting 60,000 reads/s evenly across six serving nodes:
 
-### 33.5. Amplification do replication
+\[
+60\,000/6=10\,000\text{ reads/s/node}.
+\]
 
-Với mỗi logical write được nhân bản thành ba bản sao, tổng byte ghi và network traffic có thể lớn hơn ghi một bản. Mức **write amplification** thực tùy engine, compression, index/WAL và protocol; không nên mặc định cứ 3 replicas là mọi resource tăng đúng hệ số 3.
+Yet nodes both apply replication logs and serve queries, and query costs vary widely. This is **not production sizing math**; it merely illustrates how read-replica count and write-shard count address different targets.
 
-## 34. Quan sát hệ phân tán: metric phải có ngữ nghĩa
+### 33.4. Headroom for Node Failures
 
-| Metric | Câu hỏi |
+A cluster running at 100% utilization with all nodes online has zero headroom when one node fails and shifts load elsewhere. Production capacity planning must include **N+1 failure headroom, p99 targets, compaction, backups, rebalancing, and peak traffic**.
+
+### 33.5. Replication Amplification
+
+Replicating each logical write across three copies increases total written bytes and network traffic. Actual **write amplification** depends on storage engine, compression, indexes, WAL, and protocol; never assume 3 replicas simply multiply every resource cost by an exact factor of 3.
+
+## 34. Observing Distributed Systems: Metrics Must Carry Semantics
+
+| Metric | Question Answered |
 | --- | --- |
-| Replica apply lag / commit lag | Bản sao trễ bao nhiêu theo log/time/transaction? |
-| Leader change / election count | Hệ có thường xuyên đổi leader, làm request gián đoạn? |
-| Quorum unavailable | Shard nào thiếu đủ voter để commit? |
-| Per-shard storage bytes | Shard nào lệch dung lượng? |
-| Per-shard write/read QPS | Hotspot do key hay placement? |
-| Per-shard CPU/IOPS | Tải có thật được phân đều? |
-| Routing stale/redirect rate | Client có dùng mapping cũ sau cutover? |
-| Cross-shard query fan-out | Query gọi bao nhiêu shard và đợi ai? |
-| Conflict/merge rate | Có multi-writer conflict đang bị hòa giải? |
-| Transaction abort/retry | Coordination có trở thành bottleneck? |
-| RPO/RTO thực nghiệm | Khi failover/restore mất thời gian và dữ liệu bao nhiêu? |
-| Restore verification | Có phục hồi được dữ liệu và bất biến không? |
+| Replica apply lag / commit lag | How far behind is the replica in log/time/transactions? |
+| Leader change / election count | Is leadership churning and disrupting traffic? |
+| Quorum unavailable | Which shards lack enough voters to commit? |
+| Per-shard storage bytes | Which shards have skewed storage growth? |
+| Per-shard write/read QPS | Is there a hotspot from keys or placement? |
+| Per-shard CPU/IOPS | Is real load balanced? |
+| Routing stale/redirect rate | Are clients using outdated maps after cutover? |
+| Cross-shard query fan-out | How many shards do queries touch and wait on? |
+| Conflict/merge rate | Are multi-writer conflicts occurring? |
+| Transaction abort/retry | Is coordination becoming a bottleneck? |
+| Empirical RPO/RTO | How much time and data do failovers/restores take? |
+| Restore verification | Can data and invariants truly be recovered? |
 
-### 34.1. Chỉ số trung bình che giấu hotspot
+### 34.1. Averages Hide Hotspots
 
-Một biểu đồ CPU trung bình toàn cluster 40% không chứng minh shard C chưa bão hòa. Cần xem **per-shard, per-node, per-tenant** và phần đuôi latency.
+A 40% cluster-wide average CPU graph does not prove Shard C isn't saturated. Inspect **per-shard, per-node, per-tenant** metrics and latency tails.
 
-### 34.2. Replica lag phải nói rõ mốc
+### 34.2. Replica Lag Must Specify the Milestone
 
-“Lag=0” theo log **received offset** chưa chắc đồng nghĩa follower đã apply và query được. Khi theo dõi consistency, dùng metric tương ứng với **hành vi client được hứa**.
+"Lag=0" on **received log offset** does not guarantee a follower has applied entries for queries. Align monitoring metrics with the **client-facing contract**.
 
-### 34.3. Tracing theo request ID
+### 34.3. Tracing by Request ID
 
-Một request đi qua gateway, shard router, leader, follower và DB transaction. Tracing có thể giúp xác định thời gian nằm ở **routing, network, lock, replica wait, coordination hay application processing**.
+Requests traverse gateway, shard router, leader, follower, and DB transactions. Distributed traces isolate time spent in **routing, network, locks, replica waits, coordination, or app logic**.
 
-### 34.4. Đo sau rebalancing
+### 34.4. Measure After Rebalancing
 
-Đừng dừng tại “đã chuyển 10 shard”. Phải xác nhận tải/latency mới cải thiện, replica đủ số lượng, không còn routing stale bất thường, log bắt kịp và backup/restore vẫn hợp lệ.
+Do not stop after "moved 10 shards." Confirm load and latency improved, replica counts are healthy, stale routing redirects subsided, logs caught up, and backups/restores remain valid.
 
-## 35. Lập kế hoạch tính sẵn sàng và khôi phục
+## 35. Availability and Recovery Planning
 
-Ba mục tiêu thường liên quan nhưng độc lập:
+Three related yet distinct goals:
 
-1. **Availability**: hệ phản hồi những request nào trong lỗi?
-2. **Durability/RPO**: sau lỗi có thể mất những write đã xác nhận nào?
-3. **RTO**: phục vụ lại bao lâu sau sự cố?
+1. **Availability:** which requests does the system serve during faults?
+2. **Durability/RPO:** which acknowledged writes could be lost after a fault?
+3. **RTO:** how fast is service restored after an incident?
 
-### 35.1. Mất một follower
+### 35.1. Losing a Follower
 
-Nếu leader và đủ replica/quorum còn hoạt động, hệ có thể vẫn ghi được theo protocol; read capacity có thể giảm, và **redundancy thấp** cho tới khi follower được rebuild.
+If the leader and sufficient replicas/quorum remain healthy, writes can continue per protocol; read capacity may dip, and **redundancy is degraded** until the follower is rebuilt.
 
-### 35.2. Mất leader
+### 35.2. Losing the Leader
 
-Cần bầu/chọn leader mới, fencing leader cũ, cập nhật routing, xử lý write chưa commit và phục hồi replica count. Latency/khả dụng có thể biến động trong quá trình.
+Requires electing/promoting a new leader, fencing the old leader, updating routing, resolving uncommitted writes, and restoring replica count. Latency and availability may fluctuate during transition.
 
-### 35.3. Mất toàn zone
+### 35.3. Losing an Entire Zone
 
-Nếu mọi replica của một shard cùng zone, shard đó có thể không phục vụ được. Placement **qua zone** giúp chịu lỗi zone khi số lượng bản sao/quorum và tuyến mạng phù hợp.
+If every replica of a shard sits in one zone, that shard can become unavailable. **Cross-zone** placement tolerates zone failure when replica count, quorum placement, and network routing support it.
 
-### 35.4. Xóa nhầm dữ liệu
+### 35.4. Accidental Deletion
 
-Replication có thể truyền lệnh xóa tới tất cả bản sao. Cần **backup/PITR hoặc versioning/retention** theo hợp đồng; failover đơn thuần không khôi phục được thời điểm trước khi xóa.
+Replication faithfully propagates deletions to all replicas. You need **backups/PITR or versioning/retention** per contract; failover alone cannot rewind to before a deletion.
 
-### 35.5. Giả lập lỗi có kiểm soát
+### 35.5. Controlled Fault Injection
 
-Trên môi trường thử nghiệm phù hợp, nên kiểm tra:
+In appropriate test environments, exercise:
 
-- Kill leader/follower.
-- Network partition và reconnect.
-- Replica lag lớn do I/O chậm.
-- Commit timeout nhưng thực chất đã thành công.
-- Migration giữa lúc có write.
-- Restore từ backup vào môi trường độc lập.
+- Killing leaders and followers.
+- Network partitions and reconnection.
+- Heavy replica lag from throttled I/O.
+- Commit timeouts where the DB actually succeeded.
+- Shard migration under active writes.
+- Restoring backups into an isolated environment.
 
-**Không thử failover phá dữ liệu trực tiếp trên sản xuất** nếu không có phê duyệt, rollback và biện pháp giảm rủi ro phù hợp.
+**Never run destructive failover experiments directly on production** without approvals, rollback plans, and safeguards.
 
-## 36. Case study A — Nền tảng học tập tăng từ 1 máy lên nhiều máy
+## 36. Case Study A — Growing a Learning Platform from 1 Machine to Many
 
-Giả sử nền tảng có các loại dữ liệu:
+Suppose the platform manages these data categories:
 
-| Loại dữ liệu | Mẫu truy cập | Tính nhất quán cần cân nhắc |
+| Data Category | Access Pattern | Consistency Considerations |
 | --- | --- | --- |
-| Danh sách khóa học công khai | Rất nhiều read, ít write | Có thể chấp nhận cũ trong khoảng ngắn có giới hạn |
-| Tiến độ từng học viên | Read/write theo user | Read-your-writes khi học viên vừa hoàn thành bài |
-| Đăng ký lớp có giới hạn chỗ | Nhiều người cùng tranh suất cuối | Bất biến không bán vượt sức chứa |
-| Bài nộp và video | Object lớn, tải nhiều | Integrity, quyền, metadata nhất quán ở điểm công bố |
-| Báo cáo analytics | Quét trên nhiều user | Có thể là pipeline chậm cập nhật nếu hợp đồng cho phép |
+| Public course catalog | Very read-heavy, few writes | Can tolerate short bounded staleness |
+| Per-learner progress | Read/write per user | Read-your-writes right after saving progress |
+| Capacity-limited class enrollment | Many users competing for last spot | Invariant: never over-enroll capacity |
+| Submissions and videos | Large objects, high bandwidth | Integrity, permissions, consistent metadata at publish |
+| Analytics reports | Multi-user scans | Delayed pipeline acceptable if contract permits |
 
-### 36.1. Giai đoạn 1 — Một DB mạnh và schema đúng
+### 36.1. Phase 1 — One Well-Tuned DB and Sound Schema
 
-Trước khi thêm shard:
+Before adding shards:
 
-- Xác định query nào chậm, tạo index có căn cứ.
-- Dùng transaction/constraint cho đăng ký lớp.
-- Thiết lập backup/restore có thể kiểm chứng.
-- Đo read/write throughput, DB CPU, I/O và p99.
-- Có thể scale-up hoặc cải thiện batch/caching.
+- Identify slow queries and add justified indexes.
+- Enforce transactions/constraints on class enrollment.
+- Establish verifiable backup and restore procedures.
+- Measure read/write throughput, DB CPU, I/O, and p99.
+- Consider vertical scaling or batching/caching improvements.
 
-Nếu bottleneck nằm ở query thiếu index, chia dữ liệu sang nhiều máy chỉ làm lỗi query **phân tán trên nhiều nơi**.
+If the bottleneck is a missing index, sharding only turns a bad query into a **distributed bad query**.
 
-### 36.2. Giai đoạn 2 — Read replicas và cache
+### 36.2. Phase 2 — Read Replicas and Caching
 
-Các lượt đọc catalog có thể dùng cache hoặc replica nếu **độ cũ chấp nhận được**. Sau khi người dùng lưu progress, request đọc ngay có thể route tới leader hoặc replica đạt commit position phù hợp.
+Catalog reads can use caches or replicas when **staleness is acceptable**. Immediately after saving progress, a user's subsequent read can route to the leader or a replica caught up to that commit position.
 
-**Không chuyển tất cả read tới follower** nếu các read đó quyết định ai được đăng ký suất cuối hoặc dùng dữ liệu bắt buộc mới nhất.
+**Never route all reads to followers** if those reads decide who gets the last enrollment slot or depend on strictly fresh state.
 
-### 36.3. Giai đoạn 3 — Sharding progress theo user
+### 36.3. Phase 3 — Sharding Progress by User
 
-Nếu write/capacity vượt một replication group và workload chủ yếu theo user:
+When writes or storage exceed one replication group and workloads are user-scoped:
 
 ~~~text
 stable hash(user_id) -> logical bucket -> progress shard
 
-Shard 0: progress của một nhóm user
-Shard 1: progress của nhóm user khác
+Shard 0: progress for subset of users
+Shard 1: progress for another subset
 Shard 2: ...
 ~~~
 
-Mỗi shard có thể được replicate theo fault domains. Query tiến độ một user thường route một shard; báo cáo toàn bộ lesson cần scatter–gather hoặc analytics pipeline.
+Each shard is replicated across fault domains. Single-user progress queries hit one shard; course-wide lesson reports use scatter–gather or an analytics pipeline.
 
-### 36.4. Giai đoạn 4 — Phân biệt đăng ký lớp với progress
+### 36.4. Phase 4 — Separating Enrollment from Progress
 
-Nếu tất cả học viên đăng ký **một lớp còn một chỗ**, shard progress theo user không giải được contention trên **lớp đó**. Enrollment/capacity cần source of truth với **conditional update và unique/transaction** bảo vệ bất biến, có thể đặt theo course ID hoặc mô hình khác.
+If thousands of students race for **the last seat in one class**, sharding progress by `user_id` does not solve contention on **that class**. Enrollment capacity needs an authoritative source using **conditional atomic updates and unique/transactional constraints**, perhaps keyed by `course_id` or a dedicated model.
 
-Đây là ví dụ vì sao **mỗi loại dữ liệu có mẫu tải và ranh giới nhất quán riêng**.
+This shows why **each data class has distinct access patterns and consistency boundaries**.
 
-### 36.5. Giai đoạn 5 — Đo trước và sau
+### 36.5. Phase 5 — Measure Before and After
 
-Sau thay đổi, cần xem:
+Verify:
 
-- Latency của read catalog và progress.
-- Replica apply lag và tỷ lệ read stale.
-- Per-shard CPU/bytes/write QPS.
-- Enrollment conflicts/retries và số lần vi phạm bất biến (mục tiêu bằng 0).
-- Tác động của mất một node/zone, RTO/RPO.
-- Tổng chi phí và khối lượng vận hành.
+- Catalog and progress read latencies.
+- Replica apply lag and stale-read rate.
+- Per-shard CPU, bytes, and write QPS.
+- Enrollment conflicts/retries and invariant violations (target: zero).
+- Impact of node/zone failure, actual RTO/RPO.
+- Total infrastructure cost and operational load.
 
-## 37. Case study B — Marketplace với một sản phẩm cuối cùng
+## 37. Case Study B — Marketplace with One Last Item
 
-Một sản phẩm chỉ còn **1 đơn vị**, có 20.000 request đặt hàng gần đồng thời.
+An item has only **1 unit** left, with 20,000 nearly simultaneous purchase requests.
 
-### 37.1. Sai lầm: replicate rồi cho mọi replica tự bán
+### 37.1. Pitfall: Replicate and Let Every Replica Sell Locally
 
 ~~~text
-Replica A: stock=1 -> xác nhận Order A -> stock=0
-Replica B: stock=1 -> xác nhận Order B -> stock=0
-Mạng chưa đồng bộ; cả hai đã gửi success.
+Replica A: stock=1 -> confirms Order A -> stock=0
+Replica B: stock=1 -> confirms Order B -> stock=0
+Network not yet synced; both returned success.
 ~~~
 
-Khi hai replica hòa giải về một `stock=0`, không tự giải quyết được hai **xác nhận nghiệp vụ**. Đây là vấn đề **bất biến** chứ không phải chỉ lựa chọn thuật toán merge.
+Reconciling both replicas to `stock=0` later cannot undo two **business confirmations**. This is an **invariant** problem, not merely choosing a merge algorithm.
 
-### 37.2. Thiết kế cần điểm commit duy nhất theo sản phẩm
+### 37.2. Design Requires a Single Commit Authority Per Item
 
-Một khả năng:
+One viable design:
 
-- Mọi lệnh đặt sản phẩm đi tới **owner/transaction coordinator phù hợp**.
-- Chỉ trừ stock nếu stock > 0 theo cơ chế dữ liệu nguyên tử và bền vững.
-- Ghi reservation/order cùng transaction nếu nằm trong cùng phạm vi.
-- Có **idempotency key** để client retry không tạo đơn mới.
-- Replicate kết quả theo policy, đọc trạng thái theo consistency đã cam kết.
+- Route purchase commands for that item to an **appropriate owner/transaction coordinator**.
+- Decrement stock only if `stock > 0` atomically and durably.
+- Record reservation/order in the same transaction scope where supported.
+- Attach an **idempotency key** so client retries do not double-order.
+- Replicate outcomes per policy and read status under matching consistency rules.
 
-Nếu load dồn vào **một SKU duy nhất**, sharding theo SKU không chia được lượng ghi trên SKU ấy. Cần điều tiết/queue, giảm tranh chấp, hoặc thay mô hình nghiệp vụ như giữ chỗ có thời hạn, nhưng vẫn phải bảo vệ invariant.
+If traffic concentrates on **one single SKU**, sharding by SKU cannot split writes on that SKU. Add rate limiting/queueing, reduce lock contention, or change the business flow (such as timed holds), still guarding the invariant.
 
-### 37.3. Timeout sau commit
+### 37.3. Post-Commit Timeouts
 
-Client có thể mất response sau khi DB đã commit. Thử lại phải có cách **tra kết quả request ID**, không tự coi timeout là chắc chắn chưa đặt hàng.
+Clients can lose responses after DB commit. Retries need **request ID outcome lookup** rather than assuming timeouts mean nothing was ordered.
 
-### 37.4. Bản sao để làm gì?
+### 37.4. What Are Replicas For Here?
 
-Replica có thể giúp đọc catalog/trạng thái nếu consistency cho phép, failover và tăng khả dụng theo protocol. Nó không cho phép **hai leader độc lập cùng bán suất cuối** mà không có cơ chế conflict/coordination đúng.
+Replicas serve catalog/status reads where staleness is allowed, enable failover, and improve availability per protocol. They do not allow **two independent leaders to simultaneously sell the last unit** without proper coordination.
 
-## 38. Case study C — Dịch vụ đa vùng địa lý
+## 38. Case Study C — Multi-Region Geographic Service
 
-Một dịch vụ có người dùng ở Hà Nội, Singapore và Frankfurt. Tổ chức muốn latency đọc thấp ở từng vùng nhưng dữ liệu tài khoản có yêu cầu nhất quán.
+A service serves users in Hanoi, Singapore, and Frankfurt. The organization wants low regional read latency while preserving account consistency.
 
-### 38.1. Đặt replica gần người đọc
+### 38.1. Placing Replicas Near Readers
 
-Read replica ở nhiều region có thể giảm RTT của đọc **nếu** dữ liệu đã tới bản sao và query được phục vụ địa phương. Nếu mọi write phải đến leader ở một region, write latency từ region xa vẫn chịu đường mạng.
+Read replicas across regions cut read RTT **provided** data has replicated and queries are served locally. If writes still travel to a single leader region, cross-region write latency remains bound by network distance.
 
-### 38.2. Đồng bộ liên vùng
+### 38.2. Cross-Region Synchronization
 
-Nếu buộc đợi majority qua nhiều region cho mọi write, latency có thể tăng. Nếu chuyển sang async cross-region, cần chấp nhận **lag và RPO** theo contract.
+Waiting for a majority across continents on every write increases latency. Switching to cross-region async requires accepting **lag and non-zero RPO** per contract.
 
-**Không thể suy** cùng một cấu hình vừa có write latency thấp nhất ở mọi region, vừa luôn khả dụng khi mất một nửa mạng, vừa linearizable cho mọi thao tác.
+**You cannot simultaneously have** lowest-latency local writes everywhere, full availability under half-network loss, and global linearizability for all operations.
 
-### 38.3. Data residency
+### 38.3. Data Residency
 
-Nếu hợp đồng yêu cầu dữ liệu của một tenant **chỉ nằm trong vùng xác định**, tự động replicate ra mọi region có thể **vi phạm ràng buộc**. Placement policy phải xét cả log, backup, cache, analytics copy và metadata, không chỉ bảng chính.
+If contracts mandate a tenant's data **stays within one specific jurisdiction**, blindly replicating across all regions **violates compliance**. Placement policies must audit logs, backups, caches, analytics copies, and metadata—not just primary tables.
 
-### 38.4. Failover và người dùng địa phương
+### 38.4. Failover and Local Users
 
-Khi vùng chứa leader mất mạng, có thể cần route request sang vùng còn quorum. Nhưng failover phải kiểm tra **commit safety, latency, quyền truy cập và consistency**; không chỉ đổi địa chỉ DNS.
+If the leader region loses connectivity, traffic may shift to quorum-holding regions. Yet failover must verify **commit safety, latency, access permissions, and consistency**—not merely swap DNS records.
 
-## 39. Quy trình ra quyết định: replica, shard hay cả hai?
+## 39. Decision Workflow: Replicas, Shards, or Both?
 
-Một quy trình thực hành:
+A practical workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Đo workload và SLO: read, write, bytes, p99"] --> B{"Nghẽn chủ yếu ở đâu?"}
-    B -- "Query/CPU chưa tối ưu" --> Q["Tối ưu schema, index, code, cache; đo lại"]
-    B -- "Read capacity" --> R["Xem read replica/cache với consistency rõ"]
-    B -- "Write/dung lượng một node" --> S["Xem shard key, phân vùng data và write"]
-    B -- "Single point of failure" --> F["Xem replication, placement, failover, backup"]
-    Q --> Z["Kiểm tra mục tiêu/chi phí và thử lỗi"]
+    A["Measure workload & SLOs: reads, writes, bytes, p99"] --> B{"Where is the main bottleneck?"}
+    B -- "Unoptimized queries/CPU" --> Q["Tune schema, indexes, code, cache; re-measure"]
+    B -- "Read capacity" --> R["Evaluate read replicas/caches with explicit consistency"]
+    B -- "Single-node writes/storage" --> S["Evaluate shard key, data & write partitioning"]
+    B -- "Single point of failure" --> F["Evaluate replication, placement, failover, backups"]
+    Q --> Z["Check goals/cost and test failures"]
     R --> Z
     S --> Z
     F --> Z
-    Z --> T{"Đạt SLO, invariant, RPO/RTO?"}
-    T -- "Chưa" --> A
-    T -- "Đạt" --> U["Theo dõi skew, lag và capacity liên tục"]
+    Z --> T{"Meets SLOs, invariants, RPO/RTO?"}
+    T -- "No" --> A
+    T -- "Yes" --> U["Monitor skew, lag, and capacity continuously"]
 ~~~
 
-### 39.1. Thứ tự suy luận
+### 39.1. Reasoning Order
 
-1. **Đặt mục tiêu:** throughput/latency/durability/availability nào cần đạt?
-2. **Đo bottleneck:** đọc, ghi, I/O, storage, cache, DB lock hay network?
-3. **Đặc tả consistency:** thao tác nào cần linearizable/snapshot/RYW?
-4. **Chọn chiến lược:** scale-up, cache, replica, shard hoặc kiến trúc lai.
-5. **Chọn key và fault domain:** locality, skew, global invariants.
-6. **Thiết kế phục hồi:** leader election, backup, RPO/RTO, rollback.
-7. **Thiết kế migration:** snapshot, catch-up, cutover, fencing.
-8. **Đo lại:** latency, throughput, cost, failure test, data invariant.
+1. **Set targets:** what throughput, latency, durability, and availability are required?
+2. **Measure bottleneck:** reads, writes, I/O, disk space, caching, DB locks, or network?
+3. **Specify consistency:** which operations need linearizable, snapshot, or RYW guarantees?
+4. **Pick strategy:** scale-up, cache, replicas, shards, or hybrid.
+5. **Select keys and fault domains:** locality, skew, global invariants.
+6. **Design recovery:** leader election, backups, RPO/RTO, rollback.
+7. **Design migration:** snapshot, catch-up, cutover, fencing.
+8. **Re-measure:** latency, throughput, cost, failure drills, data invariants.
 
-### 39.2. Điều kiện bắt buộc trước bảng điểm
+### 39.2. Hard Disqualifiers Before Benchmarking
 
-Một lựa chọn dù benchmark nhanh vẫn không hợp lệ nếu:
+An option that benchmarks fast is still invalid if it:
 
-- Vi phạm dữ liệu cư trú ở vùng pháp lý/được phép.
-- Không đáp ứng bất biến đặt hàng.
-- Không có đường backup/restore đạt mục tiêu.
-- Không chịu được lỗi một zone theo yêu cầu.
-- Chi phí vận hành vượt năng lực đội ngũ.
+- Violates regional data-residency rules.
+- Fails core ordering/inventory invariants.
+- Lacks viable backup/restore to target RPO/RTO.
+- Cannot survive a required zone outage.
+- Exceeds the team's operational capability.
 
-### 39.3. Những câu hỏi về hệ sinh thái
+### 39.3. Ecosystem Questions
 
-- Công nghệ có **native sharding** hay phải tự tạo router?
-- Có hỗ trợ **transaction xuyên shard** không, ở mức isolation nào?
-- Có API **read consistency theo session/version**?
-- Có công cụ **backup/recovery và change-data capture**?
-- Có khả năng rebalancing/hotspot mitigation?
-- Đội vận hành có thể xử lý **split-brain, stale route, replica lag**?
+- Does the engine offer **native sharding** or require custom routing?
+- Are **cross-shard transactions** supported, and at what isolation level?
+- Are there **session/version-based read consistency** APIs?
+- Are reliable **backup/recovery and CDC** tools available?
+- Can the engine rebalance and mitigate hotspots?
+- Can ops handle **split-brain, stale routes, and replica lag**?
 
-Không nên chọn theo danh sách tính năng marketing mà chưa kiểm tra **phạm vi bảo đảm**.
+Never pick technology from marketing feature lists without verifying **the exact scope of guarantees**.
 
-## 40. Ngộ nhận thường gặp
+## 40. Common Misconceptions
 
-| Ngộ nhận | Sửa lại |
+| Misconception | Correction |
 | --- | --- |
-| “Replication và sharding giống nhau” | Replication giữ nhiều bản, sharding chia tập key |
-| “Ba bản sao nghĩa mỗi bản chỉ lưu 1/3 data” | Nếu full replicas, mỗi bản có thể giữ toàn tập |
-| “Thêm read replica sẽ làm write nhanh gấp đôi” | Writer chính có thể vẫn là bottleneck |
-| “Sharding tự tăng availability” | Mất shard không có replica có thể mất dịch vụ cho key đó |
-| “Có replica thì khỏi backup” | Delete/bug/ransomware có thể lan tới replica |
-| “Sync replication nghĩa mọi follower query thấy ngay” | ACK có thể trước apply, tùy DB |
-| “Async replication không thể dùng cho gì quan trọng” | Phù hợp nếu RPO/lag được chấp nhận theo dữ liệu |
-| “Đã nhận ACK nghĩa user transaction hoàn tất đúng một lần” | ACK transport/replica khác commit nghiệp vụ và idempotency |
-| “Replica lag=0 theo byte nghĩa read chắc mới nhất” | Received offset khác applied/committed state |
-| “Failover chỉ là thay IP” | Cần fencing, log safety, routing và retry |
-| “Leader cũ tự dừng khi mất lease” | Nó có thể bị pause hoặc chưa biết lease hết hạn |
-| “Hai majority có giao nhau là đủ cài consensus” | Còn term, log, election, persistence và apply |
-| “R+W>N bảo đảm linearizability mọi lúc” | Chỉ là điều kiện giao nhau, thiếu nhiều điều kiện |
-| “CAP nghĩa luôn chọn 2 trong 3” | Cần xét định nghĩa và network partition cụ thể |
-| “AP luôn không nhất quán” | Bảo đảm có phạm vi/thời điểm và conflict policy |
-| “Eventual consistency chắc hội tụ dù mất mạng mãi” | Cần giả định truyền dữ liệu và giải quyết conflict |
-| “LWW không làm mất update” | Có thể loại bỏ một cập nhật hợp lệ |
-| “CRDT giải quyết mọi giao dịch” | Không tự bảo vệ mọi uniqueness/capacity invariant |
-| “Bốn shard nghĩa bốn lần throughput” | Hot key, skew, overhead và cross-shard query giới hạn |
-| “Hash key là đã cân được tải” | Phân bố key khác phân bố request/byte |
-| “Modulo hash dễ thêm node không cần chuyển dữ liệu” | Thay N có thể làm nhiều key đổi owner |
-| “Consistent hashing không cần rebalancing” | Vẫn phải chuyển dữ liệu và xử lý request đang bay |
-| “Shard count bằng node count” | Có thể nhiều shard trên node, mỗi shard nhiều replica |
-| “Copy snapshot xong là migration hoàn tất” | Cần catch-up log, cutover/fencing và đối soát |
-| “Ghi cùng lúc source và target thì luôn nhất quán” | Dual-write có thể thành công một bên |
-| “Một shard query nhanh thì aggregate toàn hệ nhanh” | Fan-out phải đợi shard chậm nhất |
-| “Unique trong từng shard là unique toàn cluster” | Cần global uniqueness strategy |
-| “2PC không có điểm lỗi” | Có thể block và giữ tài nguyên |
-| “Saga hoàn tiền là rollback nguyên tử” | Compensation có thể trễ hoặc thất bại |
-| “Cache là source of truth bền vững” | Cache có thể cũ và mất theo eviction |
-| “CPU trung bình thấp nghĩa không có hotspot” | Cần metric per-shard/per-node |
-| “Thêm máy luôn rẻ hơn tăng máy” | Coordination, traffic, recovery và vận hành có chi phí |
+| "Replication and sharding are the same" | Replication duplicates copies; sharding divides keyspaces |
+| "Three replicas mean each stores 1/3 of data" | Full replicas each store the entire dataset |
+| "Adding a read replica doubles write speed" | A single leader can still remain the write bottleneck |
+| "Sharding automatically boosts availability" | Losing an unreplicated shard breaks service for its keys |
+| "Having replicas replaces backups" | Deletions, bugs, and ransomware propagate to replicas |
+| "Sync replication means all followers show new writes instantly" | ACK can precede apply depending on engine |
+| "Async replication cannot be used for anything important" | Appropriate whenever bounded RPO/lag fits the data |
+| "Receiving an ACK means user transaction finished once" | Transport/replica ACKs differ from business commits and idempotency |
+| "Byte lag=0 means follower reads are fresh" | Received log offset differs from applied/committed state |
+| "Failover is just changing an IP" | Requires fencing, log safety, routing updates, and safe retries |
+| "An old leader stops when its lease expires" | It may pause or not yet realize its lease lapsed |
+| "Intersecting majorities alone implement consensus" | Terms, logs, elections, persistence, and apply rules are required |
+| "R+W>N guarantees linearizability everywhere" | It is only an intersection condition missing protocol rules |
+| "CAP means always pick 2 of 3" | Depends on partition conditions, definitions, and paths |
+| "AP is completely inconsistent" | Guarantees exist with specific scopes, timing, and conflict rules |
+| "Eventual consistency converges even under permanent partitions" | Assumes eventual communication and valid conflict resolution |
+| "LWW never loses updates" | It can discard valid concurrent updates |
+| "CRDTs solve all transactions" | They do not enforce arbitrary uniqueness or capacity invariants |
+| "Four shards mean 4x throughput" | Hot keys, skew, overhead, and cross-shard queries limit gains |
+| "Hashing keys balances load automatically" | Uniform key counts do not ensure uniform requests or bytes |
+| "Modulo hash scales nodes without moving much data" | Changing N remaps a large fraction of keys |
+| "Consistent hashing needs no rebalancing" | Actual data movement and in-flight cutover are still required |
+| "Shard count equals node count" | Nodes hold multiple shards; shards hold multiple replicas |
+| "Copying a snapshot finishes migration" | Log catch-up, cutover/fencing, and reconciliation remain |
+| "Writing source and target together keeps them consistent" | Dual-writes can fail partially |
+| "Fast single-shard queries mean fast cluster aggregates" | Fan-out waits on the slowest shard |
+| "Per-shard uniqueness enforces global uniqueness" | Global uniqueness requires dedicated strategies |
+| "2PC has no failure points" | Can block and hold locks/resources |
+| "Saga refunds act like ACID rollback" | Compensations can lag or fail |
+| "Caches are durable sources of truth" | Caches evict data and hold stale entries |
+| "Low average CPU proves no hotspots" | Inspect per-shard and per-node metrics |
+| "Scaling out is always cheaper than scaling up" | Coordination, traffic, recovery, and ops add cost |
 
-## 41. Bài tập tự luyện
+## 41. Self-Study Exercises
 
-### Bài 1 — Phân biệt hai kỹ thuật
+### Exercise 1 — Distinguish Two Techniques
 
-Cho 6 record A–F. Vẽ một hệ **3 full replicas** và một hệ **3 shards không replica**. Trong hai hệ, mỗi máy giữ những record nào? Mất một máy ảnh hưởng dữ liệu/khả dụng theo những giả định nào?
+Given 6 records A–F, sketch a **3 full-replica** system and a **3-shard un-replicated** system. In each system, which records sit on each machine? Under what assumptions does losing one machine impact data or availability?
 
-### Bài 2 — Read scaling và write scaling
+### Exercise 2 — Read Scaling vs. Write Scaling
 
-Một DB node chịu 50.000 read/s, 10.000 write/s, trong đó write đã bão hòa CPU. Có giúp gì nếu tăng 3 read replicas nhưng vẫn chỉ một write leader? Hãy đề xuất số liệu cần đo trước khi sharding.
+A DB node handles 50,000 reads/s and 10,000 writes/s, with writes saturating CPU. Does adding 3 read replicas while keeping one write leader solve this? List metrics to measure before sharding.
 
-### Bài 3 — SLO có thể đo
+### Exercise 3 — Measurable SLOs
 
-Biến câu “dịch vụ phải nhanh và ổn định” thành hai SLO có **p99 latency, request type, cửa sổ thời gian và workload**. SLO nào liên quan đến read replica, SLO nào buộc xét write capacity?
+Turn "the service must be fast and reliable" into two SLOs specifying **p99 latency, request type, time window, and workload**. Which SLO relates to read replicas, and which forces evaluating write capacity?
 
-### Bài 4 — Scale-up trước hay scale-out trước?
+### Exercise 4 — Scale-Up vs. Scale-Out First
 
-Một DB chỉ sử dụng 20% CPU nhưng thiếu index, gây quét nhiều GB cho từng query. Nên mua thêm năm DB servers ngay không? Hãy nêu thứ tự thử nghiệm.
+A DB uses only 20% CPU yet lacks indexes, causing multi-GB scans per query. Should you immediately buy five more DB servers? Outline an experiment order.
 
-### Bài 5 — Phân biệt partition
+### Exercise 5 — Distinguish Partition Meanings
 
-Cho ba tình huống: dữ liệu user được chia theo ID; một router mất mạng giữa hai data centers; bảng order chia theo tháng trên cùng máy. Hãy gọi đúng loại partition và giải thích.
+Consider three situations: user rows split by ID; a router dropping connectivity between two data centers; an orders table split monthly on one host. Name each partition type and explain.
 
-### Bài 6 — Replication có phải backup?
+### Exercise 6 — Are Replicas Backups?
 
-Một quản trị viên chạy lệnh xóa nhầm toàn bộ bảng; lệnh xóa được replicate tới ba node. Replica có giúp quay lại trạng thái hôm qua không? Cần loại backup/khôi phục nào?
+An administrator accidentally drops an entire table; the drop replicates across three nodes. Can replicas restore yesterday's state? What backup/recovery mechanism is needed?
 
-### Bài 7 — Async failover
+### Exercise 7 — Async Failover
 
-Leader L trả OK cho write tại t=10 ms; follower F nhận log ở t=30 ms; L hỏng tại t=20 ms. Nếu nâng F lên leader trước khi nó có write đó, client có thể thấy gì? Điều này nói lên RPO nào?
+Leader L returns OK for a write at t=10 ms; follower F receives the log at t=30 ms; L fails at t=20 ms. If F is promoted before receiving that write, what might the client see? What does this imply about RPO?
 
-### Bài 8 — Sync ACK
+### Exercise 8 — Sync ACK
 
-Một follower xác nhận đã **nhận vào RAM** nhưng chưa fsync hoặc apply. Có thể kết luận follower chịu được mất điện và read luôn thấy version mới không? Giải thích hai ranh giới khác nhau.
+A follower confirms **receipt in RAM**, not yet fsynced or applied. Can you conclude the follower survives power loss and reads immediately reflect the new version? Explain both boundaries.
 
-### Bài 9 — Replica lag
+### Exercise 9 — Replica Lag
 
-Leader đã commit version 85, follower đang apply tới version 83. Một học viên vừa cập nhật tiến độ và mở trang kết quả. Hãy đề xuất ít nhất hai cách thực thi read-your-writes.
+Leader commits version 85 while follower applies version 83. A learner saves progress and opens the results screen. Propose at least two ways to guarantee read-your-writes.
 
-### Bài 10 — Consistency
+### Exercise 10 — Consistency Models
 
-Phân biệt linearizability, eventual consistency, read-your-writes và monotonic reads. Tạo một ví dụ cho mỗi thuộc tính trong ứng dụng học.
+Distinguish linearizability, eventual consistency, read-your-writes, and monotonic reads. Give one example of each inside a learning platform.
 
-### Bài 11 — Quorum N=3
+### Exercise 11 — Quorum N=3
 
-Tính và giải thích điều kiện R+W>N cho các tổ hợp: (R=1, W=3), (R=2, W=2), (R=1, W=1). Tại sao phép tính không đủ chứng minh linearizable read?
+Evaluate `R+W>N` for `(R=1, W=3)`, `(R=2, W=2)`, `(R=1, W=1)`. Why is arithmetic alone insufficient to prove linearizable reads?
 
-### Bài 12 — Quorum N=5
+### Exercise 12 — Quorum N=5
 
-Với R=4, W=2, hai write quorums có bắt buộc giao nhau không? Điều kiện nào để hai write quorums luôn giao nhau theo tập membership tĩnh?
+With R=4 and W=2, must two write quorums intersect? What condition guarantees every pair of write quorums intersects under static membership?
 
-*Đối chiếu:* Không. Với N=5, cần W>2,5 nên **W ít nhất bằng 3** để mọi hai write quorums giao nhau.
+*Check:* No. With N=5, we need `W > 2.5`, so **W must be at least 3** for every pair of write quorums to intersect.
 
-### Bài 13 — CAP
+### Exercise 13 — CAP
 
-Hai nhóm node A/B bị mất liên lạc nhưng đều nhận request. Nếu hệ hứa linearizable read/write đối với cùng key, có thể luôn trả success ngay ở cả hai phía không? Giải thích khác biệt giữa CAP Availability và một SLO uptime.
+Two node groups A and B lose communication yet both receive requests. If the system promises linearizable reads/writes on the same key, can both sides always succeed immediately? Explain the difference between CAP Availability and an uptime SLO.
 
-### Bài 14 — Split-brain
+### Exercise 14 — Split-Brain
 
-Leader cũ bị pause, follower được bầu thành leader mới, sau đó leader cũ thức dậy. Tại sao chỉ đổi DNS không đủ? Fencing token hoặc term nên được kiểm tra tại đâu?
+An old leader pauses, a follower wins election as new leader, then the old leader wakes up. Why is updating DNS alone insufficient? Where must fencing tokens or terms be checked?
 
-### Bài 15 — Majority placement
+### Exercise 15 — Majority Placement
 
-Ba voters ở ba zones, một zone mất hoàn toàn. Majority 2 có thể còn không? Nếu hai zones còn lại không liên lạc được với nhau thì khả năng commit thay đổi thế nào?
+Three voters sit across three zones; one zone suffers a complete outage. Can a majority of 2 still form? If the two remaining zones also lose connectivity with each other, how does commit capability change?
 
-### Bài 16 — Multi-leader conflict
+### Exercise 16 — Multi-Leader Conflict
 
-Ở region A, tên hiển thị được sửa thành “Lan”; ở region B sửa thành “Mai” khi mạng chia. Hãy nêu ba chính sách hòa giải có thể có và nhược điểm của mỗi chính sách.
+In region A, display name becomes "Lan"; in region B, it becomes "Mai" while disconnected. State three possible reconciliation policies and a downside of each.
 
-### Bài 17 — LWW
+### Exercise 17 — LWW
 
-Máy A có clock nhanh hơn máy B 10 giây. Hai cập nhật xảy ra theo thứ tự thực khác timestamp. Vì sao LWW dựa trên wall clock có thể loại bản ghi mới hơn về ý định người dùng?
+Machine A's clock is 10 seconds ahead of B's. Two updates occur in the opposite real-time order of their timestamps. Why can wall-clock LWW drop the update the user actually performed later?
 
-### Bài 18 — CRDT
+### Exercise 18 — CRDTs
 
-Vì sao một grow-only set có thể dễ hợp nhất hơn trạng thái “chỉ còn đúng một vé”? Nêu sự khác nhau giữa **hội tụ dữ liệu** và **bảo vệ bất biến kinh doanh**.
+Why is a grow-only set easier to merge than "exactly one ticket remaining"? Explain the difference between **data convergence** and **enforcing business invariants**.
 
-### Bài 19 — Hash và range sharding
+### Exercise 19 — Hash vs. Range Sharding
 
-Một hệ có user IDs tăng tuần tự, request thường tìm một user theo ID nhưng cũng có báo cáo user ID từ 1000 đến 9000. Hãy so hash và range theo cân ghi và range queries.
+A system has monotonically increasing user IDs; requests usually look up one user by ID, yet reports scan IDs 1000 to 9000. Compare hash and range sharding on write balance and range queries.
 
-### Bài 20 — Chọn shard key
+### Exercise 20 — Choosing Shard Key
 
-Progress thường được đọc/ghi theo user ID, nhưng báo cáo theo lesson ID. Nên shard theo trường nào nếu tối ưu nghiệp vụ người học là ưu tiên? Cần làm gì với báo cáo toàn hệ?
+Progress is read/written by `user_id`, while analytics aggregates by `lesson_id`. Which shard key optimizes learner workflows? How should global reports be handled?
 
-### Bài 21 — Hotspot
+### Exercise 21 — Hotspot
 
-Hệ có bốn shards; tải là 4%, 6%, 85%, 5%. Tăng thêm một node cho shard thấp tải nhất có giúp không? Cần đo key distribution, tenant và per-shard CPU/IOPS thế nào?
+A cluster has four shards with loads 4%, 6%, 85%, 5%. Does adding capacity to the lowest-load shard help? How should you measure key distribution, tenants, and per-shard CPU/IOPS?
 
-### Bài 22 — Salting
+### Exercise 22 — Salting
 
-Một counter toàn cục nhận 100.000 increments/s. Thêm 100 salts có thể giảm tranh chấp trên một key, nhưng việc đọc **giá trị chính xác tức thì** khó hơn như thế nào?
+A global counter sees 100,000 increments/s. Adding 100 salts reduces single-key contention, yet why does reading the **exact instantaneous count** become harder?
 
-### Bài 23 — Stable hashing
+### Exercise 23 — Stable Hashing
 
-Hàm Python built-in hash chuỗi có thích hợp để lưu routing map lâu dài giữa nhiều process không? Giải thích vai trò của UTF-8, SHA-256 và normalization trong ví dụ.
+Is Python's built-in string `hash()` suitable for long-lived cross-process routing maps? Explain the role of UTF-8, SHA-256, and normalization in the example.
 
-### Bài 24 — Consistent hashing
+### Exercise 24 — Consistent Hashing
 
-Vì sao modulo trực tiếp khi đổi N có thể di chuyển nhiều key? Vòng consistent hash giảm phạm vi di chuyển theo nguyên tắc nào? Điều gì vẫn cần làm về **dữ liệu thật** sau khi đổi placement?
+Why can simple modulo remap many keys when N changes? How does a consistent hash ring limit key movement? What must still happen with **actual data** after placement changes?
 
-### Bài 25 — Virtual buckets
+### Exercise 25 — Virtual Buckets
 
-Có 16 logical buckets trên bốn nodes A–D. Thêm node E, chuyển buckets 3, 7, 11, 15 sang E. Có cần đổi hàm key → bucket không? Metadata nào phải cập nhật để client không ghi vào owner cũ?
+16 logical buckets sit across four nodes A–D. Adding node E moves buckets 3, 7, 11, 15 to E. Does the `key -> bucket` function change? Which metadata must update so clients stop writing to the old owner?
 
-### Bài 26 — Snapshot và log catch-up
+### Exercise 26 — Snapshot and Log Catch-Up
 
-Source snapshot tại log index 1000, tiếp tục nhận write tới 1300 khi copy. Target chỉ có snapshot. Cần xử lý các log index nào trước khi chuyển owner? Nếu bỏ sót 1201 thì sao?
+Source snapshots at log index 1000 and keeps taking writes to 1300 during transfer. Target only holds the snapshot. Which log indexes must be replayed before cutover? What happens if index 1201 is skipped?
 
-### Bài 27 — Dual-write
+### Exercise 27 — Dual-Writes
 
-Trong lúc migration, source ghi thành công nhưng target timeout. Sau đó client retry. Hãy nêu nguy cơ và cách dùng request ID, log position, reconciliation.
+During migration, the source write succeeds while the target write times out, and the client retries. Describe the risks and how request IDs, log positions, and reconciliation mitigate them.
 
-### Bài 28 — Placement
+### Exercise 28 — Placement
 
-Một node chứa leader S1 và follower S2. Node hỏng. Có thể ảnh hưởng hai shard ra sao? Tại sao không nên chỉ đếm tổng số máy trong cluster khi đánh giá fault tolerance?
+One node hosts leader S1 and follower S2 and crashes. How can both shards be impacted? Why shouldn't fault tolerance be judged solely by total machine count?
 
-### Bài 29 — Scatter–gather
+### Exercise 29 — Scatter–Gather
 
-Một query aggregate cần phản hồi của 12 shards. Nếu 11 shards trả trong 30 ms nhưng shard cuối mất 2 giây, tổng latency có thể như thế nào? Những lựa chọn về timeout/partial result/consistency cần công bố?
+An aggregate query waits on 12 shards. If 11 reply in 30 ms while the last takes 2 seconds, what happens to total latency? What timeout, partial-result, and consistency choices must be documented?
 
-### Bài 30 — Global uniqueness
+### Exercise 30 — Global Uniqueness
 
-Email phải duy nhất toàn hệ nhưng dữ liệu shard theo user ID. Unique constraint trong từng shard đã đủ chưa? Hãy đề xuất global index/registry hoặc thay mô hình dữ liệu.
+Emails must be globally unique even though users are sharded by `user_id`. Are shard-local unique constraints enough? Propose a global index/registry or schema alternative.
 
-### Bài 31 — 2PC
+### Exercise 31 — 2PC
 
-Chuyển tiền qua shard A và B. Viết hai pha của 2PC, nêu điều gì xảy ra nếu coordinator hỏng **sau PREPARE nhưng trước khi quyết định tới một participant**.
+Transferring funds across shards A and B. Outline both phases of 2PC and explain what happens if the coordinator crashes **after PREPARE before delivering its decision to one participant**.
 
-### Bài 32 — Saga
+### Exercise 32 — Saga
 
-Một workflow đặt chỗ–thu tiền–gửi email phải bù trừ khi gửi email lỗi. Có thể hoàn tác email đã gửi thành công không? Giải thích vì sao compensation không tương đương rollback ACID.
+A reserve-seat → charge-card → send-email workflow must compensate when email fails. Can a successfully sent email be rolled back? Explain why compensation differs from ACID rollback.
 
-### Bài 33 — Idempotency
+### Exercise 33 — Idempotency
 
-Client timeout sau khi một đặt hàng đã commit, rồi retry tới leader mới sau failover. Cần lưu request ID ở đâu và có hợp đồng gì để không tạo đơn thứ hai?
+A client times out after an order commits, then retries to a newly promoted leader after failover. Where should the request ID live and what contract prevents duplicate orders?
 
-### Bài 34 — Capacity planning
+### Exercise 34 — Capacity Planning
 
-Hệ có 6.000 write/s, một shard chịu được tối đa 2.000 write/s theo benchmark. Nếu bốn shards chia đều thì bao nhiêu write/s mỗi shard? Vì sao không thể kết luận ngay đã đủ capacity production?
+A system sees 6,000 writes/s; each shard handles up to 2,000 writes/s in benchmarks. With four evenly loaded shards, how many writes/s hit each shard? Why is that alone insufficient to declare production capacity sufficient?
 
-*Đối chiếu:* 1.500 write/s/shard theo giả định chia đều; phải xét replica overhead, skew, failure headroom và p99.
+*Check:* 1,500 writes/s/shard assuming even distribution; must still account for replication overhead, skew, failure headroom, and p99.
 
-### Bài 35 — Không nhầm “lag=0”
+### Exercise 35 — Do Not Misread "Lag=0"
 
-Monitoring báo follower received log bằng leader, nhưng applied log còn trễ 300 ms. Query follower có nhất định thấy write vừa commit không? Cần đo metric nào?
+Monitoring shows follower received log matches the leader, yet applied log lags by 300 ms. Are follower queries guaranteed to see newly committed writes? Which metric should you monitor?
 
-### Bài 36 — Multi-region
+### Exercise 36 — Multi-Region
 
-Ứng dụng có người dùng ở ba châu lục, vừa muốn read thấp latency, vừa muốn write tuyến tính trên cùng tài khoản. Đặt read replicas, leader và quorum thế nào? Nêu đánh đổi RTT và read-your-writes.
+Users span three continents; you want low read latency and linearizable account writes. Where do you place read replicas, leader, and quorums? Describe RTT and read-your-writes trade-offs.
 
-### Bài 37 — Data residency
+### Exercise 37 — Data Residency
 
-Tenant của khách hàng chỉ được lưu dữ liệu ở một region. Nếu hệ tự replicate log, snapshot, backup và analytics sang mọi region, có đáp ứng ràng buộc không? Liệt kê các thành phần cần kiểm tra.
+A customer tenant requires all data to remain inside one region. If your system replicates logs, snapshots, backups, and analytics everywhere, does it comply? List components to audit.
 
-### Bài 38 — Chiến lược cho nền tảng học tập
+### Exercise 38 — Learning Platform Strategy
 
-Thiết kế topology cho: catalog đọc nhiều, progress cập nhật theo user, enrollment có suất giới hạn, video dung lượng lớn và analytics. Chỉ rõ loại dữ liệu nào chọn **cache, read replica, shard, DB transaction, object storage và pipeline**. Giải thích bất biến và failure model.
+Design a topology for: read-heavy catalog, user-scoped progress, seat-limited enrollment, large videos, and analytics. Specify which datasets use **cache, read replicas, shards, DB transactions, object storage, and pipelines**. Explain invariants and failure models.
 
-### Bài 39 — Test leader failover
+### Exercise 39 — Testing Leader Failover
 
-Lập kịch bản kill leader, giữ một request đang bay, client timeout rồi retry; kiểm tra không có hai lần ghi nghiệp vụ, log commit được bảo vệ theo cam kết, leader cũ không còn quyền commit sau phục hồi.
+Design a drill killing the leader with an in-flight request while the client times out and retries; verify zero duplicate business writes, committed-log preservation per contract, and rejection of the old leader upon recovery.
 
-### Bài 40 — Bài toán tổng hợp
+### Exercise 40 — Synthesis Problem
 
-Một dịch vụ đang có read p99 cao, writer không bão hòa, nhưng một tenant dùng 70% IOPS. CTO đề nghị “thêm năm full replicas rồi shard theo timestamp”. Hãy chỉ ra cần đo gì, vì sao mỗi phương án có thể sai mục tiêu và thiết kế thử nghiệm nhỏ trước khi đổi kiến trúc.
+A service suffers high read p99 while the writer is unsaturated, yet one tenant consumes 70% of IOPS. The CTO proposes "add five full replicas and shard by timestamp." Point out what to measure, why each proposal may miss the real target, and how to run a small experiment before re-architecting.
 
-## 42. Checklist áp dụng vào thiết kế
+## 42. Design Application Checklist
 
-1. **Mở rộng để đạt mục tiêu nào?** Throughput, p99, dung lượng, availability hay durability?
-2. **Đã đo bottleneck thật chưa?** Query/index, CPU, I/O, network, lock, cache?
-3. **Scale-up hoặc tối ưu một node còn phù hợp không?**
-4. **Replication có đúng mục đích không?** Read scaling, fault tolerance, DR?
-5. **Sharding có đúng mục đích không?** Chia dữ liệu/ghi chứ không chỉ nhân bản?
-6. **Có phân biệt data partition và network partition không?**
-7. **Replica có placement tách fault domains không?** Host, zone, region, quyền admin?
-8. **Backup/restore có độc lập và được thử không?** Không dùng replica thay backup.
-9. **Write được xác nhận tại mốc nào?** Local commit, replica receive, durable, apply, quorum?
-10. **Có định nghĩa RPO/RTO và loại lỗi cần chịu không?**
-11. **Read theo consistency nào?** Linearizable, session, eventual, RYW?
-12. **Có đọc follower đang lag không?** Làm sao ngăn stale read khi quan trọng?
-13. **Nếu dùng quorum, membership và version protocol có đúng không?**
-14. **Nếu leader hỏng, log đã commit có được bảo vệ không?**
-15. **Có chống split-brain bằng term/epoch/fencing thực sự không?**
-16. **Timeout/retry có idempotent không?** Response mất không có nghĩa write chưa commit.
-17. **Shard key có locality, cardinality, ổn định và phân bố tốt không?**
-18. **Có đo per-shard byte/IOPS/QPS và hot keys không?**
-19. **Có lựa chọn range, hash hay directory theo query pattern không?**
-20. **Routing có version không?** Client stale được redirect hoặc từ chối an toàn?
-21. **Có tách logical bucket và physical node không?**
-22. **Resharding có snapshot + catch-up + cutover + fencing không?**
-23. **Có đối soát version, log, checksum và invariant sau migration không?**
-24. **Cross-shard read/aggregate có fan-out và consistent snapshot requirement không?**
-25. **Global uniqueness và foreign key đã có chiến lược không?**
-26. **Cross-shard transaction cần 2PC, co-location, Saga hay thiết kế khác?**
-27. **Nếu có workflow phân tán, outbox/dedup/compensation đã rõ chưa?**
-28. **Có tránh dùng cache stale cho quyết định bất biến quan trọng không?**
-29. **Capacity có tính overhead replication và dự phòng mất node không?**
-30. **Có đo p99, replica lag, election, redirects, abort/retry không?**
-31. **Đã thử lỗi network partition và leader failover có kiểm soát chưa?**
-32. **Có kiểm tra residency, bảo mật, quyền, backup và log bản sao không?**
-33. **Chi phí vận hành/migration có phù hợp năng lực đội ngũ không?**
-34. **Các kết luận có ghi rõ giả định và phạm vi của hệ cụ thể không?**
+1. **What scaling goal is targeted?** Throughput, p99, capacity, availability, or durability?
+2. **Has the real bottleneck been measured?** Queries/indexes, CPU, I/O, network, locks, caching?
+3. **Are scale-up or single-node optimizations still viable?**
+4. **Is replication serving the right goal?** Read scaling, fault tolerance, DR?
+5. **Is sharding serving the right goal?** Splitting data/writes rather than merely cloning?
+6. **Are data partitions distinguished from network partitions?**
+7. **Are replicas placed across distinct fault domains?** Hosts, zones, regions, admin credentials?
+8. **Are backups/restores independent and tested?** Never substitute replicas for backups.
+9. **At what milestone is a write acknowledged?** Local commit, replica receive, durable flush, apply, quorum?
+10. **Are RPO/RTO and failure scope defined?**
+11. **What consistency model governs reads?** Linearizable, session, eventual, RYW?
+12. **Can reads hit lagging followers?** How are critical stale reads prevented?
+13. **If using quorums, are membership and version protocols sound?**
+14. **On leader failure, are committed logs protected?**
+15. **Is split-brain blocked with real terms/epochs/fencing?**
+16. **Are timeouts/retries idempotent?** Missing responses do not prove uncommitted writes.
+17. **Does the shard key offer locality, cardinality, stability, and distribution?**
+18. **Are per-shard bytes/IOPS/QPS and hot keys monitored?**
+19. **Was range, hash, or directory chosen based on query patterns?**
+20. **Is routing metadata versioned?** Are stale clients safely redirected or rejected?
+21. **Are logical buckets decoupled from physical nodes?**
+22. **Does resharding include snapshot + catch-up + cutover + fencing?**
+23. **Are versions, logs, checksums, and invariants verified post-migration?**
+24. **Are cross-shard fan-out and consistent-snapshot needs accounted for?**
+25. **Are global uniqueness and foreign keys handled explicitly?**
+26. **Do cross-shard transactions need 2PC, co-location, Sagas, or another pattern?**
+27. **For distributed workflows, are outbox/dedup/compensation clear?**
+28. **Are stale caches kept out of critical invariant decisions?**
+29. **Does capacity include replication overhead and N+1 node loss headroom?**
+30. **Are p99, replica lag, elections, redirects, and aborts/retries tracked?**
+31. **Have controlled network partitions and leader failovers been tested?**
+32. **Have data residency, security, permissions, backups, and log copies been audited?**
+33. **Do ops/migration costs fit team capabilities?**
+34. **Do architecture conclusions explicitly state system scope and assumptions?**
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Replication tạo nhiều bản sao; sharding chia tập dữ liệu.** Chúng giải quyết những vấn đề khác nhau và có thể kết hợp bằng cách replicate từng shard.
-- **Mục tiêu mở rộng phải đo được.** Tăng số máy không tự tăng throughput, giảm p99 hay giải write hotspot.
-- **Synchronous và asynchronous replication khác ở đường xác nhận commit**; cần hỏi follower ACK khi nào, đã durable/apply chưa và failover giữ write nào.
-- **Stale read, replica lag và read-your-writes** là vấn đề của hợp đồng đọc, không chỉ một con số byte lag trên dashboard.
-- **Quorum cần giao thức đúng.** R+W>N cung cấp tính giao nhau của tập read/write theo giả định, không tự đảm bảo linearizability.
-- **CAP chỉ mô tả một đánh đổi trong tình huống mạng phân vùng** theo những định nghĩa nhất định; không thay toàn bộ phân tích latency, chi phí và availability SLO.
-- **Failover phải ngăn stale leader.** Leader election, term/epoch, fencing và bảo vệ log đã commit quan trọng hơn một thao tác đổi endpoint.
-- **Shard key quyết định locality và hotspot.** Range, hash, directory hay consistent hashing đều có đánh đổi, và virtual buckets không tự làm workload cân.
-- **Rebalancing là một giao thức**, gồm snapshot, catch-up, chuyển quyền, đối soát và xử lý request đang bay, không chỉ copy dữ liệu.
-- **Cross-shard query và transaction khó hơn single-shard.** Global uniqueness, joins, aggregate, 2PC/Saga/outbox cần thiết kế theo bất biến thực.
-- **Replica không phải backup.** Backup, restore, RPO/RTO, placement miền lỗi và kiểm thử sự cố là phần bắt buộc của vận hành.
-- Khi chọn kiến trúc, ưu tiên **bất biến dữ liệu, mục tiêu người dùng và khả năng vận hành**, rồi mới tối ưu số máy.
+- **Replication creates copies; sharding divides datasets.** They solve different problems and combine by replicating each shard.
+- **Scaling goals must be measurable.** Adding machines does not automatically raise throughput, lower p99, or fix write hotspots.
+- **Synchronous and asynchronous replication differ on the commit-acknowledgment path**; ask when followers ACK, whether data is durable/applied, and which writes failover preserves.
+- **Stale reads, replica lag, and read-your-writes** belong to the read contract, not a single byte-lag gauge.
+- **Quorums require full protocols.** `R+W>N` ensures read/write intersection under assumptions, not linearizability by itself.
+- **CAP describes one trade-off under network partitions** with specific formal definitions; it does not replace latency, cost, and availability SLO analysis.
+- **Failover must fence stale leaders.** Election, terms/epochs, fencing, and committed-log safety matter more than swapping an endpoint.
+- **Shard keys dictate locality and hotspots.** Range, hash, directory, and consistent hashing all involve trade-offs, and virtual buckets do not automatically balance workload.
+- **Rebalancing is a protocol**, spanning snapshots, catch-up, handoff, verification, and in-flight request handling—not mere file copying.
+- **Cross-shard queries and transactions are harder than single-shard ones.** Global uniqueness, joins, aggregates, 2PC/Sagas/outbox must follow real invariants.
+- **Replicas are not backups.** Backups, restores, RPO/RTO, fault-domain placement, and failure drills are mandatory in operations.
+- When picking architecture, prioritize **data invariants, user goals, and operational sustainability** before optimizing machine count.
 
-**Câu hỏi tự kiểm tra:** Một nền tảng học tập có 12 TB dữ liệu tiến độ, 60.000 read/s, 6.000 write/s, một lớp còn đúng một chỗ trống, và người dùng ở ba region. Bạn sẽ chia shard theo key nào, đặt bao nhiêu replica trong những miền lỗi nào, route read sau write ra sao, chống hai xác nhận đăng ký trùng thế nào, và chuyển dữ liệu sang node mới bằng những bước nào? Hãy ghi rõ **SLO, consistency, invariant, quorum/failover protocol, RPO/RTO và giả định về dung lượng/công suất** trước khi đưa ra con số số máy.
-
-
-
-
-
-
+**Self-check question:** A learning platform has 12 TB of progress data, 60,000 reads/s, 6,000 writes/s, a class with one remaining seat, and users across three regions. Which shard key would you choose, how many replicas across which fault domains, how would you route read-after-write queries, how would you prevent duplicate last-seat enrollments, and what steps migrate data onto new nodes? Explicitly specify **SLOs, consistency models, invariants, quorum/failover protocols, RPO/RTO, and capacity assumptions** before naming machine counts.

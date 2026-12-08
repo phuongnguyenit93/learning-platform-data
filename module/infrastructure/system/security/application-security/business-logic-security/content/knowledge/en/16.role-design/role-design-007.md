@@ -1,101 +1,101 @@
-# Role conflict detection — Phát hiện xung đột vai trò
+# Role conflict detection
 
-## 1. Xung đột vai trò là xung đột trách nhiệm trong một phạm vi
+## 1. Role conflict is a conflict of responsibilities within a scope
 
-Một người có nhiều vai trò không tự động là một vấn đề. Nhân viên có thể vừa đọc báo cáo, vừa chuẩn bị hồ sơ, hoặc vận hành đơn vị A nhưng kiểm tra đơn vị B nếu chính sách cho phép.
+A person holding multiple roles is not automatically a problem. An employee can read reports and prepare records, or operate unit A while inspecting unit B if policy allows it.
 
-Rủi ro xuất hiện khi tổ hợp quyền giúp cùng một chủ thể kiểm soát những bước cần độc lập: tạo rồi tự duyệt khoản chi, sửa dữ liệu rồi tự chứng nhận kết quả, hoặc tự cấp quyền rồi dùng quyền ấy để xóa dấu vết.
+Risk arises when a permission combination lets the same subject control steps that must remain independent: creating and self-approving a disbursement, editing data and self-certifying the result, or self-granting permissions and using them to erase audit traces.
 
-**Role conflict detection** là việc phát hiện những tổ hợp vai trò hoặc năng lực hiệu lực vi phạm một quy tắc phân tách nhiệm vụ trong phạm vi và khoảng thời gian đã xác định.
+**Role conflict detection** is the process of identifying combinations of roles or effective capabilities that violate a separation-of-duties rule within a defined scope and time window.
 
-Một bộ phát hiện tốt không chỉ hỏi “người này có hai tên role bị cấm không”. Nó cần xem:
+A good detector does not merely ask “does this person hold two forbidden role names?” It must examine:
 
-- Quyền đến từ assignment trực tiếp, nhóm, ủy nhiệm hay hierarchy nào?
-- Các quyền có cùng áp dụng lên một miền nghiệp vụ không?
-- Chúng có hiệu lực đồng thời không?
-- Hai tài khoản có thực sự là hai chủ thể độc lập không?
-- Quy tắc cấm giữ quyền đồng thời hay chỉ cấm dùng quyền trên cùng hồ sơ?
-- Có một role tổng hợp đã chứa toàn bộ tổ hợp nguy hiểm hay không?
+- Which direct assignments, groups, delegations, or hierarchies do permissions come from?
+- Do those permissions apply to the same business domain?
+- Are they effective concurrently?
+- Are two accounts truly two independent subjects?
+- Does the rule forbid holding permissions concurrently or only using them on the same record?
+- Does a single composite role already contain the entire dangerous combination?
 
-Trong module bảo vệ logic nghiệp vụ, phát hiện xung đột giúp chặn đường vượt phê duyệt, tự xử lý giao dịch, thao túng audit và lạm dụng các bước cấp quyền.
+In the business logic security module, conflict detection blocks approval bypasses, self-dealing transactions, audit tampering, and abuse of permission-granting steps.
 
-## 2. Phân biệt xung đột, dư thừa và rule cho phép hoặc từ chối
+## 2. Distinguishing conflict, redundancy, and allow/deny rules
 
-| Hiện tượng | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| Xung đột trách nhiệm | Một tổ hợp năng lực bị chính sách cấm hoặc cần kiểm soát thêm | Cùng chủ thể giữ quyền lập và duyệt trong cùng phạm vi bị cấm |
-| Quyền dư thừa | Có nhiều nguồn cấp một năng lực hoặc quyền không còn cần thiết | Nhận quyền đọc trực tiếp và qua nhóm |
-| Mâu thuẫn rule cấp quyền | Các rule áp dụng có kết quả hoặc nghĩa vụ khác nhau | Có cả `ALLOW` và `DENY` cho cùng action và đối tượng |
-| Thiếu quyền | Không có nguồn hợp lệ cho một action | Không có quyền duyệt khoản chi |
-| Phân công không phù hợp | Người có quyền nhưng không đủ độc lập cho công việc cụ thể | Auditor được giao kiểm tra chính giao dịch mình đã xử lý |
+| Phenomenon | Meaning | Example |
+|---|---|---|
+| Conflict of duties | A capability combination forbidden by policy or requiring extra control | Same subject holds preparation and approval permissions in the same forbidden scope |
+| Redundant permissions | Multiple sources grant one capability, or permission is no longer needed | Receiving read permission directly and via a group |
+| Policy rule conflict | Applicable rules produce different outcomes or obligations | Both `ALLOW` and `DENY` exist for the same action and object |
+| Missing permission | No valid source exists for an action | Lacking disbursement approval permission |
+| Inappropriate assignment | Person has permission yet lacks independence for the specific task | Auditor assigned to inspect a transaction they themselves processed |
 
-Quyền dư thừa đáng rà soát nhưng không nhất thiết là một vi phạm phân tách nhiệm vụ. Một rule `DENY` tạm thời cũng không mặc nhiên làm một tổ hợp quyền nguy hiểm trở thành hợp lệ về mặt quản trị.
+Redundant permissions warrant review but are not necessarily a separation-of-duties violation. A temporary `DENY` rule also does not automatically make a dangerous permission combination valid from a governance standpoint.
 
-Ví dụ, chính sách tĩnh có thể cấm cấp đồng thời năng lực maker và checker dù hiện có một deny ngắn hạn chặn checker. Khi deny hết hạn, tổ hợp quyền vẫn tồn tại. Không dựa vào một điều kiện tạm thời để bỏ qua một quy tắc cấm giữ quyền đã được xác định rõ.
+For example, a static policy may forbid concurrently granting maker and checker capabilities even if a short-term deny currently blocks checker. Once the deny expires, the conflicting combination remains. Do not rely on a temporary condition to ignore an explicitly defined permission-holding ban.
 
-## 3. Xác định loại xung đột cần phát hiện
+## 3. Identifying the types of conflicts to detect
 
-### 3.1. Xung đột tĩnh khi cấp quyền
+### 3.1. Static conflicts at grant time
 
-Quy tắc tĩnh cấm một chủ thể giữ đồng thời một tổ hợp năng lực trong phạm vi quy định.
+Static rules forbid a subject from holding a capability combination concurrently within the specified scope.
 
 ```text
-Không cấp đồng thời:
+Do not concurrently grant:
   PAYMENT_MAKER
   PAYMENT_CHECKER
-cho cùng chủ thể trong những scope giao nhau.
+to the same subject in intersecting scopes.
 ```
 
-Đây là kiểm soát phòng ngừa ở tầng quản lý quyền. Nó cần xét cả cấp mới, thay hierarchy và thay membership có thể làm xuất hiện năng lực gián tiếp.
+This is a preventive control at the permission-management layer. It must evaluate new grants, hierarchy edits, and membership changes that could introduce indirect capabilities.
 
-### 3.2. Xung đột động khi sử dụng quyền
+### 3.2. Dynamic conflicts at usage time
 
-Một chính sách khác có thể cho một người giữ cả hai năng lực nhưng cấm tự duyệt hồ sơ mình đã tạo hoặc sửa nội dung trọng yếu.
+Another policy may allow one person to hold both capabilities yet forbid self-approving records they created or materially edited.
 
 ```text
-có_quyền_duyệt(payment)
-AND auditor_or_approver_subject không thuộc tập chủ thể xung đột của payment
+has_approval_permission(payment)
+AND auditor_or_approver_subject not in conflicting_subjects(payment)
 ```
 
-Trong trường hợp này, kiểm tra assignment thôi chưa đủ. Đường thực hiện action phải kiểm tra lịch sử của chính đối tượng và đúng phiên bản nội dung theo chính sách.
+In this case, checking assignments alone is insufficient. The action execution path must inspect the specific object's history and exact content version per policy.
 
-### 3.3. Xung đột trong phiên kích hoạt
+### 3.3. Activation-session conflicts
 
-Một hệ thống có thể giới hạn những role được kích hoạt cùng phiên. Điều đó giúp giảm tổ hợp năng lực đang dùng, nhưng không biến cùng một người thành hai người độc lập khi họ đổi phiên.
+A system can restrict which roles may be activated in the same session. That reduces active capability combinations, but does not turn one person into two independent people when they switch sessions.
 
-Nếu quy tắc cấm tự duyệt theo hồ sơ, người tạo hồ sơ không được đăng xuất rồi đăng nhập bằng phiên khác để duyệt nó.
+If a rule forbids per-record self-approval, the record creator must not log out and log into another session to approve it.
 
-### 3.4. Xung đột dựa trên lịch sử
+### 3.4. History-based conflicts
 
-Quyền hiện tại không xóa trách nhiệm quá khứ. Một người đã vận hành giao dịch rồi bị gỡ role vẫn có thể không đủ độc lập để kiểm toán giao dịch đó.
+Current permissions do not erase past responsibilities. Someone who operated on a transaction and later had their role removed may still lack independence to audit that transaction.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-- Ai đang có quyền?
-- Ai đã tham gia vào những bước mà chính sách xem là xung đột?
+- Who currently holds permissions?
+- Who previously participated in steps the policy deems conflicting?
 
-Lịch sử tham gia phải là dữ liệu có thẩm quyền, không phải một danh sách do client gửi để hệ thống tự loại trừ thuận lợi.
+Participation history must be authoritative data, not a list sent by the client for convenient self-exclusion.
 
-## 4. Định nghĩa quy tắc bằng hành động và trách nhiệm
+## 4. Defining rules in terms of actions and responsibilities
 
-Tên role chỉ là một lớp tổ chức. Chính sách cần xác định năng lực hoặc nhiệm vụ nào thực sự xung đột.
+Role names are only an organizational layer. Policy must define which capabilities or duties actually conflict.
 
-| Nhóm nhiệm vụ | Những hành động minh họa |
-| --- | --- |
-| Maker | Tạo, sửa nội dung trọng yếu, gửi hồ sơ |
-| Checker | Phê duyệt hoặc từ chối theo thẩm quyền |
-| Releaser | Cho phép nhận thực thi một giao dịch đã được duyệt |
-| Operator | Can thiệp, xử lý lại hoặc điều chỉnh nghiệp vụ |
-| Auditor | Kiểm tra bằng chứng, ghi phát hiện, kết luận rà soát |
-| Access administrator | Gán role, sửa hierarchy, cấp ngoại lệ hoặc ủy nhiệm |
+| Duty group | Illustrative actions |
+|---|---|
+| Maker | Create, edit material content, submit record |
+| Checker | Approve or reject within authority |
+| Releaser | Authorize claiming execution of an approved transaction |
+| Operator | Intervene, reprocess, or make business adjustments |
+| Auditor | Inspect evidence, record findings, conclude reviews |
+| Access administrator | Assign roles, edit hierarchy, grant exceptions or delegations |
 
-Các nhóm này là ví dụ. Một tổ chức phải xác định nhóm nhiệm vụ và tổ hợp cấm theo quy trình thực tế, không dùng bảng trên như một yêu cầu phổ quát.
+These groups are examples. Each organization must define duty groups and forbidden combinations based on actual workflows rather than treating the table above as a universal mandate.
 
-Không phân loại role bằng prefix như `ADMIN_` hoặc từ “manager” trong tên. Một role tên vô hại vẫn có thể nhận quyền phê duyệt qua nhiều tầng hierarchy.
+Do not classify roles by prefixes like `ADMIN_` or words like “manager” in the name. An innocuously named role can still inherit approval permissions across multiple hierarchy levels.
 
-Nếu dùng nhãn nhiệm vụ, cần quản trị quan hệ giữa nhãn và action chuẩn hóa. Không để role mới tránh kiểm tra chỉ vì người tạo quên gắn nhãn.
+If duty labels are used, govern the mapping between labels and normalized actions. Never let a new role evade checks merely because its creator forgot to attach a label.
 
-### 4.1. Xung đột nằm trong một role duy nhất
+### 4.1. Conflicts inside a single role
 
 ```text
 PAYMENT_MANAGER
@@ -103,115 +103,115 @@ PAYMENT_MANAGER
   → PAYMENT_APPROVER
 ```
 
-Người dùng chỉ được gán một role trực tiếp nhưng có thể nhận cả maker và checker. Một bộ phát hiện chỉ đếm số role trực tiếp sẽ bỏ sót trường hợp này.
+A user assigned only one direct role can still receive both maker and checker. A detector that only counts direct roles will miss this case.
 
-### 4.2. Xung đột từ nhiều nguồn khác nhau
-
-```text
-Nguồn 1: assignment trực tiếp cấp maker.
-Nguồn 2: nhóm con → nhóm cha → role tổng hợp cấp checker.
-```
-
-Việc hai năng lực đến từ các hệ thống quản trị khác nhau không làm chúng trở nên độc lập. Cần tính quyền hiệu lực và giữ thông tin truy nguyên của từng nguồn.
-
-## 5. Phạm vi: khác ID chưa chắc tách biệt, cùng tên chưa chắc xung đột
-
-Một rule có thể áp dụng trên cùng tenant, đơn vị, tài khoản, payment hoặc một miền rủi ro rộng hơn.
-
-Ví dụ:
-
-| Assignment thứ nhất | Assignment thứ hai | Nhận định theo rule cùng phạm vi |
-| --- | --- | --- |
-| Maker tại A | Checker tại B, hai đơn vị tách biệt | Có thể không xung đột nếu chính sách cho phép |
-| Maker toàn A | Checker tại nhóm con A1 | Có scope giao nhau |
-| Maker toàn tenant | Checker trên một payment thuộc tenant | Có thể giao nhau |
-| Maker tại tenant A | Checker tại tenant B | Phụ thuộc rule có giới hạn theo tenant hay xuyên tenant |
-
-Không chỉ so sánh `scope_id` bằng nhau. Cần biết quan hệ bao chứa, tập đối tượng và loại tài nguyên.
-
-Một bộ kiểm tra scope có thể trả:
+### 4.2. Conflicts across different sources
 
 ```text
-EMPTY                  : chứng minh không có phần giao cần xét
-NON_EMPTY(witness)     : có miền hoặc đối tượng chứng minh phần giao
-UNKNOWN                : chưa thể xác định đủ theo mô hình hiện tại
+Source 1: direct assignment granting maker.
+Source 2: child group → parent group → composite role granting checker.
 ```
 
-Với một điều kiện phân tách bắt buộc, `UNKNOWN` không nên bị diễn giải thành không xung đột để tiếp tục cấp quyền.
+The fact that two capabilities originate from different administrative systems does not make them independent. Compute effective permissions and retain provenance for every source.
 
-### 5.1. Xung đột có thể đi qua các loại đối tượng khác nhau
+## 5. Scope: different IDs do not guarantee separation, same names do not guarantee conflict
 
-Quyền sửa tài khoản nhận của nhà cung cấp và quyền duyệt khoản chi cho nhà cung cấp đó có thể tạo một tổ hợp nguy hiểm. Hai quyền không cùng loại tài nguyên nên phép so sánh scope đơn giản có thể bỏ sót.
+A rule may apply within the same tenant, unit, account, payment, or a broader risk domain.
 
-Cần mô hình hóa quan hệ nghiệp vụ giữa nhà cung cấp và khoản chi, hoặc đặt rule ở một miền trách nhiệm chung. Một số quan hệ chỉ xác định được khi có đối tượng cụ thể, vì vậy còn cần guard động tại action.
+For example:
 
-### 5.2. Phạm vi tiềm năng và dữ liệu đang tồn tại
+| First assignment | Second assignment | Assessment under same-scope rule |
+|---|---|---|
+| Maker in A | Checker in B, two separate units | May not conflict if policy allows |
+| Maker across all of A | Checker in subgroup A1 | Scopes intersect |
+| Tenant-wide maker | Checker on one payment in tenant | Can intersect |
+| Maker in tenant A | Checker in tenant B | Depends on whether rule is per-tenant or cross-tenant |
 
-Một grant áp dụng cho mọi hồ sơ tương lai của đơn vị không trở nên vô hại chỉ vì hôm nay đơn vị chưa có hồ sơ. Phát hiện tĩnh thường cần xét khả năng áp dụng theo scope, không chỉ join vào những dòng dữ liệu đang tồn tại.
+Do not merely compare `scope_id` for equality. Understand containment relationships, object sets, and resource types.
 
-## 6. Thời gian: hai quyền phải cùng có hiệu lực khi nào?
-
-Với rule cấm giữ năng lực đồng thời, cần tìm phần giao thời gian của các nguồn quyền liên quan.
-
-Giả sử dùng khoảng nửa mở `[not_before, not_after)`:
+A scope checker might return:
 
 ```text
-overlap_start = max(các not_before)
-overlap_end   = min(các not_after)
-
-có_thời_gian_giao_nhau khi overlap_start < overlap_end
+EMPTY                  : proved no intersection to evaluate
+NON_EMPTY(witness)     : domain or object exists demonstrating intersection
+UNKNOWN                : cannot determine sufficiently under current model
 ```
 
-Ví dụ:
+For a mandatory separation condition, `UNKNOWN` should not be interpreted as non-conflicting to proceed with granting permissions.
+
+### 5.1. Conflicts can span different object types
+
+Permission to edit a supplier's payout account and permission to approve payments to that supplier can form a dangerous combination. Because the two permissions target different resource types, naive scope comparison can miss it.
+
+Model the business relationship between supplier and payment, or place the rule on a shared responsibility domain. Some relationships are known only when a concrete object exists, so dynamic guards at the action are also needed.
+
+### 5.2. Potential scope vs existing data
+
+A grant covering all future records of a unit does not become harmless merely because the unit currently has no records. Static detection generally needs to evaluate potential applicability by scope rather than joining only against existing data rows.
+
+## 6. Time: when must two permissions be active together?
+
+For rules forbidding holding capabilities concurrently, find the temporal intersection of the relevant permission sources.
+
+Suppose we use half-open intervals `[not_before, not_after)`:
+
+```text
+overlap_start = max(all not_before)
+overlap_end   = min(all not_after)
+
+time_overlaps when overlap_start < overlap_end
+```
+
+For example:
 
 ```text
 Maker:   [09:00, 12:00)
 Checker: [12:00, 15:00)
 ```
 
-Hai khoảng không chồng nhau theo quy ước này. Nếu checker bắt đầu lúc 11:59 thì có một khoảng xung đột.
+These two intervals do not overlap under this convention. If checker starts at 11:59, a conflict window exists.
 
-Tuy nhiên, hai assignment không chồng thời gian vẫn có thể vi phạm rule động hoặc lịch sử: người tạo hồ sơ buổi sáng không được tự duyệt chính hồ sơ đó buổi chiều nếu chính sách cấm.
+However, two non-overlapping assignments can still violate dynamic or historical rules: someone creating a record in the morning cannot self-approve that same record in the afternoon if policy forbids it.
 
-### 6.1. Kiểm tra cả assignment tương lai
+### 6.1. Check future assignments as well
 
-Một quyền mới có hiệu lực tuần sau có thể xung đột với một quyền đã được lên lịch. Chỉ kiểm tra `now` sẽ để một tổ hợp bị cấm tự xuất hiện sau này mà không có thêm thao tác cấp quyền.
+A new permission taking effect next week can conflict with a permission already scheduled. Checking only `now` allows a forbidden combination to appear later with no further granting action.
 
-Thời hạn của đường cấp quyền còn phụ thuộc membership, ủy nhiệm và các điều kiện cần thiết trên đường. Grant gốc sống đến cuối tháng không giữ quyền sống nếu membership bắt buộc hết hiệu lực sớm hơn.
+The validity of a grant path also depends on memberships, delegations, and prerequisite conditions along the path. A root grant lasting until month-end does not keep permissions alive if a mandatory membership expires earlier.
 
-### 6.2. Không dùng thời gian client làm nguồn quyết định
+### 6.2. Do not use client time as the decision source
 
-Server xác thực các thời điểm và tính hiệu lực theo nguồn thời gian đã chọn. Không để người dùng tự lùi `grantedAt`, thay `now` hoặc khai một khoảng giả để qua kiểm tra rồi được thực thi theo khoảng khác.
+The server validates timestamps and evaluates validity against the chosen time source. Do not let users backdate `grantedAt`, alter `now`, or declare a fake window to pass checks while executing under another window.
 
-Nếu nguồn ngoài có thông tin tương lai hoặc độ trễ đồng bộ không xác định, cần thể hiện giới hạn đó trong kết quả đánh giá, thay vì giả định dữ liệu luôn đầy đủ.
+If external sources have future-dated data or indeterminate sync delays, reflect that limitation in the evaluation result instead of assuming data is always complete.
 
-## 7. Những quy tắc không chỉ là cặp role
+## 7. Rules beyond simple role pairs
 
-### 7.1. Loại trừ theo cặp
+### 7.1. Pairwise exclusion
 
-Ví dụ:
+For example:
 
 ```text
-Không cùng có MAKER và CHECKER trên cùng miền áp dụng.
+Cannot simultaneously hold MAKER and CHECKER in the same domain.
 ```
 
-Có thể biểu diễn bằng một tập cặp không tương thích. Nhưng không phải mọi chính sách đều thu gọn được thành các cặp.
+This can be expressed as a set of incompatible pairs. Yet not every policy reduces to pairs.
 
-### 7.2. Giới hạn số nhóm nhiệm vụ
+### 7.2. Duty-count caps
 
-Ví dụ chính sách cho phép một người giữ tối đa hai trong ba năng lực:
+For example, a policy allows a person to hold at most two of three capabilities:
 
 ```text
 {MAKER, CHECKER, RELEASER}
 ```
 
-Mỗi cặp đều có thể được phép, nhưng nhận đủ ba thì bị cấm. Một bộ phát hiện chỉ có danh sách cặp sẽ không thấy vi phạm này.
+Every pair may be permitted, yet holding all three is forbidden. A detector holding only a pair list will miss this violation.
 
-Rule cần xác định tập nhiệm vụ, số tối đa được giữ, phạm vi và điều kiện thời gian. Một nhiệm vụ nhận từ hai đường không được đếm thành hai nhiệm vụ khác nhau.
+The rule must specify the duty set, maximum allowed count, scope, and time conditions. Receiving the same duty via two paths must not count as two distinct duties.
 
-### 7.3. Nhiều scope cần có phần giao chung
+### 7.3. Multiple scopes require a common intersection
 
-Nếu rule giới hạn tổ hợp trên cùng một tài nguyên, không đủ để biết các scope giao nhau từng cặp.
+If a rule bounds a combination on the same resource, pairwise scope intersection is insufficient.
 
 ```text
 S1 = {A, B}
@@ -219,66 +219,66 @@ S2 = {B, C}
 S3 = {A, C}
 ```
 
-Mọi cặp đều có phần giao, nhưng không có tài nguyên thuộc cả ba. Với rule cấm đủ ba nhiệm vụ trên cùng một tài nguyên, ví dụ này không tự tạo vi phạm ba chiều.
+Every pair intersects, yet no resource belongs to all three. Under a rule forbidding all three duties on the same resource, this example does not create a three-way violation.
 
-Ngược lại, một chính sách cấm giữ ba nhiệm vụ ở cấp toàn đơn vị có thể có kết quả khác. Phải kiểm tra đúng miền mà rule định nghĩa, không thay rule nhiều chiều bằng một suy luận từng cặp không tương đương.
+Conversely, a policy forbidding holding three duties at the unit-wide level may yield a different outcome. Check the exact domain defined by the rule rather than substituting a non-equivalent pairwise deduction.
 
-### 7.4. Tính độc lập của người phê duyệt là một ràng buộc khác
+### 7.4. Approver independence is a distinct constraint
 
-Một người có hai role không tạo hai người duyệt. Nếu một hồ sơ cần tài chính và quản trị rủi ro, đồng thời cần hai chủ thể độc lập, cần chọn người cho từng vị trí sao cho đáp ứng cả vai trò lẫn số chủ thể phân biệt.
+One person holding two roles does not create two approvers. If a record needs finance and risk review along with two independent subjects, assign people to roles so both roles and distinct-subject counts are satisfied.
 
-Ví dụ người A đủ cả hai vai trò, người B chỉ đủ tài chính. Có thể phân A cho vị trí rủi ro và B cho tài chính. Cách chọn vội A vào tài chính rồi kết luận thiếu rủi ro có thể từ chối sai một phân công hợp lệ.
+For example, person A qualifies for both roles while person B qualifies only for finance. You can assign A to risk and B to finance. Greedily picking A for finance and concluding risk is missing can falsely reject a valid assignment.
 
-Phát hiện role conflict và kiểm tra quorum liên quan nhau nhưng không phải cùng một bài toán. Một bên kiểm tra tổ hợp năng lực bị cấm; bên kia kiểm tra tập người thực sự tham gia có đáp ứng yêu cầu độc lập hay không.
+Role conflict detection and quorum checking are related but are not the same problem. One checks forbidden capability combinations; the other checks whether the set of actual participants satisfies independence requirements.
 
-## 8. Chuẩn hóa danh tính và lịch sử quy trách nhiệm
+## 8. Identity normalization and accountability history
 
-Một cấu trúc cần giữ được:
+A structure must preserve:
 
 ```text
-tài khoản trực tiếp
-chủ thể chuẩn hóa
-người khởi tạo nếu dịch vụ làm thay
-service principal thực thi
-bằng chứng và phạm vi ủy nhiệm
+direct account
+canonical subject
+initiator if a service acts on behalf
+executing service principal
+delegation evidence and scope
 ```
 
-Các tài khoản cùng thuộc một con người cần được xử lý theo nguồn liên kết danh tính đáng tin cậy khi chính sách yêu cầu người độc lập. Không lấy `canonicalSubjectId` từ body làm bằng chứng.
+Accounts belonging to the same person must be handled via trusted identity-linking sources when policy requires independent individuals. Never accept `canonicalSubjectId` from the request body as evidence.
 
-Đối với ủy nhiệm, chính sách phải xác định trách nhiệm nào của người cấp và người nhận làm phát sinh xung đột. Không tự cho rằng chuyển qua một người hoặc một bot trung gian sẽ xóa trách nhiệm của người khởi tạo.
+For delegations, policy must define which responsibilities of the grantor and grantee trigger conflicts. Never assume routing through an intermediary human or bot erases the initiator's accountability.
 
-Nếu một liên kết danh tính mới cho thấy hai người được coi là độc lập trước đó thực ra là cùng chủ thể, hệ thống cần đánh giá tác động và lưu kết quả xử lý. Không sửa lịch sử để làm như các hành động cũ do người khác thực hiện.
+If a new identity link reveals that two previously distinct actors are actually the same subject, the system must evaluate impact and record remediation outcomes. Never rewrite history to pretend past actions were performed by someone else.
 
-Tài khoản dùng chung làm suy yếu khả năng xác định độc lập. Với những hành động đòi hỏi quy trách nhiệm theo người, cần một cơ chế danh tính đủ phân biệt trước khi có thể khẳng định phân tách đã được bảo đảm.
+Shared accounts undermine individual independence verification. For actions requiring human accountability, a sufficiently distinct identity mechanism is required before claiming separation is enforced.
 
-## 9. Pipeline phát hiện xung đột
+## 9. Conflict detection pipeline
 
 ```mermaid
 flowchart LR
-    INPUT[Assignment, nhóm, hierarchy, ủy nhiệm] --> SNAP[Snapshot quyền có phiên bản]
-    SNAP --> EXPAND[Năng lực hiệu lực kèm scope và thời gian]
-    EXPAND --> ID[Chuẩn hóa chủ thể và nguồn quyền]
-    ID --> RULES[Đánh giá rule phân tách]
-    RULES --> RESULT[CLEAR, CONFLICT hoặc INDETERMINATE]
-    RESULT --> ENFORCE[Chặn cấp quyền hoặc ghi nhận xử lý theo chính sách]
+    INPUT[Assignments, groups, hierarchy, delegations] --> SNAP[Versioned permission snapshot]
+    SNAP --> EXPAND[Effective capabilities with scope and time]
+    EXPAND --> ID[Normalize subjects and permission provenance]
+    ID --> RULES[Evaluate separation rules]
+    RULES --> RESULT[CLEAR, CONFLICT, or INDETERMINATE]
+    RESULT --> ENFORCE[Block grant or record remediation per policy]
 ```
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Xác định rule và revision áp dụng cho miền đang kiểm tra.
-2. Lấy snapshot đầy đủ của các nguồn quyền cần thiết.
-3. Mở rộng nhóm và hierarchy, giữ nguồn, scope, thời hạn và điều kiện.
-4. Chuẩn hóa chủ thể để không tách cùng một người thành nhiều tài khoản độc lập.
-5. Tạo trạng thái giả định sau thay đổi đề xuất.
-6. Đánh giá các rule theo cặp, theo tập nhiệm vụ và những điều kiện được hỗ trợ.
-7. Trả kết quả có bằng chứng nguồn và miền xung đột.
-8. Chỉ commit thay đổi nếu kết quả đáp ứng chính sách và snapshot vẫn có thẩm quyền.
+1. Identify applicable rules and revisions for the domain under check.
+2. Capture a complete snapshot of required permission sources.
+3. Expand groups and hierarchy, preserving provenance, scope, validity, and conditions.
+4. Normalize subjects so one person is not split into multiple independent accounts.
+5. Construct the hypothetical state after the proposed change.
+6. Evaluate pairwise, duty-set, and supported conditional rules.
+7. Return findings with source evidence and conflict domain.
+8. Commit the change only if the outcome satisfies policy and the snapshot remains authoritative.
 
-`CLEAR` có nghĩa không phát hiện vi phạm đối với bộ rule và snapshot đã đánh giá. Nó không chứng minh mọi hành động tương lai đều hợp lệ; guard động và các bất biến giao dịch vẫn phải tồn tại.
+`CLEAR` means no violation was found for the evaluated rule set and snapshot. It does not prove all future actions are valid; dynamic guards and transaction invariants must still exist.
 
-### 9.1. Mô hình năng lực hiệu lực
+### 9.1. Effective capability model
 
-Một phần tử sau mở rộng có thể là:
+An expanded element may look like:
 
 ```text
 EffectiveDuty = {
@@ -292,59 +292,59 @@ EffectiveDuty = {
 }
 ```
 
-Không hợp nhất các phần tử bằng cách lấy scope rộng nhất và hạn mức lớn nhất từ các nguồn khác nhau. Giữ nguyên điều kiện của từng nguồn để phép kiểm tra không tạo ra hoặc che khuất một tổ hợp chưa từng tồn tại.
+Do not merge elements by taking the widest scope and highest limit across different sources. Preserve each source's conditions so checks neither fabricate nor hide a combination that never existed.
 
-### 9.2. Kết quả ba trạng thái
+### 9.2. Three-state outcome
 
-| Kết quả | Ý nghĩa | Hành vi với rule bắt buộc |
-| --- | --- | --- |
-| `CLEAR` | Đã đánh giá đủ và không thấy vi phạm theo rule | Có thể tiếp tục những kiểm tra còn lại |
-| `CONFLICT` | Có bằng chứng vi phạm cụ thể | Chặn hoặc yêu cầu quy trình ngoại lệ được phép |
-| `INDETERMINATE` | Thiếu nguồn, lỗi graph hoặc không xác định được điều kiện cần thiết | Không coi là an toàn để cấp quyền |
+| Outcome | Meaning | Behavior for mandatory rules |
+|---|---|---|
+| `CLEAR` | Fully evaluated with no rule violation found | May proceed to remaining checks |
+| `CONFLICT` | Concrete violation evidence exists | Block or require permitted exception workflow |
+| `INDETERMINATE` | Missing source, graph error, or required condition unknown | Not treated as safe to grant permissions |
 
-Một lỗi nguồn nhóm hoặc graph vượt giới hạn không phải một kết quả không xung đột.
+A group-source error or out-of-bounds graph is not a conflict-free outcome.
 
-## 10. Phát hiện ở những thời điểm nào?
+## 10. When should detection run?
 
-### 10.1. Trước khi quyền hiệu lực thay đổi
+### 10.1. Before effective permissions change
 
-Các điểm kích hoạt gồm:
+Trigger points include:
 
-- Gán role trực tiếp hoặc mở rộng scope assignment.
-- Thêm membership vào nhóm hoặc thay group nesting.
-- Thêm permission vào role nền hoặc thay cạnh hierarchy.
-- Cấp hoặc gia hạn ủy nhiệm.
-- Thay khoảng hiệu lực hoặc liên kết danh tính.
-- Thay chính sách kết hợp có thể mở rộng quyền thực tế.
-- Thay quan hệ tài nguyên khiến scope của các quyền bắt đầu chồng lấn.
+- Assigning a role directly or widening assignment scope.
+- Adding group membership or changing group nesting.
+- Adding permissions to a base role or changing hierarchy edges.
+- Granting or extending a delegation.
+- Changing validity windows or identity links.
+- Changing composition policies that could widen actual permissions.
+- Changing resource relationships so permission scopes begin overlapping.
 
-Một lần gán role cần đánh giá chủ thể nhận. Một lần sửa role nền có thể cần đánh giá mọi chủ thể chịu ảnh hưởng, kể cả người nhận role gián tiếp.
+A role assignment requires evaluating the recipient subject. Editing a base role may require evaluating all affected subjects, including indirect holders.
 
-### 10.2. Tại lúc thực hiện action
+### 10.2. At action execution time
 
-Những rule dựa trên tác giả, người sửa, người duyệt trước, quan hệ nhà cung cấp hoặc lịch sử xử lý phải được kiểm tra tại action với dữ liệu đối tượng có thẩm quyền.
+Rules based on author, editor, prior approver, supplier relationships, or processing history must be checked at the action against authoritative object data.
 
-Không chỉ ẩn nút duyệt khi người dùng là maker. API và consumer thực hiện cùng hành động cũng phải có guard tương ứng.
+Do not merely hide the approve button when the user is the maker. APIs and consumers executing the same action must also enforce corresponding guards.
 
-### 10.3. Quét định kỳ và sau thay đổi nguồn ngoài
+### 10.3. Periodic scans and after external-source changes
 
-Quét giúp phát hiện cấu hình cũ, drift, import lỗi hoặc thay đổi từ hệ thống ngoài. Đây là lớp bổ sung, không thay thế việc chặn trước commit nếu chính sách yêu cầu phòng ngừa ngay.
+Scans help uncover legacy configurations, drift, bad imports, or changes from external systems. They are a supplementary layer, not a substitute for pre-commit blocking when policy requires immediate prevention.
 
-Nếu nhóm từ IAM ngoài chỉ đồng bộ theo kỳ, cần xác định độ trễ phát hiện và thu hồi. Không khẳng định không bao giờ có xung đột nếu có đường cấp quyền bên ngoài không được kiểm soát đồng bộ.
+If groups from external IAM sync periodically, define detection and revocation lag. Never claim conflicts can never occur if uncontrolled external grant paths exist asynchronously.
 
-## 11. Ví dụ Java: chặn cấp role tạo xung đột
+## 11. Java example: blocking conflicting role grants
 
-### 11.1. Giả định của ví dụ
+### 11.1. Assumptions of the example
 
-Ví dụ quản lý các rule xung đột trong phạm vi một tenant, dùng cùng cơ sở dữ liệu cho catalog quyền, membership cục bộ, assignment, audit và outbox.
+The example manages conflict rules within a single tenant, sharing one database for permission catalog, local membership, assignments, audit, and outbox.
 
-Để giữ tính đúng đắn dễ giải thích, mọi thay đổi dữ liệu quyền cục bộ mà rule phụ thuộc đều khóa một bản ghi đầu trạng thái quyền của tenant. Cách này tuần tự hóa thao tác quản trị và có chi phí thông lượng; hệ thống lớn có thể dùng cách khác nếu vẫn bảo vệ cùng bất biến.
+To keep correctness easy to explain, every change to local permission data that rules depend on locks a tenant authorization-state head record. This serializes administrative actions and carries throughput cost; larger systems may use other schemes provided they uphold the same invariants.
 
-Các rule xuyên tenant hoặc dữ liệu IAM bên ngoài cần cơ chế phối hợp riêng. Một khóa tenant không bảo vệ dữ liệu ngoài ranh giới đó.
+Cross-tenant rules or external IAM data require separate coordination mechanisms. A single-tenant lock does not protect data outside that boundary.
 
-### 11.2. Service minh họa
+### 11.2. Illustrative service
 
-Các repository, policy, bộ phân giải và kiểu dữ liệu cần được triển khai theo hệ thống. Constructor injection được lược bỏ; đây không phải ứng dụng chạy độc lập.
+Repositories, policies, resolvers, and data types must be implemented for the system. Constructor injection is omitted; this is not a standalone runnable application.
 
 ```java
 @Service
@@ -404,14 +404,14 @@ public class ConflictCheckedRoleAssignmentService {
 
         RoleAssignment proposed = administration.buildValidatedAssignment(
                 actor, target, command, before, checkedAt);
-        // Server quyết định người cấp; scope và thời hạn phải nằm
-        // trong quyền quản trị được ủy nhiệm, không tin nguyên body.
+        // Server decides grantor; scope and duration must lie within
+        // delegated administrative authority, never trusting raw body.
 
         AuthorizationSnapshot after = before.withAssignment(proposed);
 
         EffectiveDutySnapshot duties = dutyResolver.resolveForSubject(
                 target.id(), after);
-        // Bao gồm những khoảng tương lai cần xét, không chỉ quyền tại now.
+        // Includes relevant future windows, not just permissions at now.
 
         ConflictReport report = conflictDetector.evaluate(
                 target.id(), duties, after.conflictRules());
@@ -446,36 +446,36 @@ public class ConflictCheckedRoleAssignmentService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo qua constructor. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý để annotation có hiệu lực, và các repository phải tham gia đúng transaction manager của ví dụ.
+The `final` dependencies must be initialized via constructor. With standard Spring proxy transactions, calls must pass through a managed bean for the annotation to take effect, and repositories must participate in the same transaction manager as the example.
 
-`buildValidatedAssignment()` phải kiểm tra role đích thuộc catalog được phép, scope có kiểu rõ ràng, thời hạn hợp lệ, quyền tự cấp nếu có và giới hạn mà người quản trị được phép cấp. Một assignment không xung đột vẫn có thể trái phép nếu người thao tác không có thẩm quyền cấp nó.
+`buildValidatedAssignment()` must verify the target role belongs to the permitted catalog, scope is explicitly typed, duration is valid, self-grant permissions if applicable, and limits the administrator may grant. A conflict-free assignment can still be unauthorized if the actor lacks authority to grant it.
 
-`resolveForSubject()` cần mở rộng mọi nguồn liên quan, không chỉ role đang đề xuất. Nếu dữ liệu không đủ hoặc gặp cấu hình không hợp lệ, không trả một snapshot rỗng rồi làm như không có xung đột.
+`resolveForSubject()` must expand all relevant sources, not just the proposed role. If data is incomplete or configuration is invalid, never return an empty snapshot and pretend there is no conflict.
 
-Ví dụ chỉ lưu idempotency cho thay đổi thành công đã commit. Hợp đồng API cần nêu rõ xử lý các lần thử thất bại; không được trả receipt thành công cho một grant đã rollback.
+The example stores idempotency only for committed successful changes. The API contract must specify how failed attempts are handled; never return a success receipt for a rolled-back grant.
 
-### 11.3. Vì sao cần khóa hoặc cơ chế tương đương?
+### 11.3. Why is a lock or equivalent mechanism needed?
 
-Không có bảo vệ concurrency, có thể xảy ra:
+Without concurrency protection, this can occur:
 
 ```text
-Ban đầu người U chưa có maker hoặc checker.
-T1 đọc quyền U, thấy cấp maker không xung đột.
-T2 đọc quyền U, thấy cấp checker không xung đột.
-T1 và T2 cùng commit.
-U có cả hai năng lực bị cấm.
+Initially person U has neither maker nor checker.
+T1 reads U's permissions, sees granting maker does not conflict.
+T2 reads U's permissions, sees granting checker does not conflict.
+T1 and T2 both commit.
+U holds both forbidden capabilities.
 ```
 
-Khóa trạng thái quyền chung trong ví dụ buộc transaction đi sau đánh giá trên trạng thái sau commit của transaction đi trước. Ràng buộc duy nhất trên từng assignment không ngăn được tổ hợp hai assignment khác nhau.
+Locking the shared authorization state in the example forces the trailing transaction to evaluate against the post-commit state of the leading transaction. Unique constraints per assignment do not prevent two different assignments from forming a forbidden combination.
 
-Nếu thay khóa chung bằng khóa theo chủ thể hoặc cơ chế khác, phải bảo vệ cả thay đổi nhóm và role nền có thể tác động đến nhiều chủ thể. Không chỉ khóa người nhận trong API gán role rồi cho đường sửa hierarchy chạy ngoài giao thức.
+If replacing the shared lock with a per-subject lock or another mechanism, group changes and base-role edits affecting multiple subjects must also be protected. Never lock only the recipient in the role-assignment API while letting hierarchy-edit paths run outside the protocol.
 
-## 12. Guard động trên hồ sơ vẫn phải tồn tại
+## 12. Dynamic guards on records must still exist
 
-Ví dụ kiểm tra trước khi duyệt payment:
+Example check before approving a payment:
 
 ```java
-// Minh họa bên trong transaction của action phê duyệt.
+// Illustrative check inside the approval action transaction.
 Payment payment = payments.lockForUpdate(tenantId, paymentId)
     .orElseThrow(PaymentNotFoundException::new);
 
@@ -492,17 +492,17 @@ payment.requirePendingApproval(expectedVersion, approvalRound);
 approvals.recordDecisionForCanonicalSubject(actor, payment);
 ```
 
-Các helper và repository ở đây chỉ minh họa hợp đồng. Toàn bộ đọc lịch sử liên quan, kiểm tra và ghi quyết định phải tuân theo giao thức transaction của hệ thống.
+Helpers and repositories here illustrate only the contract. Reading relevant history, verifying, and recording the decision must all obey the system's transaction protocol.
 
-`accountableMakersFor()` phải áp dụng chính sách rõ ràng: có tính người khởi tạo gốc, người sửa nội dung đang được duyệt hoặc các chủ thể khác hay không. Không xóa lịch sử hoặc thay người tạo bằng worker để vượt guard.
+`accountableMakersFor()` must apply an explicit policy: whether to include the original initiator, editors of the content under review, or other subjects. Never delete history or swap creator to a worker to bypass the guard.
 
-Khi gửi lại vòng duyệt, cần giữ đúng trách nhiệm gắn với nội dung và lịch sử theo chính sách. Không đặt lại `createdBy` thành một tài khoản hệ thống rồi cho maker cũ tự duyệt.
+When resubmitting an approval round, preserve responsibility bound to content and history per policy. Do not reset `createdBy` to a system account and let the previous maker self-approve.
 
-Quyết định phê duyệt cũng cần chống trùng theo chủ thể chuẩn hóa trong cùng vòng, không chỉ theo account ID. Đổi tài khoản không được tạo thêm một phiếu độc lập.
+Approval decisions must also be deduplicated per canonical subject within the same round, not merely by account ID. Switching accounts must not create an extra independent vote.
 
-## 13. Báo cáo xung đột phải có bằng chứng và giới hạn
+## 13. Conflict reports must carry evidence and access limits
 
-Một báo cáo hữu ích có thể chứa:
+A useful report might contain:
 
 ```text
 ConflictFinding = {
@@ -518,181 +518,181 @@ ConflictFinding = {
 }
 ```
 
-Ví dụ giải thích:
+Explanation example:
 
 ```text
-Rule SOD-PAYMENT-01 bị vi phạm.
-Chủ thể U nhận maker qua nhóm G và checker từ assignment đề xuất.
-Phần giao phạm vi: đơn vị A1, nằm trong đơn vị A.
-Phần giao thời gian: từ 09:00 ngày D đến trước 18:00 ngày D.
-Trạng thái quyền dùng để đánh giá: revision 73.
+Rule SOD-PAYMENT-01 violated.
+Subject U receives maker via group G and checker from proposed assignment.
+Scope intersection: unit A1, contained in unit A.
+Time intersection: from 09:00 on day D until before 18:00 on day D.
+Authorization state used for evaluation: revision 73.
 ```
 
-Báo cáo giúp người quản trị sửa đúng nguồn thay vì thử gỡ một role bất kỳ. Nó cũng cần phân quyền đọc vì có thể tiết lộ membership, quyền nhạy cảm hoặc thông tin tổ chức.
+Reports help administrators fix the exact source rather than guessing and removing an arbitrary role. They also require read authorization because they can expose memberships, sensitive permissions, or organizational structure.
 
-Không trả toàn bộ đồ thị quyền cho một người chỉ có quyền quản lý một phần nhỏ. API có thể trả mã lý do an toàn, còn chi tiết đầy đủ dành cho người được phép điều tra.
+Do not return the entire permission graph to someone authorized to manage only a small slice. The API can return safe reason codes while reserving full details for authorized investigators.
 
-### 13.1. Không nhầm kết quả dự thảo với kết quả được thực thi
+### 13.1. Do not confuse preview results with enforced results
 
-Chức năng xem trước có thể cho biết thay đổi hiện tại không xung đột. Đến lúc commit, dữ liệu có thể đã thay đổi.
+A preview feature may show that a proposed change currently has no conflict. By commit time, underlying data may have changed.
 
-Receipt hoặc quyết định phê duyệt thay đổi phải gắn với revision và nội dung được đánh giá. Nếu revision không còn phù hợp, phải kiểm tra lại; một ảnh chụp màn hình báo “không xung đột” không phải giấy phép vượt kiểm tra lúc ghi.
+Change receipts or approvals must bind to the evaluated revision and content. If the revision is no longer valid, re-check; a screenshot saying “no conflict” is not a permit to skip write-time checks.
 
-## 14. Khắc phục và ngoại lệ có kiểm soát
+## 14. Remediation and controlled exceptions
 
-Các cách khắc phục thường gồm:
+Common remediations include:
 
-- Gỡ đúng nguồn tạo năng lực xung đột, đồng thời kiểm tra các đường thay thế.
-- Thu hẹp scope để không còn phần giao bị cấm.
-- Điều chỉnh khoảng hiệu lực nếu chính sách cho phép và không còn vi phạm lịch sử.
-- Phân công bước nhạy cảm cho một chủ thể độc lập thực sự.
-- Tách một role tổng hợp thành những trách nhiệm dễ quản trị hơn.
-- Sửa rule nếu rule không phản ánh đúng nghiệp vụ, qua quy trình quản trị chính sách.
+- Remove the exact source creating the conflicting capability while checking alternative paths.
+- Narrow scope so no forbidden intersection remains.
+- Adjust validity windows if policy allows and no historical violation remains.
+- Assign sensitive steps to a genuinely independent subject.
+- Split a composite role into more manageable responsibilities.
+- Revise the rule through policy governance if it does not reflect real business operations.
 
-Không giải quyết bằng cách đổi tên role, tạo tài khoản thứ hai hoặc xóa lịch sử tham gia.
+Never resolve conflicts by renaming roles, creating a second account, or erasing participation history.
 
-### 14.1. Ngoại lệ không phải cờ bỏ qua toàn bộ kiểm tra
+### 14.1. Exceptions are not a flag to bypass all checks
 
-Nếu tổ chức cho ngoại lệ, nó cần giới hạn cụ thể: rule nào, chủ thể nào, scope nào, thời gian nào, ai phê duyệt và kiểm soát bổ sung gì được yêu cầu.
+If the organization grants an exception, it must be narrowly bounded: which rule, which subject, which scope, what time window, who approved, and what compensating controls are required.
 
-Người xin hoặc tạo ngoại lệ không nên tự đáp ứng một yêu cầu phê duyệt độc lập bằng chính mình. Quyền tạo ngoại lệ cũng là một năng lực cần được kiểm tra xung đột.
+The person requesting or creating an exception should not satisfy an independent approval requirement themselves. Permission to grant exceptions is itself a capability requiring conflict checks.
 
-Ngoại lệ cho một rule phân tách không tự bỏ qua quyền theo tenant, trạng thái hồ sơ, hạn mức tài chính hoặc idempotency. Các bất biến đó vẫn phải được bảo vệ.
+An exception for a separation rule does not bypass tenant boundaries, record state, financial limits, or idempotency. Those invariants must still be protected.
 
-### 14.2. Cẩn thận khi thu hồi để khắc phục
+### 14.2. Be careful when revoking to remediate
 
-Gỡ một role có thể làm gián đoạn công việc, nhưng không nên tự hủy hoặc thực hiện lại các command đang chưa rõ kết quả. Phân biệt thu hồi quyền cho request mới với quy trình xử lý công việc đã được nhận.
+Removing a role can disrupt work, yet it should not automatically cancel or re-execute commands with ambiguous outcomes. Distinguish revoking permissions for new requests from workflows handling already-accepted work.
 
-Nếu thu hồi một đường nhưng còn quyền qua nhóm khác, phải báo rõ xung đột vẫn tồn tại. Không đánh dấu đã xử lý chỉ vì một bản ghi assignment đã bị xóa.
+If one path is revoked while permissions remain via another group, clearly report that the conflict still exists. Never mark it resolved merely because one assignment row was deleted.
 
-## 15. Hiệu năng, cache và độ đầy đủ
+## 15. Performance, caching, and completeness
 
-### 15.1. Giảm phạm vi phân tích theo phụ thuộc
+### 15.1. Narrowing analysis scope by dependencies
 
-Một thay đổi assignment có thể chỉ tác động một chủ thể. Thay role nền hoặc nhóm lớn có thể tác động nhiều người. Theo dõi quan hệ phụ thuộc giúp xác định tập cần đánh giá lại mà không quét toàn bộ hệ thống mỗi lần.
+An assignment change may impact only one subject. Editing a base role or large group can impact many people. Tracking dependency relationships helps identify the set needing re-evaluation without scanning the entire system every time.
 
-Tuy nhiên, tối ưu không được bỏ sót đường quyền gián tiếp. Nếu không chứng minh được tập ảnh hưởng đầy đủ, cần mở rộng phân tích hoặc trả kết quả chưa xác định theo chính sách.
+However, optimizations must never miss indirect permission paths. If the full impacted set cannot be proven, broaden the analysis or return an indeterminate outcome per policy.
 
-### 15.2. Cache cần revision và thời hạn
+### 15.2. Caches need revisions and deadlines
 
-Cache quyền hiệu lực hoặc báo cáo xung đột có thể cũ khi:
+Caches of effective permissions or conflict reports can become stale when:
 
-- Assignment, hierarchy, membership hoặc ủy nhiệm thay đổi.
-- Rule xung đột đổi revision.
-- Một khoảng quyền tương lai bắt đầu hoặc một nguồn hết hạn.
-- Scope thay đổi do cấu trúc tổ chức hoặc quan hệ tài nguyên.
-- Danh tính được hợp nhất hoặc liên kết lại.
+- Assignments, hierarchy, memberships, or delegations change.
+- Conflict rules change revision.
+- A future permission window starts or a source expires.
+- Scope changes due to organizational structure or resource relationships.
+- Identities are merged or re-linked.
 
-Một TTL đơn giản không bảo đảm kết quả còn đúng. Đường commit thay đổi quyền cần kiểm tra revision và các phụ thuộc theo hợp đồng nhất quán của hệ thống.
+A simple TTL does not guarantee results remain accurate. Permission-change commit paths must verify revisions and dependencies per the system's consistency contract.
 
-### 15.3. Phân tích thời gian không chỉ là đặt một timer
+### 15.3. Time analysis is more than setting a timer
 
-Nếu đã có hai assignment tương lai chồng lấn bị cấm, bộ phát hiện tĩnh nên tìm thấy ngay khi đề xuất. Không đợi timer đến ngày hiệu lực rồi mới phát hiện rằng quyền đã được cấp theo cấu hình từ trước.
+If two overlapping forbidden future assignments already exist, static detection should catch them right at proposal time. Do not wait for a timer on the effective date to discover permissions were granted by an earlier configuration.
 
-Timer hoặc quét định kỳ vẫn hữu ích để cập nhật trạng thái, phát cảnh báo và kiểm tra nguồn ngoài. Chúng không thay thế việc đánh giá khoảng thời gian khi cấp quyền.
+Timers or periodic scans remain useful for updating states, raising alerts, and checking external sources. They do not replace evaluating time intervals at grant time.
 
-## 16. Kiểm thử tình huống tấn công và lỗi phát hiện
+## 16. Testing attack scenarios and detection failures
 
-### 16.1. Kiểm thử nguồn quyền và danh tính
+### 16.1. Permission-source and identity tests
 
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Hai role trực tiếp bị cấm trong cùng scope | Phát hiện đúng rule và nguồn |
-| Một role tổng hợp chứa cả hai nhiệm vụ | Không bỏ sót vì chỉ có một assignment |
-| Một quyền trực tiếp, một quyền qua nhóm nhiều tầng | Phát hiện tổ hợp gián tiếp |
-| Cùng nhiệm vụ đến từ nhiều đường | Không đếm thành nhiều nhiệm vụ độc lập |
-| Hai account cùng canonical subject | Không được coi là hai người độc lập |
-| Worker làm thay người tạo | Lịch sử vẫn quy trách nhiệm đúng theo chính sách |
-| Đổi tên role hoặc dùng prefix vô hại | Không làm thay đổi đánh giá năng lực thực |
-| Nguồn membership hoặc graph không đầy đủ | `INDETERMINATE`, không mặc định không xung đột |
+| Scenario | Outcome to prove |
+|---|---|
+| Two direct roles forbidden in same scope | Detects exact rule and source |
+| Single composite role containing both duties | Not missed due to having only one assignment |
+| One direct permission, one via multi-level group | Detects indirect combination |
+| Same duty arriving via multiple paths | Not counted as multiple independent duties |
+| Two accounts sharing canonical subject | Not treated as two independent people |
+| Worker acts on behalf of creator | History still attributes accountability per policy |
+| Renaming role or using harmless prefix | Does not change evaluation of real capabilities |
+| Incomplete membership or graph source | `INDETERMINATE`, never defaults to no conflict |
 
-### 16.2. Kiểm thử scope và thời gian
+### 16.2. Scope and time tests
 
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Maker A, checker B, scope thực sự tách biệt | Không báo xung đột nếu rule cho phép |
-| Maker A, checker A1 nằm trong A | Có phần giao được phát hiện |
-| Role khác loại tài nguyên nhưng liên hệ nghiệp vụ bị cấm | Rule hoặc guard liên quan không bị bỏ qua |
-| Hai quyền có thời gian chồng lấn trong tương lai | Phát hiện trước khi đến ngày hiệu lực |
-| Một khoảng kết thúc đúng lúc khoảng kia bắt đầu | Không coi là đồng thời với quy ước nửa mở |
-| Các khoảng không đồng thời nhưng cùng người tạo rồi duyệt | Guard lịch sử vẫn chặn nếu chính sách yêu cầu |
-| Scope giao từng cặp nhưng giao chung của ba scope rỗng | Không báo sai rule cấm ba nhiệm vụ trên cùng tài nguyên |
-| Scope không phân giải được | Không biến thành tập rỗng để cấp quyền |
+| Scenario | Outcome to prove |
+|---|---|
+| Maker A, checker B, truly disjoint scopes | Reports no conflict if rule permits |
+| Maker A, checker A1 inside A | Intersection detected |
+| Roles on different resource types with forbidden business link | Related rule or guard is not skipped |
+| Two permissions with future overlapping windows | Detected before effective date arrives |
+| One window ends right when the other starts | Not treated as concurrent under half-open convention |
+| Non-concurrent windows where same person creates then approves | Historical guard still blocks if policy requires |
+| Scopes intersect pairwise while three-way intersection is empty | Does not falsely trigger three-duty same-resource rule |
+| Unresolvable scope | Not treated as empty set to allow grant |
 
-Với thời gian, dùng clock hoặc abstraction điều khiển được cho logic thuần. Trong test tích hợp, dùng độ chính xác thực tế của kiểu dữ liệu và driver, không giả rằng mọi mốc nano giây đều được lưu nguyên vẹn.
+For time, use a controllable clock or abstraction for pure logic. In integration tests, match the actual precision of storage types and drivers rather than assuming every nanosecond timestamp survives intact.
 
-### 16.3. Kiểm thử rule nhiều nhiệm vụ và quorum
+### 16.3. Multi-duty and quorum rule tests
 
-1. Mọi cặp trong tập ba nhiệm vụ đều được phép nhưng đủ ba bị cấm.
-2. Nhận cùng một nhiệm vụ hai lần không vượt sai giới hạn số nhiệm vụ phân biệt.
-3. Một người có hai role không đáp ứng yêu cầu hai chủ thể phê duyệt.
-4. Có nhiều cách phân người vào các vị trí duyệt thì chọn được một cách hợp lệ, không phụ thuộc thứ tự ngẫu nhiên.
-5. Người đã tạo hồ sơ không được trở thành người duyệt độc lập nhờ bỏ role maker trước lúc duyệt.
-6. Ngoại lệ chỉ áp dụng đúng rule, chủ thể, scope và thời hạn được phê duyệt.
+1. Every pair in a three-duty set is permitted, yet all three are forbidden.
+2. Receiving the same duty twice does not falsely trip the distinct-duty cap.
+3. One person holding two roles does not satisfy a two-approver requirement.
+4. When multiple ways exist to assign people to approval slots, a valid assignment is found regardless of arbitrary ordering.
+5. A record creator cannot become an independent approver by dropping the maker role before approval.
+6. Exceptions apply strictly to the approved rule, subject, scope, and duration.
 
-### 16.4. Kiểm thử concurrency
+### 16.4. Concurrency tests
 
-Dùng transaction độc lập với barrier hoặc latch để điều khiển điểm đọc, chờ và commit. Không dùng `sleep` làm bằng chứng rằng cuộc đua đã được kiểm tra.
+Use independent transactions with barriers or latches to control read, wait, and commit points. Never use `sleep` as proof that a race was tested.
 
 ```text
-A. Hai request đồng thời cấp maker và checker cho cùng chủ thể.
-   Kết quả: không thể commit tổ hợp bị cấm theo policy tĩnh.
+A. Two concurrent requests grant maker and checker to the same subject.
+   Outcome: cannot commit a combination forbidden under static policy.
 
-B. Một request gán role X, một request sửa hierarchy để X nhận checker.
-   Kết quả: cả hai đường tuân thủ giao thức đồng bộ và đánh giá
-   trên trạng thái đủ mới để không bỏ sót tổ hợp bị cấm.
+B. One request assigns role X, another edits hierarchy so X inherits checker.
+   Outcome: both paths follow synchronization protocol and evaluate
+   on sufficiently fresh state so no forbidden combination is missed.
 
-C. Membership thay đổi trong lúc bản xem trước grant còn mở.
-   Kết quả: commit kiểm tra lại hoặc từ chối do revision cũ.
+C. Membership changes while a grant preview remains open.
+   Outcome: commit re-checks or rejects due to stale revision.
 
-D. Một transaction thay scope tổ chức khiến hai assignment giao nhau.
-   Kết quả: thay đổi scope cũng được kiểm tra theo bất biến liên quan.
+D. A transaction changes organizational scope causing two assignments to overlap.
+   Outcome: scope change is also checked against relevant invariants.
 ```
 
-Nếu hệ thống chỉ phát hiện một loại thay đổi sau đồng bộ định kỳ, test phải phản ánh đúng giới hạn đó. Không mô tả một cảnh báo sau sự kiện như bảo đảm phòng ngừa trước commit.
+If the system detects one class of changes only after periodic sync, tests must reflect that exact limit. Never describe a post-hoc alert as a pre-commit preventive guarantee.
 
-### 16.5. Kiểm thử lỗi và retry
+### 16.5. Failure and retry tests
 
-- Audit hoặc outbox bắt buộc lỗi: assignment và revision không commit riêng lẻ.
-- Mất response sau commit: retry cùng key trả receipt cũ, không tạo grant mới.
-- Cùng key nhưng thay role, scope hoặc thời hạn: xung đột theo hợp đồng idempotency.
-- Bản quét bị dừng giữa chừng: không công bố toàn tenant đã không còn xung đột.
-- Gỡ một nguồn nhưng còn nguồn khác: báo cáo vẫn phản ánh năng lực hiệu lực.
-- Policy đổi revision trong khi phân tích dự thảo: kết quả cũ không tự được dùng cho commit mới.
-- Thu hồi role sau một lần thao tác: guard động vẫn đọc lịch sử chủ thể đúng.
+- Mandatory audit or outbox fails: assignment and revision do not commit alone.
+- Response lost after commit: retry with same key returns old receipt without creating a new grant.
+- Same key with changed role, scope, or duration: conflict per idempotency contract.
+- Scan aborted midway: does not report the entire tenant conflict-free.
+- Removing one source while another remains: report still reflects effective capability.
+- Policy changes revision during draft analysis: stale result cannot authorize new commit.
+- Role revoked after an operation: dynamic guard still reads subject history accurately.
 
-Kiểm tra dữ liệu assignment, quyền hiệu lực, revision, audit và hiệu ứng nghiệp vụ, không chỉ mã HTTP. Mock repository không chứng minh được khóa và ranh giới commit của cơ sở dữ liệu thực.
+Verify assignment data, effective permissions, revisions, audit logs, and business effects—not just HTTP status codes. Mocking repositories does not prove real database locks and commit boundaries.
 
-## 17. Những lỗi thiết kế cần tránh
+## 17. Design mistakes to avoid
 
-| Cách làm | Vì sao sai | Hướng thay thế |
-| --- | --- | --- |
-| Chỉ so sánh tên role trực tiếp | Bỏ sót hierarchy, nhóm và role tổng hợp | Đánh giá năng lực hiệu lực có truy nguyên |
-| Cấm mọi người có nhiều role | Tạo nhiều cảnh báo sai và cản phân công hợp lệ | Rule theo trách nhiệm, scope và thời gian |
-| Scope khác ID là coi không giao nhau | Bỏ sót quan hệ cha con hoặc wildcard | Mô hình giao scope có ngữ nghĩa |
-| Chỉ xét quyền tại thời điểm hiện tại | Bỏ sót xung đột đã được lên lịch | Đánh giá các khoảng hiệu lực cần thiết |
-| Mọi rule đều mô hình bằng cặp | Không diễn đạt được giới hạn nhiều nhiệm vụ | Rule theo tập với ngưỡng và miền chung |
-| Cùng người đổi account là đủ độc lập | Có thể tự tạo rồi tự duyệt | Chủ thể chuẩn hóa và lịch sử trách nhiệm |
-| Xóa role là xóa xung đột quá khứ | Mất điều kiện không tự kiểm tra công việc đã làm | Guard động dựa trên lịch sử |
-| Thiếu dữ liệu thì coi không có role | Lỗi nguồn biến thành quyền được cấp | Kết quả chưa xác định không cho commit trái điều kiện |
-| Xem trước không xung đột rồi ghi không kiểm tra lại | Quyền có thể đổi giữa hai bước | Revision và giao thức concurrency phù hợp |
-| Unique từng assignment là đủ | Hai grant khác nhau vẫn tạo tổ hợp bị cấm | Bảo vệ bất biến tổ hợp trong transaction |
-| Ngoại lệ là `skipAllChecks` | Vượt cả điều kiện không thuộc ngoại lệ | Ngoại lệ có phạm vi và kiểm soát riêng |
-| Chỉ quét định kỳ nhưng hứa không thể cấp xung đột | Khoảng giữa hai lần quét vẫn tồn tại vi phạm | Phân biệt phòng ngừa, phát hiện và thời gian thu hồi |
+| Practice | Why it is wrong | Alternative |
+|---|---|---|
+| Comparing only direct role names | Misses hierarchy, groups, and composite roles | Traceable effective-capability evaluation |
+| Banning everyone from holding multiple roles | Produces false positives and blocks valid assignments | Rules by duty, scope, and time |
+| Assuming different scope IDs are disjoint | Misses parent–child or wildcard relations | Semantic scope-intersection model |
+| Checking permissions only at current time | Misses scheduled future conflicts | Evaluate relevant validity windows |
+| Modeling every rule as pairs | Cannot express multi-duty caps | Set-based rules with thresholds and common domain |
+| Same person switching accounts suffices for independence | Can self-create and self-approve | Canonical subjects and accountability history |
+| Deleting role erases past conflict | Loses constraint against self-reviewing prior work | History-based dynamic guards |
+| Treating missing data as no role | Source errors turn into granted permissions | Indeterminate outcome blocks unauthorized commits |
+| Preview showed no conflict so write skips re-check | Permissions may change between steps | Revisions and appropriate concurrency protocol |
+| Unique per assignment suffices | Two different grants still form forbidden combinations | Protect combination invariant inside transaction |
+| Exception as `skipAllChecks` | Bypasses unrelated conditions outside exception | Scoped and controlled exceptions |
+| Periodic scans only while promising no conflicts can be granted | Violations exist between scan runs | Distinguish prevention, detection, and revocation lag |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế bộ phát hiện xung đột cho hệ thống lệnh chi có maker, checker, releaser và auditor. Quyền có thể đến từ assignment trực tiếp hoặc nhóm lồng nhau; role có hierarchy; một số assignment chỉ có hiệu lực trong tương lai.
+Design a conflict detector for a payment-order system with maker, checker, releaser, and auditor. Permissions may come from direct assignments or nested groups; roles have a hierarchy; some assignments take effect only in the future.
 
-Hãy mô tả:
+Describe:
 
-1. Những tổ hợp nào bị cấm tĩnh, tổ hợp nào chỉ bị cấm khi thao tác trên cùng hồ sơ?
-2. Phạm vi của rule là tenant, đơn vị, payment hay một miền quan hệ nghiệp vụ khác?
-3. Các nguồn quyền được mở rộng và chuẩn hóa danh tính như thế nào?
-4. Một rule cho phép tối đa hai trong ba nhiệm vụ được kiểm tra ra sao mà không chỉ dựa vào cặp?
-5. Khi gán role hoặc sửa hierarchy đồng thời, điều gì ngăn cả hai thay đổi cùng tạo tổ hợp bị cấm?
-6. Bản xem trước và phê duyệt thay đổi gắn với revision nào, và khi dữ liệu đổi thì xử lý ra sao?
-7. Sau khi gỡ role maker, điều gì vẫn ngăn người đó tự duyệt hồ sơ đã tạo?
-8. Báo cáo cần giữ bằng chứng nào để người quản trị khắc phục đúng nguồn mà không làm lộ toàn bộ đồ thị quyền?
+1. Which combinations are statically forbidden, and which are forbidden only when acting on the same record?
+2. Is the rule scope tenant, unit, payment, or another business-relationship domain?
+3. How are permission sources expanded and identities normalized?
+4. How is a rule allowing at most two of three duties checked without relying solely on pairs?
+5. When assigning roles or editing hierarchy concurrently, what prevents both changes together from creating a forbidden combination?
+6. Which revision do previews and change approvals bind to, and what happens when underlying data changes?
+7. After removing the maker role, what still prevents that person from self-approving a record they created?
+8. What evidence must reports preserve so administrators fix the exact source without exposing the entire permission graph?
 
-Một thiết kế đạt yêu cầu cần chỉ ra được chủ thể, năng lực, nguồn quyền, phần giao phạm vi và thời gian tạo vi phạm, đồng thời bảo đảm quyết định chặn hoặc cho phép được áp dụng trên trạng thái có thẩm quyền tại điểm thay đổi quyền hoặc thực hiện nghiệp vụ.
+A satisfactory design must identify the subject, capability, permission source, intersecting scope, and overlapping time causing a violation, while ensuring block or allow decisions evaluate against authoritative state at the point of permission change or business execution.

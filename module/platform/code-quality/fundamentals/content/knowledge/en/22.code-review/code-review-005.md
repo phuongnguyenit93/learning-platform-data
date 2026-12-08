@@ -1,77 +1,77 @@
-# Xem xét dữ liệu, trạng thái, đồng thời và tài nguyên khi có liên quan
+# Reviewing Data, State, Concurrency, and Resources When Relevant
 
-Một pull request bổ sung nút “Đăng ký” cho lớp học. Ở đường sử dụng bình thường, mã chạy đúng: học viên nhấn nút, số chỗ còn lại giảm và một thông báo được gửi. Người review thấy tên phương thức rõ, định dạng đẹp và unit test xanh nên chấp thuận. Nhưng sau khi triển khai, hai học viên cùng giữ được chỗ cuối, một yêu cầu lỗi vẫn phát thông báo thành công và kết nối cơ sở dữ liệu không được trả về pool khi một thao tác ném ngoại lệ.
+A pull request adds a “Register” button for a class. On the normal path, the code works: a student clicks the button, the remaining seat count decreases, and a notification is sent. Seeing clear method names, neat formatting, and green unit tests, the reviewer approves. Yet after deployment, two students book the last seat simultaneously, a failing request still sends a success notification, and database connections are not returned to the pool when an operation throws an exception.
 
-Các vấn đề này khó phát hiện nếu chỉ đọc mã theo từng dòng hoặc chỉ kiểm tra **đầu ra của trường hợp thành công**. Trong chương **Rà soát mã** thuộc module **CODE_QUALITY_FUNDAMENTALS**, bài học này hướng dẫn cách đặt câu hỏi có chủ đích về **dữ liệu, trạng thái, đồng thời và vòng đời tài nguyên**, để mã nguồn ngày càng **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+Such issues are hard to spot if you only read code line by line or inspect **the output of the success case**. In the **Code Review** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson teaches how to ask deliberate questions about **data, state, concurrency, and resource lifecycles**, so source code becomes increasingly **reliable, understandable, and easy to change**.
 
-Điểm quan trọng nằm ở cụm **“khi có liên quan”**. Không phải một hàm thuần tính tổng hai số cần review kết nối DB, luồng và transaction. Ngược lại, một thay đổi nhỏ trong xử lý thanh toán hoặc giữ chỗ có thể cần xem đủ những ranh giới đó, dù diff chỉ vài dòng.
+The key lies in **“when relevant.”** A pure function summing two numbers does not need reviews of DB connections, threads, and transactions. Conversely, a small change in payment processing or seat booking may require examining all of those boundaries, even if the diff is only a few lines.
 
-## 1. Rà soát mã là kiểm tra hợp đồng và rủi ro, không chỉ kiểm tra phong cách
+## 1. Code Review Checks Contracts and Risks, Not Just Style
 
-Code review giúp trả lời câu hỏi: **thay đổi này có làm đúng điều đã hứa và có bảo toàn những thuộc tính quan trọng khi hoạt động trong hệ thống thật không?**
+Code review answers the question: **does this change deliver what it promised and preserve critical properties when operating in a real system?**
 
-Formatter, linter, compiler và unit test là bằng chứng hữu ích, nhưng chưa thay được việc đọc và đánh giá một thay đổi theo ngữ cảnh.
+Formatters, linters, compilers, and unit tests are helpful evidence, but they cannot replace reading and evaluating a change in context.
 
-| Góc nhìn review | Câu hỏi trọng tâm | Khi nào đặc biệt quan trọng? |
+| Review Perspective | Core Question | When Is It Especially Important? |
 | --- | --- | --- |
-| **Dữ liệu** | Giá trị đến từ đâu, hợp lệ khi nào, được biểu diễn và chuyển đổi thế nào? | API, nhập liệu, tiền, thời gian, ánh xạ DB, dữ liệu từ bên ngoài |
-| **Trạng thái** | Sau thành công, thất bại và retry, trạng thái nào phải đúng? | Thao tác ghi, workflow, transaction, cache, hàng đợi |
-| **Đồng thời** | Hai tác nhân có thể cùng thấy, cùng sửa hoặc tranh tài nguyên nào? | Tồn kho, đặt chỗ, thanh toán, counter, xử lý message |
-| **Tài nguyên** | Ai mở, ai sở hữu, ai đóng hoặc giải phóng khi lỗi? | File/stream, connection, socket, thread, lock, transaction |
-| **Tác dụng phụ** | Có ghi dữ liệu, gọi API ngoài, phát sự kiện hoặc gửi thông báo sai thời điểm không? | Mọi tác vụ có I/O hoặc thay đổi hệ thống khác |
-| **Bằng chứng** | Kiểm thử và quan sát nào chứng minh các hợp đồng quan trọng? | PR thay đổi quy tắc, dữ liệu, hạ tầng hoặc đường lỗi |
+| **Data** | Where do values come from, when are they valid, and how are they represented and converted? | APIs, user input, money, time, DB mapping, external data |
+| **State** | After success, failure, and retries, what state must be true? | Write operations, workflows, transactions, caches, queues |
+| **Concurrency** | Which state or resources can two actors observe, edit, or contend over simultaneously? | Inventory, bookings, payments, counters, message handling |
+| **Resources** | Who opens, who owns, and who closes or releases on error? | Files/streams, connections, sockets, threads, locks, transactions |
+| **Side effects** | Are data written, external APIs called, events emitted, or notifications sent at the wrong time? | Any operation with I/O or effects on other systems |
+| **Evidence** | Which tests and observations prove the critical contracts? | PRs changing rules, data, infrastructure, or error paths |
 
-Một review tốt không cần bình luận về mọi dấu ngoặc hoặc tất cả các ô trong bảng. Nó cần **ưu tiên những trường hợp có hậu quả cao** và làm rõ khi nào bằng chứng hiện có chưa đủ.
+A good review does not need to comment on every brace or every cell in the table. It must **prioritize high-consequence scenarios** and clarify when existing evidence is insufficient.
 
-### 1.1. Bắt đầu từ thay đổi và ranh giới chịu ảnh hưởng
+### 1.1. Start from the Change and Affected Boundaries
 
-Trước khi đi vào chi tiết, người review nên biết:
+Before diving into details, the reviewer should know:
 
-1. Thay đổi giải quyết vấn đề hoặc yêu cầu nào?
-2. Hành vi cũ và mới khác nhau ở đâu?
-3. Những điểm nào nhận dữ liệu không tin cậy hoặc đổi cách hiểu dữ liệu?
-4. Những thành phần nào có thể thay đổi trạng thái?
-5. Có nhiều request, thread, tiến trình hoặc worker cùng tác động dữ liệu đó không?
-6. Có mở tài nguyên hoặc phát sinh tác dụng phụ ra ngoài không?
-7. Điều gì cần được bảo vệ bằng test, contract hoặc bằng chứng vận hành?
+1. What problem or requirement does the change address?
+2. Where do old and new behaviors differ?
+3. Which points receive untrusted data or change how data is interpreted?
+4. Which components can mutate state?
+5. Can multiple requests, threads, processes, or workers touch that data concurrently?
+6. Are resources opened or external side effects triggered?
+7. What needs protection via tests, contracts, or operational evidence?
 
-Nếu PR chỉ đổi tên một biến private trong một phép tính thuần, một số câu hỏi có thể được trả lời “không áp dụng”. Nếu PR thêm endpoint đăng ký lớp, gần như toàn bộ các câu hỏi đều cần được cân nhắc.
+If a PR only renames a private variable inside a pure calculation, several questions can be answered “not applicable.” If a PR adds a class-registration endpoint, nearly every question needs consideration.
 
-## 2. Lập bản đồ dữ liệu trước khi đánh giá logic
+## 2. Map the Data Before Judging the Logic
 
-Nhiều bug không nằm trong câu lệnh `if` mà nằm ở **cách giá trị được hiểu**: số tiền trước giảm giá bị dùng như số tiền sau giảm, thời gian UTC bị diễn giải thành giờ địa phương, mã định danh của khách bị nhầm với mã đơn hoặc trường `null` mang hai ý nghĩa khác nhau.
+Many bugs live not in an `if` statement, but in **how values are interpreted**: a pre-discount amount used as a post-discount amount, UTC time interpreted as local time, a customer ID mistaken for an order ID, or a `null` field carrying two different meanings.
 
-### 2.1. Theo dấu dữ liệu từ nguồn đến nơi sử dụng
+### 2.1. Trace Data from Source to Destination
 
-Xét một yêu cầu đặt hàng:
+Consider an order request:
 
 ```text
-JSON từ client
-  → HTTP adapter: parse, xác thực dạng dữ liệu
-  → Application service: quyết định nghiệp vụ
-  → Domain policy: tính toán với giá trị có ngữ nghĩa
-  → Repository: lưu dữ liệu
-  → Event publisher: công bố kết quả
+JSON from client
+  → HTTP adapter: parse, validate data shape
+  → Application service: business orchestration
+  → Domain policy: compute with semantically typed values
+  → Repository: persist data
+  → Event publisher: announce outcome
 ```
 
-Review theo luồng này giúp tìm những lần đổi đơn vị, chuẩn hóa, mặc định và mất thông tin.
+Reviewing along this flow catches unit conversions, normalization, defaults, and lost information.
 
-| Điểm kiểm tra | Câu hỏi nên đặt | Ví dụ rủi ro |
+| Checkpoint | Question to Ask | Risk Example |
 | --- | --- | --- |
-| **Nguồn dữ liệu** | Client, DB, cache, message hay config? Có đáng tin không? | Tin giá sản phẩm do client gửi |
-| **Kiểu và miền** | Âm, bằng 0, cực lớn, `null`, chuỗi rỗng có hợp lệ không? | Voucher âm khiến tổng tiền tăng |
-| **Đơn vị** | VND, cent, giây, mili giây hay ngày? | Nhầm `timeoutSeconds` với `timeoutMillis` |
-| **Ý nghĩa** | Trước/sau chiết khấu, giá chốt hay giá tạm? | Xét miễn giao hàng trên tiền sai loại |
-| **Mã hóa/chuẩn hóa** | Chuỗi có dấu cách, Unicode, timezone, mã ngoài hệ thống? | Hai ID được coi giống nhau khi chưa có quy tắc |
-| **Giới hạn kích thước** | Payload, danh sách, batch, chuỗi có giới hạn? | Đọc tệp cực lớn vào RAM |
-| **Thời điểm** | Giá trị phản ánh snapshot nào? Có thay đổi giữa các bước không? | Báo giá theo voucher cũ, chốt đơn theo voucher mới |
-| **Sở hữu cập nhật** | Ai có quyền sửa giá trị này? | Hai service cùng cập nhật một số dư |
+| **Data source** | Client, DB, cache, message, or config? Is it trustworthy? | Trusting product prices sent by the client |
+| **Type and domain** | Are negative, zero, huge, `null`, or empty strings valid? | Negative voucher increasing the total |
+| **Units** | VND, cents, seconds, milliseconds, or days? | Confusing `timeoutSeconds` with `timeoutMillis` |
+| **Meaning** | Pre/post discount, finalized price or provisional quote? | Evaluating free shipping on the wrong monetary amount |
+| **Encoding/normalization** | Whitespace, Unicode, timezones, external codes? | Treating two IDs as identical without a rule |
+| **Size limits** | Are payloads, lists, batches, or strings bounded? | Reading a huge file entirely into RAM |
+| **Point in time** | Which snapshot does the value reflect? Can it change between steps? | Quoting with old voucher, finalizing with new voucher |
+| **Update ownership** | Who is authorized to modify this value? | Two services updating the same balance |
 
-**Câu hỏi review tốt:** “`amountVnd` ở đây là số tiền trước hay sau voucher? Hợp đồng miễn phí vận chuyển dùng giá trị nào, và unit test có ca đúng ngưỡng chưa?” Câu hỏi đó kiểm tra ý nghĩa, không chỉ yêu cầu đổi tên biến.
+**Good review question:** “Is `amountVnd` here pre-voucher or post-voucher? Which value does the free-shipping contract use, and do unit tests cover the exact threshold?” That checks semantics, not just variable renaming.
 
-### 2.2. Java: kiểm tra dữ liệu tại ranh giới, không phải chắp vá ở mọi nơi
+### 2.2. Java: Validate Data at Boundaries, Not Patching Everywhere
 
-Ví dụ chính sách minh họa nhận số tiền ở dạng số nguyên VND. Java 17 `record` có thể tập trung một số điều kiện hợp lệ:
+The illustrative policy takes amounts as whole VND integers. A Java 17 `record` can centralize validity conditions:
 
 ```java
 package com.example.review;
@@ -100,32 +100,32 @@ public record QuoteRequest(
 }
 ```
 
-Điều đáng review ở đây là **hợp đồng đầu vào**: voucher không âm, không vượt tiền hàng, loại giao được chỉ định. Sau khi một `QuoteRequest` hợp lệ được tạo, các thành phần sử dụng có thể dựa vào những bất biến đó thay vì sao chép cùng validation khắp nơi.
+What is worth reviewing here is the **input contract**: non-negative voucher, not exceeding merchandise subtotal, delivery speed specified. Once a valid `QuoteRequest` exists, consumers can rely on those invariants instead of duplicating the same validation everywhere.
 
-Nhưng không nên tự suy ra rằng đây là toàn bộ validation cần thiết. Trong hệ thống thật, **giá và ưu đãi có thể phải được xác nhận ở phía server**, không được tin hoàn toàn vào một trường tiền do client gửi. Giá trị âm và `null` chỉ là một phần của mô hình dữ liệu đáng tin cậy.
+However, do not infer that this is all the validation needed. In a real system, **prices and promotions may need server-side verification**, never trusting a money field submitted by the client. Negative values and `null` are only part of a trustworthy data model.
 
-### 2.3. Nhận diện các trường hợp biên có ý nghĩa
+### 2.3. Identify Meaningful Boundary Cases
 
-Với một ngưỡng nghiệp vụ `500_000` VND, review nên tìm ca **499.999 / 500.000 / 500.001**. Với một giới hạn chỗ `30`, hỏi trạng thái khi có **0, 29, 30, 31** đăng ký, nhưng phải hiểu giá trị đang xét là **trước** hay **sau** khi ghi.
+For a business threshold of `500_000` VND, review should look for **499,999 / 500,000 / 500,001**. For a seat limit of `30`, ask about state at **0, 29, 30, 31** registrations, while clarifying whether the value checked is **before** or **after** writing.
 
-Trường hợp biên khác cần chọn theo rủi ro:
+Other boundary cases to select by risk:
 
-- `null`, chuỗi trắng, mảng rỗng hoặc tập có phần tử trùng.
-- Số âm, số 0, giá trị rất lớn và tràn `int`/`long`.
-- Ngày đổi múi giờ, chuyển tháng/năm, thời điểm hết hạn.
-- Payload ở sát giới hạn bộ nhớ hoặc giới hạn API.
-- Dữ liệu cũ có schema khác phiên bản hiện tại.
-- Dữ liệu đến chậm, đến lặp hoặc không theo thứ tự.
+- `null`, blank strings, empty arrays, or sets with duplicate elements.
+- Negative numbers, zero, very large values, and `int`/`long` overflow.
+- Timezone changes, month/year rollovers, expiration instants.
+- Payloads near memory limits or API limits.
+- Legacy data with a schema differing from the current version.
+- Late-arriving, duplicate, or out-of-order data.
 
-Không viết một danh sách ca biên khổng lồ cho mọi PR; hãy chọn **các biên liên quan đến điều kiện vừa đổi**.
+Do not write a giant list of boundary cases for every PR; choose **boundaries related to the conditions just changed**.
 
-## 3. Review trạng thái: nhìn sau lời gọi, không chỉ nhìn giá trị trả về
+## 3. Reviewing State: Look After the Call, Not Just at the Return Value
 
-Một phương thức có thể trả `false` đúng như test mong đợi nhưng đã trừ tồn kho trước khi từ chối. Một API có thể báo timeout nhưng đã ghi thành công xuống DB. Do đó, khi có trạng thái mutable, review cần hỏi **bất biến, chuyển trạng thái và hậu điều kiện đường lỗi**.
+A method can return `false` as tests expect yet still have subtracted inventory before rejecting. An API can report a timeout yet still have written successfully to the DB. Therefore, when mutable state exists, review must ask about **invariants, state transitions, and error-path postconditions**.
 
-### 3.1. Ghi bất biến để có chuẩn nhận xét
+### 3.1. State Invariants as a Review Baseline
 
-Ví dụ một kho chỗ đơn giản có ba đại lượng:
+Suppose a simple seat pool has three quantities:
 
 ```text
 capacity >= 0
@@ -134,51 +134,51 @@ held >= 0
 available + held == capacity
 ```
 
-Nếu chỉ quan sát `reserveOne() == true`, người review chưa biết tổng số chỗ có được giữ đúng không. Một kiểm thử nên xem **số chỗ còn**, **số lời gọi thành công** và **bất biến tổng**.
+Observing only `reserveOne() == true` does not tell the reviewer whether the total seat count was preserved properly. Tests should examine **remaining seats**, **count of successful calls**, and **the sum invariant**.
 
-| Thao tác | Tiền điều kiện | Hậu điều kiện thành công | Khi bị từ chối |
+| Operation | Precondition | Success Postcondition | On Rejection |
 | --- | --- | --- | --- |
-| `hold(count)` | `count > 0` | `available -= count`; `held += count` | Thiếu chỗ: không đổi trạng thái |
-| `release(count)` | `count > 0` và có đủ chỗ đã giữ | `available += count`; `held -= count` | Không đủ chỗ đã giữ: không đổi |
-| `snapshot()` | Đối tượng tồn tại hợp lệ | Trả trạng thái nhất quán | Không làm thay đổi kho |
+| `hold(count)` | `count > 0` | `available -= count`; `held += count` | Insufficient seats: state unchanged |
+| `release(count)` | `count > 0` and enough held seats | `available += count`; `held -= count` | Insufficient held seats: unchanged |
+| `snapshot()` | Object exists validly | Returns consistent state | Does not mutate the pool |
 
-Bảng này là **một hợp đồng minh họa**. Khi review hệ thống thật, cần xác minh liệu thao tác có hỗ trợ thành công một phần, có lưu định danh chủ sở hữu, có timeout giữ chỗ, và bất biến có áp dụng trên một instance hay toàn hệ thống.
+This table is **an illustrative contract**. When reviewing a real system, verify whether operations support partial success, store owner IDs, enforce hold timeouts, and whether invariants hold within one instance or system-wide.
 
-### 3.2. Xem bảng chuyển trạng thái khi có workflow
+### 3.2. Inspect State Transition Tables in Workflows
 
-Ví dụ luồng đơn hàng:
+Example order flow:
 
-| Trạng thái hiện tại | Hành động | Trạng thái hợp lệ tiếp theo | Điều cần từ chối hoặc làm rõ |
+| Current State | Action | Next Valid State | What to Reject or Clarify |
 | --- | --- | --- | --- |
-| `DRAFT` | Xác nhận | `CONFIRMED` | Không xác nhận khi thiếu dữ liệu bắt buộc |
-| `CONFIRMED` | Bắt đầu thanh toán | `PAYMENT_PENDING` | Không bắt đầu hai lần khi cùng request ID |
-| `PAYMENT_PENDING` | Thanh toán thành công đã xác nhận | `PAID` | Không chuyển vì timeout đơn thuần |
-| `PAYMENT_PENDING` | Thanh toán bị từ chối đã xác nhận | `PAYMENT_FAILED` | Phân biệt bị từ chối và chưa có kết quả |
-| `PAID` | Hoàn tiền theo chính sách | `REFUND_PENDING` hoặc trạng thái được quy định | Không hoàn vượt số tiền còn được hoàn |
-| `CANCELLED` | Yêu cầu thanh toán mới | Từ chối | Không gửi lệnh thu tiền trái hợp đồng |
+| `DRAFT` | Confirm | `CONFIRMED` | Do not confirm when required data is missing |
+| `CONFIRMED` | Start payment | `PAYMENT_PENDING` | Do not start twice for the same request ID |
+| `PAYMENT_PENDING` | Confirmed payment success | `PAID` | Do not transition based on timeout alone |
+| `PAYMENT_PENDING` | Confirmed payment decline | `PAYMENT_FAILED` | Distinguish declined from undetermined outcome |
+| `PAID` | Refund per policy | `REFUND_PENDING` or specified state | Do not refund more than remaining refundable amount |
+| `CANCELLED` | New payment request | Reject | Do not send charge requests violating contract |
 
-Một yêu cầu review đáng giá có thể là: “Nếu cổng thanh toán timeout khi đơn đang `PAYMENT_PENDING`, đoạn mã này có đang chuyển sang `PAYMENT_FAILED` mà không đối soát không?” Đây là kiểm tra **ý nghĩa trạng thái**.
+A valuable review question could be: “If the payment gateway times out while the order is `PAYMENT_PENDING`, is this code transitioning to `PAYMENT_FAILED` without reconciling?” That checks **state semantics**.
 
-### 3.3. Đường lỗi phải giữ điều được cam kết
+### 3.3. Error Paths Must Preserve Promised Guarantees
 
-Với mỗi thao tác có cập nhật, xem ít nhất:
+For every mutating operation, inspect at least:
 
-1. Lỗi **trước khi thay đổi trạng thái**.
-2. Lỗi **giữa hai cập nhật**.
-3. Lỗi **sau commit nhưng trước phản hồi**.
-4. Lỗi ở một **hệ thống ngoài transaction**.
-5. Retry hoặc xử lý lặp sau lỗi.
+1. Failure **before modifying state**.
+2. Failure **between two updates**.
+3. Failure **after commit but before response**.
+4. Failure in an **external system outside the transaction**.
+5. Retries or duplicate handling after failure.
 
-Không phải mọi hệ thống đều bảo đảm **all-or-nothing**. Nếu cho phép kết quả một phần, hợp đồng phải ghi rõ phần nào đã hoàn thành và cách bên gọi biết điều đó. Nếu hệ thống không thể xác nhận kết quả, trạng thái **UNKNOWN/PENDING** có thể trung thực hơn việc khẳng định thất bại.
+Not every system guarantees **all-or-nothing**. If partial results are permitted, the contract must specify which parts completed and how callers learn about them. If the system cannot confirm an outcome, an **UNKNOWN/PENDING** state may be more honest than asserting failure.
 
-## 4. Review đồng thời: tìm check-then-act và phạm vi nguyên tử
+## 4. Reviewing Concurrency: Find Check-Then-Act and Atomic Scopes
 
-Một đoạn mã nhìn đúng khi chạy tuần tự vẫn có thể sai khi hai request hoặc hai worker cùng truy cập trạng thái.
+Code that looks right sequentially can fail when two requests or two workers access state simultaneously.
 
-### 4.1. Ví dụ có lỗi tranh chấp
+### 4.1. Example with a Race Defect
 
 ```java
-// Ví dụ minh họa anti-pattern: không dùng cho hệ thống thật.
+// Illustrates an anti-pattern: do not use in production.
 final class UnsafeInventory {
     private volatile int available;
 
@@ -196,23 +196,23 @@ final class UnsafeInventory {
 }
 ```
 
-Giả sử `available = 1`. Hai luồng đều có thể đọc giá trị 1 trước khi luồng nào giảm. Cả hai có thể trả `true` dù chỉ có một suất. `volatile` hỗ trợ khả năng quan sát giá trị mới theo quy tắc bộ nhớ Java, nhưng **không làm nguyên tử tổ hợp “đọc → kiểm tra → giảm”**.
+Suppose `available = 1`. Two threads can both read 1 before either decrements. Both can return `true` even though only one slot existed. `volatile` helps visibility of fresh writes under Java memory rules, yet **does not make the sequence “read → check → decrement” atomic**.
 
-Một cách xen kẽ có thể xảy ra:
+One possible interleaving:
 
 ```text
-Luồng A: thấy available = 1, vượt qua điều kiện.
-Luồng B: thấy available = 1, vượt qua điều kiện.
-Luồng A: giảm và trả true.
-Luồng B: giảm và trả true.
-Kết quả: có 2 thành công cho 1 suất ban đầu.
+Thread A: sees available = 1, passes condition.
+Thread B: sees available = 1, passes condition.
+Thread A: decrements and returns true.
+Thread B: decrements and returns true.
+Result: 2 successes for 1 initial slot.
 ```
 
-Giá trị còn lại có thể là 0 hoặc -1 tùy lịch đọc/ghi của phép `--`. Vì thế **chỉ kiểm tra tồn kho không âm vẫn có thể bỏ sót lỗi** nếu cả hai cùng báo thành công và một lần cập nhật bị mất.
+The remaining count can end up as 0 or -1 depending on read/write scheduling of `--`. Thus **checking only that inventory is non-negative can still miss bugs** when both report success and one update is lost.
 
-### 4.2. Một thiết kế bảo vệ nguyên tử trong một JVM
+### 4.2. A Design Protecting Atomicity Within One JVM
 
-Với một đối tượng trong **một tiến trình Java**, có thể dùng `AtomicInteger` và `compareAndSet`:
+For a single object inside **one Java process**, `AtomicInteger` and `compareAndSet` can be used:
 
 ```java
 package com.example.review;
@@ -245,7 +245,7 @@ public final class Inventory {
                     current, current - quantity)) {
                 return true;
             }
-            // Trạng thái đã đổi, đọc lại trước khi quyết định.
+            // State changed; re-read before deciding.
         }
     }
 
@@ -255,17 +255,17 @@ public final class Inventory {
 }
 ```
 
-Các điểm nên kiểm tra trong review:
+Points to check in review:
 
-- **Bất biến:** `remaining >= 0` với số lượng khởi tạo hợp lệ.
-- **Tính nguyên tử:** chỉ một CAS thành công có thể đổi từ một giá trị `current` cụ thể sang `current - quantity` khi dữ liệu chưa bị đổi.
-- **Đường từ chối:** `current < quantity` trả `false` và không cập nhật.
-- **Phạm vi:** tất cả luồng truy cập **cùng đối tượng `Inventory` trong cùng JVM**.
-- **Giới hạn:** không giải quyết tồn kho chung giữa nhiều server, không giữ định danh của từng đơn, không bảo đảm lưu bền.
+- **Invariant:** `remaining >= 0` given valid initial quantity.
+- **Atomicity:** only one successful CAS can transition a specific `current` value to `current - quantity` when data has not changed.
+- **Rejection path:** `current < quantity` returns `false` without updating.
+- **Scope:** all threads access **the same `Inventory` object within the same JVM**.
+- **Limitations:** does not solve shared inventory across multiple servers, does not store per-order identifiers, and does not ensure persistence.
 
-### 4.3. Kiểm thử hai yêu cầu tranh suất cuối
+### 4.3. Testing Two Requests Competing for the Last Slot
 
-Tệp `InventoryTest.java`, dùng JUnit 5:
+File `InventoryTest.java`, using JUnit 5:
 
 ```java
 package com.example.review;
@@ -317,7 +317,7 @@ class InventoryTest {
             assertEquals(1L, successes);
             assertEquals(0, inventory.remaining());
         } finally {
-            // Không để tác vụ chờ mãi nếu assertion thất bại.
+            // Do not leave tasks waiting forever if an assertion fails.
             start.countDown();
             executor.shutdownNow();
             executor.awaitTermination(5, SECONDS);
@@ -326,26 +326,26 @@ class InventoryTest {
 }
 ```
 
-`CountDownLatch` tạo điểm bắt đầu có kiểm soát, tăng khả năng tranh chấp, nhưng **không bảo đảm hai lời gọi chạy đúng cùng nanosecond**. Một lần chạy xanh không chứng minh mọi lịch xen kẽ đã được kiểm tra. Lập luận CAS, nhiều kịch bản cạnh tranh và test ở ranh giới dữ liệu thật bổ sung cho nhau.
+`CountDownLatch` creates a controlled starting point, increasing contention likelihood, yet **does not guarantee the two calls execute in the exact same nanosecond**. One green run does not prove every interleaving was checked. CAS reasoning, diverse contention scenarios, and tests at real data boundaries complement one another.
 
-Với lỗi race khó tái hiện, review có thể yêu cầu thêm kiểm thử với nhiều worker, các lần chạy lặp có kiểm soát, kiểm tra số lần thành công và kiểm tra trạng thái sau xử lý. **Không nên chỉ tăng `Thread.sleep(...)`** để mong mã chạy “đồng thời hơn”.
+For hard-to-reproduce race bugs, reviews can request tests with multiple workers, controlled repeated runs, checks on success counts, and checks on post-processing state. **Do not simply increase `Thread.sleep(...)`** hoping code runs “more concurrently.”
 
-### 4.4. Những câu hỏi review đồng thời có giá trị
+### 4.4. Valuable Concurrency Review Questions
 
-| Câu hỏi | Điều cần tìm trong mã và kiểm thử |
+| Question | What to Look For in Code and Tests |
 | --- | --- |
-| Ai sở hữu trạng thái chia sẻ? | Instance, singleton, DB, cache, broker hay dịch vụ ngoài? |
-| Có thao tác nhiều bước không nguyên tử? | `exists → insert`, `read → update`, `check → charge` |
-| Khóa/CAS/transaction bảo vệ phần nào? | Mọi đường ghi liên quan hay chỉ một trong các đường? |
-| Có bất biến xuyên nhiều bản ghi? | Sức chứa, số dư, tính duy nhất, trạng thái đơn |
-| Có nguy cơ deadlock? | Nhiều khóa với thứ tự lấy khác nhau, khóa giữ khi gọi mạng |
-| Khi retry có gây tác dụng phụ lặp? | Idempotency key, ghi nhận bền vững, deduplication |
-| Có yêu cầu xử lý đúng thứ tự sự kiện? | Version, sequence hoặc kiểm tra chuyển trạng thái |
-| Test có tạo tranh chấp ở đúng ranh giới? | Hai request thật trên cùng DB khác test hai thread của một fake |
+| Who owns shared state? | Instance, singleton, DB, cache, broker, or external service? |
+| Are there non-atomic multi-step operations? | `exists → insert`, `read → update`, `check → charge` |
+| What does the lock/CAS/transaction protect? | Every relevant write path, or only one of the paths? |
+| Are there invariants spanning multiple records? | Capacity, balance, uniqueness, order status |
+| Is there a deadlock risk? | Multiple locks acquired in different orders, locks held across network calls |
+| Could retries cause duplicate side effects? | Idempotency keys, durable recording, deduplication |
+| Is ordered event handling required? | Versions, sequences, or state-transition checks |
+| Do tests create contention at the right boundary? | Two real requests on the same DB vs. two threads on a fake |
 
-## 5. Kiểm tra đồng thời ở database và nhiều tiến trình
+## 5. Checking Concurrency in Databases and Across Multiple Processes
 
-`synchronized` và `AtomicInteger` trong Java không bảo vệ hai instance khác nhau cùng ghi vào một database. Ví dụ hai node cùng chạy:
+`synchronized` and `AtomicInteger` in Java do not protect two different instances writing to the same database. For example, two nodes running together:
 
 ```text
 Node A: SELECT remaining = 1
@@ -354,43 +354,43 @@ Node A: INSERT enrollment
 Node B: INSERT enrollment
 ```
 
-Nếu mỗi node tự kiểm tra rồi ghi, có thể phát sinh đăng ký vượt sức chứa. Review cần xem **tính nguyên tử tại nơi dữ liệu được sở hữu**, không chỉ một khóa trong ứng dụng.
+If each node checks and then writes independently, enrollments can exceed capacity. Reviews must inspect **atomicity where data is owned**, not merely an in-app lock.
 
-Một hướng SQL mang tính minh họa:
+An illustrative SQL approach:
 
 ```sql
--- Thực hiện trong transaction thích hợp với DBMS:
+-- Execute inside a transaction appropriate for the DBMS:
 UPDATE course_capacity
 SET remaining = remaining - 1
 WHERE course_id = :courseId
   AND remaining > 0;
 
--- Chỉ tạo enrollment khi cập nhật đúng 1 dòng.
--- INSERT enrollment thuộc cùng transaction.
--- UNIQUE(course_id, student_id) bảo vệ đăng ký trùng.
--- Nếu INSERT thất bại, rollback cả việc giảm remaining.
+-- Insert enrollment only when exactly 1 row was updated.
+-- INSERT enrollment belongs to the same transaction.
+-- UNIQUE(course_id, student_id) prevents duplicate enrollments.
+-- If INSERT fails, roll back decrementing remaining as well.
 ```
 
-Đây **chưa phải chương trình SQL đầy đủ**; cần xem transaction boundary, isolation, số dòng cập nhật, ràng buộc unique, ánh xạ lỗi và kiểu dữ liệu. Không phải mọi DBMS có cùng cú pháp hoặc hành vi đồng thời.
+This is **not yet a complete SQL program**; transaction boundaries, isolation, updated row counts, unique constraints, error mapping, and data types must be checked. Not every DBMS shares identical syntax or concurrency behavior.
 
-Người review nên hỏi:
+Reviewers should ask:
 
-- Việc giảm chỗ và tạo bản ghi đăng ký có thuộc **cùng giao dịch** không?
-- Nếu một học viên nhấn đăng ký hai lần, ràng buộc duy nhất bảo vệ **hai yêu cầu đến đồng thời** không?
-- Nếu `INSERT` thất bại sau `UPDATE`, transaction có rollback không?
-- Nếu commit thành công nhưng phản hồi mất, client biết dùng **mã yêu cầu** nào để tra cứu?
-- Có test tích hợp với **adapter/DB thực** thay vì chỉ fake repository không?
+- Are decrementing seats and creating the enrollment record in the **same transaction**?
+- If a student submits registration twice, does the unique constraint protect **two concurrently arriving requests**?
+- If `INSERT` fails after `UPDATE`, does the transaction roll back?
+- If commit succeeds but the response is lost, which **request identifier** can the client use to query status?
+- Are there integration tests against a **real adapter/DB** instead of only a fake repository?
 
-**Tính đúng đắn của thao tác trên một object Java không suy ra tính đúng đắn của một hệ thống nhiều node.** Ranh giới bảo vệ phải trùng ranh giới nơi dữ liệu và giao dịch thật sự tồn tại.
+**Correctness of an operation on one Java object does not imply correctness of a multi-node system.** Protection boundaries must match where data and transactions actually live.
 
-## 6. Review tài nguyên: không chỉ xem lúc chạy thành công
+## 6. Reviewing Resources: Look Beyond the Success Path
 
-Khi mã dùng file, JDBC connection, socket, khóa hoặc executor, người review cần biết **ai sở hữu tài nguyên** và **đường nào giải phóng nó**. Rò rỉ có thể không xuất hiện trong một unit test ngắn nhưng làm dịch vụ hết connection, file descriptor hoặc thread khi chạy lâu.
+When code uses files, JDBC connections, sockets, locks, or executors, reviewers need to know **who owns the resource** and **which path releases it**. Leaks may not show up in a short unit test yet exhaust connections, file descriptors, or threads in long-running services.
 
-### 6.1. Cách viết dễ rò rỉ khi có lỗi
+### 6.1. Error-Prone Writing Style That Leaks
 
 ```java
-// Anti-pattern minh họa; dataSource và query được giả định có sẵn.
+// Illustrative anti-pattern; dataSource and query are assumed available.
 Connection connection = dataSource.getConnection();
 PreparedStatement statement = connection.prepareStatement(query);
 ResultSet rows = statement.executeQuery();
@@ -404,11 +404,11 @@ statement.close();
 connection.close();
 ```
 
-Nếu `executeQuery()`, `process(rows)` hoặc thậm chí `rows.close()` ném ngoại lệ, các lệnh đóng sau đó có thể không được chạy. Đoạn này cũng chưa thể hiện rõ **ai sở hữu connection**, nó có thuộc transaction do bên ngoài quản lý hay không.
+If `executeQuery()`, `process(rows)`, or even `rows.close()` throws an exception, subsequent close calls may be skipped. This snippet also leaves unclear **who owns the connection** and whether it belongs to an externally managed transaction.
 
-### 6.2. Java: quản lý tài nguyên bằng try-with-resources
+### 6.2. Java: Managing Resources with try-with-resources
 
-Một mô hình khi phương thức **sở hữu kết nối**:
+A pattern when the method **owns the connection**:
 
 ```java
 import java.sql.Connection;
@@ -440,23 +440,23 @@ public final class CourseReader {
 }
 ```
 
-Đây là **ví dụ JDBC độc lập về vòng đời tài nguyên**, giả định bảng `courses` tồn tại và quyền kết nối đã được cấu hình. `try-with-resources` đóng tài nguyên theo thứ tự ngược với lúc khai báo khi thoát khỏi khối, kể cả khi thao tác trong khối ném ngoại lệ. Với connection đến pool, `close()` thường có nghĩa trả về pool theo triển khai `DataSource`, không nhất thiết đóng socket vật lý.
+This is a **self-contained JDBC example of resource lifecycles**, assuming the `courses` table exists and connection permissions are configured. `try-with-resources` closes resources in reverse order of declaration upon exiting the block, even if code inside throws an exception. For pooled connections, `close()` typically returns the connection to the pool per `DataSource` implementation, rather than closing the physical socket.
 
-**Không áp dụng máy móc:** nếu connection được truyền vào từ một transaction bên ngoài, một phương thức đọc dữ liệu **không phải chủ sở hữu** có thể không được phép đóng connection đó. Review phải làm rõ **quyền sở hữu**, không chỉ tìm từ khóa `close`.
+**Do not apply mechanically:** if a connection is passed in from an outer transaction, a data-reading method that is **not the owner** may not be permitted to close that connection. Reviews must clarify **ownership**, not just grep for `close`.
 
-### 6.3. Các tài nguyên khác cần cách giải phóng tương ứng
+### 6.3. Other Resources Requiring Matching Release Mechanisms
 
-| Tài nguyên | Cơ chế thường dùng | Điều cần xem trong đường lỗi |
+| Resource | Common Mechanism | What to Check on Error Paths |
 | --- | --- | --- |
-| `InputStream` / `OutputStream` | `try-with-resources` nếu sở hữu luồng | Có đóng khi đọc/ghi ném lỗi? Có đóng nhầm luồng do caller sở hữu? |
-| JDBC `Connection`/`Statement`/`ResultSet` | `try-with-resources` và quản lý transaction rõ | Có trả connection về pool? Commit/rollback thuộc ai? |
-| `Lock` | `lock()` và `unlock()` trong `finally` | Exception có để khóa bị giữ không? |
-| `ExecutorService` | `shutdown()`, đợi/hủy theo chính sách | Tác vụ chờ có được giải phóng? Interruption có được xử lý? |
-| File tạm | Xóa theo vòng đời đã quy định | Khi xử lý fail, còn file rác hoặc dữ liệu nhạy cảm không? |
-| HTTP client/socket | Timeout, close theo API và quyền sở hữu | Có tài nguyên kết nối bị giữ vô hạn không? |
-| Transaction | Commit/rollback theo hợp đồng | Có cập nhật dở dang bị commit hoặc rollback thiếu không? |
+| `InputStream` / `OutputStream` | `try-with-resources` if stream is owned | Closed when read/write throws? Accidentally closing caller-owned stream? |
+| JDBC `Connection`/`Statement`/`ResultSet` | `try-with-resources` and clear transaction management | Returned to pool? Who owns commit/rollback? |
+| `Lock` | `lock()` and `unlock()` in `finally` | Could an exception leave the lock held? |
+| `ExecutorService` | `shutdown()`, await/cancel per policy | Are queued tasks drained/released? Is interruption handled? |
+| Temp files | Delete per defined lifecycle | On failure, are leftover files or sensitive data left behind? |
+| HTTP client/socket | Timeouts, close per API and ownership | Could connection resources be held indefinitely? |
+| Transaction | Commit/rollback per contract | Can partial updates commit or miss rollback? |
 
-Với khóa:
+For locks:
 
 ```java
 lock.lock();
@@ -467,11 +467,11 @@ try {
 }
 ```
 
-Đoạn mã này giả định `lock` là một `java.util.concurrent.locks.Lock` và `updateSharedState()` tồn tại. Nó minh họa một ranh giới: **đường ra khỏi vùng bảo vệ phải nhả khóa**. Nếu phương thức gọi mạng bên trong khóa, review cần hỏi có giữ khóa quá lâu hoặc gây tắc nghẽn không.
+This snippet assumes `lock` is a `java.util.concurrent.locks.Lock` and `updateSharedState()` exists. It illustrates one boundary: **every exit from the guarded region must release the lock**. If the method makes network calls inside the lock, review should ask whether the lock is held too long or causes contention.
 
-### 6.4. Kiểm thử đóng tài nguyên khi lỗi
+### 6.4. Testing Resource Closure on Failure
 
-Một ví dụ nhỏ tách khỏi JDBC để dễ kiểm tra vòng đời một `OutputStream`:
+A small example decoupled from JDBC to test an `OutputStream` lifecycle:
 
 ```java
 package com.example.review;
@@ -500,7 +500,7 @@ public final class AuditWriter {
 }
 ```
 
-Tệp kiểm thử `AuditWriterTest.java`, JUnit 5:
+Test file `AuditWriterTest.java`, JUnit 5:
 
 ```java
 package com.example.review;
@@ -539,212 +539,212 @@ class AuditWriterTest {
 }
 ```
 
-Đây là bằng chứng **cục bộ**: khi `write()` ném `IOException`, `close()` vẫn được gọi trên stream mà `AuditWriter` sở hữu. Nó không tự chứng minh việc đóng file thật, connection pool hoặc giải phóng tài nguyên trong mọi hệ điều hành. Nếu rủi ro cao, thêm kiểm thử tích hợp và quan sát số connection/file descriptor theo thời gian.
+This is **local** evidence: when `write()` throws `IOException`, `close()` is still invoked on the stream owned by `AuditWriter`. It does not itself prove real file closure, connection pools, or OS-level resource release across all systems. If risk is high, add integration tests and monitor open connections/file descriptors over time.
 
-## 7. Tác dụng phụ và retry cần được review cùng trạng thái
+## 7. Side Effects and Retries Must Be Reviewed Alongside State
 
-Gửi sự kiện, email hoặc lệnh thanh toán là **tác dụng phụ**, không chỉ là một lời gọi phương thức. Điều này tạo câu hỏi về **thứ tự**, **số lần**, **thời điểm có thể xác nhận** và **phục hồi sau lỗi**.
+Sending events, emails, or payment commands are **side effects**, not merely method calls. This raises questions about **ordering**, **multiplicity**, **when confirmation is valid**, and **post-failure recovery**.
 
-Một luồng đăng ký minh họa:
+An illustrative registration flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu đăng ký"] --> B["Kiểm tra dữ liệu và quyền"]
-    B --> C{"Hợp lệ?"}
-    C -- "Không" --> D["Từ chối, không tạo đăng ký"]
-    C -- "Có" --> E["Cùng transaction: giữ chỗ, tạo bản ghi và outbox"]
-    E --> F{"Commit thành công?"}
-    F -- "Không" --> G["Rollback / kết quả theo trạng thái biết được"]
-    F -- "Có" --> H["Worker đọc ý định phát đã commit trong outbox"]
-    H --> I["Publisher gửi sự kiện / retry"]
-    I --> J["Consumer xử lý theo eventId"]
+    A["Receive registration request"] --> B["Validate data and permissions"]
+    B --> C{"Valid?"}
+    C -- "No" --> D["Reject, create no registration"]
+    C -- "Yes" --> E["Same transaction: reserve seat, create record and outbox"]
+    E --> F{"Commit succeeded?"}
+    F -- "No" --> G["Rollback / outcome per known state"]
+    F -- "Yes" --> H["Worker reads committed publish intent in outbox"]
+    H --> I["Publisher sends event / retries"]
+    I --> J["Consumer processes by eventId"]
 ```
 
-Đây là **sơ đồ ý tưởng** dùng mẫu **transactional outbox**: bản ghi đăng ký và bản ghi ý định phát sự kiện được ghi trong **cùng transaction**; worker chỉ phát sau khi transaction đã commit. Cách này tránh khoảng trống nguy hiểm của thiết kế “commit đơn rồi mới ghi ý định phát” khi tiến trình có thể chết giữa hai bước. Nó **không tự bảo đảm sự kiện chỉ được gửi đúng một lần**: publisher có thể gửi lại sau khi mất ACK, nên consumer phải xử lý trùng theo hợp đồng.
+This is a **conceptual diagram** using the **transactional outbox** pattern: the registration record and the event-publish intent record are written in the **same transaction**; the worker publishes only after the transaction commits. This avoids the dangerous gap of “commit order then write publish intent” where a process could crash between steps. It **does not automatically guarantee events are delivered only once**: the publisher might resend after a lost ACK, so consumers must deduplicate per contract.
 
-### 7.1. Review điều gì khi có mất phản hồi?
+### 7.1. What to Review When Responses Are Lost?
 
-| Sự cố | Sai lầm thường gặp | Câu hỏi review đúng |
+| Incident | Common Mistake | Right Review Question |
 | --- | --- | --- |
-| Client timeout sau commit | Giả định chắc chắn chưa tạo đơn | Có `requestId` để tra cứu kết quả không? |
-| Publisher mất ACK | Publish lại và tạo tác dụng phụ trùng | Consumer có nhận diện `eventId` và xử lý trùng không? |
-| Email lỗi sau khi đăng ký thành công | Hủy đơn chỉ vì email chưa gửi | Hợp đồng gửi lại và trạng thái thông báo là gì? |
-| Hai request cùng `requestId` | Kiểm tra “đã tồn tại?” bằng hai bước rời | Việc ghi nhận ID và kết quả có nguyên tử không? |
-| Gọi thanh toán sau khi đã từ chối đơn | Chỉ test mã lỗi trả về | Có kiểm tra **không gửi lệnh thu tiền** không? |
+| Client timeout after commit | Assuming order was definitely not created | Is there a `requestId` to query outcome? |
+| Publisher loses ACK | Republishing and creating duplicate side effects | Does consumer recognize `eventId` and deduplicate? |
+| Email fails after successful enrollment | Canceling order just because email failed | What is the retry contract and notification state? |
+| Two requests share `requestId` | Checking “already exists?” in two separate steps | Is recording ID and outcome atomic? |
+| Calling payment after rejecting order | Testing only returned error code | Do tests verify **no charge command was sent**? |
 
-**Idempotency** phải được định nghĩa theo tác dụng phụ cần tránh lặp và phạm vi định danh, không chỉ theo tên một tham số `requestId`. Cần biết khóa tồn tại bao lâu, xử lý cùng khóa với payload khác ra sao và kết quả nào được trả khi hai request trùng đến cùng lúc.
+**Idempotency** must be defined around the side effects to avoid duplicating and the identifier scope, not merely from the name of a `requestId` parameter. Clarify how long keys persist, how mismatched payloads for the same key are handled, and what result is returned when two identical requests arrive concurrently.
 
-### 7.2. Kiểm tra tương tác khi nó là hợp đồng
+### 7.2. Testing Interactions When They Are Part of the Contract
 
-Một verification kiểu “helper `validate()` được gọi đúng một lần” thường khóa cứng cấu trúc nội bộ. Ngược lại, kiểm tra “khi đăng ký bị từ chối, **không có thông báo thành công nào được gửi**” có thể là kiểm thử hành vi quan trọng. Khi cần, dùng một **recording fake** tại cổng gửi thông báo để ghi nhận thông điệp đã yêu cầu phát.
+Verifying “helper `validate()` was called exactly once” usually hardcodes internal structure. Conversely, verifying “when enrollment is rejected, **no success notification is sent**” can be a vital behavioral test. When needed, use a **recording fake** at the notification port to capture requested dispatches.
 
-Dù test với fake thành công, nó chưa chứng minh message broker thật có cơ chế gửi lại và consumer thật xử lý trùng đúng. Cấp kiểm thử phải phù hợp với **ranh giới và kiểu lỗi** đang được xem xét.
+Even if a test with a fake passes, it does not prove the real message broker handles redelivery or that the real consumer deduplicates properly. Testing levels must match the **boundaries and failure modes** under review.
 
-## 8. Cách rà soát một PR đăng ký lớp học theo rủi ro
+## 8. Reviewing a Class-Registration PR by Risk
 
-Giả sử PR bổ sung API `POST /enrollments` với yêu cầu giả định:
+Suppose a PR adds `POST /enrollments` with hypothetical requirements:
 
-- Một lớp có tối đa 30 chỗ.
-- Mỗi học viên có tối đa một đăng ký hợp lệ trong lớp.
-- Đủ điều kiện thì tạo đăng ký và giảm chỗ còn một đơn vị.
-- Hết chỗ hoặc dữ liệu không hợp lệ thì không tạo bản ghi.
-- Khi đăng ký đã được ghi nhận thành công, có cơ chế gửi thông báo xác nhận.
-- Hệ thống chạy nhiều application instance trên chung database.
+- A class holds at most 30 seats.
+- Each student can have at most one valid enrollment in the class.
+- When eligible, create the enrollment and decrement remaining seats by one.
+- When full or data is invalid, create no record.
+- Once enrollment is recorded successfully, trigger confirmation notification.
+- The system runs multiple application instances sharing a database.
 
-### 8.1. Đặt bản đồ kiểm chứng trước khi duyệt
+### 8.1. Build a Verification Map Before Approving
 
-| Rủi ro | Điều phải giữ | Bằng chứng nên yêu cầu |
+| Risk | What Must Hold | Evidence to Request |
 | --- | --- | --- |
-| ID lớp/học viên sai hoặc thiếu | Không ghi đăng ký trái hợp đồng | Test input invalid, hợp đồng HTTP |
-| Lớp đầy | Không giảm `remaining`, không ghi đăng ký | Unit + integration test đường từ chối |
-| Hai người tranh chỗ cuối | Tổng thành công không vượt sức chứa | Integration test cạnh tranh trên DB thật |
-| Một người gửi hai lần | Không có hai bản ghi trùng | Unique constraint, test đồng thời và retry |
-| Lỗi sau khi giảm chỗ | Không commit trạng thái nửa vời | Transaction integration test, failure injection |
-| Gửi sự kiện thất bại | Không làm mất ý định thông báo đã được cam kết | Test outbox/publisher retry theo thiết kế |
-| Consumer xử lý lặp | Không gửi thông báo trùng trái hợp đồng | Test deduplication với cùng event ID |
-| Connection/worker không được giải phóng | Không tích tụ tài nguyên sau lỗi | Test cleanup và quan sát pool/threads |
-| Thay schema HTTP | Client nhận đúng trường, mã lỗi, ý nghĩa | Contract test |
+| Invalid or missing class/student ID | No contract-violating enrollment saved | Invalid-input tests, HTTP contract |
+| Class full | Do not decrement `remaining`, create no enrollment | Unit + integration tests for rejection path |
+| Two people compete for last seat | Total successes do not exceed capacity | Concurrent integration test on real DB |
+| One person submits twice | No two duplicate records | Unique constraint, concurrency and retry tests |
+| Error after decrementing seat | Do not commit half-baked state | Transaction integration test, failure injection |
+| Event dispatch fails | Do not lose committed notification intent | Outbox/publisher retry tests per design |
+| Consumer processes repeatedly | Do not send duplicate notifications against contract | Deduplication tests with same event ID |
+| Connection/worker unreleased | No resource buildup after errors | Cleanup tests and pool/thread observation |
+| HTTP schema change | Clients receive right fields, status codes, meanings | Contract tests |
 
-**Không phải mọi dòng đều cần test mới trong một PR.** Có thể tái sử dụng test hiện có, nhưng người review cần biết **bằng chứng nào đang bảo vệ rủi ro nào** và khoảng trống nào chấp nhận được theo phạm vi.
+**Not every row needs a brand-new test in a single PR.** Existing tests can be reused, yet reviewers must know **which evidence protects which risk** and which gaps are acceptable within scope.
 
-### 8.2. Trình tự review một diff có nhiều lớp
+### 8.2. Review Order for a Multi-Layer Diff
 
-1. **Đọc mô tả thay đổi và hợp đồng:** khi thành công/từ chối, client thấy gì?
-2. **Đi theo dữ liệu:** `courseId`, `studentId`, `requestId` và sức chứa đến từ đâu, được xác thực thế nào?
-3. **Xác định người sở hữu trạng thái:** DB hay bộ nhớ trong từng instance?
-4. **Tìm điểm không nguyên tử:** kiểm tra tồn tại rồi ghi, giảm sức chứa rồi thêm đăng ký.
-5. **Tìm ranh giới transaction:** phạm vi commit/rollback có bao gồm toàn bộ bất biến dữ liệu không?
-6. **Tìm tác dụng phụ ra ngoài:** sự kiện gửi trước hay sau commit, có cơ chế outbox/retry không?
-7. **Xem cleanup:** connection, lock, executor và file có vòng đời rõ ở đường lỗi?
-8. **Đối chiếu test và giới hạn:** unit test fake nào đã đủ, integration test nào chưa thể thay thế?
-9. **Để lại nhận xét có hành động:** mô tả rủi ro, kịch bản, đề xuất tiêu chí chứng minh.
+1. **Read change description and contract:** on success/rejection, what do clients observe?
+2. **Trace data:** where do `courseId`, `studentId`, `requestId`, and capacity come from, and how are they validated?
+3. **Identify state owner:** DB or memory inside each instance?
+4. **Look for non-atomic points:** check-then-write, decrement capacity then insert enrollment.
+5. **Inspect transaction boundaries:** does commit/rollback encompass all data invariants?
+6. **Inspect external side effects:** are events sent before or after commit, and is there outbox/retry?
+7. **Check cleanup:** do connections, locks, executors, and files have clear lifecycles on error paths?
+8. **Compare tests and limits:** which fake unit tests suffice, and which integration tests cannot be substituted?
+9. **Leave actionable comments:** describe risk, scenario, and suggested proof criteria.
 
-### 8.3. Chọn mức độ ưu tiên cho nhận xét
+### 8.3. Choosing Priority Levels for Comments
 
-| Mức độ | Ví dụ | Cách ứng xử |
+| Severity | Example | How to Handle |
 | --- | --- | --- |
-| **Blocker — có nguy cơ vi phạm hợp đồng quan trọng** | Hai request có thể giữ cùng chỗ cuối; thu tiền hai lần | Yêu cầu sửa hoặc bằng chứng thuyết phục trước khi merge |
-| **Cần xử lý hoặc thống nhất** | Không rõ kết quả sau timeout; thiếu test rollback | Làm rõ hợp đồng, test hoặc ghi quyết định |
-| **Đề xuất cải thiện** | Tên `data` chưa thể hiện là giá trước voucher | Gợi ý cách đặt tên có ý nghĩa, cân đối phạm vi PR |
-| **Nit về phong cách** | Khoảng trắng, xuống dòng theo chuẩn | Ưu tiên formatter tự động; tránh tốn thời gian review |
+| **Blocker — risks breaking key contract** | Two requests can book the same last seat; double charging | Require fix or convincing evidence before merge |
+| **Needs addressing or alignment** | Unclear post-timeout outcome; missing rollback test | Clarify contract, add tests, or document decision |
+| **Improvement suggestion** | Name `data` does not show it is pre-voucher price | Suggest meaningful naming balanced against PR scope |
+| **Style nit** | Whitespace, line breaks per standard | Prefer automated formatters; avoid wasting review time |
 
-**Ưu tiên nhận xét dựa trên tác động**, không dựa vào việc người review thích cách đặt dấu ngoặc nào hơn. Nếu nhóm có quy tắc đặt tên/format được kiểm tra tự động, hãy để công cụ xử lý phần lặp lại.
+**Prioritize comments by impact**, not by which brace placement a reviewer prefers. If the team has automated naming/formatting rules, let tools handle repetitive checks.
 
-## 9. Viết bình luận review có căn cứ, dễ hành động
+## 9. Writing Grounded, Actionable Review Comments
 
-Bình luận tốt thường gồm **vị trí có vấn đề + kịch bản gây lỗi + hậu quả + đề xuất xác minh hoặc sửa**. Không cần khẳng định quá mức khi chưa đủ thông tin.
+Good comments typically include **problem location + failure scenario + consequence + verification or fix suggestion**. Avoid overclaiming when information is incomplete.
 
-**Ví dụ 1 — Dữ liệu**
+**Example 1 — Data**
 
-> Ở đây đang so ngưỡng với `merchandiseSubtotalVnd`. Chính sách miễn phí áp dụng trên tiền **sau voucher** hay trước voucher? Nếu áp dụng sau giảm giá, đơn 600.000 VND có voucher 100.001 VND sẽ cần tính phí. Có thể bổ sung test cho trường hợp này và mốc 500.000 VND không?
+> This compares the threshold against `merchandiseSubtotalVnd`. Does the free-shipping policy apply to the **post-voucher** amount or pre-voucher amount? If post-discount, a 600,000 VND order with a 100,001 VND voucher should incur a fee. Can we add a test for this case and the 500,000 VND mark?
 
-**Ví dụ 2 — Đồng thời**
+**Example 2 — Concurrency**
 
-> Hai request có thể cùng đọc `remaining = 1` trước khi cập nhật. Cơ chế nào tại database ngăn cả hai tạo đăng ký? Tôi đề xuất cập nhật có điều kiện cùng transaction với `INSERT` và một integration test hai request tranh suất cuối.
+> Two requests can both read `remaining = 1` before updating. What mechanism in the database prevents both from creating an enrollment? I suggest a conditional update in the same transaction as `INSERT` plus an integration test with two requests competing for the last seat.
 
-**Ví dụ 3 — Tài nguyên**
+**Example 3 — Resources**
 
-> `connection.close()` nằm sau `executeQuery()`. Nếu query ném `SQLException`, connection có được trả về pool không? Có thể dùng `try-with-resources` nếu phương thức sở hữu connection, hoặc nêu rõ nơi quản lý transaction/cleanup không?
+> `connection.close()` sits after `executeQuery()`. If the query throws `SQLException`, will the connection return to the pool? Could we use `try-with-resources` if this method owns the connection, or clarify where transaction/cleanup is managed?
 
-**Ví dụ 4 — Trạng thái và side effect**
+**Example 4 — State and side effects**
 
-> Khi publisher timeout sau commit, đoạn này trả “đăng ký thất bại” nhưng DB có thể đã tạo bản ghi. Client có cơ chế tra cứu bằng `requestId` không? Cần phân biệt kết quả từ chối với kết quả chưa rõ và kiểm tra retry không tạo thêm đăng ký.
+> When the publisher times out after commit, this returns “enrollment failed” even though the DB may already have created the record. Does the client have a way to query via `requestId`? We should distinguish a rejected outcome from an unknown outcome and verify retries do not create another enrollment.
 
-Các bình luận trên tập trung vào **khả năng sai và cách chứng minh**, không gắn nhãn người viết mã. Người review có thể hỏi lại khi hợp đồng chưa rõ thay vì giả định thiết kế hiện tại chắc chắn sai.
+These comments focus on **failure possibilities and how to prove them**, without labeling the code author. Reviewers can ask questions when contracts are unclear rather than assuming the current design is definitely wrong.
 
-### 9.1. Khi tác giả có giải pháp khác
+### 9.1. When the Author Has a Different Solution
 
-Không cần ép một kỹ thuật duy nhất nếu có nhiều cách đáp ứng cùng hợp đồng. Ví dụ bên review đề xuất CAS, tác giả chứng minh transaction DB đã bảo vệ bất biến ở đúng ranh giới. Hãy đánh giá **bảo đảm thực tế, phạm vi và kiểm thử**, không chỉ việc có dùng đúng kỹ thuật được đề xuất hay không.
+Do not force a single technique if multiple ways satisfy the same contract. For instance, if the reviewer suggests CAS while the author proves a DB transaction protects the invariant at the right boundary, evaluate **actual guarantees, scope, and tests**, not merely whether the suggested technique was used.
 
-## 10. Bằng chứng nào giúp review kết thúc?
+## 10. What Evidence Closes a Review?
 
-Một nhận xét rủi ro nên có **điều kiện đóng**. Ví dụ:
+A risk comment should have **closing criteria**. For example:
 
-| Nhận xét | Bằng chứng đóng nhận xét |
+| Comment | Evidence Closing the Comment |
 | --- | --- |
-| Ngưỡng bị so nhầm tiền | Đặc tả đã chốt; test 499.999/500.000/500.001 và voucher |
-| Có thể vượt sức chứa | Ràng buộc/transaction hoặc cập nhật nguyên tử, integration test cạnh tranh đạt |
-| Có thể rò rỉ connection | Sửa vòng đời và test đường exception; cấu hình pool được hiểu |
-| Timeout có thể bị coi là từ chối | Hợp đồng trạng thái UNKNOWN, idempotency và test đối soát |
-| Sự kiện phát trước commit | Thiết kế phù hợp, test rollback và cơ chế phát lại |
-| Thay đổi có thể phá schema | Contract tests hoặc migration/versioning được xác nhận |
+| Threshold compares wrong amount | Confirmed spec; tests at 499,999/500,000/500,001 and with voucher |
+| Capacity can be exceeded | Constraints/transactions or atomic update, passing concurrent integration test |
+| Connection could leak | Lifecycle fixed and exception-path test added; pool config understood |
+| Timeout could be treated as decline | UNKNOWN state contract, idempotency, and reconciliation test |
+| Event emitted before commit | Suitable design, rollback test, and redelivery mechanism |
+| Change might break schema | Confirmed contract tests or migration/versioning |
 
-Không phải trường hợp nào cũng cần **thêm một công cụ**. Có khi điều cần nhất là làm rõ quy tắc nghiệp vụ, viết một ca test chính xác hoặc xác định ai sở hữu trạng thái.
+Not every case requires **adding another tool**. Sometimes what is needed most is clarifying a business rule, writing one accurate test case, or identifying who owns state.
 
-### 10.1. Test xanh chứng minh được gì?
+### 10.1. What Do Green Tests Prove?
 
-- Unit test dùng fake chứng minh quy tắc **trong mô hình fake** và phạm vi dữ liệu đã chạy.
-- Integration test với DB thật có thể kiểm tra constraint, transaction và hành vi adapter theo cấu hình thử.
-- Contract test bảo vệ schema/ý nghĩa đã công bố tại biên API.
-- Concurrency test quan sát một số lịch thực thi, không duyệt hết mọi lịch xen kẽ.
-- Load/soak test cho bằng chứng về tài nguyên và hiệu năng dưới workload cụ thể.
+- Unit tests with fakes prove rules **inside the fake model** and for the data range executed.
+- Integration tests with a real DB can check constraints, transactions, and adapter behavior under the tested config.
+- Contract tests protect published schemas/semantics at API boundaries.
+- Concurrency tests observe some execution schedules, not all possible interleavings.
+- Load/soak tests provide evidence on resources and performance under specific workloads.
 
-Một tập test xanh **không tự chứng minh mọi tình huống sản xuất đều an toàn**. Nhưng kết hợp lập luận về bất biến, kiểm tra ranh giới thật và test theo rủi ro tạo niềm tin có căn cứ hơn chỉ đọc một con số coverage.
+A green test suite **does not automatically prove every production scenario is safe**. Yet combining invariant reasoning, real-boundary checks, and risk-driven tests builds grounded confidence far better than reading a coverage number alone.
 
-## 11. Những ngộ nhận khiến code review bỏ sót rủi ro
+## 11. Misconceptions That Cause Reviews to Miss Risks
 
-| Ngộ nhận | Vì sao không đủ | Cách nghĩ phù hợp |
+| Misconception | Why It Is Insufficient | Better Mindset |
 | --- | --- | --- |
-| “Hàm này chỉ mười dòng nên an toàn.” | Một lệnh ghi hoặc timeout có thể có hậu quả lớn | Xem hợp đồng và ranh giới, không chỉ độ dài |
-| “Đã có validation ở client.” | Client không phải nguồn dữ liệu đáng tin duy nhất | Kiểm tra tại ranh giới server sở hữu quy tắc |
-| “`volatile` loại hết race condition.” | Check-then-act không nguyên tử | Xác định thao tác và phạm vi đồng bộ |
-| “Có `synchronized` nên DB an toàn giữa nhiều node.” | Khóa Java chỉ bảo vệ phạm vi phù hợp trong JVM | Bảo vệ tại DB/dịch vụ sở hữu dữ liệu |
-| “Ném ngoại lệ thì transaction sẽ tự rollback.” | Phụ thuộc cấu hình, phạm vi transaction và cách bắt lỗi | Xác nhận commit/rollback bằng test tích hợp |
-| “`close()` trên đường thành công là đủ.” | Exception có thể bỏ qua các lệnh sau | Dùng quản lý tài nguyên phù hợp và test đường lỗi |
-| “Timeout nghĩa là chưa thực hiện.” | Dịch vụ ngoài có thể đã commit | Idempotency, đối soát và trạng thái chưa rõ |
-| “Mock được gọi đúng một lần là hệ thống đúng.” | Mock có thể chỉ xác nhận kịch bản lập trình sẵn | Kiểm tra trạng thái và side effect thuộc hợp đồng |
-| “Review nào cũng phải xét DB và đa luồng.” | Gây nhiễu với phép tính thuần không I/O | Chọn câu hỏi theo rủi ro và phạm vi thay đổi |
-| “Unit test xanh chứng minh repository thật đúng.” | Fake không mô phỏng mọi đặc tính DB | Integration test ranh giới thực |
-| “Một comment chung chung cũng đủ.” | Không chỉ ra tình huống, hậu quả, điều kiện khắc phục | Viết nhận xét có bằng chứng và kịch bản cụ thể |
+| “This function is only ten lines so it's safe.” | One write or timeout can have major consequences | Look at contracts and boundaries, not just length |
+| “Validation already exists on the client.” | The client is not the sole trusted data source | Validate at the server boundary owning the rules |
+| “`volatile` eliminates all race conditions.” | Check-then-act is not atomic | Identify operations and synchronization scope |
+| “With `synchronized`, the DB is safe across nodes.” | Java locks only protect matching scope inside one JVM | Guard at the DB/service owning the data |
+| “Throwing an exception automatically rolls back the transaction.” | Depends on configuration, transaction scope, and error handling | Confirm commit/rollback via integration tests |
+| “`close()` on the success path is enough.” | Exceptions can skip subsequent statements | Use proper resource management and test error paths |
+| “Timeout means not executed.” | External service may already have committed | Idempotency, reconciliation, and unknown states |
+| “Mock called once means the system is right.” | Mocks may only confirm a pre-scripted scenario | Check states and contract-defined side effects |
+| “Every review must check DB and multithreading.” | Adds noise to pure I/O-free calculations | Pick questions by risk and scope of change |
+| “Green unit tests prove the real repository is right.” | Fakes do not simulate all DB properties | Integration tests at real boundaries |
+| “A vague comment is good enough.” | Fails to point out scenario, consequence, and fix criteria | Write comments backed by evidence and concrete scenarios |
 
-## 12. Một checklist ngắn dùng khi rà soát pull request
+## 12. A Short Checklist for Reviewing Pull Requests
 
-Dùng các nhóm dưới đây như **gợi ý câu hỏi**. Không cần đánh dấu “có” cho mọi nhóm nếu rủi ro ấy không hiện diện trong thay đổi.
+Use the groups below as **question prompts**. Do not check “yes” for every group if that risk is absent from the change.
 
-### Dữ liệu
+### Data
 
-- Đầu vào đến từ đâu? Có kiểm tra miền hợp lệ và giới hạn kích thước không?
-- Đơn vị, thời điểm, trạng thái chuẩn hóa, ý nghĩa `null`/rỗng có rõ không?
-- Các trường có bị đổi nghĩa giữa HTTP, domain và database không?
-- Có ca biên, giá trị cực lớn hoặc dữ liệu cũ cần kiểm tra không?
-- Dữ liệu nhạy cảm có bị ghi log/trả ra ngoài ngoài ý muốn không?
+- Where does input come from? Are valid domains and size limits checked?
+- Are units, timestamps, normalization states, and `null`/empty meanings clear?
+- Do fields change meaning across HTTP, domain, and database?
+- Are there boundary cases, huge values, or legacy data to test?
+- Could sensitive data be logged or returned unintentionally?
 
-### Trạng thái
+### State
 
-- Bất biến nào phải giữ sau thành công và từ chối?
-- Những chuyển trạng thái nào hợp lệ, bất hợp lệ?
-- Khi lỗi giữa nhiều bước, hệ thống có trạng thái dở dang không?
-- Có thể phân biệt **thành công**, **từ chối chắc chắn**, **chưa rõ kết quả** không?
-- Có cần giữ phiên bản/snapshot khi dữ liệu thay đổi theo thời gian không?
+- Which invariants must hold after success and rejection?
+- Which state transitions are valid or invalid?
+- On errors mid-way through multiple steps, can the system end up in a half-done state?
+- Can **success**, **definite rejection**, and **undetermined outcome** be distinguished?
+- Is a version/snapshot needed when data changes over time?
 
-### Đồng thời
+### Concurrency
 
-- Có trạng thái chia sẻ giữa request/thread/process/node không?
-- Thao tác nào cần nguyên tử? Có check-then-act hoặc lost update không?
-- Khóa/transaction/CAS bao phủ toàn bộ bất biến và mọi đường cập nhật không?
-- Có giới hạn chỗ, tính duy nhất hoặc số dư cần constraint ở DB không?
-- Retry, duplicate event và xử lý lặp có được dự tính không?
+- Is state shared across requests/threads/processes/nodes?
+- Which operations must be atomic? Is there check-then-act or lost update?
+- Do locks/transactions/CAS cover all invariants and all update paths?
+- Are seat limits, uniqueness, or balances enforced by DB constraints?
+- Are retries, duplicate events, and repeated processing accounted for?
 
-### Tài nguyên và tác dụng phụ
+### Resources and Side Effects
 
-- Ai sở hữu connection, stream, lock, executor? Có cleanup khi lỗi không?
-- Có giữ khóa khi gọi dịch vụ ngoài hoặc chờ quá lâu không?
-- Ghi DB và phát sự kiện có cần outbox hoặc cơ chế khôi phục không?
-- Một thao tác bị từ chối có còn phát lệnh thanh toán/email trái hợp đồng không?
-- Khi shutdown hoặc timeout, tài nguyên và công việc chưa hoàn tất được xử lý thế nào?
+- Who owns connections, streams, locks, and executors? Is there cleanup on error?
+- Are locks held while calling external services or waiting too long?
+- Do DB writes and event publishing need an outbox or recovery mechanism?
+- Can a rejected operation still send payment commands or emails against contract?
+- On shutdown or timeout, how are resources and incomplete work handled?
 
-### Bằng chứng và quyết định
+### Evidence and Decisions
 
-- Có test cho quy tắc vừa đổi, biên, lỗi và trạng thái sau lỗi không?
-- Test nào phải dùng DB/broker/adapter thật thay vì fake?
-- Nếu thiếu test, nhóm có giải thích rõ phạm vi và rủi ro còn lại không?
-- Nhận xét reviewer có nêu được kịch bản, tác động và cách xác minh không?
+- Are there tests for changed rules, boundaries, errors, and post-error state?
+- Which tests must use a real DB/broker/adapter instead of a fake?
+- If tests are missing, has the team explained scope and residual risks clearly?
+- Do reviewer comments identify scenarios, impacts, and verification methods?
 
-## 13. Bài tập vận dụng: review một PR tạo đơn thanh toán
+## 13. Applied Exercise: Reviewing an Order-Payment PR
 
-**Bối cảnh:** hệ thống bán vé có API `POST /orders`. Một sự kiện mở bán có 100 vé. API nhận `eventId`, `customerId`, `quantity` và `requestId`. Sau khi tạo đơn, hệ thống gọi cổng thanh toán và phát `OrderPaid` khi đã có bằng chứng thanh toán thành công.
+**Context:** a ticketing system exposes `POST /orders`. An event goes on sale with 100 tickets. The API receives `eventId`, `customerId`, `quantity`, and `requestId`. After creating the order, the system calls the payment gateway and publishes `OrderPaid` once payment success is proven.
 
-PR mới có những đoạn xử lý như sau (mã giả):
+The new PR contains the following processing steps (pseudocode):
 
 ```text
 if (quantity <= 0) reject();
@@ -760,28 +760,28 @@ if (remaining >= quantity) {
 return SOLD_OUT;
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. **Review dữ liệu:** liệt kê ít nhất sáu câu hỏi về `quantity`, `price`, đơn vị tiền, `eventId`, `customerId`, dữ liệu client, phép nhân tràn số và giới hạn số vé mỗi đơn.
-2. **Review trạng thái:** nêu ba bất biến cho số vé, đơn hàng và thanh toán; lập ma trận trạng thái sau khi xảy ra lỗi tại mỗi thao tác.
-3. **Review đồng thời:** mô tả kịch bản hai request cùng mua số vé cuối. Đề xuất cơ chế nguyên tử tại database và một integration test để xác nhận không oversell.
-4. **Review idempotency:** client timeout sau khi đã thu tiền. Làm thế nào dùng `requestId` để tránh thu lần hai? Khi nào cần đối soát thay vì lập tức trả “thanh toán thất bại”?
-5. **Review tài nguyên:** những điểm nào có transaction, connection, lock hoặc thread cần quản lý? Điều gì cần giải phóng nếu publisher hoặc gateway ném ngoại lệ?
-6. **Review side effect:** vì sao phát `OrderPaid` ngay sau lời gọi `charge` không nhất thiết đúng nếu cổng thanh toán trả trạng thái `PENDING`? Một thiết kế outbox hoặc quy trình đối soát cần bảo vệ điều gì?
-7. **Viết ba bình luận review:** một blocker về tính nguyên tử, một về trạng thái thanh toán sau timeout và một đề xuất về khả năng đọc, mỗi bình luận có kịch bản và điều kiện xác minh.
-8. **Chọn kiểm thử:** phân loại ít nhất hai unit test, ba integration/contract test và một thử nghiệm failure injection, nêu điều mỗi test chưa chứng minh.
+1. **Review data:** list at least six questions about `quantity`, `price`, currency units, `eventId`, `customerId`, client data, multiplication overflow, and per-order ticket limits.
+2. **Review state:** state three invariants for ticket counts, orders, and payments; build a post-error state matrix for a failure at each operation.
+3. **Review concurrency:** describe a scenario where two requests buy the last tickets simultaneously. Propose an atomic database mechanism and an integration test confirming no overselling.
+4. **Review idempotency:** the client times out after payment is captured. How is `requestId` used to prevent double charging? When is reconciliation needed instead of immediately returning “payment failed”?
+5. **Review resources:** where are transactions, connections, locks, or threads requiring management? What must be released if publisher or gateway throws an exception?
+6. **Review side effects:** why is publishing `OrderPaid` right after calling `charge` not necessarily right if the payment gateway returns `PENDING`? What must an outbox design or reconciliation workflow protect?
+7. **Write three review comments:** one blocker on atomicity, one on payment state after timeout, and one suggestion on readability, each with a scenario and verification criteria.
+8. **Choose tests:** classify at least two unit tests, three integration/contract tests, and one failure-injection test, stating what each test does not yet prove.
 
-**Hướng tự đối chiếu:** dữ liệu giá và quyền mua phải được xác nhận ở phía server; `price * quantity` có thể tràn số và cần cách biểu diễn tiền phù hợp. `getRemaining → setRemaining` là check-then-act dễ cạnh tranh, cần cập nhật có điều kiện/transaction hoặc cơ chế bảo vệ tương đương. Ghi đơn và giữ vé cần giữ bất biến cùng transaction phù hợp. Thanh toán là tác dụng phụ ngoài DB; timeout không chứng minh chưa thu tiền. `OrderPaid` chỉ nên được công bố khi trạng thái thanh toán đã được xác nhận theo hợp đồng, với cơ chế ghi nhận bền vững, retry và xử lý trùng. Bằng chứng kiểm thử cần bao phủ thất bại, đồng thời và tài nguyên, không chỉ số lần gọi mock.
+**Self-check guidance:** prices and purchase permissions must be verified server-side; `price * quantity` can overflow and needs an appropriate money representation. `getRemaining → setRemaining` is a race-prone check-then-act requiring a conditional update/transaction or equivalent guard. Recording the order and reserving tickets must preserve invariants in the right transaction. Payment is an external side effect outside the DB; timeout does not prove no charge occurred. `OrderPaid` should only be published once payment status is confirmed per contract, with durable recording, retries, and deduplication. Test evidence must cover failures, concurrency, and resources—not only mock call counts.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Review theo rủi ro:** dữ liệu, trạng thái, đồng thời và tài nguyên khi thay đổi thực sự chạm đến các ranh giới đó.
-- **Theo dấu dữ liệu:** hiểu nguồn, ý nghĩa, đơn vị, miền hợp lệ và các lần chuyển đổi trước khi đánh giá công thức.
-- **Xem hậu điều kiện và bất biến:** kết quả trả về đúng chưa đủ nếu trạng thái sau lỗi hoặc tác dụng phụ sai.
-- **Đặt câu hỏi về tính nguyên tử ở đúng nơi sở hữu dữ liệu:** khóa trong JVM không bảo vệ giao dịch giữa nhiều node.
-- **Quản lý tài nguyên theo quyền sở hữu:** đường lỗi và timeout phải có cách cleanup rõ, không chỉ đường thành công.
-- **Phân biệt từ chối với kết quả chưa rõ:** retry, idempotency và đối soát là phần của hợp đồng khi có I/O.
-- **Gắn nhận xét với bằng chứng:** nêu kịch bản gây lỗi, tác động và test hoặc cơ chế cần xác minh.
-- **Tránh checklist máy móc:** một hàm thuần và một quy trình thanh toán không cần cùng độ sâu review.
+- **Review by risk:** data, state, concurrency, and resources when the change actually touches those boundaries.
+- **Follow the data:** understand source, meaning, units, valid domain, and conversions before evaluating formulas.
+- **Inspect postconditions and invariants:** a right return value is insufficient if post-error state or side effects are wrong.
+- **Question atomicity where data is owned:** JVM locks do not protect transactions across multiple nodes.
+- **Manage resources by ownership:** error and timeout paths must have clear cleanup, not only success paths.
+- **Distinguish rejection from unknown outcome:** retries, idempotency, and reconciliation are part of the contract whenever I/O is involved.
+- **Anchor comments in evidence:** state the failure scenario, impact, and test or mechanism to verify.
+- **Avoid mechanical checklists:** a pure function and a payment workflow do not need the same review depth.
 
-Rà soát mã có giá trị không phải vì người review tìm được nhiều lỗi đặt tên hay nhiều dòng cần viết lại. Giá trị nằm ở khả năng xác định **điều gì có thể hỏng dưới dữ liệu thực, trạng thái thực, cạnh tranh thực và đường lỗi thực**, rồi giúp nhóm bổ sung đúng hợp đồng và bằng chứng để thay đổi mã an toàn hơn.
+Code review is valuable not because reviewers find lots of naming flaws or lines to rewrite. Its value lies in identifying **what can break under real data, real state, real contention, and real failure paths**, and then helping the team supply the right contracts and evidence to change code safely.

@@ -1,91 +1,91 @@
-# Heap và hàng đợi ưu tiên
+# Heaps and Priority Queues
 
-Một hệ thống học tập nhận hàng nghìn yêu cầu chấm bài. Có yêu cầu cần phản hồi ngay, có yêu cầu chạy nền; một số yêu cầu có thời hạn hoàn tất sớm hơn những yêu cầu khác. Nếu lưu tất cả vào hàng đợi FIFO, hệ thống xử lý theo thứ tự đến, không phản ánh mức độ khẩn cấp. Nếu sắp xếp lại toàn bộ danh sách mỗi khi có yêu cầu mới, chi phí có thể không cần thiết.
+A learning system receives thousands of grading requests. Some require immediate responses, while others run in the background; some have earlier deadlines than others. Putting everything into a FIFO queue processes requests by arrival order, ignoring urgency. Re-sorting the entire list on every new request is unnecessary overhead.
 
-**Hàng đợi ưu tiên (priority queue)** giải quyết bài toán quản lý các tác vụ sao cho có thể nhanh chóng lấy ra tác vụ có **độ ưu tiên cao nhất** theo quy tắc đã định. **Heap**, đặc biệt là **binary heap**, là một cấu trúc dữ liệu phổ biến để triển khai hàng đợi ưu tiên hiệu quả.
+A **priority queue** solves the problem of managing tasks so the task with the **highest priority** under a defined rule can be extracted quickly. A **heap**, especially a **binary heap**, is a common data structure for implementing priority queues efficiently.
 
-Bài thuộc chương **Cấu trúc dữ liệu** của **COMPUTER_SCIENCE_FUNDAMENTALS**, xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, rồi kết nối với hệ điều hành, mạng, cơ sở dữ liệu và các ứng dụng thực tế.
+This lesson belongs to the **Data Structures** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity, and connecting them to operating systems, networks, databases, and real-world applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **hàng đợi FIFO** và **hàng đợi ưu tiên**, hiểu cấu trúc dữ liệu trừu tượng (ADT) khác cách triển khai cụ thể.
-2. Giải thích bất biến của **min-heap**, **max-heap** và hình dạng **cây nhị phân hoàn chỉnh**.
-3. Chuyển đổi giữa vị trí nút trong heap và chỉ số của mảng lưu trữ.
-4. Mô phỏng các thao tác **insert/push**, **peek**, **extract/pop**, **sift-up** và **sift-down**.
-5. Phân tích thời gian **O(1)**, **O(log n)** và cách xây heap bottom-up **O(n)**.
-6. Viết và sử dụng hàng đợi ưu tiên trong Python với thư viện **heapq**.
-7. Xử lý các phần tử **cùng độ ưu tiên**, cập nhật ưu tiên và xóa tác vụ với quy tắc rõ ràng.
-8. Chọn heap cho bài toán **top-k**, trộn nhiều dãy đã sắp, tìm đường đi ngắn nhất và lập lịch tác vụ.
-9. Phân biệt **heap sort** với **priority queue**, hiểu đánh đổi về tính ổn định, RAM và độ phức tạp.
-10. Kiểm thử tính đúng của heap và bảo vệ hệ thống trước đầu vào sai, ưu tiên không nhất quán hoặc tải công việc lớn.
+1. Distinguish a **FIFO queue** from a **priority queue**, understanding how an abstract data type (ADT) differs from its concrete implementation.
+2. Explain the invariants of a **min-heap**, **max-heap**, and the **complete binary tree** shape.
+3. Convert between heap node positions and backing array indices.
+4. Trace **insert/push**, **peek**, **extract/pop**, **sift-up**, and **sift-down**.
+5. Analyze **O(1)**, **O(log n)**, and **O(n)** bottom-up heap construction (`heapify`).
+6. Write and use priority queues in Python with the **heapq** library.
+7. Handle elements with **equal priority**, priority updates, and task deletion under explicit rules.
+8. Select heaps for **top-k**, merging sorted sequences, shortest paths, and task scheduling.
+9. Distinguish **heapsort** from a **priority queue**, understanding trade-offs in stability, RAM, and complexity.
+10. Test heap correctness and protect systems against invalid inputs, inconsistent priorities, or heavy workloads.
 
-## 2. Hàng đợi ưu tiên là gì?
+## 2. What Is a Priority Queue?
 
-### 2.1. So sánh với hàng đợi thường
+### 2.1. Comparison with a Standard Queue
 
-**Queue (hàng đợi FIFO)** lấy ra phần tử được đưa vào sớm nhất: **First In, First Out**. Nếu thêm A, B, C thì lấy ra A, rồi B, rồi C.
+A **queue (FIFO)** removes the earliest-inserted element: **First In, First Out**. Adding A, B, C returns A, then B, then C.
 
-**Priority queue (hàng đợi ưu tiên)** lấy ra phần tử có mức ưu tiên tốt nhất theo quy tắc so sánh, **không nhất thiết là phần tử đến trước**.
+A **priority queue** removes the element with the best priority according to a comparison rule, **not necessarily the earliest arrival**.
 
-Giả sử giá trị số **nhỏ hơn nghĩa là khẩn cấp hơn**:
+Suppose **smaller numbers mean higher urgency**:
 
-| Thứ tự đến | Tác vụ | Priority |
+| Arrival order | Task | Priority |
 | ---: | --- | ---: |
-| 1 | A: tạo báo cáo nền | 5 |
-| 2 | B: phản hồi lỗi hệ thống | 1 |
-| 3 | C: gửi thông báo | 3 |
-| 4 | D: xử lý yêu cầu khẩn cấp | 0 |
+| 1 | A: generate background report | 5 |
+| 2 | B: respond to system error | 1 |
+| 3 | C: send notification | 3 |
+| 4 | D: handle urgent request | 0 |
 
-FIFO lấy A trước. Priority queue kiểu **min-priority** lấy D trước, tiếp theo B, C, A nếu tất cả tác vụ đã có trong hàng đợi trước khi bắt đầu lấy.
+FIFO takes A first. A **min-priority** queue takes D first, then B, C, A if all tasks entered the queue before extraction begins.
 
-**Lưu ý:** Nếu tác vụ đang được một worker thực thi, việc thêm tác vụ khẩn cấp mới không tự động khiến tác vụ đang chạy bị tạm dừng. Hàng đợi ưu tiên thường quyết định **tác vụ nào sẽ được chọn kế tiếp**, còn khả năng ngắt hoặc ưu tiên lại công việc đang chạy thuộc về cơ chế lập lịch khác.
+**Note:** if a worker is already executing a task, adding a new urgent task does not automatically pause the running task. A priority queue usually determines **which task is chosen next**, whereas preempting or interrupting running work belongs to a separate scheduler mechanism.
 
-### 2.2. Giao diện trừu tượng của priority queue
+### 2.2. Abstract Interface of a Priority Queue
 
-Một priority queue có thể cung cấp:
+A priority queue may provide:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| **insert(x, priority)** | Thêm một phần tử và độ ưu tiên |
-| **peek()** | Xem phần tử ưu tiên nhất mà chưa loại |
-| **extract() / pop()** | Lấy và loại phần tử ưu tiên nhất |
-| **is_empty()** | Kiểm tra rỗng |
-| **update_priority(id, p)** | Thay đổi độ ưu tiên nếu giao diện có hỗ trợ |
-| **remove(id)** | Xóa theo định danh nếu giao diện có hỗ trợ |
+| **insert(x, priority)** | Add an element with a priority |
+| **peek()** | Inspect the highest-priority element without removing it |
+| **extract() / pop()** | Retrieve and remove the highest-priority element |
+| **is_empty()** | Check whether empty |
+| **update_priority(id, p)** | Change priority if supported by the interface |
+| **remove(id)** | Delete by identifier if supported by the interface |
 
-Hai thao tác cuối không bắt buộc có trong mọi thư viện heap. Không nên giả định một cấu trúc chỉ hỗ trợ push/pop có thể cập nhật hoặc xóa phần tử bất kỳ trong O(log n) nếu không có thêm cấu trúc định vị.
+The last two operations are not required in every heap library. Do not assume a structure supporting only push/pop can update or delete an arbitrary item in O(log n) without an auxiliary lookup structure.
 
-### 2.3. Min-priority và max-priority
+### 2.3. Min-Priority and Max-Priority
 
-Nếu số nhỏ hơn được chọn trước, ta dùng **min-priority queue**. Nếu số lớn hơn được chọn trước, ta dùng **max-priority queue**.
+If smaller numbers are chosen first, use a **min-priority queue**. If larger numbers are chosen first, use a **max-priority queue**.
 
-Ví dụ:
+Examples:
 
-- **Lịch sự kiện:** Sự kiện có thời điểm xảy ra sớm nhất được xử lý trước → min-heap theo thời điểm.
-- **Top điểm cao:** Điểm cao nhất được lấy trước → max-heap theo điểm.
-- **Duy trì k điểm cao nhất:** Min-heap kích thước k giữ phần tử *kém nhất trong top-k* ở đỉnh để dễ loại khi gặp ứng viên tốt hơn.
+- **Event timeline:** the event with the earliest timestamp runs first → min-heap by timestamp.
+- **Top scores:** highest score is taken first → max-heap by score.
+- **Maintaining top-k highest scores:** a min-heap of size k holds the *weakest element in the top-k* at its root for easy eviction when a better candidate arrives.
 
-**“Ưu tiên cao nhất” là quy tắc nghiệp vụ, không đồng nghĩa với số lớn nhất.** Hãy định nghĩa rõ chiều so sánh trước khi chọn min-heap hay max-heap.
+**"Highest priority" is a business rule, not synonymous with largest number.** Always define comparison direction before picking min-heap or max-heap.
 
-## 3. Heap là gì và không phải là gì?
+## 3. What a Heap Is and Is Not
 
-**Heap** là họ cấu trúc dữ liệu duy trì một quan hệ thứ tự cục bộ. Loại thường gặp nhất là **binary heap (heap nhị phân)**.
+A **heap** is a family of data structures maintaining a local ordering relation. The most common variant is the **binary heap**.
 
-Một binary heap phải đồng thời thỏa hai tính chất:
+A binary heap must simultaneously satisfy two properties:
 
-1. **Shape property:** Có hình dạng **cây nhị phân hoàn chỉnh**.
-2. **Heap-order property:** Giá trị của cha có thứ tự phù hợp với giá trị của các con.
+1. **Shape property:** it has the shape of a **complete binary tree**.
+2. **Heap-order property:** a parent's value satisfies the required ordering relative to its children's values.
 
-### 3.1. Cây nhị phân hoàn chỉnh
+### 3.1. Complete Binary Tree
 
-Một cây nhị phân hoàn chỉnh (*complete binary tree*) có:
+A **complete binary tree** has:
 
-- Mọi tầng, trừ có thể tầng cuối, được lấp đầy.
-- Các nút trên tầng cuối được điền liên tục **từ trái sang phải**.
+- Every level except possibly the last completely filled.
+- Nodes on the last level filled contiguously **from left to right**.
 
-Ví dụ cây với bảy nút:
+Example seven-node tree:
 
 ~~~mermaid
 flowchart TD
@@ -97,27 +97,27 @@ flowchart TD
     C --> G["7"]
 ~~~
 
-Nếu thêm một nút nữa, nó được thêm vào vị trí trống bên trái nhất trên tầng tiếp theo, không đặt tùy ý.
+Adding one more node places it in the leftmost empty slot on the next level, never arbitrarily.
 
-Tính hoàn chỉnh giúp cây có chiều cao:
+Completeness gives the tree height:
 
 \[
 h=\lfloor\log_2 n\rfloor
 \]
 
-với n≥1 nếu tính độ cao bằng số cạnh trên đường dài nhất từ gốc đến lá. Vì vậy số nút trên đường từ một lá tới gốc là O(log n).
+for n≥1 when measuring height by edges on the longest root-to-leaf path. Thus the path from any leaf to the root has O(log n) nodes.
 
-### 3.2. Min-heap
+### 3.2. Min-Heap
 
-Trong **min-heap**, với mọi cạnh cha → con:
+In a **min-heap**, for every parent → child edge:
 
 \[
 key(parent)\le key(child).
 \]
 
-Hệ quả: **nút gốc có khóa nhỏ nhất** toàn bộ heap. Các con có thể lớn hoặc nhỏ hơn nhau; heap **không** bắt buộc toàn bộ mảng đã được sắp xếp.
+Consequence: **the root holds the smallest key** in the entire heap. Siblings or nodes across subtrees can be larger or smaller than one another; a heap **does not** require the entire array to be sorted.
 
-Một min-heap hợp lệ:
+A valid min-heap:
 
 ~~~text
              2
@@ -127,17 +127,17 @@ Một min-heap hợp lệ:
       9     8  6   7
 ~~~
 
-Nút 5 lớn hơn nút 3 dù đứng bên trái. Điều đó **không vi phạm** min-heap: ta chỉ yêu cầu mỗi cha không lớn hơn con trực tiếp.
+Node 5 is greater than node 3 despite sitting on the left. That **does not violate** min-heap order: each parent only needs to be no greater than its direct children.
 
-### 3.3. Max-heap
+### 3.3. Max-Heap
 
-Trong **max-heap**, với mọi cạnh cha → con:
+In a **max-heap**, for every parent → child edge:
 
 \[
 key(parent)\ge key(child).
 \]
 
-Gốc chứa khóa lớn nhất. Ví dụ:
+The root holds the largest key. Example:
 
 ~~~text
              9
@@ -147,23 +147,23 @@ Gốc chứa khóa lớn nhất. Ví dụ:
       2     5  6   3
 ~~~
 
-### 3.4. Heap khác binary search tree
+### 3.4. Heap Differs from Binary Search Tree
 
-| Thuộc tính | Binary heap | Binary search tree (BST) |
+| Property | Binary heap | Binary search tree (BST) |
 | --- | --- | --- |
-| Bất biến chính | Cha ≤ con (min-heap) hoặc cha ≥ con (max-heap) | Nhánh trái nhỏ hơn, nhánh phải lớn hơn theo quy tắc khóa |
-| Truy cập phần tử tốt nhất | O(1) tại gốc | Phụ thuộc dạng BST; có thể tìm cực trị theo nhánh |
-| Tìm một khóa bất kỳ | Thường O(n) nếu không có chỉ mục khác | O(h), có thể O(log n) nếu cây cân bằng |
-| Hình dạng | Cây nhị phân hoàn chỉnh | BST không nhất thiết hoàn chỉnh |
-| Lưu bằng mảng | Rất tự nhiên | Có thể nhưng thường dùng nút/liên kết |
+| Primary invariant | Parent ≤ child (min-heap) or parent ≥ child (max-heap) | Left branch smaller, right branch larger per key rule |
+| Access best element | O(1) at root | Depends on BST shape; extrema sit along leftmost/rightmost branch |
+| Search arbitrary key | Usually O(n) without auxiliary index | O(h), O(log n) if balanced |
+| Shape | Complete binary tree | BST is not necessarily complete |
+| Array storage | Very natural | Possible, though usually node/link-based |
 
-**Heap không phải mảng đã sắp** và **không phải BST**. Đó là hai nhầm lẫn làm sai cách suy luận về tìm kiếm phần tử bất kỳ.
+**A heap is neither a sorted array nor a BST.** Confusing either leads to invalid reasoning about searching for arbitrary keys.
 
-## 4. Biểu diễn binary heap bằng mảng
+## 4. Array Representation of a Binary Heap
 
-Do cây hoàn chỉnh, ta có thể lưu heap trong một mảng **không cần con trỏ cha/con**. Các vị trí được điền theo thứ tự tầng, từ trái sang phải.
+Because the tree is complete, a heap can be stored in an array **without parent/child pointers**. Positions are filled level by level, left to right.
 
-Với chỉ số **bắt đầu từ 0**:
+With **0-based indexing**:
 
 \[
 parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor\quad(i>0),
@@ -173,185 +173,185 @@ parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor\quad(i>0),
 left(i)=2i+1,\qquad right(i)=2i+2.
 \]
 
-Nếu chỉ số con ≥ n thì nút con ấy **không tồn tại**.
+If a child index is ≥ n, that child **does not exist**.
 
-Min-heap ở Mục 3 được lưu là:
+The min-heap from Section 3 is stored as:
 
 ~~~text
 Index:   0  1  2  3  4  5  6
 Value:  [2, 5, 3, 9, 8, 6, 7]
 ~~~
 
-Ví dụ nút ở vị trí i=2 có giá trị 3:
+For the node at i=2 with value 3:
 
-- Cha ở \(\lfloor(2-1)/2\rfloor=0\), giá trị 2.
-- Con trái ở \(2\cdot2+1=5\), giá trị 6.
-- Con phải ở \(2\cdot2+2=6\), giá trị 7.
+- Parent at \(\lfloor(2-1)/2\rfloor=0\), value 2.
+- Left child at \(2\cdot2+1=5\), value 6.
+- Right child at \(2\cdot2+2=6\), value 7.
 
-### 4.1. Vì sao lưu bằng mảng hiệu quả?
+### 4.1. Why Is Array Storage Efficient?
 
-- Không cần lưu hai tham chiếu con cho từng nút.
-- Truy cập cha/con bằng công thức chỉ số.
-- Dữ liệu nằm trong vùng bộ nhớ mảng động; có thể tận dụng tính liên tục bộ nhớ tốt hơn cấu trúc nút cấp phát rải rác.
-- Thêm phần tử vào cuối mảng duy trì hình dạng hoàn chỉnh trước khi sửa thứ tự.
+- No need to store two child references per node.
+- Parent/child locations use simple index arithmetic.
+- Data sits in a dynamic array, leveraging memory contiguity better than scattered allocated nodes.
+- Appending at the end of the array preserves completeness before restoring heap order.
 
-Chi phí cụ thể còn phụ thuộc ngôn ngữ và cách mảng lưu đối tượng. Trong Python, danh sách lưu **tham chiếu tới đối tượng**, nên không có nghĩa mọi dữ liệu của đối tượng nằm liên tiếp theo byte.
+Exact cost depends on language and how the array stores objects. In Python, a list holds **references to objects**, so object payloads are not guaranteed contiguous in bytes.
 
-### 4.2. Công thức nếu đánh số từ 1
+### 4.2. Formulas If 1-Indexed
 
-Một số tài liệu dùng mảng từ chỉ số 1:
+Some textbooks use 1-based arrays:
 
 \[
 parent(i)=\lfloor i/2\rfloor,\quad left(i)=2i,\quad right(i)=2i+1.
 \]
 
-**Không được trộn hai hệ chỉ số.** Bài này sử dụng hệ **0-based**, phù hợp với danh sách Python.
+**Never mix both indexing systems.** This lesson uses **0-based** indexing, matching Python lists.
 
-## 5. Bất biến heap và ý nghĩa của phần tử gốc
+## 5. Heap Invariant and Meaning of the Root Element
 
-Bất biến quan trọng của min-heap:
+Core min-heap invariant:
 
-> Sau mỗi thao tác hoàn chỉnh, với mọi nút khác gốc, khóa của cha không lớn hơn khóa của nút.
+> After every completed operation, for every non-root node, its parent's key is less than or equal to the node's key.
 
-Từ quan hệ bắc cầu:
+By transitivity:
 
 \[
 key(root)\le key(child)\le key(descendant)
 \]
 
-dọc theo mỗi đường đi từ gốc tới lá, ta suy ra **gốc có khóa nhỏ nhất**.
+along every root-to-leaf path, **the root holds the minimum key**.
 
-Nhưng không thể suy ra phần tử nhỏ thứ hai luôn ở vị trí cụ thể như **chỉ số 1**. Nó nằm trong số các con của gốc ở min-heap có ít nhất ba phần tử, nhưng thứ tự bên trong từng nhánh chưa được sắp toàn cục.
+However, one cannot conclude the second-smallest element always sits at a fixed slot like **index 1**. In a min-heap of at least three elements it lies among the root's children, yet branches are not globally sorted.
 
-### 5.1. Hai bất biến phải cùng được giữ
+### 5.1. Two Invariants Must Hold Together
 
-1. **Hình dạng hoàn chỉnh:** Khi thêm, vị trí mới là ô cuối; khi bớt, lấy nút cuối thay vị trí gốc.
-2. **Quan hệ thứ tự cha–con:** Sau khi thay đổi hình dạng, sửa heap bằng cách đưa một phần tử lên hoặc xuống.
+1. **Complete shape:** When adding, the new position is the last slot; when removing, the last node replaces the root.
+2. **Parent–child order:** After altering shape, repair the heap by moving one element upward or downward.
 
-Đây là lý do heap có những thao tác riêng **sift-up** và **sift-down**, thay vì gọi một thuật toán sắp xếp toàn bộ sau mỗi thay đổi.
+This is why heaps use dedicated **sift-up** and **sift-down** operations instead of re-sorting the whole array after every change.
 
-## 6. Thêm phần tử: push và sift-up
+## 6. Adding an Element: Push and Sift-Up
 
-Giả sử min-heap ban đầu:
+Start with min-heap:
 
 ~~~text
 [2, 5, 3, 9, 8, 6, 7]
 ~~~
 
-Ta thêm giá trị **1**.
+We add value **1**.
 
-### 6.1. Bước 1 — thêm ở cuối
+### 6.1. Step 1 — Append at the End
 
 ~~~text
 [2, 5, 3, 9, 8, 6, 7, 1]
                        ^
-                    vị trí 7
+                    index 7
 ~~~
 
-Hình dạng cây vẫn hoàn chỉnh, nhưng 1 nhỏ hơn cha là 9 nên vi phạm thứ tự min-heap.
+Tree shape stays complete, yet 1 is smaller than its parent 9, violating min-heap order.
 
-### 6.2. Bước 2 — so sánh với cha và đổi chỗ
+### 6.2. Step 2 — Compare with Parent and Swap
 
-Cha của vị trí 7 là vị trí 3, giá trị 9:
+Parent of index 7 is index 3, value 9:
 
 ~~~text
 [2, 5, 3, 1, 8, 6, 7, 9]
 ~~~
 
-Giá trị 1 ở vị trí 3; cha của nó là vị trí 1, giá trị 5:
+Value 1 is at index 3; its parent is index 1, value 5:
 
 ~~~text
 [2, 1, 3, 5, 8, 6, 7, 9]
 ~~~
 
-Giá trị 1 ở vị trí 1; cha là vị trí 0, giá trị 2:
+Value 1 is at index 1; its parent is index 0, value 2:
 
 ~~~text
 [1, 2, 3, 5, 8, 6, 7, 9]
 ~~~
 
-Giá trị 1 đã tới gốc, heap hợp lệ.
+Value 1 reached the root; the heap is valid.
 
-### 6.3. Quy tắc sift-up
+### 6.3. Sift-Up Rule
 
-Trong min-heap, sau khi thêm ở cuối:
+In a min-heap, after appending at the end:
 
-1. Đặt i là chỉ số phần tử vừa thêm.
-2. Trong khi i>0 và khóa tại i **nhỏ hơn** khóa tại cha của i:
-   - Đổi chỗ hai phần tử.
-   - Đặt i thành chỉ số cha.
-3. Dừng khi đã tới gốc hoặc cha không lớn hơn phần tử.
+1. Set i to the newly appended element's index.
+2. While i>0 and key at i is **strictly less than** key at i's parent:
+   - Swap the two elements.
+   - Set i to parent index.
+3. Stop upon reaching the root or when parent is no larger than the element.
 
-Với khóa bằng nhau, **không cần đổi chỗ** nếu dùng quy tắc so sánh nghiêm ngặt. Nhưng điều này **không đủ bảo đảm tính ổn định của toàn bộ priority queue** vì những thao tác pop về sau có thể làm đảo thứ tự các phần tử ngang khóa.
+On equal keys, **no swap is needed** under strict comparison. However, that alone **does not make the priority queue stable**, because later pop operations can reorder equal-key elements.
 
-### 6.4. Độ phức tạp
+### 6.4. Complexity
 
-Một phần tử đi qua tối đa chiều cao của heap:
+An element travels at most the height of the heap:
 
 \[
 T_{push}(n)=O(\log n).
 \]
 
-Thêm vào cuối mảng động thường O(1) khấu hao; bước sửa heap O(log n) trường hợp xấu. Bộ nhớ phụ của sift-up lặp là O(1), không tính việc mảng cần chỗ chứa phần tử mới.
+Appending at the end of a dynamic array is typically O(1) amortized; heap repair is O(log n) worst-case. Auxiliary space for iterative sift-up is O(1), excluding array storage for the new item.
 
-Trường hợp tốt nhất, phần tử mới không nhỏ hơn cha, nên sift-up chỉ cần O(1) phép so sánh.
+In the best case, the new item is already ≥ its parent, so sift-up uses O(1) comparisons.
 
-## 7. Lấy phần tử ưu tiên nhất: pop và sift-down
+## 7. Extracting the Top-Priority Element: Pop and Sift-Down
 
-Với min-heap:
+Given min-heap:
 
 ~~~text
 [1, 2, 3, 5, 8, 6, 7, 9]
 ~~~
 
-Ta muốn **pop** phần tử nhỏ nhất là 1.
+We want to **pop** the minimum element 1.
 
-### 7.1. Bước 1 — lấy gốc, đưa nút cuối lên gốc
+### 7.1. Step 1 — Remove Root, Move Last Node to Root
 
-Lấy gốc 1 ra và chuyển phần tử cuối **9** tới gốc:
+Extract root 1 and place last element **9** at the root:
 
 ~~~text
 [9, 2, 3, 5, 8, 6, 7]
 ~~~
 
-Cây vẫn hoàn chỉnh, nhưng 9 lớn hơn các con 2 và 3, vi phạm thứ tự heap.
+Tree stays complete, yet 9 exceeds its children 2 and 3, violating heap order.
 
-### 7.2. Bước 2 — chọn con nhỏ hơn để hoán đổi
+### 7.2. Step 2 — Pick the Smaller Child to Swap
 
-So sánh 9 với hai con 2 và 3, chọn **2**:
+Compare 9 with children 2 and 3; pick **2**:
 
 ~~~text
 [2, 9, 3, 5, 8, 6, 7]
 ~~~
 
-Giá trị 9 ở vị trí 1 có các con 5 và 8; chọn 5:
+Value 9 at index 1 has children 5 and 8; pick 5:
 
 ~~~text
 [2, 5, 3, 9, 8, 6, 7]
 ~~~
 
-Giá trị 9 ở vị trí 3 không còn con. Heap hợp lệ.
+Value 9 at index 3 has no children. Heap is valid.
 
-### 7.3. Quy tắc sift-down
+### 7.3. Sift-Down Rule
 
-1. Đặt i ở gốc hoặc vị trí cần sửa.
-2. Tìm con có khóa **nhỏ nhất** giữa con trái và con phải đang tồn tại.
-3. Nếu khóa tại i không lớn hơn khóa của con nhỏ nhất thì dừng.
-4. Nếu lớn hơn, đổi chỗ với con đó và tiếp tục từ vị trí mới.
+1. Set i at the root or target repair position.
+2. Find the child with the **smallest** key among existing left and right children.
+3. If key at i is no greater than that smallest child's key, stop.
+4. Otherwise swap with that child and continue from the new position.
 
-Nếu heap là **max-heap**, quy tắc đảo chiều: chọn **con lớn hơn** và đổi chỗ khi cha nhỏ hơn con đó.
+For a **max-heap**, reverse the rule: pick the **larger child** and swap when parent is smaller than that child.
 
-### 7.4. Độ phức tạp
+### 7.4. Complexity
 
-- **peek/root:** O(1), với điều kiện heap không rỗng.
-- **pop:** O(log n) trường hợp xấu vì phần tử thay gốc có thể đi từ gốc xuống lá.
-- **Bộ nhớ phụ** của sift-down lặp: O(1).
+- **peek/root:** O(1), provided heap is non-empty.
+- **pop:** O(log n) worst case as the replacement element can travel from root to leaf.
+- **Auxiliary space** of iterative sift-down: O(1).
 
-Nếu heap rỗng, pop phải trả lỗi hoặc giá trị báo rỗng theo hợp đồng giao diện. Python heapq.heappop trên list rỗng phát sinh **IndexError**.
+When empty, `pop` must raise an error or return an empty indicator per contract. Python's `heapq.heappop` on an empty list raises **IndexError**.
 
-## 8. Mô phỏng một heap nhị phân bằng Python
+## 8. Simulating a Binary Heap in Python
 
-Đoạn mã dưới đây hiện thực **min-heap với các khóa số** để thấy thuật toán bên trong; trong dự án thật, nên ưu tiên thư viện chuẩn khi chỉ cần push/pop.
+The code below implements a **min-heap for numeric keys** to reveal the internals; in real projects, prefer the standard library when only push/pop are needed.
 
 ~~~python
 class MinHeap:
@@ -420,43 +420,43 @@ print([h.pop() for _ in range(len(h))])
 # [1, 2, 3, 5, 7, 9]
 ~~~
 
-### 8.1. Các trường hợp biên cần kiểm tra
+### 8.1. Edge Cases to Test
 
-- Heap rỗng: peek/pop phát sinh lỗi theo hợp đồng.
-- Một phần tử: pop trả chính phần tử đó và heap trở thành rỗng.
-- Hai phần tử: chỉ có con trái, không được truy cập con phải ngoài phạm vi.
-- Nhiều phần tử bằng nhau: không vi phạm bất biến khi cha bằng con.
-- Số âm và số 0: vẫn hợp lệ nếu dùng phép so sánh số thống nhất.
-- Giá trị **NaN** hoặc các kiểu không so sánh được: cần chính sách dữ liệu, không nên đưa trực tiếp vào heap như các khóa số thông thường.
+- Empty heap: peek/pop raise per contract.
+- Single element: pop returns that element and leaves heap empty.
+- Two elements: only left child exists; never access right child out of bounds.
+- Duplicate equal values: parent equal to child does not violate invariant.
+- Negative numbers and 0: valid under consistent numeric comparison.
+- **NaN** or incomparable types: require explicit data policy; never feed straight into a heap as normal numeric keys.
 
-### 8.2. Bất biến và chứng minh ngắn
+### 8.2. Invariants and Short Proof
 
-**Push:** Trước khi thêm, heap hợp lệ. Thêm phần tử ở cuối chỉ có thể vi phạm trên đường từ phần tử mới về gốc. Sift-up sửa từng cặp cha–con bị vi phạm và dừng khi quan hệ hợp lệ; các nhánh còn lại không đổi.
+**Push:** Before adding, the heap is valid. Appending at the end can only violate heap order along the path from the new element to the root. Sift-up repairs each violated parent–child pair and stops once order holds; other branches remain untouched.
 
-**Pop:** Trước khi lấy, gốc là phần tử nhỏ nhất. Đưa nút cuối vào gốc giữ hình dạng hoàn chỉnh; các nhánh còn lại vẫn có thứ tự. Sift-down đưa phần tử thay thế xuống đúng vị trí, khôi phục quan hệ cha–con.
+**Pop:** Before extracting, the root is the minimum element. Moving the last node to the root preserves completeness; subtrees remain ordered. Sift-down moves the replacement down into its valid spot, restoring parent–child order.
 
-Tính đúng không dựa trên việc mảng đã được sắp toàn bộ, mà dựa trên **bất biến cục bộ** kết hợp với hình dạng hoàn chỉnh.
+Correctness does not rely on the whole array being sorted, but on **local invariants** combined with completeness.
 
-## 9. Xây heap từ một mảng: vì sao heapify là O(n)?
+## 9. Building a Heap from an Array: Why Is Heapify O(n)?
 
-Giả sử có sẵn n phần tử trong mảng và muốn biến nó thành heap.
+Suppose we have n elements in an array and want to turn it into a heap.
 
-Có hai cách:
+Two approaches:
 
-1. **Lần lượt push:** n thao tác push, chặn trên thời gian O(n log n).
-2. **Bottom-up heapify:** Bắt đầu từ nút trong cuối cùng và sift-down từng nút về phía gốc, tổng thời gian **O(n)**.
+1. **Repeated push:** n pushes, upper-bounded by O(n log n) time.
+2. **Bottom-up heapify:** start at the last internal node and sift-down backward toward the root; total time **O(n)**.
 
-### 9.1. Thuật toán bottom-up
+### 9.1. Bottom-Up Algorithm
 
-Mọi nút lá đều đã là một heap hợp lệ gồm đúng một nút. Với cách đánh số từ 0, các nút có con nằm ở những chỉ số:
+Every leaf is already a valid one-node heap. Under 0-based indexing, nodes with children occupy indices:
 
 \[
 0,1,\ldots,\lfloor n/2\rfloor-1.
 \]
 
-Ta duyệt từ \(\lfloor n/2\rfloor-1\) về 0, gọi sift-down tại mỗi nút. Khi đến nút i, các cây con của nó đã được heapify.
+Iterate backward from \(\lfloor n/2\rfloor-1\) down to 0, calling sift-down at each node. Upon reaching node i, its child subtrees are already valid heaps.
 
-Ví dụ bằng thư viện Python:
+Python library example:
 
 ~~~python
 import heapq
@@ -465,41 +465,41 @@ a = [9, 4, 7, 1, 3, 8, 2]
 heapq.heapify(a)
 
 print(a[0])  # 1
-# Không giả định toàn bộ a được sắp tăng dần.
+# Do not assume the entire list a is sorted ascending.
 ~~~
 
-### 9.2. Tại sao không phải O(n log n)?
+### 9.2. Why Not O(n log n)?
 
-Nhìn sơ, có O(n) nút và mỗi sift-down tốn tối đa O(log n), nên O(n log n) là **chặn trên đúng nhưng lỏng**. Phân tích chặt hơn:
+At first glance, there are O(n) nodes and each sift-down takes at most O(log n), making O(n log n) a **valid yet loose upper bound**. Tighter analysis:
 
-- Khoảng một nửa các nút là **lá**, không cần sift-down.
-- Khoảng một phần tư số nút cách lá nhiều nhất một tầng.
-- Khoảng một phần tám số nút cách lá nhiều nhất hai tầng.
-- Chỉ rất ít nút ở gần gốc mới có thể đi xuống nhiều tầng.
+- Roughly half the nodes are **leaves**, needing zero sift-downs.
+- Roughly one-quarter of nodes sit at most one level above leaves.
+- Roughly one-eighth sit at most two levels above leaves.
+- Very few nodes near the root can travel many levels down.
 
-Tổng công việc bị chặn bởi biểu thức dạng:
+Total work is bounded by an expression of the form:
 
 \[
 T(n)\le Cn\sum_{h=0}^{\infty}\frac{h}{2^{h+1}}.
 \]
 
-Tổng chuỗi trên hội tụ về một hằng số, nên:
+The series converges to a constant, so:
 
 \[
 \boxed{T_{heapify}(n)=O(n).}
 \]
 
-Với phép so sánh các khóa kích thước bị chặn, xây heap từ n phần tử cũng có chặn dưới Ω(n) trong mô hình này, nên thường nói **Θ(n)**.
+With bounded-size key comparisons, building a heap of n items also has lower bound Ω(n) in this model, commonly written **Θ(n)**.
 
-### 9.3. Không nhầm heapify với sort
+### 9.3. Do Not Confuse Heapify with Sort
 
-**heapify(a)** đưa a về trạng thái thỏa bất biến heap. Nó **không sắp toàn bộ phần tử trong mảng**.
+**heapify(a)** puts `a` into a state satisfying the heap invariant. It **does not sort all elements in the array**.
 
-Nếu muốn lấy tất cả phần tử theo thứ tự tăng dần, cần lặp **heappop** n lần, với tổng thời gian O(n log n). Đó là một tác vụ khác.
+To extract all elements in ascending order requires calling **heappop** n times, totaling O(n log n). That is a different task.
 
-## 10. Dùng heapq trong Python
+## 10. Using `heapq` in Python
 
-Thư viện chuẩn **heapq** cung cấp thao tác min-heap trên **list**.
+The standard library **heapq** provides min-heap operations directly on a **list**.
 
 ~~~python
 import heapq
@@ -517,25 +517,25 @@ print(heapq.heappop(h))      # 2
 print(len(h))                # 2
 ~~~
 
-### 10.1. Một số thao tác phổ biến
+### 10.1. Common Operations
 
-| Hàm / thao tác | Ý nghĩa | Thời gian điển hình |
+| Function / operation | Meaning | Typical time |
 | --- | --- | --- |
-| **heapq.heapify(h)** | Biến list thành min-heap tại chỗ | O(n) |
-| **heapq.heappush(h, x)** | Thêm x | O(log n) |
-| **heapq.heappop(h)** | Lấy phần tử nhỏ nhất | O(log n) |
-| **h[0]** | Xem phần tử nhỏ nhất nếu h không rỗng | O(1) |
-| **heapq.heappushpop(h, x)** | Đưa x vào rồi lấy phần tử nhỏ nhất trong một thao tác kết hợp | O(log n) trường hợp xấu |
-| **heapq.heapreplace(h, x)** | Lấy phần tử nhỏ nhất cũ rồi đưa x vào | O(log n), yêu cầu heap không rỗng |
-| **heapq.nsmallest(k, items)** | Lấy k phần tử nhỏ nhất | Phụ thuộc k và cách triển khai |
-| **heapq.nlargest(k, items)** | Lấy k phần tử lớn nhất | Phụ thuộc k và cách triển khai |
+| **heapq.heapify(h)** | Transform list into a min-heap in place | O(n) |
+| **heapq.heappush(h, x)** | Add x | O(log n) |
+| **heapq.heappop(h)** | Extract smallest element | O(log n) |
+| **h[0]** | Inspect smallest element if h non-empty | O(1) |
+| **heapq.heappushpop(h, x)** | Push x then pop smallest in one combined call | O(log n) worst case |
+| **heapq.heapreplace(h, x)** | Pop old smallest then push x | O(log n), requires non-empty heap |
+| **heapq.nsmallest(k, items)** | Return k smallest items | Depends on k and implementation |
+| **heapq.nlargest(k, items)** | Return k largest items | Depends on k and implementation |
 
-**heappushpop** và **heapreplace** không giống nhau:
+**heappushpop** and **heapreplace** differ:
 
-- heappushpop(h, x) trả **phần tử nhỏ nhất của heap sau khi thêm x**; x có thể chính là phần tử trả về, nên heap cũ có thể giữ nguyên.
-- heapreplace(h, x) luôn trả **gốc cũ**, rồi đặt x vào heap; x có thể nhỏ hơn giá trị đã trả.
+- `heappushpop(h, x)` returns the **smallest element after adding x**; x itself may be returned, leaving the old heap intact.
+- `heapreplace(h, x)` always returns the **old root**, then inserts x; x may be smaller than the value returned.
 
-Ví dụ:
+Example:
 
 ~~~python
 h1 = [3, 5, 7]
@@ -549,11 +549,11 @@ print(heapq.heapreplace(h2, 1))  # 3
 print(h2[0])                     # 1
 ~~~
 
-Không dùng heapreplace trên heap rỗng: nó phát sinh IndexError.
+Do not call `heapreplace` on an empty heap: it raises `IndexError`.
 
-### 10.2. Có sẵn max-heap không?
+### 10.2. Is There a Built-In Max-Heap?
 
-Một cách thông dụng với khóa số là đưa vào **giá trị âm**:
+A common technique for numeric keys is pushing **negated values**:
 
 ~~~python
 import heapq
@@ -568,11 +568,11 @@ print(-heapq.heappop(max_heap))  # 95
 print(-heapq.heappop(max_heap))  # 81
 ~~~
 
-Cách đảo dấu chỉ phù hợp với **khóa số có phép âm hợp lệ**; không thể áp dụng trực tiếp cho chuỗi hoặc đối tượng tùy ý. Với dữ liệu phức tạp, hãy xây khóa so sánh phù hợp hoặc dùng giao diện max-heap nếu môi trường Python cụ thể cung cấp và đã xác nhận phiên bản.
+Negation only works for **numeric keys with valid negation**; it cannot apply directly to strings or arbitrary objects. For complex data, construct an appropriate comparison key or use a max-heap API if verified available in your specific Python runtime version.
 
-## 11. Đưa bản ghi có nhiều trường vào heap
+## 11. Storing Multi-Field Records in a Heap
 
-Tác vụ thường không chỉ là một số:
+Tasks are rarely just a bare number:
 
 ~~~text
 task_id: "grading-17"
@@ -581,7 +581,7 @@ created_at: "..."
 payload: {...}
 ~~~
 
-Một cách thông dụng là đẩy **tuple**, vì Python so sánh tuple theo thứ tự từ điển: so trường đầu tiên, nếu bằng thì so trường tiếp theo.
+A common pattern is pushing **tuples**, as Python compares tuples lexicographically: compare the first field, then the next on ties.
 
 ~~~python
 import heapq
@@ -600,24 +600,24 @@ while heap:
 # 3 notify
 ~~~
 
-Trong ví dụ, số priority **nhỏ hơn nghĩa là được xử lý trước**. Nếu hai task có cùng priority, Python tiếp tục so sánh **name** theo thứ tự từ điển, nên kết quả **không dựa trên thời điểm thêm**.
+Here **smaller priority numbers are processed first**. If two tasks share the same priority, Python compares **name** lexicographically, so output **does not reflect insertion time**.
 
-### 11.1. Vấn đề khi hai khóa ngang nhau
+### 11.1. The Tie-Breaking Problem
 
-Giả sử đẩy:
+Suppose we push:
 
 ~~~python
 heapq.heappush(heap, (1, {"task": "A"}))
 heapq.heappush(heap, (1, {"task": "B"}))
 ~~~
 
-Hai phần tử có cùng số 1; khi cần so sánh đến dictionary, Python không định nghĩa phép nhỏ hơn giữa hai dictionary trong Python 3. Thao tác có thể phát sinh **TypeError**. Thậm chí thao tác bị lỗi giữa chừng có thể khiến danh sách không còn đáng tin để tiếp tục dùng mà không kiểm tra.
+Both items share priority 1; when comparing ties reaches the dictionary, Python 3 does not define `<` between two dicts. This raises **TypeError**. Failing mid-operation can even leave the heap list unreliable to reuse without inspection.
 
-Không nên dựa vào việc payload ngẫu nhiên có thể so sánh được. Cách tốt hơn là **tách khóa so sánh khỏi payload** và thêm một khóa phá hòa duy nhất.
+Never depend on payloads happening to be comparable. Better practice is **separating comparison keys from payload** and adding a unique tie-breaker key.
 
-## 12. Tính ổn định: dùng bộ đếm thứ tự đến
+## 12. Stability: Using an Arrival-Order Counter
 
-**Heap không tự bảo đảm FIFO giữa những phần tử bằng độ ưu tiên.** Nếu muốn các tác vụ cùng ưu tiên được phục vụ theo thứ tự thêm, hãy đưa **chỉ số thứ tự đến** vào khóa.
+**A heap does not automatically guarantee FIFO among equal-priority items.** To serve equal-priority tasks in insertion order, include an **arrival sequence number** in the tuple key.
 
 ~~~python
 import heapq
@@ -647,56 +647,56 @@ while queue:
 # 2 2 C
 ~~~
 
-Tuple được so sánh theo:
+Tuples compare by:
 
-1. **priority** tăng dần;
-2. **sequence** tăng dần nếu priority bằng nhau;
-3. **task** không bao giờ cần đem ra so sánh vì sequence là duy nhất trong phạm vi hàng đợi.
+1. **priority** ascending;
+2. **sequence** ascending on priority ties;
+3. **task** is never compared because sequence is unique within the queue.
 
-Cách này đạt được thứ tự **ưu tiên trước, FIFO giữa các phần tử ngang ưu tiên** theo thời điểm thêm.
+This achieves **priority first, FIFO among equal-priority items** by arrival order.
 
-### 12.1. Phân biệt ổn định và tất định
+### 12.1. Distinguishing Stability from Determinism
 
-- **Ổn định giữa khóa bằng nhau:** Bảo toàn thứ tự đến trong phạm vi queue.
-- **Tất định:** Cùng thứ tự sự kiện và cùng quy tắc thì cho kết quả giống nhau.
-- **Đúng thứ tự nghiệp vụ:** Có thể cần thêm deadline, loại công việc hoặc chính sách điều phối khác.
+- **Tie stability:** preserves arrival order within the queue.
+- **Determinism:** identical event sequences and rules yield identical results.
+- **Business correctness:** may also require deadlines, job types, or custom scheduling rules.
 
-Trong hệ thống phân tán, thứ tự đến tại hai máy có thể khác nhau. Bộ đếm cục bộ chỉ ghi nhận **thứ tự nhận trong cùng một queue**, không tạo thứ tự nhân quả toàn cục của mọi sự kiện.
+In distributed systems, arrival order on two machines may differ. A local counter records only **receipt order within a single queue**, not a global causal order across all events.
 
-## 13. Thay đổi ưu tiên và xóa tác vụ: điểm khó của heap
+## 13. Changing Priority and Deleting Tasks: Where Heaps Get Tricky
 
-Giả sử một tác vụ đang có ưu tiên 5 và được nâng thành ưu tiên 1. Ta muốn hàng đợi chọn nó sớm hơn.
+Suppose a task at priority 5 is promoted to priority 1 so the queue picks it sooner.
 
-**Heapq không cung cấp trực tiếp phương thức decrease-key theo task ID** hoặc xóa một task tùy ý trong O(log n). Vì sao?
+**`heapq` provides no direct decrease-key by task ID** or arbitrary O(log n) deletion. Why?
 
-- Heap biết vị trí phần tử trong mảng, nhưng **không có ánh xạ mặc định từ task ID tới chỉ số hiện tại**.
-- Tìm một task bất kỳ bằng quét mảng có thể tốn O(n).
-- Nếu đã biết vị trí, có thể sửa khóa và sift-up/sift-down theo hướng thích hợp, nhưng mọi lần hoán đổi phải cập nhật ánh xạ ID → chỉ số nếu có.
+- A heap tracks element indices in its array, yet **has no built-in mapping from task ID to current heap index**.
+- Finding an arbitrary task by scanning the array costs O(n).
+- Once the index is known, updating the key and running sift-up/sift-down works, provided every swap also updates the ID → index map.
 
-### 13.1. Cách 1 — indexed heap
+### 13.1. Approach 1 — Indexed Heap
 
-Dùng thêm dictionary:
+Maintain an auxiliary dictionary:
 
 ~~~text
 task_id -> heap_index
 ~~~
 
-Mỗi khi hai phần tử đổi chỗ, cập nhật chỉ số của cả hai. Khi đó có thể:
+Whenever two heap items swap, update both indices in the dictionary. This supports:
 
-- Tìm vị trí task trung bình O(1).
-- Sửa priority rồi sift-up hoặc sift-down O(log n).
-- Xóa task bằng đổi chỗ với phần tử cuối rồi sửa heap O(log n).
+- Locating a task in expected O(1).
+- Updating priority and sifting up or down in O(log n).
+- Removing a task by swapping with the last slot and repairing in O(log n).
 
-Nhưng triển khai phức tạp hơn và cần giữ bất biến **dictionary luôn khớp vị trí thực trong heap**.
+However, implementation is more complex and must maintain the invariant that **the dictionary always matches actual heap indices**.
 
-### 13.2. Cách 2 — lazy deletion
+### 13.2. Approach 2 — Lazy Deletion
 
-Một chiến lược dễ dùng với heapq là **không tìm/xóa phần tử cũ ngay**. Khi ưu tiên thay đổi:
+An easy strategy with `heapq` **does not search/remove the old entry immediately**. On priority change:
 
-1. Đưa một **entry mới** vào heap.
-2. Cập nhật dictionary cho biết entry nào **còn hiệu lực** với task ID.
-3. Khi pop gặp entry đã cũ, bỏ qua.
-4. Chỉ trả entry đang hợp lệ.
+1. Push a **new entry** onto the heap.
+2. Update a dictionary tracking which entry is **currently valid** for each task ID.
+3. On pop, discard stale entries.
+4. Return only currently valid entries.
 
 ~~~python
 import heapq
@@ -714,7 +714,7 @@ class UpdatablePriorityQueue:
         heapq.heappush(self.heap, (priority, order, task_id))
 
     def remove(self, task_id):
-        # O(1) trung bình; entry cũ còn nằm trong heap cho tới khi được pop.
+        # Average O(1); old entry stays in heap until popped.
         return self.current.pop(task_id, None) is not None
 
     def pop(self):
@@ -726,7 +726,7 @@ class UpdatablePriorityQueue:
         raise IndexError("pop from empty priority queue")
 
     def __len__(self):
-        # Số task còn hoạt động, không phải số entry trong heap.
+        # Active task count, not total entries in heap.
         return len(self.current)
 
 
@@ -740,44 +740,44 @@ print(q.pop())  # ('B', 2)
 print(len(q))   # 0
 ~~~
 
-### 13.3. Đánh đổi của lazy deletion
+### 13.3. Trade-Offs of Lazy Deletion
 
-Ưu điểm:
+Pros:
 
-- Không cần cập nhật chỉ số mỗi lần swap.
-- Mỗi lần thêm/cập nhật dùng heappush O(log m), với m là **số entry đang lưu trong heap**, bao gồm entry hết hiệu lực.
-- Mỗi entry hết hiệu lực được bỏ qua nhiều nhất một lần khi pop, nên chi phí bỏ qua có thể phân tích khấu hao qua một chuỗi thao tác.
+- No need to update indices on every swap.
+- Each add/update calls `heappush` in O(log m), where m is **total entries in the heap**, including stale ones.
+- Each stale entry is skipped at most once on pop, so skipping work amortizes across an operation sequence.
 
-Nhược điểm:
+Cons:
 
-- **heap có thể chứa nhiều entry cũ**, lớn hơn nhiều so với số task đang hoạt động.
-- Một lời gọi pop có thể phải lấy ra nhiều entry cũ, vì vậy **không bảo đảm O(log n) trường hợp xấu cho riêng một pop** nếu n chỉ đếm số task còn hoạt động.
-- Nếu không có thao tác pop hoặc có quá nhiều lần cập nhật, bộ nhớ có thể tăng.
+- **The heap may accumulate many stale entries**, far outnumbering active tasks.
+- A single `pop` might discard many stale entries, so **worst-case O(log n) for an individual pop is not guaranteed** if n counts active tasks only.
+- Without pops or under heavy updates, memory can grow substantially.
 
-Khi cần hệ thống chạy dài hạn, cân nhắc **rebuild heap từ các entry còn hiệu lực** theo ngưỡng thích hợp, hoặc dùng indexed heap nếu yêu cầu cập nhật liên tục. Việc rebuild có chi phí O(m) theo số entry được xem xét, nhưng có thể khống chế kích thước heap.
+For long-running services, consider **rebuilding the heap from active entries** at a threshold, or using an indexed heap if updates are continual. Rebuilding costs O(m) in inspected entries, yet caps heap bloat.
 
-## 14. Bài toán top-k: vì sao dùng min-heap để tìm điểm cao?
+## 14. The Top-k Problem: Why Use a Min-Heap for Highest Scores?
 
-Giả sử có n bài làm và chỉ cần **k bài có điểm cao nhất**. Sắp toàn bộ n bản ghi có thể tốn O(n log n), dù chỉ xuất k phần tử.
+Suppose there are n submissions and we only want the **k highest-scoring submissions**. Sorting all n records costs O(n log n), even when only k items are output.
 
-Một cách làm là duy trì **min-heap kích thước k**:
+One solution maintains a **min-heap of size k**:
 
-1. Đưa k ứng viên đầu tiên vào heap.
-2. Gốc heap là **ứng viên kém nhất trong top-k hiện có**.
-3. Với ứng viên mới, nếu tốt hơn gốc, thay gốc bằng ứng viên mới.
-4. Sau khi duyệt hết, heap chứa k ứng viên tốt nhất theo quy tắc đã định.
-5. Nếu cần xuất theo thứ tự giảm, sắp hoặc pop k phần tử cuối cùng.
+1. Insert the first k candidates into the heap.
+2. The heap root is the **weakest candidate currently in the top-k**.
+3. For each new candidate, if it beats the root, replace the root with the new candidate.
+4. After scanning everything, the heap holds the k best candidates per the defined rule.
+5. If descending output is required, sort or pop those final k items.
 
-### 14.1. Mã Python có quy tắc phá hòa
+### 14.1. Python Code with Tie-Breaking
 
-Yêu cầu: điểm cao hơn ưu tiên hơn; nếu điểm bằng nhau, bài đến **sớm hơn** được chọn trước. Giả sử mỗi bản ghi có khóa số **score** hợp lệ.
+Requirement: higher score is better; on score ties, **earlier arrivals** come first. Assume each record has a valid numeric **score**.
 
 ~~~python
 import heapq
 
 def top_k(records, k):
     if type(k) is not int or k < 0:
-        raise ValueError("k phai la so nguyen khong am")
+        raise ValueError("k must be a non-negative integer")
     if k == 0:
         return []
 
@@ -786,8 +786,8 @@ def top_k(records, k):
     for index, record in enumerate(records):
         score = record["score"]
 
-        # Khóa tốt hơn là (score lớn, index nhỏ).
-        # Trong min-heap, ứng viên tệ nhất là tuple nhỏ nhất.
+        # Better key is (larger score, smaller index).
+        # In a min-heap, the weakest candidate has the smallest tuple.
         entry = (score, -index, record)
 
         if len(heap) < k:
@@ -795,7 +795,7 @@ def top_k(records, k):
         elif entry[:2] > heap[0][:2]:
             heapq.heapreplace(heap, entry)
 
-    # Trả điểm giảm dần, nếu hòa thì chỉ số gốc tăng dần.
+    # Return descending score, breaking ties by ascending original index.
     return [
         entry[2]
         for entry in sorted(heap, key=lambda e: (-e[0], -e[1]))
@@ -813,90 +813,90 @@ print([x["id"] for x in top_k(records, 2)])
 # ['B', 'C']
 ~~~
 
-Khóa \((score,-index)\) làm cho điểm cao là tốt hơn; với điểm hòa, bản ghi đến sớm có \(-index\) lớn hơn và vì vậy được giữ lại trước. **Index duy nhất** cũng ngăn Python phải so sánh trực tiếp các dictionary payload khi hai khóa số hòa.
+The key \((score,-index)\) favors higher scores; on ties, earlier arrivals have larger \(-index\) and are retained first. The **unique index** also prevents Python from comparing payload dictionaries when numeric scores tie.
 
-### 14.2. Phân tích chi phí
+### 14.2. Cost Analysis
 
-Với n phần tử và k>0:
+For n elements and k>0:
 
-- Bộ nhớ giữ heap là **O(min(k,n))**.
-- Mỗi ứng viên sau khi heap đầy cần tối đa O(log k) để thay gốc.
-- Chi phí duyệt thường **O(n log k)** trong trường hợp xấu khi n≥k.
-- Sắp k kết quả cuối để xuất theo thứ tự tốn **O(k log k)**.
+- Heap space is **O(min(k,n))**.
+- Each candidate once the heap has k items takes at most O(log k) to replace the root.
+- Scanning cost is typically **O(n log k)** worst case when n≥k.
+- Sorting the final k results for ordered output costs **O(k log k)**.
 
-Vì vậy có thể ghi tổng:
+Total time can be written:
 
 \[
 T(n,k)=O(n\log(k+1)+k\log(k+1)).
 \]
 
-Nếu k nhỏ so với n, bộ nhớ và công việc thường thấp hơn sắp toàn bộ. Nếu k gần n, lợi ích giảm; có thể cân nhắc sorted hoặc một thuật toán khác.
+When k is small relative to n, memory and work are much lower than sorting all items. When k approaches n, gains shrink; `sorted` or another selection algorithm may fit better.
 
-### 14.3. Phải định nghĩa “top-k” khi đồng hạng
+### 14.3. Define "Top-k" on Ties
 
-Có ít nhất hai chính sách:
+At least two policies exist:
 
-1. **Trả đúng k bản ghi:** Phải có quy tắc phá hòa như thời gian hoặc ID.
-2. **Trả tất cả bản ghi cùng hạng k:** Số kết quả có thể **lớn hơn k**, nên heap kích thước đúng k không tự chứa đủ mọi bản ghi đồng hạng.
+1. **Return exactly k records:** requires a tie-breaker such as timestamp or ID.
+2. **Return all records tied at the k-th rank:** output count can **exceed k**, so a fixed size-k heap alone cannot retain every tied item.
 
-Các chính sách này khác nhau cả về kết quả và chi phí bộ nhớ. Không thể chọn cấu trúc dữ liệu chính xác nếu chưa xác định ngữ nghĩa của “top-k”.
+These policies differ in both outputs and memory cost. One cannot pick the exact data structure until "top-k" tie semantics are defined.
 
-## 15. Heap sort: sắp xếp toàn bộ bằng heap
+## 15. Heapsort: Sorting Completely with a Heap
 
-Heap còn là nền tảng của **heapsort**.
+Heaps also power **heapsort**.
 
-Để sắp mảng tăng dần theo kiểu **max-heap tại chỗ**:
+To sort an array ascending using an **in-place max-heap**:
 
-1. Biến mảng thành max-heap.
-2. Hoán đổi gốc (phần tử lớn nhất) với phần tử cuối vùng chưa sắp.
-3. Giảm kích thước heap hiệu lực đi một.
-4. Sift-down từ gốc để sửa heap.
-5. Lặp tới khi không còn vùng chưa sắp.
+1. Turn the array into a max-heap.
+2. Swap the root (largest element) with the last element of the unsorted prefix.
+3. Shrink the effective heap size by one.
+4. Sift-down from the root to restore the heap.
+5. Repeat until no unsorted prefix remains.
 
 ~~~text
-Max-heap ban đầu:   [9, 7, 8, 2, 5, 6, 3]
-Lấy gốc 9:          [3, 7, 8, 2, 5, 6 | 9]
-Sửa heap vùng trái: [8, 7, 6, 2, 5, 3 | 9]
-Lấy gốc 8:          [... | 8, 9]
+Initial max-heap:    [9, 7, 8, 2, 5, 6, 3]
+Extract root 9:      [3, 7, 8, 2, 5, 6 | 9]
+Repair left heap:    [8, 7, 6, 2, 5, 3 | 9]
+Extract root 8:      [... | 8, 9]
 ...
-Cuối cùng:          [2, 3, 5, 6, 7, 8, 9]
+Final:               [2, 3, 5, 6, 7, 8, 9]
 ~~~
 
-Dấu **|** chia vùng heap chưa sắp và phần hậu tố đã được đưa vào đúng vị trí lớn nhất.
+The bar **|** separates the active heap from the sorted suffix placed into final ascending positions.
 
-### 15.1. Độ phức tạp
+### 15.1. Complexity
 
-- Xây max-heap bottom-up: O(n).
-- Thực hiện n−1 lần lấy gốc và sửa heap: O(n log n).
-- Tổng thời gian: **O(n log n)** cả trường hợp xấu.
-- Phiên bản heapsort **thực sự sửa mảng tại chỗ** có thể dùng **O(1) bộ nhớ phụ** cho bước hoán đổi/sift-down lặp.
+- Bottom-up max-heap construction: O(n).
+- n−1 root extractions and heap repairs: O(n log n).
+- Total time: **O(n log n)** even in the worst case.
+- A **truly in-place** heapsort uses **O(1) auxiliary space** for iterative swapping/sift-down.
 
-Nếu hiện thực bằng **tạo bản sao rồi liên tục heappop vào danh sách kết quả**, bộ nhớ phụ sẽ là **O(n)**. Phải phân biệt thuật toán heapsort tại chỗ với phiên bản dùng priority queue như một cấu trúc trung gian.
+Implementing sort by **copying into a heap and repeatedly popping into a new output list** uses **O(n)** auxiliary space. Distinguish in-place heapsort from using a priority queue as an intermediate buffer.
 
-### 15.2. Heapsort có ổn định không?
+### 15.2. Is Heapsort Stable?
 
-**Heapsort tại chỗ thông dụng không ổn định**: các bản ghi bằng khóa có thể bị đổi thứ tự tương đối bởi thao tác hoán đổi gốc với phần tử cuối.
+**Standard in-place heapsort is not stable**: equal-key records can change relative order when roots swap with trailing elements.
 
-Nếu tính ổn định quan trọng, có thể:
+If stability matters, you can:
 
-- Chọn một thuật toán ổn định phù hợp (ví dụ merge sort theo cách gộp ổn định).
-- Gắn **chỉ số gốc** làm tiêu chí phụ, nhưng khi đó phải tính thêm chi phí lưu chỉ số hoặc cách biểu diễn tương ứng.
+- Pick a stable sorting algorithm (such as merge sort with stable merging).
+- Attach the **original index** as a secondary key, accounting for the extra index storage or representation cost.
 
-Sắp xếp ổn định là **yêu cầu nghiệp vụ**, không phải tính chất tự có của heap.
+Stable sorting is a **business requirement**, not an inherent property of heaps.
 
-## 16. Ứng dụng: Dijkstra và đường đi ngắn nhất
+## 16. Application: Dijkstra and Shortest Paths
 
-Trong đồ thị có hướng hoặc vô hướng với **trọng số cạnh không âm**, thuật toán **Dijkstra** tính khoảng cách ngắn nhất từ một đỉnh nguồn tới các đỉnh có thể tới được.
+In a directed or undirected graph with **non-negative edge weights**, **Dijkstra's algorithm** computes shortest distances from a source vertex to all reachable vertices.
 
-Priority queue lưu ứng viên:
+The priority queue stores candidates:
 
 ~~~text
-(khoảng cách tạm thời, đỉnh)
+(tentative distance, vertex)
 ~~~
 
-Mỗi lần, ta lấy ứng viên có **khoảng cách nhỏ nhất** để xử lý trước.
+Each step extracts the candidate with the **smallest distance** to process next.
 
-### 16.1. Ví dụ
+### 16.1. Example
 
 ~~~mermaid
 flowchart LR
@@ -907,33 +907,33 @@ flowchart LR
     C -->|7| D
 ~~~
 
-Khoảng cách:
+Distances:
 
 - A → C = 1.
-- A → C → B = 1 + 2 = 3, ngắn hơn A → B = 4.
-- A → C → B → D = 1 + 2 + 1 = 4, ngắn hơn A → C → D = 8.
+- A → C → B = 1 + 2 = 3, shorter than A → B = 4.
+- A → C → B → D = 1 + 2 + 1 = 4, shorter than A → C → D = 8.
 
-### 16.2. Mã Python với heapq
+### 16.2. Python Code with `heapq`
 
 ~~~python
 import heapq
 from math import inf
 
 def dijkstra(graph, source):
-    # graph[u] = list các (v, weight), với weight >= 0.
+    # graph[u] = list of (v, weight), with weight >= 0.
     distances = {source: 0}
     heap = [(0, source)]
 
     while heap:
         dist_u, u = heapq.heappop(heap)
 
-        # Bỏ bản ghi cũ: khoảng cách tốt hơn đã được tìm thấy.
+        # Skip stale entry: a shorter distance was already found.
         if dist_u != distances.get(u, inf):
             continue
 
         for v, weight in graph.get(u, []):
             if weight < 0:
-                raise ValueError("Dijkstra yeu cau trong so khong am")
+                raise ValueError("Dijkstra requires non-negative weights")
 
             candidate = dist_u + weight
             if candidate < distances.get(v, inf):
@@ -954,47 +954,47 @@ print(dijkstra(graph, "A"))
 # {'A': 0, 'B': 3, 'C': 1, 'D': 4}
 ~~~
 
-Đoạn mã dùng **lazy duplicate entries**: khi tìm được khoảng cách nhỏ hơn, ta đẩy bản ghi mới thay vì tìm bản ghi cũ để decrease-key. Khi lấy bản ghi cũ ra, so với distances và bỏ qua.
+This snippet uses **lazy duplicate entries**: when a shorter distance is discovered, we push a fresh entry rather than hunting down the old one for decrease-key. When popping an old entry, we compare against `distances` and skip it.
 
-**Giả định của ví dụ:** Trọng số số hữu hạn có phép so sánh hợp lệ, không có cạnh âm ở phần đồ thị được xử lý. Với phần mềm cần bảo đảm toàn đồ thị hợp lệ trước khi chạy, hãy kiểm tra dữ liệu trước; không chỉ kiểm tra các cạnh được truy cập khi duyệt.
+**Example assumptions:** finite numeric weights with valid comparison, and no negative edges in the explored portion. For software requiring whole-graph validation upfront, validate all input edges beforehand rather than only edges reached during traversal.
 
-### 16.3. Vì sao trọng số không âm quan trọng?
+### 16.3. Why Are Non-Negative Weights Essential?
 
-Dijkstra dựa trên ý tưởng: khi đỉnh có khoảng cách tạm thời nhỏ nhất được chọn xử lý trong điều kiện trọng số không âm, một đường đi khác qua các đỉnh chưa xử lý không thể làm khoảng cách ấy nhỏ hơn sau đó theo lập luận chuẩn của thuật toán.
+Dijkstra relies on the property that when the unvisited vertex with minimum tentative distance is selected under non-negative weights, no path through remaining unprocessed vertices can reduce its distance later in the standard correctness proof.
 
-Nếu có cạnh âm, kết luận đó không còn được bảo đảm. Cần chọn thuật toán khác như Bellman–Ford khi bài toán cho phép trọng số âm và cần phát hiện các chu trình âm phù hợp.
+With negative edges, that guarantee breaks. Use an algorithm like Bellman–Ford when negative weights are allowed and negative cycles must be handled appropriately.
 
-### 16.4. Độ phức tạp
+### 16.4. Complexity
 
-Với danh sách kề, **V** đỉnh và **E** cạnh, mỗi lần cải thiện khoảng cách có thể đẩy một entry mới. Heap có thể chứa các bản ghi cũ, tối đa liên quan số lần cập nhật O(E).
+With adjacency lists, **V** vertices, and **E** edges, each distance relaxation can push a new entry. The heap may hold stale entries, bounded by O(E) updates.
 
-Một chặn trên thuận tiện cho phiên bản dùng lazy heap là:
+A clean upper bound for the lazy-heap version is:
 
 \[
 O((V+E)\log(V+E))
 \]
 
-thời gian trong mô hình so sánh đơn vị, và **O(V+E)** bộ nhớ phụ trong trường hợp xấu (tính heap và distances). Với đồ thị đơn thông thường, người ta cũng thường viết thời gian O((V+E)log V), vì \(\log E=O(\log V)\) trong phạm vi E bị chặn đa thức theo V.
+time in the unit-comparison model, and **O(V+E)** worst-case auxiliary space (for heap and `distances`). On standard simple graphs, this is often simplified to O((V+E)log V), since \(\log E=O(\log V)\) when E is polynomially bounded in V.
 
-Nếu thuật toán hỗ trợ decrease-key với cấu trúc phù hợp, biểu thức chi phí có thể khác.
+If using a structure supporting decrease-key directly, cost bounds can differ.
 
-## 17. Ứng dụng: trộn k dãy đã sắp xếp
+## 17. Application: Merging k Sorted Sequences
 
-Giả sử có k tệp log, mỗi tệp đã sắp tăng theo thời gian. Cần tạo một luồng log hợp nhất theo thời gian mà không tải toàn bộ dữ liệu vào RAM.
+Suppose you have k log files, each already sorted ascending by timestamp. You need a single merged timestamp-ordered stream without loading everything into RAM.
 
-**Ý tưởng:** Giữ **phần tử đầu hiện tại** của mỗi luồng trong min-heap. Mỗi lần lấy phần tử nhỏ nhất, xuất nó và đọc phần tử tiếp theo từ đúng luồng đã cung cấp phần tử đó.
+**Idea:** hold the **current front element** of each stream in a min-heap. Repeatedly extract the smallest element, emit it, and pull the next element from whichever stream supplied it.
 
-### 17.1. Ví dụ
+### 17.1. Example
 
 ~~~text
 Stream A: 1, 4, 9
 Stream B: 2, 5, 8
 Stream C: 3, 6, 7
 
-Kết quả: 1, 2, 3, 4, 5, 6, 7, 8, 9
+Output: 1, 2, 3, 4, 5, 6, 7, 8, 9
 ~~~
 
-### 17.2. Mã Python
+### 17.2. Python Code
 
 ~~~python
 import heapq
@@ -1026,32 +1026,32 @@ print(list(merge_sorted_streams(streams)))
 # [1, 2, 3, 4, 5, 6, 7, 8, 9]
 ~~~
 
-Đoạn mã giả định **None không phải giá trị dữ liệu hợp lệ**, vì None được dùng làm dấu kết thúc luồng. Nếu luồng có thể chứa None, hãy dùng một **sentinel object duy nhất** để phân biệt “hết dữ liệu” với “giá trị None hợp lệ”.
+This snippet assumes **`None` is not a valid data element**, as `None` signals stream exhaustion. If streams can yield `None`, use a **unique sentinel object** to separate "stream exhausted" from "valid `None` value."
 
-### 17.3. Độ phức tạp
+### 17.3. Complexity
 
-Với N là tổng số phần tử của k luồng không rỗng:
+With N total elements across k non-empty streams:
 
-- Heap có tối đa k entry.
-- Mỗi phần tử được lấy ra một lần và hầu hết được thay bằng phần tử mới.
-- Thời gian: **O(N log k)** khi k≥2.
-- Bộ nhớ phụ cho heap và danh sách iterator: **O(k)**, không tính bộ nhớ mà chính các nguồn dữ liệu phải giữ.
+- Heap holds at most k entries.
+- Each element is popped once and mostly replaced by a successor.
+- Time: **O(N log k)** when k≥2.
+- Auxiliary space for heap and iterators: **O(k)**, excluding buffers held by input sources.
 
-Nếu các nguồn là **iterator đọc từ tệp**, ta có thể merge mà không cần giữ toàn bộ N phần tử trong RAM. Nhưng việc ghi toàn bộ kết quả vào **list**, như câu lệnh print ở ví dụ, sẽ dùng thêm O(N) bộ nhớ. Trong hệ thống streaming, hãy tiêu thụ generator và ghi đầu ra từng phần để giữ lợi thế bộ nhớ.
+When sources are **file iterators**, we merge without holding all N elements in RAM. However, collecting all outputs into a **list** (like the `print` line above) adds O(N) memory. In streaming systems, consume the generator lazily and write incrementally to keep the memory advantage.
 
-## 18. Ứng dụng: lập lịch sự kiện và hệ điều hành
+## 18. Application: Event Scheduling and Operating Systems
 
-### 18.1. Bộ xử lý sự kiện theo thời điểm
+### 18.1. Timestamp-Driven Event Processor
 
-Một bộ mô phỏng sự kiện rời rạc có thể lưu:
+A discrete-event simulator can store:
 
 ~~~text
 (timestamp, sequence, event)
 ~~~
 
-Min-heap chọn sự kiện có timestamp nhỏ nhất; nếu hai sự kiện cùng mốc thời gian, sequence quy định thứ tự xử lý để kết quả dễ tái lập.
+A min-heap picks the event with the smallest timestamp; on equal timestamps, `sequence` ensures deterministic execution order.
 
-Ví dụ:
+Example:
 
 ~~~python
 import heapq
@@ -1073,30 +1073,30 @@ while events:
 # 10 send_email
 ~~~
 
-### 18.2. Scheduler và priority queue
+### 18.2. Schedulers and Priority Queues
 
-Hệ điều hành hoặc runtime có thể dùng cấu trúc ưu tiên như một thành phần của bộ lập lịch, nhưng **chính sách lập lịch hoàn chỉnh** còn gồm:
+An OS or runtime may use a priority structure inside its scheduler, yet a **complete scheduling policy** also covers:
 
-- Công việc đang chạy có thể bị ngắt không?
-- Tác vụ ưu tiên thấp có thể bị **starvation** không?
-- Có giới hạn CPU cho từng tác vụ hoặc nhóm không?
-- Có thời hạn (deadline) và độ dài tác vụ ước lượng không?
-- Một tác vụ có thể chờ I/O hoặc bị khóa bởi tài nguyên không?
-- Có nhiều lõi CPU, nhiều worker hoặc các mức ưu tiên động không?
+- Can a running job be preempted?
+- Can low-priority tasks suffer **starvation**?
+- Are there CPU quotas per task or group?
+- Are there deadlines and estimated runtimes?
+- Can a task block on I/O or lock contention?
+- Are there multiple CPU cores, multiple workers, or dynamic priorities?
 
-**Heap giải quyết chọn phần tử ưu tiên nhất trong tập chờ**. Nó không tự bảo đảm tính công bằng, không tự lập lịch đa lõi, không kiểm soát tài nguyên và không tự cung cấp cơ chế ngắt một tác vụ đang chạy.
+**A heap solves selecting the highest-priority waiting element.** It does not automatically provide fairness, multi-core scheduling, resource control, or preemption of running tasks.
 
-### 18.3. Starvation và aging
+### 18.3. Starvation and Aging
 
-Nếu tác vụ ưu tiên cao liên tục tới, tác vụ ưu tiên thấp có thể chờ rất lâu. Một số hệ thống áp dụng **aging**: tăng dần ưu tiên của tác vụ chờ lâu.
+If high-priority tasks keep arriving continuously, low-priority tasks may wait forever. Some systems apply **aging**: gradually boosting the priority of long-waiting tasks.
 
-Nhưng nếu ưu tiên thay đổi theo thời gian, heap phải được **cập nhật hoặc xây lại** cho phù hợp. Không thể chỉ thay đổi một trường priority bên trong đối tượng mà không sửa heap rồi kỳ vọng bất biến thứ tự vẫn đúng.
+However, if priorities change over time, the heap must be **updated or rebuilt** accordingly. One cannot mutate a priority field inside an object without repairing the heap and expect the heap-order invariant to survive.
 
-Một chính sách tốt phải xác định rõ **công bằng**, **thời gian chờ tối đa nếu có**, **SLA** và chi phí điều phối.
+A solid policy specifies **fairness**, **maximum wait bounds if any**, **SLAs**, and scheduling overhead.
 
-## 19. Ứng dụng: xử lý tác vụ từ mạng và cơ sở dữ liệu
+## 19. Application: Processing Tasks from Networks and Databases
 
-Một dịch vụ nhận yêu cầu xử lý từ nhiều nguồn có thể dùng priority queue để điều phối:
+A service ingesting requests from multiple sources can dispatch work via a priority queue:
 
 ~~~text
 API / message broker
@@ -1114,47 +1114,47 @@ API / message broker
    DB / Storage
 ~~~
 
-### 19.1. Những câu hỏi nghiệp vụ cần làm rõ
+### 19.1. Business Questions to Clarify
 
-- Priority là **số nhỏ trước** hay **số lớn trước**?
-- Nếu bằng nhau, FIFO hay theo thời điểm tạo/ID?
-- Có được **thay đổi priority** khi tác vụ đang chờ không?
-- Tác vụ bị hủy hoặc hết hạn xử lý thế nào?
-- Có giới hạn số tác vụ chờ và backpressure không?
-- Khi worker chết, tác vụ đang xử lý được đưa lại queue thế nào?
-- Có cần bảo đảm thứ tự toàn cục giữa nhiều máy không?
-- Có cần lưu queue bền vững khi tiến trình khởi động lại không?
+- Does **smaller number** or **larger number** mean higher priority?
+- On ties, FIFO or by creation time/ID?
+- Can waiting tasks have their **priority updated**?
+- How are cancelled or expired tasks handled?
+- Are there queue size limits and backpressure?
+- If a worker crashes, how are in-flight tasks re-queued?
+- Is global ordering needed across multiple machines?
+- Must the queue be persisted durably across process restarts?
 
-Một heap trong RAM **không tự là hàng đợi bền vững**. Nếu tiến trình dừng, các phần tử trong bộ nhớ có thể mất. Hệ thống cần cơ chế lưu trữ, xác nhận xử lý, retry và chống xử lý trùng phù hợp nếu nghiệp vụ yêu cầu.
+An in-RAM heap **is not automatically a durable queue**. If the process exits, in-memory items vanish. Systems require persistent storage, acknowledgements, retries, and deduplication where business rules demand them.
 
-### 19.2. Ưu tiên không đồng nghĩa thứ tự hoàn tất
+### 19.2. Priority Order Does Not Mean Completion Order
 
-Ngay cả khi tác vụ A được lấy khỏi queue trước B, A có thể hoàn tất sau B nếu:
+Even if task A is dequeued before B, A may finish after B if:
 
-- Có nhiều worker.
-- A chờ mạng/đĩa lâu hơn.
-- B nhỏ hơn hoặc ít phụ thuộc hơn.
-- A được thử lại sau lỗi.
+- Multiple workers run concurrently.
+- A waits longer on network/disk I/O.
+- B is smaller or has fewer dependencies.
+- A retries after a failure.
 
-Vì vậy phải phân biệt **thứ tự chọn để bắt đầu xử lý** và **thứ tự hoàn tất**. Một priority queue không tự bảo đảm thứ tự hoàn tất của các tác vụ chạy song song.
+Distinguish **selection order to start work** from **completion order**. A priority queue does not enforce completion order across parallel tasks.
 
-### 19.3. Bảo vệ tài nguyên
+### 19.3. Protecting Resources
 
-Một dịch vụ có thể bị quá tải dù thao tác heap chỉ O(log n), vì:
+A service can overload even though heap operations are O(log n), because:
 
-- n tăng quá lớn, heap chiếm nhiều RAM.
-- Thời gian thực thi task lớn hơn nhiều so với thời gian push/pop.
-- Tác vụ có payload lớn; mỗi entry có thể giữ tham chiếu tới dữ liệu nặng.
-- Tác vụ được cập nhật liên tục tạo nhiều entry cũ trong lazy-deletion heap.
-- Nhiều producer gửi nhanh hơn tốc độ worker xử lý.
+- n grows huge, exhausting RAM.
+- Task execution takes far longer than push/pop.
+- Payloads are large; entries pin heavy data in memory.
+- Frequent priority updates bloat a lazy-deletion heap with stale entries.
+- Producers submit faster than workers drain.
 
-Cần chính sách **giới hạn hàng đợi**, **backpressure**, **đo độ dài queue và độ trễ chờ**, cùng cơ chế lưu trữ và xử lý lỗi phù hợp.
+Apply **bounded queues**, **backpressure**, **queue depth and wait latency metrics**, and proper persistence and error handling.
 
-## 20. Concurrency: heapq khác PriorityQueue
+## 20. Concurrency: `heapq` vs. `PriorityQueue`
 
-Trong Python, **heapq** là tập hợp thuật toán thao tác trực tiếp trên list; nó **không cung cấp cơ chế đồng bộ hóa an toàn cho nhiều luồng cùng sửa heap**.
+In Python, **`heapq`** is a module of functions operating on plain lists; it **provides no synchronization for multiple threads mutating the heap concurrently**.
 
-Nếu nhiều thread cùng push/pop một queue trong cùng tiến trình, có thể sử dụng **queue.PriorityQueue**, vốn được thiết kế có cơ chế khóa cho các thao tác queue.
+When multiple threads push/pop on a shared queue within one process, use **`queue.PriorityQueue`**, which includes locking for queue operations.
 
 ~~~python
 from queue import PriorityQueue
@@ -1172,106 +1172,106 @@ print(q.get())  # (2, 0, 'background')
 print(q.get())  # (2, 2, 'notify')
 ~~~
 
-### 20.1. Điều PriorityQueue không tự bảo đảm
+### 20.1. What `PriorityQueue` Does Not Automatically Guarantee
 
-- Không tự biến toàn bộ xử lý task thành một giao dịch.
-- Không tự bảo đảm **hoàn tất theo thứ tự ưu tiên** nếu có nhiều consumer.
-- Không tự đồng bộ dữ liệu giữa nhiều tiến trình hoặc nhiều máy.
-- Không tự xử lý task thất bại, retry hay lưu bền vững.
-- Không tự xác định chính sách công bằng giữa các mức ưu tiên.
+- Does not turn end-to-end task execution into an atomic transaction.
+- Does not guarantee **completion in priority order** across multiple consumers.
+- Does not synchronize data across multiple processes or machines.
+- Does not automatically handle task failures, retries, or durability.
+- Does not enforce fairness across priority tiers.
 
-**Thread-safe queue** chỉ giải quyết một phần vấn đề **truy cập đồng thời vào cấu trúc hàng đợi**. Tính đúng hệ thống còn phụ thuộc hợp đồng nghiệp vụ và các thao tác bên ngoài queue.
+A **thread-safe queue** solves only **concurrent access to the queue structure itself**. System correctness still depends on domain contracts and operations outside the queue.
 
-### 20.2. Khóa so sánh vẫn phải hợp lệ
+### 20.2. Comparison Keys Must Still Be Valid
 
-PriorityQueue cũng có thể gặp lỗi so sánh tuple hoặc payload nếu những trường dùng làm khóa không có quan hệ thứ tự nhất quán. Bộ đếm thứ tự đến là một cách tránh so sánh trực tiếp payload khi priority bằng nhau.
+`PriorityQueue` can still fail comparing tuples or payloads if key fields lack a consistent total order. A sequence counter avoids directly comparing payloads on priority ties.
 
-## 21. Khi nào heap là lựa chọn tốt và khi nào không?
+## 21. When Is a Heap a Good Choice and When Not?
 
-| Cấu trúc | Xem phần tử ưu tiên nhất | Thêm | Lấy phần tử ưu tiên nhất | Tìm/xóa phần tử bất kỳ | Đặc điểm |
+| Structure | Peek top priority | Insert | Extract top priority | Find / delete arbitrary item | Characteristics |
 | --- | --- | --- | --- | --- | --- |
-| **Mảng chưa sắp** | O(n) để tìm | O(1) khấu hao ở cuối | O(n) để tìm và loại | O(n) tìm | Thêm nhanh, lấy min chậm |
-| **Mảng đã sắp** | O(1) nếu cực trị ở đầu/cuối | O(n) để tìm chỗ và dịch | O(1) nếu cực trị ở cuối; O(n) nếu xóa đầu phải dịch | O(log n) tìm vị trí + O(n) dịch | Thuận tiện duyệt theo thứ tự toàn bộ |
-| **Binary heap** | O(1) | O(log n) | O(log n) | O(n) để tìm nếu không có chỉ mục | Cân bằng push/pop |
-| **Cây tìm kiếm cân bằng** | O(log n) để tìm cực trị không có con trỏ bổ trợ | O(log n) | O(log n) | O(log n) nếu có khóa định vị | Hỗ trợ tìm theo khóa và duyệt có thứ tự |
-| **Hash map** | Không có thứ tự ưu tiên tự nhiên | O(1) trung bình | Không hỗ trợ min trực tiếp | O(1) trung bình theo khóa | Tra cứu định danh nhanh |
+| **Unsorted array** | O(n) scan | O(1) amortized at end | O(n) to scan and remove | O(n) search | Fast insert, slow extract-min |
+| **Sorted array** | O(1) if extremum at front/end | O(n) to find and shift | O(1) at end; O(n) if front pop shifts | O(log n) search + O(n) shift | Convenient full sorted traversal |
+| **Binary heap** | O(1) | O(log n) | O(log n) | O(n) search without extra index | Balanced push/pop |
+| **Balanced search tree** | O(log n) without auxiliary min pointer | O(log n) | O(log n) | O(log n) with key lookup | Supports key lookup and sorted scans |
+| **Hash map** | No natural priority order | O(1) average | Does not support direct min | O(1) average by key | Fast lookup by identity |
 
-**Bảng mô tả các cách hiện thực tiêu biểu**, không phải bảo đảm cho mọi thư viện. Mảng đã sắp nếu cực trị ở đầu mà xóa phải dịch O(n); nếu giữ **min ở cuối** thì pop min có thể O(1), nhưng đưa phần tử mới vào vẫn phải dịch O(n). Phải nêu rõ hướng sắp và vị trí cực trị khi đánh giá.
+**This table describes typical implementations**, not guarantees for every library. A sorted array keeping **min at the end** can pop min in O(1), yet inserting a new item still shifts O(n). State sort direction and extremum placement when evaluating.
 
-### 21.1. Heap phù hợp khi
+### 21.1. Heaps Fit When
 
-- Thường xuyên thêm phần tử mới.
-- Thường xuyên lấy phần tử **tốt nhất hiện tại**.
-- Không cần toàn bộ phần tử được sắp xếp sau mỗi thao tác.
-- Có thể chấp nhận chi phí O(log n) cho thêm/lấy.
-- Có giới hạn hoặc cơ chế kiểm soát số phần tử lưu.
+- New items are frequently added.
+- The **current best element** is frequently extracted.
+- Full sorting of all elements after every edit is unnecessary.
+- O(log n) cost for insert/extract is acceptable.
+- Stored item count is bounded or controlled.
 
-### 21.2. Heap không tự giải quyết khi
+### 21.2. Heaps Do Not Automatically Solve When
 
-- Muốn kiểm tra một ID có tồn tại trong queue thật nhanh mà không có chỉ mục.
-- Muốn tìm phần tử đứng hạng thứ 17 liên tục.
-- Muốn xóa bất kỳ phần tử nào theo ID với O(log n) mà không duy trì vị trí.
-- Muốn duyệt tất cả phần tử theo thứ tự tăng mà không pop hoặc copy.
-- Muốn FIFO tuyệt đối, không có ưu tiên — một deque thường đơn giản hơn.
-- Muốn hàng đợi bền vững, phân tán, có giao dịch — cần thêm thành phần hệ thống.
+- You must check quickly if an ID exists in the queue without an extra index.
+- You repeatedly need the 17th-ranked element.
+- You need O(log n) arbitrary deletion by ID without maintaining positions.
+- You want to iterate all items in ascending order without popping or copying.
+- You want strict FIFO with no priority—a deque is simpler.
+- You need a durable, distributed, transactional queue—additional system infrastructure is required.
 
-## 22. Các biến thể heap và phạm vi bài học
+## 22. Heap Variants and Lesson Scope
 
-### 22.1. d-ary heap
+### 22.1. d-ary Heap
 
-Một heap có thể có **d con mỗi nút**, thay vì chỉ hai con. Khi d là hằng số lớn hơn 1:
+A heap can have **d children per node** instead of two. For constant d > 1:
 
-- Chiều cao khoảng \(O(\log_d n)\).
-- Sift-up có thể qua ít tầng hơn.
-- Sift-down có thể phải xét nhiều con mỗi tầng, nên số phép so sánh có thể tăng theo d.
+- Height is roughly \(O(\log_d n)\).
+- Sift-up crosses fewer levels.
+- Sift-down inspects more children per level, increasing comparisons with d.
 
-Đây là một đánh đổi hữu ích trong một số cấu trúc hàng đợi ưu tiên, nhưng kết quả tốt nhất phụ thuộc cách cài đặt và loại workload.
+This is a useful trade-off in certain priority queue designs, though optimal d depends on implementation and workload.
 
-### 22.2. Binomial heap và Fibonacci heap
+### 22.2. Binomial and Fibonacci Heaps
 
-Có những heap nâng cao hỗ trợ hiệu quả các thao tác như **merge (meld)** hoặc **decrease-key** theo các bảo đảm lý thuyết khác nhau.
+Advanced heaps support operations like **merge (meld)** or **decrease-key** with different theoretical guarantees.
 
-Ví dụ, Fibonacci heap có chi phí decrease-key **O(1) khấu hao** trong mô hình lý thuyết thích hợp, nhưng cách hiện thực và hằng số có thể phức tạp hơn binary heap.
+For example, Fibonacci heaps achieve **O(1) amortized** decrease-key in suitable theoretical models, yet implementation and constant factors are more complex than binary heaps.
 
-Không nên suy ra cấu trúc có Big-O tốt hơn trong một thao tác sẽ luôn chạy nhanh hơn cho mọi dữ liệu. Với nhu cầu push/pop thông thường, binary heap thường là lựa chọn đơn giản và hiệu quả.
+Never assume a structure with better asymptotic Big-O on one operation always runs faster on real workloads. For typical push/pop workloads, binary heaps are usually simpler and faster.
 
-### 22.3. Heap trong quản lý bộ nhớ khác binary heap
+### 22.3. Heap Memory Differs from Binary Heaps
 
-Từ **heap** cũng xuất hiện trong khái niệm **heap memory**: vùng cấp phát bộ nhớ động trong mô hình runtime. **Heap memory và heap data structure không phải cùng một khái niệm**.
+The word **heap** also appears in **heap memory**: the region for dynamic memory allocation in runtimes. **Heap memory and the heap data structure are unrelated concepts.**
 
-Tên giống nhau nhưng:
+Same name, different meanings:
 
-- **Heap data structure:** duy trì thứ tự ưu tiên bằng quan hệ cha–con.
-- **Heap memory:** cách quản lý vùng nhớ động cho đối tượng, có thể sử dụng nhiều thuật toán và cấu trúc nội bộ khác nhau.
+- **Heap data structure:** maintains priority order via parent–child relations.
+- **Heap memory:** dynamic storage pool for objects, managed by various allocator algorithms and internal structures.
 
-Không nên nhầm hai khái niệm khi đọc tài liệu về hệ điều hành hoặc runtime.
+Never confuse the two when reading OS or runtime documentation.
 
-## 23. Những lỗi triển khai thường gặp
+## 23. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho rằng mảng heap đã sắp toàn bộ | Tra cứu hoặc duyệt sai | Chỉ dựa vào gốc là cực trị và bất biến cha–con |
-| Quên điều kiện hình dạng hoàn chỉnh | Phân tích chiều cao sai | Chèn ở cuối, pop thay gốc bằng nút cuối |
-| Dùng nhầm công thức 0-based và 1-based | Truy cập sai cha/con | Dùng nhất quán công thức chỉ số |
-| Chỉ so sánh con trái khi sift-down | Bỏ qua con phải nhỏ hơn | Chọn con có khóa ưu tiên tốt nhất |
-| Pop rỗng không kiểm tra | Gây IndexError ngoài dự kiến | Xác định hợp đồng rỗng |
-| Cho rằng heap mặc nhiên stable | Các task ngang ưu tiên có thể đảo | Thêm sequence/tie-breaker |
-| Đưa dictionary làm trường so sánh thứ hai | Có thể TypeError khi priority hòa | Dùng (priority, unique_order, payload) |
-| Sửa trực tiếp priority bên trong heap | Vi phạm heap-order | Dùng update/sift đúng cách hoặc lazy deletion |
-| Lazy deletion không dọn entry cũ | RAM tăng dù active task ít | Rebuild và đặt giới hạn |
-| Dùng max-heap để giữ top-k lớn nhất | Khó loại phần tử kém nhất trong tập k | Thường dùng min-heap kích thước k |
-| Dùng heapq chung cho nhiều thread không khóa | Rủi ro race condition | Dùng đồng bộ hoặc PriorityQueue |
-| Dijkstra với cạnh âm | Không bảo đảm đúng | Xác thực trọng số, chọn thuật toán thích hợp |
-| Bỏ qua chi phí task và I/O | Heap nhanh nhưng dịch vụ vẫn chậm | Đo end-to-end và kiểm soát tài nguyên |
-| Dùng float NaN làm priority | Quan hệ so sánh không còn theo thứ tự mong đợi | Từ chối hoặc chuẩn hóa giá trị |
-| Cho rằng ưu tiên quyết định thứ tự hoàn tất | Task song song kết thúc khác thứ tự | Phân biệt dequeue và completion |
-| Quên thứ tự gốc trong top-k đồng hạng | Kết quả bất định/khó giải thích | Quy định tie-breaker rõ ràng |
+| Assuming a heap array is fully sorted | Wrong search or iteration | Rely only on root extremum and parent–child invariant |
+| Forgetting completeness | Breaks height analysis | Append at end; replace root with last node on pop |
+| Mixing 0-based and 1-based formulas | Wrong parent/child access | Use one indexing convention consistently |
+| Comparing only left child in sift-down | Misses smaller right child | Pick the child with best priority key |
+| Popping empty heap unchecked | Unexpected IndexError | Define empty-heap contract |
+| Assuming heaps are stable by default | Equal-priority tasks reorder | Add sequence/tie-breaker |
+| Using dict as second tuple field | TypeError on priority ties | Use `(priority, unique_order, payload)` |
+| Mutating priority in place inside heap | Breaks heap-order invariant | Use proper update/sift or lazy deletion |
+| Lazy deletion without clearing stale entries | RAM grows despite few active tasks | Rebuild and set limits |
+| Using max-heap to track top-k largest | Hard to evict weakest of the k | Typically use a size-k min-heap |
+| Sharing `heapq` across threads without locks | Race conditions | Synchronize or use `PriorityQueue` |
+| Running Dijkstra with negative edges | Incorrect paths | Validate weights; pick suitable algorithm |
+| Ignoring task and I/O costs | Fast heap, slow service | Measure end-to-end and control resources |
+| Using float NaN as priority | Breaks comparison ordering | Reject or normalize values |
+| Assuming priority dictates completion order | Parallel tasks finish out of order | Separate dequeue order from completion |
+| Omitting original order on top-k ties | Nondeterministic/unclear results | Specify explicit tie-breaker |
 
-## 24. Kiểm thử heap theo bất biến và hành vi
+## 24. Testing Heaps by Invariant and Behavior
 
-Một bộ kiểm thử tốt phải kiểm tra **không chỉ kết quả pop có tăng dần** mà còn cả hình dạng và quan hệ cha–con sau những chuỗi thao tác.
+A thorough test suite checks **not only ascending pop outputs**, but also completeness and parent–child order after operation sequences.
 
-### 24.1. Hàm xác minh min-heap
+### 24.1. Min-Heap Verification Function
 
 ~~~python
 def is_min_heap(a):
@@ -1292,9 +1292,9 @@ print(is_min_heap([1, 2, 3, 5, 8, 6, 7]))  # True
 print(is_min_heap([5, 1, 3]))              # False
 ~~~
 
-Vì mảng lưu các nút theo thứ tự tầng liên tục, hình dạng hoàn chỉnh đã được mã hóa bởi cách biểu diễn; hàm trên kiểm tra **heap-order property**. Nó giả định khóa có phép so sánh phù hợp.
+Because the array stores nodes contiguously level by level, completeness is encoded in the representation; the function checks the **heap-order property**. It assumes keys support proper comparisons.
 
-### 24.2. Đối chiếu với sorted trên tập nhỏ
+### 24.2. Cross-Checking Against `sorted` on Small Sets
 
 ~~~python
 import heapq
@@ -1319,37 +1319,37 @@ for values in samples:
 print("All sample heap checks passed")
 ~~~
 
-Việc đối chiếu với sorted là kiểm thử **hành vi lấy ra phần tử nhỏ nhất liên tiếp**. Với priority queue chứa payload và tie-breaker, cần kiểm tra thêm các quy tắc **đồng hạng**, **hủy**, **cập nhật** và **entry hết hiệu lực**.
+Comparing against `sorted` tests **repeatedly extracting the minimum**. For priority queues with payloads and tie-breakers, also test **ties**, **cancellations**, **updates**, and **stale entries**.
 
-### 24.3. Kiểm thử tính đúng và tài nguyên
+### 24.3. Testing Correctness and Resources
 
-Nên có những ca:
+Include cases for:
 
-- Heap rỗng, một phần tử và hai phần tử.
-- Mảng đã tăng dần, giảm dần, ngẫu nhiên.
-- Nhiều khóa bằng nhau; khóa âm và 0.
-- Dãy push/pop xen kẽ; pop hết rồi dùng lại queue.
-- Cập nhật cùng task ID nhiều lần.
-- Xóa một task có entry cũ vẫn ở heap.
-- Số lượng lớn phần tử, kiểm tra tăng trưởng bộ nhớ.
-- Task producer nhanh hơn consumer; queue đầy.
-- Dữ liệu ưu tiên không hợp lệ hoặc giá trị không so sánh được.
+- Empty, single-element, and two-element heaps.
+- Already ascending, descending, and random arrays.
+- Many duplicate keys; negative numbers and 0.
+- Interleaved push/pop sequences; draining completely then reusing.
+- Updating the same task ID multiple times.
+- Deleting a task whose old entries remain in the heap.
+- Large element counts, monitoring memory growth.
+- Producers outpacing consumers; full queues.
+- Invalid priorities or incomparable values.
 
-Kiểm thử hữu hạn giúp phát hiện lỗi, còn lập luận về bất biến push/pop giúp giải thích **vì sao cấu trúc đúng cho mọi chuỗi thao tác hợp lệ**, không chỉ với các mẫu đã thử.
+Finite tests catch bugs, while push/pop invariant arguments explain **why the structure stays valid for any valid sequence**, not just tested samples.
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-### Bài 1 — Priority queue hay FIFO?
+### Exercise 1 — Priority Queue or FIFO?
 
-Một hệ thống nhận A(priority=4), B(priority=1), C(priority=3), D(priority=1) theo thứ tự A, B, C, D. Giả sử **số nhỏ hơn được phục vụ trước**, mọi phần tử đều đã vào queue trước khi lấy ra.
+A system receives A(priority=4), B(priority=1), C(priority=3), D(priority=1) in order A, B, C, D. Suppose **smaller numbers are served first**, and all arrive before popping begins.
 
-1. FIFO trả thứ tự nào?
-2. Priority queue trả nhóm ưu tiên theo thứ tự nào?
-3. Nếu cần FIFO giữa các task bằng priority, kết quả cụ thể là gì?
+1. What order does FIFO give?
+2. In what priority-group order does a priority queue return them?
+3. If FIFO is required among equal-priority tasks, what is the exact order?
 
-### Bài 2 — Kiểm tra min-heap
+### Exercise 2 — Checking Min-Heap Validity
 
-Mảng nào là min-heap hợp lệ?
+Which arrays are valid min-heaps?
 
 ~~~text
 A = [1, 4, 2, 8, 7, 3]
@@ -1357,142 +1357,141 @@ B = [1, 5, 2, 3, 7, 4]
 C = [2, 3, 4, 5, 8, 7]
 ~~~
 
-Giải thích dựa trên quan hệ cha–con, không dựa vào việc dãy đã được sắp toàn bộ.
+Explain using parent–child relations, not whether the whole sequence is sorted.
 
-### Bài 3 — Chỉ số cha và con
+### Exercise 3 — Parent and Child Indices
 
-Trong heap 0-based có n=11, nút i=4 có cha, con trái và con phải tại chỉ số nào? Hai chỉ số con có hợp lệ không?
+In a 0-based heap with n=11, at what indices are the parent, left child, and right child of node i=4? Are both child indices valid?
 
-### Bài 4 — Sift-up
+### Exercise 4 — Sift-Up
 
-Min-heap ban đầu là:
+Initial min-heap:
 
 ~~~text
 [2, 5, 3, 9, 8, 6, 7]
 ~~~
 
-Thêm 1 bằng push. Hãy ghi từng mảng sau mỗi lần đổi chỗ cho đến khi hợp lệ.
+Push 1. Record the array after each swap until valid.
 
-### Bài 5 — Sift-down
+### Exercise 5 — Sift-Down
 
-Với min-heap:
+Given min-heap:
 
 ~~~text
 [1, 2, 3, 5, 8, 6, 7, 9]
 ~~~
 
-Thực hiện pop. Giá trị trả về là gì? Sau khi chuyển nút cuối lên gốc, các bước sửa heap ra sao?
+Execute pop. What value is returned? After moving the last node to the root, what are the repair steps?
 
-### Bài 6 — Độ phức tạp
+### Exercise 6 — Complexity
 
-Hãy nêu Big-O thời gian của: peek, push, pop, heapify bottom-up, push n phần tử lần lượt, pop n phần tử sau khi đã xây heap.
+State Big-O time for: peek, push, pop, bottom-up heapify, n sequential pushes, and n pops after building the heap.
 
-### Bài 7 — Tại sao heapify không phải O(n log n)?
+### Exercise 7 — Why Is Heapify Not O(n log n)?
 
-Giải thích vì sao việc gọi sift-down tại khoảng n/2 nút không nhất thiết tốn n log n trong phân tích chặt, dù mỗi sift-down có chặn trên O(log n).
+Explain why calling sift-down on roughly n/2 nodes does not cost n log n under tight analysis, even though each sift-down has an O(log n) upper bound.
 
-### Bài 8 — Tuple và tính ổn định
+### Exercise 8 — Tuples and Stability
 
-Vì sao priority queue lưu (priority, payload) có thể lỗi khi hai priority bằng nhau và payload không so sánh được? Cách giải quyết bằng bộ đếm thứ tự đến là gì?
+Why can a priority queue storing `(priority, payload)` error when two priorities tie and payloads are incomparable? How does an arrival counter solve this?
 
-### Bài 9 — Lazy deletion
+### Exercise 9 — Lazy Deletion
 
-Một task X được thêm với priority 5, sau đó cập nhật thành priority 1 bằng cách thêm entry mới. Vì sao không thể chỉ pop mọi entry như nhau? Với 10.000 lần cập nhật mà ít lần pop, bộ nhớ heap có vấn đề gì?
+Task X is added with priority 5, then updated to priority 1 by pushing a new entry. Why cannot every popped entry be treated as live? With 10,000 updates and few pops, what happens to heap memory?
 
-### Bài 10 — Top-k
+### Exercise 10 — Top-k
 
-Có điểm:
+Scores:
 
 ~~~text
 A=8, B=9, C=7, D=10, E=9
 ~~~
 
-Cần top-3, nếu hòa thì bản ghi đến sớm hơn đứng trước. Kết quả là gì? Vì sao dùng **min-heap kích thước 3** thay vì max-heap toàn bộ n phần tử?
+Find top-3, breaking ties in favor of earlier arrivals. What is the result? Why use a **size-3 min-heap** rather than a max-heap of all n elements?
 
-### Bài 11 — Dijkstra
+### Exercise 11 — Dijkstra
 
-Đồ thị có cạnh A→B trọng số 4, A→C trọng số 1, C→B trọng số 2, B→D trọng số 1, C→D trọng số 7. Khoảng cách ngắn nhất từ A tới B, C, D là bao nhiêu? Vì sao có entry tới B với khoảng cách 4 trở thành cũ?
+A graph has edge A→B weight 4, A→C weight 1, C→B weight 2, B→D weight 1, C→D weight 7. What are shortest distances from A to B, C, D? Why does an entry for B with distance 4 become stale?
 
-### Bài 12 — Merge k streams
+### Exercise 12 — Merge k Streams
 
-Ba dãy đã sắp là [1,4,9], [2,5,8] và [3,6,7]. Nêu các phần tử đầu cần đưa vào heap, thứ tự kết quả và độ phức tạp theo N tổng phần tử, k số dãy.
+Three sorted streams are `[1,4,9]`, `[2,5,8]`, and `[3,6,7]`. List initial heap entries, merged output order, and complexity in N total items and k streams.
 
-### Bài 13 — Heap sort và bộ nhớ
+### Exercise 13 — Heapsort and Space
 
-Heapsort dùng max-heap tại chỗ có thời gian xấu nhất và bộ nhớ phụ điển hình thế nào? Nếu sao chép mảng rồi tạo một danh sách kết quả bằng heappop, kết luận bộ nhớ phụ có giữ nguyên không? Heapsort thông dụng có ổn định không?
+What are worst-case time and typical auxiliary space of in-place max-heap heapsort? If copying the array and popping into a result list, does auxiliary space stay the same? Is standard heapsort stable?
 
-### Bài 14 — Thiết kế hàng đợi tác vụ
+### Exercise 14 — Task Queue Design
 
-Một dịch vụ chấm bài có task khẩn cấp, task nền, task bị hủy, task thay đổi ưu tiên và nhiều worker. Nêu ít nhất sáu yêu cầu cần đặc tả trước khi chọn cấu trúc và cách triển khai; phân biệt ưu tiên lấy task với thứ tự hoàn tất.
+A grading service has urgent tasks, background tasks, cancellations, priority updates, and multiple workers. List at least six requirements to specify before choosing structures and implementation; distinguish task selection priority from completion order.
 
-### Bài 15 — So sánh các cấu trúc
+### Exercise 15 — Comparing Structures
 
-Với n task, hệ thống chủ yếu **thêm** và **lấy task ưu tiên nhất**. So sánh mảng chưa sắp, mảng đã sắp, binary heap và cây tìm kiếm cân bằng. Khi nào heap có lợi hơn và khi nào một cấu trúc hỗ trợ tra cứu/xóa tùy ý có thể hữu ích hơn?
+For n tasks, the system primarily **inserts** and **extracts the highest-priority task**. Compare unsorted array, sorted array, binary heap, and balanced search tree. When is a heap better, and when might a structure supporting arbitrary key lookup/deletion help?
 
-## 26. Gợi ý lời giải
+## 26. Suggested Solutions
 
-**Bài 1.** FIFO: A, B, C, D. Theo mức ưu tiên: nhóm priority 1 trước, rồi 3, rồi 4. Nếu FIFO giữa các task đồng mức thì thứ tự **B, D, C, A**.
+**Exercise 1.** FIFO: A, B, C, D. By priority: priority-1 group first, then 3, then 4. With FIFO among equal priorities, order is **B, D, C, A**.
 
-**Bài 2.** A hợp lệ: cha 1 ≤ 4,2; cha 4 ≤ 8,7; cha 2 ≤ 3. B không hợp lệ vì phần tử 5 ở chỉ số 1 lớn hơn con 3 ở chỉ số 3. C hợp lệ vì mọi cha đều không lớn hơn con. Hai mảng hợp lệ không cần tăng dần toàn bộ.
+**Exercise 2.** A is valid: parent 1 ≤ 4,2; parent 4 ≤ 8,7; parent 2 ≤ 3. B is invalid because 5 at index 1 exceeds child 3 at index 3. C is valid because every parent is ≤ its children. Valid arrays need not be globally sorted.
 
-**Bài 3.** Cha \(\lfloor(4-1)/2\rfloor=1\); con trái 9, con phải 10. Cả hai hợp lệ vì đều nhỏ hơn n=11.
+**Exercise 3.** Parent \(\lfloor(4-1)/2\rfloor=1\); left child 9, right child 10. Both are valid since both are < n=11.
 
-**Bài 4.** Thêm cuối: [2,5,3,9,8,6,7,1]. Đổi với 9: [2,5,3,1,8,6,7,9]. Đổi với 5: [2,1,3,5,8,6,7,9]. Đổi với 2: **[1,2,3,5,8,6,7,9]**.
+**Exercise 4.** Append at end: `[2,5,3,9,8,6,7,1]`. Swap with 9: `[2,5,3,1,8,6,7,9]`. Swap with 5: `[2,1,3,5,8,6,7,9]`. Swap with 2: **`[1,2,3,5,8,6,7,9]`**.
 
-**Bài 5.** Pop trả **1**. Đặt 9 lên gốc: [9,2,3,5,8,6,7]; đổi với 2: [2,9,3,5,8,6,7]; đổi với 5: **[2,5,3,9,8,6,7]**.
+**Exercise 5.** Pop returns **1**. Place 9 at root: `[9,2,3,5,8,6,7]`; swap with 2: `[2,9,3,5,8,6,7]`; swap with 5: **`[2,5,3,9,8,6,7]`**.
 
-**Bài 6.** Peek O(1); push O(log n); pop O(log n); bottom-up heapify O(n); n lượt push O(n log n); n lượt pop O(n log n) trong trường hợp xấu.
+**Exercise 6.** Peek O(1); push O(log n); pop O(log n); bottom-up heapify O(n); n pushes O(n log n); n pops O(n log n) worst case.
 
-**Bài 7.** Phần lớn nút ở gần lá, chỉ có rất ít nút gần gốc có thể đi xuống nhiều tầng. Tổng chi phí theo chiều cao nút bị chặn bởi \(n\sum_{h\ge0}h/2^{h+1}=O(n)\).
+**Exercise 7.** Most nodes sit near leaves; very few near the root can sift down many levels. Summing costs by node height is bounded by \(n\sum_{h\ge0}h/2^{h+1}=O(n)\).
 
-**Bài 8.** Khi priority hòa, tuple so sang payload; nếu payload không so sánh được (như dictionary) sẽ gây lỗi. Dùng **(priority, sequence_duy_nhất, payload)** để sequence phá hòa và giữ thứ tự đến.
+**Exercise 8.** When priorities tie, tuple comparison moves to payloads; incomparable payloads (like dicts) raise an error. Using **`(priority, unique_sequence, payload)`** breaks ties via sequence and preserves arrival order.
 
-**Bài 9.** Entry priority 5 đã cũ; nếu không kiểm tra entry hợp lệ, nó có thể được trả lại như một task thứ hai hoặc làm sai lịch. Nhiều lần cập nhật tạo nhiều entry cũ, heap có thể chiếm O(số lần cập nhật) chứ không chỉ O(số task hoạt động). Cần dọn khi pop hoặc rebuild theo chính sách.
+**Exercise 9.** The priority-5 entry is stale; without checking validity, it would run as a duplicate task or corrupt scheduling. Many updates create many stale entries, growing heap memory to O(number of updates) rather than O(active tasks). Prune on pop or rebuild by policy.
 
-**Bài 10.** Top-3: **D(10), B(9), E(9)**. Min-heap kích thước k giữ ứng viên kém nhất trong top-k ở gốc để nhanh chóng loại khi gặp điểm cao hơn. Bộ nhớ O(k) thay vì giữ n entry trong một heap toàn bộ.
+**Exercise 10.** Top-3: **D(10), B(9), E(9)**. A size-k min-heap keeps the weakest top-k candidate at its root so higher scores easily evict it. Space is O(k) instead of storing all n entries in a full heap.
 
-**Bài 11.** A→C=1; A→C→B=3; A→C→B→D=4. Entry B với dist 4 được tạo từ cạnh A→B; sau đó tìm được dist 3 qua C, nên khi pop entry 4 phải bỏ qua như bản ghi cũ.
+**Exercise 11.** A→C=1; A→C→B=3; A→C→B→D=4. The entry for B at dist 4 came from edge A→B; later dist 3 via C is found, so when the dist-4 entry is popped it must be skipped as stale.
 
-**Bài 12.** Ban đầu đẩy (1,A), (2,B), (3,C). Kết quả **1,2,3,4,5,6,7,8,9**. Thời gian O(N log k), bộ nhớ phụ O(k), chưa tính lưu toàn bộ kết quả nếu người dùng chọn tạo một list.
+**Exercise 12.** Initially push `(1,A)`, `(2,B)`, `(3,C)`. Output **1,2,3,4,5,6,7,8,9**. Time O(N log k), auxiliary space O(k), excluding storing full output if materialized into a list.
 
-**Bài 13.** Heapsort tại chỗ có thời gian xấu nhất O(n log n), bộ nhớ phụ O(1) nếu dùng sift-down lặp. Nếu sao chép và tạo list kết quả, bộ nhớ phụ trở thành O(n). Heapsort tại chỗ thông dụng **không ổn định**.
+**Exercise 13.** In-place heapsort has worst-case time O(n log n) and O(1) auxiliary space with iterative sift-down. Copying and building an output list makes auxiliary space O(n). Standard in-place heapsort is **not stable**.
 
-**Bài 14.** Cần hỏi: số nhỏ hay lớn có nghĩa ưu tiên cao; xử lý khi đồng mức; có deadline không; tác vụ được hủy/cập nhật thế nào; số worker; giới hạn RAM và queue; cần lưu bền vững không; lỗi/retry; quyền xử lý; chính sách công bằng; có cần thứ tự xác định toàn cục không. Priority queue chọn **task để bắt đầu**, không bảo đảm task được **hoàn tất theo cùng thứ tự** khi có nhiều worker hoặc I/O khác nhau.
+**Exercise 14.** Clarify: smaller or larger number means higher priority; tie-breaking; deadlines; cancellation/update semantics; worker count; RAM and queue limits; persistence; error/retry handling; authorization; fairness policy; whether global determinism is required. Priority queues govern **which task starts**, not guaranteeing tasks **finish in the same order** across multiple workers or varying I/O.
 
-**Bài 15.** Mảng chưa sắp có thêm O(1) khấu hao nhưng lấy min O(n); mảng đã sắp thường phải chèn O(n); heap có thêm/lấy min O(log n), peek O(1); cây cân bằng hỗ trợ thêm/tìm/xóa theo khóa O(log n) khi có cách định vị. Heap thường hợp lý nếu chủ yếu cần **phần tử tốt nhất hiện tại**, nhưng nếu phải tìm/xóa theo ID thường xuyên, có thể dùng **indexed heap** hoặc cấu trúc có chỉ mục hỗ trợ truy xuất phù hợp.
+**Exercise 15.** Unsorted arrays have O(1) amortized append yet O(n) min extraction; sorted arrays usually insert in O(n); heaps give O(log n) insert/extract-min and O(1) peek; balanced trees give O(log n) insert/search/delete by key when locatable. Heaps fit when mainly needing the **current best element**, whereas frequent lookup/deletion by ID favors an **indexed heap** or indexed search structure.
 
-## 27. Danh sách tự kiểm tra
+## 27. Self-Check List
 
-Trước khi dùng heap hoặc thiết kế hàng đợi ưu tiên:
+Before using a heap or designing a priority queue:
 
-- [ ] Đã xác định **chiều ưu tiên**: số nhỏ trước hay số lớn trước?
-- [ ] Đã phân biệt **priority queue như ADT** và **binary heap như cách triển khai**?
-- [ ] Heap có duy trì cả **cây hoàn chỉnh** và **quan hệ cha–con**?
-- [ ] Đã dùng đúng công thức cha/con cho **mảng 0-based**?
-- [ ] Push có thêm cuối và sift-up? Pop có thay gốc bằng nút cuối và sift-down?
-- [ ] Đã xác định cách xử lý heap rỗng?
-- [ ] Đã phân biệt heap với **BST** và mảng đã sắp?
-- [ ] Đã dùng **heapify O(n)** khi xây từ một mảng lớn có sẵn?
-- [ ] Có cần **FIFO giữa các khóa bằng nhau**, và có sequence phá hòa?
-- [ ] Payload có thể là kiểu không so sánh được không?
-- [ ] Priority có thể chứa None/NaN hoặc nhiều kiểu dữ liệu không tương thích không?
-- [ ] Có cần đổi ưu tiên hoặc xóa theo ID không?
-- [ ] Nếu dùng lazy deletion, có kiểm soát **entry cũ** và RAM?
-- [ ] Với top-k, đã xác định **đúng k hay bao gồm đồng hạng**?
-- [ ] Với Dijkstra, đã bảo đảm **cạnh không âm** và xử lý entry cũ?
-- [ ] Với merge luồng, đã phân biệt sentinel kết thúc với dữ liệu hợp lệ?
-- [ ] Với queue nhiều thread, đã dùng cơ chế đồng bộ phù hợp?
-- [ ] Với hệ thống phân tán, đã xét lưu bền vững, retry và tính nhất quán?
-- [ ] Đã phân tích thời gian/bộ nhớ theo **n, k, V, E** và chi phí xử lý task?
-- [ ] Đã kiểm thử bất biến heap, các trường hợp biên và dữ liệu lớn?
+- [ ] Defined **priority direction**: smaller number first or larger number first?
+- [ ] Separated **priority queue ADT** from **binary heap implementation**?
+- [ ] Maintained both **complete tree shape** and **parent–child order**?
+- [ ] Used matching parent/child formulas for **0-based arrays**?
+- [ ] Push appends at end and sifts up; pop replaces root with last node and sifts down?
+- [ ] Defined behavior on empty heap?
+- [ ] Distinguished heaps from **BSTs** and sorted arrays?
+- [ ] Used **O(n) `heapify`** when initializing from an existing large array?
+- [ ] Needed **FIFO among equal keys**, and added a sequence tie-breaker?
+- [ ] Could payloads be incomparable types?
+- [ ] Could priorities contain None/NaN or incompatible types?
+- [ ] Need priority updates or deletions by ID?
+- [ ] If using lazy deletion, are **stale entries** and RAM controlled?
+- [ ] For top-k, clarified **exact k vs. including ties**?
+- [ ] For Dijkstra, enforced **non-negative weights** and skipped stale entries?
+- [ ] For stream merging, separated end-of-stream sentinel from valid data?
+- [ ] For multi-threaded queues, used proper synchronization?
+- [ ] For distributed systems, accounted for durability, retries, and consistency?
+- [ ] Analyzed time/space in **n, k, V, E** and task processing costs?
+- [ ] Tested heap invariants, edge cases, and large inputs?
 
-## 28. Tổng kết
+## 28. Summary
 
-**Priority queue** là cấu trúc dữ liệu trừu tượng quản lý các phần tử theo **thứ tự ưu tiên** thay vì chỉ theo thứ tự đến. **Binary heap** là một cách triển khai hiệu quả nhờ hai bất biến: hình dạng **cây nhị phân hoàn chỉnh** và thứ tự **cha–con** theo min-heap hoặc max-heap.
+A **priority queue** is an abstract data type managing items by **priority order** rather than strictly arrival order. A **binary heap** implements it efficiently through two invariants: **complete binary tree** shape and **parent–child** min-heap or max-heap order.
 
-Với heap nhị phân lưu bằng mảng, **peek** ở gốc tốn O(1), **push/pop** tốn O(log n) trường hợp xấu, còn xây heap từ mảng bằng **bottom-up heapify** tốn O(n). Heap không sắp xếp toàn bộ các phần tử và không tự bảo đảm tính ổn định giữa những task ngang ưu tiên. Cập nhật hoặc xóa theo định danh cần thêm cơ chế như **indexed heap** hoặc **lazy deletion**.
+With an array-backed binary heap, **peek** at the root is O(1), **push/pop** are O(log n) worst case, and **bottom-up heapify** builds a heap from an array in O(n). A heap does not sort all elements and does not automatically preserve stability among equal-priority tasks. Priority updates or deletions by identifier require extra mechanisms such as **indexed heaps** or **lazy deletion**.
 
-Các ứng dụng điển hình gồm **top-k**, **heapsort**, **Dijkstra**, **trộn nhiều luồng đã sắp**, **bộ mô phỏng sự kiện** và **lập lịch tác vụ**. Nhưng khi triển khai trong hệ thống thật, còn phải cân nhắc tính công bằng, thứ tự hoàn tất, cạnh tranh đồng thời, giới hạn RAM, dữ liệu không tin cậy, lưu trữ bền vững và độ trễ mạng.
+Classic applications include **top-k**, **heapsort**, **Dijkstra's algorithm**, **merging sorted streams**, **event simulators**, and **task scheduling**. Yet in real systems, fairness, completion order, concurrency contention, RAM limits, untrusted data, durability, and network latency must also be weighed.
 
-Câu hỏi quan trọng là: **“Tôi cần lấy phần tử ưu tiên nhất nhanh đến đâu, có phải cập nhật hoặc xóa phần tử tùy ý không, và các quy tắc nghiệp vụ nào quyết định thứ tự trong trường hợp hòa?”** Trả lời rõ những câu hỏi này giúp chọn đúng cấu trúc, phân tích được chi phí và xây dựng hệ thống dễ kiểm chứng.
-
+The essential question is: **"How fast must I extract the top-priority item, must I arbitrarily update or delete items, and what business rules govern ties?"** Answering these clearly leads to the right structure, accurate cost analysis, and verifiable systems.

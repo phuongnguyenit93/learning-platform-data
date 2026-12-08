@@ -1,17 +1,17 @@
-# Nhận diện các đường khởi tạo có thể đưa sản phẩm khác họ vào client
+# Identifying Creation Paths That Can Introduce Products from Different Families into a Client
 
-## 1. Vì sao cần kiểm tra *đường khởi tạo*?
+## 1. Why inspect *creation paths*?
 
-Trong mẫu thiết kế **Abstract Factory**, một *họ sản phẩm* là tập các sản phẩm được thiết kế để dùng cùng nhau. Ví dụ, hệ thống giao diện cung cấp hai vai trò sản phẩm `Button` và `Checkbox`, với hai họ:
+In the **Abstract Factory** design pattern, a *product family* is a set of products designed to be used together. For example, a UI system provides two product roles, `Button` and `Checkbox`, with two families:
 
-| Vai trò | Họ Classic | Họ Modern |
+| Role | Classic Family | Modern Family |
 | --- | --- | --- |
 | `Button` | `ClassicButton` | `ModernButton` |
 | `Checkbox` | `ClassicCheckbox` | `ModernCheckbox` |
 
-Một màn hình dùng `ClassicButton` cùng `ClassicCheckbox` là nhất quán về biến thể. Nếu nó nhận `ClassicButton` và `ModernCheckbox`, màn hình đã **trộn sản phẩm khác họ**, dù cả hai đối tượng vẫn tuân thủ interface của riêng mình.
+A screen using `ClassicButton` together with `ClassicCheckbox` is variant-consistent. If it receives `ClassicButton` and `ModernCheckbox`, the screen has **mixed products from different families**, even though both objects still conform to their own interfaces.
 
-Abstract Factory giúp tổ chức việc tạo theo họ:
+Abstract Factory helps organize creation by family:
 
 ```java
 interface UIFactory {
@@ -20,62 +20,62 @@ interface UIFactory {
 }
 ```
 
-Nhưng **sự tồn tại của `UIFactory` chưa bảo đảm mọi sản phẩm đi vào client đều cùng họ**. Client có thể còn nhận một `Button` qua constructor, lấy `Checkbox` từ cache, gọi `new` trực tiếp hoặc nhận sản phẩm từ một factory khác. Muốn phát hiện nguy cơ, cần theo dấu **tất cả đường mà đối tượng có thể được tạo, lấy lại và đưa vào client**.
+However, **the mere existence of `UIFactory` does not guarantee that every product entering the client belongs to the same family**. The client might still receive a `Button` via a constructor, fetch a `Checkbox` from a cache, call `new` directly, or receive a product from another factory. To uncover risks, you must trace **every path by which an object can be created, retrieved, and passed into the client**.
 
-> **Nguyên tắc kiểm tra:** Với một nhóm sản phẩm cần tương thích, hãy xác định ai chọn họ, ai tạo từng sản phẩm, sản phẩm được chuyển qua đâu và liệu chúng có cùng xuất phát từ một quyết định chọn họ hay không.
+> **Inspection principle:** For a group of products that must be compatible, determine who selects the family, who creates each product, where the products travel, and whether they all originate from a single family-selection decision.
 
-## 2. “Đường khởi tạo” bao gồm những gì?
+## 2. What does a “creation path” include?
 
-Trong phạm vi bài này, **đường khởi tạo** (creation path) là chuỗi thao tác dẫn đến việc client nhận và sử dụng một sản phẩm. Chuỗi đó có thể chứa:
+Within the scope of this lesson, a **creation path** is the sequence of operations leading to the client receiving and using a product. That sequence can include:
 
-1. **Lựa chọn họ:** đọc cấu hình, chọn nền tảng, chọn tenant hoặc theme.
-2. **Lựa chọn cơ chế tạo:** chọn một `ConcreteFactory`, constructor, builder, dependency injection hoặc registry.
-3. **Tạo hay khôi phục sản phẩm:** `new`, factory method, lấy từ pool/cache, clone hoặc giải tuần tự hóa dữ liệu.
-4. **Đưa sản phẩm vào client:** constructor injection, setter, tham số phương thức, sự kiện/callback hoặc đọc từ một holder dùng chung.
+1. **Family selection:** reading configuration, choosing a platform, choosing a tenant, or choosing a theme.
+2. **Creation-mechanism selection:** picking a `ConcreteFactory`, constructor, builder, dependency injection, or registry.
+3. **Creating or restoring the product:** `new`, factory method, retrieving from a pool/cache, cloning, or deserializing data.
+4. **Delivering the product to the client:** constructor injection, setter, method parameter, event/callback, or reading from a shared holder.
 
-Đối tượng đã tồn tại trước khi client nhận nó vẫn có **nguồn gốc họ sản phẩm** cần kiểm tra; chỉ xét nơi gọi `new` sẽ bỏ sót cache và đối tượng được phục hồi.
+An object that already existed before the client received it still has a **product-family origin** that needs to be checked; examining only `new` call sites will miss caches and restored objects.
 
-Sơ đồ sau thể hiện đường chủ động kiểm soát và các đường có thể đi vòng qua cùng một factory:
+The following diagram shows the actively controlled path and the paths that can bypass the single factory:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình / composition root"] --> B["Chọn một ConcreteFactory"]
+    A["Configuration / composition root"] --> B["Select one ConcreteFactory"]
     B --> C["createButton()"]
     B --> D["createCheckbox()"]
-    C --> E["Button cùng họ"]
-    D --> F["Checkbox cùng họ"]
+    C --> E["Same-family Button"]
+    D --> F["Same-family Checkbox"]
     E --> G["Client: SettingsScreen"]
     F --> G
-    H["new ConcreteProduct trực tiếp"] -. "đường vòng" .-> G
-    I["Registry / DI khác scope"] -. "đường vòng" .-> G
-    J["Cache / deserialize / plugin"] -. "đường vòng" .-> G
+    H["Direct new ConcreteProduct"] -. "bypass path" .-> G
+    I["Registry / DI with different scope"] -. "bypass path" .-> G
+    J["Cache / deserialize / plugin"] -. "bypass path" .-> G
 ```
 
-Đường liền có một **quyết định chọn factory dùng chung**; các đường nét đứt cần được kiểm tra vì chúng có thể đưa sản phẩm của họ khác vào client. Chúng không mặc nhiên sai: rủi ro xuất hiện khi sản phẩm đến từ những quyết định về họ không đồng nhất.
+The solid path has a **shared factory-selection decision**; the dashed paths must be inspected because they can introduce a product from another family into the client. They are not inherently wrong: risk arises when products come from inconsistent family decisions.
 
-## 3. Bản đồ các nguồn gây trộn họ sản phẩm
+## 3. Map of sources that cause product-family mixing
 
-| Nguồn/đường đi | Ví dụ | Vì sao có nguy cơ? | Dấu hiệu cần tìm |
+| Source / Path | Example | Why Is It Risky? | Signs to Look For |
 | --- | --- | --- | --- |
-| **Khởi tạo trực tiếp trong client** | `new ModernCheckbox()` khi client đang dùng `ClassicFactory` | Bỏ qua lựa chọn họ đã được thống nhất | Constructor của concrete product xuất hiện trong lớp nghiệp vụ/UI |
-| **Nhận hai sản phẩm từ hai factory** | `factoryA.createButton()`, `factoryB.createCheckbox()` | Hai factory có thể đại diện cho hai họ | Một đối tượng client nhận nhiều `UIFactory` hoặc hai nguồn sản phẩm khác nhau |
-| **Gọi lại bộ chọn factory ở từng lần tạo** | `registry.current().createButton()` rồi `registry.current().createCheckbox()` | Lựa chọn có thể đổi giữa hai lần gọi | Truy vấn cấu hình/registry lặp lại trong một lần dựng thành phần |
-| **Dependency injection sai phạm vi** | `Button` singleton cũ, `Checkbox` theo request mới | Vòng đời và giá trị cấu hình khác nhau | Scope singleton/request/session trộn nhau, binding thay đổi lúc chạy |
-| **Service locator hoặc hàm tiện ích** | `UiServices.getCheckbox()` | Ẩn việc chọn factory bên trong lớp trợ giúp | Global service, static helper, fallback không dùng factory của client |
-| **Cache, pool, prototype, clone** | Lấy `ClassicButton` từ cache sau khi chuyển sang Modern | Tái sử dụng sản phẩm được tạo theo cấu hình cũ | Cache key thiếu `family`, pool dùng chung các biến thể |
-| **Giải tuần tự hóa/khôi phục trạng thái** | Đọc đối tượng đã lưu theo schema Classic | Dữ liệu cũ có thể mang biến thể khác | Deserializer tạo concrete class hoặc khôi phục tên lớp |
-| **Plugin, adapter hoặc dependency ngoài** | Plugin trả về `ModernCheckbox` | Nguồn bên ngoài có chính sách chọn họ riêng | API trả về concrete product hoặc factory do plugin tự chọn |
-| **Cập nhật cấu hình khi đang hoạt động** | Đổi theme giữa hai thao tác tạo | Client chứa sản phẩm cũ và mới cùng lúc | Live reload, hot swap, callbacks hoặc luồng bất đồng bộ |
-| **Đường dự phòng khi có lỗi** | Modern thất bại và rơi về `ClassicButton` | Fallback thay đổi họ chỉ cho một vai trò | `catch`/retry/fallback tạo biến thể khác với các sản phẩm còn lại |
+| **Direct instantiation inside client** | `new ModernCheckbox()` while the client uses `ClassicFactory` | Bypasses the agreed-upon family selection | Concrete product constructors appearing in business/UI classes |
+| **Receiving two products from two factories** | `factoryA.createButton()`, `factoryB.createCheckbox()` | Two factories may represent two families | A client object receiving multiple `UIFactory` instances or two different product sources |
+| **Re-querying the factory selector per creation** | `registry.current().createButton()` then `registry.current().createCheckbox()` | Selection may change between calls | Repeated config/registry lookups during a single component assembly |
+| **Mismatched dependency injection scopes** | Stale singleton `Button`, fresh request-scoped `Checkbox` | Different lifetimes and configuration values | Mixed singleton/request/session scopes, bindings changing at runtime |
+| **Service locator or utility functions** | `UiServices.getCheckbox()` | Hides factory selection inside a helper class | Global services, static helpers, fallbacks not using the client's factory |
+| **Cache, pool, prototype, clone** | Fetching `ClassicButton` from cache after switching to Modern | Reuses a product created under an old configuration | Cache keys missing `family`, pools shared across variants |
+| **Deserialization / state restoration** | Reading an object saved under the Classic schema | Stored data may carry a different variant | Deserializers instantiating concrete classes or restoring class names |
+| **Plugins, adapters, or external dependencies** | Plugin returning `ModernCheckbox` | External source has its own family-selection policy | APIs returning concrete products or plugin-chosen factories |
+| **Runtime configuration updates** | Changing theme between two creation calls | Client holds old and new products simultaneously | Live reload, hot swap, callbacks, or asynchronous threads |
+| **Error fallback paths** | Modern fails and falls back to `ClassicButton` | Fallback changes the family for only one role | `catch`/retry/fallback creating a different variant from the remaining products |
 
-Danh sách là **các điểm kiểm tra**, không phải kết luận rằng DI, cache, plugin hay fallback luôn nguy hiểm. Cần xác minh thực tế một đường đi có thể kết thúc bằng sản phẩm của họ nào.
+This list consists of **checkpoints**, not a conclusion that DI, caches, plugins, or fallbacks are always dangerous. You must verify in practice which family's product a given path can end up producing.
 
-## 4. Ví dụ Java: trộn họ dù vẫn đúng kiểu
+## 4. Java example: mixing families while staying type-correct
 
-Chương trình sau mô phỏng hai họ sản phẩm. `Screen(UIFactory)` tạo cả hai sản phẩm qua **một factory đã chọn**. Constructor `Screen(Button, Checkbox)` được giữ trong ví dụ để minh họa trường hợp hai đối tượng đến từ hai đường khác nhau. Một bước kiểm tra `family()` sẽ phát hiện cặp không đồng nhất.
+The following program models two product families. `Screen(UIFactory)` creates both products through **one selected factory**. The `Screen(Button, Checkbox)` constructor is kept in the example to illustrate when two objects arrive from two different paths. A `family()` check catches mismatched pairs.
 
 ```java
-// Lưu thành CompatibilityPathDemo.java
+// Save as CompatibilityPathDemo.java
 public class CompatibilityPathDemo {
     enum Family { CLASSIC, MODERN }
 
@@ -128,13 +128,13 @@ public class CompatibilityPathDemo {
         private final Button button;
         private final Checkbox checkbox;
 
-        // Đường chuẩn: cùng một factory tạo ra cả hai sản phẩm.
+        // Standard path: the same factory creates both products.
         Screen(UIFactory factory) {
             this(factory.createButton(), factory.createCheckbox());
         }
 
-        // Đường linh hoạt: cho phép caller truyền hai sản phẩm riêng.
-        // Vì vậy phải kiểm tra ranh giới tương thích tại đây.
+        // Flexible path: allows the caller to pass two separate products.
+        // Therefore, compatibility boundaries must be checked here.
         Screen(Button button, Checkbox checkbox) {
             if (button == null || checkbox == null) {
                 throw new IllegalArgumentException("Missing product");
@@ -157,7 +157,7 @@ public class CompatibilityPathDemo {
         UIFactory selected = new ClassicFactory();
         System.out.println(new Screen(selected).render());
 
-        // Hai đường khởi tạo riêng, các interface vẫn đúng kiểu:
+        // Two separate creation paths; the interfaces are still type-correct:
         Button fromAnotherFactory = new ModernFactory().createButton();
         Checkbox fromSelectedFactory = selected.createCheckbox();
 
@@ -172,14 +172,14 @@ public class CompatibilityPathDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac CompatibilityPathDemo.java
 java CompatibilityPathDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Classic button + Classic checkbox
@@ -187,15 +187,15 @@ Rejected: Mixed families: MODERN and CLASSIC
 Modern button + Modern checkbox
 ```
 
-**Điều cần rút ra:** `Button` và `Checkbox` là hai interface đúng nên trình biên dịch Java không báo lỗi khi kết hợp `ModernButton` với `ClassicCheckbox`. Đó là lỗi **tương thích ở mức họ sản phẩm**, không phải lỗi kiểu trả về. Ví dụ dùng `family()` như một phép kiểm tra lúc chạy nhằm làm lỗi lộ rõ; đây là một lựa chọn phòng vệ, **không phải thành phần bắt buộc của Abstract Factory**.
+**Takeaway:** `Button` and `Checkbox` are two valid interfaces, so the Java compiler reports no error when combining `ModernButton` with `ClassicCheckbox`. That is a **product-family compatibility error**, not a return-type error. The example uses `family()` as a runtime check to make the error explicit; this is a defensive choice, **not a required part of Abstract Factory**.
 
-Trong ứng dụng có thể kiểm soát hoàn toàn đường tạo, cách chặt chẽ hơn là chỉ công bố constructor nhận `UIFactory` và giới hạn đường nhận trực tiếp hai sản phẩm. Nhưng nếu client còn nhận sản phẩm từ dữ liệu ngoài, plugin hoặc cache, cần kiểm tra ngay tại ranh giới tương ứng.
+In applications where creation paths can be fully controlled, a stricter approach is to expose only the constructor taking `UIFactory` and restrict the path that accepts two products directly. However, if the client also receives products from external data, plugins, or caches, checks are needed right at the corresponding boundary.
 
-## 5. Nhận diện lỗi theo thời điểm chọn factory
+## 5. Identifying bugs by factory-selection timing
 
-### 5.1. Chọn factory một lần cho một nhóm sản phẩm
+### 5.1. Selecting the factory once for a product group
 
-Một luồng tạo tốt thường có dạng:
+A sound creation flow typically looks like this:
 
 ```java
 UIFactory selected = resolveFactory(configuration);
@@ -203,21 +203,21 @@ Button button = selected.createButton();
 Checkbox checkbox = selected.createCheckbox();
 ```
 
-`selected` là một **ảnh chụp lựa chọn họ** tại thời điểm xây dựng nhóm sản phẩm. Việc sử dụng cùng đối tượng factory giúp thống nhất nguồn gốc, **với điều kiện concrete factory thực sự tạo đúng họ và không tự chuyển biến thể giữa các lần gọi**.
+`selected` is a **snapshot of the family selection** at the time the product group is constructed. Using the same factory object unifies the origin, **provided the concrete factory actually creates the right family and does not switch variants between calls**.
 
-### 5.2. Gọi lại factory provider có thể đổi kết quả
+### 5.2. Re-calling a factory provider can change the result
 
-Xét một provider có thể thay đổi theo cấu hình:
+Consider a provider that can change with configuration:
 
 ```java
 Button button = provider.currentFactory().createButton();
-// Người dùng đổi theme, hoặc cấu hình được cập nhật ở luồng khác.
+// User changes the theme, or configuration is updated on another thread.
 Checkbox checkbox = provider.currentFactory().createCheckbox();
 ```
 
-`provider.currentFactory()` có thể lần đầu trả `ClassicFactory`, lần sau trả `ModernFactory`. Khi đó các sản phẩm không còn cùng họ.
+`provider.currentFactory()` may return `ClassicFactory` the first time and `ModernFactory` the next. When that happens, the products are no longer from the same family.
 
-Giảm nguy cơ bằng cách lấy một factory đã chọn cho **toàn bộ vòng dựng**:
+Reduce the risk by capturing a chosen factory for **the entire build cycle**:
 
 ```java
 UIFactory factoryForThisScreen = provider.currentFactory();
@@ -225,86 +225,86 @@ Button button = factoryForThisScreen.createButton();
 Checkbox checkbox = factoryForThisScreen.createCheckbox();
 ```
 
-Nếu bản thân factory là đối tượng có thể thay đổi họ trong lúc chạy, cách trên vẫn chưa đủ. Có thể dùng factory bất biến theo họ hoặc tạo một đối tượng **cấu hình/phiên bản đã chốt** trước khi dựng sản phẩm. Với UI sống lâu, thay đổi theme thường cần dựng lại nhóm sản phẩm hoặc áp dụng một cơ chế chuyển đổi thống nhất thay vì thay riêng một nút.
+If the factory itself is an object whose family can change at runtime, the approach above is still not enough. You can use a per-family immutable factory or create a **locked configuration/version** object before constructing products. For long-lived UIs, a theme change typically requires rebuilding the product group or applying a unified transition mechanism rather than swapping a single button.
 
-### 5.3. Tạo qua factory rồi sửa một phần từ đường khác
+### 5.3. Creating via a factory, then modifying part of it from another path
 
-Ngay cả khi một màn hình ban đầu được tạo nhất quán, đường cập nhật có thể phá vỡ tính tương thích:
+Even when a screen is initially created consistently, an update path can break compatibility:
 
 ```java
-// Ban đầu có ClassicButton và ClassicCheckbox.
-screen.setCheckbox(new ModernCheckbox()); // Gắn sản phẩm khác họ.
+// Initially has ClassicButton and ClassicCheckbox.
+screen.setCheckbox(new ModernCheckbox()); // Attaches a product from another family.
 ```
 
-Các setter, callbacks, event handlers và luồng cập nhật sản phẩm đều là **đường đưa đối tượng vào client**. Nếu client hỗ trợ thay thế từng thành phần, cần giới hạn nguồn cấp hoặc xác minh họ của đối tượng mới trước khi gán.
+Setters, callbacks, event handlers, and product-update flows are all **paths that bring objects into the client**. If the client supports replacing individual components, restrict the allowed sources or verify the family of the new object before assigning it.
 
-## 6. Kiểm tra các đường khởi tạo gián tiếp
+## 6. Inspecting indirect creation paths
 
 ### Dependency injection
 
-Hãy xem một `Screen` có nhận `Button` và `Checkbox` từ hai binding độc lập không. Nếu có, cả hai binding cần cùng lấy sản phẩm từ **một cấu hình họ**; scope của chúng cũng phải phù hợp. Ví dụ, một `Button` singleton được tạo khi ứng dụng còn ở Classic và một `Checkbox` tạo theo yêu cầu sau khi chuyển sang Modern có thể bị trộn. Không có bảo đảm tự động rằng cùng dùng DI container thì cùng họ.
+Check whether a `Screen` receives `Button` and `Checkbox` from two independent bindings. If so, both bindings need to obtain products from **a single family configuration**; their scopes must also align. For instance, a singleton `Button` created while the app was on Classic and a per-request `Checkbox` created after switching to Modern can become mixed. There is no automatic guarantee that sharing a DI container means sharing a family.
 
-Một phương án rõ ràng hơn là inject `UIFactory` hoặc một đối tượng `ProductBundle` đã được tạo và xác minh nhất quán. Chọn scope theo vòng đời nhóm sản phẩm: ứng dụng, cửa sổ, phiên người dùng hoặc yêu cầu.
+A clearer option is to inject `UIFactory` or a `ProductBundle` object that has already been consistently created and verified. Choose the scope according to the product group's lifecycle: application, window, user session, or request.
 
-### Cache và object pool
+### Cache and object pool
 
-Lời gọi `cache.get("button")` không chứa thông tin biến thể. Sau khi chuyển theme, nó có thể trả lại sản phẩm cũ. Nếu cache giữ các sản phẩm khác họ, khóa cache thường cần phân biệt theo `family` và các giá trị cấu hình tác động đến tính tương thích, ví dụ `(family, themeVersion, role)`.
+A `cache.get("button")` call carries no variant information. After a theme switch, it may return a stale product. If a cache stores products from different families, the cache key typically needs to distinguish by `family` and any configuration values affecting compatibility, such as `(family, themeVersion, role)`.
 
-Chỉ thêm khóa cũng chưa đủ nếu đối tượng chứa trạng thái gắn với tài nguyên cũ; khi chuyển cấu hình, có thể cần hủy hoặc làm mới cache. Với pool, cần có quy tắc không cấp nhầm sản phẩm từ nhóm khác.
+Adding keys alone is still insufficient if the object holds state tied to old resources; upon configuration changes, you may need to invalidate or refresh the cache. For pools, rules are needed so products from another group are never handed out by mistake.
 
-### Deserializer, plugin và adapter
+### Deserializer, plugin, and adapter
 
-Giải tuần tự hóa có thể tái tạo trực tiếp `ClassicButton` mà không đi qua factory hiện tại. Plugin cũng có thể tự chọn concrete product. Tại điểm nhận dữ liệu, cần kiểm tra thông tin họ/khả năng tương thích, hoặc **chuyển dữ liệu sang mô hình trung gian rồi tạo sản phẩm mới qua factory được chọn**.
+Deserialization can directly reconstruct `ClassicButton` without going through the current factory. Plugins can also choose concrete products on their own. At the point where data is received, verify family/compatibility information, or **map the data into an intermediate model and then create new products through the selected factory**.
 
-Không nên coi chuỗi tên lớp được lưu trong dữ liệu ngoài là bằng chứng cho việc đối tượng tương thích. Ngoài họ sản phẩm, còn có thể cần kiểm tra phiên bản API, giao thức hoặc tài nguyên mà sản phẩm sử dụng.
+Do not treat a class-name string stored in external data as proof that an object is compatible. Beyond the product family, you may also need to check the API version, protocol, or resources the product uses.
 
-### Fallback và retry
+### Fallback and retry
 
-Nếu `ModernFactory.createButton()` thất bại mà fallback âm thầm tạo `ClassicButton`, trong khi `createCheckbox()` vẫn tạo `ModernCheckbox`, tính nhất quán bị phá vỡ. Khi cần fallback về một họ khác, thông thường nên **chọn lại cả factory rồi dựng lại toàn bộ nhóm**; hoặc quy định rõ rằng các biến thể cụ thể được phép dùng chung và kiểm chứng điều đó.
+If `ModernFactory.createButton()` fails and silently falls back to creating `ClassicButton` while `createCheckbox()` still creates `ModernCheckbox`, consistency is broken. When falling back to another family is necessary, you should normally **re-select the entire factory and rebuild the whole group**, or explicitly specify that certain variants are allowed to be mixed and verify that fact.
 
-## 7. Cách rà soát trong mã nguồn
+## 7. How to audit the codebase
 
-Không nhất thiết bắt đầu từ mọi constructor trong dự án. Hãy chọn **một client cần nhiều sản phẩm tương thích** và lần ngược từng trường dữ liệu của nó:
+You do not necessarily have to start from every constructor in the project. Pick **one client that requires multiple compatible products** and trace each of its fields backward:
 
-1. **Liệt kê sản phẩm đang giữ:** ví dụ `Button`, `Checkbox`, `Menu`; phân biệt sản phẩm cần cùng họ với sản phẩm độc lập.
-2. **Liệt kê mọi cửa nhận đối tượng:** constructor, factory method, setter, callback, DI binding, registry, cache, deserialize và đường cập nhật khi chạy.
-3. **Truy ngược nguồn tạo:** tên concrete factory, constructor concrete product, provider hoặc adapter nào đã cung cấp đối tượng?
-4. **Xác định thời điểm chọn họ và scope:** các nguồn có dùng một lựa chọn đã chốt không? Có khả năng thay đổi giữa hai lần tạo hay trong thời gian client giữ đối tượng không?
-5. **Kiểm tra đường lỗi và dự phòng:** exception, giá trị mặc định, retry, cache miss/hit có thể chuyển họ không?
-6. **Xác minh tại ranh giới:** loại bỏ đường vượt kiểm soát hoặc thêm kiểm tra thích hợp; thử cả trường hợp cùng họ và khác họ.
+1. **List the products held:** e.g., `Button`, `Checkbox`, `Menu`; distinguish products that must share a family from independent products.
+2. **List every entry point for objects:** constructors, factory methods, setters, callbacks, DI bindings, registries, caches, deserialization, and runtime update paths.
+3. **Trace back to the creation source:** which concrete factory name, concrete product constructor, provider, or adapter supplied the object?
+4. **Determine family-selection timing and scope:** do the sources share a locked-in choice? Can it change between two creation calls or while the client holds the objects?
+5. **Check error and fallback paths:** could exceptions, default values, retries, or cache misses/hits switch families?
+6. **Verify at boundaries:** remove unguarded bypass paths or add appropriate checks; test both same-family and mixed-family cases.
 
-Các cụm từ thường hữu ích khi tìm trong mã: `new ConcreteProduct`, `createButton`, `createCheckbox`, `getBean`, `getInstance`, `currentFactory`, `getFromCache`, `deserialize`, `clone`, `fallback`, `setButton` và `setCheckbox`. Đây là **gợi ý tìm kiếm**, không có một cú pháp nào bao quát mọi hệ thống.
+Terms often useful when searching the codebase: `new ConcreteProduct`, `createButton`, `createCheckbox`, `getBean`, `getInstance`, `currentFactory`, `getFromCache`, `deserialize`, `clone`, `fallback`, `setButton`, and `setCheckbox`. These are **search hints**—no single syntax covers every system.
 
-### Ví dụ bảng kiểm nguồn gốc cho một màn hình
+### Example provenance audit table for a screen
 
-| Sản phẩm client nhận | Đường đi hiện tại | Chọn họ ở đâu? | Cùng họ có được bảo đảm? |
+| Product Received by Client | Current Path | Where Is Family Selected? | Is Same Family Guaranteed? |
 | --- | --- | --- | --- |
-| `Button` | `factory.createButton()` | Factory chọn lúc mở màn hình | Có, nếu factory đúng hợp đồng |
-| `Checkbox` | `registry.currentFactory().createCheckbox()` | Registry được hỏi mỗi lần | **Chưa chắc**: có thể khác lựa chọn của `Button` |
-| `Menu` | `menuCache.get(...)` | Lúc cache được điền | **Chưa chắc**: phải xét khóa và vòng đời |
+| `Button` | `factory.createButton()` | Factory selected when opening the screen | Yes, if the factory honors its contract |
+| `Checkbox` | `registry.currentFactory().createCheckbox()` | Registry is queried on every call | **Uncertain**: may differ from `Button`'s selection |
+| `Menu` | `menuCache.get(...)` | When the cache was populated | **Uncertain**: must check cache keys and lifecycle |
 
-Bảng này đưa ra câu hỏi hành động cụ thể: **đưa `Checkbox` về cùng factory đã chốt, đồng thời bảo đảm cache của `Menu` được phân vùng theo họ hoặc tạo lại khi đổi cấu hình**.
+This table yields concrete action items: **move `Checkbox` onto the same locked-in factory, and ensure `Menu`'s cache is partitioned by family or recreated on configuration changes**.
 
-## 8. Xác minh: điều gì có thể và không thể được bảo đảm?
+## 8. Verification: what can and cannot be guaranteed?
 
-| Cơ chế | Giúp kiểm soát điều gì? | Giới hạn |
+| Mechanism | What Does It Help Control? | Limitations |
 | --- | --- | --- |
-| `AbstractProduct` + kiểu trả về của `AbstractFactory` | Đúng **vai trò** sản phẩm (`Button` hay `Checkbox`) | Không tự chứng minh hai sản phẩm thuộc cùng họ |
-| Một `ConcreteFactory` bất biến được dùng cho cả nhóm | Tập trung quyết định họ tại một nơi | Vẫn phải hiện thực các phương thức tạo chính xác |
-| Giới hạn constructor/setter và đường cập nhật | Giảm cơ hội đưa sản phẩm ngoài factory vào client | Không kiểm soát được mọi plugin/dữ liệu ngoài nếu chưa xác minh |
-| Family ID hoặc kiểm tra tại ranh giới | Phát hiện một số trường hợp trộn họ lúc chạy | Metadata có thể sai; cùng ID không đủ bảo đảm tương thích hành vi |
-| Kiểm thử hợp đồng và kiểm thử tích hợp | Kiểm tra ánh xạ sản phẩm, hành vi kết hợp và đường fallback | Phạm vi kiểm thử hữu hạn; cần bao phủ các đường đi thực tế |
+| `AbstractProduct` + `AbstractFactory` return types | Correct product **role** (`Button` vs. `Checkbox`) | Does not prove on its own that two products belong to the same family |
+| One immutable `ConcreteFactory` used for the whole group | Centralizes the family decision in one place | Still requires implementing the creation methods correctly |
+| Restricting constructors/setters and update paths | Reduces opportunities for out-of-factory products to enter the client | Cannot control every plugin/external data source unless verified |
+| Family ID or boundary checks | Detects certain family-mixing cases at runtime | Metadata can be wrong; same ID is insufficient to guarantee behavioral compatibility |
+| Contract tests and integration tests | Verifies product mappings, combined behavior, and fallback paths | Test scope is finite; must cover realistic execution paths |
 
-Ví dụ kiểm thử nên bao gồm:
+Recommended tests should include:
 
-- Với mỗi `ConcreteFactory`, tạo **toàn bộ** vai trò sản phẩm và xác nhận chúng thuộc họ mong đợi.
-- Tạo client từ **một factory** và kiểm tra các sản phẩm có thể cùng hoạt động.
-- Cố ý cung cấp `Button` và `Checkbox` khác họ qua đường nhận trực tiếp, xác nhận ứng dụng từ chối hoặc xử lý theo chính sách đã định.
-- Đổi cấu hình trong khi client còn sống; xác nhận không trộn thành phần cũ và mới.
-- Mô phỏng cache hit, phục hồi dữ liệu hoặc fallback; kiểm tra những đường này không vượt qua ranh giới tương thích.
+- For each `ConcreteFactory`, create **all** product roles and confirm they belong to the expected family.
+- Create the client from **one factory** and verify that the products can work together.
+- Intentionally supply `Button` and `Checkbox` from different families via direct-injection paths and verify that the application rejects or handles them according to policy.
+- Change configuration while the client is alive; verify that old and new components are not mixed.
+- Simulate cache hits, data restoration, or fallbacks; verify these paths do not cross compatibility boundaries.
 
-**Không nên đồng nhất “cùng họ” với “luôn tương thích”.** Hai sản phẩm do cùng factory tạo có thể vẫn lỗi ở mức dữ liệu, phiên bản API hoặc tài nguyên. Abstract Factory cho một **cấu trúc giúp quản lý tính nhất quán**, còn bảo đảm thực tế cần được hỗ trợ bởi hợp đồng sản phẩm, triển khai factory và xác minh hành vi.
+**Do not equate “same family” with “always compatible.”** Two products created by the same factory can still fail at the data, API-version, or resource level. Abstract Factory provides a **structure to manage consistency**, while practical guarantees must be backed by product contracts, factory implementations, and behavioral verification.
 
-## Ghi nhớ
+## Takeaways
 
-Khi nhận diện rủi ro trộn họ trong Abstract Factory, đừng chỉ xem `ConcreteFactory` tạo những lớp nào. Hãy **lần theo tất cả đường một sản phẩm có thể đi vào client**, kể cả tạo trực tiếp, DI, registry, cache, phục hồi dữ liệu và cập nhật khi chạy. Chốt **một quyết định chọn họ** cho nhóm sản phẩm cần dùng chung, giữ ranh giới đưa sản phẩm vào client rõ ràng và kiểm tra các đường vòng. Đây là nền tảng để bảo đảm `AbstractFactory` thực sự giúp client nhận những sản phẩm tương thích.
+When identifying family-mixing risks in Abstract Factory, do not look only at which classes `ConcreteFactory` instantiates. **Trace all paths by which a product can enter the client**, including direct creation, DI, registries, caches, data restoration, and runtime updates. Lock in **one family-selection decision** for the group of products that must be used together, keep the boundaries for delivering products into the client explicit, and audit bypass paths. This is the foundation for ensuring `AbstractFactory` truly delivers compatible products to the client.

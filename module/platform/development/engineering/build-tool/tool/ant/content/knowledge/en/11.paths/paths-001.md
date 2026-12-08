@@ -1,24 +1,24 @@
-# Khai báo path và pathelement bằng location hoặc path
+# Declaring path and pathelement with location or path
 
-Trong Apache Ant, nhiều task cần một danh sách đường dẫn để tìm lớp Java, thư viện hoặc tài nguyên. Ví dụ, task `javac` cần classpath để biên dịch mã nguồn có sử dụng thư viện bên ngoài; task `java` cần classpath để chạy ứng dụng; task `javadoc` cũng có thể cần đường dẫn đến các lớp và thư viện tham chiếu.
+In Apache Ant, many tasks need a list of paths to locate Java classes, libraries, or resources. For example, the `javac` task needs a classpath to compile source code that uses external libraries; the `java` task needs a classpath to run the application; and the `javadoc` task may also need paths to referenced classes and libraries.
 
-Ant cung cấp **path datatype** để mô tả và tái sử dụng danh sách đường dẫn. Bên trong một path, phần tử `pathelement` thêm từng đường dẫn. `pathelement` có hai thuộc tính quan trọng:
+Ant provides the **path datatype** to describe and reuse lists of paths. Inside a path, the `pathelement` element adds each path entry. `pathelement` has two important attributes:
 
-- `location`: khai báo một file hoặc thư mục đơn lẻ.
-- `path`: khai báo một chuỗi có thể chứa một hoặc nhiều phần tử đường dẫn theo định dạng path của hệ điều hành.
+- `location`: declares a single file or directory.
+- `path`: declares a string that may contain one or more path elements formatted according to the operating system's path conventions.
 
-Hiểu rõ hai thuộc tính này giúp build file dễ đọc, chạy được trên nhiều hệ điều hành và tránh lỗi classpath do tự nối chuỗi bằng dấu phân cách không phù hợp.
+Understanding these two attributes helps make build files readable, portable across multiple operating systems, and free from classpath errors caused by manually concatenating strings with inappropriate separators.
 
-## 1. Path datatype dùng để làm gì?
+## 1. What is the path datatype used for?
 
-Một `path` là tập hợp các đường dẫn được ghép theo thứ tự. Nó thường được dùng để biểu diễn:
+A `path` is an ordered collection of paths. It is commonly used to represent:
 
-- Thư mục chứa các lớp đã biên dịch.
-- Các JAR thư viện mà ứng dụng phụ thuộc.
-- Classpath dành cho biên dịch, kiểm thử hoặc chạy chương trình.
-- Đường dẫn đến các công cụ hoặc tài nguyên cần thiết cho một task.
+- Directories containing compiled classes.
+- Library JARs that the application depends on.
+- Classpaths for compiling, testing, or running a program.
+- Paths to tools or resources required by a task.
 
-Ví dụ, ứng dụng có cấu trúc:
+For example, suppose an application has the following structure:
 
 ```text
 hello-ant/
@@ -31,11 +31,11 @@ hello-ant/
     └── json.jar
 ```
 
-Classpath khi chạy có thể gồm thư mục `build/classes` và hai thư viện trong `lib/`. Thay vì viết lại danh sách đó ở từng task, ta định nghĩa một path có `id`, rồi tham chiếu lại khi cần.
+The runtime classpath may include the `build/classes` directory and the two libraries in `lib/`. Instead of rewriting that list in every task, you define a path with an `id`, then reference it when needed.
 
-## 2. Khai báo path và pathelement bằng location
+## 2. Declaring path and pathelement with location
 
-Cách rõ ràng nhất khi thêm một đường dẫn đơn lẻ là dùng `location`:
+The clearest way to add a single path is by using `location`:
 
 ```xml
 <path id="application.classpath">
@@ -45,19 +45,19 @@ Cách rõ ràng nhất khi thêm một đường dẫn đơn lẻ là dùng `loc
 </path>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<path id="application.classpath">` tạo một path có tên tham chiếu `application.classpath`.
-- Mỗi `<pathelement location="..."/>` thêm một file hoặc thư mục vào path.
-- Các phần tử được giữ theo thứ tự khai báo.
+- `<path id="application.classpath">` creates a path with the reference name `application.classpath`.
+- Each `<pathelement location="..."/>` adds a file or directory to the path.
+- The elements are preserved in the order they are declared.
 
-`location` nhận một đường dẫn đơn lẻ. Nếu đường dẫn là tương đối, Ant phân giải nó theo project base directory của build file, không phụ thuộc đơn thuần vào thư mục terminal đang đứng khi gọi Ant.
+`location` takes a single path. If the path is relative, Ant resolves it against the build file's project base directory, rather than depending solely on the current terminal directory where Ant is invoked.
 
-Ví dụ, nếu build file nằm ở `hello-ant/build.xml` và project dùng `basedir="."`, đường dẫn `lib/logging.jar` trỏ đến `hello-ant/lib/logging.jar`, kể cả khi bạn chạy Ant từ một thư mục con.
+For example, if the build file is located at `hello-ant/build.xml` and the project uses `basedir="."`, the path `lib/logging.jar` points to `hello-ant/lib/logging.jar`, even if you run Ant from a subdirectory.
 
-### Dùng property để quản lý đường dẫn
+### Using properties to manage paths
 
-Bạn có thể khai báo các thư mục thường dùng bằng property:
+You can declare commonly used directories with properties:
 
 ```xml
 <project name="hello-ant" default="compile" basedir=".">
@@ -85,13 +85,13 @@ Bạn có thể khai báo các thư mục thường dùng bằng property:
 </project>
 ```
 
-Task `property` với thuộc tính `location` chuẩn hóa đường dẫn theo quy tắc của Ant và thiết lập giá trị có thể dùng lại. Cách này giúp tránh lặp lại chuỗi `build/classes` hoặc `lib` ở nhiều nơi.
+The `property` task with the `location` attribute normalizes the path according to Ant's rules and sets a reusable value. This approach avoids repeating strings like `build/classes` or `lib` in multiple places.
 
-## 3. Khai báo pathelement bằng path
+## 3. Declaring pathelement with path
 
-Trong khi `location` biểu diễn một vị trí đơn lẻ, thuộc tính `path` nhận một chuỗi có cấu trúc path-like. Chuỗi này có thể chứa nhiều mục, phân tách bằng **path separator** của hệ điều hành.
+While `location` represents a single location, the `path` attribute accepts a path-like string. This string can contain multiple entries separated by the operating system's **path separator**.
 
-Ví dụ trên Linux hoặc macOS:
+For example, on Linux or macOS:
 
 ```xml
 <path id="external.classpath">
@@ -99,7 +99,7 @@ Ví dụ trên Linux hoặc macOS:
 </path>
 ```
 
-Trên Windows, dấu phân cách giữa các mục trong classpath là dấu chấm phẩy:
+On Windows, the separator between entries in a classpath is a semicolon:
 
 ```xml
 <path id="external.classpath">
@@ -107,32 +107,32 @@ Trên Windows, dấu phân cách giữa các mục trong classpath là dấu ch�
 </path>
 ```
 
-Ant hiểu chuỗi `path` là danh sách các phần tử và phân tích theo quy tắc path của hệ điều hành hiện tại.
+Ant interprets the `path` string as a list of elements and parses it according to the path rules of the current operating system.
 
-### Phân biệt path separator và file separator
+### Distinguishing path separator and file separator
 
-Hai loại dấu phân cách thường bị nhầm lẫn:
+Two kinds of separators are often confused:
 
-| Khái niệm | Công dụng | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| File separator | Phân tách các thư mục bên trong một đường dẫn | `lib/logging.jar`, `lib\logging.jar` |
-| Path separator | Phân tách nhiều đường dẫn trong một classpath | `:` trên Linux/macOS, `;` trên Windows |
+| File separator | Separates directories within a single path | `lib/logging.jar`, `lib\logging.jar` |
+| Path separator | Separates multiple paths in a classpath | `:` on Linux/macOS, `;` on Windows |
 
-Ví dụ trên Windows, chuỗi:
+For example, on Windows, the string:
 
 ```text
 build\classes;lib\logging.jar;lib\json.jar
 ```
 
-có hai loại dấu phân cách: dấu `\` nằm trong từng đường dẫn; dấu `;` phân tách ba mục của path.
+contains two kinds of separators: `\` appears within each individual path; `;` separates the three path entries.
 
-Đừng dùng dấu `/` hoặc `\` để phân tách các JAR trong classpath. Dấu đó chỉ phân tách thành phần của một đường dẫn. Cũng đừng mặc định rằng dấu `:` dùng để ngăn cách các phần tử trên mọi hệ điều hành.
+Do not use `/` or `\` to separate JARs in a classpath. Those characters only separate components within a single path. Also, do not assume that `:` separates elements on all operating systems.
 
-### Khi nào nên dùng path?
+### When should you use path?
 
-Thuộc tính `path` phù hợp khi bạn đã có một chuỗi path-like, chẳng hạn classpath từ môi trường hoặc một property được tạo bởi công cụ khác. Nếu cần khai báo một file hay thư mục cụ thể trong build file, `location` thường dễ đọc và ít phụ thuộc vào dấu phân cách của hệ điều hành hơn.
+The `path` attribute is suitable when you already have a path-like string, such as a classpath from the environment or a property generated by another tool. When declaring a specific file or directory in a build file, `location` is usually easier to read and less dependent on the operating system's separator.
 
-Với danh sách thư viện cố định trong dự án, cách sau thường dễ bảo trì:
+For a fixed list of project libraries, the following style is usually easier to maintain:
 
 ```xml
 <path id="compile.classpath">
@@ -142,34 +142,34 @@ Với danh sách thư viện cố định trong dự án, cách sau thường d�
 </path>
 ```
 
-Mỗi phần tử là một vị trí riêng. Ant tự xây dựng path theo định dạng phù hợp với hệ điều hành hiện tại.
+Each element is a separate location. Ant automatically builds the path in the format appropriate for the current operating system.
 
-## 4. Kết hợp location và path trong cùng một path
+## 4. Combining location and path in the same path
 
-Một path có thể chứa nhiều `pathelement` và mỗi phần tử có thể dùng thuộc tính phù hợp với dữ liệu đầu vào:
+A path can contain multiple `pathelement` entries, and each element can use the attribute that best matches its input data:
 
 ```xml
 <path id="compile.classpath">
-    <!-- Một thư mục output -->
+    <!-- A single output directory -->
     <pathelement location="build/classes"/>
 
-    <!-- Một thư viện đơn lẻ -->
+    <!-- A single library -->
     <pathelement location="lib/logging.jar"/>
 
-    <!-- Một chuỗi path-like có sẵn -->
+    <!-- An existing path-like string -->
     <pathelement path="${external.classpath}"/>
 </path>
 ```
 
-Ví dụ này minh họa cách ghép một đường dẫn đơn lẻ với một chuỗi chứa nhiều mục. Property `external.classpath` phải được thiết lập trước và có định dạng phù hợp với hệ điều hành đang chạy Ant.
+This example demonstrates combining single paths with a string containing multiple entries. The `external.classpath` property must be set beforehand and formatted appropriately for the operating system running Ant.
 
-Không nên đặt cả `location` và `path` trên cùng một `pathelement`. Hãy chọn một thuộc tính cho từng phần tử theo dạng dữ liệu bạn đang có.
+You should not set both `location` and `path` on the same `pathelement`. Choose one attribute for each element based on the form of data you have.
 
-## 5. Tái sử dụng path bằng id và refid
+## 5. Reusing a path with id and refid
 
-Lợi ích quan trọng của path datatype là có thể định nghĩa một lần rồi dùng ở nhiều task. Thuộc tính `id` đặt tên tham chiếu; `refid` trỏ đến path đã định nghĩa.
+A key benefit of the path datatype is that it can be defined once and used across multiple tasks. The `id` attribute assigns a reference name; `refid` points to the defined path.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="main.classpath">
@@ -196,13 +196,13 @@ Ví dụ:
 </target>
 ```
 
-Ở đây cả `javac` và `java` dùng chung path `main.classpath`. Nếu thêm một thư viện mới, bạn chỉ cần cập nhật khai báo path tại một nơi.
+Here, both `javac` and `java` share the `main.classpath` path. If you add a new library, you only need to update the path declaration in one place.
 
-Task có thể hỗ trợ classpath thông qua nested element `<classpath>` hoặc thuộc tính tham chiếu như `classpathref`, tùy task. Hãy xem tài liệu của task cụ thể để biết hình thức mà nó hỗ trợ.
+A task may support a classpath through a nested `<classpath>` element or a reference attribute such as `classpathref`, depending on the task. Check the specific task's documentation to see which form it supports.
 
-### Mở rộng path đã có
+### Extending an existing path
 
-Bạn có thể tạo một path mới dựa trên path cũ bằng cách lồng `<path refid="..."/>`:
+You can create a new path based on an existing one by nesting `<path refid="..."/>`:
 
 ```xml
 <path id="compile.classpath">
@@ -217,13 +217,13 @@ Bạn có thể tạo một path mới dựa trên path cũ bằng cách lồng 
 </path>
 ```
 
-`test.classpath` bao gồm các phần tử của `compile.classpath` rồi bổ sung thư viện và thư mục dành cho kiểm thử. Path gốc vẫn có thể được tái sử dụng độc lập.
+`test.classpath` includes the elements of `compile.classpath` and adds the testing library and directory. The original path can still be reused independently.
 
-Thứ tự phần tử có ý nghĩa khi JVM tìm lớp. Nếu hai mục chứa cùng một tên lớp, mục xuất hiện trước có thể được tìm thấy trước. Vì vậy, hãy đặt các thư mục và JAR theo thứ tự có chủ đích, đặc biệt khi build có nhiều phiên bản của cùng một thư viện.
+Element order matters when the JVM searches for classes. If two entries contain the same class name, the entry that appears first may be found first. Therefore, order directories and JARs intentionally, especially when the build contains multiple versions of the same library.
 
-## 6. Dùng path từ property hoặc biến môi trường
+## 6. Using paths from properties or environment variables
 
-Nếu cần đọc một classpath có sẵn từ môi trường, trước hết phải nạp biến môi trường vào property của Ant:
+If you need to read an existing classpath from the environment, you must first load environment variables into Ant properties:
 
 ```xml
 <property environment="env"/>
@@ -233,15 +233,15 @@ Nếu cần đọc một classpath có sẵn từ môi trường, trước hết
 </path>
 ```
 
-Task `<property environment="env"/>` tạo các property có tiền tố `env.` từ biến môi trường. Nếu môi trường có biến `CLASSPATH`, Ant có thể tham chiếu nó qua `${env.CLASSPATH}`.
+The `<property environment="env"/>` task creates properties prefixed with `env.` from environment variables. If the environment has a `CLASSPATH` variable, Ant can reference it via `${env.CLASSPATH}`.
 
-Đây là cách kết nối với một môi trường đã cấu hình sẵn, nhưng không phải lúc nào cũng phù hợp cho build tái lập. Classpath toàn cục trên máy phát triển có thể khác với classpath trên máy CI, dẫn đến kết quả biên dịch hoặc chạy không nhất quán.
+This is a way to connect with a preconfigured environment, but it is not always suitable for reproducible builds. The global classpath on a developer's machine may differ from the classpath on a CI machine, leading to inconsistent compilation or runtime results.
 
-Với dependency thuộc về dự án, nên khai báo trực tiếp các thư viện cần thiết trong build file hoặc nạp từ một cấu hình được quản lý cùng dự án. Chỉ sử dụng classpath môi trường khi đó thực sự là yêu cầu của công cụ hoặc môi trường triển khai.
+For project dependencies, you should declare the required libraries directly in the build file or load them from a configuration managed alongside the project. Only use the environment classpath when it is genuinely required by a tool or deployment environment.
 
-## 7. Dùng fileset để thêm nhiều JAR
+## 7. Using fileset to add multiple JARs
 
-Khi thư mục `lib/` chứa nhiều JAR và bạn muốn đưa tất cả vào path, có thể dùng một nested `fileset`:
+When the `lib/` directory contains many JARs and you want to include all of them in a path, you can use a nested `fileset`:
 
 ```xml
 <path id="all-libraries">
@@ -251,7 +251,7 @@ Khi thư mục `lib/` chứa nhiều JAR và bạn muốn đưa tất cả vào 
 </path>
 ```
 
-Fileset chọn các JAR trực tiếp trong thư mục `lib`. Nếu muốn lấy cả JAR ở các thư mục con:
+The fileset selects JARs directly inside the `lib` directory. If you want to include JARs in subdirectories as well:
 
 ```xml
 <path id="all-libraries">
@@ -261,13 +261,13 @@ Fileset chọn các JAR trực tiếp trong thư mục `lib`. Nếu muốn lấy
 </path>
 ```
 
-Cách này tiện khi dependency được lưu trong một thư mục và danh sách thay đổi theo thời gian. Tuy nhiên, hãy kiểm soát nội dung thư mục để không vô tình đưa nhiều phiên bản của cùng thư viện vào classpath.
+This approach is convenient when dependencies are stored in a directory and the list changes over time. However, control the directory contents so you do not accidentally place multiple versions of the same library on the classpath.
 
-Nếu cần kiểm soát thứ tự thư viện rõ ràng, liệt kê từng `pathelement location` thường dễ dự đoán hơn một fileset lấy tất cả JAR.
+If you need explicit control over library ordering, listing individual `pathelement location` entries is usually more predictable than a fileset that picks up all JARs.
 
-## 8. Ví dụ đầy đủ: compile và run bằng path
+## 8. Complete example: compiling and running with a path
 
-Giả sử ứng dụng có cấu trúc:
+Suppose an application has the following structure:
 
 ```text
 hello-ant/
@@ -319,35 +319,35 @@ Build file:
 </project>
 ```
 
-Quy trình hoạt động:
+How it works:
 
-1. Hai property xác định thư mục mã nguồn và thư mục bytecode.
-2. Path `application.classpath` chứa thư mục lớp đã biên dịch và thư viện `logging.jar`.
-3. Target `compile` tạo thư mục output rồi gọi `javac` với classpath đã tham chiếu.
-4. Target `run` phụ thuộc vào `compile`, nên lớp được biên dịch trước khi chạy.
-5. Task `java` sử dụng cùng path để tìm lớp ứng dụng và thư viện cần thiết.
+1. Two properties define the source directory and bytecode directory.
+2. The `application.classpath` path contains the compiled classes directory and the `logging.jar` library.
+3. The `compile` target creates the output directory and invokes `javac` with the referenced classpath.
+4. The `run` target depends on `compile`, so the classes are compiled before running.
+5. The `java` task uses the same path to locate the application classes and required libraries.
 
-Nếu mã nguồn không sử dụng `logging.jar`, bạn có thể bỏ phần tử đó. Nếu ứng dụng có thêm dependency, bổ sung các `pathelement` tương ứng hoặc dùng fileset theo quy tắc của dự án.
+If the source code does not use `logging.jar`, you can remove that element. If the application has additional dependencies, add the corresponding `pathelement` entries or use a fileset according to the project's conventions.
 
-Chạy:
+Run:
 
 ```bash
 ant clean run
 ```
 
-## 9. Những lỗi thường gặp khi khai báo path
+## 9. Common errors when declaring paths
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| `ClassNotFoundException` | Classpath thiếu thư mục hoặc JAR chứa lớp | Kiểm tra `location`, `path` và `refid` |
-| `NoClassDefFoundError` | Lớp chính được tìm thấy nhưng dependency lúc chạy bị thiếu | Bổ sung thư viện cần thiết vào path dùng bởi task `java` |
-| Chạy trên Linux được nhưng lỗi trên Windows | Chuỗi `path` dùng sai path separator | Dùng `location` cho từng mục hoặc tạo path bằng nhiều `pathelement` |
-| Đường dẫn tương đối không trỏ đúng file | Nhầm working directory với project basedir | Kiểm tra vị trí build file và khai báo `basedir` |
-| Task không nhận classpath | Dùng sai tên nested element hoặc thuộc tính so với task | Đọc tài liệu của task; kiểm tra `classpath`, `classpathref` hoặc thuộc tính tương ứng |
-| Một phiên bản thư viện không được sử dụng | Có nhiều JAR trùng lớp và thứ tự path không như mong đợi | Kiểm tra thứ tự các phần tử và loại bỏ dependency trùng |
-| Property path không được thay thế | Property chưa được khai báo hoặc sai tên | Kiểm tra thứ tự khai báo và chính tả property |
+| `ClassNotFoundException` | The classpath is missing the directory or JAR containing the class | Check `location`, `path`, and `refid` |
+| `NoClassDefFoundError` | The main class is found, but a runtime dependency is missing | Add the required libraries to the path used by the `java` task |
+| Works on Linux but fails on Windows | The `path` string uses the wrong path separator | Use `location` for each entry or build the path with multiple `pathelement` elements |
+| Relative path does not point to the right file | Confusing the working directory with the project `basedir` | Check the build file location and `basedir` declaration |
+| Task does not accept the classpath | Using the wrong nested element or attribute name for the task | Read the task documentation; check `classpath`, `classpathref`, or the corresponding attribute |
+| A library version is not used | Multiple JARs contain duplicate classes and path order is unexpected | Check element order and remove duplicate dependencies |
+| Path property is not substituted | The property is not yet declared or is misspelled | Check declaration order and property spelling |
 
-Khi cần quan sát path, có thể dùng task `pathconvert` để chuyển path thành chuỗi dễ đọc trong log:
+When you need to inspect a path, you can use the `pathconvert` task to convert the path into a readable string in the log:
 
 ```xml
 <pathconvert
@@ -357,27 +357,27 @@ Khi cần quan sát path, có thể dùng task `pathconvert` để chuyển path
 <echo message="Classpath: ${application.classpath.text}"/>
 ```
 
-Task `pathconvert` chuyển các phần tử của path thành chuỗi theo quy tắc phân tách của hệ điều hành. Đây là cách hữu ích để kiểm tra những gì thực sự được đưa vào classpath khi build có nhiều property hoặc path lồng nhau.
+The `pathconvert` task converts the path elements into a string according to the operating system's separator rules. This is a useful way to verify what is actually included in the classpath when the build has multiple properties or nested paths.
 
-## 10. Các nguyên tắc nên áp dụng
+## 10. Recommended practices
 
-- Dùng `location` khi khai báo một file hoặc thư mục đơn lẻ.
-- Dùng `path` khi đầu vào đã là một chuỗi path-like gồm một hoặc nhiều mục.
-- Với danh sách dependency cố định, ưu tiên nhiều `pathelement location` để build file rõ ràng và ít phụ thuộc vào dấu phân cách hệ điều hành.
-- Đặt path vào một datatype có `id` khi cần dùng lại ở nhiều task.
-- Dùng `refid` để tái sử dụng path, tránh sao chép cùng danh sách classpath ở nhiều vị trí.
-- Giữ thứ tự phần tử có chủ đích vì thứ tự classpath ảnh hưởng đến việc JVM tìm lớp.
-- Tránh phụ thuộc vào classpath toàn cục của máy nếu mục tiêu là build tái lập trên CI và máy của thành viên khác.
-- Kiểm tra classpath thực tế bằng log hoặc `pathconvert` khi gặp lỗi thiếu lớp.
+- Use `location` when declaring a single file or directory.
+- Use `path` when the input is already a path-like string containing one or more entries.
+- For a fixed list of dependencies, prefer multiple `pathelement location` entries so the build file is clear and less dependent on operating system separators.
+- Place a path in a datatype with an `id` when it needs to be reused across multiple tasks.
+- Use `refid` to reuse paths and avoid copying the same classpath list in multiple places.
+- Keep element order intentional because classpath order affects how the JVM locates classes.
+- Avoid relying on the machine's global classpath if the goal is reproducible builds on CI and other team members' machines.
+- Inspect the actual classpath using logs or `pathconvert` when encountering missing class errors.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-- `path` datatype mô tả một danh sách đường dẫn có thể được tái sử dụng trong build file.
-- `pathelement location="..."` thêm một file hoặc thư mục đơn lẻ; đường dẫn tương đối được phân giải theo project base directory.
-- `pathelement path="..."` thêm một chuỗi path-like; các mục trong chuỗi được phân tách theo path separator của hệ điều hành.
-- File separator nằm trong một đường dẫn; path separator phân tách các mục trong một classpath.
-- `id` và `refid` cho phép định nghĩa path một lần rồi dùng trong `javac`, `java` và các task hỗ trợ classpath.
-- Có thể mở rộng path bằng `<path refid="..."/>` hoặc thêm nhiều `pathelement`.
-- Khi classpath có nhiều phần tử trùng lớp, thứ tự tìm kiếm có thể ảnh hưởng kết quả.
+- The `path` datatype describes a list of paths that can be reused in a build file.
+- `pathelement location="..."` adds a single file or directory; relative paths are resolved against the project base directory.
+- `pathelement path="..."` adds a path-like string; entries in the string are separated by the operating system's path separator.
+- A file separator is used inside a single path; a path separator separates entries in a classpath.
+- `id` and `refid` let you define a path once and use it in `javac`, `java`, and other tasks that support classpaths.
+- You can extend a path using `<path refid="..."/>` or by adding multiple `pathelement` entries.
+- When a classpath has multiple entries with duplicate classes, search order can affect the result.
 
-Khi khai báo đường dẫn trong Ant, hãy chọn `location` cho từng vị trí cụ thể và `path` cho chuỗi danh sách đã có sẵn. Tổ chức chúng thành path datatype có tên rõ ràng sẽ giúp classpath dễ đọc, dễ tái sử dụng và ổn định hơn giữa các môi trường.
+When declaring paths in Ant, choose `location` for each specific location and `path` for an existing list string. Organizing them into clearly named path datatypes makes classpaths easier to read, easier to reuse, and more consistent across environments.

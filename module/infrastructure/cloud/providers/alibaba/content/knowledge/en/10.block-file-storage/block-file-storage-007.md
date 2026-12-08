@@ -1,111 +1,111 @@
-# Mã hóa cloud disk và quyền sử dụng khóa trên Alibaba Cloud
+# Cloud Disk Encryption and Key Usage Permissions on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Learning Objectives
 
-Một ứng dụng Spring Boot trên **Elastic Compute Service (ECS)** có thể lưu log, tệp tạm, dữ liệu cấu hình hoặc dữ liệu nghiệp vụ trên **cloud disk**. Những dữ liệu này tồn tại sau khi request HTTP kết thúc và thường được đưa vào **snapshot, custom image hoặc bản sao phục hồi**. Nếu không kiểm soát đúng quyền và mã hóa, rủi ro không chỉ nằm ở ECS đang chạy mà còn ở dữ liệu được lưu và sao chép trong vòng đời của hạ tầng.
+A Spring Boot application on **Elastic Compute Service (ECS)** may store logs, temporary files, configuration data, or business data on a **cloud disk**. Such data persists after HTTP requests finish and is routinely captured in **snapshots, custom images, or recovery copies**. Without proper permission controls and encryption, risk lies not only in the running ECS instance, but also in data stored and copied across the infrastructure lifecycle.
 
-**Mã hóa cloud disk (disk encryption)** trên Alibaba Cloud là cơ chế mã hóa dữ liệu tại tầng lưu trữ khối bằng khóa do **Key Management Service (KMS)** quản lý. Cơ chế này được tích hợp với ECS, nhằm giảm rủi ro lộ dữ liệu khi có sự cố tại tầng lưu trữ vật lý hoặc hạ tầng. Tuy nhiên, **mã hóa dữ liệu tại nơi lưu trữ không thay cho phân quyền hệ điều hành, bảo vệ API, mạng riêng, TLS, backup hay giám sát**.
+**Cloud disk encryption (disk encryption)** on Alibaba Cloud encrypts data at the block storage layer using keys managed by **Key Management Service (KMS)**. Integrated with ECS, this mechanism reduces data-exposure risks from incidents at the physical storage layer or underlying hardware operations. However, **encryption at rest does not replace OS permissions, API security, private networking, TLS, backups, or monitoring**.
 
-Bài học thuộc chương **Lưu trữ khối và tệp** của module **CLOUD_PROVIDERS_ALIBABA**. Kiến thức này hỗ trợ xây dựng và vận hành ứng dụng qua ECS, VPC, RAM, OSS, cơ sở dữ liệu, container, serverless và các dịch vụ khác theo hướng **an toàn, mở rộng được, có khả năng quan sát và kiểm soát chi phí**.
+This lesson belongs to the **Block and File Storage** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. This knowledge supports building and operating applications across ECS, VPC, RAM, OSS, databases, containers, serverless, and other services with **security, scalability, observability, and cost control**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **encryption at rest** và mô hình **envelope encryption** với KMS key và data key.
-2. Phân biệt **service key** do Alibaba Cloud quản lý với **customer master key (CMK)** do khách hàng quản lý.
-3. Hiểu ai được phép **tạo disk mã hóa, sử dụng key, quản trị key và đọc dữ liệu trong guest OS**.
-4. Thiết kế quyền RAM, vai trò dịch vụ ECS, quản trị vòng đời KMS key và các guardrail ngăn tạo disk không mã hóa.
-5. Mã hóa system disk và data disk đúng thời điểm; chuyển đổi disk cũ thông qua snapshot/custom image thay vì tìm một nút bật mã hóa trực tiếp.
-6. Kiểm tra sự kế thừa mã hóa của snapshots, bản sao liên vùng, chia sẻ liên tài khoản và quy trình khôi phục.
-7. Thiết lập audit, kiểm thử, cảnh báo và dự toán chi phí; tránh thao tác vô hiệu hóa hoặc xóa key đang được dùng.
+1. Explain **encryption at rest** and the **envelope encryption** model with KMS keys and data keys.
+2. Distinguish an Alibaba Cloud-managed **service key** from a customer-managed **customer master key (CMK)**.
+3. Understand who is permitted to **create encrypted disks, use keys, administer keys, and read data inside the guest OS**.
+4. Design RAM permissions, ECS service roles, KMS key lifecycle governance, and guardrails blocking unencrypted disk creation.
+5. Encrypt system disks and data disks at the right time; convert legacy disks via snapshots/custom images instead of looking for an in-place toggle.
+6. Verify encryption inheritance on snapshots, cross-region copies, cross-account sharing, and recovery workflows.
+7. Establish auditing, testing, alerting, and cost estimation; avoid disabling or deleting actively used keys.
 
-## 2. Phạm vi bảo vệ: mã hóa làm được gì và không làm được gì?
+## 2. Protection Scope: What Encryption Can and Cannot Do
 
 ### 2.1. Threat model
 
-Mã hóa cloud disk được thiết kế để bảo vệ **dữ liệu lưu trên tài nguyên block storage**. Cơ chế này có ý nghĩa trước các rủi ro ở tầng thiết bị lưu trữ, ổ đĩa vật lý, hypervisor hoặc quy trình vận hành phần cứng không được kiểm soát.
+Cloud disk encryption is designed to protect **data stored on block storage resources**. It mitigates risks at the storage device layer, physical drives, hypervisors, or uncontrolled hardware lifecycle operations.
 
-**Trong một ECS đang chạy**, ứng dụng có quyền phù hợp vẫn thấy dữ liệu ở dạng rõ khi đọc filesystem. Vì vậy, nếu hacker chiếm quyền root trong máy hoặc đánh cắp credential của dịch vụ đang được phép đọc dữ liệu, disk encryption **không tự ngăn** hành vi đọc ở tầng guest OS.
+**Inside a running ECS instance**, an authorized application still reads plaintext from the filesystem. Consequently, if an attacker obtains root privileges inside the host or steals credentials of a service permitted to read data, disk encryption **does not prevent** guest-OS-level reads.
 
-| Vùng cần bảo vệ | Disk encryption có giải quyết trực tiếp? | Kiểm soát bổ sung cần thiết |
+| Area to Protect | Does Disk Encryption Directly Solve It? | Additional Controls Required |
 | --- | --- | --- |
-| Block dữ liệu đang lưu trên cloud disk | Có, khi disk được tạo với encryption | KMS key và chính sách quản lý khóa |
-| Snapshot tạo từ disk đã mã hóa | Snapshot kế thừa mã hóa theo cơ chế ECS | Quyền đọc/chia sẻ snapshot, quản lý key, backup |
-| Dữ liệu đi giữa ECS và cloud disk | Alibaba Cloud mô tả cơ chế mã hóa trong đường truyền của disk | Giới hạn truy cập hạ tầng, mã hóa tầng ứng dụng khi cần |
-| File mà tiến trình Spring Boot đọc bên trong OS | Không ngăn ứng dụng hợp lệ nhìn thấy plaintext | OS permission, hardening, application authorization |
-| Kết nối ECS → RDS/OSS/API | Không thay TLS/VPN/cơ chế kết nối riêng | TLS, VPC, Security Group, IAM/RAM |
-| Nội dung hiển thị trong log, core dump hoặc memory | Không | Log redaction, bảo vệ RAM/process, quyền quản trị |
-| Dữ liệu bị xóa nhầm hoặc ransomware có quyền OS | Không thay được backup/DR | Snapshot/backup, versioning, hạn chế xóa, khôi phục |
-| AccessKey, secret hoặc token trong ứng dụng | Không thay quản lý credential | RAM role, STS, Secrets Manager, MFA, audit |
+| Data blocks stored on cloud disk | Yes, when the disk is created with encryption | KMS keys and key management policies |
+| Snapshots created from encrypted disks | Snapshots inherit encryption per ECS behavior | Snapshot read/share permissions, key governance, backups |
+| Data moving between ECS and cloud disk | Alibaba Cloud documents encryption on the disk transport path | Infrastructure access limits, app-layer encryption if needed |
+| Files read by Spring Boot inside the OS | Does not stop legitimate processes from seeing plaintext | OS permissions, hardening, application authorization |
+| ECS → RDS/OSS/API connections | Does not replace TLS/VPN/private connectivity | TLS, VPC, Security Groups, IAM/RAM |
+| Contents in logs, core dumps, or memory | No | Log redaction, RAM/process protection, admin access controls |
+| Accidental deletion or ransomware inside OS | Does not replace backups/DR | Snapshots/backups, versioning, delete restrictions, recovery |
+| AccessKeys, secrets, or tokens in apps | Does not replace credential management | RAM roles, STS, Secrets Manager, MFA, auditing |
 
-**Nguyên tắc:** disk encryption giải quyết **một lớp** trong chiến lược bảo vệ dữ liệu; không đồng nghĩa ứng dụng đạt Zero Trust hoặc đã đáp ứng mọi yêu cầu tuân thủ.
+**Principle:** disk encryption addresses **one layer** in a data-protection strategy; it does not mean the application achieves Zero Trust or satisfies all compliance controls on its own.
 
-### 2.2. System disk, data disk và local disk
+### 2.2. System disk, data disk, and local disk
 
-- **System disk** chứa hệ điều hành, package, cấu hình khởi động và có thể có log hoặc tệp tạm. Nó có vòng đời gắn với instance theo chính sách tạo/quản trị.
-- **Data disk** dùng để lưu dữ liệu ứng dụng, file xử lý hoặc database nếu kiến trúc yêu cầu; có thể gắn/tháo theo các điều kiện được hỗ trợ.
-- **Local disk** của một số dòng ECS là loại lưu trữ gắn với máy vật lý, có đặc tính khác cloud disk. Không mặc định chức năng mã hóa cloud disk của ECS áp dụng cho local disk.
+- **System disk** holds the OS, packages, boot configuration, and potentially logs or temp files. Its lifecycle ties to the instance per creation/management policies.
+- **Data disk** stores application data, working files, or databases if required by architecture; it can be attached/detached under supported conditions.
+- **Local disks** on certain ECS families are tied to the physical host and differ from cloud disks. Never assume ECS cloud disk encryption applies to local disks.
 
-Theo tài liệu ECS cập nhật **tháng 10/2026**, tính năng disk encryption trong phạm vi hướng dẫn chính hỗ trợ **các loại ESSD tương thích**, bao gồm ESSD, ESSD Entry, ESSD AutoPL và regional ESSD. Khả năng theo instance family, region, loại disk và sản phẩm có thể khác; hãy kiểm tra danh sách hỗ trợ thật ở region triển khai.
+According to ECS documentation updated **October 2026**, disk encryption in the primary guide covers **compatible ESSD types**, including ESSD, ESSD Entry, ESSD AutoPL, and regional ESSD. Support varies by instance family, region, disk category, and product; verify the actual support list in your deployment region.
 
-### 2.3. Khác với mã hóa ứng dụng và mã hóa filesystem
+### 2.3. Differences from application encryption and filesystem encryption
 
-| Cách mã hóa | Vị trí thực hiện | Ai quản lý khóa | Khi nào cần |
+| Encryption Type | Where It Happens | Who Manages Keys | When Needed |
 | --- | --- | --- | --- |
-| Cloud disk encryption | Tầng block storage/ECS | KMS service key hoặc CMK | Bảo vệ dữ liệu at rest của ECS |
-| LUKS/dm-crypt, BitLocker | Guest OS | Khách hàng qua OS, KMS/secret store tùy kiến trúc | Bảo vệ bổ sung tại filesystem/OS, có yêu cầu riêng |
-| Application/field encryption | Spring Boot hoặc tầng dữ liệu | Ứng dụng/KMS/HSM theo thiết kế | Cô lập dữ liệu nhạy cảm, trường dữ liệu hoặc tenant |
-| TLS | Luồng mạng | Certificate và private key của endpoint | Bảo vệ truyền dữ liệu giữa các hệ thống |
-| OSS server-side encryption | Dịch vụ object storage | OSS/KMS theo cấu hình | Bảo vệ object, không phải block device của ECS |
+| Cloud disk encryption | Block storage/ECS layer | KMS service key or CMK | Protecting ECS data at rest |
+| LUKS/dm-crypt, BitLocker | Guest OS | Customer via OS, KMS/secret store by design | Extra OS/filesystem protection under specific mandates |
+| Application/field encryption | Spring Boot or data layer | Application/KMS/HSM per design | Isolating sensitive records, fields, or tenants |
+| TLS | Network stream | Endpoint certificates and private keys | Protecting data in transit between systems |
+| OSS server-side encryption | Object storage service | OSS/KMS per configuration | Protecting objects, not ECS block devices |
 
-Không nhầm **KMS được dùng để bảo vệ cloud disk** với việc mọi chương trình trên ECS đều có quyền gọi API **kms:Decrypt**. Vai trò và đường truy cập là khác nhau.
+Do not confuse **KMS used to protect cloud disks** with granting every program on ECS permission to call **`kms:Decrypt`**. Their roles and access paths are completely distinct.
 
-## 3. Cơ chế envelope encryption: KMS key và data key
+## 3. Envelope Encryption Mechanism: KMS Keys and Data Keys
 
-### 3.1. Hai lớp khóa
+### 3.1. Two key layers
 
-Alibaba Cloud ECS dùng cơ chế **envelope encryption**:
+Alibaba Cloud ECS uses **envelope encryption**:
 
-1. **Data key (DK):** khóa dữ liệu dùng để mã hóa/giải mã block trên cloud disk.
-2. **KMS key:** khóa trong KMS dùng để **mã hóa/giải mã data key**, thay vì tự mã hóa từng block lớn bằng một lời gọi KMS.
+1. **Data key (DK):** data encryption key used to encrypt/decrypt blocks on the cloud disk.
+2. **KMS key:** key in KMS used to **encrypt/decrypt the data key**, rather than encrypting every block via individual KMS API calls.
 
-Khi tạo encrypted disk, hệ thống tạo hoặc lấy data key phù hợp, lưu **data key đã được mã hóa** với metadata của disk. Khi khởi động hoặc cần truy cập disk, ECS sử dụng tích hợp KMS để giải mã data key theo cơ chế dịch vụ; data key ở dạng rõ chỉ được giữ tại vùng bộ nhớ được quản lý cho xử lý I/O, không lưu thành một file khóa rõ trên disk.
+When creating an encrypted disk, the platform generates or fetches an appropriate data key and stores the **encrypted data key** in the disk metadata. On boot or disk access, ECS uses its KMS integration to decrypt the data key via service mechanisms; the plaintext data key lives only in managed memory for I/O processing and is never saved as a plaintext key file on disk.
 
 ~~~mermaid
 sequenceDiagram
-    participant Admin as Quản trị / ECS Console
+    participant Admin as Admin / ECS Console
     participant ECS as ECS & Block Storage
     participant KMS as Alibaba Cloud KMS
     participant Disk as Encrypted Cloud Disk
-    Admin->>ECS: Tạo disk với Encryption + key
-    ECS->>KMS: Yêu cầu data key theo cơ chế tích hợp
-    KMS-->>ECS: Data key và ciphertext data key
-    ECS->>Disk: Lưu metadata chứa ciphertext DK
-    ECS->>Disk: Ghi dữ liệu đã mã hóa
-    Note over ECS,Disk: Guest OS làm việc với filesystem như bình thường
-    ECS->>KMS: Giải mã ciphertext DK khi cần
-    KMS-->>ECS: Quyền truy cập hợp lệ / data key
-    Disk-->>ECS: Block được giải mã khi đọc hợp lệ
+    Admin->>ECS: Create disk with Encryption + key
+    ECS->>KMS: Request data key via integration
+    KMS-->>ECS: Data key and ciphertext data key
+    ECS->>Disk: Store metadata containing ciphertext DK
+    ECS->>Disk: Write encrypted data
+    Note over ECS,Disk: Guest OS uses filesystem normally
+    ECS->>KMS: Decrypt ciphertext DK when needed
+    KMS-->>ECS: Valid authorization / data key
+    Disk-->>ECS: Decrypted blocks on authorized read
 ~~~
 
-Đây là **mô hình khái niệm**, không phải giao thức API chính xác của từng lần đọc/ghi: ECS không cần gửi từng block tới KMS để mã hóa.
+This is a **conceptual model**, not the exact API protocol of every read/write: ECS does not send every single block to KMS for encryption.
 
-### 3.2. Tại sao không nên gọi KMS ở mỗi lần ghi file?
+### 3.2. Why not call KMS on every file write?
 
-- Block I/O cần độ trễ thấp và thông lượng cao.
-- Data key cục bộ cho phép mã hóa/giải mã dữ liệu hiệu quả tại tầng lưu trữ.
-- KMS tập trung bảo vệ **khóa bọc (wrapping key)** và quyền sử dụng chúng.
-- Việc thay đổi quyền/lifecycle của KMS key có thể ảnh hưởng **khả năng giải mã data key trong tương lai**, do đó tác động đến khả năng gắn disk, boot, restore và hoạt động I/O.
+- Block I/O requires low latency and high throughput.
+- Local data keys enable efficient encryption/decryption at the storage layer.
+- KMS centralizes protection of **wrapping keys** and their usage permissions.
+- Modifying KMS key permissions or lifecycle can affect **future decryption of the data key**, thereby impacting disk attachment, boot, restores, and I/O operations.
 
-**Mấu chốt:** quyền KMS quan trọng không chỉ lúc tạo disk mà xuyên suốt vòng đời của **disk, image, snapshot và bản sao**.
+**Key insight:** KMS permissions matter not only at disk creation, but throughout the lifecycle of **disks, images, snapshots, and copies**.
 
-### 3.3. Mã hóa có “trong suốt” với ứng dụng không?
+### 3.3. Is encryption "transparent" to the application?
 
-Sau khi disk được mã hóa và gắn vào ECS đúng cách, Linux/Windows và Spring Boot thường dùng filesystem như trước. Ứng dụng không phải đổi từng lệnh đọc file thành API KMS.
+Once an encrypted disk is properly attached to ECS, Linux/Windows and Spring Boot generally use the filesystem as usual. Applications do not rewrite file-read calls into KMS API calls.
 
-Ví dụ:
+Example:
 
 ~~~text
-Spring Boot ghi file tạm /data/work/export-001.csv
+Spring Boot writes temp file /data/work/export-001.csv
         |
         v
 Guest OS / filesystem
@@ -114,102 +114,102 @@ Guest OS / filesystem
 ECS cloud disk encryption
         |
         v
-Ciphertext block trên cloud disk
+Ciphertext blocks on cloud disk
 ~~~
 
-Nhưng sự “trong suốt” đó **không có nghĩa key management không quan trọng**: nếu CMK không sẵn sàng hoặc không được cấp quyền, một disk được mã hóa có thể gặp lỗi truy cập, khởi động hoặc phục hồi.
+Yet this "transparency" **does not mean key management is unimportant**: if a CMK becomes unavailable or unauthorized, an encrypted disk can fail access, boot, or recovery.
 
-## 4. Chọn khóa: service key hay customer master key?
+## 4. Choosing a Key: Service Key vs. Customer Master Key
 
-### 4.1. Service key của ECS
+### 4.1. ECS service key
 
-Alibaba Cloud ECS cung cấp **service key** được quản lý tự động, với alias:
+Alibaba Cloud ECS provides an automatically managed **service key** with the alias:
 
 ~~~text
 alias/acs/ecs
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Do dịch vụ Alibaba Cloud quản lý; người sử dụng không cần tự tạo hoặc cấp quyền KMS thủ công khi dùng key này.
-- Phù hợp yêu cầu mã hóa tại nơi lưu trữ cơ bản.
-- Không có quyền tùy chỉnh đầy đủ lifecycle như một CMK.
-- Theo tài liệu, người dùng không thể tự vô hiệu hóa hoặc xóa service key của ECS.
-- Không yêu cầu mua KMS instance chỉ để sử dụng service key mặc định.
+- Managed by Alibaba Cloud; users do not manually create it or configure KMS permissions when using it.
+- Suitable for baseline encryption-at-rest requirements.
+- Does not offer full custom lifecycle controls like a CMK.
+- Per documentation, users cannot manually disable or delete the ECS service key.
+- Does not require purchasing a dedicated KMS instance solely to use the default service key.
 
-Không dùng prefix **alias/acs/** để đặt alias tùy ý: đây là namespace được dành cho các service key do Alibaba Cloud quản lý.
+Never use the **`alias/acs/`** prefix for custom aliases: this namespace is reserved for Alibaba Cloud-managed service keys.
 
 ### 4.2. Customer master key (CMK)
 
-**CMK** là khóa do khách hàng tạo hoặc nhập vào KMS theo loại khóa được hỗ trợ. Với CMK, doanh nghiệp có quyền kiểm soát lớn hơn đối với:
+A **CMK** is a key created or imported by the customer into KMS under supported key types. With a CMK, organizations gain tighter control over:
 
-- Phân chia key theo môi trường, hệ thống hoặc ranh giới bảo mật.
-- RAM/key authorization và quản trị ai được sử dụng key.
-- Rotation policy và vòng đời key.
-- Disable, schedule deletion theo quy trình kiểm soát chặt.
-- Yêu cầu kiểm toán và quy định đặc thù.
+- Separating keys by environment, system, or security boundary.
+- RAM/key authorization governing who can use the key.
+- Rotation policies and key lifecycle.
+- Disabling or scheduling deletion under strict change control.
+- Specific audit and regulatory requirements.
 
-Đổi lại, khách hàng chịu trách nhiệm đảm bảo **CMK tồn tại, hoạt động, có thể sử dụng được và không bị thu hồi ngoài ý muốn**. Khi dùng CMK cho ECS disk encryption lần đầu, có bước **ủy quyền cho ECS service RAM role** để ECS có thể truy cập KMS thay mặt tài khoản.
+In return, the customer is responsible for ensuring the **CMK exists, remains active, is usable, and is not accidentally revoked**. When using a CMK for ECS disk encryption for the first time, you must **authorize the ECS service RAM role** so ECS can access KMS on the account's behalf.
 
-### 4.3. Bảng quyết định
+### 4.3. Decision table
 
-| Tiêu chí | ECS service key | CMK |
+| Criterion | ECS Service Key | CMK |
 | --- | --- | --- |
-| Quản lý vòng đời | Alibaba Cloud | Khách hàng |
-| Alias điển hình | alias/acs/ecs | Alias khách hàng tự đặt, ví dụ alias/learning-prod-disk |
-| Thiết lập quyền dịch vụ ECS | Không cần cấp riêng theo luồng mặc định | Cần xác nhận role/authorization cho ECS sử dụng KMS |
-| Có thể tự disable/delete | Không, theo loại service key | Có, nhưng gây rủi ro mất khả năng giải mã |
-| Phân tách quản lý từng hệ thống | Ít quyền điều khiển lifecycle | Linh hoạt hơn theo key/owner |
-| Chi phí key | Service key dùng cho ECS không yêu cầu phí key riêng | KMS instance, CMK và một số hoạt động có thể phát sinh phí |
-| Phù hợp | Bảo vệ at-rest phổ thông | Tuân thủ, phân tách trách nhiệm, kiểm toán/lifecycle riêng |
+| Lifecycle management | Alibaba Cloud | Customer |
+| Typical alias | `alias/acs/ecs` | Customer-defined alias, e.g. `alias/learning-prod-disk` |
+| ECS service role setup | No manual setup needed in default flow | Must confirm role/authorization for ECS to use KMS |
+| Can be manually disabled/deleted | No, per service-key rules | Yes, carrying risk of losing decryption capability |
+| Per-system management isolation | Less lifecycle control | More flexible by key/owner |
+| Key cost | ECS service key has no separate key fee | KMS instance, CMK, and certain operations may incur fees |
+| Best suited for | General at-rest protection | Compliance, separation of duties, custom audits/lifecycle |
 
-CMK **không tự làm dữ liệu an toàn hơn mọi mặt** nếu người quản trị có quá nhiều quyền hoặc key bị disable nhầm. Giá trị của CMK đến từ **mô hình quản trị và phân quyền**.
+A CMK **does not automatically make data safer in every respect** if administrators hold excessive permissions or a key is disabled by mistake. A CMK's value comes from **governance and separation of permissions**.
 
-### 4.4. Region, thuật toán và giới hạn
+### 4.4. Region, algorithms, and limits
 
-KMS key có phạm vi sử dụng theo tài khoản, region và các điều kiện dịch vụ; không tự coi một CMK ở region A có thể được chỉ định cho disk ở region B.
+KMS keys are scoped by account, region, and service rules; never assume a CMK in region A can be assigned to a disk in region B.
 
-Tài liệu ECS nêu các thuật toán/loại khóa tương thích khi dùng CMK do khách hàng tạo, ví dụ **Aliyun_AES_256** hoặc **Aliyun_SM4** theo khả năng sản phẩm. Không chọn một loại key bất kỳ rồi giả định ECS hỗ trợ.
+ECS docs list compatible algorithms/key specs for customer-created CMKs, such as **`Aliyun_AES_256`** or **`Aliyun_SM4`** per product capabilities. Do not pick an arbitrary key type assuming ECS supports it.
 
-Cũng cần xác minh giới hạn hiện hành: tài liệu ECS tháng 10/2026 có liệt kê **South Korea (Seoul)** chưa hỗ trợ tạo encrypted disk, và **Thailand (Bangkok)** có giới hạn sử dụng CMK cho tính năng này. Những hạn chế theo region/instance family có thể thay đổi; hãy xác nhận trên console và trang giới hạn trước khi thiết kế production.
+Also verify current regional constraints: ECS documentation from October 2026 notes **South Korea (Seoul)** does not yet support creating encrypted disks, and **Thailand (Bangkok)** has limitations on CMK usage for this feature. Regional/instance-family restrictions evolve; confirm in the console and limits page before production design.
 
-## 5. Mô hình quyền: ai được tạo disk, ai được sử dụng khóa?
+## 5. Permission Model: Who Creates Disks and Who Uses Keys?
 
-### 5.1. Bốn vai trò không nên đánh đồng
+### 5.1. Four roles never to conflate
 
-| Chủ thể | Ví dụ | Quyền thực sự cần |
+| Principal | Example | Actual Permissions Needed |
 | --- | --- | --- |
-| ECS platform operator | Nhóm vận hành hạ tầng | Tạo/quản lý ECS disk, snapshot, image trong phạm vi được giao |
-| ECS encryption service role | AliyunECSDiskEncryptDefaultRole | ECS truy cập tài nguyên KMS được ủy quyền để mã hóa disk bằng CMK |
-| KMS key administrator | Nhóm an toàn hoặc phụ trách KMS | Quản lý key lifecycle/policy theo kiểm soát thay đổi |
-| Application instance RAM role | Role của Spring Boot chạy trên ECS | Chỉ gọi OSS, Secrets Manager hoặc API ứng dụng cần; không cần mặc định quyền quản trị CMK của disk |
+| ECS platform operator | Infrastructure ops team | Create/manage ECS disks, snapshots, images within assigned scope |
+| ECS encryption service role | `AliyunECSDiskEncryptDefaultRole` | Allows ECS to access authorized KMS resources to encrypt disks using CMKs |
+| KMS key administrator | Security or KMS team | Manage key lifecycle/policies under change control |
+| Application instance RAM role | Role of Spring Boot running on ECS | Only call OSS, Secrets Manager, or required app APIs; should not hold disk CMK admin rights by default |
 
-**Quyền đọc dữ liệu trong filesystem** do hệ điều hành và ứng dụng kiểm soát; không phải cứ có quyền kms:Decrypt là đọc được file /data/private trên một ECS khác.
+**Filesystem read permissions** are enforced by the OS and application; merely holding `kms:Decrypt` does not let someone read `/data/private` inside another ECS instance.
 
-### 5.2. Service role cho ECS dùng CMK
+### 5.2. Service role for ECS using CMKs
 
-Theo tài liệu Alibaba Cloud **Grant encryption permissions for ECS resources**:
+Per Alibaba Cloud's **Grant encryption permissions for ECS resources** guide:
 
-1. Người có quyền phù hợp tạo một disk có chọn **CMK**.
-2. Nếu chưa được ủy quyền, console yêu cầu xác nhận **Authorize**.
-3. Alibaba Cloud tạo/quản lý RAM role hệ thống **AliyunECSDiskEncryptDefaultRole** với quyền truy cập KMS tương ứng.
-4. ECS sử dụng role này để truy cập CMK phục vụ mã hóa disk, snapshot hoặc image.
+1. An authorized user creates a disk and selects a **CMK**.
+2. If not yet authorized, the console prompts to confirm **Authorize**.
+3. Alibaba Cloud creates/manages the system RAM role **`AliyunECSDiskEncryptDefaultRole`** with corresponding KMS access permissions.
+4. ECS uses this role to access the CMK for encrypting disks, snapshots, or images.
 
-**Không nhầm role này với instance RAM role** cấp cho ứng dụng Spring Boot. Một role là danh tính dịch vụ tích hợp ECS–KMS, role kia là danh tính workload chạy bên trong VM.
+**Do not confuse this role with the instance RAM role** assigned to the Spring Boot application. One is an ECS–KMS service integration identity; the other is the workload identity running inside the VM.
 
-### 5.3. Các loại quyền KMS điển hình
+### 5.3. Typical KMS permissions
 
-Một số KMS API permission thường gặp khi thiết kế quyền sử dụng CMK:
+Common KMS API permissions encountered when designing CMK access:
 
-- **kms:DescribeKey:** đọc thông tin và trạng thái key.
-- **kms:GenerateDataKey:** hỗ trợ sinh data key theo cơ chế KMS.
-- **kms:Encrypt / kms:Decrypt:** thao tác mật mã với key theo phân quyền.
-- **kms:List***: thao tác liệt kê trong phạm vi mà nền tảng yêu cầu.
-- **kms:TagResource / kms:UntagResource:** gắn và quản lý metadata nếu workflow cần.
+- **`kms:DescribeKey`:** read key metadata and state.
+- **`kms:GenerateDataKey`:** generate data keys via KMS.
+- **`kms:Encrypt` / `kms:Decrypt`:** cryptographic operations with the key per authorization.
+- **`kms:List*`:** listing operations required by platform workflows.
+- **`kms:TagResource` / `kms:UntagResource`:** attach/manage metadata if workflows require.
 
-Không phải mọi người vận hành ECS đều cần tất cả hành động trên. Đặc biệt, **quản lý key lifecycle** như disable, delete, thay đổi quyền phải được tách khỏi quyền sử dụng và triển khai ứng dụng.
+Not every ECS operator needs all actions above. In particular, **key lifecycle administration**—disabling, deleting, changing key policies—must be separated from key usage and application deployment.
 
-Ví dụ **khung permission policy minh họa**, dành cho người học nhận diện Action/Resource; chưa phải policy production đầy đủ:
+Example **illustrative permission policy outline** to help learners recognize Action/Resource structure; not a complete production policy:
 
 ~~~json
 {
@@ -228,77 +228,77 @@ Ví dụ **khung permission policy minh họa**, dành cho người học nhận
 }
 ~~~
 
-Các trường trong dấu nhọn phải được thay bằng region, account ID và CMK ID thật, đồng thời phải đối chiếu với **ECS service-role integration, key policy, điều kiện RAM, loại KMS instance và tài liệu chính thức**. Không lấy ví dụ này rồi gắn cho mọi user hoặc instance role.
+Placeholders in angle brackets must be replaced with real region, account ID, and CMK ID, and aligned with **ECS service-role integration, key policies, RAM conditions, KMS instance type, and official documentation**. Never copy this snippet onto arbitrary users or instance roles.
 
-### 5.4. Phân quyền quản trị theo nguyên tắc tối thiểu
+### 5.4. Administrative separation under least privilege
 
-Một mô hình trách nhiệm:
+One responsibility model:
 
-- **Security/KMS team:** tạo CMK, gán owner, thiết lập rotation, backup/DR key và kiểm soát change request.
-- **Infrastructure team:** tạo encrypted ECS disk với key đã được phê duyệt; không có quyền tự xóa CMK.
-- **Application team:** triển khai ứng dụng và gắn data disk; không cần key plaintext hoặc đặc quyền KMS quản trị.
-- **Audit/Compliance:** xem cấu hình, lịch sử hành động và báo cáo Cloud Config; không cần quyền sửa key.
-- **Incident commander:** điều phối phản ứng sự cố và đánh giá tác động trước khi thu hồi quyền/key.
+- **Security/KMS team:** create CMKs, assign owners, configure rotation, key backups/DR, and enforce change reviews.
+- **Infrastructure team:** create encrypted ECS disks using approved keys; no permission to delete CMKs.
+- **Application team:** deploy apps and attach data disks; no plaintext key access or KMS admin privileges.
+- **Audit/Compliance:** view configs, action history, and Cloud Config reports; no key modification rights.
+- **Incident commander:** coordinate incident response and assess impact before revoking keys/permissions.
 
-Với một key đang bảo vệ hàng chục production disks, **một quyền kms:DisableKey có thể gây tác động lớn hơn rất nhiều so với tắt một ECS instance**. Cần phê duyệt, bảo vệ tài khoản và theo dõi thao tác quản trị nhạy cảm.
+When one key protects dozens of production disks, **a single `kms:DisableKey` permission carries vastly higher blast radius than stopping one ECS instance**. Require approvals, strong account protection, and auditing for sensitive key operations.
 
-## 6. Tạo system disk và data disk được mã hóa
+## 6. Creating Encrypted System Disks and Data Disks
 
-### 6.1. Bật mã hóa lúc tạo ECS
+### 6.1. Enabling encryption at ECS creation
 
-Khi tạo ECS qua console, trong cấu hình **System Disk** và **Data Disk**, nếu disk type/region hỗ trợ:
+When creating ECS in the console, under **System Disk** and **Data Disk** (if supported by disk category/region):
 
-1. Chọn loại cloud disk tương thích (ví dụ ESSD theo danh sách hỗ trợ).
-2. Bật **Encryption/Encrypt** cho disk cần bảo vệ.
-3. Chọn **service key alias/acs/ecs** hoặc CMK được phê duyệt.
-4. Nếu lần đầu chọn CMK, hoàn thành bước **Authorize** để ECS service role sử dụng KMS.
-5. Kiểm tra VPC/vSwitch, Security Group, RAM role của workload, image, backup policy và chi phí.
-6. Tạo instance rồi kiểm tra **Encryption Status** cùng **KMS Key ID** ở chi tiết disk.
+1. Select a compatible cloud disk category (e.g., a supported ESSD).
+2. Enable **Encryption/Encrypt** for each disk to protect.
+3. Select **service key `alias/acs/ecs`** or an approved CMK.
+4. When using a CMK for the first time, complete **Authorize** so the ECS service role can access KMS.
+5. Verify VPC/vSwitch, Security Group, workload RAM role, image, backup policy, and cost.
+6. Launch the instance, then verify **Encryption Status** and **KMS Key ID** in disk details.
 
-Không dựa hoàn toàn vào tên disk hoặc tên image như “encrypted-prod” để khẳng định nó đã mã hóa: phải kiểm tra **thuộc tính Encrypted và key association** thực tế.
+Never rely solely on disk or image names like `"encrypted-prod"` as proof of encryption: verify actual **Encrypted status and key association**.
 
-### 6.2. Tạo data disk riêng rồi gắn vào ECS
+### 6.2. Creating a standalone encrypted data disk and attaching to ECS
 
-Một hướng thực hiện:
+Typical workflow:
 
-1. Vào ECS console → **Disks → Create Disk**, chọn đúng region và zone.
-2. Chọn disk type, dung lượng, performance level và bật **Encryption**.
-3. Chọn service key hoặc CMK hợp lệ, kiểm tra authorization.
-4. Tạo disk, gắn vào ECS có zone và điều kiện tương thích.
-5. Với disk Linux trống, xác định đúng device, partition/format/mount rồi cấu hình mount bền vững theo UUID.
-6. Đọc/ghi tệp thử nghiệm, xác minh disk có trạng thái mã hóa trên ECS console.
-7. Kiểm tra snapshot/backup policy và quyền key trước khi đưa dữ liệu thật vào.
+1. Open ECS console → **Disks → Create Disk**, choose the target region and zone.
+2. Choose disk category, size, performance level, and enable **Encryption**.
+3. Pick a valid service key or CMK, verifying authorization.
+4. Create the disk and attach it to a compatible ECS instance in the matching zone.
+5. For an empty Linux disk, identify the exact device, partition/format/mount, and persist mount via UUID.
+6. Write/read a test file and confirm Encrypted status in the ECS console.
+7. Verify snapshot/backup policies and key permissions before storing live data.
 
-**Rất quan trọng:** không chạy mkfs, parted hoặc thao tác ghi lên thiết bị đang chứa dữ liệu. Việc tạo filesystem có thể phá hủy dữ liệu ngay lập tức. Trong lab, chỉ dùng **disk mới hoàn toàn và đã xác minh đúng device**.
+**Crucial:** never run `mkfs`, `parted`, or write commands on a device containing existing data. Creating a filesystem wipes data immediately. In labs, use **brand-new empty disks after verifying the exact device**.
 
-### 6.3. Kiểm tra read-only trên Linux
+### 6.3. Read-only inspection on Linux
 
-Các lệnh sau chỉ để quan sát disk và mount, không bật mã hóa:
+The commands below only observe disks and mounts; they do not enable encryption:
 
 ~~~bash
-# Liệt kê thiết bị, filesystem, UUID và mount point.
+# List devices, filesystems, UUIDs, and mount points.
 lsblk -o NAME,TYPE,SIZE,FSTYPE,UUID,MOUNTPOINTS
 
-# Kiểm tra dung lượng và filesystem đang mount.
+# Check capacity and mounted filesystems.
 df -hT
 
-# Chỉ đọc thông tin filesystem/block device; không định dạng hay ghi dữ liệu.
+# Read-only inspection of filesystem/block devices; no formatting or writes.
 blkid
 ~~~
 
-Thông tin từ guest OS **không đủ để chứng minh** disk sử dụng KMS encryption: Linux thấy block device đã được giải mã để sử dụng. Phải đối chiếu **disk metadata** trong ECS console/API và Cloud Config.
+Guest OS output **cannot prove** a disk uses KMS encryption: Linux sees the decrypted block device ready for normal use. Always cross-check **disk metadata** in the ECS console/API and Cloud Config.
 
-### 6.4. API tạo disk mã hóa
+### 6.4. APIs for creating encrypted disks
 
-Tài liệu ECS liệt kê:
+ECS docs list:
 
-- **RunInstances**: có các tham số mã hóa cho system disk và data disks khi tạo instance.
-- **CreateDisk**: có các tham số **Encrypted** và **KMSKeyId** khi tạo data disk.
+- **`RunInstances`**: includes encryption parameters for system and data disks at instance launch.
+- **`CreateDisk`**: includes **`Encrypted`** and **`KMSKeyId`** parameters when creating a data disk.
 
-Ví dụ **ý định request**, không phải CLI hoàn chỉnh:
+Example **illustrative request intent**, not a complete CLI payload:
 
 ~~~yaml
-# Mô tả logic, không phải payload API có thể dùng trực tiếp.
+# Logical description, not an API payload ready for direct execution.
 createDisk:
   region: "region-id"
   zone: "zone-id"
@@ -310,34 +310,34 @@ createDisk:
   environment: "production"
 ~~~
 
-Cần đối chiếu cú pháp tham số, disk category, dimension và đặc tính từng API ở phiên bản đang triển khai. Nếu dùng Infrastructure as Code, hãy đặt thuộc tính encryption thành cấu hình có thể review và kiểm tra drift.
+Verify exact parameter syntax, disk category names, dimensions, and API versions in current documentation. With Infrastructure as Code, declare encryption properties explicitly so changes can be peer-reviewed and monitored for drift.
 
-### 6.5. Tùy chọn account-level default encryption
+### 6.5. Account-level default encryption option
 
-Alibaba Cloud hỗ trợ **default encryption cho Elastic Block Storage ở cấp tài khoản/region** trong các điều kiện hiện hành. Khi được bật, disk mới có thể mặc định dùng key được chỉ định, đồng thời người tạo disk có thể chọn key khác nếu được phép.
+Alibaba Cloud supports **default encryption for Elastic Block Storage at the account/region level** under current rules. When enabled, new disks can default to a specified key while still letting creators choose another permitted key.
 
-Hãy xác minh:
+Verify:
 
-- Region và tài khoản đã bật default encryption chưa?
-- Default key là service key hay CMK?
-- Policy có buộc tất cả nhóm dự án sử dụng CMK riêng hay không?
-- Nếu yêu cầu một key cố định, IAM/RAM có hạn chế người tạo tự chọn key khác không?
-- Resource tạo bởi Auto Scaling/ACK/automation có tuân theo chính sách không?
+- Have the region and account enabled default encryption?
+- Is the default key a service key or a CMK?
+- Does policy mandate all project teams use dedicated CMKs?
+- If a fixed key is mandated, does IAM/RAM prevent creators from overriding to another key?
+- Do resources created by Auto Scaling/ACK/automation comply with the policy?
 
-Default encryption giảm rủi ro quên thao tác trong console, nhưng **không thay thế guardrail và kiểm toán**.
+Default encryption reduces the chance of forgetting to click the checkbox in the console, yet **does not replace guardrails and auditing**.
 
-## 7. Ngăn tạo cloud disk không mã hóa bằng RAM policy
+## 7. Preventing Unencrypted Cloud Disk Creation With RAM Policies
 
-### 7.1. Tại sao chỉ có hướng dẫn vận hành chưa đủ?
+### 7.1. Why operational guidelines alone are not enough
 
-Một kỹ sư có thể tạo disk thủ công mà quên chọn Encryption. Một launch template cũ có thể vẫn sinh ra disk không mã hóa. Cách phòng ngừa gồm hai tầng:
+An engineer can forget to enable Encryption during manual disk creation. An old launch template can keep spawning unencrypted disks. Prevention uses two layers:
 
-1. **Preventive control:** RAM policy **Deny** thao tác tạo disk không đáp ứng điều kiện encryption.
-2. **Detective control:** Cloud Config kiểm tra disk đã tồn tại và thông báo non-compliance.
+1. **Preventive control:** a RAM policy that explicitly **Denies** creating disks that fail encryption conditions.
+2. **Detective control:** Cloud Config evaluates existing disks and flags non-compliance.
 
-Alibaba Cloud cung cấp điều kiện chính sách **ecs:IsDiskEncrypted** và **ecs:IsSystemDiskEncrypted** cho những trường hợp tạo disk/instance được hỗ trợ.
+Alibaba Cloud provides policy condition keys **`ecs:IsDiskEncrypted`** and **`ecs:IsSystemDiskEncrypted`** for supported disk/instance creation paths.
 
-### 7.2. Ví dụ Deny cho disk độc lập
+### 7.2. Example Deny for standalone disks
 
 ~~~json
 {
@@ -357,98 +357,98 @@ Alibaba Cloud cung cấp điều kiện chính sách **ecs:IsDiskEncrypted** và
 }
 ~~~
 
-Đây là **ví dụ rút gọn** của một guardrail cho CreateDisk. Nó **không bao phủ đầy đủ** mọi đường tạo disk, chẳng hạn disk được tạo cùng ECS. Để áp dụng bắt buộc mã hóa cả system disk và data disk, cần bổ sung các điều kiện tương ứng cho **ecs:RunInstances** và **ecs:CreateInstance**, như chính sách hoàn chỉnh trong tài liệu Alibaba Cloud.
+This is an **abbreviated example** of a `CreateDisk` guardrail. It **does not cover** all disk-creation paths, such as disks created together with ECS. To mandate encryption for both system and data disks, add matching conditions on **`ecs:RunInstances`** and **`ecs:CreateInstance`**, as shown in the complete policy in Alibaba Cloud docs.
 
-Nếu doanh nghiệp bắt buộc dùng **CMK** chứ không chỉ bất kỳ disk encryption nào, cần đánh giá các condition keys khác như **ecs:IsDiskByokEncrypted** và **ecs:IsSystemDiskByokEncrypted** theo tài liệu chính thức, không tự suy diễn chúng có cùng ngữ nghĩa với ecs:IsDiskEncrypted.
+If the enterprise mandates **CMKs** rather than just any disk encryption, evaluate condition keys such as **`ecs:IsDiskByokEncrypted`** and **`ecs:IsSystemDiskByokEncrypted`** per official docs—never assume they behave identically to `ecs:IsDiskEncrypted`.
 
-### 7.3. Thử chính sách trong phạm vi an toàn
+### 7.3. Testing policies safely
 
-| Bài kiểm tra | Người thao tác | Kỳ vọng |
+| Test Case | Operator | Expected |
 | --- | --- | --- |
-| Tạo disk ESSD có Encryption bật | RAM user được phép tạo disk | Thành công nếu đủ các quyền khác |
-| Tạo disk ESSD không bật Encryption | Cùng RAM user | Denied bởi guardrail |
-| Tạo ECS có system disk không mã hóa | RAM user chịu cả rule system disk | Denied |
-| Tạo ECS có system + data disk đều mã hóa | RAM user được cấp quyền thích hợp | Thành công |
-| RAM user thử disable CMK | User không phải key administrator | Denied |
-| User xem trạng thái key/disk | User audit/read-only | Thành công, không sửa được |
+| Create ESSD with Encryption enabled | Authorized RAM user | Succeeds if all other perms suffice |
+| Create ESSD without Encryption | Same RAM user | Denied by guardrail |
+| Create ECS with unencrypted system disk | RAM user under system disk rule | Denied |
+| Create ECS with encrypted system + data disks | Properly authorized RAM user | Succeeds |
+| RAM user tries to disable CMK | User who is not key administrator | Denied |
+| User inspects key/disk state | Read-only/audit user | Succeeds, cannot modify |
 
-Các bước thử nên dùng **tài khoản test, chi phí giới hạn và resource không có dữ liệu thật**. Quyền **Deny tường minh** có thể thắng các Allow khác, nên rollout policy cần đánh giá ảnh hưởng tới automation.
+Run tests using a **test account, capped budget, and zero real data**. Because **explicit Deny** overrides Allow statements, rollouts must assess impact on automated pipelines.
 
-### 7.4. Cloud Config làm lớp kiểm tra
+### 7.4. Cloud Config as the detective layer
 
-Theo Cloud Config, rule:
+In Cloud Config, the rule:
 
 ~~~text
 ecs-disk-all-encrypted-by-kms
 ~~~
 
-đánh giá các ECS disk, gồm system disk và data disk. Disk không bật mã hóa bị đánh dấu **Non-compliant**. Đây là **kiểm tra cấu hình**, không tự chuyển một disk đang không mã hóa sang mã hóa; tài liệu ghi nhận rule này **không có automatic remediation**.
+evaluates ECS disks, covering both system disks and data disks. Any unencrypted disk is flagged **Non-compliant**. This is a **configuration check**—it does not convert an unencrypted disk into an encrypted one; documentation notes this rule **has no automatic remediation**.
 
-Một rule khác chỉ kiểm tra **data disks**. Chọn rule đúng theo phạm vi yêu cầu; đừng đưa báo cáo “data disk compliant” rồi kết luận system disk của tất cả ECS cũng đã mã hóa.
+Another rule checks **data disks** only. Select the rule matching your scope; never report "data disks compliant" and assume every ECS system disk is encrypted too.
 
-## 8. Mã hóa disk đang tồn tại: tại sao cần copy/replace?
+## 8. Encrypting Existing Disks: Why Copy/Replace Is Required
 
-### 8.1. Không có thao tác bật mã hóa trực tiếp cho disk cũ
+### 8.1. No direct in-place encryption toggle for existing disks
 
-Tài liệu ECS cập nhật **23/10/2026** khẳng định **không thể mã hóa trực tiếp một existing unencrypted cloud disk**. Thay vào đó phải tạo bản mã hóa mới thông qua **encrypted snapshot copy hoặc encrypted custom image**, rồi thay thế disk hoặc tạo instance mới.
+ECS documentation updated **23/10/2026** confirms **an existing unencrypted cloud disk cannot be encrypted directly**. Instead, create an encrypted copy via an **encrypted snapshot copy or encrypted custom image**, then replace the disk or launch a new instance.
 
-Tương tự, một disk đã mã hóa **không thể trực tiếp đổi thành disk không mã hóa**. Không tìm một thao tác “tắt Encrypted” cho disk có dữ liệu thật.
+Similarly, an encrypted disk **cannot be directly converted into an unencrypted disk**. Do not search for a "turn off Encryption" switch on live disks.
 
-### 8.2. Chuyển data disk không mã hóa
+### 8.2. Converting an unencrypted data disk
 
 ~~~mermaid
 flowchart LR
-    OLD["Data disk cũ<br/>Unencrypted"] --> SNAP["Tạo snapshot nhất quán"]
+    OLD["Old data disk<br/>Unencrypted"] --> SNAP["Create consistent snapshot"]
     SNAP --> COPY["Copy Snapshot<br/>Copy and Encrypt + KMS key"]
-    COPY --> NEW["Tạo data disk mới<br/>từ encrypted snapshot"]
-    NEW --> MOUNT["Gắn vào ECS<br/>mount và kiểm thử"]
-    MOUNT --> SWITCH["Chuyển workload sang disk mới"]
-    SWITCH --> ARCHIVE["Giữ bản cũ theo rollback policy<br/>sau đó hủy có kiểm soát"]
+    COPY --> NEW["Create new data disk<br/>from encrypted snapshot"]
+    NEW --> MOUNT["Attach to ECS<br/>mount and verify"]
+    MOUNT --> SWITCH["Switch workload to new disk"]
+    SWITCH --> ARCHIVE["Retain old disk per rollback policy<br/>then release under control"]
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Kiểm kê filesystem, mount point, application owner, backup, dung lượng và key mục tiêu.
-2. Đảm bảo **application-consistent snapshot**: tạm dừng ghi, flush filesystem hoặc dùng phương pháp snapshot-aware của ứng dụng/DB khi cần. Snapshot không tự bảo đảm một transaction database đang mở được phục hồi nhất quán.
-3. Tạo snapshot của data disk chưa mã hóa.
-4. **Copy Snapshot → Copy and Encrypt**, chọn service key hoặc CMK đã được phê duyệt.
-5. Chờ snapshot copy đạt Available và kiểm tra trạng thái **Encrypted** cùng key.
-6. Tạo disk mới từ bản snapshot mã hóa, gắn vào một ECS test hoặc đích thích hợp.
-7. Kiểm tra filesystem, checksum/file mẫu, quyền, mount path và application behavior.
-8. Đặt lịch chuyển đổi, ngừng ghi vào disk cũ, chuyển ứng dụng sang disk mới, cập nhật fstab/UUID và giám sát.
-9. Chỉ xóa tài nguyên cũ sau khi đủ bằng chứng dữ liệu, backup, rollback và tuân thủ.
+1. Inventory filesystem, mount point, application owner, backups, capacity, and target key.
+2. Ensure an **application-consistent snapshot**: pause writes, flush filesystems, or use app/DB snapshot-aware tools where needed. A bare snapshot does not guarantee consistency for open database transactions.
+3. Snapshot the unencrypted data disk.
+4. **Copy Snapshot → Copy and Encrypt**, selecting the approved service key or CMK.
+5. Wait for the snapshot copy to reach `Available` and confirm **Encrypted** status and key ID.
+6. Create a new disk from the encrypted snapshot and attach it to a test or target ECS.
+7. Verify filesystem, sample file checksums, permissions, mount path, and app behavior.
+8. Schedule cutover, halt writes to the old disk, move the app to the new disk, update `fstab`/UUID, and monitor.
+9. Release old resources only after verifying data, backups, rollback readiness, and compliance.
 
-**Đổi UUID hoặc đường device** có thể làm mount fail khi boot nếu cấu hình cũ không được cập nhật. Không chạy lệnh định dạng trên disk tạo từ snapshot chứa dữ liệu.
+**UUID or device-path changes** can break mounts at boot if old configs are not updated. Never run formatting commands on a disk created from a data-bearing snapshot.
 
-### 8.3. Chuyển system disk không mã hóa
+### 8.3. Converting an unencrypted system disk
 
-1. Lập backup và runbook phục hồi cho ECS gốc.
-2. Tạo **custom image** từ instance thích hợp.
-3. **Copy custom image** và chọn tùy chọn mã hóa cho bản copy.
-4. Dùng image được mã hóa để tạo **ECS mới** hoặc thực hiện workflow **Replace OS** khi điều kiện cho phép.
-5. Kiểm tra disk mã hóa, hostname/IP, service discovery, Security Group, RAM instance role, data disks, bootstrap và quyền ứng dụng.
-6. Kiểm thử Spring Boot, OSS/RDS, log, health check, TLS và rollback trước khi chuyển traffic.
+1. Prepare backups and a recovery runbook for the source ECS.
+2. Create a **custom image** from the source instance.
+3. **Copy custom image** and enable encryption on the copy.
+4. Use the encrypted image to launch a **new ECS** or execute **Replace OS** where supported.
+5. Verify encrypted disk, hostname/IP, service discovery, Security Group, workload RAM instance role, data disks, bootstrap, and app permissions.
+6. Test Spring Boot, OSS/RDS connectivity, logs, health checks, TLS, and rollback before shifting traffic.
 
-**Thay OS hoặc di chuyển instance có thể gây gián đoạn** và ràng buộc dữ liệu. Nên ưu tiên blue/green khi hệ thống cho phép, thay vì đổi tại chỗ trên máy đang phục vụ request quan trọng.
+**Replacing OS or migrating instances can cause downtime** and data constraints. Prefer blue/green cutovers whenever possible instead of modifying a live production instance in place.
 
-## 9. Snapshot, image, khôi phục và chia sẻ liên tài khoản
+## 9. Snapshots, Images, Recovery, and Cross-Account Sharing
 
-### 9.1. Snapshot của encrypted disk
+### 9.1. Snapshots of encrypted disks
 
-**Snapshot tạo từ encrypted cloud disk tự động được mã hóa.** Khi dùng snapshot để tạo disk hoặc restore, phải xét khả năng truy cập KMS key và tùy chọn key của disk đích.
+**Snapshots created from an encrypted cloud disk are automatically encrypted.** When using the snapshot to create a disk or restore, account for KMS key access and the target disk's key configuration.
 
-Một sai lầm nghiêm trọng là **xóa CMK của disk production nhưng vẫn tin snapshot đã mã hóa sẽ cứu được dữ liệu**. Snapshot được mã hóa cũng phụ thuộc vào key phù hợp; nếu key bị xóa không thể phục hồi, bản sao liên quan có thể không còn giải mã được.
+A critical mistake is **deleting a production disk's CMK while assuming the encrypted snapshot will still save the data**. Encrypted snapshots also depend on the proper key; if the key is permanently deleted, associated copies can become undecryptable.
 
-### 9.2. Copy snapshot để đổi key hoặc liên vùng
+### 9.2. Copying snapshots to rotate keys or cross regions
 
-Alibaba Cloud hỗ trợ **Copy and Encrypt** cho snapshot theo điều kiện sản phẩm:
+Alibaba Cloud supports **Copy and Encrypt** for snapshots under product rules:
 
-- Tạo encrypted copy từ snapshot chưa mã hóa.
-- Copy encrypted snapshot sang bản mới sử dụng **KMS key khác**.
-- Tạo encrypted copy liên vùng phục vụ backup/DR.
-- Đổi KMS key khi copy snapshot liên vùng.
+- Create an encrypted copy from an unencrypted snapshot.
+- Copy an encrypted snapshot into a new copy using a **different KMS key**.
+- Create a cross-region encrypted copy for backup/DR.
+- Change the KMS key during a cross-region snapshot copy.
 
-Quy trình này cho phép **re-key một bản sao**, nhưng không đồng nghĩa đã thay key của disk gốc đang hoạt động.
+This lets you **re-key a copy**, though it does not change the key of the currently active source disk.
 
 ~~~mermaid
 flowchart TB
@@ -456,154 +456,154 @@ flowchart TB
     S1 -->|"Copy and Encrypt"| S2["Encrypted snapshot copy - CMK B"]
     S2 --> D2["New disk - CMK B"]
     D2 --> TEST["Mount / Verify / Cutover"]
-    TEST --> DECOM["Decommission bản dùng CMK A<br/>chỉ khi đã loại bỏ phụ thuộc"]
+    TEST --> DECOM["Decommission CMK A resources<br/>only once dependencies are gone"]
 ~~~
 
-Khi thay key hoặc region, có thể phát sinh **full copy** mới, phí snapshot storage, data transfer và KMS. Bản snapshot copy có ID mới và quy tắc retention/tag riêng; không mặc định mọi metadata được kế thừa.
+Changing keys or regions can trigger a **full copy**, incurring snapshot storage, data transfer, and KMS charges. The snapshot copy receives a new ID and separate retention/tag rules; do not assume all metadata carries over automatically.
 
-### 9.3. Chia sẻ snapshot/image đã mã hóa sang tài khoản khác
+### 9.3. Sharing encrypted snapshots/images with another account
 
-Để chia sẻ encrypted snapshot hoặc image, ngoài quyền tài nguyên ECS phải có **cơ chế cấp quyền sử dụng KMS key cho account nhận**.
+To share an encrypted snapshot or image, beyond ECS resource permissions you must **grant the recipient account permission to use the KMS key**.
 
-Tài liệu ECS mô tả những RAM role phục vụ chia sẻ:
+ECS documentation lists dedicated RAM roles for sharing:
 
-- **AliyunECSShareEncryptSnapshotDefaultRole:** cho tình huống chia sẻ encrypted snapshot.
-- **AliyunECSShareEncryptImageDefaultRole:** cho tình huống chia sẻ encrypted image.
+- **`AliyunECSShareEncryptSnapshotDefaultRole`:** for sharing encrypted snapshots.
+- **`AliyunECSShareEncryptImageDefaultRole`:** for sharing encrypted images.
 
-Bên chia sẻ cấu hình trust policy cho account nhận hoặc phạm vi resource directory phù hợp và gắn permission policy KMS có phạm vi cần thiết. Không dùng wildcard principal toàn bộ Internet/cloud khi chỉ chia sẻ cho một đối tác.
+The sharing account configures a trust policy for the recipient account or resource directory scope and attaches the needed KMS permissions. Never use a wildcard principal covering the entire Internet/cloud when sharing with a single partner.
 
-Đối với **encrypted image dùng service key**, cần thực hiện bản sao với **CMK** theo quy trình được hỗ trợ trước khi chia sẻ trong trường hợp tài liệu yêu cầu; service key không trao đầy đủ cơ chế chia sẻ xuyên account như CMK.
+For **encrypted images using the service key**, make a copy encrypted with a **CMK** per supported procedures before sharing where required by docs; service keys do not support full cross-account sharing like CMKs.
 
-### 9.4. Khôi phục xuyên vùng phải bao gồm khả năng sử dụng key
+### 9.4. Cross-region recovery must include key usability
 
-Một bài DR thành công cần thỏa mãn **hai** điều kiện:
+A successful DR exercise satisfies **two** conditions:
 
-1. Snapshot/image/data đã được sao chép và tồn tại ở region dự phòng.
-2. Region/tài khoản đích có thể **sử dụng KMS key cần thiết** và tạo/khởi động ECS với tài nguyên đã mã hóa.
+1. Snapshots/images/data have been copied to and exist in the standby region.
+2. The target region/account can **use the required KMS key** and launch/start ECS with encrypted resources.
 
-Nếu chỉ copy snapshot mà quên quyền key, kế hoạch có thể thất bại ở thời điểm khôi phục. Tương tự, RPO/RTO không thể xác định chỉ dựa trên lịch snapshot: cần diễn tập khôi phục filesystem, application dependency và IAM/KMS.
+Copying snapshots while forgetting key permissions causes recovery to fail during an actual outage. Likewise, RPO/RTO cannot be judged from snapshot schedules alone: drill restoring filesystems, app dependencies, and IAM/KMS together.
 
-## 10. Vòng đời CMK: rotation, disable và delete
+## 10. CMK Lifecycle: Rotation, Disabling, and Deleting
 
-### 10.1. Phân biệt rotate key với re-encrypt disk
+### 10.1. Distinguishing key rotation from re-encrypting disks
 
-**KMS key rotation** là cơ chế thay đổi vật liệu khóa hoặc phiên bản khóa theo khả năng của loại key và dịch vụ KMS. Nó **không đồng nghĩa** mọi cloud disk hay snapshot đã mã hóa lập tức được viết lại toàn bộ bằng một key ID khác.
+**KMS key rotation** rotates key material or key versions per key type and KMS service features. It **does not mean** all existing encrypted cloud disks or snapshots are instantly rewritten under a different key ID.
 
-**Re-encryption/re-key của một bản sao disk** có thể thực hiện bằng snapshot copy/image copy với CMK mới theo quy trình ECS. Khi muốn chuyển toàn bộ tài nguyên từ CMK A sang CMK B, cần lập **inventory** disk/snapshot/image và cutover; không chỉ tạo alias mới hoặc bật rotation rồi xóa CMK A.
+**Re-encryption/re-keying of a disk copy** can be performed via snapshot copy/image copy with the new CMK per ECS procedures. To migrate all resources from CMK A to CMK B, build an **inventory** of disks/snapshots/images and execute a cutover; do not merely move an alias or enable rotation and delete CMK A.
 
-**Alias** chỉ là tên trỏ tới key theo cơ chế KMS. Chuyển alias sang key khác không tự làm ciphertext data key đang gắn với disk cũ chuyển sang key mới.
+An **alias** is just a pointer to a key in KMS. Pointing an alias to a new key does not alter ciphertext data keys already bound to older disks.
 
-### 10.2. Vì sao vô hiệu hóa hoặc xóa CMK nguy hiểm?
+### 10.2. Why disabling or deleting a CMK is dangerous
 
-CMK có thể được dùng để giải mã data key cho:
+A CMK may be needed to decrypt data keys for:
 
-- System disk: cần để boot hoặc truy cập dữ liệu OS.
-- Data disk: cần cho I/O và ứng dụng.
-- Encrypted snapshot: cần khi restore hoặc tạo disk mới.
-- Encrypted custom image: cần khi tạo/khởi động ECS từ image.
+- System disks: needed for boot or accessing OS data.
+- Data disks: needed for I/O and application operation.
+- Encrypted snapshots: needed for restoring or creating new disks.
+- Encrypted custom images: needed for launching/starting ECS from the image.
 
-**Vô hiệu hóa key đang dùng có thể làm hỏng I/O hoặc ngăn khởi động; xóa key có thể gây mất dữ liệu không thể khôi phục.** Alibaba Cloud cảnh báo rõ khách hàng chịu trách nhiệm về thiệt hại dữ liệu do disable/delete key.
+**Disabling an active key can break I/O or prevent booting; deleting a key can cause irreversible data loss.** Alibaba Cloud explicitly warns that customers bear responsibility for data loss caused by disabling/deleting keys.
 
-Không tiến hành “thử vô hiệu hóa CMK production để chứng minh disk đã mã hóa”. Với đánh giá thông thường, hãy dùng **console/API metadata, Cloud Config và audit**. Nếu tổ chức cần diễn tập hành vi key failure, chỉ thực hiện trên **ECS và key test hoàn toàn tách biệt**, với tài nguyên có thể bỏ đi và quy trình rollback được duyệt.
+Never "test disabling a production CMK to verify disks are encrypted." For routine checks, use **console/API metadata, Cloud Config, and audits**. If an organization runs key-failure chaos drills, run them strictly on **completely isolated test ECS instances and test keys**, with disposable data and an approved rollback plan.
 
-### 10.3. Runbook kiểm kê trước khi thu hồi key
+### 10.3. Inventory runbook before retiring a key
 
-1. Xác định **CMK ID, region, owner, các alias** và mục đích sử dụng.
-2. Lập danh sách tất cả **encrypted disks, snapshots, custom images và bản sao liên quan**, kể cả tài nguyên đã chia sẻ.
-3. Kiểm tra tài nguyên nào đang production, dormant, dự phòng và DR.
-4. Kiểm tra các deployment templates, autoscaling configurations, automation và default encryption settings đang tham chiếu key.
-5. Tạo/copy **bản thay thế sử dụng key mới** theo khả năng sản phẩm; đảm bảo snapshot/restore độc lập theo chính sách.
-6. Thử tạo ECS/disk từ bản thay thế và phục hồi dữ liệu, ứng dụng, quyền và networking.
-7. Chuyển traffic, dừng mọi workflow tạo tài nguyên mới bằng CMK cũ; theo dõi audit.
-8. Xác nhận không còn tài nguyên hoặc dữ liệu cần thiết phụ thuộc CMK cũ.
-9. Chỉ thực hiện disable/deletion theo phê duyệt nhiều người và chính sách giữ lại dữ liệu.
+1. Identify **CMK ID, region, owner, aliases**, and usage scope.
+2. List all **encrypted disks, snapshots, custom images, and related copies**, including shared resources.
+3. Identify which resources are production, dormant, standby, or DR.
+4. Check deployment templates, autoscaling configurations, automation, and default encryption settings referencing the key.
+5. Create/copy **replacements using the new key** per product workflows; ensure independent snapshot/restore per policy.
+6. Test launching ECS/disks from replacements and verify data, apps, permissions, and networking.
+7. Cut over traffic, stop all workflows creating new resources with the old CMK, and monitor audits.
+8. Confirm zero remaining needed resources or data depend on the old CMK.
+9. Proceed with disable/scheduled deletion only under multi-person approval and retention rules.
 
-**Key deletion là quyết định về khả năng phục hồi dữ liệu**, không phải thao tác dọn tài nguyên thông thường.
+**Key deletion is a data-recoverability decision**, not routine resource cleanup.
 
-### 10.4. Khi key bị disable nhầm
+### 10.4. When a key is disabled by mistake
 
-- Xác định thời gian xảy ra thay đổi, key ID và tài nguyên ảnh hưởng; mở quy trình sự cố.
-- Dừng các thay đổi disk/restore khác có thể làm khó điều tra.
-- Nếu key còn tồn tại và chính sách cho phép, người có thẩm quyền đánh giá việc **enable lại key** để khôi phục đường truy cập.
-- Kiểm tra tình trạng disk/OS sau khi key sẵn sàng, nhất là những ECS gặp lỗi boot/I/O.
-- Nếu key đã bị xóa vĩnh viễn và không còn cách phục hồi được hỗ trợ, phải đánh giá **backup độc lập dùng key khác hoặc nguồn dữ liệu khác**; không hứa rằng khôi phục từ snapshot cũ sẽ thành công.
-- Tổng hợp nguyên nhân, điều chỉnh quyền quản trị, alert và phê duyệt thay đổi.
+- Identify timestamp of change, key ID, and affected resources; open an incident.
+- Halt further disk/restore changes that could complicate investigation.
+- If the key still exists and policy permits, authorized personnel evaluate **re-enabling the key** to restore access.
+- Verify disk/OS health once the key is back, especially on ECS instances that hit boot/I/O failures.
+- If the key was permanently deleted with no supported recovery path, fall back to **independent backups under another key or upstream data sources**; never promise old snapshots will restore.
+- Conduct a postmortem; tighten admin permissions, alerts, and change approvals.
 
-## 11. Bài thực hành: Spring Boot trên ECS với data disk mã hóa
+## 11. Practical Lab: Spring Boot on ECS With an Encrypted Data Disk
 
-### 11.1. Đề bài và ranh giới an toàn
+### 11.1. Scenario and safety boundaries
 
-Một hệ thống **learning-report** trên ECS cần lưu các file CSV tạm của báo cáo trước khi đưa kết quả lên OSS. Dữ liệu có thể chứa thông tin học viên, do đó cloud disk cần encryption at rest.
+A **learning-report** service on ECS stores temporary CSV report files before pushing results to OSS. Data may include student details, so the cloud disk requires encryption at rest.
 
-Môi trường thực hành:
+Lab environment:
 
-- Một ECS Linux **thử nghiệm**, không có dữ liệu production.
-- Một **data disk ESSD mới**, ví dụ 40–80 GiB tùy giới hạn region/quota.
-- Một **service key** hoặc **CMK test** đã được phê duyệt.
-- VPC/vSwitch, Security Group và IAM tối thiểu.
-- Spring Boot app có thể ghi một file test vào mount point.
-- Một RAM instance role chỉ được cấp quyền OSS phù hợp nếu bài tập có bước upload object.
-- Cloud Config hoặc quy trình truy vấn disk metadata để xác nhận Encrypted.
+- A **test** Linux ECS instance with zero production data.
+- A **new ESSD data disk**, e.g. 40–80 GiB per region/quota limits.
+- An approved **service key** or **test CMK**.
+- Minimal VPC/vSwitch, Security Group, and IAM setup.
+- Spring Boot app capable of writing a test file to the mount point.
+- A RAM instance role scoped strictly to required OSS permissions if the exercise includes object uploads.
+- Cloud Config or metadata queries to confirm Encrypted status.
 
-**Không dùng các lệnh format, delete, detach hay disable key trên tài nguyên ngoài môi trường thử nghiệm.**
+**Never run format, delete, detach, or disable-key commands on resources outside the test environment.**
 
-### 11.2. Kiến trúc
+### 11.2. Architecture
 
 ~~~mermaid
 flowchart LR
-    USER["Người kiểm thử"] -->|"HTTPS qua LB / đường được phép"| APP["Spring Boot trên ECS"]
+    USER["Tester"] -->|"HTTPS via LB / allowed path"| APP["Spring Boot on ECS"]
     subgraph STORAGE["ECS block storage"]
        APP --> FS["Filesystem /data/reports"]
        FS --> DISK["Encrypted ESSD data disk"]
-       DISK -. "Encrypted DK metadata" .-> KMS["KMS service key hoặc CMK"]
+       DISK -. "Encrypted DK metadata" .-> KMS["KMS service key or CMK"]
     end
-    APP -->|"STS từ instance role"| OSS["OSS reports/*"]
-    AUDIT["Cloud Config / ActionTrail / Metrics"] -. "Đánh giá và audit" .-> DISK
+    APP -->|"STS from instance role"| OSS["OSS reports/*"]
+    AUDIT["Cloud Config / ActionTrail / Metrics"] -. "Evaluate and audit" .-> DISK
     AUDIT -. "Key operations" .-> KMS
 ~~~
 
-**Lưu ý:** role của ứng dụng đọc/ghi OSS độc lập với **AliyunECSDiskEncryptDefaultRole** của ECS dùng CMK để mã hóa disk.
+**Note:** the app's role for reading/writing OSS is independent of ECS's **`AliyunECSDiskEncryptDefaultRole`** used with CMKs to encrypt the disk.
 
-### 11.3. Quy trình từng bước
+### 11.3. Step-by-step workflow
 
-**Bước 1 — Chuẩn bị KMS và quyền.** Nếu chỉ cần yêu cầu encryption at rest, dùng service key. Nếu cần kiểm soát lifecycle, tạo CMK test hợp lệ tại cùng region theo điều kiện sản phẩm, chỉ định owner và ủy quyền ECS service role khi console yêu cầu.
+**Step 1 — Prepare KMS and permissions.** If baseline encryption at rest suffices, use the service key. If custom lifecycle control is needed, create a valid test CMK in the same region per product rules, assign an owner, and authorize the ECS service role when prompted.
 
-**Bước 2 — Tạo data disk.** Mở ECS console → Disks → Create Disk. Chọn đúng region/zone, loại ESSD hỗ trợ và bật Encryption. Chọn key đã được phê duyệt, tạo disk.
+**Step 2 — Create the data disk.** Open ECS console → Disks → Create Disk. Pick the matching region/zone, a supported ESSD category, and enable Encryption. Select the approved key and create the disk.
 
-**Bước 3 — Xác minh metadata trước khi dùng.** Kiểm tra chi tiết disk cho trạng thái Encrypted và key ID/alias. Ghi lại disk ID (không lưu khóa mật mã rõ trong tài liệu).
+**Step 3 — Verify metadata before use.** Check disk details for `Encrypted` status and key ID/alias. Record the disk ID (never store plaintext cryptographic keys in docs).
 
-**Bước 4 — Gắn vào ECS test.** Gắn disk với instance tương thích. Trên Linux dùng lệnh read-only **lsblk** và **blkid** để nhận diện device. Chỉ format filesystem nếu chắc chắn đây là disk mới trống, theo runbook quản trị hệ điều hành riêng.
+**Step 4 — Attach to test ECS.** Attach to a compatible instance. On Linux use read-only **`lsblk`** and **`blkid`** to identify the device. Format a filesystem only after confirming it is a brand-new empty disk per your OS admin runbook.
 
-**Bước 5 — Mount và ghi test.** Tạo mount point an toàn, cấp quyền hệ điều hành cho process Spring Boot và cho ứng dụng ghi file dữ liệu giả. Không nhầm encryption của cloud disk với quyền đọc/ghi Linux.
+**Step 5 — Mount and test writes.** Create a secure mount point, grant OS ownership/permissions to the Spring Boot process user, and write a dummy file. Never confuse cloud disk encryption with Linux read/write permissions.
 
-**Bước 6 — Kiểm tra ứng dụng.** Đọc lại file, tính checksum và restart Spring Boot để xác nhận dữ liệu còn đúng. Dùng TLS và auth nếu bài lab có endpoint HTTP.
+**Step 6 — Verify the application.** Read back the file, compute its checksum, and restart Spring Boot to confirm data persists properly. Use TLS and authentication if exposing HTTP endpoints.
 
-**Bước 7 — Tạo snapshot.** Tạm dừng ghi hoặc tạo snapshot nhất quán theo khả năng ứng dụng. Xác minh snapshot kế thừa Encryption và key.
+**Step 7 — Create a snapshot.** Pause writes or capture a consistent snapshot per app capabilities. Verify the snapshot inherits Encryption and the key.
 
-**Bước 8 — Thử phục hồi.** Tạo **disk thử nghiệm thứ hai từ encrypted snapshot**, gắn vào một máy test và kiểm tra file/checksum. Tránh gắn đồng thời cùng filesystem theo cơ chế có thể làm hỏng dữ liệu.
+**Step 8 — Test restore.** Create a **second test disk from the encrypted snapshot**, attach to a test host, and verify file/checksum. Avoid attaching duplicate filesystems concurrently in ways that risk corruption.
 
-**Bước 9 — Kiểm tra quyền.** RAM user có quyền tạo disk mã hóa nhưng không được tạo disk không mã hóa khi guardrail có hiệu lực; user vận hành không được disable/delete CMK.
+**Step 9 — Verify permissions.** Confirm the RAM user can create encrypted disks yet is blocked from creating unencrypted disks when guardrails apply; operational users cannot disable/delete CMKs.
 
-**Bước 10 — Thu dọn.** Sau khi sao lưu log/bằng chứng bài lab và kiểm tra phụ thuộc, hủy disk/snapshot test theo quy trình. **Không xóa CMK test trước khi xác nhận không còn tài nguyên cần giải mã**.
+**Step 10 — Clean up.** After archiving lab logs/evidence and checking dependencies, destroy test disks/snapshots per procedure. **Never delete the test CMK until confirming zero resources still require it for decryption.**
 
-### 11.4. Bảng kiểm thử
+### 11.4. Test matrix
 
-| Bài kiểm tra | Thao tác | Kết quả kỳ vọng |
+| Test Case | Action | Expected Result |
 | --- | --- | --- |
-| Disk mới có encryption | Xem ECS disk metadata | Encrypted = true; key đúng |
-| Guest OS hoạt động bình thường | Đọc/ghi file thử nghiệm | File và checksum đúng |
-| Snapshot kế thừa encryption | Tạo snapshot từ encrypted disk | Snapshot encrypted và khôi phục được |
-| Restore từ snapshot | Tạo disk khác, mount trên ECS test | Đọc lại file thành công |
-| RAM guardrail | Tạo disk không mã hóa bằng RAM user bị hạn chế | Bị từ chối |
-| Tách nhiệm vụ | Application role thử kms:DisableKey | Bị từ chối |
-| KMS key availability | Xác minh key status qua KMS metadata | Key Enabled/usable theo thiết kế |
-| Audit | Tạo disk, thay quyền, yêu cầu KMS phù hợp | Có dấu vết theo log được bật |
-| Spring Boot → OSS | Dùng instance role với quyền OSS được cấp | Upload/đọc object test thành công |
-| DR readiness | Thử restore snapshot/copy với key tại region phù hợp | Hoàn tất nếu đủ quyền và hỗ trợ |
+| New disk is encrypted | Inspect ECS disk metadata | `Encrypted = true`; correct key |
+| Guest OS works normally | Read/write test files | File and checksums accurate |
+| Snapshot inherits encryption | Snapshot the encrypted disk | Snapshot encrypted and recoverable |
+| Restore from snapshot | Create new disk, mount on test ECS | File reads cleanly |
+| RAM guardrail | Restricted RAM user tries unencrypted disk | Denied |
+| Separation of duties | Application role tries `kms:DisableKey` | Denied |
+| KMS key availability | Check key status via KMS metadata | Key `Enabled`/usable per design |
+| Audit | Create disk, change perms, call KMS | Trace recorded in enabled logs |
+| Spring Boot → OSS | Use instance role with granted OSS perms | Test object upload/read succeeds |
+| DR readiness | Test snapshot/copy restore with key in target region | Succeeds with valid perms and support |
 
-Không bao gồm bài test **disable CMK thật** trong kịch bản học cơ bản; cách thử đó có thể gây lỗi I/O và mất dữ liệu ngay cả khi người thực hiện có ý định “bật lại sau”.
+Do not include **disabling a real CMK** in basic labs; doing so can trigger I/O errors and data loss even if the operator plans to "re-enable it afterward."
 
-### 11.5. Hồ sơ kết quả thực hành
+### 11.5. Lab evidence record
 
 ~~~yaml
 labResult:
@@ -628,175 +628,175 @@ labResult:
     keyDependenciesChecked: true
 ~~~
 
-Hồ sơ này chỉ là mẫu báo cáo, **không phải tệp cấu hình thực thi**, và không chứa dữ liệu học viên hay secret thật.
+This record is strictly a report template, **not an executable configuration file**, and contains no real student data or secrets.
 
-## 12. Xử lý sự cố mã hóa và quyền sử dụng khóa
+## 12. Troubleshooting Encryption and Key Usage Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Không thấy tùy chọn Encryption | Disk category/instance type/region không hỗ trợ | Kiểm tra tính năng theo ECS family, ESSD, region |
-| Không chọn được CMK | Sai region, CMK không đúng trạng thái/thuật toán, chưa có quyền | KMS key state, key type, role authorization |
-| Tạo disk với CMK báo lỗi quyền | AliyunECSDiskEncryptDefaultRole chưa được ủy quyền hoặc policy không đủ | ECS console Authorize, RAM role và KMS access |
-| RAM user không tạo được disk | Guardrail Deny tạo unencrypted disk, thiếu quyền ECS | Xem RAM policy và condition key |
-| Linux không thấy data disk mới | Chưa attach, nhầm zone, OS chưa refresh thiết bị | ECS disk state, ENI/instance, lsblk |
-| Disk có trên Linux nhưng chưa mount | Chưa partition/format hoặc fstab chưa đúng | Chỉ kiểm tra read-only trước khi chỉnh sửa |
-| Snapshot không khôi phục được | CMK bị disable/xóa, thiếu quyền, snapshot/copy chưa sẵn sàng | Key state, IAM, status snapshot |
-| ECS system disk không boot | Key không dùng được, cấu hình image/disk, lỗi OS | KMS & ECS audit, console, backup/DR |
-| Copy snapshot liên vùng thất bại | Region/key/permission không phù hợp, phí/quota, trạng thái snapshot | Copy requirements, KMS region, billing |
-| Tạo disk từ snapshot có key lạ | Quy tắc kế thừa hoặc re-key khi tạo/copy | Disk encryption details và snapshot origin |
-| Spring Boot đọc file bị Permission denied | OS file ownership/mount permission | Linux UID/GID, mode, không nhầm với KMS |
-| Spring Boot gọi OSS AccessDenied | RAM instance role/bucket policy thiếu quyền | STS principal, oss Action/Resource |
-| Cloud Config báo non-compliant | Disk hiện có chưa mã hóa | Lập kế hoạch migrate, không bật mã hóa trực tiếp |
-| Phí KMS/snapshot cao | CMK/KMS instance hoặc copy/re-key tạo full copy | Billing KMS, copy snapshot, retention |
+| Encryption option not visible | Disk category/instance type/region unsupported | Check feature matrix for ECS family, ESSD, region |
+| Cannot select CMK | Wrong region, invalid key state/algorithm, missing permissions | KMS key state, key type, role authorization |
+| Permission error creating disk with CMK | `AliyunECSDiskEncryptDefaultRole` not authorized or policy insufficient | ECS console Authorize, RAM role, and KMS access |
+| RAM user cannot create disk | Guardrail Deny on unencrypted disks, missing ECS perms | Inspect RAM policy and condition keys |
+| Linux does not see new data disk | Not attached, wrong zone, OS device rescan needed | ECS disk state, ENI/instance, `lsblk` |
+| Disk visible in Linux yet unmounted | Not partitioned/formatted or wrong `fstab` | Inspect read-only before making edits |
+| Snapshot fails to restore | CMK disabled/deleted, missing perms, snapshot/copy unready | Key state, IAM, snapshot status |
+| ECS system disk fails to boot | Key unusable, image/disk config, OS error | KMS & ECS audits, console, backup/DR |
+| Cross-region snapshot copy fails | Incompatible region/key/perms, fees/quotas, snapshot state | Copy requirements, KMS region, billing |
+| Disk created from snapshot has unexpected key | Inheritance or re-key rules during create/copy | Disk encryption details and snapshot lineage |
+| Spring Boot gets Permission denied reading file | OS file ownership/mount permissions | Linux UID/GID, mode; do not confuse with KMS |
+| Spring Boot gets OSS AccessDenied | RAM instance role/bucket policy missing perms | STS principal, OSS Actions/Resources |
+| Cloud Config flags non-compliant | Existing disk is unencrypted | Plan migration; cannot toggle directly |
+| High KMS/snapshot costs | CMK/KMS instance or copy/re-key created full copies | KMS billing, snapshot copies, retention |
 
-### 12.1. Trình tự chẩn đoán
+### 12.1. Diagnostic sequence
 
-1. **Xác định tài nguyên:** ECS instance ID, disk ID, snapshot/image ID, region, account, CMK ID.
-2. **Kiểm tra cấu hình:** disk có Encrypted không, key nào, key status và loại KMS instance.
-3. **Kiểm tra quyền:** RAM user/operator, ECS service role, share role và key access theo từng thao tác.
-4. **Kiểm tra trạng thái:** disk Available/In Use, ECS Running/Stopped, snapshot Available.
-5. **Tách lỗi KMS khỏi lỗi hệ điều hành:** key/ciphertext issue khác với ext4/xfs mount hoặc Linux permission.
-6. **Thu thập audit:** Cloud Config, ActionTrail và log được cấu hình; lọc dữ liệu nhạy cảm.
-7. **Không thực hiện thao tác phá hủy để thử lỗi:** tránh format, xóa snapshot hoặc disable/delete key.
-8. **Khôi phục qua bản sao đã kiểm thử** nếu cần, ghi lại tác động và cập nhật runbook.
+1. **Identify resources:** ECS instance ID, disk ID, snapshot/image ID, region, account, CMK ID.
+2. **Check configuration:** is the disk Encrypted, which key, key status, and KMS instance type.
+3. **Check permissions:** RAM user/operator, ECS service role, share roles, and key access for each operation.
+4. **Check resource states:** disk Available/In Use, ECS Running/Stopped, snapshot Available.
+5. **Separate KMS errors from OS errors:** key/ciphertext issues differ from ext4/xfs mounts or Linux permissions.
+6. **Gather audit trails:** Cloud Config, ActionTrail, and configured logs; scrub sensitive data.
+7. **Avoid destructive troubleshooting steps:** never format, delete snapshots, or disable/delete keys.
+8. **Recover via verified copies** if necessary, document impact, and update runbooks.
 
-## 13. Giám sát, tuân thủ và chi phí
+## 13. Monitoring, Compliance, and Cost
 
-### 13.1. Những gì cần quan sát
+### 13.1. What to observe
 
-| Lớp | Tín hiệu | Nguồn gợi ý |
+| Layer | Signal | Suggested Source |
 | --- | --- | --- |
-| ECS cloud disk | Encrypted flag, key ID, disk type, attach state | ECS console/API |
-| Compliance | System/data disk encrypted hay không | Cloud Config |
-| Key management | Enabled/Disabled, thay đổi policy, lifecycle actions | KMS console và audit được bật |
-| Identity | Ai tạo disk, ai đổi quyền key, ai chia sẻ snapshot | RAM và ActionTrail |
-| Availability | ECS boot success, disk I/O errors, restart thất bại | CloudMonitor, ECS/OS logs |
-| Backup | Snapshot success, copy/restore state, retention | ECS Snapshots và báo cáo DR |
-| Billing | Disk, KMS instance, KMS operations, snapshot copy, cross-region traffic | Billing/Cost Center |
+| ECS cloud disk | Encrypted flag, key ID, disk category, attach state | ECS console/API |
+| Compliance | Whether system/data disks are encrypted | Cloud Config |
+| Key management | Enabled/Disabled, policy changes, lifecycle actions | KMS console and enabled audits |
+| Identity | Who created disks, changed key perms, shared snapshots | RAM and ActionTrail |
+| Availability | ECS boot success, disk I/O errors, failed restarts | CloudMonitor, ECS/OS logs |
+| Backup | Snapshot success, copy/restore state, retention | ECS Snapshots and DR reports |
+| Billing | Disk, KMS instance, KMS operations, snapshot copies, cross-region traffic | Billing/Cost Center |
 
-Một alert nên chỉ rõ **key ID, owner và danh sách tài nguyên liên quan**, không chỉ ghi “KMS error”. Khi key phục vụ nhiều ứng dụng, thay đổi trạng thái của nó là sự kiện có tác động rộng.
+Alerts should identify **key ID, owner, and dependent resource list**, not just "KMS error." When one key backs many applications, any key state change has broad blast radius.
 
-### 13.2. Chi phí cần phân biệt
+### 13.2. Costs to distinguish
 
-Theo tài liệu ECS tháng 10/2026:
+Per ECS documentation as of October 2026:
 
-- **Disk encryption** không có phụ phí riêng so với billing disk cùng loại/dung lượng.
-- **ECS service key** dùng cho mã hóa disk không cần phí key riêng.
-- **CMK/KMS instance và các tính năng KMS được tính phí theo dịch vụ/gói** có thể phát sinh chi phí tùy phương án quản lý khóa.
-- **Snapshot storage** được tính phí; **snapshot copy**, nhất là **cross-region** hoặc đổi KMS key, có thể phát sinh full copy, KMS charges và data transfer.
-- **Việc chuyển disk cũ thành disk mã hóa** có thể cần tạo disk/snapshot song song, tăng chi phí tạm thời trong giai đoạn migration.
+- **Disk encryption** carries no extra surcharge over unencrypted disks of the same category/capacity.
+- The **ECS service key** used for disk encryption requires no separate key fee.
+- **CMKs/KMS instances and billed KMS features** can incur charges depending on key management setup.
+- **Snapshot storage** is billed; **snapshot copies**—especially **cross-region** or re-keyed copies—can trigger full copy storage, KMS charges, and data transfer.
+- **Migrating legacy disks to encrypted disks** may require temporary parallel disks/snapshots, briefly increasing migration costs.
 
-Mẫu dự toán:
+Estimation template:
 
 ~~~text
 Total monthly cost
   = ECS instance + encrypted disk capacity/IO performance
-  + CMK / KMS instance or operations (nếu dùng)
+  + CMK / KMS instance or operations (if used)
   + snapshot storage and retention
   + snapshot copy / cross-region data transfer
   + temporary disks used for migration
   + logging/monitoring/audit
 ~~~
 
-Không lấy dòng “Key fees are free” của hướng dẫn service-key ECS để suy ra **mọi CMK, KMS instance và snapshot copy đều miễn phí**. Kiểm tra biểu phí hiện hành tại region, gói và phương thức billing của tài khoản.
+Never read "Key fees are free" in the ECS service-key guide and conclude **every CMK, KMS instance, and snapshot copy is free**. Check current pricing for your account's region, plan, and billing model.
 
-### 13.3. Chính sách vận hành gợi ý
+### 13.3. Recommended operational policies
 
-- Bật default encryption trong các tài khoản/region có khả năng hỗ trợ theo chính sách tổ chức.
-- Có RAM guardrail ngăn tạo disk không mã hóa và kiểm tra Cloud Config định kỳ.
-- Tách quyền **KMS key administrator** khỏi quyền **ECS operator** và application role.
-- Theo dõi key không rõ owner, key sắp hết nhu cầu và tài nguyên vẫn phụ thuộc key cũ.
-- Rà soát quyền chia sẻ image/snapshot, đặc biệt giữa các tài khoản.
-- Diễn tập khôi phục từ encrypted snapshot với key có thể sử dụng được.
-- Thiết kế retention/backup giữ bản độc lập theo yêu cầu RPO/RTO.
-- Giữ log audit về thay đổi key policy, disable, deletion scheduling và resource sharing theo quy định.
-- Lập kế hoạch migration trước khi phát hiện non-compliance trên hệ thống đang chạy.
+- Enable default encryption in supported accounts/regions per organizational policy.
+- Enforce RAM guardrails blocking unencrypted disk creation and review Cloud Config periodically.
+- Separate **KMS key administrator** rights from **ECS operator** and application roles.
+- Track keys lacking clear owners, keys nearing retirement, and resources still bound to old keys.
+- Audit image/snapshot sharing permissions, especially cross-account.
+- Practice restoring from encrypted snapshots using real usable keys.
+- Maintain retention/backup policies keeping independent copies aligned with RPO/RTO.
+- Retain audit logs covering key policy edits, disabling, scheduled deletion, and resource sharing per regulations.
+- Schedule migrations proactively whenever non-compliance is detected on live systems.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-**“Mã hóa disk thì hacker có quyền root cũng không đọc được file.”** Sai. Disk encryption minh bạch với guest OS; dữ liệu hợp lệ được giải mã cho tiến trình trong máy.
+**"If the disk is encrypted, an attacker with root cannot read files."** False. Disk encryption is transparent to the guest OS; authorized processes inside the host receive decrypted data.
 
-**“CMK và data key là một.”** Sai. Data key mã hóa block; KMS key bảo vệ data key theo envelope encryption.
+**"CMK and data key are the same thing."** False. The data key encrypts blocks; the KMS key wraps/protects the data key under envelope encryption.
 
-**“Chỉ cần gắn RAM instance role có kms:Decrypt là cloud disk được mã hóa.”** Sai. Mã hóa phải bật khi tạo disk; ECS dùng tích hợp service-role riêng cho CMK.
+**"Just attaching a RAM instance role with `kms:Decrypt` encrypts the cloud disk."** False. Encryption must be enabled at disk creation; ECS uses its own service-role integration for CMKs.
 
-**“Bật mã hóa trực tiếp trên mọi disk cũ không cần thay.”** Sai. Tài liệu ECS yêu cầu snapshot/image copy rồi tạo disk/instance thay thế.
+**"You can toggle encryption directly on any old disk without replacing it."** False. ECS documentation requires snapshot/image copies and creating replacement disks/instances.
 
-**“Snapshot của encrypted disk là plaintext.”** Sai. Snapshot kế thừa trạng thái encrypted.
+**"Snapshots of encrypted disks are plaintext."** False. Snapshots inherit encrypted status.
 
-**“Key rotation và thay CMK của mọi disk đang chạy là cùng thao tác.”** Sai. Rotation trong KMS không tự re-encrypt toàn bộ mọi disk/snapshot gắn key cũ thành key ID mới.
+**"Key rotation and changing the CMK of running disks are the same operation."** False. KMS rotation does not automatically re-encrypt all existing disks/snapshots bound to an old key under a new key ID.
 
-**“Có snapshot thì có thể xóa CMK.”** Sai. Snapshot encrypted cũng cần key hợp lệ khi giải mã.
+**"As long as snapshots exist, you can delete the CMK."** False. Encrypted snapshots still require a valid key for decryption.
 
-**“Disable key chỉ chặn lần tạo disk mới.”** Sai. Nó có thể khiến data disk/system disk đã tồn tại không hoạt động hoặc không phục hồi được.
+**"Disabling a key only blocks creating new disks."** False. It can break existing data/system disks or render them unrecoverable.
 
-**“Service key có cùng quyền lifecycle như CMK.”** Sai. Service key được Alibaba Cloud quản lý, không phải khóa khách hàng có thể tùy ý vô hiệu hóa/xóa.
+**"Service keys have the same lifecycle controls as CMKs."** False. Service keys are Alibaba Cloud-managed and cannot be disabled/deleted at will by customers.
 
-**“Chỉ có cloud disk encryption là đủ cho đường truyền HTTPS.”** Sai. Kênh kết nối giữa các dịch vụ và ứng dụng cần cơ chế bảo vệ riêng.
+**"Cloud disk encryption alone secures HTTPS traffic."** False. Inter-service and app connections require separate transport security.
 
-**“Cloud Config sẽ tự mã hóa disk cũ.”** Sai. Rule kiểm tra compliance; việc chuyển đổi cần kế hoạch riêng.
+**"Cloud Config will automatically encrypt old disks."** False. The rule detects compliance; conversion requires a migration plan.
 
-**“Tạo encrypted snapshot ở region A là tự động DR ở region B.”** Sai. Phải copy/khôi phục tài nguyên và kiểm tra quyền KMS ở vùng đích.
+**"Creating an encrypted snapshot in region A automatically provides DR in region B."** False. You must copy/restore resources and verify KMS permissions in the target region.
 
-**“Mã hóa miễn phí nghĩa là không có bất kỳ phí KMS hay backup nào.”** Sai. Service key và disk-encryption fee khác với chi phí CMK/KMS instance, snapshot copy và data transfer.
+**"Free encryption means zero KMS or backup charges."** False. Free service keys and zero disk-encryption surcharge are separate from CMK/KMS instance fees, snapshot copies, and data transfer.
 
-## 15. Checklist triển khai và câu hỏi ôn tập
+## 15. Implementation Checklist and Review Questions
 
 ### 15.1. Checklist
 
-- [ ] Đã phân loại dữ liệu trên system disk, data disk, local disk và object storage.
-- [ ] Đã xác nhận disk category, ECS family, region và KMS key type hỗ trợ mã hóa.
-- [ ] Đã xác định chọn ECS service key hay CMK theo yêu cầu quản trị/tuân thủ.
-- [ ] Đã bật Encryption khi tạo disk; xác nhận Encrypted flag và key association sau tạo.
-- [ ] Với CMK, đã hoàn thành ủy quyền ECS service role và kiểm tra key Enabled.
-- [ ] Đã tách quyền ECS operator, KMS admin, audit và RAM instance role của ứng dụng.
-- [ ] Đã cấu hình RAM guardrail Deny tạo disk không mã hóa nếu chính sách yêu cầu.
-- [ ] Cloud Config đánh giá cả system disk và data disk, có owner cho non-compliance.
-- [ ] Không có lệnh format hoặc chuyển disk gây mất dữ liệu trên tài nguyên thật.
-- [ ] Khi migrate disk cũ, đã thử encrypted snapshot/image copy và restore.
-- [ ] Snapshot từ encrypted disk được kiểm tra mã hóa và key ở bản sao.
-- [ ] Nếu share encrypted image/snapshot, đã giới hạn account và quyền key tương ứng.
-- [ ] Có bản kiểm kê disk, snapshot, image, autoscaling template và DR còn dùng từng CMK.
-- [ ] Không disable/delete key đang có tài nguyên cần giải mã.
-- [ ] Đã có quy trình phê duyệt hai lớp cho thao tác KMS key lifecycle nhạy cảm.
-- [ ] Có audit cảnh báo key policy/status, ECS disk creation và cross-account sharing.
-- [ ] Có kiểm thử phục hồi từ encrypted snapshot với quyền key thực tế.
-- [ ] Có dự toán chi phí disk, KMS/CMK, snapshots, cross-region copy và migration.
-- [ ] Đã bảo vệ OS file permissions, credential ứng dụng, TLS và backend, không chỉ encryption at rest.
+- [ ] Classified data across system disks, data disks, local disks, and object storage.
+- [ ] Confirmed disk category, ECS family, region, and KMS key type support encryption.
+- [ ] Decided between ECS service key and CMK per governance/compliance needs.
+- [ ] Enabled Encryption at disk creation; verified Encrypted flag and key association afterward.
+- [ ] For CMKs, completed ECS service role authorization and confirmed key is Enabled.
+- [ ] Separated ECS operator, KMS admin, audit, and app RAM instance roles.
+- [ ] Configured RAM Deny guardrails blocking unencrypted disk creation if required by policy.
+- [ ] Cloud Config evaluates both system and data disks, with owners assigned for non-compliance.
+- [ ] Zero destructive formatting or disk-swap steps run on live resources.
+- [ ] When migrating old disks, tested encrypted snapshot/image copies and restores.
+- [ ] Verified snapshots of encrypted disks preserve encryption and key association.
+- [ ] When sharing encrypted images/snapshots, restricted accounts and corresponding key permissions.
+- [ ] Maintained inventory of disks, snapshots, images, autoscaling templates, and DR copies per CMK.
+- [ ] Never disable/delete keys while resources still require decryption.
+- [ ] Two-person approval workflow enforced for sensitive KMS key lifecycle operations.
+- [ ] Auditing and alerts enabled for key policy/state changes, ECS disk creation, and cross-account sharing.
+- [ ] Restore tests executed from encrypted snapshots using real target key permissions.
+- [ ] Cost budgeted for disks, KMS/CMK, snapshots, cross-region copies, and migrations.
+- [ ] OS file permissions, app credentials, TLS, and backends secured alongside encryption at rest.
 
-### 15.2. Câu hỏi tự đánh giá
+### 15.2. Self-assessment questions
 
-1. Envelope encryption gồm những loại khóa nào? Data key và KMS key khác nhau về nhiệm vụ ra sao?
-2. Mã hóa cloud disk có ngăn được một tiến trình root trong ECS đang chạy đọc file không? Vì sao?
-3. Khi nào nên chọn service key, khi nào cần CMK?
-4. RAM role **AliyunECSDiskEncryptDefaultRole** có khác RAM instance role cho Spring Boot không?
-5. Vì sao ECS operator không nên mặc định có quyền kms:DisableKey hoặc xóa key?
-6. Có thể bật Encrypted trực tiếp trên data disk không mã hóa đang dùng không?
-7. Để chuyển data disk cũ sang CMK mới, quy trình snapshot nào cần thực hiện?
-8. Snapshot tạo từ encrypted disk có cần KMS key khi restore không?
-9. Key alias đổi mục tiêu có tự làm mọi bản mã cũ sử dụng key mới không?
-10. Khi chia sẻ encrypted snapshot sang account khác, ngoài quyền ECS còn phải quan tâm quyền nào?
-11. Guardrail RAM nào giúp chặn tạo disk không mã hóa? Nó có tự sửa disk cũ không?
-12. Cloud Config rule nào kiểm tra cả system disk và data disk?
-13. Điều gì có thể xảy ra khi CMK của system disk bị disable?
-14. Vì sao chỉ có backup encrypted snapshot nhưng không có key hợp lệ vẫn không đủ bảo đảm DR?
-15. Những chi phí bổ sung nào cần xét khi re-key snapshot liên vùng?
+1. Which key types make up envelope encryption? How do data keys and KMS keys differ in role?
+2. Does cloud disk encryption stop a root process inside a running ECS from reading files? Why or why not?
+3. When should you choose a service key versus a CMK?
+4. Does **`AliyunECSDiskEncryptDefaultRole`** differ from a Spring Boot workload's instance RAM role?
+5. Why should an ECS operator not hold `kms:DisableKey` or key-deletion permissions by default?
+6. Can `Encrypted` be toggled directly on an existing unencrypted data disk in use?
+7. To migrate an old data disk to a new CMK, what snapshot workflow is required?
+8. Do snapshots created from encrypted disks require KMS keys during restoration?
+9. Does pointing a key alias to a new target automatically re-encrypt all old ciphertext under the new key?
+10. When sharing an encrypted snapshot with another account, beyond ECS permissions what other permissions matter?
+11. Which RAM guardrail blocks creating unencrypted disks? Does it automatically fix old disks?
+12. Which Cloud Config rule checks both system disks and data disks?
+13. What can happen if a system disk's CMK is disabled?
+14. Why is having encrypted snapshot backups without usable keys insufficient to guarantee DR?
+15. What additional costs must be considered when re-keying snapshots across regions?
 
-**Gợi ý:** (1) DK mã hóa dữ liệu, KMS key mã hóa/bảo vệ DK. (2) Không; guest OS vẫn nhận dữ liệu đã giải mã khi truy cập hợp lệ. (3) Service key cho nhu cầu cơ bản, CMK khi cần lifecycle/quyền/kiểm toán riêng. (4) Có; role hệ thống cho ECS–KMS khác với role workload gọi OSS. (5) Một lỗi key có thể làm nhiều disk/snapshot không thể giải mã. (6) Không; cần bản encrypted copy và disk mới. (7) Snapshot → Copy and Encrypt → disk mới → test/cutover. (8) Có. (9) Không. (10) KMS key permissions/trust role của account nhận. (11) Điều kiện ecs:IsDiskEncrypted và tương ứng system disk; không sửa tài nguyên cũ. (12) ecs-disk-all-encrypted-by-kms. (13) Boot/I/O có thể lỗi; cần quy trình sự cố. (14) Khôi phục cần cả dữ liệu và khả năng giải mã. (15) Snapshot storage, full copy, KMS và data transfer.
+**Hints:** (1) DK encrypts data; KMS key encrypts/protects DK. (2) No; guest OS receives decrypted data on legitimate access. (3) Service key for baseline needs; CMK when custom lifecycle/permissions/audits are needed. (4) Yes; the system role handles ECS–KMS integration, unlike the workload role calling OSS. (5) One key mistake can render many disks/snapshots undecryptable. (6) No; requires an encrypted copy and new disk. (7) Snapshot → Copy and Encrypt → new disk → test/cutover. (8) Yes. (9) No. (10) KMS key permissions/trust role for the recipient account. (11) Conditions like `ecs:IsDiskEncrypted` and system disk equivalents; does not modify existing resources. (12) `ecs-disk-all-encrypted-by-kms`. (13) Boot/I/O failures; requires incident response. (14) Recovery requires both data and decryption capability. (15) Snapshot storage, full copies, KMS, and data transfer.
 
-## 16. Tài liệu Alibaba Cloud tham khảo
+## 16. Alibaba Cloud References
 
-Những khả năng, hạn chế và biểu phí có thể thay đổi theo region và phiên bản. Các tài liệu chính thức được sử dụng để xây dựng bài học:
+Capabilities, limits, and pricing can vary by region and release. Official documents used as the basis for this lesson:
 
-- [ECS: Disk Encryption](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-overview) — envelope encryption, loại key, disk lifecycle và chuyển đổi disk cũ (cập nhật 23/10/2026).
-- [ECS: Grant encryption permissions for ECS resources](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-related-permissions) — service key, AliyunECSDiskEncryptDefaultRole và chia sẻ encrypted resources (cập nhật 17/08/2026).
-- [ECS: Use encrypted disks](https://www.alibabacloud.com/help/en/ecs/user-guide/use-encrypted-cloud-disks) — lựa chọn cloud disk encryption và CMK.
-- [ECS: Encrypt ECS data](https://www.alibabacloud.com/help/en/ecs/user-guide/encrypt-data-stored-on-ecs-resources) — system disk, data disk, snapshot, image và các giới hạn.
-- [ECS: Copy a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-a-snapshot) — Copy and Encrypt, đổi KMS key, cross-region và chi phí (cập nhật 23/10/2026).
-- [ECS: Enforce disk encryption with a custom RAM policy](https://www.alibabacloud.com/help/en/ecs/user-guide/prohibit-ram-users-from-creating-unencrypted-cloud-disks) — policy Deny dựa trên ecs:IsDiskEncrypted.
-- [Cloud Config: KMS encryption is enabled for ECS disks](https://www.alibabacloud.com/help/en/cloud-config/latest/enable-kms-encryption-for-ecs-disks) — rule kiểm tra system và data disk, không có automatic remediation.
-- [KMS: Cloud services integrated with KMS](https://www.alibabacloud.com/help/en/kms/key-management-service/alibaba-cloud-services-that-can-be-integrated-with-kms) — mô hình tích hợp ECS và KMS.
-- [KMS: Manage a key alias](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-a-key-alias) — alias là tài nguyên trỏ đến key, không tự thay ciphertext.
-- [RAM documentation](https://www.alibabacloud.com/help/en/ram/) — quản lý danh tính, quyền truy cập và kiểm toán.
+- [ECS: Disk Encryption](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-overview) — envelope encryption, key types, disk lifecycle, and converting legacy disks (updated 23/10/2026).
+- [ECS: Grant encryption permissions for ECS resources](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-related-permissions) — service keys, `AliyunECSDiskEncryptDefaultRole`, and sharing encrypted resources (updated 17/08/2026).
+- [ECS: Use encrypted disks](https://www.alibabacloud.com/help/en/ecs/user-guide/use-encrypted-cloud-disks) — selecting cloud disk encryption and CMKs.
+- [ECS: Encrypt ECS data](https://www.alibabacloud.com/help/en/ecs/user-guide/encrypt-data-stored-on-ecs-resources) — system disks, data disks, snapshots, images, and limitations.
+- [ECS: Copy a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-a-snapshot) — Copy and Encrypt, changing KMS keys, cross-region copies, and fees (updated 23/10/2026).
+- [ECS: Enforce disk encryption with a custom RAM policy](https://www.alibabacloud.com/help/en/ecs/user-guide/prohibit-ram-users-from-creating-unencrypted-cloud-disks) — Deny policies based on `ecs:IsDiskEncrypted`.
+- [Cloud Config: KMS encryption is enabled for ECS disks](https://www.alibabacloud.com/help/en/cloud-config/latest/enable-kms-encryption-for-ecs-disks) — rule auditing system and data disks, with no automatic remediation.
+- [KMS: Cloud services integrated with KMS](https://www.alibabacloud.com/help/en/kms/key-management-service/alibaba-cloud-services-that-can-be-integrated-with-kms) — ECS and KMS integration model.
+- [KMS: Manage a key alias](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-a-key-alias) — aliases point to keys without modifying ciphertext.
+- [RAM documentation](https://www.alibabacloud.com/help/en/ram/) — identity management, access permissions, and auditing.
 
-**Mã hóa cloud disk chỉ đáng tin cậy khi dữ liệu và khóa được quản lý xuyên suốt vòng đời.** Hệ thống ECS an toàn cần bật encryption đúng từ lúc tạo disk, ủy quyền ECS–KMS ở phạm vi cần thiết, tách quyền quản trị khỏi quyền sử dụng, kiểm thử snapshot/restore, quản lý key lifecycle có phê duyệt và theo dõi chi phí lẫn khả năng khôi phục. Khi đó, ứng dụng Spring Boot và các dịch vụ học tập trên Alibaba Cloud có thể mở rộng mà vẫn bảo vệ dữ liệu lưu trữ một cách có kiểm chứng.
+**Cloud disk encryption is only reliable when both data and keys are managed across the entire lifecycle.** A secure ECS setup enables encryption from disk creation, scopes ECS–KMS authorization appropriately, separates admin duties from usage, tests snapshot restores, governs key lifecycles with approvals, and monitors both cost and recoverability. Under these controls, Spring Boot applications and learning workloads on Alibaba Cloud can scale while protecting stored data verifiably.

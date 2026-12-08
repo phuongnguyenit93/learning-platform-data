@@ -1,85 +1,85 @@
-# Người dùng, capabilities, seccomp và giảm đặc quyền
+# Users, Capabilities, Seccomp, and Dropping Privileges
 
-Container giúp đóng gói ứng dụng cùng thư viện và cô lập nhiều workload trên một kernel. Tuy nhiên, container không phải máy ảo có kernel riêng. Các tiến trình trong container vẫn dùng kernel của host, vì vậy cấu hình danh tính, quyền kernel và syscall ảnh hưởng trực tiếp đến mức độ an toàn của host.
+Containers help package applications with their libraries and isolate multiple workloads on one kernel. However, a container is not a virtual machine with its own kernel. Processes inside a container still use the host kernel, so identity, kernel privilege, and syscall configuration directly affect host safety.
 
-Một ứng dụng web chỉ cần đọc cấu hình, nhận kết nối mạng và ghi log. Nếu chạy với UID 0, giữ nhiều Linux capabilities, được phép gọi mọi syscall và có thể ghi vào filesystem của host, một lỗi thực thi mã từ xa có thể mở rộng thành sự cố lớn hơn nhiều so với phạm vi ứng dụng.
+A web application only needs to read configuration, accept network connections, and write logs. If it runs as UID 0, retains broad Linux capabilities, is allowed to call every syscall, and can write to the host filesystem, a remote code execution vulnerability can escalate far beyond the application's scope.
 
-Bài này tập trung vào các cơ chế giảm quyền trong Linux container:
+This lesson focuses on privilege-reduction mechanisms in Linux containers:
 
-- **UID/GID và user namespace:** xác định danh tính tiến trình và ánh xạ danh tính trong container sang host.
-- **Rootless container:** chạy runtime và container dưới tài khoản người dùng thông thường, hạn chế phụ thuộc vào daemon có quyền root.
-- **Linux capabilities:** chia quyền root truyền thống thành các quyền nhỏ hơn.
-- **Seccomp:** lọc các system call mà tiến trình được phép gọi.
-- **no_new_privs:** ngăn tiến trình có thêm đặc quyền thông qua một số cơ chế khi thực thi chương trình mới.
-- **LSM và cấu hình runtime:** bổ sung kiểm soát truy cập, filesystem, thiết bị và chính sách thực thi.
+- **UID/GID and user namespaces:** defining process identity and mapping container identities to the host.
+- **Rootless containers:** running the runtime and containers under an ordinary user account, limiting reliance on a root-privileged daemon.
+- **Linux capabilities:** splitting traditional root power into smaller privileges.
+- **Seccomp:** filtering which system calls a process is allowed to invoke.
+- **`no_new_privs`:** preventing a process from gaining new privileges via certain mechanisms when executing a new program.
+- **LSM and runtime configuration:** adding access control, filesystem, device, and execution policies.
 
-Các cơ chế này bổ sung cho nhau. Không có một cờ cấu hình riêng lẻ nào biến container thành sandbox hoàn hảo.
+These mechanisms complement one another. No single configuration flag turns a container into a perfect sandbox.
 
-## 1. Mô hình đe dọa và nguyên tắc giảm đặc quyền
+## 1. Threat Model and Least-Privilege Principles
 
-Trước khi chọn cấu hình, cần xác định điều gì cần bảo vệ và kẻ tấn công có thể làm gì.
+Before choosing configurations, identify what needs protection and what an attacker could do.
 
-Một container có thể chạy mã không đáng tin cậy do:
+A container may execute untrusted code due to:
 
-- Lỗ hổng trong ứng dụng hoặc thư viện.
-- Dependency bị thay thế trong quá trình build hoặc phân phối image.
-- Người dùng có quyền triển khai chạy lệnh tùy ý trong container.
-- Tiến trình xử lý file, request hoặc plugin do bên ngoài cung cấp.
-- Bí mật hoặc token bị lộ, cho phép kẻ tấn công tương tác với ứng dụng.
+- Vulnerabilities in the application or libraries.
+- Compromised dependencies during image building or distribution.
+- Users with deployment access running arbitrary commands in the container.
+- Processes handling externally supplied files, requests, or plugins.
+- Leaked secrets or tokens allowing attackers to interact with the application.
 
-Mục tiêu giảm đặc quyền là giới hạn thiệt hại nếu một tiến trình bị kiểm soát. Ví dụ, nếu ứng dụng chỉ cần bind cổng 8080, đọc thư mục /app và ghi /tmp, nó không cần quyền thay đổi network interface, nạp kernel module, truy cập mọi thiết bị hoặc ghi vào root filesystem.
+The goal of dropping privileges is to limit damage if a process is compromised. For example, if an application only needs to bind port 8080, read `/app`, and write `/tmp`, it does not need permissions to modify network interfaces, load kernel modules, access arbitrary devices, or write to the root filesystem.
 
-### Tài sản cần bảo vệ
+### Assets to Protect
 
-| Tài sản | Rủi ro khi container có quyền quá rộng |
+| Asset | Risk when a container has overly broad privileges |
 |---|---|
-| Kernel host | Syscall và đường mã kernel có thể bị khai thác. |
-| Filesystem host | Bind mount ghi được có thể cho phép sửa file ngoài container. |
-| Network host | Quyền network administration có thể thay đổi cấu hình mạng. |
-| Process khác | Quyền ptrace hoặc namespace chia sẻ có thể làm lộ dữ liệu tiến trình. |
-| Thiết bị | Truy cập device node có thể mở rộng quyền tới phần cứng hoặc kernel interface. |
-| Secrets | Token, key và credential có thể bị đọc rồi dùng ngoài phạm vi container. |
-| Tài nguyên host | Fork bomb, memory exhaustion hoặc I/O quá mức có thể gây từ chối dịch vụ. |
+| Host kernel | Syscalls and kernel code paths can be exploited. |
+| Host filesystem | Writable bind mounts can allow modifying files outside the container. |
+| Host network | Network administration privileges can alter network configuration. |
+| Other processes | `ptrace` privileges or shared namespaces can expose process data. |
+| Devices | Access to device nodes can extend privileges to hardware or kernel interfaces. |
+| Secrets | Tokens, keys, and credentials can be read and used outside container scope. |
+| Host resources | Fork bombs, memory exhaustion, or excessive I/O can cause denial of service. |
 
-### Nguyên tắc least privilege
+### Least-Privilege Principles
 
-1. Chạy ứng dụng bằng UID/GID không phải root nếu không cần quyền quản trị.
-2. Chỉ cấp capabilities thật sự cần thiết.
-3. Bật seccomp và LSM profile phù hợp.
-4. Đặt no_new_privs để chặn một số đường tăng đặc quyền khi execve.
-5. Dùng root filesystem chỉ đọc; chỉ cấp writable mount cho đúng thư mục dữ liệu.
-6. Không chia sẻ host PID, host IPC, host network hoặc device nếu workload không cần.
-7. Giới hạn CPU, memory, số tiến trình và I/O bằng cgroups.
-8. Kiểm tra cấu hình thực tế sau khi container khởi chạy.
+1. Run applications under a non-root UID/GID when administrative privileges are unnecessary.
+2. Grant only the capabilities genuinely required.
+3. Enable appropriate seccomp and LSM profiles.
+4. Set `no_new_privs` to block certain privilege-escalation paths across `execve`.
+5. Use a read-only root filesystem; provide writable mounts only for exact data directories.
+6. Do not share host PID, host IPC, host network, or devices unless the workload requires them.
+7. Limit CPU, memory, process count, and I/O via cgroups.
+8. Verify the actual configuration after the container starts.
 
-Least privilege là quá trình xác định quyền tối thiểu theo hành vi ứng dụng. Không nên chọn một danh sách quyền chỉ vì nó “chạy được” trong một lần thử; hãy quan sát các thao tác thực sự cần thiết và kiểm thử lại sau khi thu hẹp quyền.
+Least privilege is an iterative process of determining minimum required rights from application behavior. Do not keep a broad list of privileges just because "it worked" on one attempt; observe the actual operations needed and re-test after tightening permissions.
 
-## 2. UID, GID và danh tính tiến trình
+## 2. UID, GID, and Process Identity
 
-Linux gắn mỗi tiến trình với các thông tin định danh và quyền. Hai trường cơ bản là:
+Linux associates each process with identity and permission attributes. Two basic fields are:
 
-- **UID (User Identifier):** định danh người dùng sở hữu tiến trình.
-- **GID (Group Identifier):** định danh nhóm chính của tiến trình.
+- **UID (User Identifier):** identifier of the user owning the process.
+- **GID (Group Identifier):** identifier of the process's primary group.
 
-Tiến trình còn có supplementary groups, tức các nhóm bổ sung mà nó là thành viên. Quyền truy cập file thường được quyết định từ UID, GID, nhóm bổ sung, mode bits, ACL và các chính sách bảo mật khác.
+A process also has supplementary groups—additional groups of which it is a member. File access permissions are typically evaluated using UID, GID, supplementary groups, mode bits, ACLs, and other security policies.
 
-### Các UID/GID liên quan
+### Relevant UIDs/GIDs
 
-Linux lưu nhiều dạng ID cho tiến trình:
+Linux tracks multiple ID types for a process:
 
-- Real UID/GID: danh tính thực gắn với tiến trình.
-- Effective UID/GID: danh tính thường được dùng trong nhiều phép kiểm tra quyền. Với truy cập filesystem, Linux thường dùng filesystem UID/GID (mặc định tương ứng effective UID/GID) để kiểm tra quyền file.
-- Saved set-user-ID/set-group-ID: hỗ trợ chương trình chuyển đổi giữa các mức đặc quyền.
-- Filesystem UID/GID: ID dùng trong một số kiểm tra quyền filesystem.
-- Supplementary groups: danh sách nhóm bổ sung.
+- Real UID/GID: real identity associated with the process.
+- Effective UID/GID: identity normally used in many permission checks. For filesystem access, Linux typically uses filesystem UID/GID (by default matching effective UID/GID) to check file permissions.
+- Saved set-user-ID/set-group-ID: supports programs transitioning between privilege levels.
+- Filesystem UID/GID: IDs used in certain filesystem permission checks.
+- Supplementary groups: list of additional groups.
 
-Trong ứng dụng container thông thường, các ID thường giống nhau, nhưng chương trình đặc quyền có thể thay đổi chúng. Khi điều tra quyền, không chỉ xem tên user trong Dockerfile; hãy kiểm tra credentials của tiến trình đang chạy.
+In typical container applications, these IDs are identical, though privileged programs can alter them. When investigating permissions, do not look only at the user name in the Dockerfile; inspect the credentials of the running process.
 
-### Root trong container có luôn là root trên host?
+### Is Root in a Container Always Root on the Host?
 
-Không nhất thiết. Nếu container chạy trong user namespace, UID 0 bên trong namespace có thể được ánh xạ sang một UID không đặc quyền trên host. Khi đó tiến trình nhìn thấy mình là root trong phạm vi namespace, nhưng host nhìn thấy UID đã được ánh xạ.
+Not necessarily. If a container runs in a user namespace, UID 0 inside the namespace can map to an unprivileged UID on the host. The process then sees itself as root within the namespace, whereas the host sees the mapped UID.
 
-Ví dụ ánh xạ:
+Example mapping:
 
 ~~~text
 Container UID    Host UID
@@ -90,51 +90,51 @@ Container UID    Host UID
 65535            165535
 ~~~
 
-Một dòng trong `/proc/<pid>/uid_map` có ba cột:
+A line in `/proc/<pid>/uid_map` has three columns:
 
 ~~~text
 inside-uid   outside-uid   length
 0            100000        65536
 ~~~
 
-Dòng trên mô tả một dải UID trong user namespace. Ánh xạ GID được thể hiện tương tự trong `gid_map`. Việc ghi `gid_map` còn có tương tác với `setgroups` và chính sách kernel; runtime thường thiết lập các file này thay cho ứng dụng.
+The line above describes a UID range in a user namespace. GID mapping is represented similarly in `gid_map`. Writing `gid_map` also interacts with `setgroups` and kernel policies; the runtime usually sets up these files on the application's behalf.
 
-Nếu không có user namespace hoặc user namespace không remap UID 0, root trong container có thể tương ứng với UID 0 trên host. Khi kết hợp với capabilities, device, bind mount hoặc cấu hình namespace yếu, điều đó làm tăng đáng kể hậu quả của compromise.
+Without a user namespace, or if the user namespace does not remap UID 0, root inside the container can correspond to UID 0 on the host. Combined with capabilities, devices, bind mounts, or weak namespace settings, that dramatically increases the impact of a compromise.
 
-## 3. User namespace
+## 3. User Namespaces
 
-User namespace cho phép tiến trình có một tập UID/GID và capability riêng trong phạm vi namespace. Tiến trình có thể là UID 0 bên trong user namespace trong khi có UID không đặc quyền khi được nhìn từ namespace cha hoặc host.
+A user namespace allows a process to have a separate set of UIDs/GIDs and capabilities within the namespace's scope. A process can be UID 0 inside the user namespace while holding an unprivileged UID when observed from a parent namespace or the host.
 
 ~~~mermaid
 flowchart TB
     H["Host user namespace"] --> M["UID mapping"]
     M --> U["Container user namespace"]
-    U --> R["UID 0 bên trong container"]
-    R --> P["Quyền trong phạm vi namespace"]
-    M --> X["UID 100000 trên host"]
+    U --> R["UID 0 inside container"]
+    R --> P["Privileges within namespace scope"]
+    M --> X["UID 100000 on host"]
 ~~~
 
-### Capability gắn với user namespace
+### Capabilities Are Scoped to a User Namespace
 
-Capabilities của tiến trình được xét trong mối quan hệ với user namespace sở hữu tài nguyên hoặc namespace đang được thao tác. Có CAP_SYS_ADMIN trong user namespace con không tương đương có CAP_SYS_ADMIN trong user namespace ban đầu của host.
+A process's capabilities are evaluated relative to the user namespace that owns the resource or target namespace. Holding `CAP_SYS_ADMIN` inside a child user namespace is not equivalent to holding `CAP_SYS_ADMIN` in the initial host user namespace.
 
-Điều này giúp root trong user namespace quản lý một số tài nguyên được namespace hóa, nhưng không cấp quyền tùy ý trên host. Dù vậy, tiến trình vẫn gọi kernel code dùng chung. User namespace không loại bỏ rủi ro lỗ hổng kernel.
+This lets root inside a user namespace manage certain namespaced resources without granting arbitrary privileges on the host. Even so, processes still invoke shared kernel code. User namespaces do not eliminate the risk of kernel vulnerabilities.
 
-### User namespace không thay thế mọi lớp cô lập
+### User Namespaces Do Not Replace Other Isolation Layers
 
-User namespace không tự giới hạn:
+A user namespace does not itself restrict:
 
-- Những syscall mà tiến trình có thể gọi.
-- Những file host được mount vào container.
-- Những thiết bị được cấp quyền truy cập.
-- CPU, memory, PID hoặc I/O mà workload tiêu thụ.
-- Mọi thao tác kernel không được namespace hóa.
+- Which syscalls a process can invoke.
+- Which host files are mounted into the container.
+- Which devices the container is permitted to access.
+- How much CPU, memory, PIDs, or I/O the workload consumes.
+- Non-namespaced kernel operations.
 
-Vì vậy, vẫn cần capabilities, seccomp, LSM, mount policy và cgroups.
+Therefore, capabilities, seccomp, LSMs, mount policies, and cgroups are still required.
 
-### Kiểm tra mapping
+### Checking Mappings
 
-Trong container, có thể xem:
+Inside a container, you can inspect:
 
 ~~~bash
 id
@@ -143,90 +143,90 @@ cat /proc/self/gid_map
 cat /proc/self/status | grep -E '^(Uid|Gid|Groups|Cap)'
 ~~~
 
-Đầu ra phải được diễn giải trong đúng namespace. `id` cho biết danh tính được tiến trình nhìn thấy; `uid_map` cho biết cách dải ID được ánh xạ.
+Interpret the output in the proper namespace context. `id` shows the identity perceived by the process; `uid_map` shows how ID ranges are mapped.
 
-## 4. Rootful, userns-remap và rootless container
+## 4. Rootful, userns-remap, and Rootless Containers
 
-Ba cách triển khai thường được nhắc đến nhưng có ý nghĩa khác nhau.
+Three deployment approaches are frequently mentioned and carry distinct meanings.
 
-### Rootful container
+### Rootful Containers
 
-Runtime hoặc daemon có quyền root trên host. Container có thể chạy bằng UID 0 trong host user namespace nếu không bật user namespace remapping.
+The runtime or daemon has root privileges on the host. Containers may run as UID 0 in the host user namespace if user namespace remapping is not enabled.
 
-Rootful không có nghĩa container luôn được cấp mọi quyền. Runtime vẫn có thể drop capabilities, dùng seccomp, LSM, namespace và filesystem restrictions. Tuy nhiên, một lỗi cấu hình như --privileged, mount / của host hoặc chia sẻ Docker socket có thể mở rộng phạm vi ảnh hưởng.
+Rootful does not mean containers always receive unrestricted privileges. The runtime can still drop capabilities, apply seccomp, LSMs, namespaces, and filesystem restrictions. However, a misconfiguration such as `--privileged`, mounting host `/`, or sharing the Docker socket can widen the blast radius.
 
-### User namespace remapping
+### User Namespace Remapping
 
-Với userns-remap, daemon vẫn có thể chạy với quyền root trên host, nhưng UID/GID của tiến trình container được ánh xạ sang một dải UID/GID không đặc quyền. Cách này giảm quyền mà container root có trên host.
+With `userns-remap`, the daemon may still run as root on the host, while container process UIDs/GIDs are mapped to an unprivileged UID/GID range. This reduces the privileges container root holds on the host.
 
-Đây không giống rootless runtime: daemon vẫn là thành phần đặc quyền và cần được bảo vệ.
+This is not the same as a rootless runtime: the daemon itself remains a privileged component that must be protected.
 
-### Rootless container
+### Rootless Containers
 
-Trong rootless mode, người dùng thông thường khởi chạy runtime và container trong user namespace. Runtime không cần daemon chạy dưới root cho toàn bộ hoạt động container.
+In rootless mode, an ordinary user launches the runtime and containers inside a user namespace. The runtime does not need a daemon running as root for normal container operations.
 
-Rootless giúp giảm tác động nếu runtime hoặc container bị xâm nhập, vì tiến trình bị kiểm soát ban đầu chỉ có quyền của người dùng host đang chạy nó. Tuy nhiên, phạm vi truy cập vẫn phụ thuộc các file, socket, thiết bị và tài nguyên người dùng đó có thể truy cập.
+Rootless reduces impact if the runtime or container is compromised, since a compromised process initially holds only the host user's privileges. Still, accessible scope depends on whichever files, sockets, devices, and resources that host user can access.
 
-Một số giới hạn có thể gặp:
+Limitations you may encounter:
 
-- Cấu hình network và port forwarding có thể cần helper hoặc cơ chế user-space.
-- Việc quản lý cgroups phụ thuộc systemd, cgroup delegation và cấu hình host.
-- Một số thao tác mount, device hoặc filesystem không khả dụng giống rootful.
-- Bind mount chỉ truy cập được file mà người dùng host có quyền.
-- UID/GID subordinate range cần được cấu hình phù hợp cho runtime.
+- Networking and port forwarding may require user-space helpers or mechanisms.
+- Cgroup management depends on systemd, cgroup delegation, and host configuration.
+- Certain mount, device, or filesystem operations are unavailable compared to rootful mode.
+- Bind mounts can access only files the host user is allowed to access.
+- Subordinate UID/GID ranges must be properly configured for the runtime.
 
-### So sánh
+### Comparison
 
-| Mô hình | Runtime/daemon trên host | UID 0 trong container | Mức cô lập danh tính |
+| Model | Runtime/daemon on host | UID 0 inside container | Identity isolation level |
 |---|---|---|---|
-| Rootful, không remap | Có thể là root | Có thể là host UID 0 | Phụ thuộc mạnh vào các lớp bảo vệ khác. |
-| Rootful + userns-remap | Daemon vẫn có quyền root | Ánh xạ sang UID host không đặc quyền | Giảm quyền host của container root. |
-| Rootless | Chạy dưới tài khoản người dùng | Thường là root trong user namespace con | Runtime/container không có quyền root trực tiếp trên host. |
+| Rootful, no remap | May run as root | May be host UID 0 | Relies heavily on other protection layers. |
+| Rootful + `userns-remap` | Daemon still has root privileges | Maps to unprivileged host UID | Reduces host privileges of container root. |
+| Rootless | Runs under a regular user account | Usually root inside child user namespace | Runtime/container lacks direct root privileges on host. |
 
-Không nên coi rootless là bảo đảm an toàn tuyệt đối. Nếu tài khoản host có quyền đọc SSH key, cloud credential hoặc Docker socket khác, container bị xâm nhập vẫn có thể truy cập những tài nguyên đó.
+Do not treat rootless as an absolute guarantee of safety. If the host account can read SSH keys, cloud credentials, or another Docker socket, a compromised container can still reach those resources.
 
-## 5. Linux capabilities – chia nhỏ quyền root
+## 5. Linux Capabilities — Splitting Root Privileges
 
-Trước khi có capabilities, nhiều thao tác đặc quyền gắn với UID 0. Linux capabilities chia một phần quyền quản trị thành các đơn vị riêng để tiến trình chỉ nhận quyền cần thiết.
+Before capabilities, many privileged operations were tied to UID 0. Linux capabilities break administrative powers into discrete units so a process receives only the privileges it needs.
 
-Ví dụ:
+Examples:
 
-- CAP_NET_BIND_SERVICE: bind vào cổng Internet đặc quyền dưới 1024.
-- CAP_NET_ADMIN: thực hiện nhiều thao tác quản trị network interface, route, firewall và network configuration.
-- CAP_NET_RAW: dùng raw hoặc packet socket trong phạm vi được phép.
-- CAP_SYS_PTRACE: dùng các thao tác ptrace vượt qua kiểm tra thông thường.
-- CAP_CHOWN: thay đổi owner/group của file.
-- CAP_DAC_OVERRIDE: bỏ qua một số kiểm tra quyền đọc/ghi/thực thi truyền thống.
-- CAP_SETUID và CAP_SETGID: thay đổi UID/GID theo các quy tắc kernel.
-- CAP_SYS_ADMIN: nhóm quyền rất rộng liên quan nhiều thao tác quản trị; thường được xem là capability cần tránh cấp nếu không thật sự cần.
-- CAP_SYS_MODULE: nạp hoặc gỡ kernel module trong phạm vi quyền tương ứng.
-- CAP_MKNOD: tạo một số device node.
+- `CAP_NET_BIND_SERVICE`: bind to privileged Internet ports below 1024.
+- `CAP_NET_ADMIN`: perform various network interface, route, firewall, and network configuration administration operations.
+- `CAP_NET_RAW`: use raw or packet sockets where permitted.
+- `CAP_SYS_PTRACE`: use `ptrace` operations bypassing normal checks.
+- `CAP_CHOWN`: change file owner/group.
+- `CAP_DAC_OVERRIDE`: bypass traditional read/write/execute permission checks.
+- `CAP_SETUID` and `CAP_SETGID`: change UIDs/GIDs subject to kernel rules.
+- `CAP_SYS_ADMIN`: very broad set of administrative operations; widely considered a capability to avoid granting unless strictly required.
+- `CAP_SYS_MODULE`: load or unload kernel modules within corresponding permission scope.
+- `CAP_MKNOD`: create certain device nodes.
 
-Tên capability không mô tả hết mọi kiểm tra mà kernel thực hiện. Hãy tra tài liệu kernel và kiểm thử theo đúng phiên bản hệ thống.
+A capability's name does not capture every check the kernel performs. Consult kernel documentation and test on your exact system version.
 
-### Các capability sets
+### Capability Sets
 
-Linux biểu diễn quyền của một thread bằng nhiều tập:
+Linux tracks a thread's privileges across multiple sets:
 
-- **Permitted (P):** quyền thread được phép đưa vào effective set.
-- **Effective (E):** quyền đang được dùng trong các phép kiểm tra capability.
-- **Inheritable (I):** quyền có thể tham gia vào phép tính capability khi thực thi file mới.
-- **Bounding (B):** giới hạn trên đối với một số capability có thể được thu nhận qua exec.
-- **Ambient (A):** tập quyền có thể được giữ qua execve đối với chương trình không có file privilege phù hợp.
+- **Permitted (P):** capabilities the thread is permitted to raise into the effective set.
+- **Effective (E):** capabilities actively checked during capability checks.
+- **Inheritable (I):** capabilities that can participate in capability calculations when executing a new file.
+- **Bounding (B):** upper bound on certain capabilities acquirable across `exec`.
+- **Ambient (A):** capabilities preserved across `execve` for programs without file privileges.
 
-Các tập này có quy tắc chuyển đổi phức tạp khi gọi `fork()`, `execve()`, thay đổi UID và xử lý file capabilities. Chúng được quản lý theo thread; trong tiến trình đa luồng, cần quan tâm trạng thái của từng thread.
+These sets follow intricate transition rules across `fork()`, `execve()`, UID changes, and file capabilities. They are tracked per thread; in multithreaded processes, pay attention to individual thread states.
 
-### Vì sao chỉ xóa Effective set là chưa đủ?
+### Why Clearing Only the Effective Set Is Not Enough
 
-Một capability không nằm trong Effective set có thể vẫn xuất hiện trong Permitted, Inheritable hoặc Ambient tùy cấu hình. Một chương trình con được thực thi sau đó có thể nhận capability theo quy tắc exec. Bounding set cũng ảnh hưởng các khả năng thu nhận quyền.
+A capability absent from the Effective set can still remain in Permitted, Inheritable, or Ambient depending on configuration. A child program executed later might acquire capabilities via `exec` rules. The Bounding set also governs privilege acquisition.
 
-Khi thiết kế container, nên yêu cầu runtime drop capability không cần thiết khỏi các tập liên quan, đồng thời không cấp lại quyền qua file capabilities hoặc cơ chế khác.
+When designing containers, configure the runtime to drop unnecessary capabilities from the relevant sets and avoid re-granting privileges through file capabilities or other mechanisms.
 
-### Drop all, add back only what is needed
+### Drop All, Add Back Only What Is Needed
 
-Một chính sách dễ rà soát là bắt đầu bằng việc bỏ toàn bộ capabilities mặc định, sau đó thêm lại từng quyền có lý do rõ ràng.
+An easily auditable policy is to start by dropping all default capabilities and then adding back only justified ones.
 
-Ví dụ ứng dụng web chỉ cần bind cổng 8080:
+Example for a web app that only needs to bind port 8080:
 
 ~~~bash
 docker run --rm \
@@ -240,141 +240,141 @@ docker run --rm \
   my-web-image:stable
 ~~~
 
-Trong ví dụ này ứng dụng bind cổng 8080 nên không cần CAP_NET_BIND_SERVICE. Nếu ứng dụng thật sự cần bind cổng dưới 1024, hãy cân nhắc đổi cổng nội bộ hoặc chỉ cấp NET_BIND_SERVICE nếu có lý do vận hành cụ thể. Không cấp NET_ADMIN chỉ vì ứng dụng mở socket mạng thông thường.
+In this example, the application binds port 8080, so it does not need `CAP_NET_BIND_SERVICE`. If an app genuinely needs to bind a port below 1024, consider changing the internal port or granting only `NET_BIND_SERVICE` with documented operational justification. Never grant `NET_ADMIN` just because an application opens ordinary network sockets.
 
-Các capability mặc định khác nhau theo runtime, phiên bản và cấu hình. Hãy kiểm tra trạng thái thực tế thay vì giả định danh sách mặc định cố định.
+Default capabilities vary by runtime, version, and configuration. Inspect actual runtime state instead of assuming a fixed default list.
 
-### Vì sao CAP_SYS_ADMIN nguy hiểm?
+### Why Is `CAP_SYS_ADMIN` Dangerous?
 
-CAP_SYS_ADMIN bao phủ nhiều thao tác quản trị và có liên hệ với nhiều đường mã kernel. Cấp quyền này cho một ứng dụng thông thường làm giảm đáng kể lợi ích của việc drop capabilities. Nếu container cần CAP_SYS_ADMIN, hãy xem lại thiết kế: liệu có thể chuyển tác vụ sang helper đặc quyền nhỏ, tách container quản trị hoặc dùng API hẹp hơn không?
+`CAP_SYS_ADMIN` covers numerous administrative operations and touches many kernel code paths. Granting it to an ordinary application severely undermines the value of dropping capabilities. If a container demands `CAP_SYS_ADMIN`, review the design: can the operation be moved to a small privileged helper, split into an admin container, or use a narrower API?
 
-## 6. Seccomp – lọc system call
+## 6. Seccomp — Filtering System Calls
 
-Tiến trình tương tác với kernel thông qua system call như read, write, openat, socket, mmap, clone và ioctl. Một ứng dụng không nhất thiết cần toàn bộ syscall mà kernel cung cấp.
+Processes interact with the kernel through system calls such as `read`, `write`, `openat`, `socket`, `mmap`, `clone`, and `ioctl`. An application rarely needs every syscall the kernel provides.
 
-Seccomp (secure computing mode) cho phép giới hạn những syscall mà một thread có thể gọi. Seccomp filter dùng BPF để kiểm tra thông tin syscall và chọn hành động như cho phép, trả lỗi hoặc chấm dứt tiến trình.
+Seccomp (secure computing mode) restricts which syscalls a thread can invoke. A seccomp filter uses BPF to inspect syscall metadata and choose an action such as allowing, returning an error, or terminating the process.
 
-Filter có thể kiểm tra kiến trúc, số syscall và các giá trị đối số được truyền trực tiếp. Nó không thể an toàn đọc nội dung mà một con trỏ syscall trỏ tới, vì vậy không nên xem seccomp như bộ lọc nội dung file, chuỗi đường dẫn hoặc payload ứng dụng.
+Filters can inspect architecture, syscall number, and argument values passed directly. They cannot safely dereference pointers passed to syscalls, so seccomp must not be treated as a filter for file contents, path strings, or application payloads.
 
-### Seccomp giảm bề mặt tấn công
+### Seccomp Reduces Attack Surface
 
-Nếu ứng dụng web không cần nạp kernel module, thao tác raw device hoặc dùng một số syscall quản trị, filter có thể chặn các syscall tương ứng. Khi một lỗ hổng ứng dụng cho phép attacker điều khiển tiến trình, seccomp có thể làm giảm số đường kernel mà tiến trình có thể tiếp cận.
+If a web application does not need to load kernel modules, manipulate raw devices, or invoke administrative syscalls, a filter can block those syscalls. If an application vulnerability gives an attacker control over the process, seccomp reduces the kernel code paths reachable by the process.
 
-Seccomp không kiểm tra ý nghĩa nghiệp vụ của request và không thay thế quyền file, network policy hoặc LSM. Một syscall được phép vẫn có thể thao tác trên tài nguyên mà tiến trình có quyền truy cập.
+Seccomp does not inspect the business meaning of requests and does not replace file permissions, network policies, or LSMs. An allowed syscall can still act on resources the process has permission to touch.
 
-### Các action thường gặp
+### Common Actions
 
-| Action | Hành vi khái quát |
+| Action | General behavior |
 |---|---|
-| SCMP_ACT_ALLOW | Cho phép syscall tiếp tục. |
-| SCMP_ACT_ERRNO | Từ chối syscall và trả errno cấu hình. |
-| SCMP_ACT_KILL_PROCESS | Chấm dứt toàn bộ tiến trình khi filter khớp. |
-| SCMP_ACT_TRAP | Tạo SIGSYS để tiến trình có thể xử lý theo chính sách. |
-| SCMP_ACT_LOG | Ghi log syscall khớp action rồi cho syscall tiếp tục. |
-| SCMP_ACT_TRACE | Chuyển quyền quyết định cho tracer nếu có; nếu không có tracer phù hợp, syscall thường thất bại với ENOSYS. Không dùng thay cho policy production. |
-| SCMP_ACT_NOTIFY | Gửi thông báo tới supervisor seccomp user-notification để tiến trình giám sát quyết định cách xử lý. |
+| `SCMP_ACT_ALLOW` | Allows the syscall to proceed. |
+| `SCMP_ACT_ERRNO` | Denies the syscall and returns a configured `errno`. |
+| `SCMP_ACT_KILL_PROCESS` | Terminates the entire process when the filter matches. |
+| `SCMP_ACT_TRAP` | Raises `SIGSYS` so the process can handle it per policy. |
+| `SCMP_ACT_LOG` | Logs the matching syscall and allows it to continue. |
+| `SCMP_ACT_TRACE` | Delegates decision to a tracer if attached; without a suitable tracer, the syscall typically fails with `ENOSYS`. Not a substitute for production policy. |
+| `SCMP_ACT_NOTIFY` | Sends a notification to a seccomp user-notification supervisor to decide how to handle it. |
 
-Hành vi chi tiết và mức hỗ trợ phụ thuộc kernel, libseccomp và runtime. Khi dùng action có mức ưu tiên khác nhau, cần đọc quy tắc precedence của seccomp thay vì chỉ nhìn tên action.
+Exact behavior and support depend on the kernel, `libseccomp`, and runtime. When mixing actions with different precedence levels, read seccomp precedence rules rather than guessing from action names.
 
-### Allowlist và denylist
+### Allowlist vs. Denylist
 
-- **Allowlist:** mặc định từ chối và chỉ cho phép syscall đã xác định. Đây thường là hướng có thể kiểm soát chặt hơn, nhưng dễ làm ứng dụng lỗi nếu thiếu syscall cần thiết.
-- **Denylist:** mặc định cho phép và chặn một số syscall nguy hiểm đã biết. Cách này dễ tương thích hơn nhưng có thể bỏ sót syscall hoặc đường kernel mới.
+- **Allowlist:** deny by default and permit only identified syscalls. This generally provides tighter control, though missing a needed syscall can break the application.
+- **Denylist:** allow by default and block known dangerous syscalls. Easier for compatibility, yet can miss new syscalls or risky kernel paths.
 
-Profile seccomp mặc định của runtime thường là một tập cho phép được chọn lọc, nhưng nội dung thay đổi theo runtime và phiên bản. Không nên giả định mọi Docker, Podman hoặc Kubernetes node dùng cùng một profile.
+Default runtime seccomp profiles are usually curated allowlists, though contents vary across runtimes and versions. Do not assume every Docker, Podman, or Kubernetes node uses the exact same profile.
 
-### Seccomp filter gắn với thread
+### Seccomp Filters Attach to Threads
 
-Seccomp filter được gắn vào thread và có thể được kế thừa qua `fork()`/`clone()` và `execve()` theo quy tắc kernel. Tiến trình đa luồng cần chú ý đồng bộ filter giữa các thread; cơ chế TSYNC có thể giúp áp dụng filter đồng bộ khi được hỗ trợ và sử dụng đúng.
+Seccomp filters attach per thread and are inherited across `fork()`/`clone()` and `execve()` per kernel rules. Multithreaded processes must synchronize filters across threads; the `TSYNC` flag helps apply a filter across threads when supported and used properly.
 
-### Ví dụ profile khái niệm
+### Conceptual Profile Example
 
-Một profile chặt có thể đặt mặc định là trả EPERM hoặc EACCES, rồi allowlist syscall cần thiết. Không có danh sách syscall tối thiểu dùng chung cho mọi ứng dụng: runtime, libc, DNS, TLS, logging, thread, allocator và kiến trúc CPU đều ảnh hưởng tập syscall thực tế.
+A tight profile might default to returning `EPERM` or `EACCES`, then allowlist required syscalls. There is no universal minimal syscall list for all applications: runtime, `libc`, DNS, TLS, logging, threads, allocators, and CPU architecture all influence the actual syscall set.
 
-Quy trình xây dựng profile:
+Workflow for building a profile:
 
-1. Chạy workload đại diện trong môi trường kiểm thử với profile quan sát hoặc profile mặc định.
-2. Thu thập syscall cần thiết qua công cụ tracing/audit phù hợp.
-3. Phân loại theo workload và đường thực thi.
-4. Tạo allowlist có kiểm soát, bao gồm kiến trúc syscall và đối số nếu có thể.
-5. Kiểm thử startup, shutdown, lỗi, cập nhật, health check và tải cao.
-6. Theo dõi syscall bị từ chối và cập nhật profile có review.
+1. Run a representative workload in a test environment under an observing or default profile.
+2. Collect needed syscalls using appropriate tracing/audit tools.
+3. Categorize by workload and execution paths.
+4. Create a controlled allowlist, specifying syscall architecture and arguments where possible.
+5. Test startup, shutdown, error paths, updates, health checks, and heavy load.
+6. Monitor denied syscalls and update the profile with review.
 
-Không copy một profile ngắn từ ví dụ trên Internet vào production mà chưa kiểm thử ứng dụng. Một profile thiếu futex, mmap, openat hoặc syscall cần thiết khác có thể khiến chương trình lỗi khó chẩn đoán.
+Never copy a short example profile from the Internet straight into production without testing your application. A profile missing `futex`, `mmap`, `openat`, or another needed syscall can cause hard-to-diagnose failures.
 
-### no_new_privs và seccomp
+### `no_new_privs` and Seccomp
 
-Để tiến trình không đặc quyền cài seccomp filter, kernel yêu cầu điều kiện phù hợp, thường là bật no_new_privs hoặc có quyền CAP_SYS_ADMIN trong user namespace liên quan. Runtime thường cấu hình các bước này thay cho ứng dụng.
+For an unprivileged process to install a seccomp filter, the kernel requires appropriate conditions—usually enabling `no_new_privs` or holding `CAP_SYS_ADMIN` in the relevant user namespace. Runtimes normally handle these steps for the application.
 
-Seccomp filter không tự làm cho một container thành user namespace riêng và không bảo đảm không có lỗ hổng kernel. Nó chỉ thu hẹp bề mặt syscall.
+A seccomp filter does not create an isolated user namespace and does not guarantee zero kernel bugs. It simply narrows the syscall surface.
 
-## 7. no_new_privs – ngăn tăng đặc quyền qua exec
+## 7. `no_new_privs` — Blocking Privilege Gains Across `exec`
 
-`no_new_privs` là thuộc tính của tiến trình, được bật bằng `prctl(PR_SET_NO_NEW_PRIVS, 1, ...)`. Sau khi bật, thuộc tính không thể bị tắt bởi tiến trình đó và được kế thừa qua `fork()`/`clone()` cũng như `execve()`.
+`no_new_privs` is a process attribute enabled via `prctl(PR_SET_NO_NEW_PRIVS, 1, ...)`. Once enabled, it cannot be unset by that process and is inherited across `fork()`/`clone()` and `execve()`.
 
-Mục tiêu là ngăn tiến trình thu được đặc quyền mới thông qua một số cơ chế khi thực thi chương trình, ví dụ set-user-ID/set-group-ID hoặc file capabilities trong các điều kiện được kernel quy định.
+Its goal is to prevent a process from gaining new privileges via certain mechanisms when executing programs, such as set-user-ID/set-group-ID binaries or file capabilities under kernel-defined conditions.
 
-### no_new_privs không làm gì?
+### What Does `no_new_privs` Not Do?
 
-- Không xóa UID/GID hoặc capabilities hiện có.
-- Không thu hồi quyền file descriptor đã mở.
-- Không chặn mọi thay đổi danh tính do tiến trình có quyền thực hiện.
-- Không thay thế seccomp, LSM hoặc user namespace.
-- Không ngăn tiến trình sử dụng quyền mà nó đã có.
+- Does not strip existing UIDs/GIDs or capabilities.
+- Does not revoke permissions on already-open file descriptors.
+- Does not block every identity change the process already has permission to perform.
+- Does not replace seccomp, LSMs, or user namespaces.
+- Does not stop the process from using privileges it already holds.
 
-Vì vậy, nên bật no_new_privs cùng với việc chạy bằng UID không đặc quyền và drop capabilities. Nếu tiến trình đã có một capability nguy hiểm, no_new_privs không tự loại bỏ capability đó.
+Therefore, enable `no_new_privs` together with running under an unprivileged UID and dropping capabilities. If a process already holds a dangerous capability, `no_new_privs` will not remove it.
 
-### Kiểm tra trạng thái
+### Checking Status
 
-Trong Linux, có thể xem:
+On Linux, inspect:
 
 ~~~bash
 grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters|CapInh|CapPrm|CapEff|CapBnd|CapAmb):' /proc/self/status
 ~~~
 
-`NoNewPrivs: 1` cho biết thuộc tính đang bật. `Seccomp` và `Seccomp_filters` cung cấp thông tin về chế độ/filter đang áp dụng trên kernel hỗ trợ các trường đó.
+`NoNewPrivs: 1` confirms the attribute is enabled. `Seccomp` and `Seccomp_filters` report the active mode/filter counts on kernels supporting those fields.
 
-## 8. LSM: AppArmor và SELinux
+## 8. LSMs: AppArmor and SELinux
 
-Linux Security Modules (LSM) cung cấp các hook để áp dụng chính sách truy cập trong kernel. AppArmor và SELinux là hai hệ thống LSM thường gặp trên máy chạy container.
+Linux Security Modules (LSM) provide kernel hooks to enforce access-control policies. AppArmor and SELinux are the two common LSMs found on container hosts.
 
 ### AppArmor
 
-AppArmor áp dụng profile gắn với chương trình hoặc tiến trình. Profile có thể giới hạn:
+AppArmor enforces profiles bound to programs or processes. Profiles can restrict:
 
-- Đường dẫn file được đọc/ghi/thực thi.
-- Quyền truy cập capability.
-- Một số hoạt động network.
-- Quyền mount và các thao tác khác tùy profile.
+- File paths allowed for read/write/execute.
+- Capability access.
+- Certain network operations.
+- Mount permissions and other operations per profile.
 
-Runtime có thể gắn profile AppArmor cho container. Profile unconfined bỏ qua lớp bảo vệ này và thường không phù hợp với workload không tin cậy.
+The runtime can attach an AppArmor profile to containers. An `unconfined` profile bypasses this protection layer and is generally unsuitable for untrusted workloads.
 
 ### SELinux
 
-SELinux dùng nhãn và policy để quyết định tiến trình được truy cập đối tượng nào. Container runtime thường gắn label phù hợp cho tiến trình và volume. Các tùy chọn như :Z hoặc :z trong một số công cụ container điều chỉnh label cho bind mount theo cách dùng riêng của runtime.
+SELinux uses labels and policies to decide which objects a process may access. Container runtimes typically assign appropriate labels to processes and volumes. Options like `:Z` or `:z` in certain container tools relabel bind mounts per runtime conventions.
 
-Không nên tắt SELinux chỉ để làm cho mount hoạt động. Hãy kiểm tra label, policy và audit log để xác định quyền tối thiểu cần cấp.
+Never disable SELinux merely to make a mount work. Inspect labels, policies, and audit logs to grant minimum required access.
 
-### LSM phối hợp với capabilities và seccomp
+### How LSMs Work with Capabilities and Seccomp
 
-Mỗi lớp giải quyết một khía cạnh:
+Each layer addresses a distinct question:
 
-- Capabilities: tiến trình có quyền quản trị nào?
-- Seccomp: tiến trình được gọi syscall nào?
-- LSM: tiến trình được truy cập đối tượng nào theo policy?
-- DAC/ACL: UID/GID và mode bits cho phép truy cập file nào?
+- Capabilities: which administrative privileges does the process have?
+- Seccomp: which syscalls may the process call?
+- LSM: which objects may the process access under policy?
+- DAC/ACL: which files do UID/GID and mode bits allow accessing?
 
-Một syscall có thể được seccomp cho phép nhưng vẫn bị LSM hoặc DAC từ chối. Ngược lại, seccomp cho phép syscall không có nghĩa đối tượng đích được truy cập.
+A syscall permitted by seccomp can still be denied by an LSM or DAC. Conversely, seccomp permitting a syscall does not imply the target object is accessible.
 
-## 9. Filesystem, mount và thiết bị
+## 9. Filesystems, Mounts, and Devices
 
-Giảm đặc quyền không chỉ là đặt UID. Container còn có thể nhìn thấy các mount hoặc thiết bị nhạy cảm.
+Privilege reduction is not just setting a UID. A container might also see sensitive mounts or devices.
 
-### Read-only root filesystem
+### Read-Only Root Filesystem
 
-Root filesystem chỉ đọc làm giảm khả năng attacker sửa binary, thư viện, cấu hình hoặc script trong image sau khi chiếm quyền ứng dụng.
+A read-only root filesystem limits an attacker's ability to alter binaries, libraries, configs, or scripts inside the image after compromising the application.
 
-Các thư mục cần ghi như /tmp, cache hoặc log nên được mount riêng với kích thước và tùy chọn phù hợp. Ví dụ:
+Directories needing writes such as `/tmp`, caches, or logs should be mounted separately with appropriate sizes and options. Example:
 
 ~~~bash
 docker run --read-only \
@@ -382,30 +382,30 @@ docker run --read-only \
   my-image:stable
 ~~~
 
-noexec, nosuid và nodev giảm một số khả năng trên mount đó, nhưng không phải biện pháp thay thế cho UID, capabilities và seccomp. Ứng dụng có thể cần thư mục ghi khác; hãy cấp riêng đúng đường dẫn.
+`noexec`, `nosuid`, and `nodev` reduce capabilities on that mount, though they do not replace UIDs, capabilities, and seccomp. An application may need other writable directories; provision only those exact paths.
 
-### Mount host
+### Host Mounts
 
-Bind mount thư mục host vào container mở rộng dữ liệu mà container có thể truy cập. Đặc biệt nguy hiểm nếu:
+Bind-mounting host directories into a container expands the data the container can reach. It is especially risky when:
 
-- Mount / hoặc thư mục hệ thống của host ở chế độ ghi.
-- Mount thư mục chứa SSH key, cloud credential hoặc socket quản trị.
-- Mount Docker/Podman socket vào container ứng dụng.
-- Cho phép container ghi vào thư mục chứa executable hoặc cấu hình của host.
+- Mounting `/` or host system directories read-write.
+- Mounting directories holding SSH keys, cloud credentials, or admin sockets.
+- Mounting the Docker/Podman socket into an application container.
+- Allowing containers to write to directories holding host executables or config.
 
-Docker socket thường cho phép client điều khiển daemon. Nếu daemon có quyền root, truy cập socket có thể tương đương quyền quản trị host. Không mount socket vào ứng dụng trừ khi có một thiết kế quản trị riêng và hiểu rõ hậu quả.
+The Docker socket typically lets clients control the daemon. If the daemon runs as root, socket access can equate to host administrative privileges. Never mount the socket into application containers without a dedicated management design and full awareness of the consequences.
 
-### Thiết bị
+### Devices
 
-Tránh --privileged và tránh cấp toàn bộ /dev cho container. Chỉ cấp device cụ thể khi workload thực sự cần, với quyền read/write/mknod phù hợp. Device cgroup và runtime policy có thể giới hạn thiết bị được phép, nhưng cách cấu hình phụ thuộc runtime và phiên bản kernel.
+Avoid `--privileged` and avoid passing all of `/dev` into a container. Expose only specific devices when the workload genuinely requires them, with appropriate read/write/mknod permissions. Device cgroups and runtime policies can restrict allowed devices, though configuration depends on the runtime and kernel version.
 
-### Namespace chia sẻ với host
+### Namespaces Shared with the Host
 
-Không bật host PID, host network hoặc host IPC chỉ để khắc phục một vấn đề tiện lợi. Các namespace này làm giảm ranh giới quan sát và tương tác giữa container với host hoặc workload khác.
+Do not enable host PID, host network, or host IPC just for convenience. Sharing these namespaces weakens visibility and interaction boundaries between the container and the host or other workloads.
 
-## 10. Cấu hình Docker theo hướng giảm đặc quyền
+## 10. Least-Privilege Docker Configuration
 
-Ví dụ sau minh họa một ứng dụng web chạy UID 10001, drop toàn bộ capabilities, bật no-new-privileges và chỉ đọc root filesystem:
+The following example illustrates a web application running as UID 10001, dropping all capabilities, enabling `no-new-privileges`, and using a read-only root filesystem:
 
 ~~~bash
 docker run --rm \
@@ -422,9 +422,9 @@ docker run --rm \
   my-web-image:stable
 ~~~
 
-Lệnh này không bật --privileged, không chia sẻ host PID/network và không mount socket quản trị. Runtime thường áp dụng seccomp profile mặc định trừ khi cấu hình thay đổi; cần xác minh profile thực tế của phiên bản đang dùng.
+This command does not enable `--privileged`, does not share host PID/network, and does not mount admin sockets. The runtime normally applies its default seccomp profile unless overridden; verify the actual profile of the version you use.
 
-### Khai báo user trong Dockerfile
+### Declaring User in a Dockerfile
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -441,13 +441,13 @@ EXPOSE 8080
 CMD ["python", "app.py"]
 ~~~
 
-Image nên sở hữu đúng file và thư mục mà ứng dụng cần đọc. Nếu ứng dụng cần ghi, hãy tạo thư mục dữ liệu riêng và cấp quyền cho UID/GID đã chọn. Tránh chạy chmod -R 777 để chữa lỗi permission vì nó mở quyền ghi cho mọi user.
+The image should set proper ownership on files and directories the application reads. If the application needs to write, create a dedicated data directory and grant ownership to the chosen UID/GID. Avoid running `chmod -R 777` to fix permission errors, as it opens write access to all users.
 
-USER trong Dockerfile đặt user mặc định cho container, nhưng người vận hành có thể override bằng tùy chọn runtime. Cần kiểm tra cấu hình deploy cuối cùng, không chỉ kiểm tra Dockerfile.
+`USER` in a Dockerfile sets the default user for the container, yet an operator can override it via runtime flags. Always verify the final deployment config, not just the Dockerfile.
 
-## 11. Cấu hình Kubernetes theo hướng giảm đặc quyền
+## 11. Least-Privilege Kubernetes Configuration
 
-Kubernetes cho phép đặt security context ở cấp Pod và container. Ví dụ:
+Kubernetes lets you configure `securityContext` at both Pod and container levels. Example:
 
 ~~~yaml
 apiVersion: v1
@@ -483,25 +483,25 @@ spec:
         sizeLimit: 64Mi
 ~~~
 
-Ví dụ giả định ứng dụng không cần ghi vào root filesystem, không cần capabilities và không cần service account token. Nếu workload cần quyền hoặc token, hãy cấp đúng phạm vi, thời hạn và audience cần thiết.
+This example assumes the application does not need to write to the root filesystem, needs no capabilities, and needs no service account token. If a workload needs privileges or tokens, grant only the exact scope, lifetime, and audience needed.
 
-### Ý nghĩa các trường quan trọng
+### Meaning of Key Fields
 
-- runAsNonRoot: yêu cầu container không chạy với UID 0.
-- runAsUser và runAsGroup: đặt UID/GID cho tiến trình.
-- allowPrivilegeEscalation: false: yêu cầu runtime áp dụng chính sách ngăn tăng đặc quyền; thường liên quan no_new_privs.
-- capabilities.drop: ["ALL"]: loại bỏ các Linux capabilities được cấp cho container.
-- readOnlyRootFilesystem: true: đặt root filesystem ở chế độ chỉ đọc.
-- seccompProfile.type: RuntimeDefault: dùng profile seccomp mặc định do runtime cung cấp.
-- automountServiceAccountToken: false: không tự động gắn token nếu ứng dụng không cần gọi Kubernetes API.
+- `runAsNonRoot`: requires the container not to run as UID 0.
+- `runAsUser` and `runAsGroup`: sets UID/GID for processes.
+- `allowPrivilegeEscalation: false`: asks the runtime to enforce policies preventing privilege escalation; typically tied to `no_new_privs`.
+- `capabilities.drop: ["ALL"]`: drops all Linux capabilities granted to the container.
+- `readOnlyRootFilesystem: true`: mounts the root filesystem read-only.
+- `seccompProfile.type: RuntimeDefault`: applies the default seccomp profile provided by the runtime.
+- `automountServiceAccountToken: false`: skips auto-mounting a token if the app does not call the Kubernetes API.
 
-Pod Security Standards ở mức Restricted có các yêu cầu bổ sung. Cần kiểm tra phiên bản Kubernetes, admission policy, runtime class và hỗ trợ user namespace của cluster. Không phải mọi cluster đều có cùng cấu hình mặc định.
+Pod Security Standards at the `Restricted` level enforce additional requirements. Check your cluster's Kubernetes version, admission policies, runtime classes, and user namespace support. Not every cluster shares the same defaults.
 
-## 12. Kiểm chứng quyền thực tế trong container
+## 12. Verifying Actual Privileges Inside a Container
 
-Một cấu hình YAML hoặc lệnh docker run chỉ là ý định. Cần xác minh tiến trình sau khi runtime khởi chạy.
+A YAML manifest or `docker run` command is only intent. Verify the process state after the runtime starts it.
 
-### Kiểm tra danh tính
+### Checking Identity
 
 ~~~bash
 id
@@ -510,24 +510,24 @@ cat /proc/self/uid_map
 cat /proc/self/gid_map
 ~~~
 
-Kiểm tra UID/GID mà tiến trình thực sự dùng, các nhóm bổ sung và mapping user namespace.
+Verify the actual UID/GID used by the process, supplementary groups, and user namespace mapping.
 
-### Kiểm tra capabilities và seccomp
+### Checking Capabilities and Seccomp
 
 ~~~bash
 grep -E '^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status
 ~~~
 
-Các trường capability thường được biểu diễn dưới dạng bitmask hexadecimal. Có thể dùng công cụ như capsh --print hoặc getpcaps nếu image/host có cài đặt phù hợp để diễn giải.
+Capability fields are typically displayed as hexadecimal bitmasks. Tools like `capsh --print` or `getpcaps` can decode them if installed in the image/host.
 
-### Kiểm tra cấu hình container từ host
+### Checking Container Config from the Host
 
 ~~~bash
 docker inspect web
 docker top web
 ~~~
 
-Trong Kubernetes:
+In Kubernetes:
 
 ~~~bash
 kubectl get pod web -o yaml
@@ -535,32 +535,32 @@ kubectl exec web -- id
 kubectl exec web -- cat /proc/self/status
 ~~~
 
-Kết quả trong container và kết quả từ host có thể khác do namespace. Khi kiểm tra mapping, cần biết đang đọc /proc từ namespace nào.
+Results inside the container and from the host can differ due to namespaces. When checking mappings, note which namespace you are reading `/proc` from.
 
-### Kiểm tra lỗi do giảm quyền
+### Debugging Errors Caused by Privilege Reduction
 
-Khi ứng dụng gặp EPERM, EACCES hoặc Operation not permitted, đừng lập tức cấp lại root hoặc --privileged. Hãy xác định thao tác thất bại:
+When an application encounters `EPERM`, `EACCES`, or `Operation not permitted`, do not immediately revert to root or `--privileged`. Pinpoint the failing operation:
 
-1. Xem log ứng dụng và syscall gây lỗi.
-2. Kiểm tra UID/GID và ownership của file.
-3. Kiểm tra capability có cần thiết hay không.
-4. Kiểm tra seccomp log/audit để biết syscall có bị chặn.
-5. Kiểm tra AppArmor/SELinux denial.
-6. Kiểm tra mount read-only, device policy và namespace.
-7. Chỉ nới đúng quyền bị thiếu và thêm kiểm thử hồi quy.
+1. Check application logs and the failing syscall.
+2. Check UID/GID and file ownership.
+3. Check whether a capability is actually needed.
+4. Check seccomp logs/audit to see if a syscall was blocked.
+5. Check AppArmor/SELinux denials.
+6. Check read-only mounts, device policies, and namespaces.
+7. Relax only the missing permission and add a regression test.
 
-## 13. Cgroups và giới hạn tài nguyên
+## 13. Cgroups and Resource Limits
 
-Capabilities, seccomp và UID/GID chủ yếu giới hạn quyền truy cập. Chúng không tự ngăn container tiêu thụ quá nhiều CPU, memory, process hoặc I/O.
+Capabilities, seccomp, and UID/GID primarily limit access privileges. They do not by themselves stop a container from consuming excessive CPU, memory, processes, or I/O.
 
-Cgroups giúp giới hạn hoặc phân phối tài nguyên:
+Cgroups help limit or distribute resources:
 
-- CPU quota/weight giới hạn hoặc điều tiết thời gian CPU.
-- Memory limit giới hạn bộ nhớ được tính cho cgroup.
-- PID limit giới hạn số tiến trình/task.
-- I/O controller điều tiết băng thông hoặc IOPS trên thiết bị được hỗ trợ.
+- CPU quota/weight limits or regulates CPU time.
+- Memory limit caps memory charged to the cgroup.
+- PID limit caps the number of processes/tasks.
+- I/O controller throttles bandwidth or IOPS on supported devices.
 
-Ví dụ Docker:
+Docker example:
 
 ~~~bash
 docker run --rm \
@@ -570,136 +570,136 @@ docker run --rm \
   my-worker:stable
 ~~~
 
-Giới hạn tài nguyên là một phần của phòng chống DoS và bảo đảm fairness. Nó không thay thế kiểm soát đặc quyền; một container không có capabilities vẫn có thể làm cạn memory nếu không có giới hạn phù hợp.
+Resource limits are part of DoS mitigation and fairness. They do not replace privilege controls; a container with zero capabilities can still exhaust memory if left unconstrained.
 
-## 14. Các cấu hình rủi ro cần tránh
+## 14. Risky Configurations to Avoid
 
-| Cấu hình | Rủi ro |
+| Configuration | Risk |
 |---|---|
-| --privileged | Nới rộng đáng kể capabilities, device access và các giới hạn khác tùy runtime. |
-| Chạy UID 0 không user namespace | Tiến trình có thể mang danh tính root host. |
-| --cap-add=SYS_ADMIN | Cấp một tập quyền quản trị rất rộng. |
-| --security-opt seccomp=unconfined | Bỏ lớp lọc syscall seccomp. |
-| apparmor=unconfined hoặc tắt SELinux | Bỏ hoặc làm suy yếu lớp LSM. |
-| Mount /var/run/docker.sock | Có thể cấp quyền điều khiển daemon, thường dẫn đến quyền quản trị host. |
-| Bind mount host path ở chế độ ghi | Container có thể sửa dữ liệu host trong mount đó. |
-| hostPID, hostNetwork, hostIPC | Giảm mức cô lập namespace và tăng khả năng tương tác với host. |
-| Chạy chmod 777 | Mở quyền truy cập rộng hơn nhu cầu thực tế. |
-| Dùng secret trong image layer | Secret có thể còn trong layer hoặc registry sau khi xóa khỏi layer cuối. |
+| `--privileged` | Broadly expands capabilities, device access, and other restrictions depending on runtime. |
+| Running UID 0 without user namespace | Processes may carry host root identity. |
+| `--cap-add=SYS_ADMIN` | Grants an overly broad set of administrative powers. |
+| `--security-opt seccomp=unconfined` | Disables seccomp syscall filtering. |
+| `apparmor=unconfined` or disabling SELinux | Disables or weakens the LSM layer. |
+| Mounting `/var/run/docker.sock` | Can grant daemon control, often equivalent to host admin privileges. |
+| Writable host path bind mounts | Container can alter host data in that mount. |
+| `hostPID`, `hostNetwork`, `hostIPC` | Reduces namespace isolation and widens host/workload interaction. |
+| Running `chmod 777` | Opens permissions broader than actual need. |
+| Secrets in image layers | Secrets can remain in layers or registries even after deletion in later layers. |
 
-Một cấu hình có thể cần ngoại lệ cho workload đặc biệt, ví dụ network appliance hoặc agent quản trị node. Khi đó nên tách workload thành thành phần nhỏ, giới hạn node/namespace, kiểm soát image và audit quyền được cấp.
+Special workloads such as network appliances or node management agents may require exceptions. In such cases, isolate the workload into a minimal component, restrict nodes/namespaces, tightly control images, and audit granted privileges.
 
-## 15. Ví dụ phân tích một ứng dụng web
+## 15. Example Analysis of a Web Application
 
-Giả sử ứng dụng có các yêu cầu:
+Suppose an application has these requirements:
 
-- Lắng nghe HTTP trên cổng 8080.
-- Đọc file cấu hình tại /app/config.
-- Ghi log ra stdout/stderr.
-- Ghi file tạm trong /tmp.
-- Gọi API qua TCP/TLS.
-- Không cần quản trị network interface, nạp module, truy cập device hoặc thay đổi owner file.
+- Listen for HTTP on port 8080.
+- Read configuration files at `/app/config`.
+- Write logs to `stdout`/`stderr`.
+- Write temporary files in `/tmp`.
+- Call APIs over TCP/TLS.
+- No need to administer network interfaces, load modules, access devices, or change file ownership.
 
-Một cấu hình tối thiểu có thể gồm:
+A minimal configuration could include:
 
-| Cơ chế | Lựa chọn | Lý do |
+| Mechanism | Choice | Reason |
 |---|---|---|
-| UID/GID | 10001:10001 | Không cần chạy root. |
-| User namespace | Runtime hỗ trợ rootless hoặc remap | Giảm quyền host của danh tính container. |
-| Capabilities | Drop ALL | Ứng dụng không cần quyền quản trị kernel. |
-| Seccomp | RuntimeDefault, sau đó đánh giá profile riêng nếu cần | Giảm syscall surface. |
-| no_new_privs | Bật | Ngăn một số đường tăng đặc quyền qua exec theo cơ chế được kernel quy định. |
-| LSM | AppArmor/SELinux profile mặc định hoặc riêng | Giới hạn truy cập đối tượng. |
-| Root filesystem | Read-only | Ngăn sửa image sau khi chạy. |
-| Writable path | tmpfs /tmp có giới hạn | Chỉ cấp nơi ghi tạm. |
-| Cgroups | CPU, memory, PID limit | Giảm nguy cơ DoS tài nguyên. |
-| Network | Bridge/Pod network policy | Không chia sẻ host network nếu không cần. |
+| UID/GID | `10001:10001` | Does not need root. |
+| User namespace | Runtime supporting rootless or remap | Reduces host privileges of container identity. |
+| Capabilities | Drop `ALL` | App needs no kernel admin privileges. |
+| Seccomp | `RuntimeDefault`, then evaluate custom profile if needed | Reduces syscall surface. |
+| `no_new_privs` | Enabled | Blocks certain privilege-escalation paths across `exec` per kernel rules. |
+| LSM | Default or custom AppArmor/SELinux profile | Restricts object access. |
+| Root filesystem | Read-only | Prevents modifying image after startup. |
+| Writable path | Bounded `tmpfs /tmp` | Grants only temporary write space. |
+| Cgroups | CPU, memory, PID limits | Reduces resource DoS risk. |
+| Network | Bridge/Pod network policy | Avoids sharing host network unnecessarily. |
 
-### Nếu ứng dụng không khởi động được sau khi drop ALL?
+### What If the Application Fails to Start After Dropping `ALL`?
 
-Không nên thêm hàng loạt capabilities. Hãy tìm thao tác cụ thể gây lỗi. Ví dụ:
+Do not add capabilities in bulk. Find the specific failing operation. For example:
 
-- Nếu ứng dụng cố bind cổng 80, chuyển sang cổng 8080 hoặc cân nhắc chỉ thêm NET_BIND_SERVICE.
-- Nếu ứng dụng cần ghi /app/cache, tạo writable volume riêng cho cache.
-- Nếu ứng dụng cần đọc file nhưng bị từ chối, sửa ownership hoặc group của file thay vì chạy root.
-- Nếu syscall bị seccomp chặn, kiểm tra log và xác minh syscall đó thật sự cần thiết trước khi cập nhật profile.
+- If the app tries to bind port 80, move it to port 8080 or consider adding only `NET_BIND_SERVICE`.
+- If the app needs to write `/app/cache`, attach a separate writable volume for the cache.
+- If the app fails to read a file, fix file ownership or group rather than running as root.
+- If a syscall is blocked by seccomp, inspect logs and verify the syscall is truly needed before updating the profile.
 
-Mỗi ngoại lệ phải có lý do, phạm vi, người sở hữu và kiểm thử để tránh quyền tạm thời trở thành quyền vĩnh viễn.
+Every exception must have a rationale, scope, owner, and test so temporary permissions do not become permanent.
 
-## 16. Quy trình hardening container
+## 16. Container Hardening Workflow
 
-1. **Mô tả workload:** liệt kê file, socket, port, device, syscall và tài nguyên ứng dụng cần.
-2. **Chọn danh tính:** tạo UID/GID riêng, tránh UID 0 và kiểm tra ownership.
-3. **Bật user namespace/rootless nếu phù hợp:** xác minh UID mapping và giới hạn vận hành.
-4. **Drop capabilities:** bắt đầu với ALL rồi thêm tối thiểu theo bằng chứng.
-5. **Bật seccomp:** dùng profile mặc định được hỗ trợ; chỉ tạo custom profile sau khi quan sát workload.
-6. **Bật no_new_privs:** ngăn một số đường tăng đặc quyền qua exec.
-7. **Giữ LSM hoạt động:** dùng AppArmor hoặc SELinux policy phù hợp.
-8. **Giới hạn filesystem/device:** read-only rootfs, writable mount hẹp, không mount socket quản trị.
-9. **Giới hạn tài nguyên:** CPU, memory, PID và I/O.
-10. **Kiểm thử chức năng và bảo mật:** startup, request, file access, network, signal, shutdown và update.
-11. **Kiểm tra runtime state:** đọc /proc/self/status, UID mapping và cấu hình từ host.
-12. **Theo dõi và rà soát:** cập nhật image, kernel, runtime, profile và ngoại lệ định kỳ.
+1. **Profile the workload:** list files, sockets, ports, devices, syscalls, and resources needed.
+2. **Choose an identity:** create a dedicated UID/GID, avoid UID 0, and verify file ownership.
+3. **Enable user namespaces/rootless if appropriate:** verify UID mapping and operational limits.
+4. **Drop capabilities:** start with `ALL` and add back minimally based on evidence.
+5. **Enable seccomp:** use a supported default profile; build custom profiles only after observing the workload.
+6. **Enable `no_new_privs`:** prevent certain privilege escalations via `exec`.
+7. **Keep LSM active:** enforce appropriate AppArmor or SELinux policies.
+8. **Restrict filesystems/devices:** read-only rootfs, narrow writable mounts, never mount admin sockets.
+9. **Limit resources:** CPU, memory, PIDs, and I/O.
+10. **Test functionality and security:** startup, requests, file access, networking, signals, shutdown, and updates.
+11. **Inspect runtime state:** read `/proc/self/status`, UID mappings, and host-side configuration.
+12. **Monitor and review:** regularly update images, kernels, runtimes, profiles, and exceptions.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common Misconceptions
 
-- **UID 0 trong container luôn là root host:** user namespace có thể ánh xạ UID 0 sang UID host không đặc quyền; cần kiểm tra mapping.
-- **Rootless có nghĩa không có rủi ro:** tiến trình vẫn có thể truy cập mọi tài nguyên mà tài khoản host được phép truy cập.
-- **Drop capabilities là đủ:** syscall, file access, mount, device và tài nguyên vẫn cần các lớp kiểm soát khác.
-- **Seccomp chặn mọi lỗ hổng kernel:** seccomp chỉ lọc syscall; syscall được phép vẫn có thể đi vào kernel code có lỗi.
-- **no_new_privs xóa quyền root hiện tại:** thuộc tính này ngăn một số cách tăng đặc quyền qua exec, không thu hồi quyền đang có.
-- **Read-only rootfs làm mọi file không thể ghi:** volume hoặc tmpfs mount riêng vẫn có thể ghi.
-- **RuntimeDefault giống nhau ở mọi nơi:** profile mặc định phụ thuộc runtime và phiên bản.
-- **Kubernetes runAsNonRoot tự tạo UID mapping:** trường này kiểm soát UID chạy; user namespace là cơ chế riêng.
-- **Cgroups là cơ chế phân quyền:** cgroups quản lý tài nguyên, không thay thế DAC, capabilities, seccomp hoặc LSM.
-- **Có thể chữa mọi lỗi permission bằng --privileged:** cách đó thường che nguyên nhân và mở rộng quyền quá mức.
+- **UID 0 in a container is always host root:** user namespaces can map UID 0 to an unprivileged host UID; always check the mapping.
+- **Rootless means zero risk:** processes can still access anything the host account is permitted to access.
+- **Dropping capabilities is enough:** syscalls, file access, mounts, devices, and resources still need other control layers.
+- **Seccomp stops all kernel vulnerabilities:** seccomp only filters syscalls; permitted syscalls can still reach buggy kernel code.
+- **`no_new_privs` removes current root privileges:** it prevents certain privilege gains across `exec`, rather than revoking existing privileges.
+- **Read-only rootfs makes every path unwritable:** separate volumes or `tmpfs` mounts remain writable.
+- **`RuntimeDefault` is identical everywhere:** default profiles depend on runtime and version.
+- **Kubernetes `runAsNonRoot` automatically creates UID mappings:** that field controls the running UID; user namespaces are a separate mechanism.
+- **Cgroups are an authorization mechanism:** cgroups manage resources and do not replace DAC, capabilities, seccomp, or LSMs.
+- **Every permission error can be fixed with `--privileged`:** that masks root causes and grants excessive privileges.
 
-## 18. Checklist đánh giá
+## 18. Review Checklist
 
-Trước khi triển khai container ra môi trường thật, hãy kiểm tra:
+Before deploying a container to production, verify:
 
-- [ ] Tiến trình chạy bằng UID/GID riêng, không phải root nếu không cần.
-- [ ] User namespace hoặc rootless mode được đánh giá và cấu hình phù hợp.
-- [ ] UID/GID mapping không vô tình cấp quyền ghi vào tài nguyên host.
-- [ ] Capabilities được drop toàn bộ trước khi thêm lại quyền thật sự cần.
-- [ ] Không cấp CAP_SYS_ADMIN nếu workload không có yêu cầu được chứng minh.
-- [ ] Seccomp profile đang hoạt động và không ở trạng thái unconfined.
-- [ ] no_new_privs được bật khi phù hợp.
-- [ ] AppArmor hoặc SELinux vẫn được thực thi.
-- [ ] Root filesystem chỉ đọc nếu ứng dụng cho phép.
-- [ ] Writable mounts chỉ bao gồm các đường dẫn cần thiết.
-- [ ] Không mount Docker/Podman socket hoặc host root filesystem vào ứng dụng.
-- [ ] Không dùng privileged, host PID/network/IPC hoặc device access nếu không cần.
-- [ ] CPU, memory, PID và I/O được giới hạn theo workload.
-- [ ] Secrets không được đóng gói trong image layer hoặc log.
-- [ ] Trạng thái thực tế đã được xác minh bên trong container và từ host.
-- [ ] Mọi ngoại lệ có lý do, chủ sở hữu và kiểm thử.
+- [ ] Processes run under a dedicated non-root UID/GID when root is unnecessary.
+- [ ] User namespaces or rootless mode has been evaluated and configured appropriately.
+- [ ] UID/GID mappings do not inadvertently grant write access to host resources.
+- [ ] All capabilities are dropped before adding back only genuinely needed ones.
+- [ ] `CAP_SYS_ADMIN` is not granted unless the workload has a proven requirement.
+- [ ] A seccomp profile is active and not `unconfined`.
+- [ ] `no_new_privs` is enabled where appropriate.
+- [ ] AppArmor or SELinux remains enforced.
+- [ ] Root filesystem is read-only if supported by the application.
+- [ ] Writable mounts cover only strictly needed paths.
+- [ ] Docker/Podman sockets or host root filesystem are not mounted into the app.
+- [ ] `privileged`, host PID/network/IPC, or device access are not enabled unnecessarily.
+- [ ] CPU, memory, PIDs, and I/O are capped according to workload.
+- [ ] Secrets are not baked into image layers or logs.
+- [ ] Actual runtime state has been verified inside the container and from the host.
+- [ ] Every exception has a rationale, owner, and tests.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. UID, GID, effective UID và supplementary groups có vai trò gì trong kiểm tra quyền file?
-2. User namespace ánh xạ UID 0 trong container sang host như thế nào?
-3. Rootless container khác userns-remap ở vị trí đặc quyền của runtime/daemon ra sao?
-4. Vì sao root trong user namespace không tương đương root trong user namespace ban đầu của host?
-5. Linux capabilities giải quyết hạn chế nào của mô hình root truyền thống?
-6. Phân biệt permitted, effective, inheritable, bounding và ambient capability sets.
-7. Vì sao nên drop ALL capabilities rồi chỉ thêm lại quyền cần thiết?
-8. CAP_NET_ADMIN khác CAP_NET_BIND_SERVICE như thế nào?
-9. Seccomp lọc syscall ở lớp nào và không thay thế cơ chế nào?
-10. So sánh allowlist với denylist seccomp.
-11. Vì sao profile seccomp cần được kiểm thử theo workload và kiến trúc?
-12. no_new_privs ngăn loại tăng đặc quyền nào và không thu hồi quyền nào?
-13. AppArmor/SELinux bổ sung gì so với capabilities và seccomp?
-14. Vì sao mount Docker socket có thể tương đương quyền quản trị host?
-15. Kết hợp read-only rootfs, tmpfs và writable volume như thế nào?
-16. Cgroups giúp giảm nguy cơ DoS tài nguyên ra sao?
-17. Những trường nào trong /proc/self/status giúp kiểm chứng cấu hình?
-18. Khi ứng dụng gặp EPERM sau khi hardening, nên điều tra theo trình tự nào?
+1. What roles do UID, GID, effective UID, and supplementary groups play in file permission checks?
+2. How does a user namespace map UID 0 in a container to the host?
+3. How do rootless containers differ from `userns-remap` regarding where runtime/daemon privileges sit?
+4. Why is root inside a child user namespace not equivalent to root in the host's initial user namespace?
+5. What limitation of the traditional root model do Linux capabilities solve?
+6. Distinguish permitted, effective, inheritable, bounding, and ambient capability sets.
+7. Why should you drop `ALL` capabilities and add back only required ones?
+8. How does `CAP_NET_ADMIN` differ from `CAP_NET_BIND_SERVICE`?
+9. At which layer does seccomp filter syscalls, and which mechanisms does it not replace?
+10. Compare seccomp allowlists and denylists.
+11. Why must a seccomp profile be tested per workload and architecture?
+12. Which privilege-escalation paths does `no_new_privs` block, and which privileges does it not revoke?
+13. What do AppArmor/SELinux add beyond capabilities and seccomp?
+14. Why can mounting the Docker socket equate to host administrative privileges?
+15. How do you combine a read-only rootfs, `tmpfs`, and writable volumes?
+16. How do cgroups help reduce resource DoS risks?
+17. Which fields in `/proc/self/status` verify hardening configuration?
+18. When an app encounters `EPERM` after hardening, in what order should you investigate?
 
-Nếu có thể giải thích danh tính trong user namespace, các capability sets, seccomp filter và no_new_privs; đồng thời thiết kế một cấu hình container không root, drop capabilities, giới hạn syscall, filesystem và tài nguyên, bạn đã nắm được nền tảng giảm đặc quyền trong container.
+If you can explain identities in user namespaces, capability sets, seccomp filters, and `no_new_privs`, and design a non-root container config that drops capabilities and constrains syscalls, filesystems, and resources, you have mastered the fundamentals of privilege reduction in containers.
 
-## Kết luận
+## Conclusion
 
-Container dùng chung kernel với host nên danh tính và quyền của tiến trình quyết định đáng kể phạm vi ảnh hưởng khi ứng dụng bị xâm nhập. UID/GID cùng user namespace kiểm soát cách danh tính được nhìn thấy; rootless và userns-remap giảm quyền host của container root. Capabilities chia nhỏ quyền quản trị, seccomp lọc syscall, no_new_privs hạn chế một số đường tăng đặc quyền qua exec, còn AppArmor/SELinux kiểm soát truy cập đối tượng.
+Containers share the kernel with the host, so process identity and privileges heavily determine the blast radius if an application is compromised. UID/GID and user namespaces govern how identities are perceived; rootless mode and `userns-remap` curb the host privileges of container root. Capabilities split administrative powers, seccomp filters syscalls, `no_new_privs` restricts certain `exec`-time privilege gains, and AppArmor/SELinux control object access.
 
-Các lớp này cần kết hợp với root filesystem chỉ đọc, mount và device allowlist, namespace phù hợp cùng cgroups. Hãy bắt đầu từ quyền tối thiểu, kiểm tra trạng thái thực tế và chỉ thêm ngoại lệ khi có bằng chứng workload cần. Cấu hình an toàn là cấu hình vừa đáp ứng chức năng, vừa có thể giải thích, kiểm thử và rà soát theo thời gian.
+These layers must be paired with a read-only root filesystem, narrow mount and device allowlists, appropriate namespaces, and cgroups. Start from least privilege, inspect actual runtime state, and add exceptions only when workload evidence proves the need. A secure configuration is one that satisfies functional requirements while remaining explainable, testable, and auditable over time.

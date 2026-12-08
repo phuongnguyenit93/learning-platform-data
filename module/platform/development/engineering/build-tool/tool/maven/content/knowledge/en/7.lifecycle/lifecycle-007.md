@@ -1,34 +1,34 @@
-# prepare-package, package và artifact được tạo trong Maven
+# prepare-package, package, and Produced Artifacts in Maven
 
-Trong **default build lifecycle** của Maven, `prepare-package` và `package` là hai *phase* liên tiếp nhưng có nhiệm vụ khác nhau. `prepare-package` dành cho các bước chuẩn bị ngay trước đóng gói; `package` là điểm mà plugin đóng gói thường tạo ra artifact phân phối như JAR, WAR hoặc EAR. Để biết một lệnh thực sự tạo tệp gì, phải xét thêm `<packaging>`, những plugin goal được gắn vào các phase và cấu hình thực tế của dự án.
+In Maven's **default build lifecycle**, `prepare-package` and `package` are two consecutive *phases* with different responsibilities. `prepare-package` is intended for preparation steps immediately before packaging; `package` is the point where the packaging plugin normally produces a distributable artifact such as a JAR, WAR, or EAR. To know what files a command actually creates, you must also consider `<packaging>`, the plugin goals bound to the phases, and the project's actual configuration.
 
-Ví dụ:
+For example:
 
 ```bash
 mvn clean prepare-package
 mvn clean package
 ```
 
-Cả hai lệnh đều chạy các phase đứng trước phase đích, bao gồm compile và unit test của kiểu đóng gói JAR thông thường. Nhưng với `jar` packaging mặc định, **lệnh thứ nhất không tự tạo JAR chính**, còn lệnh thứ hai chạy goal `jar:jar` tại `package` và thường tạo file `target/<artifactId>-<version>.jar`.
+Both commands run the phases preceding the target phase, including compilation and unit tests for standard JAR packaging. However, with default `jar` packaging, **the first command does not automatically create the main JAR**, whereas the second runs the `jar:jar` goal at `package` and normally produces `target/<artifactId>-<version>.jar`.
 
-## 1. Phân biệt phase, goal và artifact
+## 1. Distinguishing Phase, Goal, and Artifact
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Lifecycle** | Chuỗi các phase định nghĩa tiến trình build | `default`, `clean`, `site` |
-| **Phase** | Mốc trong một lifecycle; không tự mô tả chính xác code thực thi | `compile`, `test`, `prepare-package`, `package` |
-| **Plugin** | Thành phần mở rộng cung cấp tác vụ build | `maven-resources-plugin`, `maven-jar-plugin` |
-| **Goal** | Tác vụ cụ thể của plugin, có thể gắn vào phase | `resources:copy-resources`, `jar:jar` |
-| **Execution** | Một cấu hình gọi goal tại phase xác định | `<execution><phase>prepare-package</phase>...` |
-| **Artifact** | Sản phẩm Maven định danh bằng tọa độ và các thuộc tính khác | `vn.example:packaging-demo:1.0.0`, JAR của dự án |
+| **Lifecycle** | Sequence of phases defining build progression | `default`, `clean`, `site` |
+| **Phase** | Milestone in a lifecycle; does not itself describe the exact code executed | `compile`, `test`, `prepare-package`, `package` |
+| **Plugin** | Extension component providing build tasks | `maven-resources-plugin`, `maven-jar-plugin` |
+| **Goal** | Specific task of a plugin, which can be bound to a phase | `resources:copy-resources`, `jar:jar` |
+| **Execution** | Configuration invoking a goal at a designated phase | `<execution><phase>prepare-package</phase>...` |
+| **Artifact** | Maven product identified by coordinates and other attributes | `vn.example:packaging-demo:1.0.0`, the project's JAR |
 
-**Phase không phải tên plugin hoặc tên tệp.** Khi gõ `mvn package`, Maven chạy mọi phase cần thiết từ đầu **default lifecycle** đến `package`, đồng thời thực thi những plugin goal được binding vào các phase. Một phase không có goal nào được gắn vào có thể trôi qua mà không thực hiện tác vụ riêng.
+**A phase is not a plugin name or filename.** When typing `mvn package`, Maven runs all necessary phases from the start of the **default lifecycle** up to `package`, while executing the plugin goals bound to those phases. A phase with no goals bound to it can pass without executing any dedicated task.
 
-**Artifact chính (main artifact)** là đối tượng Maven quản lý để có thể cài vào local repository hay publish. Nó thường có `groupId`, `artifactId`, `version`, `packaging/type`; sản phẩm đóng gói vật lý phụ thuộc loại packaging. File được tạo thêm bởi plugin có thể là **attached artifact** với classifier, hoặc chỉ là file hỗ trợ trong `target` chưa được Maven attach. Không phải mọi file trong `target` đều là artifact được publish.
+The **main artifact** is the object Maven manages so it can be installed into the local repository or published. It typically has `groupId`, `artifactId`, `version`, and `packaging/type`; the physical packaged product depends on the packaging type. Extra files created by plugins may be **attached artifacts** with classifiers, or merely supporting files in `target` that Maven has not attached. Not every file in `target` is a published artifact.
 
-## 2. Vị trí chính xác của prepare-package và package
+## 2. Exact Position of prepare-package and package
 
-Trình tự rút gọn của default lifecycle cho dự án `<packaging>jar</packaging>` thường là:
+The abbreviated sequence of the default lifecycle for a `<packaging>jar</packaging>` project is typically:
 
 ```text
 validate
@@ -43,7 +43,7 @@ test-compile        -- compiler:testCompile
    |
 test                -- surefire:test
    |
-prepare-package     -- chạy các goal chuẩn bị do dự án/plugin gắn vào
+prepare-package     -- runs preparation goals bound by project/plugins
    |
 package             -- jar:jar
    |
@@ -56,30 +56,30 @@ install
 deploy
 ```
 
-Đây là **sơ đồ rút gọn**: giữa các mốc có thêm phase như `initialize`, `generate-sources`, `process-sources`, `process-classes`, `generate-test-sources`, `process-test-sources`, `generate-test-resources` và `process-test-classes`. Các goal hiển thị là binding điển hình của kiểu đóng gói JAR; project có thể bổ sung hoặc thay đổi execution bằng POM, plugin và profile.
+This is an **abbreviated diagram**: between milestones there are additional phases such as `initialize`, `generate-sources`, `process-sources`, `process-classes`, `generate-test-sources`, `process-test-sources`, `generate-test-resources`, and `process-test-classes`. The displayed goals are typical bindings of JAR packaging; projects can add or alter executions via POM, plugins, and profiles.
 
-Một số điều rất dễ nhầm:
+Several easily confused points:
 
-- Gọi `mvn prepare-package` **có chạy** các phase trước đó trong default lifecycle (bao gồm `test` nếu có binding), nhưng **không tự động chạy** phase `package` ở phía sau.
-- Gọi `mvn package` **có chạy** `prepare-package` trước khi đến `package`; không cần gõ thêm `prepare-package` vào CLI.
-- `clean` thuộc **clean lifecycle riêng**. `mvn clean package` là chạy phase `clean` rồi chạy default lifecycle đến `package`, chứ `clean` không phải một phase đứng ngay trước `prepare-package`.
-- `install` và `deploy` **đứng sau** `package`: `mvn package` không tự cài artifact vào `~/.m2/repository` hoặc xuất bản lên remote repository.
-- `verify` đứng sau `package`, dành cho các kiểm tra thêm, gồm tích hợp khi project cấu hình; `package` thông thường chỉ bao gồm unit test và đóng gói, không đồng nghĩa toàn bộ kiểm thử tích hợp đã hoàn tất.
+- Calling `mvn prepare-package` **does run** preceding phases in the default lifecycle (including `test` if bound), yet **does not automatically run** the subsequent `package` phase.
+- Calling `mvn package` **does run** `prepare-package` before reaching `package`; there is no need to type `prepare-package` additionally on the CLI.
+- `clean` belongs to a **separate clean lifecycle**. `mvn clean package` means running the `clean` phase and then running the default lifecycle up to `package`, rather than `clean` being a phase right before `prepare-package`.
+- `install` and `deploy` **come after** `package`: `mvn package` does not automatically install artifacts into `~/.m2/repository` or publish to a remote repository.
+- `verify` comes after `package`, dedicated to additional checks including integration tests when configured by the project; `package` normally covers only unit tests and packaging, not meaning all integration tests are complete.
 
-## 3. prepare-package: chuẩn bị dữ liệu để đóng gói
+## 3. prepare-package: Preparing Data for Packaging
 
-Theo Maven Lifecycle Reference, `prepare-package` dành cho **operations necessary to prepare a package before the actual packaging**, thường để lại một bản nội dung đã xử lý nhưng chưa đóng gói. Với các project JAR thông thường, Maven không tự gắn goal mặc định vào phase này. Vì thế nếu POM không có execution phù hợp, gọi `mvn prepare-package` có thể chỉ chạy các việc ở phase trước như compile/test mà không tạo thêm tệp riêng tại phase `prepare-package`.
+According to the Maven Lifecycle Reference, `prepare-package` is for **operations necessary to prepare a package before the actual packaging**, often leaving a processed but unpackaged version of the contents. For standard JAR projects, Maven does not bind a default goal to this phase. Therefore, if the POM has no suitable execution, running `mvn prepare-package` may only run tasks in earlier phases like compile/test without producing extra files at the `prepare-package` phase itself.
 
-Các tác vụ thường được gắn vào `prepare-package` theo nhu cầu:
+Tasks commonly bound to `prepare-package` as needed:
 
-- Copy những file cấu hình/metadata sẽ nằm trong JAR hoặc WAR.
-- Sinh hoặc cập nhật thông tin build tại `target/classes`, là thư mục JAR plugin sẽ lấy nội dung.
-- Chuẩn bị thư mục staging/unpacked directory cho plugin đóng gói.
-- Kết hợp resource đã generate ở các bước trước và xử lý lần cuối trước packaging.
+- Copying configuration/metadata files that will live inside the JAR or WAR.
+- Generating or updating build info in `target/classes`, which is the directory JAR plugin takes contents from.
+- Preparing a staging/unpacked directory for the packaging plugin.
+- Combining previously generated resources and performing final processing right before packaging.
 
-**Cần đặt goal vào đúng thời điểm.** Nếu unit test cần đọc file được tạo trước khi test, `prepare-package` là quá muộn vì `test` đã chạy. Khi đó nên dùng `generate-resources`, `process-resources` hoặc phase sớm hơn thích hợp. Ngược lại, nếu mục tiêu là sửa/copy tài nguyên đã build xong ngay trước khi đóng gói, `prepare-package` là vị trí hợp lý.
+**Goals must be placed at the right time.** If unit tests need to read a file created before testing, `prepare-package` is too late because `test` has already run. In that case use `generate-resources`, `process-resources`, or an appropriately earlier phase. Conversely, if the goal is editing/copying already-built resources right before packaging, `prepare-package` is the sensible spot.
 
-Ví dụ cấu hình **một goal** `resources:copy-resources` chạy tại `prepare-package` (đây là đoạn XML đặt trong `<build><plugins>` của POM):
+Example configuring **a goal** `resources:copy-resources` to run at `prepare-package` (this is an XML snippet placed inside `<build><plugins>` of a POM):
 
 ```xml
 <plugin>
@@ -107,23 +107,23 @@ Ví dụ cấu hình **một goal** `resources:copy-resources` chạy tại `pre
 </plugin>
 ```
 
-Với Maven Java project thông thường, `project.build.outputDirectory` mặc định là `target/classes`. Cấu hình trên sẽ copy file từ `src/package-resources` sang đây **sau test, trước goal đóng gói JAR**. `<id>` chỉ dùng để định danh execution; `<phase>` quyết định thời điểm, còn `<goal>copy-resources</goal>` mới là thao tác thực hiện.
+For a standard Maven Java project, `project.build.outputDirectory` defaults to `target/classes`. The configuration above copies files from `src/package-resources` here **after tests, before the JAR packaging goal**. `<id>` only identifies the execution; `<phase>` determines timing, while `<goal>copy-resources</goal>` is the actual operation performed.
 
-Nếu bỏ `<phase>prepare-package</phase>` hoặc khai báo goal khác, không thể đoán nó chạy tại mốc nào chỉ từ tên plugin. Hãy kiểm tra cấu hình execution và metadata phase mặc định của từng goal.
+If `<phase>prepare-package</phase>` is omitted or another goal is declared, you cannot guess which milestone it runs at solely from the plugin name. Check the execution configuration and each goal's default phase metadata.
 
-## 4. package: tạo sản phẩm phân phối theo loại packaging
+## 4. package: Creating the Distributable Artifact per Packaging Type
 
-`package` là phase đóng gói mã đã build thành sản phẩm phân phối. Maven chọn goal mặc định dựa trên `<packaging>` và các lifecycle mappings của loại project đó.
+`package` is the phase that packages built code into a distributable artifact. Maven chooses default goals based on `<packaging>` and the lifecycle mappings of that project type.
 
-| `<packaging>` | Goal đóng gói điển hình | Sản phẩm chính thường thấy |
+| `<packaging>` | Typical Packaging Goal | Commonly Seen Main Artifact |
 | --- | --- | --- |
-| `jar` (mặc định nếu không khai báo) | `maven-jar-plugin:jar` | `target/<artifactId>-<version>.jar` |
+| `jar` (default if omitted) | `maven-jar-plugin:jar` | `target/<artifactId>-<version>.jar` |
 | `war` | `maven-war-plugin:war` | `target/<artifactId>-<version>.war` |
 | `ear` | `maven-ear-plugin:ear` | `target/<artifactId>-<version>.ear` |
-| `pom` | Không có goal đóng gói binary mặc định tại `package` | POM là artifact metadata; không có JAR do packaging mặc định |
-| `maven-plugin` | Goal tạo JAR và bổ sung plugin metadata | JAR triển khai một Maven plugin |
+| `pom` | No default binary packaging goal at `package` | POM is metadata artifact; no JAR from default packaging |
+| `maven-plugin` | Goal creating JAR plus plugin metadata | JAR implementing a Maven plugin |
 
-Ví dụ khai báo packaging:
+Example packaging declaration:
 
 ```xml
 <groupId>vn.example</groupId>
@@ -132,21 +132,21 @@ Ví dụ khai báo packaging:
 <packaging>jar</packaging>
 ```
 
-Nếu không có tùy biến tên file hoặc plugin đặc biệt, kết quả chính là `target/my-library-1.2.3.jar`. Đường dẫn thư mục build mặc định là `target` (tương đương `${project.build.directory}`). Tên file mặc định thường lấy từ `${project.build.finalName}`, mặc định là `${project.artifactId}-${project.version}`. Dự án có thể đổi `<finalName>`, output directory, cấu hình WAR/JAR plugin hoặc thêm thao tác repackage, nên không nên luôn suy tên file bằng cách ghép tọa độ.
+Without custom filenames or special plugins, the main result is `target/my-library-1.2.3.jar`. The default build directory path is `target` (equivalent to `${project.build.directory}`). The default filename usually comes from `${project.build.finalName}`, defaulting to `${project.artifactId}-${project.version}`. Projects may change `<finalName>`, output directory, WAR/JAR plugin config, or add repackage steps, so do not always infer the filename by concatenating coordinates.
 
-**Điều Maven không mặc nhiên làm tại `package`:**
+**Things Maven does not automatically do at `package`:**
 
-- Không tự tải tất cả runtime dependencies rồi nhúng vào JAR. JAR thông thường chứa code/resources của chính project; muốn **fat/uber JAR** có thể cần Shade/Assembly plugin hoặc bước repackaging tương ứng.
-- Không tự thêm `Main-Class` để có thể chạy bằng `java -jar`. Cần manifest phù hợp, và nếu project có runtime dependencies thì phải xử lý classpath/dependency.
-- Không tự cài artifact vào local repository; đó là `install`.
-- Không tự publish artifact lên Maven Central hoặc kho của công ty; đó là `deploy`.
-- Không bảo đảm chỉ tạo **một** file: plugin bổ sung có thể tạo source JAR, test JAR, shaded JAR, checksum hoặc file tạm; chỉ artifact được gắn đúng với project/attach mới tham gia install/deploy theo cơ chế Maven.
+- Does not automatically download all runtime dependencies and embed them into the JAR. A standard JAR contains the project's own code/resources; to build a **fat/uber JAR** you may need Shade/Assembly plugins or a corresponding repackaging step.
+- Does not automatically add `Main-Class` so it can run with `java -jar`. A suitable manifest is needed, and if the project has runtime dependencies, classpath/dependency handling is required.
+- Does not automatically install the artifact into the local repository; that is `install`.
+- Does not automatically publish the artifact to Maven Central or a company repository; that is `deploy`.
+- Does not guarantee creating only **one** file: additional plugins may create a source JAR, test JAR, shaded JAR, checksums, or temporary files; only artifacts properly associated/attached to the project participate in Maven's install/deploy mechanism.
 
-## 5. Ví dụ chạy được trên Java 17: chuẩn bị resource rồi tạo JAR
+## 5. Runnable Java 17 Example: Prepare Resources Then Create JAR
 
-Mục tiêu: quan sát `prepare-package` copy một file văn bản vào `target/classes`, còn `package` tạo JAR chứa class Java và file này.
+Objective: observe `prepare-package` copying a text file into `target/classes`, and `package` creating a JAR containing the Java class and this file.
 
-### 5.1. Cấu trúc project
+### 5.1. Project Structure
 
 ```text
 packaging-demo/
@@ -159,15 +159,15 @@ packaging-demo/
         └── build-note.txt
 ```
 
-`src/package-resources` là thư mục **tự đặt cho ví dụ này**; nó không phải `src/main/resources` mặc định của Maven. Vì thế goal `copy-resources` được dùng để đưa tài nguyên vào nơi JAR plugin đóng gói.
+`src/package-resources` is a directory **custom-named for this example**; it is not Maven's default `src/main/resources`. Therefore, the `copy-resources` goal is used to place the resource where JAR plugin packages from.
 
-Nội dung `src/package-resources/build-note.txt`, lưu bằng UTF-8:
+Contents of `src/package-resources/build-note.txt`, saved in UTF-8:
 
 ```text
 Chuẩn bị ở prepare-package
 ```
 
-Nội dung `src/main/java/vn/example/packaging/App.java`:
+Contents of `src/main/java/vn/example/packaging/App.java`:
 
 ```java
 package vn.example.packaging;
@@ -189,11 +189,11 @@ public class App {
 }
 ```
 
-Chương trình tìm `build-note.txt` ngay tại **root của classpath**. Trong JAR đúng, file sẽ ở đường dẫn `build-note.txt`, còn class ở `vn/example/packaging/App.class`. `InputStream.readAllBytes()` và `String.strip()` hoạt động trên Java 17; try-with-resources sẽ đóng luồng tự động.
+The program looks for `build-note.txt` right at the **classpath root**. In a valid JAR, the file will be at path `build-note.txt`, and the class at `vn/example/packaging/App.class`. `InputStream.readAllBytes()` and `String.strip()` work on Java 17; try-with-resources closes the stream automatically.
 
-### 5.2. POM hoàn chỉnh
+### 5.2. Complete POM
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -260,19 +260,19 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-POM dùng chuẩn POM model `4.0.0`, JDK 17 và pin version các plugin quan trọng để ví dụ ít phụ thuộc phiên bản mặc định từ môi trường. Cần có Maven đã cài hoặc Maven Wrapper hợp lệ, JDK 17+ và khả năng tải plugin/dependency ở lần chạy đầu.
+The POM uses POM model `4.0.0`, JDK 17, and pins versions of key plugins so the example depends less on environment defaults. Requires Maven installed or a valid Maven Wrapper, JDK 17+, and ability to download plugins/dependencies on the first run.
 
-Chỉ cần ba file đã nêu (POM, class Java, build-note.txt) để tái hiện việc copy rồi đóng gói. Ví dụ không có unit test; Maven vẫn đi qua phase `test` theo lifecycle.
+Only the three files mentioned (POM, Java class, build-note.txt) are needed to reproduce copying and then packaging. The example has no unit tests; Maven still traverses the `test` phase per the lifecycle.
 
-### 5.3. Chạy đến prepare-package
+### 5.3. Run Up to prepare-package
 
-Trong thư mục `packaging-demo`:
+In the `packaging-demo` directory:
 
 ```bash
 mvn -B clean prepare-package
 ```
 
-Sau khi build **thành công và đã clean trước đó**, thư mục đích điển hình chứa:
+After a **successful build that was cleaned beforehand**, the target directory typically contains:
 
 ```text
 target/
@@ -281,9 +281,9 @@ target/
     └── vn/example/packaging/App.class
 ```
 
-Trong lần chạy này, các phase đến `test` đã diễn ra, goal `resources:copy-resources` đã copy `build-note.txt` vào `target/classes`, nhưng binding `jar:jar` của phase `package` **chưa chạy**. Vì vậy **JAR chính `target/packaging-demo-1.0.0.jar` chưa được tạo từ build mới này**. Nếu không dùng `clean` và có JAR cũ trong `target` thì sự tồn tại của nó không chứng minh `prepare-package` đã tạo JAR.
+In this run, phases through `test` have occurred, `resources:copy-resources` copied `build-note.txt` into `target/classes`, yet the `package` phase's `jar:jar` binding **has not run**. Hence **the main JAR `target/packaging-demo-1.0.0.jar` has not been created by this new build**. Without `clean`, if an old JAR existed in `target`, its presence would not prove `prepare-package` created the JAR.
 
-Có thể quan sát file:
+You can inspect the files:
 
 ```bash
 # Linux/macOS
@@ -297,9 +297,9 @@ Get-Item target/classes/build-note.txt
 Get-Item target/classes/vn/example/packaging/App.class
 ```
 
-### 5.4. Chạy đến package và kiểm tra sản phẩm
+### 5.4. Run Up to package and Inspect the Artifact
 
-Tiếp tục tại cùng thư mục:
+Continuing in the same directory:
 
 ```bash
 mvn -B package
@@ -307,24 +307,24 @@ jar tf target/packaging-demo-1.0.0.jar
 java -cp target/packaging-demo-1.0.0.jar vn.example.packaging.App
 ```
 
-Lệnh `mvn package` ở lượt này thực thi lại các phase bắt buộc đến `package` (Maven có thể tận dụng đầu ra đã build) và cuối cùng chạy `jar:jar`. Lệnh `jar tf` liệt kê nội dung JAR; trong đó phải tìm được ít nhất:
+In this run `mvn package` re-runs required phases up to `package` (Maven may leverage already-built outputs) and finally runs `jar:jar`. `jar tf` lists JAR contents; among them you should find at least:
 
 ```text
 build-note.txt
 vn/example/packaging/App.class
 ```
 
-Đây là **hai mục cần kiểm tra**, không phải toàn bộ stdout hay thứ tự xuất hiện của `jar tf`. JAR còn có metadata như `META-INF`.
+These are **two items to verify**, not the entire stdout or exact entry order of `jar tf`. The JAR also contains metadata such as `META-INF`.
 
-Lệnh `java -cp ... vn.example.packaging.App` có stdout chính xác:
+The `java -cp ... vn.example.packaging.App` command has exact stdout:
 
 ```text
 Chuẩn bị ở prepare-package
 ```
 
-Kết quả này chứng tỏ file được tạo sẵn ở `prepare-package` đã được đóng vào JAR tại `package` và chương trình đọc được qua classpath. Bản JAR ví dụ không cấu hình manifest `Main-Class`, vì vậy **không thể mặc định thay lệnh trên bằng `java -jar target/packaging-demo-1.0.0.jar`**.
+This result proves the file prepared at `prepare-package` was packaged into the JAR at `package` and the program can read it via the classpath. The example JAR does not configure manifest `Main-Class`, so **the command above cannot automatically be replaced with `java -jar target/packaging-demo-1.0.0.jar`**.
 
-Trên Windows PowerShell, các lệnh Maven và JDK tương tự:
+On Windows PowerShell, the Maven and JDK commands are analogous:
 
 ```powershell
 mvn.cmd -B clean prepare-package
@@ -333,34 +333,34 @@ jar.exe tf target/packaging-demo-1.0.0.jar
 java.exe -cp target/packaging-demo-1.0.0.jar vn.example.packaging.App
 ```
 
-Nếu dùng Maven Wrapper, thay `mvn` bằng `./mvnw` trên Linux/macOS hoặc `mvn.cmd` bằng `.\mvnw.cmd` trên Windows. Các file `mvnw`/`mvnw.cmd` cần thực sự tồn tại trong dự án; ví dụ này chỉ mô tả ba file tối thiểu khi Maven đã cài.
+If using Maven Wrapper, replace `mvn` with `./mvnw` on Linux/macOS or `mvn.cmd` with `.\mvnw.cmd` on Windows. The `mvnw`/`mvnw.cmd` files must actually exist in the project; this example only describes the three minimal files when Maven is already installed.
 
-## 6. Khi nào artifact xuất hiện, và nó nằm ở đâu?
+## 6. When Does the Artifact Appear, and Where Does It Live?
 
-Đối với POM ví dụ, có thể quan sát sự khác biệt qua bảng:
+For the example POM, the difference can be observed in this table:
 
-| Lệnh chạy từ trạng thái sạch | Đầu ra điển hình | Có JAR chính? |
+| Command Run from Clean State | Typical Outputs | Main JAR Exists? |
 | --- | --- | --- |
-| `mvn clean compile` | `target/classes/.../App.class` | Chưa |
-| `mvn clean test` | Classes, test output nếu có test | Chưa |
-| `mvn clean prepare-package` | Classes cộng `target/classes/build-note.txt` | Chưa |
-| `mvn clean package` | Các đầu ra trên cộng `target/packaging-demo-1.0.0.jar` | **Có** |
-| `mvn clean verify` | JAR cộng các kết quả xác minh phụ thuộc cấu hình | **Có** |
-| `mvn clean install` | JAR và artifact được cài vào local repository | **Có** |
+| `mvn clean compile` | `target/classes/.../App.class` | Not yet |
+| `mvn clean test` | Classes, test outputs if tests exist | Not yet |
+| `mvn clean prepare-package` | Classes plus `target/classes/build-note.txt` | Not yet |
+| `mvn clean package` | Outputs above plus `target/packaging-demo-1.0.0.jar` | **Yes** |
+| `mvn clean verify` | JAR plus verification results depending on config | **Yes** |
+| `mvn clean install` | JAR and artifact installed into local repository | **Yes** |
 
-Các dòng mô tả **ví dụ packaging JAR và bindings đã khai báo**, không phải lời hứa với mọi loại packaging. Nếu bạn gắn một goal tự tạo ZIP tại `prepare-package`, nó có thể tạo một file ZIP sớm hơn; điều đó không đồng nghĩa goal đóng gói chính tại `package` đã chạy. Ngược lại, với `<packaging>pom</packaging>`, `mvn package` không tạo JAR chính theo mặc định.
+The rows describe **the JAR packaging example and declared bindings**, not a promise for all packaging types. If you bind a goal creating a ZIP at `prepare-package`, it might create a ZIP file earlier; that does not mean the main packaging goal at `package` ran. Conversely, with `<packaging>pom</packaging>`, `mvn package` creates no main JAR by default.
 
-### 6.1. target/classes khác JAR
+### 6.1. target/classes vs. JAR
 
-- `target/classes`: dạng **unpacked** chứa class/resource để công cụ build khác xử lý.
-- `target/packaging-demo-1.0.0.jar`: file ZIP/JAR chứa class/resource đã đóng gói và metadata.
-- `~/.m2/repository/vn/example/packaging-demo/1.0.0/...`: artifact được **install** sau `mvn install`, thường bao gồm POM và JAR tương ứng, chưa có chỉ sau `mvn package`.
+- `target/classes`: **unpacked** form holding classes/resources for other build tools to process.
+- `target/packaging-demo-1.0.0.jar`: ZIP/JAR file holding packaged classes/resources and metadata.
+- `~/.m2/repository/vn/example/packaging-demo/1.0.0/...`: artifact **installed** after `mvn install`, typically including the corresponding POM and JAR, not yet present after `mvn package` alone.
 
-Từ góc nhìn của Maven, artifact chính được quản lý theo tọa độ `vn.example:packaging-demo:1.0.0`. File trong `target` mới là sản phẩm build tại workspace; `install`/`deploy` sử dụng artifact do giai đoạn package gắn vào project.
+From Maven's perspective, the main artifact is managed by coordinates `vn.example:packaging-demo:1.0.0`. Files in `target` are workspace build products; `install`/`deploy` use the artifact attached to the project by the package stage.
 
-### 6.2. finalName, classifier và attached artifacts
+### 6.2. finalName, classifier, and attached artifacts
 
-Ví dụ:
+Example:
 
 ```xml
 <build>
@@ -368,13 +368,13 @@ Ví dụ:
 </build>
 ```
 
-Khi đặt đoạn này trong POM JAR ví dụ, tên file trong `target` thường trở thành `release-app.jar`. Tuy nhiên, **tọa độ** vẫn là `vn.example:packaging-demo:1.0.0`. Khi artifact được cài/publish, Maven repository sử dụng quy tắc định danh artifact theo tọa độ; `finalName` không đổi `artifactId` hoặc `version`.
+When placed inside the example JAR POM, the filename in `target` usually becomes `release-app.jar`. However, the **coordinates** remain `vn.example:packaging-demo:1.0.0`. When the artifact is installed/published, Maven repositories follow coordinate-based artifact naming rules; `finalName` does not change `artifactId` or `version`.
 
-Nếu cấu hình thêm `maven-source-plugin` để tạo source JAR hoặc `maven-javadoc-plugin` để tạo tài liệu JAR, Maven có thể **attach** các artifact mang classifier như `sources`, `javadoc`. Chúng khác JAR chính. Một file tùy ý tạo trong `target` sẽ không tự được Maven install/deploy nếu chưa được plugin attach theo đúng cơ chế.
+If you additionally configure `maven-source-plugin` to create a source JAR or `maven-javadoc-plugin` to create a documentation JAR, Maven can **attach** artifacts carrying classifiers such as `sources` and `javadoc`. These differ from the main JAR. An arbitrary file created in `target` will not automatically be installed/deployed by Maven unless attached by a plugin using the proper mechanism.
 
-### 6.3. Multi-module và packaging POM
+### 6.3. Multi-Module and POM Packaging
 
-Dự án có POM root `<packaging>pom</packaging>` và `<modules>`:
+A project with root POM `<packaging>pom</packaging>` and `<modules>`:
 
 ```xml
 <packaging>pom</packaging>
@@ -384,16 +384,16 @@ Dự án có POM root `<packaging>pom</packaging>` và `<modules>`:
 </modules>
 ```
 
-Đây là **đoạn POM**, không phải tài liệu XML độc lập. `mvn package` ở root thường chạy reactor gồm các module được chọn. Root packaging `pom` không tạo JAR chính theo mặc định; module `api`/`service` có thể tạo JAR/WAR riêng nếu packaging và cấu hình của chúng yêu cầu. Không tìm thấy file `target/root.jar` không đồng nghĩa cả reactor đóng gói lỗi.
+This is a **POM snippet**, not a standalone XML document. `mvn package` at the root normally runs a reactor covering the selected modules. Root packaging `pom` produces no main JAR by default; modules `api`/`service` may produce their own JARs/WARs if their packaging and configuration call for it. Not finding `target/root.jar` does not mean the reactor failed packaging.
 
-## 7. Bind goal vào phase đúng cách
+## 7. Binding Goals to Phases Properly
 
-Có hai nguồn goal được chạy khi gọi `mvn package`:
+There are two sources of goals executed when running `mvn package`:
 
-1. **Goal mặc định theo packaging**: ví dụ JAR binding `resources:resources` tại `process-resources`, `compiler:compile` tại `compile`, `surefire:test` tại `test` và `jar:jar` tại `package`.
-2. **Goal do POM/profile/plugin thêm vào** qua `<executions>`: ví dụ `resources:copy-resources` tại `prepare-package`.
+1. **Default goals by packaging**: e.g., JAR binds `resources:resources` at `process-resources`, `compiler:compile` at `compile`, `surefire:test` at `test`, and `jar:jar` at `package`.
+2. **Goals added by POM/profile/plugins** via `<executions>`: e.g., `resources:copy-resources` at `prepare-package`.
 
-Khi khai báo execution:
+When declaring an execution:
 
 ```xml
 <execution>
@@ -405,27 +405,27 @@ Khi khai báo execution:
 </execution>
 ```
 
-Đoạn này cần nằm trong một `<plugin>` hỗ trợ goal `copy-resources` và có cấu hình cần thiết (như `outputDirectory`, `resources`). Một `<execution>` không xác định đủ plugin/goal không thể hoạt động độc lập. `<id>` hữu ích để Maven và POM inheritance nhận diện execution khi merge/cấu hình chồng nhau.
+This snippet needs to sit inside a `<plugin>` supporting the `copy-resources` goal and have required configuration (like `outputDirectory`, `resources`). An `<execution>` without sufficient plugin/goal context cannot operate standalone. `<id>` helps Maven and POM inheritance identify executions when merging/overlapping configs.
 
-**Thứ tự chạy:** Maven đi theo thứ tự phase. Khi nhiều goal gắn cùng phase, thứ tự có thể phụ thuộc lifecycle binding, thứ tự khai báo và khả năng điều chỉnh execution. Với những goal cùng phase, không nên dựa vào việc tên plugin đứng trước trong log trên mọi phiên bản; kiểm tra effective POM và log thực tế, đồng thời đặt bước phụ thuộc vào phase thích hợp nếu có thể.
+**Execution order:** Maven follows phase order. When multiple goals bind to the same phase, order may depend on lifecycle bindings, declaration order, and execution tuning. For goals in the same phase, do not rely on a plugin's name appearing earlier in logs across all versions; check effective POM and actual logs, and place dependent steps in appropriate phases whenever possible.
 
-**Tránh gọi goal đóng gói trực tiếp để thay thế lifecycle:**
+**Avoid invoking the packaging goal directly in place of the lifecycle:**
 
 ```bash
 mvn jar:jar
 ```
 
-Lệnh này gọi một goal của JAR Plugin trực tiếp, không đương nhiên thực thi toàn bộ chuỗi `compile → test → prepare-package` như `mvn package`. Nếu `target/classes` chưa có, JAR có thể thiếu class/resource hoặc goal thất bại. Muốn có sản phẩm build đáng tin, ưu tiên:
+This command invokes a JAR Plugin goal directly and does not automatically execute the full `compile → test → prepare-package` sequence like `mvn package`. If `target/classes` does not exist yet, the JAR may lack classes/resources or the goal may fail. To obtain a reliable build artifact, prefer:
 
 ```bash
 mvn clean package
 ```
 
-Nếu có nhu cầu chạy một goal độc lập, cần hiểu rõ preconditions và các output đã có.
+If there is a need to run a goal standalone, clearly understand its preconditions and existing outputs.
 
-## 8. Kiểm tra bằng lệnh Maven và log
+## 8. Inspecting via Maven Commands and Logs
 
-Những lệnh hữu ích khi không chắc plugin nào chạy ở phase nào:
+Useful commands when unsure which plugin runs at which phase:
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
@@ -433,49 +433,49 @@ mvn -B clean prepare-package
 mvn -B package
 ```
 
-`help:effective-pom` là goal của Maven Help Plugin; nó tạo POM đã hợp nhất từ parent, profiles, defaults và phần cấu hình được kế thừa. Nếu plugin Help chưa nằm trong cache hoặc mạng bị chặn, lệnh này có thể thất bại vì không resolve được plugin, chứ không phải cấu trúc lifecycle sai.
+`help:effective-pom` is a goal of Maven Help Plugin; it generates the merged POM from parent, profiles, defaults, and inherited configuration. If Help Plugin is not cached or the network is blocked, this command can fail due to plugin resolution, not because the lifecycle structure is wrong.
 
-Trong log hãy tìm goal có tên như:
+In the log, look for goals named like:
 
 ```text
 --- resources:3.3.1:copy-resources (copy-build-note) @ packaging-demo ---
 --- jar:3.4.2:jar (default-jar) @ packaging-demo ---
 ```
 
-Đó là **mẫu log minh họa**, không cam kết chuỗi chữ, format hay vị trí chính xác của các dòng giữa mọi Maven/plugin version. Điều quan trọng là quan sát `copy-resources` chạy tại `prepare-package` **trước** `jar:jar` ở `package`.
+These are **illustrative log samples**, not promising exact wording, formatting, or positions across all Maven/plugin versions. The key thing is observing `copy-resources` running at `prepare-package` **before** `jar:jar` at `package`.
 
-Cách kiểm tra thực tế không dựa vào log duy nhất:
+Practical verification should not rely solely on logs:
 
-- Trước `package`: kiểm tra `target/classes/build-note.txt` và `target/classes/vn/example/packaging/App.class`.
-- Sau `package`: kiểm tra có `target/packaging-demo-1.0.0.jar`, xem `jar tf` có cả class và resource.
-- Chạy Java bằng `java -cp` để chứng minh resource có thể được tải từ artifact.
-- Nếu project còn chạy Shade/Repackage hoặc goal bổ sung, xác định chúng tạo/đổi/attach artifact nào trước khi kết luận file cuối cùng.
+- Before `package`: check `target/classes/build-note.txt` and `target/classes/vn/example/packaging/App.class`.
+- After `package`: check that `target/packaging-demo-1.0.0.jar` exists, and inspect `jar tf` for both class and resource.
+- Run Java via `java -cp` to prove the resource can be loaded from the artifact.
+- If the project also runs Shade/Repackage or additional goals, identify which artifacts they create/modify/attach before concluding which file is final.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Resolutions
 
-| Hiểu nhầm / lỗi | Nguyên nhân | Cách xử lý |
+| Misconception / Error | Cause | Resolution |
 | --- | --- | --- |
-| “`mvn prepare-package` phải tạo JAR.” | Goal đóng JAR mặc định nằm ở `package` | Chạy `mvn package`; kiểm tra execution thực tế |
-| “`mvn package` không chạy prepare-package.” | Maven chạy tuần tự các phase đến mốc được gọi | Gắn goal chuẩn bị ở `<phase>prepare-package</phase>` |
-| Chạy `prepare-package` rồi thấy JAR cũ | File từ lần build trước còn trong `target` | Dùng `mvn clean prepare-package` khi đối chiếu |
-| File thêm trước package không có trong JAR | Copy sai thư mục, phase quá muộn, bị exclude hoặc plugin ghi đè | Kiểm tra `target/classes` và cấu hình JAR/WAR plugin |
-| Unit test không đọc được file sinh ở prepare-package | Phase `test` chạy trước `prepare-package` | Sinh file ở phase sớm hơn nếu test cần |
-| Gõ `mvn jar:jar` trên project sạch và JAR thiếu class | Goal gọi trực tiếp, bỏ qua compile/test | Chạy `mvn package` |
-| `target` có JAR mà `~/.m2/repository` chưa có | `package` chưa cài artifact | Chạy `mvn install` nếu thật sự cần local install |
-| JAR không chạy bằng `java -jar` | Thiếu `Main-Class` hoặc runtime classpath | Cấu hình manifest, dependency strategy; thử `java -cp` |
-| Build thành công nhưng không có JAR ở root | Root packaging `pom`, hoặc output/finalName đã tùy chỉnh | Kiểm tra module/packaging, target file và effective POM |
-| Có nhiều JAR trong `target` | Source/test/shade/spring-boot plugin tạo hoặc attach artifact thêm | Phân biệt main artifact, classifier và attached artifacts |
+| “`mvn prepare-package` must create a JAR.” | Default JAR packaging goal sits at `package` | Run `mvn package`; check actual executions |
+| “`mvn package` skips prepare-package.” | Maven runs phases sequentially up to the invoked milestone | Bind preparation goal at `<phase>prepare-package</phase>` |
+| Ran `prepare-package` and saw an old JAR | File from a previous build remained in `target` | Use `mvn clean prepare-package` when comparing |
+| File added before package is missing from JAR | Copied to wrong directory, phase too late, excluded, or overwritten by plugin | Check `target/classes` and JAR/WAR plugin config |
+| Unit tests cannot read file generated in prepare-package | The `test` phase runs before `prepare-package` | Generate the file in an earlier phase if tests need it |
+| Typed `mvn jar:jar` on a clean project and JAR lacks classes | Direct goal invocation skips compile/test | Run `mvn package` |
+| `target` has JAR yet `~/.m2/repository` does not | `package` does not install the artifact | Run `mvn install` if local install is actually needed |
+| JAR fails to run with `java -jar` | Missing `Main-Class` or runtime classpath | Configure manifest, dependency strategy; try `java -cp` |
+| Build succeeds yet no JAR at root | Root packaging is `pom`, or customized output/finalName | Check modules/packaging, target files, and effective POM |
+| Multiple JARs in `target` | Source/test/shade/spring-boot plugins create or attach extra artifacts | Distinguish main artifact, classifier, and attached artifacts |
 
-### Câu hỏi kiểm tra nhanh
+### Quick Check Question
 
-**Tình huống:** một POM `jar` khai báo `resources:copy-resources` ở `prepare-package` và dùng `jar:jar` mặc định ở `package`. Nếu chạy `mvn clean prepare-package` rồi `mvn package`, sau mỗi lệnh có thể mong đợi gì?
+**Scenario:** a `jar` POM declares `resources:copy-resources` at `prepare-package` and uses the default `jar:jar` at `package`. If running `mvn clean prepare-package` and then `mvn package`, what can be expected after each command?
 
-**Đáp án:** sau lệnh đầu, mã đã compile và các resource chuẩn bị đã có ở output directory, nhưng chưa có JAR mới vì phase `package` chưa chạy. Sau lệnh thứ hai, Maven chạy các phase đến `package`, goal `jar:jar` đóng class/resource thành JAR chính. Nếu dự án có plugin/goal khác được bind thêm, cần xét chúng để biết toàn bộ output.
+**Answer:** after the first command, code has compiled and prepared resources exist in the output directory, yet there is no new JAR because the `package` phase has not run. After the second command, Maven runs phases up to `package`, and `jar:jar` packages classes/resources into the main JAR. If the project has other bound plugins/goals, examine them to know the full output.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
-- [Apache Maven — Lifecycle Reference và built-in bindings](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html#lifecycle-reference)
+- [Apache Maven — Lifecycle Reference and built-in bindings](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html#lifecycle-reference)
 - [Apache Maven Resources Plugin — Copy Resources](https://maven.apache.org/plugins/maven-resources-plugin/examples/copy-resources.html)
 - [Apache Maven JAR Plugin — Usage](https://maven.apache.org/plugins/maven-jar-plugin/usage.html)
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)

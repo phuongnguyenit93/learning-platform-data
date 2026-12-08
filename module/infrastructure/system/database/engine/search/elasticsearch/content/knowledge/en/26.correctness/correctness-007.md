@@ -1,40 +1,40 @@
-# Replica promotion, primary term và phục hồi khi node hỏng
+# Replica Promotion, Primary Term, and Recovery After Node Failure
 
-## 1. Bài toán tính đúng đắn khi node dữ liệu gặp sự cố
+## 1. The Correctness Problem When a Data Node Fails
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch phân phối document qua primary shard và replica shard để mở rộng khả năng lưu trữ, tìm kiếm và duy trì tính sẵn sàng. Khi một data node dừng đột ngột, shard copy trên node đó không còn phục vụ được. Cluster phải quyết định bản sao nào có thể tiếp tục làm primary, cách xử lý những thao tác ghi đang dang dở và cách tạo lại replica để khôi phục mức dự phòng.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch distributes documents across primary and replica shards to scale storage and search while maintaining availability. When a data node stops unexpectedly, the shard copies on that node can no longer serve requests. The cluster must decide which copy may continue as primary, how to handle in-flight write operations, and how to rebuild replicas to restore redundancy.
 
-Đây không chỉ là bài toán chuyển vai trò. Nếu chọn nhầm một bản sao cũ làm primary, các thao tác ghi mới có thể bị mất hoặc bị ghi đè. Nếu node cũ quay lại sau khi cluster đã promote replica khác, hai bản sao không được tự do tiếp tục nhận ghi như hai primary độc lập. Elasticsearch dùng cluster state, in-sync allocation IDs, primary term, sequence numbers và checkpoints để quản lý quyền ghi và lịch sử của từng shard.
+This is not merely a role-switching exercise. If an outdated copy is mistakenly chosen as primary, recent write operations can be lost or overwritten. If the old node rejoins after the cluster has promoted another replica, the two copies must not freely continue accepting writes as two independent primaries. Elasticsearch uses the cluster state, in-sync allocation IDs, primary terms, sequence numbers, and checkpoints to govern write authority and per-shard history.
 
-Bài học này giải thích quá trình từ lúc node rời cluster đến lúc replica được promote, shard được phục hồi và replica mới trở lại trạng thái in-sync.
+This lesson explains the process from the moment a node leaves the cluster to replica promotion, shard recovery, and returning a new replica to an in-sync state.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt primary shard, replica shard và shard allocation.
-2. Giải thích in-sync allocation IDs và vì sao chúng quyết định bản sao nào được phép promote.
-3. Mô tả primary promotion và vai trò của primary term.
-4. Phân biệt sequence number, local checkpoint và global checkpoint.
-5. Hiểu cách Elasticsearch xử lý write đang dang dở khi primary hoặc replica lỗi.
-6. Phân biệt `wait_for_active_shards` với replication acknowledgment.
-7. Mô tả peer recovery theo operation-based và file-based recovery.
-8. Giải thích delayed allocation, allocation awareness và các điều kiện khiến shard không thể phục hồi.
-9. Dùng Cluster Health, CAT Shards, Allocation Explain và Recovery API để điều tra.
-10. Lập quy trình xử lý an toàn khi primary mất, replica mất hoặc toàn bộ bản sao in-sync không còn.
+1. Distinguish primary shards, replica shards, and shard allocations.
+2. Explain in-sync allocation IDs and why they determine which copy can be promoted.
+3. Describe primary promotion and the role of the primary term.
+4. Distinguish sequence numbers, local checkpoints, and global checkpoints.
+5. Understand how Elasticsearch handles in-flight writes when a primary or replica fails.
+6. Distinguish `wait_for_active_shards` from replication acknowledgment.
+7. Describe peer recovery via operation-based and file-based recovery.
+8. Explain delayed allocation, allocation awareness, and conditions that block shard recovery.
+9. Use Cluster Health, CAT Shards, Allocation Explain, and Recovery APIs for investigation.
+10. Establish safe procedures for primary loss, replica loss, or total loss of in-sync copies.
 
-## 2. Primary và replica trong một shard group
+## 2. Primary and Replica Within a Shard Group
 
-### 2.1. Mỗi shard có một primary đang giữ quyền ghi
+### 2.1. Each Shard Has One Active Primary Holding Write Authority
 
-Một index được chia thành các primary shards. Mỗi primary shard có thể có zero hoặc nhiều replica copies. Các bản sao thuộc cùng một shard group chứa cùng logical history của document, dù Lucene segment và file trên từng node có thể khác nhau do merge độc lập.
+An index is split into primary shards. Each primary shard can have zero or more replica copies. Copies belonging to the same shard group hold the same logical document history, even though Lucene segments and files on individual nodes may differ due to independent merges.
 
-- **Primary shard** nhận write operation đầu tiên, gán sequence number và điều phối việc replicate operation.
-- **Replica shard** nhận operation từ primary, áp dụng cùng lịch sử và có thể phục vụ search/read.
-- **Shard copy** là một bản vật lý của shard trên một node.
-- **Shard allocation** là quyết định shard copy được đặt trên node nào và giữ vai trò primary hay replica.
+- **Primary shard**: receives write operations first, assigns sequence numbers, and coordinates operation replication.
+- **Replica shard**: receives operations from the primary, applies the same history, and can serve search/read requests.
+- **Shard copy**: a physical copy of a shard on a node.
+- **Shard allocation**: the decision of which node holds a shard copy and whether it serves as primary or replica.
 
-Elasticsearch không đặt primary và replica của cùng một shard trên cùng một node. Điều này tránh việc một node hỏng làm mất tất cả bản sao của shard đó.
+Elasticsearch never places a primary and replica of the same shard on the same node. This prevents a single node failure from wiping out all copies of that shard.
 
-Ví dụ một index có một primary và hai replicas:
+Example of an index with one primary and two replicas:
 
 ```mermaid
 flowchart LR
@@ -51,96 +51,96 @@ flowchart LR
     P -->|"replicate operations"| R2
 ```
 
-Khi primary nhận một operation, nó gán sequence number rồi chuyển operation đến các replica đang tham gia replication group. Replica không tự quyết định một lịch sử ghi riêng. Primary là điểm điều phối cho shard group.
+When the primary receives an operation, it assigns a sequence number and forwards the operation to the replicas participating in the replication group. Replicas do not invent an independent write history. The primary is the coordinator for the shard group.
 
-### 2.2. Vai trò của master node
+### 2.2. Role of the Master Node
 
-Master-eligible nodes tham gia bầu chọn elected master. Elected master quản lý cluster state, bao gồm node membership, shard routing, primary/replica assignments và metadata như primary terms, in-sync allocation IDs.
+Master-eligible nodes participate in electing an elected master. The elected master manages the cluster state, including node membership, shard routing, primary/replica assignments, and metadata such as primary terms and in-sync allocation IDs.
 
-Khi data node rời cluster:
+When a data node leaves the cluster:
 
-1. Cluster phát hiện node không còn tham gia.
-2. Elected master cập nhật cluster state và đánh dấu các shard copy trên node đó là không còn active.
-3. Với shard có primary bị mất, master chọn một replica hợp lệ để promote nếu có bản sao in-sync.
-4. Với replica bị mất, master có thể trì hoãn việc tạo replica thay thế trong một khoảng thời gian.
-5. Khi node trở lại hoặc node mới được thêm, shard allocation và recovery tiếp tục.
+1. The cluster detects that the node is no longer participating.
+2. The elected master updates the cluster state and marks shard copies on that node as no longer active.
+3. For shards whose primary was lost, the master selects an eligible replica to promote if an in-sync copy exists.
+4. For lost replicas, the master may delay creating replacement replicas for a configured period.
+5. When the node returns or a new node joins, shard allocation and recovery proceed.
 
-Master election và primary promotion là hai sự kiện khác nhau. Nếu master node bị mất nhưng data node đang giữ primary shard vẫn hoạt động, cluster có thể bầu master mới mà không cần thay primary của shard đó. Primary term chỉ tăng khi primary shard được gán lại/promote theo quy tắc của Elasticsearch.
+Master election and primary promotion are distinct events. If a master node fails while the data node holding a primary shard remains healthy, the cluster can elect a new master without changing that shard's primary. The primary term increments only when a primary shard is reassigned/promoted according to Elasticsearch rules.
 
-### 2.3. Cluster health sau sự cố
+### 2.3. Cluster Health After an Incident
 
-| Health | Trạng thái shard | Ý nghĩa |
+| Health | Shard state | Meaning |
 | --- | --- | --- |
-| `green` | Tất cả primary và replica được assign | Cluster đạt số bản sao được cấu hình. |
-| `yellow` | Tất cả primary được assign, có replica chưa assign | Dữ liệu chính vẫn phục vụ được nhưng khả năng chịu lỗi giảm. |
-| `red` | Ít nhất một primary chưa assign | Một phần dữ liệu không khả dụng cho một số thao tác đọc/ghi. |
+| `green` | All primaries and replicas are assigned | The cluster has all configured copies. |
+| `yellow` | All primaries are assigned, some replicas are unassigned | Primary data remains servable, but fault tolerance is reduced. |
+| `red` | At least one primary is unassigned | Part of the data is unavailable for certain read/write operations. |
 
-`yellow` không có nghĩa là mất document. Nó báo rằng cluster không còn đủ shard copies như cấu hình. `red` có nghĩa là ít nhất một primary shard không hoạt động; search/indexing trên các shard bị ảnh hưởng có thể thất bại.
+`yellow` does not mean documents were lost. It indicates the cluster currently lacks the full configured number of shard copies. `red` means at least one primary shard is inactive; search and indexing on affected shards may fail.
 
-## 3. In-sync allocation IDs: điều kiện an toàn để promote
+## 3. In-Sync Allocation IDs: Safety Precondition for Promotion
 
-### 3.1. Allocation ID nhận diện từng shard copy
+### 3.1. Allocation IDs Identify Each Shard Copy
 
-Mỗi shard copy có allocation ID riêng. Elected master duy trì tập **in-sync allocation IDs** trong cluster state cho từng shard. Tập này đại diện cho các shard copies được xem là có thể tiếp tục lịch sử ghi của shard.
+Each shard copy has its own allocation ID. The elected master maintains the set of **in-sync allocation IDs** in the cluster state for every shard. This set represents the shard copies considered eligible to continue the shard's write history.
 
-In-sync allocation IDs là metadata nội bộ do Elasticsearch quản lý. Người vận hành không tự sửa danh sách này để ép một node làm primary.
+In-sync allocation IDs are internal metadata managed by Elasticsearch. Operators must never manually edit this list to force a node to become primary.
 
-Khi master cần gán một shard copy làm primary từ dữ liệu đã tồn tại trên disk, nó kiểm tra allocation ID của bản sao đó có nằm trong tập in-sync hiện tại hay không. Cơ chế này ngăn một bản sao cũ, đã bị loại khỏi tập in-sync, tự trở thành primary chỉ vì node của nó vừa quay lại.
+When the master needs to assign a shard copy as primary using existing data on disk, it checks whether that copy's allocation ID is in the current in-sync set. This prevents an outdated copy—previously removed from the in-sync set—from becoming primary merely because its node came back online.
 
-### 3.2. Vì sao cần đánh dấu bản sao cũ là stale?
+### 3.2. Why Must Stale Copies Be Marked Out of Sync?
 
-Giả sử shard có primary trên node A và replica trên node B. Cả hai đang in-sync. Node A gặp sự cố; B được promote thành primary và tiếp tục nhận write. Khi đó, dữ liệu trên disk của A có thể thiếu các operation được ghi sau thời điểm A rời cluster.
+Suppose a shard has its primary on node A and replica on node B, both in-sync. Node A fails; B is promoted to primary and continues accepting writes. Data on node A's disk is now missing operations written after A left the cluster.
 
-Nếu A quay lại và được phép trở thành primary chỉ dựa trên việc nó có một shard store hợp lệ, những operation mới đã ghi trên B có thể biến mất khỏi lịch sử shard. Vì vậy, Elasticsearch dùng cluster state để xác định bản sao nào còn thuộc tập in-sync; bản sao cũ không còn hợp lệ phải được phục hồi từ primary hiện tại trước khi trở lại làm replica.
+If A returns and were allowed to become primary solely because it has a valid shard store, recent operations written on B could vanish from the shard history. Therefore, Elasticsearch uses the cluster state to track which copies remain in the in-sync set; an invalid stale copy must recover from the current primary before serving again as a replica.
 
-### 3.3. Kịch bản promotion an toàn
+### 3.3. Safe Promotion Scenario
 
-Giả sử:
+Suppose:
 
-| Thời điểm | Node A | Node B | Primary term |
+| Moment | Node A | Node B | Primary term |
 | --- | --- | --- | --- |
-| Bình thường | Primary, in-sync | Replica, in-sync | 7 |
-| A rời cluster | Không khả dụng | Replica đang hoạt động | 7 |
-| B được promote | Không khả dụng | Primary mới | 8 |
-| A quay lại | Copy cũ, cần recovery | Primary hiện tại | 8 |
-| Recovery hoàn tất | Replica mới, in-sync | Primary | 8 |
+| Normal | Primary, in-sync | Replica, in-sync | 7 |
+| A leaves cluster | Unavailable | Active replica | 7 |
+| B is promoted | Unavailable | New primary | 8 |
+| A returns | Stale copy, needs recovery | Current primary | 8 |
+| Recovery finishes | New replica, in-sync | Primary | 8 |
 
-Các con số chỉ minh họa. Primary term là số tăng đơn điệu theo từng shard; không phải một version chung cho toàn cluster hay toàn index.
+Numbers are illustrative only. The primary term is a monotonically increasing per-shard number, not a cluster-wide or index-wide version.
 
-### 3.4. Khi không còn bản sao in-sync
+### 3.4. When No In-Sync Copy Remains
 
-Nếu tất cả node đang giữ in-sync copies của một shard đều mất, Elasticsearch không thể tự chọn một bản sao cũ hoặc rỗng làm primary mà vẫn bảo đảm lịch sử ghi. Shard có thể ở trạng thái unassigned với allocation status `no_valid_shard_copy`.
+If all nodes holding in-sync copies of a shard are lost, Elasticsearch cannot safely pick an old or empty copy as primary while preserving write history. The shard can remain unassigned with allocation status `no_valid_shard_copy`.
 
-Các hướng xử lý:
+Options:
 
-1. Khôi phục node từng giữ bản sao in-sync và để Elasticsearch kiểm tra shard store.
-2. Nếu node không thể trở lại, restore index từ snapshot phù hợp.
-3. Chỉ khi đã chấp nhận nguy cơ mất dữ liệu, xem xét force-allocate một stale primary.
-4. Allocate empty primary là lựa chọn cuối cùng, vì nó khởi tạo shard rỗng và bỏ dữ liệu shard cũ.
+1. Recover a node that held an in-sync copy and let Elasticsearch inspect the shard store.
+2. If the node cannot return, restore the index from an appropriate snapshot.
+3. Only after accepting the risk of data loss, consider force-allocating a stale primary.
+4. Allocating an empty primary is a last resort, as it initializes an empty shard and discards the old shard's data.
 
-Không dùng `allocate_stale_primary` hoặc `allocate_empty_primary` để chữa `red` một cách máy móc. Hai thao tác này có thể làm mất dữ liệu và cần xác nhận rõ `accept_data_loss`.
+Never mechanically run `allocate_stale_primary` or `allocate_empty_primary` just to fix `red` status. Both commands can cause data loss and require explicit `accept_data_loss` confirmation.
 
-## 4. Primary promotion và primary term
+## 4. Primary Promotion and Primary Term
 
-### 4.1. Primary term là thế hệ quyền ghi của shard
+### 4.1. Primary Term Is the Shard's Write-Authority Generation
 
-**Primary term** là số thế hệ của primary shard. Khi primary được gán sau full cluster restart hoặc một replica được promote thành primary, term của shard được tăng. Mọi operation được primary xử lý đều gắn với primary term tại thời điểm operation đó được thực hiện.
+**Primary term** is the generation number of the primary shard. When a primary is assigned after a full cluster restart or a replica is promoted to primary, the shard's term increments. Every operation processed by a primary is tagged with the primary term at the time it executed.
 
-Primary term giúp phân biệt operation từ primary cũ và primary hiện tại. Khi một replica được promote, term mới cao hơn term cũ. Cơ chế này giúp ngăn operation cũ từ primary trước đó ghi đè lịch sử mới.
+Primary terms distinguish operations from an old primary versus the current primary. When a replica is promoted, the new term is higher than the old term. This prevents stale operations from a previous primary from overwriting newer history.
 
-Primary term:
+Primary terms:
 
-- Được theo dõi trong metadata của index/cluster state.
-- Tăng theo từng shard khi primary được gán/promote.
-- Được trả về trong response của một số write/get APIs dưới trường `_primary_term`.
-- Được dùng cùng sequence number cho optimistic concurrency control.
-- Không phải document version và cũng không phải sequence number.
+- Are tracked in index/cluster state metadata.
+- Increment per shard when a primary is assigned/promoted.
+- Are returned in certain write/get API responses under `_primary_term`.
+- Are used alongside sequence numbers for optimistic concurrency control.
+- Are neither document versions nor sequence numbers.
 
-### 4.2. Sequence number xác định operation trong lịch sử shard
+### 4.2. Sequence Numbers Locate Operations in Shard History
 
-Mỗi index, update hoặc delete operation được primary shard gán một sequence number. Sequence number tăng theo lịch sử operation của shard, giúp Elasticsearch phát hiện operation nào mới hơn và đồng bộ replica.
+Every index, update, or delete operation is assigned a sequence number by the primary shard. Sequence numbers advance along the shard's operation history, enabling Elasticsearch to identify newer operations and synchronize replicas.
 
-Ví dụ response của một lệnh index:
+Example response of an index command:
 
 ```http
 PUT /products/_doc/p-100
@@ -150,7 +150,7 @@ PUT /products/_doc/p-100
 }
 ```
 
-Response có thể chứa:
+Response may include:
 
 ```json
 {
@@ -168,28 +168,28 @@ Response có thể chứa:
 }
 ```
 
-Số `42` và `3` là ví dụ minh họa, không phải giá trị cố định. Sequence number xác định vị trí operation trong history; primary term xác định thế hệ primary đã tạo operation.
+`42` and `3` are illustrative examples, not fixed values. The sequence number identifies the operation's position in history; the primary term identifies the primary generation that created the operation.
 
-### 4.3. So sánh primary term, sequence number và document version
+### 4.3. Comparing Primary Term, Sequence Number, and Document Version
 
-| Khái niệm | Phạm vi | Mục đích |
+| Concept | Scope | Purpose |
 | --- | --- | --- |
-| Primary term | Một shard | Phân biệt thế hệ primary và operation do thế hệ đó tạo. |
-| Sequence number | Lịch sử operation của một shard | Thứ tự operation và đồng bộ các shard copies. |
-| `_version` | Một document | Versioning nội bộ của document qua các lần sửa/xóa. |
-| Allocation ID | Một shard copy | Nhận diện shard copy và xác định copy thuộc tập in-sync. |
+| Primary term | One shard | Distinguishes primary generations and operations created by each generation. |
+| Sequence number | One shard's operation history | Orders operations and synchronizes shard copies. |
+| `_version` | One document | Internal document versioning across edits/deletes. |
+| Allocation ID | One shard copy | Identifies a shard copy and tracks membership in the in-sync set. |
 
-Không so sánh `_version` của hai document khác nhau để suy ra thứ tự operation của shard. Cũng không dùng primary term như một số version của toàn index.
+Do not compare `_version` across two different documents to infer shard operation ordering. Likewise, do not treat primary term as an index-wide version number.
 
-### 4.4. Optimistic concurrency control
+### 4.4. Optimistic Concurrency Control
 
-Client có thể đọc document, lấy `_seq_no` và `_primary_term`, sau đó gửi update chỉ khi document chưa bị thay đổi kể từ lần đọc đó:
+Clients can read a document, capture `_seq_no` and `_primary_term`, and send an update that succeeds only if the document has not changed since that read:
 
 ```http
 GET /products/_doc/p-100
 ```
 
-Giả sử response trả `_seq_no: 42` và `_primary_term: 3`. Client gửi:
+Suppose the response returns `_seq_no: 42` and `_primary_term: 3`. The client sends:
 
 ```http
 PUT /products/_doc/p-100?if_seq_no=42&if_primary_term=3
@@ -200,9 +200,9 @@ PUT /products/_doc/p-100?if_seq_no=42&if_primary_term=3
 }
 ```
 
-Nếu document đã được cập nhật bởi client khác, cặp điều kiện cũ không còn khớp và Elasticsearch trả `409 version_conflict_engine_exception`. Client phải đọc lại document và quyết định cách hợp nhất thay đổi.
+If the document was updated by another client, the old condition pair no longer matches and Elasticsearch returns `409 version_conflict_engine_exception`. The client must re-read the document and decide how to merge changes.
 
-Khi search cần thông tin này, có thể thêm `seq_no_primary_term=true` để từng hit trả sequence number và primary term:
+When search needs this metadata, add `seq_no_primary_term=true` so each hit returns sequence number and primary term:
 
 ```http
 GET /products/_search?seq_no_primary_term=true
@@ -215,23 +215,23 @@ GET /products/_search?seq_no_primary_term=true
 }
 ```
 
-Optimistic concurrency control không thay thế replication. Nó bảo vệ thao tác cập nhật của client khỏi ghi đè một phiên bản document mới hơn.
+Optimistic concurrency control does not replace replication. It protects a client's update from overwriting a newer version of the document.
 
-## 5. Local checkpoint và global checkpoint
+## 5. Local Checkpoint and Global Checkpoint
 
-### 5.1. Local checkpoint
+### 5.1. Local Checkpoint
 
-Các operation trên shard được gắn sequence number. Do request được xử lý đồng thời, operation có thể hoàn tất không theo thứ tự sequence number. Vì vậy, chỉ biết sequence number lớn nhất đã thấy là chưa đủ để kết luận toàn bộ lịch sử trước đó đã được áp dụng.
+Operations on a shard receive sequence numbers. Because requests execute concurrently, operations can complete out of sequence-number order. Therefore, knowing only the highest sequence number seen is insufficient to conclude all prior history has been applied.
 
-**Local checkpoint** là sequence number cao nhất mà shard copy đã xử lý đầy đủ tất cả operation có sequence number nhỏ hơn hoặc bằng nó. Nếu copy đã xử lý operation 10, 11 và 13 nhưng còn thiếu 12, local checkpoint vẫn là 11, dù max sequence number đã thấy là 13.
+**Local checkpoint** is the highest sequence number for which a shard copy has completely processed all operations with sequence numbers less than or equal to it. If a copy has processed operations 10, 11, and 13 while 12 is still missing, the local checkpoint remains 11 even though the max sequence number seen is 13.
 
-### 5.2. Global checkpoint
+### 5.2. Global Checkpoint
 
-**Global checkpoint** là ranh giới sequence number mà tất cả shard copies đang thuộc replication group đã xử lý đầy đủ. Primary theo dõi local checkpoint của các copy để cập nhật global checkpoint.
+**Global checkpoint** is the sequence number boundary through which all shard copies currently in the replication group have completely processed operations. The primary tracks each copy's local checkpoint to advance the global checkpoint.
 
-Global checkpoint giúp Elasticsearch biết phần lịch sử nào đã được xác nhận trên các shard copies đang in-sync và phần nào có thể còn thiếu ở một copy. Những operation mới hơn global checkpoint có thể cần được replay hoặc xử lý khi một shard copy phục hồi sau sự cố.
+The global checkpoint tells Elasticsearch which portion of history is confirmed across active in-sync shard copies and which portion might still be missing on a copy. Operations newer than the global checkpoint may need to be replayed or reconciled when a shard copy recovers from a failure.
 
-Ví dụ minh họa:
+Illustrative example:
 
 | Shard copy | Local checkpoint |
 | --- | ---: |
@@ -240,65 +240,65 @@ Ví dụ minh họa:
 | Replica C | 104 |
 | Global checkpoint | 103 |
 
-Trong ví dụ, tất cả copy đều đã xử lý liên tục đến sequence number 103. Primary đã tiến xa hơn, nhưng chưa thể đẩy global checkpoint vượt 103 vì replica B chưa xác nhận các operation tiếp theo.
+Here, every copy has processed contiguously up through sequence number 103. The primary has moved further ahead, yet cannot advance the global checkpoint past 103 because Replica B has not acknowledged subsequent operations.
 
-### 5.3. Global checkpoint không phải max sequence number
+### 5.3. Global Checkpoint Is Not Max Sequence Number
 
-Phân biệt:
+Distinguish:
 
-- `max_seq_no`: sequence number lớn nhất đã được cấp/quan sát trên shard copy.
-- `local_checkpoint`: ranh giới liên tục mà một shard copy đã xử lý.
-- `global_checkpoint`: ranh giới liên tục mà mọi copy trong replication group đã xử lý.
+- `max_seq_no`: highest sequence number assigned/observed on a shard copy.
+- `local_checkpoint`: contiguous boundary processed by one shard copy.
+- `global_checkpoint`: contiguous boundary processed by all copies in the replication group.
 
-Một operation có sequence number cao có thể đã tồn tại trên primary nhưng chưa được tất cả replica áp dụng. Vì vậy, max sequence number không phải bằng chứng rằng operation đã an toàn trên mọi bản sao.
+An operation with a high sequence number may exist on the primary before all replicas have applied it. Hence, `max_seq_no` is not proof that the operation is safe on every copy.
 
-Các operation nằm sau global checkpoint có thể chưa được xác nhận trên mọi shard copy đang in-sync. Nếu primary lỗi ở thời điểm này, Elasticsearch phải đối chiếu history khi promotion/recovery; client cũng không nên suy ra kết quả của một request timeout chỉ từ max sequence number.
+Operations beyond the global checkpoint may not yet be confirmed across all in-sync shard copies. If the primary fails at this moment, Elasticsearch must reconcile history during promotion/recovery; clients also must not infer the outcome of a timed-out request solely from max sequence numbers.
 
-### 5.4. Checkpoint và phục hồi
+### 5.4. Checkpoints and Recovery
 
-Khi một replica quay lại, Elasticsearch so sánh lịch sử và checkpoint của replica với primary hiện tại. Nếu những operation còn thiếu vẫn được giữ trong history có thể replay, hệ thống có thể đồng bộ phần operation thiếu thay vì copy toàn bộ shard data.
+When a replica rejoins, Elasticsearch compares the replica's history and checkpoint against the current primary. If the missing operations are still retained in replayable history, the system can sync just the missing operations rather than copying all shard data.
 
-Nếu không thể replay đủ history, recovery phải chuyển sang phương án đồng bộ file. Global checkpoint giúp xác định ranh giới an toàn của operation history; retention leases và soft deletes hỗ trợ giữ operation cần thiết cho recovery trong khoảng thời gian phù hợp.
+If sufficient history cannot be replayed, recovery falls back to file-based syncing. Global checkpoints help determine safe boundaries of operation history; retention leases and soft deletes help preserve needed operations for recovery over an appropriate window.
 
-## 6. Write operation khi replica hoặc primary gặp sự cố
+## 6. Write Operations When a Replica or Primary Fails
 
-### 6.1. Luồng ghi cơ bản
+### 6.1. Basic Write Flow
 
-Một write operation đi qua các bước khái quát:
+A write operation broadly goes through these steps:
 
-1. Coordinating node định tuyến request đến primary shard.
-2. Primary kiểm tra operation, gán sequence number và áp dụng operation.
-3. Primary gửi operation đến các replica shard copies liên quan.
-4. Replica áp dụng operation và báo kết quả/checkpoint cho primary.
-5. Elasticsearch tổng hợp kết quả replication và trả response cho client.
+1. The coordinating node routes the request to the primary shard.
+2. The primary validates the operation, assigns a sequence number, and applies it.
+3. The primary sends the operation to the relevant replica shard copies.
+4. Replicas apply the operation and report results/checkpoints back to the primary.
+5. Elasticsearch aggregates replication results and returns the response to the client.
 
-Các bước thực tế có xử lý retry, concurrency, shard failure và cluster-state changes. Không nên coi việc gửi operation đến replica là một thao tác đồng bộ đơn giản theo từng request.
+Actual execution handles retries, concurrency, shard failures, and cluster-state updates. Do not think of sending operations to replicas as a simple per-request synchronous RPC.
 
-### 6.2. Primary lỗi trong lúc một write đang chạy
+### 6.2. Primary Fails Mid-Write
 
-Nếu primary lỗi giữa lúc xử lý write, client có thể nhận timeout hoặc lỗi dù operation đã được áp dụng trên một hoặc nhiều shard copies. Sau promotion, operation history và sequence numbers giúp Elasticsearch xác định trạng thái shard copies.
+If the primary fails mid-write, the client may receive a timeout or error even though the operation was applied on one or more shard copies. After promotion, operation history and sequence numbers enable Elasticsearch to reconcile shard copy states.
 
-Ứng dụng không nên tự suy luận rằng request timeout chắc chắn chưa ghi dữ liệu. Với thao tác có thể retry, hãy thiết kế idempotency ở tầng nghiệp vụ, ví dụ dùng document ID ổn định, external event ID hoặc kiểm tra trạng thái trước khi gửi lại.
+Applications must not assume a timed-out request failed to write. For retryable operations, design business-layer idempotency—such as deterministic document IDs, external event IDs, or state checks before resending.
 
-Nếu retry một lệnh tạo document với cùng ID, có thể dùng Create API để tránh ghi đè document đã tồn tại. Với cập nhật có điều kiện, dùng optimistic concurrency control.
+When retrying document creation with the same ID, use the Create API to avoid overwriting an existing document. For conditional updates, use optimistic concurrency control.
 
-### 6.3. Replica lỗi trong lúc write
+### 6.3. Replica Fails Mid-Write
 
-Primary có thể tiếp tục phục vụ khi một replica lỗi, sau khi cluster cập nhật trạng thái replication group và loại copy không còn hợp lệ khỏi tập in-sync theo cơ chế của Elasticsearch. Replica đó phải được phục hồi lại từ primary hiện tại trước khi trở lại trạng thái in-sync.
+The primary can continue serving when a replica fails, after the cluster updates the replication group state and removes the failed copy from the in-sync set per Elasticsearch's mechanism. That replica must later recover from the current primary before rejoining the in-sync set.
 
-Response write có trường `_shards` để báo số shard copies thành công/thất bại. Hãy đọc cả `successful`, `failed` và `failures`; chỉ nhìn HTTP status có thể bỏ qua thông tin replication quan trọng.
+Write responses include `_shards` reporting successful and failed shard copies. Read `successful`, `failed`, and `failures`; checking only HTTP status can miss important replication signals.
 
-### 6.4. wait_for_active_shards không phải bảo đảm replication cuối cùng
+### 6.4. `wait_for_active_shards` Does Not Guarantee Final Replication
 
-`wait_for_active_shards` xác định số shard copies phải active trước khi write bắt đầu:
+`wait_for_active_shards` specifies how many shard copies must be active before a write starts:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `1` (mặc định) | Chỉ cần primary active trước khi bắt đầu. |
-| `2` | Cần primary và ít nhất một replica active trước khi bắt đầu. |
-| `all` | Cần mọi shard copies đã cấu hình active trước khi bắt đầu. |
+| `1` (default) | Only the primary must be active before starting. |
+| `2` | Primary and at least one replica must be active before starting. |
+| `all` | All configured shard copies must be active before starting. |
 
-Ví dụ:
+Example:
 
 ```http
 PUT /orders/_doc/order-500?wait_for_active_shards=all
@@ -308,123 +308,123 @@ PUT /orders/_doc/order-500?wait_for_active_shards=all
 }
 ```
 
-Đặt `wait_for_active_shards=all` làm request chờ nếu chưa đủ shard copies active. Nhưng điều kiện này được kiểm tra trước khi operation bắt đầu; một replica vẫn có thể lỗi trong khi replication đang diễn ra. Response `_shards` cho biết số copy thực sự thành công/thất bại.
+Setting `wait_for_active_shards=all` makes the request wait if not enough shard copies are active. But this condition is checked before the operation begins; a replica can still fail while replication is underway. The `_shards` section of the response reports how many copies actually succeeded or failed.
 
-Do đó:
+Therefore:
 
-- `wait_for_active_shards` là precondition về availability trước write.
-- `_shards` là kết quả replication của operation.
-- Primary term và sequence numbers giúp giữ đúng lịch sử operation.
-- Replica count không thay thế snapshot backup.
+- `wait_for_active_shards` is an availability precondition before writing.
+- `_shards` is the replication outcome of the operation.
+- Primary terms and sequence numbers preserve correct operation history.
+- Replica count does not replace snapshot backups.
 
-## 7. Peer recovery: đưa shard copy trở lại in-sync
+## 7. Peer Recovery: Bringing a Shard Copy Back In-Sync
 
-### 7.1. Khi nào peer recovery chạy?
+### 7.1. When Does Peer Recovery Run?
 
-Peer recovery đồng bộ dữ liệu từ primary shard hiện tại sang một shard copy mới hoặc shard copy hiện có. Elasticsearch tự chạy peer recovery khi:
+Peer recovery syncs data from the current primary shard to a new or existing shard copy. Elasticsearch runs peer recovery automatically when:
 
-- Tạo lại shard copy bị mất sau node failure.
-- Tạo replica mới.
-- Relocate shard copy sang node khác để rebalance hoặc đáp ứng allocation settings.
+- Rebuilding a shard copy lost after a node failure.
+- Creating a new replica.
+- Relocating a shard copy to another node for rebalancing or to satisfy allocation settings.
 
-Recovery source là primary shard hiện tại. Replica target không tự lấy dữ liệu từ một bản sao tùy ý khác để quyết định lịch sử mới.
+The recovery source is the current primary shard. Target replicas do not arbitrarily pull data from another copy to establish new history.
 
-### 7.2. Operation-based recovery
+### 7.2. Operation-Based Recovery
 
-Nếu primary còn giữ operation history cần thiết và target có thể đối chiếu checkpoint, Elasticsearch có thể replay các operation bị thiếu. Cách này tránh phải truyền lại toàn bộ Lucene segment khi phần lớn dữ liệu trên target đã đúng.
+If the primary still retains the needed operation history and the target can align checkpoints, Elasticsearch can replay missing operations. This avoids transferring entire Lucene segments when most data on the target is already intact.
 
-Soft deletes và retention leases giúp giữ operation history trong khoảng thời gian cần thiết cho một số luồng recovery. Khả năng dùng operation-based recovery phụ thuộc trạng thái shard, history còn được giữ và khả năng đối chiếu source/target.
+Soft deletes and retention leases keep operation history around for a window to support such recovery flows. Whether operation-based recovery can be used depends on shard state, retained history, and source/target alignment.
 
-### 7.3. File-based recovery
+### 7.3. File-Based Recovery
 
-Nếu operation history không còn đủ để đưa target bắt kịp primary, Elasticsearch có thể phải đồng bộ file từ primary. Các shard copy là các Lucene index độc lập; segment files của chúng có thể khác nhau do merge, ngay cả khi logical documents giống nhau.
+If retained operation history is insufficient for the target to catch up to the primary, Elasticsearch must sync files from the primary. Shard copies are independent Lucene indices; their segment files can differ due to merges even when logical documents are identical.
 
-File-based recovery có thể bao gồm:
+File-based recovery may include:
 
-1. So sánh danh sách file giữa source và target.
-2. Truyền những file cần thiết sang target.
-3. Xác minh index files.
-4. Đồng bộ và replay translog operations còn cần thiết.
-5. Hoàn tất recovery và đưa shard copy vào trạng thái started/in-sync.
+1. Comparing file lists between source and target.
+2. Transferring needed files to the target.
+3. Verifying index files.
+4. Syncing and replaying any remaining translog operations.
+5. Completing recovery and transitioning the shard copy to `started`/in-sync.
 
-Recovery thực tế có thể kết hợp các phương thức phù hợp với dữ liệu hiện có. Không nên giả định mọi recovery đều copy toàn bộ shard hoặc đều chỉ replay operation.
+Actual recovery may combine methods suitable to existing data. Do not assume every recovery copies the entire shard or solely replays operations.
 
-### 7.4. Theo dõi tiến trình recovery
+### 7.4. Monitoring Recovery Progress
 
-Liệt kê recovery đang chạy và đã hoàn tất:
+List active and completed recoveries:
 
 ```http
 GET /_cat/recovery?v=true&active_only=true
 ```
 
-Xem recovery chi tiết của một index:
+View detailed recovery status for an index:
 
 ```http
 GET /orders/_recovery?human=true&detailed=true
 ```
 
-Các trường hữu ích tùy API/version:
+Useful fields (depending on API/version):
 
-- `type`: nguồn recovery, ví dụ peer hoặc snapshot.
-- `stage`: giai đoạn recovery.
-- `source` và `target`: node tham gia.
-- `files`: số file cần/đã copy.
-- `translog`: operation cần/đã replay.
-- `bytes`: lượng dữ liệu đã truyền.
-- `time`: thời gian recovery.
+- `type`: recovery source, such as `peer` or `snapshot`.
+- `stage`: recovery phase.
+- `source` and `target`: participating nodes.
+- `files`: files needed/copied.
+- `translog`: operations needed/replayed.
+- `bytes`: bytes transferred.
+- `time`: recovery duration.
 
-Recovery là công việc nền. Trong lúc recovery diễn ra, cluster có thể tiếp tục nhận search và write, nhưng CPU, disk I/O và network bandwidth sẽ bị chia sẻ với workload bình thường.
+Recovery runs in the background. While recovery proceeds, the cluster continues serving search and writes, though CPU, disk I/O, and network bandwidth are shared with normal traffic.
 
-### 7.5. Giới hạn băng thông recovery
+### 7.5. Recovery Bandwidth Limits
 
-Setting `indices.recovery.max_bytes_per_sec` giới hạn tổng inbound/outbound recovery traffic trên mỗi node. Tài liệu hiện hành nêu default `40mb`, tương đương 40 MiB/s, cho phần lớn node; dedicated cold/frozen nodes có default phụ thuộc dung lượng memory.
+`indices.recovery.max_bytes_per_sec` caps total inbound/outbound recovery traffic per node. Current documentation lists a default of `40mb` (40 MiB/s) for most nodes; dedicated cold/frozen nodes have defaults scaled by memory capacity.
 
-Không tăng recovery bandwidth một cách tự động khi recovery chậm. Tốc độ cao hơn có thể cạnh tranh network, disk và CPU với indexing/search, thậm chí làm cluster kém ổn định. Trước tiên hãy kiểm tra:
+Do not blindly raise recovery bandwidth whenever recovery feels slow. Higher transfer rates compete with indexing/search for network, disk, and CPU, potentially destabilizing the cluster. First inspect:
 
-- Disk latency và disk utilization.
-- Network throughput và packet loss.
-- Số lượng recovery đồng thời.
-- Kích thước shard và số file/operation cần phục hồi.
-- Ingest/search workload đang chạy.
+- Disk latency and utilization.
+- Network throughput and packet loss.
+- Number of concurrent recoveries.
+- Shard sizes and volume of files/operations to recover.
+- Active ingest/search workloads.
 
-Các setting expert như `indices.recovery.max_concurrent_file_chunks` hoặc `indices.recovery.max_concurrent_operations` cần benchmark kỹ trước khi thay đổi.
+Expert settings such as `indices.recovery.max_concurrent_file_chunks` or `indices.recovery.max_concurrent_operations` should be carefully benchmarked before modification.
 
-## 8. Delayed allocation khi node rời cluster
+## 8. Delayed Allocation When a Node Leaves the Cluster
 
-### 8.1. Vì sao không lập tức tạo lại mọi replica?
+### 8.1. Why Not Immediately Rebuild Every Replica?
 
-Khi một node tạm thời mất kết nối, Elasticsearch cần cân bằng hai mục tiêu:
+When a node disconnects briefly, Elasticsearch balances two goals:
 
-- Khôi phục khả năng chịu lỗi bằng cách tạo replica thay thế.
-- Tránh truyền lại nhiều shard data nếu node cũ chỉ mất kết nối trong thời gian ngắn và sắp quay lại.
+- Restoring fault tolerance by creating replacement replicas.
+- Avoiding heavy shard transfers if the old node had only a brief disconnect and is about to return.
 
-Vì vậy, Elasticsearch hỗ trợ **delayed allocation** cho replica shard bị unassigned do node rời cluster. Default hiện hành là một phút thông qua setting `index.unassigned.node_left.delayed_timeout`.
+Hence, Elasticsearch supports **delayed allocation** for replica shards left unassigned when a node departs. The current default is one minute via `index.unassigned.node_left.delayed_timeout`.
 
-Điểm quan trọng: delayed allocation chỉ trì hoãn việc tạo replica thay thế. Nó không trì hoãn việc promote một replica đang in-sync thành primary khi primary hiện tại bị mất.
+Important distinction: delayed allocation only delays creating replacement replicas. It does NOT delay promoting an in-sync replica to primary when the current primary is lost.
 
-### 8.2. Timeline khi primary node rời cluster
+### 8.2. Timeline When a Primary Node Leaves the Cluster
 
-Giả sử primary shard ở node A, replica ở node B:
+Suppose primary shard is on node A and replica is on node B:
 
-1. Node A rời cluster.
-2. Elected master phát hiện A không còn hoạt động.
-3. Replica trên B được promote thành primary nếu nó là bản sao in-sync.
-4. Replica copy bị mất trên A được đánh dấu unassigned.
-5. Elasticsearch chờ delayed allocation trước khi tạo replica thay thế trên node khác.
-6. Nếu A quay lại trước khi timeout hết, shard copy trên A có thể được dùng lại và đồng bộ theo trạng thái hiện tại.
-7. Nếu A không quay lại đúng hạn, cluster bắt đầu recovery replica mới trên node phù hợp.
+1. Node A leaves the cluster.
+2. The elected master detects A is no longer active.
+3. The replica on B is promoted to primary if it is an in-sync copy.
+4. The lost copy from A is marked unassigned.
+5. Elasticsearch waits through the delayed allocation period before building a replacement replica elsewhere.
+6. If A returns before the timeout expires, A's existing shard copy can be reused and synced to the current state.
+7. If A does not return in time, the cluster begins recovering a new replica on an eligible node.
 
-Trong khoảng chờ, cluster thường ở trạng thái yellow vì primary vẫn active nhưng thiếu replica.
+During the wait window, the cluster is typically `yellow` because primaries are active while replicas are missing.
 
-### 8.3. Cấu hình delayed timeout
+### 8.3. Configuring Delayed Timeout
 
-Kiểm tra setting của index:
+Inspect the index setting:
 
 ```http
 GET /orders/_settings?flat_settings=true&include_defaults=true
 ```
 
-Đặt thời gian chờ cho một index:
+Set the wait timeout for an index:
 
 ```http
 PUT /orders/_settings
@@ -433,57 +433,57 @@ PUT /orders/_settings
 }
 ```
 
-Setting này là dynamic. Chỉ tăng thời gian khi node thường xuyên mất kết nối ngắn hạn và việc tạo lại shard ngay lập tức gây nhiều network/disk traffic không cần thiết. Nếu node đã bị loại bỏ vĩnh viễn, thời gian chờ dài chỉ làm cluster ở trạng thái yellow lâu hơn.
+This setting is dynamic. Increase it only when nodes experience frequent short-lived disconnects and immediate shard rebuilds generate excessive network/disk traffic. If a node is permanently removed, a long delay merely keeps the cluster `yellow` longer.
 
-Không nhầm delayed allocation với delayed primary promotion. Nếu shard primary lỗi và có replica in-sync, replica được promote ngay khi cluster state cập nhật.
+Do not confuse delayed allocation with delayed primary promotion. If a primary shard fails and an in-sync replica exists, the replica is promoted as soon as the cluster state updates.
 
-### 8.4. Khi node cũ quay lại
+### 8.4. When the Old Node Returns
 
-Node cũ không được mặc định trở lại vai trò primary chỉ vì thư mục data của nó còn tồn tại. Cluster kiểm tra routing metadata, allocation ID và lịch sử shard. Nếu bản sao cũ không còn in-sync, Elasticsearch phục hồi nó từ primary hiện tại.
+The returning node does not automatically reclaim the primary role just because its data directory still exists. The cluster verifies routing metadata, allocation IDs, and shard history. If the old copy is no longer in-sync, Elasticsearch recovers it from the current primary.
 
-Nếu shard copy trên node cũ vẫn tương thích và chưa cần tạo bản sao mới, Elasticsearch có thể tận dụng dữ liệu sẵn có để giảm lượng file phải truyền. Nếu dữ liệu đã stale, peer recovery sẽ đưa nó về cùng lịch sử với primary.
+If the old node's shard copy remains compatible and no replacement copy has been built yet, Elasticsearch can leverage existing files to reduce transfer volume. If data is stale, peer recovery brings it in line with the primary's history.
 
-## 9. Chẩn đoán shard sau node failure
+## 9. Diagnosing Shards After a Node Failure
 
-### 9.1. Bắt đầu bằng cluster health
+### 9.1. Start with Cluster Health
 
 ```http
 GET /_cluster/health?filter_path=status,*_shards,delayed_unassigned_shards
 ```
 
-Đọc:
+Check:
 
-- `status`: green, yellow hoặc red.
-- `active_primary_shards`: số primary đang hoạt động.
-- `active_shards`: tổng shard copies active.
-- `unassigned_shards`: số shard chưa được gán.
-- `delayed_unassigned_shards`: số shard đang chờ delayed allocation.
-- `initializing_shards` và `relocating_shards`: tiến trình phục hồi/di chuyển.
+- `status`: `green`, `yellow`, or `red`.
+- `active_primary_shards`: active primaries.
+- `active_shards`: total active shard copies.
+- `unassigned_shards`: unassigned shards.
+- `delayed_unassigned_shards`: shards waiting on delayed allocation.
+- `initializing_shards` and `relocating_shards`: recovery/relocation progress.
 
-Cluster health cho biết mức độ ảnh hưởng tổng quát, nhưng không giải thích đầy đủ lý do một shard không được assign.
+Cluster health gives an overall impact summary, but does not fully explain why a shard remains unassigned.
 
-### 9.2. Xem shard nào đang unassigned
+### 9.2. Identify Which Shards Are Unassigned
 
 ```http
 GET /_cat/shards?v=true&h=index,shard,prirep,state,node,unassigned.reason&s=state
 ```
 
-Các cột quan trọng:
+Key columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `index` | Index chứa shard. |
-| `shard` | Số thứ tự shard. |
-| `prirep` | `p` là primary, `r` là replica. |
-| `state` | STARTED, INITIALIZING, RELOCATING hoặc UNASSIGNED. |
-| `node` | Node hiện đang giữ shard copy. |
-| `unassigned.reason` | Nguyên nhân shard bị unassign, ví dụ NODE_LEFT hoặc ALLOCATION_FAILED. |
+| `index` | Index containing the shard. |
+| `shard` | Shard number. |
+| `prirep` | `p` for primary, `r` for replica. |
+| `state` | `STARTED`, `INITIALIZING`, `RELOCATING`, or `UNASSIGNED`. |
+| `node` | Node currently holding the shard copy. |
+| `unassigned.reason` | Reason the shard became unassigned, e.g., `NODE_LEFT` or `ALLOCATION_FAILED`. |
 
-Nếu primary unassigned, dữ liệu của shard đó không phục vụ bình thường. Nếu chỉ replica unassigned, primary vẫn có thể phục vụ nhưng cluster giảm khả năng chịu lỗi.
+If a primary is unassigned, that shard's data cannot serve normally. If only replicas are unassigned, the primary still serves, but fault tolerance is reduced.
 
-### 9.3. Dùng Cluster Allocation Explain
+### 9.3. Use Cluster Allocation Explain
 
-API này giải thích vì sao shard được assign hoặc chưa được assign:
+This API explains why a shard is or is not assigned:
 
 ```http
 GET /_cluster/allocation/explain
@@ -494,17 +494,17 @@ GET /_cluster/allocation/explain
 }
 ```
 
-Với primary, đổi `primary` thành `true`. Response có thể cho biết:
+For a primary, set `primary` to `true`. The response reports:
 
-- `can_allocate`: yes, no, throttled, allocation_delayed hoặc no_valid_shard_copy.
-- `allocate_explanation`: giải thích tổng quát.
-- `unassigned_info`: lý do và thời điểm shard bị unassign.
-- `node_allocation_decisions`: quyết định của từng node.
-- `deciders`: quy tắc cụ thể đã chấp nhận/từ chối node, ví dụ disk threshold, filter, awareness hoặc max retry.
+- `can_allocate`: `yes`, `no`, `throttled`, `allocation_delayed`, or `no_valid_shard_copy`.
+- `allocate_explanation`: high-level explanation.
+- `unassigned_info`: reason and timestamp when the shard became unassigned.
+- `node_allocation_decisions`: per-node decisions.
+- `deciders`: specific rules that accepted/rejected nodes, such as disk thresholds, filters, awareness, or max retries.
 
-Allocation Explain cần cluster privileges phù hợp, thường gồm `monitor` và `manage`. Cấp quyền theo nhu cầu vận hành, không dùng tài khoản superuser trong ứng dụng thông thường.
+Allocation Explain requires appropriate cluster privileges, typically including `monitor` and `manage`. Grant permissions according to operational need rather than using superuser credentials in routine applications.
 
-### 9.4. Kiểm tra allocation settings và disk
+### 9.4. Inspect Allocation Settings and Disk
 
 ```http
 GET /_cluster/settings?flat_settings=true&include_defaults=true
@@ -512,68 +512,68 @@ GET /orders/_settings?flat_settings=true&include_defaults=true
 GET /_cat/allocation?v=true&h=node,shards,disk.*
 ```
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Không đủ data nodes trong tier để đặt primary/replica ở các node khác nhau.
-- Allocation filtering hoặc awareness yêu cầu node/zone không còn tồn tại.
-- Disk watermark ngăn node nhận shard mới.
-- Node đạt giới hạn số shard hoặc recovery concurrency.
-- Shard recovery liên tục thất bại do file, plugin, analyzer hoặc dữ liệu hỏng.
-- Index bị đóng hoặc có allocation setting xung đột.
+- Not enough data nodes in the tier to place primary and replica on separate nodes.
+- Allocation filtering or awareness requires a node/zone that no longer exists.
+- Disk watermarks block nodes from accepting new shards.
+- Node hit shard count or recovery concurrency limits.
+- Shard recovery repeatedly fails due to files, plugins, analyzers, or corrupted data.
+- Index is closed or has conflicting allocation settings.
 
-Không tăng disk watermark để ép shard allocation khi disk đang đầy. Hãy giải phóng hoặc mở rộng dung lượng, sau đó kiểm tra lại quyết định allocation.
+Do not raise disk watermarks to force shard allocation when disks are full. Free or expand storage capacity first, then re-evaluate allocation decisions.
 
-### 9.5. Theo dõi recovery
+### 9.5. Monitor Recovery
 
 ```http
 GET /_cat/recovery?v=true&active_only=true
 GET /orders/_recovery?human=true&detailed=true
 ```
 
-Nếu recovery chưa tiến triển, xem stage, số file, bytes, translog operations và thời gian. Phân biệt recovery đang chờ allocation/throttling với recovery thực sự thất bại.
+If recovery stalls, inspect `stage`, file counts, bytes, translog operations, and elapsed time. Distinguish recovery waiting on allocation/throttling from recovery actively failing.
 
-## 10. Khôi phục shard an toàn
+## 10. Safe Shard Recovery
 
-### 10.1. Xử lý theo nguyên nhân, không ép allocation ngay
+### 10.1. Fix the Root Cause Before Forcing Allocation
 
-Quy trình điều tra đề xuất:
+Recommended investigation flow:
 
-1. Xác định primary hay replica bị unassigned.
-2. Kiểm tra node rời cluster có đang khởi động lại hoặc mất mạng tạm thời không.
-3. Xác minh có in-sync copy nào đang hoạt động hay không.
-4. Chạy Allocation Explain để đọc decider đang chặn allocation.
-5. Sửa nguyên nhân gốc: node health, disk, network, allocation filter, awareness hoặc plugin/configuration.
-6. Theo dõi recovery tự động.
-7. Chỉ retry allocation sau khi đã sửa nguyên nhân.
+1. Identify whether a primary or replica is unassigned.
+2. Check if the departed node is restarting or experiencing a transient network partition.
+3. Verify whether any in-sync copy is still running.
+4. Run Allocation Explain to identify the decider blocking allocation.
+5. Fix the root cause: node health, disk, network, allocation filter, awareness, or plugin/configuration.
+6. Monitor automatic recovery.
+7. Retry allocation only after the root cause is fixed.
 
-### 10.2. Retry allocation sau khi sửa lỗi
+### 10.2. Retry Allocation After Fixing Errors
 
-Elasticsearch giới hạn số lần retry liên tiếp cho một shard allocation thất bại. Default hiện hành là 5 lần qua setting `index.allocation.max_retries`. Khi vượt giới hạn, cluster có thể dừng thử lại để tránh lặp vô hạn.
+Elasticsearch caps consecutive retries for a failed shard allocation. The current default is 5 via `index.allocation.max_retries`. Once exceeded, the cluster stops retrying to avoid infinite loops.
 
-Sau khi nguyên nhân đã được khắc phục, yêu cầu retry:
+After resolving the root cause, trigger a retry:
 
 ```http
 POST /_cluster/reroute?retry_failed=true
 ```
 
-API này yêu cầu quyền quản trị cluster. Chỉ chạy sau khi đọc Allocation Explain và xác nhận nguyên nhân đã được sửa; nếu chưa sửa, shard sẽ tiếp tục thất bại.
+This API requires cluster admin privileges. Run it only after reading Allocation Explain and confirming the cause is fixed; otherwise the shard will fail again.
 
-### 10.3. Khi không có in-sync copy: ưu tiên snapshot
+### 10.3. When No In-Sync Copy Exists: Prefer Snapshots
 
-Nếu Allocation Explain báo `no_valid_shard_copy`, hãy xác nhận tất cả node có thể chứa in-sync copy đã tham gia cluster hay chưa. Một node đang offline có thể vẫn giữ dữ liệu cần thiết.
+If Allocation Explain reports `no_valid_shard_copy`, verify whether every node that might hold an in-sync copy has rejoined the cluster. An offline node may still hold the needed data.
 
-Nếu không thể khôi phục bất kỳ in-sync copy nào:
+If no in-sync copy can be recovered:
 
-1. Tìm snapshot gần nhất có chứa index/shard.
-2. Kiểm tra snapshot repository và trạng thái snapshot.
-3. Restore vào index đích theo quy trình đã kiểm thử.
-4. Xác nhận mapping, settings, aliases và số document sau restore.
+1. Locate the most recent snapshot containing the index/shard.
+2. Check snapshot repository and snapshot status.
+3. Restore to the target index following a tested procedure.
+4. Verify mappings, settings, aliases, and document counts after restore.
 
-Snapshot là bản backup độc lập với replica. Replica bảo vệ trước một số lỗi node; snapshot giúp phục hồi sau lỗi logic, xóa nhầm, hỏng dữ liệu hoặc mất tất cả shard copies.
+Snapshots are backups independent of replicas. Replicas protect against certain node failures; snapshots recover from logical errors, accidental deletes, corruption, or losing all shard copies.
 
-### 10.4. Force allocate stale primary
+### 10.4. Force Allocate Stale Primary
 
-Nếu không còn in-sync copy và snapshot không có/không thể dùng, có thể cân nhắc force allocate stale primary. Thao tác này chọn một shard store cũ và chấp nhận mất những operation mà bản sao đó chưa nhận được:
+If no in-sync copy remains and no snapshot is available or usable, you may consider force-allocating a stale primary. This selects an outdated shard store and accepts losing operations that copy never received:
 
 ```http
 POST /_cluster/reroute
@@ -591,11 +591,11 @@ POST /_cluster/reroute
 }
 ```
 
-Đây là ví dụ cú pháp để hiểu API, không phải lệnh nên chạy trong lab thông thường. Chỉ thực hiện sau khi đã xác nhận không thể phục hồi in-sync copy hoặc snapshot, xác định rõ shard/node được chọn và được chủ sở hữu dữ liệu chấp thuận rủi ro mất dữ liệu.
+This is a syntax illustration to understand the API, not a command to run in routine labs. Perform it only after confirming neither in-sync copies nor snapshots can be recovered, carefully verifying the chosen shard/node, and obtaining data-owner approval for data loss.
 
-### 10.5. Allocate empty primary
+### 10.5. Allocate Empty Primary
 
-Allocate empty primary tạo một primary shard rỗng khi không còn bản sao có thể phục hồi:
+Allocate empty primary creates a blank primary shard when no recoverable copy exists:
 
 ```http
 POST /_cluster/reroute
@@ -613,17 +613,17 @@ POST /_cluster/reroute
 }
 ```
 
-Thao tác này làm mất toàn bộ dữ liệu trước đó của shard. Chỉ dùng khi nghiệp vụ chấp nhận shard rỗng và đã có kế hoạch nạp lại dữ liệu từ nguồn có thẩm quyền. Không dùng nó để làm cluster chuyển từ red sang green cho đẹp trạng thái.
+This erases all prior data in that shard. Use it only when the business accepts an empty shard and has a plan to re-ingest from an authoritative source. Never run it just to turn a cluster from red to green cosmetically.
 
-### 10.6. Không tự xóa shard data directory
+### 10.6. Never Manually Delete Shard Data Directories
 
-Không xóa thủ công thư mục shard, file Lucene hoặc translog để ép Elasticsearch tạo replica mới. Cách này có thể phá hủy bản sao duy nhất còn chứa dữ liệu cần phục hồi. Hãy dùng allocation/recovery APIs và snapshot restore theo quy trình được hỗ trợ.
+Do not manually delete shard directories, Lucene files, or translogs to force Elasticsearch to rebuild a new replica. That can destroy the sole remaining copy holding recoverable data. Always use supported allocation/recovery APIs and snapshot restores.
 
-## 11. Thực hành REST API: quan sát replica promotion
+## 11. REST API Lab: Observing Replica Promotion
 
-Lab cần một cluster thử nghiệm có ít nhất ba data nodes để primary và replica có thể đặt trên các node khác nhau, sau đó tạo replica thay thế trên node còn lại. Không thực hiện bước dừng node trên production.
+This lab requires a test cluster with at least three data nodes so primary and replica sit on different nodes, leaving a third node for replacement replica creation. Do not perform node-stopping steps on production.
 
-### Bước 1 — Kiểm tra cluster và node
+### Step 1 — Check Cluster and Nodes
 
 ```http
 GET /
@@ -631,11 +631,11 @@ GET /_cluster/health
 GET /_cat/nodes?v=true&h=name,ip,node.role
 ```
 
-Xác nhận cluster đang green, có ít nhất ba data nodes và không có allocation issue tồn tại từ trước. Ghi lại tên node để nhận diện node giữ primary và node giữ replica.
+Confirm the cluster is `green`, has at least three data nodes, and has no pre-existing allocation issues. Record node names to track which holds the primary and which holds the replica.
 
-### Bước 2 — Tạo index có một replica
+### Step 2 — Create an Index with One Replica
 
-Chỉ tạo index nếu tên lab chưa tồn tại. Nếu đã có, chọn tên khác và thay tên nhất quán trong mọi request.
+Create the index only if the lab name does not already exist. If it does, pick another name and use it consistently across all requests.
 
 ```http
 PUT /replica_promotion_lab_007?wait_for_active_shards=all
@@ -662,15 +662,15 @@ PUT /replica_promotion_lab_007?wait_for_active_shards=all
 }
 ```
 
-Đợi index có primary và replica active. Sau đó xem allocation:
+Wait until both primary and replica are active. Then check allocation:
 
 ```http
 GET /_cat/shards/replica_promotion_lab_007?v=true&h=index,shard,prirep,state,node
 ```
 
-Ghi lại node giữ primary và node giữ replica. Hai shard copies phải nằm trên hai node khác nhau.
+Note which node holds the primary and which holds the replica. The two shard copies must reside on different nodes.
 
-### Bước 3 — Index document và ghi lại sequence number/term
+### Step 3 — Index a Document and Record Sequence Number / Term
 
 ```http
 PUT /replica_promotion_lab_007/_doc/event-1?wait_for_active_shards=all&refresh=wait_for
@@ -681,35 +681,35 @@ PUT /replica_promotion_lab_007/_doc/event-1?wait_for_active_shards=all&refresh=w
 }
 ```
 
-Lưu lại `_seq_no`, `_primary_term` và phần `_shards` trong response. Đọc lại document:
+Save `_seq_no`, `_primary_term`, and `_shards` from the response. Read the document back:
 
 ```http
 GET /replica_promotion_lab_007/_doc/event-1
 ```
 
-Đọc thêm shard allocation để xác định node đang giữ primary. Không suy ra primary term hiện tại của shard chỉ từ một document cũ; `_primary_term` trên GET document mô tả operation gần nhất đã thay đổi document đó.
+Also check shard allocation to identify the current primary node. Do not infer a shard's current primary term solely from an old document; `_primary_term` on a GET document reflects the latest operation that modified that document.
 
-### Bước 4 — Mô phỏng mất primary node
+### Step 4 — Simulate Primary Node Loss
 
-Dùng công cụ quản lý môi trường lab để dừng đúng data node đang giữ primary. Chỉ dừng node lab đã xác định ở bước 3. Không xóa data path và không dừng đồng thời node đang giữ replica.
+Use your lab environment tooling to stop the exact data node holding the primary. Stop only the lab node identified in Step 3. Do not delete its data path and do not simultaneously stop the node holding the replica.
 
-Chờ cluster phát hiện node rời đi rồi kiểm tra:
+Wait for the cluster to detect the departure, then inspect:
 
 ```http
 GET /_cluster/health?level=shards
 GET /_cat/shards/replica_promotion_lab_007?v=true&h=index,shard,prirep,state,node,unassigned.reason
 ```
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Replica trên node còn hoạt động được promote thành primary.
-- Primary term của shard tăng.
-- Replica copy bị mất trên node đã dừng chuyển sang unassigned.
-- Cluster có thể ở trạng thái yellow trong thời gian chờ delayed allocation.
+- The replica on the surviving node is promoted to primary.
+- The shard's primary term increments.
+- The lost copy on the stopped node transitions to unassigned.
+- The cluster may be `yellow` while waiting on delayed allocation.
 
-### Bước 5 — Ghi operation sau promotion
+### Step 5 — Write an Operation After Promotion
 
-Trong thời gian chỉ còn primary active, index một document mới với yêu cầu chờ primary:
+While only the primary is active, index a new document requiring only the primary:
 
 ```http
 PUT /replica_promotion_lab_007/_doc/event-2?wait_for_active_shards=1&refresh=wait_for
@@ -720,7 +720,7 @@ PUT /replica_promotion_lab_007/_doc/event-2?wait_for_active_shards=1&refresh=wai
 }
 ```
 
-So sánh `_primary_term` trong response với term đã lưu ở bước 3. Operation mới phải mang primary term mới. Đọc lại cả hai document để xác nhận primary hiện tại phục vụ dữ liệu:
+Compare `_primary_term` in the response against the term saved in Step 3. The new operation must carry the new primary term. Read both documents back to verify the current primary serves the data:
 
 ```http
 GET /replica_promotion_lab_007/_search
@@ -736,17 +736,17 @@ GET /replica_promotion_lab_007/_search
 }
 ```
 
-Trong thời gian index chỉ còn một shard copy active, request yêu cầu `wait_for_active_shards=all` sẽ phải chờ hoặc timeout vì replica chưa được khôi phục. Điều này khác với request dùng `wait_for_active_shards=1`.
+While the index has only one active shard copy, a request requiring `wait_for_active_shards=all` will wait or time out because the replica has not yet recovered. Contrast this with `wait_for_active_shards=1`.
 
-### Bước 6 — Thử optimistic concurrency control
+### Step 6 — Test Optimistic Concurrency Control
 
-Sau khi promotion, đọc document event-1 để lấy cặp sequence number và primary term hiện tại của chính document đó:
+After promotion, read `event-1` to get the current sequence number and primary term of that specific document:
 
 ```http
 GET /replica_promotion_lab_007/_doc/event-1
 ```
 
-Dùng cặp giá trị vừa nhận trong một update có điều kiện. Lưu ý `_primary_term` trả về bởi GET là term của operation gần nhất đã thay đổi document; nếu document chưa được sửa sau promotion, giá trị này có thể vẫn là term cũ. Đây là hành vi đúng của optimistic concurrency control:
+Use the returned values in a conditional update. Note that `_primary_term` returned by GET is the term of the last operation that modified the document; if the document was not modified after promotion, it may still be the old term. This is the correct behavior for optimistic concurrency control:
 
 ```http
 POST /replica_promotion_lab_007/_update/event-1?if_seq_no=42&if_primary_term=2
@@ -757,11 +757,11 @@ POST /replica_promotion_lab_007/_update/event-1?if_seq_no=42&if_primary_term=2
 }
 ```
 
-Thay `42` và `2` bằng giá trị thực trong response GET của môi trường lab. Sau khi update thành công, thử gửi lại cùng cặp điều kiện cũ. Request thứ hai phải nhận conflict vì document đã được thay đổi sau lần đọc trước.
+Replace `42` and `2` with the actual values from your lab GET response. Once the update succeeds, try resending the exact old condition pair. The second request must conflict because the document changed after the prior read.
 
-### Bước 7 — Khởi động lại node cũ và theo dõi recovery
+### Step 7 — Restart the Old Node and Observe Recovery
 
-Dùng công cụ quản lý môi trường lab để khởi động lại node đã dừng. Theo dõi:
+Use your lab tooling to restart the stopped node. Monitor:
 
 ```http
 GET /_cluster/health?level=shards
@@ -770,85 +770,78 @@ GET /_cat/recovery?v=true&active_only=true
 GET /replica_promotion_lab_007/_recovery?human=true&detailed=true
 ```
 
-Node cũ không được lấy lại vai trò primary một cách tự động. Shard copy trên node cũ phải đồng bộ với primary hiện tại và trở thành replica in-sync. Khi recovery hoàn tất, cluster trở lại green nếu mọi shard copies theo cấu hình đều active.
+The old node must not automatically reclaim the primary role. Its shard copy must sync with the current primary and become an in-sync replica. Once recovery finishes, the cluster returns to `green` if all configured shard copies are active.
 
-### Bước 8 — Xác minh dữ liệu và dọn lab
+### Step 8 — Verify Data and Clean Up Lab
 
-Đọc lại các document event-1 và event-2, xác nhận nội dung sau update và các sequence number/primary term tương ứng.
+Re-read `event-1` and `event-2`, verifying the updated content and their corresponding sequence numbers and primary terms.
 
-Chỉ xóa index khi đã xác nhận đúng index lab:
+Delete the index only after confirming it is the exact lab index:
 
 ```http
 DELETE /replica_promotion_lab_007
 ```
 
-Không xóa node data directory hoặc shard files để kết thúc lab.
+Do not delete node data directories or shard files to wrap up the lab.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Cluster yellow sau khi node rời | Replica copy bị mất và đang delayed/unassigned | Kiểm tra delayed_unassigned_shards, node recovery và allocation explain. |
-| Cluster red sau khi node rời | Primary không còn bản sao in-sync có thể promote | Kiểm tra mọi node giữ shard copy; restore snapshot nếu không thể khôi phục in-sync copy. |
-| Replica không được assign sau timeout | Disk watermark, allocation filter, awareness, thiếu node hoặc recovery failure | Đọc Allocation Explain và sửa decider đang chặn. |
-| Shard báo no_valid_shard_copy | Không tìm thấy shard copy thuộc tập in-sync có thể dùng | Khôi phục node cũ hoặc restore snapshot; chỉ force allocate khi chấp nhận data loss. |
-| Primary term tăng sau sự cố | Replica được promote hoặc primary được gán lại | Đây là thay đổi thế hệ primary bình thường; kiểm tra operation mới và OCC. |
-| Update trả 409 conflict | seq_no/primary_term đã cũ | GET lại document, xử lý thay đổi đồng thời rồi gửi update mới. |
-| Write timeout khi cluster yellow | Request đòi nhiều active copies hơn số đang có | Xác định yêu cầu HA; dùng wait_for_active_shards phù hợp và theo dõi response. |
-| Recovery chậm | Shard lớn, disk/network hạn chế hoặc nhiều recovery đồng thời | Theo dõi recovery stage, disk, network và concurrency trước khi tăng limit. |
-| Allocation không retry nữa | Đã vượt index.allocation.max_retries | Sửa nguyên nhân trước, sau đó mới gọi reroute retry_failed. |
-| Node cũ quay lại nhưng shard vẫn recover | Copy trên disk đã stale hoặc không còn phù hợp | Để peer recovery đồng bộ từ primary hiện tại; không ép copy cũ làm primary. |
-| Một node còn dữ liệu nhưng cluster không promote | Allocation ID không còn nằm trong tập in-sync | Không sửa cluster metadata thủ công; khôi phục in-sync copy hoặc snapshot. |
-| Cluster green nhưng mất operation vừa timeout | Client không xử lý trạng thái request không chắc chắn/idempotency | Kiểm tra document theo ID/event ID và thiết kế retry an toàn. |
+| Cluster `yellow` after node leaves | Replica copy lost and delayed/unassigned | Check `delayed_unassigned_shards`, node recovery, and allocation explain. |
+| Cluster `red` after node leaves | Primary has no in-sync copy eligible for promotion | Check all nodes holding shard copies; restore from snapshot if no in-sync copy can return. |
+| Replica remains unassigned after timeout | Disk watermark, allocation filter, awareness, missing node, or recovery failure | Read Allocation Explain and fix the blocking decider. |
+| Node still has data on disk yet cluster will not promote it | Its allocation ID is no longer in the in-sync set | Do not edit cluster metadata manually; recover an in-sync copy or restore snapshot. |
+| Cluster `green` yet a timed-out operation is missing | Client failed to handle ambiguous request outcome/idempotency | Check document by ID/event ID and design safe retries. |
 
-## 13. Checklist vận hành sau node failure
+## 13. Post-Node-Failure Operational Checklist
 
-### Tính đúng đắn và promotion
+### Correctness and Promotion
 
-1. Primary bị mất có active replica in-sync để promote không?
-2. Primary term của shard có tăng sau promotion không?
-3. Có bản sao cũ nào quay lại nhưng không còn in-sync không?
-4. Operation mới có sequence number và primary term hợp lệ không?
-5. Client có xử lý timeout/unknown outcome và retry idempotent không?
-6. Update có điều kiện có dùng đúng if_seq_no và if_primary_term không?
+1. Did the lost primary have an active in-sync replica to promote?
+2. Did the shard's primary term increment after promotion?
+3. Did any old copy rejoin that is no longer in-sync?
+4. Do new operations carry valid sequence numbers and primary terms?
+5. Do clients handle timeouts/unknown outcomes with idempotent retries?
+6. Do conditional updates use the right `if_seq_no` and `if_primary_term`?
 
-### Allocation và recovery
+### Allocation and Recovery
 
-1. Cluster health là green, yellow hay red?
-2. Có shard primary hoặc replica unassigned không?
-3. Delayed allocation có đang chờ node cũ quay lại không?
-4. Allocation Explain có chỉ ra decider chặn nào không?
-5. Disk watermark, allocation awareness/filter và tier capacity có phù hợp không?
-6. Recovery đang chạy theo operation-based, file-based hay snapshot-based path?
-7. Recovery throughput có ảnh hưởng search/indexing workload không?
-8. Sau recovery, replica đã trở lại in-sync và cluster đạt health mong muốn chưa?
+1. Is cluster health `green`, `yellow`, or `red`?
+2. Are any primary or replica shards unassigned?
+3. Is delayed allocation waiting for the old node to return?
+4. Does Allocation Explain pinpoint any blocking decider?
+5. Are disk watermarks, allocation awareness/filters, and tier capacities appropriate?
+6. Is recovery running via operation-based, file-based, or snapshot-based paths?
+7. Is recovery throughput impacting search/indexing workloads?
+8. After recovery, is the replica back in-sync and has the cluster reached target health?
 
-### Khả năng phục hồi dữ liệu
+### Data Recoverability
 
-1. Có ít nhất một replica cho primary shard quan trọng không?
-2. Replica có được đặt ở failure domain khác như node/rack/zone không?
-3. Snapshot repository có bản backup gần đây và đã kiểm thử restore chưa?
-4. Quy trình xử lý no_valid_shard_copy có ưu tiên khôi phục node hoặc snapshot không?
-5. Force allocate stale/empty primary có yêu cầu chấp thuận data loss rõ ràng không?
+1. Do critical primary shards have at least one replica?
+2. Are replicas placed in separate failure domains (nodes/racks/zones)?
+3. Does the snapshot repository have recent backups with tested restores?
+4. Does the `no_valid_shard_copy` procedure prioritize node recovery or snapshots?
+5. Does force-allocating a stale/empty primary require explicit data-loss sign-off?
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-1. **Replica promotion:** tạo index có một primary và một replica, dừng node giữ primary trong cluster lab và xác nhận replica được promote.
-2. **Primary term:** ghi document trước/sau promotion, so sánh _primary_term và giải thích vì sao term thay đổi.
-3. **Sequence number:** cập nhật một document nhiều lần, quan sát _seq_no và giải thích thứ tự operation.
-4. **Optimistic concurrency:** gửi hai update với cùng cặp if_seq_no/if_primary_term; giải thích vì sao request thứ hai conflict.
-5. **Global checkpoint:** cho replica chậm hơn primary trong một workload thử nghiệm, so sánh local/global checkpoint và giải thích ranh giới operation đã đồng bộ.
-6. **wait_for_active_shards:** thử giá trị 1 và all khi replica bị unassigned. Ghi lại khác biệt giữa precondition và kết quả replication.
-7. **Delayed allocation:** thay đổi node_left.delayed_timeout trong lab, quan sát delayed_unassigned_shards và ảnh hưởng khi node cũ quay lại.
-8. **Peer recovery:** theo dõi CAT Recovery và Index Recovery API; xác định file/operation được đồng bộ.
-9. **Allocation Explain:** tạo tình huống replica không thể allocate do thiếu node hoặc allocation filter; tìm decider cụ thể và sửa nguyên nhân.
-10. **No valid shard copy:** mô tả quy trình khôi phục node cũ, restore snapshot và điều kiện cuối cùng mới cân nhắc stale/empty primary.
-11. **Failure-domain design:** thiết kế allocation awareness cho ba availability zones và giải thích hành vi khi mất một zone.
-12. **Incident runbook:** viết runbook xử lý node failure gồm phát hiện, promotion, health check, recovery, xác nhận dữ liệu và đóng sự cố.
+1. **Replica promotion:** create an index with one primary and one replica, stop the primary node in a lab cluster, and verify the replica is promoted.
+2. **Primary term:** write documents before and after promotion, compare `_primary_term`, and explain why the term changed.
+3. **Sequence number:** update a document multiple times, observe `_seq_no`, and explain operation ordering.
+4. **Optimistic concurrency:** send two updates with the same `if_seq_no`/`if_primary_term` pair; explain why the second conflicts.
+5. **Global checkpoint:** cause a replica to lag behind the primary in a test workload, compare local/global checkpoints, and explain the synchronized operation boundary.
+6. **`wait_for_active_shards`:** test values `1` and `all` when a replica is unassigned. Record the difference between the precondition and replication outcome.
+7. **Delayed allocation:** adjust `node_left.delayed_timeout` in the lab, observe `delayed_unassigned_shards`, and see what happens when the old node returns.
+8. **Peer recovery:** monitor CAT Recovery and the Index Recovery API; identify which files or operations are synced.
+9. **Allocation Explain:** create a case where a replica cannot allocate due to insufficient nodes or an allocation filter; find the specific decider and fix the cause.
+10. **No valid shard copy:** describe the workflow for recovering the old node, restoring a snapshot, and the last-resort criteria for considering stale/empty primary allocation.
+11. **Failure-domain design:** design allocation awareness across three availability zones and explain behavior when one zone is lost.
+12. **Incident runbook:** write a node-failure runbook covering detection, promotion, health checks, recovery, data verification, and incident closure.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao chỉ bản sao in-sync mới được promote, phân biệt primary term với sequence number/checkpoint, theo dõi được recovery và delayed allocation, chẩn đoán shard unassigned bằng Allocation Explain, đồng thời chọn phương án phục hồi phù hợp mà không ép dữ liệu stale thành primary một cách tùy tiện.
+**Completion criteria:** the learner can explain why only an in-sync copy can be promoted, distinguish primary terms from sequence numbers and checkpoints, monitor recovery and delayed allocation, diagnose unassigned shards with Allocation Explain, and select proper recovery paths without arbitrarily forcing stale data as primary.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 - [Elastic — Shard allocation, relocation, and recovery](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery)
 - [Elastic — Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control)
@@ -860,4 +853,4 @@ Không xóa node data directory hoặc shard files để kết thúc lab.
 - [Elastic — Create a document and wait for active shards](https://www.elastic.co/docs/api/elasticsearch/operation/operation-create)
 - [Elastic — Tracking in-sync shard copies](https://www.elastic.co/blog/tracking-in-sync-shard-copies)
 
-Primary promotion, in-sync allocation IDs, primary terms, checkpoints và recovery là các cơ chế nội bộ phối hợp với nhau. Tên setting, API response và chi tiết recovery có thể thay đổi theo phiên bản Elasticsearch. Hãy xác nhận tài liệu của phiên bản đang chạy, thử quy trình trên cluster lab và duy trì snapshot restore đã được kiểm chứng.
+Primary promotion, in-sync allocation IDs, primary terms, checkpoints, and recovery work together internally. Exact setting names, API responses, and recovery details may vary across Elasticsearch versions. Always verify documentation for your running version, test procedures on a lab cluster, and maintain verified snapshot restores.

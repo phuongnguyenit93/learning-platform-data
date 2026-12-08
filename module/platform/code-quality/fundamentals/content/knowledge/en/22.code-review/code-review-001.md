@@ -1,126 +1,126 @@
-# Mục tiêu của rà soát mã và giới hạn của việc đọc thủ công
+# Goals of Code Review and the Limits of Manual Reading
 
-Một pull request thêm chức năng giữ chỗ cho sự kiện. Người rà soát đọc phương thức Java: nếu số ghế còn lại đủ thì trừ đi số ghế khách yêu cầu. Tên biến rõ, điều kiện dễ hiểu, formatter không báo lỗi và unit test cho một người đặt chỗ đều xanh. Tuy nhiên, hai khách có thể đặt cùng **ghế cuối cùng** vào gần như cùng một lúc. Cả hai lời gọi đọc được số ghế còn lại là 1 trước khi bất kỳ lời gọi nào cập nhật trạng thái, rồi cùng báo thành công.
+A pull request adds a seat reservation feature for an event. The reviewer reads the Java method: if the remaining seats are sufficient, subtract the number of seats the customer requested. Variable names are clear, the condition is easy to understand, the formatter reports no errors, and the unit test for a single booking passes. However, two customers can book the **last seat** at almost the same time. Both calls read the remaining seat count as 1 before either call updates the state, and then both report success.
 
-Đọc một thay đổi bằng mắt có thể giúp phát hiện **giả định về truy cập đồng thời**; nhưng việc một người đã đọc và nhấn “Approve” không chứng minh mọi thứ tự chạy, cấu hình cơ sở dữ liệu hoặc tình huống lỗi thực tế đều an toàn.
+Reading a change by eye can help uncover **assumptions about concurrent access**; however, the fact that someone has read the code and clicked “Approve” does not prove that all execution orders, database configurations, or real-world failure scenarios are safe.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Rà soát mã**, bài này bàn về **mục tiêu của code review**, **những giới hạn của việc đọc thủ công** và cách phối hợp review với kiểm thử, phân tích tự động, thiết kế hệ thống và bằng chứng vận hành để đưa ra quyết định có trách nhiệm.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore the attributes that determine whether source code is **reliable, understandable, and easy to change**. In the **Code Review** chapter, this lesson discusses **the goals of code review**, **the limits of manual reading**, and how to combine review with testing, automated analysis, system design, and operational evidence to make responsible decisions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Trình bày mục tiêu của code review: **bảo vệ hợp đồng hành vi, giảm rủi ro thiết kế, cải thiện khả năng hiểu và chia sẻ hiểu biết**, không chỉ tìm lỗi cú pháp.
-- Phân biệt điều reviewer có thể đánh giá trực tiếp từ mã với điều cần **thực thi, đo lường hoặc xác minh ở môi trường phù hợp**.
-- Nhận diện giới hạn của review chỉ nhìn diff, thiếu yêu cầu, thiếu bối cảnh, quá tải nhận thức và thiên kiến khi đã có test xanh.
-- Đưa ra nhận xét review **có vị trí, cơ chế rủi ro, tác động và hướng kiểm chứng** thay vì chỉ nói “mã chưa tốt”.
-- Sử dụng ví dụ Java 17/JUnit 5 để thấy vì sao review về concurrent state phải đi cùng kiểm thử và bảo đảm tại tầng lưu trữ.
-- Chọn đúng công việc cho con người, formatter/linter, static analysis, test và hoạt động sau triển khai.
+- Explain the goals of code review: **protecting behavioral contracts, reducing design risk, improving understandability, and sharing knowledge**, not merely finding syntax errors.
+- Distinguish what a reviewer can evaluate directly from code from what must be **executed, measured, or verified in an appropriate environment**.
+- Recognize the limitations of diff-only review, missing requirements, lack of context, cognitive overload, and bias when tests are already green.
+- Write review comments that include **location, risk mechanism, impact, and verification guidance** instead of merely saying “this code is not good.”
+- Use a Java 17/JUnit 5 example to see why reviewing concurrent state must be accompanied by testing and guarantees at the storage layer.
+- Choose the right work for humans, formatters/linters, static analysis, tests, and post-deployment operations.
 
-## 1. Code review là gì và không phải là gì?
+## 1. What Code Review Is and What It Is Not
 
-**Code review** là hoạt động một hoặc nhiều người xem xét thay đổi mã nguồn, cách sử dụng các hợp đồng liên quan và bằng chứng đi kèm trước khi chấp nhận hoặc triển khai thay đổi. Nó có thể diễn ra qua pull request, pair programming, cuộc họp rà soát thiết kế hoặc kiểm tra thay đổi khẩn cấp theo quy trình riêng.
+**Code review** is the activity in which one or more people examine source code changes, how related contracts are used, and the accompanying evidence before accepting or deploying a change. It can take place via pull requests, pair programming, design review meetings, or emergency change inspections following a dedicated process.
 
-Một review tốt hỏi:
+A good review asks:
 
-1. **Tại sao cần thay đổi này?** Yêu cầu và trường hợp sử dụng nào đang được giải quyết?
-2. **Mã làm điều được yêu cầu không?** Có thiếu đường lỗi, giá trị biên hoặc bất biến quan trọng?
-3. **Thành phần chịu trách nhiệm đúng không?** Có làm lộ trạng thái, thêm phụ thuộc vòng, tạo tác dụng phụ bất ngờ?
-4. **Thay đổi có an toàn trong bối cảnh hệ thống không?** Quyền truy cập, đồng thời, giao dịch, hiệu năng, tương thích và khả năng phục hồi?
-5. **Người khác có tiếp tục thay đổi mã được không?** Tên gọi, cấu trúc, tài liệu và test có đủ rõ?
-6. **Bằng chứng đi kèm có đúng phạm vi không?** Test, kết quả phân tích và dữ liệu vận hành hỗ trợ kết luận nào, còn điều gì chưa được kiểm tra?
+1. **Why is this change needed?** What requirement and use case are being addressed?
+2. **Does the code do what is required?** Are there missing error paths, boundary values, or critical invariants?
+3. **Are the component responsibilities right?** Does it expose state, add circular dependencies, or create unexpected side effects?
+4. **Is the change safe in the context of the system?** Access control, concurrency, transactions, performance, compatibility, and recoverability?
+5. **Can someone else continue changing this code?** Are naming, structure, documentation, and tests clear enough?
+6. **Is the accompanying evidence properly scoped?** What conclusions do tests, analysis results, and operational data support, and what has not yet been checked?
 
-Review **không phải** việc đếm lỗi nhỏ để chứng minh người review giỏi hơn tác giả. Nó cũng không phải hành động “đọc rồi phê duyệt” chỉ vì người viết đã chạy test. Mục tiêu là **giảm rủi ro của thay đổi và cải thiện chất lượng quyết định kỹ thuật**.
+Review is **not** a game of counting minor mistakes to prove the reviewer is smarter than the author. Nor is it an act of “read and approve” merely because the author ran tests. The goal is to **reduce the risk of the change and improve the quality of engineering decisions**.
 
-### Mã được duyệt chưa chắc mã đã đúng
+### Approved Code Is Not Necessarily Correct Code
 
-Một bản thay đổi có thể được approve dù vẫn có lỗi. Đó là lý do cần phân biệt:
+A change can be approved and still contain defects. That is why it is necessary to distinguish:
 
-| Khái niệm | Ý nghĩa | Không nên suy diễn |
+| Concept | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Review completed** | Những reviewer được chỉ định đã thực hiện hoạt động rà soát theo quy trình | Mọi yêu cầu và mọi đường chạy đã được xác minh |
-| **Review approved** | Trong phạm vi hiểu biết và bằng chứng hiện có, reviewer chấp nhận thay đổi hoặc rủi ro theo quyền của mình | Không còn lỗi tiềm ẩn hoặc không cần kiểm thử |
-| **Tests passed** | Những test đã chạy không phát hiện sai khác so với expected của chúng | Expected chắc chắn đúng, hoặc mọi tình huống đều được bao phủ |
-| **Static checks passed** | Những quy tắc/cấu hình được bật không báo vấn đề chặn | Không còn bug logic hoặc lỗ hổng |
-| **Production healthy** | Các chỉ báo vận hành đang được quan sát trong một khoảng thời gian | Hành vi chưa sử dụng hoặc chưa đo đều an toàn |
+| **Review completed** | The designated reviewers have carried out the review activity according to process | Every requirement and every execution path has been verified |
+| **Review approved** | Within the scope of current understanding and available evidence, the reviewer accepts the change or risk within their authority | No hidden defects remain or no testing is needed |
+| **Tests passed** | The tests that ran did not detect discrepancies against their expected results | Expected results are guaranteed correct, or all scenarios are covered |
+| **Static checks passed** | The enabled rules/configurations reported no blocking issues | No logic bugs or vulnerabilities remain |
+| **Production healthy** | Operational indicators are being observed over a period of time | Unused or unmeasured behaviors are safe |
 
-Một phê duyệt nên là **quyết định có phạm vi và trách nhiệm**, không phải lời bảo đảm tuyệt đối.
+An approval should be a **scoped and accountable decision**, not an absolute guarantee.
 
-## 2. Những mục tiêu chính của rà soát mã
+## 2. Primary Goals of Code Review
 
-### 2.1. Kiểm tra hành vi so với yêu cầu
+### 2.1. Checking Behavior Against Requirements
 
-Người review có thể đối chiếu điều kiện trong mã với **hợp đồng nghiệp vụ đã xác nhận**:
+Reviewers can compare conditions in the code against the **confirmed business contract**:
 
-- Đơn hàng từ **500.000 VND trở lên** được miễn phí, mã có dùng `>=` hay nhầm thành `>`?
-- Dịch vụ yêu cầu quyền xem một báo cáo, mã có kiểm tra quyền **theo tài nguyên** hay chỉ biết người dùng đã đăng nhập?
-- Một thao tác không thành công có để lại trạng thái bị sửa một phần không?
-- Một lệnh thanh toán bị gửi lại sau timeout có tạo giao dịch trùng không?
+- Orders from **500,000 VND and up** get free shipping—does the code use `>=` or mistakenly use `>`?
+- A service requires permission to view a report—does the code check **per-resource** authorization, or only check that the user is logged in?
+- Does a failed operation leave partially modified state behind?
+- Does a payment request retried after a timeout create a duplicate transaction?
 
-Những câu hỏi này cần **bối cảnh yêu cầu**. Chỉ nhìn vào một phép so sánh `>`, không thể biết nó sai nếu không biết quy tắc “từ ... trở lên” hoặc “lớn hơn ...” đã được xác nhận.
+These questions require **requirements context**. Looking only at a `>` comparison, you cannot tell it is wrong without knowing whether the confirmed rule is “from ... and up” or “greater than ...”.
 
-### 2.2. Xem xét thiết kế và ranh giới trách nhiệm
+### 2.2. Reviewing Design and Responsibility Boundaries
 
-Review là nơi con người có thể đánh giá:
+Review is where humans can evaluate:
 
-- Lớp có đang ôm cả logic nghiệp vụ, HTTP, database và logging không?
-- Dữ liệu mutable có bị trả trực tiếp ra ngoài làm phá vỡ bất biến?
-- Có phụ thuộc ẩn vào đồng hồ, biến toàn cục hoặc trạng thái chia sẻ?
-- Tên phương thức có che giấu tác dụng phụ, ví dụ `checkBalance()` nhưng lại ghi sổ?
-- Thay đổi có thêm trừu tượng không cần thiết hay làm một quy tắc phải được sửa ở nhiều chỗ?
-- Nếu yêu cầu thay đổi tháng sau, ranh giới nào sẽ chịu trách nhiệm?
+- Is a class taking on business logic, HTTP, database, and logging all at once?
+- Is mutable data returned directly to callers in a way that breaks invariants?
+- Are there hidden dependencies on the system clock, global variables, or shared state?
+- Does a method name hide side effects, such as `checkBalance()` writing to a ledger?
+- Does the change add unnecessary abstraction or force a single rule to be edited in multiple places?
+- If requirements change next month, which boundary will own the responsibility?
 
-Các câu hỏi này khó được quyết định chỉ bằng độ dài phương thức hay điểm complexity. Một bộ phân tích có thể chỉ ra **vùng cần xem xét**, nhưng người review phải hiểu **ý nghĩa và lý do thay đổi**.
+These questions are hard to decide from method length or a complexity score alone. An analyzer can point out **areas worth inspecting**, but the reviewer must understand **the intent and reason for the change**.
 
-### 2.3. Xem rủi ro bảo mật, tính nhất quán và vận hành
+### 2.3. Reviewing Security, Consistency, and Operational Risks
 
-Con người có thể đặt câu hỏi về **giả định tin cậy và đường dữ liệu**: giá trị từ người dùng có thể đến SQL không, principal đã được xác thực chưa, có bỏ qua kiểm tra tenant khi tải bản ghi không, dữ liệu bí mật có rơi vào log không?
+Humans can question **trust assumptions and data paths**: can user-supplied values reach SQL, has the principal been authenticated, is a tenant check skipped when loading records, could secrets end up in logs?
 
-Với hệ thống nhiều yêu cầu đồng thời, review cần xét các thao tác **đọc rồi ghi**, thứ tự khóa, idempotency, retry và phạm vi transaction. Với xử lý tệp hoặc mạng, cần xem cách đóng tài nguyên, timeout, giới hạn và khôi phục.
+For systems with concurrent requests, reviews must examine **read-then-write** operations, lock ordering, idempotency, retries, and transaction boundaries. For file or network handling, they must inspect resource closing, timeouts, limits, and recovery.
 
-Review không tự thay thế **threat modeling, kiểm thử race, integration test hoặc đánh giá tải**. Nó giúp **chỉ ra câu hỏi quan trọng** để lựa chọn loại bằng chứng phù hợp.
+Review does not by itself replace **threat modeling, race testing, integration tests, or load evaluation**. It helps **surface key questions** to select the right kinds of evidence.
 
-### 2.4. Tăng khả năng hiểu, bảo trì và chia sẻ tri thức
+### 2.4. Improving Understandability, Maintainability, and Knowledge Sharing
 
-Code review còn giúp tác giả và reviewer đồng thuận về:
+Code review also helps authors and reviewers align on:
 
-- Tên và kiểu dữ liệu diễn đạt mô hình bài toán.
-- Quy ước ngoại lệ, null, tài nguyên và log.
-- Vị trí hợp lý để đặt quy tắc, tài liệu hợp đồng và test.
-- Lý do của một quyết định không hiển nhiên, đặc biệt khi liên quan tới hệ thống cũ.
-- Những giới hạn và rủi ro mà người bảo trì sau này cần biết.
+- Names and data types that express the domain model.
+- Conventions for exceptions, nulls, resources, and logging.
+- Appropriate placement of rules, contract documentation, and tests.
+- The rationale behind non-obvious decisions, especially when dealing with legacy systems.
+- Limitations and risks that future maintainers need to know.
 
-Một nhận xét có giải thích cơ chế giúp **chuyển giao hiểu biết**, khác với nhận xét “sửa theo ý tôi” mà không nêu tiêu chí.
+A comment that explains the mechanism helps **transfer knowledge**, unlike a “change it to my style” comment without stated criteria.
 
-## 3. Review cần những đầu vào nào?
+## 3. What Inputs Does a Review Need?
 
-Không nên bắt reviewer **đoán ý định** từ tên ticket hoặc vài dòng diff. Một pull request dễ rà soát thường cung cấp:
+Reviewers should not have to **guess the intent** from a ticket title or a few lines of diff. A reviewable pull request typically provides:
 
-| Đầu vào | Vì sao hữu ích | Ví dụ |
+| Input | Why It Is Useful | Example |
 | --- | --- | --- |
-| **Mục tiêu thay đổi** | Biết hành vi nào cần có hoặc cần giữ | “Không cho đặt số chỗ lớn hơn sức chứa còn lại” |
-| **Quy tắc và giá trị biên** | Đánh giá điều kiện có đúng nghĩa không | “Đặt đúng số chỗ còn lại là hợp lệ” |
-| **Phạm vi ảnh hưởng** | Hiểu những luồng gọi và dữ liệu dùng chung | Checkout, API đặt chỗ, job xử lý lại |
-| **Bằng chứng kiểm thử** | Thấy tình huống đã chạy, kết quả và giới hạn | JUnit 5, test database, test đồng thời |
-| **Kết quả công cụ tự động** | Đỡ tốn thời gian cho lỗi máy kiểm tra tốt hơn | Format, compile, SAST, dependency checks |
-| **Rủi ro và kế hoạch triển khai** | Đánh giá tác dụng phụ ở môi trường thực | Migration, cờ tính năng, rollback |
-| **Điểm cần reviewer tập trung** | Tránh bỏ qua phần khó trong diff lớn | “Hãy xem tính nguyên tử của bước trừ ghế” |
+| **Goal of the change** | Know which behavior must exist or be preserved | “Prevent booking more seats than remaining capacity” |
+| **Rules and boundary values** | Evaluate whether conditions have the right meaning | “Booking the exact remaining seat count is valid” |
+| **Impact scope** | Understand call flows and shared data | Checkout, booking API, retry job |
+| **Test evidence** | See which scenarios ran, their results, and limitations | JUnit 5, database tests, concurrency tests |
+| **Automated tool results** | Save time on checks machines perform better | Format, compile, SAST, dependency checks |
+| **Risks and rollout plan** | Evaluate side effects in real environments | Migrations, feature flags, rollback |
+| **Areas needing reviewer focus** | Avoid missing tricky parts in a large diff | “Please inspect the atomicity of the seat deduction step” |
 
-Thông tin này không nhất thiết phải ở một biểu mẫu dài. Một mô tả PR ngắn, liên kết yêu cầu đã xác nhận và kết quả kiểm chứng có thể đủ với thay đổi nhỏ. Với sửa đổi liên quan giao dịch, quyền truy cập hoặc dữ liệu bền vững, cần thêm ngữ cảnh tương xứng với rủi ro.
+This information does not necessarily require a long form. A short PR description, a link to confirmed requirements, and verification results may suffice for a small change. For edits involving transactions, access control, or persistent data, context proportional to the risk is needed.
 
-**Nếu thiếu yêu cầu quan trọng, reviewer nên nêu sự thiếu hụt**, thay vì giả định mã hiện tại chính là đặc tả cần đạt.
+**If key requirements are missing, the reviewer should call out the gap** instead of assuming the current code is the target specification.
 
-## 4. Ví dụ Java: một đoạn mã rất dễ đọc nhưng có rủi ro
+## 4. Java Example: A Very Readable Piece of Code That Carries Risk
 
-Giả sử một sự kiện có số ghế còn lại. Hợp đồng **giả định cho bài học**:
+Suppose an event has a remaining seat count. The **assumed contract for this lesson**:
 
-- Ban đầu số ghế không âm.
-- Mỗi yêu cầu giữ số ghế **nguyên dương**.
-- Nếu đủ ghế, yêu cầu thành công và giảm đúng số ghế được giữ.
-- Nếu không đủ, trả thất bại và không làm thay đổi số ghế.
-- Nhiều yêu cầu có thể xảy ra đồng thời; tổng số ghế giữ thành công **không được vượt số ghế còn lại**.
+- Initially the seat count is non-negative.
+- Each request reserves a **positive integer** number of seats.
+- If enough seats are available, the request succeeds and reduces the seat count by the exact reserved amount.
+- If not enough seats are available, return failure and leave the seat count unchanged.
+- Multiple requests can occur concurrently; the total number of successfully reserved seats **must not exceed the remaining seats**.
 
-Một triển khai ban đầu:
+An initial implementation:
 
 ~~~java
 public final class UnsafeSeatInventory {
@@ -144,45 +144,45 @@ public final class UnsafeSeatInventory {
 }
 ~~~
 
-Một reviewer chỉ nhìn đường thành công có thể nghĩ:
+A reviewer looking only at the happy path might think:
 
-> “Kiểm tra đủ ghế, trừ số ghế rồi trả true — hợp lý.”
+> “Check if there are enough seats, subtract the seats, and return true — makes sense.”
 
-Nhưng ngay cả khi mã ngắn và tên biến rõ, **ít nhất ba câu hỏi** phải được đặt ra.
+Yet even when the code is short and variable names are clear, **at least three questions** must be asked.
 
-### 4.1. Có chặn đầu vào không hợp lệ?
+### 4.1. Are Invalid Inputs Blocked?
 
-Với `requestedSeats = -1`, điều kiện `remainingSeats < requestedSeats` thường là sai khi còn ghế, sau đó câu lệnh `remainingSeats -= -1` **làm tăng số ghế**. Constructor cũng cho phép số ghế ban đầu âm. Đây là lỗi có thể phát hiện bằng **đọc điều kiện có đối chiếu hợp đồng** và kiểm thử giá trị biên.
+With `requestedSeats = -1`, the condition `remainingSeats < requestedSeats` is typically false when seats remain, and then `remainingSeats -= -1` **increases the seat count**. The constructor also allows a negative initial seat count. This is a defect that can be caught by **reading conditions against the contract** and testing boundary values.
 
-### 4.2. Đọc rồi cập nhật có phải một thao tác nguyên tử?
+### 4.2. Are Read and Update a Single Atomic Operation?
 
-Giả sử chỉ còn một ghế và hai luồng cùng gọi `reserve(1)`. Một thứ tự xen kẽ có thể xảy ra:
+Suppose only one seat remains and two threads simultaneously call `reserve(1)`. One possible interleaving is:
 
 ~~~text
-Trạng thái ban đầu: remainingSeats = 1
+Initial state: remainingSeats = 1
 
-Luồng A: đọc remainingSeats = 1 -> điều kiện đủ ghế
-Luồng B: đọc remainingSeats = 1 -> điều kiện đủ ghế
-Luồng A: tính 1 - 1, ghi 0; trả true
-Luồng B: tính 1 - 1, ghi 0; trả true
+Thread A: reads remainingSeats = 1 -> enough seats
+Thread B: reads remainingSeats = 1 -> enough seats
+Thread A: computes 1 - 1, writes 0; returns true
+Thread B: computes 1 - 1, writes 0; returns true
 
-Kết quả: hai yêu cầu đều được xác nhận thành công,
-         dù ban đầu chỉ có một ghế.
+Result: both requests are confirmed as successful,
+        even though initially there was only one seat.
 ~~~
 
-Đây là ví dụ **mất cập nhật / read–modify–write không nguyên tử** và truy cập `int` không được đồng bộ. Trong Java, hai luồng cùng đọc/ghi trường mutable mà không có giao thức đồng bộ còn có vấn đề về tính nhìn thấy (*visibility*) theo Java Memory Model. Giá trị cuối **không phải bằng chứng** rằng cả hai đặt chỗ hợp lệ; lỗi quan trọng là **có thể trả thành công cho nhiều yêu cầu hơn sức chứa**.
+This is an example of a **lost update / non-atomic read–modify–write** and unsynchronized access to an `int`. In Java, two threads reading/writing a mutable field without a synchronization protocol also suffer from *visibility* issues under the Java Memory Model. The final value is **not proof** that both bookings were valid; the critical defect is **returning success for more requests than capacity**.
 
-Test tuần tự gọi một lượt có thể hoàn toàn xanh. Một lượt review bằng mắt **có thể suy ra tồn tại rủi ro**, nhưng không chứng minh được mọi lịch chạy hay mọi triển khai dùng cơ sở dữ liệu thật đều thỏa mãn bất biến.
+Sequential single-call tests may be completely green. A visual review **can deduce that a risk exists**, but it cannot prove that every execution schedule or every real database implementation preserves the invariant.
 
-### 4.3. Phạm vi của trạng thái là gì?
+### 4.3. What Is the Scope of the State?
 
-Nếu ứng dụng có nhiều instance server, mỗi instance giữ một `UnsafeSeatInventory` riêng sẽ tạo ra nhiều “số ghế còn lại” không được điều phối. Sửa thành `synchronized` hoặc `AtomicInteger` trong một JVM chỉ giải quyết trạng thái trong **một đối tượng/bộ nhớ của tiến trình**, không tự điều phối nhiều server.
+If the application has multiple server instances, each instance holding its own `UnsafeSeatInventory` creates multiple uncoordinated “remaining seat counts.” Changing it to `synchronized` or `AtomicInteger` inside one JVM only protects state within **a single object/process memory**, and does not coordinate across multiple servers.
 
-Review cần hỏi: **ai là nguồn dữ liệu có thẩm quyền về số ghế?** Nếu là database, điều kiện “đủ ghế rồi trừ” phải được bảo đảm tại **ranh giới giao dịch/lưu trữ phù hợp**, không chỉ tại lớp HTTP.
+The review must ask: **what is the authoritative source of truth for seat counts?** If it is the database, the “enough seats then subtract” rule must be enforced at the **appropriate transaction/storage boundary**, not only at the HTTP layer.
 
-## 5. Thiết kế minh họa có hợp đồng rõ hơn
+## 5. Illustrative Design with a Clearer Contract
 
-Đối với **một đối tượng in-memory dùng chung giữa các luồng**, Java 17 cung cấp `AtomicInteger` để thực hiện cập nhật theo phép **compare-and-set (CAS)**.
+For **a single in-memory object shared across threads**, Java 17 provides `AtomicInteger` to perform updates via **compare-and-set (CAS)**.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -216,7 +216,7 @@ public final class SeatInventory {
             if (remainingSeats.compareAndSet(current, updated)) {
                 return true;
             }
-            // Có luồng khác sửa giá trị: đọc lại và thử tiếp.
+            // Another thread modified the value: re-read and retry.
         }
     }
 
@@ -226,25 +226,25 @@ public final class SeatInventory {
 }
 ~~~
 
-**Những điều bản sửa này cải thiện trong phạm vi ví dụ:**
+**What this revision improves within the scope of the example:**
 
-- Chặn số ghế ban đầu âm và số ghế yêu cầu không dương.
-- Kiểm tra đủ ghế và giảm số ghế bằng vòng CAS: mỗi lần giữ thành công phải cập nhật dựa trên giá trị vẫn còn đúng tại điểm CAS.
-- Các thao tác trên `AtomicInteger` cung cấp ngữ nghĩa đồng bộ phù hợp cho giá trị đếm này trong cùng đối tượng; không còn dùng một trường `int` mutable không đồng bộ.
-- Phương thức tên `tryReserve` cho biết “không đủ” là một kết quả dự kiến thông qua `false`.
+- Rejects negative initial seat counts and non-positive requested seat counts.
+- Checks sufficient seats and decrements using a CAS loop: each successful reservation must update based on a value still valid at the CAS point.
+- Operations on `AtomicInteger` provide proper synchronization semantics for this counter within the same object; there is no longer an unsynchronized mutable `int` field.
+- The method name `tryReserve` indicates that “insufficient seats” is an expected outcome signaled via `false`.
 
-**Những điều bản sửa chưa giải quyết:**
+**What this revision does not solve:**
 
-- Không lưu ghế bền vững qua lần khởi động lại.
-- Không bảo vệ sức chứa khi nhiều tiến trình/server có kho dữ liệu riêng.
-- Không ghi bản ghi từng khách, chống đặt trùng hoặc xử lý hoàn tác khi bước sau thất bại.
-- Không thực hiện authorization, idempotency hoặc bảo đảm transaction khi đặt chỗ có thanh toán.
+- Does not persist seats across restarts.
+- Does not protect capacity when multiple processes/servers have their own in-memory store.
+- Does not record per-customer bookings, prevent duplicate bookings, or handle compensation when a subsequent step fails.
+- Does not perform authorization, idempotency, or transaction guarantees when booking involves payment.
 
-Một reviewer có trách nhiệm không tuyên bố “đã an toàn đồng thời toàn hệ thống” chỉ từ việc thấy `AtomicInteger`. Cần định nghĩa **phạm vi và tầng sở hữu trạng thái**.
+A responsible reviewer does not declare “system-wide concurrency safety achieved” merely from seeing `AtomicInteger`. It is necessary to define **the scope and the layer that owns the state**.
 
-## 6. Kiểm thử bổ sung cho suy luận khi review
+## 6. Testing That Complements Reasoning During Review
 
-Trong ví dụ Java 17, JUnit 5 có thể xác minh **bất biến cục bộ** và thử nhiều lời gọi tranh chấp một ghế.
+In the Java 17 example, JUnit 5 can verify **local invariants** and test multiple calls contending for one seat.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -295,11 +295,11 @@ class SeatInventoryTest {
 }
 ~~~
 
-Các test này kiểm tra **hợp đồng độc lập với cấu trúc**: giá trị âm bị từ chối, đúng sức chứa thì thành công, không đủ thì thất bại và không sửa trạng thái.
+These tests verify the **structure-independent contract**: negative values are rejected, exact capacity succeeds, and insufficient seats fail without mutating state.
 
-### Một thử nghiệm cạnh tranh có kiểm soát
+### A Controlled Contention Test
 
-Để hai tác vụ bắt đầu gần nhau mà không dùng `Thread.sleep()` tùy ý, có thể dùng `CountDownLatch`. Ví dụ sau giữ **một ghế** và cho **hai luồng** cùng yêu cầu một ghế:
+To start two tasks close together without using arbitrary `Thread.sleep()`, `CountDownLatch` can be used. The following example holds **one seat** and has **two threads** concurrently request one seat:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -348,17 +348,17 @@ class SeatInventoryConcurrencyTest {
 }
 ~~~
 
-Phép thử này giúp bắt một số sai sót và chứng minh kết quả trong **lịch chạy đã thực hiện**. Nhưng có ba giới hạn:
+This test helps catch certain mistakes and demonstrates the outcome on **the execution schedule that ran**. However, it has three limitations:
 
-1. `CountDownLatch` giúp các luồng bắt đầu cùng đợt, **không buộc chúng xen kẽ tại từng câu lệnh**. Một test cạnh tranh đạt không chứng minh mọi interleaving đều đúng.
-2. Timeout 10 giây là **giới hạn chống treo**, không phải cam kết mọi máy CI sẽ luôn lập lịch xong đúng thời gian. Nếu test chập chờn, cần điều tra tải và giao thức đồng bộ thay vì tăng timeout vô hạn.
-3. Test dùng **cùng đối tượng trong một JVM**. Nó không kiểm tra nhiều instance, transaction database hoặc các bước đặt chỗ/thu tiền nằm ngoài `SeatInventory`.
+1. `CountDownLatch` gets threads started in the same wave, **it does not force them to interleave at every instruction**. Passing a contention test does not prove every interleaving is correct.
+2. The 10-second timeout is a **hang guard**, not a promise that every CI machine will always schedule completion within that time. If a test is flaky, investigate load and the synchronization protocol rather than increasing timeouts indefinitely.
+3. The test uses **the same object inside one JVM**. It does not test multiple instances, database transactions, or booking/payment steps outside `SeatInventory`.
 
-**Đọc mã và test bổ sung cho nhau:** review có thể nhận ra lý do CAS cần thiết; test xác minh một số kết quả được dự đoán; kiểm chứng rộng hơn phải xem cơ chế lưu trữ và kiến trúc thật.
+**Reading code and testing complement each other:** review can identify why CAS is needed; tests verify some predicted outcomes; broader verification must examine the real storage mechanism and architecture.
 
-## 7. Với database, review phải kiểm tra ranh giới khác
+## 7. With a Database, Review Must Check a Different Boundary
 
-Giả sử số ghế còn lại nằm trong database, hai server đều phục vụ đặt chỗ. Một giải pháp có thể là **cập nhật có điều kiện tại database**, ví dụ câu SQL minh họa:
+Suppose remaining seats live in a database and two servers both handle bookings. One solution may be a **conditional update at the database**, for example the illustrative SQL statement:
 
 ~~~sql
 UPDATE event_inventory
@@ -367,229 +367,229 @@ WHERE event_id = ?
   AND remaining_seats >= ?;
 ~~~
 
-Nếu database và giao dịch cung cấp tính nguyên tử phù hợp, code có thể kiểm tra **số hàng được cập nhật** để xác định có giữ được ghế hay không. Tuy nhiên, đây chưa phải thiết kế hoàn chỉnh:
+If the database and transaction provide appropriate atomicity, code can check the **number of updated rows** to determine whether the seats were reserved. However, this is not yet a complete design:
 
-- Phải truyền cùng `requestedSeats` hợp lệ ở tham số thứ nhất và thứ ba.
-- Phải phân biệt yêu cầu **không đủ ghế** với sự kiện **không tồn tại** nếu hợp đồng yêu cầu.
-- Cần xử lý transaction khi lưu đặt chỗ, cập nhật ghế và phát sự kiện nghiệp vụ.
-- Phải quyết định điều gì xảy ra khi request được gửi lại sau timeout.
-- Phải kiểm tra quyền đặt chỗ, giới hạn theo người dùng và dữ liệu nhiều tenant nếu có.
-- Cần integration test trên **loại database, isolation level và mô hình triển khai** phù hợp.
+- The same valid `requestedSeats` must be passed in the first and third parameters.
+- **Insufficient seats** must be distinguished from a **non-existent event** if required by the contract.
+- Transactions must be handled when saving the booking, updating seats, and publishing domain events.
+- It must be decided what happens when a request is retried after a timeout.
+- Booking authorization, per-user limits, and multi-tenant data isolation (if applicable) must be checked.
+- Integration tests on the **appropriate database type, isolation level, and deployment model** are required.
 
-Chỉ nhìn cú pháp SQL hoặc review service không đủ chứng minh tính nguyên tử trong toàn bộ hệ thống. Review tốt phải chỉ ra **các giả định cần kiểm tra với adapter thực tế**.
+Looking only at SQL syntax or reviewing the service is not enough to prove system-wide atomicity. A good review must point out **the assumptions that need verification against the real adapter**.
 
-## 8. Giới hạn của việc đọc mã bằng mắt
+## 8. Limits of Reading Code by Eye
 
-### 8.1. Người review không có đủ mọi đường thực thi trong đầu
+### 8.1. Reviewers Cannot Hold Every Execution Path in Their Heads
 
-Các chương trình có nhánh, vòng lặp, trạng thái, callback, exceptions và nhiều tác vụ bất đồng bộ. Số tổ hợp có thể lớn nhanh. Ngay cả một reviewer rất giỏi cũng khó mô phỏng toàn bộ luồng thực thi chỉ bằng cách đọc diff.
+Programs have branches, loops, state, callbacks, exceptions, and multiple asynchronous tasks. The number of combinations can grow rapidly. Even a very skilled reviewer struggles to simulate every execution flow simply by reading a diff.
 
-Ví dụ, nếu có 8 điều kiện Boolean độc lập về mặt mô hình, có thể có **2⁸ = 256 tổ hợp đầu vào** trước khi xét thời gian, dữ liệu ngoài hoặc đồng thời. Con số này không có nghĩa mọi tổ hợp đều khả thi hay cần 256 test, nhưng cho thấy giới hạn của việc chỉ “đọc một lượt rồi thấy ổn”.
+For example, if there are 8 conceptually independent Boolean conditions, there can be **2⁸ = 256 input combinations** before considering timing, external data, or concurrency. That number does not mean every combination is feasible or requires 256 tests, but it shows the limit of merely “reading through once and seeing that it looks fine.”
 
-### 8.2. Diff-only review dễ mất ngữ cảnh
+### 8.2. Diff-Only Review Easily Loses Context
 
-Một dòng thay đổi:
+A single changed line:
 
 ~~~java
 return inventory.tryReserve(requestedSeats);
 ~~~
 
-trông đơn giản. Nhưng reviewer cần biết `inventory` là đối tượng chia sẻ trong một JVM hay snapshot riêng cho mỗi request; số ghế có được cập nhật ở database khác không; ai tạo và giữ inventory; rollback khi lỗi xảy ra như thế nào.
+looks simple. But the reviewer needs to know whether `inventory` is a shared object in one JVM or a per-request snapshot; whether seat counts are updated in another database; who creates and holds the inventory; and how rollback behaves on error.
 
-Chỉ xem **những dòng thêm/xóa** có thể bỏ lỡ tác động tới caller, class sở hữu trạng thái, contract cũ, dữ liệu có phiên bản hoặc luồng nghiệp vụ không đi qua phương thức này.
+Viewing only **added/removed lines** can miss impacts on callers, state-owning classes, legacy contracts, versioned data, or business flows that bypass this method.
 
-### 8.3. Độ mệt mỏi và thiên kiến làm giảm chất lượng review
+### 8.3. Fatigue and Bias Reduce Review Quality
 
-Review một PR quá lớn, nhiều refactor không liên quan hoặc chỉ toàn thay đổi định dạng khiến reviewer phải giữ quá nhiều thông tin trong đầu. Họ có thể:
+Reviewing an overly large PR, unrelated refactors, or formatting-only noise forces reviewers to hold too much information in working memory. They may:
 
-- Bỏ qua đường lỗi vì tập trung vào đường thành công.
-- Tin rằng mã đúng vì tác giả có kinh nghiệm hoặc CI xanh.
-- Chỉ tìm những vấn đề quen thuộc và bỏ qua mô hình nghiệp vụ mới.
-- Đưa ra nhận xét chủ quan về style thay vì xác minh tác động.
-- Bị cuốn vào thảo luận nhỏ trong khi thiếu kiểm tra bất biến quan trọng.
+- Miss error paths because they focus on the happy path.
+- Trust that code is correct because the author is experienced or CI is green.
+- Look only for familiar issues and miss a new domain model.
+- Leave subjective style comments instead of verifying impact.
+- Get drawn into minor discussions while missing checks on critical invariants.
 
-Giảm kích thước và phạm vi PR, mô tả rủi ro, dùng công cụ tự động cho việc lặp và phân chia review theo chuyên môn giúp giảm các hạn chế này, **nhưng không thể loại bỏ hoàn toàn sai sót con người**.
+Reducing PR size and scope, describing risks, automating repetitive checks, and splitting reviews by expertise help mitigate these limits, **but cannot completely eliminate human error**.
 
-### 8.4. Mã nguồn không chứa toàn bộ sự thật về hệ thống
+### 8.4. Source Code Does Not Contain the Whole Truth About the System
 
-Khi chỉ đọc Java, người review có thể không thấy:
+When reading only Java, a reviewer may not see:
 
-- Cấu hình runtime và quyền database/object storage.
-- Dữ liệu thực tế, phân bố kích thước và tần suất truy cập.
-- Cách gateway, queue hoặc đối tác xử lý timeout và retry.
-- Hiệu năng dưới tải, contention và hành vi GC.
-- Người dùng hoặc tenant nào có quyền thực hiện thao tác.
-- Phạm vi các bản phát hành cũ còn được hỗ trợ.
+- Runtime configuration and database/object-storage permissions.
+- Real data, size distributions, and access frequency.
+- How gateways, queues, or partners handle timeouts and retries.
+- Performance under load, contention, and GC behavior.
+- Which users or tenants are authorized to perform an operation.
+- The scope of older releases still supported.
 
-Vì vậy một khẳng định như “đã review toàn bộ file nên chắc không có rủi ro hiệu năng/bảo mật” là **quá mức so với bằng chứng**.
+Therefore, a claim such as “I reviewed the entire file so there is definitely no performance/security risk” goes **beyond the evidence**.
 
-## 9. Phân chia việc cho người và công cụ
+## 9. Dividing Work Between Humans and Tools
 
-Để review có thời gian cho những quyết định cần ngữ cảnh, nên tự động hóa những kiểm tra mà máy làm ổn định hơn:
+To preserve review time for decisions that require context, automate checks that machines perform more reliably:
 
-| Hoạt động | Điều thường làm tốt | Giới hạn không nên bỏ qua |
+| Activity | What It Usually Does Well | Limitations Not to Ignore |
 | --- | --- | --- |
-| **Formatter / lint** | Format, import dư, quy ước cú pháp | Không xác nhận hợp đồng nghiệp vụ |
-| **Compiler / type checker** | Lỗi kiểu và một số vấn đề cấu trúc | Không chứng minh logic đúng hay ranh giới quyền hợp lệ |
-| **Static analysis / SAST** | Mẫu nguy hiểm, luồng dữ liệu, lỗi null tiềm tàng | False positive/negative, không hiểu mọi chính sách |
-| **Dependency scan / SCA** | Thư viện, phiên bản và advisory đã biết | Phải đánh giá mức ảnh hưởng theo cấu hình và đường chạy |
-| **Unit test** | Quy tắc và giá trị biên đã được đặc tả | Không kiểm tra mọi trạng thái hoặc adapter thật |
-| **Integration / contract test** | Hợp đồng giữa thành phần, DB, HTTP, queue | Môi trường test có thể khác production |
-| **Load / concurrency test** | Một số tình huống áp lực, cạnh tranh và hiệu năng | Không chứng minh mọi interleaving hay mức tải tương lai |
-| **Code/design review** | Ý định, ranh giới, trách nhiệm, rủi ro theo bối cảnh | Phụ thuộc ngữ cảnh và năng lực người review; không thực thi mã |
-| **Monitoring / audit** | Dấu hiệu sai lệch và tác động sau triển khai | Không thay thế phòng ngừa và test trước phát hành |
+| **Formatter / lint** | Formatting, unused imports, syntax conventions | Does not confirm business contracts |
+| **Compiler / type checker** | Type errors and some structural issues | Does not prove logic is right or permission boundaries are valid |
+| **Static analysis / SAST** | Dangerous patterns, data flows, potential null bugs | False positives/negatives; does not understand every policy |
+| **Dependency scan / SCA** | Libraries, versions, and known advisories | Impact must be assessed based on configuration and reachable paths |
+| **Unit tests** | Specified rules and boundary values | Does not test all states or real adapters |
+| **Integration / contract tests** | Contracts between components, DB, HTTP, queues | Test environment may differ from production |
+| **Load / concurrency tests** | Certain stress, contention, and performance scenarios | Does not prove every interleaving or future load level |
+| **Code/design review** | Intent, boundaries, responsibilities, contextual risks | Depends on context and reviewer skill; does not execute code |
+| **Monitoring / audit** | Signs of anomalies and post-deployment impact | Does not replace prevention and pre-release testing |
 
-**Không có một công cụ nào thay thế tất cả các cột còn lại.** Mục tiêu là thu thập đủ loại bằng chứng cho **những rủi ro quan trọng của thay đổi**, không phải bật mọi công cụ ở mức tối đa trên mọi PR.
+**No single tool replaces all the other rows.** The goal is to gather sufficient kinds of evidence for **the key risks of the change**, not to turn every tool up to maximum on every PR.
 
-Ví dụ, với một thay đổi chỉ sửa tên biến trong hàm thuần, review và test có thể đủ. Với luồng chuyển tiền có retry và concurrency, cần kết hợp review hợp đồng, test trường hợp phản hồi mất, database/đối tác và chiến lược idempotency.
+For example, for a change that only renames a variable inside a pure function, review and tests may be enough. For a money-transfer flow with retries and concurrency, you need a combination of contract review, lost-response tests, database/partner verification, and an idempotency strategy.
 
-## 10. Một review comment tốt có cấu trúc gì?
+## 10. What Is the Structure of a Good Review Comment?
 
-Một nhận xét hữu ích thường chỉ rõ **vị trí → quan sát → cơ chế rủi ro → hệ quả → câu hỏi hoặc hành động/kiểm chứng**.
+A useful comment typically specifies **location → observation → risk mechanism → consequence → question or action/verification**.
 
-### Nhận xét thiếu bằng chứng
+### Comment Lacking Evidence
 
-> “Code này không an toàn, sửa đi.”
+> “This code is unsafe, fix it.”
 
-### Nhận xét có thể hành động
+### Actionable Comment
 
-> “Ở `reserve()`, điều kiện kiểm tra đủ ghế và bước trừ `remainingSeats` là hai thao tác tách rời trên trạng thái mutable. Nếu hai request cùng đọc còn một ghế, cả hai có thể trả thành công. Sức chứa có được quản lý qua nhiều server không? Nếu có, cần bảo đảm cập nhật có điều kiện ở tầng lưu trữ và bổ sung integration test cho hai yêu cầu tranh ghế cuối.”
+> “In `reserve()`, checking for enough seats and subtracting `remainingSeats` are two separate operations on mutable state. If two requests both read one seat remaining, both can return success. Is capacity managed across multiple servers? If so, we need a conditional update at the storage layer and an integration test for two requests competing for the last seat.”
 
-Nhận xét thứ hai:
+The second comment:
 
-- Chỉ vào **đường mã và giả định cụ thể**.
-- Giải thích **một kịch bản thất bại** có thể kiểm chứng.
-- Không tự khẳng định “đã có lỗi production” khi chưa có bằng chứng.
-- Tách giải pháp cho **in-memory** và **nhiều server**.
-- Đề xuất bước tiếp theo có người thực hiện được.
+- Points to **the specific code path and assumption**.
+- Explains **a verifiable failure scenario**.
+- Does not claim “there is already a production bug” without evidence.
+- Separates the solution for **in-memory** vs. **multi-server**.
+- Suggests a concrete next step someone can act on.
 
-Với lỗi nhỏ, một nhận xét ngắn là đủ:
+For a small bug, a brief comment is enough:
 
-> “`requestedSeats` cần lớn hơn 0 theo hợp đồng; hiện tại truyền `-1` làm tăng tồn ghế. Hãy từ chối giá trị không dương và thêm test biên.”
+> “`requestedSeats` must be greater than 0 per the contract; currently passing `-1` increases available seats. Please reject non-positive values and add a boundary test.”
 
-Không phải mọi góp ý đều phải dài. Điều quan trọng là **phân biệt điều đã quan sát, điều đang suy luận và điều cần xác minh**.
+Not every comment needs to be long. What matters is **distinguishing what was observed, what is being inferred, and what needs verification**.
 
-## 11. Phân loại mức quan trọng của góp ý
+## 11. Classifying Comment Severity
 
-Một nhóm có thể thống nhất nhãn đơn giản:
+A team can agree on simple labels:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 | --- | --- | --- |
-| **Blocking / correctness** | Vi phạm hợp đồng hoặc rủi ro nghiêm trọng cần xử lý trước merge theo chính sách | Số ghế âm, bỏ kiểm tra quyền báo cáo, thay đổi giao thức không tương thích |
-| **Question / needs context** | Chưa đủ thông tin để đánh giá đúng sai | “Đây là trạng thái trong một JVM hay đã có transaction DB?” |
-| **Suggestion / maintainability** | Cải thiện rõ ràng nhưng có thể cân nhắc thời điểm | Đổi tên mơ hồ, giảm lặp chính sách |
-| **Nit / style** | Chi tiết nhỏ không ảnh hưởng đáng kể tới hợp đồng | Định dạng mà formatter chưa hỗ trợ |
-| **Praise / learning** | Ghi nhận quyết định có giá trị và giúp người khác hiểu | “Test đúng thời điểm hết hạn đã bảo vệ giá trị biên quan trọng” |
+| **Blocking / correctness** | Contract violation or serious risk that must be addressed before merge per policy | Negative seat count, missing report authorization check, incompatible protocol change |
+| **Question / needs context** | Insufficient information to judge correctness | “Is this state within one JVM or already backed by a DB transaction?” |
+| **Suggestion / maintainability** | Clear improvement whose timing can be weighed | Renaming an ambiguous identifier, reducing policy duplication |
+| **Nit / style** | Minor detail with no material impact on the contract | Formatting not yet handled by the formatter |
+| **Praise / learning** | Recognizes a valuable decision and helps others learn | “Testing right at expiration protects an important boundary” |
 
-Nhãn và quyền chặn merge phải theo **quy trình nhóm**, không theo cảm tính mỗi người. Một comment về style không nên được giả định có cùng mức ưu tiên với lỗi mất dữ liệu. Ngược lại, các lỗi mang rủi ro cao cần có người chịu trách nhiệm và quyết định rõ ràng.
+Labels and merge-blocking authority must follow **team process**, not personal whim. A style comment should not be treated with the same priority as a data-loss bug. Conversely, high-risk bugs need clear ownership and explicit decisions.
 
-**Mức độ chắc chắn** cũng khác **mức tác động**: có thể nghi ngờ một race condition có tác động lớn nhưng chưa đủ thông tin về phạm vi triển khai. Khi đó nên yêu cầu thêm bằng chứng, không vội gắn nhãn đã xác nhận hoặc bỏ qua vì chưa tái hiện được.
+**Level of certainty** also differs from **level of impact**: you might suspect a high-impact race condition without full details on deployment scope. In that case, ask for more evidence rather than prematurely marking it confirmed or dismissing it because it has not been reproduced yet.
 
-## 12. Trình tự rà soát theo rủi ro
+## 12. Risk-Based Review Sequence
 
-Một quy trình review có thể chia thành những bước nhỏ:
+A review workflow can be broken down into small steps:
 
-1. **Đọc mục tiêu và hợp đồng.** Xác định người dùng, hành vi thay đổi, tiền điều kiện, bất biến, giá trị biên và trường hợp không được phép xảy ra.
-2. **Xác định phạm vi.** Nhìn qua cấu trúc thay đổi, những API bị ảnh hưởng, dữ liệu được lưu, caller, đường lỗi, migration và tương tác với hệ thống ngoài.
-3. **Ưu tiên rủi ro cao.** Với thanh toán, quyền truy cập, tính nhất quán dữ liệu, đồng thời, tài nguyên và tương thích, đặt câu hỏi trước khi tranh luận format.
-4. **Theo luồng dữ liệu và trạng thái.** Input đến từ đâu, quyền được xác thực ở đâu, trạng thái đổi lúc nào, có bước nào đọc–ghi tách rời, retry hoặc tác dụng phụ bị che?
-5. **Đọc test như bằng chứng.** Expected được lấy từ yêu cầu hay chỉ sao chép thuật toán? Có ca biên, đường từ chối, lỗi I/O và trường hợp đồng thời liên quan?
-6. **Xem công cụ tự động.** Kết quả compile, test, formatter, SAST/SCA và mức bao phủ được công bố; đánh giá cảnh báo theo ngữ cảnh, không chỉ nhìn số.
-7. **Viết góp ý có mục đích.** Đưa kịch bản, tác động và hướng xác minh. Nêu rõ điều gì chặn merge, điều gì là câu hỏi, điều gì chỉ là đề xuất.
-8. **Kiểm tra thay đổi sau phản hồi.** Reviewer cần xem giải pháp mới có giữ hợp đồng và giải quyết đúng rủi ro đã nêu không; không chỉ kiểm tra comment đã được đánh dấu “resolved”.
-9. **Ghi giới hạn hoặc rủi ro còn lại.** Nếu chưa thể kiểm chứng một giả định vì thiếu môi trường hoặc thông tin, công bố rõ và quyết định theo mức rủi ro.
+1. **Read the goal and contract.** Identify users, changed behavior, preconditions, invariants, boundary values, and disallowed outcomes.
+2. **Determine scope.** Scan the structure of changes, affected APIs, persisted data, callers, error paths, migrations, and external interactions.
+3. **Prioritize high risks.** For payments, access control, data consistency, concurrency, resources, and compatibility, ask questions before debating formatting.
+4. **Follow data and state flows.** Where does input come from, where are permissions verified, when does state change, are there non-atomic read–write steps, retries, or hidden side effects?
+5. **Read tests as evidence.** Are expected values derived from requirements or merely copied from the algorithm? Are boundary cases, rejection paths, I/O failures, and relevant concurrency cases covered?
+6. **Check automated tools.** Compilation, tests, formatter, SAST/SCA results, and reported coverage; evaluate warnings in context rather than looking only at numbers.
+7. **Write purposeful comments.** Provide a scenario, impact, and verification approach. Make clear what blocks merge, what is a question, and what is only a suggestion.
+8. **Verify changes after feedback.** Reviewers should check whether the new solution preserves the contract and addresses the stated risk—not merely check that comments are marked “resolved.”
+9. **Record limitations or residual risks.** If an assumption could not be verified due to missing environment or information, state it clearly and decide based on risk level.
 
-Đối với PR nhỏ, các bước này có thể diễn ra rất nhanh; không cần tạo một quy trình nặng nề. Đối với thay đổi có nguy cơ mất tiền/dữ liệu hoặc mở rộng quyền truy cập, cần thêm thời gian và bằng chứng phù hợp.
+For small PRs, these steps can happen very quickly; there is no need to build a heavy ceremony. For changes risking loss of money/data or broadening access control, allocate time and evidence accordingly.
 
-### Giảm tải cho reviewer bằng cách chuẩn bị PR
+### Reducing Reviewer Load Through PR Preparation
 
-Tác giả có thể giúp review hiệu quả hơn bằng cách:
+Authors can make reviews more effective by:
 
-- Tách **refactor không đổi hành vi** và **thay đổi nghiệp vụ** thành các phần có thể nhận diện.
-- Tránh trộn formatter toàn repository với thay đổi logic nhỏ.
-- Cung cấp test cho giá trị biên và đường lỗi có tác động lớn.
-- Nêu lý do chọn một ranh giới thay vì chỉ trình bày tên lớp mới.
-- Đánh dấu những phần mã dễ bị hiểu sai hoặc cần chuyên gia về database/security.
-- Không yêu cầu reviewer phê duyệt trong khi những kiểm tra bắt buộc còn chưa chạy hoặc dữ liệu kiểm chứng chưa có.
+- Separating **behavior-preserving refactors** from **business changes** into identifiable parts.
+- Avoiding mixing repository-wide formatter runs with small logic changes.
+- Providing tests for boundary values and high-impact error paths.
+- Explaining why a boundary was chosen rather than just presenting new class names.
+- Flagging code sections prone to misinterpretation or needing database/security specialists.
+- Not requesting reviewer approval while mandatory checks have not run or verification data is missing.
 
-Đây không phải nghi thức để tăng số lượng checkbox; mục tiêu là **tăng thời gian reviewer dành cho suy luận quan trọng**.
+This is not a ritual to add more checkboxes; the goal is to **increase the time reviewers spend on critical reasoning**.
 
-## 13. Khi nào review chỉ bằng mắt là chưa đủ?
+## 13. When Visual Review Alone Is Not Enough
 
-| Loại thay đổi | Câu hỏi review có thể nêu | Bằng chứng bổ sung thường cần |
+| Type of Change | Question Review Can Raise | Additional Evidence Usually Needed |
 | --- | --- | --- |
-| Logic giá trị biên | `>=` hay `>` khớp chính sách? | Unit test đúng ranh giới và xung quanh |
-| Trạng thái dùng chung | Có đọc–ghi không nguyên tử? | Thiết kế đồng bộ và concurrency/integration test |
-| Truy vấn dữ liệu | Có kiểm tra quyền/tenant theo bản ghi? | Integration test trên dữ liệu nhiều chủ thể |
-| Retry thanh toán | Phản hồi mất nhưng giao dịch đã thành công thì sao? | Mô phỏng timeout sau commit, idempotency test |
-| Thay schema DB | Dữ liệu cũ và ứng dụng cũ có còn dùng được? | Migration test và kế hoạch rollback |
-| Tối ưu hiệu năng | Có giảm thời gian xử lý dưới tải thật không? | Benchmark, profiling và đo trên tải đại diện |
-| Thêm cache | Dữ liệu cũ/thu hồi quyền được xử lý thế nào? | Test invalidation, TTL và điều kiện đồng thời |
-| Thay dependency | Phiên bản mới có làm đổi hợp đồng hoặc bảo mật? | SCA, compatibility test, đánh giá cấu hình |
-| Đổi log | Có đủ ngữ cảnh mà không lộ dữ liệu nhạy cảm? | Review policy logging và test/quan sát log |
+| Boundary logic | Does `>=` or `>` match policy? | Unit tests right on the boundary and around it |
+| Shared state | Is there a non-atomic read–write? | Synchronization design and concurrency/integration tests |
+| Data queries | Are record-level permissions/tenants checked? | Integration tests across multi-owner data |
+| Payment retries | What if the response is lost after the transaction succeeded? | Post-commit timeout simulation, idempotency tests |
+| DB schema changes | Do old data and old apps still work? | Migration tests and rollback plan |
+| Performance optimization | Does it reduce processing time under real load? | Benchmarks, profiling, and measurement under representative load |
+| Adding cache | How are stale data / revoked permissions handled? | Invalidation tests, TTL, and concurrency conditions |
+| Changing dependencies | Does the new version alter contracts or security? | SCA, compatibility tests, configuration review |
+| Changing logs | Is context sufficient without leaking sensitive data? | Logging policy review and log tests/observation |
 
-**Một kết quả kiểm thử đạt cũng có phạm vi**. Ví dụ test race đạt trong 100 lần chạy không chứng minh đã thử hết mọi lịch luồng; benchmark nhanh hơn trên máy cá nhân không tự bảo đảm nhanh hơn ở production; một test authorization với một tài khoản không chứng minh không có lỗi đa tenant.
+**A passing test result also has scope.** For instance, a race test passing 100 times does not prove all thread schedules were tried; a faster benchmark on a personal laptop does not automatically guarantee faster execution in production; an authorization test with one account does not prove there are no multi-tenant bugs.
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-Nhóm triển khai endpoint tải báo cáo:
+A team implements a report-download endpoint:
 
 ~~~java
 public byte[] downloadReport(String reportId, String requesterId) {
-    // Người gọi đã đăng nhập nên có thể tải báo cáo.
+    // Caller is already logged in so they can download the report.
     Report report = repository.findById(reportId)
         .orElseThrow(ReportNotFoundException::new);
     return storage.read(report.storageKey());
 }
 ~~~
 
-Trong tình huống giả định này, chính sách nghiệp vụ quy định người dùng chỉ được xem báo cáo **thuộc quyền của mình**. `requesterId` đến từ tham số của HTTP request do client cung cấp, còn lớp xác thực đã có khả năng tạo principal đáng tin cậy ở một vị trí khác.
+In this hypothetical scenario, business policy states that users may only view reports **they own**. `requesterId` comes from an HTTP request parameter supplied by the client, while the authentication layer is already capable of producing a trusted principal elsewhere.
 
-Đoạn mã trên minh họa một **phương thức đặt trong class đã có repository và storage**, các kiểu phụ thuộc cần định nghĩa riêng trong hệ thống thật.
+The snippet illustrates a **method inside a class that already has `repository` and `storage`**; dependency types must be defined separately in a real system.
 
-**Câu hỏi A.** Chỉ ra ít nhất ba vấn đề reviewer nên nêu, phân biệt lỗi đã thấy rõ và điều còn cần hỏi thêm.
+**Question A.** Identify at least three issues a reviewer should raise, distinguishing clearly observed defects from items requiring further questions.
 
-**Câu hỏi B.** Một unit test dùng fake repository luôn trả `Optional.empty()` cho người không có quyền đã đủ chứng minh endpoint an toàn chưa?
+**Question B.** Is a unit test using a fake repository that always returns `Optional.empty()` for unauthorized users enough to prove the endpoint is safe?
 
-**Câu hỏi C.** Nếu formatter, compiler và test đường thành công đều xanh, kết quả đó hỗ trợ kết luận nào và chưa hỗ trợ kết luận nào?
+**Question C.** If the formatter, compiler, and happy-path tests are all green, what conclusions do those results support and what conclusions do they not support?
 
-**Câu hỏi D.** Hãy viết một review comment ngắn có cơ chế rủi ro, tác động và hướng kiểm chứng.
+**Question D.** Write a short review comment containing the risk mechanism, impact, and verification guidance.
 
-**Câu hỏi E.** Nếu tác giả sửa bằng cách truyền `requesterId` vào `repository.findOwnedById(...)` nhưng vẫn lấy giá trị đó từ JSON/query, vấn đề đã được giải quyết chưa?
+**Question E.** If the author fixes this by passing `requesterId` into `repository.findOwnedById(...)` while still reading that value from JSON/query, has the problem been solved?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Phương thức không dùng `requesterId` để ràng buộc kết quả; truy vấn chỉ theo `reportId` nên có nguy cơ truy cập trái quyền. Bình luận “đã đăng nhập” nhầm **xác thực danh tính** với **quyền trên từng tài nguyên**. Thêm vào đó, `requesterId` là dữ liệu do client kiểm soát nên không được dùng như principal đáng tin cậy. Cần hỏi thêm các đường tải khác và quyền truy cập object storage để đánh giá phạm vi hệ thống.
+**A.** The method does not use `requesterId` to constrain the result; querying only by `reportId` creates an unauthorized access risk. The comment “already logged in” confuses **authentication** with **per-resource authorization**. Furthermore, `requesterId` is client-controlled data and must not be treated as a trusted principal. The reviewer should also ask about other download paths and object storage access permissions to assess system-wide scope.
 
-**B.** Chưa. Fake có thể thực thi đúng một quy tắc mà adapter database thật lại bỏ sót. Cần integration test với nhiều chủ sở hữu/tenant trên repository thật, cùng HTTP test xác minh principal phải xuất phát từ quá trình xác thực và việc bị từ chối không đọc nội dung trái quyền.
+**B.** No. A fake might enforce a rule that the real database adapter omits. Integration tests with multiple owners/tenants against the real repository are needed, along with HTTP tests verifying that the principal originates from authentication and that rejected requests do not read unauthorized content.
 
-**C.** Kết quả cho biết mã biên dịch được và những quy tắc/test đã bật không phát hiện lỗi trong phạm vi chúng kiểm tra. Chúng không chứng minh kiểm soát quyền theo đối tượng, vì đường thành công không kiểm tra người A cố tải báo cáo B.
+**C.** The results show that the code compiles and that the enabled rules/tests detected no errors within what they check. They do not prove object-level access control, because the happy path does not test user A attempting to download user B's report.
 
-**D.** Ví dụ: “`downloadReport` lấy báo cáo theo ID mà không ràng buộc với chủ sở hữu. Người dùng A có thể thay `reportId` để yêu cầu báo cáo của B. Cần dùng principal đã xác thực và kiểm tra quyền theo tài nguyên trước khi đọc storage; bổ sung test HTTP/repository cho hai người dùng khác nhau và xác minh không đọc nội dung khi bị từ chối.”
+**D.** Example: “`downloadReport` fetches the report by ID without binding it to the owner. User A can substitute a `reportId` to request user B's report. Use the authenticated principal and enforce per-resource authorization before reading storage; add HTTP/repository tests for two distinct users and verify no content is read when rejected.”
 
-**E.** Chưa. Tham số do người dùng gửi có thể bị giả mạo. Phải truyền **principal đã được xác minh** từ lớp xác thực, và repository thực thi đúng điều kiện owner/tenant. Tên `findOwnedById` không tự bảo đảm implementation đúng; cần kiểm chứng tại ranh giới dữ liệu thật.
+**E.** No. Client-sent parameters can be forged. The **verified principal** from the authentication layer must be passed, and the repository must enforce the owner/tenant condition. Naming the method `findOwnedById` does not guarantee a correct implementation; verification at the real data boundary is required.
 
-## 15. Checklist cuối khi thực hiện hoặc nhận code review
+## 15. Final Checklist When Performing or Receiving Code Review
 
-| Khía cạnh | Câu hỏi thực hành |
+| Aspect | Practical Question |
 | --- | --- |
-| **Yêu cầu** | Có biết điều phải giữ, điều phải đổi và nguồn xác nhận không? |
-| **Đầu vào** | Có validation và hợp đồng `null`/giá trị biên rõ không? |
-| **Hành vi** | Đường thành công, thất bại, ngoại lệ và tác dụng phụ có hợp lý không? |
-| **Đồng thời** | Những trạng thái nào được chia sẻ, có bước đọc–ghi cần nguyên tử không? |
-| **Bảo mật** | Danh tính, quyền, dữ liệu không tin cậy và bí mật trong log được bảo vệ tại đâu? |
-| **Thiết kế** | Trách nhiệm, phụ thuộc và quyền sở hữu dữ liệu/tài nguyên có rõ không? |
-| **Tương thích** | Client cũ, schema, cấu hình và dữ liệu lịch sử có bị ảnh hưởng không? |
-| **Kiểm thử** | Expected độc lập với implementation? Có test biên, đường lỗi và mức tích hợp phù hợp? |
-| **Công cụ** | Formatter, compiler, analyzer và dependency checks đã chạy trong phạm vi nào? |
-| **Triển khai** | Có giám sát, kế hoạch rollback hoặc xử lý sự cố khi rủi ro yêu cầu không? |
-| **Nhận xét** | Comment có cơ chế, tác động và hành động rõ, phân biệt bắt buộc với gợi ý không? |
-| **Kết luận** | Những điều gì đã xác minh, còn giả định hoặc rủi ro nào chưa được kiểm chứng? |
+| **Requirements** | Is it clear what must be preserved, what must change, and the source of confirmation? |
+| **Inputs** | Are validation and `null`/boundary contracts explicit? |
+| **Behavior** | Are success paths, failures, exceptions, and side effects sound? |
+| **Concurrency** | What state is shared, and are there read–write steps that must be atomic? |
+| **Security** | Where are identity, authorization, untrusted data, and secrets in logs protected? |
+| **Design** | Are responsibilities, dependencies, and data/resource ownership clear? |
+| **Compatibility** | Are older clients, schemas, configurations, and historical data affected? |
+| **Testing** | Are expected values independent of implementation? Are there boundary, error-path, and appropriate integration tests? |
+| **Tools** | Within what scope did formatters, compilers, analyzers, and dependency checks run? |
+| **Deployment** | Are monitoring, rollback plans, or incident handling present when risk demands? |
+| **Comments** | Do comments state mechanism, impact, and action clearly, distinguishing required fixes from suggestions? |
+| **Conclusion** | What has been verified, and what assumptions or risks remain unverified? |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Rà soát mã nhằm nâng chất lượng quyết định thay đổi**, bằng cách kiểm tra hợp đồng, thiết kế, rủi ro, khả năng hiểu và chia sẻ tri thức. Giá trị lớn nhất của reviewer không phải làm việc thay formatter hay đếm số dòng, mà là **đặt đúng câu hỏi dựa trên ngữ cảnh** và chỉ ra điều cần chứng minh.
+**Code review aims to improve the quality of change decisions** by checking contracts, design, risks, understandability, and knowledge sharing. A reviewer's greatest value is not doing a formatter's job or counting lines, but **asking the right context-grounded questions** and pointing out what must be proven.
 
-**Đọc thủ công có giới hạn**: diff có thể thiếu bối cảnh; con người không thể mô phỏng mọi đường đi, thứ tự luồng hay môi trường thực tế; reviewer có thể bị ảnh hưởng bởi độ lớn PR, mệt mỏi và thiên kiến. Vì vậy, một review có trách nhiệm phải kết hợp **yêu cầu đã xác nhận, kiểm thử có assertion, phân tích tự động, kiểm chứng tích hợp và quan sát vận hành** theo mức rủi ro.
+**Manual reading has limits**: diffs can lack context; humans cannot simulate every execution path, thread ordering, or real environment; and reviewers can be affected by PR size, fatigue, and bias. Therefore, a responsible review must combine **confirmed requirements, assertion-backed tests, automated analysis, integration verification, and operational observability** proportional to risk.
 
-Một lời phê duyệt tốt không có nghĩa “không còn lỗi”, mà là: **những hành vi và rủi ro quan trọng đã được xem xét trong phạm vi rõ ràng, các bằng chứng cần thiết đã được kiểm tra, và điều chưa chắc chắn được nêu ra để xử lý đúng trách nhiệm**.
+A good approval does not mean “no bugs remain,” but rather: **key behaviors and risks have been examined within a clear scope, required evidence has been checked, and uncertainties have been surfaced for proper ownership**.

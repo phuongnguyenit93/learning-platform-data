@@ -1,24 +1,24 @@
-# Nhận diện aggregate và những bất biến cần bảo vệ cục bộ
+# Identifying Aggregates and Invariants That Must Be Protected Locally
 
-Trong microservices, phân rã theo nghiệp vụ chỉ thực sự có ích khi mỗi service biết **dữ liệu nào mình sở hữu, quy tắc nào phải đúng ngay lập tức và thao tác nào được phép thực hiện trong một giao dịch cục bộ**. Aggregate trong Domain-Driven Design (DDD) là công cụ xác định ranh giới đó ở mức mô hình miền.
+In microservices, business decomposition only pays off when each service knows **which data it owns, which rules must hold immediately, and which operations may execute within a single local transaction**. In Domain-Driven Design (DDD), an Aggregate is the tool that defines this boundary at the domain-model level.
 
-Bài này tập trung vào việc nhận diện aggregate, phân biệt bất biến cục bộ với quy tắc liên quan nhiều aggregate hoặc service, và chuyển quyết định thiết kế thành lệnh, mã nguồn, giao dịch, kiểm thử. Ví dụ xuyên suốt là hệ thống đặt hàng; cùng phương pháp có thể áp dụng cho ví điện tử, đặt chỗ, kho vận hoặc quản lý thuê bao.
+This lesson focuses on identifying aggregates, distinguishing local invariants from rules spanning multiple aggregates or services, and translating design decisions into commands, code, transactions, and tests. The running example is an ordering system; the same approach applies to e-wallets, bookings, warehouse operations, or subscription management.
 
-## 1. Khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-**Entity** là đối tượng miền có danh tính bền vững theo thời gian, chẳng hạn Order, OrderLine, Subscription. Hai entity có thể mang cùng dữ liệu nhưng vẫn là hai thực thể khác nhau.
+An **Entity** is a domain object with persistent identity over time, such as `Order`, `OrderLine`, or `Subscription`. Two entities may hold identical attribute values and remain two distinct entities.
 
-**Value Object** không có danh tính độc lập; được nhận diện bởi giá trị và thường là bất biến sau khi tạo. Ví dụ: Money, Address, DateRange. Kiểm tra tính hợp lệ khi khởi tạo value object giúp giảm số trạng thái lỗi mà aggregate phải xử lý.
+A **Value Object** has no independent identity; it is defined by its attributes and is normally immutable once created. Examples: `Money`, `Address`, `DateRange`. Validating constraints during value object construction reduces invalid states that aggregates have to handle.
 
-**Aggregate** là một cụm entity và value object được đối xử như **một đơn vị bảo toàn tính nhất quán**. Mọi thay đổi được phép phải đi qua **aggregate root**, và các bất biến thuộc aggregate phải đúng khi giao dịch lưu trạng thái hoàn tất.
+An **Aggregate** is a cluster of entities and value objects treated as **a single unit for preserving consistency**. All permitted mutations must pass through the **aggregate root**, and invariants belonging to the aggregate must hold when the persistence transaction completes.
 
-**Aggregate root** là entity đứng tại ranh giới công khai của aggregate. Thành phần bên ngoài chỉ tham chiếu root bằng ID, gọi hành vi của root và không tự ý sửa entity con bằng cách đi vòng qua root.
+An **Aggregate root** is the entity standing at the public boundary of the aggregate. External components reference the root solely by ID, invoke behaviors on the root, and never bypass the root to directly mutate child entities.
 
-**Bounded context** là ranh giới ngôn ngữ và mô hình nghiệp vụ. Một bounded context có thể chứa nhiều aggregate. Bounded context, aggregate và microservice là ba loại ranh giới khác nhau: một service có thể sở hữu nhiều aggregate; một aggregate thường do một service làm nguồn dữ liệu có thẩm quyền.
+A **Bounded context** is a boundary of domain language and business models. One bounded context can contain many aggregates. Bounded context, aggregate, and microservice are three distinct boundaries: one service may own multiple aggregates; one aggregate is normally owned authoritatively by a single service.
 
-**Bất biến (invariant)** là mệnh đề nghiệp vụ phải luôn đúng đối với trạng thái đã cam kết của aggregate. Ví dụ: “Đơn hàng đã xác nhận không thể thêm dòng hàng” hoặc “Số lượng của một dòng hàng phải lớn hơn 0”. Bất biến khác với mong muốn tiến trình như “Thanh toán cuối cùng sẽ được đối soát”, vốn có thể cần nhiều bước bất đồng bộ.
+An **Invariant** is a business predicate that must always be true for committed aggregate state. Examples: "A confirmed order cannot have new line items added" or "The quantity of an order line must be greater than 0". Invariants differ from workflow goals like "Payment will eventually be reconciled", which may involve multiple asynchronous steps.
 
-Hình dung ba vòng ranh giới:
+Visualizing the three boundary rings:
 
 ~~~text
 Microservice / Bounded context: Ordering
@@ -37,143 +37,143 @@ Microservice / Bounded context: Ordering
     +-- Cart root
     +-- CartItem ...
 
-Service Payments và Inventory nằm ở những ranh giới sở hữu khác.
+Payments and Inventory services sit in separate ownership boundaries.
 ~~~
 
-Một aggregate không đồng nghĩa với một bảng, một cây object lồng nhau, một endpoint REST hoặc toàn bộ database của service. Ranh giới của nó xuất phát từ **quy tắc nhất quán và hành vi nghiệp vụ**.
+An aggregate is not synonymous with a database table, a nested object graph, a REST endpoint, or a service's entire database. Its boundary stems from **consistency rules and business behavior**.
 
-## 2. Thế nào là bất biến phải bảo vệ cục bộ?
+## 2. What Is an Invariant That Must Be Protected Locally?
 
-Bất biến cục bộ là quy tắc mà root có đủ dữ liệu và quyền kiểm soát để xác minh, đồng thời có thể duy trì bằng một giao dịch trong cùng phạm vi lưu trữ.
+A local invariant is a rule that the root has enough data and control to verify, and that can be upheld within a single transaction inside the same storage boundary.
 
-Ví dụ đối với Order:
+Examples for `Order`:
 
-- Mỗi OrderLine có quantity lớn hơn 0.
-- Trong một Order, mỗi SKU chỉ xuất hiện một lần; thêm cùng SKU phải cộng dồn hoặc bị từ chối theo chính sách miền.
-- Không được xác nhận Order rỗng.
-- Chỉ Order ở trạng thái DRAFT mới được sửa mặt hàng.
-- Tổng giá trị Order bằng tổng các dòng hàng và không âm; giá chốt ở thời điểm đặt hàng được lưu dưới dạng snapshot.
-- Không thể hủy Order đã chuyển sang trạng thái mà nghiệp vụ quy định là không thể hủy.
+- Every `OrderLine` has `quantity` greater than 0.
+- Within one `Order`, each SKU appears at most once; adding the same SKU either increments quantity or is rejected per domain policy.
+- An empty `Order` cannot be confirmed.
+- Line items may be edited only when `Order` is in `DRAFT` status.
+- The `Order` total equals the sum of its lines and is non-negative; locked prices at checkout are stored as snapshots.
+- An `Order` cannot be cancelled once it reaches a state designated non-cancellable by business rules.
 
-Những mệnh đề này có thể được kiểm tra bằng trạng thái của **một Order** khi thực thi lệnh tương ứng. Một số quy tắc có thể được hiện thực thành value object hoặc ràng buộc cơ sở dữ liệu để tăng chiều sâu bảo vệ.
+These rules can be verified using the state of **a single `Order`** when executing the corresponding command. Some constraints can also be reinforced via value objects or database constraints for defense in depth.
 
-Ngược lại, “Tồn kho phải đủ và thanh toán phải thành công trước khi giao hàng” liên quan Inventory, Payments và Fulfillment. Order không sở hữu trạng thái cập nhật tức thời của cả ba. Đừng biến tất cả thành một aggregate khổng lồ hoặc giả định có thể khóa nhiều database như một giao dịch local. Cần mô hình tiến trình, trạng thái trung gian, sự kiện, cơ chế xử lý lỗi và bù trừ phù hợp.
+Conversely, "Inventory must be sufficient and payment must succeed before shipping" involves Inventory, Payments, and Fulfillment. `Order` does not own real-time state across all three. Do not merge everything into one giant aggregate or assume multiple databases can be locked inside one local transaction. Model processes, intermediate states, events, error handling, and compensations instead.
 
-Câu hỏi quyết định: **Nếu hai yêu cầu đồng thời sửa hai phần dữ liệu, nghiệp vụ có đòi hỏi chúng được kiểm tra và cam kết nguyên tử cùng nhau hay không?** Nếu có, hãy xem đó là ứng viên thuộc cùng aggregate và xác minh ranh giới sở hữu. Nếu không, ưu tiên tách aggregate và kết nối bằng ID, sự kiện hoặc quy trình.
+Decision question: **If two concurrent requests modify two pieces of data, does the business require them to be checked and committed atomically together?** If yes, treat them as candidates for the same aggregate and verify ownership boundaries. If not, prefer splitting aggregates and linking via IDs, events, or workflows.
 
-## 3. Phân loại quy tắc theo phạm vi nhất quán
+## 3. Classifying Rules by Consistency Scope
 
-| Nhóm | Ví dụ | Cách thực thi phù hợp |
+| Category | Example | Appropriate enforcement |
 | --- | --- | --- |
-| Bên trong một value object | Money không nhận giá trị tiền âm trong trường hợp không cho phép | Constructor/factory kiểm tra điều kiện |
-| Bên trong một aggregate | Order xác nhận phải có ít nhất một OrderLine | Phương thức hành vi của root và giao dịch lưu root |
-| Giữa hai aggregate cùng service | Sau khi tạo Order cần cập nhật thống kê Customer | Có thể đồng bộ trong một transaction nếu thực sự thiết yếu; ưu tiên event nếu chỉ cần hội tụ |
-| Giữa các service | Xác thực thanh toán, giữ hàng và tạo đơn vận chuyển | Saga/process manager, trạng thái chờ, event/message, retry và bù trừ |
-| Quy tắc đọc/hiển thị | Tổng doanh số trên dashboard phản ánh các sự kiện đã nhận | Projection/read model, chấp nhận độ trễ được công bố |
+| Inside a value object | `Money` rejects negative amounts where disallowed | Constructor/factory validation |
+| Inside an aggregate | Confirmed `Order` must contain at least one `OrderLine` | Root behavioral method and transaction saving the root |
+| Between two aggregates in the same service | After creating `Order`, update `Customer` stats | Same transaction only if strictly essential; prefer events if eventual convergence suffices |
+| Across services | Authorize payment, reserve stock, and create shipment | Saga/process manager, pending states, events/messages, retries, and compensation |
+| Read/display rules | Dashboard total revenue reflects received events | Projection/read model, tolerating documented lag |
 
-Sự phân loại là quyết định thiết kế cần được chứng minh bằng yêu cầu nghiệp vụ. “Cùng service” không tự động có nghĩa “cùng aggregate”. “Có quan hệ khóa ngoại” cũng không chứng minh phải nằm trong cùng ranh giới giao dịch.
+Classification is a design decision that must be justified by business requirements. "Same service" does not automatically mean "same aggregate". "Having a foreign key" also does not prove items belong in the same transactional boundary.
 
-Đối với quy tắc liên service, cần nêu rõ trạng thái tạm thời nào hợp lệ, chờ được bao lâu, ai xử lý hết hạn và điều gì xảy ra khi một bước thất bại. Tính nhất quán cuối cùng (eventual consistency) không có nghĩa là bỏ qua bất biến; nó đòi hỏi xác định đúng bất biến nào có thể giữ cục bộ và quy trình nào cần điều phối để hội tụ.
+For cross-service rules, document valid intermediate states, wait timeouts, expiration owners, and what happens when a step fails. Eventual consistency does not mean ignoring invariants; it requires placing immediate invariants locally and coordinating cross-boundary processes to converge.
 
-## 4. Quy trình nhận diện aggregate từ nghiệp vụ
+## 4. Step-by-Step Process for Identifying Aggregates from the Domain
 
-### Bước 1 — Xác định bounded context và từ vựng
+### Step 1 — Identify Bounded Contexts and Vocabulary
 
-Phỏng vấn người hiểu nghiệp vụ; liệt kê khái niệm có ý nghĩa trong ngữ cảnh như Order, Payment, StockReservation, Shipment. Tránh dùng một entity chung cho nhiều ngữ cảnh có ý nghĩa khác nhau: “Order” của bán hàng không nhất thiết giống “Order” của vận chuyển.
+Interview domain practitioners; list meaningful concepts in context such as `Order`, `Payment`, `StockReservation`, `Shipment`. Avoid forcing one shared entity across contexts with different meanings: Sales' "Order" is not necessarily Shipping's "Order".
 
-### Bước 2 — Thu thập lệnh và sự kiện nghiệp vụ
+### Step 2 — Gather Business Commands and Events
 
-Đi từ hành vi, không bắt đầu bằng sơ đồ bảng. Ví dụ:
+Start from behavior, not table diagrams. Example:
 
-| Command | Kết quả/sự kiện mong đợi |
+| Command | Expected outcome/event |
 | --- | --- |
-| AddOrderItem | OrderItemAdded |
-| RemoveOrderItem | OrderItemRemoved |
-| ConfirmOrder | OrderConfirmed |
-| CancelOrder | OrderCancelled |
-| ReserveStock | StockReserved hoặc StockReservationRejected |
-| AuthorizePayment | PaymentAuthorized hoặc PaymentDeclined |
+| `AddOrderItem` | `OrderItemAdded` |
+| `RemoveOrderItem` | `OrderItemRemoved` |
+| `ConfirmOrder` | `OrderConfirmed` |
+| `CancelOrder` | `OrderCancelled` |
+| `ReserveStock` | `StockReserved` or `StockReservationRejected` |
+| `AuthorizePayment` | `PaymentAuthorized` or `PaymentDeclined` |
 
-Hỏi ai phát lệnh, khi nào lệnh bị từ chối, các trạng thái cạnh tranh có thể xảy ra và bằng chứng nào cho biết thao tác thành công.
+Ask who issues each command, when it gets rejected, which concurrent states can arise, and what evidence proves success.
 
-### Bước 3 — Viết bất biến bằng mệnh đề kiểm chứng được
+### Step 3 — Express Invariants as Testable Predicates
 
-Thay “đơn hàng hợp lệ” bằng “lệnh ConfirmOrder bị từ chối nếu số dòng hàng bằng 0”. Thay “không được bán vượt tồn” bằng “tổng số lượng đã giữ của một SKU tại kho không được vượt số lượng có thể phân bổ”, sau đó xác định aggregate ở Inventory sở hữu dữ liệu này.
+Replace "valid order" with "`ConfirmOrder` is rejected if line count is 0". Replace "never oversell" with "total reserved quantity of an SKU at a warehouse must not exceed allocatable quantity", then pinpoint the Inventory aggregate owning that data.
 
-Một bất biến tốt có phạm vi, điều kiện, thời điểm hiệu lực và cách xử lý khi vi phạm. Không phải mọi luật nghiệp vụ đều là bất biến tức thời; chính sách được đánh giá bằng dữ liệu từ ngoài aggregate đôi khi cần được kiểm tra ở application service và xem xét lại tại thời điểm phù hợp.
+A well-formed invariant specifies scope, conditions, timing, and violation handling. Not every business rule is an immediate invariant; policies evaluated against data outside the aggregate sometimes belong in an application service and must be re-checked at the appropriate point.
 
-### Bước 4 — Tìm dữ liệu bắt buộc phải đổi nguyên tử
+### Step 4 — Identify Data That Must Mutate Atomically
 
-Gom những thuộc tính/đối tượng bắt buộc phải đồng bộ để không sinh trạng thái không hợp lệ. Nếu việc thêm dòng hàng đồng thời phải cập nhật tổng tiền, OrderLine và tổng Order thuộc ranh giới Order; cách an toàn hơn là tính tổng từ các dòng hoặc cập nhật trong cùng phương thức của root.
+Group attributes/objects that must stay synchronized to prevent invalid states. If adding a line item must update the order total simultaneously, `OrderLine` and `Order` total belong inside the `Order` boundary; safer yet, compute total from lines or update within the same root method.
 
-Đừng đưa toàn bộ Customer và Product vào Order chỉ vì Order cần tên khách hoặc giá sản phẩm. Sử dụng CustomerId, ProductId và snapshot thông tin cần cố định tại thời điểm đặt hàng.
+Do not embed entire `Customer` and `Product` objects inside `Order` merely because `Order` needs a customer name or product price. Store `CustomerId`, `ProductId`, and a snapshot of attributes fixed at order placement.
 
-### Bước 5 — Chọn root và API hành vi
+### Step 5 — Choose the Root and Behavioral API
 
-Root phải có ID ổn định, quyền điều khiển trạng thái và các phương thức thể hiện ý định như addItem, confirm, cancel. Không mở setter công khai để caller sửa state hoặc children tùy ý.
+The root must have a stable ID, control over state transitions, and intention-revealing methods such as `addItem`, `confirm`, `cancel`. Do not expose public setters allowing callers to mutate states or child collections arbitrarily.
 
-Phần mềm bên ngoài tải root, gọi hành vi, lưu root trong transaction. Việc truy vấn DTO/read model có thể tối ưu độc lập mà không cần đi qua toàn bộ aggregate.
+Callers load the root, invoke behaviors, and save the root within a transaction. Querying DTOs/read models can be optimized independently without hydrating the full aggregate.
 
-### Bước 6 — Kiểm tra xung đột đồng thời
+### Step 6 — Check Concurrent Conflicts
 
-Tìm hai lệnh có thể diễn ra cùng lúc: hai request sửa số lượng trong cùng Order, hai giao dịch giữ cùng một SKU, xác nhận và hủy cùng một Order. Chọn optimistic locking, conditional update, row lock hoặc kỹ thuật phù hợp với mức tranh chấp thực tế. Chỉ kiểm tra bằng code trước khi lưu là chưa đủ nếu hai transaction cùng đọc trạng thái cũ.
+Look for two commands that could execute simultaneously: two requests editing quantities on the same `Order`, two transactions reserving the same SKU, confirming and cancelling the same `Order`. Choose optimistic locking, conditional updates, row locks, or techniques suited to actual contention levels. Checking only in application code before saving fails if two transactions read the same stale state.
 
-### Bước 7 — Kiểm soát kích thước và tải dữ liệu
+### Step 7 — Control Aggregate Size and Data Loading
 
-Aggregate nên đủ nhỏ để tải và ghi hiệu quả. Nếu Order có hàng triệu lịch sử theo dõi, lịch sử đó không nên trở thành một collection bên trong Order root chỉ để tiện ánh xạ ORM. Phần dữ liệu chỉ để báo cáo hoặc không tham gia invariant có thể tách thành aggregate hay projection riêng.
+An aggregate should stay small enough to load and persist efficiently. If an `Order` accumulates millions of tracking history entries, that history should not sit as a collection inside the `Order` root just for ORM convenience. Reporting-only data or data outside invariants can move to separate aggregates or projections.
 
-### Bước 8 — Kiểm chứng qua các kịch bản lỗi
+### Step 8 — Validate Against Failure Scenarios
 
-Thử lệnh lặp, lệnh đến sai thứ tự, transaction bị rollback, worker xử lý lại event, timeout kết nối service khác và thay đổi trạng thái đồng thời. Nếu ranh giới root không thể duy trì bất biến trong các tình huống này, cần xét lại mô hình hoặc cơ chế transaction.
+Test duplicate commands, out-of-order commands, rolled-back transactions, workers replaying events, timeouts calling external services, and concurrent mutations. If the root boundary cannot uphold invariants under these conditions, revisit the model or transaction mechanism.
 
-## 5. Ví dụ: các aggregate trong luồng đặt hàng
+## 5. Example: Aggregates in an Order Placement Flow
 
-Giả sử ứng dụng bán hàng gồm Ordering, Inventory, Payments và Shipping.
+Suppose an e-commerce system comprises Ordering, Inventory, Payments, and Shipping.
 
-**Ordering** sở hữu Order. Nó bảo đảm trạng thái chuyển hợp lệ, dòng hàng dương, điều kiện xác nhận, tổng tiền chốt và chính sách hủy. Order giữ CustomerId, danh sách ProductId, snapshot giá, địa chỉ giao nhận. Product catalog không phải entity con của Order.
+**Ordering** owns `Order`. It enforces valid state transitions, positive line quantities, confirmation criteria, locked totals, and cancellation rules. `Order` holds `CustomerId`, `ProductId` references, price snapshots, and shipping address. Product catalog entries are not child entities of `Order`.
 
-**Inventory** sở hữu quy tắc giữ tồn theo phạm vi phù hợp, chẳng hạn InventoryPosition cho một SKU tại một kho, hoặc một đơn vị tồn có khả năng khóa độc lập. Quy tắc “không giữ vượt số lượng có thể phân bổ” phải được thực thi nguyên tử ở nơi sở hữu số liệu tồn, có xử lý cạnh tranh.
+**Inventory** owns reservation rules at an appropriate granularity—such as an `InventoryPosition` per SKU per warehouse, or a stock unit lockable independently. The rule "never reserve past allocatable stock" must execute atomically where stock counts live, handling concurrency.
 
-**Payments** sở hữu Payment/PaymentAttempt, trạng thái giao dịch với nhà cung cấp và quy tắc không ghi nhận một lần thanh toán hai lần. Thông tin token/gateway phản hồi không nằm trong Order aggregate.
+**Payments** owns `Payment`/`PaymentAttempt`, provider transaction states, and the rule against recording a payment twice. Gateway tokens and raw responses stay outside the `Order` aggregate.
 
-**Shipping** sở hữu Shipment và các chuyển trạng thái giao nhận; trạng thái Order chỉ phản ánh tiến độ cần cho người mua.
+**Shipping** owns `Shipment` and delivery transitions; `Order` status only reflects high-level progress needed by the buyer.
 
-Ví dụ bảng quyết định:
+Illustrative decision table:
 
-| Quy tắc | Aggregate chịu trách nhiệm | Bảo đảm tại chỗ |
+| Rule | Responsible aggregate | Enforced locally |
 | --- | --- | --- |
-| Đơn không rỗng mới xác nhận | Order | Có, trong transaction của Ordering |
-| Tổng tiền bằng chi tiết giá đã chốt | Order | Có, trong Order |
-| Không thay đổi dòng hàng khi đã xác nhận | Order | Có, thông qua root |
-| Tổng số hàng được giữ không vượt mức khả dụng | Aggregate tồn kho thích hợp | Có, trong Inventory |
-| Thanh toán không bị ghi nhận trùng | Payment/PaymentAttempt | Có, cộng với idempotency ở tích hợp |
-| Chỉ giao hàng khi đơn có thanh toán và hàng đã giữ | Workflow giữa nhiều service | Theo quy trình điều phối; không phải invariant local duy nhất của Order |
+| Non-empty order required to confirm | `Order` | Yes, inside Ordering's transaction |
+| Total equals locked price details | `Order` | Yes, inside `Order` |
+| No line edits after confirmation | `Order` | Yes, via the root |
+| Total reserved units cannot exceed available stock | Appropriate inventory aggregate | Yes, inside Inventory |
+| Payment cannot be recorded twice | `Payment`/`PaymentAttempt` | Yes, plus integration idempotency |
+| Ship only after payment and stock hold succeed | Cross-service workflow | Via orchestration; not a sole local invariant of `Order` |
 
-Một luồng có thể là:
+A possible flow:
 
 ~~~text
 Ordering: ConfirmOrder
-  -> Order chuyển từ DRAFT sang PENDING_FULFILLMENT
-  -> ghi OrderConfirmed vào outbox cùng transaction
+  -> Order transitions from DRAFT to PENDING_FULFILLMENT
+  -> write OrderConfirmed to outbox in the same transaction
 
-Inventory: nhận OrderConfirmed
-  -> thử giữ hàng
-  -> phát StockReserved / ReservationRejected
+Inventory: receives OrderConfirmed
+  -> attempts stock reservation
+  -> emits StockReserved / ReservationRejected
 
-Payments: xử lý yêu cầu thanh toán
-  -> phát PaymentAuthorized / PaymentDeclined
+Payments: processes payment request
+  -> emits PaymentAuthorized / PaymentDeclined
 
 Process manager / saga:
-  -> khi đủ điều kiện, yêu cầu Shipping tạo Shipment
-  -> nếu một bước thất bại, hủy giữ hàng hoặc hoàn tiền theo chính sách
-  -> ghi nhận trạng thái cuối cùng và đường xử lý thủ công khi cần
+  -> once preconditions are met, requests Shipping to create Shipment
+  -> if a step fails, releases reservation or refunds per policy
+  -> records final state and routes to manual handling when needed
 ~~~
 
-Tên state/event chỉ là ví dụ; trình tự giữ hàng và thu tiền tùy chính sách thương mại. Điều cốt lõi là mỗi service **quyết định và cập nhật phần sở hữu của chính nó**, còn quy trình chung điều phối các kết quả đã cam kết.
+State and event names are illustrative; the sequence of holding stock versus capturing payment depends on business policy. The key is that each service **decides and updates what it owns**, while the overarching workflow coordinates committed outcomes.
 
-## 6. Hiện thực một Order aggregate bằng Java
+## 6. Implementing an `Order` Aggregate in Java
 
-Ví dụ đơn giản minh họa luật bên trong aggregate. Giá đã chốt được truyền vào khi thêm sản phẩm; việc xác thực giá hiện hành hoặc áp mã khuyến mại thuộc luồng ứng dụng và chính sách miền liên quan trước khi chốt. Class bên dưới bỏ qua chi tiết ORM để tập trung vào hành vi.
+A simple example demonstrating rules inside an aggregate. The locked price is passed in when adding an item; validating current pricing or applying promotions happens in the application flow and relevant pricing policies prior to locking. The class omits ORM details to focus on behavior.
 
 ~~~java
 import java.math.BigDecimal;
@@ -273,36 +273,36 @@ public final class Order {
 }
 ~~~
 
-Điểm thiết kế trong ví dụ:
+Design notes in this example:
 
-1. Caller không thể sửa trực tiếp OrderLine vì bản ghi bất biến, map được che giấu và chỉ root cho phép thay đổi.
-2. Root từ chối sửa sau Confirmed; các trạng thái không hợp lệ bị loại trước khi transaction commit.
-3. Một SKU chỉ có một dòng trong một Order do map theo SKU. Giá chốt của SKU phải nhất quán; nếu nghiệp vụ cho phép nhiều mức giá cho cùng SKU thì khóa định danh dòng hàng phải được thiết kế khác.
-4. Tổng tiền được tính từ các dòng hàng, tránh phải đồng bộ một trường tổng độc lập. Hệ thống đa tiền tệ cần Money gồm amount và currency, không được cộng tùy tiện hai currency.
-5. Hàm cancel mô tả chính sách mẫu; thực tế một đơn đã thanh toán/giao hàng có thể yêu cầu quy trình hoàn tiền và nhiều trạng thái chuyển tiếp. Aggregate chỉ thực thi điều kiện dựa trên thông tin mà nó thực sự sở hữu.
+1. Callers cannot mutate `OrderLine` directly because records are immutable, the map is encapsulated, and only the root permits mutations.
+2. The root rejects edits after `CONFIRMED`; invalid states fail before transaction commit.
+3. Each SKU has a single line per `Order` because the map is keyed by SKU. Locked prices per SKU must match; if business rules allow multiple prices for the same SKU, line identity keys must be designed differently.
+4. Total is computed from lines, avoiding keeping a separate total column in sync. Multi-currency systems need a `Money` type pairing amount and currency rather than adding two currencies indiscriminately.
+5. `cancel` illustrates a sample policy; in practice, paid/shipped orders may require refund workflows and additional intermediate states. An aggregate only enforces conditions based on information it truly owns.
 
-Đây là code mô hình miền minh họa, chưa bao gồm mapping persistence, xác thực quyền người dùng, idempotency request, giới hạn số lượng tối đa trên một dòng, thuế, giảm giá hay event integration. Những trách nhiệm đó phải được bổ sung theo yêu cầu thực tế mà không phá vỡ ranh giới bất biến.
+This is illustrative domain model code, omitting persistence mapping, authorization checks, request idempotency, maximum quantity per line, taxes, discounts, and integration events. Those responsibilities must be added per real requirements without breaking invariant boundaries.
 
-## 7. Transaction, đồng thời và tính toàn vẹn
+## 7. Transactions, Concurrency, and Integrity
 
-### Một command ghi một aggregate
+### One Command Writes One Aggregate
 
-Một cách tổ chức thường dùng:
+A common pattern:
 
 ~~~text
 HTTP/message handler
-  -> Application service: xác thực người gọi, tải Order theo id
-  -> Order.confirm(): áp dụng các bất biến
-  -> Repository.save(Order): cùng local transaction
-  -> Commit thành công
-  -> Trả kết quả / phát tín hiệu tích hợp theo cơ chế an toàn
+  -> Application service: authenticate caller, load Order by id
+  -> Order.confirm(): enforce invariants
+  -> Repository.save(Order): same local transaction
+  -> Commit succeeds
+  -> Return response / emit integration signal safely
 ~~~
 
-Application service điều phối, aggregate quyết định tính hợp lệ của thao tác. Không đặt toàn bộ luật trong controller hoặc repository; nếu một code path khác gọi service hoặc batch job thì vẫn phải đi qua cùng quy tắc miền.
+The application service orchestrates; the aggregate decides whether the operation is valid. Do not put all rules in controllers or repositories; if another code path invokes the service or a batch job runs, it must still traverse the same domain rules.
 
-### Tránh lost update
+### Preventing Lost Updates
 
-Giả sử hai yêu cầu cùng đọc Order phiên bản 7 rồi thay đổi khác nhau. Nếu cả hai cùng ghi mà không kiểm tra version, cập nhật sau có thể xóa thay đổi trước. Dùng optimistic concurrency control, ví dụ cột version và update có điều kiện:
+Suppose two requests concurrently read `Order` version 7 and apply different edits. If both write without checking version, the second overwrite can silently erase the first change. Use optimistic concurrency control—for example, a `version` column and conditional update:
 
 ~~~sql
 UPDATE orders
@@ -310,62 +310,62 @@ SET status = :new_status, version = version + 1
 WHERE order_id = :id AND version = :expected_version;
 ~~~
 
-Nếu số hàng cập nhật bằng 0, transaction phải xử lý conflict, tải lại trạng thái và quyết định retry có an toàn hay trả lỗi nghiệp vụ. Ở ORM, có thể dùng cơ chế tương đương như JPA @Version. Retry mù có thể lặp side effect; chỉ retry khi command còn hợp lệ và có idempotency.
+If zero rows are updated, the transaction must handle the conflict, reload state, and decide whether retrying is safe or returning a business error is appropriate. In an ORM, equivalents such as JPA `@Version` can be used. Blind retries can duplicate side effects; retry only when the command remains valid and idempotency is guaranteed.
 
-### Bất biến do nhiều request tranh cùng tài nguyên
+### Invariants Where Concurrent Requests Contend for Shared Resources
 
-Quy tắc “không đặt quá số ghế còn trống” hoặc “không giữ vượt tồn” dễ bị lỗi write skew nếu mỗi request chỉ kiểm tra số liệu bên ngoài vùng khóa của transaction. Hãy chọn aggregate thể hiện tài nguyên cạnh tranh, kết hợp locking/conditional update/unique constraint phù hợp mức cô lập dữ liệu. Nếu nhiều tài nguyên phải đặt nguyên tử, xác định lại yêu cầu: cần một giao dịch local có thể khóa tập tài nguyên nhỏ, hay một tiến trình giữ chỗ có thời hạn và bù trừ?
+Rules like "do not book beyond available seats" or "do not reserve past stock" suffer from write skew if each request checks numbers outside a transaction lock scope. Choose an aggregate representing the contended resource, paired with locking, conditional updates, or unique constraints matching the isolation level. If multiple resources must be booked atomically, re-examine requirements: do you need a local transaction locking a small resource set, or a timed hold workflow with compensation?
 
-### Sự kiện phải đi cùng trạng thái đã cam kết
+### Events Must Travel Together with Committed State
 
-Nếu lưu Order rồi mới publish message, lỗi giữa hai thao tác có thể làm mất event. Transactional outbox ghi bản ghi event cùng transaction với Order; worker đưa event lên broker sau commit. Consumer phải chịu được giao hàng lặp, đến chậm và đôi khi sai thứ tự bằng event ID, version, inbox/idempotency và chính sách xử lý phù hợp. Outbox không tự tạo “exactly once end-to-end”.
+If you save `Order` and then publish a message separately, a crash in between drops the event. A transactional outbox writes the event record in the same transaction as `Order`; a worker relays events to the broker post-commit. Consumers must tolerate duplicate deliveries, delays, and occasional out-of-order messages via event IDs, versions, inbox/idempotency, and appropriate handling policies. Outbox alone does not magically produce "exactly-once end-to-end".
 
-## 8. Chống nhầm lẫn giữa aggregate và microservice
+## 8. Avoiding Confusion Between Aggregates and Microservices
 
-**Không nhất thiết một aggregate bằng một service.** Ordering có thể sở hữu Order, Cart, ReturnRequest; mỗi cái có giao dịch và bất biến riêng. Service boundary gắn với năng lực nghiệp vụ, team ownership, nhu cầu triển khai, dữ liệu và giao thức tích hợp.
+**One aggregate does not have to equal one service.** Ordering may own `Order`, `Cart`, and `ReturnRequest`, each with its own transactions and invariants. Service boundaries align with business capabilities, team ownership, deployment needs, data, and integration protocols.
 
-**Không dùng aggregate để ép consistency giữa service.** Gắn Payment entity và Inventory entity vào Order object không biến thao tác xuyên service thành atomic transaction. Nếu service khác là chủ sở hữu thực sự, Order chỉ nên lưu ID, snapshot hoặc trạng thái được xác nhận thông qua sự kiện.
+**Do not use aggregates to force cross-service consistency.** Nesting `Payment` and `Inventory` entities inside an `Order` object does not turn cross-service calls into an atomic transaction. When another service is the true owner, `Order` should store only IDs, snapshots, or states confirmed via events.
 
-**Không tách entity con độc lập chỉ vì có ID.** OrderLine có thể có ID phục vụ UI nhưng vẫn thuộc vòng đời của Order, vì việc sửa nó thay đổi các luật của Order. Ngược lại, một AddressBookEntry của Customer có thể là aggregate riêng nếu có vòng đời, quyền sửa và mức tranh chấp riêng.
+**Do not split child entities into standalone aggregates just because they have an ID.** `OrderLine` may carry an ID for UI use while remaining inside `Order`'s lifecycle, because editing it affects `Order` invariants. Conversely, a customer's `AddressBookEntry` might be its own aggregate if it has an independent lifecycle, edit permissions, and contention profile.
 
-**Không chọn root theo bảng lớn nhất.** Root là điểm thực thi hành vi và bảo vệ nhất quán; tên bảng, ORM cascade hoặc cấu trúc JSON không quyết định điều này.
+**Do not pick the root by the largest table.** The root is the behavioral gatekeeper protecting consistency; table names, ORM cascades, or JSON shapes do not determine it.
 
-**Không cho phép repository sửa trực tiếp entity con.** Một lệnh SQL update OrderLine bỏ qua root có thể vô hiệu hóa các bất biến chỉ nằm trong code. Với bulk operations, hãy thiết kế cơ chế bảo vệ tương đương hoặc một quy trình miền riêng đã được xác định.
+**Do not allow repositories to mutate child entities directly.** A SQL statement updating `OrderLine` while bypassing the root can break invariants enforced only in domain code. For bulk operations, design equivalent guards or an explicit domain process.
 
-## 9. Dấu hiệu ranh giới aggregate đang có vấn đề
+## 9. Signs of Problematic Aggregate Boundaries
 
-| Tín hiệu | Khả năng cần xem lại |
+| Signal | Potential need for review |
 | --- | --- |
-| Mỗi thao tác nhỏ phải tải hàng nghìn object con | Aggregate bao trùm dữ liệu không cần cho invariant |
-| Hai yêu cầu độc lập liên tục tranh cùng lock/version | Root gộp quá nhiều luồng thay đổi |
-| Luật bị lặp ở nhiều controller, worker, API | Thiếu hành vi miền tại root |
-| Một command cần sửa trực tiếp database của service khác | Ranh giới sở hữu dữ liệu bị xâm phạm |
-| Một invariant “local” cần gọi API ngoài để xác minh mỗi lần | Quy tắc thực chất nằm ở ngoài aggregate hoặc cần snapshot có hợp đồng rõ ràng |
-| Một commit thành công nhưng domain event biến mất | Thiếu cơ chế ghi trạng thái và outbox nhất quán |
-| Khóa ngoại/chia sẻ entity giữa services như chung một schema | Mô hình độc lập triển khai và quyền sở hữu chưa rõ |
-| Mọi quan hệ dữ liệu đều được xem là cần transaction chung | Chưa phân biệt nhất quán tức thời với eventual consistency |
+| Every minor operation loads thousands of child objects | Aggregate spans data unnecessary for invariants |
+| Unrelated requests continually collide on the same lock/version | Root bundles too many independent change streams |
+| Rules are duplicated across controllers, workers, and APIs | Missing domain behavior on the root |
+| One command must directly mutate another service's database | Data ownership boundary violated |
+| A "local" invariant calls an external API to validate every time | Rule actually belongs outside the aggregate or needs a contracted snapshot |
+| Commit succeeds yet the domain event disappears | Missing consistent state and outbox mechanism |
+| Cross-service foreign keys or shared entities as if one schema | Independent deployment and ownership unclear |
+| Every data relationship is assumed to need a shared transaction | Immediate consistency confused with eventual consistency |
 
-Đây là dấu hiệu để điều tra, không phải kết luận tự động. Đôi khi aggregate lớn hoặc pessimistic lock là lựa chọn đúng khi có yêu cầu nguyên tử thực sự và tải thấp.
+These are signals to investigate, not automatic conclusions. Occasionally a larger aggregate or pessimistic lock is justified when strict atomicity is truly required and contention is low.
 
-## 10. Cách kiểm thử các bất biến
+## 10. How to Test Invariants
 
-Kiểm thử bằng **command và trạng thái nhìn thấy qua root**; tránh phụ thuộc vào chi tiết setter hoặc cấu trúc lưu trữ.
+Test through **commands and observable state on the root**; avoid coupling tests to setters or storage internals.
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Tạo dòng hàng với quantity = 0 | Bị từ chối |
-| Xác nhận Order không có dòng | Bị từ chối, không đổi status |
-| Xác nhận Order hợp lệ | Chuyển DRAFT sang CONFIRMED |
-| Thêm hàng sau xác nhận | Bị từ chối |
-| Thêm lại cùng SKU, cùng giá | Cộng số lượng hoặc tuân chính sách gộp đã chọn |
-| Hai lệnh cùng dùng version cũ | Tối đa một lệnh ghi thành công; lệnh kia nhận conflict |
-| Transaction ghi Order rollback | Outbox event tương ứng cũng rollback |
-| Consumer nhận lặp một event | Không tạo thanh toán/giữ hàng lặp |
-| Event thất bại hoặc đến trễ | Tiến trình có retry, timeout và trạng thái có thể quan sát |
+| Create line item with `quantity = 0` | Rejected |
+| Confirm `Order` with zero lines | Rejected, status unchanged |
+| Confirm valid `Order` | Transitions `DRAFT` to `CONFIRMED` |
+| Add item after confirmation | Rejected |
+| Re-add same SKU with same price | Increments quantity or follows chosen merge policy |
+| Two commands using the same stale version | At most one write succeeds; the other gets conflict |
+| Transaction saving `Order` rolls back | Corresponding outbox event also rolls back |
+| Consumer receives duplicate event | No duplicate payment/stock reservation created |
+| Event fails or arrives late | Workflow exhibits retries, timeouts, and observable state |
 
-Unit test phù hợp cho bất biến thuần trong root. Integration test cần để chứng minh repository, optimistic lock, transaction và unique constraint hoạt động. Test workflow giữa services cần kiểm tra các bước lỗi, retry và bù trừ; không thể thay thế bằng unit test Order.
+Unit tests suit pure invariants inside the root. Integration tests are needed to prove repositories, optimistic locks, transactions, and unique constraints work. Cross-service workflow tests must cover failures, retries, and compensation; unit testing `Order` alone cannot replace them.
 
-Ví dụ kiểm thử thuần cho thao tác xác nhận:
+Example pure test for confirmation:
 
 ~~~java
 Order order = new Order(UUID.randomUUID(), UUID.randomUUID());
@@ -383,25 +383,25 @@ assert order.status() == Order.Status.CONFIRMED;
 assert order.total().compareTo(new BigDecimal("20.00")) == 0;
 ~~~
 
-Trong dự án thực tế nên dùng JUnit và assertion library thay cho Java assert, vì assert có thể bị tắt nếu JVM không bật -ea.
+In real projects, use JUnit and an assertion library instead of Java `assert`, because `assert` may be disabled if the JVM runs without `-ea`.
 
-## 11. Bảng quyết định ngắn khi thiết kế
+## 11. Short Design Decision Sheet
 
-Với mỗi command, ghi lại các trường sau trước khi code:
+For each command, record these fields before coding:
 
-| Câu hỏi | Cần trả lời |
+| Question | What to answer |
 | --- | --- |
-| Bounded context sở hữu nghiệp vụ là gì? | Tên context, ngôn ngữ và trách nhiệm |
-| Root nhận lệnh là gì? | Loại aggregate, aggregate ID |
-| Dữ liệu nào root sở hữu trực tiếp? | Entity con, value object, snapshot |
-| Bất biến nào phải đúng khi commit? | Mệnh đề cụ thể và tình huống từ chối |
-| Dữ liệu nào thuộc aggregate/service khác? | ID tham chiếu, hợp đồng đọc/event |
-| Mức tranh chấp thay đổi thế nào? | Khóa, version, unique constraint, retry policy |
-| Transaction bao gồm những thay đổi nào? | Một atomic commit trong database được sở hữu |
-| Có cần phát event tích hợp không? | Outbox, schema/version, idempotency |
-| Luồng có nhiều service xử lý thế nào? | Các state, deadline, retry, compensation, giám sát |
+| Which bounded context owns the behavior? | Context name, language, and responsibility |
+| Which root receives the command? | Aggregate type, aggregate ID |
+| Which data does the root own directly? | Child entities, value objects, snapshots |
+| Which invariants must hold at commit? | Concrete predicates and rejection cases |
+| Which data belongs to other aggregates/services? | Reference IDs, read/event contracts |
+| How severe is write contention? | Locks, version, unique constraints, retry policy |
+| What changes fall inside the transaction? | One atomic commit inside owned database |
+| Are integration events needed? | Outbox, schema/version, idempotency |
+| How are multi-service flows handled? | States, deadlines, retries, compensation, monitoring |
 
-Ví dụ quyết định cho ConfirmOrder:
+Example decision sheet for `ConfirmOrder`:
 
 ~~~text
 Context: Ordering
@@ -409,38 +409,38 @@ Aggregate root: Order(orderId)
 Input: ConfirmOrder(orderId, expectedVersion)
 Local invariants:
   - status == DRAFT
-  - có ít nhất một OrderLine
-  - từng quantity > 0; giá snapshot hợp lệ
+  - at least one OrderLine
+  - each quantity > 0; valid price snapshot
 Atomic write:
-  - cập nhật Order, version và OrderConfirmed vào outbox
+  - update Order, version, and OrderConfirmed in outbox
 Outside boundary:
-  - Inventory quyết định còn hàng hay không
-  - Payments quyết định chấp nhận thanh toán
-  - Saga điều phối hoàn tất hoặc từ chối đặt hàng
+  - Inventory decides stock availability
+  - Payments decides payment acceptance
+  - Saga coordinates order completion or rejection
 Concurrency:
-  - optimistic lock; trả conflict nếu version không khớp
+  - optimistic lock; return conflict on version mismatch
 ~~~
 
-## 12. Những câu hỏi phải chốt với người làm nghiệp vụ
+## 12. Questions to Finalize with Business Practitioners
 
-- “Xác nhận Order” là xác nhận yêu cầu của khách hay cam kết đã giữ được hàng? Hai định nghĩa đòi hỏi trạng thái và bất biến khác nhau.
-- Một mặt hàng hết tồn có cho phép backorder hay không? Có thời gian hết hạn giữ hàng không?
-- Giá dùng tại thời điểm xem giỏ hay thời điểm xác nhận? Ai có quyền đổi giá đã chốt?
-- Có cho phép hủy khi payment đã authorize/capture hay shipment đã tạo không? Phải hoàn tiền theo luồng nào?
-- Tính duy nhất của số đơn là toàn hệ thống, theo tenant hay theo khách? Cần unique constraint ở đúng phạm vi.
-- Sự kiện được phép đến trễ bao lâu và ai xử lý khi một bước không hội tụ?
-- Những thao tác nào có thể diễn ra đồng thời trên cùng aggregate? Tần suất tranh chấp có đủ lớn để cần mô hình khác?
+- Does "Confirm Order" mean confirming the customer's request or guaranteeing stock has been reserved? Both definitions imply different states and invariants.
+- Are backorders permitted for out-of-stock items? Is there a reservation hold timeout?
+- Is price taken at cart-view time or confirmation time? Who has authority to override locked prices?
+- Is cancellation allowed once payment is authorized/captured or a shipment is created? Which refund workflow applies?
+- Is order number uniqueness system-wide, per tenant, or per customer? Apply unique constraints at the exact scope.
+- How late may events arrive, and who handles workflows that fail to converge?
+- Which operations can run concurrently on the same aggregate? Is contention high enough to require a different model?
 
-Trả lời các câu hỏi trên giúp tránh việc lập trình viên tự đưa chính sách không được xác nhận vào setter hoặc transaction.
+Answering these questions keeps developers from smuggling unverified policies into setters or transactions.
 
-## 13. Bài thực hành gợi ý
+## 13. Suggested Practice Exercise
 
-Xét một ứng dụng đặt lịch khám: bệnh nhân chọn bác sĩ, ngày và khung giờ; khách có thể hủy trước một mốc thời gian; bác sĩ không được nhận hai cuộc hẹn cùng một slot.
+Consider a clinic appointment booking app: patients choose a doctor, date, and time slot; patients may cancel prior to a cutoff time; a doctor must never accept two appointments in the same slot.
 
-Hãy xác định: (1) bounded context sở hữu lịch; (2) aggregate bảo vệ quy tắc không trùng slot trong giao dịch đồng thời; (3) aggregate Appointment sở hữu những chuyển trạng thái nào; (4) điều gì xảy ra khi thanh toán đặt cọc thành công nhưng giữ slot thất bại; (5) kiểm thử đồng thời nào chứng minh không double-booking.
+Identify: (1) the bounded context owning schedules; (2) the aggregate protecting the no-double-booking rule under concurrent transactions; (3) which state transitions the `Appointment` aggregate owns; (4) what happens when a deposit payment succeeds yet slot locking fails; (5) what concurrency test proves double-booking cannot happen.
 
-Gợi ý: chỉ kiểm tra “slot còn trống” qua một read query rồi tạo Appointment độc lập có thể bị race condition. Cần xác định tài nguyên/khóa có thẩm quyền hoặc unique constraint phù hợp, kết hợp transaction và cơ chế xử lý thanh toán bất đồng bộ.
+Hint: simply checking "slot is free" via a read query and then inserting an `Appointment` independently invites race conditions. Identify an authoritative lockable resource or appropriate unique constraint, paired with transactions and asynchronous payment handling.
 
 ---
 
-**Nguyên tắc áp dụng:** Xác định aggregate bằng **những bất biến phải đúng sau một local commit**, chọn root để kiểm soát mọi thay đổi ảnh hưởng tới chúng, và coi workflow xuyên aggregate/service là một vấn đề điều phối có trạng thái, lỗi, thời hạn và phục hồi riêng. Khi ranh giới này rõ ràng, microservices mới thực sự có quyền sở hữu dữ liệu và tính nhất quán dễ giải thích, kiểm thử, vận hành.
+**Guiding rule:** Identify aggregates by **invariants that must hold after a local commit**, pick roots to guard every mutation affecting them, and treat cross-aggregate/service workflows as orchestration problems with their own states, failures, deadlines, and recovery. When these boundaries are sharp, microservices gain genuine data ownership and consistency that is easy to explain, test, and operate.

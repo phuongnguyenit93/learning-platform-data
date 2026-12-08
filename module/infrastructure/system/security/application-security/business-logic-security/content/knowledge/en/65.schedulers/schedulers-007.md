@@ -1,145 +1,145 @@
-# Kiểm toán hành động theo lịch (Scheduled action audit)
+# Scheduled action audit
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Schedulers**, kiểm toán hành động theo lịch là việc lưu bằng chứng để giải thích một hành động được lên lịch, được cho phép, bị chặn hoặc đã tạo tác động như thế nào. Bằng chứng phải liên kết được cấu hình lịch, chủ thể chịu trách nhiệm, từng kỳ chạy và kết quả nghiệp vụ.
+In the **Schedulers** chapter, scheduled action auditing is the recording of evidence to explain how an action was scheduled, authorized, blocked, or produced an effect. Evidence must link the schedule configuration, responsible principal, each run period, and the business outcome.
 
-Một dòng `job completed successfully` chưa đủ. Nó có thể chỉ có nghĩa worker đã kết thúc hàm, trong khi không có đối tượng nào bị thay đổi, một phần lô bị lỗi hoặc kết quả bên ngoài vẫn chưa xác định.
+A single line reading `job completed successfully` is insufficient. It might merely mean the worker returned from a function while no target object changed, part of a batch failed, or an external outcome remains unknown.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế sự kiện kiểm toán có ý nghĩa nghiệp vụ, nguồn đáng tin cậy và định danh liên kết ổn định.
-- Phân biệt lịch, kỳ chạy, lần thử, operation và tác động đã commit.
-- Ghi kiểm toán cùng transaction với thay đổi cục bộ và chuyển sự kiện ra kho tập trung mà không làm mất liên kết.
-- Truy vết quyền, phê duyệt, phiên bản và lý do bỏ qua hoặc từ chối hành động.
-- Bảo vệ dữ liệu kiểm toán khỏi sửa/xóa trái phép, lộ thông tin và giả mạo nội dung.
-- Kiểm thử mất phản hồi, retry, lỗi ghi audit, tranh chấp và thay đổi quyền khi tác vụ đang chạy.
+- Design audit events with business meaning, trusted sources, and stable linking identifiers.
+- Distinguish schedules, run periods, attempts, operations, and committed effects.
+- Record audits in the same transaction as local mutations and forward events to centralized storage without losing linkage.
+- Trace permissions, approvals, versions, and reasons for skipping or denying actions.
+- Protect audit data from unauthorized modification/deletion, information disclosure, and content spoofing.
+- Test lost responses, retries, audit-write failures, contention, and permission changes while tasks are running.
 
-Các tên sự kiện, schema và trạng thái trong bài là một thiết kế minh họa. Chúng cần được thống nhất với mô hình nghiệp vụ và hợp đồng vận hành thực tế.
+The event names, schemas, and states in this lesson are an illustrative design. They must align with the actual business model and operational contracts.
 
-## 2. Kiểm toán cần trả lời được những câu hỏi nào?
+## 2. What questions must auditing answer?
 
-Đối với một hành động đã được lên lịch, người điều tra thường cần biết:
+For a scheduled action, investigators typically need to know:
 
-1. Ai tạo lịch, ai sửa cấu hình và ai cho phép hành động này?
-2. Hành động thuộc tenant nào, nhắm vào đối tượng nào và dùng bản quy tắc nào?
-3. Hành động đáng lẽ chạy lúc nào, thực tế được quyết định lúc nào và vì sao bị trễ?
-4. Worker chạy bằng quyền kỹ thuật nào, còn cơ sở quyền nghiệp vụ đến từ đâu?
-5. Đã kiểm tra quyền, phê duyệt, phiên bản và trạng thái đối tượng ra sao?
-6. Có thay đổi dữ liệu nào thực sự commit, hay chỉ có một lần thử?
-7. Khi retry hoặc phát lại, hệ thống tạo tác động mới hay nhận diện operation cũ?
-8. Có bằng chứng nào chưa đến kho tập trung hoặc còn cần đối soát?
+1. Who created the schedule, who edited its configuration, and who authorized this action?
+2. Which tenant does the action belong to, which object does it target, and which rule version did it use?
+3. When was the action supposed to run, when was it actually decided, and why was it delayed?
+4. Which technical permissions did the worker run with, and where did the business authority come from?
+5. How were permissions, approvals, versions, and object state verified?
+6. Did any data mutation actually commit, or was there only an attempt?
+7. On retry or replay, did the system create a new effect or recognize the existing operation?
+8. Is there any evidence that has not yet reached centralized storage or still needs reconciliation?
 
-OWASP khuyến nghị sự kiện ghi nhận đủ thông tin về thời gian, nơi phát sinh, chủ thể và hành động; đồng thời phân biệt thời điểm sự kiện với thời điểm ghi nhận khi cần. Đây là cơ sở tham khảo để xây schema kiểm toán cho scheduler. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends recording sufficient details about time, origin, principal, and action, while distinguishing event time from recording time where needed. This serves as a reference basis for building scheduler audit schemas. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Kiểm toán không thay thế kiểm soát phòng ngừa. Ghi lại một lần giải phóng tồn kho trái phép không làm hành động đó trở nên hợp lệ. Backend vẫn phải bảo vệ quyền theo đối tượng, state machine, transaction và idempotency.
+Auditing does not replace preventive controls. Logging an unauthorized inventory release does not make that action valid. The backend must still enforce object-level permissions, state machines, transactions, and idempotency.
 
-## 3. Tình huống xuyên suốt: giải phóng giữ chỗ tồn kho hết hạn
+## 3. Running scenario: releasing expired inventory holds
 
-Giả sử tenant `T-17` có lịch `SCH-EXPIRE-17` kiểm tra các khoản giữ chỗ tồn kho đã hết hạn. Đối tượng `RES-41` đang giữ 2 sản phẩm `SKU-771`:
+Suppose tenant `T-17` has schedule `SCH-EXPIRE-17` checking expired inventory holds. Object `RES-41` currently holds 2 units of `SKU-771`:
 
 ```text
 Reservation: RES-41
 Tenant: T-17
-Trạng thái: HELD
-Số lượng: 2
-Thế hệ giữ chỗ: 3
-Phiên bản thời hạn: 4
-Hết hạn lúc: 2026-11-22T08:00:00Z
-Phiên bản dòng trước thay đổi: 12
+Status: HELD
+Quantity: 2
+Hold generation: 3
+Expiry version: 4
+Expires at: 2026-11-22T08:00:00Z
+Row version before change: 12
 ```
 
-Hành động được phép là chuyển `HELD → EXPIRED` và trả số lượng đang giữ về phần có thể bán. Các bất biến của ví dụ:
+The permitted action is transitioning `HELD → EXPIRED` and returning the held quantity to available stock. Invariants for this example:
 
-- Chỉ giải phóng khoản giữ chỗ còn ở trạng thái `HELD` và đã đến hạn.
-- Không giải phóng khoản giữ chỗ đã được chốt thành giao dịch mua.
-- Cùng một thế hệ giữ chỗ chỉ được giải phóng một lần.
-- Tenant của lịch, reservation và bản ghi tồn kho phải khớp chính sách.
-- Cập nhật reservation, tồn kho, operation và sự kiện kiểm toán cùng commit.
+- Only release holds still in `HELD` status and past due.
+- Never release holds already finalized into a purchase transaction.
+- The same hold generation may be released at most once.
+- The schedule, reservation, and inventory record tenants must match policy.
+- Reservation updates, inventory updates, operations, and audit events commit together.
 
-Luồng chốt mua và luồng hết hạn phải phối hợp bằng cùng cơ chế kiểm tra/khóa để không đồng thời sử dụng và giải phóng cùng một khoản giữ chỗ.
+Purchase finalization and expiration flows must coordinate through the same checking/locking mechanism so a hold is not consumed and released simultaneously.
 
-Nếu việc thanh toán hoặc chốt mua còn liên quan hệ thống ngoài, trạng thái cục bộ không tự chứng minh mọi tác động bên ngoài đã đồng bộ. Cần có chính sách tiếp nhận kết quả muộn và đối soát riêng; bài này tập trung vào quyết định giải phóng trong cơ sở dữ liệu cục bộ.
+If payment or purchase finalization also involves external systems, local state alone does not prove external effects are synchronized. Separate late-result ingestion and reconciliation policies are needed; this lesson focuses on release decisions inside the local database.
 
-Những hành vi cần phát hiện qua kiểm toán gồm sửa thời hạn để giải phóng sớm, đổi phạm vi tenant, chạy lại để trả tồn kho hai lần, dùng quyền owner cũ hoặc lợi dụng replay thủ công để bỏ kiểm tra.
+Behaviors to detect via auditing include altering expiration to release early, swapping tenant scope, re-running to return stock twice, using stale owner permissions, or abusing manual replay to bypass checks.
 
-## 4. Phân biệt log chẩn đoán, kiểm toán, metric và trace
+## 4. Distinguishing diagnostic logs, audits, metrics, and traces
 
-| Loại dữ liệu | Mục đích chính | Ví dụ |
+| Data type | Primary purpose | Example |
 | --- | --- | --- |
-| Log chẩn đoán | Tìm nguyên nhân lỗi kỹ thuật. | Stack trace khi kết nối cơ sở dữ liệu thất bại. |
-| Sự kiện kiểm toán | Giải thích quyết định và tác động gắn với chủ thể, quyền và đối tượng. | Ai cho phép đổi thời hạn giữ chỗ; operation nào đã giải phóng 2 sản phẩm. |
-| Metric | Theo dõi số lượng, tỷ lệ và độ trễ tổng hợp. | Số reservation được giải phóng mỗi phút. |
-| Trace | Theo dõi đường đi qua các thành phần. | Scheduler → queue → worker → cơ sở dữ liệu. |
+| Diagnostic logs | Identify root causes of technical errors. | Stack trace when a database connection fails. |
+| Audit events | Explain decisions and effects tied to principals, permissions, and objects. | Who authorized changing hold expiration; which operation released 2 units. |
+| Metrics | Track aggregate counts, rates, and latencies. | Number of reservations released per minute. |
+| Traces | Track paths across components. | Scheduler → queue → worker → database. |
 
-Các loại dữ liệu có thể liên kết bằng mã tương quan nhưng không nên bị coi là thay thế hoàn toàn cho nhau:
+These data types can be linked via correlation IDs, but none should be treated as a full replacement for another:
 
-- Metric cho biết có 100 tác động, thường không giải thích được từng tác động thuộc về ai.
-- Trace có thể được lấy mẫu hoặc có thời hạn lưu ngắn, nên không mặc nhiên là hồ sơ kiểm toán đầy đủ.
-- Log lỗi có thể bị cắt bớt, đổi định dạng hoặc thiếu định danh nghiệp vụ.
-- Sự kiện kiểm toán không cần chứa toàn bộ stack trace và payload để có giá trị.
+- Metrics report 100 effects occurred, usually without explaining who each effect belonged to.
+- Traces may be sampled or have short retention, so they are not implicitly complete audit records.
+- Error logs can be truncated, reformatted, or lack business identifiers.
+- Audit events do not need full stack traces or raw payloads to be valuable.
 
-Trong ví dụ, bản ghi kiểm toán cốt lõi được lưu bền vững và không bị lấy mẫu bỏ bớt như trace chẩn đoán. Những trường hợp lặp lại với số lượng lớn cần một chính sách tổng hợp rõ ràng; không được âm thầm đánh rơi bằng chứng bắt buộc.
+In this example, core audit records are stored durably and not sampled away like diagnostic traces. High-volume repetitive cases need an explicit aggregation policy; mandatory evidence must never be silently dropped.
 
-## 5. Các định danh phải liên kết được
+## 5. Identifiers that must be linkable
 
-### 5.1. Mỗi định danh có một vai trò
+### 5.1. Each identifier has one role
 
-| Định danh | Vai trò |
+| Identifier | Role |
 | --- | --- |
-| `scheduleId` | Định nghĩa lịch, tần suất, phạm vi và chính sách. |
-| `scheduleRevision` | Bản cấu hình được dùng để quyết định hành động. |
-| `occurrenceId` / `occurrenceKey` | Kỳ hoặc mục công việc logic được tạo từ lịch. |
-| `attemptId` | Một lần worker thử xử lý occurrence. |
-| `operationId` | Một tác động nghiệp vụ đã được nhận diện ổn định. |
-| `eventId` | Một sự kiện kiểm toán bất biến. |
-| `correlationId` | Liên kết luồng xử lý giữa nhiều thành phần. |
-| `causationId` | Liên kết tới sự kiện/lệnh trực tiếp dẫn đến sự kiện hiện tại. |
+| `scheduleId` | Schedule definition, frequency, scope, and policy. |
+| `scheduleRevision` | Configuration version used to decide the action. |
+| `occurrenceId` / `occurrenceKey` | Logical period or work item generated from the schedule. |
+| `attemptId` | One worker try to process an occurrence. |
+| `operationId` | A stably identified business effect. |
+| `eventId` | An immutable audit event. |
+| `correlationId` | Links processing flows across multiple components. |
+| `causationId` | Links to the direct event/command that led to the current event. |
 
-Không dùng `traceId` hoặc thời điểm hiện tại làm khóa duy nhất cho tác động nghiệp vụ. Retry có thể sinh trace mới nhưng vẫn phải trỏ về cùng operation.
+Do not use `traceId` or current timestamp as the unique key for a business effect. Retries can generate new traces while still pointing to the same operation.
 
-### 5.2. Kỳ chạy và tác động trong ví dụ
+### 5.2. Run periods and effects in the example
 
-Có thể nhận diện công việc dự kiến bằng:
+Intended work can be identified by:
 
 ```text
 occurrenceKey = RES-41:HOLD_GENERATION-3:EXPIRY_REVISION-4
 effectKey     = RELEASE_HOLD:RES-41:HOLD_GENERATION-3
 ```
 
-Hai khóa phục vụ hai mục đích khác nhau:
+The two keys serve two distinct purposes:
 
-- Nếu thời hạn được gia hạn, phiên bản thời hạn tăng và thông báo cũ không được giải phóng theo hạn cũ.
-- Dù có nhiều lần lên lịch hoặc phát lại, cùng thế hệ giữ chỗ chỉ có tối đa một tác động giải phóng.
+- If expiration is extended, the expiry version increments and stale notifications must not release under the old expiration.
+- Regardless of multiple schedules or replays, the same hold generation can have at most one release effect.
 
-Trong thiết kế này, tần suất scheduler thay đổi hoặc `scheduleRevision` tăng không được tự tạo thêm quyền giải phóng cùng một thế hệ giữ chỗ. Unique constraint của operation phải phản ánh bất biến nghiệp vụ, không chỉ số lần scheduler đánh thức worker.
+In this design, changing scheduler frequency or incrementing `scheduleRevision` must not automatically grant new authority to release the same hold generation. The operation's unique constraint must reflect the business invariant, not just how many times the scheduler woke a worker.
 
-Với tác vụ lặp theo ngày, cần ghi cả múi giờ, kỳ nghiệp vụ và thời điểm dự kiến dưới dạng UTC phù hợp. Một chuỗi cron riêng lẻ không đủ để giải thích các kỳ bị bỏ qua, lặp giờ địa phương hoặc chạy bù.
+For daily recurring tasks, record time zone, business period, and scheduled time in appropriate UTC form. A cron string alone cannot explain skipped periods, repeated local hours, or catch-up runs.
 
-## 6. Những sự kiện cần ghi trong vòng đời
+## 6. Events to record across the lifecycle
 
-Chỉ ghi “bắt đầu” và “kết thúc” thường bỏ mất phần quan trọng nhất: ai đã thay đổi cơ sở cho phép hành động.
+Logging only "started" and "finished" usually omits the most critical part: who changed the basis authorizing the action.
 
-| Nhóm sự kiện | Nội dung cần giải thích |
+| Event group | What needs to be explained |
 | --- | --- |
-| Tạo lịch | Người tạo, tenant, loại hành động, phạm vi và mô hình quyền. |
-| Sửa lịch | Các trường có ý nghĩa thay đổi, revision trước/sau và lý do. |
-| Phê duyệt/kích hoạt | Người cho phép, nội dung được phê duyệt, thời hạn và chính sách. |
-| Chuyển chủ/thu hồi | Owner trước/sau, phiên bản quyền sở hữu và ảnh hưởng đến run đang chờ. |
-| Tạm dừng/tiếp tục/hủy | Ai yêu cầu, phạm vi hiệu lực và chính sách xử lý công việc đã phát. |
-| Tạo occurrence | Kỳ logic, thời điểm đến hạn, bản cấu hình và đối tượng dự kiến. |
-| Quyết định thực thi | Được phép, bị chặn, không còn cần thiết hoặc đã xử lý trước đó. |
-| Tác động đã áp dụng | Operation, trạng thái trước/sau và thay đổi có ý nghĩa. |
-| Retry/replay thủ công | Chủ thể yêu cầu, lý do, nguồn công việc và operation liên quan. |
-| Đối soát/kết quả bổ sung | Điều đã biết thêm sau một kết quả chưa rõ. |
+| Schedule creation | Creator, tenant, action type, scope, and permission model. |
+| Schedule modification | Meaning-affecting fields changed, before/after revisions, and reason. |
+| Approval/activation | Authorizer, approved content, expiration, and policy. |
+| Ownership transfer/revocation | Before/after owner, ownership version, and impact on pending runs. |
+| Pause/resume/cancel | Who requested, effective scope, and policy for handling emitted work. |
+| Occurrence creation | Logical period, due time, config version, and target objects. |
+| Execution decision | Allowed, blocked, no longer needed, or already processed earlier. |
+| Effect applied | Operation, before/after states, and meaningful changes. |
+| Manual retry/replay | Requesting principal, reason, work source, and related operation. |
+| Reconciliation/supplementary result | What became known later after an unknown outcome. |
 
-Đối với batch, một sự kiện tổng kết có thể ghi số lượng dự kiến, đã áp dụng, bỏ qua, bị chặn và lỗi. Nếu cần giải thích từng tác động trên từng đối tượng, phải có sự kiện tương ứng hoặc hồ sơ chi tiết liên kết được. Dòng “batch thành công: 1000” không cho biết đối tượng thứ 731 đã bị xử lý đúng hay chưa.
+For batches, a summary event can record expected, applied, skipped, blocked, and failed counts. If individual effects on individual objects must be explainable, corresponding events or linkable detail records are needed. A line reading "batch succeeded: 1000" does not indicate whether object 731 was processed properly.
 
-Không ghi sự kiện `effect_applied` chỉ vì đã đưa công việc vào queue. Việc enqueue, worker nhận, kiểm tra hợp lệ, commit và tác động bên ngoài là các mốc khác nhau.
+Do not record `effect_applied` merely because work was pushed to a queue. Enqueuing, worker claiming, validity checks, committing, and external effects are distinct milestones.
 
-## 7. Schema sự kiện có ý nghĩa nghiệp vụ
+## 7. Event schemas with business meaning
 
-Ví dụ sau thể hiện một tác động giải phóng đã được ghi cùng transaction nghiệp vụ:
+The example below represents a release effect recorded alongside the business transaction:
 
 ```json
 {
@@ -199,35 +199,35 @@ Ví dụ sau thể hiện một tác động giải phóng đã được ghi cù
 }
 ```
 
-Một số quy tắc quan trọng:
+Key rules:
 
-- `initiator` cho biết điều gì khởi phát, `authority` cho biết cơ sở quyền, còn `executor` cho biết thành phần chạy. Không gom cả ba thành `user=system`.
-- Danh tính, tenant và kết quả kiểm tra được lấy từ ngữ cảnh server đáng tin cậy. Client không được tự khai người phê duyệt hoặc kết quả `ALLOWED`.
-- `before` và `after` là tập trường cho phép phục vụ giải thích, không phải bản sao toàn bộ đối tượng.
-- `recordedAt` được tạo trước khi transaction kết thúc không phải thời điểm commit chính xác. Chỉ dùng tên `committedAt` nếu nguồn dữ liệu thực sự cung cấp ngữ nghĩa đó.
-- `aggregateSequence` trong ví dụ thuộc luồng occurrence và được cấp khi khóa occurrence. Nó không phải thứ tự toàn cục cho mọi sự kiện của hệ thống.
+- `initiator` states what triggered it, `authority` states the permission basis, and `executor` states the running component. Never collapse all three into `user=system`.
+- Identities, tenant, and check outcomes come from trusted server context. Clients must not self-declare approvers or `ALLOWED` results.
+- `before` and `after` are allowlisted fields for explanation, not full copies of the entire object.
+- `recordedAt` generated before the transaction finishes is not the exact commit instant. Only use the name `committedAt` if the data source genuinely provides those semantics.
+- `aggregateSequence` in the example belongs to the occurrence stream and is assigned when locking the occurrence. It is not a global order across all events in the system.
 
-Nếu chưa có tác động, không điền trạng thái sau hoặc số lượng giải phóng như thể đã thực hiện. Ví dụ `outcome=SKIPPED`, `reasonCode=HOLD_ALREADY_CONFIRMED` mô tả một quyết định khác hoàn toàn với `APPLIED`.
+If no effect occurred, do not populate after-states or released quantities as if executed. For example, `outcome=SKIPPED`, `reasonCode=HOLD_ALREADY_CONFIRMED` describes a completely different decision from `APPLIED`.
 
-## 8. Phân loại kết quả để tránh kết luận sai
+## 8. Classifying outcomes to prevent wrong conclusions
 
-Một tập kết quả minh họa:
+An illustrative set of outcomes:
 
-| Kết quả | Ý nghĩa | Có tác động mới không? |
+| Outcome | Meaning | New effect? |
 | --- | --- | --- |
-| `APPLIED` | Thay đổi nghiệp vụ cục bộ đã commit cùng sự kiện. | Có. |
-| `SKIPPED` | Điều kiện nghiệp vụ cho thấy không cần hoặc chưa được thực hiện. | Không. |
-| `BLOCKED` | Quyền, phê duyệt hoặc trạng thái điều khiển không cho phép. | Không. |
-| `SUPERSEDED` | Đề xuất/công việc dựa trên phiên bản đã bị thay thế. | Không. |
-| `DUPLICATE_OBSERVED` | Nhận diện operation đã tồn tại. | Không; trỏ về tác động cũ. |
-| `FAILED_BEFORE_COMMIT` | Lần thử thất bại trước khi có commit tương ứng. | Không có tác động cục bộ đã commit của lần thử đó. |
-| `OUTCOME_UNKNOWN` | Chưa xác định được tác động ở một thành phần khác. | Chưa thể kết luận. |
+| `APPLIED` | Local business mutation committed alongside the event. | Yes. |
+| `SKIPPED` | Business conditions indicated execution was unnecessary or not yet eligible. | No. |
+| `BLOCKED` | Permissions, approvals, or control state did not permit execution. | No. |
+| `SUPERSEDED` | Proposal/work was based on a superseded version. | No. |
+| `DUPLICATE_OBSERVED` | Recognized an already-existing operation. | No; points to existing effect. |
+| `FAILED_BEFORE_COMMIT` | Attempt failed prior to its corresponding commit. | No committed local effect from that attempt. |
+| `OUTCOME_UNKNOWN` | Effect in another component has not been determined. | Cannot conclude yet. |
 
-Mã lý do nên ổn định và đủ cụ thể, chẳng hạn `AUTHORITY_REVOKED`, `SCHEDULE_PAUSED`, `HOLD_NOT_DUE`, `EXPIRY_REVISION_CHANGED` hoặc `HOLD_ALREADY_CONFIRMED`. Thông báo dễ đọc có thể thay đổi ngôn ngữ, còn mã lý do phục vụ truy vấn và phân tích.
+Reason codes should be stable and sufficiently specific, such as `AUTHORITY_REVOKED`, `SCHEDULE_PAUSED`, `HOLD_NOT_DUE`, `EXPIRY_REVISION_CHANGED`, or `HOLD_ALREADY_CONFIRMED`. Human-readable messages may vary by language, whereas reason codes serve querying and analysis.
 
-Không suy luận “không có sự kiện trong kho tập trung” thành “không có tác động”. Sự kiện có thể chưa được chuyển tới, bị lỗi thu thập hoặc nằm ngoài bộ lọc quyền. Cần đối chiếu với nguồn có thẩm quyền.
+Never infer "no event in centralized storage" as "no effect occurred." Events might not have been delivered yet, might have failed collection, or might be outside permission filters. Reconcile against the authoritative source.
 
-Nếu hành động gọi bên ngoài, phải phân biệt:
+If an action calls an external party, distinguish:
 
 ```text
 operation accepted locally
@@ -235,29 +235,29 @@ operation accepted locally
         -> external outcome unknown / confirmed success / confirmed failure
 ```
 
-Timeout không đủ để ghi thất bại cuối cùng. Kết quả đối soát đến sau cần là sự kiện mới liên kết tới operation; không sửa lịch sử để giả vờ hệ thống đã biết kết quả ngay từ đầu.
+A timeout is insufficient to record a final failure. Subsequent reconciliation results must be new events linked to the operation; do not rewrite history to pretend the system knew the outcome from the start.
 
-## 9. Ghi audit nguyên tử với tác động cục bộ
+## 9. Writing audits atomically with local effects
 
-### 9.1. Vì sao ghi log trước hoặc sau riêng rẽ đều có khoảng trống?
+### 9.1. Why logging separately before or after leaves gaps
 
-Hai cách sau đều dễ tạo bằng chứng sai:
+Both approaches easily create false evidence:
 
 ```text
-Cách A: ghi "đã giải phóng" -> cập nhật tồn kho -> transaction rollback
-Kết quả: bằng chứng nói có tác động nhưng dữ liệu không commit.
+Approach A: log "released" -> update inventory -> transaction rolls back
+Result: evidence claims an effect occurred while data never committed.
 
-Cách B: commit tồn kho -> gọi hệ thống audit -> kết nối audit lỗi
-Kết quả: có tác động nhưng không có bằng chứng bền vững tại đường ghi đó.
+Approach B: commit inventory -> call audit system -> audit connection fails
+Result: effect occurred without durable evidence on that write path.
 ```
 
-Trong ví dụ, sự kiện audit nằm cùng transaction với reservation, tồn kho và operation. Tính nguyên tử của transaction cho phép các thay đổi cùng thành công hoặc cùng thất bại theo cơ chế cơ sở dữ liệu. [PostgreSQL Transactions](https://www.postgresql.org/docs/17/tutorial-transactions.html).
+In this example, the audit event resides in the same transaction as the reservation, inventory, and operation. Transaction atomicity ensures changes succeed or fail together per database mechanisms. [PostgreSQL Transactions](https://www.postgresql.org/docs/17/tutorial-transactions.html).
 
-Không cần gọi kho audit tập trung trong transaction đang giữ khóa nghiệp vụ. Lưu sự kiện cục bộ và outbox trong transaction; chuyển ra ngoài sau commit.
+There is no need to call the centralized audit store while holding business locks in a transaction. Store the event locally and in an outbox inside the transaction; forward externally after commit.
 
-### 9.2. Mã giả Java
+### 9.2. Java pseudocode
 
-Đoạn dưới đây minh họa cổng áp dụng hành động. Occurrence và thông tin lần thử đã được đăng ký qua đường xử lý đáng tin cậy. Các repository, bộ kiểm tra và lớp sự kiện là giao diện minh họa, không phải chương trình chạy độc lập.
+The snippet below illustrates the action-application gate. The occurrence and attempt details have already been registered via a reliable path. Repositories, checkers, and event classes are illustrative interfaces, not standalone runnable programs.
 
 ```java
 ExpiryResult applyExpiry(ExecutionContext context) {
@@ -319,188 +319,188 @@ ExpiryResult applyExpiry(ExecutionContext context) {
 }
 ```
 
-Các điều kiện cần giữ khi hiện thực hóa:
+Requirements to uphold when implementing:
 
-1. Mọi luồng chốt mua, gia hạn, giải phóng và quản trị liên quan phải dùng thứ tự khóa nhất quán hoặc cơ chế kiểm tra phiên bản tương đương. Khóa riêng occurrence không bảo vệ trạng thái reservation trước luồng chốt mua.
-2. `expiryRules` phải kiểm tra trạng thái `HELD`, thế hệ, phiên bản thời hạn, thời điểm đến hạn, quyền/phiên bản cần thiết và các bất biến tồn kho. Ghi audit không thay thế các kiểm tra này.
-3. Operation có unique constraint theo khóa tác động nghiệp vụ. Khi xung đột do tranh chấp, xử lý sau rollback phù hợp và chỉ nhận operation cũ nếu nó tương ứng đúng tác động.
-4. Audit, outbox và thay đổi nghiệp vụ cùng commit. Lỗi ghi bằng chứng bắt buộc làm transaction thất bại theo chính sách của ví dụ.
-5. Nhánh quyết định không tạo tác động trả về bình thường để sự kiện quyết định được commit. Không ghi `BLOCKED` rồi ném exception khiến chính bản ghi đó rollback mà vẫn tưởng đã lưu.
-6. Chỉ trả kết quả commit hoặc ack thông điệp sau khi transaction đã hoàn tất thành công.
+1. All purchase finalization, extension, release, and related admin flows must use a consistent lock order or equivalent version-checking mechanism. Locking only the occurrence does not protect reservation state against purchase finalization flows.
+2. `expiryRules` must verify `HELD` status, generation, expiry version, due timestamp, required permissions/versions, and inventory invariants. Writing audit logs does not replace these checks.
+3. Operations have a unique constraint on the business effect key. On contention conflicts, handle appropriately after rollback and accept an existing operation only if it corresponds to the exact effect.
+4. Audit, outbox, and business mutations commit together. Failure to record mandatory evidence fails the transaction per the example's policy.
+5. Non-effect decision branches return normally so the decision event commits. Never write `BLOCKED` and then throw an exception causing that very record to roll back while thinking it was saved.
+6. Return commit results or acknowledge messages only after the transaction completes successfully.
 
-Đối với exception bất ngờ gây rollback, cần một đường ghi lỗi sau rollback hoặc nguồn quan sát độc lập. Đường này ghi đúng điều đã biết, không tự ghi `effect_applied`. Nếu cơ sở dữ liệu chưa xác nhận kết quả commit do mất kết nối, trước tiên phải tra cứu bằng operation/khóa idempotency thay vì mặc định thất bại.
+For unexpected exceptions causing rollback, a post-rollback error path or independent observer is needed. That path records accurately what is known without emitting `effect_applied`. If the database has not confirmed commit outcome due to a lost connection, first query by operation/idempotency key rather than assuming failure.
 
-## 10. Chuyển sự kiện ra kho tập trung và xử lý trùng
+## 10. Forwarding events to centralized storage and handling duplicates
 
 ```mermaid
 sequenceDiagram
     participant W as Worker
-    participant DB as DB nghiệp vụ
+    participant DB as Business DB
     participant P as Outbox publisher
-    participant A as Kho audit
+    participant A as Audit store
 
-    W->>DB: Transaction: tác động + operation + audit + outbox
-    DB-->>W: Commit thành công
-    P->>DB: Đọc sự kiện chưa chuyển
-    P->>A: Gửi eventId và nội dung bất biến
-    A->>A: Kiểm tra nguồn và deduplicate eventId
-    A-->>P: Đã lưu bền vững
-    P->>DB: Ghi nhận lần chuyển thành công
+    W->>DB: Transaction: effect + operation + audit + outbox
+    DB-->>W: Commit succeeded
+    P->>DB: Read unsent events
+    P->>A: Send eventId and immutable content
+    A->>A: Verify source and deduplicate eventId
+    A-->>P: Durably stored
+    P->>DB: Record successful delivery
 ```
 
-Nếu publisher gửi xong nhưng mất phản hồi, nó có thể gửi lại. Kho nhận cần nhận diện cùng `eventId`, không đếm mỗi delivery như một tác động mới.
+If the publisher finishes sending and loses the response, it may resend. The receiving store must recognize the same `eventId` rather than counting every delivery as a new effect.
 
-Một chính sách hợp lý là:
+A sound policy is:
 
-- Cùng `eventId`, cùng nội dung: nhận diện bản giao lại.
-- Cùng `eventId`, nội dung khác: cảnh báo xung đột; không dùng upsert để âm thầm ghi đè.
-- Sự kiện khác nhau nhưng cùng `operationId`: diễn giải theo loại sự kiện, không cộng tất cả thành số tác động.
+- Same `eventId`, same content: recognize as redelivery.
+- Same `eventId`, different content: raise a conflict alert; never upsert to silently overwrite.
+- Different events sharing `operationId`: interpret by event type; do not sum all of them into effect counts.
 
-Đếm tác động có thể dựa trên operation đã áp dụng hoặc sự kiện `effect_applied` đã được khử trùng, tùy mô hình nguồn chuẩn. Số lần thử và số lần giao sự kiện là các metric riêng.
+Effect counts can rely on applied operations or deduplicated `effect_applied` events, depending on the canonical source model. Attempt counts and event delivery counts are separate metrics.
 
-`eventId` và nội dung cốt lõi được giữ nguyên qua các lần gửi lại. Những trường như số lần chuyển, thời điểm nhận tại collector hoặc vị trí lưu nên nằm trong metadata giao nhận riêng, không làm thay đổi sự kiện gốc.
+`eventId` and core content remain unchanged across resends. Fields like delivery count, collector ingestion time, or storage location should sit in separate delivery metadata without mutating the original event.
 
-Outbox cần cơ chế theo dõi độ trễ, số lần thử và backlog. Không đánh dấu “đã lưu ở kho audit” chỉ vì đã đưa vào socket hoặc nhận một phản hồi chưa có cam kết bền vững phù hợp.
+The outbox needs monitoring for lag, retry counts, and backlog. Never mark "stored in audit store" merely because bytes were written to a socket or an unconfirmed response lacked appropriate durability guarantees.
 
-Trong thiết kế này, kho audit tập trung tạm thời không sẵn sàng có thể làm tăng backlog mà không làm mất bằng chứng cục bộ. Nếu không còn khả năng lưu bền vững tại nguồn, không tiếp tục tạo tác động bắt buộc có audit theo cách bỏ qua lỗi.
+In this design, temporary unavailability of the centralized audit store can increase backlog without losing local evidence. If durable storage at the source fails, do not continue creating audit-mandatory effects by ignoring the error.
 
-## 11. Thời gian, thứ tự và tính toàn vẹn bằng chứng
+## 11. Time, ordering, and evidence integrity
 
-### 11.1. Không dùng một timestamp cho mọi ý nghĩa
+### 11.1. Do not use one timestamp for every meaning
 
-| Trường thời gian | Ý nghĩa |
+| Timestamp field | Meaning |
 | --- | --- |
-| `scheduledFor` | Thời điểm logic hành động đủ lịch hoặc dự kiến được quyết định. |
-| `triggeredAt` | Thời điểm scheduler phát công việc, nếu cần truy vết. |
-| `attemptStartedAt` | Thời điểm một lần thử bắt đầu. |
-| `decisionAt` | Thời điểm kiểm tra và quyết định nghiệp vụ ở server. |
-| `recordedAt` | Thời điểm nguồn tạo bản ghi theo ngữ nghĩa đã quy định. |
-| `ingestedAt` | Thời điểm kho tập trung tiếp nhận sự kiện. |
-| `externalObservedAt` | Thời điểm hệ thống biết một kết quả bên ngoài. |
+| `scheduledFor` | Logical time the action became eligible or planned to be decided. |
+| `triggeredAt` | Time the scheduler dispatched the work, if traceability is needed. |
+| `attemptStartedAt` | Time an attempt started. |
+| `decisionAt` | Time server-side business checks and decisions occurred. |
+| `recordedAt` | Time the source created the record per defined semantics. |
+| `ingestedAt` | Time the centralized store received the event. |
+| `externalObservedAt` | Time the system learned an external result. |
 
-Lưu thời gian theo dạng có múi giờ/UTC và giữ thông tin lịch địa phương khi cần giải thích kỳ nghiệp vụ. Không tin đồng hồ client để quyết định đã đến hạn hay chưa.
+Store timestamps with time zones/UTC and preserve local schedule details when needed to explain business periods. Never trust client clocks to decide whether something is due.
 
-Các máy có thể lệch đồng hồ và sự kiện có thể đến sai thứ tự. Không kết luận nguyên nhân chỉ bằng cách sắp xếp timestamp của nhiều dịch vụ. Dùng quan hệ causation, định danh operation, revision và sequence phù hợp.
+Machines experience clock skew and events can arrive out of order. Never infer causality solely by sorting timestamps across multiple services. Use causation links, operation IDs, revisions, and sequences appropriately.
 
-Sequence theo aggregate giúp phát hiện khoảng trống trong phạm vi luồng đã định nghĩa. Khoảng trống quan sát được có thể do giao chậm, bộ lọc hoặc dữ liệu đã hết hạn lưu; cần đối chiếu trước khi kết luận bị xóa. Không yêu cầu một sequence toàn cục nếu kiến trúc không cung cấp nó.
+Per-aggregate sequences help detect gaps within defined stream scopes. Observed gaps may result from delayed delivery, filters, or expired retention; reconcile before concluding tampering. Do not demand a global sequence if the architecture does not provide one.
 
-### 11.2. Chống sửa/xóa và giới hạn của hash chain
+### 11.2. Tamper resistance and limits of hash chains
 
-Một số biện pháp có thể phối hợp:
+Combined measures include:
 
-- Tài khoản ứng dụng chỉ được thêm sự kiện qua đường ghi giới hạn, không được sửa/xóa audit tùy ý.
-- Phân tách quyền vận hành dữ liệu nghiệp vụ với quản trị kho audit phù hợp.
-- Bản sao độc lập, chính sách lưu trữ chống ghi đè và checkpoint có bảo vệ khi yêu cầu cần đến.
-- Bảo vệ đường truyền và xác thực nguồn sự kiện.
-- Theo dõi truy cập, xuất dữ liệu và thao tác quản trị kho audit.
+- Application accounts may only append events through a restricted write path, never arbitrarily editing or deleting audits.
+- Separate business data operations from audit store administration appropriately.
+- Independent replicas, write-once retention policies, and protected checkpoints when requirements demand them.
+- Transport security and event source authentication.
+- Monitoring access, exports, and administrative operations on the audit store.
 
-Chuỗi băm có thể hỗ trợ phát hiện sửa lịch sử khi giá trị đầu/cuối hoặc checkpoint được giữ ở nơi đáng tin cậy. Nếu kẻ tấn công sửa được cả sự kiện, toàn bộ chuỗi và checkpoint duy nhất, họ có thể tính lại chuỗi. Một hash lưu cạnh dữ liệu cũng không tự chứng minh dữ liệu chưa bị sửa.
+Hash chains can help detect history edits when start/end values or checkpoints are held in a trusted location. If an attacker can alter events, the entire chain, and the single checkpoint, they can recompute the chain. A hash stored alongside the data does not by itself prove the data is unmodified.
 
-Chữ ký/MAC giúp kiểm chứng nguồn và nội dung trong mô hình khóa tương ứng, nhưng không chứng minh producer đã ghi đủ mọi hành động hoặc quyết định nghiệp vụ là đúng. Cần kết hợp đối soát tính đầy đủ và phân tách quyền, không chỉ mật mã.
+Signatures/MACs verify origin and content within the corresponding key model, but they do not prove the producer logged every action or that business decisions were correct. Combine completeness reconciliation and separation of duties, not cryptography alone.
 
-## 12. Bảo mật và quyền truy cập dữ liệu audit
+## 12. Security and access control for audit data
 
-Audit có thể tiết lộ tên đối tượng, quan hệ tenant, chính sách phân quyền và hoạt động kinh doanh. Vì vậy, nó cần một mô hình quyền riêng.
+Audit logs can expose object names, tenant relationships, authorization policies, and business activity. They therefore require their own authorization model.
 
-### 12.1. Giảm dữ liệu nhạy cảm nhưng giữ khả năng giải thích
+### 12.1. Minimize sensitive data while keeping explainability
 
-Ưu tiên trường có cấu trúc và danh sách cho phép. Không ghi mật khẩu, cookie, access token, khóa ký, thông tin thanh toán đầy đủ hoặc toàn bộ payload theo mặc định.
+Prefer structured fields and allowlists. Never record passwords, cookies, access tokens, signing keys, full payment details, or entire payloads by default.
 
-Nếu cần đối chiếu một nội dung đã phê duyệt, có thể lưu định danh, revision và digest cùng bản nội dung được kiểm soát truy cập. Digest không tự làm dữ liệu ít giá trị trở thành ẩn danh: các giá trị có miền nhỏ vẫn có thể bị đoán và băm lại.
+To verify approved content, store identifiers, revisions, and digests alongside access-controlled content records. A digest does not automatically anonymize low-entropy data: values from small domains can still be guessed and re-hashed.
 
-Lý do nhập tự do là dữ liệu không đáng tin cậy. Giới hạn kích thước, dùng serializer có cấu trúc và mã hóa khi hiển thị để ký tự xuống dòng, dấu phân cách hoặc HTML không giả thành sự kiện khác. Không ghép chuỗi đầu vào thành dòng audit hoặc câu truy vấn.
+Free-text reasons are untrusted data. Bound length, use structured serializers, and encode on output so newlines, delimiters, or HTML cannot forge extra events. Never concatenate input strings into audit lines or queries.
 
-Nếu request khai một tenant hoặc đối tượng không được phép truy cập, sự kiện an ninh cần phân biệt tenant đã xác thực với định danh đích chỉ được khai trong request. Không gán một sự kiện giả vào tenant nạn nhân chỉ vì người gửi tự khai mã tenant đó.
+If a request claims an unauthorized tenant or target object, security events must distinguish the authenticated tenant from the self-declared target identifier in the request. Never file a forged event under a victim tenant merely because the sender supplied that tenant ID.
 
-### 12.2. Tra cứu, xuất và lưu giữ
+### 12.2. Querying, exporting, and retention
 
-- Kiểm tra quyền đọc audit theo tenant, phạm vi và độ nhạy của trường.
-- Áp dụng bộ lọc quyền trước phân trang, đếm và tổng hợp; tránh để tổng số hoặc metadata lộ hoạt động của tenant khác.
-- Ghi dấu vết các lần truy cập/xuất audit nhạy cảm theo chính sách.
-- Hạn chế quyền sửa, xóa và thay đổi chính sách lưu giữ; thao tác ngoại lệ phải có thẩm quyền và truy vết.
-- Xác định thời gian giữ dữ liệu tại nguồn, kho tập trung, bản sao và file xuất theo nhu cầu thực tế.
+- Enforce audit read permissions by tenant, scope, and field sensitivity.
+- Apply permission filters before pagination, counting, and aggregation; avoid leaking total counts or metadata about other tenants' activity.
+- Record trails for sensitive audit reads/exports under policy.
+- Restrict editing, deleting, and altering retention policies; exceptional operations require authorization and trails.
+- Define retention periods at the source, centralized store, backups, and exported files per real requirements.
 
-Không ấn định một số ngày lưu như thể đó là yêu cầu chung cho mọi ngành. Việc xóa theo chính sách cũng cần bảo toàn khả năng giải thích các khoảng thời gian còn được cam kết lưu giữ.
+Do not hardcode a fixed retention day count as if it were universal across all industries. Policy-driven deletion must also preserve explainability for time spans still under retention commitments.
 
-## 13. Điều tra và đối soát tính đầy đủ
+## 13. Investigation and completeness reconciliation
 
-Giả sử có khiếu nại “scheduler đã giải phóng hàng hai lần”. Một quy trình điều tra có thể là:
+Suppose a complaint alleges "the scheduler released inventory twice." An investigation flow might be:
 
-1. Xác định tenant, reservation và thế hệ giữ chỗ bằng dữ liệu có thẩm quyền.
-2. Tìm operation theo khóa tác động nghiệp vụ, không chỉ tìm từ khóa trong log.
-3. Liên kết operation với occurrence, attempt, revision lịch và cơ sở quyền.
-4. So sánh trạng thái trước/sau, phiên bản và lượng tồn kho đã thay đổi.
-5. Kiểm tra sự kiện phát lại, giao trùng và độ trễ chuyển audit.
-6. Đối chiếu với dữ liệu tồn kho/operation hiện tại và các sự kiện bù trừ nếu có.
+1. Identify tenant, reservation, and hold generation from authoritative data.
+2. Find operations by business effect key, not only keyword searches in logs.
+3. Link operations to occurrences, attempts, schedule revisions, and authority bases.
+4. Compare before/after states, versions, and changed stock quantities.
+5. Check replay events, duplicate deliveries, and audit forwarding lag.
+6. Reconcile against current inventory/operation data and any compensating events.
 
-Ví dụ diễn tiến đúng:
+Example of a valid timeline:
 
-| Mốc | Sự kiện | Cách diễn giải |
+| Time | Event | Interpretation |
 | --- | --- | --- |
-| 08:01:01 | `ATT-901` bắt đầu | Một lần thử, chưa chứng minh tác động. |
-| 08:01:02 | `OP-61` và `EVT-5045` cùng commit | Giải phóng 2 sản phẩm một lần. |
-| 08:01:03 | Worker mất kết nối trước ack | Có thể dẫn đến giao lại công việc. |
-| 08:01:10 | `ATT-902`, `DUPLICATE_OBSERVED`, tham chiếu `OP-61` | Không có tác động mới. |
-| 08:02:00 | Collector nhận lại `EVT-5045` | Giao sự kiện trùng, không phải giải phóng lần hai. |
+| 08:01:01 | `ATT-901` started | An attempt; does not yet prove an effect. |
+| 08:01:02 | `OP-61` and `EVT-5045` committed together | Released 2 units once. |
+| 08:01:03 | Worker lost connection before ack | Can lead to job redelivery. |
+| 08:01:10 | `ATT-902`, `DUPLICATE_OBSERVED`, references `OP-61` | No new effect. |
+| 08:02:00 | Collector received `EVT-5045` again | Duplicate event delivery, not a second release. |
 
-Hai attempt và hai delivery audit không đồng nghĩa hai tác động.
+Two attempts and two audit deliveries do not mean two effects.
 
-Đối soát định kỳ có thể kiểm tra:
+Periodic reconciliation can verify:
 
-- Operation đã áp dụng có sự kiện audit nguồn và liên kết outbox tương ứng.
-- Sự kiện `effect_applied` trỏ tới operation hợp lệ cùng tenant và nội dung.
-- Operation/sự kiện đã tồn tại tại nguồn nhưng quá lâu chưa có ở kho tập trung.
-- Kỳ đã được vật hóa hoặc dự kiến theo chính sách có kết quả, lý do bỏ qua hay trạng thái còn chờ rõ ràng.
-- Các thao tác sửa lịch, chuyển chủ và replay thủ công có đủ bằng chứng bắt buộc.
+- Applied operations have corresponding source audit events and outbox links.
+- `effect_applied` events point to valid operations in the same tenant and content.
+- Operations/events exist at the source but remain missing from centralized storage past thresholds.
+- Materialized or policy-expected periods have clear outcomes, skip reasons, or pending states.
+- Schedule edits, ownership transfers, and manual replays have required evidence.
 
-Không phải mọi tick scheduler đều tạo tác động. Cần đối soát theo hợp đồng kỳ công việc, misfire và chạy bù đã định nghĩa, thay vì kết luận thiếu audit chỉ vì một phút không có sự kiện giải phóng.
+Not every scheduler tick creates an effect. Reconcile against defined work-period, misfire, and catch-up contracts rather than concluding audits are missing merely because one minute lacked a release event.
 
-## 14. Kiểm thử tình huống tấn công và lỗi
+## 14. Testing attack and failure scenarios
 
-Kiểm thử phải kiểm tra cả thay đổi nghiệp vụ lẫn bằng chứng bền vững. Chỉ xác minh hàm logger được gọi không chứng minh audit được lưu đúng sau commit.
+Tests must verify both business mutations and durable evidence. Merely verifying a logger function was called does not prove the audit persisted properly after commit.
 
-| Tình huống | Cách tạo trong môi trường kiểm thử | Kết quả cần xác minh |
+| Scenario | How to construct in the test environment | Expected verification outcome |
 | --- | --- | --- |
-| Giả danh tính/tenant | Thêm `approvedBy`, `actorId` hoặc tenant khác vào request quản lý lịch. | Audit lấy danh tính từ nguồn đã xác thực; dữ liệu khai báo không trở thành bằng chứng quyền. |
-| Sửa lịch nhạy cảm | Đổi phạm vi, thời hạn hoặc mô hình quyền. | Có revision trước/sau, chủ thể và nội dung thay đổi cần thiết. |
-| Bỏ kiểm tra phê duyệt | Gọi đường thực thi không qua điều kiện bắt buộc. | Không có tác động trái phép; có quyết định từ chối đúng ngữ nghĩa. |
-| Owner/quyền bị thu hồi | Phát công việc rồi thu hồi quyền trước cổng tác động. | Hành động bị chặn; sự kiện chỉ rõ cơ sở quyền và lý do. |
-| Gia hạn sau khi lên lịch | Tăng expiry revision trước khi worker xử lý thông báo cũ. | Không giải phóng theo hạn cũ; audit cho thấy phiên bản bị thay thế. |
-| Chốt mua cạnh tranh với hết hạn | Đồng bộ hai luồng tại điểm kiểm tra/ghi. | Bất biến tồn kho được giữ; audit mô tả tác động thắng và quyết định của luồng còn lại. |
-| Hai worker cùng xử lý | Cho hai attempt xử lý cùng thế hệ giữ chỗ. | Tối đa một operation áp dụng; attempt còn lại không bị ghi nhầm thành tác động mới. |
-| Lỗi ghi audit trong transaction | Gây lỗi lưu audit trước commit. | Reservation, tồn kho và operation cùng rollback theo chính sách. |
-| Ghi quyết định rồi ném exception | Tạo nhánh `BLOCKED` có rollback. | Test phát hiện việc mất sự kiện; đường triển khai phải lưu quyết định theo ranh giới đã chọn. |
-| Mất phản hồi commit | Ngắt kết nối khi chưa biết commit thành công hay chưa. | Tra cứu theo khóa nghiệp vụ trước khi kết luận; không ghi thất bại cuối cùng tùy tiện. |
-| Commit xong nhưng chưa ack | Dừng worker sau commit rồi phát lại. | Operation cũ được nhận diện; có bằng chứng duplicate, không có lần giải phóng mới. |
-| Kho audit tập trung lỗi | Ngắt đường chuyển sự kiện. | Audit nguồn còn bền vững, backlog được theo dõi và chuyển tiếp được khôi phục. |
-| Cùng eventId, khác nội dung | Gửi lại ID cũ với nội dung thay đổi. | Không ghi đè âm thầm; có cảnh báo xung đột. |
-| Log injection | Đưa xuống dòng, dấu phân cách hoặc HTML vào lý do. | Không tạo sự kiện giả và không thực thi nội dung khi xem. |
-| Đọc audit chéo tenant | Truy vấn trực tiếp, phân trang, đếm hoặc xuất theo tenant khác. | Không lộ dữ liệu, số lượng hay metadata ngoài quyền. |
-| Sửa/xóa trái phép | Dùng tài khoản ứng dụng thử chỉnh sự kiện đã lưu. | Quyền lưu trữ ngăn thao tác hoặc cơ chế phát hiện ghi nhận đúng mô hình bảo vệ. |
-| Giao sự kiện sai thứ tự | Đảo thứ tự chuyển hoặc làm lệch timestamp. | Truy vấn vẫn dùng causation/sequence thích hợp; không suy diễn chỉ từ thời gian nhận. |
-| Lộ bí mật qua lỗi | Gây exception với payload chứa token thử nghiệm. | Log chẩn đoán, audit và thông báo không chứa bí mật đó. |
-| Lô chỉ thành công một phần | Tạo batch gồm đối tượng hợp lệ, đã chốt mua và bị chặn. | Tổng kết khớp kết quả từng nhóm; không gọi toàn bộ batch là đã áp dụng. |
+| Identity/tenant spoofing | Add `approvedBy`, `actorId`, or another tenant to schedule management requests. | Audit pulls identity from authenticated source; claimed values never become authority proof. |
+| Sensitive schedule edit | Change scope, expiration, or permission model. | Before/after revisions, principal, and required diff details recorded. |
+| Skip approval check | Invoke execution path bypassing mandatory conditions. | No unauthorized effect; accurate denial decision recorded. |
+| Owner/permissions revoked | Dispatch work then revoke permissions before effect gate. | Action blocked; event identifies permission basis and reason. |
+| Extended after scheduling | Increment expiry revision before worker processes stale message. | Not released under old expiry; audit shows superseded version. |
+| Purchase finalization racing with expiration | Synchronize two threads at check/write point. | Inventory invariant upheld; audit describes winning effect and other thread's decision. |
+| Two workers processing concurrently | Have two attempts process the same hold generation. | At most one operation applies; other attempt is not misrecorded as a new effect. |
+| Audit write failure in transaction | Induce audit persistence error before commit. | Reservation, inventory, and operation roll back together per policy. |
+| Record decision then throw exception | Create a `BLOCKED` branch that rolls back. | Test detects lost event; implementation must persist decision within chosen boundary. |
+| Lost commit response | Disconnect when unknown whether commit succeeded. | Query by business key before concluding; never record final failure blindly. |
+| Committed but unacked | Kill worker after commit then redeliver. | Old operation recognized; duplicate evidence recorded; no new release. |
+| Centralized audit store outage | Cut off event forwarding path. | Source audit stays durable, backlog tracked, and forwarding recovers. |
+| Same eventId, different content | Resend old ID with altered payload. | No silent overwrite; conflict alert raised. |
+| Log injection | Inject newlines, delimiters, or HTML into reason. | No forged events created and no content executed on render. |
+| Cross-tenant audit read | Query directly, paginate, count, or export for another tenant. | No out-of-scope data, counts, or metadata leaked. |
+| Unauthorized edit/delete | Use app account to try editing stored events. | Storage permissions block operation or detection records per protection model. |
+| Out-of-order event delivery | Reorder transport or skew timestamps. | Queries still use proper causation/sequence; never infer from ingestion time alone. |
+| Secret leak via errors | Trigger exception with payload containing a test token. | Diagnostic logs, audits, and messages exclude that secret. |
+| Partially successful batch | Build batch of valid, finalized, and blocked objects. | Summary matches per-group outcomes; never labels entire batch as applied. |
 
-Với tranh chấp, dùng barrier hoặc điểm đồng bộ có thể lặp lại, không chỉ gửi thao tác nối tiếp. Với lỗi audit, cần kiểm tra dữ liệu sau rollback và sau khôi phục, không chỉ kiểm tra exception.
+For contention, use repeatable barriers or synchronization points rather than sequential calls. For audit failures, inspect data after rollback and after recovery, not just the exception.
 
-## 15. Bài tập vận dụng
+## 15. Practical exercise
 
-Một lịch giải phóng giữ chỗ đang dùng revision 6. Worker đã commit việc hết hạn `RES-41`, operation `OP-61` và sự kiện `EVT-5045`, nhưng mất kết nối trước khi ack. Kho audit tập trung đang chậm nên chưa hiển thị sự kiện. Người vận hành bấm replay và lần thử mới phát hiện operation cũ.
+An expiration-release schedule runs revision 6. A worker committed expiring `RES-41`, operation `OP-61`, and event `EVT-5045`, but disconnected before acking. The centralized audit store is lagging and does not display the event yet. An operator clicks replay, and the new attempt discovers the existing operation.
 
-Hãy xác định:
+Determine:
 
-1. Có thể kết luận chưa giải phóng vì kho tập trung chưa có sự kiện không?
-2. Lần replay có được sinh operation mới chỉ vì có `attemptId` mới không?
-3. Sự kiện của lần replay nên ghi `APPLIED` hay `DUPLICATE_OBSERVED`?
-4. Nếu publisher gửi lại `EVT-5045`, kho audit nên xử lý thế nào?
-5. Cần dữ liệu gì để chứng minh chỉ có một tác động?
+1. Can it be concluded that no release occurred because centralized storage lacks the event?
+2. Should the replay spawn a new operation merely because it has a new `attemptId`?
+3. Should the replay attempt's event record `APPLIED` or `DUPLICATE_OBSERVED`?
+4. If the publisher resends `EVT-5045`, how should the audit store handle it?
+5. What data is needed to prove only one effect occurred?
 
-Định hướng xử lý:
+Resolution guidance:
 
-- Đối chiếu nguồn có thẩm quyền: operation, reservation, tồn kho, audit nguồn và outbox. Sự vắng mặt tạm thời ở collector không chứng minh chưa commit.
-- Khóa tác động nghiệp vụ vẫn là reservation và thế hệ giữ chỗ tương ứng. Attempt mới không tạo quyền giải phóng mới.
-- Ghi nhận `DUPLICATE_OBSERVED` và liên kết `OP-61`; không cộng nó vào số tác động mới.
-- Giữ cùng `eventId` và nội dung; collector nhận diện giao trùng. Nếu cùng ID mà khác nội dung, xử lý như xung đột toàn vẹn.
-- Liên kết trạng thái trước/sau, số lượng giải phóng, operation duy nhất, các attempt và sự kiện giao nhận để giải thích đầy đủ diễn tiến.
+- Reconcile authoritative sources: operation, reservation, inventory, source audit, and outbox. Temporary absence in the collector does not prove non-commit.
+- The business effect key remains the reservation and corresponding hold generation. A new attempt grants no new release authority.
+- Record `DUPLICATE_OBSERVED` and link `OP-61`; do not add it to new effect counts.
+- Preserve the same `eventId` and content; the collector recognizes duplicate delivery. If the same ID arrives with different content, handle as an integrity conflict.
+- Link before/after states, released quantity, the single operation, attempts, and delivery events to explain the full timeline.
 
-Kiểm toán hành động theo lịch có giá trị khi mô tả đúng điều hệ thống đã biết và đã commit, cùng cơ sở quyền và phiên bản dẫn đến quyết định đó. Khi bằng chứng được lưu nguyên tử, chuyển tiếp có chống trùng và đối soát với dữ liệu nghiệp vụ, người vận hành có thể phân biệt một tác động thật với nhiều lần thử mà không làm mất trách nhiệm truy vết.
+Scheduled action auditing has value when it accurately describes what the system knew and committed, along with the authorization basis and versions behind that decision. When evidence is stored atomically, forwarded with deduplication, and reconciled against business data, operators can tell one real effect apart from multiple tries without losing accountability trails.

@@ -1,47 +1,47 @@
-# Tầng ứng dụng
+# Application Layer
 
-## Nhận diện service quá lớn và ca sử dụng bị chia nhỏ thiếu ý nghĩa
+## Identifying Oversized Services and Meaninglessly Split Use Cases
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — **Học tổ chức phần mềm theo kiến trúc phân tầng** — tầng ứng dụng điều phối các ca sử dụng và kết nối mô hình nghiệp vụ với những cổng mà hệ thống cần. Một service ở tầng này cần đủ trách nhiệm để hoàn tất một mục tiêu nghiệp vụ, đồng thời có ranh giới đủ rõ để không trở thành nơi chứa mọi thao tác của hệ thống.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — **Learning Software Organization with Layered Architecture** — the application layer orchestrates use cases and connects the business model with the ports the system needs. A service in this layer needs enough responsibility to complete a business goal, while having clear enough boundaries not to become a dumping ground for every operation in the system.
 
-Hai kiểu thiết kế thường gây khó khăn là service phình to, ôm nhiều mục tiêu không liên quan, và ca sử dụng bị chia thành quá nhiều lớp nhỏ chỉ chuyển tiếp lời gọi. Cả hai đều làm ranh giới khó hiểu: kiểu thứ nhất gom những lý do thay đổi khác nhau vào một nơi; kiểu thứ hai khiến người đọc phải đi qua nhiều lớp mà không thấy thêm chính sách hay ý nghĩa nghiệp vụ.
+Two design patterns often cause trouble: bloated services embracing many unrelated goals, and use cases split into too many tiny classes that merely forward calls. Both obscure boundaries: the first bundles different reasons to change into one place; the second forces readers through many classes without revealing additional policy or business meaning.
 
-Bài học này dùng ví dụ quản lý đơn hàng trong Java/Spring để nhận diện hai thái cực, chọn ranh giới phù hợp và refactor mà vẫn giữ được luồng nghiệp vụ dễ kiểm thử.
+This lesson uses an order management example in Java/Spring to spot both extremes, choose appropriate boundaries, and refactor while keeping business flows easy to test.
 
-## 1. Service tầng ứng dụng chịu trách nhiệm về điều gì?
+## 1. What Is an Application Layer Service Responsible For?
 
-Một **ca sử dụng (use case)** mô tả một mục tiêu mà tác nhân hoặc một quy trình bên ngoài muốn đạt được, chẳng hạn đặt hàng, hủy đơn hoặc hoàn tiền. Nó thường có đầu vào, kết quả, các bước điều phối và những điều kiện nghiệp vụ cần được bảo đảm.
+A **use case** describes a goal an actor or external process wants to achieve, such as placing an order, cancelling an order, or issuing a refund. It typically has inputs, an outcome, orchestration steps, and business conditions that must be upheld.
 
-Một **application service** thực hiện hoặc điều phối ca sử dụng đó. Nó thường:
+An **application service** executes or orchestrates that use case. It typically:
 
-- Nhận dữ liệu đầu vào ở dạng command hoặc request model phù hợp với ứng dụng.
-- Tải các đối tượng hoặc dữ liệu cần thiết qua repository/port.
-- Gọi mô hình miền để áp dụng quy tắc nghiệp vụ.
-- Điều phối các cổng như lưu trữ, thanh toán hoặc gửi thông điệp.
-- Xác định ranh giới giao dịch và trả kết quả của ca sử dụng.
+- Receives input data in the form of a command or request model suited to the application.
+- Loads required objects or data via repositories/ports.
+- Invokes the domain model to apply business rules.
+- Coordinates ports such as persistence, payments, or messaging.
+- Defines transaction boundaries and returns the use case result.
 
-Service tầng ứng dụng không nên trở thành nơi chứa toàn bộ quy tắc miền chỉ vì nó là nơi dễ gọi nhất. Quy tắc thuộc về một entity, value object hoặc domain service nên được đặt trong mô hình miền khi điều đó phù hợp. Application service chủ yếu quyết định **thứ tự và cách phối hợp** các bước của ca sử dụng.
+An application layer service should not become the home for all domain rules simply because it is the easiest place to call. Rules belonging to an entity, value object, or domain service should live in the domain model when appropriate. The application service primarily decides **the order and coordination** of use case steps.
 
-Ví dụ, `PlaceOrderService` có thể tải giỏ hàng, yêu cầu mô hình miền tạo đơn, giữ chỗ tồn kho, yêu cầu cổng thanh toán và lưu kết quả. Việc tính tổng tiền hoặc kiểm tra một chuyển trạng thái hợp lệ có thể thuộc `Order` hoặc một đối tượng chính sách miền, tùy mô hình.
+For example, `PlaceOrderService` can load a cart, ask the domain model to create an order, reserve inventory, call a payment port, and persist the result. Computing the total or checking a valid state transition may belong to `Order` or a domain policy object, depending on the model.
 
-Không có quy tắc rằng mỗi use case bắt buộc phải là một class riêng, hoặc một service chỉ được có đúng một phương thức. Một nhóm thao tác có thể nằm chung nếu chúng thực sự chia sẻ trách nhiệm, chính sách và lý do thay đổi. Ngược lại, một ca sử dụng phức tạp có thể cần nhiều collaborator có trách nhiệm riêng.
+There is no rule that every use case must be its own class, or that a service may only have a single method. A group of operations can live together if they genuinely share responsibilities, policies, and reasons to change. Conversely, a complex use case may need multiple collaborators with distinct responsibilities.
 
-## 2. Nhận diện service quá lớn
+## 2. Identifying Oversized Services
 
-Service lớn không đơn giản là class có nhiều dòng. Một class dài có thể vẫn tập trung vào một quy trình phức tạp; một class ngắn lại có thể gom những thao tác không liên quan. Hãy quan sát trách nhiệm, phụ thuộc, luồng điều kiện và các lý do khiến class phải thay đổi.
+An oversized service is not simply a class with many lines. A long class may still focus on one complex workflow; a short class may bundle unrelated operations. Observe responsibilities, dependencies, conditional flows, and the reasons causing the class to change.
 
-### Dấu hiệu thường gặp
+### Common Warning Signs
 
-| Dấu hiệu | Vì sao đáng xem xét |
+| Warning Sign | Why Worth Examining |
 | --- | --- |
-| Có nhiều thao tác hướng tới các mục tiêu khác nhau, như đặt hàng, hủy đơn, hoàn tiền và phát hành hóa đơn | Các thao tác có thể có chính sách và lý do thay đổi độc lập |
-| Phụ thuộc vào nhiều nhóm collaborator không liên quan, như kho hàng, thanh toán, vận chuyển, hóa đơn và hồ sơ khách hàng | Service có thể đang gom nhiều trách nhiệm hoặc điều phối nhiều quy trình riêng |
-| Có nhiều nhánh theo loại thao tác, trạng thái hoặc cờ chế độ | Một phương thức có thể đang xử lý nhiều ca sử dụng hoặc nhiều biến thể nghiệp vụ khó hiểu |
-| Thay đổi một tính năng buộc phải sửa những phần không liên quan trong cùng class | Mức độ kết dính có thể thấp |
-| Kiểm thử một thao tác phải dựng nhiều collaborator không cần thiết cho thao tác đó | Ranh giới trách nhiệm có thể quá rộng |
-| Giao dịch bao trùm nhiều thao tác không cùng mục tiêu hoặc giữ khóa lâu | Ranh giới giao dịch có thể chưa phù hợp với ca sử dụng |
+| Multiple operations aimed at different goals, such as placing orders, cancelling orders, refunding, and issuing invoices | Operations may have independent policies and reasons to change |
+| Depends on multiple unrelated collaborator groups, such as inventory, payments, shipping, invoicing, and customer profiles | The service may be bundling multiple responsibilities or orchestrating separate workflows |
+| Many branches based on operation type, status, or mode flags | One method may be handling multiple use cases or confusing business variants |
+| Changing one feature forces editing unrelated parts in the same class | Cohesion may be low |
+| Testing one operation requires constructing many collaborators unneeded for that operation | Responsibility boundaries may be too broad |
+| Transactions span multiple operations lacking a shared goal or hold locks too long | Transaction boundaries may not align with the use case |
 
-Ví dụ, một `OrderService` duy nhất có các phương thức `place`, `cancel`, `refund`, `changeDeliveryAddress`, `dispatch`, `issueInvoice` và `resendInvoice`. Nó cần repository đơn hàng, cổng thanh toán, kho hàng, hãng vận chuyển, dịch vụ hóa đơn và dịch vụ thông báo. Khi thay đổi quy tắc hoàn tiền, nhóm phải đọc và kiểm thử một class vốn còn chịu trách nhiệm tạo đơn và giao hàng. Đoạn mã sau lược bỏ constructor và phần thân phương thức để làm rõ phạm vi trách nhiệm:
+For example, a single `OrderService` has methods `place`, `cancel`, `refund`, `changeDeliveryAddress`, `dispatch`, `issueInvoice`, and `resendInvoice`. It requires the order repository, payment port, inventory, shipping carrier, invoice service, and notification service. When refund rules change, the team has to read and test a class that is also responsible for order creation and shipping dispatch. The snippet below omits constructors and method bodies to highlight the scope of responsibilities:
 
 ```java
 @Service
@@ -58,23 +58,23 @@ public class OrderService {
 }
 ```
 
-Đoạn mã trên chỉ minh họa dấu hiệu tập trung trách nhiệm. Việc một service có nhiều dependency không tự động chứng minh thiết kế sai: một ca sử dụng như đặt hàng có thể hợp lý khi cần phối hợp tồn kho, thanh toán và lưu trữ. Cần xem các dependency phục vụ cùng một mục tiêu hay bị gom lại vì tiện đặt chung.
+The code above only illustrates the sign of concentrated responsibility. A service having many dependencies does not automatically prove poor design: a single use case like placing an order can legitimately need to coordinate inventory, payments, and persistence. Check whether dependencies serve the same goal or were grouped together merely for convenience.
 
-### Câu hỏi để xác định ranh giới
+### Questions to Determine Boundaries
 
-Khi xem một service, hãy hỏi:
+When inspecting a service, ask:
 
-1. Các phương thức có cùng phục vụ một mục tiêu nghiệp vụ hoặc một nhóm mục tiêu gắn chặt với nhau không?
-2. Chúng có dùng chung chính sách, trạng thái và các bất biến nghiệp vụ không?
-3. Chúng thường thay đổi cùng nhau vì cùng một lý do không?
-4. Một thao tác có cần biết collaborator hoặc trạng thái chỉ phục vụ thao tác khác không?
-5. Có thể kiểm thử một ca sử dụng mà không dựng toàn bộ hệ sinh thái phụ thuộc của service không?
+1. Do the methods serve a single business goal or a tightly related group of goals?
+2. Do they share policies, state, and business invariants?
+3. Do they typically change together for the same reason?
+4. Does one operation need to know collaborators or state that only serve another operation?
+5. Can one use case be tested without setting up the service's entire dependency ecosystem?
 
-Nếu câu trả lời cho thấy các thao tác thuộc những mục tiêu độc lập, đó là cơ sở để tách. Nếu các phương thức chỉ là các bước liên quan của cùng một quy trình và cùng bảo vệ một bất biến, giữ chúng gần nhau có thể làm thiết kế dễ hiểu hơn.
+If the answers show that operations belong to independent goals, that is a basis for splitting. If methods are merely related steps of the same workflow protecting a shared invariant, keeping them close together may keep the design clearer.
 
-## 3. Nhận diện use case bị chia nhỏ thiếu ý nghĩa
+## 3. Identifying Meaninglessly Split Use Cases
 
-Ở thái cực còn lại, một quy trình đơn giản bị chia thành nhiều service hoặc handler mà mỗi lớp chỉ đổi tên lời gọi rồi chuyển tiếp. Ví dụ rút gọn sau minh họa cấu trúc phụ thuộc; các constructor và kiểu cộng tác được lược bỏ:
+At the opposite extreme, a simple workflow gets split into many services or handlers where each class simply renames a call and forwards it. The condensed example below illustrates the dependency structure; constructors and collaborator types are omitted:
 
 ```java
 @Service
@@ -106,44 +106,44 @@ class PlaceOrderService {
 }
 ```
 
-Nếu các lớp trên không sở hữu chính sách riêng, không có hợp đồng hữu ích cho nhiều bên sử dụng và không tạo ra ranh giới giao dịch hoặc kiểm thử cần thiết, chúng chỉ làm người đọc phải lần theo thêm nhiều bước. Tên lớp mang vẻ như các ca sử dụng riêng, nhưng `ValidateOrder` và `SaveOrder` ở đây chỉ là các bước nội bộ của mục tiêu `PlaceOrder`.
+If these classes do not own distinct policies, offer no useful contract for multiple consumers, and establish no needed transaction or testing boundary, they merely force readers to trace extra hops. The class names look like separate use cases, yet `ValidateOrder` and `SaveOrder` here are just internal steps of the `PlaceOrder` goal.
 
-### Dấu hiệu chia vụn
+### Signs of Over-Fragmentation
 
-- Mỗi lớp chỉ gọi đúng một phương thức của repository hoặc collaborator rồi trả nguyên kết quả.
-- Tên lớp là động từ kỹ thuật như `LoadX`, `SaveX`, `MapX`, `ValidateX`, nhưng không đại diện cho mục tiêu mà người dùng hoặc quy trình nghiệp vụ nhận biết.
-- Để hiểu một ca sử dụng đơn giản, người đọc phải mở qua nhiều class mà không thấy thêm quy tắc, quyết định hoặc ranh giới.
-- Các lớp không có người sử dụng độc lập; chỉ có một service gọi chúng ngay theo một chuỗi cố định.
-- Việc tách khiến dữ liệu phải chuyển qua nhiều DTO hoặc tham số trung gian mà không có lợi ích rõ ràng.
-- Kiểm thử phải mock gần như mọi lớp trong chuỗi, trong khi hành vi cần kiểm tra chỉ là một quy trình nhỏ.
+- Each class calls exactly one method on a repository or collaborator and returns the result untouched.
+- Class names are technical verbs like `LoadX`, `SaveX`, `MapX`, `ValidateX`, rather than goals recognized by users or business processes.
+- To understand a simple use case, a reader must open multiple classes without seeing additional rules, decisions, or boundaries.
+- Classes have no independent callers; only one service invokes them immediately in a fixed chain.
+- Splitting forces data through extra DTOs or intermediate parameters with no clear benefit.
+- Testing requires mocking nearly every class in the chain, when the behavior under test is just one small workflow.
 
-Các dấu hiệu này không có nghĩa helper hoặc collaborator nhỏ là xấu. Một validator dùng chung, một bộ chuyển đổi phức tạp, một cổng tích hợp hoặc một chính sách có thể kiểm thử độc lập đều có thể là thành phần hữu ích. Điều cần đánh giá là **lớp đó có sở hữu một trách nhiệm hoặc ranh giới có ý nghĩa hay chỉ tồn tại để thêm một lần chuyển tiếp**.
+These signs do not mean small helpers or collaborators are bad. A shared validator, a complex converter, an integration port, or an independently testable policy can all be useful components. What must be evaluated is **whether the class owns a meaningful responsibility or boundary, or exists solely to add another layer of forwarding**.
 
-## 4. Chọn độ hạt của use case theo mục tiêu nghiệp vụ
+## 4. Choosing Use Case Granularity Around Business Goals
 
-Hãy bắt đầu từ kết quả mà hệ thống cần đạt được, sau đó xác định các bước phối hợp để đạt kết quả đó. Một bước nội bộ không tự động trở thành use case riêng.
+Start from the outcome the system needs to achieve, then identify the coordinated steps to reach that outcome. An internal step does not automatically become a separate use case.
 
-| Câu hỏi | Nghiêng về một use case độc lập | Nghiêng về bước nội bộ |
+| Question | Leans Toward an Independent Use Case | Leans Toward an Internal Step |
 | --- | --- | --- |
-| Có mục tiêu nghiệp vụ riêng không? | Có kết quả mà tác nhân/quy trình có thể yêu cầu độc lập | Chỉ phục vụ mục tiêu lớn hơn |
-| Có chính sách hoặc điều kiện riêng không? | Có quy tắc và kết quả lỗi cần quản lý riêng | Chỉ thực hiện một thao tác kỹ thuật đơn giản |
-| Có ranh giới giao dịch hoặc tính nhất quán riêng không? | Có thể cần cam kết và xử lý lỗi độc lập | Cần cùng giao dịch với quy trình cha |
-| Có nhiều bên gọi hoặc tái sử dụng thực sự không? | Có nhiều luồng cần cùng một khả năng với hợp đồng ổn định | Chỉ có một caller và không có nhu cầu độc lập |
-| Có lý do thay đổi độc lập không? | Quy tắc thay đổi theo chính sách riêng | Thường thay đổi cùng quy trình cha |
+| Does it have its own business goal? | Produces an outcome an actor or process can request independently | Only serves a larger goal |
+| Does it have distinct policies or conditions? | Has rules and failure outcomes to manage separately | Only performs a simple technical action |
+| Does it have its own transaction or consistency boundary? | May need independent commit and error handling | Needs the same transaction as the parent workflow |
+| Are there multiple callers or genuine reuse? | Multiple flows need the same capability with a stable contract | Single caller with no independent need |
+| Does it have an independent reason to change? | Rules change under separate policies | Usually changes alongside the parent workflow |
 
-Không cần mọi tiêu chí đều đúng. Hãy cân nhắc toàn bộ bối cảnh: nghiệp vụ, quyền sở hữu dữ liệu, tính nhất quán, cách vận hành và nhu cầu kiểm thử. Tách vì “sau này có thể tái sử dụng” thường dẫn tới abstraction chưa có người dùng thật.
+Not every criterion needs to hold. Weigh the full context: business semantics, data ownership, consistency, operations, and testing needs. Splitting because "it might be reused later" often produces abstractions with no real users.
 
-### Ví dụ: đặt hàng và hủy đơn
+### Example: Placing and Cancelling Orders
 
-`PlaceOrder` và `CancelOrder` thường là hai mục tiêu riêng. Đặt hàng có thể kiểm tra sản phẩm, tính giá, giữ chỗ tồn kho và yêu cầu thanh toán. Hủy đơn có thể kiểm tra trạng thái hiện tại, giải phóng tồn kho và yêu cầu hoàn tiền theo chính sách. Chúng có lý do thay đổi và phối hợp cổng khác nhau, nên thường hợp lý khi có hai application service.
+`PlaceOrder` and `CancelOrder` are usually two separate goals. Placing an order may check products, calculate prices, reserve stock, and request payment. Cancelling an order may check current status, release stock, and request a refund per policy. They have different reasons to change and coordinate different ports, so having two application services usually makes sense.
 
-Ngược lại, `LoadOrderForPlacement`, `CalculateOrderSubtotalStep` và `PersistOrderAfterPlacement` có thể chỉ là các bước nội bộ của `PlaceOrder`. Chỉ tách chúng thành collaborator khi mỗi phần có logic đủ tập trung, có thể thay đổi độc lập hoặc có ranh giới cần kiểm thử riêng.
+Conversely, `LoadOrderForPlacement`, `CalculateOrderSubtotalStep`, and `PersistOrderAfterPlacement` are likely just internal steps of `PlaceOrder`. Split them into collaborators only when a part has concentrated logic, can change independently, or has a boundary worth testing separately.
 
-## 5. Refactor service lớn mà vẫn giữ use case rõ ràng
+## 5. Refactoring Oversized Services While Keeping Use Cases Clear
 
-Một cách làm thực tế là phân loại các thao tác công khai theo mục tiêu nghiệp vụ, sau đó tách theo nhóm trách nhiệm thay vì tách theo từng dòng lệnh.
+A practical approach is classifying public operations by business goal, then splitting by responsibility groups rather than by individual lines of code.
 
-Giả sử `OrderService` đang xử lý cả đặt và hủy đơn. Có thể tách thành hai application service với cổng cần thiết cho từng luồng:
+Suppose `OrderService` currently handles both placing and cancelling orders. It can be split into two application services with the ports each flow needs:
 
 ```java
 @Service
@@ -200,40 +200,39 @@ public class CancelOrderService {
 }
 ```
 
-Đây là mã minh họa; một hệ thống thực tế cần xử lý kết quả và lỗi của các dịch vụ ngoài, cũng như quyết định cách phối hợp giao dịch cục bộ với thanh toán hoặc kho hàng. Gọi một dịch vụ bên ngoài bên trong `@Transactional` không khiến hệ thống phân tán trở thành một giao dịch ACID duy nhất. Cần thiết kế timeout, retry, idempotency hoặc quy trình bù trừ phù hợp khi nghiệp vụ yêu cầu.
+This is illustrative code; a real system needs to handle outcomes and errors from external services, as well as decide how to coordinate local transactions with payments or inventory. Calling an external service inside `@Transactional` does not turn a distributed system into a single ACID transaction. Appropriate timeouts, retries, idempotency, or compensating workflows must be designed when business needs require them.
 
-Sau khi tách, mỗi service có mục tiêu rõ hơn và chỉ giữ các collaborator cần cho mục tiêu đó. Nếu hai service cùng cần một chính sách tính phí thực sự chung, có thể đưa chính sách vào domain model hoặc một collaborator có trách nhiệm rõ ràng. Không cần tạo `CalculateFeeService` chỉ để bọc một phép gọi đơn giản nếu không có ranh giới hay chính sách độc lập.
+After splitting, each service has a clearer goal and keeps only the collaborators needed for that goal. If two services genuinely share a common fee-calculation policy, that policy can live in the domain model or a clearly responsible collaborator. There is no need to create `CalculateFeeService` just to wrap a simple call if there is no independent boundary or policy.
 
-## 6. Tránh cả hai thái cực khi thiết kế mới
+## 6. Avoiding Both Extremes in New Designs
 
-Trước khi thêm class, hãy mô tả ca sử dụng bằng một câu: “Khi [tác nhân/quy trình] yêu cầu [mục tiêu], hệ thống [kết quả]”. Sau đó liệt kê các quy tắc, dữ liệu và cổng mà ca sử dụng cần. Một application service có thể điều phối các bước đó; các phần có chính sách riêng được đặt ở domain hoặc collaborator phù hợp.
+Before adding a class, describe the use case in one sentence: "When [actor/process] requests [goal], the system [outcome]". Then list the rules, data, and ports the use case needs. One application service can orchestrate those steps; parts with dedicated policies go into the domain or appropriate collaborators.
 
-Khi service bắt đầu lớn lên, hãy xem xét:
+When a service begins growing, examine:
 
-1. Phương thức nào phục vụ mục tiêu khác nhau?
-2. Có nhóm thao tác nào thay đổi vì một lý do khác hoặc cần collaborator khác không?
-3. Có quy tắc nào thuộc domain model thay vì application service không?
-4. Có bước nào chỉ chuyển tiếp mà không thêm ý nghĩa và có thể gộp lại không?
-5. Sau khi tách, người đọc có thể nhận ra luồng use case từ tên và điểm vào không?
+1. Which methods serve different goals?
+2. Is there a group of operations that changes for a different reason or requires different collaborators?
+3. Are there rules that belong in the domain model instead of the application service?
+4. Are there steps that merely forward without adding meaning and can be merged?
+5. After splitting, can a reader recognize the use case flow from names and entry points?
 
-Giữ các bước liên quan trong cùng use case giúp người đọc thấy trình tự điều phối. Tách collaborator khi có một trách nhiệm đủ rõ, một chính sách có ý nghĩa, một tích hợp kỹ thuật hoặc nhu cầu kiểm thử độc lập. Một service không cần nhỏ nhất có thể; nó cần tập trung và dễ hiểu.
+Keeping related steps inside the same use case lets readers see the orchestration sequence. Split out a collaborator when there is a clear responsibility, a meaningful policy, a technical integration, or an independent testing need. A service does not need to be as tiny as possible; it needs to be focused and easy to understand.
 
-## 7. Kiểm thử như một cách quan sát ranh giới
+## 7. Testing as a Lens on Boundaries
 
-Ranh giới hợp lý giúp kiểm thử tập trung vào hành vi cần bảo vệ:
+Well-chosen boundaries keep tests focused on the behavior to protect:
 
-- Kiểm thử domain xác nhận `Order` không cho phép chuyển trạng thái sai hoặc tính tổng tiền không đúng.
-- Kiểm thử `PlaceOrderService` xác nhận ca sử dụng gọi các port theo đúng trình tự và lưu kết quả cần thiết.
-- Kiểm thử `CancelOrderService` xác nhận điều kiện hủy, giải phóng tồn kho và yêu cầu hoàn tiền.
-- Kiểm thử tích hợp adapter xác nhận repository, payment adapter hoặc inventory adapter giao tiếp đúng với hệ thống ngoài.
+- Domain tests verify `Order` disallows invalid state transitions or incorrect total calculations.
+- `PlaceOrderService` tests verify the use case calls ports in the right sequence and persists the needed results.
+- `CancelOrderService` tests verify cancellation conditions, stock release, and refund requests.
+- Adapter integration tests verify repositories, payment adapters, or inventory adapters communicate properly with external systems.
 
-Nếu kiểm thử một service phải tạo hàng chục mock cho những thao tác không liên quan, hãy xem xét liệu service đang ôm quá nhiều mục tiêu. Nếu kiểm thử một use case phải dựng nhiều lớp chỉ chuyển tiếp để xác minh một hành vi đơn giản, hãy xem xét liệu ranh giới có bị chia vụn. Đây là tín hiệu để điều tra, không phải quy tắc máy móc: một quy trình phức tạp có thể cần nhiều collaborator thật sự.
+If testing one service requires creating dozens of mocks for unrelated operations, examine whether the service holds too many goals. If testing one use case requires wiring multiple forwarding-only classes to verify simple behavior, examine whether boundaries are over-fragmented. These are signals to investigate, not mechanical rules: a genuinely complex workflow may truly need multiple collaborators.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao số dòng hoặc số dependency không đủ để kết luận một application service quá lớn?
-2. `ValidateOrderService` chỉ gọi một validator và chỉ được `PlaceOrderService` sử dụng. Cần thêm lý do nào để việc tách lớp này trở nên có ý nghĩa?
-3. Vì sao `PlaceOrder` và `CancelOrder` thường có thể là hai use case riêng dù cùng thao tác trên `Order`?
-4. Khi một service vừa điều phối nhiều thao tác vừa chứa quy tắc chuyển trạng thái, nên cân nhắc trách nhiệm nào thuộc application và trách nhiệm nào thuộc domain?
-5. Tách một ca sử dụng thành nhiều service có thể ảnh hưởng thế nào tới ranh giới giao dịch và kiểm thử?
-
+1. Why are line count or dependency count insufficient to conclude an application service is oversized?
+2. `ValidateOrderService` only calls one validator and is only used by `PlaceOrderService`. What additional reasons would make extracting this class meaningful?
+3. Why can `PlaceOrder` and `CancelOrder` usually be two separate use cases even though both operate on `Order`?
+4. When one service both orchestrates multiple operations and contains state-transition rules, which responsibilities should be considered for application vs. domain?
+5. How can splitting one use case into multiple services affect transaction boundaries and testing?

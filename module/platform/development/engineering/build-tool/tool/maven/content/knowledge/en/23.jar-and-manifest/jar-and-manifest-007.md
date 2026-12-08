@@ -1,70 +1,70 @@
-# Đính kèm test JAR hoặc artifact khác bằng classifier trong Maven
+# Attaching a Test JAR or Other Artifacts Using Classifiers in Maven
 
-Trong Maven, một project thường tạo **artifact chính** theo tọa độ `groupId:artifactId:version` và packaging đã chọn. Ví dụ project `dev.training.artifacts:fixture-kit:1.0.0` với `<packaging>jar</packaging>` thường tạo:
+In Maven, a project typically produces a **main artifact** matching its `groupId:artifactId:version` coordinates and chosen packaging. For example, project `dev.training.artifacts:fixture-kit:1.0.0` with `<packaging>jar</packaging>` normally produces:
 
 ```text
 fixture-kit-1.0.0.jar
 ```
 
-Nhưng cùng một project đôi khi cần phát hành **nhiều artifact khác nhau với cùng groupId, artifactId và version**: một JAR chứa class ứng dụng, một JAR chỉ chứa test helpers, một JAR dành cho khách hàng, một file schema JSON hoặc archive chứa tài liệu. Maven dùng **classifier** để phân biệt những biến thể này.
+However, a single project sometimes needs to publish **multiple distinct artifacts sharing the same groupId, artifactId, and version**: one JAR containing application classes, one JAR containing only test helpers, a client-facing JAR, a JSON schema file, or a documentation archive. Maven uses a **classifier** to differentiate these variants.
 
-Ví dụ khi project đính kèm (*attach*) test JAR:
+For instance, when a project attaches a test JAR:
 
 ```text
 fixture-kit-1.0.0.jar
 fixture-kit-1.0.0-tests.jar
 ```
 
-Hai file có cùng `groupId`, `artifactId`, `version` và phần mở rộng `jar`, nhưng file thứ hai mang **classifier `tests`**. Để Maven tạo nó, dùng goal `jar:test-jar` của **Maven JAR Plugin**. Trong project khác, muốn dùng các test helper classes từ artifact này, khai báo dependency chọn đúng **classifier/type** và thường là **scope `test`**.
+Both files share the same `groupId`, `artifactId`, `version`, and `jar` extension, yet the second carries **classifier `tests`**. To have Maven produce it, use the `jar:test-jar` goal of the **Maven JAR Plugin**. In another project wishing to use test helper classes from that artifact, declare a dependency selecting the exact **classifier/type**, typically with **scope `test`**.
 
-**Ba ý quan trọng nhất:**
-- **Classifier** là thuộc tính **định danh artifact**. Nó không phải Maven dependency scope, không phải packaging, không phải version và không nhất thiết được ghi trong JAR manifest.
-- **Attached artifact** là một artifact phụ được plugin đăng ký với Maven project trong build. Khi chạy các phase `install` hoặc `deploy` thông thường, Maven có thể cài/phát hành cả artifact chính và các attached artifacts đủ điều kiện.
-- **Test JAR không tự mang theo toàn bộ test dependencies dạng bắc cầu.** Khi dùng test JAR của project khác, bạn thường phải khai báo JUnit, AssertJ hoặc các thư viện test-scoped cần thiết ở phía consumer; với bộ test utilities dùng rộng rãi, tạo một Maven module riêng có thể dễ bảo trì hơn.
+**Three key takeaways:**
+- **Classifier** is an **artifact identification** attribute. It is not a Maven dependency scope, not a packaging type, not a version, and not necessarily recorded in the JAR manifest.
+- **Attached artifact** is a secondary artifact registered with the Maven project by a plugin during the build. When running normal `install` or `deploy` phases, Maven can install/publish both the main artifact and eligible attached artifacts.
+- **A test JAR does not automatically carry over all transitive test dependencies.** When using another project's test JAR, you typically must declare JUnit, AssertJ, or needed `test`-scoped libraries on the consumer side; for widely shared test utilities, a dedicated Maven module may be easier to maintain.
 
-Bài này đi từ mô hình artifact → `maven-jar-plugin:test-jar` → ví dụ **Maven reactor hai module Java 17 chạy được** → dependency selection → các kiểu attached artifact khác → lỗi thường gặp, kiểm tra JAR, local repository và CI.
+This lesson progresses from the artifact model → `maven-jar-plugin:test-jar` → a **runnable two-module Java 17 Maven reactor example** → dependency selection → other attached artifact types → common pitfalls, JAR inspection, local repositories, and CI.
 
-## 1. Mô hình tọa độ artifact: classifier đứng ở đâu?
+## 1. Artifact Coordinate Model: Where Does Classifier Fit?
 
-Định danh Maven artifact thường gồm:
+Maven artifact identification typically consists of:
 
 ```text
 groupId : artifactId : version : classifier : extension
 ```
 
-Đây là **cách trình bày các thành phần khái niệm**, không phải một thứ tự tham số cố định cho mọi cú pháp Maven CLI. Trong POM dependency, bạn khai báo riêng từng trường bằng XML; khi hiển thị trên dependency tree hoặc trong các plugin, Maven có thể biểu diễn GAV/type/classifier bằng thứ tự khác.
+This is a **conceptual presentation of components**, not a fixed parameter order across every Maven CLI syntax. In POM dependencies, you declare each field separately in XML; when printed in dependency trees or plugins, Maven may display GAV/type/classifier in another order.
 
-Ví dụ cùng một project:
+Example from a single project:
 
-| Thành phần | Artifact chính | Artifact test JAR | Attached JAR tùy chỉnh |
+| Component | Main Artifact | Test JAR Artifact | Custom Attached JAR |
 | --- | --- | --- | --- |
-| `groupId` | `dev.training.artifacts` | Giống | Giống |
-| `artifactId` | `fixture-kit` | Giống | Giống |
-| `version` | `1.0.0` | Giống | Giống |
-| `classifier` | Không có | `tests` | `client` |
+| `groupId` | `dev.training.artifacts` | Same | Same |
+| `artifactId` | `fixture-kit` | Same | Same |
+| `version` | `1.0.0` | Same | Same |
+| `classifier` | None | `tests` | `client` |
 | Extension | `jar` | `jar` | `jar` |
-| File điển hình | `fixture-kit-1.0.0.jar` | `fixture-kit-1.0.0-tests.jar` | `fixture-kit-1.0.0-client.jar` |
-| Nguồn thường dùng | `target/classes` | `target/test-classes` | Một tập con được lọc từ `target/classes` |
+| Typical file | `fixture-kit-1.0.0.jar` | `fixture-kit-1.0.0-tests.jar` | `fixture-kit-1.0.0-client.jar` |
+| Usual source | `target/classes` | `target/test-classes` | A filtered subset of `target/classes` |
 
-Có thể có nhiều artifact phụ cùng version nếu classifier khác nhau. Nhưng một artifact ID cụ thể không thể chứa hai nội dung khác nhau mà lại dùng **cùng toàn bộ tọa độ artifact** trong repository như thể chúng là hai bản hợp lệ khác nhau.
+Multiple secondary artifacts can coexist for the same version if their classifiers differ. However, a given artifact ID cannot hold two different payloads under **identical full artifact coordinates** in a repository as two distinct valid artifacts.
 
-### 1.1. Classifier khác packaging
+### 1.1. Classifier Differs from Packaging
 
-`<packaging>jar</packaging>` trong project POM chọn **kiểu build/lifecycle** và artifact chính. Nó không có nghĩa chỉ được tạo đúng một JAR. Một plugin vẫn có thể attach các JAR phụ.
+`<packaging>jar</packaging>` in a project POM selects the **build type/lifecycle** and main artifact. It does not restrict the build to creating only one JAR. Plugins can still attach secondary JARs.
 
-`<classifier>tests</classifier>` trong một **dependency** chọn biến thể của artifact. Nó không tự chuyển một dependency sang scope test hoặc khiến Maven chạy các tests bên trong JAR đó.
+`<classifier>tests</classifier>` inside a **dependency** selects a variant of the artifact. It does not automatically switch a dependency to `test` scope or instruct Maven to execute tests inside that JAR.
 
-### 1.2. Classifier khác dependency scope
+### 1.2. Classifier Differs from Dependency Scope
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Examples |
 | --- | --- | --- |
-| Classifier | **Lấy biến thể artifact nào?** | `tests`, `client`, `sources` |
-| Type | **Chọn artifact handler/extension nào?** | `jar`, `test-jar`, `zip` |
-| Scope | **Dependency xuất hiện ở classpath và truyền bắc cầu ra sao?** | `compile`, `test`, `runtime` |
-| Version | **Lấy phiên bản nào?** | `1.0.0` |
-| Packaging | **Project tạo artifact chính và lifecycle kiểu gì?** | `jar`, `pom`, `war` |
+| Classifier | **Which artifact variant to fetch?** | `tests`, `client`, `sources` |
+| Type | **Which artifact handler/extension to select?** | `jar`, `test-jar`, `zip` |
+| Scope | **Where does the dependency appear on classpaths and how does it propagate?** | `compile`, `test`, `runtime` |
+| Version | **Which version to fetch?** | `1.0.0` |
+| Packaging | **What main artifact and lifecycle does the project build?** | `jar`, `pom`, `war` |
 
-Do đó:
+Consequently:
 
 ```xml
 <dependency>
@@ -77,20 +77,20 @@ Do đó:
 </dependency>
 ```
 
-có ý nghĩa:
-- Chọn artifact test JAR của `fixture-kit:1.0.0`.
-- Chỉ dùng nó trong ngữ cảnh test của **consumer** theo `scope=test`.
-- Không tự thay đổi packaging của project `fixture-kit`.
-- Không tự chạy test methods từ JAR phụ như một test suite; tùy trường hợp cần `dependenciesToScan`.
+means:
+- Select the test JAR artifact of `fixture-kit:1.0.0`.
+- Use it only in the **consumer's** test context under `scope=test`.
+- Does not change the packaging of project `fixture-kit`.
+- Does not automatically run test methods inside that secondary JAR as a test suite; `dependenciesToScan` is needed if desired.
 
-## 2. Attached artifact có nghĩa gì trong Maven?
+## 2. What Does Attached Artifact Mean in Maven?
 
-Trong quá trình build một Maven project, các plugin có thể:
-1. Tạo một file mới dưới `target`.
-2. Đăng ký file đó là **attached artifact** của Maven project với classifier/extension phù hợp.
-3. Cho Maven biết artifact phụ nào cần được đưa vào bước install hoặc deploy thông thường.
+During a Maven project build, plugins can:
+1. Create a new file under `target`.
+2. Register that file as an **attached artifact** of the Maven project with an appropriate classifier/extension.
+3. Inform Maven which secondary artifacts to include in standard `install` or `deploy` steps.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Project: dev.training.artifacts:fixture-kit:1.0.0
@@ -109,24 +109,24 @@ Project: dev.training.artifacts:fixture-kit:1.0.0
                             classifier = tests
                             attached artifact
        |
-       +-- install / deploy (khi được gọi và thành công)
+       +-- install / deploy (when invoked and succeeding)
               |
               +-- POM + main artifact + attached artifacts
 ```
 
-**Tạo file chưa đồng nghĩa attach.** Nếu một shell script tạo `target/fixture-kit-1.0.0-custom.jar` nhưng không plugin nào đăng ký nó với Maven project, lệnh `mvn install` hoặc `mvn deploy` thông thường không tự động phát hành file đó chỉ vì tên của nó giống convention.
+**Creating a file is not the same as attaching it.** If a shell script creates `target/fixture-kit-1.0.0-custom.jar` without any plugin registering it with the Maven project, standard `mvn install` or `mvn deploy` will not automatically publish that file merely because its filename follows convention.
 
-Tương tự, không nên tự copy một file vào local repository rồi cho rằng Maven đã nắm đúng metadata, integrity checks và deployment workflow. Hãy dùng plugin có chức năng attach.
+Likewise, never manually copy a file into the local repository and assume Maven holds valid metadata, integrity checks, and deployment workflow state. Use a plugin capable of attaching artifacts.
 
-### 2.1. Main artifact không có classifier
+### 2.1. The Main Artifact Has No Classifier
 
-Artifact chính của project JAR thường là:
+The primary artifact of a JAR project is typically:
 
 ```text
 dev.training.artifacts:fixture-kit:1.0.0:jar
 ```
 
-Theo cách ghi rút gọn `groupId:artifactId:version:extension` để minh họa. Artifact phụ được nhận diện thêm bởi classifier `tests` hoặc `client`. Trong Maven repository layout, hai file có thể cùng nằm dưới thư mục version:
+Shown in shorthand `groupId:artifactId:version:extension` for illustration. Secondary artifacts are further identified by classifier `tests` or `client`. In a Maven repository layout, both files coexist under the version directory:
 
 ```text
 dev/training/artifacts/fixture-kit/1.0.0/
@@ -135,32 +135,32 @@ dev/training/artifacts/fixture-kit/1.0.0/
     fixture-kit-1.0.0-tests.jar
 ```
 
-Đường dẫn là minh họa cho repository kiểu Maven 2. Một repository thực tế còn có metadata, checksum/signature và các file khác tùy công cụ.
+The path illustrates a Maven 2 style repository. A real repository also contains metadata, checksums/signatures, and other files depending on the tooling.
 
-## 3. Test JAR là gì, chứa gì và không chứa gì?
+## 3. What Is a Test JAR, What Does It Contain, and What Does It Omit?
 
-Maven JAR Plugin cung cấp **goal `jar:test-jar`** để đóng gói những file đã có dưới thư mục test output của project, mặc định:
+The Maven JAR Plugin provides the **`jar:test-jar` goal** to package files already present under the project's test output directory, defaulting to:
 
 ```text
 ${project.build.testOutputDirectory} = target/test-classes
 ```
 
-Nội dung có thể gồm:
-- `.class` từ `src/test/java` (JUnit tests, helpers, builders, mock utilities).
-- Các test resources từ `src/test/resources` được Maven đưa vào test output.
-- Metadata archive do JAR packaging sinh.
+Contents can include:
+- `.class` files from `src/test/java` (JUnit tests, helpers, builders, mock utilities).
+- Test resources from `src/test/resources` copied by Maven into test output.
+- Archive metadata generated by JAR packaging.
 
-Nội dung **không tự bao gồm**:
-- Test **source** `.java` nguyên bản (đó là compiled classes, không phải source JAR).
-- Tất cả các dependency JAR của JUnit hoặc thư viện test.
-- Class production dưới `target/classes` nếu chúng không có trong test output.
-- Manifest `Main-Class` cho chương trình thực thi, trừ khi cấu hình riêng.
+Contents **not automatically included**:
+- Raw `.java` test **sources** (those are compiled classes, not a source JAR).
+- JUnit or test library dependency JARs.
+- Production classes under `target/classes` unless present in test output.
+- Manifest `Main-Class` for an executable program, unless explicitly configured.
 
-Bản 3.4.2 của goal `jar:test-jar` có default phase `package` và **classifier mặc định `tests`**. Bạn có thể ghi đè classifier trong cấu hình goal khi có yêu cầu, nhưng cách phổ biến và tương thích convention là giữ `tests`.
+Version 3.4.2 of `jar:test-jar` has default phase `package` and **default classifier `tests`**. You can override the classifier in goal configuration when required, though keeping `tests` is standard and follows convention.
 
-### 3.1. Cấu hình nguồn để tạo test JAR
+### 3.1. Producer Configuration to Build a Test JAR
 
-Ví dụ POM của producer có:
+Example producer POM snippet:
 
 ```xml
 <build>
@@ -182,47 +182,47 @@ Ví dụ POM của producer có:
 </build>
 ```
 
-Đây là một **đoạn trong POM**, không phải XML project hoàn chỉnh. Vì goal đã có default phase `package`, execution không cần ghi `<phase>package</phase>` trong cấu hình đơn giản này.
+This is a **POM snippet**, not a complete project XML. Because the goal already defaults to the `package` phase, `<phase>package</phase>` is unnecessary in this simple configuration.
 
-Kết quả khi `package` thành công:
+Output when `package` succeeds:
 
 ```text
 target/fixture-kit-1.0.0.jar
 target/fixture-kit-1.0.0-tests.jar
 ```
 
-**Không nhầm với việc đổi `<packaging>test-jar</packaging>`:** cách thông thường là giữ packaging chính là `jar` và attach test JAR bằng goal `test-jar`.
+**Do not confuse this with changing to `<packaging>test-jar</packaging>`:** the standard pattern is keeping main packaging as `jar` and attaching the test JAR via the `test-jar` goal.
 
-### 3.2. Vì sao phải đến phase package?
+### 3.2. Why Must the Build Reach the package Phase?
 
-Lifecycle của Maven `jar` thường:
-- `compile` biên dịch main source.
-- `test-compile` biên dịch test source.
-- `test` chạy unit tests qua Surefire theo default binding.
-- `package` tạo main JAR; execution `jar:test-jar` cũng được gọi để attach test JAR.
+Typical Maven `jar` lifecycle:
+- `compile` compiles main sources.
+- `test-compile` compiles test sources.
+- `test` runs unit tests via Surefire under default bindings.
+- `package` creates the main JAR; execution `jar:test-jar` also runs to attach the test JAR.
 
-Do đó `mvn test` có thể tạo `target/test-classes` **nhưng chưa tạo attached test JAR**. Lệnh `mvn package` hoặc `mvn verify` bao gồm phase package, phù hợp hơn khi cần artifact có classifier.
+Hence `mvn test` may populate `target/test-classes` **without creating the attached test JAR**. Running `mvn package` or `mvn verify` includes the `package` phase, making it suitable when classifier artifacts are needed.
 
-### 3.3. Không cần có @Test trong mọi class của test JAR
+### 3.3. Not Every Class in a Test JAR Needs @Test
 
-Test JAR hữu ích để chia sẻ **test helpers**: sample data, builders, static assertions, fake objects, fixtures. Một class `SampleNames` có thể không có `@Test` nhưng vẫn được biên dịch từ `src/test/java` và xuất hiện trong JAR phụ.
+Test JARs are useful for sharing **test helpers**: sample data, builders, static assertions, fake objects, fixtures. A class `SampleNames` may have no `@Test` annotations yet still be compiled from `src/test/java` and packaged into the secondary JAR.
 
-Ngược lại, nếu test JAR còn chứa class `GreetingFormatterTest` có `@Test` thì consumer **không tự động chạy** test class đó chỉ vì nó có dependency `tests`. Surefire mặc định thường scan test output của chính consumer; để chạy tests nằm trong dependencies phải cấu hình scanning phù hợp.
+Conversely, if the test JAR also contains `GreetingFormatterTest` with `@Test`, a consumer **does not automatically execute** that test class merely by depending on `tests`. Surefire defaults to scanning only the consumer's own test output; running tests inside dependencies requires configuring scanning explicitly.
 
-## 4. Lab Java 17: hai Maven modules, hai artifact của một producer
+## 4. Java 17 Lab: Two Maven Modules, Two Artifacts from One Producer
 
-Ta xây dựng Maven reactor:
+We build a Maven reactor:
 
-- `fixture-kit` tạo **main JAR** chứa class `GreetingFormatter`, và **test JAR** chứa `SampleNames` cùng một test class.
-- `console-app` dùng **main JAR** ở compile scope và **test JAR** ở test scope. Test của consumer lấy sample data từ `SampleNames` để gọi ứng dụng.
+- `fixture-kit` creates a **main JAR** containing `GreetingFormatter`, and a **test JAR** containing `SampleNames` plus a test class.
+- `console-app` consumes the **main JAR** in `compile` scope and the **test JAR** in `test` scope. The consumer's test retrieves sample data from `SampleNames` to invoke the application.
 
-Bộ ví dụ:
+Environment:
 - Java 17+
-- Maven 3.x tương thích với Maven Compiler Plugin `3.14.1`, Maven JAR Plugin `3.4.2` và Maven Surefire Plugin `3.6.1`.
+- Maven 3.x compatible with Maven Compiler Plugin `3.14.1`, Maven JAR Plugin `3.4.2`, and Maven Surefire Plugin `3.6.1`.
 - JUnit Jupiter `5.11.4`.
-- Không có database, HTTP server, tài khoản hay dịch vụ bên ngoài. Maven có thể cần kết nối Maven Central/mirror lần đầu để tải plugins/JUnit.
+- No database, HTTP server, accounts, or external services. Maven may need access to Maven Central/mirror on first run to fetch plugins/JUnit.
 
-### 4.1. Sơ đồ artifact và dependency
+### 4.1. Artifact and Dependency Diagram
 
 ```text
 Maven reactor:
@@ -243,9 +243,9 @@ Maven reactor:
                +-- dependency junit-jupiter, scope=test
 ```
 
-Việc hai Maven modules cùng nằm trong `<modules>` của root **không tự tạo dependency**. Consumer phải khai báo artifact chính và artifact test JAR riêng, vì chúng dùng hai bộ class khác nhau.
+Having two Maven modules listed under root `<modules>` **does not automatically create a dependency**. The consumer must declare both the main artifact and test JAR artifact separately, as they provide two different sets of classes.
 
-### 4.2. Cây thư mục đầy đủ
+### 4.2. Full Directory Tree
 
 ```text
 classifier-lab/
@@ -267,7 +267,7 @@ classifier-lab/
             └── GreetingAppTest.java
 ```
 
-Hãy tạo đúng các file ở những mục sau. Tên Java package phải trùng với `package` trong code. Root chỉ là aggregator POM và không chứa `module-info.java`; bài này học **Maven artifacts/classifiers**, không phụ thuộc JPMS.
+Create the exact files shown in the sections below. Java package directories must match the `package` declarations in code. Root is solely an aggregator POM and contains no `module-info.java`; this lesson covers **Maven artifacts/classifiers** without depending on JPMS.
 
 Linux/macOS:
 
@@ -291,9 +291,9 @@ New-Item -ItemType Directory -Force -Path "classifier-lab/console-app/src/test/j
 Set-Location classifier-lab
 ```
 
-Các lệnh Maven ở những mục tiếp theo giả định current directory là `classifier-lab`.
+Maven commands in the following sections assume the current directory is `classifier-lab`.
 
-### 4.3. Parent aggregator POM: `classifier-lab/pom.xml`
+### 4.3. Parent Aggregator POM: `classifier-lab/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -343,15 +343,15 @@ Các lệnh Maven ở những mục tiếp theo giả định current directory 
 </project>
 ```
 
-Giải thích:
-- `packaging=pom`: root không đóng gói main JAR.
-- `<modules>`: hai subprojects được reactor xử lý khi chạy từ root.
-- `maven.compiler.release=17`: đảm bảo bytecode/API target Java 17 khi dùng compiler hỗ trợ.
-- `pluginManagement`: ghim plugin versions cho các subprojects, **không tự tạo execution test-jar** trong producer.
-- `junit.version`: cả hai modules có thể dùng cùng version JUnit Jupiter.
-- `project.build.sourceEncoding=UTF-8`: tránh lệch encoding khi compile hoặc lọc resources.
+Explanation:
+- `packaging=pom`: root does not package a main JAR.
+- `<modules>`: two subprojects processed by the reactor when run from root.
+- `maven.compiler.release=17`: ensures Java 17 bytecode/API targeting when using a supporting compiler.
+- `pluginManagement`: pins plugin versions for subprojects, **without automatically creating a `test-jar` execution** in the producer.
+- `junit.version`: allows both modules to share the same JUnit Jupiter version.
+- `project.build.sourceEncoding=UTF-8`: avoids encoding mismatches when compiling or filtering resources.
 
-### 4.4. POM producer: `fixture-kit/pom.xml`
+### 4.4. Producer POM: `fixture-kit/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -400,15 +400,15 @@ Giải thích:
 </project>
 ```
 
-`fixture-kit` tạo:
-- Main JAR từ `target/classes` qua default `jar:jar` lifecycle binding.
-- Attached test JAR từ `target/test-classes` qua custom execution `jar:test-jar`.
+`fixture-kit` produces:
+- Main JAR from `target/classes` via the default `jar:jar` lifecycle binding.
+- Attached test JAR from `target/test-classes` via custom execution `jar:test-jar`.
 
-**Không thêm execution `jar:jar` thủ công cho main JAR** nếu packaging đã bind nó; producer chỉ cần khai báo goal phụ `test-jar`. Java code test vẫn có thể được biên dịch/chạy trong producer trước package.
+**Do not add a manual `jar:jar` execution for the main JAR** when packaging already binds it; the producer only needs to declare the secondary `test-jar` goal. Test Java code still compiles and runs in the producer prior to packaging.
 
-### 4.5. Main Java class của producer: `GreetingFormatter.java`
+### 4.5. Producer Main Java Class: `GreetingFormatter.java`
 
-Đường dẫn `fixture-kit/src/main/java/dev/training/fixturekit/api/GreetingFormatter.java`:
+Path `fixture-kit/src/main/java/dev/training/fixturekit/api/GreetingFormatter.java`:
 
 ```java
 package dev.training.fixturekit.api;
@@ -427,11 +427,11 @@ public final class GreetingFormatter {
 }
 ```
 
-Class `GreetingFormatter` là **public production API**, nằm trong `src/main/java` và được đóng gói vào **main JAR** `fixture-kit-1.0.0.jar`. Không cần đưa JUnit dependency vào main scope.
+Class `GreetingFormatter` is the **public production API**, placed in `src/main/java` and packaged into the **main JAR** `fixture-kit-1.0.0.jar`. JUnit is not needed in main scope.
 
-### 4.6. Test helper của producer: `SampleNames.java`
+### 4.6. Producer Test Helper: `SampleNames.java`
 
-Đường dẫn `fixture-kit/src/test/java/dev/training/fixturekit/testdata/SampleNames.java`:
+Path `fixture-kit/src/test/java/dev/training/fixturekit/testdata/SampleNames.java`:
 
 ```java
 package dev.training.fixturekit.testdata;
@@ -447,13 +447,13 @@ public final class SampleNames {
 }
 ```
 
-Đây là một **test utility class**, không phải test case. Nó nằm trong `src/test/java` nên được đưa vào `target/test-classes`, và sau khi `jar:test-jar` chạy, được đóng gói vào **test JAR** `fixture-kit-1.0.0-tests.jar`. Nó **không có** trong main JAR nếu không chủ động thay đổi cấu trúc đóng gói.
+This is a **test utility class**, not a test case. Living in `src/test/java`, it compiles into `target/test-classes`, and once `jar:test-jar` runs, it is packaged into the **test JAR** `fixture-kit-1.0.0-tests.jar`. It is **absent** from the main JAR unless packaging structure is explicitly altered.
 
-Một ứng dụng production không nên phụ thuộc vào helper này; consumer chỉ sử dụng nó trong test sources với `scope=test`.
+A production application should not depend on this helper; the consumer uses it only in test sources under `scope=test`.
 
-### 4.7. Unit test của producer: `GreetingFormatterTest.java`
+### 4.7. Producer Unit Test: `GreetingFormatterTest.java`
 
-Đường dẫn `fixture-kit/src/test/java/dev/training/fixturekit/api/GreetingFormatterTest.java`:
+Path `fixture-kit/src/test/java/dev/training/fixturekit/api/GreetingFormatterTest.java`:
 
 ```java
 package dev.training.fixturekit.api;
@@ -471,9 +471,9 @@ class GreetingFormatterTest {
 }
 ```
 
-Producer có **một JUnit Jupiter unit test**. Surefire chạy nó trong producer khi reactor đi đến phase `test`. Class biên dịch của test này cũng có thể nằm trong test JAR cùng `SampleNames`; điều đó **không có nghĩa consumer sẽ tự chạy lại nó**.
+The producer has **one JUnit Jupiter unit test**. Surefire executes it in the producer when the reactor reaches the `test` phase. This test's compiled class may also land in the test JAR alongside `SampleNames`; that **does not mean the consumer will automatically re-run it**.
 
-### 4.8. POM consumer: `console-app/pom.xml`
+### 4.8. Consumer POM: `console-app/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -522,16 +522,16 @@ Producer có **một JUnit Jupiter unit test**. Surefire chạy nó trong produc
 </project>
 ```
 
-Phân tích từng dependency:
-1. **Main JAR:** `fixture-kit` với scope mặc định `compile`, cung cấp `GreetingFormatter` cho mã ứng dụng.
-2. **Test JAR:** cùng GAV nhưng thêm `classifier=tests` và `type=test-jar`, scope `test`, cung cấp `SampleNames` chỉ cho tests consumer.
-3. **JUnit Jupiter:** khai báo riêng ở consumer vì consumer có `@Test`. Không trông chờ test-scoped dependencies ở producer tự truyền sang qua test JAR.
+Breaking down each dependency:
+1. **Main JAR:** `fixture-kit` with default `compile` scope, supplying `GreetingFormatter` to application code.
+2. **Test JAR:** same GAV yet adding `classifier=tests` and `type=test-jar` in `scope=test`, supplying `SampleNames` solely to consumer tests.
+3. **JUnit Jupiter:** declared explicitly in the consumer because the consumer has `@Test`. Do not expect the producer's `test`-scoped dependencies to propagate automatically through the test JAR.
 
-Hai dependencies `fixture-kit` khác nhau ở **classifier/type**; Maven không coi chúng là một file JAR duy nhất. Đưa test JAR vào `scope=compile` chỉ để code production sử dụng test helper là thiết kế không hợp lý trong ví dụ này.
+The two `fixture-kit` dependencies differ by **classifier/type**; Maven does not treat them as a single JAR file. Putting the test JAR in `scope=compile` just so production code can use test helpers is poor design in this scenario.
 
-### 4.9. Main Java của consumer: `GreetingApp.java`
+### 4.9. Consumer Main Java: `GreetingApp.java`
 
-Đường dẫn `console-app/src/main/java/dev/training/console/GreetingApp.java`:
+Path `console-app/src/main/java/dev/training/console/GreetingApp.java`:
 
 ```java
 package dev.training.console;
@@ -553,11 +553,11 @@ public final class GreetingApp {
 }
 ```
 
-Class ứng dụng **chỉ import production API** từ main JAR. Nếu vô tình import `SampleNames` trong main source, compiler sẽ không tìm thấy class đó trên compile classpath của consumer do test JAR có scope `test`. Đây là một **rào chắn scope có chủ đích**.
+The application class **imports only the production API** from the main JAR. If you accidentally import `SampleNames` in main sources, the compiler will not find it on the consumer's compile classpath because the test JAR has scope `test`. This is an **intentional scope guardrail**.
 
-### 4.10. Unit test của consumer: `GreetingAppTest.java`
+### 4.10. Consumer Unit Test: `GreetingAppTest.java`
 
-Đường dẫn `console-app/src/test/java/dev/training/console/GreetingAppTest.java`:
+Path `console-app/src/test/java/dev/training/console/GreetingAppTest.java`:
 
 ```java
 package dev.training.console;
@@ -576,47 +576,47 @@ class GreetingAppTest {
 }
 ```
 
-Trong `src/test/java` của consumer:
-- Class `GreetingApp` có sẵn từ code production của consumer.
-- `SampleNames` có sẵn nhờ **dependency test JAR đã attach**.
-- `@Test` và `assertEquals` có sẵn nhờ `junit-jupiter` khai báo trực tiếp.
+Inside the consumer's `src/test/java`:
+- `GreetingApp` is available from the consumer's production code.
+- `SampleNames` is available via the **attached test JAR dependency**.
+- `@Test` and `assertEquals` are available via the directly declared `junit-jupiter`.
 
-Đây là một test minh họa đơn giản để chứng minh **test classpath được kết hợp từ artifact chính, artifact có classifier và JUnit test dependency**.
+This is a simple illustrative test demonstrating that the **test classpath combines the main artifact, the classifier artifact, and the JUnit test dependency**.
 
-## 5. Build và kiểm chứng lab end-to-end
+## 5. Building and Verifying the Lab End-to-End
 
-Đứng tại `classifier-lab`, chạy:
+From `classifier-lab`, run:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Đây là lựa chọn thích hợp vì từng Maven module được reactor build qua `package`/`verify`, đủ để producer attach `tests` JAR trước khi consumer cần dependency đó.
+This is the right choice because each Maven module is built by the reactor through `package`/`verify`, enough for the producer to attach the `tests` JAR before the consumer needs that dependency.
 
-Một lần build thành công dự kiến:
-1. Maven đọc parent aggregator POM.
-2. Resolver/reactor thấy consumer phụ thuộc producer `fixture-kit`.
-3. Maven biên dịch `GreetingFormatter`, `SampleNames` và `GreetingFormatterTest`.
-4. Surefire chạy **1 test** trong producer.
-5. Maven JAR Plugin tạo `fixture-kit-1.0.0.jar` và execution `test-jar` tạo `fixture-kit-1.0.0-tests.jar`.
-6. Reactor chuyển sang consumer; Compiler Plugin biên dịch `GreetingApp`.
-7. Compiler Plugin biên dịch `GreetingAppTest` với test JAR có `SampleNames` trên test classpath.
-8. Surefire chạy **1 test** trong consumer.
-9. Maven đóng gói `console-app-1.0.0.jar` và hoàn tất build nếu không có lỗi khác.
+A successful build proceeds as expected:
+1. Maven reads the parent aggregator POM.
+2. Resolver/reactor sees the consumer depends on producer `fixture-kit`.
+3. Maven compiles `GreetingFormatter`, `SampleNames`, and `GreetingFormatterTest`.
+4. Surefire runs **1 test** in the producer.
+5. Maven JAR Plugin creates `fixture-kit-1.0.0.jar` and the `test-jar` execution creates `fixture-kit-1.0.0-tests.jar`.
+6. The reactor moves to the consumer; Compiler Plugin compiles `GreetingApp`.
+7. Compiler Plugin compiles `GreetingAppTest` with the test JAR carrying `SampleNames` on the test classpath.
+8. Surefire runs **1 test** in the consumer.
+9. Maven packages `console-app-1.0.0.jar` and finishes the build assuming no other errors.
 
-**Hai kết quả test về nội dung thống kê được kỳ vọng:**
+**Two expected test statistics summaries:**
 
 ```text
 fixture-kit: Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 console-app: Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là **bản diễn giải số test mong đợi**, không phải nguyên văn Maven stdout. Maven còn có logging prefixes, class display name, plugin headings, timings và reactor summary.
+This is a **paraphrase of expected test counts**, not verbatim Maven stdout. Maven also outputs logging prefixes, class display names, plugin headings, timings, and a reactor summary.
 
-### 5.1. JAR files được tạo
+### 5.1. Generated JAR Files
 
-Sau khi `mvn clean verify` thành công:
+After `mvn clean verify` succeeds:
 
 ```text
 fixture-kit/target/fixture-kit-1.0.0.jar
@@ -624,37 +624,37 @@ fixture-kit/target/fixture-kit-1.0.0-tests.jar
 console-app/target/console-app-1.0.0.jar
 ```
 
-Lệnh `mvn package` cũng đủ để tạo hai JAR producer nếu đi qua các phases cần thiết và dependencies đầy đủ. Nhưng dùng `verify` trong lab cho phép chạy hết kiểm tra lifecycle đến verify mà không cắt sớm.
+`mvn package` also suffices to build the two producer JARs if all required phases and dependencies complete. Yet using `verify` in the lab runs the full lifecycle checks through verification without stopping early.
 
-### 5.2. Kiểm tra JAR bằng công cụ JDK
+### 5.2. Inspecting JARs with JDK Tools
 
-Từ root `classifier-lab`:
+From root `classifier-lab`:
 
 ```bash
 jar --list --file fixture-kit/target/fixture-kit-1.0.0.jar
 jar --list --file fixture-kit/target/fixture-kit-1.0.0-tests.jar
 ```
 
-Ở **main JAR**, tìm:
+In the **main JAR**, look for:
 
 ```text
 dev/training/fixturekit/api/GreetingFormatter.class
 ```
 
-Ở **test JAR**, tìm:
+In the **test JAR**, look for:
 
 ```text
 dev/training/fixturekit/testdata/SampleNames.class
 dev/training/fixturekit/api/GreetingFormatterTest.class
 ```
 
-Đây là **những entries đặc trưng**, không phải toàn bộ danh sách của JAR. Cả hai JAR thường còn có `META-INF/MANIFEST.MF` và Maven metadata entries. Thứ tự output có thể thay đổi.
+These are **representative entries**, not the entire JAR listing. Both JARs normally also contain `META-INF/MANIFEST.MF` and Maven metadata entries. Output order may vary.
 
-Bạn **không nên** tìm `SampleNames.class` trong main JAR hoặc kỳ vọng `GreetingFormatter.class` tự xuất hiện trong test JAR. Hai file đóng gói **hai thư mục đầu vào khác nhau** theo goal.
+You **should not** find `SampleNames.class` in the main JAR or expect `GreetingFormatter.class` to appear in the test JAR automatically. The two files package **two different input directories** per their goals.
 
-### 5.3. Chạy Java main class
+### 5.3. Running the Java Main Class
 
-Vì consumer sử dụng main JAR producer, khi chạy trực tiếp bằng Java launcher cần cấp cả **hai main classpath roots/JARs**.
+Because the consumer uses the producer's main JAR, launching directly with the Java launcher requires supplying **both main classpath roots/JARs**.
 
 Linux/macOS:
 
@@ -668,30 +668,30 @@ Windows PowerShell:
 java -cp "console-app\target\classes;fixture-kit\target\fixture-kit-1.0.0.jar" dev.training.console.GreetingApp
 ```
 
-**Stdout chính xác của `GreetingApp.main` là:**
+**Exact stdout of `GreetingApp.main` is:**
 
 ```text
 Hello, Application!
 ```
 
-Không cần test JAR hoặc JUnit ở runtime classpath này vì `GreetingApp` chỉ dùng `GreetingFormatter` từ **main JAR**. Chạy `java -jar console-app/target/console-app-1.0.0.jar` có thể thất bại nếu JAR chưa khai báo `Main-Class` trong manifest hoặc thiếu runtime dependencies; lệnh `-cp` ở trên minh họa rõ các thành phần cần thiết.
+Neither the test JAR nor JUnit is needed on this runtime classpath because `GreetingApp` uses only `GreetingFormatter` from the **main JAR**. Running `java -jar console-app/target/console-app-1.0.0.jar` may fail if the JAR manifest does not declare `Main-Class` or lacks runtime dependencies; the `-cp` command above clearly illustrates the required components.
 
-### 5.4. Không đọc manifest để đoán classifier
+### 5.4. Do Not Read the Manifest to Guess Classifier
 
-Cả main JAR và test JAR có thể chứa `META-INF/MANIFEST.MF`, nhưng **classifier là metadata tọa độ artifact của Maven**, không phải một trường chuẩn bắt buộc như `Classifier: tests` trong manifest.
+Both the main JAR and the test JAR can contain `META-INF/MANIFEST.MF`, yet **classifier is Maven artifact coordinate metadata**, not a mandatory standard field like `Classifier: tests` inside the manifest.
 
-Cách xác nhận loại artifact đáng tin cậy là:
-1. File name do Maven Jar Plugin tạo.
-2. Execution POM đã tạo/attach artifact.
-3. Dependency selection bằng classifier/type.
-4. Artifact được ghi dưới local/remote Maven repository.
-5. Nội dung JAR thực tế xác nhận mục đích đóng gói.
+Reliable ways to verify artifact type:
+1. Filename generated by Maven Jar Plugin.
+2. POM execution that created/attached the artifact.
+3. Dependency selection via classifier/type.
+4. Artifact written under local/remote Maven repositories.
+5. Actual JAR contents confirming packaging intent.
 
-Manifest hữu ích cho `Main-Class`, `Class-Path`, Multi-Release flags và các attribute tùy chỉnh; nó **không thay** Maven coordinates.
+The manifest is useful for `Main-Class`, `Class-Path`, Multi-Release flags, and custom attributes; it **does not replace** Maven coordinates.
 
-## 6. Cách khai báo dependency chọn test JAR
+## 6. How to Declare a Dependency Selecting a Test JAR
 
-Apache Maven hỗ trợ handler `type=test-jar` với extension `jar` và classifier mặc định `tests`. Cấu hình tường minh dễ đọc:
+Apache Maven supports the `type=test-jar` handler with extension `jar` and default classifier `tests`. Explicit, readable configuration:
 
 ```xml
 <dependency>
@@ -704,7 +704,7 @@ Apache Maven hỗ trợ handler `type=test-jar` với extension `jar` và classi
 </dependency>
 ```
 
-Trong Maven 3 thông thường, một dependency chỉ ghi `<type>test-jar</type>` cũng có thể chọn đúng classifier `tests` nhờ type handler:
+In standard Maven 3, a dependency specifying only `<type>test-jar</type>` also selects the `tests` classifier via the type handler:
 
 ```xml
 <dependency>
@@ -716,7 +716,7 @@ Trong Maven 3 thông thường, một dependency chỉ ghi `<type>test-jar</type
 </dependency>
 ```
 
-Một dạng khác tương đương về artifact vật lý là ghi **classifier tests, type jar** (mặc định):
+An equivalent form for the physical artifact specifies **classifier `tests`, type `jar`** (default):
 
 ```xml
 <dependency>
@@ -729,13 +729,13 @@ Một dạng khác tương đương về artifact vật lý là ghi **classifier
 </dependency>
 ```
 
-Không cần khai báo cả ba biến thể ở consumer: chúng chọn **cùng artifact test JAR**, và khai báo lặp không làm test chạy “đầy đủ hơn”. Trong ví dụ lab đã chọn dạng **`type=test-jar` + `classifier=tests`** vì trực quan và khớp hướng dẫn attached-tests chính thức.
+Do not declare all three variants in the consumer: they select **the exact same test JAR artifact**, and repeating declarations does not make tests run “more thoroughly”. In the lab example, **`type=test-jar` + `classifier=tests`** was chosen because it is explicit and matches the official attached-tests guide.
 
-### 6.1. Type khác file extension
+### 6.1. Type Differs from File Extension
 
-`<type>test-jar</type>` **không có nghĩa tên file kết thúc bằng `.test-jar`**. Artifact vẫn là JAR có extension `.jar`. Type được Maven artifact handler ánh xạ sang extension và classifier phù hợp.
+`<type>test-jar</type>` **does not mean the filename ends in `.test-jar`**. The artifact is still a JAR with extension `.jar`. Type is mapped by the Maven artifact handler to the appropriate extension and classifier.
 
-Ví dụ:
+For example:
 
 ```text
 Dependency type:       test-jar
@@ -744,19 +744,19 @@ Physical extension:    jar
 Expected filename:     fixture-kit-1.0.0-tests.jar
 ```
 
-Không tạo tên file `fixture-kit-1.0.0.test-jar` rồi kỳ vọng Maven tự nhận diện nó là test JAR.
+Never name a file `fixture-kit-1.0.0.test-jar` and expect Maven to recognize it as a test JAR.
 
-### 6.2. Scope test không phải classifier tests
+### 6.2. Scope test Is Not Classifier tests
 
-`<scope>test</scope>` điều khiển **khi nào** dependency xuất hiện trong consumer classpath. `<classifier>tests</classifier>` điều khiển **file nào** cần resolve.
+`<scope>test</scope>` controls **when** a dependency appears on the consumer classpath. `<classifier>tests</classifier>` controls **which file** to resolve.
 
-Bạn có thể có classifier `tests` nhưng scope `compile`, dù đó thường là thiết kế sai cho test helpers. Ngược lại, dependency `scope=test` mà không có classifier chọn **main JAR** của producer cho test classpath, không phải test JAR.
+You could set classifier `tests` with scope `compile`, though that is normally bad design for test helpers. Conversely, a `scope=test` dependency with no classifier selects the producer's **main JAR** for the test classpath, not the test JAR.
 
-## 7. Giới hạn quan trọng: test dependencies không tự đi theo test JAR
+## 7. Crucial Limitation: Test Dependencies Do Not Automatically Follow the Test JAR
 
-Đây là bẫy đã được Apache Maven ghi rõ trong hướng dẫn **Creating a JAR containing test classes**: attached test JAR của một project **không truyền toàn bộ dependencies ở `test` scope** của producer sang consumer theo cách nhiều người mong đợi.
+This is a pitfall explicitly documented in Apache Maven's **Creating a JAR containing test classes** guide: a project's attached test JAR **does not transmit all of the producer's `test`-scoped dependencies** to the consumer the way many people expect.
 
-Ví dụ producer có:
+Suppose the producer has:
 
 ```xml
 <dependency>
@@ -767,7 +767,7 @@ Ví dụ producer có:
 </dependency>
 ```
 
-Consumer chỉ thêm:
+And the consumer adds only:
 
 ```xml
 <dependency>
@@ -780,20 +780,20 @@ Consumer chỉ thêm:
 </dependency>
 ```
 
-**Không được giả định consumer tự nhận `junit-jupiter`** do producer khai báo ở test scope. Nếu consumer code import `org.junit.jupiter.api.Test` hoặc dùng Jupiter Engine, nó vẫn cần JUnit dependency phù hợp trong POM của chính mình (hoặc dependencyManagement/parent áp dụng đúng).
+**Do not assume the consumer automatically receives `junit-jupiter`** from the producer's `test`-scoped declaration. If consumer code imports `org.junit.jupiter.api.Test` or uses Jupiter Engine, it still needs an appropriate JUnit dependency in its own POM (or inherited via `dependencyManagement`/parent).
 
-### 7.1. Vì sao JAR file không mang theo dependency graph test riêng?
+### 7.1. Why Doesn't the JAR File Carry Its Own Test Dependency Graph?
 
-Test JAR là một **attached artifact** của cùng Maven project. Nó không tự tạo một POM độc lập chứa toàn bộ “test-classpath của producer”. Maven dependency mediation vẫn dựa vào POM metadata, type/classifier và scope rules. Với Maven 3, các test-scoped dependencies của producer không tự được chọn bắc cầu như điều kiện để dùng mọi class trong attached test JAR.
+A test JAR is an **attached artifact** of the same Maven project. It does not generate a standalone POM holding the “producer's test classpath”. Maven dependency mediation still relies on POM metadata, type/classifier, and scope rules. In Maven 3, a producer's `test`-scoped dependencies are not pulled in transitively as prerequisites for using classes inside an attached test JAR.
 
-Điều này giải thích lỗi:
-- Compile consumer test class import một helper trong test JAR thành công.
-- Nhưng khi helper gọi thư viện bên thứ ba chỉ có trong producer's `test` scope, JVM consumer thiếu library đó và ném `NoClassDefFoundError`.
-- Consumer phải khai báo các libraries cần thiết hoặc chuyển helper sang một module được thiết kế cho tái sử dụng.
+This explains the failure mode:
+- Compiling a consumer test class importing a helper in the test JAR succeeds.
+- Yet when that helper calls a third-party library only present in the producer's `test` scope, the consumer JVM lacks that library and throws `NoClassDefFoundError`.
+- The consumer must declare required libraries, or the helper should be moved to a module designed for reuse.
 
-### 7.2. Khi nào nên tạo test-fixtures module riêng?
+### 7.2. When Should You Create a Dedicated test-fixtures Module?
 
-Nếu nhiều modules cần reusable test utilities có nhiều dependencies, hãy tạo project riêng, ví dụ `test-support`:
+If multiple modules need reusable test utilities with many dependencies, create a separate project, e.g., `test-support`:
 
 ```text
 workspace/
@@ -803,7 +803,7 @@ workspace/
     service/
 ```
 
-Trong POM của `test-support`, đưa **reusable helper code vào `src/main/java`**, và khai báo các dependency cần cho helper bằng scope phù hợp (thường `compile` nếu consumer cần để chạy helper). Consumer dùng:
+In `test-support`'s POM, put **reusable helper code in `src/main/java`**, and declare dependencies needed by helpers using standard scopes (typically `compile` if consumers need them to run the helpers). Consumers use:
 
 ```xml
 <dependency>
@@ -814,17 +814,17 @@ Trong POM của `test-support`, đưa **reusable helper code vào `src/main/java
 </dependency>
 ```
 
-Đây là **main JAR của một project chuyên dụng**, nhưng được consumer sử dụng ở test scope. Cách này làm **POM dependency graph của test utility rõ ràng**, tránh giới hạn attached test JAR có chung POM với artifact chính.
+This is the **main JAR of a dedicated project**, consumed by the consumer in `test` scope. This makes the **POM dependency graph of test utilities explicit**, avoiding the limitation of an attached test JAR sharing the main artifact's POM.
 
-**Lựa chọn:** attached `tests` JAR tiện cho vài helpers đơn giản đã sống trong module hiện hữu; project `test-support` chuyên dụng phù hợp khi utilities trở thành API dùng chung với nhiều dependencies, versioning và compatibility cần quản lý riêng.
+**Tradeoff:** an attached `tests` JAR is convenient for a few simple helpers already living in an existing module; a dedicated `test-support` project fits when utilities grow into a shared API with multiple dependencies, independent versioning, and compatibility management.
 
-## 8. Test JAR chứa @Test có tự động được chạy ở consumer?
+## 8. Are @Test Classes in a Test JAR Run Automatically by the Consumer?
 
-Không phải mặc định.
+Not by default.
 
-Lab producer có class `GreetingFormatterTest` trong test JAR. Consumer có dependency tới test JAR để import `SampleNames`, nhưng **Surefire mặc định không nhất thiết scan mọi JAR dependency để chạy test classes bên trong**.
+The lab producer has `GreetingFormatterTest` inside its test JAR. The consumer depends on the test JAR to import `SampleNames`, yet **Surefire by default does not scan every JAR dependency to execute test classes inside it**.
 
-Nếu bạn **muốn thực thi lại test classes từ attached test JAR** (khác mục tiêu tái sử dụng helper), Apache Maven có hướng dẫn cấu hình `dependenciesToScan` cho Surefire:
+If you **want to re-run test classes from an attached test JAR** (distinct from reusing helpers), Apache Maven documents configuring `dependenciesToScan` for Surefire:
 
 ```xml
 <plugin>
@@ -839,67 +839,67 @@ Nếu bạn **muốn thực thi lại test classes từ attached test JAR** (kh�
 </plugin>
 ```
 
-Đây là **đoạn cấu hình tùy chọn** để đặt trong `<build><plugins>` của consumer, **không có trong POM lab cơ bản**. Chỉ áp dụng khi thật sự muốn scan artifact test JAR; cần bảo đảm framework engine và mọi runtime test dependencies tương ứng có mặt.
+This is an **optional configuration snippet** for `<build><plugins>` in the consumer, **not present in the basic lab POM**. Apply it only when genuinely intending to scan the test JAR artifact; ensure the test framework engine and all runtime test dependencies are present.
 
-Khi cấu hình scanning:
-- Một số tests thuộc producer có thể cần resources/config không tồn tại trong consumer.
-- Tests có thể chạy trùng trên producer và consumer, làm chi phí và side effects tăng.
-- Test discovery có thể khác khi JUnit version/engine khác.
-- Không nên coi việc chạy lại test của thư viện khác là thay thế unit tests/integration tests của consumer.
+When scanning is configured:
+- Some producer tests may require resources/configs absent in the consumer.
+- Tests may execute twice across producer and consumer, increasing build time and side effects.
+- Test discovery may behave differently if JUnit versions/engines differ.
+- Re-running another library's tests should not substitute for the consumer's own unit/integration tests.
 
-Trong bài thực hành, **chỉ chia sẻ `SampleNames`** và chạy test `GreetingAppTest` do consumer sở hữu; không cần `dependenciesToScan`.
+In this lab, **only `SampleNames` is shared** and the consumer runs its own `GreetingAppTest`; `dependenciesToScan` is unnecessary.
 
-## 9. Reactor Maven: vì sao `mvn test` có thể chưa đủ?
+## 9. Maven Reactor: Why Can `mvn test` Be Insufficient?
 
-Một subtleness quan trọng trong multi-module builds: goal `jar:test-jar` mặc định chạy ở **phase `package`**. Nếu reactor dùng:
+An important subtlety in multi-module builds: `jar:test-jar` runs in the **`package` phase** by default. If the reactor runs:
 
 ```bash
 mvn -B -ntp clean test
 ```
 
-Maven có thể biên dịch test helpers của `fixture-kit` ở `test-compile`, nhưng **chưa attach `fixture-kit-1.0.0-tests.jar`** vì `package` chưa chạy. Khi `console-app` cần dependency classifier `tests` để compile tests, Resolver có thể không tìm được attached artifact trong reactor hoặc local repository phù hợp.
+Maven may compile `fixture-kit`'s test helpers during `test-compile`, yet **has not attached `fixture-kit-1.0.0-tests.jar`** because `package` has not run. When `console-app` needs the `tests` classifier dependency to compile its tests, the Resolver may fail to find the attached artifact in the reactor or local repository.
 
-Đó không phải do `SampleNames` thiếu `public`, mà do **giai đoạn tạo artifact chưa đến**.
+That is not because `SampleNames` lacks `public`, but because **the artifact creation phase has not been reached**.
 
-### 9.1. Lệnh phù hợp cho lab
+### 9.1. Appropriate Commands for the Lab
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-hoặc:
+or:
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-vì các lệnh này đưa producer đến `package` và tạo/attach test JAR trước khi consumer cần nó theo reactor build order.
+since these drive the producer through `package`, creating and attaching the test JAR before the consumer needs it in reactor build order.
 
-Nếu muốn chạy riêng consumer và dependencies upstream trong reactor:
+To build only the consumer and upstream dependencies in the reactor:
 
 ```bash
 mvn -B -ntp -pl :console-app -am clean verify
 ```
 
-`-pl` chọn consumer, `-am` thêm upstream Maven reactor project cần thiết. Đảm bảo phiên bản Maven/plugin và reactor resolution phù hợp; không suy ra `-am` sẽ tự tạo artifact ở phase bị bỏ qua.
+`-pl` selects the consumer; `-am` adds required upstream Maven reactor projects. Ensure Maven/plugin versions and reactor resolution are compatible; do not assume `-am` builds artifacts for skipped phases.
 
-### 9.2. Khi nào cần install?
+### 9.2. When Is install Needed?
 
-Nếu dùng consumer như **một build độc lập không có reactor producer**, nó cần resolve `fixture-kit:1.0.0:tests` từ local/remote repository.
+If running the consumer as **an independent build outside the producer reactor**, it must resolve `fixture-kit:1.0.0:tests` from a local/remote repository.
 
-Từ root sau khi đã kiểm tra tests:
+From root after verifying tests:
 
 ```bash
 mvn -B -ntp clean install
 ```
 
-Điều này chạy lifecycle đến `install` và cài POM, main JAR, attached test JAR vào local Maven repository khi build thành công. Một project khác có thể sử dụng artifact test JAR từ repository cục bộ đó.
+This runs the lifecycle to `install`, installing the POM, main JAR, and attached test JAR into the local Maven repository upon success. Another project can then consume the test JAR artifact from that local repository.
 
-**Cài local không đồng nghĩa publish lên repository chung.** Trên CI/máy khác, cần deploy artifact lên repository được phép hoặc build producer cùng reactor. Không copy JAR thủ công vào `~/.m2/repository` rồi coi đó là quy trình phát hành đầy đủ.
+**Local installation is not publishing to a shared repository.** In CI or other machines, deploy artifacts to an authorized repository or build the producer in the same reactor. Never manually copy JARs into `~/.m2/repository` and treat that as a complete release process.
 
-### 9.3. Kiểm tra cấu trúc local repository
+### 9.3. Inspecting Local Repository Structure
 
-Nếu dùng local repository mặc định, ví dụ đường dẫn tương đối theo Maven repository layout:
+When using the default local repository, relative paths per Maven repository layout look like:
 
 ```text
 ~/.m2/repository/dev/training/artifacts/fixture-kit/1.0.0/
@@ -908,13 +908,13 @@ Nếu dùng local repository mặc định, ví dụ đường dẫn tương đ�
     fixture-kit-1.0.0-tests.jar
 ```
 
-Trên Windows, local Maven repository thường nằm ở `%USERPROFILE%\.m2\repository`, nhưng có thể được thay đổi bằng `settings.xml` hoặc `-Dmaven.repo.local=...`. Hãy kiểm tra đúng repository path mà Maven đang dùng, không cứng hóa đường dẫn từ một máy khác.
+On Windows, the local Maven repository typically sits at `%USERPROFILE%\.m2\repository`, though it can be overridden via `settings.xml` or `-Dmaven.repo.local=...`. Inspect the actual repository path Maven uses rather than hardcoding paths from another machine.
 
-## 10. Đính kèm một JAR khác bằng classifier tùy chỉnh
+## 10. Attaching Another JAR Using a Custom Classifier
 
-Test JAR là một trường hợp đặc biệt. Bạn còn có thể attach **JAR phụ với classifier như `client`** chỉ chứa một tập class được lọc từ main build output.
+A test JAR is one special case. You can also attach **a secondary JAR with a classifier such as `client`** containing a filtered subset of classes from main build output.
 
-Maven JAR Plugin có goal `jar:jar` và các options `classifier`, `includes`, `excludes`. Ví dụ **đoạn trong `<build><plugins>`** của producer:
+The Maven JAR Plugin provides goal `jar:jar` and options `classifier`, `includes`, `excludes`. Example **snippet inside `<build><plugins>`** of the producer:
 
 ```xml
 <plugin>
@@ -939,16 +939,16 @@ Maven JAR Plugin có goal `jar:jar` và các options `classifier`, `includes`, `
 </plugin>
 ```
 
-**Đây là một cấu hình thay thế/bổ sung để học**, không chèn nguyên đoạn này như plugin thứ hai trùng `artifactId` vào cùng POM lab mà không hợp nhất executions.
+**This is an alternative/supplemental configuration for learning**; do not paste this verbatim as a second `<plugin>` with a duplicate `artifactId` into the same lab POM without merging executions.
 
-Khi main jar goal đã chạy theo packaging, execution mới với classifier `client` có thể tạo:
+Once the main `jar` goal has run per packaging, the new execution with classifier `client` can create:
 
 ```text
 fixture-kit-1.0.0.jar
 fixture-kit-1.0.0-client.jar
 ```
 
-Nếu producer **đồng thời** giữ execution `test-jar`, và thêm đúng execution `attach-client-jar` vào cùng plugin, các artifact có thể là:
+If the producer **also** keeps the `test-jar` execution and adds `attach-client-jar` to the same plugin, the artifacts can be:
 
 ```text
 fixture-kit-1.0.0.jar
@@ -956,17 +956,17 @@ fixture-kit-1.0.0-tests.jar
 fixture-kit-1.0.0-client.jar
 ```
 
-**Quy tắc từ hướng dẫn chính thức:** đặt goal `jar:jar` phụ trong **execution riêng** và cấp **classifier**. Nếu cấu hình sai khiến goal phụ không có classifier, nó có thể thay thế/xung đột với main artifact thay vì attach một artifact mới.
+**Rule from the official guide:** place the secondary `jar:jar` goal in a **separate execution** and assign a **classifier**. Misconfiguring a secondary goal without a classifier can replace/conflict with the main artifact instead of attaching a new artifact.
 
-### 10.1. Classifier là lựa chọn artifact, không phải bộ lọc tự động
+### 10.1. Classifier Selects an Artifact, Not an Automatic Filter
 
-Tên `client` không khiến Maven tự biết package nào là API. Chính `<includes>` và `<excludes>` quyết định nội dung JAR. Nếu patterns không khớp compiled classes, bạn có thể tạo JAR rỗng hoặc thiếu classes.
+The name `client` does not tell Maven which packages are APIs. `<includes>` and `<excludes>` decide JAR contents. If patterns fail to match compiled classes, you can produce an empty JAR or one missing classes.
 
-Một JAR `client` chỉ có một phần public API có thể vẫn thiếu dependency của API đó. Phải kiểm tra class closure, runtime requirements, JPMS module descriptor (nếu có) và khả năng sử dụng thật; Maven không tự phân tích “client classes” chỉ vì classifier mang tên `client`.
+A `client` JAR holding only part of a public API may still lack dependencies used by that API. Verify class closure, runtime requirements, JPMS module descriptors (if any), and real usability; Maven does not analyze “client classes” just because a classifier is named `client`.
 
-### 10.2. Consumer chọn JAR client ra sao?
+### 10.2. How Does a Consumer Select the client JAR?
 
-Ví dụ dependency trong một project khác:
+Example dependency in another project:
 
 ```xml
 <dependency>
@@ -978,15 +978,15 @@ Ví dụ dependency trong một project khác:
 </dependency>
 ```
 
-Dependency chọn `fixture-kit-1.0.0-client.jar` thay vì main JAR không classifier. Ở đây `type=jar` là bình thường, không phải `test-jar`, và scope mặc định là `compile` nếu không khai báo khác.
+The dependency selects `fixture-kit-1.0.0-client.jar` instead of the unclassified main JAR. Here `type=jar` is normal, not `test-jar`, and the default scope is `compile` unless specified otherwise.
 
-**Không thể dùng đồng thời hai biến thể của cùng class với classpath tùy tiện** mà không xem khả năng trùng class. Nếu đưa cả main JAR và client JAR chứa cùng package/classes vào runtime classpath, classloader order có thể gây behavior khó đoán. Thiết kế classifier phải có mục đích và cách tiêu thụ nhất quán.
+**Do not place two variants of the same classes onto an arbitrary classpath simultaneously** without considering duplicate classes. Putting both the main JAR and a client JAR containing the same packages/classes on the runtime classpath can cause unpredictable classloader ordering behavior. Design classifiers with a consistent purpose and consumption model.
 
-## 11. Đính kèm artifact không phải JAR
+## 11. Attaching Non-JAR Artifacts
 
-Một số pipeline tạo file `.json`, `.zip`, `.tar.gz` hoặc tài liệu schema và muốn Maven install/deploy cùng artifact chính. Có thể dùng **MojoHaus Build Helper Maven Plugin** với goal `build-helper:attach-artifact`.
+Some pipelines generate `.json`, `.zip`, `.tar.gz`, or schema documentation files and want Maven to install/deploy them alongside the main artifact. Use the **MojoHaus Build Helper Maven Plugin** with goal `build-helper:attach-artifact`.
 
-Ví dụ một project **đã tạo sẵn file** `target/reports/schema.json` trước phase package:
+Example where a project **already generated** `target/reports/schema.json` before the `package` phase:
 
 ```xml
 <plugin>
@@ -1014,9 +1014,9 @@ Ví dụ một project **đã tạo sẵn file** `target/reports/schema.json` tr
 </plugin>
 ```
 
-**Đây là ví dụ cấu hình bổ sung, không phải một project runnable độc lập.** Plugin **không tạo `schema.json`**; build của bạn phải có một goal trước đó sinh file với nội dung đúng. Nếu file không tồn tại tại thời điểm attach, plugin có thể báo lỗi; không dùng `skipAttach` để che việc thiếu output đáng lẽ phải có.
+**This is a supplemental configuration example, not a standalone runnable project.** The plugin **does not generate `schema.json`**; your build must run an earlier goal producing a valid file. If the file does not exist when attaching, the plugin may fail; do not use `skipAttach` to hide missing expected outputs.
 
-Tọa độ/filename theo ý tưởng:
+Conceptual coordinates/filename:
 
 ```text
 dev.training.artifacts:fixture-kit:1.0.0
@@ -1025,34 +1025,34 @@ type/extension: json
 file: fixture-kit-1.0.0-schema.json
 ```
 
-Lưu ý ở đây `type=json` xác định extension của artifact; nếu muốn khác, phải dùng cơ chế artifact handler/type phù hợp. Đừng truyền `<type>test-jar</type>` để attach JSON.
+Note that `type=json` sets the artifact's extension; for other types, use an appropriate artifact handler/type. Never pass `<type>test-jar</type>` to attach JSON.
 
-### 11.1. Khi nào dùng build-helper:attach-artifact?
+### 11.1. When to Use build-helper:attach-artifact?
 
-- Attach một file schema do generator đã tạo.
-- Attach archive/tài liệu phân phối đã được đóng gói.
-- Attach một report mà repository policy cho phép publish dưới classifier.
-- Đưa output từ Ant, assembly hoặc công cụ build khác vào vòng đời install/deploy của Maven.
+- Attaching a schema file produced by a generator.
+- Attaching a packaged distribution archive/documentation bundle.
+- Attaching a report permitted by repository policy to be published under a classifier.
+- Bringing outputs from Ant, assembly, or external build tools into Maven's `install`/`deploy` lifecycle.
 
-**Đừng attach secrets, internal credentials, report chứa dữ liệu nhạy cảm hoặc file tạm thời vô nghĩa** chỉ vì Maven có thể publish. Artifact khi đã deploy có thể được cache và tồn tại lâu dài trong repository.
+**Never attach secrets, internal credentials, reports containing sensitive data, or meaningless temporary files** merely because Maven can publish them. Once deployed, artifacts can be cached and persist long-term in repositories.
 
-## 12. Sources JAR, Javadoc JAR và classifier
+## 12. Sources JAR, Javadoc JAR, and Classifiers
 
-Hai classifier thường gặp trong Java ecosystem là:
+Two common classifiers in the Java ecosystem are:
 
 ```text
 fixture-kit-1.0.0-sources.jar
 fixture-kit-1.0.0-javadoc.jar
 ```
 
-Thông thường:
-- **Maven Source Plugin** có goals để tạo/attach source JAR.
-- **Maven Javadoc Plugin** có goals để tạo/attach Javadoc JAR.
-- Các files này giúp IDE, repository và người dùng xem source/doc của artifact.
+Normally:
+- **Maven Source Plugin** provides goals to create/attach a source JAR.
+- **Maven Javadoc Plugin** provides goals to create/attach a Javadoc JAR.
+- These files help IDEs, repositories, and users browse an artifact's sources/docs.
 
-**Khác test JAR:** `sources.jar` thường chứa file nguồn Java; `tests.jar` từ `jar:test-jar` thường chứa **compiled test classes/resources**. Đừng suy ra `-tests.jar` là test sources hoặc tài liệu kiểm thử.
+**Unlike a test JAR:** `sources.jar` typically contains Java source files; `tests.jar` from `jar:test-jar` typically contains **compiled test classes/resources**. Do not assume `-tests.jar` holds test sources or test documentation.
 
-Ví dụ **POM snippet riêng** để tạo sources artifact khi project có plugin Source Plugin được chọn đúng version:
+Separate **POM snippet** to create a sources artifact when the project picks an appropriate Source Plugin version:
 
 ```xml
 <plugin>
@@ -1070,177 +1070,177 @@ Ví dụ **POM snippet riêng** để tạo sources artifact khi project có plu
 </plugin>
 ```
 
-Đây là một **ví dụ bổ sung** cho Java project, không bắt buộc với lab classifier. Khi đã cấu hình plugin tại phase thích hợp và build thành công, nguồn Java có thể được attach dưới classifier `sources`.
+This is a **supplemental example** for Java projects, not required for the classifier lab. Once configured at an appropriate phase and built cleanly, Java sources are attached under classifier `sources`.
 
-**Không coi `-sources.jar`, `-javadoc.jar` và `-tests.jar` là cùng một artifact**. Mỗi classifier có mục đích riêng; dependencies thường chỉ chọn artifact cụ thể cần dùng. IDE có thể tự tải source/javadoc attached artifacts khi chúng được publish đúng convention.
+**Do not treat `-sources.jar`, `-javadoc.jar`, and `-tests.jar` as the same artifact.** Each classifier serves a distinct role; dependencies usually select only the exact artifact needed. IDEs can automatically fetch `sources`/`javadoc` attached artifacts when published according to convention.
 
-## 13. Jar manifest và attached artifacts: những điều dễ nhầm
+## 13. JAR Manifest vs. Attached Artifacts: Common Confusions
 
-Tệp `META-INF/MANIFEST.MF` là một phần nội dung JAR. Nó có thể chứa:
+`META-INF/MANIFEST.MF` is part of JAR contents. It may contain:
 - `Manifest-Version`.
-- `Main-Class` nếu build cấu hình executable JAR.
-- `Class-Path` manifest attribute theo thiết kế.
-- `Multi-Release: true` khi xây multi-release JAR.
-- Các thuộc tính khác do Maven Archiver hoặc plugin thêm.
+- `Main-Class` if configured for an executable JAR.
+- `Class-Path` manifest attribute by design.
+- `Multi-Release: true` when building a multi-release JAR.
+- Other attributes added by Maven Archiver or plugins.
 
-**Classifier là thuộc Maven artifact coordinates và repository filename**, không phải manifest field bắt buộc.
+**Classifier belongs to Maven artifact coordinates and repository filenames**, not a mandatory manifest field.
 
-| Hiện tượng | Ý nghĩa đúng |
+| Observation | Accurate Meaning |
 | --- | --- |
-| JAR có `Main-Class` | Java launcher có thể biết main entrypoint (nhưng vẫn cần dependencies). |
-| File có hậu tố `-tests.jar` | Tên file gợi convention, cần xác minh artifact thực đã attach. |
-| POM dependency có `classifier=tests` | Maven sẽ resolve biến thể tương ứng, không chạy tests chỉ vì tên. |
-| JAR có `module-info.class` | Đây là explicit JPMS module metadata; không đồng nghĩa classifier. |
-| JAR có `Automatic-Module-Name` | Gợi tên JPMS automatic module; độc lập với Maven classifier. |
+| JAR has `Main-Class` | Java launcher can locate the main entrypoint (dependencies are still needed). |
+| File has `-tests.jar` suffix | Filename suggests convention; verify actual attached artifact. |
+| POM dependency has `classifier=tests` | Maven resolves the corresponding variant; does not run tests just because of the name. |
+| JAR has `module-info.class` | Explicit JPMS module metadata; not a classifier. |
+| JAR has `Automatic-Module-Name` | Suggests a JPMS automatic module name; independent of Maven classifiers. |
 
-Nếu bạn copy một JAR và tự đổi tên file thành `fixture-kit-1.0.0-tests.jar` mà không attach/deploy đúng coordinates, Maven consumer vẫn có thể không resolve được. Ngược lại, manifest có thể không chứa từ “tests” mà artifact vẫn là test JAR hợp lệ.
+If you copy a JAR and manually rename it `fixture-kit-1.0.0-tests.jar` without proper attachment/deployment under matching coordinates, Maven consumers still cannot resolve it. Conversely, a manifest need not mention the word “tests” for the artifact to be a valid test JAR.
 
-## 14. Maven reactor và dependency graph của artifact phụ
+## 14. Maven Reactor and Secondary Artifact Dependency Graphs
 
-Reactor sắp xếp Maven projects dựa trên các dependency relationships và các quy tắc được Maven hỗ trợ. Trong lab:
-- `console-app` phụ thuộc `fixture-kit`.
-- Producer phải chạy các goals để tạo/attach artifacts trước thời điểm consumer cần.
-- Với `mvn clean verify` tại root, toàn bộ producer được build qua package trước khi consumer đi đến test compilation.
+The reactor orders Maven projects based on dependency relationships and Maven's resolution rules. In the lab:
+- `console-app` depends on `fixture-kit`.
+- The producer must run goals to create/attach artifacts before the consumer needs them.
+- With `mvn clean verify` from root, the entire producer builds through `package` before the consumer reaches test compilation.
 
-**Không nhầm module Maven với artifact classifier.** Một Maven module có thể tạo nhiều attached artifacts; tạo classifier **không làm Maven sinh thêm một project reactor**.
+**Do not confuse a Maven module with an artifact classifier.** One Maven module can produce multiple attached artifacts; adding a classifier **does not make Maven spawn another reactor project**.
 
-### 14.1. Nếu chạy consumer riêng ngoài reactor
+### 14.1. If Running the Consumer Outside the Reactor
 
-Lệnh:
+The command:
 
 ```bash
 mvn -B -ntp -f console-app/pom.xml test
 ```
 
-có thể fail nếu `fixture-kit` chưa được cài/publish ở repository mà Maven đang dùng. Trên máy dev từng chạy `mvn install` của producer, lệnh có thể thành công; trên CI sạch lại fail. Đây là **khác biệt môi trường repository**, không nên giải quyết bằng cách bỏ dependency classifier.
+may fail if `fixture-kit` has not been installed/published in the repository Maven uses. On a developer machine where `mvn install` was run earlier for the producer, it might pass; on a clean CI runner, it fails. This is a **repository environment difference**, not something to fix by removing the classifier dependency.
 
-### 14.2. Nếu chỉ chạy root đến phase test
+### 14.2. If Running Root Only Through the test Phase
 
-Lệnh:
+The command:
 
 ```bash
 mvn -B -ntp clean test
 ```
 
-có thể gặp lỗi không resolve được test JAR trong reactor mới vì producer chưa qua `package`. **Lệnh đúng cho lab mới sạch là `mvn clean verify`**, không ép Surefire bỏ test của consumer để tránh lỗi.
+can fail to resolve the test JAR in a fresh reactor because the producer has not yet passed `package`. **The right command for a clean lab build is `mvn clean verify`**, rather than configuring Surefire to skip consumer tests to hide the error.
 
-### 14.3. Dependency tree giúp kiểm tra gì?
+### 14.3. What Does dependency:tree Help Check?
 
-Sau khi artifact đã có thể resolve, bạn có thể xem dependency graph của consumer bằng Maven Dependency Plugin:
+Once artifacts resolve, inspect the consumer's dependency graph using Maven Dependency Plugin:
 
 ```bash
 mvn -pl :console-app dependency:tree
 ```
 
-Tìm cả:
-- `fixture-kit` dưới dạng main JAR/compile scope.
-- `fixture-kit` dưới dạng classifier `tests`/test scope.
+Look for both:
+- `fixture-kit` as main JAR / `compile` scope.
+- `fixture-kit` as classifier `tests` / `test` scope.
 
-**Hình thức dòng output có thể thay đổi theo version Maven Dependency Plugin**. Không xem ký tự thứ tự trong CLI output như một chuẩn tọa độ artifact cố định; kiểm tra groupId, artifactId, version, type/classifier và scope tương ứng.
+**Output formatting can vary across Maven Dependency Plugin versions.** Do not treat the order of tokens in CLI output as a fixed artifact coordinate syntax; check `groupId`, `artifactId`, `version`, `type`/`classifier`, and `scope` appropriately.
 
-### 14.4. Version và classifier không thay thế nhau
+### 14.4. Version and Classifier Do Not Substitute for One Another
 
-Nếu JAR chính được cập nhật từ version `1.0.0` lên `1.1.0`, test JAR cùng classifier `tests` cũng thường được publish ở `1.1.0` khi cùng project. Consumer không nên trộn `fixture-kit:1.1.0` main JAR với `fixture-kit:1.0.0:tests` mà không có cơ sở tương thích.
+If the main JAR updates from `1.0.0` to `1.1.0`, the test JAR with classifier `tests` is normally also published at `1.1.0` from the same project. Consumers should not mix `fixture-kit:1.1.0` main JAR with `fixture-kit:1.0.0:tests` without verifying compatibility.
 
-Dùng `${project.version}` trong lab vì cả producer và consumer được quản lý chung version. Với hệ thống version độc lập, khai báo explicit version hoặc dependencyManagement đúng mục đích.
+The lab uses `${project.version}` because producer and consumer share a unified version. With independent versioning, declare explicit versions or `dependencyManagement` deliberately.
 
-## 15. Các lỗi phổ biến và cách chẩn đoán
+## 15. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không có `-tests.jar` sau build | Chưa bind `jar:test-jar`, chưa đến phase `package` hoặc test output thiếu. | Xem producer POM, goal logs, `target/test-classes` và `mvn package`. |
-| Consumer báo không tìm thấy artifact `...:tests` | Producer chưa tạo/install/publish attached artifact hoặc dùng sai classifier. | Kiểm tra đúng file, GAV/classifier và reactor/repository. |
-| Consumer test báo `cannot find symbol SampleNames` | Không có test JAR trong test classpath hoặc helper không public/sai package. | Kiểm tra `<classifier>tests</classifier>`, `<type>test-jar</type>`, test scope và `jar --list`. |
-| Consumer main code không import được `SampleNames` | Test JAR khai báo scope `test` nên không có ở main compile classpath. | Đưa helper vào main module nếu nó là production API, không đổi scope chỉ để bypass. |
-| Consumer chạy test nhưng thiếu JUnit | Test-scoped dependencies của producer không tự truyền theo attached test JAR. | Thêm JUnit dependency trực tiếp ở consumer hoặc tách utility module. |
-| `NoClassDefFoundError` từ helper | Helper gọi library test-scope chỉ có ở producer. | Kiểm tra runtime test dependency tree và library cần thiết. |
-| `jar:jar` chạy lại tạo artifact phụ nhưng xung đột | Thiếu classifier hoặc execution không được khai báo riêng. | Gán classifier và tạo execution riêng như tài liệu JAR Plugin. |
-| File tự tạo không được Maven deploy | File chưa được attach bằng plugin. | Dùng plugin goal attach phù hợp và verify repository artifacts. |
-| Consumer không tự chạy test class của producer | Surefire không scan test dependency JAR mặc định. | Dùng `dependenciesToScan` có chủ đích, không nhầm với helper reuse. |
-| `mvn test` fail nhưng `mvn verify` pass | Test JAR attached chỉ ở phase package. | Build producer qua package hoặc install trước consumer; kiểm tra reactor. |
-| Repository có `-tests.jar` nhưng code vẫn sai | Nội dung artifact có thể không khớp version/source. | Kiểm tra actual JAR contents, version, local cache và logs. |
-| JAR có classifier nhưng thiếu class cần | `includes/excludes` không khớp compiled output. | Dùng `jar --list`, kiểm tra package paths và build output. |
+| No `-tests.jar` after build | `jar:test-jar` not bound, did not reach `package`, or missing test output. | Check producer POM, goal logs, `target/test-classes`, and `mvn package`. |
+| Consumer cannot find `...:tests` artifact | Producer has not built/installed/published attached artifact or wrong classifier used. | Verify exact file, GAV/classifier, and reactor/repository. |
+| Consumer test reports `cannot find symbol SampleNames` | Test JAR missing from test classpath, or helper non-public / wrong package. | Check `<classifier>tests</classifier>`, `<type>test-jar</type>`, `test` scope, and `jar --list`. |
+| Consumer main code cannot import `SampleNames` | Test JAR has `test` scope so it is absent from main compile classpath. | Move helper to a main module if it is production API; do not change scope just to bypass. |
+| Consumer runs tests yet lacks JUnit | Producer's `test`-scoped dependencies do not propagate via attached test JAR. | Add JUnit dependency explicitly in consumer or extract a utility module. |
+| `NoClassDefFoundError` from helper | Helper calls a `test`-scoped library present only in producer. | Check runtime test dependency tree and required libraries. |
+| `jar:jar` runs again for secondary artifact and conflicts | Missing classifier or execution not declared separately. | Assign classifier and create a separate execution per JAR Plugin docs. |
+| Manually created file not deployed by Maven | File not attached by any plugin. | Use an appropriate attachment plugin goal and verify repository artifacts. |
+| Consumer does not auto-run producer test classes | Surefire does not scan test dependency JARs by default. | Use `dependenciesToScan` intentionally; do not confuse with helper reuse. |
+| `mvn test` fails yet `mvn verify` passes | Test JAR is attached only in the `package` phase. | Build producer through `package` or install before consumer; check reactor. |
+| Repository has `-tests.jar` yet code is wrong | Artifact contents may mismatch version/source. | Check actual JAR contents, version, local cache, and logs. |
+| Classifier JAR exists yet lacks needed class | `includes/excludes` do not match compiled output. | Run `jar --list`; inspect package paths and build output. |
 
 ### 15.1. “Could not resolve artifact ...:tests”
 
-Đọc toàn bộ thông điệp lỗi: artifact type có thể hiển thị `test-jar` hoặc `jar` tùy Maven Resolver/type handler. Hãy kiểm tra:
-1. Producer đã chạy `jar:test-jar` ở phase package chưa?
-2. File `fixture-kit-1.0.0-tests.jar` có thật không?
-3. Consumer dependency có đúng `groupId`, `artifactId`, `version`, classifier `tests`, type tương ứng?
-4. Reactor có build producer cùng invocation đủ xa không?
-5. Nếu consumer là build riêng, artifact đã được install/deploy vào repository có thể truy cập chưa?
-6. Có mirror/proxy/repository settings chặn đúng artifact không?
+Read the full error message: the artifact type may appear as `test-jar` or `jar` depending on Maven Resolver/type handlers. Check:
+1. Did the producer run `jar:test-jar` in `package`?
+2. Does `fixture-kit-1.0.0-tests.jar` actually exist?
+3. Does the consumer dependency have the right `groupId`, `artifactId`, `version`, classifier `tests`, and type?
+4. Did the reactor build the producer far enough in the same invocation?
+5. If the consumer builds separately, was the artifact installed/deployed to an accessible repository?
+6. Is a mirror/proxy/repository rule blocking that artifact?
 
-**Không dùng `-DskipTests` như một “cách sửa” lâu dài cho artifact resolution**; flag đó điều khiển test execution và không đảm bảo test JAR đã tồn tại.
+**Do not use `-DskipTests` as a permanent “fix” for artifact resolution**; that flag controls test execution and does not ensure the test JAR exists.
 
 ### 15.2. “No test jar produced”
 
-Kiểm tra `jar:test-jar` đã bind trong plugin executions, có test classes/resources, compiler/testCompile có chạy, và lệnh đạt phase package. Maven JAR Plugin có các cờ như `skipIfEmpty` và `skip`; nếu bật thì test JAR có thể không tạo. Trong JAR Plugin 3.4.2, `maven.test.skip` liên quan việc bỏ qua test JAR, nên một pipeline bỏ qua test compilation/execution còn có thể bỏ luôn attached test artifact.
+Check that `jar:test-jar` is bound in plugin executions, test classes/resources exist, `compiler:testCompile` ran, and the command reached `package`. Maven JAR Plugin has flags like `skipIfEmpty` and `skip`; when enabled, the test JAR may be omitted. In JAR Plugin 3.4.2, `maven.test.skip` relates to skipping the test JAR, so pipelines skipping test compilation/execution may also skip the attached test artifact.
 
-### 15.3. “Test runs locally but not on CI”
+### 15.3. “Tests run locally but fail in CI”
 
-Máy phát triển có thể còn artifact classifier trong `~/.m2` từ build cũ. CI clean repository phát hiện thiếu test JAR ngay. Hãy dùng build từ reactor root qua `package/verify`, pin versions, công khai cơ chế publish và tránh reliance vào local cache cá nhân.
+A developer machine may have stale classifier artifacts in `~/.m2` from an earlier build. Clean CI repositories immediately expose the missing test JAR. Build from the reactor root through `package/verify`, pin versions, publish explicitly, and avoid relying on personal local caches.
 
-### 15.4. “Attachment exists but deploy only publishes main JAR”
+### 15.4. “Attachment exists yet deploy only publishes the main JAR”
 
-Kiểm tra plugin thực sự **attach** artifact vào Maven project thay vì chỉ tạo file dưới `target`. Build Helper/plugin có cấu hình `attach`/`skipAttach`/lifecycle execution khác nhau theo version. Xem Maven deploy logs, repository target path và quyền publish; không giả định vì file tồn tại thì chắc chắn được deploy.
+Verify a plugin actually **attaches** the artifact to the Maven project rather than merely writing a file under `target`. Build Helper/plugins have `attach`/`skipAttach`/lifecycle execution nuances across versions. Inspect Maven deploy logs, target repository paths, and publish permissions; never assume a file existing on disk guarantees deployment.
 
-## 16. skipTests, maven.test.skip và ảnh hưởng đến test JAR
+## 16. skipTests, maven.test.skip, and Impact on Test JARs
 
-Với Maven Java project thông thường:
+In a standard Maven Java project:
 
 ```bash
 mvn package -DskipTests
 ```
 
-thường **bỏ Surefire test execution** nhưng Maven Compiler Plugin vẫn biên dịch `src/test/java`; do đó `jar:test-jar` vẫn có thể đóng gói các compiled test classes.
+normally **skips Surefire test execution**, while the Maven Compiler Plugin still compiles `src/test/java`; thus `jar:test-jar` can still package compiled test classes.
 
-Ngược lại:
+By contrast:
 
 ```bash
 mvn package -Dmaven.test.skip=true
 ```
 
-thường **bỏ test compilation** và các plugin test runner liên quan. Maven JAR Plugin goal `test-jar` cũng có `skip` property `maven.test.skip`; vì vậy không nên kỳ vọng vẫn có đầy đủ attached test JAR trong build dùng flag này.
+normally **skips test compilation** and related test-runner plugins. The Maven JAR Plugin `test-jar` goal also honors the `skip` property `maven.test.skip`; therefore, do not expect a complete attached test JAR when building with this flag.
 
-**Phân biệt:**
-- `skipTests`: thường bỏ *chạy* tests, không có nghĩa bỏ tạo test helpers JAR.
-- `maven.test.skip=true`: có thể bỏ cả test compilation/test-jar creation theo plugins chuẩn.
-- `skipIfEmpty=true` của `jar:test-jar`: tránh tạo JAR rỗng, không phải cờ tương đương `skipTests`.
-- `testFailureIgnore=true`: liên quan phản ứng khi tests fail, không phải cơ chế attach artifact.
+**Distinction:**
+- `skipTests`: usually skips *running* tests, does not inherently skip building a test helpers JAR.
+- `maven.test.skip=true`: can skip both test compilation and test-jar creation per standard plugins.
+- `skipIfEmpty=true` on `jar:test-jar`: avoids creating an empty JAR, not equivalent to `skipTests`.
+- `testFailureIgnore=true`: controls failure handling on test failures, not artifact attachment.
 
-Nếu consumer phụ thuộc vào test JAR, thiết kế pipeline để producer thật sự tạo/publish nó. Một job build producer bỏ test compilation mà job consumer vẫn yêu cầu `tests` JAR là mâu thuẫn workflow.
+If consumers depend on a test JAR, design the pipeline so the producer actually builds and publishes it. A producer job skipping test compilation while a consumer job requests the `tests` JAR is a workflow contradiction.
 
-## 17. Attached artifact trong CI và repository
+## 17. Attached Artifacts in CI and Repositories
 
-Quy trình gợi ý:
-1. Build root reactor bằng `mvn -B -ntp clean verify` trên JDK version được kiểm soát.
-2. Kiểm tra test results của cả producer và consumer.
-3. Xác minh main JAR, test JAR có nội dung đúng.
-4. Với pipeline publish, thực hiện `install`/`deploy` theo chính sách quyền phù hợp, không dùng shell copy vào repository.
-5. Kiểm tra classifier artifact đã có ở repository cùng GAV/version.
-6. Ở job consumer tách biệt, khai báo đúng dependency variant và test scope.
-7. Thu thập XML reports để CI hiểu có bao nhiêu tests được chạy.
-8. Không dùng test JAR làm đường đi để đưa test-only libraries vào runtime production.
-9. Tránh publish thông tin nhạy cảm trong test fixtures, test resources hoặc diagnostic reports.
-10. Giữ versioning và retention policy thống nhất giữa main artifact và attached classifiers.
+Recommended workflow:
+1. Build the root reactor with `mvn -B -ntp clean verify` on a controlled JDK version.
+2. Check test results for both producer and consumer.
+3. Verify the main JAR and test JAR contain expected contents.
+4. In publishing pipelines, run `install`/`deploy` with appropriate permissions instead of shell-copying into repositories.
+5. Verify classifier artifacts appear in the repository alongside the same GAV/version.
+6. In separate consumer jobs, declare the exact dependency variant and `test` scope.
+7. Collect XML reports so CI accurately tracks how many tests ran.
+8. Never use a test JAR as a backdoor to pull test-only libraries into production runtime.
+9. Avoid publishing sensitive data in test fixtures, test resources, or diagnostic reports.
+10. Keep versioning and retention policies consistent between the main artifact and attached classifiers.
 
-### 17.1. Test resources có thể mang dữ liệu nhạy cảm
+### 17.1. Test Resources Can Carry Sensitive Data
 
-Vì `jar:test-jar` đóng gói `target/test-classes`, test resources đưa vào đó cũng có thể được publish. Nếu `src/test/resources` có:
-- Credentials thật.
-- File `.env` chứa token.
-- Private fixtures với dữ liệu cá nhân.
-- Internal endpoints/connection strings không công khai.
-- Snapshots database có thông tin nhận diện.
+Because `jar:test-jar` packages `target/test-classes`, test resources placed there can also be published. If `src/test/resources` contains:
+- Real credentials.
+- `.env` files containing tokens.
+- Private fixtures with personal data.
+- Undisclosed internal endpoints/connection strings.
+- Database snapshots containing identifying information.
 
-thì **attached test JAR có thể phát tán chúng** đến repository và người có quyền download. Hãy kiểm tra nội dung JAR bằng `jar --list`, áp chính sách fixtures sạch, và cân nhắc includes/excludes. Đừng giả định “test-only” đồng nghĩa “private”.
+then **an attached test JAR can leak them** to the repository and anyone with download access. Inspect JAR contents with `jar --list`, enforce clean-fixture policies, and consider `includes/excludes`. Never assume “test-only” implies “private”.
 
-### 17.2. Reproducibility và outputTimestamp
+### 17.2. Reproducibility and outputTimestamp
 
-Maven JAR Plugin hỗ trợ `project.build.outputTimestamp` để hỗ trợ reproducible archive entries. Với build cần so sánh hash/version, cần cố định timestamps/nguồn dữ liệu theo chính sách reproducible builds. Classifier không tự bảo đảm byte-for-byte reproducibility.
+Maven JAR Plugin supports `project.build.outputTimestamp` to assist reproducible archive entries. For builds comparing hashes/versions, stabilize timestamps/inputs per reproducible-build policies. A classifier does not guarantee byte-for-byte reproducibility.
 
-Ví dụ parent POM có:
+Example parent POM snippet:
 
 ```xml
 <properties>
@@ -1248,136 +1248,136 @@ Ví dụ parent POM có:
 </properties>
 ```
 
-Đây là **đoạn XML minh họa**, không cần thêm cho lab cơ bản. Một build reproducible còn cần kiểm soát compiler/JDK/plugin versions, file ordering, encoding và generated inputs; không coi một property là đủ cho mọi project.
+This is an **illustrative XML snippet**, unnecessary for the basic lab. Reproducible builds also require controlling compiler/JDK/plugin versions, file ordering, encoding, and generated inputs; one property alone is not sufficient for every project.
 
-## 18. Khi nào chọn attached test JAR, khi nào chọn module riêng?
+## 18. When to Choose an Attached Test JAR vs. a Dedicated Module?
 
-| Tiêu chí | Attached test JAR (`classifier=tests`) | Module `test-support` riêng |
+| Criterion | Attached Test JAR (`classifier=tests`) | Dedicated `test-support` Module |
 | --- | --- | --- |
-| Khởi tạo | Ít cấu hình, thêm `jar:test-jar`. | Cần project/POM riêng. |
-| Vị trí source | `src/test/java` của producer hiện hữu. | `src/main/java` của utility module. |
-| Test dependencies bắc cầu | Không tự nhận đầy đủ producer `test` scope. | Có thể quản lý rõ dependencies cần thiết theo scope thông thường của utility. |
-| Versioning | Gắn với version producer. | Có thể version riêng hoặc theo reactor. |
-| Phù hợp | Vài helper đơn giản chia sẻ giữa modules. | Fixture/toolkit lớn, API dùng chung, nhiều consumers và dependencies. |
-| Rủi ro | Test code/resources được publish vô tình; runtime deps thiếu. | Thêm một artifact/lifecycle cần duy trì. |
+| Setup | Minimal config, add `jar:test-jar`. | Requires its own project/POM. |
+| Source location | `src/test/java` of existing producer. | `src/main/java` of utility module. |
+| Transitive test dependencies | Does not automatically carry producer `test` scope. | Clearly manages needed dependencies under normal utility scopes. |
+| Versioning | Tied to producer version. | Can version independently or with the reactor. |
+| Best suited for | A few simple helpers shared across modules. | Large fixtures/toolkits, shared APIs, many consumers and dependencies. |
+| Risks | Test code/resources published accidentally; missing runtime deps. | Adds another artifact/lifecycle to maintain. |
 
-**Nguyên tắc:** khi helper trở thành thư viện dùng chung có contract rõ ràng, nên xem nó như một library thật với POM/dependencies/semantic versioning rõ ràng, thay vì cố buộc attached `tests` JAR phục vụ mọi mục đích.
+**Guideline:** once helpers evolve into a shared library with a clear contract, treat it as a real library with an explicit POM, dependencies, and semantic versioning rather than forcing an attached `tests` JAR to serve every purpose.
 
-## 19. Checklist kiểm tra trước khi phát hành classifier artifact
+## 19. Checklist Before Publishing a Classifier Artifact
 
-- [ ] Biết rõ artifact chính và artifact phụ khác nhau về classifier, extension và nội dung.
-- [ ] `maven-jar-plugin` version được ghim (lab `3.4.2`).
-- [ ] `jar:test-jar` có execution bind vào lifecycle thích hợp; project giữ packaging `jar`.
-- [ ] Maven đi đến `package` trước khi consumer cần attached test JAR.
-- [ ] `target/test-classes` chứa đúng compiled classes/resources mong muốn.
-- [ ] `jar --list` xác nhận JAR chính và test JAR chứa đúng nhóm classes.
-- [ ] Consumer dependency có đúng GAV, classifier/type và scope.
-- [ ] Không giả định JUnit hoặc test-scoped dependencies truyền qua test JAR.
-- [ ] Nếu cần scan test class trong dependency JAR, cấu hình `dependenciesToScan` có chủ đích.
-- [ ] Không dùng helper test-scoped trong code production.
-- [ ] Không trùng classifier/type/version với attachment khác không mong muốn.
-- [ ] Artifact phụ do plugin attach thật, không chỉ tạo file cùng tên.
-- [ ] `install`/`deploy` phát hành artifact phụ theo đúng repository workflow.
-- [ ] Không có secrets hoặc private datasets bị đóng gói trong test resources.
-- [ ] Test/CI báo đúng số tests và artifact file versions.
-- [ ] Đối với classifier tự tạo, `includes/excludes` đã được kiểm tra với compiled contents.
-- [ ] Build trên CI sạch không phụ thuộc artifact cũ trong local repository.
+- [ ] Clearly understood how main and secondary artifacts differ in classifier, extension, and contents.
+- [ ] `maven-jar-plugin` version is pinned (lab uses `3.4.2`).
+- [ ] `jar:test-jar` execution is bound to the proper lifecycle phase; project keeps `jar` packaging.
+- [ ] Maven reaches `package` before consumers need the attached test JAR.
+- [ ] `target/test-classes` holds the intended compiled classes/resources.
+- [ ] `jar --list` confirms main JAR and test JAR contain the right sets of classes.
+- [ ] Consumer dependency has exact GAV, classifier/type, and scope.
+- [ ] Did not assume JUnit or `test`-scoped dependencies propagate through the test JAR.
+- [ ] If scanning test classes inside a dependency JAR is needed, configured `dependenciesToScan` intentionally.
+- [ ] Did not use `test`-scoped helpers in production code.
+- [ ] No unintended duplicate classifier/type/version attachments.
+- [ ] Secondary artifact is genuinely attached by a plugin, not merely a file with a matching name.
+- [ ] `install`/`deploy` publishes secondary artifacts through proper repository workflows.
+- [ ] No secrets or private datasets packaged in test resources.
+- [ ] Tests/CI report accurate test counts and artifact versions.
+- [ ] For custom classifiers, verified `includes/excludes` against compiled output.
+- [ ] Clean CI builds do not rely on stale artifacts in the local repository.
 
-## 20. Câu hỏi tự kiểm tra và đáp án
+## 20. Self-Check Questions and Answers
 
-**Câu 1.** Classifier có giống dependency scope không?
+**Q1.** Is a classifier the same as a dependency scope?
 
-**Đáp án:** Không. Classifier chọn **biến thể artifact**; scope xác định **ngữ cảnh classpath/transitivity** của dependency.
+**Answer:** No. A classifier selects an **artifact variant**; scope defines the dependency's **classpath context and transitivity**.
 
-**Câu 2.** Goal nào tạo JAR từ `target/test-classes`?
+**Q2.** Which goal builds a JAR from `target/test-classes`?
 
-**Đáp án:** `jar:test-jar` của Maven JAR Plugin.
+**Answer:** `jar:test-jar` of the Maven JAR Plugin.
 
-**Câu 3.** Classifier mặc định của `jar:test-jar` là gì?
+**Q3.** What is the default classifier of `jar:test-jar`?
 
-**Đáp án:** `tests`.
+**Answer:** `tests`.
 
-**Câu 4.** Với producer `fixture-kit:1.0.0`, hai JAR output chính của lab tên gì?
+**Q4.** For producer `fixture-kit:1.0.0`, what are the two main output JARs in the lab named?
 
-**Đáp án:** `fixture-kit-1.0.0.jar` và `fixture-kit-1.0.0-tests.jar`.
+**Answer:** `fixture-kit-1.0.0.jar` and `fixture-kit-1.0.0-tests.jar`.
 
-**Câu 5.** Có cần thay producer `<packaging>jar</packaging>` bằng `test-jar` không?
+**Q5.** Should the producer change `<packaging>jar</packaging>` to `test-jar`?
 
-**Đáp án:** Không. Dùng `jar` cho artifact chính và attach test JAR qua plugin execution.
+**Answer:** No. Use `jar` for the main artifact and attach the test JAR via a plugin execution.
 
-**Câu 6.** `<type>test-jar</type>` có nghĩa file có extension `.test-jar` không?
+**Q6.** Does `<type>test-jar</type>` mean the file has extension `.test-jar`?
 
-**Đáp án:** Không. Maven type handler ánh xạ test-jar sang JAR extension với classifier `tests`.
+**Answer:** No. Maven's type handler maps `test-jar` to the `.jar` extension with classifier `tests`.
 
-**Câu 7.** Một consumer khai báo main dependency `fixture-kit` ở scope test có tự nhận test JAR không?
+**Q7.** Does a consumer declaring the main `fixture-kit` dependency in `test` scope automatically get the test JAR?
 
-**Đáp án:** Không. Nếu không khai báo classifier/type phù hợp, dependency chọn main JAR.
+**Answer:** No. Without specifying the matching classifier/type, the dependency selects the main JAR.
 
-**Câu 8.** Vì sao lab consumer có hai dependencies cùng GAV producer?
+**Q8.** Why does the lab consumer declare two dependencies with the producer's GAV?
 
-**Đáp án:** Một dependency lấy **main JAR** cho production code; dependency kia chọn **test JAR** cho test helper class.
+**Answer:** One dependency pulls the **main JAR** for production code; the other selects the **test JAR** for test helper classes.
 
-**Câu 9.** Vì sao consumer còn phải khai báo `junit-jupiter` riêng?
+**Q9.** Why must the consumer also declare `junit-jupiter` separately?
 
-**Đáp án:** Test-scoped dependencies ở producer không tự truyền đầy đủ qua attached test JAR; consumer cần JUnit để compile/execute tests của mình.
+**Answer:** `test`-scoped dependencies on the producer do not propagate automatically through an attached test JAR; the consumer needs JUnit to compile/execute its own tests.
 
-**Câu 10.** `GreetingFormatterTest` có nằm trong test JAR không, và consumer có tự chạy nó không?
+**Q10.** Is `GreetingFormatterTest` inside the test JAR, and does the consumer run it automatically?
 
-**Đáp án:** Class test có thể nằm trong JAR vì đã biên dịch ở producer, nhưng consumer không tự chạy nó nếu không cấu hình scanning dependency tests phù hợp.
+**Answer:** The test class can be inside the JAR since it compiled in the producer, yet the consumer does not run it automatically unless dependency test scanning is explicitly configured.
 
-**Câu 11.** `mvn test` tại reactor root có bảo đảm tạo `-tests.jar` không?
+**Q11.** Does `mvn test` at the reactor root guarantee creating `-tests.jar`?
 
-**Đáp án:** Không. `jar:test-jar` mặc định bind phase `package`; chỉ chạy tới test có thể chưa attach JAR.
+**Answer:** No. `jar:test-jar` binds to `package` by default; stopping at `test` may not attach the JAR yet.
 
-**Câu 12.** Vì sao `mvn clean verify` phù hợp cho lab?
+**Q12.** Why is `mvn clean verify` suitable for the lab?
 
-**Đáp án:** Nó đưa producer qua `package` trước khi consumer cần test JAR và chạy các unit tests của hai modules.
+**Answer:** It drives the producer through `package` before the consumer needs the test JAR and runs unit tests in both modules.
 
-**Câu 13.** Main class `GreetingApp` in ra gì khi chạy với đúng classpath?
+**Q13.** What does `GreetingApp`'s main class print when run with the right classpath?
 
-**Đáp án:** Chính xác một dòng `Hello, Application!`.
+**Answer:** Exactly one line: `Hello, Application!`.
 
-**Câu 14.** Tên classifier `client` có tự lọc package API không?
+**Q14.** Does the classifier name `client` automatically filter API packages?
 
-**Đáp án:** Không. Nội dung phụ thuộc `includes/excludes` và cấu hình plugin, classifier chỉ là định danh biến thể.
+**Answer:** No. Contents depend on `includes/excludes` and plugin configuration; classifier is only a variant identifier.
 
-**Câu 15.** Nếu một script tạo `target/custom.jar`, Maven deploy có tự lấy file đó không?
+**Q15.** If a script generates `target/custom.jar`, will Maven `deploy` automatically pick up that file?
 
-**Đáp án:** Không bảo đảm. Cần plugin attach artifact vào Maven project hoặc cơ chế publication tương đương.
+**Answer:** Not guaranteed. A plugin must attach the artifact to the Maven project or use an equivalent publication mechanism.
 
-**Câu 16.** Một file JSON có thể attach bằng classifier không?
+**Q16.** Can a JSON file be attached with a classifier?
 
-**Đáp án:** Có, ví dụ Build Helper Maven Plugin `attach-artifact` với `<type>json</type>` và `<classifier>schema</classifier>`, miễn là file đã được tạo trước khi attach.
+**Answer:** Yes, for instance via Build Helper Maven Plugin `attach-artifact` with `<type>json</type>` and `<classifier>schema</classifier>`, provided the file is generated before attaching.
 
-**Câu 17.** `sources.jar` và `tests.jar` khác nhau thế nào?
+**Q17.** How do `sources.jar` and `tests.jar` differ?
 
-**Đáp án:** Sources JAR thường chứa nguồn Java; test JAR chứa compiled test classes/resources theo goal `jar:test-jar`.
+**Answer:** Sources JARs usually hold Java sources; test JARs hold compiled test classes/resources from `jar:test-jar`.
 
-**Câu 18.** Classifier có nằm bắt buộc trong `MANIFEST.MF` không?
+**Q18.** Must a classifier appear inside `MANIFEST.MF`?
 
-**Đáp án:** Không. Nó là metadata artifact coordinates của Maven, không phải manifest attribute chuẩn bắt buộc.
+**Answer:** No. It is Maven artifact coordinate metadata, not a mandatory standard manifest attribute.
 
-**Câu 19.** `-DskipTests` có nhất thiết ngừng tạo test JAR không?
+**Q19.** Does `-DskipTests` necessarily stop creating the test JAR?
 
-**Đáp án:** Không. Skip test execution thường vẫn compile test classes; `jar:test-jar` có thể tiếp tục đóng gói chúng nếu tới package.
+**Answer:** No. Skipping test execution still typically compiles test classes; `jar:test-jar` can continue packaging them if the build reaches `package`.
 
-**Câu 20.** Có nên publish test JAR chứa credentials thật trong test resources không?
+**Q20.** Should a test JAR containing real credentials in test resources be published?
 
-**Đáp án:** Không. Test JAR có thể được install/deploy và tải về từ repository, nên fixtures phải sạch dữ liệu nhạy cảm.
+**Answer:** No. Test JARs can be installed/deployed and downloaded from repositories, so fixtures must be free of sensitive data.
 
-**Câu 21.** Khi reusable test helper dùng nhiều thư viện test-scope và có nhiều consumer, nên cân nhắc giải pháp gì?
+**Q21.** When reusable test helpers use many `test`-scoped libraries and serve many consumers, what solution should you consider?
 
-**Đáp án:** Tạo module/library `test-support` riêng với source ở `src/main/java` và khai báo dependencies cần thiết một cách rõ ràng.
+**Answer:** Create a dedicated `test-support` module/library with sources in `src/main/java` and declare required dependencies explicitly.
 
-## 21. Tài liệu chính thức để đối chiếu
+## 21. Official Documentation for Cross-Reference
 
-- [Apache Maven JAR Plugin 3.4.2 – jar:test-jar](https://maven.apache.org/plugins-archives/maven-jar-plugin-3.4.2/test-jar-mojo.html): goal tạo JAR test classes; default phase `package`, classifier `tests`, thư mục đầu vào.
-- [Apache Maven JAR Plugin 3.4.2 – Create Test JAR](https://maven.apache.org/plugins-archives/maven-jar-plugin-3.4.2/examples/create-test-jar.html): cấu hình execution, dependency type/test classifier và giới hạn test-scoped transitivity.
-- [Apache Maven JAR Plugin – Additional Attached JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/attached-jar.html): execution phụ, `classifier` và `includes/excludes`.
-- [Apache Maven – Guide to Using Attached Tests](https://maven.apache.org/guides/mini/guide-attached-tests.html): tái sử dụng test JAR và `dependenciesToScan`.
-- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scope, type và classifier trong dependencies.
-- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `test-compile`, `test`, `package`, `install` và `deploy`.
-- [MojoHaus Build Helper – attach-artifact](https://www.mojohaus.org/build-helper-maven-plugin/attach-artifact-mojo.html): attach artifact khác vào Maven project.
-- [MojoHaus Build Helper – Usage](https://www.mojohaus.org/build-helper-maven-plugin/usage.html): cấu hình artifact `file`, `type`, `classifier`.
-- [Apache Maven Source Plugin – Introduction](https://maven.apache.org/plugins/maven-source-plugin/): tạo và attach source JAR.
-- [Apache Maven JAR Plugin – Manifest Customization](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html): cấu hình JAR manifest, độc lập với artifact classifier.
+- [Apache Maven JAR Plugin 3.4.2 – jar:test-jar](https://maven.apache.org/plugins-archives/maven-jar-plugin-3.4.2/test-jar-mojo.html): goal creating the test-classes JAR; default phase `package`, classifier `tests`, input directory.
+- [Apache Maven JAR Plugin 3.4.2 – Create Test JAR](https://maven.apache.org/plugins-archives/maven-jar-plugin-3.4.2/examples/create-test-jar.html): execution setup, dependency type/test classifier, and test-scoped transitivity limits.
+- [Apache Maven JAR Plugin – Additional Attached JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/attached-jar.html): supplemental execution, `classifier`, and `includes/excludes`.
+- [Apache Maven – Guide to Using Attached Tests](https://maven.apache.org/guides/mini/guide-attached-tests.html): reusing test JARs and `dependenciesToScan`.
+- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scope, type, and classifier in dependencies.
+- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `test-compile`, `test`, `package`, `install`, and `deploy`.
+- [MojoHaus Build Helper – attach-artifact](https://www.mojohaus.org/build-helper-maven-plugin/attach-artifact-mojo.html): attaching non-JAR artifacts to a Maven project.
+- [MojoHaus Build Helper – Usage](https://www.mojohaus.org/build-helper-maven-plugin/usage.html): configuring artifact `file`, `type`, `classifier`.
+- [Apache Maven Source Plugin – Introduction](https://maven.apache.org/plugins/maven-source-plugin/): creating and attaching source JARs.
+- [Apache Maven JAR Plugin – Manifest Customization](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html): configuring JAR manifests, independent of artifact classifiers.

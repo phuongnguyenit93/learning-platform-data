@@ -1,35 +1,35 @@
-# Phân rã trọng tâm cho truy vấn theo khoảng cách
+# Centroid Decomposition for Distance Queries
 
-**Phân rã trọng tâm (centroid decomposition)** là kỹ thuật chia một **cây** thành các phần cân bằng bằng cách lần lượt chọn một **trọng tâm** (centroid) của từng thành phần, loại bỏ trọng tâm ấy, rồi đệ quy trên các phần còn lại. Cấu trúc sinh ra là một **cây trọng tâm** (*centroid tree*) có chiều cao **O(log n)**, dù cây ban đầu có thể là một đường thẳng rất sâu.
+**Centroid decomposition** is a technique that partitions a **tree** into balanced parts by repeatedly choosing a **centroid** of each component, removing that centroid, and recursing on the remaining parts. The resulting structure is a **centroid tree** of height **O(log n)**, even when the original tree is a very deep path.
 
-Điểm mạnh của phân rã trọng tâm không phải chỉ để “chia cây”: nó cho phép biến những truy vấn phụ thuộc **khoảng cách trên cây gốc** thành một số nhỏ các thao tác trên **chuỗi trọng tâm tổ tiên** của mỗi đỉnh. Những bài điển hình là: bật/tắt trạng thái đánh dấu của một đỉnh, hỏi **khoảng cách đến đỉnh đang được đánh dấu gần nhất**, hoặc hỏi **có bao nhiêu đỉnh đang được đánh dấu nằm trong khoảng cách không quá k**. Với dữ liệu phù hợp, mỗi cập nhật/truy vấn không cần duyệt lại cả cây.
+The power of centroid decomposition is not merely “splitting a tree”: it converts queries depending on **distances in the original tree** into a small number of operations on each vertex's **chain of centroid ancestors**. Typical tasks include toggling a vertex's marked state, asking for the **distance to the nearest marked vertex**, or asking **how many marked vertices lie within distance k**. With suitable data structures, each update or query avoids traversing the entire tree.
 
-Bài thuộc nhóm **Thuật toán trên cây**, tập trung vào **Phân rã trọng tâm cho truy vấn theo khoảng cách**. Ta sẽ xây trọng tâm và cây trọng tâm; chứng minh độ sâu logarit; giải thích tính chất đường đi qua trọng tâm phân tách; xây hai loại truy vấn động, trong đó **truy vấn đếm cần cộng–trừ theo nhánh để tránh đếm trùng**; cài đặt **Java 17+ chạy độc lập** trên cây **không trọng số**, hỗ trợ bật/tắt đỉnh; phân tích thời gian–bộ nhớ, giới hạn áp dụng và kiểm thử bằng BFS vét cạn.
+This lesson belongs to **Tree Algorithms**, focusing on **Centroid Decomposition for Distance Queries**. We will build centroids and the centroid tree; prove logarithmic depth; explain the path-splitting property through a separating centroid; build both dynamic query types, where **counting queries require per-branch inclusion–exclusion to avoid double counting**; provide a **standalone Java 17+ implementation** on an **unweighted** tree supporting toggling vertices; analyze time/space complexity and applicability limits; and verify against brute-force BFS.
 
-**Mục tiêu học tập:** tìm đúng centroid của từng thành phần hiện còn; xây chuỗi tổ tiên trọng tâm cho mỗi đỉnh cùng khoảng cách trong **cây gốc**; cập nhật một đỉnh theo các tổ tiên ấy; trả lời truy vấn gần nhất chính xác; áp dụng **inclusion–exclusion** để đếm đỉnh trong bán kính; hiểu tại sao các cấu trúc đa tập và Fenwick hỗ trợ xóa mà một biến “giá trị min” đơn thuần không làm được.
+**Learning objectives:** locate each remaining component's centroid accurately; build each vertex's centroid ancestor chain with distances in the **original tree**; update a vertex across those ancestors; answer nearest queries accurately; apply **inclusion–exclusion** for radius counting; and understand why multisets and Fenwick trees support deletions whereas a plain “min value” variable does not.
 
-## 1. Định nghĩa bài toán khoảng cách trên cây
+## 1. Distance Query Problem on a Tree
 
-Cho cây vô hướng gồm **n≥1 đỉnh** đánh số `0..n−1`, có **đúng n−1 cạnh**, liên thông và không chu trình. Trong phiên bản cài đặt của bài, **mỗi cạnh có độ dài 1**. Vì vậy:
+Given an undirected tree with **n≥1 vertices** numbered `0..n−1`, having **exactly n−1 edges**, connected and acyclic. In this lesson's implementation, **every edge has length 1**. Thus:
 
-**`dist(u,v)` = số cạnh trên đường đi đơn duy nhất từ u tới v.**
+**`dist(u,v)` = number of edges on the unique simple path from u to v.**
 
-Khoảng cách thỏa:
+Distance satisfies:
 
 - `dist(u,u)=0`.
 - `dist(u,v)=dist(v,u)`.
-- Bất đẳng thức tam giác `dist(u,v)≤dist(u,c)+dist(c,v)`.
-- Nếu c **nằm trên đường đi đơn** từ u tới v thì **`dist(u,v)=dist(u,c)+dist(c,v)`**.
+- Triangle inequality: `dist(u,v)≤dist(u,c)+dist(c,v)`.
+- If c **lies on the simple path** between u and v, then **`dist(u,v)=dist(u,c)+dist(c,v)`**.
 
-Mỗi đỉnh v có trạng thái **active** (đang đánh dấu) hoặc **inactive**. Ban đầu, trong chương trình Java, **mọi đỉnh đều inactive**.
+Each vertex v has state **active** (marked) or **inactive**. Initially, in the Java program, **all vertices are inactive**.
 
-Ta muốn hỗ trợ:
+We want to support:
 
-1. **`toggle(v)`:** đổi trạng thái active/inactive của v. Bật rồi tắt phải hoàn tác đầy đủ đóng góp của v.
-2. **`nearest(v)`:** trả **`min_{u active}dist(v,u)`**; nếu không có đỉnh active trả **−1** theo hợp đồng API.
-3. **`countWithin(v,k)`:** trả số đỉnh active u với **`dist(v,u)≤k`**. Nếu k âm thì trả 0. Nếu chính v active, nó được tính trong bán kính 0.
+1. **`toggle(v)`:** flip the active/inactive state of v. Turning on and then off must completely undo v's contribution.
+2. **`nearest(v)`:** return **`min_{u active}dist(v,u)`**; if no vertex is active, return **−1** per the API contract.
+3. **`countWithin(v,k)`:** return the number of active vertices u with **`dist(v,u)≤k`**. If k is negative, return 0. If v itself is active, it counts at radius 0.
 
-Ví dụ với cây:
+Example tree:
 
 ~~~text
        0
@@ -43,393 +43,393 @@ Ví dụ với cây:
        7
 ~~~
 
-Danh sách cạnh là `(0,1),(1,2),(1,3),(3,4),(3,5),(5,6),(5,7)`; hình vẽ chỉ minh họa cấu trúc phân nhánh tại 1,3,5.
+Edge list is `(0,1),(1,2),(1,3),(3,4),(3,5),(5,6),(5,7)`; the diagram simply illustrates branching at 1,3,5.
 
-Nếu active={2,6} thì `dist(4,2)=3` và `dist(4,6)=3`, do đó `nearest(4)=3`; `countWithin(4,2)=0` và `countWithin(4,3)=2`.
+If `active={2,6}`, then `dist(4,2)=3` and `dist(4,6)=3`, so `nearest(4)=3`; `countWithin(4,2)=0` and `countWithin(4,3)=2`.
 
-### Vì sao BFS từng truy vấn chưa đủ?
+### Why Isn't Per-Query BFS Enough?
 
-Trên cây không trọng số, có thể dùng BFS từ đỉnh v rồi kiểm tra active. Cách này hoàn toàn đúng, nhưng mỗi lần hỏi có thể tốn **O(n)** thời gian; với q truy vấn, chi phí tới O(nq). Một cây hình đường thẳng có n rất lớn sẽ khiến nhiều truy vấn gần nhất hoặc đếm trong bán kính trở nên đắt.
+On an unweighted tree, you can run BFS from vertex v and check active status. That is completely valid, yet each query can take **O(n)** time; over q queries, cost reaches O(nq). A path tree with very large n makes repeated nearest or radius-counting queries expensive.
 
-Ta cần **tiền xử lý cấu trúc tĩnh** của cây, rồi cập nhật/truy vấn chỉ các mục dữ liệu liên quan đến những trọng tâm trên một chuỗi ngắn.
+We need to **preprocess the static structure** of the tree so updates and queries touch only the data associated with centroids along a short ancestor chain.
 
-## 2. Centroid của một cây hoặc thành phần là gì?
+## 2. What Is a Centroid of a Tree or Component?
 
-Với một thành phần liên thông S của cây chứa m đỉnh, một đỉnh c gọi là **centroid** nếu sau khi **loại bỏ c cùng các cạnh kề c**, mỗi thành phần liên thông còn lại có kích thước **không quá `⌊m/2⌋`**.
+For a connected component S of a tree containing m vertices, a vertex c is a **centroid** if after **removing c and its incident edges**, every remaining connected component has size **at most `⌊m/2⌋`**.
 
-Centroid **khác** trọng tâm trong hình học và **khác** tâm cây (*tree center*) theo bán kính/eccentricity. Hai khái niệm cũng không đồng nhất với “đỉnh có bậc cao nhất”.
+A centroid **differs** from a geometric center of mass and **differs** from a **tree center** defined by radius/eccentricity. Nor is it necessarily the “highest-degree vertex.”
 
-**Ví dụ:** đường thẳng 7 đỉnh:
+**Example:** 7-vertex path:
 
 ~~~text
 0 -- 1 -- 2 -- 3 -- 4 -- 5 -- 6
 ~~~
 
-Đỉnh 3 là centroid: bỏ 3 được hai phần có kích thước 3 và 3, không phần nào quá một nửa. Với đường thẳng 8 đỉnh, hai đỉnh giữa 3 hoặc 4 đều có thể là centroid; thuật toán chỉ cần chọn **một** centroid hợp lệ.
+Vertex 3 is the centroid: removing 3 yields two parts of sizes 3 and 3, neither exceeding half. On an 8-vertex path, either middle vertex 3 or 4 is a valid centroid; the algorithm simply picks **one** valid centroid.
 
-### Vì sao cây luôn có centroid?
+### Why Does Every Tree Have a Centroid?
 
-Bắt đầu tại một đỉnh tùy ý. Nếu có một thành phần sau khi loại đỉnh đang xét chứa **hơn một nửa** số đỉnh, di chuyển sang người hàng xóm dẫn vào phần lớn ấy. Khi chuyển sang phía đó, “phần ngoài” phía sau có kích thước **nhỏ hơn một nửa**, nên không thể quay trở lại theo cùng lý do. Ta không thể di chuyển mãi trong cây hữu hạn, và cuối cùng đến đỉnh không có phần nào lớn hơn m/2 — chính là centroid.
+Start at any vertex. If removing the current vertex leaves a component with **more than half** the vertices, step to the neighbor leading into that large component. Once you cross into that side, the “outside” behind you has **fewer than half** the vertices, so you can never step back for the same reason. You cannot move forever in a finite tree, and must stop at a vertex with no part larger than `m/2` — a centroid.
 
-Cũng có thể tính centroid bằng kích thước cây con trong một DFS:
+You can also find a centroid using subtree sizes in a single DFS:
 
-- Chọn gốc tạm trong thành phần S.
-- Tính `size[v]` là số đỉnh trong cây con của v (chỉ xét cạnh không đi qua những centroid đã loại).
-- Sau khi bỏ v, thành phần “phía cha” có kích thước `m−size[v]`.
-- Mỗi thành phần “phía con u” có kích thước `size[u]`.
-- v là centroid khi **`max(m−size[v], max_child size[u])≤m/2`**.
+- Pick a temporary root in component S.
+- Compute `size[v]` as the number of vertices in v's subtree (traversing only edges that do not cross already-removed centroids).
+- After removing v, the “parent-side” component has size `m−size[v]`.
+- Each “child-side u” component has size `size[u]`.
+- v is a centroid when **`max(m−size[v], max_child size[u])≤m/2`**.
 
-Điều kiện kiểm tra **mọi phía**, gồm cả phía cha. Chọn đỉnh chỉ vì size[v] gần m/2 mà quên phần phía cha có thể sai.
+This checks **every side**, including the parent side. Picking a vertex merely because `size[v]` is close to `m/2` while ignoring the parent side can be wrong.
 
-## 3. Xây dựng cây trọng tâm (centroid tree)
+## 3. Building the Centroid Tree
 
-Bắt đầu với toàn bộ cây gồm n đỉnh.
+Start with the whole tree of n vertices.
 
-1. Chọn một centroid c của thành phần hiện tại.
-2. Ghi c là gốc của phần cây trọng tâm tương ứng.
-3. **Đánh dấu c đã bị loại khỏi các lần tìm centroid sau.**
-4. Loại c khỏi thành phần, thu những thành phần nhỏ hơn tương ứng với các nhánh kề c.
-5. Đệ quy xử lý từng thành phần ấy; centroid mới của mỗi phần sẽ là **con của c trong cây trọng tâm**.
-6. Khi thành phần chỉ có một đỉnh, đỉnh ấy là centroid và không còn phần nào để chia.
+1. Pick a centroid c of the current component.
+2. Record c as the root of the corresponding centroid-tree piece.
+3. **Mark c as removed from subsequent centroid searches.**
+4. Removing c splits the component into smaller components corresponding to c's remaining adjacent branches.
+5. Recursively process each such component; the new centroid of each piece becomes a **child of c in the centroid tree**.
+6. When a component has only one vertex, that vertex is its centroid and nothing remains to split.
 
-Kết quả là một cây mới trên **chính n đỉnh gốc**, nhưng cạnh của **cây trọng tâm** nối centroid cha với centroid con, **không nhất thiết là cạnh có sẵn của cây gốc**.
+The result is a new tree on **the same n original vertices**, whose edges connect centroid parents to centroid children and are **not necessarily original tree edges**.
 
-### Tại sao chiều cao O(log n)?
+### Why Is the Height O(log n)?
 
-Ở mỗi mức chia, centroid bảo đảm mọi phần còn lại có nhiều nhất một nửa số đỉnh của phần trước. Trên một chuỗi đi từ gốc cây trọng tâm xuống một đỉnh:
+At each split, the centroid guarantees every remaining component has at most half as many vertices as the component before it. Along a chain from the centroid tree root down to a vertex:
 
 **`n, ≤n/2, ≤n/4, ≤n/8, ...`.**
 
-Sau O(log n) lần chia, thành phần chỉ còn một đỉnh. Do đó:
+After O(log n) splits, the component shrinks to one vertex. Consequently:
 
-- Mỗi đỉnh có **O(log n)** trọng tâm tổ tiên, kể cả chính nó.
-- Mỗi thao tác cập nhật có thể đi qua O(log n) mức phân rã.
-- Tổng số cặp “đỉnh gốc v — trọng tâm tổ tiên c” được lưu là **O(n log n)**.
+- Each vertex has **O(log n)** centroid ancestors, including itself.
+- Every update touches at most O(log n) decomposition levels.
+- Total stored pairs “(original vertex v, centroid ancestor c)” is **O(n log n)**.
 
-**Không nhầm:** cây gốc có thể có chiều cao n nếu ta tự chọn gốc ở đầu đường thẳng; điều đó không làm mất bảo đảm O(log n) của cây **trọng tâm**.
+**Do not confuse:** the original tree can have height n if rooted at one end of a path; that does not break the O(log n) height guarantee of the **centroid tree**.
 
-### Phân rã chỉ đúng khi đầu vào là cây
+### Decomposition Applies Only When Input Is a Tree
 
-Nếu đồ thị có chu trình, việc bỏ một đỉnh có thể không tạo các nhánh tách rời như cây; phép duyệt dựa vào một cạnh cha không đủ tránh revisiting. Nếu đầu vào là một rừng, cần xử lý riêng từng thành phần. Chương trình của bài yêu cầu **đúng một cây**, kiểm tra n−1 cạnh và không có chu trình; với các điều kiện ấy, liên thông được suy ra.
+If the graph has cycles, removing a vertex may not separate branches cleanly as in a tree; a single-parent traversal check fails to prevent revisiting. If the input is a forest, each component must be handled separately. This lesson's program requires **exactly one tree**, verifying `n−1` edges and acyclicity; together those imply connectivity.
 
-## 4. Dữ liệu tiền xử lý: tổ tiên trọng tâm và khoảng cách
+## 4. Preprocessed Data: Centroid Ancestors and Distances
 
-Khi tách một thành phần ở centroid c, duyệt **các đỉnh đang thuộc thành phần** và lưu cho mỗi v:
+When splitting a component at centroid c, traverse **the vertices currently in that component** and store for each v:
 
 **`Step(v,c)=(centroid=c, distance=dist_G(v,c), branch=b)`.**
 
-Trong đó:
+Here:
 
-- `distance` là khoảng cách trong **cây gốc G**, không phải số bước trên cây trọng tâm.
-- `branch` nhận dạng nhánh chứa v **sau khi bỏ centroid c**, thường lấy **đỉnh kề trực tiếp c** dẫn vào nhánh ấy.
-- Nếu `v=c`, đặt `distance=0` và `branch=−1` vì không thuộc nhánh nào.
+- `distance` is the distance in the **original tree G**, not steps in the centroid tree.
+- `branch` identifies which branch contains v **after removing centroid c**, typically taken as the **direct neighbor of c** leading into that branch.
+- If `v=c`, set `distance=0` and `branch=−1` because it belongs to no child branch.
 
-Khi phân rã đi tiếp xuống các thành phần con, mỗi v sẽ nhận thêm Step với centroid sâu hơn. Do đó `steps[v]` chứa các centroid tổ tiên của v từ trên xuống, **tối đa O(log n) mục**.
+As decomposition recurses into subcomponents, each v receives additional `Step` records with deeper centroids. Thus `steps[v]` holds v's centroid ancestors from top to bottom, **at most O(log n) entries**.
 
-### Bất biến quan trọng của branch
+### Crucial Branch Invariant
 
-Tại một centroid c, các đỉnh trong thành phần được phân rã tại c được chia thành:
+At a centroid c, the vertices of the component decomposed at c partition into:
 
-- Chính c.
-- Những nhánh khác nhau khi bỏ c.
+- c itself.
+- Distinct branches created by removing c.
 
-Nếu u và v **nằm ở hai nhánh khác nhau**, hoặc một trong chúng là c, đường đi đơn u↔v trong cây gốc **bắt buộc đi qua c**, nên:
+If u and v **lie in different branches**, or one of them is c, the simple path `u↔v` in the original tree **must pass through c**, so:
 
 **`dist(u,v)=dist(u,c)+dist(c,v)`.**
 
-Nếu u và v **nằm cùng một nhánh**, đường đi giữa chúng không cần đi qua c; lúc này tổng qua c **có thể lớn hơn khoảng cách thật**.
+If u and v **lie in the same branch**, the path between them does not pass through c; in that case the sum through c **can exceed the true distance**.
 
-Đây là nền tảng của cả hai kiểu truy vấn:
+This underlies both query types:
 
-- Truy vấn **gần nhất** có thể lấy min các đường đi “qua c”, vì ta có ít nhất một centroid đúng nằm trên đường nối cặp đỉnh tối ưu.
-- Truy vấn **đếm trong bán kính** không thể cộng thẳng tất cả centroid, vì có thể **đếm trùng** hoặc đếm cả ứng viên mà đường qua c dài hơn đường thật. Phải **trừ nhánh chứa v** tại từng centroid.
+- **Nearest** queries can safely take the minimum over “via c” paths, because at least one centroid lies directly on the optimal pair's path.
+- **Radius counting** queries cannot simply sum across all centroids, because that would **double-count** vertices or count candidates whose path via c is longer than the true distance. We must **subtract v's own branch** at each centroid.
 
-### Các Step được tạo khi nào?
+### When Are `Step` Records Created?
 
-Ngay lúc chọn centroid c, ta chỉ cần DFS/BFS **trong thành phần còn hoạt động**, cộng khoảng cách từ c trên các cạnh gốc (mỗi cạnh độ dài 1). Ghi Step cho mọi đỉnh được duyệt.
+Right after picking centroid c, run one DFS/BFS **within the active component**, accumulating distances from c along original edges (each of length 1). Record a `Step` for every visited vertex.
 
-Mã Java dùng **DFS với stack tường minh** khi đi qua một thành phần. Việc tìm centroid cũng dùng stack tường minh để tính thứ tự và subtree size; chỉ riêng các **lời gọi phân rã** mới dùng đệ quy, sâu O(log n). Cách này tránh stack DFS đệ quy có chiều sâu O(n) trên cây hình đường thẳng.
+The Java code uses **explicit-stack DFS** when traversing a component. Finding the centroid also uses an explicit stack to build traversal order and subtree sizes; only the **decomposition calls themselves** use recursion, to depth O(log n). This avoids O(n)-deep recursive DFS stacks on path trees.
 
-## 5. Truy vấn khoảng cách tới đỉnh active gần nhất
+## 5. Querying Nearest Active Vertex
 
-Ta cần hỗ trợ `toggle(v)` và `nearest(v)`. Với mỗi centroid c, duy trì **đa tập khoảng cách**:
+We want to support `toggle(v)` and `nearest(v)`. At each centroid c, maintain a **multiset of distances**:
 
-**`D_c={dist(c,u) : u đang active và c là trọng tâm tổ tiên của u}`.**
+**`D_c={dist(c,u) : u is active and c is a centroid ancestor of u}`.**
 
-Tức mỗi đỉnh active u đóng góp **một khoảng cách** vào mọi centroid c trên `steps[u]`.
+That is, each active vertex u contributes **one distance** to every centroid c in `steps[u]`.
 
-### Vì sao phải dùng đa tập?
+### Why Use a Multiset?
 
-Hai đỉnh active có thể có cùng khoảng cách tới c. Nếu chỉ lưu `Set<Integer>`, khi tắt một đỉnh ở khoảng cách d ta có thể xóa cả giá trị d, dù vẫn còn đỉnh active khác cũng ở khoảng cách d.
+Two active vertices can have the same distance to c. If you only stored `Set<Integer>`, turning off one vertex at distance d would erase d even when another active vertex at distance d remains active.
 
-Cài đặt an toàn là **`TreeMap<Integer,Integer>`**:
+A safe implementation is **`TreeMap<Integer,Integer>`**:
 
-- Khóa = khoảng cách d.
-- Giá trị = **số đỉnh active** đang đóng góp khoảng cách d.
-- Khi bật u: cộng 1 vào tần suất d trên mọi centroid tổ tiên.
-- Khi tắt u: trừ 1; chỉ xóa khóa khi tần suất về 0.
-- Nếu map không rỗng, `firstKey()` cho **khoảng cách nhỏ nhất** tới centroid c trong các đỉnh active có đóng góp.
+- Key = distance d.
+- Value = **number of active vertices** currently contributing distance d.
+- On activating u: add 1 to the frequency of d at every centroid ancestor.
+- On deactivating u: subtract 1; remove the key only when frequency reaches 0.
+- If the map is non-empty, `firstKey()` returns the **minimum distance** to centroid c among active contributing vertices.
 
-Một biến đơn `best[c]=min dist(c,u)` rất tốt khi **chỉ đánh dấu tăng dần** (không xóa). Nhưng với **toggle**, nếu ta tắt chính đỉnh tạo best[c], phải biết đỉnh active kế tiếp để khôi phục min. Đa tập giải quyết bài toán đó.
+A single variable `best[c]=min dist(c,u)` works great when **only marking vertices** (no deletions). With **toggling**, however, turning off the vertex that set `best[c]` requires knowing the next active vertex to restore the minimum. A multiset solves that cleanly.
 
-### Công thức nearest
+### Formula for `nearest`
 
-Với đỉnh hỏi v, xét tất cả Step(v,c):
+For query vertex v, iterate over every `Step(v,c)`:
 
 **`nearest(v)=min_c [dist(v,c)+min D_c]`**,
 
-chỉ xét c có `D_c` không rỗng. Nếu không có đỉnh active nào, trả −1.
+considering only centroids c with non-empty `D_c`. If no vertex is active anywhere, return `−1`.
 
-Mỗi hạng tử biểu diễn độ dài đường đi từ v qua c tới một đỉnh active u, có thể không là đường ngắn nhất thật. Nhưng bất đẳng thức tam giác bảo đảm:
+Each term represents a walk from v through c to some active vertex u, which may not be the true shortest path. Yet the triangle inequality guarantees:
 
 **`dist(v,u)≤dist(v,c)+dist(c,u)`.**
 
-Do đó mỗi ứng viên qua c **không bao giờ thấp hơn** khoảng cách thật đến u, tức không thể tạo một kết quả “quá tốt” giả. Hơn nữa, với một cặp v,u, tồn tại một centroid tổ tiên chung **nằm trên đường v↔u**, cụ thể centroid thấp nhất trong cây trọng tâm chứa cả v và u trước khi chúng bị tách. Ở centroid ấy có đẳng thức khoảng cách. Vì vậy lấy min qua mọi centroid tổ tiên cho kết quả **chính xác**.
+Hence no candidate through c can ever **underestimate** the true distance to u, so it cannot produce a falsely small answer. Moreover, for any pair `(v,u)`, there exists a common centroid ancestor **lying on path `v↔u`**, specifically their lowest common ancestor in the centroid tree before they were separated. At that centroid, equality holds. Therefore taking the minimum across all centroid ancestors gives the **exact** answer.
 
-### Nếu v đang active?
+### What If v Itself Is Active?
 
-Chính v đóng góp khoảng cách 0 vào Step của nó tại centroid v, nên `nearest(v)=0`. Không cần xử lý riêng, miễn quy ước truy vấn cho phép tính v trong tập ứng viên. Nếu đề yêu cầu “đỉnh active **khác** v gần nhất”, cần một cấu trúc/quy tắc riêng, không tự trừ 1 khỏi kết quả.
+v itself contributes distance 0 to its own `Step` at centroid v, so `nearest(v)=0`. No special case is needed as long as the query specification allows v itself as a candidate. If a problem asks for the “nearest active vertex **other than** v,” a separate structure or rule is required—do not just subtract 1 from the answer.
 
-### Độ phức tạp với TreeMap
+### Complexity with `TreeMap`
 
-Mỗi v có O(log n) Step. Chèn/xóa một tần suất trong `TreeMap` tại mỗi Step tốn O(log n) trường hợp xấu, nên:
+Each v has O(log n) `Step`s. Inserting/removing a frequency in `TreeMap` at each `Step` takes O(log n) worst case, so:
 
 - `toggle(v)`: **O(log² n)**.
-- `nearest(v)` trong bản mã này: tối đa O(log n) centroid, mỗi `TreeMap.firstKey()` có thể đi O(log n) ⇒ **O(log² n)** theo cận bảo thủ.
-- Nếu lưu và bảo trì một **giá trị min riêng** khi update, có thể giảm việc lấy min ở query còn O(log n), với chi phí quản lý cấu trúc khi xóa. Không nên tuyên bố bản TreeMap hiện tại tự động O(log n) cho mọi thao tác.
+- `nearest(v)` in this code: at most O(log n) centroids, each `TreeMap.firstKey()` taking up to O(log n) ⇒ **O(log² n)** conservative bound.
+- Maintaining a separate **cached minimum** on updates could drop query min lookup to O(log n) at the cost of deletion structure complexity. Do not claim the current `TreeMap` version is automatically O(log n) for every operation.
 
-## 6. Truy vấn đếm active trong bán kính k: cần cộng–trừ nhánh
+## 6. Counting Active Vertices Within Radius k: Branch Inclusion–Exclusion
 
-Ta muốn:
+We want:
 
 **`countWithin(v,k)=|{u active : dist(v,u)≤k}|`.**
 
-Nếu tại mỗi centroid c chỉ đếm các u có `dist(u,c)≤k−dist(v,c)` rồi cộng qua mọi Step(v,c), ta dễ **đếm nhiều lần** cùng một u. Ví dụ u và v ở cùng một nhánh của c, đường thật u↔v không đi qua c; dù vậy u vẫn có thể xuất hiện trong cấu trúc dữ liệu của centroid c, rồi xuất hiện lại ở centroid sâu hơn.
+If at each centroid c you only counted u with `dist(u,c)≤k−dist(v,c)` and summed across all `Step(v,c)`, you would **overcount** the same u multiple times. For example, when u and v lie in the same branch of c, the true path `u↔v` does not go through c; yet u could still reside in c's data structure and also appear again at a deeper centroid.
 
-Để chính xác, ở mỗi centroid c lưu hai loại bộ đếm:
+To be exact, maintain two kinds of counters at each centroid c:
 
-- **`All[c]`:** đa tập các khoảng cách `dist(c,u)` của **mọi u active nằm trong thành phần được xử lý khi chọn c**.
-- **`Sub[c][b]`:** đa tập khoảng cách `dist(c,u)` của **những u active thuộc đúng nhánh b của c** trong thành phần ấy.
+- **`All[c]`:** multiset of distances `dist(c,u)` for **all active u in the component processed when choosing c**.
+- **`Sub[c][b]`:** multiset of distances `dist(c,u)` for **active u lying specifically in branch b of c** in that component.
 
-`All[c]` và `Sub[c][b]` đều lưu khoảng cách từ **c tới u** (không phải khoảng cách từ u tới b). Nhánh `b` lấy theo **hàng xóm trực tiếp của c trong thành phần hiện tại**.
+Both `All[c]` and `Sub[c][b]` store distances from **c to u** (not from u to b). Branch `b` is identified by the **direct neighbor of c in the current component**.
 
-### Công thức inclusion–exclusion
+### Inclusion–Exclusion Formula
 
-Với mỗi Step của đỉnh hỏi v có `(c,d,b)`, đặt:
+For each `Step` of query vertex v with `(c,d,b)`, set:
 
 **`remaining=k−d`.**
 
-Nếu remaining<0, không đếm gì ở mức c. Nếu remaining≥0, cộng:
+If `remaining<0`, nothing is counted at level c. If `remaining≥0`, add:
 
 **`All[c].countLE(remaining)−(b=−1?0:Sub[c][b].countLE(remaining))`.**
 
-Tổng qua tất cả Step:
+Summing over all `Step`s:
 
 **`countWithin(v,k)=Σ_{(c,d,b)∈steps[v]} [All_c(k−d)−Sub_{c,b}(k−d)]`**,
 
-với `Sub_{c,−1}=0` và các bộ đếm tại ngưỡng âm đều bằng 0.
+with `Sub_{c,−1}=0` and counters at negative thresholds equal to 0.
 
-Điều kiện `dist(u,c)≤k−dist(v,c)` tương đương `dist(v,c)+dist(c,u)≤k`. Ta chỉ dùng nó cho những u **không cùng nhánh với v tại c**. Khi ấy c nằm trên đường v↔u, nên tổng là **khoảng cách thật**.
+The condition `dist(u,c)≤k−dist(v,c)` is equivalent to `dist(v,c)+dist(c,u)≤k`. We apply it only to vertices u **not in v's branch at c**. In that case c lies on path `v↔u`, so the sum equals the **true distance**.
 
-### Vì sao trừ nhánh chứa v làm hết trùng?
+### Why Does Subtracting v's Branch Eliminate Duplicates?
 
-Cố định cặp v,u. Đi từ gốc cây trọng tâm xuống:
+Fix any pair `(v,u)`. Walking down from the centroid tree root:
 
-- Ở mọi centroid c mà v và u còn nằm **cùng một nhánh**, u có trong `All[c]` nhưng cũng trong `Sub[c][branch(v,c)]`, nên đóng góp **bằng 0**.
-- Tại **centroid đầu tiên tách v và u** (hoặc c=v/u), u nằm ở nhánh **khác** nhánh của v hoặc chính c. Nó được tính **một lần** nếu khoảng cách thật ≤k.
-- Ở các centroid sâu hơn thuộc chuỗi của v, u đã nằm **ngoài thành phần** ấy nên không xuất hiện trong `All[c]` nữa.
+- At every centroid c where v and u still lie in the **same branch**, u appears in `All[c]` and also in `Sub[c][branch(v,c)]`, contributing **`1−1=0`**.
+- At the **first centroid that separates v and u** (or `c=v/u`), u lies in a **different** branch from v (or is c itself). It is counted **once** if the true distance is `≤k`.
+- At deeper centroids along v's chain, u is already **outside** that component and never appears in `All[c]` again.
 
-Vì vậy mỗi u active đóng góp **đúng một lần hoặc 0 lần** tùy dist(v,u)≤k. Đó là chứng minh chính xác cho phép cộng–trừ nhánh.
+Thus each active u contributes **1 if `dist(v,u)≤k`, and 0 otherwise**. That is the exact proof of branch inclusion–exclusion.
 
-### Điều gì xảy ra khi k rất lớn?
+### What Happens When k Is Very Large?
 
-Nếu k≥n−1 trong cây không trọng số, mọi đỉnh cách v tối đa n−1 nên kết quả phải bằng **tổng số đỉnh active**. Công thức vẫn đúng; không cần tự xử lý đặc biệt. Nếu k âm, `countWithin(v,k)=0`.
+If `k≥n−1` in an unweighted tree, every vertex is at most `n−1` from v, so the answer equals the **total number of active vertices**. The formula still holds without special casing. If k is negative, `countWithin(v,k)=0`.
 
-## 7. Hỗ trợ countLE bằng Fenwick và nén khoảng cách
+## 7. Supporting `countLE` with Fenwick Trees and Distance Compression
 
-Các khoảng cách trong cây gốc **không thay đổi** khi bật/tắt đỉnh. Vì vậy, tại thời điểm phân rã, ta biết trước:
+Distances in the original tree **do not change** when vertices are toggled. Therefore, during decomposition, we already know in advance:
 
-- Tập tất cả khoảng cách có thể đóng góp vào `All[c]`.
-- Tập tất cả khoảng cách có thể đóng góp vào mỗi `Sub[c][b]`.
+- All possible distances that can ever enter `All[c]`.
+- All possible distances that can ever enter each `Sub[c][b]`.
 
-Ta có thể sắp xếp và **khử trùng** các khoảng cách ấy để tạo mảng tọa độ:
+We can sort and **deduplicate** those distances to form a coordinate array:
 
 `coords=[d₀<d₁<...<d_{t−1}]`.
 
-Trên mảng này dùng **Fenwick tree (Binary Indexed Tree)** lưu số lần xuất hiện của từng khoảng cách **trong tập active hiện tại**.
+Over this array, a **Fenwick tree (Binary Indexed Tree)** stores the current counts of each distance **among active vertices**.
 
-### Khi bật/tắt u
+### When Toggling u
 
-Với mỗi Step(u,c,d,b):
+For each `Step(u,c,d,b)`:
 
-- `All[c].add(d,+1)` khi bật, `All[c].add(d,−1)` khi tắt.
-- Nếu `b≠−1`, tương tự `Sub[c][b].add(d,±1)`.
-- Đồng thời cập nhật TreeMap của centroid c phục vụ `nearest`.
+- `All[c].add(d,+1)` when turning on, `All[c].add(d,−1)` when turning off.
+- If `b≠−1`, likewise `Sub[c][b].add(d,±1)`.
+- Simultaneously update centroid c's `TreeMap` for `nearest`.
 
-Đối với mỗi Fenwick, tìm vị trí chính xác của d trong coords bằng **binary search**, rồi cập nhật các ô Fenwick theo bước `i += i&−i`.
+In each Fenwick tree, locate the exact index of d in `coords` via **binary search**, then update BIT slots stepping by `i += i&−i`.
 
-### Khi hỏi countLE(t)
+### When Querying `countLE(t)`
 
-Tìm **upper bound** trong coords: vị trí đầu tiên có khoảng cách **>t**, tức số tọa độ ≤t. Sau đó lấy tổng tiền tố Fenwick tới chỉ số ấy, đi theo `i -= i&−i`.
+Find the **upper bound** in `coords`: the first index with distance **`>t`**, which equals the count of coordinates `≤t`. Then compute the Fenwick prefix sum up to that count, stepping by `i -= i&−i`.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- Tìm kiếm **vị trí đúng bằng d** khi update.
-- Tìm kiếm **số phần tử tọa độ ≤t** khi query.
+- Search for the **exact position equal to d** when updating.
+- Search for the **number of coordinates `≤t`** when querying.
 
-Nếu t không có trong coords, truy vấn vẫn hoàn toàn hợp lệ: upper bound trả số khoảng cách phân biệt không lớn hơn t. Nếu t âm, `countLE(t)=0` vì mọi khoảng cách trong cây không trọng số không âm.
+Even if t does not appear in `coords`, the query remains completely valid: upper bound returns how many distinct coordinates are `≤t`. If t is negative, `countLE(t)=0` since all unweighted tree distances are nonnegative.
 
-### Vì sao không dùng một Fenwick toàn cây?
+### Why Not Use One Global Fenwick Tree for the Whole Tree?
 
-Các khoảng cách chỉ có ý nghĩa **tương đối với centroid c**. Một đỉnh u có thể cách các centroid tổ tiên khác nhau với các giá trị khác nhau. Việc cập nhật ở c cần các tọa độ của **thành phần được phân rã tại c**, và ở nhánh b cần một tập con riêng. Một Fenwick chung trên n đỉnh không mô tả được tất cả các khoảng cách tương đối ấy.
+Distances are meaningful only **relative to centroid c**. A vertex u can be at different distances from different centroid ancestors. Updating at c needs coordinates for the **component decomposed at c**, and at branch b needs its own subset. A single global Fenwick tree over n vertices cannot represent all these relative distances.
 
-## 8. Truy vết bằng cây tám đỉnh
+## 8. Trace on the Eight-Vertex Tree
 
-Nhắc lại các cạnh:
+Recall the edges:
 
 `(0,1),(1,2),(1,3),(3,4),(3,5),(5,6),(5,7)`.
 
-Trong cây này, **3 là centroid của cả cây**. Loại 3:
+In this tree, **3 is the centroid of the entire tree**. Removing 3 leaves:
 
-- Nhánh qua 1 có các đỉnh {0,1,2}, kích thước 3.
-- Nhánh qua 4 có {4}, kích thước 1.
-- Nhánh qua 5 có {5,6,7}, kích thước 3.
+- Branch via 1 containing `{0,1,2}`, size 3.
+- Branch via 4 containing `{4}`, size 1.
+- Branch via 5 containing `{5,6,7}`, size 3.
 
-Từng nhánh có ≤4 đỉnh, đúng yêu cầu centroid của m=8.
+Every branch has `≤4` vertices, satisfying the centroid bound for `m=8`.
 
-Centroid sâu hơn của {0,1,2} có thể chọn **1**, của {5,6,7} chọn **5**; nhánh {4} chọn **4**. Các đỉnh 0,2,6,7 là centroid ở các thành phần một đỉnh.
+Deeper centroids can pick **1** for `{0,1,2}`, **5** for `{5,6,7}`, and **4** for `{4}`. Vertices `0,2,6,7` are centroids of single-vertex components.
 
-### Hai đỉnh active ban đầu: 2 và 6
+### Two Initial Active Vertices: 2 and 6
 
-Tại centroid 3:
+At centroid 3:
 
 - `dist(3,2)=2`.
 - `dist(3,6)=2`.
-- Vì cả hai active, đa tập `D_3={2,2}`, **giữ hai lần giá trị 2**, không gộp thành một phần tử mất tần suất.
+- Since both are active, multiset `D_3={2,2}` **retains two copies of 2** rather than collapsing them and losing multiplicity.
 
-Hỏi `nearest(4)`:
+Query `nearest(4)`:
 
 - `dist(4,3)=1`.
 - `min D_3=2`.
-- Ứng viên qua 3 có độ dài 1+2=**3**, đúng bằng dist(4,2)=dist(4,6)=3.
-- Không có đỉnh active gần hơn ⇒ kết quả **3**.
+- Candidate via 3 has length `1+2=3`, matching `dist(4,2)=dist(4,6)=3`.
+- No active vertex is closer ⇒ answer **3**.
 
-Hỏi `countWithin(4,3)`:
+Query `countWithin(4,3)`:
 
-- Step(4,3) có `d=1`, `branch=4`.
-- Remaining=3−1=2.
-- `All[3].countLE(2)=2` vì 2 và 6 đều cách 3 đúng 2.
-- `Sub[3][4].countLE(2)=0` vì nhánh qua 4 chưa có đỉnh active.
-- Đóng góp mức 3 là **2**; các mức sâu hơn không thêm đỉnh 2/6 ⇒ kết quả **2**.
+- `Step(4,3)` has `d=1`, `branch=4`.
+- `Remaining=3−1=2`.
+- `All[3].countLE(2)=2` because both 2 and 6 have distance 2 to 3.
+- `Sub[3][4].countLE(2)=0` because the branch via 4 has no active vertices.
+- Contribution at level 3 is **2**; deeper levels do not contain 2 or 6 ⇒ answer **2**.
 
-Hỏi `countWithin(4,2)`:
+Query `countWithin(4,2)`:
 
-- Remaining tại c=3 bằng 1.
-- Không đỉnh active nào trong {2,6} có dist đến c≤1 ⇒ đóng góp 0.
-- Kết quả **0**.
+- Remaining at `c=3` is 1.
+- No active vertex in `{2,6}` has distance `≤1` to c ⇒ contribution 0.
+- Answer **0**.
 
-### Bật thêm đỉnh 5
+### Activate Vertex 5
 
-Khi active={2,5,6}, `dist(4,5)=2`. Vì vậy:
+With `active={2,5,6}`, `dist(4,5)=2`. Hence:
 
 - `nearest(4)=2`.
-- `countWithin(4,2)=1` (chỉ 5).
+- `countWithin(4,2)=1` (only 5).
 - `countWithin(4,3)=3` (2,5,6).
 
-Khi tắt 6, khoảng cách của 6 phải được xóa khỏi **mọi centroid tổ tiên của 6**, không chỉ centroid sâu nhất. Sau đó `nearest(7)=1` do còn đỉnh active 5.
+When deactivating 6, 6's distances must be removed from **all centroid ancestors of 6**, not just its deepest centroid. Afterward, `nearest(7)=1` due to active vertex 5.
 
-## 9. Công thức tính đúng của truy vấn nearest
+## 9. Correctness Proof of `nearest`
 
-Gọi A là tập đỉnh active, v là đỉnh hỏi. Với mỗi centroid tổ tiên c của v:
+Let A be the set of active vertices and v the query vertex. For each centroid ancestor c of v:
 
 `Q_c(v)=dist(v,c)+min_{u∈A∩component(c)}dist(c,u)`,
 
-nếu tập ứng viên không rỗng. Thuật toán trả min của các Q_c.
+whenever that candidate set is non-empty. The algorithm returns the minimum of `Q_c`.
 
-**Cận không quá lạc quan sai:** với mọi c và u trong tập ấy, bất đẳng thức tam giác cho:
+**No overly optimistic underestimate:** for every c and u in that set, the triangle inequality gives:
 
 `dist(v,u)≤dist(v,c)+dist(c,u)`.
 
-Do đó một giá trị Q_c không thể **nhỏ hơn khoảng cách thật nhỏ nhất** tới một đỉnh active. Việc lấy min qua các centroid không thể cho câu trả lời thấp giả.
+Thus no `Q_c` can be **smaller than the true shortest distance** to an active vertex. Taking the minimum over centroids can never produce a falsely small answer.
 
-**Có ứng viên đạt đúng:** chọn u* là đỉnh active gần v nhất. Xét centroid tổ tiên chung thấp nhất của v và u* trong cây trọng tâm, gọi là c*. Trước khi tách ở c*, cả hai còn nằm trong cùng thành phần; sau khi bỏ c* chúng nằm ở hai nhánh khác nhau hoặc một đỉnh chính là c*. Vì vậy c* nằm trên **đường đi đơn** từ v tới u*:
+**Some candidate achieves the exact optimum:** pick an active vertex `u*` closest to v. Consider the lowest common centroid ancestor of v and `u*` in the centroid tree, denoted `c*`. Before splitting at `c*`, both lay in the same component; after removing `c*`, they lie in different branches or one of them equals `c*`. Hence `c*` lies on the **simple path** from v to `u*`:
 
 `dist(v,u*)=dist(v,c*)+dist(c*,u*)`.
 
-Đỉnh u* có đóng góp vào `D_{c*}` nên `min D_{c*}≤dist(c*,u*)`. Do đó:
+Vertex `u*` contributes to `D_{c*}`, so `min D_{c*}≤dist(c*,u*)`. Therefore:
 
 `Q_{c*}(v)≤dist(v,c*)+dist(c*,u*)=dist(v,u*)`.
 
-Kết hợp hai chiều, min qua các Q_c **bằng chính xác nearest(v)**.
+Combining both inequalities, the minimum over `Q_c` **equals `nearest(v)` exactly**.
 
-**Chú ý:** Q_c có thể dùng một u không nằm phía bên kia c, khiến đường qua c dài hơn đường thật. Điều ấy không gây sai cho **min** nhờ bất đẳng thức tam giác và sự tồn tại c* đạt đúng. Với **count**, không thể dùng lập luận này để cộng thẳng Q_c; phải dùng nhánh loại trừ.
+**Note:** `Q_c` may pair v with a vertex u on the same side of c, making the walk through c longer than the true path. That never breaks **min** thanks to the triangle inequality and the existence of an exact `c*`. For **counting**, you cannot sum `Q_c` directly; branch exclusion is required.
 
-## 10. Công thức tính đúng của countWithin
+## 10. Correctness Proof of `countWithin`
 
-Ta chứng minh mỗi đỉnh u active có đúng một cơ hội được tính.
+We prove every active vertex u has exactly one chance to be counted.
 
-Xét v,u bất kỳ. Trên cây trọng tâm, lấy c* là **centroid tổ tiên chung thấp nhất**. Nếu c nằm trên chuỗi tổ tiên của v **phía trên c***, v và u thuộc **cùng một nhánh** trong thành phần của c: contribution của u bị cộng ở `All[c]` nhưng **bị trừ ở `Sub[c][branch(v,c)]`**.
+Consider any v,u. In the centroid tree, let `c*` be their **lowest common centroid ancestor**. For any centroid c along v's ancestor chain **strictly above `c*`**, v and u belong to the **same branch** in c's component: u's contribution is added in `All[c]` and **subtracted in `Sub[c][branch(v,c)]`**.
 
-Ở c*, v và u thuộc **hai nhánh khác nhau**, hoặc một trong chúng chính là c*, nên u nằm trong All nhưng **không** thuộc Sub của nhánh chứa v. Vì c* nằm trên đường gốc nối v và u:
+At `c*`, v and u lie in **different branches** (or one is `c*`), so u lies in `All` but **not** in `Sub` for v's branch. Since `c*` lies on the original tree path connecting v and u:
 
 `dist(v,u)=dist(v,c*)+dist(c*,u)`.
 
-Do đó u được tính tại c* **khi và chỉ khi** `dist(v,u)≤k`.
+Thus u is counted at `c*` **if and only if** `dist(v,u)≤k`.
 
-Với các centroid tổ tiên của v **thấp hơn c***, thành phần đang xét không còn chứa u, nên nó không xuất hiện trong All. Vậy u đóng góp:
+At centroid ancestors of v **below `c*`**, the component no longer contains u, so u does not appear in `All`. Therefore u contributes:
 
-- **1 lần** nếu active và nằm trong bán kính;
-- **0 lần** nếu active nhưng ngoài bán kính;
-- **0 lần** nếu inactive.
+- **1** if active and within radius;
+- **0** if active and outside radius;
+- **0** if inactive.
 
-Cộng qua mọi u thu được đúng `countWithin(v,k)`, không trùng và không thiếu.
+Summing over all u yields `countWithin(v,k)` with zero duplicates and zero omissions.
 
-### Vì sao sub phải lưu dist từ centroid c?
+### Why Must `Sub` Store Distances from Centroid c?
 
-Ta kiểm tra `dist(v,c)+dist(c,u)≤k`. Vì vậy cả All và Sub cần đếm theo **`dist(c,u)`**, cùng một hệ quy chiếu. Nếu Sub lưu dist từ **đỉnh gốc nhánh b** tới u, phép trừ sử dụng ngưỡng k−dist(v,c) sẽ không còn tương ứng với những ứng viên All cần loại.
+We test `dist(v,c)+dist(c,u)≤k`. Therefore both `All` and `Sub` must count according to **`dist(c,u)`**, sharing the same reference vertex c. If `Sub` stored distances from the **branch root b** to u, subtracting with threshold `k−dist(v,c)` would no longer match the candidates in `All` to be excluded.
 
-## 11. Phân tích thời gian và bộ nhớ
+## 11. Time and Space Analysis
 
-Đặt n là số đỉnh của cây.
+Let n be the number of vertices in the tree.
 
-| Công việc | Thời gian |
+| Task | Time |
 |---|---:|
-| Kiểm tra đầu vào và xây adjacency list | O(n) |
-| Chọn các centroid và duyệt các thành phần qua các mức phân rã | **O(n log n)** |
-| Thu thập các Step(v,c) và khoảng cách từ centroid | **O(n log n)** |
-| Sắp và khử trùng tọa độ cho các Fenwick của All và Sub | **O(n log² n)** cận an toàn |
-| `toggle(v)` cập nhật Fenwick và TreeMap | **O(log² n)** |
-| `nearest(v)` trên các TreeMap | **O(log² n)** cận bảo thủ |
-| `countWithin(v,k)` với Fenwick và binary search | **O(log² n)** |
+| Validate input and build adjacency lists | O(n) |
+| Find centroids and traverse components across decomposition levels | **O(n log n)** |
+| Collect `Step(v,c)` and distances from centroids | **O(n log n)** |
+| Sort and deduplicate coordinates for `All` and `Sub` Fenwick trees | **O(n log² n)** safe bound |
+| `toggle(v)` updating Fenwick trees and `TreeMap`s | **O(log² n)** |
+| `nearest(v)` across `TreeMap`s | **O(log² n)** conservative bound |
+| `countWithin(v,k)` with Fenwick trees and binary search | **O(log² n)** |
 
-**Bộ nhớ:** **`O(n log n)`** cho tất cả Step, mảng tọa độ và cây Fenwick của All/Sub, cộng O(n) adjacency list, mảng DSU kiểm tra, trạng thái active và stack tạm. Cây trọng tâm có n đỉnh, chiều cao O(log n); các thao tác DFS theo thành phần dùng stack tường minh O(n).
+**Memory:** **`O(n log n)`** for all `Step`s, coordinate arrays, and `All`/`Sub` Fenwick trees, plus O(n) for adjacency lists, validation DSU arrays, active flags, and temporary stacks. The centroid tree has n nodes and height O(log n); per-component DFS traversals use O(n) explicit stacks.
 
-### Vì sao lại O(n log² n) khi build?
+### Why Is Building Bounded by O(n log² n)?
 
-Mỗi đỉnh thuộc tối đa O(log n) thành phần trên chuỗi phân rã, nên có O(n log n) lần ghi khoảng cách. Nhưng mảng khoảng cách của mỗi centroid/nhánh còn được **sắp xếp** để tạo Fenwick. Một centroid với m đỉnh có chi phí sorting O(m log m); cộng trên O(log n) mức phân rã cho cận an toàn **O(n log² n)**. Các kỹ thuật nén/tổ chức khác có thể cải thiện cận build, nhưng không được tự gán độ phức tạp ấy cho bản Java đang dùng `Arrays.sort` ở từng mảng.
+Each vertex belongs to at most O(log n) components in the decomposition hierarchy, producing O(n log n) distance entries. However, each centroid/branch's distance list is also **sorted** to build its Fenwick tree. A centroid with m vertices incurs O(m log m) sorting cost; summing over O(log n) levels gives the safe bound **O(n log² n)**. Other compression/layout tricks can tighten build time, though you must not assign that tighter bound to Java code calling `Arrays.sort` on each list.
 
-### Chi phí bản code hỗ trợ cả hai kiểu truy vấn
+### Cost of Supporting Both Query Types
 
-Nếu chỉ cần **nearest** và không có **countWithin**, có thể bỏ tất cả Fenwick All/Sub và chỉ giữ TreeMap tại mỗi centroid. Nếu chỉ đánh dấu thêm mà **không bao giờ tắt**, có thể dùng một giá trị min[c] cho mỗi centroid và đơn giản hóa cập nhật/nhớ dữ liệu. Nếu chỉ đếm trong bán kính trên cây tĩnh không cập nhật, có thể chọn một cách tiền xử lý khác rẻ hơn.
+If you only need **`nearest`** and not **`countWithin`**, you can drop all `All`/`Sub` Fenwick trees and keep only a `TreeMap` per centroid. If you only activate vertices and **never deactivate**, a single `min[c]` value per centroid suffices, simplifying updates and memory. If you only count within radius on a static tree with no updates, cheaper preprocessing options exist.
 
-**Không phải truy vấn “khoảng cách trên cây” nào cũng nên dùng centroid decomposition.** Nếu chỉ hỏi `dist(u,v)` cho từng cặp u,v trên cây cố định, **LCA** sau tiền xử lý có thể trả nhanh hơn và đơn giản hơn. Centroid decomposition đặc biệt phù hợp khi các **đỉnh có trạng thái động** và truy vấn liên quan đến khoảng cách tới một **tập đỉnh**.
+**Not every “distance on a tree” problem needs centroid decomposition.** If queries only ask for pairwise `dist(u,v)` on a fixed tree, **LCA** preprocessing is simpler and faster. Centroid decomposition shines when **vertices have dynamic state** and queries measure distances to a **set of vertices**.
 
-## 12. Java 17+ hoàn chỉnh: toggle, nearest, countWithin
+## 12. Complete Java 17+: `toggle`, `nearest`, `countWithin`
 
-Chương trình nhận **cây không trọng số**. Mọi cạnh có độ dài 1; khoảng cách không âm và lớn nhất n−1, nên lưu trong `int`. Khi cộng hai khoảng cách trung gian cho ứng viên nearest, mã dùng `long` để tránh tràn trung gian trước khi lấy min. Vì có ít nhất một đỉnh active, đáp án gần nhất cuối luôn là khoảng cách thật trên cây, nên nằm trong khoảng `0..n−1` và có thể trả `int`.
+The program accepts an **unweighted tree**. All edges have length 1; distances are nonnegative and at most `n−1`, fitting in `int`. When adding two intermediate distances for a `nearest` candidate, the code uses `long` to avoid intermediate overflow before taking `min`. Whenever at least one active vertex exists, the final nearest answer is a real tree distance in `0..n−1` and can be returned as `int`.
 
-Thiết kế:
+Design:
 
-- **`DSU`** để kiểm tra danh sách n−1 cạnh không chu trình. Trong đồ thị vô hướng có n đỉnh, n−1 cạnh và không chu trình ⇒ cây liên thông.
-- **`findCentroid`** dùng DFS iterative, `parentScan` và `subtreeSize`; không dùng recursion theo đường dài trong cây gốc.
-- **`decompose`** chọn centroid, gắn Step(c,d,b) cho các đỉnh thuộc thành phần, xây tọa độ của All và từng nhánh. Đệ quy chỉ theo các thành phần có kích thước ≤1/2.
-- **`Fenwick`** nén khoảng cách bằng sorting, hỗ trợ `add(distance,±1)` và `countLE(radius)`.
-- **`TreeMap<Integer,Integer>`** là multiset khoảng cách active tại mỗi centroid, hỗ trợ bật/tắt.
-- Mảng `steps[v]` giữ các centroid từ trên xuống của v; cả update lẫn query chỉ duyệt mảng ấy.
+- **`DSU`** checks that the `n−1` edges are acyclic. In an undirected graph with n vertices, `n−1` edges and acyclicity imply connectivity (a tree).
+- **`findCentroid`** uses iterative DFS, `parentScan`, and `subtreeSize`; no recursion along long original-tree paths.
+- **`decompose`** selects the centroid, attaches `Step(c,d,b)` to vertices in the component, and builds coordinates for `All` and each branch. Recursion occurs only on components of size `≤1/2`.
+- **`Fenwick`** compresses distances by sorting, supporting `add(distance,±1)` and `countLE(radius)`.
+- **`TreeMap<Integer,Integer>`** acts as the active-distance multiset at each centroid, supporting toggling.
+- `steps[v]` holds v's centroids top-down; both updates and queries iterate solely over this list.
 
-**Hợp đồng của chương trình:** n≥1; danh sách cạnh có đúng n−1 phần tử, mỗi phần tử là hai endpoint hợp lệ khác nhau; đồ thị phải không có chu trình; `toggle`, `nearest` và `countWithin` yêu cầu v hợp lệ. Khi chưa có đỉnh active, nearest trả −1, count trả 0. Khi radius âm, count trả 0. Các phương thức làm việc với chỉ số **0-based** và việc đếm **bao gồm chính v** nếu nó active.
+**Program contract:** `n≥1`; edge list has `n−1` entries, each with two valid distinct endpoints; the graph must be acyclic; `toggle`, `nearest`, and `countWithin` require valid v. When no vertex is active, `nearest` returns `−1` and `countWithin` returns `0`. When radius is negative, `countWithin` returns `0`. Methods use **0-based** indices, and counting **includes v itself** if active.
 
-Lưu thành **`CentroidDistanceDemo.java`**:
+Save as **`CentroidDistanceDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -843,14 +843,14 @@ public final class CentroidDistanceDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac CentroidDistanceDemo.java
 java CentroidDistanceDemo
 ~~~
 
-**Đầu ra chuẩn chính xác:**
+**Exact expected output:**
 
 ~~~text
 Initially nearest(4): -1
@@ -871,199 +871,199 @@ Active itself nearest(1): 0
 Active itself count(1,0): 1
 ~~~
 
-### Vì sao tìm centroid không tràn stack theo độ sâu cây gốc?
+### Why Doesn't Finding Centroids Overflow the Stack on Deep Original Trees?
 
-Phương thức `findCentroid` dùng `ArrayDeque` để duyệt thành phần, ghi `parentScan` và danh sách `order`. Sau khi biết thứ tự, nó đi ngược `order` để cộng `subtreeSize` cho cha. Không có đệ quy DFS theo từng cạnh cây.
+`findCentroid` uses `ArrayDeque` to traverse the component, recording `parentScan` and `order`. Once the ordering is ready, it scans `order` backward to accumulate `subtreeSize` into parents. There is no recursive DFS stepping edge by edge along the tree.
 
-Lúc `decompose` xây khoảng cách, nó cũng dùng stack chứa `Walk(vertex,parent,distance)`. Chỉ **lời gọi decompose trên một thành phần sau khi bỏ centroid** mới là đệ quy; mỗi nhánh có kích thước ≤m/2 nên độ sâu O(log n).
+When `decompose` computes distances, it also uses a stack of `Walk(vertex,parent,distance)`. Only the **recursive `decompose` calls on subcomponents after removing the centroid** recurse; each branch has size `≤m/2`, so recursion depth is O(log n).
 
-### Tại sao parentScan được tái sử dụng?
+### Why Can `parentScan` Be Reused?
 
-Mỗi lần tìm centroid chỉ duyệt một **thành phần liên thông đang chưa bị loại**, là một cây. Tất cả đỉnh thuộc thành phần ấy được gán lại parentScan trong lần duyệt hiện tại; các đỉnh đã removed bị bỏ qua. Vì không có chu trình, kiểm tra neighbor≠parent là đủ. Sau khi tìm centroid, dữ liệu parentScan/subtreeSize không còn cần cho mức ấy; lời gọi decompose con có thể dùng lại mảng mà không phá dữ liệu còn dùng ở mức cha.
+Each centroid search traverses only an **unremoved connected component**, which is a tree. Every vertex in that component gets its `parentScan` overwritten during the current traversal; already-removed vertices are skipped. Because there are no cycles, checking `neighbor≠parent` suffices. Once the centroid is found, `parentScan` and `subtreeSize` are no longer needed at that level, so child `decompose` calls can reuse the arrays without corrupting data still needed at the parent level.
 
-### Vì sao cập nhật tại mọi Step?
+### Why Update Every `Step`?
 
-Mỗi active u đóng góp vào tất cả centroid tổ tiên c mà u nằm trong thành phần tại thời điểm chọn c. Nếu chỉ cập nhật centroid thấp nhất của u, câu hỏi từ một đỉnh v ở **nhánh khác** không thể thấy u qua centroid phân tách chung.
+Each active u contributes to every centroid ancestor c where u belonged to the component when c was selected. If you updated only u's lowest centroid, a query from a vertex v in **another branch** would never see u at their shared separating centroid.
 
-### Vì sao không tạo Fenwick cho từng đỉnh/nhóm bất kỳ?
+### Why Not Build a Single Fenwick Tree for Arbitrary Vertices/Groups?
 
-`All[c]` có các tọa độ của những đỉnh thuộc **thành phần ban đầu của centroid c**, còn `Sub[c][b]` có tọa độ của **nhánh b** trong chính thành phần ấy. Những tập đó là dữ liệu **tĩnh** theo cây gốc và không phụ thuộc trạng thái active; chỉ giá trị đếm trong Fenwick thay đổi.
+`All[c]` holds coordinates for vertices in the **initial component of centroid c**, while `Sub[c][b]` holds coordinates for **branch b** within that same component. Those sets are **static** properties of the original tree and independent of active flags; only counts inside the Fenwick trees change.
 
-### Vì sao có TreeMap lẫn Fenwick?
+### Why Maintain Both `TreeMap` and Fenwick Trees?
 
-`TreeMap` cho phép lấy khoảng cách **nhỏ nhất** và xóa một lần xuất hiện khi toggle. `Fenwick` cho phép đếm số khoảng cách **≤ngưỡng bất kỳ**. Một min không trả số lượng, còn Fenwick có thể tìm min bằng kỹ thuật khác nhưng code này giữ hai cấu trúc để làm rõ hai dạng truy vấn và chứng minh độc lập.
+`TreeMap` supports querying the **minimum** distance and removing one occurrence when toggling. `Fenwick` supports counting distances **`≤any threshold`**. A single min does not return counts, and while Fenwick can find a minimum using other techniques, keeping both clarifies the two query types and allows independent reasoning.
 
-## 13. Những trường hợp biên cần xử lý
+## 13. Edge Cases to Handle
 
-| Trường hợp | Kết quả/điểm cần nhớ |
+| Case | Result / Point to Remember |
 |---|---|
-| n=1, không cạnh | Có một centroid là đỉnh 0 |
-| Chưa active đỉnh nào | nearest(v)=−1, countWithin(v,k)=0 |
-| Active chính v | nearest(v)=0, countWithin(v,0)≥1 |
-| Toggle(v) hai lần | Trạng thái quay lại ban đầu |
-| Hai đỉnh cùng dist tới centroid | TreeMap cần tần suất, không xóa cả khóa |
-| k<0 | countWithin(v,k)=0 |
-| k=0 | Chỉ tính chính v nếu active |
-| k≥n−1 | countWithin(v,k)=số active toàn cây |
-| Cây đường thẳng | Centroid depth vẫn O(log n) |
-| Cây hình sao | Centroid gốc thường là trung tâm hình sao |
-| Cây có hai centroid hợp lệ | Chọn một trong hai, kết quả truy vấn vẫn đúng |
-| Đỉnh không hợp lệ | API ném IllegalArgumentException |
-| Danh sách cạnh tạo chu trình hoặc trùng cạnh gây chu trình | Input bị từ chối |
-| Danh sách không đủ n−1 cạnh | Input bị từ chối |
-| Cây rất sâu | DFS iterative tránh recursion theo cây gốc |
-| Query bán kính lớn | Kết quả không vượt số đỉnh active |
-| Nhiều thao tác bật/tắt cùng một đỉnh | Không bị âm tần suất nếu logic toggle đúng |
+| `n=1`, no edges | Single centroid is vertex 0 |
+| No active vertices | `nearest(v)=−1`, `countWithin(v,k)=0` |
+| v itself active | `nearest(v)=0`, `countWithin(v,0)≥1` |
+| `toggle(v)` twice | State reverts to original |
+| Two vertices at same distance to centroid | `TreeMap` needs frequencies; do not delete whole key |
+| `k<0` | `countWithin(v,k)=0` |
+| `k=0` | Counts only v itself if active |
+| `k≥n−1` | `countWithin(v,k)` equals total active vertices in tree |
+| Path tree | Centroid depth remains O(log n) |
+| Star tree | Root centroid is normally the star's center |
+| Tree with two valid centroids | Picking either gives valid query results |
+| Invalid vertex | API throws `IllegalArgumentException` |
+| Edge list with cycle or duplicate edges forming cycle | Input rejected |
+| Edge list without `n−1` edges | Input rejected |
+| Very deep tree | Iterative DFS avoids recursion along original depth |
+| Large-radius query | Result never exceeds total active count |
+| Repeated toggling of same vertex | Frequencies never go negative if toggle logic is sound |
 
-### Đầu vào có trọng số cạnh
+### Weighted-Edge Inputs
 
-Phiên bản trình bày dùng cạnh đơn vị. Với cây **có trọng số không âm**, ý tưởng centroid decomposition vẫn dùng được, nhưng phải:
+The version presented uses unit edges. For trees with **nonnegative edge weights**, the centroid decomposition idea still works, provided you:
 
-- Lưu **khoảng cách trọng số từ c tới u**, thường dùng `long` hoặc số chính xác hơn.
-- Kiểm soát tràn ở phép cộng trọng số/ứng viên.
-- Nén tọa độ kiểu long trong Fenwick; xử lý bán kính k theo cùng kiểu.
-- Giữ dữ liệu nhánh theo centroid như trước.
+- Store **weighted distances from c to u**, typically in `long` or a wider numeric type.
+- Guard against overflow when summing weights or candidate distances.
+- Coordinate-compress `long` distances in Fenwick trees and type radius k correspondingly.
+- Maintain per-centroid branch structures as before.
 
-Nếu có **cạnh trọng số âm**, khoảng cách trên cây theo tổng cạnh không còn là **metric không âm**; bất đẳng thức tam giác dùng trong chứng minh `nearest` qua centroid không còn được bảo đảm khi c không nằm trên đường u↔v. Vì vậy **không được áp dụng nguyên công thức min không lọc nhánh** cho trọng số âm. Có thể cần thuật toán/biến đổi khác phù hợp với bài toán.
+If **negative-weight edges** exist, tree path sums are no longer a **nonnegative metric**; the triangle inequality used to prove `nearest` across centroids is no longer guaranteed when c does not lie on `u↔v`. Therefore **you must not apply the unfiltered min formula as-is** with negative weights. Different algorithms or transformations tailored to the problem may be required.
 
-## 14. Các biến thể cần phân biệt
+## 14. Variants to Distinguish
 
-### 14.1. Chỉ thêm đỉnh đánh dấu, không xóa
+### 14.1. Mark-Only Vertices (No Unmarking)
 
-Nếu mỗi đỉnh chỉ đổi inactive→active một lần, tại mỗi centroid c có thể giữ:
+If each vertex transitions `inactive→active` at most once, each centroid c can simply store:
 
 **`best[c]=min_{u active}dist(c,u)`**.
 
-Khi mark(u), cập nhật best[c] qua mọi centroid tổ tiên của u. Khi query(v), trả min `dist(v,c)+best[c]`. Mỗi thao tác chỉ qua O(log n) centroid, không cần TreeMap hoặc Fenwick. Nhưng mô hình này **không hỗ trợ unmark** đúng, vì giá trị min cũ có thể do một đỉnh đã tắt tạo ra.
+When marking u, update `best[c]` across all centroid ancestors of u. When querying v, return the minimum `dist(v,c)+best[c]`. Each operation touches only O(log n) centroids without `TreeMap` or Fenwick trees. However, this model **does not support unmarking** properly, because the stored minimum could belong to a vertex that was turned off.
 
-### 14.2. Tổng khoảng cách tới mọi đỉnh active
+### 14.2. Sum of Distances to All Active Vertices
 
-Muốn tính **`sum_{u active}dist(v,u)`**, tại mỗi centroid lưu **số lượng** và **tổng khoảng cách từ centroid tới các đỉnh active**, kèm các đại lượng tương ứng theo nhánh. Khi query(v), cộng **`sumDist[c]+count[c]·dist(v,c)`**, rồi trừ bản sao của nhánh chứa v. Đây là phiên bản cộng–trừ tương tự countWithin, nhưng giá trị cần lưu và phép tính khác. Với số active lớn, tổng có thể cần `long` hoặc kiểu rộng hơn.
+To compute **`sum_{u active}dist(v,u)`**, store at each centroid the **count** and **sum of distances from the centroid to active vertices**, along with the corresponding per-branch aggregates. On querying v, add **`sumDist[c]+count[c]·dist(v,c)`**, then subtract the copy for v's branch. This is the same inclusion–exclusion pattern as `countWithin`, with different stored quantities and formulas. With many active vertices, sums may need `long` or wider types.
 
-### 14.3. Đếm cặp active có khoảng cách không quá k
+### 14.3. Counting Active Pairs Within Distance k
 
-Nếu đề hỏi số **cặp đỉnh active** có khoảng cách trong ngưỡng, thay vì `countWithin` từ một v, có thể áp dụng phân rã trọng tâm để đếm các cặp đi qua centroid, trừ cặp nằm cùng nhánh, hoặc kết hợp cấu trúc cập nhật nếu có thay đổi trạng thái. Nhưng một bài đếm **tất cả cặp sau mỗi toggle** có yêu cầu khác với query từ **một đỉnh**; cần phân tích cách duy trì kết quả toàn cục.
+If a problem asks for the number of **active vertex pairs** within distance threshold k rather than `countWithin` from a single vertex v, you can apply centroid decomposition to count pairs crossing each centroid while subtracting same-branch pairs, or pair with update structures if states change. Counting **all pairs after every toggle** is a different problem from querying **one vertex v**; analyze how to maintain the global total separately.
 
-### 14.4. Hỏi khoảng cách giữa hai đỉnh u,v
+### 14.4. Distance Between Two Fixed Vertices u,v
 
-Nếu cây cố định và truy vấn chỉ hỏi `dist(u,v)`, cách thường dùng là **LCA (lowest common ancestor)**. Sau khi chọn gốc, với độ sâu `depth`:
+If the tree is static and queries only ask for `dist(u,v)`, the standard approach is **LCA (lowest common ancestor)**. After rooting, with `depth`:
 
 **`dist(u,v)=depth[u]+depth[v]−2·depth[LCA(u,v)]`**
 
-cho cây không trọng số. Tiền xử lý binary lifting O(n log n), mỗi query O(log n); có những phương pháp LCA khác nhanh hơn tùy dữ liệu. Centroid decomposition không phải công cụ bắt buộc cho truy vấn đơn cặp này.
+for unweighted trees. Binary lifting takes O(n log n) preprocessing and O(log n) per query; faster LCA methods exist depending on needs. Centroid decomposition is unnecessary for single-pair distance queries.
 
-### 14.5. Cạnh hoặc cấu trúc cây thay đổi
+### 14.5. Dynamic Edges or Changing Tree Topology
 
-Code ở đây cho phép **trạng thái active đổi**, nhưng **các cạnh cây không đổi**. Nếu thêm/xóa cạnh, đổi trọng số, hoặc thay liên thông, mảng centroid và khoảng cách tiền xử lý có thể không còn đúng. Đó là bài toán **dynamic tree** khác, có thể cần link-cut tree, Euler-tour tree hoặc xây lại tùy tính chất cập nhật.
+The code here allows **active states to change**, while **tree edges remain fixed**. Adding/removing edges, changing weights, or changing connectivity invalidates precomputed centroids and distances. That is a different **dynamic tree** problem, potentially requiring link-cut trees, Euler-tour trees, or rebuilding depending on the update workload.
 
-### 14.6. Truy vấn khoảng cách chính xác bằng k
+### 14.6. Queries at Distance Exactly k
 
-Với `countWithin(v,k)` trả số active có dist≤k, có thể tính:
+When `countWithin(v,k)` returns the active count with `dist≤k`, you can compute:
 
 **`countExactly(v,k)=countWithin(v,k)−countWithin(v,k−1)`**,
 
-khi k≥0. Với k=0, `countWithin(v,−1)=0`. Nếu k là `Integer.MIN_VALUE` trong Java thì k−1 tràn; nên xử lý k<0 trước, hoặc dùng kiểu rộng hơn khi biến thể cho phép k ngoài phạm vi.
+for `k≥0`. For `k=0`, `countWithin(v,−1)=0`. If `k` is `Integer.MIN_VALUE` in Java, `k−1` overflows; handle `k<0` first, or use a wider type if a variant allows out-of-range k.
 
-## 15. Những lỗi phổ biến
+## 15. Common Mistakes
 
-1. **Nhầm centroid với trung tâm theo eccentricity:** tiêu chí centroid dùng **kích thước các phần sau khi bỏ đỉnh**, không phải tối đa khoảng cách.
-2. **Không tính phần phía cha khi tìm centroid:** một đỉnh có cây con nhỏ vẫn có phần còn lại rất lớn.
-3. **Không loại centroid trước khi duyệt nhánh:** có thể quay lại qua centroid và lặp vô hạn.
-4. **Chỉ lưu khoảng cách trên cây trọng tâm:** truy vấn cần `dist_G(v,c)` trong **cây gốc**.
-5. **Không lưu Step cho centroid chính nó:** mất trường hợp dist=0, countWithin(v,0).
-6. **Không nhận diện nhánh chứa v tại c:** không thể trừ phần bị đếm trùng.
-7. **Sử dụng branch của cây trọng tâm thay cho nhánh gốc tại c một cách không chứng minh:** cần định nghĩa nhánh theo thành phần khi bỏ c.
-8. **Đếm bằng tổng All[c] mà không trừ Sub[c][b]:** một u có thể bị đếm nhiều lần.
-9. **Sub lưu dist(u,b) thay vì dist(u,c):** ngưỡng so sánh k−dist(v,c) không còn đúng.
-10. **Dùng Set thay vì multiset cho nearest:** xóa một đỉnh làm mất khoảng cách trùng của đỉnh khác còn active.
-11. **Chỉ cập nhật centroid gần nhất của u:** không cập nhật tại các centroid tổ tiên chung với v.
-12. **Quên hoàn tác Fenwick của Sub khi unmark:** countWithin sai sau toggle.
-13. **Không kiểm tra active[v] trước khi chọn dấu ±1:** có thể tạo tần suất âm.
-14. **Thấy một ứng viên nearest qua c lớn hơn đường thật rồi sửa công thức tùy tiện:** ứng viên có thể lớn hơn, nhưng lấy min qua các centroid bảo đảm có một ứng viên chính xác.
-15. **Dùng sum qua centroid thay cho min trong nearest:** hoàn toàn khác bài toán.
-16. **Sai lower_bound/upper_bound khi đếm ≤k:** nếu dùng lower_bound sẽ bỏ sót đúng các đỉnh cách bằng k.
-17. **Không nén tọa độ riêng cho centroid/nhánh:** khoảng cách tĩnh ở mỗi hệ quy chiếu khác nhau.
-18. **Tràn khoảng cách/trung gian ở biến thể cây có trọng số:** chọn kiểu số phù hợp.
-19. **Cho phép cạnh âm mà vẫn dùng chứng minh bất đẳng thức tam giác:** công thức nearest có thể sai.
-20. **Coi chuỗi centroid ancestor là đường trong cây gốc:** đường centroid tree là cấu trúc phân cấp khác.
-21. **DFS đệ quy sâu theo cây gốc:** cây đường thẳng có thể gây tràn stack.
-22. **Dùng thuật toán cho cây với đồ thị có chu trình:** parent check không đủ tránh lặp, centroid invariant không còn áp dụng trực tiếp.
-23. **Quên n=1 hoặc k<0:** lỗi chỉ số và trả kết quả âm giả.
-24. **Không tính chi phí sorting Fenwick khi phân tích build:** bản này có cận build O(n log² n), không chỉ O(n log n).
-25. **Tắt một đỉnh rồi vẫn để tần suất 1 trong TreeMap:** nearest có thể trả khoảng cách tới đỉnh không còn active.
+1. **Confusing centroid with eccentricity center:** the centroid criterion uses **remaining component sizes after removal**, not maximum distance.
+2. **Omitting the parent side when finding a centroid:** a vertex with small child subtrees can still have a huge parent-side remainder.
+3. **Not marking the centroid removed before traversing branches:** traversals can cross back through the centroid and loop infinitely.
+4. **Storing distances in the centroid tree instead of the original tree:** queries need `dist_G(v,c)` in the **original tree**.
+5. **Omitting the `Step` for the centroid itself:** breaks `dist=0` and `countWithin(v,0)`.
+6. **Not recording which branch contains v at c:** prevents subtracting the overcounted branch.
+7. **Using centroid-tree branches instead of original-tree branches at c without justification:** branches must be defined by components after removing c.
+8. **Summing `All[c]` without subtracting `Sub[c][b]`:** a vertex u gets counted multiple times.
+9. **Having `Sub` store `dist(u,b)` instead of `dist(u,c)`:** threshold `k−dist(v,c)` becomes inconsistent.
+10. **Using a `Set` instead of a multiset for `nearest`:** removing one vertex erases a shared distance still held by another active vertex.
+11. **Updating only u's nearest centroid:** fails to update shared ancestor centroids visible to v in another branch.
+12. **Forgetting to undo `Sub` Fenwick trees when unmarking:** corrupts `countWithin` after toggling.
+13. **Not checking `active[v]` before picking `±1`:** can drive frequencies negative.
+14. **Seeing a candidate in `nearest` via c exceed the true distance and altering the formula ad hoc:** individual candidates can overestimate, yet taking the minimum over all centroids guarantees an exact candidate exists.
+15. **Summing across centroids instead of taking min in `nearest`:** solves a completely different problem.
+16. **Confusing `lower_bound`/`upper_bound` when counting `≤k`:** using `lower_bound` misses vertices at distance exactly k.
+17. **Failing to coordinate-compress per centroid and branch:** static distance sets differ across reference points.
+18. **Overflowing distances or intermediate sums in weighted variants:** pick appropriately wide numeric types.
+19. **Allowing negative edges while keeping the triangle-inequality proof:** `nearest` can return wrong answers.
+20. **Treating the centroid ancestor chain as a path in the original tree:** centroid tree links form a separate hierarchy.
+21. **Deep recursive DFS along the original tree:** path trees can cause stack overflow.
+22. **Applying tree algorithms to cyclic graphs:** parent checks cannot prevent loops and centroid invariants fail.
+23. **Forgetting `n=1` or `k<0`:** indexing bugs and bogus negative answers.
+24. **Ignoring Fenwick coordinate-sorting cost in build complexity:** this implementation has build bound O(n log² n), not just O(n log n).
+25. **Leaving frequency 1 in `TreeMap` after deactivating a vertex:** `nearest` can return the distance to an inactive vertex.
 
-## 16. Kiểm thử độc lập bằng BFS
+## 16. Independent Testing with BFS
 
-Một kiểm thử chất lượng tốt cần đối chiếu với **thuật toán khác** trên cây nhỏ, thay vì tự so hai phiên bản centroid decomposition cùng logic.
+A quality test suite should compare against a **different algorithm** on small trees, rather than comparing two centroid decomposition implementations sharing the same logic.
 
-Với cây không trọng số và n nhỏ, tiền tính ma trận khoảng cách bằng **BFS từ từng đỉnh**:
+For small unweighted trees, precompute an all-pairs distance matrix using **BFS from every vertex**:
 
-1. Với mỗi s, chạy BFS trên adjacency list để tính `dist[s][v]`.
-2. Duy trì mảng boolean `active[v]` đơn giản theo các lần toggle.
-3. Sau mỗi thao tác hỏi:
-   - `expectedNearest=min(dist[v][u])` qua những u active, hoặc −1 nếu rỗng.
+1. From each s, run BFS on the adjacency list to compute `dist[s][v]`.
+2. Maintain a simple boolean array `active[v]` across toggles.
+3. After each operation, check:
+   - `expectedNearest=min(dist[v][u])` over active u, or `−1` if none.
    - `expectedCount=Σ_{u active}[dist[v][u]≤k]`.
-4. So các kết quả với `nearest` và `countWithin` của centroid decomposition.
+4. Compare both against `nearest` and `countWithin` from centroid decomposition.
 
-Chi phí của oracle là O(n²) để tiền tính tất cả BFS trên cây, và O(n) mỗi query, nhưng với n≤30 trong test thì rất nhẹ và độc lập với công thức cộng–trừ theo centroid.
+The oracle takes O(n²) to precompute all BFS runs and O(n) per query, which is light for `n≤30` in tests and completely independent of centroid inclusion–exclusion.
 
-### Gợi ý kiểm thử ngẫu nhiên
+### Random Testing Suggestions
 
-Để sinh cây ngẫu nhiên **chắc chắn liên thông và không chu trình**, cho `v=1..n−1` chọn cha `p_v∈[0,v−1]` và thêm cạnh `(v,p_v)`. Tạo nhiều dạng cây: hình sao, đường thẳng, cây nhị phân, cây ngẫu nhiên mất cân đối.
+To generate random trees **guaranteed connected and acyclic**, for `v=1..n−1` pick parent `p_v∈[0,v−1]` and add edge `(v,p_v)`. Include multiple shapes: stars, paths, binary trees, and skewed random trees.
 
-Sau đó xen kẽ:
+Then interleave:
 
-- Toggle một đỉnh ngẫu nhiên, kể cả toggle **hai lần liên tiếp**.
-- Hỏi nearest từ một đỉnh ngẫu nhiên, kể cả khi chưa active hoặc khi chính v active.
-- Hỏi countWithin với radius âm, bằng 0, sát đường kính và lớn hơn n.
-- Bật nhiều đỉnh có **cùng khoảng cách đến một centroid**, rồi tắt từng đỉnh để kiểm tra tần suất.
-- Kiểm tra tính chất `countWithin(v,k)` **không giảm** theo k.
-- Kiểm tra `0≤countWithin(v,k)≤activeCount`.
-- Khi activeCount>0, `0≤nearest(v)≤n−1`.
-- Khi k≥n−1, `countWithin(v,k)=activeCount`.
-- Khi k=0, `countWithin(v,0)` bằng 1 nếu v active, ngược lại 0.
+- Toggle a random vertex, including toggling **twice in a row**.
+- Query `nearest` from a random vertex, both when none are active and when v itself is active.
+- Query `countWithin` with negative radius, radius 0, near-diameter radius, and radius `>n`.
+- Activate multiple vertices with the **same distance to a centroid**, then deactivate them one by one to check multiplicity handling.
+- Check that `countWithin(v,k)` is **non-decreasing** in k.
+- Check `0≤countWithin(v,k)≤activeCount`.
+- When `activeCount>0`, `0≤nearest(v)≤n−1`.
+- When `k≥n−1`, `countWithin(v,k)=activeCount`.
+- When `k=0`, `countWithin(v,0)` is 1 if v is active, else 0.
 
-### Ca biên riêng cho input và tính đúng
+### Edge Cases for Input and Correctness
 
-| Input | Kết quả |
+| Input | Result |
 |---|---|
-| n=1, edges rỗng | Cây hợp lệ, một centroid |
-| n=0 | Bị từ chối theo hợp đồng |
-| Thiếu cạnh, edges.length≠n−1 | Bị từ chối |
-| Cạnh u=u | Bị từ chối như chu trình |
-| Cạnh song song tạo chu trình trong tập n−1 cạnh | Bị từ chối |
-| Endpoint âm hoặc ≥n | Bị từ chối |
-| Toggle đỉnh ngoài phạm vi | IllegalArgumentException |
-| Query v ngoài phạm vi | IllegalArgumentException |
-| Không active | nearest=-1 và count=0 |
-| Toggle hai lần | Quay lại trạng thái cũ, không còn tần suất |
-| Nhiều active cùng khoảng cách | TreeMap giữ đúng bội số |
-| n lớn, đường thẳng sâu | Không dùng DFS recursion theo độ sâu gốc |
+| `n=1`, empty edges | Valid tree, one centroid |
+| `n=0` | Rejected per contract |
+| Missing edges, `edges.length≠n−1` | Rejected |
+| Edge `u=u` | Rejected as cycle |
+| Parallel edge forming cycle in `n−1` edges | Rejected |
+| Endpoint negative or `≥n` | Rejected |
+| Toggle out-of-range vertex | `IllegalArgumentException` |
+| Query out-of-range v | `IllegalArgumentException` |
+| No active vertices | `nearest=-1` and `count=0` |
+| Toggle twice | Reverts to prior state, zero remaining frequency |
+| Multiple active vertices at equal distance | `TreeMap` preserves multiplicity |
+| Large n, deep path | No DFS recursion along original depth |
 
-### Kiểm tra chiều sâu centroid tree
+### Checking Centroid Tree Depth
 
-Có thể đếm `steps[v].size()` cho từng v. Với n≥1, số mức là O(log n). Nếu kết quả lớn gần n trên cây đường thẳng, nhiều khả năng ta đang chọn đỉnh chia sai hoặc không loại centroid đúng lúc.
+You can inspect `steps[v].size()` for every v. For `n≥1`, the level count is O(log n). If it approaches n on a path tree, you are likely choosing the wrong split vertex or failing to mark centroids removed on time.
 
-Nên kiểm tra điều kiện **max component size ≤ m/2** ở mỗi bước phân rã trên cây nhỏ. Một thuật toán có thể vẫn trả kết quả truy vấn đúng nếu cấu trúc phân rã chưa cân bằng, nhưng sẽ mất bảo đảm về **độ phức tạp logarit**.
+On small trees, verify **`max component size ≤ m/2`** at every decomposition step. An unbalanced decomposition can still answer queries accurately while silently losing its **logarithmic complexity guarantee**.
 
-## 17. Checklist khi giải bài khoảng cách bằng centroid decomposition
+## 17. Checklist for Solving Distance Problems with Centroid Decomposition
 
-- Cấu trúc đầu vào có thực sự là **cây tĩnh**, không phải đồ thị tổng quát?
-- Khoảng cách là số cạnh hay tổng trọng số? Có cạnh âm không?
-- Centroid được chọn theo kích thước thành phần **sau khi loại**, có kiểm tra cả phía cha?
-- Sau khi chọn centroid, có đánh dấu removed và chỉ duyệt các thành phần chưa bị loại?
-- Mỗi đỉnh có lưu đầy đủ **tổ tiên centroid, dist gốc, branch ở centroid**?
-- Độ sâu cây trọng tâm có O(log n), tổng Step O(n log n)?
-- Với nearest, có lưu đủ bội số nếu hai active cùng dist tới centroid?
-- Toggle bật/tắt có cập nhật **mọi Step** của đỉnh và hoàn tác đủ TreeMap/Fenwick?
-- Với countWithin, có All[c] và Sub[c][branch] với **cùng hệ khoảng cách từ c**?
-- Khi tính countWithin, có dùng `All.countLE(k−d)−Sub.countLE(k−d)` theo từng Step?
-- Khi branch=−1 (v=c), có **không trừ Sub**?
-- Fenwick có tìm **upper bound** đúng cho điều kiện ≤?
-- K âm, tập active rỗng, n=1 và đỉnh tự active có đúng?
-- Tất cả cập nhật có nằm trong O(log² n) và có phân tích chi phí build sorting?
-- Nếu chỉ có truy vấn dist(u,v), LCA có đơn giản hơn không?
-- Nếu có thêm/xóa cạnh hoặc đổi trọng số, có hiểu cấu trúc tiền xử lý phải xây lại/đổi thuật toán?
-- Đã đối chiếu với BFS brute-force trên cây nhỏ và các chuỗi toggle ngẫu nhiên chưa?
+- Is the input structure truly a **static tree**, not a general graph?
+- Is distance measured in edge count or weight sum? Could negative edges exist?
+- Is the centroid selected by component sizes **after removal**, checking the parent side too?
+- Once chosen, is the centroid marked removed and do subsequent traversals ignore removed vertices?
+- Does each vertex store its **centroid ancestors, original-tree distance, and branch at each centroid**?
+- Is the centroid tree depth O(log n), with total `Step`s O(n log n)?
+- For `nearest`, do you track multiplicities when two active vertices share the same distance to a centroid?
+- Does `toggle` update **every `Step`** of the vertex and cleanly undo both `TreeMap` and Fenwick trees?
+- For `countWithin`, do `All[c]` and `Sub[c][branch]` both measure **distance from centroid c**?
+- When computing `countWithin`, do you add `All.countLE(k−d)−Sub.countLE(k−d)` per `Step`?
+- When `branch=−1` (`v=c`), do you **skip subtracting `Sub`**?
+- Does Fenwick search use **upper bound** properly for `≤`?
+- Are negative k, empty active sets, `n=1`, and self-active vertices handled cleanly?
+- Do all updates stay within O(log² n), and is build sorting cost accounted for?
+- If queries only ask for `dist(u,v)`, would LCA be simpler?
+- If edges or weights change, is it clear preprocessing must be rebuilt or replaced?
+- Have you cross-checked against brute-force BFS on small trees and random toggle sequences?
 
-**Kết luận:** phân rã trọng tâm tách cây thành các thành phần kích thước không quá một nửa, tạo một cây centroid có chiều cao **O(log n)**. Với mỗi đỉnh, lưu khoảng cách tới các centroid tổ tiên và nhánh mà đỉnh thuộc tại từng centroid. Truy vấn **nearest active** lấy min qua các khoảng cách “đi qua centroid”, chính xác nhờ bất đẳng thức tam giác và sự tồn tại một centroid chung nằm trên đường đi của cặp đỉnh tối ưu. Truy vấn **đếm active trong bán kính** dùng **All trừ Sub theo nhánh** để mỗi cặp được tính đúng một lần, có thể thực hiện bằng Fenwick trên các tọa độ khoảng cách đã nén. Bản Java hỗ trợ **toggle**, **nearest** và **countWithin** trong **O(log² n)** mỗi thao tác, sau tiền xử lý **O(n log² n)** và bộ nhớ **O(n log n)**; các bảo đảm này phụ thuộc việc đầu vào là **cây có độ dài cạnh không âm**, và ví dụ sử dụng độ dài cạnh bằng 1.
+**Conclusion:** centroid decomposition splits a tree into components of at most half size, creating a centroid tree of height **O(log n)**. For each vertex, it stores distances to centroid ancestors and the branch containing the vertex at each centroid. **`nearest` active** queries take the minimum over “via centroid” walks, which is exact by the triangle inequality and the existence of a common centroid on the optimal pair's path. **Radius counting** uses **`All` minus branch `Sub`** so each vertex is counted at most once, implemented with Fenwick trees over compressed distance coordinates. The Java implementation supports **`toggle`**, **`nearest`**, and **`countWithin`** in **O(log² n)** per operation after **O(n log² n)** preprocessing and **O(n log n)** memory; these guarantees assume the input is a **tree with nonnegative edge lengths**, and the demo uses unit edge lengths of 1.

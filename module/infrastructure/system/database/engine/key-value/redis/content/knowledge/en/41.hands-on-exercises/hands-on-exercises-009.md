@@ -1,46 +1,46 @@
-# Tích hợp Spring Boot với cache, metrics và kiểm thử Redis
+# Integrating Spring Boot with Cache, Metrics, and Redis Testing
 
-Bài thực hành xây một dịch vụ Spring Boot đọc sản phẩm qua Spring Cache, dùng Redis làm nơi lưu entry và Micrometer để quan sát. Kiểm thử tích hợp phải đi qua Spring proxy và Redis server thật, đồng thời kiểm tra dữ liệu, TTL, số lần tải nguồn và metric có ý nghĩa.
+This hands-on exercise builds a Spring Boot service that reads products through Spring Cache, using Redis to store entries and Micrometer for observability. Integration tests must go through the Spring proxy and a real Redis server, while verifying data, TTL, source load counts, and meaningful metrics.
 
-Một hệ thống có cache hit nhưng không biết nguồn bị gọi bao nhiêu lần vẫn khó chẩn đoán. Một test mock Redis rồi xác minh annotation có mặt cũng chưa chứng minh serializer, namespace và TTL hoạt động. Bài học nối các phần này trong một luồng có thể kiểm chứng từ đầu tới cuối.
+A system with cache hits that cannot tell how many times the source is called remains hard to diagnose. A test that mocks Redis and verifies an annotation is present also does not prove the serializer, namespace, and TTL work. The lesson connects these pieces in an end-to-end verifiable flow.
 
-Các ví dụ lấy Java 17, Spring Boot 3.2.5, Spring Data Redis 3.2 và Redis 7.2.4 làm mốc cụ thể. Đây là bộ mốc để giải thích API, không phải yêu cầu dùng nguyên các phiên bản đó cho mọi dự án. Nếu dùng dòng khác, cần đối chiếu dependency management và API tương ứng.
+Examples take Java 17, Spring Boot 3.2.5, Spring Data Redis 3.2, and Redis 7.2.4 as concrete baselines. These are a baseline set for explaining APIs, not a requirement to use those exact versions in every project. If using another release line, cross-check the corresponding dependency management and APIs.
 
-## 1. Mục tiêu và phạm vi bài
+## 1. Exercise Objectives and Scope
 
-Ứng dụng cần:
+The application must:
 
-1. Đọc sản phẩm theo ID qua một service do Spring quản lý.
-2. Cache kết quả có sản phẩm và không tồn tại bằng envelope JSON tường minh.
-3. Dùng TTL khác nhau cho hai loại kết quả.
-4. Có một thao tác invalidation đi qua proxy.
-5. Đo số lần tra cứu ở service facade, độ trễ và số lần tải nguồn.
-6. Dùng Testcontainers chạy Redis thật cho integration test.
-7. Kiểm chứng cache hit, negative hit, expiration, eviction và lỗi nguồn.
+1. Read a product by ID through a Spring-managed service.
+2. Cache both product-present and not-found results using an explicit JSON envelope.
+3. Use different TTLs for the two result types.
+4. Have an invalidation operation that passes through the proxy.
+5. Measure lookup count at the service facade, latency, and source load count.
+6. Use Testcontainers to run real Redis for integration tests.
+7. Verify cache hit, negative hit, expiration, eviction, and source errors.
 
-Nguồn sản phẩm trong bài là một adapter đơn giản hoặc mock có kiểm soát. Redis là server thật. Cách tách này giúp kiểm tra tích hợp cache mà không cần đưa mọi chi tiết database vào cùng bài; nó không chứng minh transaction database hoặc failover đã được kiểm thử.
+The product source in the exercise is a simple adapter or controllable mock. Redis is a real server. This separation allows testing cache integration without bringing every database detail into the same exercise; it does not prove database transactions or failover have been tested.
 
-## 2. Luồng thành phần
+## 2. Component Flow
 
 ```mermaid
 flowchart LR
-    C[Controller hoặc test caller] --> F[ProductQueryFacade và metric]
+    C[Controller or test caller] --> F[ProductQueryFacade and metrics]
     F --> P[Spring cache proxy]
-    P --> S[ProductCacheService khi miss]
+    P --> S[ProductCacheService on miss]
     S --> D[ProductSource]
     P --> M[RedisCacheManager]
-    M --> R[Redis thật]
+    M --> R[Real Redis]
     F --> G[MeterRegistry]
     S --> G
 ```
 
-Facade luôn được gọi nên đo được mọi lần tra cứu của đường này. Thân phương thức cache chỉ chạy khi cần tải nguồn, nên counter đặt ở đó có ý nghĩa khác.
+The facade is always called so it measures every lookup along this path. The cache method body runs only when loading from the source is needed, so the counter placed there has a different meaning.
 
-Không gọi phương thức `@Cacheable` bằng `new` hoặc lời gọi nội bộ cùng bean rồi mong proxy tham gia theo chế độ mặc định.
+Do not call `@Cacheable` methods via `new` or self-invocation inside the same bean and expect the proxy to participate under default mode.
 
-## 3. Dependency và cấu hình môi trường
+## 3. Dependencies and Environment Configuration
 
-Với dự án đã dùng dependency management của Boot tương ứng:
+For a project already using the corresponding Boot dependency management:
 
 ```kotlin
 dependencies {
@@ -58,9 +58,9 @@ tasks.test {
 }
 ```
 
-Các dependency không có version dựa vào cơ chế quản lý phiên bản đã cấu hình của dự án. Không tự ghép một tập Spring Data, Lettuce và Jackson không tương thích.
+Versionless dependencies rely on the project's configured version management mechanism. Do not mix an incompatible combination of Spring Data, Lettuce, and Jackson.
 
-Cấu hình local minh họa:
+Illustrative local configuration:
 
 ```yaml
 spring:
@@ -82,13 +82,13 @@ management:
       show-details: never
 ```
 
-Nếu môi trường yêu cầu ACL/TLS, bổ sung cấu hình tương ứng và cấp credential qua nguồn phù hợp. Không ghi password vào source hoặc log URI đầy đủ.
+If the environment requires ACL/TLS, add corresponding configuration and supply credentials through an appropriate source. Do not hardcode passwords in source code or log full URIs.
 
-Endpoint Actuator cần phạm vi truy cập đúng môi trường. Bài local dùng nó để quan sát; không suy ra mọi metric/health detail nên được công khai trong triển khai thật.
+Actuator endpoints need environment-appropriate access scoping. The local exercise uses them for observation; do not assume all metrics/health details should be exposed publicly in real deployments.
 
-## 4. Model và nguồn sản phẩm
+## 4. Model and Product Source
 
-Các lớp ví dụ được đặt trong package mà application quét được.
+Example classes are placed in a package scanned by the application.
 
 ```java
 public record ProductView(String id, String displayName, long version) {
@@ -114,7 +114,7 @@ public record ProductLookup(boolean found, ProductView product) {
 }
 ```
 
-Nguồn:
+Source:
 
 ```java
 import java.util.Optional;
@@ -124,11 +124,11 @@ public interface ProductSource {
 }
 ```
 
-Một adapter local có thể dùng ConcurrentHashMap chứa dữ liệu mẫu. Trong test tích hợp cache, ta sẽ thay ProductSource bằng một mock có kết quả và số lần gọi kiểm soát được.
+A local adapter can use a ConcurrentHashMap holding sample data. In cache integration tests, we will replace ProductSource with a mock having controllable results and call counts.
 
-Không dùng null hoặc exception để biểu diễn không tồn tại theo một cách mơ hồ. `Optional.empty()` là kết quả vắng mặt hợp lệ; exception là lỗi và không được biến thành negative cache.
+Do not use null or exceptions to represent non-existence ambiguously. `Optional.empty()` is a valid absent outcome; an exception is an error and must not be turned into a negative cache entry.
 
-## 5. Bật cache trên application
+## 5. Enabling Caching on the Application
 
 ```java
 @SpringBootApplication
@@ -140,13 +140,13 @@ public class RedisExerciseApplication {
 }
 ```
 
-Các annotation thuộc Spring Boot và Spring Cache. Bật cache tạo cơ chế interception; vẫn cần cache manager, connection và serializer phù hợp.
+The annotations belong to Spring Boot and Spring Cache. Enabling caching sets up interception; you still need a suitable cache manager, connection, and serializer.
 
-Trong bài chỉ có một loại view công khai của sản phẩm và một phạm vi tenant đã xác định. Nếu mở rộng sang nhiều tenant, locale hoặc phân quyền khác nhau, key phải bao gồm các đầu vào làm thay đổi kết quả và các kiểm tra truy cập phải được đặt đúng ranh giới.
+In the exercise there is only one public product view type and one defined tenant scope. If expanding to multiple tenants, locales, or differing permissions, keys must include inputs that alter results and access checks must sit at the right boundary.
 
-## 6. Cấu hình RedisCacheManager, JSON và TTL theo kết quả
+## 6. Configuring RedisCacheManager, JSON, and Result-Based TTL
 
-Ở Spring Data Redis 3.2, có thể dùng TTL function để chọn hạn theo entry:
+In Spring Data Redis 3.2, a TTL function can choose expiration per entry:
 
 ```java
 import java.time.Duration;
@@ -202,26 +202,26 @@ public class ProductCacheConfiguration {
 }
 ```
 
-Quyết định của cấu hình:
+Configuration decisions:
 
-| Thành phần | Hợp đồng |
+| Component | Contract |
 |---|---|
 | Cache name | productLookup |
 | Prefix | exercise:v1:productLookup:: |
-| Key | String UTF-8 |
-| Value | JSON ProductLookup |
-| FOUND | TTL 60 giây |
-| ABSENT | TTL 5 giây |
-| Null | Không lưu |
-| Cache không khai báo | Không tự tạo để che tên viết sai |
+| Key | UTF-8 String |
+| Value | ProductLookup JSON |
+| FOUND | 60-second TTL |
+| ABSENT | 5-second TTL |
+| Null | Not cached |
+| Undeclared cache | Not auto-created to mask misspelled names |
 
-Null bị cấm nhưng ProductLookup.absent() vẫn là một object hợp lệ. Vì vậy, negative caching không dựa vào Java null marker.
+Null is disallowed, yet `ProductLookup.absent()` is still a valid object. Thus, negative caching does not rely on a Java null marker.
 
-Serializer của cache manager độc lập với một RedisTemplate khác trong ứng dụng. Nếu tự tạo manager như trên, đừng giả định mọi thuộc tính cache trong YAML tự được áp dụng thêm vào object này.
+The cache manager's serializer is independent of another RedisTemplate in the application. If building the manager explicitly like above, do not assume every cache property in YAML automatically applies on top of this object.
 
-TTL ngắn giúp bài thực hành quan sát nhanh. Giá trị thật cần dựa trên độ cũ chấp nhận, invalidation và tải nguồn.
+Short TTLs let the exercise observe expiration quickly. Real values should be based on acceptable staleness, invalidation, and source load.
 
-## 7. Service cache và counter gọi nguồn
+## 7. Cache Service and Source-Call Counter
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -250,18 +250,18 @@ public class ProductCacheService {
 
     @CacheEvict(cacheNames = "productLookup", key = "#p0")
     public void invalidate(String id) {
-        // Invalidation là tác dụng do proxy thực hiện.
+        // Invalidation is the side effect performed by the proxy.
     }
 }
 ```
 
-Counter sourceLookups đếm attempt tải nguồn đi qua thân phương thức, gồm cả attempt sau đó lỗi. Nó không phải tổng số request và không được diễn giải như số lần đọc thành công.
+The `sourceLookups` counter counts source load attempts passing through the method body, including attempts that subsequently fail. It is not total requests and must not be interpreted as successful read count.
 
-Khi ProductSource ném lỗi, phương thức không trả ProductLookup.absent(); vì thế lỗi nguồn không được lưu thành negative entry qua đường này.
+When `ProductSource` throws an error, the method does not return `ProductLookup.absent()`; therefore, source errors are not stored as negative entries through this path.
 
-`invalidate` cần được gọi qua bean Spring, không tự gọi trong cùng object rồi bỏ qua proxy theo chế độ thông thường.
+`invalidate` must be called through the Spring bean, not self-invoked within the same object bypassing the proxy under standard mode.
 
-## 8. Facade đo mọi lần tra cứu
+## 8. Facade Measuring Every Lookup
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -296,34 +296,34 @@ public class ProductQueryFacade {
 }
 ```
 
-Timer đếm và đo thời gian mọi lời gọi đi qua facade, gồm cả cache hit. Label outcome chỉ có một số giá trị hữu hạn.
+The Timer counts and measures duration for every call passing through the facade, including cache hits. The `outcome` label has only a finite set of values.
 
-Không đưa product ID, key đầy đủ hoặc exception message tùy ý vào metric label. Những giá trị đó có thể tạo rất nhiều chuỗi thời gian và làm tăng chi phí quan sát.
+Do not put product IDs, full keys, or arbitrary exception messages into metric labels. Those values can create huge numbers of time series and increase observability cost.
 
-`product.lookup` không tự là metric HTTP. Nếu controller gọi facade, một request HTTP còn có metric và thời gian của tầng web riêng. Test gọi facade trực tiếp không nên assert rằng đã tạo một request HTTP.
+`product.lookup` is not automatically an HTTP metric. If a controller calls the facade, an HTTP request also has its own web-layer metric and timing. Tests calling the facade directly should not assert that an HTTP request was created.
 
-## 9. Quan sát bằng Actuator
+## 9. Observing via Actuator
 
-Sau khi chạy ứng dụng local và phát một số lời gọi, xem danh sách metric được đăng ký qua endpoint metrics, rồi mở đúng metric theo tên thực tế.
+After running the application locally and issuing some calls, inspect the list of registered metrics via the metrics endpoint, then open the specific metric by its actual name.
 
-Hai metric tự tạo trong bài có tên trong MeterRegistry:
+The two custom metrics in the exercise are named in `MeterRegistry`:
 
 ```text
 product.lookup
 product.source.lookups
 ```
 
-Timer còn có nhiều phép đo như count và tổng thời gian theo registry/exporter. Không tự cộng trừ percentile của các metric khác nhau để suy ra một percentile mới.
+The Timer also exposes multiple measurements such as count and total time depending on registry/exporter. Do not add or subtract percentiles from different metrics to derive a new percentile.
 
-Cấu hình `enableStatistics()` bật thống kê cache cục bộ của RedisCacheManager. Actuator/Micrometer có thể bind metric cache theo auto-configuration và các thành phần thực tế. Cần xác minh cache đã được bind và tên/tag thật, không đoán một tên metric rồi coi dữ liệu thiếu là hit rate bằng không.
+`enableStatistics()` enables local cache statistics on `RedisCacheManager`. Actuator/Micrometer can bind cache metrics according to auto-configuration and actual components. Verify the cache is bound and check real names/tags rather than guessing a metric name and treating missing data as a zero hit rate.
 
-Cache được khởi tạo trước trong cấu hình giúp việc đăng ký rõ hơn. Cache được tạo động sau đó có thể cần được đăng ký theo cơ chế phù hợp.
+Pre-initializing caches in configuration makes registration clearer. Caches created dynamically later may need to be registered via an appropriate mechanism.
 
-Các thống kê cục bộ của một manager không tự là thống kê tổng của mọi instance ứng dụng. Nếu cần tổng hợp, phải thiết kế cách scrape và cộng đúng phạm vi.
+Local statistics from one manager are not automatically aggregate statistics across all application instances. If aggregation is needed, design scraping and summing within the proper scope.
 
-## 10. Dựng Redis thật cho integration test
+## 10. Spinning Up Real Redis for Integration Tests
 
-Test cần runtime container tương thích, khả năng có image và host/port truy cập được. Ví dụ:
+Tests require a compatible container runtime, image availability, and reachable host/port. Example:
 
 ```java
 @Testcontainers
@@ -352,15 +352,15 @@ class ProductCacheIntegrationTest {
 }
 ```
 
-Các annotation và lớp thuộc Spring Boot Test, Spring Test, Testcontainers và Spring Data Redis tương ứng. Test có thể import JUnit, AssertJ, Mockito và Awaitility từ các dependency test phù hợp của dự án.
+The annotations and classes belong to Spring Boot Test, Spring Test, Testcontainers, and Spring Data Redis respectively. Tests can import JUnit, AssertJ, Mockito, and Awaitility from the project's matching test dependencies.
 
-Mock ProductSource là có chủ đích để kiểm soát kết quả và số lần nguồn được gọi. Redis, cache manager, proxy và serializer vẫn là thật trong đường kiểm thử.
+Mocking `ProductSource` is intentional to control outcomes and call counts. Redis, the cache manager, the proxy, and the serializer remain real in the test path.
 
-Container và application context phải có vòng đời tương thích. Không để context được tái sử dụng với một port container đã dừng hoặc thay đổi. Không hard-code host port 6379 khi container ánh xạ ngẫu nhiên.
+Container and application context lifecycles must be compatible. Do not let a context be reused with a stopped or changed container port. Do not hardcode host port 6379 when the container maps a random port.
 
-## 11. Test cache hit và metric bằng delta
+## 11. Testing Cache Hit and Metrics Using Deltas
 
-Một test có thể thêm vào lớp trên:
+A test that can be added to the class above:
 
 ```java
 @Test
@@ -395,24 +395,24 @@ void positiveHitAvoidsAnotherSourceLookup() {
 }
 ```
 
-Đo delta tránh phụ thuộc counter tích lũy từ các test hoặc thao tác trước trong cùng context. ID ngẫu nhiên giúp test không hit dữ liệu cũ ngoài ý định.
+Measuring deltas avoids depending on accumulated counters from earlier tests or operations in the same context. Random IDs prevent tests from accidentally hitting stale data.
 
-Test vẫn có ngân sách thời gian môi trường: nếu tiến trình bị pause lâu hơn TTL, dữ liệu có thể hết hạn trước assertion. Cần timeout CI phù hợp và log rõ thay vì dùng TTL quá ngắn cho mọi ca.
+Tests still have an environment time budget: if a process pauses longer than the TTL, data can expire before assertions run. Appropriate CI timeouts and clear logging are needed instead of using overly short TTLs for every case.
 
-Việc cleanup StringRedisTemplate dùng đúng key UTF-8 đã xác định. Không dùng một pattern xóa rộng hoặc FLUSHDB trên Redis có thể được chia sẻ.
+Cleanup via `StringRedisTemplate` uses the exact determined UTF-8 key. Do not use a broad deletion pattern or `FLUSHDB` on a potentially shared Redis.
 
-## 12. Test negative cache và expiration
+## 12. Testing Negative Cache and Expiration
 
-Với ID mới và nguồn trả Optional.empty():
+With a new ID and the source returning `Optional.empty()`:
 
-1. Gọi facade hai lần ngay trong TTL.
-2. Cả hai trả ProductLookup có found=false.
-3. Nguồn chỉ được gọi một lần.
-4. JSON tồn tại trong Redis và PTTL thuộc cửa sổ negative entry.
-5. Poll có deadline tới khi key hết hạn.
-6. Gọi lại, nguồn được tải lần nữa.
+1. Call the facade twice within the TTL.
+2. Both return `ProductLookup` with `found=false`.
+3. Source is called only once.
+4. JSON exists in Redis and PTTL lies in the negative-entry window.
+5. Poll with a deadline until the key expires.
+6. Call again; the source is loaded once more.
 
-Ví dụ phần chờ:
+Waiting snippet example:
 
 ```java
 await().atMost(Duration.ofSeconds(15))
@@ -423,15 +423,15 @@ assertThat(afterExpiry.found()).isFalse();
 verify(source, times(2)).findById(id);
 ```
 
-`await` là static method của Awaitility. Phần setup và cleanup theo cùng mô hình ID riêng của test trước.
+`await` is a static method from Awaitility. Setup and cleanup follow the same per-test unique ID pattern as the previous test.
 
-Không chỉ sleep đúng năm giây rồi yêu cầu một notification đã được nhận. Điều đang kiểm tra là entry hết hiệu lực và lần đọc sau tải nguồn lại, không phải lịch phát sự kiện keyspace.
+Do not merely sleep an exact five seconds and assert a notification was received. What is being verified is that the entry expires and the subsequent read reloads from the source, not keyspace event delivery timing.
 
-Negative entry phải có object tường minh; nó không được hình thành từ lỗi nguồn hoặc một JSON không giải mã được.
+Negative entries must hold an explicit object; they must not arise from source errors or undecodable JSON.
 
-## 13. Test invalidation qua proxy
+## 13. Testing Invalidation Through the Proxy
 
-Thiết lập nguồn trả version 1 ở lượt tải đầu, version 2 ở lượt tải sau:
+Configure the source to return version 1 on the first load and version 2 on the next:
 
 ```java
 when(source.findById(id)).thenReturn(
@@ -439,125 +439,125 @@ when(source.findById(id)).thenReturn(
         Optional.of(new ProductView(id, "New name", 2)));
 ```
 
-Trình tự:
+Sequence:
 
 ```text
-queries.find(id) -> version 1, tải nguồn
+queries.find(id) -> version 1, source load
 queries.find(id) -> version 1, cache hit
-cache.invalidate(id) qua bean Spring
-queries.find(id) -> version 2, tải nguồn lần hai
+cache.invalidate(id) via Spring bean
+queries.find(id) -> version 2, second source load
 ```
 
-Xác minh source được gọi hai lần và dữ liệu cache mới đúng kiểu/TTL.
+Verify the source was called twice and the new cached data has the expected type/TTL.
 
-Ví dụ này kiểm tra eviction theo lời gọi proxy. Nó chưa chứng minh invalidation được thực hiện đúng sau commit database. Nếu thêm thao tác cập nhật thật, phải thiết kế transaction và đường invalidation bền vững theo yêu cầu.
+This example tests eviction on a proxy call. It does not prove invalidation is executed properly after a database commit. If adding real update operations, you must design transactions and durable invalidation paths as required.
 
-Cũng cần nêu race cache-aside: loader đã đọc dữ liệu cũ có thể publish sau một lần update/evict. Bộ test tuần tự không loại bỏ được race đó. Nếu cần mức nhất quán chặt hơn, phải bổ sung cơ chế phiên bản/phối hợp và test cạnh tranh tương ứng.
+Also note the cache-aside race: a loader that read stale data can publish after an update/evict. A sequential test suite does not eliminate that race. If stricter consistency is needed, add versioning/coordination mechanisms and corresponding concurrency tests.
 
-## 14. Test lỗi nguồn không thành dữ liệu âm
+## 14. Testing Source Errors Do Not Become Negative Data
 
-Với một ID mới:
+With a new ID:
 
 ```java
 when(source.findById(id))
         .thenThrow(new IllegalStateException("fixture source unavailable"));
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Facade truyền lỗi phù hợp, không trả found=false.
-- Redis không chứa negative entry do lỗi đó.
-- Metric outcome=error tăng.
-- Counter source attempt tăng.
-- Lần gọi sau có thể gọi nguồn lại; lỗi không bị lưu như một kết quả nghiệp vụ.
+- The facade propagates the appropriate error rather than returning `found=false`.
+- Redis does not contain a negative entry from that error.
+- The `outcome=error` metric increments.
+- The source attempt counter increments.
+- A subsequent call can query the source again; the error is not cached as a business result.
 
-Fixture exception chỉ để tạo tình huống có kiểm soát. Trong sản phẩm, cần phân loại timeout, kết nối, lỗi nghiệp vụ và quyền theo adapter nguồn thật.
+The fixture exception only creates a controlled failure. In production, classify timeouts, connection failures, business errors, and permission errors per the real source adapter.
 
-Không viết `catch (Exception) { return ProductLookup.absent(); }` để làm test API có vẻ thành công. Nó biến outage thành dữ liệu sai có thời hạn.
+Do not write `catch (Exception) { return ProductLookup.absent(); }` to make API tests look successful. That turns an outage into incorrect data with a TTL.
 
-## 15. Kiểm tra byte JSON và cấu hình đang có hiệu lực
+## 15. Inspecting JSON Bytes and Effective Configuration
 
-Dùng StringRedisTemplate hoặc công cụ được phép để đọc một key fixture, sau đó parse JSON bằng mapper test phù hợp. Kiểm tra found và các field ProductView theo schema, không chỉ tìm substring tùy tiện trong một định dạng có thể đổi khoảng trắng/thứ tự field.
+Use `StringRedisTemplate` or an authorized tool to read a fixture key, then parse the JSON with a suitable test mapper. Check `found` and `ProductView` fields against the schema rather than arbitrarily searching substrings in a format whose whitespace or field order can vary.
 
-Cần xác minh:
-
-```text
-key đúng prefix và ID
-TYPE là String
-JSON là object ProductLookup, không phải JSON String encode hai lần
-FOUND có ProductView
-ABSENT có found=false và product=null
-TTL đúng loại entry
-```
-
-Nếu template khác đã được cấu hình JSON nhưng cache manager vẫn dùng serializer khác, test byte này sẽ làm lộ sự không thống nhất.
-
-Nếu môi trường test profile trỏ nhầm Redis local, cần sửa binding và lifecycle trước khi kết luận serializer lỗi. Ghi endpoint/config không nhạy cảm khi điều tra, không in secret.
-
-## 16. Kiểm thử HTTP là một lớp riêng
-
-Có thể thêm controller GET sản phẩm gọi facade và trả 200 hoặc 404 theo kết quả. Khi đó dùng một HTTP test thực sự, chẳng hạn random-port server với client test, để kiểm tra status, body và metric tầng web.
-
-Không suy ra từ một test gọi facade rằng route, validation HTTP hoặc `http.server.requests` đã được kiểm chứng.
-
-Ngược lại, một HTTP response 200 không chứng minh có cache hit. Cần cùng xem số source calls, trạng thái Redis và metric của đường cache.
-
-Nếu nhiều người dùng có quyền thấy dữ liệu khác nhau, kiểm thử authorization và key scope là bắt buộc theo hợp đồng. Cache hit có thể bỏ qua thân phương thức cache; không đặt mọi kiểm tra quyền chỉ ở phần thân bị bỏ qua đó.
-
-## 17. Concurrency và lỗi Redis là phần mở rộng có chủ đích
-
-Spring Cache trong cấu hình cơ sở không được xem là một distributed single-flight. Nhiều request cùng miss có thể cùng tải nguồn.
-
-Một bài mở rộng có thể:
-
-- Phát nhiều request trên hai instance cùng Redis.
-- Đo số source calls và độ trễ khi key lạnh/hết hạn.
-- Bổ sung cơ chế phối hợp nạp theo yêu cầu.
-- Giới hạn tổng tải nguồn khi Redis gián đoạn.
-- Kiểm tra timeout chưa rõ và lỗi cache sau khi nguồn đã trả dữ liệu.
-
-`sync=true` cũng không nên được coi là một distributed lock mặc định cho mọi cache provider và writer. Muốn cam kết số loader, phải kiểm chứng phạm vi thực tế.
-
-Khi Redis lỗi, chính sách fallback phải theo vai trò cache và năng lực nguồn. Nuốt mọi cache error có thể chuyển toàn bộ traffic sang database mà không có giới hạn, đồng thời che một triển khai serializer sai.
-
-## 18. Quan sát metric theo đúng ý nghĩa
-
-Một phiên chạy đơn giản có thể cho:
+Verify:
 
 ```text
-10 lời gọi facade cho cùng ID tồn tại trước TTL
-product.lookup count tăng 10 với outcome=found
-product.source.lookups tăng 1 trong ca tuần tự không lỗi
+key matches prefix and ID
+TYPE is String
+JSON is a ProductLookup object, not a double-encoded JSON String
+FOUND has ProductView
+ABSENT has found=false and product=null
+TTL matches the entry type
 ```
 
-Đây là bằng chứng đường cache đã giảm số attempt nguồn trong ca đó. Nó không tự là hit rate toàn hệ thống trong mọi điều kiện, vì còn có negative entry, lỗi, concurrency và các đường gọi khác.
+If another template was configured with JSON while the cache manager still uses another serializer, this byte inspection will expose the inconsistency.
 
-Cần quan sát thêm:
+If a test profile accidentally points at local Redis, fix the binding and lifecycle before concluding the serializer is broken. Record non-sensitive endpoints/config when investigating; do not print secrets.
 
-- Positive/negative result và lỗi theo phạm vi.
-- Độ trễ facade và nguồn khi miss.
-- Cache hit/miss từ binding thực tế nếu đã đăng ký đúng.
-- Lỗi get/put/evict/deserialize.
-- Tải nguồn tăng sau clear, expiration hoặc Redis outage.
+## 16. HTTP Testing Is a Separate Layer
 
-Không dùng tổng các Timer count của nhiều tầng như số request duy nhất. Một request có thể đi qua nhiều meter, còn source attempt có thể xảy ra nhiều lần nếu retry.
+You can add a GET product controller calling the facade and returning 200 or 404 depending on the result. In that case, use a real HTTP test, such as a random-port server with a test client, to verify status, body, and web-layer metrics.
 
-## 19. Bảng nghiệm thu
+Do not infer from a test calling the facade that routing, HTTP validation, or `http.server.requests` have been verified.
 
-| Tiêu chí | Bằng chứng cần nộp |
+Conversely, an HTTP 200 response does not prove a cache hit occurred. You must look at source call counts, Redis state, and cache-path metrics together.
+
+If different users have permission to see different data, testing authorization and key scoping is mandatory per contract. A cache hit can bypass the cache method body; do not place all permission checks solely inside that bypassed body.
+
+## 17. Concurrency and Redis Errors Are Intentional Extensions
+
+Spring Cache in the baseline configuration is not treated as a distributed single-flight. Multiple requests missing concurrently can all load from the source.
+
+An extension exercise can:
+
+- Issue many requests across two instances sharing Redis.
+- Measure source calls and latency when keys are cold/expired.
+- Add load coordination mechanisms as required.
+- Bound total source load during Redis disruptions.
+- Test indeterminate timeouts and cache errors after the source has already returned data.
+
+`sync=true` should also not be assumed to act as a default distributed lock across all cache providers and writers. To promise a bounded loader count, verify the actual scope.
+
+When Redis fails, fallback policy must match the cache's role and source capacity. Swallowing every cache error can shift all traffic to the database without bounds while hiding a misconfigured serializer.
+
+## 18. Observing Metrics with Their Exact Meaning
+
+A simple run can yield:
+
+```text
+10 facade calls for the same existing ID before TTL
+product.lookup count increases by 10 with outcome=found
+product.source.lookups increases by 1 in the non-error sequential case
+```
+
+This is evidence that the cache path reduced source attempts in that case. It is not automatically the system-wide hit rate under all conditions, because negative entries, errors, concurrency, and other call paths also exist.
+
+Also observe:
+
+- Positive/negative results and errors by scope.
+- Facade latency and source latency on misses.
+- Cache hits/misses from actual bindings if properly registered.
+- Get/put/evict/deserialize errors.
+- Source load spikes after clear, expiration, or Redis outages.
+
+Do not sum Timer counts across multiple layers as unique request counts. One request can traverse multiple meters, and a source attempt can occur multiple times on retries.
+
+## 19. Acceptance Checklist
+
+| Criterion | Required Evidence |
 |---|---|
-| Cấu hình kết nối | Test lấy host/mapped port từ Redis container |
-| Proxy tham gia | Gọi bean Spring qua facade, không tạo service bằng new |
-| Serializer đúng | Readback JSON và kiểu Redis theo namespace đã định |
-| Positive cache | Hai lần đọc tuần tự, một lần tải nguồn |
-| Negative cache | Không tồn tại được lưu tạm, không cần tải nguồn mỗi lần |
-| TTL theo kết quả | Dương/âm có hạn khác nhau, expiration được poll với deadline |
-| Invalidation | Evict qua proxy làm lần đọc sau tải dữ liệu mới |
-| Lỗi nguồn | Không tạo ABSENT và có metric error |
-| Metrics | So delta tổng facade với source attempts đúng ý nghĩa |
-| Isolation | Key riêng, cleanup phạm vi nhỏ, lifecycle context/container rõ |
-| Giới hạn | Nêu rõ chưa chứng minh transaction, stampede toàn cụm hoặc failover |
+| Connection configuration | Tests obtain host/mapped port from Redis container |
+| Proxy participation | Spring bean called via facade, service not instantiated with `new` |
+| Proper serializer | JSON readback and Redis type per defined namespace |
+| Positive cache | Two sequential reads, one source load |
+| Negative cache | Non-existence temporarily cached, no repeated source load each time |
+| Result-based TTL | Positive/negative have distinct expirations, expiration polled with deadline |
+| Invalidation | Evict through proxy makes subsequent read load fresh data |
+| Source errors | Do not create ABSENT and increment error metric |
+| Metrics | Compare total facade delta with source attempts meaningfully |
+| Isolation | Dedicated keys, narrow cleanup, clear context/container lifecycle |
+| Limitations | Explicitly state transactions, cluster-wide stampede, and failover are not proven |
 
-Không cần thêm nhiều test lặp lại cùng một đường chỉ để tăng số lượng. Mỗi test nên bảo vệ một hợp đồng mà test khác chưa chứng minh, đặc biệt ở ranh giới Spring, byte và Redis thật.
+There is no need to add repetitive tests covering the exact same path just to inflate test count. Each test should guard a contract that other tests do not yet prove, especially at the boundaries of Spring, bytes, and real Redis.
 
-Một tích hợp cache đáng tin cậy có thể giải thích được dữ liệu nào đang lưu, khi nào nó hết hạn, nguồn được gọi bao nhiêu lần và lỗi nào còn được nhìn thấy. Khi cache, metrics và test cùng phản ánh một hợp đồng như vậy, ứng dụng Spring Boot vừa dễ vận hành hơn vừa tránh những kết luận sai từ một cache hit hoặc một suite xanh đơn thuần.
+A trustworthy cache integration can explain what data is stored, when it expires, how many times the source is called, and which errors remain visible. When caching, metrics, and tests all reflect such a contract, a Spring Boot application becomes easier to operate and avoids false conclusions from a single cache hit or a merely green test suite.

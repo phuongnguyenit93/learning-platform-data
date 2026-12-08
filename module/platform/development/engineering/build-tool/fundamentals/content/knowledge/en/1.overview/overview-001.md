@@ -1,83 +1,83 @@
-# Công cụ build là gì và vấn đề của quy trình build thủ công
+# What Is a Build Tool and the Problems of a Manual Build Process
 
-Khi mới học Java, ta thường chỉ cần viết một tệp `.java`, biên dịch rồi chạy chương trình. Với một bài tập nhỏ, vài lệnh trong terminal là đủ. Nhưng khi dự án có nhiều lớp, thư viện bên ngoài, tài nguyên, bài kiểm thử và nhiều môi trường chạy, việc tự nhớ và thực hiện tất cả các bước trở nên khó kiểm soát.
+When first learning Java, we usually only need to write a single `.java` file, compile it, and then run the program. For a small exercise, a few commands in the terminal are enough. However, when a project has many classes, external libraries, resources, tests, and multiple execution environments, remembering and executing all the steps manually becomes hard to control.
 
-Đây là lúc **công cụ build (build tool)** phát huy tác dụng. Công cụ build tự động hóa và điều phối quy trình biến mã nguồn cùng các thành phần liên quan thành sản phẩm có thể kiểm thử hoặc phân phối, chẳng hạn các tệp `.class`, một tệp JAR hoặc một gói ứng dụng.
+This is where a **build tool** comes in. A build tool automates and orchestrates the process of transforming source code and related components into a testable or distributable product, such as `.class` files, a JAR file, or an application package.
 
-Bài học này giải thích build tool làm gì, quy trình build thủ công thường diễn ra ra sao và vì sao cách làm thủ công nhanh chóng trở thành gánh nặng khi dự án lớn dần.
+This lesson explains what a build tool does, how a manual build process typically works, and why the manual approach quickly becomes a burden as a project grows.
 
-## 1. Build là quá trình tạo ra sản phẩm từ mã nguồn
+## 1. A Build Is the Process of Producing an Output from Source Code
 
-Trong một dự án phần mềm, mã nguồn chỉ là một phần của đầu vào. Để tạo ra chương trình có thể chạy hoặc phân phối, ta có thể cần:
+In a software project, source code is only part of the input. To produce a runnable or distributable program, we may need:
 
-- Mã nguồn, chẳng hạn các tệp Java `.java`.
-- Thư viện mà chương trình phụ thuộc.
-- Tài nguyên như tệp cấu hình, hình ảnh, mẫu dữ liệu hoặc thông điệp.
-- Cấu hình biên dịch và cấu hình đóng gói.
-- Các bài kiểm thử và công cụ cần thiết để chạy chúng.
+- Source code, such as Java `.java` files.
+- Libraries that the program depends on.
+- Resources such as configuration files, images, data templates, or messages.
+- Compilation and packaging configurations.
+- Tests and the tools needed to run them.
 
-**Build** là quá trình xử lý những đầu vào này theo một chuỗi bước để tạo ra đầu ra. Với dự án Java, các bước thường gặp gồm:
+A **build** is the process of processing these inputs through a sequence of steps to produce an output. For a Java project, common steps include:
 
-1. Kiểm tra hoặc chuẩn bị thư mục đầu ra.
-2. Giải quyết các thư viện phụ thuộc và thiết lập classpath.
-3. Biên dịch mã nguồn Java thành bytecode trong các tệp `.class`.
-4. Sao chép hoặc xử lý tài nguyên cần đi cùng ứng dụng.
-5. Biên dịch và chạy kiểm thử.
-6. Đóng gói các lớp và tài nguyên thành JAR, WAR hoặc một dạng phân phối khác.
+1. Checking or preparing the output directory.
+2. Resolving library dependencies and setting up the classpath.
+3. Compiling Java source code into bytecode in `.class` files.
+4. Copying or processing resources that need to accompany the application.
+5. Compiling and running tests.
+6. Packaging classes and resources into a JAR, WAR, or another distribution format.
 
-Không phải dự án nào cũng cần tất cả các bước trên. Một thư viện có thể cần tạo JAR; một ứng dụng có thể cần thêm bước kiểm thử và đóng gói; một bài tập nhỏ có thể chỉ cần biên dịch rồi chạy.
+Not every project needs all of the steps above. A library may need to produce a JAR; an application may need additional testing and packaging steps; a small exercise may only need to be compiled and run.
 
-Cũng cần phân biệt **build** với **run** và **deploy**:
+It is also necessary to distinguish **build** from **run** and **deploy**:
 
-- **Build** tạo ra sản phẩm từ mã nguồn và cấu hình.
-- **Run** khởi chạy sản phẩm để chương trình thực thi.
-- **Deploy** đưa sản phẩm đến môi trường mà người dùng hoặc hệ thống sẽ sử dụng.
+- **Build** produces an output artifact from source code and configuration.
+- **Run** launches the produced artifact so the program executes.
+- **Deploy** delivers the artifact to an environment where users or systems will use it.
 
-Ba hoạt động có liên quan nhưng không đồng nghĩa. Build thành công chưa đảm bảo ứng dụng sẽ chạy đúng trong mọi môi trường hoặc đã được triển khai.
+The three activities are related, but not synonymous. A successful build does not guarantee that the application will run properly in every environment or that it has been deployed.
 
-## 2. Công cụ build là gì?
+## 2. What Is a Build Tool?
 
-**Công cụ build** là phần mềm giúp định nghĩa, tự động hóa và điều phối các bước build. Thay vì phải tự gõ lại từng lệnh theo đúng thứ tự, lập trình viên mô tả cấu trúc dự án, thư viện phụ thuộc và các quy tắc build trong tệp cấu hình. Sau đó, họ gọi một lệnh để công cụ thực hiện quy trình tương ứng.
+A **build tool** is software that helps define, automate, and orchestrate build steps. Instead of manually typing every command in the exact order, developers describe the project structure, library dependencies, and build rules in a configuration file. Then, they invoke a command so the tool executes the corresponding workflow.
 
-Với dự án Java, các công cụ phổ biến gồm:
+For Java projects, popular tools include:
 
-- **Maven**: sử dụng tệp `pom.xml` để khai báo thông tin dự án, dependency, plugin và cấu hình build.
-- **Gradle**: sử dụng các tệp build như `build.gradle` hoặc `build.gradle.kts` để khai báo plugin, dependency và task.
-- **Ant**: công cụ tự động hóa build lâu đời, thường mô tả các mục tiêu và bước thực hiện một cách tường minh.
+- **Maven**: uses a `pom.xml` file to declare project information, dependencies, plugins, and build configuration.
+- **Gradle**: uses build files such as `build.gradle` or `build.gradle.kts` to declare plugins, dependencies, and tasks.
+- **Ant**: a long-standing build automation tool that typically describes targets and execution steps explicitly.
 
-Các công cụ này có cách cấu hình và mô hình thực thi khác nhau, nhưng đều giúp tự động hóa công việc build.
+These tools have different configuration styles and execution models, but all help automate build work.
 
-Một điểm dễ nhầm lẫn: **compiler không giống build tool**. `javac` là trình biên dịch Java; nó chuyển mã nguồn thành bytecode. Lệnh `jar` của JDK hỗ trợ đóng gói các tệp thành JAR. Maven và Gradle có thể điều phối compiler, công cụ kiểm thử, công cụ đóng gói và plugin khác để hoàn thành cả quy trình. Vì vậy, ta vẫn sử dụng compiler, nhưng thường không phải tự quản lý từng lệnh compiler trong dự án có build tool.
+One common point of confusion: **a compiler is not the same as a build tool**. `javac` is the Java compiler; it converts source code into bytecode. The JDK's `jar` command assists in packaging files into a JAR. Maven and Gradle can orchestrate the compiler, testing tools, packaging tools, and other plugins to complete the entire process. Therefore, we still use the compiler, but we usually do not have to manage individual compiler commands manually in a project with a build tool.
 
-### Công cụ build thường đảm nhiệm những việc gì?
+### What Tasks Does a Build Tool Typically Handle?
 
-**Biên dịch mã nguồn**
+**Compiling source code**
 
-Công cụ xác định các tệp nguồn cần biên dịch, vị trí lưu kết quả và các tùy chọn biên dịch. Nó cũng có thể quản lý thứ tự hoặc quan hệ giữa các bước cần thiết.
+The tool determines which source files need to be compiled, where to store the output, and which compiler options to use. It can also manage the order or relationships between necessary steps.
 
-**Quản lý thư viện phụ thuộc**
+**Managing dependencies**
 
-Một dự án có thể sử dụng nhiều thư viện, mỗi thư viện lại có thể phụ thuộc vào thư viện khác. Build tool có thể tải các dependency đã khai báo từ kho lưu trữ, chọn phiên bản theo cấu hình và đưa chúng vào classpath phù hợp.
+A project may use many libraries, and each library may depend on other libraries. A build tool can download declared dependencies from repositories, select versions according to configuration, and place them onto the appropriate classpath.
 
-**Thực thi kiểm thử**
+**Executing tests**
 
-Công cụ có thể gọi framework kiểm thử, chạy các bài test và làm cho kết quả kiểm thử trở thành một phần của quy trình build. Ví dụ, một build có thể được cấu hình để thất bại nếu test không đạt.
+The tool can invoke a testing framework, run test cases, and make test results part of the build process. For example, a build can be configured to fail if tests do not pass.
 
-**Đóng gói sản phẩm**
+**Packaging artifacts**
 
-Sau khi biên dịch và xử lý tài nguyên, công cụ có thể tạo JAR, WAR hoặc gói phân phối theo cấu hình của dự án.
+After compiling and processing resources, the tool can produce a JAR, WAR, or distribution package according to the project's configuration.
 
-**Tự động hóa và tái sử dụng quy trình**
+**Automating and reusing the workflow**
 
-Các bước được mô tả trong cấu hình có thể được chạy lại trên máy lập trình viên, máy build hoặc hệ thống CI. Một lệnh build giúp cả nhóm thực hiện cùng một quy trình đã được định nghĩa.
+The steps described in the configuration can be re-run on a developer's machine, a build machine, or a CI system. A single build command enables the entire team to execute the same defined workflow.
 
-Tùy công cụ và cấu hình, build tool còn có thể bỏ qua một số công việc không cần chạy lại, lưu kết quả trung gian hoặc hỗ trợ build song song. Những khả năng này giúp tiết kiệm thời gian, nhưng hiệu quả cụ thể phụ thuộc vào cách dự án được cấu hình.
+Depending on the tool and configuration, a build tool can also skip work that does not need to be re-run, store intermediate results, or support parallel builds. These capabilities help save time, though exact effectiveness depends on how the project is configured.
 
-## 3. Một quy trình build Java thủ công diễn ra như thế nào?
+## 3. How Does a Manual Java Build Process Work?
 
-Hãy hình dung một ứng dụng Java nhỏ có mã nguồn nằm trong `src/main/java`. Nếu không dùng build tool, người phát triển phải tự gọi các công cụ của JDK và quản lý những đầu vào cần thiết.
+Imagine a small Java application whose source code resides in `src/main/java`. Without a build tool, the developer must invoke the JDK tools directly and manage the necessary inputs themselves.
 
-Ví dụ, giả sử dự án có hai lớp:
+For example, suppose the project has two classes:
 
 ```text
 my-app/
@@ -91,134 +91,134 @@ my-app/
 └── out/
 ```
 
-Ta có thể biên dịch hai tệp bằng `javac`:
+We can compile the two files using `javac`:
 
 ```bash
 javac -d out src/main/java/com/example/Greeter.java src/main/java/com/example/Main.java
 ```
 
-Tùy chọn `-d out` chỉ định thư mục để lưu các tệp bytecode được tạo ra. Sau khi biên dịch thành công, ta có thể chạy lớp có phương thức `main`:
+The `-d out` option specifies the directory to store the generated bytecode files. After compiling successfully, we can run the class containing the `main` method:
 
 ```bash
 java -cp out com.example.Main
 ```
 
-Ở đây, `-cp out` cho Java biết nơi tìm các lớp đã biên dịch.
+Here, `-cp out` tells Java where to find the compiled classes.
 
-Nếu dự án sử dụng thư viện bên ngoài, người phát triển còn phải tải thư viện, đặt tệp JAR vào vị trí thích hợp và thêm nó vào classpath khi biên dịch lẫn khi chạy. Ví dụ, nếu các JAR được đặt trực tiếp trong thư mục `lib`, lệnh biên dịch có thể là:
+If the project uses external libraries, the developer must also download the libraries, place the JAR files in an appropriate location, and add them to the classpath both at compile time and at runtime. For example, if the JARs are placed directly in a `lib` directory, the compile command might be:
 
 ```bash
 javac -cp "lib/*" -d out src/main/java/com/example/Main.java
 ```
 
-Khi chạy, classpath phải chứa cả lớp của ứng dụng và thư viện. Ký tự phân cách nhiều mục classpath phụ thuộc hệ điều hành:
+When running, the classpath must contain both the application's classes and the libraries. The separator character for multiple classpath entries depends on the operating system:
 
 ```bash
 # Windows
 java -cp "out;lib/*" com.example.Main
 
-# macOS hoặc Linux
+# macOS or Linux
 java -cp "out:lib/*" com.example.Main
 ```
 
-Sau đó, nếu muốn phân phối ứng dụng dưới dạng JAR, ta cần đóng gói các lớp. Với JDK có hỗ trợ cú pháp này, có thể dùng:
+Then, if we want to distribute the application as a JAR, we need to package the classes. With a JDK supporting this syntax, we can use:
 
 ```bash
 jar --create --file app.jar --main-class com.example.Main -C out .
 ```
 
-Lệnh trên đóng gói nội dung của `out` và khai báo lớp chính. Nó không tự đưa các thư viện bên ngoài trong `lib` vào JAR. Nếu ứng dụng cần những thư viện đó, ta còn phải quyết định cách phân phối và thiết lập classpath cho chúng.
+The command above packages the contents of `out` and declares the main class. It does not automatically include the external libraries from `lib` inside the JAR. If the application needs those libraries, we must also decide how to distribute them and set up the classpath for them.
 
-Ví dụ trên chỉ có vài bước. Một dự án thực tế có thể cần thêm nhiều thao tác: xóa kết quả build cũ, biên dịch nhiều package, xử lý tài nguyên, chạy test, tạo báo cáo, tạo JAR có cấu trúc phù hợp và kiểm tra đầu ra. Người phát triển phải nhớ tất cả các lệnh, tùy chọn và thứ tự thực hiện.
+The example above has only a few steps. A real-world project may require many more operations: cleaning old build outputs, compiling multiple packages, processing resources, running tests, generating reports, creating a properly structured JAR, and verifying the output. The developer must remember all the commands, options, and execution order.
 
-## 4. Những vấn đề của quy trình build thủ công
+## 4. Problems with a Manual Build Process
 
-Build thủ công có thể phù hợp khi học một lệnh hoặc thử nghiệm một chương trình nhỏ. Khi quy mô dự án và số người tham gia tăng lên, nó tạo ra nhiều vấn đề.
+Manual building may be suitable when learning a command or experimenting with a small program. As project size and the number of contributors grow, it creates many problems.
 
-### 4.1. Phải nhớ và lặp lại nhiều lệnh
+### 4.1. Having to Remember and Repeat Many Commands
 
-Mỗi lần build, người phát triển có thể phải lần lượt biên dịch, thiết lập classpath, sao chép tài nguyên, chạy test và đóng gói. Nếu quên một bước, kết quả tạo ra có thể thiếu hoặc không đúng.
+Every build, the developer may have to sequentially compile, set up the classpath, copy resources, run tests, and package. If a step is forgotten, the produced result may be incomplete or incorrect.
 
-Các lệnh dài cũng dễ bị gõ sai. Khi cấu trúc thư mục thay đổi, nhiều lệnh cũ phải được cập nhật. Việc ghi nhớ quy trình trong tài liệu hoặc lịch sử terminal giúp ích phần nào, nhưng vẫn để lại nhiều thao tác thủ công.
+Long commands are also prone to typos. When directory structure changes, many old commands must be updated. Recording the workflow in documentation or terminal history helps somewhat, but still leaves many manual operations.
 
-### 4.2. Dependency khó quản lý
+### 4.2. Dependencies Are Hard to Manage
 
-Khi dự án dùng thư viện ngoài, người phát triển phải tự tìm và tải đúng phiên bản, lưu trữ tệp JAR, rồi cập nhật classpath. Nếu một thư viện phụ thuộc vào thư viện khác, ta còn phải tìm hiểu và bổ sung các dependency liên quan.
+When a project uses external libraries, developers must manually find and download the right versions, store the JAR files, and update the classpath. If a library depends on other libraries, we must also investigate and add the related dependencies.
 
-Một số vấn đề thường gặp:
+Common issues include:
 
-- Thành viên trong nhóm dùng các phiên bản thư viện khác nhau.
-- Máy này có đủ JAR nhưng máy khác lại thiếu.
-- Cập nhật một thư viện nhưng quên cập nhật cấu hình hoặc tài liệu.
-- Hai thư viện yêu cầu các phiên bản không tương thích.
-- Classpath chứa sai đường dẫn hoặc thiếu một dependency khi chạy.
+- Team members using different library versions.
+- One machine having all the JARs while another is missing some.
+- Updating a library while forgetting to update configuration or documentation.
+- Two libraries requiring incompatible versions.
+- The classpath containing an incorrect path or missing a dependency at runtime.
 
-Build tool có thể đọc danh sách dependency từ cấu hình và giải quyết các thư viện liên quan theo quy tắc của công cụ. Nhờ vậy, nhóm quản lý dependency tập trung hơn và dễ tái tạo môi trường hơn.
+A build tool can read the dependency list from configuration and resolve related libraries according to the tool's rules. As a result, the team manages dependencies more centrally and reproduces environments more easily.
 
-### 4.3. Thứ tự và cấu hình build dễ bị sai
+### 4.3. Build Order and Configuration Are Error-Prone
 
-Trong dự án nhiều module hoặc nhiều bước xử lý, một bước có thể cần kết quả từ bước khác. Người thực hiện phải biết bước nào cần chạy trước, đầu ra nằm ở đâu và tùy chọn nào cần truyền vào.
+In a project with multiple modules or processing steps, one step may need the output of another step. The person executing the build must know which step needs to run first, where the output resides, and which options must be passed in.
 
-Ví dụ, đóng gói trước khi biên dịch sẽ không tạo được JAR chứa các lớp mới. Nếu quên sao chép tài nguyên, chương trình có thể biên dịch thành công nhưng không tìm thấy tệp cấu hình khi chạy.
+For example, packaging before compiling will fail to create a JAR containing the new classes. If copying resources is forgotten, the program may compile successfully but fail to find configuration files at runtime.
 
-Khi các quy tắc này chỉ nằm trong trí nhớ của từng người, chúng khó được áp dụng nhất quán.
+When these rules reside only in each person's memory, they are difficult to apply consistently.
 
-### 4.4. Kết quả giữa các máy có thể khác nhau
+### 4.4. Results Across Machines Can Differ
 
-Hai thành viên có thể chạy những lệnh gần giống nhau nhưng dùng JDK, phiên bản thư viện, biến môi trường hoặc đường dẫn khác nhau. Kết quả là chương trình build được trên máy này nhưng thất bại trên máy khác.
+Two team members may run nearly identical commands but use different JDKs, library versions, environment variables, or paths. As a result, the program builds on one machine but fails on another.
 
-Một quy trình thủ công thường không ghi nhận đầy đủ các giả định về môi trường. Vì thế, khi có lỗi, nhóm khó xác định lỗi đến từ mã nguồn, dependency, cấu hình hay phiên bản công cụ.
+A manual process usually does not fully document environmental assumptions. Therefore, when an error occurs, the team struggles to determine whether the error comes from source code, dependencies, configuration, or tool versions.
 
-Build tool giúp tập trung hóa cấu hình và một số công cụ còn cung cấp wrapper để cả nhóm sử dụng cùng phiên bản build tool. Tuy nhiên, tính nhất quán vẫn cần được cấu hình đúng, bao gồm cả phiên bản JDK và dependency cần thiết.
+A build tool helps centralize configuration, and some tools also provide a wrapper so the entire team uses the same build tool version. However, consistency still requires proper configuration, including the necessary JDK version and dependencies.
 
-### 4.5. Dễ bỏ sót kiểm thử và kiểm tra chất lượng
+### 4.5. Easy to Skip Testing and Quality Checks
 
-Nếu test phải được chạy bằng một lệnh riêng, người phát triển có thể quên chạy trước khi đóng gói hoặc chia sẻ sản phẩm. Điều này làm tăng khả năng lỗi đơn giản lọt sang bước tiếp theo.
+If tests must be run with a separate command, developers may forget to run them before packaging or sharing the artifact. This increases the chance of simple bugs slipping into the next step.
 
-Khi test được tích hợp vào quy trình build, nhóm có thể quy định rằng bước đóng gói chỉ tiếp tục khi các bước kiểm thử bắt buộc thành công. Cùng một quy trình cũng có thể được chạy tự động trên hệ thống CI mỗi khi có thay đổi mã nguồn.
+When tests are integrated into the build process, the team can enforce that packaging only proceeds when mandatory test steps succeed. The same workflow can also run automatically on a CI system whenever source code changes.
 
-### 4.6. Khó tự động hóa và mở rộng
+### 4.6. Hard to Automate and Scale
 
-Các bước thủ công phụ thuộc vào người đang thực hiện. Để đưa chúng vào CI, nhóm phải chuyển các thao tác thành script, xử lý mã thoát, đường dẫn, biến môi trường và các trường hợp lỗi.
+Manual steps depend on the person executing them. To bring them into CI, the team must convert the operations into scripts, handle exit codes, paths, environment variables, and error cases.
 
-Một script có thể giảm thao tác lặp lại, nhưng nếu quy tắc build vẫn phân tán ở nhiều nơi thì việc bảo trì tiếp tục khó khăn. Khi dự án thêm module, môi trường hoặc bước kiểm thử, quy trình càng phức tạp.
+A script can reduce repetitive operations, but if build rules remain scattered across multiple places, maintenance continues to be difficult. As the project adds modules, environments, or testing steps, the workflow becomes even more complex.
 
-Build tool cung cấp một mô hình cấu hình và thực thi chung để máy lập trình viên và hệ thống CI có thể gọi cùng một quy trình.
+A build tool provides a unified configuration and execution model so that a developer's machine and the CI system can invoke the same workflow.
 
-### 4.7. Tốn thời gian khi phải làm lại mọi thứ
+### 4.7. Time-Consuming When Everything Must Be Redone
 
-Nếu mỗi lần build đều biên dịch lại toàn bộ mã nguồn và chạy lại mọi thao tác, dự án lớn có thể mất nhiều thời gian. Người phát triển cũng phải tự xác định phần nào cần làm lại sau một thay đổi.
+If every build recompiles all source code and re-runs every operation, a large project can take a long time. Developers must also manually determine which parts need to be redone after a change.
 
-Nhiều build tool hỗ trợ incremental build hoặc cache để giảm công việc lặp lại khi đầu vào liên quan không thay đổi. Khả năng này phụ thuộc vào công cụ, task và cấu hình; không phải mọi build đều có thể bỏ qua mọi bước.
+Many build tools support incremental builds or caching to reduce repetitive work when related inputs have not changed. This capability depends on the tool, tasks, and configuration; not every build can skip every step.
 
-## 5. Build tool giúp quy trình trở nên nhất quán như thế nào?
+## 5. How Does a Build Tool Make the Process Consistent?
 
-Thay vì tự thực hiện từng lệnh, nhóm mô tả quy tắc build trong tệp cấu hình của dự án. Cấu hình thường cho biết:
+Instead of executing individual commands manually, the team describes build rules in the project's configuration file. The configuration typically specifies:
 
-- Dự án sử dụng ngôn ngữ, plugin và phiên bản công cụ nào.
-- Mã nguồn và tài nguyên nằm ở đâu.
-- Dự án cần những thư viện nào.
-- Cần thực hiện những task hoặc phase nào.
-- Đầu ra cần được tạo theo dạng nào.
+- Which language, plugins, and tool versions the project uses.
+- Where source code and resources are located.
+- Which libraries the project needs.
+- Which tasks or phases need to be executed.
+- What format the output should be produced in.
 
-Sau đó, lập trình viên gọi lệnh của build tool. Một quy trình tổng quát có thể được hình dung như sau:
+Then, the developer invokes the build tool's command. A general workflow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn, tài nguyên và cấu hình"] --> B["Đọc cấu hình build"]
-    B --> C["Giải quyết dependency"]
-    C --> D["Biên dịch mã nguồn"]
-    D --> E["Xử lý tài nguyên"]
-    E --> F["Chạy kiểm thử"]
-    F --> G["Đóng gói"]
-    G --> H["Sản phẩm build"]
+    A["Source code, resources, and configuration"] --> B["Read build configuration"]
+    B --> C["Resolve dependencies"]
+    C --> D["Compile source code"]
+    D --> E["Process resources"]
+    E --> F["Run tests"]
+    F --> G["Package"]
+    G --> H["Build artifact"]
 ```
 
-Đây là sơ đồ minh họa một quy trình thường gặp. Trình tự và tên bước thực tế thay đổi theo công cụ và cấu hình. Chẳng hạn, một số dự án có thể xử lý tài nguyên trước hoặc trong lúc biên dịch; một số bước kiểm tra có thể chạy ở nhiều thời điểm khác nhau.
+This diagram illustrates a common workflow. The actual sequence and step names vary by tool and configuration. For instance, some projects may process resources before or during compilation; some verification steps may run at different times.
 
-Với Maven hoặc Gradle, thành viên nhóm thường lấy mã nguồn về, bảo đảm máy có JDK phù hợp rồi gọi lệnh build đã thống nhất. Maven có thể được chạy bằng Maven Wrapper, thường là `./mvnw` trên macOS/Linux hoặc `mvnw.cmd` trên Windows. Gradle có thể được chạy bằng Gradle Wrapper, thường là `./gradlew` hoặc `gradlew.bat`. Wrapper giúp dự án chỉ định phiên bản build tool mà nhóm muốn sử dụng.
+With Maven or Gradle, team members typically pull the source code, ensure the machine has a suitable JDK, and invoke the agreed-upon build command. Maven can be run via the Maven Wrapper, usually `./mvnw` on macOS/Linux or `mvnw.cmd` on Windows. Gradle can be run via the Gradle Wrapper, usually `./gradlew` or `gradlew.bat`. The wrapper allows the project to specify the build tool version the team wants to use.
 
-Ví dụ, các lệnh thường thấy là:
+For example, commonly seen commands are:
 
 ```bash
 # Maven Wrapper
@@ -228,41 +228,40 @@ Ví dụ, các lệnh thường thấy là:
 ./gradlew clean build
 ```
 
-Tên phase, task và những gì chúng thực hiện phụ thuộc cấu hình Maven hoặc Gradle của dự án. Ý nghĩa chung của ví dụ là người phát triển gọi quy trình đã được dự án định nghĩa, thay vì tự ghép lại từng lệnh `javac`, `java` và `jar`.
+The phase names, task names, and what they execute depend on the project's Maven or Gradle configuration. The general point of the example is that the developer invokes a workflow defined by the project, rather than piecing together individual `javac`, `java`, and `jar` commands.
 
-## 6. Khi nào nên dùng build tool?
+## 6. When Should You Use a Build Tool?
 
-Với một chương trình Java chỉ có một tệp nguồn, biên dịch bằng `javac` là cách đơn giản để hiểu compiler hoạt động ra sao. Ta không cần thêm cấu hình phức tạp chỉ để chạy một ví dụ ngắn.
+For a Java program with only a single source file, compiling with `javac` is a simple way to understand how the compiler works. We do not need to add complex configuration just to run a short example.
 
-Khi dự án bắt đầu có một hoặc nhiều đặc điểm sau, build tool trở nên hữu ích:
+When a project begins to exhibit one or more of the following characteristics, a build tool becomes useful:
 
-- Có nhiều tệp nguồn hoặc nhiều module.
-- Sử dụng thư viện bên ngoài.
-- Cần chạy test thường xuyên.
-- Cần đóng gói JAR, WAR hoặc sản phẩm phân phối khác.
-- Có nhiều thành viên cùng phát triển.
-- Cần build trên máy chủ CI hoặc trong quy trình phát hành.
-- Cần kiểm soát phiên bản công cụ và tái sử dụng quy trình giữa các môi trường.
+- Having multiple source files or multiple modules.
+- Using external libraries.
+- Needing to run tests regularly.
+- Needing to package a JAR, WAR, or other distribution artifact.
+- Having multiple team members developing together.
+- Needing to build on a CI server or within a release pipeline.
+- Needing to control tool versions and reuse workflows across environments.
 
-Việc chọn Maven, Gradle hay một công cụ khác phụ thuộc vào cấu trúc dự án, yêu cầu của nhóm và hệ sinh thái đang sử dụng. Điều quan trọng trước tiên là hiểu vấn đề cần giải quyết: quy trình build phải được mô tả rõ, có thể chạy lại và được chia sẻ giữa các thành viên.
+Choosing Maven, Gradle, or another tool depends on the project structure, team requirements, and the ecosystem in use. The most important thing first is understanding the problem to be solved: the build process must be clearly described, repeatable, and shared among team members.
 
-Build tool không tự bảo đảm mã nguồn không có lỗi, cũng không thay thế việc chọn dependency và cấu hình môi trường đúng. Nó cung cấp một cách có tổ chức để thực hiện các công việc đó lặp lại với ít thao tác thủ công hơn.
+A build tool does not automatically guarantee bug-free source code, nor does it replace choosing dependencies and configuring environments properly. It provides an organized way to perform those tasks repeatedly with fewer manual operations.
 
-## 7. Ghi nhớ
+## 7. Key Takeaways
 
-- **Build** là quá trình biến mã nguồn, dependency, tài nguyên và cấu hình thành sản phẩm có thể kiểm thử hoặc phân phối.
-- **Build tool** tự động hóa và điều phối các bước trong quy trình build.
-- `javac` là compiler; `jar` là công cụ đóng gói của JDK; Maven và Gradle là các build tool có thể điều phối những công cụ này cùng nhiều bước khác.
-- Build thủ công dễ phát sinh lỗi do lệnh lặp lại, dependency không nhất quán, sai thứ tự, khác biệt môi trường và bỏ sót test.
-- Build tool giúp nhóm dùng chung cấu hình và quy trình, đồng thời tạo nền tảng cho tự động hóa trên CI.
+- A **build** is the process of turning source code, dependencies, resources, and configuration into a testable or distributable product.
+- A **build tool** automates and orchestrates the steps in the build process.
+- `javac` is the compiler; `jar` is the JDK packaging tool; Maven and Gradle are build tools that can orchestrate these tools along with many other steps.
+- Manual builds are error-prone due to repetitive commands, inconsistent dependencies, wrong ordering, environment differences, and skipped tests.
+- Build tools help teams share configuration and workflows while laying the foundation for CI automation.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Build khác gì với run và deploy?
-2. Vì sao `javac` không đảm nhiệm toàn bộ vai trò của một build tool?
-3. Khi thêm một thư viện bên ngoài vào dự án, những việc nào phải được xử lý nếu build hoàn toàn thủ công?
-4. Vì sao hai thành viên có thể build cùng mã nguồn nhưng nhận kết quả khác nhau?
-5. Build tool giúp hệ thống CI thực hiện quy trình build nhất quán như thế nào?
+1. How does build differ from run and deploy?
+2. Why does `javac` not cover the entire role of a build tool?
+3. When adding an external library to a project, what tasks must be handled if building completely manually?
+4. Why can two team members build the same source code and get different results?
+5. How does a build tool help a CI system execute a build process consistently?
 
-Nếu có thể trả lời các câu hỏi này bằng cách liên hệ với ví dụ `javac`, classpath và đóng gói JAR ở trên, bạn đã nắm được lý do các dự án Java sử dụng công cụ build.
-
+If you can answer these questions by connecting them to the `javac`, classpath, and JAR packaging examples above, you have grasped why Java projects use build tools.

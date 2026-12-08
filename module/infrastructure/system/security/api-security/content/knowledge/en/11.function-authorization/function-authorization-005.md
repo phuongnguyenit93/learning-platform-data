@@ -1,216 +1,216 @@
-# Kiểm tra cả horizontal và vertical escalation
+# Testing Both Horizontal and Vertical Escalation
 
-Function authorization quyết định principal có được gọi một chức năng hoặc thực hiện một action của API hay không. Ví dụ, người dùng thông thường có thể xem đơn hàng, nhân viên hỗ trợ có thể chuyển ticket, còn quản lý tài chính có thể duyệt khoản chi. Việc người gọi đã đăng nhập không đồng nghĩa họ được phép gọi mọi endpoint.
+Function authorization determines whether a principal is allowed to invoke a function or perform an API action. For example, a regular user can view orders, a support agent can reassign tickets, and a finance manager can approve disbursements. Simply being logged in does not mean the caller is allowed to invoke every endpoint.
 
-Khi kiểm tra function authorization, cần tìm cả hai hướng leo thang quyền:
+When testing function authorization, look for both directions of privilege escalation:
 
-- **Horizontal privilege escalation:** một principal sử dụng chức năng hoặc phạm vi thao tác dành cho người dùng cùng cấp để thực hiện hành động trên tài nguyên, dữ liệu hoặc phạm vi thuộc về người khác mà họ không được cấp quyền.
-- **Vertical privilege escalation:** một principal có quyền thấp gọi được chức năng dành cho role hoặc cấp quyền cao hơn, chẳng hạn người dùng thông thường gọi endpoint quản trị, duyệt giao dịch hoặc thay đổi phân quyền.
+- **Horizontal privilege escalation:** a principal uses a function or operational scope intended for users at the same privilege level to perform actions on resources, data, or scopes belonging to someone else for which they are not authorized.
+- **Vertical privilege escalation:** a lower-privileged principal invokes a function meant for a higher role or privilege level—for example, a regular user calling an administrative endpoint, approving transactions, or modifying access permissions.
 
-Hai loại lỗi có thể cùng xuất hiện trong một endpoint. Ví dụ, endpoint refund có thể chỉ được gọi bởi nhân viên tài chính, nhưng nhân viên đó vẫn không được hoàn tiền cho mọi merchant hoặc mọi payment. Function authorization phải kiểm tra quyền gọi action; object authorization phải kiểm tra quyền trên object cụ thể và điều kiện nghiệp vụ.
+Both types of flaws can occur in the same endpoint. For example, a refund endpoint might only be callable by finance staff, yet that employee must still not be allowed to refund every merchant or every payment. Function authorization must verify permission to call the action; object authorization must verify permission on the specific object and business conditions.
 
-## 1. Phân biệt function authorization và object authorization
+## 1. Distinguishing function authorization and object authorization
 
-Hai lớp kiểm soát trả lời hai câu hỏi khác nhau:
+These two control layers answer different questions:
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control layer | Question | Example |
 |---|---|---|
-| Function authorization | Principal có được gọi chức năng này không? | Chỉ người có permission ORDER_CANCEL mới gọi được thao tác hủy đơn |
-| Object authorization | Principal có được thực hiện chức năng đó trên object này không? | Nhân viên chỉ hủy đơn thuộc merchant hoặc nhóm được giao |
-| Field authorization | Principal có được xem hoặc thay đổi field này không? | Nhân viên hỗ trợ không được thay đổi refundAmount |
-| Workflow/state authorization | Object đang ở trạng thái cho phép action không? | Chỉ hoàn tiền khi payment đã được capture và chưa refund |
+| Function authorization | May the principal call this function? | Only someone with `ORDER_CANCEL` permission can invoke order cancellation |
+| Object authorization | May the principal perform that function on this object? | Staff may cancel only orders belonging to their assigned merchant or group |
+| Field authorization | May the principal view or modify this field? | Support staff cannot modify `refundAmount` |
+| Workflow/state authorization | Is the object in a state that permits the action? | Refunds are allowed only when the payment is captured and not yet refunded |
 
-Chỉ kiểm tra role ở gateway hoặc controller không đủ để bảo vệ dữ liệu theo từng object. Ngược lại, chỉ lọc object theo owner cũng không đủ nếu mọi người đều có thể gọi endpoint quản trị hoặc action nhạy cảm.
+Checking only a role at the gateway or controller is not sufficient to protect data per object. Conversely, filtering objects by owner alone is also insufficient if anyone can call administrative endpoints or sensitive actions.
 
-### 1.1. Ví dụ hai hướng leo thang quyền
+### 1.1. Examples of both escalation directions
 
-Giả sử hệ thống quản lý đơn hàng có ba nhóm:
+Suppose an order management system has three groups:
 
-- Customer: xem và hủy đơn của chính mình khi đơn còn ở trạng thái cho phép.
-- Support: xem đơn được phân công, cập nhật thông tin hỗ trợ và chuyển ticket.
-- Finance: xem giao dịch thuộc phạm vi phụ trách và thực hiện refund theo hạn mức.
+- Customer: views and cancels their own orders while the order is in a cancellable state.
+- Support: views assigned orders, updates support details, and reassigns tickets.
+- Finance: views transactions within their assigned scope and issues refunds within limits.
 
-**Horizontal escalation:** Customer A đăng nhập hợp lệ, gọi GET /orders/{orderId} hoặc POST /orders/{orderId}/cancel với ID của Customer B. Hai người có cùng role, nhưng A không có quyền trên object của B. Một trường hợp khác là nhân viên Support A dùng chức năng chuyển ticket để thay đổi ticket của nhóm Support B dù không có assignment hoặc quyền chia sẻ.
+**Horizontal escalation:** Customer A logs in validly and calls GET /orders/{orderId} or POST /orders/{orderId}/cancel using Customer B's ID. Both hold the same role, yet A has no rights over B's object. Another case is Support agent A using a ticket-transfer function to alter Support team B's ticket without an assignment or shared permission.
 
-**Vertical escalation:** Customer gọi POST /payments/{paymentId}/refund, GET /admin/users hoặc PATCH /users/{id}/roles dù các chức năng này chỉ dành cho Finance hoặc Administrator. Kẻ gọi có thể tự thêm role vào request, sửa claim phía client hoặc thử một HTTP method khác để vượt qua kiểm tra.
+**Vertical escalation:** A Customer calls POST /payments/{paymentId}/refund, GET /admin/users, or PATCH /users/{id}/roles even though these functions are restricted to Finance or Administrator. The caller might inject a role into the request, tamper with client-side claims, or try a different HTTP method to bypass checks.
 
-Horizontal escalation thường liên quan trực tiếp đến object scope và quan hệ giữa các principal. Vertical escalation thường liên quan đến quyền chức năng, role hoặc permission. Khi test API, cần kiểm tra cả route/action và object thay vì chỉ phân loại lỗi theo một lớp.
+Horizontal escalation is usually tied directly to object scope and relationships between principals. Vertical escalation is usually tied to function permissions, roles, or privileges. When testing an API, inspect both routes/actions and objects rather than classifying flaws under just one layer.
 
-## 2. Xác định đầy đủ bề mặt chức năng
+## 2. Identifying the full functional surface
 
-Trước khi viết test, cần lập danh sách chức năng mà API thực sự cung cấp. Không chỉ dựa vào menu giao diện hoặc tài liệu hướng dẫn người dùng, vì endpoint có thể tồn tại mà không được hiển thị trong UI.
+Before writing tests, list the functions the API actually exposes. Do not rely solely on UI menus or user guides, because endpoints may exist without being surfaced in the UI.
 
-Hãy thu thập các điểm vào:
+Collect all entry points:
 
-- HTTP method và path của từng endpoint, bao gồm GET, POST, PUT, PATCH và DELETE.
-- Endpoint quản trị, nội bộ, debug, export, import, bulk operation và chức năng hỗ trợ.
-- Các phiên bản API đang được duy trì, ví dụ /v1 và /v2.
-- GraphQL query, mutation, resolver và batch operation nếu hệ thống dùng GraphQL.
-- WebSocket message, callback hoặc webhook có thể kích hoạt hành động.
-- Job, message consumer và tác vụ bất đồng bộ có thể thực hiện thay đổi thay mặt người dùng.
+- HTTP methods and paths of every endpoint, including GET, POST, PUT, PATCH, and DELETE.
+- Administrative, internal, debug, export, import, bulk operation, and support endpoints.
+- Maintained API versions, such as /v1 and /v2.
+- GraphQL queries, mutations, resolvers, and batch operations if GraphQL is used.
+- WebSocket messages, callbacks, or webhooks that can trigger actions.
+- Jobs, message consumers, and asynchronous tasks that can apply changes on a user's behalf.
 
-Một chức năng có thể được truy cập qua nhiều route hoặc nhiều phương thức. Ví dụ DELETE /users/{id} bị bảo vệ nhưng một route POST /users/{id}/delete cũ lại thiếu kiểm tra. Việc ẩn endpoint khỏi OpenAPI hoặc UI không loại bỏ endpoint khỏi bề mặt tấn công.
+A single function may be reachable through multiple routes or methods. For example, DELETE /users/{id} might be protected while an older POST /users/{id}/delete route lacks checks. Hiding an endpoint from OpenAPI or the UI does not remove it from the attack surface.
 
-### 2.1. Lập ma trận role-function
+### 2.1. Building a role-function matrix
 
-Ma trận cần thể hiện rõ principal nào được gọi action nào. Ví dụ:
+The matrix must clearly show which principal can invoke which action. Example:
 
-| Chức năng | Anonymous | Customer | Support | Finance | Administrator |
+| Function | Anonymous | Customer | Support | Finance | Administrator |
 |---|---:|---:|---:|---:|---:|
-| Đọc đơn hàng | Từ chối | Có, theo object | Có, theo assignment | Theo phạm vi | Theo policy |
-| Hủy đơn hàng | Từ chối | Có, theo điều kiện | Theo quyền được cấp | Từ chối mặc định | Theo policy |
-| Chuyển ticket | Từ chối | Từ chối | Có, theo phạm vi | Từ chối | Theo policy |
-| Hoàn tiền | Từ chối | Từ chối | Từ chối mặc định | Có, theo hạn mức và payment | Theo policy riêng |
-| Thay đổi role người dùng | Từ chối | Từ chối | Từ chối | Từ chối | Có, theo quy trình quản trị |
-| Xem audit log | Từ chối | Từ chối | Chỉ phần được phép | Theo phạm vi | Có, theo policy |
+| Read order | Denied | Yes, per object | Yes, per assignment | Within scope | Per policy |
+| Cancel order | Denied | Yes, conditionally | Per granted permission | Denied by default | Per policy |
+| Transfer ticket | Denied | Denied | Yes, within scope | Denied | Per policy |
+| Refund payment | Denied | Denied | Denied by default | Yes, within limit and payment | Per separate policy |
+| Change user role | Denied | Denied | Denied | Denied | Yes, per admin workflow |
+| View audit logs | Denied | Denied | Permitted portion only | Within scope | Yes, per policy |
 
-Các ô “theo policy” phải được cụ thể hóa bằng điều kiện có thể kiểm thử, chẳng hạn tenant, assignment, hạn mức, trạng thái hoặc phạm vi tổ chức. Không để ma trận chỉ là danh sách role chung chung.
+Cells marked “per policy” must be made concrete with testable conditions, such as tenant, assignment, limit, state, or organizational scope. Do not leave the matrix as just a generic role list.
 
-### 2.2. Mặc định từ chối
+### 2.2. Deny by default
 
-Mỗi endpoint/action cần có chính sách cho phép rõ ràng. Nếu chưa có rule hoặc không xác định được permission, hệ thống nên từ chối. Cách này tránh việc endpoint mới được thêm vào tự động mở cho mọi người dùng đã đăng nhập.
+Every endpoint/action needs an explicit allow policy. If no rule exists or permissions cannot be determined, the system should deny. This prevents newly added endpoints from automatically opening up to all logged-in users.
 
-Khi thêm chức năng, reviewer cần xác nhận:
+When adding a function, reviewers should confirm:
 
-- Permission nào bảo vệ chức năng?
-- Principal nào được cấp permission đó và qua quy trình nào?
-- Object scope và điều kiện nghiệp vụ nào còn phải kiểm tra?
-- Endpoint có alias, method hoặc phiên bản khác không?
-- Test âm nào chứng minh principal không đủ quyền bị từ chối?
+- Which permission protects the function?
+- Which principals receive that permission and through what workflow?
+- Which object scopes and business conditions still need checking?
+- Does the endpoint have aliases, other methods, or other versions?
+- Which negative tests prove insufficient principals are denied?
 
-## 3. Kiểm tra horizontal privilege escalation
+## 3. Testing horizontal privilege escalation
 
-Horizontal escalation xảy ra khi một principal sử dụng quyền ở cùng cấp để truy cập chức năng hoặc dữ liệu thuộc phạm vi của principal khác. Người gọi có thể có role hợp lệ và được phép gọi cùng endpoint, nhưng không có quan hệ hoặc phạm vi trên object mục tiêu.
+Horizontal escalation occurs when a principal uses privileges at the same tier to access functions or data belonging to another principal's scope. The caller may hold a valid role and be allowed to call the same endpoint, yet lack a relationship or scope over the target object.
 
-### 3.1. Kiểm tra với hai principal cùng role
+### 3.1. Testing with two principals of the same role
 
-Tạo ít nhất hai tài khoản độc lập có cùng role và dữ liệu thuộc quyền sở hữu khác nhau:
+Create at least two independent accounts holding the same role and owning distinct data:
 
-- User A sở hữu object A.
-- User B sở hữu object B.
-- Cả hai có cùng permission chức năng, ví dụ ORDER_READ hoặc ORDER_CANCEL.
+- User A owns object A.
+- User B owns object B.
+- Both hold the same functional permission, such as ORDER_READ or ORDER_CANCEL.
 
-Test cần xác minh:
+Tests must verify:
 
-1. A gọi chức năng trên object A: được phép nếu trạng thái hợp lệ.
-2. A gọi cùng chức năng trên object B: bị từ chối nếu không có quan hệ được cấp.
-3. B gọi chức năng trên object B: được phép theo cùng policy.
-4. A không thể đổi ownerId, tenantId hoặc ID lồng nhau để chuyển object vào phạm vi của mình.
+1. A calls the function on object A: allowed if state is valid.
+2. A calls the same function on object B: denied unless an explicit relationship is granted.
+3. B calls the function on object B: allowed under the same policy.
+4. A cannot change ownerId, tenantId, or nested IDs to move the object into their scope.
 
-Ví dụ test này quan trọng vì nếu chỉ test Customer không gọi được endpoint Finance, nhóm có thể bỏ sót việc Customer A đọc dữ liệu Customer B.
+This test is crucial because testing only that a Customer cannot call a Finance endpoint can miss Customer A reading Customer B's data.
 
-### 3.2. Kiểm tra tenant và phạm vi tổ chức
+### 3.2. Testing tenant and organizational scope
 
-Với hệ thống multi-tenant, cần tạo hai tenant độc lập. Một người dùng thuộc tenant A không được truy cập dữ liệu tenant B chỉ bằng cách thay ID hoặc gửi tenant ID khác trong request.
+For multi-tenant systems, create two independent tenants. A user in Tenant A must not access Tenant B's data simply by swapping IDs or sending a different tenant ID in the request.
 
-Phải kiểm tra cả:
+Check all of the following:
 
-- Object chính và object lồng nhau.
-- Parent-child relationship, ví dụ project và member, order và payment.
-- Danh sách ID trong batch.
-- Query filter, search, count, export và báo cáo.
-- File, signed URL, cache và dữ liệu dẫn xuất.
+- Primary objects and nested objects.
+- Parent-child relationships, such as project and member, or order and payment.
+- Lists of IDs in batch requests.
+- Query filters, search, count, exports, and reports.
+- Files, signed URLs, caches, and derived data.
 
-Không coi việc user thuộc cùng tenant là quyền mặc định với mọi object. Một ticket có thể chỉ dành cho nhóm được phân công; một tài liệu có thể chỉ chia sẻ cho một số thành viên.
+Do not treat belonging to the same tenant as default permission for every object. A ticket may belong only to an assigned group; a document may be shared only with specific members.
 
-### 3.3. Kiểm tra các chức năng cùng cấp nhưng khác assignment
+### 3.3. Testing same-tier functions with different assignments
 
-Trong nhiều hệ thống, hai nhân viên có cùng role nhưng chỉ được xử lý các hồ sơ được giao. Hãy kiểm tra:
+In many systems, two employees share the same role but may only process assigned records. Test:
 
-- Nhân viên A xem hoặc cập nhật ticket được giao cho A.
-- Nhân viên A truy cập ticket được giao cho B.
-- Assignment bị thu hồi nhưng A vẫn sử dụng session hoặc token cũ.
-- Ticket được chuyển nhóm trong lúc A đang thao tác.
-- Batch action chứa cả ticket được giao và ticket ngoài phạm vi.
+- Employee A views or updates a ticket assigned to A.
+- Employee A accesses a ticket assigned to B.
+- Assignment is revoked while A still uses an old session or token.
+- The ticket is transferred to another group while A is operating on it.
+- Batch actions containing both assigned tickets and out-of-scope tickets.
 
-Policy cần dựa trên quan hệ assignment hiện tại hoặc snapshot có thời hạn theo thiết kế. Nếu quyền bị thu hồi, hệ thống phải áp dụng thời gian hiệu lực và cơ chế cập nhật quyền nhất quán.
+Policies should rely on current assignment relationships or time-bounded snapshots per design. When permissions are revoked, the system must enforce validity windows and consistent permission-refresh mechanisms.
 
-### 3.4. Kiểm tra dữ liệu trả về và side channel
+### 3.4. Testing returned data and side channels
 
-Horizontal escalation không chỉ là đọc được nội dung object. Endpoint có thể làm lộ thông tin qua:
+Horizontal escalation is not limited to reading an object's body. Endpoints can leak information via:
 
-- Tổng số bản ghi hoặc total count trong kết quả tìm kiếm.
-- Khác biệt response giữa object tồn tại và không tồn tại.
-- Tên file, thumbnail, URL download hoặc metadata.
-- Thông báo lỗi tiết lộ owner, tenant hoặc trạng thái object.
-- Cache dùng chung giữa các principal.
+- Record totals or total counts in search results.
+- Response differences between existing and non-existing objects.
+- Filenames, thumbnails, download URLs, or metadata.
+- Error messages disclosing the owner, tenant, or object state.
+- Caches shared across principals.
 
-Áp dụng cùng phạm vi authorization cho response, metadata và dữ liệu dẫn xuất. Nếu dùng 404 để che giấu object ngoài phạm vi, giữ hành vi nhất quán và xem xét các khác biệt thời gian phản hồi hoặc kích thước response.
+Apply the same authorization scope to responses, metadata, and derived data. If returning 404 to conceal out-of-scope objects, keep behavior consistent and watch for timing or response-size differences.
 
-## 4. Kiểm tra vertical privilege escalation
+## 4. Testing vertical privilege escalation
 
-Vertical escalation xảy ra khi principal có quyền thấp gọi được chức năng dành cho quyền cao hơn. Các mục tiêu thường gặp gồm endpoint quản trị, thay đổi role, xem audit log, export dữ liệu hàng loạt, cấu hình hệ thống, duyệt giao dịch và thao tác tài chính.
+Vertical escalation happens when a lower-privileged principal invokes a function meant for higher privileges. Common targets include admin endpoints, role changes, audit log viewing, bulk data exports, system configuration, transaction approvals, and financial operations.
 
-### 4.1. Kiểm tra endpoint dành cho role cao
+### 4.1. Testing endpoints meant for higher roles
 
-Với từng endpoint nhạy cảm, tạo principal ở các cấp quyền thấp hơn và gọi trực tiếp endpoint. Ví dụ:
+For each sensitive endpoint, create principals at lower privilege levels and call the endpoint directly. Example:
 
-| Endpoint/action | Principal cần thử | Kỳ vọng |
+| Endpoint/action | Principals to test | Expectation |
 |---|---|---|
-| GET /admin/users | Customer, Support | Từ chối |
-| PATCH /users/{id}/roles | Customer, Support, Finance | Từ chối nếu không có quyền quản trị role |
-| POST /payments/{id}/refund | Customer, Support | Từ chối |
-| POST /expenses/{id}/approve | Người tạo khoản chi hoặc nhân viên không có quyền duyệt | Từ chối |
-| GET /audit-logs | Principal không có quyền audit | Từ chối |
+| GET /admin/users | Customer, Support | Denied |
+| PATCH /users/{id}/roles | Customer, Support, Finance | Denied without role-admin permission |
+| POST /payments/{id}/refund | Customer, Support | Denied |
+| POST /expenses/{id}/approve | Expense creator or staff lacking approval rights | Denied |
+| GET /audit-logs | Principal lacking audit permission | Denied |
 
-Test phải gọi trực tiếp bằng HTTP client hoặc công cụ kiểm thử API. Việc nút quản trị không xuất hiện trên giao diện người dùng không chứng minh server đã chặn chức năng.
+Tests must call the API directly with an HTTP client or API testing tool. An admin button not appearing in the UI does not prove the server blocked the function.
 
-### 4.2. Kiểm tra method và route thay thế
+### 4.2. Testing alternative methods and routes
 
-Một endpoint có thể được bảo vệ theo method nhưng thiếu kiểm tra ở method khác. Cần thử các phương thức mà server hỗ trợ và xác minh method không được công bố sẽ bị từ chối:
+An endpoint may be protected for one method while lacking checks on another. Test all methods supported by the server and verify unpublished methods are rejected:
 
-- GET, POST, PUT, PATCH và DELETE.
-- HEAD hoặc OPTIONS nếu framework và gateway xử lý riêng.
-- Route alias, trailing slash, path encoding và route cũ.
-- API version cũ còn hoạt động.
-- Endpoint nội bộ có thể truy cập qua ingress hoặc network path khác.
+- GET, POST, PUT, PATCH, and DELETE.
+- HEAD or OPTIONS if frameworks and gateways handle them separately.
+- Route aliases, trailing slashes, path encoding, and legacy routes.
+- Still-active legacy API versions.
+- Internal endpoints reachable via ingress or another network path.
 
-Không phải mọi method đều phải trả cùng status code. Điều cần bảo đảm là chỉ method được thiết kế mới có thể thực hiện action, và mọi method có tác động đều đi qua cùng policy cần thiết.
+Not all methods need to return the same status code. What matters is that only designed methods can perform the action, and every impactful method passes through the required policy.
 
-### 4.3. Kiểm tra quyền được gửi từ client
+### 4.3. Testing client-supplied permissions
 
-Không tin role hoặc permission trong request body, query parameter hay header tùy ý. Các trường như role, isAdmin, permissions, approvedBy hoặc tenantId không được phép làm thay đổi security context.
+Do not trust roles or permissions in request bodies, query parameters, or arbitrary headers. Fields like role, isAdmin, permissions, approvedBy, or tenantId must never alter the security context.
 
-Với JWT, server phải xác minh chữ ký, issuer, audience, thời hạn và các claim theo cấu hình. Client không thể tự sửa claim rồi yêu cầu server tin giá trị mới. Khi role hoặc permission thay đổi, cần có chiến lược thu hồi hoặc hết hạn quyền cũ phù hợp với yêu cầu bảo mật; token còn hiệu lực có thể tiếp tục mang claim cũ cho đến khi được kiểm tra lại.
+With JWTs, the server must verify the signature, issuer, audience, expiration, and configured claims. Clients must not be able to edit claims and expect the server to trust new values. When roles or permissions change, apply a revocation or expiration strategy aligned with security requirements; still-valid tokens may carry stale claims until revalidated.
 
-Kiểm tra thêm:
+Additionally verify:
 
-- User thường không thể tự gán role Administrator.
-- Support không thể thêm permission Finance vào profile của mình.
-- Request không thể thay principal bằng userId khác.
-- Claim hoặc group không rõ nguồn gốc không được dùng để cấp quyền.
-- Session, refresh token và access token cũ tuân theo chính sách thu hồi hoặc thời hạn.
+- Regular users cannot assign themselves the Administrator role.
+- Support staff cannot add Finance permissions to their own profile.
+- Requests cannot swap the principal using another userId.
+- Claims or groups from unknown origins are not used to grant permissions.
+- Old sessions, refresh tokens, and access tokens obey revocation or lifetime policies.
 
-### 4.4. Kiểm tra role hierarchy và permission inheritance
+### 4.4. Testing role hierarchy and permission inheritance
 
-Role hierarchy giúp kế thừa quyền nhưng có thể vô tình mở rộng phạm vi. Ví dụ role ADMIN kế thừa toàn bộ permission của SUPPORT, FINANCE và AUDITOR có thể tạo ra quyền vượt quá nhiệm vụ cần thiết.
+Role hierarchies enable permission inheritance but can unintentionally widen scope. For example, an ADMIN role inheriting every permission from SUPPORT, FINANCE, and AUDITOR may accumulate privileges beyond its actual duties.
 
-Hãy kiểm tra:
+Verify:
 
-- Role cha thực sự cần kế thừa permission nào?
-- Role có quyền quản trị người dùng có mặc nhiên được quyền xem dữ liệu tài chính không?
-- Quyền của service account hoặc support tool có bị dùng nhầm cho người dùng cuối không?
-- Một role có thể được gán qua nhiều group hoặc tổ chức khác nhau không?
-- Quyền được cấp tạm thời có hết hạn và được audit không?
+- Which permissions does a parent role genuinely need to inherit?
+- Should a user-management role automatically read financial data?
+- Can service account or support tool permissions be misused by end users?
+- Can a role be assigned through multiple groups or organizations?
+- Do temporary privileges expire and get audited?
 
-Nên áp dụng least privilege: mỗi role chỉ nhận các permission cần cho nhiệm vụ. Quyền quản trị hệ thống, quản trị nghiệp vụ, kiểm toán và hỗ trợ khách hàng nên được tách theo trách nhiệm nếu rủi ro và quy trình yêu cầu.
+Apply least privilege: each role receives only the permissions needed for its duties. System administration, business operations, auditing, and customer support permissions should be separated by responsibility where risk and workflow demand it.
 
-## 5. Kiểm tra workflow và action nhạy cảm
+## 5. Testing workflows and sensitive actions
 
-Một người có thể được phép gọi endpoint nhưng không được thực hiện action ở mọi trạng thái. Ví dụ nhân viên Finance có permission refund nhưng chỉ được hoàn tiền khi payment đã capture, chưa refund và còn trong giới hạn được phê duyệt.
+Someone may be allowed to call an endpoint yet not perform the action in every state. For example, Finance staff hold refund permission, but may refund only when a payment is captured, unrefunded, and within approved limits.
 
-Các action cần test riêng:
+Actions requiring dedicated testing:
 
-- Approve và reject.
-- Cancel, refund và reverse.
-- Publish, unpublish và archive.
-- Assign, reassign và transfer ownership.
-- Grant, revoke và thay đổi role/permission.
-- Export, bulk update và thao tác dữ liệu diện rộng.
+- Approve and reject.
+- Cancel, refund, and reverse.
+- Publish, unpublish, and archive.
+- Assign, reassign, and transfer ownership.
+- Grant, revoke, and modify roles/permissions.
+- Export, bulk update, and broad data operations.
 
-Không nên cho client cập nhật trực tiếp một field trạng thái nhạy cảm để bỏ qua workflow. Hãy thiết kế action rõ ràng và kiểm tra principal, function permission, object permission, state transition, hạn mức và separation of duties.
+Do not let clients update a sensitive status field directly to skip workflow steps. Design explicit actions and verify principal, function permission, object permission, state transitions, limits, and separation of duties.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PreAuthorize("hasAuthority('PAYMENT_REFUND')")
@@ -229,24 +229,24 @@ public void refund(String paymentId, Caller caller) {
 }
 ~~~
 
-@PreAuthorize minh họa kiểm tra function permission. requireCanRefund kiểm tra quyền trên payment cụ thể; các điều kiện trạng thái và hạn mức kiểm soát nghiệp vụ. Cần cấu hình method security trong ứng dụng và bảo đảm Caller lấy từ security context đã xác thực.
+@PreAuthorize illustrates checking the function permission. requireCanRefund checks permission on the specific payment; state and limit checks enforce business rules. Method security must be configured in the application, and Caller must come from the authenticated security context.
 
-## 6. Kiểm tra các bề mặt không phải REST controller
+## 6. Testing non-REST controller surfaces
 
-Function authorization có thể bị bỏ sót khi cùng nghiệp vụ được gọi qua một giao diện khác:
+Function authorization can be missed when the same business logic is invoked through another interface:
 
-- **GraphQL:** query, mutation, nested resolver và batch loader phải kiểm tra permission; bảo vệ mutation không đồng nghĩa đã bảo vệ resolver đọc.
-- **WebSocket:** kiểm tra quyền khi kết nối và ở từng message/action; không coi xác thực lúc handshake là quyền vĩnh viễn cho mọi message.
-- **Webhook/callback:** xác minh nguồn gọi, chữ ký hoặc cơ chế xác thực phù hợp; giới hạn action mà callback có thể kích hoạt.
-- **Message consumer:** xác định service principal, nguồn message và quyền nghiệp vụ; không tin message có field requestedBy hoặc role do producer không tin cậy cung cấp.
-- **Scheduled job:** dùng service identity có permission tối thiểu và phạm vi dữ liệu được giới hạn.
-- **Internal API:** mạng nội bộ không thay thế xác thực và authorization. Một service bị xâm nhập không nên có quyền gọi mọi chức năng trong hệ thống.
+- **GraphQL:** queries, mutations, nested resolvers, and batch loaders must verify permissions; protecting mutations does not imply read resolvers are protected.
+- **WebSocket:** check permissions at connection time and on each message/action; do not treat handshake authentication as permanent authorization for every message.
+- **Webhook/callback:** verify caller origin, signatures, or appropriate authentication; restrict which actions callbacks can trigger.
+- **Message consumer:** verify service principal, message source, and business permissions; do not trust requestedBy or role fields supplied by untrusted producers.
+- **Scheduled job:** use a service identity with minimal permissions and constrained data scope.
+- **Internal API:** internal networks do not replace authentication and authorization. A compromised service should not have permission to call every function in the system.
 
-Nếu một action được thực hiện bởi cả HTTP request và message consumer, policy nghiệp vụ nên được đặt tại service/domain layer dùng chung hoặc được thực thi tương đương ở cả hai đường gọi.
+If an action is executed by both HTTP requests and message consumers, business policies should reside in a shared service/domain layer or be enforced equivalently on both paths.
 
-## 7. Triển khai function authorization theo permission rõ ràng
+## 7. Implementing function authorization with explicit permissions
 
-Nên đặt tên permission theo action và phạm vi nghiệp vụ thay vì chỉ dựa vào tên role. Ví dụ:
+Name permissions after actions and business scope rather than relying solely on role names. For example:
 
 - ORDER_READ
 - ORDER_CANCEL
@@ -256,9 +256,9 @@ Nên đặt tên permission theo action và phạm vi nghiệp vụ thay vì ch�
 - USER_ROLE_MANAGE
 - AUDIT_LOG_READ
 
-Permission cần được gắn với endpoint/action cụ thể. Một permission ORDER_WRITE quá rộng có thể cho phép người dùng thực hiện nhiều thao tác khác nhau như sửa địa chỉ, đổi owner, hủy đơn hoặc hoàn tiền.
+Permissions should bind to specific endpoints/actions. An overly broad ORDER_WRITE permission can allow users to perform disparate operations such as editing an address, changing ownership, canceling orders, or refunding payments.
 
-Ví dụ mapping ở Spring Security:
+Example mapping in Spring Security:
 
 ~~~java
 @PreAuthorize("hasAuthority('TICKET_ASSIGN')")
@@ -271,73 +271,73 @@ public TicketResponse assign(
 }
 ~~~
 
-Ví dụ này chỉ minh họa annotation và method mapping; cách truyền Caller cần được triển khai bằng security principal hoặc argument resolver phù hợp của ứng dụng. Service vẫn phải xác minh object scope, tenant, assignment và trạng thái.
+This example illustrates only the annotation and method mapping; passing Caller must be implemented using the application's security principal or an appropriate argument resolver. The service must still verify object scope, tenant, assignment, and state.
 
-### 7.1. Tránh kiểm tra quyền rải rác và không nhất quán
+### 7.1. Avoiding scattered and inconsistent permission checks
 
-Nếu mỗi controller tự viết điều kiện role khác nhau, một endpoint mới dễ bị quên. Nên dùng cơ chế policy hoặc permission mapping tập trung, đồng thời giữ object-specific rule tại service/domain.
+If each controller writes different role conditions inline, new endpoints can easily miss them. Use a centralized policy or permission mapping mechanism while keeping object-specific rules in the service/domain layer.
 
-Một cấu trúc dễ review:
+An easily reviewable structure:
 
-- Khai báo permission cần cho từng function/action.
-- Xác định principal và claim đáng tin cậy ở authentication layer.
-- Dùng policy service cho các điều kiện theo object hoặc context.
-- Dùng default deny cho endpoint/action chưa được khai báo.
-- Có test xác nhận mapping endpoint-permission và test âm cho principal không đủ quyền.
+- Declare the required permission for each function/action.
+- Establish trusted principals and claims in the authentication layer.
+- Use a policy service for object- or context-specific conditions.
+- Apply default deny for undeclared endpoints/actions.
+- Write tests verifying endpoint-permission mappings and negative tests for under-privileged principals.
 
-Không nên tạo một annotation hoặc helper có tên isAdmin() rồi dùng nó cho mọi chức năng nhạy cảm. Những quyền như xem audit, quản lý role, refund và cấu hình hệ thống có thể cần các permission khác nhau.
+Avoid creating an annotation or helper named isAdmin() and using it for every sensitive function. Privileges such as viewing audit logs, managing roles, issuing refunds, and configuring the system may require distinct permissions.
 
-## 8. Kiểm thử horizontal và vertical escalation
+## 8. Testing horizontal and vertical escalation
 
-Một bộ kiểm thử tốt cần kết hợp ma trận principal, function, object và trạng thái. Test phải chứng minh cả đường được phép lẫn đường bị từ chối.
+A strong test suite combines a matrix of principals, functions, objects, and states. Tests must prove both allowed and denied paths.
 
-### 8.1. Chuẩn bị principal và dữ liệu
+### 8.1. Preparing principals and data
 
-Tạo tối thiểu:
+Create at minimum:
 
-- Anonymous: không có credential.
-- Customer A và Customer B: cùng role, khác owner.
-- Customer thuộc tenant khác.
-- Support A và Support B: cùng role, khác assignment.
-- Finance: có quyền tài chính trong phạm vi xác định.
-- Administrator: có quyền quản trị được cấp.
-- Service account: chỉ có các permission cần cho tác vụ tự động.
+- Anonymous: no credentials.
+- Customer A and Customer B: same role, different owners.
+- Customer in a different tenant.
+- Support A and Support B: same role, different assignments.
+- Finance: financial permissions within a defined scope.
+- Administrator: granted administrative permissions.
+- Service account: only permissions needed for automated tasks.
 
-Dữ liệu nên gồm object thuộc từng principal, object cùng tenant nhưng không chia sẻ, object thuộc tenant khác và object ở nhiều trạng thái nghiệp vụ.
+Test data should include objects owned by each principal, objects in the same tenant that are not shared, objects in other tenants, and objects across multiple business states.
 
-### 8.2. Ma trận kiểm thử
+### 8.2. Test matrix
 
-| Test | Principal | Function | Object/context | Kỳ vọng |
+| Test | Principal | Function | Object/context | Expectation |
 |---|---|---|---|---|
-| F01 | Anonymous | Đọc đơn hàng | Bất kỳ | Từ chối |
-| F02 | Customer A | Đọc đơn hàng | Đơn của A | Cho phép theo policy |
-| F03 | Customer A | Đọc đơn hàng | Đơn của B | Từ chối (horizontal) |
-| F04 | Customer A | Hủy đơn | Đơn của A đang cho phép hủy | Cho phép |
-| F05 | Customer A | Hủy đơn | Đơn của B | Từ chối (horizontal) |
-| F06 | Customer A | Hoàn tiền | Payment hợp lệ | Từ chối (vertical) |
-| F07 | Support A | Chuyển ticket | Ticket được giao cho A | Cho phép theo policy |
-| F08 | Support A | Chuyển ticket | Ticket được giao cho B | Từ chối (horizontal) |
-| F09 | Support A | Quản lý role | User bất kỳ | Từ chối (vertical) |
-| F10 | Finance | Hoàn tiền | Payment ngoài tenant | Từ chối (object scope) |
-| F11 | Finance | Hoàn tiền | Payment chưa capture | Từ chối (state) |
-| F12 | Administrator | Quản lý role | Theo quy trình quản trị | Cho phép và audit |
+| F01 | Anonymous | Read order | Any | Denied |
+| F02 | Customer A | Read order | A's order | Allowed per policy |
+| F03 | Customer A | Read order | B's order | Denied (horizontal) |
+| F04 | Customer A | Cancel order | A's cancellable order | Allowed |
+| F05 | Customer A | Cancel order | B's order | Denied (horizontal) |
+| F06 | Customer A | Refund payment | Valid payment | Denied (vertical) |
+| F07 | Support A | Transfer ticket | Ticket assigned to A | Allowed per policy |
+| F08 | Support A | Transfer ticket | Ticket assigned to B | Denied (horizontal) |
+| F09 | Support A | Manage roles | Any user | Denied (vertical) |
+| F10 | Finance | Refund payment | Out-of-tenant payment | Denied (object scope) |
+| F11 | Finance | Refund payment | Uncaptured payment | Denied (state) |
+| F12 | Administrator | Manage roles | Per admin workflow | Allowed and audited |
 
-Ma trận cần được mở rộng theo permission và trạng thái thực tế của sản phẩm. Không giả định Administrator luôn được phép bỏ qua mọi policy hoặc mọi yêu cầu audit.
+Expand the matrix based on the product's actual permissions and states. Do not assume Administrator is always allowed to bypass every policy or audit requirement.
 
-### 8.3. Kiểm tra endpoint và phương thức thay thế
+### 8.3. Testing alternative endpoints and methods
 
-Với mỗi function nhạy cảm, thử:
+For every sensitive function, test:
 
-1. Endpoint chính với method được công bố.
-2. Method khác hoặc route alias nếu server có thể nhận.
-3. API version cũ.
-4. Batch endpoint hoặc nested route thực hiện cùng action.
-5. GraphQL mutation hoặc message path tương đương nếu có.
-6. Request chứa role, permission, owner hoặc tenant do client tự gửi.
+1. Primary endpoint with the published method.
+2. Other methods or route aliases if the server accepts them.
+3. Legacy API versions.
+4. Batch endpoints or nested routes performing the same action.
+5. Equivalent GraphQL mutations or message paths if present.
+6. Requests containing client-sent roles, permissions, owners, or tenants.
 
-Kết quả cần chứng minh không có đường vào thay thế bỏ qua cùng permission hoặc policy.
+Results must demonstrate that no alternative entry point bypasses the same permission or policy.
 
-### 8.4. Ví dụ test vertical escalation
+### 8.4. Vertical escalation test example
 
 ~~~java
 @Test
@@ -348,9 +348,9 @@ void customerCannotCallRefundFunction() throws Exception {
 }
 ~~~
 
-Test trên minh họa một principal Customer bị từ chối ở function permission. Cần có thêm integration test với payment thuộc nhiều tenant và trạng thái khác nhau để kiểm tra object authorization và workflow. Cấu hình test phải tương ứng với security filter chain thật; mock principal đơn lẻ không chứng minh JWT validation đã hoạt động.
+This test illustrates a Customer principal being denied at the function permission check. Additional integration tests with payments across multiple tenants and states are needed to test object authorization and workflows. Test configurations must mirror the real security filter chain; mocking a standalone principal alone does not prove JWT validation works.
 
-### 8.5. Ví dụ test horizontal escalation
+### 8.5. Horizontal escalation test example
 
 ~~~java
 @Test
@@ -370,70 +370,70 @@ void customerCannotCancelAnotherCustomersOrder() {
 }
 ~~~
 
-Test này chứng minh hai principal cùng tenant và cùng role không tự động chia sẻ quyền trên object. Nếu policy dùng repository query đã lọc owner, test có thể xác minh truy vấn trả về kết quả rỗng thay vì gọi policy service; điều quan trọng là không có thay đổi trái phép.
+This test proves that two principals in the same tenant and role do not automatically share permissions on objects. If the policy uses a repository query that already filters by owner, the test can verify the query returns empty instead of calling a policy service; what matters is that no unauthorized change occurs.
 
-### 8.6. Test hồi quy khi permission thay đổi
+### 8.6. Regression tests when permissions change
 
-Khi thêm role hoặc permission mới, chạy lại ma trận endpoint-function để phát hiện quyền vô tình được kế thừa. Khi xóa hoặc thu hồi permission, test token/session cũ và các đường gọi bất đồng bộ theo chính sách hiệu lực. Những test này giúp phát hiện regression do thay đổi role hierarchy, cấu hình security hoặc route mới.
+When adding new roles or permissions, rerun the endpoint-function matrix to catch unintentionally inherited permissions. When removing or revoking permissions, test old tokens/sessions and asynchronous paths per the effectiveness policy. These tests catch regressions caused by role hierarchy edits, security configuration changes, or new routes.
 
-## 9. Phản hồi lỗi, audit và giám sát
+## 9. Error responses, auditing, and monitoring
 
-Response khi từ chối cần nhất quán và không tiết lộ chi tiết về chức năng nội bộ:
+Denial responses should be consistent and avoid revealing internal function details:
 
-| Tình huống | HTTP status thường dùng | Lưu ý |
-|---|---:|---|
-| Chưa xác thực hoặc credential không hợp lệ | 401 Unauthorized | Client cần xác thực hợp lệ |
-| Đã xác thực nhưng không có function permission | 403 Forbidden | Không tiết lộ role hoặc permission nội bộ |
-| Không có quyền trên object và hệ thống che giấu sự tồn tại | 404 Not Found | Giữ hành vi nhất quán theo policy |
-| Request sai cấu trúc hoặc vi phạm contract | 400 Bad Request hoặc 422 theo contract | Không thay thế authorization |
+| Scenario | Common HTTP status | Notes |
+|---|---|---|
+| Unauthenticated or invalid credentials | 401 Unauthorized | Client must authenticate validly |
+| Authenticated but lacking function permission | 403 Forbidden | Do not leak internal roles or permissions |
+| No object permission and system hides existence | 404 Not Found | Maintain consistent behavior per policy |
+| Malformed request or contract violation | 400 Bad Request or 422 per contract | Does not replace authorization |
 
-Với action nhạy cảm, audit nên ghi:
+For sensitive actions, audits should record:
 
-- Principal hoặc service identity đã thực hiện.
-- Permission/action được yêu cầu.
-- Loại object và ID theo chính sách dữ liệu.
-- Tenant hoặc phạm vi nghiệp vụ.
-- Kết quả cho phép/từ chối, thời điểm và correlation ID.
-- Lý do từ chối ở dạng mã nội bộ nếu cần điều tra.
+- Executing principal or service identity.
+- Requested permission/action.
+- Object type and ID per data policy.
+- Tenant or business scope.
+- Allow/deny outcome, timestamp, and correlation ID.
+- Denial reason as an internal code if needed for investigation.
 
-Không ghi access token, secret hoặc toàn bộ payload vào log. Hạn chế quyền truy cập và thời gian lưu audit theo yêu cầu bảo vệ dữ liệu.
+Do not log access tokens, secrets, or entire payloads. Restrict access and retention periods for audit logs according to data protection requirements.
 
-Metric hữu ích gồm số lần từ chối theo endpoint, action và nhóm principal; số lần truy cập chéo tenant; các request thử endpoint quản trị bằng role thấp; số lần thay đổi role; và tỷ lệ action nhạy cảm thất bại theo trạng thái. Tránh đưa user ID hoặc object ID tùy ý làm label có cardinality cao.
+Useful metrics include denial counts by endpoint, action, and principal group; cross-tenant access attempts; requests probing admin endpoints with low roles; role change frequency; and failure rates of sensitive actions by state. Avoid using arbitrary user IDs or object IDs as high-cardinality metric labels.
 
-Một đợt tăng đột biến request bị từ chối trên endpoint quản trị, refund hoặc thay đổi role có thể báo hiệu dò tìm chức năng. Cảnh báo cần có ngữ cảnh về endpoint và principal nhưng không chứa dữ liệu bí mật. Nhóm vận hành cần có quy trình phân biệt hoạt động kiểm thử được ủy quyền, lỗi client và hành vi tấn công.
+A sudden spike in rejected requests on admin, refund, or role-change endpoints may signal function probing. Alerts should include endpoint and principal context without containing secrets. Operations teams need a process to distinguish authorized testing, client bugs, and attack behavior.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-- **Chỉ kiểm tra đăng nhập:** principal hợp lệ vẫn có thể gọi function không được cấp.
-- **Chỉ ẩn chức năng ở UI:** endpoint vẫn có thể được gọi trực tiếp.
-- **Chỉ test vertical escalation:** bỏ sót user cùng role truy cập dữ liệu của nhau.
-- **Chỉ test horizontal escalation ở endpoint chi tiết:** bỏ sót list, search, export, batch và nested route.
-- **Dùng một permission quá rộng:** quyền write có thể vô tình bao gồm approve, refund hoặc thay đổi role.
-- **Tin role do client gửi:** request body hoặc header tùy ý không phải nguồn cấp quyền.
-- **Chỉ bảo vệ một HTTP method:** route hoặc method khác có thể thực hiện cùng action.
-- **Bỏ qua API version cũ:** endpoint legacy có thể còn thiếu policy mới.
-- **Quên GraphQL và message consumer:** cùng chức năng có thể được gọi qua một đường khác.
-- **Cho role Administrator quyền tuyệt đối:** làm mất phân tách nhiệm vụ và khả năng kiểm soát.
-- **Không kiểm tra object và state:** function permission đúng nhưng action vẫn tác động lên object ngoài phạm vi hoặc sai trạng thái.
-- **Không có test âm:** test chỉ xác nhận người có quyền thành công, không chứng minh người không có quyền bị chặn.
-- **Không audit:** khó điều tra ai đã gọi chức năng nhạy cảm và kết quả ra sao.
+- **Checking login only:** valid principals can still call ungranted functions.
+- **Hiding functions only in the UI:** endpoints can still be called directly.
+- **Testing only vertical escalation:** misses users of the same role accessing each other's data.
+- **Testing horizontal escalation only on detail endpoints:** misses list, search, export, batch, and nested routes.
+- **Using an overly broad permission:** write permission can inadvertently include approve, refund, or role changes.
+- **Trusting client-sent roles:** request bodies or arbitrary headers are not permission authorities.
+- **Protecting only one HTTP method:** other routes or methods can perform the same action.
+- **Ignoring legacy API versions:** legacy endpoints may still lack new policies.
+- **Forgetting GraphQL and message consumers:** the same function may be invoked through another path.
+- **Giving Administrator absolute privileges:** eliminates separation of duties and control.
+- **Skipping object and state checks:** valid function permission still acts on out-of-scope objects or invalid states.
+- **Lacking negative tests:** tests confirm authorized users succeed without proving unauthorized users are blocked.
+- **No auditing:** hard to investigate who invoked sensitive functions and with what outcome.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-release checklist
 
-- [ ] Có danh sách endpoint, method, API version và các bề mặt gọi action tương đương.
-- [ ] Có ma trận role/permission/function được review bởi chủ sở hữu nghiệp vụ.
-- [ ] Endpoint/action chưa được cấp permission rõ ràng mặc định bị từ chối.
-- [ ] Horizontal test dùng hai principal cùng role nhưng khác owner, tenant hoặc assignment.
-- [ ] Vertical test dùng principal quyền thấp gọi endpoint dành cho quyền cao.
-- [ ] Kiểm tra cả path, query, body, nested ID và batch request.
-- [ ] Kiểm tra route alias, HTTP method và API version cũ.
-- [ ] Role và permission chỉ lấy từ security context hoặc nguồn tin cậy đã xác minh.
-- [ ] JWT/session có kiểm tra issuer, audience, expiry và chiến lược thu hồi quyền phù hợp.
-- [ ] Role hierarchy và permission inheritance được review theo least privilege.
-- [ ] Function permission kết hợp object authorization và state/workflow policy.
-- [ ] GraphQL, WebSocket, webhook, job và message consumer có kiểm soát tương ứng nếu được sử dụng.
-- [ ] Có test âm và test hồi quy khi thêm, sửa hoặc thu hồi permission.
-- [ ] Response lỗi không tiết lộ chức năng nội bộ hoặc thông tin object.
-- [ ] Audit và metric ghi nhận action nhạy cảm mà không lưu token hoặc payload nhạy cảm.
+- [ ] Inventory endpoints, methods, API versions, and equivalent action surfaces.
+- [ ] Maintain a role/permission/function matrix reviewed by business owners.
+- [ ] Endpoints/actions without explicit permissions are denied by default.
+- [ ] Horizontal tests use two principals with the same role but different owners, tenants, or assignments.
+- [ ] Vertical tests use low-privilege principals calling high-privilege endpoints.
+- [ ] Check paths, queries, bodies, nested IDs, and batch requests.
+- [ ] Check route aliases, HTTP methods, and legacy API versions.
+- [ ] Roles and permissions come solely from verified security contexts or trusted sources.
+- [ ] JWTs/sessions check issuer, audience, expiry, and an appropriate permission-revocation strategy.
+- [ ] Role hierarchy and permission inheritance are reviewed under least privilege.
+- [ ] Function permissions are paired with object authorization and state/workflow policies.
+- [ ] GraphQL, WebSockets, webhooks, jobs, and message consumers have corresponding controls if used.
+- [ ] Negative tests and regression tests run when adding, editing, or revoking permissions.
+- [ ] Error responses do not leak internal functions or object information.
+- [ ] Audits and metrics record sensitive actions without storing tokens or sensitive payloads.
 
-Kiểm tra horizontal và vertical escalation giúp xác minh rằng API chỉ cho phép đúng principal gọi đúng chức năng trong đúng phạm vi dữ liệu và trạng thái. Khi ma trận permission được gắn với endpoint thực tế, kết hợp test âm theo nhiều principal và kiểm tra object riêng biệt, nhóm có thể phát hiện sớm các đường leo thang quyền trước khi phát hành.
+Testing both horizontal and vertical escalation verifies that the API allows only the right principal to call the right function within the proper data scope and state. When permission matrices map to real endpoints, combined with multi-principal negative tests and separate object checks, teams can catch privilege escalation paths early before release.

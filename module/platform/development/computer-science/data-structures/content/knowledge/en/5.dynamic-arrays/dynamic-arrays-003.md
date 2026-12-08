@@ -1,60 +1,60 @@
-# Thêm cuối khi còn chỗ và khi phải cấp phát lại
+# Appending When Space Remains vs. When Reallocation Is Required
 
-Một **mảng động (dynamic array)** trông giống mảng thông thường khi truy cập phần tử: biết chỉ số `i` thì lấy được `a[i]` trong O(1). Điểm khác biệt nằm ở khả năng **thêm phần tử vào cuối** dù số lượng phần tử tăng theo thời gian. Để làm được điều đó, mảng động giữ một vùng lưu trữ có thể chứa **nhiều phần tử hơn số đang sử dụng**. Khi vẫn còn ô trống, thao tác thêm cuối rất đơn giản; khi vùng lưu trữ đầy, cấu trúc phải mở rộng dung lượng và có thể phải chuyển toàn bộ phần tử sang vùng nhớ khác.
+A **dynamic array** looks like a regular array when accessing elements: given index `i`, you retrieve `a[i]` in O(1). The difference lies in the ability to **append elements to the end** even as the element count grows over time. To do that, a dynamic array maintains a storage region that can hold **more elements than currently in use**. When free slots remain, appending at the end is straightforward; when the storage region is full, the structure must expand capacity and may have to move all elements to another memory region.
 
-Bài học thuộc chương **Mảng động** trong mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, chú trọng bất biến, thao tác, độ phức tạp thời gian và bộ nhớ để chọn cấu trúc phù hợp. Chủ đề ở đây là hai trường hợp của thao tác **append / push_back**, từ đó giải thích vì sao ta thường ghi “**O(1) khấu hao**” dù có những lần thêm riêng lẻ mất **O(n)**.
+This lesson belongs to the **Dynamic Arrays** chapter in the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds fundamentals through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, emphasizing invariants, operations, and time and memory complexity to choose suitable structures. The topic here is the two cases of the **append / push_back** operation, explaining why we often write "**O(1) amortized**" even though individual appends can take **O(n)**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **size** (số phần tử đang có) với **capacity** (số ô đã dự trữ) và phát biểu bất biến `0 ≤ size ≤ capacity`.
-2. Mô tả thao tác thêm cuối trong hai trường hợp: `size < capacity` và `size == capacity`.
-3. Giải thích khi nào phải cấp phát lại, phần tử cũ có thể bị sao chép/di chuyển, và con trỏ/tham chiếu/iterator nào có nguy cơ mất hiệu lực.
-4. Phân tích **O(1)** khi còn chỗ, **O(n)** trường hợp xấu nhất khi mở rộng, và **O(1) khấu hao** cho chuỗi thao tác với chiến lược tăng dung lượng theo cấp số nhân.
-5. So sánh tăng dung lượng thêm một lượng cố định với tăng theo tỷ lệ, bao gồm đánh đổi giữa số lần cấp phát, lượng dữ liệu di chuyển và bộ nhớ dự trữ.
-6. Dùng `append`, `reserve`, `size`, `capacity` đúng ý nghĩa trong các ví dụ Python, C và C++, rồi liên hệ với stack, queue và heap.
+1. Distinguish **size** (number of existing elements) from **capacity** (number of reserved slots) and state the invariant `0 ≤ size ≤ capacity`.
+2. Describe the append-at-end operation in both cases: `size < capacity` and `size == capacity`.
+3. Explain when reallocation is needed, that old elements may be copied/moved, and which pointers/references/iterators risk invalidation.
+4. Analyze **O(1)** when space remains, **O(n)** worst case on expansion, and **O(1) amortized** for a sequence of operations with an exponential capacity-growth strategy.
+5. Compare growing capacity by a fixed amount versus growing proportionally, including trade-offs among allocation count, moved data volume, and reserved memory.
+6. Use `append`, `reserve`, `size`, and `capacity` with accurate semantics in Python, C, and C++ examples, and relate them to stacks, queues, and heaps.
 
-## 2. Hai con số cốt lõi: size và capacity
+## 2. Two core numbers: size and capacity
 
-### 2.1. Phần tử thực sự tồn tại và ô dự trữ
+### 2.1. Existing elements and reserved slots
 
-Giả sử mảng động có ba phần tử A, B, C nhưng vùng lưu trữ đủ chỗ cho năm phần tử:
+Suppose a dynamic array has three elements A, B, C, while the storage region has room for five elements:
 
 ~~~text
 size = 3
 capacity = 5
 
-Chỉ số ô:    0     1     2     3     4
+Slot index:   0     1     2     3     4
            +-----+-----+-----+-----+-----+
-Vùng nhớ:  |  A  |  B  |  C  |     |     |
+Memory:    |  A  |  B  |  C  |     |     |
            +-----+-----+-----+-----+-----+
            <----- size ---->
            <----------- capacity ------------>
 ~~~
 
-- **size** (còn gọi `length`, `count` tùy API) là số phần tử *đang thuộc mảng*: ở đây bằng 3.
-- **capacity** là số ô phần tử mà vùng lưu trữ **hiện tại đã dự trữ**: ở đây bằng 5.
-- Hai ô cuối chưa phải phần tử logic của mảng. Đọc `a[4]` chỉ vì `capacity == 5` là sai nếu `size == 3`.
-- Khi thêm D ở cuối, cấu trúc ghi D vào ô chỉ số 3 và tăng `size` lên 4; `capacity` vẫn là 5.
+- **size** (also called `length` or `count` depending on the API) is the number of elements *currently belonging to the array*: here equal to 3.
+- **capacity** is the number of element slots the storage region **has currently reserved**: here equal to 5.
+- The last two slots are not yet logical elements of the array. Reading `a[4]` just because `capacity == 5` is wrong if `size == 3`.
+- When appending D at the end, the structure writes D into slot index 3 and increments `size` to 4; `capacity` remains 5.
 
-Mảng động cần bảo toàn:
+A dynamic array must preserve:
 
 \[
 0 \le \text{size} \le \text{capacity}.
 \]
 
-Với mọi chỉ số logic `i`, chỉ được đọc/ghi phần tử `a[i]` nếu `0 ≤ i < size`. **Dung lượng dự trữ không phải số phần tử hợp lệ.**
+For any logical index `i`, `a[i]` may only be read/written if `0 ≤ i < size`. **Reserved capacity is not the valid element count.**
 
-### 2.2. Capacity không phải “RAM còn trống”
+### 2.2. Capacity is not "remaining free RAM"
 
-Khi `size == capacity`, ta nói **bộ đệm của chính mảng này đã đầy**. Điều đó không chứng minh rằng máy hết RAM. Thao tác tiếp theo *có thể* xin một vùng lưu trữ lớn hơn nếu bộ cấp phát cho phép.
+When `size == capacity`, we say **the buffer of this array itself is full**. That does not prove the machine is out of RAM. The next operation *can* request a larger storage region if the allocator permits.
 
-Ngược lại, ngay cả khi `size < capacity`, bộ nhớ tổng thể của chương trình vẫn có thể gần hết. “Còn chỗ trong buffer” chỉ nói về **khả năng ghi thêm một phần tử vào vùng dự trữ hiện có** của mảng.
+Conversely, even when `size < capacity`, the program's overall memory may still be nearly exhausted. "Room left in the buffer" speaks only to **the ability to write one more element into the array's existing reserved region**.
 
-### 2.3. Ví dụ hình dung qua C++ vector
+### 2.3. Visualizing via C++ vector
 
-Trong C++, `std::vector` cung cấp riêng `size()` và `capacity()`:
+In C++, `std::vector` provides `size()` and `capacity()` separately:
 
 ~~~cpp
 #include <cassert>
@@ -62,7 +62,7 @@ Trong C++, `std::vector` cung cấp riêng `size()` và `capacity()`:
 
 int main() {
     std::vector<int> numbers;
-    numbers.reserve(5);  // Xin khả năng chứa ít nhất 5 phần tử.
+    numbers.reserve(5);  // Request ability to hold at least 5 elements.
     assert(numbers.size() == 0);
     assert(numbers.capacity() >= 5);
 
@@ -76,32 +76,32 @@ int main() {
 }
 ~~~
 
-`reserve(5)` **không tạo ra năm phần tử có giá trị**; nó chỉ yêu cầu vùng lưu trữ đủ cho ít nhất năm phần tử. Cũng không được giả định `capacity() == 5`, vì thư viện có thể dự trữ nhiều hơn. `resize(5)` lại có ý nghĩa khác: nó **thay đổi số phần tử logic** thành năm, tạo thêm hoặc bỏ bớt phần tử theo quy tắc của kiểu dữ liệu.
+`reserve(5)` **does not create five elements with values**; it only requests storage enough for at least five elements. Nor should one assume `capacity() == 5`, since the library may reserve more. `resize(5)` has a different meaning: it **changes the logical element count** to five, adding or removing elements according to the data type's rules.
 
-Trong Python, kiểu `list` là mảng động ở mức triển khai thông dụng, nhưng API chuẩn không có `list.capacity()` hay `list.reserve()` tương đương trực tiếp. Vì vậy, ví dụ sử dụng Python `list` chỉ thể hiện thao tác thêm cuối, còn ví dụ về `capacity` thường dùng C++ hoặc mô hình giả lập.
+In Python, the `list` type is a dynamic array at the common implementation level, yet the standard API has no direct `list.capacity()` or `list.reserve()` equivalent. Therefore, examples using Python `list` only demonstrate appending at the end, whereas `capacity` examples usually use C++ or a simulated model.
 
-## 3. Thêm cuối khi vẫn còn chỗ: O(1)
+## 3. Appending when space remains: O(1)
 
-### 3.1. Thao tác chỉ cần một ô cuối
+### 3.1. The operation only needs one trailing slot
 
-Cho trạng thái:
+Given the state:
 
 ~~~text
-Trước append("D"):
+Before append("D"):
 size = 3, capacity = 5
 
 [A] [B] [C] [ ] [ ]
              ^   ^
-             |   ô tại index = size sẽ được ghi tiếp
-          phần tử cuối hiện có
+             |   slot at index = size will be written next
+         current last element
 
-Sau append("D"):
+After append("D"):
 size = 4, capacity = 5
 
 [A] [B] [C] [D] [ ]
 ~~~
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 append(x):
@@ -111,104 +111,104 @@ append(x):
         return success
 ~~~
 
-Chỉ có hai việc chính: ghi phần tử vào ô tại chỉ số `size`, rồi tăng `size` lên một. Không cần chuyển các phần tử A, B, C đang có.
+There are only two main tasks: write the element into the slot at index `size`, then increment `size` by one. Existing elements A, B, C do not need to be moved.
 
-Với phần tử có chi phí ghi/di chuyển được coi là hằng số, số bước **không phụ thuộc số phần tử n**, do đó thời gian **O(1)**. Không có lý do để nói append mọi lúc O(n) chỉ vì mảng động *có khả năng* cấp phát lại ở những lần sau.
+For elements whose write/move cost is treated as constant, the number of steps **does not depend on element count n**, hence the time is **O(1)**. There is no reason to call append O(n) every time simply because a dynamic array *might* reallocate on later calls.
 
-### 3.2. Bất biến trước và sau khi thêm
+### 3.2. Invariants before and after appending
 
-Giả sử trước khi thêm:
+Suppose before appending:
 
 - `0 ≤ size < capacity`;
-- các phần tử `data[0], ..., data[size-1]` là những phần tử hợp lệ theo đúng thứ tự đã thêm;
-- ô `data[size]` nằm trong vùng dự trữ, sẵn sàng nhận phần tử mới theo cơ chế của kiểu dữ liệu.
+- elements `data[0], ..., data[size-1]` are valid elements in the exact order added;
+- slot `data[size]` lies in the reserved region, ready to receive the new element per the data type's mechanism.
 
-Sau thao tác:
+After the operation:
 
 - `size' = size + 1`;
 - `capacity' = capacity`;
-- `data[size]` mang phần tử mới;
-- các phần tử cũ không đổi vị trí tương đối và vùng chỉ số logic vẫn liên tiếp.
+- `data[size]` holds the new element;
+- old elements keep their relative positions and the logical index range remains contiguous.
 
-Điều kiện `size < capacity` là phần cần kiểm tra **trước khi ghi** vào vị trí mới. Nếu bỏ kiểm tra ở một triển khai tự quản lý bộ nhớ, thao tác có thể ghi ra ngoài vùng lưu trữ.
+The condition `size < capacity` is what must be checked **before writing** to the new position. If this check is omitted in a manually managed memory implementation, the operation can write out of bounds of the storage region.
 
-### 3.3. Truy cập và thêm cuối là hai phép toán khác nhau
+### 3.3. Random access and appending at the end are different operations
 
-Trong mảng động:
+In a dynamic array:
 
-- `a[i]` (đã biết chỉ số hợp lệ) là **O(1)**;
-- `append(x)` khi `size < capacity` là **O(1)**;
-- chèn vào đầu hoặc giữa thường là **O(n)** do phải dịch phần tử;
-- tìm một giá trị trong mảng chưa sắp, không có chỉ mục phụ, thường là **O(n)** ở trường hợp xấu nhất.
+- `a[i]` (given a valid index) is **O(1)**;
+- `append(x)` when `size < capacity` is **O(1)**;
+- inserting at the front or middle is usually **O(n)** due to shifting elements;
+- searching for a value in an unsorted array without an auxiliary index is usually **O(n)** in the worst case.
 
-Cấu trúc hỗ trợ append nhanh **không** khiến mọi thao tác khác cũng nhanh như append. Đặc biệt, `append` không đồng nghĩa với `insert(0, x)`.
+Having a structure that supports fast append **does not** make every other operation as fast as append. In particular, `append` is not synonymous with `insert(0, x)`.
 
-## 4. Khi mảng đã đầy: phải mở rộng dung lượng
+## 4. When the array is full: capacity must be expanded
 
-### 4.1. Tình huống gây cấp phát lại
+### 4.1. Situation causing reallocation
 
-Giả sử `size == capacity == 4`:
+Suppose `size == capacity == 4`:
 
 ~~~text
-Trước append("E"):
+Before append("E"):
 size = 4, capacity = 4
 
-Bộ đệm cũ:
+Old buffer:
 +-----+-----+-----+-----+
 |  A  |  B  |  C  |  D  |
 +-----+-----+-----+-----+
-    Không còn ô dự trữ.
+    No reserved slots left.
 ~~~
 
-Một cách triển khai phổ biến là **tăng dung lượng theo cấp số nhân**, chẳng hạn gấp đôi: `newCapacity = 2 × oldCapacity`. Khi đó, trong mô hình cấp phát vùng mới:
+A common implementation is **exponential capacity growth**, such as doubling: `newCapacity = 2 × oldCapacity`. Then, in the new-region allocation model:
 
-1. Tính dung lượng mới lớn hơn dung lượng cũ; kiểm tra phép nhân không tràn kích thước.
-2. Xin một vùng lưu trữ đủ chỗ cho `newCapacity` phần tử.
-3. Sao chép hoặc di chuyển `size` phần tử cũ sang vùng mới, giữ nguyên thứ tự logic.
-4. Thêm phần tử mới tại vị trí `size`.
-5. Chuyển mảng sang dùng vùng mới; cập nhật `size` và `capacity`; thu hồi vùng cũ khi đã an toàn.
+1. Compute a new capacity larger than the old capacity; check that multiplication does not overflow size bounds.
+2. Request a storage region large enough for `newCapacity` elements.
+3. Copy or move the `size` old elements to the new region, preserving logical order.
+4. Append the new element at position `size`.
+5. Switch the array to use the new region; update `size` and `capacity`; reclaim the old region once safe.
 
 ~~~text
-Bộ đệm cũ (capacity = 4):
+Old buffer (capacity = 4):
 [A] [B] [C] [D]
   |   |   |   |
   v   v   v   v
-Bộ đệm mới (capacity = 8):
+New buffer (capacity = 8):
 [A] [B] [C] [D] [E] [ ] [ ] [ ]
                     ^
-                 Phần tử mới
+                New element
 
-Sau append("E"): size = 5, capacity = 8
+After append("E"): size = 5, capacity = 8
 ~~~
 
-**Lưu ý triển khai:** API cấp phát lại như `realloc` trong C *có thể* mở rộng vùng nhớ ngay tại chỗ nếu bộ cấp phát cho phép, nên không nhất thiết sao chép n phần tử trong **mọi** lần mở rộng thực tế. Nhưng nếu phải chuyển sang vùng mới, việc di chuyển các phần tử là cần thiết, và **trường hợp xấu nhất** của một lần append có thể là **O(n)**.
+**Implementation note:** Reallocation APIs like `realloc` in C *can* expand the memory region in place if the allocator allows, so copying n elements is not necessarily required on **every** real expansion. Still, if moving to a new region is necessary, transferring the elements is required, and the **worst case** of a single append can be **O(n)**.
 
-### 4.2. Vì sao có lần append mất O(n)?
+### 4.2. Why can an append take O(n)?
 
-Tại thời điểm đầy, mảng chứa n phần tử. Nếu phải chuyển sang vùng mới, thao tác cần xử lý n phần tử cũ và thêm một phần tử mới:
+At the moment it is full, the array holds n elements. If it must move to a new region, the operation needs to process the n old elements and add one new element:
 
 \[
 T_{\text{append, full}}(n) = O(n) + O(1) = O(n).
 \]
 
-Nếu phần tử là kiểu có thao tác sao chép/di chuyển phức tạp, chi phí phải tính thêm theo chi phí xử lý **một phần tử**. Ví dụ, sao chép n đối tượng chứa tài nguyên lớn có thể đắt hơn sao chép n số nguyên. Phát biểu O(n) ở đây giả định thao tác sao chép/di chuyển một phần tử tốn O(1) trong mô hình xem xét.
+If elements are of a type with complex copy/move operations, cost must also account for the cost of handling **one element**. For example, copying n objects containing large resources can be more expensive than copying n integers. The O(n) statement here assumes copying/moving one element takes O(1) in the model under consideration.
 
-Mặt khác, việc xin một vùng nhớ có kích thước lớn hơn cũng có chi phí và có thể **thất bại**. Một triển khai đúng cần giữ mảng cũ hợp lệ nếu mở rộng không thành công; không được tăng `size` khi phần tử mới thực tế chưa được lưu thành công.
+On the other hand, requesting a larger memory block also has a cost and can **fail**. A correct implementation needs to keep the old array valid if expansion fails; it must not increment `size` when the new element has not actually been stored successfully.
 
-### 4.3. Cấp phát lại khác thêm một phần tử vào vị trí cũ
+### 4.3. Reallocation differs from adding one element into existing space
 
-Hai đường đi có trạng thái khác nhau:
+The two paths have different states:
 
-| Điều kiện trước append | Cần vùng lưu trữ mới? | Có xử lý lại phần tử cũ? | Cập nhật |
+| Condition before append | Needs new storage region? | Reprocesses old elements? | Updates |
 | --- | --- | --- | --- |
-| `size < capacity` | Không | Không | Ghi `data[size]`, tăng `size` |
-| `size == capacity` | Thường mở rộng vùng dự trữ | Có thể cần di chuyển/sao chép n phần tử | Mở rộng an toàn, ghi phần tử mới, tăng `size` và `capacity` |
+| `size < capacity` | No | No | Write `data[size]`, increment `size` |
+| `size == capacity` | Usually expands reserved region | May need to move/copy n elements | Expand safely, write new element, update `size` and `capacity` |
 
-Đây là lý do không thể chỉ nhìn độ phức tạp của *một* thao tác riêng lẻ để quyết định tổng chi phí của hàng nghìn thao tác thêm.
+This is why one cannot look only at the complexity of *one* individual operation to determine the total cost of thousands of append operations.
 
-## 5. Giả lập mảng động để quan sát các lần tăng dung lượng
+## 5. Simulating a dynamic array to observe capacity growths
 
-Ví dụ Python dưới đây **mô phỏng** chiến lược gấp đôi capacity. Nó cố ý tạo một danh sách mới và sao chép thủ công để đếm lần chuyển phần tử, giúp thấy cơ chế; nó **không mô tả chính xác chính sách tăng dung lượng nội bộ của Python `list`**.
+The Python example below **simulates** a capacity-doubling strategy. It intentionally creates a new list and copies manually to count element transfers so the mechanism is visible; it **does not accurately describe the internal growth policy of Python `list`**.
 
 ~~~python
 class DemoDynamicArray:
@@ -240,7 +240,7 @@ class DemoDynamicArray:
 
     def get(self, i):
         if not (0 <= i < self.size):
-            raise IndexError("Chỉ số nằm ngoài các phần tử hợp lệ")
+            raise IndexError("Index outside valid elements")
         return self._storage[i]
 
     def to_list(self):
@@ -266,126 +266,126 @@ assert array.growth_events == [
 ]
 ~~~
 
-Các bộ `(old_capacity, new_capacity, copies_this_time)` cho biết khi cấp phát lại đã có bao nhiêu phần tử cần chuyển:
+The tuples `(old_capacity, new_capacity, copies_this_time)` show how many elements had to be transferred upon each reallocation:
 
-| Lần mở rộng | Capacity cũ → mới | Số phần tử đang có cần chép | Phần tử kích hoạt |
+| Expansion # | Old → new capacity | Existing elements to copy | Triggering element |
 | --- | --- | --- | --- |
-| 1 | 0 → 1 | 0 | Phần tử thứ 1 |
-| 2 | 1 → 2 | 1 | Phần tử thứ 2 |
-| 3 | 2 → 4 | 2 | Phần tử thứ 3 |
-| 4 | 4 → 8 | 4 | Phần tử thứ 5 |
-| 5 | 8 → 16 | 8 | Phần tử thứ 9 |
+| 1 | 0 → 1 | 0 | 1st element |
+| 2 | 1 → 2 | 1 | 2nd element |
+| 3 | 2 → 4 | 2 | 3rd element |
+| 4 | 4 → 8 | 4 | 5th element |
+| 5 | 8 → 16 | 8 | 9th element |
 
-Sau chín lần gọi append, số phần tử cũ đã sao chép tổng cộng là `0 + 1 + 2 + 4 + 8 = 15`. Ngoài ra còn chín lần ghi phần tử mới. Chi phí có những **đỉnh tăng vọt** tại lần thứ 2, 3, 5, 9; các lần còn chỗ thì rất rẻ.
+After nine append calls, the total number of old elements copied is `0 + 1 + 2 + 4 + 8 = 15`. Additionally, there are nine writes of new elements. The cost has **spikes** at the 2nd, 3rd, 5th, and 9th calls; calls with remaining room are very cheap.
 
-Việc Python `list` có thể chứa `None` như một giá trị hợp lệ cũng cho thấy vì sao phải dựa vào **size**, không dựa vào việc ô nào có vẻ “rỗng”. Dãy `[None] * capacity` trong mô hình chỉ là cách tạo vùng lưu trữ giả lập; nó không làm cho các ô ở chỉ số từ `size` tới `capacity - 1` trở thành phần tử logic.
+The fact that a Python `list` can contain `None` as a valid value also shows why one must rely on **size**, not on whether a slot looks "empty". The sequence `[None] * capacity` in the model is merely a way to create simulated storage; it does not turn slots from index `size` to `capacity - 1` into logical elements.
 
-## 6. Vì sao append vẫn là O(1) khấu hao?
+## 6. Why is append still O(1) amortized?
 
-### 6.1. Phân biệt ba kiểu phát biểu độ phức tạp
+### 6.1. Distinguishing three kinds of complexity statements
 
-- **O(1) khi còn chỗ:** mỗi lần append không cần mở rộng có chi phí hằng số.
-- **O(n) trường hợp xấu nhất:** một lần append vào mảng đầy có thể phải xử lý n phần tử cũ.
-- **O(1) khấu hao:** trong một **chuỗi dài** các lần append với chiến lược tăng dung lượng theo tỷ lệ cố định lớn hơn 1, tổng chi phí của n lần append là O(n), tức chi phí bình quân *theo chuỗi thao tác* có bậc O(1).
+- **O(1) when space remains:** every append that does not need to expand has constant cost.
+- **O(n) worst case:** an append on a full array may have to process n old elements.
+- **O(1) amortized:** in a **long sequence** of appends with a fixed-ratio capacity growth strategy greater than 1, the total cost of n appends is O(n), meaning the average cost *per sequence of operations* is O(1).
 
-**Khấu hao (amortized) không có nghĩa một lần append bất kỳ luôn nhanh**. Nó cũng không nhất thiết là “thời gian kỳ vọng” theo xác suất. Phân tích khấu hao có thể đưa ra giới hạn cho mọi chuỗi thao tác thỏa giả định, không cần gán phân phối xác suất ngẫu nhiên cho dữ liệu.
+**Amortized does not mean any arbitrary append is always fast**. Nor does it necessarily mean probabilistic "expected time". Amortized analysis provides a bound for every sequence of operations satisfying the assumptions, without assigning a random probability distribution to the data.
 
-### 6.2. Cộng toàn bộ chi phí khi capacity gấp đôi
+### 6.2. Summing total cost when capacity doubles
 
-Giả sử bắt đầu từ mảng rỗng có `capacity = 0`; lần đầu cấp chỗ cho một phần tử, những lần sau khi đầy thì gấp đôi capacity:
+Suppose we start from an empty array with `capacity = 0`; the first time it allocates space for one element, and subsequently doubles capacity when full:
 
 ~~~text
-Capacity sau mỗi lần mở rộng: 1, 2, 4, 8, 16, 32, ...
-Số phần tử phải di chuyển:   0, 1, 2, 4,  8, 16, ...
+Capacity after each expansion: 1, 2, 4, 8, 16, 32, ...
+Elements to move:              0, 1, 2, 4,  8, 16, ...
 ~~~
 
-Sau n lần append:
+After n appends:
 
-- Việc ghi chính các phần tử mới cần **n** lần, tổng **O(n)**.
-- Số phần tử cũ phải di chuyển trong các lần mở rộng bằng một tổng hình học `1 + 2 + 4 + ...`, dừng ở lần mở rộng cuối cùng trước hoặc khi số phần tử đạt n.
-- Tổng các lần di chuyển cũ **nhỏ hơn 2n** (cận trên thuận tiện; thực tế có thể nhỏ hơn).
+- Writing the new elements themselves takes **n** writes, totaling **O(n)**.
+- The number of old elements moved during expansions equals a geometric sum `1 + 2 + 4 + ...`, stopping at the last expansion before or when the element count reaches n.
+- Total old-element moves are **less than 2n** (a convenient upper bound; in practice it may be smaller).
 
-Vì vậy, trong mô hình đếm ghi/chuyển từng phần tử:
+Therefore, in the model counting per-element writes/moves:
 
 \[
-\text{Tổng công việc của }n\text{ lần append} < n + 2n = 3n.
+\text{Total work of }n\text{ appends} < n + 2n = 3n.
 \]
 
-Suy ra tổng thời gian **O(n)**, và chi phí khấu hao mỗi lần là:
+Hence total time is **O(n)**, and the amortized cost per call is:
 
 \[
 \frac{O(n)}{n} = O(1).
 \]
 
-Cách diễn đạt “mỗi append chỉ thực hiện ba phép ghi” là **sai**. Có lần chỉ một phép ghi, có lần phải chuyển hàng nghìn phần tử; **tổng** trên n lần append mới được chặn bởi một hằng số nhân n. Chi phí cấp phát vùng mới cũng cần được xét theo mô hình; với tổng kích thước vùng cấp phát tăng hình học, phần chi phí tỷ lệ theo dung lượng vẫn cộng lại thành O(n).
+Saying "each append performs only three writes" is **wrong**. Sometimes there is only one write, sometimes thousands of elements must be moved; it is the **total** over n appends that is bounded by a constant times n. The cost of allocating the new region must also be accounted for in the model; with allocated region sizes growing geometrically, the capacity-proportional allocation costs still sum to O(n).
 
-### 6.3. Ví dụ chín lần append
+### 6.3. Example of nine appends
 
-Trong mô hình ở mục 5:
+In the model from Section 5:
 
-- Số phần tử mới được ghi: **9**.
-- Tổng số phần tử cũ được chép qua các lần mở rộng: **15**.
-- Tổng số thao tác ghi/chuyển phần tử: **24**.
+- New elements written: **9**.
+- Total old elements copied across expansions: **15**.
+- Total element write/move operations: **24**.
 
-Trung bình là `24/9 ≈ 2,67` thao tác trên mỗi append, dù riêng lần thứ 9 phải chuyển 8 phần tử cũ và ghi thêm phần tử mới. Với n lớn hơn, số lần cấp phát lại tăng chậm theo log n, trong khi các lần append không cần mở rộng tiếp tục chiếm phần lớn chuỗi thao tác.
+The average is `24/9 ≈ 2.67` operations per append, even though the 9th call alone had to move 8 old elements and write one new element. For larger n, the number of reallocations grows slowly as log n, while non-expanding appends continue to make up the vast majority of the sequence.
 
-### 6.4. Bất biến cần giữ trong lập luận
+### 6.4. Invariants that must hold in the argument
 
-Chứng minh trên dựa vào những giả định cụ thể:
+The proof above relies on specific assumptions:
 
-1. Capacity khởi đầu hữu hạn và tăng theo **hệ số cố định lớn hơn 1** khi đầy (ví dụ gấp đôi).
-2. Mỗi lần append chỉ thêm **một** phần tử vào cuối.
-3. Không có thao tác khác tùy ý buộc cấp phát lại liên tục, chẳng hạn cố tình thu nhỏ buffer sau mỗi lần thêm.
-4. Chi phí xử lý một phần tử khi chép/di chuyển được coi là hằng số; nếu đối tượng lớn có sao chép tốn k thời gian, cần tính chi phí k.
-5. Không vượt giới hạn cấp phát hoặc tràn số tính capacity.
+1. Initial capacity is finite and grows by a **fixed factor greater than 1** when full (e.g., doubling).
+2. Each append adds only **one** element at the end.
+3. No other arbitrary operations force continuous reallocations, such as intentionally shrinking the buffer after each append.
+4. The cost to copy/move one element is treated as constant; if large objects have copies costing k time, the factor k must be included.
+5. Allocation limits and capacity calculation overflow are not exceeded.
 
-Những giả định này giải thích sự khác nhau giữa **độ phức tạp của chính sách mở rộng** và **hiệu năng một thư viện cụ thể**.
+These assumptions explain the difference between **the complexity of the growth policy** and **the performance of a specific library**.
 
-## 7. Tăng dung lượng bao nhiêu là hợp lý?
+## 7. How much should capacity grow?
 
-### 7.1. Tăng cố định và tăng theo tỷ lệ
+### 7.1. Fixed-increment vs. proportional growth
 
-Có hai chiến lược điển hình:
+There are two typical strategies:
 
-**Chiến lược A — mỗi lần đầy chỉ tăng thêm d ô**, ví dụ thêm 10 ô.
+**Strategy A — grow by only d slots each time it is full**, e.g., add 10 slots.
 
 ~~~text
 Capacity: 10, 20, 30, 40, 50, ...
 ~~~
 
-Nếu d cố định và sau nhiều lần thêm phải chép toàn bộ phần tử cũ, số phần tử chuyển qua các lần mở rộng tăng như `d + 2d + 3d + ...`. Để thêm n phần tử, tổng chi phí chuyển có thể đạt **Θ(n²/d)**, tương ứng **Θ(n²)** khi d là một hằng số. Lúc đó chi phí khấu hao mỗi append không còn O(1) mà lên tới **Θ(n)**.
+If d is fixed and after many additions all old elements must be copied, the elements moved across expansions grow like `d + 2d + 3d + ...`. To add n elements, the total transfer cost can reach **Θ(n²/d)**, corresponding to **Θ(n²)** when d is a constant. Then the amortized cost per append is no longer O(1) but rises to **Θ(n)**.
 
-**Chiến lược B — mỗi lần đầy tăng theo hệ số g > 1**, ví dụ 1,5 lần hoặc 2 lần.
+**Strategy B — grow by a factor g > 1 each time it is full**, e.g., 1.5x or 2x.
 
 ~~~text
-Nếu g = 2: 1, 2, 4, 8, 16, ...
-Nếu g ≈ 1,5: một dãy tăng tỷ lệ, có làm tròn dung lượng.
+If g = 2:   1, 2, 4, 8, 16, ...
+If g ≈ 1.5: a proportionally growing sequence, with capacity rounding.
 ~~~
 
-Các kích thước mở rộng tăng theo cấp số nhân, tổng số phần tử phải chuyển là O(n). Do đó append có **O(1) khấu hao**, với những giả định đã trình bày.
+The expanded sizes grow exponentially, and the total elements to transfer is O(n). Thus append has **O(1) amortized**, under the stated assumptions.
 
-### 7.2. Đánh đổi giữa thời gian và bộ nhớ
+### 7.2. Time and memory trade-offs
 
-| Cách tăng | Ưu điểm | Chi phí/đánh đổi |
+| Growth method | Advantage | Cost / trade-off |
 | --- | --- | --- |
-| Tăng thêm số ô cố định d | Dung lượng dự phòng sau mỗi lần mở rộng tương đối nhỏ | Mở rộng nhiều lần, tổng sao chép có thể Θ(n²) |
-| Tăng gấp 1,5 lần | Thường giảm phần ô trống so với gấp đôi | Nhiều lần cấp phát/di chuyển hơn so với hệ số lớn hơn |
-| Tăng gấp đôi | Ít lần cấp phát, lập luận khấu hao đơn giản | Vừa mở rộng có thể dư gần bằng số phần tử đang có |
-| Dự trữ trước đủ dung lượng dự kiến | Hạn chế số lần cấp phát trong khoảng biết trước | Có thể giữ nhiều ô chưa dùng nếu dự đoán quá cao |
+| Add fixed slots d | Spare capacity after each expansion is relatively small | Many expansions; total copying can be Θ(n²) |
+| Grow by factor 1.5 | Usually reduces empty slots compared to doubling | More allocations/moves than with a larger factor |
+| Double | Few allocations, simple amortized argument | Right after expansion, spare space can nearly equal current element count |
+| Pre-reserve expected capacity | Limits reallocations within a known range | May hold many unused slots if estimate is too high |
 
-Không có một hệ số tăng là tối ưu tuyệt đối. Thư viện có thể dùng chính sách riêng theo phiên bản, nền tảng, bộ cấp phát, kích thước phần tử và giới hạn hệ thống. Không nên khẳng định Python `list` hay C++ `std::vector` **luôn** tăng đúng hai lần; gấp đôi ở trên là mô hình giảng dạy phổ biến để phân tích Big-O.
+No single growth factor is universally optimal. Libraries may use their own policies depending on version, platform, allocator, element size, and system limits. One must not claim Python `list` or C++ `std::vector` **always** grows by exactly two; doubling above is a common teaching model for Big-O analysis.
 
-### 7.3. Dung lượng dự phòng có phải lãng phí?
+### 7.3. Is spare capacity wasteful?
 
-Các ô dự phòng cho phép hàng loạt append sau đó **không phải cấp phát lại**. Đây là sự trao đổi: dành thêm bộ nhớ để giảm chi phí di chuyển dữ liệu và số lần xin vùng nhớ mới.
+Spare slots allow a series of subsequent appends **without reallocating**. This is a trade-off: setting aside extra memory to reduce data movement costs and new-region requests.
 
-Nếu chỉ thêm phần tử và tăng capacity theo tỷ lệ cố định, capacity thường là **O(n)** so với n phần tử đang có. Với quy tắc gấp đôi bắt đầu từ 1, sau các lần append mà chưa xóa, `capacity < 2 × size` khi `size > 0`. Tuy nhiên, nếu mảng có nhiều lần **xóa** mà không thu nhỏ buffer, capacity có thể lớn hơn size rất nhiều. Ngoài ra, việc gọi `reserve` với dung lượng rất lớn cũng có thể tạo khoảng dự phòng lớn theo yêu cầu của chương trình.
+If elements are only appended and capacity grows by a fixed ratio, capacity is usually **O(n)** relative to the n existing elements. Under the doubling rule starting from 1, after appends with no deletions, `capacity < 2 × size` when `size > 0`. However, if an array undergoes many **deletions** without shrinking the buffer, capacity can become much larger than size. In addition, calling `reserve` with a very large capacity can create a large spare gap as requested by the program.
 
-Một lần cấp phát lại bằng vùng mới có thể tạm thời cần **cả buffer cũ lẫn buffer mới** trước khi thu hồi buffer cũ. Vì vậy, **đỉnh sử dụng bộ nhớ** khi mở rộng có thể cao hơn kích thước bộ đệm cuối cùng. Chi tiết phụ thuộc bộ cấp phát và kiểu phần tử, nhưng không được bỏ qua trong ứng dụng giới hạn RAM.
+A reallocation to a new region may temporarily require **both the old buffer and the new buffer** before reclaiming the old buffer. Thus, **peak memory usage** during expansion can be higher than the final buffer size. Details depend on the allocator and element type, yet cannot be ignored in RAM-constrained applications.
 
-## 8. Dự trữ trước: reserve khác resize và append
+## 8. Pre-reserving: reserve differs from resize and append
 
-Khi biết tương đối chính xác sẽ thêm k phần tử, có thể **dự trữ trước** để giảm những lần cấp phát lại.
+When it is known fairly accurately that k elements will be added, one can **pre-reserve** to reduce reallocations.
 
 ~~~cpp
 #include <cassert>
@@ -407,23 +407,23 @@ int main() {
 }
 ~~~
 
-Sau khi `reserve(1000)` thành công, việc thêm 1000 phần tử số nguyên vào một `std::vector` rỗng không cần cấp phát lại do hết capacity. Tuy vậy, bản thân `reserve` **có thể phải cấp phát và chuyển các phần tử hiện có**. Nếu gọi `reserve` liên tục với dung lượng tăng quá chậm trước từng append, ta có thể làm hỏng lợi ích khấu hao của chính sách tự tăng theo tỷ lệ.
+After `reserve(1000)` succeeds, appending 1000 integer elements to an empty `std::vector` needs no reallocation due to exhausting capacity. Still, `reserve` itself **may have to allocate and move existing elements**. Calling `reserve` repeatedly with capacities increasing too slowly before each append can defeat the amortized benefit of proportional self-growth.
 
-Phân biệt:
+Distinction:
 
-| Thao tác C++ vector | Thay đổi `size`? | Thay đổi `capacity`? | Mục đích |
+| C++ vector operation | Changes `size`? | Changes `capacity`? | Purpose |
 | --- | --- | --- | --- |
-| `push_back(x)` | Có, thêm một phần tử | Chỉ tăng khi cần | Thêm phần tử cuối |
-| `reserve(k)` | Không | Có thể tăng, ít nhất k nếu k lớn hơn hiện tại | Dự trữ chỗ cho các lần thêm |
-| `resize(k)` | Có, thành k | Có thể phải tăng nếu k vượt capacity | Thay đổi số phần tử hiện có |
-| `clear()` | Có, về 0 | Thông thường capacity không giảm | Xóa toàn bộ phần tử logic |
-| `shrink_to_fit()` | Không | Có thể giảm, yêu cầu không bắt buộc thư viện phải thực hiện | Đề nghị thu bớt vùng dự trữ |
+| `push_back(x)` | Yes, adds one element | Only grows when needed | Append element at the end |
+| `reserve(k)` | No | May grow, at least k if k > current | Reserve space for future appends |
+| `resize(k)` | Yes, becomes k | May need to grow if k exceeds capacity | Change number of existing elements |
+| `clear()` | Yes, to 0 | Typically capacity does not decrease | Remove all logical elements |
+| `shrink_to_fit()` | No | May decrease; non-binding request to library | Request reducing reserved region |
 
-**Lưu ý:** `resize(k)` với k lớn hơn size thực sự thêm các phần tử, có quy tắc khởi tạo; không thể dùng `reserve(k)` rồi đọc `data[k-1]` nếu chưa có đủ k phần tử logic.
+**Note:** `resize(k)` with k larger than size actually adds elements with initialization rules; you cannot call `reserve(k)` and then read `data[k-1]` when k logical elements do not yet exist.
 
-## 9. Cài đặt minh họa bằng C với kiểm tra cấp phát
+## 9. Illustrative C implementation with allocation checks
 
-Đoạn C dưới đây dùng `realloc` để tăng vùng lưu trữ khi cần. Bộ cấp phát có thể mở rộng tại chỗ hoặc dời vùng nhớ, nhưng chương trình **luôn sử dụng con trỏ mà `realloc` trả về**. Để tránh làm mất dữ liệu cũ khi cấp phát thất bại, con trỏ mới được lưu vào biến tạm trước khi cập nhật mảng.
+The C snippet below uses `realloc` to grow the storage region when needed. The allocator may expand in place or relocate memory, yet the program **always uses the pointer returned by `realloc`**. To avoid losing old data on allocation failure, the new pointer is stored in a temporary variable before updating the array.
 
 ~~~c
 #include <stdbool.h>
@@ -449,20 +449,20 @@ bool int_vector_append(IntVector *v, int value) {
             new_capacity = 1;
         } else {
             if (v->capacity > SIZE_MAX / 2) {
-                return false;  /* Tránh tràn khi nhân đôi. */
+                return false;  /* Prevent overflow on doubling. */
             }
             new_capacity = 2 * v->capacity;
         }
 
         if (new_capacity > SIZE_MAX / sizeof *v->data) {
-            return false;      /* Tránh tràn số byte cần cấp. */
+            return false;      /* Prevent overflow in byte count. */
         }
 
         int *new_data = realloc(
             v->data, new_capacity * sizeof *v->data
         );
         if (new_data == NULL) {
-            return false;      /* Vùng cũ vẫn hợp lệ. */
+            return false;      /* Old region stays valid. */
         }
 
         v->data = new_data;
@@ -489,41 +489,41 @@ int main(void) {
            && v.data[0] == 0
            && v.data[8] == 8;
 
-    free(v.data);       /* Chỉ giải phóng một lần. */
+    free(v.data);       /* Free only once. */
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 ~~~
 
-Điểm cần hiểu:
+Points to understand:
 
-1. `IntVector v = {0}` khởi tạo trạng thái mảng rỗng; `realloc(NULL, n)` với n dương hoạt động giống cấp phát mới.
-2. Khi chưa đầy, hàm đi thẳng tới `v->data[v->size] = value`, không gọi `realloc`.
-3. Khi đầy, hàm tăng capacity từ 0 lên 1, sau đó nhân đôi; cả phép nhân capacity và phép đổi sang số byte đều có kiểm tra tràn.
-4. Nếu `realloc` thất bại và trả `NULL`, dữ liệu cũ vẫn còn; hàm báo thất bại, giữ `size` và `capacity` chưa đổi.
-5. Nếu `realloc` thành công, con trỏ cũ không còn được dùng làm con trỏ vùng dữ liệu; chương trình giữ **giá trị trả về** từ `realloc`.
-6. `free(v.data)` giải phóng buffer khi không cần dùng nữa; C không có cơ chế tự thu hồi vùng cấp phát kiểu `malloc/realloc`.
+1. `IntVector v = {0}` initializes the empty array state; `realloc(NULL, n)` for positive n acts like a fresh allocation.
+2. When not full, the function goes straight to `v->data[v->size] = value` without calling `realloc`.
+3. When full, it grows capacity from 0 to 1, then doubles; both capacity multiplication and byte conversion have overflow checks.
+4. If `realloc` fails and returns `NULL`, old data remains intact; the function reports failure and leaves `size` and `capacity` unchanged.
+5. If `realloc` succeeds, the old pointer must no longer be used as the data pointer; the program keeps the **return value** from `realloc`.
+6. `free(v.data)` releases the buffer when no longer needed; C has no automatic reclamation for `malloc/realloc` allocations.
 
-Đây là ví dụ cho kiểu `int`, nơi sao chép/di chuyển nội dung bộ nhớ phù hợp với cách `realloc` vận hành. Với C++ và các kiểu có constructor, destructor hoặc bất biến sở hữu tài nguyên, không được dùng `realloc` thay cho cơ chế tăng dung lượng của `std::vector<T>`: thư viện cần tạo, di chuyển/sao chép và hủy đối tượng đúng quy tắc của kiểu.
+This is an example for `int`, where copying/moving raw memory contents suits how `realloc` operates. In C++ and with types having constructors, destructors, or resource-ownership invariants, `realloc` must not be used instead of `std::vector<T>`'s growth mechanism: the library must construct, move/copy, and destroy objects according to the type's rules.
 
-## 10. Cấp phát lại và hiệu lực của tham chiếu/con trỏ
+## 10. Reallocation and validity of references/pointers
 
-### 10.1. Vì sao tham chiếu cũ có thể bị treo?
+### 10.1. Why can old references dangle?
 
-Nếu buffer cũ bị thay bằng buffer mới ở địa chỉ khác, con trỏ đang trỏ vào phần tử cũ sẽ trỏ tới vùng không còn là vị trí hợp lệ của phần tử đó. Đây là **pointer/reference invalidation**.
+If the old buffer is replaced by a new buffer at another address, a pointer pointing to an old element will point to a region that is no longer that element's valid location. This is **pointer/reference invalidation**.
 
 ~~~text
-Trước khi cấp phát lại:
+Before reallocation:
 pointer p
    |
    v
-[10] [20] [30]   (buffer cũ)
+[10] [20] [30]   (old buffer)
 
-Sau khi chuyển tới vùng mới:
-[10] [20] [30] [40] [ ] [ ]   (buffer mới)
-buffer cũ được thu hồi -> p không còn được phép giải tham chiếu
+After moving to new region:
+[10] [20] [30] [40] [ ] [ ]   (new buffer)
+old buffer is reclaimed -> p may no longer be dereferenced
 ~~~
 
-Với `std::vector`, khi `push_back` gây cấp phát lại, **mọi con trỏ, tham chiếu và iterator tới các phần tử cũ bị mất hiệu lực**. Khi `push_back` không gây cấp phát lại, các tham chiếu/con trỏ tới phần tử hiện có vẫn hợp lệ, nhưng iterator `end()` trước thao tác không còn hợp lệ.
+With `std::vector`, when `push_back` causes a reallocation, **all pointers, references, and iterators to old elements become invalid**. When `push_back` does not cause reallocation, references/pointers to existing elements stay valid, yet the pre-operation `end()` iterator becomes invalid.
 
 ~~~cpp
 #include <cassert>
@@ -536,204 +536,204 @@ int main() {
     v.push_back(20);
 
     const int* before = &v[0];
-    v.push_back(30);  // Capacity còn đủ nên không cấp phát lại.
+    v.push_back(30);  // Capacity suffices so no reallocation.
     assert(*before == 10);
 
     const auto old_capacity = v.capacity();
-    v.resize(old_capacity);   // Lấp đầy capacity hiện có.
-    v.push_back(99);          // Bắt buộc cần capacity lớn hơn.
+    v.resize(old_capacity);   // Fill existing capacity.
+    v.push_back(99);          // Forces larger capacity.
 
     assert(v.capacity() > old_capacity);
-    // Không sử dụng *before từ thời điểm đã có cấp phát lại.
+    // Do not use *before once reallocation has occurred.
 }
 ~~~
 
-Ví dụ không bao giờ giải tham chiếu `before` sau khi mảng đã mở rộng. Cũng không nên dựa vào việc một địa chỉ *trông vẫn giống cũ* để suy ra con trỏ chắc chắn còn hợp lệ: phải tuân theo quy tắc hiệu lực của API.
+The example never dereferences `before` after the array has expanded. Nor should one rely on an address *looking the same* to conclude a pointer is definitely still valid: follow the API's validity rules.
 
-Trong Python, mã `a.append(x)` có thể làm vùng **các tham chiếu bên trong** list thay đổi, nhưng đó là chi tiết triển khai. Các tên Python tham chiếu tới **đối tượng list** không vì thế mà bị gắn sang list khác; danh tính đối tượng list vẫn giữ nguyên. Tránh mang quy tắc con trỏ thô của C/C++ áp lên tham chiếu đối tượng Python.
+In Python, `a.append(x)` may cause the **internal references array** of the list to change, yet that is an implementation detail. Python names referencing the **list object** are not thereby rebound to another list; the list object's identity stays the same. Avoid applying C/C++ raw-pointer rules to Python object references.
 
-### 10.2. Chỉ số và con trỏ có đặc tính ổn định khác nhau
+### 10.2. Indices and pointers have different stability properties
 
-Một chỉ số `i` là vị trí logic, có thể được dùng lại để lấy `v[i]` sau khi buffer cấp phát lại **nếu i vẫn hợp lệ** và thứ tự phần tử không đổi. Nhưng một con trỏ thô tới `&v[i]` có thể không còn hợp lệ.
+An index `i` is a logical position, which can be reused to retrieve `v[i]` after the buffer reallocates **if i is still valid** and element order has not changed. Yet a raw pointer to `&v[i]` may no longer be valid.
 
-Ngược lại, nếu **chèn/xóa ở đầu hoặc giữa** thì chỉ số i có thể vẫn nằm trong phạm vi nhưng đã đại diện phần tử khác. Cấp phát lại và dịch chuyển thứ tự là hai nguyên nhân khác nhau cần xét khi giữ đường truy cập tới dữ liệu.
+Conversely, if **inserting/deleting at the front or middle**, index i may still be within bounds yet represent a different element. Reallocation and order shifting are two distinct causes to consider when holding an access path to data.
 
-### 10.3. Không tự đoán capacity sau mỗi append
+### 10.3. Do not guess capacity after each append
 
-C++ `std::vector` đảm bảo hành vi và độ phức tạp theo hợp đồng thư viện, nhưng không quy định mọi triển khai phải dùng một hệ số tăng capacity cố định được công khai. Python `list` cũng có chính sách cấp phát riêng có thể thay đổi theo phiên bản/triển khai.
+C++ `std::vector` guarantees behavior and complexity per the library contract, but does not mandate that every implementation use a single publicly exposed fixed capacity growth factor. Python `list` also has its own allocation policy that can vary by version/implementation.
 
-Vì vậy, khi cần biết chính xác số lần cấp phát, mức dùng RAM, hoặc độ trễ từng lần append, cần **đo trên môi trường thực tế**. Phân tích O(1) khấu hao là cơ sở thiết kế, không phải một bản ghi thời gian thực thi.
+Therefore, when needing to know exact allocation counts, RAM usage, or per-append latency, **measure in the real environment**. Amortized O(1) analysis is a design basis, not a runtime execution log.
 
-## 11. Thêm cuối khác những thao tác chỉnh sửa khác
+## 11. Appending differs from other modification operations
 
-### 11.1. Chèn ở đầu và chèn ở giữa
+### 11.1. Front and middle insertions
 
-Khi muốn chèn X vào giữa `[A, B, C, D]`, chương trình thường phải chuyển nhiều phần tử sang phải, ngay cả khi capacity còn dư:
+When wanting to insert X into the middle of `[A, B, C, D]`, the program usually has to shift many elements right, even when spare capacity remains:
 
 ~~~text
-Trước:
+Before:
 [A] [B] [C] [D] [ ] [ ]
 
-Chèn X tại chỉ số 1:
+Insert X at index 1:
 [A] [X] [B] [C] [D] [ ]
         ^   ^   ^
-      Các phần tử phía sau phải dời.
+      Trailing elements must shift.
 ~~~
 
-Vì vậy, **chèn tại vị trí i** có chi phí trường hợp xấu nhất **O(n)**. Nếu còn capacity, không phải cấp phát lại nhưng vẫn phải dịch phần tử. Xóa đầu/giữa cũng thường O(n) do dịch những phần tử còn lại sang trái.
+Therefore, **inserting at position i** has **O(n)** worst-case cost. If capacity remains, no reallocation occurs, yet elements must still be shifted. Front/middle deletion is also usually O(n) due to shifting remaining elements left.
 
-### 11.2. Xóa cuối và thu nhỏ capacity
+### 11.2. Popping at the end and shrinking capacity
 
-Xóa phần tử cuối thường chỉ cần giảm `size`, nên **O(1)** nếu không thu nhỏ buffer hoặc có thao tác hủy phần tử với chi phí hằng số. Nhiều thư viện **không tự động thu nhỏ capacity ở mọi lần xóa**, vì cấp phát lại liên tục sẽ gây nhiều chi phí không cần thiết.
+Removing the last element usually only requires decrementing `size`, so it is **O(1)** if not shrinking the buffer and element destruction takes constant time. Many libraries **do not automatically shrink capacity on every deletion**, because frequent reallocations would cause unnecessary overhead.
 
-Nếu một triển khai tăng gấp đôi khi đầy nhưng **thu nhỏ một nửa ngay khi size giảm còn một nửa capacity**, một cặp thao tác thêm rồi xóa ở gần ngưỡng có thể khiến buffer liên tục mở rộng–thu hẹp và sao chép lượng lớn phần tử.
+If an implementation doubles when full yet **halves immediately when size drops to half capacity**, an alternating append/delete pair near the threshold can cause the buffer to repeatedly expand and shrink and copy large numbers of elements.
 
-Một chiến lược tự cài là dùng **ngưỡng tách biệt** (hysteresis): tăng khi đầy, chỉ thu nhỏ khi `size ≤ capacity/4`, rồi giảm capacity khoảng một nửa. Điều này tránh dao động tại một ngưỡng duy nhất, với điều kiện thiết kế và phân tích phù hợp.
+A self-implemented strategy is to use **separated thresholds** (hysteresis): grow when full, only shrink when `size ≤ capacity/4`, then roughly halve capacity. This avoids oscillation at a single threshold, given proper design and analysis.
 
-### 11.3. Khi dùng queue, heap hoặc stack
+### 11.3. When using queues, heaps, or stacks
 
-Đặt thao tác đúng cấu trúc:
+Match operations to the right structure:
 
-| Nhu cầu | Cấu trúc thường phù hợp | Liên hệ với mảng động |
+| Need | Usually suitable structure | Relation to dynamic array |
 | --- | --- | --- |
-| **Stack LIFO**: thêm và lấy ở đỉnh | Mảng động hoặc stack chuyên dụng | `push` ở cuối O(1) khấu hao, `pop` cuối O(1) nếu không co bộ đệm |
-| **Queue FIFO**: thêm cuối, lấy đầu | Deque, ring buffer, queue chuyên dụng | Dùng `pop(0)` trên mảng động thường O(n), dù `append` nhanh |
-| **Binary heap**: thêm phần tử ưu tiên | Mảng động lưu cấu trúc heap | Ghi thêm cuối O(1) khấu hao, nhưng còn thao tác điều chỉnh heap `sift-up` O(log n) |
-| **Danh sách liên kết**: nối nút đã biết | Các nút và liên kết | Chèn sau một nút đã biết có thể O(1) mà không dời cả dãy, nhưng truy cập theo chỉ số thường O(n) |
-| **Bảng băm**: tra theo khóa | Bảng ô/bucket và chính sách mở rộng | Có thể có đợt cấp phát lại/tái băm O(n), nên cũng thường cần phân tích chi phí khấu hao |
-| **Đồ thị**: danh sách kề | Mỗi đỉnh có thể giữ một mảng động các hàng xóm | Thêm một hàng xóm vào cuối có lợi từ append khấu hao, nhưng duyệt/tìm quan hệ có chi phí riêng |
+| **LIFO stack**: push and pop at top | Dynamic array or dedicated stack | `push` at end O(1) amortized, `pop` at end O(1) if buffer not shrunk |
+| **FIFO queue**: enqueue at back, dequeue at front | Deque, ring buffer, dedicated queue | Using `pop(0)` on a dynamic array is usually O(n), even though `append` is fast |
+| **Binary heap**: insert priority element | Dynamic array storing heap structure | Appending at end is O(1) amortized, yet heap adjustment `sift-up` takes O(log n) |
+| **Linked list**: link known node | Nodes and links | Inserting after a known node can be O(1) without shifting the whole sequence, yet indexed access is usually O(n) |
+| **Hash table**: lookup by key | Slot/bucket table and growth policy | Can have O(n) reallocation/rehashing bursts, so amortized cost analysis is also commonly needed |
+| **Graph**: adjacency list | Each vertex can hold a dynamic array of neighbors | Appending a neighbor at the end benefits from amortized append, though traversing/finding edges has its own cost |
 
-Mảng động hỗ trợ hiệu quả phần **biểu diễn tuyến tính**. Nó không tự giải quyết bất biến FIFO của queue, ưu tiên cha–con của heap hay quan hệ giữa các đỉnh trong đồ thị.
+A dynamic array efficiently supports the **linear representation** part. It does not by itself enforce a queue's FIFO invariant, a heap's parent–child priority, or relationships among graph vertices.
 
-## 12. Bảng chi phí thao tác cần nhớ
+## 12. Operation cost table to remember
 
-Gọi n = `size` tại thời điểm thao tác, c = `capacity`. Bảng giả định phần tử có chi phí xử lý hằng số, cách cài đặt phổ biến với vùng lưu trữ liên tiếp và tăng capacity theo tỷ lệ khi đầy.
+Let n = `size` at the time of the operation, c = `capacity`. The table assumes constant per-element handling cost, a common implementation with contiguous storage, and proportional capacity growth when full.
 
-| Thao tác | Điều kiện | Thời gian | Chi phí bộ nhớ/điểm cần chú ý |
+| Operation | Condition | Time | Memory cost / points to note |
 | --- | --- | --- | --- |
-| Đọc `a[i]` | `0 ≤ i < n` | **O(1)** | Không cần tìm từ đầu |
-| Ghi đè `a[i]` | Chỉ số hợp lệ | **O(1)** | Có thể cần hủy/gán phần tử theo quy tắc kiểu |
-| Thêm cuối | `n < c` | **O(1)** | Không cấp phát lại, size tăng 1 |
-| Thêm cuối | `n == c` | **O(n)** xấu nhất | Có thể di chuyển n phần tử; cấp phát có thể thất bại |
-| n lần thêm cuối liên tiếp | Capacity tăng theo tỷ lệ > 1 | **O(n)** tổng, **O(1) khấu hao/lần** | Bộ nhớ cho buffer **O(n)** nếu chỉ tăng và không reserve quá mức |
-| Lấy/xóa cuối | Không co buffer | **O(1)** | Size giảm, capacity thường giữ nguyên |
-| Chèn/xóa đầu hoặc giữa | n phần tử | **O(n)** xấu nhất | Dời các phần tử phía sau |
-| `reserve(k)` tăng capacity | k > c | Có thể **O(n)** di chuyển phần tử cũ | Không làm size tăng; capacity ít nhất k |
-| Duyệt toàn bộ | n phần tử | **O(n)** | Có tính cục bộ tốt ở nhiều triển khai |
-| Tìm giá trị trong mảng chưa sắp | Không có chỉ mục phụ | **O(n)** xấu nhất | Random access O(1) không làm lookup theo giá trị O(1) |
+| Read `a[i]` | `0 ≤ i < n` | **O(1)** | No traversal from start needed |
+| Overwrite `a[i]` | Valid index | **O(1)** | May need to destroy/assign element per type rules |
+| Append at end | `n < c` | **O(1)** | No reallocation, size increases by 1 |
+| Append at end | `n == c` | **O(n)** worst case | May move n elements; allocation may fail |
+| n consecutive appends at end | Capacity grows by ratio > 1 | **O(n)** total, **O(1) amortized/call** | Buffer memory **O(n)** if append-only without excessive reserve |
+| Pop/delete at end | Without shrinking buffer | **O(1)** | Size decreases, capacity usually preserved |
+| Insert/delete at front or middle | n elements | **O(n)** worst case | Shifts trailing elements |
+| `reserve(k)` growing capacity | k > c | Can be **O(n)** moving old elements | Does not increase size; capacity at least k |
+| Traverse all | n elements | **O(n)** | Good locality in many implementations |
+| Search value in unsorted array | No auxiliary index | **O(n)** worst case | O(1) random access does not make value lookup O(1) |
 
-**Ghi nhớ phân biệt:** `O(1) khấu hao` của append là kết luận về **nhiều thao tác dưới chính sách mở rộng**, không được thay bằng `O(1) xấu nhất`. Khi yêu cầu độ trễ cứng cho từng lần ghi, một lần mở rộng O(n) vẫn có thể là vấn đề lớn dù tổng thể tốt.
+**Distinction to remember:** `O(1) amortized` for append is a conclusion about **many operations under a growth policy**, and must not be replaced by `O(1) worst-case`. When hard per-write latency is required, a single O(n) expansion can still be a major issue despite good overall throughput.
 
-## 13. Tình huống áp dụng: thu thập bản ghi theo luồng
+## 13. Application scenario: collecting streaming records
 
-Một dịch vụ nhận khoảng một triệu mẫu cảm biến, mỗi mẫu là cặp `(timestamp, value)`, hầu hết chỉ được **thêm vào cuối**; sau đó ứng dụng có thể duyệt lại để tính thống kê.
+A service receives about one million sensor samples, each a `(timestamp, value)` pair, mostly just **appended at the end**; afterward the application may traverse them to compute statistics.
 
-Mảng động phù hợp vì:
+A dynamic array fits because:
 
-- Thứ tự nhận mẫu được giữ khi append.
-- Sau khi có n mẫu, đọc mẫu ở chỉ số i là O(1).
-- Nhiều lần append liên tiếp có tổng chi phí O(n) khi capacity được tăng hợp lý.
-- Duyệt tuần tự các ô lưu trữ thường thuận lợi cho cache, tùy biểu diễn phần tử.
+- Sample arrival order is preserved on append.
+- Once n samples exist, reading the sample at index i is O(1).
+- Many consecutive appends take O(n) total time when capacity grows appropriately.
+- Sequential scanning of storage slots is usually cache-friendly, depending on element representation.
 
-Nhưng cần lựa chọn theo ràng buộc thực tế:
+However, choices must account for practical constraints:
 
-**Khi biết trước số lượng gần đúng:** dự trữ đủ chỗ một lần bằng API phù hợp để giảm khả năng các đợt cấp phát lại giữa quá trình thu nhận. Nếu ước lượng rất cao, vùng dự phòng có thể chiếm nhiều RAM.
+**When approximate count is known beforehand:** reserve enough space once via the appropriate API to reduce reallocations during ingestion. If the estimate is very high, the reserved region may occupy substantial RAM.
 
-**Khi ứng dụng có yêu cầu độ trễ nghiêm ngặt:** dù append khấu hao O(1), lần cấp phát lại có thể gây trễ lớn hoặc cần đỉnh bộ nhớ cao. Có thể cân nhắc dự trữ trước, lưu theo khối (segmented storage) hoặc thiết kế buffer vòng có giới hạn, tùy yêu cầu dữ liệu và giới hạn bộ nhớ.
+**When the application has strict latency requirements:** even though append is amortized O(1), a reallocation can cause a large latency spike or high peak memory. Consider pre-reserving, segmented storage, or a bounded circular buffer design, depending on data requirements and memory limits.
 
-**Khi dữ liệu thường xuyên bị xóa từ đầu:** nếu mỗi mẫu hết hạn phải xóa ngay bằng cách dịch toàn mảng, ta có thể tạo ra O(n) cho từng lần xóa. Một ring buffer/deque hoặc cơ chế quản lý chỉ số đầu có thể phù hợp hơn.
+**When data is frequently removed from the front:** if each expired sample must be removed immediately by shifting the entire array, each deletion could cost O(n). A ring buffer/deque or head-index management mechanism may be more suitable.
 
-**Khi bản ghi là đối tượng lớn:** nếu mảng lưu trực tiếp đối tượng cần chuyển đắt đỏ, cân nhắc cách biểu diễn giúp giảm chi phí di chuyển và giữ các bất biến sở hữu/đời sống đối tượng.
+**When records are large objects:** if the array directly stores objects expensive to move, consider representations that reduce move cost and preserve ownership/lifetime invariants.
 
-Quyết định chọn mảng động phải xét **loại thao tác chủ đạo**, không chỉ việc số phần tử thay đổi.
+Deciding to use a dynamic array must consider the **dominant operation types**, not merely that the element count changes.
 
-## 14. Những hiểu lầm dễ mắc
+## 14. Common misconceptions
 
-**Hiểu lầm 1 — “Mảng động luôn tự có vô hạn chỗ.”** Mảng động tự xin thêm vùng lưu trữ khi cần, nhưng vẫn chịu giới hạn địa chỉ, RAM, bộ cấp phát và chính sách thư viện. Thao tác có thể thất bại.
+**Misconception 1 — "A dynamic array always has infinite room automatically."** A dynamic array requests more storage when needed, but remains subject to address limits, RAM, the allocator, and library policies. Operations can fail.
 
-**Hiểu lầm 2 — “Capacity bằng số phần tử.”** Size là số phần tử hợp lệ, capacity là số ô đã dự trữ. Chỉ số hợp lệ phải dựa vào size.
+**Misconception 2 — "Capacity equals element count."** Size is the number of valid elements; capacity is the number of reserved slots. Valid indices must be based on size.
 
-**Hiểu lầm 3 — “Mỗi append đều tốn O(1) tuyệt đối.”** Khi đầy, có thể phải di chuyển n phần tử; một lần append có thể O(n). Chỉ với chiến lược mở rộng thích hợp mới có bảo đảm O(1) **khấu hao**.
+**Misconception 3 — "Every append strictly takes O(1)."** When full, n elements may have to be moved; a single append can be O(n). Only with an appropriate expansion strategy is **amortized** O(1) guaranteed.
 
-**Hiểu lầm 4 — “Khi đầy thì máy chắc chắn hết bộ nhớ.”** Đầy ở đây là buffer hiện tại hết chỗ, không phải toàn hệ thống hết RAM.
+**Misconception 4 — "When full, the machine is definitely out of memory."** Full here means the current buffer has no room left, not that the entire system is out of RAM.
 
-**Hiểu lầm 5 — “Mở rộng mảng luôn di chuyển dữ liệu.”** `realloc` có thể mở rộng tại chỗ; nhưng không có bảo đảm luôn làm được. Cần tính tới trường hợp chuyển vùng và mất hiệu lực con trỏ.
+**Misconception 5 — "Expanding an array always moves data."** `realloc` can expand in place; yet there is no guarantee it always can. Account for region relocation and pointer invalidation.
 
-**Hiểu lầm 6 — “Mọi mảng động gấp đôi capacity theo đúng một công thức.”** Hệ số tăng và cách làm tròn phụ thuộc triển khai. Gấp đôi là mô hình để phân tích, không phải đặc tả chung của mọi thư viện.
+**Misconception 6 — "Every dynamic array doubles capacity by one exact formula."** Growth factor and rounding depend on the implementation. Doubling is an analytical model, not a universal specification of every library.
 
-**Hiểu lầm 7 — “Tăng thêm một ô mỗi lần cũng O(1) khấu hao.”** Nếu mỗi lần đầy chỉ tăng một lượng hằng số ô rồi chép toàn mảng, tổng chi phí n lần append có thể O(n²), mất bảo đảm khấu hao O(1).
+**Misconception 7 — "Adding one slot each time is also O(1) amortized."** If each full state only adds a constant number of slots and copies the whole array, total cost of n appends can be O(n²), losing the O(1) amortized guarantee.
 
-**Hiểu lầm 8 — “reserve(100) tạo sẵn 100 phần tử để truy cập.”** `reserve` thay đổi dung lượng dự trữ, không thay đổi size. Muốn có phần tử logic phải append hoặc resize đúng cách.
+**Misconception 8 — "`reserve(100)` pre-creates 100 accessible elements."** `reserve` changes reserved capacity, not size. To have logical elements, you must append or resize properly.
 
-**Hiểu lầm 9 — “Chỉ cần lưu con trỏ tới `vector[0]` là luôn an toàn.”** Một lần cấp phát lại có thể vô hiệu hóa con trỏ/tham chiếu/iterator cũ. Sau thay đổi cấu trúc cần kiểm tra quy tắc hiệu lực.
+**Misconception 9 — "Keeping a pointer to `vector[0]` is always safe."** A reallocation can invalidate old pointers/references/iterators. Check validity rules after structural modifications.
 
-**Hiểu lầm 10 — “Append nhanh nên `pop(0)` cũng nhanh.”** Xóa đầu mảng động thường phải dịch phần tử và tốn O(n); FIFO nên cân nhắc queue/deque/ring buffer.
+**Misconception 10 — "Append is fast, so `pop(0)` is also fast."** Removing from the front of a dynamic array usually requires shifting elements and costs O(n); for FIFO consider queue/deque/ring buffer.
 
-## 15. Bài tập vận dụng và lời giải gợi ý
+## 15. Applied exercises and suggested solutions
 
-### Bài 1. Phân biệt size với capacity
+### Exercise 1. Distinguishing size and capacity
 
-Cho mảng động có `size = 3`, `capacity = 8`, chứa lần lượt `[A, B, C]`. Sau hai lần `append(D)`, `append(E)`, hãy xác định size, capacity và số phần tử cũ phải di chuyển do cấp phát lại.
+Given a dynamic array with `size = 3`, `capacity = 8`, containing `[A, B, C]` in order. After two calls `append(D)` and `append(E)`, determine size, capacity, and the number of old elements moved due to reallocation.
 
-**Đáp án:** `size = 5`, `capacity = 8`; còn chỗ cả hai lần nên không cần cấp phát lại và không phải di chuyển phần tử cũ. Ô chỉ số 5, 6, 7 vẫn là dung lượng dự trữ, chưa phải phần tử logic.
+**Answer:** `size = 5`, `capacity = 8`; room remained for both calls so no reallocation was needed and no old elements were moved. Slots at indices 5, 6, 7 remain reserved capacity, not logical elements.
 
-### Bài 2. Theo dõi các lần mở rộng
+### Exercise 2. Tracking expansions
 
-Ban đầu `size = 0`, `capacity = 0`. Lần thêm đầu cấp capacity 1; những lần đầy tiếp theo gấp đôi. Sau **10 lần append**, capacity bằng bao nhiêu? Những lần append thứ mấy kích hoạt mở rộng?
+Initially `size = 0`, `capacity = 0`. The first append allocates capacity 1; each subsequent full state doubles. After **10 appends**, what is capacity? Which append numbers trigger expansion?
 
-**Đáp án:** mở rộng ở lần thứ **1, 2, 3, 5, 9**; capacity lần lượt **1, 2, 4, 8, 16**. Sau lần thứ 10: `size = 10`, `capacity = 16`.
+**Answer:** expansions occur at the **1st, 2nd, 3rd, 5th, 9th** appends; capacities are **1, 2, 4, 8, 16** respectively. After the 10th call: `size = 10`, `capacity = 16`.
 
-### Bài 3. Đếm phép sao chép
+### Exercise 3. Counting copy operations
 
-Với chính sách gấp đôi của Bài 2, hãy tính tổng số phần tử **cũ** được sao chép nếu dùng phương án cấp vùng mới mỗi lần đầy, sau mười append.
+Under the doubling policy of Exercise 2, calculate the total number of **old** elements copied if allocating a new region each time it is full, after ten appends.
 
-**Đáp án:** `0 + 1 + 2 + 4 + 8 = 15` phần tử cũ. Cộng với mười lần ghi phần tử mới, có **25** lần ghi/chuyển phần tử theo mô hình đếm này. Không phải mỗi lần append đều có 2,5 lần ghi; đó là bình quân trên **chuỗi**.
+**Answer:** `0 + 1 + 2 + 4 + 8 = 15` old elements. Together with ten writes of new elements, there are **25** element writes/transfers in this counting model. It is not 2.5 writes on every single append; that is the average over the **sequence**.
 
-### Bài 4. So sánh hai chính sách tăng
+### Exercise 4. Comparing two growth policies
 
-Một cách cài chỉ tăng capacity thêm 1 mỗi khi đầy. Cách khác nhân đôi capacity. Khi số phần tử tăng tới n, chính sách nào có tổng chi phí di chuyển phần tử thấp hơn về bậc tăng trưởng?
+One implementation increases capacity by 1 whenever full. Another doubles capacity. As the element count grows to n, which policy has lower total element-transfer cost in order of growth?
 
-**Gợi ý:** tăng thêm 1 dẫn tới số phần tử cũ phải chuyển là `0 + 1 + ... + (n−1) = Θ(n²)`. Nhân đôi tạo tổng hình học `1 + 2 + 4 + ... = O(n)`. Do đó nhân đôi cho O(1) khấu hao trong các điều kiện đã nêu.
+**Hint:** adding 1 leads to old elements moved being `0 + 1 + ... + (n−1) = Θ(n²)`. Doubling creates a geometric sum `1 + 2 + 4 + ... = O(n)`. Thus doubling gives O(1) amortized under the stated conditions.
 
-### Bài 5. Chọn công cụ C++ đúng mục tiêu
+### Exercise 5. Choosing the right C++ tool for the goal
 
-Cho:
+Given:
 
 ~~~cpp
 std::vector<int> v;
 v.reserve(100);
 ~~~
 
-Sau đó có thể đọc `v[50]` chưa? Nếu muốn tạo ra đúng 100 phần tử `int` ban đầu bằng 0 thì nên làm gì?
+Can `v[50]` be read afterward? If you want to create exactly 100 `int` elements initialized to 0, what should you do?
 
-**Đáp án:** chưa thể đọc `v[50]` vì size vẫn là 0. Có thể dùng `v.resize(100, 0)`, hoặc thêm đủ 100 phần tử bằng `push_back`; cách thứ nhất trực tiếp tạo các phần tử, còn `reserve` chỉ dự trữ dung lượng.
+**Answer:** `v[50]` cannot be read yet because size is still 0. You can use `v.resize(100, 0)`, or add 100 elements via `push_back`; the first directly creates the elements, whereas `reserve` only reserves capacity.
 
-### Bài 6. Tham chiếu giữ qua append
+### Exercise 6. Holding a reference across append
 
-Một chương trình giữ `int* p = &v[0]` trỏ tới phần tử đầu của `std::vector<int> v`. Sau đó gọi `v.push_back(x)`. Có thể dùng `*p` ngay không?
+A program keeps `int* p = &v[0]` pointing to the first element of `std::vector<int> v`. Then it calls `v.push_back(x)`. Can `*p` be used immediately?
 
-**Đáp án:** cần xét liệu `push_back` có gây cấp phát lại không. Nếu **có**, các con trỏ/tham chiếu/iterator tới phần tử cũ mất hiệu lực; không được dùng `*p`. Nếu **không** cấp phát lại, con trỏ tới phần tử hiện có vẫn hợp lệ. Nếu cần bảo đảm nhiều lần thêm không cấp phát lại, dùng `reserve` một lần với dung lượng phù hợp trước khi lấy con trỏ, rồi tuân thủ giới hạn capacity.
+**Answer:** check whether `push_back` caused a reallocation. If **yes**, pointers/references/iterators to old elements become invalid; `*p` must not be used. If **no** reallocation occurred, pointers to existing elements stay valid. If needing to ensure multiple appends do not reallocate, call `reserve` once with sufficient capacity before taking pointers, and obey the capacity limit.
 
-### Bài 7. Thêm cuối hay hàng đợi?
+### Exercise 7. Appending or queue?
 
-Một hệ thống nhận sự kiện cuối danh sách, rồi liên tục xử lý và xóa sự kiện đầu tiên. Nếu dùng Python `list.append` để nhận và `list.pop(0)` để lấy, thao tác nào có thể là nút thắt khi n lớn?
+A system receives events at the end of a list, then continuously processes and removes the first event. If using Python `list.append` to receive and `list.pop(0)` to take, which operation can become a bottleneck for large n?
 
-**Đáp án:** `append` thường O(1) khấu hao, còn `pop(0)` thường O(n) do dời phần tử còn lại. Nếu thao tác FIFO là chủ đạo, `collections.deque` thường cho `append` và `popleft` O(1) phù hợp hơn.
+**Answer:** `append` is usually O(1) amortized, whereas `pop(0)` is usually O(n) due to shifting remaining elements. If FIFO operations dominate, `collections.deque` typically provides O(1) `append` and `popleft` more suitably.
 
-### Bài 8. Xét giới hạn độ trễ
+### Exercise 8. Considering latency bounds
 
-Ứng dụng cần giữ thời gian xử lý **mỗi** sự kiện trong một giới hạn cứng. “Mảng động append O(1) khấu hao” đã đủ để kết luận mọi lần thêm sẽ đáp ứng giới hạn chưa?
+An application needs to keep processing time for **each** event within a hard bound. Is "dynamic array append is O(1) amortized" enough to conclude every append will meet the bound?
 
-**Đáp án:** chưa. Lần gây cấp phát lại vẫn có thể O(n), nên cần xét mức n lớn nhất, chi phí di chuyển, đỉnh bộ nhớ, thời gian cấp phát và giải pháp dự trữ trước hoặc biểu diễn khác nếu đòi hỏi giới hạn độ trễ từng sự kiện.
+**Answer:** no. A call that triggers reallocation can still be O(n), so one must evaluate the maximum n, transfer cost, peak memory, allocation time, and solutions like pre-reserving or another representation if per-event latency bounds are required.
 
-## 16. Tổng kết
+## 16. Summary
 
-Mảng động duy trì **size** và **capacity** tách biệt:
+A dynamic array maintains **size** and **capacity** separately:
 
-- Khi `size < capacity`, append ghi vào `data[size]` rồi tăng size: **O(1)**.
-- Khi `size == capacity`, cấu trúc cần mở rộng vùng lưu trữ; có thể phải sao chép/di chuyển n phần tử cũ: **O(n) trong trường hợp xấu nhất**.
-- Nếu capacity tăng theo **tỷ lệ cố định lớn hơn 1** khi đầy, n lần append từ mảng rỗng có tổng thời gian **O(n)**, tức mỗi lần **O(1) khấu hao**.
-- Dung lượng dự phòng giảm số lần mở rộng nhưng tốn bộ nhớ; cấp phát lại có thể làm mất hiệu lực con trỏ/tham chiếu tới phần tử cũ.
-- `reserve` chuẩn bị dung lượng, `resize` thay đổi số phần tử logic, còn thêm/xóa giữa mảng có thể phải dịch dữ liệu.
+- When `size < capacity`, append writes to `data[size]` and increments size: **O(1)**.
+- When `size == capacity`, the structure must expand its storage region; it may have to copy/move n old elements: **O(n) in the worst case**.
+- If capacity grows by a **fixed ratio greater than 1** when full, n appends from an empty array take **O(n)** total time, i.e., **O(1) amortized** per call.
+- Reserved capacity reduces expansions at the cost of memory; reallocation can invalidate pointers/references to old elements.
+- `reserve` prepares capacity, `resize` changes logical element count, and inserting/deleting in the middle of the array may require shifting data.
 
-Lựa chọn mảng động phù hợp khi bài toán thường **thêm cuối, duyệt theo thứ tự và truy cập theo chỉ số**. Để thiết kế đúng, luôn xét bất biến `0 ≤ size ≤ capacity`, kiểu thao tác chính, chính sách tăng dung lượng, rủi ro cấp phát lại và chi phí thời gian/bộ nhớ trong cả chuỗi thao tác.
+Choose a dynamic array when a problem mainly **appends at the end, traverses sequentially, and accesses by index**. To design properly, always evaluate the invariant `0 ≤ size ≤ capacity`, primary operation types, capacity growth policy, reallocation risks, and time/memory costs across the entire sequence of operations.

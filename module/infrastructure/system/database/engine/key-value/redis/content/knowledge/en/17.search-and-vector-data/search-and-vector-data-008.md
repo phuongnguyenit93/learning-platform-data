@@ -1,97 +1,97 @@
-# Phân tích văn bản, từ dừng và cấu hình theo ngôn ngữ trong Redis Search
+# Text Analysis, Stop Words, and Language Configuration in Redis Search
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Objectives and Scope
 
-Trong một hệ thống Redis, tìm một key theo tên hoặc đọc giá trị bằng `GET` là công việc khác với **tìm kiếm toàn văn** (*full-text search*). Khi ứng dụng phải tìm sản phẩm theo mô tả, bài viết theo từ khóa hay tài liệu theo nội dung, Redis Search có thể tạo **chỉ mục đảo** (*inverted index*) từ các trường văn bản của những tài liệu được lưu trong Redis.
+In a Redis system, looking up a key by name or reading a value with `GET` is very different from **full-text search**. When an application needs to find products by description, articles by keyword, or documents by content, Redis Search can build an **inverted index** from text fields of documents stored in Redis.
 
-Trước khi một câu truy vấn tìm được kết quả, công cụ tìm kiếm phải quyết định **văn bản được tách thành những token nào, từ nào bị bỏ qua và từ nào được biến đổi thành dạng gốc**. Nếu cấu hình sai, hệ thống có thể trả thiếu kết quả, trả quá nhiều kết quả hoặc không khớp những cụm từ mà người dùng mong đợi.
+Before a search query can find results, the search engine must decide **which tokens text is split into, which words are ignored, and which words are reduced to root forms**. Misconfiguration can cause the system to miss results, return excessive noise, or fail to match phrases users expect.
 
-Trong chương **Tìm kiếm và vector** của module Redis, bài này tập trung vào ba phần liên quan trực tiếp:
+Within the **Search and Vector** chapter of the Redis module, this lesson focuses on three closely related topics:
 
-1. **Phân tích văn bản:** tách token, xử lý chữ hoa/chữ thường, dấu câu, các từ có hình thức khác nhau.
-2. **Từ dừng (*stop words*):** những từ phổ biến mà index có thể chủ động bỏ qua, cùng cách cấu hình danh sách này.
-3. **Ngôn ngữ (*language*):** lựa chọn bộ xử lý phù hợp cho stemming và tokenizer; phân biệt ngôn ngữ của tài liệu với ngôn ngữ của truy vấn.
+1. **Text analysis:** tokenization, case handling, punctuation, and inflected word forms.
+2. **Stop words:** common words the index may intentionally discard, plus configuring this list.
+3. **Language:** selecting appropriate stemmer and tokenizer processors; distinguishing document language from query language.
 
-Sau khi học, bạn có thể tạo index `TEXT` với `FT.CREATE`, thử `FT.SEARCH` và `FT.EXPLAIN`, quyết định dùng `STOPWORDS 0` hay một danh sách tùy chỉnh, áp dụng `LANGUAGE`/`LANGUAGE_FIELD`/`NOSTEM` hợp lý, và tránh giả định không có căn cứ về hỗ trợ tiếng Việt.
+After completing this lesson, you will be able to create `TEXT` indexes with `FT.CREATE`, test `FT.SEARCH` and `FT.EXPLAIN`, decide between `STOPWORDS 0` and custom lists, apply `LANGUAGE`/`LANGUAGE_FIELD`/`NOSTEM` properly, and avoid unfounded assumptions about Vietnamese support.
 
-> **Điều kiện chạy ví dụ:** Redis phải có chức năng Redis Search với các lệnh `FT.CREATE` và `FT.SEARCH`. Không phải mọi Redis server cũ hoặc cấu hình tối giản đều có sẵn tính năng này. Kiểm tra phiên bản, quyền ACL và cách triển khai Search trước khi thực hành.
+> **Prerequisite to run examples:** Redis must have Redis Search capabilities providing `FT.CREATE` and `FT.SEARCH`. Not all older Redis servers or minimal setups include these features. Check version, ACL permissions, and Search deployment before practicing.
 
-## 2. Dòng xử lý từ tài liệu đến kết quả tìm kiếm
+## 2. Processing Flow from Document to Search Results
 
-Một mô hình đơn giản:
+A simplified model:
 
 ```text
-                        Lúc tạo/cập nhật tài liệu
-Ứng dụng Java  ---->  HASH hoặc JSON trong Redis
+                       At document create/update time
+Java app       ---->  HASH or JSON in Redis
                                   |
                                   v
-                          Bộ chỉ mục Redis Search
+                       Redis Search indexer
                                   |
                    +--------------+---------------+
                    |              |               |
-              Tokenization    Stop words        Stemming
-              tách token      bỏ từ dừng        xử lý dạng từ
+              Tokenization    Stop words       Stemming
+              split tokens    drop stop words  reduce word forms
                    |              |               |
                    +--------------+---------------+
                                   |
                                   v
                      Inverted index (term -> docs)
 
-                        Lúc thực hiện truy vấn
-Người dùng ----> chuẩn hóa/kiểm tra query ----> FT.SEARCH
+                       At query execution time
+User     ----> normalize/validate query ----> FT.SEARCH
                                                  |
-                                  Phân tích truy vấn theo cấu hình
+                                  Analyze query per config
                                                  |
-                                  Tìm term, lọc và xếp hạng kết quả
+                                  Match terms, filter, and rank results
                                                  |
                                               Response
 ```
 
-**Điểm cốt lõi:** văn bản ở phía tạo chỉ mục và văn bản ở phía truy vấn cần được xử lý tương thích. Nếu tài liệu được index với một bộ stemmer, còn truy vấn lại sử dụng ngôn ngữ khác, ứng dụng có thể gặp tình trạng **cùng ý nghĩa nhưng khác token được so khớp**.
+**Core principle:** text at index time and text at query time must be processed compatibly. If documents are indexed with one stemmer while queries use another language, the application can suffer **identical meaning yet mismatched indexed tokens**.
 
-### 2.1. Index không phải bản sao nguyên văn của document
+### 2.1. An Index Is Not a Verbatim Copy of the Document
 
-Giả sử document chứa:
+Suppose a document contains:
 
 ```text
 The runners are running in a quiet park.
 ```
 
-Một pipeline tìm kiếm tiếng Anh có thể:
+An English search pipeline may:
 
-- Tách từ theo ranh giới token của công cụ.
-- Xử lý chữ hoa/chữ thường phục vụ so khớp.
-- Bỏ một số từ như `the`, `are`, `in` theo danh sách stop words.
-- Biến đổi một số dạng từ gần nhau theo bộ stemmer tiếng Anh.
-- Ghi các term đã phân tích vào chỉ mục để tra cứu.
+- Split words along engine token boundaries.
+- Normalize letter casing for matching.
+- Discard words like `the`, `are`, `in` per the stop words list.
+- Reduce related word forms via the English stemmer.
+- Record analyzed terms into the index for lookup.
 
-Những biến đổi này **không nhất thiết sửa chuỗi gốc** trong Hash/JSON. Vì vậy `HGET` hoặc `JSON.GET` vẫn có thể đọc bản mô tả được lưu; thứ được thay đổi là cách index biểu diễn văn bản để tìm kiếm.
+These transformations **do not modify the original string** stored in the Hash/JSON. Thus `HGET` or `JSON.GET` still reads the saved description intact; what changes is how the index represents text for searching.
 
-Không nên dùng bản mô tả thuật toán giản lược ở trên để dự đoán chính xác mọi token: bộ tokenizer, stemmer và danh sách stop words còn phụ thuộc phiên bản và ngôn ngữ.
+Do not use the simplified sketch above to predict every exact token: tokenizers, stemmers, and default stop words depend on version and language.
 
-### 2.2. Ba câu hỏi cần tách riêng
+### 2.2. Three Questions to Separate
 
-| Câu hỏi | Thành phần chịu trách nhiệm | Ví dụ |
+| Question | Responsible Component | Example |
 | --- | --- | --- |
-| Dấu cách/dấu câu tách văn bản ở đâu? | **Tokenizer** | `"running, walking"` trở thành các token tìm kiếm |
-| Từ quá phổ biến có được giữ trong chỉ mục? | **Stop words** | `"the"` có thể bị bỏ |
-| Các biến thể của một từ có được coi gần nhau? | **Stemmer** | `run`, `running` có thể liên quan khi dùng ngôn ngữ thích hợp |
+| Where do spaces/punctuation split text? | **Tokenizer** | `"running, walking"` becomes searchable tokens |
+| Are overly common words kept in the index? | **Stop words** | `"the"` may be dropped |
+| Are variants of a word treated as related? | **Stemmer** | `run`, `running` may match under a suitable language |
 
-Phân tích văn bản không giống **vector embedding**. Embedding mã hóa một đoạn văn bản thành vector số theo mô hình ML; stemming/stop words thuộc đường tìm kiếm từ vựng. Hai kiểu truy vấn có thể được kết hợp trong tìm kiếm hybrid, nhưng không thay thế nhau.
+Text analysis is not **vector embedding**. Embeddings encode a passage into a numeric vector via an ML model; stemming/stop words belong to the lexical search path. Both query styles can be combined in hybrid search, yet neither replaces the other.
 
-## 3. Chọn kiểu trường: TEXT, TAG, NUMERIC và VECTOR
+## 3. Choosing Field Types: TEXT, TAG, NUMERIC, and VECTOR
 
-Redis Search index có thể mô tả nhiều loại trường. Với bài này, trường `TEXT` là quan trọng nhất vì nó tham gia quá trình phân tích từ vựng.
+A Redis Search index can define several field types. For this lesson, `TEXT` is central because it participates in lexical text analysis.
 
-| Loại trường | Dùng để làm gì | Đặc điểm liên quan phân tích văn bản |
+| Field Type | Purpose | Relevance to Text Analysis |
 | --- | --- | --- |
-| `TEXT` | Tìm kiếm mô tả, tiêu đề, nội dung | Tokenization, stemming, stop words và ranking toàn văn |
-| `TAG` | Lọc nhãn, category, mã phân loại | Không dùng ngữ nghĩa stemming như TEXT; cú pháp TAG có quy tắc riêng |
-| `NUMERIC` | Lọc số, giá, thời điểm | Không phải đối tượng tokenization theo ngôn ngữ |
-| `GEO` | Lọc theo tọa độ | Không phân tích văn bản |
-| `VECTOR` | Tìm kiếm theo độ gần embedding | Phụ thuộc vector và hàm khoảng cách, không phải stemmer TEXT |
+| `TEXT` | Search descriptions, titles, content | Tokenization, stemming, stop words, and full-text ranking |
+| `TAG` | Filter labels, categories, classification codes | Does not use TEXT stemming semantics; TAG syntax has separate rules |
+| `NUMERIC` | Filter numbers, prices, timestamps | Not subject to natural-language tokenization |
+| `GEO` | Filter by coordinates | No text analysis |
+| `VECTOR` | Search by embedding proximity | Depends on vectors and distance functions, not TEXT stemmers |
 
-Ví dụ sản phẩm có:
+Example product:
 
 ```text
 productId    = "p101"
@@ -101,49 +101,49 @@ category     = "footwear"
 priceVnd     = 850000
 ```
 
-Trong một schema tìm kiếm, có thể chọn `title TEXT`, `description TEXT`, `category TAG` và `priceVnd NUMERIC`. Đừng khai báo `productId` là TEXT chỉ vì nó là một chuỗi: mã định danh thường cần **khớp chính xác**, không cần stemming. Việc lựa chọn TAG hoặc lưu key theo ID sẽ phụ thuộc hành vi truy vấn và yêu cầu dữ liệu.
+In a search schema, you can choose `title TEXT`, `description TEXT`, `category TAG`, and `priceVnd NUMERIC`. Never declare `productId` as TEXT just because it is a string: identifiers usually require **exact matching**, not stemming. Choosing TAG or direct key lookups depends on query behavior and data requirements.
 
-### 3.1. Vì sao mã kỹ thuật thường không phù hợp với stemming?
+### 3.1. Why Are Technical Codes Usually Unsuited for Stemming?
 
-Các token như `SKU-001`, `OAuth2`, `HTTP-429`, `RedisJSON` và tên class Java có thể mang ý nghĩa chính xác ở từng ký tự. Nếu áp dụng tokenizer hoặc stemming của ngôn ngữ tự nhiên một cách máy móc, một mã có thể bị tách hoặc biến đổi không mong muốn.
+Tokens like `SKU-001`, `OAuth2`, `HTTP-429`, `RedisJSON`, and Java class names carry exact character-by-character meaning. Applying natural-language tokenizers or stemming mechanically can split or alter a code undesirably.
 
-Với những trường này, hãy cân nhắc `TAG`, tìm kiếm chính xác hoặc `TEXT NOSTEM` kết hợp quy tắc token hóa/escape rõ ràng.
+For such fields, consider `TAG`, exact matching, or `TEXT NOSTEM` combined with explicit tokenization/escaping rules.
 
-## 4. Tokenization: tách token trước khi tìm kiếm
+## 4. Tokenization: Splitting Tokens Before Searching
 
-**Tokenization** là quá trình xác định những đơn vị từ vựng có thể lập chỉ mục. Trong văn bản tự nhiên, dấu cách và dấu câu thường ảnh hưởng tới ranh giới token; với một số ngôn ngữ như tiếng Trung, cần bộ tách từ chuyên biệt.
+**Tokenization** determines the lexical units eligible for indexing. In natural text, spaces and punctuation generally mark token boundaries; for languages like Chinese, specialized word segmenters are needed.
 
 ```text
-Tài liệu: "Redis makes searching easier."
+Document: "Redis makes searching easier."
                             |
                             v
-Ví dụ logic: ["Redis", "makes", "searching", "easier"]
+Logical example: ["Redis", "makes", "searching", "easier"]
                             |
                             v
-Kiểm tra stop words và stemming
+Check stop words and stemming
                             |
                             v
-Term có thể dùng để tra cứu trong index
+Terms usable for lookup in index
 ```
 
-Danh sách trên nhằm giải thích các bước, **không khẳng định** chính xác cách Redis xử lý từng dấu câu ở mọi phiên bản.
+This diagram explains the stages and **does not claim** exact punctuation behavior across every Redis version.
 
-### 4.1. Văn bản UTF-8 không đồng nghĩa có tách từ đúng cho mọi ngôn ngữ
+### 4.1. UTF-8 Text Does Not Guarantee Proper Word Segmentation for Every Language
 
-Redis có thể lưu văn bản Unicode/UTF-8. Nhưng **khả năng lưu ký tự** và **khả năng phân tích ngôn ngữ** là hai vấn đề khác nhau:
+Redis can store Unicode/UTF-8 strings. Yet **storing characters** and **linguistic analysis** are two separate concerns:
 
-- Redis có thể lưu chuỗi tiếng Việt có dấu trong `HASH`/`JSON`.
-- Bộ tokenizer/stemmer cho tiếng Anh không tự hiểu ngữ pháp và cách tách từ tiếng Việt.
-- Một từ tiếng Việt có thể gồm nhiều âm tiết cách nhau bằng dấu cách, ví dụ `"điện thoại"`.
-- Câu truy vấn và tài liệu có thể khác nhau ở dấu, chuẩn hóa Unicode, viết hoa, gõ tắt hoặc tên sản phẩm.
+- Redis can store accented Vietnamese strings in `HASH`/`JSON`.
+- English tokenizers/stemmers do not understand Vietnamese grammar and word boundaries.
+- A Vietnamese word may comprise multiple syllables separated by spaces, such as `"điện thoại"`.
+- Queries and documents may differ in diacritics, Unicode normalization forms, casing, abbreviations, or product naming.
 
-Vì vậy, hãy kiểm thử **ngay trên dữ liệu/ngôn ngữ thực tế**. Không suy từ việc tìm được một từ UTF-8 đơn lẻ rằng hệ thống đã xử lý tốt tìm kiếm tiếng Việt.
+Therefore, test **directly against real data and languages**. Never infer from matching one single UTF-8 word that the system handles Vietnamese search well.
 
-### 4.2. Truy vấn cũng có cú pháp riêng
+### 4.2. Queries Also Have Their Own Syntax
 
-`FT.SEARCH` không nhận một “chuỗi thuần” theo nghĩa lúc nào cũng coi mọi dấu là ký tự bình thường. Cú pháp Search có các ký hiệu truy vấn như `@field:term`, ngoặc, dấu trừ hoặc toán tử logic.
+`FT.SEARCH` does not treat input as a "plain string" where every symbol is always literal. Search syntax includes query constructs like `@field:term`, parentheses, minus signs, and logical operators.
 
-Ví dụ:
+Examples:
 
 ```redis
 FT.SEARCH idx:demo:en-default "running"
@@ -151,226 +151,226 @@ FT.SEARCH idx:demo:en-default "@body:running"
 FT.SEARCH idx:demo:en-default "@title:shoes"
 ```
 
-Khi người dùng nhập tự do, ứng dụng cần định nghĩa cách **escape/parameterize** để tránh biến văn bản người dùng thành toán tử tìm kiếm ngoài ý muốn. Lựa chọn dialect và mức hỗ trợ parameter cũng cần khớp phiên bản server.
+When users type free-form text, the application must define **escaping/parameterization** to prevent user text from becoming unintended search operators. Dialect choice and parameter support must match the server version.
 
-## 5. Stop words: từ dừng được xử lý ở đâu?
+## 5. Stop Words: Where Are Stop Words Processed?
 
-**Stop words** là những từ rất phổ biến, thường ít giúp phân biệt tài liệu trong nhiều bài toán tìm kiếm. Các ví dụ tiếng Anh có thể gồm `the`, `and`, `is`, `in`, `of`.
+**Stop words** are very common words that typically add little discriminative value in many search tasks. English examples include `the`, `and`, `is`, `in`, and `of`.
 
-Theo cơ chế Redis Search, stop words được loại khỏi **quá trình lập chỉ mục** và cũng bị bỏ qua khi **phân tích truy vấn**, trừ khi index được cấu hình phù hợp để giữ chúng.
+In Redis Search, stop words are stripped during **indexing** and also ignored during **query parsing**, unless the index is configured to retain them.
 
-### 5.1. Lợi ích và đánh đổi
+### 5.1. Benefits and Trade-offs
 
-Lợi ích có thể gồm:
+Potential benefits:
 
-- Giảm lượng term rất phổ biến cần lưu trong inverted index.
-- Giảm công sức xử lý các term ít có tính phân biệt.
-- Làm truy vấn từ khóa dài tập trung hơn vào những từ được coi là mang nội dung chính.
+- Reduces storage of ultra-common terms in the inverted index.
+- Reduces processing work for low-discriminative terms.
+- Focuses long keyword queries on more content-bearing words.
 
-Đánh đổi:
+Trade-offs:
 
-- Những truy vấn chỉ gồm stop words có thể trở nên rỗng hoặc không hữu ích.
-- Các cụm từ mà **chính stop word là thành phần mang ý nghĩa** có thể khó tra cứu đúng.
-- Danh sách mặc định có thể không phù hợp tên thương hiệu, thuật ngữ kỹ thuật hoặc ngôn ngữ của dữ liệu.
+- Queries consisting solely of stop words can become empty or unhelpful.
+- Phrases where **a stop word itself carries meaning** become difficult to match accurately.
+- The default list may clash with brand names, technical terms, or the data's language.
 
-Ví dụ trong tiếng Anh, các cụm tên riêng như `"The Who"` hoặc `"To Be"` có thể cần giữ những từ mà nhiều corpus thông thường muốn bỏ. Với nội dung học tiếng Anh, những từ `the`, `is` và `to` đôi khi chính là đối tượng cần tìm.
+For example, in English, proper names like `"The Who"` or `"To Be"` may need words that ordinary corpora discard. For English-learning content, words like `the`, `is`, and `to` might be the exact search targets.
 
-### 5.2. Danh sách mặc định không tự là danh sách đúng cho mọi ngôn ngữ
+### 5.2. The Default List Is Not Automatically Right for Every Language
 
-Redis Search có một danh sách stop words mặc định. Tài liệu Redis lưu ý danh sách mặc định được áp dụng cho các full-text index thuộc các ngôn ngữ khác nhau, không phải một bộ từ dừng tối ưu riêng cho tiếng Việt, tiếng Pháp hoặc mọi domain.
+Redis Search ships a default stop words list. Redis documentation notes that the default list applies across full-text indexes in various languages, and is not a custom-tuned stop words list specifically crafted for Vietnamese, French, or every domain.
 
-Không nên tự kết luận rằng chọn `LANGUAGE french` thì Redis cũng tự mang đến một danh sách stop words tiếng Pháp được thiết kế riêng. **Cấu hình language/stemming** và **cấu hình stop words** là hai khía cạnh cần quyết định riêng.
+Never assume selecting `LANGUAGE french` automatically brings in a dedicated French stop words list. **Language/stemming configuration** and **stop words configuration** must be decided independently.
 
-### 5.3. Stop words không phải danh sách cấm
+### 5.3. Stop Words Are Not a Blocklist
 
-Từ bị coi là stop word **không phải** từ bị cấm vì lý do bảo mật. Search không phải công cụ lọc nội dung nguy hại, xác thực quyền truy cập hay biện pháp chống lộ dữ liệu.
+Being a stop word does **not** make a word blocked for security reasons. Search is not a profanity filter, access control validator, or data-leak prevention tool.
 
-Một người dùng được phép đọc tài liệu còn có thể lấy nội dung qua API khác tùy quyền. Không dùng `STOPWORDS` để ẩn một trường nhạy cảm hoặc bảo vệ secret.
+Users authorized to read a document can still retrieve its contents via other APIs per permissions. Never rely on `STOPWORDS` to hide sensitive fields or protect secrets.
 
-## 6. FT.CREATE và tùy chọn STOPWORDS
+## 6. FT.CREATE and the STOPWORDS Option
 
-Đây là cấu hình **ở thời điểm tạo index**:
+This configuration is set **at index creation time**:
 
 ```redis
 FT.CREATE indexName ON HASH PREFIX 1 keyPrefix STOPWORDS count word1 word2 ... SCHEMA field TEXT
 ```
 
-Ví dụ tạo index với danh sách stop words **tùy chỉnh**:
+Example creating an index with a **custom** stop words list:
 
 ```redis
 FT.CREATE idx:demo:en-custom ON HASH PREFIX 1 demo:search:custom: LANGUAGE english STOPWORDS 3 the and or SCHEMA title TEXT body TEXT
 ```
 
-Trong đó:
+Where:
 
-- `STOPWORDS 3` nói rằng có **đúng ba** từ đi sau: `the`, `and`, `or`.
-- Danh sách custom **thay thế** danh sách stop words mặc định cho index, không phải “bổ sung thêm ba từ vào danh sách mặc định” theo cách hiểu phổ thông.
-- `STOPWORDS` phải nằm trong phần tùy chọn của `FT.CREATE`, **trước `SCHEMA`**.
-- Những trường `TEXT` thuộc index sẽ chịu ảnh hưởng của lựa chọn stop words tương ứng.
+- `STOPWORDS 3` declares **exactly three** words follow: `the`, `and`, `or`.
+- The custom list **replaces** the index's default stop words list; it does not "append three words to the default list."
+- `STOPWORDS` sits in the `FT.CREATE` options section, **before `SCHEMA`**.
+- `TEXT` fields in the index are governed by this stop words choice.
 
-### 6.1. Không dùng stop words
+### 6.1. Disabling Stop Words
 
 ```redis
 FT.CREATE idx:demo:en-keep ON HASH PREFIX 1 demo:search:en: LANGUAGE english STOPWORDS 0 SCHEMA title TEXT body TEXT
 ```
 
-`STOPWORDS 0` tắt cơ chế loại bỏ stop words của index. Dùng khi:
+`STOPWORDS 0` disables stop-word removal for the index. Use when:
 
-- Từ phổ biến là một phần quan trọng của tên, cú pháp, tiêu đề hoặc câu hỏi.
-- Cần tìm những cụm từ có các từ mà danh sách mặc định bỏ qua.
-- Domain sử dụng nhiều từ viết tắt hoặc token ngắn mà bạn không muốn loại bỏ theo danh sách mặc định.
+- Common words are integral parts of names, syntax, titles, or questions.
+- Queries must match phrases containing words excluded by the default list.
+- The domain uses many short tokens or acronyms you must not drop.
 
-Đổi lại, index có thể dùng thêm dung lượng và có những term phổ biến xuất hiện trong nhiều tài liệu. Cần đo thực tế thay vì coi `STOPWORDS 0` luôn nhanh hơn hoặc luôn tốt hơn.
+In return, the index may consume more storage and contain high-frequency terms appearing in many documents. Measure practically rather than assuming `STOPWORDS 0` is always faster or better.
 
-### 6.2. Nếu không ghi STOPWORDS thì sao?
+### 6.2. What Happens If STOPWORDS Is Omitted?
 
 ```redis
 FT.CREATE idx:demo:en-default ON HASH PREFIX 1 demo:search:en: LANGUAGE english SCHEMA title TEXT body TEXT
 ```
 
-Khi không chỉ định `STOPWORDS`, Redis Search sử dụng **danh sách mặc định** của engine. Hãy kiểm tra tài liệu và kết quả trên phiên bản đang triển khai thay vì tự duy trì một danh sách mặc định không được kiểm chứng trong code.
+When `STOPWORDS` is omitted, Redis Search uses the engine's **default list**. Check documentation and behavior on your deployed version instead of maintaining an unverified hardcoded default list in application code.
 
-### 6.3. Vì sao chỉnh query thôi chưa đủ?
+### 6.3. Why Changing Queries Alone Is Not Enough
 
-Nếu một term đã **bị loại bỏ trong quá trình index**, việc chỉ bật một tùy chọn ở phía truy vấn không thể tự tạo lại những posting list chưa từng được ghi.
+If a term was **dropped during indexing**, toggling a query-time option cannot materialize posting lists that were never written.
 
-Trong một số phiên bản, `FT.SEARCH` có tùy chọn `NOSTOPWORDS` ở query-time. Tuy nhiên, tùy chọn này **đã được đánh dấu deprecated từ Redis 8.0**; không nên coi nó là giải pháp bền vững để đảo ngược cấu hình stop words ở cấp index.
+In some versions, `FT.SEARCH` had a query-time `NOSTOPWORDS` option. However, that option **was marked deprecated starting in Redis 8.0**; do not treat it as a sustainable way to undo index-level stop words settings.
 
-Nếu ứng dụng thật sự cần truy vấn các từ đã bị loại khi index, hãy **tạo và xây lại index với chính sách stop words phù hợp**, thay vì mong một cờ query-time khôi phục dữ liệu chỉ mục đã bị lược bỏ.
+If the application genuinely needs to query words dropped at index time, **create and rebuild a new index with the right stop words policy**, rather than expecting a query-time flag to restore discarded index data.
 
-## 7. Stemming: biến thể từ và dạng gốc
+## 7. Stemming: Word Variants and Root Forms
 
-**Stemming** là quá trình ánh xạ các biến thể từ về một dạng gần gốc theo các quy tắc của từng ngôn ngữ. Ví dụ tiếng Anh `running`, `runs` và `run` có quan hệ hình thái; một stemmer phù hợp có thể giúp truy vấn một dạng từ tìm ra những biến thể liên quan.
+**Stemming** maps word variants to a common stem according to language-specific rules. For example, English `running`, `runs`, and `run` share morphological roots; a matching stemmer enables querying one form to match related variants.
 
-Stemming **không đồng nghĩa**:
+Stemming **is not**:
 
-- Dịch thuật: `phone` không tự được dịch thành `điện thoại`.
-- Sửa lỗi chính tả: `redis` không tự trở thành `redsi`.
-- Đồng nghĩa theo nghĩa: `car` và `automobile` không tự tương đương chỉ nhờ stemmer.
-- Embedding ngữ nghĩa: `"giày chạy bộ"` và `"running shoes"` không tự kết nối ngữ nghĩa vì cùng một stem.
+- Translation: `phone` is not translated to `điện thoại`.
+- Spell correction: `redis` does not turn into `redsi`.
+- Semantic synonyms: `car` and `automobile` do not equate via a stemmer alone.
+- Semantic embeddings: `"giày chạy bộ"` and `"running shoes"` do not connect semantically via stemming.
 
-### 7.1. NOSTEM ở cấp trường
+### 7.1. NOSTEM at the Field Level
 
-Khi khai báo một trường `TEXT`, có thể đặt `NOSTEM`:
+When declaring a `TEXT` field, you can specify `NOSTEM`:
 
 ```redis
 FT.CREATE idx:demo:nostem ON HASH PREFIX 1 demo:search:nostem: LANGUAGE english STOPWORDS 0 SCHEMA title TEXT description TEXT NOSTEM
 ```
 
-Trong schema trên:
+In this schema:
 
-- `title TEXT` có thể dùng stemming của language đã cấu hình.
-- `description TEXT NOSTEM` **không dùng stemming** cho trường đó.
-- `NOSTEM` không tự biến `description` thành trường `TAG` hoặc khớp nguyên chuỗi; tokenization và cú pháp tìm kiếm TEXT vẫn tồn tại.
-- `STOPWORDS 0` vẫn là quyết định **ở cấp index** và tác động độc lập với `NOSTEM`.
+- `title TEXT` uses stemming for the configured language.
+- `description TEXT NOSTEM` **disables stemming** for that field.
+- `NOSTEM` does not turn `description` into a `TAG` field or exact full-string match; TEXT tokenization and query syntax still apply.
+- `STOPWORDS 0` remains an **index-level** decision acting independently of `NOSTEM`.
 
-Khi mô hình hóa mã kỹ thuật có ngữ nghĩa đúng từng chữ, `NOSTEM` có thể tránh biến thể từ không mong muốn, nhưng muốn **khớp chính xác cả mã** vẫn nên xem xét kiểu `TAG` hoặc chiến lược indexing riêng.
+When modeling technical codes with character-exact meaning, `NOSTEM` prevents unwanted morphological changes, yet **exact whole-code matching** still points toward `TAG` or dedicated indexing strategies.
 
-### 7.2. VERBATIM ở phía truy vấn
+### 7.2. VERBATIM at Query Time
 
-`FT.SEARCH` có thể nhận `VERBATIM` để **không mở rộng truy vấn bằng stemming**:
+`FT.SEARCH` accepts `VERBATIM` to **skip query-side stem expansion**:
 
 ```redis
 FT.SEARCH idx:demo:en-default "running" NOCONTENT
 FT.SEARCH idx:demo:en-default "running" VERBATIM NOCONTENT
 ```
 
-Hai kết quả có thể khác nhau tùy các term đã được index và bộ stemmer. `VERBATIM` chỉ tác động cách diễn giải truy vấn; nó **không giống** việc index ngay từ đầu tất cả trường với `NOSTEM` và không tự đảo ngược stem đã lưu trong index.
+Results may differ depending on indexed terms and the stemmer. `VERBATIM` affects only query interpretation; it **is not the same** as indexing all fields with `NOSTEM` from the outset and does not undo stems already stored in the index.
 
-### 7.3. Chọn NOSTEM theo domain
+### 7.3. Choosing NOSTEM by Domain
 
-| Dữ liệu | Lựa chọn cần cân nhắc | Vì sao |
+| Data | Option to Consider | Why |
 | --- | --- | --- |
-| Bài viết tiếng Anh tự nhiên | TEXT với language phù hợp | Có thể hữu ích khi các từ biến hình thái |
-| Mã sản phẩm, class Java, tên API | TAG hoặc TEXT NOSTEM | Tránh biến đổi từ làm sai định danh |
-| Mô tả kỹ thuật hỗn hợp | Tách trường toàn văn và trường định danh | Một policy khó phù hợp mọi token |
-| Văn bản tiếng Việt đã tách từ ngoài Redis | TEXT NOSTEM, STOPWORDS theo thiết kế | Không áp một stemmer ngôn ngữ khác lên dữ liệu tùy ý |
+| Natural English articles | TEXT with matching language | Helpful when words inflect morphologically |
+| Product codes, Java classes, API names | TAG or TEXT NOSTEM | Prevents stemming from corrupting identifiers |
+| Mixed technical descriptions | Separate full-text and identifier fields | One policy rarely fits all tokens |
+| Vietnamese text segmented outside Redis | TEXT NOSTEM, STOPWORDS per design | Avoid applying foreign stemmers to arbitrary data |
 
-## 8. Cấu hình LANGUAGE khi tạo index
+## 8. Configuring LANGUAGE at Index Creation
 
-Một schema Search có thể chỉ định ngôn ngữ mặc định cho quá trình xử lý TEXT:
+A Search schema can specify a default language for TEXT processing:
 
 ```redis
 FT.CREATE idx:demo:english ON HASH PREFIX 1 demo:search:english: LANGUAGE english SCHEMA title TEXT description TEXT
 ```
 
-Nếu không chỉ định, Redis Search dùng mặc định **english** cho ngữ cảnh xử lý ngôn ngữ theo tài liệu.
+When omitted, Redis Search defaults to **english** for language processing per documentation.
 
-`LANGUAGE` cần tên ngôn ngữ được engine hỗ trợ; đó **không phải** trường tùy ý như `"vi-VN"` mà bạn có thể đặt bất kỳ tên nào.
+`LANGUAGE` requires a language name supported by the engine; it is **not** an arbitrary free-text field like `"vi-VN"` where you can pass any string.
 
-### 8.1. Ngôn ngữ được hỗ trợ phụ thuộc phiên bản
+### 8.1. Supported Languages Depend on Version
 
-Danh sách stemmer/language được Redis công bố có nhiều ngôn ngữ như `english`, `french`, `german`, `spanish`, `portuguese`, `chinese` và các ngôn ngữ khác. Danh sách có thể mở rộng theo phiên bản Redis Search.
+Redis's documented stemmer/language list includes languages such as `english`, `french`, `german`, `spanish`, `portuguese`, `chinese`, and others. This list may expand across Redis Search releases.
 
-**Điểm cần nhớ cho ứng dụng tiếng Việt:** tài liệu ngôn ngữ chính thức được kiểm tra cho bài này **không liệt kê `vietnamese` như một giá trị LANGUAGE/stemmer được hỗ trợ**. Vì vậy, không đưa lệnh:
+**Key point for Vietnamese applications:** official language documentation reviewed for this lesson **does not list `vietnamese` as a supported LANGUAGE/stemmer value**. Therefore, never place:
 
 ```redis
 FT.CREATE idx:demo:bad ON HASH PREFIX 1 demo:search:bad: LANGUAGE vietnamese SCHEMA body TEXT
 ```
 
-vào hướng dẫn triển khai như một cấu hình bảo đảm hoạt động; đó là **ví dụ cần tránh** trên những phiên bản không hỗ trợ language này. Nếu tương lai engine bổ sung ngôn ngữ mới, hãy kiểm tra tài liệu đúng phiên bản trước khi sử dụng.
+into deployment guides as a guaranteed working config; it is an **anti-pattern to avoid** on versions lacking support for that language. If future engine releases add new languages, check version-specific documentation before using them.
 
-Không nên chỉ chuyển sang `LANGUAGE english` rồi tuyên bố tiếng Việt đã được phân tích đúng. English stemmer không tự giải quyết bài toán ghép âm tiết, chuẩn hóa dấu hay từ ghép tiếng Việt.
+Do not simply fall back to `LANGUAGE english` and claim Vietnamese is properly analyzed. An English stemmer does not solve Vietnamese syllable grouping, diacritic normalization, or compound words.
 
-### 8.2. LANGUAGE_FIELD cho tài liệu đa ngôn ngữ
+### 8.2. LANGUAGE_FIELD for Multilingual Documents
 
-Nếu một index chứa các tài liệu nhiều ngôn ngữ, có thể chỉ định trường dữ liệu lưu tên language:
+If one index holds documents in multiple languages, you can designate a field holding the language name:
 
 ```redis
 FT.CREATE idx:demo:multilang ON HASH PREFIX 1 demo:search:ml: LANGUAGE english LANGUAGE_FIELD lang STOPWORDS 0 SCHEMA title TEXT body TEXT
 ```
 
-Thêm hai tài liệu:
+Add two documents:
 
 ```redis
 HSET demo:search:ml:1 lang english title "Running in the park" body "Runners enjoy the morning"
 HSET demo:search:ml:2 lang french title "Courir au parc" body "Les coureurs aiment le matin"
 ```
 
-`LANGUAGE_FIELD lang` báo cho Search rằng tài liệu có thuộc tính chứa language để lựa chọn cách phân tích ở **lúc lập chỉ mục**. Những giá trị trong `lang` phải là tên ngôn ngữ được Redis hỗ trợ; nếu dữ liệu cung cấp giá trị không hợp lệ, quá trình indexing có thể lỗi hoặc không cho kết quả mong muốn theo phiên bản.
+`LANGUAGE_FIELD lang` tells Search that documents carry a language attribute to select analysis rules at **index time**. Values in `lang` must be Redis-supported language names; invalid values can fail indexing or yield unexpected behavior depending on version.
 
-**Lưu ý:** `LANGUAGE_FIELD` không phải một thuật toán tự động nhận diện tiếng Pháp/tiếng Anh từ nội dung văn bản. Ứng dụng chịu trách nhiệm gắn metadata ngôn ngữ đúng. Với tài liệu có nội dung trộn ngôn ngữ trong cùng một trường TEXT, một giá trị language cho toàn document có thể không diễn tả được mọi token.
+**Note:** `LANGUAGE_FIELD` is not an automatic language-detection algorithm distinguishing French from English. The application is responsible for supplying accurate language metadata. For documents mixing languages inside a single TEXT field, one document-level language value may not accurately handle every token.
 
-### 8.3. LANGUAGE phía FT.SEARCH
+### 8.3. LANGUAGE in FT.SEARCH
 
-Truy vấn có thể chỉ định language:
+Queries can specify a language:
 
 ```redis
 FT.SEARCH idx:demo:multilang "@body:runners" LANGUAGE english NOCONTENT
 FT.SEARCH idx:demo:multilang "@body:coureurs" LANGUAGE french NOCONTENT
 ```
 
-Phía index và phía query cần dùng quy tắc ngôn ngữ tương thích. `LANGUAGE english` ở truy vấn điều khiển cách query được phân tích/biến đổi; nó **không tự chỉ lọc tài liệu có metadata `lang = english`**. Nếu cần lọc ngôn ngữ như một điều kiện nghiệp vụ, hãy index metadata ngôn ngữ thêm dưới dạng trường phù hợp (chẳng hạn `TAG`) và lọc rõ ràng.
+Index and query sides must use compatible language rules. `LANGUAGE english` on a query governs how the query is analyzed/stemmed; it **does not automatically filter only documents with `lang = english`**. If filtering by language is a business requirement, index language metadata separately as an appropriate field (e.g. `TAG`) and filter explicitly.
 
-### 8.4. Không trộn language và stop words thành một cấu hình
+### 8.4. Do Not Conflate Language and Stop Words Settings
 
-| Cấu hình | Phạm vi | Vai trò |
+| Setting | Scope | Role |
 | --- | --- | --- |
-| `LANGUAGE english` trong FT.CREATE | Mặc định của index | Chọn xử lý ngôn ngữ/stemming |
-| `LANGUAGE_FIELD lang` | Theo document | Lấy language từ một trường metadata |
-| `LANGUAGE french` trong FT.SEARCH | Theo truy vấn | Phân tích truy vấn bằng ngôn ngữ được chỉ định |
-| `NOSTEM` trong khai báo TEXT | Theo field | Không stemming tại trường đó |
-| `STOPWORDS 0` | Theo index | Không loại stop words |
-| `STOPWORDS n ...` | Theo index | Dùng danh sách stop words tùy chỉnh |
+| `LANGUAGE english` in FT.CREATE | Index default | Chooses language/stemming processor |
+| `LANGUAGE_FIELD lang` | Per document | Reads language from a metadata field |
+| `LANGUAGE french` in FT.SEARCH | Per query | Analyzes query using specified language |
+| `NOSTEM` in TEXT declaration | Per field | Disables stemming on that field |
+| `STOPWORDS 0` | Per index | Disables stop-word removal |
+| `STOPWORDS n ...` | Per index | Uses custom stop words list |
 
-Đây là những trục cấu hình **riêng biệt**. Thay đổi một trục không bảo đảm các trục còn lại tự phù hợp.
+These are **independent configuration axes**. Changing one does not automatically align the others.
 
-## 9. Lab A: so sánh index có stop words mặc định và index không có stop words
+## 9. Lab A: Comparing Default Stop Words vs. No Stop Words Indexes
 
-Ví dụ sau dùng dữ liệu **tiếng Anh** để quan sát cơ chế một cách có thể kiểm chứng, thay vì giả định Redis đã có bộ phân tích tiếng Việt.
+The example below uses **English** data to observe mechanics verifiably, rather than assuming Redis has a built-in Vietnamese analyzer.
 
-### 9.1. Tạo hai index nhìn vào cùng nhóm Hash
+### 9.1. Create Two Indexes Watching the Same Hash Group
 
 ```redis
 FT.CREATE idx:demo:en-default ON HASH PREFIX 1 demo:search:en: LANGUAGE english SCHEMA title TEXT body TEXT
 FT.CREATE idx:demo:en-keep ON HASH PREFIX 1 demo:search:en: LANGUAGE english STOPWORDS 0 SCHEMA title TEXT body TEXT
 ```
 
-Hai index cùng theo dõi những key có prefix `demo:search:en:` nhưng áp dụng **chính sách stop words khác nhau**. Tạo riêng các tên index để có thể so sánh cùng tài liệu đầu vào.
+Both indexes watch keys with prefix `demo:search:en:` while applying **different stop words policies**. Separate index names let you compare identical source documents side by side.
 
-> Nếu chạy lại lệnh `FT.CREATE` khi index đã tồn tại, Redis có thể báo lỗi “index already exists”. Không tự xóa index production chỉ để chạy lại bài lab; dùng môi trường thử nghiệm hoặc tên index khác.
+> If rerunning `FT.CREATE` when an index already exists, Redis may return "index already exists." Never drop a production index merely to rerun a lab; use a test environment or a different index name.
 
-### 9.2. Thêm dữ liệu
+### 9.2. Add Data
 
 ```redis
 HSET demo:search:en:1 title "A quick guide" body "The runner is running in the park"
@@ -378,9 +378,9 @@ HSET demo:search:en:2 title "Park trails" body "People run through the park"
 HSET demo:search:en:3 title "Cooking lessons" body "Baking is different from running"
 ```
 
-Nếu index được tạo trước khi ghi Hash, Redis Search sẽ cập nhật chỉ mục khi các Hash được ghi. Nếu bạn tạo index sau khi dữ liệu tồn tại, khả năng index quét dữ liệu cũ phụ thuộc cú pháp/tùy chọn và phiên bản; hãy chờ tiến trình indexing hoàn tất trước khi kết luận số match.
+When indexes are created before writing Hashes, Redis Search updates the indexes as Hashes are written. If you create an index after data already exists, initial scan behavior depends on options and version; wait for indexing completion before drawing match-count conclusions.
 
-### 9.3. Kiểm tra tìm kiếm theo thuật ngữ nội dung
+### 9.3. Test Content Term Queries
 
 ```redis
 FT.SEARCH idx:demo:en-default "@body:running" NOCONTENT
@@ -388,20 +388,20 @@ FT.SEARCH idx:demo:en-keep "@body:running" NOCONTENT
 FT.SEARCH idx:demo:en-default "@title:park" NOCONTENT
 ```
 
-Kết quả có thể được phân biệt bởi stemming và phân bố term trong index. Mục tiêu là đối chiếu **tập document ID**, không dự đoán điểm ranking hoặc thứ tự tuyệt đối nếu chưa khai báo sort.
+Results reflect stemming and term distribution in the index. Focus on comparing **sets of document IDs**, not guessing absolute scores or order without explicit sorting.
 
-### 9.4. Truy vấn một stop word
+### 9.4. Query a Stop Word
 
 ```redis
 FT.SEARCH idx:demo:en-default "the" NOCONTENT
 FT.SEARCH idx:demo:en-keep "the" NOCONTENT
 ```
 
-Trong index mặc định, `the` nằm trong nhóm từ phổ biến có thể bị loại khỏi chỉ mục và query; tìm riêng từ này có thể không trả kết quả hữu ích theo hành vi parser của phiên bản đang chạy. Index `STOPWORDS 0` cho phép giữ và truy vấn term này.
+In the default index, `the` belongs to common words dropped from both index and query; searching it alone may return no useful matches depending on your version's parser behavior. The `STOPWORDS 0` index keeps and queries the term.
 
-**Kỳ vọng cốt lõi:** cùng một tập Hash, chính sách stop words khiến những term nào được đưa vào inverted index khác nhau. Không khẳng định một thứ tự hoặc thông báo cụ thể của Redis CLI vì còn phụ thuộc phiên bản và dialect.
+**Core expectation:** over the exact same Hashes, stop words policy changes which terms enter the inverted index. Do not assert a single exact Redis CLI message across versions and dialects.
 
-### 9.5. FT.EXPLAIN để quan sát cách phân tích truy vấn
+### 9.5. FT.EXPLAIN to Observe Query Parsing
 
 ```redis
 FT.EXPLAIN idx:demo:en-default "running"
@@ -409,35 +409,35 @@ FT.EXPLAIN idx:demo:en-default "@body:running"
 FT.EXPLAIN idx:demo:en-keep "the"
 ```
 
-`FT.EXPLAIN` giúp xem cây truy vấn và cách engine diễn giải các term; đây là công cụ chẩn đoán hữu ích khi một từ bị biến đổi hoặc bỏ qua. Dạng cây giải thích có thể khác giữa các phiên bản, vì vậy không nên viết test phụ thuộc một chuỗi `FT.EXPLAIN` cố định.
+`FT.EXPLAIN` inspects the query tree and how the engine interprets terms; it is a useful diagnostic tool when a word is stemmed or dropped. Exact explain tree formatting varies across versions, so avoid brittle tests asserting fixed `FT.EXPLAIN` strings.
 
-Khi muốn xem thông tin schema/index, có thể gọi:
+To inspect schema/index configuration, call:
 
 ```redis
 FT.INFO idx:demo:en-default
 FT.INFO idx:demo:en-keep
 ```
 
-Kết hợp `FT.INFO` với tài liệu cấu hình để xác nhận index nào đang hoạt động, số tài liệu đã index và các tùy chọn có thể được engine công bố.
+Combine `FT.INFO` with config docs to confirm which indexes are active, indexed doc counts, and engine-reported options.
 
-## 10. Lab B: stemming và trường NOSTEM
+## 10. Lab B: Stemming and NOSTEM Fields
 
-### 10.1. Tạo schema có hai trường xử lý khác nhau
+### 10.1. Create a Schema with Two Differently Handled Fields
 
 ```redis
 FT.CREATE idx:demo:stemming ON HASH PREFIX 1 demo:search:stem: LANGUAGE english STOPWORDS 0 SCHEMA body TEXT exactText TEXT NOSTEM
 ```
 
-Ghi tài liệu:
+Write documents:
 
 ```redis
 HSET demo:search:stem:1 body "The runners were running" exactText "The runners were running"
 HSET demo:search:stem:2 body "A person runs every morning" exactText "A person runs every morning"
 ```
 
-Trường `body` được index với khả năng stemming tiếng Anh; `exactText` tắt stemming nhưng **vẫn là trường TEXT**.
+`body` is indexed with English stemming; `exactText` disables stemming while **remaining a TEXT field**.
 
-### 10.2. So sánh truy vấn
+### 10.2. Compare Queries
 
 ```redis
 FT.SEARCH idx:demo:stemming "@body:running" NOCONTENT
@@ -445,46 +445,46 @@ FT.SEARCH idx:demo:stemming "@exactText:running" NOCONTENT
 FT.SEARCH idx:demo:stemming "@body:running" VERBATIM NOCONTENT
 ```
 
-Chú ý:
+Observe:
 
-- Kết quả của `body` và `exactText` có thể khác vì stemmer tạo ra/khớp những dạng từ khác nhau.
-- `VERBATIM` giới hạn query expansion, không sửa cách tài liệu đã được index.
-- Một số thay đổi rất nhỏ về từ có thể được stemmer đưa về cùng gốc; một số cặp từ nhìn có vẻ liên quan lại không được đưa về chung gốc. Cần đo với bộ từ thực tế.
+- Results for `body` and `exactText` can differ because the stemmer produces/matches different word forms.
+- `VERBATIM` restricts query-side expansion; it does not alter how documents were indexed.
+- Some minor word inflection pairs collapse to the same stem; other seemingly related pairs do not. Measure against real vocabulary.
 
-### 10.3. Vì sao đây không phải kiểm thử ngữ nghĩa?
+### 10.3. Why Is This Not a Semantic Test?
 
-Nếu người dùng nhập `"exercise"` mà tài liệu chỉ chứa `"running"`, stemming **không có nhiệm vụ** suy ra ý nghĩa “tập thể dục” từ khái niệm “chạy bộ”. Những truy vấn đồng nghĩa, viết sai, đa ngôn ngữ hoặc tìm theo ý nghĩa cần các giải pháp bổ sung như từ điển đồng nghĩa, n-gram, logic ứng dụng, hoặc vector search/hybrid search.
+If a user enters `"exercise"` while the document only contains `"running"`, stemming **is not designed** to infer "exercise" from "running". Synonyms, typos, multilingual matching, or meaning-based search require additional solutions like synonym dictionaries, n-grams, application logic, or vector/hybrid search.
 
-## 11. Lab C: chiến lược cho tài liệu tiếng Việt
+## 11. Lab C: Strategies for Vietnamese Documents
 
-### 11.1. Không có stemmer tiếng Việt thì thiết kế thế nào?
+### 11.1. How to Design Without a Vietnamese Stemmer?
 
-Với các phiên bản Redis Search mà danh sách chính thức **không có `vietnamese`**, một lựa chọn khởi đầu có kiểm soát là:
+On Redis Search versions whose official list **lacks `vietnamese`**, a controlled starting option is:
 
-1. Giữ **nội dung gốc** tiếng Việt để hiển thị và phục vụ nghiệp vụ.
-2. Có một trường **dành riêng cho tìm kiếm** được ứng dụng tiền xử lý theo quy tắc thống nhất.
-3. Dùng `TEXT NOSTEM` cho trường tìm kiếm khi không muốn áp các phép stemming ngoại ngữ.
-4. Dùng `STOPWORDS 0` hoặc một danh sách stop words được đánh giá bằng dữ liệu tiếng Việt thật.
-5. Áp dụng cùng pipeline chuẩn hóa cho **tài liệu và truy vấn**.
+1. Preserve the **original Vietnamese content** for display and business logic.
+2. Maintain a **dedicated search field** preprocessed consistently by the application.
+3. Use `TEXT NOSTEM` on the search field to avoid applying foreign-language stemming.
+4. Use `STOPWORDS 0` or a stop words list evaluated against real Vietnamese data.
+5. Apply the identical normalization pipeline to both **documents and queries**.
 
-Lưu ý: `NOSTEM` **không phải** một tokenizer tiếng Việt. Nếu pipeline cần tách từ/ngữ nghĩa tiếng Việt, hãy dùng bộ tách từ hoặc NLP chuyên dụng ở tầng ứng dụng và đo chất lượng trên tập truy vấn tiếng Việt thực tế.
+Note: `NOSTEM` **is not** a Vietnamese word segmenter. If your pipeline needs Vietnamese word segmentation or NLP, use dedicated segmenters/NLP at the application layer and measure quality on real Vietnamese query sets.
 
-### 11.2. Ví dụ chỉ mục trên trường chuẩn hóa
+### 11.2. Example Index Over a Normalized Field
 
 ```redis
 FT.CREATE idx:demo:vi ON HASH PREFIX 1 demo:search:vi: STOPWORDS 0 SCHEMA title TEXT NOSTEM searchText TEXT NOSTEM category TAG
 ```
 
-Ghi hai tài liệu:
+Write two documents:
 
 ```redis
 HSET demo:search:vi:1 title "Điện thoại thông minh" searchText "dien thoai thong minh camera pin" category "electronics"
 HSET demo:search:vi:2 title "Máy tính xách tay" searchText "may tinh xach tay pin ban phim" category "electronics"
 ```
 
-Trường `searchText` ở ví dụ dùng văn bản **không dấu** đã được chuẩn hóa thủ công cho mục đích minh họa. Không suy từ ví dụ này rằng chuyển tiếng Việt sang không dấu luôn là lựa chọn đúng: bỏ dấu có thể tạo những từ khác nghĩa, mất tín hiệu ranking và gây nhầm lẫn ở tên riêng.
+The `searchText` field in the example uses **accent-stripped** text normalized manually for illustration. Never infer from this example that stripping Vietnamese diacritics is always right: removing tones creates homographs with different meanings, loses ranking precision, and causes confusion on proper nouns.
 
-Truy vấn:
+Queries:
 
 ```redis
 FT.SEARCH idx:demo:vi "@searchText:(dien thoai)" NOCONTENT
@@ -492,113 +492,113 @@ FT.SEARCH idx:demo:vi "@searchText:pin" NOCONTENT
 FT.SEARCH idx:demo:vi "@category:{electronics}" NOCONTENT
 ```
 
-Các truy vấn dựa trên token của `searchText` hoặc category, **không** dựa trên stemmer tiếng Việt không tồn tại trong cấu hình mẫu. Với một index thật, thử nghiệm nên kiểm tra khả năng khớp chính xác, bỏ dấu, lỗi gõ, tách từ nhiều âm tiết và mức độ liên quan khi xếp hạng.
+Queries match tokens in `searchText` or category, **not** via a nonexistent Vietnamese stemmer in the sample configuration. For real indexes, test exact diacritic matches, accent stripping, typos, multi-syllable word boundaries, and ranking relevance.
 
-### 11.3. Mô hình dual-field để bảo toàn dữ liệu gốc
+### 11.3. Dual-Field Pattern Preserving Original Data
 
 ```text
 Document
-  title       = "Điện thoại thông minh"  (bản gốc để hiển thị)
-  searchText  = "dien thoai thong minh"  (trường phục vụ tìm kiếm)
-  category    = "electronics"           (TAG để lọc)
+  title       = "Điện thoại thông minh"  (original for display)
+  searchText  = "dien thoai thong minh"  (field dedicated to search)
+  category    = "electronics"           (TAG for filtering)
 ```
 
-**Rủi ro phải quản lý:**
+**Risks to manage:**
 
-- Hai trường phải được cập nhật nhất quán khi tài liệu thay đổi.
-- Cả nguồn và truy vấn phải dùng cùng thuật toán chuẩn hóa.
-- Cách tách từ phải được version hóa nếu thay đổi, để có thể xây lại index.
-- Search theo chuỗi không dấu có thể đưa ra kết quả không phù hợp hoặc bỏ lỡ các biến thể chữ viết.
-- Không dùng chữ tiếng Việt không dấu làm tên người dùng/địa chỉ đã được chuẩn hóa cho mọi mục đích nghiệp vụ.
+- Both fields must be updated consistently whenever the document changes.
+- Source indexing and query parsing must run the identical normalization algorithm.
+- Tokenization/normalization rules must be versioned when changed so indexes can be rebuilt.
+- Unaccented search can produce false positives or miss spelling variations.
+- Never use accent-stripped Vietnamese text as normalized user names/addresses for all business purposes.
 
-### 11.4. Stop words tiếng Việt cần được đo chứ không tự đoán
+### 11.4. Vietnamese Stop Words Must Be Measured, Not Guessed
 
-Những từ rất phổ biến trong câu có thể là stop words trong một corpus, nhưng lại là từ khóa có giá trị ở corpus khác. Với tài liệu học ngôn ngữ, tin pháp lý hoặc tên sản phẩm, loại bỏ một từ ngắn có thể làm sai kết quả.
+Words that are common filler in one corpus can be high-value keywords in another. In language-learning materials, legal texts, or product names, dropping a short word can break search accuracy.
 
-Quy trình hợp lý:
+Sensible workflow:
 
-1. Thu thập một bộ **câu truy vấn thực tế** và tài liệu có nhãn liên quan.
-2. Đề xuất danh sách từ dừng bằng phân tích tần suất và đánh giá domain.
-3. So sánh `STOPWORDS 0` với chính sách tùy chỉnh trên **hai index** cùng dữ liệu.
-4. Đo precision/recall, tỷ lệ truy vấn không có kết quả, kích thước index và latency.
-5. Chọn chính sách theo dữ liệu quan sát; lưu version để tái lập phép thử.
+1. Collect a set of **real user queries** and relevance-labeled documents.
+2. Propose stop word candidates via frequency analysis and domain review.
+3. Compare `STOPWORDS 0` against the custom policy on **two indexes** over identical data.
+4. Measure precision/recall, zero-result query rate, index size, and latency.
+5. Choose the policy backed by observed data; version it for reproducibility.
 
-## 12. Tài liệu đa ngôn ngữ và giới hạn của LANGUAGE_FIELD
+## 12. Multilingual Documents and Limits of LANGUAGE_FIELD
 
-Với dữ liệu chứa tiếng Anh, Pháp và Việt, không nên tự dùng một `LANGUAGE_FIELD` để biểu diễn cả ba khi engine chưa hỗ trợ Vietnamese.
+With data spanning English, French, and Vietnamese, do not rely on a single `LANGUAGE_FIELD` to handle all three when the engine does not yet support Vietnamese.
 
-Một số phương án kiến trúc:
+Architectural options:
 
-| Phương án | Ưu điểm | Điểm phải kiểm soát |
+| Option | Pros | What Must Be Controlled |
 | --- | --- | --- |
-| Một index, `LANGUAGE_FIELD` cho ngôn ngữ được hỗ trợ | Dễ quản lý cùng một corpus | Language metadata đúng; query language khớp; tài liệu đa ngôn ngữ khó xử lý |
-| Index riêng theo ngôn ngữ | Dễ tùy chỉnh stemming/stop words | Nhiều index, thêm công việc routing/merge kết quả |
-| Trường normalized dùng `NOSTEM` | Chủ động pipeline tiền xử lý | Không tự có phân tích ngôn ngữ chuẩn; dễ mất thông tin |
-| Hybrid lexical + vector | Bổ sung tìm kiếm theo ý nghĩa | Cần embedding model, đánh giá chất lượng, chi phí và quyền dữ liệu |
+| Single index, `LANGUAGE_FIELD` for supported languages | Easy management of one corpus | Accurate language metadata; matching query language; mixed-language docs remain tricky |
+| Separate indexes per language | Easy per-language stemming/stop words | More indexes, added routing/result-merging logic |
+| Normalized field with `NOSTEM` | Full control over preprocessing pipeline | No built-in linguistic analysis; risk of information loss |
+| Hybrid lexical + vector | Adds semantic matching | Needs embedding model, quality evals, cost, and data permissions |
 
-Nếu app dùng `LANGUAGE_FIELD`, hãy kiểm tra giá trị của trường trước khi ghi tài liệu. Không đặt `lang=vietnamese` và kỳ vọng Redis Search tự hoạt động khi chưa có hỗ trợ. Với nội dung trộn nhiều ngôn ngữ trong cùng document, có thể cần tách trường hoặc tách index tùy nghiệp vụ.
+If using `LANGUAGE_FIELD`, validate field values before writing documents. Never set `lang=vietnamese` expecting Redis Search to work when unsupported. For mixed-language content within one document, splitting fields or splitting indexes may be required per business needs.
 
-### 12.1. LANGUAGE trong FT.SEARCH không phải bộ lọc locale
+### 12.1. LANGUAGE in FT.SEARCH Is Not a Locale Filter
 
-`FT.SEARCH idx query LANGUAGE french` nhằm điều khiển phân tích query bằng French stemmer. Nó không tự thêm điều kiện `@lang:{french}`.
+`FT.SEARCH idx query LANGUAGE french` instructs query parsing to use the French stemmer. It does not implicitly add `@lang:{french}`.
 
-Nếu cần chỉ trả tài liệu tiếng Pháp, hãy lập chỉ mục thuộc tính ngôn ngữ dưới dạng TAG trong schema phù hợp:
+To return only French documents, index the language attribute as a TAG in the schema:
 
 ```redis
 FT.CREATE idx:demo:ml-filter ON HASH PREFIX 1 demo:search:mlf: LANGUAGE english LANGUAGE_FIELD lang STOPWORDS 0 SCHEMA title TEXT body TEXT lang TAG
 ```
 
-Với index đó, một truy vấn có điều kiện TAG và LANGUAGE có thể là:
+With that index, a query combining TAG filtering and LANGUAGE is:
 
 ```redis
 FT.SEARCH idx:demo:ml-filter "@lang:{french} @body:coureurs" LANGUAGE french NOCONTENT
 ```
 
-Ở đây `@lang:{french}` **lọc metadata**, còn `LANGUAGE french` **điều khiển xử lý query**. Hai điều kiện có trách nhiệm khác nhau.
+Here `@lang:{french}` **filters metadata**, while `LANGUAGE french` **controls query analysis**. The two clauses carry distinct responsibilities.
 
-## 13. Những cấu hình thường xuyên bị nhầm lẫn
+## 13. Frequently Confused Configurations
 
-| Tình huống | Sai lầm | Hướng xử lý đúng |
+| Situation | Mistake | Right Approach |
 | --- | --- | --- |
-| Cần giữ từ `the` để tìm tên riêng | Chỉ bật query option trên index đã bỏ `the` | Xây lại index với `STOPWORDS 0` hoặc policy thích hợp |
-| Không muốn stemming trên mã | Coi `NOSTEM` là khớp nguyên toàn bộ mã | Xét `TAG` hoặc xử lý mã chính xác; `NOSTEM` chỉ tắt stemming |
-| Dữ liệu tiếng Việt | Dùng `LANGUAGE vietnamese` khi engine không hỗ trợ | Kiểm tra danh sách language; tiền xử lý hoặc giải pháp khác |
-| Ngôn ngữ Pháp/Anh trong một index | Chỉ dựa vào tên tài liệu để đoán language | Lưu metadata và dùng `LANGUAGE_FIELD` đúng |
-| Cần lọc đúng tài liệu French | Chỉ thêm `LANGUAGE french` tại query | Thêm field TAG/điều kiện lọc ngôn ngữ |
-| Từ đồng nghĩa | Mong stemming hiểu `car = automobile` | Dùng synonyms/embedding hoặc logic tìm kiếm bổ sung |
-| Unicode có dấu | Tưởng lưu UTF-8 là đủ để có NLP tốt | Kiểm thử tokenization, dấu, normalize và tách từ |
-| Tìm kiếm vector | Nghĩ STOPWORDS thay đổi vector đã tính | STOPWORDS thuộc lexical index; embedding là pipeline riêng |
-| Kết quả không ổn định | Chỉ nhìn thứ tự khi không có sort rõ ràng | Đánh giá tập ID, score, query và version engine |
+| Need to keep `the` for proper names | Toggling a query option on an index that already dropped `the` | Rebuild index with `STOPWORDS 0` or suitable policy |
+| Avoid stemming on codes | Treating `NOSTEM` as whole-code exact match | Consider `TAG` or exact handling; `NOSTEM` only disables stemming |
+| Vietnamese data | Passing `LANGUAGE vietnamese` when unsupported | Check supported language list; preprocess externally or use alternatives |
+| French/English in one index | Guessing language from document title | Store language metadata and configure `LANGUAGE_FIELD` properly |
+| Filter strictly French documents | Adding only `LANGUAGE french` to query | Add a TAG field/filter condition for language |
+| Synonyms | Expecting stemmer to equate `car = automobile` | Use synonyms/embeddings or supplemental search logic |
+| Accented Unicode | Assuming storing UTF-8 suffices for good NLP | Test tokenization, diacritics, normalization, and word segmentation |
+| Vector search | Thinking STOPWORDS alters precomputed vectors | STOPWORDS affects lexical indexes; embeddings are a separate pipeline |
+| Unstable results | Inspecting order without explicit sorting | Evaluate ID sets, scores, queries, and engine version |
 
-## 14. Kiểm tra và gỡ lỗi truy vấn
+## 14. Testing and Debugging Queries
 
-Khi một câu tìm kiếm bất ngờ không khớp, đừng vội sửa dữ liệu. Hãy theo thứ tự:
+When a search unexpectedly misses matches, do not rush to alter data. Follow this order:
 
-1. **Xác nhận key/index đúng:** `FT.INFO idx`, `TYPE key`, schema field và prefix đang dùng.
-2. **Xác nhận dữ liệu được index:** Hash/JSON thực có trường `TEXT` đúng tên không? Có bị `NOINDEX`, thiếu key hoặc chưa index xong không?
-3. **Kiểm tra query syntax:** có ký tự đặc biệt cần escape không, query có bị parser xem là phép toán khác không?
-4. **Kiểm tra stop words:** term có nằm trong danh sách mặc định/tùy chỉnh không?
-5. **Kiểm tra stemming và language:** index language, document language, query LANGUAGE có tương thích không?
-6. **So sánh với VERBATIM/NOSTEM:** xem vấn đề có liên quan mở rộng từ hay không.
-7. **Dùng FT.EXPLAIN hoặc FT.PROFILE nếu cần:** quan sát cách parse và thực thi, theo khả năng của phiên bản Redis.
-8. **Đối chiếu tập dữ liệu chuẩn:** kiểm tra vài truy vấn tiếng Việt/Anh/Pháp đã có expected match.
+1. **Verify index/keys:** `FT.INFO idx`, `TYPE key`, schema fields, and active prefix.
+2. **Verify indexed data:** does the Hash/JSON actually hold the `TEXT` field with the exact name? Is it `NOINDEX`, missing, or still indexing?
+3. **Check query syntax:** are special characters unescaped, or parsed as operators?
+4. **Check stop words:** is the term in the default or custom stop words list?
+5. **Check stemming and language:** are index language, document language, and query LANGUAGE compatible?
+6. **Compare with VERBATIM/NOSTEM:** determine whether stem expansion is involved.
+7. **Use FT.EXPLAIN or FT.PROFILE if needed:** inspect parsing and execution per Redis version capabilities.
+8. **Cross-check against a golden dataset:** run known Vietnamese/English/French queries with expected matches.
 
-### 14.1. Một kết quả có thể không khớp vì nhiều nguyên nhân
+### 14.1. One Missing Match Can Have Multiple Causes
 
-Ví dụ người dùng tìm `"điện thoại"` nhưng không thấy tài liệu:
+Suppose a user searches `"điện thoại"` and finds no document:
 
-- Trường `searchText` chứa biểu diễn không dấu nhưng query chưa được chuẩn hóa tương ứng.
-- Tài liệu đã được lưu nhưng chưa vào đúng index.
-- Cú pháp query chứa dấu/ký tự mà tokenizer xử lý khác mong đợi.
-- Cấu hình stop words tùy chỉnh loại nhầm một token.
-- Search index được xây bằng policy cũ, còn client vừa thay đổi cách normalize.
-- Bộ tokenization không tách cụm nhiều âm tiết theo kỳ vọng.
+- `searchText` holds accent-stripped text while the query was not normalized identically.
+- The document was saved yet excluded from the index.
+- Query syntax contains diacritics/characters tokenized differently than expected.
+- Custom stop words inadvertently dropped a token.
+- The index was built under an old policy while the client recently changed normalization.
+- Tokenization does not segment multi-syllable compounds as expected.
 
-Vì vậy phải quan sát **pipeline đầu vào, index và query**, không tự kết luận “Redis không hỗ trợ Unicode” chỉ từ một câu không ra kết quả.
+Inspect the **ingestion, index, and query pipelines** rather than concluding "Redis doesn't support Unicode" from a single empty query.
 
-## 15. Thực hành Java với Spring Data Redis
+## 15. Java Practice with Spring Data Redis
 
-Trong ứng dụng Java, nên coi Search là một API truy vấn có **schema và parser**, không đơn giản là `jedis.get(key)`. Tùy phiên bản, Jedis, Lettuce và các thư viện liên quan có API Search chuyên dụng; ví dụ sau minh họa gửi lệnh Redis trực tiếp qua `StringRedisTemplate` khi driver hỗ trợ `execute`.
+In Java applications, treat Search as a query API with a **schema and parser**, not merely `jedis.get(key)`. Depending on version, Jedis, Lettuce, and related libraries offer dedicated Search APIs; the example below demonstrates sending raw Redis commands via `StringRedisTemplate` where the driver supports `execute`.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -618,9 +618,9 @@ public final class RedisSearchTextGateway {
     }
 
     /**
-     * Thuc hien truy van TEXT theo field da duoc chi muc.
-     * Query phai duoc tao tu cac token da kiem soat, khong ghep
-     * truc tiep chuoi nhap tu do cua nguoi dung neu chua escape.
+     * Executes a TEXT query against an indexed field.
+     * Query must be built from controlled tokens; never concatenate
+     * raw free-form user input directly without escaping.
      */
     public Object searchBody(String index, String safeQuery, String language) {
         return redis.execute((RedisCallback<Object>) connection ->
@@ -638,7 +638,7 @@ public final class RedisSearchTextGateway {
 }
 ```
 
-Ví dụ sử dụng với **query đã được kiểm tra**:
+Usage with a **validated query**:
 
 ```java
 RedisSearchTextGateway gateway = new RedisSearchTextGateway(stringRedisTemplate);
@@ -649,11 +649,11 @@ Object response = gateway.searchBody(
 );
 ```
 
-`stringRedisTemplate` ở đây là bean Spring được ứng dụng cung cấp. Kiểu phản hồi `Object` được dùng có chủ đích vì lệnh `FT.SEARCH` có thể trả mảng RESP2, map/structure RESP3 hoặc các kiểu do driver chuyển đổi. Một hệ thống production nên dùng lớp adapter/DTO được kiểm thử với phiên bản server và client cụ thể.
+Here `stringRedisTemplate` is an application-provided Spring bean. Return type `Object` is intentional because `FT.SEARCH` can return RESP2 arrays, RESP3 maps/structures, or driver-converted types. Production systems should use an adapter/DTO layer tested against the specific server and client versions.
 
-### 15.1. Tách ngôn ngữ khỏi dữ liệu người dùng
+### 15.1. Separating Language Selection from User Input
 
-Không cho client gửi tùy ý `LANGUAGE` rồi làm hệ thống lỗi do tên không được hỗ trợ. Ví dụ xác thực đơn giản:
+Never let clients submit arbitrary `LANGUAGE` values that crash commands due to unsupported names. Simple validation example:
 
 ```java
 import java.util.Set;
@@ -671,49 +671,49 @@ public final class SearchLanguages {
 }
 ```
 
-Danh sách trên là **allowlist ví dụ theo sản phẩm**, không phải danh sách đầy đủ ngôn ngữ Redis hỗ trợ. Với dữ liệu tiếng Việt, ứng dụng có thể định tuyến sang một index đã tiền xử lý, chứ không cố truyền `LANGUAGE vietnamese` nếu Redis không hỗ trợ.
+The set above is a **product example allowlist**, not the complete list of Redis-supported languages. For Vietnamese data, the application can route to a preprocessed index rather than attempting to pass `LANGUAGE vietnamese` when unsupported by Redis.
 
-### 15.2. Query injection và escaping
+### 15.2. Query Injection and Escaping
 
-Trường `safeQuery` trong ví dụ được xem là **đã chuẩn hóa/escape**. Không ghép thẳng:
+The `safeQuery` parameter in the example is assumed **already normalized/escaped**. Never concatenate directly:
 
 ```java
-// KHONG DUNG truc tiep chuoi raw cua nguoi dung trong cu phap Search.
+// DO NOT use raw user strings directly inside Search syntax.
 // String query = "@body:(" + rawUserText + ")";
 ```
 
-Thay vào đó, dùng API query builder hoặc parameterization được client/version hỗ trợ. Giới hạn số token, chiều dài query và độ sâu toán tử để tránh truy vấn tốn chi phí hoặc làm lộ tài liệu ngoài phạm vi cho phép.
+Instead use a query builder API or parameterization supported by your client/version. Cap token counts, query length, and operator depth to avoid costly queries or unauthorized document exposure.
 
-### 15.3. Tự động hóa kiểm thử chất lượng
+### 15.3. Automating Quality Tests
 
-Một bộ test tích hợp nên có:
+An integration test suite should include:
 
-- Dữ liệu tiếng Anh chứa biến thể hình thái và stop words phổ biến.
-- Dữ liệu tiếng Việt có dấu/không dấu, từ ghép nhiều âm tiết và tên sản phẩm.
-- Dữ liệu đa ngôn ngữ có metadata `lang`.
-- Truy vấn chỉ có stop word, truy vấn có từ khóa định danh kỹ thuật.
-- Kết quả kỳ vọng theo **ID tài liệu**, không phụ thuộc score/ranking khi không cần.
-- Thử trên đúng Redis phiên bản triển khai, không chỉ unit test mô phỏng parser.
+- English data containing morphological variants and common stop words.
+- Vietnamese data with/without diacritics, multi-syllable compounds, and product names.
+- Multilingual documents carrying `lang` metadata.
+- Stop-word-only queries and queries with technical identifiers.
+- Expected assertions based on **document IDs**, avoiding brittle score/ranking checks when unnecessary.
+- Execution against the exact target Redis version, not solely unit tests mocking the parser.
 
-## 16. Thay đổi chính sách phân tích văn bản và xây lại index
+## 16. Changing Text Analysis Policies and Rebuilding Indexes
 
-**Phân tích văn bản ảnh hưởng dữ liệu đã lập chỉ mục.** Nếu bạn thay danh sách stop words, stemmer, cách normalize hoặc schema field, không đủ chỉ cập nhật một biến cấu hình trong service Java.
+**Text analysis affects already-indexed data.** If you modify stop word lists, stemmers, normalization rules, or field schemas, updating a config variable inside the Java service is not enough.
 
-Một quy trình thay đổi an toàn có thể là:
+A safe rollout procedure:
 
-1. Ghi nhận cấu hình hiện tại: `FT.INFO`, định nghĩa index, bộ stop words, language và pipeline tiền xử lý.
-2. Tạo một **index mới có tên khác** với policy mới; không xóa index đang phục vụ sản xuất khi chưa có đường quay lui.
-3. Index lại dữ liệu hiện có theo chính sách mới; kiểm tra hoàn tất và tiến độ cập nhật.
-4. So sánh kết quả hai index trên bộ query mẫu và traffic quan sát được.
-5. Đo kích thước index, latency, memory, số query không có kết quả, precision/recall.
-6. Chuyển ứng dụng sang index mới khi đã kiểm chứng; theo dõi sai lệch và sẵn sàng rollback.
-7. Chỉ thu hồi index cũ khi không còn client phụ thuộc và có quyền vận hành thích hợp.
+1. Record current configuration: `FT.INFO`, index definition, stop words list, language, and preprocessing pipeline.
+2. Create a **new index with a different name** using the new policy; never delete the live production index without a fallback path.
+3. Re-index existing data under the new policy; monitor completion and indexing progress.
+4. Compare both indexes across representative sample queries and mirrored traffic.
+5. Measure index size, latency, memory, zero-result rates, and precision/recall.
+6. Cut the application over to the new index once verified; monitor discrepancies and keep rollback ready.
+7. Retire the old index only when no clients depend on it and with proper operational authorization.
 
-**Lưu ý:** `FT.DROPINDEX` mặc định xóa **index**, còn tùy chọn xóa luôn documents có tác dụng khác và có thể nguy hiểm. Không đưa lệnh cleanup phá hủy vào bài lab như một bước bắt buộc trên môi trường dùng chung.
+**Note:** `FT.DROPINDEX` drops the **index** by default, while the document-deleting option behaves differently and is dangerous. Never embed destructive cleanup commands into labs as mandatory steps on shared environments.
 
-## 17. Tìm kiếm toàn văn và vector trong cùng ứng dụng
+## 17. Full-Text and Vector Search in the Same Application
 
-Redis có thể hỗ trợ chỉ mục TEXT và VECTOR trong cùng hệ thống, nhưng chúng xử lý dữ liệu ở những tầng khác nhau:
+Redis supports TEXT and VECTOR indexes within the same system, yet they operate at different layers:
 
 ```text
              "giày chạy bộ"
@@ -721,78 +721,78 @@ Redis có thể hỗ trợ chỉ mục TEXT và VECTOR trong cùng hệ thống,
        +-----------+------------+
        |                        |
  Lexical preprocessing      Embedding model
- token/stopword/stemming    vector số
+ tokens/stopwords/stemming  numeric vector
        |                        |
      TEXT index              VECTOR index
        |                        |
        +-----------+------------+
                    |
-          kết hợp/lọc/xếp hạng
+          combine / filter / rank
                    |
-            kết quả trả về
+             returned results
 ```
 
-**Từ dừng và stemming** ảnh hưởng đến nhánh lexical. **Embedding** thường được tính ngoài Redis theo mô hình ML riêng; Redis quản lý dữ liệu vector và truy vấn khoảng cách theo schema vector.
+**Stop words and stemming** affect the lexical branch. **Embeddings** are usually computed outside Redis by a separate ML model; Redis stores the vectors and computes distances per the vector schema.
 
-Nếu mô hình embedding được huấn luyện để hiểu tiếng Việt, điều đó **không làm Redis Search đột nhiên có stemmer tiếng Việt**. Ngược lại, cấu hình `STOPWORDS 0` cho TEXT cũng không tự thay đổi vector embedding đã tính.
+If an embedding model is trained to understand Vietnamese, that **does not suddenly give Redis Search a Vietnamese stemmer**. Conversely, setting `STOPWORDS 0` on TEXT does not alter precomputed vector embeddings.
 
-Trong tìm kiếm sản phẩm, một thiết kế có thể dùng:
+In product search, a design may combine:
 
-- TAG để lọc danh mục và điều kiện nghiệp vụ.
-- TEXT để khớp từ khóa tên sản phẩm, mã kỹ thuật.
-- VECTOR để gợi ý theo ý nghĩa mô tả.
-- Chính sách ranking phối hợp theo metric đã được đánh giá.
+- TAG for category and business-rule filtering.
+- TEXT for matching product-name keywords and technical codes.
+- VECTOR for semantic recommendations over descriptions.
+- A combined ranking policy tuned against evaluated metrics.
 
-Chọn chiến lược theo mục tiêu recall, precision, chi phí tính embedding, giới hạn latency và mức độ quan trọng của việc khớp tên/mã chính xác.
+Select strategies based on recall, precision, embedding compute cost, latency budgets, and the importance of exact identifier/name matching.
 
-## 18. Các lỗi thiết kế và cách xử lý
+## 18. Design Pitfalls and Remedies
 
-| Nhầm lẫn | Hậu quả | Hướng giải quyết |
+| Misconception | Consequence | Resolution |
 | --- | --- | --- |
-| Tưởng TEXT tìm kiếm là so sánh chuỗi gốc | Bất ngờ khi dấu câu/từ dạng khác bị biến đổi | Hiểu tokenizer, stemming, stop words |
-| Cho rằng STOPWORDS chỉ hoạt động ở truy vấn | Không hiểu vì sao không thể tìm từ đã bị loại khi index | Cấu hình đúng lúc tạo index và xây lại index |
-| Tự định nghĩa `STOPWORDS 3` nhưng chỉ đưa 2 từ | Lệnh tạo index lỗi | Số `count` phải bằng số từ theo sau |
-| Tưởng STOPWORDS custom cộng vào danh sách mặc định | Dự đoán sai term bị bỏ | Hiểu custom list thay thế danh sách mặc định |
-| Bật `STOPWORDS 0` trên production không đo | Có thể tăng tài nguyên index | So sánh benchmark/quality trước |
-| Dùng `NOSTEM` để tắt tất cả xử lý TEXT | Vẫn có tokenization và parsing | Chọn TAG/exact-match khi phù hợp |
-| Mong stemmer xử lý đồng nghĩa hoặc dịch | Không tìm ra tài liệu cùng ý nghĩa khác từ | Synonyms, embedding, hybrid hoặc logic bổ sung |
-| Dùng `LANGUAGE vietnamese` không kiểm tra hỗ trợ | Lỗi lệnh hoặc indexing | Kiểm tra tài liệu version; tiền xử lý ngoài Redis |
-| Dùng LANGUAGE french để lọc chỉ document French | Trả tài liệu ngôn ngữ khác | Thêm field TAG để lọc locale |
-| Gán language sai cho document | Index/query stemming không khớp | Kiểm tra metadata và LANGUAGE_FIELD |
-| Tự tin rằng Unicode có dấu được tìm hoàn hảo | Tìm kiếm tiếng Việt thiếu từ ghép/nhầm dấu | Test với corpus Việt; chuẩn hóa/tách từ nhất quán |
-| Trộn tên kỹ thuật vào field ngôn ngữ tự nhiên | Stemming/tokenization làm sai identifier | Index TAG hoặc trường riêng NOSTEM |
-| Tự thay pipeline normalize nhưng không reindex | Index cũ và truy vấn mới không tương thích | Version pipeline và tái lập chỉ mục |
-| Dùng NOSTOPWORDS query-time thay cho STOPWORDS 0 | Không phục hồi term đã bỏ khi index; tùy chọn deprecated | Cấu hình index đúng và migrate |
-| Dùng kết quả test phụ thuộc score cố định | Flaky khi engine/ranking thay đổi | Test invariant và tập ID mục tiêu |
+| Assuming TEXT matches raw strings verbatim | Surprised by punctuation/inflection changes | Understand tokenizers, stemming, stop words |
+| Thinking STOPWORDS only applies at query time | Confused why index-dropped words cannot be matched | Configure properly at index creation and rebuild |
+| Writing `STOPWORDS 3` yet passing only 2 words | Index creation fails | `count` must equal number of words supplied |
+| Thinking custom STOPWORDS appends to default list | Mispredicts which terms are dropped | Custom list replaces the default list |
+| Enabling `STOPWORDS 0` in prod unmeasured | Unexpected index resource growth | Benchmark cost/quality beforehand |
+| Using `NOSTEM` expecting to disable all TEXT parsing | Tokenization and query parsing still apply | Choose TAG/exact match when appropriate |
+| Expecting stemmer to handle synonyms or translation | Misses documents with same meaning, different words | Use synonyms, embeddings, hybrid, or custom logic |
+| Passing `LANGUAGE vietnamese` unchecked | Command or indexing error | Check version docs; preprocess outside Redis |
+| Passing `LANGUAGE french` expecting French-only filter | Returns documents in other languages | Add a TAG field to filter locale |
+| Assigning wrong language to documents | Index/query stemmer mismatch | Validate metadata and `LANGUAGE_FIELD` |
+| Assuming accented Unicode always matches perfectly | Vietnamese misses compounds/diacritic variants | Test with Vietnamese corpus; normalize/segment consistently |
+| Mixing technical codes into natural-language fields | Stemming/tokenization corrupts identifiers | Index as TAG or dedicated NOSTEM field |
+| Changing normalizer without reindexing | Old index incompatible with new queries | Version pipeline and rebuild index |
+| Using query-time NOSTOPWORDS instead of STOPWORDS 0 | Cannot recover dropped index terms; option deprecated | Configure index properly and migrate |
+| Asserting exact scores in automated tests | Flaky across engine/ranking updates | Assert invariants and expected ID sets |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Lab Exercises
 
-Thực hiện trên Redis có hỗ trợ Search, với key/index prefix `demo:search:` và `idx:demo:`. Không xóa index đang dùng chung khi chạy lại thử nghiệm.
+Run on a Search-enabled Redis instance using prefixes `demo:search:` and `idx:demo:`. Never delete shared indexes when re-running exercises.
 
-### Bài 1 — Tạo hai index có policy stop words khác nhau
+### Exercise 1 — Create Two Indexes with Different Stop Words Policies
 
 ```redis
 FT.CREATE idx:demo:lab-default ON HASH PREFIX 1 demo:search:lab: LANGUAGE english SCHEMA body TEXT
 FT.CREATE idx:demo:lab-no-stop ON HASH PREFIX 1 demo:search:lab: LANGUAGE english STOPWORDS 0 SCHEMA body TEXT
 ```
 
-Ghi tài liệu:
+Write documents:
 
 ```redis
 HSET demo:search:lab:1 body "The runner and the coach"
 HSET demo:search:lab:2 body "A guide to the forest"
 ```
 
-So sánh:
+Compare:
 
 ```redis
 FT.SEARCH idx:demo:lab-default "the" NOCONTENT
 FT.SEARCH idx:demo:lab-no-stop "the" NOCONTENT
 ```
 
-**Kỳ vọng cần kiểm chứng:** hai index có chính sách khác nhau đối với token `the`. Không dựa vào thứ tự ranking; kiểm tra sự hiện diện của term khi query và các thông báo parser trên bản Redis đang dùng.
+**Expected verification:** the two indexes enforce different policies for token `the`. Do not rely on rank order; verify term presence on queries and inspect parser output on your Redis build.
 
-### Bài 2 — Stop words tùy chỉnh
+### Exercise 2 — Custom Stop Words
 
 ```redis
 FT.CREATE idx:demo:lab-custom ON HASH PREFIX 1 demo:search:custom-lab: STOPWORDS 2 alpha beta SCHEMA body TEXT
@@ -801,9 +801,9 @@ FT.SEARCH idx:demo:lab-custom "gamma" NOCONTENT
 FT.SEARCH idx:demo:lab-custom "alpha" NOCONTENT
 ```
 
-**Kỳ vọng:** `gamma` vẫn là term tìm kiếm; `alpha` là từ đã được cấu hình để bỏ. Giải thích vì sao custom list ở đây không đơn thuần “thêm alpha và beta vào mặc định”.
+**Expected:** `gamma` remains searchable; `alpha` is configured to be dropped. Explain why a custom list here does not simply "add alpha and beta to the default list."
 
-### Bài 3 — Field NOSTEM
+### Exercise 3 — NOSTEM Field
 
 ```redis
 FT.CREATE idx:demo:lab-stem ON HASH PREFIX 1 demo:search:lab-stem: LANGUAGE english STOPWORDS 0 SCHEMA natural TEXT literal TEXT NOSTEM
@@ -812,9 +812,9 @@ FT.SEARCH idx:demo:lab-stem "@natural:running" NOCONTENT
 FT.SEARCH idx:demo:lab-stem "@literal:running" NOCONTENT
 ```
 
-**Kỳ vọng:** so sánh cách tìm match trong hai field. Không kết luận mọi dạng từ đều được stem về cùng một gốc.
+**Expected:** compare matching across both fields. Do not conclude every word form always stems to an identical root.
 
-### Bài 4 — Kiểm tra ngôn ngữ và query
+### Exercise 4 — Checking Languages and Queries
 
 ```redis
 FT.CREATE idx:demo:lab-ml ON HASH PREFIX 1 demo:search:lab-ml: LANGUAGE english LANGUAGE_FIELD lang STOPWORDS 0 SCHEMA body TEXT
@@ -824,9 +824,9 @@ FT.SEARCH idx:demo:lab-ml "@body:runners" LANGUAGE english NOCONTENT
 FT.SEARCH idx:demo:lab-ml "@body:coureurs" LANGUAGE french NOCONTENT
 ```
 
-**Kỳ vọng:** query được phân tích theo language do client chỉ định. `LANGUAGE` không phải một điều kiện lọc `lang` tự động.
+**Expected:** queries are analyzed per the client-specified language. `LANGUAGE` is not an automatic `lang` filter.
 
-### Bài 5 — Văn bản tiếng Việt đã tiền xử lý
+### Exercise 5 — Preprocessed Vietnamese Text
 
 ```redis
 FT.CREATE idx:demo:lab-vi ON HASH PREFIX 1 demo:search:lab-vi: STOPWORDS 0 SCHEMA title TEXT NOSTEM searchText TEXT NOSTEM
@@ -835,9 +835,9 @@ HSET demo:search:lab-vi:2 title "Áo khoác" searchText "ao khoac chong mua"
 FT.SEARCH idx:demo:lab-vi "@searchText:(giay chay bo)" NOCONTENT
 ```
 
-**Kỳ vọng:** truy vấn được so khớp theo dữ liệu `searchText` đã chuẩn hóa, không phải do Redis đang sử dụng `LANGUAGE vietnamese`.
+**Expected:** queries match against normalized `searchText`, not because Redis uses `LANGUAGE vietnamese`.
 
-### Bài 6 — Quan sát khi một từ bị bỏ
+### Exercise 6 — Observing Dropped Words
 
 ```redis
 FT.EXPLAIN idx:demo:lab-default "the"
@@ -845,11 +845,11 @@ FT.EXPLAIN idx:demo:lab-no-stop "the"
 FT.INFO idx:demo:lab-default
 ```
 
-**Kỳ vọng:** dùng thông tin engine để phân biệt cấu hình và cách query được phân tích. Kết quả chính xác của cây explain phụ thuộc phiên bản, nên ghi chú khác biệt thay vì cố áp một output cố định.
+**Expected:** use engine output to distinguish index configurations and query analysis. Exact explain tree formatting varies by version, so note differences rather than enforcing one fixed output.
 
-## 20. Bài tập thiết kế: tìm kiếm sản phẩm đa ngôn ngữ
+## 20. Design Exercise: Multilingual Product Search
 
-Một nền tảng thương mại điện tử có sản phẩm tiếng Việt, tiếng Anh và tiếng Pháp. Dữ liệu mẫu:
+An e-commerce platform sells products in Vietnamese, English, and French. Sample data:
 
 ```text
 id          = p104
@@ -860,57 +860,57 @@ sku         = "RUN-2026-104"
 category    = "footwear"
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Người dùng tiếng Anh tìm `"running"` có thể thấy kết quả liên quan.
-2. Người dùng tiếng Pháp tìm bằng từ tiếng Pháp.
-3. Người dùng tiếng Việt tìm `"giày chạy bộ"` hoặc bản gõ không dấu theo chính sách đã thử nghiệm.
-4. Tìm đúng `SKU` không bị stemmer diễn giải sai.
-5. Hệ thống có thể bổ sung vector search để tăng recall ngữ nghĩa.
+1. English users searching `"running"` find relevant results.
+2. French users search using French words.
+3. Vietnamese users search `"giày chạy bộ"` or accent-stripped variants per tested policy.
+4. Exact `SKU` lookups are never mangled by stemmers.
+5. The system can add vector search to boost semantic recall.
 
-**Gợi ý thiết kế:**
+**Design hints:**
 
-- Tạo các trường `titleEn` và `titleFr` dùng cấu hình ngôn ngữ/field thích hợp; có thể tách index theo ngôn ngữ nếu yêu cầu khác biệt lớn.
-- Với `titleVi`, giữ bản gốc và cân nhắc một trường normalized riêng, pipeline tách từ nhất quán, `TEXT NOSTEM` và stop words được đánh giá.
-- Index `sku` bằng kiểu hoặc chiến lược phục vụ khớp chính xác, không trộn cùng đường tìm kiếm mô tả tự nhiên.
-- Index `category` bằng `TAG` khi đây là thuộc tính lọc.
-- Đo độ phủ từ khóa và chất lượng embedding trên một tập câu hỏi thực; không cộng điểm lexical và vector bằng hệ số tùy ý mà chưa đánh giá.
+- Create `titleEn` and `titleFr` using appropriate language/field configs; separate indexes by language if divergence grows large.
+- For `titleVi`, preserve the original and consider a dedicated normalized field, consistent word-segmentation pipeline, `TEXT NOSTEM`, and evaluated stop words.
+- Index `sku` using a type or strategy for exact matching, separated from natural-language description search.
+- Index `category` as `TAG` for filtering.
+- Measure keyword coverage and embedding quality on a real query set; never blend lexical and vector scores with arbitrary weights without evaluation.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vì sao `STOPWORDS 0` có thể cải thiện việc tìm tên riêng nhưng làm tăng chi phí index?
-2. `LANGUAGE english` khác `LANGUAGE_FIELD lang` như thế nào?
-3. Vì sao chọn `LANGUAGE french` ở query không tự lọc chỉ tài liệu tiếng Pháp?
-4. Với dữ liệu tiếng Việt, lưu UTF-8 đúng có đủ để bảo đảm kết quả tốt hay không?
-5. Nếu thay thuật toán bỏ dấu và tách từ ở Java, tại sao phải nghĩ tới reindex?
-6. `NOSTEM` có biến TEXT thành so khớp chính xác nguyên chuỗi không?
-7. Nếu query chỉ có các stop words đã bị bỏ khỏi index, cần giải quyết ở bước nào?
-8. Khi nào dùng vector search để bổ trợ, và khi nào cần ưu tiên khớp identifier chính xác?
+1. Why can `STOPWORDS 0` improve proper-name search while increasing index cost?
+2. How does `LANGUAGE english` differ from `LANGUAGE_FIELD lang`?
+3. Why does setting `LANGUAGE french` on a query not automatically return only French documents?
+4. For Vietnamese data, does storing valid UTF-8 suffice to guarantee good search results?
+5. If changing the accent-stripping and word-segmentation algorithm in Java, why must you consider reindexing?
+6. Does `NOSTEM` convert TEXT into whole-string exact equality?
+7. If a query contains only stop words already dropped from the index, at which stage must this be resolved?
+8. When should vector search supplement lexical search, and when must exact identifier matching take priority?
 
-## 21. Checklist trước khi đưa vào production
+## 21. Production Readiness Checklist
 
-1. **Đã kiểm tra hỗ trợ Search?** Lệnh `FT.CREATE`, `FT.SEARCH` và các tùy chọn có trên Redis bản thực tế.
-2. **Đã chọn kiểu field?** TEXT cho ngôn ngữ tự nhiên; TAG cho dữ liệu cần lọc/khớp chính xác; VECTOR cho embeddings.
-3. **Đã hiểu tokenizer?** Cách tách từ, dấu câu, Unicode và ngữ nghĩa token phù hợp corpus thật.
-4. **Stop words có chủ đích?** Giữ mặc định, thay custom hoặc tắt bằng `STOPWORDS 0` đều phải được đo.
-5. **Đã cấu hình trước SCHEMA?** `STOPWORDS` thuộc cấu hình tạo index; count khớp số từ truyền vào.
-6. **Đã kiểm tra stemming?** Sử dụng language được hỗ trợ, `NOSTEM` cho field phù hợp và `VERBATIM` khi cần phân tích.
-7. **Có dữ liệu đa ngôn ngữ?** Dùng `LANGUAGE_FIELD` khi hợp lý, đồng thời xử lý metadata và query language.
-8. **Tiếng Việt đã có chiến lược riêng?** Không giả định `LANGUAGE vietnamese` được hỗ trợ; test tiền xử lý/tách từ.
-9. **Tách lang filter khỏi query language?** Lọc locale qua trường metadata được index nếu nghiệp vụ cần.
-10. **Không dùng query option thay reindex?** Term bị loại lúc indexing không tự hồi phục khi sửa phía search.
-11. **Query người dùng đã được bảo vệ?** Escape/parameterization, ACL, quyền theo tenant, giới hạn độ phức tạp.
-12. **Đánh giá chất lượng?** Dùng tập truy vấn có nhãn, so sánh match ID, precision/recall và latency.
-13. **Có kế hoạch migration?** Tạo index song song, đánh giá, chuyển traffic và rollback trước khi xóa index cũ.
-14. **Không nhầm lexical với vector?** Stemming/stop words không tự tạo ngữ nghĩa embedding và ngược lại.
-15. **Quan sát hệ thống?** Theo dõi thời gian index, số document, kích thước index, throughput và truy vấn không ra kết quả.
+1. **Search support verified?** `FT.CREATE`, `FT.SEARCH`, and used options confirmed on target Redis version.
+2. **Field types chosen?** TEXT for natural language; TAG for exact filtering/matching; VECTOR for embeddings.
+3. **Tokenizer understood?** Word splitting, punctuation, Unicode, and token semantics verified on real corpus.
+4. **Intentional stop words?** Keeping defaults, replacing with custom list, or disabling via `STOPWORDS 0` all measured.
+5. **Configured before SCHEMA?** `STOPWORDS` placed in index options; count matches supplied words.
+6. **Stemming verified?** Supported languages used, `NOSTEM` applied where needed, `VERBATIM` understood for analysis.
+7. **Multilingual data handled?** `LANGUAGE_FIELD` used appropriately alongside metadata and query language.
+8. **Vietnamese strategy defined?** Never assumed `LANGUAGE vietnamese` is supported; preprocessing/segmentation tested.
+9. **Language filter separated from query language?** Locale filtered via indexed metadata field if required by business rules.
+10. **No query flags replacing reindex?** Terms dropped during indexing cannot be recovered solely by query flags.
+11. **User queries protected?** Escaping/parameterization, ACLs, tenant permissions, complexity bounds enforced.
+12. **Quality evaluated?** Labeled query set comparing matched IDs, precision/recall, and latency.
+13. **Migration plan ready?** Parallel index build, evaluation, traffic cutover, and rollback before dropping old index.
+14. **Lexical and vector not confused?** Stemming/stop words do not create embedding semantics and vice versa.
+15. **Observability in place?** Track indexing duration, doc counts, index size, throughput, and zero-result queries.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- Redis — [FT.CREATE](https://redis.io/docs/latest/commands/ft.create/): cấu hình `LANGUAGE`, `LANGUAGE_FIELD`, `STOPWORDS` và schema.
-- Redis — [FT.SEARCH](https://redis.io/docs/latest/commands/ft.search/): `LANGUAGE`, `VERBATIM` và cú pháp tìm kiếm.
-- Redis — [Stop words](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/stopwords/): danh sách từ dừng, tùy chỉnh và `STOPWORDS 0`.
-- Redis — [Stemming](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/stemming/): ngôn ngữ và cách stemming được hỗ trợ.
-- Redis — [Field and type options](https://redis.io/docs/latest/develop/ai/search-and-query/indexing/field-and-type-options/): `TEXT`, `NOSTEM` và các tùy chọn field.
+- Redis — [FT.CREATE](https://redis.io/docs/latest/commands/ft.create/): `LANGUAGE`, `LANGUAGE_FIELD`, `STOPWORDS`, and schema syntax.
+- Redis — [FT.SEARCH](https://redis.io/docs/latest/commands/ft.search/): `LANGUAGE`, `VERBATIM`, and search syntax.
+- Redis — [Stop words](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/stopwords/): default list, customization, and `STOPWORDS 0`.
+- Redis — [Stemming](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/stemming/): supported languages and stemming behavior.
+- Redis — [Field and type options](https://redis.io/docs/latest/develop/ai/search-and-query/indexing/field-and-type-options/): `TEXT`, `NOSTEM`, and field options.
 
-**Kết luận:** chất lượng tìm kiếm toàn văn không chỉ phụ thuộc lệnh `FT.SEARCH`, mà bắt đầu ở **cách phân tích văn bản khi tạo index**. Tokenization quyết định term; stop words quyết định term nào bị bỏ; language và stemmer quyết định cách xử lý biến thể từ. Với dữ liệu tiếng Việt hoặc đa ngôn ngữ, cần kiểm chứng hỗ trợ thực tế, tiền xử lý nhất quán, giữ bản gốc và đo kết quả trên tập truy vấn có nhãn. Khi thiết kế đúng các lớp này, Redis Search có thể kết hợp hiệu quả tìm kiếm từ khóa, lọc thuộc tính và vector search trong ứng dụng Java.
+**Conclusion:** full-text search quality depends not just on `FT.SEARCH`, but begins with **how text is analyzed at index creation time**. Tokenization determines terms; stop words determine dropped terms; language and stemmers determine how word variants are handled. For Vietnamese or multilingual data, verify actual engine support, keep preprocessing consistent, preserve originals, and measure results on labeled query sets. Properly designed across these layers, Redis Search effectively combines keyword search, attribute filtering, and vector search in Java applications.

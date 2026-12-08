@@ -1,248 +1,248 @@
-# Đánh đổi nền tảng: tốc độ, chi phí, độ tin cậy, an toàn và tính đơn giản
+# Foundational Tradeoffs: Speed, Cost, Reliability, Safety, and Simplicity
 
-## 1. Vì sao thiết kế hệ thống luôn có đánh đổi?
+## 1. Why Does System Design Always Involve Tradeoffs?
 
-Một hệ thống máy tính tốt cần chạy đủ nhanh, có chi phí hợp lý, hoạt động ổn định, bảo vệ dữ liệu và dễ vận hành. Nhưng trong thực tế, rất khó tối đa hóa tất cả các thuộc tính cùng lúc.
+A good computer system needs to run fast enough, cost a reasonable amount, operate reliably, protect data, and remain easy to operate. In practice, however, it is very hard to maximize every property simultaneously.
 
-Ví dụ:
+For example:
 
-- Thêm máy chủ dự phòng có thể tăng khả năng phục vụ khi một máy hỏng, nhưng làm tăng chi phí phần cứng, điện năng và vận hành.
-- Mã hóa dữ liệu giúp bảo vệ thông tin, nhưng cần quản lý khóa và có thể tăng chi phí xử lý.
-- Cache giảm thời gian phản hồi, nhưng tạo thêm bản sao dữ liệu và bài toán đồng bộ.
-- Chia một ứng dụng thành nhiều dịch vụ có thể giúp mở rộng từng phần độc lập, nhưng làm tăng số thành phần, mạng nội bộ, giám sát và điểm lỗi.
-- Tối ưu sâu cho một workload có thể tăng tốc đáng kể, nhưng làm mã khó hiểu và khó thay đổi.
+- Adding redundant servers improves service availability when a machine fails, yet increases hardware, power, and operational costs.
+- Encrypting data protects information, yet requires key management and can add processing overhead.
+- Caching lowers response times, yet creates extra data copies and synchronization challenges.
+- Splitting an application into multiple services enables independent scaling of parts, yet increases component count, internal networking, monitoring, and failure points.
+- Deeply optimizing for one workload can yield large speedups, yet makes code harder to understand and modify.
 
-Đó là **đánh đổi trong thiết kế hệ thống (system design tradeoff)**: cải thiện một thuộc tính có thể làm thuộc tính khác kém đi, tăng chi phí hoặc tạo thêm độ phức tạp.
+This is a **system design tradeoff**: improving one property can degrade another, raise costs, or introduce extra complexity.
 
-Mục tiêu của kỹ sư không phải tìm một thiết kế hoàn hảo cho mọi trường hợp. Mục tiêu là hiểu yêu cầu, đo lường các giới hạn, chọn mức đánh đổi phù hợp và làm rõ hệ quả của lựa chọn.
+An engineer's goal is not to find a design that is perfect in every scenario. The goal is to understand requirements, measure constraints, choose appropriate tradeoffs, and make the consequences of choices explicit.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối kiến trúc máy tính, hệ điều hành, bộ nhớ, mạng, bảo mật, lưu trữ, hệ phân tán và kỹ thuật hiệu năng. Nó giúp người học đánh giá một quyết định ở cấp CPU, tiến trình, máy chủ hay toàn hệ thống.
+In **Computer Science System Foundations**, this topic connects computer architecture, operating systems, memory, networking, security, storage, distributed systems, and performance engineering. It helps learners evaluate decisions at the level of a CPU, a process, a server, or an entire system.
 
-## 2. Yêu cầu chức năng và thuộc tính chất lượng
+## 2. Functional Requirements vs. Quality Attributes
 
-Trước khi chọn công nghệ, cần phân biệt hai nhóm yêu cầu.
+Before selecting technologies, distinguish two categories of requirements:
 
-- **Yêu cầu chức năng (functional requirements):** hệ thống phải làm được việc gì. Ví dụ: người dùng đăng nhập, tải tệp, tìm kiếm bản ghi hoặc thanh toán.
-- **Thuộc tính chất lượng (quality attributes):** hệ thống phải thực hiện các chức năng đó với đặc tính nào. Ví dụ: phản hồi dưới 200 ms ở percentile 95, duy trì tính sẵn sàng 99,9%, bảo vệ dữ liệu cá nhân và vận hành trong ngân sách nhất định.
+- **Functional requirements:** what the system must do. Examples: user login, file upload, record search, or payment processing.
+- **Quality attributes:** with what characteristics the system must deliver those functions. Examples: respond under 200 ms at the 95th percentile, maintain 99.9% availability, protect personal data, and operate within budget.
 
-Các thuộc tính chất lượng thường được mô tả bằng một tình huống cụ thể:
+Quality attributes are often specified using a concrete scenario:
 
-| Thành phần | Câu hỏi |
+| Element | Question |
 |---|---|
-| Stimulus | Điều gì xảy ra? Ví dụ: tải tăng gấp đôi hoặc một máy chủ bị lỗi |
-| Environment | Hệ thống đang ở điều kiện nào? Ví dụ: giờ cao điểm, một vùng mạng bị gián đoạn |
-| Response | Hệ thống phải phản ứng ra sao? Ví dụ: tiếp tục phục vụ hoặc từ chối có kiểm soát |
-| Measure | Đo bằng gì? Ví dụ: p99 dưới 500 ms, RPO 5 phút, không mất giao dịch đã xác nhận |
+| Stimulus | What happens? E.g., load doubles or a server fails |
+| Environment | Under what conditions is the system operating? E.g., peak hours, a network zone degraded |
+| Response | How must the system react? E.g., continue serving or reject gracefully |
+| Measure | How is it measured? E.g., p99 under 500 ms, 5-minute RPO, zero lost confirmed transactions |
 
-Câu “hệ thống phải nhanh và an toàn” chưa đủ để thiết kế. Cần xác định nhanh đối với thao tác nào, ở tải bao nhiêu, đo percentile nào; an toàn trước loại đối thủ nào, bảo vệ tài sản nào và chấp nhận mức rủi ro ra sao.
+Saying "the system must be fast and secure" is insufficient for design. You must specify fast for which operations, at what load, at which percentile; secure against which adversaries, protecting which assets, and accepting what risk level.
 
-## 3. Năm thuộc tính thường phải cân nhắc
+## 3. Five Properties Frequently Balanced
 
-Bài học tập trung vào năm thuộc tính nền tảng:
+This lesson focuses on five foundational properties:
 
-1. **Tốc độ (performance):** hệ thống hoàn thành công việc nhanh đến đâu và xử lý được bao nhiêu công việc.
-2. **Chi phí (cost):** cần bao nhiêu tiền, tài nguyên và công sức để xây dựng, chạy, bảo trì và mở rộng.
-3. **Độ tin cậy (reliability):** hệ thống có thực hiện đúng chức năng trong điều kiện và khoảng thời gian yêu cầu hay không.
-4. **An toàn và bảo mật (safety & security):** hệ thống ngăn trạng thái nguy hiểm và bảo vệ dữ liệu, thao tác trước truy cập hoặc thay đổi trái phép như thế nào.
-5. **Tính đơn giản (simplicity):** hệ thống có dễ hiểu, phát triển, kiểm thử, triển khai và vận hành hay không.
+1. **Performance (speed):** how quickly the system completes work and how much work it handles.
+2. **Cost:** how much money, resources, and effort are required to build, run, maintain, and scale.
+3. **Reliability:** whether the system performs its intended functions under stated conditions for a specified period.
+4. **Safety and security:** how the system prevents hazardous states and protects data and operations from unauthorized access or modification.
+5. **Simplicity:** how easy the system is to understand, develop, test, deploy, and operate.
 
-Các thuộc tính này không độc lập. Ví dụ, kiến trúc đơn giản có thể giảm lỗi vận hành và chi phí; bảo mật tốt có thể tăng độ tin cậy; hiệu năng tốt hơn có thể giảm số máy cần dùng. Một quyết định cần được đánh giá theo toàn bộ hệ quả, không chỉ theo một chỉ số riêng lẻ.
+These properties are not independent. For instance, a simple architecture can reduce operational errors and cost; strong security can improve reliability; better performance can reduce required servers. Any decision must be judged by its full set of consequences rather than a single isolated metric.
 
-## 4. Pareto tradeoff: không có lựa chọn tốt nhất theo mọi tiêu chí
+## 4. Pareto Tradeoffs: No Single Option Wins on Every Criterion
 
-Một thiết kế A **trội hơn Pareto** so với thiết kế B nếu A tốt ít nhất bằng B trên mọi tiêu chí đang xét và tốt hơn B trên ít nhất một tiêu chí.
+Design A **Pareto-dominates** design B if A is at least as good as B across every criterion considered and strictly better than B on at least one criterion.
 
-Một thiết kế nằm trên **Pareto frontier** nếu không thể cải thiện một tiêu chí mà không làm ít nhất một tiêu chí khác xấu đi, trong tập phương án đang xét.
+A design lies on the **Pareto frontier** if no criterion can be improved without worsening at least one other criterion among the options considered.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định yêu cầu và giới hạn"]
-    B["Tạo các phương án khả thi"]
-    C["Đo tốc độ, chi phí, độ tin cậy, bảo mật và độ phức tạp"]
-    D["Loại phương án bị trội trên mọi tiêu chí"]
-    E["Chọn phương án phù hợp ưu tiên và rủi ro"]
+    A["Define requirements and constraints"]
+    B["Generate feasible options"]
+    C["Measure speed, cost, reliability, security, and complexity"]
+    D["Eliminate options dominated across all criteria"]
+    E["Select option matching priorities and risk tolerance"]
     A --> B --> C --> D --> E
 ~~~
 
-Pareto frontier không tự cho biết nên chọn phương án nào. Một hệ thống y tế, ngân hàng hoặc điều khiển công nghiệp có thể ưu tiên độ tin cậy và an toàn hơn chi phí. Một công cụ dùng một lần có thể ưu tiên tính đơn giản và chi phí thấp.
+The Pareto frontier does not automatically tell you which option to pick. A healthcare, banking, or industrial control system may prioritize reliability and safety over cost. A one-off internal tool may prioritize simplicity and low cost.
 
-Trọng số chỉ có ý nghĩa khi phản ánh yêu cầu thật. Không nên chấm điểm tùy ý rồi coi tổng điểm là bằng chứng khách quan. Một số yêu cầu nên được xem là ràng buộc bắt buộc, ví dụ không để lộ dữ liệu nhạy cảm hoặc không vượt ngân sách tối đa.
+Weights only make sense when they reflect real requirements. Do not assign arbitrary scores and treat total points as objective proof. Some requirements should be treated as hard constraints, such as never exposing sensitive data or never exceeding a maximum budget.
 
-## 5. Tốc độ: latency, throughput và hiệu năng cảm nhận
+## 5. Speed: Latency, Throughput, and Perceived Performance
 
-**Performance** không chỉ là thời gian CPU chạy một lệnh.
+**Performance** is more than how fast the CPU executes one instruction.
 
-- **Latency (độ trễ):** thời gian từ lúc bắt đầu một thao tác đến khi có kết quả.
-- **Throughput (thông lượng):** số thao tác hoặc lượng dữ liệu hệ thống xử lý trong một đơn vị thời gian.
-- **Tail latency:** độ trễ ở phần đuôi phân phối, thường được theo dõi bằng p95, p99 hoặc p99.9.
-- **Resource utilization:** mức sử dụng CPU, RAM, bộ nhớ đệm, đĩa, mạng và các tài nguyên khác.
+- **Latency:** time from the start of an operation until a result is produced.
+- **Throughput:** number of operations or amount of data processed per unit time.
+- **Tail latency:** latency at the upper tail of the distribution, commonly tracked via p95, p99, or p99.9.
+- **Resource utilization:** usage levels of CPU, RAM, caches, disk, network, and other resources.
 
-Một dịch vụ có thể đạt throughput trung bình cao nhưng một nhóm nhỏ request vẫn rất chậm. Vì vậy, chỉ đo trung bình có thể che giấu trải nghiệm xấu ở tail latency.
+A service can achieve high average throughput while a small subset of requests remains very slow. Measuring averages alone can mask poor tail-latency experiences.
 
-Ví dụ: p50 = 40 ms nghĩa là một nửa request hoàn tất trong 40 ms hoặc nhanh hơn; p99 = 900 ms cho thấy khoảng 1% request mất ít nhất xấp xỉ 900 ms. Các percentile cần được tính trên cùng khoảng thời gian và cùng tập request để so sánh có ý nghĩa.
+For example, p50 = 40 ms means half of requests finish in 40 ms or less; p99 = 900 ms shows roughly 1% of requests take at least around 900 ms. Percentiles must be computed over the same time window and request population for valid comparisons.
 
-### 5.1. Hàng đợi làm độ trễ tăng
+### 5.1. Queuing Increases Latency
 
-Khi tốc độ request đến gần hoặc vượt khả năng xử lý, hàng đợi tăng. Theo định luật Little trong trạng thái ổn định:
+When request arrival rates approach or exceed processing capacity, queues grow. By Little's Law in steady state:
 
 \[
 L = \lambda W
 \]
 
-Trong đó L là số công việc trung bình trong hệ thống, \(\lambda\) là tốc độ đến trung bình và W là thời gian trung bình một công việc ở trong hệ thống.
+Where \(L\) is the average number of jobs in the system, \(\lambda\) is the average arrival rate, and \(W\) is the average time a job spends in the system.
 
-Nếu throughput xử lý gần chạm giới hạn, một lượng tăng nhỏ của tải có thể làm thời gian chờ tăng mạnh. Vì vậy, tối ưu hiệu năng cần xem cả năng lực xử lý, concurrency, hàng đợi và giới hạn tải.
+When processing throughput nears capacity limits, a small increase in load can cause wait times to surge. Performance tuning must therefore examine processing capacity, concurrency, queues, and load limits together.
 
-## 6. Chi phí: không chỉ là giá máy chủ
+## 6. Cost: More Than Just Server Prices
 
-Chi phí hệ thống gồm nhiều phần:
+System costs comprise several components:
 
-- **Chi phí đầu tư (CapEx):** thiết bị, máy chủ, mạng, trung tâm dữ liệu và phần cứng ban đầu.
-- **Chi phí vận hành (OpEx):** điện, làm mát, cloud usage, băng thông, giấy phép, sao lưu và hỗ trợ.
-- **Chi phí nhân lực:** phát triển, kiểm thử, trực vận hành, bảo mật và xử lý sự cố.
-- **Chi phí thay đổi:** di chuyển dữ liệu, nâng cấp, tích hợp và đào tạo.
-- **Chi phí sự cố:** thời gian ngừng dịch vụ, mất dữ liệu, khôi phục và tác động tới người dùng.
+- **Capital expenditures (CapEx):** equipment, servers, networking, data centers, and upfront hardware.
+- **Operational expenditures (OpEx):** power, cooling, cloud usage, bandwidth, licenses, backups, and support.
+- **Personnel costs:** engineering, testing, on-call operations, security, and incident response.
+- **Change costs:** data migration, upgrades, integration, and training.
+- **Incident costs:** downtime, data loss, recovery, and user impact.
 
-Có thể mô hình hóa tổng chi phí sở hữu (Total Cost of Ownership, TCO) trong một khoảng thời gian:
+Total Cost of Ownership (TCO) over a period can be modeled as:
 
 \[
 TCO = C_{\text{build}} + C_{\text{infra}} + C_{\text{license}}
 + C_{\text{ops}} + C_{\text{change}} + C_{\text{incident}}
 \]
 
-Đây là mô hình phân loại để lập ngân sách, không phải công thức kế toán bắt buộc. Một lựa chọn có giá mua thấp có thể có TCO cao nếu cần nhiều nhân lực vận hành hoặc thường xuyên gây sự cố.
+This is a budgeting taxonomy, not a mandatory accounting formula. A choice with a low purchase price can have a high TCO if it requires heavy operational staffing or causes frequent outages.
 
-## 7. Độ tin cậy, tính sẵn sàng và độ bền dữ liệu
+## 7. Reliability, Availability, and Data Durability
 
-Các khái niệm này liên quan nhưng khác nhau:
+These concepts are related yet distinct:
 
-- **Reliability:** xác suất hệ thống thực hiện đúng chức năng trong khoảng thời gian và điều kiện xác định.
-- **Availability:** tỷ lệ thời gian hệ thống có thể cung cấp dịch vụ theo định nghĩa đã chọn.
-- **Durability:** khả năng dữ liệu đã được xác nhận vẫn tồn tại sau lỗi hoặc khởi động lại.
-- **Fault tolerance:** khả năng tiếp tục cung cấp một mức dịch vụ khi một số thành phần bị lỗi.
-- **Recoverability:** khả năng khôi phục dịch vụ và dữ liệu sau sự cố.
+- **Reliability:** probability that a system performs its intended function under specified conditions over a defined time interval.
+- **Availability:** fraction of time a system can serve requests according to an agreed definition.
+- **Durability:** ability of committed data to survive faults or restarts.
+- **Fault tolerance:** ability to continue delivering some level of service when components fail.
+- **Recoverability:** ability to restore service and data after an incident.
 
-Một hệ thống có thể sẵn sàng nhưng trả dữ liệu cũ; có thể giữ dữ liệu bền vững nhưng tạm thời không truy cập được. Một hệ thống điều khiển cũng có thể hoạt động liên tục nhưng tạo ra lệnh nguy hiểm. Vì vậy, cần xác định thuộc tính nào quan trọng với từng thao tác và từng hazard.
+A system can be available yet return stale data; it can keep data durable yet be temporarily unreachable. A control system can stay up continuously yet issue hazardous commands. Identify which properties matter for each operation and hazard.
 
-Ví dụ, một kho lưu trữ có thể ưu tiên durability để không mất tệp đã xác nhận, trong khi một cache có thể chấp nhận mất dữ liệu vì có thể tạo lại từ nguồn chính.
+For example, an archive store may prioritize durability so committed files are never lost, whereas a cache can tolerate data loss because entries can be recomputed from the primary source.
 
-## 8. Availability, MTBF và MTTR
+## 8. Availability, MTBF, and MTTR
 
-Với mô hình hệ thống có thể sửa chữa và hoạt động ổn định, availability xấp xỉ:
+For a repairable system operating in steady state, availability is approximately:
 
 \[
 A = \frac{MTBF}{MTBF + MTTR}
 \]
 
-Trong đó:
+Where:
 
-- **MTBF (Mean Time Between Failures):** thời gian hoạt động trung bình giữa các lần lỗi theo định nghĩa đo.
-- **MTTR (Mean Time To Repair/Recover):** thời gian trung bình để sửa chữa hoặc khôi phục dịch vụ.
+- **MTBF (Mean Time Between Failures):** average operating duration between failures under a measurement definition.
+- **MTTR (Mean Time To Repair/Recover):** average duration to repair or restore service.
 
-Công thức giúp thấy hai hướng cải thiện: giảm tần suất lỗi hoặc rút ngắn thời gian khôi phục. Đây là mô hình đơn giản; hệ thống dự phòng, lỗi phụ thuộc, bảo trì theo lịch và cách định nghĩa downtime có thể cần mô hình khác.
+The formula highlights two ways to improve availability: reduce failure frequency or shorten recovery time. This is a simplified model; redundant systems, correlated failures, scheduled maintenance, and downtime definitions may require richer models.
 
-Một mục tiêu availability 99,9% trong một tháng 30 ngày tương ứng ngân sách downtime khoảng 43,2 phút nếu tính theo thời gian liên tục và không loại trừ khoảng bảo trì. Mục tiêu 99,99% tương ứng khoảng 4,32 phút. Chênh lệch một chữ số thập phân có thể làm yêu cầu vận hành thay đổi rất lớn.
+A 99.9% availability target over a 30-day month corresponds to roughly 43.2 minutes of downtime budget if measured continuously without excluding maintenance windows. A 99.99% target leaves roughly 4.32 minutes. One additional decimal nine can dramatically alter operational requirements.
 
-### 8.1. Reliability khác Availability
+### 8.1. Reliability vs. Availability
 
-Một thiết bị có thể hiếm khi hỏng nhưng mỗi lần hỏng mất nhiều ngày để khôi phục: reliability cao theo một số cách đo nhưng availability có thể thấp. Ngược lại, hệ thống có lỗi thường xuyên nhưng tự chuyển sang bản dự phòng nhanh có thể duy trì availability tốt hơn.
+A device might fail rarely yet take days to repair each time: high reliability by some measures, yet lower availability. Conversely, a system that faults frequently yet fails over rapidly to a standby may maintain higher availability.
 
-Do đó, không dùng một con số duy nhất để đại diện cho mọi khía cạnh độ tin cậy.
+Therefore, do not use a single number to represent all aspects of dependability.
 
-## 9. An toàn và bảo mật là thuộc tính xuyên suốt
+## 9. Safety and Security Are Cross-Cutting Properties
 
-**Safety (an toàn)** tập trung ngăn hệ thống đi vào trạng thái có thể gây hại cho con người, tài sản hoặc môi trường, kể cả khi lỗi xuất phát từ sự cố ngẫu nhiên hay thao tác ngoài dự kiến. Các biện pháp có thể gồm giới hạn giá trị đầu vào, interlock, watchdog, kiểm tra trạng thái và chuyển về chế độ an toàn khi phát hiện lỗi.
+**Safety** focuses on preventing the system from entering states that could harm people, property, or the environment, even when faults arise from random failures or unexpected inputs. Measures include input range bounds, interlocks, watchdogs, state checks, and transitioning to a safe mode upon detecting faults.
 
-**Security (bảo mật)** tập trung chống hành động trái phép hoặc có chủ đích, như đọc dữ liệu, chiếm quyền, sửa trạng thái hay làm gián đoạn dịch vụ. Hai lĩnh vực giao nhau nhưng không đồng nhất: một hệ thống có thể chống truy cập trái phép tốt mà vẫn có lỗi điều khiển gây nguy hiểm; ngược lại, lỗi vô ý cũng có thể tạo ra nguy cơ an toàn mà không có đối thủ.
+**Security** focuses on defending against unauthorized or intentional actions, such as reading sensitive data, escalating privileges, tampering with state, or disrupting service. The two fields overlap yet are not identical: a system can resist unauthorized access well while still having control bugs that pose safety hazards; conversely, accidental bugs can create safety risks without an adversary.
 
-Trong bảo mật, ba mục tiêu cơ bản thường được nhắc đến là:
+In security, three core objectives are commonly cited:
 
-- **Confidentiality (bí mật):** chỉ chủ thể được phép mới đọc được dữ liệu.
-- **Integrity (toàn vẹn):** dữ liệu và trạng thái không bị thay đổi trái phép.
-- **Availability (sẵn sàng):** người dùng hợp lệ vẫn truy cập được dịch vụ khi cần.
+- **Confidentiality:** only authorized principals can read data.
+- **Integrity:** data and state are protected from unauthorized modification.
+- **Availability:** legitimate users can access the service when needed.
 
-Các kiểm soát thường gồm xác thực, phân quyền, mã hóa, quản lý khóa, cập nhật phần mềm, ghi nhật ký, giới hạn tốc độ, phân vùng mạng và quy trình phản ứng sự cố.
+Controls typically include authentication, authorization, encryption, key management, patching, auditing/logging, rate limiting, network segmentation, and incident response procedures.
 
-Bảo mật không phải một tính năng có thể thêm vào cuối dự án. Quyết định về lưu trữ, API, mạng, danh tính và vận hành đều ảnh hưởng đến bề mặt tấn công.
+Security is not a feature bolted on at the end of a project. Decisions around storage, APIs, networking, identity, and operations all shape the attack surface.
 
-## 10. Tính đơn giản và chi phí của độ phức tạp
+## 10. Simplicity and the Cost of Complexity
 
-Một hệ thống đơn giản thường có ít thành phần, ít trạng thái và ít đường đi lỗi hơn. Điều đó giúp:
+A simple system typically has fewer components, fewer states, and fewer failure paths. This helps:
 
-- Người mới hiểu hệ thống nhanh hơn.
-- Kiểm thử bao phủ dễ hơn.
-- Triển khai và rollback ít bước hơn.
-- Sự cố dễ khoanh vùng hơn.
-- Chi phí thay đổi và bảo trì thấp hơn.
+- New team members understand the system faster.
+- Test coverage becomes easier to achieve.
+- Deployments and rollbacks involve fewer steps.
+- Incidents are easier to isolate.
+- Costs of change and maintenance stay lower.
 
-Nhưng đơn giản không có nghĩa là bỏ qua yêu cầu. Một máy chủ duy nhất có thể rất dễ hiểu nhưng không đáp ứng yêu cầu chịu lỗi. Một hệ thống nhiều node có thể cần thiết để đạt mức availability hoặc throughput đã cam kết.
+Simplicity does not mean ignoring requirements. A single server may be easy to understand yet fail fault-tolerance requirements. A multi-node architecture may be necessary to meet committed availability or throughput targets.
 
-Cần phân biệt **đơn giản cục bộ** với **đơn giản toàn hệ thống**. Một giải pháp có thể làm code của một module ngắn hơn nhưng tạo thêm hàng đợi, service, giao thức, cấu hình và quy trình vận hành ở nơi khác.
+Distinguish **local simplicity** from **system-wide simplicity**. A choice might shorten code in one module while introducing queues, extra services, protocols, configs, and operational runbooks elsewhere.
 
-Độ phức tạp cũng là một loại chi phí. Nó tích lũy qua số trạng thái, phụ thuộc, cấu hình, ngoại lệ và kiến thức cần giữ trong đầu để thay đổi hệ thống an toàn.
+Complexity is itself a cost. It accumulates via state count, dependencies, configuration knobs, edge cases, and the mental load needed to change the system safely.
 
-## 11. Đánh đổi tốc độ với chi phí
+## 11. Trading Speed Against Cost
 
-Một cách phổ biến để tăng tốc là thêm tài nguyên:
+A common way to boost speed is adding resources:
 
-- Thêm CPU hoặc tăng số worker.
-- Dùng RAM lớn hơn hoặc cache.
-- Dùng SSD/NVMe thay cho lưu trữ chậm hơn.
-- Tăng băng thông mạng.
-- Nhân bản dịch vụ để xử lý nhiều request.
-- Dùng phần cứng chuyên dụng như GPU hoặc accelerator.
+- Adding CPUs or worker processes.
+- Using larger RAM or caches.
+- Switching from slower storage to SSD/NVMe.
+- Increasing network bandwidth.
+- Replicating services to handle more requests.
+- Using specialized hardware such as GPUs or accelerators.
 
-Các cách này có thể tăng throughput hoặc giảm latency, nhưng làm tăng chi phí mua, thuê, điện, giám sát và vận hành.
+These options can increase throughput or lower latency, while increasing hardware/rental, power, monitoring, and operational costs.
 
-Một số tối ưu giảm cả thời gian lẫn chi phí:
+Some optimizations reduce both time and cost:
 
-- Tránh tính toán lặp.
-- Chọn cấu trúc dữ liệu phù hợp.
-- Giảm copy không cần thiết.
-- Đặt dữ liệu gần nơi xử lý.
-- Dùng batching khi latency cố định chi phối.
-- Giảm request dư thừa hoặc query kém hiệu quả.
+- Eliminating redundant computation.
+- Picking appropriate data structures.
+- Reducing unnecessary data copies.
+- Placing data closer to computation.
+- Batching when fixed per-call latency dominates.
+- Eliminating redundant requests or inefficient queries.
 
-Tuy nhiên, tối ưu phần mềm cũng có chi phí phát triển và bảo trì. Một thuật toán phức tạp tiết kiệm 5% CPU nhưng khiến nhóm mất nhiều tuần bảo trì có thể không đáng nếu CPU không phải bottleneck.
+However, software optimization also carries development and maintenance cost. A complex algorithm that saves 5% CPU yet costs weeks of maintenance is rarely worthwhile if CPU is not the bottleneck.
 
-## 12. Đánh đổi độ tin cậy với chi phí
+## 12. Trading Reliability Against Cost
 
-Dự phòng (redundancy) giúp hệ thống tiếp tục hoạt động khi một thành phần hỏng. Ví dụ:
+Redundancy keeps a system operating when a component fails. Examples:
 
-- Hai nguồn điện thay vì một.
-- Nhiều instance ứng dụng sau load balancer.
-- Replica dữ liệu ở node khác.
-- Nhiều đường mạng.
-- Backup độc lập và bản sao ở vùng khác.
+- Dual power supplies instead of one.
+- Multiple application instances behind a load balancer.
+- Data replicas on separate nodes.
+- Redundant network paths.
+- Independent backups and cross-region copies.
 
-Dự phòng làm tăng chi phí và số thành phần phải giám sát. Nó cũng tạo các lỗi mới: replica có thể lệch dữ liệu, failover có thể cấu hình sai, backup có thể không khôi phục được.
+Redundancy increases cost and the number of components to monitor. It also introduces new failure modes: replicas can drift out of sync, failover can be misconfigured, or backups can fail to restore.
 
-**Replication không thay thế backup.** Replica có thể sao chép cả thao tác xóa nhầm hoặc dữ liệu bị mã hóa bởi ransomware. Backup có phiên bản, được bảo vệ quyền truy cập và được kiểm tra khôi phục giúp phục hồi từ những sự cố đó.
+**Replication does not replace backups.** Replicas can propagate accidental deletions or ransomware-encrypted files. Versioned, access-protected, and restore-tested backups enable recovery from those failures.
 
-Cần chọn mục tiêu theo mức thiệt hại chấp nhận được, chẳng hạn RPO và RTO:
+Set targets based on acceptable loss, such as RPO and RTO:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất tính theo thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss measured in time.
+- **RTO (Recovery Time Objective):** maximum acceptable duration to restore service.
 
-RPO gần 0 và RTO rất ngắn thường đòi hỏi kiến trúc, quy trình và chi phí cao hơn.
+Near-zero RPO and very short RTO usually demand more complex architectures, operational rigor, and higher costs.
 
-## 13. Đánh đổi tốc độ với độ tin cậy: timeout, retry và circuit breaker
+## 13. Trading Speed Against Reliability: Timeouts, Retries, and Circuit Breakers
 
-Retry có thể giúp vượt qua lỗi tạm thời, nhưng retry không giới hạn có thể làm hệ thống quá tải hơn.
+Retries can overcome transient errors, yet unbounded retries can overload an already struggling system.
 
-Ví dụ: dịch vụ A gọi B. B đang chậm; A chờ lâu rồi retry. Nhiều request cùng làm vậy khiến B nhận thêm tải đúng lúc đang yếu. Hàng đợi tăng, timeout lan rộng và tạo **retry storm**.
+For example, service A calls service B. B slows down; A waits and retries. Many requests doing the same hit B with extra load right when it is weakest. Queues grow, timeouts cascade, and a **retry storm** ensues.
 
-Một chính sách an toàn hơn thường có:
+A safer policy typically includes:
 
-- Timeout hữu hạn cho mỗi lần gọi.
-- Tổng deadline cho toàn request.
-- Retry có giới hạn và chỉ áp dụng với lỗi có thể thử lại.
-- Exponential backoff và jitter để tránh mọi client retry cùng lúc.
-- Idempotency key hoặc cơ chế bảo đảm retry không lặp tác dụng phụ.
-- Circuit breaker để tạm ngừng gọi dịch vụ đang lỗi.
-- Giới hạn concurrency và queue để bảo vệ tài nguyên.
+- Finite per-attempt timeouts.
+- An overall deadline budget for the full request.
+- Bounded retries applied only to retryable errors.
+- Exponential backoff with jitter so clients do not retry in lockstep.
+- Idempotency keys or guards so retries do not duplicate side effects.
+- Circuit breakers to pause calls to failing services.
+- Concurrency and queue limits to protect resources.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ~~~text
 deadline = monotonic_now() + request_budget
@@ -268,263 +268,262 @@ for attempt in 1..max_attempts:
 return unavailable
 ~~~
 
-Retry tăng khả năng thành công trong một số trường hợp, nhưng cũng tăng latency và lượng tải. Thiết kế cần ưu tiên bảo vệ hệ thống khi dependency đang suy giảm.
+Retries improve success rates in certain situations, yet increase latency and load. Designs must prioritize protecting systems when dependencies degrade.
 
-## 14. Đánh đổi bảo mật với hiệu năng và trải nghiệm sử dụng
+## 14. Trading Security Against Performance and Usability
 
-Kiểm soát bảo mật có thể thêm bước xử lý:
+Security controls add processing steps:
 
-- Mã hóa và giải mã dữ liệu.
-- Xác minh chữ ký hoặc token.
-- Kiểm tra quyền trên mỗi request.
-- Quét tệp hoặc kiểm tra nội dung.
-- Ghi audit log.
-- Xoay vòng khóa và xác minh danh tính.
+- Encrypting and decrypting data.
+- Verifying signatures or tokens.
+- Checking permissions on each request.
+- Scanning files or inspecting payloads.
+- Recording audit logs.
+- Rotating keys and verifying identities.
 
-Các bước này có thể tăng CPU, latency hoặc độ phức tạp vận hành. Tuy nhiên, phần cứng hiện đại thường có hỗ trợ tăng tốc mã hóa và cache có thể giảm một phần chi phí; tác động cần được đo trên workload thật thay vì giả định mã hóa luôn quá chậm.
+These steps can increase CPU usage, latency, or operational complexity. However, modern hardware often includes cryptographic acceleration and caching can reduce overhead; measure impact on real workloads instead of assuming encryption is always too slow.
 
-Bảo mật cũng có thể ảnh hưởng trải nghiệm: xác thực nhiều yếu tố tăng bước đăng nhập nhưng giảm rủi ro chiếm tài khoản; quyền quá rộng thuận tiện ban đầu nhưng làm hậu quả khi lộ credential nghiêm trọng hơn.
+Security also affects usability: multi-factor authentication adds login steps while reducing account-takeover risk; overly broad permissions feel convenient initially yet amplify damage if credentials leak.
 
-Một số nguyên tắc cân bằng:
+Balancing principles:
 
-- Dùng TLS cho dữ liệu truyền qua mạng không tin cậy.
-- Mã hóa dữ liệu lưu trữ khi mức nhạy cảm và mô hình đe dọa yêu cầu.
-- Dùng least privilege để giảm quyền mặc định.
-- Dùng token có thời hạn và phạm vi quyền phù hợp.
-- Cache kết quả xác thực/quyền chỉ khi có chính sách hết hạn và thu hồi rõ.
-- Đưa kiểm soát bảo mật vào đường xử lý hiệu quả thay vì bỏ qua kiểm tra.
+- Use TLS for data in transit across untrusted networks.
+- Encrypt data at rest when sensitivity and the threat model require it.
+- Apply least privilege to minimize default permissions.
+- Use scoped, short-lived tokens.
+- Cache auth/permission results only with clear expiration and revocation policies.
+- Place security checks on efficient execution paths rather than bypassing them.
 
-## 15. Đánh đổi nhất quán, độ trễ và tính sẵn sàng
+## 15. Trading Consistency, Latency, and Availability
 
-Trong hệ phân tán, dữ liệu có thể được sao chép giữa nhiều node. Khi một node cập nhật, các bản sao khác cần nhận thay đổi. Có nhiều mô hình nhất quán:
+In distributed systems, data can be replicated across nodes. When one node updates, other replicas must receive changes. Several consistency models exist:
 
-- **Strong/linearizable consistency:** thao tác đọc/ghi được quan sát như thể có một thứ tự tuần tự phù hợp với thời gian thực.
-- **Eventual consistency:** nếu không có cập nhật mới và quá trình đồng bộ tiếp tục, các bản sao cuối cùng sẽ hội tụ.
-- **Causal consistency:** bảo toàn thứ tự nhân quả giữa các thao tác liên quan theo mô hình hệ thống.
+- **Strong/linearizable consistency:** reads and writes appear to follow a single global sequential order consistent with real time.
+- **Eventual consistency:** if no new updates occur and synchronization continues, replicas eventually converge.
+- **Causal consistency:** preserves causal ordering among related operations per the system model.
 
-Đợi nhiều replica xác nhận có thể tăng mức bảo đảm rằng bản ghi đã được nhân bản tới các node cần thiết, nhưng thường làm tăng latency. Đọc từ replica gần người dùng có thể nhanh hơn nhưng có thể trả dữ liệu cũ.
+Waiting for multiple replicas to acknowledge increases durability assurance across nodes, yet usually increases write latency. Reading from a nearby replica can be faster yet risk returning stale data.
 
-Định lý CAP cần được diễn giải chính xác: khi xảy ra network partition, một hệ thống dữ liệu phân tán không thể đồng thời bảo đảm mọi thao tác đọc/ghi đều có tính nhất quán tuyến tính và vẫn luôn trả lời thành công ở mọi phía. CAP không nói rằng trong mọi thời điểm hệ thống chỉ được chọn hai trong ba thuộc tính một cách tùy ý; điểm đánh đổi xuất hiện khi partition xảy ra.
+The CAP theorem must be interpreted accurately: during a network partition, a distributed data store cannot simultaneously guarantee linearizability for every read/write and always return successful responses on every side. CAP does not mean you arbitrarily pick any two of three properties at all times; the tradeoff manifests when a partition occurs.
 
-Lựa chọn nhất quán cần dựa vào ý nghĩa dữ liệu. Số dư tài khoản hoặc quyền truy cập có thể cần kiểm soát chặt; số lượt xem hoặc số liệu phân tích có thể chấp nhận hội tụ trễ.
+Consistency choices must fit data semantics. Account balances or access permissions typically need strict controls; view counts or analytics aggregates can tolerate delayed convergence.
 
-## 16. Đánh đổi tính đơn giản với khả năng mở rộng
+## 16. Trading Simplicity Against Scalability
 
-Một ứng dụng monolith có thể triển khai như một đơn vị, dùng chung một quy trình và một cơ sở dữ liệu. Nó thường dễ phát triển, debug và triển khai ở giai đoạn đầu.
+A monolith can be deployed as one unit, sharing a process and a database. Early on, it is often easy to develop, debug, and deploy.
 
-Khi tải hoặc quy mô nhóm tăng, có thể tách một số thành phần thành dịch vụ độc lập. Cách này cho phép mở rộng hoặc phát hành từng phần, nhưng tạo thêm:
+As load or team size grows, parts can be split into independent services. This allows independent scaling or releases, while introducing:
 
-- Giao tiếp qua mạng và lỗi timeout.
-- Service discovery và cấu hình.
-- Xác thực giữa dịch vụ.
-- Distributed tracing và giám sát.
-- Quản lý version API.
-- Retry, circuit breaker và xử lý dữ liệu không đồng bộ.
-- Vấn đề nhất quán và triển khai nhiều phiên bản.
+- Network communication and timeout failures.
+- Service discovery and configuration.
+- Service-to-service authentication.
+- Distributed tracing and monitoring.
+- API version management.
+- Retries, circuit breakers, and asynchronous data handling.
+- Consistency challenges and multi-version deployments.
 
-Microservices không tự động làm hệ thống nhanh hơn hoặc tin cậy hơn. Chúng chuyển một phần độ phức tạp từ code nội bộ sang vận hành hệ phân tán. Chỉ nên tách dịch vụ khi có ranh giới nghiệp vụ, nhu cầu mở rộng, quyền sở hữu nhóm hoặc yêu cầu phát hành độc lập đủ rõ.
+Microservices do not automatically make a system faster or more reliable. They shift complexity from internal code into distributed-systems operations. Split services only when business boundaries, scaling needs, team ownership, or independent release requirements clearly justify it.
 
-## 17. Đánh đổi khả năng quan sát với chi phí và quyền riêng tư
+## 17. Trading Observability Against Cost and Privacy
 
-Logs, metrics và traces giúp phát hiện lỗi, tìm bottleneck và hiểu hành vi hệ thống. Nhưng thu thập quá nhiều dữ liệu có thể làm tăng:
+Logs, metrics, and traces help detect bugs, locate bottlenecks, and understand behavior. Collecting excessive telemetry, however, increases:
 
-- Chi phí lưu trữ và truyền log.
-- CPU để tạo và xử lý telemetry.
-- Độ phức tạp truy vấn và cảnh báo.
-- Rủi ro lộ thông tin nhạy cảm.
-- Chi phí quản lý retention và quyền truy cập.
+- Log storage and transfer costs.
+- CPU spent generating and processing telemetry.
+- Query and alerting complexity.
+- Risk of leaking sensitive information.
+- Retention management and access-control overhead.
 
-Một thiết kế cân bằng cần:
+A balanced design should:
 
-- Chọn metrics phản ánh SLO và tài nguyên quan trọng.
-- Dùng sampling cho traces hoặc log khối lượng lớn.
-- Không ghi mật khẩu, token hoặc dữ liệu cá nhân không cần thiết.
-- Đặt retention theo mục đích và yêu cầu pháp lý.
-- Phân quyền truy cập telemetry.
-- Giữ đủ dữ liệu để điều tra sự cố và kiểm toán cần thiết.
+- Pick metrics tied to SLOs and critical resources.
+- Sample high-volume traces or verbose logs.
+- Never log passwords, tokens, or unnecessary personal data.
+- Set retention periods per operational needs and legal requirements.
+- Restrict access to telemetry data.
+- Retain enough detail for incident investigation and required audits.
 
-Thiếu quan sát làm sự cố khó chẩn đoán; thu thập không kiểm soát làm chi phí và rủi ro tăng. Cần xác định câu hỏi vận hành nào cần trả lời trước khi quyết định ghi gì.
+Too little observability hinders diagnosis; uncontrolled collection inflates cost and risk. Define which operational questions need answers before deciding what to record.
 
-## 18. Đánh đổi hiệu năng với năng lượng và tài nguyên
+## 18. Trading Performance Against Power and Resource Efficiency
 
-Tốc độ cao hơn đôi khi cần nhiều điện năng hơn: tăng xung CPU, thêm node, dùng accelerator hoặc giữ cache nóng. Nhưng tối ưu hiệu quả có thể cải thiện cả tốc độ lẫn năng lượng:
+Higher speed sometimes demands more power: raising CPU clocks, adding nodes, using accelerators, or keeping caches warm. Yet efficiency optimizations can improve both speed and energy:
 
-- Tránh tính toán và truyền dữ liệu dư thừa.
-- Dùng phần cứng phù hợp với workload.
-- Batch công việc để giảm overhead.
-- Scale down tài nguyên khi tải thấp.
-- Đưa xử lý gần dữ liệu để giảm truyền qua mạng.
-- Dùng cache có chính sách hợp lý thay vì giữ dữ liệu không cần thiết.
+- Avoiding redundant computation and data transfers.
+- Matching hardware to the workload.
+- Batching work to amortize overhead.
+- Scaling resources down during low load.
+- Moving computation closer to data to cut network transfers.
+- Using sensible cache eviction policies instead of hoarding unneeded data.
 
-Đo hiệu quả năng lượng có thể dùng joule trên mỗi request, watt ở tải mục tiêu hoặc năng lượng trên một đơn vị công việc. Công suất đỉnh và tổng năng lượng là hai đại lượng khác nhau: một hệ thống chạy nhanh hơn có thể dùng công suất cao hơn nhưng hoàn thành sớm hơn.
+Energy efficiency can be measured in joules per request, watts at target load, or energy per unit work. Peak power and total energy differ: a faster system may draw higher instantaneous power yet finish sooner and use less total energy.
 
-## 19. Đặt ngân sách chất lượng: SLO và error budget
+## 19. Setting Quality Budgets: SLOs and Error Budgets
 
-Một **Service Level Objective (SLO)** là mục tiêu định lượng cho một thuộc tính dịch vụ, ví dụ tỷ lệ request thành công hoặc độ trễ p99 trong một cửa sổ thời gian.
+A **Service Level Objective (SLO)** is a quantitative target for a service property, such as request success rate or p99 latency over a time window.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- Availability SLO: 99,9% trong 30 ngày.
-- Latency SLO: 95% request đọc hoàn tất dưới 200 ms.
-- Durability objective: dữ liệu đã xác nhận không mất trong các tình huống lỗi được định nghĩa.
+- Availability SLO: 99.9% over 30 days.
+- Latency SLO: 95% of read requests finish under 200 ms.
+- Durability objective: zero loss of acknowledged data across defined failure scenarios.
 
-Nếu availability SLO là 99,9%, error budget tương ứng là 0,1% thời gian hoặc request theo cách đo của SLO. Với cửa sổ 30 ngày và cách tính theo thời gian, ngân sách downtime xấp xỉ 43,2 phút.
+If the availability SLO is 99.9%, the corresponding error budget is 0.1% of time or requests per the SLO definition. Over a 30-day time-based window, that downtime budget is roughly 43.2 minutes.
 
-Error budget giúp thảo luận giữa tốc độ phát hành và độ ổn định. Khi hệ thống tiêu hết ngân sách, nhóm có thể giảm thay đổi rủi ro và tập trung khắc phục độ tin cậy. SLO phải có định nghĩa đo, cửa sổ, loại trừ và phạm vi rõ ràng.
+Error budgets frame discussions between release velocity and stability. When the budget is exhausted, teams can pause risky changes and focus on reliability improvements. SLOs must state measurement definitions, windows, exclusions, and scope clearly.
 
-## 20. Đánh giá rủi ro thay vì chỉ nhìn xác suất lỗi
+## 20. Evaluating Risk Rather Than Only Failure Probability
 
-Một lỗi hiếm vẫn có thể cần ưu tiên nếu hậu quả rất lớn. Một cách đơn giản để sắp xếp rủi ro là:
+A rare failure may still deserve top priority if its impact is severe. A simple heuristic for prioritizing risk is:
 
 \[
 Risk \approx P(\text{event}) \times Impact(\text{event})
 \]
 
-Đây là phép ước lượng hỗ trợ thảo luận, không phải xác suất chính xác cho mọi rủi ro. Impact có thể bao gồm thiệt hại dữ liệu, thời gian gián đoạn, chi phí tài chính, tác động người dùng và hậu quả pháp lý.
+This is an aid for structured discussion, not an exact probability formula for every hazard. Impact can cover data loss, downtime, financial cost, user harm, and legal consequences.
 
-Với bảo mật, cần xem thêm khả năng bị khai thác, mức độ phơi bày và tài sản bị ảnh hưởng. Với độ tin cậy, cần xem lỗi đơn lẻ, lỗi tương quan và khả năng khôi phục.
+For security, also evaluate exploitability, exposure, and affected assets. For reliability, evaluate single points of failure, correlated faults, and recoverability.
 
-Không nên chỉ tối ưu cho lỗi thường gặp mà bỏ qua một failure mode có hậu quả không thể chấp nhận.
+Do not optimize solely for frequent minor bugs while ignoring a catastrophic failure mode.
 
-## 21. Ví dụ thực tế: thiết kế dịch vụ tải tệp
+## 21. Practical Example: Designing a File Upload Service
 
-Giả sử cần xây dựng dịch vụ cho phép người dùng tải tệp lên và tải xuống. Hệ thống có năm mục tiêu:
+Suppose we are building a service allowing users to upload and download files, with five goals:
 
-- Tốc độ: tải lên/tải xuống nhanh và hỗ trợ nhiều người dùng.
-- Chi phí: không phải giữ máy chủ hoặc dung lượng lớn hơn nhu cầu.
-- Độ tin cậy: tệp đã xác nhận không bị mất khi một máy chủ lỗi.
-- Bảo mật: chỉ chủ sở hữu hoặc người được cấp quyền mới truy cập được tệp.
-- Đơn giản: nhóm có thể triển khai và vận hành mà không cần quá nhiều thành phần.
+- Speed: fast uploads/downloads supporting many users.
+- Cost: avoid provisioning servers or storage far beyond demand.
+- Reliability: committed files must survive a single server failure.
+- Security: only owners or authorized users can access files.
+- Simplicity: the team can deploy and operate it without excessive moving parts.
 
-Có ba phương án khái quát:
+Three broad options:
 
-| Phương án | Ưu điểm | Chi phí/đánh đổi |
+| Option | Advantages | Costs / Tradeoffs |
 |---|---|---|
-| Lưu trên đĩa cục bộ của một máy | Dễ triển khai, đường đi dữ liệu ngắn | Khó mở rộng ngang; máy hỏng có thể làm mất khả năng truy cập nếu không có backup |
-| Lưu trên NAS hoặc storage dùng chung | Nhiều máy ứng dụng có thể truy cập cùng dữ liệu | Thêm hạ tầng lưu trữ và điểm cần giám sát; hiệu năng phụ thuộc mạng/storage |
-| Dùng object storage có versioning và chính sách truy cập | Mở rộng dung lượng thuận tiện; có thể tích hợp lifecycle và replication | Có chi phí request/egress; phụ thuộc dịch vụ và cấu hình quyền, retention |
+| Local disk on a single server | Simple to deploy, short data path | Hard to scale horizontally; machine failure cuts off access without backups |
+| NAS or shared network storage | Multiple app servers access the same data | Adds storage infrastructure and monitoring points; performance depends on network/storage |
+| Object storage with versioning and access policies | Scales capacity smoothly; integrates lifecycle rules and replication | Incurs request/egress fees; depends on external service, IAM, and retention config |
 
-Không có phương án tốt nhất trong mọi môi trường. Nếu dịch vụ chỉ dùng nội bộ, ít tệp và có thể chấp nhận thời gian khôi phục dài, đĩa cục bộ cùng backup có thể đủ. Nếu có nhiều instance ứng dụng và cần tăng trưởng dung lượng, storage dùng chung hoặc object storage có thể phù hợp hơn.
+No single option wins in every environment. For a small internal tool with few files and relaxed recovery time, local disk plus backups may suffice. For multiple app instances and growing storage needs, shared storage or object storage often fits better.
 
-## 22. Phân tích sâu các lựa chọn của dịch vụ tải tệp
+## 22. Deep Dive into the File Service Choices
 
-Một thiết kế object storage có thể tạo URL tải lên có thời hạn để client gửi dữ liệu trực tiếp vào kho lưu trữ. Cách này giảm việc máy chủ ứng dụng phải chuyển tiếp toàn bộ byte, nhưng cần xử lý:
+An object storage design might issue time-limited upload URLs so clients upload bytes directly to storage. This avoids proxying every byte through application servers, while requiring:
 
-- Xác thực người dùng trước khi cấp URL.
-- Giới hạn object key, kích thước, loại tệp và thời hạn URL.
-- Kiểm tra quyền khi tải xuống.
-- Kiểm tra checksum hoặc metadata để phát hiện upload không hoàn chỉnh.
-- Quét nội dung nếu threat model yêu cầu.
-- Versioning hoặc soft delete để phục hồi khi xóa nhầm.
-- Lifecycle policy để chuyển dữ liệu cũ sang lớp lưu trữ rẻ hơn.
-- Audit log và quy trình thu hồi quyền.
+- Authenticating users before issuing upload URLs.
+- Constraining object keys, file sizes, content types, and URL expiration.
+- Enforcing authorization checks on downloads.
+- Checking checksums or metadata to detect incomplete uploads.
+- Scanning content if the threat model requires it.
+- Enabling versioning or soft delete to recover from accidental deletion.
+- Setting lifecycle policies to tier older data to cheaper storage.
+- Recording audit logs and supporting permission revocation.
 
-Đánh đổi cụ thể:
+Concrete tradeoffs:
 
-- **Tốc độ:** upload trực tiếp có thể giảm một chặng proxy; kiểm tra nội dung và mã hóa có thể thêm thời gian.
-- **Chi phí:** giảm CPU và băng thông máy ứng dụng nhưng có thể phát sinh phí lưu trữ, request và egress.
-- **Độ tin cậy:** versioning và replication giúp phục hồi hoặc tăng khả năng truy cập; cần kiểm tra chính sách durability và quy trình restore.
-- **Bảo mật:** URL có thời hạn giảm nhu cầu chia sẻ credential dài hạn; URL bị lộ vẫn có thể bị sử dụng trong phạm vi và thời hạn cho phép.
-- **Đơn giản:** giảm code truyền dữ liệu ở backend nhưng thêm cấu hình IAM, lifecycle, CORS và quy trình quản lý object.
+- **Speed:** direct uploads remove a proxy hop; malware scanning and encryption add processing time.
+- **Cost:** lowers app-server CPU and bandwidth while introducing storage, request, and egress fees.
+- **Reliability:** versioning and replication aid recovery and availability; durability policies and restore procedures still need verification.
+- **Security:** short-lived URLs reduce long-term credential sharing; leaked URLs remain usable within their scope and lifetime.
+- **Simplicity:** cuts backend streaming code while adding IAM, lifecycle, CORS, and object-management config.
 
-Đây là ví dụ cho thấy một quyết định có thể giảm chi phí ở một thành phần nhưng chuyển chi phí hoặc độ phức tạp sang thành phần khác.
+This illustrates how a decision can cut cost in one component while shifting cost or complexity elsewhere.
 
-## 23. Cách so sánh phương án có cấu trúc
+## 23. Structured Comparison of Options
 
-Có thể lập bảng để tránh bỏ sót thuộc tính. Ví dụ dưới đây chỉ minh họa cách đặt câu hỏi; đánh giá thực tế phải dựa trên workload, giá và yêu cầu đã xác nhận.
+A comparison table helps avoid overlooking properties. The table below illustrates what questions to ask; real evaluations must use verified workloads, pricing, and requirements.
 
-| Tiêu chí | Câu hỏi đo lường | Bằng chứng cần có |
+| Criterion | Measurement Question | Required Evidence |
 |---|---|---|
-| Tốc độ | p95/p99, throughput, thời gian khởi động là bao nhiêu? | Benchmark và production metrics |
-| Chi phí | TCO theo tháng/năm và theo mỗi request là bao nhiêu? | Báo giá, usage và công sức vận hành |
-| Độ tin cậy | RPO/RTO, availability và failure mode nào được hỗ trợ? | Fault test, restore test, SLO |
-| An toàn và bảo mật | Hazard, tài sản, đối thủ và đường truy cập nào cần kiểm soát? | Hazard analysis, threat model, access review, security test |
-| Đơn giản | Có bao nhiêu thành phần, trạng thái và bước vận hành? | Sơ đồ kiến trúc, runbook, số bước triển khai |
+| Speed | What are p95/p99 latency, throughput, and startup time? | Benchmarks and production metrics |
+| Cost | What is monthly/annual TCO and cost per request? | Pricing quotes, usage estimates, operational effort |
+| Reliability | What RPO/RTO, availability, and failure modes are supported? | Fault tests, restore tests, SLOs |
+| Safety & Security | Which hazards, assets, adversaries, and access paths need controls? | Hazard analysis, threat model, access reviews, security tests |
+| Simplicity | How many components, states, and operational steps exist? | Architecture diagrams, runbooks, deployment step count |
 
-Có thể đặt ngưỡng bắt buộc trước khi chấm điểm. Ví dụ: phương án phải đáp ứng RPO dưới 5 phút và không lưu dữ liệu nhạy cảm ở dạng rõ. Phương án không đạt ràng buộc bị loại dù có tốc độ hoặc chi phí hấp dẫn.
+Set mandatory thresholds before scoring. For example, an option must achieve an RPO under 5 minutes and never store sensitive data in plaintext. Options failing hard constraints are eliminated regardless of attractive speed or cost.
 
-## 24. Quy trình ra quyết định kỹ thuật
+## 24. Engineering Decision Process
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Làm rõ mục tiêu:** ai dùng hệ thống, thao tác quan trọng nào và hậu quả khi lỗi.
-2. **Đặt ngưỡng đo:** latency, throughput, availability, RPO, RTO, ngân sách và giới hạn bảo mật.
-3. **Xác định workload:** kích thước dữ liệu, tỷ lệ đọc/ghi, mức tải đỉnh, phân bố địa lý và tăng trưởng.
-4. **Liệt kê failure modes:** máy hỏng, mất mạng, hết dung lượng, credential bị lộ, lỗi triển khai hoặc dữ liệu sai.
-5. **Tạo một số phương án:** giữ thiết kế đơn giản trước, thêm thành phần khi có yêu cầu rõ.
-6. **Ước lượng TCO và độ phức tạp:** tính cả vận hành, giám sát, cập nhật và phục hồi.
-7. **Đo bằng prototype hoặc benchmark:** kiểm tra giả định quan trọng thay vì chỉ dựa trên thông số quảng cáo.
-8. **Kiểm tra bảo mật và khôi phục:** thử quyền truy cập, backup restore, failover và xử lý sự cố.
-9. **Ghi lại quyết định:** nêu lựa chọn, lý do, phương án bị loại và điều kiện khiến quyết định cần xem lại.
-10. **Theo dõi sau triển khai:** so sánh số liệu thực tế với SLO, ngân sách và giả định ban đầu.
+1. **Clarify goals:** who uses the system, which operations are critical, and what happens on failure.
+2. **Set measurable targets:** latency, throughput, availability, RPO, RTO, budget, and security limits.
+3. **Characterize the workload:** data sizes, read/write ratios, peak load, geographic distribution, and growth.
+4. **Enumerate failure modes:** machine crashes, network partitions, disk full, leaked credentials, bad deploys, or corrupt data.
+5. **Draft candidate options:** start simple, adding components only for clear requirements.
+6. **Estimate TCO and complexity:** include operations, monitoring, updates, and recovery.
+7. **Test with prototypes or benchmarks:** validate critical assumptions rather than trusting vendor marketing specs.
+8. **Verify security and recovery:** test access controls, backup restores, failovers, and incident response.
+9. **Document the decision:** record the choice, rationale, rejected options, and triggers for revisiting.
+10. **Monitor post-launch:** compare real metrics against SLOs, budgets, and initial assumptions.
 
-Một bản ghi quyết định kiến trúc (Architecture Decision Record, ADR) ngắn giúp nhóm hiểu vì sao chọn phương án và tránh lặp lại tranh luận khi người tham gia thay đổi.
+A brief Architecture Decision Record (ADR) helps teams remember why a choice was made and prevents repeating debates when team members rotate.
 
-## 25. Khi nào nên tối ưu và khi nào nên giữ đơn giản?
+## 25. When to Optimize and When to Keep It Simple?
 
-Tối ưu đáng làm khi:
+Optimization is worth doing when:
 
-- Đã đo được bottleneck lặp lại.
-- Bottleneck ảnh hưởng một SLO hoặc chi phí đáng kể.
-- Có cách đo trước/sau đáng tin cậy.
-- Lợi ích dự kiến lớn hơn chi phí triển khai và bảo trì.
-- Nhóm hiểu được rủi ro và có thể kiểm thử thay đổi.
+- A reproducible bottleneck has been measured.
+- The bottleneck threatens an SLO or significant cost.
+- Reliable before/after measurements exist.
+- Expected gains outweigh implementation and maintenance cost.
+- The team understands the risks and can test the change.
 
-Nên giữ thiết kế đơn giản khi:
+Keep the design simple when:
 
-- Chưa có dữ liệu chứng minh vấn đề.
-- Tải hiện tại thấp hơn nhiều giới hạn hệ thống.
-- Tối ưu làm tăng trạng thái hoặc đường lỗi khó kiểm soát.
-- Lợi ích chỉ xuất hiện trong tình huống hiếm và không quan trọng.
-- Một lựa chọn chuẩn, được hỗ trợ tốt đã đáp ứng yêu cầu.
+- No data proves a problem exists.
+- Current load sits far below system limits.
+- Optimization adds hard-to-verify states or failure paths.
+- Gains only appear in rare, non-critical edge cases.
+- A standard, well-supported choice already meets requirements.
 
-Tối ưu quá sớm có thể tạo mã khó hiểu và khóa hệ thống vào một giả định về workload. Nhưng trì hoãn tối ưu vô thời hạn cũng không hợp lý nếu số liệu cho thấy chi phí hoặc độ trễ đã vượt ngưỡng.
+Premature optimization yields obscure code and locks the system into workload assumptions. Waiting forever, however, is equally unwise once metrics show costs or latency breaching limits.
 
-## 26. Những sai lầm thường gặp khi đánh giá tradeoff
+## 26. Common Mistakes When Evaluating Tradeoffs
 
-- **Tối đa hóa một chỉ số:** tốc độ tăng nhưng chi phí, lỗi hoặc vận hành trở nên không chấp nhận được.
-- **Dùng trung bình thay cho phân phối:** latency trung bình tốt nhưng p99 rất xấu.
-- **Bỏ qua chi phí vận hành:** giải pháp mua rẻ nhưng khó cập nhật, giám sát và khôi phục.
-- **Nhầm replication với backup:** xóa nhầm hoặc dữ liệu hỏng được sao chép sang mọi replica.
-- **Retry vô hạn:** làm dependency đang lỗi quá tải thêm.
-- **Mã hóa mà không quản lý khóa:** dữ liệu được mã hóa nhưng khóa bị lộ hoặc không thể khôi phục.
-- **Tách microservices quá sớm:** tăng network call và vận hành trước khi có nhu cầu.
-- **Bỏ qua quyền riêng tư của telemetry:** log giúp debug nhưng chứa token hoặc dữ liệu cá nhân.
-- **Đánh giá bảo mật chỉ bằng checklist:** không xác định tài sản, đối thủ và đường tấn công thực tế.
-- **Không kiểm tra restore/failover:** có backup hoặc replica nhưng chưa chứng minh khôi phục được.
-- **Không ghi lại quyết định:** nhóm sau không hiểu giả định và lặp lại các lựa chọn cũ.
+- **Maximizing a single metric:** speed rises while cost, errors, or ops burden become unacceptable.
+- **Using averages instead of distributions:** mean latency looks fine while p99 is terrible.
+- **Ignoring operational cost:** cheap upfront tools prove costly to patch, monitor, and recover.
+- **Confusing replication with backups:** accidental deletes or corrupt writes replicate everywhere.
+- **Unbounded retries:** piles load onto already degraded dependencies.
+- **Encrypting without key management:** data is encrypted yet keys leak or become unrecoverable.
+- **Splitting microservices too early:** adds network calls and ops overhead before real need arises.
+- **Ignoring telemetry privacy:** debug logs leak tokens or personal data.
+- **Checking security by checklist alone:** neglecting real assets, adversaries, and attack paths.
+- **Never testing restore/failover:** backups or replicas exist on paper yet fail during incidents.
+- **Not documenting decisions:** future engineers miss assumptions and repeat old mistakes.
 
-## 27. Checklist đánh giá một quyết định hệ thống
+## 27. Checklist for Reviewing a System Decision
 
-Trước khi chấp nhận một thiết kế, hãy trả lời:
+Before accepting a design, answer:
 
-- Chức năng và người dùng chính là gì?
-- Thuộc tính chất lượng nào là bắt buộc, thuộc tính nào chỉ là ưu tiên?
-- Latency, throughput và tail latency được đo ở đâu?
-- TCO đã tính hạ tầng, nhân lực, năng lượng, thay đổi và sự cố chưa?
-- Những lỗi nào hệ thống phải chịu được?
-- RPO, RTO và availability objective là bao nhiêu?
-- Dữ liệu nào nhạy cảm và ai được quyền truy cập?
-- Khóa, credential và audit log được quản lý thế nào?
-- Có thể hiểu và vận hành hệ thống bằng runbook rõ ràng không?
-- Phương án có thêm thành phần nào mà chưa có nhu cầu thực tế?
-- Các giả định quan trọng đã được benchmark hoặc thử nghiệm chưa?
-- Điều kiện nào sẽ khiến nhóm xem lại quyết định?
+- What are the core functions and primary users?
+- Which quality attributes are mandatory, and which are nice-to-have?
+- Where are latency, throughput, and tail latency measured?
+- Does TCO include infrastructure, staffing, power, changes, and incidents?
+- Which failures must the system withstand?
+- What are the RPO, RTO, and availability objectives?
+- Which data is sensitive and who may access it?
+- How are keys, credentials, and audit logs managed?
+- Can the system be understood and operated using clear runbooks?
+- Does the option add components without a real requirement?
+- Have critical assumptions been benchmarked or tested?
+- What conditions would prompt the team to revisit this decision?
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- Thiết kế hệ thống luôn có đánh đổi giữa tốc độ, chi phí, độ tin cậy, bảo mật và tính đơn giản.
-- Yêu cầu chất lượng phải đo được bằng latency, throughput, availability, RPO, RTO, ngân sách hoặc tiêu chí bảo mật cụ thể.
-- Pareto frontier mô tả các phương án mà không thể cải thiện một tiêu chí nếu không làm tiêu chí khác xấu đi.
-- Performance gồm latency, throughput, tail latency và mức sử dụng tài nguyên.
-- TCO gồm xây dựng, hạ tầng, giấy phép, vận hành, thay đổi và chi phí sự cố.
-- Reliability, availability, durability và recoverability là các thuộc tính khác nhau.
-- Redundancy tăng khả năng chịu lỗi nhưng làm tăng chi phí và độ phức tạp; replication không thay backup.
-- Timeout, retry, backoff, circuit breaker và idempotency cần phối hợp để tránh retry storm.
-- Bảo mật có thể thêm chi phí xử lý và vận hành, nhưng phải được thiết kế theo threat model và mức rủi ro.
-- Trong hệ phân tán, consistency, latency và availability phụ thuộc mô hình dữ liệu và hành vi khi network partition.
-- Microservices có thể giúp mở rộng độc lập nhưng chuyển thêm độ phức tạp sang giao tiếp và vận hành.
-- Observability cần cân bằng giá trị điều tra với chi phí, retention và quyền riêng tư.
-- Tối ưu nên dựa trên số liệu và bottleneck đã xác định.
-- Quyết định kỹ thuật tốt cần nêu rõ mục tiêu, ràng buộc, bằng chứng, rủi ro và điều kiện xem xét lại.
-
+- System design always trades off among speed, cost, reliability, security, and simplicity.
+- Quality requirements must be measurable using concrete latency, throughput, availability, RPO, RTO, budget, or security criteria.
+- The Pareto frontier describes options where no criterion can improve without degrading another.
+- Performance encompasses latency, throughput, tail latency, and resource utilization.
+- TCO includes build, infrastructure, licensing, operations, change, and incident costs.
+- Reliability, availability, durability, and recoverability are distinct properties.
+- Redundancy improves fault tolerance at the expense of cost and complexity; replication does not replace backups.
+- Timeouts, retries, backoff, circuit breakers, and idempotency must work together to prevent retry storms.
+- Security can add compute and operational overhead, yet must be designed around threat models and risk levels.
+- In distributed systems, consistency, latency, and availability depend on data models and behavior during network partitions.
+- Microservices enable independent scaling while shifting complexity into communication and operations.
+- Observability must balance diagnostic value against cost, retention, and privacy.
+- Optimization should target measured, confirmed bottlenecks.
+- Sound engineering decisions state clear goals, constraints, evidence, risks, and review triggers.

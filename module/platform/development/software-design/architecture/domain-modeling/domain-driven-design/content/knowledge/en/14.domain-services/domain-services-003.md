@@ -1,80 +1,80 @@
-# Đặt tên dịch vụ bằng hoạt động nghiệp vụ có ý nghĩa
+# Naming Services After Meaningful Business Operations
 
-Trong Domain-Driven Design (DDD), một số quy tắc nghiệp vụ không thuộc tự nhiên về một entity hoặc value object cụ thể. Chúng có thể liên quan đến nhiều đối tượng, thể hiện một phép tính hoặc một quyết định của miền, nhưng bản thân hoạt động đó vẫn có ý nghĩa nghiệp vụ rõ ràng. Khi ấy, nhóm có thể mô hình hóa hoạt động bằng **domain service (dịch vụ miền)**.
+In Domain-Driven Design (DDD), some business rules do not naturally belong to a specific entity or value object. They may involve multiple objects, represent a calculation, or express a domain decision, yet the operation itself still carries clear business meaning. In such cases, the team can model the operation as a **domain service**.
 
-Một domain service tốt được đặt tên bằng ngôn ngữ mà chuyên gia nghiệp vụ và nhóm phát triển cùng hiểu. Tên cần cho biết dịch vụ thực hiện hoạt động gì, trên khái niệm nào và trong phạm vi nghiệp vụ nào. Những tên chung chung như `Helper`, `Manager`, `Processor` hoặc `BusinessService` không nói rõ ý định và thường che giấu trách nhiệm thực sự.
+A well-designed domain service is named in the language understood by both domain experts and the development team. Its name should state what operation the service performs, on which concepts, and within which business scope. Generic names like `Helper`, `Manager`, `Processor`, or `BusinessService` do not clarify intent and often conceal true responsibilities.
 
-Đặt tên chính xác không chỉ giúp mã nguồn dễ đọc. Nó còn giúp nhóm nhận ra quy tắc nào đang được mô hình hóa, phân biệt domain service với application service và dịch vụ hạ tầng, đồng thời giữ cho thiết kế phản ánh ngôn ngữ chung của bounded context.
+Accurate naming does more than make source code readable. It helps the team recognize which rule is being modeled, distinguish a domain service from an application service and an infrastructure service, and keep the design aligned with the Ubiquitous Language of the bounded context.
 
-## 1. Domain service biểu diễn một hoạt động nghiệp vụ
+## 1. A Domain Service Represents a Business Operation
 
-Trong DDD, service là một thao tác có ý nghĩa được cung cấp như một hành vi riêng. Service thường không có danh tính và trạng thái vòng đời như entity. Một domain service thường không giữ trạng thái nghiệp vụ riêng giữa các lần gọi; nó nhận dữ liệu miền, thực hiện một quy tắc hoặc phép tính và trả về kết quả miền.
+In DDD, a service is a meaningful operation offered as a standalone behavior. A service usually has no identity and no lifecycle state like an entity. A domain service typically holds no business state of its own between calls; it accepts domain data, applies a rule or calculation, and returns a domain result.
 
-Ví dụ:
+Examples:
 
-- Tính giá cuối cùng của một đơn hàng theo phân khúc khách hàng và chính sách khuyến mại.
-- Đánh giá một hồ sơ có đủ điều kiện cấp tín dụng hay không.
-- Tính phí vận chuyển dựa trên địa chỉ, khối lượng và phương thức giao hàng.
-- Xác định tỷ giá quy đổi theo chính sách của miền tại một thời điểm.
-- Phân bổ khoản thanh toán cho các hóa đơn theo quy tắc kế toán.
+- Calculating the final price of an order based on customer segment and promotion policies.
+- Assessing whether an application is eligible for credit.
+- Calculating shipping fees based on address, weight, and delivery method.
+- Determining a currency exchange rate according to domain policy at a point in time.
+- Allocating a payment across invoices according to accounting rules.
 
-Những hoạt động này có thể liên quan đến nhiều khái niệm. Không có entity đơn lẻ nào sở hữu toàn bộ quy tắc một cách tự nhiên. Đặt hoạt động vào một domain service giúp mô hình diễn đạt rõ trách nhiệm thay vì buộc một entity phải biết quá nhiều về các đối tượng khác.
+These operations may involve multiple concepts. No single entity naturally owns the entire rule. Placing the operation in a domain service allows the model to express responsibility clearly instead of forcing an entity to know too much about other objects.
 
-### 1.1. Domain service không phải nơi chứa mọi logic khó
+### 1.1. A Domain Service Is Not Where Every Difficult Logic Goes
 
-Không nên tạo domain service chỉ vì một phương thức có nhiều dòng lệnh hoặc một entity đã có nhiều phương thức. Trước tiên hãy hỏi hành vi đó có thuộc về một entity hoặc value object nào không.
+Do not create a domain service simply because a method has many lines of code or an entity already has many methods. First ask whether the behavior belongs to an entity or value object.
 
-Ví dụ, việc một tài khoản kiểm tra số dư của chính nó trước khi rút tiền là hành vi tự nhiên của `Account`. Nếu tạo `AccountHelper.withdraw(account, amount)` để thay đổi số dư, nhóm đã đưa hành vi ra khỏi đối tượng sở hữu invariant và làm yếu đi khả năng bảo vệ trạng thái.
+For example, an account checking its own balance before a withdrawal is a natural behavior of `Account`. Creating `AccountHelper.withdraw(account, amount)` to mutate the balance strips the behavior from the object that owns the invariant and weakens state protection.
 
-Ngược lại, việc xác định mức chiết khấu cho một đơn hàng dựa trên hồ sơ khách hàng, các dòng sản phẩm và chính sách khuyến mại có thể không thuộc riêng `Customer`, `Product` hay `Order`. Đây là ứng viên phù hợp cho một domain service hoặc một policy trong miền.
+Conversely, determining the discount rate for an order based on customer profile, product lines, and promotion policies may not belong solely to `Customer`, `Product`, or `Order`. This is a suitable candidate for a domain service or a policy in the domain.
 
-### 1.2. Service được nhận diện bằng hành vi
+### 1.2. A Service Is Identified by Behavior
 
-Entity được nhận diện bằng danh tính; value object được nhận diện bằng giá trị; domain service được nhận diện bằng hoạt động mà nó cung cấp. Vì vậy, tên domain service cần làm rõ hành vi hoặc quyết định nghiệp vụ, thay vì mô tả dữ liệu mà nó đang xử lý.
+An entity is identified by identity; a value object is identified by value; a domain service is identified by the operation it provides. Therefore, a domain service's name must clarify the business behavior or decision rather than describing the data it processes.
 
-Tên `OrderPricingService` gợi ra hoạt động định giá đơn hàng. Tên `OrderDataProcessor` chỉ nói rằng có dữ liệu đơn hàng được xử lý, nhưng không cho biết quy tắc nào đang được áp dụng hoặc kết quả có ý nghĩa gì.
+The name `OrderPricingService` suggests the operation of pricing an order. The name `OrderDataProcessor` only states that order data is processed, without indicating which rule is applied or what the result means.
 
-## 2. Vì sao tên dịch vụ cần gắn với ngôn ngữ nghiệp vụ?
+## 2. Why Should Service Names Be Tied to Business Language?
 
-Tên trong domain model là một phần của Ubiquitous Language (ngôn ngữ chung). Khi chuyên gia nói “đánh giá điều kiện tín dụng”, mã nguồn nên có một khái niệm dễ liên hệ với hoạt động đó. Nếu mã chỉ có `CustomerManager.check()`, người đọc phải mở implementation để đoán xem nó kiểm tra điều kiện mua chịu, trạng thái hồ sơ hay tính hợp lệ của dữ liệu.
+Names in a domain model are part of the Ubiquitous Language. When domain experts say “assess credit eligibility,” the source code should have a concept easily linked to that operation. If the code only has `CustomerManager.check()`, readers must open the implementation to guess whether it checks credit eligibility, profile status, or data validity.
 
-Tên nghiệp vụ rõ ràng mang lại một số lợi ích:
+Clear business names bring several benefits:
 
-- **Làm rõ ý định:** người đọc biết dịch vụ đang đưa ra quyết định hoặc thực hiện phép tính nào.
-- **Giảm mơ hồ:** các hoạt động gần nhau như tính giá, áp dụng giảm giá và xác nhận giá có thể được phân biệt.
-- **Hỗ trợ trao đổi:** chuyên gia nghiệp vụ có thể đọc tên trong sơ đồ hoặc mã và xác nhận nó có đúng thuật ngữ không.
-- **Giới hạn trách nhiệm:** tên cụ thể giúp phát hiện một service đang làm quá nhiều việc không liên quan.
-- **Dễ kiểm thử:** tên hoạt động gợi ra các tình huống nghiệp vụ và kết quả cần xác nhận.
-- **Dễ thay đổi:** khi chính sách đổi, nhóm dễ tìm nơi mô hình hóa hành vi đó.
+- **Clarifying intent:** readers know which decision the service makes or which calculation it performs.
+- **Reducing ambiguity:** closely related operations such as calculating price, applying discounts, and confirming price can be distinguished.
+- **Supporting communication:** domain experts can read names in diagrams or code and confirm whether the terminology is accurate.
+- **Scoping responsibility:** specific names make it easier to spot when a service is doing too many unrelated things.
+- **Improving testability:** operation names suggest business scenarios and outcomes to verify.
+- **Easing change:** when a policy changes, the team can easily locate where that behavior is modeled.
 
-Một tên tốt không cần dài. Nó cần đủ cụ thể để người đọc hiểu đúng trách nhiệm trong bounded context hiện tại.
+A good name does not need to be long. It needs to be specific enough for readers to understand the exact responsibility within the current bounded context.
 
-## 3. Cách đặt tên domain service
+## 3. How to Name a Domain Service
 
-Không có một mẫu tên duy nhất bắt buộc cho mọi ngôn ngữ lập trình. Tuy nhiên, có thể dùng một số nguyên tắc để tạo tên nhất quán.
+There is no single mandatory naming template for every programming language. However, several principles help produce consistent names.
 
-### 3.1. Bắt đầu từ động từ hoặc hoạt động nghiệp vụ
+### 3.1. Start with a Business Verb or Operation
 
-Hãy hỏi chuyên gia: “Dịch vụ này đang làm gì?”. Câu trả lời thường chứa động từ nghiệp vụ như:
+Ask the domain expert: “What is this service doing?” The answer usually contains a business verb such as:
 
-- `calculate` — tính toán.
-- `assess` — đánh giá.
-- `allocate` — phân bổ.
-- `authorize` — cấp phép hoặc chấp thuận.
-- `determine` — xác định.
-- `convert` — quy đổi.
-- `reconcile` — đối soát.
-- `quote` — đưa ra báo giá.
-- `schedule` — lập lịch.
-- `classify` — phân loại.
+- `calculate`
+- `assess`
+- `allocate`
+- `authorize`
+- `determine`
+- `convert`
+- `reconcile`
+- `quote`
+- `schedule`
+- `classify`
 
-Chọn động từ phản ánh đúng ý nghĩa. Ví dụ, `assessCreditEligibility` diễn đạt việc đánh giá điều kiện tín dụng; `validateCustomer` quá rộng vì không nói rõ tiêu chí nào đang được kiểm tra.
+Choose a verb that reflects the true meaning. For example, `assessCreditEligibility` expresses evaluating credit eligibility; `validateCustomer` is too broad because it does not say which criteria are being checked.
 
-### 3.2. Nêu rõ đối tượng hoặc kết quả của hoạt động
+### 3.2. State the Target Object or Result of the Operation
 
-Động từ đơn lẻ thường chưa đủ. Tên cần cho biết hành động áp dụng lên khái niệm nào hoặc tạo ra kết quả gì.
+A verb alone is rarely enough. The name should state which concept the action applies to or what result it produces.
 
-| Tên mơ hồ | Tên diễn đạt hoạt động nghiệp vụ rõ hơn |
+| Vague Name | Name Expressing Business Operation More Clearly |
 | --- | --- |
 | `process()` | `calculateOrderPrice()` |
 | `checkCustomer()` | `assessCreditEligibility()` |
@@ -83,118 +83,118 @@ Chọn động từ phản ánh đúng ý nghĩa. Ví dụ, `assessCreditEligibi
 | `convert()` | `convertOrderCurrency()` |
 | `manageShipping()` | `calculateShippingFee()` |
 
-Tên được cải thiện giúp người đọc hiểu mục đích mà không cần biết chi tiết kỹ thuật bên trong.
+The improved names help readers understand the purpose without knowing internal technical details.
 
-### 3.3. Dùng thuật ngữ của bounded context
+### 3.3. Use the Terminology of the Bounded Context
 
-Một từ có thể có ý nghĩa khác nhau giữa các bounded context. Ví dụ, “khách hàng” trong bán hàng có thể là người mua, còn trong thanh toán có thể là chủ thể chịu nghĩa vụ trả tiền. Domain service phải sử dụng thuật ngữ của context mà nó thuộc về.
+A word can have different meanings across bounded contexts. For example, “customer” in sales may mean the buyer, while in billing it may mean the party obligated to pay. A domain service must use the terminology of the context to which it belongs.
 
-Nếu context thanh toán dùng khái niệm `PayerAccount`, tên `assessPayerCreditLimit` có thể phù hợp hơn `checkCustomer`. Nếu context bán hàng dùng `Buyer`, tên `calculateBuyerDiscount` có thể phản ánh đúng ngôn ngữ hơn.
+If the billing context uses the concept `PayerAccount`, `assessPayerCreditLimit` may be more appropriate than `checkCustomer`. If the sales context uses `Buyer`, `calculateBuyerDiscount` may reflect the language better.
 
-Không nên đưa tên của một context khác vào service chỉ vì hai context cùng tham chiếu một người hoặc tổ chức ngoài đời. Nếu cần trao đổi, hãy dùng hợp đồng và mô hình chuyển đổi tại ranh giới.
+Do not bring another context's name into a service just because both contexts refer to the same real-world person or organization. If communication is needed, use contracts and translation models at the boundary.
 
-### 3.4. Dùng hậu tố theo bản chất trách nhiệm
+### 3.4. Choose Suffixes Based on the Nature of the Responsibility
 
-Hậu tố `Service` thường được dùng cho domain service, nhưng một số tên khác có thể diễn đạt chính xác hơn:
+The `Service` suffix is commonly used for domain services, though other names can express the intent more accurately:
 
-| Hậu tố hoặc dạng tên | Khi phù hợp | Ví dụ |
+| Suffix or Name Form | When Appropriate | Example |
 | --- | --- | --- |
-| `...Service` | Một hoạt động miền có ý nghĩa, có thể kết hợp nhiều khái niệm | `OrderPricingService` |
-| `...Policy` | Một chính sách quyết định điều gì được phép hoặc điều kiện nào áp dụng | `CreditApprovalPolicy` |
-| `...Calculator` | Một phép tính có đầu vào và kết quả rõ | `ShippingFeeCalculator` |
-| `...Allocator` | Phân bổ một nguồn lực hoặc khoản tiền theo quy tắc | `PaymentAllocator` |
-| `...Specification` | Một điều kiện nghiệp vụ có thể đánh giá trên đối tượng | `EligibleForDiscountSpecification` |
-| `...Resolver` | Xác định hoặc chọn một kết quả theo quy tắc | `ApplicableTaxRateResolver` |
+| `...Service` | A meaningful domain operation, possibly combining multiple concepts | `OrderPricingService` |
+| `...Policy` | A policy deciding what is allowed or which condition applies | `CreditApprovalPolicy` |
+| `...Calculator` | A calculation with clear inputs and results | `ShippingFeeCalculator` |
+| `...Allocator` | Allocating a resource or monetary amount according to rules | `PaymentAllocator` |
+| `...Specification` | A business condition that can be evaluated against an object | `EligibleForDiscountSpecification` |
+| `...Resolver` | Determining or selecting a result according to rules | `ApplicableTaxRateResolver` |
 
-Đây là gợi ý về ngữ nghĩa, không phải quy định đặt tên cứng. Một `Policy` hoặc `Specification` có thể được mô hình hóa như một đối tượng riêng thay vì service thông thường. Hãy chọn tên theo cách chuyên gia mô tả trách nhiệm và cách nhóm muốn biểu diễn nó.
+These are semantic suggestions, not rigid naming rules. A `Policy` or `Specification` can be modeled as its own object rather than a typical service. Choose names according to how domain experts describe the responsibility and how the team wants to represent it.
 
-### 3.5. Tên lớp và tên phương thức cần bổ sung cho nhau
+### 3.5. Class Name and Method Name Should Complement Each Other
 
-Tên lớp nên thể hiện phạm vi trách nhiệm; tên phương thức thể hiện hành động cụ thể. Tránh lặp từ không cần thiết hoặc để cả hai tên đều chung chung.
+The class name should express the scope of responsibility; the method name should express the specific action. Avoid unnecessary word repetition or letting both names become generic.
 
-Ví dụ:
+Example:
 
 ```java
 public final class OrderPricingService {
     public PriceQuote calculateQuote(OrderPricingInput input) {
-        // Áp dụng quy tắc định giá của miền.
+        // Apply domain pricing rules.
     }
 }
 ```
 
-Tên `OrderPricingService` cho biết nhóm quy tắc mà service phụ trách. Phương thức `calculateQuote` nêu rõ hoạt động được yêu cầu và kết quả trả về.
+The name `OrderPricingService` indicates the group of rules the service owns. The method `calculateQuote` clearly states the requested operation and the returned result.
 
-Nếu service chỉ có một hoạt động duy nhất, tên phương thức vẫn nên đủ rõ khi được đọc trong ngữ cảnh sử dụng: `pricingService.calculateQuote(input)` dễ hiểu hơn `pricingService.execute(input)`.
+Even if a service has only one operation, the method name should still read clearly at the call site: `pricingService.calculateQuote(input)` is easier to understand than `pricingService.execute(input)`.
 
-## 4. Phân biệt domain service với application service
+## 4. Distinguishing Domain Services from Application Services
 
-Đây là điểm quan trọng vì cả hai đều có thể mang hậu tố `Service`, nhưng phục vụ các mục đích khác nhau.
+This is crucial because both may carry the `Service` suffix yet serve different purposes.
 
-**Domain service** biểu diễn quy tắc hoặc hoạt động thuộc miền nghiệp vụ. Nó dùng ngôn ngữ domain, làm việc với khái niệm miền và không nên phụ thuộc vào giao thức hoặc framework cụ thể.
+A **domain service** represents a rule or operation belonging to the business domain. It uses domain language, operates on domain concepts, and should not depend on specific protocols or frameworks.
 
-**Application service** điều phối một use case. Nó tải dữ liệu cần thiết qua repository, gọi hành vi trên entity hoặc domain service, quản lý transaction theo ranh giới ứng dụng và phối hợp các bước cần thiết. Application service không nên trở thành nơi chứa các quy tắc miền chỉ vì nó thuận tiện để viết.
+An **application service** orchestrates a use case. It loads necessary data via repositories, invokes behaviors on entities or domain services, manages transactions along application boundaries, and coordinates required steps. An application service should not become a home for domain rules simply because it is convenient to write them there.
 
-| Tiêu chí | Domain service | Application service |
+| Criterion | Domain Service | Application Service |
 | --- | --- | --- |
-| Trọng tâm | Quy tắc hoặc hoạt động nghiệp vụ | Điều phối một use case |
-| Ngôn ngữ | Thuật ngữ miền và hành vi nghiệp vụ | Command, query, use case và luồng ứng dụng |
-| Công việc điển hình | Tính giá, đánh giá điều kiện, phân bổ khoản thanh toán | Tải aggregate, gọi domain behavior, lưu kết quả, phát thông báo |
-| Trạng thái | Thường không giữ trạng thái nghiệp vụ riêng | Thường không giữ trạng thái giữa các request |
-| Persistence | Không nên tự quản lý vòng đời lưu trữ của aggregate | Thường dùng repository qua các abstraction |
-| Ví dụ tên | `OrderPricingService`, `CreditApprovalPolicy` | `PlaceOrderService`, `ApproveCreditApplicationUseCase` |
+| Focus | Business rules or operations | Orchestrating a use case |
+| Language | Domain terms and business behaviors | Commands, queries, use cases, and application flows |
+| Typical work | Calculating prices, evaluating conditions, allocating payments | Loading aggregates, calling domain behavior, saving results, publishing notifications |
+| State | Usually holds no business state of its own | Usually holds no state between requests |
+| Persistence | Should not manage aggregate persistence lifecycles itself | Usually uses repositories through abstractions |
+| Example names | `OrderPricingService`, `CreditApprovalPolicy` | `PlaceOrderService`, `ApproveCreditApplicationUseCase` |
 
-Ví dụ, `OrderPricingService` tính báo giá theo chính sách miền. `PlaceOrderService` tải thông tin khách và sản phẩm, gọi dịch vụ định giá, tạo aggregate `Order`, lưu đơn và điều phối các bước của use case.
+For example, `OrderPricingService` calculates a quote according to domain policy. `PlaceOrderService` loads customer and product data, calls the pricing service, creates the `Order` aggregate, saves the order, and coordinates the use case steps.
 
-Không nên gọi một lớp là `OrderService` nếu nó vừa tính giá, vừa lưu database, vừa gửi email, vừa gọi cổng thanh toán. Tên rộng như vậy thường che giấu việc nhiều trách nhiệm đang bị trộn lẫn.
+Do not name a class `OrderService` if it calculates prices, saves to the database, sends emails, and calls a payment gateway. Such a broad name often conceals multiple mixed responsibilities.
 
-## 5. Phân biệt domain service với dịch vụ hạ tầng
+## 5. Distinguishing Domain Services from Infrastructure Services
 
-Một service trong hệ thống không nhất thiết là domain service. Dịch vụ hạ tầng cung cấp khả năng kỹ thuật như gửi email, đọc đồng hồ hệ thống, lưu file hoặc gọi API bên ngoài.
+Not every service in a system is a domain service. Infrastructure services provide technical capabilities such as sending emails, reading the system clock, storing files, or calling external APIs.
 
-Ví dụ:
+Examples:
 
-- `EmailSender` gửi email qua SMTP hoặc nhà cung cấp.
-- `SystemClock` cung cấp thời gian hiện tại.
-- `PaymentGatewayClient` gọi API thanh toán.
-- `FileStorage` lưu và tải tệp.
+- `EmailSender` sends emails via SMTP or a provider.
+- `SystemClock` provides the current time.
+- `PaymentGatewayClient` calls a payment API.
+- `FileStorage` saves and retrieves files.
 
-Các thành phần này có thể được ứng dụng sử dụng thông qua port và adapter. Chúng không tự động trở thành domain service chỉ vì được inject vào một lớp trong domain.
+These components can be used by the application through ports and adapters. They do not automatically become domain services simply because they are injected into a class in the domain.
 
-Hãy phân biệt:
+Distinguish them clearly:
 
-| Tên | Bản chất | Vị trí thường gặp |
+| Name | Nature | Typical Location |
 | --- | --- | --- |
-| `CreditEligibilityPolicy` | Quy tắc xác định khách có đủ điều kiện tín dụng | Domain model |
-| `ApproveCreditApplicationService` | Điều phối use case phê duyệt hồ sơ | Application layer |
-| `CreditBureauClient` | Gọi dịch vụ dữ liệu tín dụng bên ngoài | Infrastructure adapter |
-| `SystemClock` | Cung cấp thời gian từ hệ thống | Infrastructure adapter qua clock port |
+| `CreditEligibilityPolicy` | Rule determining whether a customer is eligible for credit | Domain model |
+| `ApproveCreditApplicationService` | Orchestrates the application approval use case | Application layer |
+| `CreditBureauClient` | Calls an external credit data service | Infrastructure adapter |
+| `SystemClock` | Provides time from the system | Infrastructure adapter via clock port |
 
-Nếu quy tắc tín dụng cần dữ liệu từ một dịch vụ bên ngoài, application service có thể lấy dữ liệu qua output port rồi truyền dữ liệu đã được diễn giải vào domain service. Cách tổ chức cụ thể phụ thuộc vào nơi sở hữu quy tắc và độ ổn định của thông tin.
+If a credit rule needs data from an external service, the application service can fetch the data through an output port and pass the interpreted data into the domain service. The specific organization depends on where the rule is owned and how stable the information is.
 
-## 6. Khi nào nên tạo domain service?
+## 6. When Should You Create a Domain Service?
 
-Một hoạt động có thể phù hợp với domain service khi các điều kiện sau xuất hiện:
+An operation may fit a domain service when the following conditions appear:
 
-1. Hoạt động có ý nghĩa nghiệp vụ rõ và chuyên gia có thể diễn đạt bằng một thuật ngữ.
-2. Quy tắc không thuộc tự nhiên về một entity hoặc value object cụ thể.
-3. Hoạt động có thể liên quan đến nhiều khái niệm miền hoặc thể hiện một phép tính/quyết định độc lập.
-4. Đặt hành vi vào service giúp giữ trách nhiệm của entity rõ ràng mà không làm mất khả năng bảo vệ invariant.
+1. The operation has clear business meaning and experts can express it with a term.
+2. The rule does not naturally belong to a specific entity or value object.
+3. The operation involves multiple domain concepts or expresses an independent calculation/decision.
+4. Placing the behavior in a service keeps entity responsibilities clear without losing invariant protection.
 
-Ví dụ, tính giá một đơn có thể cần hồ sơ khách hàng, các dòng hàng, chính sách giá và chương trình khuyến mại. Không nên buộc `Customer` phải biết cách định giá mọi sản phẩm hoặc buộc `Product` phải biết toàn bộ thông tin đơn hàng. `OrderPricingService` có thể biểu diễn hoạt động này.
+For example, pricing an order may require the customer profile, line items, pricing policy, and promotion campaigns. You should not force `Customer` to know how to price every product, or force `Product` to know full order details. `OrderPricingService` can represent this operation.
 
-Ngược lại, nếu hành vi chỉ thay đổi trạng thái nội bộ của một entity và phụ thuộc vào invariant của chính entity đó, hãy đặt hành vi trên entity. Ví dụ `order.cancel(reason)` thường tự nhiên hơn `OrderCancellationService.cancel(order, reason)` nếu việc hủy là hành vi của chính đơn hàng.
+Conversely, if a behavior only changes the internal state of an entity and depends on that entity's own invariants, place the behavior on the entity. For example, `order.cancel(reason)` is usually more natural than `OrderCancellationService.cancel(order, reason)` when cancellation is a behavior of the order itself.
 
-## 7. Ví dụ: định giá đơn hàng bằng domain service
+## 7. Example: Pricing an Order with a Domain Service
 
-Giả sử chính sách bán hàng quy định giá cuối cùng phụ thuộc vào:
+Suppose a sales policy states that the final price depends on:
 
-- Phân khúc của người mua.
-- Các sản phẩm và số lượng trong đơn.
-- Bảng giá có hiệu lực tại ngày đặt hàng.
-- Khuyến mại áp dụng cho từng dòng hoặc toàn đơn.
-- Giới hạn giảm giá tối đa theo chính sách.
+- The buyer's segment.
+- The products and quantities in the order.
+- The price list effective on the order date.
+- Promotions applicable to each line or the whole order.
+- Maximum discount limits under the policy.
 
-Không có entity nào trong số `Buyer`, `Product` hay `Order` sở hữu toàn bộ quy tắc này một cách tự nhiên. Nhóm có thể định nghĩa `OrderPricingService` để tính một `PriceQuote`.
+None of `Buyer`, `Product`, or `Order` naturally owns this entire rule. The team can define `OrderPricingService` to calculate a `PriceQuote`.
 
 ```java
 public record BuyerPricingProfile(
@@ -223,23 +223,23 @@ public record PriceQuote(
 
 public final class OrderPricingService {
     public PriceQuote calculateQuote(OrderPricingInput input) {
-        // 1. Kiểm tra dữ liệu miền cần cho định giá.
-        // 2. Tính subtotal theo các dòng hàng.
-        // 3. Áp dụng chính sách theo phân khúc người mua.
-        // 4. Kiểm tra điều kiện và giới hạn khuyến mại.
-        // 5. Trả về PriceQuote theo tiền tệ và quy tắc làm tròn.
+        // 1. Validate domain data needed for pricing.
+        // 2. Calculate subtotal across order lines.
+        // 3. Apply policy based on buyer segment.
+        // 4. Check promotion eligibility and limits.
+        // 5. Return PriceQuote according to currency and rounding rules.
         throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ```
 
-Các kiểu `BuyerPricingProfile`, `PricedOrderLine`, `PricingDate`, `PromotionCode`, `Money` và `PriceQuote` là kiểu miền hoặc dữ liệu đầu vào/đầu ra được định nghĩa theo ngôn ngữ của context. Đoạn mã cố ý để phần tính toán ở dạng chú thích vì công thức thực tế phụ thuộc chính sách của từng doanh nghiệp.
+The types `BuyerPricingProfile`, `PricedOrderLine`, `PricingDate`, `PromotionCode`, `Money`, and `PriceQuote` are domain types or input/output data defined in the context's language. The snippet intentionally leaves the calculation as comments because the actual formula depends on each business's policies.
 
-Tên `OrderPricingService.calculateQuote` cho biết rõ dịch vụ làm gì và tạo ra kết quả nào. Nếu chỉ đặt tên là `PricingHelper.execute`, người đọc không biết đó là tính báo giá, tính thuế, áp dụng chiết khấu hay cập nhật bảng giá.
+The name `OrderPricingService.calculateQuote` clearly states what the service does and what result it produces. If it were only named `PricingHelper.execute`, readers would not know whether it calculates a quote, calculates tax, applies a discount, or updates a price list.
 
-### 7.1. Application service điều phối domain service
+### 7.1. Application Service Orchestrating the Domain Service
 
-Application service chịu trách nhiệm tải thông tin cần thiết và lưu kết quả của use case:
+The application service is responsible for loading necessary information and saving the use case result:
 
 ```java
 public final class PlaceOrderService {
@@ -280,13 +280,13 @@ public final class PlaceOrderService {
 }
 ```
 
-Ví dụ cho thấy ranh giới trách nhiệm: application service điều phối dữ liệu và use case; domain service thực hiện quy tắc định giá; aggregate `Order` quản lý trạng thái và bất biến của đơn; repository lưu aggregate. Trong một hệ thống thật, nhóm cần xác định snapshot giá, transaction, tồn kho, thanh toán và các bước phối hợp khác.
+The example shows the responsibility boundaries: the application service orchestrates data and the use case; the domain service executes pricing rules; the `Order` aggregate manages order state and invariants; the repository persists the aggregate. In a real system, the team must define price snapshots, transactions, inventory, payments, and other coordination steps.
 
-## 8. Ví dụ: đánh giá điều kiện tín dụng
+## 8. Example: Assessing Credit Eligibility
 
-Giả sử một doanh nghiệp cho khách hàng mua chịu. Quyết định cấp tín dụng phụ thuộc vào hạn mức còn lại, tổng nghĩa vụ hiện tại, nhóm rủi ro và chính sách theo loại hợp đồng. Đây có thể là một quy tắc không thuộc riêng một entity.
+Suppose a business allows customers to buy on credit. The decision to grant credit depends on remaining credit limit, current total obligations, risk group, and policy by contract type. This may be a rule that does not belong to a single entity.
 
-Tên `CreditApprovalPolicy` hoặc `CreditEligibilityService` cho biết rõ đây là hoạt động đánh giá điều kiện tín dụng. Phương thức có thể là `assess(...)` và trả về một kết quả miền:
+The name `CreditApprovalPolicy` or `CreditEligibilityService` clearly indicates an operation that evaluates credit eligibility. The method can be `assess(...)` and return a domain result:
 
 ```java
 public record CreditAssessment(
@@ -301,175 +301,175 @@ public final class CreditApprovalPolicy {
             Money requestedAmount,
             CreditPolicyTerms terms
     ) {
-        // Đánh giá hạn mức, nghĩa vụ hiện tại và điều kiện chính sách.
+        // Evaluate credit limit, current obligations, and policy conditions.
         throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ```
 
-Kết quả `CreditAssessment` diễn đạt quyết định theo ngôn ngữ miền. Nó hữu ích hơn một boolean đơn giản nếu nghiệp vụ cần giải thích lý do từ chối, hạn mức còn lại hoặc điều kiện cần bổ sung.
+The `CreditAssessment` result expresses the decision in domain language. It is more useful than a simple boolean if the business needs to explain the rejection reason, remaining limit, or additional conditions required.
 
-Nếu quyết định tín dụng cần gọi một tổ chức đánh giá tín dụng bên ngoài, application service có thể lấy kết quả qua port, sau đó truyền dữ liệu cần thiết vào policy. `CreditApprovalPolicy` không nên tự tạo HTTP request hoặc biết endpoint của nhà cung cấp.
+If the credit decision needs to call an external credit rating agency, the application service can fetch the result via a port and then pass the required data into the policy. `CreditApprovalPolicy` should not build HTTP requests or know provider endpoints.
 
-## 9. Đặt tên phương thức và kiểu dữ liệu kết quả
+## 9. Naming Methods and Result Types
 
-Tên lớp tốt vẫn chưa đủ nếu phương thức có tên mơ hồ hoặc trả về kiểu dữ liệu không thể hiện ý nghĩa nghiệp vụ.
+A good class name is still not enough if methods have vague names or return data types that fail to express business meaning.
 
-### 9.1. Dùng động từ đúng với quyết định
+### 9.1. Use Verbs That Match the Decision
 
-Một số động từ có vẻ gần nghĩa nhưng thể hiện mức cam kết khác nhau:
+Several verbs look similar in meaning yet express different levels of commitment:
 
-- `assess` đánh giá điều kiện và đưa ra nhận định.
-- `approve` chấp thuận một yêu cầu theo thẩm quyền.
-- `authorize` cấp quyền hoặc cho phép một hành động.
-- `calculate` tính ra một giá trị.
-- `quote` đưa ra một báo giá có thể có thời hạn hoặc điều kiện.
-- `allocate` phân bổ một nguồn lực hoặc khoản tiền.
-- `reconcile` đối chiếu và xử lý chênh lệch.
+- `assess` evaluates conditions and forms an assessment.
+- `approve` approves a request under proper authority.
+- `authorize` grants permission or allows an action.
+- `calculate` computes a value.
+- `quote` provides a price quote that may carry an expiration or conditions.
+- `allocate` distributes a resource or monetary amount.
+- `reconcile` compares records and handles discrepancies.
 
-Ví dụ, `assessCreditEligibility()` có thể trả về kết quả đánh giá. `approveCredit()` thể hiện quyết định chấp thuận. Nếu service chỉ tính toán và chưa có quyền ra quyết định cuối cùng, không nên đặt tên là `approve`.
+For example, `assessCreditEligibility()` can return an assessment result. `approveCredit()` expresses an approval decision. If a service only performs evaluation and does not have authority to make the final decision, it should not be named `approve`.
 
-### 9.2. Trả về kiểu miền thay vì kiểu kỹ thuật chung chung
+### 9.2. Return Domain Types Instead of Generic Technical Types
 
-Nếu dịch vụ định giá trả về `double`, người gọi phải tự đoán tiền tệ, độ chính xác, chiết khấu và thuế đã được tính hay chưa. Một kiểu `PriceQuote` hoặc `Money` có thể thể hiện rõ hơn ý nghĩa của kết quả.
+If a pricing service returns `double`, callers must guess the currency, precision, and whether discounts and taxes have already been applied. A `PriceQuote` or `Money` type expresses the meaning of the result far more clearly.
 
-Tương tự, đánh giá tín dụng có thể trả về `CreditAssessment` thay vì `boolean`, nếu người dùng nghiệp vụ cần biết lý do và điều kiện. Một dịch vụ phân bổ thanh toán có thể trả về `PaymentAllocationResult` thay vì `Map<String, BigDecimal>` nếu kết quả có quy tắc và ý nghĩa riêng.
+Similarly, credit assessment can return `CreditAssessment` instead of `boolean` if business users need to know the reason and conditions. A payment allocation service can return `PaymentAllocationResult` instead of `Map<String, BigDecimal>` if the result carries its own rules and meaning.
 
-### 9.3. Tránh tên phụ thuộc vào cách triển khai
+### 9.3. Avoid Names That Depend on Implementation
 
-Tên như `JpaPricingService`, `SqlDiscountProcessor` hoặc `HttpCreditManager` mô tả công nghệ thay vì hoạt động nghiệp vụ. Những tên này phù hợp hơn với adapter hoặc infrastructure component nếu chúng thật sự phản ánh implementation.
+Names like `JpaPricingService`, `SqlDiscountProcessor`, or `HttpCreditManager` describe technology rather than a business operation. Such names are better suited to adapters or infrastructure components when they genuinely reflect an implementation.
 
-Domain service nên giữ tên ổn định khi nhóm đổi database, framework hoặc giao thức. Nếu tên phải thay đổi chỉ vì thay thư viện, có thể trách nhiệm đang bị đặt nhầm tầng.
+A domain service should keep a stable name even when the team changes databases, frameworks, or protocols. If a name has to change just because a library changed, the responsibility may be in the wrong layer.
 
-## 10. Tránh các tên dịch vụ chung chung
+## 10. Avoid Generic Service Names
 
-Một số tên thường xuất hiện khi nhóm chưa làm rõ trách nhiệm:
+Certain names often appear when a team has not yet clarified responsibilities:
 
-| Tên nên tránh nếu không có định nghĩa rõ | Vấn đề | Câu hỏi để cải thiện |
+| Name to Avoid Without Clear Definition | Problem | Question to Improve It |
 | --- | --- | --- |
-| `Helper` | Không diễn đạt hoạt động hoặc phạm vi | Nó hỗ trợ quyết định nghiệp vụ nào? |
-| `Manager` | Có thể bao gồm mọi loại thao tác | Nó quản lý vòng đời nào và có quyền quyết định gì? |
-| `Processor` | Không nói rõ đầu vào được xử lý thành kết quả nào | Quy trình nghiệp vụ cụ thể là gì? |
-| `Handler` | Có thể chỉ mô tả cơ chế nhận sự kiện | Nó xử lý command hay thực hiện quy tắc miền nào? |
-| `CommonService` | Trách nhiệm quá rộng, thường gom logic không liên quan | Những hoạt động nào thực sự thuộc cùng một khái niệm? |
-| `BusinessService` | Không phân biệt được domain service với application service | Quy tắc miền cụ thể nào được biểu diễn? |
-| `DataService` | Tập trung vào dữ liệu thay vì hành vi | Dữ liệu được dùng để thực hiện hoạt động nào? |
-| `execute()` hoặc `process()` | Phương thức không nói rõ ý định | Người dùng nghiệp vụ sẽ gọi hành động đó là gì? |
+| `Helper` | Does not express an operation or scope | Which business decision does it support? |
+| `Manager` | Can cover any kind of operation | Which lifecycle does it manage and what authority does it have? |
+| `Processor` | Does not state what inputs are turned into what results | What is the concrete business process? |
+| `Handler` | May only describe an event-receiving mechanism | Which command does it handle or which domain rule does it execute? |
+| `CommonService` | Overly broad responsibility, often bundling unrelated logic | Which operations truly belong to the same concept? |
+| `BusinessService` | Fails to distinguish a domain service from an application service | Which concrete domain rule is represented? |
+| `DataService` | Focuses on data instead of behavior | What operation is the data used to perform? |
+| `execute()` or `process()` | Method does not state intent | What would a business user call that action? |
 
-Những từ như `Manager`, `Processor` hoặc `Handler` không bị cấm tuyệt đối. Chúng có thể phù hợp trong một số ngữ cảnh kỹ thuật hoặc khi tổ chức đã định nghĩa trách nhiệm cụ thể. Vấn đề là không dùng chúng để thay thế việc tìm ra tên nghiệp vụ.
+Words like `Manager`, `Processor`, or `Handler` are not strictly forbidden. They can be appropriate in certain technical contexts or when an organization has defined a specific responsibility. The problem is using them as a substitute for finding a business name.
 
-## 11. Giữ domain service tập trung và không trạng thái
+## 11. Keep Domain Services Focused and Stateless
 
-Domain service thường không giữ trạng thái nghiệp vụ thay đổi qua các lần gọi. Dữ liệu cần cho một hoạt động được truyền qua tham số hoặc được cung cấp bởi một abstraction phù hợp. Kết quả được trả về dưới dạng kiểu miền hoặc được phản ánh vào các đối tượng miền theo quy tắc.
+A domain service usually does not hold mutable business state across calls. Data needed for an operation is passed via parameters or provided by an appropriate abstraction. Results are returned as domain types or reflected on domain objects according to rules.
 
-Một số dấu hiệu cho thấy service đang có quá nhiều trách nhiệm:
+Signs that a service is taking on too many responsibilities:
 
-- Có nhiều nhóm phương thức không liên quan như định giá, gửi email và lưu hồ sơ.
-- Giữ nhiều thuộc tính mutable theo từng khách hàng hoặc từng đơn hàng.
-- Có tên chung chung nhưng implementation chứa nhiều quy tắc khác nhau.
-- Tự tải và lưu nhiều aggregate, gọi API ngoài và quản lý toàn bộ transaction.
-- Trả về kiểu dữ liệu kỹ thuật khiến caller phải diễn giải lại ý nghĩa nghiệp vụ.
+- Having multiple unrelated method groups such as pricing, sending emails, and saving profiles.
+- Holding multiple mutable fields per customer or per order.
+- Having a generic name while its implementation contains many different rules.
+- Loading and saving multiple aggregates itself, calling external APIs, and managing full transactions.
+- Returning technical data types that force callers to reinterpret business meaning.
 
-Khi gặp các dấu hiệu này, hãy xem xét tách quy tắc miền, use case và tích hợp kỹ thuật về đúng trách nhiệm.
+When encountering these signs, consider separating domain rules, use cases, and technical integrations into their proper responsibilities.
 
-### 11.1. Service có thể phụ thuộc vào abstraction, nhưng cần đúng tầng
+### 11.1. Services May Depend on Abstractions, but in the Right Layer
 
-Một số quy tắc miền cần thông tin không có sẵn trong các entity đầu vào, ví dụ tỷ giá có hiệu lực tại thời điểm giao dịch hoặc lịch làm việc của một vùng. Nhóm cần xác định thông tin đó thuộc về mô hình miền hay là dữ liệu được lấy từ một hệ thống ngoài.
+Some domain rules need information not already present in the input entities, such as the exchange rate effective at transaction time or a region's business calendar. The team needs to decide whether that information belongs to the domain model or is data fetched from an external system.
 
-Application layer có thể truy vấn dữ liệu qua repository hoặc output port rồi truyền một snapshot miền vào domain service. Trong trường hợp phù hợp, domain service cũng có thể sử dụng một interface thể hiện khái niệm miền như `ExchangeRateProvider`, miễn là hợp đồng không phụ thuộc HTTP, SDK hoặc database cụ thể.
+The application layer can query data through a repository or output port and pass a domain snapshot into the domain service. Where appropriate, the domain service may also use an interface representing a domain concept such as `ExchangeRateProvider`, provided the contract does not depend on HTTP, an SDK, or a specific database.
 
-Không nên để domain service tự mở kết nối database, gọi REST client cụ thể hoặc gửi email. Những chi tiết đó thuộc adapter và application orchestration.
+A domain service should not open database connections, call a specific REST client, or send emails itself. Those details belong to adapters and application orchestration.
 
-## 12. Quy trình đặt tên domain service
+## 12. Process for Naming a Domain Service
 
-Khi phát hiện một hoạt động có thể cần domain service, nhóm có thể thực hiện các bước sau.
+When discovering an operation that may need a domain service, the team can follow these steps.
 
-### Bước 1: Mô tả hoạt động bằng câu nghiệp vụ
+### Step 1: Describe the Operation in a Business Sentence
 
-Yêu cầu chuyên gia hoàn thành câu: “Trong quy trình này, chúng ta cần ...”. Ví dụ: “Chúng ta cần đánh giá khách hàng có đủ điều kiện mua chịu hay không”. Câu trả lời giúp tìm động từ và kết quả thực tế.
+Ask the domain expert to complete the sentence: “In this process, we need to ...”. For example: “We need to assess whether a customer is eligible to buy on credit.” The answer helps uncover the verb and actual outcome.
 
-### Bước 2: Xác định khái niệm và quy tắc liên quan
+### Step 2: Identify Related Concepts and Rules
 
-Liệt kê entity, value object, policy và dữ liệu miền tham gia. Làm rõ điều kiện, đầu vào, đầu ra và trường hợp ngoại lệ. Không bắt đầu bằng tên lớp kỹ thuật.
+List the participating entities, value objects, policies, and domain data. Clarify conditions, inputs, outputs, and exception cases. Do not start with technical class names.
 
-### Bước 3: Kiểm tra hành vi có thuộc entity/value object không
+### Step 3: Check Whether the Behavior Belongs to an Entity or Value Object
 
-Hỏi đối tượng nào sở hữu trạng thái và invariant đang bị thay đổi. Nếu hành vi tự nhiên thuộc một entity, hãy ưu tiên đặt phương thức trên entity đó. Nếu hoạt động liên quan nhiều khái niệm hoặc không có chủ thể tự nhiên, cân nhắc domain service.
+Ask which object owns the state and invariants being modified. If the behavior naturally belongs to an entity, prefer placing the method on that entity. If the operation involves multiple concepts or has no natural subject, consider a domain service.
 
-### Bước 4: Chọn động từ phản ánh đúng ý nghĩa
+### Step 4: Choose a Verb That Reflects the True Meaning
 
-Phân biệt tính toán, đánh giá, phê duyệt, phân bổ, đối soát hoặc quy đổi. Động từ phải thể hiện đúng mức cam kết và quyền quyết định của hoạt động.
+Distinguish calculating, assessing, approving, allocating, reconciling, or converting. The verb must reflect the exact level of commitment and decision-making authority of the operation.
 
-### Bước 5: Nêu rõ phạm vi trong tên
+### Step 5: State the Scope Clearly in the Name
 
-Thêm khái niệm hoặc context cần thiết để tên không bị hiểu rộng. Ví dụ `ShippingFeeCalculator` rõ hơn `FeeCalculator` nếu hệ thống còn có phí thanh toán, phí lưu kho và phí dịch vụ khác.
+Add the necessary concept or context so the name is not interpreted too broadly. For example, `ShippingFeeCalculator` is clearer than `FeeCalculator` if the system also has payment fees, storage fees, and other service fees.
 
-### Bước 6: Chọn hậu tố phù hợp
+### Step 6: Choose an Appropriate Suffix
 
-Chọn `Service`, `Policy`, `Calculator`, `Allocator` hoặc tên khác dựa trên bản chất trách nhiệm. Không thêm hậu tố chỉ vì thói quen nếu nó làm tên khó hiểu.
+Choose `Service`, `Policy`, `Calculator`, `Allocator`, or another name based on the nature of the responsibility. Do not add a suffix purely out of habit if it makes the name harder to understand.
 
-### Bước 7: Kiểm tra tên với chuyên gia và trong câu gọi
+### Step 7: Test the Name with Domain Experts and at Call Sites
 
-Đọc tên trong một câu tự nhiên: “Đánh giá điều kiện tín dụng”, “Tính báo giá đơn hàng”, “Phân bổ khoản thanh toán”. Sau đó đọc trong mã: `creditApprovalPolicy.assess(...)`. Nếu chuyên gia hiểu đúng ý nghĩa và nhóm phát triển dùng tên tự nhiên, tên có cơ sở tốt.
+Read the name in a natural sentence: “Assess credit eligibility”, “Calculate order quote”, “Allocate payment”. Then read it in code: `creditApprovalPolicy.assess(...)`. If domain experts understand the meaning accurately and developers use the name naturally, the name rests on solid ground.
 
-### Bước 8: Kiểm tra phạm vi trách nhiệm sau khi triển khai
+### Step 8: Review Responsibility Scope After Implementation
 
-Nếu service ngày càng chứa các hoạt động khác nhau, hãy xem lại tên và ranh giới. Tên tốt cần tiếp tục phản ánh đúng trách nhiệm sau khi mô hình phát triển.
+If a service increasingly accumulates different operations, revisit its name and boundaries. A good name must continue reflecting the true responsibility as the model evolves.
 
-## 13. Bảng ví dụ tên trước và sau khi làm rõ
+## 13. Before-and-After Naming Examples
 
-| Tình huống nghiệp vụ | Tên chưa rõ | Tên gợi ý | Ý nghĩa |
+| Business Scenario | Unclear Name | Suggested Name | Meaning |
 | --- | --- | --- | --- |
-| Tính giá theo khách hàng và khuyến mại | `OrderHelper` | `OrderPricingService` | Tính báo giá theo chính sách định giá |
-| Đánh giá khả năng mua chịu | `CustomerChecker` | `CreditEligibilityPolicy` | Đánh giá điều kiện tín dụng |
-| Tính chi phí giao hàng | `ShippingManager` | `ShippingFeeCalculator` | Tính phí theo điều kiện vận chuyển |
-| Phân bổ khoản thu cho nhiều hóa đơn | `PaymentProcessor` | `PaymentAllocator` | Phân bổ tiền theo quy tắc thanh toán |
-| Đối chiếu số dư sổ cái và tài khoản | `AccountHelper` | `AccountReconciliationService` | Phát hiện và xử lý chênh lệch theo chính sách |
-| Chọn mức thuế áp dụng | `TaxService` | `ApplicableTaxRateResolver` | Xác định mức thuế phù hợp với giao dịch |
-| Quy đổi tiền tệ | `CurrencyManager` | `MoneyExchangeService` | Quy đổi theo tỷ giá và thời điểm xác định |
+| Calculate price by customer and promotion | `OrderHelper` | `OrderPricingService` | Calculates a quote according to pricing policy |
+| Assess credit purchase eligibility | `CustomerChecker` | `CreditEligibilityPolicy` | Evaluates credit eligibility |
+| Calculate delivery cost | `ShippingManager` | `ShippingFeeCalculator` | Calculates fees by shipping conditions |
+| Allocate payment across multiple invoices | `PaymentProcessor` | `PaymentAllocator` | Allocates funds according to payment rules |
+| Reconcile ledger and account balances | `AccountHelper` | `AccountReconciliationService` | Detects and handles discrepancies according to policy |
+| Select applicable tax rate | `TaxService` | `ApplicableTaxRateResolver` | Determines the tax rate applicable to a transaction |
+| Convert currencies | `CurrencyManager` | `MoneyExchangeService` | Converts according to exchange rate and specified point in time |
 
-Các tên gợi ý cần được đối chiếu với ngôn ngữ thật của từng bounded context. Một doanh nghiệp có thể dùng “phí giao hàng”, “cước vận chuyển” hoặc “chi phí logistics” với những định nghĩa khác nhau. Không nên chuẩn hóa tên chỉ dựa trên ví dụ trong tài liệu.
+Suggested names must be checked against the actual language of each bounded context. A business might use “delivery fee,” “freight charge,” or “logistics cost” with distinct definitions. Do not standardize names based solely on documentation examples.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Đặt tên `Helper`, `Manager` hoặc `Processor` mà không có phạm vi rõ | Người đọc không biết service thực hiện quy tắc nào | Dùng động từ nghiệp vụ và khái niệm cụ thể |
-| Tạo domain service cho mọi phương thức phức tạp | Hành vi bị tách khỏi entity đang sở hữu invariant | Kiểm tra trách nhiệm của entity và value object trước |
-| Dùng tên theo công nghệ như `JpaOrderService` cho domain logic | Mô hình bị gắn với implementation | Dùng thuật ngữ nghiệp vụ; để tên công nghệ ở adapter |
-| Đặt logic use case vào domain service | Domain service trở thành nơi điều phối persistence, transaction và thông báo | Chuyển điều phối lên application service |
-| Để domain service gửi email hoặc gọi HTTP trực tiếp | Quy tắc miền phụ thuộc hạ tầng và khó kiểm thử | Dùng output port và adapter ở ranh giới |
-| Dùng động từ không phản ánh quyền quyết định | Tên gây hiểu sai mức cam kết, ví dụ `approve` khi chỉ mới `assess` | Xác nhận ý nghĩa với chuyên gia nghiệp vụ |
-| Trả về kiểu kỹ thuật không có ngữ nghĩa | Caller phải tự suy đoán và tái tạo quy tắc | Dùng value object hoặc result type của miền |
-| Gom nhiều hoạt động không liên quan vào một service | Trách nhiệm phình to và khó thay đổi | Tách theo hoạt động và quy tắc nghiệp vụ |
-| Dùng thuật ngữ của context khác | Mô hình nội bộ mất tính nhất quán | Đặt tên theo Ubiquitous Language của context sở hữu |
+| Naming `Helper`, `Manager`, or `Processor` without clear scope | Readers do not know which rule the service executes | Use business verbs and concrete concepts |
+| Creating a domain service for every complex method | Behavior is stripped from the entity that owns the invariant | Check entity and value object responsibilities first |
+| Using technology-based names like `JpaOrderService` for domain logic | The model becomes tied to implementation | Use business terminology; keep technology names in adapters |
+| Putting use case logic into a domain service | The domain service becomes an orchestrator for persistence, transactions, and notifications | Move orchestration up to the application service |
+| Letting a domain service send emails or call HTTP directly | Domain rules depend on infrastructure and become hard to test | Use output ports and adapters at the boundary |
+| Using verbs that do not reflect decision authority | Names misrepresent commitment, e.g., `approve` when only `assess` | Confirm meaning with domain experts |
+| Returning technical types without semantics | Callers must guess and reconstruct rules | Use domain value objects or result types |
+| Bundling unrelated operations into one service | Responsibilities bloat and become hard to change | Split by business operation and rule |
+| Using terminology from another context | The internal model loses consistency | Name according to the Ubiquitous Language of the owning context |
 
-## 15. Nguyên tắc thực hành
+## 15. Practical Guidelines
 
-Khi đặt tên domain service, nhóm nên ghi nhớ:
+When naming a domain service, the team should keep in mind:
 
-- **Bắt đầu từ hoạt động nghiệp vụ.** Hỏi chuyên gia dịch vụ đang làm gì và tạo ra quyết định hoặc kết quả nào.
-- **Dùng động từ có nghĩa chính xác.** Phân biệt `assess`, `approve`, `authorize`, `calculate`, `allocate` và các hành động gần nghĩa.
-- **Nêu rõ khái niệm liên quan.** Tên cần đủ cụ thể để không nhầm với dịch vụ khác trong cùng bounded context.
-- **Dùng Ubiquitous Language.** Thuật ngữ phải được chuyên gia nghiệp vụ hiểu và nhóm phát triển dùng nhất quán.
-- **Ưu tiên hành vi trên entity khi phù hợp.** Không tách hành vi ra service nếu entity hoặc value object tự nhiên sở hữu quy tắc.
-- **Giữ domain service tập trung.** Một service nên có trách nhiệm nghiệp vụ rõ, thường không giữ trạng thái riêng giữa các lần gọi.
-- **Phân biệt các tầng service.** Domain service giữ quy tắc miền; application service điều phối use case; infrastructure service thực hiện khả năng kỹ thuật.
-- **Dùng kiểu miền cho đầu vào và đầu ra.** Kết quả nên diễn đạt ý nghĩa nghiệp vụ, không buộc caller tự suy luận từ kiểu dữ liệu chung.
-- **Tránh tên phụ thuộc implementation.** Công nghệ có thể thay đổi mà tên hoạt động miền vẫn giữ nguyên.
-- **Kiểm tra tên trong câu gọi và với chuyên gia.** Tên cần tự nhiên trong trao đổi và rõ ràng khi đọc mã nguồn.
+- **Start from the business operation.** Ask domain experts what the service does and what decision or result it produces.
+- **Use verbs with precise meaning.** Distinguish `assess`, `approve`, `authorize`, `calculate`, `allocate`, and similar actions.
+- **State related concepts clearly.** The name should be specific enough not to be confused with other services in the same bounded context.
+- **Use Ubiquitous Language.** Terms must be understood by domain experts and used consistently by the development team.
+- **Prefer behavior on entities when appropriate.** Do not extract behavior into a service if an entity or value object naturally owns the rule.
+- **Keep domain services focused.** A service should have a clear business responsibility and usually hold no state between calls.
+- **Distinguish service layers.** Domain services hold domain rules; application services orchestrate use cases; infrastructure services provide technical capabilities.
+- **Use domain types for inputs and outputs.** Results should express business meaning rather than forcing callers to infer from generic data types.
+- **Avoid implementation-dependent names.** Technology can change while the domain operation name remains stable.
+- **Check names at call sites and with experts.** Names should sound natural in conversation and read clearly in source code.
 
-Tên domain service tốt mô tả một hoạt động mà tổ chức thực sự thực hiện. Khi tên dùng đúng động từ, đúng khái niệm và đúng phạm vi bounded context, nó giúp người đọc hiểu ý định của mô hình mà không phải lần theo chi tiết triển khai. Việc đặt tên cũng là một cách kiểm tra thiết kế: nếu nhóm không thể diễn đạt service bằng một hoạt động nghiệp vụ rõ ràng, có thể trách nhiệm của nó chưa được xác định đúng.
+A good domain service name describes an operation the organization actually performs. When a name uses the right verb, the right concepts, and the right bounded context scope, it helps readers grasp the model's intent without tracing implementation details. Naming is also a design check: if the team cannot express a service as a clear business operation, its responsibility may not yet be properly defined.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Domain service biểu diễn loại hành vi nào và vì sao nó thường không có danh tính riêng như entity?
-2. Vì sao không nên tạo domain service chỉ vì một phương thức có nhiều dòng lệnh?
-3. Hãy phân biệt `OrderPricingService` với `OrderDataProcessor` về mức độ thể hiện ý nghĩa nghiệp vụ.
-4. Khi nào nên đặt hành vi trên entity hoặc value object thay vì tạo domain service?
-5. Phân biệt domain service, application service và infrastructure service bằng ví dụ cụ thể.
-6. Vì sao `assessCreditEligibility` có thể chính xác hơn `approveCredit` trong một bước chỉ đánh giá điều kiện?
-7. Hậu tố `Service`, `Policy`, `Calculator`, `Allocator` và `Resolver` gợi ý những loại trách nhiệm nào?
-8. Vì sao domain service nên dùng thuật ngữ của bounded context sở hữu nó?
-9. Khi domain service cần dữ liệu từ hệ thống bên ngoài, nhóm nên tổ chức việc lấy dữ liệu và chuyển đổi ở đâu?
-10. Hãy chọn một hoạt động nghiệp vụ, viết câu mô tả cho chuyên gia, đề xuất tên class và method, kiểu kết quả, rồi giải thích vì sao hoạt động đó thuộc domain service.
+1. What kind of behavior does a domain service represent, and why does it typically lack its own identity like an entity?
+2. Why should you not create a domain service just because a method has many lines of code?
+3. Distinguish `OrderPricingService` from `OrderDataProcessor` in terms of how well they express business meaning.
+4. When should behavior be placed on an entity or value object instead of creating a domain service?
+5. Distinguish a domain service, an application service, and an infrastructure service with concrete examples.
+6. Why might `assessCreditEligibility` be more accurate than `approveCredit` in a step that only evaluates conditions?
+7. What kinds of responsibilities do the suffixes `Service`, `Policy`, `Calculator`, `Allocator`, and `Resolver` suggest?
+8. Why should a domain service use the terminology of the bounded context that owns it?
+9. When a domain service needs data from an external system, where should the team organize fetching and translating that data?
+10. Pick a business operation, write a description sentence for a domain expert, propose class and method names and a result type, and explain why that operation belongs to a domain service.

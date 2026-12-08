@@ -1,34 +1,34 @@
-# Quyền sở hữu cây con và những thay đổi ảnh hưởng nhiều nút
+# Subtree Ownership and Changes Affecting Many Nodes
 
-Giả sử một ứng dụng quản lý sơ đồ tổ chức có cây: giám đốc `R` quản lý phòng `A` và `B`; trong phòng `A` có nhóm `X` với 200 nhân viên nằm ở nhiều cấp bên dưới. Khi chuyển **cả nhóm `X`** sang phòng `B`, ta có thể chỉ cần gỡ một liên kết rồi gắn một liên kết mới. Nhưng liệu thời gian xử lý thực sự luôn là `O(1)`? Điều gì xảy ra với **nút cha, độ sâu, kích thước cây con, quyền sở hữu bộ nhớ và những tham chiếu đang giữ các nút bên trong `X`**?
+Suppose an organization chart app models a tree: director `R` manages departments `A` and `B`; inside department `A`, team `X` has 200 employees spanning multiple levels below it. When moving **the entire team `X`** to department `B`, we might only need to detach one link and attach one new link. Yet is the processing time actually always `O(1)`? What happens to **parents, depths, subtree sizes, memory ownership, and existing references pointing inside `X`**?
 
-Đó là trọng tâm của bài: **một thay đổi cục bộ ở các cạnh của cây có thể ảnh hưởng đến rất nhiều nút và bất biến phụ trợ**. Nếu chỉ đếm số phép gán con trỏ, ta dễ bỏ sót công việc cập nhật metadata, kiểm tra chu trình và giải phóng tài nguyên.
+That is the focus of this lesson: **a local edit to tree edges can affect many nodes and auxiliary invariants**. Counting only pointer assignments makes it easy to overlook metadata updates, cycle checks, and resource cleanup.
 
-Bài thuộc chương **Cây cơ bản** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán. Ở đây, ta tìm hiểu **quyền sở hữu cây con (subtree ownership)**, cách tách–gắn–di chuyển–xóa cây con và tác động của chúng đến toàn bộ cấu trúc.
+This lesson belongs to the **Basic Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while studying invariants, operations, and time/space complexity to choose the right structures. Here we examine **subtree ownership**, how to detach, attach, move, clone, and delete subtrees, and their impact on the overall structure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phát biểu các bất biến của **cây có gốc** và giải thích thế nào là một **cây con**.
-2. Phân biệt **liên kết cha–con về mặt logic** với **quyền sở hữu và trách nhiệm giải phóng bộ nhớ**.
-3. Thực hiện các thao tác **detach**, **attach**, **reparent/move**, **clone** và **delete subtree** mà không tạo chu trình hoặc nhiều cha ngoài ý muốn.
-4. Phân biệt chi phí **đổi liên kết `O(1)`** với cập nhật **`O(h)` trên tổ tiên** và **`O(k)` trên các nút của cây con**.
-5. Duy trì metadata như `parent`, `subtree_size`, `depth` và `height` sau một thao tác chuyển cây con.
-6. Giải thích sự khác nhau giữa **sở hữu duy nhất**, **tham chiếu không sở hữu**, **sở hữu chia sẻ** và một cấu trúc **DAG**.
-7. Phân tích ví dụ Python và C++ dùng `std::unique_ptr` để thể hiện quyền sở hữu một cây con.
+1. State **rooted tree** invariants and explain what a **subtree** is.
+2. Distinguish **logical parent–child links** from **memory ownership and deallocation responsibility**.
+3. Perform **detach**, **attach**, **reparent/move**, **clone**, and **delete subtree** without introducing unintended cycles or multiple parents.
+4. Distinguish **`O(1)` link swapping** from **`O(h)` ancestor updates** and **`O(k)` subtree-node updates**.
+5. Maintain metadata such as `parent`, `subtree_size`, `depth`, and `height` after a subtree move.
+6. Explain differences among **unique ownership**, **non-owning references**, **shared ownership**, and a **DAG**.
+7. Analyze Python and C++ examples using `std::unique_ptr` to express subtree ownership.
 
-## 2. Mô hình cây có gốc và các bất biến
+## 2. Rooted Tree Model and Invariants
 
-**Cây có gốc (rooted tree)** là một cấu trúc liên kết các nút thành một hệ phân cấp. Với cây không rỗng:
+A **rooted tree** links nodes into a hierarchy. For a non-empty tree:
 
-- Có đúng **một nút gốc (root)**.
-- Gốc **không có cha**.
-- Mỗi nút khác gốc có **đúng một cha**.
-- Mỗi nút đều **đi tới được từ gốc** bằng đường đi theo các cạnh cha → con.
-- Không có chu trình; giữa gốc và mỗi nút có **một đường đi duy nhất**.
+- There is **exactly one root node**.
+- The root **has no parent**.
+- Every non-root node has **exactly one parent**.
+- Every node is **reachable from the root** along parent → child edges.
+- There are no cycles; between the root and every node there is a **unique path**.
 
-Ví dụ:
+Example:
 
 ```text
                    R                    depth(R)=0
@@ -44,29 +44,29 @@ parent(X) = A
 children(A) = [X, Y]
 ```
 
-Cây này có `n=8` nút và `n-1=7` cạnh. Con số `n-1` đúng cho **một cây liên thông có gốc** với mỗi nút khác gốc có đúng một cha.
+This tree has `n=8` nodes and `n-1=7` edges. The `n-1` count holds for a **connected rooted tree** where every non-root node has one parent.
 
-### Bất biến đối với con trỏ hai chiều
+### Invariants for Bidirectional Pointers
 
-Nếu mỗi nút có cả `parent` và danh sách `children`, cần giữ:
+If each node stores both `parent` and a `children` list, maintain:
 
-1. Nếu `v` thuộc `children(u)` thì `parent(v) = u`.
-2. Nếu `parent(v) = u` thì `v` phải xuất hiện **đúng một lần** trong `children(u)`.
+1. If `v` is in `children(u)`, then `parent(v) = u`.
+2. If `parent(v) = u`, then `v` must appear **exactly once** in `children(u)`.
 3. `parent(root) = null`.
-4. Không được gắn một nút vào **chính nó** hoặc vào **bất cứ hậu duệ nào của nó**.
-5. Tập các nút đi được từ gốc đúng với tập các nút được quản lý trong cây đó.
+4. Never attach a node under **itself** or under **any of its descendants**.
+5. The set of nodes reachable from the root matches the set of nodes managed by that tree.
 
-Bất biến 1–2 đòi hỏi cập nhật **cả hai phía của quan hệ cha–con** nếu cấu trúc có lưu cả hai. Chỉ thêm con vào `children` mà quên đổi `parent`, hoặc ngược lại, sẽ khiến các thuật toán đi lên và đi xuống nhìn thấy hai cây khác nhau.
+Invariants 1–2 require updating **both directions of the parent–child relationship** if both are stored. Adding a child to `children` without updating `parent`, or vice versa, causes top-down and bottom-up traversals to see two different trees.
 
-## 3. Cây con là gì?
+## 3. What Is a Subtree?
 
-Với một nút `v`, **cây con gốc `v`** (subtree rooted at `v`) gồm:
+For a node `v`, the **subtree rooted at `v`** consists of:
 
-- Chính nút `v`.
-- Tất cả hậu duệ của `v`, ở mọi độ sâu.
-- Các cạnh giữa những nút đó.
+- Node `v` itself.
+- All descendants of `v`, at every depth.
+- All edges among those nodes.
 
-Ví dụ, cây con gốc `X` là:
+For example, the subtree rooted at `X` is:
 
 ```text
       X
@@ -77,22 +77,22 @@ subtree(X) = {X, P, Q}
 subtree_size(X) = 3
 ```
 
-Ký hiệu `k=|subtree(v)|` là **số nút của cây con sẽ được thao tác**. Nếu `v` là một lá thì `k=1`; nếu `v` là gốc thì `k=n`.
+Let `k=|subtree(v)|` denote **the number of nodes in the subtree being operated on**. If `v` is a leaf, `k=1`; if `v` is the root, `k=n`.
 
-Khi **di chuyển `X`**, các nút `P` và `Q` vẫn thuộc cây con của `X`. Nếu quyền sở hữu được tổ chức theo cạnh cha → con, việc chuyển quyền sở hữu của **nút gốc cây con** có thể kéo theo quyền sở hữu **toàn bộ hậu duệ** mà không cần nối lại từng cạnh nội bộ.
+When **moving `X`**, nodes `P` and `Q` remain inside `X`'s subtree. If ownership follows parent → child edges, transferring ownership of the **subtree root** carries ownership of **all descendants** without rewiring internal edges.
 
-Đây là một tính chất quan trọng: **một cây con có thể được xem là một đơn vị cấu trúc**, nhưng các dữ liệu phụ thuộc vào vị trí của nó trong cây lớn hơn có thể phải tính lại.
+This is a key property: **a subtree can be treated as a single structural unit**, yet data depending on its position in the larger tree may have to be recomputed.
 
-## 4. Quyền sở hữu khác với tham chiếu và liên kết cha
+## 4. Ownership Differs from References and Parent Links
 
-Trong lập trình, từ “sở hữu” có ít nhất hai tầng ý nghĩa cần phân biệt:
+In programming, "ownership" has at least two layers of meaning to separate:
 
-**Quan hệ cấu trúc (logical parent–child).** Nút `A` là cha của `X` vì cây lưu cạnh `A → X`. Điều này cho biết đường đi và thứ tự phân cấp, nhưng tự nó chưa nói **ai chịu trách nhiệm giải phóng bộ nhớ**.
+**Structural relationship (logical parent–child).** Node `A` is the parent of `X` because the tree stores edge `A → X`. This defines paths and hierarchy, yet does not by itself state **who is responsible for freeing memory**.
 
-**Quyền sở hữu tài nguyên (memory/resource ownership).** Một đối tượng hoặc thành phần có trách nhiệm duy trì vòng đời của một nút và giải phóng nó đúng lúc. Trong thiết kế **sở hữu duy nhất**, một nút được một chủ sở hữu trực tiếp quản lý; khi chủ sở hữu bị hủy, các nút con do nó sở hữu có thể bị hủy theo.
+**Resource ownership (memory/resource ownership).** An object or component is responsible for managing a node's lifetime and freeing it at the right time. In a **unique ownership** design, each node is managed by one direct owner; when an owner is destroyed, the child nodes it owns can be destroyed along with it.
 
 ```text
-Mô hình sở hữu duy nhất:
+Unique ownership model:
 
 Tree.root ──owns──▶ R
                    ├──owns──▶ A
@@ -106,24 +106,24 @@ Tree.root ──owns──▶ R
 X.parent ──borrows/references──▶ A
 ```
 
-Trong sơ đồ này, cạnh từ `A` đến `X` có thể là **con trỏ sở hữu**, còn `X.parent` có thể chỉ là **tham chiếu không sở hữu** để đi ngược lên cha. Nếu cả hai chiều cùng là tham chiếu sở hữu chia sẻ, rất dễ tạo **chu trình sở hữu**, làm tài nguyên không được thu hồi bằng cơ chế đếm tham chiếu đơn giản.
+In this diagram, the edge from `A` to `X` can be an **owning pointer**, while `X.parent` can be merely a **non-owning reference** to walk back up. If both directions are shared-owning references, **ownership cycles** easily arise, preventing simple reference counting from reclaiming resources.
 
-### Ba loại quan hệ cần phân biệt
+### Three Relationship Types to Distinguish
 
-| Quan hệ | Có chịu trách nhiệm vòng đời? | Ví dụ |
+| Relationship | Responsible for lifetime? | Example |
 |---|---|---|
-| **Owning reference** | Có | `unique_ptr<Node>` từ cha đến con |
-| **Non-owning reference** | Không | `Node* parent` trỏ ngược lên cha; iterator hoặc handle mượn |
-| **Shared ownership** | Nhiều chủ cùng góp quyền sở hữu | `shared_ptr` hoặc `Rc`, cần đặc biệt chú ý chu trình |
+| **Owning reference** | Yes | `unique_ptr<Node>` from parent to child |
+| **Non-owning reference** | No | `Node* parent` back to parent; borrowed iterator or handle |
+| **Shared ownership** | Multiple owners share lifetime | `shared_ptr` or `Rc`, requiring special care against cycles |
 
-Không phải ngôn ngữ nào cũng biểu diễn những quan hệ này bằng kiểu tường minh. Trong Python, `parent` và `children` thường chỉ là tham chiếu đối tượng; chương trình cần quy ước trách nhiệm cập nhật cấu trúc và để runtime quản lý khả năng thu hồi bộ nhớ.
+Not all languages express these distinctions in their type systems. In Python, `parent` and `children` are simply object references; the program relies on conventions for mutation responsibility and leaves memory reclamation to the runtime.
 
-## 5. Một thay đổi ở cạnh có thể tác động những nút nào?
+## 5. Which Nodes Can a Single Edge Change Affect?
 
-Xét thao tác **di chuyển `X` từ cha `A` sang cha `B`** trong cây ví dụ:
+Consider **moving `X` from parent `A` to parent `B`** in the sample tree:
 
 ```text
-Trước:                           Sau:
+Before:                          After:
 
         R                                R
        / \                              / \
@@ -134,88 +134,88 @@ Trước:                           Sau:
   P   Q                                     P   Q
 ```
 
-Về mặt liên kết, chỉ cần **gỡ `X` khỏi danh sách con của `A`** và **thêm `X` vào danh sách con của `B`**, đồng thời đặt `X.parent = B`. **Không có cạnh nội bộ `X → P` hoặc `X → Q` nào phải đổi.**
+In terms of links, we only need to **remove `X` from `A`'s children**, **append `X` to `B`'s children**, and set `X.parent = B`. **No internal edges `X → P` or `X → Q` need to change.**
 
-Tuy nhiên, xét toàn bộ dữ liệu có thể bị tác động:
+However, examine all data that may be affected:
 
-| Loại dữ liệu | Nút có thể bị ảnh hưởng |
+| Data kind | Nodes potentially affected |
 |---|---|
-| `parent` trực tiếp | `X` |
-| `children` | `A` và `B` |
-| `subtree_size` | Các tổ tiên của `A` và `B` |
-| `depth` lưu sẵn | `X` và mọi hậu duệ trong `subtree(X)` |
-| `height` hoặc tổng hợp phụ thuộc hậu duệ | Một số tổ tiên của `A` và `B` |
-| Quyền sở hữu cấp cây khi chuyển **giữa hai cây** | Có thể toàn bộ `k` nút của `subtree(X)` |
-| Chỉ mục đường đi, tên tuyệt đối, quyền truy cập kế thừa | Có thể toàn bộ cây con và các chỉ mục liên quan |
+| Direct `parent` | `X` |
+| `children` | `A` and `B` |
+| `subtree_size` | Ancestors of `A` and `B` |
+| Stored `depth` | `X` and all descendants in `subtree(X)` |
+| `height` or descendant-dependent aggregates | Some ancestors of `A` and `B` |
+| Tree-level ownership when moving **between two trees** | Potentially all `k` nodes of `subtree(X)` |
+| Path index, absolute names, inherited permissions | Potentially the whole subtree and related indices |
 
-Vì thế, **ít phép sửa cạnh không đồng nghĩa ít công việc cho toàn hệ thống**. Chi phí thực phải tính đúng những metadata và hậu điều kiện mà API cam kết.
+Thus, **few edge edits do not mean little system-wide work**. Actual cost must account for every piece of metadata and postcondition the API promises.
 
-## 6. Các thao tác cần phân biệt
+## 6. Operations to Distinguish
 
-| Thao tác | Ý nghĩa về cấu trúc | Có thể ảnh hưởng đến quyền sở hữu? |
+| Operation | Structural meaning | Can it affect ownership? |
 |---|---|---|
-| `attach(parent, subtree)` | Gắn gốc một cây con đang tách vào một cha mới | Có: chuyển chủ sở hữu gốc cây con |
-| `detach(node)` | Gỡ cạnh tới cha; cây con trở thành một cây riêng | Có: trả lại handle sở hữu cây con |
-| `move/reparent(node, parent)` | Tách rồi gắn vào cha khác | Có nếu chủ sở hữu trực tiếp thay đổi |
-| `delete_subtree(node)` | Loại nút và **toàn bộ hậu duệ** | Có: phải hủy/giải phóng tài nguyên của `k` nút |
-| `clone_subtree(node)` | Sao chép thành một cây con **độc lập** | Có: tạo `k` nút mới |
-| `link_to(node)` | Tạo tham chiếu tới nút hiện có | Không nhất thiết; có thể chỉ là liên kết không sở hữu |
+| `attach(parent, subtree)` | Attach a detached subtree root under a new parent | Yes: transfers ownership of subtree root |
+| `detach(node)` | Remove edge to parent; subtree becomes an independent tree | Yes: returns owning handle to subtree |
+| `move/reparent(node, parent)` | Detach then attach under another parent | Yes if direct owner changes |
+| `delete_subtree(node)` | Remove node and **all descendants** | Yes: must destroy/free resources of `k` nodes |
+| `clone_subtree(node)` | Copy into an **independent** subtree | Yes: creates `k` new nodes |
+| `link_to(node)` | Create a reference to an existing node | Not necessarily; may be a non-owning link |
 
-Một hàm đặt tên là `remove(node)` rất dễ mơ hồ. Nó **chỉ tháo cây con** rồi trả quyền sở hữu cho bên gọi, hay **hủy cả cây con**? Hai hành vi có hệ quả khác nhau về vòng đời và tính an toàn.
+A method named `remove(node)` is very ambiguous. Does it **only detach the subtree** and return ownership to the caller, or **destroy the entire subtree**? The two behaviors have very different lifetime and safety consequences.
 
-Khi thiết kế API, nên dùng tên rõ ràng như `detach_subtree`, `erase_subtree` và `move_subtree`, đồng thời quy định ai giữ quyền sở hữu sau khi thao tác hoàn tất.
+When designing APIs, use clear names like `detach_subtree`, `erase_subtree`, and `move_subtree`, and specify who holds ownership once the operation completes.
 
-## 7. Detach: tách một cây con mà không xóa hậu duệ
+## 7. Detach: Separating a Subtree Without Deleting Descendants
 
-Giả sử cây `R → A → X → {P,Q}`. Thao tác `detach_subtree(X)`:
+Suppose tree `R → A → X → {P,Q}`. Operation `detach_subtree(X)`:
 
-1. Xác định cha cũ `A = X.parent`.
-2. Bỏ đúng một cạnh `A → X`.
-3. Đặt `X.parent = null`.
-4. Giữ nguyên tất cả cạnh bên trong cây con `X`.
-5. Nếu có metadata, cập nhật kích thước/tổng hợp ở các tổ tiên của `A`.
-6. **Chuyển giao một handle sở hữu** hoặc trả lại một đối tượng đại diện cho cây con đã tách.
+1. Identify old parent `A = X.parent`.
+2. Remove the single edge `A → X`.
+3. Set `X.parent = null`.
+4. Keep all edges inside subtree `X` intact.
+5. If metadata exists, update sizes/aggregates along ancestors of `A`.
+6. **Transfer an owning handle** or return an object representing the detached subtree.
 
 ```text
-Trước:
+Before:
 R
 └─ A
    └─ X
       ├─ P
       └─ Q
 
-Sau detach(X):
+After detach(X):
 R                          X
 └─ A                        ├─ P
                             └─ Q
 
-Hai cây riêng biệt; không hủy P hoặc Q.
+Two separate trees; neither P nor Q is destroyed.
 ```
 
-**Không nên gọi detach là delete.** Khi tách, đối tượng cây con có thể vẫn còn sống. Với ngôn ngữ quản lý bộ nhớ thủ công hoặc sở hữu duy nhất, nếu bên gọi **không giữ handle được trả về**, cây con có thể bị hủy theo quy tắc vòng đời của handle; đó là quyết định của API/bên gọi.
+**Do not call detach "delete".** Once detached, the subtree objects can stay alive. In manual-memory or unique-ownership languages, if the caller **drops the returned handle**, the subtree can be destroyed by the handle's lifetime rules; that is up to the API/caller.
 
-### Độ phức tạp detach
+### Detach Complexity
 
-Nếu biết cả nút `X` và vị trí liên kết từ `A` đến `X` (ví dụ nhánh `left`/`right` của cây nhị phân), **đổi liên kết** có thể là `O(1)`. Nếu `A.children` là một **mảng/danh sách động chứa `d` con**, tìm vị trí `X` hoặc xóa khỏi giữa danh sách có thể cần `O(d)` để tìm và dịch phần tử.
+If both node `X` and the link slot from `A` to `X` are known (such as `left`/`right` in a binary tree), **updating links** can be `O(1)`. If `A.children` is a **dynamic array/list of `d` children**, finding `X` or removing from the middle may take `O(d)` to search and shift elements.
 
-Nếu lưu `subtree_size` ở mọi nút, còn phải giảm kích thước tại các tổ tiên của `A`: `O(h)` với `h` là chiều cao/độ dài đường tổ tiên liên quan. Vì thế, không nên hứa **toàn bộ detach luôn `O(1)`**.
+If `subtree_size` is stored at every node, we must also decrement sizes at `A`'s ancestors: `O(h)` where `h` is the relevant height/ancestor path length. Therefore, never promise **all of detach is always `O(1)`**.
 
-## 8. Attach: gắn cây con vào một cha mới
+## 8. Attach: Attaching a Subtree Under a New Parent
 
-Đối với cây có gốc và sở hữu duy nhất, `attach(parent, subtree)` thường yêu cầu:
+In a rooted tree with unique ownership, `attach(parent, subtree)` typically requires:
 
-- `subtree` có gốc đang **tách** (`subtree.root.parent = null`).
-- `parent` thuộc một cây hợp lệ, còn sống và cho phép thêm con.
-- `parent` **không nằm trong chính cây con được gắn**, nếu không sẽ tạo chu trình.
-- Nút gốc cây con **chưa có một chủ sở hữu trực tiếp khác**.
-- Loại cây cho phép số con và thứ tự con mong muốn (cây nhị phân chỉ có hai vị trí, ví dụ).
+- `subtree` has a **detached** root (`subtree.root.parent = null`).
+- `parent` belongs to a valid, live tree allowing additional children.
+- `parent` **does not lie inside the subtree being attached**, otherwise a cycle is created.
+- The subtree root **does not already have another direct owner**.
+- The tree type allows the desired child count and order (e.g., binary trees have only two slots).
 
 ```text
-Trước:
+Before:
 Tree 1: R ──▶ B                  Tree 2: X ──▶ P
                                                └──▶ Q
 
-Sau attach(B, X):
+After attach(B, X):
 R
 └── B
     └── X
@@ -223,13 +223,13 @@ R
         └── Q
 ```
 
-Sau khi gắn, `X.parent` phải trỏ tới `B` nếu cấu trúc có lưu liên kết cha. **Tất cả hậu duệ của `X` vẫn giữ cha nội bộ cũ**, nên không cần cập nhật từng `parent(P)` hay `parent(Q)`.
+After attaching, `X.parent` must point to `B` if parent links are stored. **All descendants of `X` keep their internal parents**, so individual `parent(P)` or `parent(Q)` updates are unnecessary.
 
-Nếu mọi nút lưu metadata `owner_tree` trỏ trực tiếp đến đối tượng cây đang quản lý nó, một phép gắn **giữa hai cây** có thể đòi hỏi duyệt tất cả `k` nút để sửa `owner_tree`. Nếu không lưu owner ở từng nút mà xác định chủ sở hữu bằng cách lần về gốc, ta có thể chuyển cả cây con bằng handle ở gốc nhưng chi phí kiểm tra chủ sở hữu theo parent lại tăng.
+If every node stores `owner_tree` metadata pointing directly to its managing tree object, attaching **across two trees** may require visiting all `k` nodes to update `owner_tree`. If ownership is determined by walking up to the root instead of per-node owner fields, transferring the root handle transfers the whole subtree, though checking ownership via parent walks takes longer.
 
-## 9. Move/reparent: một thao tác, nhiều bất biến
+## 9. Move/Reparent: One Operation, Many Invariants
 
-**Di chuyển cây con (subtree move)** trong cùng một cây có thể hiểu là:
+A **subtree move** within the same tree can be specified as:
 
 ```text
 move_subtree(x, new_parent):
@@ -246,32 +246,32 @@ move_subtree(x, new_parent):
     update required metadata
 ```
 
-Đây là một đặc tả **ngắn gọn về hành vi**, chưa quy định cách lưu con hay cập nhật các loại metadata. Nếu danh sách con có thứ tự, còn phải quyết định **đưa cây con vào vị trí nào**; chèn vào giữa có thể có chi phí dịch phần tử.
+This is a **concise behavioral specification**, leaving open how children are stored or which metadata is updated. If child lists are ordered, you must also decide **at which position to insert the subtree**; middle insertion can incur element shifting.
 
-### Vì sao phải kiểm tra chu trình trước?
+### Why Check for Cycles First?
 
-Nếu chuyển `A` xuống dưới `P` trong cây ban đầu, mà `P` đã là hậu duệ của `A`, sẽ tạo:
+Moving `A` under `P` in the original tree while `P` is already a descendant of `A` creates:
 
 ```text
 A → X → P → A → ...
 ```
 
-Chuỗi này là **chu trình**, không còn là cây. Các thuật toán đi theo `parent` hoặc duyệt hậu duệ có thể lặp vô hạn, và việc hủy theo sở hữu có thể gây lỗi nghiêm trọng.
+This chain is a **cycle**, no longer a tree. Algorithms following `parent` or descending through children can loop infinitely, and ownership-based destruction can cause severe bugs.
 
-Trong cây có `parent` hợp lệ, để biết `new_parent` có nằm trong cây con của `x` hay không, ta có thể **lần từ `new_parent` lên gốc**, kiểm tra có gặp `x` không. Đường đi có tối đa `h` nút theo chiều cao của cây, nên kiểm tra là **`O(h)`**, không cần duyệt tất cả `k` hậu duệ của `x`.
+In a tree with valid `parent` pointers, to check whether `new_parent` lies inside `x`'s subtree, you can **walk from `new_parent` up to the root** and check whether `x` is encountered. The path has at most `h` nodes by tree height, so the check takes **`O(h)`** without scanning all `k` descendants of `x`.
 
-Nếu **không có parent pointer**, việc kiểm tra quan hệ tổ tiên–hậu duệ có thể phải **duyệt cây con `O(k)`** hoặc dựa vào một chỉ mục phụ được duy trì nhất quán.
+If **there are no parent pointers**, checking ancestor–descendant relationships may require **traversing the `O(k)` subtree** or maintaining a consistent secondary index.
 
-## 10. Kích thước cây con: thay đổi ở những tổ tiên nào?
+## 10. Subtree Size: Which Ancestors Change?
 
-Giả sử mỗi nút `v` lưu:
+Suppose each node `v` stores:
 
 \[
 \boxed{\mathrm{subtree\_size}(v)=1+\sum_{c\in\mathrm{children}(v)}
 \mathrm{subtree\_size}(c)}.
 \]
 
-Với cây ví dụ:
+For the sample tree:
 
 ```text
                 R:8
@@ -283,14 +283,14 @@ Với cây ví dụ:
        P:1   Q:1
 ```
 
-Chuyển cây con `X` với `k=3` từ `A` sang `B`:
+Moving subtree `X` with `k=3` from `A` to `B`:
 
-- `subtree_size(X)=3` **không đổi**; `P` và `Q` cũng không đổi.
-- `subtree_size(A)` giảm từ `5` xuống `2` (còn `A,Y`).
-- `subtree_size(B)` tăng từ `2` lên `5` (gồm `B,Z,X,P,Q`).
-- `subtree_size(R)` **không đổi** vì tổng số nút toàn cây không đổi.
+- `subtree_size(X)=3` is **unchanged**; `P` and `Q` are also unchanged.
+- `subtree_size(A)` drops from `5` to `2` (`A,Y` remain).
+- `subtree_size(B)` rises from `2` to `5` (`B,Z,X,P,Q`).
+- `subtree_size(R)` is **unchanged** because total tree size does not change.
 
-Có thể thực hiện bằng hai lượt cập nhật:
+This can be done with two ancestor update passes:
 
 ```text
 for ancestor in old_parent → ... → root:
@@ -300,66 +300,66 @@ for ancestor in new_parent → ... → root:
     ancestor.subtree_size += k
 ```
 
-Nếu hai đường tổ tiên có phần chung, các nút chung sẽ nhận `-k` rồi `+k` nên **triệt tiêu**. Cách này dễ cài đặt; bản tối ưu có thể xác định **tổ tiên chung thấp nhất (LCA)** để chỉ cập nhật các đoạn cần thay đổi.
+Where the two ancestor paths overlap, common ancestors receive `-k` then `+k` and **cancel out**. This is simple to implement; an optimized version can locate the **lowest common ancestor (LCA)** to update only the differing path segments.
 
-**Chi phí:** duyệt các đường tổ tiên mất `O(h)`. Với cây rất lệch, `h` có thể bằng `\Theta(n)`; với cây cân bằng, `h` có thể ở mức `O(\log n)`. Bởi vậy, **đổi cạnh `O(1)` không đồng nghĩa duy trì `subtree_size` cũng `O(1)`**.
+**Cost:** walking ancestor paths takes `O(h)`. On very skewed trees, `h` can be `\Theta(n)`; on balanced trees, `h` can be `O(\log n)`. Hence, **an `O(1)` edge swap does not mean maintaining `subtree_size` is also `O(1)`**.
 
-## 11. Độ sâu và chiều cao: hai đại lượng thay đổi khác nhau
+## 11. Depth and Height: Two Quantities That Change Differently
 
-**Độ sâu (depth)** của nút `v` là số cạnh từ gốc của cây hiện tại đến `v`:
+**Depth** of node `v` is the number of edges from the current tree's root to `v`:
 
 \[
 \mathrm{depth}(\mathrm{root})=0,\qquad
 \mathrm{depth}(v)=\mathrm{depth}(\mathrm{parent}(v))+1.
 \]
 
-**Chiều cao (height)** của nút `v` là độ dài đường đi dài nhất từ `v` tới một lá trong cây con của nó:
+**Height** of node `v` is the length of the longest path from `v` to a leaf in its subtree:
 
 \[
 \mathrm{height}(v)=
 \begin{cases}
-0,&v\text{ là lá},\\
-1+\max_{c\in\mathrm{children}(v)}\mathrm{height}(c),&\text{ngược lại}.
+0,&v\text{ is a leaf},\\
+1+\max_{c\in\mathrm{children}(v)}\mathrm{height}(c),&\text{otherwise}.
 \end{cases}
 \]
 
-Khi di chuyển cây con gốc `x` từ cha cũ `a` sang cha mới `b`:
+When moving subtree rooted at `x` from old parent `a` to new parent `b`:
 
-- **Độ sâu của mọi nút trong cây con** có thể đổi cùng một lượng:
+- **The depth of every node in the subtree** can shift by the same offset:
 
 \[
 \Delta=\mathrm{depth}_{\text{new}}(x)-\mathrm{depth}_{\text{old}}(x).
 \]
 
-- **Chiều cao nội tại của mỗi nút trong cây con** không đổi nếu cấu trúc bên trong cây con không đổi.
-- **Chiều cao của các tổ tiên** ở phía cha cũ và cha mới **có thể đổi**, vì nhánh dài nhất của chúng có thể thay đổi.
+- **Internal heights of nodes inside the subtree** do not change if the subtree's internal structure is unchanged.
+- **Heights of ancestors** along the old and new parent paths **can change**, because their longest branch may change.
 
-### Metadata lưu sẵn và chi phí
+### Stored Metadata and Cost
 
-| Metadata | Nếu tính theo yêu cầu | Nếu lưu sẵn và cập nhật khi move |
+| Metadata | Computed on demand | Stored and updated on move |
 |---|---|---|
-| `depth(v)` | Lần theo `parent` lên gốc: `O(h)` | Có thể phải sửa **`k` nút** trong cây con: `O(k)` |
-| `subtree_size(v)` | Duyệt hậu duệ: `O(k_v)` với `k_v=|subtree(v)|` | Sửa các tổ tiên của điểm cắt/gắn: `O(h)` |
-| `height(v)` | Duyệt cây con để tìm độ sâu xa nhất: `O(k_v)` | Có thể cần tính lại trên các đường tổ tiên, tùy số con và metadata hỗ trợ |
-| `root_of(v)` | Lần theo `parent`: `O(h)` | Nếu lưu `owner/root` tại từng nút, chuyển giữa cây có thể cần `O(k)` |
+| `depth(v)` | Walk `parent` to root: `O(h)` | May have to update **`k` nodes** in subtree: `O(k)` |
+| `subtree_size(v)` | Traverse descendants: `O(k_v)` where `k_v=|subtree(v)|` | Update ancestors of detach/attach points: `O(h)` |
+| `height(v)` | Traverse subtree for deepest leaf: `O(k_v)` | May need recomputation along ancestor paths, depending on child count and helper metadata |
+| `root_of(v)` | Walk `parent`: `O(h)` | If storing `owner/root` per node, cross-tree moves may need `O(k)` |
 
-Không có một chính sách lưu metadata tối ưu cho mọi bài toán. **Lưu sẵn để truy vấn nhanh** thường làm cho **các thao tác cập nhật cấu trúc đắt hơn**.
+No single metadata caching policy is optimal for all problems. **Pre-storing for fast queries** usually makes **structural updates more expensive**.
 
-### Tại sao cập nhật height có thể không chỉ là O(h)?
+### Why Can Updating Height Take More Than O(h)?
 
-Với nút có nhiều con, công thức height dùng **giá trị lớn nhất của tất cả con**. Nếu không có metadata hỗ trợ, sau khi bỏ một nhánh dài nhất, tìm nhánh dài nhất mới có thể cần **quét `d` con** tại một tổ tiên. Vì vậy chi phí cập nhật height có thể là tổng số con được kiểm tra trên các tổ tiên; không nên khẳng định mọi kiểu cây nhiều nhánh có cập nhật height `O(h)` tuyệt đối.
+For multi-way nodes, height takes the **maximum over all children**. Without helper metadata, after removing the tallest branch, finding the new maximum may require **scanning `d` children** at an ancestor. Thus height update cost can equal the total children inspected along ancestor paths; never claim every multi-way tree updates height in strict `O(h)`.
 
-Trong cây nhị phân, mỗi nút có tối đa hai con nên việc tính lại height của một tổ tiên từ height hai con là `O(1)`, và việc lan truyền qua `h` tổ tiên có thể thực hiện trong `O(h)`.
+In binary trees, each node has at most two children so recomputing an ancestor's height from its two children takes `O(1)`, and propagating across `h` ancestors can run in `O(h)`.
 
-## 12. Cài đặt Python: parent, children và subtree_size
+## 12. Python Implementation: Parent, Children, and Subtree Size
 
-Mã sau tập trung vào **di chuyển cây con bên trong một cây có gốc**, với các quy ước:
+The code below focuses on **moving a subtree within a single rooted tree**, under the conventions:
 
-- Nút lưu `parent`, `children` theo thứ tự và `subtree_size`.
-- Không cho di chuyển **nút gốc** bằng `move_subtree`.
-- Chỉ cho di chuyển giữa các nút **của cùng một cây**.
-- Từ chối di chuyển nút xuống dưới **chính nó hoặc hậu duệ của nó**.
-- Việc xóa khỏi `children` dùng `list.remove`, có chi phí theo số con của cha.
+- Nodes store `parent`, ordered `children`, and `subtree_size`.
+- Moving the **root node** via `move_subtree` is disallowed.
+- Moves are allowed only between nodes **in the same tree**.
+- Moving a node under **itself or its own descendants** is rejected.
+- Removal from `children` uses `list.remove`, costing linear time in the parent's child count.
 
 ```python
 from __future__ import annotations
@@ -395,15 +395,15 @@ def add_leaf(parent: Node, name: str) -> Node:
 
 def move_subtree(node: Node, new_parent: Node) -> None:
     if node.parent is None:
-        raise ValueError("Không di chuyển gốc bằng hàm này")
+        raise ValueError("Cannot move root with this function")
     if root_of(node) is not root_of(new_parent):
-        raise ValueError("Hai nút không thuộc cùng một cây")
+        raise ValueError("Nodes do not belong to the same tree")
 
-    # Kiểm tra new_parent không nằm trong subtree(node).
+    # Verify new_parent is not inside subtree(node).
     cursor = new_parent
     while cursor is not None:
         if cursor is node:
-            raise ValueError("Di chuyển này tạo chu trình")
+            raise ValueError("This move creates a cycle")
         cursor = cursor.parent
 
     old_parent = node.parent
@@ -412,18 +412,18 @@ def move_subtree(node: Node, new_parent: Node) -> None:
 
     k = node.subtree_size
 
-    # Tháo cạnh cha cũ, cập nhật metadata đường tổ tiên cũ.
+    # Detach old parent edge, update old ancestor path metadata.
     old_parent.children.remove(node)
     adjust_ancestors(old_parent, -k)
 
-    # Gắn vào cha mới và cập nhật metadata đường tổ tiên mới.
+    # Attach to new parent and update new ancestor path metadata.
     node.parent = new_parent
     new_parent.children.append(node)
     adjust_ancestors(new_parent, +k)
 
 
 def names_preorder(root: Node) -> list[str]:
-    # Duyệt không đệ quy: O(số nút trong cây con).
+    # Non-recursive traversal: O(nodes in subtree).
     result = []
     stack = [root]
     while stack:
@@ -456,36 +456,36 @@ print(names_preorder(root))
 # ['R', 'A', 'Y', 'B', 'Z', 'X', 'P', 'Q']
 
 try:
-    move_subtree(b, p)   # P là hậu duệ của B sau khi di chuyển X.
+    move_subtree(b, p)   # P is a descendant of B after moving X.
 except ValueError as exc:
-    print(exc)           # Di chuyển này tạo chu trình
+    print(exc)           # This move creates a cycle
 ```
 
-### Đọc đúng độ phức tạp của ví dụ Python
+### Reading the Complexity of the Python Example Accurately
 
-Với `h` là chiều cao cây và `d` là số con của cha cũ:
+Let `h` be tree height and `d` be the old parent's child count:
 
-1. `root_of` và kiểm tra tổ tiên có chi phí `O(h)`.
-2. `old_parent.children.remove(node)` cần tìm nút và dồn phần tử trong `list`, tốn `O(d)`.
-3. `new_parent.children.append(node)` có chi phí **khấu hao `O(1)`** đối với danh sách động Python.
-4. Hai vòng cập nhật `subtree_size` đi qua các tổ tiên: `O(h)`.
-5. Không cần duyệt nội bộ `k` nút của cây con vì **không lưu `depth` hoặc `owner_tree` riêng cho từng nút**.
+1. `root_of` and the ancestor check cost `O(h)`.
+2. `old_parent.children.remove(node)` searches for the node and shifts elements in `list`, costing `O(d)`.
+3. `new_parent.children.append(node)` is **amortized `O(1)`** on Python dynamic lists.
+4. Two `subtree_size` update loops walk ancestors: `O(h)`.
+5. No traversal of the `k` nodes inside the subtree is needed because **neither per-node `depth` nor `owner_tree` is stored**.
 
-Vì vậy, thao tác di chuyển trong mô hình này thường được phân tích là:
+Thus, the move operation in this model is typically analyzed as:
 
 \[
 \boxed{T_{\mathrm{move}}=O(h+d)}
 \]
 
-chưa tính các trường hợp hiếm liên quan tới cấp phát/ngoại lệ của runtime. Nếu xóa cạnh cha–con có thể làm trong `O(1)` (nhờ nút con giữ vị trí trong một cấu trúc cho phép xóa bằng handle, hoặc cây nhị phân đã biết slot), chi phí chính có thể là `O(h)` để kiểm tra và duy trì metadata.
+excluding rare runtime allocation/exception overhead. If removing the parent–child edge can be done in `O(1)` (e.g., child holds a handle into a removable container, or a binary tree with a known slot), the main cost can become `O(h)` for checks and metadata maintenance.
 
-**Giới hạn của mã học tập:** ví dụ cho phép truy cập trực tiếp `parent`, `children` và `subtree_size`. Nếu người gọi sửa những trường đó bên ngoài API, bất biến có thể bị phá. Trong thư viện thực tế, nên **đóng gói** các trường và hỗ trợ thao tác đồng bộ/rollback hoặc transaction nếu cập nhật có thể thất bại giữa chừng.
+**Limitation of educational code:** the example leaves `parent`, `children`, and `subtree_size` directly accessible. If callers mutate those fields outside the API, invariants break. In production libraries, **encapsulate** fields and support synchronization/rollback or transactions if updates can fail mid-way.
 
-## 13. Xóa một cây con khác hoàn toàn xóa một nút lá
+## 13. Deleting a Subtree Is Completely Different from Deleting a Leaf
 
-Giả sử cây con gốc `X` gồm `k` nút. Nếu yêu cầu **xóa cây con và giải phóng mọi tài nguyên của nó**, về mặt logic phải xử lý các nút `X` cùng tất cả hậu duệ.
+Suppose the subtree rooted at `X` has `k` nodes. If asked to **delete the subtree and free all of its resources**, logically `X` and every descendant must be processed.
 
-Mã giả:
+Pseudocode:
 
 ```text
 delete_subtree(x):
@@ -497,29 +497,29 @@ delete_subtree(x):
         destroy v
 ```
 
-Với mỗi nút có chi phí hủy hằng số, tổng chi phí hủy là:
+With constant per-node destruction cost, total destruction cost is:
 
 \[
 \boxed{\Theta(k)}.
 \]
 
-Đây là **giới hạn do phải xử lý `k` nút**, ngay cả khi việc tháo liên kết tới cha chỉ mất `O(1)`. Nếu một nút chứa file handle, buffer hoặc đối tượng có destructor phức tạp, tổng thời gian còn phụ thuộc chi phí thu hồi của chúng.
+This is a **lower bound imposed by processing `k` nodes**, even if detaching the parent link takes only `O(1)`. If nodes hold file handles, buffers, or objects with heavy destructors, total time also depends on their teardown cost.
 
-### Trong Python, “xóa khỏi cây” chưa chắc hủy đối tượng
+### In Python, "Removing from the Tree" Does Not Necessarily Destroy Objects
 
-Giả sử một nút bị tháo khỏi danh sách con nhưng biến `saved_reference` ở nơi khác vẫn trỏ vào nó. Nút và các hậu duệ có thể còn sống vì vẫn có tham chiếu. Bộ gom rác sẽ quyết định thu hồi khi thích hợp; thao tác gỡ cạnh **không hứa giải phóng ngay một số byte bộ nhớ nhất định**.
+Suppose a node is removed from a children list while a `saved_reference` variable elsewhere still points to it. The node and its descendants remain alive because a reference persists. The garbage collector reclaims objects when appropriate; unlinking an edge **does not promise immediate deallocation of a fixed number of bytes**.
 
-### Trong C++ với sở hữu duy nhất
+### In C++ with Unique Ownership
 
-Nếu mỗi nút sở hữu các con bằng `std::unique_ptr`, hủy một handle sở hữu gốc cây con có thể làm hủy **toàn bộ cây con** theo quan hệ sở hữu. Số lượng nút cần hủy vẫn là `k`. Một chuỗi cây cực sâu có thể khiến việc hủy đệ quy qua destructor tiêu tốn ngăn xếp lời gọi; với cây rất sâu, có thể cần chiến lược hủy lặp phù hợp.
+If each parent owns its children via `std::unique_ptr`, destroying a handle owning a subtree root triggers destruction of the **entire subtree** along ownership links. The number of nodes destroyed is still `k`. An extremely deep chain tree can cause recursive destructor chains to consume call stack; for very deep trees, an iterative destruction strategy may be needed.
 
-## 14. C++: thể hiện quyền sở hữu cây con bằng unique_ptr
+## 14. C++: Expressing Subtree Ownership with `unique_ptr`
 
-Ví dụ C++ dưới đây dùng:
+The C++ example below uses:
 
-- `std::unique_ptr<Node>` từ **cha tới từng con**: sở hữu duy nhất.
-- `Node* parent` từ con tới cha: **không sở hữu**.
-- `std::vector<std::unique_ptr<Node>> children`: danh sách con có thứ tự.
+- `std::unique_ptr<Node>` from **parent to each child**: unique ownership.
+- `Node* parent` from child to parent: **non-owning**.
+- `std::vector<std::unique_ptr<Node>> children`: ordered children list.
 
 ```cpp
 #include <algorithm>
@@ -557,7 +557,7 @@ std::unique_ptr<Node> detach_subtree(Node& child) {
     std::unique_ptr<Node> owned = std::move(*it);
     siblings.erase(it);
     owned->parent = nullptr;
-    return owned;  // Chuyển quyền sở hữu cho bên gọi.
+    return owned;  // Transfers ownership to caller.
 }
 
 void attach_subtree(Node& parent, std::unique_ptr<Node>& subtree) {
@@ -565,7 +565,7 @@ void attach_subtree(Node& parent, std::unique_ptr<Node>& subtree) {
         throw std::invalid_argument("Subtree must be detached");
     }
 
-    // Không được gắn một cây con xuống dưới chính hậu duệ của nó.
+    // Cannot attach a subtree under its own descendant.
     for (Node* p = &parent; p != nullptr; p = p->parent) {
         if (p == subtree.get()) {
             throw std::invalid_argument("Cycle would be created");
@@ -578,11 +578,11 @@ void attach_subtree(Node& parent, std::unique_ptr<Node>& subtree) {
 }
 ```
 
-Với chữ ký `attach_subtree(Node&, std::unique_ptr<Node>&)`, nếu kiểm tra tiền điều kiện thất bại thì tham chiếu `subtree` của bên gọi **vẫn giữ quyền sở hữu**. Sau khi gắn thành công, `subtree` trở thành `nullptr` vì handle đã được chuyển vào `parent.children`.
+With signature `attach_subtree(Node&, std::unique_ptr<Node>&)`, if precondition checks fail, the caller's `subtree` reference **retains ownership**. Upon successful attachment, `subtree` becomes `nullptr` because the handle has been moved into `parent.children`.
 
-Trong C++, hàm `std::move` **không tự hủy hoặc nhân bản cây con**; nó cho phép **chuyển quyền sở hữu** `unique_ptr`. Toàn bộ `k` nút vẫn còn nguyên; chỉ handle sở hữu ở gốc cây con chuyển sang cha khác.
+In C++, `std::move` **neither destroys nor clones the subtree**; it **transfers ownership** of the `unique_ptr`. All `k` nodes remain intact; only the owning handle at the subtree root moves to another parent.
 
-### Ví dụ sử dụng
+### Usage Example
 
 ```cpp
 int main() {
@@ -604,17 +604,17 @@ int main() {
 
     auto detached = detach_subtree(*x_ptr);
     attach_subtree(*b_ptr, detached);
-    // X đã đổi cha, nhưng cùng một đối tượng Node vẫn còn sống.
+    // X changed parent, yet the exact same Node object remains alive.
 }
 ```
 
-**Chi phí:** tìm/xóa khỏi vector con cũ có thể `O(d)`; kiểm tra chu trình bằng parent pointer `O(h)`; thêm cuối vector `O(1)` khấu hao. **Không phải sao chép `k` nút**. Tuy nhiên, mã này **không lưu `subtree_size`, `depth` hoặc chủ sở hữu cấp cây**, nên chưa thực hiện các cập nhật metadata tương ứng; nếu thêm những trường ấy, phải mở rộng API.
+**Cost:** searching/erasing from old children vector can take `O(d)`; cycle check via parent pointers takes `O(h)`; appending to vector is `O(1)` amortized. **No copying of `k` nodes occurs.** However, this code **does not store `subtree_size`, `depth`, or tree-level owners**, so it does not perform those metadata updates; adding those fields requires extending the API.
 
-**Lưu ý an toàn:** con trỏ thô `Node*` tới nút có thể giữ nguyên địa chỉ khi chỉ di chuyển `unique_ptr`, vì đối tượng nút nằm trên heap. Nhưng nó sẽ trở thành **con trỏ treo** khi chủ sở hữu cuối cùng của nút bị hủy. Iterator của `std::vector` chứa các `unique_ptr` có thể bị vô hiệu sau `erase` hoặc reallocation; đừng nhầm **địa chỉ của Node** với **vị trí ô trong vector**.
+**Safety note:** raw `Node*` pointers to nodes keep their heap addresses when only `unique_ptr` handles move, because the node objects sit on the heap. However, they become **dangling pointers** once the node's last owner is destroyed. Iterators into `std::vector` holding `unique_ptr` can be invalidated by `erase` or reallocation; do not confuse a **`Node`'s address** with a **vector slot position**.
 
-## 15. Quyền sở hữu chia sẻ và sự khác nhau giữa cây với DAG
+## 15. Shared Ownership and the Difference Between Trees and DAGs
 
-Nếu một nút `X` xuất hiện như **con của cả `A` và `B`**, ta đã phá bất biến “mỗi nút khác gốc có đúng một cha”:
+If node `X` appears as a **child of both `A` and `B`**, we break the invariant "every non-root node has exactly one parent":
 
 ```text
       R
@@ -624,155 +624,155 @@ Nếu một nút `X` xuất hiện như **con của cả `A` và `B`**, ta đã 
       X
 ```
 
-Đây không còn là cây có gốc theo định nghĩa đang dùng; nó có thể là một **đồ thị có hướng không chu trình (DAG)** nếu các cạnh khác không tạo vòng. DAG cho phép **chia sẻ một nút giữa nhiều đường đi**. Khi đó:
+This is no longer a rooted tree under our definition; it can be a **directed acyclic graph (DAG)** if other edges form no loops. A DAG permits **sharing a node across multiple paths**. Then:
 
-- `parent(X)` không còn là một giá trị duy nhất nếu muốn biểu diễn đủ các cha.
-- Khái niệm `subtree(X)` như một vùng sở hữu độc quyền cần được xem lại.
-- Xóa cạnh `A → X` **không nhất thiết có nghĩa xóa `X`**, vì `B` vẫn tham chiếu tới `X`.
-- Đếm nút bằng cách cộng `1+\sum subtree_size(children)` có thể **đếm trùng** các nút được chia sẻ.
+- `parent(X)` is no longer a single value if all parents are represented.
+- `subtree(X)` as an exclusively owned region must be reconsidered.
+- Deleting edge `A → X` **does not necessarily delete `X`**, because `B` still references `X`.
+- Counting nodes via `1+\sum subtree_size(children)` can **double-count** shared nodes.
 
-**Sở hữu chia sẻ không mặc nhiên đồng nghĩa với DAG**, nhưng nó cho phép tồn tại nhiều chủ và buộc ta thiết kế rõ vòng đời. Nếu dùng `shared_ptr` từ cha tới con và `shared_ptr` từ con ngược về cha, các cạnh có thể tạo **chu trình tham chiếu mạnh**, khiến cơ chế đếm tham chiếu không thể tự thu hồi. Một mẫu thường gặp là **con sở hữu cha? Không**: cha giữ con bằng strong/shared reference còn `parent` là **weak reference** hoặc non-owning reference theo hợp đồng.
+**Shared ownership does not automatically mean DAG**, yet it allows multiple owners and forces explicit lifetime design. Using `shared_ptr` from parent to child and `shared_ptr` from child back to parent creates **strong reference cycles**, preventing reference counting from freeing memory. A common pattern is: parents hold children via strong/shared references while `parent` is a **weak reference** or non-owning reference by contract.
 
-Khi nghiệp vụ thật sự cần **dùng chung một đối tượng ở nhiều nhánh** (ví dụ một tài nguyên được nhiều nhóm tham chiếu), hãy cân nhắc mô hình **DAG hoặc đồ thị** có quyền sở hữu độc lập với cạnh tham chiếu, thay vì ép mọi đường liên kết trở thành cạnh sở hữu của một cây.
+When domain logic genuinely requires **sharing one object across multiple branches** (e.g., a resource referenced by multiple teams), consider a **DAG or graph** model separating ownership from reference edges, rather than forcing every link to be an owning tree edge.
 
-## 16. Clone không phải move: vì sao sao chép cây con tốn O(k)?
+## 16. Clone Is Not Move: Why Copying a Subtree Costs O(k)
 
-**Move** chuyển một cây con hiện có đến vị trí khác. **Clone** tạo **những nút mới độc lập** mang cùng thông tin cấu trúc và dữ liệu.
+**Move** relocates an existing subtree to another spot. **Clone** creates **new independent nodes** carrying the same structure and data.
 
 ```text
 Move:
-  A ─owns─▶ X ─▶ P,Q      thành       B ─owns─▶ X ─▶ P,Q
-  (vẫn là các đối tượng X, P, Q cũ)
+  A ─owns─▶ X ─▶ P,Q      becomes    B ─owns─▶ X ─▶ P,Q
+  (still the exact same X, P, Q objects)
 
 Clone:
-  A ─owns─▶ X ─▶ P,Q      và         B ─owns─▶ X' ─▶ P',Q'
-  (cây con sao chép có các nút mới)
+  A ─owns─▶ X ─▶ P,Q      and        B ─owns─▶ X' ─▶ P',Q'
+  (cloned subtree has brand new nodes)
 ```
 
-Để clone `k` nút, thuật toán phải tạo **ít nhất `k` nút mới** và chép cấu trúc liên kết tương ứng. Với giá trị mỗi nút có chi phí sao chép hằng số:
+To clone `k` nodes, the algorithm must allocate **at least `k` new nodes** and copy corresponding link structures. Assuming constant copy cost per node value:
 
 \[
 T_{\mathrm{clone}}(k)=\Theta(k),\qquad
 S_{\mathrm{clone}}(k)=\Theta(k).
 \]
 
-Nếu các nút chứa buffer lớn hoặc những đối tượng cần sao chép sâu, chi phí có thể cao hơn. Nếu chỉ **sao chép con trỏ tới các nút cũ**, đó không phải clone độc lập; nó tạo thêm tham chiếu và có thể làm dữ liệu bị chia sẻ ngoài ý muốn.
+If nodes hold large buffers or objects needing deep copies, cost can be higher. Copying only **pointers to the old nodes** is not an independent clone; it creates extra aliases and can cause unintended shared mutation.
 
-### Tham chiếu bên ngoài sau move và clone
+### External References After Move and Clone
 
-- Sau **move**, tham chiếu tới `X` có thể vẫn chỉ cùng đối tượng khi đối tượng không bị hủy/di dời; nhưng **đường đi từ gốc, parent, depth, quyền truy cập kế thừa** có thể đã đổi.
-- Sau **clone**, tham chiếu cũ vẫn trỏ vào cây gốc; muốn truy cập `X'` phải nhận tham chiếu mới. Không được giả định ID nội bộ hoặc con trỏ của clone trùng bản gốc.
+- After **move**, a reference to `X` may still point to the same object if not destroyed/relocated; yet **root path, parent, depth, and inherited permissions** may have changed.
+- After **clone**, old references still point into the original tree; accessing `X'` requires obtaining the new reference. Never assume internal IDs or pointers of the clone match the original.
 
-## 17. Một thay đổi có thể lan truyền đến metadata khác
+## 17. One Change Can Propagate to Other Metadata
 
-Ngoài `subtree_size` và `depth`, cây thường có những dữ liệu tổng hợp hoặc chỉ mục phụ:
+Beyond `subtree_size` and `depth`, trees often maintain aggregate data or secondary indices:
 
-| Metadata/bất biến | Tác động có thể có khi move subtree |
+| Metadata / invariant | Potential impact when moving a subtree |
 |---|---|
-| **Tổng/trọng số cây con** | Phải trừ tổng cây con khỏi tổ tiên cũ và cộng vào tổ tiên mới |
-| **Chiều cao của các nút** | Có thể đổi trên các đường tổ tiên cũ/mới |
-| **Đường dẫn tuyệt đối** trong cây thư mục | Đường dẫn của **mọi hậu duệ** có thể đổi |
-| **Quyền truy cập kế thừa** theo thư mục/tổ chức | Các nút trong cây con có thể cần đánh giá lại quyền |
-| **Depth được cache ở từng nút** | Có thể phải cộng `\Delta` cho **`k` nút** |
-| **Chỉ mục Euler tour/tin–tout** | Thứ tự đi DFS và khoảng của nhiều nút có thể thay đổi; cần cập nhật/xây lại đúng thuật toán |
-| **Tham chiếu tổ tiên / binary lifting** | Tổ tiên của nhiều nút có thể đổi, đòi hỏi cập nhật các mục liên quan |
-| **Owner ID lưu riêng ở từng nút** | Chuyển giữa hai cây có thể cần đổi owner ở **`k` nút** |
-| **Hash của cấu trúc con (Merkle-style)** | Giá trị của các tổ tiên chịu ảnh hưởng có thể phải tính lại |
+| **Subtree sum / weight** | Subtract subtree sum from old ancestors and add to new ancestors |
+| **Node heights** | May change along old/new ancestor paths |
+| **Absolute paths** in directory trees | Paths of **all descendants** can change |
+| **Inherited permissions** in folder/org trees | Nodes inside the subtree may require permission re-evaluation |
+| **Per-node cached depth** | May have to add `\Delta` to **`k` nodes** |
+| **Euler tour / tin–tout indices** | DFS visit order and intervals of many nodes can change; requires proper update/rebuild |
+| **Ancestor / binary lifting tables** | Ancestors of many nodes change, requiring table updates |
+| **Per-node Owner ID** | Moving between two trees may require updating owner on **`k` nodes** |
+| **Merkle-style subtree hashes** | Hashes of affected ancestors must be recomputed |
 
-Không thể quy kết tất cả những công việc này vào `O(1)` chỉ vì cạnh cha–con của một nút gốc cây con được thay bằng vài phép gán.
+You cannot lump all of this work into `O(1)` simply because the parent–child edge of one subtree root took a few assignments.
 
-### Khi nào tránh được duyệt O(k)?
+### When Can O(k) Traversal Be Avoided?
 
-Nếu **không lưu depth riêng**, có thể tính `depth(v)` bằng cách lần theo `parent` khi được hỏi, tốn `O(h)` mỗi truy vấn. Nếu chỉ cần biết “nút thuộc cây nào”, có thể tìm lên gốc thay vì lưu owner trên mọi nút. Đây là ví dụ **đánh đổi giữa chi phí truy vấn và chi phí cập nhật**.
+If **separate `depth` is not stored**, `depth(v)` can be computed on demand by walking `parent`, costing `O(h)` per query. If you only need "which tree does this node belong to?", walk to the root instead of storing `owner` on every node. This is a classic **trade-off between query cost and update cost**.
 
-Ngược lại, nếu ứng dụng yêu cầu hàng triệu truy vấn độ sâu và rất ít thao tác move, lưu/cập nhật `depth` có thể đáng giá. Quyết định đúng phụ thuộc **tần suất sử dụng và giới hạn tài nguyên**, không có một lựa chọn phổ quát.
+Conversely, if an app issues millions of depth queries and very few moves, storing and updating `depth` may pay off. The right choice depends on **operation frequencies and resource limits**, with no universal answer.
 
-## 18. Chi phí tổng hợp của các thao tác
+## 18. Summary of Operation Costs
 
-Đặt:
+Let:
 
-- `n`: số nút toàn cây.
-- `k`: số nút thuộc cây con thao tác.
-- `h`: chiều cao cây hoặc độ dài lớn nhất của các đường tổ tiên liên quan.
-- `d`: số con của cha cũ nếu cần tìm/xóa phần tử trong danh sách con.
+- `n`: total nodes in the tree.
+- `k`: nodes in the subtree operated on.
+- `h`: tree height or max length of affected ancestor paths.
+- `d`: child count of old parent if searching/removing in a children list.
 
-Giả sử mỗi thay đổi con trỏ hoặc phép xử lý metadata đơn giản trên một nút tốn `O(1)`.
+Assume each simple pointer edit or per-node metadata operation takes `O(1)`.
 
-| Thao tác | Chi phí cơ sở | Công việc có thể phải cộng thêm |
+| Operation | Base cost | Additional work that may be required |
 |---|---|---|
-| Đổi liên kết `parent` và một cạnh cha–con đã biết slot | `O(1)` | Kiểm tra chu trình, owner, metadata |
-| Detach từ `children` là vector/list | `O(d)` trong trường hợp xấu | `O(h)` cập nhật kích thước/tổng hợp |
-| Attach vào cuối `children` vector/list | `O(1)` **khấu hao** | `O(h)` kiểm tra chu trình hoặc cập nhật metadata |
-| Move cùng cây, lưu `subtree_size` và `parent` | Thường `O(d+h)` với cách cài ví dụ | `O(k)` nếu còn lưu depth/owner theo nút |
-| Xóa toàn bộ cây con | `\Theta(k)` khi hủy mỗi nút `O(1)` | Giải phóng tài nguyên phức tạp, cập nhật tổ tiên |
-| Clone độc lập một cây con | `\Theta(k)` khi sao chép mỗi nút `O(1)` | Giá trị bên trong đòi hỏi deep copy |
-| Tính `subtree_size(v)` từ đầu | `\Theta(k_v)` | `k_v` là số nút thuộc cây con của `v` |
-| Tính `depth(v)` qua parent | `O(h)` | `O(1)` nếu depth đã lưu và nhất quán |
-| Kiểm tra `new_parent` là hậu duệ của `x` qua parent | `O(h)` | Không cần duyệt `k` nút nếu parent hợp lệ |
-| Duy trì `depth` của mọi nút khi move | `O(k)` | Có thể thêm `O(h+d)` cho các việc khác |
+| Update `parent` and a known-slot edge | `O(1)` | Cycle check, owner check, metadata |
+| Detach from vector/list `children` | `O(d)` worst case | `O(h)` updating sizes/aggregates |
+| Append at end of vector/list `children` | `O(1)` **amortized** | `O(h)` cycle check or metadata updates |
+| Intra-tree move storing `subtree_size` and `parent` | Typically `O(d+h)` in example | `O(k)` if also storing per-node depth/owner |
+| Delete entire subtree | `\Theta(k)` with `O(1)` per-node destroy | Heavy resource cleanup, ancestor updates |
+| Independently clone a subtree | `\Theta(k)` with `O(1)` per-node copy | Deep-copying internal values |
+| Compute `subtree_size(v)` from scratch | `\Theta(k_v)` | `k_v` is node count of `v`'s subtree |
+| Compute `depth(v)` via parent | `O(h)` | `O(1)` if depth cached and consistent |
+| Check `new_parent` is descendant of `x` via parent | `O(h)` | Avoids scanning `k` nodes when parents are valid |
+| Maintain `depth` for all nodes on move | `O(k)` | Plus `O(h+d)` for other tasks |
 
-Các giá trị là **phân tích trong mô hình và điều kiện cụ thể**, không phải cam kết của mọi API cây. Ví dụ, nếu mỗi cha quản lý con bằng một danh sách liên kết và đã có **con trỏ đến vị trí của nút con**, việc tháo cạnh có thể `O(1)`; nếu phải tìm con trong vector chưa biết vị trí, chi phí khác.
+Values are **analyses under specific models and conditions**, not guarantees across all tree APIs. For example, if each parent manages children with a linked list and holds a **pointer to the child's link node**, unlinking can be `O(1)`; if searching an unordered vector, cost differs.
 
-### Trường hợp cây lệch và cây cân bằng
+### Skewed vs. Balanced Trees
 
-Một cây hình dây:
+A chain tree:
 
 ```text
 R → A → B → C → D → ...
 ```
 
-có `h=\Theta(n)`. Trái lại, trong một cây cân bằng với độ phân nhánh được kiểm soát, `h` thường là `O(\log n)`. Cùng thao tác cập nhật metadata tổ tiên có thể nhanh hơn đáng kể trên cây thấp, nhưng **cấu trúc cây cơ bản không mặc nhiên được cân bằng**.
+has `h=\Theta(n)`. By contrast, in a balanced tree with controlled branching, `h` is typically `O(\log n)`. The same ancestor metadata update can be dramatically faster on shallow trees, yet **basic tree structures are not balanced by default**.
 
-## 19. Trường hợp đặc biệt: cây nhị phân và cây tìm kiếm nhị phân
+## 19. Special Cases: Binary Trees and Binary Search Trees
 
-**Cây nhị phân** có nhiều nhất hai vị trí con: `left` và `right`. Nếu đã biết nút và vị trí cần thay, việc gỡ/gắn một cây con có thể là **`O(1)` về số liên kết** vì không phải tìm trong danh sách con dài.
+A **binary tree** has at most two child slots: `left` and `right`. Given the node and target slot, detaching/attaching a subtree can take **`O(1)` link edits** because there is no long children list to search.
 
-Tuy nhiên, nếu cây còn giữ bất biến **cây tìm kiếm nhị phân (BST)**:
+However, if the tree also maintains **binary search tree (BST)** invariants:
 
 \[
 \mathrm{keys(left)} < \mathrm{key(root)} <
 \mathrm{keys(right)}
 \]
 
-(theo quy tắc khóa duy nhất được chọn), việc chuyển cây con tùy ý có thể **phá bất biến thứ tự**, dù không tạo chu trình. Cây mới có thể là một cây nhị phân hợp lệ về hình học, nhưng **không còn là BST hợp lệ**.
+(under a chosen distinct-key rule), moving a subtree arbitrarily can **break the ordering invariant**, even without creating cycles. The resulting tree may be geometrically a valid binary tree, yet **no longer a valid BST**.
 
-Ví dụ:
+Example:
 
 ```text
-BST ban đầu:
+Initial BST:
         10
        /  \
       5    15
      / \
     2   7
 
-Nếu chuyển cây con gốc 5 sang bên phải 15,
-mọi khóa 2,5,7 đều nhỏ hơn 10 nhưng lại nằm nhánh phải.
-⇒ Vi phạm thứ tự BST.
+If subtree rooted at 5 is moved to the right of 15,
+keys 2,5,7 are all less than 10 yet lie in the right branch.
+⇒ Violates BST ordering.
 ```
 
-Tương tự, với **AVL tree** hoặc **red–black tree**, một thao tác gắn cây con còn phải bảo toàn bất biến cân bằng/độ cao/màu. Không được dùng thao tác `attach` của cây cơ bản như một hàm chỉnh BST cân bằng mà không có điều kiện bổ sung.
+Similarly, for **AVL trees** or **red–black trees**, attaching a subtree must preserve balance/height/color invariants. Never use a basic tree's `attach` operation directly to edit a balanced BST without additional constraints.
 
-## 20. Kiểm thử bất biến sau một lần chuyển cây con
+## 20. Testing Invariants After a Subtree Move
 
-Khi phát triển, có thể viết một phép kiểm tra **duyệt toàn cây** để xác nhận:
+During development, you can write a **full-tree validation** check confirming:
 
-1. Không có chu trình hoặc nút bị thăm lặp.
-2. Mỗi nút khác gốc có đúng một cha.
-3. Với mỗi cạnh `u → v`, `v.parent is u`.
+1. No cycles or nodes visited twice.
+2. Every non-root node has exactly one parent.
+3. For every edge `u → v`, `v.parent is u`.
 4. `root.parent is None`.
-5. `subtree_size(v)` bằng `1` cộng tổng kích thước các con (nếu lưu metadata này).
-6. Tổng số nút đếm được từ gốc bằng kích thước đã công bố.
+5. `subtree_size(v)` equals `1` plus the sum of its children's sizes (if stored).
+6. Total node count reachable from root matches the declared size.
 
-Ví dụ Python kiểm tra lặp:
+Iterative Python validation example:
 
 ```python
 def validate_tree(root: Node) -> int:
     if root.parent is not None:
-        raise AssertionError("Gốc không được có cha")
+        raise AssertionError("Root must not have a parent")
 
     seen = set()
-    stack = [(root, False)]     # Cờ True: xử lý sau các con.
+    stack = [(root, False)]     # True flag: process after children.
     sizes = {}
 
     while stack:
@@ -780,164 +780,164 @@ def validate_tree(root: Node) -> int:
         if finished:
             count = 1 + sum(sizes[child] for child in node.children)
             if node.subtree_size != count:
-                raise AssertionError("subtree_size sai")
+                raise AssertionError("Incorrect subtree_size")
             sizes[node] = count
             continue
 
         if node in seen:
-            raise AssertionError("Có chu trình hoặc nút dùng chung")
+            raise AssertionError("Cycle or shared node detected")
         seen.add(node)
         stack.append((node, True))
 
         for child in node.children:
             if child.parent is not node:
-                raise AssertionError("parent/children không khớp")
+                raise AssertionError("parent/children mismatch")
             stack.append((child, False))
 
     return sizes[root]
 
 
-assert validate_tree(root) == 8  # Sử dụng cây ở mục 12.
+assert validate_tree(root) == 8  # Using the tree from Section 12.
 ```
 
-Lớp `Node` trong mục 12 được khai báo `@dataclass(eq=False)` để các nút có **equality/hash theo identity**, thuận tiện dùng trong `seen` và `sizes`. Hàm trên giả định các trường của nút không bị mã bên ngoài sửa theo cách tạo vòng ở đường `parent` trước khi bắt đầu.
+Class `Node` in Section 12 is declared `@dataclass(eq=False)` so nodes use **identity equality/hashing**, making them convenient keys in `seen` and `sizes`. The function assumes node fields were not mutated externally to create a loop along `parent` links beforehand.
 
-**Độ phức tạp kiểm thử toàn cây:** `O(n)` thời gian và `O(n)` bộ nhớ phụ cho `seen`/`sizes`. Đây là công cụ rất tốt cho bài tập và gỡ lỗi, nhưng **nếu chạy sau mọi thao tác move trong sản phẩm**, thời gian toàn thao tác có thêm `O(n)`, không còn bằng cận `O(h+d)` của riêng phép cập nhật cục bộ.
+**Full-tree validation complexity:** `O(n)` time and `O(n)` auxiliary space for `seen`/`sizes`. This is great for exercises and debugging, yet **if run after every move in production**, total operation time gains an `O(n)` term and no longer matches the `O(h+d)` bound of local updates alone.
 
-## 21. Vòng đời, tham chiếu treo và thao tác đang dở
+## 21. Lifetimes, Dangling References, and Partial Updates
 
-### 21.1. Tham chiếu treo sau khi hủy cây con
+### 21.1. Dangling References After Destroying a Subtree
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công, nếu cây sở hữu và hủy toàn bộ `subtree(X)`, mọi con trỏ `Node*` bên ngoài tới `X`, `P` hoặc `Q` đều có thể trở thành **dangling pointer**. Dùng lại chúng là lỗi vòng đời. Một API có thể trả **ID/handle có generation** thay vì con trỏ thô nếu cần phát hiện handle đã hết hiệu lực.
+In manual memory management languages, if the tree owns and destroys all of `subtree(X)`, every external `Node*` pointing to `X`, `P`, or `Q` becomes a **dangling pointer**. Reusing them is a lifetime bug. An API can return **generational IDs/handles** instead of raw pointers if expired handles must be detected.
 
-### 21.2. Di chuyển không nhất thiết làm mất địa chỉ nút
+### 21.2. Moving Does Not Necessarily Change Node Addresses
 
-Nếu các nút được cấp phát riêng và chỉ **chuyển handle sở hữu** như `unique_ptr`, địa chỉ `Node*` có thể giữ nguyên sau move. Nhưng những thuộc tính **phụ thuộc đường đi** — cha, độ sâu, quyền, vị trí trong danh sách con — vẫn thay đổi. Không thể vì con trỏ còn hợp lệ mà suy ra trạng thái nghiệp vụ vẫn như cũ.
+If nodes are allocated individually and only **owning handles** like `unique_ptr` are moved, `Node*` addresses can stay unchanged after a move. Yet **path-dependent attributes**—parent, depth, permissions, position in children list—still change. Never infer that business state is unchanged just because a pointer remains valid.
 
-### 21.3. Nguy cơ cập nhật dở dang
+### 21.3. Risk of Incomplete Updates
 
-Một thao tác move có nhiều bước: tháo cạnh cũ, sửa `parent`, thêm cạnh mới, cập nhật metadata. Nếu phát sinh lỗi cấp phát, exception, callback hoặc một luồng khác xen vào, chương trình có thể tạm thời có:
+A move has multiple steps: remove old edge, update `parent`, add new edge, update metadata. If an allocation error, exception, callback, or another thread intervenes, the program can temporarily enter a state where:
 
-- Cây con đã tách nhưng chưa có chủ sở hữu cuối cùng rõ ràng.
-- Nút cha mới trỏ tới con nhưng `child.parent` vẫn là cha cũ.
-- `subtree_size` đã giảm ở nhánh cũ nhưng chưa tăng ở nhánh mới.
+- The subtree is detached with no clear final owner.
+- The new parent points to the child while `child.parent` still points to the old parent.
+- `subtree_size` has decremented on the old branch yet not incremented on the new branch.
 
-Trong hệ thống cần nhất quán mạnh, nên **kiểm tra hết tiền điều kiện trước khi sửa**, chuẩn bị tài nguyên, sử dụng RAII/rollback hoặc transaction thích hợp, và ngăn tác vụ khác nhìn thấy trạng thái cập nhật dở dang.
+In systems needing strong consistency, **validate all preconditions before mutating**, pre-allocate resources, use RAII/rollback or transactions, and prevent concurrent observers from seeing half-updated state.
 
-### 21.4. Không tự động an toàn đa luồng
+### 21.4. Not Automatically Thread-Safe
 
-Một số phép gán con trỏ **không tạo thành một thao tác nguyên tử**. Nếu nhiều luồng cùng sửa cấu trúc cây, cần khóa hoặc thiết kế đồng thời chuyên dụng. Tránh dựa vào tính nguyên tử của một phép gán địa chỉ để kết luận toàn bộ cây luôn duy trì bất biến.
+Pointer assignments **do not compose into an atomic operation**. If multiple threads mutate the tree concurrently, use locking or dedicated concurrency designs. Never rely on a single address assignment being atomic to conclude the whole tree stays invariant-safe.
 
-## 22. Các trường hợp sử dụng thực tế
+## 22. Real-World Use Cases
 
-### Cây thư mục
+### Directory Trees
 
-Di chuyển một thư mục có thể chỉ thay đổi **liên kết từ thư mục cha**, nhưng **đường dẫn tuyệt đối của mọi tệp/thư mục nằm bên dưới** thay đổi về mặt logic. Nếu đường dẫn được tạo khi cần bằng cách đi theo tổ tiên, không nhất thiết phải ghi lại từng nút ngay. Nếu ứng dụng cache đường dẫn ở mỗi nút, có thể phải cập nhật **`k` mục**.
+Moving a folder may change only the **link from its parent folder**, yet **the absolute paths of every file and subfolder inside it** change logically. If paths are constructed on demand by walking ancestors, touching every node is unnecessary. If the app caches paths per node, **`k` entries** may need updating.
 
-Đường dẫn tượng trưng (symlink) và các loại liên kết khác có thể tạo quan hệ **không còn thuần cây**, nên phải xác định rõ ta đang xét cây thư mục thật hay một đồ thị truy cập có liên kết bổ sung.
+Symbolic links (symlinks) and other link types can produce relationships that are **no longer purely tree-like**, so clarify whether you are modeling the real directory tree or an access graph with extra links.
 
-### DOM và cây giao diện
+### DOM and UI Trees
 
-Di chuyển một nhóm phần tử UI có thể thay đổi cha, các quy tắc định kiểu/kế thừa, bố cục và thứ tự hiển thị của cả nhánh. Số cạnh cấu trúc sửa ít không bảo đảm chi phí tính lại layout nhỏ; điều này phụ thuộc engine và metadata được cache.
+Moving a group of UI elements can change parents, styling/inheritance rules, layout, and render order of the whole branch. Few edited structural edges do not guarantee small layout recomputation cost; that depends on the engine and cached metadata.
 
-### Cây cú pháp trừu tượng (AST)
+### Abstract Syntax Trees (ASTs)
 
-Chuyển một cây con biểu thức có thể thay đổi ngữ cảnh tên biến, phạm vi (scope) hoặc kiểu suy luận. Một AST vẫn hợp lệ về quan hệ cha–con nhưng **không tự bảo đảm chương trình sau biến đổi giữ đúng ý nghĩa**; cần tính lại những chú giải hoặc chỉ mục phụ có liên quan.
+Moving an expression subtree can alter variable name resolution, scopes, or inferred types. An AST may remain valid in parent–child links yet **does not guarantee the transformed program preserves meaning**; affected annotations or symbol indices must be recomputed.
 
-### Sơ đồ tổ chức
+### Organization Charts
 
-Chuyển một phòng ban có thể tác động quyền truy cập kế thừa và báo cáo tổng hợp của nhiều cấp quản lý. Tách cây con thành một đơn vị giúp thao tác cấu trúc gọn, nhưng quy trình nghiệp vụ phải cập nhật các ràng buộc trên toàn cây con hoặc đường tổ tiên phù hợp.
+Moving a department can affect inherited access permissions and aggregate reporting across many management levels. Treating a subtree as a single unit keeps structural operations clean, yet domain workflows must update constraints across the whole subtree or relevant ancestor path.
 
-## 23. Những ngộ nhận phổ biến
+## 23. Common Misconceptions
 
-| Ngộ nhận | Vì sao chưa đúng? | Điều cần kiểm tra |
+| Misconception | Why is it not quite right? | What to check |
 |---|---|---|
-| “Đổi một cạnh nên mọi thao tác move đều `O(1)`” | Metadata và kiểm tra chu trình có thể cần `O(h)` hoặc `O(k)` | Các hậu điều kiện API thực sự cam kết |
-| “Xóa nút `X` chỉ ảnh hưởng `X`” | Xóa cây con có thể hủy `k` hậu duệ | Phân biệt remove node, detach, delete subtree |
-| “Một nút có thể là con sở hữu của hai cha” | Phá bất biến cha duy nhất trong cây thường | Clone hoặc mô hình DAG/shared ownership |
-| “Chỉ cần thêm `X` vào `B.children` là xong” | Cần gỡ ở cha cũ và sửa `X.parent` | Bất biến hai chiều của cạnh |
-| “Move cây con cần cập nhật parent của từng hậu duệ” | Cha **nội bộ** không đổi khi chỉ chuyển gốc cây con | Chỉ cập nhật parent của gốc; metadata vị trí có thể khác |
-| “Tách cây con cũng là giải phóng bộ nhớ” | Detach có thể chuyển ownership mà không destroy | Ai giữ handle được trả về? |
-| “`shared_ptr` ở cả hai chiều luôn an toàn” | Chu trình sở hữu mạnh có thể không được thu hồi | Dùng weak/non-owning cho liên kết ngược khi phù hợp |
-| “Gắn cây con dưới hậu duệ của nó vẫn là cây” | Tạo chu trình | Kiểm tra tổ tiên trước khi gắn |
-| “subtree_size của tất cả nút đều phải tính lại” | Chỉ các tổ tiên bị ảnh hưởng khi move; cây con nội bộ không đổi | Cập nhật `±k` theo đường tổ tiên |
-| “depth và height là cùng một số” | Depth đo từ gốc xuống, height đo tới lá | Phân biệt chiều thay đổi của chúng |
-| “Con trỏ Node còn sống thì dữ liệu cache vị trí còn đúng” | Parent/path/depth có thể đã đổi | Vô hiệu hoặc cập nhật cache liên quan |
-| “Mọi cây có chiều cao `O(\log n)`” | Cây cơ bản có thể lệch `\Theta(n)` | Chỉ giả định cân bằng khi có bất biến cân bằng |
-| “Một lần duyệt kiểm tra toàn cây không ảnh hưởng Big-O thao tác” | Kiểm tra thêm `O(n)` công việc | Phân tích toàn bộ mã thực thi |
+| "One edge swap means every move is `O(1)`" | Metadata and cycle checks can take `O(h)` or `O(k)` | Postconditions the API actually guarantees |
+| "Deleting node `X` affects only `X`" | Deleting a subtree can destroy `k` descendants | Distinguish node removal, detach, and delete subtree |
+| "One node can be owned as a child by two parents" | Breaks unique-parent invariant of normal trees | Clone or model as DAG / shared ownership |
+| "Just appending `X` to `B.children` is enough" | Must also detach from old parent and update `X.parent` | Bidirectional edge invariant |
+| "Moving a subtree must update `parent` of every descendant" | **Internal** parents do not change when moving only the subtree root | Update only root's parent; positional metadata may differ |
+| "Detaching a subtree frees memory" | Detach can transfer ownership without destroying | Who holds the returned handle? |
+| "`shared_ptr` in both directions is always safe" | Strong ownership cycles can leak forever | Use weak/non-owning for back-references when appropriate |
+| "Attaching a subtree under a descendant is still a tree" | Creates a cycle | Check ancestors before attaching |
+| "`subtree_size` of all nodes must be recomputed" | Only ancestors are affected on move; internal subtree sizes stay fixed | Update `±k` along ancestor paths |
+| "Depth and height are the same number" | Depth measures from root down; height measures down to leaves | Distinguish their directions of change |
+| "If a Node pointer is alive, cached positional data is still valid" | Parent/path/depth may have changed | Invalidate or update relevant caches |
+| "Every tree has height `O(\log n)`" | Basic trees can skew to `\Theta(n)` | Assume balance only with a balancing invariant |
+| "A full-tree validation pass does not affect operation Big-O" | Validation adds `O(n)` work | Analyze the entire executed code path |
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Bài 1 — Cây con và số nút.** Với cây `R`, `A`, `B`, `X`, `Y`, `Z`, `P`, `Q` ở mục 2, hãy liệt kê các nút trong `subtree(X)` và kích thước của nó.
+**Exercise 1 — Subtree and Node Count.** For the tree `R`, `A`, `B`, `X`, `Y`, `Z`, `P`, `Q` in Section 2, list the nodes in `subtree(X)` and its size.
 
-**Gợi ý:** `subtree(X)={X,P,Q}` và `subtree_size(X)=3`.
+**Hint:** `subtree(X)={X,P,Q}` and `subtree_size(X)=3`.
 
-**Bài 2 — Move và subtree_size.** Trước khi chuyển `X` từ `A` sang `B`, `subtree_size(A)=5`, `subtree_size(B)=2` và `subtree_size(R)=8`. Sau move, ba giá trị là bao nhiêu?
+**Exercise 2 — Move and `subtree_size`.** Before moving `X` from `A` to `B`, `subtree_size(A)=5`, `subtree_size(B)=2`, and `subtree_size(R)=8`. After the move, what are those three values?
 
-**Gợi ý:** `A=2`, `B=5`, `R=8`. Số nút toàn cây không đổi.
+**Hint:** `A=2`, `B=5`, `R=8`. Total tree node count does not change.
 
-**Bài 3 — Độ sâu.** Trước move, `depth(X)=2` và `depth(P)=3`. Nếu `X` được gắn vào một nút `B` có `depth(B)=1`, độ sâu của `X` và `P` thay đổi không?
+**Exercise 3 — Depth.** Before the move, `depth(X)=2` and `depth(P)=3`. If `X` is attached under a node `B` with `depth(B)=1`, do the depths of `X` and `P` change?
 
-**Gợi ý:** `depth(X)` vẫn là `2` và `depth(P)` vẫn là `3` vì cha mới `B` cùng độ sâu với cha cũ `A`. Điều này nhắc rằng **move không phải lúc nào cũng làm depth đổi**.
+**Hint:** `depth(X)` remains `2` and `depth(P)` remains `3` because new parent `B` has the same depth as old parent `A`. This reminds us that **a move does not always change depth**.
 
-**Bài 4 — Move xuống sâu hơn.** Nếu gắn cây con `X` dưới một nút mới có `depth=4`, trong khi trước đó `depth(X)=2`, mọi nút trong `subtree(X)` thay đổi độ sâu bao nhiêu?
+**Exercise 4 — Moving Deeper.** If subtree `X` is attached under a new node at `depth=4`, while previously `depth(X)=2`, by how much does the depth of every node in `subtree(X)` change?
 
-**Gợi ý:** Độ sâu mới của `X` là `5`, nên `\Delta=+3`. Mọi hậu duệ của `X` cũng tăng depth `3` nếu vẫn trong cùng một cây.
+**Hint:** New depth of `X` is `5`, so `\Delta=+3`. Every descendant of `X` also increases depth by `3` if remaining in the same tree.
 
-**Bài 5 — Tạo chu trình.** Vì sao không được chuyển `A` xuống dưới `P` trong cây ban đầu?
+**Exercise 5 — Cycle Creation.** Why can `A` not be moved under `P` in the original tree?
 
-**Gợi ý:** `P` là hậu duệ của `A` qua `A → X → P`; gắn `A` dưới `P` tạo chu trình. Có thể kiểm tra bằng cách lần `parent` từ `P` lên gặp `A`.
+**Hint:** `P` is a descendant of `A` via `A → X → P`; attaching `A` under `P` creates a cycle. This can be caught by walking `parent` from `P` up to encounter `A`.
 
-**Bài 6 — Chi phí.** Một cây con có `k=1000` nút, cha cũ có `d=50` con và chiều cao cây `h=20`. Nếu lưu `subtree_size` trên tổ tiên nhưng không lưu `depth` riêng, những đại lượng nào quyết định chi phí move?
+**Exercise 6 — Cost.** A subtree has `k=1000` nodes, the old parent has `d=50` children, and tree height is `h=20`. If `subtree_size` is stored on ancestors without per-node `depth`, which quantities determine move cost?
 
-**Gợi ý:** Có chi phí tìm/xóa khỏi `children` `O(d)` và duyệt tổ tiên `O(h)`; không bắt buộc duyệt `k=1000` nút chỉ để nối lại cây con.
+**Hint:** Removing from `children` costs `O(d)` and updating ancestors costs `O(h)`; traversing all `k=1000` nodes just to relink the subtree is unnecessary.
 
-**Bài 7 — Delete so với detach.** Nêu sự khác nhau giữa `detach_subtree(X)` trả về handle và `delete_subtree(X)` hủy mọi hậu duệ. Đâu là chi phí tối thiểu khi cần hủy đúng `k` nút có tài nguyên riêng?
+**Exercise 7 — Delete vs. Detach.** State the difference between `detach_subtree(X)` returning a handle and `delete_subtree(X)` destroying all descendants. What is the minimum cost when `k` nodes with dedicated resources must actually be destroyed?
 
-**Gợi ý:** Detach chỉ gỡ quyền sở hữu khỏi cha cũ; delete phải xử lý/hủy `k` nút nên `\Theta(k)` nếu mỗi nút có chi phí hủy hằng số.
+**Hint:** Detach only removes ownership from the old parent; delete must process/destroy `k` nodes, taking `\Theta(k)` if per-node destruction is constant.
 
-**Bài 8 — Sở hữu chia sẻ.** Nếu `X` được sở hữu mạnh bởi cả `A` và `B`, việc xóa cạnh `A → X` có nhất thiết hủy `X` không? Cấu trúc còn là cây không?
+**Exercise 8 — Shared Ownership.** If `X` is strongly owned by both `A` and `B`, does deleting edge `A → X` necessarily destroy `X`? Is the structure still a tree?
 
-**Gợi ý:** Không nhất thiết, vì còn chủ sở hữu `B`. Với hai cha thực sự, quan hệ này không còn là cây theo định nghĩa cha duy nhất; nó có thể là DAG nếu không có chu trình.
+**Hint:** Not necessarily, because owner `B` remains. With two real parents, this is no longer a tree under unique-parent rules; it can be a DAG if acyclic.
 
-**Bài 9 — unique_ptr và con trỏ thô.** Trong C++, vì sao việc di chuyển `unique_ptr<Node>` chứa `X` không nhất thiết đổi địa chỉ của `X`, nhưng hủy handle sở hữu cuối cùng sẽ làm `Node*` tới `X` không hợp lệ?
+**Exercise 9 — `unique_ptr` and Raw Pointers.** In C++, why does moving a `unique_ptr<Node>` holding `X` not change `X`'s address, yet destroying the last owning handle invalidates raw `Node*` pointers to `X`?
 
-**Gợi ý:** `unique_ptr` di chuyển quyền sở hữu một đối tượng đã cấp phát, không di chuyển chính đối tượng đó; hủy chủ sở hữu cuối giải phóng đối tượng.
+**Hint:** `unique_ptr` transfers ownership of an already-allocated object without relocating the object itself; destroying the last owner deallocates the object.
 
-**Bài 10 — Metadata.** Vì sao tính lại `height` của một nút có hàng nghìn con có thể đắt hơn tính lại `height` của một nút trong cây nhị phân?
+**Exercise 10 — Metadata.** Why can recomputing `height` for a node with thousands of children be more expensive than recomputing `height` for a node in a binary tree?
 
-**Gợi ý:** Công thức height dùng max của các con. Nếu không có metadata phụ, phải quét nhiều con để tìm max; cây nhị phân chỉ có nhiều nhất hai con.
+**Hint:** The height formula uses the maximum of children's heights. Without helper metadata, many children must be scanned for the max; binary trees have at most two children.
 
-**Bài 11 — BST.** Với BST gốc `10`, nhánh trái chứa `5` và nhánh phải chứa `15`, có thể chuyển nguyên cây con gốc `5` sang nhánh phải `15` mà vẫn là BST hợp lệ không?
+**Exercise 11 — BST.** In a BST rooted at `10` with `5` on the left and `15` on the right, can you move the entire subtree rooted at `5` to the right branch of `15` and keep a valid BST?
 
-**Gợi ý:** Không: các khóa trong cây con `5` nhỏ hơn `10` nhưng lại nằm phía phải `10`, phá bất biến thứ tự BST.
+**Hint:** No: keys in subtree `5` are smaller than `10` yet sit on the right side of `10`, violating BST order.
 
-**Bài 12 — Kiểm thử.** Sau một chuỗi move, phương pháp nào có thể phát hiện nút vừa có hai cha, chu trình hoặc `subtree_size` sai? Nếu duyệt mọi nút một lần, chi phí là bao nhiêu?
+**Exercise 12 — Testing.** After a sequence of moves, what method detects a node having two parents, a cycle, or wrong `subtree_size`? If it visits every node once, what is its cost?
 
-**Gợi ý:** Duyệt cây với `seen` theo identity, kiểm tra liên kết `parent/children` và tính lại `subtree_size`. Chi phí là `O(n)` thời gian và `O(n)` bộ nhớ cho các cấu trúc kiểm tra.
+**Hint:** Traverse the tree with an identity-based `seen` set, verify `parent/children` links, and recompute `subtree_size`. Cost is `O(n)` time and `O(n)` space for validation structures.
 
-## 25. Checklist trước khi triển khai
+## 25. Pre-Implementation Checklist
 
-Trước khi viết hoặc sử dụng API quản lý cây con, hãy tự xác nhận:
+Before writing or using a subtree management API, confirm:
 
-1. **Cấu trúc là cây hay DAG?** Mỗi nút có một cha duy nhất hay có thể được chia sẻ?
-2. **Ai sở hữu nút và hậu duệ?** Cha sở hữu con, cây sở hữu toàn bộ, hay một bộ quản lý độc lập?
-3. **`detach` có chuyển ownership không?** Ai nhận handle và ai chịu trách nhiệm hủy?
-4. **`delete` có hủy toàn bộ cây con không?** Những tham chiếu bên ngoài sẽ ra sao?
-5. **Có kiểm tra chu trình trước khi attach/move không?** Parent pointer hoặc chỉ mục nào được sử dụng?
-6. **Liên kết hai chiều có nhất quán không?** `parent` và `children` có được cập nhật cùng nhau?
-7. **Danh sách con được lưu bằng gì?** Vector, danh sách liên kết, tập hợp hay hai slot `left/right`?
-8. **Metadata nào được lưu sẵn?** `subtree_size`, `depth`, `height`, tổng trọng số, owner ID, đường dẫn?
-9. **Công việc lan truyền nào là bắt buộc?** Cập nhật tổ tiên `O(h)` hay duyệt cây con `O(k)`?
-10. **Có bất biến cao hơn không?** BST, AVL, quyền truy cập kế thừa, scope của AST hoặc chỉ mục phụ?
-11. **Địa chỉ và handle có ổn định không?** Có nguy cơ iterator bị vô hiệu hoặc con trỏ treo?
-12. **Tính nhất quán khi lỗi và đồng thời ra sao?** Có transaction, khóa, rollback hoặc RAII?
-13. **Đã kiểm thử trường hợp biên?** Di chuyển dưới cùng cha, nút lá, nút sâu, chuyển qua tổ tiên chung, thử tạo chu trình, tách gốc và xóa cây lớn?
+1. **Is the structure a tree or a DAG?** Does each node have a unique parent or can nodes be shared?
+2. **Who owns nodes and descendants?** Parent owns children, tree owns all, or an independent manager?
+3. **Does `detach` transfer ownership?** Who receives the handle and who is responsible for destruction?
+4. **Does `delete` destroy the entire subtree?** What happens to external references?
+5. **Is cycle checking done before attach/move?** Which parent pointers or indices are used?
+6. **Are bidirectional links consistent?** Are `parent` and `children` updated together?
+7. **How are children lists stored?** Vector, linked list, set, or two `left/right` slots?
+8. **Which metadata is pre-stored?** `subtree_size`, `depth`, `height`, weight sums, owner ID, paths?
+9. **Which propagation work is mandatory?** `O(h)` ancestor updates or `O(k)` subtree traversal?
+10. **Are there higher-level invariants?** BST, AVL, inherited permissions, AST scopes, or secondary indices?
+11. **Are addresses and handles stable?** Any risk of invalidated iterators or dangling pointers?
+12. **How is consistency preserved on error or concurrency?** Transactions, locks, rollback, or RAII?
+13. **Have edge cases been tested?** Moving under the same parent, leaves, deep nodes, moving across a common ancestor, attempted cycles, detaching root, and deleting large trees?
 
-## 26. Tổng kết
+## 26. Summary
 
-**Cây con là một đơn vị cấu trúc gồm một nút gốc và toàn bộ hậu duệ**. Trong một cây có gốc, mỗi nút khác gốc có đúng một cha; nếu các cạnh cha → con còn biểu diễn **sở hữu duy nhất**, chuyển handle của nút gốc cây con có thể chuyển quyền sở hữu **cả nhánh** mà không cần nối lại từng cạnh nội bộ. Nhưng phải phân biệt **detach**, **move**, **clone** và **delete**: chuyển quyền sở hữu không có nghĩa sao chép hay hủy ngay các nút.
+**A subtree is a structural unit consisting of a root node and all of its descendants.** In a rooted tree, every non-root node has one parent; if parent → child edges also express **unique ownership**, transferring the handle of a subtree root transfers ownership of the **entire branch** without rewiring internal edges. Yet **detach**, **move**, **clone**, and **delete** must be distinguished: transferring ownership neither copies nor immediately destroys nodes.
 
-Một thao tác move có thể chỉ sửa vài liên kết, nhưng **kiểm tra chu trình và cập nhật `subtree_size` có thể tốn `O(h)`**, việc xóa khỏi danh sách con có thể tốn `O(d)`, còn duy trì `depth` hoặc owner trên từng nút có thể cần **`O(k)`**. **Xóa hoặc clone thực sự `k` nút** cần ít nhất công việc tỷ lệ `k`. Cây lệch, cây cân bằng, vector con và cây nhị phân còn tạo ra những cận chi phí khác nhau.
+A move may edit only a few links, yet **cycle checks and `subtree_size` updates can cost `O(h)`**, removing from a children list can cost `O(d)`, and maintaining per-node `depth` or `owner` can require **`O(k)`**. Actually **deleting or cloning `k` nodes** requires work proportional to at least `k`. Skewed trees, balanced trees, child vectors, and binary trees create distinct cost bounds.
 
-Khi thiết kế cấu trúc cây, hãy bắt đầu từ **bất biến cha–con, mô hình sở hữu, vòng đời tài nguyên và metadata cần hỗ trợ**. Chỉ sau đó mới đánh giá Big-O của từng thao tác. Đó là cách chuyển một thay đổi tưởng như cục bộ thành một cập nhật **đúng, có thể kiểm chứng và an toàn** trên toàn bộ cây.
+When designing tree structures, start from **parent–child invariants, ownership models, resource lifetimes, and required metadata**. Only then evaluate the Big-O of each operation. That is how you turn a seemingly local edit into a **correct, verifiable, and safe** update across the entire tree.

@@ -1,1076 +1,1076 @@
-# Giảm thời gian chờ do múi giờ và bàn giao thiếu bối cảnh
+# Reducing Wait Time Caused by Time Zones and Context-Poor Handoffs
 
-## 1. Vì sao một câu hỏi nhỏ có thể làm công việc chậm hai ngày?
+## 1. Why Can One Small Question Delay Work by Two Days?
 
-Một nhóm Agile xây nền tảng học trực tuyến gồm thành viên tại Việt Nam, Vương quốc Anh và Hoa Kỳ. Một kỹ sư ở Việt Nam đang làm chức năng **hủy đăng ký buổi hướng dẫn**. Gần cuối ngày, họ gửi:
+An Agile team building an e-learning platform has members in Vietnam, the United Kingdom, and the United States. An engineer in Vietnam is working on the **cancel workshop registration** feature. Near the end of their day, they send:
 
-> “API trả trạng thái lạ. Ai xem giúp?”
+> "API returns a weird status. Can someone check?"
 
-Người phụ trách dịch vụ ở Hoa Kỳ bắt đầu làm việc vài giờ sau, nhưng không biết API nào, phiên bản nào, yêu cầu ra sao, kết quả mong muốn là gì hoặc ai được phép quyết định đổi hợp đồng. Họ trả lời: “Bạn gửi thêm log và ví dụ nhé.” Lúc đó kỹ sư Việt Nam đã nghỉ. Sáng hôm sau, người gửi bổ sung ảnh chụp nhưng chưa có ID môi trường và dữ liệu thử có thể tái hiện. Một vòng chờ khác bắt đầu.
+The service owner in the United States starts work several hours later, yet does not know which API, which version, what the requirement is, what the expected result is, or who has authority to approve changing the contract. They reply: "Please send more logs and an example." By then, the engineer in Vietnam has logged off. The next morning, the sender attaches a screenshot without an environment ID or reproducible test data. Another waiting loop begins.
 
-**Một lỗi có thể sửa trong ba mươi phút đã mất gần hai ngày lịch chỉ vì thông tin phải đi qua nhiều vòng hỏi–đáp không chồng giờ làm việc.**
+**A bug fixable in thirty minutes took nearly two calendar days solely because information had to travel across multiple non-overlapping Q&A shifts.**
 
-Vấn đề không chỉ là “múi giờ khác nhau”, cũng không thể giải quyết bền vững bằng cách yêu cầu mọi người thức khuya hoặc trực tin nhắn liên tục. Hai yếu tố kết hợp tạo ra độ trễ:
+The problem is not merely "different time zones," nor can it be solved sustainably by asking everyone to stay up late or monitor chat nonstop. Two factors combine to create delay:
 
-1. **Khoảng cách thời gian:** người có thể trả lời không cùng giờ làm hoặc chỉ có một khoảng chồng lấn ngắn.
-2. **Bàn giao thiếu bối cảnh:** người nhận không đủ thông tin, thẩm quyền và tiêu chí để tiếp tục mà không phải hỏi lại.
+1. **Time gap:** the person able to answer does not share the same working hours, or shares only a brief overlap window.
+2. **Context-poor handoffs:** the recipient lacks sufficient information, authority, and criteria to proceed without asking back.
 
-Mục tiêu của bài học là giúp nhóm **giảm số vòng chờ không cần thiết và nâng chất lượng mỗi lần chuyển giao**, đồng thời bảo vệ sự tập trung, chất lượng sản phẩm và nhịp làm việc bền vững.
+This lesson aims to help teams **cut unnecessary waiting rounds and raise the quality of each transfer**, while protecting focus, product quality, and a sustainable pace.
 
-Chủ đề thuộc chương **Nhóm phân tán** của module **AGILE_DEVELOPMENT**: hiểu giá trị và nguyên tắc Agile thông qua phản hồi sớm, giao sản phẩm tăng dần, cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để chọn cách phối hợp phù hợp.
+This topic belongs to the **Distributed Teams** chapter of the **AGILE_DEVELOPMENT** module: understanding Agile values and principles through early feedback, incremental product delivery, and continuous improvement; and practicing user stories, backlogs, Scrum, Kanban, XP, and workflow metrics to select suitable coordination modes.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích **thời gian chờ do lệch múi giờ** và **thời gian chờ do thiếu thông tin** như những vấn đề riêng nhưng liên quan.
-2. Thiết kế một **bản bàn giao đủ bối cảnh để người nhận có thể tiếp tục công việc**.
-3. Thiết lập chính sách giao tiếp bất đồng bộ, kênh khẩn cấp, giờ chồng lấn và cách xử lý các quyết định bị chặn.
-4. Phân biệt **owner**, người thực hiện tiếp, người có quyền quyết định và người xác minh kết quả.
-5. Áp dụng các thực hành Scrum, Kanban và XP trong nhóm phân tán mà không thêm cuộc họp một cách máy móc.
-6. Đo **blocked time, work item age, cycle time và số vòng làm rõ** để biết thay đổi cách bàn giao có thực sự hiệu quả không.
-7. Nhận diện tác dụng phụ như làm việc ngoài giờ, phân mảnh tri thức, suy giảm bảo mật hoặc giảm chất lượng kiểm thử.
+1. Analyze **wait time caused by time-zone offsets** and **wait time caused by missing information** as distinct yet linked issues.
+2. Design a **context-complete handoff so recipients can immediately continue work**.
+3. Establish policies for asynchronous communication, emergency channels, overlap hours, and handling blocked decisions.
+4. Distinguish **owner**, next actor, decision maker, and verifier.
+5. Apply Scrum, Kanban, and XP practices in distributed teams without mechanically adding meetings.
+6. Measure **blocked time, work item age, cycle time, and clarification rounds** to see whether handoff changes truly help.
+7. Spot side effects such as after-hours work, fragmented knowledge, weakened security, or degraded testing quality.
 
-## 2. Nhìn thời gian chờ như một phần của dòng tạo giá trị
+## 2. Viewing Wait Time as Part of Value Flow
 
-Giả sử một hạng mục mất sáu ngày làm việc từ lúc bắt đầu đến lúc đạt Definition of Done. Thời gian hoạt động kỹ thuật trực tiếp có thể chỉ khoảng hai ngày; còn lại là đợi trả lời, đợi xem xét, đợi môi trường thử và sửa lại sau các quyết định muộn.
+Suppose an item takes six working days from start until reaching the Definition of Done. Direct technical work might take roughly two days; the rest goes to waiting on answers, waiting on reviews, waiting on test environments, and rework after late decisions.
 
-| Trạng thái minh họa | Thời lượng | Có đang tạo tiến triển trực tiếp? |
+| Illustrative State | Duration | Directly Advancing Progress? |
 |---|---:|---|
-| Làm rõ yêu cầu và viết mã | 1,5 ngày làm việc | Có, nếu dựa trên thông tin đúng. |
-| Chờ quyết định nghiệp vụ từ nhóm khác múi giờ | 1,0 ngày làm việc | Chưa; công việc bị chặn. |
-| Tích hợp và kiểm thử | 0,5 ngày làm việc | Có. |
-| Chờ phản hồi PR và môi trường thử | 2,0 ngày làm việc | Chưa; thông tin hoặc tài nguyên chưa sẵn. |
-| Sửa sau review và xác minh lại | 1,0 ngày làm việc | Một phần là làm lại. |
-| **Tổng** | **6,0 ngày làm việc** | **2,0 ngày làm việc tạo tiến triển ban đầu; phần khác là chờ/làm lại.** |
+| Clarify requirements and write code | 1.5 working days | Yes, if based on accurate info. |
+| Wait on business decision from another time zone | 1.0 working day | No; work is blocked. |
+| Integration and testing | 0.5 working day | Yes. |
+| Wait on PR feedback and test environment | 2.0 working days | No; info or resource unavailable. |
+| Fix after review and re-verify | 1.0 working day | Partially rework. |
+| **Total** | **6.0 working days** | **2.0 working days of initial forward work; the rest is waiting/rework.** |
 
-Các số trên **hoàn toàn giả định**, chỉ nhằm tách thành phần công việc. Không nên tự động xem mọi thời gian không gõ mã là lãng phí: kiểm thử, phản biện, nghiên cứu và nghỉ ngơi đều có thể thiết yếu cho chất lượng.
+These figures are **purely fictional**, meant solely to decompose work. Do not automatically label all non-coding time as waste: testing, critique, research, and rest can all be vital for quality.
 
-### 2.1. Tách các nguồn chờ
+### 2.1. Separating Sources of Waiting
 
-- **Waiting for decision:** chờ câu trả lời hoặc phê duyệt nghiệp vụ/kỹ thuật.
-- **Waiting for information:** thiếu ví dụ, log, dữ liệu thử hoặc hợp đồng API.
-- **Waiting for handoff:** người nhận chưa biết có việc chuyển giao, hoặc chưa rõ người chịu trách nhiệm tiếp.
-- **Waiting for capacity:** người nhận có đủ thông tin nhưng không có thời gian xử lý.
-- **Waiting for environment:** thiếu quyền, dữ liệu hoặc môi trường kiểm chứng.
-- **Waiting for integration:** các thành phần do nhiều nhóm phát triển chưa tương thích.
-- **Rework:** hiểu khác nhau và phải sửa khi thông tin đến muộn.
+- **Waiting for decision:** awaiting a business or technical answer or approval.
+- **Waiting for information:** missing examples, logs, test data, or API contracts.
+- **Waiting for handoff:** recipient does not know a transfer happened, or who owns the next step.
+- **Waiting for capacity:** recipient has full info yet lacks time to handle it.
+- **Waiting for environment:** missing permissions, data, or verification environment.
+- **Waiting for integration:** components built by separate teams are incompatible.
+- **Rework:** divergent understandings needing fixes when late info arrives.
 
-Múi giờ thường **khuếch đại** các nguồn chờ này: mỗi vòng làm rõ có thể kéo dài thêm một ca làm việc. Muốn giảm chờ, nhóm phải xử lý **nguyên nhân của vòng hỏi lại**, không chỉ đặt mục tiêu trả lời tin nhắn nhanh hơn.
+Time zones **amplify** these waiting sources: every clarification round can add another work shift. To cut waiting, teams must fix **why follow-up questions happen**, rather than just setting a goal to reply to chat faster.
 
-### 2.2. Sơ đồ một vòng bàn giao lặp
+### 2.2. Diagram of a Repeating Handoff Loop
 
 ~~~mermaid
 flowchart TD
-    A["Người gửi chuyển câu hỏi cuối ca"] --> B{"Người nhận có đủ ngữ cảnh và quyền?"}
-    B -->|Không| C["Hỏi lại về mục tiêu, dữ liệu, quyết định"]
-    C --> D["Chờ ca tiếp theo"]
+    A["Sender posts question at end of shift"] --> B{"Does recipient have enough context and authority?"}
+    B -->|No| C["Ask back for goal, data, decision"]
+    C --> D["Wait until next shift"]
     D --> A
-    B -->|Có| E["Kiểm tra, thực hiện hoặc quyết định"]
-    E --> F["Cập nhật bằng chứng và người tiếp theo"]
-    F --> G["Công việc tiến đến trạng thái dùng được"]
+    B -->|Yes| E["Inspect, execute, or decide"]
+    E --> F["Update evidence and next actor"]
+    F --> G["Work advances to usable state"]
 ~~~
 
-Một bản bàn giao tốt làm tăng khả năng đi từ **B sang E ngay lần đầu**. Không có mẫu bàn giao nào bảo đảm loại bỏ hết câu hỏi, nhưng có thể giảm vòng hỏi lại vô ích.
+A good handoff boosts the odds of going straight from **B to E on the first pass**. No template guarantees zero follow-ups, yet it cuts needless back-and-forth rounds.
 
-## 3. Hiểu đúng múi giờ: thời điểm, giờ làm và khoảng chồng lấn
+## 3. Understanding Time Zones Properly: Moments, Working Hours, and Overlap
 
-Nhóm phân tán phải phân biệt **một thời điểm chung** với **giờ hiển thị địa phương**. Ví dụ, cùng một thời điểm có thể là buổi chiều ở Việt Nam, buổi sáng ở châu Âu và giữa đêm ở một số nơi tại Hoa Kỳ.
+Distributed teams must separate **a single shared instant in time** from **local clock display**. For example, one instant can be late afternoon in Vietnam, morning in Europe, and middle of the night in parts of the United States.
 
-### 3.1. Cùng một thời điểm, ba đồng hồ
+### 3.1. One Instant, Three Clocks
 
-Ví dụ **ngày 02/12/2026**, theo chế độ giờ mùa đông áp dụng tại các địa điểm nêu:
+Example on **02/12/2026**, under winter time rules in the stated locations:
 
-| Địa điểm / múi giờ | Giờ địa phương tại cùng một thời điểm |
+| Location / Time Zone | Local Time at the Same Instant |
 |---|---|
-| TP. Hồ Chí Minh — **Asia/Ho_Chi_Minh** | 16:00, 02/12/2026 |
+| Ho Chi Minh City — **Asia/Ho_Chi_Minh** | 16:00, 02/12/2026 |
 | London — **Europe/London** | 09:00, 02/12/2026 |
 | New York — **America/New_York** | 04:00, 02/12/2026 |
-| Mốc chung UTC | 09:00 UTC, 02/12/2026 |
+| Shared UTC reference | 09:00 UTC, 02/12/2026 |
 
-Cuộc họp 16:00 tại Việt Nam hợp lý với nhiều người ở London nhưng **không thể mặc định** là giờ làm của đồng nghiệp New York.
+A 16:00 meeting in Vietnam works well for many in London, yet **cannot be assumed** to fall within New York colleagues' workday.
 
-**Quy tắc kỹ thuật:** khi ghi lịch hoặc deadline liên vùng, dùng múi giờ định danh theo vùng (ví dụ **Europe/London**, **America/New_York**) hoặc thời điểm UTC có ký hiệu rõ. Không giả định London hay New York luôn có cùng độ lệch UTC quanh năm: lịch đổi giờ mùa hè có thể làm thay đổi khoảng chồng lấn. Tránh ghi “họp 9 giờ” mà không có ngày và múi giờ.
+**Technical rule:** when recording cross-region schedules or deadlines, use named regional IANA time zones (e.g., **Europe/London**, **America/New_York**) or clearly labeled UTC timestamps. Never assume London or New York keeps a constant UTC offset year-round: daylight saving shifts alter overlap windows. Avoid writing "meet at 9" without a date and time zone.
 
-### 3.2. Giờ chồng lấn là tài nguyên có giới hạn
+### 3.2. Overlap Windows Are a Limited Resource
 
-**Overlap window** là khoảng thời gian các thành viên cần phối hợp cùng đang trong giờ làm việc đã thống nhất. Nó có thể chỉ có với **một số cặp nhóm**, không tồn tại đồng thời cho toàn tổ chức.
+An **overlap window** is the period when collaborating members are concurrently within agreed working hours. It may exist only for **certain sub-team pairs**, never across the whole organization simultaneously.
 
-Nhóm cần xác định:
+Teams must determine:
 
-- Những quyết định nào thực sự cần nói chuyện đồng thời?
-- Những cặp vai trò nào cần chồng giờ làm?
-- Khoảng chồng lấn có công bằng, bền vững theo tuần/tháng?
-- Việc nào có thể chuẩn bị trước để cuộc trao đổi ngắn tạo ra quyết định?
-- Ai thay thế nếu người có thẩm quyền vắng mặt?
+- Which decisions genuinely require live talk?
+- Which role pairs actually need overlapping hours?
+- Is the overlap fair and sustainable week over week and month over month?
+- What can be prepped beforehand so a short call yields a decision?
+- Who steps in if an authorized owner is absent?
 
-Không nên dùng việc một người thường xuyên online ngoài giờ làm làm bằng chứng rằng tổ chức có overlap đủ tốt.
+Never use someone routinely staying online off-hours as proof the organization has adequate overlap.
 
-### 3.3. Phân tán không có nghĩa phải vận hành 24/7
+### 3.3. Distributed Does Not Mean Operating 24/7
 
-Một dịch vụ có thể cần cơ chế ứng phó khẩn xuyên ngày đêm, nhưng phần lớn công việc phát triển **không cần mọi thành viên luôn trực**. Tách rõ:
+A service may need round-the-clock emergency response, yet most development work **does not require everyone on standby**. Clearly separate:
 
-- **Cộng tác bình thường:** bất đồng bộ là mặc định; trả lời trong khung giờ làm việc.
-- **Quyết định đang chặn dòng công việc:** có đường ưu tiên rõ, phù hợp giờ làm và thẩm quyền.
-- **Sự cố ảnh hưởng người dùng hoặc an toàn:** theo lịch trực và quy trình khẩn đã được phê duyệt.
+- **Routine collaboration:** asynchronous by default; respond during working hours.
+- **Decisions blocking workflow:** clear priority lane respecting working hours and authority.
+- **Incidents harming users or safety:** handled via approved on-call schedules and emergency workflows.
 
-Sự bền vững quan trọng không kém độ trễ: một nhóm giảm thời gian chờ bằng cách ép người khác thức đêm có thể tăng lỗi, kiệt sức và giảm hiệu quả về lâu dài.
+Sustainability matters as much as latency: cutting wait time by pushing people to stay up all night increases bugs, burnout, and long-term degradation.
 
-## 4. Thiết kế giao tiếp bất đồng bộ trước khi thêm cuộc họp
+## 4. Design Asynchronous Communication Before Adding Meetings
 
-**Async-first** nghĩa là mặc định cung cấp thông tin có thể đọc, kiểm tra và trả lời mà không cần mọi người cùng xuất hiện tại một thời điểm. Nó **không cấm họp, pair programming hoặc thảo luận trực tiếp**.
+**Async-first** means defaulting to sharing info that can be read, verified, and answered without everyone online simultaneously. It **does not ban meetings, pair programming, or live discussions**.
 
-### 4.1. Chọn kênh theo mục đích
+### 4.1. Match Channels to Purpose
 
-| Nhu cầu | Hình thức thường phù hợp | Cần lưu gì? |
+| Need | Usually Suitable Mode | What Must Be Stored? |
 |---|---|---|
-| Thông báo tiến độ bình thường | Bình luận PBI/PR, cập nhật ngắn trong kênh chung. | Trạng thái, blocker, bước tiếp và người nhận. |
-| Câu hỏi nghiệp vụ cần quyết định | Bình luận có ví dụ, lựa chọn và deadline mong đợi. | Quy tắc đã quyết định, lý do và tiêu chí chấp nhận liên quan. |
-| Thảo luận nhiều phương án thiết kế | Tài liệu ngắn có đề xuất; call khi vòng trao đổi bất đồng bộ quá dài. | Quyết định, rủi ro, phương án loại và điều kiện xem lại. |
-| Review mã | PR nhỏ, mô tả có bằng chứng, test, vùng rủi ro. | Kết luận review và thay đổi cần thực hiện. |
-| Sự cố khẩn | Kênh cảnh báo, trực vận hành và đường tăng cấp riêng. | Dòng thời gian sự cố, hành động và xác minh phục hồi. |
-| Chia sẻ học hỏi sau sự cố | Postmortem có thể đọc bất đồng bộ; họp khi cần hợp tác sâu. | Nguyên nhân góp phần, action cải tiến và owner. |
+| Routine progress update | PBI/PR comment, brief note in shared channel. | Status, blockers, next step, and recipient. |
+| Business question needing decision | Comment with examples, options, expected deadline. | Decided rule, rationale, and linked acceptance criteria. |
+| Multi-option design debate | Short doc with proposals; call if async drags long. | Decision, risks, rejected options, review trigger. |
+| Code review | Small PR, description with evidence, tests, risk areas. | Review conclusion and required changes. |
+| Urgent incident | Alert channel, on-call ops, dedicated escalation path. | Incident timeline, actions, recovery verification. |
+| Post-incident learning | Async-readable postmortem; call when deep alignment helps. | Contributing factors, improvement actions, owners. |
 
-**Một tin nhắn đã được gửi không đồng nghĩa thông tin đã đến đúng người.** Để tránh thất lạc, cần gắn thông tin với artifact đang làm việc và xác định người phải nhận.
+**Sending a message does not mean info reached the right person.** Attach info to the active work artifact and explicitly name who needs to receive it.
 
-### 4.2. Khi nào đồng bộ đáng giá?
+### 4.2. When Is Synchronous Worth It?
 
-Một cuộc trao đổi đồng thời có thể hiệu quả khi:
+A live discussion pays off when:
 
-- Có nhiều giả định xung đột và cần xây hiểu biết chung nhanh.
-- Quyết định rủi ro cao cần chuyên môn của nhiều vai trò cùng lúc.
-- Bình luận qua lại nhiều vòng mà không làm rõ được tranh chấp.
-- Pair hoặc mob programming giúp chẩn đoán lỗi phức tạp.
-- Sự cố khẩn cần điều phối thời gian thực.
+- Conflicting assumptions require fast shared understanding.
+- A high-risk decision needs multiple roles' expertise simultaneously.
+- Comment threads ping-pong across rounds without resolving disagreement.
+- Pair or mob programming helps diagnose a complex defect.
+- An urgent incident requires real-time coordination.
 
-Nhưng nên **chuẩn bị bối cảnh, câu hỏi và phương án trước**, sau cuộc gọi ghi quyết định ở nơi người vắng mặt đọc được. Nếu buổi họp chỉ để đọc từng ticket, thử cập nhật bất đồng bộ và dành overlap cho blocker thật.
+Still, **prepare context, questions, and options beforehand**, and log decisions afterward where absentees can read them. If a meeting only reads tickets aloud, switch updates async and save overlap for true blockers.
 
-### 4.3. Quy tắc chuyển từ async sang sync
+### 4.3. Rule for Switching from Async to Sync
 
-Một thỏa thuận có thể là:
+An agreement can state:
 
-> Nếu câu hỏi đang chặn một hạng mục quan trọng và sau một số vòng phản hồi không tiến gần quyết định, owner đề nghị cuộc trao đổi đồng bộ ngắn giữa **đúng những người có thông tin và quyền quyết định**. Trước cuộc gọi gửi bối cảnh; sau cuộc gọi cập nhật quyết định vào artifact.
+> If a question blocks a key item and several reply rounds fail to converge on a decision, the owner proposes a brief live call among **the exact people holding needed info and authority**. Send context beforehand; update the artifact with the decision afterward.
 
-Đừng định nghĩa “hai tin nhắn là phải họp” như luật cứng cho mọi trường hợp. Mục tiêu là giảm **tổng thời gian từ câu hỏi tới quyết định đủ dùng**, không tối đa hóa số cuộc họp.
+Do not make "two messages = mandatory call" a rigid universal law. Aim to shrink **total time from question to good-enough decision**, not maximize meetings.
 
-## 5. Working agreement: cùng hiểu kỳ vọng trả lời
+## 5. Working Agreement: Aligning on Response Expectations
 
-Khi làm việc phân tán, một người có thể nghĩ “tôi gửi chiều nay, sáng mai phải có câu trả lời”, trong khi người nhận mới vừa hết ca khi câu hỏi xuất hiện. Thiếu thỏa thuận dẫn đến chờ đợi, trách móc và yêu cầu online ngoài giờ.
+Remotely, one person may assume "I sent it this afternoon, so I'll get an answer tomorrow morning," while the recipient just ended their shift as the question arrived. Missing agreements breed waiting, blame, and after-hours pressure.
 
-Một **working agreement** nên làm rõ:
+A **working agreement** should clarify:
 
-| Chủ đề | Câu hỏi cần thống nhất |
+| Topic | Questions to Align On |
 |---|---|
-| Giờ làm và múi giờ | Mỗi người/nhóm có khung làm việc thông thường nào? Thay đổi theo mùa ra sao? |
-| Kênh chuẩn | Câu hỏi theo PBI/PR, quyết định API và sự cố được báo ở đâu? |
-| Mức ưu tiên | Phân biệt bình thường, đang chặn và sự cố cần ứng phó ra sao? |
-| Phản hồi mong đợi | Trong khung giờ làm, bao lâu cần có **acknowledgement** hoặc hướng xử lý ban đầu? |
-| Bàn giao | Trước khi kết thúc ca, phải ghi tối thiểu mục tiêu, trạng thái, bằng chứng, blocker và bước tiếp nào? |
-| Người nhận | Ai nhận công việc, ai có thẩm quyền quyết định, ai thay khi vắng mặt? |
-| Overlap | Dành cho chủ đề nào, ai thực sự cần dự, chính sách luân phiên giờ bất tiện? |
-| Ngắt quãng | Khi nào dùng tin nhắn không đồng bộ, khi nào liên hệ trực tiếp? |
-| Quyết định | Kết luận được ghi ở đâu và thay đổi API/acceptance criteria được thông báo như thế nào? |
-| Xem lại | Khi nào kiểm tra thỏa thuận có giảm chờ và giữ chất lượng không? |
+| Working hours & time zones | What typical windows does each person/group work? How do seasonal clock shifts apply? |
+| Standard channels | Where do PBI/PR questions, API decisions, and incidents go? |
+| Priority levels | How do normal items, blocked items, and active incidents differ? |
+| Response expectations | Within working hours, how soon should **acknowledgment** or initial triage arrive? |
+| Handoffs | Before ending a shift, what minimum goal, state, evidence, blockers, and next step must be logged? |
+| Recipients | Who picks up work, who holds decision authority, who covers absences? |
+| Overlap | Which topics use overlap, who really must attend, and how do awkward slots rotate? |
+| Interruptions | When to use async messages vs. direct contact? |
+| Decisions | Where are conclusions logged, and how are API/AC changes announced? |
+| Review | When do we verify whether the agreement reduced waits while keeping quality? |
 
-### 5.1. Ví dụ chính sách phản hồi theo cấp
+### 5.1. Example Tiered Response Policy
 
 ~~~text
-THỎA THUẬN MINH HỌA — KHÔNG PHẢI SLA CHUNG
+ILLUSTRATIVE AGREEMENT — NOT A UNIVERSAL SLA
 
 NORMAL
-  - Ghi câu hỏi vào artifact chính và gắn đúng người.
-  - Mong đợi acknowledgement trong 1 ngày làm việc của người nhận.
-  - Không yêu cầu trả lời ngoài giờ.
+  - Log question on primary artifact and tag the right person.
+  - Expect acknowledgment within 1 working day of the recipient.
+  - No after-hours reply expected.
 
 BLOCKED / NEEDS DECISION
-  - Ghi tác động, người chịu trách nhiệm và mốc cần quyết định.
-  - Người nhận xác nhận hướng xử lý trong khung phối hợp đã thỏa thuận.
-  - Nếu không có quyền quyết định, chuyển đúng đầu mối thay vì hỏi vòng quanh.
+  - Record impact, accountable owner, and decision milestone.
+  - Recipient confirms handling direction within agreed sync window.
+  - If lacking decision authority, route to right owner instead of bouncing around.
 
 INCIDENT / SECURITY
-  - Dùng quy trình trực và tăng cấp của tổ chức.
-  - Không dùng kênh chat thường hoặc chỉ tiêu phản hồi NORMAL để xử lý sự cố.
+  - Follow the organization's on-call and escalation workflow.
+  - Never use general chat or NORMAL response targets for incidents.
 
 AFTER DECISION
-  - Ghi câu trả lời, lý do, ví dụ và người nhận việc tiếp theo
-    vào PBI/PR/hợp đồng API thích hợp.
+  - Record answer, rationale, examples, and next-step owner
+    in the appropriate PBI/PR/API contract.
 ~~~
 
-Các thời lượng ở ví dụ là **đề xuất minh họa**, phải được điều chỉnh theo năng lực thật, múi giờ và yêu cầu sản phẩm. **Acknowledgement** nghĩa là “đã nhận và biết bước tiếp”, **không đồng nghĩa quyết định đã hoàn tất**.
+Durations above are **illustrative suggestions** to adjust for real capacity, time zones, and product needs. **Acknowledgment** means "received and aware of next step"—**never that a decision is finished**.
 
-### 5.2. Phân biệt SLE, kỳ vọng và cam kết hợp đồng
+### 5.2. Distinguish SLE, Expectations, and Contractual SLAs
 
-Trong quản lý dòng công việc, một **Service Level Expectation (SLE)** thường mô tả dự báo khoảng thời gian hoàn thành theo dữ liệu lịch sử và chính sách. Nó không giống một **Service Level Agreement (SLA)** hợp đồng có điều khoản áp dụng.
+In workflow management, a **Service Level Expectation (SLE)** forecasts completion time from historical data and policy. It differs from a contractual **Service Level Agreement (SLA)** carrying legal remedies.
 
-Ví dụ, “phần lớn yêu cầu review đủ điều kiện nhận phản hồi trong hai ngày làm việc” có thể là kỳ vọng nội bộ được xem lại từ dữ liệu; không tự động là bảo đảm tuyệt đối. Nếu nhóm có nghĩa vụ bảo mật hoặc pháp lý với thời hạn cụ thể, phải tuân thủ các yêu cầu ấy, không thay thế bằng SLE thông thường.
+For instance, "most eligible review requests receive feedback within two working days" can serve as an internal data-backed expectation, not an absolute guarantee. When security or legal obligations impose strict deadlines, follow those mandates rather than substituting a routine SLE.
 
-## 6. Bộ bàn giao đủ bối cảnh: người nhận cần gì để tự đi tiếp?
+## 6. Context-Complete Handoff Packet: What Recipients Need to Continue Alone
 
-Một **handoff packet** (gói bàn giao ngắn gọn) không cần dài, nhưng phải trả lời những câu hỏi mà người nhận sẽ phải hỏi khi người gửi đã offline.
+A **handoff packet** need not be long, yet it must answer the questions the recipient would otherwise have to ask once the sender goes offline.
 
-### 6.1. Mười thành phần cốt lõi
+### 6.1. Ten Core Elements
 
-| Thành phần | Câu hỏi người nhận cần được giải đáp |
+| Element | Question the Recipient Needs Answered |
 |---|---|
-| **1. Mục tiêu và giá trị** | Chúng ta muốn người dùng đạt điều gì, tại sao hạng mục này quan trọng? |
-| **2. Phạm vi và trạng thái hiện tại** | Phần nào xong, phần nào chưa, môi trường/phiên bản nào đang xét? |
-| **3. Quy tắc/tiêu chí chấp nhận** | Hành vi đúng là gì, trường hợp biên nào quan trọng? |
-| **4. Những gì đã kiểm tra** | Đã thử gì, kết quả và giới hạn kiểm chứng thế nào? |
-| **5. Bằng chứng tái hiện** | Bước, dữ liệu thử an toàn, log/trace/commit/PR nào giúp kiểm tra ngay? |
-| **6. Quyết định và giả định** | Điều nào đã được thống nhất, điều nào vẫn chưa chắc? |
-| **7. Blocker và tác động** | Công việc đang chờ ai/điều gì, ảnh hưởng tới mục tiêu hoặc người dùng ra sao? |
-| **8. Việc tiếp theo và tiêu chí xong** | Người nhận nên thực hiện bước nào, làm sao biết hoàn tất? |
-| **9. Owner và quyền quyết định** | Ai chịu trách nhiệm xuyên vòng, ai có thể phê duyệt thay đổi hoặc tăng cấp? |
-| **10. Mức ưu tiên và mốc xem lại** | Cần phản hồi khi nào, nếu không có câu trả lời thì làm gì? |
+| **1. Goal and value** | What user outcome are we aiming for, and why does this item matter? |
+| **2. Scope and current status** | What is done, what is unfinished, which env/version is active? |
+| **3. Rules / acceptance criteria** | What is right behavior, and which edge cases matter? |
+| **4. What was checked** | What ran, what passed/failed, and what limits remain? |
+| **5. Repro evidence** | Which steps, safe test data, logs/traces/commits/PRs enable immediate checks? |
+| **6. Decisions and assumptions** | What is agreed vs. still uncertain? |
+| **7. Blockers and impact** | Waiting on whom/what, and how does it affect goals or users? |
+| **8. Next step and done criteria** | What step should the recipient take, and how do they know it's finished? |
+| **9. Owner and authority** | Who tracks end-to-end, and who approves changes or escalates? |
+| **10. Priority and review checkpoint** | When is feedback needed, and what happens if no answer arrives? |
 
-Không phải mọi thay đổi nhỏ đều cần mười mục thành mười biểu mẫu. **Thông tin có thể nằm trong PBI, PR, test, issue hoặc tài liệu kỹ thuật rồi được liên kết**, miễn người nhận tìm được mà không phải đoán.
+Not every tiny tweak needs a ten-part form. **Details can live in the PBI, PR, tests, issue, or design doc and simply be linked**, as long as the recipient finds them without guessing.
 
-### 6.2. Mẫu bàn giao có thể sao chép
+### 6.2. Copyable Handoff Template
 
 ~~~markdown
-## HANDOFF — [mã hạng mục và tên ngắn]
+## HANDOFF — [item ID and short title]
 
-Mục tiêu người dùng:
+User goal:
   ...
 
-Trạng thái:
+Status:
   DONE: ...
   IN PROGRESS: ...
   NOT DONE: ...
 
-Phạm vi:
-  Repository / branch / PR / môi trường / phiên bản: ...
+Scope:
+  Repository / branch / PR / environment / version: ...
 
-Quy tắc và ví dụ:
-  Kỳ vọng: ...
-  Trường hợp biên: ...
+Rules and examples:
+  Expected: ...
+  Edge cases: ...
 
-Đã kiểm chứng:
-  Tests đã chạy: ...
-  Kết quả: ...
-  Chưa kiểm chứng / rủi ro: ...
+Verified:
+  Tests run: ...
+  Results: ...
+  Unverified / risks: ...
 
-Bằng chứng:
-  Link PBI / PR / CI / log an toàn / trace ID: ...
-  Cách tái hiện: ...
+Evidence:
+  Links to PBI / PR / CI / sanitized logs / trace ID: ...
+  Reproduction steps: ...
 
-Quyết định đã chốt:
+Finalized decisions:
   ...
-Giả định hoặc quyết định còn mở:
+Assumptions or open decisions:
   ...
 
 Next action:
-  Người nhận: ...
-  Bước cụ thể: ...
-  Definition of done cho bước tiếp: ...
+  Recipient: ...
+  Concrete step: ...
+  Definition of done for next step: ...
 
-Blocked bởi:
+Blocked by:
   ...
-Tác động và độ ưu tiên:
+Impact and priority:
   ...
 
-Phản hồi mong đợi:
-  Trước mốc: ... (có ngày và múi giờ)
-  Nếu không thể xử lý: chuyển tới ...
+Expected response:
+  Before milestone: ... (include date and time zone)
+  If unable to handle: route to ...
 
-Owner xuyên suốt:
+End-to-end owner:
   ...
 ~~~
 
-Mẫu này là **công cụ học tập**, không phải định dạng chuẩn bắt buộc. Nếu dùng một template quá dài làm tăng overhead, nhóm có thể rút gọn thành các phần **mục tiêu — hiện trạng — bằng chứng — quyết định — next action — owner**.
+This template is a **learning aid**, not a mandatory standard format. If a heavy template creates overhead, trim down to **goal — current state — evidence — decisions — next action — owner**.
 
-### 6.3. Bàn giao là truyền khả năng hành động, không chỉ truyền thông tin
+### 6.3. Handoffs Transfer Ability to Act, Not Merely Information
 
-Một mô tả bug rất chi tiết nhưng không có **người tiếp nhận và quyền hành động** vẫn có thể nằm chờ vô thời hạn. Ngược lại, một ticket có tên người phụ trách nhưng không có **bằng chứng tái hiện** lại tạo thêm vòng hỏi lại.
+A richly detailed bug report lacking **a receiving owner and authority to act** can sit idle forever. Conversely, a ticket naming an owner without **repro evidence** forces another Q&A cycle.
 
-Do đó, đánh giá chất lượng handoff bằng câu hỏi:
+Evaluate handoff quality with this test:
 
-> “Nếu người gửi offline hết ca, người nhận có thể thực hiện bước tiếp theo an toàn và biết khi nào cần hỏi thêm không?”
+> "If the sender goes offline at shift end, can the recipient execute the next step safely and know when to ask further?"
 
-## 7. Từ bàn giao mơ hồ thành bàn giao có thể xử lý
+## 7. Turning Vague Handoffs into Actionable Ones
 
-### 7.1. Phiên bản thiếu bối cảnh
+### 7.1. Context-Poor Version
 
-> “Backend sửa xong rồi, frontend kiểm tra hộ. Có lỗi timeout đôi khi.”
+> "Backend fixed it, frontend please check. Occasional timeout error."
 
-Người nhận có thể phải hỏi:
+The recipient will have to ask:
 
-- Sửa phiên bản hoặc PR nào?
-- Timeout ở endpoint nào?
-- Môi trường nào và dữ liệu nào?
-- Kết quả mong đợi là gì, đã kiểm tra gì?
-- Cần sửa ngay hay chỉ cần phản hồi?
-- Ai có quyền đổi hợp đồng API?
+- Which version or PR fixed it?
+- Timeout on which endpoint?
+- Which environment and test data?
+- What is expected behavior, and what was already checked?
+- Fix immediately or just give feedback?
+- Who has authority to change the API contract?
 
-Nếu múi giờ không chồng lấn, mỗi câu hỏi có thể tiêu tốn thêm một vòng ca làm.
+Without overlapping hours, each question can cost another shift cycle.
 
-### 7.2. Phiên bản có ngữ cảnh hành động được
+### 7.2. Actionable, Context-Rich Version
 
 ~~~text
-HANDOFF: PBI-218 / Xác nhận hủy đăng ký buổi học
+HANDOFF: PBI-218 / Confirm workshop cancellation
 
-Mục tiêu:
-  Học viên hủy đăng ký của mình và chỗ được trả lại đúng một lần.
+Goal:
+  Learner cancels their registration and seat returns exactly once.
 
-Đã làm:
-  - Backend xử lý thao tác gửi lặp theo quy tắc đã thống nhất.
-  - PR #418 đã qua unit tests và integration tests theo CI link đính kèm.
+Done:
+  - Backend handles duplicate requests per agreed rule.
+  - PR #418 passed unit and integration tests per linked CI run.
 
-Chưa xong:
-  - Giao diện chưa hiển thị đúng trạng thái khi API trả kết quả chờ.
-  - Chưa có kiểm chứng trên trình duyệt mục tiêu với mạng chậm.
+Not done:
+  - UI does not yet show right status when API returns pending.
+  - Not yet verified on target browser under slow network.
 
-Cách tái hiện (môi trường test, tài khoản giả lập):
-  1. Tạo đăng ký hợp lệ của learner-test-01.
-  2. Gửi yêu cầu hủy, mô phỏng timeout phía client.
-  3. Gửi lại cùng mã yêu cầu thử.
-  Expected: số chỗ tăng tối đa một lần, không báo thành công sai.
+Repro (test environment, synthetic account):
+  1. Create valid registration for learner-test-01.
+  2. Send cancel request; simulate client-side timeout.
+  3. Resend with same test request key.
+  Expected: available seats increment at most once; no false success.
 
-Bằng chứng:
-  - Link issue, PR, bản CI và test case cụ thể trong công cụ chung.
-  - Trace ID không chứa dữ liệu cá nhân đã được đính kèm đúng quyền.
+Evidence:
+  - Links to issue, PR, CI build, and specific test case in shared tool.
+  - Non-PII trace ID attached per access controls.
 
-Quyết định:
-  - API dùng trạng thái "PENDING_CONFIRMATION" khi kết quả chưa rõ.
-  - Chưa quyết định wording của thông báo UI; cần PO xác nhận.
+Decisions:
+  - API returns "PENDING_CONFIRMATION" when outcome is uncertain.
+  - UI notification wording still open; needs PO confirmation.
 
 Next action:
-  Frontend: cập nhật trạng thái và chạy kịch bản lỗi mạng.
-  PO: chọn wording thông báo trước phiên kiểm chứng.
+  Frontend: update UI state and run network-error scenarios.
+  PO: pick notification wording before verification session.
 
 Owner:
-  Người điều phối PBI vẫn theo dõi đến khi tích hợp đạt DoD.
+  PBI coordinator stays accountable until integration meets DoD.
 
-Phản hồi:
-  Ghi kết quả hoặc blocker vào PBI, không chỉ gửi tin nhắn riêng.
+Feedback:
+  Log results or blockers on the PBI, not only in private messages.
 ~~~
 
-Những mã PBI, PR, tài khoản và trạng thái trong mẫu là **minh họa**, không phải dữ liệu của một hệ thống thật.
+PBI IDs, PR numbers, accounts, and statuses in this sample are **illustrative**, not real system data.
 
-### 7.3. Thông tin nào không nên đưa vào handoff?
+### 7.3. What Must Stay Out of Handoffs?
 
-- Token, mật khẩu, khóa API, cookie phiên hoặc dữ liệu người dùng thật không cần thiết.
-- Toàn bộ log thô có thể chứa dữ liệu cá nhân nếu không có cơ chế bảo vệ phù hợp.
-- Đường dẫn tới hệ thống nội bộ vượt quyền người nhận.
-- Nhận định về cá nhân hoặc lịch làm việc riêng tư không cần thiết.
-- Phần lịch sử dài không liên quan khiến người nhận khó thấy câu hỏi cần giải quyết.
+- Tokens, passwords, API keys, session cookies, or unneeded real user data.
+- Full raw logs likely containing PII without proper redaction/protection.
+- Links to internal systems exceeding recipient permissions.
+- Personal judgments or unneeded private schedule details.
+- Long irrelevant history burying the actual question to solve.
 
-Handoff tốt **đủ ngữ cảnh nhưng tối thiểu và an toàn**.
+A good handoff is **context-complete yet minimal and safe**.
 
-## 8. Bàn giao quyết định: không được để giả định biến thành sự thật
+## 8. Decision Handoffs: Never Let Assumptions Pose as Facts
 
-Một vấn đề phổ biến trong nhóm phân tán là quyết định chỉ xuất hiện trong cuộc gọi có vài người tham dự. Thành viên ở múi giờ khác tiếp tục viết mã theo giả định cũ.
+A widespread distributed-team failure happens when a decision occurs in a small call while another time zone keeps coding against old assumptions.
 
-### 8.1. Phân biệt trạng thái tri thức
+### 8.1. Label Epistemic Status Clearly
 
-Trong mô tả công việc, nên ghi rõ:
+In work notes, distinguish:
 
-- **Đã quan sát:** có log/tình huống chứng minh một hành vi.
-- **Giả thuyết:** cách giải thích có thể đúng nhưng chưa kiểm chứng.
-- **Đã quyết định:** có người có thẩm quyền thống nhất và ghi kết luận.
-- **Đang chờ quyết định:** cần người cung cấp thông tin hoặc phê duyệt.
-- **Đã bị thay thế:** kết luận cũ không còn áp dụng; có liên kết tới kết luận mới.
+- **Observed:** logs or test runs prove a behavior.
+- **Hypothesis:** plausible explanation not yet verified.
+- **Decided:** authorized owner finalized and logged the rule.
+- **Pending decision:** waiting on input or approval.
+- **Superseded:** old conclusion retired, linking to the new one.
 
-Ví dụ, “frontend sẽ coi trạng thái đang chờ là thành công” có thể là **giả định nguy hiểm** nếu nghiệp vụ chưa xác nhận. Người nhận cần biết có được thực thi giả định đó không hay phải chờ quyết định.
+For example, "frontend treats pending as success" is a **dangerous assumption** if business owners never confirmed it. Recipients must know whether to implement it or wait for a decision.
 
-### 8.2. Bản ghi quyết định ngắn
+### 8.2. Short Decision Record
 
 ~~~markdown
-Quyết định: Phản hồi khi kết quả đăng ký chưa chắc chắn
-Ngày/giờ: 2026-12-02T09:00:00Z
-Người quyết định: người có quyền nghiệp vụ của luồng đăng ký
-Vấn đề: timeout phía client nhưng backend có thể đã lưu thành công
-Lựa chọn đã xem:
-  A. Báo thành công ngay
-  B. Báo trạng thái đang xác minh, hỗ trợ tra cứu lại
-Quyết định: B
-Lý do: không tạo xác nhận sai khi trạng thái chưa rõ
-Ảnh hưởng: API, UI, test cases, nội dung thông báo
-Cần cập nhật: PBI, tiêu chí chấp nhận và contract test liên quan
-Điều kiện xem lại: khi có cơ chế xác nhận tức thời đáng tin hơn
+Decision: Response when registration outcome is uncertain
+Date/time: 2026-12-02T09:00:00Z
+Decision maker: business authority for registration flow
+Problem: client times out while backend may have persisted successfully
+Options considered:
+  A. Show success immediately
+  B. Show verifying status and support safe lookup/retry
+Decision: B
+Rationale: prevent false confirmation while state is uncertain
+Impacts: API, UI, test cases, notification copy
+Updates needed: PBI, acceptance criteria, and related contract tests
+Review trigger: when a more reliable instant-confirmation mechanism exists
 ~~~
 
-Một **decision log** nhỏ cạnh PBI hoặc tài liệu thiết kế giúp người vắng mặt hiểu **điều đã chốt và vì sao**, không chỉ nhìn thấy kết quả cuối.
+A brief **decision log** alongside the PBI or design doc helps absentees grasp **what was settled and why**, rather than guessing from final code.
 
-### 8.3. Tránh nhiều nguồn sự thật
+### 8.3. Avoid Multiple Sources of Truth
 
-Nếu quy tắc hủy đăng ký tồn tại ở bốn nơi với nội dung khác nhau, việc viết thêm tài liệu không giúp giảm chờ. Hãy chọn **vị trí có thẩm quyền** cho từng loại thông tin (ví dụ acceptance criteria trong PBI, hợp đồng trong API specification, kết quả kiểm thử trong CI). Bàn giao **liên kết tới nguồn đó** thay vì sao chép và để các bản sao lỗi thời.
+If cancellation rules exist in four places with conflicting text, writing a fifth summary will not cut waits. Pick one **authoritative location** per info type (acceptance criteria in the PBI, contract in API spec, test results in CI) and hand off **links to that source** instead of copying stale snapshots.
 
-## 9. Sử dụng user story và ví dụ cụ thể để thay những câu hỏi vòng quanh
+## 9. Use User Stories and Concrete Examples Instead of Circular Questions
 
-Khi cách hiểu nghiệp vụ khác nhau, câu hỏi mở như “hủy có trả chỗ không?” dễ sinh trao đổi dài vì thiếu ngữ cảnh.
+When business interpretations diverge, open questions like "does canceling return the seat?" spark long threads due to missing context.
 
-### 9.1. Câu hỏi tốt có tình huống cụ thể
+### 9.1. Strong Questions Use Concrete Scenarios
 
-Thay vì:
+Instead of:
 
-> “Nếu học viên hủy muộn thì sao?”
+> "What if a learner cancels late?"
 
-Hãy hỏi:
+Ask:
 
-> “Buổi hướng dẫn có sức chứa 20 người, đã xác nhận đủ 20. Học viên A hủy 10 phút trước giờ bắt đầu, danh sách chờ có B. Quy tắc có trả chỗ và xác nhận B tự động không? Nếu có, giới hạn thông báo và điều kiện xác nhận là gì?”
+> "A session has capacity 20 with 20 confirmed. Learner A cancels 10 minutes before start, and B is on the waitlist. Does the rule release the seat and auto-confirm B? If so, what are the notification cutoff and confirmation conditions?"
 
-Người hiểu nghiệp vụ có thể trả lời **một lựa chọn rõ ràng** thay vì phải phỏng đoán tình huống người hỏi đang nghĩ.
+Business owners can give **one crisp choice** instead of guessing what scenario the asker imagined.
 
-### 9.2. Given–When–Then giảm hiểu sai xuyên ca
+### 9.2. Given–When–Then Reduces Cross-Shift Misreading
 
 ~~~gherkin
-Feature: Hủy đăng ký và trả chỗ đúng quy tắc
+Feature: Cancel registration and return seat per rule
 
-  Scenario: Học viên hủy trước hạn được phép
-    Given buổi học còn trong thời hạn cho phép hủy
-    And học viên A có một đăng ký đã xác nhận
-    When học viên A yêu cầu hủy đăng ký của mình
-    Then đăng ký của A chuyển sang trạng thái hủy hợp lệ
-    And số chỗ trống tăng đúng một lần
+  Scenario: Learner cancels within allowed window
+    Given the session is still within the allowed cancellation window
+    And learner A holds a confirmed registration
+    When learner A requests cancellation of their registration
+    Then A's registration moves to valid cancelled state
+    And available seats increment exactly once
 
-  Scenario: Yêu cầu hủy bị gửi lặp
-    Given đăng ký của A đã được hủy thành công
-    When cùng yêu cầu hủy hợp lệ được gửi lại
-    Then không phát sinh lần trả chỗ thứ hai
-    And hệ thống trả trạng thái theo chính sách đã thống nhất
+  Scenario: Duplicate cancellation request
+    Given A's registration was already cancelled successfully
+    When the same valid cancellation request is resent
+    Then no second seat increment occurs
+    And the system returns status per agreed policy
 ~~~
 
-Những ví dụ này **minh họa một chính sách giả định**, cần người có thẩm quyền nghiệp vụ xác nhận trước khi coi là tiêu chí thật.
+These examples **illustrate a hypothetical policy** requiring confirmation from business authority before acting as real criteria.
 
-### 9.3. Bàn giao ví dụ trước khi viết mã tốn kém
+### 9.3. Hand Off Examples Before Expensive Coding
 
-Một nhóm frontend và backend có thể làm rõ các trạng thái **confirmed**, **pending**, **cancelled**, **rejected** cùng ví dụ trước khi chia phần triển khai. Khi đó các bên có thể làm song song một cách an toàn hơn, giảm việc tích hợp xong mới phát hiện hai phía hiểu “thành công” khác nhau.
+Frontend and backend teams can align on **confirmed**, **pending**, **cancelled**, and **rejected** with examples before splitting work. That lets both sides proceed safely in parallel without discovering at integration time that each defined "success" differently.
 
-Đây là ứng dụng của **collaboration và early feedback** trong Agile; ví dụ tốt không thay thế kiểm thử tích hợp nhưng giúp phép kiểm thử bám sát hành vi đã thỏa thuận.
+This applies Agile **collaboration and early feedback**; strong examples do not replace integration tests, yet keep tests anchored to agreed behavior.
 
-## 10. Owner, next actor và người quyết định không phải một vai trò
+## 10. Owner, Next Actor, and Decision Maker Are Distinct Roles
 
-Trong nhóm phân tán, cụm “giao cho đội US” thường không đủ. Một hạng mục có thể chuyển giữa nhiều người, nhưng **trách nhiệm phối hợp cho kết quả cuối phải minh bạch**.
+In distributed teams, "assigned to US team" is rarely enough. An item can travel across people, yet **coordination accountability for the final outcome must stay transparent**.
 
-| Vai trò | Câu hỏi | Ví dụ |
+| Role | Question | Example |
 |---|---|---|
-| **End-to-end owner** | Ai theo dõi hạng mục tới khi đạt Done và không để phụ thuộc bị bỏ quên? | Người điều phối PBI thuộc nhóm sản phẩm. |
-| **Next actor** | Người nào thực hiện bước tiếp có thể hành động được? | Kỹ sư backend xem trace và tái hiện lỗi. |
-| **Decision maker** | Ai có quyền quyết định quy tắc hoặc chấp nhận rủi ro? | Product Owner/người nghiệp vụ có thẩm quyền về cách xử lý hủy. |
-| **Verifier** | Ai xác minh kết quả đúng và đủ bằng chứng? | Developers và người có góc nhìn kiểm thử xác minh acceptance criteria/DoD. |
-| **Fallback/escalation** | Nếu người nhận vắng hoặc không có quyền, ai tiếp nhận? | Người thay thế đã thỏa thuận, đầu mối nền tảng hoặc vận hành. |
+| **End-to-end owner** | Who tracks the item to Done so dependencies never get dropped? | PBI coordinator within the product group. |
+| **Next actor** | Who performs the immediate actionable step? | Backend engineer inspecting traces and reproducing the bug. |
+| **Decision maker** | Who holds authority to set rules or accept risk? | Product Owner / authorized business owner for cancellation rules. |
+| **Verifier** | Who confirms the result is right with sufficient evidence? | Developers and testing perspectives verifying AC/DoD. |
+| **Fallback/escalation** | If recipient is away or lacks authority, who catches it? | Agreed backup, platform contact, or operations lead. |
 
-Trong Scrum, những trách nhiệm tổ chức này **không thay thế** các accountability Scrum Team, Product Owner, Scrum Master và Developers. Việc chỉ định owner hành động không có nghĩa tạo một “project manager” chỉ huy mọi lựa chọn kỹ thuật của Developers.
+In Scrum, these coordination roles **do not replace** Scrum Team, Product Owner, Scrum Master, and Developer accountabilities. Naming an action owner does not mean installing a "project manager" dictating every technical choice to Developers.
 
-### 10.1. Cần xác nhận đã nhận việc
+### 10.1. Handoffs Require Acknowledgment
 
-Gắn tên người nhận không đủ nếu họ nghỉ phép, chuyển nhóm hoặc chưa thấy thông báo. Một quy tắc hợp lý:
+Tagging a name fails if someone is on leave, rotated teams, or missed the notification. A practical rule:
 
-1. Người gửi nêu rõ **next actor và mốc mong đợi**.
-2. Người nhận xác nhận **đã nhận hoặc chuyển đúng đầu mối** trong khung phù hợp.
-3. Nếu không thể nhận, thông báo người thay thế hay quyền quyết định cần thiết.
-4. Khi hoàn thành bước, cập nhật bằng chứng và người tiếp theo.
+1. Sender states **next actor and expected milestone**.
+2. Recipient confirms **receipt or routes to the right owner** within the appropriate window.
+3. If unable to pick it up, notify the backup or needed decision authority.
+4. Upon finishing a step, log evidence and name the next person.
 
-Đây là **acknowledgement và quản lý dòng công việc**, không phải yêu cầu mọi người online tức thời.
+This is **acknowledgment and workflow management**, not demanding instant online replies.
 
-### 10.2. Tránh handoff chain không cần thiết
+### 10.2. Avoid Unnecessary Handoff Chains
 
-Nếu một user story đi tuần tự qua “Business Analyst → Designer → Backend → Frontend → QA → Ops” và mỗi bước kết thúc bằng thông báo thiếu ngữ cảnh, số lần chờ tăng nhanh.
+If a user story marches sequentially through "Business Analyst → Designer → Backend → Frontend → QA → Ops" with each handoff missing context, waiting multiplies fast.
 
-Thay vào đó, khi rủi ro và cấu trúc nhóm cho phép, có thể:
+Instead, where risk and team structure allow:
 
-- Cùng làm rõ ví dụ giữa nghiệp vụ, phát triển và kiểm thử từ sớm.
-- Thống nhất API contract trước khi frontend/backend làm song song.
-- Dùng pair/cross-review để chuyển kiến thức trong quá trình xây.
-- Tích hợp và kiểm thử từng lát nhỏ thay vì đợi toàn bộ lớp kỹ thuật xong.
-- Giữ trách nhiệm chất lượng và vận hành xuyên vòng đời.
+- Clarify examples jointly across business, dev, and testing early.
+- Agree on the API contract before parallel frontend/backend work.
+- Use pairing or cross-reviews to transfer knowledge while building.
+- Integrate and test small vertical slices rather than waiting for whole technical layers.
+- Share quality and operational ownership across the lifecycle.
 
-**Giảm số lần bàn giao không có nghĩa bỏ bước kiểm soát bắt buộc.** Ví dụ, thay đổi dữ liệu nhạy cảm vẫn cần thẩm quyền và kiểm chứng đúng chính sách.
+**Reducing handoffs never means skipping mandatory controls.** Sensitive data changes still require proper authorization and verification.
 
-## 11. Giới hạn công việc dở dang để giảm hàng chờ xuyên múi giờ
+## 11. Limit Work in Progress to Cut Cross-Time-Zone Queues
 
-Giả sử ba kỹ sư ở ba nơi cùng mở tám PBI và mỗi PBI có một câu hỏi gửi sang đội khác. Khi thời gian phản hồi dài, mọi người có xu hướng **mở thêm việc mới để đỡ chờ**. Điều đó làm WIP tăng, ngữ cảnh bị chia nhỏ và nhiều PR tồn đọng hơn.
+Suppose three engineers in three sites open eight PBIs, each waiting on a cross-team question. Facing long reply times, people tend to **start even more work to avoid sitting idle**. That inflates WIP, splinters focus, and piles up stale PRs.
 
-Kanban cung cấp tư duy hữu ích:
+Kanban offers useful discipline:
 
-- **Visualize work:** hiển thị công việc và trạng thái chờ thật.
-- **Limit WIP:** hạn chế số hạng mục đang thực hiện để tập trung hoàn thành.
-- **Manage flow:** đo các thời gian và nút thắt thực.
-- **Make policies explicit:** xác định khi nào một việc được chuyển, ai nhận, thế nào là sẵn sàng, thế nào là Done.
-- **Feedback loops / improve collaboratively:** xem dữ liệu và cải tiến chính sách.
+- **Visualize work:** expose real work and waiting states.
+- **Limit WIP:** cap active items to focus on finishing.
+- **Manage flow:** measure actual durations and bottlenecks.
+- **Make policies explicit:** define transition rules, intake owners, Ready, and Done.
+- **Feedback loops / improve collaboratively:** inspect data and adapt policies.
 
-### 11.1. Ví dụ bảng có blocker rõ
+### 11.1. Board Exposing Clear Blockers
 
-| PBI | Giai đoạn | Đang chờ | Next actor | Bằng chứng còn thiếu | Mốc xem lại |
+| PBI | Stage | Waiting On | Next Actor | Missing Evidence | Review Checkpoint |
 |---|---|---|---|---|---|
-| Đăng ký buổi học | Tích hợp | Quy tắc xử lý request lặp | Người hiểu nghiệp vụ | Ví dụ khi timeout nhưng giao dịch đã ghi | Đầu ca giao nhau tiếp theo |
-| Khôi phục tiến độ học | Review | Phản hồi hợp đồng API | Reviewer đã chỉ định | PR, CI, ví dụ trạng thái cũ/mới | Trong ngày làm việc của reviewer |
-| Hủy đăng ký | Kiểm thử | Môi trường dữ liệu giả | Người phụ trách môi trường | Quyền test và bộ dữ liệu | Theo chính sách hỗ trợ nội bộ |
+| Register session | Integration | Duplicate-request rule | Business owner | Example when timeout occurs after commit | Start of next overlap shift |
+| Restore progress | Review | API contract feedback | Designated reviewer | PR, CI, old/new state examples | Within reviewer's working day |
+| Cancel registration | Testing | Synthetic test env | Environment owner | Test permissions and dataset | Per internal support policy |
 
-Nhóm nhìn thấy **công việc đang chờ điều gì cụ thể**, thay vì chỉ có cột “In Progress” hoặc một thẻ bị gắn nhãn blocked vô hạn.
+Everyone sees **specifically what each item waits on**, rather than a generic "In Progress" bucket or vague blocked flags.
 
-### 11.2. Có nên tạo cột Waiting riêng?
+### 11.2. Should You Add a Separate "Waiting" Column?
 
-Có thể, nếu nó giúp nhìn rõ lượng công việc chờ và chính sách xử lý. Tuy nhiên, không nên **chuyển ticket sang Waiting rồi loại nó khỏi WIP/tuổi hạng mục để che thời gian chậm**. Phải định nghĩa nhất quán trạng thái bắt đầu, kết thúc và blocked time.
+Only if it clarifies waiting volume and handling rules. Never **move a ticket to Waiting and exclude it from WIP or item age to disguise delays**. Define start, finish, and blocked time consistently.
 
-### 11.3. Đừng coi “mỗi người đều bận” là mục tiêu
+### 11.3. Never Treat "Everyone Busy" as the Goal
 
-Khi một hạng mục đang chờ được gỡ, hỗ trợ người khác hoàn thành có thể tạo giá trị hơn mở thêm ticket. Điều này đặc biệt đúng ở nhóm phân tán: ít việc dở dang hơn thường giúp bàn giao ngắn, ít giả định và review tập trung hơn.
+While an item waits to be unblocked, helping someone else finish an active slice creates more value than pulling a fresh ticket. Especially remotely, lower WIP means shorter handoffs, fewer assumptions, and sharper reviews.
 
-## 12. Chọn cách giảm chờ theo loại phụ thuộc
+## 12. Match Wait-Reduction Interventions to Dependency Types
 
-| Nút thắt | Cách can thiệp có thể thử | Điều cần kiểm chứng |
+| Bottleneck | Intervention to Try | What to Verify |
 |---|---|---|
-| Thiếu thông tin ngay lúc nhận việc | Chuẩn hóa gói bàn giao ngắn có next action và bằng chứng. | Số vòng hỏi lại và blocked time có giảm không? |
-| Người có quyền quyết định ở múi giờ khác | Định nghĩa quyền quyết định và người thay thế; chuẩn bị lựa chọn trước overlap. | Thời gian tới quyết định có giảm, quyết định có đúng không? |
-| Frontend/backend hiểu khác API | Contract-first phù hợp, ví dụ Given–When–Then và test hợp đồng. | Lỗi tích hợp và rework có giảm không? |
-| PR tồn chờ reviewer | Chọn reviewer có năng lực/phù hợp giờ, PR nhỏ, chính sách review rõ. | Thời gian tới phản hồi có giảm mà chất lượng không suy giảm? |
-| Mỗi lần hỏi lại mất một ca | Cung cấp bước tái hiện, log an toàn, kết quả CI và lựa chọn cần xác nhận. | Người nhận có thể hành động trong lần đọc đầu? |
-| Quá nhiều cuộc họp | Chuyển cập nhật trạng thái sang async, dùng overlap cho quyết định khó. | Tổng thời gian chờ và tải cuộc họp có giảm? |
-| Bàn giao dài không ai đọc | Tóm tắt quyết định/next action đầu trang, liên kết nguồn chi tiết. | Thời gian tìm thông tin, lỗi hiểu sai và số câu hỏi lặp? |
-| Không biết ai nhận việc | Hiển thị owner, next actor, fallback và mốc nhận. | Hạng mục bị treo không chủ sở hữu có giảm? |
-| Người nhận quá tải | Giảm WIP, giới hạn số PR đồng thời, điều phối năng lực. | Tuổi hàng chờ, cycle time và sức khỏe team? |
+| Missing info at handoff | Standardize brief handoff packet with next action and evidence. | Do clarification rounds and blocked time drop? |
+| Decision maker in another zone | Clarify decision authority and backups; prep options before overlap. | Does time-to-decision drop while quality holds? |
+| Frontend/backend diverge on API | Appropriate contract-first prep, Given–When–Then, contract tests. | Do integration bugs and rework drop? |
+| PRs piling up for review | Qualified/shift-aligned reviewers, smaller PRs, clear review policy. | Does feedback wait drop without hurting quality? |
+| Every question costs a shift | Supply repro steps, safe logs, CI links, explicit options to confirm. | Can recipients act on first read? |
+| Too many meetings | Move status updates async; save overlap for tough decisions. | Do total waits and meeting load drop? |
+| Long handoffs nobody reads | Put decision/next action summary at top; link deep details. | Do lookup time, errors, and repeat questions drop? |
+| Unclear ownership | Display owner, next actor, fallback, acceptance checkpoint. | Do ownerless stalled items disappear? |
+| Overloaded recipient | Lower WIP, cap concurrent PRs, rebalance review capacity. | How do queue age, cycle time, and team health shift? |
 
-**Không có giải pháp đơn lẻ cho mọi nguồn chờ.** Một nhóm thiếu năng lực kiểm thử không thể giải quyết hoàn toàn chỉ bằng template handoff; một nhóm thiếu quyền quyết định cần làm rõ governance chứ không chỉ nhắc tin nhắn nhiều lần.
+**No single fix solves every wait source.** Insufficient test capacity will not be cured by a handoff template; missing decision authority needs clearer governance, not louder chat pings.
 
-## 13. Đo thời gian chờ: định nghĩa trước khi vẽ biểu đồ
+## 13. Measuring Wait Time: Define Terms Before Drawing Charts
 
-Nhóm cần phân biệt:
+Teams must distinguish:
 
-- **Lead time:** từ một điểm cam kết/tiếp nhận công việc đến lúc hoàn thành theo chính sách đã chọn.
-- **Cycle time:** từ lúc công việc bắt đầu tiến hành đến Done theo định nghĩa cụ thể.
-- **Blocked time:** tổng thời gian hạng mục nằm trong trạng thái chờ xác định.
-- **Work item age:** thời gian đã trôi qua kể từ lúc bắt đầu cho hạng mục chưa hoàn thành.
-- **Throughput:** số hạng mục hoàn thành trong một khoảng thời gian.
-- **SLE:** kỳ vọng thời gian hoàn thành được rút ra từ dữ liệu và chính sách, không phải lời bảo đảm tuyệt đối.
+- **Lead time:** from commitment/intake point until completion per defined policy.
+- **Cycle time:** from work started until Done under explicit rules.
+- **Blocked time:** total duration an item sits in a defined waiting state.
+- **Work item age:** elapsed time since start for an unfinished item.
+- **Throughput:** count of items completed per time period.
+- **SLE:** completion-time forecast derived from historical data and policy, not an absolute guarantee.
 
-Không có một cách chọn mốc đo duy nhất cho mọi hệ thống. Quan trọng là **nhất quán và gắn với quyết định muốn hỗ trợ**.
+No single boundary fits every system. What matters is **consistency tied to the decisions you want to support**.
 
-### 13.1. Ví dụ tính tỷ lệ chờ trong cycle time
+### 13.1. Example: Wait Ratio Inside Cycle Time
 
-Giả sử một PBI có **cycle time 6 ngày làm việc**, trong đó **2,5 ngày làm việc** được ghi nhận ở trạng thái blocked:
+Suppose a PBI has **6 working days cycle time**, of which **2.5 working days** were logged as blocked:
 
 ~~~text
 Blocked-time ratio = Blocked time / Cycle time × 100%
-                   = 2,5 / 6 × 100%
-                   ≈ 41,7%
+                   = 2.5 / 6 × 100%
+                   ≈ 41.7%
 ~~~
 
-Đây là **số liệu giả định**. Tỷ lệ chỉ có ý nghĩa khi hai đại lượng dùng **cùng loại thời gian** và chính sách cộng thời gian phù hợp. Nếu cycle time dùng ngày lịch còn blocked time dùng giờ làm việc, phải chuẩn hóa trước; không chia hai số với đơn vị khác nhau.
+These are **fictional numbers**. A ratio is valid only when both terms share **the same time unit** and consistent aggregation rules. Never divide working hours by calendar days without normalizing units first.
 
-### 13.2. Đo độ trễ quyết định và vòng hỏi lại
+### 13.2. Measuring Decision Latency and Clarification Loops
 
-Để biết handoff cải thiện không, có thể đo:
+To evaluate whether handoffs improved, track:
 
-- **Time to actionable response:** từ lúc người nhận được yêu cầu **đủ điều kiện**, đến khi có phản hồi có thể hành động.
-- **Time to decision:** từ lúc câu hỏi cần quyết định được ghi, đến khi người có quyền chốt và cập nhật kết luận.
-- **Clarification rounds:** số vòng hỏi lại **vì thiếu bối cảnh thiết yếu**, không tính tranh luận chuyên môn cần thiết.
-- **Handoff completeness:** tỷ lệ bàn giao có đủ thông tin tối thiểu theo chính sách, nhưng **không coi chỉ số checklist là outcome**.
-- **Rework due to misunderstanding:** số lần làm lại do giả định sai hoặc quyết định không được truyền đạt.
-- **Unowned blocked items:** số việc bị chặn nhưng không có next actor/owner hoặc mốc xử lý.
+- **Time to actionable response:** from when a **well-formed** request arrives to an actionable reply.
+- **Time to decision:** from logging a decision question to an authorized owner recording the choice.
+- **Clarification rounds:** follow-up rounds caused **by missing essential context**, excluding legitimate technical debate.
+- **Handoff completeness:** share of transfers meeting minimum policy info—never mistaking **checklist compliance for real outcomes**.
+- **Rework due to misunderstanding:** rework items caused by wrong assumptions or uncommunicated decisions.
+- **Unowned blocked items:** blocked work lacking a next actor/owner or review milestone.
 
-Một bản bàn giao có tất cả mục checklist mà người nhận vẫn không hành động được có thể cần **sửa nội dung template**, không phải bổ sung thêm dấu kiểm.
+If handoffs check every template box yet recipients still cannot act, **fix the template content**, do not add more checkboxes.
 
-### 13.3. Phân biệt tốc độ phản hồi và chất lượng phản hồi
+### 13.3. Separate Reply Speed from Reply Quality
 
-Một comment “đã nhận” trong năm phút có thể đáp ứng mục tiêu acknowledgement nhưng chưa giúp công việc tiến. Ngược lại, một phân tích chuyên sâu sau hai giờ có thể tiết kiệm nhiều ngày làm lại.
+A "got it" reply in five minutes satisfies acknowledgment yet moves zero work forward. Conversely, a thorough analysis two hours later can save days of rework.
 
-Để tránh metric gaming, xem cả:
+To prevent metric gaming, examine together:
 
-1. Thời gian tới **câu trả lời đủ dùng**.
-2. Số vòng làm rõ.
-3. Tỷ lệ lỗi/điều chỉnh sau quyết định.
-4. Tác động tới cycle time và giá trị giao được.
+1. Time to a **usable answer**.
+2. Number of clarification rounds.
+3. Post-decision defect/revision rate.
+4. Impact on cycle time and delivered value.
 
-**Tối ưu tổng thời gian và chất lượng dòng công việc**, không chỉ số phút trả lời chat.
+**Optimize end-to-end flow time and quality**, not chat response minutes.
 
-## 14. Đo thời gian theo múi giờ mà không làm sai dữ liệu
+## 14. Measuring Across Time Zones Without Corrupting Data
 
-Chỉ số chờ cần một đồng hồ thống nhất. Một số lưu ý:
+Wait metrics need a single consistent clock. Keep in mind:
 
-1. **Lưu mốc dưới dạng thời điểm UTC** hoặc dạng có offset đáng tin; khi hiển thị chuyển sang múi giờ người xem.
-2. **Giữ định danh múi giờ của đội** (như Asia/Ho_Chi_Minh, Europe/London) khi tính giờ làm và lịch nghỉ.
-3. **Phân biệt thời gian lịch và thời gian làm việc**. Ví dụ yêu cầu gửi cuối thứ Sáu không có nghĩa người nhận đã chờ ba ngày làm việc đến sáng thứ Hai.
-4. **Tính tới DST và ngày nghỉ khác nhau**; đừng dùng offset cố định cho vùng thay đổi giờ.
-5. **Định nghĩa thời điểm bắt đầu chờ**: lúc comment được gửi hay lúc người nhận vào giờ làm, tùy câu hỏi đo lường.
-6. **Không thay đổi định nghĩa giữa hai kỳ** rồi tuyên bố cải tiến.
+1. **Store timestamps in UTC** or reliable offset-aware formats; convert for display in the viewer's time zone.
+2. **Retain each team's named time zone** (e.g., Asia/Ho_Chi_Minh, Europe/London) when computing working hours and holidays.
+3. **Separate calendar time from working time.** Sending a question late Friday does not mean the recipient took three working days by Monday morning.
+4. **Account for DST and regional holidays**; never hardcode fixed offsets for regions that shift clocks.
+5. **Define when the waiting clock starts:** comment posted vs. recipient's shift start, depending on what question you ask.
+6. **Never change definitions mid-comparison** and claim improvement.
 
-### 14.1. Hai phép đo có thể cùng hợp lý
+### 14.1. Two Equally Valid Measurements
 
-Với yêu cầu gửi lúc người nhận đang nghỉ:
+For a request sent while the recipient is off shift:
 
-- **Elapsed calendar time** phản ánh tổng thời gian PBI không tiến về mặt sản phẩm.
-- **Recipient business-hours response time** phản ánh độ trễ trong thời gian người nhận có trách nhiệm xử lý theo chính sách.
+- **Elapsed calendar time** reflects how long the PBI actually sat stalled from the product's perspective.
+- **Recipient business-hours response time** reflects delay during the recipient's active working policy window.
 
-Chúng trả lời **hai câu hỏi khác nhau**. Không nên dùng thời gian lịch để đổ lỗi người đang nghỉ, cũng không nên chỉ báo giờ làm để che việc sản phẩm phải chờ qua nhiều ngày lịch. Khi cải tiến, có thể xem cả hai.
+They answer **different questions**. Never use calendar time to blame someone on rest hours, and never show only working-hours delay to hide multi-day product stalls. Review both during improvement.
 
-### 14.2. Ví dụ thời điểm và đơn vị
+### 14.2. Timestamp and Unit Example
 
 ~~~text
 handoff_sent_at_utc:   2026-12-02T09:00:00Z
 first_seen_at_utc:     2026-12-02T13:00:00Z
 actionable_reply_utc:  2026-12-02T15:00:00Z
 
-Calendar elapsed to actionable reply: 6 giờ.
-Recipient working-hours elapsed: tính theo lịch làm việc đã thống nhất.
+Calendar elapsed to actionable reply: 6 hours.
+Recipient working-hours elapsed: computed against agreed work calendar.
 ~~~
 
-Không thể suy ra “6 giờ làm việc” chỉ từ ba timestamp UTC nếu chưa biết giờ làm và ngày nghỉ của người nhận.
+You cannot infer "6 working hours" from three UTC timestamps alone without knowing the recipient's working schedule and holidays.
 
-## 15. Thời gian chờ không chỉ là chỉ số vận hành
+## 15. Wait Time Is Not Merely an Operational Metric
 
-Giảm blocked time có thể tạo những lợi ích khác:
+Cutting blocked time yields wider benefits:
 
-- Người phát triển nhận phản hồi khi ngữ cảnh còn mới.
-- Tích hợp các lát giá trị nhỏ hơn, phát hiện sai sớm hơn.
-- Giảm lỗi do bản quyết định cũ được truyền miệng.
-- Hạn chế chuyển đổi ngữ cảnh và làm lại.
-- Người dùng nhận Increment đủ chất lượng sớm hơn.
+- Developers receive feedback while context stays fresh.
+- Smaller value slices integrate and catch mistakes earlier.
+- Fewer bugs from stale verbal decisions.
+- Less context switching and rework.
+- Users receive quality Increments sooner.
 
-Nhưng **giảm chờ chưa tự chứng minh outcome người dùng tăng**. Nếu nhóm chuyển hạng mục sai ưu tiên nhanh hơn, giá trị vẫn thấp. Do đó, khi xem cải tiến, nối flow metrics với Product Goal, chất lượng và phản hồi thực.
+Yet **less waiting does not automatically prove higher user outcomes**. Shipping low-priority items faster still delivers low value. Connect flow metrics with the Product Goal, quality, and real feedback.
 
-### 15.1. Ba tầng bằng chứng nên đặt cạnh nhau
+### 15.1. Three Evidence Layers Side by Side
 
-| Tầng | Ví dụ |
+| Layer | Examples |
 |---|---|
-| **Thực hành/đầu ra** | Mẫu handoff được dùng; quyết định được ghi vào artifact; có next actor rõ. |
-| **Process outcome** | Ít vòng hỏi lại, blocked time và cycle time giảm, review không bị dồn. |
-| **Product outcome/guardrail** | Ít lỗi tích hợp, thời gian giao giá trị ngắn hơn, không suy giảm bảo mật hoặc trải nghiệm. |
+| **Practice / output** | Handoff template used; decisions logged on artifacts; clear next actor. |
+| **Process outcome** | Fewer clarifying rounds; blocked time and cycle time fall; reviews unjammed. |
+| **Product outcome / guardrail** | Fewer integration bugs; faster time-to-value; no security or UX degradation. |
 
-Nếu template được điền đầy đủ nhưng blocked time không đổi, đội nên kiểm tra liệu **nút thắt thật là thiếu bối cảnh, thiếu thẩm quyền hay thiếu năng lực xử lý**.
+If templates are filled completely yet blocked time stays flat, check whether the **real bottleneck is missing context, missing authority, or missing capacity**.
 
-## 16. Ghi nhớ nguyên tắc bàn giao “tiếp tục được dù người gửi vắng mặt”
+## 16. Remember the Principle: "Continuable Even When the Sender Is Away"
 
-Một thay đổi nhỏ trong thói quen hàng ngày là dành vài phút cuối ca cập nhật **trạng thái thực và bước có thể làm ngay tiếp theo**.
+One small daily habit is spending the final minutes of a shift updating **verified status and the immediate next actionable step**.
 
-Trước khi rời ca, người gửi tự hỏi:
+Before logging off, ask yourself:
 
-1. Người nhận có nhìn thấy **mục tiêu PBI** mà không phải gọi tôi không?
-2. Họ có phân biệt **đã làm — chưa làm — đang giả định — đang chờ quyết định**?
-3. Bằng chứng kiểm chứng và cách tái hiện có đủ, an toàn và còn truy cập được?
-4. Có một **next action** cụ thể, người nhận và tiêu chí hoàn thành bước đó?
-5. Nếu người nhận không thể làm, có **fallback/escalation** hợp lý?
-6. Khi quyết định thay đổi, có nơi cập nhật để các nhóm khác không dùng thông tin cũ?
+1. Can the recipient see the **PBI goal** without calling me?
+2. Can they separate **done — not done — assumed — awaiting decision**?
+3. Is verification evidence and repro safe, sufficient, and accessible?
+4. Is there a concrete **next action**, named recipient, and step-done criteria?
+5. If the recipient cannot handle it, is there a sensible **fallback/escalation**?
+6. When decisions change, is there one authoritative place updated so others do not use stale rules?
 
-**Không phải mọi việc cần bàn giao xuyên múi giờ.** Nếu người thực hiện sẽ tiếp tục vào sáng mai, có thể chỉ cần ghi trạng thái cho chính họ và những người phụ thuộc. Đừng tạo thủ tục chuyển tay không cần thiết cho tất cả PBI.
+**Not everything needs cross-time-zone handoff.** If the same person resumes tomorrow morning, simply keep status visible for themselves and dependent peers. Do not impose needless transfer rituals on every PBI.
 
-## 17. Scrum trong nhóm phân tán: giữ kiểm tra–thích ứng, thay cách phối hợp
+## 17. Scrum in Distributed Teams: Keep Inspect–Adapt, Adapt Coordination
 
-Scrum không yêu cầu mọi người làm việc cùng một văn phòng. Tuy nhiên, Scrum Team phân tán cần điều chỉnh cách trao đổi để **mục tiêu chung, trạng thái Increment và trở ngại** vẫn minh bạch.
+Scrum does not require co-location. Still, distributed Scrum Teams must adapt communication so **shared goals, Increment state, and impediments** stay transparent.
 
-### 17.1. Sprint Goal quan trọng hơn cố đồng bộ mọi task
+### 17.1. Sprint Goal Matters More Than Syncing Every Task
 
-Một Scrum Team có thành viên ở nhiều múi giờ vẫn cần **Sprint Goal** thể hiện mục tiêu đáng theo đuổi trong Sprint. Khi mỗi nhóm tối ưu ticket riêng mà không thấy mục tiêu chung, họ dễ chuyển việc “đã xong phần mình” rồi mặc kệ lỗi tích hợp.
+A Scrum Team spanning time zones still needs a **Sprint Goal** expressing a cohesive Sprint objective. When sub-groups optimize individual tickets blindly, they toss "my part is done" over the wall and ignore integration failures.
 
-Ví dụ Sprint Goal:
+Sample Sprint Goal:
 
-> Học viên có thể hủy đăng ký một buổi hướng dẫn còn trong thời hạn cho phép và thấy trạng thái cuối cùng chính xác, trong phạm vi người dùng đã thống nhất.
+> Learners can cancel an eligible tutoring registration within the allowed window and see accurate final status, within agreed user scope.
 
-Nếu backend đã merge nhưng frontend chưa hiển thị trạng thái đúng, hoặc tính năng chưa đạt Definition of Done, nhóm **chưa nên coi lát sản phẩm tương ứng là Done**. Không có “Done theo múi giờ của đội backend” thay thế chất lượng của Increment đã tích hợp.
+If backend merged while frontend shows the wrong status, or Definition of Done is unmet, **do not mark that product slice Done**. There is no "Done in backend's time zone" substituting for an integrated Increment.
 
-### 17.2. Các sự kiện Scrum khi thời gian chồng lấn ngắn
+### 17.2. Scrum Events Under Short Overlap
 
-| Sự kiện | Mục đích cần bảo toàn | Điều chỉnh phù hợp phân tán |
+| Event | Purpose to Preserve | Distributed Adaptation |
 |---|---|---|
-| **Sprint Planning** | Thống nhất giá trị Sprint, Sprint Goal và kế hoạch thực hiện ban đầu. | Chuẩn bị câu hỏi/backlog sớm; dành giờ chung cho quyết định và phụ thuộc quan trọng. |
-| **Daily Scrum** | Developers kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh kế hoạch. | Dùng thông tin trạng thái cập nhật trước, trao đổi đồng bộ ngắn nếu khả thi; không biến thành buổi báo cáo cho người quản lý. |
-| **Sprint Review** | Scrum Team và stakeholder kiểm tra Increment và bối cảnh, thích ứng hướng tiếp theo. | Gửi bản dùng thử, mục tiêu và câu hỏi trước; thu phản hồi async từ người không tham dự rồi thảo luận cùng những người cần quyết định. |
-| **Sprint Retrospective** | Cải tiến chất lượng và hiệu quả cách làm của Scrum Team. | Thu phản hồi trước bằng văn bản; xem blocked time, handoff và tải ngoài giờ; chọn thí nghiệm có owner và mốc Check. |
+| **Sprint Planning** | Align on Sprint value, Sprint Goal, and initial plan. | Prep backlog/questions early; reserve shared time for major decisions and dependencies. |
+| **Daily Scrum** | Developers inspect progress toward Sprint Goal and adapt plan. | Pre-update board status; hold brief live sync where feasible; never turn into manager reporting. |
+| **Sprint Review** | Scrum Team and stakeholders inspect Increment and context, adapt next steps. | Share test builds, goals, and questions early; collect async input from absentees, then discuss with deciders. |
+| **Sprint Retrospective** | Improve Scrum Team quality and effectiveness. | Collect written input beforehand; inspect blocked time, handoffs, off-hours load; pick owned experiments with checkpoints. |
 
-Không nên tuyên bố rằng **chỉ một bản cập nhật chat tự động thay thế đầy đủ mọi sự kiện Scrum**. Nhóm áp dụng Scrum cần duy trì mục đích và các quy tắc của framework; cách tổ chức cụ thể nên phục vụ tương tác thật thay vì sao chép lịch họp của đội đồng địa điểm.
+Never claim **automated chat status posts alone fully replace Scrum events**. Teams practicing Scrum must preserve the framework's purpose and rules, shaping mechanics for genuine interaction rather than copying co-located calendars.
 
-### 17.3. Backlog refinement nên giảm quyết định muộn
+### 17.3. Backlog Refinement Should Cut Late Decisions
 
-Refinement không phải một sự kiện bắt buộc có timebox riêng trong Scrum, nhưng hoạt động làm rõ Product Backlog là cần thiết. Với nhóm phân tán, những điều đáng chuẩn bị trước khi bắt đầu PBI gồm:
+Refinement is not a mandatory separately timeboxed Scrum event, yet clarifying the Product Backlog is vital. Remotely, things worth preparing before starting a PBI include:
 
-- Ví dụ nghiệp vụ và trường hợp biên cần người có quyền xác nhận.
-- Những thay đổi hợp đồng API và phụ thuộc tới hệ thống khác.
-- Ràng buộc về dữ liệu, bảo mật, hiệu năng và khả năng truy cập.
-- Người có thể trả lời khi xuất hiện giả định chưa rõ.
-- Các tiêu chuẩn chất lượng của Definition of Done.
+- Business examples and edge cases needing authorized confirmation.
+- API contract changes and dependencies on external systems.
+- Data, security, performance, and accessibility constraints.
+- Who can answer when unverified assumptions surface.
+- Applicable Definition of Done standards.
 
-Một đội có thể dùng một **checklist sẵn sàng trao đổi** để tránh thiếu bối cảnh, nhưng không nên tự khẳng định Scrum bắt buộc phải có một **Definition of Ready** chính thức. Nếu checklist biến thành cổng phê duyệt chậm, nó có thể gây thêm thời gian chờ.
+Teams may use a **readiness discussion checklist** to avoid missing context, yet should not claim Scrum mandates a formal **Definition of Ready**. If a checklist turns into a slow approval gate, it adds more wait time.
 
-### 17.4. Self-management không có nghĩa không có owner
+### 17.4. Self-Management Does Not Mean No Owners
 
-Developers tự quản cách thực hiện công việc trong phạm vi Scrum, nhưng việc xác định **người nhận bàn giao kế tiếp, người theo dõi blocker và đầu mối quyết định nghiệp vụ** vẫn giúp giảm mơ hồ. Cần phân biệt trách nhiệm phối hợp với việc áp đặt quản lý vi mô hoặc làm thay quyền quyết định chính thức của Product Owner.
+Developers self-manage execution within Scrum, yet naming **next-handoff recipients, blocker trackers, and business-decision contacts** still cuts ambiguity. Distinguish coordination clarity from micromanagement or overriding Product Owner authority.
 
-## 18. Kanban: làm rõ chính sách chuyển giao và quan sát hàng chờ
+## 18. Kanban: Clarify Handoff Policies and Watch Queues
 
-Kanban đặc biệt hữu ích khi nhóm hỗ trợ nhiều công việc có tính liên tục, phụ thuộc xuyên múi giờ hoặc có nhiều việc đang chờ.
+Kanban excels when teams handle continuous flow, cross-time-zone dependencies, or high waiting queues.
 
-### 18.1. Định nghĩa trạng thái để thấy cả nơi chờ
+### 18.1. Define States to Expose Waiting Points
 
-Một workflow minh họa:
+Illustrative workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Ready: đủ ngữ cảnh để bắt đầu"] --> B["In Progress"]
+    A["Ready: enough context to start"] --> B["In Progress"]
     B --> C["Review / Integration"]
     C --> D["Verification"]
-    D --> E["Done theo chính sách"]
-    B -.->|Cần quyết định| F["Blocked: có owner, lý do, mốc xem lại"]
-    C -.->|Thiếu người review| F
-    F -. "Gỡ blocker" .-> B
+    D --> E["Done per policy"]
+    B -.->|Needs decision| F["Blocked: owner, reason, review checkpoint"]
+    C -.->|Missing reviewer| F
+    F -. "Unblocked" .-> B
 ~~~
 
-Lưu ý: các trạng thái này chỉ là **một mô hình minh họa**, không phải số cột Kanban chuẩn. Đội có thể giữ hạng mục trong trạng thái gốc và gắn nhãn blocker thay vì tạo cột riêng.
+Note: these states are **illustrative only**, not a mandatory Kanban column set. Teams may keep items in their active column with a blocker flag instead of adding a column.
 
-### 18.2. Quy tắc chuyển giao phải rõ
+### 18.2. Pull and Transfer Policies Must Be Explicit
 
-Ví dụ chính sách để một PBI đi từ **In Progress** sang **Review**:
+Sample policy for moving a PBI from **In Progress** to **Review**:
 
-1. PR có phạm vi và mục tiêu rõ.
-2. Tác giả mô tả thay đổi, vùng rủi ro và đường kiểm thử.
-3. CI bắt buộc đã chạy với kết quả hiện có được minh bạch.
-4. Reviewer hoặc nhóm nhận đã được xác định.
-5. Có cách tái hiện hoặc ví dụ cho hành vi không hiển nhiên.
-6. Có mốc xem lại nếu review chưa đến.
+1. PR has clear scope and goal.
+2. Author describes changes, risk zones, and test coverage.
+3. Mandatory CI checks ran with visible results.
+4. Reviewer or receiving group is identified.
+5. Non-obvious behaviors include repro steps or examples.
+6. Review checkpoint date/time is noted if unreviewed.
 
-Một chính sách không nên bắt thành viên viết nhiều trang cho sửa lỗi chính tả nhỏ. Hãy định nghĩa **thông tin tối thiểu theo loại và mức độ rủi ro của công việc**.
+Policies must not force multi-page essays for tiny typo fixes. Define **minimum context proportional to work type and risk**.
 
-### 18.3. Review queue cần chính sách công bằng
+### 18.3. Review Queues Need Fair Policies
 
-Nếu reviewer ở một múi giờ là người duy nhất có quyền xem mọi thay đổi, họ có thể trở thành nút thắt. Các lựa chọn:
+If one reviewer in one time zone holds sole approval power for everything, they become a bottleneck. Options:
 
-- Mở rộng khả năng review qua chia sẻ tri thức, pair review hoặc mentoring.
-- Phân loại PR cần chuyên gia theo rủi ro.
-- Tách PR lớn thành thay đổi nhỏ có thể kiểm chứng.
-- Đặt chính sách ưu tiên rõ khi có nhiều PR chờ.
-- Điều phối năng lực review như **một phần công việc**, không giả định review được thực hiện “lúc rảnh”.
+- Expand review capability via knowledge sharing, pair reviews, or mentoring.
+- Route specialist reviews strictly by risk.
+- Split oversized PRs into small, verifiable changes.
+- Set explicit priority rules when multiple PRs wait.
+- Budget review capacity as **part of the work**, not "spare-time favors."
 
-Chỉ giảm thời gian phản hồi bằng cách duyệt qua loa sẽ làm mất mục đích review. Cần giữ guardrails về chất lượng, bảo mật và tính đúng nghiệp vụ.
+Cutting latency through rubber-stamp approvals defeats review's purpose. Protect quality, security, and correctness guardrails.
 
-### 18.4. WIP và tuổi hạng mục giúp nhận ra nguy cơ
+### 18.4. WIP and Item Age Spot Risks Early
 
-Một PBI chưa Done nhưng đã ở In Progress lâu hơn đa số các PBI cùng loại cần được xem xét: thiếu thông tin, người nhận vắng, phụ thuộc chưa rõ hay vấn đề kỹ thuật thực sự khó?
+An unfinished PBI sitting In Progress far longer than peers warrants inspection: missing info, absent owner, unclear dependency, or genuine technical difficulty?
 
-**Work item age** giúp đặt câu hỏi trước khi hạng mục trễ, trong khi **cycle time** của các hạng mục đã Done giúp đánh giá dòng công việc đã xảy ra. Đừng chỉ nhìn throughput: nếu tăng số ticket Done bằng cách chia nhỏ ticket hoặc hạ Definition of Done, dòng giá trị có thể không cải thiện.
+**Work item age** triggers action before items miss expectations, while **cycle time** of finished items tracks past flow. Never chase throughput alone: boosting ticket counts by slicing trivially or weakening Definition of Done fails to improve value delivery.
 
-## 19. XP: phản hồi kỹ thuật nhanh giảm số lần hỏi lại xuyên ca
+## 19. XP: Fast Technical Feedback Cuts Cross-Shift Follow-Ups
 
-Những thực hành **Extreme Programming (XP)** hỗ trợ nhóm phân tán vì giúp biến một số câu hỏi thành **bằng chứng kỹ thuật tự kiểm tra được**.
+**Extreme Programming (XP)** helps distributed teams by turning many questions into **self-verifying technical evidence**.
 
-### 19.1. Contract test thay nhiều vòng trao đổi API
+### 19.1. Contract Tests Replace Rounds of API Back-and-Forth
 
-Nếu frontend và backend đã thống nhất hợp đồng trạng thái, một bộ contract tests có thể phát hiện sai lệch sớm, trước khi người dùng ở nơi khác phải thức dậy và thử thủ công.
+Once frontend and backend agree on status contracts, contract tests catch drift automatically before another region wakes up to test manually.
 
-Ví dụ các trạng thái:
+Illustrative state table:
 
-| Tình huống | Backend trả | Giao diện kỳ vọng |
+| Scenario | Backend Returns | Expected UI |
 |---|---|---|
-| Đăng ký đã ghi thành công | **CONFIRMED** | Thông báo đã xác nhận, có chi tiết buổi. |
-| Kết quả chưa rõ sau timeout | **PENDING_CONFIRMATION** | Không báo thành công; cho phép kiểm tra lại an toàn. |
-| Buổi hết chỗ | **REJECTED_CAPACITY** | Giải thích còn hết chỗ và lựa chọn phù hợp. |
-| Người dùng không có quyền | Từ chối theo chính sách | Không để lộ dữ liệu của người khác. |
+| Registration persisted | **CONFIRMED** | Confirmation message with session details. |
+| Unknown outcome after timeout | **PENDING_CONFIRMATION** | No success claim; allow safe status check/retry. |
+| Session full | **REJECTED_CAPACITY** | Explain capacity reached and suitable options. |
+| Unauthorized user | Deny per policy | Never expose another learner's data. |
 
-Các giá trị trạng thái chỉ là **ví dụ thiết kế giả định**. Contract và hành vi phải được thống nhất bởi người có thẩm quyền và bảo đảm tương thích với hệ thống thật.
+Status names are **fictional design examples**. Real contracts and behavior require authorized sign-off and compatibility with actual systems.
 
-### 19.2. TDD và CI giảm phụ thuộc vào người gửi
+### 19.2. TDD and CI Reduce Author Dependency
 
-Một bài kiểm thử rõ có thể thể hiện **hành vi mong đợi và cách tái hiện** khi tác giả đã offline. TDD và CI giúp người nhận biết thay đổi có làm hỏng bất biến quan trọng không mà không phải chờ tác giả tự chạy lại.
+Clear tests express **expected behavior and reproduction** while the author sleeps. TDD and CI tell the recipient whether changes broke core invariants without waiting on the original author.
 
-Tuy nhiên, pipeline xanh chỉ cho biết các phép kiểm tra đã cấu hình đạt; nó **không chứng minh** mọi trường hợp tích hợp, tải, phân quyền hay truy cập đã an toàn. Handoff vẫn cần ghi những gì **chưa kiểm chứng**.
+Still, green pipelines prove only configured checks passed—they **do not prove** all integration, load, authorization, or accessibility cases are safe. Handoffs still state what remains **untested**.
 
-### 19.3. Pair programming từ xa khi nào đáng thử?
+### 19.3. When Is Remote Pair Programming Worth Trying?
 
-Pair programming có thể giúp chuyển giao kiến thức nhanh khi:
+Pairing accelerates knowledge transfer when:
 
-- Cả hai cần hiểu vùng mã khó hoặc rủi ro cao.
-- Sự cố tích hợp có nhiều giả thuyết và việc đọc log đơn lẻ mất thời gian.
-- Một thành viên mới cần học hợp đồng, test và quyết định thiết kế.
+- Both need to grasp complex or high-risk code.
+- An integration bug has multiple hypotheses and solo log reading stalls.
+- A newcomer must learn contracts, tests, and design decisions.
 
-Nhưng không nên bắt hai người ở múi giờ không chồng lấn phải ghép cặp bằng cách thường xuyên làm ngoài giờ. Có thể chọn **một khoảng overlap ngắn, luân phiên cặp trong vùng phù hợp** và ghi kết luận/bài test sau buổi ghép cặp.
+Never force non-overlapping time zones to pair via regular off-hours work. Use **short overlap slots, pair within aligned regions**, and log conclusions/tests afterward.
 
-### 19.4. Refactoring giúp handoff dễ hơn, nếu giữ bằng chứng
+### 19.4. Refactoring Eases Handoffs—When Backed by Evidence
 
-Một codebase đơn giản, naming nhất quán và test hồi quy tốt giúp người nhận hiểu thay đổi mà không phải hỏi tác giả. Ngược lại, refactoring lớn không có test đáng tin có thể làm tăng rủi ro và số vòng trao đổi khi hai người sửa cùng vùng mã khác ca.
+A simple codebase with consistent naming and strong regression tests lets recipients grasp changes without asking the author. Conversely, sweeping refactors lacking trustworthy tests inflate risk and follow-up loops across shifts.
 
-## 20. Follow-the-sun: cơ hội và giới hạn
+## 20. Follow-the-Sun: Opportunities and Limits
 
-**Follow-the-sun** là cách tổ chức công việc để các nhóm ở nhiều vùng nối tiếp nhau theo ca, qua đó một số việc có thể tiến triển khi nhóm khác nghỉ.
+**Follow-the-sun** organizes work sequentially across regional shifts so items keep advancing while other regions rest.
 
-Nó không tự tạo ra năng suất 24 giờ/ngày; cần **chất lượng bàn giao, quyền quyết định, tiêu chuẩn chung và khả năng nhận việc thực**.
+It does not magically produce 24-hour velocity; it demands **strong handoff quality, delegated decision authority, shared standards, and real pickup capacity**.
 
-### 20.1. Ví dụ ba khu vực trong tháng 12/2026
+### 20.1. Three-Region Example in December 2026
 
-Giả sử giờ làm việc minh họa là **09:00–17:00 theo giờ địa phương**:
+Assuming illustrative local working hours of **09:00–17:00**:
 
-| Nhóm | Múi giờ vào ngày 02/12/2026 | Khoảng UTC tương ứng của ca |
+| Team | Time Zone on 02/12/2026 | Equivalent UTC Shift |
 |---|---|---|
-| Việt Nam | Asia/Ho_Chi_Minh, UTC+07 | 02:00–10:00 UTC |
+| Vietnam | Asia/Ho_Chi_Minh, UTC+07 | 02:00–10:00 UTC |
 | London | Europe/London, UTC+00 | 09:00–17:00 UTC |
 | New York | America/New_York, UTC−05 | 14:00–22:00 UTC |
 
-Từ đó:
+Resulting overlaps:
 
-- **Việt Nam–London:** chồng khoảng **09:00–10:00 UTC** (16:00–17:00 tại Việt Nam; 09:00–10:00 tại London).
-- **London–New York:** chồng khoảng **14:00–17:00 UTC** (14:00–17:00 tại London; 09:00–12:00 tại New York).
-- **Việt Nam–New York:** không có overlap trong giả định giờ làm này.
+- **Vietnam–London:** overlaps **09:00–10:00 UTC** (16:00–17:00 Vietnam; 09:00–10:00 London).
+- **London–New York:** overlaps **14:00–17:00 UTC** (14:00–17:00 London; 09:00–12:00 New York).
+- **Vietnam–New York:** zero overlap under these assumed hours.
 
-**Đây là ví dụ tại một ngày mùa đông**, không phải bản lịch cố định cho cả năm. Giờ mùa hè, ngày nghỉ, chính sách cá nhân và giờ làm không giống nhau sẽ làm thay đổi kết quả.
+**This reflects one winter day**, not a static year-round calendar. Daylight saving time, holidays, personal schedules, and varying shift patterns alter these windows.
 
-### 20.2. Một chuỗi chuyển giao khả thi
+### 20.2. A Feasible Handoff Chain
 
-1. Cuối ca Việt Nam, nhóm cập nhật issue, PR, kiểm thử, các quyết định đã chốt và next action.
-2. London nhận trong giờ làm, thực hiện phần có thể hành động hoặc làm rõ phụ thuộc đã chuẩn bị.
-3. Khi chuyển sang New York, London bàn giao trạng thái mới cùng bằng chứng kiểm chứng và quyền cần thiết.
-4. New York xử lý phần phù hợp; kết quả được ghi lại để Việt Nam xem vào ca tiếp theo.
+1. End of Vietnam shift: team updates issues, PRs, tests, finalized decisions, and next action.
+2. London picks up in their hours, executing actionable steps or resolving prepped dependencies.
+3. Passing to New York: London hands over updated status, verification evidence, and needed access.
+4. New York completes their portion; outcomes are logged for Vietnam's next shift.
 
-Đây là **một khả năng phối hợp**, không phải yêu cầu mỗi đội phải cầm cùng một ticket qua từng ca. Với công việc nhiều ngữ cảnh và phức tạp, chuyển tay liên tục có thể làm hại hơn lợi.
+This is **one coordination option**, not a mandate that every ticket must relay across all shifts. For complex, context-heavy work, constant relays harm more than help.
 
-### 20.3. Khi nào follow-the-sun không phù hợp?
+### 20.3. When Does Follow-the-Sun Fail?
 
-- Công việc đòi hỏi hiểu biết sâu, khó chia thành bước độc lập.
-- Bằng chứng không thể chia sẻ qua quyền và quy định dữ liệu.
-- Người nhận cần nhiều thời gian thiết lập môi trường hoặc đọc kiến trúc.
-- Các quyết định không được phân quyền, phải chờ cùng một người.
-- Giao diện hợp đồng chưa ổn định, thay đổi liên tục.
-- Chênh lệch ca tạo nguy cơ một người phải làm ngoài giờ để “khâu nối”.
+- Work requires deep context hard to partition cleanly.
+- Evidence cannot be shared under access or privacy rules.
+- Recipients spend hours setting up environments or learning architecture.
+- Decisions lack delegation and stall waiting on one person.
+- Contract interfaces fluctuate constantly.
+- Shift gaps pressure someone to work off-hours "just to bridge."
 
-Trong các trường hợp đó, **giữ một owner làm liên tục qua vài ngày** và giảm phụ thuộc có thể tốt hơn chuyền hạng mục như dây chuyền.
+In those situations, **keep one stable owner across consecutive days** and reduce cross-dependencies instead of passing tickets down an assembly line.
 
-### 20.4. Đừng tối ưu tỷ lệ sử dụng nhân sự
+### 20.4. Do Not Optimize Resource Utilization
 
-Nếu mục tiêu là “mọi ca đều phải có ticket để làm”, tổ chức có thể mở thêm nhiều việc dở dang, tăng review queue và sai lệch ngữ cảnh. Nên tối ưu **dòng hoàn thành phần giá trị**, không tối ưu hình ảnh tất cả thành viên đều bận.
+If the goal becomes "every shift must always have a ticket to touch," teams open excessive WIP, bloat review queues, and fracture context. Optimize **completed flow of value**, not looking busy across all clocks.
 
-## 21. Xử lý phụ thuộc xuyên nhóm trước khi chúng trở thành blocker
+## 21. Handling Cross-Team Dependencies Before They Become Blockers
 
-Nhóm phân tán thường còn phụ thuộc theo **kiến trúc và quyền sở hữu hệ thống**, không chỉ theo múi giờ.
+Distributed teams also face dependencies across **architecture and system ownership**, not just time zones.
 
-Một thay đổi có thể đòi hỏi:
+One change may require:
 
-- Backend đổi hợp đồng API.
-- Frontend cập nhật trạng thái hiển thị.
-- Data team duy trì schema/tính nhất quán.
-- Platform team cấp môi trường thử.
-- Security xem kiểm soát truy cập.
-- Product Owner xác nhận quy tắc nghiệp vụ.
+- Backend updating an API contract.
+- Frontend updating displayed states.
+- Data team preserving schema consistency.
+- Platform team provisioning test environments.
+- Security reviewing access controls.
+- Product Owner confirming business rules.
 
-Nếu chỉ phát hiện những phụ thuộc này vào ngày cuối Sprint, handoff dù tốt vẫn có thể không cứu được kế hoạch.
+Discovering these on the final day of a Sprint leaves even crisp handoffs unable to save the plan.
 
-### 21.1. Vẽ mạng phụ thuộc cho lát giá trị
+### 21.1. Map the Dependency Network for a Value Slice
 
 ~~~mermaid
 flowchart TD
-    A["Lát giá trị: hủy đăng ký an toàn"] --> B["Quy tắc nghiệp vụ và quyền"]
-    A --> C["Hợp đồng API"]
-    A --> D["Luồng frontend và thông báo"]
-    A --> E["Tính nhất quán dữ liệu"]
-    A --> F["Kiểm thử và vận hành"]
-    B --> G["Decision maker nghiệp vụ"]
-    C --> H["Contract tests / tương thích"]
-    E --> I["Kiểm tra đồng thời/idempotency"]
-    F --> J["CI, cảnh báo, phương án phục hồi"]
+    A["Value slice: safe registration cancellation"] --> B["Business rules & permissions"]
+    A --> C["API contract"]
+    A --> D["Frontend flow & notices"]
+    A --> E["Data consistency"]
+    A --> F["Testing & operations"]
+    B --> G["Business decision maker"]
+    C --> H["Contract tests / compatibility"]
+    E --> I["Concurrency / idempotency checks"]
+    F --> J["CI, alerts, recovery plan"]
 ~~~
 
-Sơ đồ giúp nhóm thấy **điểm nào cần quyết định sớm** và **phần nào có thể triển khai song song sau khi giao diện/tiêu chí đã ổn định**.
+Mapping reveals **what needs early decisions** and **what can run in parallel once interfaces stabilize**.
 
-### 21.2. Dependency card tối giản
+### 21.2. Minimal Dependency Card
 
 ~~~text
-DEPENDENCY: API trạng thái hủy đăng ký
-Consumer: giao diện học viên
-Provider: dịch vụ đăng ký
+DEPENDENCY: Cancellation status API
+Consumer: learner UI
+Provider: registration service
 
 Needed by:
-  mốc tích hợp đã thống nhất, có ngày và múi giờ
+  agreed integration checkpoint with date and time zone
 
 Contract:
-  link hợp đồng và ví dụ phản hồi mong đợi
+  link to spec and expected response examples
 
 Current state:
-  ba trạng thái đã chốt, một trạng thái cần PO quyết định
+  three statuses finalized; one awaiting PO decision
 
 Blocking question:
-  khi timeout nhưng backend đã ghi, client nên thông báo gì?
+  on timeout when backend already persisted, what should client display?
 
 Provider contact:
-  người có thể cung cấp thông tin kỹ thuật
+  technical contact able to supply details
 Decision maker:
-  người có thẩm quyền nghiệp vụ
+  business authority
 
 Fallback:
-  tiếp tục xử lý các trạng thái đã chốt; không tự đoán trạng thái còn mở
+  continue implementing finalized statuses; never guess open state
 
 Validation:
-  contract test và integration test tương ứng
+  matching contract tests and integration tests
 ~~~
 
-Điều quan trọng là **đường ra của phụ thuộc có thể nhìn thấy**. Không nên chuyển thông tin quan trọng vào cuộc trao đổi riêng giữa hai thành viên rồi bỏ những người còn phụ thuộc ở trạng thái cũ.
+Crucially, **dependency progress must remain visible**. Never pull key updates into private DMs between two people while leaving dependent peers on stale rules.
 
-## 22. Code review và CI trong nhóm khác giờ làm việc
+## 22. Code Review and CI Across Non-Overlapping Working Hours
 
-Review là nguồn phản hồi kỹ thuật quan trọng nhưng có thể trở thành hàng chờ lớn khi người xem không cùng giờ.
+Code review delivers vital technical feedback yet creates major queues when authors and reviewers sit in different shifts.
 
-### 22.1. Một PR dễ review từ xa
+### 22.1. An Async-Reviewable PR
 
-Nên chứa:
+Should include:
 
-1. **Mục đích:** thay đổi giải quyết vấn đề nào?
-2. **Phạm vi:** thay đổi những thành phần nào, có gì cố ý không làm?
-3. **Bằng chứng:** test đã chạy, liên kết kết quả CI và ví dụ hành vi.
-4. **Rủi ro:** bảo mật, dữ liệu, hiệu năng, khả năng truy cập, tương thích.
-5. **Cần quyết định gì:** câu hỏi cụ thể mà reviewer phải trả lời.
-6. **Cách kiểm tra:** đường chạy an toàn hoặc dữ liệu thử, không yêu cầu secrets.
-7. **Người nhận và mốc:** reviewer phù hợp và kỳ vọng phản hồi theo giờ làm.
+1. **Purpose:** what problem does the change solve?
+2. **Scope:** which components changed, and what was deliberately excluded?
+3. **Evidence:** tests run, CI run links, behavioral examples.
+4. **Risks:** security, data, performance, accessibility, compatibility.
+5. **Decisions needed:** concrete questions the reviewer should answer.
+6. **How to verify:** safe run instructions or synthetic data, no secrets required.
+7. **Reviewers and timeline:** suitable reviewers and working-hour expectation.
 
-Một mô tả “please review” gửi cùng PR dài hàng nghìn dòng khiến người nhận cần thời gian hiểu ngữ cảnh và dễ phải hỏi lại. **Nhỏ, nhất quán và có test** thường giúp review đáng tin hơn.
+Posting "please review" on a 1,000-line PR forces the reviewer to reconstruct context and ask back. **Small, cohesive, well-tested PRs** make reviews faster and safer.
 
-### 22.2. Tránh hai loại review giả
+### 22.2. Avoid Two Forms of Fake Review
 
-- **Approval rất nhanh nhưng không kiểm tra rủi ro:** chỉ số thời gian tốt, chất lượng giảm.
-- **Review quá muộn và quá sâu với mọi thay đổi nhỏ:** pipeline kéo dài vì mọi thứ phải qua cùng chuyên gia.
+- **Rubber-stamp approvals skipping risk checks:** fast cycle numbers, degraded quality.
+- **Overly deep, late reviews on trivial changes:** queues back up waiting on one specialist.
 
-Nhóm nên phân loại theo rủi ro và năng lực. Có thể cần review bắt buộc của chuyên gia cho thay đổi an toàn hoặc dữ liệu; không nên bỏ bước đó chỉ để tăng tốc độ.
+Route reviews by risk and skill. Mandatory specialist sign-offs for security or data changes must stay intact—never bypass them for speed.
 
-### 22.3. CI là bàn giao bằng chứng máy kiểm chứng
+### 22.3. CI Hands Over Machine-Verified Evidence
 
-CI có thể tự phát hiện lỗi compile, unit test, contract test và tích hợp ở một mức phù hợp ngay cả khi tác giả đã offline. Nhưng người nhận vẫn phải biết:
+CI catches compile errors, unit failures, contract breaks, and integration issues while the author is offline. Recipients still need to know:
 
-- Kết quả CI thuộc **commit nào**?
-- Kiểm tra nào đã chạy, kiểm tra nào chưa?
-- Test thất bại do lỗi mã, lỗi môi trường hay flaky test đang điều tra?
-- Có migration hoặc cấu hình nào cần đồng bộ?
-- Có thể khôi phục trạng thái an toàn nếu thay đổi ảnh hưởng production không?
+- Which **commit** did CI evaluate?
+- Which checks ran vs. did not run?
+- Did a test fail from code bugs, environment failure, or known flakiness?
+- Do migrations or config changes need coordination?
+- Is there a safe rollback if production is impacted?
 
-CI **giảm vòng hỏi lại kỹ thuật**, không thay thế hoàn toàn quyết định nghiệp vụ hoặc trách nhiệm chất lượng.
+CI **cuts technical back-and-forth**, yet never replaces business decisions or quality ownership.
 
-## 23. Chất lượng giao tiếp: ngôn ngữ, mức rõ ràng và quyền được lên tiếng
+## 23. Communication Quality: Language, Clarity, and Voice
 
-Nhóm phân tán còn khác nhau về ngôn ngữ mẹ đẻ, cách diễn đạt, thói quen phản biện và khả năng tham gia cuộc gọi.
+Distributed teams differ in native languages, phrasing habits, critique styles, and call accessibility.
 
-### 23.1. Viết để người khác hành động, không chỉ đọc cho biết
+### 23.1. Write for Action, Not Merely Informational Reading
 
-Một thông điệp tốt nên:
+A strong message:
 
-- Dùng tiêu đề thể hiện **hạng mục và yêu cầu**.
-- Tách **Facts / Hypotheses / Decisions / Questions**.
-- Tránh viết tắt nội bộ chưa được giải thích.
-- Dùng ví dụ cụ thể thay cho “như hôm trước”, “cái API đó”.
-- Ghi ngày và múi giờ khi cần thời hạn.
-- Dẫn liên kết tới đúng nguồn thay vì yêu cầu người đọc tự tìm.
-- Kết thúc bằng **next action và người nhận**.
+- Uses a subject stating **item and request**.
+- Separates **Facts / Hypotheses / Decisions / Questions**.
+- Avoids unexplained internal acronyms.
+- Gives concrete examples instead of "like yesterday" or "that API."
+- Includes dates and explicit time zones on deadlines.
+- Links directly to sources rather than making readers hunt.
+- Ends with **next action and recipient**.
 
-Nếu người đọc không dùng tiếng Việt hoặc tiếng Anh là ngôn ngữ mẹ đẻ, một bản tóm tắt ngắn, câu rõ và ví dụ có cấu trúc thường dễ hiểu hơn một đoạn chat nhiều thành ngữ và ẩn ý.
+When readers are not native speakers, concise summaries, crisp sentences, and structured examples beat idiom-heavy chat paragraphs.
 
-### 23.2. An toàn tâm lý khi hỏi điều chưa rõ
+### 23.2. Psychological Safety When Asking Clarifying Questions
 
-Người nhận cần được phép nói **“Tôi chưa có đủ dữ liệu để làm bước này an toàn”**, thay vì buộc tự đoán để không bị đánh giá là chậm. Người gửi cũng cần được hỏi lại một cách tôn trọng, tập trung vào **thiếu thông tin nào**, không phán xét năng lực cá nhân.
+Recipients must feel safe saying **"I lack enough data to execute this step safely"** instead of guessing to avoid looking slow. Senders also deserve respectful follow-ups focused on **what information is missing**, never judging personal ability.
 
-Nếu thành viên ngại báo blocker, số liệu blocked time có thể đẹp giả trong khi rework tăng. **Văn hóa báo sự thật** là điều kiện để đo flow chính xác.
+If teammates fear reporting blockers, blocked-time charts look artificially clean while rework spikes. **A truth-telling culture** is a prerequisite for accurate flow metrics.
 
-### 23.3. Tránh ưu tiên người ở cùng văn phòng
+### 23.3. Avoid Favoring Co-Located Office Members
 
-Một nhóm hybrid có thể quyết định quan trọng khi vài người tình cờ gặp nhau trong phòng rồi chỉ tóm tắt sơ sài trên chat. Những thành viên làm từ xa phải chờ hoặc bị loại khỏi khả năng phản biện.
+Hybrid setups often settle major choices informally in office rooms and post vague summaries to chat. Remote members wait or lose their voice.
 
-Giải pháp không phải cấm nói trực tiếp, mà là:
+Instead of banning office talks:
 
-- Ghi kết luận và tác động sau trao đổi.
-- Mời đúng người có kiến thức/quyền nếu quyết định liên quan họ.
-- Cho người vắng mặt cơ hội phản hồi trong khung hợp lý khi quyết định chưa khẩn.
-- Phân biệt quyết định tạm với quyết định đã được xác nhận.
+- Log conclusions and impacts afterward.
+- Invite needed expertise/authority when decisions affect them.
+- Give absentees a fair comment window before locking non-urgent choices.
+- Separate tentative ideas from confirmed decisions.
 
-## 24. Bảo vệ giờ làm và phân phối bất tiện công bằng
+## 24. Protecting Working Hours and Distributing Inconvenience Fairly
 
-Giảm chờ không nên được đánh đổi bằng việc **một nhóm phải luôn họp đêm còn nhóm khác luôn họp sáng thuận tiện**.
+Reducing wait time must never rely on **one region taking constant night calls while another enjoys convenient mornings**.
 
-### 24.1. Các nguyên tắc thiết kế lịch
+### 24.1. Schedule Design Principles
 
-- **Dùng UTC hoặc múi giờ định danh** trong lịch mời; để hệ thống chuyển sang giờ địa phương.
-- **Xem ngày nghỉ và DST** trước khi đặt lịch lặp.
-- **Luân phiên giờ không thuận tiện** cho các cuộc trao đổi thật sự cần mọi khu vực, khi chính sách cho phép.
-- **Giảm số người phải dự:** chỉ mời người có thông tin hoặc quyền quyết định thiết yếu.
-- **Chuẩn bị và kết luận bằng văn bản** để người không dự vẫn hành động được.
-- **Bảo vệ thời gian tập trung:** không coi async-first là quyền gửi tin nhắn khẩn liên tục.
-- **Tách sự cố trực vận hành:** những trường hợp khẩn có quy trình, bù đắp và quyền hạn riêng.
+- Use **UTC or named regional IANA time zones** in invites; let tools convert locally.
+- Check **holidays and DST** before setting recurring series.
+- **Rotate awkward hours** for truly cross-region calls when policy permits.
+- **Trim invite lists:** invite only essential info holders or deciders.
+- **Share written prep and conclusions** so non-attendees still act.
+- **Protect focus blocks:** async-first is not permission for nonstop urgent pings.
+- **Separate operational incidents:** emergencies have dedicated processes, compensation, and authority.
 
-### 24.2. “Công bằng” không nhất thiết nghĩa chia đều từng tuần
+### 24.2. "Fairness" Does Not Mean Mechanical Weekly Division
 
-Giờ sinh hoạt, hoàn cảnh cá nhân, quy định lao động và nhu cầu vận hành khác nhau. Một thỏa thuận tốt cần được **thảo luận với người chịu ảnh hưởng** và xem lại dựa trên dữ liệu về thời gian họp ngoài giờ, tải trực và khả năng tham gia, thay vì áp dụng một phép chia cơ học.
+Life schedules, caregiving, labor rules, and operational needs vary. Good norms are **co-designed with affected members** and inspected via off-hours meeting data, on-call load, and participation feedback rather than rigid arithmetic splits.
 
-### 24.3. Một phương án khi không có overlap ba khu vực
+### 24.3. One Option When No Three-Region Overlap Exists
 
-Thay vì ép cả Việt Nam, London và New York tham gia một buổi daily sync:
+Instead of forcing Vietnam, London, and New York onto one daily sync:
 
-1. Gửi cập nhật mục tiêu, blocker và next action vào artifact trước khi kết thúc ca.
-2. Dùng overlap **Việt Nam–London** cho quyết định cần hai nhóm này.
-3. Dùng overlap **London–New York** cho quyết định của hai nhóm đó.
-4. Các quyết định ảnh hưởng cả ba được viết với bối cảnh, phương án, hạn phản hồi hợp lý và cơ chế chốt rõ.
-5. Tổ chức phiên toàn nhóm hiếm hơn khi thực sự cần và điều chỉnh giờ công bằng.
+1. Post goal, blocker, and next-action updates on artifacts before shift end.
+2. Use **Vietnam–London** overlap for decisions needing those two groups.
+3. Use **London–New York** overlap for their joint decisions.
+4. Write three-region proposals with context, options, fair deadlines, and explicit closing authority.
+5. Hold rarer full-team sessions only when essential, adjusting hours fairly.
 
-London không tự động trở thành “người phiên dịch thường trực” miễn phí giữa hai vùng; cần phân bổ năng lực phối hợp và lưu kết luận để mọi người tiếp cận.
+London must not silently become an unpaid "full-time relay bridge"; distribute coordination load and keep conclusions accessible to all.
 
-## 25. Bàn giao trong vận hành và sự cố cần giao thức khác công việc bình thường
+## 25. Operations and Incident Handoffs Require a Different Protocol
 
-Một lỗi giao diện ít nghiêm trọng có thể chờ ca hôm sau; **sự cố production đang gây mất dữ liệu hoặc rủi ro bảo mật** có thể không được phép chờ theo chính sách bình thường.
+A minor UI glitch can wait until tomorrow's shift; a **production incident risking data loss or security exposure** cannot wait under routine policies.
 
-### 25.1. Handoff trực sự cố cần ưu tiên tác động và quyền hành động
+### 25.1. On-Call Handoffs Prioritize Impact and Action Authority
 
-Một bàn giao on-call thường cần:
+An on-call handoff typically requires:
 
-- Trạng thái sự cố: đang diễn ra, đã giảm tác động, đang quan sát hay đã phục hồi.
-- Người dùng và hệ thống nào bị ảnh hưởng; điều gì đã được **xác minh**.
-- Dòng thời gian UTC của các mốc quan trọng.
-- Biện pháp giảm tác động đã thực hiện, giới hạn và rủi ro còn lại.
-- Những giả thuyết chưa được xác nhận.
-- Các dashboard, trace, công cụ và quyền truy cập an toàn có liên quan.
-- Các hành động **không được thực hiện** nếu chưa có thẩm quyền.
-- Người đang điều phối, người trực tiếp nhận và đường tăng cấp.
-- Mốc cập nhật tiếp theo và tiêu chí khôi phục.
+- Incident status: active, mitigated, monitoring, or recovered.
+- Which users and systems are impacted, and what is **verified**.
+- UTC timeline of major milestones.
+- Mitigations applied, limits, and remaining risks.
+- Unconfirmed hypotheses.
+- Links to relevant dashboards, traces, tools, and safe access paths.
+- Actions **strictly prohibited** without explicit authorization.
+- Current coordinator, incoming on-call responder, and escalation path.
+- Next update time and recovery criteria.
 
-Một thông điệp “server đang chậm, ca sau theo dõi” không đủ để tiếp nhận trách nhiệm ứng phó an toàn.
+A note saying "server is slow, next shift watch it" is unsafe for incident transfer.
 
-### 25.2. Quy trình ứng phó không phải một chuỗi chat
+### 25.2. Response Processes Are Not Chat Threads
 
-Khi sự cố nghiêm trọng xảy ra, nhóm cần sử dụng **playbook ứng phó, thẩm quyền và chính sách thông tin** đã được tổ chức xác lập. Có thể cần phối hợp thời gian thực, không đợi phản hồi bất đồng bộ. Sau sự cố, nhóm xem lại nơi handoff hoặc cảnh báo thiếu ngữ cảnh và đưa cải tiến về backlog.
+During severe incidents, follow the organization's **incident playbook, authority rules, and comms policy**. Real-time coordination may be mandatory rather than async waiting. Post-incident, inspect where alerts or handoffs lacked context and feed improvements into the backlog.
 
-### 25.3. Không bàn giao bí mật qua kênh không phù hợp
+### 25.3. Never Hand Off Secrets Through Unapproved Channels
 
-Không gửi token, mật khẩu, khóa riêng, dữ liệu người dùng nhạy cảm hoặc log thô không kiểm soát vào tin nhắn chung. Hãy dùng hệ thống quản lý secrets, quyền hạn, liên kết có kiểm soát và quy trình lưu vết theo chính sách tổ chức.
+Never paste tokens, passwords, private keys, sensitive user PII, or raw unredacted logs into public channels. Use approved secret managers, role-based access, controlled links, and audit trails per policy.
 
-## 26. Tình huống xuyên suốt: ba khu vực cùng xây luồng đăng ký buổi học
+## 26. End-to-End Scenario: Three Regions Building a Session Cancellation Flow
 
-**Tình huống và số liệu trong phần này hoàn toàn giả định**, dùng để luyện cách phân tích phụ thuộc và thiết kế thử nghiệm cải tiến. Không phải mô tả đội thật hay quy trình bắt buộc của Agile.
+**The scenario and numbers below are purely fictional**, built for practicing dependency analysis and improvement experiments—not a real team or mandatory Agile prescription.
 
-### 26.1. Bối cảnh và mục tiêu
+### 26.1. Context and Goal
 
-Một Scrum Team làm việc tại **TP. Hồ Chí Minh**, **London** và **New York** để xây chức năng hủy đăng ký cho nền tảng học lập trình.
+A Scrum Team across **Ho Chi Minh City**, **London**, and **New York** builds a workshop-cancellation feature for a coding platform.
 
-**Product Goal:** học viên có thể tự quản lý lịch tham gia buổi hướng dẫn, không cần liên hệ bộ phận hỗ trợ cho các thao tác thông thường.
+**Product Goal:** learners self-manage tutoring/workshop registrations without contacting support for routine actions.
 
-**Sprint Goal minh họa:** cho phép học viên hủy đăng ký hợp lệ và nhìn thấy trạng thái cuối cùng chính xác, đồng thời bảo toàn số chỗ và quyền truy cập.
+**Illustrative Sprint Goal:** enable learners to cancel valid registrations and see accurate final status while preserving seat counts and access permissions.
 
-Công việc gồm: làm rõ chính sách hủy, xử lý API, giao diện, kiểm thử gửi lặp và quyền, rồi chuẩn bị phát hành có kiểm soát.
+Work covers clarifying cancellation policy, API behavior, UI, duplicate-request and permission tests, and controlled rollout prep.
 
-### 26.2. Trạng thái ban đầu: chờ vì thiếu bối cảnh
+### 26.2. Baseline State: Waiting Due to Missing Context
 
-Trong một khoảng quan sát, team ghi nhận:
+During an observation window, the team logs:
 
-| Tín hiệu giả định | Giá trị ban đầu | Giải thích |
+| Fictional Signal | Baseline Value | Notes |
 |---|---:|---|
-| PBI hoàn thành trong mẫu | 12 | Mẫu nhỏ; không đại diện cho mọi giai đoạn. |
-| Cycle time trung vị | 8,5 ngày làm việc | Được tính theo chính sách trạng thái đã thống nhất. |
-| Blocked time trung vị trên một PBI | 2,4 ngày làm việc | Nhiều blocker liên quan quyết định/handoff. |
-| Số vòng yêu cầu bổ sung bối cảnh trên mỗi handoff | Trung bình 2,1 | Tính theo định nghĩa vòng làm rõ của nhóm. |
-| PBI phải làm lại do hiểu sai quy tắc/hợp đồng | 4/12 | Cần xem mức ảnh hưởng của từng trường hợp. |
-| Giờ họp ngoài khung làm việc bình thường | 6 giờ/người/tháng ở nhóm chịu ảnh hưởng | Guardrail sức khỏe và công bằng. |
+| Completed PBIs in sample | 12 | Small sample; not universal across periods. |
+| Median cycle time | 8.5 working days | Computed per agreed status policy. |
+| Median blocked time per PBI | 2.4 working days | Many blockers tied to decisions/handoffs. |
+| Context follow-up rounds per handoff | Mean 2.1 | Counted per team's clarification definition. |
+| PBIs reworked due to misunderstood rules/contracts | 4/12 | Inspect severity of each case. |
+| Off-hours meetings for affected group | 6 hrs/person/month | Health and fairness guardrail. |
 
-Điều tra cho thấy nhiều handoff chỉ ghi “backend done” hoặc “need QA” mà thiếu commit, ví dụ, trạng thái quyết định và người nhận. Một số quyết định API nằm trong tin nhắn riêng. Team cũng có nhiều PBI đồng thời nên reviewer khó ưu tiên.
+Investigation shows handoffs often said only "backend done" or "need QA," missing commits, examples, decision state, and recipients. Several API choices sat in DMs. High concurrent WIP also clogged reviewer prioritization.
 
-### 26.3. Giả thuyết cải tiến
+### 26.3. Improvement Hypothesis
 
-> Nếu nhóm chuẩn hóa **thông tin tối thiểu để người nhận hành động**, ghi quyết định cạnh artifact, xác định next actor và giới hạn số hạng mục đang chờ review, thì số vòng hỏi lại và blocked time sẽ giảm mà không tăng làm việc ngoài giờ hoặc giảm chất lượng.
+> If we standardize **minimum actionable handoff info**, log decisions beside artifacts, name next actors, and cap items waiting in review, clarification rounds and blocked time will drop without raising after-hours work or hurting quality.
 
-Đây là **giả thuyết có thể bị bác bỏ**, không phải kết luận đã đúng.
+This is a **falsifiable hypothesis**, not a foregone conclusion.
 
-### 26.4. Chọn ba thay đổi nhỏ
+### 26.4. Three Small Experiments Selected
 
-| Thử nghiệm | Việc thực hiện | Owner/đầu mối | Bằng chứng đầu ra |
+| Experiment | Practice | Owner / Contact | Output Evidence |
 |---|---|---|---|
-| **Handoff tối thiểu** | Dùng mục tiêu, trạng thái, test, blocker, next action cho PR/PBI chuyển người. | Một thành viên được team giao điều phối; người gửi thực hiện. | PR/PBI mẫu có đủ ngữ cảnh thực sự đọc được. |
-| **Decision log gần PBI** | Ghi quy tắc hủy và xử lý trạng thái chờ; thông báo tới consumer API. | Người có thẩm quyền nghiệp vụ chốt, người điều phối cập nhật. | Quy tắc, ví dụ và hợp đồng liên kết nhất quán. |
-| **Review queue rõ chính sách** | Chọn reviewer, thời điểm mong đợi, giảm PR quá lớn và giới hạn việc đang review. | Developers tự tổ chức theo năng lực. | Chính sách công bố, review có người nhận và CI evidence. |
+| **Minimal handoff** | Log goal, status, tests, blockers, next action when PR/PBI changes hands. | One rotating coordinator; senders execute. | Sample PRs/PBIs contain readable full context. |
+| **Decision log near PBI** | Log cancellation rules and pending handling; notify API consumers. | Authorized business owner decides; coordinator updates. | Rules, examples, and contracts linked consistently. |
+| **Explicit review queue policy** | Named reviewer, target window, smaller PRs, cap concurrent reviews. | Developers self-organize per skill. | Published policy, owned reviews, CI evidence. |
 
-Không cần lập thêm ba cuộc họp mỗi ngày. Team chọn một khoảng overlap **đúng người** cho vấn đề chưa giải quyết được bằng văn bản.
+No need to add three daily meetings. The team picks one targeted overlap **only for the right people** when text fails to resolve an issue.
 
-### 26.5. Ví dụ một lượt handoff qua các vùng
+### 26.5. Example Cross-Region Handoff
 
-Tại cuối ca Việt Nam, kỹ sư cập nhật:
+At the end of Vietnam's shift, an engineer posts:
 
 ~~~text
-PBI: CXL-42 / Hủy đăng ký và trả chỗ
+PBI: CXL-42 / Cancel registration and release seat
 Status: backend behavior implemented, integration not Done
 PR: linked; CI: unit passed, integration scenario #3 still failing
 
@@ -1095,247 +1095,247 @@ Owner: PBI coordination remains with Scrum Team.
 Next check: overlap or next agreed working window.
 ~~~
 
-Người London nhận được **bằng chứng, giả thuyết và việc cần làm**, không phải chỉ một lời nhờ “xem hộ”. Sau khi xử lý, họ cập nhật kết luận và chuyển phần có thể hành động tới New York hoặc quay về nhóm ban đầu theo chính sách. **Không chuyển một hạng mục đang có lỗi chưa rõ sang trạng thái Done** chỉ vì ca trước đã kết thúc.
+London receives **evidence, hypotheses, and clear tasks**—not just "please check." Afterward, London logs findings and hands actionable next steps to New York or back to Vietnam per policy. **Never mark an item with unresolved failures as Done** merely because a shift ended.
 
-### 26.6. Kết quả giả định sau giai đoạn thử
+### 26.6. Fictional Post-Trial Results
 
-| Tín hiệu | Trước | Sau |
+| Signal | Before | After |
 |---|---:|---:|
-| PBI hoàn thành được quan sát | 12 | 15 |
-| Cycle time trung vị (ngày làm việc) | 8,5 | 6,7 |
-| Blocked time trung vị (ngày làm việc) | 2,4 | 1,3 |
-| Vòng hỏi lại trung bình mỗi handoff | 2,1 | 0,9 |
-| PBI làm lại do hiểu sai quy tắc/hợp đồng | 4/12 | 2/15 |
-| Giờ họp ngoài khung làm việc bình thường của nhóm chịu ảnh hưởng (giờ/người/tháng) | 6 | 3 |
+| Observed completed PBIs | 12 | 15 |
+| Median cycle time (working days) | 8.5 | 6.7 |
+| Median blocked time (working days) | 2.4 | 1.3 |
+| Mean clarification rounds per handoff | 2.1 | 0.9 |
+| PBIs reworked due to misunderstood rules/contracts | 4/12 | 2/15 |
+| Off-hours meetings for affected group (hrs/person/month) | 6 | 3 |
 
-Các con số minh họa cho thấy xu hướng có thể tốt lên:
-
-~~~text
-Mức giảm blocked-time median = 2,4 - 1,3 = 1,1 ngày làm việc
-
-Mức giảm tương đối so với baseline =
-    (2,4 - 1,3) / 2,4 × 100% ≈ 45,8%
-~~~
-
-**Không thể từ bảng này kết luận chắc rằng các thỏa thuận handoff gây ra toàn bộ cải thiện.** Hai mẫu nhỏ và có thể khác nhau về kích thước PBI, nhân sự, kiến trúc, ngày nghỉ, tải sự cố hoặc mức phức tạp. Cần xem dữ liệu theo thời gian và thu phản hồi định tính.
-
-### 26.7. Kiểm tra guardrails
-
-Team hỏi:
-
-- Các kịch bản phân quyền và gửi lặp có đạt tiêu chuẩn chất lượng không?
-- Số lỗi tích hợp quan trọng hoặc sự cố sau release có tăng không?
-- Các giờ họp bất tiện có giảm ở **mọi vùng** hay chỉ bị chuyển từ người này sang người khác?
-- Người nhận có cảm thấy đủ ngữ cảnh, hay chỉ đang điền template cho đủ?
-- Quyết định nghiệp vụ có được cập nhật ở đúng nguồn và đến đúng consumer?
-- Cycle time giảm có giúp học viên nhận phần giá trị ổn định sớm hơn không?
-
-Ví dụ, nếu blocked time giảm nhưng lỗi dữ liệu tăng, không thể coi cải tiến thành công toàn diện.
-
-### 26.8. Kết luận và thử nghiệm tiếp
-
-Giả sử dữ liệu và phản hồi ủng hộ việc giữ handoff tối thiểu, nhưng người London báo họ trở thành đầu mối quyết định cho quá nhiều PBI. Team nên:
-
-1. Giữ nguyên những phần bàn giao đã chứng minh hữu ích.
-2. Mở rộng khả năng review hoặc làm rõ quyền quyết định để giảm phụ thuộc một người.
-3. Giới hạn số hạng mục đang chờ chuyên gia.
-4. Kiểm tra lại blocked time và tải làm việc sau một cửa sổ phù hợp.
-
-Mục tiêu của vòng cải tiến không phải có template hoàn hảo, mà là **hệ thống cộng tác tốt hơn một cách có thể kiểm chứng và bền vững**.
-
-## 27. Một lộ trình triển khai trong nhóm phân tán
-
-Các bước sau là **gợi ý cải tiến**, không phải quy trình bắt buộc của Scrum, Kanban hay XP.
-
-### Bước 1 — Chọn một loại chờ có ảnh hưởng lớn
-
-Đừng giải quyết tất cả cuộc họp, PR và dependency cùng lúc. Bắt đầu từ một nút thắt như “PBI thường chờ quyết định nghiệp vụ qua hai ca”.
-
-Thu vài ví dụ thật: câu hỏi ban đầu, các lượt hỏi lại, thời điểm và hậu quả.
-
-### Bước 2 — Vẽ đường đi của thông tin và quyền quyết định
-
-Ai phát hiện vấn đề? Ai có dữ liệu? Ai có thể trả lời? Ai có quyền quyết định? Người nào thực hiện tiếp? Có đường thay thế khi vắng mặt không?
-
-Nếu mọi quyết định đều phải chờ một người, cần xử lý **nút thắt thẩm quyền**; thêm chat bot hay mẫu ticket không đủ.
-
-### Bước 3 — Xác định giờ làm, overlap và loại thông tin cần đồng bộ
-
-Dùng múi giờ định danh và ngày cụ thể. Bảo vệ giờ nghỉ, ghi chính sách khẩn tách biệt và chuẩn bị câu hỏi trước phiên overlap.
-
-### Bước 4 — Chọn một mẫu bàn giao tối thiểu
-
-Mỗi handoff trong phạm vi thử có **mục tiêu, trạng thái, bằng chứng, quyết định/giả định, next action, người nhận và mốc**. Không cần nhân bản thông tin đã có trong hệ thống khác; liên kết tới nguồn có thẩm quyền.
-
-### Bước 5 — Làm rõ chính sách flow
-
-Xác định thời điểm kéo việc, trạng thái blocked, reviewer nhận, cách tăng cấp và khi nào work item được xem là Done. Tránh mở thêm hàng loạt hạng mục chỉ vì một PBI đang chờ.
-
-### Bước 6 — Tạo vòng phản hồi kỹ thuật nhanh
-
-Đối với sự phụ thuộc API, thử contract tests và tích hợp thường xuyên. Với bug khó tái hiện, yêu cầu ví dụ, phiên bản và kết quả CI. Đối với rủi ro cao, giữ kiểm tra và quyền quyết định bắt buộc.
-
-### Bước 7 — Đo cả chờ, chất lượng và tải con người
-
-Chọn blocked time hoặc time to actionable decision làm chỉ số chính; bổ sung số vòng hỏi lại, rework và guardrails như lỗi sau merge, giờ họp ngoài giờ, tải review. Thu baseline nhất quán trước khi so sánh.
-
-### Bước 8 — Kiểm tra, thích ứng và loại bỏ thủ tục thừa
-
-Sau cửa sổ có đủ dữ liệu, hỏi:
-
-- Phần nào giảm chờ thật?
-- Phần nào chỉ khiến mọi người điền biểu mẫu nhiều hơn?
-- Có ai bị quá tải khi làm cầu nối giữa các vùng?
-- Có thể mở rộng thực hành nào, cần bỏ hoặc sửa phần nào?
-
-Một vòng cải tiến thành công có thể làm **ít họp, ít handoff không cần thiết và ít dữ liệu trùng lặp hơn**, không nhất thiết tăng số công cụ đang dùng.
-
-## 28. Bài tập thực hành: sửa một bàn giao gây chờ hai ca
-
-Giả sử team làm việc tại Việt Nam và Đức, một số thành viên hỗ trợ từ Hoa Kỳ. Một kỹ sư gửi:
-
-> “UI chưa ổn, backend chắc đổi rồi. Ngày mai ai test lại nhé.”
-
-### Bài tập 1 — Xác định thông tin còn thiếu
-
-Hãy nêu ít nhất sáu thông tin người nhận cần trước khi hành động.
-
-**Gợi ý:** PBI và mục tiêu, phiên bản/PR, hành vi hiện tại và kỳ vọng, bước tái hiện, dữ liệu/môi trường thử, test đã chạy, quyết định API, người nhận, việc tiếp theo, mốc phản hồi và mức độ rủi ro.
-
-### Bài tập 2 — Viết lại handoff trong 10–12 dòng
-
-**Gợi ý mẫu:**
+Illustrative numbers suggest positive movement:
 
 ~~~text
-PBI-88: Hiển thị trạng thái hủy đăng ký
-Goal: không báo thành công khi API chưa xác nhận giao dịch
-Current: UI hiển thị CONFIRMED cho PENDING_CONFIRMATION
-Scope: frontend PR #152, backend contract v3 trong liên kết issue
-Reproduce: môi trường test, tài khoản giả, request timeout theo test #7
-Expected: hiển thị đang xác minh, không khẳng định hủy thành công
-Checked: unit xanh; integration test #7 thất bại
-Open decision: wording thông báo cần PO chốt
-Next actor: reviewer frontend được chỉ định
-Next action: cập nhật UI, chạy integration test và ghi kết quả vào PBI
-Owner: người điều phối PBI; mốc check có ngày và múi giờ
+Median blocked-time reduction = 2.4 - 1.3 = 1.1 working days
+
+Relative reduction vs. baseline =
+    (2.4 - 1.3) / 2.4 × 100% ≈ 45.8%
 ~~~
 
-Không cần đưa thông tin nhạy cảm hoặc hàng trăm dòng log trực tiếp vào thông điệp.
+**You cannot conclude from this table alone that handoff agreements caused all improvement.** Samples are small and may differ in PBI size, staffing, architecture, holidays, incident load, or complexity. Watch trends over time alongside qualitative feedback.
 
-### Bài tập 3 — Chọn sync hay async
+### 26.7. Checking Guardrails
 
-Một lỗi CSS nhỏ với ví dụ rõ có cần toàn bộ ba khu vực họp cùng nhau không?
+The team asks:
 
-**Gợi ý:** thường không. Một bình luận/PR có bằng chứng đủ và next actor thích hợp hơn. Nếu có mâu thuẫn quy tắc nghiệp vụ ảnh hưởng nhiều nhóm, nên chuẩn bị lựa chọn trước một cuộc trao đổi ngắn với đúng người có quyền quyết định.
+- Do authorization and duplicate-request scenarios meet quality standards?
+- Did major integration defects or post-release incidents increase?
+- Did awkward meeting hours drop across **all regions**, or merely shift onto someone else?
+- Do recipients feel context is genuinely usable, or are people mechanically filling templates?
+- Did business decisions update at the authoritative source and reach every consumer?
+- Did faster cycle time deliver stable value to learners sooner?
 
-### Bài tập 4 — Đọc hai cách tính thời gian
+For example, if blocked time drops while data bugs rise, the experiment cannot be called an unqualified success.
 
-Một PBI có cycle time **8 ngày làm việc**, bị chặn **3 ngày làm việc** vì ba lượt hỏi lại. Tính tỷ lệ chờ:
+### 26.8. Conclusion and Next Experiment
+
+Suppose data and feedback favor keeping minimal handoffs, yet London reports becoming a decision bottleneck for too many PBIs. The team should:
+
+1. Keep handoff elements proven useful.
+2. Broaden review skills or clarify delegated authority to cut single-person dependency.
+3. Cap items queued on one specialist.
+4. Re-inspect blocked time and workload after an appropriate period.
+
+The goal of continuous improvement is not a perfect template, but a **verifiably better, sustainable collaboration system**.
+
+## 27. Implementation Roadmap for Distributed Teams
+
+The steps below are **improvement suggestions**, not mandatory Scrum, Kanban, or XP procedures.
+
+### Step 1 — Pick One High-Impact Waiting Source
+
+Do not fix every meeting, PR, and dependency at once. Start with one bottleneck, such as "PBIs regularly wait two shifts for business decisions."
+
+Collect real examples: initial question, follow-up rounds, timestamps, and consequences.
+
+### Step 2 — Map Information Flow and Decision Authority
+
+Who spots the issue? Who holds data? Who can answer? Who holds decision authority? Who acts next? Is there a backup for absences?
+
+If every choice stalls on one person, fix the **authority bottleneck**; chatbots or ticket forms alone will not cure it.
+
+### Step 3 — Clarify Working Hours, Overlap, and Sync Needs
+
+Use named time zones and explicit dates. Protect rest hours, separate emergency rules, and prep questions before overlap calls.
+
+### Step 4 — Adopt One Minimal Handoff Format
+
+Each handoff in trial scope carries **goal, status, evidence, decisions/assumptions, next action, recipient, and deadline**. Never duplicate data living elsewhere—link the authoritative source.
+
+### Step 5 — Make Flow Policies Explicit
+
+Define pull readiness, blocked rules, review ownership, escalation paths, and Done criteria. Resist opening extra items just because one PBI is waiting.
+
+### Step 6 — Build Fast Technical Feedback Loops
+
+For API dependencies, use contract tests and frequent integration. For hard-to-reproduce bugs, require examples, versions, and CI runs. For high risks, preserve mandatory checks and approvals.
+
+### Step 7 — Measure Waiting, Quality, and Human Load Together
+
+Pick blocked time or time to actionable decision as a primary metric; pair with clarification rounds, rework, and guardrails like post-merge bugs, off-hours meetings, and review load. Establish a consistent baseline before comparing.
+
+### Step 8 — Inspect, Adapt, and Prune Overhead
+
+After enough data accumulates, ask:
+
+- What genuinely cut waiting?
+- What merely created form-filling busywork?
+- Is anyone burning out acting as a cross-region bridge?
+- Which practices should scale, change, or be dropped?
+
+A successful cycle often leaves **fewer meetings, fewer needless handoffs, and less duplicate data**—not necessarily more tools.
+
+## 28. Practical Exercises: Fixing a Two-Shift Handoff Delay
+
+Suppose a team works in Vietnam and Germany, with support members in the US. An engineer posts:
+
+> "UI looks off, backend probably changed. Someone test again tomorrow."
+
+### Exercise 1 — Identify Missing Information
+
+List at least six details a recipient needs before acting.
+
+**Hint:** PBI and goal, version/PR, current vs. expected behavior, repro steps, safe test data/env, tests run, API decisions, recipient, next step, response milestone, and risk level.
+
+### Exercise 2 — Rewrite the Handoff in 10–12 Lines
+
+**Sample hint:**
 
 ~~~text
-3 / 8 × 100% = 37,5%
+PBI-88: Display cancellation status
+Goal: never show success before API confirms transaction
+Current: UI shows CONFIRMED for PENDING_CONFIRMATION
+Scope: frontend PR #152, backend contract v3 linked in issue
+Repro: test env, synthetic account, simulated timeout per test #7
+Expected: show verifying state; never confirm cancellation prematurely
+Checked: unit tests green; integration test #7 failing
+Open decision: alert wording awaits PO confirmation
+Next actor: assigned frontend reviewer
+Next action: update UI, rerun integration test, log result on PBI
+Owner: PBI coordinator; check milestone with date and time zone
 ~~~
 
-Nếu nhóm làm lại template, blocked time còn **1,5 ngày làm việc** với cycle time **6 ngày làm việc**, tỷ lệ mới là:
+Never paste sensitive info or hundreds of log lines directly into the message.
+
+### Exercise 3 — Pick Sync or Async
+
+Does a minor CSS bug with a clear screenshot need all three regions on a call?
+
+**Hint:** usually no. A comment/PR with clear evidence and next actor fits better. Only if business rules conflict across teams, prep options for a brief call with exact decision makers.
+
+### Exercise 4 — Reading Two Time Calculations
+
+A PBI has **8 working days cycle time**, blocked **3 working days** across three follow-up rounds. Compute wait ratio:
 
 ~~~text
-1,5 / 6 × 100% = 25%
+3 / 8 × 100% = 37.5%
 ~~~
 
-Nhận xét đúng là **tỷ lệ chờ giảm 12,5 điểm phần trăm** trong hai ví dụ. Nhưng cần thêm dữ liệu để biết cải tiến có hiệu quả ổn định trong toàn bộ dòng công việc.
+After refining handoffs, blocked time drops to **1.5 working days** on **6 working days cycle time**:
 
-### Bài tập 5 — Xem tác dụng phụ
+~~~text
+1.5 / 6 × 100% = 25%
+~~~
 
-Giả sử số vòng hỏi lại giảm, nhưng người phụ trách London phải tham gia họp ngoài giờ thêm bốn tối mỗi tháng. Team nên làm gì?
+Correct observation: **wait share fell by 12.5 percentage points** between the two examples. More data is still needed to confirm sustained system-wide improvement.
 
-**Gợi ý:** xem lại trách nhiệm làm cầu nối, kênh quyết định, người thay thế và giờ họp luân phiên; kiểm tra liệu việc giảm chờ có thể duy trì bằng tài liệu, phân quyền hoặc overlap ngắn hơn. Đừng tuyên bố cải tiến thành công nếu giá trị đạt được bằng **tải ngoài giờ không bền vững**.
+### Exercise 5 — Watch Side Effects
 
-### Bài tập 6 — Chọn tiêu chí Done cho lát giá trị
+Suppose follow-up rounds fall, yet London's bridge owner now joins four extra late-night calls per month. What should the team do?
 
-Backend ở một khu vực nói “phần tôi đã xong”, trong khi frontend hiển thị trạng thái đăng ký sai. Có thể coi user story Done không?
+**Hint:** review bridge load, decision channels, backups, and call rotations; see whether docs, delegated authority, or shorter overlaps sustain the gain. Never declare victory if gains rely on **unsustainable off-hours work**.
 
-**Gợi ý:** không, nếu hành vi tích hợp và chất lượng chưa đạt Definition of Done áp dụng. Có thể ghi phần backend đã hoàn thành như tiến độ kỹ thuật, nhưng phải minh bạch phần giá trị còn thiếu.
+### Exercise 6 — Choosing Done Criteria for a Value Slice
 
-## 29. Những phản mẫu phổ biến
+Backend in one region says "my part is done," while frontend still displays the wrong registration status. Is the user story Done?
 
-| Phản mẫu | Vì sao gây chờ hoặc rủi ro? | Thực hành thay thế |
-|---|---|---|
-| **“Ai rảnh thì xem nhé.”** | Không có next actor, trách nhiệm trôi. | Chỉ định người hoặc nhóm nhận với cơ chế xác nhận và thay thế. |
-| **“Backend xong, frontend tự hiểu.”** | Hợp đồng và trạng thái chưa được làm rõ. | Ghi ví dụ, quyết định, test và hợp đồng API. |
-| **Thông tin nằm trong DM cá nhân.** | Người vắng mặt không biết quyết định. | Tóm tắt và liên kết tại artifact có thẩm quyền. |
-| **Mọi tin nhắn đều khẩn.** | Tăng gián đoạn và bỏ qua cảnh báo thật. | Phân loại thường, blocked và incident. |
-| **Cả đội phải họp ở một giờ bất tiện cố định.** | Một nhóm chịu tải ngoài giờ kéo dài. | Async trước, overlap theo cặp, luân phiên phiên cần toàn đội. |
-| **Đếm giờ trả lời chat là năng suất.** | Khuyến khích câu trả lời rỗng và online liên tục. | Đo actionable response, outcome và guardrails. |
-| **Bàn giao dài nhưng không có câu hỏi cụ thể.** | Người đọc mất thời gian tìm bước tiếp. | Tóm tắt mục tiêu, blocker, next action ở đầu. |
-| **Mỗi nhóm cập nhật một bản quy tắc riêng.** | Quyết định mâu thuẫn giữa vùng. | Một nguồn sự thật và liên kết tới kết luận mới. |
-| **Tạo thêm handoff để mọi ca đều có việc.** | Tăng chuyển ngữ cảnh và lỗi. | Chỉ chuyển khi việc đủ độc lập và người nhận có năng lực. |
-| **Follow-the-sun nghĩa là một ticket bắt buộc qua ba khu vực.** | Chuyển tay không cần thiết, mất tri thức. | Giữ owner ổn định, phân chia theo phụ thuộc hợp lý. |
-| **Dùng UTC offset cố định cho cả năm.** | Lỗi lịch khi vùng khác đổi giờ mùa hè. | Dùng định danh vùng và ngày, kiểm tra DST. |
-| **PR lớn chờ chuyên gia duy nhất.** | Queue dài và rủi ro thiếu năng lực thay thế. | Chia nhỏ thay đổi, chia sẻ tri thức, chính sách review theo rủi ro. |
-| **Đưa vào Waiting để loại khỏi WIP.** | Che thời gian chờ, báo flow đẹp giả. | Định nghĩa WIP, cycle time và blocked time nhất quán. |
-| **Coi mọi câu hỏi lại là lỗi của người gửi.** | Người nhận ngại hỏi, tự đoán dẫn tới lỗi. | Khuyến khích làm rõ cần thiết, cải tiến mẫu từ câu hỏi lặp. |
-| **Bỏ kiểm thử để giảm thời gian bàn giao.** | Lỗi tích hợp và dữ liệu đi tới người dùng. | CI, contract tests và DoD đáng tin. |
-| **Báo “Done” theo từng bộ phận.** | Increment cuối không thể dùng được. | Tách tiến độ kỹ thuật khỏi trạng thái Done của phần sản phẩm. |
-| **Quên quyền riêng tư khi gửi log.** | Lộ dữ liệu hoặc secrets trên kênh không phù hợp. | Liên kết dữ liệu đã bảo vệ với quyền truy cập phù hợp. |
-| **Không ghi quyết định sau cuộc gọi.** | Người không dự lại hỏi, vòng chờ tái diễn. | Cập nhật PBI/ADR/hợp đồng và thông báo người liên quan. |
-| **Trả lời quá nhanh bằng phỏng đoán.** | Rework và rủi ro chất lượng tăng. | Ghi rõ giả thuyết, người có quyền xác nhận và bước kiểm chứng. |
-| **Cải tiến bằng thêm họp mà không đo kết quả.** | Mọi người bận hơn, chờ vẫn dài. | Đặt baseline, thử thay đổi nhỏ, xem flow và tải con người. |
+**Hint:** no, if integrated behavior and quality fail the applicable Definition of Done. Record backend completion as technical progress while keeping incomplete user value transparent.
 
-## 30. Checklist trước khi chuyển việc sang người khác múi giờ
+## 29. Common Anti-Patterns
 
-### Mục tiêu và trạng thái
+| Anti-Pattern | Why It Causes Waiting or Risk | Alternative Practice |
+| --- | --- | --- |
+| **"Whoever is free, take a look."** | No next actor; ownership evaporates. | Name recipient or group with acknowledgment and backup. |
+| **"Backend done; frontend will figure it out."** | Contracts and states left unclarified. | Document examples, decisions, tests, and API contract. |
+| **Details trapped in private DMs.** | Absentees miss decisions. | Summarize and link inside authoritative artifacts. |
+| **Every ping labeled urgent.** | Amplifies disruption and masks real alerts. | Separate routine, blocked, and incident tiers. |
+| **Entire team forced onto one fixed awkward slot.** | One site bears chronic off-hours load. | Async first, pairwise overlap, rotate all-hands calls. |
+| **Counting chat reply speed as productivity.** | Rewards empty replies and perpetual online presence. | Track actionable responses, outcomes, and guardrails. |
+| **Long handoffs missing a specific question.** | Readers waste time hunting next steps. | Lead with goal, blocker, and next action at top. |
+| **Each region updates its own rule copy.** | Contradictory rules across sites. | Single source of truth linking to newest conclusions. |
+| **Inventing handoffs so every shift stays busy.** | Multiplies context switching and bugs. | Hand off only cleanly separable work with skilled recipients. |
+| **"Follow-the-sun" means every ticket crosses three regions.** | Needless baton-passing, lost context. | Keep stable owners; split only along sensible boundaries. |
+| **Hardcoding UTC offsets year-round.** | Calendars drift when DST shifts. | Use named regional IANA zones, dates, and check DST. |
+| **Huge PRs queued on one specialist.** | Deep queues and single-point dependency. | Smaller changes, shared knowledge, risk-tiered reviews. |
+| **Moving to Waiting to hide WIP.** | Hides real wait times, fakes healthy flow. | Define WIP, cycle time, and blocked time consistently. |
+| **Blaming the sender for every follow-up question.** | Recipients hesitate to ask, guessing into bugs. | Encourage necessary clarification; refine templates from repeat questions. |
+| **Skipping tests to speed handoffs.** | Integration and data bugs hit users. | Reliable CI, contract tests, and DoD. |
+| **Reporting "Done" per component team.** | Final Increment remains unusable. | Separate technical progress from product-slice Done. |
+| **Forgetting privacy when pasting logs.** | Exposes PII or secrets in open channels. | Link sanitized data under proper permissions. |
+| **Not logging decisions after calls.** | Non-attendees re-ask; wait loops repeat. | Update PBI/ADR/contract and notify affected peers. |
+| **Replying fast by guessing.** | Fuels rework and quality risk. | Label hypotheses, name approvers, specify verification steps. |
+| **"Improve" by adding meetings without metrics.** | Calendars fill while waits stay long. | Set baseline, run small experiments, watch flow and load. |
 
-- [ ] Hạng mục có mục tiêu người dùng hoặc kết quả kỹ thuật rõ?
-- [ ] Đã phân biệt phần xong, phần chưa xong và phần đang bị chặn?
-- [ ] Có ghi rõ môi trường, phiên bản, PR/commit và phạm vi thay đổi?
-- [ ] Có nguồn chuẩn cho acceptance criteria, hợp đồng API và quyết định liên quan?
+## 30. Checklist Before Handing Off Work Across Time Zones
 
-### Ngữ cảnh để hành động
+### Goal and State
 
-- [ ] Người nhận có đủ bước tái hiện và dữ liệu thử **an toàn**?
-- [ ] Đã ghi điều quan sát, điều suy đoán và điều đã được quyết định?
-- [ ] Test đã chạy, kết quả CI và giới hạn kiểm chứng rõ?
-- [ ] Có một bước tiếp theo có thể hành động và tiêu chí để biết xong?
-- [ ] Người nhận có thể thực hiện bước đó **khi người gửi offline**?
+- [ ] Does the item state a clear user goal or technical outcome?
+- [ ] Are done, unfinished, and blocked parts clearly separated?
+- [ ] Are environment, version, PR/commit, and change scope specified?
+- [ ] Are authoritative sources linked for acceptance criteria, API contract, and decisions?
 
-### Quyền và thời điểm
+### Actionable Context
 
-- [ ] Có next actor cụ thể, được thông báo và có đường xác nhận nhận việc?
-- [ ] Người có thẩm quyền quyết định nghiệp vụ/kỹ thuật đã rõ?
-- [ ] Nếu người nhận vắng hoặc không có quyền, có fallback phù hợp?
-- [ ] Mốc phản hồi có ngày, múi giờ và mức ưu tiên thực tế?
-- [ ] Đã phân biệt yêu cầu thường với sự cố cần ứng phó khẩn?
-- [ ] Có tôn trọng giờ làm, ngày nghỉ và DST của người nhận?
+- [ ] Does the recipient have repro steps and **safe** test data?
+- [ ] Are verified observations, hypotheses, and finalized decisions separated?
+- [ ] Are run tests, CI status, and verification gaps explicit?
+- [ ] Is there one actionable next step and step-completion criteria?
+- [ ] Can the recipient execute that step **while the sender is offline**?
 
-### Flow, chất lượng và bảo mật
+### Authority and Timing
 
-- [ ] Handoff không tạo thêm chuyển tay khi không cần thiết?
-- [ ] Work item bị chặn vẫn hiển thị trong flow và có mốc xem lại?
-- [ ] Không hạ Definition of Done hoặc bỏ kiểm tra bắt buộc để kịp ca?
-- [ ] Thông tin nhạy cảm, secrets và dữ liệu cá nhân được bảo vệ?
-- [ ] Sau khi quyết định, artifact và các consumer liên quan được cập nhật?
+- [ ] Is a concrete next actor named, notified, and able to acknowledge?
+- [ ] Are business and technical decision makers clear?
+- [ ] If the recipient is away or lacks authority, is a fallback specified?
+- [ ] Does the response deadline include date, time zone, and realistic priority?
+- [ ] Are routine asks separated from urgent incident protocols?
+- [ ] Are the recipient's working hours, holidays, and DST respected?
 
-## 31. Checklist đánh giá một cải tiến của nhóm phân tán
+### Flow, Quality, and Security
 
-- [ ] Vấn đề chờ cụ thể và nguồn chứng cứ ban đầu đã được xác định?
-- [ ] Đã tách chờ do **múi giờ, thiếu thông tin, thiếu thẩm quyền và thiếu năng lực**?
-- [ ] Nhóm có giả thuyết vì sao thay đổi đề xuất sẽ giúp?
-- [ ] Có phạm vi thử đủ nhỏ, owner, người thực hiện và mốc Check?
-- [ ] Có định nghĩa thời gian chờ rõ, nhất quán giữa trước và sau?
-- [ ] Có xem số vòng hỏi lại, blocked time, cycle time và work item age khi phù hợp?
-- [ ] Có guardrails cho lỗi tích hợp, dữ liệu, bảo mật và Definition of Done?
-- [ ] Có xem thời gian họp ngoài giờ, tải review, tập trung và sức khỏe đội?
-- [ ] Kết quả có được đọc cùng mẫu, biến động, ngày nghỉ và rủi ro thay đổi?
-- [ ] Nếu dữ liệu trái kỳ vọng, nhóm có thể **sửa hoặc dừng thí nghiệm** mà không đổ lỗi?
-- [ ] Những bước mới có thực sự giúp người nhận hành động, hay chỉ tăng tài liệu?
-- [ ] Có quyết định duy trì, thay đổi hoặc bỏ cách làm và mốc xem lại tiếp theo?
+- [ ] Does the handoff avoid unnecessary relay steps?
+- [ ] Are blocked items still visible in flow with a review checkpoint?
+- [ ] Is Definition of Done upheld without skipping mandatory checks for shift deadlines?
+- [ ] Are sensitive data, secrets, and PII protected?
+- [ ] Once decided, are artifacts and affected consumers updated?
 
-Checklist giúp thảo luận và kiểm tra thực tế, **không phải quy trình chứng nhận một đội Agile phân tán**. Nếu câu trả lời là “chưa”, hãy chọn một cải tiến nhỏ rồi kiểm tra bằng chứng thay vì bổ sung nhiều nghi thức.
+## 31. Checklist for Evaluating a Distributed-Team Improvement
 
-## 32. Kết luận
+- [ ] Was a concrete wait bottleneck and baseline evidence identified?
+- [ ] Were waits separated into **time zones, missing info, missing authority, and missing capacity**?
+- [ ] Does the team have a clear hypothesis for why the change will help?
+- [ ] Are trial scope, owner, executors, and review date small and clear?
+- [ ] Are wait metrics defined consistently before and after?
+- [ ] Are clarification rounds, blocked time, cycle time, and work item age tracked when helpful?
+- [ ] Are guardrails set for integration bugs, data, security, and Definition of Done?
+- [ ] Are off-hours calls, review load, focus time, and team health tracked?
+- [ ] Are results read alongside sample size, variance, holidays, and change risks?
+- [ ] If metrics disappoint, can the team **revise or stop the experiment** without blame?
+- [ ] Do new steps truly help recipients act, or merely generate extra paperwork?
+- [ ] Is there a decision to keep, adjust, or drop the practice with a next review date?
 
-Trong nhóm phân tán, **múi giờ làm lộ rõ chi phí của những câu hỏi thiếu bối cảnh và những quyết định chưa có người chịu trách nhiệm**. Một thông điệp không có mục tiêu, bằng chứng, người nhận và bước tiếp theo có thể khiến một lỗi nhỏ kéo dài nhiều ngày, dù thời gian sửa kỹ thuật thực tế ngắn.
+Checklists guide discussion and reality checks—**they are not certification bureaucracy for distributed Agile teams**. If an answer is "no," run one small evidence-based improvement instead of piling on rituals.
 
-Để giảm chờ bền vững, nhóm cần **thiết kế giao tiếp bất đồng bộ có chủ đích, dùng giờ chồng lấn cho quyết định thật sự cần đồng bộ, bàn giao đủ thông tin để người nhận tiếp tục an toàn, minh bạch owner/decision maker và giữ các nguồn sự thật nhất quán**. Scrum hỗ trợ mục tiêu và kiểm tra–thích ứng; Kanban giúp nhìn hàng chờ và quản lý WIP; XP giúp tạo phản hồi kỹ thuật sớm; những thực hành vận hành bảo vệ chất lượng khi phần mềm tới người dùng.
+## 32. Conclusion
 
-Kết quả cần hướng tới không phải mọi người trả lời tin nhắn ngay lập tức hoặc mọi múi giờ đều có người đang mở ticket. **Đó là công việc ít bị chặn vô ích hơn, quyết định đúng đến sớm hơn, Increment có giá trị được giao an toàn hơn và các thành viên có thể phối hợp hiệu quả mà vẫn duy trì nhịp làm việc lành mạnh.**
+In distributed teams, **time zones expose the true cost of context-poor questions and unowned decisions**. A message missing goals, evidence, recipients, and next steps can stretch a tiny fix across days, even when the technical work takes minutes.
+
+To cut waiting sustainably, teams must **design purposeful asynchronous communication, save overlap for decisions truly needing live dialogue, hand off complete context so recipients proceed safely, clarify owners and decision makers, and keep sources of truth consistent**. Scrum anchors goals and inspect–adapt cycles; Kanban exposes queues and WIP; XP delivers early technical feedback; operational discipline safeguards quality for real users.
+
+The target is not instant replies or someone touching every ticket around the clock. **It is less needless blocking, earlier sound decisions, safer delivery of valuable Increments, and effective teamwork at a healthy, sustainable pace.**

@@ -1,37 +1,37 @@
-# Xử lý ghi đè, tệp chỉ đọc và thư mục rỗng trong Apache Ant
+# Handling Overwrites, Read-Only Files, and Empty Directories in Apache Ant
 
-Các task thao tác tệp của Apache Ant như copy, move và delete có những tùy chọn kiểm soát cách xử lý khi file đích đã tồn tại, khi file đích ở trạng thái chỉ đọc và khi tập file có chứa thư mục rỗng. Những tùy chọn này có ý nghĩa khác nhau; dùng nhầm có thể khiến build bỏ qua file cần cập nhật, thất bại khi ghi đè hoặc xóa nhiều dữ liệu hơn dự kiến.
+Apache Ant's file manipulation tasks such as `copy`, `move`, and `delete` provide options to control how to handle existing destination files, read-only destination files, and file sets containing empty directories. These options have distinct meanings; misusing them can cause a build to skip files that need updating, fail when overwriting, or delete more data than intended.
 
-Bài học này tập trung vào ba nhóm hành vi:
+This lesson focuses on three groups of behaviors:
 
-- **Ghi đè:** quyết định khi nào file nguồn được chép lên file đích đã tồn tại.
-- **Tệp chỉ đọc:** cho phép hoặc chuẩn bị quyền ghi trước khi thay thế hay xóa file.
-- **Thư mục rỗng:** quyết định có sao chép hoặc xóa các thư mục không chứa file hay không.
+- **Overwriting:** deciding when a source file is copied over an existing destination file.
+- **Read-only files:** permitting or preparing write permissions before replacing or deleting a file.
+- **Empty directories:** deciding whether to copy or delete directories that contain no files.
 
-Hiểu đúng từng thuộc tính giúp buildfile xử lý dữ liệu nhất quán giữa máy phát triển và môi trường CI.
+Properly understanding each attribute helps a buildfile handle data consistently between developer machines and CI environments.
 
-## 1. Ghi đè file với task copy
+## 1. Overwriting Files with the `copy` Task
 
-Task copy sao chép file hoặc một tập tài nguyên sang file hoặc thư mục đích. Khi file đích đã tồn tại, Ant mặc định chỉ sao chép nếu file nguồn mới hơn file đích hoặc file đích chưa tồn tại.
+The `copy` task copies a file or resource collection to a destination file or directory. When a destination file already exists, Ant by default copies only if the source file is newer than the destination file or if the destination file does not yet exist.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy file="config/default.properties"
       tofile="build/config/application.properties" />
 ~~~
 
-Với cấu hình mặc định:
+With the default configuration:
 
-- Nếu file đích chưa có, Ant tạo file đích.
-- Nếu file nguồn mới hơn file đích, Ant sao chép nội dung nguồn sang đích.
-- Nếu file đích mới hơn hoặc có thời gian sửa đổi tương đương theo độ chính xác của hệ thống file, Ant thường bỏ qua việc sao chép.
+- If the destination file does not exist, Ant creates it.
+- If the source file is newer than the destination file, Ant copies the source content to the destination.
+- If the destination file is newer or has an equivalent modification time within filesystem granularity, Ant normally skips copying.
 
-Cơ chế này giúp tránh ghi lại những file không thay đổi và hỗ trợ các quy trình build tăng dần. Tuy nhiên, nếu mục tiêu là luôn thay thế file đích bằng nội dung nguồn, cần dùng thuộc tính overwrite.
+This mechanism avoids rewriting unchanged files and supports incremental build workflows. However, if the goal is always to replace the destination file with source content, you need the `overwrite` attribute.
 
-### 1.1. Thuộc tính overwrite
+### 1.1. The `overwrite` Attribute
 
-Thuộc tính overwrite quyết định có ghi đè file đích ngay cả khi file đích mới hơn nguồn hay không. Giá trị mặc định là false.
+The `overwrite` attribute determines whether to overwrite a destination file even when the destination file is newer than the source. The default value is `false`.
 
 ~~~xml
 <copy file="config/application.properties"
@@ -39,25 +39,25 @@ Thuộc tính overwrite quyết định có ghi đè file đích ngay cả khi f
       overwrite="true" />
 ~~~
 
-Khi overwrite="true", Ant sao chép file nguồn sang file đích đã tồn tại mà không dựa vào việc so sánh thời gian sửa đổi để bỏ qua file đích mới hơn.
+When `overwrite="true"`, Ant copies the source file to the existing destination file without relying on modification time comparisons to skip newer destination files.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nguồn:  config/application.properties
-        Modified: 10:00
+Source:      config/application.properties
+             Modified: 10:00
 
-Đích:   build/config/application.properties
-        Modified: 11:00
+Destination: build/config/application.properties
+             Modified: 11:00
 ~~~
 
-Nếu overwrite không được bật, file đích mới hơn nên Ant có thể giữ nguyên file đích. Nếu overwrite="true", nội dung từ nguồn được chép sang đích dù file đích có thời gian sửa đổi mới hơn.
+If `overwrite` is not enabled, the destination file is newer so Ant may preserve the destination file. If `overwrite="true"`, content from the source is copied to the destination even though the destination file has a newer modification time.
 
-Cần dùng tùy chọn này có chủ đích. Nếu thư mục đích chứa cấu hình do người vận hành chỉnh sửa, overwrite="true" có thể xóa những thay đổi đó bằng cách thay thế file bằng bản nguồn.
+Use this option intentionally. If the destination directory contains configurations edited by operators, `overwrite="true"` can erase those changes by replacing the file with the source version.
 
-### 1.2. Ghi đè một tập file bằng FileSet
+### 1.2. Overwriting a File Set Using FileSet
 
-Task copy có thể nhận FileSet để sao chép nhiều file. Thuộc tính overwrite áp dụng cho toàn bộ thao tác copy:
+The `copy` task can accept a FileSet to copy multiple files. The `overwrite` attribute applies to the entire copy operation:
 
 ~~~xml
 <copy todir="dist/config"
@@ -69,17 +69,17 @@ Task copy có thể nhận FileSet để sao chép nhiều file. Thuộc tính o
 </copy>
 ~~~
 
-Trong ví dụ, Ant sao chép các file Properties được chọn từ config sang dist/config. Những file đích đã tồn tại vẫn được thay thế, kể cả khi chúng mới hơn file nguồn.
+In this example, Ant copies the selected properties files from `config` to `dist/config`. Existing destination files are still replaced, even if they are newer than the source files.
 
-Nếu không muốn ghi đè file local do người dùng quản lý, hãy loại chúng bằng exclude hoặc tách chúng khỏi tập file nguồn. Không nên bật overwrite trên một tập file quá rộng nếu chưa hiểu rõ dữ liệu nào sẽ bị thay thế.
+If you do not want to overwrite user-managed local files, exclude them with `exclude` or separate them from the source file set. Do not enable `overwrite` on an overly broad file set without understanding what data will be replaced.
 
-### 1.3. Độ chính xác thời gian sửa đổi
+### 1.3. Modification Time Granularity
 
-Khi overwrite=false, Ant quyết định file có cần sao chép hay không dựa trên thời gian sửa đổi. Các hệ thống file khác nhau có độ chính xác timestamp khác nhau; một số môi trường có thể chỉ lưu thời gian theo đơn vị giây hoặc có độ lệch đồng hồ giữa máy nguồn và máy đích.
+When `overwrite=false`, Ant decides whether a file needs copying based on modification times. Different filesystems have different timestamp granularities; some environments may store timestamps only at one-second precision or have clock skew between source and destination machines.
 
-Task copy có thuộc tính granularity để điều chỉnh khoảng dung sai khi so sánh thời gian. Mặc định thường là 1.000 ms, và có thể là 2.000 ms trên các hệ thống DOS. Chỉ thay đổi granularity khi đã xác định vấn đề do độ chính xác timestamp hoặc đồng hồ giữa các hệ thống.
+The `copy` task has a `granularity` attribute to adjust the tolerance window when comparing timestamps. The default is typically 1,000 ms, and may be 2,000 ms on DOS systems. Only change `granularity` after diagnosing an issue caused by timestamp precision or clock differences between systems.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy todir="dist"
@@ -90,13 +90,13 @@ Ví dụ:
 </copy>
 ~~~
 
-Không nên dùng overwrite="true" chỉ để che giấu một vấn đề timestamp nếu yêu cầu thực tế vẫn là chỉ sao chép file mới hơn. Hãy chọn thuộc tính theo chính sách cập nhật mong muốn.
+Do not use `overwrite="true"` merely to mask a timestamp issue if the actual requirement is still to copy only newer files. Choose attributes according to the desired update policy.
 
-## 2. Ghi đè file đích chỉ đọc bằng force
+## 2. Overwriting Read-Only Destination Files with `force`
 
-Một file đích có thể tồn tại nhưng được đánh dấu chỉ đọc. Trên một số hệ điều hành hoặc hệ thống file, việc thay thế file đó có thể thất bại do thuộc tính hoặc quyền ghi.
+A destination file may exist while marked read-only. On some operating systems or filesystems, replacing that file may fail due to attributes or write permissions.
 
-Task copy có thuộc tính force để cho phép ghi đè file đích chỉ đọc. Thuộc tính này được hỗ trợ từ Apache Ant 1.8.2 và mặc định là false.
+The `copy` task has a `force` attribute to allow overwriting read-only destination files. This attribute has been supported since Apache Ant 1.8.2 and defaults to `false`.
 
 ~~~xml
 <copy file="build/new-config.properties"
@@ -104,14 +104,14 @@ Task copy có thuộc tính force để cho phép ghi đè file đích chỉ đ�
       force="true" />
 ~~~
 
-force giải quyết vấn đề file đích chỉ đọc; nó không có nghĩa là luôn ghi đè mọi file bất kể timestamp. Cần phân biệt hai thuộc tính:
+`force` addresses read-only destination files; it does not mean always overwriting every file regardless of timestamp. Distinguish the two attributes:
 
-| Thuộc tính | Câu hỏi mà thuộc tính giải quyết | Mặc định |
+| Attribute | Question the attribute addresses | Default |
 |---|---|---|
-| overwrite | Có thay thế file đích ngay cả khi file đích mới hơn nguồn không? | false |
-| force | Có cho phép ghi đè file đích chỉ đọc không? | false |
+| `overwrite` | Should the destination file be replaced even if it is newer than the source? | `false` |
+| `force` | Should overwriting a read-only destination file be allowed? | `false` |
 
-Nếu muốn thay thế cả file đích mới hơn lẫn file đích chỉ đọc, có thể cần bật cả hai:
+If you want to replace both newer destination files and read-only destination files, you may need to enable both:
 
 ~~~xml
 <copy file="build/new-config.properties"
@@ -120,21 +120,21 @@ Nếu muốn thay thế cả file đích mới hơn lẫn file đích chỉ đ�
       force="true" />
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- overwrite="true" yêu cầu thay thế ngay cả khi file đích mới hơn.
-- force="true" cho phép xử lý file đích chỉ đọc.
-- Nếu hệ điều hành, hệ thống file hoặc quyền của tiến trình vẫn từ chối thao tác, Ant vẫn có thể báo lỗi.
+- `overwrite="true"` instructs replacing even when the destination file is newer.
+- `force="true"` allows handling read-only destination files.
+- If the operating system, filesystem, or process permissions still deny the operation, Ant can still report an error.
 
-Không nên bật force cho mọi thao tác copy nếu không cần. Thuộc tính này có thể làm thay đổi trạng thái chỉ đọc của file đích để thực hiện ghi, vì vậy hãy giới hạn phạm vi FileSet và thư mục đích.
+Do not enable `force` for every copy operation unnecessarily. This attribute may alter the read-only state of the destination file in order to write, so restrict the scope of your FileSet and destination directory.
 
-## 3. Xử lý file chỉ đọc trên Windows và Unix-like
+## 3. Handling Read-Only Files on Windows and Unix-like Systems
 
-Trạng thái chỉ đọc có cách biểu diễn và ảnh hưởng khác nhau giữa các hệ điều hành. Trên Windows, file thường có thuộc tính Read-only. Trên Unix-like, quyền truy cập được biểu diễn bằng các bit read, write và execute của owner, group và others.
+The read-only state has different representations and effects across operating systems. On Windows, files commonly have a Read-only attribute. On Unix-like systems, access permissions are represented by read, write, and execute bits for owner, group, and others.
 
-### 3.1. Dùng force khi copy file đích chỉ đọc
+### 3.1. Using `force` When Copying Over Read-Only Destination Files
 
-Đối với task copy, cách trực tiếp là:
+For the `copy` task, the direct approach is:
 
 ~~~xml
 <copy todir="dist/config"
@@ -145,11 +145,11 @@ Trạng thái chỉ đọc có cách biểu diễn và ảnh hưởng khác nhau
 </copy>
 ~~~
 
-Ant sẽ cố gắng ghi đè các file đích chỉ đọc trong tập file được chọn. Nếu file đích mới hơn nguồn và overwrite vẫn là false, file đó vẫn có thể bị bỏ qua theo quy tắc timestamp. Nếu cần thay thế bất kể timestamp, kết hợp overwrite="true".
+Ant attempts to overwrite read-only destination files in the selected file set. If a destination file is newer than the source and `overwrite` remains `false`, that file may still be skipped according to timestamp rules. If replacement is needed regardless of timestamp, combine with `overwrite="true"`.
 
-### 3.2. Gỡ thuộc tính Read-only trên Windows bằng attrib
+### 3.2. Clearing the Read-Only Attribute on Windows with `attrib`
 
-Task attrib thay đổi thuộc tính file trên Windows. Có thể đặt readonly="false" để gỡ trạng thái chỉ đọc trước khi copy hoặc delete:
+The `attrib` task changes file attributes on Windows. You can set `readonly="false"` to clear the read-only state before copying or deleting:
 
 ~~~xml
 <attrib readonly="false">
@@ -165,11 +165,11 @@ Task attrib thay đổi thuộc tính file trên Windows. Có thể đặt reado
 </copy>
 ~~~
 
-Task attrib hiện chỉ có hiệu lực trên Windows theo mặc định. Nó không phải giải pháp đa nền tảng. Nếu build chạy trên Linux hoặc macOS, không nên dựa vào attrib để thay đổi quyền file.
+The `attrib` task currently takes effect only on Windows by default. It is not a cross-platform solution. If the build runs on Linux or macOS, do not rely on `attrib` to change file permissions.
 
-### 3.3. Quyền file trên Unix-like
+### 3.3. File Permissions on Unix-like Systems
 
-Task chmod của Ant gọi công cụ chmod và chỉ có hiệu lực trên Unix hoặc các hệ thống tương thích. Có thể dùng nó để cấp quyền ghi trước khi xử lý file:
+Ant's `chmod` task invokes the `chmod` tool and takes effect only on Unix or compatible systems. You can use it to grant write permission before processing files:
 
 ~~~xml
 <chmod perm="u+w">
@@ -179,15 +179,15 @@ Task chmod của Ant gọi công cụ chmod và chỉ có hiệu lực trên Uni
 </chmod>
 ~~~
 
-Lưu ý quan trọng: trên Unix-like, xóa một file thường phụ thuộc vào quyền ghi và quyền tìm kiếm (execute) trên thư mục chứa file, chứ không chỉ quyền ghi của chính file đó. Vì vậy, nếu delete thất bại, hãy kiểm tra quyền trên thư mục cha và quyền sở hữu; chỉ thêm quyền ghi cho file chưa chắc đã giải quyết được vấn đề xóa.
+Important note: on Unix-like systems, deleting a file generally depends on write and search (execute) permissions on the containing directory, not solely write permission on the file itself. Therefore, if `delete` fails, check permissions and ownership on the parent directory; merely adding write permission to the file may not solve a deletion failure.
 
-Từ Ant 1.10.0 có task setpermissions sử dụng hỗ trợ NIO của Java để thay đổi một tập con quyền file theo cách ít phụ thuộc hệ điều hành hơn. Task này không thể thay thế mọi khả năng riêng của chmod hoặc attrib và chỉ áp dụng được với tài nguyên hỗ trợ việc thay đổi quyền.
+Since Ant 1.10.0, the `setpermissions` task uses Java NIO support to modify a subset of file permissions in a less OS-dependent way. This task cannot replace every OS-specific capability of `chmod` or `attrib` and applies only to resources that support permission changes.
 
-## 4. Xóa file chỉ đọc
+## 4. Deleting Read-Only Files
 
-Task delete không có thuộc tính force tương tự copy. Nếu hệ điều hành từ chối xóa file do thuộc tính hoặc quyền truy cập, cần chuẩn bị quyền phù hợp trước khi gọi delete.
+The `delete` task does not have a `force` attribute equivalent to `copy`. If the operating system refuses to delete a file due to attributes or access permissions, prepare appropriate permissions before calling `delete`.
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~xml
 <target name="clean-generated-config">
@@ -205,31 +205,31 @@ Ví dụ trên Windows:
 </target>
 ~~~
 
-Target này thực hiện hai bước:
+This target performs two steps:
 
-1. Gỡ thuộc tính Read-only khỏi các file tạm được chọn.
-2. Xóa các file khớp mẫu.
+1. Clears the Read-only attribute from the selected temporary files.
+2. Deletes the matching files.
 
-Trên Unix-like, hãy kiểm tra quyền ghi và execute của thư mục chứa file, quyền sở hữu và các cơ chế bảo vệ bổ sung như sticky bit. Task chmod có thể thay đổi quyền theo mô hình Unix; task attrib không phải công cụ cho môi trường này.
+On Unix-like systems, check write and execute permissions on the directory containing the files, ownership, and additional protection mechanisms such as the sticky bit. The `chmod` task can change permissions under the Unix model; the `attrib` task is not the tool for this environment.
 
-### 4.1. Không nhầm quiet với force
+### 4.1. Do Not Confuse `quiet` with `force`
 
-Task delete có thuộc tính quiet. Khi quiet="true", Ant không báo lỗi trong một số tình huống file hoặc thư mục không tồn tại hoặc không thể xóa; tùy chọn này cũng ngụ ý failonerror="false".
+The `delete` task has a `quiet` attribute. When `quiet="true"`, Ant suppresses error messages in certain situations where a file or directory does not exist or cannot be deleted; this option also implies `failonerror="false"`.
 
 ~~~xml
 <delete file="build/optional.tmp"
         quiet="true" />
 ~~~
 
-quiet chỉ điều chỉnh cách báo lỗi và trạng thái build. Nó không cấp quyền ghi, không gỡ thuộc tính Read-only và không bảo đảm file đã được xóa.
+`quiet` only adjusts error reporting and build status. It does not grant write permission, does not clear the Read-only attribute, and does not guarantee the file was deleted.
 
-Nếu cần build dừng khi xóa thất bại, hãy giữ failonerror mặc định là true. Chỉ dùng failonerror="false" hoặc quiet="true" khi quy trình thật sự cho phép bỏ qua lỗi đó và có cách quan sát trạng thái file còn lại.
+If the build must stop when deletion fails, keep `failonerror` at its default `true`. Only use `failonerror="false"` or `quiet="true"` when the workflow genuinely permits ignoring that error and provides a way to observe remaining file state.
 
-## 5. Sao chép thư mục rỗng với includeEmptyDirs
+## 5. Copying Empty Directories with `includeEmptyDirs`
 
-Một FileSet có thể chọn cả file và cấu trúc thư mục. Khi copy một FileSet sang thư mục khác, Ant mặc định sao chép cả những thư mục rỗng được FileSet đưa vào. Thuộc tính includeEmptyDirs của task copy mặc định là true.
+A FileSet can select both files and directory structures. When copying a FileSet to another directory, Ant by default also copies empty directories included by the FileSet. The `includeEmptyDirs` attribute of the `copy` task defaults to `true`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy todir="dist">
@@ -239,7 +239,7 @@ Ví dụ:
 </copy>
 ~~~
 
-Giả sử cây nguồn:
+Suppose the source tree is:
 
 ~~~text
 src/main/resources/
@@ -250,7 +250,7 @@ src/main/resources/
 └── empty/
 ~~~
 
-Sau khi copy, thư mục dist có thể giữ cấu trúc:
+After copying, the `dist` directory preserves the structure:
 
 ~~~text
 dist/
@@ -261,9 +261,9 @@ dist/
 └── empty/
 ~~~
 
-Thư mục empty không chứa file nhưng vẫn được sao chép vì includeEmptyDirs mặc định là true.
+The `empty` directory contains no files yet is still copied because `includeEmptyDirs` defaults to `true`.
 
-Nếu không muốn tạo các thư mục rỗng trong đích, đặt:
+If you do not want empty directories created at the destination, set:
 
 ~~~xml
 <copy todir="dist" includeEmptyDirs="false">
@@ -273,21 +273,21 @@ Nếu không muốn tạo các thư mục rỗng trong đích, đặt:
 </copy>
 ~~~
 
-Thuộc tính này chỉ kiểm soát các thư mục rỗng được đưa vào FileSet. Những thư mục cha cần thiết để chứa file đã sao chép vẫn phải được tạo.
+This attribute only controls empty directories included in the FileSet. Parent directories required to hold copied files are still created.
 
-### 5.1. Khi nào nên giữ thư mục rỗng?
+### 5.1. When Should Empty Directories Be Kept?
 
-Thư mục rỗng có thể mang ý nghĩa cấu trúc đối với ứng dụng hoặc quy trình triển khai. Ví dụ, thư mục uploads, logs, plugins hoặc data có thể được tạo sẵn để ứng dụng ghi dữ liệu sau khi cài đặt.
+Empty directories can carry structural significance for an application or deployment process. For example, directories like `uploads`, `logs`, `plugins`, or `data` may be pre-created so the application can write data after installation.
 
-Nếu bỏ các thư mục này, ứng dụng có thể phải tự tạo chúng khi khởi động. Điều đó không phải lúc nào cũng sai, nhưng cần thống nhất rõ bên nào chịu trách nhiệm tạo thư mục.
+If these directories are omitted, the application may need to create them on startup. That is not always wrong, but both sides must agree on who is responsible for creating the directories.
 
-Ngược lại, nếu thư mục rỗng chỉ là dấu vết của cây nguồn và không có ý nghĩa khi triển khai, includeEmptyDirs="false" giúp gói đầu ra gọn hơn.
+Conversely, if an empty directory is merely a remnant of the source tree with no deployment significance, `includeEmptyDirs="false"` keeps the output package cleaner.
 
-## 6. Xóa thư mục rỗng với includeemptydirs
+## 6. Deleting Empty Directories with `includeemptydirs`
 
-Task delete có cách xử lý thư mục rỗng khác với copy. Khi dùng nested FileSet, mặc định Ant xóa các file được chọn nhưng không xóa thư mục rỗng. Thuộc tính includeemptydirs của delete mặc định là false.
+The `delete` task handles empty directories differently from `copy`. When using a nested FileSet, Ant by default deletes the selected files but does not delete empty directories. The `includeemptydirs` attribute of `delete` defaults to `false`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <delete>
@@ -297,9 +297,9 @@ Ví dụ:
 </delete>
 ~~~
 
-Ant xóa các file .tmp được chọn. Nếu một thư mục trở nên rỗng sau thao tác, thư mục đó vẫn có thể được giữ lại vì includeemptydirs chưa được bật.
+Ant deletes the selected `.tmp` files. If a directory becomes empty after the operation, that directory may remain because `includeemptydirs` is not enabled.
 
-Muốn xóa cả các thư mục rỗng trong phạm vi FileSet, đặt:
+To delete empty directories within the FileSet scope as well, set:
 
 ~~~xml
 <delete includeemptydirs="true">
@@ -309,48 +309,48 @@ Muốn xóa cả các thư mục rỗng trong phạm vi FileSet, đặt:
 </delete>
 ~~~
 
-Ant xóa các file khớp mẫu và có thể loại bỏ các thư mục rỗng. Việc một thư mục có rỗng hay không được xác định từ trạng thái thực tế trên filesystem; mẫu include/exclude không biến một thư mục còn file thành thư mục có thể xóa.
+Ant deletes the matching files and can remove empty directories. Whether a directory is empty is determined from its actual state on the filesystem; include/exclude patterns do not make a directory that still contains files eligible for deletion.
 
-### 6.1. Xóa toàn bộ thư mục build
+### 6.1. Deleting the Entire `build` Directory
 
-Nếu mục tiêu là xóa toàn bộ thư mục build cùng mọi nội dung bên trong, dùng thuộc tính dir:
+If the goal is to delete the entire `build` directory along with all contents inside, use the `dir` attribute:
 
 ~~~xml
 <delete dir="build" />
 ~~~
 
-Cách này khác với xóa qua FileSet:
+This differs from deleting via a FileSet:
 
-| Cách viết | Phạm vi |
+| Syntax | Scope |
 |---|---|
-| <delete dir="build"/> | Xóa cây thư mục build và chính thư mục build |
-| <delete><fileset dir="build"/></delete> | Xóa các file được FileSet chọn; mặc định không xóa thư mục rỗng |
-| <delete includeemptydirs="true"><fileset dir="build"/></delete> | Xóa file và cho phép xóa thư mục rỗng theo phạm vi FileSet |
+| `<delete dir="build"/>` | Deletes the `build` directory tree and the `build` directory itself |
+| `<delete><fileset dir="build"/></delete>` | Deletes files selected by the FileSet; does not delete empty directories by default |
+| `<delete includeemptydirs="true"><fileset dir="build"/></delete>` | Deletes files and allows deleting empty directories within the FileSet scope |
 
-Cần đặc biệt chú ý đường dẫn dir. Một giá trị sai có thể xóa nhầm dữ liệu. Khi cần lọc theo mẫu, hãy dùng FileSet với basedir rõ ràng và include/exclude cụ thể.
+Pay close attention to the `dir` path. An incorrect value can accidentally delete data. When filtering by pattern is needed, use a FileSet with an explicit `basedir` and specific include/exclude rules.
 
-## 7. Phân biệt mặc định của copy, move và delete
+## 7. Distinguishing Defaults Across `copy`, `move`, and `delete`
 
-Các task có hành vi mặc định khác nhau. Không nên giả định rằng cùng một thuộc tính sẽ có cùng mặc định ở mọi task.
+Tasks have different default behaviors. Do not assume the same attribute shares the same default across every task.
 
-| Thuộc tính | copy | move | delete |
+| Attribute | `copy` | `move` | `delete` |
 |---|---|---|---|
-| overwrite | false: chỉ copy nếu đích không tồn tại hoặc nguồn mới hơn | true: mặc định ghi đè đích theo quy tắc của move | Không áp dụng như copy |
-| force | false: không ghi đè đích chỉ đọc nếu hệ thống từ chối | false: xử lý đích chỉ đọc khi được bật | Không có thuộc tính force tương ứng |
-| includeEmptyDirs / includeemptydirs | true: copy thư mục rỗng | true: move thư mục rỗng trong FileSet | false: không xóa thư mục rỗng qua FileSet |
+| `overwrite` | `false`: copies only if destination does not exist or source is newer | `true`: overwrites destination by default per `move` rules | Not applicable as in `copy` |
+| `force` | `false`: does not overwrite read-only destination if system refuses | `false`: handles read-only destination when enabled | No equivalent `force` attribute |
+| `includeEmptyDirs` / `includeemptydirs` | `true`: copies empty directories | `true`: moves empty directories in FileSet | `false`: does not delete empty directories via FileSet |
 
-Move có hành vi mặc định overwrite khác copy. Khi dùng move, nguồn chỉ bị xóa sau khi nội dung được chuyển thành công đến đích. Vì move có thể thay đổi vị trí dữ liệu và xóa nguồn, hãy kiểm tra rõ đích và chính sách ghi đè trước khi chạy.
+`move` has a different default `overwrite` behavior than `copy`. When using `move`, the source is deleted only after content is successfully transferred to the destination. Because `move` changes data location and removes the source, clearly verify destination paths and overwrite policies before running.
 
-## 8. Ví dụ tổng hợp: chuẩn bị thư mục triển khai
+## 8. Comprehensive Example: Preparing a Deployment Directory
 
-Giả sử ứng dụng có thư mục staging chứa file đã build và cần sao chép sang dist. Yêu cầu:
+Suppose an application has a staging directory containing built files that need to be copied to `dist`. Requirements:
 
-- Cập nhật file đầu ra nếu nguồn mới hơn.
-- Cho phép thay thế file đích chỉ đọc.
-- Giữ lại các thư mục rỗng cần thiết cho runtime.
-- Có target dọn dẹp file tạm và thư mục rỗng.
+- Update output files if the source is newer.
+- Allow replacing read-only destination files.
+- Keep empty directories required at runtime.
+- Provide a target to clean up temporary files and empty directories.
 
-Một buildfile có thể tổ chức như sau:
+A buildfile can be structured as follows:
 
 ~~~xml
 <project name="inventory" default="deploy-staging" basedir=".">
@@ -386,37 +386,36 @@ Một buildfile có thể tổ chức như sau:
 </project>
 ~~~
 
-Target copy-staging sử dụng force để xử lý file đích chỉ đọc, nhưng overwrite vẫn là false. Vì vậy, file đích mới hơn nguồn vẫn được giữ nguyên. Các thư mục rỗng được copy vì includeEmptyDirs là true.
+The `copy-staging` target uses `force` to handle read-only destination files, while `overwrite` remains `false`. Therefore, destination files newer than the source are still preserved. Empty directories are copied because `includeEmptyDirs` is `true`.
 
-Target clean-temporary dùng FileSet để chỉ chọn file .tmp và bật includeemptydirs để xóa các thư mục rỗng trong phạm vi xử lý. Nó không xóa toàn bộ staging.
+The `clean-temporary` target uses a FileSet to select only `.tmp` files and enables `includeemptydirs` to remove empty directories within the processing scope. It does not delete the entire staging area.
 
-Nếu yêu cầu triển khai là thay thế mọi file đích bất kể timestamp, thêm overwrite="true" vào task copy. Nếu dist chứa file cấu hình do người vận hành chỉnh sửa, cần loại những file đó khỏi FileSet hoặc xử lý riêng để không ghi đè dữ liệu cần giữ.
+If the deployment requirement is to replace every destination file regardless of timestamp, add `overwrite="true"` to the `copy` task. If `dist` contains configuration files edited by operators, exclude those files from the FileSet or handle them separately so required data is not overwritten.
 
-## 9. Quy trình xử lý an toàn
+## 9. Safe Operation Checklist
 
-Trước khi dùng copy, move hoặc delete, hãy xác định rõ:
+Before using `copy`, `move`, or `delete`, clearly determine:
 
-1. Thư mục nguồn và đích là gì?
-2. File đích mới hơn có cần được giữ lại không?
-3. Có file đích chỉ đọc hay không?
-4. File chỉ đọc cần được ghi đè, gỡ thuộc tính hay giữ nguyên?
-5. Các thư mục rỗng có ý nghĩa với ứng dụng không?
-6. Thao tác có xóa nguồn hoặc dữ liệu đích không?
-7. Nếu có lỗi, build nên dừng hay được phép tiếp tục?
+1. What are the source and destination directories?
+2. Should newer destination files be preserved?
+3. Are there any read-only destination files?
+4. Should read-only files be overwritten, have their attributes cleared, or remain untouched?
+5. Are empty directories meaningful to the application?
+6. Does the operation delete source or destination data?
+7. If an error occurs, should the build stop or be permitted to continue?
 
-Với thao tác có nguy cơ ghi đè hoặc xóa dữ liệu, nên bắt đầu bằng tập file hẹp, dùng verbose để quan sát các file được xử lý và kiểm tra đầu ra trên môi trường thử nghiệm trước khi áp dụng rộng.
+For operations carrying a risk of overwriting or deleting data, start with a narrow file set, use `verbose` to observe processed files, and verify output in a test environment before applying broadly.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Trong Apache Ant, overwrite kiểm soát việc thay thế file đích mới hơn, force cho phép ghi đè file đích chỉ đọc trong task copy hoặc move, còn includeEmptyDirs và includeemptydirs kiểm soát thư mục rỗng trong các thao tác sao chép và xóa. Những thuộc tính này giải quyết các vấn đề riêng và không thể thay thế cho nhau.
+In Apache Ant, `overwrite` controls replacing newer destination files, `force` permits overwriting read-only destination files in `copy` or `move` tasks, and `includeEmptyDirs` / `includeemptydirs` control empty directories in copy and delete operations. These attributes solve distinct problems and are not interchangeable.
 
-Hãy nhớ mặc định của copy là overwrite=false, force=false, includeEmptyDirs=true; delete dùng FileSet có includeemptydirs=false. Khi xử lý file chỉ đọc, copy có thể dùng force, còn delete cần chuẩn bị quyền hoặc thuộc tính phù hợp với hệ điều hành. Khi xóa cả cây thư mục, hãy phân biệt delete dir với delete qua FileSet để kiểm soát đúng phạm vi dữ liệu bị tác động.
+Remember the defaults: `copy` uses `overwrite=false`, `force=false`, `includeEmptyDirs=true`; `delete` with a FileSet uses `includeemptydirs=false`. When handling read-only files, `copy` can use `force`, whereas `delete` requires preparing OS-appropriate permissions or attributes. When deleting an entire directory tree, distinguish `delete dir` from `delete` via a FileSet so you control the exact scope of affected data.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Copy Task](https://ant.apache.org/manual/Tasks/copy)
 - [Apache Ant Move Task](https://ant.apache.org/manual/Tasks/move)
 - [Apache Ant Delete Task](https://ant.apache.org/manual/Tasks/delete)
 - [Apache Ant Attrib Task](https://ant.apache.org/manual/Tasks/attrib)
 - [Apache Ant SetPermissions Task](https://ant.apache.org/manual/Tasks/setpermissions)
-

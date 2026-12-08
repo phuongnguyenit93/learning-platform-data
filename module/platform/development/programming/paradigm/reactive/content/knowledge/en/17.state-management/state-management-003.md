@@ -1,14 +1,14 @@
-# Biến khả biến trong lambda và nguy cơ tranh chấp dữ liệu
+# Mutable Variables in Lambdas and Data Race Risks
 
-Lambda giúp viết pipeline reactive ngắn gọn: `map` biến đổi phần tử, `filter` chọn phần tử, `flatMap` gọi một Publisher khác và `doOnNext` quan sát tín hiệu. Tuy nhiên, lambda có thể đọc hoặc thay đổi trạng thái nằm bên ngoài nó. Khi nhiều tín hiệu được xử lý đồng thời, hoặc cùng một pipeline được nhiều Subscriber sử dụng, biến khả biến dùng chung có thể trở thành nguồn gây race condition, mất cập nhật và lỗi khó tái hiện.
+Lambdas make reactive pipelines concise: `map` transforms elements, `filter` selects elements, `flatMap` invokes another Publisher, and `doOnNext` observes signals. However, a lambda can read or modify state outside itself. When many signals are processed concurrently, or the same pipeline is used by multiple Subscribers, shared mutable variables can become a source of race conditions, lost updates, and hard-to-reproduce bugs.
 
-Java yêu cầu biến cục bộ được lambda capture phải là `final` hoặc *effectively final*. Quy tắc này chỉ ngăn việc gán lại biến tham chiếu; nó không làm cho object được tham chiếu trở thành bất biến hoặc an toàn luồng. Một mảng, collection, đối tượng nghiệp vụ hay bộ đếm vẫn có thể bị thay đổi từ nhiều luồng.
+Java requires local variables captured by a lambda to be `final` or *effectively final*. This rule only prevents reassigning the variable reference; it does not make the referenced object immutable or thread-safe. An array, collection, domain object, or counter can still be modified across multiple threads.
 
-Chủ đề này thuộc chương **Trạng thái** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi viết lambda trong pipeline, hãy xác định trạng thái thuộc riêng một subscription hay được chia sẻ giữa nhiều luồng, rồi chọn cách quản lý phù hợp.
+This topic belongs to the **State** chapter of REACTIVE_PROGRAMMING. The module builds reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When writing lambdas in a pipeline, identify whether state belongs to a single subscription or is shared across multiple threads, and choose the appropriate management strategy.
 
-## Lambda capture không đồng nghĩa với trạng thái bất biến
+## Lambda capture does not mean immutable state
 
-Một lambda có thể capture biến cục bộ nếu biến đó là `final` hoặc effectively final:
+A lambda can capture a local variable if it is `final` or effectively final:
 
 ```java
 int multiplier = 10;
@@ -17,9 +17,9 @@ Flux<Integer> scaled = Flux.range(1, 3)
     .map(value -> value * multiplier);
 ```
 
-`multiplier` không bị gán lại sau khi khởi tạo, nên lambda được phép sử dụng. Giá trị của nó không thay đổi trong phạm vi lambda; ví dụ này không có trạng thái dùng chung cần cập nhật.
+`multiplier` is not reassigned after initialization, so the lambda is allowed to use it. Its value does not change within the lambda's scope; this example has no shared state to update.
 
-Nhưng tham chiếu effectively final vẫn có thể trỏ tới object khả biến:
+However, an effectively final reference can still point to a mutable object:
 
 ```java
 int[] total = {0};
@@ -28,37 +28,37 @@ Flux<Integer> values = Flux.range(1, 3)
     .doOnNext(value -> total[0] += value);
 ```
 
-Biến `total` không bị gán lại, nhưng phần tử `total[0]` được thay đổi. Trình biên dịch chấp nhận đoạn mã vì tham chiếu mảng là effectively final. Điều đó không bảo đảm phép cộng an toàn nếu nhiều luồng cùng cập nhật phần tử này.
+The variable `total` is not reassigned, yet element `total[0]` is mutated. The compiler accepts this snippet because the array reference is effectively final. That does not guarantee the addition is safe if multiple threads update this element concurrently.
 
-Các trường hợp capture phổ biến gồm:
+Common capture cases include:
 
-| Giá trị được capture | Có thể thay đổi không? | Điều cần chú ý |
+| Captured value | Can it mutate? | What to watch out for |
 |---|---|---|
-| Biến primitive effectively final | Không thể gán lại trong lambda | Đọc giá trị thường an toàn vì giá trị không đổi |
-| Tham chiếu tới object bất biến | Không thay đổi trạng thái object | Phù hợp để chia sẻ giữa các luồng |
-| Tham chiếu tới array hoặc collection | Có | Các phần tử có thể bị cập nhật đồng thời |
-| Tham chiếu tới object có setter hoặc field mutable | Có | Cần quản lý đồng bộ hoặc tránh chia sẻ |
-| `AtomicInteger`, `AtomicLong`, `LongAdder` | Có, qua API đồng bộ hóa của chúng | Chọn đúng loại theo yêu cầu nhất quán và contention |
+| Effectively final primitive variable | Cannot be reassigned inside lambda | Reading the value is usually safe since it does not change |
+| Reference to an immutable object | Object state cannot change | Safe for sharing across threads |
+| Reference to an array or collection | Yes | Elements can be updated concurrently |
+| Reference to an object with setters or mutable fields | Yes | Requires synchronization management or avoiding sharing |
+| `AtomicInteger`, `AtomicLong`, `LongAdder` | Yes, via their synchronized APIs | Choose the right type for consistency and contention needs |
 
-## Vì sao tranh chấp dữ liệu xuất hiện trong pipeline reactive?
+## Why do data races appear in reactive pipelines?
 
-Reactive Streams yêu cầu tín hiệu của một subscription được tuần tự hóa: một Subscriber không nhận các lời gọi `onNext` chồng lấn cho cùng subscription. Điều này giúp một pipeline tuần tự có thể xử lý tín hiệu mà không cần khóa mọi biến cục bộ của nó.
+Reactive Streams requires signals of a single subscription to be serialized: a Subscriber does not receive overlapping `onNext` calls for the same subscription. This allows a sequential pipeline to process signals without locking every local variable it owns.
 
-Tuy nhiên, không thể suy rộng tính tuần tự đó thành bảo đảm rằng mọi lambda trong ứng dụng chỉ chạy trên một thread. Nhiều tình huống tạo ra thực thi đồng thời:
+However, you cannot extrapolate that serialization into a guarantee that every lambda in the application runs on a single thread. Many situations introduce concurrent execution:
 
-- `parallel()` chia một luồng thành nhiều rail và `runOn` có thể chạy các rail trên nhiều worker.
-- `flatMap` có thể có nhiều inner Publisher hoạt động cùng lúc; các callback của chúng có thể được thực thi trên các thread khác nhau.
-- Một Publisher có thể được nhiều Subscriber subscribe độc lập; các subscription có thể chạy đồng thời.
-- Nhiều pipeline khác nhau có thể capture cùng một service hoặc object mutable dùng chung.
-- Callback từ event listener hoặc nguồn bên ngoài có thể được gọi bởi nhiều thread.
+- `parallel()` splits a stream into multiple rails, and `runOn` can execute those rails across multiple workers.
+- `flatMap` can have multiple inner Publishers active simultaneously; their callbacks may execute on different threads.
+- A single Publisher can be subscribed to independently by multiple Subscribers; subscriptions can run concurrently.
+- Different pipelines can capture the same shared service or mutable object.
+- Callbacks from event listeners or external sources can be invoked by multiple threads.
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự xen kẽ của các thao tác mà không có cơ chế đồng bộ phù hợp. Một thao tác như `counter++` không phải một bước nguyên tử; về khái niệm nó gồm đọc giá trị, tính giá trị mới và ghi lại. Hai thread có thể cùng đọc một giá trị rồi ghi đè kết quả của nhau.
+A race condition occurs when the result depends on the interleaving order of operations without proper synchronization. An operation like `counter++` is not a single atomic step; conceptually it consists of reading the value, computing the new value, and writing it back. Two threads can read the same value and overwrite each other's result.
 
-Ngoài race condition, còn có vấn đề visibility theo Java Memory Model: nếu một thread ghi trạng thái và thread khác đọc mà không có quan hệ *happens-before* phù hợp, thread đọc không được bảo đảm quan sát giá trị mới nhất. Việc chuyển scheduler hoặc dùng lambda không tự tạo ra cơ chế đồng bộ cho object được chia sẻ.
+Beyond race conditions, there is the Java Memory Model visibility issue: if one thread writes state and another reads it without an appropriate *happens-before* relationship, the reading thread is not guaranteed to observe the latest value. Switching schedulers or using lambdas does not automatically synchronize shared objects.
 
-## Ví dụ lỗi: cập nhật bộ đếm dùng chung trong các rail song song
+## Bug example: updating a shared counter across parallel rails
 
-Đoạn mã sau capture một mảng rồi cập nhật phần tử của nó từ các rail:
+The following code captures an array and updates its element from parallel rails:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -76,15 +76,15 @@ Flux.range(1, 10_000)
 System.out.println("total=" + total[0]);
 ```
 
-Mỗi rail có thể cập nhật `total[0]` trên một worker khác nhau. Phép cộng không nguyên tử nên một số lần cập nhật có thể bị mất. Kết quả có thể khác nhau giữa các lần chạy và không được bảo đảm bằng tổng toán học của dãy.
+Each rail may update `total[0]` on a different worker. Addition is not atomic, so some updates can be lost. The result can vary across runs and is not guaranteed to equal the mathematical sum of the sequence.
 
-Đổi mảng thành `ArrayList<Integer>` rồi gọi `add` từ nhiều rail cũng không giải quyết vấn đề; `ArrayList` không hỗ trợ cập nhật đồng thời. Dùng `HashMap` hoặc object nghiệp vụ mutable tương tự cũng có rủi ro nếu nhiều callback cùng sửa cấu trúc hoặc field bên trong.
+Replacing the array with an `ArrayList<Integer>` and calling `add` from multiple rails does not fix the issue; `ArrayList` does not support concurrent updates. Using a `HashMap` or a similar mutable domain object carries the same risk if multiple callbacks modify its internal structure or fields simultaneously.
 
-Điểm cần sửa là quyền sở hữu trạng thái. Nếu tổng chỉ là kết quả của một phép biến đổi luồng, không cần đặt một accumulator dùng chung bên ngoài lambda. Hãy để pipeline tổng hợp giá trị sau khi các kết quả song song được hợp nhất.
+What needs fixing is state ownership. If the sum is simply the result of transforming a stream, there is no need to place a shared accumulator outside the lambda. Let the pipeline aggregate the values after the parallel results are merged.
 
-## Ưu tiên phép biến đổi bất biến và tổng hợp trong pipeline
+## Prefer immutable transformations and in-pipeline aggregation
 
-Thay vì thay đổi một biến bên ngoài, hãy biến mỗi phần tử thành kết quả mới rồi dùng operator tổng hợp:
+Instead of mutating an external variable, transform each element into a new result and use an aggregation operator:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -98,38 +98,38 @@ Mono<Long> total = Flux.range(1, 10_000)
     .reduce(0L, Long::sum);
 ```
 
-Các phép tính độc lập có thể chạy trên các rail. `sequential()` hợp nhất kết quả thành một Flux; `reduce` phía sau tổng hợp các giá trị theo một chuỗi tín hiệu tuần tự của subscription đó. Không có accumulator mutable dùng chung do lambda bên ngoài quản lý.
+Independent computations run across rails. `sequential()` merges the results into a single Flux; the downstream `reduce` aggregates the values along that subscription's serialized signal sequence. There is no shared mutable accumulator managed by an external lambda.
 
-Với luồng không cần song song, `reduce` cũng là cách rõ ràng để tính tổng:
+For streams that do not require parallelism, `reduce` is also a clean way to compute a sum:
 
 ```java
 Mono<Integer> sum = Flux.range(1, 100)
     .reduce(0, Integer::sum);
 ```
 
-`reduce` giữ accumulator thuộc subscription và phát một kết quả khi nguồn hoàn tất. Nếu cần phát trạng thái tích lũy sau mỗi phần tử, `scan` có thể biểu diễn quá trình đó:
+`reduce` keeps the accumulator scoped to the subscription and emits one result when the source completes. If you need to emit accumulated state after every element, `scan` expresses that process:
 
 ```java
 Flux<Integer> runningTotals = Flux.range(1, 5)
     .scan(0, Integer::sum);
 ```
 
-Kết quả là `0, 1, 3, 6, 10, 15`. Cách viết này diễn tả phép biến đổi trạng thái như một phần của pipeline, dễ kiểm thử hơn việc thay đổi biến bên ngoài trong `doOnNext`.
+The output is `0, 1, 3, 6, 10, 15`. This style expresses state transitions as part of the pipeline, making it easier to test than mutating external variables in `doOnNext`.
 
-Với collection, hãy dùng operator tạo collection theo subscription như `collectList()` khi cần gom dữ liệu hữu hạn:
+For collections, use per-subscription collection operators like `collectList()` when gathering finite data:
 
 ```java
 Mono<List<Order>> allOrders = orderSource()
     .collectList();
 ```
 
-Không nên dùng `collectList()` cho nguồn vô hạn hoặc nguồn có thể phát lượng dữ liệu không giới hạn vì collection sẽ tiếp tục tăng. Nếu cần xử lý theo batch, dùng `buffer` hoặc `window` với giới hạn phù hợp.
+Do not use `collectList()` on infinite sources or sources that can emit unbounded data, because the collection will keep growing. If batch processing is needed, use `buffer` or `window` with appropriate bounds.
 
-## Khi cần bộ đếm dùng chung, chọn primitive đồng bộ hóa
+## When a shared counter is needed, choose synchronization primitives
 
-Đôi khi trạng thái dùng chung là yêu cầu thật, chẳng hạn metric đếm số sự kiện đã xử lý. Khi đó, dùng cấu trúc hỗ trợ cập nhật đồng thời.
+Sometimes shared state is a genuine requirement, such as a metric counting processed events. In that case, use structures that support concurrent updates.
 
-### `AtomicInteger` và `AtomicLong`
+### `AtomicInteger` and `AtomicLong`
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -148,13 +148,13 @@ Flux.range(1, 10_000)
 long count = processed.get();
 ```
 
-`incrementAndGet()` là thao tác nguyên tử, nên các lần tăng đồng thời không ghi đè lẫn nhau. `AtomicLong` phù hợp khi cần một giá trị đếm chính xác được cập nhật qua nhiều thread.
+`incrementAndGet()` is an atomic operation, so concurrent increments do not overwrite one another. `AtomicLong` is suitable when an exact count updated across multiple threads is needed.
 
-Tuy nhiên, atomic không làm cho một chuỗi thao tác tùy ý trở thành transaction. Ví dụ `if (balance.get() >= amount) balance.addAndGet(-amount)` vẫn có thể sai vì kiểm tra và cập nhật là hai thao tác riêng. Với invariant nhiều bước, cần một phép cập nhật nguyên tử phù hợp như `updateAndGet`, khóa hoặc mô hình quản lý trạng thái khác.
+However, atomics do not turn an arbitrary sequence of operations into a transaction. For example, `if (balance.get() >= amount) balance.addAndGet(-amount)` can still fail because the check and the update are two separate operations. For multi-step invariants, use an atomic update such as `updateAndGet`, a lock, or a different state management model.
 
-### `LongAdder` cho metric có nhiều cập nhật đồng thời
+### `LongAdder` for high-contention metrics
 
-Khi có contention cao và mục tiêu là đếm metric, `LongAdder` thường có throughput tốt hơn `AtomicLong` vì nó phân tán cập nhật qua nhiều cell rồi cộng lại khi đọc:
+When contention is high and the goal is counting metrics, `LongAdder` typically offers better throughput than `AtomicLong` because it distributes updates across multiple cells and sums them on read:
 
 ```java
 import java.util.concurrent.atomic.LongAdder;
@@ -168,11 +168,11 @@ eventSource()
 long observedCount = receivedEvents.sum();
 ```
 
-`LongAdder` phù hợp cho thống kê như số sự kiện nhận được, số lần retry hoặc số bản ghi bị bỏ. `sum()` không phải snapshot nguyên tử tuyệt đối trong lúc các thread vẫn cập nhật; nếu cần một giá trị nhất quán tức thời để quyết định nghiệp vụ, hãy chọn cơ chế khác.
+`LongAdder` fits statistics such as received events, retry counts, or dropped records. `sum()` is not a strict atomic snapshot while threads are still updating; if an instantaneously consistent value is required for a business decision, choose another mechanism.
 
-## Collection và map dùng chung cần cấu trúc an toàn luồng
+## Shared collections and maps need thread-safe structures
 
-Nếu nhiều callback cần cập nhật map dùng chung, có thể dùng `ConcurrentHashMap` thay cho `HashMap`:
+If multiple callbacks need to update a shared map, use `ConcurrentHashMap` instead of `HashMap`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -187,9 +187,9 @@ eventSource().subscribe(event ->
 );
 ```
 
-`computeIfAbsent` đảm bảo việc tạo mapping cho một khóa được xử lý an toàn khi nhiều thread cạnh tranh. `LongAdder` xử lý cập nhật bộ đếm cho từng loại sự kiện. Dù vậy, map vẫn có thể tăng không giới hạn nếu số `event.type()` là vô hạn hoặc do dữ liệu đầu vào không được kiểm soát; cấu trúc an toàn luồng không tự giải quyết vòng đời và dung lượng trạng thái.
+`computeIfAbsent` ensures creating a mapping for a key is handled safely when multiple threads contend. `LongAdder` handles counter updates per event type. Even so, the map can still grow unboundedly if the number of `event.type()` values is infinite or driven by uncontrolled input; a thread-safe structure does not automatically manage state lifecycle or capacity.
 
-Nếu cần cập nhật một giá trị theo khóa trong một thao tác nguyên tử, `ConcurrentHashMap.compute` có thể phù hợp:
+If you need to update a value per key in a single atomic operation, `ConcurrentHashMap.compute` can be appropriate:
 
 ```java
 ConcurrentHashMap<String, Integer> attemptsById = new ConcurrentHashMap<>();
@@ -199,11 +199,11 @@ attemptsById.compute(requestId, (key, oldValue) ->
 );
 ```
 
-Hàm remapping của `compute` cần ngắn, không blocking và tránh gọi lại chính map theo cách gây đệ quy hoặc deadlock. Nếu giá trị là object mutable, việc map an toàn không đồng nghĩa mọi thay đổi bên trong object đó cũng an toàn.
+The remapping function in `compute` must be short, non-blocking, and avoid calling back into the same map in a way that causes recursion or deadlock. If the stored values are mutable objects, map thread safety does not mean mutations inside those objects are safe.
 
-## Khóa và `synchronized`: dùng khi cần bảo vệ invariant nhiều bước
+## Locks and `synchronized`: use when protecting multi-step invariants
 
-Khi trạng thái cần duy trì một invariant gồm nhiều field, atomic riêng lẻ có thể không đủ. Có thể dùng `synchronized` để bảo vệ toàn bộ thao tác đọc và ghi:
+When state must preserve an invariant spanning multiple fields, individual atomics may not suffice. You can use `synchronized` to protect the entire read and write operation:
 
 ```java
 final class Inventory {
@@ -227,11 +227,11 @@ final class Inventory {
 }
 ```
 
-Khóa bảo vệ điều kiện kiểm tra và cập nhật như một vùng tới hạn. Tuy nhiên, không nên giữ lock trong lúc gọi API mạng, chờ database hoặc thực hiện công việc lâu. Nếu một callback reactive chạy trên event loop hoặc worker dùng chung mà bị chặn bởi lock, nhiều pipeline khác có thể bị chậm. Cần thiết kế vùng tới hạn ngắn và cân nhắc chuyển mô hình trạng thái sang một actor hoặc một luồng xử lý tuần tự.
+The lock protects the check and update as a critical section. However, do not hold a lock while making network API calls, waiting on a database, or performing long-running work. If a reactive callback running on an event loop or shared worker is blocked by a lock, many other pipelines can stall. Keep critical sections short and consider moving state management to an actor or a serialized processing stream.
 
-## Cô lập trạng thái theo subscription
+## Isolating state per subscription
 
-Nếu mỗi Subscriber cần trạng thái riêng, đừng đặt accumulator trong một object mutable dùng chung bên ngoài Publisher. Hãy tạo trạng thái bên trong factory của `defer` hoặc dùng operator có state theo subscription:
+If each Subscriber needs its own state, do not put the accumulator in a shared mutable object outside the Publisher. Create state inside a `defer` factory or use operators with per-subscription state:
 
 ```java
 Flux<Summary> summaries = Flux.defer(() -> {
@@ -243,13 +243,13 @@ Flux<Summary> summaries = Flux.defer(() -> {
 });
 ```
 
-Mỗi subscription gọi factory và tạo một map mới, nên các subscription không chia sẻ cùng map. Ví dụ này giả định mỗi subscription xử lý tín hiệu tuần tự và `eventSource()` cung cấp một Publisher mới hoặc một nguồn có thể subscribe nhiều lần. Nếu bên trong pipeline có `parallel()` hoặc nhiều callback đồng thời cập nhật `counts`, map cục bộ vẫn có thể gặp race; “cục bộ trong lambda” không đồng nghĩa “một thread duy nhất”.
+Each subscription calls the factory and creates a new map, so subscriptions do not share the same map. This example assumes each subscription processes signals sequentially and `eventSource()` provides a fresh Publisher or a multi-subscribable source. If the pipeline uses `parallel()` or multiple callbacks concurrently update `counts`, the local map can still suffer races; "local to the lambda" does not mean "single-threaded."
 
-Nếu cần state theo từng phần tử và không cần giữ lịch sử, ưu tiên `scan`, `reduce`, `collect` hoặc các operator chuyên biệt. Nếu cần trạng thái qua nhiều subscription, hãy quản lý vòng đời rõ ràng và dùng cấu trúc đồng bộ hóa phù hợp.
+If per-element state is needed without keeping history, prefer `scan`, `reduce`, `collect`, or specialized operators. If state must span multiple subscriptions, manage its lifecycle explicitly and use appropriate synchronization structures.
 
-## `flatMap` và trạng thái mutable được capture
+## `flatMap` and captured mutable state
 
-`flatMap` có thể chạy nhiều inner Publisher đồng thời. Vì vậy, lambda mapper hoặc callback của inner Publisher có thể được thực thi trên các thread khác nhau, tùy nguồn và scheduler:
+`flatMap` can run multiple inner Publishers concurrently. Therefore, the mapper lambda or inner Publisher callbacks can execute on different threads depending on the source and scheduler:
 
 ```java
 List<Result> results = new ArrayList<>();
@@ -261,9 +261,9 @@ requests()
     .block();
 ```
 
-`ArrayList` được capture bởi callback của các inner Publisher. Nếu nhiều inner phát đồng thời, nhiều thread có thể gọi `add` trên cùng một list. Điều này không an toàn và có thể làm hỏng cấu trúc hoặc mất phần tử.
+`ArrayList` is captured by the inner Publishers' callbacks. If multiple inner publishers emit concurrently, multiple threads can call `add` on the same list. This is unsafe and can corrupt the structure or lose elements.
 
-Nếu thật sự cần collection kết quả, hãy để Reactor gom chúng:
+If a collection of results is genuinely needed, let Reactor collect them:
 
 ```java
 Mono<List<Result>> results = requests()
@@ -271,13 +271,13 @@ Mono<List<Result>> results = requests()
     .collectList();
 ```
 
-`collectList()` gom các phần tử thành collection thuộc subscription và chỉ phát list khi nguồn hoàn tất. Giới hạn `8` kiểm soát số inner Publisher hoạt động đồng thời. Nếu thứ tự đầu vào phải được giữ, cân nhắc `concatMap` thay vì `flatMap`.
+`collectList()` gathers elements into a per-subscription collection and emits the list only when the source completes. The limit `8` controls how many inner Publishers run concurrently. If input order must be preserved, consider `concatMap` instead of `flatMap`.
 
-Nếu cần xử lý mỗi kết quả ngay và không cần giữ toàn bộ list, hãy tiếp tục biến đổi hoặc ghi dữ liệu theo từng phần tử. Tránh tích lũy toàn bộ kết quả trong heap khi nguồn có thể lớn hoặc vô hạn.
+If each result can be processed immediately without retaining the entire list, continue transforming or writing data element by element. Avoid accumulating all results on the heap when the source can be large or infinite.
 
-## Chia sẻ một pipeline không đồng nghĩa chia sẻ state an toàn
+## Sharing a pipeline does not mean safe state sharing
 
-Một Publisher có thể được chia sẻ cho nhiều Subscriber bằng `share`, `publish().refCount(...)` hoặc cơ chế tương tự. Nếu lambda upstream capture một object mutable dùng chung, nhiều subscriber hoặc callback vẫn có thể tương tác với object đó theo vòng đời của nguồn. Hãy xác định trạng thái nằm trước hay sau ranh giới chia sẻ.
+A Publisher can be shared across multiple Subscribers via `share`, `publish().refCount(...)`, or similar mechanisms. If an upstream lambda captures a shared mutable object, multiple subscribers or callbacks can still interact with that object according to the source's lifecycle. Determine whether state sits before or after the sharing boundary.
 
 ```java
 AtomicLong totalSeen = new AtomicLong();
@@ -287,30 +287,30 @@ Flux<Event> shared = eventSource()
     .share();
 ```
 
-Ở đây, bộ đếm nằm upstream của `share`, nên nó đếm tín hiệu đi qua nguồn chia sẻ một lần cho mỗi lần phát upstream. Nếu đặt `doOnNext` sau `share`, mỗi Subscriber có thể thực hiện callback riêng cho cùng một sự kiện và bộ đếm tăng theo số lần quan sát downstream. Vị trí operator quyết định ý nghĩa metric, nhưng `AtomicLong` vẫn cần thiết nếu các cập nhật có thể đến đồng thời.
+Here, the counter sits upstream of `share`, so it counts signals passing through the shared source once per upstream emission. If `doOnNext` is placed after `share`, each Subscriber runs its own callback for the same event and the counter increments by the number of downstream observations. Operator placement determines the metric's meaning, while `AtomicLong` remains necessary if updates can arrive concurrently.
 
-Đừng dùng một biến mutable dùng chung để truyền dữ liệu nghiệp vụ giữa các Subscriber. Hãy phát dữ liệu qua Publisher, dùng `Context` cho metadata gắn với subscription khi phù hợp, hoặc dùng kho trạng thái có giao thức đồng bộ rõ ràng.
+Do not use a shared mutable variable to pass business data between Subscribers. Emit data through Publishers, use `Context` for subscription-bound metadata where appropriate, or use a state store with a clear synchronization protocol.
 
-## Side effect trong lambda cần có chủ đích
+## Side effects in lambdas must be intentional
 
-Các operator như `map` và `filter` nên được dùng chủ yếu cho phép biến đổi thuần. Đặt side effect trong `doOnNext` giúp biểu đạt rõ đây là hành động quan sát hoặc tích hợp, nhưng không làm side effect tự động an toàn luồng hay exactly-once.
+Operators such as `map` and `filter` should be used primarily for pure transformations. Placing side effects in `doOnNext` clearly expresses observation or integration, but does not automatically make side effects thread-safe or exactly-once.
 
-Một callback có thể được thực thi lại nếu nguồn được subscribe lại, retry xảy ra hoặc nhiều subscription cùng chạy. Nếu side effect là ghi dữ liệu, gửi thông báo hoặc trừ tiền, cần idempotency key, transaction hoặc cơ chế chống xử lý trùng. Không nên giả định một lambda chỉ chạy một lần vì nó xuất hiện một lần trong mã nguồn.
+A callback can be re-executed if the source is re-subscribed, a retry happens, or multiple subscriptions run concurrently. If the side effect writes data, sends notifications, or charges money, idempotency keys, transactions, or deduplication mechanisms are needed. Do not assume a lambda executes only once just because it appears once in the source code.
 
-Khi side effect cần thực hiện bất đồng bộ và có thể thất bại, hãy biểu diễn nó bằng Publisher trong `flatMap` hoặc `concatMap` thay vì gọi hàm blocking bên trong `doOnNext`:
+When a side effect must execute asynchronously and can fail, represent it as a Publisher inside `flatMap` or `concatMap` instead of making blocking calls inside `doOnNext`:
 
 ```java
 Flux<Void> writes = events()
     .concatMap(event -> repository.save(event).then());
 ```
 
-`concatMap` giữ thứ tự và chỉ tiến tới phần tử tiếp theo khi thao tác lưu hiện tại hoàn tất. Nếu cho phép nhiều thao tác lưu đồng thời, dùng `flatMap` với concurrency phù hợp và bảo đảm repository hỗ trợ mức tải đó.
+`concatMap` preserves order and moves to the next element only after the current save completes. If concurrent saves are allowed, use `flatMap` with an appropriate concurrency limit and ensure the repository supports that load.
 
-## Kiểm thử race condition và tính đúng của trạng thái
+## Testing race conditions and state correctness
 
-Race condition thường khó tái hiện bằng một lần chạy thủ công. Hãy viết test có số lượng phần tử đủ lớn và kiểm tra invariant cần giữ, đồng thời tránh khẳng định rằng một test đơn lẻ chứng minh mã hoàn toàn thread-safe.
+Race conditions are often hard to reproduce with a single manual run. Write tests with sufficiently large element counts and check the invariants that must hold, while avoiding the claim that a single test proves code is completely thread-safe.
 
-Ví dụ kiểm thử bộ đếm nguyên tử trong các rail song song:
+Example testing an atomic counter across parallel rails:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -336,9 +336,9 @@ class SharedStateTest {
 }
 ```
 
-Test xác nhận `AtomicLong` không mất lần tăng trong kịch bản được tạo. Với logic nghiệp vụ phức tạp, hãy kiểm thử invariant như không đặt hàng vượt tồn kho, không xử lý trùng event ID hoặc tổng tiền không âm; kiểm tra cả nhiều subscription và nhiều pipeline cùng truy cập state.
+The test verifies that `AtomicLong` does not lose increments in the constructed scenario. For complex business logic, test invariants such as never overselling inventory, never processing duplicate event IDs, or non-negative totals; test both multiple subscriptions and multiple pipelines accessing the state simultaneously.
 
-Với logic có thể biểu diễn bằng operator thuần, kiểm thử kết quả trực tiếp thường đơn giản hơn:
+For logic expressible with pure operators, testing the output directly is usually simpler:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -356,35 +356,35 @@ class ReductionTest {
 }
 ```
 
-Test thứ hai không cần shared accumulator; kết quả được biểu diễn trực tiếp bởi pipeline. Đây thường là thiết kế dễ kiểm thử và dễ reasoning hơn.
+The second test needs no shared accumulator; the result is expressed directly by the pipeline. This is usually easier to test and reason about.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-**Cho rằng effectively final làm object an toàn luồng.** Quy tắc capture chỉ giới hạn việc gán lại biến tham chiếu; object được tham chiếu vẫn có thể mutable.
+**Assuming effectively final makes an object thread-safe.** The capture rule only restricts reassigning the reference variable; the referenced object can still be mutable.
 
-**Cập nhật array hoặc collection từ nhiều rail.** Các thao tác như `counter[0]++` hoặc `list.add` không tự nguyên tử. Dùng operator tổng hợp hoặc cấu trúc đồng bộ hóa phù hợp.
+**Updating an array or collection from multiple rails.** Operations like `counter[0]++` or `list.add` are not automatically atomic. Use aggregation operators or appropriate synchronization structures.
 
-**Dùng atomic cho invariant nhiều bước.** Atomic bảo vệ thao tác đơn hoặc phép cập nhật được định nghĩa; nó không tự biến chuỗi kiểm tra rồi ghi thành transaction.
+**Using atomics for multi-step invariants.** Atomics protect single operations or defined update functions; they do not automatically turn check-then-write sequences into transactions.
 
-**Nhầm tín hiệu tuần tự với toàn bộ ứng dụng đơn luồng.** Một subscription tuần tự không ngăn các subscription khác, inner Publisher hoặc rail khác chạy đồng thời.
+**Confusing serialized signals with a single-threaded application.** One serialized subscription does not prevent other subscriptions, inner Publishers, or rails from running concurrently.
 
-**Dùng `LongAdder` cho quyết định cần snapshot chính xác.** `LongAdder` phù hợp với metric có contention; `sum()` trong lúc cập nhật không phải snapshot nguyên tử tuyệt đối.
+**Using `LongAdder` for decisions requiring an exact snapshot.** `LongAdder` suits high-contention metrics; `sum()` during concurrent updates is not a strict atomic snapshot.
 
-**Tạo map/list mới trong lambda nhưng vẫn chạy song song.** Trạng thái cục bộ theo subscription có thể an toàn giữa các subscription, nhưng nếu nhiều callback trong cùng subscription cùng sửa nó thì vẫn có race.
+**Creating a new map/list inside a lambda while still running in parallel.** Per-subscription state may be isolated across subscriptions, but if multiple callbacks in the same subscription mutate it concurrently, a race still occurs.
 
-**Đặt side effect trong `map` rồi nghĩ nó chỉ chạy một lần.** Retry, resubscribe hoặc nhiều subscription có thể gọi lại lambda. Thiết kế side effect idempotent và quản lý vòng đời rõ ràng.
+**Putting side effects in `map` and assuming they run once.** Retries, resubscriptions, or multiple subscriptions can invoke the lambda repeatedly. Design idempotent side effects and clear lifecycles.
 
-**Giữ lock khi gọi dịch vụ bên ngoài.** Lock dài có thể chặn worker và làm giảm khả năng đáp ứng của pipeline. Giữ vùng tới hạn ngắn và không thực hiện blocking I/O bên trong khóa.
+**Holding a lock while calling external services.** Long locks can block workers and degrade pipeline responsiveness. Keep critical sections short and never perform blocking I/O inside a lock.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao Java cho phép lambda capture một biến mảng effectively final nhưng vẫn không bảo đảm phần tử mảng an toàn khi nhiều thread cập nhật?
-2. Reactive Streams tuần tự hóa tín hiệu cho một subscription. Vì sao điều đó không bảo vệ object mutable được nhiều subscription hoặc nhiều rail chia sẻ?
-3. Vì sao `counter++` có thể mất cập nhật khi được gọi từ nhiều worker?
-4. Khi nào nên dùng `reduce` hoặc `scan` thay cho biến accumulator bên ngoài lambda?
-5. So sánh `AtomicLong` và `LongAdder`: loại nào phù hợp cho metric có nhiều cập nhật, và loại nào phù hợp hơn khi cần cập nhật nguyên tử một giá trị chính xác?
-6. Vì sao `ConcurrentHashMap` không tự làm object mutable được lưu bên trong map trở nên thread-safe?
-7. Một `flatMap` gọi nhiều inner Publisher và cùng thêm kết quả vào `ArrayList`. Rủi ro nằm ở đâu và có thể thay bằng operator nào?
-8. Vì sao một side effect trong lambda có thể chạy nhiều lần dù biểu thức lambda chỉ được viết một lần?
+1. Why does Java allow a lambda to capture an effectively final array variable while still not guaranteeing array elements are safe when multiple threads update them?
+2. Reactive Streams serializes signals for a single subscription. Why does that not protect a mutable object shared across multiple subscriptions or rails?
+3. Why can `counter++` lose updates when called from multiple workers?
+4. When should you use `reduce` or `scan` instead of an accumulator variable outside the lambda?
+5. Compare `AtomicLong` and `LongAdder`: which fits high-contention metrics, and which fits atomic updates to an exact value?
+6. Why does `ConcurrentHashMap` not automatically make mutable objects stored inside the map thread-safe?
+7. A `flatMap` invokes multiple inner Publishers that all add results to an `ArrayList`. Where is the risk, and which operator can replace it?
+8. Why can a side effect inside a lambda execute multiple times even though the lambda expression is written only once?
 
-Khi xác định rõ ai sở hữu trạng thái, trạng thái tồn tại trong bao lâu và callback nào có thể chạy đồng thời, bạn có thể ưu tiên dữ liệu bất biến cùng các operator tổng hợp, chỉ dùng atomic hoặc collection đồng bộ hóa khi thật sự cần chia sẻ, và tránh race condition trong pipeline reactive.
+When you clearly define who owns state, how long state lives, and which callbacks can run concurrently, you can favor immutable data and aggregation operators, reach for atomics or synchronized collections only when sharing is genuinely needed, and avoid race conditions in reactive pipelines.

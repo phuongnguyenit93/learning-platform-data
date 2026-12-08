@@ -1,101 +1,101 @@
-# Không truyền secret qua query hoặc log
+# Do Not Pass Secrets in Query Strings or Logs
 
-API thường cần credential để xác thực caller: API key, access token, refresh token, session cookie, mật khẩu, OTP hoặc chữ ký webhook. Những giá trị này phải được gửi qua một kênh phù hợp và được giữ kín trong suốt vòng đời xử lý. Đưa secret vào URL query hoặc ghi nguyên secret vào log là hai lỗi phổ biến khiến credential bị lộ dù request vẫn dùng HTTPS và hệ thống có authentication.
+APIs often need credentials to authenticate callers: API keys, access tokens, refresh tokens, session cookies, passwords, OTPs, or webhook signatures. These values must be transmitted over an appropriate channel and kept confidential throughout processing. Placing secrets in URL queries or writing raw secrets to logs are two common mistakes that expose credentials even when requests use HTTPS and the system has authentication.
 
-Ví dụ không an toàn:
+Insecure example:
 
 ```http
 GET /api/orders?access_token=eyJhbGciOi... HTTP/1.1
 Host: api.example.com
 ```
 
-Hoặc log nguyên request:
+Or logging the raw request:
 
 ```text
 GET /api/orders?api_key=sk_live_example123
 Authorization: Bearer eyJhbGciOi...
 ```
 
-URL có thể xuất hiện trong browser history, reverse proxy access log, API gateway, APM, analytics, error report và header `Referer`. Log thường được sao chép qua nhiều hệ thống, lưu lâu và được nhiều nhóm truy cập. Một secret bị lộ ở bất kỳ điểm nào có thể cho phép người khác mạo danh caller cho đến khi credential hết hạn hoặc bị thu hồi.
+URLs can appear in browser history, reverse proxy access logs, API gateways, APMs, analytics, error reports, and the `Referer` header. Logs are often copied across many systems, retained for long periods, and accessed by many teams. A secret exposed at any point allows someone else to impersonate the caller until the credential expires or is revoked.
 
-Trong API Security, secret cần được truyền qua header hoặc body phù hợp với giao thức, còn log phải được thiết kế theo nguyên tắc allowlist và giảm thiểu dữ liệu. HTTPS bảo vệ dữ liệu trên đường truyền; nó không tự xóa secret khỏi URL, log, trace, browser hay hệ thống giám sát sau khi request đã đến.
+In API Security, secrets must be transmitted via protocol-appropriate headers or bodies, and logs must be designed using allowlists and data minimization. HTTPS protects data in transit; it does not automatically strip secrets from URLs, logs, traces, browsers, or monitoring systems after the request arrives.
 
-## 1. Secret là gì và vì sao cần bảo vệ?
+## 1. What Is a Secret and Why Must It Be Protected?
 
-Secret là dữ liệu mà người nắm giữ có thể dùng để chứng minh danh tính, thực hiện quyền hoặc tạo chữ ký được hệ thống tin cậy. Ví dụ:
+A secret is data that a holder can use to prove identity, exercise permissions, or generate signatures trusted by the system. Examples:
 
-- API key và client secret.
-- OAuth access token, refresh token và authorization code.
-- Session ID hoặc cookie xác thực.
-- Mật khẩu, OTP, recovery code và password reset token.
-- Private key, shared signing key và webhook HMAC secret.
-- Database password, cloud credential và service account key.
-- Presigned URL hoặc link chứa capability cho phép đọc/ghi tài nguyên.
+- API keys and client secrets.
+- OAuth access tokens, refresh tokens, and authorization codes.
+- Session IDs or authentication cookies.
+- Passwords, OTPs, recovery codes, and password reset tokens.
+- Private keys, shared signing keys, and webhook HMAC secrets.
+- Database passwords, cloud credentials, and service account keys.
+- Presigned URLs or capability links granting read/write access to resources.
 
-Không phải mọi ID đều là secret. `client_id`, `key_id` hoặc resource ID có thể không đủ để xác thực nếu được thiết kế đúng. Tuy nhiên, chúng vẫn có thể là dữ liệu nhạy cảm hoặc hỗ trợ enumeration; cần phân loại theo threat model thay vì tự động coi mọi identifier là public.
+Not every ID is a secret. `client_id`, `key_id`, or resource IDs may not suffice for authentication if properly designed. However, they can still be sensitive data or facilitate enumeration; classify them per the threat model rather than automatically treating every identifier as public.
 
-Một giá trị cần được xem là secret nếu người có được nó có thể dùng trực tiếp để truy cập, ký request, reset credential hoặc vượt qua một bước xác minh. Khi chưa chắc, xử lý theo mức bảo vệ cao hơn cho đến khi owner xác định rõ.
+A value must be treated as a secret if someone holding it can directly use it to access resources, sign requests, reset credentials, or bypass a verification step. When uncertain, apply the higher protection level until the owner clarifies.
 
-## 2. Vì sao không đặt secret trong URL query?
+## 2. Why Not Put Secrets in URL Queries?
 
-URL thường được truyền qua nhiều thành phần ngoài phạm vi xử lý của API. Query string có thể bị ghi hoặc sao chép ở các nơi sau:
+URLs routinely pass through many components outside the API's processing scope. Query strings can be recorded or copied in the following places:
 
-- Browser history, bookmark, tab synchronization và crash report.
-- Reverse proxy, load balancer, CDN, WAF và API gateway access log.
-- Web server access log và framework request log.
-- APM agent, distributed tracing, error monitoring và support dump.
-- Analytics, click tracking, link preview và hệ thống kiểm tra URL.
-- Header `Referer` khi trình duyệt điều hướng hoặc tải tài nguyên khác.
-- Ticket hỗ trợ, chat, email hoặc screenshot mà người dùng chia sẻ.
+- Browser history, bookmarks, tab synchronization, and crash reports.
+- Reverse proxy, load balancer, CDN, WAF, and API gateway access logs.
+- Web server access logs and framework request logs.
+- APM agents, distributed tracing, error monitoring, and support dumps.
+- Analytics, click tracking, link previews, and URL inspection systems.
+- The `Referer` header when a browser navigates or loads other resources.
+- Support tickets, chats, emails, or screenshots shared by users.
 
-Một số thành phần chỉ ghi path và query chứ không ghi request body. Do đó, secret trong query có thể bị lưu ngay cả khi ứng dụng không chủ động log request. Khi URL được đưa vào trace hoặc exception message, secret còn có thể xuất hiện ở hệ thống thứ ba.
+Some components record only the path and query rather than the request body. Thus, secrets in query strings can be stored even when the application does not actively log requests. When URLs are included in traces or exception messages, secrets can also appear in third-party systems.
 
-### 2.1. HTTPS không giải quyết rò rỉ URL
+### 2.1. HTTPS Does Not Solve URL Leakage
 
-HTTPS/TLS mã hóa dữ liệu khi truyền giữa hai đầu kết nối. Tuy nhiên:
+HTTPS/TLS encrypts data in transit between the two endpoints of a connection. However:
 
-- Browser biết URL trước khi mã hóa và có thể lưu nó vào history.
-- TLS termination tại CDN, gateway hoặc load balancer giải mã request; tầng đó có thể ghi URL vào log.
-- API server nhận được URL ở dạng có thể đọc và có thể log nó.
-- Client, proxy hoặc APM có thể lưu URL sau khi request đã kết thúc.
+- The browser knows the URL before encryption and can save it to history.
+- TLS termination at a CDN, gateway, or load balancer decrypts the request; that layer can write the URL to logs.
+- The API server receives the URL in readable form and may log it.
+- Clients, proxies, or APMs may retain the URL after the request completes.
 
-HTTPS vẫn bắt buộc để bảo vệ credential trên đường truyền. Nhưng nó không biến query string thành nơi an toàn để đặt secret.
+HTTPS remains mandatory to protect credentials in transit. However, it does not turn query strings into a safe place for secrets.
 
-### 2.2. Query string có thể đi vào Referer
+### 2.2. Query Strings Can Flow Into Referer
 
-Khi browser tải link hoặc tài nguyên khác, nó có thể gửi URL của trang hiện tại trong header `Referer`. Chính sách mặc định của nhiều browser hiện đại thường giới hạn thông tin khi đi cross-origin, nhưng URL đầy đủ vẫn có thể xuất hiện trong một số điều hướng cùng origin hoặc theo policy tùy chỉnh. Không nên dựa vào hành vi mặc định để bảo vệ secret.
+When a browser loads a link or another resource, it may send the current page's URL in the `Referer` header. Default policies in many modern browsers limit information sent cross-origin, yet the full URL can still appear in certain same-origin navigations or under custom policies. Do not rely on default browser behavior to protect secrets.
 
-Trang có URL chứa secret mà tải analytics, ảnh, script hoặc link ngoài có thể vô tình phát tán URL. `Referrer-Policy: no-referrer` là biện pháp giảm rủi ro cho một số luồng browser, nhưng không thay thế việc loại secret khỏi URL.
+A page whose URL contains a secret and loads analytics, images, scripts, or external links can inadvertently broadcast the URL. `Referrer-Policy: no-referrer` mitigates risk for certain browser flows, but it does not replace removing secrets from URLs.
 
-### 2.3. Secret trong path cũng là vấn đề
+### 2.3. Secrets in Paths Are Also a Problem
 
-Không đặt token hoặc API key trong path segment như:
+Do not place tokens or API keys in path segments such as:
 
 ```text
 /download/eyJhbGciOiJIUzI1NiJ9.secret.signature
 /api/key/sk_live_example123/orders
 ```
 
-Path cũng thường được ghi trong access log, trace, proxy và browser history. Dùng header hoặc body phù hợp với giao thức thay vì chuyển secret từ query sang path.
+Paths are also commonly recorded in access logs, traces, proxies, and browser history. Use protocol-appropriate headers or bodies instead of moving secrets from queries into paths.
 
-## 3. Kênh truyền credential phù hợp
+## 3. Appropriate Credential Transmission Channels
 
-Chọn kênh theo loại client và giao thức. Không có một vị trí duy nhất phù hợp cho mọi loại secret.
+Choose the channel based on client type and protocol. There is no single location suited for every kind of secret.
 
-| Loại credential / tình huống | Cách truyền ưu tiên | Lưu ý bảo mật |
+| Credential Type / Scenario | Preferred Transmission Method | Security Notes |
 | --- | --- | --- |
-| OAuth access token cho API | `Authorization: Bearer ...` | Chỉ qua HTTPS; không đưa token vào URL; kiểm tra issuer, audience, expiry và scope. |
-| API key cho service integration | Header như `X-API-Key` hoặc cơ chế auth chuẩn của nền tảng | Key phải có scope, owner, quota và khả năng rotate/revoke. |
-| Username/password hoặc OTP | Request body của endpoint xác thực qua HTTPS | Không log body; không dùng GET; giới hạn retry và chống brute force. |
-| Session authentication trên browser | Cookie `Secure`, `HttpOnly`, `SameSite` phù hợp | Có CSRF protection cho request thay đổi trạng thái. |
-| OAuth client secret | Secret manager phía backend trong client authentication | Không nhúng vào mobile app, SPA hoặc JavaScript chạy trong browser. |
-| Webhook signing secret | Lưu ở secret manager; dùng để verify HMAC phía receiver | Không gửi secret qua webhook; chỉ gửi signature/timestamp theo contract. |
-| mTLS private key | Keystore/HSM hoặc workload identity | Không truyền private key trong request hoặc log. |
-| File download capability | Authenticated endpoint hoặc presigned URL có giới hạn | Presigned URL là bearer capability; phải xử lý như secret nếu dùng. |
+| OAuth access token for API | `Authorization: Bearer ...` | Over HTTPS only; never put tokens in URLs; verify issuer, audience, expiry, and scope. |
+| API key for service integration | Header such as `X-API-Key` or standard platform auth mechanism | Key must have scope, owner, quota, and rotate/revoke capability. |
+| Username/password or OTP | Request body of authentication endpoint over HTTPS | Do not log body; do not use GET; rate-limit retries and protect against brute force. |
+| Browser session authentication | Cookie with `Secure`, `HttpOnly`, appropriate `SameSite` | Include CSRF protection for state-changing requests. |
+| OAuth client secret | Backend secret manager in client authentication | Never embed in mobile apps, SPAs, or browser-executed JavaScript. |
+| Webhook signing secret | Stored in secret manager; used to verify HMAC on receiver side | Never send secret in webhook; send only signature/timestamp per contract. |
+| mTLS private key | Keystore/HSM or workload identity | Never transmit private keys in requests or logs. |
+| File download capability | Authenticated endpoint or bounded presigned URL | A presigned URL is a bearer capability; treat as a secret if used. |
 
-### 3.1. Authorization header cho bearer token
+### 3.1. Authorization Header for Bearer Tokens
 
-Với OAuth bearer token, cách phổ biến là:
+For OAuth bearer tokens, the common approach is:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -104,13 +104,13 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ```
 
-Resource server cần xác minh chữ ký hoặc introspection theo mô hình token, issuer, audience, thời hạn và quyền. Header `Authorization` vẫn là secret và có thể bị log nếu gateway/APM ghi toàn bộ header; phải cấu hình redaction ở mọi tầng.
+The resource server must verify signatures or introspection per token model, issuer, audience, lifetime, and permissions. The `Authorization` header is still a secret and can be logged if gateways/APMs record all headers; redaction must be configured at every layer.
 
-RFC 6750 khuyến nghị không sử dụng URI query parameter để truyền bearer token vì URL có thể bị ghi lại. Dùng Authorization header theo profile được áp dụng.
+RFC 6750 recommends against using URI query parameters to transmit bearer tokens because URLs can be logged. Use the Authorization header per the applicable profile.
 
-### 3.2. API key trong header
+### 3.2. API Keys in Headers
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/reports HTTP/1.1
@@ -119,13 +119,13 @@ X-API-Key: <API_KEY>
 Accept: application/json
 ```
 
-Nếu API dùng `Authorization` cho API key hoặc một scheme riêng, tuân theo contract nhất quán. Header không tự làm key an toàn: key vẫn phải được gửi qua TLS, không được đưa vào log, phải có scope/quota và cần quy trình rotate/revoke.
+If an API uses `Authorization` for API keys or a custom scheme, follow a consistent contract. A header does not make a key safe by itself: the key must still be sent over TLS, omitted from logs, scoped/quotaed, and backed by rotate/revoke procedures.
 
-Không dùng custom header để thay thế OAuth khi hệ thống cần user delegation, audience, scope hoặc token lifecycle. Chọn cơ chế xác thực theo loại caller và quyền cần cấp.
+Do not use custom headers as a replacement for OAuth when the system needs user delegation, audiences, scopes, or token lifecycles. Choose the authentication mechanism based on caller type and required permissions.
 
-### 3.3. Credential trong request body
+### 3.3. Credentials in Request Bodies
 
-Endpoint đăng nhập hoặc đổi credential thường nhận password/OTP trong body qua HTTPS:
+Login or credential-change endpoints typically receive passwords/OTPs in the body over HTTPS:
 
 ```http
 POST /api/session HTTP/1.1
@@ -138,85 +138,85 @@ Content-Type: application/json
 }
 ```
 
-Body tránh được nhiều loại URL leakage nhưng không tự an toàn. Middleware, debug logger, request recorder hoặc APM có thể capture body. Chỉ log metadata đã allowlist; tắt body capture cho endpoint xác thực và dữ liệu nhạy cảm. Không ghi password/OTP vào exception message hoặc validation error.
+Bodies avoid many URL leakage vectors but are not automatically safe. Middleware, debug loggers, request recorders, or APMs may capture bodies. Log only allowlisted metadata; disable body capture for authentication endpoints and sensitive data. Never include passwords/OTPs in exception messages or validation errors.
 
-### 3.4. Cookie cho browser
+### 3.4. Cookies for Browsers
 
-Với session-based browser API, server có thể gửi:
+For session-based browser APIs, the server can send:
 
 ```http
 Set-Cookie: __Host-SESSION=<OPAQUE_SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie xác thực phải có `Secure`, `HttpOnly` và `SameSite` phù hợp. Browser tự động gửi cookie nên cần CSRF protection cho thao tác thay đổi trạng thái. Không log `Cookie` hoặc `Set-Cookie`; session ID là credential dù không có tên gọi “token”.
+Authentication cookies must have `Secure`, `HttpOnly`, and an appropriate `SameSite`. Browsers send cookies automatically, so CSRF protection is needed for state-changing operations. Never log `Cookie` or `Set-Cookie`; a session ID is a credential even without "token" in its name.
 
-## 4. Không truyền secret qua query trong các luồng đặc biệt
+## 4. Avoiding Secrets in Queries in Special Flows
 
-Một số integration cũ cho phép `?api_key=...`, `?access_token=...` hoặc `?password=...`. Cần loại bỏ theo lộ trình:
+Some legacy integrations permit `?api_key=...`, `?access_token=...`, or `?password=...`. Phase them out on a roadmap:
 
-1. Inventory endpoint/client đang dùng query credential.
-2. Phát hành cơ chế header hoặc cookie/body tương thích.
-3. Cập nhật SDK, sample code, documentation và gateway policy.
-4. Theo dõi request cũ bằng metric không chứa giá trị secret.
-5. Cảnh báo consumer, đặt thời hạn ngừng query authentication.
-6. Từ chối query credential sau sunset và rotate key có nguy cơ đã bị lộ.
+1. Inventory endpoints/clients using query credentials.
+2. Release compatible header or cookie/body mechanisms.
+3. Update SDKs, sample code, documentation, and gateway policies.
+4. Track legacy requests using metrics containing no secret values.
+5. Warn consumers and set a sunset deadline for query authentication.
+6. Reject query credentials after sunset and rotate potentially exposed keys.
 
-Không ghi lại giá trị query để tìm client cũ. Có thể ghi route template, tên parameter đã chuẩn hóa (ví dụ `credential_parameter_present=true`), client reference đã xác minh và status; tuyệt đối không ghi giá trị parameter.
+Do not log query values to find legacy clients. You may log the route template, normalized parameter name (e.g., `credential_parameter_present=true`), verified client reference, and status; strictly never log the parameter value.
 
-### 4.1. Trường hợp presigned URL
+### 4.1. The Presigned URL Case
 
-Object storage thường hỗ trợ presigned URL chứa signature, expiry và các query parameter cho phép tải lên hoặc tải xuống trong thời gian giới hạn. Đây là ngoại lệ có chủ đích với mô hình capability URL: ai có URL có thể sử dụng quyền được cấp cho đến khi URL hết hạn hoặc bị vô hiệu hóa theo cơ chế của storage.
+Object storage often supports presigned URLs containing signatures, expiry, and query parameters permitting uploads or downloads for a limited time. This is an intentional exception using the capability URL model: anyone holding the URL can exercise its granted permissions until it expires or is invalidated via storage mechanisms.
 
-Nếu phải dùng presigned URL:
+If presigned URLs must be used:
 
-- Giới hạn đúng object/key, HTTP method, thời hạn và content constraints cần thiết.
-- Dùng TTL ngắn nhất phù hợp nghiệp vụ; không cấp URL có quyền rộng hoặc thời hạn dài tùy tiện.
-- Không log full URL ở application, gateway, CDN, analytics, tracing hoặc support tooling.
-- Redact toàn bộ query string của URL ký trong log; chỉ giữ object reference nội bộ và request ID.
-- Không gửi URL qua kênh công khai hoặc đưa vào telemetry/error message.
-- Hạn chế referrer bằng `Referrer-Policy: no-referrer` cho trang/luồng sử dụng URL nếu phù hợp.
-- Kiểm tra policy của object storage về versioning, overwrite, content type, size và quyền truy cập.
-- Audit việc tạo/cấp URL bằng actor, object reference, method, expiry và policy; không lưu signature.
+- Restrict strictly to the needed object/key, HTTP method, lifetime, and content constraints.
+- Use the shortest TTL suited to the business flow; never issue broadly scoped or arbitrarily long-lived URLs.
+- Never log full URLs in applications, gateways, CDNs, analytics, tracing, or support tooling.
+- Redact the entire query string of signed URLs in logs; keep only the internal object reference and request ID.
+- Never send URLs over public channels or put them into telemetry/error messages.
+- Restrict referrers using `Referrer-Policy: no-referrer` for pages/flows using the URL where appropriate.
+- Review object storage policies for versioning, overwrites, content type, size, and access control.
+- Audit URL generation/issuance by actor, object reference, method, expiry, and policy; never store the signature.
 
-Presigned URL thường có thể được dùng nhiều lần cho đến khi hết hạn tùy provider; không giả định nó là one-time token. Nếu cần khả năng thu hồi tức thời, cân nhắc authenticated proxy/download service hoặc cơ chế cấp capability có trạng thái và revoke được.
+Presigned URLs can often be used multiple times until expiration depending on the provider; do not assume they are one-time tokens. If immediate revocation is needed, consider an authenticated proxy/download service or a stateful, revocable capability mechanism.
 
-### 4.2. OAuth authorization code trong redirect callback
+### 4.2. OAuth Authorization Codes in Redirect Callbacks
 
-OAuth 2.0 Authorization Code flow thường trả authorization code qua redirect URI; với response mode mặc định, code có thể nằm trong query string. Đây là dữ liệu nhạy cảm có thời hạn ngắn và chỉ được dùng một lần theo contract, nhưng nó khác với access token hoặc client secret. Không tự ý thay đổi protocol để “xóa query” nếu authorization server và client chưa hỗ trợ phương thức khác.
+The OAuth 2.0 Authorization Code flow commonly returns the authorization code via redirect URI; under the default response mode, the code may appear in the query string. This is short-lived sensitive data usable only once per contract, though it differs from an access token or client secret. Do not arbitrarily alter the protocol to "strip queries" if the authorization server and client do not support an alternative method.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Dùng Authorization Code + PKCE, kiểm tra `state` và ràng buộc redirect URI chính xác.
-- Đổi code lấy token ngay ở callback và không log giá trị `code`, `state` hoặc token response.
-- Nếu authorization server hỗ trợ `response_mode=form_post` và client phù hợp, có thể dùng POST callback để tránh code nằm trong URL; vẫn phải tắt body logging.
-- Giữ callback page tối giản, không tải analytics, script hoặc tài nguyên bên thứ ba trước khi xử lý callback.
-- Đặt `Referrer-Policy: no-referrer` và `Cache-Control: no-store` cho callback response phù hợp.
-- Sau khi xử lý, redirect đến URL sạch không còn code/state; không đưa code vào exception, trace hoặc support ticket.
+- Use Authorization Code + PKCE, verify `state`, and enforce exact redirect URI binding.
+- Exchange the code for tokens immediately on callback and never log `code`, `state`, or token response values.
+- If the authorization server supports `response_mode=form_post` and the client suits it, POST callbacks can keep the code out of URLs; body logging must still be disabled.
+- Keep the callback page minimal, loading no analytics, scripts, or third-party resources before processing the callback.
+- Set `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on callback responses as appropriate.
+- After processing, redirect to a clean URL without code/state; never put codes into exceptions, traces, or support tickets.
 
-Authorization code vẫn cần được redact khỏi access log, gateway, APM và browser telemetry. PKCE, state và thời hạn ngắn giảm khả năng sử dụng code bị lộ; chúng không phải lý do để ghi code vào log.
+Authorization codes still need redaction from access logs, gateways, APMs, and browser telemetry. PKCE, `state`, and short lifetimes limit abuse of an exposed code; they are not an excuse to log codes.
 
-## 5. Vì sao log thường làm secret bị lộ?
+## 5. Why Do Logs Often Expose Secrets?
 
-Logging middleware thường được cấu hình để ghi “toàn bộ request” nhằm debug: method, full URL, headers, body và response. Cách làm này tiện khi phát triển nhưng nguy hiểm ở production vì request có thể chứa credential, PII, dữ liệu thanh toán hoặc payload nghiệp vụ.
+Logging middleware is often configured to record the "full request" for debugging: method, full URL, headers, body, and response. This is convenient in development but dangerous in production because requests can carry credentials, PII, payment data, or business payloads.
 
-Secret có thể xuất hiện trong:
+Secrets can appear in:
 
-- Access log có `$request`, `$request_uri`, query string hoặc full URL.
-- Gateway log ghi toàn bộ header `Authorization`, `Cookie` hoặc custom API key.
-- Application log ghi request object bằng `toString()`.
-- Exception log chứa URL có query, request body hoặc downstream error.
-- APM agent capture request/response headers và body.
-- Distributed trace lưu `url.full`, `url.query` hoặc HTTP header attributes.
-- Audit event lưu raw request để “giữ bằng chứng”.
-- Log shipper, SIEM, data lake, archive và backup sao chép log sang nhiều vùng.
+- Access logs recording `$request`, `$request_uri`, query strings, or full URLs.
+- Gateway logs recording full `Authorization`, `Cookie`, or custom API key headers.
+- Application logs printing request objects via `toString()`.
+- Exception logs containing URLs with queries, request bodies, or downstream errors.
+- APM agents capturing request/response headers and bodies.
+- Distributed traces storing `url.full`, `url.query`, or HTTP header attributes.
+- Audit events saving raw requests to "preserve evidence".
+- Log shippers, SIEMs, data lakes, archives, and backups replicating logs across regions.
 
-Log có thể có retention dài hơn token lifetime. Một access token hết hạn không có nghĩa log chứa nó đã biến mất; refresh token, API key hoặc private key có thể còn hiệu lực lâu hơn nhiều.
+Logs may have longer retention than token lifetimes. An expired access token does not mean logs containing it vanish; refresh tokens, API keys, or private keys can remain valid far longer.
 
-## 6. Thiết kế logging theo allowlist
+## 6. Designing Allowlist-Based Logging
 
-Ưu tiên xác định rõ những trường được phép ghi thay vì ghi tất cả rồi cố che một vài trường. Allowlist giảm nguy cơ bỏ sót header hoặc field mới khi API được mở rộng.
+Prefer explicitly defining which fields are permitted to be logged rather than logging everything and trying to mask a few fields. Allowlists reduce the risk of missing new headers or fields as APIs grow.
 
-Một structured log an toàn có thể gồm:
+A safe structured log might include:
 
 ```json
 {
@@ -234,35 +234,35 @@ Một structured log an toàn có thể gồm:
 }
 ```
 
-Các trường trên giúp điều tra request mà không cần lưu credential hoặc raw URL. `client_ref` phải là định danh ứng dụng đã được xác minh, không phải giá trị tùy ý do caller gửi. `request_id` dùng để nối log/trace, không dùng làm metric label có cardinality cao.
+These fields support request investigation without storing credentials or raw URLs. `client_ref` must be a verified application identifier, not an arbitrary caller-supplied value. `request_id` links logs/traces and should not be used as a high-cardinality metric label.
 
-### 6.1. Các trường không được log nguyên vẹn
+### 6.1. Fields That Must Never Be Logged Verbatim
 
-Danh sách cần chặn hoặc redact tối thiểu:
+Minimum list to block or redact:
 
-| Nguồn | Trường/giá trị cần bảo vệ |
+| Source | Fields/Values to Protect |
 | --- | --- |
-| HTTP headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`, `X-Auth-Token`, header chứa signature hoặc credential tùy chỉnh. |
-| Query string | `access_token`, `refresh_token`, `api_key`, `key`, `token`, `password`, `secret`, `client_secret`, `code`, `otp`, `signature`, `X-Amz-Signature` và parameter nhạy cảm theo contract. |
-| Request/response body | Password, OTP, recovery code, token, session ID, private key, payment data và PII không cần cho log. |
-| URL/path | Token hoặc capability đặt trong path; signed URL; query string đầy đủ. |
-| Exception/debug | Request/response object, SQL bind có secret, downstream URL hoặc error message chứa credential. |
+| HTTP headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`, `X-Auth-Token`, headers containing signatures or custom credentials. |
+| Query string | `access_token`, `refresh_token`, `api_key`, `key`, `token`, `password`, `secret`, `client_secret`, `code`, `otp`, `signature`, `X-Amz-Signature`, and contract-defined sensitive parameters. |
+| Request/response body | Passwords, OTPs, recovery codes, tokens, session IDs, private keys, payment data, and PII unnecessary for logs. |
+| URL/path | Tokens or capabilities embedded in paths; signed URLs; full query strings. |
+| Exception/debug | Request/response objects, SQL binds containing secrets, downstream URLs, or error messages containing credentials. |
 
-Tên header/query cần được chuẩn hóa không phân biệt chữ hoa/thường. Cần xử lý percent-encoding, duplicate parameter và tên alias theo contract. Tuy nhiên, allowlist trường được ghi vẫn an toàn hơn phụ thuộc hoàn toàn vào danh sách blacklist.
+Header/query names must be normalized case-insensitively. Handle percent-encoding, duplicate parameters, and contract aliases. Still, an allowlist of logged fields remains safer than relying solely on blocklists.
 
-### 6.2. Redact hay drop?
+### 6.2. Redact or Drop?
 
-Có thể thay giá trị nhạy cảm bằng `[REDACTED]`, nhưng cần cân nhắc:
+Sensitive values can be replaced with `[REDACTED]`, with caveats:
 
-- Với secret, thường nên loại bỏ hoàn toàn hoặc thay bằng marker cố định; không lưu một phần token để tránh lộ cấu trúc hoặc entropy.
-- Không hash secret bằng hash không khóa rồi dùng làm định danh nếu secret có entropy thấp; attacker có thể dò offline. Nếu cần đối chiếu, dùng HMAC key riêng và bảo vệ key đó.
-- Không log prefix/suffix của API key trừ khi có quy trình an toàn đã đánh giá; một số key có cấu trúc dễ suy ra.
-- Redaction phải diễn ra trước khi log được serialize hoặc gửi đến exporter, không chỉ che ở giao diện dashboard.
-- Nếu không thể bảo đảm redaction cho một loại payload, tắt body logging ở endpoint đó.
+- For secrets, it is usually best to drop them completely or replace with a fixed marker; avoid keeping partial tokens to prevent leaking structure or entropy.
+- Do not hash secrets with an unkeyed hash for use as identifiers if the secret has low entropy; attackers can brute-force offline. If correlation is required, use a separate HMAC key and protect that key.
+- Do not log API key prefixes/suffixes unless safely evaluated; some keys have predictable structures.
+- Redaction must occur before logs are serialized or sent to exporters, not merely masked in a dashboard UI.
+- If redaction cannot be guaranteed for a payload type, disable body logging on that endpoint.
 
-## 7. Redaction phải áp dụng ở mọi tầng
+## 7. Redaction Must Apply at Every Layer
 
-Không thể chỉ cấu hình application logger rồi cho rằng secret đã an toàn. Request thường đi qua nhiều thành phần và mỗi nơi có logging riêng.
+You cannot configure only the application logger and assume secrets are safe. Requests traverse multiple components, each with its own logging.
 
 ```mermaid
 flowchart LR
@@ -274,28 +274,28 @@ flowchart LR
     E --> G[Log Collector / SIEM]
 ```
 
-Tại mỗi tầng cần xác định:
+At each layer, determine:
 
-- Access log có ghi query string hoặc full URL không?
-- Header nào được capture và có allowlist/redaction không?
-- Request/response body có được ghi không?
-- Exception và trace attribute có chứa URL hoặc credential không?
-- Log được gửi đến đâu, ai có quyền đọc, retention bao lâu và backup ra sao?
-- Có cơ chế test tự động để phát hiện secret xuất hiện trong output không?
+- Do access logs record query strings or full URLs?
+- Which headers are captured and is there an allowlist/redaction?
+- Are request/response bodies logged?
+- Do exceptions and trace attributes contain URLs or credentials?
+- Where are logs shipped, who has read access, how long is retention, and how are backups handled?
+- Are there automated tests to detect secrets appearing in output?
 
-Nếu gateway đã redact header nhưng APM agent trong application tự capture `Authorization`, secret vẫn bị lộ. Nếu application đã tắt query logging nhưng CDN access log giữ full URL, rủi ro vẫn tồn tại.
+If the gateway redacts headers yet an in-application APM agent captures `Authorization`, the secret still leaks. If the application disables query logging yet CDN access logs retain full URLs, risk persists.
 
-### 7.1. Reverse proxy và web server
+### 7.1. Reverse Proxies and Web Servers
 
-Kiểm tra format access log để tránh các biến thể ghi full request URI. Ví dụ với Nginx, `$request` và `$request_uri` có thể chứa query; `$uri` thường là normalized URI không gồm query. Tuy nhiên, không nên thay thế máy móc mà cần xác nhận format thực tế, rewrite behavior và module đang dùng. Có thể log method, normalized path, status, request time và upstream time; không log query hoặc credential header.
+Check access log formats to avoid variables that write full request URIs. For instance, in Nginx, `$request` and `$request_uri` can include queries; `$uri` is typically the normalized URI without query parameters. However, do not swap variables mechanically without confirming actual format, rewrite behavior, and active modules. You can log method, normalized path, status, request time, and upstream time; do not log queries or credential headers.
 
-Ở API gateway/CDN, cấu hình log field allowlist. Tắt capture raw query hoặc dùng parameter redaction nếu nền tảng hỗ trợ. Không export toàn bộ header để tiện debug production.
+At the API gateway/CDN, configure log field allowlists. Disable raw query capture or use parameter redaction if supported by the platform. Do not export all headers for production debugging convenience.
 
-### 7.2. Application logger
+### 7.2. Application Loggers
 
-Không log `HttpServletRequest`, request DTO hoặc toàn bộ header map bằng `toString()`. Tạo log event với trường đã chọn. Tránh log body trong `OncePerRequestFilter` hoặc interceptor mặc định; nếu cần debug payload, chỉ dùng fixture giả trong môi trường local/test và không bật ở production.
+Never log `HttpServletRequest`, request DTOs, or entire header maps using `toString()`. Construct log events from explicitly chosen fields. Avoid logging bodies in `OncePerRequestFilter` or default interceptors; if debugging payloads is needed, use dummy fixtures in local/test environments only and keep disabled in production.
 
-Ví dụ Spring Boot với `CommonsRequestLoggingFilter`:
+Spring Boot example with `CommonsRequestLoggingFilter`:
 
 ```java
 @Bean
@@ -309,17 +309,17 @@ CommonsRequestLoggingFilter requestLoggingFilter() {
 }
 ```
 
-Ví dụ này tắt query, body, headers và client info trong filter. Nó không tự tạo structured access log an toàn và không cấu hình các logger khác, gateway hoặc APM. Chỉ bật filter khi có mục đích; production thường nên ghi một event có allowlist riêng thay vì log request dump.
+This example disables queries, payloads, headers, and client info in the filter. It does not by itself produce safe structured access logs nor configure other loggers, gateways, or APMs. Enable the filter only purposefully; production should generally emit a dedicated allowlisted event rather than request dumps.
 
-### 7.3. APM và distributed tracing
+### 7.3. APM and Distributed Tracing
 
-APM agent có thể tự capture HTTP attributes mà không cần code ứng dụng gọi logger. Kiểm tra cấu hình capture headers, URL và body của agent/SDK/exporter. Loại bỏ hoặc redact `Authorization`, `Cookie`, `Set-Cookie`, API key và URL query. Với OpenTelemetry, tránh gắn `url.full` hoặc `url.query` có credential vào span; dùng route template và các thuộc tính an toàn theo semantic conventions.
+APM agents can capture HTTP attributes automatically without application code calling a logger. Inspect header, URL, and body capture settings of agents/SDKs/exporters. Strip or redact `Authorization`, `Cookie`, `Set-Cookie`, API keys, and URL queries. With OpenTelemetry, avoid attaching `url.full` or `url.query` containing credentials to spans; use route templates and safe attributes per semantic conventions.
 
-Không gửi secret vào baggage hoặc custom span attribute vì baggage có thể được propagate qua nhiều service. Trace sampling không phải biện pháp bảo vệ dữ liệu: trace không được sample vẫn có thể bị ghi ở một tầng khác.
+Never put secrets into baggage or custom span attributes because baggage can propagate across multiple services. Trace sampling is not a data protection control: unsampled traces may still be recorded at another layer.
 
-## 8. Ví dụ structured logging an toàn trong Spring
+## 8. Safe Structured Logging Example in Spring
 
-Tạo event từ dữ liệu đã xác định, không serialize request:
+Construct events from defined fields without serializing the request:
 
 ```java
 public record ApiRequestLog(
@@ -353,116 +353,116 @@ public class ApiRequestLogger {
 }
 ```
 
-`route` phải là route template đã được framework xác định, không phải raw request URI. `clientRef` phải đến từ authentication context đã xác minh. Không đưa query, header map, request body hoặc exception message vào event này. Với exception, ghi class/reason code và correlation ID; chi tiết stack trace cần được kiểm soát để tránh message chứa URL hoặc credential.
+`route` must be the framework-resolved route template, not the raw request URI. `clientRef` must come from the verified authentication context. Do not include queries, header maps, request bodies, or exception messages in this event. For exceptions, log class/reason codes and correlation IDs; stack trace details must be controlled to keep URLs or credentials out of messages.
 
-### 8.1. Không để exception làm rò secret
+### 8.1. Do Not Let Exceptions Leak Secrets
 
-Một số HTTP client đưa full request URL vào exception, ví dụ `Request failed for https://host/path?token=...`. Trước khi log exception, cần kiểm tra message và nested cause. Tốt nhất, không đưa credential vào URL từ đầu; đồng thời dùng exception handler ghi error category, destination host đã chuẩn hóa và correlation ID thay vì dump toàn bộ request.
+Some HTTP clients embed full request URLs in exceptions, such as `Request failed for https://host/path?token=...`. Before logging exceptions, inspect messages and nested causes. Best of all, never put credentials into URLs in the first place; simultaneously, use exception handlers that record error categories, normalized destination hosts, and correlation IDs instead of dumping full requests.
 
-Không xóa stack trace một cách máy móc nếu cần điều tra lỗi. Hãy bảo vệ sink, scrub dữ liệu nhạy cảm và giữ exception detail ở vùng truy cập hạn chế. Public API response tuyệt đối không trả stack trace hoặc secret.
+Do not strip stack traces blindly if needed for error investigation. Protect sinks, scrub sensitive data, and restrict exception details to access-controlled areas. Public API responses must strictly never return stack traces or secrets.
 
-## 9. Quản lý secret trong client và server
+## 9. Managing Secrets Across Client and Server
 
-Không truyền secret qua URL là một phần của thiết kế credential tổng thể:
+Avoiding secrets in URLs is part of overall credential design:
 
-- Backend lấy secret từ secret manager hoặc workload identity; không hard-code trong source code, Docker image hoặc file cấu hình commit.
-- SPA/mobile app không thể giữ client secret an toàn vì người dùng có thể phân tích binary hoặc JavaScript. Dùng public client flow như Authorization Code + PKCE cho ứng dụng phù hợp.
-- Không đưa API key vào query của SDK hoặc sample code; SDK nên gắn credential vào header qua HTTP client interceptor đã được kiểm thử.
-- Secret manager chỉ cấp quyền đọc cho workload cần dùng; không log secret khi khởi tạo client hoặc khi refresh.
-- Phân tách credential theo môi trường, service và mục đích; giới hạn scope và thời hạn.
-- Rotate/revoke credential nếu nghi ngờ đã xuất hiện trong URL, log hoặc trace.
+- Backends fetch secrets from secret managers or workload identities; never hard-code in source code, Docker images, or committed config files.
+- SPAs/mobile apps cannot keep client secrets safe because users can inspect binaries or JavaScript. Use public-client flows such as Authorization Code + PKCE where appropriate.
+- Never place API keys in SDK or sample code queries; SDKs should attach credentials in headers via tested HTTP client interceptors.
+- Secret managers grant read access only to workloads that need them; never log secrets during client initialization or refresh.
+- Separate credentials by environment, service, and purpose; limit scopes and lifetimes.
+- Rotate/revoke credentials if suspected of appearing in URLs, logs, or traces.
 
-Không dùng một secret chung cho nhiều service nếu có thể tách credential theo workload. Khi một log hoặc integration bị lộ, phạm vi ảnh hưởng của credential riêng lẻ sẽ nhỏ hơn.
+Do not share one secret across multiple services if credentials can be scoped per workload. When a single log or integration leaks, the blast radius of an individual credential is smaller.
 
-## 10. Phát hiện và ngăn secret lọt vào log
+## 10. Detecting and Preventing Secrets in Logs
 
-Redaction cần được kiểm thử bằng dữ liệu marker giả, không chờ incident production.
+Redaction must be tested with dummy marker data rather than waiting for production incidents.
 
-### 10.1. Automated tests
+### 10.1. Automated Tests
 
-Tạo request chứa marker như `TEST_API_KEY_ABC123`, `TEST_BEARER_TOKEN_XYZ` và `TEST_PASSWORD_456` ở query, header và body. Gửi qua môi trường test rồi kiểm tra tất cả output log/trace được thu thập:
+Create requests containing markers such as `TEST_API_KEY_ABC123`, `TEST_BEARER_TOKEN_XYZ`, and `TEST_PASSWORD_456` in queries, headers, and bodies. Send them through a test environment and inspect all collected log/trace outputs:
 
-- Secret không xuất hiện nguyên vẹn.
-- Query string không bị ghi vào access log.
-- Header credential không bị APM capture.
-- Body endpoint login/upload không bị ghi.
-- Exception message không chứa URL/credential.
-- Log vẫn giữ request ID, route template, status, latency và reason code cần thiết.
+- Secrets never appear verbatim.
+- Query strings are not written to access logs.
+- Credential headers are not captured by APMs.
+- Login/upload endpoint bodies are not logged.
+- Exception messages contain no URLs/credentials.
+- Logs still retain necessary request IDs, route templates, statuses, latencies, and reason codes.
 
-Test phải bao gồm secret với tên header viết hoa/thường khác nhau, percent-encoded query, duplicate query parameter và alias riêng của ứng dụng. Kiểm tra cả log collector output thay vì chỉ kiểm tra logger mock trong unit test.
+Tests must include secrets with varying header casing, percent-encoded queries, duplicate query parameters, and application-specific aliases. Verify actual log collector output rather than relying solely on mocked loggers in unit tests.
 
-### 10.2. Secret scanning
+### 10.2. Secret Scanning
 
-Dùng secret scanning trong pre-commit, CI, repository và artifact registry để phát hiện credential vô tình được commit. Có thể bổ sung scanner cho log sample hoặc data pipeline để phát hiện pattern token/API key. Scanner cần có false-positive handling và quy trình incident; không copy secret thật vào ticket khi báo phát hiện.
+Use secret scanning in pre-commit, CI, repositories, and artifact registries to detect accidentally committed credentials. Scanners can also inspect log samples or data pipelines for token/API key patterns. Scanners need false-positive handling and incident workflows; never copy real secrets into tickets when reporting findings.
 
-Secret scanning không thay thế việc không ghi secret. Một log chứa token vẫn là rò rỉ ngay cả khi scanner phát hiện sau đó.
+Secret scanning does not replace not logging secrets. A log containing a token is still a leak even if a scanner detects it afterward.
 
-## 11. Xử lý khi secret đã xuất hiện trong URL hoặc log
+## 11. Handling Secrets Already Exposed in URLs or Logs
 
-Hãy coi credential đã bị lộ nếu nó xuất hiện trong nơi không được phép, kể cả chưa có bằng chứng bị sử dụng.
+Treat a credential as compromised if it appeared in an unauthorized place, even without proof of misuse.
 
-1. Xác định loại credential, owner, scope, expiry và hệ thống đã ghi nhận nó.
-2. Thu hồi hoặc rotate credential theo mức độ rủi ro; với session/access token, revoke session/token family hoặc giảm TTL theo khả năng.
-3. Tạo credential mới qua secret manager và cập nhật workload/consumer an toàn.
-4. Chặn query authentication hoặc đường log gây lộ; triển khai redaction ở tất cả tầng liên quan.
-5. Xác định phạm vi log, trace, browser, analytics, backup và hệ thống bên thứ ba có thể đã nhận secret.
-6. Rà soát audit/access log để tìm việc sử dụng credential bất thường trong khoảng thời gian nghi ngờ.
-7. Hạn chế quyền truy cập và retention của bản log có rò rỉ; xử lý bản sao theo incident/data retention policy và bảo toàn bằng chứng cần thiết.
-8. Ghi incident record không chứa lại secret; kiểm thử để xác nhận secret mới không tiếp tục bị log.
+1. Identify credential type, owner, scope, expiry, and which systems recorded it.
+2. Revoke or rotate the credential based on risk level; for sessions/access tokens, revoke the session/token family or shorten TTLs where possible.
+3. Generate a new credential via the secret manager and update workloads/consumers safely.
+4. Block query authentication or the leaking log path; deploy redaction across all relevant layers.
+5. Determine the scope of logs, traces, browsers, analytics, backups, and third-party systems that may have received the secret.
+6. Review audit/access logs for abnormal credential usage during the suspected window.
+7. Restrict access and retention on leaking logs; handle copies under incident/data retention policies while preserving needed evidence.
+8. Record an incident log without repeating the secret; test to confirm the new secret is not logged.
 
-Không chỉ xóa dòng log trong một dashboard rồi xem sự cố đã kết thúc. Log có thể đã được replicate hoặc backup. Việc xóa/giữ bản sao phải theo quy trình incident, pháp lý và forensic của tổ chức; ưu tiên vô hiệu hóa credential để bản sao cũ không còn sử dụng được.
+Do not just delete a log line in one dashboard and consider the incident closed. Logs may already have been replicated or backed up. Deleting or retaining copies must follow organizational incident, legal, and forensic procedures; prioritize invalidating the credential so old copies become useless.
 
-## 12. Kiểm thử bảo mật cho URL và logging
+## 12. Security Testing for URLs and Logging
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Bearer token gửi trong Authorization header | API xác minh thành công; token không xuất hiện trong log/trace. |
-| Bearer token gửi qua query | Request bị từ chối theo contract; metric chỉ ghi việc phát hiện query credential, không ghi giá trị. |
-| API key trong query | Không dùng để xác thực; client nhận hướng dẫn chuyển sang header. |
-| Secret trong path | Route không chấp nhận credential trong path; access log không lưu token. |
-| Password/OTP trong POST body | Endpoint xử lý qua HTTPS; body không bị request logger/APM capture. |
-| Cookie session | Cookie được gửi theo policy; `Cookie`/`Set-Cookie` không xuất hiện trong log. |
-| Gateway access log | Không có query credential hoặc sensitive header. |
-| Application exception | Stack/message đã scrub; không có full URL chứa secret. |
-| APM trace | Không có `url.query`, Authorization, Cookie hoặc body nhạy cảm. |
-| Presigned URL | Query bị redact ở mọi log sink; URL có TTL và scope phù hợp. |
-| Case variation/encoding | Header/query alias và percent-encoding không vượt qua redaction. |
-| Log export/backup | Quyền truy cập và retention đáp ứng chính sách; không mở rộng người xem không cần thiết. |
-| Secret rotation sau leak | Credential cũ không còn dùng được; workload dùng secret mới. |
+| Bearer token sent in Authorization header | API verifies successfully; token does not appear in logs/traces. |
+| Bearer token sent via query | Request rejected per contract; metric records only query credential detection, not value. |
+| API key in query | Not accepted for authentication; client receives guidance to move to header. |
+| Secret in path | Route rejects credentials in path; access logs do not store token. |
+| Password/OTP in POST body | Endpoint processes over HTTPS; body not captured by request logger/APM. |
+| Session cookie | Cookie sent per policy; `Cookie`/`Set-Cookie` absent from logs. |
+| Gateway access log | No query credentials or sensitive headers. |
+| Application exception | Stack/message scrubbed; no full URL containing secret. |
+| APM trace | No `url.query`, Authorization, Cookie, or sensitive body. |
+| Presigned URL | Query redacted at all log sinks; URL has appropriate TTL and scope. |
+| Case variation/encoding | Header/query aliases and percent-encoding do not bypass redaction. |
+| Log export/backup | Access controls and retention meet policy; audience not unnecessarily broadened. |
+| Secret rotation after leak | Old credential unusable; workloads use new secret. |
 
-### 12.1. Kiểm thử end-to-end qua toàn bộ đường đi
+### 12.1. End-to-End Testing Across the Entire Path
 
-Không chỉ gọi controller trực tiếp. Gửi request qua CDN/WAF (nếu có), gateway, ingress, web server, application và APM/log collector của môi trường test. Dùng marker giả và tìm kiếm marker trong từng sink. Một tầng có thể ghi URL trước khi application redaction được thực thi.
+Do not call controllers directly in isolation. Send requests through the CDN/WAF (if present), gateway, ingress, web server, application, and test environment's APM/log collector. Use dummy markers and search every sink for those markers. A single upstream layer can log a URL before application redaction executes.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Đưa access token vào query vì tiện cho GET:** URL bị lưu ở nhiều nơi; dùng Authorization header.
-- **Tin HTTPS sẽ che URL khỏi log:** TLS kết thúc tại client và server/proxy, nơi URL có thể được ghi.
-- **Chỉ redaction trong application:** gateway, CDN, APM hoặc proxy vẫn có thể log secret.
-- **Ghi toàn bộ request để debug:** body/header có thể chứa password, token, cookie và PII.
-- **Dùng blacklist không đầy đủ:** header alias hoặc parameter mới có thể lọt qua; ưu tiên allowlist.
-- **Che secret chỉ ở dashboard:** dữ liệu gốc trong log store vẫn còn nguyên.
-- **Hash secret bằng SHA-256 rồi log:** có thể cho phép dò offline với secret entropy thấp; nếu cần fingerprint, dùng HMAC key riêng.
-- **Cho rằng presigned URL không phải secret:** ai có URL có thể dùng quyền capability đến khi hết hạn.
-- **Dùng API key trong frontend:** người dùng có thể lấy key từ JavaScript/binary; dùng public-client flow hoặc backend proxy.
-- **Chỉ xóa log sau khi lộ:** credential có thể đã được sao chép; phải revoke/rotate và xử lý toàn bộ sink.
+- **Putting access tokens in queries for GET convenience:** URLs get saved in many places; use the Authorization header.
+- **Trusting HTTPS to hide URLs from logs:** TLS terminates at client and server/proxies, where URLs can be logged.
+- **Redacting only inside the application:** gateways, CDNs, APMs, or proxies can still log secrets.
+- **Logging full requests for debugging:** bodies/headers can contain passwords, tokens, cookies, and PII.
+- **Using incomplete blocklists:** header aliases or new parameters can slip through; prefer allowlists.
+- **Masking secrets only in dashboards:** raw data remains intact in log stores.
+- **Hashing secrets with SHA-256 and logging:** allows offline brute-forcing for low-entropy secrets; if fingerprinting is needed, use a dedicated HMAC key.
+- **Assuming presigned URLs are not secrets:** anyone holding the URL exercises its capabilities until expiry.
+- **Using API keys in frontend:** users can extract keys from JavaScript/binaries; use public-client flows or backend proxies.
+- **Deleting logs only after a leak:** credentials may already be copied; revoke/rotate and handle all sinks.
 
-## 14. Checklist không truyền secret qua query hoặc log
+## 14. Checklist for Keeping Secrets Out of Queries and Logs
 
-- [ ] Không đặt API key, access/refresh token, password, OTP, session ID hoặc signature trong query/path.
-- [ ] Dùng Authorization header, API-key header, cookie hoặc body theo đúng loại client và giao thức.
-- [ ] Bắt buộc HTTPS; không xem TLS là biện pháp thay thế cho URL/log hygiene.
-- [ ] Endpoint nhận credential trong body không bật body logging ở production.
-- [ ] Browser cookie có Secure/HttpOnly/SameSite và CSRF defense phù hợp.
-- [ ] Không nhúng client secret vào SPA/mobile app hoặc public artifact.
-- [ ] Access log/gateway log dùng allowlist, không ghi full query hoặc sensitive headers.
-- [ ] Application logger không serialize request/response hoặc header map nguyên vẹn.
-- [ ] APM/tracing không capture Authorization, Cookie, body hoặc URL query nhạy cảm.
-- [ ] Exception handler không log full URL hoặc downstream error chứa credential.
-- [ ] Redaction xử lý case variation, encoded parameter và custom credential names.
-- [ ] Presigned URL có TTL/scope hẹp và được redact toàn bộ query ở mọi sink.
-- [ ] Log store có access control, retention, encryption và audit phù hợp.
-- [ ] Có automated test dùng secret marker giả qua toàn bộ pipeline.
-- [ ] Có quy trình revoke/rotate và incident response khi secret đã bị lộ.
+- [ ] No API keys, access/refresh tokens, passwords, OTPs, session IDs, or signatures in queries/paths.
+- [ ] Use Authorization headers, API-key headers, cookies, or bodies matching client type and protocol.
+- [ ] Enforce HTTPS; never treat TLS as a substitute for URL/log hygiene.
+- [ ] Endpoints receiving credentials in bodies disable body logging in production.
+- [ ] Browser cookies use Secure/HttpOnly/SameSite and appropriate CSRF defenses.
+- [ ] Never embed client secrets in SPAs/mobile apps or public artifacts.
+- [ ] Access/gateway logs use allowlists, omitting full queries or sensitive headers.
+- [ ] Application loggers never serialize raw request/response objects or header maps.
+- [ ] APM/tracing does not capture Authorization, Cookie, bodies, or sensitive URL queries.
+- [ ] Exception handlers never log full URLs or downstream errors containing credentials.
+- [ ] Redaction handles case variations, encoded parameters, and custom credential names.
+- [ ] Presigned URLs use narrow TTLs/scopes and have full queries redacted across all sinks.
+- [ ] Log stores enforce access control, retention, encryption, and auditing.
+- [ ] Automated tests inject dummy secret markers through the entire pipeline.
+- [ ] Revoke/rotate and incident response procedures exist when secrets are exposed.
 
-Secret không nên xuất hiện trong URL query, path hoặc log vì những nơi này thường được lưu và sao chép vượt khỏi phạm vi kiểm soát của API. Hãy truyền credential qua header, cookie hoặc body đúng với loại client; đồng thời thiết kế logging theo allowlist, redaction tại mọi tầng và kiểm thử bằng marker giả. Nếu một secret đã lọt vào log hoặc URL, cần coi nó là credential có nguy cơ bị lộ, thu hồi/rotate và rà soát toàn bộ nơi đã nhận bản sao.
+Secrets must never appear in URL queries, paths, or logs because these places are frequently stored and copied beyond the API's control. Transmit credentials via headers, cookies, or bodies appropriate to the client type; design allowlist-based logging, redact at every layer, and test with dummy markers. If a secret ever enters logs or URLs, treat it as a potentially compromised credential, revoke/rotate it, and audit all locations that received copies.

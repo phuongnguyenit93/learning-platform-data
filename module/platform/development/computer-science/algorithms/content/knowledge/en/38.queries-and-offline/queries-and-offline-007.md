@@ -1,113 +1,113 @@
-# Sparse table cho truy vấn tĩnh với phép toán phù hợp
+# Sparse Tables for Static Queries with Compatible Operations
 
-**Chủ đề:** Computer Science Algorithms · Truy vấn và ngoại tuyến
+**Topic:** Computer Science Algorithms · Queries and Offline
 
-## 1. Bài toán: một mảng không đổi, rất nhiều câu hỏi về đoạn
+## 1. The problem: an immutable array and very many range questions
 
-Cho một mảng \(a[0..n-1]\). Sau khi xây cấu trúc dữ liệu, cần trả lời nhiều truy vấn trên **đoạn liên tiếp** \(a[l..r]\), với chỉ số **0-based, hai đầu đều bao gồm**.
+Given an array \(a[0..n-1]\). After building a data structure, we must answer many queries on **contiguous ranges** \(a[l..r]\), using **0-based indexing with both endpoints inclusive**.
 
-Một số ví dụ:
+Examples include:
 
-- **Range Minimum Query (RMQ):** giá trị nhỏ nhất trên đoạn.
-- **Range Maximum Query:** giá trị lớn nhất trên đoạn.
-- **Range GCD Query:** ước chung lớn nhất của các phần tử.
-- **Range Bitwise AND/OR:** kết hợp bit của mọi phần tử.
-- **Range Sum/XOR:** tổng hoặc XOR của mọi phần tử.
+- **Range Minimum Query (RMQ):** minimum value in the range.
+- **Range Maximum Query:** maximum value in the range.
+- **Range GCD Query:** greatest common divisor of the elements.
+- **Range Bitwise AND/OR:** bitwise combination of all elements.
+- **Range Sum/XOR:** sum or XOR of all elements.
 
-Nếu mỗi truy vấn đều duyệt từ l đến r thì chi phí là O(r−l+1), xấu nhất **O(n)**. Khi mảng không đổi và số truy vấn Q lớn, tổng chi phí có thể gần **O(nQ)**.
+If every query scans from l to r, the cost is `O(r−l+1)`, worst case **O(n)**. When the array never changes and the number of queries Q is large, total cost can approach **O(nQ)**.
 
-**Sparse table** dùng tiền xử lý các đoạn có chiều dài là lũy thừa của 2. Với các phép toán phù hợp, nó giúp mỗi truy vấn lấy đáp án trong **O(1)** sau **O(n log n)** tiền xử lý và bộ nhớ.
+A **sparse table** preprocesses ranges whose lengths are powers of 2. For compatible operations, it answers every query in **O(1)** after **O(n log n)** preprocessing and memory.
 
-Tuy nhiên điều kiện **“phép toán phù hợp” rất quan trọng**:
+However, the **"compatible operation" condition is crucial**:
 
-- Phép **kết hợp được (associative)** cho phép gộp những đoạn liên tiếp mà không phụ thuộc cách đặt ngoặc.
-- Phép **lũy đẳng (idempotent)** cho phép một phần dữ liệu bị lấy lặp mà không làm đổi kết quả.
-- Truy vấn O(1) bằng **hai khối chồng lấn** của sparse table cổ điển đòi điều kiện phù hợp, điển hình là **associative + idempotent**.
-- Với **sum/XOR**, hai khối chồng lấn có thể đếm phần tử nhiều lần, nên cách truy vấn ấy **sai**. Vẫn có thể dùng bảng lũy thừa 2 với phân rã thành các khối **không giao nhau** trong O(log n), hoặc dùng **disjoint sparse table** cho phép kết hợp associative với truy vấn O(1).
+- **Associativity** lets adjacent ranges merge without depending on parenthesization.
+- **Idempotence** lets overlapping data be counted repeatedly without changing the result.
+- O(1) querying via **two overlapping blocks** in a classic sparse table requires suitable properties—typically **associative + idempotent**.
+- For **sum/XOR**, two overlapping blocks double-count elements, making that query method **wrong**. You can still use the power-of-2 table by decomposing into **disjoint** blocks in O(log n), or use a **disjoint sparse table** supporting any associative merge in O(1) query time.
 
-Bài học triển khai cả ba hướng, nêu chứng minh đúng và một chương trình **Java 17 hoàn chỉnh**.
+This lesson implements all three approaches, proves correctness, and provides a **complete Java 17 program**.
 
-## 2. Phép toán nào tương thích?
+## 2. Which operations are compatible?
 
-Giả sử muốn tính:
+Suppose we want to compute:
 
 \[
 a[l]\circ a[l+1]\circ\cdots\circ a[r].
 \]
 
-Để việc kết hợp những đoạn con có nghĩa, phép \(\circ\) cần có **tính kết hợp**:
+For merging subranges to make sense, \(\circ\) needs **associativity**:
 
 \[
 (x\circ y)\circ z=x\circ(y\circ z).
 \]
 
-Khi đó ta có thể xây sẵn kết quả cho một nửa đoạn và gộp với kết quả nửa còn lại.
+Then we can precompute half-segments and combine them cleanly.
 
-### 2.1. Tính lũy đẳng
+### 2.1. Idempotence
 
-Một phép \(\circ\) là **idempotent** khi:
+An operation \(\circ\) is **idempotent** when:
 
 \[
 \boxed{x\circ x=x}
 \]
 
-với mọi giá trị kết quả trung gian thuộc miền đã chọn.
+for all intermediate result values in the chosen domain.
 
-Ví dụ:
-- min(x,x)=x.
-- max(x,x)=x.
-- gcd(x,x)=x với gcd được chuẩn hóa thành số không âm.
-- x AND x=x.
-- x OR x=x.
+Examples:
+- `min(x,x)=x`.
+- `max(x,x)=x`.
+- `gcd(x,x)=x` with `gcd` normalized to nonnegative integers.
+- `x AND x=x`.
+- `x OR x=x`.
 
-Phép cộng không idempotent, vì thường x+x khác x. XOR không idempotent theo nghĩa trên, vì x XOR x=0. Phép nhân số nguyên cũng không idempotent trên toàn miền.
+Addition is not idempotent, since `x+x` generally differs from `x`. XOR is not idempotent in this sense, since `x XOR x=0`. Integer multiplication is also not idempotent across its domain.
 
-### 2.2. Bảng lựa chọn
+### 2.2. Selection table
 
-| Phép toán | Associative? | Idempotent? | Hai khối chồng lấn O(1)? |
+| Operation | Associative? | Idempotent? | O(1) two overlapping blocks? |
 |---|---|---|---|
-| Minimum | Có | Có | **Đúng** |
-| Maximum | Có | Có | **Đúng** |
-| GCD chuẩn hóa | Có | Có | **Đúng** |
-| Bitwise AND | Có | Có | **Đúng** |
-| Bitwise OR | Có | Có | **Đúng** |
-| Sum số nguyên toán học | Có | Không | **Sai nếu khối trùng** |
-| XOR | Có | Không | **Sai nếu khối trùng** |
-| Product | Có | Không nói chung | **Sai nếu khối trùng** |
-| Ghép chuỗi theo thứ tự | Có | Không nói chung | Không dùng hai khối chồng lấn |
-| Phép trừ | **Không** | Không | Không xây/gộp theo công thức associative |
-| Trung bình cộng của hai số | **Không** nói chung | Có với x=x | Không đủ điều kiện |
+| Minimum | Yes | Yes | **Correct** |
+| Maximum | Yes | Yes | **Correct** |
+| Normalized GCD | Yes | Yes | **Correct** |
+| Bitwise AND | Yes | Yes | **Correct** |
+| Bitwise OR | Yes | Yes | **Correct** |
+| Mathematical integer sum | Yes | No | **Wrong if blocks overlap** |
+| XOR | Yes | No | **Wrong if blocks overlap** |
+| Product | Yes | Not in general | **Wrong if blocks overlap** |
+| Ordered string concatenation | Yes | Not in general | Do not use overlapping blocks |
+| Subtraction | **No** | No | Cannot build/merge via associative rule |
+| Arithmetic mean of two numbers | **No** in general | Yes for `x=x` | Not eligible |
 
-**Một điều kiện chưa đủ:** phép average(x,y)=(x+y)/2 có average(x,x)=x nhưng không associative; do đó không thể kết hợp những khoảng dài tùy ý theo cách này. Muốn tính average của đoạn, hãy lưu **(sum,count)** và chia sau; đó là một đối tượng kết hợp khác.
+**An insufficient condition:** `average(x,y)=(x+y)/2` satisfies `average(x,x)=x` yet is not associative; thus arbitrary-length intervals cannot combine this way. To compute a range average, store **`(sum,count)`** and divide afterward; that is a different associative object.
 
-**Commutativity** (x◦y=y◦x) thường đúng với min/max/gcd/AND/OR, nhưng không phải điều kiện bắt buộc về mặt đại số cho chứng minh hai khối chồng lấn nếu phép đã **associative + idempotent** và ta giữ thứ tự kết hợp đúng. Chẳng hạn một phép trên các đối tượng có thứ tự có thể associative/idempotent nhưng không giao hoán. Khi triển khai, luôn tách bạch **tính kết hợp, tính lũy đẳng và tính giao hoán**.
+**Commutativity** (`x◦y=y◦x`) usually holds for min/max/gcd/AND/OR, yet is not algebraically mandatory for the two-overlapping-block proof once the operation is **associative + idempotent** and we preserve merge order. For instance, an operation on ordered objects can be associative/idempotent without being commutative. Always separate **associativity, idempotence, and commutativity** when implementing.
 
-### 2.3. Chi phí mỗi phép kết hợp
+### 2.3. Cost of each combine step
 
-Các độ phức tạp O(1) của truy vấn giả định \(\circ\) tính trong **O(1)** trên mô hình dữ liệu. Ví dụ min của hai long là O(1) trên máy có word size phù hợp.
+O(1) query bounds assume \(\circ\) runs in **O(1)** in the data model. For instance, `min` of two `long`s is O(1) on machines with matching word size.
 
-Nếu \(\circ\) là **ghép hai chuỗi và trả nguyên chuỗi**, số phép gộp có thể O(1), nhưng bản thân việc tạo chuỗi kết quả có chi phí theo **độ dài đầu ra**. Không được gọi toàn bộ truy vấn là O(1) theo thời gian vật lý trong trường hợp đó.
+If \(\circ\) is **concatenating two strings and returning the full string**, the number of merges may be O(1), yet constructing the output string costs proportional to **output length**. Do not claim O(1) wall-clock query time in that case.
 
-Với Java long và phép cộng toán học, cần chú ý **overflow**: bản demo dùng Math.addExact để không âm thầm tạo tổng sai. Nếu tổng thật vượt long, cần BigInteger hoặc điều kiện đầu vào đủ chặt.
+With Java `long` and mathematical addition, watch for **overflow**: the demo uses `Math.addExact` so it never silently produces wrong sums. If true sums exceed `long`, `BigInteger` or tighter input bounds are needed.
 
-## 3. Xây sparse table cổ điển
+## 3. Building a classic sparse table
 
-Định nghĩa:
+Definition:
 
 \[
 \boxed{st[k][i]=
 a[i]\circ a[i+1]\circ\cdots\circ a[i+2^k-1]}.
 \]
 
-Nó lưu kết quả của đoạn bắt đầu ở i có chiều dài \(2^k\), chỉ khi đoạn còn nằm trong mảng.
+It stores the result of the segment starting at i of length \(2^k\), whenever the segment lies inside the array.
 
-Trường hợp cơ sở:
+Base case:
 
 \[
 st[0][i]=a[i].
 \]
 
-Bước chuyển:
+Transition:
 
 \[
 \boxed{
@@ -116,61 +116,61 @@ st[k-1][i]\circ st[k-1][i+2^{k-1}]
 }.
 \]
 
-Hai nửa liên tiếp đều có độ dài \(2^{k-1}\), không chồng lấn. Vì vậy **xây bảng** cần phép associative, chưa cần idempotent.
+Both consecutive halves have length \(2^{k-1}\) and do not overlap. Thus **building the table** requires associativity, not yet idempotence.
 
-### 3.1. Minh họa với mảng 8 phần tử
+### 3.1. Illustration on an 8-element array
 
-Xét:
+Consider:
 
 ~~~text
 index   0  1  2  3  4  5  6  7
 value   5  2  7  2  9  1  4  6
 ~~~
 
-Với phép min:
+With `min`:
 
-- st[0] lưu từng giá trị.
-- st[1][i] là min của các đoạn chiều dài 2.
-- st[2][i] là min của các đoạn chiều dài 4.
-- st[3][0] là min của cả 8 phần tử.
+- `st[0]` stores individual values.
+- `st[1][i]` is the min of segments of length 2.
+- `st[2][i]` is the min of segments of length 4.
+- `st[3][0]` is the min of all 8 elements.
 
-Bảng những ô hợp lệ:
+Valid cells table:
 
-| k | Độ dài 2^k | Kết quả của các đoạn có điểm bắt đầu hợp lệ |
+| k | Length `2^k` | Results of segments with valid start indices |
 |---:|---:|---|
 | 0 | 1 | 5, 2, 7, 2, 9, 1, 4, 6 |
 | 1 | 2 | 2, 2, 2, 2, 1, 1, 4 |
 | 2 | 4 | 2, 2, 1, 1, 1 |
 | 3 | 8 | 1 |
 
-Ví dụ:
-- st[1][2]=min(7,2)=2.
-- st[2][2]=min(7,2,9,1)=1.
-- st[3][0]=1.
+Examples:
+- `st[1][2]=min(7,2)=2`.
+- `st[2][2]=min(7,2,9,1)=1`.
+- `st[3][0]=1`.
 
-Với n>0, số tầng là \(\lfloor\log_2 n\rfloor+1\). Mỗi tầng lưu tối đa n kết quả, nên:
+For `n>0`, the number of levels is \(\lfloor\log_2 n\rfloor+1\). Each level stores at most n entries, so:
 
 \[
-\boxed{\text{Tiền xử lý } O(n\log n),\quad\text{bộ nhớ }O(n\log n)}.
+\boxed{\text{Preprocessing } O(n\log n),\quad\text{memory }O(n\log n)}.
 \]
 
-Một cách cài đặt gọn chỉ cấp phát cho mỗi tầng \(n-2^k+1\) ô hợp lệ thay vì n ô. Bản Java chọn cách đó cho hai bảng cổ điển.
+A compact implementation allocates only \(n-2^k+1\) valid entries per level instead of n. The Java code chooses this for both classic tables.
 
-## 4. Truy vấn O(1) khi phép toán associative + idempotent
+## 4. O(1) query when the operation is associative + idempotent
 
-Cho đoạn truy vấn [l,r] có chiều dài:
+Given query `[l,r]` of length:
 
 \[
 L=r-l+1.
 \]
 
-Chọn:
+Choose:
 
 \[
 k=\lfloor\log_2 L\rfloor,\qquad s=2^k.
 \]
 
-Do \(s\le L<2s\), hai đoạn có chiều dài s:
+Since \(s\le L<2s\), the two length-s segments:
 
 \[
 A=[l,l+s-1],
@@ -178,9 +178,9 @@ A=[l,l+s-1],
 B=[r-s+1,r]
 \]
 
-**bao phủ toàn bộ [l,r]**, mặc dù chúng có thể **chồng lấn**. Khi phép idempotent, lặp dữ liệu không đổi kết quả.
+**cover all of `[l,r]`**, even though they may **overlap**. Because the operation is idempotent, repeating elements does not change the result.
 
-Do đó:
+Therefore:
 
 \[
 \boxed{
@@ -188,153 +188,153 @@ answer(l,r)=st[k][l]\circ st[k][r-s+1]
 }.
 \]
 
-Chỉ cần **hai phép đọc bảng và một phép gộp**: O(1) mỗi truy vấn.
+Only **two table lookups and one merge**: O(1) per query.
 
-### 4.1. Chứng minh đúng chi tiết, không chỉ học thuộc công thức
+### 4.1. Detailed correctness proof, not just memorizing the formula
 
-Hai đoạn A và B bao phủ [l,r]. Gọi:
-- P là đoạn chỉ nằm ở phía trái.
-- T là **phần giao** của A và B.
-- S là đoạn chỉ nằm ở phía phải.
+Segments A and B cover `[l,r]`. Let:
+- P be the part lying only on the left.
+- T be the **intersection** of A and B.
+- S be the part lying only on the right.
 
-Kết quả của A có dạng P◦T, kết quả của B có dạng T◦S; khi một phần rỗng, bỏ phần ấy trong biểu diễn.
+A's result has the form `P◦T`, and B's result has the form `T◦S` (omitting any empty part).
 
-Ghép hai kết quả theo thứ tự:
+Combining both results in order:
 
 \[
 (P\circ T)\circ(T\circ S)
 =P\circ(T\circ T)\circ S.
 \]
 
-Tính **kết hợp** cho phép chuyển dấu ngoặc; tính **lũy đẳng** cho \(T\circ T=T\), trong đó T ở đây là **kết quả đã gộp** của phần giao.
+**Associativity** allows regrouping parentheses; **idempotence** gives \(T\circ T=T\), where T here is the **merged result** of the intersection.
 
-Vậy:
+Hence:
 
 \[
 P\circ T\circ S
 \]
 
-chính là kết quả của đoạn [l,r].
+is the exact result for `[l,r]`.
 
-**Hai điều kiện đều quan trọng:** tính kết hợp để xây/gộp đoạn; tính lũy đẳng để loại hiệu ứng tính lại phần giao.
+**Both properties matter:** associativity to build/merge segments; idempotence to cancel double-counting of the intersection.
 
-### 4.2. Một đoạn độ dài đúng 2^k
+### 4.2. A segment of exact length `2^k`
 
-Khi L=s, hai khối [l,l+s−1] và [r−s+1,r] **trùng nhau hoàn toàn**. Công thức trả \(x\circ x=x\). Điều này vẫn đúng với min/max/gcd nhưng làm tổng bị nhân đôi. Không được nghĩ “chỉ khi hai khối trùng một phần mới sai”; trùng **toàn bộ** cũng sai cho sum.
+When `L=s`, the two blocks `[l,l+s−1]` and `[r−s+1,r]` **overlap completely**. The formula returns \(x\circ x=x\). This works for min/max/gcd yet doubles sums. Never think "only partial overlap breaks sum"; **complete** overlap breaks sum too.
 
-### 4.3. Truy vấn RMQ trong ví dụ
+### 4.3. RMQ queries in the example
 
-Với mảng [5,2,7,2,9,1,4,6]:
-- min[0,7]=1.
-- min[1,4]=2.
-- min[2,5]=1.
-- min[3,3]=2.
-- min[5,7]=1.
+On `[5,2,7,2,9,1,4,6]`:
+- `min[0,7]=1`.
+- `min[1,4]=2`.
+- `min[2,5]=1`.
+- `min[3,3]=2`.
+- `min[5,7]=1`.
 
-Với [2,5], L=4 nên k=2, hai khối chiều dài 4 trùng nhau: min(st[2][2],st[2][2])=1, đúng.
+For `[2,5]`, `L=4` so `k=2`, and two length-4 blocks coincide: `min(st[2][2],st[2][2])=1`, correct.
 
-Với [0,2], L=3, k=1, hai khối [0,1] và [1,2] cùng chứa chỉ số 1. min(min(5,2),min(2,7))=2 vẫn đúng do min idempotent.
+For `[0,2]`, `L=3`, `k=1`, and `[0,1]` and `[1,2]` share index 1. `min(min(5,2),min(2,7))=2` remains right because min is idempotent.
 
-## 5. Tiền xử lý log để truy vấn thật sự O(1)
+## 5. Precomputing logs for true O(1) queries
 
-Không cần tính log bằng hàm số thực mỗi query. Dùng mảng:
+Avoid floating-point log calls per query. Use an array:
 
 \[
 lg[1]=0,\qquad
 lg[i]=lg[\lfloor i/2\rfloor]+1\quad(i\ge2).
 \]
 
-Khi đó lg[i] bằng \(\lfloor\log_2 i\rfloor\) và được tính trong **O(n)** trước các truy vấn.
+Then `lg[i]` equals \(\lfloor\log_2 i\rfloor\) and is precomputed in **O(n)** before queries.
 
-Ví dụ:
+Example:
 
 | i | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| lg[i] | 0 | 1 | 1 | 2 | 2 | 2 | 2 | 3 |
+| `lg[i]` | 0 | 1 | 1 | 2 | 2 | 2 | 2 | 3 |
 
-Cần nhớ:
-- L=r−l+1, **không phải r−l**.
-- Không có truy vấn r<l trong API bài này.
-- Không dùng lg[0] để đại diện một đoạn rỗng; code từ chối empty range.
-- Một số triển khai lấy k bằng 31−Integer.numberOfLeadingZeros(L), cũng là O(1) trên int dương trong Java.
+Remember:
+- `L=r−l+1`, **not `r−l`**.
+- Queries with `r<l` are disallowed in this API.
+- Do not use `lg[0]` to represent an empty range; the code rejects empty ranges.
+- Some implementations compute `k` via `31−Integer.numberOfLeadingZeros(L)`, also O(1) for positive `int` in Java.
 
-## 6. Vì sao không dùng hai khối chồng lấn cho SUM?
+## 6. Why not use two overlapping blocks for SUM?
 
-Xét đoạn:
+Consider:
 
 ~~~text
 a[0..2] = [5, 2, 7]
 True sum = 5 + 2 + 7 = 14
 ~~~
 
-Chiều dài L=3, chọn k=1 nên mỗi khối có độ dài 2:
-- Khối trái [0,1]: tổng 5+2=7.
-- Khối phải [1,2]: tổng 2+7=9.
+Length `L=3`, choosing `k=1` gives block length 2:
+- Left block `[0,1]`: sum `5+2=7`.
+- Right block `[1,2]`: sum `2+7=9`.
 
-Nếu áp công thức RMQ:
+Applying the RMQ formula:
 
 \[
 7+9=16
 \]
 
-thì phần tử a[1]=2 bị tính **hai lần**.
+counts `a[1]=2` **twice**.
 
 \[
 \boxed{16\ne14}.
 \]
 
-Tình huống tương tự:
-- XOR: phần tử chồng lấn bị XOR hai lần nên **bị triệt tiêu**.
-- Product: các phần tử chồng lấn bị **nhân lặp**.
-- Phép ghép chuỗi: phần nội dung giao được lặp lại.
+Same issue for:
+- XOR: overlapping elements are XORed twice and **cancel out**.
+- Product: overlapping elements are **multiplied twice**.
+- String concatenation: overlapping content is duplicated.
 
-Tính associative **chưa đủ** cho cách truy vấn bằng hai khối có giao. Đây là một lỗi thiết kế thường gặp khi đem code RMQ min đổi Math.min thành phép cộng mà không sửa phần query.
+Associativity **alone is not enough** for the two-overlapping-block query. This is a common design bug when taking RMQ min code and swapping `Math.min` for `+` without changing the query method.
 
-### 6.1. “Sum cũng dùng sparse table được không?”
+### 6.1. "Can SUM still use a sparse table?"
 
-**Có**, nhưng phải thay cách truy vấn:
-1. Vẫn xây bảng st[k][i] cho các đoạn độ dài 2^k vì cộng associative.
-2. Tách đoạn [l,r] thành **các khối lũy thừa 2 không chồng lấn**.
-3. Cộng kết quả của từng khối **một lần**.
+**Yes**, by changing how queries work:
+1. Build the same table `st[k][i]` for lengths `2^k`, since addition is associative.
+2. Split `[l,r]` into **disjoint power-of-2 blocks**.
+3. Sum each block's entry **once**.
 
-Số khối tối đa O(log L), vì đó là số bit 1 trong biểu diễn nhị phân của L. Độ phức tạp truy vấn O(log n), không còn O(1) theo hai-block RMQ.
+At most O(log L) blocks are used, corresponding to the 1-bits in the binary representation of L. Query complexity becomes O(log n), no longer two-block RMQ O(1).
 
-## 7. Phân rã nhị phân không chồng lấn cho phép associative
+## 7. Disjoint binary decomposition for associative operations
 
-Cho đoạn [l,r] độ dài L. Duyệt từ trái sang phải:
-1. Lấy k=floor(log2 L), kích thước lớn nhất s=2^k≤L.
-2. Gộp st[k][currentStart].
-3. Tăng currentStart thêm s; giảm L đi s.
-4. Lặp đến khi L=0.
+Given `[l,r]` of length L. Sweep left to right:
+1. Take `k=floor(log2 L)`, the largest size `s=2^k≤L`.
+2. Merge `st[k][currentStart]`.
+3. Advance `currentStart` by `s`; decrease `L` by `s`.
+4. Repeat while `L>0`.
 
-Các khối liên tiếp **không giao nhau** và phủ đúng đoạn.
+The consecutive blocks are **disjoint** and cover the range exactly.
 
-Ví dụ sum[1,5] trên mảng minh họa:
-- Đoạn [1,5] có 5 phần tử.
-- Tách thành khối [1,4] độ dài 4 và khối [5,5] độ dài 1.
-- Sum[1,4]=2+7+2+9=20.
-- Sum[5,5]=1.
-- Kết quả 21.
+Example `sum[1,5]` on the sample array:
+- `[1,5]` has 5 elements.
+- Splits into `[1,4]` of length 4 and `[5,5]` of length 1.
+- `Sum[1,4]=2+7+2+9=20`.
+- `Sum[5,5]=1`.
+- Result 21.
 
-Với [0,2], phân thành [0,1] độ dài 2 và [2,2] độ dài 1, thu 7+7=**14**. Không có phần tử nào bị cộng hai lần.
+For `[0,2]`, splits into `[0,1]` of length 2 and `[2,2]` of length 1, yielding `7+7=14`. No element is added twice.
 
-Tại mỗi vòng, bỏ bit cao nhất của độ dài còn lại, nên có O(log n) vòng.
+Each iteration drops the highest set bit of the remaining length, so there are O(log n) iterations.
 
-### 7.1. Không cần tính giao hoán nếu giữ thứ tự
+### 7.1. Commutativity is not needed if order is preserved
 
-Nếu phép \(\circ\) associative nhưng **không commutative** (ví dụ nhân ma trận kích thước cố định), ta cần gộp các khối **đúng thứ tự từ trái sang phải**. Đảo thứ tự khối có thể tạo kết quả sai.
+If \(\circ\) is associative yet **noncommutative** (such as fixed-size matrix multiplication), blocks must be merged **in strict left-to-right order**. Reversing block order can produce wrong results.
 
-Phân rã nhị phân bằng con trỏ currentStart bảo đảm thứ tự. Nó không dựa vào tính giao hoán, chỉ dùng **tính kết hợp**.
+Binary decomposition with the `currentStart` pointer naturally preserves order. It relies only on **associativity**, not commutativity.
 
-### 7.2. Nếu phép có phần tử đơn vị
+### 7.2. If the operation lacks an identity element
 
-Với sum, bắt đầu accumulator=0 vì 0+x=x+0=x. Với min, phần tử đơn vị có thể được coi như +∞ nếu miền chấp nhận. Với một **semigroup associative không có identity rõ ràng**, có thể bắt đầu bằng kết quả khối đầu rồi gộp các khối tiếp theo, thay vì tự chọn một identity sai.
+For sum, start `accumulator=0` since `0+x=x+0=x`. For min, identity can be `+∞` if the domain accepts it. For an **associative semigroup without an obvious identity**, initialize the accumulator with the first block's result and merge subsequent blocks instead of inventing a faulty identity.
 
-## 8. Với SUM, Prefix Sum còn tốt hơn
+## 8. For SUM, Prefix Sums are even better
 
-Dù có thể tính sum từ sparse table bằng O(log n) khối, **prefix sum** thường đơn giản và hiệu quả hơn khi chỉ cần truy vấn tổng trên mảng tĩnh.
+Although sums can be computed via sparse table decomposition in O(log n), a **prefix sum** is usually simpler and faster for static sum queries.
 
-Đặt:
+Define:
 
 \[
 prefix[0]=0,
@@ -342,7 +342,7 @@ prefix[0]=0,
 prefix[i+1]=prefix[i]+a[i].
 \]
 
-Khi đó:
+Then:
 
 \[
 \boxed{
@@ -350,56 +350,56 @@ sum(l,r)=prefix[r+1]-prefix[l]
 }.
 \]
 
-- Tiền xử lý O(n).
-- Bộ nhớ O(n).
-- Truy vấn O(1).
+- Preprocessing O(n).
+- Memory O(n).
+- Query O(1).
 
-Tại sao làm được? Phép cộng số nguyên có **phép nghịch đảo là trừ**. Phần tiền tố 0..l−1 được khử khỏi tiền tố 0..r.
+Why does this work? Integer addition has **subtraction as its inverse**. Prefix `0..l−1` cancels cleanly from prefix `0..r`.
 
-Với XOR, có cách tương tự vì x XOR x=0; prefix XOR cho truy vấn O(1).
+For XOR, the same works because `x XOR x=0`; prefix XOR gives O(1) queries.
 
-Nhưng với **min/max**, không có phép nghịch đảo thích hợp để khử một tiền tố tùy ý; từ min(a[0..r]) và min(a[0..l−1]) không suy ra min(a[l..r]). Đó là lý do sparse table min vẫn có vai trò quan trọng.
+However, for **min/max**, no inverse cancels an arbitrary prefix; from `min(a[0..r])` and `min(a[0..l−1])`, you cannot deduce `min(a[l..r])`. That is why min sparse tables remain essential.
 
-### 8.1. Prefix sum và overflow
+### 8.1. Prefix sums and overflow
 
-Nếu dùng long, một tổng prefix có thể vượt Long.MAX_VALUE ngay cả khi một truy vấn con nhất định vẫn nằm trong miền long. Bản Java dùng **Math.addExact** và **Math.subtractExact** để báo rõ khi đầu vào vượt giới hạn biểu diễn thay vì im lặng trả sai số nguyên toán học.
+When using `long`, a prefix total may exceed `Long.MAX_VALUE` even when a specific subrange sum fits inside `long`. The Java demo uses **`Math.addExact`** and **`Math.subtractExact`** to report clearly when inputs exceed representable bounds rather than silently returning mathematically wrong integers.
 
-Với dữ liệu có tổng lớn, cần BigInteger hoặc một mô hình tính tổng modulo rõ ràng. Đặc biệt, phép cộng số thực double không hoàn toàn associative về **bit kết quả** do rounding; phải xét mục tiêu độ chính xác trước khi dùng các chứng minh đại số tuyệt đối.
+For data with massive totals, `BigInteger` or an explicit modular arithmetic model is required. In particular, floating-point `double` addition is not bitwise associative due to rounding; consider precision requirements before applying exact algebraic proofs.
 
-## 9. Disjoint Sparse Table: associative, truy vấn O(1)
+## 9. Disjoint Sparse Table: associative, O(1) query
 
-**Disjoint Sparse Table (DST)** là biến thể hữu ích khi phép toán associative nhưng **không idempotent**, hoặc khi không có phép nghịch đảo dễ dùng như prefix sum.
+A **Disjoint Sparse Table (DST)** is a valuable variant when the operation is associative yet **not idempotent**, or lacks a convenient inverse like prefix sums.
 
-Ý tưởng khác sparse table cổ điển:
-- Dựng trước các **prefix và suffix aggregate** bên trong những block lũy thừa 2.
-- Với mỗi query [l,r], chọn một level mà l và r nằm **ở hai nửa khác nhau của cùng block**.
-- Nối suffix từ l đến giữa với prefix từ giữa+1 đến r.
-- Hai phần **không chồng lấn** và bao phủ toàn bộ [l,r].
+Different idea from a classic sparse table:
+- Precompute **prefix and suffix aggregates** inside power-of-2 blocks.
+- For each query `[l,r]`, pick a level where l and r lie **in opposite halves of the same block**.
+- Join the suffix from l to mid with the prefix from mid+1 to r.
+- Both halves are **disjoint** and cover `[l,r]` completely.
 
-Nếu phép gộp O(1), chỉ cần một lần tìm level và một phép gộp: **O(1)** mỗi query, sau O(n log n) dựng bảng và O(n log n) bộ nhớ.
+If merging costs O(1), finding the level and performing one merge takes **O(1)** per query, after O(n log n) build time and O(n log n) memory.
 
-### 9.1. Cấu trúc tại level k
+### 9.1. Structure at level k
 
-Với k≥0, chia chỉ số thành các block bắt đầu tại b và có độ rộng tối đa:
+For `k≥0`, partition indices into blocks starting at `b` of maximum width:
 
 \[
 B=2^{k+1}.
 \]
 
-Giữa block là:
+Block midpoint is:
 
 \[
 mid=b+2^k.
 \]
 
-Mỗi block có nửa trái [b,mid−1], nửa phải [mid,b+B−1], cắt tại n nếu block cuối không đủ chiều dài.
+Each block has left half `[b,mid−1]` and right half `[mid,b+B−1]`, clipped at n if the last block is shorter.
 
-Tiền xử lý:
-- Ở **nửa trái**, lưu suffix aggregate từ mỗi i tới mid−1.
-- Ở **nửa phải**, lưu prefix aggregate từ mid tới mỗi i.
-- Không lưu giá trị cho vị trí không nằm trong một nửa hợp lệ cần dùng; việc cấp mảng toàn n có thể có vài ô thừa.
+Preprocessing:
+- In the **left half**, store suffix aggregates from each i up to `mid−1`.
+- In the **right half**, store prefix aggregates from `mid` down/up to each i.
+- Values need not be stored for indices without a valid opposing half; allocating a full width-n row may leave some entries unused.
 
-Pseudocode cho phép associative:
+Pseudocode for any associative operation:
 
 ~~~text
 for each level k:
@@ -422,11 +422,11 @@ for each level k:
             prefix[i] = prefix[i - 1] combine a[i]
 ~~~
 
-**Thứ tự là quan trọng:** suffix phải là a[i]◦a[i+1]◦..., còn prefix là ...◦a[i]. Không tự đảo nếu phép không commutative.
+**Order matters:** suffix must be `a[i]◦a[i+1]◦...`, while prefix must be `...◦a[i]`. Do not swap operands if the operation is noncommutative.
 
-### 9.2. Cách chọn level từ hai đầu mút
+### 9.2. Choosing the level from the two endpoints
 
-Với **l<r**, lấy:
+For **`l<r`**, compute:
 
 \[
 \boxed{
@@ -434,13 +434,13 @@ k=\lfloor\log_2(l\operatorname{XOR}r)\rfloor
 }.
 \]
 
-Điều này lấy **vị trí bit cao nhất nơi hai chỉ số khác nhau**.
+This finds the **highest bit position where the two indices differ**.
 
-- Các bit cao hơn k của l và r bằng nhau ⇒ chúng thuộc cùng block độ rộng \(2^{k+1}\).
-- Bit k khác nhau. Vì l<r, l nằm ở **nửa trái**, r ở **nửa phải** của block đó.
-- Do vậy có thể lấy suffix của l và prefix của r tại level k.
+- Bits above k match in l and r ⇒ both belong to the same width-\(2^{k+1}\) block.
+- Bit k differs. Since `l<r`, l lies in the **left half** and r lies in the **right half** of that block.
+- Hence we can fetch l's suffix and r's prefix at level k.
 
-Truy vấn:
+Query:
 
 \[
 \boxed{
@@ -448,100 +448,100 @@ answer(l,r)=suffix[k][l]\circ prefix[k][r]
 }.
 \]
 
-Hai đoạn một phía đi tới mid−1, phía còn lại bắt đầu ở mid, nên **không có phần tử bị tính hai lần**.
+One side runs up to `mid−1` and the other starts at `mid`, so **no element is counted twice**.
 
-Trường hợp **l=r** phải trả ngay a[l] — không tính highest set bit của \(l\operatorname{XOR}r=0\).
+The case **`l=r`** must return `a[l]` immediately — do not take the highest set bit of \(l\operatorname{XOR}r=0\).
 
-### 9.3. Ví dụ trên [5,2,7,2,9,1,4,6]
+### 9.3. Example on `[5,2,7,2,9,1,4,6]`
 
-Truy vấn sum[0,2]:
-- l XOR r = 0 XOR 2 = 2 (nhị phân 10).
-- Bit cao nhất khác nhau là k=1.
-- Block độ rộng 2^(1+1)=4, chia [0,1] và [2,3].
-- Suffix từ l=0 đến mid−1=1: 5+2=7.
-- Prefix từ mid=2 đến r=2: 7.
-- Gộp: 7+7=**14**.
+Query `sum[0,2]`:
+- `l XOR r = 0 XOR 2 = 2` (binary `10`).
+- Highest differing bit is `k=1`.
+- Block width `2^(1+1)=4`, splitting `[0,1]` and `[2,3]`.
+- Suffix from `l=0` to `mid−1=1`: `5+2=7`.
+- Prefix from `mid=2` to `r=2`: `7`.
+- Merge: `7+7=`**14**.
 
-Truy vấn sum[2,5]:
-- 2 XOR 5 = 7 (nhị phân 111).
-- k=2 ⇒ block độ rộng 8, chia tại mid=4.
-- Suffix [2,3]=7+2=9.
-- Prefix [4,5]=9+1=10.
-- Gộp 9+10=**19**.
+Query `sum[2,5]`:
+- `2 XOR 5 = 7` (binary `111`).
+- `k=2` ⇒ block width 8, split at `mid=4`.
+- Suffix `[2,3]=7+2=9`.
+- Prefix `[4,5]=9+1=10`.
+- Merge: `9+10=`**19**.
 
-Truy vấn sum[0,7]:
-- k=2, suffix [0,3]=5+2+7+2=16.
-- Prefix [4,7]=9+1+4+6=20.
-- Tổng = **36**.
+Query `sum[0,7]`:
+- `k=2`, suffix `[0,3]=5+2+7+2=16`.
+- Prefix `[4,7]=9+1+4+6=20`.
+- Sum = **36**.
 
-### 9.4. Chứng minh đúng và độ phức tạp
+### 9.4. Proof of correctness and complexity
 
-Mỗi level chia mảng thành các block liên tiếp. Tại block có hai nửa, suffix được xây bởi phép associative từ trái sang phải theo **đúng thứ tự gốc**, prefix cũng như vậy. Do tính chất bit XOR, query l<r chọn đúng level mà l thuộc nửa trái và r thuộc nửa phải của cùng block.
+Each level partitions the array into contiguous blocks. Inside each block having two halves, suffixes and prefixes are built via the associative operation left-to-right in **original array order**. By XOR bit properties, any query `l<r` picks the unique level where l lies in the left half and r lies in the right half of the same block.
 
-Khi đó:
+Then:
 
 \[
 [l,r]=[l,mid-1]\;\cup\;[mid,r]
 \]
 
-và hai đoạn **rời nhau**. Kết quả tính bằng một phép gộp của suffix[k][l] và prefix[k][r] là aggregate của toàn [l,r]. Không cần idempotence, không cần phép nghịch đảo.
+and the two segments are **disjoint**. Merging `suffix[k][l]` and `prefix[k][r]` yields the exact aggregate of `[l,r]`. Neither idempotence nor an inverse is required.
 
-Ở mỗi level, tổng số phần tử được quét để tạo các suffix/prefix là **O(n)**; có O(log n) level. Vì vậy tiền xử lý và bộ nhớ là **O(n log n)**. Query l<r chỉ cần highest differing bit và một phép gộp O(1), nên **O(1)** nếu phép gộp O(1).
+At each level, total elements scanned to build suffixes/prefixes is **O(n)**; there are O(log n) levels. Hence preprocessing and memory are **O(n log n)**. Any query `l<r` needs only the highest differing bit and one O(1) merge, taking **O(1)** when merging is O(1).
 
-### 9.5. Trường hợp n không là lũy thừa hai
+### 9.5. When n is not a power of two
 
-Block cuối một level có thể bị cắt ở cuối mảng:
-- Nếu không đủ phần nửa phải, không có cặp query nào tại level đó cần ghép hai nửa của block ấy.
-- Nếu có cả hai nửa, dùng ranh giới mid và end đã cắt tại n.
-- Mọi query l<r vẫn có một highest differing bit k, và tiền xử lý tại level k chứa cả suffix[k][l] lẫn prefix[k][r].
+The last block on a level may be clipped at the end of the array:
+- If there is no right half (`mid>=end`), no query pair at that level can span both halves of that block.
+- If both halves exist, use `mid` and `end` clipped at n.
+- Any valid query `l<r` still has a highest differing bit k, and preprocessing at level k populates both `suffix[k][l]` and `prefix[k][r]`.
 
-Không cần padding bằng các giá trị giả. Điều này đặc biệt quan trọng với phép không có identity phù hợp.
+No dummy padding values are needed. This is especially important for operations lacking a natural identity.
 
-## 10. Sparse Table cổ điển, DST và prefix: dùng cái nào?
+## 10. Classic Sparse Table, DST, and prefix: which to use?
 
-| Phương pháp | Tiền xử lý | Truy vấn | Bộ nhớ | Điều kiện đáng nhớ |
+| Method | Preprocessing | Query | Memory | Key condition |
 |---|---|---|---|---|
-| Duyệt đoạn | Không | O(n) xấu nhất | O(1) | Bất kỳ phép tính hợp lệ |
-| Sparse Table 2 khối chồng lấn | O(n log n) | **O(1)** | O(n log n) | Associative + idempotent, combine O(1) |
-| Sparse Table phân rã khối rời | O(n log n) | **O(log n)** | O(n log n) | Associative, combine O(1) |
-| Disjoint Sparse Table | O(n log n) | **O(1)** | O(n log n) | Associative, combine O(1) |
-| Prefix Sum | O(n) | **O(1)** | O(n) | Sum có phép trừ đúng, chú ý overflow |
-| Prefix XOR | O(n) | **O(1)** | O(n) | XOR và tự nghịch đảo |
-| Segment Tree | O(n) | O(log n) | O(n) | Associative, hỗ trợ cập nhật O(log n) |
+| Direct scan | None | O(n) worst case | O(1) | Any valid operation |
+| 2-overlapping-block Sparse Table | O(n log n) | **O(1)** | O(n log n) | Associative + idempotent, O(1) combine |
+| Disjoint-block decomposition Sparse Table | O(n log n) | **O(log n)** | O(n log n) | Associative, O(1) combine |
+| Disjoint Sparse Table | O(n log n) | **O(1)** | O(n log n) | Associative, O(1) combine |
+| Prefix Sum | O(n) | **O(1)** | O(n) | Sum with exact subtraction, watch overflow |
+| Prefix XOR | O(n) | **O(1)** | O(n) | XOR is self-inverse |
+| Segment Tree | O(n) | O(log n) | O(n) | Associative, supports O(log n) updates |
 
-**Khuyến nghị:** với bài **RMQ min/max tĩnh**, sparse table hai khối thường là lựa chọn tốt. Với **sum tĩnh**, prefix sum thường đơn giản hơn và ít bộ nhớ hơn cả DST. Với phép associative khó xử lý bằng prefix inverse, nhưng cần query O(1), **DST** có thể phù hợp. Với cập nhật xen kẽ, dùng segment tree hoặc cấu trúc động tương ứng.
+**Recommendation:** for **static RMQ min/max**, the two-block sparse table is usually a great choice. For **static sum**, prefix sums are simpler and use less memory than even DST. For associative operations lacking a prefix inverse that need O(1) queries, **DST** fits well. With interleaved updates, use a segment tree or matching dynamic structure.
 
-Sparse table không tự động là lựa chọn nhanh nhất cho mảng rất nhỏ hay số query Q ít, vì chi phí tiền xử lý và cache có thể lớn hơn việc duyệt đoạn trực tiếp.
+A sparse table is not automatically fastest for very tiny arrays or very few queries Q, where preprocessing and cache overhead can outweigh scanning directly.
 
-## 11. Mảng có cập nhật thì sao?
+## 11. What if the array has updates?
 
-Mọi ô của sparse table phụ thuộc vào một đoạn của mảng gốc. Nếu a[i] thay đổi, nhiều ô table từng chứa i có thể trở nên sai.
+Every cell in a sparse table depends on a segment of the original array. If `a[i]` changes, many table cells containing `i` become stale.
 
-Một cách chính xác là **dựng lại toàn bộ bảng**, mất O(n log n) cho mỗi đợt thay đổi. Đây thường không phù hợp với luồng thao tác cập nhật liên tục.
+A correct fallback is **rebuilding the entire table**, taking O(n log n) per change batch. This generally does not suit continuous update streams.
 
-**Segment tree** với phép associative cho:
-- Xây cây O(n).
-- Query khoảng O(log n).
-- Cập nhật một phần tử O(log n).
-- Bộ nhớ O(n) trong cài đặt phổ biến.
+A **segment tree** with an associative operation provides:
+- Build in O(n).
+- Range query in O(log n).
+- Point update in O(log n).
+- Memory O(n) in standard implementations.
 
-**Fenwick tree** thường phù hợp với tổng/prefix sum có cập nhật; range sum qua hiệu hai prefix, O(log n) cho update và range query. Không được bê nguyên Fenwick sum sang min với phép trừ nghịch đảo không tồn tại.
+A **Fenwick tree** fits sum/prefix sums with updates; range sum via subtracting two prefixes takes O(log n) for updates and queries. Never port a Fenwick sum tree directly to min with a nonexistent subtraction inverse.
 
-Nếu toàn bộ thao tác là **offline** và được phép sắp/xử lý lại thứ tự truy vấn, có thể cân nhắc thêm các kỹ thuật khác. Nhưng không cần thuật toán offline đặc biệt khi mảng tĩnh và min query đã có O(1).
+If all operations are **offline** and query order can be rearranged, other techniques may apply. However, no special offline reordering is needed when the array is static and min queries already take O(1).
 
-## 12. Java 17 hoàn chỉnh: MIN, SUM theo khối rời, DST và prefix
+## 12. Complete Java 17: MIN, disjoint-block SUM, DST, and prefix
 
-Lưu thành **StaticSparseTableDemo.java**. Không cần thư viện ngoài, một public class và các nested class.
+Save as **`StaticSparseTableDemo.java`**. No external libraries needed; one public class with nested classes.
 
-Code gồm:
-- **MinSparseTable:** xây st[k][i] bằng min, truy vấn hai khối chồng lấn **O(1)**.
-- **SumSparseTable:** xây st[k][i] bằng Math.addExact, query phân rã thành các đoạn lũy thừa 2 **không giao nhau**, O(log n).
-- **DisjointSumTable:** xây suffix/prefix theo block và query bằng highest differing bit, **O(1)**.
-- **PrefixSum:** O(n) build và O(1) query, là lựa chọn tối giản cho sum tĩnh.
-- **differentialTest:** sinh mảng ngắn có số âm, so cả bốn cấu trúc với oracle duyệt trực tiếp trên mọi đoạn con.
-- Test mảng đơn, mảng âm, mảng rỗng, khoảng không hợp lệ và cộng long tràn.
+Includes:
+- **`MinSparseTable`:** builds `st[k][i]` via `min`, queries two overlapping blocks in **O(1)**.
+- **`SumSparseTable`:** builds `st[k][i]` via `Math.addExact`, queries by decomposing into **disjoint** power-of-2 segments in O(log n).
+- **`DisjointSumTable`:** builds block suffixes/prefixes and queries via highest differing bit in **O(1)**.
+- **`PrefixSum`:** O(n) build and O(1) query, the minimal choice for static sums.
+- **`differentialTest`:** generates short arrays with negative numbers, comparing all four structures against a direct-scan oracle across every subsegment.
+- Tests for single-element, negative, empty, invalid ranges, and `long` overflow.
 
-**Quy ước:** truy vấn dùng [l,r] **inclusive, 0-based**, l≤r. Đầu vào mảng rỗng bị từ chối. Với phép cộng, Math.addExact ném ArithmeticException nếu một tổng trung gian không biểu diễn được bằng long; đây là lựa chọn có chủ đích để **không xuất một tổng sai**.
+**Conventions:** queries use **0-based inclusive** `[l,r]`, `l≤r`. Empty array inputs are rejected. For addition, `Math.addExact` throws `ArithmeticException` if any intermediate sum overflows `long`; this is intentional so it **never outputs a wrong sum**.
 
 ~~~java
 import java.util.Arrays;
@@ -879,16 +879,16 @@ public final class StaticSparseTableDemo {
 }
 ~~~
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compile and run
 
-Dùng **JDK 17 hoặc mới hơn**, lưu đúng tên file StaticSparseTableDemo.java:
+Use **JDK 17 or newer**, saved with exact filename `StaticSparseTableDemo.java`:
 
 ~~~bash
 javac -encoding UTF-8 StaticSparseTableDemo.java
 java StaticSparseTableDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Array: [5, 2, 7, 2, 9, 1, 4, 6]
@@ -916,260 +916,260 @@ Overflow detected: true
 Differential test: 500 arrays PASS
 ~~~
 
-### 12.2. Từng phần của mã có ý nghĩa gì?
+### 12.2. Meaning of each part of the code
 
-**MinSparseTable:** mỗi table[k][i] là min trên đoạn độ dài 2^k. Khi query, dùng hai đoạn độ dài s có thể trùng/chồng lấn. Vì min associative+idempotent, kết quả luôn đúng.
+**MinSparseTable:** each `table[k][i]` is the minimum on a segment of length `2^k`. On query, two length-`s` segments may coincide or overlap. Because min is associative + idempotent, results are always right.
 
-**SumSparseTable:** bảng được xây bằng hai nửa **không chồng lấn**, hoàn toàn hợp lệ vì cộng associative. Query không dùng hai block giống RMQ; nó tách độ dài thành những khối lũy thừa 2 **rời nhau** từ trái sang phải, trả tổng đúng trong O(log n).
+**SumSparseTable:** the table builds from two **disjoint** halves, completely valid since addition is associative. Queries do not use two RMQ blocks; they split the length into **disjoint** power-of-2 blocks left-to-right, returning the right sum in O(log n).
 
-**DisjointSumTable:** mỗi level xây suffix của nửa trái và prefix của nửa phải. Khi l<r, bit khác nhau cao nhất xác định ranh giới giữa hai nửa; hai phần được ghép là rời nhau và bao phủ [l,r]. Khi l=r, trả trực tiếp phần tử gốc vì l XOR r=0.
+**DisjointSumTable:** each level builds left-half suffixes and right-half prefixes. When `l<r`, the highest differing bit identifies the midpoint separating them; the two merged parts are disjoint and cover `[l,r]`. When `l=r`, return the element directly since `l XOR r=0`.
 
-**PrefixSum:** tiền xử lý tổng từ đầu mảng, dùng phép trừ để tính sum(l,r) trong O(1). Nó không cần sparse table; với range sum trên mảng tĩnh, thường là lựa chọn gọn hơn.
+**PrefixSum:** precomputes cumulative sums from the array start and subtracts to evaluate `sum(l,r)` in O(1). It requires no sparse table; for static range sums, it is usually cleaner.
 
-**Mảng đầu vào được clone:** sau khi tạo cấu trúc, sửa mảng nguồn không làm bảng bị thay đổi một phần. Đây là cách giữ hợp đồng **static array** minh bạch.
+**Input array is cloned:** after constructing any structure, mutating the source array does not partially corrupt the table. This keeps the **static array** contract transparent.
 
-**Các mảng không là lũy thừa hai:** code DST dùng blockStart và min(...,n) khi dựng, nên block cuối bị cắt nhưng vẫn đúng cho mọi query hợp lệ.
+**Non-power-of-two arrays:** DST uses `blockStart` and `min(...,n)` when building, so the last block is clipped yet works for all valid queries.
 
-**Math.addExact/subtractExact:** không cho cộng/trừ long tràn im lặng. Ví dụ bảng sum cho [Long.MAX_VALUE,1] ném ArithmeticException tại bước dựng một đoạn độ dài 2. Bảo đảm “range sum toán học đúng” chỉ có nghĩa khi mọi phép toán trung gian được biểu diễn hoặc ta dùng BigInteger.
+**`Math.addExact`/`subtractExact`:** prevents silent `long` overflow. For instance, building the sum table on `[Long.MAX_VALUE,1]` throws `ArithmeticException` when constructing a length-2 segment. Promising "exact mathematical range sum" only makes sense when all intermediate operations are representable or `BigInteger` is used.
 
-**Differential test:** 500 mảng ngẫu nhiên tái lập, n từ 1 đến 32, giá trị trong [-100,100]. Mỗi test so **tất cả đoạn con** với oracle quét trực tiếp, thay vì chỉ so hai thuật toán bảng với nhau.
+**Differential test:** 500 reproducible random arrays, `n` from 1 to 32, values in `[-100,100]`. Each test checks **every subsegment** against a direct-scan oracle rather than merely comparing two table structures against each other.
 
-### 12.3. Các cận trong mã
+### 12.3. Complexity bounds in the code
 
-- MinSparseTable: O(n log n) dựng; **O(1)** query; O(n log n) memory.
-- SumSparseTable: O(n log n) dựng; **O(log n)** query; O(n log n) memory.
-- DisjointSumTable: O(n log n) dựng; **O(1)** query; O(n log n) memory.
-- PrefixSum: **O(n)** dựng; **O(1)** query; O(n) memory.
-- Oracle scan: O(r−l+1) cho mỗi đoạn.
-- DifferentialTest: chỉ là QA trên mảng nhỏ, **không nằm trong API query production**.
+- `MinSparseTable`: O(n log n) build; **O(1)** query; O(n log n) memory.
+- `SumSparseTable`: O(n log n) build; **O(log n)** query; O(n log n) memory.
+- `DisjointSumTable`: O(n log n) build; **O(1)** query; O(n log n) memory.
+- `PrefixSum`: **O(n)** build; **O(1)** query; O(n) memory.
+- Oracle scan: `O(r−l+1)` per range.
+- `differentialTest`: small-array QA only, **not part of production query APIs**.
 
-Các cận này áp dụng cho phép min/cộng long theo số học được biểu diễn chính xác trong miền đã chọn, với phép kết hợp có chi phí O(1).
+These bounds apply to exact `long` min/addition within the chosen representable domain, assuming O(1) combine.
 
-## 13. Chứng minh bất biến và những điểm biên
+## 13. Invariant proofs and corner cases
 
-### 13.1. Bất biến khi dựng bảng sparse
+### 13.1. Invariant when building the sparse table
 
-Ở tầng 0, table[0][i] chứa đúng a[i]. Giả sử mọi table[k−1][i] chứa aggregate của \(2^{k-1}\) phần tử liên tiếp. Hai đoạn \([i,i+2^{k-1}-1]\) và \([i+2^{k-1},i+2^k-1]\) không giao nhau và phủ chính xác đoạn dài \(2^k\). Tính kết hợp của phép toán chứng minh table[k][i] đúng. Quy nạp theo k hoàn tất.
+At level 0, `table[0][i]` holds `a[i]` accurately. Assume all `table[k−1][i]` hold the aggregate of \(2^{k-1}\) consecutive elements. Segments \([i,i+2^{k-1}-1]\) and \([i+2^{k-1},i+2^k-1]\) are disjoint and cover the length-\(2^k\) segment exactly. Associativity proves `table[k][i]` is correct. Induction on k completes the proof.
 
-### 13.2. Bất biến truy vấn min
+### 13.2. Invariant for min queries
 
-Hai khối dài \(s=2^{\lfloor\log_2L\rfloor}\) phủ [l,r]. Phần giao bị gộp hai lần nhưng phép min idempotent, nên kết quả vẫn là min của cả đoạn. Cùng chứng minh cho max/gcd/AND/OR.
+Two blocks of length \(s=2^{\lfloor\log_2L\rfloor}\) cover `[l,r]`. The overlap is merged twice, yet min is idempotent, so the result equals the minimum of the entire range. The same proof applies to max/gcd/AND/OR.
 
-### 13.3. Bất biến truy vấn sum bằng khối rời
+### 13.3. Invariant for disjoint-block sum queries
 
-Mỗi bước xử lý đúng một block bắt đầu ở currentStart. Các block nối tiếp, không giao nhau; phép cộng associative nên tổng của các aggregate bằng tổng toàn đoạn. Khi remaining=0, mọi phần tử đã được tính đúng một lần.
+Each step processes one block starting at `currentStart`. Blocks are contiguous and disjoint; addition is associative, so summing their aggregates equals the whole range sum. When `remaining=0`, every element has been counted once.
 
-### 13.4. Bất biến DST
+### 13.4. DST invariant
 
-Ở mỗi block của level k, suffix/prefix đã lưu đúng aggregate trong thứ tự gốc. Với l<r, bit cao nhất khác nhau của l và r chỉ ra đúng một block có l ở bên trái và r ở bên phải. Suffix(l..mid−1) và prefix(mid..r) rời nhau và hợp lại là [l,r], nên phép kết hợp là đáp án đúng. Không sử dụng tính lũy đẳng.
+In every block at level k, suffixes/prefixes store exact aggregates in original order. For `l<r`, the highest differing bit of `l` and `r` picks the exact block having `l` on the left and `r` on the right. `suffix(l..mid−1)` and `prefix(mid..r)` are disjoint and unite to `[l,r]`, so merging them yields the exact answer. Idempotence is never used.
 
-### 13.5. Các trường hợp biên
+### 13.5. Corner cases
 
-- **n=1:** log[1]=0, sparse table chỉ có tầng 0; DST không cần level nào vì mọi query hợp lệ là singleton.
-- **n không là lũy thừa hai:** bảng cổ điển chỉ lưu ô hợp lệ; DST xử lý block cuối bị cắt.
-- **l=r:** min query vẫn đúng; DST phải trả a[l] trực tiếp.
-- **l=0, r=n−1:** truy vấn toàn mảng.
-- **Mảng âm/giá trị 0:** min và sum vẫn đúng nếu không overflow.
-- **Giá trị trùng nhau:** min lũy đẳng; sum phải tính từng vị trí dù cùng giá trị.
-- **Mảng rỗng:** API từ chối, không có đoạn [l,r] hợp lệ.
-- **l<0, r≥n hoặc l>r:** API từ chối.
-- **Giá trị rất lớn:** phải kiểm khả năng overflow hoặc dùng BigInteger.
-- **Thay đổi dữ liệu nguồn:** các bảng đã dựng giữ snapshot, không tự phản ánh update.
+- **`n=1`:** `log[1]=0`, sparse table has only level 0; DST needs 0 levels since every valid query is a singleton.
+- **Non-power-of-two `n`:** classic tables allocate only valid entries; DST handles clipped trailing blocks.
+- **`l=r`:** min query still works; DST returns `a[l]` directly.
+- **`l=0, r=n−1`:** full-array query.
+- **Negative/zero values:** min and sum remain accurate absent overflow.
+- **Duplicate values:** min is idempotent; sum must still count every position despite duplicates.
+- **Empty array:** rejected by the API, as no valid `[l,r]` exists.
+- **`l<0`, `r≥n`, or `l>r`:** rejected by the API.
+- **Very large values:** check overflow risk or use `BigInteger`.
+- **Mutating source data:** built tables keep snapshots and do not reflect subsequent mutations.
 
-## 14. Kiểm thử bằng oracle độc lập
+## 14. Testing with an independent oracle
 
-Một test đơn giản mạnh hơn việc xem vài stdout: với mảng n nhỏ, duyệt tất cả \(n(n+1)/2\) đoạn [l,r], dùng vòng lặp trực tiếp lấy min/sum làm **oracle** và so với từng cấu trúc.
+A simple test far stronger than inspecting a few stdout lines: on small arrays of size n, iterate all \(n(n+1)/2\) ranges `[l,r]`, run a direct loop for min/sum as an **oracle**, and compare against each structure.
 
-### 14.1. Tập trường hợp cần có
+### 14.1. Cases to include
 
-1. n=1, chỉ một query [0,0].
-2. n=2, đầy đủ ba đoạn [0,0],[1,1],[0,1].
-3. n=3 để bắt lỗi sum overlap [0,2].
-4. n=7,8,9 để kiểm block DST sát ranh giới lũy thừa hai.
-5. Mảng tăng, giảm, toàn bằng nhau.
-6. Mảng gồm nhiều số âm và 0.
-7. Mảng có nhiều min bằng nhau, min nằm đầu/giữa/cuối.
-8. Mỗi đoạn độ dài \(2^k\), \(2^k-1\), \(2^k+1\).
-9. Query băng qua ranh giới block DST; l XOR r có bit cao k khác nhau.
-10. Query singleton DST để không lấy highestSetBit(0).
-11. Range bất hợp lệ, mảng rỗng và null.
-12. Tổng long overflow, để bảo đảm không tạo kết quả im lặng sai.
+1. `n=1`, single query `[0,0]`.
+2. `n=2`, all three ranges `[0,0],[1,1],[0,1]`.
+3. `n=3` to catch `[0,2]` sum overlap bugs.
+4. `n=7,8,9` to test DST blocks right around power-of-two boundaries.
+5. Strictly increasing, decreasing, and constant arrays.
+6. Arrays with many negative numbers and zeros.
+7. Arrays with duplicate minimums placed at start/middle/end.
+8. Every segment of length \(2^k\), \(2^k-1\), \(2^k+1\).
+9. DST queries crossing block boundaries; `l XOR r` exercising different highest bits k.
+10. DST singleton queries so `highestSetBit(0)` is never taken.
+11. Invalid ranges, empty array, and null.
+12. `long` sum overflow, ensuring no silent wrong answer.
 
-### 14.2. Tại sao phải có oracle khác thuật toán?
+### 14.2. Why must the oracle use a different algorithm?
 
-Nếu chỉ so SumSparseTable và DisjointSumTable, cả hai có thể mắc **cùng một lỗi** về chỉ số hoặc độ dài. Oracle trực tiếp duyệt mảng có cấu trúc đơn giản, độc lập với tiền xử lý bảng.
+Comparing only `SumSparseTable` against `DisjointSumTable` risks both sharing the **same bug** in indexing or length. A direct-loop array oracle is simple and independent of table preprocessing.
 
-Test tăng độ dài từ 1 đến 32, dùng nhiều seed/ngẫu nhiên; khi lỗi, lưu array, l, r, kỳ vọng và giá trị thực tế. Một phản ví dụ nhỏ có thể làm lộ:
-- Sai off-by-one trong r+1.
-- Chọn k=lg[r-l] thay vì lg[r-l+1].
-- Đọc st[k][r−s] thay vì st[k][r−s+1].
-- Shift nhầm 1<<k hoặc đặc biệt n=1.
-- DST trả từ một ô chưa dựng do chọn sai level.
-- Sum dùng overlap thay vì decomposition.
-- Nhầm thứ tự ghép trong phép associative không commutative.
+Test lengths from 1 to 32 across multiple random seeds; on mismatch, print the array, `l`, `r`, expected, and actual values. A tiny counterexample can expose:
+- Off-by-one in `r+1`.
+- Choosing `k=lg[r-l]` instead of `lg[r-l+1]`.
+- Reading `st[k][r−s]` instead of `st[k][r−s+1]`.
+- Wrong `1<<k` shift or `n=1` edge case.
+- DST reading an unbuilt cell due to wrong level selection.
+- Sum using overlap instead of decomposition.
+- Wrong merge order on associative noncommutative operations.
 
-### 14.3. Kiểm tính không giao hoán ở DST
+### 14.3. Testing noncommutativity in DST
 
-Mã Java minh họa DST bằng sum, một phép commutative. Để kiểm bản **generic associative** thực sự, nên thêm test với phép **nhân ma trận 2×2 theo modulo một số nguyên tố nhỏ**, vốn associative nhưng không commutative.
+The Java code demonstrates DST with sum, which is commutative. To test a truly **generic associative** DST, add a test with **2×2 matrix multiplication modulo a small prime**, which is associative yet noncommutative.
 
-Dùng oracle nhân lần lượt ma trận từ l tới r; kiểm DST trả đúng cho mọi đoạn. Nếu vô ý đổi thứ tự suffix/prefix hoặc build theo chiều ngược, test sẽ phát hiện. Với chuỗi, phép ghép cũng associative nhưng vật liệu hóa output có chi phí theo chiều dài, nên không nên dùng để khẳng định thời gian thực O(1).
+Use a sequential matrix-multiplication oracle from `l` to `r` and verify DST across all ranges. Reversing suffix/prefix order or building backwards will fail immediately. For strings, concatenation is also associative, yet materializing outputs scales with length, so avoid using it to claim O(1) wall-clock time.
 
-## 15. Sai lầm phổ biến
+## 15. Common mistakes
 
-1. **Gọi mọi sparse table query là O(1)** mà không xét phép toán.
-2. **Dùng hai block chồng lấn cho sum** và làm phần giao bị cộng hai lần.
-3. **Thay min bằng XOR** nhưng vẫn giữ query hai-block.
-4. **Cho rằng associative đồng nghĩa idempotent**.
-5. **Cho rằng idempotent một mình là đủ**, dù phép có thể không associative.
-6. **Nhầm commutative với associative**; tính đổi thứ tự và đổi dấu ngoặc là hai khái niệm khác nhau.
-7. **Không tôn trọng thứ tự** khi phép associative không commutative.
-8. **Tính k=log2(r−l)** thay vì log2(r−l+1).
-9. **Chọn log từ double** mà không kiểm biên lũy thừa hai.
-10. **Đọc block phải ở r−2^k** thay vì r−2^k+1.
-11. **Cố đọc st[k][i] khi đoạn dài 2^k vượt n**.
-12. **Không khởi tạo tầng 0 từ mảng gốc**.
-13. **Đảo hai nửa trong bước chuyển** với phép không commutative.
-14. **Dùng identity sai** để khởi tạo accumulator của semigroup không có phần tử đơn vị.
-15. **Không xử lý singleton** trong DST; l XOR l=0.
-16. **Dùng bit thấp khác nhau của l XOR r** thay vì bit cao nhất.
-17. **Nhầm highest set bit với số lượng bit set**.
-18. **Xây DST suffix theo thứ tự phải◦trái** không phù hợp.
-19. **Xây DST prefix theo thứ tự mới◦cũ** không phù hợp với phép không commutative.
-20. **Sai ranh giới mid** trong block cuối không đủ \(2^{k+1}\) phần tử.
-21. **Bỏ qua mảng n=1** khi số tầng DST bằng 0.
-22. **Nhầm truy vấn [l,r] inclusive với [l,r) exclusive**.
-23. **Không kiểm l≤r hoặc r<n** và để Java ném lỗi mảng khó hiểu.
-24. **Tin rằng sửa a[i] sẽ tự cập nhật sparse table**.
-25. **Dùng bảng O(n log n) chỉ để truy vấn sum** dù prefix sum O(n) thường tốt hơn.
-26. **Dùng prefix min như prefix sum**, dù không có phép khử min của tiền tố.
-27. **Không dự trù RAM O(n log n)** cho nhiều mảng/bộ dữ liệu.
-28. **Giả định phép combine luôn O(1)** khi kết quả là chuỗi/mảng dài.
-29. **Cho rằng cộng double associative chính xác** dù rounding gây khác biệt bit.
-30. **Cho long overflow im lặng**, làm sai kết quả tính tổng toán học.
-31. **Không thử số âm/trùng/0**, bỏ những ca khiến lỗi lộ rõ.
-32. **Chỉ kiểm một truy vấn toàn mảng**, không thử độ dài 3 và các biên DST.
-33. **So hai triển khai bảng nhưng thiếu oracle độc lập**, không bắt lỗi cùng nguyên nhân.
-34. **Nhầm sparse table với segment tree** về khả năng cập nhật.
-35. **Khẳng định O(1) trên phép concat tạo chuỗi dài**, quên độ lớn output.
+1. **Calling every sparse table query O(1)** without checking the operation.
+2. **Using two overlapping blocks for sum**, double-counting the intersection.
+3. **Replacing min with XOR** while keeping the two-block query.
+4. **Assuming associative implies idempotent**.
+5. **Assuming idempotent alone suffices**, when an operation may lack associativity.
+6. **Confusing commutative with associative**; swapping operands and regrouping parentheses are distinct properties.
+7. **Failing to preserve order** when an associative operation is noncommutative.
+8. **Computing `k=log2(r−l)`** instead of `log2(r−l+1)`.
+9. **Taking `log` via `double`** without guarding power-of-two rounding boundaries.
+10. **Reading the right block at `r−2^k`** instead of `r−2^k+1`.
+11. **Reading `st[k][i]` when length `2^k` extends past `n`**.
+12. **Forgetting to initialize level 0 from the input array**.
+13. **Swapping the two halves in the transition** for noncommutative operations.
+14. **Using a wrong identity** to initialize an accumulator on a semigroup lacking an identity.
+15. **Not handling singletons** in DST; `l XOR l=0`.
+16. **Taking the lowest differing bit of `l XOR r`** instead of the highest bit.
+17. **Confusing highest set bit with popcount (number of set bits)**.
+18. **Building DST suffixes in wrong `right◦left` order**.
+19. **Building DST prefixes in wrong `new◦old` order** for noncommutative operations.
+20. **Wrong `mid` boundary** in an incomplete trailing block of fewer than \(2^{k+1}\) elements.
+21. **Skipping `n=1`** where DST has 0 levels.
+22. **Confusing inclusive `[l,r]` queries with exclusive `[l,r)`**.
+23. **Skipping `l≤r` or `r<n` checks**, letting Java throw confusing array bounds errors.
+24. **Believing modifying `a[i]` updates the sparse table automatically**.
+25. **Building an O(n log n) table solely for sum queries** when O(n) prefix sums are usually better.
+26. **Using prefix min like prefix sum**, despite min lacking prefix cancellation.
+27. **Not budgeting O(n log n) RAM** across many arrays/datasets.
+28. **Assuming combine is always O(1)** when outputs are long strings or arrays.
+29. **Assuming `double` addition is strictly associative** despite rounding differences.
+30. **Allowing silent `long` overflow**, corrupting mathematical sums.
+31. **Not testing negative/duplicate/zero values**, missing cases where bugs appear.
+32. **Testing only full-array queries**, missing length-3 sum overlap and DST boundary bugs.
+33. **Comparing two table implementations without an independent oracle**, missing shared root-cause bugs.
+34. **Confusing sparse tables with segment trees** regarding dynamic update support.
+35. **Claiming O(1) on string concatenation producing long strings**, ignoring output size.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Sparse table cổ điển tiền xử lý những đoạn có độ dài nào?
+**Q1.** Which segment lengths does a classic sparse table preprocess?
 
-**Đáp án:** Những đoạn liên tiếp độ dài \(2^k\), với k≥0 và đoạn không vượt n.
+**Answer:** Contiguous segments of length \(2^k\), for `k≥0`, staying within `n`.
 
-**Câu 2.** Công thức xây st[k][i]?
+**Q2.** What is the build formula for `st[k][i]`?
 
-**Đáp án:** st[k−1][i]◦st[k−1][i+2^(k−1)].
+**Answer:** `st[k−1][i]◦st[k−1][i+2^(k−1)]`.
 
-**Câu 3.** Tính associative có nghĩa gì?
+**Q3.** What does associativity mean?
 
-**Đáp án:** Có thể thay cách đặt ngoặc giữa các kết quả liên tiếp mà không đổi kết quả.
+**Answer:** Parenthesization among consecutive results can change without changing the outcome.
 
-**Câu 4.** Tính idempotent là gì?
+**Q4.** What is idempotence?
 
-**Đáp án:** x◦x=x với mọi x trong miền kết quả.
+**Answer:** `x◦x=x` for all x in the result domain.
 
-**Câu 5.** Kể ba phép phù hợp với hai-block O(1)?
+**Q5.** Name three operations compatible with O(1) two-block queries.
 
-**Đáp án:** Min, max, gcd; cũng có bitwise AND và OR.
+**Answer:** Min, max, gcd; also bitwise AND and OR.
 
-**Câu 6.** Vì sao hai block chồng lấn đúng với min?
+**Q6.** Why do two overlapping blocks work for min?
 
-**Đáp án:** Min associative và idempotent; phần giao được xét hai lần nhưng không đổi min.
+**Answer:** Min is associative and idempotent; the overlap is processed twice without changing the minimum.
 
-**Câu 7.** Truy vấn [l,r] chọn k như thế nào?
+**Q7.** How is `k` chosen for query `[l,r]`?
 
-**Đáp án:** k=floor(log2(r−l+1)).
+**Answer:** `k=floor(log2(r−l+1))`.
 
-**Câu 8.** Hai vị trí đọc bảng min?
+**Q8.** Which two table entries are read for min?
 
-**Đáp án:** st[k][l] và st[k][r−2^k+1].
+**Answer:** `st[k][l]` and `st[k][r−2^k+1]`.
 
-**Câu 9.** Vì sao sum[0,2] của [5,2,7] không bằng 16?
+**Q9.** Why isn't `sum[0,2]` of `[5,2,7]` equal to 16?
 
-**Đáp án:** Đáp án đúng là 14; hai block [0,1] và [1,2] cùng chứa a[1]=2, khiến phép cộng bị tính lặp.
+**Answer:** The right answer is 14; blocks `[0,1]` and `[1,2]` both contain `a[1]=2`, double-counting it.
 
-**Câu 10.** Muốn dùng sparse table sum theo cách cổ điển cần sửa gì?
+**Q10.** What must change to query sum using a classic sparse table?
 
-**Đáp án:** Query phải tách thành các block lũy thừa hai rời nhau; mỗi block được cộng đúng một lần.
+**Answer:** Queries must split into disjoint power-of-two blocks so each block is summed once.
 
-**Câu 11.** Cận truy vấn sum bằng decomposition là bao nhiêu?
+**Q11.** What is the query bound for sum via decomposition?
 
-**Đáp án:** O(log n) phép gộp, sau O(n log n) tiền xử lý.
+**Answer:** O(log n) merges, after O(n log n) preprocessing.
 
-**Câu 12.** Dùng cách nào đơn giản hơn cho sum tĩnh?
+**Q12.** What is a simpler method for static sum?
 
-**Đáp án:** Prefix sum, build O(n), query O(1) bằng prefix[r+1]−prefix[l].
+**Answer:** Prefix sum: O(n) build, O(1) query via `prefix[r+1]−prefix[l]`.
 
-**Câu 13.** Vì sao không dùng prefix min để suy ra range min?
+**Q13.** Why can't prefix mins deduce range min?
 
-**Đáp án:** Không có phép nghịch đảo khử min của tiền tố.
+**Answer:** There is no inverse operation to cancel a prefix minimum.
 
-**Câu 14.** DST khác sparse table hai-block ra sao?
+**Q14.** How does DST differ from a two-block sparse table?
 
-**Đáp án:** Nó dựng suffix/prefix rời nhau ở mỗi block và chọn level theo bit cao nhất khác nhau của l và r.
+**Answer:** It precomputes disjoint suffixes/prefixes per block and picks the level from the highest differing bit of l and r.
 
-**Câu 15.** Level query DST với l<r?
+**Q15.** What level does a DST query use when `l<r`?
 
-**Đáp án:** k=floor(log2(l XOR r)).
+**Answer:** `k=floor(log2(l XOR r))`.
 
-**Câu 16.** DST xử lý l=r thế nào?
+**Q16.** How does DST handle `l=r`?
 
-**Đáp án:** Trả ngay a[l], không tính bit khác nhau của 0.
+**Answer:** Returns `a[l]` immediately without computing a differing bit of 0.
 
-**Câu 17.** DST có yêu cầu idempotent không?
+**Q17.** Does DST require idempotence?
 
-**Đáp án:** Không, chỉ cần associative và chi phí combine phù hợp; hai phần được gộp không giao nhau.
+**Answer:** No, only associativity and suitable combine cost; the two merged halves are disjoint.
 
-**Câu 18.** Chi phí DST?
+**Q18.** What is the complexity of DST?
 
-**Đáp án:** O(n log n) dựng và bộ nhớ, O(1) truy vấn nếu combine O(1).
+**Answer:** O(n log n) build and memory, O(1) query when combine is O(1).
 
-**Câu 19.** Nếu mảng có nhiều updates thì nên dùng gì?
+**Q19.** What should be used if the array receives many updates?
 
-**Đáp án:** Segment tree cho phép associative, update và query O(log n); với sum còn có Fenwick.
+**Answer:** A segment tree for associative operations, O(log n) update and query; for sums, also Fenwick.
 
-**Câu 20.** n=1 có cần bảng DST không?
+**Q20.** Does `n=1` need any DST table levels?
 
-**Đáp án:** Không; mọi query hợp lệ là singleton, trả phần tử trực tiếp.
+**Answer:** No; every valid query is a singleton, returning the element directly.
 
-**Câu 21.** Để kiểm DST generic không commutative, nên thử phép nào?
+**Q21.** To test noncommutative generic DST, which operation should be tried?
 
-**Đáp án:** Nhân ma trận kích thước cố định theo modulo hoặc phép associative có thứ tự khác.
+**Answer:** Fixed-size modular matrix multiplication or another order-sensitive associative operation.
 
-**Câu 22.** Vì sao Math.addExact được dùng cho sum?
+**Q22.** Why is `Math.addExact` used for sum?
 
-**Đáp án:** Để phát hiện overflow long thay vì âm thầm xuất tổng sai trong số học nguyên.
+**Answer:** To detect `long` overflow instead of silently outputting wrong integer sums.
 
-**Câu 23.** Nếu chỉ có 2 truy vấn rất ngắn, có cần tiền xử lý sparse table không?
+**Q23.** If there are only 2 very short queries, is sparse table preprocessing needed?
 
-**Đáp án:** Không nhất thiết; quét đoạn trực tiếp có thể đơn giản và rẻ hơn.
+**Answer:** Not necessarily; scanning the range directly can be simpler and cheaper.
 
-**Câu 24.** Khi code công bố O(1) query cần nói rõ giả thiết nào?
+**Q24.** When announcing O(1) queries, which assumptions must be stated?
 
-**Đáp án:** Phép combine O(1), tiền xử lý hoàn tất, dữ liệu tĩnh và các query hợp lệ.
+**Answer:** O(1) combine, completed preprocessing, static data, and valid queries.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-**Bài 1 — GCD tĩnh:** thay Math.min trong MinSparseTable bằng gcd trên số nguyên không âm. Kiểm tính associative+idempotent; với đầu vào số âm, phải chuẩn hóa dấu và chú ý Long.MIN_VALUE.
+**Exercise 1 — Static GCD:** replace `Math.min` in `MinSparseTable` with `gcd` over nonnegative integers. Verify associativity + idempotence; for negative inputs, normalize signs and watch `Long.MIN_VALUE`.
 
-**Bài 2 — XOR:** xây bảng XOR tương tự SumSparseTable và truy vấn bằng các block rời; chứng minh không thể dùng hai block overlap. So với prefix XOR.
+**Exercise 2 — XOR:** build an XOR table like `SumSparseTable` and query via disjoint blocks; prove two overlapping blocks fail. Compare with prefix XOR.
 
-**Bài 3 — Disjoint Table không giao hoán:** viết phiên bản generic cho ma trận 2×2 modulo một số nguyên tố. Kiểm mọi query với oracle nhân tuần tự để phát hiện sai thứ tự.
+**Exercise 3 — Noncommutative Disjoint Table:** write a generic version for 2×2 matrices modulo a prime. Check every query against a sequential multiplication oracle to catch ordering bugs.
 
-**Bài 4 — Một mảng n=9:** tự vẽ các block DST ở level k=0,1,2,3. Kiểm [0,8], [5,8], [8,8] và xác định level từ l XOR r.
+**Exercise 4 — Array `n=9`:** draw DST blocks at levels `k=0,1,2,3`. Trace `[0,8]`, `[5,8]`, `[8,8]` and find the level from `l XOR r`.
 
-**Bài 5 — Chọn cấu trúc theo Q:** với n=10^5 và Q=10^5, ước lượng số ô O(n log n) và chi phí quét O(nQ). Với Q rất nhỏ, thử so thời gian thực của quét trực tiếp.
+**Exercise 5 — Choosing structure by Q:** for `n=10^5` and `Q=10^5`, estimate O(n log n) cells vs. O(nQ) scan cost. For tiny Q, compare actual runtime against direct scanning.
 
-**Bài 6 — Test sai số số thực:** dùng double cho sum và so kết quả theo thứ tự cộng khác nhau. Giải thích vì sao rounding có thể làm mất tính associative tuyệt đối trong biểu diễn máy.
+**Exercise 6 — Floating-point error test:** use `double` for sums and compare results across different summation orders. Explain why rounding can break strict associativity in machine representation.
 
-**Bài 7 — Snapshot và update:** sau khi xây bảng, sửa mảng nguồn một phần tử. Chứng minh cấu trúc sparse không tự biết giá trị mới; quyết định rebuild hay chuyển sang segment tree.
+**Exercise 7 — Snapshot and update:** after building the table, modify one element of the source array. Show the sparse structure does not see the new value; decide whether to rebuild or switch to a segment tree.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Sparse table cổ điển** dựng kết quả cho những đoạn chiều dài \(2^k\), chi phí **O(n log n)**. Với phép **associative + idempotent**, hai khối có thể chồng lấn cho truy vấn **O(1)**; ví dụ min/max/gcd/AND/OR.
+A **classic sparse table** precomputes results for segments of length \(2^k\) in **O(n log n)**. For **associative + idempotent** operations, two blocks may overlap to answer queries in **O(1)**—such as min/max/gcd/AND/OR.
 
-**Sum/XOR không idempotent**, nên nếu dùng hai block chồng lấn sẽ tính lặp dữ liệu và cho kết quả sai. Có thể truy vấn sparse table theo **các khối rời O(log n)**, dùng **prefix sum O(1)** riêng cho phép cộng, hoặc dựng **Disjoint Sparse Table O(1)** cho phép associative trong mô hình combine O(1).
+**Sum/XOR are not idempotent**, so overlapping blocks double-count elements and give wrong answers. You can query a sparse table via **disjoint blocks in O(log n)**, use an **O(1) prefix sum** specifically for addition, or build a **Disjoint Sparse Table in O(1)** for associative operations under O(1) combine.
 
-Hãy phân biệt **tính chất phép toán**, **trạng thái tĩnh của mảng**, **cách định nghĩa [l,r]**, **chi phí bộ nhớ/tiền xử lý** và **khả năng overflow** trước khi chọn cấu trúc. Một công thức RMQ đúng với min **không tự động đúng với mọi phép gộp**.
+Always inspect **operation properties**, **static data constraints**, **`[l,r]` conventions**, **memory/preprocessing costs**, and **overflow risk** before choosing a structure. An RMQ formula that works for `min` **does not automatically work for every merge**.

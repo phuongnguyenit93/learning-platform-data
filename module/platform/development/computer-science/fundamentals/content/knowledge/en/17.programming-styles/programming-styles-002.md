@@ -1,55 +1,55 @@
-# Lập trình thủ tục và tổ chức chương trình bằng hàm
+# Procedural Programming and Organizing Programs with Functions
 
-Một chương trình nhỏ thường bắt đầu bằng vài câu lệnh: đọc dữ liệu, kiểm tra điều kiện, tính toán rồi in kết quả. Khi số lượng quy tắc tăng, các câu lệnh có thể chen lẫn nhau thành một khối dài: hàm nhập dữ liệu cũng chấm điểm, vòng lặp tính điểm cũng ghi tệp và một biến toàn cục bị thay đổi ở nhiều nơi. Chương trình vẫn có thể chạy, nhưng khó xác định **bước nào chịu trách nhiệm cho kết quả nào**.
+A small program often starts with a few statements: read data, check conditions, compute, and print results. As the number of rules grows, statements can get tangled into one long block: the input function also grades scores, the scoring loop also writes files, and a global variable is modified in multiple places. The program may still run, but it becomes hard to tell **which step is responsible for which result**.
 
-**Lập trình thủ tục (procedural programming)** tổ chức việc giải quyết vấn đề thành những **bước thực hiện rõ ràng** và những **thủ tục/hàm** có thể gọi lại. Mỗi hàm nên nhận dữ liệu với hợp đồng xác định, thực hiện một nhiệm vụ có ý nghĩa và trao lại kết quả hoặc tác dụng phụ đã được công bố. Bằng cách đó, chương trình lớn được xây dựng từ những phần nhỏ hơn, dễ kiểm tra và dễ thay đổi hơn.
+**Procedural programming** organizes problem solving into **clear execution steps** and reusable **procedures/functions**. Each function should accept data under a defined contract, perform a meaningful task, and return a result or perform declared side effects. In this way, large programs are built from smaller parts that are easier to verify and modify.
 
-Bài này nằm trong chương **Phong cách lập trình** của **COMPUTER_SCIENCE_FUNDAMENTALS**: xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các ý tưởng ấy với cách chương trình hoạt động trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+This lesson is part of the **Programming Styles** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**: building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; and connecting those ideas to how programs operate on operating systems, networks, databases, and real-world problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **phong cách thủ tục**, phân biệt nó với **lập trình mệnh lệnh**, **lập trình có cấu trúc**, **hướng đối tượng** và **lập trình hàm**.
-2. Chia một yêu cầu lớn thành các **bước xử lý** và các **hàm có trách nhiệm rõ ràng**.
-3. Phân biệt **hàm trả giá trị**, **thủ tục chủ yếu tạo tác dụng phụ** và **hàm điều phối**.
-4. Mô tả cách **lệnh gọi hàm, tham số, biến cục bộ, return và call stack** phối hợp khi chạy.
-5. Hiểu rõ việc truyền **tham chiếu tới đối tượng** trong Python và rủi ro thay đổi dữ liệu mutable.
-6. Dùng **vòng lặp, rẽ nhánh và hàm** để xây thuật toán dễ đọc, có kiểm tra điều kiện biên.
-7. Đặt ranh giới hợp lý giữa **nhập/xuất**, **kiểm tra dữ liệu**, **quy tắc nghiệp vụ**, **tính toán** và **hiển thị**.
-8. Nhận diện tác hại của **biến toàn cục có thể thay đổi**, tham số ngầm và tác dụng phụ không công bố.
-9. Viết một chương trình hoàn chỉnh gồm các hàm nhỏ và **điểm vào main**.
-10. Lập luận tính đúng, độ phức tạp và kiểm thử từng hàm lẫn toàn bộ quy trình.
+1. Explain the **procedural style**, distinguishing it from **imperative programming**, **structured programming**, **object-oriented programming**, and **functional programming**.
+2. Break a large requirement into **processing steps** and **functions with clear responsibilities**.
+3. Distinguish **value-returning functions**, **procedures that primarily produce side effects**, and **coordinating functions**.
+4. Describe how **function calls, parameters, local variables, return, and the call stack** work together at runtime.
+5. Understand passing **object references** in Python and the risks of mutating mutable data.
+6. Use **loops, branching, and functions** to build readable algorithms with boundary checks.
+7. Set sensible boundaries between **input/output**, **data validation**, **business rules**, **computation**, and **presentation**.
+8. Identify the harms of **mutable global variables**, hidden parameters, and undeclared side effects.
+9. Write a complete program composed of small functions and a **main entry point**.
+10. Reason about correctness, complexity, and test both individual functions and the overall workflow.
 
-## 2. Bản chất của lập trình thủ tục
+## 2. The Essence of Procedural Programming
 
-Phong cách thủ tục xem chương trình như một **quy trình thực hiện công việc**. Một tác vụ được phân rã thành các thao tác có thứ tự, và những nhóm thao tác mang một ý nghĩa chung được đặt vào **thủ tục (procedure)** hoặc **hàm (function)**.
+The procedural style views a program as a **process for carrying out work**. A task is decomposed into ordered operations, and groups of operations sharing a meaningful purpose are placed into **procedures** or **functions**.
 
-Ví dụ, một chương trình tổng hợp điểm có thể gồm:
+For example, a score summary program might consist of:
 
 ~~~text
-1. Nhận danh sách bài làm
-2. Kiểm tra định dạng từng bản ghi
-3. Chuẩn hóa mã học viên
-4. Tính thống kê
-5. Tạo báo cáo
-6. Xuất báo cáo
+1. Receive list of submissions
+2. Validate format of each record
+3. Normalize student IDs
+4. Compute statistics
+5. Build report
+6. Output report
 ~~~
 
-Mỗi bước có thể trở thành một hàm được gọi từ một hàm điều phối. Người đọc có thể hiểu quy trình trước khi đi vào chi tiết kiểm tra số điểm hay cách tính trung bình.
+Each step can become a function called from a coordinating function. Readers can understand the overall process before diving into details of score validation or how the average is computed.
 
-### 2.1. Những đặc điểm thường thấy
+### 2.1. Common Characteristics
 
-- **Trình tự (sequence):** các câu lệnh được thực thi theo luồng điều khiển.
-- **Lựa chọn (selection):** nhánh if/elif/else xử lý điều kiện.
-- **Lặp (iteration):** for/while lặp công việc.
-- **Gọi hàm/thủ tục:** đóng gói một phần hành vi có tên.
-- **Truyền dữ liệu:** dùng tham số, giá trị trả về hoặc trạng thái chia sẻ có kiểm soát.
-- **Phân chia trách nhiệm:** mỗi bước có mục đích, điều kiện và kết quả xác định.
+- **Sequence:** statements execute along control flow.
+- **Selection:** `if/elif/else` branches handle conditions.
+- **Iteration:** `for/while` repeats work.
+- **Function/procedure calls:** encapsulate a named piece of behavior.
+- **Data passing:** use parameters, return values, or controlled shared state.
+- **Separation of responsibilities:** each step has a defined purpose, conditions, and output.
 
-Phong cách thủ tục không chỉ là “viết nhiều hàm”. Điều quan trọng là **một quy trình có thể hiểu, kiểm chứng và ghép từ những phần có hợp đồng rõ ràng**.
+The procedural style is not just "writing many functions." What matters is **a process that can be understood, verified, and composed from parts with clear contracts**.
 
-### 2.2. Ví dụ ngắn
+### 2.2. Short Example
 
 ~~~python
 def is_passing(score, passing_threshold):
@@ -68,22 +68,22 @@ def main():
     scores = [82, 59, 75]
     passing_threshold = 70
     passed = count_passing(scores, passing_threshold)
-    print(f"So hoc vien dat: {passed}")
+    print(f"Passing students: {passed}")
 
 
 if __name__ == "__main__":
     main()
 ~~~
 
-Một hàm quyết định **đạt hay không**, một hàm **đếm**, và **main** điều phối việc dùng dữ liệu và in báo cáo. Không cần dùng lớp để tổ chức bài toán này.
+One function decides **pass or not**, one function **counts**, and **main** coordinates using the data and printing the report. No classes are needed to organize this problem.
 
-## 3. Thủ tục, hàm và thuật toán khác nhau thế nào?
+## 3. How Do Procedures, Functions, and Algorithms Differ?
 
-Trong toán học, một **hàm** gắn mỗi đầu vào hợp lệ với đầu ra. Trong lập trình, thuật ngữ function thường chỉ một đơn vị mã có thể gọi, **có thể có hoặc không có tác dụng phụ**.
+In mathematics, a **function** maps each valid input to an output. In programming, the term function usually refers to a callable unit of code, **which may or may not have side effects**.
 
-Một **thủ tục** theo nghĩa truyền thống chủ yếu mô tả các bước thực hiện, đôi khi không trả về giá trị. Nhiều ngôn ngữ có cú pháp thủ tục riêng; trong Python, cả hai thường được viết bằng **def**.
+A **procedure**, in the traditional sense, primarily describes execution steps, sometimes without returning a value. Many languages have separate procedure syntax; in Python, both are typically written with **def**.
 
-### 3.1. Hàm trả về giá trị
+### 3.1. Value-Returning Function
 
 ~~~python
 def square(value):
@@ -94,60 +94,60 @@ area = square(5)
 print(area)  # 25
 ~~~
 
-**square** trả lại kết quả. Nơi gọi có thể sử dụng kết quả trong biểu thức khác.
+**square** returns a result. The call site can use that result inside another expression.
 
-### 3.2. Thủ tục tạo tác dụng phụ
+### 3.2. Procedure Producing Side Effects
 
 ~~~python
 def print_header(title):
     print(f"=== {title} ===")
 
 
-print_header("Bao cao")
+print_header("Report")
 ~~~
 
-**print_header** ghi ra đầu ra chuẩn. Khi không có return tường minh, Python trả về **None**. Nó không trả một chuỗi báo cáo có thể tái sử dụng.
+**print_header** writes to standard output. Without an explicit return, Python returns **None**. It does not return a reusable report string.
 
-### 3.3. Thuật toán không đồng nghĩa một hàm
+### 3.3. An Algorithm Is Not Synonymous with One Function
 
-**Thuật toán** là phương pháp tính có các bước và tiêu chí tính đúng; nó có thể được mô tả bằng lời, lưu đồ hoặc mã giả. Một thuật toán có thể được hiện thực bằng một hàm hoặc nhiều hàm; ngược lại, một hàm có thể chỉ gọi dịch vụ bên ngoài mà không triển khai thuật toán đáng kể.
+An **algorithm** is a computational method with steps and correctness criteria; it can be described in prose, flowcharts, or pseudocode. An algorithm can be implemented by one function or several; conversely, a function might simply call an external service without implementing any substantial algorithm.
 
-Một quy trình nghiệp vụ cũng có thể gồm các bước **không thuần tính toán**, như ghi cơ sở dữ liệu, gửi thông báo hay đợi I/O.
+A business process can also include steps that are **not purely computational**, such as writing to a database, sending notifications, or waiting on I/O.
 
-### 3.4. Đừng bám vào tên để suy ra tác dụng phụ
+### 3.4. Do Not Rely Only on the Name to Infer Side Effects
 
 ~~~python
 def get_student(student_id):
     ...
 ~~~
 
-Tên hàm không tự cho biết nó chỉ truy cập bộ nhớ, đọc tệp, truy vấn database hay gọi HTTP. Hợp đồng cần xác định điều đó khi ảnh hưởng tới hiệu năng, lỗi hoặc khả năng kiểm thử.
+A function's name does not by itself tell you whether it accesses only memory, reads a file, queries a database, or makes an HTTP call. The contract must specify that whenever it affects performance, errors, or testability.
 
-## 4. Thủ tục, mệnh lệnh và cấu trúc: những khái niệm liên quan
+## 4. Procedural, Imperative, and Structured: Related Concepts
 
-**Lập trình mệnh lệnh (imperative programming)** mô tả **máy tính phải thực hiện các bước gì**, thường với câu lệnh, thay đổi trạng thái, vòng lặp.
+**Imperative programming** describes **what steps the computer must perform**, typically using statements, state changes, and loops.
 
-**Lập trình thủ tục (procedural programming)** là một phong cách mệnh lệnh trong đó chương trình được tổ chức thành các thủ tục/hàm có thể gọi.
+**Procedural programming** is an imperative style in which the program is organized into callable procedures/functions.
 
-**Lập trình có cấu trúc (structured programming)** nhấn mạnh các cấu trúc điều khiển như tuần tự, lựa chọn, lặp và tránh việc luồng nhảy tùy tiện khiến người đọc khó theo dõi.
+**Structured programming** emphasizes control structures such as sequence, selection, and iteration, avoiding arbitrary jumps in control flow that make code hard for readers to follow.
 
-Chúng có liên quan nhưng không phải ba tên gọi hoàn toàn đồng nghĩa.
+They are related, not three completely synonymous names.
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| Mệnh lệnh | Thực hiện lệnh, cập nhật trạng thái | Gán biến, vòng for, ghi dữ liệu |
-| Thủ tục | Chia quy trình thành hàm/thủ tục | validate → calculate → report |
-| Có cấu trúc | Dùng luồng điều khiển rõ ràng | if/else, for, while, return |
-| Hướng đối tượng | Tổ chức dữ liệu và hành vi quanh đối tượng | Course, EnrollmentService |
-| Hàm (functional) | Ưu tiên hàm và biến đổi giá trị; thường đề cao tính thuần/bất biến | map/filter, hàm hợp thành |
+| Imperative | Execute commands, update state | Variable assignment, `for` loop, writing data |
+| Procedural | Split workflow into functions/procedures | validate → calculate → report |
+| Structured | Use clear control flow | `if/else`, `for`, `while`, `return` |
+| Object-oriented | Organize data and behavior around objects | `Course`, `EnrollmentService` |
+| Functional | Prefer functions and value transformations; often emphasizes purity/immutability | `map/filter`, function composition |
 
-**Python là ngôn ngữ đa phong cách**: cùng một chương trình có thể dùng cả hàm thủ tục, đối tượng, biểu thức hàm và các cấu trúc khai báo. Không cần gắn toàn bộ hệ thống vào một nhãn duy nhất.
+**Python is a multi-paradigm language**: the same program can use procedural functions, objects, functional expressions, and declarative constructs. There is no need to force the entire system under a single label.
 
-## 5. Ba cấu trúc điều khiển nền tảng
+## 5. Three Foundational Control Structures
 
-Một chương trình thủ tục thường có thể được đọc qua ba dạng chính.
+A procedural program can usually be read through three main forms.
 
-### 5.1. Tuần tự
+### 5.1. Sequence
 
 ~~~python
 raw_code = " cs 101 "
@@ -155,9 +155,9 @@ normalized_code = raw_code.strip().upper()
 print(normalized_code)  # CS 101
 ~~~
 
-Bước sau dùng kết quả bước trước. Đổi thứ tự đôi khi đổi kết quả.
+The later step uses the result of the earlier step. Changing the order sometimes changes the result.
 
-### 5.2. Rẽ nhánh
+### 5.2. Branching
 
 ~~~python
 def classify_score(score):
@@ -169,9 +169,9 @@ def classify_score(score):
         return "not_passed"
 ~~~
 
-Các điều kiện được xét từ trên xuống. Với **score=95**, nhánh đầu chạy và return, nên nhánh còn lại không chạy.
+Conditions are evaluated top to bottom. With **score=95**, the first branch executes and returns, so the remaining branches do not run.
 
-### 5.3. Vòng lặp
+### 5.3. Loops
 
 ~~~python
 def sum_scores(scores):
@@ -181,45 +181,45 @@ def sum_scores(scores):
     return total
 ~~~
 
-Sau mỗi lần lặp, **total** là tổng các giá trị đã duyệt. Đây là một **bất biến vòng lặp** hữu ích để lập luận tính đúng.
+After each iteration, **total** is the sum of the values processed so far. This is a useful **loop invariant** for reasoning about correctness.
 
-### 5.4. Vì sao nên nhóm bằng hàm?
+### 5.4. Why Group Using Functions?
 
-Không thể giải thích hệ thống lớn chỉ bằng một danh sách hàng nghìn lệnh. Hàm cho phép người đọc chuyển từ câu hỏi **“chương trình làm những việc nào?”** sang **“mỗi việc được làm như thế nào?”** mà không phải giữ toàn bộ chi tiết trong đầu.
+You cannot explain a large system solely as a list of thousands of statements. Functions let readers move from asking **"what tasks does the program perform?"** to **"how is each task performed?"** without holding every detail in mind at once.
 
-## 6. Từ yêu cầu đến các bước xử lý
+## 6. From Requirements to Processing Steps
 
-Trước khi viết mã, hãy mô tả **đầu vào**, **đầu ra** và **quy tắc**.
+Before writing code, describe **inputs**, **outputs**, and **rules**.
 
-Ví dụ: “Từ một danh sách điểm, tạo báo cáo số học viên, số đạt và điểm trung bình.”
+Example: "From a list of scores, generate a report of student count, passing count, and average score."
 
-Đặc tả tối thiểu:
+Minimal specification:
 
-- Mỗi bản ghi có **student_id** và **score**.
-- score là số nguyên từ **0 đến 100**.
-- ID sau khi bỏ khoảng trắng hai đầu phải không rỗng.
-- Không cho phép hai bản ghi có cùng ID sau chuẩn hóa.
-- Học viên đạt khi **score ≥ 70**.
-- Nếu danh sách rỗng, số học viên bằng 0 và **điểm trung bình không xác định** (không ép thành 0).
-- Chương trình chỉ đọc và tổng hợp; không tự ghi database.
+- Each record has **student_id** and **score**.
+- `score` is an integer from **0 to 100**.
+- After stripping leading and trailing whitespace, ID must be non-empty.
+- Two records with the same normalized ID are not allowed.
+- A student passes when **score ≥ 70**.
+- If the list is empty, student count is 0 and **average score is undefined** (do not force it to 0).
+- The program only reads and summarizes; it does not write to a database itself.
 
-Từ đó chia bước:
+From there, divide the steps:
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu thô"] --> B["Kiểm tra và chuẩn hóa"]
-    B --> C["Danh sách (student_id, score) hợp lệ"]
-    C --> D["Tính thống kê"]
-    D --> E["Kết quả có cấu trúc"]
-    E --> F["Định dạng báo cáo"]
-    F --> G["In / lưu / gửi theo giao diện"]
+    A["Raw data"] --> B["Validate and normalize"]
+    B --> C["Valid (student_id, score) list"]
+    C --> D["Compute statistics"]
+    D --> E["Structured result"]
+    E --> F["Format report"]
+    F --> G["Print / save / send via interface"]
 ~~~
 
-Một lỗi thiết kế phổ biến là bắt đầu viết vòng for khi chưa biết **dữ liệu sai phải được bỏ qua, sửa tự động hay báo lỗi**. Các quyết định này là **yêu cầu nghiệp vụ**, không phải chi tiết về số dòng code.
+A common design mistake is starting to write a `for` loop before knowing whether **bad data should be skipped, auto-corrected, or rejected with an error**. These decisions are **business requirements**, not line-count details.
 
-## 7. Phân rã từ trên xuống (top-down decomposition)
+## 7. Top-Down Decomposition
 
-Với cách tiếp cận **top-down**, ta bắt đầu bằng quy trình ở mức cao, rồi tinh chỉnh từng bước thành hàm có tên rõ.
+With a **top-down** approach, we begin with the high-level workflow and then refine each step into clearly named functions.
 
 ~~~python
 def main():
@@ -230,52 +230,52 @@ def main():
     display_output(output)
 ~~~
 
-Đây là **bộ khung minh họa**, chưa phải chương trình chạy được cho đến khi các hàm được định nghĩa.
+This is an **illustrative skeleton**, not a runnable program until the functions are defined.
 
-Bộ khung giúp nhận ra:
+The skeleton helps identify:
 
-- **load_input** tiếp xúc nguồn dữ liệu.
-- **validate_and_normalize** quyết định dữ liệu hợp lệ.
-- **calculate_summary** xử lý tính toán.
-- **format_summary** tạo chuỗi hiển thị.
-- **display_output** thực hiện I/O.
+- **load_input** interfaces with the data source.
+- **validate_and_normalize** determines valid data.
+- **calculate_summary** handles computation.
+- **format_summary** builds the display string.
+- **display_output** performs I/O.
 
-### 7.1. Tách bước đến mức nào?
+### 7.1. How Far Should Steps Be Split?
 
-Một hàm có ích khi:
+A function is useful when it:
 
-1. Có **mục đích dễ đặt tên**.
-2. Có **đầu vào và đầu ra rõ ràng**.
-3. Có thể kiểm tra đúng/sai tương đối độc lập.
-4. Giấu được một phần chi tiết mà nơi gọi không cần biết.
-5. Hoặc thực sự được dùng lại ở nhiều nơi.
+1. Has an **easily nameable purpose**.
+2. Has **clear inputs and outputs**.
+3. Can be verified for correctness relatively independently.
+4. Hides some details that callers do not need to know.
+5. Or is genuinely reused in multiple places.
 
-Không nhất thiết tạo hàm riêng cho mỗi câu lệnh **x += 1**. Việc chia nhỏ máy móc có thể khiến người đọc phải nhảy qua nhiều hàm một dòng.
+There is no need to create a separate function for every **`x += 1`** statement. Mechanical splitting can force readers to jump across many one-line functions.
 
-### 7.2. Bottom-up cũng có chỗ đứng
+### 7.2. Bottom-Up Also Has Its Place
 
-Nếu đã có thư viện kiểm tra ID, đọc CSV hoặc tính thống kê được kiểm thử tốt, ta có thể **ghép từ dưới lên (bottom-up)**. Hai hướng có thể phối hợp:
+If well-tested libraries for validating IDs, reading CSVs, or computing statistics already exist, we can **compose bottom-up**. Both directions can work together:
 
-- **Top-down:** xác định luồng chính và những trách nhiệm cần có.
-- **Bottom-up:** dùng hoặc xây các thành phần nhỏ đáp ứng từng hợp đồng.
+- **Top-down:** determine the main flow and required responsibilities.
+- **Bottom-up:** reuse or build small components satisfying each contract.
 
-Tránh viết hệ thống từ những helper chung mơ hồ trước khi biết các yêu cầu thực tế.
+Avoid building a system from vague generic helpers before knowing the actual requirements.
 
-## 8. Lựa chọn ranh giới hàm theo một trách nhiệm
+## 8. Choosing Function Boundaries Around a Single Responsibility
 
-So sánh:
+Compare:
 
 ~~~python
 def process_everything(rows):
-    # Chuẩn hóa ID
-    # Kiểm tra điểm
-    # Tính thống kê
-    # Lưu tệp
-    # Gửi email
+    # Normalize ID
+    # Validate score
+    # Compute statistics
+    # Save file
+    # Send email
     ...
 ~~~
 
-với:
+with:
 
 ~~~python
 def normalize_id(raw_id):
@@ -291,17 +291,17 @@ def format_summary(summary):
     ...
 ~~~
 
-Cách thứ hai thể hiện **các đơn vị quyết định** và **biến đổi** có thể kiểm tra riêng.
+The second approach exposes **decision units** and **transformations** that can be tested separately.
 
-### 8.1. Một trách nhiệm không có nghĩa một dòng
+### 8.1. One Responsibility Does Not Mean One Line
 
-**calculate_summary** có thể gồm nhiều phép cộng, vòng lặp, kiểm tra danh sách rỗng và tạo kết quả. Tất cả có thể cùng phục vụ **một trách nhiệm: tính thống kê**.
+**calculate_summary** may involve multiple additions, a loop, an empty-list check, and building the result. All of these can serve **one responsibility: computing statistics**.
 
-Ngược lại, một hàm chỉ 10 dòng nhưng đồng thời **trừ tiền, đổi trạng thái đơn hàng và gửi email** có thể đang trộn những trách nhiệm cần thay đổi độc lập.
+Conversely, a 10-line function that simultaneously **charges money, changes order status, and sends an email** may be mixing responsibilities that need to change independently.
 
-### 8.2. Đặt tên theo hành vi
+### 8.2. Naming by Behavior
 
-| Tên mơ hồ | Tên thể hiện ý định |
+| Vague name | Intent-revealing name |
 | --- | --- |
 | run_data | calculate_completion_summary |
 | do_stuff | normalize_student_id |
@@ -310,11 +310,11 @@ Ngược lại, một hàm chỉ 10 dòng nhưng đồng thời **trừ tiền, 
 | handle | process_submission |
 | x | active_enrollment_count |
 
-Tên phù hợp với **đầu vào, kết quả, đơn vị và tác dụng phụ** thường giúp hàm dễ được tái sử dụng đúng cách.
+Names matching **inputs, results, units, and side effects** help functions be reused properly.
 
-## 9. Tham số là cách truyền phụ thuộc một cách tường minh
+## 9. Parameters Make Dependencies Explicit
 
-Hãy xem hai hàm:
+Look at two functions:
 
 ~~~python
 PASSING_THRESHOLD = 70
@@ -323,45 +323,45 @@ def is_passing_global(score):
     return score >= PASSING_THRESHOLD
 ~~~
 
-và:
+and:
 
 ~~~python
 def is_passing(score, threshold):
     return score >= threshold
 ~~~
 
-Hàm thứ hai cho thấy **toàn bộ dữ liệu cần thiết để quyết định** trong danh sách tham số. Nó có thể dùng cho nhiều khóa có ngưỡng khác nhau mà không sửa biến cấu hình toàn cục.
+The second function shows **all data needed for the decision** in its parameter list. It can be used across multiple courses with different thresholds without mutating a global configuration variable.
 
-### 9.1. Tham số vị trí và tham số tên
+### 9.1. Positional and Keyword Arguments
 
 ~~~python
 is_passing(82, 70)
 is_passing(score=82, threshold=70)
 ~~~
 
-Khi hai đối số cùng kiểu số và dễ nhầm vai trò, **keyword arguments** làm lệnh gọi dễ kiểm tra hơn.
+When two arguments share the same numeric type and their roles are easy to confuse, **keyword arguments** make the call easier to verify.
 
-### 9.2. Truyền đúng đơn vị
+### 9.2. Passing the Right Units
 
 ~~~python
 def has_timed_out(elapsed_seconds, timeout_seconds):
     return elapsed_seconds >= timeout_seconds
 ~~~
 
-Nếu nơi gọi truyền mili giây vào tham số **timeout_seconds**, mã có thể không phát sinh lỗi kiểu nhưng vẫn cho kết quả sai. Tên, kiểu dữ liệu và kiểm tra miền giá trị là những thành phần của **hợp đồng hàm**.
+If a caller passes milliseconds into **timeout_seconds**, the code may raise no type error yet still produce the wrong result. Names, data types, and domain checks are all parts of the **function contract**.
 
-### 9.3. Tham số mặc định
+### 9.3. Default Parameters
 
 ~~~python
 def is_passing(score, threshold=70):
     return score >= threshold
 ~~~
 
-Giá trị mặc định thích hợp khi nó có **ngữ nghĩa ổn định**, không phải chỉ để nơi gọi khỏi truyền tham số. Nếu mỗi khóa học có quy tắc riêng, nên truyền ngưỡng từ dữ liệu khóa học.
+A default value is appropriate when it has **stable semantics**, not merely to spare callers from passing an argument. If each course has its own rule, the threshold should be passed from course data.
 
-## 10. Return không giống print
+## 10. Return Is Not the Same as Print
 
-Một nhầm lẫn phổ biến:
+A common misconception:
 
 ~~~python
 def average_bad(scores):
@@ -369,15 +369,15 @@ def average_bad(scores):
     print(total / len(scores))
 ~~~
 
-Hàm này **in** trung bình, nhưng không trả trung bình. Kết quả của lời gọi là **None** nếu hàm không có return tường minh.
+This function **prints** the average, but does not return it. The call evaluates to **None** when there is no explicit return.
 
 ~~~python
 result = average_bad([60, 80])
 print(result)
-# Dòng trong hàm in 70.0; dòng sau in None.
+# The line inside the function prints 70.0; the next line prints None.
 ~~~
 
-Phiên bản phù hợp khi cần dùng giá trị ở nơi khác:
+A suitable version when the value is needed elsewhere:
 
 ~~~python
 def average_or_none(scores):
@@ -390,22 +390,22 @@ value = average_or_none([60, 80])
 print(value)  # 70.0
 ~~~
 
-### 10.1. Tại sao phân biệt quan trọng?
+### 10.1. Why Does the Distinction Matter?
 
-- **return** đưa dữ liệu cho nơi gọi; có thể tiếp tục tính toán.
-- **print** tạo tác dụng phụ lên đầu ra chuẩn.
-- **raise** chuyển luồng qua cơ chế ngoại lệ.
-- Không có return tường minh trong Python → giá trị trả về **None**.
+- **return** gives data back to the caller; computation can continue.
+- **print** produces a side effect on standard output.
+- **raise** transfers control through the exception mechanism.
+- No explicit return in Python → return value is **None**.
 
-Nếu hàm tính toán tự in thay vì trả dữ liệu, việc tái sử dụng nó trong API, báo cáo PDF hay kiểm thử sẽ khó hơn.
+If a computation function prints instead of returning data, reusing it in an API, PDF report, or unit test becomes much harder.
 
-### 10.2. Đầu ra rỗng phải có nghĩa
+### 10.2. Empty Output Must Be Meaningful
 
-Với danh sách rỗng, trung bình **không xác định**, vì không thể chia cho 0. Trả **None** là một lựa chọn rõ nếu hợp đồng quy định như vậy. Trả 0 không tự động đúng vì 0 là **một điểm trung bình hợp lệ** của dữ liệu không rỗng.
+For an empty list, the average is **undefined**, because division by 0 is impossible. Returning **None** is a clear choice if the contract specifies it. Returning 0 is not automatically right because 0 is a **valid average score** for non-empty data.
 
-## 11. Phạm vi biến (scope) và thời gian tồn tại
+## 11. Variable Scope and Lifetime
 
-Trong Python, một hàm có các biến cục bộ được tạo khi gọi. Biến cục bộ thông thường không thể được truy cập trực tiếp từ bên ngoài hàm qua tên ấy.
+In Python, a function has local variables created when called. Ordinary local variables cannot be accessed directly from outside the function by that name.
 
 ~~~python
 def calculate_total(scores):
@@ -416,12 +416,12 @@ def calculate_total(scores):
 
 
 print(calculate_total([10, 20]))  # 30
-# print(total)  # NameError: total không có trong phạm vi này.
+# print(total)  # NameError: total is not in this scope.
 ~~~
 
-### 11.1. Biến cục bộ giảm phụ thuộc ngầm
+### 11.1. Local Variables Reduce Hidden Dependencies
 
-Nếu nhiều hàm cùng chỉnh sửa biến toàn cục **total**, kết quả có thể phụ thuộc vào **thứ tự gọi**:
+If multiple functions modify a global variable **total**, the result can depend on **call order**:
 
 ~~~python
 total = 0
@@ -431,14 +431,14 @@ def add_score(score):
     total += score
 ~~~
 
-Đoạn mã này hoạt động trong một tiến trình đơn giản, nhưng:
+This code works in a simple process, but:
 
-- Gọi hàm lần thứ hai tác động lên kết quả lần thứ nhất.
-- Kiểm thử phải biết và đặt lại **total**.
-- Hai bộ dữ liệu không thể được tính độc lập mà không quản lý trạng thái.
-- Chạy đồng thời cần thêm ràng buộc đồng bộ.
+- Calling the function a second time affects the result of the first call.
+- Tests must know about and reset **total**.
+- Two datasets cannot be computed independently without managing state.
+- Concurrent execution requires additional synchronization constraints.
 
-Phiên bản dùng tham số và return có thể dễ suy luận hơn:
+A version using parameters and return is easier to reason about:
 
 ~~~python
 def add_score(current_total, score):
@@ -449,17 +449,17 @@ total_a = add_score(0, 10)
 total_b = add_score(0, 40)
 ~~~
 
-### 11.2. Không phải biến toàn cục nào cũng xấu
+### 11.2. Not Every Global Variable Is Bad
 
-**Hằng số** như một mã lỗi hay ngưỡng cố định có thể đặt ở cấp mô-đun nếu quy tắc thật sự là bất biến trong phạm vi ấy. Vấn đề lớn là **trạng thái có thể thay đổi được chia sẻ ngầm** giữa nhiều phần chương trình.
+**Constants** such as an error code or fixed threshold can live at module level if the rule is genuinely invariant within that scope. The major problem is **mutable state shared implicitly** across multiple parts of a program.
 
-## 12. Python truyền đối tượng như thế nào?
+## 12. How Does Python Pass Objects?
 
-Một lệnh gọi hàm Python **gắn các tham số với những đối tượng được truyền vào**. Cách gọi này thường được mô tả là *call by sharing* hoặc *object-reference passing*.
+A Python function call **binds parameters to the passed objects**. This calling convention is often described as *call by sharing* or *object-reference passing*.
 
-Hãy phân biệt **gán lại tên tham số** với **thay đổi chính đối tượng mutable**.
+Distinguish **rebinding a parameter name** from **mutating the mutable object itself**.
 
-### 12.1. Gán lại tham số không đổi biến tại nơi gọi
+### 12.1. Rebinding a Parameter Does Not Change the Caller's Variable
 
 ~~~python
 def increase_local(value):
@@ -474,9 +474,9 @@ print(number)      # 10
 print(new_number)  # 11
 ~~~
 
-**value** được gán lại để trỏ tới một số nguyên mới; tên **number** ở nơi gọi vẫn gắn với 10.
+**value** is rebound to point to a new integer; the name **number** at the call site remains bound to 10.
 
-### 12.2. Thay đổi list có thể quan sát từ ngoài
+### 12.2. Mutating a List Is Observable Outside
 
 ~~~python
 def add_score_in_place(scores, score):
@@ -489,9 +489,9 @@ add_score_in_place(course_scores, 90)
 print(course_scores)  # [70, 80, 90]
 ~~~
 
-Cả **scores** trong hàm và **course_scores** ở nơi gọi tham chiếu tới cùng list; lệnh **append** thay đổi đối tượng chung.
+Both **scores** inside the function and **course_scores** at the call site reference the same list; **append** mutates the shared object.
 
-### 12.3. Sao chép để tránh sửa dữ liệu gốc
+### 12.3. Copying to Avoid Mutating Original Data
 
 ~~~python
 def with_added_score(scores, score):
@@ -507,17 +507,17 @@ print(original)  # [70, 80]
 print(updated)   # [70, 80, 90]
 ~~~
 
-Đổi lại có chi phí **O(n)** thời gian và bộ nhớ cho bản sao n phần tử. Lưu ý **list.copy()** là **sao chép nông**: nếu phần tử là các đối tượng mutable lồng sâu, hai list vẫn có thể chứa tham chiếu tới cùng phần tử.
+In return, there is an **O(n)** time and memory cost for copying n elements. Note that **list.copy()** is a **shallow copy**: if elements are deeply nested mutable objects, both lists can still contain references to the same inner elements.
 
-### 12.4. Vì sao cách gọi “truyền tham chiếu” có thể gây nhầm?
+### 12.4. Why Can "Pass by Reference" Be Misleading?
 
-Trong một số ngôn ngữ, *call by reference* có nghĩa hàm có thể **gán lại biến ở nơi gọi**. Python không cho phép điều đó chỉ bằng việc gán lại tham số bình thường. Diễn đạt “truyền tham chiếu tới đối tượng/chia sẻ đối tượng” chính xác hơn cho những ví dụ trên.
+In some languages, *call by reference* means a function can **rebind a variable at the call site**. Python does not allow that through ordinary parameter reassignment. Phrasing it as "passing object references / call by sharing" is more accurate for the examples above.
 
-## 13. Tác dụng phụ: cần công bố, không cần loại bỏ bằng mọi giá
+## 13. Side Effects: Declare Them, Don't Eliminate Them at All Costs
 
-**Tác dụng phụ (side effect)** là thay đổi có thể quan sát ngoài giá trị trả về: ghi tệp, sửa đối tượng dùng chung, truy vấn/ghi database, gửi HTTP request, in ra màn hình hoặc cập nhật trạng thái toàn cục.
+A **side effect** is an observable change beyond the return value: writing a file, mutating a shared object, querying/writing a database, sending an HTTP request, printing to the screen, or updating global state.
 
-### 13.1. Hai hàm có trách nhiệm khác nhau
+### 13.1. Two Functions with Different Responsibilities
 
 ~~~python
 def calculate_discounted_price(price, discount_ratio):
@@ -528,30 +528,30 @@ def save_price(repository, product_id, discounted_price):
     repository.update_price(product_id, discounted_price)
 ~~~
 
-Hàm đầu tính toán. Hàm sau **ghi trạng thái**.
+The first function computes. The second **persists state**.
 
-Tách hai bước có thể giúp:
+Separating the two steps helps:
 
-- Kiểm thử phép tính không cần database.
-- Thay triển khai lưu dữ liệu mà không sửa công thức tính.
-- Xác định rõ nơi có thể phát sinh lỗi I/O.
-- Đưa các bước ghi vào transaction phù hợp.
+- Test the calculation without a database.
+- Swap the storage implementation without modifying the formula.
+- Clearly identify where I/O errors can occur.
+- Place write steps inside an appropriate transaction.
 
-### 13.2. Hàm có tác dụng phụ vẫn cần thiết
+### 13.2. Functions with Side Effects Are Still Necessary
 
-Mục tiêu của chương trình thực tế là tạo thay đổi hữu ích. Không thể chỉ có hàm thuần nếu cần lưu kết quả hoặc giao tiếp với người dùng.
+The goal of real programs is to produce useful changes. You cannot have only pure functions if results must be saved or communicated to users.
 
-Điều cần làm là **kiểm soát vị trí và thứ tự các tác dụng phụ**; không giấu việc gửi email trong hàm mang tên **normalize_score**.
+What is needed is **controlling the location and order of side effects**; do not hide sending an email inside a function named **normalize_score**.
 
-### 13.3. Tính idempotent
+### 13.3. Idempotency
 
-Một thao tác **idempotent** có kết quả trạng thái như nhau khi thực hiện một lần hoặc nhiều lần trong phạm vi giả định thích hợp. Ví dụ đặt **status="active"** có thể idempotent về trạng thái; thao tác **increase_count()** thường không.
+An **idempotent** operation produces the same state outcome whether executed once or multiple times under appropriate assumptions. For example, setting **status="active"** can be state-idempotent; **increase_count()** typically is not.
 
-Khi quy trình có retry do lỗi mạng, tính idempotent hoặc **idempotency key** có thể rất quan trọng để tránh ghi hoặc gửi trùng. Đây là một yêu cầu hệ thống, không tự xuất hiện vì ta đã chia thành nhiều hàm.
+When a workflow retries due to network errors, idempotency or an **idempotency key** can be critical to prevent duplicate writes or duplicate sends. This is a system requirement that does not appear automatically just because we split code into functions.
 
-## 14. Tham số mặc định mutable: lỗi đặc trưng trong Python
+## 14. Mutable Default Arguments: A Classic Python Pitfall
 
-Cần tránh:
+Avoid:
 
 ~~~python
 def collect_scores(score, scores=[]):
@@ -559,14 +559,14 @@ def collect_scores(score, scores=[]):
     return scores
 ~~~
 
-Giá trị mặc định **[]** được tạo một lần khi **định nghĩa hàm**, không tạo lại ở mỗi lần gọi không truyền đối số.
+The default value **[]** is created once at **function definition time**, not recreated on each call that omits the argument.
 
 ~~~python
 print(collect_scores(70))  # [70]
-print(collect_scores(80))  # [70, 80] — có thể gây bất ngờ.
+print(collect_scores(80))  # [70, 80] — can be surprising.
 ~~~
 
-Phiên bản rõ hơn:
+A clearer version:
 
 ~~~python
 def collect_scores(score, scores=None):
@@ -576,15 +576,15 @@ def collect_scores(score, scores=None):
     return scores
 ~~~
 
-Ở đây, mỗi lời gọi **không truyền scores** nhận một list mới. Nếu nơi gọi truyền một list có sẵn, hàm vẫn **sửa trực tiếp list đó**. Cần ghi rõ tác dụng phụ này hoặc viết phiên bản tạo bản sao nếu yêu cầu không làm thay đổi dữ liệu gốc.
+Here, every call that **omits scores** gets a fresh list. If a caller passes an existing list, the function still **mutates that list directly**. Document this side effect explicitly or write a copying version if the requirement forbids altering original data.
 
-### 14.1. Nguyên tắc
+### 14.1. Principle
 
-Giá trị mặc định immutable như **None**, số và chuỗi thường tránh được lỗi chia sẻ đối tượng mutable. Nhưng ngay cả với immutable, giá trị mặc định vẫn được xác định tại **thời điểm định nghĩa hàm**. Không nên dùng giá trị mặc định phụ thuộc thời điểm hiện tại theo cách khiến người đọc tưởng nó được tính lại mỗi lần gọi.
+Immutable default values such as **None**, numbers, and strings generally avoid sharing mutable objects. Yet even for immutables, default values are evaluated at **function definition time**. Do not use default values depending on the current time in a way that misleads readers into thinking they are recomputed on every call.
 
-## 15. Điều kiện, guard clause và luồng điều khiển dễ đọc
+## 15. Conditionals, Guard Clauses, and Readable Control Flow
 
-Một hàm có nhiều điều kiện có thể trở nên lồng sâu:
+A function with many conditions can become deeply nested:
 
 ~~~python
 def can_publish(course):
@@ -596,7 +596,7 @@ def can_publish(course):
     return False
 ~~~
 
-Cách dùng **guard clause** giúp đưa các trường hợp từ chối ra đầu hàm:
+Using **guard clauses** brings rejection cases to the top of the function:
 
 ~~~python
 def can_publish(course):
@@ -612,16 +612,16 @@ def can_publish(course):
     return not course["is_archived"]
 ~~~
 
-Hai ví dụ có cùng kết quả trong miền dữ liệu dự kiến: **course** là None hoặc một mapping có đủ trường hợp lệ. Việc refactor không được tùy tiện bỏ thay đổi về thứ tự kiểm tra, khả năng phát sinh lỗi hoặc tác dụng phụ của các biểu thức.
+Both examples yield the same result across the expected data domain: **course** is None or a mapping with all valid fields. Refactoring must not arbitrarily alter evaluation order, error behavior, or expression side effects.
 
-### 15.1. Return, break và continue
+### 15.1. Return, Break, and Continue
 
-- **return:** kết thúc hàm hiện tại.
-- **break:** kết thúc vòng lặp gần nhất.
-- **continue:** sang lượt lặp tiếp theo.
-- **raise:** phát sinh ngoại lệ, có thể được xử lý ở nơi khác.
+- **return:** exits the current function.
+- **break:** exits the nearest enclosing loop.
+- **continue:** advances to the next loop iteration.
+- **raise:** raises an exception, which may be handled elsewhere.
 
-Ví dụ bỏ qua bản ghi không hợp lệ:
+Example skipping invalid records:
 
 ~~~python
 def positive_scores(scores):
@@ -633,11 +633,11 @@ def positive_scores(scores):
     return result
 ~~~
 
-Ví dụ này **lọc** theo chính sách riêng; nó không thay thế hàm **validate_score** với yêu cầu phải từ chối dữ liệu sai. **Bỏ qua** và **báo lỗi** là hai hành vi nghiệp vụ khác nhau.
+This example **filters** according to a specific policy; it does not replace **validate_score** when bad data must be rejected. **Skipping** and **reporting an error** are two different business behaviors.
 
-## 16. Vòng lặp và bất biến: lập luận tính đúng
+## 16. Loops and Invariants: Reasoning About Correctness
 
-Ví dụ tính tổng:
+Summation example:
 
 ~~~python
 def sum_scores(scores):
@@ -647,26 +647,26 @@ def sum_scores(scores):
     return total
 ~~~
 
-Ta có thể nêu **bất biến vòng lặp**:
+We can state a **loop invariant**:
 
-> Sau khi xử lý i phần tử đầu tiên, total bằng tổng đúng i phần tử ấy.
+> After processing the first i elements, total equals the sum of those exact i elements.
 
-Chứng minh bằng quy nạp:
+Proof by induction:
 
-1. **Khởi tạo:** i=0, tổng của dãy rỗng là 0; total=0.
-2. **Duy trì:** giả sử đúng sau i phần tử. Cộng phần tử thứ i+1 vào total sẽ tạo tổng của i+1 phần tử.
-3. **Kết thúc:** khi i=n, total bằng tổng toàn bộ n phần tử.
+1. **Initialization:** i=0, the sum of an empty sequence is 0; total=0.
+2. **Maintenance:** assume true after i elements. Adding the (i+1)-th element to total gives the sum of i+1 elements.
+3. **Termination:** when i=n, total equals the sum of all n elements.
 
-Đây là cách kết nối **luồng thủ tục** với **logic và chứng minh thuật toán**, thay vì chỉ dựa vào việc thấy chương trình chạy đúng trên vài ví dụ.
+This connects **procedural control flow** with **logic and algorithm proofs**, rather than relying solely on seeing the program pass a few examples.
 
-### 16.1. Điều kiện dừng
+### 16.1. Termination Condition
 
-Với vòng while:
+With a `while` loop:
 
 ~~~python
 def count_digits_positive(n):
     if type(n) is not int or n <= 0:
-        raise ValueError("n phai la so nguyen duong")
+        raise ValueError("n must be a positive integer")
 
     digits = 0
     while n > 0:
@@ -675,49 +675,49 @@ def count_digits_positive(n):
     return digits
 ~~~
 
-Mỗi lượt chia n cho 10 và lấy phần nguyên. Với n nguyên dương, n giảm về 0 sau hữu hạn lượt. Số lượt là \(\lfloor\log_{10}n\rfloor+1\). Nếu n là số nguyên lớn tùy ý, việc đếm thời gian cần quan tâm chi phí phép chia theo số bit, ngoài số lượt lặp.
+Each iteration integer-divides n by 10. For positive integer n, n decreases to 0 in finitely many iterations. The number of iterations is \(\lfloor\log_{10}n\rfloor+1\). If n is an arbitrarily large integer, timing analysis must consider bit-level division cost in addition to iteration count.
 
-### 16.2. Không đưa vòng while vào hàm mà quên bất biến
+### 16.2. Do Not Put a While Loop in a Function and Forget the Invariant
 
-Một hàm có tên đẹp vẫn có thể lặp vô hạn nếu biến điều khiển không thay đổi đúng cách hoặc không có điều kiện dừng bảo đảm.
+A well-named function can still loop forever if the control variable is not updated properly or no termination condition is guaranteed.
 
-## 17. Điều kiện tiên quyết, hậu điều kiện và lỗi
+## 17. Preconditions, Postconditions, and Errors
 
-Hàm cần xác định **miền đầu vào hợp lệ**. Ví dụ điểm học tập:
+A function must define its **valid input domain**. Example for academic scores:
 
 ~~~python
 def validate_score(score):
     if type(score) is not int:
-        raise ValueError("score phai la so nguyen")
+        raise ValueError("score must be an integer")
     if not 0 <= score <= 100:
-        raise ValueError("score phai nam trong [0, 100]")
+        raise ValueError("score must be in [0, 100]")
 ~~~
 
-Ở Python, **bool** là lớp con của int. Dùng **type(score) is int** ở ví dụ này giúp từ chối True/False như điểm số, theo hợp đồng **số nguyên chính xác**.
+In Python, **bool** is a subclass of `int`. Using **`type(score) is int`** in this example rejects True/False as scores, matching the **exact integer** contract.
 
-### 17.1. Validation không phải computation
+### 17.1. Validation Is Not Computation
 
 ~~~python
 def is_passing(score, threshold):
     return score >= threshold
 ~~~
 
-Hàm này **giả định** score và threshold đã phù hợp với nghiệp vụ; nếu gọi với kiểu hoặc giá trị sai, kết quả có thể không có ý nghĩa. Ta có thể:
+This function **assumes** `score` and `threshold` already satisfy business rules; if called with wrong types or values, the result may be meaningless. We can either:
 
-- Yêu cầu nơi gọi bảo đảm điều kiện tiên quyết.
-- Hoặc kiểm tra trong hàm nếu đây là API công khai tiếp nhận dữ liệu chưa tin cậy.
+- Require callers to ensure preconditions.
+- Or validate inside the function if it is a public API receiving untrusted data.
 
-Điều quan trọng là **quy định ranh giới trách nhiệm**, không bắt buộc lặp validation ở mọi dòng.
+What matters is **defining responsibility boundaries**, not necessarily repeating validation on every line.
 
-### 17.2. Ngoại lệ khác với kết quả nghiệp vụ
+### 17.2. Exceptions Differ from Business Outcomes
 
-Điểm 60 là **dữ liệu hợp lệ nhưng không đạt**, không phải lỗi chương trình. Điểm -5 là **dữ liệu không hợp lệ**, cần cơ chế báo lỗi theo hợp đồng. Lỗi kết nối database lại là **lỗi hạ tầng**.
+A score of 60 is **valid data representing not passing**, not a program error. A score of -5 is **invalid data**, requiring an error-reporting mechanism per contract. A database connection error is an **infrastructure error**.
 
-Đừng gom mọi tình huống về một giá trị **None** nếu nơi gọi cần phân biệt **không đạt, dữ liệu sai và hệ thống lỗi**.
+Do not collapse every situation into **None** if callers need to distinguish **not passing, invalid data, and system failure**.
 
-## 18. Xử lý ngoại lệ và dọn tài nguyên
+## 18. Exception Handling and Resource Cleanup
 
-Trong chương trình thủ tục, ngoại lệ có thể làm luồng điều khiển nhảy qua nhiều lời gọi hàm. Cần xác định nơi có đủ thông tin để xử lý lỗi.
+In procedural programs, exceptions can cause control flow to unwind across multiple function calls. One must determine where enough context exists to handle the error.
 
 ~~~python
 def read_first_line(path):
@@ -725,9 +725,9 @@ def read_first_line(path):
         return stream.readline()
 ~~~
 
-**with** sử dụng context manager để đóng tài nguyên ngay cả khi có return hoặc một lỗi xảy ra trong khối.
+**with** uses a context manager to close the resource even when returning early or when an error occurs inside the block.
 
-### 18.1. Bắt ngoại lệ cụ thể
+### 18.1. Catching Specific Exceptions
 
 ~~~python
 def load_optional_text(path):
@@ -738,9 +738,9 @@ def load_optional_text(path):
         return None
 ~~~
 
-Hàm này quy định **không tìm thấy tệp → None**, còn các lỗi khác như **PermissionError** có thể được chuyển lên nơi gọi. Đây chỉ là một hợp đồng ví dụ; nếu thiếu tệp là lỗi nghiêm trọng thì không nên chuyển thành None.
+This function specifies **file not found → None**, while other errors such as **PermissionError** can propagate to the caller. This is just one example contract; if a missing file is a critical failure, it should not be converted to None.
 
-### 18.2. Tránh nuốt lỗi
+### 18.2. Avoid Swallowing Errors
 
 ~~~python
 def unsafe_example():
@@ -750,22 +750,22 @@ def unsafe_example():
         return None
 ~~~
 
-Một khối **except Exception** quá rộng có thể che lỗi lập trình hoặc lỗi hệ thống. Khi không biết cách phục hồi, nên để lỗi lan tới lớp điều phối hoặc báo cáo phù hợp, kèm thông tin có thể quan sát mà không rò rỉ dữ liệu nhạy cảm.
+An overly broad **except Exception** block can hide programming bugs or system failures. When recovery is unknown, let the error propagate to an appropriate coordinator or error handler, accompanied by observable diagnostics without leaking sensitive data.
 
-### 18.3. Dọn dẹp sau early return
+### 18.3. Cleanup After Early Return
 
-Return trong hàm không được bỏ qua việc đóng file, giải phóng lock hoặc quyết định commit/rollback giao dịch. Dùng **with**, **finally** hoặc cơ chế quản lý vòng đời thích hợp thay vì phụ thuộc vào việc người lập trình nhớ gọi cleanup ở mọi đường thoát.
+Returning inside a function must not skip closing files, releasing locks, or deciding to commit/roll back transactions. Use **with**, **finally**, or appropriate lifecycle management instead of relying on programmers remembering cleanup on every exit path.
 
-## 19. Đệ quy cũng là cách tổ chức thủ tục
+## 19. Recursion Is Also a Way to Structure Procedures
 
-**Đệ quy (recursion)** xảy ra khi hàm gọi chính nó trực tiếp hoặc gián tiếp. Mỗi lời gọi cần một **trạng thái riêng**: tham số, biến cục bộ và địa chỉ trở về được quản lý qua cơ chế lời gọi.
+**Recursion** occurs when a function calls itself directly or indirectly. Each call needs its **own state**: parameters, local variables, and return address are managed by the call mechanism.
 
-Ví dụ tính giai thừa:
+Factorial example:
 
 ~~~python
 def factorial(n):
     if type(n) is not int or n < 0:
-        raise ValueError("n phai la so nguyen khong am")
+        raise ValueError("n must be a non-negative integer")
     if n <= 1:
         return 1
     return n * factorial(n - 1)
@@ -774,16 +774,16 @@ def factorial(n):
 print(factorial(5))  # 120
 ~~~
 
-- **Trường hợp cơ sở:** n≤1 → 1.
-- **Bước đệ quy:** n! = n×(n−1)!.
-- **Biến tiến triển:** n giảm, nên đạt trường hợp cơ sở với n hợp lệ.
+- **Base case:** n≤1 → 1.
+- **Recursive step:** n! = n×(n−1)!.
+- **Progress variable:** n decreases, reaching the base case for valid n.
 
-### 19.1. Phiên bản lặp
+### 19.1. Iterative Version
 
 ~~~python
 def factorial_iterative(n):
     if type(n) is not int or n < 0:
-        raise ValueError("n phai la so nguyen khong am")
+        raise ValueError("n must be a non-negative integer")
 
     result = 1
     for value in range(2, n + 1):
@@ -791,23 +791,23 @@ def factorial_iterative(n):
     return result
 ~~~
 
-Phiên bản lặp dùng **O(1)** biến phụ trợ trong mô hình bỏ qua kích thước số nguyên kết quả. Phiên bản đệ quy tạo **O(n)** khung lời gọi; với n rất lớn, Python có thể vượt giới hạn độ sâu đệ quy.
+The iterative version uses **O(1)** auxiliary variables in a model ignoring result integer size. The recursive version creates **O(n)** call frames; for very large n, Python can exceed its recursion depth limit.
 
-Cả hai thực hiện n phép nhân theo bậc tuyến tính trong **mô hình nhân số có chi phí hằng**, nhưng nếu xét số bit của n!, chi phí phép nhân và bộ nhớ kết quả cũng tăng; không nên báo độ phức tạp bit-level O(n) mà không có giả định.
+Both perform linearly many (n) multiplications under a **constant-cost multiplication model**, though accounting for the bit length of n! increases multiplication cost and result memory; one should not claim bit-level O(n) complexity without stating assumptions.
 
-### 19.2. Không phải mọi bài toán cần đệ quy
+### 19.2. Not Every Problem Needs Recursion
 
-- **Lặp** thường dễ kiểm soát tài nguyên cho công việc tuần tự dài.
-- **Đệ quy** tự nhiên với cây, biểu thức lồng nhau và chia để trị.
-- Có thể chuyển nhiều thuật toán đệ quy thành vòng lặp với stack tường minh.
+- **Iteration** often makes resource control easier for long sequential tasks.
+- **Recursion** is natural for trees, nested expressions, and divide-and-conquer.
+- Many recursive algorithms can be converted into iteration with an explicit stack.
 
-Chọn theo **cấu trúc bài toán, giới hạn stack và khả năng kiểm thử**, không theo sở thích hình thức.
+Choose based on **problem structure, stack limits, and testability**, not stylistic preference.
 
-## 20. Call stack và luồng điều khiển khi gọi hàm
+## 20. Call Stack and Control Flow During Function Calls
 
-Khi gọi hàm, runtime cần giữ thông tin để tiếp tục sau khi lời gọi kết thúc.
+When calling a function, the runtime must keep information to resume after the call finishes.
 
-Ví dụ:
+Example:
 
 ~~~python
 def double(x):
@@ -822,109 +822,109 @@ def main():
     print(result)  # 14
 ~~~
 
-Luồng gọi:
+Call flow:
 
 ~~~mermaid
 flowchart TD
     M["main()"] --> A["add_then_double(3, 4)"]
     A --> B["double(7)"]
-    B --> R1["Trả 14 về add_then_double"]
-    R1 --> R2["Trả 14 về main"]
+    B --> R1["Return 14 to add_then_double"]
+    R1 --> R2["Return 14 to main"]
     R2 --> P["print(14)"]
 ~~~
 
-### 20.1. Khung lời gọi
+### 20.1. Call Frames
 
-Ở mức khái niệm, mỗi lời gọi có:
+Conceptually, each call has:
 
-- Các tham số của lời gọi ấy.
-- Những biến cục bộ cần thiết.
-- Thông tin điều khiển để trở về nơi gọi.
-- Trạng thái thực thi do runtime quản lý.
+- The parameters for that call.
+- Needed local variables.
+- Control information to return to the caller.
+- Execution state managed by the runtime.
 
-Hai lời gọi của **double** với đối số khác nhau không dùng chung biến cục bộ **x** theo nghĩa biến cục bộ của từng lần gọi.
+Two calls to **double** with different arguments do not share local variable **x** in the sense of per-call local variables.
 
-### 20.2. Truy vết lỗi
+### 20.2. Tracing Errors
 
-**Stack trace** thường thể hiện chuỗi các hàm đã được gọi dẫn đến lỗi. Nếu hàm có tên rõ và trách nhiệm tương đối độc lập, việc đọc stack trace có thể nhanh hơn. Nhưng log và trace nên tránh ghi trực tiếp dữ liệu bí mật hoặc thông tin cá nhân không cần thiết.
+A **stack trace** typically shows the chain of function calls leading to an error. When functions have clear names and relatively independent responsibilities, reading a stack trace is faster. However, logs and traces should avoid recording secrets or unnecessary personal information.
 
-## 21. Tổ chức chương trình với main
+## 21. Organizing a Program with Main
 
-Một chương trình thủ tục nên có **điểm vào rõ ràng**, nơi đọc cấu hình, nhận đầu vào và gọi các bước xử lý.
+A procedural program should have a **clear entry point**, where configuration is read, input is received, and processing steps are called.
 
-Trong Python:
+In Python:
 
 ~~~python
 def main():
-    print("Bat dau xu ly")
+    print("Starting processing")
 
 
 if __name__ == "__main__":
     main()
 ~~~
 
-Cách kiểm tra này có nghĩa:
+This check means:
 
-- Khi chạy tệp như **chương trình chính**, khối main được gọi.
-- Khi **import** mô-đun, hàm main không tự chạy chỉ nhờ điều kiện trên.
+- When running the file as the **main program**, `main` is called.
+- When **importing** the module, `main` does not auto-execute thanks to that guard.
 
-### 21.1. Không đặt nhiều tác dụng phụ ở cấp import
+### 21.1. Avoid Placing Heavy Side Effects at Import Time
 
-Nếu mã cấp mô-đun mở kết nối database hoặc gọi API ngay khi import, kiểm thử và các mô-đun khác có thể vô tình gây I/O. Đặt phần khởi tạo ứng dụng vào main hoặc thành phần có vòng đời rõ thường dễ quản lý hơn.
+If module-level code opens a database connection or calls an API immediately on import, tests and other modules can accidentally trigger I/O. Putting application initialization inside `main` or components with explicit lifecycles is easier to manage.
 
-### 21.2. Main không nên chứa toàn bộ thuật toán
+### 21.2. Main Should Not Contain the Entire Algorithm
 
-Nếu main dài hàng trăm dòng và tính toán từng chi tiết, điểm vào không còn giúp người đọc thấy quy trình. Nên dùng main cho **điều phối** và để những bước có tên mô tả công việc thực tế.
+If `main` is hundreds of lines long and computes every detail inline, the entry point no longer helps readers see the workflow. Use `main` for **coordination** and delegate real work to descriptive named steps.
 
-## 22. Ca hoàn chỉnh: tổng hợp kết quả học tập bằng hàm
+## 22. Complete Case Study: Summarizing Study Results with Functions
 
-Ta viết một chương trình tự chứa **không truy cập database, tệp hay mạng** để minh họa phong cách thủ tục.
+We write a self-contained program **without accessing a database, files, or network** to illustrate the procedural style.
 
-### 22.1. Hợp đồng
+### 22.1. Contract
 
-Đầu vào là danh sách dictionary, mỗi bản ghi có:
+Input is a list of dictionaries, each record having:
 
-- **student_id:** chuỗi không rỗng sau khi strip.
-- **score:** số nguyên trong [0,100].
-- Mỗi **student_id sau chuẩn hóa** chỉ được xuất hiện một lần.
-- **passing_threshold:** số nguyên trong [0,100], mặc định 70.
+- **student_id:** non-empty string after strip.
+- **score:** integer in [0,100].
+- Each **normalized student_id** may appear at most once.
+- **passing_threshold:** integer in [0,100], default 70.
 
-Đầu ra gồm:
+Output includes:
 
-- **total_students:** số bản ghi hợp lệ.
-- **passed_students:** số điểm ≥ ngưỡng.
-- **failed_students:** số điểm dưới ngưỡng.
-- **average_score:** trung bình số học hoặc **None** nếu danh sách rỗng.
+- **total_students:** number of valid records.
+- **passed_students:** count with score ≥ threshold.
+- **failed_students:** count with score below threshold.
+- **average_score:** arithmetic mean, or **None** if the list is empty.
 
-Quy ước:
+Conventions:
 
-- Lỗi dữ liệu → **ValueError**.
-- Không tự bỏ qua bản ghi sai.
-- Không thay đổi các dictionary đầu vào.
-- Chỉ **main** in báo cáo.
+- Data error → **ValueError**.
+- Do not silently skip invalid records.
+- Do not mutate input dictionaries.
+- Only **main** prints the report.
 
-### 22.2. Mã nguồn đầy đủ
+### 22.2. Complete Source Code
 
 ~~~python
 def normalize_student_id(raw_student_id):
     if not isinstance(raw_student_id, str):
-        raise ValueError("student_id phai la chuoi")
+        raise ValueError("student_id must be a string")
 
     student_id = raw_student_id.strip()
     if not student_id:
-        raise ValueError("student_id khong duoc rong")
+        raise ValueError("student_id cannot be empty")
 
     return student_id
 
 
 def validate_score(score):
     if type(score) is not int or not 0 <= score <= 100:
-        raise ValueError("score phai la so nguyen trong [0, 100]")
+        raise ValueError("score must be an integer in [0, 100]")
 
 
 def validate_threshold(threshold):
     if type(threshold) is not int or not 0 <= threshold <= 100:
-        raise ValueError("threshold phai la so nguyen trong [0, 100]")
+        raise ValueError("threshold must be an integer in [0, 100]")
 
 
 def prepare_score_records(raw_rows):
@@ -936,13 +936,13 @@ def prepare_score_records(raw_rows):
             raw_student_id = row["student_id"]
             score = row["score"]
         except (KeyError, TypeError) as exc:
-            raise ValueError("Moi row phai co student_id va score") from exc
+            raise ValueError("Each row must have student_id and score") from exc
 
         student_id = normalize_student_id(raw_student_id)
         validate_score(score)
 
         if student_id in seen_student_ids:
-            raise ValueError(f"Trung student_id: {student_id}")
+            raise ValueError(f"Duplicate student_id: {student_id}")
 
         seen_student_ids.add(student_id)
         records.append((student_id, score))
@@ -958,7 +958,7 @@ def calculate_score_summary(records, passing_threshold=70):
     total_score = 0
 
     for student_id, score in records:
-        # records được bảo đảm hợp lệ sau prepare_score_records.
+        # records are guaranteed valid after prepare_score_records.
         total_score += score
         if score >= passing_threshold:
             passed_students += 1
@@ -981,10 +981,10 @@ def format_score_report(summary):
     average_text = "N/A" if average is None else f"{average:.1f}"
 
     return (
-        f"Tong hoc vien: {summary['total_students']}\n"
-        f"So hoc vien dat: {summary['passed_students']}\n"
-        f"So hoc vien chua dat: {summary['failed_students']}\n"
-        f"Diem trung binh: {average_text}"
+        f"Total students: {summary['total_students']}\n"
+        f"Passing students: {summary['passed_students']}\n"
+        f"Failing students: {summary['failed_students']}\n"
+        f"Average score: {average_text}"
     )
 
 
@@ -1005,35 +1005,35 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
-Tong hoc vien: 3
-So hoc vien dat: 2
-So hoc vien chua dat: 1
-Diem trung binh: 76.7
+Total students: 3
+Passing students: 2
+Failing students: 1
+Average score: 76.7
 ~~~
 
-### 22.3. Những ranh giới đáng chú ý
+### 22.3. Notable Boundaries
 
-- **normalize_student_id:** quy tắc một ID hợp lệ.
-- **validate_score / validate_threshold:** điều kiện miền giá trị.
-- **prepare_score_records:** biến dữ liệu thô thành dữ liệu dùng cho thuật toán, đồng thời kiểm tra trùng ID.
-- **calculate_score_summary:** chỉ tính toán từ dữ liệu đã chuẩn hóa.
-- **format_score_report:** chuyển kết quả thành chuỗi.
-- **main:** quyết định thứ tự gọi và cách xuất.
+- **normalize_student_id:** rules for a valid ID.
+- **validate_score / validate_threshold:** value-domain conditions.
+- **prepare_score_records:** turns raw data into algorithm-ready data while checking duplicate IDs.
+- **calculate_score_summary:** computes solely from normalized data.
+- **format_score_report:** turns results into a string.
+- **main:** decides call order and output method.
 
-Đây là **phân rã thủ tục**, không đòi hỏi tạo lớp để chứa mọi hàm.
+This is **procedural decomposition**, requiring no classes to wrap every function.
 
-### 22.4. Đặc điểm của giả định dữ liệu
+### 22.4. Characteristics of Data Assumptions
 
-Mã **prepare_score_records** yêu cầu row có thể truy cập bằng khóa **student_id** và **score**. Với dictionary thông thường, thiếu khóa được xử lý thành ValueError. Nếu row là một kiểu khác với hành vi truy cập bất thường, có thể phát sinh lỗi khác; nếu chương trình nhận dữ liệu không tin cậy từ mạng, cần bổ sung bước **kiểm tra schema** phù hợp.
+**prepare_score_records** requires rows to be subscriptable by keys **student_id** and **score**. With standard dictionaries, missing keys become `ValueError`. If `row` is another type with unusual subscript behavior, other errors could occur; if the program accepts untrusted network data, add a suitable **schema check**.
 
-Mã ví dụ chỉ làm sạch khoảng trắng của ID. Nó **không chuyển chữ thường thành chữ hoa**; do đó **"u01"** và **"U01"** được xem là hai ID khác nhau. Đó là một lựa chọn hợp đồng. Nếu hệ thống yêu cầu ID không phân biệt hoa/thường, phải quy định và kiểm thử cách chuẩn hóa trước khi thay đổi.
+The example code only trims whitespace from IDs. It **does not fold lowercase to uppercase**; thus **"u01"** and **"U01"** are treated as two distinct IDs. That is a contract choice. If the system requires case-insensitive IDs, specify and test the normalization policy before changing it.
 
-## 23. Truy vết toàn bộ quy trình trên một đầu vào
+## 23. Tracing the Entire Workflow on an Input
 
-Đầu vào:
+Input:
 
 ~~~python
 raw_rows = [
@@ -1043,22 +1043,22 @@ raw_rows = [
 ]
 ~~~
 
-Sau chuẩn hóa:
+After normalization:
 
 ~~~text
 records = [("U01", 80), ("U02", 65), ("U03", 85)]
 ~~~
 
-Trong **calculate_score_summary** với ngưỡng 70:
+Inside **calculate_score_summary** with threshold 70:
 
-| Lượt | student_id | score | total_score sau lượt | passed_students sau lượt |
+| Iteration | student_id | score | total_score after step | passed_students after step |
 | ---: | --- | ---: | ---: | ---: |
-| Khởi tạo | — | — | 0 | 0 |
+| Init | — | — | 0 | 0 |
 | 1 | U01 | 80 | 80 | 1 |
 | 2 | U02 | 65 | 145 | 1 |
 | 3 | U03 | 85 | 230 | 2 |
 
-Khi kết thúc:
+At completion:
 
 \[
 total\_students=3,\qquad passed\_students=2,
@@ -1072,21 +1072,21 @@ failed\_students=3-2=1,
 average\_score=\frac{230}{3}\approx76.6667.
 \]
 
-Bước **format_score_report** làm tròn để **hiển thị một chữ số thập phân**. Giá trị trung bình trong dữ liệu kết quả vẫn là số float chưa bị làm tròn ở bước tính toán.
+**format_score_report** rounds for **displaying one decimal place**. The average inside the result data remains an unrounded float at the calculation step.
 
-### 23.1. Một bất biến của vòng lặp thống kê
+### 23.1. An Invariant of the Summary Loop
 
-Sau khi xử lý i bản ghi:
+After processing i records:
 
-- **total_score** là tổng điểm đúng i bản ghi đầu.
-- **passed_students** là số bản ghi có score≥threshold trong đúng i bản ghi đầu.
+- **total_score** is the exact sum of the first i records.
+- **passed_students** is the count of records with score≥threshold among the first i records.
 - \(0\le passed\_students\le i\).
 
-Khi i=total_students, kết quả đếm và tổng đã bao quát toàn bộ danh sách. Điều này cung cấp **lập luận tính đúng**, không chỉ một bảng kết quả ví dụ.
+When i=total_students, both count and sum cover the entire list. This provides a **correctness argument**, not just an example output table.
 
-## 24. Kiểm thử hàm độc lập trước khi kiểm thử main
+## 24. Testing Functions Independently Before Testing Main
 
-Khi các bước có đầu vào–đầu ra rõ, có thể kiểm thử trực tiếp:
+When steps have clear inputs and outputs, they can be tested directly:
 
 ~~~python
 def test_normalize_student_id():
@@ -1119,7 +1119,7 @@ def test_prepare_records():
     assert rows[0]["student_id"] == " U01 "
 ~~~
 
-### 24.1. Kiểm thử lỗi dự kiến
+### 24.1. Testing Expected Errors
 
 ~~~python
 def expect_value_error(action):
@@ -1127,7 +1127,7 @@ def expect_value_error(action):
         action()
     except ValueError:
         return
-    raise AssertionError("Phai phat sinh ValueError")
+    raise AssertionError("Must raise ValueError")
 
 
 expect_value_error(lambda: validate_score(-1))
@@ -1144,70 +1144,70 @@ expect_value_error(
 )
 ~~~
 
-Các ví dụ kiểm thử giả định các hàm được định nghĩa hoặc import từ Mục 22. Không cần chạy **main** hay giả lập I/O để kiểm tra công thức đếm.
+These test examples assume the functions are defined or imported from Section 22. There is no need to run **main** or mock I/O to verify counting logic.
 
-### 24.2. Kiểm thử tích hợp
+### 24.2. Integration Testing
 
-Sau unit test, cần một kiểm thử gọi **prepare_score_records → calculate_score_summary → format_score_report** để xác minh các bước được nối đúng và định dạng không thay đổi bất ngờ.
+After unit tests, an integration test calling **prepare_score_records → calculate_score_summary → format_score_report** verifies that steps connect properly and formatting does not unexpectedly change.
 
-Hàm **main** có tác dụng phụ print; khi cần kiểm thử đầu ra console, có thể bắt đầu ra chuẩn bằng công cụ kiểm thử thích hợp. Không nên bắt mọi hàm tính toán phải print chỉ để tiện xem kết quả.
+**main** has the side effect of printing; when console output needs testing, standard output can be captured with an appropriate test utility. Do not force every computation function to print just to inspect results conveniently.
 
-### 24.3. Kiểm thử không thay thế hợp đồng
+### 24.3. Testing Does Not Replace Contracts
 
-Một vài trường hợp thành công không chứng minh đầy đủ chương trình xử lý mọi dữ liệu. Cần có cả kiểm thử biên như:
+A few passing cases do not prove the program handles all data. Boundary tests are also needed, such as:
 
-- Danh sách rỗng.
-- Một học viên.
-- Điểm 0 và 100.
-- Ngưỡng 0 và 100.
-- ID chỉ có khoảng trắng.
-- Hai ID trùng nhau sau strip.
-- Điểm là bool, float, None hoặc chuỗi.
-- Bản ghi thiếu khóa.
-- Dữ liệu lớn và nhiều lần gọi độc lập.
+- Empty list.
+- Single student.
+- Scores 0 and 100.
+- Thresholds 0 and 100.
+- Whitespace-only ID.
+- Two IDs colliding after strip.
+- Score as bool, float, None, or string.
+- Record missing keys.
+- Large inputs and multiple independent calls.
 
-## 25. Độ phức tạp của chương trình phân rã thành hàm
+## 25. Complexity of a Function-Decomposed Program
 
-Giả sử có n bản ghi đầu vào hợp lệ.
+Assume n valid input records.
 
-### 25.1. Từng bước
+### 25.1. Step by Step
 
-| Bước | Chi phí thời gian điển hình | Bộ nhớ bổ sung |
+| Step | Typical time cost | Auxiliary space |
 | --- | --- | --- |
-| Chuẩn hóa một ID | O(L) theo độ dài chuỗi L | O(L) nếu tạo chuỗi mới |
-| Kiểm tra một điểm số máy | O(1) theo mô hình word-RAM | O(1) |
-| Chuẩn bị n bản ghi | O(n) nếu độ dài ID được xem bị chặn; tổng quát phụ thuộc tổng độ dài ID | O(n) cho records và seen |
-| Tính thống kê n bản ghi | O(n) | O(1) ngoài kết quả cố định |
-| Định dạng báo cáo cố định | O(1) theo n trong mô hình số có kích thước bị chặn | O(1) theo n |
-| In báo cáo cố định | O(1) theo n, nhưng có chi phí I/O thực tế | O(1) theo n |
+| Normalize one ID | O(L) in string length L | O(L) if creating a new string |
+| Validate one machine score | O(1) under word-RAM model | O(1) |
+| Prepare n records | O(n) if ID length is bounded; generally depends on total ID length | O(n) for records and seen |
+| Compute statistics over n records | O(n) | O(1) besides fixed output |
+| Format fixed report | O(1) in n under bounded number size | O(1) in n |
+| Print fixed report | O(1) in n, but has real I/O cost | O(1) in n |
 
-Với **ID có độ dài bị chặn** và phép toán số được tính O(1):
+With **bounded ID length** and O(1) numeric operations:
 
 \[
 T(n)=O(n),\qquad S_{aux}(n)=O(n).
 \]
 
-Bộ nhớ O(n) chủ yếu do **bản ghi chuẩn hóa** và **tập seen_student_ids**. Việc chia thành nhiều hàm **không tự thay đổi bậc thời gian**, nhưng các bản sao dữ liệu trung gian hoặc các lần gọi I/O có thể làm tăng chi phí.
+The O(n) space comes mainly from **normalized records** and the **seen_student_ids set**. Splitting into multiple functions **does not by itself change asymptotic time**, though intermediate data copies or I/O calls can add cost.
 
-### 25.2. Nhiều hàm nối tiếp
+### 25.2. Multiple Sequential Functions
 
-Nếu ba bước lần lượt tốn O(n), O(n), O(n), tổng:
+If three sequential steps take O(n), O(n), and O(n), the total is:
 
 \[
 O(n)+O(n)+O(n)=O(n).
 \]
 
-Không phải O(n³), vì các bước **nối tiếp**, không phải ba vòng lặp n lần lồng nhau.
+Not O(n³), because the steps are **sequential**, not three nested loops of size n.
 
-### 25.3. Lời gọi hàm không hoàn toàn miễn phí
+### 25.3. Function Calls Are Not Entirely Free
 
-Mỗi lời gọi có chi phí tạo/quản lý khung, truyền đối số, gọi mã. Big-O thường bỏ qua hằng số này khi đánh giá theo n. Tuy nhiên, nếu gọi một helper nhỏ hàng trăm triệu lần, chi phí lời gọi có thể ảnh hưởng thời gian thật.
+Every call incurs cost to allocate/manage a frame, pass arguments, and jump to code. Big-O usually ignores this constant factor as n grows. However, if a tiny helper is called hundreds of millions of times, call overhead can affect real runtime.
 
-Hãy tối ưu **sau khi có dữ liệu đo**, không xóa các ranh giới hàm có ý nghĩa chỉ vì suy đoán lời gọi sẽ chậm.
+Optimize **after measuring**, rather than erasing meaningful function boundaries merely by guessing calls will be slow.
 
-## 26. Ranh giới I/O khi chương trình kết nối thế giới thật
+## 26. I/O Boundaries When Connecting to the Real World
 
-Ví dụ ở Mục 22 dùng dữ liệu trong bộ nhớ. Ứng dụng thực tế có thể cần:
+The Section 22 example uses in-memory data. Real applications may need:
 
 ~~~text
 HTTP request
@@ -1217,7 +1217,7 @@ HTTP request
     -> HTTP response
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 CSV file
@@ -1228,7 +1228,7 @@ CSV file
     -> Write report
 ~~~
 
-### 26.1. Không giấu truy vấn trong vòng lặp tính toán
+### 26.1. Do Not Hide Queries Inside Computation Loops
 
 ~~~python
 def active_courses(course_ids, repository):
@@ -1240,62 +1240,62 @@ def active_courses(course_ids, repository):
     return result
 ~~~
 
-Nếu mỗi **get_by_id** gọi database một lần, n course_id có thể gây **n round-trip**. Mã chỉ có một vòng for nhưng vẫn có thể chậm do mạng, database và I/O.
+If each **get_by_id** hits the database once, n `course_ids` can cause **n round-trips**. The code has just one `for` loop yet can still be slow due to network, database, and I/O.
 
-Có thể cân nhắc **batch query**, cache có chính sách rõ hoặc chỉ mục phù hợp. Khi đổi cách truy vấn, cần bảo toàn **thứ tự kết quả, quyền truy cập và ngữ nghĩa dữ liệu thiếu**.
+Consider **batch queries**, caching with a clear policy, or proper indexes. When changing query patterns, preserve **result ordering, access permissions, and missing-data semantics**.
 
-### 26.2. Quy tắc nghiệp vụ và giao dịch
+### 26.2. Business Rules and Transactions
 
-Một hàm thuần kiểm tra **số người ghi danh < sức chứa** có thể đúng tại thời điểm kiểm tra. Nhưng nếu hai yêu cầu đồng thời nhìn thấy còn một chỗ, cả hai có thể cố ghi.
+A pure function checking **enrolled count < capacity** may be true at check time. Yet if two concurrent requests both see one remaining seat, both may attempt to write.
 
-Phải bảo vệ bất biến bằng **transaction**, **ràng buộc database**, cập nhật đếm có điều kiện hoặc cơ chế đồng bộ phù hợp. Không được xem “đã gọi một hàm kiểm tra dùng chung” là đủ để ngăn race condition.
+Invariants must be protected via **transactions**, **database constraints**, conditional updates, or appropriate synchronization. Calling a shared check function must not be treated as sufficient to prevent race conditions.
 
-### 26.3. Thao tác mạng và lỗi
+### 26.3. Network Operations and Errors
 
-Một thủ tục gửi thông báo có thể phát sinh timeout hoặc lỗi phản hồi. Nếu người dùng retry, dịch vụ cần xác định tác vụ đã được thực hiện chưa, cách xử lý trùng và cách ghi log.
+A notification procedure may suffer timeouts or response errors. If the user retries, the service needs to know whether the operation already ran, how to handle duplicates, and how to log.
 
-Tách hàm **format_message** khỏi **send_message** cho phép kiểm thử định dạng độc lập, nhưng độ tin cậy gửi thông điệp vẫn cần thiết kế hạ tầng.
+Separating **format_message** from **send_message** allows testing formatting independently, but message delivery reliability still requires infrastructure design.
 
-## 27. Độ kết dính và mức phụ thuộc giữa các hàm
+## 27. Cohesion and Coupling Between Functions
 
-**Cohesion (độ kết dính)** mô tả mức các phần trong một đơn vị cùng phục vụ một mục đích. **Coupling (mức phụ thuộc)** mô tả mức các đơn vị cần biết hoặc dựa vào nhau.
+**Cohesion** describes how closely parts within a unit serve a single purpose. **Coupling** describes how much units need to know about or depend on one another.
 
-Một chương trình thủ tục dễ bảo trì thường hướng tới:
+A maintainable procedural program generally aims for:
 
-- Mỗi hàm có **mục đích có nghĩa**, ít trách nhiệm không liên quan.
-- Hàm này gọi hàm khác qua **giao diện nhỏ và rõ ràng**.
-- Ít phụ thuộc vào **trạng thái toàn cục mutable**.
-- Có thể thay cách hiện thực bên trong mà không buộc sửa mọi nơi gọi.
+- Each function having a **meaningful purpose** with few unrelated responsibilities.
+- Functions calling each other through **small, clear interfaces**.
+- Minimal reliance on **mutable global state**.
+- Ability to change internal implementation without forcing edits at every call site.
 
-### 27.1. Tín hiệu của độ phụ thuộc cao
+### 27.1. Signs of High Coupling
 
 ~~~python
 def summarize():
-    # Dùng các biến module: current_course, current_students,
+    # Uses module variables: current_course, current_students,
     # global_threshold, database_connection, output_file, ...
     ...
 ~~~
 
-Người đọc không thấy dữ liệu đầu vào qua tham số, khó kiểm thử hàm độc lập và khó chạy hai báo cáo cùng lúc.
+Readers cannot see input data through parameters, testing the function in isolation is hard, and running two reports concurrently is difficult.
 
-### 27.2. Dùng hợp đồng làm ranh giới
+### 27.2. Using Contracts as Boundaries
 
 ~~~python
 def summarize(records, threshold):
     ...
 ~~~
 
-Một giao diện trả dữ liệu có cấu trúc và chỉ nhận những thông tin cần thiết thường dễ hiểu hơn một hàm dùng hàng loạt biến ngầm.
+An interface returning structured data and taking only needed information is usually easier to understand than a function using numerous implicit variables.
 
-### 27.3. Đừng biến tính độc lập thành quá nhiều wrapper
+### 27.3. Do Not Turn Independence into Excessive Wrappers
 
-Nếu **helper_a** chỉ gọi **helper_b** mà không thêm chính sách, biến đổi hay hợp đồng có ích, tầng trung gian đó có thể làm mã dài hơn nhưng không rõ hơn.
+If **helper_a** only calls **helper_b** without adding policy, transformation, or a useful contract, that middle layer can lengthen code without adding clarity.
 
-Tách theo **ý nghĩa và lý do thay đổi**, không tách chỉ để đạt ngưỡng tối đa 10 dòng/hàm.
+Split by **meaning and reason to change**, not merely to satisfy a 10-line maximum per function.
 
-## 28. Chia thành mô-đun khi chương trình lớn lên
+## 28. Splitting into Modules as the Program Grows
 
-Một tệp Python chứa cả I/O, quy tắc kiểm tra, tính toán và báo cáo có thể đủ cho ví dụ học. Khi hệ thống lớn, có thể tổ chức:
+A single Python file containing I/O, validation rules, computation, and reporting may suffice for a learning example. As a system grows, it can be organized as:
 
 ~~~text
 student_reports/
@@ -1311,41 +1311,41 @@ student_reports/
         test_application.py
 ~~~
 
-Ý nghĩa minh họa:
+Illustrative roles:
 
-- **validation.py:** chuẩn hóa và kiểm tra dữ liệu.
-- **statistics.py:** công thức tổng hợp.
-- **formatting.py:** chuỗi hiển thị.
-- **application.py:** điều phối use case.
-- **cli.py:** điểm vào command-line.
-- **tests/:** kiểm thử.
+- **validation.py:** data normalization and validation.
+- **statistics.py:** summary formulas.
+- **formatting.py:** display strings.
+- **application.py:** use-case coordination.
+- **cli.py:** command-line entry point.
+- **tests/:** tests.
 
-### 28.1. Mô-đun không phải kho chứa các hàm tùy tiện
+### 28.1. A Module Is Not a Dumping Ground for Arbitrary Functions
 
-Một tệp **utils.py** khổng lồ có đủ loại thao tác không liên quan có thể trở thành điểm phụ thuộc rối. Nên nhóm theo **khái niệm và trách nhiệm**, không chỉ theo việc các hàm đều ngắn.
+A giant **utils.py** holding all sorts of unrelated helpers can become a tangled dependency hub. Group by **concepts and responsibilities**, not merely because functions are short.
 
-### 28.2. Cẩn thận vòng import
+### 28.2. Watch Out for Circular Imports
 
-Nếu module A import B, B import C rồi C lại import A, việc khởi tạo có thể khó hiểu hoặc gây lỗi. Hướng phụ thuộc nên có chủ đích.
+If module A imports B, B imports C, and C imports A, initialization can become confusing or fail. Dependency direction should be deliberate.
 
-Có thể đặt **các kiểu/hợp đồng chung** ở một đơn vị phù hợp và để tầng I/O phụ thuộc vào miền tính toán, thay vì để lõi tính toán phụ thuộc vào chi tiết CLI/HTTP.
+Shared **types/contracts** can be placed in an appropriate unit, with the I/O layer depending on the computation domain rather than the computation core depending on CLI/HTTP details.
 
-### 28.3. Không tạo nhiều mô-đun trước khi thật sự cần
+### 28.3. Do Not Create Many Modules Before Actually Needed
 
-Một chương trình 100 dòng có thể dễ hiểu trong một tệp. Việc chia tệp là phương tiện cải thiện bảo trì, không phải chỉ tiêu số lượng thư mục.
+A 100-line program may be easy to understand in one file. Splitting files is a means to improve maintainability, not a target for directory count.
 
-## 29. Thủ tục và các phong cách khác: chọn theo nhu cầu
+## 29. Procedural vs. Other Styles: Choosing by Need
 
-### 29.1. So với hướng đối tượng
+### 29.1. Compared to Object-Oriented
 
-**Thủ tục:** thường làm nổi bật **quy trình và hàm**.
+**Procedural:** typically highlights **workflows and functions**.
 
 ~~~python
 def deposit(balance, amount):
     return balance + amount
 ~~~
 
-**Hướng đối tượng:** thường gắn trạng thái với đối tượng có hành vi liên quan.
+**Object-oriented:** typically binds state to objects with related behavior.
 
 ~~~python
 class Account:
@@ -1356,32 +1356,32 @@ class Account:
         self.balance += amount
 ~~~
 
-Hai đoạn minh họa khác nhau về tổ chức, **không phải triển khai nghiệp vụ ngân hàng hoàn chỉnh**: hệ thống thực tế cần tiền tệ chính xác, validation, transaction và kiểm soát cạnh tranh.
+These two snippets illustrate different organization, **not a complete banking implementation**: production systems require exact money representation, validation, transactions, and concurrency control.
 
-Một số bài toán đơn giản chỉ cần hàm thuần; hệ thống có đối tượng với vòng đời, nhiều trạng thái và bất biến gắn chặt có thể hưởng lợi từ hướng đối tượng.
+Simple problems need only pure functions; systems having entities with lifecycles, rich state, and tightly coupled invariants can benefit from object orientation.
 
-### 29.2. So với phong cách hàm
+### 29.2. Compared to Functional Style
 
 ~~~python
 scores = [50, 75, 90]
 
-# Mệnh lệnh / thủ tục:
+# Imperative / procedural:
 passed = []
 for score in scores:
     if score >= 70:
         passed.append(score)
 
-# Biểu thức lọc:
+# Filter expression:
 passed_other = [score for score in scores if score >= 70]
 
 assert passed == passed_other
 ~~~
 
-Hai cách có thể cùng đúng. Đọc rõ hơn cách nào còn phụ thuộc số bước và độ phức tạp của điều kiện. Phong cách hàm thường nhấn mạnh **biến đổi giá trị, tránh trạng thái mutable dùng chung và hàm thuần**; phong cách thủ tục có thể sử dụng các kỹ thuật ấy mà không mất tính thủ tục.
+Both approaches can be equally correct. Which reads more clearly also depends on step count and condition complexity. Functional style emphasizes **value transformations, avoiding shared mutable state, and pure functions**; procedural style can apply those techniques without losing its procedural character.
 
-### 29.3. So với khai báo
+### 29.3. Compared to Declarative Style
 
-Một truy vấn SQL diễn tả **kết quả mong muốn**:
+An SQL query expresses the **desired result**:
 
 ~~~sql
 SELECT student_id
@@ -1389,45 +1389,45 @@ FROM results
 WHERE score >= 70;
 ~~~
 
-Trong khi vòng for thủ tục mô tả **các bước duyệt và kiểm tra**. DBMS có thể tự chọn kế hoạch chạy theo chỉ mục, thống kê và tài nguyên.
+Whereas a procedural `for` loop describes **steps of iterating and checking**. The DBMS can choose an execution plan based on indexes, statistics, and resources.
 
-Không nên khẳng định một phong cách luôn nhanh hoặc an toàn hơn. **Thuật toán, dữ liệu, ràng buộc và cách triển khai thực tế** quyết định nhiều yếu tố hiệu năng và tính đúng.
+One should never claim one style is always faster or safer. **Algorithms, data, constraints, and actual implementation** determine many performance and correctness characteristics.
 
-## 30. Những lỗi thường gặp trong lập trình thủ tục
+## 30. Common Mistakes in Procedural Programming
 
-| Sai lầm | Hệ quả | Hướng cải thiện |
+| Mistake | Consequence | Way to improve |
 | --- | --- | --- |
-| Đưa mọi lệnh vào main | Khó thấy trách nhiệm và kiểm thử | Tách các bước có ý nghĩa thành hàm |
-| Tách mỗi dòng thành helper | Khó theo luồng, nhiều lớp chuyển tiếp | Tách theo mục đích và hợp đồng |
-| Hàm chỉ print kết quả tính toán | Không dùng được kết quả ở nơi khác | Return dữ liệu; để lớp ngoài in |
-| Dùng nhiều biến global mutable | Kết quả phụ thuộc thứ tự gọi | Truyền tham số hoặc trạng thái có quản lý |
-| Sửa list đầu vào mà không thông báo | Tác dụng phụ khó phát hiện | Ghi rõ hợp đồng hoặc tạo bản sao |
-| Dùng [] làm mặc định rồi append | Dữ liệu bị chia sẻ giữa các lời gọi | Dùng None và tạo list mới khi cần |
-| Không kiểm tra đầu vào | Lỗi hoặc kết quả sai khó truy vết | Validation tại ranh giới phù hợp |
-| Bắt mọi Exception rồi trả None | Che lỗi hạ tầng và lập trình | Phân loại lỗi và xử lý có mục đích |
-| Không xử lý danh sách rỗng | Chia cho 0 hoặc kết quả vô nghĩa | Xác định hành vi biên |
-| Dùng tên hàm quá chung | Không rõ tác dụng phụ và kết quả | Tên phản ánh hành vi |
-| Trộn công thức với database I/O | Khó test, tăng độ trễ | Tách tính toán và truy cập dữ liệu |
-| Chạy truy vấn từng phần tử | Nhiều round-trip | Batch/chỉ mục khi phù hợp |
-| Tin rằng cùng hàm kiểm tra là đủ an toàn đồng thời | Race condition | Bảo vệ bất biến tại nơi ghi |
-| Viết đệ quy không có base case | Lặp không dừng, tràn stack | Chứng minh tiến triển và điều kiện dừng |
-| Không kiểm tra thứ tự kết quả | Báo cáo thay đổi ngoài ý muốn | Đặc tả và test order |
-| Chỉ đo số dòng, không xét độ phức tạp | Tối ưu hình thức nhưng tăng chi phí | Đánh giá thuật toán và I/O |
-| Tưởng code qua test là đã đúng mọi trường hợp | Bỏ qua điều kiện biên và bất biến | Kết hợp test với lập luận tính đúng |
+| Putting every statement in main | Hard to see responsibilities and test | Extract meaningful steps into functions |
+| Extracting every line into a helper | Hard to follow flow, many forwarding layers | Split by purpose and contract |
+| Function only prints computed results | Result cannot be used elsewhere | Return data; let outer layer print |
+| Using many mutable global variables | Results depend on call order | Pass parameters or manage state explicitly |
+| Mutating input list without notice | Hard-to-spot side effects | Document contract clearly or copy |
+| Using [] as default then appending | Data shared across calls | Use None and create a new list when needed |
+| Skipping input validation | Errors or wrong outputs hard to trace | Validate at appropriate boundaries |
+| Catching all Exceptions and returning None | Hides infrastructure and programming bugs | Classify errors and handle purposefully |
+| Not handling empty lists | Division by zero or meaningless results | Define boundary behavior |
+| Overly generic function names | Unclear side effects and outputs | Names reflecting behavior |
+| Mixing formulas with database I/O | Hard to test, increases latency | Separate computation from data access |
+| Querying per item in a loop | Many round-trips | Batch/index where appropriate |
+| Trusting a shared check function for concurrency safety | Race conditions | Protect invariants at write time |
+| Writing recursion without a base case | Non-termination, stack overflow | Prove progress and termination conditions |
+| Ignoring result ordering | Reports change unexpectedly | Specify and test ordering |
+| Measuring only line count, ignoring complexity | Cosmetic optimization increasing cost | Evaluate algorithms and I/O |
+| Assuming passing tests mean all cases are correct | Misses boundary conditions and invariants | Combine testing with correctness reasoning |
 
-## 31. Bài tập thực hành
+## 31. Practice Exercises
 
-### Bài 1 — Nhận diện phong cách
+### Exercise 1 — Identifying Styles
 
-Giải thích vì sao một chương trình dùng vòng for, if và nhiều hàm có thể được gọi là **thủ tục**, đồng thời vẫn là **mệnh lệnh** và **có cấu trúc**. Ba thuật ngữ này có loại trừ lẫn nhau không?
+Explain why a program using `for` loops, `if`, and multiple functions can be called **procedural**, while also being **imperative** and **structured**. Are these three terms mutually exclusive?
 
-### Bài 2 — Tách một chương trình
+### Exercise 2 — Splitting a Program
 
-Một hàm **generate_course_report** hiện đọc CSV, kiểm tra từng điểm, tính trung bình, in ra màn hình và gửi email. Hãy đề xuất ít nhất bốn hàm với trách nhiệm riêng, chỉ ra hàm nào nên trả dữ liệu và hàm nào có tác dụng phụ.
+A function **generate_course_report** currently reads a CSV, validates each score, computes the average, prints to the screen, and sends an email. Propose at least four functions with distinct responsibilities, indicating which should return data and which have side effects.
 
-### Bài 3 — Return và print
+### Exercise 3 — Return and Print
 
-Cho:
+Given:
 
 ~~~python
 def double_bad(x):
@@ -1436,11 +1436,11 @@ def double_bad(x):
 result = double_bad(4)
 ~~~
 
-Giá trị của result là gì? Viết lại hàm để result nhận 8 mà hàm không in gì.
+What is the value of `result`? Rewrite the function so `result` receives 8 without printing anything.
 
-### Bài 4 — Phạm vi biến
+### Exercise 4 — Variable Scope
 
-Cho:
+Given:
 
 ~~~python
 total = 0
@@ -1450,11 +1450,11 @@ def add(x):
     total += x
 ~~~
 
-Nêu hai vấn đề khi dùng hàm này để tính tổng cho nhiều báo cáo độc lập. Viết hàm nhận current_total và x rồi trả tổng mới.
+State two problems when using this function to compute totals for multiple independent reports. Write a function taking `current_total` and `x` and returning the new total.
 
-### Bài 5 — Mutable arguments
+### Exercise 5 — Mutable Arguments
 
-Dự đoán kết quả:
+Predict the output:
 
 ~~~python
 def append_item(items):
@@ -1465,11 +1465,11 @@ append_item(data)
 print(data)
 ~~~
 
-Vì sao không thể kết luận “tham số được sao chép” từ ví dụ trên?
+Why can we not conclude "the parameter was copied" from the example above?
 
-### Bài 6 — Giá trị mặc định mutable
+### Exercise 6 — Mutable Default Values
 
-Dự đoán kết quả hai lệnh gọi liên tiếp:
+Predict the output of two consecutive calls:
 
 ~~~python
 def add_point(point, points=[]):
@@ -1480,19 +1480,19 @@ print(add_point(1))
 print(add_point(2))
 ~~~
 
-Viết phiên bản tránh chia sẻ list mặc định ngoài ý muốn.
+Write a version avoiding unintended sharing of the default list.
 
-### Bài 7 — Kiểm tra đầu vào
+### Exercise 7 — Input Validation
 
-Viết hàm **validate_percentage(value)** chấp nhận đúng kiểu int hoặc float hữu hạn trong [0,100], không chấp nhận bool hoặc NaN. Hãy nêu lý do vì sao bool cần được kiểm tra riêng trong Python.
+Write **validate_percentage(value)** accepting strictly `int` or finite `float` in [0,100], rejecting `bool` and `NaN`. State why `bool` must be checked explicitly in Python.
 
-### Bài 8 — Vòng lặp và bất biến
+### Exercise 8 — Loops and Invariants
 
-Viết hàm tính tổng các số nguyên không âm trong danh sách. Nêu bất biến vòng lặp giúp chứng minh kết quả; xác định điều gì xảy ra khi danh sách rỗng.
+Write a function summing non-negative integers in a list. State a loop invariant proving the result; determine what happens on an empty list.
 
-### Bài 9 — Rẽ nhánh và guard
+### Exercise 9 — Branching and Guard Clauses
 
-Viết lại hàm:
+Rewrite:
 
 ~~~python
 def has_access(user, resource):
@@ -1504,15 +1504,15 @@ def has_access(user, resource):
     return False
 ~~~
 
-bằng guard clauses, giữ cùng hành vi cho các mapping hợp lệ.
+using guard clauses, preserving behavior for valid mappings.
 
-### Bài 10 — Đệ quy và lặp
+### Exercise 10 — Recursion and Iteration
 
-Viết hàm tính n! bằng vòng for. Phân tích **số lần nhân** của phiên bản lặp và đệ quy, đồng thời phân biệt bộ nhớ phụ do call stack.
+Write a function computing n! with a `for` loop. Analyze the **number of multiplications** of iterative and recursive versions, and distinguish auxiliary memory from the call stack.
 
-### Bài 11 — Truy vết gọi hàm
+### Exercise 11 — Tracing Function Calls
 
-Cho:
+Given:
 
 ~~~python
 def step_a(x):
@@ -1525,35 +1525,35 @@ def run(x):
     return step_b(step_a(x))
 ~~~
 
-Với x=4, kết quả là bao nhiêu? Nếu đảo thành step_a(step_b(x)), có giữ kết quả không?
+For x=4, what is the result? If reversed to `step_a(step_b(x))`, does the result stay the same?
 
-### Bài 12 — Kiểm thử mô-đun
+### Exercise 12 — Module Testing
 
-Dựa trên ca tổng hợp điểm của Mục 22, hãy liệt kê ít nhất sáu trường hợp biên cần kiểm thử trước khi dùng chương trình với dữ liệu từ API.
+Based on the score summary case in Section 22, list at least six edge cases to test before using the program with API data.
 
-### Bài 13 — Chi phí thuật toán
+### Exercise 13 — Algorithm Cost
 
-Một chương trình gồm **prepare_score_records** duyệt n phần tử, rồi **calculate_score_summary** duyệt n phần tử. Giả sử mỗi ID có độ dài bị chặn, giải thích tại sao tổng thời gian O(n), không phải O(n²). Chi phí bộ nhớ phụ đến từ đâu?
+A program runs **prepare_score_records** over n items, then **calculate_score_summary** over n items. Assuming each ID has bounded length, explain why total time is O(n), not O(n²). Where does auxiliary space cost come from?
 
-### Bài 14 — Hệ thống thực
+### Exercise 14 — Real Systems
 
-Hai người đồng thời ghi danh vào khóa học chỉ còn một chỗ. Cả hai gọi chung hàm **can_enroll()** và nhận True. Vì sao chương trình vẫn có thể vượt sức chứa? Cần loại bảo vệ nào ở tầng dữ liệu?
+Two users concurrently enroll in a course with only one seat left. Both call the shared **can_enroll()** function and receive True. Why can the program still exceed capacity? What protection is needed at the data layer?
 
-### Bài 15 — Tái sử dụng hàm
+### Exercise 15 — Function Reuse
 
-Một hàm **normalize_student_id** được dùng bởi API và tác vụ batch. Batch muốn chuyển ID sang chữ hoa, API lại không muốn. Có nên âm thầm sửa hàm chung không? Đề xuất cách xử lý khi chính sách thực sự khác nhau.
+A function **normalize_student_id** is used by both an API and a batch job. The batch job wants uppercase IDs, while the API does not. Should you silently modify the shared function? Propose how to handle genuinely different policies.
 
-### Bài 16 — Chọn phong cách
+### Exercise 16 — Choosing a Style
 
-Một tác vụ chạy một lần đọc 30 bản ghi, chuẩn hóa và in kết quả; một hệ thống khác quản lý hàng triệu tài khoản với nhiều trạng thái và vòng đời phức tạp. Có nên buộc cả hai dùng cùng cấu trúc lớp và mô-đun không? Hãy giải thích lựa chọn dựa vào độ phức tạp thực.
+A one-off script reads 30 records, normalizes them, and prints results; another system manages millions of accounts with many states and complex lifecycles. Should both be forced to use the same class and module structure? Explain the choice based on actual complexity.
 
-## 32. Gợi ý lời giải
+## 32. Solution Hints
 
-**Bài 1.** Mệnh lệnh mô tả cách thực thi lệnh và cập nhật trạng thái; thủ tục tổ chức công việc thành hàm; có cấu trúc dùng tuần tự, rẽ nhánh, lặp rõ ràng. Chúng **có thể cùng xuất hiện** trong một chương trình.
+**Exercise 1.** Imperative describes executing commands and updating state; procedural organizes work into functions; structured uses clear sequence, branching, and loops. They **can appear together** in one program.
 
-**Bài 2.** Có thể dùng **read_csv_rows** (I/O), **validate_and_normalize_scores** (kiểm tra/biến đổi), **calculate_summary** (tính toán), **format_report** (trả chuỗi), **send_report** (I/O mạng) và **main** để điều phối. Không nên để hàm tính điểm tự gửi email.
+**Exercise 2.** One can use **read_csv_rows** (I/O), **validate_and_normalize_scores** (validation/transformation), **calculate_summary** (computation), **format_report** (returns string), **send_report** (network I/O), and **main** to coordinate. The scoring function should not send emails itself.
 
-**Bài 3.** result là **None**, vì double_bad chỉ print. Phiên bản trả giá trị:
+**Exercise 3.** `result` is **None**, because `double_bad` only prints. Value-returning version:
 
 ~~~python
 def double(x):
@@ -1562,16 +1562,16 @@ def double(x):
 result = double(4)  # 8
 ~~~
 
-**Bài 4.** Hai báo cáo cùng dùng biến **total** sẽ ảnh hưởng nhau; kiểm thử phụ thuộc việc đặt lại trạng thái và thứ tự gọi. Phiên bản rõ hơn:
+**Exercise 4.** Two reports sharing **total** interfere with each other; tests depend on resetting state and call order. Clearer version:
 
 ~~~python
 def add(current_total, value):
     return current_total + value
 ~~~
 
-**Bài 5.** Kết quả **['A']**. Tham số **items** và biến **data** cùng tham chiếu một list, nên append là thay đổi đối tượng dùng chung. Gán lại tên tham số sẽ không tự gán lại biến ở nơi gọi.
+**Exercise 5.** Output is **['A']**. Parameter **items** and variable **data** reference the same list, so `append` mutates the shared object. Rebinding the parameter name would not rebind the caller's variable.
 
-**Bài 6.** Lần đầu in **[1]**; lần sau in **[1, 2]** do list mặc định dùng lại. Có thể sửa:
+**Exercise 6.** First prints **[1]**; second prints **[1, 2]** because the default list is reused. Fix:
 
 ~~~python
 def add_point(point, points=None):
@@ -1581,48 +1581,48 @@ def add_point(point, points=None):
     return points
 ~~~
 
-Lưu ý phiên bản mới vẫn sửa list mà nơi gọi truyền vào, theo hợp đồng.
+Note the new version still mutates a list passed in by the caller, per contract.
 
-**Bài 7.** Ví dụ:
+**Exercise 7.** Example:
 
 ~~~python
 import math
 
 def validate_percentage(value):
     if type(value) not in (int, float):
-        raise ValueError("Can int hoac float")
+        raise ValueError("Need int or float")
     if not math.isfinite(value) or not 0 <= value <= 100:
-        raise ValueError("Gia tri phai huu han trong [0, 100]")
+        raise ValueError("Value must be finite in [0, 100]")
 ~~~
 
-Trong Python, **bool là lớp con của int**, nên kiểm tra isinstance(value, int) đơn thuần có thể vô tình nhận True/False. Với số nguyên rất lớn, **math.isfinite** có thể phát sinh OverflowError khi cố chuyển sang float; một triển khai cần hỗ trợ số nguyên tùy ý có thể xử lý int bằng so sánh giới hạn trước, rồi chỉ gọi isfinite cho float:
+In Python, **bool is a subclass of int**, so plain `isinstance(value, int)` can accidentally accept True/False. For very large integers, **math.isfinite** can raise `OverflowError` when converting to float; an implementation needing arbitrary-precision integers can check `int` bounds first, then call `isfinite` only for `float`:
 
 ~~~python
 def validate_percentage_robust(value):
     if type(value) is int:
         if not 0 <= value <= 100:
-            raise ValueError("Ngoai [0, 100]")
+            raise ValueError("Out of [0, 100]")
         return
     if type(value) is float and math.isfinite(value) and 0 <= value <= 100:
         return
-    raise ValueError("Can so huu han trong [0, 100]")
+    raise ValueError("Need finite number in [0, 100]")
 ~~~
 
-**Bài 8.** Ví dụ:
+**Exercise 8.** Example:
 
 ~~~python
 def sum_nonnegative(values):
     total = 0
     for value in values:
         if type(value) is not int or value < 0:
-            raise ValueError("Can so nguyen khong am")
+            raise ValueError("Need non-negative integer")
         total += value
     return total
 ~~~
 
-Bất biến: sau i lượt, total là tổng đúng i giá trị đã kiểm tra. Danh sách rỗng trả **0**, phù hợp tổng rỗng.
+Invariant: after i iterations, `total` is the exact sum of the i checked values. An empty list returns **0**, matching the empty sum.
 
-**Bài 9.** Một cách viết:
+**Exercise 9.** One way to write it:
 
 ~~~python
 def has_access(user, resource):
@@ -1633,79 +1633,78 @@ def has_access(user, resource):
     return bool(resource["published"])
 ~~~
 
-**Bài 10.** Phiên bản vòng for:
+**Exercise 10.** `for`-loop version:
 
 ~~~python
 def factorial_iterative(n):
     if type(n) is not int or n < 0:
-        raise ValueError("n phai khong am")
+        raise ValueError("n must be non-negative")
     result = 1
     for i in range(2, n + 1):
         result *= i
     return result
 ~~~
 
-Cả hai có số phép nhân Θ(n) khi n tăng trong mô hình đơn giản; phiên bản đệ quy cần O(n) stack frames, phiên bản lặp dùng O(1) biến phụ trợ nếu không tính dung lượng số nguyên kết quả.
+Both perform Θ(n) multiplications as n grows under the simple model; the recursive version needs O(n) stack frames, while the iterative version uses O(1) auxiliary variables excluding result integer size.
 
-**Bài 11.** **step_a(4)=6**, rồi **step_b(6)=18**. Nếu đảo: **step_b(4)=12**, rồi **step_a(12)=14**. Phép hợp thành **không giao hoán** nói chung.
+**Exercise 11.** **step_a(4)=6**, then **step_b(6)=18**. If reversed: **step_b(4)=12**, then **step_a(12)=14**. Composition is **not commutative** in general.
 
-**Bài 12.** Các ca: danh sách rỗng; một bản ghi; score=0; score=100; score=-1; score=True; student_id rỗng; hai ID trùng sau strip; row thiếu khóa; threshold=0/100; threshold ngoài miền; đầu vào lớn.
+**Exercise 12.** Cases: empty list; single record; score=0; score=100; score=-1; score=True; empty student_id; two IDs colliding after strip; row missing key; threshold=0/100; threshold out of range; large input.
 
-**Bài 13.** Hai vòng duyệt chạy **n+n=2n** lượt nên O(n); không lồng nhau. Bộ nhớ phụ O(n) do **records** và **seen_student_ids** trong bước chuẩn bị.
+**Exercise 13.** Two sequential traversals execute **n+n=2n** steps, hence O(n); they are not nested. O(n) auxiliary space comes from **records** and **seen_student_ids** in preparation.
 
-**Bài 14.** Hai lời gọi kiểm tra có thể đọc trạng thái cũ trước khi một yêu cầu ghi thành công. Dùng chung hàm quyết định không làm bước **đọc–kiểm tra–ghi** thành nguyên tử. Cần transaction và cơ chế bảo vệ sức chứa (khóa phù hợp, cập nhật có điều kiện hoặc mức cô lập thích hợp) cùng ràng buộc dữ liệu.
+**Exercise 14.** Both check calls can read stale state before either write succeeds. Sharing a decision function does not make **read–check–write** atomic. Transactions and capacity-protection mechanisms (appropriate locks, conditional updates, or suitable isolation level) plus data constraints are needed.
 
-**Bài 15.** Không nên sửa hàm chung để một nơi thay đổi chính sách mà nơi khác không biết. Cần xác định **ID có phân biệt chữ hoa/thường không** ở cấp hợp đồng dùng chung. Nếu hai miền thật sự khác nhau, tách rõ **strip_student_id** và **normalize_case_insensitive_id**, hoặc dùng hai adapter hợp lệ, tránh cùng tên cho hai ngữ nghĩa.
+**Exercise 15.** Do not modify the shared function so one caller changes policy unbeknownst to the other. Decide whether **IDs are case-sensitive** at the shared contract level. If the two domains genuinely differ, separate **strip_student_id** and **normalize_case_insensitive_id**, or use two valid adapters, avoiding one name for two semantics.
 
-**Bài 16.** Tác vụ một lần có thể chỉ cần vài hàm trong một tệp. Hệ thống lớn có thể cần nhiều mô-đun, lớp, giao diện và cơ chế quản lý trạng thái. Chọn cấu trúc theo **trách nhiệm, vòng đời, số điểm thay đổi và nhu cầu kiểm thử**, không theo quy tắc cứng về số lớp hoặc số tệp.
+**Exercise 16.** A one-off task may need just a few functions in one file. A large system may need multiple modules, classes, interfaces, and state management mechanisms. Choose structure based on **responsibilities, lifecycles, points of change, and testing needs**, not rigid rules on class or file counts.
 
-## 33. Checklist thiết kế chương trình thủ tục
+## 33. Procedural Program Design Checklist
 
-### Phân tích yêu cầu
+### Requirements Analysis
 
-- [ ] Đã nêu rõ **đầu vào, đầu ra và điều kiện biên**?
-- [ ] Đã phân biệt **dữ liệu không hợp lệ** với **kết quả nghiệp vụ hợp lệ nhưng không đạt**?
-- [ ] Đã xác định những bất biến phải luôn đúng?
-- [ ] Đã biết bước nào truy cập mạng, tệp hoặc database?
+- [ ] Are **inputs, outputs, and boundary conditions** clearly stated?
+- [ ] Is **invalid data** distinguished from **valid business results that do not pass**?
+- [ ] Have invariants that must always hold been identified?
+- [ ] Is it clear which steps access network, files, or databases?
 
-### Thiết kế hàm
+### Function Design
 
-- [ ] Mỗi hàm có **mục đích có thể mô tả bằng một câu**?
-- [ ] Tên hàm/biến có phản ánh đúng dữ liệu, đơn vị và tác dụng phụ?
-- [ ] Tham số có đủ dữ liệu, tránh phụ thuộc ngầm vào global mutable?
-- [ ] Đầu ra hoặc ngoại lệ có hợp đồng rõ?
-- [ ] Hàm tính toán **return dữ liệu** thay vì chỉ print?
-- [ ] Có tránh tham số mặc định mutable?
-- [ ] Nếu sửa đối tượng đầu vào, hành vi ấy đã được công bố?
-- [ ] Có tránh chia hàm thành nhiều wrapper không mang giá trị?
+- [ ] Does each function have a **purpose describable in one sentence**?
+- [ ] Do function/variable names accurately reflect data, units, and side effects?
+- [ ] Do parameters carry sufficient data, avoiding hidden reliance on mutable globals?
+- [ ] Are outputs or exceptions clearly contracted?
+- [ ] Do computation functions **return data** instead of only printing?
+- [ ] Are mutable default arguments avoided?
+- [ ] If an input object is mutated, is that behavior declared?
+- [ ] Are unnecessary forwarding wrappers avoided?
 
-### Tính đúng và bảo trì
+### Correctness and Maintainability
 
-- [ ] Vòng lặp có điều kiện dừng và bất biến phù hợp?
-- [ ] Đệ quy có trường hợp cơ sở và tiến triển tới cơ sở?
-- [ ] Return/raise/continue có giữ đúng luồng điều khiển?
-- [ ] Các tác dụng phụ được đặt đúng ranh giới?
-- [ ] Tài nguyên có được đóng kể cả khi có lỗi hoặc early return?
-- [ ] Đã kiểm tra thứ tự đánh giá điều kiện và dữ liệu thiếu?
-- [ ] Đã tránh bỏ qua lỗi hạ tầng một cách im lặng?
+- [ ] Do loops have proper termination conditions and invariants?
+- [ ] Does recursion have a base case and progress toward it?
+- [ ] Do `return`/`raise`/`continue` preserve correct control flow?
+- [ ] Are side effects placed at proper boundaries?
+- [ ] Are resources closed even on errors or early returns?
+- [ ] Are condition evaluation orders and missing data checked?
+- [ ] Is silently ignoring infrastructure errors avoided?
 
-### Kiểm thử và hệ thống
+### Testing and Systems
 
-- [ ] Có unit test cho các hàm quyết định và tính toán?
-- [ ] Có test liên kết các bước của toàn quy trình?
-- [ ] Đã kiểm tra dữ liệu rỗng, trùng, thiếu trường và sai kiểu?
-- [ ] Đã xem xét thời gian/bộ nhớ và chi phí **I/O theo số bản ghi**?
-- [ ] Nếu ghi database, có transaction và ràng buộc chống cạnh tranh?
-- [ ] Nếu gọi mạng, có quy tắc timeout/retry/idempotency?
-- [ ] Khi lớn lên, có thể tách mô-đun mà không làm thay đổi hợp đồng công khai?
+- [ ] Are there unit tests for decision and computation functions?
+- [ ] Are there tests linking steps across the full workflow?
+- [ ] Have empty, duplicate, missing-field, and wrong-type inputs been tested?
+- [ ] Have time/memory and **I/O cost per record** been considered?
+- [ ] If writing to a database, are transactions and concurrency constraints present?
+- [ ] If making network calls, are timeout/retry/idempotency rules defined?
+- [ ] As it grows, can modules be split without breaking public contracts?
 
-## 34. Tổng kết
+## 34. Summary
 
-**Lập trình thủ tục** tổ chức một chương trình thành các **bước có thứ tự** và các **hàm/thủ tục** có trách nhiệm rõ ràng. Trình tự, rẽ nhánh và vòng lặp biểu diễn cách chương trình thực thi; hàm giúp chia công việc lớn thành đơn vị có thể hiểu, kiểm tra và tái sử dụng.
+**Procedural programming** organizes a program into **ordered steps** and **functions/procedures** with clear responsibilities. Sequence, selection, and iteration express how the program executes; functions break large work into understandable, verifiable, and reusable units.
 
-Một chương trình thủ tục tốt không chỉ có nhiều hàm. Nó có **dòng dữ liệu minh bạch**, **tham số và return rõ nghĩa**, **ít trạng thái ngầm**, **điều kiện biên được xử lý**, **tác dụng phụ được kiểm soát** và **điểm vào điều phối dễ đọc**. Việc chia hàm phải giúp giảm gánh nặng nhận thức chứ không tạo ra sự phân mảnh máy móc.
+A good procedural program does not just have many functions. It has **transparent data flow**, **meaningful parameters and returns**, **minimal hidden state**, **handled edge cases**, **controlled side effects**, and a **readable coordinating entry point**. Splitting functions should reduce cognitive load rather than create mechanical fragmentation.
 
-Trong ứng dụng thật, phân rã thủ tục cần đi cùng suy luận thuật toán, đo độ phức tạp, xử lý lỗi, quản lý I/O và bảo vệ bất biến khi dữ liệu thay đổi đồng thời. **Một hàm tính toán đúng chưa tự bảo đảm toàn bộ hệ thống đúng**, nhưng các hàm có hợp đồng rõ sẽ giúp chứng minh và kiểm thử từng phần của hệ thống.
+In real applications, procedural decomposition must go hand in hand with algorithmic reasoning, complexity measurement, error handling, I/O management, and protecting invariants when data changes concurrently. **One correct computation function does not automatically guarantee an entire system is correct**, but functions with clear contracts make it possible to prove and test each part of the system.
 
-Khi thiết kế, hãy tự hỏi: **“Chương trình cần thực hiện những bước nào, mỗi bước nhận và bảo đảm điều gì, dữ liệu đi qua các bước ra sao, và những tác dụng phụ nào cần được quản lý riêng?”** Đó là nền tảng để sử dụng phong cách lập trình thủ tục hiệu quả, dễ hiểu và có thể mở rộng.
-
+When designing, ask: **"What steps does the program need to perform, what does each step accept and guarantee, how does data flow through the steps, and which side effects must be managed separately?"** That is the foundation for using the procedural style effectively, clearly, and scalably.

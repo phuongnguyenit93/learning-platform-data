@@ -1,494 +1,494 @@
-# Liên kết tầm nhìn, mục tiêu sản phẩm và công việc ngắn hạn
+# Linking Vision, Product Goal, and Short-Term Work
 
-Trong một dự án Agile, nhóm thường làm việc theo các chu kỳ ngắn: làm rõ user story, chọn hạng mục trong backlog, xây dựng, kiểm thử và bàn giao phần mềm hoạt động. Tuy nhiên, **hoàn thành nhiều hạng mục chưa chắc đồng nghĩa với tiến gần đến điều sản phẩm cần đạt được**. Nếu không thấy mối liên hệ giữa việc đang làm và giá trị mong muốn, nhóm rất dễ trở thành “nhà máy tính năng”: phát hành đều nhưng khó trả lời vì sao tính năng đó đáng đầu tư.
+In an Agile project, teams typically work in short cycles: refining user stories, selecting backlog items, building, testing, and delivering working software. However, **completing many items does not guarantee getting closer to what the product needs to achieve**. Without seeing the link between current work and desired value, a team easily turns into a "feature factory": shipping steadily yet struggling to explain why a feature was worth building.
 
-Để tránh tình trạng này, những người tham gia phát triển cần kết nối các cấp độ quyết định:
+To avoid this trap, everyone involved in development must connect decision levels:
 
-1. **Tầm nhìn sản phẩm (product vision):** Sản phẩm tồn tại để tạo ra thay đổi có ý nghĩa gì, cho ai?
-2. **Mục tiêu sản phẩm (Product Goal):** Kết quả quan trọng tiếp theo mà nhóm cần hướng tới là gì?
-3. **Chiến lược và Product Backlog:** Những vấn đề, giả thuyết và cơ hội nào được ưu tiên để đạt mục tiêu?
-4. **Mục tiêu ngắn hạn và công việc:** Trong Sprint hoặc giai đoạn tiếp theo, nhóm sẽ tạo ra năng lực gì để tiến gần mục tiêu?
-5. **Increment và phản hồi:** Phần sản phẩm hoàn thành có đáp ứng chất lượng, tạo cơ hội kiểm chứng và làm rõ bước kế tiếp không?
+1. **Product vision:** What meaningful change does the product exist to create, and for whom?
+2. **Product Goal:** What is the next major outcome the team should strive toward?
+3. **Strategy and Product Backlog:** Which problems, hypotheses, and opportunities are prioritized to achieve that goal?
+4. **Short-term goals and work:** In the next Sprint or period, what capability will the team create to move closer to the goal?
+5. **Increment and feedback:** Does the completed product piece meet quality standards, enable validation, and clarify the next step?
 
-Bài học thuộc chương **Sản phẩm và giá trị** của mô-đun **AGILE_DEVELOPMENT**. Chúng ta sẽ nối các khái niệm Agile, user story, Product Backlog, Scrum, Kanban và đo lường dòng công việc thành một phương pháp lập kế hoạch có thể **kiểm tra và thích ứng**, thay vì chỉ biến mục tiêu dài hạn thành danh sách việc phải làm.
+This lesson belongs to the **Product and Value** chapter of the **AGILE_DEVELOPMENT** module. We connect Agile concepts, user stories, the Product Backlog, Scrum, Kanban, and workflow metrics into a planning approach capable of **inspection and adaptation**, rather than turning long-term goals into a static to-do list.
 
-## 1. Vì sao cần liên kết các tầng mục tiêu?
+## 1. Why Connect Goal Layers?
 
-Xét hai tình huống của một ứng dụng đặt lịch khám:
+Consider two situations for a medical appointment booking app:
 
-- **Tình huống A:** Nhóm hoàn thành trong tháng ba màn hình mới, một API và tám user story. Báo cáo ghi “đã hoàn thành 100% công việc”. Nhưng khách vẫn thường gọi điện để hỏi lịch còn trống và không tin rằng lịch đã được xác nhận.
-- **Tình huống B:** Nhóm bàn giao ít tính năng hơn, nhưng người thử nghiệm có thể tự tìm khung giờ phù hợp, đặt lịch và nhận xác nhận rõ ràng. Nhóm đo được tỷ lệ hoàn thành tác vụ, các bước gây bỏ dở và lỗi đặt lịch trùng; kết quả giúp họ quyết định đầu tư tiếp vào đâu.
+- **Scenario A:** The team finishes three new screens, one API, and eight user stories within a month. The report reads "100% of planned work completed." Yet patients still keep calling to ask about open slots and do not trust that their appointments are confirmed.
+- **Scenario B:** The team delivers fewer features, yet test users can find suitable slots, book, and receive clear confirmation on their own. The team measures task completion rate, drop-off steps, and double-booking errors; the findings tell them where to invest next.
 
-Cả hai nhóm đều tạo **đầu ra (outputs)**. Tình huống B còn tạo cơ sở để đánh giá **kết quả (outcomes)**: người dùng làm được điều họ cần và hành vi có tiến triển theo mục tiêu sản phẩm hay không.
+Both teams produced **outputs**. Scenario B also established a basis for evaluating **outcomes**: whether users can accomplish what they need and whether behavior moves toward the product goal.
 
-| Khái niệm | Câu hỏi | Ví dụ trong ứng dụng đặt lịch |
+| Concept | Question | Example in the booking app |
 | --- | --- | --- |
-| **Hoạt động (activity)** | Nhóm đã dành công sức làm gì? | Phân tích luồng đặt lịch, lập trình, kiểm thử |
-| **Đầu ra (output)** | Đã tạo hoặc bàn giao thứ gì? | Trang chọn giờ, API giữ chỗ, thông báo xác nhận |
-| **Kết quả (outcome)** | Điều gì đã thay đổi ở hành vi hoặc khả năng của người dùng? | Nhiều người tự đặt lịch thành công hơn, ít cần gọi điện |
-| **Tác động (impact)** | Kết quả đóng góp ra sao cho mục tiêu lớn của tổ chức hoặc cộng đồng? | Giảm tải công việc điều phối, cải thiện khả năng tiếp cận dịch vụ |
+| **Activity** | What did the team spend effort doing? | Analyzing booking flow, coding, testing |
+| **Output** | What was built or delivered? | Slot-picker page, reservation API, confirmation notification |
+| **Outcome** | What changed in user behavior or capability? | More people self-book successfully, fewer calls needed |
+| **Impact** | How do outcomes contribute to broader organizational or community goals? | Less coordination overhead, better access to care |
 
-Một outcome tốt thường cần **nhiều output hỗ trợ**; đồng thời, một output có thể không tạo outcome như giả định. Vì vậy, liên kết mục tiêu là **mối quan hệ giả thuyết cần kiểm chứng**, không phải lời cam kết rằng cứ hoàn thành danh sách tính năng thì giá trị chắc chắn xuất hiện.
+A good outcome often requires **several supporting outputs**; meanwhile, an output may fail to produce the assumed outcome. Linking goals is therefore a **hypothesis relationship to verify**, not a promise that finishing a feature list automatically yields value.
 
-## 2. Tầm nhìn sản phẩm: hướng đi ổn định giữa các thay đổi
+## 2. Product Vision: A Steady Direction Amid Change
 
-**Tầm nhìn sản phẩm** diễn đạt trạng thái tương lai mà sản phẩm muốn góp phần tạo ra. Nó nên đủ rõ để hướng dẫn những lựa chọn khó, đủ ngắn để thành viên có thể nhắc lại bằng lời của mình và đủ bền vững để không đổi chỉ vì một Sprint gặp khó khăn.
+The **product vision** expresses the future state the product aims to help create. It should be clear enough to guide tough choices, concise enough for team members to restate in their own words, and durable enough not to change simply because one Sprint hit turbulence.
 
-Một tầm nhìn hữu ích thường trả lời:
+A helpful vision usually answers:
 
-- **Người hưởng lợi:** Nhóm người dùng hoặc khách hàng chính là ai?
-- **Vấn đề:** Khó khăn quan trọng nào đang tồn tại?
-- **Thay đổi mong muốn:** Điều gì sẽ dễ hơn, an toàn hơn hoặc có giá trị hơn?
-- **Khác biệt và ranh giới:** Sản phẩm lựa chọn phục vụ hoàn cảnh nào, những gì hiện chưa phải trọng tâm?
+- **Beneficiaries:** Who are the primary users or customers?
+- **Problem:** What significant difficulty exists?
+- **Desired change:** What will become easier, safer, or more valuable?
+- **Differentiation and boundaries:** Which situations does the product choose to serve, and what is currently out of focus?
 
-Ví dụ tầm nhìn giả định:
+Hypothetical vision example:
 
-> Giúp người cần khám bệnh tìm và đặt được lịch phù hợp một cách dễ hiểu, đáng tin cậy, không phải mất nhiều cuộc gọi xác nhận.
+> Help people seeking medical care find and book suitable appointments clearly and reliably, without needing multiple confirmation phone calls.
 
-Tuyên bố này cho biết **đích đến và người được phục vụ**, nhưng chưa yêu cầu phải dùng ứng dụng di động, chatbot hay một kiến trúc cụ thể. Nhóm vẫn có không gian lựa chọn giải pháp phù hợp với bằng chứng.
+This statement states **the destination and whom it serves**, without prescribing a mobile app, chatbot, or specific architecture. The team retains room to pick solutions supported by evidence.
 
-### Tầm nhìn không phải danh sách tính năng
+### Vision Is Not a Feature List
 
-| Phát biểu | Nhận xét |
+| Statement | Assessment |
 | --- | --- |
-| “Xây chatbot AI, đặt lịch bằng giọng nói và thêm năm màn hình” | Là danh sách giải pháp; chưa nêu kết quả cho người dùng |
-| “Trở thành ứng dụng đặt lịch số một” | Rất rộng; chưa rõ nhóm người dùng và giá trị khác biệt |
-| “Người bệnh tự chọn và xác nhận lịch khám tin cậy trong vài bước” | Chỉ ra đối tượng, khả năng và giá trị mà đội có thể định hướng |
+| "Build an AI chatbot, voice booking, and add five screens" | A list of solutions; states no user outcome |
+| "Become the #1 booking app" | Too broad; unclear target users and distinct value |
+| "Patients independently select and confirm reliable appointments in a few steps" | Identifies audience, capability, and value the team can steer toward |
 
-Tầm nhìn cần dựa trên sự hiểu biết về nhu cầu và bối cảnh; không nên được xem như điều bất biến. Khi bằng chứng cho thấy nhóm đang giải quyết sai vấn đề, người chịu trách nhiệm chiến lược có thể xem xét điều chỉnh tầm nhìn. Tuy nhiên, **không nên thay tầm nhìn chỉ để hợp thức hóa mỗi yêu cầu mới**.
+Vision should rest on understanding needs and context; it should not be treated as immutable dogma. When evidence shows the team is solving the wrong problem, those accountable for strategy can revisit the vision. Still, **never change the vision merely to justify every incoming request**.
 
-## 3. Product Goal: biến tầm nhìn thành mục tiêu cụ thể có thể theo đuổi
+## 3. Product Goal: Turning Vision into a Concrete Target to Pursue
 
-Trong **Scrum Guide 2020**, **Product Goal** mô tả trạng thái tương lai của sản phẩm, là mục tiêu dài hạn để Scrum Team lập kế hoạch hướng tới. Product Goal là **cam kết (commitment) gắn với Product Backlog**. Scrum Team phải hoàn thành hoặc từ bỏ một Product Goal trước khi nhận Product Goal tiếp theo. Tầm nhìn sản phẩm có thể giúp định hướng nhưng **không phải một artifact bắt buộc được Scrum Guide quy định**.
+In the **Scrum Guide 2020**, the **Product Goal** describes a future state of the product that serves as a long-term objective for the Scrum Team to plan against. The Product Goal is the **commitment associated with the Product Backlog**. The Scrum Team must fulfill or abandon one Product Goal before taking on the next. A product vision can help orient the team, but it is **not a mandatory artifact prescribed by the Scrum Guide**.
 
-Product Goal nên tạo được câu trả lời rõ cho câu hỏi: **“Nếu vài tháng tới chúng ta chỉ tiến bộ đáng kể ở một hướng sản phẩm, đó là hướng nào?”**
+A Product Goal should clearly answer: **"If over the next few months we make major progress in only one product direction, what is it?"**
 
-Một cách diễn đạt thực dụng:
+A practical phrasing:
 
-> Đối với **[nhóm người dùng và bối cảnh]**, sản phẩm cần đạt **[trạng thái hoặc năng lực tạo giá trị]** để **[giải quyết vấn đề]**; nhóm sẽ đánh giá tiến triển qua **[tín hiệu phù hợp]**.
+> For **[user group and context]**, the product must reach **[value-creating state or capability]** in order to **[solve problem]**; the team will assess progress via **[appropriate signals]**.
 
-**Ví dụ Product Goal** cho hệ thống đặt lịch:
+**Example Product Goal** for the booking system:
 
-> Người bệnh tại cơ sở thí điểm có thể tự tìm khung giờ còn chỗ, đặt và nhận xác nhận lịch khám đáng tin cậy mà không phải gọi điện cho nhân viên.
+> Patients at pilot clinics can independently find available time slots, book, and receive reliable appointment confirmations without calling staff.
 
-Mục tiêu này đủ cụ thể để giúp lựa chọn ưu tiên. Chẳng hạn, tính năng đổi màu giao diện trang chủ có thể chưa cấp thiết bằng khả năng ngăn đặt trùng hoặc giải thích rõ trạng thái xác nhận.
+This goal is concrete enough to guide prioritization. For instance, changing homepage color schemes may be less urgent than preventing double bookings or clearly explaining confirmation status.
 
-### Phân biệt trạng thái mục tiêu và chỉ số thành công
+### Distinguishing Target State from Success Metrics
 
-Product Goal nói về **trạng thái cần đạt**. Các chỉ số có thể giúp đánh giá tiến triển, nhưng không nên nhầm một con số riêng lẻ với toàn bộ mục đích của sản phẩm.
+The Product Goal states the **target state to achieve**. Metrics help evaluate progress, yet a single number should not be confused with the entire purpose of the product.
 
-Ví dụ nhóm có thể đề xuất các mục tiêu đo lường **giả định cho chương trình thí điểm**:
+For example, the team might propose **hypothetical measurement targets for a pilot program**:
 
-| Tín hiệu | Cách diễn giải mẫu |
+| Signal | Sample interpretation |
 | --- | --- |
-| Tỷ lệ tự đặt lịch thành công | Số phiên đặt lịch khởi tạo bởi người dùng và có xác nhận hợp lệ / số phiên bắt đầu quy trình đặt lịch theo định nghĩa |
-| Thời gian tới xác nhận | Thời gian từ lúc người dùng gửi yêu cầu đến khi thấy trạng thái xác nhận có hiệu lực |
-| Số liên hệ hỗ trợ về xác nhận lịch | Số lượt liên hệ thuộc nhóm vấn đề đó trên 100 lượt đặt lịch hợp lệ |
-| Chỉ số bảo vệ | Tỷ lệ đặt trùng, lỗi giữ chỗ, sự cố dữ liệu lịch, mức khiếu nại |
+| Self-booking success rate | User-initiated booking sessions resulting in valid confirmation / sessions starting the booking flow as defined |
+| Time to confirmation | Duration from user submission to seeing an effective confirmation status |
+| Confirmation support inquiries | Inquiries in that category per 100 valid bookings |
+| Guardrail metrics | Double-booking rate, reservation errors, schedule data incidents, complaint levels |
 
-Nếu nhóm nói “nâng tỷ lệ tự đặt lịch từ 42% lên 55%”, cả **42% và 55% đều chỉ là con số minh họa** cho bài học: trong thực tế phải đo đường cơ sở, định nghĩa mẫu, thời gian quan sát và đánh giá độ tin cậy trước khi chốt. Tăng tỷ lệ đặt lịch bằng cách che giấu lỗi xác nhận hoặc khiến người dùng đặt trùng là **không đạt mục tiêu giá trị**.
+If the team says "raise self-booking rate from 42% to 55%," both **42% and 55% are illustrative figures only** for this lesson: in practice, measure the baseline, define the sample and observation window, and evaluate reliability before locking targets. Increasing booking rate by hiding confirmation errors or causing double bookings **fails the value goal**.
 
-### Một Product Goal, nhiều cách để đến đích
+### One Product Goal, Many Ways to Reach It
 
-Có thể có nhiều giả thuyết hỗ trợ một Product Goal:
+Multiple hypotheses may support one Product Goal:
 
-- Người dùng bỏ dở vì khó tìm giờ còn trống.
-- Người dùng không hiểu họ đã đặt thành công hay chưa.
-- Khách phải đăng ký tài khoản quá sớm nên rời đi.
-- Thông tin lịch không đồng bộ gây ra nhiều lần xác nhận thất bại.
+- Users drop off because open slots are hard to find.
+- Users cannot tell whether their booking succeeded.
+- Guests must register accounts too early and leave.
+- Out-of-sync schedule data causes repeated confirmation failures.
 
-Đây là các **khả năng cần kiểm chứng**, không phải danh sách tính năng chắc chắn phải xây. Khi một giả thuyết bị bác bỏ, nhóm thay cách tiếp cận mà vẫn có thể giữ Product Goal.
+These are **possibilities to test**, not a guaranteed list of features to build. When one hypothesis is refuted, the team changes approach while still keeping the Product Goal.
 
-## 4. Từ tầm nhìn đến Sprint: một chuỗi liên kết có thể kiểm chứng
+## 4. From Vision to Sprint: A Verifiable Link Chain
 
-Quan hệ giữa các cấp độ được hình dung như sau:
+The relationship across levels can be pictured as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Tầm nhìn sản phẩm: vì sao và cho ai?"] --> B["Product Goal: trạng thái giá trị tiếp theo"]
-    B --> C["Product Backlog: cơ hội, giả thuyết, hạng mục được sắp thứ tự"]
-    C --> D["Sprint Goal hoặc mục tiêu ngắn hạn: bước tiến có ý nghĩa"]
-    D --> E["Các backlog item được chọn và kế hoạch thực hiện"]
-    E --> F["Increment đáp ứng Definition of Done"]
-    F --> G["Phản hồi người dùng, phần mềm, vận hành"]
-    G --> H["Kiểm tra tiến triển và điều chỉnh"]
+    A["Product vision: why and for whom?"] --> B["Product Goal: next value state"]
+    B --> C["Product Backlog: opportunities, hypotheses, ordered items"]
+    C --> D["Sprint Goal or short-term goal: meaningful step forward"]
+    D --> E["Selected backlog items and action plan"]
+    E --> F["Increment meeting Definition of Done"]
+    F --> G["User, software, operational feedback"]
+    G --> H["Inspect progress and adapt"]
     H --> C
-    H -. "Bằng chứng lớn làm thay đổi hướng" .-> B
-    H -. "Thay đổi bối cảnh chiến lược" .-> A
+    H -. "Major evidence shifts direction" .-> B
+    H -. "Strategic context shifts" .-> A
 ~~~
 
-Mỗi mũi tên từ trên xuống là câu hỏi **“Vì sao việc này đáng làm?”**. Mũi tên phản hồi đi lên là câu hỏi **“Điều vừa học có làm thay đổi ưu tiên hoặc mục tiêu không?”**.
+Every downward arrow asks **"Why is this work worth doing?"** Every upward feedback arrow asks **"Does what we just learned change priorities or goals?"**
 
-| Tầng quyết định | Thời hạn thường gặp | Người phối hợp chính | Câu hỏi kiểm tra |
+| Decision layer | Typical horizon | Key collaborators | Check question |
 | --- | --- | --- | --- |
-| Tầm nhìn | Dài hạn, xem lại khi bối cảnh quan trọng thay đổi | Người chịu trách nhiệm định hướng sản phẩm và stakeholder | Sản phẩm có đang giải quyết đúng vấn đề cho đúng người? |
-| Product Goal | Dài hạn hơn một Sprint; cho đến khi đạt hoặc từ bỏ | Product Owner chịu trách nhiệm tối đa hóa giá trị, cả Scrum Team đóng góp | Chúng ta đang cố đạt trạng thái sản phẩm nào? |
-| Product Backlog | Cập nhật liên tục | Product Owner chịu trách nhiệm nội dung và thứ tự; Developers cùng làm rõ | Việc nào có giá trị nhất để xem xét tiếp? |
-| Sprint Goal | Trong một Sprint | Toàn Scrum Team cùng tạo mục tiêu trong Sprint Planning | Increment hoặc khả năng nào cần đạt để Sprint có ý nghĩa? |
-| Kế hoạch và công việc hằng ngày | Giờ, ngày, tuần | Developers tự quản lý cách thực hiện | Hôm nay cần làm gì để đạt Sprint Goal? |
-| Kiểm chứng | Liên tục và khi có dữ liệu phù hợp | Nhóm sản phẩm, người dùng, kỹ thuật, vận hành | Bằng chứng mới có xác nhận hướng đi không? |
+| Vision | Long-term, revisited when major context shifts | Product leadership and stakeholders | Is the product solving the right problem for the right people? |
+| Product Goal | Longer than one Sprint; until achieved or abandoned | Product Owner accountable for value, whole Scrum Team contributes | What product state are we trying to reach? |
+| Product Backlog | Updated continuously | Product Owner accountable for content and order; Developers help refine | What is the most valuable thing to examine next? |
+| Sprint Goal | Within one Sprint | Whole Scrum Team collaborates to craft it in Sprint Planning | What Increment or capability makes this Sprint worthwhile? |
+| Daily plan and tasks | Hours, days, weeks | Developers self-manage execution | What needs doing today to meet the Sprint Goal? |
+| Validation | Continuously and when suitable data arrives | Product, users, engineering, operations | Does new evidence confirm our direction? |
 
-Thời hạn trong bảng là **tương đối**, không phải quy tắc cứng. Agile không yêu cầu Product Goal phải được hoàn thành trong một số Sprint cố định hoặc mọi Product Backlog Item phải là user story.
+The horizons in the table are **relative**, not rigid rules. Agile does not require a Product Goal to finish in a fixed number of Sprints or every Product Backlog Item to be written as a user story.
 
-## 5. Product Backlog: cầu nối giữa mục tiêu và lựa chọn đầu tư
+## 5. Product Backlog: Bridge Between Goals and Investment Choices
 
-**Product Backlog** là một danh sách công việc cần thiết để cải thiện sản phẩm, được sắp xếp thứ tự và liên tục làm rõ. Trong Scrum, Product Owner chịu trách nhiệm quản lý Product Backlog hiệu quả; các stakeholder và Developers đóng góp thông tin để ra quyết định.
+The **Product Backlog** is an ordered, emergent list of what is needed to improve the product. In Scrum, the Product Owner is accountable for effective Product Backlog management; stakeholders and Developers contribute information for decisions.
 
-Backlog có thể chứa tính năng, lỗi, cải thiện khả dụng, công việc bảo mật, ổn định hệ thống, nghiên cứu và các loại việc khác. Điều quan trọng là **biết vì sao một hạng mục cần được thực hiện**, tác động đến mục tiêu nào và mức độ hiểu biết hiện tại ra sao.
+The backlog can contain features, bug fixes, usability improvements, security work, system stability, research, and other work types. What matters is **knowing why an item needs to be done**, which goal it affects, and the current level of certainty.
 
-### Viết hạng mục theo vấn đề hoặc kết quả mong muốn
+### Write Items Around Problems or Desired Outcomes
 
-Ví dụ nhóm khám phá vấn đề “người bệnh không biết lịch đã xác nhận chưa”. Có thể diễn đạt:
+Suppose the team uncovers the problem "patients do not know whether their booking is confirmed." It can be expressed as:
 
 **User story:**
 
-> Là người bệnh vừa gửi yêu cầu đặt lịch, tôi muốn biết yêu cầu đang xử lý, đã xác nhận hay không thể xác nhận, để không phải gọi điện hoặc gửi yêu cầu đặt trùng.
+> As a patient who just submitted a booking request, I want to know whether my request is processing, confirmed, or cannot be confirmed, so that I do not have to call or submit duplicate bookings.
 
-**Tiêu chí chấp nhận minh họa:**
+**Illustrative acceptance criteria:**
 
-1. Khi yêu cầu còn chờ xử lý, màn hình hiển thị trạng thái *đang xác nhận* và cách kiểm tra lại.
-2. Khi hệ thống nhận xác nhận hợp lệ, hiển thị mã lịch, thời gian và nơi khám.
-3. Nếu không giữ được khung giờ, màn hình thông báo rõ và cho phép chọn giờ khác.
-4. Không hiển thị *đã xác nhận* khi hệ thống chưa có bằng chứng xác nhận.
-5. Trường hợp mạng lỗi hoặc dịch vụ phản hồi chậm được xử lý rõ ràng, tránh khuyến khích gửi yêu cầu trùng.
+1. While the request is pending, the screen shows *confirming* status and how to check back.
+2. When the system receives a valid confirmation, it displays the booking code, time, and clinic location.
+3. If the slot cannot be held, the screen notifies clearly and lets the user pick another time.
+4. Never display *confirmed* before the system has confirmed evidence.
+5. Network errors or slow responses are handled clearly to avoid encouraging duplicate submissions.
 
-User story mô tả **người dùng và giá trị**; tiêu chí chấp nhận làm rõ **hành vi kỳ vọng của hạng mục**. Cả hai không thay thế cho **Definition of Done**, vốn là tiêu chuẩn chất lượng chung để một Increment được coi là hoàn thành.
+A user story describes **user and value**; acceptance criteria clarify **expected item behavior**. Neither replaces the **Definition of Done**, which is the shared quality standard for an Increment to be considered complete.
 
-### Ưu tiên theo giá trị và điều chưa biết
+### Prioritize by Value and Unknowns
 
-Product Owner có thể cân nhắc nhiều yếu tố:
+The Product Owner can weigh several dimensions:
 
-| Góc nhìn | Câu hỏi giúp quyết định thứ tự |
+| Lens | Questions guiding order |
 | --- | --- |
-| Giá trị người dùng | Việc này giải quyết vấn đề lớn nào? Bao nhiêu người bị ảnh hưởng? |
-| Đóng góp cho Product Goal | Việc này có giúp đạt trạng thái sản phẩm mong muốn không? |
-| Bất định và học hỏi | Giả định nào quan trọng nhưng còn ít bằng chứng? Có phép kiểm chứng rẻ hơn không? |
-| Rủi ro kỹ thuật / vận hành | Nếu trì hoãn, hậu quả chất lượng, an toàn hoặc ổn định là gì? |
-| Chi phí và độ phức tạp | Ước lượng nỗ lực, phụ thuộc và chi phí vận hành ra sao? |
-| Thời điểm | Có ràng buộc thời gian, chính sách hoặc cơ hội kinh doanh nào không? |
+| User value | How big a problem does this solve? How many people are affected? |
+| Contribution to Product Goal | Does this help reach the desired product state? |
+| Uncertainty and learning | Which critical assumption lacks evidence? Is there a cheaper test? |
+| Technical / operational risk | If delayed, what are the quality, safety, or stability consequences? |
+| Cost and complexity | What are the estimated effort, dependencies, and operating costs? |
+| Timing | Are there time constraints, policies, or business windows? |
 
-Một hạng mục **có thể được ưu tiên vì giảm rủi ro hoặc tạo điều kiện cho việc có giá trị**, ngay cả khi người dùng không nhìn thấy thay đổi trực tiếp. Ví dụ sửa cơ chế khóa lịch để tránh hai khách cùng được xác nhận một chỗ góp phần vào mục tiêu “đặt lịch đáng tin cậy”. Không nên chỉ giữ backlog gồm các tính năng có giao diện.
+An item **can be prioritized because it reduces risk or enables valuable work**, even if users see no direct UI change. For example, fixing schedule locking to avoid double-booking two patients into one slot directly supports the goal "reliable self-booking." Avoid filling the backlog exclusively with UI features.
 
-### Đừng biến roadmap thành lời hứa về danh sách tính năng
+### Do Not Turn the Roadmap into a Promise of a Feature List
 
-**Product roadmap** có thể diễn đạt các hướng giá trị, mục tiêu, giả thuyết và thời điểm dự kiến xem xét. Nó giúp stakeholder hiểu hướng đầu tư mà không cần coi mọi hạng mục là bất biến.
+A **product roadmap** can communicate value themes, goals, hypotheses, and expected review points. It helps stakeholders understand investment direction without treating every item as unchangeable.
 
-Ví dụ roadmap theo kết quả:
+Example outcome-oriented roadmap:
 
-| Giai đoạn dự kiến | Câu hỏi trọng tâm | Hướng thử nghiệm có thể có |
+| Intended phase | Focus question | Possible experimental directions |
 | --- | --- | --- |
-| Đầu tiên | Người bệnh có tìm được giờ phù hợp không? | Hiển thị lịch còn chỗ, thử khả dụng |
-| Tiếp theo | Yêu cầu đặt lịch có được xác nhận đáng tin cậy không? | Kiểm tra đồng bộ lịch, trạng thái xác nhận |
-| Sau khi đã có bằng chứng | Có thể giảm thao tác và hỗ trợ mà vẫn giữ an toàn không? | Rút gọn luồng, thông báo, tự phục vụ |
+| First | Can patients find suitable times? | Display open slots, run usability tests |
+| Next | Are booking requests confirmed reliably? | Verify schedule sync, confirmation states |
+| After evidence is gathered | Can we cut steps and support load safely? | Streamline flow, notifications, self-service |
 
-Roadmap là công cụ trao đổi định hướng; Product Backlog là nguồn công việc liên tục được làm rõ. Khi dữ liệu mới xuất hiện, nhóm nên cập nhật phương án và thứ tự để vẫn theo đuổi giá trị.
+A roadmap communicates direction; the Product Backlog is the continuously refined source of work. When new data arrives, the team should update approaches and order to keep pursuing value.
 
-## 6. Sprint Goal: bước tiến ngắn hạn có ý nghĩa
+## 6. Sprint Goal: A Meaningful Short-Term Step
 
-Trong Scrum, **Sprint Goal** là **mục tiêu duy nhất của Sprint** và là **cam kết gắn với Sprint Backlog**. Sprint Goal được tạo trong Sprint Planning, cung cấp tính nhất quán và linh hoạt để Developers điều chỉnh kế hoạch trong quá trình làm việc.
+In Scrum, the **Sprint Goal** is the **single objective for the Sprint** and the **commitment associated with the Sprint Backlog**. Crafted during Sprint Planning, the Sprint Goal creates coherence and flexibility for Developers to adjust their plan during execution.
 
-Một Sprint Goal tốt diễn đạt **kết quả chung mà đội muốn tạo ra trong Sprint**. Nó không nên đơn thuần sao chép danh sách backlog item, chỉ tiêu story point hoặc nhiệm vụ của từng cá nhân.
+A good Sprint Goal expresses the **shared outcome the team aims to create in the Sprint**. It should not merely copy a list of backlog items, story point targets, or individual tasks.
 
-| Cách viết | Vấn đề / giá trị |
+| Wording | Problem / Value |
 | --- | --- |
-| “Hoàn thành story #21, #22, #23 và #24” | Chỉ liệt kê việc; khó quyết định khi có thay đổi |
-| “Hoàn thành 30 story point” | Đo lượng công việc, không chỉ ra giá trị |
-| “Cho phép người bệnh lần đầu chọn khung giờ còn chỗ và nhận xác nhận rõ ràng tại cơ sở thí điểm” | Diễn đạt khả năng mang lại giá trị và giữ nhóm tập trung |
-| “Cải thiện trải nghiệm người dùng” | Quá rộng, khó nhận biết đạt hay chưa |
+| "Complete stories #21, #22, #23, and #24" | Only lists tasks; hard to make trade-offs when something changes |
+| "Complete 30 story points" | Measures work volume, indicates no value |
+| "Enable first-time patients to pick open slots and receive clear confirmation at pilot clinics" | Expresses a valuable capability and keeps the team focused |
+| "Improve user experience" | Too broad, hard to tell whether achieved |
 
-### Sprint Backlog gồm những gì?
+### What Does the Sprint Backlog Contain?
 
-Theo Scrum Guide, **Sprint Backlog** gồm **Sprint Goal (vì sao)**, tập hợp các Product Backlog Item được chọn (**cái gì**) và kế hoạch hành động để tạo Increment (**làm thế nào**). Developers có thể điều chỉnh công việc và kế hoạch khi học thêm; khi thay đổi phạm vi, cần thương lượng với Product Owner trong khi **giữ Sprint Goal không bị ảnh hưởng**.
+Per the Scrum Guide, the **Sprint Backlog** consists of the **Sprint Goal (why)**, the set of Product Backlog Items selected (**what**), and an actionable plan for delivering the Increment (**how**). Developers can adapt work and plans as they learn more; when scope changes, they negotiate with the Product Owner **without affecting the Sprint Goal**.
 
-Để đạt Sprint Goal trong ví dụ, nhóm có thể chọn:
+To reach the Sprint Goal in the example, the team might select:
 
-| Product Backlog Item được chọn | Tại sao cần cho Sprint Goal? | Ví dụ công việc ngắn hạn |
+| Selected Product Backlog Item | Why needed for Sprint Goal? | Example short-term tasks |
 | --- | --- | --- |
-| Người bệnh xem các khung giờ còn chỗ | Có khả năng tự chọn giờ phù hợp | Làm rõ quy tắc lịch trống, triển khai API và màn hình, kiểm thử |
-| Xác nhận đặt lịch tránh trùng | Lịch đã đặt phải đáng tin cậy | Kiểm tra cạnh tranh đồng thời, xử lý giữ chỗ và xác nhận |
-| Hiển thị trạng thái xác nhận | Người dùng hiểu kết quả yêu cầu | Thiết kế thông điệp, tích hợp trạng thái, kiểm thử luồng |
-| Đo các bước hoàn thành đặt lịch | Có dữ liệu phản hồi để quyết định bước sau | Định nghĩa sự kiện, kiểm tra đo lường, xem tín hiệu thí điểm |
+| Patients view open time slots | Enables self-selection of suitable times | Clarify availability rules, build API & UI, test |
+| Conflict-safe booking confirmation | Booked appointments must be reliable | Check concurrency, handle slot holds and confirmations |
+| Display confirmation status | Users understand request outcome | Craft messaging, integrate status states, test flows |
+| Measure booking funnel steps | Produces feedback data for next decisions | Define events, verify tracking, inspect pilot signals |
 
-Nếu phát hiện một công việc chưa cần thiết để đạt Sprint Goal, Developers có thể đề xuất thay đổi kế hoạch. Nếu rủi ro đặt trùng nghiêm trọng hơn dự kiến, có thể cần tập trung xử lý rủi ro trước, đồng thời trao đổi về ảnh hưởng đến mục tiêu.
+If Developers find a task is unnecessary for the Sprint Goal, they can propose adjusting the plan. If double-booking risk proves worse than expected, they may focus on resolving that risk first while discussing goal impacts.
 
-**Lưu ý:** Sprint không bắt buộc kết thúc bằng việc phát hành cho toàn bộ người dùng. Nhưng nhóm phải hướng tới Increment **có giá trị, có thể sử dụng và đáp ứng Definition of Done**; nếu muốn kiểm chứng giá trị thực tế, cần kế hoạch đưa thay đổi tới môi trường và người dùng phù hợp.
+**Note:** A Sprint does not have to end with a release to all users. However, the team must work toward a **valuable, usable Increment meeting the Definition of Done**; to validate real-world value, plan how changes reach an appropriate environment and audience.
 
-## 7. Giữ liên kết trong công việc hằng ngày
+## 7. Keeping Alignment in Daily Work
 
-Liên kết mục tiêu không chỉ diễn ra ở buổi lập kế hoạch. Nó hiện ra trong những quyết định nhỏ: nên giải quyết lỗi nào trước, có nên thêm một điều kiện mới, cần mời ai làm rõ nghiệp vụ, khi nào phần việc đủ hoàn chỉnh để xem sản phẩm.
+Alignment does not happen only in planning meetings. It appears in small daily choices: which bug to fix first, whether to add a new condition, whom to invite to clarify business rules, and when work is complete enough to review.
 
-### Ba câu hỏi trước khi bắt đầu một công việc
+### Three Questions Before Starting a Piece of Work
 
-1. **Vì sao?** Công việc này giúp Sprint Goal hoặc Product Goal thế nào?
-2. **Làm gì?** Dấu hiệu nào chứng minh hành vi mong đợi đã được tạo và đạt mức chất lượng cần thiết?
-3. **Học gì?** Sau khi hoàn thành, nhóm có thể xác nhận điều gì bằng kiểm thử, trải nghiệm người dùng hoặc số liệu vận hành?
+1. **Why?** How does this work serve the Sprint Goal or Product Goal?
+2. **What?** What observable behavior proves it is built and meets required quality?
+3. **What to learn?** Once finished, what can the team verify via tests, user experience, or operational data?
 
-Ví dụ, “viết API trạng thái lịch” là hoạt động; “người bệnh thấy trạng thái đơn đặt lịch đáng tin cậy” là khả năng mong muốn. API nên được kiểm thử theo hành vi đó, không chỉ vì endpoint phản hồi HTTP 200.
+For example, "write schedule status API" is an activity; "patients see trustworthy booking request status" is the desired capability. The API should be tested against that behavior, not merely for returning HTTP 200.
 
-### Duy trì bản ghi liên kết tối giản
+### Keep a Lightweight Alignment Record
 
-Một backlog item không cần tài liệu chiến lược dài, nhưng có thể ghi ngắn:
+A backlog item does not need a lengthy strategy doc, yet a brief note helps:
 
 ~~~text
 Product Goal:
-  Người bệnh tại cơ sở thí điểm tự đặt và nhận xác nhận tin cậy.
+  Patients at pilot clinics self-book and receive reliable confirmations.
 
 Sprint Goal:
-  Người bệnh lần đầu chọn được giờ và biết chắc kết quả đặt lịch.
+  First-time patients can pick a slot and clearly know booking outcome.
 
 Backlog item:
-  Hiển thị rõ trạng thái đang xác nhận / đã xác nhận / thất bại.
+  Clearly display confirming / confirmed / failed states.
 
-Giả định:
-  Việc thiếu trạng thái rõ ràng làm người dùng gửi trùng yêu cầu.
+Assumption:
+  Lack of clear status causes users to submit duplicate requests.
 
-Bằng chứng cần thu:
-  Người dùng xác định đúng trạng thái; số yêu cầu đặt trùng;
-  lỗi và độ trễ cập nhật trạng thái.
+Evidence to gather:
+  Users correctly identify status; duplicate booking count;
+  errors and status update latency.
 
-Quyết định sau kiểm chứng:
-  Tiếp tục mở rộng, cải thiện cách diễn đạt hoặc sửa cơ chế xác nhận.
+Post-validation decision:
+  Continue expanding, refine wording, or fix confirmation mechanism.
 ~~~
 
-Đây là cách thể hiện **truy xuất lý do quyết định**, không nhất thiết là cấu trúc trường bắt buộc của mọi công cụ. Dùng liên kết đến Product Goal hoặc Sprint Goal và tiêu chí chấp nhận khi công cụ quản lý backlog hỗ trợ.
+This captures **decision traceability**, not a mandatory schema for every tool. Use links to the Product Goal or Sprint Goal and acceptance criteria where your backlog tool supports them.
 
-### Daily Scrum và phối hợp hằng ngày
+### Daily Scrum and Day-to-Day Collaboration
 
-Trong Scrum, **Daily Scrum** là sự kiện 15 phút dành cho Developers để kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog khi cần. Câu hỏi cốt lõi không phải “ai hôm qua làm được bao nhiêu giờ?” mà là “điều gì cần thay đổi trong kế hoạch để đạt Sprint Goal?”.
+In Scrum, the **Daily Scrum** is a 15-minute event for Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog as necessary. The core question is not "how many hours did everyone work yesterday?" but "what needs to change in our plan to achieve the Sprint Goal?"
 
-Ngoài Daily Scrum, nhóm nên làm rõ bất định nghiệp vụ, phối hợp kiểm thử và thảo luận rủi ro đúng lúc. Việc hỏi sớm và chia sẻ bằng chứng có thể rút ngắn thời gian chờ hơn một cuộc họp tổng hợp kéo dài.
+Outside Daily Scrum, the team should clarify business uncertainties, coordinate testing, and discuss risks promptly. Asking early and sharing evidence shortens wait times better than a long status meeting.
 
-## 8. Từ Increment đến phản hồi: đo tiến triển của sản phẩm
+## 8. From Increment to Feedback: Measuring Product Progress
 
-Trong Scrum, **Increment** là một bước cụ thể tiến tới Product Goal. Increment phải **đáp ứng Definition of Done**; mỗi Increment được tạo trong Sprint có thể được chuyển giao cho stakeholder trước Sprint Review nếu phù hợp. **Definition of Done là cam kết gắn với Increment**.
+In Scrum, an **Increment** is a concrete stepping stone toward the Product Goal. Each Increment must **meet the Definition of Done**; an Increment created during a Sprint may be delivered to stakeholders prior to Sprint Review if appropriate. **Definition of Done is the commitment associated with the Increment.**
 
-Ba cam kết trong Scrum có quan hệ:
+The three commitments in Scrum relate as follows:
 
-| Artifact | Commitment | Tập trung |
+| Artifact | Commitment | Focus |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Đích sản phẩm dài hạn |
-| **Sprint Backlog** | **Sprint Goal** | Mục đích chung của Sprint |
-| **Increment** | **Definition of Done** | Chất lượng và mức hoàn thành minh bạch |
+| **Product Backlog** | **Product Goal** | Long-term product target |
+| **Sprint Backlog** | **Sprint Goal** | Shared Sprint purpose |
+| **Increment** | **Definition of Done** | Transparent quality and completeness |
 
-**Sprint Review** giúp Scrum Team và stakeholder kiểm tra kết quả Sprint, thảo luận thay đổi trong môi trường và quyết định cách thích ứng tiếp theo. Đây là cơ hội để học hỏi, **không phải cửa duyệt bắt buộc trước khi Increment có thể phát hành**.
+**Sprint Review** lets the Scrum Team and stakeholders inspect Sprint outcomes, discuss changes in the environment, and decide future adaptations. It is a learning opportunity, **not a mandatory gate blocking an Increment from release**.
 
-### Kiểm chứng outcome khác nghiệm thu output
+### Validating Outcomes Differs from Accepting Outputs
 
-Đối với một màn hình đặt lịch:
+For a booking screen:
 
-- **Đúng chức năng:** Kiểm thử cho thấy hệ thống hiển thị lịch trống theo quy tắc đã thống nhất.
-- **Đạt Definition of Done:** Các tiêu chuẩn chất lượng và tích hợp cần thiết đã được đáp ứng.
-- **Có thể sử dụng:** Người dùng thử có thể hoàn tất tác vụ với mức khó khăn chấp nhận được.
-- **Tạo outcome:** Dữ liệu thực tế cho thấy nhiều người tự đặt lịch thành công hơn trong nhóm được quan sát.
+- **Functionally correct:** Tests show the system displays available slots according to agreed rules.
+- **Meets Definition of Done:** Required quality and integration standards are satisfied.
+- **Usable:** Test users can complete the task with acceptable difficulty.
+- **Creates outcomes:** Real data shows more people self-book successfully in the observed group.
 
-Bốn nhận định trên **không suy ra nhau một cách tự động**. Một giao diện được kiểm thử đầy đủ vẫn có thể khiến người bệnh khó hiểu. Một thí điểm có tín hiệu tích cực vẫn cần kiểm tra sự khác biệt về nhóm người dùng, lưu lượng và rủi ro vận hành trước khi mở rộng.
+These four statements **do not follow automatically from one another**. A thoroughly tested interface can still confuse patients. A pilot with positive signals still needs checks on user mix, volume, and operational risks before scaling.
 
-### Đo đúng kết quả thay vì chỉ đo khối lượng
+### Measure True Outcomes Instead of Volume Alone
 
-| Chỉ số | Dùng để trả lời | Giới hạn |
+| Metric | Answers | Limitations |
 | --- | --- | --- |
-| Số story hoặc tính năng hoàn thành | Nhóm đã tạo ra những output nào? | Không trực tiếp chứng minh giá trị |
-| Velocity / story point | Hỗ trợ ước lượng và dự báo nội bộ khi nhóm áp dụng | Không nên dùng để so sánh hiệu suất các nhóm hoặc thay outcome |
-| Lead time / cycle time | Công việc mất bao lâu để đi qua dòng chảy? | Nhanh hơn chưa chắc giải quyết đúng vấn đề |
-| Tỷ lệ tự đặt lịch thành công | Người dùng có đạt mục tiêu tự phục vụ không? | Cần mẫu và định nghĩa phép đo nhất quán |
-| Lỗi xác nhận, đặt trùng | Chất lượng và sự tin cậy có được bảo đảm? | Cần kiểm tra trường hợp hiếm và mức độ ảnh hưởng |
-| Số liên hệ hỗ trợ trên mỗi đơn | Việc cần trợ giúp thay đổi ra sao? | Có thể chịu tác động từ kênh hỗ trợ và cơ chế ghi nhận |
+| Number of completed stories or features | What outputs did the team produce? | Does not directly prove value |
+| Velocity / story points | Supports internal estimation and forecasting when used | Should not compare teams or substitute for outcomes |
+| Lead time / cycle time | How long does work take to flow? | Faster flow does not guarantee solving the right problem |
+| Self-booking success rate | Are users achieving self-service goals? | Requires consistent sample and metric definitions |
+| Confirmation errors, double bookings | Are quality and reliability protected? | Must inspect rare edge cases and severity |
+| Support contacts per booking | How is assistance demand changing? | Can be affected by support channels and logging practices |
 
-Đo **outcome chính** cùng **chỉ số bảo vệ** giúp tránh tối ưu lệch. Ví dụ, tỷ lệ tự đặt lịch có thể tăng nhờ bỏ bước xác nhận thông tin nhưng đổi lại gia tăng sai sót; đó là một đánh đổi cần được nhìn thấy.
+Measuring **primary outcomes** alongside **guardrail metrics** prevents skewed optimization. For example, self-booking rate might jump by removing confirmation steps while errors spike; such trade-offs must stay visible.
 
-## 9. Ví dụ xuyên suốt qua ba Sprint giả định
+## 9. End-to-End Example Across Three Hypothetical Sprints
 
-Các con số và mốc sau **chỉ phục vụ minh họa cách tư duy**, không phải dữ liệu khảo sát thực tế hay kế hoạch bắt buộc cho Scrum.
+The figures and milestones below **illustrate thinking patterns only**, not real survey data or a prescribed Scrum schedule.
 
-### Bối cảnh ban đầu
+### Initial Context
 
-Một cơ sở khám có website nhưng đa số lịch hẹn vẫn được xác nhận qua điện thoại. Trong một đợt quan sát giả định, nhóm ghi nhận **42%** lượt bắt đầu đặt lịch trực tuyến được tự hoàn tất và xác nhận hợp lệ. Product Goal là đưa người bệnh ở cơ sở thí điểm đến trạng thái có thể tự đặt và nhận xác nhận đáng tin cậy.
+A clinic has a website, yet most appointments are still confirmed by phone. In a hypothetical baseline observation, **42%** of started online bookings ended in valid self-service confirmations. The Product Goal is enabling patients at the pilot clinic to self-book and receive reliable confirmations.
 
-Nhóm đặt một **ngưỡng phấn đấu minh họa là 55%** cho giai đoạn học hỏi tiếp theo, đồng thời yêu cầu không gia tăng sự cố đặt trùng. Product Goal vẫn nói về trạng thái giá trị; chỉ số giúp định lượng tiến triển và cần được xem xét lại khi có thêm dữ liệu.
+The team sets an **illustrative stretch threshold of 55%** for the upcoming learning phase while requiring zero increase in double-booking incidents. The Product Goal remains about the target state; metrics quantify progress and should be revisited as more data arrives.
 
-| Sprint | Giả thuyết ưu tiên | Sprint Goal minh họa | Increment / phép kiểm chứng |
+| Sprint | Priority hypothesis | Illustrative Sprint Goal | Increment / validation |
 | --- | --- | --- | --- |
-| **1** | Người dùng chưa biết giờ nào còn chỗ nên bỏ dở | Người bệnh có thể xem và chọn khung giờ còn trống phù hợp | Lát cắt chọn giờ, kiểm thử quy tắc lịch trống, quan sát tác vụ trên bản dùng thử |
-| **2** | Người dùng không tin yêu cầu đã được xác nhận | Người bệnh có thể gửi yêu cầu và nhận trạng thái xác nhận chính xác | Xử lý xác nhận, chống đặt trùng, giao diện trạng thái, kiểm thử tình huống lỗi |
-| **3** | Một số bước nhập thông tin không cần thiết làm tăng bỏ dở | Người bệnh lần đầu có thể hoàn tất đặt lịch với ít thao tác hơn nhưng vẫn đủ dữ liệu cần thiết | Cải thiện luồng đã đo được, thử nghiệm giới hạn, theo dõi tỷ lệ hoàn thành và lỗi |
+| **1** | Users drop off because they cannot tell which slots are free | Patients can view and choose suitable available time slots | Slot-picker slice, availability rule tests, task observation on trial build |
+| **2** | Users do not trust their request is confirmed | Patients can submit requests and receive accurate confirmation status | Confirmation handling, double-booking prevention, status UI, error-case tests |
+| **3** | Unnecessary input steps drive abandonment | First-time patients complete booking with fewer steps while retaining required info | Streamlined measured flow, limited test, monitor completion and errors |
 
-Sau Sprint 1, nhóm phát hiện người dùng tìm được giờ nhưng một số giờ thực tế không thể đặt vì dữ liệu đồng bộ trễ. Thay vì lập tức làm tất cả tính năng đã dự tính, Product Owner có thể **ưu tiên độ tin cậy của dữ liệu lịch** trong backlog. Điều này phản ánh kết quả học được và phục vụ Product Goal rõ hơn việc cố giữ nguyên roadmap.
+After Sprint 1, the team discovers users can pick slots, yet some slots cannot actually be booked due to sync lag. Instead of rushing into every planned feature, the Product Owner can **prioritize schedule data reliability** in the backlog. That reflects learning and serves the Product Goal better than blindly sticking to the original roadmap.
 
-Sau Sprint 2, nếu hệ thống có thể xác nhận đúng và người dùng hiểu trạng thái, nhóm mới có căn cứ kiểm tra giả thuyết của Sprint 3. Nếu vẫn có nhiều lỗi xác nhận, nhóm cần cải thiện trước khi mở rộng lưu lượng.
+After Sprint 2, once the system confirms reliably and users understand status, the team has grounds to test Sprint 3's hypothesis. If confirmation errors remain high, they fix reliability before raising traffic.
 
-### Diễn giải số liệu thận trọng
+### Interpret Numbers Cautiously
 
-Giả sử tỷ lệ tự đặt thành công tăng từ 42% lên 49% trong một nhóm thí điểm. Đây có thể là **tín hiệu tiến triển**, nhưng chưa mặc nhiên chứng minh các thay đổi gây ra mức tăng 7 điểm phần trăm. Nhóm cần kiểm tra quy mô mẫu, cách ghi nhận, sự thay đổi về nguồn truy cập, ngày trong tuần, loại khám và những thay đổi đồng thời.
+Suppose self-booking success rises from 42% to 49% in a pilot group. That may be a **signal of progress**, yet it does not automatically prove the changes caused the 7-percentage-point gain. Check sample size, tracking consistency, traffic source shifts, days of week, visit types, and concurrent changes.
 
-Nếu có điều kiện, dùng nhóm đối chứng hoặc một thiết kế đo lường phù hợp để tăng khả năng suy luận tác động. Ngay cả khi không thể kết luận nhân quả chắc chắn, nhóm vẫn có thể **ghi mức độ tin cậy và thiết kế phép kiểm chứng tiếp theo**.
+Where feasible, use a control group or suitable measurement design to strengthen causal inference. Even without definitive causal proof, the team can **record confidence levels and design the next check**.
 
-### Nhìn lại trục liên kết sau các Sprint
+### Looking Back at the Alignment Spine After Sprints
 
 ~~~text
-TẦM NHÌN
-  Đặt lịch khám dễ hiểu, tin cậy, ít phụ thuộc điện thoại
+VISION
+  Clear, reliable appointment booking with minimal phone dependence
         ↓
 PRODUCT GOAL
-  Người bệnh tại cơ sở thí điểm tự đặt và được xác nhận đáng tin cậy
+  Pilot clinic patients self-book and receive trustworthy confirmations
         ↓
-VẤN ĐỀ ƯU TIÊN TRONG BACKLOG
-  Không biết giờ trống → thiếu xác nhận → quá nhiều thao tác
+PRIORITIZED BACKLOG PROBLEMS
+  Unknown open slots → missing confirmation → excessive steps
         ↓
 SPRINT GOAL
-  Mỗi Sprint tạo một bước tiến sản phẩm có thể kiểm chứng
+  Each Sprint creates a verifiable product step forward
         ↓
-BACKLOG ITEMS + KẾ HOẠCH
-  Quy tắc nghiệp vụ, giao diện, xử lý đồng thời, kiểm thử, đo lường
+BACKLOG ITEMS + PLAN
+  Business rules, UI, concurrency handling, testing, instrumentation
         ↓
-INCREMENT + BẰNG CHỨNG
-  Phần dùng được, đạt DoD, được người dùng và hệ thống kiểm chứng
+INCREMENT + EVIDENCE
+  Usable slice, meeting DoD, verified by users and system
         ↺
-  Điều chỉnh Product Backlog và kế hoạch ngắn hạn
+  Adapt Product Backlog and short-term plan
 ~~~
 
-Mục tiêu cuối không phải “hoàn thành ba Sprint” mà là **giảm bất định về cách sản phẩm tạo giá trị** và có Increment tốt hơn sau mỗi vòng.
+The ultimate goal is not "finishing three Sprints," but **reducing uncertainty about how the product creates value** and having a better Increment after each cycle.
 
-## 10. Kết nối mục tiêu khi nhóm dùng Kanban hoặc không tổ chức Sprint
+## 10. Connecting Goals When Using Kanban or Without Sprints
 
-Không phải mọi nhóm Agile đều vận hành bằng Scrum. Một nhóm hỗ trợ sản phẩm có yêu cầu liên tục có thể dùng **Kanban**, không áp dụng Sprint Goal theo khuôn mẫu Scrum. Dù vậy, nhóm vẫn cần một **đích sản phẩm hoặc mục tiêu dịch vụ** để biết việc nào nên xử lý trước.
+Not every Agile team operates with Scrum. A product support team facing continuous demand may use **Kanban** without Scrum's Sprint Goals. Even so, the team still needs a **product target or service goal** to decide what to work on first.
 
-Ví dụ, nhóm có thể thống nhất **mục tiêu ngắn hạn trong bốn tuần**: giảm các trường hợp người bệnh phải gọi điện vì lịch chưa được xác nhận. Họ quản lý công việc theo luồng:
+For example, the team may align on a **four-week short-term goal**: reduce patient phone calls caused by unconfirmed appointments. They manage work by flow:
 
 ~~~text
-Ý tưởng / Vấn đề → Cần làm rõ → Sẵn sàng → Đang làm → Kiểm thử → Bàn giao → Quan sát
-                                          ↑             |
-                                          └── Xử lý blocked / phản hồi ──┘
+Idea / Problem → To Clarify → Ready → In Progress → Testing → Delivered → Observing
+                                         ↑               |
+                                         └── Blocked / Feedback ──┘
 ~~~
 
-Trong Kanban, việc **trực quan hóa luồng**, **giới hạn WIP** và **thống nhất chính sách xử lý** giúp phát hiện chờ đợi. Ví dụ, nếu nhiều hạng mục mắc ở “Cần làm rõ” do thiếu người quyết định nghiệp vụ, giảm thời gian chờ có thể đưa giá trị đến người dùng sớm hơn việc yêu cầu lập trình nhanh hơn.
+In Kanban, **visualizing flow**, **limiting WIP**, and **making policies explicit** expose waiting. For instance, if many items pile up in "To Clarify" waiting for business decisions, cutting wait time delivers value earlier than asking engineers to code faster.
 
-Các câu hỏi định hướng không thay đổi:
+Guiding questions remain unchanged:
 
-1. Hạng mục này phục vụ mục tiêu sản phẩm hoặc mục tiêu dịch vụ nào?
-2. Có thể bàn giao từng phần để nhận phản hồi sớm không?
-3. Dữ liệu dòng công việc và dữ liệu kết quả nói gì?
-4. Mục nào nên được kéo vào làm tiếp, dựa trên giá trị, rủi ro và năng lực hiện có?
+1. Which product goal or service goal does this item serve?
+2. Can we deliver partially to get feedback sooner?
+3. What do flow metrics and outcome metrics say?
+4. Which item should be pulled next based on value, risk, and current capacity?
 
-Không nên gọi mọi mục tiêu ngắn hạn là “Sprint Goal” nếu nhóm không tổ chức Sprint theo Scrum. Tên gọi rõ ràng giúp tránh hiểu nhầm giữa các phương pháp.
+Do not call every short-term target a "Sprint Goal" if the team does not run Scrum Sprints. Clear terminology prevents confusion across methods.
 
-## 11. Quản lý thay đổi mà không đánh mất hướng đi
+## 11. Managing Change Without Losing Direction
 
-Agile chấp nhận rằng hiểu biết có thể thay đổi sau mỗi vòng phản hồi. **Giữ định hướng không có nghĩa là giữ nguyên giải pháp**.
+Agile accepts that understanding shifts after every feedback loop. **Keeping direction does not mean keeping the same solution.**
 
-### Khi backlog item thay đổi
+### When Backlog Items Change
 
-Nếu một phép thử cho thấy người bệnh không gặp khó ở chỗ nhập thông tin, nhóm có thể bỏ ý định xây lại form đăng ký và chuyển sang cải thiện cơ chế xác nhận lịch. Product Goal không cần đổi vì vấn đề giá trị vẫn là khả năng tự đặt lịch đáng tin cậy.
+If an experiment shows patients do not struggle with form fields, the team can drop plans to rebuild the registration form and shift effort toward improving booking confirmation. The Product Goal does not need to change because the value problem remains reliable self-booking.
 
-### Khi Sprint phát sinh công việc khẩn cấp
+### When Urgent Work Arises During a Sprint
 
-Giả sử phát hiện lỗi đặt trùng lịch nghiêm trọng. Nhóm phải đánh giá và xử lý phù hợp mức độ rủi ro; trong Scrum, Developers làm việc với Product Owner để thương lượng phạm vi Sprint Backlog, bảo vệ Sprint Goal khi còn khả thi. Nếu Sprint Goal đã trở nên lỗi thời, **chỉ Product Owner có quyền hủy Sprint**.
+Suppose a serious double-booking defect appears. The team must assess and handle it according to risk severity; in Scrum, Developers work with the Product Owner to negotiate Sprint Backlog scope, protecting the Sprint Goal whenever feasible. If the Sprint Goal becomes obsolete, **only the Product Owner has the authority to cancel the Sprint**.
 
-Không nên giả vờ một vấn đề an toàn hoặc bảo mật không quan trọng chỉ vì “không nằm trong mục tiêu Sprint”. Những rủi ro này có thể trực tiếp làm mất khả năng tạo giá trị của sản phẩm.
+Never pretend a safety or security issue is unimportant just because it "isn't in the Sprint Goal." Such risks can directly destroy the product's ability to create value.
 
-### Khi Product Goal không còn phù hợp
+### When the Product Goal Is No Longer Appropriate
 
-Nếu bằng chứng cho thấy nhóm người bệnh mục tiêu hầu như không sử dụng đặt lịch trực tuyến vì rào cản khác nằm ngoài giải pháp, hoặc chiến lược của cơ sở khám thay đổi căn bản, nhóm cần đánh giá **tiếp tục, điều chỉnh hay từ bỏ Product Goal**. Quyết định này cần thảo luận minh bạch với người chịu trách nhiệm sản phẩm và stakeholder, thay vì lặng lẽ đổi danh sách hạng mục.
+If evidence shows target patients rarely book online due to barriers outside the software, or clinic strategy changes fundamentally, the team must evaluate whether to **continue, adjust, or abandon the Product Goal**. This decision should be discussed transparently with product owners and stakeholders rather than quietly swapping backlog items.
 
-### Khi có nhiều đội cùng phát triển một sản phẩm
+### When Multiple Teams Develop One Product
 
-Cần tránh tình trạng mỗi đội tối ưu KPI riêng nhưng làm tổn hại outcome chung. Một Product Goal chung và mục tiêu kết quả minh bạch giúp các đội thống nhất ưu tiên, điều phối phụ thuộc và giữ chất lượng tích hợp. Đối với nhiều Scrum Team làm cùng một sản phẩm, Scrum Guide nêu rằng họ cần chia sẻ **Product Goal, Product Backlog và Product Owner**.
+Avoid situations where each team optimizes local KPIs at the expense of shared outcomes. A shared Product Goal and transparent outcome targets help teams align priorities, coordinate dependencies, and preserve integration quality. When multiple Scrum Teams work on one product, the Scrum Guide states they share **one Product Goal, one Product Backlog, and one Product Owner**.
 
-## 12. Những phản mẫu làm đứt mạch giá trị
+## 12. Anti-Patterns That Break the Value Chain
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| “Tầm nhìn” chỉ là khẩu hiệu truyền thông | Nhóm không biết dùng nó để đưa ra lựa chọn nào | Nêu rõ người dùng, vấn đề và thay đổi mong muốn |
-| Product Goal là danh sách tính năng | Khó điều chỉnh cách làm khi có bằng chứng mới | Diễn đạt trạng thái sản phẩm / giá trị cần đạt |
-| Tất cả backlog item đều là “ưu tiên cao nhất” | Nhóm đa nhiệm, nhiều việc dở, thời gian nhận phản hồi dài | Sắp thứ tự rõ và giới hạn công việc đang làm |
-| Sprint Goal là tổng các ticket | Khi một ticket thay đổi, nhóm mất mục tiêu chung | Viết Sprint Goal theo khả năng hoặc kết quả có ý nghĩa |
-| Báo cáo story point như giá trị tạo ra | Tạo động cơ làm nhiều việc thay vì giải quyết vấn đề | Theo dõi outcome và các chỉ số chất lượng |
-| Chỉ chấp nhận tính năng khi đã xong toàn bộ dự án | Sai giả định được phát hiện muộn | Bàn giao lát cắt dùng được, kiểm chứng sớm |
-| Đổi mục tiêu sau từng phản hồi nhỏ | Nhóm thiếu định hướng và khó học có hệ thống | Xem chất lượng bằng chứng, giữ ổn định mục tiêu đủ để kiểm chứng |
-| Bỏ qua nợ kỹ thuật, lỗi dữ liệu, bảo mật | Outcome có vẻ tốt ngắn hạn nhưng sản phẩm thiếu tin cậy | Xem giảm rủi ro là đóng góp vào giá trị và khả năng bàn giao |
-| Định hướng tốt nhưng người thực hiện không hiểu “vì sao” | Công việc bị chia nhỏ theo phòng ban và dễ lệch mục tiêu | Liên kết Product Goal, Sprint Goal, backlog item và bằng chứng ở mức vừa đủ |
-| Review chỉ là màn hình đã hoàn thành | Không học điều mới, backlog không thay đổi | Xem Increment với stakeholder, hỏi về kết quả và quyết định tiếp theo |
+| "Vision" is just marketing fluff | Team cannot use it to make trade-offs | State users, problem, and desired change clearly |
+| Product Goal is a feature list | Hard to pivot approach when new evidence arrives | Express target product state / value |
+| Every backlog item is "highest priority" | Multitasking, half-done work, long feedback loops | Order clearly and limit work in progress |
+| Sprint Goal is a sum of tickets | When one ticket shifts, the shared goal collapses | Write Sprint Goals around meaningful capabilities or outcomes |
+| Reporting story points as value created | Incentivizes doing more work instead of solving problems | Track outcomes and quality metrics |
+| Accepting features only when the whole project ends | Flawed assumptions discovered too late | Deliver usable slices and validate early |
+| Changing goals after every minor comment | Team lacks direction and systematic learning | Check evidence quality; hold goals steady long enough to test |
+| Ignoring tech debt, data errors, security | Outcomes look good briefly while reliability erodes | Treat risk reduction as a contribution to value and shippability |
+| Good direction but builders lack the "why" | Work fragments across silos and drifts off goal | Link Product Goal, Sprint Goal, backlog items, and evidence proportionately |
+| Review is only showing finished screens | No new learning, backlog never adapts | Inspect Increment with stakeholders, discuss outcomes and next decisions |
 
-## 13. Thực hành: tự nối một Product Goal với công việc hai tuần
+## 13. Practice: Connect a Product Goal to Two Weeks of Work
 
-**Tình huống:** Một nền tảng học trực tuyến có nhiều học viên đăng ký khóa học nhưng không hoàn thành bài đầu tiên. Nhóm muốn tăng khả năng người học bắt đầu học thật sự trong tuần đầu.
+**Scenario:** An online learning platform sees many learners enroll in courses yet fail to complete the first lesson. The team wants to increase the likelihood that learners genuinely start studying in their first week.
 
-### Bước 1 — Tạo chuỗi mục tiêu
+### Step 1 — Build the Goal Chain
 
-Viết vào mẫu:
+Fill in the template:
 
 ~~~text
-Tầm nhìn:
-  [Đối tượng nào được giúp đỡ, theo cách nào, để tạo giá trị gì?]
+Vision:
+  [Who is helped, in what way, to create what value?]
 
 Product Goal:
-  [Trạng thái sản phẩm quan trọng tiếp theo cần đạt]
+  [Next key product state to reach]
 
-Chỉ số kết quả:
-  [Định nghĩa hành vi, mẫu đo, khoảng quan sát]
+Outcome metric:
+  [Behavior definition, sample, observation window]
 
-Chỉ số bảo vệ:
-  [Chất lượng, an toàn, sự hài lòng hoặc rủi ro không được tăng]
+Guardrail metrics:
+  [Quality, safety, satisfaction, or risks that must not rise]
 
-Giả thuyết ưu tiên:
-  [Điều gì được cho là đang ngăn người dùng đạt kết quả?]
+Priority hypothesis:
+  [What is believed to block users from achieving the result?]
 
-Sprint Goal / mục tiêu ngắn hạn:
-  [Bước tiến có ý nghĩa có thể kiểm chứng trong giai đoạn kế tiếp]
+Sprint Goal / short-term goal:
+  [Meaningful, verifiable step in the next cycle]
 
 Backlog items:
-  [Những lát cắt có thể sử dụng hoặc phép thử nhỏ]
+  [Usable slices or small experiments]
 
-Bằng chứng và quyết định:
-  [Quan sát điều gì? Khi nào? Ai quyết định bước tiếp theo?]
+Evidence and decision:
+  [What to observe? When? Who decides next steps?]
 ~~~
 
-### Bước 2 — Tham khảo một phương án giải
+### Step 2 — Reference Solution
 
-| Thành phần | Phương án minh họa |
+| Component | Illustrative solution |
 | --- | --- |
-| Tầm nhìn | Người mới học có thể bắt đầu hành trình học tập phù hợp mà không bị choáng ngợp |
-| Product Goal | Học viên mới đã đăng ký có thể dễ dàng bắt đầu và hoàn tất bài học đầu tiên |
-| Outcome chính | Tỷ lệ học viên mới hoàn tất bài đầu tiên trong 7 ngày sau đăng ký |
-| Chỉ số bảo vệ | Tỷ lệ lỗi tải nội dung, phản hồi rằng bài học không phù hợp, sự cố lưu tiến độ |
-| Giả thuyết | Học viên không rõ nên bắt đầu ở đâu sau khi đăng ký |
-| Sprint Goal minh họa | Người học mới có thể truy cập một bài đầu tiên phù hợp và thấy tiến độ sau khi hoàn tất |
-| Backlog items | Gợi ý bài khởi đầu, luồng vào bài, lưu trạng thái đã học, kiểm thử trạng thái, đo sự kiện hoàn tất |
-| Kiểm chứng | Thử khả dụng, kiểm thử lỗi lưu tiến độ, quan sát tỷ lệ bắt đầu và hoàn tất theo nhóm người học |
+| Vision | New learners can begin a fitting learning journey without feeling overwhelmed |
+| Product Goal | Newly enrolled learners can easily start and finish their first lesson |
+| Primary outcome | Percentage of new learners completing the first lesson within 7 days of enrollment |
+| Guardrail metrics | Content load error rate, reports of unsuitable lesson difficulty, progress-saving incidents |
+| Hypothesis | Learners do not know where to start right after enrolling |
+| Illustrative Sprint Goal | New learners can enter a suitable first lesson and see saved progress upon completion |
+| Backlog items | Starter lesson prompt, entry flow, save completion status, status tests, completion event tracking |
+| Validation | Usability test, progress-saving failure tests, monitor start and completion rates by cohort |
 
-Ở vòng tiếp theo, nếu dữ liệu cho thấy học viên tìm được bài nhưng bỏ dở vì thời lượng quá dài, nhóm có thể ưu tiên chia bài hoặc điều chỉnh nội dung thay vì tiếp tục làm giao diện gợi ý. **Đổi giải pháp theo bằng chứng vẫn giữ được Product Goal**.
+In the next cycle, if data shows learners find the lesson yet quit because it is too long, the team can prioritize splitting lessons or adjusting content instead of expanding the recommendation UI. **Changing solutions based on evidence keeps the Product Goal intact.**
 
-### Bước 3 — Kiểm tra khả năng truy ngược
+### Step 3 — Check Traceability
 
-Hãy tự trả lời:
+Ask yourself:
 
-1. Một hạng mục “thay toàn bộ biểu tượng trên dashboard” có giúp Product Goal không? Cần bằng chứng gì trước khi ưu tiên?
-2. Nếu tỷ lệ bắt đầu bài tăng nhưng tỷ lệ hoàn tất không tăng, nên xem lại giả thuyết nào?
-3. Nếu kiểm thử cho thấy việc lưu tiến độ thường thất bại, có nên ưu tiên sửa trước khi phát hành thêm tính năng không?
-4. Sprint Goal có còn đúng nếu nhóm thay đổi chi tiết cách gợi ý bài học giữa Sprint?
-5. Nếu sau nhiều vòng kiểm chứng, Product Goal có vẻ không phù hợp với nhu cầu thực, ai nên tham gia quyết định thay đổi?
+1. Does an item "replace all dashboard icons" serve the Product Goal? What evidence is needed before prioritizing it?
+2. If lesson start rate rises while completion rate stays flat, which hypothesis should be revisited?
+3. If testing shows progress saving frequently fails, should fixing it take precedence over releasing new features?
+4. Does the Sprint Goal stay valid if the team adjusts how the starter lesson is suggested mid-Sprint?
+5. If after several validation cycles the Product Goal appears misaligned with real needs, who should join the decision to change it?
 
-### Danh sách kiểm tra cho một buổi lập kế hoạch
+### Planning Session Checklist
 
-- [ ] Người tham gia diễn đạt được **tầm nhìn và người dùng mục tiêu** bằng ngôn ngữ cụ thể.
-- [ ] Product Goal mô tả **trạng thái giá trị** thay vì chỉ liệt kê tính năng.
-- [ ] Backlog được **sắp thứ tự** theo giá trị, rủi ro, bất định và khả năng triển khai.
-- [ ] Mục tiêu ngắn hạn thể hiện **một bước tiến có ý nghĩa** hướng đến Product Goal.
-- [ ] Hạng mục được chọn có đủ thông tin và **tiêu chí chấp nhận phù hợp** để bắt đầu.
-- [ ] Nhóm thống nhất **Definition of Done** và cách bảo đảm chất lượng.
-- [ ] Có kế hoạch **lấy phản hồi và đo outcome** sau phần bàn giao.
-- [ ] Kết quả học được sẽ có **người chịu trách nhiệm đưa trở lại backlog**.
+- [ ] Participants can articulate the **vision and target users** in concrete terms.
+- [ ] Product Goal describes a **value state** rather than listing features.
+- [ ] Backlog is **ordered** by value, risk, uncertainty, and feasibility.
+- [ ] Short-term goal represents a **meaningful step** toward the Product Goal.
+- [ ] Selected items have enough detail and **clear acceptance criteria** to begin.
+- [ ] Team agrees on **Definition of Done** and quality assurance practices.
+- [ ] Plan exists to **gather feedback and measure outcomes** after delivery.
+- [ ] Learnings have an **explicit owner responsible for feeding them back into the backlog**.
 
-## 14. Câu hỏi ôn tập và gợi mở thảo luận
+## 14. Review Questions and Discussion Prompts
 
-1. Vì sao hoàn thành toàn bộ kế hoạch tính năng vẫn có thể không đạt mục tiêu sản phẩm?
-2. Điểm khác biệt giữa tầm nhìn sản phẩm, Product Goal và Sprint Goal là gì?
-3. Theo Scrum, Product Goal gắn với artifact nào? Sprint Goal gắn với artifact nào? Definition of Done gắn với artifact nào?
-4. Khi nào một việc kỹ thuật không hiển thị cho người dùng vẫn nên được ưu tiên để tạo giá trị?
-5. Vì sao “hoàn thành 30 story point” không phải là Sprint Goal tốt?
-6. Nếu một phép thử bác bỏ giả thuyết đang đứng đầu Product Backlog, nhóm nên giữ điều gì và thay đổi điều gì?
-7. Một Increment đáp ứng Definition of Done đã đủ chứng minh Product Goal đạt được chưa?
-8. Khi cần đưa thêm lỗi khẩn cấp vào Sprint, Scrum Team nên làm rõ đánh đổi và trách nhiệm như thế nào?
-9. Nhóm Kanban không dùng Sprint Goal có thể giữ mối liên kết giữa công việc hằng ngày với mục tiêu giá trị bằng cách nào?
-10. Những chỉ số nào giúp phân biệt “bàn giao đều” với “người dùng thực sự được lợi”?
+1. Why can completing an entire feature plan still fail to achieve the product goal?
+2. What are the differences among product vision, Product Goal, and Sprint Goal?
+3. In Scrum, which artifact is the Product Goal tied to? Which artifact is the Sprint Goal tied to? Which artifact is the Definition of Done tied to?
+4. When should technical work invisible to users still be prioritized to create value?
+5. Why is "complete 30 story points" not a good Sprint Goal?
+6. If an experiment refutes the top hypothesis in the Product Backlog, what should the team keep and what should it change?
+7. Is an Increment meeting Definition of Done enough to prove the Product Goal has been achieved?
+8. When an urgent bug must enter a Sprint, how should the Scrum Team clarify trade-offs and responsibilities?
+9. How can a Kanban team without Sprint Goals keep daily work aligned with value goals?
+10. Which metrics help distinguish "steady delivery" from "users actually benefiting"?
 
-**Ghi nhớ:** **Tầm nhìn** xác định *vì sao sản phẩm tồn tại và cho ai*; **Product Goal** xác định *trạng thái giá trị tiếp theo cần hướng tới*; **Product Backlog** giúp lựa chọn *điều đáng làm tiếp*; **Sprint Goal hoặc mục tiêu ngắn hạn** giữ nhóm tập trung vào *bước tiến có ý nghĩa*; **Increment và phản hồi** cho biết *những giả định nào được kiểm chứng và cần thích ứng ra sao*. Liên kết này giúp Agile vừa có hướng đi dài hạn, vừa đủ linh hoạt để học và điều chỉnh sau mỗi phần sản phẩm được bàn giao.
+**Takeaway:** **Vision** defines *why the product exists and for whom*; **Product Goal** defines *the next value state to pursue*; **Product Backlog** helps choose *what is worth doing next*; **Sprint Goal or short-term goals** keep the team focused on *a meaningful step forward*; **Increments and feedback** reveal *which assumptions held and how to adapt*. This alignment gives Agile both long-term direction and the flexibility to learn and adjust after every delivered piece of product.

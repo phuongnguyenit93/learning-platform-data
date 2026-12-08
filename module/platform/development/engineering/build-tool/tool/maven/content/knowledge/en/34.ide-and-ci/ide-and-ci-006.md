@@ -1,41 +1,41 @@
-# Cấp settings.xml và bí mật cho CI theo phạm vi công việc trong Maven
+# Provisioning `settings.xml` and Secrets to CI Scoped by Job Responsibility in Maven
 
-## 1. Mục tiêu và ranh giới bảo mật của một CI job
+## 1. Purpose and Security Boundaries of a CI Job
 
-Một pipeline Maven có nhiều nhiệm vụ: kiểm thử pull request, tải private dependencies, xây SNAPSHOT, ký release, deploy artifact và xác minh bản vừa phát hành. **Không job nào tự động cần mọi credential**. Nếu đặt cùng `settings.xml` chứa token quyền admin vào mọi job, một Maven plugin, test class hoặc build script không đáng tin có thể lấy token.
+A Maven pipeline handles multiple tasks: testing pull requests, downloading private dependencies, building SNAPSHOTs, signing releases, deploying artifacts, and auditing published outputs. **No single job automatically needs every credential.** If you drop the same `settings.xml` containing admin-level tokens into every job, an untrusted Maven plugin, test class, or build script could extract the token.
 
 ~~~text
-pull_request verify      -> public dependencies; KHÔNG có token deploy
-trusted internal build   -> private Maven read-only token nếu thật sự cần
+pull_request verify      -> public dependencies; NO deploy tokens
+trusted internal build   -> private Maven read-only token only if truly needed
 snapshot publish         -> snapshot repository write token
-protected release        -> release repository write token, có approval
-post-release audit       -> read-only token, kiểm JAR/POM/checksums
+protected release        -> release repository write token, with approval
+post-release audit       -> read-only token, verifying JAR/POM/checksums
 ~~~
 
-**Nguyên tắc chính:** secret được lưu ở CI secret store/vault, chỉ cấp cho đúng **job hoặc step** có nhiệm vụ cần nó, bằng identity/role có **quyền tối thiểu**, có giới hạn thời gian, cơ chế revoke và audit. `settings.xml` là nơi Maven tìm thông tin xác thực; nó không phải lý do để commit token vào `pom.xml`.
+**Core principle:** store secrets in a CI secret store/vault and supply them only to the **specific job or step** that needs them, using an identity/role with **least privilege**, expiration, revocation, and auditing. `settings.xml` is where Maven looks up credentials; it is never a reason to commit tokens into `pom.xml`.
 
-Bài dùng Maven 3.9.x và Java 17. Các ví dụ GitHub Actions dùng `actions/setup-java@v6` và `actions/checkout@v7` theo tài liệu hiện hành. Jenkins hoặc GitLab có cơ chế cấp credential khác nhưng cùng nguyên tắc tách job/role.
+This lesson uses Maven 3.9.x and Java 17. GitHub Actions examples use `actions/setup-java@v6` and `actions/checkout@v7` per current documentation. Jenkins and GitLab have different credential injection mechanisms, yet follow the same job/role separation principle.
 
-## 2. Cái gì là cấu hình, cái gì là bí mật?
+## 2. What Is Configuration vs. What Is a Secret?
 
-| Dữ liệu | Có thể lưu Git? | Giải thích |
+| Data | Can be stored in Git? | Explanation |
 | --- | --- | --- |
-| `groupId/artifactId/version`, Java release | Có | Metadata Maven, không phải mật khẩu. |
-| `distributionManagement.repository.id` | Có | Chỉ là tên khóa ghép nối, ví dụ `corp-release`. |
-| Endpoint repo công khai | Có thể | Kiểm xem hostname/path có nhạy cảm không. |
-| Template `settings.xml` chỉ có `${env.VAR}` | Có điều kiện | Không được có credential literal. |
-| Read token private packages | **Không** | Chỉ cho job trusted cần download. |
-| Write token SNAPSHOT/release | **Không** | Chỉ cho publisher đúng repository. |
-| GPG private key/passphrase | **Không** | Chỉ cấp cho signing job nếu cần. |
-| OIDC short-lived token | Không lưu | Chỉ cấp theo policy, hết hạn nhanh. |
-| `settings-security.xml` master secret | **Không** | Legacy Maven 3 encryption không thay secret manager. |
-| Test dummy password không có quyền | Có điều kiện | Phải thể hiện rõ là giả và không tái dùng. |
+| `groupId/artifactId/version`, Java release | Yes | Maven metadata, not a password |
+| `distributionManagement.repository.id` | Yes | Just a lookup key name, e.g., `corp-release` |
+| Public repo endpoint | Potentially | Check whether hostname/path is sensitive |
+| Template `settings.xml` with only `${env.VAR}` | Conditionally | Must contain no literal credentials |
+| Private package read token | **No** | Only for trusted jobs needing downloads |
+| SNAPSHOT/release write token | **No** | Only for the matching repository publisher |
+| GPG private key/passphrase | **No** | Only supplied to signing jobs if needed |
+| OIDC short-lived token | Never stored | Issued dynamically per policy, expires rapidly |
+| `settings-security.xml` master secret | **No** | Legacy Maven 3 encryption does not replace a secret manager |
+| Unprivileged dummy test password | Conditionally | Must be clearly fake and never reused |
 
-Các URL `https://repo.example.invalid/` bên dưới **chỉ minh họa**, không có remote registry thật. Không phát hành Maven Central với namespace/URL giả.
+The `https://repo.example.invalid/` URLs below are **illustrative only**, with no live remote registry. Never publish to Maven Central with fake namespaces or URLs.
 
-## 3. POM và settings.xml có vai trò khác nhau
+## 3. POM and `settings.xml` Have Distinct Roles
 
-**POM** mô tả project, dependencies, plugins, GAV và **đích** xuất bản:
+**The POM** describes the project, dependencies, plugins, GAV, and the publishing **destination**:
 
 ~~~xml
 <distributionManagement>
@@ -46,7 +46,7 @@ Các URL `https://repo.example.invalid/` bên dưới **chỉ minh họa**, khô
 </distributionManagement>
 ~~~
 
-**User settings** mô tả cấu hình theo máy/user/CI runner: `servers`, `mirrors`, `profiles`, `activeProfiles`, `proxies` và `localRepository`.
+**User settings** describe machine/user/CI-runner configuration: `servers`, `mirrors`, `profiles`, `activeProfiles`, `proxies`, and `localRepository`.
 
 ~~~xml
 <servers>
@@ -58,19 +58,19 @@ Các URL `https://repo.example.invalid/` bên dưới **chỉ minh họa**, khô
 </servers>
 ~~~
 
-Hai khối là **mảnh XML**, chưa phải file độc lập. Maven Deploy Plugin dùng `distributionManagement/repository/id` và tra server credentials cùng `id` trong settings.
+Both blocks are **XML fragments**, not standalone files. The Maven Deploy Plugin reads `distributionManagement/repository/id` and looks up server credentials with the matching `id` in settings.
 
-**Phân biệt ba nơi khai báo URL:**
+**Distinguish the three places URLs are declared:**
 
-- `<repositories>`: nơi Maven tải **project dependencies**.
-- `<pluginRepositories>`: nơi Maven tải **build plugins**.
-- `<distributionManagement>`: nơi Maven **deploy project artifacts**.
+- `<repositories>`: where Maven downloads **project dependencies**.
+- `<pluginRepositories>`: where Maven downloads **build plugins**.
+- `<distributionManagement>`: where Maven **deploys project artifacts**.
 
-`project.url` là metadata/trang dự án, **không** phải remote deployment endpoint. POM không nên chứa username/password, dù repository URL là private.
+`project.url` is project homepage metadata, **not** a remote deployment endpoint. The POM must never contain usernames or passwords, even when the repository URL is private.
 
-## 4. Maven tìm settings.xml ở đâu và lệnh -s làm gì?
+## 4. Where Does Maven Look for `settings.xml`, and What Does `-s` Do?
 
-Maven 3 dùng cấu hình global và user, thường là:
+Maven 3 uses global and user settings, typically:
 
 ~~~text
 Global:  $MAVEN_HOME/conf/settings.xml
@@ -78,32 +78,32 @@ User:    $HOME/.m2/settings.xml
 Custom:  mvn --settings /private/job/settings.xml verify
 ~~~
 
-Cả global và user settings có thể được merge; user settings ưu tiên khi các phần tương ứng xung đột theo quy tắc Maven. Với CI, chủ động chọn user settings theo job:
+Global and user settings are merged; user settings take precedence where corresponding sections conflict per Maven rules. In CI, explicitly select per-job user settings:
 
 ~~~bash
 mvn -B -ntp -s .ci/maven/settings-read.xml clean verify
 ~~~
 
-Hoặc dạng dài:
+Or in long form:
 
 ~~~bash
 mvn -B -ntp --settings .ci/maven/settings-read.xml clean verify
 ~~~
 
-`-gs` dùng để chỉ định global settings khác khi cần. `-s` **chỉ lựa chọn file**, không cô lập process: Java tests, build plugins, annotation processors và subprocess vẫn có thể đọc file/env với quyền OS của runner.
+`-gs` specifies alternate global settings when needed. `-s` **only selects a file**; it does not isolate the process: Java tests, build plugins, annotation processors, and subprocesses can still read files/env vars accessible to the runner OS user.
 
-**Đừng nhầm:**
+**Do not confuse:**
 
-- `.m2/settings.xml`: thường riêng máy/user/runner, có thể liên quan credentials.
-- `.mvn/maven.config`: project-level CLI options, thường được commit, **không đặt token**.
-- `.mvn/jvm.config`: JVM options, **không đặt token**.
-- `.mvn/extensions.xml`: Maven extensions có khả năng chạy code trong build; cần được review.
+- `.m2/settings.xml`: typically machine/user/runner-specific, may hold credentials.
+- `.mvn/maven.config`: project-level CLI options, normally committed, **never place tokens here**.
+- `.mvn/jvm.config`: JVM options, **never place tokens here**.
+- `.mvn/extensions.xml`: Maven extensions capable of executing code during builds; must be reviewed.
 
-Maven 4 có hỗ trợ và quy tắc project settings khác Maven 3; không bê nguyên hướng dẫn credentials Maven 3 sang `.mvn/settings.xml` rồi tin Maven 4 sẽ dùng giống nhau.
+Maven 4 introduces project-settings support and rules that differ from Maven 3; do not copy Maven 3 credential instructions into `.mvn/settings.xml` and assume Maven 4 behaves identically.
 
-## 5. Interpolation: settings dùng biến môi trường
+## 5. Interpolation: Settings Using Environment Variables
 
-Trong Maven Settings Reference, `${env.MAVEN_READ_TOKEN}` lấy giá trị từ **environment variable của Maven process**:
+Per the Maven Settings Reference, `${env.MAVEN_READ_TOKEN}` reads from the **Maven process's environment variables**:
 
 ~~~xml
 <server>
@@ -113,21 +113,21 @@ Trong Maven Settings Reference, `${env.MAVEN_READ_TOKEN}` lấy giá trị từ 
 </server>
 ~~~
 
-Đây **không phải token literal**. CI phải cung cấp `MAVEN_READ_USER` và `MAVEN_READ_TOKEN` khi chạy Maven. Nếu thiếu hoặc sai tên biến, xác thực có thể thất bại.
+This is **not a literal token**. CI must supply `MAVEN_READ_USER` and `MAVEN_READ_TOKEN` when launching Maven. If a variable is missing or misspelled, authentication will fail.
 
-Các lỗi hay gặp:
+Common mistakes:
 
-- Settings cần `MAVEN_READ_TOKEN`, YAML chỉ map `MVN_READ_TOKEN`.
-- Token chỉ có quyền download từ kho A, nhưng Maven đang chọn kho B.
-- Settings có server ID `corp-read`, repository/mirror thực được chọn có ID khác.
-- Pipeline in cả environment để debug, làm rò rỉ token.
-- Settings template được lưu an toàn nhưng runner self-hosted còn `~/.m2/settings.xml` quyền admin của job trước.
+- Settings expect `MAVEN_READ_TOKEN`, while YAML maps `MVN_READ_TOKEN`.
+- The token has read access to repo A, while Maven selects repo B.
+- Settings define server ID `corp-read`, while the selected repository/mirror has a different ID.
+- The pipeline dumps the entire environment for debugging, leaking the token.
+- The settings template is clean, yet a self-hosted runner retains `~/.m2/settings.xml` with admin rights from an earlier job.
 
-**Quan trọng:** environment variables giúp tránh hard-code secrets trên disk/Git, nhưng chúng **không bảo vệ secret khỏi code chạy cùng job**. Secret store, runner isolation và trust source code vẫn quyết định phạm vi rủi ro.
+**Important:** environment variables avoid hardcoding secrets on disk or in Git, yet they **do not protect secrets from code running in the same job**. Secret stores, runner isolation, and source code trust still define the risk boundary.
 
-## 6. settings-read.xml hoàn chỉnh cho một trusted build
+## 6. Complete `settings-read.xml` for a Trusted Build
 
-Ví dụ file `.ci/maven/settings-read.xml` chứa **chỉ env placeholders**:
+Example `.ci/maven/settings-read.xml` containing **only env placeholders**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -169,22 +169,22 @@ Ví dụ file `.ci/maven/settings-read.xml` chứa **chỉ env placeholders**:
 </settings>
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `<server><id>corp-read</id>` gắn thông tin xác thực với repository **cùng ID**.
-2. `<repositories>` cung cấp nguồn để tải dependencies; không phải nơi deploy.
-3. `<activeProfiles>` kích hoạt profile settings đã định nghĩa.
-4. `snapshots=false` là chính sách **minh họa** của repository này; nhiều tổ chức có kho snapshot read riêng.
-5. Token trong CI cần có **quyền đọc đúng namespace**. Tên biến `MAVEN_READ_TOKEN` không làm token tự trở nên read-only.
-6. `example.invalid` phải được thay bằng URL thật trước khi dùng.
-7. Nếu build plugins nằm ở private repository, cần cân nhắc `<pluginRepositories>`; thêm `<repositories>` không đồng nghĩa Maven biết nơi tải mọi plugin.
-8. File không chứa release/snapshot write credential, phù hợp với trusted job chỉ tải private dependencies.
+1. `<server><id>corp-read</id>` binds credentials to the repository with the **same ID**.
+2. `<repositories>` provides a source to download dependencies; it is not a deploy destination.
+3. `<activeProfiles>` activates the defined settings profile.
+4. `snapshots=false` is an **illustrative** policy for this repository; many organizations have a separate snapshot-read repo.
+5. The CI token must carry **read permissions on the target namespace**. Naming a variable `MAVEN_READ_TOKEN` does not automatically make the token read-only.
+6. Replace `example.invalid` with a real URL before use.
+7. If build plugins live in a private repository, consider `<pluginRepositories>`; adding `<repositories>` does not automatically tell Maven where to fetch plugins.
+8. This file contains no release/snapshot write credentials, fitting trusted jobs that only download private dependencies.
 
-Không dùng settings này cho public PR chưa được review nếu việc inject read token vẫn có thể tiết lộ private packages hoặc secret cho untrusted code.
+Do not use these settings on unreviewed public PRs if injecting a read token could expose private packages or secrets to untrusted code.
 
-## 7. Mirrors thay đổi ID nào được dùng khi authenticate
+## 7. Mirrors Change Which ID Is Used for Authentication
 
-Khi tổ chức proxy Maven Central và các kho ngoài qua một mirror:
+When an organization proxies Maven Central and external repos through a mirror:
 
 ~~~xml
 <mirrors>
@@ -196,7 +196,7 @@ Khi tổ chức proxy Maven Central và các kho ngoài qua một mirror:
 </mirrors>
 ~~~
 
-Nếu mirror cần credentials:
+If the mirror requires credentials:
 
 ~~~xml
 <servers>
@@ -208,15 +208,15 @@ Nếu mirror cần credentials:
 </servers>
 ~~~
 
-Maven chọn mirror rồi dùng **mirror ID** để tìm server credentials, không nhất thiết dùng `central` hay ID của repository gốc. Đây là nguyên nhân rất phổ biến của HTTP 401 dù XML có token đúng.
+Maven picks the mirror and then uses the **mirror ID** to look up server credentials, not necessarily `central` or the original repository ID. This is a very common cause of HTTP 401 even when the XML contains a valid token.
 
-`external:*` là pattern mirror matching của Maven cho các remote external repositories phù hợp, **không phải security allowlist hostname**. Quản trị mirror cần HTTPS, trusted endpoint, role scopes, access policy, egress controls và kiểm repository metadata.
+`external:*` is a Maven mirror-matching pattern for applicable remote external repositories, **not a hostname security allowlist**. Mirror governance requires HTTPS, trusted endpoints, role scopes, access policies, egress controls, and repository metadata checks.
 
-Không dùng cùng token quyền deploy làm mirror read credential chỉ vì cả hai cùng nhà cung cấp registry.
+Never reuse a deploy-privileged token as a mirror read credential just because both use the same registry provider.
 
-## 8. Tách credentials cho snapshot, release và hậu kiểm
+## 8. Separating Credentials for Snapshots, Releases, and Post-Audit
 
-POM có thể khai báo hai đích publication:
+A POM can declare two publication targets:
 
 ~~~xml
 <distributionManagement>
@@ -231,20 +231,20 @@ POM có thể khai báo hai đích publication:
 </distributionManagement>
 ~~~
 
-| Job | Server ID | Quyền nhỏ nhất |
+| Job | Server ID | Least privilege |
 | --- | --- | --- |
-| Tải private dependencies | `corp-read` | Read packages trong namespace dự kiến. |
-| Publish version `1.1.0-SNAPSHOT` | `corp-snapshot` | Write snapshot repository. |
-| Publish version `1.1.0` | `corp-release` | Write release repository. |
-| Audit bản vừa publish | `corp-read` hoặc public read | Download/check metadata, checksum. |
+| Download private dependencies | `corp-read` | Read packages in intended namespace |
+| Publish `1.1.0-SNAPSHOT` | `corp-snapshot` | Write snapshot repository |
+| Publish `1.1.0` | `corp-release` | Write release repository |
+| Audit published artifact | `corp-read` or public read | Download/verify metadata, checksums |
 
-Maven Deploy Plugin chọn `snapshotRepository` cho version có `-SNAPSHOT` khi được cấu hình; release version dùng `repository`. Chỉ một `server.id` phù hợp với **đích thực** mới cần cấp cho invocation đó.
+The Maven Deploy Plugin picks `snapshotRepository` for `-SNAPSHOT` versions when configured; release versions use `repository`. Only the single `server.id` matching the **actual target** needs to be provisioned for that invocation.
 
-Không dùng token quyền admin chung. Repository manager phải enforce quyền read/write và release immutability; `settings.xml` chỉ chọn credential, không tự enforce immutable artifacts.
+Never use a shared generic admin token. The repository manager must enforce read/write permissions and release immutability; `settings.xml` only selects credentials and does not enforce artifact immutability by itself.
 
-## 9. settings-publish.xml chỉ tồn tại trong publish context
+## 9. `settings-publish.xml` Exists Only in the Publish Context
 
-Với POM có `distributionManagement.repository.id=corp-release`, job publisher có thể có file settings:
+For a POM with `distributionManagement.repository.id=corp-release`, the publisher job can use a settings file:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -263,13 +263,13 @@ Với POM có `distributionManagement.repository.id=corp-release`, job publisher
 </settings>
 ~~~
 
-Không cần đặt token trong file: `MAVEN_REPO_USER`/`MAVEN_REPO_TOKEN` được map qua protected job/step. Phía registry phải giới hạn token **đúng repo và namespace**. Một token được đặt tên "release" nhưng có quyền super-admin vẫn vi phạm least privilege.
+No tokens need to be written into the file: `MAVEN_REPO_USER`/`MAVEN_REPO_TOKEN` are mapped in via the protected job/step. On the registry side, restrict the token to **the exact repository and namespace**. A token named "release" that actually holds super-admin permissions still violates least privilege.
 
-**Ranh giới quan trọng:** Maven `mvn clean deploy` có thể thực thi nhiều plugins và tests **trong cùng process environment** với `MAVEN_REPO_TOKEN`. Vì vậy chỉ chạy trên trusted source ref, build extensions/plugins đã review, runner có quyền phù hợp và environment đã duyệt. Step-level secret injection không làm code trong step trở nên an toàn tự động.
+**Critical boundary:** `mvn clean deploy` can run numerous plugins and tests **in the same process environment** as `MAVEN_REPO_TOKEN`. Therefore, only run it on trusted source refs, reviewed build extensions/plugins, properly scoped runners, and approved environments. Step-level secret injection does not automatically make code inside that step safe.
 
-## 10. Ví dụ project Maven 3, Java 17 không cần secrets để test
+## 10. Maven 3, Java 17 Project Example Requiring No Secrets to Test
 
-Cấu trúc:
+Structure:
 
 ~~~text
 ci-maven-settings-demo/
@@ -278,11 +278,11 @@ ci-maven-settings-demo/
 └── src/test/java/org/example/ci/GreetingTest.java
 ~~~
 
-Mã Java không dùng private dependencies, vì vậy verify job chỉ cần Maven Central/public approved repositories. POM dưới đây có đích publish `.invalid` để mô tả **mapping**, nên **có thể chạy `mvn verify`** nhưng **không chạy `mvn deploy`** cho đến khi cấu hình registry thật, user/permissions và version release hợp lệ.
+The Java code uses no private dependencies, so the verify job only needs Maven Central/approved public repositories. The POM below includes an `.invalid` publish target to demonstrate **mapping**, so you **can run `mvn verify`** but **cannot run `mvn deploy`** until a real registry, user/permissions, and valid release version are configured.
 
-## 11. pom.xml hoàn chỉnh cho demo
+## 11. Complete `pom.xml` for the Demo
 
-Tệp `ci-maven-settings-demo/pom.xml`:
+File `ci-maven-settings-demo/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -345,13 +345,13 @@ Tệp `ci-maven-settings-demo/pom.xml`:
 </project>
 ~~~
 
-`GAV = org.example.ci:ci-maven-settings-demo:1.0.0`. Ví dụ chưa có `snapshotRepository`; chỉ có một release target để mẫu CI publish không bị mismatch. JUnit `test` không kéo vào runtime production.
+`GAV = org.example.ci:ci-maven-settings-demo:1.0.0`. The example omits `snapshotRepository` and declares only a release target so the CI publish sample has no mismatch. JUnit `test` does not leak into production runtime.
 
-Các Maven plugin versions đã pin; `maven-deploy-plugin` không tự chạy khi chỉ thực hiện `mvn verify`. Việc commit `distributionManagement` URL không có nghĩa CI đã có secret hoặc đã publish. Với Maven Central thực tế, còn cần source/Javadoc/signatures và publisher policy riêng, nên không coi POM demo là mẫu upload Central hoàn chỉnh.
+Maven plugin versions are pinned; `maven-deploy-plugin` does not run during `mvn verify`. Committing a `distributionManagement` URL does not mean CI holds a secret or has published anything. For real Maven Central publishing, sources/Javadoc/signatures and Central publisher policies are also required, so do not treat the demo POM as a complete Central upload template.
 
-## 12. Java code và test — kiểm không cần credential
+## 12. Java Code and Tests — Verifiable Without Credentials
 
-Tệp `src/main/java/org/example/ci/Greeting.java`:
+File `src/main/java/org/example/ci/Greeting.java`:
 
 ~~~java
 package org.example.ci;
@@ -370,7 +370,7 @@ public final class Greeting {
 }
 ~~~
 
-Tệp `src/test/java/org/example/ci/GreetingTest.java`:
+File `src/test/java/org/example/ci/GreetingTest.java`:
 
 ~~~java
 package org.example.ci;
@@ -392,7 +392,7 @@ class GreetingTest {
 }
 ~~~
 
-Có hai JUnit test methods và ba assertions. Java 17 hỗ trợ `String.strip()`. Chạy:
+There are two JUnit test methods and three assertions. Java 17 supports `String.strip()`. Run:
 
 ~~~bash
 mvn --version
@@ -400,23 +400,23 @@ java --version
 mvn -B -ntp clean verify
 ~~~
 
-Sau khi Maven resolve plugins/JUnit và tests pass, Maven exit 0. Minh họa một **mảnh code gọi phương thức**:
+Once Maven resolves plugins/JUnit and tests pass, Maven exits 0. Illustrating a **method call snippet**:
 
 ~~~java
 System.out.println(Greeting.greet(" Maven "));
 ~~~
 
-**Stdout chính xác của riêng lệnh gọi trên:**
+**Exact stdout of that call alone:**
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Không mô tả mảnh gọi API này như một class `Main` hoàn chỉnh; project là library demo, không có executable JAR manifest để chạy `java -jar`.
+Do not describe this API call snippet as a full `Main` class; the project is a library demo and has no executable JAR manifest for `java -jar`.
 
-## 13. GitHub Actions verify.yml: không cấp deploy token
+## 13. GitHub Actions `verify.yml`: No Deploy Token Provisioned
 
-Tệp `.github/workflows/verify.yml`:
+File `.github/workflows/verify.yml`:
 
 ~~~yaml
 name: Verify Maven without secrets
@@ -448,15 +448,15 @@ jobs:
         run: mvn -B -ntp clean verify
 ~~~
 
-Không có `secrets.*` trong YAML, không cấu hình release server, không gọi deploy. `permissions: contents: read` hạn chế quyền GitHub `GITHUB_TOKEN`, **không** tự hạn chế một external Maven token nếu bị cấp nhầm.
+There are no `secrets.*` in the YAML, no release server configured, and no `deploy` call. `permissions: contents: read` scopes the GitHub `GITHUB_TOKEN`; it **does not** automatically restrict an external Maven token if one were mistakenly supplied.
 
-Với untrusted fork PR, hãy chủ động không đưa secrets vào job. Tránh `pull_request_target` kết hợp checkout PR head rồi chạy Maven trong bối cảnh có credential của base repo.
+For untrusted fork PRs, keep secrets out of the job. Avoid `pull_request_target` combined with checking out the PR head and running Maven in a context carrying base-repo credentials.
 
-`actions/checkout@v7` và `actions/setup-java@v6` là major tags theo tài liệu GitHub hiện hành; với supply-chain policy nghiêm ngặt nên pin Actions vào reviewed commit SHAs và cập nhật có review. CI hosted runner phải hỗ trợ action/runtime version tương ứng.
+`actions/checkout@v7` and `actions/setup-java@v6` are major tags per current GitHub docs; under strict supply-chain policies, pin Actions to reviewed commit SHAs and update via review. Hosted/self-hosted runners must support the corresponding action/runtime versions.
 
-## 14. GitHub Actions publish.yml: approved release, đúng step
+## 14. GitHub Actions `publish.yml`: Approved Release, Scoped Step
 
-Tệp `.github/workflows/publish.yml`:
+File `.github/workflows/publish.yml`:
 
 ~~~yaml
 name: Publish Maven release
@@ -499,21 +499,21 @@ jobs:
         run: mvn -B -ntp clean deploy
 ~~~
 
-**Cấu hình bên ngoài YAML bắt buộc:**
+**Mandatory configuration outside YAML:**
 
-1. GitHub repository phải có environment `maven-release` được bảo vệ bằng required reviewers, branch/tag restrictions phù hợp và quyền truy cập theo plan; thêm dòng `environment:` **không tự bật review gate**.
-2. Secrets `MAVEN_REPO_USER`, `MAVEN_REPO_TOKEN` được đặt ở environment đó, không đưa vào PR verify.
-3. Registry cấp cho token write-release **đúng namespace/repository** và nên cấm ghi đè release.
-4. POM `distributionManagement.repository.id=corp-release` phải khớp server ID; thay `.invalid` bằng repo thật trước khi chạy.
-5. `main` phải là protected/trusted branch, POM/workflow changes đã qua review và release version không bị publish trùng.
-6. Maven `clean deploy` có thể chạy tests/plugins trong step có secrets. Không dùng workflow này với untrusted checkout.
-7. Sau deploy cần download/check POM/JAR/checksum từ repository đích; `BUILD SUCCESS` chưa đủ.
+1. The GitHub repository must define an environment named `maven-release` protected by required reviewers and appropriate branch/tag restrictions per plan; adding `environment:` **does not enable an approval gate by itself**.
+2. Secrets `MAVEN_REPO_USER` and `MAVEN_REPO_TOKEN` live on that environment, never in PR verify.
+3. The registry grants the write-release token access strictly to **the target namespace/repository** and should forbid overwriting releases.
+4. POM `distributionManagement.repository.id=corp-release` must match the server ID; replace `.invalid` with a real repo before running.
+5. `main` must be a protected/trusted branch, POM/workflow edits must be reviewed, and release versions must not be re-published.
+6. Maven `clean deploy` runs tests/plugins in a step holding secrets. Never run this workflow against an untrusted checkout.
+7. After deploy, download and verify the POM/JAR/checksums from the target repository; `BUILD SUCCESS` alone is insufficient.
 
-`workflow_dispatch` kết hợp điều kiện ref main chỉ là một lớp kiểm soát, **không** thay branch protection hay approvals. `concurrency` giúp tránh deployments đồng thời, không thay release immutability.
+`workflow_dispatch` plus the `main` ref condition is one control layer; it **does not** replace branch protection or approvals. `concurrency` prevents concurrent deployments, not release mutability.
 
-## 15. setup-java@v6: biến được truyền là **tên**, không phải token
+## 15. `setup-java@v6`: Passed Values Are **Variable Names**, Not Tokens
 
-Theo tài liệu `actions/setup-java@v6`, các inputs mới là:
+Per `actions/setup-java@v6` documentation, the newer inputs are:
 
 ~~~yaml
 server-id: corp-release
@@ -521,7 +521,7 @@ server-username-env-var: MAVEN_REPO_USER
 server-password-env-var: MAVEN_REPO_TOKEN
 ~~~
 
-Nó tạo Maven server entry tương đương:
+This generates a Maven server entry equivalent to:
 
 ~~~xml
 <server>
@@ -531,34 +531,34 @@ Nó tạo Maven server entry tương đương:
 </server>
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- `${env.MAVEN_REPO_TOKEN}` là **Maven settings interpolation**.
-- `${{ secrets.MAVEN_REPO_TOKEN }}` là **GitHub expression** để lấy secret value và map vào environment step.
+- `${env.MAVEN_REPO_TOKEN}` is **Maven settings interpolation**.
+- `${{ secrets.MAVEN_REPO_TOKEN }}` is a **GitHub expression** fetching the secret value into the step's environment.
 
-Không đưa trực tiếp secret value vào `server-password-env-var`: tham số này **mong đợi tên env var**. Các aliases cũ `server-username`/`server-password` là deprecated theo docs mới; chọn tên mới khi viết workflow hiện hành.
+Never pass the raw secret value directly into `server-password-env-var`: that parameter **expects the name of an env var**. Older `server-username`/`server-password` inputs are deprecated per current docs; prefer the new names in modern workflows.
 
-`setup-java` có `settings-path` và `overwrite-settings` để kiểm đường dẫn và việc đè settings hiện hữu. Nếu job cần proxy/mirror phức tạp, quyết định rõ liệu action tạo file mới hay bạn dùng custom `-s`; không âm thầm thay toàn bộ settings của runner.
+`setup-java` offers `settings-path` and `overwrite-settings` to control the output path and whether existing settings are overwritten. If a job needs complex corporate proxies/mirrors, decide explicitly whether the action generates the file or you pass custom `-s`; do not silently overwrite runner settings.
 
-## 16. Chỉ cấp secrets trong bước cần, nhưng phải hiểu giới hạn
+## 16. Provision Secrets Only in the Required Step—While Understanding the Limits
 
-**Workflow-level** env chứa token khiến nhiều jobs có thể nhận nó; **job-level** env kéo dài cả job; **step-level** env chỉ đưa token vào subprocess của bước đó. Step-level là lựa chọn tốt để giảm exposure.
+**Workflow-level** `env` exposes tokens to multiple jobs; **job-level** `env` exposes them for the entire job; **step-level** `env` restricts them to subprocesses of that step. Step-level is preferred to minimize exposure.
 
-Tuy nhiên:
+However:
 
 ~~~text
-step: mvn clean deploy (có MAVEN_REPO_TOKEN)
+step: mvn clean deploy (with MAVEN_REPO_TOKEN)
     validate -> compile -> test -> package -> verify -> deploy
-    Maven plugins, Java tests, subprocesses có thể chạy trong step
+    Maven plugins, Java tests, subprocesses all run in this step
 ~~~
 
-Tất cả có thể đọc environment nếu có quyền. Vì vậy đây **không phải sandbox plugin/test**. Cần source đã review, protected checkout, least-privilege token và runner isolation. Nếu pipeline phải build untrusted code, không đưa deploy secret cùng process.
+All of them can read the process environment if permitted. Thus, step scoping **is not a plugin/test sandbox**. You still need reviewed source, protected checkouts, least-privilege tokens, and runner isolation. If a pipeline must build untrusted code, never put deploy secrets in the same process.
 
-Không chia sẻ cache/workspace mà untrusted PR có thể thao túng với publisher có credential, trừ khi có cơ chế artifact integrity/provenance đáng tin.
+Never share a cache or workspace writable by an untrusted PR with a credentialed publisher unless strong artifact integrity/provenance verification is in place.
 
-## 17. Tạo settings runtime bằng file tạm khi không có setup-java
+## 17. Generating Temporary Runtime Settings Without `setup-java`
 
-Trên Linux/GitHub runner có `RUNNER_TEMP`:
+On a Linux/GitHub runner using `RUNNER_TEMP`:
 
 ~~~bash
 set -eu
@@ -581,17 +581,17 @@ chmod 600 "$RUNNER_TEMP/maven-verify/settings.xml"
 mvn -B -ntp -s "$RUNNER_TEMP/maven-verify/settings.xml" verify
 ~~~
 
-`<<'XML'` ngăn shell tự expand `${env.*}`; Maven sẽ đọc environment khi chạy. File này **chỉ chứa server credentials**, chưa khai báo private repository URL; URL cần được cấp qua POM/profile/mirror tương ứng.
+`<<'XML'` prevents the shell from expanding `${env.*}`; Maven reads the environment at runtime. This file **only holds server credentials** and does not declare the private repository URL; the URL must be provided by the POM, profile, or mirror.
 
-Nếu CI khác GitHub, thay `RUNNER_TEMP` bằng thư mục tạm có quyền phù hợp. Không upload toàn bộ thư mục temp/home làm artifact, không lưu token literal trong file, không dùng shared temp giữa untrusted và release jobs.
+On non-GitHub CI systems, replace `RUNNER_TEMP` with an appropriately permissioned temporary directory. Never upload temp/home directories as artifacts, never write literal tokens to disk, and never share temp paths between untrusted and release jobs.
 
-Khi có raw token được render vào file do công cụ khác yêu cầu, dùng permissions hạn chế, tránh log/backup/cache, và cleanup sau job. Đừng chạy shell `set -x` hoặc `echo` token để debug.
+When another tool forces rendering a raw token to disk, use restrictive permissions, avoid logs/backups/caches, and clean up immediately after the job. Never run `set -x` or `echo` tokens to debug.
 
-## 18. Credential origin và rủi ro trùng server.id
+## 18. Credential Origin and `server.id` Collision Risk
 
-Một POM/plugin không tin cậy có thể cố tình khai báo URL khác với cùng server ID mà runner có token. Với Maven 3.9.x, việc khớp server credentials theo ID **không nên được coi là host-bound security boundary**.
+An untrusted POM or plugin could deliberately declare a different URL sharing the same server ID as a token held by the runner. In Maven 3.9.x, matching server credentials by ID **must not be treated as a host-bound security boundary**.
 
-Maven Settings Reference hiện hành nói Maven **3.10.0+** có hỗ trợ credential-origin restrictions. Mảnh settings **chỉ dành cho phiên bản hỗ trợ**:
+Current Maven Settings Reference notes that Maven **3.10.0+** adds credential-origin restrictions. Snippet **only for supporting versions**:
 
 ~~~xml
 <server>
@@ -604,30 +604,30 @@ Maven Settings Reference hiện hành nói Maven **3.10.0+** có hỗ trợ cred
 </server>
 ~~~
 
-Đây là origin dạng scheme/host/port, không phải repo path đầy đủ. Trong Maven 3.10+, `maven.repository.credentialScope` có các mô hình `origin`, `strict` và `id` theo tài liệu.
+This is an origin in scheme/host/port form, not a full repository path. In Maven 3.10+, `maven.repository.credentialScope` offers `origin`, `strict`, and `id` modes per documentation.
 
-**Không đưa `repositoryOrigins` vào Maven 3.9.x demo**: bản không hỗ trợ có thể cảnh báo unknown element rồi bỏ qua, khiến bạn có cảm giác bảo vệ giả. Origin restriction là defense-in-depth cho Maven Resolver; plugin tự đọc credentials/OS environment vẫn có thể lấy token.
+**Do not put `repositoryOrigins` into a Maven 3.9.x demo**: unsupported versions may warn on an unknown element and ignore it, creating a false sense of security. Origin restriction is defense-in-depth inside Maven Resolver; a plugin reading credentials or OS environment variables directly can still grab the token.
 
-Biện pháp nền tảng vẫn là: trusted source, role nhỏ, protected environment, hạn chế network egress, ephemeral runner và token lifetime ngắn.
+Foundational controls remain: trusted sources, least-privilege roles, protected environments, restricted network egress, ephemeral runners, and short token lifetimes.
 
-## 19. Maven password encryption không thay secret store
+## 19. Maven Password Encryption Does Not Replace a Secret Store
 
-Maven 3 hỗ trợ mã hóa password bằng `settings-security.xml` với master secret. Tuy nhiên tài liệu chính thức Maven 3 mô tả mức bảo vệ **obfuscation-grade**, không đủ để chống người có khả năng đọc cả settings và master file hoặc chạy code cùng user.
+Maven 3 supports password encryption via `settings-security.xml` and a master secret. However, official Maven 3 docs describe this protection as **obfuscation-grade**, insufficient against an attacker able to read both files or execute code as the same user.
 
-Không commit cả:
+Never commit both:
 
 ~~~text
 .m2/settings.xml
 .m2/settings-security.xml
 ~~~
 
-và nói “đã encrypt nên an toàn”. CI tốt hơn nên lấy secrets từ vault/CI protected environment, chỉ cấp khi job chạy, dùng token có TTL ngắn và revoke ngay khi bị lộ.
+and claim "it's encrypted so it's safe." CI should pull secrets from a vault or protected CI environment, inject them only at job runtime, use short-TTL tokens, and revoke immediately upon exposure.
 
-Maven 4 có cơ chế mã hóa password mới riêng; không áp dụng nguyên các bước Maven 3 cho Maven 4 mà chưa đọc tài liệu tương ứng.
+Maven 4 introduces a new password encryption mechanism; do not blindly apply Maven 3 steps to Maven 4 without reading the corresponding documentation.
 
-## 20. OIDC và short-lived token khi provider hỗ trợ
+## 20. OIDC and Short-Lived Tokens Where Supported by Providers
 
-GitHub Actions hỗ trợ OIDC để trao đổi ID token với cloud/identity provider nhằm lấy access token ngắn hạn, không lưu long-lived cloud key ở GitHub:
+GitHub Actions supports OIDC to exchange an ID token with a cloud/identity provider for short-lived access tokens, avoiding long-lived cloud keys in GitHub:
 
 ~~~text
 trusted CI job (repo/ref/environment claims)
@@ -636,13 +636,13 @@ trusted CI job (repo/ref/environment claims)
 GitHub OIDC ID token
              |
              v
-provider kiểm trust policy và cấp role hạn chế
+provider validates trust policy and issues scoped role
              |
              v
-short-lived token -> đúng repository/cloud resource
+short-lived token -> exact repository/cloud resource
 ~~~
 
-Job chỉ cần:
+The job only needs:
 
 ~~~yaml
 permissions:
@@ -650,38 +650,38 @@ permissions:
   id-token: write
 ~~~
 
-**khi thật sự dùng OIDC**. `id-token: write` cho phép yêu cầu token, **không tự cấp quyền admin cloud**. Nhà cung cấp phải xác minh repository, ref/tag, environment, audience và role phù hợp.
+**when actually using OIDC**. `id-token: write` allows requesting a token; it **does not grant cloud admin rights**. The provider must validate repository, ref/tag, environment, audience, and role scope.
 
-Không giả định Maven Deploy Plugin tự biết đổi OIDC token sang Maven registry credential. Phải có action/adapter/protocol được provider hỗ trợ rồi map access token phù hợp vào settings. Nếu registry chưa hỗ trợ federation, secret store với scoped token là phương án thực tế.
+Do not assume the Maven Deploy Plugin knows how to exchange an OIDC token for Maven registry credentials automatically. You need a provider-supported action/adapter/protocol that maps the resulting access token into settings. If your registry lacks federation support, a secret store with scoped tokens remains the practical path.
 
-## 21. Tại sao không dùng pull_request_target với source PR và secrets?
+## 21. Why Avoid `pull_request_target` with PR Source and Secrets?
 
-PR có thể thay `pom.xml`, plugin executions, source test files, build scripts và workflow. Những thành phần đó có thể chạy code trong Maven. Nếu `pull_request_target` dùng base repository secrets rồi checkout `head` PR để build, tác giả PR có thể tìm cách thực thi code với quyền CI nhạy cảm.
+A PR can modify `pom.xml`, plugin executions, test sources, build scripts, and workflows—all of which can execute code during Maven builds. If `pull_request_target` has access to base repository secrets and checks out the PR `head` to build, the PR author can attempt code execution with sensitive CI privileges.
 
-Quy trình đúng:
+Proper flow:
 
-1. PR verify không có deploy secrets và không có write GitHub permissions.
-2. Review kỹ POM/plugins/`.mvn/extensions.xml`/workflows/scripts.
-3. Merge vào protected branch hoặc tạo trusted release tag theo policy.
-4. Protected environment release kiểm ref, required reviewers, đúng repository.
-5. Publisher checkout đúng trusted ref và chỉ tại lúc đó nhận credential.
-6. Không tiêu thụ executable artifact từ untrusted job trong privileged context nếu chưa xác minh provenance.
+1. PR verify has no deploy secrets and no write GitHub permissions.
+2. Carefully review changes to POM/plugins/`.mvn/extensions.xml`/workflows/scripts.
+3. Merge into a protected branch or create a trusted release tag per policy.
+4. A protected release environment checks the ref, required reviewers, and target repository.
+5. The publisher checks out the trusted ref and only then receives credentials.
+6. Never consume executable artifacts from an untrusted job in a privileged context without verifying provenance.
 
-Với private dependencies, nếu untrusted PR không được cấp read token, đó là security boundary cần giải quyết bằng trusted validation path, không phải lý do bypass và dùng deploy token.
+For private dependencies, if untrusted PRs are denied read tokens, treat that as a security boundary solved via a trusted validation path rather than bypassing controls with a deploy token.
 
-## 22. Secrets có thể rò rỉ dù log tự masking
+## 22. Secrets Can Leak Even with Automatic Log Masking
 
-GitHub masks nhiều secret values trong logs, nhưng:
+GitHub masks many secret values in logs, yet:
 
-- Token có thể bị gửi ra ngoài qua network mà không cần xuất hiện trong log.
-- Token encode/base64/URL transform có thể không bị mask.
-- Plugin/test có thể ghi token vào JAR, Surefire report hoặc build artifact.
-- `env`/`printenv` hoặc shell `set -x` có thể in environment.
-- `mvn -X` debug output có thể chứa metadata/system properties nhạy cảm.
-- Self-hosted runner có thể để lại file settings từ job khác.
-- Maven repo cache có thể chứa private artifacts cần quyền kiểm soát.
+- A token can be exfiltrated over the network without ever appearing in logs.
+- Encoded, base64-wrapped, or URL-transformed tokens may bypass masking.
+- Plugins or tests can write tokens into JARs, Surefire reports, or build artifacts.
+- `env`/`printenv` or shell `set -x` can dump environment variables.
+- `mvn -X` debug output can reveal sensitive metadata or system properties.
+- Self-hosted runners can leave behind settings files from prior jobs.
+- Maven repo caches can retain private artifacts requiring access controls.
 
-**KHÔNG thực hiện trong secret-bearing job:**
+**NEVER do these in a secret-bearing job:**
 
 ~~~bash
 echo "$MAVEN_REPO_TOKEN"
@@ -690,128 +690,128 @@ set -x
 mvn -X deploy
 ~~~
 
-Chúng được liệt kê như **phản ví dụ**, không phải lệnh cần chạy. Khi debug 401/403, chỉ xuất **server ID, repo URL đã redact nếu nhạy cảm, Maven version, HTTP status, tên env var**, không in giá trị.
+These are listed as **anti-examples**, not commands to run. When debugging 401/403 errors, log only **the server ID, redacted repo URL if sensitive, Maven version, HTTP status, and env var name**—never the secret value.
 
-Không truyền token qua `-Dpassword=...` trên CLI nếu tránh được: process args, shell history và CI logs có thể lưu giá trị.
+Avoid passing tokens via `-Dpassword=...` on the CLI whenever possible: process arguments, shell history, and CI logs can capture the value.
 
-## 23. Kiểm effective settings mà không tiết lộ password
+## 23. Checking Effective Settings Without Exposing Passwords
 
-Apache Maven Help Plugin có goal:
+Apache Maven Help Plugin provides:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings
 ~~~
 
-Với settings riêng:
+With custom settings:
 
 ~~~bash
 mvn -B -ntp -s .ci/maven/settings-read.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings
 ~~~
 
-Theo tài liệu, `showPasswords` mặc định `false`. **Không bật `-DshowPasswords=true`** trên CI hoặc gửi report hiệu lực có secret cho bên ngoài. Ngay cả khi mật khẩu được ẩn, effective settings có thể tiết lộ URLs, proxies và repo IDs, nên chỉ dùng trong trusted debugging context.
+Per documentation, `showPasswords` defaults to `false`. **Never enable `-DshowPasswords=true`** in CI or share effective outputs externally when secrets exist. Even with passwords masked, effective settings can expose URLs, proxies, and repo IDs, so use only in trusted debugging contexts.
 
-Đây là công cụ kiểm YAML/Settings merge, **không** thay việc kiểm token có quyền thực tế từ registry.
+This checks YAML/settings merging; it **does not** substitute for verifying actual token permissions against the registry.
 
-## 24. Phân quyền và rotation ở cấp repository manager
+## 24. Permissions and Rotation at the Repository Manager Level
 
-Đặt tên tokens chưa đủ. Registry phải enforce:
+Naming tokens is not enough. The registry must enforce:
 
-- `corp-read` chỉ đọc packages/metadata trong approved namespace.
-- `corp-snapshot` chỉ ghi snapshot artifacts trong approved repo.
-- `corp-release` chỉ phát hành release namespace đã phê duyệt, không admin/delete.
-- Token ký GPG hoặc cloud deploy identity là role riêng, không dùng lại Maven repo token.
-- Token cần expiration/rotation, audit actor/CI run/repository/operation.
-- Release repository nên cấm overwrite cùng version.
-- Có negative tests: read-only không deploy được; snapshot role không ghi release.
+- `corp-read` can only read packages/metadata in approved namespaces.
+- `corp-snapshot` can only write snapshot artifacts to the approved repo.
+- `corp-release` can only publish to approved release namespaces, with no admin/delete rights.
+- GPG signing keys or cloud deploy identities are separate roles, never reusing Maven repo tokens.
+- Tokens have expiration/rotation, auditing actor, CI run, repository, and operation.
+- Release repositories should forbid overwriting the same version.
+- Negative tests exist: read-only cannot deploy; snapshot roles cannot write releases.
 
-Khi một token lộ, **xóa secret khỏi GitHub UI không đủ**: phải revoke token ở issuer, kiểm audit logs, rà soát artifacts/cache có thể chứa token, xử lý incident và tạo credential mới với policy đúng. Thay tên secret nhưng giữ nguyên token value không phải rotation.
+When a token leaks, **deleting the secret from GitHub UI is insufficient**: revoke the token at the issuer, inspect audit logs, check artifacts/caches that may have captured the token, follow incident response, and issue a new credential under proper policy. Renaming a secret while keeping the same token value is not rotation.
 
-Không dùng generic admin token để chữa `401`/`403` rồi để đó vĩnh viễn; phải xác minh auth vs authorization vs immutable repository policy.
+Never use a generic admin token to "fix" `401`/`403` and leave it there permanently; verify authentication vs. authorization vs. repository immutability policies.
 
-## 25. Bảng lỗi thường gặp
+## 25. Common Failures Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| PR verify cần deploy token. | Workflow dùng settings/publish credentials chung. | Tách job, chỉ public hoặc trusted read-only. |
-| Maven 401 khi private dependency. | Wrong env var, server ID, mirror ID, expired token. | Kiểm names, scopes, target IDs, không in value. |
-| Maven 403 khi deploy. | Token thiếu quyền hoặc repo chặn overwrite. | Kiểm server-side roles và GAV. |
-| Deploy SNAPSHOT đến release endpoint. | POM thiếu snapshotRepository hoặc version sai. | Kiểm effective version/distributionManagement. |
-| Mirror auth fail dù server `central` có token. | Selected mirror ID khác. | Server credential phải khớp `mirror.id`. |
-| setup-java sinh settings nhưng token không được dùng. | `server-password-env-var` khác step env key. | Cùng tên env var ở action input và step. |
-| Setup-java ghi đè corporate mirror settings. | `overwrite-settings` và path mặc định. | Dùng settings-path/overwrite-settings có chủ đích. |
-| Protected job không chờ reviewer. | Environment rules chưa bật ở GitHub. | Cấu hình required reviewers/branch protection. |
-| Release token có mặt ở `mvn verify`. | Secrets được inject ở workflow/job-level. | Chỉ inject publisher step/job. |
-| Dùng `-s` nhưng test vẫn thấy token. | Process environment vẫn được share. | Tách runner/jobs và trusted source. |
-| GitHub logs mask secret nhưng file artifacts lộ token. | Build script ghi secrets vào file. | Dừng/revoke, scan artifacts, sửa pipeline. |
-| Maven 3.9 không hiểu `repositoryOrigins`. | Cấu hình dùng feature mới. | Dùng Maven hỗ trợ hoặc bỏ tag, vẫn hạn chế quyền. |
-| Fork PR không truy cập private artifact. | Security policy không cấp secrets cho untrusted PR. | Trusted follow-up/read-only approach, không cấp deploy. |
-| Plugin download từ repo không mong muốn. | Mirror/pluginRepositories không được quản lý. | Restrict repositories/egress, pin plugins. |
-| Token bị xóa trong CI nhưng còn dùng được. | Chưa revoke ở provider. | Revoke và audit registry. |
-| Self-hosted runner còn `~/.m2/settings.xml` của job trước. | Shared home/trust boundary. | Ephemeral runner, cleanup, dedicated identity. |
+| PR verify needs deploy token | Workflow shares publish settings/credentials | Split jobs; public or trusted read-only only |
+| Maven 401 on private dependency | Wrong env var, server ID, mirror ID, expired token | Check names, scopes, target IDs; never print values |
+| Maven 403 on deploy | Token lacks permissions or repo blocks overwrite | Check server-side roles and GAV |
+| SNAPSHOT deploys to release endpoint | POM lacks `snapshotRepository` or wrong version | Check effective version / `distributionManagement` |
+| Mirror auth fails despite `central` token | Selected mirror ID differs | Server credentials must match `mirror.id` |
+| `setup-java` generates settings but token unused | `server-password-env-var` differs from step env key | Match env var name in action input and step |
+| `setup-java` overwrites corporate mirror settings | `overwrite-settings` and default path | Configure `settings-path`/`overwrite-settings` intentionally |
+| Protected job doesn't wait for reviewer | Environment rules not enabled in GitHub | Configure required reviewers / branch protection |
+| Release token present during `mvn verify` | Secrets injected at workflow/job level | Inject only in publisher step/job |
+| `-s` used yet tests still see token | Process environment is still shared | Isolate runners/jobs and trusted sources |
+| GitHub logs mask secret yet artifacts leak it | Build script writes secrets to files | Halt/revoke, scan artifacts, fix pipeline |
+| Maven 3.9 ignores `repositoryOrigins` | Config uses newer Maven feature | Use supporting Maven or drop tag while tightening perms |
+| Fork PR cannot access private artifact | Security policy withholds secrets from untrusted PRs | Use trusted follow-up/read-only path, never grant deploy |
+| Plugin downloaded from unexpected repo | Unmanaged mirrors/`pluginRepositories` | Restrict repositories/egress, pin plugins |
+| Token deleted in CI still works | Not revoked at provider | Revoke and audit registry |
+| Self-hosted runner retains prior job's `~/.m2/settings.xml` | Shared home / trust boundary | Ephemeral runners, cleanup, dedicated identities |
 
-**Thứ tự điều tra:** loại CI job → event/ref trust → repository cần read hay write → id matching → profile/mirror → env mapping → token role/status → Maven version/network/SSL → registry policy.
+**Investigation order:** CI job type → event/ref trust → read vs. write repo need → ID matching → profile/mirror → env mapping → token role/status → Maven version/network/SSL → registry policy.
 
-## 26. Checklist triển khai thực tế
+## 26. Practical Implementation Checklist
 
-- [ ] Mỗi job đã được phân loại public-read, private-read, snapshot-write, release-write hoặc signing.
-- [ ] Untrusted PR jobs không có deploy secrets/GPG private key.
-- [ ] Settings templates không chứa credential literal, chỉ env interpolation.
-- [ ] POM distributionManagement ID trùng settings server ID của publisher.
-- [ ] Mirror ID và private repository ID được chọn đúng khi resolve.
-- [ ] Release và snapshot token/roles không được dùng lẫn.
-- [ ] Protected environment có reviewer và branch/tag restrictions thực sự.
-- [ ] Secret chỉ được inject vào job/step cần, không blanket workflow env.
-- [ ] Trusted source đã được review trước khi Maven chạy trong secret-bearing job.
-- [ ] Build plugins/extensions và workflow actions được pin/review.
-- [ ] Không upload/copy settings, printenv, private key hay token vào artifacts/caches.
-- [ ] Runner không dùng shared home với untrusted jobs, có cleanup.
-- [ ] Maven 3.9 không được giả định có credential origin binding của Maven 3.10+.
-- [ ] OIDC chỉ bật ở jobs cần, có provider trust claims chặt.
-- [ ] Kiểm 401/403 mà không in credentials hoặc `mvn -X`.
-- [ ] Có plan revoke/rotate và owner/security audit log.
-- [ ] Token read-only không được deploy; token snapshot không ghi release.
-- [ ] Release POM/JAR được kiểm từ repository đích sau deploy.
-- [ ] CI run, source SHA, GAV, checksum, approver và repo URL được lưu làm evidence.
+- [ ] Every job is classified as public-read, private-read, snapshot-write, release-write, or signing.
+- [ ] Untrusted PR jobs have no deploy secrets or GPG private keys.
+- [ ] Settings templates contain no literal credentials, only env interpolation.
+- [ ] POM `distributionManagement` ID matches the publisher's settings server ID.
+- [ ] Mirror ID and private repository ID match properly during resolution.
+- [ ] Release and snapshot tokens/roles are never mixed.
+- [ ] Protected environments actually enforce required reviewers and branch/tag restrictions.
+- [ ] Secrets are injected only into the needed job/step, never blanket workflow env.
+- [ ] Trusted sources are reviewed before Maven runs in a secret-bearing job.
+- [ ] Build plugins/extensions and workflow actions are pinned/reviewed.
+- [ ] Never upload/copy settings, `printenv`, private keys, or tokens into artifacts/caches.
+- [ ] Runners never share home directories with untrusted jobs and clean up between runs.
+- [ ] Maven 3.9 is not assumed to enforce Maven 3.10+ credential origin binding.
+- [ ] OIDC is enabled only where needed, with strict provider trust claims.
+- [ ] 401/403 issues are debugged without printing credentials or running `mvn -X`.
+- [ ] Revocation/rotation plans and owner/security audit logs exist.
+- [ ] Negative tests confirm read-only tokens cannot deploy and snapshot tokens cannot write releases.
+- [ ] Release POM/JAR are verified from the target repository after deploy.
+- [ ] CI run, source SHA, GAV, checksum, approver, and repo URL are recorded as evidence.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. **POM có nên chứa username/password không?** Không; để trong CI secret store và Maven settings runtime.
-2. **Server ID có phải token không?** Không; là khóa ghép credentials với repository/mirror.
-3. **`${env.MAVEN_REPO_TOKEN}` là giá trị thực không?** Không; Maven lấy value từ environment.
-4. **`-s` có cô lập secrets khỏi plugins không?** Không.
-5. **Mirror auth cần `central` ID hay mirror ID?** Thường phải match ID của mirror được chọn.
-6. **SNAPSHOT và release cần cùng token không?** Không; nên tách quyền/repository.
-7. **Job PR không có token nhưng build public dependencies có chạy được không?** Có nếu mạng/repository và plugins được phép.
-8. **`actions/setup-java@v6` `server-password-env-var` là secret value hay tên biến?** Tên biến.
-9. **`environment: maven-release` có tự yêu cầu approval không?** Không; phải cấu hình protection rules.
-10. **`permissions: contents: read` có giới hạn quyền external Maven token không?** Không.
-11. **Secrets chỉ xuất hiện trong step deploy có bảo vệ khỏi tests/plugins trong step không?** Không.
-12. **Maven 3 password encryption có thay CI vault không?** Không.
-13. **Maven 3.9 đã có repositoryOrigins như Maven 3.10+ chưa?** Không nên giả định.
-14. **OIDC id-token:write tự cấp quyền admin cloud không?** Không; cloud trust policy quyết định.
-15. **`pull_request_target` chạy code PR với secrets có nguy hiểm không?** Có.
-16. **Maven 401 có nên debug bằng `echo "$TOKEN"` không?** Không.
-17. **Xóa token trong CI đã đủ sau khi leak chưa?** Chưa; cần revoke tại issuer.
-18. **Multi-module `-pl` có cô lập credentials per module không?** Không.
-19. **BUILD SUCCESS có đủ xác nhận artifact được publish đúng không?** Không; phải kiểm remote POM/JAR/GAV/checksums.
-20. **Quyền tối thiểu được chứng minh bằng gì?** Server-side role policies và negative permission tests.
+1. **Should a POM contain usernames/passwords?** No; keep them in a CI secret store and runtime Maven settings.
+2. **Is a server ID a token?** No; it is the key linking credentials to a repository or mirror.
+3. **Is `${env.MAVEN_REPO_TOKEN}` an actual token value?** No; Maven resolves the value from the environment.
+4. **Does `-s` isolate secrets from plugins?** No.
+5. **Does mirror authentication require the `central` ID or the mirror ID?** Usually it must match the selected mirror's ID.
+6. **Should SNAPSHOT and release share the same token?** No; separate roles and repositories.
+7. **Can a PR job without tokens still build public dependencies?** Yes, if network/repositories and plugins are accessible.
+8. **Is `actions/setup-java@v6` `server-password-env-var` a secret value or a variable name?** A variable name.
+9. **Does `environment: maven-release` automatically require approval?** No; protection rules must be configured.
+10. **Does `permissions: contents: read` restrict external Maven tokens?** No.
+11. **Do secrets injected only in the deploy step protect against tests/plugins inside that step?** No.
+12. **Does Maven 3 password encryption replace a CI vault?** No.
+13. **Does Maven 3.9 support `repositoryOrigins` like Maven 3.10+?** Do not assume so.
+14. **Does OIDC `id-token: write` automatically grant cloud admin rights?** No; cloud trust policies govern access.
+15. **Is `pull_request_target` running PR code with secrets dangerous?** Yes.
+16. **Should Maven 401 errors be debugged with `echo "$TOKEN"`?** No.
+17. **Is deleting a token in CI enough after a leak?** No; revoke it at the issuer.
+18. **Does multi-module `-pl` isolate credentials per module?** No.
+19. **Is `BUILD SUCCESS` enough to prove an artifact published properly?** No; inspect the remote POM/JAR/GAV/checksums.
+20. **How is least privilege proven?** Server-side role policies and negative permission tests.
 
-## 28. Tài liệu chính thức
+## 28. Official Documentation
 
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): user/global settings, servers, mirrors, profiles, env interpolation và credential-origin restrictions trên Maven mới.
-- [Apache Maven — Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html): distributionManagement và settings server ID.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): repositories, pluginRepositories, distributionManagement, build plugins.
-- [Apache Maven — Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html): giới hạn bảo vệ Maven 3 settings-security.xml.
-- [Apache Maven — Password Encryption Maven 4](https://maven.apache.org/guides/mini/guide-encryption-4.html): migration và cơ chế encryption mới.
-- [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): deploy lifecycle và remote repository.
-- [Apache Maven Help Plugin — effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): xem effective settings với passwords được ẩn mặc định.
-- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): pin Maven distribution khi project có wrapper.
-- [GitHub Actions — actions/setup-java](https://github.com/actions/setup-java): Java install, Maven settings generation và biến môi trường theo phiên bản hiện hành.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): user/global settings, servers, mirrors, profiles, env interpolation, and credential-origin restrictions in newer Maven.
+- [Apache Maven — Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html): `distributionManagement` and settings server IDs.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `repositories`, `pluginRepositories`, `distributionManagement`, build plugins.
+- [Apache Maven — Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html): protection limits of Maven 3 `settings-security.xml`.
+- [Apache Maven — Password Encryption Maven 4](https://maven.apache.org/guides/mini/guide-encryption-4.html): migration and new encryption mechanisms.
+- [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): deploy lifecycle and remote repositories.
+- [Apache Maven Help Plugin — effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): viewing effective settings with passwords masked by default.
+- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): pinning the Maven distribution when a project has a wrapper.
+- [GitHub Actions — actions/setup-java](https://github.com/actions/setup-java): Java setup, Maven settings generation, and env vars in current versions.
 - [GitHub Actions — setup-java advanced usage](https://github.com/actions/setup-java/blob/main/docs/advanced-usage.md): server IDs, generated settings, publishing.
 - [GitHub Docs — Secrets](https://docs.github.com/en/actions/concepts/security/secrets): environment/repository/organization secrets.
-- [GitHub Docs — Deployments and Environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments): protected environment và required reviewers.
+- [GitHub Docs — Deployments and Environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments): protected environments and required reviewers.
 - [GitHub Docs — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): short-lived identity tokens.
-- [GitHub Docs — OIDC for Cloud Providers](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-cloud-providers): `id-token: write` và trust policies.
-- [GitHub Docs — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use): CI supply-chain hardening và untrusted input.
+- [GitHub Docs — OIDC for Cloud Providers](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-cloud-providers): `id-token: write` and trust policies.
+- [GitHub Docs — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use): CI supply-chain hardening and untrusted inputs.
 
-**Kết luận:** CI Maven cần một `settings.xml` **theo phạm vi công việc**, không phải một bản chứa mọi credential. Dùng POM để khai báo repositories/đích deploy, Maven settings để nối server ID với env-based secrets, CI protected environments để giới hạn thời điểm và ref được cấp, repository manager để giới hạn hành động read/write. Tách PR verify không secrets khỏi trusted read-only build, snapshot publication, approved release và artifact audit. Với Maven 3.9.x, không coi server ID là hostname security boundary; cần thêm source trust, isolation, egress controls, short-lived credentials và rotation. Mục tiêu không chỉ `BUILD SUCCESS` mà là **mỗi job không có quyền vượt công việc của nó**.
+**Conclusion:** Maven CI needs a `settings.xml` **scoped to the job's responsibility**, not one file holding every credential. Use the POM to declare repositories and deploy targets, Maven settings to link server IDs to env-based secrets, protected CI environments to control when and on which ref secrets are issued, and the repository manager to enforce read/write scopes. Separate secret-free PR verify from trusted read-only builds, snapshot publishing, approved releases, and artifact auditing. On Maven 3.9.x, never treat server ID as a hostname security boundary; combine source trust, isolation, egress controls, short-lived credentials, and rotation. The goal is not merely `BUILD SUCCESS`, but ensuring **no job holds permissions beyond its scope**.

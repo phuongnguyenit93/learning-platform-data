@@ -1,40 +1,40 @@
-# Kiểm thử TLS, HTTP/2 và WebSocket theo giao thức mục tiêu
+# Testing TLS, HTTP/2, and WebSocket Against Target Protocols
 
-Một ứng dụng Netty có thể khởi động thành công, nhận được kết nối TCP và vẫn xử lý sai giao thức ở những thời điểm khó phát hiện: TLS không xác thực đúng máy chủ, ALPN chọn nhầm giao thức, HTTP/2 ghép nhầm dữ liệu giữa các stream hoặc WebSocket chấp nhận một handshake không hợp lệ. Vì vậy, kiểm thử mạng cần xác nhận hành vi ở từng lớp mà ứng dụng cam kết hỗ trợ.
+A Netty application can start up cleanly, accept TCP connections, and still misbehave at subtle protocol boundaries: TLS fails to verify the right server, ALPN picks the wrong protocol, HTTP/2 mixes data across streams, or WebSocket accepts an invalid handshake. Therefore, network testing must verify behavior at every layer the application commits to supporting.
 
-Bài học này trình bày cách xây dựng bộ kiểm thử cho TLS, HTTP/2 và WebSocket trong Netty. Trọng tâm là chọn đúng loại kiểm thử, tạo kết nối cục bộ có thể lặp lại, xác minh cả đường đi thành công lẫn lỗi giao thức, và quản lý tài nguyên bất đồng bộ an toàn.
+This lesson explains how to build test suites for TLS, HTTP/2, and WebSocket in Netty. The focus is choosing the right test level, establishing repeatable local connections, verifying both happy paths and protocol errors, and safely managing asynchronous resources.
 
-## 1. Xác định lớp cần kiểm thử
+## 1. Identifying the layers to test
 
-Một kết nối bảo mật có thể đi qua các lớp sau:
+A secure connection can traverse these layers:
 
-1. TCP tạo kết nối giữa client và server.
-2. TLS xác thực danh tính đối tác, thương lượng phiên bản và bộ mã hóa.
-3. ALPN chọn giao thức ứng dụng chạy trên TLS, chẳng hạn HTTP/2 (**h2**) hoặc HTTP/1.1 (**http/1.1**).
-4. Giao thức ứng dụng xử lý HTTP/2 connection và stream, hoặc HTTP/1.1 Upgrade để thiết lập WebSocket.
-5. Handler của ứng dụng xử lý request, frame, dữ liệu, lỗi và đóng kết nối.
+1. TCP establishes the connection between client and server.
+2. TLS authenticates peer identity and negotiates protocol versions and cipher suites.
+3. ALPN selects the application protocol running over TLS, such as HTTP/2 (**h2**) or HTTP/1.1 (**http/1.1**).
+4. The application protocol handles HTTP/2 connections and streams, or HTTP/1.1 Upgrade to establish WebSocket.
+5. Application handlers process requests, frames, data, errors, and connection teardown.
 
-Mỗi lớp có hợp đồng riêng. Một bài kiểm thử chỉ xác nhận client kết nối được tới cổng server không chứng minh rằng chứng chỉ TLS hợp lệ, HTTP/2 đã được thương lượng hay WebSocket đã hoàn tất handshake.
+Each layer has its own contract. A test verifying only that a client can connect to the server port does not prove that the TLS certificate is valid, HTTP/2 was negotiated, or WebSocket finished its handshake.
 
-### 1.1 Ba cấp độ kiểm thử
+### 1.1 Three levels of testing
 
-| Cấp độ | Công cụ và phạm vi | Phù hợp để xác minh |
+| Level | Tooling and scope | Best suited to verify |
 |---|---|---|
-| Unit test handler | **EmbeddedChannel**, frame hoặc message giả lập | Quy tắc xử lý message, validate header, chuyển trạng thái, phản hồi lỗi và giải phóng message |
-| Integration test cục bộ | **ServerBootstrap**, **Bootstrap**, NIO loopback và cổng động | TCP, TLS handshake, ALPN, HTTP/2 stream, WebSocket Upgrade, timeout và đóng kết nối |
-| Interoperability test | Client/server độc lập hoặc môi trường tương thích | Khả năng tương tác với thư viện, proxy, load balancer và cấu hình TLS thực tế |
+| Handler unit test | **EmbeddedChannel**, simulated frames or messages | Message processing rules, header validation, state transitions, error responses, and message release |
+| Local integration test | **ServerBootstrap**, **Bootstrap**, NIO loopback, and dynamic ports | TCP, TLS handshake, ALPN, HTTP/2 streams, WebSocket Upgrade, timeouts, and connection close |
+| Interoperability test | Independent client/server or compatibility environment | Interoperability with external libraries, proxies, load balancers, and real TLS configs |
 
-EmbeddedChannel rất hữu ích vì không cần mở socket và có thể kiểm tra handler theo cách xác định. Tuy nhiên, nó không thay thế một kết nối TLS thật: handshake TLS, xác thực chứng chỉ, hostname verification và ALPN phụ thuộc vào SSLEngine, provider mật mã và hai đầu kết nối. Những hành vi đó cần integration test qua loopback.
+`EmbeddedChannel` is valuable because it needs no sockets and tests handlers deterministically. However, it does not replace a real TLS connection: TLS handshakes, certificate validation, hostname verification, and ALPN depend on `SSLEngine`, cryptographic providers, and two connection endpoints. Those behaviors require loopback integration tests.
 
-Một chiến lược thực tế là kiểm tra logic handler bằng EmbeddedChannel, sau đó dùng một server Netty cục bộ để kiểm tra giao thức hoàn chỉnh. Các bài kiểm thử interoperability có thể chạy ở một nhóm riêng vì thường tốn thời gian và phụ thuộc môi trường hơn.
+A practical strategy is testing handler logic with `EmbeddedChannel`, then using a local Netty server to test the full protocol. Interoperability tests can run as a separate group since they tend to be slower and more environment-dependent.
 
-## 2. Chuẩn bị fixture và môi trường kiểm thử
+## 2. Preparing test fixtures and environments
 
-### 2.1 Dùng cổng động và địa chỉ loopback
+### 2.1 Using dynamic ports and loopback addresses
 
-Không cố định một cổng TCP cho từng test. Bind server vào cổng 0, sau đó lấy cổng hệ điều hành cấp từ serverChannel.localAddress(). Client kết nối tới 127.0.0.1 hoặc localhost theo đúng SAN của chứng chỉ kiểm thử.
+Do not hardcode a fixed TCP port per test. Bind the server to port 0, then retrieve the OS-assigned port from `serverChannel.localAddress()`. Have the client connect to `127.0.0.1` or `localhost` matching the SAN of the test certificate.
 
-Ví dụ khởi tạo server:
+Server startup example:
 
 ~~~java
 ServerBootstrap serverBootstrap = new ServerBootstrap()
@@ -50,36 +50,36 @@ Channel serverChannel = serverBootstrap
 int port = ((InetSocketAddress) serverChannel.localAddress()).getPort();
 ~~~
 
-Đoạn mã trên chỉ minh họa cách lấy cổng động; bossGroup, workerGroup và serverChannelInitializer được tạo theo fixture của test. Cổng động giảm xung đột khi chạy test song song và tránh phụ thuộc trạng thái máy phát triển.
+This snippet illustrates obtaining a dynamic port; `bossGroup`, `workerGroup`, and `serverChannelInitializer` are created per test fixture. Dynamic ports reduce conflicts during parallel test runs and avoid developer-machine state dependencies.
 
-### 2.2 Chuẩn bị chứng chỉ dành riêng cho test
+### 2.2 Preparing dedicated test certificates
 
-Tạo một CA kiểm thử và chứng chỉ máy chủ được CA đó ký. Chứng chỉ máy chủ nên có Subject Alternative Name (SAN) phù hợp với tên mà client dùng để kết nối, ví dụ DNS:localhost và, nếu cần, IP:127.0.0.1. Lưu CA, certificate chain và private key trong src/test/resources hoặc tạo chúng trong fixture.
+Generate a test CA and a server certificate signed by that CA. The server certificate should include Subject Alternative Names (SANs) matching the hostname the client connects to—such as `DNS:localhost` and, if needed, `IP:127.0.0.1`. Store the CA, certificate chain, and private key in `src/test/resources` or generate them inside the fixture.
 
-Không dùng một trust manager chấp nhận mọi chứng chỉ để kiểm thử TLS thành công. Cách đó loại bỏ chính bước xác minh mà bài test cần bảo vệ. Có thể dùng chứng chỉ tự ký trong một số test, nhưng client phải tin cậy đúng chứng chỉ hoặc CA kiểm thử đó.
+Never use a trust-all trust manager for positive TLS tests. Doing so bypasses the exact verification the test is meant to protect. You may use self-signed certificates in certain tests, provided the client explicitly trusts that test certificate or CA.
 
-Giữ private key kiểm thử trong phạm vi test, không dùng chứng chỉ hay khóa triển khai thật. Nếu kiểm thử mutual TLS (mTLS), tạo thêm chứng chỉ client và cấu hình server yêu cầu xác thực client.
+Keep test private keys strictly within test scope; never use production certificates or keys. If testing mutual TLS (mTLS), generate a client certificate as well and configure the server to require client authentication.
 
-### 2.3 Chọn provider và cấu hình nhất quán
+### 2.3 Choosing consistent providers and configurations
 
-TLS và ALPN phụ thuộc vào phiên bản Netty, JDK và SSL provider. Dùng một tổ hợp đã được dự án hỗ trợ, sau đó chạy integration test trên chính tổ hợp đó trong CI. Nếu dùng JDK provider, bảo đảm JDK có hỗ trợ ALPN; nếu dùng native provider, bảo đảm thư viện native tương ứng có mặt trong môi trường test.
+TLS and ALPN depend on the Netty version, JDK, and SSL provider. Pick a project-supported combination, then run integration tests on that exact combination in CI. If using the JDK provider, ensure the JDK supports ALPN; if using a native provider, ensure the matching native library is present in the test environment.
 
-Không nên đặt một kết quả cố định cho mọi provider nếu dự án chủ động hỗ trợ nhiều provider. Thay vào đó, kiểm thử tập phiên bản TLS và giao thức ứng dụng mà cấu hình của từng môi trường cho phép.
+Avoid locking a single fixed result across every provider if the project actively supports multiple providers. Instead, test the set of TLS versions and application protocols permitted by each environment's configuration.
 
-## 3. Kiểm thử TLS và ALPN
+## 3. Testing TLS and ALPN
 
-TLS cần được kiểm thử như một cuộc thương lượng giữa hai đầu kết nối. Các assertion quan trọng gồm:
+TLS must be tested as a negotiation between two endpoints. Key assertions include:
 
-- Handshake hoàn tất trong thời hạn quy định.
-- Client tin cậy chuỗi chứng chỉ của server.
-- Hostname mà client kết nối khớp với SAN của chứng chỉ.
-- Phiên bản TLS và cipher suite nằm trong chính sách được cho phép.
-- Nếu dùng ALPN, giao thức được chọn đúng với khả năng của client và server.
-- Khi chứng chỉ không đáng tin cậy, hostname không khớp hoặc không có giao thức ALPN phù hợp, kết nối thất bại theo chính sách.
+- The handshake completes within the configured deadline.
+- The client trusts the server's certificate chain.
+- The hostname the client connects to matches a SAN on the certificate.
+- The TLS version and cipher suite belong to the allowed policy.
+- If using ALPN, the selected protocol matches client and server capabilities.
+- When a certificate is untrusted, the hostname mismatches, or no common ALPN protocol exists, the connection fails per policy.
 
-### 3.1 Tạo SslContext cho server và client
+### 3.1 Building SslContext for server and client
 
-Ví dụ dưới đây dùng chứng chỉ server, private key và CA kiểm thử đã được chuẩn bị trước:
+The example below uses pre-generated server certificate, private key, and test CA files:
 
 ~~~java
 ApplicationProtocolConfig alpn = new ApplicationProtocolConfig(
@@ -104,9 +104,9 @@ SslContext clientTls = SslContextBuilder
     .build();
 ~~~
 
-ApplicationProtocolConfig khai báo các giao thức mà hai đầu có thể thương lượng. Danh sách ở ví dụ cho phép HTTP/2 và HTTP/1.1; server thực tế cần chọn pipeline tương ứng sau khi ALPN hoàn tất. Nếu một endpoint chỉ hỗ trợ một giao thức, cấu hình test phải phản ánh đúng hợp đồng đó.
+`ApplicationProtocolConfig` declares the protocols the two sides can negotiate. The list in the example allows HTTP/2 and HTTP/1.1; the real server must select the matching pipeline after ALPN completes. If an endpoint supports only one protocol, the test configuration must reflect that contract.
 
-Khi tạo SslHandler phía client, truyền hostname và cổng đích. Bật endpoint identification để kiểm tra hostname:
+When creating the client-side `SslHandler`, supply the target hostname and port. Enable endpoint identification to enforce hostname verification:
 
 ~~~java
 SslHandler sslHandler = clientTls.newHandler(
@@ -122,11 +122,11 @@ sslHandler.engine().setSSLParameters(parameters);
 channel.pipeline().addLast(sslHandler);
 ~~~
 
-Việc truyền hostname vào newHandler cung cấp thông tin peer cho engine. Thiết lập endpoint identification với thuật toán HTTPS yêu cầu engine xác minh tên máy chủ theo quy tắc chứng chỉ TLS dành cho HTTPS. Chứng chỉ kiểm thử vì thế phải có SAN khớp hostname.
+Passing the hostname to `newHandler` supplies peer info to the engine. Setting endpoint identification to the `HTTPS` algorithm requires the engine to verify the hostname according to HTTPS TLS certificate rules. Therefore, the test certificate must have a matching SAN.
 
-### 3.2 Xác minh handshake và thông tin phiên
+### 3.2 Verifying the handshake and session details
 
-Trong integration test, sau khi client kết nối, lấy SslHandler từ pipeline và đợi handshake ở test thread:
+In an integration test, after the client connects, retrieve `SslHandler` from the pipeline and await the handshake on the test thread:
 
 ~~~java
 SslHandler ssl = clientChannel.pipeline().get(SslHandler.class);
@@ -147,34 +147,34 @@ assertEquals(
 );
 ~~~
 
-Các assertion trên minh họa một endpoint mong đợi HTTP/2. Nếu test nhắm tới WebSocket qua HTTP/1.1 Upgrade, assertion ALPN phải là ApplicationProtocolNames.HTTP_1_1. Nếu endpoint không dùng ALPN, bỏ assertion ALPN và xác minh đúng cơ chế chọn giao thức mà ứng dụng triển khai.
+These assertions illustrate an endpoint expecting HTTP/2. If the test targets WebSocket over HTTP/1.1 Upgrade, assert `ApplicationProtocolNames.HTTP_1_1` for ALPN. If the endpoint does not use ALPN, omit the ALPN assertion and verify whichever protocol selection mechanism the application implements.
 
-await ở đây chạy trên test thread. Không gọi await, sync hoặc thao tác chờ tương tự bên trong một handler đang chạy trên EventLoop; việc đó có thể chặn EventLoop và làm chính handshake bị đình trệ.
+Here `await` runs on the test thread. Never call `await`, `sync`, or similar waits inside a handler executing on the EventLoop; doing so can block the EventLoop and stall the handshake itself.
 
-### 3.3 Kiểm thử các trường hợp TLS thất bại
+### 3.3 Testing TLS failure cases
 
-Một bộ test TLS tốt có cả ca thành công và ca bị từ chối:
+A good TLS suite covers both passing and rejected cases:
 
-| Tình huống | Cách thiết lập | Kết quả cần xác minh |
+| Scenario | Setup | Behavior to verify |
 |---|---|---|
-| CA không được tin cậy | Client dùng CA khác để xác minh server | Handshake thất bại và channel không được đưa vào trạng thái phục vụ |
-| Hostname không khớp | Kết nối bằng hostname không có trong SAN | Endpoint identification từ chối chứng chỉ |
-| Chứng chỉ hết hạn hoặc chưa có hiệu lực | Dùng fixture chứng chỉ có thời hạn phù hợp với test | Handshake thất bại vì kiểm tra thời hạn |
-| Phiên bản TLS không giao nhau | Client và server chỉ cho phép các phiên bản khác nhau | Không thiết lập được phiên TLS |
-| ALPN không có giao thức chung | Hai đầu công bố tập giao thức không giao nhau | Ứng dụng xử lý đúng trạng thái không thương lượng được giao thức |
-| Client certificate bị thiếu trong mTLS | Server yêu cầu client certificate | Server từ chối client không có chứng chỉ hợp lệ |
+| Untrusted CA | Client uses a different CA to verify server | Handshake fails and channel is never placed into serving state |
+| Hostname mismatch | Connect using a hostname absent from SAN | Endpoint identification rejects the certificate |
+| Expired or not-yet-valid certificate | Use a certificate fixture with matching validity dates | Handshake fails due to validity check |
+| Disjoint TLS versions | Client and server allow non-overlapping versions | No TLS session is established |
+| No common ALPN protocol | Both peers advertise disjoint protocol sets | Application handles missing negotiated protocol properly |
+| Missing client certificate in mTLS | Server requires client certificate | Server rejects client lacking a valid certificate |
 
-Không khẳng định mọi trường hợp ALPN không có giao thức chung đều làm TLS handshake thất bại. Tùy cấu hình provider và chính sách fallback, TLS có thể hoàn tất nhưng không có application protocol được chọn. Điều cần kiểm tra là ứng dụng không khởi tạo nhầm HTTP/2 hoặc HTTP/1.1 khi giao thức bắt buộc chưa được thương lượng.
+Do not assume every ALPN mismatch fails the TLS handshake itself. Depending on provider configuration and fallback policy, TLS may complete with no application protocol selected. What must be verified is that the application does not mistakenly initialize HTTP/2 or HTTP/1.1 when the required protocol was never negotiated.
 
-Với test âm, xác minh cả nguyên nhân lỗi ở mức phù hợp và trạng thái cuối của channel. Một exception xuất hiện trong log chưa đủ chứng minh ứng dụng đã đóng kết nối hoặc từ chối request đúng cách.
+For negative tests, verify both the failure cause at the appropriate level and the final channel state. A logged exception alone does not prove the application closed the connection or rejected the request properly.
 
-## 4. Kiểm thử HTTP/2
+## 4. Testing HTTP/2
 
-HTTP/2 là giao thức nhị phân có connection và nhiều stream độc lập. Kiểm thử cần xác minh cả phần thiết lập connection lẫn vòng đời từng stream.
+HTTP/2 is a binary protocol featuring a connection and multiple independent streams. Testing must verify both connection setup and individual stream lifecycles.
 
-### 4.1 Kiểm tra ALPN và pipeline HTTP/2
+### 4.1 Testing ALPN and the HTTP/2 pipeline
 
-Khi chạy HTTP/2 qua TLS, client và server thường thương lượng h2 bằng ALPN. Sau khi TLS hoàn tất, pipeline cần cài đặt codec và handler phù hợp. Một cấu trúc phổ biến là:
+When running HTTP/2 over TLS, client and server typically negotiate `h2` via ALPN. After TLS finishes, the pipeline must install appropriate codecs and handlers. A common layout is:
 
 ~~~java
 pipeline.addLast(Http2FrameCodecBuilder.forServer().build());
@@ -188,22 +188,22 @@ pipeline.addLast(new Http2MultiplexHandler(
 ));
 ~~~
 
-Đây là phần pipeline được cài sau khi negotiation handler xác nhận giao thức là HTTP/2. Trong server TLS có nhiều giao thức, ApplicationProtocolNegotiationHandler thường được đặt sau SslHandler; configurePipeline kiểm tra protocol đã thương lượng rồi mới thêm codec HTTP/2 hoặc HTTP/1.1 tương ứng. Nếu endpoint chỉ cho phép HTTP/2, protocol khác phải bị từ chối rõ ràng.
+This pipeline segment is installed after the negotiation handler confirms the protocol is HTTP/2. In a multi-protocol TLS server, `ApplicationProtocolNegotiationHandler` typically follows `SslHandler`; `configurePipeline` inspects the negotiated protocol before adding either the HTTP/2 or HTTP/1.1 codecs. If the endpoint allows HTTP/2 only, other protocols must be explicitly rejected.
 
-Đối với test không cần TLS, có thể dùng HTTP/2 cleartext với cấu hình prior knowledge nếu đó là chế độ mà hệ thống hỗ trợ. Nếu hệ thống dùng HTTP/1.1 Upgrade lên HTTP/2 (h2c), cần test riêng đường nâng cấp đó. Không dùng test h2c để kết luận rằng TLS và ALPN hoạt động đúng.
+For tests without TLS, you can use HTTP/2 cleartext with prior knowledge if the system supports that mode. If the system supports HTTP/1.1 Upgrade to HTTP/2 (`h2c`), test that upgrade path separately. Never use an `h2c` test to conclude that TLS and ALPN work properly.
 
-### 4.2 Kiểm tra header và data frame
+### 4.2 Testing header and data frames
 
-Mỗi stream có các frame riêng. Một request thường bắt đầu bằng HEADERS, có thể tiếp tục bằng một hoặc nhiều DATA, rồi kết thúc bằng cờ END_STREAM. Test cần kiểm tra:
+Each stream carries its own frames. A request typically begins with `HEADERS`, may continue with one or more `DATA` frames, and finishes with the `END_STREAM` flag. Tests should verify:
 
-- Pseudo-header bắt buộc như :method, :scheme, :authority và :path phù hợp với loại request.
-- Header thông thường được parse, chuẩn hóa và validate theo chính sách của ứng dụng.
-- END_HEADERS và END_STREAM được diễn giải đúng.
-- Payload được ghép đúng thứ tự khi có nhiều DATA frame.
-- Stream không nhận thêm dữ liệu sau khi đã kết thúc.
-- Dữ liệu của hai stream không bị trộn lẫn.
+- Required pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path` match the request type.
+- Regular headers are parsed, normalized, and validated per application policy.
+- `END_HEADERS` and `END_STREAM` are interpreted accurately.
+- Payloads reassemble in order across multiple `DATA` frames.
+- Streams accept no additional data after ending.
+- Data from two streams is never mixed.
 
-Có thể kiểm thử logic xử lý header bằng EmbeddedChannel mà không cần mở socket:
+You can test header-processing logic with `EmbeddedChannel` without opening sockets:
 
 ~~~java
 final class HeaderCapture
@@ -236,11 +236,11 @@ assertEquals("GET /health", capture.requests.get(0));
 embedded.finishAndReleaseAll();
 ~~~
 
-Test này xác minh handler nhận và đọc Http2HeadersFrame đúng cách. Nó không kiểm tra HTTP/2 connection preface, SETTINGS, HPACK, flow control hay TLS; các phần đó cần codec và integration test tương ứng.
+This test verifies that the handler receives and reads `Http2HeadersFrame` properly. It does not test the HTTP/2 connection preface, `SETTINGS`, HPACK, flow control, or TLS; those require codec and integration tests.
 
-### 4.3 Kiểm tra nhiều stream trên cùng connection
+### 4.3 Testing multiple streams on the same connection
 
-Dùng Http2MultiplexHandler để tách mỗi stream thành một child channel. Phía client có thể mở stream bằng Http2StreamChannelBootstrap sau khi parent channel đã có Http2FrameCodec và Http2MultiplexHandler:
+Use `Http2MultiplexHandler` to split each stream into a child channel. On the client side, you can open streams using `Http2StreamChannelBootstrap` after the parent channel has `Http2FrameCodec` and `Http2MultiplexHandler` installed:
 
 ~~~java
 Http2StreamChannel stream = new Http2StreamChannelBootstrap(connection)
@@ -265,51 +265,51 @@ stream.writeAndFlush(
 ).sync();
 ~~~
 
-Đây là phần gửi request trên một stream đã mở; connection là parent channel đã hoàn tất TLS/ALPN và cài đặt codec/multiplex handler. Trong test thực tế, responseHandler cần thu thập header và data frame, đồng thời báo kết quả cho test thread bằng Promise, CompletableFuture hoặc CountDownLatch.
+This covers sending a request on an opened stream; `connection` is a parent channel that already completed TLS/ALPN and installed codecs and multiplex handlers. In real tests, `responseHandler` collects header and data frames and reports outcomes to the test thread via a `Promise`, `CompletableFuture`, or `CountDownLatch`.
 
-Tạo ít nhất hai stream trên cùng parent connection và kiểm tra các tình huống sau:
+Open at least two streams on the same parent connection and verify:
 
-1. Hai request đồng thời nhận đúng response tương ứng với từng stream.
-2. Một stream bị reset không làm stream còn lại bị đóng.
-3. Một stream kết thúc bằng END_STREAM không kết thúc parent connection.
-4. Stream ID được quản lý đúng chiều và không bị tái sử dụng trái quy tắc.
-5. Giới hạn số stream đồng thời được tôn trọng khi server gửi SETTINGS.
+1. Two concurrent requests receive the exact responses belonging to each stream.
+2. Resetting one stream does not close the other stream.
+3. Ending one stream with `END_STREAM` does not terminate the parent connection.
+4. Stream IDs are managed with proper parity/direction and never reused illegally.
+5. Concurrent stream limits are respected when the server sends `SETTINGS`.
 
-Đây là nhóm test quan trọng để phát hiện lỗi dùng chung mutable state giữa các stream. Trạng thái request, buffer tích lũy và timeout cần gắn với stream hoặc request tương ứng, không đặt trong một biến dùng chung không có đồng bộ.
+This test group is crucial for uncovering shared mutable state across streams. Request state, cumulation buffers, and timeouts must belong to the corresponding stream or request rather than an unsynchronized shared field.
 
-### 4.4 Kiểm tra flow control và backpressure
+### 4.4 Testing flow control and backpressure
 
-HTTP/2 có flow control ở cả cấp connection và stream. Một peer không được gửi DATA vượt quá receive window hiện tại. Test nên mô phỏng consumer đọc chậm và xác minh:
+HTTP/2 enforces flow control at both the connection and stream levels. A peer must not send `DATA` exceeding the current receive window. Tests should simulate a slow-reading consumer and verify:
 
-- Ứng dụng không tích lũy vô hạn DATA frame trong bộ nhớ.
-- Window update được phát ra theo tiến độ tiêu thụ dữ liệu.
-- Một stream bị nghẽn không làm ứng dụng xử lý sai dữ liệu của stream khác.
-- Khi ghi dữ liệu, ứng dụng theo dõi write promise và trạng thái writability thay vì giả định mọi lần ghi đã được gửi ngay.
-- Khi hủy stream, buffer đang chờ được giải phóng và không tiếp tục tạo dữ liệu không cần thiết.
+- The application does not buffer unbounded `DATA` frames in memory.
+- Window updates are emitted as data is consumed.
+- One stalled stream does not corrupt processing of another stream's data.
+- When writing data, the application tracks write promises and writability state rather than assuming every write flushed immediately.
+- When canceling a stream, pending buffers are freed and unnecessary data generation stops.
 
-Có thể kiểm tra handler quản lý hàng đợi bằng EmbeddedChannel và buffer giả lập. Tuy nhiên, để xác minh tương tác thực giữa HTTP/2 flow control, SETTINGS và WINDOW_UPDATE, cần integration test với hai đầu HTTP/2 thật.
+You can test queue-management handlers with `EmbeddedChannel` and simulated buffers. However, verifying real interactions between HTTP/2 flow control, `SETTINGS`, and `WINDOW_UPDATE` requires integration tests with two real HTTP/2 endpoints.
 
-### 4.5 Kiểm tra lỗi stream và vòng đời connection
+### 4.5 Testing stream errors and connection lifecycle
 
-Bao gồm các trường hợp:
+Include these scenarios:
 
-- Header sai định dạng hoặc vi phạm giới hạn kích thước.
-- DATA frame vượt giới hạn payload mà ứng dụng cho phép.
-- Stream bị reset bằng RST_STREAM.
-- Server gửi GOAWAY khi bắt đầu shutdown.
-- Client mở stream mới sau khi server đã thông báo ngừng nhận stream mới.
-- Connection đóng khi còn stream đang hoạt động.
-- Timeout hoặc lỗi handler ở một stream không làm rò rỉ child channel.
+- Malformed headers or headers violating size limits.
+- `DATA` frames exceeding the application's allowed payload limit.
+- Streams reset via `RST_STREAM`.
+- Server sending `GOAWAY` when starting shutdown.
+- Client opening a new stream after the server announces it will accept no more streams.
+- Connection closing while streams remain active.
+- Timeout or handler failure on one stream does not leak child channels.
 
-Kiểm tra riêng hành vi retry. Một request chỉ nên được retry khi semantics của request và trạng thái xử lý cho phép; không tự động retry mọi request sau GOAWAY hoặc lỗi kết nối, vì server có thể đã xử lý request trước khi connection bị ngắt.
+Test retry behavior separately. A request should only be retried when request semantics and processing state permit it; never automatically retry every request after `GOAWAY` or connection errors, as the server may have already processed the request before the connection dropped.
 
-## 5. Kiểm thử WebSocket
+## 5. Testing WebSocket
 
-WebSocket bắt đầu bằng một handshake HTTP rồi chuyển sang trao đổi frame hai chiều. Test cần tách hai giai đoạn này để xác định lỗi nằm ở HTTP Upgrade hay ở xử lý frame.
+WebSocket begins with an HTTP handshake and transitions to bidirectional frame exchange. Tests should separate these two phases to isolate whether failures occur during HTTP Upgrade or frame handling.
 
-### 5.1 Thiết lập pipeline server và client
+### 5.1 Setting up server and client pipelines
 
-Phía server thường dùng HttpServerCodec, HttpObjectAggregator và WebSocketServerProtocolHandler:
+Servers typically use `HttpServerCodec`, `HttpObjectAggregator`, and `WebSocketServerProtocolHandler`:
 
 ~~~java
 pipeline.addLast(new HttpServerCodec());
@@ -324,9 +324,9 @@ pipeline.addLast(new WebSocketFrameAggregator(64 * 1024));
 pipeline.addLast(webSocketFrameHandler);
 ~~~
 
-Ở đây /ws là endpoint, chat.v1 là subprotocol mà server chấp nhận và giới hạn frame được cấu hình theo chính sách của ứng dụng. Không nên đặt giới hạn quá lớn chỉ để test payload lớn; giới hạn phải phản ánh tài nguyên mà server sẵn sàng cấp cho một kết nối.
+Here `/ws` is the endpoint, `chat.v1` is the subprotocol accepted by the server, and frame limits follow application policy. Never inflate limits just to test oversized payloads; limits must reflect the resources the server is willing to commit per connection.
 
-Phía client dùng handshaker và WebSocketClientProtocolHandler sau HTTP codec:
+Clients use a handshaker and `WebSocketClientProtocolHandler` after the HTTP codec:
 
 ~~~java
 URI uri = URI.create("ws://127.0.0.1:" + port + "/ws");
@@ -347,38 +347,38 @@ pipeline.addLast(new WebSocketFrameAggregator(64 * 1024));
 pipeline.addLast(webSocketFrameHandler);
 ~~~
 
-Với endpoint bảo mật, dùng wss://, cài SslHandler trước HTTP codec và kiểm thử TLS/ALPN riêng. WebSocket truyền thống dùng HTTP/1.1 Upgrade nên test này cần xác nhận ALPN chọn http/1.1 nếu kết nối đi qua TLS.
+For secure endpoints, use `wss://`, install `SslHandler` ahead of the HTTP codec, and test TLS/ALPN separately. Traditional WebSocket relies on HTTP/1.1 Upgrade, so tests must confirm ALPN selects `http/1.1` when running over TLS.
 
-### 5.2 Xác minh HTTP Upgrade và subprotocol
+### 5.2 Verifying HTTP Upgrade and subprotocols
 
-Một handshake hợp lệ cần xác minh:
+A valid handshake test must verify:
 
-- Request đến đúng path WebSocket.
-- Server trả về trạng thái 101 Switching Protocols.
-- Các header Upgrade và Connection phù hợp.
-- Giá trị Sec-WebSocket-Accept được tính và kiểm tra đúng bởi client handshaker.
-- Phiên bản WebSocket được hỗ trợ.
-- Subprotocol được chọn nằm trong danh sách client đề nghị.
-- Sau handshake, pipeline chuyển sang xử lý WebSocket frame và không tiếp tục diễn giải frame như HTTP message thông thường.
+- Request targets the right WebSocket path.
+- Server returns `101 Switching Protocols`.
+- `Upgrade` and `Connection` headers match expectations.
+- `Sec-WebSocket-Accept` is computed and validated properly by the client handshaker.
+- The WebSocket version is supported.
+- The selected subprotocol appears in the client's offered list.
+- After the handshake, the pipeline transitions to WebSocket frame processing and stops interpreting frames as ordinary HTTP messages.
 
-Kiểm thử handshake thất bại với path không hợp lệ, phiên bản không hỗ trợ, header thiếu hoặc sai, và subprotocol không tương thích. Xác minh client không đánh dấu kết nối là WebSocket đã sẵn sàng khi server chưa hoàn tất handshake.
+Test failed handshakes with invalid paths, unsupported versions, missing or invalid headers, and incompatible subprotocols. Verify the client does not mark the connection WebSocket-ready before the server finishes the handshake.
 
-### 5.3 Kiểm tra frame và message
+### 5.3 Testing frames and messages
 
-WebSocket chia dữ liệu thành frame. Một message có thể nằm trong một frame hoặc nhiều frame phân mảnh. Các ca kiểm thử nên bao gồm:
+WebSocket splits data into frames. One message may span a single frame or multiple fragmented frames. Test cases should cover:
 
-| Loại frame hoặc tình huống | Hành vi cần xác minh |
+| Frame type or scenario | Behavior to verify |
 |---|---|
-| Text frame | Nội dung UTF-8 được giải mã đúng; dữ liệu tiếng Việt không bị hỏng |
-| Binary frame | Byte được giữ nguyên, không bị chuyển đổi qua charset |
-| Fragmented message | Frame đầu và continuation được ghép đúng thứ tự; message hoàn tất đúng lúc |
-| Ping/Pong | Peer phản hồi Pong đúng payload theo giao thức |
-| Close frame | Mã đóng và lý do đóng được xử lý; hai đầu hoàn tất quá trình đóng |
-| Frame quá lớn | Kết nối hoặc message bị từ chối theo giới hạn đã cấu hình |
-| Frame sai định dạng | Decoder từ chối dữ liệu không hợp lệ và giải phóng tài nguyên |
-| Nhiều message liên tiếp | Không trộn payload hoặc trạng thái giữa các message |
+| Text frame | UTF-8 content decodes properly; Vietnamese/Unicode characters are not corrupted |
+| Binary frame | Bytes are preserved intact without charset conversion |
+| Fragmented message | Initial and continuation frames reassemble in order; message completes on final frame |
+| Ping/Pong | Peer replies with Pong matching the payload per specification |
+| Close frame | Close code and reason are handled; both sides finish closing |
+| Oversized frame | Connection or message is rejected per configured limit |
+| Malformed frame | Decoder rejects invalid data and releases resources |
+| Consecutive messages | Payloads or state never bleed across messages |
 
-Ví dụ kiểm thử một handler xử lý text frame bằng EmbeddedChannel:
+Example testing a text-frame handler using `EmbeddedChannel`:
 
 ~~~java
 final class EchoTextHandler
@@ -404,40 +404,40 @@ ReferenceCountUtil.release(response);
 embedded.finishAndReleaseAll();
 ~~~
 
-Handler dùng SimpleChannelInboundHandler nên message inbound được tự giải phóng sau channelRead0. Frame outbound được lấy ra khỏi EmbeddedChannel cần được test giải phóng sau khi assertion hoàn tất. Trong ứng dụng thật, quyền sở hữu ByteBuf và frame phải tuân theo quy tắc reference counting của Netty.
+Because the handler extends `SimpleChannelInboundHandler`, inbound messages are auto-released after `channelRead0`. The outbound frame pulled from `EmbeddedChannel` must be released by the test after assertions. In real applications, `ByteBuf` and frame ownership must obey Netty reference counting rules.
 
-EmbeddedChannel ở ví dụ chỉ kiểm tra logic echo. Để kiểm tra masking, decoder, fragmentation, handshake và Ping/Pong trên wire, dùng client và server WebSocket thật kết nối qua loopback.
+`EmbeddedChannel` in the snippet only tests echo logic. To test masking, decoders, fragmentation, handshakes, and Ping/Pong on the wire, connect a real WebSocket client and server over loopback.
 
-### 5.4 Phân biệt WebSocket qua HTTP/1.1 và HTTP/2
+### 5.4 Distinguishing WebSocket over HTTP/1.1 vs. HTTP/2
 
-WebSocket truyền thống dùng HTTP/1.1 Upgrade. WebSocket qua HTTP/2 dùng cơ chế Extended CONNECT theo RFC 8441, với pseudo-header :protocol và việc thương lượng khả năng tương ứng qua SETTINGS. Đây là hai đường thiết lập khác nhau.
+Traditional WebSocket uses HTTP/1.1 Upgrade. WebSocket over HTTP/2 uses Extended CONNECT per RFC 8441, with the `:protocol` pseudo-header and capability negotiation via `SETTINGS`. These are two distinct setup paths.
 
-Nếu hệ thống chỉ hỗ trợ WebSocket qua HTTP/1.1, hãy xác nhận ALPN chọn http/1.1 và kiểm thử Upgrade theo pipeline WebSocket tương ứng. Nếu hệ thống tuyên bố hỗ trợ WebSocket qua HTTP/2, hãy bổ sung test riêng cho Extended CONNECT, SETTINGS enable connect protocol, stream lifecycle và frame mapping của implementation đang dùng. Không suy ra rằng WebSocketServerProtocolHandler cho HTTP/1.1 Upgrade tự động hỗ trợ Extended CONNECT.
+If the system supports WebSocket over HTTP/1.1 only, verify ALPN selects `http/1.1` and test Upgrade with the matching WebSocket pipeline. If the system claims support for WebSocket over HTTP/2, add dedicated tests for Extended CONNECT, `SETTINGS` enabling connect protocol, stream lifecycle, and the implementation's frame mapping. Do not assume `WebSocketServerProtocolHandler` for HTTP/1.1 Upgrade automatically supports Extended CONNECT.
 
-## 6. Tổ chức integration test có thể lặp lại
+## 6. Organizing repeatable integration tests
 
-### 6.1 Chờ bằng sự kiện, không dùng sleep
+### 6.1 Waiting with events, not sleep
 
-Không dùng Thread.sleep để đoán thời điểm handshake hoặc response hoàn tất. Dùng Netty Future, Promise, CompletableFuture hoặc CountDownLatch có timeout:
+Never use `Thread.sleep` to guess when a handshake or response completes. Use Netty `Future`, `Promise`, `CompletableFuture`, or `CountDownLatch` with timeouts:
 
 ~~~java
 assertTrue(responseLatch.await(5, TimeUnit.SECONDS));
 assertEquals(expectedBody, actualBody.get());
 ~~~
 
-Mỗi test cần có timeout hữu hạn. Khi timeout, ghi nhận trạng thái channel, exception gần nhất và bước giao thức chưa hoàn tất để việc chẩn đoán có ích.
+Every test must have a finite timeout. Upon timeout, record channel state, the latest exception, and the unfinished protocol step so diagnostics remain actionable.
 
-### 6.2 Không chặn EventLoop
+### 6.2 Never blocking the EventLoop
 
-Các thao tác sync, await, get hoặc chờ latch thuộc về test thread. Handler chạy trên EventLoop nên chỉ thực hiện công việc ngắn, không chờ I/O đồng bộ và không chờ một callback khác trên cùng EventLoop. Nếu handler cần xử lý công việc tốn thời gian, chuyển sang executor phù hợp rồi quay lại EventLoop để cập nhật pipeline khi cần.
+`sync`, `await`, `get`, and latch waits belong on the test thread. Handlers running on the EventLoop should only perform short work, avoiding synchronous I/O or waiting on another callback on the same EventLoop. When a handler needs time-consuming work, offload to an appropriate executor and return to the EventLoop to update the pipeline if needed.
 
-### 6.3 Đóng channel và EventLoopGroup
+### 6.3 Closing channels and EventLoopGroups
 
-Mỗi test phải đóng client channel, server channel và các EventLoopGroup mà test tạo ra. Dùng try/finally để cleanup vẫn chạy khi assertion thất bại:
+Every test must close client channels, server channels, and any `EventLoopGroup` instances it created. Use `try/finally` so cleanup still executes when assertions fail:
 
 ~~~java
 try {
-    // Mở kết nối, chờ handshake và thực hiện assertion.
+    // Open connection, await handshake, and run assertions.
 } finally {
     if (clientChannel != null) {
         clientChannel.close().syncUninterruptibly();
@@ -451,67 +451,67 @@ try {
 }
 ~~~
 
-Đoạn cleanup phải chạy trên test thread, không chạy từ handler trên EventLoop. Nếu một group được chia sẻ giữa nhiều test, chỉ component sở hữu group mới được shutdown group đó.
+Cleanup must run on the test thread, never from a handler on the EventLoop. If a group is shared across multiple tests, only the component owning that group may shut it down.
 
-Ngoài channel, kiểm tra mọi buffer, frame, timer, scheduled task và listener mà test tự tạo. Với message reference-counted, xác định rõ bên nào retain và bên nào release. Có thể dùng leak detector ở mức phù hợp trong CI hoặc một nhóm test chuyên phát hiện rò rỉ; không dựa vào việc GC chạy để chứng minh buffer đã được giải phóng.
+Beyond channels, check all buffers, frames, timers, scheduled tasks, and listeners created by the test. For reference-counted messages, make clear who retains and who releases. You can run the leak detector at an appropriate level in CI or a dedicated leak-checking suite; never rely on GC running to prove buffers were freed.
 
-### 6.4 Giữ test độc lập
+### 6.4 Keeping tests independent
 
-- Dùng cổng động và fixture riêng cho từng test.
-- Không phụ thuộc thứ tự chạy test hoặc dữ liệu còn sót từ test trước.
-- Không chia sẻ mutable state giữa các connection nếu không có cơ chế đồng bộ rõ ràng.
-- Đặt timeout cho connect, handshake, response và close.
-- Khi test chạy song song, không chia sẻ cùng một server channel hoặc chứng chỉ tạm có thể bị test khác xóa.
-- Dùng cùng cấu hình TLS và giao thức với môi trường triển khai, trừ những khác biệt được khai báo rõ trong test.
+- Use dynamic ports and isolated fixtures per test.
+- Never depend on test execution order or leftover state from prior tests.
+- Never share mutable state across connections without explicit synchronization.
+- Set timeouts on connect, handshake, response, and close.
+- When running tests in parallel, never share a single server channel or temporary certificates that another test could delete.
+- Use the same TLS and protocol settings as production, except where a test explicitly overrides them.
 
-## 7. Ma trận kiểm thử đề xuất
+## 7. Recommended test matrix
 
-Ma trận dưới đây có thể dùng làm điểm khởi đầu cho một module Netty cung cấp TLS, HTTP/2 và WebSocket:
+The matrix below serves as a starting point for a Netty module providing TLS, HTTP/2, and WebSocket:
 
-| Nhóm | Ca kiểm thử tiêu biểu | Mức kiểm thử |
+| Category | Representative test cases | Test level |
 |---|---|---|
-| TLS | Handshake thành công, phiên bản TLS, cipher, chứng chỉ và hostname | Loopback integration |
-| TLS âm | CA sai, hostname sai, chứng chỉ hết hạn, mTLS thiếu client cert | Loopback integration |
-| ALPN | Chọn h2, chọn http/1.1, không có giao thức chung | Loopback integration |
-| HTTP/2 | Header, DATA, END_STREAM, nhiều stream đồng thời | EmbeddedChannel và loopback |
-| HTTP/2 flow control | Consumer chậm, WINDOW_UPDATE, giới hạn hàng đợi | Loopback integration |
-| HTTP/2 lifecycle | RST_STREAM, GOAWAY, connection close, retry policy | Loopback integration |
-| WebSocket handshake | HTTP 101, path, version, subprotocol và handshake lỗi | Loopback integration |
-| WebSocket frame | Text, binary, fragmentation, Ping/Pong, Close | EmbeddedChannel và loopback |
-| WebSocket giới hạn | Frame quá lớn, frame lỗi, message liên tiếp | EmbeddedChannel và loopback |
-| Vận hành | Timeout, đóng channel, EventLoop shutdown, reference counting | Cả unit và integration |
+| TLS | Successful handshake, TLS version, cipher, certificate, and hostname | Loopback integration |
+| Negative TLS | Wrong CA, wrong hostname, expired certificate, mTLS missing client cert | Loopback integration |
+| ALPN | Select `h2`, select `http/1.1`, no common protocol | Loopback integration |
+| HTTP/2 | Headers, `DATA`, `END_STREAM`, multiple concurrent streams | `EmbeddedChannel` and loopback |
+| HTTP/2 flow control | Slow consumer, `WINDOW_UPDATE`, queue limits | Loopback integration |
+| HTTP/2 lifecycle | `RST_STREAM`, `GOAWAY`, connection close, retry policy | Loopback integration |
+| WebSocket handshake | HTTP 101, path, version, subprotocol, and failed handshakes | Loopback integration |
+| WebSocket frames | Text, binary, fragmentation, Ping/Pong, Close | `EmbeddedChannel` and loopback |
+| WebSocket limits | Oversized frames, malformed frames, consecutive messages | `EmbeddedChannel` and loopback |
+| Operations | Timeouts, channel close, EventLoop shutdown, reference counting | Both unit and integration |
 
-Không nhất thiết mọi thay đổi đều phải chạy toàn bộ ma trận interoperability. Unit test handler có thể chạy nhanh ở mỗi lần build; integration test TLS/HTTP2/WebSocket nên chạy trong CI; interoperability và kiểm thử tải có thể chạy theo lịch hoặc trước các mốc phát hành phù hợp.
+Not every change needs to run the entire interoperability matrix. Handler unit tests can run quickly on every build; TLS/HTTP2/WebSocket integration tests should run in CI; interoperability and load tests can run on a schedule or before release milestones.
 
-## 8. Lỗi kiểm thử thường gặp
+## 8. Common testing mistakes
 
-**Chỉ kiểm tra TCP connect.** Kết nối socket thành công chưa chứng minh TLS hoặc giao thức ứng dụng đã sẵn sàng. Hãy đợi handshake và xác minh protocol đã chọn.
+**Testing TCP connect only.** A successful socket connection does not prove TLS or the application protocol is ready. Await the handshake and assert the selected protocol.
 
-**Dùng trust-all trong test thành công.** Cấu hình đó khiến test không phát hiện CA hoặc chứng chỉ server sai. Dùng CA kiểm thử được tin cậy rõ ràng và bổ sung test âm.
+**Using trust-all in positive tests.** That setup prevents tests from catching wrong CAs or server certificates. Use an explicitly trusted test CA and add negative tests.
 
-**Bỏ qua hostname verification.** Một chứng chỉ có chuỗi tin cậy hợp lệ vẫn có thể được cấp cho hostname khác. Kiểm tra SAN với hostname client thực sự sử dụng.
+**Skipping hostname verification.** A certificate with a valid trust chain can still belong to another hostname. Verify SANs against the actual hostname used by the client.
 
-**Dùng EmbeddedChannel để kết luận ALPN hoạt động.** EmbeddedChannel không tạo một cuộc TLS negotiation giữa hai peer. Dùng loopback socket để kiểm tra TLS và ALPN.
+**Using EmbeddedChannel to prove ALPN works.** `EmbeddedChannel` does not perform a TLS negotiation between two peers. Use loopback sockets to test TLS and ALPN.
 
-**Kiểm tra HTTP/2 như HTTP/1.1.** HTTP/2 dùng frame nhị phân, pseudo-header và nhiều stream trên một connection. Không gửi raw HTTP/1.1 request rồi coi đó là test HTTP/2.
+**Testing HTTP/2 like HTTP/1.1.** HTTP/2 uses binary framing, pseudo-headers, and multiple streams per connection. Never send raw HTTP/1.1 requests and treat that as an HTTP/2 test.
 
-**Gộp trạng thái của nhiều stream.** Một connection có thể mang nhiều request cùng lúc. Trạng thái và buffer cần được quản lý theo stream để tránh response sai hoặc rò rỉ dữ liệu.
+**Sharing state across streams.** One connection can carry many simultaneous requests. State and buffers must be scoped per stream to avoid mixed responses or data leaks.
 
-**Chỉ test WebSocket frame mà bỏ qua Upgrade.** Handler có thể xử lý frame đúng nhưng handshake vẫn sai path, sai subprotocol hoặc sai header. Kiểm tra cả giai đoạn HTTP Upgrade.
+**Testing WebSocket frames while skipping Upgrade.** Handlers might process frames cleanly while the handshake still fails on path, subprotocol, or headers. Test the HTTP Upgrade phase as well.
 
-**Coi WebSocket HTTP/1.1 và WebSocket HTTP/2 là một.** Extended CONNECT có quy tắc thương lượng và vòng đời stream riêng. Chỉ kiểm thử RFC 8441 khi sản phẩm thực sự hỗ trợ đường đó.
+**Treating HTTP/1.1 WebSocket and HTTP/2 WebSocket as identical.** Extended CONNECT has distinct negotiation rules and stream lifecycles. Only test RFC 8441 if the product actually supports that path.
 
-**Chờ bằng sleep hoặc chặn EventLoop.** Các test như vậy dễ chập chờn và có thể tự tạo deadlock. Chờ future hoặc latch trên test thread với timeout.
+**Sleeping or blocking the EventLoop.** Such tests are flaky and can deadlock themselves. Await futures or latches on the test thread with timeouts.
 
-**Bỏ quên reference counting và cleanup.** Một test có thể pass assertion nhưng để lại channel, EventLoop hoặc ByteBuf. Luôn đóng tài nguyên và giải phóng message mà test sở hữu.
+**Forgetting reference counting and cleanup.** A test can pass assertions while leaking channels, EventLoops, or `ByteBuf` instances. Always close resources and release test-owned messages.
 
-## 9. Bài tập thực hành
+## 9. Practice exercises
 
-1. Tạo server TLS loopback dùng CA kiểm thử. Viết một test handshake thành công và một test từ chối chứng chỉ không được tin cậy.
-2. Bật ALPN cho h2 và http/1.1. Xác minh client HTTP/2 nhận h2, client WebSocket truyền thống nhận http/1.1, và trường hợp không có protocol chung không khởi tạo nhầm pipeline.
-3. Cài Http2FrameCodec cùng Http2MultiplexHandler. Mở hai stream đồng thời, gửi hai request khác nhau và chứng minh response không bị trộn.
-4. Tạo test HTTP/2 với consumer đọc chậm. Quan sát flow control, hàng đợi outbound và cách ứng dụng phản ứng khi stream bị reset.
-5. Dựng WebSocket server tại /ws. Kiểm thử handshake thành công, sai path, subprotocol không phù hợp, text frame, fragmented message và close handshake.
-6. Bổ sung timeout và cleanup cho toàn bộ integration test. Chạy test lặp lại và chạy song song để phát hiện phụ thuộc cổng hoặc trạng thái dùng chung.
+1. Create a loopback TLS server using a test CA. Write one test for a successful handshake and one rejecting an untrusted certificate.
+2. Enable ALPN for `h2` and `http/1.1`. Verify an HTTP/2 client negotiates `h2`, a traditional WebSocket client negotiates `http/1.1`, and the no-common-protocol case does not misinitialize the pipeline.
+3. Install `Http2FrameCodec` with `Http2MultiplexHandler`. Open two concurrent streams, send two distinct requests, and prove responses are never mixed.
+4. Build an HTTP/2 test with a slow-reading consumer. Observe flow control, outbound queues, and how the application reacts when a stream is reset.
+5. Stand up a WebSocket server at `/ws`. Test a successful handshake, wrong path, mismatched subprotocol, text frames, fragmented messages, and close handshakes.
+6. Add timeouts and cleanup across all integration tests. Run tests repeatedly and in parallel to surface port dependencies or shared mutable state.
 
-Sau khi hoàn thành, có thể giải thích rõ mỗi assertion bảo vệ hợp đồng nào: TLS bảo vệ danh tính và phiên mã hóa, ALPN chọn giao thức ứng dụng, HTTP/2 bảo vệ cách multiplex stream và flow control, còn WebSocket bảo vệ handshake cùng vòng đời message hai chiều. Bộ test tốt phải kiểm tra cả trường hợp hợp lệ, trường hợp bị từ chối và quá trình đóng tài nguyên sau mỗi tình huống.
+Once complete, you should be able to explain clearly which contract each assertion protects: TLS protects identity and encrypted sessions, ALPN selects the application protocol, HTTP/2 protects stream multiplexing and flow control, and WebSocket protects handshakes and bidirectional message lifecycles. A strong suite tests valid cases, rejected cases, and resource teardown after every scenario.

@@ -1,254 +1,254 @@
-# Anomaly rule tuning: hiệu chỉnh quy tắc phát hiện bất thường trong nghiệp vụ
+# Anomaly rule tuning: Tuning business anomaly detection rules
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Anomaly Detection**, anomaly rule tuning là quá trình điều chỉnh điều kiện, ngưỡng, cửa sổ quan sát và cách xử lý tín hiệu để phát hiện hành vi lạm dụng nghiệp vụ với chi phí vận hành chấp nhận được.
+Within the **Anomaly Detection** chapter, anomaly rule tuning is the process of adjusting conditions, thresholds, observation windows, and signal handling to detect business logic abuse at an acceptable operational cost.
 
-Một yêu cầu có thể hợp lệ về định dạng, có token xác thực và đi qua đúng API nhưng vẫn nằm trong một chuỗi lạm dụng: liên tục yêu cầu hoàn tiền, thử nhiều mã khuyến mại, chia nhỏ giao dịch để né phê duyệt hoặc thao tác trên nhiều đối tượng bằng quyền được cấp quá rộng. Rule phát hiện bất thường giúp nhận ra các chuỗi này.
+A request may be well-formed, carry a valid authentication token, and hit the right API yet still belong to an abusive sequence: repeatedly requesting refunds, brute-forcing promotion codes, splitting transactions to evade approval, or acting across many objects using overly broad permissions. Anomaly detection rules help uncover these sequences.
 
-Trong phạm vi bảo mật logic nghiệp vụ, mục tiêu là bảo vệ quy tắc kinh doanh và giảm thiệt hại. Một hệ thống tạo nhiều cảnh báo chưa chắc bảo vệ nghiệp vụ tốt hơn.
+In business logic security, the goal is protecting business rules and reducing loss. A system generating more alerts does not necessarily protect the business better.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt điều kiện nghiệp vụ bắt buộc với ngưỡng nghi vấn được phép hiệu chỉnh.
-- Xác định đúng sự kiện, đơn vị quan sát, cửa sổ thời gian và mẫu số của một rule.
-- Đánh giá cấu hình bằng dữ liệu đã gán nhãn, backtest theo thời gian và năng lực xử lý cảnh báo.
-- Triển khai thay đổi bằng shadow, canary, theo dõi và rollback.
-- Thiết kế tình huống kiểm thử cho retry, cạnh tranh đồng thời, dữ liệu đến muộn và hành vi né ngưỡng.
+- Distinguish mandatory business conditions from tunable suspicion thresholds.
+- Define the exact events, unit of observation, time window, and denominator for a rule.
+- Evaluate configurations using labeled data, chronological backtesting, and alert-handling capacity.
+- Roll out changes via shadow mode, canary, monitoring, and rollback.
+- Design test scenarios for retries, concurrency, late-arriving data, and threshold evasion.
 
-Các con số trong bài là **giả định để học**, không phải ngưỡng áp dụng chung cho mọi hệ thống.
+The numbers in this lesson are **hypothetical for learning**, not universal thresholds for every system.
 
-## 2. Ranh giới quan trọng: invariant và anomaly rule
+## 2. Critical boundary: invariants vs. anomaly rules
 
-**Business invariant** là điều kiện phải luôn đúng khi hệ thống chấp nhận một thao tác. **Anomaly rule** là dấu hiệu cho thấy hành vi đáng được xem xét thêm.
+A **business invariant** is a condition that must always hold whenever the system accepts an operation. An **anomaly rule** is a signal indicating behavior worth further review.
 
-| Tình huống | Kiểm soát bắt buộc | Vai trò của phát hiện bất thường |
+| Scenario | Mandatory control | Role of anomaly detection |
 |---|---|---|
-| Hoàn tiền vượt số tiền được phép hoàn | Kiểm tra số dư hoàn và cập nhật nguyên tử | Phát hiện chuỗi thử yêu cầu vượt hạn mức |
-| Bỏ qua bước phê duyệt | State machine và quyền chuyển trạng thái | Phát hiện nhiều lần chuyển trạng thái thất bại |
-| Sửa giá từ trình duyệt | Máy chủ xác định giá và điều kiện ưu đãi | Nhận ra chuỗi thử giá hoặc mã giảm giá bất thường |
-| Truy cập đơn của người khác | Kiểm tra quyền theo đối tượng ở máy chủ | Nhận ra hoạt động dò nhiều mã đơn |
-| Gửi lại cùng một yêu cầu thanh toán | Idempotency và transaction | Theo dõi retry bất thường mà không nhân đôi tác động tài chính |
+| Refunding past the refundable amount | Balance check and atomic update | Detect sequences of attempts requesting over the limit |
+| Bypassing approval steps | State machine and transition authorization | Detect repeated failed transition attempts |
+| Price tampering from browser | Server determines prices and promotion eligibility | Spot unusual price or promo-code probing sequences |
+| Accessing someone else's order | Server-side object-level authorization | Detect enumeration of many order IDs |
+| Resubmitting the same payment request | Idempotency and transactions | Track unusual retries without doubling financial impact |
 
-Ví dụ, điều kiện:
+For example, the condition:
 
-> Số tiền hoàn mới không vượt quá số tiền đã thu trừ phần đã hoàn và phần đang được giữ chỗ cho yêu cầu hoàn khác.
+> A new refund amount must not exceed captured amount minus already refunded amounts and amounts currently reserved for other refund requests.
 
-phải được kiểm tra tại nơi quyết định giao dịch, với cơ chế chống cạnh tranh đồng thời phù hợp. Không được thay điều kiện này bằng “chỉ cảnh báo khi một tài khoản hoàn tiền nhiều lần”.
+must be checked where the transaction is decided, using appropriate concurrency controls. Never replace this condition with "only alert when an account refunds many times."
 
-Ngược lại, “một tài khoản có yêu cầu hoàn trên ít nhất năm đơn trong 24 giờ” chỉ là dấu hiệu nghi vấn. Một đợt giao hàng lỗi có thể khiến nhiều khách hàng hợp lệ cùng đạt điều kiện này.
+Conversely, "an account requests refunds on at least five distinct orders within 24 hours" is merely a suspicion signal. A batch of defective deliveries could cause many legitimate customers to meet this condition at once.
 
-**Tuning được phép thay đổi mức nghi vấn và cách phản ứng; không được làm yếu quyền theo đối tượng, giới hạn tiền, thứ tự phê duyệt, transaction hay idempotency.**
+**Tuning may adjust suspicion levels and response handling; it must never weaken object-level authorization, monetary limits, approval ordering, transactions, or idempotency.**
 
-## 3. Một rule gồm nhiều thành phần hơn một con số
+## 3. A rule consists of more than a single number
 
-Một quy tắc hữu ích cần trả lời đầy đủ các câu hỏi sau:
+A useful rule must fully answer the following questions:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to answer |
 |---|---|
-| Mục tiêu | Muốn phát hiện kiểu lạm dụng nào, thiệt hại xảy ra ở bước nào? |
-| Sự kiện | Đếm yêu cầu HTTP, thao tác nghiệp vụ hay thay đổi trạng thái đã được lưu? |
-| Đối tượng gộp | Theo tài khoản, tổ chức, đơn hàng, người phê duyệt hay nhóm có liên quan? |
-| Feature | Đếm đơn khác nhau, tổng tiền, tỷ lệ hay số lần đổi trạng thái? |
-| Cửa sổ | 10 phút, 24 giờ hay cả vòng đời đối tượng? Tính theo thời điểm nào? |
-| Điều kiện đủ dữ liệu | Cần tối thiểu bao nhiêu mẫu, nguồn dữ liệu có đủ mới không? |
-| Phân nhóm | Có tách khách hàng, sản phẩm hoặc quy trình có hành vi khác nhau không? |
-| Phản ứng | Ghi nhận, tạo hồ sơ, xác minh thêm hay chuyển sang bước xét duyệt? |
-| Vận hành | Ai xử lý, trong bao lâu, thay đổi được rollback thế nào? |
-| Truy vết | Rule và cấu hình phiên bản nào đã tạo ra quyết định? |
+| Objective | Which abuse pattern is targeted, and at which step does loss occur? |
+| Events | Counting HTTP requests, business operations, or persisted state changes? |
+| Aggregation entity | By account, organization, order, approver, or linked group? |
+| Feature | Counting distinct orders, total amount, ratio, or state transition count? |
+| Window | 10 minutes, 24 hours, or full object lifecycle? Measured by which timestamp? |
+| Data sufficiency | Minimum samples required, and is data source fresh enough? |
+| Segmentation | Should customers, products, or workflows with different behavior be separated? |
+| Response | Log, open case, step-up verify, or route to review? |
+| Operations | Who handles it, within what SLA, and how are changes rolled back? |
+| Traceability | Which rule and config version produced the decision? |
 
-Một rule được diễn đạt chỉ bằng “refund_rate > 0.8” chưa đủ để triển khai. Nó chưa cho biết refund_rate là tỷ lệ đơn hay tỷ lệ tiền, có tính yêu cầu bị từ chối không, có đếm lại retry không, hoặc xử lý trường hợp mẫu số bằng không thế nào.
+A rule written merely as `"refund_rate > 0.8"` is not ready for deployment. It does not state whether `refund_rate` is an order ratio or amount ratio, whether rejected requests count, whether retries recount, or how a zero denominator is handled.
 
-### 3.1. Mô tả mục tiêu bằng giả thuyết có thể kiểm chứng
+### 3.1. Expressing the objective as a testable hypothesis
 
-Ví dụ:
+Example:
 
-> Một tài khoản gửi yêu cầu hoàn phần lớn giá trị của nhiều đơn khác nhau trong thời gian ngắn có thể đang lạm dụng chính sách hoàn tiền. Cần đưa các trường hợp đạt điều kiện vào quy trình xét duyệt trước khi chi tiền nếu trạng thái nghiệp vụ còn cho phép.
+> An account requesting refunds for most of the value across multiple distinct orders within a short time may be abusing refund policy. Qualifying cases should enter a review workflow before funds are disbursed, while business state still permits.
 
-Giả thuyết này có:
+This hypothesis defines:
 
-- Một hành vi: yêu cầu hoàn phần lớn giá trị nhiều đơn.
-- Một chủ thể: tài khoản gửi yêu cầu.
-- Một khoảng thời gian: cửa sổ ngắn đã xác định.
-- Một phản ứng có thể thực hiện: xét duyệt trước khi chi tiền.
-- Một điều kiện giới hạn: quyết định phải đến trước bước không thể đảo ngược.
+- A behavior: requesting refunds for most of the value of multiple orders.
+- A subject: the requesting account.
+- A time interval: a defined short window.
+- An actionable response: review prior to payout.
+- A boundary condition: the decision must arrive before the irreversible step.
 
-Một detector bất đồng bộ nhận sự kiện sau khi tiền đã chuyển chỉ có thể hỗ trợ điều tra hoặc kiểm soát thao tác tiếp theo. Không được mô tả nó là cơ chế ngăn chính giao dịch đã hoàn tất.
+An asynchronous detector receiving events after funds have moved can only aid investigation or gate subsequent operations. Never describe it as the primary control preventing already-completed transactions.
 
-## 4. Ví dụ xuyên suốt: yêu cầu hoàn tiền trên nhiều đơn
+## 4. Running example: refund requests across multiple orders
 
-Giả sử hệ thống đã thực thi các kiểm soát nền:
+Suppose the system already enforces baseline controls:
 
-1. Máy chủ xác thực người gọi và kiểm tra quyền trên đơn hàng.
-2. State machine chỉ cho phép yêu cầu hoàn từ trạng thái hợp lệ.
-3. Máy chủ tính số tiền tối đa được hoàn từ dữ liệu tin cậy.
-4. Transaction bảo vệ việc giữ chỗ số tiền và tạo yêu cầu.
-5. Cùng một thao tác nghiệp vụ được retry sẽ trả lại kết quả đã lưu qua idempotency.
+1. The server authenticates the caller and checks object-level authorization on the order.
+2. The state machine allows refund requests only from valid states.
+3. The server computes the maximum refundable amount from trusted data.
+4. Transactions protect reserving the amount and creating the request.
+5. Retrying the same business operation returns the saved result via idempotency.
 
-Sau đó, detector quan sát các yêu cầu hoàn đã được tiếp nhận hợp lệ để tìm mẫu hành vi đáng nghi.
+Then, the detector observes validly admitted refund requests to look for suspicious behavioral patterns.
 
-### 4.1. Định nghĩa feature chính xác
+### 4.1. Exact feature definitions
 
-Tại thời điểm đánh giá `t`, xét các yêu cầu hoàn có thời điểm tiếp nhận thuộc khoảng:
+At evaluation time `t`, consider refund requests whose admission timestamp falls within:
 
 ```text
-t - 24 giờ < admitted_at <= t
+t - 24 hours < admitted_at <= t
 ```
 
-Quy ước trong ví dụ:
+Conventions in the example:
 
-- Mỗi yêu cầu được nhận diện bằng mã thao tác nghiệp vụ do máy chủ quản lý; phát lại sự kiện không tạo thêm yêu cầu.
-- Chỉ lấy yêu cầu còn hiệu lực hoặc đã hoàn thành; yêu cầu bị hủy hoặc từ chối không đóng góp vào tập này.
-- Trạng thái, số tiền và thông tin thanh toán được lấy theo cùng một mốc dữ liệu nhất quán.
-- Mỗi lần hoàn một phần hợp lệ là một thao tác riêng. Retry của cùng lần hoàn đó vẫn là cùng một thao tác.
-- Chỉ gộp các khoản tiền có cùng tiền tệ. Ví dụ này chỉ dùng VND.
+- Each request is identified by a server-managed business operation ID; event replays do not create additional requests.
+- Include only active or completed requests; cancelled or rejected requests do not enter this set.
+- State, amount, and payment info are read from the same consistent snapshot point.
+- Each valid partial refund is a distinct operation. Retries of that same partial refund remain the same operation.
+- Aggregate only amounts in the same currency. This example uses VND only.
 
-Đặt:
+Let:
 
 ```text
-S = tập mã đơn khác nhau có yêu cầu hoàn thuộc tập quan sát
+S = set of distinct order IDs with refund requests in the observation set
 
 distinct_orders_24h = |S|
 
 requested_amount_24h
-  = tổng số tiền của các yêu cầu hoàn thuộc tập quan sát,
-    sau khi khử trùng lặp thao tác
+  = sum of amounts of refund requests in the observation set,
+    after operation deduplication
 
 captured_amount_for_S
-  = tổng số tiền đã thu của các đơn thuộc S,
-    mỗi đơn chỉ được tính một lần
+  = sum of captured amounts of orders in S,
+    counting each order only once
 
 requested_share
   = requested_amount_24h / captured_amount_for_S
 ```
 
-Mẫu số phải lấy **đúng tập đơn S**. Không cộng lại toàn bộ tiền đã thu của một đơn mỗi khi đơn đó có thêm một lần hoàn một phần.
+The denominator must sum over **the exact set of orders S**. Do not re-add an order's entire captured amount each time it gets another partial refund.
 
-`requested_share` thể hiện mức tiền được yêu cầu hoàn trên tập đơn đang quan sát. Nó **không phải** tỷ lệ tất cả đơn mua của tài khoản bị hoàn, cũng không phải xác suất tài khoản gian lận.
+`requested_share` expresses the share of value requested for refund across the observed order set. It is **not** the proportion of all the account's purchased orders refunded, nor is it the probability the account is fraudulent.
 
-Một rule minh họa:
+An illustrative rule:
 
 ```text
 distinct_orders_24h >= 5
-AND captured_amount_for_S >= 2.000.000 VND
-AND requested_share >= 0,80
-=> tạo hoặc cập nhật hồ sơ xét duyệt
+AND captured_amount_for_S >= 2,000,000 VND
+AND requested_share >= 0.80
+=> create or update review case
 ```
 
-Điều kiện số đơn giảm ảnh hưởng của một trường hợp riêng lẻ. Điều kiện số tiền giảm cảnh báo có giá trị kinh tế rất nhỏ. Điều kiện tỷ lệ mô tả phần giá trị đang được yêu cầu hoàn.
+The order count condition dampens impact from a single isolated incident. The monetary exposure condition reduces low-economic-value alerts. The ratio condition captures the proportion of value being requested back.
 
-Các điều kiện này không chứng minh gian lận. Một khách hàng nhận năm sản phẩm cùng bị lỗi vẫn có thể đạt cả ba.
+These conditions do not prove fraud. A customer receiving five simultaneously defective items could meet all three.
 
-### 4.2. Khi nào không được tính ra kết quả “bình thường”?
+### 4.2. When must the system refuse to output "normal"?
 
-Không được ngầm thay dữ liệu thiếu bằng số không để rule trả về không khớp.
+Never silently substitute zero for missing data so that a rule evaluates to no match.
 
-| Vấn đề dữ liệu | Cách xử lý cần thiết |
+| Data issue | Required handling |
 |---|---|
-| Không có tiền đã thu của một đơn | Đánh dấu thiếu dữ liệu và đi theo chính sách dự phòng |
-| Mẫu số bằng không | Không chia; điều tra dữ liệu hoặc luồng nghiệp vụ |
-| Lẫn VND và USD | Tách tiền tệ hoặc áp dụng chính sách quy đổi đã được định nghĩa |
-| Snapshot tổng tiền không cùng mốc trạng thái | Xây lại snapshot trước khi kết luận |
-| Stream bị trễ quá SLO | Gắn cờ chất lượng, không coi “chưa thấy” là “không có” |
-| Tổng tiền yêu cầu lớn hơn tiền đã thu trong mô hình này | Kiểm tra feature, dữ liệu hoặc vi phạm invariant; không nâng ngưỡng để che lỗi |
+| Missing captured amount for an order | Flag missing data and follow fallback policy |
+| Zero denominator | Do not divide; investigate data or business flow |
+| Mixed VND and USD | Separate currencies or apply defined conversion policy |
+| Total amount snapshot from inconsistent state points | Rebuild snapshot before concluding |
+| Stream lagging beyond SLO | Flag quality; do not treat "not yet seen" as "none" |
+| Requested total exceeds captured in this model | Check features, data, or invariant violation; do not raise thresholds to hide bugs |
 
-Kết quả “không khớp rule” và “không đủ dữ liệu để đánh giá” phải được biểu diễn riêng.
+"Rule did not match" and "insufficient data to evaluate" must be represented as separate outcomes.
 
-## 5. Chất lượng sự kiện quyết định chất lượng tuning
+## 5. Event quality determines tuning quality
 
-Ngưỡng đẹp không bù được dữ liệu sai.
+Clean thresholds cannot compensate for bad data.
 
-### 5.1. Các trường nên có
+### 5.1. Recommended fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_id` | Nhận diện một sự kiện để chống xử lý lặp khi nhận lại |
-| `operation_id` | Nhận diện thao tác nghiệp vụ qua nhiều lần retry |
-| `account_id`, `tenant_id` | Xác định đúng chủ thể và ranh giới tổ chức |
-| `order_id` | Gộp đơn và tránh nhân mẫu số |
-| `occurred_at`, `ingested_at` | Phân biệt thời điểm nghiệp vụ với thời điểm hệ thống nhận |
-| `amount`, `currency` | Giá trị do máy chủ xác định, có tiền tệ rõ ràng |
-| `state`, `entity_version` | Hỗ trợ dựng trạng thái và bỏ qua cập nhật cũ |
-| `schema_version` | Giải thích đúng cấu trúc sự kiện qua các lần thay đổi |
-| `correlation_id` | Liên kết xử lý và điều tra theo quyền truy cập phù hợp |
+| `event_id` | Identifies an event to deduplicate redeliveries |
+| `operation_id` | Identifies a business operation across retries |
+| `account_id`, `tenant_id` | Identifies exact principal and organizational boundary |
+| `order_id` | Groups orders and prevents denominator inflation |
+| `occurred_at`, `ingested_at` | Distinguishes business timestamp from system receipt time |
+| `amount`, `currency` | Server-determined value with explicit currency |
+| `state`, `entity_version` | Supports state reconstruction and ignoring stale updates |
+| `schema_version` | Interprets event structure across changes |
+| `correlation_id` | Links processing and investigation under appropriate access control |
 
-`event_id` và `operation_id` giải quyết hai vấn đề khác nhau. Một thao tác có thể phát nhiều sự kiện trạng thái; một sự kiện có thể được chuyển đến nhiều lần.
+`event_id` and `operation_id` solve two distinct problems. One operation can emit multiple state events; one event can be delivered multiple times.
 
-Chỉ dựa vào idempotency key do người gọi gửi là chưa đủ. Hệ thống phải gắn key với chủ thể, loại thao tác và nội dung yêu cầu theo hợp đồng API; dùng lại key với nội dung khác phải được xử lý rõ ràng. Khi cần chống lặp ở cấp nghiệp vụ, phải có định danh hoặc ràng buộc nghiệp vụ tương ứng ở máy chủ.
+Relying solely on caller-supplied idempotency keys is insufficient. The system must bind keys to principal, operation type, and request content per API contract; reusing a key with different content must be handled explicitly. When business-level deduplication is needed, enforce corresponding server-side identifiers or constraints.
 
-### 5.2. Nguồn sự thật và độ tin cậy
+### 5.2. Sources of truth and trustworthiness
 
-Không lấy giá, chủ sở hữu đơn hoặc vai trò phê duyệt từ payload trình duyệt làm sự thật. Những trường này phải được xác định hoặc kiểm chứng từ hệ thống có thẩm quyền.
+Never take prices, order ownership, or approval roles from browser payloads as truth. These fields must be determined or verified from authoritative systems.
 
-Nếu phát sự kiện từ giao dịch cơ sở dữ liệu, có thể dùng transactional outbox để gắn thay đổi nghiệp vụ với việc ghi sự kiện cần phát. Consumer vẫn cần xử lý nhận lại và cập nhật sai thứ tự.
+When emitting events from database transactions, a transactional outbox links business changes to recording events to publish. Consumers still need to handle redeliveries and out-of-order updates.
 
-Thiết kế truy vết cần đủ để giải thích quyết định nhưng hạn chế dữ liệu nhạy cảm. Không đưa token, thông tin thẻ hoặc toàn bộ payload khách hàng vào cảnh báo. Quyền xem hồ sơ và thời hạn giữ dữ liệu phải phù hợp mục đích xử lý.
+Traceability designs should provide enough detail to explain decisions while minimizing sensitive data. Never put tokens, card numbers, or full customer payloads into alerts. Case access permissions and retention must fit the processing purpose.
 
-### 5.3. Event time, cửa sổ và sự kiện đến muộn
+### 5.3. Event time, windows, and late-arriving events
 
-Nếu yêu cầu xảy ra lúc 10:00 nhưng đến detector lúc 10:07, dùng `ingested_at` thay `occurred_at` có thể làm thay đổi cửa sổ và kết quả.
+If a request happens at 10:00 yet reaches the detector at 10:07, using `ingested_at` instead of `occurred_at` can alter window membership and outcomes.
 
-Cần quy định:
+Specify:
 
-- Cửa sổ tính theo event time hay processing time.
-- Độ trễ được chấp nhận trước khi đóng kết quả.
-- Sự kiện đến muộn sẽ cập nhật hồ sơ, tạo bổ sung hay chỉ dùng cho đối soát.
-- Cách giữ lịch sử phiên bản quyết định khi tính lại.
+- Whether windows use event time or processing time.
+- Allowable lag before closing window results.
+- Whether late events update cases, emit supplements, or serve reconciliation only.
+- How decision version history is kept upon recomputation.
 
-Watermark chỉ thể hiện giả định tiến độ của luồng theo cấu hình; nó không bảo đảm rằng mọi sự kiện trong thực tế đã đến.
+Watermarks only express configured stream progress assumptions; they do not guarantee all real-world events have arrived.
 
-Với tác vụ chặn tức thời, không thể chờ vô hạn để đủ dữ liệu. Vì vậy, kiểm soát bắt buộc phải dựa vào trạng thái giao dịch có thẩm quyền; detector bổ sung tín hiệu theo ngân sách độ trễ của hệ thống.
+For synchronous blocking actions, you cannot wait indefinitely for complete data. Mandatory controls must therefore rely on authoritative transaction state; detectors add signals within the system's latency budget.
 
-## 6. Chọn đúng đơn vị gộp và baseline
+## 6. Choosing the right aggregation unit and baseline
 
-### 6.1. Một ngưỡng toàn hệ thống thường quá thô
+### 6.1. A single system-wide threshold is usually too coarse
 
-Các nhóm có hành vi hợp lệ khác nhau:
+Groups have different legitimate behaviors:
 
-- Người mua cá nhân và tài khoản mua hàng cho doanh nghiệp.
-- Khách hàng mới và khách hàng có lịch sử ổn định.
-- Ngành hàng có tỷ lệ trả hàng thấp và ngành hàng cho phép đổi nhiều.
-- Ngày thường và đợt thu hồi sản phẩm.
-- Người tự thao tác và nhân viên được ủy quyền xử lý hàng loạt.
+- Individual shoppers vs. bulk corporate buyers.
+- New customers vs. customers with stable history.
+- Categories with low return rates vs. categories with frequent exchanges.
+- Regular days vs. product recall periods.
+- Self-service users vs. authorized staff processing bulk queues.
 
-Phân nhóm, hay cohort, giúp so sánh những hành vi tương đồng. Tuy nhiên, chỉ nên tách nhóm khi có lý do nghiệp vụ, đủ dữ liệu và khả năng duy trì.
+Segmentation, or cohorts, compares similar behaviors. However, only split cohorts when there is a clear business reason, sufficient data, and maintainability.
 
-Một cohort quá nhỏ có thể tạo baseline thiếu ổn định. Khi thiếu dữ liệu, dùng cấu hình dự phòng đã được thẩm định và đánh dấu mức tin cậy; không mặc định coi tài khoản mới là an toàn.
+An overly small cohort yields unstable baselines. When data is sparse, fall back to a vetted baseline and flag confidence; never default to treating new accounts as safe.
 
-### 6.2. Đừng để đối tượng tự chọn cohort có đặc quyền
+### 6.2. Never let subjects pick privileged cohorts
 
-Nếu “tài khoản doanh nghiệp” được áp ngưỡng cao hơn, thuộc tính đó cần đến từ dữ liệu được kiểm soát. Không dùng trường tự khai trong request để quyết định ngưỡng.
+If "enterprise accounts" receive higher thresholds, that attribute must come from controlled data. Never use a self-reported field in the request to choose thresholds.
 
-Tương tự, một người đã chiếm tài khoản lâu năm không trở nên an toàn chỉ vì tuổi tài khoản lớn. Các tín hiệu về thay đổi quyền, phương thức nhận tiền hoặc thông tin xác thực có thể cần được kết hợp ở các rule khác.
+Likewise, an account hijacker taking over a long-standing account does not become safe merely due to account age. Signals on permission changes, payout methods, or credential updates may need to be combined in other rules.
 
-### 6.3. Baseline cần có nguồn và phiên bản
+### 6.3. Baselines require provenance and versioning
 
-Khi dùng phân vị như P95 hoặc P99:
+When using percentiles like P95 or P99:
 
-1. Chọn quần thể tham chiếu và khoảng thời gian rõ ràng.
-2. Loại hoặc đánh dấu sự cố, chiến dịch và dữ liệu đã biết có lạm dụng.
-3. Kiểm tra phân phối theo cohort và theo mùa vụ.
-4. Đặt giới hạn cho mức tăng ngưỡng tự động.
-5. Theo dõi việc ngưỡng thay đổi và yêu cầu xét duyệt khi vượt biên.
+1. Select a clear reference population and time horizon.
+2. Exclude or tag incidents, campaigns, and known abuse data.
+3. Inspect distributions by cohort and seasonality.
+4. Cap automatic threshold increases.
+5. Monitor threshold shifts and require review when crossing bounds.
 
-Phân vị cao không có nghĩa là “xác suất gian lận cao”. Trong dữ liệu nhiều giá trị bằng nhau, nó cũng không bảo đảm một tỷ lệ cảnh báo cố định.
+A high percentile does not mean "high fraud probability." In data with many tied values, it also does not guarantee a fixed alert rate.
 
-Nếu liên tục học từ toàn bộ dữ liệu mới mà không kiểm soát, một đợt lạm dụng kéo dài có thể làm baseline tăng lên và khiến rule bớt nhạy.
+Continuously learning from all new data without controls lets a prolonged abuse wave push the baseline upward and dull rule sensitivity.
 
-## 7. Đánh giá bằng nhãn và chi phí nghiệp vụ
+## 7. Evaluating with labels and business costs
 
-### 7.1. Chọn đơn vị đánh giá trước khi tính chỉ số
+### 7.1. Choose the evaluation unit before computing metrics
 
-Ví dụ, đơn vị đánh giá là một **hồ sơ tài khoản cần điều tra**. Khi đó, mười cảnh báo của cùng hồ sơ không được tính thành mười lần phát hiện độc lập.
+Suppose the evaluation unit is an **account case needing investigation**. Ten alerts on the same case must not count as ten independent detections.
 
-Ngược lại, nếu đánh giá theo giao dịch, phải nói rõ vì sao cùng một tài khoản có thể xuất hiện ở nhiều đơn vị và cách tính thiệt hại để không cộng trùng.
+Conversely, if evaluating per transaction, explain why the same account can appear in multiple units and how loss is computed to avoid double counting.
 
-Các khái niệm:
+Definitions:
 
-- **True positive (TP):** rule phát hiện một đơn vị được xác minh có lạm dụng.
-- **False positive (FP):** rule phát hiện nhưng đơn vị được xác minh là hợp lệ.
-- **False negative (FN):** đơn vị có lạm dụng nhưng rule bỏ sót.
-- **True negative (TN):** đơn vị hợp lệ và rule không phát hiện.
+- **True positive (TP):** rule flags a unit verified as abusive.
+- **False positive (FP):** rule flags a unit verified as legitimate.
+- **False negative (FN):** abusive unit missed by the rule.
+- **True negative (TN):** legitimate unit not flagged by the rule.
 
 ```text
 Precision = TP / (TP + FP)
@@ -256,198 +256,198 @@ Recall    = TP / (TP + FN)
 FPR       = FP / (FP + TN)
 ```
 
-FPR không bằng `1 - Precision`: hai chỉ số có mẫu số khác nhau.
+FPR does not equal `1 - Precision`: the two metrics have different denominators.
 
-### 7.2. Ví dụ so sánh hai cấu hình
+### 7.2. Example comparing two configurations
 
-Giả sử tập đánh giá có 10.000 hồ sơ đã có nhãn đủ tin cậy, gồm 100 hồ sơ lạm dụng và 9.900 hồ sơ hợp lệ. Nhãn được xác định từ bằng chứng độc lập với việc rule có cảnh báo hay không.
+Suppose an evaluation set has 10,000 reliably labeled cases, consisting of 100 abusive cases and 9,900 legitimate cases. Labels come from evidence independent of whether the rule fired.
 
-| Chỉ số | Cấu hình A: nhạy hơn | Cấu hình B: chặt hơn |
+| Metric | Config A: more sensitive | Config B: stricter |
 |---|---:|---:|
 | TP | 80 | 60 |
 | FP | 320 | 60 |
 | FN | 20 | 40 |
-| TN | 9.580 | 9.840 |
-| Tổng hồ sơ cảnh báo | 400 | 120 |
+| TN | 9,580 | 9,840 |
+| Total alerted cases | 400 | 120 |
 | Precision | 20% | 50% |
 | Recall | 80% | 60% |
-| FPR | khoảng 3,23% | khoảng 0,61% |
+| FPR | approx. 3.23% | approx. 0.61% |
 
-B có precision tốt hơn nhưng bỏ sót thêm 20 hồ sơ lạm dụng. Không thể quyết định chỉ từ một chỉ số.
+B achieves higher precision yet misses 20 more abusive cases. You cannot decide from a single metric alone.
 
-Giả sử:
+Assume:
 
-- Mỗi hồ sơ cần 5 phút xét duyệt.
-- Mỗi hồ sơ lạm dụng bị bỏ sót gây thiệt hại trung bình 500.000 VND.
-- Chi phí nhân sự quy đổi là 2.000 VND/phút.
+- Each case takes 5 minutes to review.
+- Each missed abusive case causes an average loss of 500,000 VND.
+- Staffing cost translates to 2,000 VND/minute.
 
-Ước tính đơn giản cho cùng tập đánh giá:
+Simple estimate on the same evaluation set:
 
 ```text
 A:
-  Chi phí xét duyệt = 400 × 5 × 2.000 = 4.000.000 VND
-  Thiệt hại bỏ sót  = 20 × 500.000    = 10.000.000 VND
-  Tổng             = 14.000.000 VND
+  Review cost = 400 × 5 × 2,000 = 4,000,000 VND
+  Missed loss = 20 × 500,000    = 10,000,000 VND
+  Total       = 14,000,000 VND
 
 B:
-  Chi phí xét duyệt = 120 × 5 × 2.000 = 1.200.000 VND
-  Thiệt hại bỏ sót  = 40 × 500.000    = 20.000.000 VND
-  Tổng             = 21.200.000 VND
+  Review cost = 120 × 5 × 2,000 = 1,200,000 VND
+  Missed loss = 40 × 500,000    = 20,000,000 VND
+  Total       = 21,200,000 VND
 ```
 
-Theo giả định này, A có tổng chi phí thấp hơn dù precision kém hơn. Nhưng A cũng cần 2.000 phút xét duyệt, so với 600 phút của B. Nếu hàng đợi không đủ năng lực, hiệu quả ngăn thiệt hại của A có thể giảm vì hồ sơ được xử lý quá muộn.
+Under these assumptions, A has lower total cost despite lower precision. Yet A also demands 2,000 review minutes versus B's 600 minutes. If the review queue lacks capacity, A's loss-prevention effectiveness drops because cases get handled too late.
 
-Mô hình trên chưa tính tổn thất của trường hợp đã phát hiện nhưng vẫn không ngăn được, thời gian chờ của khách hợp lệ, khiếu nại, tổn thất uy tín hoặc sự khác biệt về giá trị từng vụ. Khi triển khai thật, cần đưa các yếu tố liên quan vào mục tiêu lựa chọn.
+The model above omits losses on detected cases that still weren't stopped in time, wait times for legitimate customers, complaints, reputational damage, or per-case value variance. In production, fold relevant factors into the selection objective.
 
-### 7.3. Cảnh báo thiên lệch nhãn
+### 7.3. Beware of label bias
 
-Nếu chỉ điều tra các trường hợp có cảnh báo, ta không biết đầy đủ FN. Không thể lấy số trường hợp gian lận đã phát hiện làm toàn bộ gian lận thực tế để tính recall.
+If you only investigate alerted cases, you do not know the full FN count. You cannot treat detected fraud cases as all actual fraud when computing recall.
 
-Các cách cải thiện:
+Ways to improve:
 
-- Lấy mẫu kiểm tra trong nhóm không cảnh báo theo kế hoạch có kiểm soát.
-- Kết hợp kết quả hậu kiểm, khiếu nại và đối soát đã xác minh.
-- Chờ đủ thời gian để nhãn trưởng thành theo loại nghiệp vụ.
-- Tách “chưa xác minh” khỏi “hợp lệ”.
-- Ghi nhận xác suất lấy mẫu nếu cần ước lượng cho toàn quần thể.
+- Sample non-alerted traffic for inspection on a controlled schedule.
+- Incorporate post-audit outcomes, customer disputes, and verified reconciliations.
+- Wait long enough for labels to mature per business type.
+- Keep "unverified" separate from "legitimate."
+- Record sampling probabilities when estimating population-wide metrics.
 
-Kết quả “nhân viên đã đóng cảnh báo” cũng không tự động đồng nghĩa với nhãn hợp lệ. Cần có lý do kết luận và bằng chứng.
+"Agent closed the alert" also does not automatically mean a legitimate label. Require documented reasoning and evidence.
 
-## 8. Quy trình tuning có thể lặp lại
+## 8. A repeatable tuning process
 
-### Bước 1: Chốt mục tiêu và giới hạn vận hành
+### Step 1: Lock down the objective and operational limits
 
-Ví dụ:
+Example:
 
-> Giảm thiệt hại do lạm dụng hoàn tiền, với giới hạn 150 hồ sơ mới mỗi ngày và thời gian chờ xét duyệt nằm trong SLO đã thống nhất.
+> Reduce loss from refund abuse, bounded by at most 150 new cases per day and review wait times within the agreed SLO.
 
-Chỉ đặt “tăng precision” có thể khiến người vận hành nâng ngưỡng đến mức gần như không phát hiện gì. Chỉ đặt “tăng recall” có thể làm hàng đợi không xử lý nổi.
+Setting only "increase precision" may push operators to raise thresholds until almost nothing is detected. Setting only "increase recall" can overwhelm the review queue.
 
-### Bước 2: Lưu cấu hình hiện tại làm mốc so sánh
+### Step 2: Save the current configuration as a comparison benchmark
 
-Ghi lại:
+Record:
 
-- Phiên bản rule, định nghĩa feature và cohort.
-- Khoảng thời gian đánh giá.
-- Tình trạng dữ liệu và phiên bản nhãn.
-- Chỉ số phát hiện, khối lượng hồ sơ, thời gian xử lý và tác động khách hàng.
+- Rule version, feature definition, and cohort definition.
+- Evaluation time range.
+- Data health and label version.
+- Detection metrics, case volume, handling time, and customer impact.
 
-Nếu feature đã đổi nghĩa, không nên coi kết quả là thay đổi ngưỡng đơn thuần.
+If the feature changed semantics, do not treat results as a simple threshold tweak.
 
-### Bước 3: Tạo một số cấu hình ứng viên có lý do
+### Step 3: Create a small set of justified candidate configs
 
-Ví dụ:
+Example:
 
-| Ứng viên | Số đơn tối thiểu | Mức tiền tối thiểu | Tỷ lệ tối thiểu | Giả thuyết |
+| Candidate | Min distinct orders | Min captured amount | Min ratio | Hypothesis |
 |---|---:|---:|---:|---|
-| C0 | 5 | 2.000.000 VND | 0,80 | Cấu hình tham chiếu |
-| C1 | 7 | 2.000.000 VND | 0,80 | Giảm cảnh báo do vài đơn nhỏ |
-| C2 | 5 | 2.000.000 VND | 0,90 | Tập trung trường hợp gần hoàn toàn bộ |
-| C3 | 5 | 5.000.000 VND | 0,80 | Ưu tiên hồ sơ có giá trị kinh tế lớn |
+| C0 | 5 | 2,000,000 VND | 0.80 | Reference config |
+| C1 | 7 | 2,000,000 VND | 0.80 | Reduce alerts from a few small orders |
+| C2 | 5 | 2,000,000 VND | 0.90 | Focus on near-full-refund cases |
+| C3 | 5 | 5,000,000 VND | 0.80 | Prioritize higher economic value cases |
 
-Có thể khảo sát nhiều chiều trên dữ liệu ngoại tuyến, nhưng khi đưa vào vận hành nên giữ thay đổi đủ hẹp để giải thích được nguyên nhân.
+You can explore many dimensions offline, yet when deploying to production keep changes narrow enough to explain cause and effect.
 
-### Bước 4: Backtest theo thời gian
+### Step 4: Chronological backtest
 
-Chia dữ liệu thành giai đoạn xác lập baseline, giai đoạn chọn cấu hình và giai đoạn kiểm tra giữ lại theo thứ tự thời gian.
+Split data chronologically into baseline-building, config-selection, and held-out evaluation periods.
 
-Không chia ngẫu nhiên từng dòng nếu dữ liệu có chuỗi theo tài khoản, các sự kiện cùng hồ sơ hoặc nhiều bản ghi của cùng giao dịch. Cách chia đó có thể làm rò rỉ thông tin và khiến kết quả lạc quan.
+Never randomly shuffle row by row when data contains account sequences, events from the same case, or multiple rows of the same transaction. Random splits leak information and yield overly optimistic results.
 
-Replay phải mô phỏng điều kiện detector đã biết tại từng thời điểm:
+Replays must simulate what the detector actually knew at each point in time:
 
-- Trạng thái và dữ liệu sẵn có lúc đó.
-- Độ trễ, nhận lại và sai thứ tự của sự kiện.
-- Lịch sử đủ dài trước điểm bắt đầu để làm ấm cửa sổ.
-- Phiên bản rule, danh sách ngoại lệ và cohort có hiệu lực lúc đó.
-- Chính sách nhóm cảnh báo và thời gian hạn chế thông báo lặp.
+- State and data available at that moment.
+- Event lag, redeliveries, and out-of-order arrival.
+- Sufficient warm-up history before the evaluation start.
+- Rule version, allowlists, and cohorts active then.
+- Alert grouping policies and repeat-notification suppression windows.
 
-Có thể dùng nhãn hậu kiểm để chấm kết quả, nhưng không được dùng nhãn tương lai hoặc trạng thái được cập nhật trong tương lai để xây feature quá khứ.
+Post-hoc labels may score outcomes, but future labels or future state updates must never build past features.
 
-### Bước 5: Đọc các trường hợp sai cụ thể
+### Step 5: Inspect concrete error cases
 
-Với FP, phân biệt:
+For FPs, distinguish:
 
-- Khác biệt hành vi hợp lệ của một cohort.
-- Sự cố nghiệp vụ như hàng lỗi hàng loạt.
-- Retry hoặc sự kiện bị tính trùng.
-- Thiếu mẫu số hoặc gộp sai đơn.
-- Rule đúng tín hiệu nhưng phản ứng quá mạnh.
+- Legitimate behavioral differences of a cohort.
+- Business incidents such as a batch of defective goods.
+- Retries or double-counted events.
+- Missing denominators or mis-grouped orders.
+- Rule flagged the right signal yet response was overly aggressive.
 
-Với FN, xem:
+For FNs, examine:
 
-- Hành vi chỉ nằm dưới ngưỡng hiện tại.
-- Chia nhỏ thao tác qua nhiều cửa sổ.
-- Chuyển qua nhiều tài khoản hoặc đối tượng.
-- Tận dụng bước phê duyệt chưa được bảo vệ đúng.
-- Detector nhận dữ liệu sau thời điểm còn có thể ngăn thiệt hại.
+- Behavior sitting just below current thresholds.
+- Splitting actions across multiple windows.
+- Spreading across multiple accounts or objects.
+- Exploiting an unprotected approval step.
+- Detector receiving data too late to prevent loss.
 
-Lỗi invariant, quyền hoặc transaction phải được sửa tại kiểm soát tương ứng. Không cố giải quyết bằng việc tinh chỉnh detector.
+Invariant, authorization, or transaction bugs must be fixed in those respective controls. Never try to patch them by tuning the detector.
 
-### Bước 6: Kiểm tra trên giai đoạn chưa dùng để chọn ngưỡng
+### Step 6: Validate on data not used to pick thresholds
 
-Đánh giá cấu hình đã chọn trên phần dữ liệu giữ lại. Nếu tiếp tục sửa theo phần này, cần một phần kiểm tra độc lập mới hoặc đánh giá triển khai có kiểm soát.
+Evaluate the chosen config on the held-out period. If you iterate further based on that held-out data, you need a fresh independent holdout or controlled rollout evaluation.
 
-Báo cáo theo cohort và nhóm giá trị thiệt hại. Chỉ số tổng thể tốt có thể che việc bỏ sót nhiều ở nhóm giao dịch lớn.
+Report metrics by cohort and loss-value tier. Strong overall metrics can hide high miss rates on large transactions.
 
-## 9. Điều chỉnh phản ứng và quản lý nhiễu
+## 9. Adjusting responses and managing noise
 
-### 9.1. Phân tầng hành động
+### 9.1. Tiered actions
 
-| Mức xử lý | Ví dụ sử dụng |
+| Action tier | Example use |
 |---|---|
-| Ghi nhận | Rule mới cần quan sát chất lượng tín hiệu |
-| Tạo hoặc bổ sung hồ sơ | Cần người điều tra chuỗi hành vi |
-| Xác minh bổ sung | Cần chứng minh thêm quyền hoặc ý định thao tác |
-| Chuyển sang xét duyệt | Tác động tài chính còn đang chờ quyết định |
-| Từ chối theo chính sách | Có điều kiện và thẩm quyền từ chối đã được xác lập |
+| Log | New rule needing signal quality observation |
+| Create or enrich case | Need a human to investigate action sequence |
+| Step-up verification | Need extra proof of authorization or intent |
+| Route to review | Financial impact still awaiting decision |
+| Policy-based reject | Established rejection conditions and authority exist |
 
-Chuyển sang xét duyệt phải là một chuyển trạng thái nghiệp vụ hợp lệ, có quyền thực hiện và có audit. Một cảnh báo không được tùy ý ghi đè trạng thái giao dịch.
+Routing to review must be a valid, authorized, and audited business state transition. An alert must never arbitrarily overwrite transaction state.
 
-Nếu detector và hệ thống hoàn tiền chạy tách biệt, lệnh yêu cầu xét duyệt có thể đến lặp hoặc đến sau khi trạng thái đã đổi. Bên nhận phải thực thi idempotency và kiểm tra trạng thái hiện tại trước khi chuyển.
+If the detector and refund system run separately, a review command may arrive twice or arrive after state has already moved. The receiver must enforce idempotency and verify current state before transitioning.
 
-### 9.2. Nhóm cảnh báo và hạn chế thông báo lặp
+### 9.2. Grouping alerts and suppressing duplicate notifications
 
-Một tài khoản đã có hồ sơ mở không nhất thiết cần thêm một hồ sơ cho mỗi sự kiện mới. Có thể nhóm theo:
+An account with an open case does not necessarily need a brand-new case for every new event. You can group by:
 
 ```text
 tenant_id + account_id + rule_family + review_episode
 ```
 
-`review_episode` phải có quy tắc mở, đóng và mở lại rõ ràng. Trong cùng đợt điều tra, vẫn lưu và cập nhật bằng chứng mới.
+`review_episode` must have explicit open, close, and reopen rules. Within the same investigation episode, continue saving and updating new evidence.
 
-Phân biệt:
+Distinguish:
 
-- **Khử trùng lặp xử lý:** cùng một sự kiện hoặc thao tác không làm feature tăng hai lần.
-- **Nhóm hồ sơ:** nhiều tín hiệu liên quan được đưa về một hồ sơ.
-- **Cooldown:** giảm số lần gửi thông báo.
-- **Dừng đánh giá:** ngừng nhìn thấy tín hiệu mới; đây thường là hậu quả không mong muốn.
+- **Processing deduplication:** the same event or operation never increments features twice.
+- **Case grouping:** related signals roll up into one case.
+- **Cooldown:** reducing notification frequency.
+- **Halting evaluation:** stopping detection of new signals; usually an unintended consequence.
 
-Cooldown không được che một đợt tăng mạnh về giá trị, một đối tượng mới có rủi ro cao hoặc hành vi vi phạm kiểm soát bắt buộc.
+Cooldowns must not mask a sudden value spike, a new high-risk object, or a mandatory control violation.
 
 ### 9.3. Hysteresis
 
-Nếu hồ sơ được mở khi điểm vượt ngưỡng rồi đóng ngay khi điểm giảm rất ít, trạng thái có thể dao động liên tục.
+If a case opens when a score crosses a threshold and closes immediately upon a tiny dip, state can oscillate rapidly.
 
-Ví dụ, đối với một chỉ số đã được định nghĩa:
+For example, on a defined metric:
 
-- Mở hồ sơ khi chỉ số đạt từ 0,80.
-- Chỉ coi tín hiệu đã hạ khi xuống dưới 0,60 và không có bằng chứng nghiêm trọng mới trong khoảng thời gian đã quy định.
+- Open a case when the metric reaches 0.80.
+- Consider the signal subsided only when it drops below 0.60 with no severe new evidence over a defined period.
 
-Đó là hysteresis: điều kiện vào và ra khác nhau. Việc tự đóng hồ sơ hay gỡ xét duyệt vẫn phải tuân theo quy trình nghiệp vụ; chỉ số giảm không có nghĩa vụ việc đã được giải quyết.
+That is hysteresis: distinct entry and exit conditions. Actually closing a case or clearing review still follows business workflow; a dropping metric alone does not mean the case is resolved.
 
-### 9.4. Ngoại lệ có kiểm soát
+### 9.4. Controlled exceptions
 
-Một ngoại lệ hợp lý cần có chủ sở hữu, lý do, phạm vi, thời hạn và lịch sử thay đổi.
+A sound exception requires an owner, reason, scope, expiration, and change history.
 
-Ví dụ, một đợt thu hồi sản phẩm có thể cần quy trình xử lý riêng cho các đơn bị ảnh hưởng. Không nên đưa mọi tài khoản liên quan vào danh sách miễn kiểm tra vĩnh viễn.
+For instance, a product recall may require a dedicated handling flow for affected orders. Do not place all involved accounts on a permanent exemption list.
 
-Ngoại lệ chỉ được tác động đến rule hoặc cách xử lý đã xác định. Nó không cấp quyền truy cập đơn của người khác và không cho phép hoàn vượt tiền.
+Exceptions may only affect the specified rule or handling path. They never grant access to another user's orders and never permit refunding past captured funds.
 
-## 10. Minh họa evaluator bằng Java
+## 10. Illustrating the evaluator in Java
 
-Ví dụ sau tập trung vào phần đánh giá một snapshot đã được chuẩn bị. Nó không xây stream processor, không cập nhật giao dịch và không chuyển tiền.
+The following example focuses on evaluating a prepared snapshot. It does not build a stream processor, update transactions, or move money.
 
-`windowReady` biểu thị snapshot đạt hợp đồng về độ mới và tiến độ dữ liệu đã thống nhất. Nó không phải bằng chứng tuyệt đối rằng sẽ không có sự kiện đến muộn.
+`windowReady` indicates the snapshot meets the agreed freshness and data-progress contract. It is not an absolute guarantee that no late event will ever arrive.
 
 ```java
 import java.math.BigDecimal;
@@ -531,7 +531,7 @@ public final class RefundAnomalyRule {
         }
 
         // requested / captured >= threshold
-        // So sanh bang phep nhan de khong lam tron ty le.
+        // Compare via multiplication to avoid rounding the ratio.
         BigDecimal requiredAmount =
                 captured.multiply(config.minRequestedShare());
 
@@ -545,7 +545,7 @@ public final class RefundAnomalyRule {
 }
 ```
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 var config = new RefundAnomalyRule.Config(
@@ -565,23 +565,23 @@ var decision = RefundAnomalyRule.evaluate(config, facts);
 // outcome = REVIEW; requested_share = 0.90
 ```
 
-Những điểm cần giữ khi tích hợp:
+Points to maintain during integration:
 
-- `NO_MATCH` chỉ nghĩa là không khớp rule này; không phải lệnh cho phép hoàn tiền.
-- `REVIEW` là yêu cầu đi theo chính sách xét duyệt, không phải kết luận gian lận.
-- `DATA_ISSUE` phải đi theo chính sách dự phòng riêng, có đo lường.
-- Snapshot trống cần được biểu diễn rõ ở tầng dựng feature. Trong ví dụ, snapshot không có khoản thu dương được trả về `DATA_ISSUE`, không thực hiện phép chia.
-- `BigDecimal` nhận giá trị từ chuỗi hoặc kiểu số tiền chính xác; tránh tạo số tiền qua `double`.
-- Hàm giả định việc lọc trạng thái, chọn cửa sổ, gộp đúng tập đơn và khử trùng lặp đã được thực hiện đúng.
-- Kiểm tra nhất quán của snapshot không thay thế invariant trong transaction hoàn tiền.
+- `NO_MATCH` only means this rule did not match; it is not an authorization to refund.
+- `REVIEW` is a request to follow the review policy, not a fraud conclusion.
+- `DATA_ISSUE` must route to a dedicated fallback policy with measurement.
+- Empty snapshots must be represented explicitly in the feature-building layer. In the example, a snapshot without positive captured amount returns `DATA_ISSUE` without dividing.
+- `BigDecimal` receives values from strings or exact monetary types; avoid constructing monetary values via `double`.
+- The function assumes state filtering, window selection, order-set grouping, and deduplication have already been performed accurately.
+- Snapshot consistency checks do not replace invariants inside the refund transaction.
 
-Ví dụ dùng cú pháp record của Java 17. Một triển khai thực tế cần giới hạn kích thước và độ phức tạp của dữ liệu đầu vào trước khi thực hiện tổng hợp.
+The example uses Java 17 record syntax. A production implementation must bound input size and complexity before running aggregations.
 
-## 11. Triển khai cấu hình và rollback
+## 11. Configuration rollout and rollback
 
-### 11.1. Cấu hình phải có phiên bản
+### 11.1. Configurations must be versioned
 
-Có thể mô tả cấu hình triển khai như sau:
+A deployment configuration may look like:
 
 ```yaml
 rule_id: refund-concentration
@@ -597,135 +597,135 @@ action_policy: manual-review-v2
 owner: refund-risk-team
 ```
 
-Đây là ví dụ cấu hình detector, không phải metadata của bài học.
+This is a detector configuration example, not lesson metadata.
 
-Mỗi quyết định nên truy được rule, feature và chính sách hành động đã dùng. Trước khi kích hoạt, kiểm tra miền giá trị, field bắt buộc và sự tương thích giữa các phiên bản.
+Every decision should trace back to the rule, feature, and action policy used. Before activation, validate value domains, required fields, and compatibility across versions.
 
-Nếu đổi cách định nghĩa feature, chỉ rollback ngưỡng có thể không khôi phục hành vi cũ. Kế hoạch rollback phải tính cả schema, trạng thái cửa sổ và khả năng đọc feature phiên bản trước.
+If a feature definition changed, rolling back thresholds alone may not restore old behavior. Rollback plans must cover schemas, window state, and ability to read the previous feature version.
 
-### 11.2. Shadow
+### 11.2. Shadow mode
 
-Chạy ứng viên trên dữ liệu thực nhưng chỉ ghi kết quả so sánh. Các kiểm soát đang hoạt động vẫn thực thi như hiện tại.
+Run the candidate on live data while only logging comparison results. Active controls continue enforcing as before.
 
-Quan sát:
+Observe:
 
-- Số hồ sơ mới sau khi nhóm.
-- Các trường hợp chỉ rule cũ phát hiện hoặc chỉ ứng viên phát hiện.
-- Phân bố theo cohort và giá trị tiền.
-- Tỷ lệ snapshot thiếu hoặc trễ.
-- Ước tính khối lượng xét duyệt và ảnh hưởng đến khách hàng.
+- New case count after grouping.
+- Cases caught only by the old rule or only by the candidate.
+- Breakdown by cohort and monetary tier.
+- Rate of missing or late snapshots.
+- Estimated review workload and customer impact.
 
-Shadow không tự tạo được nhãn phản thực tế: nếu ứng viên có hành động khác, hành vi sau đó của khách hàng cũng có thể khác. Cần kết hợp đánh giá bằng chứng và triển khai có kiểm soát.
+Shadow mode cannot produce counterfactual labels: if the candidate acted differently, subsequent customer behavior might also differ. Combine evidence inspection with controlled rollout.
 
 ### 11.3. Canary
 
-Chọn một tập nhỏ bằng tiêu chí ổn định, ví dụ băm `tenant_id + account_id`, để một chủ thể không đổi cấu hình giữa các lần retry.
+Select a small slice using stable criteria—such as hashing `tenant_id + account_id`—so an entity does not flip configurations across retries.
 
-Chọn đơn vị canary phù hợp phạm vi tác động. Nếu tài khoản liên quan chặt chẽ trong cùng tổ chức, việc chia riêng từng tài khoản có thể gây nhiễu; cần cân nhắc gán theo tổ chức.
+Choose a canary unit matching the blast radius. If accounts within an organization interact closely, splitting individual accounts can cause noise; consider assigning by organization.
 
-Chỉ bật hành động mới trong phạm vi canary đã xác định. Các kiểm soát bắt buộc luôn có hiệu lực.
+Enable new actions only within the defined canary scope. Mandatory controls remain active everywhere.
 
-Điều kiện dừng hoặc rollback có thể gồm:
+Stop or rollback conditions may include:
 
-- Khối lượng hồ sơ vượt năng lực xử lý.
-- Thời gian chờ hoặc khiếu nại của khách hợp lệ tăng vượt giới hạn.
-- Mức bỏ sót hoặc thiệt hại vượt phạm vi chấp nhận.
-- Độ trễ detector, tỷ lệ lỗi hoặc chất lượng feature không đạt SLO.
+- Case volume exceeding handling capacity.
+- Legitimate customer wait times or complaints exceeding limits.
+- Misses or losses exceeding acceptable bounds.
+- Detector latency, error rate, or feature quality breaching SLOs.
 
-### 11.4. Rollback không tự đảo ngược nghiệp vụ
+### 11.4. Rollback does not automatically reverse business state
 
-Đổi lại cấu hình cũ chỉ ảnh hưởng các đánh giá tiếp theo theo thiết kế. Nó không tự trả tiền đã giữ, đóng hồ sơ đang mở hoặc đảo giao dịch đã thực hiện.
+Switching back to an old config affects only subsequent evaluations by design. It does not automatically release held funds, close open cases, or reverse executed transactions.
 
-Các hồ sơ và trạng thái chịu tác động cần quy trình xử lý riêng, có quyền và audit. Không được tự giải phóng toàn bộ giao dịch đang xét duyệt chỉ vì cấu hình vừa rollback.
+Affected cases and states require their own handling process, with proper authorization and audit. Never bulk-release all transactions under review merely because a configuration rolled back.
 
-## 12. Bộ tình huống kiểm thử cần thiết
+## 12. Essential test scenarios
 
-Kiểm thử cần xác nhận cả kết quả rule và tác động nghiệp vụ xung quanh.
+Tests must verify both rule outputs and surrounding business behavior.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| 4 đơn, đủ tiền, tỷ lệ 0,90 | Không khớp vì chưa đủ số đơn |
-| 5 đơn, đủ tiền, tỷ lệ đúng 0,80 | Khớp vì điều kiện dùng lớn hơn hoặc bằng |
-| 5 đơn, đủ tiền, tỷ lệ 0,7999 | Không khớp; không làm tròn lên thành 0,80 |
-| Đủ đơn và tỷ lệ nhưng dưới mức tiền tối thiểu | Không khớp rule minh họa |
-| Nhận lại cùng `event_id` | Feature và hồ sơ không bị nhân đôi |
-| Retry cùng thao tác với nhiều lần gửi HTTP | Không tạo thêm lần hoàn hoặc tăng số đơn |
-| Hai lần hoàn một phần hợp lệ trên cùng đơn | Cộng đúng tiền yêu cầu, chỉ đếm đơn một lần |
-| Hai request đồng thời dùng cùng số dư hoàn | Transaction bảo vệ invariant độc lập với detector |
-| Một yêu cầu bị hủy đến sau sự kiện tạo yêu cầu | Dựng lại trạng thái đúng bằng version và thời điểm |
-| Sự kiện đến sai thứ tự | Không để trạng thái cũ ghi đè trạng thái mới |
-| Sự kiện sát biên 24 giờ | Tuân thủ chính xác quy ước biên cửa sổ |
-| Thiếu khoản thu hoặc stream quá trễ | Đi vào nhánh chất lượng dữ liệu |
-| Gộp dữ liệu khác tiền tệ | Bị ngăn hoặc tách nhóm trước khi tính |
-| Khách hợp lệ trong đợt thu hồi sản phẩm | Được đánh giá theo chính sách có bằng chứng |
-| Chia yêu cầu sát ngưỡng hoặc qua nhiều tài khoản | Đánh giá khoảng trống phát hiện và rule bổ sung |
-| Detector không khả dụng | Không bỏ qua quyền, state machine hoặc giới hạn tiền |
-| Lệnh xét duyệt đến sau khi giao dịch đã hoàn tất | Không chuyển trạng thái trái phép; ghi nhận để xử lý |
-| Đổi phiên bản giữa các lần retry | Không lặp tác động tài chính; có lịch sử quyết định |
+| 4 orders, sufficient amount, ratio 0.90 | No match due to insufficient distinct orders |
+| 5 orders, sufficient amount, ratio exactly 0.80 | Matches because condition uses greater-than-or-equal |
+| 5 orders, sufficient amount, ratio 0.7999 | No match; not rounded up to 0.80 |
+| Enough orders and ratio, below minimum captured amount | Does not match illustrative rule |
+| Redelivery of same `event_id` | Features and cases are not duplicated |
+| Retrying same operation over multiple HTTP calls | Does not create extra refunds or increment order count |
+| Two valid partial refunds on the same order | Sums requested amounts properly, counts order only once |
+| Two concurrent requests drawing on same refund balance | Transaction protects invariant independently of detector |
+| Cancellation arriving after request creation event | Reconstructs state accurately using version and timestamp |
+| Out-of-order events | Old state never overwrites newer state |
+| Event on the 24-hour boundary | Strictly obeys window boundary convention |
+| Missing captured amount or overly late stream | Routes to data-quality branch |
+| Mixing data from different currencies | Prevented or separated before computation |
+| Legitimate customer during product recall | Evaluated under evidenced policy |
+| Splitting requests near thresholds or across accounts | Assesses detection gaps and supplementary rules |
+| Detector unavailable | Never skips authorization, state machine, or monetary limits |
+| Review command arrives after transaction completed | Does not perform illegal state transition; logged for handling |
+| Version swap between retries | No duplicate financial effect; decision history preserved |
 
-Không cần cố nhét mọi kiểu lạm dụng vào một rule. Ví dụ, hành vi dùng nhiều tài khoản có thể cần tín hiệu liên kết có cơ sở và quyền sử dụng phù hợp. Địa chỉ IP dùng chung tự nó chưa đủ để kết luận các tài khoản cùng một người.
+Do not force every abuse pattern into a single rule. For example, multi-account abuse may require evidenced linkage signals and proper data access authorization. A shared IP address alone is insufficient to conclude accounts belong to one person.
 
-Ngoài kiểm thử từng trường hợp, nên có replay một chuỗi hoàn chỉnh: tạo đơn, thanh toán, yêu cầu hoàn, retry, xét duyệt, hủy hoặc chi tiền, nhận lại sự kiện và đánh giá lại.
+Beyond unit cases, replay an entire end-to-end sequence: create order, pay, request refund, retry, review, cancel or disburse, redeliver events, and re-evaluate.
 
-## 13. Theo dõi sau triển khai
+## 13. Post-deployment monitoring
 
-### 13.1. Chỉ số nên theo dõi
+### 13.1. Metrics to monitor
 
-| Nhóm | Chỉ số gợi ý |
+| Group | Suggested metrics |
 |---|---|
-| Phát hiện | TP, FP, FN khi có nhãn; precision và recall kèm phạm vi đánh giá |
-| Tác động kinh tế | Giá trị lạm dụng xác nhận, thiệt hại, giá trị thực sự ngăn được |
-| Vận hành | Hồ sơ mới, backlog, thời gian chờ và thời gian xử lý |
-| Khách hàng | Tỷ lệ yêu cầu hợp lệ bị giữ xét duyệt, thời gian trì hoãn, khiếu nại |
-| Dữ liệu | Độ trễ, sự kiện trùng, thiếu field, snapshot không nhất quán |
-| Hệ thống | Độ trễ đánh giá, lỗi, độ mới cấu hình, chi phí lưu trữ cửa sổ |
-| Ổn định | Phân bố feature, tỷ lệ khớp theo cohort, mức sử dụng ngoại lệ |
+| Detection | TP, FP, FN where labeled; precision and recall with evaluation scope |
+| Economic impact | Confirmed abuse value, losses, value actually prevented |
+| Operations | New cases, backlog, queue wait time, and handling time |
+| Customer | Share of valid requests held for review, delay duration, complaints |
+| Data | Lag, duplicate events, missing fields, inconsistent snapshots |
+| System | Evaluation latency, errors, config freshness, window storage cost |
+| Stability | Feature distributions, match rate by cohort, exception usage |
 
-Với tỷ lệ cảnh báo, luôn ghi mẫu số: số request HTTP, thao tác nghiệp vụ, tài khoản hoạt động hay hồ sơ sau nhóm. Hai dashboard dùng hai mẫu số khác nhau có thể đưa ra kết luận trái ngược.
+For alert rates, always state the denominator: HTTP requests, business operations, active accounts, or grouped cases. Two dashboards using different denominators can point to opposite conclusions.
 
-Tỷ lệ cảnh báo giảm có thể do ít lạm dụng hơn, nhưng cũng có thể do mất sự kiện, cửa sổ chưa làm ấm hoặc cấu hình không được nạp. Cần đối chiếu nhiều tín hiệu.
+A drop in alert rate might mean less abuse, or it might mean dropped events, cold windows, or unloaded config. Cross-check multiple signals.
 
-### 13.2. Runbook khi cảnh báo tăng đột biến
+### 13.2. Runbook when alerts spike suddenly
 
-Một trình tự xử lý thực tế:
+A practical triage sequence:
 
-1. Kiểm tra luồng sự kiện, khử trùng lặp, tiền tệ và độ mới dữ liệu.
-2. Kiểm tra thay đổi cấu hình, feature hoặc quy trình nghiệp vụ gần nhất.
-3. Xem một số hồ sơ đại diện và phân bố theo cohort.
-4. Xác định đây là lạm dụng thật, sự cố nghiệp vụ hay lỗi detector.
-5. Áp dụng điều chỉnh có phạm vi và có thời hạn nếu cần.
-6. Đối soát các quyết định đã bị ảnh hưởng và bổ sung kiểm thử cho nguyên nhân đã tìm thấy.
+1. Check event streams, deduplication, currencies, and data freshness.
+2. Check recent config, feature, or business workflow changes.
+3. Inspect representative cases and cohort breakdown.
+4. Determine whether it is real abuse, a business incident, or a detector bug.
+5. Apply a scoped, time-bounded adjustment if needed.
+6. Reconcile affected decisions and add tests for the root cause found.
 
-Nếu detector gặp lỗi, chính sách dự phòng cần cân bằng thiệt hại và khả năng phục vụ. Một luồng chi tiền giá trị lớn có thể giữ lại để xét duyệt; một tín hiệu chỉ phục vụ quan sát có thể tạm ngừng cảnh báo. Quyết định này phải được xác lập trước và không được làm mất các invariant bắt buộc.
+If the detector fails, fallback policy must balance loss against availability. A high-value payout flow might hold for review; an observation-only signal might temporarily pause alerting. Define this fallback upfront without compromising mandatory invariants.
 
-## 14. Những lỗi tuning thường gặp
+## 14. Common tuning mistakes
 
-| Lỗi | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why it is dangerous | How to fix |
 |---|---|---|
-| Tăng ngưỡng chỉ để giảm số cảnh báo | Có thể che cả lạm dụng thật | Đọc mẫu FP/FN và đánh giá thiệt hại |
-| Tính mỗi HTTP retry thành một nghiệp vụ | Tạo FP khi mạng hoặc client lỗi | Gộp theo định danh thao tác phù hợp |
-| Dùng cùng một ngưỡng cho mọi cohort | Nhầm hành vi phổ biến của nhóm này với bất thường | Tách nhóm có lý do và đủ dữ liệu |
-| Gán không có nhãn thành hợp lệ | Làm precision và recall thiếu tin cậy | Giữ trạng thái chưa xác minh |
-| Tối ưu accuracy trên dữ liệu hiếm gian lận | Bỏ qua toàn bộ gian lận vẫn có thể có accuracy cao | Dùng chỉ số phát hiện và chi phí |
-| Dùng trạng thái tương lai trong backtest | Đánh giá quá tốt so với vận hành thật | Dựng feature theo thông tin có tại thời điểm đó |
-| Allowlist vĩnh viễn | Tạo vùng mù cho tài khoản bị chiếm hoặc quyền bị lạm dụng | Giới hạn phạm vi, thời hạn và kiểm tra lại |
-| Đổi rule mà không lưu phiên bản | Không giải thích được quyết định cũ | Version hóa cấu hình, feature và hành động |
-| Xem giảm cảnh báo là thành công | Có thể do detector mất dữ liệu | Theo dõi chất lượng dữ liệu và kết quả nghiệp vụ |
-| Dùng detector thay kiểm tra quyền hoặc tiền | Cửa sổ phát hiện có thể bỏ lọt vi phạm tức thời | Giữ kiểm soát bắt buộc tại nơi thực thi |
+| Raising thresholds solely to cut alert counts | Can hide real abuse | Read FP/FN samples and evaluate loss |
+| Counting each HTTP retry as a business event | Causes FPs during network or client glitches | Group by appropriate operation identifier |
+| Applying one threshold to all cohorts | Mistakes one group's normal behavior for an anomaly | Split cohorts with clear justification and sufficient data |
+| Labeling unverified cases as legitimate | Makes precision and recall unreliable | Keep an unverified status |
+| Optimizing accuracy on rare-fraud data | Ignoring all fraud still yields high accuracy | Use detection metrics and cost modeling |
+| Using future state in backtests | Overstates performance relative to live ops | Build features using only information available then |
+| Permanent allowlists | Creates blind spots for hijacked accounts or abused permissions | Limit scope, expiration, and review periodically |
+| Changing rules without versioning | Cannot explain past decisions | Version configs, features, and action policies |
+| Treating fewer alerts as automatic success | May be caused by detector data loss | Monitor data quality and business outcomes |
+| Using detectors instead of authorization or balance checks | Detection windows can miss immediate violations | Keep mandatory controls at the execution point |
 
-## 15. Bài tập áp dụng
+## 15. Applied exercise
 
-Bạn phụ trách luồng hoàn tiền có ba nhóm khách hàng: cá nhân, doanh nghiệp mua số lượng lớn và khách hàng tham gia một đợt thu hồi sản phẩm.
+You own a refund workflow with three customer segments: individuals, high-volume enterprise buyers, and customers affected by a product recall.
 
-Hãy thiết kế đề xuất tuning bằng cách trả lời:
+Design a tuning proposal by answering:
 
-1. Tập sự kiện nào được dùng để tính rule? Retry và hoàn một phần được nhận diện thế nào?
-2. Đơn vị gộp và mẫu số là gì? Cần tách cohort nào, dựa trên thuộc tính do ai quản lý?
-3. Cần tối thiểu bao nhiêu dữ liệu trước khi đánh giá? Khi thiếu dữ liệu, luồng đi đâu?
-4. Ba cấu hình ứng viên khác nhau ở đâu và mỗi thay đổi kiểm chứng giả thuyết gì?
-5. Có thể thu thập nhãn cho nhóm không cảnh báo bằng cách nào?
-6. Chọn cấu hình dựa trên precision, recall, thiệt hại và năng lực xét duyệt ra sao?
-7. Shadow và canary sẽ theo dõi chỉ số nào? Điều kiện rollback là gì?
-8. Nếu phát hiện yêu cầu hoàn vượt số dư do hai request đồng thời, phải sửa ở đâu?
+1. Which event set computes the rule? How are retries and partial refunds distinguished?
+2. What are the aggregation unit and denominator? Which cohorts should be split, using attributes managed by whom?
+3. How much minimum data is needed before evaluating? Where does the flow go when data is missing?
+4. How do three candidate configurations differ, and what hypothesis does each change test?
+5. How can labels be collected for non-alerted traffic?
+6. How would you choose a configuration based on precision, recall, loss, and review capacity?
+7. Which metrics will shadow and canary monitor? What are the rollback triggers?
+8. If refunds exceeding balance are found due to two concurrent requests, where must the fix go?
 
-Một đề xuất tốt cần giải thích được vì sao mỗi ngưỡng tồn tại, dữ liệu nào tạo ra quyết định và ai xử lý tác động tiếp theo. Nếu chưa chứng minh được tính đúng của feature, bước tiếp theo là sửa dữ liệu hoặc định nghĩa nghiệp vụ trước khi chọn lại ngưỡng.
+A solid proposal explains why each threshold exists, which data drives decisions, and who handles downstream impacts. If feature correctness has not yet been proven, the next step is fixing data or business definitions before retuning thresholds.

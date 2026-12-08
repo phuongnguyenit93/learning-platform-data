@@ -1,288 +1,288 @@
-# Phân biệt sai số phương pháp với sai số dấu phẩy động
+# Distinguishing Method Error from Floating-Point Error
 
-Trong **thuật toán số**, kết quả gần đúng có thể sai vì **bản thân phương pháp là xấp xỉ** hoặc vì **máy tính làm tròn khi biểu diễn, cộng, trừ, nhân, chia**. Hai nguyên nhân này khác nhau và cần được chẩn đoán riêng.
+In **numerical algorithms**, an approximate result can be wrong because **the method itself is an approximation** or because **the computer rounds when representing, adding, subtracting, multiplying, and dividing**. These two causes differ and must be diagnosed separately.
 
-- **Sai số phương pháp** (method/truncation/discretization/iteration error): sai số vẫn tồn tại nếu mọi phép toán được thực hiện bằng số học thực chính xác, vì ta dùng công thức gần đúng, bước lưới hữu hạn hoặc chỉ chạy hữu hạn vòng.
-- **Sai số dấu phẩy động** (representation/roundoff error): sai số do các số thực không luôn biểu diễn được bằng số bit hữu hạn, và các phép toán phải làm tròn về những giá trị máy có thể lưu.
-- **Sai số dữ liệu và mô hình**: đầu vào đo đạc hoặc mô hình vật lý đã không chính xác, độc lập với hai loại sai số trên.
-- **Độ điều kiện (conditioning)**: độ nhạy của kết quả toán học khi dữ liệu đầu vào thay đổi nhỏ; không đồng nhất với tính ổn định của code.
+- **Method error** (truncation/discretization/iteration error): error that would still exist if every arithmetic operation were carried out in exact real arithmetic, because we use an approximate formula, finite step size, or finitely many iterations.
+- **Floating-point error** (representation/roundoff error): error because real numbers cannot always be represented in finitely many bits, and operations must round to machine-representable values.
+- **Data and model error**: measured inputs or physical models are already imprecise, independent of the two error types above.
+- **Conditioning**: sensitivity of the mathematical output when inputs undergo small perturbations; distinct from code stability.
 
-Điểm thực hành quan trọng nhất là **giảm bước h không phải lúc nào cũng làm đáp án tốt hơn**. Khi h giảm, sai số phương pháp có thể giảm trong khi sai số làm tròn **tăng** do phép trừ hai số gần nhau và phép chia cho h.
+The most important practical takeaway is that **shrinking step h does not always improve the answer**. As h shrinks, method error may decrease while rounding error **increases** due to subtracting nearly equal numbers and dividing by h.
 
-Bài học này thuộc **Thuật toán số**, giới thiệu mô hình sai số định lượng, đạo hàm bằng sai phân, tích phân hình thang, chia đôi tìm nghiệm, ULP, cancellation, cộng có bù, công thức bậc hai ổn định, BigDecimal/BigInteger, chương trình **Java 17+ chạy độc lập**, cách QA độc lập và giới hạn của các kết luận sai số.
+This lesson belongs to **Numerical Algorithms**, introducing a quantitative error decomposition model, finite-difference derivatives, trapezoidal integration, root-finding bisection, ULP, cancellation, compensated summation, stable quadratic formulas, BigDecimal/BigInteger, a standalone **Java 17+** program, independent QA methodology, and limits of error conclusions.
 
-## 1. Một kết quả sai có thể có nhiều nguyên nhân
+## 1. A Wrong Result Can Have Multiple Causes
 
-Giả sử chương trình tính gần đúng giá trị đạo hàm tại một điểm. Có bốn câu hỏi khác nhau:
+Suppose a program approximates a derivative at a point. There are four distinct questions:
 
-1. **Bài toán gốc có đúng mô tả thực tế không?** Ví dụ dữ liệu đo đã sai hoặc mô hình bỏ qua lực ma sát.
-2. **Phương pháp có thay bài toán gốc bằng bài toán gần đúng không?** Ví dụ lấy đạo hàm bằng sai phân tiến với h>0.
-3. **Phép toán máy có bảo toàn giá trị số học không?** Ví dụ 0.1 không có biểu diễn nhị phân hữu hạn trong double.
-4. **Bài toán và phép tính có nhạy với perturbation không?** Ví dụ lấy hiệu hai số gần bằng nhau hoặc giải một hệ gần suy biến.
+1. **Does the underlying problem accurately model reality?** E.g., measurement data was flawed or the model ignored friction.
+2. **Does the method replace the original problem with an approximation?** E.g., taking a forward finite difference with h>0.
+3. **Do machine operations preserve exact arithmetic values?** E.g., 0.1 has no finite binary expansion in double.
+4. **Are the problem and computation sensitive to perturbations?** E.g., taking the difference of two nearly equal numbers or solving a near-singular system.
 
-Không nên gọi tất cả những sai lệch này là “lỗi floating point”.
+Do not lump all these discrepancies under “floating-point bug”.
 
-| Nguồn | Ví dụ | Có thể khắc phục bằng cách nào? |
+| Source | Example | How can it be addressed? |
 | --- | --- | --- |
-| Mô hình | Chọn phương trình vật lý không phù hợp | Xây mô hình đúng |
-| Dữ liệu | Đo sai 1 mm | Đo/hiệu chuẩn tốt hơn |
-| Phương pháp | Sai phân h=0.1 thay đạo hàm | Giảm h hợp lý, đổi phương pháp bậc cao |
-| Roundoff | Trừ các giá trị double gần nhau | Công thức ổn định, precision phù hợp |
-| Conditioning | Nghiệm thay đổi mạnh khi input đổi nhỏ | Phân tích độ nhạy, cải thiện dữ liệu/bài toán |
+| Model | Choosing an unsuitable physical equation | Build the right model |
+| Data | Measurement off by 1 mm | Measure/calibrate better |
+| Method | Finite difference h=0.1 instead of derivative | Reduce h prudently, switch to higher-order method |
+| Roundoff | Subtracting close double values | Stable formulas, appropriate precision |
+| Conditioning | Output shifts drastically on tiny input change | Sensitivity analysis, improve data/problem formulation |
 
-Một thuật toán ổn định không sửa được một mô hình sai. Tương tự, tính double với độ chính xác cao hơn không thể làm một phương pháp xấp xỉ hữu hạn tự nhiên trở thành phép tính toán học chính xác.
+A stable algorithm cannot fix a flawed model. Likewise, evaluating doubles at higher precision cannot turn an inherently finite approximation method into an exact mathematical formula.
 
-## 2. Định nghĩa chính xác ba đại lượng
+## 2. Precise Definition of Three Quantities
 
-Để tách hai loại sai số, đặt:
+To separate the two error types, define:
 
-- **u**: nghiệm toán học chính xác.
-- **u_h**: kết quả của phương pháp với bước h (hoặc số vòng k), giả sử các phép toán trong phương pháp được thực hiện bằng **số thực chính xác**.
-- **û_h**: kết quả thực sự tính được bằng floating point khi triển khai phương pháp trên máy.
+- **u**: exact mathematical solution.
+- **u_h**: result of the method with step h (or iteration count k), assuming operations within the method are executed in **exact real arithmetic**.
+- **û_h**: result actually computed in floating point when implementing the method on a machine.
 
-Khi cùng một dữ liệu và cùng một thuật toán được dùng để định nghĩa các đại lượng, ta có:
+When the same data and algorithm define these quantities, we have:
 
 **û_h−u = (u_h−u) + (û_h−u_h)**.
 
-Vì vậy:
+Hence:
 
-**Sai số tổng = sai số phương pháp + sai số số học máy**.
+**Total error = method error + machine arithmetic error**.
 
-Cụ thể:
+Specifically:
 
 **e_method=u_h−u**.
 
 **e_float=û_h−u_h**.
 
-Và:
+And:
 
 **|û_h−u|≤|e_method|+|e_float|**.
 
-Đây là phân rã **có dấu**: hai thành phần có thể triệt tiêu nhau tình cờ. Không nên cộng trực tiếp giá trị tuyệt đối rồi khẳng định đó là lỗi thực tế chính xác.
+This is a **signed** decomposition: the two components can coincidentally cancel each other out. Do not simply add absolute values and claim that is the exact realized error.
 
-### Khi đầu vào cũng sai
+### When Inputs Are Also Imprecise
 
-Nếu giá trị đầu vào thực là d nhưng chương trình nhận d̃, cần thêm thành phần **F(d̃)−F(d)** hoặc một phân rã khác phù hợp. Không được giấu sai số đầu vào vào mục “roundoff” nếu dữ liệu đã sai trước khi tới máy tính.
+If the true input is d while the program receives d̃, add a **F(d̃)−F(d)** component or another appropriate decomposition. Never hide input error under “roundoff” if the data was already inaccurate before reaching the computer.
 
-### Khi không biết u chính xác
+### When Exact u Is Unknown
 
-Nhiều bài toán thực tế không có nghiệm giải tích đơn giản. Ta cần:
+Many real problems lack simple analytical solutions. We need:
 
-- Một nghiệm tham chiếu nhiều precision hơn.
-- Một cận sai số toán học.
-- Một oracle độc lập.
-- Hoặc các kiểm tra hội tụ và bất biến có cơ sở lý thuyết.
+- A higher-precision reference solution.
+- A mathematical error bound.
+- An independent oracle.
+- Or theoretically grounded convergence and invariant checks.
 
-Không thể chỉ nhìn một kết quả double rồi đo chính xác được từng thành phần sai số mà không có thông tin tham chiếu.
+You cannot look at a single double output and measure each error component without reference information.
 
-## 3. Sai số tuyệt đối, tương đối và residual
+## 3. Absolute Error, Relative Error, and Residual
 
-Với giá trị đúng u và kết quả x:
+Given true value u and computed result x:
 
-**Sai số tuyệt đối:** E_abs=|x−u|.
+**Absolute error:** E_abs=|x−u|.
 
-**Sai số tương đối:** E_rel=|x−u|/|u|, khi u≠0.
+**Relative error:** E_rel=|x−u|/|u|, when u≠0.
 
-Ví dụ:
+Examples:
 
 - u=1000, x=999 ⇒ E_abs=1, E_rel=0.001.
 - u=0.001, x=0.002 ⇒ E_abs=0.001, E_rel=1.
 
-Khi u=0, E_rel theo công thức này **không xác định**. Nếu u rất nhỏ, E_rel cũng có thể rất lớn dù E_abs nhỏ.
+When u=0, E_rel by this formula is **undefined**. If u is tiny, E_rel can also be huge even when E_abs is small.
 
-### Tolerance kết hợp
+### Combined Tolerance
 
-Khi kiểm thử kết quả số thực, một tiêu chí thường hữu ích là:
+When testing floating-point results, a commonly useful criterion is:
 
 **|actual−expected|≤atol+rtol·|expected|**.
 
-Trong đó:
+Where:
 
-- **atol**: ngưỡng sai số tuyệt đối theo đơn vị bài toán.
-- **rtol**: ngưỡng sai số tương đối.
-- Cả hai phải xuất phát từ yêu cầu độ chính xác và thang đo dữ liệu, không lấy máy móc một hằng số EPS cho mọi bài.
+- **atol**: absolute error threshold in problem units.
+- **rtol**: relative error threshold.
+- Both must derive from accuracy requirements and data scale, not mechanically copying a single EPS constant for every problem.
 
-### Residual khác sai số nghiệm
+### Residual Differs from Solution Error
 
-Trong bài tìm nghiệm f(x)=0, **residual=|f(x)|**. Residual nhỏ không tự bảo đảm x gần nghiệm nếu f rất phẳng hoặc bài toán kém điều kiện.
+In root finding f(x)=0, **residual=|f(x)|**. A small residual does not automatically guarantee x is close to the root if f is very flat or the problem is ill-conditioned.
 
-Ví dụ f(x)=10^−12(x−1) có nghiệm đúng x=1. Nhưng tại x=2, residual chỉ bằng 10^−12, còn sai số của x là **1**.
+For example, f(x)=10^−12(x−1) has exact root x=1. Yet at x=2, the residual is only 10^−12, while the error in x is **1**.
 
-## 4. Sai số phương pháp tồn tại ngay cả với số học hoàn hảo
+## 4. Method Error Exists Even with Perfect Arithmetic
 
-Các trường hợp điển hình:
+Typical cases:
 
-1. **Sai phân đạo hàm:** dùng [f(x+h)−f(x)]/h thay f'(x).
-2. **Tích phân số:** thay tích phân bằng tổng diện tích hình thang.
-3. **Dừng lặp:** trả trung điểm sau 20 lần chia đôi thay nghiệm chính xác.
-4. **Cắt chuỗi vô hạn:** dùng vài số hạng của khai triển Taylor.
-5. **Rời rạc hóa phương trình vi phân:** dùng lưới hữu hạn thay miền liên tục.
-6. **Nội suy/xấp xỉ đa thức:** thay một hàm khác bằng đa thức bậc giới hạn.
+1. **Finite-difference derivative:** using [f(x+h)−f(x)]/h instead of f'(x).
+2. **Numerical integration:** replacing an integral with a sum of trapezoids.
+3. **Stopping iteration:** returning midpoint after 20 bisections instead of the exact root.
+4. **Truncating an infinite series:** using a few terms of a Taylor expansion.
+5. **Discretizing differential equations:** using a finite mesh instead of a continuous domain.
+6. **Polynomial interpolation/approximation:** replacing a function with a bounded-degree polynomial.
 
-Trong các trường hợp ấy, bản thân công thức gần đúng là nguồn lỗi. Nó không cần CPU hoặc double để xuất hiện.
+In all these cases, the approximation formula itself is the error source. It needs neither a CPU nor `double` to appear.
 
-### Truncation error không đồng nghĩa ép kiểu
+### Truncation Error Does Not Mean Type Casting
 
-Trong numerical analysis, **truncation error** thường chỉ việc cắt chuỗi hoặc giới hạn bậc/phương pháp. Trong lập trình, “truncate” còn có thể chỉ **bỏ phần thập phân khi ép kiểu**, là hành vi biểu diễn số. Hai khái niệm có tên gần nhau nhưng vai trò khác nhau.
+In numerical analysis, **truncation error** usually refers to cutting off a series or limiting method order/step. In programming, “truncate” can also mean **dropping the fractional part when casting**, which is number-representation behavior. The two concepts share a name yet play different roles.
 
-## 5. Sai phân tiến và bậc sai số O(h)
+## 5. Forward Difference and O(h) Error Order
 
-Với hàm đủ trơn, định nghĩa:
+For a sufficiently smooth function, define:
 
 **D⁺_h f(x)=[f(x+h)−f(x)]/h**, h>0.
 
-Khai triển Taylor:
+Taylor expansion:
 
 **f(x+h)=f(x)+h f'(x)+(h²/2)f''(x)+O(h³)**.
 
-Suy ra:
+Hence:
 
 **D⁺_h f(x)=f'(x)+(h/2)f''(x)+O(h²)**.
 
-Sai số phương pháp thường ở bậc:
+Method error is typically of order:
 
 **O(h)**.
 
-### Ví dụ phân tích được hoàn toàn
+### Fully Analytical Example
 
-Lấy **f(x)=x³** và **x=2**.
+Take **f(x)=x³** and **x=2**.
 
-Đạo hàm thật:
+True derivative:
 
 **f'(2)=3·2²=12**.
 
-Công thức sai phân tiến trong số học thực chính xác:
+Forward difference formula in exact real arithmetic:
 
 **[(2+h)³−8]/h = 12+6h+h²**.
 
-Vậy:
+Thus:
 
 **e_method=6h+h²**.
 
-Với h=0.1:
+With h=0.1:
 
-**D⁺_0.1=12.61** và **e_method=0.61**.
+**D⁺_0.1=12.61** and **e_method=0.61**.
 
-Không cần thực hiện bất kỳ phép tính double nào để có sai số 0.61: nó là hậu quả của công thức sai phân tiến tại h hữu hạn.
+No double arithmetic is needed to produce the 0.61 error: it is a consequence of the forward difference formula at finite h.
 
-### Vì sao tăng precision không giải quyết được?
+### Why Does Increasing Precision Not Solve This?
 
-Nếu dùng phép toán decimal chính xác với h=0.1, ta vẫn nhận **12.61**, vì đó là kết quả **chính xác của công thức xấp xỉ**, không phải đạo hàm thực 12.
+If exact decimal arithmetic is used with h=0.1, we still get **12.61**, because that is the **exact result of the approximation formula**, not the true derivative 12.
 
-## 6. Sai phân trung tâm và bậc O(h²)
+## 6. Central Difference and O(h²) Order
 
-Sai phân trung tâm:
+Central difference:
 
 **D⁰_h f(x)=[f(x+h)−f(x−h)]/(2h)**.
 
-Nếu f đủ trơn gần x, khai triển Taylor cho:
+If f is sufficiently smooth near x, Taylor expansion gives:
 
 **D⁰_h f(x)=f'(x)+(h²/6)f'''(x)+O(h⁴)**.
 
-Sai số phương pháp thường ở bậc **O(h²)**.
+Method error is typically of order **O(h²)**.
 
-Với cùng f(x)=x³ tại x=2:
+For the same f(x)=x³ at x=2:
 
 **[(2+h)³−(2−h)³]/(2h) = 12+h²**.
 
-Nên:
+So:
 
 **e_method=h²**.
 
-Với h=0.1:
+With h=0.1:
 
-- Sai phân tiến: **12.61**, sai số phương pháp 0.61.
-- Sai phân trung tâm: **12.01**, sai số phương pháp 0.01.
-- Đạo hàm đúng: **12**.
+- Forward difference: **12.61**, method error 0.61.
+- Central difference: **12.01**, method error 0.01.
+- True derivative: **12**.
 
-Đổi từ công thức O(h) sang O(h²) giúp giảm sai số phương pháp mà **không cần thay double bằng một kiểu số khác**.
+Switching from an O(h) formula to an O(h²) formula cuts method error **without replacing double with another numeric type**.
 
-### Cần giả thiết về tính trơn
+### Smoothness Assumptions Are Required
 
-Sai phân trung tâm không tự bảo đảm O(h²) với mọi hàm. Ví dụ |x| không có đạo hàm thông thường tại x=0. Nếu f không đủ khả vi hoặc các đạo hàm cao không bị chặn trong vùng xét, công thức xấp xỉ có thể không mang bậc sai số nêu trên.
+Central difference does not automatically guarantee O(h²) for every function. For instance, |x| lacks an ordinary derivative at x=0. If f is not sufficiently differentiable or higher derivatives are unbounded in the region, the approximation formula may fail to achieve the stated error order.
 
-## 7. Khi giảm h, method error giảm nhưng roundoff có thể tăng
+## 7. As h Shrinks, Method Error Drops While Roundoff Can Rise
 
-Các công thức đạo hàm số thực hiện phép trừ **hai giá trị rất gần nhau**:
+Numerical differentiation formulas subtract **two very close values**:
 
-**f(x+h)−f(x)** hoặc **f(x+h)−f(x−h)**.
+**f(x+h)−f(x)** or **f(x+h)−f(x−h)**.
 
-Khi h nhỏ, tử số cũng nhỏ nhưng các toán hạng có thể có độ lớn thông thường. Sai số rounding/representation trong chúng có thể bị **chia cho h** và khuếch đại.
+When h is small, the numerator is small while operands can have ordinary magnitudes. Rounding/representation errors in them get **divided by h** and amplified.
 
-Một mô hình định tính thường dùng là:
+A common qualitative model is:
 
 **E(h) ≲ C₁h^p + C₂u/h**.
 
-Trong đó p=1 cho sai phân tiến thường gặp, p=2 cho trung tâm, u là unit roundoff, còn C₁,C₂ tùy hàm và cách đánh giá.
+Where p=1 for standard forward difference, p=2 for central difference, u is unit roundoff, and C₁,C₂ depend on the function and evaluation method.
 
-- Phần **C₁h^p** giảm khi h giảm.
-- Phần **C₂u/h** có thể tăng khi h giảm.
+- Term **C₁h^p** shrinks as h shrinks.
+- Term **C₂u/h** can grow as h shrinks.
 
-Vì vậy lỗi tổng thường có vùng **h đủ nhỏ nhưng không quá nhỏ**.
+Hence total error usually has a sweet spot where **h is small enough without being too small**.
 
-### Quy tắc cân bằng sơ bộ
+### Rough Balancing Rule of Thumb
 
-Sau khi chuẩn hóa thang đo, một cách cân bằng lý tưởng cho:
+After normalizing scale, an ideal balance suggests:
 
-- Sai phân tiến: **h cỡ sqrt(u)**.
-- Sai phân trung tâm: **h cỡ u^(1/3)**.
+- Forward difference: **h around sqrt(u)**.
+- Central difference: **h around u^(1/3)**.
 
-Đây không phải ngưỡng đúng cho mọi hàm. Nếu đạo hàm bậc cao nhỏ/lớn bất thường, input gần 0, độ lớn x thay đổi hoặc hàm f được tính không ổn định, h tối ưu khác.
+This is not an exact optimal threshold for every function. If higher derivatives are unusually small/large, inputs are near 0, |x| varies, or f is evaluated unstably, optimal h shifts.
 
-### Trường hợp h quá nhỏ
+### When h Is Too Small
 
-Nếu x+h và x−h đều làm tròn bằng x, tử số trong cả hai công thức bằng 0. Kết quả máy có thể bằng **0** dù đạo hàm thật khác 0 rất xa.
+If x+h and x−h both round to x, the numerator in both formulas becomes 0. The machine result can be **0** even though the true derivative is far from 0.
 
-Giảm h vô điều kiện là một lỗi thiết kế thuật toán số, không phải một bước “tăng precision”.
+Shrinking h unconditionally is a numerical algorithm design mistake, not an “increase precision” step.
 
-## 8. Thực nghiệm chính xác với f(x)=x³ tại x=2
+## 8. Exact Experiment with f(x)=x³ at x=2
 
-Cột “lý tưởng” là **công thức đại số của phương pháp trong số thực chính xác**, được in qua double với 9 chữ số sau dấu thập phân. Cột “double” tính **các giá trị f(x±h) rồi lấy hiệu trực tiếp trên máy**.
+The “ideal” column is the **algebraic formula of the method in exact real arithmetic**, printed via double to 9 decimal places. The “double” column evaluates **f(x±h) and subtracts directly on the machine**.
 
-| h | Tiến lý tưởng | Tiến double | Trung tâm lý tưởng | Trung tâm double |
+| h | Ideal forward | Double forward | Ideal central | Double central |
 | --- | ---: | ---: | ---: | ---: |
 | 0.1 | 12.610000000 | 12.610000000 | 12.010000000 | 12.010000000 |
 | 10^−8 | 12.000000060 | 11.999999927 | 12.000000000 | 11.999999927 |
 | 10^−12 | 12.000000000 | 12.001066807 | 12.000000000 | 12.001066807 |
 | 10^−16 | 12.000000000 | 0.000000000 | 12.000000000 | 0.000000000 |
 
-### Cách hiểu
+### Interpretation
 
-**h=0.1:** chênh lệch lớn chủ yếu đến từ phương pháp, nên thay formula mang lại lợi ích rõ.
+**h=0.1:** the large gap comes mainly from the method, so changing the formula yields clear gains.
 
-**h=10^−8:** công thức lý tưởng đã rất gần 12, nhưng tính bằng double từ hai giá trị gần nhau có thể sai khoảng 7.3×10^−8.
+**h=10^−8:** the ideal formula is already very close to 12, yet double evaluation from two close values is off by roughly 7.3×10^−8.
 
-**h=10^−12:** sai số double tăng đến khoảng 0.0010668, vượt xa sai số phương pháp lý tưởng.
+**h=10^−12:** double error grows to roughly 0.0010668, vastly exceeding ideal method error.
 
-**h=10^−16:** 2±h làm tròn về 2 trong double, nên cả hai phép sai phân trả **0**.
+**h=10^−16:** 2±h rounds to 2 in double, so both difference formulas return **0**.
 
-Số in 9 chữ số không có nghĩa method error thật sự bằng 0 ở h rất nhỏ: ví dụ trung tâm có e_method=h², nhưng 10^−24 nhỏ hơn độ phân giải hiển thị.
+Printing 9 digits does not mean method error is truly 0 at tiny h: e.g., central has e_method=h², yet 10^−24 is below display resolution.
 
-### Cẩn thận khi dùng “giá trị lý tưởng” trong code
+### Caution When Using “Ideal Values” in Code
 
-Literal 1e-8 được biểu diễn thành một binary64 gần giá trị thập phân lý tưởng. Trong phần minh họa, các công thức **12+6h+h² và 12+h²** được dùng làm chuẩn giải thích, nhưng bản thân chúng khi tính bằng Java double cũng phải làm tròn. Một phép phân rã roundoff có chứng nhận cần tham chiếu nhiều precision và quy tắc định nghĩa đầu vào thật chính xác.
+Literal 1e-8 is represented as a binary64 close to the ideal decimal value. In the illustration, formulas **12+6h+h² and 12+h²** serve as explanatory references, though when evaluated in Java double they also undergo rounding. A certified roundoff decomposition requires higher-precision references and exact definitions of true inputs.
 
-## 9. Sai số biểu diễn nhị phân: 0.1+0.2
+## 9. Binary Representation Error: 0.1+0.2
 
-IEEE-754 binary floating point biểu diễn chính xác các số dạng **m·2^k** trong miền mantissa/exponent được cấp. Phần lớn phân số thập phân như 0.1 không có chuỗi biểu diễn nhị phân hữu hạn.
+IEEE-754 binary floating point represents numbers of the form **m·2^k** within the allotted mantissa/exponent range. Most decimal fractions like 0.1 lack finite binary representations.
 
-Vì thế:
+Hence:
 
 ~~~java
 System.out.println(0.1 + 0.2);
 System.out.println((0.1 + 0.2) == 0.3);
 ~~~
 
-cho:
+outputs:
 
 ~~~text
 0.30000000000000004
 false
 ~~~
 
-Phép cộng số thực **0.1+0.2=0.3** không sai. Kết quả khác xuất hiện do **dữ liệu nhị phân xấp xỉ và làm tròn khi cộng**.
+Real-number addition **0.1+0.2=0.3** is not broken. The discrepancy comes from **binary input approximation and rounding on addition**.
 
-### BigDecimal không đồng nghĩa làm phép gần đúng thành chính xác
+### BigDecimal Does Not Turn Approximate Methods into Exact Ones
 
 ~~~java
 BigDecimal a = new BigDecimal("0.1");
@@ -290,148 +290,148 @@ BigDecimal b = new BigDecimal("0.2");
 System.out.println(a.add(b));
 ~~~
 
-cho **0.3** vì chuỗi thập phân được lưu chính xác ở phép cộng này. Nhưng nếu tính sai phân tiến h=0.1 bằng BigDecimal thì công thức vẫn cho 12.61; đó là **method error** không bị sửa.
+outputs **0.3** because decimal strings are stored exactly for this addition. Yet computing forward difference with h=0.1 using BigDecimal still yields 12.61; that **method error** is untouched.
 
-Không nên khởi tạo BigDecimal từ **double đã làm tròn** nếu mục tiêu là bảo toàn chính xác chuỗi thập phân người dùng nhập. BigDecimal cũng cần rounding policy cho phép chia không có khai triển thập phân hữu hạn như 1/3.
+Do not construct BigDecimal from an **already-rounded double** if the goal is preserving exact user-entered decimal strings. BigDecimal also requires a rounding policy for divisions without finite decimal expansions like 1/3.
 
-## 10. ULP, machine epsilon và unit roundoff
+## 10. ULP, Machine Epsilon, and Unit Roundoff
 
-Với Java double dạng IEEE-754 binary64:
+For Java double (IEEE-754 binary64):
 
-- Precision của significand là **53 bit**.
+- Significand precision is **53 bits**.
 - **Math.ulp(1.0)=2^−52≈2.220446049250313×10^−16**.
-- **Unit roundoff u≈2^−53≈1.1102230246251565×10^−16** theo mô hình phép toán round-to-nearest thông thường trong miền số chuẩn.
+- **Unit roundoff u≈2^−53≈1.1102230246251565×10^−16** under standard round-to-nearest in the normal number range.
 
-**ULP** liên quan đến khoảng cách giữa các số biểu diễn được quanh một độ lớn nhất định. Khoảng cách thay đổi theo exponent.
+**ULP** relates to spacing between representable numbers around a given magnitude. Spacing scales with the exponent.
 
-Không được coi:
+Do not assume:
 
-- ULP của mọi số đều giống Math.ulp(1.0).
-- Machine epsilon và unit roundoff là cùng một số.
-- Mọi phép toán đều có sai số tương đối ≤u trong trường hợp underflow, overflow, NaN hoặc chia cho 0.
+- Every number's ULP equals Math.ulp(1.0).
+- Machine epsilon and unit roundoff are the same number.
+- Every operation has relative error ≤u under underflow, overflow, NaN, or division by 0.
 
-### Thí nghiệm 2^53+1
+### Experiment 2^53+1
 
 **2^53=9007199254740992**.
 
-**2^53+1=9007199254740993** không biểu diễn chính xác được bằng double. Vì thế trong double:
+**2^53+1=9007199254740993** is not exactly representable in double. Thus in double:
 
 ~~~java
 double x = 9007199254740992.0;
 System.out.println(x + 1.0 == x);
 ~~~
 
-in **true**.
+prints **true**.
 
-Cộng thêm 1 trong toán học nhưng giá trị máy không đổi. Đây là **roundoff/representation**, không phải sai số phương pháp.
+Mathematically 1 was added, yet the machine value stays unchanged. This is **roundoff/representation**, not method error.
 
-Nếu yêu cầu giữ chính xác số nguyên lớn, dùng **BigInteger**, không dùng double chỉ vì nó có phạm vi exponent rất lớn.
+If exact large integers must be preserved, use **BigInteger**, not double merely because it has a wide exponent range.
 
-## 11. Không kết hợp và triệt tiêu khi cộng số
+## 11. Non-Associativity and Cancellation When Summing Numbers
 
-Trong số thực, phép cộng có tính kết hợp. Trong floating point, mỗi phép cộng có thể làm tròn nên:
+In real arithmetic, addition is associative. In floating point, each addition can round so:
 
-**fl(fl(a+b)+c)** có thể khác **fl(a+fl(b+c))**.
+**fl(fl(a+b)+c)** can differ from **fl(a+fl(b+c))**.
 
-Ví dụ dãy:
+Example sequence:
 
 **[10^16,1,−10^16]**.
 
-Tổng toán học bằng **1**.
+Exact mathematical sum is **1**.
 
-Nếu cộng tuần tự bằng double:
+If summed sequentially in double:
 
-1. 10^16+1 làm tròn thành 10^16.
+1. 10^16+1 rounds to 10^16.
 2. 10^16−10^16=0.
 
-Kết quả naïve bằng **0**.
+Naive result is **0**.
 
-Nếu cộng 10^16−10^16 trước rồi mới +1, kết quả bằng **1**.
+If 10^16−10^16 is summed first and then +1, the result is **1**.
 
-### Cancellation và lỗi đã có trước phép trừ
+### Cancellation and Errors Already Present Before Subtraction
 
-Không nên phát biểu “phép trừ hai số gần bằng nhau luôn tự sinh lỗi lớn”. Đôi khi phép trừ hai giá trị floating point đã được biểu diễn có thể chính xác (liên hệ **định lý Sterbenz**).
+Do not claim “subtracting two nearly equal numbers always creates large error on its own”. Sometimes subtracting two already-represented floating-point numbers is exact (cf. **Sterbenz's lemma**).
 
-Vấn đề thường là hai giá trị **đã có sai số trước phép trừ**; lấy hiệu nhỏ làm những sai số ấy trở nên lớn so với kết quả cần tìm.
+Usually the problem is that the two operands **already contain prior errors**; taking their small difference makes those prior errors huge relative to the target difference.
 
-Ví dụ, (10^16+1)−10^16 phải bằng 1, nhưng toán hạng đầu đã bị làm tròn thành 10^16. Phép trừ cuối 10^16−10^16 có thể **chính xác** và vẫn trả kết quả sai so với bài toán gốc.
+For example, (10^16+1)−10^16 ought to equal 1, yet the first operand was already rounded to 10^16. The final subtraction 10^16−10^16 is **exact** yet still returns the wrong answer relative to the original problem.
 
-## 12. Độ điều kiện của phép trừ và tính ổn định
+## 12. Conditioning of Subtraction and Numerical Stability
 
-Đối với y=a−b, với y≠0, một condition number tương đối cho perturbation tương đối của hai đầu vào có dạng:
+For y=a−b with y≠0, a relative condition number for relative perturbations of both inputs is roughly:
 
 **κ≈(|a|+|b|)/|a−b|**.
 
-Khi a≈b, mẫu rất nhỏ nên κ rất lớn. Một nhiễu tương đối nhỏ trong các toán hạng có thể gây sai lệch tương đối lớn ở hiệu.
+When a≈b, the denominator is tiny so κ is huge. A tiny relative perturbation in the operands can cause a large relative error in the difference.
 
-### Conditioning và stability là hai thuộc tính khác nhau
+### Conditioning and Stability Are Different Properties
 
-**Conditioning:** bài toán toán học có nhạy với thay đổi input không?
+**Conditioning:** is the mathematical problem sensitive to input changes?
 
-**Numerical stability:** thuật toán có khuếch đại lỗi số học máy vô lý không?
+**Numerical stability:** does the algorithm avoid unreasonable amplification of machine arithmetic errors?
 
-Một thuật toán backward stable có thể cho kết quả chính xác của **một bộ dữ liệu nhiễu rất nhỏ**. Nhưng nếu bài toán kém điều kiện, output có thể vẫn khác nghiệm của dữ liệu gốc khá nhiều.
+A backward-stable algorithm yields the exact result for a **slightly perturbed input dataset**. Yet if the problem is ill-conditioned, the output can still differ noticeably from the original data's solution.
 
-Ngược lại, một bài toán ổn định về mặt điều kiện vẫn có thể được giải bằng công thức máy kém ổn định.
+Conversely, a well-conditioned problem can still be solved poorly by a numerically unstable formula.
 
-### Forward error và backward error
+### Forward Error and Backward Error
 
-- **Forward error**: khoảng cách giữa kết quả máy với đáp án thật.
-- **Backward error**: mức thay đổi input nhỏ nhất (theo một chuẩn thích hợp) để coi kết quả máy là nghiệm chính xác của bài toán bị perturbation.
+- **Forward error**: distance from machine result to true answer.
+- **Backward error**: smallest input change (in an appropriate norm) making the machine result the exact solution of the perturbed problem.
 
-Đừng đánh giá stability chỉ bằng việc thấy một test ra nhiều chữ số có vẻ đúng. Các trường hợp gần suy biến mới thường bộc lộ lỗi.
+Do not judge stability just by seeing one test print several seemingly accurate digits. Near-singular cases are what usually expose bugs.
 
-## 13. Công thức nghiệm bậc hai: đại số tương đương, số học khác nhau
+## 13. Quadratic Formula: Algebraically Equivalent, Numerically Different
 
-Với:
+For:
 
 **a x²+b x+c=0**, a≠0,
 
-công thức:
+the formula:
 
 **x=(-b±sqrt(b²−4ac))/(2a)**
 
-đúng trên số thực khi discriminant không âm. Nhưng khi -b gần sqrt(discriminant), nghiệm nhỏ được tính bằng **phép trừ hai số gần bằng nhau**, dễ bị mất nhiều bit có nghĩa.
+is valid over reals when the discriminant is non-negative. Yet when -b is close to sqrt(discriminant), the small root is computed by **subtracting two nearly equal numbers**, risking loss of many significant bits.
 
-### Ví dụ a=1, b=−10^16, c=1
+### Example a=1, b=−10^16, c=1
 
-Phương trình:
+Equation:
 
 **x²−10^16x+1=0**.
 
-Nghiệm lớn xấp xỉ 10^16; nghiệm nhỏ xấp xỉ **10^−16**.
+Large root is around 10^16; small root is around **10^−16**.
 
-Trong double, sqrt(b²−4) có thể làm tròn thành 10^16. Vì vậy:
+In double, sqrt(b²−4) can round to 10^16. Thus:
 
 **(-b−sqrt(...))/2**
 
-bị làm tròn thành **0**.
+rounds to **0**.
 
-### Công thức ổn định hơn
+### More Stable Formulation
 
-Tính:
+Compute:
 
 **q=−0.5(b+sign(b)·sqrt(b²−4ac))**.
 
-Sau đó dùng Viète:
+Then use Vieta's formulas:
 
 **x_large=q/a**.
 
 **x_small=c/q**.
 
-Với bộ hệ số trên, phép chia c/q cho nghiệm nhỏ xấp xỉ **1.0E−16**, thay vì 0.
+For the coefficients above, dividing c/q yields the small root around **1.0E−16**, instead of 0.
 
-### Điều kiện giới hạn
+### Boundary Conditions
 
-Nếu q=0, discriminant âm, b²−4ac overflow, underflow hoặc hệ số bị scale quá chênh lệch, phải có xử lý bổ sung. Đây là ví dụ về **đổi cách tính để giảm roundoff**, không phải một solver hoàn chỉnh cho mọi trường hợp.
+If q=0, discriminant negative, b²−4ac overflows, underflows, or coefficients are wildly scaled, extra handling is needed. This is an example of **reforming calculation to curb roundoff**, not a complete solver for every edge case.
 
-Một biểu thức **đúng trong đại số** chưa chắc là một biểu thức **ổn định trên double**.
+An **algebraically valid** expression is not necessarily **numerically stable in double**.
 
-## 14. Cộng bù sai số: Neumaier
+## 14. Compensated Summation: Neumaier
 
-Để tính tổng nhiều số chênh độ lớn, một cách cải thiện là **compensated summation**.
+To sum many numbers of varying magnitudes, one improvement is **compensated summation**.
 
-Thuật toán Neumaier giữ hai biến **sum** và **compensation**:
+Neumaier's algorithm maintains two variables **sum** and **compensation**:
 
 ~~~text
 sum = 0
@@ -450,174 +450,174 @@ for x in values:
 return sum + compensation
 ~~~
 
-Trên dãy **[10^16,1,−10^16]**:
+On **[10^16,1,−10^16]**:
 
-- Tổng bằng số thực chính xác: 1.
+- Exact real sum: 1.
 - Naive double sum: **0**.
 - Neumaier sum: **1**.
 
-### Không phải phép màu
+### Not Magic
 
-Neumaier vẫn tính bằng double; compensation cũng có thể bị làm tròn. Nếu input gốc đã được chuyển sai thành double, không thể tự khôi phục một số nguyên hay một số thập phân bị mất chữ số từ thông tin không còn.
+Neumaier still runs in double; compensation itself can round. If original inputs were already misconverted to double, no lost integer or decimal digits can be reconstructed from absent information.
 
-**Kahan summation** cũng là một kỹ thuật có bù, nhưng không phải một thuật toán giống hệt Neumaier. Kahan không bảo đảm lấy lại 1 cho mọi thứ tự triệt tiêu mạnh ở ví dụ trên. Không được đồng nhất hai biến thể hoặc hứa kết quả chính xác tuyệt đối.
+**Kahan summation** is also a compensated technique, though not identical to Neumaier. Kahan does not guarantee recovering 1 on every severe cancellation ordering like the example above. Do not conflate the two variants or promise absolute exactness.
 
-### Pairwise summation
+### Pairwise Summation
 
-Một kỹ thuật khác là cộng theo cây cân đối thay vì cộng từ trái sang phải. Nó có thể giảm chiều sâu tích lũy roundoff với nhiều dãy dữ liệu, nhưng không có bảo đảm sẽ chính xác trong mọi tình huống.
+Another technique sums via a balanced binary tree instead of left-to-right. It can reduce roundoff accumulation depth across many datasets, though without universal accuracy guarantees in all situations.
 
-## 15. Tích phân hình thang: method error không liên quan roundoff
+## 15. Trapezoidal Integration: Method Error Independent of Roundoff
 
-Xét tích phân:
+Consider the integral:
 
 **I=∫₀¹ x² dx = 1/3**.
 
-Quy tắc hình thang ghép với n đoạn đều, h=1/n:
+Composite trapezoidal rule with n equal panels, h=1/n:
 
-**T_n=h[(f(0)+f(1))/2+Σ từ i=1 đến n−1 f(ih)]**.
+**T_n=h[(f(0)+f(1))/2+Σ from i=1 to n−1 f(ih)]**.
 
-Với f(x)=x², ta có công thức đại số chính xác:
+For f(x)=x², we have the exact algebraic formula:
 
 **T_n=1/3+1/(6n²)**.
 
-Vì vậy:
+Hence:
 
 **e_method=T_n−I=1/(6n²)**.
 
-### Ví dụ n=4
+### Example n=4
 
 **T₄=0.34375**.
 
 **I=1/3≈0.33333333**.
 
-Sai số phương pháp:
+Method error:
 
 **1/96≈0.01041667**.
 
-Sai số vẫn tồn tại nếu tính tổng bằng hữu tỉ chính xác. Nó đến từ **thay đường cong bằng các đoạn thẳng** trong quy tắc hình thang.
+This error persists even if summed with exact rationals. It comes from **replacing a curve with straight line segments** in the trapezoidal rule.
 
-### Bậc hội tụ
+### Convergence Order
 
-Khi tăng n, h=1/n giảm và method error trong ví dụ này giảm theo **O(h²)**.
+As n grows, h=1/n shrinks and method error here decreases as **O(h²)**.
 
-Nhưng việc tăng n cũng làm tăng số phép cộng và số lần đánh giá hàm. Với n cực lớn, roundoff, thời gian và memory có thể trở thành giới hạn. Nếu cần accuracy cao, một quy tắc tích phân bậc cao hơn hoặc biến đổi giải tích có thể tốt hơn việc tăng n không giới hạn.
+However, increasing n also increases addition count and function evaluations. At huge n, roundoff, time, and memory can become limiting factors. If high accuracy is needed, a higher-order quadrature rule or analytical transformation can beat unboundedly increasing n.
 
-## 16. Chia đôi tìm nghiệm: sai số do dừng lặp
+## 16. Root-Finding Bisection: Error from Stopping Iteration
 
-Giải:
+Solve:
 
-**f(x)=x²−2=0** trên [1,2].
+**f(x)=x²−2=0** on [1,2].
 
-Nghiệm dương chính xác là **sqrt(2)**.
+Exact positive root is **sqrt(2)**.
 
-Bisection liên tiếp giữ nửa đoạn mà hai đầu có dấu f trái nhau.
+Bisection repeatedly keeps the half-interval whose endpoints have opposite signs of f.
 
-Nếu việc xét dấu là chính xác, sau k lần thu hẹp:
+If sign checks are accurate, after k halvings:
 
 **R_k−L_k=(R₀−L₀)/2^k**.
 
-Nếu trả midpoint:
+Returning the midpoint:
 
 **|x_k−x*|≤(R_k−L_k)/2**.
 
-### Sau 12 vòng
+### After 12 Iterations
 
-Với [1,2]:
+With [1,2]:
 
 **Width=1/4096=0.000244140625**.
 
 **Midpoint=1.4141845703125**.
 
-**Cận sai số nghiệm theo khoảng=0.0001220703125**.
+**Interval-based root error bound=0.0001220703125**.
 
-Sai số do dừng tại 12 vòng là **method/iteration error**. Dù số học thật chính xác, không có lý do midpoint hữu hạn phải trùng sqrt(2).
+Error from stopping at 12 iterations is **method/iteration error**. Even in exact real arithmetic, there is no reason a finite dyadic midpoint should equal sqrt(2).
 
-### Sai số máy có thể phá cả invariant
+### Machine Error Can Break the Invariant Too
 
-- Midpoint có thể làm tròn bằng L hoặc R khi hai đầu quá gần.
-- f(mid) có thể có dấu tính sai do đánh giá không ổn định.
-- Phép (L+R)/2 có thể overflow nếu L,R rất lớn.
-- Bisection cần **giữ nghiệm trong interval**; nếu phép đánh giá dấu sai, cận lỗi dựa trên width không còn được bảo đảm.
+- Midpoint can round to L or R when endpoints are very close.
+- f(mid) can get the wrong sign from unstable evaluation.
+- `(L+R)/2` can overflow if L,R are huge.
+- Bisection must **keep the root in the interval**; if sign evaluation fails, the width-based error bound is no longer guaranteed.
 
-Đừng chỉ tăng số vòng để “chắc chắn hơn”; cần kiểm tra **stagnation** và điều kiện của phép tính f.
+Do not simply increase iteration count to “be safer”; check **stagnation** and the conditioning of evaluating f.
 
-## 17. Residual nhỏ không bảo đảm sai số nghiệm nhỏ
+## 17. Small Residual Does Not Guarantee Small Root Error
 
-Cho:
+Given:
 
 **f(x)=10^−12(x−1)**.
 
-Nghiệm chính xác x*=1. Tại x=2:
+Exact root x*=1. At x=2:
 
 **|f(2)|=10^−12**,
 
-dù:
+even though:
 
 **|x−x*|=1**.
 
-Nếu chỉ dùng tiêu chí “dừng khi residual<10^−9”, chương trình chấp nhận x=2 sai nhiều.
+Using only the rule “stop when residual<10^−9” accepts x=2 with a huge error.
 
-Để suy từ residual sang khoảng cách nghiệm thường cần:
+Inferring distance to the root from residual typically requires:
 
-- Một cận dưới của |f'| gần nghiệm.
-- Một chứng minh về tính đơn điệu/đơn ánh.
-- Một khoảng nghiệm có chứng nhận.
-- Hoặc điều kiện số thích hợp.
+- A lower bound on |f'| near the root.
+- A proof of monotonicity/injectivity.
+- A certified root-enclosing interval.
+- Or suitable conditioning bounds.
 
-### Vai trò của conditioning
+### Role of Conditioning
 
-Hàm có thể thay đổi rất ít khi x thay đổi nhiều, nên residual nhỏ chưa đủ thông tin về x. Đây là **vấn đề độ nhạy/quy mô**, không nhất thiết là roundoff.
+A function can change very little when x changes a lot, so small residual lacks sufficient information about x. This is a **sensitivity/scaling issue**, not necessarily roundoff.
 
-## 18. Biểu diễn và phép tính trong Java 17+
+## 18. Representation and Arithmetic in Java 17+
 
-**double** có 53 bit significand và exponent hữu hạn. Nó là lựa chọn nhanh, phù hợp nhiều phép tính số thực có tolerance hợp lý.
+**double** has a 53-bit significand and finite exponent. It is fast and fits many real calculations with reasonable tolerances.
 
-**BigInteger** lưu số nguyên chính xác vượt int/long, miễn đủ tài nguyên.
+**BigInteger** stores exact integers beyond int/long, given sufficient resources.
 
-**BigDecimal** lưu số thập phân theo unscaled integer + scale; tiện khi input và output có ngữ nghĩa decimal như tiền hoặc số đo đã lượng tử hóa. Nhưng BigDecimal.divide có thể cần rounding mode và precision, vì các số như 1/3 không có khai triển thập phân hữu hạn.
+**BigDecimal** stores decimal numbers as unscaled integer + scale; handy when inputs and outputs have decimal semantics such as money or quantized measurements. Yet BigDecimal.divide may require a rounding mode and precision, since numbers like 1/3 lack finite decimal expansions.
 
-### Khởi tạo BigDecimal đúng nguồn
+### Constructing BigDecimal from the Right Source
 
-Để giữ chính xác decimal mà người dùng nhập:
+To preserve exact user-entered decimals:
 
 ~~~java
 BigDecimal exactDecimal = new BigDecimal("0.1");
 ~~~
 
-Không nhầm với:
+Do not confuse with:
 
 ~~~java
 BigDecimal exactBinaryValue = new BigDecimal(0.1);
 ~~~
 
-Cách thứ hai chuyển **giá trị double đã xấp xỉ 0.1** thành decimal chính xác của chính giá trị nhị phân ấy. Nó không khôi phục 1/10 về mặt thập phân từ một thông tin đã bị làm tròn.
+The second converts the **already-approximated double 0.1** into the exact decimal representation of that binary value. It does not recover decimal 1/10 from already-rounded data.
 
-### BigDecimal không xóa method error
+### BigDecimal Does Not Erase Method Error
 
-Dùng BigDecimal để tính công thức sai phân tiến tại h=0.1 vẫn cho kết quả gần đúng 12.61. Nó chỉ thay cách thực hiện phép tính, không thay phương pháp toán học.
+Using BigDecimal to evaluate forward difference at h=0.1 still gives roughly 12.61. It only changes how arithmetic is carried out, not the mathematical method.
 
 ### Math.fma
 
-Trong một biểu thức dạng **a*b+c**, Math.fma có thể thực hiện phép nhân-cộng với **một lần làm tròn cuối**, hữu ích trong một số thuật toán ổn định. Nhưng nó không biến mọi chuỗi phép toán thành số thực chính xác, và không sửa được method error.
+In an expression of the form **a*b+c**, Math.fma performs fused multiply-add with a **single final rounding**, useful in certain stable algorithms. Yet it does not turn arbitrary operation sequences into exact reals, and cannot fix method error.
 
-### Java 17 strict floating-point
+### Java 17 Strict Floating-Point
 
-Java 17 dùng ngữ nghĩa floating point strict cho biểu thức số thực; điều đó làm hành vi của ngôn ngữ được xác định rõ hơn, **không** có nghĩa phép toán double không làm tròn.
+Java 17 applies strict floating-point semantics to floating-point expressions; this makes language behavior better defined, **not** rounding-free in double operations.
 
-## 19. Java 17+ hoàn chỉnh: chương trình minh họa
+## 19. Complete Java 17+: Demonstration Program
 
-Chương trình dưới đây **không đọc stdin** vì các bài tập có format khác nhau. Nó chạy các tình huống cố định và in stdout có thể đối chiếu:
+The program below **reads no stdin** because exercises vary in format. It runs fixed scenarios and prints cross-checkable stdout:
 
-- 0.1+0.2 và ULP.
-- Mất một đơn vị tại 2^53.
-- Sai phân với 4 mức h, bên cạnh công thức phương pháp lý tưởng.
-- Chia đôi tìm sqrt(2) trong 12 vòng.
-- Tích phân hình thang n=4.
-- Naive sum và Neumaier.
-- Nghiệm bậc hai nhỏ tính trực tiếp và tính ổn định.
-- BigDecimal trừ hai số thập phân lớn.
+- 0.1+0.2 and ULP.
+- Losing one unit at 2^53.
+- Finite differences at 4 h levels alongside ideal method formulas.
+- Bisection for sqrt(2) in 12 iterations.
+- Trapezoidal integration n=4.
+- Naive sum vs. Neumaier.
+- Direct vs. stable computation of the small quadratic root.
+- BigDecimal subtracting two large decimal numbers.
 
-**Tên tệp: NumericalErrorSourcesDemo.java**
+**Filename: NumericalErrorSourcesDemo.java**
 
 ~~~java
 import java.math.BigDecimal;
@@ -826,14 +826,14 @@ public class NumericalErrorSourcesDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 NumericalErrorSourcesDemo.java
 java NumericalErrorSourcesDemo
 ~~~
 
-**Đầu ra mẫu:**
+**Sample output:**
 
 ~~~text
 Double 0.1+0.2: 0.30000000000000004
@@ -853,267 +853,267 @@ Quadratic small root: naive=0.0, stable=1.0E-16
 Exact decimal difference: 1
 ~~~
 
-### Đọc kết quả theo từng nguồn sai số
+### Reading the Results by Error Source
 
 - **Double 0.1+0.2:** representation/roundoff.
-- **Decimal sum:** cùng phép cộng, nhưng kiểu dữ liệu phù hợp giữ chính xác chuỗi decimal.
-- **Sai phân h=0.1:** method error còn lớn.
-- **Sai phân h nhỏ:** roundoff và cancellation chi phối.
-- **Bisection 12:** error do dừng sớm được đo qua interval width.
-- **Trapezoid n=4:** error do phương pháp xấp xỉ tích phân.
-- **Naive vs Neumaier:** hai cách triển khai tổng trên cùng input khác nhau vì roundoff.
-- **Nghiệm bậc hai:** công thức đại số tương đương nhưng độ ổn định khác nhau.
-- **BigDecimal difference:** giữ chính xác hiệu của hai số nguyên thập phân lớn.
+- **Decimal sum:** same addition, appropriate numeric type preserves decimal string exactly.
+- **Difference h=0.1:** method error is large.
+- **Difference tiny h:** roundoff and cancellation dominate.
+- **Bisection 12:** early-stopping error measured via interval width.
+- **Trapezoid n=4:** error from numerical integration approximation method.
+- **Naive vs Neumaier:** two summation implementations on identical input differ due to roundoff.
+- **Quadratic root:** algebraically equivalent formulas with different numerical stability.
+- **BigDecimal difference:** preserves exact difference of two large decimal integers.
 
-### Giới hạn chương trình
+### Program Limitations
 
-Chương trình minh họa các trường hợp cố định, không phải bộ máy chứng nhận error bound cho mọi bài toán. Công thức “lý tưởng” được trình bày theo đại số nhưng hiển thị bằng double, nên bản thân bản in vẫn có làm tròn. Số vòng bisection và các giả thiết f trong ví dụ đã được chọn để minh họa rõ hai nguồn sai số; không có bảo đảm những thiết lập ấy tự thích hợp với một hàm black-box bất kỳ.
+The program demonstrates fixed cases, not an error-bound certification engine for all problems. “Ideal” formulas are presented algebraically yet printed via double, so printed output itself involves rounding. Bisection step counts and f assumptions were chosen to clearly illustrate both error sources; there is no guarantee those settings automatically fit an arbitrary black-box function.
 
-## 20. QA phân tách nguyên nhân bằng oracle độc lập
+## 20. QA Separating Causes via Independent Oracles
 
-Nên QA trong ba tầng:
+Perform QA in three layers:
 
-### Tầng 1 — Nghiệm hoặc cận toán học
+### Layer 1 — Mathematical Solution or Bound
 
-Nếu có thể, viết nghiệm giải tích:
+Whenever possible, write the analytical solution:
 
 - f(x)=x³ ⇒ f'(2)=12.
 - ∫₀¹x² dx=1/3.
-- f(x)=x²−2 ⇒ nghiệm dương sqrt(2).
-- Tổng [10^16,1,−10^16]=1.
+- f(x)=x²−2 ⇒ positive root sqrt(2).
+- Sum [10^16,1,−10^16]=1.
 
-Đây là mục tiêu đối chiếu cuối cùng.
+This is the ultimate comparison target.
 
-### Tầng 2 — Phương pháp trong số học lý tưởng
+### Layer 2 — Method in Ideal Arithmetic
 
-Tính riêng:
+Compute separately:
 
-- Sai phân tiến tại 2: **12+6h+h²**.
-- Sai phân trung tâm tại 2: **12+h²**.
-- Hình thang n đoạn cho x²: **1/3+1/(6n²)**.
-- Bisection sau k vòng: **width≤(R₀−L₀)/2^k** nếu bảo toàn dấu.
+- Forward difference at 2: **12+6h+h²**.
+- Central difference at 2: **12+h²**.
+- Trapezoid n panels for x²: **1/3+1/(6n²)**.
+- Bisection after k iterations: **width≤(R₀−L₀)/2^k** if signs are preserved.
 
-Đây là cách phân biệt **method error** với **error do máy**.
+This distinguishes **method error** from **machine error**.
 
-### Tầng 3 — Kết quả triển khai floating point
+### Layer 3 — Floating-Point Implementation Results
 
-So kết quả thực từ code với **kết quả phương pháp lý tưởng** ở cùng input, đồng thời thử h, n, precision và các trường hợp cancellation.
+Compare actual code output against **ideal method results** on the same input, while varying h, n, precision, and cancellation cases.
 
-Nếu kết quả đúng toán học nhưng không đúng phương pháp, cần kiểm tra cách định nghĩa oracle. Nếu phương pháp đã có method error lớn, không được gọi phần chênh đó là roundoff.
+If a result matches mathematics yet not the method, check how the oracle is defined. If the method already has large method error, never label that gap as roundoff.
 
-## 21. Kiểm thử độ hội tụ của phương pháp
+## 21. Testing Method Convergence Order
 
-### Tỉ lệ lỗi của sai phân
+### Finite-Difference Error Ratios
 
-Với sai phân tiến:
+For forward difference:
 
-**E_method(h)=6h+h² ≈6h** khi h nhỏ.
+**E_method(h)=6h+h² ≈6h** when h is small.
 
-Vì vậy:
+Thus:
 
 **E_method(h)/E_method(h/2)≈2**.
 
-Với sai phân trung tâm:
+For central difference:
 
 **E_method(h)=h²**,
 
-nên:
+so:
 
-**E_method(h)/E_method(h/2)=4** chính xác về mặt đại số.
+**E_method(h)/E_method(h/2)=4** algebraically exact.
 
-Trong vùng h quá nhỏ, kết quả double có thể phá các tỉ lệ này do roundoff. Điều đó cho tín hiệu chẩn đoán rằng ta đã ra khỏi vùng method error chi phối.
+In the tiny-h regime, double results can break these ratios due to roundoff. That signals we have left the method-error-dominated regime.
 
-### Tỉ lệ lỗi tích phân hình thang
+### Trapezoidal Integration Error Ratio
 
-Vì:
+Since:
 
 **E_method(n)=1/(6n²)**,
 
-nên:
+we have:
 
 **E_method(n)/E_method(2n)=4**.
 
-Đây là một oracle độc lập mà không phải so hai bản code hình thang giống nhau.
+This is an independent oracle without comparing two identical trapezoid implementations.
 
-### Không chỉ dựa vào tỉ lệ
+### Do Not Rely Only on Ratios
 
-Một tỉ lệ quan sát đúng trong vài điểm không đủ chứng minh hội tụ với mọi dữ liệu. Chứng minh vẫn cần giả thiết toán học về tính trơn, miền xác định và phương pháp.
+A ratio observed accurately at a few points does not prove convergence for all data. Proof still requires mathematical assumptions on smoothness, domain, and method.
 
-## 22. Kiểm thử chia đôi, residual và phạm vi bảo đảm
+## 22. Testing Bisection, Residual, and Guarantee Scope
 
-Với bisection, mỗi vòng nên kiểm tra:
+For bisection, verify each iteration:
 
 1. L≤R.
-2. Nghiệm tham chiếu vẫn nằm trong [L,R] trên bài thử có nghiệm biết trước.
-3. Độ dài interval không tăng.
-4. Nếu midpoint không trùng đầu đoạn, width giảm xấp xỉ một nửa.
-5. Khi ngừng, sai số midpoint không vượt **width/2** trong bài có nghiệm đã được giữ.
-6. Khi mid==L hoặc mid==R, chương trình dừng hoặc chọn chiến lược xử lý stagnation.
+2. Reference root remains in [L,R] for tests with known roots.
+3. Interval length is non-increasing.
+4. If midpoint does not coincide with an endpoint, width halves approximately.
+5. Upon stopping, midpoint error does not exceed **width/2** when the root was retained.
+6. When mid==L or mid==R, the program stops or applies a stagnation strategy.
 
-Đừng tự kiểm tra bisection bằng cách **chỉ so residual**. Nếu f phẳng hoặc tính không ổn định, residual không cho đủ thông tin về sai số nghiệm.
+Never verify bisection by **comparing residual alone**. If f is flat or unstably evaluated, residual gives insufficient information about root error.
 
-### Đánh giá dấu có thể sai
+### Sign Evaluation Can Be Wrong
 
-Nếu f(mid) được tính bằng công thức gây cancellation lớn, một phép so với 0 có thể nhận dấu không đúng. Lúc đó invariant giữ nghiệm trong interval đã bị phá; cận midpoint bằng width/2 không còn giá trị chứng minh.
+If f(mid) is computed with heavy cancellation, comparing against 0 can get the wrong sign. Then the root-enclosing invariant is broken; the width/2 midpoint bound loses its proof validity.
 
-Các bài toán đòi xác nhận nghiệm nghiêm ngặt có thể cần **interval arithmetic**, phân tích dấu bằng số học chính xác hoặc các tiêu chuẩn riêng.
+Problems demanding strict root certification may require **interval arithmetic**, exact-arithmetic sign analysis, or specialized standards.
 
-## 23. Thí nghiệm tự động nên có
+## 23. Automated Experiments to Include
 
-Một bộ test tốt bao gồm:
+A good test suite includes:
 
-1. **Đạo hàm:** sinh nhiều h từ 0.001 đến 0.5, so hai công thức sai phân double với 12+6h+h² và 12+h² theo tolerance phù hợp.
-2. **h quá nhỏ:** kiểm tra các mốc 10^−8, 10^−12, 10^−16 và lý giải vì sao lỗi thay đổi.
-3. **Tích phân:** chọn nhiều n, so trapezoid với 1/3+1/(6n²).
-4. **Bisection:** sinh nhiều phương trình x²−c trên đoạn chứa nghiệm sqrt(c), so interval và error bound.
-5. **Triệt tiêu:** chọn nhiều bộ [10^16,a,−10^16], so naive và Neumaier với tổng nguyên chính xác a.
-6. **Nghiệm bậc hai:** thử hệ số |b| lớn và c nhỏ, kiểm tra công thức ổn định có tránh nghiệm bằng 0 khi nghiệm thật nhỏ dương.
-7. **Roundtrip số nguyên:** thử 2^53−1, 2^53, 2^53+1 trên double và BigInteger.
-8. **Decimal:** so new BigDecimal("0.1") với new BigDecimal(0.1) về ngữ nghĩa.
-9. **Scale:** nhân mọi dữ liệu với một hằng số, xem relative/absolute error biến đổi thế nào.
-10. **Kết thúc lặp:** kiểm tra không có vòng vô hạn do midpoint không đổi.
+1. **Derivatives:** generate multiple h from 0.001 to 0.5, compare both double difference formulas against 12+6h+h² and 12+h² within suitable tolerances.
+2. **Tiny h:** test 10^−8, 10^−12, 10^−16 and observe why error shifts.
+3. **Integration:** test multiple n, compare trapezoid against 1/3+1/(6n²).
+4. **Bisection:** generate many x²−c equations on intervals containing sqrt(c), verify interval and error bound.
+5. **Cancellation:** test multiple [10^16,a,−10^16] tuples, compare naive and Neumaier against exact integer sum a.
+6. **Quadratic roots:** test large |b| and tiny c, verify the stable formula avoids returning 0 when the true root is small positive.
+7. **Integer roundtrip:** test 2^53−1, 2^53, 2^53+1 in double and BigInteger.
+8. **Decimal:** compare semantics of new BigDecimal("0.1") vs. new BigDecimal(0.1).
+9. **Scale:** multiply all data by a constant, observe how relative/absolute error behave.
+10. **Loop termination:** verify no infinite loops when midpoint stops changing.
 
-Nếu chỉ thử 0.1+0.2 rồi suy ra mọi sai số đều do double thì chưa đủ. Cần một bộ test có **các đối chứng riêng của từng cơ chế**.
+Testing only 0.1+0.2 and blaming double for all errors is insufficient. A suite needs **isolated controls for each mechanism**.
 
-## 24. Khi nào đổi phương pháp, khi nào đổi precision?
+## 24. When to Change Method vs. When to Change Precision?
 
-| Quan sát | Hướng xử lý hợp lý |
+| Observation | Reasonable action |
 | --- | --- |
-| Sai số phù hợp bậc O(h) hoặc O(h²) | Cân nhắc cải tiến công thức hoặc giảm h trong vùng an toàn |
-| Giảm h làm kết quả xấu đi | Nghi roundoff/cancellation; thay cách tính hoặc tăng precision |
-| Công thức bậc hai mất nghiệm nhỏ | Biến đổi đại số ổn định hơn, dùng Viète |
-| Tổng nhiều số chênh bậc | Thử Neumaier, pairwise, sắp thứ tự thích hợp |
-| Input là decimal chính xác | BigDecimal(String) và chính sách làm tròn rõ |
-| Input là số nguyên vượt double/long | BigInteger; không qua double |
-| Residual nhỏ nhưng x sai | Kiểm tra condition number, scale và cận nghiệm |
-| Tính không hội tụ khi tăng số vòng | Xem lại giả thiết phương pháp, overflow, stagnation và stability |
+| Error matches O(h) or O(h²) | Consider upgrading formula or shrinking h in safe regime |
+| Shrinking h makes result worse | Suspect roundoff/cancellation; change formulation or raise precision |
+| Quadratic formula loses small root | More stable algebraic rearrangement, use Vieta |
+| Sum of widely varying magnitudes | Try Neumaier, pairwise, appropriate ordering |
+| Input is exact decimal | BigDecimal(String) and explicit rounding policy |
+| Input is integer beyond double/long | BigInteger; do not route through double |
+| Small residual yet wrong x | Check condition number, scale, and root bounds |
+| Fails to converge as iterations grow | Revisit method hypotheses, overflow, stagnation, and stability |
 
-**Thứ tự khuyến nghị:** xác định bài toán và mô hình → chứng minh phương pháp → phân tích error/conditioning → triển khai ổn định → chọn kiểu số/tolerance → kiểm thử đối kháng.
+**Recommended order:** define problem and model → prove method → analyze error/conditioning → stable implementation → pick numeric type/tolerance → adversarial testing.
 
-Đừng bắt đầu bằng cách tăng precision vô hạn khi nguyên nhân thật là mô hình sai hoặc phương pháp không hội tụ.
+Never start by cranking up precision indefinitely when the real cause is a wrong model or non-convergent method.
 
-## 25. Các lỗi phổ biến
+## 25. Common Mistakes
 
-1. **Đổ mọi sai số cho floating point** mà không tính sai số phương pháp.
-2. **Tin BigDecimal sửa sai phân h=0.1 thành đúng 12**, trong khi công thức vẫn xấp xỉ.
-3. **Giảm h vô hạn**, khiến cancellation làm lỗi lớn hơn.
-4. **Cho rằng sai phân trung tâm luôn O(h²)** dù f không đủ trơn.
-5. **Không phân biệt roundoff với sai số dữ liệu đo**, chẩn đoán sai nguồn.
-6. **Không phân biệt absolute/relative error**, nhất là quanh nghiệm 0.
-7. **Dùng relative error chia cho expected=0**, tạo NaN/Infinity.
-8. **So hai double bằng == để kiểm tra nghiệm gần đúng**, không dùng tolerance.
-9. **Đặt EPS cố định cho mọi đơn vị và thang đo**, kiểm thử sai.
-10. **Coi residual nhỏ là x gần nghiệm**, bỏ conditioning.
-11. **Nhầm ULP tại 1.0 với ULP mọi số**, đánh giá sai độ phân giải.
-12. **Nhầm unit roundoff 2^−53 với Math.ulp(1.0)=2^−52**.
-13. **Lưu 2^53+1 trong double và nghĩ giữ đúng từng đơn vị**, mất độ chính xác nguyên.
-14. **Tin phép cộng double kết hợp**, đổi thứ tự làm output khác.
-15. **Cho rằng compensated summation luôn chính xác**, bỏ roundoff còn lại.
-16. **Không phân biệt Kahan và Neumaier**, trích sai tính chất.
-17. **Quy mọi lỗi subtraction cho phép trừ cuối**, không xét toán hạng đã bị làm tròn trước đó.
-18. **Giải quadratic bằng hiệu hai số rất gần nhau**, mất nghiệm nhỏ.
-19. **Dùng công thức ổn định hơn mà không kiểm tra q=0/overflow**, vẫn có lỗi biên.
-20. **Dùng BigDecimal(double) khi cần số thập phân gốc**, giữ sai số representation đã tồn tại.
-21. **Cho rằng BigDecimal chia 1/3 luôn ra decimal chính xác hữu hạn**, thiếu rounding policy.
-22. **Tăng số vòng bisection nhưng midpoint không còn thay đổi**, không phát hiện stagnation.
-23. **Báo cận bisection dù đánh giá dấu f(mid) đã sai**, vi phạm invariant.
-24. **Dùng (L+R)/2 trên hai số cực lớn mà không xét overflow**.
-25. **Cho rằng O(h^p) cho biết sai số cụ thể**, bỏ hệ số phụ thuộc hàm.
-26. **Nhầm chi phí tính toán với độ chính xác**, số vòng lớn chưa chắc tốt.
-27. **Bỏ qua underflow, subnormal, overflow và NaN**, sai mô hình số học.
-28. **Cho rằng Math.fma làm mọi phép toán chính xác**, nó chỉ giúp một mẫu nhân-cộng.
-29. **Đổi kiểu số nhưng giữ thuật toán không ổn định**, lỗi vẫn có thể đáng kể.
-30. **Dùng oracle cùng công thức double không ổn định**, không kiểm tra độc lập.
-31. **Không kiểm tra tính trơn khi dùng Taylor**, phát biểu bậc sai số không có cơ sở.
-32. **Không kiểm tra ngữ nghĩa decimal vs binary**, đòi equality sai.
-33. **Nhầm kết quả phương pháp lý tưởng và kết quả máy**, phân rã sai số không còn đúng.
-34. **Quên kiểm tra dấu khi dùng bisection**, sai interval.
-35. **Cho rằng accuracy sẽ tăng đều khi nâng precision**, bỏ giới hạn mô hình và conditioning.
-36. **Chỉ thử dữ liệu nhỏ, không thử cancellation**, bỏ lỗi lớn trong thực tế.
+1. **Blaming floating point for every error** without accounting for method error.
+2. **Believing BigDecimal turns h=0.1 forward difference into exact 12**, when the formula itself approximates.
+3. **Shrinking h indefinitely**, letting cancellation blow up error.
+4. **Assuming central difference is always O(h²)** even when f lacks smoothness.
+5. **Failing to distinguish roundoff from measurement data error**, misdiagnosing sources.
+6. **Failing to distinguish absolute/relative error**, especially near zero roots.
+7. **Using relative error dividing by expected=0**, producing NaN/Infinity.
+8. **Comparing two doubles with == to verify approximate solutions**, omitting tolerance.
+9. **Hardcoding one EPS for all units and scales**, breaking tests.
+10. **Treating small residual as x near root**, ignoring conditioning.
+11. **Confusing ULP at 1.0 with ULP of every number**, misjudging resolution.
+12. **Confusing unit roundoff 2^−53 with Math.ulp(1.0)=2^−52**.
+13. **Storing 2^53+1 in double assuming unit exactness**, losing integer precision.
+14. **Believing double addition is associative**, letting reordering change output.
+15. **Believing compensated summation is always exact**, ignoring remaining roundoff.
+16. **Failing to distinguish Kahan and Neumaier**, misstating properties.
+17. **Blaming the final subtraction for all subtraction error**, ignoring operands rounded beforehand.
+18. **Solving quadratics via subtracting nearly equal numbers**, losing the small root.
+19. **Using a more stable formula without checking q=0/overflow**, leaving edge bugs.
+20. **Using BigDecimal(double) when exact original decimals are needed**, keeping prior representation error.
+21. **Assuming BigDecimal dividing 1/3 yields a finite exact decimal**, omitting rounding policy.
+22. **Increasing bisection iterations when midpoint stops changing**, failing to detect stagnation.
+23. **Reporting bisection bounds even when f(mid) got the wrong sign**, violating invariant.
+24. **Using (L+R)/2 on huge numbers without checking overflow**.
+25. **Assuming O(h^p) gives concrete error numbers**, ignoring function-dependent constants.
+26. **Confusing computational cost with accuracy**, as many iterations need not mean accurate.
+27. **Ignoring underflow, subnormals, overflow, and NaN**, breaking arithmetic models.
+28. **Believing Math.fma makes all arithmetic exact**, when it only aids a multiply-add pattern.
+29. **Changing numeric type while keeping an unstable algorithm**, leaving large errors.
+30. **Using an oracle with the same unstable double formula**, lacking independent verification.
+31. **Not checking smoothness when invoking Taylor**, making baseless error-order claims.
+32. **Not checking decimal vs. binary semantics**, asserting wrong equalities.
+33. **Confusing ideal method output with machine output**, breaking error decomposition.
+34. **Forgetting sign checks in bisection**, corrupting the interval.
+35. **Assuming accuracy improves smoothly as precision rises**, ignoring model and conditioning limits.
+36. **Testing only small numbers without cancellation tests**, missing real-world failures.
 
-## 26. Bài tập và câu hỏi tự luyện
+## 26. Exercises and Self-Study Questions
 
-**Bài 1.** Với f(x)=x³ tại x=2, tìm sai số phương pháp của sai phân tiến.  
-**Đáp án:** 6h+h².
+**Exercise 1.** For f(x)=x³ at x=2, find the method error of forward difference.  
+**Answer:** 6h+h².
 
-**Bài 2.** Cùng hàm, sai số phương pháp của sai phân trung tâm?  
-**Đáp án:** h².
+**Exercise 2.** Same function, method error of central difference?  
+**Answer:** h².
 
-**Bài 3.** Với h=0.1, tại sao BigDecimal không biến 12.61 thành 12?  
-**Đáp án:** 12.61 là kết quả lý tưởng của công thức tiến với h hữu hạn.
+**Exercise 3.** With h=0.1, why does BigDecimal not turn 12.61 into 12?  
+**Answer:** 12.61 is the ideal result of the forward formula with finite h.
 
-**Bài 4.** Với h=10^−16 ở x=2, vì sao kết quả double có thể bằng 0?  
-**Đáp án:** x±h làm tròn về x, tử số bằng 0.
+**Exercise 4.** With h=10^−16 at x=2, why can double return 0?  
+**Answer:** x±h rounds to x, making the numerator 0.
 
-**Bài 5.** 0.1+0.2 khác 0.3 trong double là lỗi loại nào?  
-**Đáp án:** Biểu diễn/làm tròn binary floating point.
+**Exercise 5.** 0.1+0.2 differing from 0.3 in double is which kind of error?  
+**Answer:** Binary floating-point representation/rounding.
 
-**Bài 6.** Math.ulp(1.0) bằng bao nhiêu?  
-**Đáp án:** 2^−52≈2.220446049250313×10^−16.
+**Exercise 6.** What is Math.ulp(1.0)?  
+**Answer:** 2^−52≈2.220446049250313×10^−16.
 
-**Bài 7.** Tại sao 2^53+1 làm tròn về 2^53 trong double?  
-**Đáp án:** Binary64 không thể biểu diễn mọi số nguyên trên 2^53.
+**Exercise 7.** Why does 2^53+1 round to 2^53 in double?  
+**Answer:** Binary64 cannot represent every integer above 2^53.
 
-**Bài 8.** Tính tổng toán học của [10^16,1,−10^16] và kết quả naive double.  
-**Đáp án:** Tổng thật 1, naive có thể cho 0.
+**Exercise 8.** Compute the mathematical sum of [10^16,1,−10^16] and naive double result.  
+**Answer:** True sum 1, naive can give 0.
 
-**Bài 9.** Tích phân hình thang n=4 của x² trên [0,1] bằng bao nhiêu?  
-**Đáp án:** 0.34375, error phương pháp 1/96.
+**Exercise 9.** Trapezoidal integral n=4 of x² on [0,1] equals what?  
+**Answer:** 0.34375, method error 1/96.
 
-**Bài 10.** Sau 12 lần bisection [1,2] tìm sqrt2, cận lỗi midpoint?  
-**Đáp án:** 1/8192≈0.0001220703125.
+**Exercise 10.** After 12 bisections of [1,2] finding sqrt2, midpoint error bound?  
+**Answer:** 1/8192≈0.0001220703125.
 
-**Bài 11.** Residual tại x=2 của f(x)=10^−12(x−1) là bao nhiêu?  
-**Đáp án:** 10^−12, dù x cách nghiệm 1.
+**Exercise 11.** Residual at x=2 of f(x)=10^−12(x−1) is how much?  
+**Answer:** 10^−12, even though x is 1 away from the root.
 
-**Bài 12.** Condition và numerical stability khác nhau thế nào?  
-**Đáp án:** Condition thuộc bài toán, stability thuộc thuật toán.
+**Exercise 12.** How do conditioning and numerical stability differ?  
+**Answer:** Conditioning belongs to the problem; stability belongs to the algorithm.
 
-**Bài 13.** Cách tính nghiệm nhỏ bậc hai ổn định hơn ở ví dụ b lớn?  
-**Đáp án:** Dùng q=−0.5(b+sign(b)sqrtΔ), rồi nghiệm nhỏ c/q.
+**Exercise 13.** More stable way to compute the small quadratic root in the large-b example?  
+**Answer:** Compute q=−0.5(b+sign(b)sqrtΔ), then small root c/q.
 
-**Bài 14.** Khi nào dùng BigInteger thay double?  
-**Đáp án:** Khi cần số nguyên chính xác vượt miền biểu diễn nguyên liên tiếp của double, chẳng hạn 2^53+1.
+**Exercise 14.** When use BigInteger instead of double?  
+**Answer:** When exact integers beyond double's contiguous integer range are needed, such as 2^53+1.
 
-**Bài 15.** Khi nào dùng BigDecimal(String)?  
-**Đáp án:** Khi cần giữ chính xác giá trị decimal nhập dưới dạng chuỗi.
+**Exercise 15.** When use BigDecimal(String)?  
+**Answer:** When preserving exact decimal values entered as strings.
 
-**Bài 16.** Phương pháp có bậc error O(h²) nhưng chạy double vẫn sai lớn, vì sao?  
-**Đáp án:** Roundoff/cancellation có thể chi phối ở h quá nhỏ.
+**Exercise 16.** A method has error order O(h²) yet double gives large error, why?  
+**Answer:** Roundoff/cancellation can dominate at too small an h.
 
-**Bài 17.** Nếu đổi h thành h/2, tỉ lệ lỗi phương pháp trung tâm với x³ tại x=2 thế nào?  
-**Đáp án:** E(h)/E(h/2)=4.
+**Exercise 17.** If h is halved to h/2, what is the central-difference method error ratio for x³ at x=2?  
+**Answer:** E(h)/E(h/2)=4.
 
-**Bài 18.** Vì sao residual nhỏ không đồng nghĩa forward error nhỏ?  
-**Đáp án:** Thiếu điều kiện về độ nhạy/đạo hàm hoặc khoảng nghiệm.
+**Exercise 18.** Why does small residual not imply small forward error?  
+**Answer:** Missing sensitivity/derivative conditions or root-enclosing interval.
 
-**Bài 19.** Vì sao không nên chỉ dùng một oracle double?  
-**Đáp án:** Oracle có thể cùng loại roundoff và lỗi ổn định với chương trình được kiểm tra.
+**Exercise 19.** Why not rely on a single double oracle?  
+**Answer:** The oracle can share the same roundoff and stability flaws as the tested program.
 
-**Bài 20.** Hãy nêu phương pháp QA tách method error và floating error.  
-**Gợi ý:** So nghiệm thật, công thức phương pháp lý tưởng và bản tính double trên cùng input.
+**Exercise 20.** Describe a QA procedure separating method error and floating-point error.  
+**Hint:** Compare true value, ideal method formula, and double computation on the same input.
 
-## 27. Tổng kết và checklist áp dụng
+## 27. Summary and Application Checklist
 
-Trước khi kết luận một kết quả gần đúng sai vì đâu:
+Before concluding why an approximate result is off:
 
-1. **Viết nghiệm toán học mục tiêu**, hoặc chuẩn tham chiếu đáng tin.
-2. **Xem mô hình và dữ liệu có sai lệch không** trước khi xét số học.
-3. **Xác định phương pháp có xấp xỉ gì**: bước lưới h, số ô tích phân n, số vòng lặp k.
-4. **Phân tích method error trong số học thực lý tưởng**, không gộp vào roundoff.
-5. **Kiểm tra đầu vào có biểu diễn chính xác** trong kiểu số được dùng không.
-6. **Kiểm tra ULP, roundoff, cancellation**, các phép toán dễ mất chữ số có nghĩa.
-7. **Thử giảm h có kiểm soát**, xem lỗi giảm rồi có tăng trở lại không.
-8. **Nếu số thực có nghiệm gần 0**, kết hợp absolute và relative tolerance.
-9. **Kiểm tra conditioning**; dữ liệu nhỏ sai có thể gây output sai lớn.
-10. **Xem công thức có ổn định số không**, thay cách đánh giá khi cần.
-11. **Nếu precision thấp là nút thắt**, dùng phép tính bù, công thức ổn định, BigDecimal hoặc thư viện đa precision.
-12. **Nếu method error là nút thắt**, tăng bậc công thức, giảm h/năng lưới hợp lý hoặc tăng số vòng theo cận toán học.
-13. **Với bisection**, giữ interval invariant và kiểm tra stagnation.
-14. **Với tổng lớn nhỏ lẫn lộn**, thử compensated/pairwise summation.
-15. **Với hệ số chênh độ lớn**, tránh subtraction giữa hai giá trị gần bằng nhau khi có biểu thức khác ổn định hơn.
-16. **Không coi thuật toán hội tụ trong số học thực là đủ** để bảo đảm code floating-point hội tụ.
-17. **Dùng oracle độc lập và test đối kháng** trước khi kết luận QA PASS.
-18. **Phân biệt số học máy, số học phương pháp và dữ liệu** trong phần giải thích.
+1. **Write down the target mathematical solution**, or a trustworthy reference.
+2. **Check whether the model and data are flawed** before analyzing arithmetic.
+3. **Identify what the method approximates**: grid step h, integration panels n, iteration count k.
+4. **Analyze method error in ideal real arithmetic**, without lumping it into roundoff.
+5. **Check if inputs are accurately represented** in the chosen numeric type.
+6. **Inspect ULP, roundoff, cancellation**, and operations prone to losing significant digits.
+7. **Vary h in a controlled test**, observing if error drops then climbs back up.
+8. **If roots can be near 0**, combine absolute and relative tolerances.
+9. **Check conditioning**; small input perturbations can cause huge output changes.
+10. **Check if formulas are numerically stable**, reformulating when needed.
+11. **If low precision is the bottleneck**, use compensated arithmetic, stable formulas, BigDecimal, or multiprecision libraries.
+12. **If method error is the bottleneck**, raise method order, refine h/mesh prudently, or increase iterations per mathematical bounds.
+13. **For bisection**, preserve the interval invariant and check stagnation.
+14. **For mixed large-and-small sums**, try compensated/pairwise summation.
+15. **For widely scaled terms**, avoid subtracting nearly equal values when a more stable expression exists.
+16. **Never treat real-arithmetic convergence as sufficient** to guarantee floating-point convergence.
+17. **Use independent oracles and adversarial tests** before declaring QA PASS.
+18. **Separate machine arithmetic, method arithmetic, and data** in explanations.
 
-**Kết luận:** sai số phương pháp trả lời câu hỏi **“Công thức xấp xỉ vốn chính xác đến đâu?”**, còn sai số dấu phẩy động trả lời **“Máy tính đã làm lệch việc thực hiện công thức ra sao?”**. Cần phân tích cả hai — cùng với độ điều kiện và sai số dữ liệu — để chọn đúng cải tiến: **đổi phương pháp/độ phân giải** hoặc **đổi cách tính/độ chính xác số học**.
+**Conclusion:** Method error answers **“How accurate is the approximation formula itself?”**, while floating-point error answers **“How did the computer distort executing that formula?”**. Analyze both — alongside conditioning and data error — to pick the right fix: **changing method/resolution** or **changing formulation/arithmetic precision**.

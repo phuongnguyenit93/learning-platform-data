@@ -1,53 +1,53 @@
-# Công việc tổng, độ dài đường phụ thuộc và khả năng tăng tốc
+# Total Work, Critical Path Length, and Speedup Potential
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Thuật toán song song**, một chương trình có thể tạo rất nhiều tác vụ nhưng không vì thế mà tự động chạy nhanh hơn khi tăng số lõi CPU. Một số tác vụ **phải chờ kết quả của tác vụ khác**; một số khác độc lập nhưng lại cạnh tranh băng thông bộ nhớ, bộ nhớ đệm hoặc khóa đồng bộ. Để phân tích trước khi cài đặt, ta cần ba đại lượng:
+In the **Parallel Algorithms** group, a program may create many tasks without automatically running faster as CPU core count increases. Some tasks **must wait for the results of other tasks**; others are independent but contend for memory bandwidth, CPU caches, or synchronization locks. To analyze an algorithm before implementing it, we need three quantities:
 
-- **Work — công việc tổng**, ký hiệu `W` hoặc `T_1`: tổng lượng công việc cần thực hiện nếu xét tất cả tác vụ.
-- **Span — độ dài đường phụ thuộc dài nhất**, ký hiệu `S`, `D` hoặc `T_\infty`: thời gian nhỏ nhất về mặt phụ thuộc khi có số bộ xử lý không bị giới hạn, trong mô hình lý tưởng.
-- **Parallelism — mức song song tiềm năng**, ký hiệu `W/S` khi S>0: số bộ xử lý trung bình có thể khai thác trước khi đường găng trở thành nút thắt.
+- **Work**, denoted `W` or `T_1`: the total amount of work required when accounting for all tasks.
+- **Span** (longest dependency path length), denoted `S`, `D`, or `T_\infty`: the minimum dependency-constrained execution time given an unlimited number of processors in an ideal model.
+- **Parallelism** (potential parallelism), denoted `W/S` when S>0: the average number of processors that can be utilized before the critical path becomes the bottleneck.
 
-Bất đẳng thức nền tảng với P bộ xử lý đồng nhất trong mô hình công việc được xác định rõ:
+The foundational inequality for P identical processors in a well-defined work model is:
 
 \[
 \boxed{T_P\ge\max\left(\frac WP,\ S\right).}
 \]
 
-Hai giới hạn này có ý nghĩa khác nhau: **không thể làm xong nhiều công việc hơn năng lực tổng của P bộ xử lý**, và **không thể đi tắt qua một chuỗi phụ thuộc bắt buộc**.
+These two bounds have distinct meanings: **no more work can be completed than the combined capacity of P processors**, and **a mandatory chain of dependencies cannot be bypassed**.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Biểu diễn thuật toán song song bằng **DAG tác vụ có trọng số**.
-2. Tính work và span, tìm **critical path** bằng sắp xếp topo và quy hoạch động trên DAG.
-3. Phân biệt **số tác vụ**, **mức song song đồng thời** và **work/span parallelism**.
-4. Suy ra cận dưới cho thời gian, cận trên cho tăng tốc, và giới hạn của lịch tham lam (*greedy scheduling*).
-5. Hiểu ví dụ **tổng tuần tự so với phép cộng dạng cây** và phân biệt reduction với prefix scan.
-6. Phân biệt **speedup**, **efficiency**, strong scaling, weak scaling và các mô hình Amdahl/Gustafson.
-7. Chọn độ hạt tác vụ, ngưỡng chia việc và hiểu vai trò của **work stealing**.
-8. Cài ví dụ **Java 17+ ForkJoinPool** đúng về phụ thuộc, dữ liệu và cách đếm phép cộng.
-9. Tránh race condition, false sharing, đồng bộ quá mức và số liệu benchmark gây hiểu lầm.
-10. Kiểm thử độc lập các bất biến work/span, output và xử lý tình huống biên.
+1. Represent a parallel algorithm as a **weighted task DAG**.
+2. Compute work and span, and find a **critical path** using topological sorting and dynamic programming on a DAG.
+3. Distinguish **task count**, **concurrent parallelism**, and **work/span parallelism**.
+4. Derive lower bounds on execution time, upper bounds on speedup, and bounds for *greedy scheduling*.
+5. Understand **sequential summation versus tree-based addition**, and distinguish reduction from prefix scan.
+6. Distinguish **speedup**, **efficiency**, strong scaling, weak scaling, and the Amdahl/Gustafson models.
+7. Choose task granularity, splitting thresholds, and understand the role of **work stealing**.
+8. Implement a **Java 17+ ForkJoinPool** example that is correct with respect to dependencies, data ownership, and operation counting.
+9. Avoid race conditions, false sharing, over-synchronization, and misleading benchmark figures.
+10. Independently test work/span invariants, outputs, and edge-case handling.
 
 ---
 
-## 1. Công việc tuần tự khác cấu trúc phụ thuộc
+## 1. Sequential Work Differs from Dependency Structure
 
-Xét tổng:
+Consider the sum:
 
 \[
 1+2+3+4+5+6+7+8.
 \]
 
-Về mặt toán học, kết quả là:
+Mathematically, the result is:
 
 \[
 \boxed{36}.
 \]
 
-Có nhiều cách thực hiện phép cộng.
+There are multiple ways to perform the additions.
 
-**Cộng tuần tự:**
+**Sequential addition:**
 
 ```text
 s = 1
@@ -57,67 +57,67 @@ s = s + 3
 s = s + 8
 ```
 
-Có **7 phép cộng**, nhưng mỗi phép cộng cần kết quả của phép trước, tạo một chuỗi phụ thuộc dài 7 bước.
+There are **7 additions**, but each addition requires the result of the previous one, forming a dependency chain of length 7.
 
-**Cộng theo cây cân bằng:**
+**Balanced tree addition:**
 
 ```text
-Tầng 1:    1+2     3+4     5+6     7+8
+Level 1:   1+2     3+4     5+6     7+8
            (3)     (7)     (11)    (15)
 
-Tầng 2:        3+7             11+15
+Level 2:       3+7             11+15
                (10)            (26)
 
-Tầng 3:                 10+26
+Level 3:                10+26
                         (36)
 ```
 
-Vẫn chỉ **7 phép cộng**, nhưng đường phụ thuộc dài nhất chỉ **3 phép cộng**. Các phép cộng ở cùng tầng có thể thực hiện đồng thời nếu có đủ tài nguyên.
+There are still only **7 additions**, yet the longest dependency path is only **3 additions**. Additions at the same level can execute concurrently if sufficient resources are available.
 
-Đây là khác biệt giữa:
+This is the difference between:
 
 \[
 \text{Work}=7
 \]
 
-và:
+and:
 
 \[
 \text{Span}=3.
 \]
 
-**Hai thuật toán có work như nhau vẫn có span rất khác nhau.** Đó là lý do phân tích chỉ dựa vào độ phức tạp thời gian tuần tự O(n) không đủ để dự đoán khả năng chạy song song.
+**Two algorithms with identical work can still have very different spans.** That is why analysis based solely on sequential time complexity O(n) is insufficient to predict parallelizability.
 
-### 1.1. Tác vụ độc lập và tác vụ phụ thuộc
+### 1.1. Independent Tasks and Dependent Tasks
 
-Nếu một phép cộng cần hai giá trị được tạo từ những phép cộng trước, nó không được bắt đầu cho đến khi **cả hai đầu vào sẵn sàng**.
+If an addition requires two values produced by earlier additions, it must not start until **both inputs are ready**.
 
-- Hai phép cộng không dùng kết quả của nhau: có thể chạy đồng thời.
-- Một phép cộng phụ thuộc vào kết quả của phép khác: phải theo đúng thứ tự.
-- Cùng xuất hiện trong mã với hai lệnh `fork` không có nghĩa hai tác vụ **thực sự độc lập**.
+- Two additions that do not use each other's results can run concurrently.
+- An addition that depends on another's result must follow the proper order.
+- Appearing together in code with two `fork` calls does not mean two tasks are **truly independent**.
 
-Lập lịch song song phải tôn trọng những quan hệ trước–sau ấy.
+Parallel scheduling must respect those precedence constraints.
 
-### 1.2. Phạm vi của mô hình chi phí
+### 1.2. Scope of the Cost Model
 
-Ở ví dụ cây cộng, ta **chỉ đếm phép cộng**, mỗi phép cộng có chi phí 1 đơn vị. Việc đọc phần tử từ bộ nhớ, tạo tác vụ Java, gửi việc cho thread pool, `fork`, `join` và bộ nhớ đệm chưa được tính trong W=7,S=3.
+In the addition-tree example, we **count only additions**, each costing 1 unit. Reading elements from memory, creating Java tasks, submitting work to a thread pool, `fork`, `join`, and CPU cache effects are not included in W=7, S=3.
 
-Nếu đếm cả các công việc ấy, work/span thực tế của chương trình sẽ khác. **Mô hình lý tưởng là công cụ phân tích cấu trúc**, không phải đồng hồ đo thời gian CPU ngoài đời.
+If those operations are also counted, the actual work and span of the program will differ. **The ideal model is a structural analysis tool**, not a real-world CPU stopwatch.
 
 ---
 
-## 2. Biểu diễn phụ thuộc bằng DAG
+## 2. Representing Dependencies with a DAG
 
-**DAG** (*directed acyclic graph*) là đồ thị có hướng không có chu trình. Trong mô hình tác vụ:
+A **DAG** (*directed acyclic graph*) is a directed graph without cycles. In the task model:
 
-- Mỗi đỉnh v là một tác vụ cần chạy.
-- Cạnh `u\to v` nghĩa là **v không thể bắt đầu trước khi u hoàn thành**.
-- Trọng số `w(v)>0` là thời lượng hoặc lượng công việc được gán cho tác vụ v trong mô hình.
-- Không có chu trình: nếu u chờ v và v lại chờ u qua một vòng, lịch không thể hoàn thành.
+- Each vertex v is a task to be executed.
+- An edge `u\to v` means **v cannot start before u completes**.
+- A weight `w(v)>0` is the duration or amount of work assigned to task v in the model.
+- Acyclicity: if u waits on v and v waits on u around a cycle, no schedule can complete.
 
-### 2.1. Work trên DAG có trọng số
+### 2.1. Work on a Weighted DAG
 
-Nếu mọi tác vụ đều phải thực hiện đúng một lần:
+If every task must be executed exactly once:
 
 \[
 \boxed{
@@ -125,74 +125,74 @@ W=\sum_{v\in V}w(v).
 }
 \]
 
-Trong mô hình tác vụ đơn vị, `w(v)=1` và:
+In the unit-task model, `w(v)=1` and:
 
 \[
 W=|V|.
 \]
 
-Không nhầm **work** với **số cạnh**. Cạnh biểu diễn sự phụ thuộc; một cạnh không nhất thiết là tác vụ tốn thêm thời gian, trừ khi mô hình đã quy định có công việc truyền thông hoặc đồng bộ tương ứng.
+Do not confuse **work** with **edge count**. Edges represent dependencies; an edge does not necessarily represent additional work unless the model explicitly assigns corresponding communication or synchronization work.
 
-### 2.2. Span: đường có tổng trọng số lớn nhất
+### 2.2. Span: Maximum-Weight Path
 
-Với mọi đường có hướng `\pi=v_1\to v_2\to\cdots\to v_k`:
+For any directed path `\pi=v_1\to v_2\to\cdots\to v_k`:
 
 \[
 length(\pi)=\sum_{i=1}^{k}w(v_i).
 \]
 
-**Span** là:
+**Span** is:
 
 \[
 \boxed{
-S=\max_{\pi\text{ là đường trong DAG}}
+S=\max_{\pi\text{ is a path in the DAG}}
 \sum_{v\in\pi}w(v).
 }
 \]
 
-Đường đạt giá trị này gọi là **critical path** hoặc **đường găng**.
+A path achieving this maximum is called a **critical path**.
 
-Vì các tác vụ trên cùng một đường phải hoàn tất theo thứ tự, không thể chạy DAG xong trong thời gian nhỏ hơn S dù có vô hạn bộ xử lý.
+Because tasks along a single path must complete sequentially in order, the DAG cannot finish in less than S time even with infinitely many processors.
 
-### 2.3. DAG không có một điểm đầu duy nhất
+### 2.3. A DAG Need Not Have a Single Entry Point
 
-Một DAG có thể có nhiều **source** (đỉnh không có cạnh vào) và nhiều **sink** (đỉnh không có cạnh ra). Tất cả source có thể bắt đầu độc lập, còn thời điểm hoàn tất toàn bộ là thời điểm **tác vụ hoàn thành cuối cùng**.
+A DAG may have multiple **sources** (vertices with indegree 0) and multiple **sinks** (vertices with outdegree 0). All sources can start independently, while the overall completion time is the completion time of the **last task to finish**.
 
-Công thức span phải xét **mọi đường**, không chỉ đường bắt đầu từ một đỉnh 0 cố định.
+The span formula must consider **all paths**, not only paths starting from a fixed vertex 0.
 
-### 2.4. Topological order
+### 2.4. Topological Order
 
-Một thứ tự topo đưa mọi tác vụ u **trước** mọi tác vụ v mà nó đi tới qua cạnh `u\to v`.
+A topological order places every task u **before** every task v reachable via an edge `u\to v`.
 
-Có thể dùng thuật toán Kahn:
+Kahn's algorithm can be used:
 
-1. Đếm `indegree[v]`.
-2. Đưa mọi đỉnh bậc vào 0 vào queue.
-3. Lấy u khỏi queue, xử lý u.
-4. Với mỗi `u\to v`, giảm indegree[v]; nếu về 0 thì thêm v.
-5. Nếu xử lý chưa đủ |V| đỉnh, đồ thị có chu trình.
+1. Count `indegree[v]`.
+2. Push all zero-indegree vertices into a queue.
+3. Pop u from the queue and process u.
+4. For each `u\to v`, decrement `indegree[v]`; if it reaches 0, enqueue v.
+5. If fewer than |V| vertices were processed, the graph contains a cycle.
 
-Kahn tốn:
+Kahn's algorithm takes:
 
 \[
 \boxed{O(|V|+|E|)}
 \]
 
-về thời gian, và O(|V|+|E|) bộ nhớ cho đồ thị và trạng thái cần thiết.
+time, and O(|V|+|E|) memory for the graph and auxiliary state.
 
 ---
 
-## 3. Tính critical path bằng quy hoạch động DAG
+## 3. Computing the Critical Path via DAG Dynamic Programming
 
-Với mỗi tác vụ v:
+For each task v:
 
 \[
 start[v]=\max_{u\to v}finish[u],
 \]
 
-trong đó với source (không có predecessor), `start[v]=0`.
+where for sources (no predecessors), `start[v]=0`.
 
-Khi ấy:
+Then:
 
 \[
 \boxed{
@@ -208,23 +208,23 @@ S=\max_{v\in V}finish[v].
 }
 \]
 
-Tính `finish` theo thứ tự topo sẽ đảm bảo mọi tiền nhiệm đã được tính trước khi cần cập nhật v.
+Computing `finish` in topological order guarantees that all predecessors have already been evaluated before updating v.
 
-### 3.1. Truy vết đường găng
+### 3.1. Reconstructing the Critical Path
 
-Để biết không chỉ độ dài S mà còn **đường nào gây giới hạn**, lưu:
+To find not only the length S but also **which path imposes the limit**, record:
 
 ```text
 predecessor[v] = u
 ```
 
-khi `finish[u]` tạo giá trị lớn hơn `start[v]` trước đó.
+whenever `finish[u]` yields a strictly larger value than the previous `start[v]`.
 
-Cuối cùng lấy v có `finish[v]=S` rồi lần theo predecessor ngược về source, đảo lại thứ tự.
+Finally, pick a vertex v with `finish[v]=S`, trace `predecessor` backward to a source, and reverse the order.
 
-Nếu có nhiều đường cùng độ dài tối đa, một thuật toán có thể trả **bất kỳ một đường găng hợp lệ**. Thứ tự chọn đỉnh hoặc cách xử lý hòa ảnh hưởng đường được trả nhưng **không làm thay đổi S**.
+If multiple paths tie for maximum length, an algorithm may return **any valid critical path**. Vertex selection order or tie-breaking rules affect which path is returned, but **do not change S**.
 
-### 3.2. Thuật toán giả
+### 3.2. Pseudocode
 
 ```text
 ANALYZE_DAG(durations, edges):
@@ -259,23 +259,23 @@ ANALYZE_DAG(durations, edges):
     return work, maximum finish, critical path
 ```
 
-### 3.3. Độ phức tạp
+### 3.3. Complexity
 
-Mỗi đỉnh xử lý một lần, mỗi cạnh xem một lần:
+Each vertex is processed once and each edge is inspected once:
 
 \[
 \boxed{O(V+E)}
 \]
 
-thời gian; lưu danh sách kề, indegree và các mảng DP chiếm O(V+E).
+time; storing adjacency lists, indegrees, and DP arrays takes O(V+E) space.
 
-Đây là **bài toán đường đi dài nhất trên DAG**, giải được bằng topo DP. Đừng nhầm với bài toán **đường đi dài nhất trên đồ thị có chu trình tùy ý**, vốn không có cùng công thức đơn giản.
+This is the **longest path problem on a DAG**, solvable via topological DP. Do not confuse it with the **longest path problem on an arbitrary graph with cycles**, which has no comparably simple solution.
 
-### 3.4. Ví dụ DAG sáu tác vụ
+### 3.4. Six-Task DAG Example
 
-Cho tác vụ và thời lượng:
+Given tasks and durations:
 
-| Tác vụ | ID | Thời lượng |
+| Task | ID | Duration |
 | --- | ---: | ---: |
 | A | 0 | 2 |
 | B | 1 | 3 |
@@ -284,7 +284,7 @@ Cho tác vụ và thời lượng:
 | E | 4 | 2 |
 | F | 5 | 3 |
 
-Phụ thuộc:
+Dependencies:
 
 ```text
 A(2) ----> C(4) -----+
@@ -295,7 +295,7 @@ B(3) ------+        E(2) ---> F(3)
   +-------> D(5) -----^
 ```
 
-Chính xác là các cạnh:
+Specifically, the edges are:
 
 ```text
 0 -> 2
@@ -312,92 +312,92 @@ Work:
 W=2+3+4+5+2+3=\boxed{19}.
 \]
 
-Thời điểm bắt đầu sớm nhất và kết thúc sớm nhất:
+Earliest start and earliest finish times:
 
-| ID | start | finish | Căn cứ |
+| ID | start | finish | Reason |
 | ---: | ---: | ---: | --- |
 | 0 | 0 | 2 | Source |
 | 1 | 0 | 3 | Source |
-| 2 | 3 | 7 | Chờ max(finish 0,finish 1)=3 |
-| 3 | 3 | 8 | Chờ finish 1=3 |
-| 4 | 8 | 10 | Chờ max(finish 2,finish 3)=8 |
-| 5 | 10 | 13 | Chờ finish 4=10 |
+| 2 | 3 | 7 | Waits for max(finish 0, finish 1)=3 |
+| 3 | 3 | 8 | Waits for finish 1=3 |
+| 4 | 8 | 10 | Waits for max(finish 2, finish 3)=8 |
+| 5 | 10 | 13 | Waits for finish 4=10 |
 
-Do đó:
+Therefore:
 
 \[
 \boxed{S=13}.
 \]
 
-Một đường găng:
+A critical path:
 
 \[
 \boxed{1\to3\to4\to5}
 \]
 
-với tổng:
+with total weight:
 
 \[
 3+5+2+3=\boxed{13}.
 \]
 
-Mặc dù có sáu tác vụ, parallelism theo work/span chỉ:
+Although there are six tasks, the work/span parallelism is only:
 
 \[
 \boxed{\frac{19}{13}\approx1.461538}.
 \]
 
-Cấp hàng chục bộ xử lý không thể rút ngắn chuỗi tác vụ bắt buộc dài 13 đơn vị trong mô hình này.
+Adding dozens of processors cannot shorten the mandatory 13-unit task chain in this model.
 
 ---
 
-## 4. Hai định luật cận dưới: work law và span law
+## 4. Two Lower-Bound Laws: Work Law and Span Law
 
-Gọi `T_P` là thời gian hoàn thành một DAG trên P bộ xử lý đồng nhất, mỗi bộ xử lý có tốc độ 1 đơn vị work/đơn vị thời gian, với lịch thực thi tôn trọng phụ thuộc.
+Let `T_P` be the completion time of a DAG on P identical processors, each executing 1 unit of work per unit time, under an execution schedule that respects dependencies.
 
-### 4.1. Work law
+### 4.1. Work Law
 
-Tất cả các bộ xử lý có thể thực hiện tối đa P đơn vị work trong một đơn vị thời gian. Để hoàn thành W đơn vị:
+All processors together can execute at most P units of work per unit time. To complete W units:
 
 \[
 \boxed{T_P\ge\frac WP}.
 \]
 
-Ví dụ W=100,P=4 ⇒ không thể nhanh hơn 25 đơn vị thời gian, ngay cả khi mọi tác vụ đều độc lập.
+For example, W=100, P=4 ⇒ it cannot finish faster than 25 time units, even if every task is independent.
 
-### 4.2. Span law
+### 4.2. Span Law
 
-Mọi tác vụ trên một đường phụ thuộc dài S phải lần lượt hoàn thành. Do đó:
+Every task along a dependency path of length S must complete in sequence. Hence:
 
 \[
 \boxed{T_P\ge S}.
 \]
 
-Ví dụ W=100,S=40,P=100 ⇒ vẫn không thể nhanh hơn 40 đơn vị chỉ vì có 100 bộ xử lý.
+For example, W=100, S=40, P=100 ⇒ it still cannot finish faster than 40 units merely by having 100 processors.
 
-### 4.3. Kết hợp
+### 4.3. Combined Bound
 
 \[
 \boxed{T_P\ge\max(W/P,S).}
 \]
 
-Với tác vụ có thời gian nguyên theo đơn vị rời rạc, có thể làm tròn cận work lên:
+When task durations are discrete integers, the work bound can be rounded up:
 
 \[
 \boxed{T_P\ge\max(\lceil W/P\rceil,S).}
 \]
 
-**Cận dưới không phải thuật toán lập lịch.** Nó nói thời gian nào là không thể vượt qua, chứ chưa khẳng định có lịch chạy đạt đúng cận.
+**A lower bound is not a scheduling algorithm.** It states what time cannot be beaten, not that a schedule necessarily achieves the exact bound.
 
-### 4.4. Cận cho speedup lý tưởng
+### 4.4. Bound on Ideal Speedup
 
-Trong mô hình lý tưởng, chạy tuần tự cùng DAG có thời gian `T_1=W`, và:
+In the ideal model, sequential execution of the same DAG takes time `T_1=W`, and:
 
 \[
 Speedup(P)=\frac{T_1}{T_P}.
 \]
 
-Từ hai cận dưới:
+From the two lower bounds:
 
 \[
 \boxed{
@@ -405,42 +405,42 @@ Speedup(P)\le\min\left(P,\frac WS\right)
 }
 \]
 
-nếu S>0.
+provided S>0.
 
-Ở đây `W/S` là **parallelism trung bình** hay giới hạn tăng tốc do đường găng của DAG cố định khi có thêm bộ xử lý.
+Here `W/S` is the **average parallelism**, or the speedup limit imposed by the critical path of a fixed DAG as more processors are added.
 
-Không được hiểu `W/S` là số lõi thực tế đang sử dụng đồng thời ở mọi thời điểm. Ví dụ một tầng cây có bốn phép cộng độc lập, tầng sau hai, cuối một; số tác vụ sẵn sàng thay đổi theo thời gian.
+Do not interpret `W/S` as the actual number of cores busy simultaneously at every instant. For instance, one level of a tree has four independent additions, the next has two, and the last has one; the number of ready tasks varies over time.
 
-### 4.5. Khi W hoặc S bằng 0
+### 4.5. When W or S Equals 0
 
-Nếu mô hình chỉ đếm phép cộng, bài toán tổng một phần tử có:
+If the model counts only additions, the one-element sum problem has:
 
 \[
 W=0,\quad S=0
 \]
 
-vì không cần phép cộng nào. Khi ấy `W/S=0/0` **không xác định**. Điều đó không ngụ ý chương trình thực tế chạy trong 0 ns: còn chi phí đọc giá trị, gọi hàm, cấp phát, v.v.
+because no additions are needed. Then `W/S=0/0` is **undefined**. That does not imply the real program runs in 0 ns: reading values, function calls, allocations, and so on still take time.
 
-Chỉ dùng tỉ số `W/S` khi S>0 và work/span được định nghĩa nhất quán.
+Only use the ratio `W/S` when S>0 and work and span are defined consistently.
 
 ---
 
-## 5. Brent và lập lịch tham lam
+## 5. Brent's Theorem and Greedy Scheduling
 
-Hai cận dưới chưa nói cách thực thi. Một kết quả nền tảng của lập lịch DAG là **định lý work–span/Brent**, thường được trình bày theo mô hình tác vụ đơn vị và lịch tham lam.
+Lower bounds alone do not specify how to execute tasks. A foundational result in DAG scheduling is the **work–span / Brent's theorem**, commonly stated in the unit-task model with greedy scheduling.
 
-### 5.1. Lịch tham lam (*greedy schedule*)
+### 5.1. Greedy Schedule
 
-Trong mỗi bước thời gian, chọn **tối đa P tác vụ đã sẵn sàng** để chạy. Một tác vụ sẵn sàng nếu tất cả predecessor đã hoàn thành.
+At each time step, select **up to P ready tasks** to execute. A task is ready if all of its predecessors have completed.
 
-Lịch "tham lam" ở đây nghĩa là:
+"Greedy" here means:
 
-- Nếu có ít nhất P tác vụ sẵn sàng, dùng đủ P bộ xử lý.
-- Nếu có ít hơn P tác vụ sẵn sàng, chạy tất cả chúng; không cố tình để tác vụ sẵn sàng bị trì hoãn.
+- If at least P tasks are ready, keep all P processors busy.
+- If fewer than P tasks are ready, execute all of them; never intentionally leave ready tasks delayed while processors sit idle.
 
-### 5.2. Cận trên trong mô hình unit-task
+### 5.2. Upper Bound in the Unit-Task Model
 
-Với W tác vụ đơn vị, span S bước, một lịch tham lam thỏa:
+With W unit tasks and span S steps, a greedy schedule satisfies:
 
 \[
 \boxed{
@@ -448,45 +448,45 @@ T_P\le\frac{W-S}{P}+S
 }
 \]
 
-trong mô hình thời gian liên quan; có thể suy ra dạng ít chặt hơn:
+in the corresponding time model; a looser form follows immediately:
 
 \[
 \boxed{T_P\le\frac WP+S.}
 \]
 
-Với các thời điểm rời rạc, T_P là số bước nguyên; bất đẳng thức vẫn có ý nghĩa khi vế phải là số thực và có thể thêm các dạng làm tròn tùy phát biểu.
+In discrete time steps, T_P is an integer step count; the inequality remains valid with a real-valued right-hand side, and ceiling variants may appear depending on the formulation.
 
-### 5.3. Ý tưởng chứng minh
+### 5.3. Proof Idea
 
-Chia các bước thời gian thành:
+Partition the time steps into:
 
-- **Full steps**: chạy đủ P tác vụ.
-- **Non-full steps**: còn dưới P tác vụ sẵn sàng và chạy tất cả.
+- **Full steps**: execute P tasks.
+- **Non-full steps**: fewer than P tasks are ready, and all of them execute.
 
-Ở một non-full step, mọi tác vụ sẵn sàng đều được thực thi. Một đường găng trong **DAG còn lại** phải bắt đầu tại một tác vụ sẵn sàng, nên span còn lại giảm ít nhất một. Vì vậy có **không quá S non-full steps**.
+In a non-full step, every ready task is executed. Any critical path in the **remaining DAG** must start at a ready task, so the remaining span decreases by at least 1. Therefore, there are **at most S non-full steps**.
 
-Gọi F là số full steps, I là số non-full steps. Tổng work:
+Let F be the number of full steps and I be the number of non-full steps. Total work satisfies:
 
 \[
 W\ge PF+I
 \]
 
-vì mỗi full step hoàn tất P tác vụ, mỗi non-full step có ít nhất một tác vụ.
+because each full step completes P tasks and each non-full step completes at least 1 task.
 
-Do đó:
+Hence:
 
 \[
 F\le\frac{W-I}{P}.
 \]
 
-Tổng thời gian:
+Total time:
 
 \[
 T_P=F+I
 \le\frac WP+\left(1-\frac1P\right)I.
 \]
 
-Vì I≤S:
+Since I≤S:
 
 \[
 \boxed{
@@ -495,41 +495,41 @@ T_P\le\frac WP+\left(1-\frac1P\right)S
 }
 \]
 
-### 5.4. Phạm vi của định lý
+### 5.4. Scope of the Theorem
 
-Đây là phân tích cho mô hình **DAG các tác vụ chi phí đơn vị, P bộ xử lý đồng nhất, không tính overhead**. Với tác vụ có thời lượng khác nhau, preemption, giao tiếp, memory contention hoặc scheduler có overhead, phải quy định mô hình và áp dụng cận phù hợp; không lấy nguyên công thức như lời hứa về wall-clock time trong Java.
+This analysis applies to a model of **unit-cost DAG tasks, P identical processors, and zero overhead**. For tasks with heterogeneous durations, preemption, communication, memory contention, or scheduler overhead, you must specify the model and apply appropriate bounds; do not take the formula literally as a guarantee of Java wall-clock time.
 
-**Brent không bảo đảm mọi lịch tùy tiện đều đạt cận**. Một lịch cố tình trì hoãn công việc sẵn sàng có thể chậm hơn nhiều.
+**Brent's theorem does not guarantee that every arbitrary schedule meets this bound.** A schedule that deliberately delays ready work can be much slower.
 
-### 5.5. Khi P tăng rất lớn
+### 5.5. When P Becomes Very Large
 
-Cận dưới `T_P\ge S` vẫn tồn tại. Khi `P\to\infty`, phần `W/P` tiến về 0, nhưng đường găng không mất.
+The lower bound `T_P\ge S` persists. As `P\to\infty`, the `W/P` term approaches 0, but the critical path does not disappear.
 
-Vì vậy giảm span thường quan trọng không kém giảm work. Một thuật toán có work tốt mà span tuyến tính có thể tăng tốc rất kém khi P lớn.
+Thus reducing span is often just as important as reducing work. An algorithm with good work but linear span can scale very poorly when P is large.
 
 ---
 
-## 6. Ví dụ định lượng: reduction tám phần tử
+## 6. Quantitative Example: Eight-Element Reduction
 
-Chỉ tính **các phép cộng** cho dãy tám giá trị.
+Count only **additions** for a sequence of eight values.
 
-### 6.1. Cộng tuần tự
+### 6.1. Sequential Addition
 
-- Work: `W=7` phép cộng.
-- Span: `S=7` phép cộng.
+- Work: `W=7` additions.
+- Span: `S=7` additions.
 - Parallelism: `W/S=1`.
 
-Ngay cả khi có P=8 bộ xử lý, đường găng vẫn cần 7 phép cộng theo mô hình này. **Không có cấu trúc cộng độc lập** để khai thác.
+Even with P=8 processors, the critical path still requires 7 additions in this model. **There is no independent addition structure** to exploit.
 
-### 6.2. Cộng dạng cây
+### 6.2. Tree Addition
 
-Với n=8 là lũy thừa của hai:
+For n=8 (a power of two):
 
 \[
 \boxed{W=n-1=7}.
 \]
 
-Độ sâu cây cân bằng:
+Balanced tree depth:
 
 \[
 \boxed{S=\log_2 n=3}.
@@ -541,104 +541,104 @@ Parallelism:
 \boxed{W/S=7/3\approx2.333333}.
 \]
 
-Các tầng cần lần lượt 4, 2 và 1 phép cộng, nhưng các phép cùng tầng là độc lập.
+The levels require 4, 2, and 1 additions respectively, and operations within the same level are independent.
 
-### 6.3. Giới hạn với P bộ xử lý
+### 6.3. Bounds with P Processors
 
-| P | Cận dưới nguyên max(ceil(W/P),S) | Lịch chạy theo từng tầng | Speedup của lịch | Efficiency |
+| P | Integer lower bound max(ceil(W/P),S) | Level-by-level schedule | Schedule speedup | Efficiency |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 7 | 7 | 7/7 = 1 | 1 |
 | 2 | 4 | 4 | 7/4 = 1.75 | 7/8 = 0.875 |
 | 4 | 3 | 3 | 7/3 ≈ 2.333333 | 7/12 ≈ 0.583333 |
 | 8 | 3 | 3 | 7/3 ≈ 2.333333 | 7/24 ≈ 0.291667 |
 
-**Cách tính lịch tầng:** với m phép cộng độc lập trong một tầng, P bộ xử lý cần `\lceil m/P\rceil` bước. Các tầng phải nối tiếp:
+**Computing the level schedule:** with m independent additions in a level, P processors need `\lceil m/P\rceil` steps. Levels execute sequentially:
 
 \[
 T_P^{\mathrm{level}}
 =\sum_{\ell}\left\lceil\frac{m_\ell}{P}\right\rceil.
 \]
 
-Với P=2:
+For P=2:
 
 \[
 \lceil4/2\rceil+\lceil2/2\rceil+\lceil1/2\rceil
 =2+1+1=\boxed4.
 \]
 
-Với P=4:
+For P=4:
 
 \[
 1+1+1=\boxed3.
 \]
 
-Ở ví dụ này, lịch theo tầng đạt đúng cận dưới. Nhưng không được tổng quát hóa rằng **mọi DAG** hoặc **mọi lịch tầng** đều đạt cận `max(W/P,S)`.
+In this example, the level-by-level schedule matches the lower bound exactly. However, do not generalize that **every DAG** or **every level schedule** achieves `max(W/P,S)`.
 
-### 6.4. Tại sao P=8 không nhanh hơn P=4?
+### 6.4. Why Is P=8 No Faster Than P=4?
 
-Tầng cuối chỉ có **một** phép cộng; đường găng có ba tầng. Từ P=4 lên P=8 không thể thực hiện cùng một phép cộng cuối trước khi hai kết quả con có sẵn.
+The final level has only **one** addition; the critical path has three levels. Going from P=4 to P=8 cannot execute that single final addition before its two child results are ready.
 
-Những bộ xử lý thêm không thay đổi cấu trúc phụ thuộc nên **không xóa span**.
+Extra processors do not alter the dependency structure and therefore **cannot eliminate span**.
 
-### 6.5. Với n không phải lũy thừa của hai
+### 6.5. When n Is Not a Power of Two
 
-Ta có thể chia gần đều thành hai nửa rồi giảm tiếp:
+We can split nearly evenly into two halves and recurse:
 
-- Work vẫn n−1 phép cộng nếu mỗi phần tử chỉ được gộp một lần.
-- Span với cây nhị phân cân bằng gần:
+- Work remains n−1 additions if each element is combined once.
+- Span for a nearly balanced binary tree:
   \[
   \boxed{\lceil\log_2 n\rceil}
   \]
-  phép cộng trên đường dài nhất, khi n≥2 và mỗi nút trong là một phép cộng.
+  additions on the longest path, when n≥2 and each internal node is one addition.
 
-Ví dụ n=6 có 5 phép cộng và span3; không cần đệm thành tám phần tử với phép cộng giả nếu cách chia cây hỗ trợ hai nửa không bằng nhau.
+For example, n=6 has 5 additions and span 3; there is no need to pad to eight elements with dummy additions if the tree split supports unequal halves.
 
 ---
 
-## 7. Work-efficient và span-efficient
+## 7. Work-Efficient vs. Span-Efficient
 
-Khi cải tiến song song, không nên chỉ đếm số tầng.
+When optimizing for parallelism, do not count only the number of levels.
 
-### 7.1. Work-efficient
+### 7.1. Work-Efficient
 
-Một thuật toán song song **work-efficient** nếu tổng work có cùng bậc tiệm cận với thuật toán tuần tự tốt nhất đang so sánh.
+A parallel algorithm is **work-efficient** if its total work has the same asymptotic order as the best sequential algorithm being compared.
 
-Ví dụ reduction:
+For example, reduction:
 
-- Tuần tự: O(n) phép cộng.
-- Cây song song: O(n) phép cộng.
-- Span giảm từ O(n) xuống O(log n).
+- Sequential: O(n) additions.
+- Parallel tree: O(n) additions.
+- Span drops from O(n) to O(log n).
 
-Đây là một thiết kế tốt: **không tăng work theo bậc** để giảm span.
+This is good design: **reducing span without asymptotically increasing work**.
 
-### 7.2. Span-efficient
+### 7.2. Span-Efficient
 
-Một thuật toán span-efficient có chuỗi phụ thuộc ngắn. Nhưng có thuật toán giảm span bằng cách làm nhiều phép tính thừa.
+A span-efficient algorithm has a short dependency chain. However, some algorithms reduce span by performing redundant computations.
 
-Ví dụ tính tất cả prefix sum bằng cách độc lập tính `sum(a[0..i])` cho mỗi i:
+For example, computing all prefix sums by independently computing `sum(a[0..i])` for every i:
 
-- Nếu mỗi prefix được tính bằng một cây riêng, span của mỗi truy vấn có thể O(log n).
-- Tổng work của n prefix riêng lẻ có thể là O(n²), vì các phần tử bị tính lại nhiều lần.
+- If each prefix is computed with its own tree, the span of each query can be O(log n).
+- Total work across n separate prefixes can be O(n²), because elements are summed repeatedly.
 
-Tốc độ với ít bộ xử lý có thể **tệ hơn** một thuật toán work-efficient, dù span nhỏ.
+Speed with few processors can be **worse** than a work-efficient algorithm, despite having small span.
 
-### 7.3. Tối ưu đồng thời hai mục tiêu
+### 7.3. Optimizing Both Objectives Together
 
-Giả sử hai thuật toán giải cùng một bài:
+Suppose two algorithms solve the same problem:
 
-| Thuật toán | Work | Span |
+| Algorithm | Work | Span |
 | --- | --- | --- |
 | A | O(n) | O(n) |
 | B | O(n) | O(log n) |
 | C | O(n log n) | O(log n) |
 
-Với P đủ lớn và bỏ qua overhead, B thường là thiết kế hấp dẫn: giảm span mạnh mà không nhân thêm work theo bậc. C không chắc tốt hơn B vì span tương đương nhưng work lớn hơn.
+For sufficiently large P and ignoring overhead, B is typically attractive: it dramatically reduces span without asymptotically multiplying work. C is unlikely to beat B because its span is comparable while its work is larger.
 
-Không thể đánh giá chỉ từ một trong hai đại lượng nếu mục tiêu là thời gian trên P hữu hạn.
+Neither metric alone suffices when targeting execution time on finite P.
 
 ---
 
-## 8. Reduction và prefix scan khác nhau
+## 8. Reduction vs. Prefix Scan
 
 ### 8.1. Reduction
 
@@ -648,74 +648,74 @@ Input:
 [1,2,3,4,5,6,7,8]
 ```
 
-Output duy nhất:
+Single output:
 
 ```text
 36
 ```
 
-Một reduction cộng dạng cây có:
+A tree-based sum reduction has:
 
 \[
 W=n-1,\quad S=O(\log n).
 \]
 
-### 8.2. Prefix scan
+### 8.2. Prefix Scan
 
-**Inclusive prefix scan** yêu cầu tất cả tổng tiền tố:
+**Inclusive prefix scan** produces all prefix sums:
 
 ```text
 Input:  [1,2,3,4,5,6,7,8]
 Output: [1,3,6,10,15,21,28,36]
 ```
 
-Đầu ra có n giá trị, khác với reduction.
+The output has n values, unlike reduction.
 
-### 8.3. Hillis–Steele scan
+### 8.3. Hillis–Steele Scan
 
-Ở vòng k, mỗi phần tử cộng một giá trị cách `2^k` vị trí từ **mảng của vòng trước**, cần dùng snapshot hoặc bộ đệm để tránh đọc giá trị đã bị cập nhật trong cùng vòng.
+In round k, each element adds a value `2^k` positions away from **the previous round's array**, requiring a snapshot or double buffer to avoid reading values already updated in the same round.
 
-- Span: O(log n) vòng song song.
-- Work: O(n log n) phép cộng.
+- Span: O(log n) parallel rounds.
+- Work: O(n log n) additions.
 
-Đây là ví dụ giảm span nhưng **không work-efficient** so với scan tuần tự O(n).
+This is an example of reducing span while **not being work-efficient** compared with O(n) sequential scan.
 
-### 8.4. Blelloch scan
+### 8.4. Blelloch Scan
 
-Thuật toán Blelloch dùng hai pha:
+Blelloch's algorithm uses two phases:
 
-1. **Upsweep:** gộp tổng theo cây.
-2. **Downsweep:** phân phối các prefix thích hợp theo cây.
+1. **Upsweep:** aggregate partial sums up the tree.
+2. **Downsweep:** distribute appropriate prefixes down the tree.
 
-Với phép cộng và bản cài đầy đủ đúng:
+For addition with a complete, proper implementation:
 
 \[
 \boxed{W=O(n),\quad S=O(\log n).}
 \]
 
-Đây là scan song song work-efficient, thường được trình bày trước hết dưới dạng **exclusive scan** (giá trị i là tổng các phần tử trước i). Có thể chuyển sang inclusive bằng cách cộng `a[i]` vào exclusive result.
+This is a work-efficient parallel scan, typically presented first as an **exclusive scan** (the value at i is the sum of elements strictly before i). It can be converted to inclusive by adding `a[i]` to the exclusive result.
 
-**Không nhầm reduction với scan:** reduction xuất một số, scan xuất n số; cách đếm work khác nhau.
+**Do not confuse reduction with scan:** reduction outputs one value, scan outputs n values; work accounting differs accordingly.
 
-### 8.5. Phép toán phải hợp kết hợp
+### 8.5. The Operator Must Be Associative
 
-Các cây reduction/scan có thể đổi cách đặt ngoặc khi phép toán **kết hợp**:
+Reduction and scan trees can regroup parentheses when the operator is **associative**:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c).
 \]
 
-Cộng số nguyên theo số học toán học là kết hợp. Nhưng với `double` hữu hạn, việc đổi thứ tự phép cộng có thể đổi các bit kết quả do làm tròn; parallel sum có thể sai khác nhỏ với sequential sum mà không phải race condition.
+Mathematical integer addition is associative. However, for finite `double`, reordering additions can alter result bits due to rounding; a parallel sum may differ slightly from a sequential sum without any race condition.
 
-Với số nguyên `long`, phép cộng có thể tràn; dùng `Math.addExact` để phát hiện thay vì âm thầm wrap-around nếu ứng dụng yêu cầu tổng toán học chính xác trong miền long.
+For `long` integers, addition can overflow; use `Math.addExact` to detect overflow rather than silently wrapping around if the application requires exact mathematical sums within the `long` range.
 
 ---
 
-## 9. Speedup, efficiency và mô hình đo
+## 9. Speedup, Efficiency, and Measurement Models
 
 ### 9.1. Speedup
 
-Với cùng bài toán kích thước cố định và cùng tiêu chuẩn đúng:
+For the same problem of fixed size and the same correctness criterion:
 
 \[
 \boxed{
@@ -723,9 +723,9 @@ Speedup(P)=\frac{T_{\mathrm{seq}}}{T_P}.
 }
 \]
 
-Ở đây `T_{\mathrm{seq}}` nên là thời gian baseline tuần tự được chọn rõ ràng; không nhất thiết đồng nhất với work W nếu baseline là thuật toán khác hoặc môi trường khác.
+Here `T_{\mathrm{seq}}` should be a clearly specified sequential baseline; it is not necessarily identical to work W if the baseline uses a different algorithm or environment.
 
-Ví dụ baseline 80 ms, phiên bản P=4 mất 25 ms:
+For example, with an 80 ms baseline and a P=4 version taking 25 ms:
 
 \[
 Speedup(4)=80/25=3.2.
@@ -739,50 +739,50 @@ Efficiency(P)=\frac{Speedup(P)}P.
 }
 \]
 
-Ví dụ speedup3.2 trên P=4:
+For example, speedup 3.2 on P=4:
 
 \[
 Efficiency=3.2/4=0.8=80\%.
 \]
 
-Efficiency cho biết mức khai thác năng lực P bộ xử lý **so với baseline đã chọn**, không phải % CPU usage trực tiếp từ hệ điều hành.
+Efficiency indicates how effectively the capacity of P processors is utilized **relative to the chosen baseline**, not the OS-reported CPU utilization percentage.
 
-### 9.3. Lý thuyết và số đo thực khác nhau
+### 9.3. Theory Differs from Real Measurements
 
-Trong mô hình DAG lý tưởng cùng work:
+In the ideal DAG model with the same work:
 
 \[
 T_1=W,\qquad T_\infty=S.
 \]
 
-Nhưng chương trình chạy thực có:
+In real executions, however, there are:
 
-- Tạo và hủy tác vụ.
-- Chia công việc, đồng bộ, `join`.
-- Cache miss, băng thông và độ trễ bộ nhớ.
-- Contention giữa thread.
-- Scheduler, hệ điều hành, CPU frequency scaling.
-- GC, JIT warmup và phân bổ đối tượng ở Java.
+- Task creation and teardown.
+- Work splitting, synchronization, and `join`.
+- Cache misses, memory bandwidth, and memory latency.
+- Thread contention.
+- OS scheduler, CPU frequency scaling.
+- GC, JIT warmup, and object allocation in Java.
 
-Do đó không được lấy `W/S` làm speedup **đã đo được**. Nó là cận cấu trúc dưới giả thiết rõ ràng.
+Therefore, never treat `W/S` as **measured** speedup. It is a structural bound under explicit assumptions.
 
-### 9.4. Superlinear speedup trong thực nghiệm
+### 9.4. Experimental Superlinear Speedup
 
-Đôi khi kết quả đo có `Speedup(P)>P` do cache footprint hoặc yếu tố hệ thống thay đổi khi dùng nhiều bộ xử lý. Điều đó không bác bỏ work law trong **mô hình lý tưởng cố định**: khi so những cấu hình thực tế, chi phí memory/cache và cả lượng công việc hiệu dụng có thể khác.
+Occasionally measurements show `Speedup(P)>P` because cache footprint or system factors change when using more processors. That does not refute the work law in a **fixed ideal model**: when comparing real configurations, memory/cache costs and even effective work may differ.
 
-Cần phân tích và công bố thiết lập benchmark thay vì tuyên bố định lý đã sai.
+Analyze and report the benchmark setup instead of claiming the theorem is broken.
 
 ---
 
-## 10. Định luật Amdahl: tỉ lệ phần tuần tự
+## 10. Amdahl's Law: The Sequential Fraction
 
-Trong một mô hình đơn giản, giả sử:
+In a simple model, suppose:
 
-- Phần `f` thời gian tuần tự của một chương trình **không thể song song hóa**.
-- Phần `1-f` có thể chia đều lý tưởng cho P bộ xử lý.
-- Không có overhead mới.
+- A fraction `f` of a program's sequential time **cannot be parallelized**.
+- The remaining fraction `1-f` can be divided evenly and ideally across P processors.
+- No new overhead is introduced.
 
-Khi ấy:
+Then:
 
 \[
 \boxed{
@@ -791,9 +791,9 @@ Speedup_{\mathrm{Amdahl}}(P)
 }
 \]
 
-Trong trường hợp mô hình lý tưởng này đạt các giả định, dấu ≤ trở thành giá trị dự đoán của mô hình.
+When this ideal model satisfies its assumptions, the ≤ sign becomes the model's predicted value.
 
-### 10.1. Ví dụ f=0.2 và P=8
+### 10.1. Example: f=0.2 and P=8
 
 \[
 S_8\le\frac{1}{0.2+0.8/8}
@@ -801,51 +801,51 @@ S_8\le\frac{1}{0.2+0.8/8}
 =\boxed{3.333333\ldots}.
 \]
 
-Ngay cả với số bộ xử lý tăng vô hạn:
+Even as processor count grows without bound:
 
 \[
 \lim_{P\to\infty}S_P\le\frac1f.
 \]
 
-Với f=0.2:
+With f=0.2:
 
 \[
 \boxed{S_\infty\le5.}
 \]
 
-**Không phải** có tám lõi thì chắc chắn nhanh gấp tám lần.
+**Having eight cores does not guarantee running eight times faster.**
 
-### 10.2. Quan hệ với work/span
+### 10.2. Relationship to Work/Span
 
-Amdahl nhìn chương trình như hai phần "tuần tự + có thể chia đều"; work/span nhìn **toàn bộ đồ thị phụ thuộc**.
+Amdahl views a program as two parts ("serial + evenly divisible"); work/span examines the **entire dependency graph**.
 
-Trong một số trường hợp mô hình, span của DAG gồm phần tuần tự cộng với đường phụ thuộc bên trong phần có thể chia; ta có thể dùng hai cách nhìn để phát hiện nút thắt. Nhưng **f không tự bằng S/W trong mọi bài toán**, vì f của Amdahl được định nghĩa theo cấu phần tuần tự và giả thiết về tốc độ baseline; DAG có cấu trúc phụ thuộc phức tạp hơn một đoạn tuần tự rồi một đoạn song song hoàn hảo.
+In some modeled cases, a DAG's span consists of a serial portion plus the dependency path inside the divisible portion; both perspectives help pinpoint bottlenecks. However, **f does not automatically equal S/W in every problem**, because Amdahl's f is defined in terms of a serial component and baseline speed assumptions, whereas a DAG can have richer dependency structures than one serial segment followed by a perfectly parallel segment.
 
-### 10.3. Giảm phần tuần tự có tác dụng lớn
+### 10.3. Reducing the Serial Fraction Has High Impact
 
-Khi f giảm, giới hạn `1/f` tăng nhanh. Đôi khi đầu tư cải tiến một **phân đoạn không thể song song hóa** (lock, barrier, serial initialization, merge cuối) giúp tăng tốc tốt hơn việc thêm số lượng thread.
+When f shrinks, the `1/f` limit rises rapidly. Sometimes optimizing a **non-parallelizable segment** (locks, barriers, serial initialization, final merge) yields greater speedup than adding more threads.
 
 ---
 
-## 11. Gustafson và strong/weak scaling
+## 11. Gustafson's Law and Strong/Weak Scaling
 
-### 11.1. Strong scaling
+### 11.1. Strong Scaling
 
-**Strong scaling**: giữ cố định kích thước bài toán, tăng số bộ xử lý P và xem thời gian thay đổi thế nào.
+**Strong scaling**: keep problem size fixed, increase processor count P, and observe how execution time changes.
 
-Work W và span S của thuật toán lý tưởng có thể coi cố định. Khi P tăng, cận `W/P` giảm, nhưng `S` không giảm, nên dần gặp giới hạn đường găng.
+Ideal algorithm work W and span S can be treated as fixed. As P increases, the `W/P` bound shrinks, while `S` does not, eventually hitting the critical-path limit.
 
-### 11.2. Weak scaling
+### 11.2. Weak Scaling
 
-**Weak scaling**: tăng kích thước bài toán theo số bộ xử lý, thường để lượng công việc mỗi bộ xử lý xấp xỉ giữ nguyên.
+**Weak scaling**: scale problem size with processor count, typically keeping work per processor roughly constant.
 
-Do W và có thể cả S **đều thay đổi theo kích thước**, một hệ thống có thể xử lý dữ liệu lớn hơn với thời gian gần tương đương, dù speedup trên một input cố định không còn tăng nhiều.
+Because W—and possibly S—**change with problem size**, a system can process larger datasets in roughly the same time even when speedup on a fixed input stops growing.
 
-Không được lấy đồ thị weak-scaling làm bằng chứng trực tiếp về strong-scaling speedup.
+Do not cite a weak-scaling plot as direct evidence of strong-scaling speedup.
 
-### 11.3. Định luật Gustafson
+### 11.3. Gustafson's Law
 
-Trong một mô hình scaled-size, ký hiệu α là **tỉ lệ thời gian tuần tự trong lần chạy song song trên P bộ xử lý**, tỉ lệ này được định nghĩa theo runtime ở cấu hình P trong mô hình. Công thức scaled speedup thường được viết:
+In a scaled-size model, let α denote the **fraction of serial time in the parallel run on P processors**, defined relative to runtime at configuration P in the model. The scaled speedup formula is commonly written:
 
 \[
 \boxed{
@@ -853,83 +853,83 @@ S_{\mathrm{Gustafson}}(P)=P-\alpha(P-1).
 }
 \]
 
-Nếu α=0.1 và P=8:
+If α=0.1 and P=8:
 
 \[
 S_G=8-0.1\cdot7=\boxed{7.3}.
 \]
 
-**α trong Gustafson không nhất thiết cùng đại lượng với f trong Amdahl**, vì chúng được đo/định nghĩa trong các mô hình cơ sở khác nhau. Không thế số tùy tiện giữa hai công thức rồi kết luận chúng mâu thuẫn.
+**α in Gustafson's law is not necessarily the same quantity as f in Amdahl's law**, because they are measured and defined in different baseline models. Do not plug values interchangeably between the two formulas and claim they contradict each other.
 
-### 11.4. Tình huống ứng dụng
+### 11.4. Application Scenarios
 
-Ví dụ xử lý 100 ảnh lớn trên bốn máy thay vì 25 ảnh trên một máy, với thời gian gần nhau, là một quan sát kiểu weak scaling.
+Processing 100 large images on four machines instead of 25 images on one machine in roughly the same time is a weak-scaling observation.
 
-Ngược lại, giữ đúng 100 ảnh và tăng từ một lên bốn máy rồi so thời gian là strong scaling. Phải chỉ rõ mình đang tối ưu **độ trễ một bài** hay **throughput của toàn hệ thống**.
+Conversely, keeping the exact same 100 images and scaling from one to four machines to compare completion times is strong scaling. Be explicit about whether you are optimizing **single-job latency** or **system throughput**.
 
 ---
 
-## 12. Song song hóa có overhead: mô hình bổ sung
+## 12. Parallelization with Overhead: Extended Model
 
-Một xấp xỉ thực tế:
+A practical approximation:
 
 \[
-T_P\approx\frac WP + \text{phần do phụ thuộc}
+T_P\approx\frac WP + \text{dependency term}
 +\text{overhead}(P,n).
 \]
 
-Đây là sơ đồ tư duy chứ **không phải công thức chính xác chung**. "Phần do phụ thuộc" không được cộng cơ học bằng S nếu công việc trên đường găng đã được tính trong W/P; các cận work/span dùng `max(W/P,S)`, còn Brent cung cấp một dạng cận trên trong mô hình khác.
+This is a mental model, **not an exact universal equation**. The "dependency term" must not mechanically add S if critical-path work was already counted in W/P; work/span lower bounds use `max(W/P,S)`, while Brent's theorem gives an upper bound in another model.
 
-Overhead có thể bao gồm:
+Overhead can arise from:
 
-### 12.1. Tạo tác vụ quá nhỏ
+### 12.1. Creating Tasks That Are Too Small
 
-Nếu một phép cộng chỉ mất vài chu kỳ CPU nhưng mỗi `fork` cần quản lý task, queue và `join`, tạo một task cho từng phép cộng thường **đắt hơn tự tính tuần tự** với n nhỏ.
+If a single addition takes a few CPU cycles while each `fork` requires task, queue, and `join` management, creating a task per addition is usually **more expensive than computing sequentially** for small n.
 
-Chọn **threshold**: khi đoạn đủ nhỏ, xử lý trực tiếp trong một task thay vì tiếp tục tách.
+Choose a **threshold**: when a range is small enough, process it directly inside one task instead of splitting further.
 
-### 12.2. Đồng bộ quá mức
+### 12.2. Over-Synchronization
 
-Nếu nhiều task phải vào một `synchronized` block để cập nhật tổng toàn cục, chúng có thể trở thành chuỗi phụ thuộc qua lock.
+If many tasks must enter a `synchronized` block to update a global sum, they can serialize into a dependency chain via the lock.
 
-Reduction tốt thường để mỗi task tính một **partial sum riêng**, rồi gộp tại các điểm phụ thuộc đã định trong cây. Tránh việc tất cả thread cùng tăng một biến chia sẻ một cách không đồng bộ.
+Good reductions let each task compute a **private partial sum**, then merge at well-defined dependency points in the tree. Avoid having all threads increment a shared variable without synchronization or with heavy contention.
 
-### 12.3. Race condition
+### 12.3. Race Condition
 
-Ví dụ:
+For example:
 
 ```java
-// Không an toàn nếu nhiều thread cùng làm:
+// Unsafe if multiple threads execute concurrently:
 sharedSum += partial;
 ```
 
-Đọc–sửa–ghi không nguyên tử trong bối cảnh đồng thời; một số cập nhật có thể bị mất.
+Non-atomic read–modify–write under concurrency; some updates can be lost.
 
-Mã Java trong bài dùng `RecursiveTask<Long>` trả kết quả từng nhánh và `join` trước khi cộng, không dùng biến tổng chia sẻ để giảm nguy cơ data race.
+The Java code in this lesson uses `RecursiveTask<Long>` returning each branch's result and calling `join` before adding, avoiding shared sum variables to prevent data races.
 
-### 12.4. False sharing
+### 12.4. False Sharing
 
-Hai thread có thể sửa **hai biến khác nhau**, nhưng các biến nằm chung một cache line. Khi ấy phần cứng liên tục chuyển quyền sở hữu cache line giữa các lõi, làm giảm thông lượng.
+Two threads may modify **two distinct variables** that happen to sit on the same cache line. Hardware then continually transfers cache-line ownership between cores, degrading throughput.
 
-Đây không phải lỗi kết quả logic mà là nút thắt hiệu năng. Các kỹ thuật như padding, phân vùng dữ liệu và thiết kế giảm cập nhật chung có thể giúp, nhưng cần đo trên phần cứng cụ thể.
+This is a performance bottleneck rather than a logical correctness bug. Techniques such as padding, data partitioning, and reducing shared updates can help, but should be measured on target hardware.
 
-### 12.5. Băng thông và locality
+### 12.5. Memory Bandwidth and Locality
 
-Nhiều lõi cùng đọc dữ liệu lớn có thể chạm giới hạn băng thông RAM. Khi đó tăng P không tăng thông lượng tuyến tính. Duyệt dữ liệu liên tục theo vùng, giảm cấp phát và tránh copy không cần thiết thường quan trọng.
+Many cores simultaneously reading large datasets can saturate RAM bandwidth. Beyond that point, increasing P does not scale throughput linearly. Contiguous regional access, fewer allocations, and avoiding unnecessary copies often matter greatly.
 
-### 12.6. Load imbalance
+### 12.6. Load Imbalance
 
-Nếu một task rất nặng trong khi task khác rất nhỏ, nhiều worker rảnh chờ task nặng. Tổng work có thể lớn nhưng **phân bổ không đều**.
+If one task is very heavy while others are tiny, many workers sit idle waiting for the heavy task. Total work may be large, yet **unevenly distributed**.
 
-Chia việc cân bằng và lập lịch động có thể giảm chênh lệch tải, nhưng không thể xóa những phụ thuộc thật trên đường găng.
+Balanced splitting and dynamic scheduling can reduce load skew, but cannot eliminate true dependencies on the critical path.
 
 ---
 
-## 13. Work stealing trong ForkJoinPool
+## 13. Work Stealing in ForkJoinPool
 
-**ForkJoinPool** của Java hỗ trợ việc một task chia thành các task con; các worker có thể lấy việc từ queue của worker khác (*work stealing*) để cải thiện cân bằng tải.
+Java's **ForkJoinPool** supports tasks splitting into subtasks; idle workers can pull tasks from other workers' queues (*work stealing*) to improve load balance.
 
-Một mẫu quen thuộc:
+A standard pattern:
 
 ```text
 compute(segment):
@@ -943,60 +943,60 @@ compute(segment):
         return combine(leftResult, rightResult)
 ```
 
-### 13.1. Fork và join nghĩa là gì?
+### 13.1. What Do `fork` and `join` Mean?
 
-- `fork()` lên lịch task có thể chạy đồng thời.
-- `compute()` trên nhánh phải cho thread hiện tại làm việc hữu ích thay vì đứng chờ.
-- `join()` lấy kết quả nhánh trái, **chờ** nếu nhánh đó chưa hoàn tất.
-- `combine` chỉ được làm sau khi hai kết quả con hợp lệ.
+- `fork()` schedules a task so it can execute concurrently.
+- Calling `compute()` on the right branch keeps the current thread doing useful work instead of sitting idle.
+- `join()` retrieves the left branch's result, **waiting** if it has not finished yet.
+- `combine` is performed only after both child results are valid.
 
-Điều này phù hợp cây reduction: hai nhánh độc lập cho tới lúc cần cộng hai partial sums.
+This matches the reduction tree: the two branches are independent until their partial sums need to be added.
 
-### 13.2. ForkJoinPool(4) không đảm bảo speedup4
+### 13.2. `ForkJoinPool(4)` Does Not Guarantee Speedup 4
 
-Cấu hình parallelism=4 thể hiện số lượng worker mục tiêu trong pool, **không** hứa rằng chương trình sẽ đồng thời đạt bốn lõi vật lý hoặc nhanh gấp bốn lần.
+Setting parallelism=4 specifies the pool's target worker count; it **does not** promise that four physical cores will run concurrently at full speed or yield a 4× speedup.
 
-Với input chỉ tám phần tử, overhead tạo task và gọi ForkJoinPool có thể lớn hơn phép cộng. Đây là ví dụ **đúng về mô hình phụ thuộc**, không phải benchmark tốc độ.
+With only eight input elements, task creation and `ForkJoinPool` overhead exceed the additions themselves. This example is **correct with respect to the dependency model**, not a speed benchmark.
 
-### 13.3. Threshold quyết định độ hạt
+### 13.3. Threshold Controls Granularity
 
-Với threshold=2:
+With threshold=2:
 
-- Một task xử lý đoạn dài 1 hoặc 2 tuần tự.
-- Đoạn dài hơn được tách gần đều.
-- Với n=8, có bốn đoạn lá dài 2; mỗi đoạn lá tính một phép cộng, rồi ba phép cộng gộp ở các nút trong.
+- A task processes a segment of length 1 or 2 sequentially.
+- Longer segments are split nearly evenly.
+- For n=8, there are four leaf segments of length 2; each leaf performs one addition, followed by three combining additions at internal nodes.
 
-Tổng vẫn:
+Total remains:
 
 \[
 W=4\cdot1+3=7.
 \]
 
-Span từ lá tới gốc:
+Span from leaves to root:
 
 \[
 S=1+1+1=3.
 \]
 
-Với threshold lớn hơn, ít task hơn nhưng span phần tuần tự tại lá có thể tăng. Với threshold quá nhỏ, chi phí quản lý task tăng. Chọn threshold bằng **đo đạc trên kích thước dữ liệu và phần cứng thật**.
+With a larger threshold, fewer tasks are created, but sequential span at the leaves can grow. With too small a threshold, task-management overhead rises. Choose the threshold by **measuring on real data sizes and hardware**.
 
 ---
 
-## 14. Java 17+: phân tích DAG và ForkJoin reduction
+## 14. Java 17+: DAG Analysis and ForkJoin Reduction
 
-Tệp chạy độc lập: **`WorkSpanSpeedupDemo.java`**.
+Standalone file: **`WorkSpanSpeedupDemo.java`**.
 
-Chương trình gồm:
+The program includes:
 
-1. `ReductionTask` dùng `RecursiveTask<Long>`, chia đôi mảng và gộp partial sums sau `join`.
-2. `profileReduction` tính **work/span trên cây phép cộng** mà task tạo ra, đếm phép cộng chứ **không** tính chi phí `fork`, `join` hoặc đọc bộ nhớ.
-3. `levelRounds` mô phỏng lịch **theo tầng** cho reduction n là lũy thừa của hai, không giả làm số đo runtime.
-4. `analyzeDag` dùng Kahn + DP để tính work, span và một critical path của DAG có thời lượng tác vụ dương.
-5. `idealLowerBound` tính `max(ceil(W/P),S)` trên task durations nguyên.
-6. Ví dụ Amdahl `f=0.2`, `P=8`, kiểm tra DAG có chu trình và cấu hình bộ xử lý không hợp lệ.
-7. Trường hợp chỉ một số trong phép cộng, khi **work/span đếm phép cộng là 0/0**.
+1. `ReductionTask` using `RecursiveTask<Long>`, halving the array and combining partial sums after `join`.
+2. `profileReduction` computing **work/span on the addition tree** created by the tasks, counting additions only and **not** including `fork`, `join`, or memory-read costs.
+3. `levelRounds` simulating a **level-by-level** schedule for power-of-two reductions, without pretending to measure runtime.
+4. `analyzeDag` using Kahn + DP to compute work, span, and a critical path for a DAG with positive task durations.
+5. `idealLowerBound` computing `max(ceil(W/P),S)` for integer task durations.
+6. An Amdahl example (`f=0.2`, `P=8`), cyclic DAG rejection, and invalid processor-count rejection.
+7. A single-element addition case where **addition-counting work/span is 0/0**.
 
-### 14.1. Mã nguồn đầy đủ
+### 14.1. Complete Source Code
 
 ```java
 import java.util.ArrayDeque;
@@ -1401,16 +1401,16 @@ public final class WorkSpanSpeedupDemo {
 }
 ```
 
-### 14.2. Biên dịch và chạy
+### 14.2. Compiling and Running
 
-Cần **JDK 17 trở lên**:
+Requires **JDK 17 or later**:
 
 ```bash
 javac WorkSpanSpeedupDemo.java
 java WorkSpanSpeedupDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Input: [1, 2, 3, 4, 5, 6, 7, 8]
@@ -1435,22 +1435,22 @@ Singleton sum: 42
 Singleton arithmetic work/span: 0/0
 ```
 
-### 14.3. Vì sao kết quả song song vẫn bằng 36?
+### 14.3. Why Does the Parallel Result Still Equal 36?
 
-`ReductionTask` chia mảng thành hai nửa không chồng nhau. Mỗi tác vụ con chỉ **đọc** dữ liệu đầu vào, không sửa mảng hay biến tổng toàn cục. Sau khi hai nhánh hoàn thành, kết quả được gộp bằng:
+`ReductionTask` splits the array into two non-overlapping halves. Each subtask only **reads** the input data and never modifies the array or a global sum variable. After both branches finish, their results are combined via:
 
 ```java
 return Math.addExact(leftTotal, rightTotal);
 ```
 
-Không có phép cộng nào bị bỏ, không đếm trùng phần tử, và `join` đảm bảo `leftTotal` là kết quả hoàn thành trước khi dùng nó.
+No addition is dropped, no element is double-counted, and `join` ensures `leftTotal` is a completed result before it is used.
 
-### 14.4. Work/span được phân tích, không được đo
+### 14.4. Work and Span Are Analyzed, Not Measured
 
-`profileReduction` mô phỏng cấu trúc **phép cộng**:
+`profileReduction` models the **addition** structure:
 
-- Đoạn dài L≤threshold được cộng tuần tự, nên work=L−1 và span=L−1.
-- Đoạn lớn được chia đôi; hai nhánh có thể chạy đồng thời, rồi có một phép cộng gộp, nên:
+- A segment of length L≤threshold is summed sequentially, so work=L−1 and span=L−1.
+- A larger segment is split in two; both branches can run concurrently, followed by one combining addition, so:
   \[
   W(L)=W(L_1)+W(L_2)+1,
   \]
@@ -1458,452 +1458,452 @@ Không có phép cộng nào bị bỏ, không đếm trùng phần tử, và `j
   S(L)=\max(S(L_1),S(L_2))+1.
   \]
 
-Với tám số, threshold=2:
+For eight numbers with threshold=2:
 
 \[
 W=7,\qquad S=3.
 \]
 
-Đây là **các đại lượng trong DAG phép cộng**. Chúng không phải giá trị ms/ns của `ForkJoinPool`. Task creation, buffer/array access và scheduler không được tính vào profile.
+These are **quantities in the addition DAG**, not milliseconds or nanoseconds of `ForkJoinPool`. Task creation, buffer/array accesses, and scheduler overhead are not included in the profile.
 
-### 14.5. Đếm work đúng khi leaf dùng vòng lặp
+### 14.5. Counting Work Correctly When a Leaf Uses a Loop
 
-Leaf của chương trình bắt đầu bằng:
+A leaf in the program begins with:
 
 ```java
 long total = values[lo];
 ```
 
-rồi cộng từng phần tử còn lại. Vì vậy leaf dài L có **L−1 phép cộng**, không phải L phép cộng thêm vào một tổng ban đầu bằng 0. Mô hình profile và mã Java thống nhất về cách đếm.
+and adds each remaining element. Thus a leaf of length L performs **L−1 additions**, not L additions onto an initial 0 accumulator. Both the profile model and the Java code agree on this counting rule.
 
-### 14.6. Vai trò của Math.addExact
+### 14.6. Role of `Math.addExact`
 
-`Math.addExact` ném `ArithmeticException` nếu một phép cộng long vượt miền biểu diễn. Điều đó tốt hơn việc lặng lẽ wrap-around khi ứng dụng yêu cầu phát hiện overflow.
+`Math.addExact` throws `ArithmeticException` if a `long` addition overflows. That is preferable to silent wrap-around when the application requires overflow detection.
 
-Trong DAG, work và thời điểm finish cũng dùng `Math.addExact` để tránh âm thầm tràn số. Không có nghĩa mọi input lớn đều chạy được: tài nguyên bộ nhớ và số tác vụ vẫn hữu hạn.
+In the DAG analyzer, work and finish times also use `Math.addExact` to avoid silent overflow. That does not mean arbitrarily large inputs can run: memory and task counts remain finite.
 
-### 14.7. Kahn và thứ tự khôi phục đường găng
+### 14.7. Kahn's Algorithm and Critical-Path Reconstruction
 
-`analyzeDag` nhận hai mảng:
+`analyzeDag` takes two arrays:
 
-- `duration[v]`: thời lượng dương của tác vụ v.
-- `edges[]`: mỗi cặp `{u,v}` nghĩa u phải xong trước v.
+- `duration[v]`: positive duration of task v.
+- `edges[]`: each pair `{u,v}` means u must finish before v.
 
-Mã tính độ bắt đầu sớm nhất cho từng v, giữ predecessor tạo đường dài nhất, sau đó khôi phục một critical path. Nếu có chu trình, số đỉnh được Kahn xử lý nhỏ hơn n và mã từ chối rõ.
+The code computes the earliest start for each v, records the predecessor yielding the longest path, and reconstructs a critical path. If a cycle exists, Kahn's algorithm processes fewer than n vertices and explicitly rejects it.
 
-Mã không cố thực sự chạy những tác vụ DAG này trên thread; `analyzeDag` là **phân tích phụ thuộc lý thuyết**. Chỉ phần `ReductionTask` là tính tổng bằng ForkJoinPool.
+The code does not actually execute those DAG tasks on threads; `analyzeDag` is **theoretical dependency analysis**. Only `ReductionTask` computes a sum using `ForkJoinPool`.
 
-### 14.8. Vì sao pool tạo bốn worker nhưng không hứa thời gian bằng ba?
+### 14.8. Why Creating Four Workers Does Not Promise Time 3
 
-`Level schedule P=4: 3` là kết quả của **lịch tưởng tượng với mỗi phép cộng tốn một bước và overhead bằng 0**.
+`Level schedule P=4: 3` is the result of an **idealized schedule where each addition takes one step and overhead is zero**.
 
-Chương trình thật cần tạo task, đọc bộ nhớ, lên lịch, `fork` và `join`. Thậm chí một CPU có thể không có đủ bốn lõi vật lý; cấu hình pool chỉ là một yếu tố. Do đó không in một thời gian ms "3" rồi nói đo được.
+The real program must create tasks, read memory, schedule, `fork`, and `join`. A machine might not even have four physical cores; pool configuration is only one factor. Hence we never print a millisecond duration "3" and claim it was measured.
 
-### 14.9. Giới hạn ứng dụng của chương trình
+### 14.9. Applicability Limits of the Program
 
-- Dãy input cho reduction phải **không rỗng**; đầu vào trống bị từ chối.
+- The reduction input array must be **non-empty**; empty input is rejected.
 - `threshold≥1`.
-- `profileReduction` mô hình hóa phép cộng, với một phần tử work/span bằng 0.
-- `levelRounds` chỉ dành cho n là **lũy thừa của hai**.
-- Tác vụ DAG phải có thời lượng dương, ID cạnh trong phạm vi, và không có chu trình.
-- Các trọng số DAG là **đơn vị thời gian quy ước**, không nhất thiết là thời gian thực của một hệ thống.
-- Nếu DAG có nhiều đường găng đồng hạng, mã trả một đường cụ thể do thứ tự queue.
-- `ForkJoinPool` chỉ dùng cho phần reduction, không phải scheduler cho DAG sáu tác vụ.
+- `profileReduction` models additions, giving work/span 0 for a single element.
+- `levelRounds` applies only when n is a **power of two**.
+- DAG tasks must have positive durations, edge IDs within bounds, and no cycles.
+- DAG weights are **abstract time units**, not necessarily real wall-clock times on a system.
+- When a DAG has multiple tied critical paths, the code returns one specific path determined by queue order.
+- `ForkJoinPool` is used only for reduction, not as a scheduler for the six-task DAG.
 
 ---
 
-## 15. Bài toán khác: nơi span là nút thắt
+## 15. Other Problems Where Span Is the Bottleneck
 
-### 15.1. BFS theo frontier
+### 15.1. Frontier-Based BFS
 
-BFS trên đồ thị có thể xử lý nhiều đỉnh trong **cùng lớp khoảng cách** đồng thời. Nhưng lớp k+1 phụ thuộc vào kết quả tìm được của lớp k.
+Graph BFS can process many vertices in **the same distance layer** concurrently. However, layer k+1 depends on the discoveries made in layer k.
 
-- Work có thể liên quan O(V+E) khi thăm mỗi đỉnh/cạnh hữu hạn lần.
-- Span chịu ảnh hưởng số lớp BFS, kích thước frontier và chi phí đồng bộ.
-- Một đồ thị dạng đường thẳng có frontier mỗi lớp rất nhỏ, nên dù nhiều lõi cũng khó khai thác song song từ một nguồn.
+- Work can be O(V+E) when each vertex/edge is visited a bounded number of times.
+- Span is governed by the number of BFS layers, frontier sizes, and synchronization costs.
+- A path-like graph has tiny frontiers at each layer, making single-source parallelism difficult even with many cores.
 
-Khi nhiều thread khám phá cùng một đỉnh, cần bảo đảm việc đánh dấu visited hoặc ghi distance đúng bằng cơ chế đồng bộ/atomic thích hợp; nếu không có thể xử lý trùng hoặc sai dữ liệu.
+When multiple threads discover the same vertex, visited marking or distance updates must use proper synchronization/atomics; otherwise duplicate work or corrupted data can occur.
 
-### 15.2. DP trên DAG
+### 15.2. Dynamic Programming on a DAG
 
-Một truy hồi kiểu:
+A recurrence such as:
 
 \[
 dp[v]=\max_{u\to v}(dp[u]+w(v))
 \]
 
-có thể tính theo topo. Những đỉnh đã đủ predecessor và độc lập có thể xử lý song song. Nhưng đường găng của phụ thuộc vẫn là cận dưới.
+can be evaluated in topological order. Vertices whose predecessors are all ready and that are mutually independent can execute in parallel. Yet the dependency critical path remains a lower bound.
 
-Không phải "tất cả đỉnh có chỉ số khác nhau" đều chạy cùng lúc nếu chúng có cạnh phụ thuộc.
+Not all "vertices with distinct indices" can run simultaneously if dependency edges connect them.
 
-### 15.3. Ma trận và tích vô hướng
+### 15.3. Matrices and Dot Products
 
-Nhân hai ma trận cho phép tính nhiều ô đầu ra độc lập. Tuy nhiên, từng ô đầu ra cần tổng nhiều tích; nếu tích lũy tuần tự, span mỗi ô dài theo kích thước chiều trong. Nếu dùng reduction dạng cây trong mỗi ô, span có thể giảm với giá trị work tiệm cận tương tự.
+Matrix multiplication allows many output cells to be computed independently. However, each output cell requires summing many products; if accumulated sequentially, each cell's span grows with the inner dimension. Using tree reduction per cell lowers span with similar asymptotic work.
 
-Thời gian thực còn bị chi phối bởi locality, cache blocking và băng thông bộ nhớ; một thuật toán với span lý thuyết rất thấp chưa chắc nhanh nếu truy cập RAM không hiệu quả.
+Actual runtime is still dominated by locality, cache blocking, and memory bandwidth; an algorithm with very low theoretical span may still run slowly if RAM access is inefficient.
 
-### 15.4. Pipeline
+### 15.4. Pipelines
 
-Một pipeline có các giai đoạn xử lý theo thứ tự (đọc, giải mã, biến đổi, ghi). Các phần tử dữ liệu khác nhau có thể nằm ở giai đoạn khác nhau, giúp tăng **throughput**.
+A pipeline has ordered processing stages (read, decode, transform, write). Different data items can occupy different stages concurrently, boosting **throughput**.
 
-Nhưng **latency** của một phần tử vẫn phải trải qua các giai đoạn phụ thuộc. Pipeline tăng số phần tử hoàn thành mỗi giây không nhất thiết giảm độ dài đường phụ thuộc của một phần tử.
+However, the **latency** of a single item still traverses all dependent stages sequentially. Increasing completed items per second via pipelining does not necessarily shorten the dependency path of an individual item.
 
 ---
 
-## 16. Chọn thuật toán theo W và S
+## 16. Choosing an Algorithm Based on W and S
 
-Giả sử cùng một mục tiêu tính toán, ta có:
+Suppose several designs share the same computational goal:
 
-| Phương án | Work | Span | Nhận xét |
+| Option | Work | Span | Notes |
 | --- | --- | --- | --- |
-| A | O(n) | O(n) | Ít overhead, nhưng ít khả năng song song |
-| B | O(n) | O(log n) | Work-efficient, span thấp |
-| C | O(n log n) | O(log n) | Span tương tự B nhưng làm thêm work |
-| D | O(n) | O(√n) | Trung gian giữa A và B |
+| A | O(n) | O(n) | Low overhead, little parallelism |
+| B | O(n) | O(log n) | Work-efficient, low span |
+| C | O(n log n) | O(log n) | Similar span to B, extra work |
+| D | O(n) | O(√n) | Middle ground between A and B |
 
-Với P=1, work thường là một yếu tố quyết định. Với P rất lớn, span trở nên quan trọng hơn. Với P hữu hạn, phải xét **cả W/P và S**, chưa kể overhead.
+At P=1, work is typically decisive. At very large P, span becomes more critical. For finite P, you must consider **both W/P and S**, in addition to overhead.
 
-### 16.1. Lựa chọn thuật toán theo P
+### 16.1. Choosing an Algorithm for P
 
-Không phải mọi lần tăng P đều đáng giá. Nếu `W/S≈2`, tăng từ 4 lên 64 worker có thể chủ yếu làm tăng overhead.
+Not every increase in P pays off. If `W/S≈2`, scaling from 4 to 64 workers mostly increases overhead.
 
-Ngược lại, khi `W/S` rất lớn nhưng số tác vụ quá nhỏ hoặc phân chia lệch, chương trình có thể vẫn không đạt tốc độ lý tưởng. Khi ấy nút thắt nằm ở **cách tạo và lập lịch tác vụ**, không chỉ ở DAG trừu tượng.
+Conversely, when `W/S` is huge yet tasks are too small or unevenly split, the program can still fall well short of ideal speed. The bottleneck then lies in **task creation and scheduling**, not just the abstract DAG.
 
-### 16.2. Giảm span có thể cần đổi thuật toán
+### 16.2. Reducing Span May Require Changing the Algorithm
 
-Cách cộng tuần tự n số có span n−1; chỉ bọc nó trong một thread không giảm span. Muốn giảm span phải **thay cấu trúc phụ thuộc**, ví dụ chuyển từ accumulator tuần tự sang reduction cây.
+Sequential addition of n numbers has span n−1; wrapping it in a thread does not reduce span. Reducing span requires **changing the dependency structure**, such as switching from a sequential accumulator to a reduction tree.
 
-Tương tự, thay vòng for bằng `parallel()` không tự làm một truy hồi phụ thuộc liên tiếp trở nên độc lập.
+Likewise, replacing a `for` loop with `parallel()` does not automatically make a sequentially dependent recurrence independent.
 
-### 16.3. Kiểm tra mức song song thực dụng
+### 16.3. Practical Parallelism Checklist
 
-Một checklist:
+A checklist:
 
-1. Mỗi tác vụ có đầu vào gì?
-2. Tác vụ nào phải chạy trước tác vụ nào?
-3. Những kết quả nào có thể tính độc lập?
-4. Gộp kết quả có phải là phép kết hợp không?
-5. Work tăng bao nhiêu so với thuật toán tốt nhất tuần tự?
-6. Span còn dài đến mức nào?
-7. Độ hạt tác vụ có đủ lớn để bù overhead không?
-8. Có shared mutable state, lock hoặc contention không?
-9. Dữ liệu có đủ locality để tránh nghẽn memory không?
-10. Cấu hình P có phù hợp số lõi và giới hạn tài nguyên không?
+1. What are each task's inputs?
+2. Which tasks must run before which others?
+3. Which results can be computed independently?
+4. Is combining results associative?
+5. How much does work increase compared with the best sequential algorithm?
+6. How long is the remaining span?
+7. Is task granularity large enough to amortize overhead?
+8. Is there shared mutable state, locking, or contention?
+9. Does data layout have enough locality to avoid memory bottlenecks?
+10. Does P match core counts and resource limits?
 
 ---
 
-## 17. Kiểm thử độc lập
+## 17. Independent Testing
 
-### 17.1. Reduction đúng kết quả
+### 17.1. Reduction Correctness
 
-Với mảng ngắn, tính tổng tuần tự bằng một vòng lặp độc lập rồi so với `ForkJoinPool.invoke`.
+For small arrays, compute the sequential sum with an independent loop and compare against `ForkJoinPool.invoke`.
 
-Chú ý so sánh trên số nguyên trong phạm vi long. Nếu dùng floating point, kết quả song song có thể khác vài bit do thứ tự cộng dù thuật toán đúng về mô hình toán học.
+Compare integers within the `long` range. With floating-point numbers, parallel results may differ by a few bits due to summation order even when the mathematical model is sound.
 
-### 17.2. Work của cây giảm
+### 17.2. Reduction Tree Work
 
-Với mọi n≥1 và threshold≥1, nếu cây chia các đoạn không rỗng, mỗi phần tử xuất hiện đúng một lần và mỗi phép gộp hai tổng cần một phép cộng, thì:
+For all n≥1 and threshold≥1, if the tree partitions into non-empty ranges, each element appears once, and each merge of two sums performs one addition, then:
 
 \[
 \boxed{W=n-1}.
 \]
 
-Có thể kiểm tra điều này bằng hàm profile cho n=1..60 với các threshold khác nhau.
+This can be verified with the profile function for n=1..60 across various thresholds.
 
-Một mô hình độc lập đã thử **600 tổ hợp** n từ 1 đến 60 và threshold từ 1 đến 10: work luôn bằng n−1, còn span không vượt work (với n≥1).
+An independent model checked **600 combinations** of n from 1 to 60 and threshold from 1 to 10: work always equaled n−1, and span never exceeded work (for n≥1).
 
-### 17.3. Critical path oracle
+### 17.3. Critical Path Oracle
 
-Trên DAG nhỏ, có thể **liệt kê tất cả các đường** từ các source tới các sink để tìm tổng trọng số lớn nhất, rồi so với kết quả topo DP. Oracle liệt kê đường có thể có độ phức tạp lớn, chỉ dùng cho test nhỏ.
+On small DAGs, one can **enumerate all paths** from sources to sinks to find the maximum total weight and compare against topological DP. Path enumeration has high complexity and is only suitable for small tests.
 
-Hoặc dùng cách khác: sinh một DAG có thứ tự topo trước, dựng `edges` chỉ từ ID nhỏ sang ID lớn, rồi tính DP theo thứ tự ID và đối chiếu với Kahn. Tránh xây oracle bằng đúng cùng logic và cùng lỗi chỉ số của phiên bản cần kiểm thử.
+Alternatively, generate a pre-topologically-ordered DAG with `edges` directed strictly from smaller IDs to larger IDs, compute DP in ID order, and compare against Kahn's algorithm. Avoid building an oracle with the exact same logic and indexing mistakes as the implementation under test.
 
-### 17.4. Test có chu trình
+### 17.4. Cycle Test
 
 ```text
 0 -> 1
 1 -> 0
 ```
 
-Không có thứ tự topo. Hàm `analyzeDag` phải từ chối, không được trả span hữu hạn như đồ thị hợp lệ.
+No topological order exists. `analyzeDag` must reject it rather than returning a finite span as if valid.
 
-### 17.5. Test DAG nhiều source
+### 17.5. Multi-Source DAG Test
 
-Ví dụ:
+For example:
 
 ```text
 0 -> 2
 1 -> 2
 ```
 
-Tác vụ 0 và 1 có thể bắt đầu đồng thời. `start[2]` là max finish của 0 và 1, không phải tổng hai finish.
+Tasks 0 and 1 can start simultaneously. `start[2]` is the max finish of 0 and 1, not the sum of their finishes.
 
-Nếu thuật toán cộng thời lượng của **mọi predecessor** thành thời gian bắt đầu, nó sẽ tính sai span.
+If an algorithm sums the durations of **all predecessors** to get start time, it computes span incorrectly.
 
-### 17.6. Test DAG không có cạnh
+### 17.6. Edge-Free DAG Test
 
-Với ba task thời lượng [2,5,3] và không có cạnh:
+For three tasks with durations [2,5,3] and no edges:
 
 \[
 W=2+5+3=10,\quad S=\max(2,5,3)=\boxed5.
 \]
 
-Cả ba task có thể bắt đầu đồng thời khi có đủ ba bộ xử lý; span không phải 10.
+All three tasks can start together when three processors are available; span is not 10.
 
-### 17.7. Test reduction n=1
+### 17.7. Reduction n=1 Test
 
-Với mảng `[42]`, tổng là 42. Nếu chỉ đếm phép cộng:
+For `[42]`, the sum is 42. Counting only additions:
 
 \[
 W=0,\quad S=0.
 \]
 
-Không được in `W/S` vì sẽ là 0/0.
+Do not print `W/S`, which would be 0/0.
 
-### 17.8. Test n không là lũy thừa hai
+### 17.8. Non-Power-of-Two n Test
 
-Với n=5, cây chia hai phần 2 và 3; tổng vẫn đúng, work=4 phép cộng, span (threshold1) bằng3 phép cộng. Không cần tự bổ sung các phần tử dữ liệu ảo trừ khi thuật toán được thiết kế rõ ràng với padding.
+For n=5, the tree splits into parts of size 2 and 3; the sum remains exact, work=4 additions, and span (at threshold 1) equals 3 additions. There is no need to insert dummy elements unless the algorithm explicitly requires padding.
 
-### 17.9. Test overflow
+### 17.9. Overflow Test
 
-Với dữ liệu chứa `Long.MAX_VALUE` và số dương khác, `Math.addExact` sẽ phát hiện một phép cộng vượt long. Không được lấy giá trị âm tràn làm tổng đúng.
+For data containing `Long.MAX_VALUE` and another positive number, `Math.addExact` detects when an addition exceeds `long`. Never accept a wrapped negative value as the true sum.
 
-Nếu bài toán yêu cầu cộng các số cực lớn mà vẫn trả kết quả toán học chính xác, thay `long` bằng `BigInteger` và phân tích lại overhead/cost model.
+If the problem requires summing huge numbers with exact mathematical results, replace `long` with `BigInteger` and re-analyze the overhead/cost model.
 
-### 17.10. Test benchmark thật
+### 17.10. Real Benchmark Testing
 
-Khi muốn đo tốc độ Java:
+When measuring Java speed:
 
-- Cho JIT warmup trước khi đo.
-- Chạy nhiều lần và báo phân bố (median, percentile hoặc độ lệch phù hợp).
-- Dùng input đủ lớn, tránh để overhead áp đảo phép tính.
-- Có baseline tuần tự độc lập.
-- Cùng dữ liệu, cùng máy, cùng điều kiện tải hệ thống.
-- Báo P, threshold, phiên bản JDK, CPU, kích thước dữ liệu.
-- Chú ý GC, cấp phát task và CPU turbo/frequency scaling.
-- Không lấy stdout `Level schedule P=4: 3` làm thời gian chạy thật.
-
----
-
-## 18. Những lỗi phổ biến
-
-1. **Nhầm work với thời gian trên P bộ xử lý**.
-2. **Nhầm span với tổng work** khi có tác vụ độc lập.
-3. **Nhầm span với số cạnh dài nhất** khi các đỉnh có thời lượng khác nhau.
-4. **Cộng thời lượng mọi predecessor** thay vì lấy max để tính earliestStart.
-5. **Tính DAG có chu trình như DAG**, không kiểm tra topo.
-6. **Chỉ xét critical path bắt đầu từ ID0**, bỏ các source khác.
-7. **Quên rằng DAG có thể có nhiều critical path đồng hạng**.
-8. **Cho rằng có n task thì chạy nhanh trên n lõi**, không phân tích cạnh phụ thuộc.
-9. **Dùng W/S khi S=0**, gây chia cho 0.
-10. **Dùng `W/S` làm thời gian tăng tốc đã đo**, không phải.
-11. **Cho rằng `T_P=max(W/P,S)` là đẳng thức luôn đạt**, dù mới là cận dưới.
-12. **Áp cận Brent unit-task như lời hứa wall-clock Java**, bỏ overhead và tác vụ không đều.
-13. **Cho rằng mọi scheduler bất kỳ đều có cận của greedy schedule**, sai.
-14. **Giả định ForkJoinPool(8) là tám lõi vật lý luôn hoạt động**.
-15. **Tạo task cho từng phép cộng nhỏ** rồi kỳ vọng nhanh hơn vòng lặp.
-16. **Không dùng threshold**, làm cấp phát task quá lớn.
-17. **Dùng ngưỡng quá lớn**, hầu hết công việc lại tuần tự.
-18. **Cộng vào biến chia sẻ không đồng bộ**, gây lost updates.
-19. **Dùng synchronized/lock cho từng phần tử**, làm giảm khả năng song song.
-20. **Không join task trước khi dùng kết quả của nó**, đọc kết quả chưa sẵn sàng.
-21. **Gọi join ở nơi không cần thiết khiến các tác vụ độc lập thành tuần tự**.
-22. **Không xét false sharing và băng thông RAM**, speedup thấp dù work/span đẹp.
-23. **Đo chương trình tám phần tử rồi suy ra sức mạnh CPU**, overhead chiếm phần lớn.
-24. **Không warm up JIT hoặc báo đúng một số đo**, benchmark thiếu tin cậy.
-25. **So baseline khác thuật toán hoặc khác input mà không nói rõ**, speedup sai nghĩa.
-26. **Nhầm efficiency với % sử dụng CPU**, hai đại lượng khác.
-27. **Nhầm strong scaling với weak scaling**, dữ liệu đo không tương đương.
-28. **Dùng α của Gustafson như f của Amdahl vô điều kiện**, sai mô hình.
-29. **Tuyên bố Amdahl cho tốc độ chính xác của mọi chương trình**, bỏ giả thiết.
-30. **Nhầm reduction với prefix scan**, yêu cầu đầu ra khác.
-31. **Đổi thứ tự cộng double và đòi bằng bit tuyệt đối**, quên làm tròn.
-32. **Dùng phép toán không kết hợp trong cây reduction mà không phân tích lại**, có thể đổi kết quả.
-33. **Quên phát hiện overflow long trong phép cộng số nguyên**.
-34. **Nói mọi parallel algorithm có work thấp là span thấp**, không đúng.
-35. **Chỉ tối ưu span và cho work tăng quá lớn**, chậm với P nhỏ.
-36. **Đếm số task Java như số phép cộng**, sai khi threshold khác một.
-37. **Không chỉ rõ phần nào của profile đã bỏ overhead**, so lý thuyết với ms sai.
-38. **Đồng nhất throughput pipeline với latency của một mục dữ liệu**, không chính xác.
-39. **Không kiểm thử DAG không cạnh/nhiều source**, bug start/finish dễ bị bỏ sót.
-40. **Chỉ kiểm thử kết quả số mà không kiểm tra critical path hợp lệ**, bỏ lỗi truy vết.
-41. **Phớt lờ thời điểm task sẵn sàng trong lịch**, vi phạm phụ thuộc.
-42. **Không phân biệt cận trên của một lịch cụ thể với cận dưới cho mọi lịch**.
+- Warm up the JIT before measuring.
+- Run multiple trials and report distributions (median, percentiles, or appropriate dispersion).
+- Use sufficiently large inputs so overhead does not dominate the computation.
+- Include an independent sequential baseline.
+- Keep data, machine, and system load consistent.
+- Report P, threshold, JDK version, CPU, and data size.
+- Account for GC, task allocation, and CPU turbo/frequency scaling.
+- Never treat stdout `Level schedule P=4: 3` as actual execution time.
 
 ---
 
-## 19. Bài tập tự kiểm tra
+## 18. Common Pitfalls
 
-### Bài 1
-Work W là gì trong một DAG tác vụ có thời lượng dương?
+1. **Confusing work with execution time on P processors.**
+2. **Confusing span with total work** when tasks are independent.
+3. **Confusing span with longest edge count** when vertices have varying durations.
+4. **Summing all predecessor durations** instead of taking the max when computing `earliestStart`.
+5. **Evaluating a cyclic graph as a DAG** without checking topological ordering.
+6. **Considering only critical paths starting at ID 0**, missing other sources.
+7. **Forgetting that a DAG can have multiple tied critical paths.**
+8. **Assuming n tasks run faster on n cores** without analyzing dependency edges.
+9. **Computing W/S when S=0**, causing division by zero.
+10. **Treating `W/S` as measured speedup**, which it is not.
+11. **Assuming `T_P=max(W/P,S)` is always achieved**, when it is only a lower bound.
+12. **Applying Brent's unit-task bound as a Java wall-clock guarantee**, ignoring overhead and uneven tasks.
+13. **Assuming every arbitrary scheduler obeys the greedy-schedule bound**, which is false.
+14. **Assuming `ForkJoinPool(8)` means eight physical cores always active.**
+15. **Spawning a task per tiny addition** and expecting it to beat a loop.
+16. **Omitting a threshold**, causing excessive task allocation.
+17. **Setting the threshold too high**, leaving most work sequential.
+18. **Adding into an unsynchronized shared variable**, causing lost updates.
+19. **Using `synchronized`/locks on every single element**, destroying parallelism.
+20. **Failing to `join` a task before reading its result**, consuming unready values.
+21. **Calling `join` prematurely**, serializing otherwise independent tasks.
+22. **Ignoring false sharing and RAM bandwidth**, leading to poor speedup despite clean work/span.
+23. **Benchmarking an eight-element program and generalizing about CPU scaling**, where overhead dominates.
+24. **Skipping JIT warm-up or reporting a single run**, producing unreliable benchmarks.
+25. **Comparing against a baseline using a different algorithm or input without stating it**, invalidating speedup.
+26. **Confusing efficiency with OS CPU utilization %**, which are different metrics.
+27. **Confusing strong scaling with weak scaling**, comparing non-equivalent workloads.
+28. **Substituting Gustafson's α for Amdahl's f unconditionally**, mixing incompatible models.
+29. **Claiming Amdahl gives exact speedup for every program**, ignoring its assumptions.
+30. **Confusing reduction with prefix scan**, which have different output specifications.
+31. **Reordering `double` additions and demanding bitwise equality**, forgetting rounding.
+32. **Using a non-associative operator in a reduction tree without re-analysis**, altering results.
+33. **Forgetting to detect `long` overflow in integer summation.**
+34. **Claiming every low-work parallel algorithm has low span**, which is false.
+35. **Optimizing span alone while inflating work excessively**, hurting performance on small P.
+36. **Counting Java tasks as equivalent to additions**, wrong whenever threshold ≠ 1.
+37. **Failing to state what overhead a profile omits**, miscomparing theory with milliseconds.
+38. **Equating pipeline throughput with single-item latency**, which is inaccurate.
+39. **Failing to test edgeless or multi-source DAGs**, missing start/finish bugs.
+40. **Checking only numeric totals without validating the critical path**, missing reconstruction bugs.
+41. **Ignoring task readiness times in a schedule**, violating dependencies.
+42. **Failing to distinguish an upper bound of a specific schedule from a lower bound across all schedules.**
 
-### Bài 2
-Span S được tính theo đường nào của DAG?
+---
 
-### Bài 3
-Nếu một DAG có ba tác vụ độc lập thời lượng 2,5,3, W và S bằng bao nhiêu?
+## 19. Self-Check Exercises
 
-### Bài 4
-Vì sao vòng cộng tuần tự tám số có span7 phép cộng?
+### Exercise 1
+What is work W in a task DAG with positive durations?
 
-### Bài 5
-Cây cộng cân bằng tám số có work và span bằng bao nhiêu?
+### Exercise 2
+Along which path of a DAG is span S computed?
 
-### Bài 6
-Giải thích tại sao hai phép cộng ở cùng tầng có thể chạy đồng thời.
+### Exercise 3
+If a DAG has three independent tasks of durations 2, 5, 3, what are W and S?
 
-### Bài 7
-Viết cận dưới theo work cho T_P.
+### Exercise 4
+Why does sequential addition of eight numbers have a span of 7 additions?
 
-### Bài 8
-Viết cận dưới theo span cho T_P.
+### Exercise 5
+What are the work and span of a balanced addition tree for eight numbers?
 
-### Bài 9
-Kết hợp hai cận dưới, cho biểu thức T_P.
+### Exercise 6
+Explain why two additions at the same level can execute concurrently.
 
-### Bài 10
-Với W=100,S=40,P=4, cận dưới T_P là bao nhiêu?
+### Exercise 7
+Write the work-based lower bound for T_P.
 
-### Bài 11
-Trong mô hình T1=W, cận lý tưởng của speedup trên P là gì?
+### Exercise 8
+Write the span-based lower bound for T_P.
 
-### Bài 12
-Với W=7,S=3,P=4, speedup tối đa theo cận là bao nhiêu?
+### Exercise 9
+Combine both lower bounds into an expression for T_P.
 
-### Bài 13
-Tại sao `W/S` không phải số thread chạy đồng thời tại mọi thời điểm?
+### Exercise 10
+With W=100, S=40, P=4, what is the lower bound on T_P?
 
-### Bài 14
-Lập lịch theo tầng với reduction tám số và P=2 cần bao nhiêu bước?
+### Exercise 11
+In the T1=W model, what is the ideal upper bound on speedup for P processors?
 
-### Bài 15
-Lập lịch theo tầng với cùng reduction và P=4 cần bao nhiêu bước?
+### Exercise 12
+With W=7, S=3, P=4, what is the maximum speedup allowed by the bound?
 
-### Bài 16
-Với P=4 ở ví dụ trên, efficiency của lịch tầng bằng bao nhiêu?
+### Exercise 13
+Why is `W/S` not the number of threads running concurrently at every moment?
 
-### Bài 17
-Phát biểu điều kiện của một lịch tham lam trên DAG đơn vị.
+### Exercise 14
+How many steps does a level-by-level schedule take for an eight-number reduction with P=2?
 
-### Bài 18
-Viết một cận Brent cho greedy schedule trong mô hình unit-task.
+### Exercise 15
+How many steps does a level-by-level schedule take for the same reduction with P=4?
 
-### Bài 19
-Vì sao non-full steps của lịch tham lam có nhiều nhất S bước?
+### Exercise 16
+For P=4 in the previous exercise, what is the efficiency of the level schedule?
 
-### Bài 20
-Với DAG thời lượng [2,3,4,5,2,3] và cạnh mục 3, tính W và S.
+### Exercise 17
+State the rule of a greedy schedule on a unit-task DAG.
 
-### Bài 21
-Nêu một critical path của DAG sáu tác vụ.
+### Exercise 18
+Write a Brent bound for a greedy schedule in the unit-task model.
 
-### Bài 22
-DAG có chu trình có được phân tích bằng topo DP này không?
+### Exercise 19
+Why does a greedy schedule have at most S non-full steps?
 
-### Bài 23
-Viết công thức start[v] và finish[v].
+### Exercise 20
+For the DAG with durations [2,3,4,5,2,3] and edges from Section 3, compute W and S.
 
-### Bài 24
-Vì sao start[v] dùng max thay vì sum các tiền nhiệm?
+### Exercise 21
+Name a critical path of that six-task DAG.
 
-### Bài 25
-Tính speedup nếu tuần tự80 ms và chạy P=4 mất25 ms.
+### Exercise 22
+Can a DAG with a cycle be analyzed by this topological DP?
 
-### Bài 26
-Tính efficiency ở bài25.
+### Exercise 23
+Write the formulas for `start[v]` and `finish[v]`.
 
-### Bài 27
-Theo Amdahl, f=0.2,P=8 cho cận speedup nào?
+### Exercise 24
+Why does `start[v]` take the max rather than the sum over predecessors?
 
-### Bài 28
-Với f=0.2, P→∞ có giới hạn tăng tốc nào?
+### Exercise 25
+Compute speedup if sequential takes 80 ms and P=4 takes 25 ms.
 
-### Bài 29
-Gustafson với α=0.1,P=8 cho scaled speedup nào?
+### Exercise 26
+Compute efficiency for Exercise 25.
 
-### Bài 30
-Phân biệt strong scaling và weak scaling.
+### Exercise 27
+According to Amdahl's law, what speedup bound do f=0.2, P=8 give?
 
-### Bài 31
-Reduction và inclusive prefix scan trên [1,2,3,4] cho output khác nhau thế nào?
+### Exercise 28
+With f=0.2, what is the speedup limit as P→∞?
 
-### Bài 32
-Hillis–Steele scan và Blelloch scan khác nhau về work bậc nào?
+### Exercise 29
+What scaled speedup does Gustafson's law give with α=0.1, P=8?
 
-### Bài 33
-Vì sao việc gọi fork không xóa quan hệ phụ thuộc giữa hai task?
+### Exercise 30
+Distinguish strong scaling from weak scaling.
 
-### Bài 34
-Nêu vai trò của `join` và trường hợp có thể gây race khi bỏ nó.
+### Exercise 31
+How do reduction and inclusive prefix scan outputs differ on [1,2,3,4]?
 
-### Bài 35
-Threshold nhỏ và threshold lớn đánh đổi điều gì?
+### Exercise 32
+In what asymptotic order of work do Hillis–Steele scan and Blelloch scan differ?
 
-### Bài 36
-Một dòng `sharedSum += partial` được nhiều thread gọi không đồng bộ có nguy cơ gì?
+### Exercise 33
+Why does calling `fork` not eliminate a dependency between two tasks?
 
-### Bài 37
-False sharing là gì?
+### Exercise 34
+State the role of `join` and a case where omitting it can cause a race.
 
-### Bài 38
-Vì sao cùng W,S nhưng thực tế P=8 có thể chậm hơn P=4?
+### Exercise 35
+What trade-off exists between a small threshold and a large threshold?
 
-### Bài 39
-Với một số đầu vào, nếu chỉ đếm phép cộng, W,S bằng gì và W/S có định nghĩa không?
+### Exercise 36
+What risk arises when multiple threads execute `sharedSum += partial` without synchronization?
 
-### Bài 40
-Đưa ra phương pháp kiểm thử độc lập cho critical path trên DAG nhỏ.
+### Exercise 37
+What is false sharing?
 
-### Đáp án gợi ý
+### Exercise 38
+Why can P=8 be slower than P=4 in practice even with identical W and S?
 
-1. `W=\sum_{v\in V}w(v)`, tổng công việc các tác vụ cần thực hiện.
-2. Đường có tổng trọng số tác vụ lớn nhất trong DAG.
-3. W=10,S=5.
-4. Mỗi phép cộng cần kết quả từ phép trước nên tạo chuỗi 7 bước.
-5. W=7,S=3.
-6. Không có cạnh phụ thuộc trực tiếp/gián tiếp bắt buộc giữa các phép cùng tầng trong cây reduction đã định.
+### Exercise 39
+With a single input number, counting only additions, what are W and S, and is W/S defined?
+
+### Exercise 40
+Give an independent testing method for critical paths on small DAGs.
+
+### Suggested Answers
+
+1. `W=\sum_{v\in V}w(v)`, the total work of all tasks to execute.
+2. A path with the maximum total task weight in the DAG.
+3. W=10, S=5.
+4. Each addition requires the previous result, creating a 7-step chain.
+5. W=7, S=3.
+6. There are no direct or indirect mandatory dependency edges between operations at the same level of the defined reduction tree.
 7. `T_P\ge W/P`.
 8. `T_P\ge S`.
 9. `T_P\ge\max(W/P,S)`.
 10. `max(100/4,40)=40`.
-11. `Speedup(P)\le\min(P,W/S)` nếu S>0.
+11. `Speedup(P)\le\min(P,W/S)` when S>0.
 12. `min(4,7/3)=7/3≈2.333333`.
-13. Vì số tác vụ sẵn sàng thay đổi theo từng thời điểm; W/S là tỉ lệ tổng và đường găng.
-14. `2+1+1=4` bước.
-15. `1+1+1=3` bước.
+13. Because the number of ready tasks varies over time; W/S is the ratio of total work to critical-path length.
+14. `2+1+1=4` steps.
+15. `1+1+1=3` steps.
 16. `(7/3)/4=7/12≈0.583333`.
-17. Mỗi bước chạy tối đa P tác vụ sẵn sàng; không trì hoãn tác vụ sẵn sàng khi còn bộ xử lý rảnh.
-18. `T_P\le(W-S)/P+S`, hoặc dạng yếu `T_P\le W/P+S`.
-19. Vì ở bước không đầy, mọi task sẵn sàng chạy, làm span của phần DAG còn lại giảm ít nhất một.
-20. W=19,S=13.
-21. `1\to3\to4\to5` với trọng số `3+5+2+3=13`.
-22. Không; cần phát hiện và xử lý chu trình trước, vì không có topo order.
-23. `start[v]=\max_{u\to v}finish[u]`, source có start0; `finish[v]=start[v]+w(v)`.
-24. Các tiền nhiệm có thể chạy đồng thời; v chỉ cần chờ tiền nhiệm kết thúc **muộn nhất**.
+17. Each step executes up to P ready tasks; no ready task is delayed while a processor is idle.
+18. `T_P\le(W-S)/P+S`, or the weaker form `T_P\le W/P+S`.
+19. Because in a non-full step every ready task executes, reducing the span of the remaining DAG by at least 1.
+20. W=19, S=13.
+21. `1\to3\to4\to5` with weight `3+5+2+3=13`.
+22. No; cycles must be detected and rejected first because no topological order exists.
+23. `start[v]=\max_{u\to v}finish[u]`, with source start 0; `finish[v]=start[v]+w(v)`.
+24. Predecessors can execute concurrently; v only needs to wait for the **latest** predecessor to finish.
 25. `80/25=3.2`.
 26. `3.2/4=0.8=80%`.
 27. `1/(0.2+0.8/8)=1/0.3≈3.333333`.
 28. `1/f=5`.
 29. `8-0.1(8-1)=7.3`.
-30. Strong scaling giữ nguyên bài toán và tăng P; weak scaling tăng workload theo P.
-31. Reduction trả10; inclusive scan trả `[1,3,6,10]`.
-32. Hillis–Steele có O(n log n) work, Blelloch có O(n) work; cả hai có O(log n) span trong mô hình chuẩn.
-33. Nếu task con cần output task khác, nó vẫn phải chờ dù cả hai được đưa vào scheduler.
-34. `join` chờ kết quả task; bỏ đồng bộ mà dùng trạng thái được ghi song song có thể đọc dữ liệu chưa sẵn sàng hoặc gây race.
-35. Threshold nhỏ tăng parallel tasks nhưng overhead cao; threshold lớn ít overhead nhưng span phần tuần tự cao.
-36. Lost update/data race, tổng có thể thiếu phần đóng góp.
-37. Hai dữ liệu khác nhau bị nhiều lõi cập nhật nhưng cùng cache line, làm tăng lưu lượng coherency.
-38. Overhead, contention, memory bandwidth hoặc cache/GC có thể tăng dù cận phụ thuộc không đổi.
-39. W=0,S=0; `W/S` không xác định, không nói thời gian thực bằng 0.
-40. Liệt kê tất cả đường đi trên DAG nhỏ hoặc dùng một DP oracle độc lập theo topo khác rồi so tổng trọng số lớn nhất và tính hợp lệ của đường trả về.
+30. Strong scaling keeps the problem fixed and increases P; weak scaling grows workload proportionally with P.
+31. Reduction returns 10; inclusive scan returns `[1,3,6,10]`.
+32. Hillis–Steele has O(n log n) work, Blelloch has O(n) work; both have O(log n) span in the standard model.
+33. If a child task needs another task's output, it still must wait even if both are submitted to the scheduler.
+34. `join` waits for a task's result; omitting synchronization while accessing state written concurrently can read unready data or cause a race.
+35. Small thresholds create more parallel tasks with higher overhead; large thresholds have lower overhead but higher sequential leaf span.
+36. Lost update / data race, so the total may miss contributions.
+37. Distinct data updated by multiple cores sharing the same cache line, increasing coherency traffic.
+38. Overhead, contention, memory bandwidth, or cache/GC costs may increase even when dependency bounds stay constant.
+39. W=0, S=0; `W/S` is undefined, which does not mean real execution time is 0.
+40. Enumerate all paths on small DAGs or run an independent DP oracle in a different topological order and compare maximum weight and path validity.
 
 ---
 
-## Ghi nhớ
+## Takeaways
 
-**Work W** là lượng công việc phải làm; **span S** là độ dài đường găng bắt buộc; **parallelism W/S** là khả năng tăng tốc cấu trúc theo mô hình lý tưởng khi S>0.
+**Work W** is total work required; **span S** is the length of the mandatory critical path; **parallelism W/S** is structural speedup potential in the ideal model when S>0.
 
-Hai định luật:
+Two laws:
 
 \[
 \boxed{
@@ -1911,7 +1911,7 @@ T_P\ge\frac WP,\qquad T_P\ge S.
 }
 \]
 
-Kết hợp:
+Combined:
 
 \[
 \boxed{
@@ -1919,7 +1919,7 @@ T_P\ge\max(W/P,S).
 }
 \]
 
-Trong mô hình DAG tác vụ đơn vị và lịch tham lam, một cận trên điển hình:
+In the unit-task DAG model with greedy scheduling, a typical upper bound is:
 
 \[
 \boxed{
@@ -1927,7 +1927,7 @@ T_P\le(W-S)/P+S.
 }
 \]
 
-Từ đó, với cùng DAG lý tưởng:
+Hence, for the same ideal DAG:
 
 \[
 \boxed{
@@ -1935,6 +1935,6 @@ Speedup(P)\le\min(P,W/S).
 }
 \]
 
-**Ví dụ dễ nhớ:** reduction tám số bằng cây cân bằng có work7, span3, song song tiềm năng7/3; lịch theo tầng với P=2 cần4 bước và P=4 cần3 bước. DAG sáu tác vụ ở bài có W19,S13, đường găng `1\to3\to4\to5`, nên khả năng tăng tốc vốn hạn chế dù có nhiều worker.
+**Memorable examples:** an eight-number balanced-tree reduction has work 7, span 3, and potential parallelism 7/3; a level schedule takes 4 steps with P=2 and 3 steps with P=4. The six-task DAG in this lesson has W=19, S=13, and critical path `1\to3\to4\to5`, so its speedup potential remains limited regardless of worker count.
 
-Để có hiệu quả thật, phải **giảm span mà không làm work tăng quá nhiều**, chọn task đủ lớn, giảm chia sẻ dữ liệu và đồng bộ, tôn trọng quan hệ phụ thuộc, và **đo wall-clock time riêng** thay vì xem các con số work/span như benchmark.
+To achieve real performance, **reduce span without inflating work excessively**, choose sufficiently large tasks, minimize shared state and synchronization, respect dependencies, and **measure wall-clock time separately** instead of treating work/span numbers as benchmarks.

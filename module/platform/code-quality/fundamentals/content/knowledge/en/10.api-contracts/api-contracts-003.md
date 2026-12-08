@@ -1,46 +1,46 @@
-# Tiền điều kiện và cách báo đầu vào không hợp lệ
+# Preconditions and How to Report Invalid Input
 
-Một API đáng tin cậy cần nói rõ **điều gì phải đúng trước khi thao tác được thực hiện**. Nếu phía gọi gửi số lượng âm, bỏ trống định danh hoặc dùng kiểu dữ liệu sai, API cần từ chối với thông báo nhất quán. Nếu yêu cầu có cấu trúc hợp lệ nhưng đơn đã hủy, vấn đề lại nằm ở **trạng thái nghiệp vụ**, không phải cú pháp đầu vào. Cách phân biệt và phản hồi những trường hợp này là một phần của **hợp đồng API**.
+A reliable API must make clear **what must be true before an operation can be performed**. If a caller sends a negative quantity, leaves an identifier blank, or uses the wrong data type, the API must reject it with a consistent message. If a request is structurally valid but the order is already cancelled, the issue lies in **business state**, not input syntax. Distinguishing and responding to these cases is part of the **API contract**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta xem xét những thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một hợp đồng API rõ ràng giúp phía gọi biết cách sử dụng, phía cung cấp biết mình phải bảo đảm gì, và nhóm phát triển có cơ sở để kiểm thử khi yêu cầu thay đổi.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we examine the properties that make source code **reliable, understandable, and easy to change**. A clear API contract helps callers know how to use it, providers know what they must guarantee, and development teams have a solid basis for testing when requirements change.
 
-Bài này tập trung vào **tiền điều kiện (preconditions)**, cách kiểm tra chúng tại đúng ranh giới, cách biểu diễn đầu vào không hợp lệ và các đánh đổi trong thiết kế phản hồi lỗi.
+This lesson focuses on **preconditions**, how to validate them at the right boundary, how to represent invalid input, and the trade-offs in error-response design.
 
-## 1. Tiền điều kiện là gì?
+## 1. What Are Preconditions?
 
-**Tiền điều kiện** là những điều phải được thỏa mãn **trước khi một thao tác có thể được thực hiện theo hợp đồng**.
+**Preconditions** are conditions that must be satisfied **before an operation can be executed according to the contract**.
 
-Ví dụ, API tạo đơn hàng yêu cầu:
+For example, an order creation API requires:
 
-- Mã sản phẩm phải có mặt và đúng định dạng.
-- Số lượng phải là số nguyên từ 1 đến 100.
-- Người yêu cầu phải có danh tính được xác thực và đủ quyền.
-- Sản phẩm phải còn được phép bán.
-- Nếu API yêu cầu một phiên bản tài nguyên cụ thể, phiên bản đó phải khớp.
+- The product code must be present and properly formatted.
+- The quantity must be an integer from 1 to 100.
+- The requester must have an authenticated identity and sufficient permissions.
+- The product must still be available for sale.
+- If the API requires a specific resource version, that version must match.
 
-Các điều kiện trên cùng ảnh hưởng việc thực hiện thao tác, nhưng **thuộc các nhóm khác nhau**. Phân nhóm giúp trả kết quả chính xác:
+These conditions all affect whether the operation runs, yet **belong to different categories**. Categorizing them helps return accurate results:
 
-| Nhóm tiền điều kiện | Câu hỏi | Ví dụ | Khi không đáp ứng |
+| Precondition Category | Question | Example | When Unmet |
 | --- | --- | --- | --- |
-| **Hợp đồng dữ liệu** | Request có hình dạng, kiểu và miền giá trị hợp lệ không? | Số lượng từ 1 đến 100; mã không được trống. | Báo đầu vào không hợp lệ để phía gọi sửa. |
-| **Xác thực và phân quyền** | Ai đang gọi, và có được phép làm việc này không? | Người dùng được quyền tạo đơn cho tài khoản tương ứng. | Từ chối theo hợp đồng bảo mật. |
-| **Tiền điều kiện nghiệp vụ** | Trạng thái hiện tại có cho phép thao tác không? | Sản phẩm đang bán; hạn mức mua còn hiệu lực. | Trả kết quả từ chối hoặc xung đột nghiệp vụ. |
-| **Điều kiện đồng thời / phiên bản** | Dữ liệu có còn đúng phiên bản mà phía gọi dựa vào không? | Header If-Match phải khớp ETag hiện tại. | Từ chối cập nhật theo hợp đồng điều kiện. |
-| **Khả năng của phụ thuộc** | Hệ thống có đủ thông tin và năng lực để thực hiện không? | Kho dữ liệu trả được kết quả đáng tin cậy. | Báo lỗi kỹ thuật/phụ thuộc nếu không thể xác nhận. |
+| **Data contract** | Does the request have valid shape, types, and value ranges? | Quantity 1 to 100; code must not be blank. | Report invalid input so the caller can fix it. |
+| **Authentication and authorization** | Who is calling, and are they allowed to do this? | User is permitted to create orders for the corresponding account. | Reject according to the security contract. |
+| **Business preconditions** | Does the current state allow the operation? | Product is on sale; purchase limit is still active. | Return a business rejection or conflict outcome. |
+| **Concurrency / version conditions** | Is the data still at the version the caller relied on? | `If-Match` header must match the current ETag. | Reject update according to the conditional contract. |
+| **Dependency availability** | Does the system have enough information and capability to execute? | Data store returns reliable results. | Report a technical/dependency error if unable to verify. |
 
-Trong tư duy **Design by Contract**, tiền điều kiện mô tả yêu cầu dành cho phía gọi; **hậu điều kiện (postcondition)** mô tả điều phía cung cấp cam kết sau khi thao tác thành công; **bất biến (invariant)** là điều phải tiếp tục đúng trong các trạng thái liên quan.
+In **Design by Contract** thinking, preconditions describe requirements for the caller; **postconditions** describe what the provider guarantees after the operation succeeds; **invariants** are conditions that must continue to hold across relevant states.
 
-Ví dụ:
+For example:
 
-- Tiền điều kiện: số lượng đặt mua lớn hơn 0.
-- Hậu điều kiện khi tạo đơn thành công: trả về định danh đơn được tạo theo hợp đồng.
-- Bất biến: dữ liệu đơn không được mâu thuẫn với quy tắc trạng thái của hệ thống.
+- Precondition: order quantity is greater than 0.
+- Postcondition on successful order creation: returns the identifier of the created order per contract.
+- Invariant: order data must not contradict the system's state rules.
 
-Đừng đồng nhất mọi tiền điều kiện với một câu lệnh if. Quy tắc có thể liên quan dữ liệu, quyền, trạng thái, giao dịch hoặc một ranh giới giữa các dịch vụ.
+Do not equate every precondition with an `if` statement. Rules can involve data, permissions, state, transactions, or a boundary between services.
 
-## 2. Ví dụ xuyên suốt: hợp đồng tạo đơn hàng
+## 2. Running Example: Order Creation Contract
 
-Giả sử API giả định có endpoint:
+Suppose a hypothetical API has the endpoint:
 
 ~~~http
 POST /orders
@@ -48,108 +48,108 @@ Content-Type: application/json
 Authorization: Bearer <access-token>
 ~~~
 
-Một request hợp lệ:
+A valid request:
 
 ~~~json
 {
   "productCode": "SKU-42",
   "quantity": 3,
-  "note": "Giao trong giờ hành chính"
+  "note": "Deliver during office hours"
 }
 ~~~
 
-Để tránh mơ hồ, **hợp đồng ví dụ** quy định:
+To avoid ambiguity, the **example contract** specifies:
 
-| Trường | Bắt buộc? | Điều kiện hợp lệ | Ví dụ không hợp lệ |
+| Field | Required? | Valid Conditions | Invalid Examples |
 | --- | --- | --- | --- |
-| productCode | Có | Chuỗi dài 3–20 ký tự, chỉ gồm chữ cái in hoa A–Z, chữ số 0–9 và dấu gạch ngang. | null, chuỗi trống, "sku 42". |
-| quantity | Có | Số nguyên từ **1 đến 100**, gồm cả hai đầu mút. | null, 0, -2, 101, chuỗi "three". |
-| note | Không | Có thể vắng mặt hoặc null; nếu có chuỗi, dài tối đa 200 **Unicode code points**. | Chuỗi dài hơn 200 code points. |
+| productCode | Yes | String of 3–20 characters, containing only uppercase letters A–Z, digits 0–9, and hyphens. | null, empty string, "sku 42". |
+| quantity | Yes | Integer from **1 to 100**, inclusive. | null, 0, -2, 101, string "three". |
+| note | No | May be omitted or null; if a string is provided, maximum length 200 **Unicode code points**. | String longer than 200 code points. |
 
-Các quy tắc bổ sung về hoạt động:
+Additional operational rules:
 
-1. Người gọi cần được xác thực và có quyền theo hợp đồng hệ thống.
-2. Sản phẩm đang được bán và có thể đáp ứng số lượng yêu cầu.
-3. Một request hợp lệ về dữ liệu **chưa có nghĩa** có thể tạo đơn thành công: tồn kho và trạng thái có thể thay đổi.
-4. Tạo đơn là thao tác có tác dụng phụ. Hệ thống cần chính sách phù hợp khi client gửi lặp hoặc mất phản hồi.
+1. The caller must be authenticated and authorized per the system contract.
+2. The product is on sale and can fulfill the requested quantity.
+3. A data-valid request **does not guarantee** order creation will succeed: inventory and state can change.
+4. Creating an order has side effects. The system needs an appropriate policy when clients resend requests or lose responses.
 
-Các giá trị **3–20**, **1–100** và **200** chỉ là quy tắc giả định cho bài học, không phải quy chuẩn bắt buộc của mọi API.
+The values **3–20**, **1–100**, and **200** are hypothetical rules for this lesson, not mandatory standards for every API.
 
-## 3. Phân biệt không parse được, không hợp lệ và bị từ chối nghiệp vụ
+## 3. Distinguishing Unparseable, Invalid, and Business-Rejected Requests
 
-Xét các request:
+Consider these requests:
 
-**Trường hợp A — JSON không thể phân tích:**
+**Case A — Unparseable JSON:**
 
 ~~~json
 {"productCode": "SKU-42", "quantity":
 ~~~
 
-Đây là lỗi cú pháp dữ liệu. Bộ phân tích JSON chưa thể tạo đối tượng request hợp lệ để chuyển sang các bước xác thực trường.
+This is a data syntax error. The JSON parser cannot yet build a valid request object to pass to field validation steps.
 
-**Trường hợp B — JSON hợp lệ nhưng sai kiểu:**
+**Case B — Valid JSON but wrong type:**
 
 ~~~json
 {"productCode": "SKU-42", "quantity": "three"}
 ~~~
 
-Nếu hợp đồng chỉ chấp nhận số nguyên, tầng giải mã/ánh xạ kiểu sẽ từ chối. Không thể giả định mã nghiệp vụ đã nhận được một đối tượng có quantity là số nguyên.
+If the contract only accepts integers, the decoding/type-mapping layer will reject it. Business code cannot assume it received an object whose `quantity` is an integer.
 
-**Trường hợp C — JSON và kiểu dữ liệu hợp lệ nhưng sai miền giá trị:**
+**Case C — Valid JSON and types, but out-of-domain values:**
 
 ~~~json
 {"productCode": "sku 42", "quantity": -2}
 ~~~
 
-Dữ liệu có thể được ánh xạ thành một đối tượng, nhưng **vi phạm tiền điều kiện đã công bố**.
+The data can be mapped into an object, yet **violates published preconditions**.
 
-**Trường hợp D — request hợp lệ, trạng thái nghiệp vụ không cho phép:**
+**Case D — Valid request, business state does not allow it:**
 
 ~~~json
 {"productCode": "SKU-42", "quantity": 3}
 ~~~
 
-Nếu sản phẩm đã ngừng bán hoặc kho không đáp ứng, việc từ chối phát sinh từ **trạng thái hoặc quy tắc nghiệp vụ**, không phải từ một trường JSON có kiểu sai.
+If the product is discontinued or inventory cannot fulfill it, the rejection stems from **business state or rules**, not from a mistyped JSON field.
 
-**Trường hợp E — request hợp lệ, phụ thuộc bị timeout:** Kho dữ liệu không trả kết quả. Chưa có căn cứ để kết luận “hết hàng”; hệ thống cần giữ riêng tình trạng lỗi hạ tầng.
+**Case E — Valid request, dependency timed out:** The inventory store does not return a result. There is no basis to conclude "out of stock"; the system must keep infrastructure failure status separate.
 
-Điều quan trọng là **không biến một nhóm lỗi thành nhóm khác** chỉ vì chúng đều khiến yêu cầu chưa thành công.
+What matters is **not turning one error category into another** merely because both prevent the request from succeeding.
 
-## 4. Kiểm tra tiền điều kiện tại đúng ranh giới
+## 4. Checking Preconditions at the Right Boundary
 
-Một luồng xử lý dễ hiểu có thể mô tả như sau:
+An understandable processing flow can be illustrated as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request"] --> B{"Xác thực và quyền theo hợp đồng?"}
-    B -- "Không" --> C["Từ chối theo chính sách bảo mật"]
-    B -- "Có" --> D{"Parse và ánh xạ request được?"}
-    D -- "Không" --> E["Báo lỗi định dạng / kiểu"]
-    D -- "Có" --> F{"Các trường đáp ứng tiền điều kiện?"}
-    F -- "Không" --> G["Báo lỗi validation"]
-    F -- "Có" --> H{"Trạng thái nghiệp vụ cho phép?"}
-    H -- "Không" --> I["Báo từ chối nghiệp vụ"]
-    H -- "Có" --> J["Thực hiện thao tác an toàn"]
-    J --> K["Trả kết quả theo hợp đồng"]
+    A["Receive request"] --> B{"Authenticated and authorized per contract?"}
+    B -- "No" --> C["Reject per security policy"]
+    B -- "Yes" --> D{"Parse and map request?"}
+    D -- "No" --> E["Report format / type error"]
+    D -- "Yes" --> F{"Fields meet preconditions?"}
+    F -- "No" --> G["Report validation errors"]
+    F -- "Yes" --> H{"Business state allows it?"}
+    H -- "No" --> I["Report business rejection"]
+    H -- "Yes" --> J["Execute operation safely"]
+    J --> K["Return result per contract"]
 ~~~
 
-Sơ đồ chỉ diễn tả **những trách nhiệm cần có**; thứ tự thực thi thực tế còn phụ thuộc middleware, framework và chính sách bảo mật. Với một số API, kiểm tra cấu trúc request diễn ra trước một phần kiểm tra quyền. Cần tránh để cách sắp xếp đó tiết lộ dữ liệu mà người gọi không được biết.
+The diagram only illustrates the **required responsibilities**; actual execution order also depends on middleware, frameworks, and security policies. In some APIs, checking request structure happens before part of authorization. Avoid letting that ordering leak data the caller is not permitted to know.
 
-**Những ranh giới thường gặp:**
+**Common boundaries:**
 
-- **HTTP boundary:** content type, JSON hợp lệ, giới hạn kích thước request, kiểu dữ liệu và lỗi binding.
-- **Request validation:** trường bắt buộc, độ dài, miền số, định dạng, tính nhất quán giữa các trường.
-- **Authorization:** danh tính và quyền dựa trên nguồn đáng tin cậy; không lấy vai trò từ payload do client tự khai.
-- **Domain/application service:** quy tắc trạng thái, hạn mức, tính hợp lệ của việc chuyển trạng thái.
-- **Persistence/transaction:** các bất biến phải đúng khi cập nhật đồng thời, kể cả khi dữ liệu đã thay đổi sau bước đọc.
+- **HTTP boundary:** content type, valid JSON, request size limits, data types, and binding errors.
+- **Request validation:** required fields, lengths, numeric ranges, formats, cross-field consistency.
+- **Authorization:** identity and permissions from trusted sources; do not take roles from self-declared client payloads.
+- **Domain/application service:** state rules, quotas, validity of state transitions.
+- **Persistence/transaction:** invariants that must hold under concurrent updates, even when data changed after the read step.
 
-Đầu vào được xác thực ở Controller không có nghĩa các bất biến nghiệp vụ có thể bỏ qua. Một service có thể được gọi từ HTTP, job hoặc message consumer; ranh giới quan trọng phải được bảo vệ ở nơi sở hữu quy tắc.
+Validating input in a Controller does not mean business invariants can be skipped. A service can be invoked from HTTP, a job, or a message consumer; important boundaries must be protected where the rules are owned.
 
-## 5. Ví dụ Java 17: biểu diễn lỗi validation rõ ràng
+## 5. Java 17 Example: Representing Validation Errors Clearly
 
-Ví dụ dưới đây không phụ thuộc framework HTTP. Nó nhận một **đối tượng đã được giải mã thành công** và trả danh sách các vi phạm. Để biên dịch riêng, đặt mỗi kiểu public vào tệp Java tương ứng.
+The example below has no HTTP framework dependency. It takes a **successfully decoded object** and returns a list of violations. To compile separately, place each public type in its corresponding Java file.
 
-### Kiểu dữ liệu request và vi phạm
+### Request and Violation Data Types
 
 ~~~java
 public record CreateOrderRequest(
@@ -159,7 +159,7 @@ public record CreateOrderRequest(
 }
 ~~~
 
-Chọn **Integer** thay vì **int** để sau khi ánh xạ JSON có thể phân biệt trường quantity thiếu/null với số **0**. Tầng binding phải có hợp đồng phù hợp để giữ sự khác biệt này.
+Choosing **Integer** instead of **int** allows distinguishing an omitted/null `quantity` field from the number **0** after JSON mapping. The binding layer must have a matching contract to preserve this distinction.
 
 ~~~java
 public record FieldViolation(
@@ -169,13 +169,13 @@ public record FieldViolation(
 }
 ~~~
 
-Mỗi vi phạm chứa:
+Each violation contains:
 
-- **field:** đường dẫn tương đối tới trường có lỗi.
-- **code:** mã máy ổn định để client xử lý.
-- **message:** diễn giải dễ hiểu cho người phát triển hoặc người dùng.
+- **field:** relative path to the field with the error.
+- **code:** stable machine code for client handling.
+- **message:** human-readable explanation for developers or users.
 
-### Validator không gây tác dụng phụ
+### Side-Effect-Free Validator
 
 ~~~java
 import java.util.ArrayList;
@@ -227,21 +227,21 @@ public final class CreateOrderValidator {
 }
 ~~~
 
-Cách viết này có những thuộc tính cần chú ý:
+Notable properties of this implementation:
 
-1. **Không truy vấn CSDL hay gửi thông điệp** trong validation dữ liệu; nó chỉ kiểm tra các quy tắc xác định từ request.
-2. **Không dừng ở lỗi đầu tiên** trong những trường hợp có thể trả nhiều lỗi cùng lúc, giúp phía gọi sửa một lượt.
-3. **Phân biệt mã lỗi** REQUIRED, INVALID_FORMAT, OUT_OF_RANGE và TOO_LONG; client không cần phân tích câu chữ trong message.
-4. **Không tự động sửa dữ liệu**: mã “sku-42” bị từ chối thay vì âm thầm viết hoa. Nếu hợp đồng muốn chuẩn hóa, phải mô tả rõ và kiểm thử riêng.
-5. **Không giả định UTF-16 length là số ký tự nhìn thấy**: ở đây hợp đồng quy định code points và code dùng codePointCount. Unicode grapheme cluster là một khái niệm khác; nếu sản phẩm tính theo ký tự hiển thị cần quy tắc khác.
+1. **No database queries or messaging** inside data validation; it checks only deterministic rules on the request.
+2. **Does not stop at the first error** in cases where multiple independent errors can be returned at once, helping callers fix them in one pass.
+3. **Distinguishes error codes** `REQUIRED`, `INVALID_FORMAT`, `OUT_OF_RANGE`, and `TOO_LONG`; clients do not need to parse wording in `message`.
+4. **Does not auto-correct data**: `"sku-42"` is rejected rather than silently uppercased. If the contract wants normalization, it must be explicitly documented and separately tested.
+5. **Does not assume UTF-16 length equals visible character count**: here the contract specifies code points and the code uses `codePointCount`. Unicode grapheme clusters are a different concept; if a product counts visible characters, a different rule is needed.
 
-**Giới hạn ví dụ:** Validator chỉ chạy khi dữ liệu đã giải mã thành CreateOrderRequest. Lỗi JSON hỏng hoặc quantity là chuỗi “three” cần được bắt và ánh xạ ở tầng HTTP/binding. Phần kiểm tra quyền, tồn kho và giao dịch cũng nằm ngoài lớp này.
+**Example limitation:** The validator only runs once data has been decoded into `CreateOrderRequest`. Broken JSON or `quantity` as the string `"three"` must be caught and mapped at the HTTP/binding layer. Permission checks, inventory, and transactions also lie outside this class.
 
-## 6. Đầu vào không hợp lệ cần được báo như thế nào?
+## 6. How Should Invalid Input Be Reported?
 
-Một phản hồi tốt phải giúp phía gọi **xác định nguyên nhân và sửa đúng chỗ**, đồng thời không tiết lộ chi tiết nội bộ.
+A good response must help the caller **pinpoint the cause and fix the right place**, while not leaking internal details.
 
-Ví dụ sau dùng HTTP **400 Bad Request** cho các lỗi validation trường theo hợp đồng giả định:
+The following example uses HTTP **400 Bad Request** for field validation errors under the hypothetical contract:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -251,91 +251,91 @@ Content-Type: application/json
 ~~~json
 {
   "code": "INVALID_REQUEST",
-  "message": "Yêu cầu chứa trường không hợp lệ.",
+  "message": "The request contains invalid fields.",
   "requestId": "req-8f1a",
   "errors": [
     {
       "field": "productCode",
       "code": "INVALID_FORMAT",
-      "message": "Mã sản phẩm phải dài 3–20 ký tự và chỉ có A–Z, 0–9 hoặc dấu gạch ngang."
+      "message": "Product code must be 3–20 characters and contain only A–Z, 0–9, or hyphens."
     },
     {
       "field": "quantity",
       "code": "OUT_OF_RANGE",
-      "message": "Số lượng phải từ 1 đến 100."
+      "message": "Quantity must be between 1 and 100."
     }
   ]
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **HTTP status** cho biết nhóm kết quả ở tầng giao thức.
-- **code** trên cùng cho biết loại vấn đề ổn định.
-- **errors[]** cho phép báo lỗi từng trường, kể cả nhiều lỗi.
-- **requestId** hỗ trợ đối chiếu với log và trace phía máy chủ.
-- **message** đủ rõ cho người dùng nhưng không chứa stack trace, SQL hoặc cấu hình nội bộ.
+- **HTTP status** indicates the protocol-level outcome category.
+- Top-level **code** indicates a stable problem category.
+- **errors[]** allows reporting field-level errors, including multiple errors.
+- **requestId** supports correlation with server-side logs and traces.
+- **message** is clear enough for users without containing stack traces, SQL, or internal configuration.
 
-Không phải API nào cũng cần đúng cấu trúc trên. Có thể dùng định dạng **Problem Details for HTTP APIs**, với content type **application/problem+json**, hoặc một schema lỗi riêng đã được công bố. Quan trọng là **nhất quán trong toàn bộ hợp đồng**, đặc biệt đối với mã lỗi mà client xử lý tự động.
+Not every API needs this exact structure. You can use the **Problem Details for HTTP APIs** format, with content type **application/problem+json**, or a custom published error schema. What matters is **consistency across the entire contract**, especially for error codes that clients handle programmatically.
 
-### Vì sao mã máy và thông điệp cần tách nhau?
+### Why Must Machine Codes and Messages Be Separated?
 
-Giả sử client muốn hiển thị hướng dẫn riêng cho trường quantity:
+Suppose the client wants to display custom guidance for the `quantity` field:
 
-- Không nên viết logic kiểu “nếu message chứa chuỗi *must be between* thì đánh dấu ô số lượng”.
-- Nên kiểm tra **field = quantity** và **code = OUT_OF_RANGE**.
-- Message có thể được dịch sang tiếng Việt, tiếng Anh hoặc điều chỉnh câu chữ mà không làm hỏng logic phía gọi.
+- Do not write logic like "if message contains *must be between* then highlight the quantity box."
+- Check **field = quantity** and **code = OUT_OF_RANGE**.
+- `message` can be translated into Vietnamese, English, or reworded without breaking caller logic.
 
-Một mã máy được công bố trong API là một phần của hợp đồng; không nên đổi tùy ý chỉ vì chỉnh văn bản.
+A machine code published in an API is part of the contract; it should not be changed arbitrarily just because prose is edited.
 
-## 7. Chọn HTTP status theo bản chất thất bại
+## 7. Choosing HTTP Statuses Based on Failure Nature
 
-Bảng sau là **hướng dẫn thiết kế thường gặp**, không phải quy tắc bắt buộc một-một cho mọi API:
+The table below provides **common design guidelines**, not a strict one-to-one rule for every API:
 
-| Tình huống | HTTP status thường phù hợp | Điểm cần lưu ý |
+| Situation | Commonly Suitable HTTP Status | Points to Note |
 | --- | --- | --- |
-| JSON hỏng, thiếu trường bắt buộc, dữ liệu vi phạm hợp đồng request | **400 Bad Request** | Cung cấp lỗi parse hoặc trường cụ thể. |
-| Nội dung đúng cú pháp và kiểu nhưng không thể xử lý theo ngữ nghĩa đã quy định | **422 Unprocessable Content** | Có thể chọn cho nhóm validation ngữ nghĩa nếu API định nghĩa nhất quán. |
-| Hành động xung đột với trạng thái hiện tại, ví dụ cập nhật đơn đã hủy | **409 Conflict** | Nêu quy tắc/trạng thái gây xung đột. |
-| Chưa có thông tin xác thực hợp lệ | **401 Unauthorized** | Tuân thủ cơ chế và yêu cầu header xác thực phù hợp. |
-| Đã xác thực nhưng không đủ quyền | **403 Forbidden** | Tránh lộ thông tin tài nguyên nhạy cảm. |
-| Tài nguyên không tìm thấy theo hợp đồng | **404 Not Found** | Một số chính sách bảo mật có thể chọn phản hồi 404 để tránh tiết lộ sự tồn tại. |
-| Payload quá lớn so với giới hạn | **413 Content Too Large** | Giới hạn kích thước cần được công bố hoặc có cách phản hồi phù hợp. |
-| Media type không được hỗ trợ | **415 Unsupported Media Type** | Ví dụ endpoint chỉ nhận JSON nhưng client gửi định dạng khác. |
-| Điều kiện HTTP như If-Match không khớp | **412 Precondition Failed** | Liên quan conditional request, khác với lỗi validation trường JSON. |
-| Máy chủ yêu cầu request phải có điều kiện trước khi xử lý | **428 Precondition Required** | Dùng khi hợp đồng yêu cầu điều kiện HTTP, chẳng hạn bảo vệ cập nhật đồng thời. |
-| Phụ thuộc tạm thời không sẵn sàng | **503 Service Unavailable** | Không tự báo thành lỗi đầu vào. |
-| Lỗi chưa được xử lý phía máy chủ | **500 Internal Server Error** | Trả thông báo chung, giữ chi tiết kỹ thuật ở log. |
+| Malformed JSON, missing required field, data violates request contract | **400 Bad Request** | Provide parse or field-specific error. |
+| Syntactically and type-valid content that cannot be processed per specified semantics | **422 Unprocessable Content** | Can be chosen for semantic validation if the API defines it consistently. |
+| Action conflicts with current state, e.g., updating a cancelled order | **409 Conflict** | State the conflicting rule/state. |
+| Missing valid authentication credentials | **401 Unauthorized** | Follow appropriate authentication schemes and challenge header requirements. |
+| Authenticated but insufficient permissions | **403 Forbidden** | Avoid leaking sensitive resource details. |
+| Resource not found per contract | **404 Not Found** | Some security policies may choose 404 to avoid revealing resource existence. |
+| Payload exceeds size limit | **413 Content Too Large** | Size limits should be published or accompanied by appropriate feedback. |
+| Unsupported media type | **415 Unsupported Media Type** | E.g., endpoint accepts only JSON but client sends another format. |
+| HTTP condition such as `If-Match` does not match | **412 Precondition Failed** | Pertains to conditional requests, distinct from JSON field validation errors. |
+| Server requires a conditional header before processing | **428 Precondition Required** | Used when the contract requires HTTP preconditions, e.g., protecting concurrent updates. |
+| Dependency temporarily unavailable | **503 Service Unavailable** | Do not report as an input error. |
+| Unhandled server-side error | **500 Internal Server Error** | Return a generic message, keep technical details in logs. |
 
-Đối với những tiền điều kiện được gọi là **HTTP conditional request preconditions** như If-Match, 412 có ý nghĩa riêng. Không dùng 412 cho mọi trường bắt buộc bị thiếu chỉ vì chúng cũng là “tiền điều kiện” theo nghĩa nghiệp vụ.
+For **HTTP conditional request preconditions** such as `If-Match`, 412 has a specific meaning. Do not use 412 for every missing required field just because they are also "preconditions" in a business sense.
 
-**400 hay 422?** Một API có thể chọn 400 cho toàn bộ lỗi trường đầu vào hoặc phân biệt 400 (cú pháp/kiểu) với 422 (ngữ nghĩa hợp lệ về cú pháp nhưng không thể xử lý). Hai lựa chọn đều cần **được tài liệu hóa và thực hiện nhất quán**. Cần tránh việc cùng một lỗi thiếu quantity trả 400 ở endpoint này nhưng 422 ở endpoint khác mà không có chủ đích thiết kế.
+**400 or 422?** An API may choose 400 for all input field errors or distinguish 400 (syntax/type) from 422 (syntactically valid but semantically unprocessable). Both choices must be **documented and applied consistently**. Avoid returning 400 at one endpoint and 422 at another for the exact same missing `quantity` error without an intentional design reason.
 
-## 8. Khi nào nên trả một lỗi, khi nào trả nhiều lỗi?
+## 8. When to Return One Error vs. Multiple Errors?
 
-Hai cách phổ biến:
+Two common approaches:
 
-| Cách xử lý | Ưu điểm | Giới hạn |
+| Approach | Advantages | Limitations |
 | --- | --- | --- |
-| **Fail fast**: dừng khi gặp lỗi đầu tiên | Đơn giản, tránh tiếp tục kiểm tra tốn kém hoặc không an toàn. | Người dùng có thể phải gửi lại nhiều lần mới sửa hết trường sai. |
-| **Collect errors**: tích lũy nhiều vi phạm | Tiện cho biểu mẫu, cho phép sửa nhiều trường cùng lúc. | Phải kiểm soát thứ tự, độ phức tạp và số lượng lỗi; không phải kiểm tra nào cũng an toàn khi tiếp tục. |
+| **Fail fast**: stop at the first error | Simple, avoids continuing costly or unsafe checks. | Users may have to resubmit multiple times to fix all invalid fields. |
+| **Collect errors**: accumulate multiple violations | Convenient for forms, lets users fix multiple fields at once. | Must control ordering, complexity, and error count; not every check is safe to continue after. |
 
-Ví dụ productCode và quantity độc lập: trả cả hai lỗi là hợp lý. Nhưng nếu quantity không thể parse thành số, không được cứ tiếp tục dùng giá trị đó để tính giá hoặc truy cập kho.
+For example, `productCode` and `quantity` are independent: returning both errors makes sense. But if `quantity` cannot be parsed as a number, you must not continue using that value to calculate prices or access inventory.
 
-Một chính sách có thể là:
+A sensible policy can be:
 
-1. Dừng sớm khi request không thể parse, vượt giới hạn hoặc không đủ quyền.
-2. Với những trường đã được parse thành công, thu thập các lỗi dữ liệu độc lập.
-3. Chỉ sau khi hợp đồng dữ liệu hợp lệ mới chạy quy tắc có tác dụng phụ hoặc cần truy cập phụ thuộc.
-4. Đặt giới hạn số lượng vi phạm trả về để tránh phản hồi quá lớn khi payload chứa hàng nghìn mục.
+1. Fail fast when a request cannot be parsed, exceeds limits, or lacks permissions.
+2. For fields that parsed successfully, collect independent data errors.
+3. Only after the data contract is valid should rules with side effects or dependency access run.
+4. Cap the number of returned violations to avoid oversized responses when a payload contains thousands of items.
 
-Cần giữ **thứ tự lỗi ổn định** nếu client phụ thuộc vào nó; tốt hơn, client nên dựa vào field/code thay vì vị trí của phần tử trong mảng.
+Keep **error ordering stable** if clients depend on it; even better, clients should rely on `field`/`code` rather than element position in the array.
 
-## 9. Những vấn đề dễ bị bỏ sót khi thiết kế validation
+## 9. Easily Overlooked Issues When Designing Validation
 
-### Trường thiếu, null và giá trị mặc định
+### Missing Fields, Null, and Default Values
 
-Ba payload sau có thể có ý nghĩa khác nhau:
+These three payloads can have different meanings:
 
 ~~~json
 {}
@@ -349,21 +349,21 @@ Ba payload sau có thể có ý nghĩa khác nhau:
 {"quantity": 0}
 ~~~
 
-Nếu quantity là bắt buộc và phải từ 1 đến 100, cả ba trường hợp đều không hợp lệ, nhưng **nguyên nhân** khác nhau. Tùy framework, thiếu trường và null có thể được ánh xạ giống nhau; cần xác định liệu hợp đồng có cần phân biệt hay không.
+If `quantity` is required and must be from 1 to 100, all three cases are invalid, yet their **causes** differ. Depending on the framework, an omitted field and `null` may map to the same value; determine whether the contract needs to distinguish them.
 
-Không dùng kiểu nguyên thủy int rồi mặc nhiên coi 0 là giá trị người dùng đã gửi nếu tầng binding đã tự gán mặc định 0 cho trường bị thiếu mà ứng dụng cần phân biệt.
+Do not use primitive `int` and implicitly treat `0` as what the user sent if the binding layer defaults missing fields to `0` when the application needs to tell them apart.
 
-### Chuỗi trống, khoảng trắng và chuẩn hóa
+### Empty Strings, Whitespace, and Normalization
 
-Các giá trị "", "   ", "SKU-42" và "sku-42" không nhất thiết tương đương. Nếu chấp nhận biến thể viết thường hoặc khoảng trắng hai đầu, quy tắc chuẩn hóa phải được công bố và thực hiện nhất quán.
+Values `""`, `"   "`, `"SKU-42"`, and `"sku-42"` are not necessarily equivalent. If lowercase variants or leading/trailing whitespace are accepted, normalization rules must be published and applied consistently.
 
-Việc tự động cắt khoảng trắng, đổi kiểu hoặc chuyển dấu có thể làm thay đổi định danh. Đừng chỉ “sửa cho qua validation” mà không xét ngữ nghĩa dữ liệu.
+Automatically trimming whitespace, changing case, or stripping diacritics can alter identifiers. Do not just "fix it to pass validation" without examining data semantics.
 
-### Validation giữa nhiều trường
+### Cross-Field Validation
 
-Một hợp đồng có thể quy định: nếu deliveryMethod là HOME_DELIVERY thì deliveryAddress phải có mặt; nếu PICKUP thì địa chỉ giao hàng không bắt buộc. Đây là ràng buộc liên trường, không thể chỉ dùng mỗi annotation kiểm tra một field.
+A contract may state: if `deliveryMethod` is `HOME_DELIVERY`, then `deliveryAddress` must be present; if `PICKUP`, then delivery address is not required. This is a cross-field constraint and cannot rely solely on single-field annotations.
 
-Có thể diễn đạt bằng quy tắc:
+It can be expressed as a rule:
 
 ~~~text
 if deliveryMethod == HOME_DELIVERY:
@@ -372,18 +372,18 @@ else if deliveryMethod == PICKUP:
     pickupLocationId is required
 ~~~
 
-Tránh để cùng quy tắc bị sao chép khác nhau ở Controller, Service và lớp persistence. Mỗi ranh giới có thể kiểm tra lại điều cần bảo vệ, nhưng **đặc tả và nguồn sở hữu chính** phải rõ.
+Avoid duplicating the same rule inconsistently across Controller, Service, and persistence layers. Each boundary can re-verify what it needs to protect, yet the **specification and primary owner** must be clear.
 
-### Giới hạn tài nguyên
+### Resource Limits
 
-Kiểm tra độ dài một field không thay thế giới hạn tổng kích thước request, độ sâu JSON hoặc số phần tử mảng. Một request chứa nhiều triệu phần tử có thể gây áp lực bộ nhớ trước khi validator được gọi. Ranh giới HTTP/parser cần giới hạn tài nguyên phù hợp để tránh quá tải.
+Validating a single field's length does not replace total request size limits, JSON nesting depth limits, or array element count limits. A request containing millions of elements can cause memory pressure before the validator is ever called. The HTTP/parser boundary needs appropriate resource limits to prevent overload.
 
-## 10. Tiền điều kiện phải được thực thi trước tác dụng phụ
+## 10. Preconditions Must Be Enforced Before Side Effects
 
-Xét thứ tự sai:
+Consider the wrong order:
 
 ~~~java
-// SAI: ghi dữ liệu trước rồi mới kiểm tra tiền điều kiện.
+// WRONG: writes data first and checks preconditions afterward.
 orderRepository.create(request);
 
 if (request.quantity() == null || request.quantity() <= 0) {
@@ -391,66 +391,66 @@ if (request.quantity() == null || request.quantity() <= 0) {
 }
 ~~~
 
-Nếu cập nhật đã được commit, việc ném ngoại lệ không tự hoàn tác dữ liệu. Với thao tác tạo đơn, quy trình đúng về mặt ý nghĩa phải là:
+If the update has already committed, throwing an exception does not automatically roll back the data. For order creation, the semantically correct workflow must be:
 
 ~~~text
-1. Giải mã request
-2. Kiểm tra hợp đồng dữ liệu
-3. Xác nhận quyền thực hiện
-4. Kiểm tra quy tắc nghiệp vụ ở ranh giới phù hợp
-5. Ghi dữ liệu theo transaction/bất biến
-6. Trả kết quả hoặc lỗi rõ ràng
+1. Decode request
+2. Validate data contract
+3. Verify authorization
+4. Check business rules at the appropriate boundary
+5. Persist data within transaction/invariants
+6. Return clear result or error
 ~~~
 
-Một đoạn minh họa ở tầng nhận request:
+An illustrative snippet at the request-handling layer:
 
 ~~~java
 List<FieldViolation> errors = CreateOrderValidator.validate(request);
 
 if (!errors.isEmpty()) {
-    // Controller chuyển danh sách lỗi thành HTTP 400 theo schema API.
+    // Controller converts the error list into HTTP 400 per API schema.
     throw new InvalidRequestException(errors);
 }
 
-// Từ đây có thể chuyển request cho use case.
-// Các quy tắc trạng thái và giao dịch vẫn được xử lý ở tầng nghiệp vụ.
+// From here, the request can be passed to the use case.
+// State rules and transactions are still handled at the business layer.
 return orderService.create(request);
 ~~~
 
-Ở đoạn này, **InvalidRequestException** và **orderService** là các thành phần giả định của ứng dụng; ví dụ tập trung vào thứ tự trách nhiệm, không phải một HTTP framework cụ thể.
+In this snippet, **InvalidRequestException** and **orderService** are hypothetical application components; the example focuses on the order of responsibilities, not a specific HTTP framework.
 
-### Kiểm tra trước chưa đủ khi có đồng thời
+### Pre-Checking Is Not Enough Under Concurrency
 
-Giả sử tồn kho chỉ còn 1 sản phẩm và hai request hợp lệ cùng lúc yêu cầu mua 1. Cả hai có thể đọc thấy số lượng còn 1. Vì thế:
+Suppose inventory only has 1 item left and two valid requests concurrently ask to buy 1. Both may read the remaining count as 1. Therefore:
 
-- Validation request bảo đảm quantity hợp lệ.
-- Kiểm tra tồn kho trước khi ghi hỗ trợ thông báo sớm.
-- **Cập nhật nguyên tử hoặc transaction thích hợp** mới bảo vệ bất biến không bán vượt tồn kho trong trường hợp cạnh tranh.
+- Request validation ensures `quantity` is valid.
+- Checking inventory before writing helps provide early feedback.
+- **Atomic updates or proper transactions** are what protect the invariant against overselling under contention.
 
-Như vậy, không nên gọi mọi xung đột tồn kho là “đầu vào không hợp lệ”: nó có thể xuất hiện dù payload hoàn toàn đúng.
+Thus, do not call every stock conflict "invalid input": it can occur even when the payload is completely valid.
 
-## 11. Bảo mật trong cách báo lỗi
+## 11. Security in Error Reporting
 
-Thông báo cần đủ thông tin để sửa yêu cầu, nhưng có thể gây rủi ro nếu phơi bày dữ liệu không thuộc quyền truy cập.
+Messages need enough information to fix the request, yet can pose risks if they expose data outside the caller's access rights.
 
-Ví dụ, với API truy vấn đơn hàng, phản hồi cho người không có quyền không nên vô tình xác nhận “đơn này thuộc về khách hàng X”. Hệ thống có thể chọn phản hồi tổng quát theo chính sách bảo mật.
+For example, in an order lookup API, responses to unauthorized callers should not inadvertently confirm "this order belongs to customer B." The system may choose a generic response according to security policy.
 
-Một số nguyên tắc thực hành:
+Some practical principles:
 
-- **Không trả stack trace**, đường dẫn nội bộ, truy vấn SQL hoặc thông tin đăng nhập trong response.
-- **Không echo toàn bộ dữ liệu đầu vào nhạy cảm** trong lỗi: mật khẩu, token, số thẻ hoặc nội dung riêng tư.
-- **Gắn request ID** để điều tra mà không cần lộ chi tiết kỹ thuật ra ngoài.
-- **Kiểm tra quyền ở ranh giới tin cậy** và hạn chế thông tin lỗi từ những tài nguyên mà người gọi không được xem.
-- **Giới hạn kích thước lỗi** và cẩn trọng khi logging dữ liệu do client cung cấp.
-- **Giữ mã lỗi ổn định**; thông điệp mô tả có thể thay đổi nhưng không nên làm client hỏng.
+- **Do not return stack traces**, internal paths, SQL queries, or credentials in responses.
+- **Do not echo sensitive input data** in errors: passwords, tokens, card numbers, or private content.
+- **Attach a request ID** to investigate without exposing technical details externally.
+- **Enforce authorization at the trust boundary** and restrict error details about resources the caller may not view.
+- **Limit error size** and be cautious when logging client-supplied data.
+- **Keep error codes stable**; descriptive messages may change without breaking clients.
 
-Một số API cần trả một lỗi tổng quát dù hệ thống nội bộ ghi nhận nguyên nhân cụ thể. Đó là quyết định thiết kế có cơ sở khi bảo vệ quyền riêng tư hoặc ngăn tiết lộ tài nguyên.
+Some APIs need to return a generic error externally even though the internal system logs the exact cause. That is a sound design decision when protecting privacy or preventing resource enumeration.
 
-## 12. Kiểm thử hợp đồng tiền điều kiện
+## 12. Testing the Precondition Contract
 
-Không chỉ kiểm tra rằng validator “có chạy”. Kiểm thử phải chứng minh **đường đầu vào hợp lệ được chấp nhận** và **đường không hợp lệ bị từ chối với đúng thông tin**.
+Do not merely check that the validator "runs." Tests must prove that **valid input paths are accepted** and **invalid paths are rejected with the right details**.
 
-Ví dụ JUnit 5 cho validator Java ở phần 5:
+JUnit 5 example for the Java validator in section 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -521,108 +521,108 @@ class CreateOrderValidatorTest {
 }
 ~~~
 
-Các test này xác nhận logic Java thuần. **Chúng chưa chứng minh hợp đồng HTTP**, vì parse, content type, authentication và ánh xạ lỗi nằm ở những lớp khác.
+These tests verify pure Java logic. **They do not yet prove the HTTP contract**, because parsing, content type, authentication, and error mapping live in other layers.
 
-### Những ca cần kiểm tra ở mức API
+### Cases to Verify at the API Level
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| JSON bị cắt giữa chừng | Từ chối ở tầng parse, không chạy use case tạo đơn. |
-| quantity là chuỗi thay vì số nguyên | Phản hồi lỗi kiểu phù hợp, không ép kiểu âm thầm nếu hợp đồng không cho phép. |
-| Thiếu hoặc null productCode | Mã lỗi/field đúng; không ghi đơn. |
-| quantity = 0, 1, 100, 101 | Phân biệt chính xác ranh giới. |
-| Không đủ quyền | Phản hồi theo chính sách bảo mật, không lộ thông tin nghiệp vụ. |
-| Sản phẩm ngừng bán | Phản hồi từ chối nghiệp vụ phù hợp, không báo lỗi cú pháp request. |
-| CSDL timeout | Phản hồi lỗi hệ thống/phụ thuộc, không kết luận hết hàng. |
-| Client gửi lại request tạo đơn | Xử lý theo chính sách chống lặp đã công bố. |
-| Content-Type không hỗ trợ | Phản hồi giao thức phù hợp, không gọi nghiệp vụ. |
-| Request quá lớn | Chặn theo giới hạn tài nguyên và trả lỗi phù hợp. |
+| Truncated JSON | Rejected at the parse layer; order creation use case does not run. |
+| `quantity` is a string instead of an integer | Appropriate type error response; no silent coercion if contract forbids it. |
+| Missing or null `productCode` | Correct error code/field; order is not persisted. |
+| `quantity` = 0, 1, 100, 101 | Boundaries are accurately distinguished. |
+| Insufficient permissions | Responds per security policy without leaking business details. |
+| Discontinued product | Appropriate business rejection response, not a request syntax error. |
+| DB timeout | System/dependency error response; do not conclude out of stock. |
+| Client resends create-order request | Handled per published deduplication/idempotency policy. |
+| Unsupported `Content-Type` | Appropriate protocol response; business logic is not invoked. |
+| Oversized request | Blocked by resource limit and returns appropriate error. |
 
-Với hành vi có tác dụng phụ, kiểm tra cả **số lần gọi** và **trạng thái dữ liệu sau thất bại**, không chỉ kiểm tra status code. Nếu có concurrency, cần test tích hợp phù hợp để bảo vệ các bất biến lưu trữ.
+For behaviors with side effects, verify both **call counts** and **data state after failure**, not just status codes. Under concurrency, appropriate integration tests are needed to protect persistence invariants.
 
-## 13. Thay đổi tiền điều kiện là thay đổi hợp đồng
+## 13. Changing Preconditions Is a Contract Change
 
-Giả sử phiên bản đầu cho phép quantity từ 1 đến 100. Sau đó sản phẩm muốn giới hạn tối đa 20.
+Suppose v1 allows `quantity` from 1 to 100. Later, the product wants a maximum limit of 20.
 
-Đây không chỉ là sửa hằng số trong validator. Những client trước đây gửi quantity = 50 sẽ bị từ chối. Vì vậy, **thắt chặt miền đầu vào có thể là thay đổi không tương thích ngược**.
+This is not just editing a constant in the validator. Clients that previously sent `quantity = 50` will now be rejected. Therefore, **tightening the input domain can be a backward-incompatible change**.
 
-Các thay đổi đáng cân nhắc:
+Changes worth evaluating:
 
-| Thay đổi | Tác động có thể có |
+| Change | Potential Impact |
 | --- | --- |
-| Thêm trường **bắt buộc** | Client cũ không gửi trường đó có thể bị lỗi. |
-| Thêm trường **không bắt buộc** | Thường dễ tương thích hơn, nhưng cần quy tắc mặc định rõ. |
-| Giảm giới hạn quantity 100 xuống 20 | Request từng hợp lệ trở nên không hợp lệ. |
-| Đổi mã lỗi INVALID_FORMAT thành BAD_CODE | Client dựa vào mã cũ có thể xử lý sai. |
-| Đổi 400 thành 422 cho cùng một trường | Client có logic theo HTTP status cần cập nhật. |
-| Đổi ý nghĩa null và trường vắng mặt | Có thể làm sai logic vá một phần dữ liệu hoặc dùng mặc định. |
+| Adding a **required** field | Old clients not sending that field may fail. |
+| Adding an **optional** field | Usually more compatible, but needs clear default rules. |
+| Lowering `quantity` limit from 100 to 20 | Previously valid requests become invalid. |
+| Renaming error code `INVALID_FORMAT` to `BAD_CODE` | Clients relying on the old code may misbehave. |
+| Changing 400 to 422 for the same field | Clients branching on HTTP status need updating. |
+| Changing the meaning of `null` vs. omitted field | Can break partial-update or defaulting logic. |
 
-Khi thay đổi, cần xem **OpenAPI/JSON Schema hoặc tài liệu hợp đồng**, ví dụ request/response, test của bên tiêu thụ và chính sách versioning/chuyển đổi phù hợp. Không được giả định mọi client đều sẽ cập nhật đồng thời.
+When changing, review **OpenAPI/JSON Schema or contract docs**, request/response examples, consumer tests, and an appropriate versioning/migration policy. Never assume every client will update simultaneously.
 
-**API dễ bảo trì là API có điều kiện rõ và thay đổi có chủ đích**, để bên cung cấp và bên gọi biết lúc nào cần phối hợp.
+**A maintainable API has clear conditions and deliberate changes**, so both provider and caller know when coordination is required.
 
-## 14. Checklist review tiền điều kiện và phản hồi lỗi
+## 14. Checklist for Reviewing Preconditions and Error Responses
 
-Trước khi phát hành một endpoint, hãy tự kiểm tra:
+Before releasing an endpoint, check:
 
-1. **Hợp đồng dữ liệu có tường minh không?** Kiểu, required/optional, null, miền giá trị, độ dài và quy tắc liên trường đã được mô tả?
-2. **Có phân biệt lỗi parse với lỗi validation không?** Dữ liệu sai kiểu có bị từ chối ở đúng ranh giới?
-3. **Có phân biệt từ chối nghiệp vụ với lỗi kỹ thuật không?** Timeout không bị biến thành “hết hàng”?
-4. **Có kiểm tra quyền từ nguồn đáng tin cậy không?** Thông tin lỗi có tiết lộ tài nguyên ngoài phạm vi truy cập?
-5. **Có phản hồi máy đọc được không?** HTTP status, code, field và message có ổn định, được tài liệu hóa?
-6. **Có xử lý nhiều lỗi độc lập hợp lý không?** Tránh chạy bước nguy hiểm khi dữ liệu trước đó chưa hợp lệ.
-7. **Có bảo vệ tác dụng phụ không?** Request không hợp lệ không ghi dữ liệu; cập nhật đồng thời vẫn giữ bất biến.
-8. **Có kiểm thử tại ranh giới không?** Test validator và test HTTP/binding/authorization theo các mức phù hợp.
-9. **Có cân nhắc tương thích không?** Thêm ràng buộc hoặc thay code/status có làm client cũ thất bại?
+1. **Is the data contract explicit?** Are types, required/optional, null, value ranges, lengths, and cross-field rules documented?
+2. **Are parse errors distinguished from validation errors?** Is mistyped data rejected at the right boundary?
+3. **Are business rejections distinguished from technical failures?** Are timeouts prevented from turning into "out of stock"?
+4. **Are permissions checked from a trusted source?** Could error details expose resources outside access scope?
+5. **Are responses machine-readable?** Are HTTP statuses, `code`, `field`, and `message` stable and documented?
+6. **Are multiple independent errors handled sensibly?** Avoid running dangerous steps when prior data is invalid.
+7. **Are side effects protected?** Invalid requests do not write data; concurrent updates preserve invariants.
+8. **Are boundary tests in place?** Validator tests and HTTP/binding/authorization tests at appropriate levels.
+9. **Is compatibility considered?** Could adding constraints or changing codes/statuses break old clients?
 
-Không nhất thiết một endpoint nhỏ phải có cả hệ thống validation nhiều lớp. Điều cần bảo đảm là **những tiền điều kiện quan trọng có nơi thực thi rõ ràng và hành vi thất bại có thể dự đoán**.
+A small endpoint does not necessarily need a multi-layer validation framework. What must be ensured is that **important preconditions have clear enforcement points and failure behavior is predictable**.
 
-## 15. Tình huống tự luyện
+## 15. Practice Scenarios
 
-### Tình huống A — Sai kiểu dữ liệu
+### Scenario A — Wrong Data Type
 
-Client gửi:
+Client sends:
 
 ~~~json
 {"productCode": "SKU-42", "quantity": "5"}
 ~~~
 
-**Câu hỏi:** API có nên tự chuyển "5" thành số 5 không?
+**Question:** Should the API automatically convert `"5"` to the number `5`?
 
-**Gợi ý:** Phụ thuộc hợp đồng. Nếu quantity được định nghĩa là JSON number, ép kiểu âm thầm có thể che lỗi tích hợp; nên từ chối rõ ràng. Nếu API chủ ý chấp nhận chuỗi số, cần mô tả và kiểm thử quy tắc chuyển kiểu.
+**Hint:** It depends on the contract. If `quantity` is defined as a JSON number, silent coercion can mask integration bugs; reject it explicitly. If the API intentionally accepts numeric strings, document and test the conversion rule.
 
-### Tình huống B — Sai miền giá trị
+### Scenario B — Out of Range
 
-Client gửi quantity = 0 và productCode rỗng. Validator trả riêng lỗi cho quantity rồi dừng.
+Client sends `quantity = 0` and blank `productCode`. The validator returns only the error for `quantity` and stops.
 
-**Câu hỏi:** Có nên trả cả hai lỗi không?
+**Question:** Should both errors be returned?
 
-**Gợi ý:** Với hai trường độc lập, có thể thu thập cả hai để giảm số lần gửi lại. Không nên tiếp tục gọi CSDL hoặc tạo đơn chỉ để tìm thêm lỗi.
+**Hint:** For two independent fields, collecting both can reduce resubmissions. Do not proceed to query the DB or create an order just to find additional errors.
 
-### Tình huống C — Request hợp lệ nhưng sản phẩm hết hàng
+### Scenario C — Valid Request, Out-of-Stock Product
 
-Client gửi productCode đúng định dạng, quantity = 3; kho chỉ còn 1.
+Client sends properly formatted `productCode`, `quantity = 3`; inventory only has 1 left.
 
-**Câu hỏi:** Đây là lỗi đầu vào hay từ chối nghiệp vụ? Có nên trả lỗi INVALID_FORMAT không?
+**Question:** Is this an input error or a business rejection? Should `INVALID_FORMAT` be returned?
 
-**Gợi ý:** Đây là vấn đề trạng thái nghiệp vụ khi dữ liệu kho đáng tin cậy. Có thể trả kết quả xung đột hoặc từ chối theo hợp đồng; INVALID_FORMAT không phản ánh đúng nguyên nhân.
+**Hint:** This is a business state issue when inventory data is reliable. Return a conflict or rejection per contract; `INVALID_FORMAT` does not reflect the real cause.
 
-### Tình huống D — Kiểm tra quyền sau khi trả chi tiết lỗi
+### Scenario D — Checking Permissions After Returning Detailed Errors
 
-API trả “Đơn hàng 4821 thuộc về khách hàng B” cho người không có quyền truy cập đơn đó.
+The API returns "Order 4821 belongs to customer B" to someone without access to that order.
 
-**Câu hỏi:** Vì sao phản hồi dù dễ hiểu vẫn không phù hợp?
+**Question:** Why is the response inappropriate even though it is clear?
 
-**Gợi ý:** Nó có thể tiết lộ thông tin riêng tư. Cần xác thực/phân quyền và thiết kế thông báo lỗi phù hợp mức quyền, đồng thời ghi thông tin điều tra chi tiết ở phía máy chủ khi cần.
+**Hint:** It can leak private information. Authenticate/authorize and design error messages appropriate to the permission level, while logging detailed diagnostic info server-side when needed.
 
-### Tình huống E — Thêm trường bắt buộc
+### Scenario E — Adding a Required Field
 
-Phiên bản mới bắt buộc **deliveryAddress**, trong khi client cũ chỉ gửi productCode và quantity.
+The new version requires **deliveryAddress**, while old clients only send `productCode` and `quantity`.
 
-**Câu hỏi:** Có thể thay đổi validator trực tiếp và coi đây chỉ là refactor nội bộ không?
+**Question:** Can you change the validator directly and treat this as an internal refactor?
 
-**Gợi ý:** Không. Hợp đồng request thay đổi và client cũ có thể thất bại. Cần xem phương án chuyển đổi, default nếu có căn cứ hoặc chiến lược versioning, cùng test tương thích.
+**Hint:** No. The request contract changes and old clients may fail. Consider migration options, justified defaults, or a versioning strategy, along with compatibility tests.
 
 ---
 
-**Ghi nhớ:** Tiền điều kiện nói rõ **đầu vào, quyền và trạng thái nào cần có trước khi thao tác hợp lệ**. Hãy kiểm tra chúng tại đúng ranh giới, phân biệt sai dữ liệu với từ chối nghiệp vụ và lỗi hạ tầng, rồi trả phản hồi **rõ ràng, ổn định và an toàn**. Một API có hợp đồng dễ hiểu giúp các bên tích hợp đúng, kiểm thử đầy đủ và thay đổi ít rủi ro hơn.
+**Key Takeaways:** Preconditions specify **what inputs, permissions, and states must hold before an operation is valid**. Check them at the right boundary, separate bad data from business rejections and infrastructure errors, and return responses that are **clear, stable, and safe**. An API with an understandable contract helps parties integrate correctly, test thoroughly, and change with lower risk.

@@ -1,20 +1,20 @@
-# Ánh xạ Value Object bằng embeddable hoặc bộ chuyển đổi
+# Mapping Value Objects with Embeddables or Converters
 
-Trong Domain-Driven Design (DDD), Value Object biểu diễn một khái niệm được xác định bằng giá trị thay vì identity. `Money`, `Address`, `EmailAddress`, `Quantity` hoặc `DateRange` thường là Value Object vì chúng có ý nghĩa, quy tắc hợp lệ và cách so sánh riêng. Khi lưu mô hình này bằng ORM như JPA/Hibernate, cần ánh xạ giá trị vào cấu trúc lưu trữ mà không biến nó thành Entity chỉ để phù hợp với database.
+In Domain-Driven Design (DDD), a Value Object represents a concept defined by its values rather than identity. `Money`, `Address`, `EmailAddress`, `Quantity`, or `DateRange` are commonly Value Objects because they carry their own meaning, validation rules, and comparison semantics. When persisting this model with an ORM such as JPA/Hibernate, the values must be mapped into storage structures without turning them into Entities solely to suit the database.
 
-JPA cung cấp hai cơ chế thường dùng: **Embeddable** (`@Embeddable` và `@Embedded`) để ánh xạ một Value Object thành nhiều cột thuộc bản ghi sở hữu; và **AttributeConverter** (`@Converter` và `@Convert`) để chuyển một thuộc tính miền thành một kiểu dữ liệu cơ bản mà database có thể lưu. Hai cơ chế phục vụ nhu cầu khác nhau. Chọn đúng cơ chế giúp giữ ngữ nghĩa Value Object, tránh tạo identity giả và làm cho truy vấn, schema cũng như migration dễ kiểm soát.
+JPA provides two commonly used mechanisms: **Embeddable** (`@Embeddable` and `@Embedded`) to map a Value Object into multiple columns of the owning record; and **AttributeConverter** (`@Converter` and `@Convert`) to convert a domain attribute into a basic data type that the database can store. The two mechanisms serve different needs. Choosing the right one preserves Value Object semantics, avoids creating artificial identities, and keeps queries, schemas, and migrations controllable.
 
-Bài học này trình bày cách lựa chọn, cách ánh xạ `Money`, `Address` và `EmailAddress`, cách xử lý equality và immutability, các giới hạn của ORM, cùng những lựa chọn kiến trúc khi muốn giữ domain model độc lập với persistence.
+This lesson covers how to choose between them, how to map `Money`, `Address`, and `EmailAddress`, how to handle equality and immutability, ORM limitations, and architectural options when keeping the domain model independent from persistence.
 
-## 1. Value Object không cần identity để được lưu trữ
+## 1. Value Objects Do Not Need Identity to Be Persisted
 
-Giả sử một `Order` có tổng tiền và địa chỉ giao hàng. Trong mô hình miền:
+Suppose an `Order` has a total amount and a shipping address. In the domain model:
 
-- `Order` là Entity có `OrderId` và vòng đời riêng.
-- `Money` là Value Object được xác định bởi số tiền và loại tiền.
-- `Address` là Value Object được xác định bởi các thành phần địa chỉ theo quy tắc của Ordering.
+- `Order` is an Entity with an `OrderId` and its own lifecycle.
+- `Money` is a Value Object defined by an amount and currency.
+- `Address` is a Value Object defined by address components according to Ordering rules.
 
-Khi lưu đơn hàng, `Money` và `Address` thường được lưu cùng bản ghi của `Order`, hoặc ở các bảng phụ thuộc vào `Order` nếu chúng là collection. Chúng không cần ID riêng nếu nghiệp vụ không theo dõi identity và vòng đời độc lập của chúng.
+When persisting the order, `Money` and `Address` are typically stored alongside the `Order` record, or in dependent tables under `Order` if they are collections. They do not need separate IDs if the business does not track their independent identity and lifecycle.
 
 ```mermaid
 classDiagram
@@ -37,44 +37,44 @@ classDiagram
     Order *-- Address : value
 ```
 
-Sơ đồ mô tả quan hệ sở hữu. Việc `Money` hoặc `Address` được lưu ở cùng bảng hay bảng khác là quyết định persistence, không làm thay đổi bản chất miền của chúng.
+The diagram depicts ownership relationships. Whether `Money` or `Address` is stored in the same table or another table is a persistence decision and does not alter their domain nature.
 
-### 1.1. Không tạo Entity chỉ vì ORM cần một bảng
+### 1.1. Do not create an Entity just because the ORM needs a table
 
-Một Value Object không trở thành Entity chỉ vì cần lưu nhiều field. Nếu thêm một ID tự sinh cho `Address` nhưng nghiệp vụ vẫn chỉ quan tâm giá trị địa chỉ, mô hình sẽ có identity kỹ thuật không mang ý nghĩa miền. Điều đó dễ dẫn đến Repository, vòng đời và thao tác cập nhật không cần thiết.
+A Value Object does not become an Entity simply because multiple fields need to be stored. Adding a generated ID to `Address` when the business only cares about the address value introduces technical identity with no domain meaning. That easily leads to unnecessary Repositories, lifecycles, and update operations.
 
-Hãy tạo Entity khi khái niệm thực sự cần được nhận diện xuyên suốt thay đổi, có vòng đời hoặc quy tắc riêng. Nếu hai giá trị tương đương được xem là cùng một giá trị, và chúng chỉ tồn tại như một phần của Aggregate sở hữu, Value Object thường phù hợp hơn.
+Create an Entity when a concept truly needs to be identified across changes and has its own lifecycle or rules. If two equivalent values are considered the same value and only exist as part of an owning Aggregate, a Value Object is usually more appropriate.
 
-### 1.2. Phân biệt `@Embedded` và `@EmbeddedId`
+### 1.2. Distinguishing `@Embedded` and `@EmbeddedId`
 
-`@Embedded` dùng để nhúng một đối tượng giá trị vào Entity sở hữu nó. `@EmbeddedId` dùng một lớp giá trị làm khóa chính tổng hợp của Entity. Một lớp ID có thể là Value Object trong domain model, nhưng mục đích persistence của `@EmbeddedId` là định danh Entity. Không nên dùng `@EmbeddedId` cho `Money`, `Address` hoặc Value Object thông thường.
+`@Embedded` is used to embed a value object into its owning Entity. `@EmbeddedId` uses a value class as the composite primary key of an Entity. An ID class can be a Value Object in the domain model, yet the persistence purpose of `@EmbeddedId` is to identify an Entity. Do not use `@EmbeddedId` for `Money`, `Address`, or ordinary Value Objects.
 
-## 2. Chọn Embeddable hay AttributeConverter?
+## 2. Choosing Embeddable or AttributeConverter?
 
-Hai cơ chế đều giúp ORM chuyển đổi kiểu miền, nhưng khả năng ánh xạ khác nhau.
+Both mechanisms help the ORM convert domain types, but their mapping capabilities differ.
 
-| Tiêu chí | `@Embeddable` / `@Embedded` | `AttributeConverter` |
+| Criterion | `@Embeddable` / `@Embedded` | `AttributeConverter` |
 |---|---|---|
-| Cấu trúc | Một Value Object gồm nhiều thuộc tính | Một thuộc tính được chuyển thành một kiểu dữ liệu cơ bản |
-| Số cột thường dùng | Nhiều cột | Một cột |
-| Truy vấn từng thành phần | Có thể truy cập từng thuộc tính qua path | Thường truy vấn theo giá trị thuộc tính đã convert |
-| Ràng buộc schema | Có thể đặt precision, length, nullable cho từng cột | Ràng buộc chủ yếu đặt trên cột đích |
-| Tình huống phù hợp | `Money(amount, currency)`, `Address(street, city, ...)` | `EmailAddress`, `PhoneNumber`, mã định danh có một biểu diễn lưu trữ |
-| Khả năng tái sử dụng | Có thể nhúng vào nhiều Entity và đổi tên cột ở từng nơi | Có thể tái sử dụng converter cho kiểu miền tương ứng |
+| Structure | A Value Object composed of multiple attributes | One attribute converted into a single basic data type |
+| Typical column count | Multiple columns | One column |
+| Querying individual parts | Can access individual properties via path | Usually queried by the converted attribute value |
+| Schema constraints | Can specify precision, length, nullable per column | Constraints primarily placed on the target column |
+| Suitable cases | `Money(amount, currency)`, `Address(street, city, ...)` | `EmailAddress`, `PhoneNumber`, identifiers with a single storage representation |
+| Reusability | Can be embedded into multiple Entities with column overrides | Converter can be reused for the corresponding domain type |
 
-**Chọn Embeddable** khi Value Object có nhiều thành phần cần lưu riêng, truy vấn riêng, đánh index hoặc áp dụng constraint ở database. Ví dụ, `Money` có `amount` và `currencyCode`; ứng dụng có thể lọc theo loại tiền hoặc tổng hợp theo số tiền.
+**Choose Embeddable** when the Value Object has multiple components that need to be stored, queried, indexed, or constrained separately in the database. For example, `Money` has `amount` and `currencyCode`; the application may filter by currency or sum by amount.
 
-**Chọn AttributeConverter** khi Value Object có một biểu diễn lưu trữ cơ bản phù hợp và không cần tách thành nhiều cột. Ví dụ, `EmailAddress` có thể lưu vào một cột `VARCHAR` sau khi được kiểm tra và chuẩn hóa.
+**Choose AttributeConverter** when the Value Object has a single suitable basic storage representation and does not need splitting across columns. For instance, `EmailAddress` can be stored in a single `VARCHAR` column after validation and normalization.
 
-Không có quy tắc rằng một Value Object luôn phải dùng một cơ chế. Hãy chọn dựa trên ngữ nghĩa, truy vấn, schema và cách hệ thống cần vận hành.
+There is no rule that a Value Object must always use one specific mechanism. Choose based on semantics, querying, schema, and operational needs.
 
-## 3. Ánh xạ Value Object nhiều thành phần bằng `@Embeddable`
+## 3. Mapping Multi-Component Value Objects with `@Embeddable`
 
-`@Embeddable` đánh dấu lớp có các thuộc tính được ánh xạ vào bảng của Entity sở hữu. `@Embedded` đặt một instance của lớp đó trong Entity. Value Object không có bảng riêng chỉ vì được khai báo là embeddable.
+`@Embeddable` marks a class whose properties are mapped into the owning Entity's table. `@Embedded` places an instance of that class inside the Entity. A Value Object does not get its own table merely by being declared embeddable.
 
-### 3.1. Ví dụ Money
+### 3.1. `Money` example
 
-Giả sử Ordering cần lưu tổng tiền gồm số tiền và mã tiền tệ. Có thể định nghĩa `Money` như sau:
+Suppose Ordering needs to store a total consisting of an amount and a currency code. `Money` can be defined as follows:
 
 ```java
 import jakarta.persistence.Access;
@@ -95,7 +95,7 @@ public class Money {
     @Column(name = "currency_code", length = 3, nullable = false)
     private String currencyCode;
 
-    // Constructor phục vụ provider ORM khi khôi phục dữ liệu.
+    // Constructor for ORM provider when reconstituting data.
     protected Money() {}
 
     public Money(BigDecimal amount, Currency currency) {
@@ -113,7 +113,7 @@ public class Money {
 
     public Money add(Money other) {
         if (!currencyCode.equals(other.currencyCode)) {
-            throw new IllegalArgumentException("Không thể cộng hai loại tiền khác nhau");
+            throw new IllegalArgumentException("Cannot add two different currencies");
         }
         return new Money(amount.add(other.amount), currency());
     }
@@ -137,18 +137,18 @@ public class Money {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Embeddable` cho biết `Money` được lưu như một phần của Entity sở hữu.
-- `@Access(AccessType.FIELD)` xác định JPA đọc/ghi field; ORM không cần setter công khai.
-- Constructor nghiệp vụ kiểm tra dữ liệu và tạo giá trị hợp lệ.
-- Constructor `protected` không tham số hỗ trợ provider khôi phục object. Một số provider có cơ chế riêng, nhưng constructor này là cách tương thích phổ biến với JPA.
-- Không có ID và không có Repository cho `Money`.
-- Equality dựa trên số tiền và loại tiền. `BigDecimal.equals()` phân biệt scale (`10.0` khác `10.00`), nên ví dụ dùng `compareTo()` và chuẩn hóa hash code để equality phản ánh giá trị số.
+- `@Embeddable` indicates `Money` is persisted as part of the owning Entity.
+- `@Access(AccessType.FIELD)` tells JPA to read/write fields directly; the ORM does not need public setters.
+- The business constructor validates data and produces a valid value.
+- The `protected` no-argument constructor helps the provider instantiate the object. Some providers have proprietary mechanisms, but this constructor is the broadly portable JPA approach.
+- There is no ID and no Repository for `Money`.
+- Equality is based on amount and currency. `BigDecimal.equals()` distinguishes scale (`10.0` differs from `10.00`), so the example uses `compareTo()` and normalizes the hash code so equality reflects numerical value.
 
-`scale = 4` là quyết định schema minh họa, không phải quy tắc chung cho mọi loại tiền. Hệ thống tài chính cần chọn độ chính xác, quy tắc làm tròn và số chữ số thập phân theo loại tiền cùng chính sách nghiệp vụ. Không nên mặc định `stripTrailingZeros()` thay thế được quy tắc làm tròn.
+`scale = 4` is an illustrative schema decision, not a universal rule for all currencies. Financial systems must choose precision, rounding rules, and decimal places according to the currency and business policy. Do not assume `stripTrailingZeros()` replaces rounding rules.
 
-### 3.2. Nhúng Money vào Entity
+### 3.2. Embedding `Money` into an Entity
 
 ```java
 import jakarta.persistence.AttributeOverride;
@@ -185,13 +185,13 @@ public class OrderEntity {
 }
 ```
 
-Entity `OrderEntity` có một ID; `Money` được trải ra thành hai cột `total_amount` và `total_currency` trong bảng `orders`. Không cần bảng `money` hoặc khóa ngoại cho `Money` trong cách ánh xạ này.
+`OrderEntity` has one ID; `Money` is flattened into two columns `total_amount` and `total_currency` in the `orders` table. No `money` table or foreign key for `Money` is needed in this mapping.
 
-`@AttributeOverride` thay tên và cấu hình cột tại vị trí nhúng. Điều này hữu ích khi cùng một loại Value Object được dùng ở nhiều thuộc tính có vai trò khác nhau, ví dụ `subtotal`, `tax`, `shippingFee` và `grandTotal`.
+`@AttributeOverride` overrides column names and configurations at the embedding site. This is useful when the same Value Object type is used for multiple properties with different roles, such as `subtotal`, `tax`, `shippingFee`, and `grandTotal`.
 
-### 3.3. Dùng cùng một Embeddable nhiều lần
+### 3.3. Using the same Embeddable multiple times
 
-Nếu Entity chứa hai địa chỉ, chẳng hạn địa chỉ thanh toán và địa chỉ giao hàng, mỗi thuộc tính cần tên cột riêng:
+If an Entity holds two addresses, such as a billing address and a shipping address, each property needs distinct column names:
 
 ```java
 @Embedded
@@ -213,11 +213,11 @@ private Address shippingAddress;
 private Address billingAddress;
 ```
 
-Nếu không override tên cột, hai thuộc tính có thể va chạm tên mặc định hoặc phụ thuộc naming strategy của provider. Đặt tên tường minh giúp schema dễ đọc, migration ổn định và tránh bất ngờ khi đổi ORM.
+Without overriding column names, the two properties may collide on default names or depend on the provider's naming strategy. Explicit naming keeps the schema readable, migrations stable, and avoids surprises when changing ORMs.
 
-## 4. Ánh xạ Address bằng Embeddable
+## 4. Mapping `Address` with Embeddable
 
-`Address` thường gồm nhiều thành phần và có thể cần truy vấn hoặc constraint theo từng phần, vì vậy Embeddable thường phù hợp.
+`Address` typically consists of multiple components and may need querying or constraints per component, making Embeddable a natural fit.
 
 ```java
 import jakarta.persistence.Access;
@@ -259,7 +259,7 @@ public class Address {
 
     private static String requireText(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " không được để trống");
+            throw new IllegalArgumentException(field + " must not be blank");
         }
         return value.trim();
     }
@@ -267,7 +267,7 @@ public class Address {
     private static String normalizeCountryCode(String value) {
         String code = requireText(value, "countryCode").toUpperCase(Locale.ROOT);
         if (!code.matches("[A-Z]{2}")) {
-            throw new IllegalArgumentException("Mã quốc gia phải có hai chữ cái");
+            throw new IllegalArgumentException("Country code must be two letters");
         }
         return code;
     }
@@ -289,23 +289,23 @@ public class Address {
 }
 ```
 
-Ví dụ này dùng mã quốc gia hai ký tự và một số trường bắt buộc theo chính sách minh họa. Quy tắc địa chỉ thực tế khác nhau giữa các quốc gia; không nên áp đặt một cấu trúc địa chỉ duy nhất nếu miền cần hỗ trợ nhiều định dạng. Equality của `Address` cũng cần được triển khai theo những thành phần thật sự quyết định tương đương trong bounded context.
+This example uses a two-character country code and specific required fields as an illustrative policy. Real-world address rules vary across countries; do not enforce a single rigid address structure if the domain must support multiple formats. `Address` equality should also be implemented over the components that truly determine equivalence in the bounded context.
 
-## 5. Ánh xạ Value Object đơn giản bằng `AttributeConverter`
+## 5. Mapping Simple Value Objects with `AttributeConverter`
 
-`AttributeConverter<X, Y>` chuyển đổi một thuộc tính Java kiểu `X` sang kiểu dữ liệu cơ bản `Y` để lưu vào một cột, và chuyển ngược lại khi đọc. Cơ chế này phù hợp với Value Object có một biểu diễn lưu trữ đơn giản.
+`AttributeConverter<X, Y>` converts a Java attribute of type `X` into a basic database type `Y` for storage in a single column, and converts it back when reading. This mechanism suits Value Objects with a simple storage representation.
 
-Ví dụ, `EmailAddress` được lưu trong một cột `VARCHAR`:
+For example, `EmailAddress` stored in a single `VARCHAR` column:
 
 ```java
 public record EmailAddress(String value) {
     public EmailAddress {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Email không được để trống");
+            throw new IllegalArgumentException("Email must not be blank");
         }
         value = value.trim();
         if (!value.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
     }
 }
@@ -333,7 +333,7 @@ public class EmailAddressConverter
 }
 ```
 
-Sử dụng trong Entity:
+Usage in an Entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -354,82 +354,82 @@ public class CustomerEntity {
 }
 ```
 
-JPA gọi converter khi ghi và đọc thuộc tính. Domain model làm việc với `EmailAddress`, còn database lưu chuỗi. `EmailAddress` không cần biết JPA hoặc SQL.
+JPA invokes the converter when writing and reading the attribute. The domain model works with `EmailAddress`, while the database stores a string. `EmailAddress` does not need to know about JPA or SQL.
 
-Regex trong ví dụ chỉ là kiểm tra định dạng cơ bản, không chứng minh địa chỉ tồn tại hoặc có thể nhận thư. Quy tắc xác minh email cần theo yêu cầu nghiệp vụ và quy trình xác nhận thực tế.
+The regex in the example is only a basic format check; it does not prove the address exists or can receive mail. Email verification rules must follow business requirements and actual confirmation workflows.
 
-### 5.1. `autoApply` hay `@Convert` tường minh?
+### 5.1. `autoApply` or explicit `@Convert`?
 
-`@Converter(autoApply = true)` yêu cầu provider tự áp dụng converter cho các thuộc tính có kiểu phù hợp trong persistence unit, theo quy tắc của JPA. Nó tiện khi mọi nơi sử dụng kiểu đó đều có cùng cách lưu.
+`@Converter(autoApply = true)` instructs the provider to automatically apply the converter to attributes of matching types across the persistence unit, per JPA rules. It is convenient when every usage of that type shares the same storage representation.
 
-`autoApply = false` kết hợp `@Convert` tường minh giúp kiểm soát phạm vi. Cách này phù hợp khi một kiểu có thể được lưu khác nhau theo ngữ cảnh hoặc chỉ một số thuộc tính cần converter.
+`autoApply = false` paired with explicit `@Convert` gives tighter scope control. This fits cases where a type may be persisted differently by context or only certain attributes need the converter.
 
-Không nên bật `autoApply` chỉ vì muốn giảm annotation. Nếu cùng một kiểu Java có hai quy tắc lưu trữ khác nhau, converter tự động có thể tạo ra hành vi khó dự đoán.
+Do not enable `autoApply` just to save annotations. If the same Java type has two different storage rules, an automatic converter can cause unpredictable behavior.
 
-### 5.2. Converter có thể ánh xạ nhiều field thành nhiều cột không?
+### 5.2. Can a Converter map multiple fields to multiple columns?
 
-`AttributeConverter` chuyển một thuộc tính sang một kiểu dữ liệu cơ bản để lưu trong một cột. Nó không phải cơ chế ánh xạ một object thành nhiều cột độc lập. Nếu `Money` cần lưu `amount` và `currencyCode` ở hai cột, hãy dùng `@Embeddable`.
+`AttributeConverter` converts one attribute to one basic type stored in a single column. It is not a mechanism for mapping an object into multiple independent columns. If `Money` needs `amount` and `currencyCode` in two columns, use `@Embeddable`.
 
-Về mặt kỹ thuật có thể serialize cả `Money` thành một chuỗi hoặc JSON trong một cột rồi chuyển ngược lại. Nhưng cách đó làm việc lọc theo tiền tệ, lập index, constraint và tổng hợp SQL khó hơn. Chỉ chọn biểu diễn đóng gói như vậy khi database thực sự cần lưu nguyên khối và truy vấn không cần tách thành phần.
+Technically, one could serialize all of `Money` into a single string or JSON column and deserialize it back. However, that makes filtering by currency, indexing, constraints, and SQL aggregations harder. Only choose an opaque serialized representation when the database genuinely needs to store it as a single blob and queries do not need to break out individual components.
 
-## 6. Chọn giữa Embeddable và Converter bằng tình huống thực tế
+## 6. Choosing Between Embeddable and Converter Using Practical Cases
 
-| Value Object | Cấu trúc miền | Cơ chế thường phù hợp | Lý do |
+| Value Object | Domain Structure | Usually Suitable Mechanism | Reason |
 |---|---|---|---|
-| `Money` | Số tiền + loại tiền | Embeddable | Hai thành phần cần lưu và truy vấn riêng |
-| `Address` | Đường, thành phố, mã bưu chính, quốc gia | Embeddable | Nhiều field và có thể cần lọc/constraint riêng |
-| `EmailAddress` | Một chuỗi đã chuẩn hóa | AttributeConverter | Một giá trị có biểu diễn VARCHAR rõ ràng |
-| `PhoneNumber` | Số điện thoại đã chuẩn hóa | AttributeConverter | Có thể lưu một chuỗi E.164 nếu mô hình chỉ cần một giá trị |
-| `DateRange` | Ngày bắt đầu + ngày kết thúc | Embeddable | Cần truy vấn từng mốc hoặc kiểm tra khoảng |
-| `Percentage` | Một số thập phân | Converter hoặc Embeddable | Converter nếu chỉ có một số; Embeddable nếu có thêm đơn vị/loại |
+| `Money` | Amount + currency | Embeddable | Two components need separate storage and querying |
+| `Address` | Street, city, postal code, country | Embeddable | Multiple fields and may need per-field filtering/constraints |
+| `EmailAddress` | One normalized string | AttributeConverter | Single value with a clear VARCHAR representation |
+| `PhoneNumber` | One normalized phone number | AttributeConverter | Can store one E.164 string if the model only needs a single value |
+| `DateRange` | Start date + end date | Embeddable | Needs querying per boundary or range checks |
+| `Percentage` | One decimal number | Converter or Embeddable | Converter if just one number; Embeddable if it also has unit/type |
 
-Đây là gợi ý, không phải quy tắc cố định. Ví dụ `PhoneNumber` có thể cần thêm extension hoặc country context, khi đó Embeddable có thể phù hợp hơn. `Percentage` có thể cần lưu đơn vị, loại tỷ lệ hoặc quy tắc làm tròn riêng.
+These are guidelines, not rigid rules. For example, `PhoneNumber` might need an extension or country context, in which case Embeddable may fit better. `Percentage` might need to store a unit, rate type, or specific rounding policy.
 
-## 7. Null, optional và trạng thái dữ liệu không hoàn chỉnh
+## 7. Nulls, Optionality, and Incomplete Data States
 
-Ánh xạ Value Object cần làm rõ khi nào toàn bộ giá trị có thể vắng mặt và khi nào các thành phần bên trong được phép null.
+Mapping Value Objects must clarify when the whole value may be absent and when internal components are allowed to be null.
 
-Ví dụ, địa chỉ giao hàng có thể chưa được cung cấp khi đơn còn ở trạng thái nháp. Khi đó `shippingAddress` có thể là `null` theo mô hình, hoặc được biểu diễn bằng một trạng thái rõ ràng khác. Khi đặt đơn, Aggregate kiểm tra địa chỉ bắt buộc trước khi chuyển trạng thái.
+For instance, a shipping address might not yet be provided while an order is in draft status. `shippingAddress` can then be `null` in the model, or represented by another explicit state. When placing the order, the Aggregate enforces the required address before transitioning state.
 
-Không nên dùng một `Address` tồn tại nhưng tất cả field đều null để biểu diễn “chưa có địa chỉ” nếu điều đó tạo ra object không hợp lệ. Hãy chọn một trong các cách:
+Do not use a non-null `Address` instance whose fields are all null to represent "no address" if that creates an invalid object. Choose one of these approaches:
 
-- Cho phép thuộc tính Value Object nullable ở giai đoạn nghiệp vụ tương ứng.
-- Dùng trạng thái hoặc kiểu kết quả riêng để biểu diễn chưa cung cấp.
-- Chỉ tạo Value Object khi đủ các thành phần bắt buộc.
+- Allow the Value Object attribute to be nullable at the corresponding business stage.
+- Use a separate state or result type to represent "not yet provided".
+- Only construct the Value Object when all required components are present.
 
-### 7.1. Null của toàn bộ Embeddable
+### 7.1. Null for an entire Embeddable
 
-Khi các cột của một embeddable đều nullable và không có dữ liệu, cách provider tái tạo thuộc tính cần được kiểm tra theo phiên bản JPA/Hibernate và cấu hình mapping. Không nên dựa vào giả định rằng mọi tổ hợp cột null luôn được chuyển thành `null` object theo cùng một cách ở mọi provider.
+When all columns of an embeddable are nullable and contain no data, how the provider reconstructs the attribute must be verified against the JPA/Hibernate version and mapping configuration. Do not rely on assuming every all-null column combination is converted into a `null` object identically across all providers.
 
-Nếu phân biệt “không có địa chỉ” với “địa chỉ có một số field chưa biết” là quan trọng, hãy mô hình hóa điều đó rõ ràng và kiểm thử trên provider thực tế. Có thể dùng cột presence flag hoặc một trạng thái riêng khi cần phân biệt các trường hợp.
+If distinguishing "no address" from "address with some unknown fields" is important, model that explicitly and test against the actual provider. A presence flag column or separate status can be used when those cases must be distinguished.
 
-### 7.2. Không để dữ liệu cũ tạo ra Value Object vô hiệu
+### 7.2. Do not let legacy data create invalid Value Objects
 
-Khi đọc dữ liệu từ database, constructor hoặc converter có thể từ chối dữ liệu không hợp lệ. Điều này tốt để bảo vệ domain model, nhưng dữ liệu lịch sử có thể không tuân theo quy tắc hiện tại. Cần có kế hoạch migration hoặc bước chuyển đổi dữ liệu trước khi bật validation chặt hơn.
+When reading data from the database, constructors or converters may reject invalid data. This is good for protecting the domain model, yet historical data might not conform to current rules. A migration plan or data transformation step is needed before enabling stricter validation.
 
-Không nên âm thầm thay dữ liệu sai bằng giá trị mặc định, vì như vậy hệ thống có thể che giấu lỗi dữ liệu. Nếu cần tương thích dữ liệu cũ, hãy định nghĩa rõ chính sách chuyển đổi và ghi nhận các bản ghi cần xử lý.
+Do not silently replace bad data with default values, as that can mask data corruption. If legacy compatibility is needed, define an explicit transformation policy and record which rows need remediation.
 
-## 8. Immutability của Value Object và yêu cầu của JPA
+## 8. Value Object Immutability and JPA Requirements
 
-Value Object thường bất biến sau khi tạo. Điều này giúp equality ổn định, tránh side effect và làm cho việc chia sẻ giá trị an toàn hơn. Tuy nhiên, JPA cần cơ chế khởi tạo và nạp dữ liệu từ database.
+Value Objects are usually immutable after creation. This keeps equality stable, avoids side effects, and makes sharing values safe. However, JPA needs a way to instantiate objects and populate data from the database.
 
-Một số điểm cần cân nhắc:
+Points to consider:
 
-- Embeddable thường cần constructor không tham số `public` hoặc `protected` để provider khởi tạo theo quy ước JPA.
-- Dùng field access để provider có thể gán field qua cơ chế persistence, trong khi domain API không cung cấp setter công khai.
-- Tránh công khai setter chỉ để ORM hoạt động; setter có thể tạo đường thay đổi Value Object sau khi tạo.
-- Một số provider hỗ trợ tốt hơn các cấu trúc immutable hoặc record, nhưng khả năng này có thể phụ thuộc phiên bản và không phải lúc nào cũng portable theo JPA.
-- Với `AttributeConverter`, Value Object có thể là record hoặc class immutable vì converter tự tạo instance từ dữ liệu cơ bản.
+- Embeddables typically require a `public` or `protected` no-argument constructor so the provider can instantiate them per JPA conventions.
+- Use field access so the provider can populate fields via persistence mechanisms while the domain API provides no public setters.
+- Avoid exposing setters merely to make the ORM work; setters create avenues to mutate Value Objects after creation.
+- Some providers offer better support for immutable structures or records, but such capabilities may depend on version and are not always portable across JPA.
+- With `AttributeConverter`, the Value Object can be a record or immutable class because the converter constructs the instance directly from basic data.
 
-Trong ví dụ `Money`, field không phải `final` để tương thích rộng với provider, nhưng API công khai không có setter. Domain code chỉ tạo giá trị mới thông qua constructor hoặc phương thức trả về `Money` mới. ORM có thể nạp field bằng reflection theo mapping.
+In the `Money` example, fields are non-`final` for broad provider compatibility, while the public API exposes no setters. Domain code only creates new values via constructors or methods returning a new `Money`. The ORM can populate fields via reflection according to the mapping.
 
-Nếu yêu cầu domain model hoàn toàn độc lập với JPA hoặc cần dùng Java record/final class nghiêm ngặt, có thể giữ domain Value Object thuần và tạo persistence representation riêng để mapper chuyển đổi.
+If the domain model must remain completely independent of JPA or strictly use Java records/final classes, keep the domain Value Objects pure and create a separate persistence representation for the mapper to convert.
 
-## 9. Truy vấn Value Object sau khi ánh xạ
+## 9. Querying Mapped Value Objects
 
-### 9.1. Truy vấn thuộc tính Embeddable
+### 9.1. Querying Embeddable properties
 
-Vì các thành phần của Embeddable được ánh xạ thành các cột, JPQL có thể tham chiếu path của chúng. Ví dụ, tìm đơn có tổng tiền theo một loại tiền:
+Because Embeddable components are mapped to columns, JPQL can reference their paths. For example, finding orders whose total matches a currency:
 
 ```jpql
 select o
@@ -437,7 +437,7 @@ from OrderEntity o
 where o.total.currencyCode = :currencyCode
 ```
 
-Hoặc lọc theo ngưỡng tiền trong một loại tiền đã xác định:
+Or filtering by a monetary threshold in a specific currency:
 
 ```jpql
 select o
@@ -446,11 +446,11 @@ where o.total.currencyCode = :currencyCode
   and o.total.amount >= :minimumAmount
 ```
 
-Việc tách cột giúp database có thể lập index hoặc constraint phù hợp. Cần nhớ so sánh tiền phải xét loại tiền; không so sánh `amount` của hai loại tiền khác nhau như cùng một đơn vị.
+Splitting into separate columns allows the database to create appropriate indexes or constraints. Remember that comparing monetary amounts must account for currency; never compare `amount` values across different currencies as if they shared the same unit.
 
-### 9.2. Truy vấn thuộc tính dùng Converter
+### 9.2. Querying Converter-backed properties
 
-Với `EmailAddress`, thuộc tính Java vẫn có kiểu `EmailAddress`, còn cột lưu chuỗi. Có thể truy vấn qua thuộc tính đã convert bằng JPQL theo provider/JPA support:
+With `EmailAddress`, the Java property remains typed as `EmailAddress`, while the column stores a string. You can query via the converted attribute in JPQL according to provider/JPA support:
 
 ```jpql
 select c
@@ -458,13 +458,13 @@ from CustomerEntity c
 where c.email = :email
 ```
 
-Với JPQL, hãy truyền parameter dưới kiểu `EmailAddress` và xác minh provider áp dụng converter cho path thuộc tính trong phiên bản đang dùng. Đặc biệt kiểm tra khi dùng native SQL hoặc biểu thức function: native SQL thao tác trực tiếp cột lưu trữ nên phải dùng biểu diễn database, ví dụ chuỗi email đã chuẩn hóa.
+In JPQL, pass the parameter as `EmailAddress` and verify that your provider version applies the converter to attribute paths. Be especially careful with native SQL or function expressions: native SQL operates directly on storage columns and therefore must use the database representation, such as the normalized email string.
 
-## 10. Embeddable trong collection: `@ElementCollection`
+## 10. Embeddables in Collections: `@ElementCollection`
 
-Nếu Aggregate có nhiều Value Object cùng loại, chẳng hạn danh sách địa chỉ liên hệ hoặc các nhãn, có thể dùng `@ElementCollection` kết hợp `@CollectionTable`. Các phần tử vẫn không có identity độc lập trong mô hình.
+If an Aggregate holds multiple Value Objects of the same type—such as a list of contact addresses or tags—you can use `@ElementCollection` combined with `@CollectionTable`. The elements still have no independent identity in the model.
 
-Ví dụ collection các Value Object `Tag`:
+Example of a `Tag` Value Object collection:
 
 ```java
 import jakarta.persistence.Column;
@@ -480,7 +480,7 @@ public class Tag {
 
     public Tag(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Tag không được để trống");
+            throw new IllegalArgumentException("Tag must not be blank");
         }
         this.value = value.trim();
     }
@@ -497,7 +497,7 @@ public class Tag {
 }
 ```
 
-Entity sở hữu collection được ánh xạ trong một file riêng:
+The entity owning the collection is mapped in a separate file:
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -528,33 +528,33 @@ public class OrderWithTags {
 }
 ```
 
-Các hàng trong `order_tags` phụ thuộc vào `Order` và không đại diện cho Entity có vòng đời độc lập. Nếu tag cần identity, lịch sử, trạng thái riêng hoặc được quản lý độc lập, hãy xem xét mô hình Entity thay vì `@ElementCollection`.
+Rows in `order_tags` depend on `Order` and do not represent Entities with an independent lifecycle. If a tag needs its own identity, history, state, or independent management, consider modeling it as an Entity instead of `@ElementCollection`.
 
-Với collection cần giữ thứ tự, có thể dùng `@OrderColumn`; với Set cần xác định equality của phần tử và unique constraint tương ứng. ORM mapping không tự quyết định quy tắc nghiệp vụ về trùng lặp hoặc thứ tự.
+For ordered collections, `@OrderColumn` can be used; for Sets, define element equality and corresponding unique constraints. ORM mapping does not automatically enforce business rules regarding duplicates or ordering.
 
-## 11. Giữ domain model độc lập với ORM
+## 11. Keeping the Domain Model Independent of the ORM
 
-Có hai hướng kiến trúc phổ biến.
+There are two common architectural approaches.
 
-### 11.1. Đặt annotation persistence trực tiếp lên Value Object
+### 11.1. Placing persistence annotations directly on Value Objects
 
-Ví dụ `Money` vừa là domain class vừa mang `@Embeddable`, `@Column`. Cách này đơn giản, ít lớp chuyển đổi và phù hợp với ứng dụng có mô hình vừa phải, chấp nhận domain layer phụ thuộc JPA.
+For example, `Money` acts as both a domain class and carries `@Embeddable` and `@Column`. This approach is simple, requires fewer conversion classes, and fits applications with moderate models that accept the domain layer depending on JPA.
 
-Ưu điểm:
+Advantages:
 
-- Ít code mapping và ít lớp trung gian.
-- Domain object được ORM nạp trực tiếp.
-- Dễ triển khai với persistence model đơn giản.
+- Less mapping code and fewer intermediate classes.
+- Domain objects are loaded directly by the ORM.
+- Easy to implement with a straightforward persistence model.
 
-Giới hạn:
+Limitations:
 
-- Domain class phụ thuộc annotation và yêu cầu khởi tạo của JPA.
-- Một số lựa chọn thiết kế như record/final class có thể bị giới hạn bởi provider.
-- Khi cùng domain model cần nhiều schema hoặc nhiều persistence technology, annotation có thể làm tăng coupling.
+- Domain classes depend on JPA annotations and instantiation requirements.
+- Certain design choices such as records/final classes may be constrained by the provider.
+- When the same domain model requires multiple schemas or multiple persistence technologies, annotations can increase coupling.
 
-### 11.2. Tách Persistence Model và Domain Model
+### 11.2. Separating the Persistence Model and Domain Model
 
-Nếu muốn domain model thuần, tạo persistence representation riêng:
+If a pure domain model is desired, create a separate persistence representation:
 
 ```java
 import jakarta.persistence.Column;
@@ -564,7 +564,7 @@ import java.math.BigDecimal;
 import java.util.Currency;
 import java.util.Objects;
 
-// Domain model: không phụ thuộc JPA. Hai class dưới đây minh họa hai file riêng.
+// Domain model: no JPA dependency. The two classes below illustrate two separate files.
 record DomainMoney(BigDecimal amount, Currency currency) {
     public DomainMoney {
         Objects.requireNonNull(amount);
@@ -572,7 +572,7 @@ record DomainMoney(BigDecimal amount, Currency currency) {
     }
 }
 
-// Persistence representation: phụ thuộc JPA.
+// Persistence representation: depends on JPA.
 @Embeddable
 public class MoneyEmbeddable {
     @Column(name = "amount", precision = 19, scale = 4)
@@ -596,48 +596,48 @@ public class MoneyEmbeddable {
 }
 ```
 
-Mapper chuyển đổi giữa domain object và persistence representation. Cách này giữ domain model độc lập nhưng tạo thêm code và yêu cầu kiểm thử mapping. Không nên tách chỉ để tạo nhiều lớp giống hệt nhau nếu lợi ích kiến trúc chưa rõ.
+A mapper converts between the domain object and the persistence representation. This keeps the domain model independent but adds code and requires mapping tests. Do not separate merely to create identical duplicate classes if the architectural benefit is unclear.
 
-### 11.3. Chọn mức tách phù hợp
+### 11.3. Choosing the appropriate separation level
 
-| Tình huống | Hướng thường phù hợp |
+| Situation | Usually Suitable Approach |
 |---|---|
-| Ứng dụng nhỏ, JPA là persistence duy nhất, mapping đơn giản | Annotation trực tiếp có thể đủ |
-| Domain model cần độc lập framework hoặc dùng nhiều persistence | Tách persistence model và mapper |
-| Value Object một giá trị đơn giản, converter rõ ràng | `AttributeConverter` |
-| Value Object nhiều field cần truy vấn riêng | Embeddable hoặc persistence representation nhiều cột |
-| Provider hỗ trợ record nhưng cần portable JPA | Kiểm tra phiên bản/provider; cân nhắc class embeddable tiêu chuẩn |
+| Small application, JPA is the sole persistence, simple mapping | Direct annotations may suffice |
+| Domain model must be framework-independent or use multiple persistence mechanisms | Separate persistence model and mapper |
+| Simple single-value Value Object, clear converter | `AttributeConverter` |
+| Multi-field Value Object needing separate queries | Embeddable or multi-column persistence representation |
+| Provider supports records, but portable JPA is needed | Check provider/version; consider a standard embeddable class |
 
-Mục tiêu không phải tránh mọi annotation bằng mọi giá. Mục tiêu là giữ cho các quyết định persistence không làm thay đổi ý nghĩa nghiệp vụ hoặc khiến domain model phụ thuộc quá sâu vào framework.
+The goal is not to avoid every annotation at all costs. The goal is to ensure persistence decisions do not alter business meaning or couple the domain model too deeply to a framework.
 
-## 12. Schema, migration và constraint
+## 12. Schemas, Migrations, and Constraints
 
-Ánh xạ Value Object tạo ra các cột trong schema, vì vậy thay đổi cấu trúc Value Object có thể là thay đổi schema. Ví dụ, thêm `districtCode` vào `Address` có thể cần thêm cột, backfill dữ liệu cũ và cập nhật query.
+Mapping Value Objects creates columns in the schema, so changing a Value Object's structure can mean a schema change. For example, adding `districtCode` to `Address` may require adding a column, backfilling legacy data, and updating queries.
 
-Một số điểm cần quản lý:
+Things to manage:
 
-- Đặt tên cột rõ ràng, nhất quán; dùng `@AttributeOverride` khi nhúng cùng kiểu nhiều lần.
-- Khai báo `nullable`, `length`, `precision`, `scale` theo quy tắc dữ liệu thực tế.
-- Dùng database constraint cho các điều kiện dữ liệu có thể bảo vệ ở tầng lưu trữ, chẳng hạn `NOT NULL`, `CHECK` hoặc `UNIQUE` khi phù hợp.
-- Không coi constraint database là thay thế hành vi miền; constraint là lớp bảo vệ bổ sung và cần đồng bộ với domain rule.
-- Thực hiện schema migration có thứ tự; tránh chỉ dựa vào `ddl-auto=update` ở môi trường production.
-- Khi thay đổi cách converter chuẩn hóa dữ liệu, kiểm tra dữ liệu đã lưu để tránh hai biểu diễn của cùng một giá trị.
+- Name columns clearly and consistently; use `@AttributeOverride` when embedding the same type multiple times.
+- Declare `nullable`, `length`, `precision`, and `scale` according to real data rules.
+- Use database constraints for data conditions enforceable at the storage layer, such as `NOT NULL`, `CHECK`, or `UNIQUE` where appropriate.
+- Do not treat database constraints as a substitute for domain behavior; constraints are an extra safety layer and must stay aligned with domain rules.
+- Execute schema migrations in controlled order; avoid relying solely on `ddl-auto=update` in production.
+- When changing how a converter normalizes data, inspect persisted rows to avoid having two representations of the same value.
 
-Ví dụ, `currency_code` nên có giới hạn độ dài phù hợp và dữ liệu hợp lệ theo danh sách tiền tệ được hỗ trợ. `amount` cần precision/scale đủ cho các giá trị nghiệp vụ. Các giới hạn này phải được thống nhất giữa Value Object, converter, schema và chính sách tài chính.
+For example, `currency_code` should have an appropriate length limit and valid values per the supported currency list. `amount` needs sufficient precision/scale for business values. These bounds must stay consistent across the Value Object, converter, schema, and financial policy.
 
-## 13. Kiểm thử mapping Value Object
+## 13. Testing Value Object Mapping
 
-Kiểm thử cần chứng minh cả ngữ nghĩa miền và việc ORM chuyển đổi dữ liệu đúng.
+Tests must prove both domain semantics and accurate ORM data conversion.
 
-### 13.1. Unit test cho Value Object
+### 13.1. Unit tests for Value Objects
 
-- Giá trị không hợp lệ bị từ chối khi tạo.
-- Equality phản ánh đúng giá trị và quy tắc chuẩn hóa.
-- `Money` không cộng hai loại tiền khác nhau.
-- `EmailAddress` chuẩn hóa và xác thực theo chính sách.
-- Value Object không cho phép thay đổi trạng thái qua API công khai.
+- Invalid values are rejected upon creation.
+- Equality accurately reflects value and normalization rules.
+- `Money` refuses to add two different currencies.
+- `EmailAddress` normalizes and validates according to policy.
+- Value Objects do not allow state mutation via public APIs.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -650,103 +650,103 @@ void moneyEqualityIgnoresBigDecimalScale() {
 }
 ```
 
-### 13.2. Persistence integration test
+### 13.2. Persistence integration tests
 
-Với Embeddable:
+For Embeddables:
 
-- Persist Entity có `Money` và đọc lại.
-- Xác nhận số tiền và currency được lưu ở đúng cột.
-- Nhúng cùng loại Value Object ở hai field với `@AttributeOverride` và xác nhận không trùng cột.
-- Truy vấn theo từng thuộc tính embeddable.
-- Kiểm tra hành vi khi toàn bộ hoặc một phần cột nullable.
+- Persist an Entity containing `Money` and read it back.
+- Verify the amount and currency are stored in the expected columns.
+- Embed the same Value Object type in two fields with `@AttributeOverride` and verify there are no column collisions.
+- Query by individual embeddable properties.
+- Test behavior when all or part of the columns are nullable.
 
-Với Converter:
+For Converters:
 
-- Ghi `EmailAddress` và xác nhận cột chứa biểu diễn mong đợi.
-- Đọc dữ liệu và xác nhận converter tái tạo Value Object.
-- Kiểm tra `null`, chuỗi không hợp lệ và dữ liệu lịch sử.
-- Kiểm tra query parameter có áp dụng converter đúng cách trên provider đang sử dụng.
+- Write `EmailAddress` and verify the column holds the expected representation.
+- Read data and verify the converter reconstructs the Value Object.
+- Test `null`, invalid strings, and historical data.
+- Verify query parameters apply the converter properly on the provider in use.
 
-Nên chạy integration test với database/provider gần production. In-memory database có thể không thể hiện đầy đủ khác biệt về precision, collation, constraint hoặc hành vi SQL của hệ quản trị thực tế.
+Run integration tests against a database/provider close to production. In-memory databases may not fully reproduce differences in precision, collation, constraints, or SQL behavior of the real database engine.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Tạo Entity cho mọi Value Object:** thêm identity và Repository không có ý nghĩa miền.
-- **Dùng Converter cho object nhiều field cần truy vấn:** serialize vào một cột làm khó lọc, index và constraint.
-- **Dùng Embeddable cho kiểu chỉ có một giá trị đơn giản mà không cần cấu trúc:** có thể tăng annotation và mapping không cần thiết; Converter có thể rõ hơn.
-- **Quên `@AttributeOverride` khi nhúng cùng loại nhiều lần:** tên cột va chạm hoặc phụ thuộc naming strategy.
-- **Nhầm `@Embedded` với `@EmbeddedId`:** dùng cơ chế khóa chính cho Value Object thông thường.
-- **Dùng `autoApply = true` thiếu kiểm soát:** converter bị áp dụng ở những nơi không có cùng quy tắc lưu.
-- **Cho rằng `AttributeConverter` ánh xạ nhiều cột:** converter chuyển một thuộc tính sang một giá trị database cơ bản.
-- **Để lộ setter chỉ để ORM hoạt động:** tạo đường thay đổi Value Object ngoài hành vi miền.
-- **Cho rằng `record` luôn được JPA hỗ trợ portable như Embeddable class:** khả năng phụ thuộc phiên bản và provider.
-- **Không xử lý null và dữ liệu cũ:** ORM có thể nạp dữ liệu không tạo được Value Object hợp lệ.
-- **Bỏ qua equality của BigDecimal:** `10.0` và `10.00` có thể khác nhau theo `equals()` dù cùng giá trị số.
-- **Dựa hoàn toàn vào schema generation:** migration production cần được quản lý và kiểm thử.
-- **Để domain class phụ thuộc persistence mà không cân nhắc:** framework có thể chi phối constructor, field và cách tổ chức mô hình.
+- **Creating an Entity for every Value Object:** adds identity and Repositories with no domain meaning.
+- **Using a Converter for a multi-field object that needs querying:** serializing into one column hampers filtering, indexing, and constraints.
+- **Using Embeddable for a simple single-value type needing no structure:** can add unnecessary annotations and mapping; a Converter may be clearer.
+- **Forgetting `@AttributeOverride` when embedding the same type multiple times:** column names collide or depend on naming strategies.
+- **Confusing `@Embedded` with `@EmbeddedId`:** using the primary key mechanism for ordinary Value Objects.
+- **Using `autoApply = true` without control:** the converter is applied where storage rules differ.
+- **Assuming `AttributeConverter` maps multiple columns:** converters translate one attribute to one basic database value.
+- **Exposing setters just for the ORM to work:** opens a path to mutate Value Objects outside domain behavior.
+- **Assuming `record` is always portably supported by JPA as an Embeddable class:** support depends on version and provider.
+- **Ignoring nulls and legacy data:** the ORM may load data that fails to construct a valid Value Object.
+- **Overlooking `BigDecimal` equality:** `10.0` and `10.00` may differ under `equals()` despite having the same numeric value.
+- **Relying entirely on schema generation:** production migrations must be managed and tested.
+- **Letting domain classes depend on persistence without thought:** the framework can dictate constructors, fields, and model organization.
 
-## 15. Quy trình chọn và triển khai mapping
+## 15. Process for Choosing and Implementing Mapping
 
-Khi đưa một Value Object vào persistence, có thể thực hiện theo trình tự:
+When bringing a Value Object to persistence, follow this sequence:
 
-1. **Xác định ngữ nghĩa miền:** Value Object gồm những thành phần nào, equality và invariant ra sao?
-2. **Xác định nhu cầu truy vấn:** có cần lọc, sắp xếp, index hoặc constraint theo từng thành phần không?
-3. **Chọn cơ chế:** nhiều field độc lập thường dùng Embeddable; một biểu diễn cơ bản thường dùng Converter.
-4. **Thiết kế schema:** đặt tên cột, kiểu dữ liệu, nullable, precision, scale và constraint.
-5. **Thiết kế khởi tạo:** bảo đảm constructor/factory của domain kiểm tra dữ liệu; quyết định có dùng persistence model riêng hay không.
-6. **Viết mapper hoặc annotation:** tránh để chi tiết ORM rò rỉ vào hành vi nghiệp vụ.
-7. **Viết test:** unit test cho Value Object và integration test cho persist/load/query.
-8. **Lập migration:** chuyển dữ liệu cũ và xác nhận tương thích trước khi phát hành.
+1. **Identify domain semantics:** what components make up the Value Object, and what are its equality and invariants?
+2. **Identify query needs:** do individual components need filtering, sorting, indexing, or constraints?
+3. **Choose the mechanism:** multiple independent fields usually use Embeddable; a single basic representation usually uses Converter.
+4. **Design the schema:** specify column names, types, nullability, precision, scale, and constraints.
+5. **Design instantiation:** ensure domain constructors/factories validate data; decide whether to use a separate persistence model.
+6. **Write mapper or annotations:** keep ORM details from leaking into business behavior.
+7. **Write tests:** unit tests for the Value Object and integration tests for persist/load/query.
+8. **Plan migrations:** convert legacy data and verify compatibility before release.
 
 ```mermaid
 flowchart TD
-    A[Value Object trong domain model] --> B{Có nhiều thành phần cần lưu/truy vấn riêng?}
-    B -->|Có| C[@Embeddable + @Embedded]
-    B -->|Không| D{Có một biểu diễn database cơ bản?}
-    D -->|Có| E[AttributeConverter]
-    D -->|Không| F[Thiết kế persistence representation phù hợp]
-    C --> G[Đặt tên cột và override nếu cần]
-    E --> H[Định nghĩa converter và phạm vi áp dụng]
-    F --> I[Mapper giữa domain và persistence]
-    G --> J[Kiểm thử persist/load/query]
+    A[Value Object in domain model] --> B{Multiple components needing separate storage/querying?}
+    B -->|Yes| C[@Embeddable + @Embedded]
+    B -->|No| D{Single basic database representation?}
+    D -->|Yes| E[AttributeConverter]
+    D -->|No| F[Design suitable persistence representation]
+    C --> G[Name columns and override if needed]
+    E --> H[Define converter and scope]
+    F --> I[Mapper between domain and persistence]
+    G --> J[Test persist/load/query]
     H --> J
     I --> J
-    J --> K[Migration và xác minh dữ liệu]
+    J --> K[Migration and data verification]
 ```
 
-## 16. Checklist ánh xạ Value Object
+## 16. Value Object Mapping Checklist
 
-Trước khi hoàn thiện mapping, hãy kiểm tra:
+Before finalizing the mapping, check:
 
-- [ ] Value Object được xác định bằng giá trị và không có identity giả.
-- [ ] Đã chọn Embeddable hoặc Converter dựa trên cấu trúc và nhu cầu truy vấn.
-- [ ] Embeddable có constructor và access strategy phù hợp provider.
-- [ ] Các cột có tên, kiểu, precision, scale, length và nullability rõ ràng.
-- [ ] Các vị trí nhúng lặp lại dùng `@AttributeOverride` khi cần.
-- [ ] Converter có xử lý `null`, dữ liệu không hợp lệ và chuẩn hóa nhất quán.
-- [ ] `autoApply` chỉ bật khi mọi nơi dùng kiểu đều có cùng quy tắc lưu.
-- [ ] Equality và hash code phản ánh đúng giá trị miền.
-- [ ] Domain API không cung cấp setter chỉ để phục vụ ORM.
-- [ ] Đã xác định domain model có mang annotation JPA hay dùng persistence model riêng.
-- [ ] Query theo thành phần Value Object hoạt động đúng.
-- [ ] Integration test chạy với provider/database phù hợp.
-- [ ] Schema migration và dữ liệu lịch sử đã được xem xét.
+- [ ] The Value Object is defined by value and has no artificial identity.
+- [ ] Embeddable or Converter was chosen based on structure and query requirements.
+- [ ] Embeddable has a constructor and access strategy compatible with the provider.
+- [ ] Columns have clear names, types, precision, scale, length, and nullability.
+- [ ] Repeated embedding sites use `@AttributeOverride` where needed.
+- [ ] Converter handles `null`, invalid data, and normalization consistently.
+- [ ] `autoApply` is enabled only when every usage of the type follows the same storage rule.
+- [ ] Equality and hash code accurately reflect domain values.
+- [ ] Domain API exposes no setters solely for ORM purposes.
+- [ ] It is clearly decided whether the domain model carries JPA annotations or uses a separate persistence model.
+- [ ] Queries on Value Object components work properly.
+- [ ] Integration tests run against an appropriate provider/database.
+- [ ] Schema migrations and historical data have been accounted for.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao Value Object không cần identity riêng để được lưu trong database?
-2. Khác biệt giữa `@Embeddable`/`@Embedded` và `AttributeConverter` là gì?
-3. Vì sao `Money(amount, currencyCode)` thường phù hợp với Embeddable hơn một Converter lưu nguyên khối?
-4. `@AttributeOverride` giải quyết vấn đề gì khi một Entity nhúng cùng loại Value Object nhiều lần?
-5. Khi nào `@Converter(autoApply = true)` phù hợp và khi nào nên dùng `@Convert` tường minh?
-6. Vì sao không nên nhầm `@Embedded` với `@EmbeddedId`?
-7. JPA constructor và field access ảnh hưởng thế nào đến thiết kế Value Object bất biến?
-8. Vì sao cần kiểm tra null semantics và dữ liệu lịch sử khi converter tạo lại Value Object?
-9. Khi nào nên tách domain Value Object khỏi persistence representation?
-10. Những kiểm thử nào chứng minh mapping Value Object hoạt động đúng với ORM và database thực tế?
+1. Why do Value Objects not need their own identity to be persisted in a database?
+2. What is the difference between `@Embeddable`/`@Embedded` and `AttributeConverter`?
+3. Why is `Money(amount, currencyCode)` usually better suited for Embeddable than a Converter storing a single blob?
+4. What problem does `@AttributeOverride` solve when an Entity embeds the same Value Object type multiple times?
+5. When is `@Converter(autoApply = true)` appropriate, and when should explicit `@Convert` be used?
+6. Why should `@Embedded` not be confused with `@EmbeddedId`?
+7. How do JPA constructors and field access affect immutable Value Object design?
+8. Why must null semantics and legacy data be checked when a converter reconstitutes a Value Object?
+9. When should a domain Value Object be separated from its persistence representation?
+10. What tests prove that Value Object mapping works correctly with the actual ORM and database?
 
-## Kết luận
+## Conclusion
 
-Embeddable phù hợp khi Value Object có nhiều thành phần cần được lưu thành các cột riêng và có thể truy vấn độc lập. AttributeConverter phù hợp khi một Value Object có một biểu diễn database cơ bản, chẳng hạn một chuỗi hoặc một số. Cả hai cơ chế đều cho phép domain model sử dụng kiểu có ngữ nghĩa thay vì phải làm việc trực tiếp với primitive.
+Embeddables are appropriate when a Value Object has multiple components that need to be stored in separate columns and queried independently. AttributeConverters are appropriate when a Value Object has a single basic database representation, such as a string or number. Both mechanisms allow the domain model to use semantic types rather than working directly with primitives.
 
-Hãy bắt đầu từ cấu trúc và quy tắc của Value Object, sau đó xét nhu cầu truy vấn và schema để chọn mapping. Giữ equality, validation và hành vi trong mô hình miền; kiểm soát chi tiết ORM ở persistence boundary theo mức coupling mà kiến trúc chấp nhận. Kiểm thử cả round-trip, query, null và migration để dữ liệu được lưu và khôi phục mà vẫn giữ đúng ý nghĩa nghiệp vụ.
+Start from the structure and rules of the Value Object, then examine query and schema requirements to choose the mapping. Keep equality, validation, and behavior in the domain model; manage ORM details at the persistence boundary according to the degree of coupling your architecture accepts. Test round-trips, queries, nulls, and migrations so data is persisted and restored while preserving its true business meaning.

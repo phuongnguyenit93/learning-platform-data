@@ -1,16 +1,16 @@
-# Chuyên biệt hóa task hoặc kiểu dữ liệu bằng presetdef trong Apache Ant
+# Specializing Tasks or Data Types with presetdef in Apache Ant
 
-Trong một buildfile, nhiều target thường gọi cùng một task với một nhóm thuộc tính và phần tử con giống nhau. Ví dụ, mọi lần biên dịch đều cần `debug="true"`, `includeantruntime="false"`, encoding UTF-8 và cùng một compiler argument; nhiều thao tác copy cũng cần giữ timestamp hoặc loại thư mục rỗng theo một chính sách thống nhất. Nếu lặp lại cấu hình đó ở mọi nơi, buildfile dài hơn và các target dễ lệch nhau khi có thay đổi.
+In a build file, multiple targets often call the same task with an identical group of attributes and child elements. For example, every compilation may require `debug="true"`, `includeantruntime="false"`, UTF-8 encoding, and the same compiler argument; multiple copy operations may also need to preserve timestamps or exclude empty directories under a uniform policy. Repeating that configuration everywhere lengthens the build file and makes targets drift apart when changes occur.
 
-Apache Ant cung cấp task `<presetdef>` để tạo một định nghĩa mới dựa trên task hoặc kiểu dữ liệu đã có, đồng thời đặt trước một số thuộc tính hoặc phần tử con. Khi sử dụng định nghĩa mới, người viết chỉ cần cung cấp phần cấu hình khác nhau của từng lần gọi.
+Apache Ant provides the `<presetdef>` task to create a new definition based on an existing task or data type while pre-setting specific attributes or child elements. When using the new definition, the author only supplies the configuration that differs for each invocation.
 
-`presetdef` hữu ích để chuẩn hóa cấu hình lặp lại mà vẫn giữ nguyên task hoặc datatype nền. Nó không tạo một thuật toán build mới và cũng không thêm logic điều kiện hay tham số tùy ý như `macrodef`.
+`presetdef` is useful for standardizing repetitive configuration while preserving the underlying task or datatype. It does not create a new build algorithm and does not add conditional logic or arbitrary parameters like `macrodef`.
 
-## 1. presetdef là gì?
+## 1. What is presetdef?
 
-`<presetdef>` tạo một định nghĩa mới dựa trên một định nghĩa Ant hiện có. Phần tử con trực tiếp của `presetdef` là task hoặc datatype nền, bên trong đó khai báo những thuộc tính và nested element muốn đặt trước.
+`<presetdef>` creates a new definition based on an existing Ant definition. The direct child element of `presetdef` is the underlying task or datatype, inside which you declare the attributes and nested elements to pre-set.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <presetdef name="project.javac">
@@ -21,60 +21,60 @@ Ví dụ:
 </presetdef>
 ~~~
 
-Định nghĩa này tạo task mới có tên `project.javac`, dựa trên task `javac`. Khi gọi:
+This definition creates a new task named `project.javac`, based on the `javac` task. When invoked:
 
 ~~~xml
 <project.javac srcdir="src/main/java"
                destdir="build/classes" />
 ~~~
 
-Ant thực hiện task javac với các mặc định đã đặt trước, đồng thời nhận thêm srcdir và destdir từ nơi gọi.
+Ant executes the `javac` task with the pre-set defaults while also receiving `srcdir` and `destdir` from the call site.
 
-Một preset có thể đặt trước:
+A preset can pre-set:
 
-- Thuộc tính của task hoặc datatype nền.
-- Nested element như classpath, compilerarg, fileset hoặc manifest, nếu thành phần nền hỗ trợ.
-- Văn bản con khi kiểu nền cho phép nội dung dạng text.
+- Attributes of the underlying task or datatype.
+- Nested elements such as `classpath`, `compilerarg`, `fileset`, or `manifest`, if supported by the underlying component.
+- Child text when the underlying type allows text content.
 
-Từ Apache Ant 1.6, `presetdef` có sẵn trong Ant. Nó nhận thuộc tính `name` để đặt tên định nghĩa mới và tùy chọn `uri` để đưa định nghĩa vào namespace.
+`presetdef` has been available in Ant since Apache Ant 1.6. It accepts the `name` attribute to name the new definition and an optional `uri` to place the definition into a namespace.
 
-## 2. Cấu trúc và cách khai báo
+## 2. Structure and declaration syntax
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~xml
-<presetdef name="ten-moi">
-    <task-hoac-datatype-goc
-        thuoc-tinh-mac-dinh="gia-tri">
-        <!-- nested element muốn đặt trước -->
-    </task-hoac-datatype-goc>
+<presetdef name="new-name">
+    <base-task-or-datatype
+        default-attribute="value">
+        <!-- nested elements to pre-set -->
+    </base-task-or-datatype>
 </presetdef>
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `presetdef` | Khai báo định nghĩa preset |
-| `name` | Tên mới được dùng khi gọi preset |
-| Phần tử con trực tiếp | Task hoặc datatype gốc mà preset dựa trên |
-| Thuộc tính bên trong | Giá trị được đặt trước cho mỗi lần sử dụng |
-| Nested element bên trong | Cấu hình con được gắn vào mỗi lần sử dụng |
+| `presetdef` | Declares a preset definition |
+| `name` | New name used when invoking the preset |
+| Direct child element | Underlying task or datatype on which the preset is based |
+| Inner attributes | Values pre-set for every invocation |
+| Inner nested elements | Sub-configuration attached to every invocation |
 
-Tên preset nên thể hiện mục đích hoặc quy ước của dự án, chẳng hạn:
+Preset names should reflect their purpose or project conventions, such as:
 
-- `project.javac`: cấu hình biên dịch Java chung.
-- `project.test.javac`: cấu hình biên dịch mã test.
-- `project.copy.resources`: quy tắc copy tài nguyên.
-- `project.compile.path`: classpath chuẩn cho biên dịch.
+- `project.javac`: shared Java compilation configuration.
+- `project.test.javac`: test code compilation configuration.
+- `project.copy.resources`: resource copying rules.
+- `project.compile.path`: standard compilation classpath.
 
-Nên dùng tên riêng có tiền tố của dự án để tránh nhầm với task có sẵn của Ant hoặc preset được nạp từ thư viện khác.
+Use a dedicated project prefix to avoid confusion with built-in Ant tasks or presets loaded from other libraries.
 
-## 3. Thuộc tính đặt trước có thể được ghi đè khi gọi
+## 3. Pre-set attributes can be overridden at invocation
 
-Giá trị khai báo trong preset đóng vai trò mặc định. Khi sử dụng định nghĩa mới, thuộc tính được truyền trực tiếp tại nơi gọi có thể ghi đè giá trị đã đặt trước.
+Values declared in a preset act as defaults. When using the new definition, attributes passed directly at the call site can override the pre-set values.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <presetdef name="project.javac">
@@ -96,11 +96,11 @@ Ví dụ:
 </target>
 ~~~
 
-Ở target compile-main, debug giữ giá trị true từ preset. Ở target compile-generated, debug được đặt thành false tại nơi gọi nên giá trị này thay thế mặc định true.
+In the `compile-main` target, `debug` retains the value `true` from the preset. In `compile-generated`, `debug` is set to `false` at the call site, so that value replaces the default `true`.
 
-Các thuộc tính không được truyền tại nơi gọi tiếp tục sử dụng giá trị trong preset. Vì vậy, preset giúp tập trung quy ước chung nhưng vẫn cho phép ngoại lệ có chủ đích.
+Attributes not passed at the call site continue to use the values in the preset. Thus, presets centralize shared conventions while still permitting intentional exceptions.
 
-Nếu thuộc tính được đặt trước là đường dẫn, hãy cân nhắc dùng property để dễ thay đổi theo môi trường:
+If a pre-set attribute is a path or tunable setting, consider using properties so it can vary easily by environment:
 
 ~~~xml
 <property name="project.encoding" value="UTF-8" />
@@ -113,13 +113,13 @@ Nếu thuộc tính được đặt trước là đường dẫn, hãy cân nh�
 </presetdef>
 ~~~
 
-Cách này giúp định nghĩa preset không phải chứa các giá trị rải rác ở nhiều nơi. Lưu ý property của Ant thông thường bất biến sau khi được thiết lập; hãy nạp cấu hình hoặc khai báo property trước khi dùng preset nếu muốn giá trị đó có hiệu lực.
+This keeps preset definitions from scattering literal values across multiple places. Remember that regular Ant properties are immutable once set; load configuration or declare properties before using the preset if you want those values to take effect.
 
-## 4. Đặt trước nested element
+## 4. Pre-setting nested elements
 
-Preset không chỉ đặt thuộc tính. Nó còn có thể đặt trước các nested element của task nền.
+Presets do not only set attributes. They can also pre-set nested elements of the underlying task.
 
-Ví dụ, mọi lần biên dịch đều cần thêm compiler argument:
+For example, every compilation needs an extra compiler argument:
 
 ~~~xml
 <presetdef name="project.javac">
@@ -138,9 +138,9 @@ Ví dụ, mọi lần biên dịch đều cần thêm compiler argument:
 </target>
 ~~~
 
-Khi gọi `project.javac`, Ant sử dụng thuộc tính và compilerarg đã đặt trước. Người gọi không cần khai báo lại compilerarg ở mọi target.
+When `project.javac` is invoked, Ant uses the pre-set attributes and `compilerarg`. Callers do not need to re-declare `compilerarg` in every target.
 
-Có thể đặt trước classpath hoặc các thành phần khác:
+You can pre-set a classpath or other components:
 
 ~~~xml
 <presetdef name="project.javac">
@@ -157,38 +157,38 @@ Có thể đặt trước classpath hoặc các thành phần khác:
 </presetdef>
 ~~~
 
-Sau đó:
+Then:
 
 ~~~xml
 <project.javac srcdir="src/main/java"
                destdir="build/classes" />
 ~~~
 
-Task javac nhận classpath chung mà không cần lặp danh sách thư viện.
+The `javac` task receives the shared classpath without repeating the library list.
 
-### 4.1. Lưu ý khi task có nested element dạng đơn
+### 4.1. Caution when a task has singular nested elements
 
-Một số task cho phép nhiều nested element cùng loại, ví dụ nhiều compilerarg hoặc nhiều fileset. Một số task chỉ cho phép một nested element có tên nhất định, ví dụ một classpath hoặc một manifest.
+Some tasks allow multiple nested elements of the same kind, such as multiple `compilerarg` or `fileset` elements. Other tasks allow only one nested element with a given name, such as a single `classpath` or `manifest`.
 
-Khi preset đã đặt một nested element dạng đơn, không nên mặc định rằng nơi gọi có thể khai báo thêm một nested element cùng loại. Khả năng kết hợp phụ thuộc vào API của task nền và cách task xử lý phần tử con. Nếu task chỉ chấp nhận một classpath, hai classpath có thể gây lỗi hoặc không có ý nghĩa như mong muốn.
+When a preset has already set a singular nested element, do not assume the caller can declare another nested element of the same kind. Whether they combine depends on the underlying task's API and how the task handles child elements. If a task only accepts one `classpath`, two `classpath` elements may cause an error or behave unexpectedly.
 
-Với cấu hình cần mở rộng theo từng lần gọi, hãy chọn một trong các cách:
+For configuration that must be extended per invocation, choose one of the following:
 
-- Đặt trước một Path có thể tái sử dụng và thiết kế nó để nhận thêm các phần tử cần thiết.
-- Tạo các preset khác nhau cho từng trường hợp.
-- Để nested element biến đổi ở nơi gọi, chỉ preset các thuộc tính ổn định.
-- Dùng `macrodef` nếu cần tạo giao diện có tham số hoặc logic lắp ghép phức tạp hơn.
+- Pre-set a reusable `Path` and design it to accommodate additional needed elements.
+- Create separate presets for each case.
+- Leave variable nested elements to the call site, pre-setting only stable attributes.
+- Use `macrodef` if you need a parameterized interface or more complex assembly logic.
 
-Không nên đặt trước quá nhiều cấu hình con nếu điều đó khiến nơi gọi khó biết task thực sự đang nhận những gì.
+Avoid pre-setting too much sub-configuration if it makes it hard for callers to tell what the task is actually receiving.
 
-## 5. Chuyên biệt hóa task javac cho mã nguồn chính và mã test
+## 5. Specializing javac for main source and test code
 
-Một ứng dụng thường có hai nhóm mã nguồn:
+An application typically has two groups of source code:
 
-- Mã ứng dụng trong `src/main/java`.
-- Mã kiểm thử trong `src/test/java`.
+- Application code in `src/main/java`.
+- Test code in `src/test/java`.
 
-Cả hai có thể dùng cùng encoding và quy tắc compiler, nhưng classpath và thư mục đích khác nhau. Có thể tạo preset chung và preset chuyên biệt hơn.
+Both can share encoding and compiler rules, while their classpaths and destination directories differ. You can create a general preset and a more specialized preset.
 
 ~~~xml
 <property name="main.classes" location="build/classes" />
@@ -227,13 +227,13 @@ Cả hai có thể dùng cùng encoding và quy tắc compiler, nhưng classpath
 </target>
 ~~~
 
-Preset project.javac chuẩn hóa các tùy chọn chung. Preset project.test.javac đặt thêm classpath để mã test nhìn thấy lớp ứng dụng và JUnit.
+The `project.javac` preset standardizes common options. The `project.test.javac` preset additionally sets the classpath so test code can see application classes and JUnit.
 
-Trong ví dụ này, hai preset có tên riêng nên người đọc biết ngay mục đích sử dụng. Nếu muốn thay đổi classpath của test, có thể sửa tại một nơi thay vì tìm tất cả target biên dịch test.
+In this example, the two presets have distinct names so readers immediately know their intended use. If the test classpath needs to change, it can be updated in one place rather than searching across all test compilation targets.
 
-## 6. Chuyên biệt hóa task copy
+## 6. Specializing the copy task
 
-Task copy thường được gọi nhiều lần để đưa resource, cấu hình hoặc file phát hành đến thư mục đích. Có thể đặt trước một chính sách chung:
+The `copy` task is frequently called to deliver resources, configuration, or release files to target directories. A common policy can be pre-set:
 
 ~~~xml
 <presetdef name="project.copy.resources">
@@ -244,7 +244,7 @@ Task copy thường được gọi nhiều lần để đưa resource, cấu hì
 </presetdef>
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~xml
 <target name="copy-config">
@@ -266,24 +266,24 @@ Sử dụng:
 </target>
 ~~~
 
-Cả hai target cùng dùng chính sách:
+Both targets share the same policy:
 
-- Không ghi đè file đích mới hơn nguồn.
-- Giữ timestamp sửa đổi của file nguồn.
-- Không tạo các thư mục rỗng không cần thiết.
-- Không bật filtering nội dung file.
+- Do not overwrite destination files newer than source files.
+- Preserve source file modification timestamps.
+- Do not create unnecessary empty directories.
+- Do not enable file content filtering.
 
-Các FileSet vẫn khác nhau theo thư mục nguồn và mẫu chọn file. Preset giúp chuẩn hóa hành vi của task, còn FileSet xác định dữ liệu cụ thể cần xử lý.
+The `FileSet` definitions still vary by source directory and file selection patterns. The preset standardizes task behavior, while the `FileSet` specifies the concrete data to process.
 
-## 7. presetdef cho kiểu dữ liệu
+## 7. presetdef for data types
 
-Ngoài task, phần tử con trực tiếp của `presetdef` có thể là một datatype. Tài liệu Ant cho phép nested element này là bất kỳ type hoặc task đã được định nghĩa; vì vậy có thể tạo một kiểu dữ liệu mới dựa trên Path, FileSet hoặc datatype khác.
+Besides tasks, the direct child element of `presetdef` can be a datatype. Ant's documentation allows this nested element to be any already-defined type or task; thus you can create a new data type based on `Path`, `FileSet`, or another datatype.
 
-Điều này hữu ích khi nhiều task cần cùng một nhóm đường dẫn hoặc quy tắc chọn file.
+This is useful when multiple tasks need the same group of paths or file-selection rules.
 
-### 7.1. Tạo preset cho Path
+### 7.1. Creating a preset for Path
 
-Ví dụ, nhiều task cần classpath chứa thư mục lớp dùng chung và tất cả JAR trong thư mục lib:
+For example, multiple tasks need a classpath containing a shared class directory and all JARs in the `lib` directory:
 
 ~~~xml
 <presetdef name="project.compile.path">
@@ -296,7 +296,7 @@ Ví dụ, nhiều task cần classpath chứa thư mục lớp dùng chung và t
 </presetdef>
 ~~~
 
-Khi dùng trong task javac:
+Using it in the `javac` task:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -306,9 +306,9 @@ Khi dùng trong task javac:
 </javac>
 ~~~
 
-`project.compile.path` là preset datatype dựa trên Path. Nó có thể được đặt vào vị trí mà task nền chấp nhận một Path, chẳng hạn nested classpath của javac.
+`project.compile.path` is a preset datatype based on `Path`. It can be placed anywhere the underlying task accepts a `Path`, such as `javac`'s nested `classpath` (or wherever a path is expected).
 
-Có thể tạo một preset riêng cho classpath chạy nếu ứng dụng cần thêm thư mục output của chính nó:
+You can create a separate preset for the runtime classpath if the application needs to include its own output directory:
 
 ~~~xml
 <presetdef name="project.runtime.path">
@@ -326,11 +326,11 @@ Có thể tạo một preset riêng cho classpath chạy nếu ứng dụng cầ
 </java>
 ~~~
 
-Preset project.runtime.path chứa output của ứng dụng, thư mục lớp dùng chung và các JAR runtime. Task java nhận đúng một Path qua nested element này, nên classpath chạy được mô tả trọn vẹn trong một định nghĩa.
+The `project.runtime.path` preset includes the application's output, shared classes directory, and runtime JARs. The `java` task receives a single `Path` via this nested element, so the runtime classpath is described completely in one definition.
 
-### 7.2. Kết hợp preset Path với Path thông thường
+### 7.2. Combining a preset Path with a regular Path
 
-Có thể dùng preset Path bên trong một Path mới để bổ sung các vị trí riêng:
+You can use a preset `Path` inside a new `Path` to add specific locations:
 
 ~~~xml
 <path id="test.classpath">
@@ -340,7 +340,7 @@ Có thể dùng preset Path bên trong một Path mới để bổ sung các v�
 </path>
 ~~~
 
-Sau đó:
+Then:
 
 ~~~xml
 <junit>
@@ -348,13 +348,13 @@ Sau đó:
 </junit>
 ~~~
 
-Path test.classpath kế thừa các phần tử đã được định nghĩa trong project.compile.path và bổ sung thư mục test cùng JUnit. Cách này giúp tránh sao chép danh sách JAR ở nhiều nơi.
+`test.classpath` inherits the elements defined in `project.compile.path` and adds the test directory along with JUnit. This avoids duplicating JAR lists in multiple places.
 
-Khi ghép Path, hãy chú ý các vị trí trùng lặp hoặc nhiều phiên bản cùng một thư viện. Thứ tự classpath có thể ảnh hưởng đến lớp nào được nạp khi có tên lớp trùng nhau.
+When combining paths, watch out for duplicate locations or multiple versions of the same library. Classpath ordering can affect which class gets loaded when duplicate class names exist.
 
-### 7.3. Tạo preset cho FileSet
+### 7.3. Creating a preset for FileSet
 
-Có thể chuyên biệt hóa FileSet để dùng chung một bộ lọc:
+You can specialize `FileSet` to share a common filter:
 
 ~~~xml
 <presetdef name="project.source.files">
@@ -366,7 +366,7 @@ Có thể chuyên biệt hóa FileSet để dùng chung một bộ lọc:
 </presetdef>
 ~~~
 
-Khi cần chọn file từ một thư mục gốc, dùng preset ở nơi chấp nhận FileSet và cung cấp thuộc tính dir:
+When selecting files from a root directory, use the preset where a `FileSet` is accepted and supply the `dir` attribute:
 
 ~~~xml
 <copy todir="build/sources">
@@ -374,13 +374,13 @@ Khi cần chọn file từ một thư mục gốc, dùng preset ở nơi chấp 
 </copy>
 ~~~
 
-Preset giữ lại các include/exclude chung, còn dir được cung cấp ở nơi gọi. Như vậy, nhiều FileSet có thể dùng cùng chính sách lọc mà vẫn quét các thư mục khác nhau.
+The preset retains the common includes/excludes, while `dir` is supplied at the call site. Thus, multiple `FileSet` instances can apply the same filtering policy while scanning different directories.
 
-## 8. Property được phân giải khi preset được sử dụng
+## 8. Properties are resolved when the preset is used
 
-Một đặc điểm quan trọng là các property reference trong thuộc tính hoặc nested text của preset được phân giải khi preset được sử dụng, không phải ngay khi khai báo định nghĩa.
+An important characteristic is that property references inside attributes or nested text of a preset are resolved when the preset is used, not immediately when the definition is declared.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="show-modes">
@@ -393,17 +393,17 @@ Ví dụ:
 </target>
 ~~~
 
-Khi project.show.mode được thực hiện, Ant phân giải ${build.mode} theo giá trị hiện có tại thời điểm sử dụng. Vì property đã được đặt thành development trước lần gọi, thông báo sẽ dùng giá trị đó.
+When `project.show.mode` executes, Ant resolves `${build.mode}` using the value present at the time of use. Because the property was set to `development` before the call, the message uses that value.
 
-Điều này hữu ích khi preset được khai báo ở cấp project nhưng các property chỉ có sẵn trong target hoặc trong build con. Có thể dùng cùng một preset trong các lần gọi khác nhau và nhận property theo ngữ cảnh lúc sử dụng.
+This is useful when a preset is declared at the project level while properties are only available inside targets or sub-builds. You can reuse the same preset across calls and pick up properties based on the context at execution time.
 
-Tuy nhiên, cần nhớ property Ant thông thường không thể thay đổi sau khi đã được thiết lập. Nếu build.mode đã được đặt trước đó, một lần khai báo property khác sẽ không thay thế nó. Việc phân giải muộn không biến property thành biến có thể gán lại.
+However, remember that regular Ant properties cannot change once set. If `build.mode` was set earlier, another `<property>` declaration will not replace it. Late resolution does not turn properties into reassignable variables.
 
-## 9. Đặt preset trong antlib và sử dụng namespace
+## 9. Placing presets in an antlib and using namespaces
 
-Khi một nhóm preset được chia sẻ giữa nhiều buildfile, có thể đóng gói định nghĩa vào Antlib. Antlib cho phép định nghĩa task, datatype và preset theo một namespace riêng.
+When a group of presets is shared across multiple build files, definitions can be packaged into an Antlib. Antlib allows defining tasks, datatypes, and presets under a dedicated namespace.
 
-Ví dụ file antlib.xml trong JAR thư viện:
+Example `antlib.xml` file inside a library JAR:
 
 ~~~xml
 <antlib>
@@ -416,7 +416,7 @@ Ví dụ file antlib.xml trong JAR thư viện:
 </antlib>
 ~~~
 
-Giả sử file nằm trong JAR ở resource `com/example/build/antlib.xml`, buildfile có thể nạp và sử dụng namespace:
+Assuming the file is located in the JAR at resource `com/example/build/antlib.xml`, a build file can load and use the namespace:
 
 ~~~xml
 <project name="sample" default="compile"
@@ -429,25 +429,25 @@ Giả sử file nằm trong JAR ở resource `com/example/build/antlib.xml`, bui
 </project>
 ~~~
 
-Namespace giúp phân biệt preset của thư viện với task cùng tên trong Ant hoặc trong các Antlib khác. Đây là cách phù hợp khi nhóm muốn chia sẻ quy ước build giữa nhiều repository.
+Namespaces distinguish the library's presets from tasks of the same name in Ant or other Antlibs. This is an appropriate approach when a team wants to share build conventions across multiple repositories.
 
-Trong một buildfile nhỏ, có thể khai báo preset trực tiếp với tên có tiền tố như project.javac. Với thư viện dùng chung, namespace tạo ranh giới rõ ràng hơn.
+In a small build file, you can declare presets directly with prefixed names such as `project.javac`. For shared libraries, namespaces provide a clearer boundary.
 
-## 10. presetdef khác macrodef, typedef và taskdef như thế nào?
+## 10. How does presetdef differ from macrodef, typedef, and taskdef?
 
-Các cơ chế này đều tạo hoặc mở rộng định nghĩa trong Ant nhưng phục vụ mục đích khác nhau.
+These mechanisms all create or extend definitions in Ant, yet serve different purposes.
 
-| Cơ chế | Dùng khi nào? | Điều nó cung cấp |
+| Mechanism | When to use | What it provides |
 |---|---|---|
-| presetdef | Muốn dùng task/datatype có sẵn với một số thuộc tính hoặc phần tử con được đặt trước | Định nghĩa mới dựa trên type hiện có |
-| macrodef | Muốn đóng gói chuỗi task thành một task macro và nhận tham số do người gọi truyền | Attribute, text, nested element và logic gồm nhiều task |
-| typedef | Muốn đăng ký một datatype do lớp Java triển khai | Tên mới cho implementation của datatype |
-| taskdef | Muốn đăng ký một task do lớp Java triển khai | Tên task mới cho implementation |
-| antlib | Muốn đóng gói nhiều định nghĩa và tài nguyên Ant thành thư viện | Namespace và tập định nghĩa có thể tái sử dụng |
+| `presetdef` | Want to use an existing task/datatype with pre-set attributes or child elements | New definition based on an existing type |
+| `macrodef` | Want to encapsulate a task sequence as a macro task accepting caller-supplied parameters | Attributes, text, nested elements, and multi-task logic |
+| `typedef` | Want to register a datatype implemented by a Java class | New name for a datatype implementation |
+| `taskdef` | Want to register a task implemented by a Java class | New task name for an implementation |
+| `antlib` | Want to package multiple Ant definitions and resources into a library | Namespace and reusable collection of definitions |
 
-### 10.1. presetdef so với macrodef
+### 10.1. presetdef vs. macrodef
 
-Dùng presetdef khi chỉ cần cấu hình sẵn một task hiện có:
+Use `presetdef` when you only need to pre-configure an existing task:
 
 ~~~xml
 <presetdef name="project.echo">
@@ -457,7 +457,7 @@ Dùng presetdef khi chỉ cần cấu hình sẵn một task hiện có:
 <project.echo message="Build started" />
 ~~~
 
-Dùng macrodef khi cần tạo một thao tác gồm nhiều task hoặc cần tham số riêng:
+Use `macrodef` when you need to create an operation consisting of multiple tasks or requiring custom parameters:
 
 ~~~xml
 <macrodef name="project.compile-and-copy">
@@ -481,11 +481,11 @@ Dùng macrodef khi cần tạo một thao tác gồm nhiều task hoặc cần t
                           dest="build/classes" />
 ~~~
 
-Macrodef cung cấp placeholder như `@{src}` và `@{dest}`. Presetdef không tạo placeholder mới như vậy; nó chỉ đặt trước thuộc tính hoặc nested element mà task nền đã hỗ trợ.
+`macrodef` provides placeholders such as `@{src}` and `@{dest}`. `presetdef` does not create new placeholders like that; it only pre-sets attributes or nested elements already supported by the underlying task.
 
-### 10.2. presetdef so với typedef
+### 10.2. presetdef vs. typedef
 
-Dùng typedef khi có lớp Java triển khai datatype mới:
+Use `typedef` when you have a Java class implementing a new datatype:
 
 ~~~xml
 <typedef name="my.resource.list"
@@ -493,7 +493,7 @@ Dùng typedef khi có lớp Java triển khai datatype mới:
         classpath="lib/custom-ant-types.jar" />
 ~~~
 
-Dùng presetdef khi đã có một datatype như Path hoặc FileSet và chỉ muốn cấu hình sẵn một số phần tử:
+Use `presetdef` when you already have a datatype such as `Path` or `FileSet` and simply want to pre-configure certain elements:
 
 ~~~xml
 <presetdef name="project.resource.path">
@@ -506,13 +506,13 @@ Dùng presetdef khi đã có một datatype như Path hoặc FileSet và chỉ m
 </presetdef>
 ~~~
 
-Không cần viết lớp Java mới cho preset này. Ant tạo định nghĩa mới từ Path hiện có.
+No new Java class is required for this preset. Ant creates the new definition from the existing `Path`.
 
-## 11. Phân chia preset theo mục đích
+## 11. Separating presets by purpose
 
-Một buildfile lớn có thể có nhiều preset. Nên đặt tên theo trách nhiệm để người đọc hiểu cấu hình được áp dụng.
+A large build file may contain many presets. Name them by responsibility so readers understand which configuration is applied.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <presetdef name="project.javac.main">
@@ -545,68 +545,67 @@ Ví dụ:
 </presetdef>
 ~~~
 
-Mỗi preset phục vụ một vai trò cụ thể:
+Each preset serves a dedicated role:
 
-- project.javac.main dành cho mã ứng dụng.
-- project.javac.test dành cho mã kiểm thử.
-- project.copy.config dành cho cấu hình.
-- project.release.zip dành cho archive phát hành.
+- `project.javac.main` is for application code.
+- `project.javac.test` is for test code.
+- `project.copy.config` is for configuration.
+- `project.release.zip` is for release archives.
 
-Nếu có một nhóm thuộc tính giống nhau ở mọi nơi, đặt nó trong preset chung. Nếu hai nhóm có chính sách khác nhau, tạo hai preset thay vì thêm nhiều ngoại lệ tại nơi gọi.
+If a group of attributes is identical everywhere, place it in a shared preset. If two groups have different policies, create two presets instead of adding many overrides at call sites.
 
-## 12. Các lỗi thường gặp
+## 12. Common errors
 
-### 12.1. Dùng tên preset trùng với task có sẵn
+### 12.1. Naming a preset the same as a built-in task
 
-Đặt preset tên javac hoặc copy có thể gây nhầm lẫn với task chuẩn. Hãy dùng tiền tố riêng như project.javac hoặc namespace Antlib để tránh va chạm và giúp người đọc nhận ra định nghĩa tùy chỉnh.
+Naming a preset `javac` or `copy` can cause confusion with standard tasks. Use a custom prefix such as `project.javac` or an Antlib namespace to avoid collisions and help readers recognize custom definitions.
 
-### 12.2. Nghĩ rằng preset tạo thêm thuộc tính tùy ý
+### 12.2. Assuming a preset introduces arbitrary new attributes
 
-Preset không tự định nghĩa attribute mới. Mọi thuộc tính truyền vào nơi gọi phải được task hoặc datatype nền hỗ trợ. Nếu cần tham số mới, hãy xem xét macrodef hoặc viết task riêng.
+A preset does not define new attributes on its own. Every attribute passed at the call site must be supported by the underlying task or datatype. If you need new parameters, consider `macrodef` or writing a custom task.
 
-### 12.3. Mong nested element được ghép theo cách không được hỗ trợ
+### 12.3. Expecting nested elements to merge in unsupported ways
 
-Preset chuyển nested element đã khai báo vào type nền. Nếu type nền chỉ nhận một classpath hoặc manifest, thêm một phần tử cùng loại ở nơi gọi có thể gây lỗi. Hãy hiểu API của task gốc trước khi đặt trước cấu hình con.
+A preset forwards declared nested elements to the underlying type. If the underlying type accepts only a single `classpath` or `manifest`, adding another element of the same kind at the call site may trigger an error. Understand the base task's API before pre-setting child configurations.
 
-### 12.4. Property chưa có giá trị tại thời điểm sử dụng
+### 12.4. Properties lacking values at usage time
 
-Nếu preset tham chiếu ${lib.dir} nhưng property chưa được thiết lập khi task được thực hiện, đường dẫn có thể không đúng như mong đợi. Khai báo hoặc nạp property trước khi gọi preset.
+If a preset references `${lib.dir}` but the property has not been set when the task runs, the path may not resolve as expected. Declare or load properties before invoking the preset.
 
-### 12.5. Dùng presetdef thay cho macrodef
+### 12.5. Using presetdef instead of macrodef
 
-Nếu cần truyền tham số tùy chỉnh, chạy nhiều task theo thứ tự hoặc có điều kiện riêng, presetdef không đủ. Macrodef phù hợp hơn vì cho phép khai báo attribute và một chuỗi task.
+If you need to pass custom parameters, execute multiple tasks in sequence, or apply custom conditions, `presetdef` is insufficient. `macrodef` is more suitable because it allows declaring attributes and a task sequence.
 
-### 12.6. Đặt quá nhiều cấu hình ẩn
+### 12.6. Hiding too much configuration
 
-Preset giúp giảm lặp lại, nhưng nếu tên quá chung và cấu hình đặt trước quá dài, người đọc khó biết một lần gọi thực sự làm gì. Đặt tên theo mục đích, giữ mỗi preset tập trung vào một quy ước và ghi chú các tác dụng đáng chú ý.
+Presets reduce repetition, but if names are overly generic and pre-set configurations are long, readers will struggle to tell what an invocation actually does. Name by purpose, keep each preset focused on one convention, and document notable effects.
 
-### 12.7. Không kiểm tra phiên bản Ant
+### 12.7. Failing to check Ant version
 
-presetdef có từ Ant 1.6. Nếu build phải chạy trên môi trường cũ hơn, cần xác nhận phiên bản tối thiểu hoặc dùng cách khai báo task trực tiếp.
+`presetdef` has been available since Ant 1.6. If builds must run on older environments, confirm the minimum version or declare tasks directly.
 
-## 13. Thực hành tốt
+## 13. Best practices
 
-- **Đặt tên theo mục đích.** Dùng project.javac.main, project.copy.resources hoặc project.compile.path thay vì tên quá chung.
-- **Chỉ preset phần cấu hình ổn định.** Để các giá trị thay đổi theo target như srcdir, destdir hoặc todir ở nơi gọi.
-- **Đặt preset gần phần khai báo build chung.** Khai báo ở cấp project hoặc đóng gói trong Antlib để nhiều target cùng dùng.
-- **Dùng property cho giá trị môi trường.** Tập trung đường dẫn, encoding và cờ build trong property thay vì ghi cứng ở nhiều preset.
-- **Tách preset theo trách nhiệm.** Biên dịch mã chính, biên dịch test, copy resource và đóng gói có thể cần các quy ước khác nhau.
-- **Cẩn thận với nested element đơn.** Không thêm classpath hoặc manifest lần thứ hai nếu task nền không hỗ trợ nhiều phần tử.
-- **Dùng preset datatype để chia sẻ cấu hình Path/FileSet.** Điều này giúp classpath và chính sách chọn file nhất quán.
-- **Dùng macrodef cho logic có tham số.** Không ép presetdef làm nhiệm vụ của macro.
-- **Dùng namespace khi chia sẻ giữa repository.** Antlib namespace giúp tránh trùng tên và làm rõ nguồn định nghĩa.
-- **Ghi rõ phiên bản Ant tối thiểu.** presetdef có từ Ant 1.6; các task nền vẫn phải tương thích với phiên bản Ant/JDK của môi trường.
+- **Name by purpose.** Use `project.javac.main`, `project.copy.resources`, or `project.compile.path` rather than overly generic names.
+- **Pre-set only stable configuration.** Leave target-specific values such as `srcdir`, `destdir`, or `todir` to the call site.
+- **Place presets near shared build declarations.** Declare at the project level or package in an Antlib for reuse across targets.
+- **Use properties for environment values.** Centralize paths, encodings, and build flags in properties instead of hard-coding them across presets.
+- **Separate presets by responsibility.** Main compilation, test compilation, resource copying, and packaging may require different conventions.
+- **Be careful with singular nested elements.** Do not add a second `classpath` or `manifest` if the underlying task does not support multiple elements.
+- **Use preset datatypes to share Path/FileSet configuration.** This keeps classpaths and file-selection policies consistent.
+- **Use macrodef for parameterized logic.** Do not force `presetdef` to perform a macro's job.
+- **Use namespaces when sharing across repositories.** Antlib namespaces prevent name collisions and clarify definition origins.
+- **Document minimum Ant version.** `presetdef` requires Ant 1.6+; underlying tasks must still match the environment's Ant/JDK versions.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`presetdef` tạo một định nghĩa mới dựa trên task hoặc datatype hiện có và đặt trước thuộc tính, nested element hoặc nội dung được hỗ trợ. Khi gọi preset, các giá trị mặc định được áp dụng; thuộc tính được truyền trực tiếp tại nơi gọi có thể ghi đè giá trị preset. Các property reference bên trong preset được phân giải khi preset được sử dụng.
+`presetdef` creates a new definition based on an existing task or datatype and pre-sets supported attributes, nested elements, or content. When a preset is invoked, the default values are applied; attributes passed directly at the call site can override the preset values. Property references inside a preset are resolved when the preset is used.
 
-Có thể dùng presetdef để chuẩn hóa javac, copy, zip hoặc datatype như Path và FileSet. Điều này giảm lặp lại và giữ cấu hình nhất quán giữa các target. Khi cần thêm tham số tùy ý hoặc đóng gói chuỗi task có logic, hãy dùng macrodef; khi cần đăng ký implementation Java mới, hãy dùng typedef hoặc taskdef. Chọn đúng cơ chế giúp buildfile dễ đọc, dễ chia sẻ và dễ bảo trì.
+You can use `presetdef` to standardize `javac`, `copy`, `zip`, or datatypes such as `Path` and `FileSet`. This reduces duplication and keeps configurations consistent across targets. When you need arbitrary parameters or need to encapsulate a task sequence with logic, use `macrodef`; when registering a new Java implementation, use `typedef` or `taskdef`. Choosing the right mechanism makes build files easier to read, share, and maintain.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant PresetDef Task](https://ant.apache.org/manual/Tasks/presetdef.html)
 - [Apache Ant MacroDef Task](https://ant.apache.org/manual/Tasks/macrodef.html)
 - [Apache Ant Typedef Task](https://ant.apache.org/manual/Tasks/typedef.html)
 - [Apache Ant Task Overview](https://ant.apache.org/manual/tasksoverview.html)
-

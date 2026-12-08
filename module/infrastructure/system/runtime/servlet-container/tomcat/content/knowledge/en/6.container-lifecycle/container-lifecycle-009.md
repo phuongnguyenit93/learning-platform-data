@@ -1,228 +1,228 @@
-# Thời hạn dừng và tác vụ không chịu kết thúc
+# Shutdown Timeouts and Tasks That Refuse to Terminate
 
-Một lần dừng Tomcat thành công cần nhiều hơn việc gửi lệnh shutdown. Tomcat phải ngừng nhận traffic mới, cho request đang chạy có cơ hội hoàn tất, dừng từng ứng dụng web, giải phóng tài nguyên và kết thúc JVM. Trong khi đó, hệ điều hành hoặc nền tảng triển khai thường đặt một giới hạn thời gian riêng; nếu tiến trình chưa dừng trước hạn, nó có thể bị kết thúc cưỡng bức.
+A successful Tomcat stop requires more than sending a shutdown command. Tomcat must stop accepting new traffic, allow in-flight requests a chance to finish, stop each web application, release resources, and terminate the JVM. Meanwhile, the operating system or deployment platform typically enforces its own time limit; if the process has not exited before that deadline, it may be forcefully terminated.
 
-Sự cố thường xuất hiện khi request bị kẹt ở database hoặc dịch vụ ngoài, tác vụ nền không nhận tín hiệu interrupt, servlet không giải phóng executor, hoặc thời hạn của systemd/Kubernetes ngắn hơn thời gian ứng dụng cần để dọn dẹp. Bài học này giải thích các giai đoạn shutdown, cách phân biệt những loại timeout, cách thiết kế tác vụ có thể dừng và cách điều tra một Tomcat không chịu kết thúc.
+Incidents often occur when requests hang on databases or external services, background tasks ignore interrupt signals, servlets fail to release executors, or systemd/Kubernetes timeouts are shorter than the time the application needs for cleanup. This lesson explains shutdown phases, how to distinguish timeout layers, how to design stoppable tasks, and how to investigate a Tomcat instance that refuses to exit.
 
-## 1. Dừng Tomcat là một chuỗi lifecycle
+## 1. Stopping Tomcat Is a Lifecycle Chain
 
-Tomcat quản lý vòng đời bằng các thành phần Catalina. Server, Service, Engine, Host, Context và Wrapper đều có trạng thái và callback lifecycle. Khi dừng một instance, các thành phần được chuyển từ trạng thái đang chạy sang dừng và giải phóng tài nguyên theo quan hệ cha-con.
+Tomcat manages lifecycles through Catalina components. Server, Service, Engine, Host, Context, and Wrapper all have lifecycle states and callbacks. When stopping an instance, components transition from running to stopped and release resources along parent-child relationships.
 
-Một chuỗi shutdown ở mức khái niệm:
+A conceptual shutdown sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu dừng"] --> B["Đánh dấu instance không nhận traffic mới"]
-    B --> C["Drain request và kết nối đang hoạt động"]
-    C --> D["Dừng Server / Service / Connector"]
-    D --> E["Dừng Host và từng Context"]
-    E --> F["Dừng Filter, Servlet, Listener và resource ứng dụng"]
-    F --> G["Dừng Executor, thread và tài nguyên nền"]
-    G --> H["Đóng JVM"]
-    H --> I["Tiến trình thoát"]
+    A["Receive stop request"] --> B["Mark instance ineligible for new traffic"]
+    B --> C["Drain active requests and connections"]
+    C --> D["Stop Server / Service / Connector"]
+    D --> E["Stop Host and each Context"]
+    E --> F["Stop Filters, Servlets, Listeners, and app resources"]
+    F --> G["Stop Executors, threads, and background resources"]
+    G --> H["Close JVM"]
+    H --> I["Process exits"]
 ~~~
 
-Thứ tự chi tiết giữa các thành phần nội bộ có thể khác theo phiên bản và cách cấu hình. Điều quan trọng là shutdown phải hoàn tất ở cả hai lớp: container Tomcat dừng các thành phần do nó quản lý, còn ứng dụng phải dừng những thread, executor, client và tài nguyên do ứng dụng tạo ra.
+Exact ordering among internal components varies by version and configuration. What matters is that shutdown completes at both layers: the Tomcat container stops components it manages, while the application stops threads, executors, clients, and resources it created.
 
-### 1.1. Những trạng thái lifecycle thường gặp
+### 1.1. Common Lifecycle States
 
-Tomcat dùng lifecycle state để thể hiện một thành phần đã khởi tạo, đang khởi động, đang chạy hay đang dừng. Có thể hiểu theo các giai đoạn:
+Tomcat uses lifecycle states to represent whether a component is initialized, starting, running, or stopping. They can be understood in stages:
 
-- **NEW / INITIALIZING / INITIALIZED:** đối tượng được tạo và chuẩn bị cấu hình.
-- **STARTING / STARTED:** thành phần đang khởi động hoặc đã sẵn sàng.
-- **STOPPING / STOPPED:** thành phần đang giải phóng tài nguyên hoặc đã dừng.
-- **DESTROYING / DESTROYED:** thành phần được tháo bỏ và giải phóng.
-- **FAILED:** lifecycle gặp lỗi và không thể hoàn tất chuyển trạng thái bình thường.
+- **NEW / INITIALIZING / INITIALIZED:** object created and configuration prepared.
+- **STARTING / STARTED:** component is starting or ready.
+- **STOPPING / STOPPED:** component is releasing resources or has stopped.
+- **DESTROYING / DESTROYED:** component is dismantled and released.
+- **FAILED:** lifecycle encountered an error and could not finish normal state transitions.
 
-Đây là trạng thái của từng thành phần. Một Context có thể dừng hoặc lỗi trong khi JVM Tomcat vẫn còn sống và các Context khác vẫn phục vụ. Ngược lại, khi JVM bị kill, mọi thành phần trong instance đều mất cơ hội hoàn tất cleanup.
+These are per-component states. A single Context can stop or fail while the Tomcat JVM stays alive and other Contexts keep serving. Conversely, when the JVM is killed, every component in the instance loses the chance to finish cleanup.
 
-### 1.2. Lệnh shutdown và thời hạn shutdown là hai việc khác nhau
+### 1.2. Shutdown Command and Shutdown Deadline Are Two Separate Things
 
-Trong **server.xml**, phần tử Server có thể khai báo cổng và chuỗi lệnh shutdown:
+In **server.xml**, the Server element can declare a shutdown port and command string:
 
 ~~~xml
 <Server
     port="8105"
     shutdown="SHUTDOWN"
     address="127.0.0.1">
-    <!-- Service, Connector và Engine -->
+    <!-- Service, Connector, and Engine -->
 </Server>
 ~~~
 
-Lệnh **catalina.sh stop** trên Linux/macOS hoặc **catalina.bat stop** trên Windows có thể dùng cơ chế shutdown của instance để yêu cầu Tomcat dừng. Cổng shutdown chỉ là kênh gửi yêu cầu bắt đầu dừng; nó không quy định ứng dụng có bao nhiêu giây để hoàn tất.
+Running **catalina.sh stop** on Linux/macOS or **catalina.bat stop** on Windows can use the instance's shutdown mechanism to instruct Tomcat to stop. The shutdown port is only the channel for sending the stop initiation request; it does not dictate how many seconds the application has to finish.
 
-Có thể tắt shutdown port bằng **port="-1"** và để service manager gửi tín hiệu dừng tiến trình. Khi chọn cách này, cần xác minh cơ chế quản lý tiến trình và shutdown hook của JVM được cấu hình đúng.
+You can disable the shutdown port with **port="-1"** and let the service manager send a termination signal to the process. When choosing this approach, verify that process management and JVM shutdown hooks are properly configured.
 
-Nếu giữ shutdown port, hãy giới hạn nó ở loopback hoặc mạng quản trị được bảo vệ. Không công khai cổng shutdown ra Internet vì người có thể gửi đúng lệnh sẽ có khả năng yêu cầu dừng instance.
+If keeping the shutdown port, restrict it to loopback or a protected administrative network. Never expose the shutdown port to the Internet, because anyone who can send the matching command can instruct the instance to stop.
 
-## 2. Shutdown graceful và shutdown cưỡng bức
+## 2. Graceful Shutdown vs. Forceful Shutdown
 
-### 2.1. Graceful shutdown
+### 2.1. Graceful Shutdown
 
-Graceful shutdown là quy trình cho phép hệ thống hoàn tất công việc đang xử lý trước khi kết thúc. Với một Tomcat đứng sau load balancer, quy trình thường bắt đầu từ lớp ingress:
+Graceful shutdown is a procedure allowing the system to finish in-flight work before exiting. For Tomcat behind a load balancer, the flow usually starts at ingress:
 
-1. Đánh dấu node không còn readiness hoặc đưa node ra khỏi pool nhận traffic.
-2. Dừng việc gửi request mới đến node; dùng cơ chế connection draining của load balancer nếu có.
-3. Chờ request đang chạy hoàn tất trong thời hạn đã định.
-4. Gửi lệnh dừng Tomcat.
-5. Để Context và các thành phần ứng dụng giải phóng tài nguyên.
-6. Xác minh JVM đã thoát và log shutdown không có lỗi.
+1. Mark the node unready or remove it from the traffic-receiving pool.
+2. Stop sending new requests to the node; use the load balancer's connection draining if supported.
+3. Wait for running requests to complete within the configured deadline.
+4. Send the stop command to Tomcat.
+5. Allow Contexts and application components to release resources.
+6. Verify the JVM exited and shutdown logs show no errors.
 
-Chỉ xóa node khỏi danh sách backend không nhất thiết đóng các kết nối keep-alive, WebSocket hoặc request đang xử lý. Cần hiểu hành vi drain của proxy/load balancer và chính sách connection timeout.
+Merely removing a node from the backend list does not necessarily close existing keep-alive connections, WebSockets, or running requests. Understand proxy/load balancer drain behavior and connection timeout policies.
 
-### 2.2. Shutdown cưỡng bức
+### 2.2. Forceful Shutdown
 
-Shutdown cưỡng bức xảy ra khi tiến trình bị kết thúc trước khi lifecycle cleanup hoàn tất, ví dụ:
+Forceful shutdown happens when the process is terminated before lifecycle cleanup completes—for example:
 
-- systemd hết **TimeoutStopSec** và gửi tín hiệu kill cuối cùng.
-- Kubernetes hết **terminationGracePeriodSeconds** và kết thúc container.
-- Người vận hành gửi **SIGKILL** hoặc dùng thao tác Force Stop.
-- Máy chủ bị reboot hoặc mất điện.
+- systemd hits **TimeoutStopSec** and sends the final kill signal.
+- Kubernetes hits **terminationGracePeriodSeconds** and terminates the container.
+- An operator sends **SIGKILL** or uses Force Stop.
+- The host reboots or loses power.
 
-Khi JVM nhận SIGKILL, Java shutdown hook không được chạy. Tomcat không thể bảo đảm **Servlet.destroy()**, **ServletContextListener.contextDestroyed()** hay các bước đóng resource được thực hiện.
+When the JVM receives SIGKILL, Java shutdown hooks do not run. Tomcat cannot guarantee **Servlet.destroy()**, **ServletContextListener.contextDestroyed()**, or resource closure steps execute.
 
-Shutdown cưỡng bức có thể làm mất request đang xử lý, dữ liệu chưa ghi xong, tác vụ nền và trạng thái session chưa được lưu. Vì vậy đây nên là giới hạn cuối cùng để bảo vệ máy chủ, không phải phương pháp dừng thường ngày.
+Forceful shutdown can lose in-flight requests, unflushed writes, background tasks, and unsaved session state. It should therefore be a last-resort safeguard for protecting the host, not a routine stop method.
 
-### 2.3. SIGTERM và SIGKILL
+### 2.3. SIGTERM and SIGKILL
 
-Trên hệ điều hành Unix-like:
+On Unix-like operating systems:
 
-- **SIGTERM** yêu cầu tiến trình kết thúc. JVM có cơ hội chạy shutdown hook, và Tomcat có thể thực hiện lifecycle stop nếu được khởi chạy đúng cách.
-- **SIGKILL** kết thúc tiến trình ngay lập tức; không thể bắt hoặc xử lý tín hiệu này trong ứng dụng.
+- **SIGTERM** asks the process to terminate. The JVM gets a chance to run shutdown hooks, and Tomcat can perform lifecycle stop if launched properly.
+- **SIGKILL** terminates the process immediately; the application cannot catch or handle this signal.
 
-Không nên dùng **kill -9** như bước đầu tiên khi Tomcat dừng chậm. Hãy kiểm tra thread dump, log và nguyên nhân chờ trước khi quyết định kết thúc cưỡng bức.
+Do not reach for **kill -9** as the first step when Tomcat stops slowly. Collect thread dumps, logs, and wait causes before deciding on forceful termination.
 
-## 3. Có nhiều loại timeout trong một lần dừng
+## 3. Multiple Timeout Types Exist in One Shutdown
 
-Một trong những nguyên nhân phổ biến của shutdown lỗi là dùng một giá trị timeout cho nhiều lớp khác nhau. Mỗi timeout bảo vệ một giai đoạn và có chủ thể quản lý riêng.
+One common cause of failed shutdowns is conflating a single timeout value across multiple layers. Each timeout protects a distinct stage and has its own owner.
 
-| Timeout | Lớp quản lý | Ý nghĩa |
+| Timeout | Managing Layer | Meaning |
 |---|---|---|
-| Request deadline | Ứng dụng, HTTP client hoặc gateway | Giới hạn thời gian một request hoặc một lời gọi downstream |
-| Async request timeout | Servlet API | Giới hạn thời gian xử lý bất đồng bộ của một request |
-| Connection/query timeout | JDBC driver, database hoặc client mạng | Giới hạn thời gian chờ kết nối, đọc dữ liệu hoặc thực thi query |
-| Drain timeout | Load balancer / ingress | Thời gian chờ request và connection đang hoạt động trước khi loại node |
-| Servlet unload wait | Tomcat Context/Wrapper | Thời gian container chờ servlet đang xử lý request trước khi unload |
-| Application cleanup timeout | Ứng dụng | Thời gian dành cho listener, executor và resource tự quản lý |
-| Process stop timeout | systemd, Windows Service hoặc runtime | Thời gian nền tảng chờ tiến trình tự thoát trước khi kill |
-| Container termination grace period | Docker/Kubernetes hoặc orchestrator | Cửa sổ tổng thể cho pre-stop, tín hiệu dừng và graceful exit |
+| Request deadline | Application, HTTP client, or gateway | Limits duration of a request or downstream call |
+| Async request timeout | Servlet API | Limits asynchronous processing duration of a request |
+| Connection/query timeout | JDBC driver, database, or network client | Limits time waiting to connect, read data, or execute a query |
+| Drain timeout | Load balancer / ingress | Wait time for active requests and connections before removing node |
+| Servlet unload wait | Tomcat Context/Wrapper | Time container waits for servlets processing requests before unloading |
+| Application cleanup timeout | Application | Time allotted to listeners, executors, and self-managed resources |
+| Process stop timeout | systemd, Windows Service, or runtime | Time platform waits for process self-exit before killing |
+| Container termination grace period | Docker/Kubernetes or orchestrator | Overall window for pre-stop, stop signal, and graceful exit |
 
-Các timeout này không thay thế nhau. Ví dụ, tăng **TimeoutStopSec** không khiến một JDBC query tự kết thúc; nó chỉ cho tiến trình thêm thời gian để chờ. Ngược lại, đặt request timeout ngắn không bảo đảm một executor nền sẽ dừng nếu tác vụ không kiểm tra interrupt.
+These timeouts do not substitute for one another. For instance, increasing **TimeoutStopSec** does not make a JDBC query finish on its own; it merely gives the process longer to wait. Conversely, setting a short request timeout does not ensure a background executor stops if tasks never check for interrupts.
 
-### 3.1. Timeout của request và lời gọi downstream
+### 3.1. Request and Downstream Call Timeouts
 
-Một request có thể giữ worker thread trong lúc chờ database, HTTP service, file system hoặc lock. Nếu không đặt deadline, request có thể kéo dài rất lâu và làm shutdown phải chờ.
+A request can hold a worker thread while waiting on a database, HTTP service, filesystem, or lock. Without deadlines, requests can run indefinitely and stall shutdown.
 
-Cần đặt giới hạn ở đúng nơi:
+Configure limits in the right places:
 
-- HTTP client: connect timeout, response/read timeout và deadline tổng.
-- JDBC: connection acquisition timeout, query timeout và network/socket timeout theo driver.
-- Database: statement timeout hoặc giới hạn truy vấn phù hợp.
-- Lock: dùng timed wait hoặc cơ chế có thể hủy khi thiết kế cho phép.
-- Request tổng thể: deadline ở gateway hoặc tầng ứng dụng.
+- HTTP client: connect timeout, response/read timeout, and overall deadline.
+- JDBC: connection acquisition timeout, query timeout, and driver network/socket timeout.
+- Database: statement timeout or appropriate query limits.
+- Locks: use timed waits or cancelable mechanisms where design allows.
+- Overall request: deadline at the gateway or application layer.
 
-Timeout ở từng lời gọi nên nằm trong ngân sách tổng của request. Không đặt timeout riêng lẻ quá lớn khiến tổng thời gian có thể vượt thời hạn drain.
+Individual call timeouts should fit within the overall request budget. Do not set single timeouts so large that total duration exceeds the drain window.
 
-### 3.2. Async request timeout
+### 3.2. Async Request Timeout
 
-Servlet hỗ trợ asynchronous processing thông qua **AsyncContext**. Ứng dụng có thể đặt thời hạn cho request bằng **AsyncContext.setTimeout(...)** và xử lý callback timeout bằng **AsyncListener**.
+Servlets support asynchronous processing via **AsyncContext**. Applications can set a request deadline using **AsyncContext.setTimeout(...)** and handle timeout callbacks via **AsyncListener**.
 
-Async timeout là giới hạn của request bất đồng bộ. Nó không tự động dừng mọi tác vụ nền mà ứng dụng đã khởi tạo. Khi timeout xảy ra, ứng dụng vẫn cần hoàn tất hoặc dispatch request đúng cách, hủy công việc không còn cần thiết và đóng resource liên quan.
+An async timeout bounds the asynchronous request itself. It does not automatically stop background tasks the application spawned. When a timeout fires, the application still must complete or dispatch the request properly, cancel unneeded work, and close related resources.
 
-Không nên giữ một AsyncContext vô thời hạn nếu client đã ngắt kết nối hoặc kết quả không còn cần thiết.
+Never hold an AsyncContext open indefinitely if the client disconnected or the result is no longer needed.
 
-### 3.3. Thời gian chờ unload servlet
+### 3.3. Servlet Unload Wait Time
 
-Trong lúc Context dừng, Tomcat phải xử lý servlet instance đang phục vụ request. Một số cấu hình/phiên bản có thuộc tính **unloadDelay** để giới hạn thời gian container chờ servlet hoàn tất trước khi unload.
+While stopping a Context, Tomcat must handle servlet instances currently serving requests. Certain configurations/versions provide an **unloadDelay** attribute bounding how long the container waits for servlets to finish before unloading.
 
-Đây là thời gian chờ ở cấp servlet, không phải timeout tổng cho cả JVM. Nó không thể buộc một thread đang kẹt trong native call, I/O không timeout hoặc deadlock phải kết thúc. Hãy đối chiếu ý nghĩa và phạm vi thuộc tính với tài liệu của phiên bản Tomcat đang chạy trước khi điều chỉnh.
+This is a servlet-level wait, not an overall timeout for the entire JVM. It cannot force a thread stuck in a native call, untimed I/O, or deadlock to exit. Check exact attribute semantics and scope in the documentation for your running Tomcat version before tuning.
 
-Nếu đặt thời gian chờ quá ngắn, request hợp lệ có thể bị gián đoạn. Nếu đặt quá dài, Context có thể mất nhiều thời gian dừng và đẩy toàn bộ quy trình vượt quá giới hạn của service manager.
+If set too short, legitimate requests may be disrupted. If set too long, Context can take excessive time to stop and push the whole procedure past the service manager's limit.
 
-### 3.4. Timeout của service manager và container runtime
+### 3.4. Service Manager and Container Runtime Timeouts
 
-Đối với systemd, **TimeoutStopSec** là thời gian service manager chờ thao tác stop. Nếu hết hạn mà tiến trình vẫn còn, systemd có thể gửi tín hiệu kết thúc cưỡng bức theo cấu hình như **SendSIGKILL** và **KillMode**.
+For systemd, **TimeoutStopSec** is how long the service manager waits for stop. If it expires while the process remains alive, systemd can send a forceful kill signal according to settings such as **SendSIGKILL** and **KillMode**.
 
-Với Kubernetes, **terminationGracePeriodSeconds** là cửa sổ để pod dừng. **preStop** hook, thời gian drain và quá trình xử lý SIGTERM đều tiêu thụ ngân sách này. Hết thời hạn, runtime có thể gửi SIGKILL đến tiến trình còn sống.
+For Kubernetes, **terminationGracePeriodSeconds** is the Pod's shutdown window. The **preStop** hook, drain window, and SIGTERM handling all consume this budget. Once expired, the runtime can send SIGKILL to surviving processes.
 
-Các giá trị phải được thiết kế cùng nhau. Nếu ứng dụng cần 40 giây cleanup nhưng nền tảng chỉ cho 20 giây, cleanup sẽ bị cắt giữa chừng dù Tomcat hoạt động đúng.
+Values must be designed together. If the application needs 40 seconds for cleanup while the platform grants only 20 seconds, cleanup will be cut short even though Tomcat functioned properly.
 
-## 4. Tính ngân sách thời gian dừng
+## 4. Calculating a Shutdown Time Budget
 
-Hãy thiết kế thời hạn từ trong ra ngoài. Một mô hình tham khảo:
+Design deadlines from the inside out. A reference model:
 
 ~~~text
-Tổng thời gian dừng
-  >= thời gian drain traffic
-   + thời gian request còn lại
-   + thời gian cleanup của Context
-   + thời gian dừng executor và resource
-   + thời gian JVM thoát
-   + khoảng dự phòng
+Total stop duration
+  >= traffic drain duration
+   + remaining request duration
+   + Context cleanup duration
+   + executor and resource stop duration
+   + JVM exit duration
+   + safety buffer
 ~~~
 
-Các giai đoạn có thể chồng lấn một phần trong triển khai cụ thể, nhưng không nên dựa vào điều đó để đặt timeout sát nút. Hãy đo thời gian thực tế dưới tải và trong tình huống downstream chậm.
+Stages may overlap partially in concrete implementations, but do not rely on overlap to set tight timeouts. Measure real durations under load and when downstreams are slow.
 
-Ví dụ ngân sách minh họa:
+Illustrative budget example:
 
-| Giai đoạn | Ngân sách thử nghiệm |
+| Phase | Trial Budget |
 |---|---:|
-| Drain request mới và connection | 15 giây |
-| Request đang xử lý hoàn tất | 20 giây |
-| Context listener và resource cleanup | 10 giây |
-| Executor và JVM exit | 5 giây |
-| Khoảng dự phòng | 10 giây |
-| Tổng thời gian dự kiến | 60 giây |
+| Drain new requests and connections | 15 seconds |
+| In-flight requests complete | 20 seconds |
+| Context listeners and resource cleanup | 10 seconds |
+| Executors and JVM exit | 5 seconds |
+| Safety buffer | 10 seconds |
+| Total expected duration | 60 seconds |
 
-Đây không phải cấu hình khuyến nghị chung. Mỗi hệ thống phải đo theo latency, loại tác vụ, số Context, thời gian đóng connection và SLA thực tế.
+This is not a universal recommendation. Each system must measure against real latencies, task types, Context counts, connection close times, and SLAs.
 
-Nguyên tắc là thời hạn ở lớp ngoài phải lớn hơn thời hạn của các bước bên trong:
+The principle is that outer-layer deadlines must exceed inner-step deadlines:
 
-- Request deadline phải kết thúc trước khi hết drain window.
-- Cleanup của Context phải có đủ thời gian trước khi Tomcat được yêu cầu thoát.
-- Thời hạn của Tomcat stop phải nằm trong **TimeoutStopSec** hoặc termination grace period.
-- Orchestrator phải dành thêm khoảng dự phòng để ghi log, kết thúc JVM và xử lý sai lệch.
+- Request deadlines must finish before the drain window expires.
+- Context cleanup needs enough time before Tomcat is expected to exit.
+- Tomcat stop duration must fit inside **TimeoutStopSec** or the termination grace period.
+- The orchestrator needs extra buffer for logging, JVM exit, and variance.
 
-## 5. Vì sao một tác vụ không chịu kết thúc?
+## 5. Why Does a Task Refuse to Terminate?
 
-Tomcat có thể đã yêu cầu ứng dụng dừng nhưng một hoặc nhiều thread vẫn còn hoạt động. Các nguyên nhân thường gặp:
+Tomcat may instruct the application to stop while one or more threads remain active. Common causes:
 
-| Nguyên nhân | Biểu hiện | Vì sao shutdown bị giữ lại |
+| Cause | Symptom | Why Shutdown Is Held Up |
 |---|---|---|
-| Request chờ database | Stack trace của thread đang nằm trong JDBC hoặc socket I/O; trạng thái có thể là RUNNABLE hoặc trạng thái chờ | Worker thread chưa hoàn tất |
-| HTTP call không timeout | Stack trace nằm trong client I/O | Lời gọi downstream không trả kết quả |
-| Deadlock | Hai hoặc nhiều thread chờ lock của nhau | Không thread nào tiến tiếp |
-| Executor không shutdown | Thread pool vẫn có worker sống | Non-daemon thread có thể giữ JVM |
-| Scheduled task chạy vô hạn | Một task tiếp tục lặp sau khi Context dừng | Không có cờ dừng hoặc interrupt handling |
-| Timer hoặc thread tự tạo | Thread còn sống sau contextDestroyed() | Ứng dụng không giữ handle để dừng |
-| Async request không hoàn tất | AsyncContext không complete/dispatch | Request vẫn tồn tại sau timeout hoặc callback |
-| Shutdown hook bị kẹt | JVM đã bắt đầu shutdown nhưng không thoát | Hook đang chờ I/O, lock hoặc task khác |
-| Cleanup chờ vô hạn | destroy() hoặc listener block | Container không thể hoàn tất lifecycle |
-| ThreadLocal/static reference | Classloader cũ còn được giữ | Context reload gây rò rỉ classloader và tài nguyên |
+| Request waiting on database | Thread stack trace sits inside JDBC or socket I/O; state may be RUNNABLE or waiting | Worker thread has not finished |
+| Untimed HTTP call | Stack trace sits inside client I/O | Downstream call returns no response |
+| Deadlock | Two or more threads wait on each other's locks | Neither thread can progress |
+| Executor not shut down | Thread pool still has live workers | Non-daemon threads can keep JVM alive |
+| Infinite scheduled task | A task keeps repeating after Context stops | No stop flag or interrupt handling |
+| Custom Timer or thread | Thread still alive after contextDestroyed() | Application retained no handle to stop it |
+| Uncompleted async request | AsyncContext never completed/dispatched | Request lingers past timeout or callback |
+| Stuck shutdown hook | JVM started shutdown yet does not exit | Hook waits on I/O, lock, or another task |
+| Unbounded cleanup wait | destroy() or listener blocks | Container cannot complete lifecycle |
+| ThreadLocal/static reference | Old classloader remains retained | Context reload leaks classloader and resources |
 
-### 5.1. Thread daemon không phải giải pháp cleanup
+### 5.1. Daemon Threads Are Not a Cleanup Solution
 
-Thread daemon không giữ JVM sống khi các non-daemon thread đã kết thúc. Tuy nhiên, daemon thread có thể bị dừng đột ngột khi JVM thoát, nên dữ liệu hoặc resource nó đang xử lý có thể bị bỏ dở.
+Daemon threads do not keep the JVM alive once non-daemon threads finish. However, daemon threads can be abruptly terminated as the JVM exits, leaving data or resources they were processing in an incomplete state.
 
-Không biến mọi worker thành daemon chỉ để Tomcat thoát nhanh. Hãy xác định công việc có cần hoàn tất hay không, quản lý vòng đời rõ ràng và có cơ chế hủy phù hợp.
+Do not turn every worker into a daemon just to make Tomcat exit quickly. Decide whether work must complete, manage lifecycles explicitly, and provide proper cancellation.
 
-### 5.2. Interrupt không phải lệnh kill thread
+### 5.2. Interrupt Is Not a Thread Kill Command
 
-**Thread.interrupt()** gửi tín hiệu yêu cầu thread dừng. Thread phải hợp tác bằng cách kiểm tra trạng thái interrupt hoặc xử lý **InterruptedException**.
+**Thread.interrupt()** sends a signal asking a thread to stop. The thread must cooperate by checking its interrupt flag or handling **InterruptedException**.
 
-Interrupt có thể đánh thức một số thao tác chờ có khả năng interruptible, nhưng không bảo đảm kết thúc mọi native call, I/O không timeout, deadlock hoặc đoạn mã bỏ qua interrupt.
+Interrupts can wake certain interruptible waits, but they cannot guarantee terminating native calls, untimed I/O, deadlocks, or code that ignores interrupts.
 
-**ExecutorService.shutdownNow()** thường yêu cầu các task đang chạy dừng bằng interrupt và trả về các task chưa bắt đầu. Nó không giết cưỡng bức thread đang chạy.
+**ExecutorService.shutdownNow()** typically attempts to stop running tasks via interrupt and returns tasks that had not started. It does not forcefully kill running threads.
 
-Không dùng **Thread.stop()** để kết thúc task. Cách này có thể làm object ở trạng thái không nhất quán và gây lỗi dữ liệu.
+Never use **Thread.stop()** to terminate tasks. It can leave objects in inconsistent states and corrupt data.
 
-## 6. Thiết kế tác vụ nền có thể dừng
+## 6. Designing Stoppable Background Tasks
 
-### 6.1. Sở hữu vòng đời executor
+### 6.1. Own the Executor Lifecycle
 
-Mọi executor, scheduler hoặc thread do ứng dụng tạo phải có nơi sở hữu rõ ràng. Nếu vòng đời của tác vụ gắn với web application, hãy khởi tạo khi Context start và dừng khi Context stop, thường thông qua **ServletContextListener**.
+Every executor, scheduler, or thread created by the application must have clear ownership. If a task's lifecycle is tied to the web application, initialize it on Context start and stop it on Context stop, typically via **ServletContextListener**.
 
-Ví dụ listener quản lý executor:
+Example listener managing an executor:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -281,13 +281,13 @@ public class WorkerLifecycleListener implements ServletContextListener {
 }
 ~~~
 
-Ví dụ này minh họa cách quản lý executor có queue giới hạn. Trong ứng dụng thực tế, cần thêm thread naming, metrics, logging và chính sách xử lý task bị từ chối phù hợp. **shutdownNow()** chỉ gửi yêu cầu interrupt; task phải hợp tác để dừng.
+This example illustrates managing an executor with a bounded queue. In real applications, add thread naming, metrics, logging, and an appropriate rejected execution policy. **shutdownNow()** only sends interrupt requests; tasks must cooperate to stop.
 
-Nếu executor do framework hoặc container quản lý, hãy dùng lifecycle integration của framework thay vì tự tạo thêm pool không có chủ sở hữu.
+If an executor is managed by a framework or the container, use the framework's lifecycle integration rather than creating another unowned pool.
 
-### 6.2. Viết task có thể nhận interrupt
+### 6.2. Write Interrupt-Aware Tasks
 
-Một worker dài hạn nên kiểm tra cờ interrupt và thoát có trật tự:
+A long-running worker should check the interrupt flag and exit cleanly:
 
 ~~~java
 public void runWorker() {
@@ -304,91 +304,91 @@ public void runWorker() {
 }
 ~~~
 
-Không nuốt **InterruptedException** rồi tiếp tục vòng lặp như chưa có gì xảy ra. Nếu cần hoàn tất một bước cleanup ngắn, hãy làm trong **finally** và giới hạn thời gian.
+Never swallow **InterruptedException** and continue looping as if nothing happened. If a brief cleanup step is required, execute it in **finally** with a bounded timeout.
 
-Với task đang gọi dịch vụ ngoài, phải cấu hình timeout cho client. Interrupt có thể không hủy được mọi lời gọi mạng; deadline ở client mới là hàng rào bổ sung để task thoát.
+For tasks calling external services, configure client timeouts. Interrupts may not cancel every network call; client deadlines serve as the additional safeguard allowing the task to exit.
 
-### 6.3. Không tạo thread tùy tiện trong request
+### 6.3. Avoid Ad-Hoc Thread Creation During Requests
 
-Các pattern dễ gây rò rỉ:
+Patterns prone to leaks:
 
-- Mỗi request tự tạo một thread và không giữ tham chiếu để quản lý.
-- Mỗi lần gọi endpoint lại tạo một ScheduledExecutorService mới.
-- Dùng Timer nhưng không gọi cancel().
-- Tạo thread trong static initializer và không có lifecycle stop.
-- Đăng ký callback hoặc listener toàn cục giữ tham chiếu đến classloader của ứng dụng.
+- Spawning a new thread per request without keeping a managed reference.
+- Creating a new ScheduledExecutorService on every endpoint call.
+- Using Timer without calling cancel().
+- Creating threads in static initializers without lifecycle shutdown.
+- Registering global callbacks or listeners that retain references to the application's classloader.
 
-Hãy dùng executor có giới hạn, quản lý tập trung và gắn vòng đời với Context hoặc một dịch vụ bên ngoài Tomcat nếu công việc cần tồn tại độc lập với ứng dụng web.
+Use bounded, centrally managed executors tied to the Context lifecycle—or an external service outside Tomcat if work must outlive the web application.
 
-### 6.4. Cleanup phải hữu hạn và có thể lặp lại an toàn
+### 6.4. Cleanup Must Be Bounded and Safely Repeatable
 
-Các phương thức **destroy()** và **contextDestroyed()** nên:
+**destroy()** and **contextDestroyed()** methods should:
 
-- Ngừng nhận công việc mới.
-- Yêu cầu task đang chạy hoàn tất hoặc hủy.
-- Đóng client, connection, scheduler và resource do ứng dụng sở hữu.
-- Chờ trong một thời hạn hữu hạn.
-- Ghi log nếu task không kết thúc.
-- Có thể được gọi trong trạng thái một phần khởi tạo mà không gây lỗi.
+- Stop accepting new work.
+- Instruct running tasks to complete or cancel.
+- Close application-owned clients, connections, schedulers, and resources.
+- Wait within a finite deadline.
+- Log if tasks fail to terminate.
+- Be safe to invoke even in a partially initialized state without failing.
 
-Không thực hiện truy vấn không giới hạn, chờ lock vô hạn hoặc gọi dịch vụ ngoài không timeout trong cleanup. Tránh giả định mọi tài nguyên đều đã được tạo thành công trước khi callback dừng được gọi.
+Do not run unbounded queries, wait indefinitely on locks, or make untimed external calls inside cleanup. Avoid assuming every resource was created successfully before the stop callback runs.
 
-## 7. Request đang chạy và Servlet asynchronous processing
+## 7. Running Requests and Servlet Asynchronous Processing
 
-### 7.1. Request đồng bộ
+### 7.1. Synchronous Requests
 
-Với request đồng bộ, worker thread thường ở trong chuỗi Filter/Servlet cho đến khi response hoàn tất. Nếu servlet gọi database hoặc HTTP service mà không có timeout, thread có thể giữ lại lâu hơn thời gian drain.
+For synchronous requests, the worker thread typically remains inside the Filter/Servlet chain until the response completes. If a servlet calls a database or HTTP service without timeouts, the thread can stay held past the drain window.
 
-Để shutdown có thể dự đoán:
+To make shutdown predictable:
 
-- Đặt deadline cho toàn request.
-- Dùng timeout riêng cho database và HTTP client.
-- Không chờ Future vô hạn; dùng get(timeout, unit) nếu phù hợp.
-- Giải phóng connection và lock trong finally hoặc try-with-resources.
-- Hạn chế số request đồng thời để tránh shutdown phải đợi một lượng thread quá lớn.
+- Set an overall request deadline.
+- Set dedicated timeouts for databases and HTTP clients.
+- Do not wait on Futures indefinitely; use get(timeout, unit) where appropriate.
+- Release connections and locks in finally or try-with-resources.
+- Bound concurrent requests so shutdown does not have to wait on an excessive number of threads.
 
 ### 7.2. AsyncContext
 
-Async servlet tách thời gian xử lý request khỏi worker thread ban đầu, nhưng request vẫn còn tồn tại cho đến khi được complete, dispatch hoặc timeout.
+Async servlets decouple request processing duration from the initial worker thread, yet the request remains alive until completed, dispatched, or timed out.
 
-Khi dùng async:
+When using async:
 
-1. Gọi startAsync() chỉ khi chuỗi xử lý hỗ trợ async.
-2. Đặt timeout phù hợp bằng AsyncContext.setTimeout(...).
-3. Đăng ký AsyncListener để xử lý onTimeout, onError và onComplete.
-4. Khi Context dừng, hủy tác vụ nền tương ứng và complete/dispatch request theo thiết kế.
-5. Không để callback giữ tham chiếu đến Context đã bị unload.
+1. Call startAsync() only when the entire processing chain supports async.
+2. Set an appropriate timeout via AsyncContext.setTimeout(...).
+3. Register an AsyncListener to handle onTimeout, onError, and onComplete.
+4. When Context stops, cancel corresponding background tasks and complete/dispatch requests as designed.
+5. Never let callbacks retain references to an unloaded Context.
 
-Async request timeout không tự thay thế timeout của tác vụ nền. Cần liên kết việc hủy request với việc hủy hoặc bỏ kết quả của task khi client không còn chờ.
+An async request timeout does not replace background task timeouts. Tie request cancellation to canceling or discarding task results when clients are no longer waiting.
 
-### 7.3. WebSocket và kết nối dài hạn
+### 7.3. WebSockets and Long-Lived Connections
 
-WebSocket, streaming response và long polling có thể tồn tại lâu hơn request HTTP thông thường. Khi drain node:
+WebSockets, streaming responses, and long polling can outlast normal HTTP requests. When draining a node:
 
-- Ngừng tạo session/kết nối mới.
-- Thông báo cho client về thời điểm đóng nếu giao thức và ứng dụng hỗ trợ.
-- Đóng session có kiểm soát và để client reconnect sang node khác.
-- Giới hạn thời gian chờ trước khi force close.
+- Stop accepting new sessions/connections.
+- Notify clients of impending closure if the protocol and application support it.
+- Close sessions cleanly and let clients reconnect to another node.
+- Bound the wait window before force-closing.
 
-Nếu ứng dụng cần giữ kết nối liên tục qua deploy, phải thiết kế reconnect và khôi phục trạng thái ở tầng ứng dụng.
+If the application must preserve continuous connectivity across deployments, design reconnection and state recovery at the application layer.
 
-## 8. Cấu hình shutdown ở từng môi trường
+## 8. Shutdown Configuration by Environment
 
-### 8.1. Tomcat độc lập
+### 8.1. Standalone Tomcat
 
-Với Tomcat standalone, cần xác định:
+For standalone Tomcat, verify:
 
-- Cổng shutdown có bật hay không.
-- Lệnh stop được gửi bằng script, service manager hay tín hiệu hệ điều hành.
-- Connector có nhận request mới trong thời gian drain không.
-- Context có servlet hoặc task nền cần cleanup lâu không.
-- JVM có shutdown hook hoặc non-daemon thread nào còn giữ tiến trình không.
+- Whether the shutdown port is enabled.
+- Whether stop commands are sent by script, service manager, or OS signal.
+- Whether Connectors still receive new requests during drain.
+- Whether Contexts have servlets or background tasks with slow cleanup.
+- Whether JVM shutdown hooks or non-daemon threads keep the process alive.
 
-Có thể kiểm tra trạng thái tiến trình và log trước/sau lệnh stop. Nếu lệnh stop trả về nhưng JVM vẫn còn, cần tìm thread hoặc hook đang giữ tiến trình thay vì lặp lệnh shutdown liên tục.
+Inspect process status and logs before/after the stop command. If the stop command returns yet the JVM remains alive, find the threads or hooks holding the process rather than repeatedly issuing shutdown commands.
 
-### 8.2. systemd trên Linux
+### 8.2. systemd on Linux
 
-Một service unit có thể khai báo cơ chế stop và thời hạn:
+A service unit can declare stop mechanics and deadlines:
 
 ~~~ini
 [Service]
@@ -399,18 +399,18 @@ Environment=JAVA_HOME=/usr/lib/jvm/java-21
 Environment=CATALINA_HOME=/opt/tomcat
 Environment=CATALINA_BASE=/srv/tomcat/orders
 ExecStart=/opt/tomcat/bin/catalina.sh run
-TimeoutStopSec=90
 KillSignal=SIGTERM
-SendSIGKILL=yes
+TimeoutStopSec=90
+Restart=on-failure
 ~~~
 
-Ví dụ này chạy Tomcat ở foreground để systemd theo dõi trực tiếp tiến trình Java. Đường dẫn, tài khoản và phiên bản Java phải khớp môi trường thực tế. Nếu dùng kiểu service forking với startup/shutdown script, cần cấu hình PID file và cơ chế theo dõi tiến trình tương ứng.
+This example runs Tomcat in the foreground so systemd tracks the Java process directly. Paths, accounts, and Java versions must match the actual environment. If using a forking service type with startup/shutdown scripts, configure PID files and process tracking accordingly.
 
-**TimeoutStopSec** là giới hạn của systemd, không phải timeout của Servlet hay Context. Nếu hết hạn và **SendSIGKILL** được bật, tiến trình có thể bị kill dù cleanup chưa hoàn tất. Hãy đo thời gian stop và dành khoảng dự phòng.
+**TimeoutStopSec** is systemd's limit, not a Servlet or Context timeout. If it expires and **SendSIGKILL** is enabled, the process can be killed even if cleanup is incomplete. Measure stop times and include safety headroom.
 
-### 8.3. Docker và Kubernetes
+### 8.3. Docker and Kubernetes
 
-Trong container, shutdown có thể đi theo chuỗi:
+In containers, shutdown may follow this sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -420,194 +420,193 @@ sequenceDiagram
     participant T as Tomcat
     participant A as Application
 
-    LB->>K: Node/pod không còn readiness
-    K->>C: Chạy preStop hook
-    K->>C: Gửi SIGTERM
-    C->>T: Yêu cầu Tomcat dừng
-    T->>A: Dừng Context và callback cleanup
-    A-->>T: Đóng task và resource
-    T-->>C: JVM thoát
-    C-->>K: Process exit
-    Note over K,C: Hết termination grace period thì runtime có thể gửi SIGKILL
+    LB->>K: Node/pod no longer ready
+    K->>C: Run preStop hook
+    K->>C: Send SIGTERM
+    C->>T: Instruct Tomcat to stop
+    T->>A: Stop Context and run cleanup callbacks
+    A-->>T: Close tasks and resources
+    T-->>C: JVM exits
+    C-->>K: Process exits
+    Note over K,C: If termination grace period expires, runtime may send SIGKILL
 ~~~
 
-Cần lưu ý:
+Key considerations:
 
-- **preStop** hook tiêu thụ thời gian trong termination grace period.
-- Readiness false giúp ngừng gửi traffic mới nhưng cần thêm drain connection ở ingress/service mesh nếu có.
-- Entry point nên truyền tín hiệu đúng đến tiến trình Java; shell wrapper không exec hoặc không forward signal có thể làm Tomcat không nhận SIGTERM như mong đợi.
-- **terminationGracePeriodSeconds** phải lớn hơn tổng thời gian drain và cleanup đã đo.
-- Nếu tiến trình không thoát đúng hạn, runtime có thể gửi SIGKILL.
+- **preStop** hooks consume time inside the termination grace period.
+- Readiness false stops new traffic, though connection draining at ingress/service mesh is still needed if present.
+- Entrypoints should forward signals directly to the Java process; shell wrappers without exec or signal forwarding can prevent Tomcat from receiving SIGTERM as expected.
+- **terminationGracePeriodSeconds** must exceed measured total drain and cleanup time.
+- If the process fails to exit on time, the runtime may send SIGKILL.
 
-Không đặt grace period quá ngắn chỉ để pod thay nhanh. Cũng không đặt quá dài mà không giới hạn task, vì rollout và scale-down có thể bị kéo dài.
+Do not set grace periods too short merely to replace pods quickly. Conversely, do not set them overly long without bounding tasks, as rollouts and scale-downs will drag out.
 
-## 9. Điều tra Tomcat không chịu dừng
+## 9. Investigating a Tomcat That Refuses to Stop
 
-Khi shutdown vượt thời hạn, cần tìm thread nào còn sống và nó đang chờ điều gì.
+When shutdown exceeds its deadline, find which threads are alive and what they are waiting on.
 
-### 9.1. Thu thập thread dump
+### 9.1. Collecting Thread Dumps
 
-Dùng JDK tools với đúng PID của Tomcat:
+Use JDK tools with the exact Tomcat PID:
 
 ~~~bash
 jcmd <PID> Thread.print -l
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 jstack -l <PID>
 ~~~
 
-Nên lấy nhiều thread dump cách nhau một khoảng thời gian trong lúc tiến trình đang bị giữ lại. Một dump đơn lẻ cho biết snapshot; nhiều dump giúp phân biệt thread đang tiến triển với thread bị kẹt lâu dài.
+Collect multiple thread dumps spaced apart while the process is stalled. A single dump shows a snapshot; multiple dumps distinguish progressing threads from permanently stuck threads.
 
-Các trạng thái thường gặp:
+Common thread states:
 
-| Trạng thái | Ý nghĩa | Cách đọc |
+| State | Meaning | How to Read |
 |---|---|---|
-| RUNNABLE | Đang chạy hoặc đang thực hiện I/O native tùy stack | Kiểm tra CPU và stack frame |
-| BLOCKED | Chờ monitor lock | Tìm thread giữ lock và chuỗi lock |
-| WAITING | Chờ vô thời hạn trên monitor/condition/future | Xác định điều kiện đánh thức |
-| TIMED_WAITING | Chờ có thời hạn hoặc sleep | Kiểm tra timeout có hợp lý và có tiến triển không |
+| RUNNABLE | Executing or performing native I/O depending on stack | Inspect CPU and stack frames |
+| BLOCKED | Waiting for a monitor lock | Find the thread holding the lock and lock chain |
+| WAITING | Waiting indefinitely on a monitor/condition/future | Identify the wake-up condition |
+| TIMED_WAITING | Waiting with a timeout or sleeping | Check whether timeout is reasonable and progressing |
 
-Không kết luận mọi thread WAITING đều bị treo. Worker pool có thể có thread nhàn rỗi chờ task bình thường. Hãy xem tên thread, stack trace, trạng thái qua nhiều lần dump và log cùng thời điểm.
+Do not conclude every WAITING thread is hung. Worker pools normally have idle threads waiting for tasks. Check thread names, stack traces, states across multiple dumps, and concurrent logs.
 
-### 9.2. Nhận diện thread thuộc ứng dụng
+### 9.2. Identifying Application Threads
 
-Tên thread có thể giúp nhận diện nguồn tạo:
+Thread names provide clues to their origin:
 
-- **http-nio-...-exec-...**: worker xử lý HTTP của Tomcat.
-- Thread có prefix do ứng dụng đặt, ví dụ **orders-worker-...**.
-- **pool-...-thread-...**: có thể đến từ executor mặc định của Java.
-- Thread scheduler, Timer hoặc client library: cần đối chiếu stack trace và dependency.
+- **http-nio-...-exec-...**: Tomcat HTTP worker threads.
+- Threads with application-chosen prefixes, such as **orders-worker-...**.
+- **pool-...-thread-...**: often from Java's default executors.
+- Scheduler, Timer, or client library threads: cross-check stack traces and dependencies.
 
-Tên thread chỉ là manh mối. Đọc stack trace để xác định code đang chờ database, HTTP, lock, queue hay task khác.
+Thread names are only clues. Read stack traces to determine whether code is waiting on a database, HTTP, lock, queue, or another task.
 
-### 9.3. Đối chiếu log và metric
+### 9.3. Correlating Logs and Metrics
 
-Trong lúc shutdown, kiểm tra:
+During shutdown, inspect:
 
-- Log Catalina và log ứng dụng quanh thời điểm nhận lệnh stop.
-- Cảnh báo ứng dụng tạo thread nhưng không dừng thread khi Context bị unload.
-- Số request đang hoạt động và thời gian xử lý.
-- Thread pool busy/current count.
-- Database connection đang active và thời gian chờ pool.
-- CPU, heap, GC, socket và file descriptor.
-- Trạng thái Context, Connector và MBean nếu JMX vẫn truy cập được.
+- Catalina and application logs around the time stop was received.
+- Warnings that the application spawned threads and failed to stop them when Context unloaded.
+- Active request counts and processing times.
+- Thread pool busy/current counts.
+- Active database connections and pool wait times.
+- CPU, heap, GC, sockets, and file descriptors.
+- Context, Connector, and MBean state if JMX remains accessible.
 
-Nếu Context đã dừng nhưng JVM vẫn sống, ưu tiên kiểm tra non-daemon thread, executor, shutdown hook và resource nằm ngoài vòng đời Context.
+If Context has already stopped while the JVM remains alive, prioritize checking non-daemon threads, executors, shutdown hooks, and resources outside the Context lifecycle.
 
-### 9.4. Phân loại nguyên nhân theo triệu chứng
+### 9.4. Classifying Causes by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Likely Cause | Investigation Path |
 |---|---|---|
-| Tomcat log đã bắt đầu stop nhưng JVM còn sống | Non-daemon thread hoặc shutdown hook còn hoạt động | Thread dump, tên thread, stack trace |
-| Một Context reload bị treo | destroy() hoặc listener cleanup đang chờ | Log lifecycle, thread dump, resource cleanup |
-| Thread HTTP chờ rất lâu | Database/HTTP call không timeout | Stack trace, downstream latency và client timeout |
-| Thread BLOCKED kéo dài | Deadlock hoặc lock contention | Thread dump nhiều lần, deadlock report |
-| Executor còn thread sau Context stop | Executor không được shutdown hoặc task bỏ qua interrupt | Kiểm tra owner, shutdown hook của ứng dụng và task code |
-| Cảnh báo memory leak sau reload | ThreadLocal, static reference, timer hoặc driver giữ classloader | Tìm thread/resource giữ tham chiếu đến webapp |
-| Pod bị SIGKILL | Grace period nhỏ hơn thời gian cleanup | Đối chiếu event, preStop, SIGTERM và thời gian stop thực tế |
-| Service bị timeout dù Tomcat đã ngừng nhận request | Cleanup hoặc JVM exit bị giữ lại | Phân biệt drain, Context stop và process stop |
+| Tomcat logs show stop started yet JVM stays alive | Non-daemon threads or shutdown hook still active | Thread dumps, thread names, stack traces |
+| A Context reload hangs | destroy() or listener cleanup waiting | Lifecycle logs, thread dumps, resource cleanup |
+| HTTP threads wait very long | Untimed database/HTTP call | Stack traces, downstream latency, and client timeouts |
+| Threads remain BLOCKED long-term | Deadlock or lock contention | Multiple thread dumps, deadlock report |
+| Executor still has threads after Context stop | Executor not shut down or tasks ignore interrupts | Check owner, app shutdown hooks, and task code |
+| Memory leak warning after reload | ThreadLocal, static references, timers, or drivers retaining classloader | Find threads/resources holding references to webapp |
+| Pod receives SIGKILL | Grace period shorter than cleanup duration | Correlate events, preStop, SIGTERM, and actual stop time |
+| Service times out even though Tomcat stopped taking requests | Cleanup or JVM exit held up | Separate drain, Context stop, and process stop |
 
-### 9.5. Khi nào mới dùng force kill?
+### 9.5. When Is Force Kill Warranted?
 
-Chỉ cân nhắc force kill khi:
+Consider force kill only when:
 
-- Đã xác định PID chính xác.
-- Đã thử graceful stop và ghi nhận trạng thái.
-- Đã thu thập thread dump/log cần thiết nếu điều kiện cho phép.
-- Tiến trình gây ảnh hưởng đến máy chủ hoặc không còn khả năng phục hồi.
-- Có kế hoạch kiểm tra dữ liệu và khởi động lại sau đó.
+- The exact PID has been verified.
+- Graceful stop was attempted and state was recorded.
+- Necessary thread dumps/logs were collected if conditions permitted.
+- The process impacts the host or is unrecoverable.
+- A post-restart plan exists to verify data and recover state.
 
-Force kill bỏ qua cleanup. Sau khi khởi động lại, kiểm tra log recovery, trạng thái dữ liệu, transaction chưa hoàn tất, session và các tác vụ cần chạy lại.
+Force kill skips cleanup. After restarting, verify recovery logs, data integrity, incomplete transactions, sessions, and tasks needing replay.
 
-## 10. Quy trình shutdown production
+## 10. Production Shutdown Procedure
 
-Một quy trình chuẩn có thể được áp dụng cho từng node:
+A standard procedure can be applied per node:
 
-### Trước khi dừng
+### Before Stopping
 
-1. Xác định instance, PID, CATALINA_HOME, CATALINA_BASE và node đích.
-2. Kiểm tra request đang chạy, thread pool, queue và downstream.
-3. Đưa node ra khỏi load balancer hoặc readiness pool.
-4. Bật connection draining và ngừng nhận công việc nền mới.
-5. Xác nhận backup hoặc cơ chế phục hồi phù hợp với loại dữ liệu đang xử lý.
+1. Identify instance, PID, CATALINA_HOME, CATALINA_BASE, and target node.
+2. Check active requests, thread pools, queues, and downstreams.
+3. Remove the node from the load balancer or readiness pool.
+4. Enable connection draining and stop pulling new background work.
+5. Confirm backups or recovery mechanisms match the data being processed.
 
-### Trong khi dừng
+### While Stopping
 
-1. Gửi yêu cầu graceful stop bằng cơ chế quản lý đã chọn.
-2. Theo dõi log lifecycle của Server, Context và ứng dụng.
-3. Theo dõi active request, executor, database connection và thời gian cleanup.
-4. Nếu vượt ngưỡng, thu thập thread dump và xác định task giữ tiến trình.
-5. Chỉ dùng force kill theo quy trình sự cố đã định.
+1. Send the graceful stop request via the chosen management tool.
+2. Monitor Server, Context, and application lifecycle logs.
+3. Watch active requests, executors, database connections, and cleanup duration.
+4. If thresholds are exceeded, collect thread dumps and identify holding tasks.
+5. Resort to force kill only under the defined incident procedure.
 
-### Sau khi dừng
+### After Stopping
 
-1. Xác minh PID đã thoát và cổng không còn lắng nghe.
-2. Xác minh service manager/container runtime ghi nhận process exit bình thường.
-3. Kiểm tra log shutdown và cảnh báo resource/thread leak.
-4. Khi khởi động lại, kiểm tra Context readiness, health endpoint và kết nối downstream.
-5. Đưa node trở lại load balancer sau khi đã sẵn sàng.
-6. Ghi nhận thời gian shutdown thực tế và điều chỉnh timeout nếu số liệu cho thấy ngân sách chưa phù hợp.
+1. Verify the PID exited and ports are no longer listening.
+2. Verify the service manager/container runtime recorded normal process exit.
+3. Inspect shutdown logs and resource/thread leak warnings.
+4. Upon restart, verify Context readiness, health endpoints, and downstream connections.
+5. Return the node to the load balancer only after it is ready.
+6. Record actual shutdown duration and adjust timeouts if metrics show the budget is inadequate.
 
-Với nhiều node, thực hiện rolling shutdown/restart từng node và giữ đủ capacity cho phần còn lại của cụm. Không dừng đồng thời tất cả node nếu hệ thống cần tiếp tục phục vụ.
+With multiple nodes, perform rolling shutdowns/restarts one node at a time while preserving sufficient capacity across the rest of the cluster. Never stop all nodes simultaneously if the service must remain available.
 
-## 11. Bài lab: mô phỏng task không chịu kết thúc
+## 11. Lab Exercise: Simulating a Task That Refuses to Terminate
 
-Mục tiêu là quan sát sự khác nhau giữa một task hợp tác với interrupt và một task bỏ qua yêu cầu dừng.
+The goal is to observe the difference between an interrupt-cooperative task and one ignoring stop requests.
 
-### Bước 1: Tạo ứng dụng thử nghiệm
+### Step 1: Create a Test Application
 
-Tạo một web application có ServletContextListener quản lý một executor. Khi Context start, executor chạy một worker có tên rõ ràng. Worker chờ theo chu kỳ và kiểm tra interrupt.
+Create a web application with a ServletContextListener managing an executor. When Context starts, the executor runs a clearly named worker. The worker sleeps periodically and checks interrupts.
 
-### Bước 2: Kiểm tra graceful cleanup
+### Step 2: Verify Graceful Cleanup
 
-1. Khởi động Tomcat và deploy ứng dụng.
-2. Gọi endpoint để xác nhận ứng dụng hoạt động.
-3. Gửi lệnh stop Tomcat.
-4. Quan sát contextDestroyed() gọi shutdown().
-5. Xác minh worker hoàn tất và JVM thoát trong thời hạn đã định.
+1. Start Tomcat and deploy the application.
+2. Call an endpoint to confirm the application is working.
+3. Issue a Tomcat stop command.
+4. Observe contextDestroyed() invoking shutdown().
+5. Verify the worker completes and the JVM exits within the allotted time.
 
-### Bước 3: Tạo task chờ downstream
+### Step 3: Create a Downstream-Waiting Task
 
-Trong môi trường lab, tạo một task chờ HTTP endpoint thử nghiệm với read timeout dài. Dừng Tomcat trong lúc task đang chờ.
+In the lab environment, create a task calling a test HTTP endpoint with a long read timeout. Stop Tomcat while the task is waiting.
 
-- Thu thập thread dump.
-- Xác định stack trace đang chờ I/O.
-- Rút ngắn client timeout hoặc bổ sung cancellation.
-- Thử lại và so sánh thời gian dừng.
+- Collect a thread dump.
+- Identify the stack trace waiting on I/O.
+- Shorten client timeout or add cancellation.
+- Retest and compare stop durations.
 
-### Bước 4: Mô phỏng task bỏ qua interrupt
+### Step 4: Simulate an Interrupt-Ignoring Task
 
-Tạo một task kiểm tra cờ interrupt không đúng cách trong môi trường cô lập. Dùng thread dump để quan sát task vẫn sống sau shutdownNow().
+Create a task that handles the interrupt flag improperly in an isolated environment. Use thread dumps to observe the task remaining alive after shutdownNow().
 
-Sau thử nghiệm, kết thúc tiến trình lab theo cách có kiểm soát và sửa task để hợp tác với interrupt. Không đưa task lỗi này vào production.
+After the test, terminate the lab process cleanly and fix the task to cooperate with interrupts. Never promote such faulty tasks to production.
 
-### Bước 5: Đo ngân sách
+### Step 5: Measure the Budget
 
-Ghi lại thời gian từng giai đoạn:
+Record durations for each stage:
 
-| Giai đoạn | Thời gian đo |
-|---|---:|
-| Drain traffic | Ghi số đo thực tế |
-| Request hoàn tất | Ghi số đo thực tế |
-| Context cleanup | Ghi số đo thực tế |
-| Executor shutdown | Ghi số đo thực tế |
-| JVM exit | Ghi số đo thực tế |
+| Stage | Measured Time |
+|---|---|
+| Traffic drain | Record actual measurement |
+| Request completion | Record actual measurement |
+| Context cleanup | Record actual measurement |
+| Executor shutdown | Record actual measurement |
+| JVM exit | Record actual measurement |
 
-Dùng số liệu để đặt timeout ở ứng dụng, service manager và orchestrator. Kiểm tra lại dưới tải và khi downstream chậm.
+Use these measurements to set timeouts across the application, service manager, and orchestrator. Re-test under load and with slow downstreams.
 
-## 12. Những nguyên tắc cần nhớ
+## 12. Principles to Remember
 
-- Lệnh shutdown chỉ khởi động quá trình dừng; nó không bảo đảm mọi task sẽ tự kết thúc.
-- Graceful shutdown cần bắt đầu từ ingress/load balancer để ngừng nhận công việc mới.
-- Request, AsyncContext, JDBC, HTTP client và background task cần deadline hoặc cơ chế cancellation riêng.
-- shutdownNow() và interrupt là yêu cầu hợp tác; chúng không cưỡng bức giết thread.
-- destroy() và contextDestroyed() phải có thời gian chờ hữu hạn và cleanup an toàn.
-- Timeout của Tomcat, Context, systemd và Kubernetes thuộc các lớp khác nhau; phải thiết kế theo một ngân sách chung.
-- Thread dump nhiều lần là bằng chứng quan trọng để tìm task giữ JVM.
-- Chỉ force kill khi đã xác định PID và hiểu hậu quả đối với dữ liệu, request và resource.
+- A shutdown command only initiates stopping; it does not guarantee every task will terminate on its own.
+- Graceful shutdown must begin at ingress/load balancers to stop new work.
+- Requests, AsyncContext, JDBC, HTTP clients, and background tasks need dedicated deadlines or cancellation.
+- shutdownNow() and interrupts are cooperative requests; they do not forcefully kill threads.
+- destroy() and contextDestroyed() must have bounded waits and safe cleanup.
+- Tomcat, Context, systemd, and Kubernetes timeouts belong to distinct layers; design them to a shared budget.
+- Multiple thread dumps are critical evidence for finding tasks holding the JVM.
+- Force kill only after confirming the PID and understanding consequences for data, requests, and resources.
 
-Sau bài học, người học cần có thể mô tả chuỗi shutdown của Tomcat, tính ngân sách dừng từ request đến JVM, thiết kế executor và task có thể hủy, phân biệt timeout của ứng dụng với timeout của nền tảng, và điều tra một tiến trình không thoát bằng log, metric và thread dump.
-
+After this lesson, learners should be able to describe Tomcat's shutdown sequence, budget stop times from request to JVM, design cancelable executors and tasks, distinguish application timeouts from platform timeouts, and investigate a non-exiting process using logs, metrics, and thread dumps.

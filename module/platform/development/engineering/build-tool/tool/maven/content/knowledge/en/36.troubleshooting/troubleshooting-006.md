@@ -1,14 +1,14 @@
-# Artifact bị ghi nhận not found và cách kiểm tra .lastUpdated trong Maven
+# Artifacts Recorded as Not Found and Inspecting `.lastUpdated` in Maven
 
-## 1. Tình huống thường gặp
+## 1. Common Scenario
 
-Một project Maven có dependency hợp lệ nhưng lần build hiện tại báo:
+A Maven project has a valid dependency, yet the current build reports:
 
 ~~~text
 Could not find artifact org.example:sample-lib:jar:1.0.0 in central
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Failure to find ... was cached in the local repository.
@@ -16,17 +16,17 @@ Resolution will not be reattempted until the update interval
 of the repository has elapsed or updates are forced.
 ~~~
 
-Những dòng trên là **mẫu thông điệp được rút gọn**, không phải một lần build đã chạy trong bài. Khi Maven thử tải một artifact nhưng remote trả lời **không tìm thấy**, Maven có thể ghi lại kết quả âm tính vào **local repository**. Lần sau, để tiết kiệm network requests, Resolver có thể dùng lại trạng thái đó cho tới khi hết chu kỳ kiểm tra hoặc khi buộc cập nhật.
+These lines are **abbreviated message templates**, not an executed build from this guide. When Maven attempts to download an artifact and the remote returns **not found**, Maven can record the negative result in the **local repository**. Next time, to save network requests, the Resolver can reuse that status until the update interval expires or updates are forced.
 
-Vì vậy có thể xảy ra kịch bản: 09:00 Maven hỏi một version chưa publish và nhận 404; 09:05 nhóm khác mới publish version ấy; 09:06 Maven ở máy cũ vẫn báo “cached not found”. Tuy nhiên **không được mặc định mọi lỗi not found là do cache**. GAV sai, repository không chứa file, parent POM thiếu, snapshots disabled, mirror sai, auth bị từ chối và lỗi mạng đều cần được chẩn đoán riêng.
+Thus, a timeline can happen: at 09:00 Maven queries an unpublished version and gets 404; at 09:05 another team publishes that version; at 09:06 Maven on the old machine still says “cached not found”. However, **never assume every not-found error is caused by cache**. Wrong GAV, repository missing the file, missing parent POM, snapshots disabled, wrong mirror, denied auth, and network errors all require separate diagnosis.
 
-Bài này tập trung vào Maven **3.9.x / JDK 17+**: cách hoạt động của **negative resolution cache**, nơi tìm file `.lastUpdated`, đọc file một cách an toàn, lệnh `-U`, `-o`, cách kiểm repositories và khi nào mới cần xóa cache mục tiêu. Có demo Maven Java 17 có profile cố tình thêm một dependency giả để quan sát failure.
+This guide focuses on Maven **3.9.x / JDK 17+**: how **negative resolution caching** works, where to find `.lastUpdated` files, safely reading them, `-U`, `-o`, verifying repositories, and when targeted cache cleanup is actually needed. It includes a Java 17 Maven demo with a profile that intentionally adds a synthetic dependency to observe the failure.
 
-## 2. Tọa độ artifact và đường dẫn repository
+## 2. Artifact Coordinates and Repository Paths
 
-Maven nhận diện dependency qua các thành phần như `groupId`, `artifactId`, `version`, `type/extension` và `classifier` khi có.
+Maven identifies a dependency by fields such as `groupId`, `artifactId`, `version`, `type/extension`, and `classifier` when present.
 
-Ví dụ một dependency thực:
+Example of a real dependency:
 
 ~~~xml
 <dependency>
@@ -36,7 +36,7 @@ Ví dụ một dependency thực:
 </dependency>
 ~~~
 
-Trong layout Maven chuẩn, file chính thường nằm dưới:
+In the standard Maven layout, the primary files normally sit under:
 
 ~~~text
 org/apache/commons/commons-lang3/3.14.0/
@@ -44,27 +44,27 @@ org/apache/commons/commons-lang3/3.14.0/
     commons-lang3-3.14.0.jar
 ~~~
 
-**POM là artifact descriptor**, JAR là compiled binary. Có thể POM không tải được dù JAR còn trong local repo; lỗi đó thường xuất hiện dưới dạng `Failed to read artifact descriptor`. Parent POM và BOM dùng `packaging=pom` không cần main JAR; không báo thiếu JAR khi artifact đúng là `pom`.
+**The POM is the artifact descriptor**, and the JAR is the compiled binary. A POM may fail to download even if the JAR is already in the local repo; that error typically appears as `Failed to read artifact descriptor`. Parent POMs and BOMs use `packaging=pom` and do not need a main JAR; do not report a missing JAR when the actual artifact is `pom`.
 
-Classifier thay đổi filename: `sources` đi với `-sources.jar`, `javadoc` đi với `-javadoc.jar`. Vì vậy trước khi xử lý, copy chính xác **toàn bộ coordinates và extension/classifier** từ lỗi; đừng chỉ nhìn tên artifactId rồi xóa thư mục có tên gần giống.
+Classifiers change filenames: `sources` maps to `-sources.jar`, `javadoc` maps to `-javadoc.jar`. Therefore, before acting, copy the **entire coordinates and extension/classifier** from the error; do not just glance at `artifactId` and delete similarly named folders.
 
-## 3. Local repository và remote repository
+## 3. Local Repository and Remote Repository
 
-Theo Apache Maven:
+Per Apache Maven:
 
-- **Local repository:** cache của Maven trên máy chạy build, thường là `~/.m2/repository` nhưng có thể được thay qua `settings.xml` hoặc `-Dmaven.repo.local=...`.
-- **Remote repository:** kho qua `https://` hoặc `file://` theo Maven layout. Maven Central, private Nexus/Artifactory và corporate proxies đều là những ví dụ.
-- **Mirror:** cấu hình ở settings có thể chuyển yêu cầu tới một repo manager khác với URL người viết POM dự kiến.
-- **CI cache:** dịch vụ CI có thể lưu/khôi phục nguyên thư mục local repository giữa jobs. Đây là một lớp cache **khác** cache do Maven Resolver ghi.
-- **Repository manager negative cache:** server proxy có thể tự cache 404; đây lại là một lớp nữa.
+- **Local repository:** Maven's cache on the build machine, typically `~/.m2/repository`, though it can be overridden via `settings.xml` or `-Dmaven.repo.local=...`.
+- **Remote repository:** a repository accessed via `https://` or `file://` following the Maven layout. Maven Central, private Nexus/Artifactory, and corporate proxies are examples.
+- **Mirror:** configuration in settings can route requests to a repository manager different from the URL the POM author expected.
+- **CI cache:** a CI service can save/restore the entire local repository directory across jobs. This is a cache layer **distinct** from what Maven Resolver writes.
+- **Repository manager negative cache:** a proxy server can cache 404s itself; this is yet another layer.
 
-Một GAV có thể tồn tại trên Maven Central nhưng Maven build trong doanh nghiệp chỉ được đi qua proxy mirror, và mirror chưa có/không được phép phục vụ artifact đó. Trong trường hợp ấy `-U` buộc Maven client retry nhưng **không làm proxy tự có artifact**.
+A GAV may exist on Maven Central, yet corporate Maven builds only go through a proxy mirror that either lacks or is unauthorized to serve that artifact. In that case, `-U` forces the Maven client to retry, **but will not make the proxy magically obtain the artifact**.
 
-Trước tiên hãy xác định build đang dùng local repo nào. Với CI, local repository không nhất thiết nằm dưới home thư mục mặc định; dùng đúng `-Dmaven.repo.local` của invocation và settings thật.
+First determine which local repo the build is using. In CI, the local repository does not necessarily live under the default home directory; use the exact `-Dmaven.repo.local` and actual settings of the invocation.
 
-## 4. Maven Resolver tạo .lastUpdated như thế nào?
+## 4. How Does Maven Resolver Create `.lastUpdated`?
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~text
 Project POM + settings + active profiles
@@ -91,9 +91,9 @@ Check local repository and update policy
                          in *.lastUpdated
 ~~~
 
-`.lastUpdated` là **local marker file**, không phải dependency và không phải file publisher phải upload. Maven Resolver sử dụng nó để nhớ một kết quả kiểm tra / thất bại tương ứng với artifact và remote repository.
+`.lastUpdated` is a **local marker file**, not a dependency and not something a publisher uploads. Maven Resolver uses it to remember check/failure states corresponding to an artifact and remote repository.
 
-Ví dụ trong local cache:
+Example in local cache:
 
 ~~~text
 org/example/training/missing-demo-lib/999.0.0/
@@ -101,49 +101,49 @@ org/example/training/missing-demo-lib/999.0.0/
     missing-demo-lib-999.0.0.jar.lastUpdated
 ~~~
 
-Cả hai tên là **file có thể xuất hiện**, không phải bảo đảm Maven luôn tạo cả đôi. Một invocation có thể dừng ở POM, ở JAR hoặc thậm chí trước khi gọi remote. **Không có marker không chứng minh rằng chưa từng lỗi**: có thể bạn đang xem sai local repo, file đã được dọn, offline mode không hỏi remote, hoặc Resolver/phiên bản xử lý khác.
+Both names are **files that may appear**, not a guarantee Maven always writes both. An invocation may stop at the POM, at the JAR, or even before contacting remote. **Absence of a marker does not prove no error ever occurred**: you may be inspecting the wrong local repo, the file was cleaned up, offline mode skipped querying remote, or the Resolver/version behaved differently.
 
-## 5. .lastUpdated chứa gì?
+## 5. What Does `.lastUpdated` Contain?
 
-Tài liệu Apache Maven Artifact Resolver mô tả marker là một **Java Properties file**. Nội dung có thể gắn với canonical remote URL, thời điểm kiểm tra và thông tin lỗi. Một key tương ứng `<remote-url>.error` được dùng để phân biệt trạng thái trong chính sách Resolver:
+Apache Maven Artifact Resolver documentation describes the marker as a **Java Properties file**. Contents can associate a canonical remote URL, check timestamp, and error information. A key like `<remote-url>.error` distinguishes statuses under Resolver policy:
 
-- Giá trị lỗi **rỗng** có thể biểu thị loại lỗi **not found**.
-- Giá trị lỗi **không rỗng** biểu thị những lỗi truyền tải khác nếu chính sách Resolver đang lưu loại lỗi đó.
-- Các keys/timestamps có thể được escape trong định dạng Java Properties, chẳng hạn dấu `:` trong URL.
+- An **empty** error value can represent a **not found** error type.
+- A **non-empty** error value represents other transfer errors if Resolver policy caches that error type.
+- Keys/timestamps may be escaped in Java Properties format, such as `:` in URLs.
 
-**Chính sách mặc định Maven 3:** theo tài liệu Resolver, lỗi **not found (type 1) luôn được cache**, còn các lỗi khác như authentication/timeouts (type 2) **không được cache** bởi Maven 3 theo chính sách mặc định. Vì vậy không thể kết luận “HTTP 401 đang được cache” chỉ vì thấy một file có hậu tố `.lastUpdated`.
+**Default Maven 3 policy:** per Resolver documentation, **not-found errors (type 1) are always cached**, whereas other errors like authentication/timeouts (type 2) are **not cached** by Maven 3 under default policy. Thus, you cannot conclude “HTTP 401 is being cached” merely because you see a `.lastUpdated` file.
 
-Không dựa vào **dạng chính xác của properties keys** để viết parser production, vì đây là trạng thái nội bộ của Resolver. Có thể dùng file làm bằng chứng hỗ trợ, nhưng **log Maven + tọa độ + remote URL** vẫn là cơ sở chẩn đoán chính.
+Do not rely on the **exact format of properties keys** to write a production parser, as this is internal Resolver state. You can use the file as supporting evidence, while **Maven logs + coordinates + remote URL** remain the primary diagnostic basis.
 
-**Bảo mật:** marker/log có thể tiết lộ URL private repo hoặc thông tin nhạy cảm nếu URL bị cấu hình sai. Không gửi nguyên file ra issue công khai khi chưa redact.
+**Security:** markers/logs can expose private repo URLs or sensitive details if URLs were misconfigured. Never post raw files to public issues without redacting.
 
-## 6. Cached miss khác remote 404 hiện tại
+## 6. Cached Miss vs. Current Remote 404
 
-Khi một artifact chưa tồn tại trên remote, Maven có thể nhận 404 từ lần gọi thật. Sau đó, một lần chạy khác trong update interval có thể bị chặn ở local cache:
+When an artifact is absent on remote, Maven may receive a 404 from a real request. Subsequently, another run within the update interval can be blocked by the local cache:
 
 ~~~text
 Failure to find ... was cached in the local repository.
 Resolution is not reattempted until the update interval ...
 ~~~
 
-Thông báo “was cached” nói rằng **lần này Maven có thể đã không gửi lại request tới remote**. Nó không chứng minh artifact vẫn thiếu trên server tại thời điểm hiện tại.
+The “was cached” message states that **this time Maven may not have sent a fresh request to remote**. It does not prove the artifact is still missing on the server right now.
 
-Ngược lại, một lỗi 404 sau khi chạy `-U` có thể là remote thực sự tiếp tục không có artifact, hoặc proxy/permission policy vẫn trả 404. Nếu repository chưa publish, xóa marker không giúp; nếu kho mới publish nhưng Maven dùng mirror sai, cũng không giúp.
+Conversely, a 404 after running `-U` could mean the remote genuinely still lacks the artifact, or a proxy/permission policy still returns 404. If the repository never published it, deleting markers will not help; if it was newly published yet Maven points to the wrong mirror, deleting markers will not help either.
 
-Khi thấy `Failed to read artifact descriptor`, hãy tìm **POM/parent/BOM liên quan**, không chỉ JAR. Khi thấy `PluginResolutionException`, kiểm `pluginRepositories` và repositories mà Maven dùng để tải plugin.
+When seeing `Failed to read artifact descriptor`, locate the **associated POM/parent/BOM**, not just the JAR. When seeing `PluginResolutionException`, check `pluginRepositories` and the repositories Maven uses for plugins.
 
-## 7. updatePolicy quyết định nhịp kiểm lại
+## 7. `updatePolicy` Controls the Recheck Cadence
 
-Maven có `updatePolicy` cho `releases` và `snapshots` trong repository configuration:
+Maven supports `updatePolicy` for `releases` and `snapshots` in repository configuration:
 
-| Giá trị | Ý nghĩa phổ biến |
+| Value | Common meaning |
 | --- | --- |
-| `always` | Kiểm theo nhu cầu mỗi khi policy yêu cầu cập nhật. |
-| `daily` | Kiểm theo nhịp hàng ngày, default thông dụng. |
-| `interval:30` | Kiểm theo khoảng 30 phút (giá trị ví dụ). |
-| `never` | Không chủ động kiểm thường xuyên những file đã có theo policy. |
+| `always` | Check on demand whenever policy requests an update. |
+| `daily` | Check on a daily cadence; common default. |
+| `interval:30` | Check every 30 minutes (example value). |
+| `never` | Do not proactively check frequently for files already handled per policy. |
 
-Một mảnh POM minh họa:
+Illustrative POM snippet:
 
 ~~~xml
 <repositories>
@@ -159,53 +159,53 @@ Một mảnh POM minh họa:
 </repositories>
 ~~~
 
-`example.invalid` là miền giả, không phải kho Maven dùng được. Nếu repository policy đang chờ tới lần kiểm tra tiếp theo, một miss cũ có thể được sử dụng lại. **Không đổi tất cả repos thành `always`** chỉ để sửa một artifact: việc đó làm tăng network traffic và không chữa GAV/permission sai.
+`example.invalid` is a dummy domain, not a usable Maven repository. If repository policy is waiting for the next check interval, an older miss may be reused. **Do not switch all repos to `always`** just to fix one artifact: it increases network traffic and will not cure wrong GAVs/permissions.
 
-## 8. -U: buộc kiểm tra lại, không phải lệnh sửa mọi lỗi
+## 8. `-U`: Force Recheck, Not a Universal Fix-All
 
-Apache Maven 3.x Compatibility Notes mô tả cách dùng `-U` để invalidating cached resolution error và force update check sau khi remote repository mới được sửa.
+Apache Maven 3.x Compatibility Notes describe using `-U` to invalidate cached resolution errors and force an update check after a remote repository has been fixed.
 
 ~~~bash
 mvn -B -ntp -U clean verify
 ~~~
 
-Dùng khi:
+Use when:
 
-1. Đã xác nhận version/GAV đúng.
-2. Artifact vừa được publish hoặc repository manager vừa đổi nguồn proxy.
-3. Log nói kết quả miss được cache, hoặc có cơ sở nghi ngờ local negative cache.
-4. Maven có quyền/kết nối để tải artifact từ remote đúng.
+1. You have confirmed the version/GAV is right.
+2. The artifact was just published or the repository manager just changed proxy sources.
+3. The log states the miss was cached, or there is reason to suspect local negative caching.
+4. Maven has the permissions/connectivity to download the artifact from the right remote.
 
-**Không kỳ vọng `-U`:** tự publish file còn thiếu, sửa tọa độ sai, vượt quyền 401/403, vô hiệu hóa TLS, sửa proxy server negative cache hay ép tải lại mọi JAR release đã hiện diện và hợp lệ.
+**Do not expect `-U` to:** publish missing files itself, fix wrong coordinates, bypass 401/403 permissions, disable TLS, clear server-side proxy negative caches, or force re-downloading every valid existing release JAR.
 
-Nếu `-U` vẫn báo không tìm thấy, chuyển sang kiểm **remote repository actual contents, repo ID, mirror, visibility, credentials và SNAPSHOT policies**. Không retry liên tục làm nhiễu logs/quota.
+If `-U` still reports not found, pivot to checking **actual remote repository contents, repo ID, mirror, visibility, credentials, and SNAPSHOT policies**. Do not retry continuously and pollute logs/quotas.
 
-## 9. -o: offline mode không tải artifact mới
+## 9. `-o`: Offline Mode Does Not Download New Artifacts
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn -B -ntp -o verify
 ~~~
 
-chỉ dùng local repository. Nếu chỉ còn marker `.lastUpdated` mà không có POM/JAR tương ứng, build offline vẫn không có bytes cần thiết.
+uses only the local repository. If only `.lastUpdated` markers exist without the corresponding POM/JAR, an offline build still lacks the required bytes.
 
-Không coi `-o -U` là “vừa offline vừa download bản mới”: hai mục tiêu mâu thuẫn. `-U` chỉ có tác dụng recheck remote khi Maven được phép kết nối.
+Do not assume `-o -U` means “both offline and download fresh versions”: those goals conflict. `-U` can only recheck remote when Maven is allowed to connect.
 
-Nếu offline build fail ở Maven Compiler Plugin, có thể **plugin** chưa cache, không liên quan một project dependency. Cần kiểm chính xác artifact đầu tiên báo thiếu.
+If an offline build fails at Maven Compiler Plugin, the **plugin** may be uncached rather than a project dependency. Inspect the very first artifact reported missing.
 
-## 10. Release, SNAPSHOT và maven-metadata.xml
+## 10. Releases, SNAPSHOTs, and `maven-metadata.xml`
 
-Release GAV `org.example:lib:1.0.0` có file names dạng:
+Release GAV `org.example:lib:1.0.0` has filenames like:
 
 ~~~text
 org/example/lib/1.0.0/lib-1.0.0.pom
 org/example/lib/1.0.0/lib-1.0.0.jar
 ~~~
 
-Các kho release tốt nên immutable; không nên thay bytes dưới cùng version đã phát hành.
+Well-behaved release repositories should be immutable; bytes under an already published release version should not change.
 
-SNAPSHOT `1.0.1-SNAPSHOT` có thể được resolve dựa trên version-level metadata:
+SNAPSHOT `1.0.1-SNAPSHOT` can be resolved using version-level metadata:
 
 ~~~text
 org/example/lib/1.0.1-SNAPSHOT/
@@ -214,13 +214,13 @@ org/example/lib/1.0.1-SNAPSHOT/
     lib-1.0.1-20261110.101112-1.jar
 ~~~
 
-Timestamp ở trên **chỉ minh họa**, không phải kết quả đã tải. Local repo có thể lưu metadata dưới tên `maven-metadata-<repo-id>.xml`. **`maven-metadata.xml` và `.lastUpdated` không giống nhau**: metadata cho version discovery/snapshot timestamps, marker cho update check/failure state.
+The timestamp above is **illustrative only**, not a downloaded result. Local repos may store metadata under `maven-metadata-<repo-id>.xml`. **`maven-metadata.xml` and `.lastUpdated` are not the same**: metadata serves version discovery/snapshot timestamps, whereas markers record update checks/failure states.
 
-Khi SNAPSHOT missing, kiểm `snapshotRepository` thực sự được deploy, `snapshots.enabled` trong consumer repository, metadata và timestamped files. `-U` có thể buộc metadata update nhưng không sửa publishing thiếu POM/JAR.
+When a SNAPSHOT is missing, verify the `snapshotRepository` actually deployed to, `snapshots.enabled` in the consumer repository, metadata, and timestamped files. `-U` can force a metadata update, but cannot fix a publish that omitted the POM/JAR.
 
-## 11. Demo Java 17: một project chạy bình thường và một profile tạo miss
+## 11. Java 17 Demo: A Normal Project and a Profile That Creates a Miss
 
-Cấu trúc:
+Layout:
 
 ~~~text
 maven-miss-demo/
@@ -228,13 +228,13 @@ maven-miss-demo/
 └── src/main/java/org/example/diagnostics/Main.java
 ~~~
 
-Dự án mặc định chỉ dùng JDK 17. Profile `simulate-missing` thêm tọa độ giả, để bài học có thể quan sát negative caching **trong local repository riêng**, không ảnh hưởng project production.
+By default, the project uses only JDK 17. Profile `simulate-missing` adds synthetic coordinates so this guide can observe negative caching **inside an isolated local repository** without touching production projects.
 
-**Yêu cầu:** JDK 17+, Maven 3.9.x, kết nối tới approved Maven plugin repository. Nếu repository plugin bị chặn, Maven có thể fail trước khi nó thử dependency giả; lúc đó phải sửa plugin repo trước.
+**Requirements:** JDK 17+, Maven 3.9.x, connectivity to an approved Maven plugin repository. If the plugin repository is blocked, Maven may fail before even attempting the synthetic dependency; fix plugin repos first.
 
-## 12. pom.xml đầy đủ
+## 12. Complete `pom.xml`
 
-Tạo `maven-miss-demo/pom.xml`:
+Create `maven-miss-demo/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -283,13 +283,13 @@ Tạo `maven-miss-demo/pom.xml`:
 </project>
 ~~~
 
-Tọa độ `org.example.training:missing-demo-lib:999.0.0` là **artifact giả định không có trong các repositories dùng cho demo**. Nếu một môi trường test tình cờ publish artifact trùng tên, chọn một tọa độ giả khác trong **kho test**, không dùng product thật.
+The coordinates `org.example.training:missing-demo-lib:999.0.0` are a **synthetic artifact absent from the demo repositories**. If a test environment happens to publish a matching artifact, pick another synthetic coordinate inside your **test repository** rather than a real product artifact.
 
-Profile không active mặc định, vì thế build bình thường không bị cố ý làm lỗi. Không commit profile “simulate-missing” vào project production như một cấu hình vận hành.
+The profile is inactive by default, so normal builds are not intentionally broken. Never commit a “simulate-missing” profile into a production project as operational config.
 
-## 13. Main.java và một build bình thường
+## 13. `Main.java` and a Normal Build
 
-Tạo `src/main/java/org/example/diagnostics/Main.java`:
+Create `src/main/java/org/example/diagnostics/Main.java`:
 
 ~~~java
 package org.example.diagnostics;
@@ -304,72 +304,72 @@ public final class Main {
 }
 ~~~
 
-Chạy từ thư mục `maven-miss-demo`:
+Run from `maven-miss-demo`:
 
 ~~~bash
 mvn -B -ntp clean package
 java -cp target/classes org.example.diagnostics.Main
 ~~~
 
-**Stdout chính xác của lệnh Java:**
+**Exact stdout of the Java command:**
 
 ~~~text
 Maven resolver demo OK
 ~~~
 
-Maven logs không phải stdout Java và có thể thay đổi theo Maven/plugins. Nếu lệnh package fail trước khi profile được bật, kiểm JDK/compiler plugin/repositories; không kết luận đó là lỗi của dependency giả.
+Maven logs are not Java stdout and vary across Maven/plugin versions. If `package` fails before the profile is enabled, inspect JDK/compiler plugin/repositories; do not blame the synthetic dependency.
 
-## 14. Tạo negative cache có kiểm soát
+## 14. Create Negative Cache in a Controlled Way
 
-Từ project root, chạy:
+From the project root, run:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=./resolver-demo-repo -Psimulate-missing compile
 ~~~
 
-Dùng `-Dmaven.repo.local=./resolver-demo-repo` để chọn **cache riêng**, không can thiệp `~/.m2/repository`. Maven có thể tải các plugins vào cache mới trước khi thử dependency giả.
+Use `-Dmaven.repo.local=./resolver-demo-repo` to select an **isolated cache**, leaving `~/.m2/repository` untouched. Maven may download plugins into the fresh cache before trying the synthetic dependency.
 
-Vì GAV giả dự kiến không có ở remote, `compile` có thể **BUILD FAILURE**. Đây là **kết quả chủ đích**. Một thư mục local có thể được tạo:
+Because the synthetic GAV is expected to be absent from remote, `compile` should yield **`BUILD FAILURE`**. This is the **intended outcome**. A local directory may be created:
 
 ~~~text
 resolver-demo-repo/
 └── org/example/training/missing-demo-lib/999.0.0/
     ├── missing-demo-lib-999.0.0.pom.lastUpdated
-    └── missing-demo-lib-999.0.0.jar.lastUpdated   # có thể xuất hiện
+    └── missing-demo-lib-999.0.0.jar.lastUpdated   # may appear
 ~~~
 
-Không yêu cầu cả hai marker phải có. Tùy Resolver, phase và error, chỉ POM marker có thể được ghi. Nếu toàn bộ plugin resolve fail trước, không có marker dependency giả cũng là điều có thể hiểu được.
+Both markers are not required to appear. Depending on Resolver, phase, and error, only the POM marker may be written. If plugin resolution fails completely earlier, having no synthetic dependency marker is also understandable.
 
-Chạy lại cùng lệnh trong một update interval:
+Rerun the exact same command within one update interval:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=./resolver-demo-repo -Psimulate-missing compile
 ~~~
 
-Log có thể chuyển từ “remote not found” sang “cached ... until update interval”. Không bịa số request hoặc timestamp cụ thể: behavior thực phụ thuộc settings và state.
+Logs may shift from “remote not found” to “cached ... until update interval”. Do not fabricate exact request counts or timestamps: actual behavior depends on settings and state.
 
-## 15. Đọc marker trên Linux/macOS
+## 15. Inspect the Marker on Linux/macOS
 
-Từ thư mục project:
+From the project directory:
 
 ~~~bash
 find ./resolver-demo-repo/org/example/training/missing-demo-lib/999.0.0 \
   -type f -name '*.lastUpdated' -print
 ~~~
 
-Nếu file POM marker có thật, đọc:
+If the POM marker file exists, read it:
 
 ~~~bash
 cat ./resolver-demo-repo/org/example/training/missing-demo-lib/999.0.0/missing-demo-lib-999.0.0.pom.lastUpdated
 ~~~
 
-Nếu `find` không thấy directory, xác nhận Maven thật sự dùng `-Dmaven.repo.local=...`, plugin không fail sớm và một remote request đã được thử. Đừng tự tạo file `.lastUpdated` để “bổ sung cache”.
+If `find` finds no directory, verify Maven actually used `-Dmaven.repo.local=...`, plugins did not fail early, and a remote request was attempted. Do not manually create `.lastUpdated` files to “populate cache”.
 
-**Điều cần quan sát:** filename đúng artifact và extension, remote URL trong properties nếu có, trạng thái lỗi, file last-modified time và lời thông báo trong Maven log. Không upload nguyên file ra public issue nếu chứa private repo URL.
+**What to observe:** filename matching artifact and extension, remote URL in properties if present, error status, file last-modified time, and the Maven log message. Never upload raw files to public issues if they contain private repo URLs.
 
-## 16. Đọc marker trên Windows PowerShell
+## 16. Inspect the Marker on Windows PowerShell
 
-Trong thư mục `maven-miss-demo`:
+Inside `maven-miss-demo`:
 
 ~~~powershell
 $dir = ".\resolver-demo-repo\org\example\training\missing-demo-lib\999.0.0"
@@ -379,7 +379,7 @@ if (Test-Path -LiteralPath $dir) {
 }
 ~~~
 
-Đọc POM marker nếu tồn tại:
+Read the POM marker if it exists:
 
 ~~~powershell
 $marker = Join-Path $dir "missing-demo-lib-999.0.0.pom.lastUpdated"
@@ -388,23 +388,23 @@ if (Test-Path -LiteralPath $marker) {
 }
 ~~~
 
-PowerShell trên Windows thường có default local repo `$HOME\.m2\repository`, nhưng **demo dùng ./resolver-demo-repo**. Đường dẫn theo shell phải trùng với file path Maven thực sử dụng. Nếu file không có, đừng suy ngay rằng không có cached miss ở nơi khác.
+PowerShell on Windows typically uses default local repo `$HOME\.m2\repository`, yet **the demo uses `./resolver-demo-repo`**. Your shell path must match the path Maven actually uses. If the file is missing there, do not assume no cached miss exists elsewhere.
 
-## 17. Thử -U trên demo và hiểu kết quả
+## 17. Try `-U` on the Demo and Understand the Result
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp -U -Dmaven.repo.local=./resolver-demo-repo -Psimulate-missing compile
 ~~~
 
-Cờ `-U` yêu cầu Maven **retry/update checks** cho cached status. Do dependency giả chưa publish, build vẫn có thể fail 404 — đó **không phải** dấu hiệu `-U` vô dụng. Nó chỉ chứng minh hiện tại chưa có artifact resolve được qua repositories hiệu lực.
+The `-U` flag tells Maven to **retry/update checks** for cached statuses. Because the synthetic dependency is still unpublished, the build still fails with 404 — that is **not** a sign `-U` is useless. It simply confirms no artifact currently resolves through effective repositories.
 
-Với một thư viện **đã được publish sau lần miss**, `-U` có thể giúp Maven tải thành công. Nhưng phải kiểm artifact POM/JAR thực trên kho, quyền đọc, và URL Maven dùng. Nếu proxy phía server giữ 404, một local `-U` vẫn có thể nhận 404.
+For a library **published after an earlier miss**, `-U` can allow Maven to download it successfully. Still verify the actual POM/JAR on the repo, read permissions, and the URL Maven uses. If a server-side proxy caches 404, a local `-U` can still receive 404.
 
-## 18. Dùng dependency:get để kiểm artifact biết là có
+## 18. Use `dependency:get` to Test a Known-Available Artifact
 
-Có thể dùng Maven Dependency Plugin `3.8.1`, goal `get`, để kiểm riêng một GAV công khai:
+You can use Maven Dependency Plugin `3.8.1`, goal `get`, to test a specific public GAV in isolation:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
@@ -412,15 +412,15 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
   -Dtransitive=false
 ~~~
 
-Đây là một version **đã được phát hành**, không có nghĩa bản mới nhất. Goal có thể gọi Maven Central theo Super POM/mirror config và vẫn phải tải chính Dependency Plugin trước khi tải artifact.
+This is an **already released** version, not necessarily the latest. The goal may hit Maven Central via Super POM/mirror config and still must download the Dependency Plugin itself before downloading the artifact.
 
-Cú pháp `-Dartifact` ở plugin `3.8.1` là:
+The `-Dartifact` syntax in plugin `3.8.1` is:
 
 ~~~text
 groupId:artifactId:version[:packaging[:classifier]]
 ~~~
 
-Nếu muốn type JAR minh bạch:
+To specify JAR type explicitly:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
@@ -428,24 +428,24 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
   -Dtransitive=false
 ~~~
 
-**Không đảo version và packaging**. Nếu public known-good artifact resolve được nhưng internal artifact không, kiểm repo profile/mirror/auth của internal. Nếu cả hai không resolve, có thể vấn đề nằm ở network, corporate proxy, pluginRepositories hoặc TLS.
+**Do not swap version and packaging**. If a known-good public artifact resolves while an internal artifact fails, inspect the internal repo profile/mirror/auth. If both fail, the problem likely lies in network, corporate proxy, `pluginRepositories`, or TLS.
 
-Lưu ý `-Dtransitive=false` giảm graph dependency mà goal lấy, **không** có nghĩa Maven plugin resolution cần 0 dependencies.
+Note `-Dtransitive=false` trims the dependency graph fetched by the goal; it does **not** mean Maven plugin resolution needs zero dependencies.
 
-## 19. Kiểm effective repositories và credentials
+## 19. Inspect Effective Repositories and Credentials
 
-Một checklist cho `pom.xml` và `settings.xml`:
+Checklist for `pom.xml` and `settings.xml`:
 
-- `<repositories>` cho project dependencies; `<pluginRepositories>` cho Maven build plugins.
-- Active settings profiles và `activeProfiles` có thực sự bật kho private cần thiết?
-- `<mirrors>` `mirrorOf` có chuyển request sang server khác? Repository ID sau mirror là ID nào?
-- `<servers><server><id>...` có khớp repository hoặc mirror ID thực được chọn?
-- Token có quyền **read** artifact? Một số repo private trả 404 để không tiết lộ package khi user không được phép.
-- Repo có `<releases><enabled>...` và `<snapshots><enabled>...` đúng với version?
-- Proxy/TLS/corporate CA/firewall/DNS có cho phép kết nối?
-- Artifact đã **published** thực sự hay vẫn đang staging/đang cài local trên máy publisher?
+- `<repositories>` for project dependencies; `<pluginRepositories>` for Maven build plugins.
+- Do active settings profiles and `activeProfiles` actually enable the needed private repo?
+- Does `<mirrors>` `mirrorOf` redirect requests to another server? What is the repository ID after mirroring?
+- Does `<servers><server><id>...` match the actual selected repository or mirror ID?
+- Does the token have **read** permission for the artifact? Some private repos return 404 to avoid disclosing packages when unauthorized.
+- Does the repo have `<releases><enabled>...` and `<snapshots><enabled>...` matching the version?
+- Do proxy/TLS/corporate CA/firewall/DNS allow connections?
+- Has the artifact truly been **published**, or is it still staging/installed only locally on the publisher's machine?
 
-Mảnh mirror minh họa:
+Illustrative mirror snippet:
 
 ~~~xml
 <mirrors>
@@ -457,42 +457,42 @@ Mảnh mirror minh họa:
 </mirrors>
 ~~~
 
-`example.invalid` chỉ là ví dụ, không được dùng như URL production. Một server entry cho `corp-mirror` cần match mirror ID, không nhất thiết ID `central` gốc.
+`example.invalid` is only an example and must never be used as a production URL. A server entry for `corp-mirror` must match the mirror ID, not necessarily the original `central` ID.
 
-**Không in** settings passwords/API keys/token vào logs. `401` thường chỉ auth thiếu hoặc sai; `403` có thể thiếu quyền hay policy. Đừng sửa bằng cách tắt TLS verification hoặc cấp admin token bừa bãi.
+**Do not print** settings passwords/API keys/tokens into logs. `401` usually indicates missing or wrong auth; `403` may indicate insufficient permissions or policy. Never fix by disabling TLS verification or handing out admin tokens recklessly.
 
-## 20. Help Plugin giúp kiểm cấu hình, nhưng có giới hạn
+## 20. Help Plugin Inspects Config, with Limitations
 
-Goal của Maven Help Plugin:
+Maven Help Plugin goals:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-settings
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom
 ~~~
 
-Nó giúp hiểu settings và effective POM sau merge. Nhưng nếu **parent POM thiếu**, goal `effective-pom` cũng có thể fail trước khi in output. Nếu Help Plugin chưa được tải và plugin repo lỗi, chính công cụ chẩn đoán cũng fail.
+They help reveal settings and effective POM after merging. However, if a **parent POM is missing**, `effective-pom` can also fail before printing output. If the Help Plugin has not been downloaded and plugin repos fail, the diagnostic tool itself fails.
 
-Không bật tùy chọn hiện passwords trong log. Effective settings dù ẩn password vẫn có thể chứa private repo URLs, proxy metadata; chỉ lưu/chia sẻ bản đã redact.
+Never enable options that print passwords in logs. Even when hiding passwords, effective settings still contain private repo URLs and proxy metadata; store/share only redacted copies.
 
-Khi nhiều profiles/BOMs dùng version management, tìm chính GAV/version **được resolve**, không chỉ version ở dòng dependency trực tiếp.
+When multiple profiles/BOMs manage versions, trace the exact **resolved** GAV/version, not just the version line on a direct dependency.
 
-## 21. Dọn .lastUpdated: không xóa cả ~/.m2
+## 21. Cleaning `.lastUpdated`: Do Not Wipe All of `~/.m2`
 
-Thứ tự xử lý nên là:
+Recommended order of actions:
 
-1. Kiểm **GAV/version/type/classifier** và artifact có trên remote thật không.
-2. Kiểm mirror/credentials/snapshot enable và local repository path.
-3. Dùng **một lượt `-U`** sau khi biết request cần retry.
-4. Chỉ khi có bằng chứng cache cục bộ lỗi/miss vẫn cản trở, mới cân nhắc **xóa đúng các marker của artifact/version** hoặc dùng local repo cô lập.
-5. Xác minh Maven tải được POM/JAR và project build pass.
+1. Verify **GAV/version/type/classifier** and confirm the artifact truly exists on remote.
+2. Verify mirror/credentials/snapshot enablement and local repository path.
+3. Run **one `-U` pass** once you know the request needs retrying.
+4. Only when evidence shows local cache/miss state still blocks resolution, consider **removing only that artifact/version's markers** or using an isolated local repo.
+5. Verify Maven downloads the POM/JAR and the project build passes.
 
-**Không chạy lệnh xóa toàn bộ** `~/.m2/repository` hay mọi `*.lastUpdated` theo wildcard toàn hệ thống. Điều đó làm mất hàng nghìn artifacts, làm CI chậm, có thể xóa những local-only artifacts chưa deploy, và chưa chắc sửa đúng nguyên nhân.
+**Do not run commands deleting all** of `~/.m2/repository` or wildcard-deleting all `*.lastUpdated` system-wide. That destroys thousands of cached artifacts, slows CI, risks deleting local-only undeployed artifacts, and may not fix the root cause.
 
-Việc xóa file marker không làm artifact tự xuất hiện trên remote. Không chỉnh tay contents/timestamps của Java Properties để ép Resolver như một API được hỗ trợ.
+Deleting marker files will not magically make an artifact exist on remote. Do not hand-edit Java Properties contents/timestamps as a supported API to trick Resolver.
 
-## 22. Dependency Plugin: purge có giới hạn
+## 22. Dependency Plugin: Bounded Purge
 
-Goal `purge-local-repository` có thể xóa cached project dependencies và tùy chọn resolve lại. **Nếu chạy không filter, phạm vi có thể rất rộng**. Với Plugin `3.8.1`, có option `manualInclude`:
+The `purge-local-repository` goal can delete cached project dependencies and optionally re-resolve them. **If run unfiltered, its blast radius can be very wide**. In Plugin `3.8.1`, `manualInclude` is available:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:purge-local-repository \
@@ -500,23 +500,23 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:purge-local-r
   -DreResolve=false
 ~~~
 
-Đây là **lệnh có tác dụng xóa** trong local repository, không nên chạy máy/runner dùng cache chung nếu chưa review. `manualInclude` nhắm groupId:artifactId; `resolutionFuzziness` ảnh hưởng mức chi tiết file/version bị loại. `-DreResolve=false` giúp không ngay lập tức tải lại.
+This is a **destructive command** inside the local repository; do not run it on machines/runners sharing caches without review. `manualInclude` targets `groupId:artifactId`; `resolutionFuzziness` controls granularity of removed files/versions. `-DreResolve=false` prevents immediate re-download.
 
-Vì đây là bài chẩn đoán, **không cần purge để học marker**. Dùng `-U` trước; khi cần isolate, repo riêng qua `-Dmaven.repo.local=...` có thể an toàn hơn động vào cache mặc định.
+Because this is a diagnostic exercise, **you do not need purge to inspect markers**. Try `-U` first; when isolating, pointing `-Dmaven.repo.local=...` to a separate repo is safer than mutating the default cache.
 
-Đừng chọn `manualInclude` quá rộng rồi tình cờ xóa cả các versions không liên quan.
+Never pass an overly broad `manualInclude` that accidentally deletes unrelated versions.
 
-## 23. Parent POM, BOM và plugin có thể là artifact bị missing
+## 23. Parent POMs, BOMs, and Plugins Can Be the Missing Artifact
 
-Không chỉ project JAR mới gặp lỗi. Ví dụ:
+Not only project JARs fail this way. Example:
 
 ~~~text
 Non-resolvable parent POM for org.example:my-service:1.0.0
 ~~~
 
-Trong trường hợp đó, Maven cần **parent POM artifact**, và marker có thể là `parent-version.pom.lastUpdated`. Source checkout của tác giả có thể có parent qua `relativePath`, nhưng CI tách source tree không có parent hoặc remote chưa publish.
+In that case, Maven needs a **parent POM artifact**, and the marker can be `parent-version.pom.lastUpdated`. The author's source checkout may have the parent via `relativePath`, while a partial CI checkout lacks the parent or remote never published it.
 
-Một BOM import là POM:
+A BOM import is a POM:
 
 ~~~xml
 <dependencyManagement>
@@ -532,86 +532,86 @@ Một BOM import là POM:
 </dependencyManagement>
 ~~~
 
-Đây chỉ là POM fragment minh họa. Nếu BOM thiếu, kiểm đường dẫn `company-bom-1.0.0.pom` và marker của BOM, không tìm JAR không tồn tại.
+This is only an illustrative POM fragment. If a BOM is missing, check the `company-bom-1.0.0.pom` path and the BOM's markers rather than searching for a non-existent JAR.
 
-Maven plugins và plugin dependencies dùng `pluginRepositories` hoặc plugin mirror; `dependency:tree` của ứng dụng không nhất thiết bao gồm plugin classpath. Một lỗi Maven Compiler Plugin missing có hướng điều tra khác với dependency compile của ứng dụng.
+Maven plugins and plugin dependencies use `pluginRepositories` or plugin mirrors; the application's `dependency:tree` does not necessarily include the plugin classpath. A missing Maven Compiler Plugin follows a different investigation track than an application compile dependency.
 
-## 24. CI cache có thể duy trì miss cũ qua nhiều jobs
+## 24. CI Caches Can Persist Old Misses Across Jobs
 
-Một CI cache restore chứa cả `.lastUpdated` từ lần trước có thể giữ dấu miss lâu hơn điều developer dự kiến. Trong khi đó còn có proxy registry cache và HTTP CDN/proxy cache phía server.
+A restored CI cache containing `.lastUpdated` files from a prior run can preserve a miss longer than developers expect. Meanwhile, proxy registry caches and server-side HTTP CDN/proxy caches may also be involved.
 
-Phân biệt các lớp:
+Distinguish the layers:
 
-| Lớp | Vị trí | Cách kiểm |
+| Layer | Location | How to inspect |
 | --- | --- | --- |
-| Maven local repository | Runner/home hoặc `-Dmaven.repo.local` | Marker và artifact files theo GAV. |
-| CI cache service | Cache store/restore giữa jobs | Cache key, timestamp, trust domain. |
+| Maven local repository | Runner/home or `-Dmaven.repo.local` | Markers and artifact files by GAV. |
+| CI cache service | Cache store/restore across jobs | Cache key, timestamp, trust domain. |
 | Maven repository manager | Nexus/Artifactory/proxy | Upstream availability, negative cache policy, repository routing. |
-| Proxy/CDN | Hệ thống mạng | Response status/headers, incident/provider logs. |
+| Proxy/CDN | Network infrastructure | Response status/headers, incident/provider logs. |
 
-`-U` buộc **client Maven** kiểm lại theo chính sách, **không xóa server-side negative cache**. Nếu dependency mới publish vẫn chưa nhìn thấy qua proxy, phải kiểm proxy upstream/registry manager theo quy trình quản trị.
+`-U` forces the **Maven client** to recheck per policy; it **does not clear server-side negative caches**. If a newly published dependency remains invisible through a proxy, check the upstream proxy/registry manager per operations workflow.
 
-Không cache Maven `settings.xml` chứa credentials, không dùng shared caches giữa untrusted PR và privileged release jobs nếu có nguy cơ cache poisoning/disclosure.
+Never cache Maven `settings.xml` containing credentials, and never share caches between untrusted PRs and privileged release jobs where cache poisoning/disclosure risks exist.
 
-## 25. Checklist chẩn đoán theo thứ tự
+## 25. Ordered Diagnostic Checklist
 
-1. Đọc đầy đủ error và chép **GAV, version, extension, classifier, repo ID/URL**.
-2. Xác nhận artifact **đã publish thật**, POM/JAR (hoặc POM-only) tồn tại ở kho được phép.
-3. Kiểm release vs SNAPSHOT, staging/publication state và credentials.
-4. Kiểm settings profiles, mirrors, repository ID, `pluginRepositories` nếu plugin fail.
-5. Xác định local repo path của **chính invocation lỗi**.
-6. Tìm đúng `*.lastUpdated` trong folder GAV/version, đọc thông tin hỗ trợ đã redact.
-7. Thử `mvn -U` một lần sau khi kiểm các điều kiện trên.
-8. Nếu còn fail, xác định đây là local negative cache, remote 404, 401/403, TLS/network hay proxy cache.
-9. Chỉ khi cần và đã review mới targeted purge hoặc cache cô lập.
-10. Xác minh downloaded artifact/POM và project tests/runtime pass.
-11. Ghi root cause để sửa workflow: publish dependency trước consumer, repository config, snapshot policy hoặc CI cache timing.
+1. Read the full error and copy **GAV, version, extension, classifier, repo ID/URL**.
+2. Confirm the artifact **is truly published**, with POM/JAR (or POM-only) present in an authorized repo.
+3. Check release vs. SNAPSHOT, staging/publication state, and credentials.
+4. Check settings profiles, mirrors, repository IDs, and `pluginRepositories` if a plugin failed.
+5. Identify the local repo path of the **exact failing invocation**.
+6. Locate exact `*.lastUpdated` files in the GAV/version folder and read redacted supporting info.
+7. Try `mvn -U` once after verifying the conditions above.
+8. If still failing, determine whether it is local negative cache, remote 404, 401/403, TLS/network, or proxy cache.
+9. Only when necessary and reviewed, perform a targeted purge or test an isolated cache.
+10. Verify the downloaded artifact/POM and that project tests/runtime pass.
+11. Record the root cause to fix the workflow: publish dependency before consumer, repository config, snapshot policy, or CI cache timing.
 
-**Không giải quyết sự cố bằng cách xóa tất cả cache và tuyên bố đã khắc phục**, vì lỗi có thể tái diễn với GAV/repo sai.
+**Never solve an incident by wiping all caches and declaring it fixed**, because the failure can recur if GAV/repo config is wrong.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**Q: `-U` có buộc Maven hỏi lại artifact release từng not found không?**  
-Theo Apache Maven 3.x notes, nó giúp bypass cached resolution error và force check; không đồng nghĩa download lại mọi release JAR hợp lệ.
+**Q: Does `-U` force Maven to re-query a release artifact that was previously not found?**  
+Per Apache Maven 3.x notes, it bypasses cached resolution errors and forces a check; it does not mean re-downloading every valid release JAR.
 
-**Q: Xóa `.lastUpdated` có publish artifact vào repository không?**  
-Không, nó chỉ thay local cache state.
+**Q: Does deleting `.lastUpdated` publish an artifact to the repository?**  
+No, it only alters local cache state.
 
-**Q: `.lastUpdated` có luôn nghĩa là HTTP 404 ở thời điểm hiện tại không?**  
-Không. Nó có thể phản ánh lần miss trước đó; xem remote và log hiện tại.
+**Q: Does `.lastUpdated` always mean HTTP 404 right now?**  
+No. It may reflect an earlier miss; inspect remote and current logs.
 
-**Q: Vì sao có JAR local mà vẫn lỗi artifact descriptor?**  
-POM hoặc parent/BOM cần thiết có thể không resolve được.
+**Q: Why can there be a local JAR yet still an artifact descriptor error?**  
+The POM or a needed parent/BOM may have failed to resolve.
 
-**Q: Vì sao public dependency chạy được còn internal artifact báo missing?**  
-Có thể khác repository/profile/mirror/auth, không nhất thiết Maven bị hỏng.
+**Q: Why do public dependencies work while an internal artifact reports missing?**  
+Repository/profile/mirror/auth likely differs; Maven itself is not necessarily broken.
 
-**Q: Có nên chạy offline để bỏ qua miss?**  
-Không; offline không tải được POM/JAR mới.
+**Q: Should you run offline to bypass a miss?**  
+No; offline cannot download missing POMs/JARs.
 
-**Q: `_remote.repositories` có phải .lastUpdated không?**  
-Không; nó là local repository tracking của nguồn artifact, không phải marker negative-cache cùng chức năng.
+**Q: Is `_remote.repositories` the same as `.lastUpdated`?**  
+No; it tracks local repository artifact provenance, not a negative-cache marker with the same function.
 
-**Q: `maven-metadata.xml` khác .lastUpdated thế nào?**  
-Metadata giúp version discovery/snapshot mapping; marker ghi trạng thái check/failure trong local resolver.
+**Q: How does `maven-metadata.xml` differ from `.lastUpdated`?**  
+Metadata handles version discovery/snapshot mapping; markers track check/failure state in the local resolver.
 
-**Q: Maven 4 giống hoàn toàn Maven 3 không?**  
-Không. Tài liệu Resolver có sự khác nhau về chính sách cache lỗi not found và khả năng điều chỉnh bằng CLI; không dùng cờ Maven 4 vào Maven 3.9.
+**Q: Is Maven 4 completely identical to Maven 3 here?**  
+No. Resolver docs note differences in not-found caching policies and CLI configurability; do not pass Maven 4 flags into Maven 3.9.
 
-## 27. Tài liệu chính thức
+## 27. Official Documentation
 
-- [Apache Maven 3.x Compatibility Notes — Caching of Artifact Resolution Errors](https://cwiki.apache.org/confluence/spaces/MAVEN/pages/2852668/Maven+3.x+Compatibility+Notes): giải thích marker và `-U` sau lỗi cached.
-- [Apache Maven Artifact Resolver — Local Repository](https://maven.apache.org/resolver/local-repository.html): `.lastUpdated`, classification of errors và default Maven 3 caching policy.
-- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): local/remote repo và dependency download.
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): mirrors, profiles, server IDs và localRepository.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): repositories, dependency types, policies và plugins.
-- [Apache Maven — Repository Layout](https://maven.apache.org/repositories/layout.html): GAV thành paths.
+- [Apache Maven 3.x Compatibility Notes — Caching of Artifact Resolution Errors](https://cwiki.apache.org/confluence/spaces/MAVEN/pages/2852668/Maven+3.x+Compatibility+Notes): explains markers and `-U` after cached errors.
+- [Apache Maven Artifact Resolver — Local Repository](https://maven.apache.org/resolver/local-repository.html): `.lastUpdated`, error classification, and default Maven 3 caching policy.
+- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): local/remote repos and dependency downloads.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): mirrors, profiles, server IDs, and localRepository.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): repositories, dependency types, policies, and plugins.
+- [Apache Maven — Repository Layout](https://maven.apache.org/repositories/layout.html): GAV to paths.
 - [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): snapshot metadata/version-level entries.
 - [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): resolved versions/transitive graph.
 - [Maven Dependency Plugin 3.8.1 — dependency:get](https://maven.apache.org/plugins-archives/maven-dependency-plugin-3.8.1/get-mojo.html): `artifact`/`transitive` parameters.
 - [Maven Dependency Plugin 3.8.1 — purge-local-repository](https://maven.apache.org/components/plugins-archives/maven-dependency-plugin-3.8.1/purge-local-repository-mojo.html): `manualInclude`, `reResolve`, `resolutionFuzziness`.
-- [Apache Maven — Purging Local Repository](https://maven.apache.org/components/plugins/maven-dependency-plugin/examples/purging-local-repository.html): phạm vi/xử lý purge.
+- [Apache Maven — Purging Local Repository](https://maven.apache.org/components/plugins/maven-dependency-plugin/examples/purging-local-repository.html): purge scope/handling.
 - [Apache Maven — Guide to Using Mirrors](https://maven.apache.org/guides/mini/guide-mirror-settings.html): mirror IDs/patterns.
-- [Apache Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): effective-pom/effective-settings và diagnostic.
+- [Apache Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): effective-pom/effective-settings and diagnostics.
 
-**Kết luận:** Khi Maven ghi “not found”, hãy **xác nhận artifact thật sự tồn tại ở remote đúng và có quyền tải**, rồi xem log/`.lastUpdated` trong **local repo chính xác**. `mvn -U` giúp retry cached miss đã lỗi thời nhưng không sửa sai GAV, auth, TLS, proxy server hoặc artifact chưa publish. Trước khi xóa cache, phân biệt POM/JAR, SNAPSHOT metadata, parent/BOM/plugins và các lớp cache client/CI/server. **Targeted diagnosis trước, targeted cleanup sau** là cách xử lý an toàn và có thể kiểm chứng.
+**Conclusion:** When Maven reports “not found”, **verify the artifact actually exists on the right remote with download permission**, then check logs/`.lastUpdated` inside the **exact local repo**. `mvn -U` retries stale cached misses, but cannot fix wrong GAVs, auth, TLS, server proxies, or unpublished artifacts. Before deleting cache, distinguish POM vs. JAR, SNAPSHOT metadata, parent/BOM/plugins, and client/CI/server cache layers. **Targeted diagnosis first, targeted cleanup second** is the safe, verifiable approach.

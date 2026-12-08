@@ -1,73 +1,73 @@
-# Đệm có giới hạn và chính sách khi bộ đệm đầy
+# Bounded Buffers and Policies When the Buffer Is Full
 
-Trong module `REACTIVE_PROGRAMMING`, ta học cách tổ chức luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi tốc độ phát dữ liệu của upstream cao hơn tốc độ xử lý của downstream, một bộ đệm có thể hấp thụ chênh lệch trong một khoảng thời gian. Nhưng nếu bộ đệm không có giới hạn, dữ liệu chờ có thể tiếp tục tăng cho đến khi tiêu thụ hết bộ nhớ.
+In the `REACTIVE_PROGRAMMING` module, we learn how to structure asynchronous event streams according to the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. When upstream emits data faster than downstream can process it, a buffer can absorb the mismatch for a period of time. However, if the buffer is unbounded, waiting data can keep growing until memory is exhausted.
 
-**Đệm có giới hạn** đặt ra dung lượng tối đa cho số phần tử đang chờ. Khi bộ đệm đầy, hệ thống phải có một chính sách rõ ràng: báo lỗi, bỏ phần tử mới, bỏ phần tử cũ, giữ giá trị mới nhất, hoặc điều tiết nguồn nếu nguồn hỗ trợ backpressure. Lựa chọn này quyết định ứng dụng ưu tiên tính đầy đủ dữ liệu, độ mới của dữ liệu hay khả năng tiếp tục hoạt động.
+**Bounded buffering** establishes a maximum capacity for pending elements. When the buffer is full, the system must enforce an explicit policy: signal an error, drop incoming elements, drop the oldest elements, keep only the latest value, or throttle the source if it supports backpressure. This choice determines whether the application prioritizes data completeness, data freshness, or continued operation.
 
-## 1. Vì sao cần giới hạn bộ đệm?
+## 1. Why must buffers be bounded?
 
-Giả sử một nguồn nhận được 5.000 sự kiện mỗi giây trong khi downstream chỉ xử lý được 2.000 sự kiện mỗi giây. Mỗi giây có khoảng 3.000 sự kiện chưa được xử lý. Nếu chênh lệch này kéo dài, hàng đợi tăng liên tục.
+Suppose a source receives 5,000 events per second while downstream processes only 2,000 events per second. Each second, roughly 3,000 events remain unprocessed. If this mismatch persists, the queue grows continuously.
 
 ```mermaid
 flowchart LR
-    A[Upstream: 5.000 sự kiện/s] --> B[Buffer]
-    B --> C[Downstream: 2.000 sự kiện/s]
-    B --> D[Phần tử đang chờ tăng]
+    A[Upstream: 5,000 events/s] --> B[Buffer]
+    B --> C[Downstream: 2,000 events/s]
+    B --> D[Pending elements increase]
 ```
 
-Một buffer không giới hạn chỉ trì hoãn thời điểm sự cố xảy ra. Nó không làm downstream xử lý nhanh hơn và cũng không làm giảm tốc độ upstream. Khi hàng đợi lớn dần, bộ nhớ tăng, độ trễ của từng sự kiện tăng và hệ thống có thể rơi vào tình trạng hết bộ nhớ.
+An unbounded buffer only delays when the failure occurs. It does not make downstream process faster, nor does it slow down upstream. As the queue grows, memory usage increases, per-event latency climbs, and the system can run out of memory.
 
-Buffer có giới hạn giúp giới hạn lượng dữ liệu nằm trong bộ nhớ. Khi đạt giới hạn, ứng dụng phải thực hiện một hành động đã xác định. Đây là quyết định về hành vi nghiệp vụ, không chỉ là một tham số kỹ thuật.
+A bounded buffer limits how much data resides in memory. When the limit is reached, the application must take a defined action. This is a business behavior decision, not merely a technical parameter.
 
-## 2. Mô hình hàng đợi và tốc độ tiêu thụ
+## 2. Queue and consumption rate model
 
-Gọi:
+Let:
 
-- \(\lambda\): tốc độ phần tử đến từ upstream, tính bằng phần tử/giây.
-- \(\mu\): tốc độ downstream xử lý, tính bằng phần tử/giây.
-- \(B\): số phần tử tối đa mà buffer giữ được.
+- \(\lambda\): element arrival rate from upstream, in elements/second.
+- \(\mu\): downstream processing rate, in elements/second.
+- \(B\): maximum number of elements the buffer can hold.
 
-Nếu \(\lambda \leq \mu\) trong thời gian dài, downstream có khả năng theo kịp nguồn. Nếu \(\lambda > \mu\), hàng đợi có xu hướng tăng với tốc độ xấp xỉ \(\lambda - \mu\), khi chưa có điều tiết hoặc loại bỏ dữ liệu.
+If \(\lambda \leq \mu\) over the long run, downstream can keep up with the source. If \(\lambda > \mu\), the queue tends to grow at a rate of approximately \(\lambda - \mu\), assuming no throttling or dropping occurs.
 
-Nếu hệ thống cần chịu một đợt quá tải kéo dài \(T\) giây, dung lượng tối thiểu ước tính để hấp thụ phần chênh lệch là:
+If the system needs to withstand an overload period lasting \(T\) seconds, the estimated minimum capacity to absorb the mismatch is:
 
 \[
 B \geq (\lambda - \mu) \times T
 \]
 
-Ví dụ, nguồn phát 5.000 phần tử/giây, downstream xử lý 2.000 phần tử/giây và ta muốn hấp thụ chênh lệch trong 4 giây:
+For example, the source emits 5,000 elements/second, downstream processes 2,000 elements/second, and we want to absorb the mismatch for 4 seconds:
 
 \[
 B \geq (5000 - 2000) \times 4 = 12000
 \]
 
-Con số này là ước tính cho một đợt quá tải ổn định. Trong hệ thống thực tế, tốc độ đến thay đổi theo thời gian, phần tử có kích thước khác nhau và buffer còn có chi phí quản lý. Cần chừa biên an toàn và đo bằng tải thực tế.
+This number is an estimate for a steady overload interval. In real systems, arrival rates vary over time, element sizes differ, and the buffer also incurs management overhead. Leave a safety margin and measure under realistic load.
 
-Dung lượng theo số phần tử cũng chưa đủ để dự đoán bộ nhớ. Nếu mỗi phần tử giữ trung bình 2 KB dữ liệu, 12.000 phần tử có thể giữ khoảng 24 MB payload, chưa tính object header, tham chiếu, cấu trúc queue và dữ liệu được các phần tử tham chiếu tới. Vì vậy, khi phần tử có kích thước lớn hoặc không đồng nhất, cần theo dõi cả số lượng lẫn bộ nhớ thực tế.
+Capacity counted in elements is also insufficient to predict memory usage. If each element holds an average of 2 KB of data, 12,000 elements can retain around 24 MB of payload, excluding object headers, references, queue structures, and objects referenced by those elements. Therefore, when elements are large or heterogeneous, monitor both element counts and actual memory usage.
 
-## 3. Các chính sách khi buffer đầy
+## 3. Policies when the buffer is full
 
-Không có chính sách overflow tốt cho mọi loại dữ liệu. Cần chọn theo ý nghĩa của sự kiện và hậu quả khi mất dữ liệu.
+No overflow policy works well for every type of data. Choose based on event semantics and the consequences of losing data.
 
-| Chính sách | Hành vi khi đầy | Phù hợp khi |
+| Policy | Behavior when full | Suitable when |
 |---|---|---|
-| `ERROR` | Kết thúc luồng bằng lỗi overflow | Mất dữ liệu không được chấp nhận; cần phát hiện quá tải rõ ràng |
-| `DROP_LATEST` | Bỏ phần tử mới đến, giữ các phần tử cũ đang chờ | Ưu tiên xử lý những dữ liệu đã vào hàng đợi trước đó |
-| `DROP_OLDEST` | Bỏ phần tử cũ nhất đang nằm trong buffer để nhận phần tử mới | Dữ liệu gần hiện tại có giá trị cao hơn dữ liệu đã cũ |
-| Drop khi không có demand | Bỏ phần tử đến trong lúc downstream chưa yêu cầu | Dữ liệu có thể mất và cần tiếp tục xử lý phần còn lại |
-| Giữ giá trị mới nhất | Thay giá trị đang chờ bằng giá trị mới nhất | Chỉ trạng thái gần nhất có ý nghĩa, như nhiệt độ hoặc vị trí hiện tại |
-| Điều tiết upstream | Giảm hoặc tạm dừng lượng yêu cầu upstream | Nguồn có khả năng tuân thủ backpressure và cần giữ dữ liệu |
+| `ERROR` | Terminates the stream with an overflow error | Data loss is unacceptable; overload must be detected explicitly |
+| `DROP_LATEST` | Discards the newly arriving element, keeping older pending elements | Prioritizes processing data that entered the queue earlier |
+| `DROP_OLDEST` | Discards the oldest element currently in the buffer to accept the new element | Recent data has higher value than stale data |
+| Drop on no demand | Discards elements arriving while downstream has not requested any | Data loss is acceptable and processing the remainder must continue |
+| Keep latest value | Replaces the pending value with the newest value | Only the most recent state matters, such as current temperature or position |
+| Throttle upstream | Reduces or pauses upstream request volume | The source supports backpressure and data must be preserved |
 
-`DROP_LATEST` và `DROP_OLDEST` khác nhau ở phần tử nào bị loại. Với buffer đang giữ `[A, B, C]` và phần tử mới `D` đến:
+`DROP_LATEST` and `DROP_OLDEST` differ in which element is discarded. With a buffer currently holding `[A, B, C]` and a new element `D` arriving:
 
-- `DROP_LATEST` bỏ `D`, buffer vẫn là `[A, B, C]`.
-- `DROP_OLDEST` bỏ `A`, buffer trở thành `[B, C, D]`.
+- `DROP_LATEST` drops `D`; the buffer remains `[A, B, C]`.
+- `DROP_OLDEST` drops `A`; the buffer becomes `[B, C, D]`.
 
-Nếu ứng dụng chỉ cần trạng thái gần nhất, chiến lược giữ phần tử mới nhất có thể đơn giản và hiệu quả hơn việc giữ nhiều sự kiện rồi loại bỏ từng phần tử. Tuy nhiên, không dùng chính sách này cho các sự kiện biểu diễn giao dịch hoặc hành động phải được ghi nhận đầy đủ.
+If the application only needs the most recent state, keeping the latest element can be simpler and more efficient than buffering many events only to drop them one by one. However, never use this policy for events representing transactions or actions that must be recorded completely.
 
-## 4. Dùng buffer có giới hạn trong Reactor
+## 4. Using bounded buffers in Reactor
 
-Reactor cung cấp `onBackpressureBuffer` để giữ các phần tử khi downstream chưa có đủ demand. Có thể đặt giới hạn số phần tử và chính sách khi giới hạn bị vượt.
+Reactor provides `onBackpressureBuffer` to hold elements when downstream lacks sufficient demand. You can set a limit on element count and a policy when that limit is exceeded.
 
 ```java
 import reactor.core.publisher.BufferOverflowStrategy;
@@ -77,9 +77,9 @@ Flux<Event> events = eventSource
     .onBackpressureBuffer(256);
 ```
 
-Overload nhận `maxSize` đặt giới hạn 256 phần tử. Khi vượt giới hạn, hành vi mặc định là phát lỗi overflow và kết thúc subscription. Cách này phù hợp khi việc vượt ngưỡng phải được phát hiện rõ ràng.
+The overload taking `maxSize` sets a bound of 256 elements. When the limit is exceeded, the default behavior signals an overflow error and terminates the subscription. This fits when exceeding the threshold must be detected explicitly.
 
-Nếu dữ liệu mới có giá trị hơn dữ liệu cũ đang chờ, có thể chọn `DROP_OLDEST`:
+If newer data is more valuable than older queued data, choose `DROP_OLDEST`:
 
 ```java
 Flux<Event> recentEvents = eventSource
@@ -89,7 +89,7 @@ Flux<Event> recentEvents = eventSource
     );
 ```
 
-Nếu muốn giữ những phần tử cũ đang chờ và bỏ phần tử mới đến khi buffer đầy, chọn `DROP_LATEST`:
+If you want to keep older pending elements and discard newly arriving elements when the buffer is full, choose `DROP_LATEST`:
 
 ```java
 Flux<Event> preserveQueuedEvents = eventSource
@@ -99,63 +99,63 @@ Flux<Event> preserveQueuedEvents = eventSource
     );
 ```
 
-Hai ví dụ trên minh họa lựa chọn chính sách. Khi dùng drop trong ứng dụng thực tế, nên ghi nhận số lượng phần tử bị bỏ bằng callback overflow hoặc metric tương ứng để có thể phát hiện và định lượng mất dữ liệu.
+These two examples illustrate policy selection. When using drops in a real application, record the number of dropped elements using an overflow callback or corresponding metric so data loss can be detected and quantified.
 
-### `onBackpressureBuffer` không làm upstream chậm lại
+### `onBackpressureBuffer` does not slow upstream down
 
-Điểm quan trọng khi dùng toán tử này là nó yêu cầu upstream phát dữ liệu với demand lớn (thông thường là không giới hạn), rồi giữ dữ liệu trong buffer để downstream tiêu thụ theo demand của nó. Vì vậy, `maxSize` giới hạn số phần tử được giữ trong buffer của toán tử, nhưng không tự động tạo ra cơ chế tạm dừng upstream mỗi khi downstream chậm.
+An important point when using this operator is that it requests upstream to emit with large demand (typically unbounded), then holds data in its buffer for downstream to consume according to its demand. Therefore, `maxSize` bounds the number of elements held inside the operator's buffer, but does not automatically pause upstream whenever downstream slows down.
 
-Nếu nguồn phát nhanh và buffer đầy, chính sách overflow sẽ được áp dụng. Đây là khác biệt giữa **đệm để hấp thụ chênh lệch** và **điều tiết nhu cầu để nguồn phát chậm lại**.
+If the source emits fast and the buffer fills up, the overflow policy takes effect. This is the difference between **buffering to absorb a mismatch** and **throttling demand so the source emits more slowly**.
 
-## 5. Phân biệt buffer, drop và latest
+## 5. Distinguishing buffer, drop, and latest
 
-Reactor cung cấp các toán tử có hành vi khác nhau khi downstream thiếu demand:
+Reactor provides operators with different behaviors when downstream lacks demand:
 
 ```java
-// Giữ tối đa 256 phần tử; mặc định báo lỗi khi vượt giới hạn.
+// Holds at most 256 elements; defaults to signaling an error when exceeded.
 Flux<Event> buffered = eventSource.onBackpressureBuffer(256);
 
-// Bỏ các phần tử đến khi downstream chưa có demand.
+// Discards elements arriving while downstream has no demand.
 Flux<Event> dropped = eventSource.onBackpressureDrop();
 
-// Chỉ giữ phần tử mới nhất đang chờ downstream.
+// Holds only the newest element waiting for downstream.
 Flux<Event> latest = eventSource.onBackpressureLatest();
 ```
 
-| Toán tử | Dữ liệu được giữ | Hệ quả |
+| Operator | Retained data | Consequence |
 |---|---|---|
-| `onBackpressureBuffer(n)` | Tối đa `n` phần tử chờ | Bảo toàn thứ tự trong phần được giữ; overflow mặc định thành lỗi |
-| `onBackpressureDrop()` | Không tích lũy hàng đợi các phần tử bị thiếu demand | Phần tử đến khi không có demand bị bỏ |
-| `onBackpressureLatest()` | Một phần tử mới nhất đang chờ | Các giá trị trung gian có thể bị thay thế |
+| `onBackpressureBuffer(n)` | Up to `n` pending elements | Preserves ordering within retained elements; overflow defaults to error |
+| `onBackpressureDrop()` | Does not accumulate a queue of elements lacking demand | Elements arriving without demand are discarded |
+| `onBackpressureLatest()` | One newest pending element | Intermediate values may be replaced |
 
-Các toán tử drop/latest này cũng nhận dữ liệu upstream theo cách không buộc nguồn phải chờ demand từng phần tử. Chúng là chính sách xử lý khi downstream chậm, không phải cơ chế bảo đảm mọi phần tử đều được giao.
+These drop/latest operators also receive upstream data in a way that does not force the source to wait for demand element by element. They are policies for handling a slow downstream, not mechanisms guaranteeing every element is delivered.
 
-Nếu mục tiêu là giới hạn lượng demand gửi upstream, có thể cân nhắc `limitRate`:
+If the goal is to limit the demand sent upstream, consider `limitRate`:
 
 ```java
 Flux<Event> inBatches = eventSource
     .limitRate(64);
 ```
 
-`limitRate(64)` chia các yêu cầu lớn từ downstream thành các đợt request nhỏ hơn gửi upstream. Nó hữu ích khi upstream tuân thủ backpressure và ta muốn điều tiết lượng dữ liệu được yêu cầu. Nó không phải là chính sách overflow của một buffer đầy, và không thể buộc một nguồn nóng không tuân thủ demand ngừng phát.
+`limitRate(64)` splits large downstream requests into smaller request batches sent upstream. It is useful when upstream honors backpressure and you want to regulate how much data is requested. It is not an overflow policy for a full buffer, and it cannot force a non-demand-aware hot source to stop emitting.
 
-## 6. Chọn chính sách theo ý nghĩa dữ liệu
+## 6. Choosing a policy based on data semantics
 
-Hãy bắt đầu từ câu hỏi: nếu phải bỏ một phần tử, phần tử nào có thể bỏ mà không làm sai ý nghĩa của hệ thống?
+Start with the question: if an element must be dropped, which element can be discarded without breaking the system's meaning?
 
-**Sự kiện giao dịch hoặc nghiệp vụ.** Ví dụ thanh toán, đặt hàng, ghi nhận thay đổi số dư hoặc nhật ký kiểm toán thường cần giữ đầy đủ và đúng thứ tự. Không nên âm thầm dùng `DROP_LATEST` hoặc `DROP_OLDEST`. Có thể chọn `ERROR` để dừng luồng và kích hoạt xử lý sự cố, hoặc chuyển dữ liệu sang một hàng đợi bền vững có dung lượng và chính sách tiếp nhận rõ ràng.
+**Transactional or business events.** Examples such as payments, orders, balance updates, or audit logs usually need to be preserved completely and in order. Do not silently use `DROP_LATEST` or `DROP_OLDEST`. You can choose `ERROR` to halt the stream and trigger incident handling, or route data to a durable queue with explicit capacity and ingestion policies.
 
-**Dữ liệu đo đạc liên tục.** Với telemetry hoặc số liệu cảm biến, một số mẫu bị bỏ có thể chấp nhận được nếu mục tiêu là quan sát xu hướng. `DROP_OLDEST` giúp ưu tiên mẫu mới hơn, còn `DROP_LATEST` giữ các mẫu đã chờ. Việc chọn phụ thuộc vào yêu cầu phân tích.
+**Continuous measurement data.** For telemetry or sensor metrics, dropping some samples can be acceptable if the goal is observing trends. `DROP_OLDEST` prioritizes fresher samples, whereas `DROP_LATEST` retains already-queued samples. The choice depends on analytical requirements.
 
-**Trạng thái hiện tại.** Với vị trí mới nhất của thiết bị, giá cổ phiếu mới nhất hoặc trạng thái hiển thị, các giá trị trung gian đôi khi không còn hữu ích. `onBackpressureLatest()` có thể phù hợp vì downstream chỉ cần cập nhật gần nhất.
+**Current state.** For a device's latest location, latest stock price, or display state, intermediate values are sometimes no longer useful. `onBackpressureLatest()` can fit because downstream only needs the most recent update.
 
-**Nguồn có thể điều tiết.** Nếu upstream là một Publisher tuân thủ Reactive Streams, hãy ưu tiên truyền demand ngược về nguồn hoặc chia nhỏ request. Cách này giữ dữ liệu mà không cần tích lũy một hàng đợi lớn, miễn là nguồn có khả năng đáp ứng backpressure.
+**Throttlable sources.** If upstream is a Publisher compliant with Reactive Streams, prefer propagating demand back to the source or splitting requests. This preserves data without accumulating a large queue, provided the source can respond to backpressure.
 
-## 7. Ví dụ kiểm thử overflow và DROP_OLDEST
+## 7. Example testing overflow and DROP_OLDEST
 
-`StepVerifier` có thể tạo subscriber ban đầu không yêu cầu phần tử. Khi đó, toán tử buffer phải xử lý dữ liệu upstream trong lúc downstream chưa có demand.
+`StepVerifier` can create a subscriber that initially requests zero elements. The buffer operator must then handle upstream data while downstream has no demand.
 
-Ví dụ sau kiểm tra chính sách `DROP_OLDEST`:
+The following example tests the `DROP_OLDEST` policy:
 
 ```java
 import reactor.core.publisher.BufferOverflowStrategy;
@@ -174,9 +174,9 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Do buffer chỉ giữ hai phần tử và chính sách loại phần tử cũ nhất, sau khi nguồn phát `1` đến `5` trong lúc subscriber chưa yêu cầu, hai phần tử còn lại là `4` và `5`. Khi subscriber yêu cầu hai phần tử, nó nhận đúng hai giá trị này.
+Because the buffer holds only two elements and drops the oldest, after the source emits `1` through `5` while the subscriber has requested nothing, the two remaining elements are `4` and `5`. When the subscriber requests two elements, it receives those exact two values.
 
-Có thể kiểm tra overflow mặc định bằng cách không yêu cầu phần tử và để nguồn phát nhiều hơn dung lượng:
+You can test the default overflow behavior by requesting zero elements and letting the source emit beyond capacity:
 
 ```java
 Flux<Integer> overflowing = Flux.range(1, 10)
@@ -187,42 +187,42 @@ StepVerifier.create(overflowing, 0)
     .verify();
 ```
 
-Nguồn phát nhiều hơn hai phần tử trong khi downstream chưa yêu cầu. Buffer đầy và subscription kết thúc bằng lỗi. Trong kiểm thử ứng dụng, có thể kiểm tra cụ thể kiểu lỗi hoặc metric overflow nếu logic xử lý phụ thuộc vào chúng.
+The source emits more than two elements while downstream has made no requests. The buffer fills up and the subscription terminates with an error. In application tests, you can also assert the specific error type or overflow metrics if handler logic depends on them.
 
-## 8. Thiết kế dung lượng và giám sát
+## 8. Capacity planning and monitoring
 
-Không nên chọn `maxSize` chỉ bằng cách thử một con số tùy ý. Hãy ước lượng theo tốc độ đến, tốc độ xử lý và thời gian quá tải cần hấp thụ. Sau đó kiểm tra với dữ liệu thực tế:
+Do not pick `maxSize` merely by guessing an arbitrary number. Estimate it from arrival rate, processing rate, and the overload duration to absorb. Then verify with real data:
 
-1. Đo tốc độ đến trung bình và tốc độ đến ở đỉnh tải.
-2. Đo tốc độ xử lý của downstream trong điều kiện bình thường và khi phụ thuộc bên ngoài chậm.
-3. Xác định khoảng thời gian quá tải mà hệ thống cần chịu được.
-4. Ước lượng kích thước phần tử và chi phí bộ nhớ của queue.
-5. Chạy thử với burst lớn hơn dự kiến, downstream tạm dừng và nhiều subscription đồng thời.
-6. Đặt ngưỡng cảnh báo trước khi buffer đạt dung lượng tối đa.
+1. Measure average and peak arrival rates.
+2. Measure downstream processing rate under normal conditions and when external dependencies are slow.
+3. Determine the overload duration the system must withstand.
+4. Estimate element sizes and queue memory overhead.
+5. Test with larger-than-expected bursts, paused downstream, and multiple concurrent subscriptions.
+6. Set alert thresholds before the buffer hits maximum capacity.
 
-Các metric hữu ích gồm số phần tử đang chờ, dung lượng tối đa, số lần overflow, số phần tử bị drop, thời gian chờ trung bình và độ trễ đầu-cuối. Nếu chỉ đo throughput mà không đo queue depth, hệ thống có thể trông vẫn hoạt động trong khi độ trễ đang tăng nhanh.
+Useful metrics include pending element count, maximum capacity, overflow count, dropped element count, average wait time, and end-to-end latency. If you measure only throughput without measuring queue depth, the system may appear healthy while latency is rapidly degrading.
 
-Buffer có giới hạn cũng cần được xem xét cùng các queue khác trong pipeline. Một ứng dụng có thể có queue trong driver, scheduler, operator và client mạng. Giới hạn một buffer không có nghĩa tổng lượng dữ liệu chờ của toàn hệ thống đã được giới hạn. Hãy xác định tất cả nơi có thể tích lũy dữ liệu và tổng ngân sách bộ nhớ cho chúng.
+Bounded buffers must also be evaluated alongside other queues in the pipeline. An application may have queues in drivers, schedulers, operators, and network clients. Bounding one buffer does not mean total queued data across the whole system is bounded. Identify every place where data can accumulate and budget memory across all of them.
 
-## 9. Những sai lầm thường gặp
+## 9. Common mistakes
 
-| Sai lầm | Hậu quả | Điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng buffer không giới hạn để tránh lỗi overflow | Bộ nhớ có thể tăng đến khi ứng dụng hết bộ nhớ | Đặt giới hạn và chọn chính sách đầy |
-| Nghĩ buffer có giới hạn sẽ làm upstream chậm lại | Nguồn vẫn có thể phát nhanh; buffer cuối cùng vẫn đầy | Dùng demand/`limitRate` nếu nguồn hỗ trợ backpressure |
-| Drop dữ liệu giao dịch mà không có metric | Mất dữ liệu nghiệp vụ khó phát hiện | Báo lỗi hoặc dùng hàng đợi bền vững; giám sát mọi lần drop |
-| Dùng `DROP_OLDEST` khi cần xử lý đủ lịch sử | Các sự kiện cũ chưa xử lý bị loại | Chọn chính sách bảo toàn hoặc lưu trữ bền vững |
-| Chọn dung lượng chỉ theo số phần tử | Phần tử lớn có thể chiếm nhiều bộ nhớ hơn dự tính | Đo kích thước payload và chi phí object |
-| Chỉ giám sát lỗi cuối cùng | Không nhận ra buffer đang tăng và độ trễ đang xấu đi | Theo dõi queue depth, drop count và latency |
+| Using an unbounded buffer to avoid overflow errors | Memory can grow until the application runs out of memory | Set a bound and choose a full-buffer policy |
+| Assuming a bounded buffer slows upstream down | The source can still emit fast; the buffer will eventually fill up | Use demand/`limitRate` if the source supports backpressure |
+| Dropping transactional data without metrics | Business data loss goes unnoticed | Signal an error or use a durable queue; monitor every drop |
+| Using `DROP_OLDEST` when full history must be processed | Older unprocessed events are discarded | Choose a preserving policy or durable storage |
+| Sizing capacity purely by element count | Large elements can consume much more memory than expected | Measure payload size and object overhead |
+| Monitoring only final errors | Fails to notice buffer growth and worsening latency | Track queue depth, drop counts, and latency |
 
-## 10. Quy trình lựa chọn
+## 10. Selection workflow
 
-Khi thêm buffer vào pipeline, hãy xác định theo thứ tự:
+When adding a buffer to a pipeline, determine in order:
 
-1. **Nguồn có tuân thủ backpressure không?** Nếu có, cân nhắc điều tiết demand trước khi tích lũy dữ liệu. Nếu nguồn nóng hoặc không thể tạm dừng, cần chính sách overflow.
-2. **Có được phép mất dữ liệu không?** Nếu không, chọn fail-fast hoặc một cơ chế lưu trữ bền vững; không âm thầm drop.
-3. **Nếu được phép mất, phần tử nào có thể bỏ?** Chọn `DROP_LATEST`, `DROP_OLDEST`, drop hoặc latest theo ý nghĩa dữ liệu.
-4. **Cần hấp thụ quá tải trong bao lâu?** Ước lượng `maxSize` từ chênh lệch tốc độ và thời gian, rồi kiểm tra ngân sách bộ nhớ.
-5. **Làm sao phát hiện chính sách đang kích hoạt?** Đo overflow, drop, queue depth và độ trễ; kiểm thử cả đường bình thường lẫn đường đầy buffer.
+1. **Does the source obey backpressure?** If yes, consider throttling demand before accumulating data. If the source is hot or cannot pause, an overflow policy is required.
+2. **Is data loss permitted?** If not, choose fail-fast or a durable storage mechanism; never drop silently.
+3. **If loss is permitted, which elements can be dropped?** Choose `DROP_LATEST`, `DROP_OLDEST`, drop, or latest according to data semantics.
+4. **How long must overload be absorbed?** Estimate `maxSize` from rate mismatch and duration, then verify against the memory budget.
+5. **How will policy activation be detected?** Measure overflows, drops, queue depth, and latency; test both normal paths and full-buffer paths.
 
-Một buffer có giới hạn giúp hệ thống kiểm soát lượng dữ liệu chờ và đưa ra quyết định rõ ràng khi downstream không theo kịp. Chọn đúng chính sách đòi hỏi hiểu giá trị của dữ liệu, khả năng điều tiết của upstream và ngân sách bộ nhớ của toàn pipeline. Khi ba yếu tố này được xác định, backpressure trở thành một phần có thể thiết kế và kiểm thử của ứng dụng reactive.
+A bounded buffer helps a system control pending data volume and make explicit decisions when downstream cannot keep up. Choosing the right policy requires understanding data value, upstream throttling capability, and the memory budget of the entire pipeline. Once these three factors are defined, backpressure becomes a designable and testable part of a reactive application.

@@ -1,94 +1,94 @@
-# Lựa chọn giải pháp khi dữ liệu không vừa bộ nhớ
+# Choosing Solutions When Data Does Not Fit in Memory
 
-Khi dữ liệu lớn hơn RAM có thể dành cho một tiến trình, câu hỏi quan trọng không chỉ là thuật toán nào có độ phức tạp CPU tốt nhất, mà là cách tổ chức truy cập dữ liệu để không phải giữ toàn bộ dữ liệu cùng lúc trong bộ nhớ. Một phép sắp xếp O(N log N) có thể chậm nếu liên tục truy cập đĩa ngẫu nhiên; một phép hash join rất nhanh nếu bảng build vừa RAM nhưng có thể thất bại khi bảng hash vượt giới hạn; một lượt quét tuần tự đôi khi tốt hơn việc xây index nếu chỉ chạy truy vấn một lần.
+When data exceeds the RAM available to a process, the key question is not merely which algorithm has the best CPU complexity, but how to organize data access so the entire dataset does not have to reside in memory at once. An O(N log N) sort can be slow if it constantly performs random disk reads; a hash join is very fast if the build table fits in RAM yet fails when the hash table exceeds the limit; a single sequential scan sometimes beats building an index if a query runs only once.
 
-Bài thuộc chủ đề **Thực hành tổng hợp**, tập trung vào cách chọn giải pháp theo kích thước dữ liệu, mẫu truy cập, tính chính xác, số lần truy vấn, RAM khả dụng, dung lượng đĩa, I/O, độ lệch phân phối và độ trễ. Các lựa chọn chính gồm streaming, external merge sort, external hash partitioning, sort-merge join, chỉ mục/database, thuật toán xấp xỉ và xử lý phân tán.
+This lesson belongs to **Integrated Practice**, focusing on choosing solutions based on data size, access patterns, exactness requirements, query count, available RAM, disk capacity, I/O, distribution skew, and latency. Key options include streaming, external merge sort, external hash partitioning, sort-merge join, indexes/databases, approximate algorithms, and distributed processing.
 
-Bài có chương trình **Java 17+ external merge sort thực sự đọc/ghi file**, tạo các run đã sắp xếp trong RAM giới hạn, rồi gộp nhiều lượt với fan-in giới hạn. Chương trình kiểm tra kết quả với oracle độc lập trên 10.003 số nguyên, có số âm, trùng lặp, file rỗng và file sai kích thước. Đây là ví dụ file-backed cho bản ghi số nguyên 32-bit cố định; nó giúp học thiết kế và giới hạn bộ nhớ, không phải một engine sản xuất cho mọi định dạng dữ liệu.
+The lesson includes a **Java 17+ file-backed external merge sort** that reads and writes real files, builds sorted runs within bounded RAM, and merges across multiple passes with bounded fan-in. It verifies results against an independent oracle over 10,003 integers with negatives, duplicates, an empty file, and an invalid-width file. This is a file-backed example for fixed-width 32-bit integer records; it teaches design and memory bounds rather than serving as a production engine for arbitrary formats.
 
-## 1. Trước hết, xác định “không vừa bộ nhớ” nghĩa là gì
+## 1. First, Define What "Does Not Fit in Memory" Means
 
-Có nhiều tình huống khác nhau thường bị gom chung:
+Several distinct situations are often lumped together:
 
-- Toàn bộ input không vừa RAM, nhưng có thể đọc tuần tự từng phần.
-- Input vừa RAM, nhưng cấu trúc phụ trợ như HashMap, sort buffer hoặc index không vừa.
-- Dữ liệu vừa heap Java nhưng không vừa ngân sách bộ nhớ thực tế sau khi tính các tiến trình khác, page cache và native memory.
-- Dữ liệu không vừa RAM của một máy nhưng không vừa giới hạn heap/container được cấp cho ứng dụng.
-- Dữ liệu không vừa RAM nhưng vừa đĩa cục bộ; hoặc cả đĩa cục bộ cũng không đủ.
-- Dữ liệu không quá lớn nhưng truy vấn yêu cầu truy cập ngẫu nhiên dày đặc khiến paging/thrashing.
-- Dữ liệu hiện tại vừa RAM, nhưng số lần truy vấn, cập nhật và yêu cầu đồng thời khiến một chỉ mục hay database phù hợp hơn.
+- Total input exceeds RAM, though it can be read sequentially in chunks.
+- Input fits in RAM, yet auxiliary structures like a HashMap, sort buffer, or index do not.
+- Data fits in Java heap yet exceeds actual memory budget after accounting for other processes, page cache, and native memory.
+- Data fits on a machine's RAM physically yet exceeds the heap/container limit allocated to the app.
+- Data exceeds RAM yet fits on local disk; or even local disk is insufficient.
+- Data is not huge, yet dense random queries cause paging/thrashing.
+- Current data fits in RAM, yet query frequency, updates, and concurrency favor a database or index.
 
-**Không dùng tổng RAM vật lý làm ngân sách thuật toán.** Cần ước lượng bộ nhớ mà tiến trình thực sự được phép dùng và để lại khoảng an toàn cho JVM, OS, cache, thread stacks, buffer, object headers, GC và các tiến trình khác.
+**Never treat total physical RAM as your algorithm's budget.** Estimate the memory the process is actually permitted to use, leaving headroom for the JVM, OS, caches, thread stacks, buffers, object headers, GC, and other processes.
 
-### 1.1. Các đại lượng nên đo
+### 1.1. Quantities to Measure
 
-| Ký hiệu | Ý nghĩa | Đơn vị ví dụ |
+| Symbol | Meaning | Example unit |
 | --- | --- | --- |
-| N | Tổng số bản ghi hoặc tổng kích thước dữ liệu | records, bytes |
-| s | Kích thước trung bình một bản ghi sau khi decode | bytes/record |
-| M | Số bản ghi hoặc số byte thực sự có thể giữ cho thuật toán | records hoặc bytes |
-| B | Số bản ghi hoặc số byte đọc/ghi trong một block | records/block hoặc bytes/block |
-| C | Số bản ghi tối đa xử lý trong một chunk/run | records |
-| R | Số run ban đầu, xấp xỉ ceil(N/C) | runs |
-| F | Fan-in: số run được gộp đồng thời | runs |
-| P | Số lượt merge cần thiết | passes |
-| Z | Kích thước output, có thể lớn hơn input | bytes |
-| H | Số khóa phân biệt hoặc kích thước hash state | keys/bytes |
+| N | Total record count or total data size | records, bytes |
+| s | Average size of one record after decoding | bytes/record |
+| M | Number of records or bytes actually usable in RAM | records or bytes |
+| B | Number of records or bytes read/written per block | records/block or bytes/block |
+| C | Maximum records processed per chunk/run | records |
+| R | Number of initial runs, roughly ceil(N/C) | runs |
+| F | Fan-in: number of runs merged simultaneously | runs |
+| P | Number of merge passes required | passes |
+| Z | Output size, which may exceed input | bytes |
+| H | Number of distinct keys or hash state size | keys/bytes |
 
-Nếu N=100 triệu nhưng mỗi bản ghi khi giải mã chiếm 200 byte, dữ liệu trong RAM có thể cần khoảng 20 GB trước khi tính overhead của đối tượng và cấu trúc. File nén 3 GB **không có nghĩa** dữ liệu sau decode chỉ cần 3 GB.
+If N=100 million and each decoded record takes 200 bytes, in-RAM data can need roughly 20 GB before object and structure overhead. A 3 GB compressed file **does not mean** decoded data takes only 3 GB.
 
-### 1.2. Đừng nhầm file size với heap footprint
+### 1.2. Do Not Confuse File Size with Heap Footprint
 
-Một dòng CSV dài 80 byte khi parse thành Java String, object record, map entry và references có thể chiếm nhiều lần dung lượng file. HashMap có bucket array, node object và slack do load factor; mỗi String/object còn có header và alignment tùy JVM. Cần đo footprint trên workload đại diện hoặc dùng primitive/columnar representation khi phù hợp.
+An 80-byte CSV line parsed into Java `String`s, record objects, map entries, and references can consume several times the file size. A `HashMap` has its bucket array, node objects, and load-factor slack; each `String`/object also carries JVM header and alignment overhead. Measure footprint on representative workloads or use primitive/columnar representations where appropriate.
 
-Ví dụ:
+Example:
 
 ```text
-File input: 4 GB.
-Decoded objects: có thể lớn hơn đáng kể 4 GB.
-Temporary sort buffers: cần thêm RAM.
-Output/index/merge buffers: cần thêm RAM hoặc đĩa.
+Input file: 4 GB.
+Decoded objects: can be substantially larger than 4 GB.
+Temporary sort buffers: need additional RAM.
+Output/index/merge buffers: need additional RAM or disk.
 ```
 
-**Tính toàn bộ peak memory**, không chỉ mảng input.
+**Account for total peak memory**, not just the input array.
 
-## 2. Chọn theo công việc cần làm
+## 2. Choose by the Work Required
 
-Trước khi chọn thuật toán, trả lời các câu hỏi sau:
+Before picking an algorithm, answer:
 
-1. Chỉ cần một lượt quét hay phải truy vấn lặp lại?
-2. Có cần output được sắp xếp chính xác không?
-3. Có cần kết quả chính xác tuyệt đối hay có thể chấp nhận sai số?
-4. Có thể gom nhóm theo key bằng phép tổng hợp kết hợp được không?
-5. Có cần join hai tập lớn? Bảng nhỏ hơn có vừa RAM không?
-6. Có cần truy vấn point/range ngẫu nhiên nhiều lần?
-7. Khóa có phân phối lệch, có hot keys hay dữ liệu trùng lặp lớn không?
-8. Dữ liệu có thể chia partition theo key/range không?
-9. Dung lượng đĩa tạm và số file descriptor có đủ không?
-10. Một máy còn đủ I/O/CPU hay cần phân tán?
+1. Is only a single scan needed, or repeated queries?
+2. Is a globally exact sorted output required?
+3. Is exact precision required, or is approximation acceptable?
+4. Can records be grouped by key using an associative aggregate?
+5. Do two large datasets need joining? Does the smaller side fit in RAM?
+6. Are repeated random point/range lookups needed?
+7. Are keys skewed, with hot keys or massive duplicates?
+8. Can data be partitioned by key/range?
+9. Are temporary disk space and file descriptors sufficient?
+10. Do single-machine I/O and CPU suffice, or is distributed processing needed?
 
-### 2.1. Bảng quyết định nhanh
+### 2.1. Quick Decision Table
 
-| Nhu cầu | Giải pháp thường phù hợp | Điều kiện/điểm cần kiểm tra |
+| Need | Typically suitable solution | Conditions / checks |
 | --- | --- | --- |
-| Một lượt đọc, tính sum/count/min/max | Streaming | State tổng hợp nhỏ; số học không overflow |
-| Lọc/chuyển đổi tuần tự | Streaming pipeline | Backpressure, kích thước record, output |
-| Cần sắp xếp toàn bộ chính xác | External merge sort | Có đĩa tạm, block I/O, fan-in và RAM chunk |
-| Group by chính xác, key partitions vừa RAM | External hash partition + aggregate | Hash distribution và skew |
-| Group by, dữ liệu đã sorted hoặc cần thứ tự | Sort + streaming aggregation | Chi phí sort có đáng cho query không |
-| Join, một bên vừa RAM | Hash join | Ước lượng bộ nhớ sau khi build hash table |
-| Join hai bên đều lớn | Grace hash join hoặc sort-merge join | Partition fit, skew, thứ tự dữ liệu |
-| Nhiều truy vấn point/range lặp lại | Database/index | Chi phí build/update index, selectivity |
-| Quét phân tích nhiều cột | Columnar storage, predicate pushdown | Đọc đúng cột/partition cần thiết |
-| Ước lượng cardinality/tần suất | HyperLogLog, Count-Min Sketch | Sai số chấp nhận được, không dùng thay exact answer |
-| Chọn mẫu đại diện | Reservoir sampling | Mục tiêu thống kê và phân phối dữ liệu |
-| Một máy thiếu CPU/I/O/dung lượng | Distributed processing | Network shuffle, skew, coordination |
+| Single scan computing sum/count/min/max | Streaming | Small aggregate state; no arithmetic overflow |
+| Sequential filtering/transformation | Streaming pipeline | Backpressure, record size, output |
+| Exact full sorting required | External merge sort | Scratch disk, block I/O, fan-in, chunk RAM |
+| Exact GROUP BY, key partitions fit in RAM | External hash partition + aggregate | Hash distribution and skew |
+| GROUP BY, sorted input or ordered output | Sort + streaming aggregation | Whether sort cost pays off for the query |
+| Join, one side fits in RAM | Hash join | Estimate memory after building hash table |
+| Join, both sides large | Grace hash join or sort-merge join | Partition fit, skew, existing ordering |
+| Repeated point/range lookups | Database/index | Index build/update cost, selectivity |
+| Analytical scans over many columns | Columnar storage, predicate pushdown | Read only needed columns/partitions |
+| Cardinality/frequency estimates | HyperLogLog, Count-Min Sketch | Acceptable error; never replace exact answers |
+| Representative sampling | Reservoir sampling | Statistical goals and data distribution |
+| Single machine lacks CPU/I/O/capacity | Distributed processing | Network shuffle, skew, coordination |
 
-Đây là điểm xuất phát, không phải luật tuyệt đối. Nếu dữ liệu đã có thứ tự và chỉ cần aggregate, sort lại toàn bộ là lãng phí. Nếu bảng build vừa RAM, hash join thường đơn giản hơn external join. Nếu truy vấn chỉ chạy một lần, scan tuần tự có thể rẻ hơn tạo index.
+This is a starting point, not a rigid rule. If data is already sorted and only needs aggregation, re-sorting everything is wasteful. If the build table fits in RAM, an in-memory hash join is simpler than an external join. If a query runs once, a sequential scan can beat building an index.
 
-## 3. Streaming: giải pháp đầu tiên nên xét
+## 3. Streaming: The First Option to Consider
 
-Streaming xử lý từng bản ghi hoặc từng batch nhỏ, giữ trạng thái cần thiết trong RAM:
+Streaming processes one record or small batch at a time, keeping only bounded state in RAM:
 
 ```text
 read batch
@@ -99,17 +99,17 @@ read batch
     -> discard batch
 ```
 
-### 3.1. Khi streaming phù hợp
+### 3.1. When Streaming Fits
 
-- Tổng hợp sum/count/min/max.
-- Lọc bản ghi theo điều kiện.
-- Chuyển định dạng, chuẩn hóa hoặc mã hóa.
-- Tính checksum/hash của stream.
-- Tính thống kê có state nhỏ.
-- Pipeline xử lý record độc lập.
-- Đọc tuần tự từ file, object storage hoặc message stream.
+- Computing aggregates like sum/count/min/max.
+- Filtering records by a predicate.
+- Format conversion, normalization, or encoding.
+- Computing a stream checksum/hash.
+- Computing statistics with small state.
+- Independent per-record pipelines.
+- Sequential reads from files, object storage, or message streams.
 
-Ví dụ tổng hợp:
+Aggregation example:
 
 ```java
 long count = 0;
@@ -121,63 +121,63 @@ while (hasNextRecord()) {
 }
 ```
 
-Đoạn này giữ O(1) state theo số bản ghi, nhưng vẫn có giới hạn số học long. Nếu tổng có thể vượt long, cần BigInteger hoặc một hợp đồng giới hạn khác.
+This keeps O(1) state in record count, though `long` arithmetic bounds still apply. If totals can exceed `long`, use `BigInteger` or another bounded-range contract.
 
-### 3.2. Streaming không giải quyết mọi bài toán chính xác
+### 3.2. Streaming Cannot Solve Every Exact Problem
 
-Một số công việc cần giữ nhiều thông tin:
+Some tasks require retaining substantial state:
 
-- **Sort toàn cục chính xác:** cần sắp thứ tự các bản ghi; streaming một chiều với bộ nhớ cố định không thể tùy ý phát bản ghi tiếp theo mà vẫn bảo đảm thứ tự cho mọi input.
-- **Exact distinct count:** số khóa phân biệt có thể tăng tới O(N); HashSet không còn bounded khi key cardinality rất lớn.
-- **Exact median/quantile:** muốn biết phần tử ở vị trí giữa chính xác thường phải lưu/partition/sort dữ liệu hoặc dùng external selection.
-- **Join tổng quát:** cần tìm các bản ghi khớp giữa hai stream; có thể phải lưu một bên, spill hoặc dùng thứ tự/index.
-- **Group by với mọi khóa tùy ý:** state có thể tỷ lệ với số khóa.
-- **Random access:** stream đã đi qua không tự cung cấp khả năng truy vấn lại.
+- **Exact global sort:** ordering records globally; a one-pass bounded-memory stream cannot emit the next record while guaranteeing global order for arbitrary inputs.
+- **Exact distinct count:** distinct key count can grow to O(N); a `HashSet` is no longer bounded when cardinality is huge.
+- **Exact median/quantiles:** finding exact middle elements generally requires storing/partitioning/sorting or external selection.
+- **General joins:** matching records across two streams may require buffering one side, spilling, or exploiting order/indexes.
+- **GROUP BY on arbitrary keys:** state can scale with key count.
+- **Random access:** already-consumed stream items cannot be queried again natively.
 
-Nếu thuật toán dùng một HashMap có kích thước tăng theo số khóa, việc đọc input theo stream **không tự động làm thuật toán bounded-memory**.
+If an algorithm maintains a `HashMap` growing with distinct keys, reading input as a stream **does not automatically make the algorithm bounded-memory**.
 
-### 3.3. Backpressure và batch size
+### 3.3. Backpressure and Batch Size
 
-Trong pipeline nhiều stage, stage đọc nhanh có thể tạo hàng đợi vô hạn nếu stage ghi/chuyển đổi chậm. Cần bounded queue hoặc backpressure để giới hạn số batch đang chờ.
+In multi-stage pipelines, a fast reader stage can create unbounded queues if the writer/transformer stage is slower. Use bounded queues or backpressure to cap pending batches.
 
-Batch quá nhỏ tăng số lần gọi I/O, allocation và scheduling. Batch quá lớn tăng peak memory và độ trễ. Hãy chọn theo throughput, latency và memory budget.
+Too-small batches increase I/O calls, allocations, and scheduling overhead. Too-large batches increase peak memory and latency. Tune based on throughput, latency, and memory budget.
 
-## 4. External memory model: tối ưu block I/O
+## 4. External Memory Model: Optimizing Block I/O
 
-Khi dữ liệu lớn hơn RAM, chi phí di chuyển block giữa storage và RAM thường quan trọng hơn số phép so sánh CPU. Một mô hình đơn giản:
+When data exceeds RAM, the cost of moving blocks between storage and RAM often outweighs CPU comparisons. A simple model:
 
-- N: số bản ghi.
-- M: số bản ghi có thể giữ trong RAM.
-- B: số bản ghi trong một block.
-- Giả định M lớn hơn B và thao tác I/O đọc/ghi block là đơn vị chi phí.
+- N: number of records.
+- M: number of records fitting in RAM.
+- B: number of records per block.
+- Assume M is larger than B and block read/write I/O is the unit of cost.
 
-Một lượt quét tuần tự cần xấp xỉ:
+A sequential scan takes roughly:
 
 ```text
 scan I/O = ceil(N/B) block reads.
 ```
 
-Một thuật toán có hàng triệu lần đọc ngẫu nhiên một record có thể rất chậm dù chỉ đọc tổng cộng N record, vì mỗi lần có latency và có thể gây seek/cache miss. Đọc theo block lớn, tuần tự và tận dụng locality thường hiệu quả hơn.
+An algorithm performing millions of random single-record reads can be very slow even if it reads only N records total, due to per-read latency, seeks, and cache misses. Reading large sequential blocks with good locality is generally far faster.
 
-### 4.1. RAM phải chứa dữ liệu làm việc, không chỉ input
+### 4.1. RAM Must Hold Working State, Not Just Input
 
-Một thuật toán external sort còn cần chunk sort buffer, merge input buffers, output buffer và priority queue. Hash partition cần hash table và metadata. Join cần cả partition của hai phía hoặc block buffer. Cần chừa ngân sách cho những thành phần này.
+An external sort also needs a chunk sort buffer, merge input buffers, an output buffer, and a priority queue. Hash partitioning needs hash tables and metadata. Joins need partitions from both sides or block buffers. Reserve budget for all of these components.
 
-### 4.2. Sequential I/O và random I/O
+### 4.2. Sequential I/O vs. Random I/O
 
-**Sequential I/O:** đọc/ghi các vùng liên tiếp. External merge sort tận dụng kiểu truy cập này.
+**Sequential I/O:** reading/writing contiguous regions. External merge sort exploits this pattern.
 
-**Random I/O:** nhảy giữa các vị trí. B-tree index, lookup và nested-loop join có thể tạo nhiều random reads; cần xem số lookup, cache hit và thiết bị lưu trữ.
+**Random I/O:** jumping across offsets. B-tree indexes, lookups, and nested-loop joins can trigger many random reads; consider lookup counts, cache hit rates, and storage hardware.
 
-SSD giảm một số chi phí seek so với HDD, nhưng không biến hàng triệu random reads thành miễn phí. Page cache có thể giúp workload lặp lại, song không nên giả định toàn bộ dataset luôn được cache.
+SSDs reduce seek penalties compared to HDDs, yet do not make millions of random reads free. OS page cache helps repeated workloads, though you should not assume the entire dataset stays cached.
 
-## 5. External merge sort: lựa chọn khi cần thứ tự toàn cục chính xác
+## 5. External Merge Sort: Choice for Exact Global Order
 
-Nếu N bản ghi không vừa RAM, chia thành các **run** đủ nhỏ để sort trong RAM, ghi từng run đã sắp xếp xuống đĩa, rồi merge các run.
+If N records do not fit in RAM, split them into **runs** small enough to sort in RAM, write each sorted run to disk, and merge the runs.
 
-### 5.1. Hai pha chính
+### 5.1. Two Main Phases
 
-**Pha 1 — Run generation:**
+**Phase 1 — Run generation:**
 
 ```text
 while input remains:
@@ -186,31 +186,31 @@ while input remains:
     write one sorted run to disk
 ```
 
-Số run ban đầu:
+Initial run count:
 
 ```text
 R = ceil(N/C).
 ```
 
-Mỗi chunk chứa tối đa C record. Các chunk cuối có thể ngắn hơn.
+Each chunk contains at most C records. The final chunk may be shorter.
 
-**Pha 2 — Multi-way merge:**
+**Phase 2 — Multi-way merge:**
 
-Đọc một buffer/head từ mỗi run trong nhóm tối đa F run. Dùng min-heap giữ bản ghi nhỏ nhất hiện tại. Mỗi lần:
+Read a buffer/head from each run in a group of at most F runs. Use a min-heap to track the smallest current record. Each step:
 
-1. Lấy record nhỏ nhất trong heap.
-2. Ghi record vào output.
-3. Đọc record tiếp theo từ đúng run vừa lấy.
-4. Đưa record mới vào heap nếu run còn dữ liệu.
-5. Tiếp tục tới khi mọi run trong nhóm cạn.
+1. Pop the smallest record from the heap.
+2. Write the record to output.
+3. Read the next record from that same run.
+4. Push the new record into the heap if the run still has data.
+5. Continue until all runs in the group are exhausted.
 
-Nếu R lớn hơn F, ghi run kết quả của lượt này xuống đĩa và tiếp tục merge theo nhiều lượt.
+If R exceeds F, write the resulting merged runs to disk and repeat merging across multiple passes.
 
-### 5.2. Vì sao fan-in phải bị giới hạn?
+### 5.2. Why Must Fan-In Be Bounded?
 
-Merge F run cùng lúc cần ít nhất F input streams/buffers và một output buffer. Mỗi file mở còn tiêu thụ file descriptor và metadata. Nếu mở hàng chục nghìn run cùng lúc, có thể hết file descriptors hoặc vượt RAM vì buffer.
+Merging F runs simultaneously needs at least F input streams/buffers plus an output buffer. Each open file also consumes a file descriptor and OS metadata. Opening tens of thousands of runs at once can exhaust file descriptors or exceed RAM due to buffers.
 
-Do đó F cần thỏa cả:
+Hence F must satisfy both:
 
 ```text
 F * inputBufferBytes
@@ -221,59 +221,59 @@ F * inputBufferBytes
 F + otherOpenFiles <= fileDescriptorBudget.
 ```
 
-Trong mô hình external-memory cổ điển, F thường có cỡ M/B; thực tế phải tính buffer size, JVM, OS và giới hạn file descriptors.
+In the classic external-memory model, F is roughly M/B; in practice, account for buffer sizes, JVM, OS, and file descriptor limits.
 
-### 5.3. Số lượt merge
+### 5.3. Number of Merge Passes
 
-Với R run ban đầu và fan-in F≥2:
+With R initial runs and fan-in F≥2:
 
 ```text
-P = ceil(log_F(R))       nếu R>1
-P = 0                    nếu R<=1.
+P = ceil(log_F(R))       if R>1
+P = 0                    if R<=1.
 ```
 
-Mỗi lượt làm số run giảm xấp xỉ một hệ số F:
+Each pass reduces run count by roughly a factor of F:
 
 ```text
 R_next = ceil(R/F).
 ```
 
-Ví dụ R=79, F=3:
+Example R=79, F=3:
 
 ```text
 79 -> 27 -> 9 -> 3 -> 1
 ```
 
-Cần 4 lượt merge.
+Requires 4 merge passes.
 
-### 5.4. Chi phí I/O
+### 5.4. I/O Cost
 
-Mỗi lần run generation đọc input N record và ghi N record ra runs. Mỗi lượt merge thường đọc và ghi toàn bộ N record thêm một lần. Với B record/block:
+Run generation reads N input records and writes N records into runs. Each merge pass generally reads and writes all N records once more. With B records/block:
 
 ```text
 Run generation: 2 * ceil(N/B) block transfers.
 Each merge pass: about 2 * ceil(N/B) transfers.
 ```
 
-**Implementation Java ở cuối bài** lưu run cuối xuống scratch rồi copy sang output đích, vì thế có thêm một lần đọc/ghi toàn bộ run cuối:
+**The Java implementation at the end** writes the final run in scratch and then copies it to the destination output, incurring one extra full read/write of the final run:
 
 ```text
 I/O upper estimate for this demo:
     2 * (N/B) * (P + 2) block transfers.
 ```
 
-Bỏ qua block cuối không đầy, metadata và singleton run được move không cần đọc/ghi. Một engine tối ưu có thể stream lượt merge cuối trực tiếp vào output để tiết kiệm một cặp read/write:
+This ignores partially filled final blocks, metadata, and singleton runs moved without reading/writing. An optimized engine can stream the final merge pass directly to output, saving one read/write pair:
 
 ```text
 Typical direct-final-merge estimate:
     2 * (N/B) * (P + 1).
 ```
 
-Đừng dùng công thức của engine direct-final-merge để mô tả chính xác số lượt của code demo này.
+Do not cite the direct-final-merge formula as the exact pass count of this demo code.
 
-### 5.5. Ví dụ ước lượng
+### 5.5. Estimation Example
 
-Giả sử:
+Suppose:
 
 ```text
 N = 1,000,000,000 records
@@ -284,7 +284,7 @@ P = ceil(log_64(100)) = 2 passes
 B = 65,536 records per block
 ```
 
-Input có một tỷ record; nếu mỗi record là int 4 byte thì file khoảng 4 GB. Code demo với final copy cần xấp xỉ:
+Input has one billion records; if each record is a 4-byte `int`, the file is roughly 4 GB. The demo code with a final copy requires roughly:
 
 ```text
 2 * (N/B) * (P+2)
@@ -292,23 +292,23 @@ Input có một tỷ record; nếu mỗi record là int 4 byte thì file khoản
 ≈ 122,100 block transfers.
 ```
 
-Đây là ước lượng theo block, không phải giây. Thời gian thực còn phụ thuộc tốc độ storage, queue depth, cache, filesystem, block size, buffer, CPU sort/merge và workload khác.
+This is a block-level estimate, not wall-clock seconds. Real runtime depends on storage speed, queue depth, caches, filesystem, block size, buffers, CPU sort/merge speed, and concurrent workloads.
 
-### 5.6. CPU và RAM
+### 5.6. CPU and RAM
 
-Run generation sort từng chunk:
+Run generation sorts each chunk:
 
 ```text
 CPU ≈ O(N log C) comparisons.
 ```
 
-Mỗi merge pass dùng heap tối đa F phần tử, chi phí merge xấp xỉ O(N log F) comparisons. Qua P lượt:
+Each merge pass uses a heap of at most F items, costing roughly O(N log F) comparisons. Across P passes:
 
 ```text
 CPU merge ≈ O(P * N log F).
 ```
 
-Bộ nhớ làm việc chính của demo:
+Primary working memory of the demo:
 
 ```text
 Run generation:
@@ -321,33 +321,33 @@ Merge:
     + O(F) heap heads and stream metadata.
 ```
 
-Đây là mô hình thành phần, chưa tính object headers, JVM, filesystem cache và native allocations. Chương trình không giữ một danh sách tất cả đường dẫn run trong RAM; tên run được sinh từ chỉ số, để metadata path không tăng O(R) trong heap.
+This is a component-level model, excluding object headers, JVM overhead, filesystem cache, and native allocations. The program avoids keeping a list of all run paths in RAM; run names are generated from numeric indexes so path metadata does not grow O(R) on the heap.
 
-### 5.7. Ổ đĩa tạm
+### 5.7. Temporary Disk Space
 
-Run generation tạo một bản sorted runs có kích thước xấp xỉ input. Khi merge, thế hệ run cũ và thế hệ mới có thể cùng tồn tại; scratch có thể cần gần **2 lần kích thước dữ liệu**. Sau đó còn output cuối. Hãy tính riêng:
+Run generation produces sorted runs totaling roughly the input size. During merging, old and new run generations coexist; scratch can need nearly **2× input size**. Plus final output. Account separately for:
 
-- Input gốc.
-- Scratch runs cũ và mới.
-- Output đích.
-- Khoảng trống cho filesystem, metadata và tiến trình khác.
+- Original input.
+- Old and new scratch runs.
+- Destination output.
+- Headroom for filesystem, metadata, and other processes.
 
-Nếu input, scratch và output cùng volume, một ngân sách bảo thủ cho ví dụ là khoảng **3 lần kích thước file input**, cộng margin. Con số thực phụ thuộc pass, move/copy, vị trí input/output và filesystem.
+If input, scratch, and output share the same volume, a conservative budget for the demo is roughly **3× the input file size**, plus margin. Actual needs depend on passes, move vs. copy, input/output locations, and filesystem behavior.
 
-## 6. External hash partitioning: khi cần GROUP BY hoặc hash join
+## 6. External Hash Partitioning: For GROUP BY or Hash Join
 
-Nếu bài toán tổng hợp theo key hoặc join có thể chia theo hash, ta có thể partition trước, rồi xử lý từng partition trong RAM.
+If key-based aggregation or joining can be partitioned by hash, you can partition first and then process each partition in RAM.
 
-### 6.1. Hash aggregation
+### 6.1. Hash Aggregation
 
-Giả sử cần GROUP BY key và SUM value. Không thể giữ HashMap toàn cục nếu số key quá lớn. Chia dữ liệu:
+Suppose we need `GROUP BY key` and `SUM(value)`. A global HashMap does not fit when key count is huge. Partition the data:
 
 ```text
 partition = hash(key) mod P
 append record to partition file
 ```
 
-Mọi record có cùng key được đưa vào cùng partition. Sau khi partition xong, lần lượt đọc một partition, build HashMap và aggregate; nếu partition đủ nhỏ thì map vừa RAM.
+All records with the same key land in the same partition. After partitioning, read one partition at a time, build a HashMap, and aggregate; if each partition is small enough, its map fits in RAM.
 
 ```text
 Input scan:
@@ -360,31 +360,31 @@ Partition processing:
     emit grouped result
 ```
 
-### 6.2. Điều kiện đúng
+### 6.2. Correctness Conditions
 
-Hàm partition phải nhất quán: cùng key luôn có cùng partition. Nếu dùng hash seed, seed phải giống nhau giữa các record và mọi phía join của cùng một partitioning stage. Nếu normalize key khác nhau ở hai nơi, các bản ghi logic cùng key có thể bị tách.
+The partition function must be consistent: identical keys must always map to the same partition. If using a hash seed, the seed must match across all records and all join sides of the same partitioning stage. Normalizing keys differently in two places splits logically identical keys apart.
 
-Đầu ra phải giữ đúng semantics của GROUP BY: key equality, null handling, case sensitivity, Unicode normalization và kiểu số học của aggregate cần được định nghĩa. Ví dụ SUM(long) có thể overflow dù HashMap không overflow.
+Output must preserve `GROUP BY` semantics: key equality, null handling, case sensitivity, Unicode normalization, and aggregate arithmetic types must be well defined. For instance, `SUM(long)` can overflow even when the HashMap itself fits.
 
-### 6.3. Skew và heavy hitters
+### 6.3. Skew and Heavy Hitters
 
-Hash partition không đảm bảo kích thước các partition bằng nhau. Nếu một key chiếm 40% input, mọi record của key ấy đi vào một partition. Partition đó có thể không vừa RAM dù các partition khác rất nhỏ.
+Hash partitioning does not guarantee equal partition sizes. If one key accounts for 40% of the input, every record of that key goes to one partition. That partition can overflow RAM even while all others stay tiny.
 
-Cách xử lý:
+Mitigations:
 
-- Ước lượng phân phối key trước bằng sampling hoặc statistics.
-- Dành partition riêng cho heavy hitters nếu phép tổng hợp cho phép.
-- Dùng recursive repartition với hash seed khác cho partition quá lớn.
-- Chuyển partition skew sang external sort + streaming aggregate.
-- Đặt giới hạn bộ nhớ và spill thay vì để tiến trình OOM.
+- Estimate key distribution beforehand via sampling or statistics.
+- Dedicate separate handling to heavy hitters if the aggregate permits.
+- Recursively repartition oversized partitions using a different hash seed.
+- Fall back to external sort + streaming aggregation for skewed partitions.
+- Enforce memory caps and spill rather than letting the process OOM.
 
-**Đổi hash seed không chia được cùng một key thành nhiều partition độc lập** nếu mục tiêu là GROUP BY chính xác; các record cùng key vẫn phải được hợp nhất cuối cùng. Có thể partial aggregate theo subpartition rồi reduce kết quả của key sau đó, nếu phép gộp associative/commutative và không làm mất semantics.
+**Changing the hash seed cannot split a single key across independent partitions** if the goal is an exact `GROUP BY`; records sharing a key must ultimately be combined. You can compute partial aggregates per subpartition and reduce per key afterward if the combine operation is associative/commutative and preserves semantics.
 
-## 7. Chọn thuật toán join cho dữ liệu lớn
+## 7. Choosing a Join Algorithm for Large Data
 
-### 7.1. Hash join khi một phía vừa RAM
+### 7.1. Hash Join When One Side Fits in RAM
 
-Nếu bảng nhỏ hơn sau khi giải mã và xây hash table vẫn vừa bộ nhớ, build hash table từ phía nhỏ, rồi scan phía lớn và probe:
+If the smaller table fits in memory after decoding and building its hash table, build the hash table on the smaller side, then scan and probe from the larger side:
 
 ```text
 build hash table from smaller side
@@ -393,11 +393,11 @@ for each row in larger side:
     emit join result
 ```
 
-Không lấy file size nén làm tiêu chí duy nhất. Hash table thường tốn nhiều RAM hơn raw records. Cần tính key, value, bucket/node, duplicates và load factor.
+Do not use compressed file size alone as the criterion. Hash tables take much more RAM than raw records. Account for keys, values, buckets/nodes, duplicates, and load factor.
 
-### 7.2. Grace hash join khi cả hai phía lớn
+### 7.2. Grace Hash Join When Both Sides Are Large
 
-Chia cả R và S theo cùng hash function:
+Partition both R and S using the same hash function:
 
 ```text
 partition R by hash(key)
@@ -409,9 +409,9 @@ for each partition i:
     emit matches
 ```
 
-Cặp record khớp phải có cùng partition vì cùng key được hash giống nhau. Nếu một cặp partition không vừa RAM, cần recursive partition hoặc fallback.
+Matching record pairs must land in the same partition because equal keys hash identically. If a partition pair still exceeds RAM, use recursive partitioning or a fallback.
 
-Một mô hình I/O một lượt Grace hash join thường khoảng:
+A single-level Grace hash join I/O model is roughly:
 
 ```text
 partition phase:
@@ -424,11 +424,11 @@ I/O ≈ 3*(|R|+|S|)/B block transfers,
 excluding output, assuming one partitioning level.
 ```
 
-Skew, recursive repartition, spill, output lớn hoặc nhiều lượt làm chi phí tăng.
+Skew, recursive repartitioning, spilling, large outputs, or extra passes increase cost.
 
-### 7.3. Sort-merge join
+### 7.3. Sort-Merge Join
 
-Nếu hai input được sort theo key (hoặc external sort có thể thực hiện), dùng hai con trỏ/stream để merge:
+If both inputs are sorted by key (or external sort can produce them), scan with two pointers/streams to merge:
 
 ```text
 read next key from R and S
@@ -437,94 +437,94 @@ when keys match:
     emit all matching combinations for that key
 ```
 
-Ưu điểm: đọc tuần tự, bounded memory cho các nhóm nhỏ; phù hợp khi input đã sorted hoặc cần thứ tự kết quả. Nhược điểm: phải sort cả hai bên nếu chưa có thứ tự, và nhóm duplicate rất lớn có thể tạo output Cartesian product lớn.
+Pros: sequential reads, bounded memory for small duplicate groups; great when inputs are already sorted or sorted output is desired. Cons: requires sorting both sides if unsorted, and huge duplicate groups can generate a massive Cartesian product output.
 
-### 7.4. Nested-loop join
+### 7.4. Nested-Loop Join
 
-Block nested-loop join có thể hợp lý khi một phía rất nhỏ hoặc không có hash/order phù hợp. Đọc một block của phía ngoài vào RAM, quét phía trong và so khớp; lặp lại cho block tiếp theo.
+Block nested-loop join makes sense when one side is very small or no hash/order is applicable. Load a block of the outer side into RAM, scan the inner side for matches, and repeat for the next outer block.
 
-Nếu phía trong phải quét lại nhiều lần, I/O có thể lớn. Không dùng nested loop cho hai bảng lớn mà không tính số lượt scan.
+If the inner side is rescanned many times, I/O can be huge. Never use nested loops on two large tables without calculating total scan passes.
 
-### 7.5. Output có thể lớn hơn input
+### 7.5. Output Can Exceed Input
 
-Nếu một key xuất hiện r lần ở R và s lần ở S, equijoin có thể tạo r*s cặp. Dù input vừa chiến lược partition, output có thể cực lớn. Cần tính Z, ghi streaming, kiểm soát backpressure và kiểm tra có thực sự cần materialize toàn bộ join result không.
+If a key appears r times in R and s times in S, an equijoin emits r*s pairs. Even if inputs fit the partitioning strategy, output can explode. Estimate Z, stream output, manage backpressure, and check whether materializing the entire join result is truly necessary.
 
-## 8. Database và chỉ mục: khi truy vấn lặp lại
+## 8. Databases and Indexes: When Queries Repeat
 
-Nếu cần nhiều lần point lookup hoặc range query trên cùng dữ liệu, một database/index thường tốt hơn việc tự quét toàn bộ file mỗi lần.
+When repeated point lookups or range queries target the same dataset, a database or index usually beats rescanning raw files every time.
 
-### 8.1. B-tree
+### 8.1. B-Tree
 
-B-tree giữ key theo thứ tự và các trang có thể được đọc theo từng block. Phù hợp với equality lookup, range scan và dữ liệu cần sắp thứ tự. Index có chi phí build, storage, update và cache; mỗi index bổ sung làm write path tốn thêm.
+B-trees keep keys sorted across pages readable by block. They fit equality lookups, range scans, and ordered data. Indexes carry build, storage, update, and cache costs; every added index adds overhead to the write path.
 
-### 8.2. LSM-tree
+### 8.2. LSM-Tree
 
-Log-Structured Merge tree thường phù hợp workload write-heavy: ghi tuần tự vào memtable/log, sau đó flush/compact thành các file sorted runs. Nó đổi random writes thành sequential writes nhưng có write amplification và compaction I/O. Khi đọc, có thể phải kiểm tra nhiều thành phần/level; Bloom filters và index giúp giảm đọc không cần thiết.
+Log-Structured Merge trees typically suit write-heavy workloads: append sequentially to a memtable/WAL, then flush/compact into sorted runs. They turn random writes into sequential writes at the cost of write amplification and compaction I/O. Reads may check multiple components/levels; Bloom filters and block indexes reduce unnecessary reads.
 
-### 8.3. Columnar storage và predicate pushdown
+### 8.3. Columnar Storage and Predicate Pushdown
 
-Nếu truy vấn phân tích chỉ cần 3 cột trong bảng 100 cột, columnar storage có thể đọc ít dữ liệu hơn row-oriented scan. Partition pruning, column projection và predicate pushdown giảm I/O. Định dạng như Parquet có metadata/statistics theo row group, giúp bỏ qua vùng không thỏa điều kiện.
+If an analytical query reads only 3 columns out of a 100-column table, columnar storage reads far less data than row-oriented scans. Partition pruning, column projection, and predicate pushdown cut I/O. Formats like Parquet store per-row-group metadata/statistics to skip non-matching regions.
 
-### 8.4. Dùng database engine trước khi tự xây spill
+### 8.4. Use a Database Engine Before Rolling Your Own Spill
 
-Nếu dữ liệu nằm trong PostgreSQL, DuckDB, Spark SQL hoặc hệ thống tương tự, query planner có thể chọn sort/hash/merge, dùng temporary files và quản lý memory/spill. Hãy xem execution plan và memory setting trước khi viết một engine mới.
+If data lives in PostgreSQL, DuckDB, Spark SQL, or similar engines, the query planner can choose sort/hash/merge strategies, use temp files, and manage memory/spilling. Inspect execution plans and memory settings before building a custom engine.
 
-Cần kiểm tra engine có thật sự spill cho operation đó, giới hạn memory theo query/session ra sao, temporary storage ở đâu, và liệu một operator có thể giữ state lớn ngoài dự kiến không. “Dùng SQL” không tự loại bỏ giới hạn RAM; execution engine vẫn cần cấu hình và theo dõi.
+Verify that the engine actually spills for that specific operator, how per-query/session memory limits work, where temp storage resides, and whether an operator can retain unexpectedly large state. "Using SQL" does not eliminate RAM limits; the execution engine still requires tuning and monitoring.
 
-## 9. Approximate algorithms khi bài toán cho phép sai số
+## 9. Approximate Algorithms When Error Is Acceptable
 
-Nếu yêu cầu là ước lượng, không nhất thiết phải lưu mọi key/record:
+If estimates suffice, you may not need to store every key or record:
 
-| Công cụ | Mục tiêu | Giới hạn cần ghi |
+| Tool | Goal | Limits to note |
 | --- | --- | --- |
-| HyperLogLog | Ước lượng số phần tử phân biệt | Có sai số thống kê; không trả exact count |
-| Bloom filter | Kiểm tra khả năng một phần tử đã được thêm | Có false positive; chuẩn không có false negative nếu insert đầy đủ |
-| Count-Min Sketch | Ước lượng tần suất key | Với cập nhật không âm, ước lượng có thể cao hơn thật; phụ thuộc width/depth |
-| Reservoir sampling | Lấy mẫu đều từ stream có độ dài chưa biết | Mẫu không chứa toàn bộ dữ liệu; phải lưu seed/size nếu cần tái lập |
-| Quantile sketch | Ước lượng percentile | Sai số/rank guarantee tùy thuật toán và tham số |
+| HyperLogLog | Estimate distinct element count | Statistical error; not an exact count |
+| Bloom filter | Test possible set membership | False positives possible; standard has no false negatives if fully inserted |
+| Count-Min Sketch | Estimate key frequencies | With non-negative updates, estimates can overestimate; depends on width/depth |
+| Reservoir sampling | Uniform sample from unknown-length stream | Sample omits full data; save seed/size for reproducibility |
+| Quantile sketch | Estimate percentiles | Error/rank guarantees depend on algorithm and parameters |
 
-Không thay exact distinct count bằng HyperLogLog mà không nói rõ sai số. Không dùng Bloom filter như bằng chứng chắc chắn một key tồn tại, vì false positive. Nếu hệ thống quyết định xóa dữ liệu dựa trên một membership check, false positive có thể gây mất dữ liệu.
+Never replace an exact distinct count with HyperLogLog without stating the error bounds. Never treat a Bloom filter as proof a key exists due to false positives. If a system deletes data based on a membership check, a false positive can cause data loss.
 
-### 9.1. Khi approximate không phù hợp
+### 9.1. When Approximation Is Unsuitable
 
-- Đối soát tài chính/pháp lý cần exact result.
-- Xác định chính xác record nào thiếu hoặc trùng.
-- Kết quả là điều kiện quyết định quyền truy cập hoặc an toàn.
-- Đề bài yêu cầu số lượng chính xác.
-- Sai số nhỏ vẫn có thể làm thay đổi quyết định ngưỡng.
+- Financial/legal reconciliation requiring exact results.
+- Identifying exactly which records are missing or duplicated.
+- Results governing access control or safety decisions.
+- Problem statements specifying exact counts.
+- Threshold decisions sensitive to small errors.
 
-Có thể dùng approximate sketch để ước lượng trước, rồi exact processing để xác nhận phần quan trọng.
+You can use an approximate sketch for initial estimation, followed by exact processing to confirm critical cases.
 
-## 10. Phân tán: chỉ mở rộng khi một máy không đủ
+## 10. Distributed Processing: Scale Out Only When One Machine Is Not Enough
 
-Chia dữ liệu trên nhiều worker có thể tăng CPU, RAM và băng thông aggregate, nhưng phải trả chi phí network, serialization, shuffle, coordination và retry.
+Spreading data across workers adds aggregate CPU, RAM, and disk bandwidth, at the cost of network transfer, serialization, shuffles, coordination, and retries.
 
-### 10.1. Partition by key/range
+### 10.1. Partition by Key or Range
 
-Hash partition phân phối key; range partition giữ thứ tự theo miền key, hữu ích cho range query hoặc sort. Hash dễ phân phối nhưng không giữ global order; range giữ order nhưng dễ skew nếu boundary không cân bằng.
+Hash partitioning distributes keys evenly; range partitioning preserves key-domain order, useful for range queries or sorting. Hashing distributes easily without preserving global order; range partitioning preserves order yet skews easily if boundaries are unbalanced.
 
-### 10.2. Shuffle là chi phí lớn
+### 10.2. Shuffle Is a Major Cost
 
-GROUP BY, join hoặc global sort thường cần shuffle dữ liệu giữa workers. Cần tính:
+`GROUP BY`, joins, and global sorts typically shuffle data across workers. Calculate:
 
-- Bao nhiêu byte rời worker ban đầu?
-- Bao nhiêu bản ghi bị serialize?
-- Có thể aggregate/filter trước shuffle không?
-- Một worker có nhận quá nhiều hot keys không?
-- Có cần replicate small dimension table không?
-- Network bandwidth và concurrency có đủ không?
+- How many bytes leave initial workers?
+- How many records are serialized?
+- Can filtering/pre-aggregation run before the shuffle?
+- Will one worker receive too many hot keys?
+- Should a small dimension table be broadcast/replicated?
+- Are network bandwidth and concurrency sufficient?
 
-Giảm dữ liệu trước shuffle thường hiệu quả hơn tăng worker một cách mù quáng.
+Reducing data before shuffling usually beats blindly adding workers.
 
-### 10.3. Distributed không tự động nhanh hơn
+### 10.3. Distributed Is Not Automatically Faster
 
-Nếu input chỉ 2 GB và một máy có SSD/RAM đủ, việc tạo cluster có thể tốn nhiều hơn thời gian xử lý. Nếu partition skew nặng, một worker chậm sẽ kéo dài toàn stage. Chọn phân tán khi có lý do đo được về throughput, capacity, availability hoặc thời gian hoàn thành.
+If input is only 2 GB and a single machine has fast SSD/RAM, spinning up a cluster can cost more time than processing takes. Under severe partition skew, one straggler worker stalls the whole stage. Choose distributed execution only with measurable justification in throughput, capacity, availability, or completion time.
 
-## 11. Ngân sách RAM, disk, file descriptor và an toàn vận hành
+## 11. RAM, Disk, File Descriptor Budgets, and Operational Safety
 
-### 11.1. RAM budget
+### 11.1. RAM Budget
 
-Đặt:
+Let:
 
 ```text
 R_available =
@@ -534,118 +534,118 @@ R_available =
     - other concurrent work.
 ```
 
-Với external sort int32, chunk chiếm khoảng 4*C bytes. Merge có F input buffers và một output buffer:
+For int32 external sort, a chunk takes roughly `4*C` bytes. Merging uses F input buffers and one output buffer:
 
 ```text
 run generation ≈ 4*C + 2*bufferBytes + runtime overhead.
 merge           ≈ (F+1)*bufferBytes + O(F) metadata.
 ```
 
-Chọn C và F sao cho peak của từng pha nhỏ hơn R_available. Không cộng/ước lượng theo heap array rồi quên native buffer và OS.
+Choose C and F so peak usage in each phase stays below `R_available`. Never size solely by heap arrays while forgetting native buffers and OS needs.
 
-Trong Java, -Xmx là giới hạn heap, không phải giới hạn RSS toàn tiến trình. Direct buffers, thread stacks, metaspace, code cache và native allocations cũng dùng memory.
+In Java, `-Xmx` limits only the heap, not total process RSS. Direct buffers, thread stacks, metaspace, code cache, and native allocations also consume memory.
 
-### 11.2. Disk budget
+### 11.2. Disk Budget
 
-Với input size S:
+For input size S:
 
-- Runs ban đầu khoảng S.
-- Khi merge, run generation cũ và thế hệ mới có thể đồng thời chiếm gần 2S scratch.
-- Output cuối khoảng S.
-- Input gốc vẫn tồn tại cho tới khi job hoàn tất.
+- Initial runs take roughly S.
+- During merging, old and new run generations can simultaneously occupy nearly 2S of scratch.
+- Final output takes roughly S.
+- Original input remains until the job finishes.
 
-Dự trù ít nhất gần 2S scratch, cộng input/output và margin. Nếu tất cả cùng volume, một ngân sách bảo thủ khoảng 3S tổng dung lượng đang dùng trong các pha cao điểm của demo là hợp lý; workload thực tế cần cộng file khác, block allocation và output Z.
+Reserve at least ~2S for scratch, plus input/output and margin. When everything sits on the same volume, a conservative budget around 3S total active space during peak phases of the demo makes sense; real workloads must add other files, block allocation, and output Z.
 
-### 11.3. File descriptor
+### 11.3. File Descriptors
 
-Nếu fan-in F, merge thường mở F input streams và một output stream. Cộng log, socket, file khác. Giới hạn file descriptor thấp có thể khiến merge fail dù RAM đủ.
+With fan-in F, merging typically opens F input streams and one output stream, plus logs, sockets, and other files. Low file-descriptor limits can fail a merge even with ample RAM.
 
-### 11.4. Temp directory và quyền truy cập
+### 11.4. Temp Directory and Permissions
 
-Chọn scratch location có dung lượng và throughput phù hợp, kiểm tra quota, quyền ghi, filesystem và giới hạn file count. Code demo tạo temp directory cạnh output để cùng filesystem; môi trường production có thể cần một volume scratch chuyên dụng.
+Pick a scratch location with sufficient capacity and throughput; verify quotas, write permissions, filesystem behavior, and file count limits. The demo code creates a temp directory beside the output so they share a filesystem; production may need a dedicated scratch volume.
 
-### 11.5. Crash, retry và output an toàn
+### 11.5. Crashes, Retries, and Safe Output
 
-Code demo dọn temp directory trong finally khi process kết thúc bình thường hoặc có exception. Nếu tiến trình bị kill/power loss, temp directory có thể còn sót. Production nên:
+The demo cleans its temp directory in `finally` on normal exit or exception. If killed (`SIGKILL`) or on power loss, temp directories can remain behind. Production should:
 
-- Đặt tên job/run ID và manifest.
-- Ghi trạng thái pass, input identity và output checksum.
-- Ghi output vào file tạm, verify xong rồi atomic rename nếu filesystem hỗ trợ.
-- Dọn temp files cũ theo tuổi/job state có kiểm soát.
-- Không xóa input gốc trước khi output được xác nhận.
-- Có chính sách retry/idempotency và xử lý disk full.
+- Assign job/run IDs and manifests.
+- Record pass status, input identity, and output checksums.
+- Write output to a staging file, verify it, and atomically rename if supported.
+- Clean up stale temp files safely by age/job state.
+- Never delete original inputs before output is verified.
+- Handle retries/idempotency and disk-full failures.
 
-Không xóa dữ liệu nguồn chỉ vì một pass đã chạy thành công.
+Never delete source data merely because one pass completed.
 
-## 12. Một quy trình chọn giải pháp có thể lặp lại
+## 12. A Repeatable Solution-Selection Workflow
 
-1. **Định nghĩa output:** exact/approximate, order, duplicates, no-result, update semantics.
-2. **Đo input:** bytes on disk, decoded footprint, N, key cardinality, distribution, record width.
-3. **Đo tài nguyên:** memory limit thực, scratch capacity, IOPS/bandwidth, file descriptors, concurrent jobs.
-4. **Chọn pattern truy cập:** scan, sort, group, join, point lookup, range lookup, repeated query.
-5. **Chọn thuật toán:** streaming, external sort, hash partition, database index, sketch hoặc distributed.
-6. **Tính peak resource:** RAM, temp disk, open files, output size, passes và network shuffle.
-7. **Nêu giả thiết/skew:** key distribution, sortedness, nonnegative, exactness, input immutable.
-8. **Thử trên sample có phân phối xấu:** hot key, duplicate nhiều, record dài, empty, partial block, partition lệch.
-9. **Đo end-to-end:** wall time, bytes read/written, peak RSS, heap, GC, queue wait, spill, retry.
-10. **Đối chiếu correctness:** oracle độc lập, count, checksum, sorted order, duplicate semantics.
-11. **Kiểm tra failure:** disk full, interrupted job, corrupt run, file descriptor limit, output exists.
-12. **Chốt giới hạn:** ngưỡng kích thước, loại file, cấu hình C/F, số lượt, storage assumptions và fallback.
+1. **Define output:** exact/approximate, order, duplicates, empty result, update semantics.
+2. **Measure input:** bytes on disk, decoded footprint, N, key cardinality, distribution, record width.
+3. **Measure resources:** real process/container memory limit, scratch space, IOPS/bandwidth, file descriptors, concurrent jobs.
+4. **Identify access pattern:** scan, sort, group, join, point lookup, range lookup, repeated queries.
+5. **Select algorithm:** streaming, external sort, hash partitioning, database index, sketch, or distributed.
+6. **Compute peak resources:** RAM, temp disk, open files, output size, passes, network shuffle.
+7. **State assumptions/skew:** key distribution, sortedness, non-negativity, exactness, immutable input.
+8. **Test on adversarial distributions:** hot keys, heavy duplicates, long records, empty input, partial blocks, skewed partitions.
+9. **Measure end-to-end:** wall time, bytes read/written, peak RSS, heap, GC, queue wait, spill, retries.
+10. **Verify correctness:** independent oracle, count, checksum, sorted order, duplicate semantics.
+11. **Test failure modes:** disk full, interrupted job, corrupt run, file descriptor limit, existing output.
+12. **Document limits:** size thresholds, file formats, C/F settings, pass counts, storage assumptions, fallback.
 
-### 12.1. Benchmark cần so công bằng
+### 12.1. Benchmarks Must Compare Fairly
 
-Đừng so in-memory sort trên dữ liệu cache nóng với external sort đọc từ storage lạnh rồi kết luận một thuật toán luôn nhanh hơn. Cần ghi rõ:
+Do not compare an in-memory sort on warm cache against an external sort on cold storage and declare one universally faster. Specify:
 
-- Input size và decoded footprint.
-- CPU, RAM/container limit, storage type và filesystem.
-- JVM, heap, GC, warm-up và số lần lặp.
+- Input size and decoded footprint.
+- CPU, RAM/container limit, storage type, and filesystem.
+- JVM, heap, GC, warm-up, and iteration counts.
 - Buffer size, chunk capacity, fan-in.
-- Disk cache warm/cold và có tiến trình khác dùng I/O không.
-- Tổng bytes read/written, temp space peak và output validation.
-- Thời gian chuẩn bị dữ liệu có được tính vào hay không.
+- Warm/cold disk cache and concurrent I/O activity.
+- Total bytes read/written, peak temp space, and output validation.
+- Whether data preparation time is included.
 
-Mục tiêu không phải một con số đẹp; mục tiêu là biết workload thật bị giới hạn bởi CPU, memory bandwidth, storage I/O, network hay skew.
+The goal is not a pretty number; it is knowing whether the real workload is bottlenecked by CPU, memory bandwidth, storage I/O, network, or skew.
 
-## 13. Java 17+: external merge sort file-backed
+## 13. Java 17+: File-Backed External Merge Sort
 
-Tệp ExternalMemoryChoiceDemo.java triển khai external merge sort cho **bản ghi số nguyên signed 32-bit cố định 4 byte**, theo binary big-endian mà DataInputStream.readInt()/DataOutputStream.writeInt() sử dụng.
+`ExternalMemoryChoiceDemo.java` implements external merge sort for **fixed-width 4-byte signed 32-bit integer records**, using the big-endian binary format of `DataInputStream.readInt()`/`DataOutputStream.writeInt()`.
 
-### 13.1. Hợp đồng và giới hạn của chương trình
+### 13.1. Program Contract and Limitations
 
 **Preconditions:**
 
-- Input file tồn tại và không bị sửa trong khi sort.
-- File size là bội số của 4 byte.
-- Input và output là hai file khác nhau.
-- maxRecordsInMemory>=1, fanIn>=2, bufferBytes>=4.
-- Output parent có quyền tạo file/temp directory và đủ dung lượng.
+- Input file exists and is not modified during sorting.
+- File size is a multiple of 4 bytes.
+- Input and output are distinct files.
+- `maxRecordsInMemory >= 1`, `fanIn >= 2`, `bufferBytes >= 4`.
+- Output parent directory permits creating files/temp directories and has enough space.
 
-**Postconditions khi hàm trả thành công:**
+**Postconditions on successful return:**
 
-- Output chứa chính xác mọi int record trong input.
-- Output được sắp xếp tăng dần.
-- Số record không đổi.
-- File rỗng tạo output rỗng.
-- Output cũ ở đường dẫn đích được thay thế.
+- Output contains the exact multiset of `int` records from input.
+- Output is sorted ascending.
+- Record count is unchanged.
+- Empty input produces empty output.
+- Existing output at destination is replaced.
 
-**Invariant:**
+**Invariants:**
 
-- Mỗi run được ghi ra đều sorted.
-- Các run cùng một generation phân hoạch input, không bỏ/thêm record.
-- Trong merge, heap chứa head nhỏ nhất hiện tại của mỗi run chưa cạn.
-- Mỗi lần lấy head nhỏ nhất, output prefix vẫn sorted và chứa đúng các record đã lấy.
-- Mỗi pass giảm số run bằng nhóm tối đa fan-in; với F>=2, cuối cùng còn tối đa một run.
+- Every written run is sorted.
+- Runs in a single generation partition the input without dropping or adding records.
+- During merging, the heap holds the current minimum head of each non-exhausted run.
+- Each time the smallest head is popped, the output prefix stays sorted and contains exactly the popped records.
+- Each pass reduces run count by grouping up to `fanIn` runs; with `F>=2`, at most one run eventually remains.
 
 **Limitations:**
 
-- Chỉ đọc binary int32, không parse CSV/JSON/Parquet.
-- Không bảo toàn thứ tự ban đầu của các record bằng nhau; với int primitive, giá trị bằng nhau không phân biệt được. Record production cần tie-breaker sequence ID nếu stable sort quan trọng.
-- Không hỗ trợ checksum, resume sau process crash hoặc atomic publish.
-- Nếu input bị thay đổi đồng thời, kết quả không được bảo đảm.
-- Temp files cần dung lượng; lỗi I/O có thể khiến hàm throw.
-- maxRecordsInMemory là giới hạn số phần tử trong chunk, không phải hard cap toàn bộ RSS JVM; phải tính buffers/runtime.
+- Reads binary int32 only; does not parse CSV/JSON/Parquet.
+- Does not preserve original order of equal records; for primitive `int`, equal values are indistinguishable. Production records need a sequence ID tie-breaker if stability matters.
+- No checksums, crash resume, or atomic publish.
+- Concurrent input modification invalidates guarantees.
+- Temp files consume disk; I/O errors can throw.
+- `maxRecordsInMemory` bounds elements per chunk, not total JVM RSS; account for buffers and runtime.
 
-### 13.2. Mã Java đầy đủ
+### 13.2. Complete Java Code
 
 ```java
 import java.io.*;
@@ -928,16 +928,16 @@ public class ExternalMemoryChoiceDemo {
 }
 ```
 
-### 13.3. Biên dịch và chạy
+### 13.3. Compile and Run
 
-Dùng JDK 17 trở lên. Lưu đúng tên file:
+Requires JDK 17 or higher. Save with the exact filename:
 
 ```bash
 javac ExternalMemoryChoiceDemo.java
 java ExternalMemoryChoiceDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 External sort: records=10003, initialRuns=79, mergePasses=4, fanIn=3
@@ -948,35 +948,35 @@ Same input/output path rejected: true
 Random oracle QA: PASS (10003 exact records; multi-pass merge; empty and invalid cases)
 ```
 
-### 13.4. Giải thích chương trình
+### 13.4. Program Explanation
 
-**Run generation:** Đọc tối đa 127 số mỗi chunk, sort trong một int[], rồi ghi run binary. 10.003 record tạo:
+**Run generation:** Reads up to 127 ints per chunk, sorts in an `int[]`, and writes a binary run. 10,003 records yield:
 
 ```text
 ceil(10003/127) = 79 initial runs.
 ```
 
-**Multi-way merge:** Fan-in 3, mỗi nhóm mở tối đa 3 input runs. Heap chứa head hiện tại của các run. Các lượt:
+**Multi-way merge:** Fan-in 3, each group opens at most 3 input runs. The heap holds the current head of each run. Passes:
 
 ```text
 79 -> 27 -> 9 -> 3 -> 1
 ```
 
-nên có 4 merge passes. Run đơn lẻ ở nhóm cuối được move sang generation mới mà không cần merge record.
+resulting in 4 merge passes. A lone run at the end of a generation is moved to the new generation without merging records.
 
-**Không giữ danh sách toàn bộ path:** Run path được sinh từ chỉ số long; bộ nhớ không cần List<Path> kích thước R. Thư mục vẫn có nhiều file metadata trên filesystem, nên giới hạn file count và performance directory vẫn cần theo dõi.
+**Not keeping a full list of paths:** Run paths are derived from a `long` index; memory never needs a `List<Path>` of size R. The directory still holds many filesystem entries, so file count limits and directory performance still warrant monitoring.
 
-**Oracle độc lập:** Test harness giữ một mảng nhỏ 10.003 phần tử, clone và dùng Arrays.sort để tạo kết quả chuẩn; sau đó đọc output file tuần tự và so từng giá trị. Mảng oracle chỉ dùng trong test, không nằm trong thuật toán external sort.
+**Independent oracle:** The test harness holds a small 10,003-element array, clones it, and sorts via `Arrays.sort` for ground truth; it then reads the output file sequentially and compares every value. The oracle array lives only in the test, outside the external sort algorithm.
 
-**File rỗng:** Không có run nào; chương trình tạo output file 0 byte.
+**Empty file:** Zero runs; the program writes a 0-byte output file.
 
-**File 3 byte:** Không chứa đủ một int32 record, nên bị từ chối bằng IOException.
+**3-byte file:** Cannot contain a complete int32 record, so it is rejected with `IOException`.
 
-**Input/output trùng:** Bị từ chối để tránh ghi đè nguồn trước khi xử lý xong.
+**Same input/output path:** Rejected to prevent overwriting the source before processing completes.
 
-### 13.5. Độ phức tạp và ngân sách của code
+### 13.5. Complexity and Code Budgets
 
-Gọi N là số record, C là maxRecordsInMemory, F là fan-in, B là số record mỗi block và R=ceil(N/C):
+Let N be record count, C be `maxRecordsInMemory`, F be fan-in, B be records per block, and R=ceil(N/C):
 
 ```text
 Initial runs: R = ceil(N/C).
@@ -996,276 +996,276 @@ Heap/path metadata:
     O(F) for a merge group; run index is scalar long.
 ```
 
-Với implementation này, I/O upper estimate gồm run generation, P merge passes và final copy:
+For this implementation, the upper I/O estimate covers run generation, P merge passes, and the final copy:
 
 ```text
 about 2*(N/B)*(P+2) block transfers.
 ```
 
-Đây là ước lượng khi các lượt đọc/ghi quét toàn bộ dữ liệu; singleton run move và partial block có thể làm số thực tế thấp hơn. Engine ghi trực tiếp lượt merge cuối vào output có thể bỏ cặp read/write final copy.
-
-## 14. Các lỗi phổ biến khi xử lý dữ liệu vượt RAM
-
-1. So sánh file size với RAM mà không tính decoded object footprint.
-2. Dùng tổng RAM máy thay cho memory limit thực của process/container.
-3. Quên heap, native/direct buffers, thread stacks, GC và page cache.
-4. Parse toàn bộ file vào một ArrayList rồi gọi đó là streaming.
-5. Đọc stream nhưng giữ HashMap có số key tăng không giới hạn.
-6. Cho rằng exact distinct count luôn có thể tính với O(1) memory.
-7. Dùng approximate sketch mà không ghi sai số và semantics.
-8. Dùng Bloom filter như bằng chứng chắc chắn key tồn tại.
-9. Chọn external sort khi dữ liệu đã sorted và chỉ cần aggregate một lần.
-10. Chọn hash aggregation khi cần output theo thứ tự key.
-11. Dùng hash join khi build-side hash table thực tế không vừa RAM.
-12. Ước lượng build-side theo file nén thay vì decoded hash footprint.
-13. Mở tất cả run cùng lúc, vượt file descriptor limit.
-14. Chọn fan-in lớn mà quên F input buffers.
-15. Chọn chunk quá lớn, gây OOM hoặc GC pressure.
-16. Chọn chunk quá nhỏ, tạo quá nhiều run và merge passes.
-17. Quên tính chi phí đọc/ghi từng lượt merge.
-18. Dùng công thức I/O không tính final copy của implementation đang viết.
-19. Coi một block transfer là một millisecond cố định trên mọi storage.
-20. Dùng random reads dày đặc mà không tính latency/cache miss.
-21. Coi memory mapping làm dữ liệu lớn tự động vừa RAM.
-22. Không dự trù scratch space khi old/new generations cùng tồn tại.
-23. Xóa run cũ trước khi thế hệ mới được ghi hoàn tất.
-24. Không có cleanup cho temp files sau crash.
-25. Ghi đè input bằng output trước khi xử lý xong.
-26. Không kiểm tra file size có phải bội record width không.
-27. Đọc record variable-length mà không validate length/truncation.
-28. Không kiểm tra số record hoặc checksum sau sort/merge.
-29. Không bảo toàn duplicate records khi merge.
-30. Giả định tie ordering ổn định dù comparator không có sequence ID.
-31. Hash partition nhưng dùng hash seed/key normalization không nhất quán.
-32. Cho rằng hash partition bảo đảm partition size bằng nhau.
-33. Không xử lý heavy hitter/skew.
-34. Repartition cùng một key mà không có bước partial aggregation/reduce đúng.
-35. Dùng hash join cho skewed key tạo output Cartesian product khổng lồ mà không tính Z.
-36. Dùng nested-loop join cho hai bảng lớn mà không tính số lần scan.
-37. Sort cả hai bên để sort-merge join dù một bên đã có index/order hữu ích.
-38. Không tính serialization/network shuffle khi phân tán.
-39. Tăng worker mà không đo network và storage bottleneck.
-40. Không dùng predicate pushdown/partition pruning khi scan dữ liệu columnar.
-41. Tạo index cho một query chạy một lần mà không tính build cost.
-42. Không tính update/compaction/write amplification của index/LSM.
-43. Không đặt bounded queue/backpressure trong streaming pipeline.
-44. Chỉ đo CPU time mà bỏ bytes read/written và spill.
-45. Benchmark với cache nóng/lạnh không nhất quán.
-46. Dùng test oracle in-memory trên input production khổng lồ.
-47. Không test empty file, partial block, duplicate-heavy và skew.
-48. Không kiểm tra disk full, permission, temp quota và interrupted I/O.
-49. Coi code demo fixed-width int32 là parser tổng quát cho CSV/JSON.
-50. Tuyên bố RAM bounded nhưng vẫn giữ List<Path> cho hàng tỷ run.
-51. Không ghi rõ input có được phép mutate trong lúc chạy không.
-52. Coi random test PASS là chứng minh mọi input/file corruption đều đúng.
-53. Không phân biệt giới hạn correctness với giới hạn throughput/capacity.
-54. Không tính output Z có thể lớn hơn input.
-55. Không ghi rõ output được overwrite hay append.
-56. Không có kế hoạch retry/idempotency khi một pass thất bại.
-57. Xóa nguồn trước khi output được verify/publish.
-58. Dùng approximate result trong nghiệp vụ cần exact answer.
-59. Chọn distributed processing khi overhead cluster lớn hơn workload.
-60. Không ghi các giả thiết, bất biến và giới hạn của chính implementation.
+This estimate assumes full-data reads and writes per pass; singleton run moves and partial blocks can make the real count lower. An engine writing the final merge pass directly to output saves the final-copy read/write pair.
+
+## 14. Common Mistakes When Data Exceeds RAM
+
+1. Comparing file size against RAM without accounting for decoded object footprint.
+2. Using total machine RAM instead of actual process/container memory limits.
+3. Forgetting heap overhead, native/direct buffers, thread stacks, GC, and page cache.
+4. Parsing an entire file into an `ArrayList` and calling it streaming.
+5. Reading a stream while keeping a `HashMap` whose key count grows unboundedly.
+6. Assuming exact distinct count can always be computed in O(1) memory.
+7. Using an approximate sketch without documenting error bounds and semantics.
+8. Using a Bloom filter as definitive proof that a key exists.
+9. Choosing external sort when data is already sorted and only needs one aggregation pass.
+10. Choosing hash aggregation when output must be ordered by key.
+11. Using hash join when the build-side hash table does not actually fit in RAM.
+12. Estimating build-side size from compressed file size rather than decoded hash footprint.
+13. Opening all runs simultaneously, exceeding the file descriptor limit.
+14. Choosing a large fan-in while forgetting F input buffers.
+15. Choosing chunks too large, triggering OOM or heavy GC pressure.
+16. Choosing chunks too small, creating too many runs and merge passes.
+17. Omitting the read/write cost of every merge pass.
+18. Using an I/O formula that omits the implementation's final copy.
+19. Assuming one block transfer takes a fixed millisecond across all storage media.
+20. Doing dense random reads without accounting for latency and cache misses.
+21. Assuming memory mapping (`mmap`) magically makes oversized data fit in RAM.
+22. Failing to budget scratch space when old and new generations coexist.
+23. Deleting old runs before the new generation is completely written.
+24. Lacking temp file cleanup after crashes.
+25. Overwriting input with output before processing completes.
+26. Not checking whether file size is a multiple of record width.
+27. Reading variable-length records without validating length or truncation.
+28. Not verifying record counts or checksums after sort/merge.
+29. Dropping duplicate records during merge.
+30. Assuming stable tie ordering when the comparator lacks a sequence ID.
+31. Hash partitioning with inconsistent hash seeds or key normalization.
+32. Assuming hash partitioning guarantees equal partition sizes.
+33. Ignoring heavy hitters/skew.
+34. Repartitioning the same key without valid partial aggregation/reduce steps.
+35. Running hash join on skewed keys producing huge Cartesian outputs without estimating Z.
+36. Running nested-loop join on two large tables without counting scans.
+37. Sorting both sides for sort-merge join even when one side already has a useful index/order.
+38. Ignoring serialization and network shuffle when distributing.
+39. Adding workers without measuring network and storage bottlenecks.
+40. Not using predicate pushdown/partition pruning when scanning columnar data.
+41. Building an index for a one-off query without weighing build cost.
+42. Ignoring update/compaction/write amplification of indexes/LSM trees.
+43. Missing bounded queues/backpressure in streaming pipelines.
+44. Measuring only CPU time while ignoring bytes read/written and spill.
+45. Benchmarking with inconsistent warm/cold caches.
+46. Running an in-memory test oracle on massive production inputs.
+47. Skipping empty files, partial blocks, duplicate-heavy, and skewed tests.
+48. Not testing disk full, permissions, temp quotas, and interrupted I/O.
+49. Treating a fixed-width int32 demo as a general CSV/JSON parser.
+50. Claiming bounded RAM while storing a `List<Path>` for billions of runs.
+51. Failing to specify whether input may mutate during execution.
+52. Treating random test PASS as proof against all input/file corruption cases.
+53. Confusing correctness limits with throughput/capacity limits.
+54. Forgetting output Z can exceed input.
+55. Failing to specify whether output overwrites or appends.
+56. Having no retry/idempotency plan when a pass fails.
+57. Deleting source data before output is verified/published.
+58. Using approximate results where exact answers are required.
+59. Choosing distributed processing when cluster overhead outweighs the workload.
+60. Failing to document the assumptions, invariants, and limits of the implementation itself.
 
-## 15. Bài tập tự luyện kèm đáp án
+## 15. Self-Study Exercises with Answers
 
-**Bài 1.** Vì sao file nén 4 GB có thể cần nhiều hơn 4 GB RAM khi parse?
+**Exercise 1.** Why can a 4 GB compressed file require far more than 4 GB of RAM when parsed?
 
-**Đáp án:** Object/string/map representation có overhead và dữ liệu sau decode có thể lớn hơn file nén.
+**Answer:** Object/string/map representations carry overhead and decoded data can be much larger than the compressed file.
 
-**Bài 2.** Streaming phù hợp nhất với công việc nào?
+**Exercise 2.** What tasks fit streaming best?
 
-**Đáp án:** Một lượt scan, filter/transform hoặc aggregation có state bị chặn.
+**Answer:** Single-pass scans, filtering/transforms, or aggregations with bounded state.
 
-**Bài 3.** Vì sao đọc file theo stream nhưng giữ mọi key trong HashMap vẫn có thể OOM?
+**Exercise 3.** Why can streaming a file while keeping all keys in a `HashMap` still OOM?
 
-**Đáp án:** HashMap state tăng theo cardinality; stream chỉ giới hạn input buffer, không giới hạn state.
+**Answer:** `HashMap` state grows with key cardinality; streaming bounds only the input buffer, not state.
 
-**Bài 4.** Khi nào exact sort cần external processing?
+**Exercise 4.** When does exact sorting require external processing?
 
-**Đáp án:** Khi toàn bộ tập cần sắp xếp không thể giữ cùng lúc trong RAM khả dụng.
+**Answer:** When the entire dataset to sort cannot be held simultaneously in available RAM.
 
-**Bài 5.** Run generation của external merge sort làm gì?
+**Exercise 5.** What does run generation in external merge sort do?
 
-**Đáp án:** Đọc từng chunk vừa RAM, sort chunk và ghi sorted run xuống storage.
+**Answer:** Reads RAM-sized chunks, sorts each chunk, and writes sorted runs to storage.
 
-**Bài 6.** N=10003, C=127, có bao nhiêu run ban đầu?
+**Exercise 6.** N=10003, C=127, how many initial runs are created?
 
-**Đáp án:** ceil(10003/127)=79.
+**Answer:** ceil(10003/127)=79.
 
-**Bài 7.** R=79, F=3 cần bao nhiêu merge passes?
+**Exercise 7.** R=79, F=3 requires how many merge passes?
 
-**Đáp án:** 4: 79→27→9→3→1.
+**Answer:** 4: 79→27→9→3→1.
 
-**Bài 8.** Vì sao fan-in không nên tăng vô hạn?
+**Exercise 8.** Why shouldn't fan-in be increased indefinitely?
 
-**Đáp án:** Mỗi run cần buffer/stream và file descriptor; RAM và giới hạn OS sẽ bị vượt.
+**Answer:** Each run needs a buffer/stream and file descriptor; RAM and OS limits will be exceeded.
 
-**Bài 9.** Mỗi merge pass đọc và ghi dữ liệu ra sao?
+**Exercise 9.** How does each merge pass read and write data?
 
-**Đáp án:** Thường đọc toàn bộ các run đầu vào và ghi các run kết quả, xấp xỉ 2N/B block transfers.
+**Answer:** Typically reads all input runs and writes merged output runs, roughly 2N/B block transfers.
 
-**Bài 10.** Vì sao code demo có P+2 thay vì P+1 trong công thức I/O?
+**Exercise 10.** Why does the demo code have P+2 instead of P+1 in its I/O formula?
 
-**Đáp án:** Nó ghi run cuối xuống scratch rồi copy run ấy sang output, thêm một lượt đọc/ghi.
+**Answer:** It writes the final run in scratch and then copies it to output, adding one read/write pass.
 
-**Bài 11.** Nếu merge cuối ghi trực tiếp output, tiết kiệm gì?
+**Exercise 11.** If the final merge writes directly to output, what is saved?
 
-**Đáp án:** Bỏ một lần đọc và một lần ghi toàn bộ run cuối.
+**Answer:** One full read and one full write of the final run.
 
-**Bài 12.** Với C=10 triệu int, riêng chunk array chiếm khoảng bao nhiêu?
+**Exercise 12.** With C=10 million `int`s, roughly how much space does the chunk array alone take?
 
-**Đáp án:** Khoảng 40 triệu byte (xấp xỉ 38,1 MiB), chưa tính JVM overhead.
+**Answer:** Roughly 40 million bytes (about 38.1 MiB), excluding JVM overhead.
 
-**Bài 13.** Merge fan-in 64 với buffer 64 KiB mỗi input cần bao nhiêu input buffer?
+**Exercise 13.** Merge fan-in 64 with 64 KiB buffer per input needs how much input buffer space?
 
-**Đáp án:** 4 MiB cho 64 input buffers, cộng output buffer và metadata.
+**Answer:** 4 MiB for 64 input buffers, plus output buffer and metadata.
 
-**Bài 14.** Vì sao cần tính file descriptor?
+**Exercise 14.** Why must file descriptors be budgeted?
 
-**Đáp án:** Mỗi input run đang merge cần một file stream mở; quá nhiều có thể vượt giới hạn OS.
+**Answer:** Each open input run being merged holds an open file stream; too many can exceed OS limits.
 
-**Bài 15.** Hash partition GROUP BY cần bất biến gì?
+**Exercise 15.** What invariant does hash-partitioned `GROUP BY` require?
 
-**Đáp án:** Mọi record có cùng key phải vào cùng partition.
+**Answer:** All records with the same key must land in the same partition.
 
-**Bài 16.** Hash partition có bảo đảm mọi partition bằng kích thước nhau không?
+**Exercise 16.** Does hash partitioning guarantee equal-sized partitions?
 
-**Đáp án:** Không; skew và heavy hitters có thể tạo partition lớn.
+**Answer:** No; skew and heavy hitters can create oversized partitions.
 
-**Bài 17.** Đổi hash seed có luôn chia được một hot key thành nhiều partition độc lập không?
+**Exercise 17.** Can changing the hash seed always split a hot key into independent partitions?
 
-**Đáp án:** Không; cùng key vẫn phải được hợp nhất đúng. Có thể partial aggregate rồi reduce nếu phép gộp cho phép.
+**Answer:** No; records with the same key still must be merged properly. Partial aggregation followed by reduction works if the aggregate allows.
 
-**Bài 18.** Khi nào Grace hash join phù hợp?
+**Exercise 18.** When does Grace hash join fit?
 
-**Đáp án:** Cả hai phía lớn, có thể partition cùng hash key và từng cặp partition xử lý được trong RAM hoặc có recursive spill.
+**Answer:** Both sides are large, can be partitioned with the same key hash, and each partition pair fits in RAM or supports recursive spill.
 
-**Bài 19.** Điều kiện partition của hai phía join là gì?
+**Exercise 19.** What is the partitioning condition for both join sides?
 
-**Đáp án:** Cùng hash function, seed và key normalization để các key khớp rơi vào cùng partition.
+**Answer:** Same hash function, seed, and key normalization so matching keys land in matching partitions.
 
-**Bài 20.** Vì sao join output có thể lớn hơn hai input?
+**Exercise 20.** Why can join output be larger than both inputs?
 
-**Đáp án:** Nếu một key xuất hiện r lần ở R và s lần ở S, join có thể tạo r*s cặp.
+**Answer:** If a key appears r times in R and s times in S, the join can produce r*s pairs.
 
-**Bài 21.** Khi nào sort-merge join đáng cân nhắc?
+**Exercise 21.** When is sort-merge join worth considering?
 
-**Đáp án:** Khi input đã sorted hoặc cần thứ tự, và scan tuần tự hai phía có lợi.
+**Answer:** When inputs are already sorted or sorted output is needed, and sequential scans of both sides are advantageous.
 
-**Bài 22.** Khi nào hash join in-memory phù hợp?
+**Exercise 22.** When does in-memory hash join fit?
 
-**Đáp án:** Khi hash table của phía build vừa memory budget sau khi tính object overhead.
+**Answer:** When the build side's hash table fits within the memory budget after accounting for object overhead.
 
-**Bài 23.** Nested-loop join có thể hợp lý khi nào?
+**Exercise 23.** When can nested-loop join make sense?
 
-**Đáp án:** Một phía rất nhỏ hoặc block nested loop giúp tái sử dụng block trong RAM; phải tính số lượt scan.
+**Answer:** When one side is very small or block nested-loop reuses blocks in RAM; total scan passes must be computed.
 
-**Bài 24.** Khi nào nên dùng B-tree index?
+**Exercise 24.** When should a B-tree index be used?
 
-**Đáp án:** Nhiều point/range lookups lặp lại, và chi phí build/update/storage index được bù bởi truy vấn.
+**Answer:** Repeated point/range lookups where index build/update/storage costs are amortized by queries.
 
-**Bài 25.** LSM-tree thường tối ưu workload nào?
+**Exercise 25.** Which workload do LSM-trees typically optimize for?
 
-**Đáp án:** Workload ghi nhiều, gom writes và flush/compact thành sorted runs; đổi lại có compaction/write amplification.
+**Answer:** Write-heavy workloads, batching writes and flushing/compacting into sorted runs; at the cost of compaction/write amplification.
 
-**Bài 26.** Predicate pushdown giúp gì?
+**Exercise 26.** What does predicate pushdown achieve?
 
-**Đáp án:** Đẩy điều kiện lọc xuống storage/query scan để bỏ qua record/partition/column không cần đọc.
+**Answer:** Pushes filter conditions down to storage/scan layers to skip unnecessary records, partitions, or columns.
 
-**Bài 27.** HyperLogLog trả exact distinct count không?
+**Exercise 27.** Does HyperLogLog return an exact distinct count?
 
-**Đáp án:** Không, nó ước lượng với sai số thống kê.
+**Answer:** No, it estimates with statistical error.
 
-**Bài 28.** Bloom filter có thể có false positive không?
+**Exercise 28.** Can a Bloom filter have false positives?
 
-**Đáp án:** Có; membership có thể báo “có thể có” dù key chưa được thêm.
+**Answer:** Yes; membership can report "possibly present" even when a key was never added.
 
-**Bài 29.** Count-Min Sketch với cập nhật không âm có tính chất ước lượng nào?
+**Exercise 29.** What estimation property does Count-Min Sketch have with non-negative updates?
 
-**Đáp án:** Ước lượng tần suất thường không thấp hơn tần suất thật, với sai số phụ thuộc tham số và giả thiết.
+**Answer:** Frequency estimates are never lower than true frequencies, with error depending on parameters and assumptions.
 
-**Bài 30.** Vì sao không dùng approximate count cho đối soát cần exact?
+**Exercise 30.** Why not use approximate counts for reconciliations requiring exactness?
 
-**Đáp án:** Sai số có thể làm thay đổi quyết định hoặc không đáp ứng yêu cầu chính xác.
+**Answer:** Approximation error can alter decisions or violate exactness requirements.
 
-**Bài 31.** Phân tán có luôn nhanh hơn một máy?
+**Exercise 31.** Is distributed processing always faster than a single machine?
 
-**Đáp án:** Không; network shuffle, serialization, skew và coordination có thể lớn hơn lợi ích.
+**Answer:** No; network shuffle, serialization, skew, and coordination overhead can exceed the benefit.
 
-**Bài 32.** Cần đo gì ngoài CPU time khi external sort?
+**Exercise 32.** What should be measured besides CPU time during external sort?
 
-**Đáp án:** Bytes read/written, số pass, peak scratch, peak RSS, heap, GC, I/O wait và throughput storage.
+**Answer:** Bytes read/written, pass count, peak scratch space, peak RSS, heap, GC, I/O wait, and storage throughput.
 
-**Bài 33.** Vì sao memory mapping không giải quyết tự động dữ liệu lớn hơn RAM?
+**Exercise 33.** Why doesn't memory mapping automatically solve data larger than RAM?
 
-**Đáp án:** Trang dữ liệu vẫn được paging từ storage; access pattern xấu có thể gây page faults/thrashing.
+**Answer:** Pages are still paged in from storage; poor access patterns can trigger heavy page faults/thrashing.
 
-**Bài 34.** Nếu old và new merge generations cùng tồn tại, cần dự trù gì?
+**Exercise 34.** If old and new merge generations coexist, what must be budgeted?
 
-**Đáp án:** Scratch có thể gần 2 lần kích thước dataset, cộng input/output và margin.
+**Answer:** Scratch can approach 2× dataset size, plus input, output, and safety margin.
 
-**Bài 35.** Vì sao code demo không giữ List<Path> của mọi run?
+**Exercise 35.** Why doesn't the demo code store a `List<Path>` of all runs?
 
-**Đáp án:** Tránh heap metadata tăng theo R; path được sinh từ chỉ số run.
+**Answer:** Avoids heap metadata growing with R; paths are generated from run indexes.
 
-**Bài 36.** Nếu record là CSV variable-length, code int32 demo dùng trực tiếp được không?
+**Exercise 36.** If records are variable-length CSV lines, can the int32 demo be used directly?
 
-**Đáp án:** Không; cần parser/record framing, length validation và buffer cho record variable-length.
+**Answer:** No; it needs parsing/record framing, length validation, and variable-length buffering.
 
-**Bài 37.** Nếu cần stable sort record trùng key, phải thêm gì?
+**Exercise 37.** If stable sorting of equal-key records is required, what must be added?
 
-**Đáp án:** Sequence ID hoặc original position làm tie-breaker trong comparator và được lưu cùng record.
+**Answer:** A sequence ID or original position as a comparator tie-breaker stored with each record.
 
-**Bài 38.** Nếu file input có 3 byte trong định dạng int32, hành vi đúng?
+**Exercise 38.** If an input file has 3 bytes in int32 format, what is the right behavior?
 
-**Đáp án:** Từ chối vì file không chứa số nguyên record hoàn chỉnh.
+**Answer:** Reject it because the file does not contain complete integer records.
 
-**Bài 39.** Vì sao phải verify record count sau sort?
+**Exercise 39.** Why verify record count after sorting?
 
-**Đáp án:** Để phát hiện mất/thêm record trong run generation hoặc merge; có thể bổ sung checksum/multiset validation.
+**Answer:** To catch lost/extra records during run generation or merging; checksums/multiset validation can be added too.
 
-**Bài 40.** Nêu ba điều kiện trước khi đưa external algorithm vào production.
+**Exercise 40.** Name three prerequisites before deploying an external algorithm to production.
 
-**Đáp án:** RAM/scratch/file descriptor được dự trù, correctness được kiểm với oracle/checksum, và failure/retry/cleanup/output publish có hợp đồng rõ.
+**Answer:** Budgeted RAM/scratch/file descriptors, correctness verified against oracle/checksums, and explicit contracts for failure/retry/cleanup/output publishing.
 
-## 16. Checklist quyết định và triển khai
+## 16. Decision and Implementation Checklist
 
-- [ ] Đã định nghĩa exactness, ordering, duplicates và output semantics?
-- [ ] Đã đo N, record width, decoded footprint và key cardinality?
-- [ ] Đã xác định RAM budget thực của process/container?
-- [ ] Đã tính object/HashMap/buffer/thread/native overhead?
-- [ ] Công việc có thể giải bằng một lượt streaming state nhỏ?
-- [ ] Nếu cần sort, đã tính C, R, F và số merge passes?
-- [ ] Fan-in thỏa RAM buffer và file descriptor limits?
-- [ ] I/O estimate có tính run generation, mỗi merge pass và final copy?
-- [ ] Scratch space đủ cho old/new generations, input và output?
-- [ ] Output Z có thể lớn hơn input và đã được dự trù?
-- [ ] Nếu hash partition, đã phân tích skew/heavy hitters?
-- [ ] Nếu join, đã tính build-side footprint và output cardinality?
-- [ ] Nếu query lặp, đã so scan với index/database build cost?
-- [ ] Nếu approximate, đã ghi sai số và false-positive/overestimate semantics?
-- [ ] Nếu distributed, đã tính network shuffle, serialization và retry?
-- [ ] Pipeline có bounded queue/backpressure?
-- [ ] File format, encoding, record width/length và checksum rõ?
-- [ ] Input có được giữ immutable trong lúc xử lý?
-- [ ] Có kế hoạch temp cleanup, crash recovery và idempotent retry?
-- [ ] Output được verify trước khi publish hoặc xóa nguồn?
-- [ ] Có test empty, duplicates, negative values, skew, partial record, disk errors?
-- [ ] Oracle độc lập và test sample không vượt RAM budget của test harness?
-- [ ] Benchmark có ghi phần cứng, cache, buffer, heap và bytes I/O?
-- [ ] Đã ghi rõ giới hạn của code mẫu so với production engine?
+- [ ] Defined exactness, ordering, duplicates, and output semantics?
+- [ ] Measured N, record width, decoded footprint, and key cardinality?
+- [ ] Determined the actual process/container RAM budget?
+- [ ] Accounted for object/HashMap/buffer/thread/native overhead?
+- [ ] Can the work be solved in one pass with bounded streaming state?
+- [ ] If sorting, calculated C, R, F, and merge pass count?
+- [ ] Does fan-in respect RAM buffer and file descriptor limits?
+- [ ] Does the I/O estimate include run generation, every merge pass, and final copy?
+- [ ] Is scratch space sufficient for old/new generations, input, and output?
+- [ ] Can output Z exceed input and is it budgeted?
+- [ ] If hash partitioning, analyzed skew and heavy hitters?
+- [ ] If joining, estimated build-side footprint and output cardinality?
+- [ ] If repeated queries, compared scan cost against index/database build cost?
+- [ ] If approximate, documented error bounds and false-positive/overestimate semantics?
+- [ ] If distributed, accounted for network shuffle, serialization, and retries?
+- [ ] Does the pipeline have bounded queues/backpressure?
+- [ ] Are file format, encoding, record width/length, and checksums specified?
+- [ ] Is input kept immutable during processing?
+- [ ] Is there a plan for temp cleanup, crash recovery, and idempotent retries?
+- [ ] Is output verified before publishing or deleting source data?
+- [ ] Tested empty, duplicates, negative values, skew, partial records, and disk errors?
+- [ ] Do the independent oracle and test sample stay within the test harness RAM budget?
+- [ ] Do benchmarks record hardware, cache, buffers, heap, and I/O bytes?
+- [ ] Are the limitations of sample code vs. a production engine explicitly stated?
 
-## Kết luận
+## Conclusion
 
-Khi dữ liệu không vừa bộ nhớ, hãy chọn thuật toán theo mẫu công việc và mô hình I/O:
+When data does not fit in memory, select the algorithm by access pattern and I/O model:
 
-- **Streaming** cho scan một lượt và state nhỏ.
-- **External merge sort** khi cần thứ tự chính xác trên toàn tập.
-- **External hash partition** cho GROUP BY/hash join khi partition có thể được xử lý trong RAM, đồng thời phải xử lý skew.
-- **Sort-merge join** khi có thứ tự hoặc cần sequential scans.
-- **Database/index/columnar storage** cho truy vấn lặp lại, point/range access và analytic scans.
-- **Approximate sketches** chỉ khi sai số được chấp nhận.
-- **Distributed processing** khi capacity/throughput của một máy thực sự không đủ sau khi đã tính network overhead.
+- **Streaming** for single scans with small state.
+- **External merge sort** when exact global order is needed.
+- **External hash partitioning** for GROUP BY/hash joins when partitions fit in RAM, while handling skew.
+- **Sort-merge join** when order exists or sequential scans help.
+- **Database/index/columnar storage** for repeated queries, point/range access, and analytical scans.
+- **Approximate sketches** only when error is acceptable.
+- **Distributed processing** when single-machine capacity/throughput is genuinely exceeded after accounting for network overhead.
 
-Quyết định tốt cần dựa trên RAM khả dụng, decoded footprint, block size, số pass, fan-in, file descriptor, scratch space, output size và phân phối dữ liệu. Chương trình Java trong bài minh họa một cách triển khai **external merge sort file-backed**, giữ chunk và merge buffers trong giới hạn đã cấu hình, xác minh output với oracle độc lập và nêu rõ những giới hạn của định dạng cùng môi trường chạy.
+Sound decisions rest on available RAM, decoded footprint, block size, pass counts, fan-in, file descriptors, scratch space, output size, and data distribution. The Java program in this lesson illustrates a **file-backed external merge sort**, bounding chunks and merge buffers within configured limits, verifying output against an independent oracle, and explicitly stating format and runtime limitations.

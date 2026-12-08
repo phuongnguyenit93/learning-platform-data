@@ -1,66 +1,66 @@
-# Tổng tiền tố và truy vấn tổng khi dữ liệu không đổi
+# Prefix Sums and Sum Queries on Immutable Data
 
-Giả sử một ứng dụng lưu doanh thu từng ngày và cần trả lời hàng nghìn câu hỏi như “tổng doanh thu từ ngày thứ 12 đến ngày thứ 40 là bao nhiêu?”. Nếu mỗi lần hỏi đều cộng lại từng phần tử trong đoạn, một truy vấn có thể tốn thời gian tỷ lệ với độ dài đoạn. Khi dữ liệu **không thay đổi sau khi xây dựng chỉ mục**, ta có thể tính trước **mảng tổng tiền tố (prefix sum array)** để trả lời mỗi truy vấn tổng trong thời gian hằng số.
+Suppose an application stores daily revenue and needs to answer thousands of questions like "what is the total revenue from day 12 to day 40?". If every query adds up each element in the range, a single query can take time proportional to the range length. When the data **does not change after building the index**, we can precompute a **prefix sum array** to answer every sum query in constant time.
 
-Ý tưởng là lưu tổng từ đầu mảng tới từng vị trí. Tổng trên một đoạn bất kỳ được lấy bằng hiệu của hai tổng tiền tố, nhờ các phần tử ở trước đoạn tự triệt tiêu. Ta trả chi phí xây dựng O(n) một lần và dùng thêm O(n) bộ nhớ để đổi lấy O(1) cho mỗi truy vấn.
+The idea is to store the sum from the beginning of the array up to each position. The sum over any range is obtained as the difference of two prefix sums, as the elements preceding the range cancel out. We pay a one-time O(n) build cost and use O(n) extra memory in exchange for O(1) per query.
 
-Bài thuộc chương **Truy vấn đoạn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **tổng tiền tố và truy vấn tổng trên mảng tĩnh**, quy ước chỉ số, chứng minh công thức và thời điểm nên chuyển sang cấu trúc hỗ trợ cập nhật.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **prefix sums and sum queries on static arrays**, index conventions, formula proofs, and when to switch to a structure that supports updates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa prefix sum và xây dựng mảng tổng tiền tố từ một mảng đầu vào.
-2. Dùng quy ước nửa mở [l, r) để biểu diễn đoạn một cách nhất quán.
-3. Tính tổng đoạn trong O(1) bằng hiệu hai tổng tiền tố.
-4. Chuyển đổi đúng giữa đoạn nửa mở và đoạn đóng [l, r].
-5. Xử lý đoạn rỗng, đoạn đầu mảng, đoạn cuối mảng và phần tử âm.
-6. Phân tích tổng chi phí khi có q truy vấn trên mảng tĩnh.
-7. Giải thích vì sao cập nhật một phần tử làm nhiều prefix sum thay đổi.
-8. Chọn prefix sum, Fenwick tree hoặc segment tree theo workload.
-9. Nhận diện rủi ro tràn số và sai số số thực.
-10. Mở rộng ý tưởng sang prefix XOR và tổng tiền tố hai chiều.
+1. Define prefix sums and construct a prefix sum array from an input array.
+2. Consistently use the half-open convention [l, r) to represent ranges.
+3. Compute a range sum in O(1) via the difference of two prefix sums.
+4. Accurately convert between half-open ranges and closed ranges [l, r].
+5. Handle empty ranges, array prefixes, array suffixes, and negative elements.
+6. Analyze the total cost of q queries on a static array.
+7. Explain why updating one element changes many prefix sums.
+8. Choose among prefix sums, Fenwick trees, or segment trees based on workload.
+9. Identify integer overflow and floating-point precision risks.
+10. Extend the idea to prefix XOR and two-dimensional prefix sums.
 
-## 2. Bài toán truy vấn tổng trên mảng tĩnh
+## 2. The Static Array Sum Query Problem
 
-Cho mảng:
+Given the array:
 
 ```text
 A = [4, -2, 7, 1, -3, 5]
 ```
 
-Ứng dụng cần trả lời các truy vấn:
+The application needs to answer queries:
 
-- Tổng các phần tử từ vị trí 1 tới trước vị trí 5.
-- Tổng ba phần tử đầu tiên.
-- Tổng toàn bộ mảng.
-- Tổng của một đoạn không chứa phần tử nào.
+- Sum of elements from position 1 to before position 5.
+- Sum of the first three elements.
+- Sum of the entire array.
+- Sum of a range containing no elements.
 
-Nếu cộng trực tiếp từng đoạn, truy vấn dài k tốn O(k). Với q truy vấn, tổng thời gian có thể lên tới O(qn) khi các đoạn dài gần n.
+If each range is summed directly, a query of length k takes O(k). With q queries, total time can reach O(qn) when ranges have length near n.
 
-**Mảng tĩnh (static array)** trong bài này nghĩa là các giá trị không bị thay đổi trong suốt thời gian sử dụng chỉ mục prefix sum. Ta có thể đọc và truy vấn nhiều lần, nhưng nếu một phần tử thay đổi, mảng prefix sum cũ không còn hợp lệ.
+**Static array** in this lesson means the values are not modified throughout the lifetime of the prefix sum index. We can read and query repeatedly, but if an element changes, the old prefix sum array is no longer valid.
 
-## 3. Định nghĩa mảng tổng tiền tố
+## 3. Definition of the Prefix Sum Array
 
-Với mảng A có n phần tử, định nghĩa:
+For an array A with n elements, define:
 
 \[
 P[0]=0
 \]
 
-và:
+and:
 
 \[
 \boxed{P[i+1]=P[i]+A[i]\quad (0\le i<n).}
 \]
 
-Tương đương:
+Equivalently:
 
 \[
 P[k]=\sum_{i=0}^{k-1}A[i].
 \]
 
-Vì vậy P[k] là tổng của k phần tử đầu tiên, tức A[0] đến A[k-1]. Mảng P có n+1 phần tử:
+Thus P[k] is the sum of the first k elements, i.e., A[0] through A[k-1]. Array P has n+1 elements:
 
 ```text
 A:  index    0    1    2    3    4    5
@@ -70,7 +70,7 @@ P:  index    0    1    2    3    4    5    6
     value    0    4    2    9   10    7   12
 ```
 
-Mỗi giá trị được tính lần lượt:
+Each value is computed sequentially:
 
 - P[0] = 0.
 - P[1] = 0 + 4 = 4.
@@ -80,127 +80,127 @@ Mỗi giá trị được tính lần lượt:
 - P[5] = 10 + (-3) = 7.
 - P[6] = 7 + 5 = 12.
 
-P[0] = 0 là mốc rất quan trọng: nó giúp biểu diễn tổng từ đầu mảng mà không cần xử lý riêng một trường hợp.
+P[0] = 0 is a crucial anchor: it allows representing sums starting from the beginning of the array without a separate special case.
 
-## 4. Vì sao truy vấn đoạn dùng hiệu hai prefix sum?
+## 4. Why Does a Range Query Use the Difference of Two Prefix Sums?
 
-Ta dùng quy ước đoạn nửa mở [l, r): lấy phần tử có chỉ số từ l tới r-1, không lấy A[r].
+We use the half-open range convention [l, r): include elements with indices from l to r-1, excluding A[r].
 
-Theo định nghĩa:
+By definition:
 
 \[
 P[r]=A[0]+A[1]+\cdots+A[l-1]+A[l]+\cdots+A[r-1]
 \]
 
-và:
+and:
 
 \[
 P[l]=A[0]+A[1]+\cdots+A[l-1].
 \]
 
-Lấy hiệu, phần tổng trước l triệt tiêu:
+Taking the difference, the sum before l cancels out:
 
 \[
 P[r]-P[l]=A[l]+A[l+1]+\cdots+A[r-1].
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{\operatorname{sum}(l,r)=P[r]-P[l].}
 \]
 
-Chỉ cần hai lần đọc mảng và một phép trừ, nên truy vấn tốn O(1) thời gian.
+Only two array reads and one subtraction are needed, so a query takes O(1) time.
 
-### Ví dụ
+### Example
 
-Với:
+With:
 
 ```text
 A = [4, -2, 7, 1, -3, 5]
 P = [0,  4,  2, 9, 10, 7, 12]
 ```
 
-Tổng đoạn [1, 5) là:
+The sum of range [1, 5) is:
 
 \[
 A[1]+A[2]+A[3]+A[4]=-2+7+1-3=3.
 \]
 
-Dùng prefix sum:
+Using prefix sums:
 
 \[
 P[5]-P[1]=7-4=\boxed{3}.
 \]
 
-Không cần duyệt bốn phần tử trong đoạn.
+There is no need to iterate over the four elements in the range.
 
-## 5. Quy ước nửa mở [l, r) giúp tránh lệch chỉ số
+## 5. Half-Open Convention [l, r) Helps Avoid Off-by-One Errors
 
-Một đoạn nửa mở gồm các chỉ số:
+A half-open range consists of indices:
 
 \[
 l,l+1,\ldots,r-1.
 \]
 
-Độ dài đoạn bằng r-l. Quy ước này có một số lợi ích:
+The range length is r-l. This convention provides several benefits:
 
-- Đoạn rỗng được biểu diễn tự nhiên bằng [k, k).
-- Đoạn đầu mảng là [0, r).
-- Đoạn toàn mảng là [0, n).
-- Đoạn hậu tố bắt đầu tại l là [l, n).
-- Công thức luôn là P[r] - P[l].
+- An empty range is naturally represented by [k, k).
+- An array prefix is [0, r).
+- The full array is [0, n).
+- A suffix starting at l is [l, n).
+- The formula is always P[r] - P[l].
 
-Các điều kiện hợp lệ:
+Validity conditions:
 
 \[
 0\le l\le r\le n.
 \]
 
-Ví dụ:
+Examples:
 
-| Đoạn | Các phần tử được lấy | Tổng |
+| Range | Included elements | Sum |
 |---|---|---:|
-| [0, 0) | Không có phần tử | 0 |
+| [0, 0) | No elements | 0 |
 | [0, 3) | 4, -2, 7 | 9 |
 | [2, 5) | 7, 1, -3 | 5 |
-| [0, 6) | Toàn bộ mảng | 12 |
+| [0, 6) | Full array | 12 |
 | [5, 6) | 5 | 5 |
-| [6, 6) | Không có phần tử | 0 |
+| [6, 6) | No elements | 0 |
 
-Đặc biệt, P[r] luôn tồn tại vì mảng prefix có n+1 phần tử, kể cả khi r=n.
+In particular, P[r] always exists because the prefix array has n+1 elements, even when r=n.
 
-## 6. Chuyển đổi từ đoạn đóng [l, r]
+## 6. Converting from Closed Ranges [l, r]
 
-Một số đề bài dùng đoạn đóng, nghĩa là lấy cả hai đầu mút:
+Some problem statements use closed ranges, meaning both endpoints are included:
 
 \[
 A[l]+A[l+1]+\cdots+A[r].
 \]
 
-Để dùng công thức nửa mở, đổi:
+To use the half-open formula, convert:
 
 \[
 [l,r]\quad\longrightarrow\quad[l,r+1).
 \]
 
-Vì thế:
+Hence:
 
 \[
 \boxed{\operatorname{sumClosed}(l,r)=P[r+1]-P[l].}
 \]
 
-Ví dụ tổng đoạn đóng [1, 4]:
+For example, the sum of closed range [1, 4]:
 
 \[
 P[5]-P[1]=7-4=3.
 \]
 
-Khi API nhận left và right, cần ghi rõ right là inclusive hay exclusive. Không nên trộn hai quy ước trong cùng một codebase.
+When an API accepts left and right, document clearly whether right is inclusive or exclusive. Do not mix both conventions in the same codebase.
 
-## 7. Xây dựng prefix sum trong O(n)
+## 7. Building Prefix Sums in O(n)
 
-Ta chỉ cần một vòng lặp:
+We only need a single loop:
 
 ```text
 BUILD-PREFIX(A):
@@ -213,17 +213,17 @@ BUILD-PREFIX(A):
     return P
 ```
 
-Mỗi phần tử được đọc và cộng đúng một lần:
+Each element is read and added exactly once:
 
-- Thời gian xây dựng: O(n).
-- Bộ nhớ phụ: O(n) cho mảng P.
-- Truy vấn tổng: O(1).
+- Build time: O(n).
+- Auxiliary space: O(n) for array P.
+- Sum query: O(1).
 
-Không cần sắp xếp mảng và không cần tạo cây. Thứ tự phần tử được giữ nguyên.
+No sorting or tree construction is needed. Element order is preserved.
 
-## 8. Cài đặt Python với lớp PrefixSum
+## 8. Python Implementation with a PrefixSum Class
 
-Một lớp nhỏ có thể đóng gói dữ liệu prefix và kiểm tra biên chỉ số:
+A small class can encapsulate the prefix data and validate index boundaries:
 
 ```python
 class PrefixSum:
@@ -250,7 +250,7 @@ class PrefixSum:
         return self.prefix[self.n]
 ```
 
-Ví dụ:
+Example:
 
 ```python
 values = [4, -2, 7, 1, -3, 5]
@@ -259,195 +259,195 @@ ps = PrefixSum(values)
 print(ps.sum_range(1, 5))   # 3
 print(ps.sum_range(0, 3))   # 9
 print(ps.sum_closed(1, 4))  # 3
-print(ps.sum_range(2, 2))   # 0: đoạn rỗng
+print(ps.sum_range(2, 2))   # 0: empty range
 print(ps.total())           # 12
 ```
 
-Lớp không giữ bản sao values, vì sau khi xây dựng, các truy vấn chỉ cần mảng prefix. Điều đó cũng có nghĩa PrefixSum đại diện cho **snapshot tại thời điểm khởi tạo**. Nếu danh sách đầu vào thay đổi sau đó, kết quả trong ps không tự cập nhật.
+The class does not keep a copy of values because after construction, queries only need the prefix array. This also means PrefixSum represents a **snapshot at initialization time**. If the input list changes later, results in ps do not update automatically.
 
-## 9. Xử lý phần tử âm
+## 9. Handling Negative Elements
 
-Prefix sum không yêu cầu mọi phần tử phải không âm. Tổng tiền tố có thể tăng hoặc giảm:
+Prefix sums do not require all elements to be non-negative. Prefix sums can rise or fall:
 
 ```text
 A = [5, -8, 4, -1]
 P = [0, 5, -3, 1, 0]
 ```
 
-Tổng đoạn [1, 4):
+Sum of range [1, 4):
 
 \[
 P[4]-P[1]=0-5=-5.
 \]
 
-Đúng với:
+Matches:
 
 \[
 -8+4-1=-5.
 \]
 
-Điều này là một khác biệt quan trọng so với một số kỹ thuật cửa sổ trượt (sliding window) thường dựa vào tính không âm để mở rộng/thu hẹp cửa sổ theo tổng. Prefix sum vẫn tính được tổng đoạn khi có số âm.
+This is an important distinction from certain sliding-window techniques that rely on non-negativity to expand or shrink a window monotonically by sum. Prefix sums still compute range sums when negative numbers are present.
 
-Không được giả định P luôn tăng. Nếu có số âm, hai prefix sum liên tiếp có thể giảm.
+Do not assume P is always increasing. If negative numbers exist, consecutive prefix sums can decrease.
 
-## 10. Đoạn rỗng và các trường hợp biên
+## 10. Empty Ranges and Edge Cases
 
-Với quy ước nửa mở, đoạn [k,k) có tổng:
+Under the half-open convention, range [k,k) has sum:
 
 \[
 P[k]-P[k]=0.
 \]
 
-Đây là hành vi tự nhiên của phép cộng: tổng của tập rỗng là phần tử trung hòa 0.
+This is the natural behavior of addition: the sum of an empty set is the identity element 0.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. Mảng rỗng: n=0, prefix là [0], tổng toàn mảng là 0.
-2. Đoạn rỗng ở đầu: [0,0).
-3. Đoạn rỗng ở giữa: [k,k).
-4. Đoạn rỗng ở cuối: [n,n).
-5. Một phần tử: [i,i+1).
-6. Toàn mảng: [0,n).
-7. Đoạn có tổng âm hoặc tổng bằng 0.
-8. Biên không hợp lệ như l<0, r>n hoặc l>r.
+1. Empty array: n=0, prefix is [0], total sum is 0.
+2. Empty range at start: [0,0).
+3. Empty range in middle: [k,k).
+4. Empty range at end: [n,n).
+5. Single element: [i,i+1).
+6. Full array: [0,n).
+7. Range with negative or zero sum.
+8. Invalid boundaries such as l<0, r>n, or l>r.
 
-API có thể chọn trả lỗi, assertion hoặc kiểu kết quả phù hợp khi biên không hợp lệ. Nhưng cần giữ một hợp đồng nhất quán; không nên âm thầm cắt biên vì điều đó dễ che lỗi gọi hàm.
+An API can raise an error, use assertions, or return an appropriate result type on invalid boundaries. Maintain a consistent contract; do not silently clamp boundaries, as that hides caller bugs.
 
-## 11. Nhiều truy vấn: khi nào prefix sum có lợi?
+## 11. Multiple Queries: When Are Prefix Sums Worth It?
 
-So sánh hai cách xử lý q truy vấn:
+Comparing two approaches for q queries:
 
-| Cách làm | Tiền xử lý | Mỗi truy vấn | Tổng thời gian |
+| Approach | Preprocessing | Per query | Total time |
 |---|---:|---:|---:|
-| Cộng trực tiếp từng đoạn | O(1) | O(k) với đoạn dài k, tối đa O(n) | Tối đa O(qn) |
+| Direct scan per range | O(1) | O(k) for range length k, up to O(n) | Up to O(qn) |
 | Prefix sum | O(n) | O(1) | O(n+q) |
 
-Nếu chỉ có một truy vấn ngắn, xây prefix sum có thể không đáng. Nhưng khi có nhiều truy vấn trên cùng một mảng tĩnh, chi phí tiền xử lý được chia sẻ.
+If there is only a single short query, building prefix sums may not pay off. When there are many queries on the same static array, the preprocessing cost is amortized.
 
-Ví dụ n=1.000.000, q=100.000:
+For example, n=1,000,000 and q=100,000:
 
-- Quét trực tiếp mỗi truy vấn có thể cần khoảng 10^11 phép cộng trong trường hợp các đoạn dài gần n.
-- Prefix sum cần khoảng 10^6 phép cộng để xây dựng, sau đó khoảng 10^5 phép trừ cho các truy vấn.
+- Direct scanning per query can require roughly 10^11 additions when ranges have length near n.
+- Prefix sums need roughly 10^6 additions to build, followed by roughly 10^5 subtractions for the queries.
 
-Đây là lợi ích của việc **đổi chi phí tiền xử lý và bộ nhớ lấy truy vấn nhanh**.
+This is the benefit of **trading preprocessing time and memory for fast queries**.
 
-## 12. Prefix sum là snapshot: điều gì xảy ra khi dữ liệu thay đổi?
+## 12. Prefix Sums Are a Snapshot: What Happens When Data Changes?
 
-Giả sử:
+Suppose:
 
 ```text
 A = [4, -2, 7, 1]
 P = [0,  4,  2, 9, 10]
 ```
 
-Nếu cập nhật A[1] từ -2 thành 3, mọi prefix bắt đầu sau vị trí 1 đều thay đổi:
+If we update A[1] from -2 to 3, every prefix ending after position 1 changes:
 
 ```text
-A mới = [4, 3, 7, 1]
-P mới = [0, 4, 7, 14, 15]
+new A = [4, 3, 7, 1]
+new P = [0, 4, 7, 14, 15]
 ```
 
-Cụ thể:
+Specifically:
 
-- P[0] và P[1] không đổi.
-- P[2], P[3], P[4] đều tăng 5.
+- P[0] and P[1] are unchanged.
+- P[2], P[3], P[4] all increase by 5.
 
-Một cập nhật tại chỉ số i làm thay đổi mọi P[k] với k>i. Do đó:
+An update at index i changes every P[k] with k>i. Hence:
 
-- Cập nhật trực tiếp một phần tử trong mảng prefix: O(n) trong trường hợp xấu.
-- Xây lại toàn bộ prefix: O(n).
-- Nếu cập nhật diễn ra thường xuyên, prefix sum tĩnh không còn là lựa chọn phù hợp.
+- Updating a single element directly in the prefix array: O(n) worst case.
+- Rebuilding the entire prefix: O(n).
+- If updates occur frequently, static prefix sums are no longer suitable.
 
-Không được sửa A rồi tiếp tục dùng P cũ như thể chúng vẫn đồng bộ.
+Do not modify A and keep using the old P as if they were still in sync.
 
-## 13. Chọn Prefix Sum, Fenwick Tree hay Segment Tree?
+## 13. Choosing Prefix Sum, Fenwick Tree, or Segment Tree?
 
-Ba cấu trúc phù hợp với các workload khác nhau:
+Three structures suit different workloads:
 
-| Cấu trúc | Xây dựng | Truy vấn tổng đoạn | Cập nhật một phần tử | Khi phù hợp |
+| Structure | Build | Range sum query | Single-element update | When suitable |
 |---|---:|---:|---:|---|
-| Prefix sum | O(n) | O(1) | O(n) nếu cập nhật chỉ mục prefix | Dữ liệu không đổi, truy vấn nhiều |
-| Fenwick tree (BIT) | O(n) hoặc O(n log n) tùy cách dựng | O(log n) | O(log n) | Có cập nhật điểm và truy vấn prefix/range sum |
-| Segment tree | O(n) | O(log n) | O(log n) | Có cập nhật và truy vấn đoạn linh hoạt |
+| Prefix sum | O(n) | O(1) | O(n) if updating prefix index | Immutable data, many queries |
+| Fenwick tree (BIT) | O(n) or O(n log n) depending on build | O(log n) | O(log n) | Point updates and prefix/range sum queries |
+| Segment tree | O(n) | O(log n) | O(log n) | Updates and flexible range queries |
 
-Nếu mảng bất biến, prefix sum thường đơn giản và nhanh nhất cho truy vấn tổng. Nếu giá trị thay đổi thường xuyên, Fenwick tree hoặc segment tree cho phép cập nhật mà không phải xây lại toàn bộ mảng tổng.
+If the array is immutable, prefix sums are usually the simplest and fastest choice for sum queries. If values change frequently, a Fenwick tree or segment tree allows updates without rebuilding the entire sum array.
 
-Không cần dùng segment tree chỉ vì bài toán có “truy vấn đoạn”. Hãy xét xem dữ liệu có thay đổi hay không và có những thao tác nào cần hỗ trợ.
+You do not need a segment tree simply because a problem involves "range queries." Consider whether the data changes and which operations must be supported.
 
-## 14. Prefix sum và tính chất triệt tiêu
+## 14. Prefix Sums and Cancellation
 
-Công thức P[r]-P[l] hoạt động vì phép cộng có phép nghịch đảo là phép trừ:
+The formula P[r]-P[l] works because addition has an inverse operation, subtraction:
 
 \[
 (a_0+\cdots+a_{r-1})-(a_0+\cdots+a_{l-1})
 =a_l+\cdots+a_{r-1}.
 \]
 
-Tổng quát hơn, cách lấy hiệu hai prefix áp dụng được với những phép gộp có tính kết hợp và có phép nghịch đảo phù hợp (nhóm), ví dụ:
+More generally, subtracting two prefixes works for associative combine operations that have a suitable inverse (a group), such as:
 
-- Tổng số nguyên: nghịch đảo là đổi dấu/trừ.
-- Tổng modulo M: nghịch đảo cộng là trừ modulo M.
-- XOR bit: XOR một prefix với prefix trước đó sẽ triệt tiêu các bit đã xuất hiện hai lần.
+- Integer sum: inverse is negation/subtraction.
+- Sum modulo M: additive inverse is subtraction modulo M.
+- Bitwise XOR: XORing a prefix with an earlier prefix cancels out bits appearing twice.
 
-Không thể dùng hai prefix đơn giản để lấy range minimum hoặc range maximum bằng phép “trừ”. min và max không có phép nghịch đảo tương ứng để loại bỏ phần prefix trước l.
+Two plain prefixes cannot simply be "subtracted" to get range minimum or range maximum. min and max lack a corresponding inverse to strip away the prefix before l.
 
-Đây là lý do prefix sum giải quyết tốt **range sum**, nhưng không tự động giải quyết mọi loại truy vấn đoạn.
+This is why prefix sums solve **range sum** well, but do not automatically solve every type of range query.
 
-## 15. Prefix XOR: một biến thể gần gũi
+## 15. Prefix XOR: A Close Variant
 
-Định nghĩa:
+Definition:
 
 \[
 X[0]=0,\qquad X[i+1]=X[i]\oplus A[i].
 \]
 
-Khi đó:
+Then:
 
 \[
 \boxed{\operatorname{xor}(l,r)=X[r]\oplus X[l].}
 \]
 
-Vì a XOR a = 0 và a XOR 0 = a, phần prefix chung tự triệt tiêu.
+Since a XOR a = 0 and a XOR 0 = a, the shared prefix cancels out.
 
-Ví dụ:
+Example:
 
 ```text
 A = [3, 5, 6]
 X = [0, 3, 6, 0]
 
-XOR đoạn [1, 3):
+Range XOR [1, 3):
 X[3] XOR X[1] = 0 XOR 3 = 3
 5 XOR 6 = 3
 ```
 
-Prefix XOR thường được dùng trong bài toán XOR đoạn và maximum subarray XOR. Cần phân biệt XOR với tổng số học; không thể thay phép cộng bằng XOR ở một phần của công thức mà không đổi định nghĩa.
+Prefix XOR is often used in range XOR and maximum subarray XOR problems. Distinguish XOR from arithmetic sum; you cannot swap addition for XOR in part of a formula without changing its meaning.
 
-## 16. Ứng dụng: trung bình đoạn và chuẩn hóa theo độ dài
+## 16. Application: Range Average and Length Normalization
 
-Khi đã có tổng đoạn, trung bình của đoạn không rỗng [l,r) là:
+Once we have the range sum, the average of a non-empty range [l,r) is:
 
 \[
 \operatorname{avg}(l,r)=\frac{P[r]-P[l]}{r-l}.
 \]
 
-Điều kiện r>l để tránh chia cho 0.
+Condition r>l prevents division by zero.
 
-Ví dụ doanh thu trong các ngày [2,5) có tổng 5 và có 3 ngày, nên trung bình là 5/3.
+For example, revenue across days [2,5) has sum 5 and spans 3 days, so the average is 5/3.
 
-Prefix sum cũng hỗ trợ:
+Prefix sums also support:
 
-- Tổng số lượt truy cập trong một khoảng thời gian.
-- Tổng điểm của các bài thi trong một đoạn câu hỏi.
-- Tổng lượng hàng nhập/xuất trong một khoảng chỉ số.
-- Tính nhanh tổng của nhiều cửa sổ có độ dài khác nhau.
+- Total visits within a time interval.
+- Total exam points across a range of questions.
+- Total inbound/outbound inventory across an index interval.
+- Quickly computing sums for multiple windows of varying lengths.
 
-Nếu cần trung bình có trọng số, có thể lưu thêm prefix của trọng số và prefix của tích value × weight, rồi chia tổng có trọng số cho tổng trọng số đoạn (khi mẫu số khác 0).
+If a weighted average is needed, store a prefix of weights and a prefix of value × weight, then divide the weighted sum by the range weight sum (when the denominator is non-zero).
 
-## 17. Ứng dụng: tìm đoạn con có tổng bằng K
+## 17. Application: Finding Subarrays with Sum Equal to K
 
-Prefix sum còn là nền tảng cho bài toán tìm đoạn con có tổng bằng K.
+Prefix sums are also the foundation for finding subarrays with sum K.
 
-Nếu đoạn con từ l tới trước r có tổng K:
+If the subarray from l to before r has sum K:
 
 \[
 P[r]-P[l]=K
@@ -455,9 +455,9 @@ P[r]-P[l]=K
 P[l]=P[r]-K.
 \]
 
-Khi duyệt từng prefix P[r], ta có thể dùng hash map đếm số prefix trước đó bằng P[r]-K. Cách này xử lý được cả phần tử âm, trong khi sliding window dựa trên tổng đơn điệu thường không phù hợp khi có số âm.
+While scanning each prefix P[r], we can use a hash map to count how many prior prefixes equal P[r]-K. This handles negative elements as well, whereas sliding windows based on monotonic sums are generally unsuitable when negative numbers exist.
 
-Mã giả:
+Pseudocode:
 
 ```text
 count = 0
@@ -470,20 +470,20 @@ for x in A:
     frequency[prefix] = frequency.get(prefix, 0) + 1
 ```
 
-Đây là ứng dụng kết hợp **prefix sum và hash map**; bản thân prefix array vẫn là công cụ trả lời tổng đoạn tĩnh trực tiếp.
+This application combines **prefix sums and a hash map**; the prefix array itself remains the direct tool for answering static range sums.
 
-## 18. Mở rộng: tổng tiền tố hai chiều
+## 18. Extension: Two-Dimensional Prefix Sums
 
-Với ma trận A có n hàng và m cột, có thể xây prefix sum hai chiều:
+For a matrix A with n rows and m columns, we can build a 2D prefix sum:
 
 \[
 P[i+1][j+1]
 =A[i][j]+P[i][j+1]+P[i+1][j]-P[i][j].
 \]
 
-P[i][j] là tổng hình chữ nhật từ góc trên trái tới trước hàng i và cột j.
+P[i][j] is the sum of the rectangle from the top-left corner down to before row i and column j.
 
-Tổng hình chữ nhật nửa mở [r1,r2) × [c1,c2):
+Sum of the half-open rectangle [r1,r2) × [c1,c2):
 
 \[
 \boxed{
@@ -494,33 +494,33 @@ S={}&P[r2][c2]-P[r1][c2]\\
 }
 \]
 
-Phần giao ở góc trên trái bị trừ hai lần nên phải cộng lại một lần. Đây là nguyên lý bao hàm–loại trừ (inclusion-exclusion).
+The top-left intersection is subtracted twice, so it must be added back once. This is the inclusion-exclusion principle.
 
-Xây dựng mất O(nm) thời gian và bộ nhớ; mỗi truy vấn hình chữ nhật mất O(1). Đây là mở rộng trực tiếp của prefix sum một chiều, không làm thay đổi nguyên tắc “tính trước để truy vấn bằng các biên”.
+Building takes O(nm) time and space; each rectangle query takes O(1). This is a direct extension of 1D prefix sums, keeping the same principle of "precompute to query using boundaries."
 
-## 19. Kiểu số, tràn số và sai số dấu phẩy động
+## 19. Numeric Types, Overflow, and Floating-Point Precision
 
-Prefix sum có thể lớn hơn từng phần tử rất nhiều. Ví dụ, một triệu phần tử đều bằng 10^9 có tổng 10^15.
+Prefix sums can be much larger than individual elements. For instance, one million elements equal to 10^9 have sum 10^15.
 
-Khi cài đặt, hãy kiểm tra:
+During implementation, check:
 
-- Kiểu số có đủ miền biểu diễn cho tổng tiền tố lớn nhất không?
-- Phép cộng trung gian có tràn trước khi được gán sang kiểu rộng hơn không?
-- Nếu dùng số thực, sai số tích lũy có chấp nhận được không?
+- Does the numeric type have enough range for the largest prefix sum?
+- Could intermediate additions overflow before being assigned to a wider type?
+- If using floating-point numbers, is accumulated error acceptable?
 
-### Số nguyên
+### Integers
 
-Trong Python, int có độ chính xác tùy ý nên không tràn theo giới hạn 32/64 bit thông thường. Trong C/C++/Java hoặc ngôn ngữ có số nguyên độ rộng cố định, cần chọn kiểu đủ rộng (ví dụ int64_t/long khi phù hợp) và kiểm tra giới hạn dữ liệu.
+In Python, int has arbitrary precision so it does not overflow standard 32/64-bit limits. In C/C++/Java or fixed-width integer languages, pick a sufficiently wide type (such as int64_t/long when appropriate) and check data bounds.
 
-### Số thực
+### Floating-Point Numbers
 
-Với số dấu phẩy động, hai prefix lớn gần nhau có thể được trừ để tạo ra một tổng đoạn nhỏ. Hiện tượng triệt tiêu số học có thể làm mất độ chính xác tương đối. Nếu cần độ chính xác tài chính, cân nhắc số nguyên theo đơn vị nhỏ nhất (ví dụ cent/đồng), decimal hoặc kỹ thuật số học phù hợp.
+With floating-point numbers, two large nearby prefixes can be subtracted to produce a small range sum. Catastrophic cancellation can lose relative precision. When financial accuracy is required, consider integers in the smallest currency unit (e.g., cents/dong), decimal types, or appropriate numerical techniques.
 
-Prefix sum là công thức đúng về mặt đại số; biểu diễn số trong máy có thể tạo sai số riêng.
+Prefix sums are algebraically exact; machine number representation can introduce its own errors.
 
-## 20. Kiểm thử và xác minh kết quả
+## 20. Testing and Result Verification
 
-Một cách kiểm tra đơn giản là so sánh truy vấn prefix sum với phép cộng trực tiếp trên nhiều đoạn:
+A simple check is comparing prefix sum queries against direct summation across many ranges:
 
 ```python
 def build_prefix(values):
@@ -544,109 +544,109 @@ for left in range(len(values) + 1):
         assert fast == direct
 ```
 
-Những thuộc tính hữu ích để kiểm tra:
+Useful properties to verify:
 
 1. P[0] == 0.
 2. P[i+1] - P[i] == A[i].
-3. sum(l,r) == sum(A[l:r]) với mọi biên hợp lệ.
+3. sum(l,r) == sum(A[l:r]) for all valid boundaries.
 4. sum(l,l) == 0.
 5. sum(0,n) == P[n].
-6. Với l≤m≤r, sum(l,r) = sum(l,m) + sum(m,r).
+6. For l≤m≤r, sum(l,r) = sum(l,m) + sum(m,r).
 
-Kiểm thử ngẫu nhiên trên mảng có số âm và số dương giúp phát hiện lỗi lệch một đơn vị ở biên.
+Randomized testing on arrays with negative and positive numbers helps catch off-by-one boundary errors.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Tạo P chỉ có n phần tử | Không biểu diễn thuận tiện tổng toàn mảng | Dùng n+1 phần tử và P[0]=0 |
-| Đặt P[i] là tổng tới A[i] nhưng dùng công thức nửa mở | Lệch một chỉ số | Dùng định nghĩa P[k]=sum(A[0:k]) |
-| Dùng P[r]-P[l] cho đoạn đóng [l,r] | Bỏ sót A[r] | Dùng P[r+1]-P[l] |
-| Quên P[0]=0 | Phải xử lý riêng đoạn bắt đầu ở đầu mảng | Thêm prefix sentinel bằng 0 |
-| Giả định prefix luôn tăng | Sai khi mảng có số âm | Chỉ dựa vào công thức hiệu |
-| Dùng prefix cũ sau khi sửa A | Trả tổng không còn đúng | Xây lại hoặc dùng cấu trúc động |
-| Nghĩ mọi truy vấn đoạn đều dùng prefix sum | Không xử lý được min/max bằng phép trừ | Chọn cấu trúc theo phép gộp |
-| Không kiểm tra l≤r và biên n | Truy cập sai hoặc trả kết quả vô nghĩa | Xác thực hợp đồng chỉ số |
-| Chia trung bình cho độ dài đoạn rỗng | Chia cho 0 | Yêu cầu r>l |
-| Bỏ qua tràn số | Tổng bị sai dù công thức đúng | Chọn kiểu số đủ rộng |
-| Dùng float khi cần chính xác tuyệt đối | Sai số do biểu diễn và triệt tiêu | Dùng số nguyên/decimal phù hợp |
-| Xây prefix sum cho chỉ một truy vấn nhỏ | Tiền xử lý có thể không đáng | So sánh tổng workload trước khi chọn |
+| Creating P with only n elements | Cannot conveniently express full-array sum | Use n+1 elements and P[0]=0 |
+| Defining P[i] as sum up to A[i] while using half-open formula | Off by one index | Use P[k]=sum(A[0:k]) |
+| Using P[r]-P[l] for closed range [l,r] | Misses A[r] | Use P[r+1]-P[l] |
+| Forgetting P[0]=0 | Must special-case ranges starting at index 0 | Add sentinel prefix equal to 0 |
+| Assuming prefix always increases | Fails when array has negative numbers | Rely only on the difference formula |
+| Using stale prefix after modifying A | Returns outdated sums | Rebuild or use a dynamic structure |
+| Thinking every range query uses prefix sums | Cannot compute min/max via subtraction | Choose structure by combine operation |
+| Not checking l≤r and boundary n | Out-of-bounds access or nonsense results | Validate the index contract |
+| Dividing average by zero-length range | Division by zero | Require r>l |
+| Ignoring overflow | Sum corrupts despite correct formula | Pick a sufficiently wide numeric type |
+| Using float when exact precision is required | Representation and cancellation errors | Use appropriate integers or decimals |
+| Building prefix sum for a single small query | Preprocessing may not pay off | Compare total workload before choosing |
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-**Bài 1 — Xây dựng.** Với A = [2, 5, -1, 4], hãy viết mảng P.
+**Exercise 1 — Build.** Given A = [2, 5, -1, 4], write out array P.
 
-**Gợi ý:** P = [0, 2, 7, 6, 10].
+**Hint:** P = [0, 2, 7, 6, 10].
 
-**Bài 2 — Truy vấn nửa mở.** Tính tổng [1,4) bằng prefix sum của bài 1.
+**Exercise 2 — Half-open query.** Compute the sum of [1,4) using the prefix sum from Exercise 1.
 
-**Gợi ý:** P[4]-P[1] = 10-2 = 8.
+**Hint:** P[4]-P[1] = 10-2 = 8.
 
-**Bài 3 — Truy vấn đóng.** Tính tổng đoạn đóng [1,3].
+**Exercise 3 — Closed query.** Compute the sum of closed range [1,3].
 
-**Gợi ý:** Đổi thành [1,4), rồi dùng P[4]-P[1] = 8.
+**Hint:** Convert to [1,4), then use P[4]-P[1] = 8.
 
-**Bài 4 — Đoạn rỗng.** Vì sao [2,2) luôn có tổng 0?
+**Exercise 4 — Empty range.** Why does [2,2) always have sum 0?
 
-**Gợi ý:** P[2]-P[2]=0; đây là tổng của tập rỗng.
+**Hint:** P[2]-P[2]=0; this is the sum of the empty set.
 
-**Bài 5 — Số âm.** Với A=[5,-8,4,-1], tổng [1,4) là bao nhiêu?
+**Exercise 5 — Negative numbers.** Given A=[5,-8,4,-1], what is the sum of [1,4)?
 
-**Gợi ý:** -8+4-1=-5; prefix không cần đơn điệu.
+**Hint:** -8+4-1=-5; prefixes do not need to be monotonic.
 
-**Bài 6 — Độ phức tạp.** Có n phần tử và q truy vấn tổng đoạn. So sánh cộng trực tiếp với prefix sum.
+**Exercise 6 — Complexity.** There are n elements and q range sum queries. Compare direct summation against prefix sums.
 
-**Gợi ý:** Trực tiếp tối đa O(qn); prefix O(n+q) thời gian và O(n) bộ nhớ.
+**Hint:** Direct is up to O(qn); prefix is O(n+q) time and O(n) memory.
 
-**Bài 7 — Cập nhật.** Nếu thay A[i] thêm delta, những prefix nào cần đổi?
+**Exercise 7 — Update.** If A[i] changes by delta, which prefixes need to change?
 
-**Gợi ý:** Mọi P[k] với k>i tăng delta; cập nhật trực tiếp tốn O(n) trong trường hợp xấu.
+**Hint:** All P[k] with k>i increase by delta; direct updating takes O(n) worst case.
 
-**Bài 8 — Chọn cấu trúc.** Dữ liệu có một triệu phần tử và được cập nhật liên tục. Prefix sum tĩnh có còn phù hợp?
+**Exercise 8 — Choosing a structure.** Data has one million elements and is updated continuously. Are static prefix sums still suitable?
 
-**Gợi ý:** Không nếu cần cập nhật hiệu quả; cân nhắc Fenwick tree hoặc segment tree.
+**Hint:** Not if efficient updates are needed; consider a Fenwick tree or segment tree.
 
-**Bài 9 — Triệt tiêu.** Vì sao P[r]-P[l] loại được phần tử trước l?
+**Exercise 9 — Cancellation.** Why does P[r]-P[l] eliminate elements before l?
 
-**Gợi ý:** Hai prefix chứa cùng tổng A[0] tới A[l-1]; phép trừ làm phần chung triệt tiêu.
+**Hint:** Both prefixes contain the same sum of A[0] through A[l-1]; subtraction cancels out the shared part.
 
-**Bài 10 — Prefix XOR.** Công thức XOR đoạn [l,r) là gì?
+**Exercise 10 — Prefix XOR.** What is the XOR formula for range [l,r)?
 
-**Gợi ý:** X[r] XOR X[l].
+**Hint:** X[r] XOR X[l].
 
-**Bài 11 — Hai chiều.** Vì sao công thức tổng hình chữ nhật phải cộng lại P[r1][c1]?
+**Exercise 11 — Two dimensions.** Why must the rectangle sum formula add back P[r1][c1]?
 
-**Gợi ý:** Vùng góc trên trái bị trừ hai lần trong hai phép trừ nên cần cộng lại một lần.
+**Hint:** The top-left region is subtracted twice across the two subtractions, so it must be added back once.
 
-**Bài 12 — Số học.** Vì sao tổng prefix có thể tràn dù từng phần tử vẫn nằm trong kiểu dữ liệu?
+**Exercise 12 — Arithmetic.** Why can a prefix sum overflow even when every element fits within the data type?
 
-**Gợi ý:** Tổng tích lũy có thể lớn tới n lần độ lớn phần tử; cần kiểu đủ rộng cho tổng.
+**Hint:** The cumulative sum can be up to n times the element magnitude; a wider type is needed for the sum.
 
-## 23. Checklist thiết kế truy vấn tổng tĩnh
+## 23. Checklist for Designing Static Sum Queries
 
-Trước khi dùng prefix sum, hãy xác định:
+Before using prefix sums, verify:
 
-1. **Dữ liệu:** mảng có bất biến trong suốt vòng đời chỉ mục không?
-2. **Chỉ số:** API dùng [l,r) hay [l,r]?
-3. **Sentinel:** có P[0]=0 và n+1 phần tử?
-4. **Công thức:** truy vấn dùng P[r]-P[l] đúng quy ước?
-5. **Biên:** đoạn rỗng, đầu mảng và cuối mảng có hợp lệ?
-6. **Giá trị:** phần tử âm có được xử lý?
-7. **Cập nhật:** nếu dữ liệu đổi, prefix được xây lại hay chuyển cấu trúc?
-8. **Kiểu số:** tổng tích lũy có thể tràn hoặc mất chính xác?
-9. **Workload:** số truy vấn đủ nhiều để tiền xử lý có lợi?
-10. **Phép gộp:** có phép nghịch đảo để triệt tiêu prefix chung không?
-11. **Mở rộng:** có cần prefix XOR hoặc prefix hai chiều?
-12. **Kiểm thử:** có so sánh kết quả nhanh với phép cộng trực tiếp trên các đoạn?
+1. **Data:** Is the array immutable throughout the index's lifetime?
+2. **Indices:** Does the API use [l,r) or [l,r]?
+3. **Sentinel:** Is there P[0]=0 and n+1 elements?
+4. **Formula:** Do queries use P[r]-P[l] consistently with the convention?
+5. **Boundaries:** Are empty ranges, array start, and array end valid?
+6. **Values:** Are negative elements handled?
+7. **Updates:** If data changes, is the prefix rebuilt or switched to another structure?
+8. **Numeric types:** Could cumulative sums overflow or lose precision?
+9. **Workload:** Are there enough queries for preprocessing to pay off?
+10. **Operation:** Is there an inverse to cancel out the shared prefix?
+11. **Extensions:** Are prefix XOR or 2D prefix sums needed?
+12. **Testing:** Are fast results compared against direct summation across ranges?
 
-## 24. Tổng kết
+## 24. Summary
 
-**Mảng tổng tiền tố lưu tổng tích lũy từ đầu mảng để biến truy vấn tổng đoạn thành hiệu của hai giá trị đã tính trước.** Với định nghĩa P[0]=0 và P[i+1]=P[i]+A[i], tổng đoạn nửa mở [l,r) là:
+**A prefix sum array stores cumulative sums from the start of the array to turn range sum queries into the difference of two precomputed values.** With P[0]=0 and P[i+1]=P[i]+A[i], the sum over half-open range [l,r) is:
 
 \[
 \boxed{\operatorname{sum}(l,r)=P[r]-P[l].}
 \]
 
-Ta xây dựng prefix trong O(n), dùng O(n) bộ nhớ và trả lời mỗi truy vấn trong O(1). Quy ước nửa mở giúp đoạn rỗng, đoạn đầu mảng và toàn mảng dùng cùng một công thức. Số âm không gây vấn đề vì prefix sum không cần đơn điệu.
+Building takes O(n), using O(n) space and answering each query in O(1). The half-open convention lets empty ranges, array prefixes, and the full array share the same formula. Negative numbers pose no issue because prefix sums do not need to be monotonic.
 
-Prefix sum là chỉ mục cho **snapshot dữ liệu**. Cập nhật một phần tử làm thay đổi toàn bộ prefix phía sau, nên workload có cập nhật thường xuyên phù hợp hơn với Fenwick tree hoặc segment tree. Hãy xác định quy ước chỉ số, kiểu số và tần suất cập nhật trước khi chọn cấu trúc; khi dữ liệu thật sự tĩnh và cần nhiều truy vấn tổng, prefix sum là giải pháp đơn giản với truy vấn rất nhanh.
+Prefix sums are an index for a **data snapshot**. Updating one element alters all subsequent prefixes, so workloads with frequent updates fit a Fenwick tree or segment tree better. Verify index conventions, numeric types, and update frequency before choosing a structure; when data is truly static and many sum queries are needed, prefix sums offer a simple solution with very fast queries.

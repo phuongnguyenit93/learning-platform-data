@@ -1,64 +1,64 @@
-# B+-tree và việc lưu bản ghi ở tầng lá
+# B+ Trees and Storing Records at the Leaf Level
 
-Một chỉ mục cơ sở dữ liệu có thể chứa hàng triệu khóa. Nếu dùng cây tìm kiếm nhị phân, một nút chỉ có tối đa hai nhánh; ngay cả khi cây cân bằng, đường tìm kiếm vẫn có nhiều mức. **B-tree** và **B+-tree** giảm số mức bằng cách cho mỗi nút chứa nhiều khóa phân cách và nhiều con trỏ. B+-tree còn tổ chức dữ liệu theo một nguyên tắc quan trọng: **các bản ghi hoặc tham chiếu tới bản ghi nằm ở tầng lá**, còn các nút trong chủ yếu giữ khóa phân cách để định tuyến.
+A database index can hold millions of keys. Using a binary search tree limits each node to at most two branches; even when balanced, search paths still span many levels. **B-trees** and **B+ trees** reduce levels by letting each node hold multiple separator keys and multiple pointers. A B+ tree further organizes data around a crucial principle: **records or references to records reside at the leaf level**, while internal nodes primarily keep separator keys for routing.
 
-Thiết kế này phù hợp với lưu trữ theo trang (*page*) hoặc khối (*block*). Một lần đọc trang đĩa/SSD có chi phí đáng kể; vì vậy ta muốn mỗi trang chỉ mục chứa được nhiều khóa và giảm số lần phải đọc trang để tìm bản ghi. Các lá còn được liên kết theo thứ tự khóa, giúp truy vấn khoảng và quét tuần tự hiệu quả.
+This design fits page-based (*page*) or block-based (*block*) storage. Reading a disk/SSD page carries significant cost; thus we want each index page to pack many keys and minimize page reads required to locate a record. Leaves are also linked in key order, making range queries and sequential scans efficient.
 
-Bài thuộc chương **Cây nhiều nhánh** trong học phần cấu trúc dữ liệu. Ta sẽ xem cấu trúc nút trong và lá, bất biến cân bằng, quy ước khóa phân cách, đường tìm kiếm, liên kết lá, thao tác split/merge, chi phí I/O và cách B+-tree khác B-tree.
+This lesson belongs to the **Multiway Trees** chapter in the data structures module. We will cover internal and leaf node structure, balance invariants, separator key conventions, search paths, leaf links, split/merge operations, I/O costs, and how B+ trees differ from B-trees.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao B+-tree dùng nút nhiều nhánh để giảm chiều cao và số lần đọc trang.
-- Phân biệt **khóa phân cách** trong nút trong với **khóa và bản ghi** ở nút lá.
-- Mô tả bất biến: khóa trong nút được sắp xếp, miền khóa của từng con không chồng lấn sai, mọi lá cùng độ sâu.
-- Theo dấu phép tìm kiếm bằng một quy ước separator nhất quán.
-- Giải thích vai trò của liên kết lá trong truy vấn khoảng và quét tuần tự.
-- Mô tả split khi chèn, borrow/merge khi xóa và cách cập nhật khóa phân cách.
-- Phân tích chi phí theo số trang I/O, fanout, dung lượng lá và số bản ghi trả về.
-- Nhận biết chính sách khóa trùng và phân biệt lưu bản ghi đầy đủ với lưu con trỏ tới bản ghi.
+- Explain why B+ trees use multiway nodes to reduce tree height and page reads.
+- Distinguish **separator keys** in internal nodes from **keys and records** in leaf nodes.
+- Describe the invariants: keys within nodes are sorted, child key domains do not overlap improperly, and all leaves share the same depth.
+- Trace a search using a consistent separator convention.
+- Explain the role of leaf links in range queries and sequential scans.
+- Describe splitting on insertion, borrowing/merging on deletion, and updating separator keys.
+- Analyze costs in terms of page I/O, fanout, leaf capacity, and returned record count.
+- Recognize duplicate-key policies and distinguish storing full records from storing record pointers.
 
-## 1. Vì sao cần cây nhiều nhánh cho lưu trữ ngoài bộ nhớ?
+## 1. Why Do We Need Multiway Trees for External Storage?
 
-Trong RAM, đọc một con trỏ thường rẻ hơn nhiều so với đọc một trang từ thiết bị lưu trữ. Khi dữ liệu lớn hơn bộ nhớ, một thao tác tìm kiếm có thể phải đọc nhiều trang. Nếu mỗi nút chỉ có hai con, cây cần nhiều tầng; B+-tree tăng **fanout** — số con của một nút trong — để giảm số tầng.
+In RAM, following a pointer is typically far cheaper than reading a page from storage. When data exceeds memory, a search operation may have to read many pages. If each node has only two children, the tree needs many levels; B+ trees increase **fanout** — the child count of an internal node — to reduce the number of levels.
 
-Giả sử một nút chỉ mục vừa một trang và có thể chứa tối đa F con trỏ. Với một cây cân bằng có fanout trung bình lớn, số nút ở mỗi tầng tăng theo cấp số nhân:
+Suppose an index node fits in one page and can hold at most F child pointers. In a balanced tree with large average fanout, the node count per level grows exponentially:
 
 \[
 1,\ F,\ F^2,\ F^3,\ldots
 \]
 
-Do đó, số tầng cần thiết để định tuyến tới một trong n khóa xấp xỉ:
+Consequently, the number of levels needed to route to one of n keys is roughly:
 
 \[
 h=O(\log_F n).
 \]
 
-Ở đây F là fanout, không phải số khóa trong toàn bộ cây. Trong một trang, mỗi khóa phân cách đi cùng con trỏ nên số khóa thường ít hơn số con trỏ một đơn vị.
+Here F is the fanout, not the total number of keys in the tree. Within a page, each separator key accompanies pointers so key count is usually one less than pointer count.
 
-### Ví dụ trực giác
+### Intuitive Example
 
 ~~~text
-BST nhị phân:             B+-tree nhiều nhánh:
+Binary BST:               Multiway B+ tree:
 
         40                         [20 | 40 | 60]
        /  \                      /    |    |    \
      20    60                 [10]  [30]  [50]  [70]
     / \   / \
-  ...   ...                 Mỗi nút trong có thể định tuyến
-                            tới nhiều trang con.
+  ...   ...                 Each internal node can route
+                            to many child pages.
 ~~~
 
-Hình minh họa chỉ so sánh fanout. Trong B+-tree thực tế, các nút lá chứa nhiều khóa và bản ghi hơn một nút đơn trong sơ đồ; cây có thể có hàng trăm con trỏ ở một nút nếu kích thước trang và kích thước khóa cho phép.
+The illustration compares fanout only. In a real B+ tree, leaf nodes contain many more keys and records than a single entry in the diagram; a node can hold hundreds of pointers if page size and key size allow.
 
-## 2. Cấu trúc tổng thể của B+-tree
+## 2. Overall Structure of a B+ Tree
 
-Một B+-tree có ba thành phần chính:
+A B+ tree has three main components:
 
-1. **Nút gốc (root):** điểm bắt đầu của mọi thao tác tìm kiếm. Khi cây chỉ có một trang lá, trang đó đồng thời là gốc.
-2. **Nút trong (internal node):** chứa các khóa phân cách (*separator keys*) và con trỏ tới các nút con. Chúng giúp chọn đúng khoảng khóa.
-3. **Nút lá (leaf):** chứa các khóa dữ liệu cùng bản ghi hoặc tham chiếu tới bản ghi. Các lá thường được nối với nhau theo thứ tự khóa.
+1. **Root node:** starting point of every search. When the tree has only a single leaf page, that page is simultaneously the root.
+2. **Internal nodes:** hold **separator keys** and pointers to child nodes. They help pick the proper key interval.
+3. **Leaf nodes:** hold data keys alongside records or references to records. Leaves are commonly connected in key order.
 
 ~~~mermaid
 flowchart TD
@@ -72,56 +72,56 @@ flowchart TD
     L3 -. "next" .-> L4
 ~~~
 
-Trong hình, gốc có ba khóa phân cách và bốn con trỏ. Các lá chứa các khóa dữ liệu. Liên kết nét đứt là con trỏ sang lá kế tiếp, dùng để quét khóa tăng dần.
+In the diagram, the root has three separator keys and four pointers. Leaves hold data keys. Dashed links are next-leaf pointers used for ascending key scans.
 
-### Bản ghi nằm ở đâu?
+### Where Do Records Reside?
 
-Trong cách tổ chức B+-tree phổ biến:
+In the standard B+ tree layout:
 
-- Nút trong chỉ giữ **separator** và con trỏ con.
-- Lá giữ **entry dữ liệu**: khóa cùng giá trị/bản ghi, hoặc khóa cùng địa chỉ/ID của bản ghi ở trang dữ liệu khác.
-- Một khóa có thể xuất hiện ở cả tầng trong và tầng lá: bản sao ở nút trong chỉ làm nhiệm vụ định tuyến; entry dữ liệu ở lá mới là nơi tìm bản ghi.
+- Internal nodes keep only **separators** and child pointers.
+- Leaves keep **data entries**: keys with values/records, or keys with record addresses/IDs in another data page.
+- A key may appear at both internal and leaf levels: the copy in the internal node only serves for routing; the data entry in the leaf is where the record is retrieved.
 
-Điểm thứ ba rất quan trọng: **khóa phân cách không phải một bản ghi dữ liệu thứ hai**. Nó có thể là bản sao của khóa nhỏ nhất trong cây con bên phải, nhưng nội dung bản ghi được quản lý ở tầng lá.
+The third point is crucial: **a separator key is not a second data record**. It can be a copy of the smallest key in the right subtree, while record contents are managed at the leaf level.
 
-## 3. Bất biến của B+-tree
+## 3. B+ Tree Invariants
 
-Chi tiết về số khóa tối thiểu/tối đa phụ thuộc cách định nghĩa *order*, *degree*, kích thước trang và chính sách lấp đầy của từng implementation. Để tránh nhầm quy ước, bài này dùng ký hiệu:
+Details regarding minimum/maximum keys depend on how *order*, *degree*, page size, and fill policies are defined in each implementation. To avoid mixing conventions, this lesson uses the notation:
 
-- F: số con trỏ con tối đa của một nút trong.
-- F−1: số khóa phân cách tối đa trong một nút trong.
-- L: số entry dữ liệu tối đa trong một lá.
+- F: maximum number of child pointers in an internal node.
+- F−1: maximum number of separator keys in an internal node.
+- L: maximum number of data entries in a leaf.
 
-Các bất biến cấu trúc cốt lõi:
+Core structural invariants:
 
-1. **Khóa được sắp tăng dần** trong mỗi nút trong và mỗi lá.
-2. **Miền khóa của con** tuân theo các separator của cha.
-3. **Mọi lá nằm cùng độ sâu**, nên đường đi từ gốc tới bất kỳ lá nào có cùng số mức.
-4. **Nút không phải gốc phải đạt mức occupancy tối thiểu** theo quy tắc của biến thể; khi thiếu entry/con trỏ sau xóa, cần borrow hoặc merge.
-5. **Nút gốc có quy tắc ngoại lệ** về occupancy; nếu gốc trong chỉ còn một con, có thể rút gọn chiều cao bằng cách cho con đó làm gốc.
-6. **Các lá liên kết theo thứ tự khóa**, nếu implementation hỗ trợ range scan qua leaf chain.
-7. **Bản ghi/record reference nằm ở lá**; nút trong giữ thông tin định tuyến.
+1. **Keys are sorted ascending** within every internal node and every leaf.
+2. **Child key domains** obey parent separators.
+3. **All leaves sit at the same depth**, so any root-to-leaf path traverses the same number of levels.
+4. **Non-root nodes must meet minimum occupancy** per the variant's rules; when underflowing on entries/pointers after deletion, borrow or merge is needed.
+5. **The root has an exception rule** regarding occupancy; if an internal root has only one child left, height can shrink by promoting that child to root.
+6. **Leaves are linked in key order**, if the implementation supports range scans via a leaf chain.
+7. **Records/record references reside at leaves**; internal nodes keep routing information.
 
-### Vì sao cần quy định occupancy?
+### Why Specify Occupancy?
 
-Nếu một nút có thể chứa một khóa nhưng không có giới hạn tối thiểu, cây có thể rất thưa, làm tăng chiều cao và lãng phí trang. Occupancy tối thiểu giúp bảo đảm mỗi nút trong có đủ con để fanout trung bình không suy giảm quá mức.
+If a node could hold just one key without a minimum bound, the tree could become very sparse, increasing height and wasting pages. Minimum occupancy ensures every internal node retains enough children so effective fanout does not degrade excessively.
 
-Không nên áp dụng một công thức min-keys duy nhất cho mọi tài liệu B+-tree: một số sách định nghĩa order là số con tối đa, một số dùng số khóa tối đa, một số phân biệt capacity của internal page và leaf page. Hãy đọc hợp đồng của implementation trước khi tính ngưỡng split/merge.
+Do not apply a single min-keys formula across all B+ tree literature: some books define order as maximum children, some use maximum keys, and some distinguish internal page capacity from leaf page capacity. Read the implementation's contract before calculating split/merge thresholds.
 
-## 4. Quy ước separator: khóa nhỏ nhất của cây con bên phải
+## 4. Separator Convention: Smallest Key of the Right Subtree
 
-Để theo dấu tìm kiếm nhất quán, bài này chọn quy ước:
+To trace searches consistently, this lesson adopts the convention:
 
-> Mỗi separator s_i trong nút trong bằng **khóa nhỏ nhất của cây con bên phải tương ứng**.
+> Each separator s_i in an internal node equals the **smallest key of its corresponding right subtree**.
 
-Với các separator tăng dần s_1, s_2, ..., s_k, nút có k+1 cây con:
+With ascending separators s_1, s_2, ..., s_k, the node has k+1 subtrees:
 
-- C_0 chứa khóa nhỏ hơn s_1.
-- C_1 chứa khóa từ s_1 tới nhỏ hơn s_2.
+- C_0 holds keys smaller than s_1.
+- C_1 holds keys from s_1 up to smaller than s_2.
 - ...
-- C_k chứa khóa lớn hơn hoặc bằng s_k.
+- C_k holds keys greater than or equal to s_k.
 
-Với các khóa duy nhất, các khoảng có thể viết:
+With unique keys, the intervals can be written:
 
 \[
 C_0: key<s_1
@@ -133,15 +133,15 @@ C_i: s_i\le key<s_{i+1}
 C_k: key\ge s_k.
 \]
 
-Khi tìm key, ta chọn **con bên phải của separator bằng key**. Do đó, với mảng separator đã sắp tăng, vị trí con được chọn là:
+When searching for key, we choose the **child to the right of the separator matching key**. Therefore, given a sorted separator array, the selected child index is:
 
 \[
 child\_index=upper\_bound(separators,key).
 \]
 
-Trong Python, thao tác này là `bisect_right`.
+In Python, this operation is `bisect_right`.
 
-### Ví dụ
+### Example
 
 ~~~text
 Separators: [30, 50, 70]
@@ -152,21 +152,21 @@ Child 2: 50 <= key < 70
 Child 3: key >= 70
 ~~~
 
-| Khóa cần tìm | Con được chọn | Lý do |
+| Search key | Selected child | Reason |
 |---:|---:|---|
-| 12 | 0 | Nhỏ hơn 30 |
-| 30 | 1 | Bằng separator 30 nên đi phải |
-| 42 | 1 | Nằm giữa 30 và 50 |
-| 50 | 2 | Bằng separator 50 nên đi phải |
-| 69 | 2 | Nằm giữa 50 và 70 |
-| 70 | 3 | Bằng separator 70 nên đi phải |
-| 91 | 3 | Lớn hơn 70 |
+| 12 | 0 | Smaller than 30 |
+| 30 | 1 | Equals separator 30 so go right |
+| 42 | 1 | Between 30 and 50 |
+| 50 | 2 | Equals separator 50 so go right |
+| 69 | 2 | Between 50 and 70 |
+| 70 | 3 | Equals separator 70 so go right |
+| 91 | 3 | Greater than 70 |
 
-**Quy ước separator quyết định phép so sánh ở biên.** Một số implementation lưu khóa lớn nhất của con bên trái và dùng quy tắc khác; không được lấy bisect_left hay bisect_right tùy ý mà không khớp với invariant của cây.
+**The separator convention dictates boundary comparisons.** Some implementations store the largest key of the left child and use a different rule; never pick bisect_left or bisect_right arbitrarily without matching the tree's invariant.
 
-## 5. Nút lá lưu bản ghi hoặc tham chiếu bản ghi
+## 5. Leaf Nodes Store Records or Record References
 
-Một entry ở lá có thể có dạng:
+A leaf entry can take the form:
 
 ~~~text
 (key, record)
@@ -174,97 +174,97 @@ Một entry ở lá có thể có dạng:
 (key, page_id, slot_id)
 ~~~
 
-Tùy cách lưu:
+Depending on storage organization:
 
-- **Clustered/primary index:** lá có thể chứa toàn bộ hàng hoặc phần lớn dữ liệu hàng, sắp theo khóa chỉ mục.
-- **Secondary/non-clustered index:** lá thường chứa khóa chỉ mục cùng RID/row ID hoặc con trỏ tới vị trí bản ghi ở trang dữ liệu.
-- **Key-value store:** lá có thể chứa khóa và payload/value trực tiếp.
+- **Clustered/primary index:** leaves may store entire rows or most row data, ordered by the index key.
+- **Secondary/non-clustered index:** leaves typically store the index key plus a RID/row ID or pointer to the record's location in a data page.
+- **Key-value store:** leaves can store keys and payloads/values directly.
 
-Nút trong không cần mang payload của bản ghi; nó chỉ cần separator và con trỏ con để đưa tìm kiếm tới đúng lá. Nhờ đó một trang trong có thể chứa nhiều separator hơn nếu không phải dành chỗ cho record lớn.
+Internal nodes do not need to carry record payloads; they only need separators and child pointers to guide the search to the right leaf. Consequently, an internal page can fit more separators without reserving space for large records.
 
-### Phân biệt khóa lặp và bản ghi lặp
+### Distinguishing Duplicate Keys and Duplicate Records
 
-Có thể có nhiều bản ghi cùng một khóa tìm kiếm, ví dụ nhiều người có cùng họ tên hoặc nhiều giao dịch cùng timestamp. Cần một chính sách rõ ràng:
+Multiple records can share the same search key, such as multiple people with the same name or multiple transactions at the same timestamp. A clear policy is required:
 
-1. Lưu tất cả bản ghi cùng khóa trong một bucket/list ở entry lá.
-2. Dùng khóa ghép (search_key, unique_id) để tạo thứ tự duy nhất.
-3. Cho phép nhiều entry có cùng search_key và định nghĩa rõ cách tìm bản ghi đầu tiên, cuối cùng và quét toàn bộ bản ghi bằng khóa đó.
+1. Store all records sharing a key in a bucket/list on the leaf entry.
+2. Use a composite key (search_key, unique_id) to establish a unique ordering.
+3. Allow multiple entries with the same search_key and explicitly define how to find the first record, last record, and scan all matching records.
 
-Nếu khóa trùng có thể nằm qua ranh giới hai lá, thuật toán tìm kiếm phải định tuyến tới vị trí đầu tiên có thể chứa khóa trùng rồi quét tiếp. Không thể mặc định phép bisect_right ở mọi separator sẽ tìm được **bản ghi trùng đầu tiên**. Ví dụ mã sau giả định khóa duy nhất.
+If duplicate keys can span a boundary between two leaves, the search algorithm must route to the first position capable of holding a duplicate and scan onward. You cannot blindly assume bisect_right at every separator finds the **first duplicate record**. The code example below assumes unique keys.
 
-## 6. Liên kết các lá: lý do B+-tree quét khoảng tốt
+## 6. Linking Leaves: Why B+ Trees Excel at Range Scans
 
-Các lá thường được nối theo thứ tự khóa:
+Leaves are usually linked in key order:
 
 ~~~text
 [10, 20] -> [30, 40] -> [50, 60] -> [70, 80] -> None
 ~~~
 
-Khi tìm một khoảng, ví dụ tất cả khóa từ 25 tới 65:
+When querying a range, say all keys from 25 to 65:
 
-1. Tìm lá đầu tiên có thể chứa khóa 25 bằng một lần đi từ root.
-2. Trong lá, tìm vị trí đầu tiên có khóa >= 25.
-3. Đọc lần lượt các entry trong lá.
-4. Khi hết lá, theo con trỏ next_leaf sang lá kế tiếp.
-5. Dừng khi gặp khóa > 65 hoặc hết lá.
+1. Find the first leaf that can contain key 25 via one descent from root.
+2. Inside the leaf, locate the first position with key >= 25.
+3. Read entries sequentially within the leaf.
+4. Upon reaching the end of the leaf, follow the next_leaf pointer to the next leaf.
+5. Stop when encountering a key > 65 or reaching the end of leaves.
 
-Không cần quay lại root cho từng entry hoặc từng lá tiếp theo.
+There is no need to return to the root for each entry or each subsequent leaf.
 
 ~~~mermaid
 flowchart LR
-    Q["Range [25, 65]"] --> S["Search root -> leaf chứa vị trí 25"]
+    Q["Range [25, 65]"] --> S["Search root -> leaf containing position 25"]
     S --> A["Leaf: 30, 40"]
     A --> B["next_leaf"]
     B --> C["Leaf: 50, 60"]
-    C --> D["Dừng trước 70"]
+    C --> D["Stop before 70"]
 ~~~
 
-### Chi phí truy vấn khoảng
+### Range Query Cost
 
-Gọi:
+Let:
 
-- h là số mức từ root tới leaf đầu tiên.
-- L là số entry tối đa trong một lá.
-- r là số bản ghi kết quả.
-- P_r là số trang lá phải đọc để trả kết quả.
+- h be the number of levels from root to the starting leaf.
+- L be the maximum entries in a leaf.
+- r be the number of result records.
+- P_r be the number of leaf pages read to return the result.
 
-Một range scan thường tốn:
+A range scan typically costs:
 
-- O(log_F n) lần đọc trang để tới lá đầu tiên.
-- O(P_r) lần đọc trang lá để quét phần kết quả.
-- O(r) công việc xử lý entry được trả về.
+- O(log_F n) page reads to reach the starting leaf.
+- O(P_r) leaf page reads to scan the matching region.
+- O(r) work to process returned entries.
 
-Nếu các lá được lấp tương đối đầy và kết quả nằm liên tục, P_r xấp xỉ O(1 + r/L). Đây là lý do leaf chain hữu ích cho truy vấn BETWEEN, prefix/range theo thứ tự và quét tuần tự.
+If leaves are reasonably filled and results are contiguous, P_r is roughly O(1 + r/L). This is why a leaf chain is useful for BETWEEN queries, ordered prefix/range queries, and sequential scans.
 
-Nếu chỉ lưu con trỏ lá kế tiếp một chiều, quét tiến thuận tiện; nếu cần quét ngược, implementation có thể lưu thêm prev_leaf hoặc dùng cursor/parent navigation. Không phải mọi B+-tree đều bắt buộc dùng danh sách liên kết hai chiều.
+If only a forward next-leaf pointer is stored, forward scans are convenient; if backward scans are needed, an implementation can add prev_leaf or use cursor/parent navigation. Not every B+ tree is required to use a doubly linked list.
 
-## 7. Mô hình trang và fanout
+## 7. Page Model and Fanout
 
-Giả sử một trang chỉ mục có dung lượng B byte. Một nút trong cần lưu:
+Suppose an index page has capacity B bytes. An internal node needs to store:
 
-- Header và metadata.
-- F con trỏ trang con, mỗi con trỏ tốn P byte.
-- F−1 separator, mỗi separator trung bình K byte.
+- Header and metadata.
+- F child page pointers, each taking P bytes.
+- F−1 separators, each averaging K bytes.
 
-Ước lượng dung lượng:
+Space estimate:
 
 \[
 H + F\cdot P + (F-1)\cdot K \le B,
 \]
 
-trong đó H là overhead header. Đây chỉ là mô hình đơn giản; thực tế còn có slot directory, prefix compression, alignment, variable-length key, checksum, page ID và metadata concurrency.
+where H is header overhead. This is only a simple model; real implementations also involve a slot directory, prefix compression, alignment, variable-length keys, checksums, page IDs, and concurrency metadata.
 
-Với fanout lớn, chiều cao thấp. Ví dụ nếu fanout hiệu dụng là 200, một cây có hàng chục triệu khóa có thể chỉ cần vài tầng internal/leaf. Số chính xác phụ thuộc occupancy và kích thước khóa.
+With large fanout, height is small. For instance, if effective fanout is 200, a tree with tens of millions of keys may need only a few internal/leaf levels. Exact numbers depend on occupancy and key size.
 
-### Internal page và leaf page có capacity khác nhau
+### Internal Pages and Leaf Pages Have Different Capacities
 
-Nút trong chủ yếu lưu separator và child pointer. Lá lưu key cùng record hoặc record reference; payload có thể lớn hơn separator. Vì vậy implementation thường có capacity lá L khác capacity internal F−1.
+Internal nodes mainly store separators and child pointers. Leaves store keys along with records or record references; payloads can be larger than separators. Therefore, implementations commonly have a leaf capacity L distinct from internal capacity F−1.
 
-Không nên dùng một con số order duy nhất để suy ra chính xác số record trên lá nếu chưa biết layout trang và loại entry.
+Do not use a single "order" number to deduce exact leaf record counts without knowing the page layout and entry type.
 
-## 8. Cài đặt Python học tập: nút trong và nút lá
+## 8. Educational Python Implementation: Internal Nodes and Leaf Nodes
 
-Ví dụ sau minh họa cấu trúc và thao tác tìm kiếm/range scan trên một cây nhỏ đã được dựng sẵn. Nó dùng quy ước separator là **khóa nhỏ nhất của con bên phải**, khóa dữ liệu duy nhất, và danh sách lá liên kết một chiều.
+The following example demonstrates structures and search/range-scan operations on a small pre-built tree. It uses the **smallest key of the right child** separator convention, unique data keys, and a singly linked leaf list.
 
 ~~~python
 from __future__ import annotations
@@ -281,9 +281,9 @@ class Leaf:
 
     def __post_init__(self) -> None:
         if self.keys != sorted(self.keys):
-            raise ValueError("Khóa trong lá phải tăng dần")
+            raise ValueError("Keys in leaf must be ascending")
         if len(self.keys) != len(self.records):
-            raise ValueError("Mỗi khóa phải có một record")
+            raise ValueError("Each key must have one record")
 
 
 @dataclass
@@ -293,9 +293,9 @@ class Internal:
 
     def __post_init__(self) -> None:
         if self.separators != sorted(self.separators):
-            raise ValueError("Separator phải tăng dần")
+            raise ValueError("Separators must be ascending")
         if len(self.children) != len(self.separators) + 1:
-            raise ValueError("Số con phải bằng số separator + 1")
+            raise ValueError("Child count must equal separator count + 1")
 
 
 Node = Internal | Leaf
@@ -305,8 +305,8 @@ def find_leaf(root: Node, key: int) -> Leaf:
     node = root
 
     while isinstance(node, Internal):
-        # Separator = min key của child bên phải.
-        # Bằng separator thì chọn child bên phải.
+        # Separator = min key of right child.
+        # Equal to separator picks the right child.
         index = bisect_right(node.separators, key)
         node = node.children[index]
 
@@ -369,238 +369,239 @@ assert range_records(root, 25, 65) == [
 ]
 ~~~
 
-### Đọc mã theo bất biến
+### Reading the Code via Invariants
 
-- Internal có k separator và k+1 con.
-- Leaf có danh sách khóa tăng dần, mỗi khóa đi với một record.
-- find_leaf dùng `bisect_right`: nếu khóa bằng separator, chọn con bên phải.
-- find_record dùng `bisect_left` trong lá để tìm chính xác khóa.
-- range_records tìm lá bắt đầu một lần, rồi theo next_leaf tới khi vượt cận trên.
+- Internal nodes have k separators and k+1 children.
+- Leaves have an ascending key list, each key paired with a record.
+- find_leaf uses `bisect_right`: if a key equals a separator, pick the right child.
+- find_record uses `bisect_left` inside the leaf to find the exact key.
+- range_records locates the starting leaf once, then follows next_leaf until exceeding the upper bound.
 
-Đây là **mô hình học tập**, chưa phải implementation B+-tree hoàn chỉnh. Nó không chèn/xóa, không xử lý duplicate key, không chia/ghép trang, không khóa đồng thời và không ghi trang ra đĩa. Trong hệ thống thật, một trang có thể được nạp vào buffer pool, pin trong lúc thao tác và đánh dấu dirty khi cập nhật.
+This is an **educational model**, not a complete B+ tree implementation. It does not handle insertion/deletion, duplicate keys, page splitting/merging, concurrency locking, or writing pages to disk. In a real system, pages are loaded into a buffer pool, pinned during access, and marked dirty when updated.
 
-## 9. Chèn: split lá và đẩy separator lên cha
+## 9. Insertion: Splitting Leaves and Pushing Separators to Parent
 
-Khi chèn một entry vào lá còn chỗ, ta chèn theo thứ tự khóa. Nếu lá vượt capacity L, cần **split**:
+When inserting an entry into a leaf with room, insert in key order. If the leaf exceeds capacity L, a **split** is needed:
 
-1. Chia các entry thành hai nhóm theo thứ tự.
-2. Giữ một nhóm trong lá cũ, tạo lá mới cho nhóm còn lại.
-3. Nối lại next_leaf để thứ tự lá không bị đứt.
-4. Đưa separator lên cha. Theo quy ước bài này, separator được đẩy lên là **khóa nhỏ nhất của lá mới bên phải**.
-5. Nếu cha vượt capacity, split internal node và tiếp tục đẩy separator lên.
-6. Nếu gốc bị split, tạo gốc mới với hai con; chiều cao tăng một mức.
+1. Partition entries into two groups in order.
+2. Keep one group in the old leaf, allocate a new leaf for the remaining group.
+3. Rewire next_leaf so leaf ordering does not break.
+4. Push a separator to the parent. Under this lesson's convention, the pushed separator is the **smallest key of the new right leaf**.
+5. If the parent exceeds capacity, split the internal node and keep pushing separators upward.
+6. If the root splits, allocate a new root with two children; height increases by one level.
 
 ~~~text
-Trước split lá (capacity 3):
-Leaf: [10 | 20 | 30 | 40]   <- tạm vượt capacity
+Before leaf split (capacity 3):
+Leaf: [10 | 20 | 30 | 40]   <- temporarily exceeds capacity
 
-Sau split:
-Leaf cũ: [10 | 20] -> Leaf mới: [30 | 40]
+After split:
+Old leaf: [10 | 20] -> New leaf: [30 | 40]
 
-Separator đưa lên cha: 30
+Separator pushed to parent: 30
 ~~~
 
-Trong ví dụ này, 30 vẫn nằm trong lá mới; separator ở cha là bản sao dùng để định tuyến. Bản ghi của khóa 30 vẫn ở lá.
+In this example, 30 remains in the new leaf; the separator in the parent is a routing copy. The data record for key 30 stays at the leaf.
 
-### Split internal node khác split leaf
+### Splitting an Internal Node Differs from Splitting a Leaf
 
-- **Split leaf:** chia các entry dữ liệu; separator được sao chép lên cha nhưng entry vẫn nằm ở lá.
-- **Split internal:** chia các separator và con trỏ; một separator trung tâm được đẩy lên cha để phân tách hai node mới. Separator trung tâm có thể không còn nằm trong internal child sau khi split.
-- **Split root:** tạo một root mới; chỉ trường hợp này làm chiều cao tăng.
+- **Split leaf:** divide data entries; the separator is copied up to the parent while the entry remains in the leaf.
+- **Split internal:** divide separators and pointers; a central separator is promoted up to the parent to separate the two new nodes. That central separator may no longer reside in either internal child after splitting.
+- **Split root:** create a new root; only this case increases height.
 
-Chi tiết chia đôi, chọn phần tử giữa và ngưỡng capacity phụ thuộc implementation, nhưng bất biến separator và mọi lá cùng độ sâu phải được giữ.
+Splitting details, middle element selection, and capacity thresholds depend on the implementation, but separator invariants and equal leaf depth must be preserved.
 
-## 10. Xóa: borrow, merge và cập nhật separator
+## 10. Deletion: Borrow, Merge, and Updating Separators
 
-Khi xóa entry ở lá, nếu lá vẫn đạt occupancy tối thiểu thì chỉ cần cập nhật entry và có thể cập nhật separator nếu khóa nhỏ nhất của lá thay đổi.
+When deleting a leaf entry, if the leaf still satisfies minimum occupancy, just update the entry and update the separator if the leaf's smallest key changed.
 
-Nếu lá thiếu entry:
+If the leaf underflows on entries:
 
-1. Thử **borrow/redistribute** từ lá anh em cùng cha có nhiều entry hơn mức tối thiểu.
-2. Khi mượn, chuyển entry theo thứ tự và cập nhật separator ở cha.
-3. Nếu không thể mượn, **merge** hai lá kề nhau thành một lá; cập nhật liên kết next_leaf.
-4. Xóa separator và con trỏ tương ứng ở cha.
-5. Nếu cha bị thiếu con trỏ, tiếp tục borrow/merge ở tầng internal.
-6. Nếu root internal chỉ còn một con, cho con đó làm root mới và giảm chiều cao một mức.
+1. Try to **borrow/redistribute** from a sibling leaf under the same parent that has more than minimum entries.
+2. When borrowing, move entries in order and update the parent's separator.
+3. If unable to borrow, **merge** two adjacent leaves into one leaf; update next_leaf links.
+4. Remove the corresponding separator and pointer from the parent.
+5. If the parent underflows on pointers, continue borrowing/merging at the internal level.
+6. If an internal root is left with only one child, make that child the new root and reduce height by one level.
 
 ~~~text
 Borrow:
-Leaf trái: [10 | 20 | 30]    Leaf phải: [40]
+Left leaf: [10 | 20 | 30]    Right leaf: [40]
              |                            |
-        Chuyển entry phù hợp qua ranh giới,
-        cập nhật separator ở cha.
+        Move appropriate entry across boundary,
+        update separator in parent.
 
 Merge:
-Leaf trái: [10 | 20] -> Leaf phải: [30]
-                 gộp thành [10 | 20 | 30]
-                 bỏ một separator ở cha
+Left leaf: [10 | 20] -> Right leaf: [30]
+                 merge into [10 | 20 | 30]
+                 drop one separator from parent
 ~~~
 
-Hình borrow chỉ nêu ý tưởng; hướng chuyển entry phụ thuộc lá nào thiếu và lá anh em nào có dư. Không được di chuyển một entry mà quên cập nhật separator, nếu không tìm kiếm có thể đi nhầm lá.
+The borrow diagram shows the concept only; the direction of moving entries depends on which leaf underflows and which sibling has spare capacity. Never move an entry without updating the separator, or future searches may visit the wrong leaf.
 
-## 11. Độ phức tạp: tách CPU và I/O
+## 11. Complexity: Separating CPU and I/O
 
-B+-tree thường được đánh giá theo **số lần đọc/ghi trang**, không chỉ số phép so sánh trong RAM.
+B+ trees are usually evaluated by **page reads/writes**, not solely RAM comparisons.
 
-Đặt:
-- n: số entry dữ liệu.
-- F: fanout tối đa/hiệu dụng của internal node.
-- L: capacity của leaf.
-- h: số mức từ root tới leaf.
-- r: số record trong kết quả range scan.
+Let:
 
-| Thao tác | Chi phí CPU trong mô hình | Chi phí trang điển hình |
+- n: number of data entries.
+- F: maximum/effective fanout of an internal node.
+- L: capacity of a leaf.
+- h: number of levels from root to leaf.
+- r: number of records in a range scan result.
+
+| Operation | CPU cost in model | Typical page cost |
 |---|---:|---:|
-| Tìm một khóa | O(h log F + log L) nếu tìm nhị phân trong node | O(h) page reads |
-| Chèn một khóa | O(h log F + log L), chưa tính split propagation | O(h) reads và số page writes khi split |
-| Xóa một khóa | O(h log F + log L), chưa tính borrow/merge | O(h) reads và số page writes khi tái cân bằng |
-| Quét khoảng r record | O(log F mỗi tầng + r) gần đúng | O(h + P_r), P_r là số lá cần đọc |
-| Duyệt toàn bộ dữ liệu | Θ(n) | Θ(số trang lá) nếu quét tuần tự |
+| Search one key | O(h log F + log L) with in-node binary search | O(h) page reads |
+| Insert one key | O(h log F + log L), excluding split propagation | O(h) reads and page writes on split |
+| Delete one key | O(h log F + log L), excluding borrow/merge | O(h) reads and page writes on rebalance |
+| Range scan r records | O(log F per level + r) approx. | O(h + P_r), P_r leaves read |
+| Scan all data | Θ(n) | Θ(number of leaf pages) if sequential scan |
 
-Nếu fanout hiệu dụng F lớn, số mức h xấp xỉ O(log_F n). Với một nút trong có tối đa F−1 separator, tìm nhánh có thể dùng binary search O(log F) CPU; một số implementation dùng linear search vì số khóa trong trang nhỏ hoặc vì tối ưu cache/vectorization.
+If effective fanout F is large, level count h is roughly O(log_F n). With an internal node holding at most F−1 separators, branch lookup can use binary search O(log F) CPU; some implementations use linear search because in-page key count is small or to optimize cache/vectorization.
 
-**Không đồng nhất O(log_F n) page reads với O(log n) phép so sánh.** Một page read có thể chứa nhiều separator; CPU có thể thực hiện nhiều so sánh trong một trang đã ở RAM.
+**Do not equate O(log_F n) page reads with O(log n) comparisons.** One page read can contain many separators; the CPU may run multiple comparisons inside a page already in RAM.
 
-### Range scan
+### Range Scan
 
-Nếu mỗi lá có L entry và các lá tương đối đầy, quét r entry cần khoảng O(1+r/L) trang lá sau khi tìm lá bắt đầu. Tổng page I/O gần:
+If each leaf holds L entries and leaves are fairly full, scanning r entries requires roughly O(1+r/L) leaf pages after locating the starting leaf. Total page I/O is near:
 
 \[
 O(\log_F n + r/L)
 \]
 
-trong trường hợp quét tuần tự lý tưởng. Nếu dữ liệu phân mảnh, lá thưa hoặc phải đọc record ở trang dữ liệu riêng, số I/O thực tế cao hơn.
+in the ideal sequential scan case. If data is fragmented, leaves are sparse, or records must be fetched from separate data pages, actual I/O is higher.
 
-## 12. B+-tree khác B-tree như thế nào?
+## 12. How Does a B+ Tree Differ from a B-tree?
 
-Cả B-tree và B+-tree đều là cây tìm kiếm nhiều nhánh, có nút chứa nhiều khóa và dùng occupancy để giữ chiều cao thấp. Khác biệt phổ biến:
+Both B-trees and B+ trees are multiway search trees with multi-key nodes using occupancy to keep height low. Common differences:
 
-| Khía cạnh | B-tree | B+-tree |
+| Aspect | B-tree | B+ tree |
 |---|---|---|
-| Vị trí record | Có thể ở nút trong hoặc lá | Record/record reference tập trung ở lá |
-| Khóa phân cách | Có thể đồng thời là khóa dữ liệu | Là bản sao định tuyến; entry dữ liệu ở lá |
-| Tìm kiếm thành công | Có thể dừng ở nút trong | Thường đi tới lá để lấy entry |
-| Liên kết lá | Không phải đặc điểm bắt buộc trong định nghĩa chung | Thường có, giúp range scan |
-| Fanout internal | Bị ảnh hưởng bởi record lưu cùng khóa | Có thể lớn hơn vì chủ yếu lưu separator + child pointer |
-| Quét toàn bộ theo thứ tự | Có thể cần traversal qua nhiều tầng | Có thể đi theo chuỗi lá tuần tự |
+| Record location | Can be in internal nodes or leaves | Records/record references concentrated at leaves |
+| Separator key | Can also be a data key | Routing copy; data entries sit at leaves |
+| Successful search | Can terminate at internal nodes | Usually descends to leaf to retrieve entry |
+| Leaf links | Not a mandatory feature in general definition | Usually present, aiding range scans |
+| Internal fanout | Affected by records stored alongside keys | Can be larger since mainly storing separator + child pointer |
+| Full ordered scan | May need multi-level tree traversal | Can follow sequential leaf chain |
 
-Một số sách dùng tên gọi và biến thể khác nhau; hãy dựa vào layout cụ thể. Điểm cốt lõi của B+-tree là **tất cả entry dữ liệu ở lá và nút trong dùng để định tuyến**.
+Some books use slightly different naming and variants; go by the concrete layout. The core point of a B+ tree is that **all data entries reside at leaves and internal nodes handle routing**.
 
-### Vì sao internal node có thể có fanout cao hơn?
+### Why Can Internal Nodes Achieve Higher Fanout?
 
-Nếu internal node lưu cả record lớn, số entry trên trang giảm. Khi chỉ lưu separator và con trỏ, nhiều cặp separator/pointer có thể vừa trong một trang hơn, tăng F và giảm chiều cao. Đây là một lý do quan trọng khiến B+-tree phù hợp với index trên dữ liệu lớn.
+If internal nodes also store large records, fewer entries fit on a page. By storing only separators and pointers, more separator/pointer pairs fit in a single page, increasing F and reducing height. This is a major reason B+ trees suit indexes on large datasets.
 
-## 13. Separator phải được cập nhật đúng
+## 13. Separators Must Be Updated Properly
 
-Dùng quy ước separator = khóa nhỏ nhất của con bên phải. Khi khóa nhỏ nhất ở một leaf thay đổi, separator cha tương ứng có thể phải đổi.
+Under the convention separator = smallest key of the right child, when the smallest key in a leaf changes, the corresponding parent separator may need to change.
 
-Ví dụ:
+Example:
 
 ~~~text
-Cha: separators [30 | 50 | 70]
-Con:       C0     C1     C2     C3
+Parent: separators [30 | 50 | 70]
+Children:     C0     C1     C2     C3
 
-C1 có [30, 40].
-Xóa 30 -> C1 còn [40, ...].
+C1 has [30, 40].
+Delete 30 -> C1 becomes [40, ...].
 
-Separator giữa C0 và C1 phải phản ánh min(C1), tức 40,
-nếu C1 vẫn là con bên phải của separator đó.
+The separator between C0 and C1 must reflect min(C1), i.e., 40,
+if C1 remains the right child of that separator.
 ~~~
 
-Một implementation có thể tối ưu chỉ cập nhật separator ở tổ tiên gần nhất nơi miền khóa thay đổi; nhưng logic phải giữ đúng bất biến ở mọi mức.
+An implementation may optimize by updating only the nearest ancestor separator where the key domain changes; logically, invariants must hold across all levels.
 
-Khi split leaf, separator mới là min của leaf phải. Khi merge hai leaf, separator ngăn chúng bị loại khỏi cha. Khi borrow, separator có thể thay đổi vì minimum của một leaf thay đổi. Vì vậy **split/borrow/merge không chỉ là sửa danh sách khóa**, mà còn là cập nhật toàn bộ đường định tuyến liên quan.
+When splitting a leaf, the new separator is the min of the right leaf. When merging two leaves, the separator between them is dropped from the parent. When borrowing, a separator may change because a leaf's minimum changed. Therefore **split/borrow/merge is not merely editing key lists**, but updating the entire associated routing path.
 
-## 14. Các vấn đề triển khai trong hệ thống thật
+## 14. Implementation Concerns in Real Systems
 
-### Con trỏ trang và buffer pool
+### Page Pointers and Buffer Pool
 
-Con trỏ trong internal node thường là page ID hoặc block ID, không nhất thiết là con trỏ RAM. Khi đi xuống, hệ thống tìm/nạp trang từ buffer pool. Nếu trang đã ở cache, không cần I/O vật lý; nếu chưa, có thể phát sinh đọc đĩa.
+Pointers inside internal nodes are typically page IDs or block IDs, not necessarily RAM pointers. When descending, the system looks up/loads pages from the buffer pool. If a page is cached, no physical I/O occurs; if not, a disk read may happen.
 
-### Cập nhật đồng thời
+### Concurrent Updates
 
-Khi split một leaf, một transaction khác có thể đang tìm hoặc quét qua leaf chain. Cần cơ chế latch/lock, phiên bản trang, B-link pointer hoặc giao thức đồng thời phù hợp để không quan sát liên kết dở dang. Bài học cấu trúc dữ liệu chỉ mô tả bất biến sau khi thao tác hoàn tất; hệ thống thật còn phải định nghĩa trạng thái trung gian an toàn.
+When splitting a leaf, another transaction might be searching or scanning across the leaf chain. Proper latches/locks, page versioning, B-link pointers, or concurrency protocols are needed so readers do not observe half-updated links. A data structures lesson describes invariants after operations complete; real systems must also define safe intermediate states.
 
-### Ghi bền vững và phục hồi
+### Durability and Recovery
 
-Một split có thể sửa trang lá, trang mới, trang cha và liên kết lá. Nếu hệ thống crash giữa các ghi, cấu trúc có thể mất liên kết hoặc separator không khớp. Cơ sở dữ liệu dùng write-ahead logging, copy-on-write hoặc cơ chế phục hồi khác để bảo đảm cập nhật có thể được phục hồi.
+A split may modify a leaf page, a new page, a parent page, and leaf links. If the system crashes mid-write, links could break or separators become inconsistent. Databases use write-ahead logging, copy-on-write, or other recovery mechanisms to ensure updates can be recovered.
 
-### Kích thước khóa và nén
+### Key Size and Compression
 
-Khóa dài làm giảm số separator vừa trong internal page, giảm fanout. Prefix compression hoặc separator rút gọn có thể tiết kiệm chỗ nhưng phải bảo đảm vẫn phân chia miền khóa chính xác. Nếu khóa là chuỗi, chi phí so sánh cũng phụ thuộc độ dài và collation.
+Long keys reduce how many separators fit in an internal page, lowering fanout. Prefix compression or truncated separators can save space, provided they still partition key domains accurately. If keys are strings, comparison cost also depends on length and collation.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Cho rằng internal node giữ toàn bộ record.** Trong B+-tree phổ biến, record/record reference nằm ở leaf.
-2. **Cho rằng separator là một record khác.** Nó thường là bản sao khóa dùng định tuyến.
-3. **Nhầm số khóa với số con.** Internal node có k separator thì có k+1 con.
-4. **Dùng sai quy ước separator.** Nếu separator là min của con phải, khóa bằng separator phải đi phải.
-5. **Dùng bisect_left thay bisect_right mà không đổi invariant.** Có thể chọn sai child ở biên.
-6. **Quên liên kết lá sau split.** Range scan có thể bỏ sót hoặc lặp dữ liệu.
-7. **Cho rằng leaf chain thay thế cây chỉ mục.** Nó hỗ trợ quét tuần tự; tìm lá đầu tiên vẫn cần đi từ root.
-8. **Quên mọi lá phải cùng độ sâu.** Split/merge phải giữ chiều cao đồng nhất.
-9. **Áp dụng min occupancy không đúng biến thể.** Quy ước order/fanout/capacity khác nhau giữa tài liệu.
-10. **Chèn separator nhưng không giữ entry ở leaf.** Record vẫn phải được lưu tại lá theo mô hình B+.
-11. **Xóa record nhưng không cập nhật separator.** Tìm kiếm có thể đi nhầm nhánh.
-12. **Chỉ mượn entry mà quên cập nhật cha.** Separator và miền khóa của các con phải đồng bộ.
-13. **Nhầm split leaf với split internal.** Leaf separator thường được sao chép lên cha; internal separator giữa được đẩy lên.
-14. **Bỏ qua khóa trùng.** Duplicate có thể nằm qua ranh giới lá và cần quy tắc tìm đầu tiên/quét đầy đủ.
-15. **Đánh giá chỉ bằng số phép so sánh.** Page I/O và buffer cache mới là trọng tâm của cây ngoài bộ nhớ.
-16. **Cho rằng mọi record ở leaf đều là payload đầy đủ.** Secondary index thường lưu RID/record pointer.
-17. **Đánh đồng B-tree với B+-tree.** Vị trí record và cách quét lá khác nhau.
-18. **Cho rằng B+-tree có hiệu năng giống nhau ở mọi workload.** Kích thước khóa, occupancy, cache, page split và pattern truy vấn đều ảnh hưởng.
+1. **Assuming internal nodes store full records.** In standard B+ trees, records/record references live at leaves.
+2. **Assuming a separator is a separate record.** It is typically a routing copy of a key.
+3. **Confusing key count with child count.** An internal node with k separators has k+1 children.
+4. **Using the wrong separator convention.** If separator is min of right child, a key equal to separator must branch right.
+5. **Swapping bisect_left for bisect_right without changing invariants.** Can pick the wrong child at boundaries.
+6. **Forgetting to update leaf links after a split.** Range scans can skip or duplicate data.
+7. **Assuming the leaf chain replaces the index tree.** It aids sequential scanning; finding the starting leaf still starts at the root.
+8. **Forgetting all leaves must share the same depth.** Splits/merges must keep height uniform.
+9. **Applying min occupancy from the wrong variant.** Order/fanout/capacity conventions vary across texts.
+10. **Inserting a separator without keeping the entry in the leaf.** Records must still remain at leaves under the B+ model.
+11. **Deleting a record without updating separators.** Searches may route into the wrong branch.
+12. **Borrowing an entry without updating the parent.** Separators and child key domains must stay synchronized.
+13. **Confusing leaf split with internal split.** Leaf separators are usually copied up to parent; middle internal separators are pushed up.
+14. **Ignoring duplicate keys.** Duplicates can straddle leaf boundaries and require find-first / full-scan rules.
+15. **Evaluating solely by comparison count.** Page I/O and buffer cache are central for external-memory trees.
+16. **Assuming every leaf entry is a full payload.** Secondary indexes usually store a RID/record pointer.
+17. **Equating B-trees with B+ trees.** Record location and leaf scanning differ.
+18. **Assuming B+ trees perform identically across all workloads.** Key size, occupancy, caching, page splits, and access patterns all matter.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Một internal node có 4 separator. Theo cấu trúc B+-tree, nó có bao nhiêu con?
+**Question 1.** An internal node has 4 separators. Under the B+ tree structure, how many children does it have?
 
-**Câu 2.** Với quy ước separator là min key của child bên phải, nút có separators [30, 50, 70]. Khóa 50 phải đi child index nào nếu đánh chỉ số từ 0? Vì sao?
+**Question 2.** Under the separator = min key of right child convention, a node has separators [30, 50, 70]. Which 0-based child index must key 50 take? Why?
 
-**Câu 3.** Phân biệt separator 30 ở internal node với entry khóa 30 ở leaf. Chúng có thể cùng tồn tại không?
+**Question 3.** Distinguish separator 30 in an internal node from key entry 30 in a leaf. Can both exist simultaneously?
 
-**Câu 4.** Vì sao mọi lá của B+-tree phải ở cùng độ sâu? Điều đó hỗ trợ cận chiều cao như thế nào?
+**Question 4.** Why must all leaves of a B+ tree sit at the same depth? How does that support the height bound?
 
-**Câu 5.** Một range query cần các khóa từ 25 đến 65. Sau khi tìm leaf đầu tiên, vì sao leaf chain giúp tránh quay lại root?
+**Question 5.** A range query needs keys from 25 to 65. After locating the first leaf, how does the leaf chain avoid returning to the root?
 
-**Câu 6.** Khi split leaf [10, 20, 30, 40] thành [10, 20] và [30, 40], separator nào được đưa lên cha theo quy ước min-of-right-child? Entry 30 có bị xóa khỏi leaf không?
+**Question 6.** When splitting leaf [10, 20, 30, 40] into [10, 20] and [30, 40], which separator is promoted to the parent under the min-of-right-child convention? Is entry 30 removed from the leaf?
 
-**Câu 7.** Phân biệt split leaf và split internal node. Separator được xử lý khác nhau thế nào?
+**Question 7.** Distinguish splitting a leaf from splitting an internal node. How are separators handled differently?
 
-**Câu 8.** Khi xóa khóa nhỏ nhất của một leaf, vì sao có thể phải cập nhật separator ở cha?
+**Question 8.** When deleting the smallest key of a leaf, why might a separator in the parent need updating?
 
-**Câu 9.** Nếu một internal node có tối đa F child pointers, số separator tối đa là bao nhiêu? Vì sao fanout lớn làm giảm page I/O?
+**Question 9.** If an internal node has at most F child pointers, what is its maximum number of separators? Why does high fanout reduce page I/O?
 
-**Câu 10.** Một secondary index thường lưu gì ở leaf nếu không lưu toàn bộ row?
+**Question 10.** What does a secondary index typically store at a leaf if it does not store the full row?
 
-**Câu 11.** Vì sao không thể dùng bisect_right một cách máy móc để tìm bản ghi trùng đầu tiên khi duplicate keys có thể trải qua nhiều leaf?
+**Question 11.** Why can't bisect_right be used mechanically to find the first duplicate record when duplicate keys can span multiple leaves?
 
-**Câu 12.** So sánh B-tree và B+-tree về vị trí record, fanout internal và range scan.
+**Question 12.** Compare B-tree and B+ tree regarding record placement, internal fanout, and range scans.
 
-**Câu 13.** Vì sao chi phí tìm kiếm nên được phân tích theo page reads bên cạnh CPU comparisons?
+**Question 13.** Why should search cost be analyzed by page reads alongside CPU comparisons?
 
-**Câu 14.** Một split đã sửa leaf và tạo leaf mới nhưng crash trước khi cập nhật parent. Cần loại cơ chế hệ thống nào để phục hồi cấu trúc nhất quán?
+**Question 14.** A split modified a leaf and created a new leaf, then crashed before updating the parent. What kind of system mechanism is needed to recover a consistent structure?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. **5 con**, vì k separator chia miền khóa thành k+1 khoảng.
-2. **Child index 2**: khóa bằng separator 50 đi sang con bên phải separator đó theo quy ước min-of-right-child; bisect_right([30,50,70], 50) trả 2.
-3. Separator 30 ở internal node chỉ định tuyến; entry 30 ở leaf lưu record hoặc record reference. Có thể cùng tồn tại vì separator là bản sao khóa.
-4. Mọi đường root-to-leaf có cùng số mức; kết hợp occupancy tối thiểu và fanout bị chặn tạo cận chiều cao O(log_F n).
-5. Các leaf được nối theo thứ tự khóa; sau khi tới leaf đầu, đi next_leaf tuần tự qua các trang chứa khóa tiếp theo.
-6. Separator là **30**. Entry 30 vẫn nằm trong leaf mới; separator là bản sao định tuyến ở cha.
-7. Split leaf chia entry dữ liệu và sao chép min của leaf phải lên cha. Split internal chia separator/con trỏ và đẩy separator trung tâm lên cha.
-8. Vì separator theo quy ước là min của child bên phải; khi min leaf đổi, giá trị phân cách phải phản ánh miền mới.
-9. Tối đa **F−1 separator**. Fanout lớn giúp số mức giảm, do đó ít trang phải đọc để tới leaf.
-10. Thường là khóa chỉ mục cùng RID/row ID hoặc con trỏ trang/slot tới bản ghi.
-11. Nếu duplicate phân bố qua nhiều leaf, chọn child bên phải tại separator bằng khóa có thể bỏ qua bản sao ở leaf trước. Cần định nghĩa duplicate policy và định tuyến tới vị trí đầu tiên có thể chứa duplicate.
-12. B-tree có thể lưu record ở internal hoặc leaf; B+-tree tập trung record/reference ở leaf, internal chỉ định tuyến, thường tăng fanout và hỗ trợ leaf chain cho range scan.
-13. CPU có thể so sánh nhiều separator trong một trang đã nạp; page read là chi phí I/O lớn và phụ thuộc chiều cao/fanout.
-14. Cần WAL, copy-on-write hoặc cơ chế transaction/recovery tương đương để ghi nhận và phục hồi các cập nhật nhiều trang.
+1. **5 children**, since k separators divide the key domain into k+1 intervals.
+2. **Child index 2**: a key equal to separator 50 goes to the child right of that separator under min-of-right-child; bisect_right([30,50,70], 50) returns 2.
+3. Separator 30 in an internal node only routes; entry 30 at the leaf stores the record or record reference. Both can coexist because the separator is a key copy.
+4. Every root-to-leaf path has the same number of levels; combined with minimum occupancy and bounded fanout, this yields the O(log_F n) height bound.
+5. Leaves are linked in key order; upon reaching the first leaf, follow next_leaf sequentially through pages holding subsequent keys.
+6. Separator is **30**. Entry 30 remains in the new leaf; the separator is a routing copy in the parent.
+7. Leaf splits partition data entries and copy the right leaf's min up to parent. Internal splits partition separators/pointers and promote the middle separator up to parent.
+8. Because by convention the separator is the min of the right child; when the leaf's min changes, the boundary value must reflect the new domain.
+9. At most **F−1 separators**. High fanout reduces levels, meaning fewer pages read to reach a leaf.
+10. Typically the index key paired with a RID/row ID or a page/slot pointer to the record.
+11. If duplicates span multiple leaves, branching right at a separator equal to the key can skip copies in an earlier leaf. A duplicate policy and routing to the first possible duplicate position are needed.
+12. B-trees can store records in internal or leaf nodes; B+ trees concentrate records/references at leaves, leaving internal nodes for routing, often raising fanout and enabling leaf chains for range scans.
+13. The CPU can compare many separators within a single loaded page; page reads are the major I/O cost and depend on height/fanout.
+14. WAL, copy-on-write, or an equivalent transaction/recovery mechanism is needed to log and recover multi-page updates.
 
-## Ghi nhớ
+## Key Takeaways
 
-**B+-tree lưu entry dữ liệu ở tầng lá**; nút trong giữ separator và con trỏ để định tuyến. Với quy ước separator là khóa nhỏ nhất của con bên phải, khóa bằng separator đi sang nhánh phải. Các lá nằm cùng độ sâu và thường liên kết theo thứ tự khóa, nhờ đó tìm một khoảng chỉ cần đi từ root tới lá đầu rồi quét tuần tự qua leaf chain.
+**A B+ tree stores data entries at the leaf level**; internal nodes keep separators and pointers for routing. Under the smallest-key-of-right-child separator convention, keys equal to a separator follow the right branch. Leaves lie at the same depth and are commonly linked in key order, allowing range queries to descend from root to the starting leaf once and scan sequentially through the leaf chain.
 
-Fanout lớn làm chiều cao khoảng O(log_F n), giảm số trang phải đọc. Khi chèn, leaf split tạo separator mới ở cha; split internal có thể đẩy separator lên tầng trên và split root làm tăng chiều cao. Khi xóa, borrow/merge phải cập nhật separator, liên kết lá và occupancy. Cần phân biệt khóa separator với entry record, B+-tree với B-tree, và số phép so sánh CPU với số lần đọc/ghi trang.
+High fanout keeps height around O(log_F n), reducing page reads. On insertion, leaf splits add a new separator to the parent; internal splits can push separators upward and root splits increase height. On deletion, borrow/merge must update separators, leaf links, and occupancy. Distinguish separator keys from record entries, B+ trees from B-trees, and CPU comparisons from page reads/writes.
 
-Trong hệ thống thật, record ở lá có thể là payload đầy đủ hoặc RID/con trỏ tới row; duplicate keys, đồng thời, buffer pool và crash recovery đều cần chính sách riêng. Hiểu đúng **bất biến tầng lá và đường định tuyến** là nền tảng để đọc hoặc thiết kế chỉ mục B+-tree.
+In real systems, leaf records may be full payloads or RIDs/pointers to rows; duplicate keys, concurrency, buffer pools, and crash recovery all require dedicated policies. Understanding **leaf-level invariants and routing paths** forms the basis for reading or designing B+ tree indexes.

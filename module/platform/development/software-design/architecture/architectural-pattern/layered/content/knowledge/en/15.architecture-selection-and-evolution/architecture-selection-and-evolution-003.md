@@ -1,21 +1,21 @@
-﻿# So sánh layered với hexagonal theo ranh giới và khả năng cô lập hạ tầng
+﻿# Comparing layered and hexagonal architectures by boundaries and infrastructure isolation
 
-Layered architecture (kiến trúc phân tầng) và hexagonal architecture (kiến trúc lục giác, còn gọi là Ports and Adapters) đều giúp tổ chức ứng dụng thành các phần có trách nhiệm rõ ràng. Chúng thường được so sánh như hai lựa chọn thay thế, nhưng thực tế chúng tập trung vào hai góc nhìn khác nhau. Layered nhấn mạnh cách chia trách nhiệm thành các tầng; hexagonal nhấn mạnh ranh giới giữa lõi ứng dụng và thế giới bên ngoài thông qua port và adapter.
+Layered architecture and hexagonal architecture (also known as Ports and Adapters) both help organize an application into parts with clear responsibilities. They are often compared as two competing alternatives, yet in practice they focus on two different perspectives. Layered emphasizes how responsibilities are divided into layers; hexagonal emphasizes the boundary between the application core and the outside world through ports and adapters.
 
-Trong module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này so sánh hai cách tiếp cận theo ranh giới và khả năng cô lập hạ tầng. Mục tiêu là hiểu hướng phụ thuộc, đường đi của lời gọi, cách đặt interface và adapter, chi phí kiểm thử, và khi nào nên giữ một cấu trúc phân tầng đơn giản hoặc bổ sung các ranh giới kiểu hexagonal.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module—learning to organize software using layered architecture—this lesson compares both approaches by boundaries and infrastructure isolation capability. The goal is to understand dependency direction, call paths, where to place interfaces and adapters, testing cost, and when to keep a simple layered structure or add hexagonal-style boundaries.
 
-Hai kiến trúc không loại trừ nhau. Một ứng dụng có thể chia thành các tầng presentation, application, domain và infrastructure, đồng thời dùng ports và adapters để giữ lõi ứng dụng độc lập với HTTP, database, message broker hoặc nhà cung cấp bên ngoài. Không có yêu cầu rằng mọi ứng dụng phải áp dụng đầy đủ DDD hoặc phải chuyển sang microservices để dùng hexagonal.
+The two architectures are not mutually exclusive. An application can be divided into presentation, application, domain, and infrastructure layers while using ports and adapters to keep the application core independent of HTTP, databases, message brokers, or external providers. There is no requirement that every application adopt full DDD or move to microservices in order to use hexagonal.
 
-## 1. Layered architecture tập trung vào trách nhiệm của các tầng
+## 1. Layered architecture focuses on layer responsibilities
 
-Kiến trúc phân tầng chia ứng dụng theo nhóm trách nhiệm. Một cách chia thường gặp gồm:
+Layered architecture divides an application by groups of responsibilities. A common split includes:
 
-- Presentation: tiếp nhận giao tiếp như HTTP, giao diện, command line hoặc message.
-- Application: điều phối ca sử dụng, quản lý giao dịch và gọi các thành phần cần thiết.
-- Domain/business: mô hình hóa khái niệm, hành vi và quy tắc nghiệp vụ.
-- Data access/infrastructure: truy cập database, file, message broker và dịch vụ bên ngoài.
+- Presentation: handles communication such as HTTP, UI, command line, or messages.
+- Application: orchestrates use cases, manages transactions, and invokes required components.
+- Domain/business: models business concepts, behaviors, and rules.
+- Data access/infrastructure: accesses databases, files, message brokers, and external services.
 
-Luồng gọi điển hình trong một ứng dụng Spring:
+Typical call flow in a Spring application:
 
 ~~~mermaid
 flowchart TD
@@ -25,9 +25,9 @@ flowchart TD
     REPO --> DB[(Database)]
 ~~~
 
-Ví dụ, endpoint đặt đơn nhận request DTO, chuyển thành command, gọi application service. Service tải hoặc tạo entity nghiệp vụ, thực hiện hành vi, rồi yêu cầu repository lưu dữ liệu. Controller chịu trách nhiệm HTTP; service điều phối; domain bảo vệ quy tắc; repository xử lý lưu trữ.
+For example, an order placement endpoint receives a request DTO, converts it into a command, and calls an application service. The service loads or creates the domain entity, executes behavior, and asks the repository to persist the data. The Controller handles HTTP; the service orchestrates; the domain protects rules; the repository handles persistence.
 
-Một cấu trúc package có thể như sau:
+A package structure might look like this:
 
 ~~~text
 com.example.shop
@@ -42,20 +42,20 @@ com.example.shop
     └── JpaOrderRepository
 ~~~
 
-Điểm mạnh của layered architecture là dễ giải thích và dễ bắt đầu. Nhóm có thể nhìn vào tên tầng để biết một lớp thường làm công việc gì. Với ứng dụng nhỏ hoặc vừa, một số package và interface repository có thể đủ để giữ cấu trúc rõ ràng.
+The strength of layered architecture is that it is easy to explain and easy to start with. The team can look at a layer's name to tell what work a class generally performs. For small or medium applications, a few packages and repository interfaces may be enough to keep the structure clear.
 
-Tuy nhiên, tên tầng không tự bảo đảm hướng phụ thuộc tốt. Nếu domain import Spring Data JPA, application service tạo trực tiếp HTTP client, hoặc controller truy cập entity và repository nội bộ, các tầng đã bị gắn với chi tiết triển khai. Một dự án có package presentation/domain/infrastructure vẫn có thể phụ thuộc chặt chẽ nếu không có quy tắc bảo vệ ranh giới.
+However, layer names alone do not guarantee good dependency direction. If domain imports Spring Data JPA, application services instantiate HTTP clients directly, or controllers access internal entities and repositories, the layers become coupled to implementation details. A project with `presentation`/`domain`/`infrastructure` packages can still be tightly coupled if there are no rules protecting boundaries.
 
-## 2. Hexagonal architecture tập trung vào lõi và ranh giới bên ngoài
+## 2. Hexagonal architecture focuses on the core and external boundaries
 
-Hexagonal architecture tổ chức ứng dụng quanh một lõi chứa hành vi và chính sách của ứng dụng. Lõi không cần biết nó được gọi từ HTTP, message broker, giao diện dòng lệnh hay một test. Nó cũng không cần biết dữ liệu được lưu bằng PostgreSQL, MongoDB, file hoặc dịch vụ từ xa.
+Hexagonal architecture organizes the application around a core containing the application's behavior and policies. The core does not need to know whether it is called from HTTP, a message broker, a command-line interface, or a test. Nor does it need to know whether data is stored in PostgreSQL, MongoDB, a file, or a remote service.
 
-Các thành phần bên ngoài kết nối với lõi qua những hợp đồng gọi là **port**. Một thành phần cụ thể thực hiện hợp đồng đó được gọi là **adapter**.
+External components connect to the core through contracts called **ports**. A concrete component that implements or uses such a contract is called an **adapter**.
 
-- Inbound/primary port mô tả cách một actor bên ngoài yêu cầu ứng dụng thực hiện một ca sử dụng.
-- Outbound/secondary port mô tả khả năng mà lõi cần từ bên ngoài, ví dụ lưu đơn, gửi thông báo hoặc lấy tỷ giá.
-- Inbound adapter chuyển giao thức bên ngoài thành lời gọi port, ví dụ HTTP controller hoặc message listener.
-- Outbound adapter hiện thực port bằng công nghệ cụ thể, ví dụ JPA repository, JDBC, Kafka producer hoặc HTTP client.
+- Inbound/primary ports describe how an external actor asks the application to execute a use case.
+- Outbound/secondary ports describe capabilities the core needs from the outside, such as saving an order, sending a notification, or fetching an exchange rate.
+- Inbound adapters translate an external protocol into a port call, such as an HTTP controller or message listener.
+- Outbound adapters implement a port using concrete technology, such as a JPA repository, JDBC, Kafka producer, or HTTP client.
 
 ~~~mermaid
 flowchart TD
@@ -70,9 +70,9 @@ flowchart TD
     APIAD --> EXT[External Service]
 ~~~
 
-Sơ đồ nhấn mạnh rằng các adapter là cách kết nối thế giới bên ngoài với lõi. Lõi định nghĩa những hợp đồng cần thiết; adapter phụ thuộc vào hợp đồng đó và cung cấp cách thực thi.
+The diagram highlights that adapters are how the outside world connects to the core. The core defines the needed contracts; adapters depend on those contracts and provide execution mechanisms.
 
-Một cấu trúc package minh họa:
+An illustrative package structure:
 
 ~~~text
 com.example.shop
@@ -96,28 +96,28 @@ com.example.shop
             └── JpaOrderRepositoryAdapter
 ~~~
 
-Cách đặt package chỉ là một lựa chọn. Port có thể thuộc application hoặc domain tùy hợp đồng phục vụ nhu cầu nào. Điều quan trọng là hợp đồng nằm ở phía sở hữu nhu cầu và không kéo chi tiết adapter vào lõi.
+This package layout is only one option. Ports can reside in application or domain depending on which side's needs the contract serves. What matters is that the contract lives on the side that owns the need and does not pull adapter details into the core.
 
-## 3. Khác biệt chính: cách nhìn về ranh giới và phụ thuộc
+## 3. Key difference: how boundaries and dependencies are viewed
 
-| Góc nhìn | Layered | Hexagonal |
+| Perspective | Layered | Hexagonal |
 |---|---|---|
-| Trục tổ chức chính | Nhóm trách nhiệm thành các tầng | Phân biệt lõi ứng dụng với actor và công nghệ bên ngoài |
-| Câu hỏi trung tâm | Thành phần thuộc tầng trách nhiệm nào? | Lõi cần khả năng nào và bên ngoài kết nối qua port nào? |
-| Hướng phụ thuộc | Thường đi từ tầng trên xuống tầng dưới; cần quy tắc để tránh phụ thuộc ngược | Adapter phụ thuộc vào port của lõi; lõi không phụ thuộc adapter |
-| Giao tiếp bên ngoài | Thường được đặt trong presentation hoặc infrastructure | Được thể hiện rõ bằng inbound/outbound adapter |
-| Cô lập hạ tầng | Có thể đạt được nếu interface và dependency direction được thiết kế tốt | Là mục tiêu được thể hiện trực tiếp qua port và adapter |
-| Kiểm thử lõi | Có thể unit test nếu không gắn chặt với framework | Thường dễ thay adapter bằng fake để kiểm thử lõi |
-| Độ phức tạp ban đầu | Thường thấp hơn | Có thêm port, adapter và quy tắc lắp ráp |
-| Phù hợp | Ứng dụng có luồng xử lý rõ, nhu cầu cách ly vừa phải | Ứng dụng cần nhiều cách giao tiếp, nhiều nguồn dữ liệu hoặc muốn bảo vệ lõi khỏi thay đổi hạ tầng |
+| Primary organizational axis | Group responsibilities into layers | Separate the application core from external actors and technologies |
+| Central question | Which responsibility layer does this component belong to? | What capabilities does the core need and through which ports does the outside connect? |
+| Dependency direction | Typically top-down across layers; needs rules to prevent reverse dependencies | Adapters depend on core ports; the core does not depend on adapters |
+| External communication | Usually placed in presentation or infrastructure | Explicitly represented by inbound/outbound adapters |
+| Infrastructure isolation | Achievable if interfaces and dependency direction are well designed | Directly expressed as an explicit goal via ports and adapters |
+| Testing the core | Unit testable if not tightly coupled to frameworks | Typically easy to swap adapters with fakes to test the core |
+| Initial complexity | Usually lower | Adds ports, adapters, and wiring rules |
+| Best suited for | Applications with clear workflows and moderate isolation needs | Applications needing multiple entry channels, multiple data sources, or protection of the core from infrastructure changes |
 
-Layered trả lời câu hỏi về cách phân chia trách nhiệm; hexagonal trả lời câu hỏi về cách cô lập lõi khỏi thế giới bên ngoài. Một kiến trúc có thể dùng cả hai: các tầng được tổ chức bên trong lõi, còn adapter nằm ở rìa và chỉ kết nối qua port.
+Layered answers how responsibilities are divided; hexagonal answers how the core is isolated from the outside world. An architecture can use both: layers are organized inside the core, while adapters sit at the edges and connect only through ports.
 
-## 4. So sánh hướng phụ thuộc lúc biên dịch và lời gọi lúc chạy
+## 4. Comparing compile-time dependency direction and runtime call direction
 
-Một nhầm lẫn phổ biến là cho rằng hướng gọi lúc chạy phải giống hướng phụ thuộc mã nguồn. Trong hexagonal, hai hướng này thường khác nhau.
+A common misconception is assuming runtime call direction must match source-code dependency direction. In hexagonal architecture, these two directions often differ.
 
-Giả sử application layer định nghĩa port:
+Suppose the application layer defines a port:
 
 ~~~java
 public interface OrderRepository {
@@ -126,7 +126,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Application service phụ thuộc vào port:
+The application service depends on the port:
 
 ~~~java
 public final class PlaceOrderService {
@@ -145,7 +145,7 @@ public final class PlaceOrderService {
 }
 ~~~
 
-Adapter hạ tầng triển khai port bằng Spring Data JPA:
+The infrastructure adapter implements the port using Spring Data JPA:
 
 ~~~java
 @Repository
@@ -166,7 +166,7 @@ class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ~~~
 
-Hướng phụ thuộc mã nguồn:
+Source-code dependency direction:
 
 ~~~mermaid
 flowchart LR
@@ -176,17 +176,17 @@ flowchart LR
     BOOT --> ADAPTER
 ~~~
 
-Lúc chạy, application service gọi phương thức qua tham chiếu OrderRepository. Đối tượng thực tế được tiêm vào là JpaOrderRepositoryAdapter; runtime dispatch lời gọi đến adapter đó. Vì vậy, lời gọi lúc chạy đi từ lõi ra adapter, nhưng mã nguồn của adapter lại phụ thuộc vào port do lõi định nghĩa.
+At runtime, the application service invokes methods through an `OrderRepository` reference. The actual object injected is `JpaOrderRepositoryAdapter`; runtime dispatches the call to that adapter. Thus, the runtime call flows from the core out to the adapter, while the adapter's source code depends on the port defined by the core.
 
-Đây là cách áp dụng Dependency Inversion Principle. Chi tiết hạ tầng phụ thuộc vào abstraction ổn định của phía cần nó, thay vì lõi phải phụ thuộc vào lớp JPA hoặc JDBC cụ thể.
+This is how the Dependency Inversion Principle is applied. Infrastructure details depend on a stable abstraction owned by the consumer that needs it, rather than the core depending on concrete JPA or JDBC classes.
 
-## 5. Ví dụ cùng một ca sử dụng trong hai cách tổ chức
+## 5. Example of the same use case in both organizations
 
-Xét chức năng tạo đơn hàng. Client gửi yêu cầu HTTP, ứng dụng kiểm tra dữ liệu, tạo đơn, lưu database và trả mã đơn.
+Consider an order creation feature. A client sends an HTTP request; the application validates data, creates the order, persists it to the database, and returns the order ID.
 
-### Cách tổ chức layered đơn giản
+### Simple layered organization
 
-Controller gọi application service; service phụ thuộc repository interface:
+The Controller calls the application service; the service depends on a repository interface:
 
 ~~~java
 @RestController
@@ -220,11 +220,11 @@ class PlaceOrderService {
 }
 ~~~
 
-Cách này đã có một mức cô lập hạ tầng vì service phụ thuộc interface repository. Nếu interface được định nghĩa ở package application và adapter JPA triển khai nó, hướng phụ thuộc có thể gần với hexagonal. Nếu service phụ thuộc trực tiếp vào Spring Data repository hoặc entity ORM, mức cô lập thấp hơn.
+This approach already provides a level of infrastructure isolation because the service depends on a repository interface. If the interface is defined in the application package and the JPA adapter implements it, the dependency direction is close to hexagonal. If the service depends directly on a Spring Data repository or ORM entity, isolation is lower.
 
-### Cách diễn đạt theo hexagonal
+### Hexagonal expression
 
-Có thể làm rõ port vào và port ra:
+Inbound and outbound ports can be made explicit:
 
 ~~~java
 public interface PlaceOrderUseCase {
@@ -236,7 +236,7 @@ public interface SaveOrderPort {
 }
 ~~~
 
-Service hiện thực inbound port và sử dụng outbound port:
+The service implements the inbound port and uses the outbound port:
 
 ~~~java
 public final class PlaceOrderService implements PlaceOrderUseCase {
@@ -256,38 +256,38 @@ public final class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-HTTP controller là inbound adapter gọi PlaceOrderUseCase. JpaOrderRepositoryAdapter là outbound adapter triển khai SaveOrderPort. Composition root nối chúng lại bằng Spring configuration hoặc dependency injection.
+The HTTP controller is an inbound adapter calling `PlaceOrderUseCase`. `JpaOrderRepositoryAdapter` is an outbound adapter implementing `SaveOrderPort`. The composition root wires them together using Spring configuration or dependency injection.
 
-Điểm khác biệt chính không nằm ở số lượng class. Nó nằm ở việc hợp đồng thể hiện rõ cách actor gọi lõi và khả năng lõi cần từ hạ tầng. Nếu ứng dụng chỉ có một đường HTTP và một repository đơn giản, việc tạo hai interface port riêng có thể chưa đem lại lợi ích đủ lớn. Nếu ứng dụng có HTTP, message consumer, batch job và nhiều adapter lưu trữ, các port có thể giúp lõi độc lập và dễ kiểm thử hơn.
+The main difference does not lie in the number of classes. It lies in having contracts that explicitly express how actors invoke the core and what capabilities the core needs from infrastructure. If the application has only one HTTP path and one simple repository, creating two separate port interfaces may not yield enough benefit yet. If the application has HTTP, a message consumer, batch jobs, and multiple storage adapters, ports help keep the core independent and easier to test.
 
-## 6. Khả năng cô lập hạ tầng
+## 6. Infrastructure isolation capability
 
-Cô lập hạ tầng nghĩa là thay đổi database, HTTP client, broker hoặc framework không buộc phải sửa quy tắc cốt lõi nếu hợp đồng nghiệp vụ vẫn giữ nguyên.
+Infrastructure isolation means changing a database, HTTP client, broker, or framework does not force changes to core business rules as long as the business contract remains intact.
 
-Một số dấu hiệu cho thấy lõi chưa được cô lập tốt:
+Some signs that the core is not well isolated:
 
-- Domain import annotation JPA hoặc kiểu dữ liệu riêng của Hibernate.
-- Application service tạo trực tiếp WebClient, RestTemplate hoặc SDK nhà cung cấp.
-- Logic nghiệp vụ đọc biến môi trường hoặc tự lấy credential.
-- Controller trả trực tiếp entity ORM và serialization phụ thuộc quan hệ lazy.
-- Unit test phải khởi động Spring context và database chỉ để kiểm tra một quy tắc đơn giản.
-- Đổi database buộc sửa nhiều service vì chúng gọi API của driver hoặc ORM trực tiếp.
+- Domain imports JPA annotations or Hibernate-specific types.
+- Application services directly instantiate `WebClient`, `RestTemplate`, or vendor SDKs.
+- Business logic reads environment variables or fetches credentials itself.
+- Controllers return ORM entities directly and serialization depends on lazy relationships.
+- Unit tests must boot a Spring context and database just to test a simple rule.
+- Switching databases forces edits across many services because they call driver or ORM APIs directly.
 
-Hexagonal làm rõ nơi đặt adapter để tập trung các chi tiết này. Layered vẫn có thể cô lập tốt nếu có interface ở ranh giới, DTO phù hợp, dependency direction và quy tắc package rõ ràng.
+Hexagonal clarifies where adapters live so these details stay concentrated there. Layered can still isolate well if there are boundary interfaces, proper DTOs, dependency direction, and clear package rules.
 
-### Cô lập không đồng nghĩa loại bỏ mọi thư viện
+### Isolation does not mean banning every library
 
-Một ứng dụng không cần cấm mọi thư viện trong mọi tầng. Ví dụ, dùng Spring ở controller hoặc dùng Bean Validation tại biên HTTP là hợp lý. Câu hỏi là liệu thư viện đó có làm cho lõi phụ thuộc vào một chi tiết mà nó không cần biết hay không.
+An application does not need to forbid every library in every layer. For instance, using Spring in controllers or Bean Validation at the HTTP boundary is reasonable. The question is whether a library makes the core depend on a detail it does not need to know about.
 
-Một số hệ thống chấp nhận domain model có annotation JPA để giảm mapping và độ phức tạp. Đó là lựa chọn có đánh đổi: mô hình miền gắn hơn với persistence nhưng có thể đơn giản hơn cho ứng dụng. Nếu cần thay ORM, chia sẻ domain model giữa nhiều adapter hoặc kiểm thử lõi độc lập, việc tách persistence model có thể đáng giá hơn.
+Some systems accept JPA annotations on the domain model to reduce mapping and complexity. That is a trade-off: the domain model is coupled more closely to persistence, but it can be simpler for the application. If you need to swap ORMs, share the domain model across multiple adapters, or test the core independently, separating the persistence model may be worth it.
 
-Không có yêu cầu hexagonal phải có domain model thuần Java tuyệt đối. Hãy xác định mức phụ thuộc được chấp nhận và ghi rõ hệ quả.
+There is no requirement that hexagonal must have an absolutely pure-Java domain model. Decide the acceptable level of coupling and document its consequences.
 
-## 7. Khả năng kiểm thử và thay thế adapter
+## 7. Testability and adapter substitution
 
-Cả hai cách tổ chức đều có thể kiểm thử tốt. Khác biệt là hexagonal làm rõ các điểm thay thế bằng port, nên có thể truyền fake hoặc stub trực tiếp vào application service.
+Both approaches can be tested well. The difference is that hexagonal makes substitution points explicit via ports, allowing fakes or stubs to be passed directly into application services.
 
-Ví dụ test use case mà không cần Spring hoặc database:
+Example of testing a use case without Spring or a database:
 
 ~~~java
 final class InMemorySaveOrder implements SaveOrderPort {
@@ -314,76 +314,76 @@ void placesOrderThroughTheUseCase() {
 }
 ~~~
 
-Test này chứng minh hành vi use case và sự phối hợp với port thay thế. Nó không chứng minh JPA mapping, SQL hoặc transaction database đúng. Những thuộc tính đó cần integration test với database phù hợp.
+This test proves the use case behavior and its collaboration with a substituted port. It does not prove that JPA mappings, SQL, or database transactions are correct. Those properties require integration tests with an appropriate database.
 
-Một chiến lược kiểm thử theo ranh giới có thể gồm:
+A boundary-aligned testing strategy may include:
 
-| Phần cần kiểm tra | Test phù hợp |
+| Area to verify | Appropriate test |
 |---|---|
-| Domain entity và policy | Unit test với object thật |
-| Application use case | Unit test với fake/stub cho outbound port |
-| HTTP inbound adapter | MVC test cho binding, validation và status |
-| JPA outbound adapter | Integration test với database tương thích |
-| Message adapter | Test serialization và integration với broker khi cần |
-| Composition root | Spring context test để xác minh bean wiring |
-| Luồng xuyên suốt | End-to-end test cho một số hành trình quan trọng |
+| Domain entities and policies | Unit tests with real objects |
+| Application use cases | Unit tests with fakes/stubs for outbound ports |
+| HTTP inbound adapters | MVC tests for binding, validation, and status codes |
+| JPA outbound adapters | Integration tests with a compatible database |
+| Message adapters | Serialization tests and broker integration tests when needed |
+| Composition root | Spring context tests to verify bean wiring |
+| End-to-end flows | End-to-end tests for critical user journeys |
 
-Đừng mock chính domain object đang cần kiểm tra. Cũng không dùng fake repository để kết luận SQL, constraint hoặc transaction thật hoạt động đúng.
+Do not mock the domain object you are trying to test. Nor should you use a fake repository to conclude that real SQL, constraints, or transactions work properly.
 
-## 8. Khi nào layered là đủ?
+## 8. When is layered enough?
 
-Layered thường là lựa chọn hợp lý khi:
+Layered is usually a reasonable choice when:
 
-- Ứng dụng có một đường giao tiếp chính và một số ít adapter.
-- Nghiệp vụ tương đối đơn giản, thay đổi hạ tầng ít.
-- Nhóm nhỏ và cần cấu trúc dễ hiểu, ít ceremony.
-- Một interface repository hoặc gateway đơn giản đã đủ tách phần cần thay thế.
-- Chi phí thêm inbound/outbound port cho từng thao tác lớn hơn lợi ích thu được.
+- The application has one primary communication channel and a small number of adapters.
+- Business logic is relatively simple and infrastructure rarely changes.
+- The team is small and needs an easy-to-understand structure with low ceremony.
+- A simple repository or gateway interface is already sufficient to separate what needs to change.
+- The overhead of adding inbound/outbound ports per operation outweighs the benefits.
 
-Một cấu trúc phân tầng tốt vẫn cần giữ các nguyên tắc cơ bản: trách nhiệm rõ, dependency direction dễ hiểu, controller không chứa nghiệp vụ, domain không phụ thuộc presentation, và chi tiết lưu trữ không rò rỉ không cần thiết.
+A good layered structure still needs to uphold basic principles: clear responsibilities, understandable dependency direction, no business logic in controllers, no presentation dependencies in domain, and no unnecessary leakage of persistence details.
 
-## 9. Khi nào hexagonal đem lại lợi ích rõ hơn?
+## 9. When does hexagonal bring clearer benefits?
 
-Hexagonal đáng cân nhắc khi:
+Hexagonal is worth considering when:
 
-- Cùng một ca sử dụng được gọi từ nhiều actor: HTTP, message, batch, CLI hoặc scheduler.
-- Ứng dụng có nhiều nguồn dữ liệu hoặc cần thay adapter theo môi trường.
-- Hạ tầng thay đổi thường xuyên hoặc có nguy cơ khóa chặt vào nhà cung cấp.
-- Muốn kiểm thử application core mà không khởi động framework hoặc database.
-- Nghiệp vụ quan trọng và cần bảo vệ khỏi chi tiết giao tiếp, serialization và persistence.
-- Có nhiều nhóm phát triển adapter và lõi với hợp đồng cần được kiểm soát.
+- The same use case is invoked by multiple actors: HTTP, messaging, batch, CLI, or scheduler.
+- The application has multiple data sources or needs to swap adapters per environment.
+- Infrastructure changes frequently or faces vendor lock-in risks.
+- You want to test the application core without booting a framework or database.
+- Business logic is critical and needs protection from communication, serialization, and persistence details.
+- Multiple teams develop adapters and the core under controlled contracts.
 
-Ví dụ, một chức năng nhận thanh toán có thể được gọi từ HTTP API, consumer nhận message và tác vụ đối soát. Nếu cả ba đường vào cùng gọi một use case, các adapter có thể dùng chung inbound port. Use case sử dụng outbound port để lưu payment attempt và gọi cổng thanh toán. Điều này giúp quy tắc xử lý thanh toán không bị sao chép theo từng giao thức.
+For example, a payment acceptance capability might be invoked from an HTTP API, a message consumer, and a reconciliation job. If all three entry paths call one use case, the adapters can share an inbound port. The use case uses outbound ports to store the payment attempt and invoke the payment gateway. This prevents payment processing rules from being duplicated per protocol.
 
-## 10. Những hiểu lầm và chi phí cần tránh
+## 10. Misconceptions and costs to avoid
 
-### Nghĩ rằng hexagonal bắt buộc phải có rất nhiều interface
+### Thinking hexagonal requires creating a huge number of interfaces
 
-Port chỉ cần xuất hiện ở ranh giới có ý nghĩa. Không cần tạo interface cho mọi class hoặc mọi lời gọi nội bộ. Một abstraction không có nhu cầu thay thế, không bảo vệ hợp đồng và không làm rõ dependency có thể chỉ tăng gián tiếp.
+Ports are only needed at meaningful boundaries. There is no need to create an interface for every class or every internal call. An abstraction without a substitution need, contract protection, or dependency clarification may simply add indirection.
 
-### Nghĩ rằng layered luôn phụ thuộc hạ tầng
+### Thinking layered always depends on infrastructure
 
-Một ứng dụng phân tầng có thể đặt interface repository ở phía application, adapter JPA ở infrastructure và dùng dependency inversion. Khi đó, nó đã áp dụng nhiều ý tưởng của hexagonal dù vẫn tổ chức package theo tầng.
+A layered application can place repository interfaces on the application side, JPA adapters in infrastructure, and apply dependency inversion. When it does, it is already applying many hexagonal ideas while still organizing packages by layer.
 
-### Nghĩ rằng hexagonal là microservices
+### Thinking hexagonal means microservices
 
-Hexagonal mô tả cách lõi kết nối với adapter. Các thành phần có thể chạy trong cùng một tiến trình và một deployment. Nó không yêu cầu HTTP giữa các module hoặc database riêng cho mỗi adapter.
+Hexagonal describes how the core connects to adapters. All components can run in the same process and a single deployment. It does not require HTTP between modules or a separate database per adapter.
 
-### Để port sao chép API của framework
+### Letting ports mirror framework APIs
 
-Một interface trả EntityManager, ResultSet, JpaRepository hoặc DTO riêng của nhà cung cấp không tạo ra ranh giới độc lập. Hợp đồng nên dùng kiểu dữ liệu và thao tác mà consumer thực sự cần.
+An interface returning `EntityManager`, `ResultSet`, `JpaRepository`, or vendor-specific DTOs does not establish an independent boundary. Contracts should use the data types and operations the consumer actually needs.
 
-### Tách adapter nhưng vẫn để lõi biết chi tiết bên ngoài
+### Separating adapters while letting the core know external details
 
-Nếu application service vẫn kiểm tra mã lỗi HTTP, tên topic Kafka hoặc trạng thái riêng của nhà cung cấp, adapter chưa chuyển đổi đủ trách nhiệm. Hãy ánh xạ giao thức ngoài thành kết quả nội bộ có ý nghĩa.
+If an application service still checks HTTP error codes, Kafka topic names, or vendor-specific status values, the adapter has not translated enough responsibility. Map external protocols into meaningful internal outcomes.
 
-### Tạo quá nhiều lớp chuyển tiếp
+### Creating too many pass-through layers
 
-Nếu controller gọi một interface chỉ để gọi một class rồi class đó gọi tiếp một interface khác mà không tạo ranh giới hay hành vi rõ, cấu trúc có thể trở nên khó theo dõi. Giữ số lớp phù hợp với trách nhiệm thực tế.
+If a controller calls an interface only to call a single class, which then calls another interface without adding a clear boundary or behavior, the structure can become hard to follow. Keep class counts proportional to actual responsibilities.
 
-## 11. Kết hợp layered và hexagonal trong cùng một ứng dụng
+## 11. Combining layered and hexagonal in the same application
 
-Một lựa chọn phổ biến là dùng layered để tổ chức trách nhiệm bên trong mỗi module và dùng hexagonal để kiểm soát các điểm giao tiếp ra/vào. Ví dụ:
+A common choice is to use layered to organize responsibilities inside each module and hexagonal to control inbound/outbound integration points. For example:
 
 ~~~text
 orders
@@ -407,64 +407,64 @@ orders
         └── HttpInventoryAdapter
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- Presentation là inbound adapter nhận HTTP và gọi inbound port.
-- Application điều phối use case và sử dụng outbound port.
-- Domain chứa quy tắc nghiệp vụ.
-- Infrastructure triển khai outbound port bằng JPA hoặc HTTP.
-- Composition root của Spring nối các implementation phù hợp.
+- Presentation acts as an inbound adapter receiving HTTP and calling the inbound port.
+- Application orchestrates the use case and uses outbound ports.
+- Domain contains business rules.
+- Infrastructure implements outbound ports using JPA or HTTP.
+- The Spring composition root wires the appropriate implementations.
 
-Đây là cách kết hợp, không phải một khuôn mẫu bắt buộc. Có thể đặt inbound port trong application package, còn domain chỉ chứa mô hình nghiệp vụ. Với ứng dụng đơn giản hơn, controller có thể gọi trực tiếp application service và service phụ thuộc một repository interface mà không cần tạo nhiều package port riêng.
+This is a combination pattern, not a mandatory template. Inbound ports can live in the `application` package, while `domain` contains only the domain model. For simpler applications, controllers can call application services directly and services can depend on a repository interface without creating separate port sub-packages.
 
-## 12. Cách tiến hóa từ layered sang hexagonal khi có nhu cầu
+## 12. How to evolve from layered to hexagonal when needed
 
-Không cần viết lại ứng dụng để áp dụng hexagonal. Có thể tiến hóa từng ranh giới có vấn đề:
+You do not need to rewrite an application to adopt hexagonal. You can evolve one problematic boundary at a time:
 
-1. Xác định một dependency đang làm application hoặc domain phụ thuộc vào chi tiết hạ tầng, ví dụ service gọi trực tiếp SDK thanh toán.
-2. Viết rõ khả năng mà use case cần, như authorize payment hoặc save payment attempt.
-3. Định nghĩa port bằng kiểu dữ liệu nội bộ, không đưa SDK hoặc kiểu framework vào chữ ký.
-4. Tạo adapter hiện thực port và chuyển đổi request/response của nhà cung cấp.
-5. Đưa việc chọn adapter về composition root qua Spring configuration hoặc dependency injection.
-6. Viết unit test cho use case bằng fake port; viết integration test riêng cho adapter.
-7. Thêm quy tắc kiến trúc để ngăn lõi import package adapter hoặc thư viện không được phép.
-8. Lặp lại với những ranh giới khác khi lợi ích thực tế xuất hiện.
+1. Identify a dependency that couples application or domain to infrastructure details, such as a service calling a payment SDK directly.
+2. Specify the capability the use case actually needs, such as authorizing a payment or saving a payment attempt.
+3. Define a port using internal data types, keeping SDK or framework types out of the signature.
+4. Create an adapter that implements the port and translates vendor requests/responses.
+5. Move adapter selection to the composition root via Spring configuration or dependency injection.
+6. Write unit tests for the use case using a fake port; write separate integration tests for the adapter.
+7. Add architecture rules to prevent the core from importing adapter packages or disallowed libraries.
+8. Repeat for other boundaries as concrete benefits emerge.
 
-Hãy bắt đầu từ dependency có biến động lớn, khó kiểm thử hoặc đang làm lộ chi tiết bên ngoài. Không cần chuyển mọi repository, clock hoặc helper thành port ngay lập tức. Sau mỗi bước, kiểm tra xem thay đổi nhà cung cấp hoặc cách giao tiếp có thực sự được giới hạn trong adapter hay không.
+Start with dependencies that change frequently, are hard to test, or leak external details. You do not have to turn every repository, clock, or helper into a port immediately. After each step, verify whether vendor or protocol changes are genuinely contained within the adapter.
 
-## 13. Quy trình lựa chọn theo nhu cầu
+## 13. Selection process based on needs
 
-Khi lựa chọn giữa layered, hexagonal hoặc cách kết hợp, hãy trả lời:
+When choosing between layered, hexagonal, or a hybrid approach, answer:
 
-1. Ứng dụng có bao nhiêu loại actor hoặc giao thức cần gọi cùng một hành vi?
-2. Có bao nhiêu nguồn dữ liệu và dịch vụ ngoài, và chúng thay đổi thường xuyên đến mức nào?
-3. Quy tắc nghiệp vụ có cần được kiểm thử độc lập với Spring, database và mạng không?
-4. Những chi tiết hạ tầng nào hiện đang rò rỉ vào application hoặc domain?
-5. Interface hiện có đã tạo được hợp đồng ổn định chưa, hay chỉ bọc lại một class framework?
-6. Nhóm có đủ lý do và năng lực để duy trì thêm port, adapter và cấu hình lắp ráp không?
-7. Có thể áp dụng ranh giới hexagonal cho một vài điểm biến động trước khi mở rộng không?
+1. How many types of actors or protocols need to invoke the same behavior?
+2. How many external data sources and services exist, and how often do they change?
+3. Do business rules need to be tested independently of Spring, databases, and the network?
+4. Which infrastructure details are currently leaking into application or domain?
+5. Do existing interfaces establish stable contracts, or merely wrap a framework class?
+6. Does the team have sufficient reason and capacity to maintain additional ports, adapters, and wiring configuration?
+7. Can hexagonal boundaries be applied to a few volatile points before expanding?
 
-| Tình huống | Hướng lựa chọn có thể phù hợp |
+| Situation | Potentially suitable choice |
 |---|---|
-| CRUD nhỏ, một database, một HTTP API | Layered đơn giản |
-| Layered đã có repository interface và adapter độc lập | Tiếp tục layered, bổ sung quy tắc dependency nếu cần |
-| Nhiều loại inbound adapter cùng gọi một use case | Bổ sung inbound port |
-| Nhiều nguồn dữ liệu hoặc nhà cung cấp có thể thay thế | Bổ sung outbound port và adapter |
-| Lõi nghiệp vụ cần kiểm thử độc lập với framework | Tổ chức application/domain core theo hexagonal |
-| Hệ thống lớn nhưng vẫn muốn một deployment | Kết hợp modular monolith, layered bên trong module và ports/adapters tại ranh giới |
+| Small CRUD, one database, one HTTP API | Simple layered |
+| Layered already having repository interfaces and independent adapters | Continue layered, adding dependency rules if needed |
+| Multiple types of inbound adapters calling one use case | Add inbound ports |
+| Multiple data sources or replaceable providers | Add outbound ports and adapters |
+| Business core needing framework-independent testing | Organize the application/domain core along hexagonal lines |
+| Large system still wanting a single deployment | Combine modular monolith, layered inside modules, and ports/adapters at boundaries |
 
-Không có số lượng tầng, port hoặc adapter bắt buộc. Quyết định nên dựa trên rủi ro coupling, mức biến động của hạ tầng, yêu cầu kiểm thử và chi phí bảo trì.
+There is no mandatory number of layers, ports, or adapters. Decisions should rest on coupling risk, infrastructure volatility, testing needs, and maintenance cost.
 
-## 14. Tự đánh giá ranh giới kiến trúc
+## 14. Self-assessing architectural boundaries
 
-Trước khi kết thúc review một module, hãy tự hỏi:
+Before concluding a module review, ask yourself:
 
-- Tầng nào sở hữu hành vi và quy tắc đang được thực hiện?
-- Lõi có import lớp controller, ORM, driver hoặc SDK nhà cung cấp không?
-- Adapter có thực sự chuyển đổi giao thức ngoài thành hợp đồng nội bộ không?
-- Consumer có phụ thuộc vào API ổn định hay cấu trúc lưu trữ cụ thể?
-- Có thể thay database adapter hoặc HTTP adapter mà không sửa quy tắc nghiệp vụ không?
-- Test nào chứng minh hành vi lõi, test nào chứng minh tích hợp hạ tầng?
-- Abstraction mới có giải quyết một nhu cầu thực tế hay chỉ tăng số lượng interface?
+- Which layer owns the behavior and rules being executed?
+- Does the core import controller, ORM, driver, or vendor SDK classes?
+- Do adapters genuinely translate external protocols into internal contracts?
+- Do consumers depend on stable APIs or concrete storage structures?
+- Can a database adapter or HTTP adapter be swapped without editing business rules?
+- Which tests prove core behavior, and which prove infrastructure integration?
+- Does a new abstraction solve a real need or merely increase interface count?
 
-Layered giúp phân chia trách nhiệm theo tầng; hexagonal giúp bảo vệ lõi bằng các port và adapter ở ranh giới bên ngoài. Một ứng dụng có thể dùng riêng từng cách hoặc kết hợp chúng. Hãy chọn mức cô lập tương xứng với nhu cầu: giữ cấu trúc đơn giản khi phụ thuộc ổn định và ít biến động, tăng cường port/adapter khi nhiều actor, hạ tầng hoặc yêu cầu kiểm thử làm cho ranh giới trở nên quan trọng. Điều cần bảo vệ là hướng phụ thuộc và quyền sở hữu hợp đồng, không phải việc tuân theo một sơ đồ cố định.
+Layered helps divide responsibilities into layers; hexagonal helps protect the core with ports and adapters at external boundaries. An application can use either alone or combine them. Choose an isolation level proportional to actual needs: keep structures simple when dependencies are stable and low-volatility, and strengthen ports/adapters when multiple actors, infrastructure changes, or testing needs make boundaries critical. What needs protection is dependency direction and contract ownership, not adherence to a fixed diagram.

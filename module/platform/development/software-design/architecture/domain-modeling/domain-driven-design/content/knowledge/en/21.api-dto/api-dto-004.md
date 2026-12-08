@@ -1,87 +1,87 @@
-# Tránh trả trực tiếp toàn bộ aggregate qua JSON
+# Avoid Returning Entire Aggregates Directly as JSON
 
-Trong Domain-Driven Design (DDD), Aggregate là mô hình nghiệp vụ có trạng thái, hành vi và invariant cần được bảo vệ. API là hợp đồng trao đổi dữ liệu giữa ứng dụng với client như trình duyệt, mobile app hoặc hệ thống đối tác. Hai mục tiêu này khác nhau: Aggregate biểu diễn quy tắc domain; API cung cấp dữ liệu ổn định, vừa đủ và phù hợp với nhu cầu của người gọi.
+In Domain-Driven Design (DDD), an Aggregate is a business model with state, behavior, and invariants that must be protected. An API is a data exchange contract between the application and clients such as browsers, mobile apps, or partner systems. These two goals are different: the Aggregate expresses domain rules; the API provides stable, right-sized data tailored to the caller's needs.
 
-Nếu Controller trả thẳng Aggregate qua JSON, cấu trúc nội bộ của domain sẽ vô tình trở thành hợp đồng công khai. Một thay đổi trong Aggregate có thể làm đổi JSON mà client đang phụ thuộc. Các trường nội bộ có thể bị lộ, quan hệ hai chiều có thể gây vòng lặp serialize, lazy loading có thể tạo truy vấn ngoài ý muốn và client có thể gửi ngược những field mà họ không được quyền thay đổi.
+If a Controller returns an Aggregate directly as JSON, the internal structure of the domain unintentionally becomes a public contract. A change in the Aggregate can alter the JSON that clients depend on. Internal fields may leak, bidirectional relationships can cause serialization loops, lazy loading can trigger unintended queries, and clients may send back fields they are not authorized to modify.
 
-Cách thiết kế phù hợp là xác định rõ dữ liệu API cần nhận và trả, rồi tạo DTO (Data Transfer Object) tương ứng. Application Layer chuyển đổi giữa API DTO và mô hình use case/domain; Aggregate vẫn chịu trách nhiệm bảo vệ invariant. DTO không phải bản sao toàn bộ Entity. Nó là hình dạng dữ liệu được thiết kế cho một hợp đồng và một mục đích cụ thể.
+The proper design is to explicitly define the data the API needs to accept and return, and create corresponding DTOs (Data Transfer Objects). The Application Layer converts between API DTOs and use-case/domain models; the Aggregate remains responsible for protecting invariants. A DTO is not a copy of the entire Entity. It is a data shape designed for a specific contract and purpose.
 
-Bài viết dùng API đặt hàng để giải thích vì sao không nên serialize trực tiếp Aggregate, cách thiết kế request/response DTO, cách ánh xạ dữ liệu và những điểm cần kiểm tra về bảo mật, hiệu năng, versioning và ranh giới Bounded Context.
+This article uses an ordering API to explain why Aggregates should not be serialized directly, how to design request/response DTOs, how to map data, and what to check regarding security, performance, versioning, and Bounded Context boundaries.
 
-## 1. Aggregate và JSON phục vụ hai mục tiêu khác nhau
+## 1. Aggregates and JSON Serve Two Different Goals
 
-Aggregate là một ranh giới nhất quán trong mô hình domain. Nó nhóm các đối tượng cần được bảo vệ bởi một Aggregate Root. API JSON là định dạng truyền dữ liệu qua một ranh giới giao tiếp.
+An Aggregate is a consistency boundary in the domain model. It groups objects that need to be protected by an Aggregate Root. API JSON is a format for transmitting data across a communication boundary.
 
-Một Aggregate Order có thể chứa:
+An `Order` Aggregate might contain:
 
-- OrderId và trạng thái đơn.
-- CustomerId của người đặt.
-- Các OrderLine và giá tại thời điểm đặt.
-- Địa chỉ giao hàng.
-- Các Domain Event đang chờ được xử lý.
-- Những quy tắc và phương thức dùng để đặt, hủy hoặc thay đổi đơn.
+- `OrderId` and order status.
+- `CustomerId` of the buyer.
+- `OrderLine` items and prices at the time of ordering.
+- Delivery address.
+- Pending Domain Events awaiting processing.
+- Rules and methods used to place, cancel, or modify the order.
 
-Một API trả thông tin đơn hàng cho người mua có thể chỉ cần:
+An API returning order details to a buyer might only need:
 
-- Mã đơn và trạng thái hiển thị.
-- Ngày tạo đơn.
-- Danh sách dòng hàng với tên, số lượng và đơn giá.
-- Tổng tiền.
-- Địa chỉ giao hàng đã chọn.
+- Order number and display status.
+- Order creation date.
+- List of order lines with product name, quantity, and unit price.
+- Total amount.
+- Selected delivery address.
 
-API này không cần phơi bày toàn bộ hành vi, object reference, thông tin nội bộ hoặc trạng thái kỹ thuật của Aggregate.
+This API does not need to expose all behavior, object references, internal information, or technical state of the Aggregate.
 
-### 1.1. Aggregate là mô hình hành vi, DTO là hợp đồng dữ liệu
+### 1.1. An Aggregate Is a Behavioral Model; a DTO Is a Data Contract
 
-| Tiêu chí | Aggregate / Domain Model | API DTO |
+| Criterion | Aggregate / Domain Model | API DTO |
 |---|---|---|
-| Mục tiêu | Bảo vệ quy tắc và trạng thái nghiệp vụ | Trao đổi dữ liệu qua API |
-| Cấu trúc | Theo khái niệm và invariant domain | Theo nhu cầu của từng endpoint/use case |
-| Hành vi | Có phương thức domain | Thường chỉ mang dữ liệu |
-| Danh tính | Entity và Aggregate Root có identity | Có thể chứa ID để tham chiếu |
-| Quan hệ | Có thể chứa Entity con và Value Object | Chỉ thể hiện dữ liệu cần gửi |
-| Thay đổi | Theo quy tắc domain | Theo version và compatibility của API |
-| Quyền truy cập | Được kiểm soát qua hành vi domain | Chỉ công khai field được phép |
+| Goal | Protect business rules and state | Exchange data over an API |
+| Structure | Based on domain concepts and invariants | Based on the needs of each endpoint/use case |
+| Behavior | Has domain methods | Usually carries only data |
+| Identity | Entities and Aggregate Roots have identity | May contain IDs for reference |
+| Relationships | May contain child Entities and Value Objects | Represents only the data that needs to be sent |
+| Change drivers | Follows domain rules | Follows API versions and compatibility |
+| Access control | Controlled via domain behavior | Exposes only permitted fields |
 
-DTO thường không có hành vi nghiệp vụ. Nó không nên trở thành nơi thay thế Aggregate để kiểm tra các invariant quan trọng.
+A DTO generally has no business behavior. It should not become a substitute for the Aggregate in checking critical invariants.
 
-### 1.2. Không có quy tắc một Entity tương ứng một DTO
+### 1.2. There Is No One-Entity-to-One-DTO Rule
 
-Một Aggregate có thể phục vụ nhiều API khác nhau:
+One Aggregate can serve many different APIs:
 
-- Chi tiết đơn hàng cho người mua.
-- Danh sách đơn hàng cho nhân viên vận hành.
-- Thông tin đơn hàng rút gọn cho màn hình dashboard.
-- Payload tích hợp cho hệ thống vận chuyển.
+- Order details for the buyer.
+- Order list for operations staff.
+- Compact order summary for a dashboard screen.
+- Integration payload for a shipping system.
 
-Mỗi nhu cầu có thể cần một DTO khác nhau. Ngược lại, một response DTO có thể tổng hợp dữ liệu từ nhiều Aggregate hoặc Read Model.
+Each need may require a different DTO. Conversely, a single response DTO may aggregate data from multiple Aggregates or Read Models.
 
-Vì vậy, không nên tạo DTO chỉ bằng cách sao chép mọi field của Entity rồi đổi hậu tố thành Dto. Hãy bắt đầu từ câu hỏi: client cần biết điều gì để thực hiện công việc của nó?
+Therefore, do not create DTOs simply by copying every field of an Entity and changing the suffix to `Dto`. Start by asking: what does the client need to know to do its job?
 
-## 2. Rủi ro khi trả trực tiếp Aggregate qua JSON
+## 2. Risks of Returning Aggregates Directly as JSON
 
-Serialize một object graph domain thành JSON có vẻ nhanh lúc đầu, nhưng thường tạo ra các vấn đề khó kiểm soát khi ứng dụng phát triển.
+Serializing a domain object graph to JSON may seem fast at first, but it typically creates hard-to-control problems as the application grows.
 
-### 2.1. Làm lộ dữ liệu nội bộ
+### 2.1. Exposing Internal Data
 
-Aggregate có thể chứa thông tin không dành cho client:
+An Aggregate may hold information not intended for clients:
 
-- Ghi chú nội bộ của nhân viên.
-- Chi tiết đánh giá rủi ro hoặc lý do từ chối.
-- Giá vốn, biên lợi nhuận hoặc thông tin nhà cung cấp.
-- Dữ liệu định danh hoặc thông tin nhạy cảm.
-- Cờ kỹ thuật, version persistence hoặc trạng thái xử lý nội bộ.
-- Domain Event chưa được công bố.
+- Internal staff notes.
+- Risk assessment details or rejection reasons.
+- Cost price, profit margin, or supplier details.
+- Identifiers or sensitive information.
+- Technical flags, persistence versions, or internal processing states.
+- Unpublished Domain Events.
 
-Nếu serialize toàn bộ object, chỉ cần thêm một field vào Aggregate cũng có thể khiến dữ liệu đó xuất hiện trong API mà không có chủ ý.
+If the entire object is serialized, merely adding a field to an Aggregate can cause that data to appear in the API unintentionally.
 
-Ví dụ, Order có thể chứa field `internalNote` dành riêng cho bộ phận vận hành. Nếu response trả trực tiếp Order, người mua có thể nhìn thấy ghi chú này sau một thay đổi mapping hoặc cấu hình serializer.
+For example, `Order` may contain an `internalNote` field meant only for operations. If the response returns `Order` directly, buyers could see this note after a mapping change or serializer configuration update.
 
-DTO tạo allowlist rõ ràng: chỉ field được khai báo mới được đưa ra hợp đồng.
+A DTO creates an explicit allowlist: only declared fields are exposed in the contract.
 
-### 2.2. Lộ cấu trúc nội bộ và làm client phụ thuộc domain model
+### 2.2. Exposing Internal Structure and Coupling Clients to the Domain Model
 
-Giả sử domain đổi cách biểu diễn địa chỉ từ bốn field riêng thành một Value Object `PostalAddress`. Nếu JSON được tạo trực tiếp từ Aggregate, cấu trúc response có thể đổi theo:
+Suppose the domain changes how it represents an address from four separate fields to a `PostalAddress` Value Object. If JSON is generated directly from the Aggregate, the response structure may change accordingly:
 
 ```json
 {
@@ -93,22 +93,22 @@ Giả sử domain đổi cách biểu diễn địa chỉ từ bốn field riên
 }
 ```
 
-Sau khi refactor domain, serializer có thể tạo một cấu trúc khác dù ý nghĩa API không đổi. Client phải sửa theo cấu trúc nội bộ mà họ không cần biết.
+After refactoring the domain, the serializer may produce a different structure even though the API meaning has not changed. Clients must adjust to an internal structure they have no need to know about.
 
-Nếu response DTO được định nghĩa độc lập, domain có thể thay đổi cách tổ chức mà API vẫn giữ hợp đồng cũ.
+If the response DTO is defined independently, the domain can reorganize itself while the API preserves the old contract.
 
-### 2.3. Vòng lặp tham chiếu khi serialize object graph
+### 2.3. Circular References When Serializing Object Graphs
 
-Mô hình đối tượng có thể có quan hệ hai chiều:
+An object model may have bidirectional relationships:
 
-- Order tham chiếu Customer.
-- Customer giữ danh sách Order.
-- Order chứa OrderLine.
-- OrderLine tham chiếu lại Order.
+- `Order` references `Customer`.
+- `Customer` holds a list of `Order`s.
+- `Order` contains `OrderLine`s.
+- `OrderLine` references back to `Order`.
 
-Serializer đi theo các tham chiếu này có thể lặp vô hạn hoặc phát sinh JSON lồng sâu ngoài dự kiến.
+A serializer following these references may loop infinitely or produce unexpectedly deep nested JSON.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 class Order {
@@ -120,41 +120,41 @@ class Customer {
 }
 ```
 
-Nếu serializer lần theo `order.customer.orders[0].customer...`, nó có thể gặp vòng lặp. Một số thư viện có annotation để bỏ qua hoặc xử lý tham chiếu, nhưng đó là cách xử lý ở tầng serialization. Thiết kế DTO cho phép chỉ biểu diễn quan hệ cần thiết, thường bằng ID hoặc dữ liệu tóm tắt.
+If the serializer follows `order.customer.orders[0].customer...`, it can hit a cycle. Some libraries have annotations to ignore or handle references, but that treats the symptom at the serialization layer. Designing DTOs allows representing only the needed relationships, typically via IDs or summary data.
 
-### 2.4. Lazy loading và truy vấn ngoài ý muốn
+### 2.4. Lazy Loading and Unintended Queries
 
-ORM có thể tải quan hệ khi serializer đọc getter. Một response tưởng như chỉ cần một truy vấn có thể kích hoạt nhiều truy vấn bổ sung:
+An ORM may load relationships when the serializer invokes getters. A response that appears to need only one query can trigger many additional queries:
 
-- Đọc Order.
-- Đọc Customer.
-- Đọc từng OrderLine.
-- Đọc Product cho từng dòng.
-- Đọc Payment hoặc Shipment cho từng đơn.
+- Load `Order`.
+- Load `Customer`.
+- Load each `OrderLine`.
+- Load `Product` for each line.
+- Load `Payment` or `Shipment` for each order.
 
-Điều này dễ tạo N+1 query, tăng thời gian phản hồi hoặc phát sinh lỗi lazy initialization khi persistence context đã đóng.
+This easily causes N+1 queries, increases response latency, or raises lazy initialization exceptions once the persistence context is closed.
 
-DTO giúp xác định dữ liệu cần truy vấn. Query có thể dùng projection, fetch plan hoặc Read Model phù hợp thay vì serialize một object graph không giới hạn.
+DTOs help define exactly what data needs to be queried. Queries can use projections, fetch plans, or appropriate Read Models instead of serializing an unbounded object graph.
 
-### 2.5. Client có thể phụ thuộc vào những field không ổn định
+### 2.5. Clients May Depend on Unstable Fields
 
-Nếu API trả toàn bộ Aggregate, client có thể bắt đầu sử dụng bất kỳ field nào xuất hiện trong JSON. Sau đó, một field vốn chỉ phục vụ nội bộ trở thành phụ thuộc ngầm của client.
+If an API returns the entire Aggregate, clients may start using any field that appears in the JSON. Later, a field originally meant only for internal use becomes an implicit client dependency.
 
-Khi cần đổi tên, xóa hoặc đổi kiểu field, đội phát triển phải cân nhắc compatibility với nhiều client. Hợp đồng API cần được thiết kế và version hóa có chủ ý, không nên phát sinh tự động từ cấu trúc domain.
+When needing to rename, delete, or change a field's type, the team must consider compatibility with multiple clients. API contracts must be intentionally designed and versioned, not auto-generated from domain structure.
 
-### 2.6. Nguy cơ mass assignment khi nhận JSON trực tiếp
+### 2.6. Mass Assignment Risks When Receiving JSON Directly
 
-Rủi ro không chỉ xuất hiện khi trả response. Nếu Controller nhận JSON rồi deserialize trực tiếp vào Aggregate, client có thể gửi các field mà họ không được phép thay đổi.
+The risk does not occur only when returning responses. If a Controller receives JSON and deserializes it directly into an Aggregate, clients can send fields they are not allowed to modify.
 
-Ví dụ, request của người mua có thể chứa `status`, `totalAmount`, `approvedBy` hoặc `paymentState`. Nếu object binding cho phép gán các field đó, client có thể cố thay đổi trạng thái hoặc giá trị do server kiểm soát.
+For instance, a buyer's request might include `status`, `totalAmount`, `approvedBy`, or `paymentState`. If object binding permits setting those fields, the client can attempt to alter server-controlled states or values.
 
-Request DTO giới hạn rõ những dữ liệu client được gửi. Aggregate vẫn tự kiểm tra và thực hiện hành vi hợp lệ.
+Request DTOs clearly restrict the data clients may send. The Aggregate still validates and executes valid behavior on its own.
 
-## 3. Thiết kế Request DTO theo hành động của API
+## 3. Designing Request DTOs by API Action
 
-Request DTO biểu diễn dữ liệu đầu vào của một endpoint hoặc use case. Nó chỉ nên chứa những thông tin mà client được phép cung cấp cho hành động đó.
+A Request DTO represents the input data of an endpoint or use case. It should contain only the information the client is allowed to supply for that action.
 
-Ví dụ, API yêu cầu đặt một đơn đã được tạo ở trạng thái Draft có thể chỉ nhận mã đơn:
+For example, an API requesting to place an order already created in Draft status might only accept the order ID:
 
 ```java
 public record PlaceOrderRequest(
@@ -162,7 +162,7 @@ public record PlaceOrderRequest(
 ) {}
 ```
 
-Controller chuyển request DTO thành Command:
+The Controller converts the request DTO into a Command:
 
 ```java
 @RestController
@@ -192,41 +192,41 @@ public class OrderController {
 }
 ```
 
-Trong ví dụ này, client không được gửi trạng thái mới. Hành động `place` được biểu diễn bằng endpoint và use case; Aggregate quyết định chuyển trạng thái có hợp lệ hay không.
+In this example, the client cannot send a new status. The `place` action is expressed by the endpoint and use case; the Aggregate decides whether the state transition is valid.
 
-### 3.1. Tách request theo từng use case
+### 3.1. Separate Requests by Use Case
 
-Không nên dùng một `OrderRequest` lớn cho mọi hành động như tạo đơn, sửa địa chỉ, đặt đơn và hủy đơn.
+Do not use one large `OrderRequest` for every action such as creating an order, editing an address, placing an order, and cancelling an order.
 
-Mỗi hành động có dữ liệu đầu vào khác nhau:
+Each action has different input data:
 
-| Use case | Request DTO có thể chứa |
+| Use Case | Request DTO May Contain |
 |---|---|
-| Tạo đơn nháp | Danh sách sản phẩm, số lượng, địa chỉ giao hàng |
-| Thay đổi số lượng | Order ID, Line ID, số lượng mới |
-| Đổi địa chỉ giao hàng | Order ID, địa chỉ mới |
-| Đặt đơn | Order ID hoặc thông tin xác nhận cần thiết |
-| Hủy đơn | Order ID, lý do hủy do người dùng cung cấp nếu được phép |
+| Create draft order | List of products, quantities, delivery address |
+| Change quantity | Order ID, Line ID, new quantity |
+| Change delivery address | Order ID, new address |
+| Place order | Order ID or required confirmation details |
+| Cancel order | Order ID, user-provided cancellation reason if allowed |
 
-Tách DTO giúp giới hạn dữ liệu được phép thay đổi và làm rõ ý nghĩa của từng endpoint.
+Separating DTOs restricts modifiable data and clarifies the meaning of each endpoint.
 
-### 3.2. Không nhận các field do server kiểm soát
+### 3.2. Do Not Accept Server-Controlled Fields
 
-Những field sau thường do server hoặc domain quyết định:
+The following fields are typically decided by the server or domain:
 
-- ID được sinh theo chính sách hệ thống.
-- Trạng thái Order.
-- Tổng tiền và số tiền giảm giá.
-- Người phê duyệt.
-- Thời điểm tạo hoặc hoàn tất.
-- Version persistence.
-- Trạng thái thanh toán được xác nhận từ Payment Context.
+- IDs generated according to system policy.
+- Order status.
+- Total amount and discount amount.
+- Approver.
+- Creation or completion timestamp.
+- Persistence version.
+- Payment status confirmed from the Payment Context.
 
-Nếu client cần đề xuất một giá trị, hãy đặt tên và kiểm tra nó như một input nghiệp vụ cụ thể. Ví dụ, `requestedDeliveryDate` có thể là yêu cầu của khách; `confirmedDeliveryDate` là kết quả được hệ thống xác nhận. Không nên dùng một field chung cho cả hai ý nghĩa.
+If the client needs to propose a value, name and validate it as a specific business input. For example, `requestedDeliveryDate` can be a customer request; `confirmedDeliveryDate` is the outcome confirmed by the system. Do not use a single field for both meanings.
 
-### 3.3. Validation ở DTO không thay thế invariant domain
+### 3.3. DTO Validation Does Not Replace Domain Invariants
 
-Request DTO có thể dùng Bean Validation để kiểm tra cấu trúc:
+A Request DTO can use Bean Validation to check structure:
 
 ```java
 public record ChangeQuantityRequest(
@@ -235,20 +235,20 @@ public record ChangeQuantityRequest(
 ) {}
 ```
 
-Validation này giúp từ chối request thiếu ID hoặc số lượng không hợp lệ trước khi vào use case. Tuy nhiên, nó không thay thế các quy tắc như:
+This validation rejects requests missing an ID or having an invalid quantity before entering the use case. However, it does not replace rules such as:
 
-- Đơn đã đặt thì không được sửa số lượng.
-- Dòng hàng phải thuộc đúng Order.
-- Người gọi phải có quyền sửa đơn.
-- Số lượng mới không được vượt hạn mức mua.
+- A placed order cannot have its quantity modified.
+- The line item must belong to that exact Order.
+- The caller must have permission to modify the order.
+- The new quantity must not exceed purchase limits.
 
-Những điều kiện phụ thuộc trạng thái và ngữ cảnh nghiệp vụ cần được kiểm tra trong Application/Domain theo đúng trách nhiệm. Aggregate phải bảo vệ invariant mà mọi đường gọi đều cần tuân thủ.
+Conditions that depend on state and business context must be checked in Application/Domain according to responsibility. The Aggregate must protect invariants that every call path must obey.
 
-## 4. Thiết kế Response DTO theo nhu cầu người gọi
+## 4. Designing Response DTOs Around Caller Needs
 
-Response DTO định nghĩa dữ liệu API sẽ công khai. Nó nên chứa đúng thông tin cần thiết cho client, với tên field và kiểu dữ liệu ổn định.
+A Response DTO defines the data the API will expose. It should contain exactly the information the client needs, with stable field names and data types.
 
-Ví dụ, người mua xem chi tiết đơn:
+For example, a buyer viewing order details:
 
 ```java
 public record OrderDetailResponse(
@@ -282,11 +282,11 @@ public record MoneyResponse(
 ) {}
 ```
 
-DTO này không cần chứa phương thức `place()`, collection các Aggregate khác hoặc toàn bộ dữ liệu của Customer. Nó chỉ mô tả phần thông tin người mua cần hiển thị.
+This DTO does not need to contain the `place()` method, collections of other Aggregates, or all of the `Customer`'s data. It describes only the information the buyer needs to display.
 
-### 4.1. Dùng DTO khác nhau cho các góc nhìn khác nhau
+### 4.1. Use Different DTOs for Different Views
 
-Một danh sách đơn hàng thường không cần toàn bộ chi tiết:
+An order list usually does not need full details:
 
 ```java
 public record OrderSummaryResponse(
@@ -299,7 +299,7 @@ public record OrderSummaryResponse(
 ) {}
 ```
 
-Màn hình quản trị có thể cần thêm thông tin vận hành:
+An admin screen may need additional operational information:
 
 ```java
 public record OrderOperationsResponse(
@@ -312,13 +312,13 @@ public record OrderOperationsResponse(
 ) {}
 ```
 
-Ba response có thể lấy dữ liệu từ cùng Aggregate hoặc các Read Model khác nhau. Việc chúng khác nhau là bình thường vì người mua, nhân viên vận hành và dashboard có mục tiêu khác nhau.
+The three responses may draw data from the same Aggregate or from different Read Models. Having them differ is normal because buyers, operations staff, and dashboards have different goals.
 
-### 4.2. DTO có thể tổng hợp dữ liệu từ nhiều Aggregate
+### 4.2. DTOs Can Aggregate Data from Multiple Aggregates
 
-Một response dashboard có thể kết hợp Order, Payment và Shipment. Không cần tạo một Aggregate khổng lồ chỉ để trả về một JSON có đầy đủ các phần đó.
+A dashboard response may combine `Order`, `Payment`, and `Shipment`. There is no need to create one giant Aggregate just to return a JSON payload containing all those parts.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderTrackingResponse(
@@ -335,13 +335,13 @@ public record ShipmentTrackingResponse(
 ) {}
 ```
 
-Application Query Service có thể lấy dữ liệu từ các nguồn tương ứng và dựng response. DTO phản ánh góc nhìn truy vấn, còn mỗi Aggregate vẫn giữ quyền quản lý trạng thái của mình.
+An Application Query Service can fetch data from the respective sources and build the response. The DTO reflects a query view, while each Aggregate retains authority over its own state.
 
-### 4.3. Không đưa Entity hoặc Aggregate con vào DTO
+### 4.3. Do Not Include Child Entities or Aggregates Inside DTOs
 
-Một response không nên chứa trực tiếp `Customer`, `Product`, `OrderLine` hoặc một class domain khác. Hãy chuyển chúng thành DTO hoặc kiểu dữ liệu đơn giản phù hợp.
+A response should not directly contain `Customer`, `Product`, `OrderLine`, or another domain class. Convert them into DTOs or appropriate simple data types.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```java
 public record BadOrderResponse(
@@ -350,7 +350,7 @@ public record BadOrderResponse(
 ) {}
 ```
 
-Hãy tạo response chỉ gồm dữ liệu cần công khai:
+Create a response consisting only of the data to expose:
 
 ```java
 public record OrderDetailResponse(
@@ -361,11 +361,11 @@ public record OrderDetailResponse(
 ) {}
 ```
 
-Cách này ngăn domain object bị serialize đệ quy và tránh để API phụ thuộc trực tiếp vào class nội bộ.
+This prevents domain objects from being recursively serialized and prevents the API from coupling directly to internal classes.
 
-## 5. Luồng chuyển đổi giữa API DTO, Command và Aggregate
+## 5. Conversion Flow Between API DTO, Command, and Aggregate
 
-Một kiến trúc phổ biến có thể tổ chức theo luồng:
+A common architecture can be organized along this flow:
 
 ```mermaid
 flowchart LR
@@ -380,52 +380,52 @@ flowchart LR
     O --> S["JSON response"]
 ```
 
-Mỗi bước có trách nhiệm riêng:
+Each step has its own responsibility:
 
-- Request DTO biểu diễn hợp đồng đầu vào.
-- Mapper chuyển kiểu giao thức thành kiểu ứng dụng/domain.
-- Command diễn đạt ý định use case.
-- Application Service điều phối.
-- Aggregate và Domain Service thực hiện quy tắc.
-- Result hoặc Read Model mang dữ liệu cần trả.
-- Response DTO biểu diễn hợp đồng đầu ra.
+- Request DTO represents the input contract.
+- Mapper converts protocol types to application/domain types.
+- Command expresses the use-case intent.
+- Application Service orchestrates.
+- Aggregate and Domain Service execute rules.
+- Result or Read Model carries the data to return.
+- Response DTO represents the output contract.
 
-Không phải ứng dụng nào cũng cần một class riêng cho từng mũi tên. Với use case đơn giản, Controller có thể chuyển đổi trực tiếp vài field. Khi mapping phức tạp hoặc được dùng nhiều nơi, hãy tách mapper để giữ trách nhiệm rõ ràng.
+Not every application needs a separate class for every arrow. For a simple use case, the Controller can convert a few fields directly. When mapping is complex or reused in multiple places, extract a mapper to keep responsibilities clear.
 
-### 5.1. Controller không nên trở thành nơi chứa logic domain
+### 5.1. Controllers Should Not Hold Domain Logic
 
-Controller thường chịu trách nhiệm:
+A Controller is typically responsible for:
 
-- Nhận HTTP request.
-- Chuyển đổi path/query/body thành input model.
-- Gọi use case.
-- Chuyển kết quả thành HTTP status và response DTO.
+- Receiving the HTTP request.
+- Converting path/query/body into an input model.
+- Invoking the use case.
+- Converting the result into an HTTP status and response DTO.
 
-Controller không nên tự tính tổng tiền, thay trạng thái Aggregate hoặc truy cập field nội bộ để quyết định nghiệp vụ.
+A Controller should not calculate totals on its own, mutate Aggregate state, or inspect internal fields to make business decisions.
 
-### 5.2. Application Layer không nhất thiết phải biết HTTP DTO
+### 5.2. The Application Layer Does Not Have to Know About HTTP DTOs
 
-Một cách tách rõ là Controller chuyển `PlaceOrderRequest` thành `PlaceOrderCommand`, rồi use case trả `PlaceOrderResult`. Response mapper chuyển kết quả đó thành `PlaceOrderResponse`.
+A clean separation is for the Controller to convert `PlaceOrderRequest` into `PlaceOrderCommand`, and for the use case to return `PlaceOrderResult`. A response mapper converts that result into `PlaceOrderResponse`.
 
-Như vậy, Application Layer không cần phụ thuộc vào annotation Jackson, `ResponseEntity` hoặc cấu trúc JSON. Cùng use case có thể được gọi từ REST Controller, message handler hoặc CLI.
+Thus, the Application Layer does not need to depend on Jackson annotations, `ResponseEntity`, or JSON structure. The same use case can be called from a REST Controller, a message handler, or a CLI.
 
-Trong ứng dụng nhỏ, có thể dùng cùng một record cho Command và input DTO nếu nó không làm Application phụ thuộc vào giao thức. Khi API và use case có nhu cầu khác nhau, hãy tách chúng.
+In small applications, the same record can be used for both the Command and input DTO if it does not couple Application to the protocol. When the API and use case have diverging needs, separate them.
 
-### 5.3. Không ánh xạ máy móc mọi field
+### 5.3. Do Not Mechanically Map Every Field
 
-Mapper cần chuyển đổi có chủ đích:
+Mappers must convert intentionally:
 
-- ID dạng chuỗi của API thành `OrderId`.
-- Chuỗi tiền tệ thành `Currency` đã được xác thực.
-- Giá trị số lượng thành `Quantity`.
-- Domain status thành trạng thái API được công bố.
-- Value Object địa chỉ thành cấu trúc response ổn định.
+- String API IDs into `OrderId`.
+- Currency strings into a validated `Currency`.
+- Quantity values into `Quantity`.
+- Domain status into the published API status.
+- Address Value Objects into a stable response structure.
 
-Không nên dùng reflection mapper để tự động sao chép tất cả field giữa Aggregate và DTO mà không có allowlist. Mapping tường minh giúp reviewer nhận ra dữ liệu nào đang được công khai hoặc nhận từ client.
+Do not use reflection mappers to automatically copy all fields between an Aggregate and a DTO without an allowlist. Explicit mapping helps reviewers see which data is being exposed or accepted from clients.
 
-## 6. Ví dụ Java: tạo đơn từ Request DTO đến Aggregate
+## 6. Java Example: Creating an Order from Request DTO to Aggregate
 
-Giả sử người mua tạo một đơn nháp với các sản phẩm và địa chỉ giao hàng.
+Suppose a buyer creates a draft order with products and a delivery address.
 
 ### 6.1. Request DTO
 
@@ -448,9 +448,9 @@ public record AddressRequest(
 ) {}
 ```
 
-Request chỉ nhận mã sản phẩm, số lượng và địa chỉ khách cung cấp. Client không gửi Order ID, giá bán được xác nhận hoặc trạng thái thanh toán.
+The request accepts only the product codes, quantities, and address supplied by the customer. The client does not send an Order ID, confirmed selling price, or payment status.
 
-### 6.2. Command và kiểu dữ liệu ứng dụng
+### 6.2. Command and Application Data Types
 
 ```java
 public record CreateOrderCommand(
@@ -464,9 +464,9 @@ public record RequestedOrderLine(
 ) {}
 ```
 
-Command sử dụng kiểu có ý nghĩa trong ứng dụng/domain. Nó không mang annotation HTTP hoặc Jackson.
+The Command uses types meaningful in the application/domain. It carries no HTTP or Jackson annotations.
 
-### 6.3. Mapper từ Request sang Command
+### 6.3. Mapper from Request to Command
 
 ```java
 @Component
@@ -493,7 +493,7 @@ public class CreateOrderRequestMapper {
 }
 ```
 
-Trong thực tế, constructor của Value Object nên kiểm tra và chuẩn hóa dữ liệu theo quy tắc domain. Mapper có thể chuyển đổi lỗi định dạng thành lỗi đầu vào phù hợp.
+In practice, Value Object constructors should validate and normalize data according to domain rules. The mapper can translate format errors into appropriate input errors.
 
 ### 6.4. Application Use Case
 
@@ -538,9 +538,9 @@ public final class CreateOrderUseCase {
 }
 ```
 
-Use case tải thông tin sản phẩm qua port phù hợp, tạo các dòng hàng theo giá hiện tại và yêu cầu Order factory tạo Aggregate hợp lệ. Giá được xác định từ nguồn có thẩm quyền của hệ thống, không tin giá client gửi lên.
+The use case loads product information via an appropriate port, creates order lines using current prices, and asks the `Order` factory to create a valid Aggregate. Prices are determined from an authoritative system source rather than trusting prices sent by the client.
 
-Đây là ví dụ minh họa. Một hệ thống thực tế cần xử lý số lượng tồn kho, giá có hiệu lực, khuyến mãi, thuế, transaction và idempotency theo quy trình nghiệp vụ. Nếu tạo đơn nháp không cần giữ giá cố định, có thể chọn thời điểm định giá khác; điều đó phải được xác nhận bằng quy tắc domain.
+This is an illustrative example. A production system must handle stock levels, effective pricing, promotions, taxes, transactions, and idempotency per business workflow. If creating a draft order does not require locking in prices, a different pricing moment can be chosen; that choice must be affirmed by domain rules.
 
 ### 6.5. Response DTO
 
@@ -556,7 +556,7 @@ public record OrderCreatedResult(
 ) {}
 ```
 
-Controller ánh xạ kết quả:
+Controller maps the result:
 
 ```java
 @PostMapping
@@ -575,15 +575,15 @@ public ResponseEntity<CreateOrderResponse> create(
 }
 ```
 
-Trong thiết kế đầy đủ, trạng thái trả về đến từ kết quả use case thay vì hard-code. Ví dụ đã rút gọn để thể hiện ranh giới giữa request, command, domain và response.
+In a complete design, the returned status comes from the use-case result rather than being hard-coded. The example is simplified to illustrate the boundary between request, command, domain, and response.
 
-## 7. DTO cho cập nhật: tránh biến request thành lệnh ghi toàn bộ object
+## 7. DTOs for Updates: Avoid Turning Requests into Full-Object Overwrites
 
-Một lỗi thường gặp là tạo endpoint `PUT /orders/{id}` nhận toàn bộ Order JSON, rồi ánh xạ ngược thành Aggregate. Cách này dễ khiến client ghi đè các field không liên quan hoặc gửi trạng thái không hợp lệ.
+A common mistake is creating a `PUT /orders/{id}` endpoint that accepts the entire Order JSON and maps it back into an Aggregate. This easily lets clients overwrite unrelated fields or send invalid states.
 
-### 7.1. Dùng request theo hành động
+### 7.1. Use Action-Based Requests
 
-Ví dụ, đổi số lượng một dòng hàng:
+For example, changing an order line's quantity:
 
 ```java
 public record ChangeOrderLineQuantityRequest(
@@ -592,7 +592,7 @@ public record ChangeOrderLineQuantityRequest(
 ) {}
 ```
 
-Use case có thể thực hiện:
+The use case can execute:
 
 ```java
 public void handle(
@@ -611,86 +611,86 @@ public void handle(
 }
 ```
 
-Aggregate kiểm tra trạng thái đơn, xác minh dòng hàng thuộc chính đơn đó và áp dụng quy tắc thay đổi số lượng.
+The Aggregate checks the order status, verifies that the line belongs to that order, and applies the quantity change rules.
 
-### 7.2. Phân biệt PUT và PATCH ở mức hợp đồng
+### 7.2. Distinguishing PUT and PATCH at the Contract Level
 
-- PUT thường biểu diễn thay thế representation của một tài nguyên theo contract đã định nghĩa.
-- PATCH biểu diễn thay đổi một phần.
-- Command endpoint có thể diễn đạt hành động rõ ràng như `/place`, `/cancel` hoặc `/change-quantity`.
+- `PUT` generally represents replacing a resource's representation according to a defined contract.
+- `PATCH` represents a partial modification.
+- Command endpoints can express actions explicitly, such as `/place`, `/cancel`, or `/change-quantity`.
 
-Dù dùng HTTP method nào, không nên cho phép client sửa các field domain mà họ không có quyền. Cần xác định semantics của request và xử lý rõ field bị thiếu, field null hoặc field không được phép.
+Regardless of the HTTP method used, clients should not be allowed to modify domain fields they lack authority over. Request semantics must be defined, with missing fields, `null` fields, and disallowed fields handled explicitly.
 
-### 7.3. Không dùng DTO như một Aggregate có thể deserialize
+### 7.3. Do Not Use a DTO as a Deserializable Aggregate
 
-Một request chứa toàn bộ `OrderDetailResponse` rồi ánh xạ thành Order có thể tạo ra nhiều vấn đề:
+A request accepting an entire `OrderDetailResponse` and mapping it into `Order` can create several problems:
 
-- Client có thể sửa `status`, `total`, `customerId` hoặc dữ liệu kiểm toán.
-- Dữ liệu cũ có thể ghi đè thay đổi mới.
-- Field không được gửi có thể bị gán null hoặc giá trị mặc định.
-- Quy tắc chuyển trạng thái bị bỏ qua.
-- Các thành phần thuộc Aggregate khác có thể bị cập nhật ngoài quyền sở hữu.
+- Clients can modify `status`, `total`, `customerId`, or audit data.
+- Stale data can overwrite newer changes.
+- Omitted fields can be set to `null` or default values.
+- State transition rules are bypassed.
+- Other parts of the Aggregate can be updated outside ownership rules.
 
-Request DTO nên biểu diễn ý định và dữ liệu đầu vào được phép; use case tải Aggregate hiện tại rồi yêu cầu hành vi cụ thể.
+Request DTOs should express intent and permitted input data; the use case loads the current Aggregate and invokes specific behavior.
 
-## 8. DTO và bảo mật API
+## 8. DTOs and API Security
 
-DTO là một lớp bảo vệ quan trọng, nhưng không thay thế authorization hoặc validation.
+DTOs are an important protective layer, but they do not replace authorization or validation.
 
-### 8.1. Chỉ công khai field được phép
+### 8.1. Expose Only Permitted Fields
 
-Response DTO cần được xem như allowlist. Trước khi thêm field, hãy hỏi:
+Response DTOs should be treated as an allowlist. Before adding a field, ask:
 
-- Người gọi có quyền xem dữ liệu này không?
-- Dữ liệu có chứa thông tin cá nhân hoặc nội bộ không?
-- Field có cần thiết cho use case hiện tại không?
-- Giá trị có thể được suy ra hoặc khai thác để lộ thông tin khác không?
+- Is the caller authorized to view this data?
+- Does the data contain personal or internal information?
+- Is the field necessary for the current use case?
+- Could the value be inferred or exploited to leak other information?
 
-Một API quản trị và API cho khách hàng có thể dùng response DTO khác nhau dù cùng đọc một Aggregate.
+An admin API and a customer API may use different response DTOs even when reading the same Aggregate.
 
-### 8.2. Không tin dữ liệu do client gửi
+### 8.2. Do Not Trust Client-Supplied Data
 
-Client có thể sửa JSON bằng DevTools hoặc gọi API trực tiếp. Không tin các field như:
+Clients can edit JSON using DevTools or call the API directly. Do not trust fields such as:
 
-- `customerId` nếu danh tính khách hàng phải lấy từ security context.
-- `unitPrice` nếu giá do Product Catalog hoặc Pricing quyết định.
-- `discountAmount` nếu giảm giá do policy xác định.
-- `paymentStatus` nếu Payment Context là nguồn có thẩm quyền.
-- `approvedBy` nếu người phê duyệt phải lấy từ danh tính đã xác thực.
+- `customerId` if customer identity must come from the security context.
+- `unitPrice` if pricing is decided by Product Catalog or Pricing.
+- `discountAmount` if discounts are determined by policy.
+- `paymentStatus` if the Payment Context is the authoritative source.
+- `approvedBy` if the approver must come from the authenticated identity.
 
-Nếu client được phép chọn một đối tượng liên quan, hãy xác thực quyền truy cập và quan hệ của đối tượng đó trong Application/Domain.
+If a client is allowed to select a related object, verify access permissions and the relationship of that object in Application/Domain.
 
-### 8.3. DTO không thay thế authorization theo đối tượng
+### 8.3. DTOs Do Not Replace Object-Level Authorization
 
-Việc request chỉ chứa `orderId` không đảm bảo người gọi có quyền thao tác trên Order đó. Use case hoặc policy bảo mật cần xác minh người gọi có quyền thực hiện hành động.
+Simply having `orderId` in a request does not guarantee the caller has permission to operate on that Order. The use case or security policy must verify that the caller is authorized to perform the action.
 
-Tương tự, response DTO không nên được tạo chỉ bằng cách bỏ các field nhạy cảm ở Controller sau khi đã nạp toàn bộ dữ liệu không cần thiết. Query nên chỉ lấy dữ liệu mà caller được phép xem, theo chính sách truy cập.
+Similarly, a response DTO should not be built merely by stripping sensitive fields in the Controller after loading unnecessary data. Queries should fetch only data the caller is permitted to see under access policies.
 
-### 8.4. Không để lỗi nội bộ rò qua JSON
+### 8.4. Do Not Leak Internal Errors Through JSON
 
-Exception domain hoặc persistence không nên được serialize trực tiếp thành response. API nên chuyển chúng thành error DTO có cấu trúc ổn định, không phơi stack trace, SQL, tên bảng hoặc thông tin nội bộ.
+Domain or persistence exceptions should not be serialized directly into responses. The API should translate them into a structured, stable error DTO without exposing stack traces, SQL, table names, or internal details.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "type": "https://api.example.com/problems/order-state",
-  "title": "Không thể đặt đơn hàng",
+  "title": "Cannot place order",
   "status": 409,
   "code": "ORDER_INVALID_STATE",
-  "detail": "Đơn hàng hiện không ở trạng thái cho phép đặt."
+  "detail": "The order is currently not in a state that allows placement."
 }
 ```
 
-Thông báo chi tiết cần phù hợp với người gọi và chính sách bảo mật. Log nội bộ có thể giữ correlation ID và thông tin chẩn đoán cần thiết, nhưng response công khai không nên chứa dữ liệu nhạy cảm.
+Detail messages should suit the caller and security policies. Internal logs can retain correlation IDs and diagnostic info needed for troubleshooting, while public responses should omit sensitive data.
 
-## 9. DTO, hiệu năng và Read Model
+## 9. DTOs, Performance, and Read Models
 
-DTO giúp kiểm soát payload, nhưng chỉ tạo DTO không tự động làm truy vấn hiệu quả. Nếu mapper gọi getter của nhiều quan hệ lazy, vấn đề N+1 vẫn có thể xảy ra.
+DTOs help control payloads, but creating DTOs alone does not automatically make queries efficient. If a mapper invokes getters across many lazy relationships, N+1 query issues can still occur.
 
-### 9.1. Chọn dữ liệu ngay từ truy vấn
+### 9.1. Select Needed Data Directly in the Query
 
-Với trang danh sách, thường không cần tải Aggregate đầy đủ. Có thể truy vấn projection chỉ gồm field cần thiết:
+For list pages, loading the full Aggregate is usually unnecessary. You can query a projection containing only the needed fields:
 
 ```java
 public interface OrderSummaryView {
@@ -701,43 +701,43 @@ public interface OrderSummaryView {
 }
 ```
 
-Query adapter có thể ánh xạ projection thành `OrderSummaryResponse`. Đây là read path; nó không cần dựng toàn bộ Aggregate nếu không thực hiện hành vi domain.
+The query adapter can map the projection into `OrderSummaryResponse`. This is the read path; it does not need to instantiate the full Aggregate if no domain behavior is executed.
 
-### 9.2. Phân biệt write model và read model
+### 9.2. Distinguish Write Models from Read Models
 
-Write model thường tập trung bảo vệ invariant và thay đổi Aggregate. Read model có thể tối ưu cho truy vấn, tìm kiếm, tổng hợp và phân trang.
+The write model focuses on protecting invariants and mutating Aggregates. The read model can be optimized for querying, searching, aggregation, and pagination.
 
-Một response API có thể được tạo từ:
+An API response can be constructed from:
 
-- Aggregate sau khi use case thay đổi.
-- Projection từ database.
-- Read Model được cập nhật từ Domain Event.
-- Dữ liệu tổng hợp từ nhiều Bounded Context qua hợp đồng tích hợp.
+- An Aggregate after a use case modifies it.
+- A database projection.
+- A Read Model updated from Domain Events.
+- Aggregated data from multiple Bounded Contexts via integration contracts.
 
-Không cần ép tất cả API đọc qua Aggregate chỉ vì DDD sử dụng Repository cho Aggregate.
+Do not force all read APIs to go through Aggregates just because DDD uses Repositories for Aggregates.
 
-### 9.3. Không trả collection không giới hạn
+### 9.3. Do Not Return Unbounded Collections
 
-Một Aggregate có thể có hàng nghìn dòng hoặc lịch sử sự kiện. Response chi tiết không nên mặc định trả tất cả dữ liệu.
+An Aggregate may have thousands of lines or a long event history. A detail response should not return all data by default.
 
-Hãy cân nhắc:
+Consider:
 
-- Pagination cho danh sách.
-- Giới hạn số lượng phần tử.
-- Endpoint riêng cho lịch sử hoặc chi tiết mở rộng.
-- Summary DTO cho màn hình tổng quan.
-- Cursor pagination khi dữ liệu thay đổi thường xuyên.
-- Projection chỉ lấy các field cần thiết.
+- Pagination for lists.
+- Limiting item counts.
+- Separate endpoints for history or extended details.
+- Summary DTOs for overview screens.
+- Cursor pagination when data changes frequently.
+- Projections selecting only required fields.
 
-Payload nhỏ hơn giúp giảm băng thông và thời gian serialize, đồng thời tránh biến một API thành cơ chế tải toàn bộ object graph.
+Smaller payloads reduce bandwidth and serialization time, while preventing an API from turning into a mechanism that loads entire object graphs.
 
-## 10. Versioning và tính tương thích của API
+## 10. API Versioning and Compatibility
 
-API là hợp đồng giữa các hệ thống có vòng đời triển khai độc lập. Domain model có thể thay đổi thường xuyên hơn hợp đồng công khai.
+An API is a contract between systems with independent deployment lifecycles. The domain model may change more frequently than the public contract.
 
-### 10.1. Thay đổi nội bộ không nhất thiết làm đổi API
+### 10.1. Internal Changes Do Not Necessarily Change the API
 
-Ví dụ, domain đổi từ `fullName` sang Value Object `PersonName`, nhưng API vẫn trả:
+For example, the domain changes from `fullName` to a `PersonName` Value Object, yet the API still returns:
 
 ```json
 {
@@ -745,184 +745,183 @@ Ví dụ, domain đổi từ `fullName` sang Value Object `PersonName`, nhưng A
 }
 ```
 
-Mapper chuyển cấu trúc mới thành field cũ. Client không cần biết domain đã refactor.
+The mapper converts the new structure into the old field. Clients do not need to know the domain was refactored.
 
-### 10.2. Thay đổi response cần cân nhắc compatibility
+### 10.2. Response Changes Must Account for Compatibility
 
-| Thay đổi | Rủi ro với client cũ |
+| Change | Risk to Old Clients |
 |---|---|
-| Thêm field optional | Thường tương thích nếu client bỏ qua field lạ |
-| Đổi tên field | Phá vỡ client đang đọc field cũ |
-| Xóa field | Phá vỡ client đang phụ thuộc field |
-| Đổi kiểu dữ liệu | Có thể gây lỗi parse hoặc logic |
-| Đổi ý nghĩa field | Nguy hiểm vì JSON vẫn parse nhưng nghiệp vụ sai |
-| Thay cấu trúc lồng nhau | Có thể phá vỡ mapping client |
+| Add optional field | Usually compatible if clients ignore unknown fields |
+| Rename field | Breaks clients reading the old field |
+| Remove field | Breaks clients depending on the field |
+| Change data type | Can cause parse or logic errors |
+| Change field meaning | Dangerous because JSON still parses, yet business logic breaks |
+| Change nested structure | Can break client mapping |
 
-Đừng cho rằng thêm field luôn an toàn trong mọi client. Một số client hoặc schema validator có thể từ chối field không biết. Hãy tuân theo compatibility policy của API và kiểm tra consumer thực tế.
+Do not assume adding a field is always safe across all clients. Some clients or schema validators reject unknown fields. Follow the API's compatibility policy and test actual consumers.
 
-### 10.3. Không dùng domain version làm API version
+### 10.3. Do Not Use Domain Version as API Version
 
-`@Version` của JPA hoặc version của Aggregate phục vụ concurrency/persistence. Nó không phải version của hợp đồng HTTP.
+JPA's `@Version` or an Aggregate's version serves concurrency/persistence. It is not the HTTP contract version.
 
-API version có thể được quản lý qua URL, header, media type hoặc chính sách tương thích. Domain model và API contract cần có vòng đời thay đổi riêng.
+API versions can be managed via URL, header, media type, or compatibility policies. The domain model and API contract need separate evolution lifecycles.
 
-### 10.4. DTO giúp hỗ trợ nhiều phiên bản API
+### 10.4. DTOs Help Support Multiple API Versions
 
-Nếu cần hỗ trợ client cũ, có thể giữ response DTO v1 và tạo response DTO v2, cùng ánh xạ từ application result hoặc read model. Không nhất thiết duy trì hai phiên bản Aggregate.
+If older clients must be supported, you can keep a v1 response DTO and create a v2 response DTO, both mapped from the same application result or read model. There is no need to maintain two versions of the Aggregate.
 
-Điều này cho phép domain tiếp tục phát triển trong khi API migration diễn ra theo lộ trình rõ ràng.
+This allows the domain to keep evolving while API migration proceeds along a clear roadmap.
 
-## 11. DTO và Bounded Context
+## 11. DTOs and Bounded Contexts
 
-Trong DDD, cùng một khái niệm có thể có ý nghĩa khác nhau ở các Bounded Context. API DTO là một phần của hợp đồng tại ranh giới context, nên không nên dùng chung một domain class xuyên qua mọi context.
+In DDD, the same concept can have different meanings in different Bounded Contexts. An API DTO is part of the contract at a context boundary, so a single domain class should not be shared across all contexts.
 
-Ví dụ, Product có thể được mô hình hóa khác nhau:
+For example, `Product` may be modeled differently:
 
-- Product Catalog quản lý tên, mô tả, danh mục và trạng thái công bố.
-- Ordering cần ProductId, tên và giá tại thời điểm mua.
-- Inventory cần SKU, vị trí kho và số lượng.
-- Analytics cần các thuộc tính phục vụ phân tích.
+- Product Catalog manages names, descriptions, categories, and publication status.
+- Ordering needs `ProductId`, name, and price at the time of purchase.
+- Inventory needs SKU, warehouse location, and quantity.
+- Analytics needs attributes for analysis.
 
-Khi Ordering công bố dữ liệu cho Shipping, nó có thể gửi một integration DTO chứa OrderId, địa chỉ giao hàng và các dòng hàng cần giao. Shipping chuyển payload đó thành mô hình nội bộ của mình. Nó không cần nhận class Order của Ordering.
+When Ordering publishes data to Shipping, it can send an integration DTO containing `OrderId`, delivery address, and the lines to deliver. Shipping translates that payload into its own internal model. It does not need to receive Ordering's `Order` class.
 
-### 11.1. API DTO không phải Domain Event
+### 11.1. API DTOs Are Not Domain Events
 
-Request DTO mô tả ý định đầu vào. Response DTO mô tả kết quả hoặc dữ liệu đọc. Domain Event mô tả một sự việc đã xảy ra trong domain.
+A Request DTO describes an input intent. A Response DTO describes an outcome or read data. A Domain Event describes a fact that has occurred within the domain.
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| Request DTO / Command | `PlaceOrderRequest` | Client yêu cầu đặt đơn |
-| Response DTO | `OrderDetailResponse` | API trả thông tin đơn |
-| Domain Event | `OrderPlaced` | Đơn đã được đặt thành công trong domain |
-| Integration Event | `OrderPlacedIntegrationEvent` | Thông báo ổn định cho context/hệ thống khác |
+| Request DTO / Command | `PlaceOrderRequest` | Client requests to place an order |
+| Response DTO | `OrderDetailResponse` | API returns order information |
+| Domain Event | `OrderPlaced` | Order was successfully placed in the domain |
+| Integration Event | `OrderPlacedIntegrationEvent` | Stable notification for other contexts/systems |
 
-Integration Event thường có contract riêng, metadata như event ID, occurredAt, schema version và payload được chọn lọc. Không nên serialize trực tiếp Aggregate hoặc Domain Event nội bộ rồi gửi qua message broker.
+Integration Events typically have their own contract, metadata like event ID, `occurredAt`, schema version, and selectively chosen payload. Do not directly serialize internal Aggregates or Domain Events and send them over a message broker.
 
-### 11.2. Chuyển đổi qua Anti-Corruption Layer khi tích hợp
+### 11.2. Translating Through an Anti-Corruption Layer When Integrating
 
-Khi nhận payload từ hệ thống ngoài, adapter có thể chuyển DTO của đối tác thành Command hoặc kiểu domain nội bộ. Domain không nên phụ thuộc trực tiếp tên field, enum hoặc cấu trúc JSON của nhà cung cấp.
+When receiving payloads from external systems, an adapter can translate partner DTOs into Commands or internal domain types. The Domain should not depend directly on a provider's field names, enums, or JSON structure.
 
-Nếu đối tác đổi `shipment_state` thành `delivery_status`, chỉ adapter mapping cần thay đổi nếu ý nghĩa nghiệp vụ không đổi.
+If a partner renames `shipment_state` to `delivery_status`, only the adapter mapping needs to change if the business meaning stays the same.
 
-## 12. Quy trình thiết kế DTO cho một endpoint
+## 12. Workflow for Designing DTOs for an Endpoint
 
-Có thể dùng quy trình sau khi xây dựng API mới hoặc refactor endpoint đang trả trực tiếp Aggregate.
+You can use this workflow when building a new API or refactoring an endpoint that currently returns an Aggregate directly.
 
-### Bước 1: Xác định mục tiêu của endpoint
+### Step 1: Identify the Goal of the Endpoint
 
-Viết rõ người gọi muốn làm gì hoặc cần xem gì. Ví dụ: “Người mua xem trạng thái và các dòng hàng của một đơn”.
+Write down clearly what the caller wants to do or see. For example: "A buyer views the status and line items of an order."
 
-Tránh bắt đầu bằng việc lấy class Order rồi quyết định field nào sẽ serialize.
+Avoid starting by taking the `Order` class and deciding which fields to serialize.
 
-### Bước 2: Xác định dữ liệu được phép gửi hoặc nhận
+### Step 2: Identify Allowed Input or Output Data
 
-Với request, lập allowlist field client được phép cung cấp. Với response, lập danh sách field caller được phép xem và thực sự cần.
+For requests, establish an allowlist of fields the client is allowed to supply. For responses, list the fields the caller is permitted to view and genuinely needs.
 
-Tách dữ liệu do client đề xuất khỏi dữ liệu do hệ thống xác nhận.
+Separate client-proposed data from system-confirmed data.
 
-### Bước 3: Xác định use case và mô hình domain liên quan
+### Step 3: Identify Related Use Cases and Domain Models
 
-Request được chuyển thành Command. Use case tải Aggregate hoặc gọi Query Service. Quy tắc domain được thực hiện trong Aggregate, Value Object hoặc Domain Service.
+The request is converted into a Command. The use case loads the Aggregate or invokes a Query Service. Domain rules execute inside the Aggregate, Value Object, or Domain Service.
 
-Không để DTO quyết định trạng thái nghiệp vụ hoặc trở thành Aggregate thứ hai.
+Do not let DTOs decide business state or become a second Aggregate.
 
-### Bước 4: Thiết kế response theo nhu cầu sử dụng
+### Step 4: Design the Response Around Usage Needs
 
-Chọn kiểu dữ liệu, tên field, quan hệ lồng nhau, định dạng thời gian, tiền tệ và quy tắc null. Xác định có cần summary, detail hoặc operations view riêng không.
+Choose data types, field names, nested relationships, time formats, currencies, and null rules. Determine whether separate summary, detail, or operations views are needed.
 
-### Bước 5: Viết mapper tường minh
+### Step 5: Write Explicit Mappers
 
-Chuyển đổi giữa request/response và kiểu ứng dụng/domain. Mapper không nên tự thực hiện quyết định nghiệp vụ như tính giá hoặc xác nhận thanh toán.
+Convert between request/response and application/domain types. Mappers should not make business decisions such as pricing or payment confirmation.
 
-Nếu mapping cần dữ liệu từ nhiều nguồn, hãy đặt việc truy vấn và phối hợp ở Query Service/Application Layer.
+If mapping needs data from multiple sources, place querying and coordination in the Query Service/Application Layer.
 
-### Bước 6: Kiểm tra bảo mật và quyền truy cập
+### Step 6: Check Security and Access Control
 
-Xác minh caller có quyền thực hiện hành động và xem từng phần dữ liệu. Đừng tin ID hoặc field nhạy cảm do client gửi.
+Verify that the caller is authorized to perform the action and view each piece of data. Never trust IDs or sensitive fields sent by clients.
 
-### Bước 7: Kiểm tra hiệu năng và payload
+### Step 7: Check Performance and Payload Size
 
-Xác định query có tải lazy relation không, có N+1 không, có trả collection quá lớn không và có thể dùng projection hay pagination không.
+Check whether queries trigger lazy relations, cause N+1 queries, or return overly large collections, and whether projections or pagination can be used.
 
-### Bước 8: Kiểm tra compatibility
+### Step 8: Check Compatibility
 
-Đánh giá ảnh hưởng của việc thêm, đổi tên, xóa hoặc đổi kiểu field. Xác định API versioning và cách chuyển đổi client nếu cần.
+Assess the impact of adding, renaming, deleting, or changing field types. Determine API versioning and client migration steps if needed.
 
-### Bước 9: Viết test ở đúng ranh giới
+### Step 9: Write Tests at the Right Boundaries
 
-- Mapper test xác minh chuyển đổi field và kiểu dữ liệu.
-- Controller/API test xác minh JSON, HTTP status và validation.
-- Application test xác minh use case được gọi với dữ liệu đúng.
-- Domain test xác minh invariant.
-- Query/integration test xác minh dữ liệu được truy vấn đúng và không phát sinh vấn đề persistence quan trọng.
+- Mapper tests verify field and type conversions.
+- Controller/API tests verify JSON, HTTP statuses, and validation.
+- Application tests verify use cases are invoked with the right data.
+- Domain tests verify invariants.
+- Query/integration tests verify data is queried accurately and without significant persistence issues.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Trả trực tiếp Aggregate từ Controller.** Domain model trở thành hợp đồng API ngoài ý muốn, dễ lộ field và gây coupling. Hãy tạo response DTO phù hợp với endpoint.
+**Returning an Aggregate directly from the Controller.** The domain model unintentionally becomes the API contract, risking field leaks and coupling. Create response DTOs suited to the endpoint.
 
-**Dùng một DTO cho mọi thao tác.** Request tạo, sửa, đặt và hủy đơn có quyền và dữ liệu khác nhau. Tách DTO theo use case.
+**Using one DTO for all operations.** Requests to create, edit, place, and cancel an order have different permissions and data. Separate DTOs by use case.
 
-**Nhận toàn bộ Aggregate từ JSON rồi lưu lại.** Client có thể ghi đè trạng thái, giá, người phê duyệt hoặc dữ liệu nội bộ. Hãy nhận Command/Request DTO giới hạn và gọi hành vi trên Aggregate đã nạp.
+**Receiving an entire Aggregate from JSON and saving it.** Clients can overwrite status, prices, approvers, or internal data. Accept a restricted Command/Request DTO and invoke behavior on the loaded Aggregate.
 
-**Tạo DTO bằng cách sao chép tất cả field Entity.** Điều này chỉ đổi tên lớp mà không tạo ranh giới hợp đồng. Chọn field theo nhu cầu và quyền truy cập.
+**Creating DTOs by copying all Entity fields.** This merely renames the class without creating a contract boundary. Choose fields by need and access rights.
 
-**Đưa Entity con hoặc Value Object domain vào response.** JSON vẫn phụ thuộc object graph nội bộ và có thể gặp vòng lặp/lazy loading. Ánh xạ sang kiểu response riêng.
+**Putting child Entities or domain Value Objects into responses.** JSON remains coupled to the internal object graph and risks cycles or lazy loading. Map to separate response types.
 
-**Dùng annotation serializer để che mọi field nhạy cảm.** Annotation có thể hỗ trợ, nhưng allowlist DTO rõ ràng dễ review hơn và không để serialization policy chi phối domain model.
+**Using serializer annotations to hide every sensitive field.** Annotations can help, but an explicit DTO allowlist is easier to review and avoids letting serialization policy dictate the domain model.
 
-**Đặt logic nghiệp vụ trong mapper.** Mapper nên chuyển đổi biểu diễn. Quyết định giá, trạng thái hoặc quyền thay đổi thuộc domain/application.
+**Placing business logic in mappers.** Mappers should convert representations. Decisions about prices, statuses, or modification permissions belong in domain/application.
 
-**Cho rằng DTO tự giải quyết bảo mật.** DTO giới hạn field nhưng không xác minh caller có quyền trên Order. Cần authorization theo đối tượng và use case.
+**Assuming DTOs alone solve security.** DTOs restrict fields, but do not verify whether the caller has permission on that Order. Object-level and use-case-level authorization is needed.
 
-**Dùng Aggregate đầy đủ cho API đọc danh sách.** Query có thể dùng projection hoặc Read Model. Không cần tải object graph chỉ để hiển thị vài field.
+**Using full Aggregates for list read APIs.** Queries can use projections or Read Models. There is no need to load object graphs just to display a few fields.
 
-**Serialize Domain Event nội bộ thành Integration Event.** Event nội bộ có thể thay đổi theo mô hình. Hãy định nghĩa contract tích hợp ổn định và mapping riêng.
+**Serializing internal Domain Events into Integration Events.** Internal events can evolve with the model. Define stable integration contracts and dedicated mappings.
 
-**Dùng JPA version làm API version.** Hai version phục vụ mục đích khác nhau. Persistence concurrency không thay thế versioning hợp đồng API.
+**Using JPA version as API version.** The two versions serve different purposes. Persistence concurrency does not replace API contract versioning.
 
-## 14. Checklist trước khi công khai JSON
+## 14. Checklist Before Exposing JSON
 
-**Hợp đồng**
+**Contract**
 
-- Endpoint có mục tiêu và người gọi rõ ràng không?
-- Request/response DTO có được thiết kế theo use case không?
-- Field có tên, kiểu và ý nghĩa ổn định không?
-- Có đang phơi bày class Aggregate hoặc Entity con không?
+- Does the endpoint have a clear goal and caller?
+- Are request/response DTOs designed around the use case?
+- Do fields have stable names, types, and meanings?
+- Are Aggregate or child Entity classes being exposed?
 
-**Dữ liệu đầu vào**
+**Input Data**
 
-- Client chỉ gửi field được phép thay đổi không?
-- Các field do server kiểm soát có bị loại khỏi request không?
-- Validation cấu trúc và validation domain có ở đúng nơi không?
-- ID tham chiếu có được xác thực quyền truy cập không?
+- Does the client send only fields permitted to be changed?
+- Are server-controlled fields excluded from the request?
+- Are structural validation and domain validation in the right places?
+- Are referenced IDs checked for access permissions?
 
-**Dữ liệu đầu ra**
+**Output Data**
 
-- Response chỉ chứa field caller được phép xem không?
-- Có lộ ghi chú nội bộ, dữ liệu cá nhân hoặc trạng thái kỹ thuật không?
-- Có vòng tham chiếu hoặc quan hệ lồng sâu không cần thiết không?
-- Có trả collection lớn hoặc dữ liệu dư thừa không?
+- Does the response contain only fields the caller is authorized to view?
+- Are internal notes, personal data, or technical states leaked?
+- Are there circular references or unnecessary deep nesting?
+- Are large collections or excess data returned?
 
-**Mapping và truy vấn**
+**Mapping and Querying**
 
-- Mapping có tường minh và dễ review không?
-- Mapper có vô tình thực hiện logic nghiệp vụ không?
-- Query có kích hoạt lazy loading hoặc N+1 không?
-- Có thể dùng projection hoặc Read Model không?
+- Is mapping explicit and easy to review?
+- Is the mapper accidentally executing business logic?
+- Do queries trigger lazy loading or N+1 queries?
+- Can projections or Read Models be used?
 
-**Vận hành và compatibility**
+**Operations and Compatibility**
 
-- API có chính sách versioning không?
-- Thay đổi field có tương thích client cũ không?
-- Error response có tránh lộ stack trace và SQL không?
-- DTO và Integration Event có contract riêng không?
-- Test đã kiểm tra JSON, validation, authorization và mapping chưa?
+- Does the API have a versioning policy?
+- Are field changes compatible with existing clients?
+- Do error responses avoid exposing stack traces and SQL?
+- Do DTOs and Integration Events have separate contracts?
+- Do tests verify JSON, validation, authorization, and mapping?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Aggregate và API DTO phục vụ hai mục tiêu khác nhau. Aggregate bảo vệ hành vi, trạng thái và invariant của domain. DTO định nghĩa dữ liệu được phép đi qua ranh giới API. Trả trực tiếp Aggregate qua JSON làm lộ cấu trúc nội bộ, tạo phụ thuộc giữa client và domain model, có thể gây vòng lặp serialize, lazy loading, truy vấn dư thừa và mass assignment.
+Aggregates and API DTOs serve two different goals. An Aggregate protects the behavior, state, and invariants of the domain. A DTO defines the data permitted to cross the API boundary. Returning an Aggregate directly as JSON exposes internal structure, couples clients to the domain model, and can cause serialization loops, lazy loading, redundant queries, and mass assignment.
 
-Hãy thiết kế Request DTO theo hành động và quyền của client; thiết kế Response DTO theo nhu cầu đọc; chuyển đổi qua Application Layer; để Aggregate thực hiện hành vi và bảo vệ invariant. Với truy vấn tổng hợp, dùng Query Service hoặc Read Model phù hợp. Với tích hợp giữa Bounded Context, định nghĩa contract riêng thay vì gửi domain object nội bộ.
+Design Request DTOs around client actions and permissions; design Response DTOs around reading needs; translate via the Application Layer; and let Aggregates execute behavior and protect invariants. For aggregated queries, use appropriate Query Services or Read Models. For integration between Bounded Contexts, define dedicated contracts instead of sending internal domain objects.
 
-DTO không phải lớp dữ liệu phụ được tạo ra cho đủ kiến trúc. Nó là hợp đồng có chủ đích, giúp domain tiếp tục phát triển mà không buộc mọi client phải thay đổi theo cấu trúc nội bộ của Aggregate.
-
+A DTO is not an extra data layer added just to satisfy an architectural checklist. It is an intentional contract that lets the domain keep evolving without forcing every client to change alongside the internal structure of the Aggregate.

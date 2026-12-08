@@ -1,26 +1,26 @@
-# Đếm và biểu diễn tập tài nguyên bằng resourcecount và pathconvert
+# Counting and Formatting Resource Collections with `resourcecount` and `pathconvert`
 
-Trong Apache Ant, nhiều task làm việc với một tập tài nguyên (resource collection) thay vì nhận từng tệp riêng lẻ. Ví dụ, một FileSet có thể chọn các tệp Java trong thư mục nguồn, còn một Path có thể tập hợp thư mục class và các thư viện JAR cần cho quá trình biên dịch.
+In Apache Ant, many tasks work with a resource collection rather than taking individual files one by one. For example, a FileSet can select Java files in a source directory, while a Path can group a class directory and the JAR libraries needed for compilation.
 
-Khi build cần biết tập tài nguyên có bao nhiêu phần tử hoặc cần chuyển một Path thành chuỗi để hiển thị, truyền cho công cụ bên ngoài hay ghi vào báo cáo, Ant cung cấp hai task chuyên dụng:
+When a build needs to know how many elements a resource collection contains, or needs to convert a Path into a string for display, passing to an external tool, or writing to a report, Ant provides two specialized tasks:
 
-- **resourcecount** đếm số resource trong một resource collection và lưu kết quả vào property.
-- **pathconvert** chuyển một Path hoặc cấu trúc đường dẫn thành chuỗi, cho phép điều chỉnh dấu phân cách và ánh xạ đường dẫn.
+- **resourcecount** counts the number of resources in a resource collection and stores the result in a property.
+- **pathconvert** converts a Path or path structure into a string, allowing customization of separators and path mappings.
 
-Hai task có mục đích khác nhau: một task trả lời câu hỏi “có bao nhiêu resource?”, task còn lại trả lời “biểu diễn đường dẫn của các resource thành chuỗi như thế nào?”. Kết hợp chúng giúp build file quan sát và truyền thông tin về tập đầu vào một cách rõ ràng.
+The two tasks serve different purposes: one answers the question "how many resources are there?", while the other answers "how should the paths of these resources be formatted as a string?". Combining them helps buildfiles observe and pass information about input sets clearly.
 
-## 1. Resource collection và Path trong Ant
+## 1. Resource Collections and Path in Ant
 
-Trước khi dùng hai task, cần phân biệt resource collection với Path.
+Before using the two tasks, distinguish a resource collection from a Path.
 
-**Resource collection** là một tập hợp các resource mà task Ant có thể duyệt. Resource có thể là tệp, thư mục hoặc một loại tài nguyên được cung cấp bởi collection tương ứng. Những collection thường gặp gồm:
+A **resource collection** is a set of resources that an Ant task can iterate over. A resource can be a file, a directory, or a resource type supplied by the corresponding collection. Common collections include:
 
-- **FileSet**: chọn các tệp theo thư mục gốc và include/exclude pattern.
-- **FileList**: liệt kê một danh sách đường dẫn tệp cụ thể.
-- **Path**: tập hợp các phần tử đường dẫn, thường dùng cho classpath hoặc danh sách thư viện.
-- **ZipFileSet**: chọn các mục bên trong tệp ZIP/JAR theo cấu hình của collection.
+- **FileSet**: selects files by root directory and include/exclude patterns.
+- **FileList**: lists a specific set of file paths.
+- **Path**: groups path elements, typically used for classpaths or library lists.
+- **ZipFileSet**: selects entries inside a ZIP/JAR file according to the collection's configuration.
 
-Ví dụ một FileSet chọn mã nguồn Java:
+Example of a FileSet selecting Java source code:
 
 ~~~xml
 <fileset id="java.sources" dir="src/main/java">
@@ -29,7 +29,7 @@ Ví dụ một FileSet chọn mã nguồn Java:
 </fileset>
 ~~~
 
-Một Path có thể tập hợp thư mục class và các thư viện:
+A Path can group a class directory and libraries:
 
 ~~~xml
 <path id="compile.path">
@@ -40,15 +40,15 @@ Một Path có thể tập hợp thư mục class và các thư viện:
 </path>
 ~~~
 
-Trong ví dụ, Path có một phần tử trỏ đến thư mục class và các phần tử được lấy từ những tệp JAR trong thư mục **lib**.
+In this example, the Path has one element pointing to the class directory and elements taken from the JAR files in the **lib** directory.
 
-Path là cấu trúc có ý nghĩa đặc biệt với các task nhận classpath hoặc danh sách đường dẫn. Nó có thể được tham chiếu lại bằng **refid**, tránh phải khai báo cùng một danh sách nhiều lần.
+Path is a structure with special meaning for tasks accepting classpaths or path lists. It can be referenced again via **refid**, avoiding declaring the same list multiple times.
 
-## 2. Đếm resource với resourcecount
+## 2. Counting Resources with `resourcecount`
 
-Task **resourcecount** đếm số resource mà collection lồng bên trong cung cấp và đặt kết quả vào property được chỉ định bằng thuộc tính **property**.
+The **resourcecount** task counts the resources provided by a nested collection and stores the result in the property specified by the **property** attribute.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~xml
 <resourcecount property="source.count">
@@ -58,9 +58,9 @@ Cú pháp cơ bản:
 </resourcecount>
 ~~~
 
-Sau khi task thực thi, property **source.count** chứa số lượng resource được chọn bởi FileSet.
+After the task executes, the **source.count** property holds the number of resources selected by the FileSet.
 
-Có thể dùng kết quả trong thông điệp:
+You can use the result in a message:
 
 ~~~xml
 <target name="inspect-sources">
@@ -74,11 +74,11 @@ Có thể dùng kết quả trong thông điệp:
 </target>
 ~~~
 
-Nếu thư mục có 12 tệp Java phù hợp, thông điệp sẽ hiển thị số 12. Nếu collection rỗng, kết quả đếm là 0.
+If the directory contains 12 matching Java files, the message displays 12. If the collection is empty, the count is 0.
 
-### Đếm nhiều loại resource
+### Counting Different Types of Resources
 
-ResourceCount nhận một resource collection. Vì vậy, có thể đếm resource được tạo từ Path hoặc các collection khác, không chỉ FileSet:
+ResourceCount accepts a resource collection. Therefore, it can count resources generated from a Path or other collections, not only FileSets:
 
 ~~~xml
 <resourcecount property="compile.entries">
@@ -86,13 +86,13 @@ ResourceCount nhận một resource collection. Vì vậy, có thể đếm reso
 </resourcecount>
 ~~~
 
-Ở đây, task đếm số phần tử resource trong Path đã định nghĩa. Nếu Path chứa thư mục class và ba JAR, số đếm tương ứng là số resource mà Path cung cấp trong cấu hình đó.
+Here, the task counts the number of resource elements in the defined Path. If the Path contains a class directory and three JARs, the count corresponds to the number of resources supplied by the Path in that configuration.
 
-Cần hiểu đúng ý nghĩa của con số: ResourceCount đếm **resource trong collection**, không đo kích thước dữ liệu, số dòng mã, số class bên trong JAR hoặc số byte. Muốn đếm tệp nguồn, hãy truyền FileSet chọn đúng các tệp nguồn; muốn đếm các mục đường dẫn, hãy truyền Path tương ứng.
+Understand the exact meaning of the number: ResourceCount counts **resources in the collection**, not data size, lines of code, classes inside a JAR, or byte count. To count source files, pass a FileSet selecting those source files; to count path entries, pass the corresponding Path.
 
-### Đếm tập tệp sau include và exclude
+### Counting File Sets After `include` and `exclude`
 
-Số lượng được tính trên collection sau khi các quy tắc chọn resource được áp dụng:
+The count is calculated on the collection after resource selection rules are applied:
 
 ~~~xml
 <resourcecount property="production.java.count">
@@ -104,15 +104,15 @@ Số lượng được tính trên collection sau khi các quy tắc chọn reso
 </resourcecount>
 ~~~
 
-Task không đếm mọi tệp trong thư mục **src** rồi trừ bằng cách thủ công. FileSet tự xác định tập kết quả theo include/exclude; ResourceCount đếm chính tập kết quả đó.
+The task does not count every file in the **src** directory and subtract manually. The FileSet itself determines the resulting set according to include/exclude rules; ResourceCount counts that resulting set.
 
-## 3. Property kết quả và tính chất chỉ thiết lập một lần
+## 3. Output Properties and Write-Once Behavior
 
-ResourceCount ghi kết quả vào property. Property chuẩn của Ant có tính chất bất biến sau khi được thiết lập: một property đã tồn tại thường không bị khai báo hoặc task sau ghi đè.
+ResourceCount writes its result to a property. Standard Ant properties are immutable once set: an existing property is normally not overwritten by a subsequent declaration or task.
 
-Vì vậy, nếu property đã có giá trị từ trước, chạy ResourceCount với cùng tên property không đảm bảo thay đổi giá trị đó. Nên chọn tên property riêng cho mỗi phép đếm hoặc bảo đảm property chưa được thiết lập trước khi task chạy.
+Therefore, if a property already has a value, running ResourceCount with the same property name is not guaranteed to change that value. Choose a distinct property name for each count or ensure the property is unset before the task runs.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="count-java">
@@ -125,7 +125,7 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu cùng một phép đếm cần thực hiện với các bộ đầu vào khác nhau trong một lượt build, hãy dùng property khác nhau:
+If the same counting operation must be performed on different input sets within a single build run, use different property names:
 
 ~~~xml
 <resourcecount property="main.source.count">
@@ -141,11 +141,11 @@ Nếu cùng một phép đếm cần thực hiện với các bộ đầu vào k
 </resourcecount>
 ~~~
 
-Cách đặt tên này giúp kết quả dễ đọc và tránh nhầm lẫn giữa các tập resource.
+This naming convention keeps results readable and prevents confusion between resource sets.
 
-### Dùng kết quả đếm trong điều kiện
+### Using the Count Result in Conditions
 
-Có thể sử dụng property đếm làm đầu vào cho task **condition**. Ví dụ, tạo property báo có mã nguồn nếu số lượng lớn hơn 0:
+You can use the count property as input to the **condition** task. For example, setting a property indicating source code exists if the count is greater than 0:
 
 ~~~xml
 <resourcecount property="source.count">
@@ -167,15 +167,15 @@ Có thể sử dụng property đếm làm đầu vào cho task **condition**. V
 </target>
 ~~~
 
-Property **has.sources** chỉ được thiết lập khi số đếm khác 0. Điều kiện **if** của target kiểm tra sự tồn tại của property đó.
+The **has.sources** property is only set when the count is non-zero. The target's **if** condition checks whether that property exists.
 
-Lưu ý rằng điều kiện **if** trên target kiểm tra property có tồn tại hay không, không đọc chuỗi **true/false** như một biểu thức boolean tổng quát. Trong ví dụ, cách dùng **condition** tạo property chỉ khi điều kiện đúng nên phù hợp với quy tắc này.
+Note that the **if** condition on a target checks whether a property is set, rather than evaluating **true/false** strings as a general boolean expression. In this example, using **condition** sets the property only when the condition holds, which matches this rule.
 
-## 4. Chuyển Path thành chuỗi với pathconvert
+## 4. Converting a Path to a String with `pathconvert`
 
-Path là cấu trúc dữ liệu. Khi cần in danh sách đường dẫn, truyền nó cho một task chỉ nhận chuỗi hoặc ghi vào một property để dùng ở nơi khác, có thể dùng **pathconvert**.
+A Path is a data structure. When you need to print a list of paths, pass it to a task that only accepts strings, or store it in a property for use elsewhere, you can use **pathconvert**.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~xml
 <path id="runtime.path">
@@ -190,24 +190,24 @@ Cú pháp cơ bản:
 </pathconvert>
 ~~~
 
-Task chuyển các phần tử của Path thành một chuỗi và lưu vào property **runtime.path.text**. Mặc định, dấu phân cách phần tử và dấu phân cách thư mục phù hợp với hệ điều hành đang chạy Ant.
+The task converts the elements of the Path into a single string and stores it in the **runtime.path.text** property. By default, the element separator and directory separator match the operating system running Ant.
 
-Có thể hiển thị kết quả:
+You can display the result:
 
 ~~~xml
 <echo message="Runtime path: ${runtime.path.text}"/>
 ~~~
 
-Điều này hữu ích khi chẩn đoán classpath hoặc ghi lại danh sách thư viện được sử dụng trong một lượt build.
+This is useful when diagnosing classpaths or logging the list of libraries used during a build run.
 
-### Path separator và directory separator
+### Path Separator and Directory Separator
 
-Có hai loại dấu phân cách cần phân biệt:
+There are two types of separators to distinguish:
 
-- **pathsep**: dấu phân cách giữa các phần tử đường dẫn trong chuỗi. Trên Windows thường là dấu chấm phẩy (**;**); trên Unix-like thường là dấu hai chấm (**:**).
-- **dirsep**: dấu phân cách giữa các cấp thư mục trong một đường dẫn. Trên Windows thường là dấu gạch chéo ngược (**\\**); trên Unix-like thường là dấu gạch chéo xuôi (**/**).
+- **pathsep**: the separator between path elements in the string. On Windows, this is typically a semicolon (**;**); on Unix-like systems, it is typically a colon (**:**).
+- **dirsep**: the separator between directory levels within a path. On Windows, this is typically a backslash (**\\**); on Unix-like systems, it is typically a forward slash (**/**).
 
-Có thể chỉ định trực tiếp:
+You can specify them directly:
 
 ~~~xml
 <pathconvert property="path.for.unix"
@@ -217,7 +217,7 @@ Có thể chỉ định trực tiếp:
 </pathconvert>
 ~~~
 
-Hoặc dùng thuộc tính **targetos** để chọn quy ước đường dẫn đích:
+Or use the **targetos** attribute to select the target path convention:
 
 ~~~xml
 <pathconvert property="path.for.windows" targetos="windows">
@@ -229,15 +229,15 @@ Hoặc dùng thuộc tính **targetos** để chọn quy ước đường dẫn 
 </pathconvert>
 ~~~
 
-**targetos** cho phép yêu cầu cách biểu diễn phù hợp với Windows hoặc Unix. Khi dùng **targetos**, Ant chọn các dấu phân cách tương ứng. Nếu chỉ định riêng **pathsep** hoặc **dirsep**, có thể kiểm soát từng loại dấu phân cách theo yêu cầu cụ thể.
+**targetos** lets you request a representation suited for Windows or Unix. When using **targetos**, Ant chooses the corresponding separators. Specifying **pathsep** or **dirsep** individually lets you control each separator type to meet specific requirements.
 
-Không nên mặc định chuỗi tạo ra bởi PathConvert luôn phù hợp với mọi công cụ bên ngoài. Một ứng dụng có thể yêu cầu quy ước riêng; hãy chọn separator phù hợp với nơi nhận chuỗi.
+Do not assume that a string generated by PathConvert always suits every external tool. An application may require its own convention; choose separators appropriate for whatever consumes the string.
 
-## 5. Chuyển đổi đường dẫn bằng map
+## 5. Transforming Paths with `map`
 
-PathConvert hỗ trợ phần tử lồng **map** để thay thế một tiền tố đường dẫn bằng tiền tố khác trong chuỗi kết quả.
+PathConvert supports the nested **map** element to replace one path prefix with another in the output string.
 
-Ví dụ, build chạy trong workspace tại một vị trí cục bộ nhưng báo cáo cần hiển thị đường dẫn chuẩn của máy CI:
+For example, the build runs in a workspace at a local directory, while a report needs to display the standard path of a CI machine:
 
 ~~~xml
 <path id="source.path">
@@ -251,11 +251,11 @@ Ví dụ, build chạy trong workspace tại một vị trí cục bộ nhưng b
 </pathconvert>
 ~~~
 
-Nếu **basedir** trên máy developer là một thư mục như **D:/work/inventory**, phần tiền tố đó được thay bằng **/workspace/inventory** trong giá trị được chuyển đổi. Việc này hữu ích khi tạo báo cáo, cấu hình hoặc thông tin đường dẫn cần thống nhất giữa các môi trường.
+If **basedir** on a developer's machine is a directory like **D:/work/inventory**, that prefix is replaced with **/workspace/inventory** in the converted value. This is helpful when generating reports, configurations, or path information that must be consistent across environments.
 
-Map chỉ biến đổi cách biểu diễn phần tử đường dẫn trong kết quả của PathConvert. Nó không di chuyển tệp, không tạo thư mục đích và không thay đổi vị trí thật của tài nguyên trên filesystem.
+`map` only transforms the representation of path elements in PathConvert's output. It does not move files, create destination directories, or change the actual location of resources on the filesystem.
 
-Có thể dùng nhiều map khi cần ánh xạ nhiều tiền tố:
+Multiple `map` elements can be used when multiple prefixes need to be mapped:
 
 ~~~xml
 <pathconvert property="mapped.path" targetos="unix">
@@ -265,13 +265,13 @@ Có thể dùng nhiều map khi cần ánh xạ nhiều tiền tố:
 </pathconvert>
 ~~~
 
-Khi xây dựng ánh xạ, cần đảm bảo tiền tố nguồn phản ánh đúng đường dẫn thực tế và không tạo ra kết quả mơ hồ. Hãy kiểm tra giá trị cuối cùng bằng **echo** trước khi truyền nó cho công cụ khác.
+When defining mappings, make sure the source prefix reflects the actual paths and does not produce ambiguous results. Verify the final value with **echo** before passing it to another tool.
 
-## 6. Xử lý Path rỗng với setonempty
+## 6. Handling Empty Paths with `setonempty`
 
-Nếu Path không có phần tử, PathConvert mặc định không thiết lập property đầu ra. Điều này khác với một property đã được thiết lập thành chuỗi rỗng.
+If a Path has no elements, PathConvert by default does not set the output property. This differs from a property set to an empty string.
 
-Có thể yêu cầu task thiết lập property ngay cả khi kết quả rỗng bằng **setonempty="true"**:
+You can instruct the task to set the property even when the result is empty using **setonempty="true"**:
 
 ~~~xml
 <pathconvert property="optional.path.text" setonempty="true">
@@ -279,9 +279,9 @@ Có thể yêu cầu task thiết lập property ngay cả khi kết quả rỗn
 </pathconvert>
 ~~~
 
-Khi đó, property được tạo với giá trị chuỗi rỗng nếu Path không có phần tử. Nếu giữ mặc định, property có thể không tồn tại và tham chiếu sau đó cần xử lý trường hợp này.
+In this case, the property is created with an empty string value if the Path has no elements. If you keep the default, the property may not exist, and subsequent references must handle that case.
 
-Ví dụ, khi ghi log, có thể dùng **setonempty** để đảm bảo property luôn tồn tại:
+For example, when logging, you can use **setonempty** to guarantee the property always exists:
 
 ~~~xml
 <pathconvert property="runtime.path.text" setonempty="true">
@@ -291,13 +291,13 @@ Ví dụ, khi ghi log, có thể dùng **setonempty** để đảm bảo propert
 <echo message="Runtime path: [${runtime.path.text}]"/>
 ~~~
 
-Cặp dấu ngoặc vuông giúp dễ nhận ra chuỗi rỗng trong log. Nếu property không tồn tại, Ant có thể giữ nguyên biểu thức tham chiếu hoặc xử lý theo ngữ cảnh khác; do đó, khi đầu vào có thể rỗng, nên quyết định rõ có cần tạo property rỗng hay không.
+The square brackets make an empty string easy to spot in logs. If a property does not exist, Ant may leave the reference expression unexpanded or handle it differently depending on context; therefore, when the input can be empty, decide explicitly whether an empty property should be created.
 
-Với ResourceCount, một collection rỗng vẫn có số lượng bằng 0. Với PathConvert, việc có thiết lập property khi chuỗi kết quả rỗng hay không được điều khiển bởi **setonempty**.
+With ResourceCount, an empty collection still has a count of 0. With PathConvert, whether a property is set when the result string is empty is controlled by **setonempty**.
 
-## 7. Kết hợp resourcecount và pathconvert
+## 7. Combining `resourcecount` and `pathconvert`
 
-Hai task có thể cùng làm việc trên một cấu trúc Path để cung cấp cả số lượng và chuỗi biểu diễn.
+Both tasks can operate on the same Path structure to provide both count and string representation.
 
 ~~~xml
 <project name="inventory" default="inspect" basedir=".">
@@ -310,7 +310,7 @@ Hai task có thể cùng làm việc trên một cấu trúc Path để cung c�
     </path>
 
     <target name="inspect"
-            description="Hiển thị số lượng và danh sách resource">
+            description="Display resource count and list">
 
         <resourcecount property="runtime.resource.count">
             <path refid="runtime.path"/>
@@ -329,20 +329,20 @@ Hai task có thể cùng làm việc trên một cấu trúc Path để cung c�
 </project>
 ~~~
 
-Khi chạy **ant inspect**:
+When running **ant inspect**:
 
-1. Ant tạo Path từ thư mục class và các JAR trong thư mục **lib**.
-2. ResourceCount đếm số phần tử mà Path cung cấp.
-3. PathConvert chuyển Path thành chuỗi dùng separator kiểu Unix.
-4. Hai property được in ra để người phát triển kiểm tra.
+1. Ant builds a Path from the class directory and the JARs in the **lib** directory.
+2. ResourceCount counts the elements provided by the Path.
+3. PathConvert converts the Path into a string using Unix-style separators.
+4. Both properties are printed for developer inspection.
 
-Nếu có một thư mục class và ba JAR, số lượng resource tương ứng là bốn phần tử. Chuỗi đường dẫn chứa các phần tử được ngăn cách theo quy ước đã chọn.
+If there is one class directory and three JARs, the resource count is four elements. The path string contains the elements separated according to the chosen convention.
 
-Ví dụ này cho thấy hai task bổ sung thông tin cho nhau: số đếm cho biết quy mô tập resource, còn chuỗi đường dẫn cho biết những vị trí được đưa vào tập đó.
+This example demonstrates how the two tasks complement each other: the count indicates the size of the resource set, while the path string shows which locations are included in that set.
 
-## 8. Dùng với FileSet để quan sát đầu vào build
+## 8. Using with FileSet to Observe Build Inputs
 
-Một tình huống phổ biến là cần biết có bao nhiêu tệp nguồn trước khi biên dịch, đồng thời tạo danh sách đường dẫn để ghi log.
+A common scenario is needing to know how many source files exist before compilation while generating a path list for logging.
 
 ~~~xml
 <project name="source-inspection" default="inspect" basedir=".">
@@ -353,7 +353,7 @@ Một tình huống phổ biến là cần biết có bao nhiêu tệp nguồn t
     </path>
 
     <target name="inspect"
-            description="Đếm và hiển thị tài nguyên nguồn">
+            description="Count and display source resources">
 
         <resourcecount property="java.count">
             <fileset dir="src/main/java">
@@ -379,19 +379,19 @@ Một tình huống phổ biến là cần biết có bao nhiêu tệp nguồn t
 </project>
 ~~~
 
-Ở đây có ba góc nhìn:
+Here there are three perspectives:
 
-- **java.count** đếm các tệp Java sau khi loại thư mục generated.
-- **resource.count** đếm các resource được FileSet trong thư mục tài nguyên cung cấp.
-- **source.path.text** biểu diễn các thư mục gốc nguồn thành chuỗi.
+- **java.count** counts Java files after excluding the `generated` directory.
+- **resource.count** counts resources supplied by the FileSet in the resources directory.
+- **source.path.text** formats the source root directories as a string.
 
-Không nên nhầm **source.path.text** với danh sách từng tệp Java. Path trên chỉ chứa hai thư mục gốc đã khai báo; nó không tự mở rộng thành mọi tệp con. Muốn đếm từng tệp, dùng FileSet trong ResourceCount như ví dụ đầu.
+Do not confuse **source.path.text** with a list of individual Java files. That Path contains only the two declared root directories; it does not automatically expand into all child files. To count individual files, use a FileSet inside ResourceCount as in the first example.
 
-## 9. Phân biệt chuỗi đường dẫn với cấu trúc Path
+## 9. Distinguishing a Path String from a Path Structure
 
-PathConvert tạo ra một property dạng chuỗi. Sau khi chuyển đổi, Ant không còn giữ property đó như một đối tượng Path có cấu trúc để các task có thể tự động duyệt từng phần tử.
+PathConvert produces a string property. After conversion, Ant no longer keeps that property as a structured Path object that tasks can automatically iterate over element by element.
 
-Nếu task tiếp theo nhận thuộc tính **path** hoặc **classpath**, nên truyền trực tiếp Path bằng **refid** hoặc nested Path khi có thể:
+If a subsequent task accepts a **path** or **classpath** attribute, pass the Path directly via **refid** or a nested Path whenever possible:
 
 ~~~xml
 <path id="compile.path">
@@ -408,7 +408,7 @@ Nếu task tiếp theo nhận thuộc tính **path** hoặc **classpath**, nên 
 </javac>
 ~~~
 
-Nếu chỉ cần log, hiển thị hoặc truyền sang một công cụ nhận chuỗi, PathConvert là phù hợp:
+If you only need to log, display, or pass to a tool that expects a string, PathConvert is appropriate:
 
 ~~~xml
 <pathconvert property="compile.path.text" targetos="windows">
@@ -417,38 +417,37 @@ Nếu chỉ cần log, hiển thị hoặc truyền sang một công cụ nhận
 <echo message="Compile path: ${compile.path.text}"/>
 ~~~
 
-Việc giữ Path dưới dạng cấu trúc cho task Ant giúp tránh tự ghép chuỗi separator và giảm lỗi khi đường dẫn chứa khoảng trắng hoặc khác biệt giữa hệ điều hành. Chỉ chuyển thành chuỗi tại ranh giới cần biểu diễn văn bản.
+Keeping a Path in structured form for Ant tasks avoids manual separator concatenation and reduces bugs when paths contain spaces or differ across operating systems. Only convert to a string at boundaries where text representation is needed.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| ResourceCount trả về 0 | FileSet không khớp pattern, sai thư mục gốc hoặc tất cả tệp bị exclude | Kiểm tra **dir**, include/exclude và tên tệp |
-| Số đếm nhỏ hơn mong đợi | Collection chỉ chứa một phần đầu vào hoặc các phần tử bị lọc | Xem lại resource collection thực tế được lồng vào task |
-| Property đếm giữ giá trị cũ | Property đã được thiết lập trước đó | Dùng tên property riêng hoặc sắp xếp nguồn cấu hình |
-| PathConvert không tạo property | Path rỗng và **setonempty** chưa bật | Bật **setonempty="true"** nếu cần property rỗng |
-| Chuỗi đường dẫn dùng sai dấu phân cách | Dùng mặc định của hệ điều hành hiện tại trong khi công cụ đích yêu cầu quy ước khác | Chỉ định **targetos**, **pathsep** hoặc **dirsep** |
-| Chuỗi đường dẫn không đúng vị trí mong muốn | Các phần tử Path được khai báo với đường dẫn tương đối hoặc map sai tiền tố | Kiểm tra **basedir**, **location** và các phần tử map |
-| Dùng chuỗi PathConvert cho task cần Path | Đã chuyển cấu trúc thành chuỗi và mất ngữ nghĩa collection | Truyền Path qua **refid** hoặc nested Path trực tiếp |
+| ResourceCount returns 0 | FileSet does not match pattern, wrong root directory, or all files are excluded | Check **dir**, include/exclude rules, and filenames |
+| Count is smaller than expected | Collection only contains part of the inputs or elements are filtered | Review the actual resource collection nested inside the task |
+| Count property retains old value | Property was already set earlier | Use a distinct property name or organize configuration sources |
+| PathConvert does not create property | Path is empty and **setonempty** is not enabled | Set **setonempty="true"** if an empty property is needed |
+| Path string uses wrong separators | Using current OS defaults while target tool requires a different convention | Specify **targetos**, **pathsep**, or **dirsep** |
+| Path string has unexpected locations | Path elements declared with relative paths or wrong prefix mapping | Check **basedir**, **location**, and `map` elements |
+| Passing PathConvert string to a task expecting a Path | Converted structure to string and lost collection semantics | Pass the Path directly via **refid** or a nested Path |
 
-Khi kết quả không như mong đợi, nên kiểm tra lần lượt:
+When results do not match expectations, check in order:
 
-1. Collection có đúng thư mục gốc và pattern không?
-2. ResourceCount đang đếm FileSet, Path hay collection nào?
-3. Property đích đã được thiết lập trước đó chưa?
-4. PathConvert đang dùng separator mặc định hay đã chỉ định target OS?
-5. Path có rỗng không và **setonempty** có phù hợp không?
-6. Nếu dùng map, tiền tố nguồn có khớp các phần tử đường dẫn không?
+1. Does the collection have the correct root directory and patterns?
+2. Is ResourceCount counting a FileSet, Path, or another collection?
+3. Was the destination property already set earlier?
+4. Is PathConvert using default separators or an explicit target OS?
+5. Is the Path empty and is **setonempty** configured appropriately?
+6. If using `map`, do source prefixes match the path elements?
 
-## 11. Nguyên tắc sử dụng
+## 11. Usage Principles
 
-- Dùng **resourcecount** khi cần đếm số resource được một collection cung cấp, chẳng hạn số tệp nguồn hoặc số thư viện trong Path.
-- Dùng **pathconvert** khi cần biểu diễn Path thành chuỗi cho log, báo cáo hoặc công cụ bên ngoài.
-- Tạo property kết quả có tên rõ ràng và tránh dùng lại property đã được thiết lập.
-- Dùng **targetos**, **pathsep** và **dirsep** khi định dạng đầu ra phải tuân theo một hệ điều hành cụ thể.
-- Dùng **map** khi cần thay thế tiền tố đường dẫn trong chuỗi đầu ra; nhớ rằng map không di chuyển tệp.
-- Dùng **setonempty** khi cần bảo đảm property đầu ra tồn tại ngay cả khi Path không có phần tử.
-- Giữ Path dưới dạng cấu trúc khi task Ant tiếp theo có thể nhận Path trực tiếp; chỉ chuyển thành chuỗi khi thật sự cần văn bản.
+- Use **resourcecount** when you need to count the number of resources supplied by a collection, such as source file count or library count in a Path.
+- Use **pathconvert** when you need to represent a Path as a string for logs, reports, or external tools.
+- Create output properties with clear names and avoid reusing already-set properties.
+- Use **targetos**, **pathsep**, and **dirsep** when output formatting must follow a specific operating system.
+- Use **map** when you need to replace path prefixes in the output string; remember that `map` does not move files.
+- Use **setonempty** when you need to guarantee the output property exists even if the Path has no elements.
+- Keep Paths as structured objects when downstream Ant tasks can accept a Path directly; convert to a string only when text is truly needed.
 
-ResourceCount và PathConvert giúp build file mô tả được cả số lượng lẫn cách biểu diễn tập tài nguyên. Khi chọn đúng resource collection và cấu hình rõ separator, property cùng trường hợp rỗng, người phát triển có thể quan sát đầu vào build và truyền thông tin đường dẫn giữa các bước một cách nhất quán.
-
+ResourceCount and PathConvert help buildfiles describe both the quantity and the representation of resource collections. By choosing the right resource collection and configuring separators, properties, and empty cases clearly, developers can inspect build inputs and pass path information between steps consistently.

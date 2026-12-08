@@ -1,16 +1,16 @@
-# Tìm đường từ gốc và xác định tổ tiên chung
+# Finding Root-to-Node Paths and Lowest Common Ancestors
 
-Trong chương **Duyệt và biến đổi cây** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, nhiều bài toán bắt đầu bằng hai câu hỏi: **Từ gốc đi qua những nút nào để tới một nút đích?** và **Hai nút có chung tổ tiên gần nhất là nút nào?** Những câu hỏi này xuất hiện trong cây thư mục, cấu trúc tổ chức, cây cú pháp, phân cấp quyền và nhiều thuật toán trên cây.
+In the **Tree Traversal and Transformation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, many problems begin with two questions: **Which nodes lie on the path from the root to a target node?** and **What is the closest shared ancestor of two nodes?** These questions arise in directory trees, organizational charts, syntax trees, permission hierarchies, and many tree algorithms.
 
-Một **đường đi từ gốc tới nút** là dãy nút bắt đầu ở root và kết thúc tại nút đích. Trong cây có gốc hợp lệ, mỗi nút có đúng một đường từ root tới nó. Tính chất này cho phép ta tìm đường bằng DFS, lưu lại các nút đã đi qua, rồi so sánh hai đường để tìm **tổ tiên chung thấp nhất (Lowest Common Ancestor — LCA)**.
+A **root-to-node path** is a sequence of nodes starting at `root` and ending at the target node. In a valid rooted tree, each node has a unique path from `root`. This property lets us find a path via DFS, record the traversed nodes, and compare two paths to find the **Lowest Common Ancestor (LCA)**.
 
-Bài học trình bày cách tìm đường trong cây nhị phân, cách nhận diện tổ tiên và hậu duệ, ba phương pháp tìm LCA (so sánh đường đi, duyệt đệ quy một lượt và dùng liên kết cha), đồng thời phân biệt cây nhị phân thông thường với BST. Ta sẽ chứng minh tính đúng, phân tích thời gian/bộ nhớ, xử lý nút có giá trị trùng và xem xét trường hợp nhiều truy vấn. Những nguyên tắc này liên hệ với mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị để lựa chọn cấu trúc dữ liệu phù hợp.
+This lesson covers path finding in binary trees, identifying ancestors and descendants, three methods for finding LCA (path comparison, single-pass recursion, and parent pointers), and distinguishing general binary trees from BSTs. We will prove correctness, analyze time/memory complexity, handle duplicate node values, and address multiple queries. These principles connect with arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs to select the right data structure.
 
-## 1. Cây có gốc và đường đi duy nhất
+## 1. Rooted Trees and Unique Paths
 
-Một **cây có gốc (rooted tree)** có một nút được chọn làm gốc. Mọi nút khác có một cha duy nhất và có thể có một hoặc nhiều con tùy loại cây. Trong bài, phần lớn ví dụ dùng **cây nhị phân** với hai liên kết `left` và `right`.
+A **rooted tree** has one node designated as the root. Every other node has a unique parent and may have one or more children depending on the tree type. In this lesson, most examples use a **binary tree** with `left` and `right` links.
 
-Xét cây:
+Consider the tree:
 
 ```text
                      A
@@ -22,28 +22,28 @@ Xét cây:
                   H
 ```
 
-Ta có:
+We have:
 
-- `A` là root.
-- `B` và `C` là con của `A`.
-- `D`, `E` là con của `B`; `F`, `G` là con của `C`.
-- `H` là con trái của `E`.
-- Đường từ root tới `H` là `A → B → E → H`.
-- Đường từ root tới `G` là `A → C → G`.
+- `A` is the root.
+- `B` and `C` are children of `A`.
+- `D`, `E` are children of `B`; `F`, `G` are children of `C`.
+- `H` is the left child of `E`.
+- The path from `root` to `H` is `A → B → E → H`.
+- The path from `root` to `G` is `A → C → G`.
 
-**Đường đi (path)** là dãy nút mà mỗi cặp nút liên tiếp có một cạnh nối. Trong cây, giữa hai nút bất kỳ thuộc cùng cây có đúng một đường đi đơn (không lặp cạnh/nút). Nếu có hai đường đi khác nhau giữa cùng một cặp nút, cấu trúc đã có chu trình hoặc không còn là cây theo định nghĩa này.
+A **path** is a sequence of nodes where each consecutive pair is connected by an edge. In a tree, between any two nodes in the same tree there is a unique simple path (no repeated edges/nodes). If two distinct paths exist between the same pair of nodes, the structure has a cycle or is no longer a tree under this definition.
 
-### 1.1. Độ sâu, tổ tiên và hậu duệ
+### 1.1. Depth, Ancestors, and Descendants
 
-- **Độ sâu (depth)** của nút `v`: số cạnh từ root tới `v`. Root có depth 0.
-- **Tổ tiên (ancestor)** của `v`: nút nằm trên đường từ root tới `v`. Trong bài, dùng quy ước **tổ tiên bao gồm chính nút đó** khi nói về tập tổ tiên; nếu muốn loại chính nó, gọi rõ là tổ tiên thực sự (*proper ancestor*).
-- **Hậu duệ (descendant)** của `u`: nút nằm trong cây con gốc `u`; theo quy ước bao gồm chính `u`.
-- **Tổ tiên chung (common ancestor)** của `u` và `v`: nút là tổ tiên của cả hai.
-- **Tổ tiên chung thấp nhất (LCA)**: tổ tiên chung nằm sâu nhất, tức gần hai nút đích nhất trên cây.
+- **Depth** of node `v`: number of edges from `root` to `v`. The root has depth 0.
+- **Ancestor** of `v`: a node lying on the path from `root` to `v`. In this lesson, we use the convention that **a node's ancestor set includes itself**; to exclude the node itself, say *proper ancestor*.
+- **Descendant** of `u`: a node inside the subtree rooted at `u`; by convention this includes `u` itself.
+- **Common ancestor** of `u` and `v`: a node that is an ancestor of both.
+- **Lowest Common Ancestor (LCA)**: the deepest common ancestor, i.e., closest to the two target nodes in the tree.
 
-Ví dụ:
+Example:
 
-| Nút | Đường từ root | Depth |
+| Node | Path from root | Depth |
 |---|---|---:|
 | `A` | `A` | 0 |
 | `B` | `A → B` | 1 |
@@ -51,35 +51,35 @@ Ví dụ:
 | `H` | `A → B → E → H` | 3 |
 | `G` | `A → C → G` | 2 |
 
-Tổ tiên của `H` (tính cả chính nó) là `{A, B, E, H}`. Tổ tiên của `G` là `{A, C, G}`. Tổ tiên chung là `{A}`, nên `LCA(H,G)=A`.
+Ancestors of `H` (including itself) are `{A, B, E, H}`. Ancestors of `G` are `{A, C, G}`. Their common ancestors are `{A}`, so `LCA(H,G)=A`.
 
-### 1.2. Tổ tiên chung thấp nhất không nhất thiết là cha
+### 1.2. The Lowest Common Ancestor Need Not Be a Parent
 
-Với `H` và `E`:
+For `H` and `E`:
 
 - `path(A,H) = A → B → E → H`.
 - `path(A,E) = A → B → E`.
 
-Tổ tiên chung sâu nhất là `E`, vì `E` là tổ tiên của `H` và cũng là chính nút thứ hai. Do đó `LCA(H,E)=E`, không phải cha của `E`.
+The deepest common ancestor is `E`, because `E` is an ancestor of `H` and is itself the second node. Thus `LCA(H,E)=E`, not `E`'s parent.
 
-Nếu hai nút nằm ở hai nhánh khác nhau, LCA có thể là một nút tổ tiên ở phía trên. Với `D` và `H`, `LCA(D,H)=B`.
+If two nodes lie in different branches, their LCA can be an ancestor higher up. For `D` and `H`, `LCA(D,H)=B`.
 
-### 1.3. Bất biến cấu trúc cần có
+### 1.3. Required Structural Invariants
 
-Các thuật toán trong bài giả định:
+The algorithms in this lesson assume:
 
-1. Cây có một root hoặc rỗng.
-2. Mỗi nút khác root có đúng một cha.
-3. Không có chu trình.
-4. Không có nút con được chia sẻ bởi hai cha khác nhau.
-5. Các liên kết `left/right` ổn định trong lúc tìm đường.
-6. Đích được nhận diện theo **danh tính nút** (object identity) hoặc theo một khóa duy nhất đã được đặc tả.
+1. The tree has one root or is empty.
+2. Every non-root node has exactly one parent.
+3. There are no cycles.
+4. No child node is shared by two different parents.
+5. `left/right` links remain stable while finding paths.
+6. Targets are identified by **node identity** (object identity) or by a specified unique key.
 
-Nếu cấu trúc có chu trình, chia sẻ nút hoặc thay đổi liên kết giữa lúc duyệt, mã duyệt cây thuần túy có thể lặp vô hạn hoặc xử lý một đối tượng nhiều lần. Trường hợp đó cần xác định lại ngữ nghĩa và có thể phải dùng tập `visited` như khi duyệt đồ thị.
+If the structure has cycles, shared nodes, or mutating links mid-traversal, pure tree-traversal code may loop infinitely or process an object multiple times. In that case, redefine semantics and use a `visited` set as in graph traversal.
 
-## 2. Biểu diễn nút và nhận diện đích
+## 2. Node Representation and Target Identification
 
-Ví dụ Python dùng đối tượng nút có `value`, `left`, `right`. Ta đặt `eq=False` cho dataclass để phép so sánh `is` và phép băm mặc định theo danh tính đối tượng được dùng nhất quán:
+Python examples use node objects with `value`, `left`, `right`. We set `eq=False` on the dataclass so `is` comparisons and default identity-based hashing work consistently:
 
 ```python
 from __future__ import annotations
@@ -93,29 +93,29 @@ class Node:
     right: Node | None = None
 ```
 
-`eq=False` có ý nghĩa trong ví dụ: hai nút khác nhau vẫn là hai nút khác nhau, kể cả khi `value` bằng nhau. Điều này giúp các hàm tìm đường nhận diện đúng **đối tượng đích**.
+`eq=False` matters in the examples: two distinct nodes remain distinct even if their `value` fields are equal. This lets path-finding functions pinpoint the exact **target object**.
 
-### 2.1. Vì sao không nên chỉ so sánh giá trị?
+### 2.1. Why Not Compare Only by Value?
 
-Cây hoàn toàn có thể có hai nút cùng mang giá trị `7`:
+A tree can easily contain two nodes carrying the same value `7`:
 
 ```text
         A
        / \
       7   7
 
-Hai nút có value bằng nhau, nhưng là hai vị trí khác nhau.
+Two nodes have equal values, yet occupy two distinct positions.
 ```
 
-Nếu yêu cầu “tìm đường tới nút thứ hai có giá trị 7” mà chỉ truyền `value=7`, API chưa xác định được nút đích nào. Có ba cách giải quyết:
+If someone asks to "find the path to the second node with value 7" while passing only `value=7`, the API cannot tell which target node is intended. Three solutions exist:
 
-- Truyền **tham chiếu trực tiếp tới nút** cần tìm, như các ví dụ chính trong bài.
-- Gán mỗi nút một **ID duy nhất** và tìm theo ID.
-- Nếu bài toán bảo đảm giá trị duy nhất, có thể dùng giá trị làm khóa, nhưng phải ghi rõ tiền điều kiện đó.
+- Pass a **direct reference to the target node**, as in this lesson's main examples.
+- Assign each node a **unique ID** and search by ID.
+- If the problem guarantees unique values, use `value` as the key, while stating that precondition explicitly.
 
-Trong bài, các hàm `root_to_target_path` và LCA nhận **đối tượng nút**; phép kiểm tra đích dùng `node is target`.
+In this lesson, `root_to_target_path` and LCA functions take **node objects**; the target check uses `node is target`.
 
-### 2.2. Dựng cây mẫu và giữ tham chiếu đích
+### 2.2. Building the Sample Tree and Holding Target References
 
 ```python
 A = Node("A")
@@ -135,13 +135,13 @@ E.left = H
 root = A
 ```
 
-Ta giữ `H`, `G`, `D` như các biến tham chiếu tới nút cụ thể. Nhờ vậy, các truy vấn `LCA(D,H)` hay `LCA(H,G)` không bị mơ hồ dù có thể có các giá trị trùng trong dữ liệu khác.
+We hold `H`, `G`, and `D` as variables referencing specific nodes. That way, queries like `LCA(D,H)` or `LCA(H,G)` are unambiguous even when duplicate values exist in other data.
 
-## 3. Tìm đường từ root tới một nút bằng DFS
+## 3. Finding a Root-to-Node Path via DFS
 
-Cách trực tiếp là duyệt sâu từ root. Khi đi xuống một nhánh, thêm nút hiện tại vào danh sách `path`. Nếu nhánh đó không chứa đích, bỏ nút ra khi quay lui (*backtracking*).
+A direct method is depth-first search from `root`. When descending into a branch, append the current node to `path`. If that branch does not contain the target, pop the node while **backtracking**.
 
-### 3.1. Mã giả
+### 3.1. Pseudocode
 
 ```text
 find_path(node, target, path):
@@ -163,9 +163,9 @@ find_path(node, target, path):
     return false
 ```
 
-`path` chỉ giữ các nút trên **nhánh đang xét**, không giữ tất cả nút đã duyệt. Khi một nhánh thất bại, `pop()` khôi phục trạng thái trước khi thử nhánh khác.
+`path` retains only the nodes on the **current branch**, not every visited node. When a branch fails, `pop()` restores the state before trying another branch.
 
-### 3.2. Cài đặt Python
+### 3.2. Python Implementation
 
 ```python
 def root_to_target_path(root: Node | None, target: Node) -> list[Node] | None:
@@ -186,7 +186,7 @@ def root_to_target_path(root: Node | None, target: Node) -> list[Node] | None:
         if search(node.right):
             return True
 
-        # Cả hai cây con đều không chứa target.
+        # Neither subtree contains target.
         path.pop()
         return False
 
@@ -205,52 +205,52 @@ assert root_to_target_path(root, Node("missing")) is None
 assert root_to_target_path(None, H) is None
 ```
 
-Kết quả là danh sách nút theo thứ tự **root → target**. Nếu không tìm thấy, hàm trả `None`, phân biệt rõ với đường đi có một nút.
+The output is a list of nodes in **root → target** order. If not found, the function returns `None`, clearly distinguishing absence from a single-node path.
 
-### 3.3. Tại sao cần `path.pop()` khi quay lui?
+### 3.3. Why Is `path.pop()` Needed When Backtracking?
 
-Giả sử tìm `G`:
+Suppose we search for `G`:
 
-1. Thêm `A`, rồi thử cây con trái `B`.
-2. Thêm `B`, thử `D`, rồi `D` không phải đích và không có con: bỏ `D`.
-3. Thử `E`, rồi `H`; các nhánh này không chứa `G`, nên lần lượt bỏ `H`, `E`, `B`.
-4. Quay lại `A`, thử cây con phải `C`.
-5. Thêm `C`, rồi `F` thất bại, bỏ `F`.
-6. Thử `G`, tìm thấy; trả về đường `[A,C,G]`.
+1. Append `A`, then try left subtree `B`.
+2. Append `B`, try `D`; `D` is not the target and has no children: pop `D`.
+3. Try `E`, then `H`; those branches do not contain `G`, so pop `H`, `E`, and `B` in turn.
+4. Back at `A`, try right subtree `C`.
+5. Append `C`, then `F` fails: pop `F`.
+6. Try `G`, found; return path `[A,C,G]`.
 
-Nếu quên `pop()` khi nhánh thất bại, danh sách có thể chứa nút từ nhánh trái đã bỏ qua. Khi đó, kết quả đường đi không còn là một chuỗi cạnh liên tiếp từ root tới target.
+If you forget `pop()` when a branch fails, the list retains nodes from abandoned left branches. The returned list is then no longer a contiguous chain of edges from `root` to `target`.
 
-### 3.4. Bất biến của danh sách đường đi
+### 3.4. Path List Invariant
 
-Tại đầu mỗi lời gọi `search(node)`:
+At the start of each call `search(node)`:
 
-- Nếu lời gọi đang xét một nút khác `None`, `path` chứa đường từ root tới **cha của `node`**.
-- Sau `path.append(node)`, `path` chứa đường từ root tới `node`.
-- Nếu tìm thấy target, hàm giữ nguyên đường đó và trả `True`.
-- Nếu cả hai cây con thất bại, `path.pop()` đưa danh sách về đúng đường tới cha trước khi trả `False`.
+- If the call examines a non-`None` node, `path` holds the path from `root` to **`node`'s parent**.
+- After `path.append(node)`, `path` holds the path from `root` to `node`.
+- If `target` is found, the function preserves that path and returns `True`.
+- If both subtrees fail, `path.pop()` restores the list to the exact path to the parent before returning `False`.
 
-Nhờ bất biến này, khi trả về thành công, `path` chính xác là đường root → target; khi thất bại ở root, `path` trở lại rỗng.
+Thanks to this invariant, upon returning success, `path` is exactly the root → target path; upon failing at `root`, `path` returns to empty.
 
-### 3.5. Độ phức tạp
+### 3.5. Complexity
 
-Gọi `n` là số nút và `h` là chiều cao theo số nút:
+Let `n` be the node count and `h` be height in number of nodes:
 
-- **Thời gian:** O(n) trong trường hợp xấu nhất, vì có thể phải duyệt toàn cây để xác nhận target vắng mặt hoặc nằm ở nút cuối.
-- **Bộ nhớ phụ trợ:** O(h) cho ngăn xếp đệ quy và danh sách đường đi.
-- Nếu cây cân bằng, `h=O(log n)`; nếu cây lệch, `h=O(n)`.
+- **Time:** O(n) worst case, since the whole tree may be traversed to confirm `target` is absent or at the last node visited.
+- **Auxiliary memory:** O(h) for the recursion stack and path list.
+- If the tree is balanced, `h=O(log n)`; if skewed, `h=O(n)`.
 
-Kết quả đường đi có tối đa `h` nút, nên bản thân danh sách kết quả cũng O(h). Nếu giữ kết quả sau khi hàm kết thúc, nó vẫn chiếm bộ nhớ tương ứng.
+The resulting path has at most `h` nodes, so the returned list itself is O(h). If kept after the function finishes, it occupies corresponding memory.
 
-## 4. Tìm đường không đệ quy bằng stack
+## 4. Non-Recursive Path Finding Using a Stack
 
-Với cây rất sâu, đệ quy có thể vượt giới hạn stack của ngôn ngữ. Có thể dùng stack tường minh và một bảng `parent` để ghi cha của mỗi nút được phát hiện.
+On very deep trees, recursion can exceed the language's stack limit. We can use an explicit stack and a `parent` map recording each discovered node's parent.
 
-Ý tưởng:
+Idea:
 
-1. Đưa root vào stack và ghi `parent[root] = None`.
-2. Lấy một nút ra; nếu đó là target thì dừng.
-3. Đưa các con chưa xét vào stack và ghi cha của chúng.
-4. Khi tìm thấy target, lần ngược bảng cha về root rồi đảo danh sách.
+1. Push `root` onto the stack and record `parent[root] = None`.
+2. Pop a node; if it is `target`, stop.
+3. Push undiscovered children onto the stack and record their parent.
+4. Once `target` is found, walk backward through `parent` to `root` and reverse the list.
 
 ```python
 def root_to_target_path_iter(
@@ -269,7 +269,7 @@ def root_to_target_path_iter(
         if node is target:
             break
 
-        # Đẩy phải trước để DFS lấy trái ra trước.
+        # Push right first so DFS pops left first.
         for child in (node.right, node.left):
             if child is not None and child not in parent:
                 parent[child] = node
@@ -298,55 +298,55 @@ assert [n.value for n in root_to_target_path_iter(root, G)] == [
 assert root_to_target_path_iter(root, Node("missing")) is None
 ```
 
-Ở đây `parent` được dùng như một **bảng băm** ánh xạ đối tượng nút → nút cha. Nhờ `Node` dùng identity equality/hash, hai nút có cùng `value` vẫn là hai khóa khác nhau.
+Here `parent` acts as a **hash table** mapping node object → parent node. Because `Node` uses identity equality/hashing, two nodes with identical `value` remain distinct keys.
 
-### 4.1. Đánh đổi của cách lặp
+### 4.1. Tradeoffs of the Iterative Approach
 
-- Thời gian vẫn O(n) trường hợp xấu nhất.
-- Stack và bảng cha có thể lưu tới O(n) nút, nên bộ nhớ phụ trợ O(n).
-- Không phụ thuộc giới hạn đệ quy.
-- Có thể dừng sớm khi tìm thấy target, nhưng bảng `parent` vẫn giữ các nút đã phát hiện trước đó.
+- Worst-case time remains O(n).
+- The stack and parent map can store up to O(n) nodes, making auxiliary memory O(n).
+- Independent of recursion limits.
+- Can stop early once `target` is found, though `parent` still holds nodes discovered earlier.
 
-Bản đệ quy chỉ giữ đường đang xét, thường dùng O(h) bộ nhớ; bản iterative dùng bảng cha đơn giản hơn khi muốn tái tạo đường sau khi tìm thấy nhưng trả O(n) bộ nhớ trong trường hợp xấu nhất. Chọn theo chiều sâu cây, giới hạn runtime và nhu cầu lưu thông tin.
+The recursive version retains only the active path, typically using O(h) memory; the iterative version using a parent map is simpler to reconstruct a path once found, at the cost of O(n) worst-case memory. Choose based on tree depth, runtime limits, and retention needs.
 
-## 5. Từ hai đường root-to-node tìm tổ tiên chung thấp nhất
+## 5. Finding Lowest Common Ancestor from Two Root-to-Node Paths
 
-Giả sử ta đã có:
+Suppose we already have:
 
-- `path_p`: đường root → `p`.
-- `path_q`: đường root → `q`.
+- `path_p`: path `root → p`.
+- `path_q`: path `root → q`.
 
-Hai đường cùng bắt đầu ở root. Trong một cây, chúng có một **tiền tố chung liên tiếp**. Tới một nút nào đó, chúng có thể tách sang hai nhánh khác nhau; nút chung cuối cùng trước khi tách chính là **LCA**.
+Both paths begin at `root`. In a tree, they share a **contiguous common prefix**. At some node, they may diverge into different branches; the last shared node before diverging is the **LCA**.
 
-### 5.1. Ví dụ `LCA(D,H)`
+### 5.1. Example `LCA(D,H)`
 
 ```text
-Đường tới D: A → B → D
-Đường tới H: A → B → E → H
-             └──┘
-          tiền tố chung
+Path to D: A → B → D
+Path to H: A → B → E → H
+           └──┘
+        common prefix
 
 LCA(D,H) = B
 ```
 
-### 5.2. Ví dụ `LCA(H,G)`
+### 5.2. Example `LCA(H,G)`
 
 ```text
-Đường tới H: A → B → E → H
-Đường tới G: A → C → G
-             └
-         tiền tố chung chỉ có A
+Path to H: A → B → E → H
+Path to G: A → C → G
+           └
+        common prefix is only A
 
 LCA(H,G) = A
 ```
 
-### 5.3. Thuật toán so sánh tiền tố
+### 5.3. Prefix Comparison Algorithm
 
-Duyệt hai danh sách cùng chỉ số:
+Walk both lists at the same index:
 
-- Nếu hai nút tại vị trí hiện tại là cùng đối tượng, cập nhật `last_common`.
-- Khi hai nút khác nhau hoặc một đường kết thúc, dừng.
-- `last_common` là nút chung sâu nhất.
+- If both nodes at the current position are the same object, update `last_common`.
+- When the two nodes differ or either path ends, stop.
+- `last_common` is the deepest shared node.
 
 ```python
 def lca_from_paths(
@@ -385,23 +385,23 @@ assert lowest_common_ancestor_by_paths(root, E, H) is E
 assert lowest_common_ancestor_by_paths(root, D, D) is D
 ```
 
-Hàm trả `None` nếu một trong hai nút không thuộc cây. Nếu `p` và `q` là cùng một đối tượng có trong cây, LCA của chúng là chính nút đó.
+The function returns `None` if either node does not belong to the tree. If `p` and `q` are the same object in the tree, their LCA is that node itself.
 
-### 5.4. Độ phức tạp
+### 5.4. Complexity
 
-Tìm hai đường riêng biệt cần tối đa hai lượt DFS:
+Finding two separate paths takes at most two DFS passes:
 
-- **Thời gian:** O(n) + O(n) + O(h) = O(n).
-- **Bộ nhớ:** hai đường có tối đa O(h) nút mỗi đường, cộng stack đệ quy O(h), tổng O(h).
-- So sánh tiền tố chỉ cần O(h), không làm tăng bậc thời gian.
+- **Time:** O(n) + O(n) + O(h) = O(n).
+- **Memory:** two paths of at most O(h) nodes each, plus O(h) recursion stack, O(h) total.
+- Prefix comparison takes O(h), not increasing asymptotic time.
 
-Cách này dễ hiểu và hữu ích khi ta còn cần **dùng lại hai đường đi** để dựng đường giữa hai nút, hiển thị breadcrumb hoặc giải thích tổ tiên chung.
+This method is easy to understand and helpful when you also want to **reuse both paths** to build the path between two nodes, display breadcrumbs, or explain the shared ancestry.
 
-## 6. Từ LCA dựng đường đi giữa hai nút
+## 6. Constructing the Path Between Two Nodes from Their LCA
 
-Khi có đường root → `p`, đường root → `q` và vị trí LCA trong hai đường, ta có thể tạo đường duy nhất `p → q`.
+Once you have `root → p`, `root → q`, and the LCA's position in both paths, you can construct the unique path `p → q`.
 
-Giả sử:
+Suppose:
 
 ```text
 path_p = [A, B, E, H]
@@ -409,13 +409,13 @@ path_q = [A, C, G]
 LCA = A
 ```
 
-Đường từ `p` lên LCA là `H → E → B → A`; đường từ LCA xuống `q` là `C → G`. Ghép lại nhưng chỉ giữ LCA một lần:
+The path from `p` up to LCA is `H → E → B → A`; the path from LCA down to `q` is `C → G`. Joining them while keeping LCA only once gives:
 
 ```text
 H → E → B → A → C → G
 ```
 
-### 6.1. Mã Python
+### 6.1. Python Code
 
 ```python
 def path_between(
@@ -443,9 +443,9 @@ def path_between(
     if common_length == 0:
         return None
 
-    # Bao gồm LCA ở cuối phần đi lên.
+    # Include LCA at the end of the upward segment.
     p_to_lca = list(reversed(path_p[common_length - 1:]))
-    # Bỏ LCA khỏi phần đi xuống để không lặp nút.
+    # Exclude LCA from the downward segment to avoid repeating the node.
     lca_to_q = path_q[common_length:]
 
     return p_to_lca + lca_to_q
@@ -460,41 +460,41 @@ assert [n.value for n in path_between(root, D, H)] == [
 assert [n.value for n in path_between(root, E, E)] == ["E"]
 ```
 
-### 6.2. Khoảng cách giữa hai nút
+### 6.2. Distance Between Two Nodes
 
-Nếu mỗi cạnh có trọng số 1, khoảng cách là số cạnh trên đường:
+If every edge has weight 1, the distance is the number of edges on the path:
 
 \[
 dist(p,q)=|path(p,q)|-1.
 \]
 
-Với đường `H → E → B → A → C → G`, có 6 nút và 5 cạnh, nên khoảng cách là 5.
+For path `H → E → B → A → C → G`, there are 6 nodes and 5 edges, so the distance is 5.
 
-Nếu đã biết độ sâu của mỗi nút và LCA:
+If node depths and the LCA are already known:
 
 \[
 dist(p,q)=depth(p)+depth(q)-2\,depth(LCA(p,q)).
 \]
 
-Công thức này trừ đi hai lần đoạn chung từ root tới LCA. Phần còn lại là đường từ LCA xuống `p` cộng đường từ LCA xuống `q`.
+This formula subtracts twice the shared prefix from `root` to `LCA`. What remains is the path from `LCA` down to `p` plus the path from `LCA` down to `q`.
 
-Nếu cạnh có trọng số, thay depth bằng **khoảng cách có trọng số từ root** (tổng trọng số cạnh trên đường root → nút). Công thức tương tự áp dụng khi đường đi trong cây là duy nhất.
+If edges have weights, replace `depth` with **weighted distance from the root** (sum of edge weights along `root → node`). The same formula holds because tree paths are unique.
 
-## 7. Tìm LCA trực tiếp bằng một lượt đệ quy
+## 7. Finding LCA Directly in a Single Recursive Pass
 
-Nếu chỉ cần LCA, không nhất thiết phải tạo hai danh sách đường đi. Có thể duyệt cây một lần và trả thông tin lên cha.
+If you only need the LCA, you do not have to materialize two path lists. You can traverse the tree once and pass results up to each parent.
 
-### 7.1. Ý tưởng
+### 7.1. Idea
 
-Với nút hiện tại `node`, xét ba khả năng:
+At the current node `node`, consider three cases:
 
-1. Chính `node` là `p` hoặc `q`.
-2. `p` nằm trong cây con trái và `q` nằm trong cây con phải (hoặc ngược lại): `node` là LCA.
-3. Cả hai nằm trong cùng một cây con: LCA được trả lên từ cây con đó.
+1. `node` itself is `p` or `q`.
+2. `p` lies in the left subtree and `q` lies in the right subtree (or vice versa): `node` is the LCA.
+3. Both lie in the same subtree: the LCA is returned upward from that subtree.
 
-Nếu một trong hai nút vắng mặt, cách cài đặt phổ biến chỉ trả nút còn lại. Điều này có thể **không phù hợp** với API yêu cầu cả `p` và `q` phải tồn tại. Ta sẽ dùng phiên bản trả thêm hai cờ hiện diện để xử lý trường hợp đó tường minh.
+If one of the two nodes is missing, a common stripped-down implementation simply returns the other node. That is **unsuitable** for an API requiring both `p` and `q` to exist. We use a version returning two presence flags to handle missing nodes explicitly.
 
-### 7.2. Mã Python kiểm tra cả hai nút có tồn tại
+### 7.2. Python Code Checking Presence of Both Nodes
 
 ```python
 def lowest_common_ancestor(
@@ -539,44 +539,44 @@ assert lowest_common_ancestor(root, D, D) is D
 assert lowest_common_ancestor(root, D, Node("missing")) is None
 ```
 
-### 7.3. Vì sao phải trả hai cờ `found_p`, `found_q`?
+### 7.3. Why Return the Two Flags `found_p` and `found_q`?
 
-Nếu chỉ trả một ứng viên LCA, một nút duy nhất có thể bị nhầm là câu trả lời khi nút kia không tồn tại. Ví dụ `p=D` có trong cây nhưng `q` là một object mới không thuộc cây. Thuật toán rút gọn có thể trả `D` vì đã tìm thấy `p`, dù không có tổ tiên chung của **hai nút trong cây**.
+If you return only a single LCA candidate, a lone node can be mistaken for the answer when the other node does not exist. For instance, `p=D` is in the tree while `q` is a new object not in the tree. The simplified algorithm returns `D` because it found `p`, even though there is no common ancestor of **two nodes in the tree**.
 
-Hai cờ cho biết:
+The two flags indicate:
 
-- `found_p=True` khi `p` được phát hiện ở chính nút hiện tại hoặc một cây con.
-- `found_q=True` tương tự cho `q`.
-- Chỉ trả ứng viên nếu **cả hai cờ đều đúng**.
+- `found_p=True` when `p` was found at the current node or in one of its subtrees.
+- `found_q=True` analogously for `q`.
+- Return the candidate only when **both flags are true**.
 
-Nếu `p is q`, tại nút đó cả hai cờ đều thành `True`, nên kết quả là chính nút ấy.
+If `p is q`, both flags become `True` at that node, so the result is that node itself.
 
-### 7.4. Chứng minh tính đúng
+### 7.4. Correctness Proof
 
-Ta chứng minh theo quy nạp trên cây con:
+We prove by induction on subtrees:
 
-- **Cây rỗng:** không chứa `p` hoặc `q`, trả `(None, False, False)`.
-- **Nút hiện tại là `p` hoặc `q`:** nút hiện tại là tổ tiên của chính nó và của mọi nút trong cây con. Nếu nút còn lại xuất hiện bên dưới, nút hiện tại chính là LCA; nếu nút còn lại ở nhánh khác, kết quả vẫn được xác định khi hai kết quả con được kết hợp.
-- **Hai nút ở hai cây con khác nhau:** cả hai cây con trả về thông tin hiện diện tương ứng; nút hiện tại là tổ tiên chung đầu tiên từ dưới đi lên, nên là LCA.
-- **Cả hai ở cùng một cây con:** ứng viên LCA của cây con đó được truyền lên, vì không có nút con nào sâu hơn mà bao phủ cả hai.
-- **Một nút vắng mặt:** cờ tương ứng là `False`, do đó kết quả cuối là `None`.
+- **Empty tree:** contains neither `p` nor `q`, returns `(None, False, False)`.
+- **Current node is `p` or `q`:** the current node is an ancestor of itself and of all nodes in its subtree. If the other node appears below, the current node is the LCA; if the other node lies in another branch, the result is determined when both child results combine higher up.
+- **Two nodes in different subtrees:** both subtrees return their respective presence information; the current node is the first common ancestor from the bottom up, hence the LCA.
+- **Both in the same subtree:** that subtree's LCA candidate propagates upward, because no deeper node covers both.
+- **One node absent:** its presence flag is `False`, so the final output is `None`.
 
-Mỗi nút được thăm một lần, nên thời gian O(n); độ sâu lời gọi tối đa O(h).
+Each node is visited once, so time is O(n) and maximum call depth is O(h).
 
-### 7.5. Khi nào nên dùng phương pháp này?
+### 7.5. When to Use This Method?
 
-- Chỉ cần LCA, không cần giữ đường đi đầy đủ.
-- Muốn xử lý một truy vấn trong một lượt duyệt.
-- Muốn phát hiện trường hợp một hoặc cả hai nút không thuộc cây.
-- Cần một lời giải có thể mở rộng sang các thuộc tính trả ngược từ cây con.
+- Only the LCA is needed, without retaining full paths.
+- You want to answer a query in a single pass.
+- You need to detect when one or both nodes are absent from the tree.
+- You want a solution extensible to bottom-up subtree properties.
 
-Nếu đồng thời cần đường đi `p → q`, cách lưu hai đường root-to-node ở mục 5–6 thường tiện hơn vì đã có sẵn dữ liệu để dựng đường.
+If you also need the path `p → q`, saving the two root-to-node paths in Sections 5–6 is more convenient because the path data is already available.
 
-## 8. Dùng liên kết cha (parent pointer)
+## 8. Using Parent Pointers
 
-Một số cấu trúc cây lưu sẵn tham chiếu `parent` ở mỗi nút. Khi đó, từ một nút bất kỳ ta có thể lần ngược lên root mà không cần tìm lại từ root.
+Some tree structures store a `parent` reference in every node. Then from any node you can walk up to `root` without searching from `root` again.
 
-### 8.1. Biểu diễn có parent
+### 8.1. Representation with `parent`
 
 ```python
 @dataclass(eq=False, slots=True)
@@ -599,15 +599,15 @@ def attach_right(parent: ParentNode, child: ParentNode | None) -> None:
         child.parent = parent
 ```
 
-Các hàm `attach_left` và `attach_right` giữ invariant: nếu `child` là con trái/phải của `parent`, thì `child.parent is parent`. Một cài đặt đầy đủ còn cần tháo liên kết cha cũ nếu cho phép di chuyển một nút từ cha khác; không được để một nút có hai cha.
+`attach_left` and `attach_right` preserve the invariant: if `child` is the left/right child of `parent`, then `child.parent is parent`. A full implementation must also detach any previous parent link if moving a node from another parent; a node must never have two parents.
 
-### 8.2. LCA bằng tập tổ tiên của nút thứ nhất
+### 8.2. LCA Using the First Node's Ancestor Set
 
-Cách đơn giản:
+Simple approach:
 
-1. Đi từ `p` lên root, lưu tất cả tổ tiên vào một set.
-2. Đi từ `q` lên root.
-3. Nút đầu tiên gặp trong set là tổ tiên chung thấp nhất.
+1. Walk from `p` up to `root`, saving all ancestors into a set.
+2. Walk from `q` up to `root`.
+3. The first node found in the set is the lowest common ancestor.
 
 ```python
 def lca_with_parent(
@@ -630,48 +630,48 @@ def lca_with_parent(
     return None
 ```
 
-Do ta đi từ `q` lên theo thứ tự **nút sâu nhất → tổ tiên gần hơn → root**, tổ tiên chung đầu tiên xuất hiện là nút chung sâu nhất.
+Because we walk up from `q` in order **deepest node → closer ancestor → root**, the first common ancestor encountered is the deepest common ancestor.
 
-### 8.3. Độ phức tạp
+### 8.3. Complexity
 
-Gọi `h_p`, `h_q` là số nút trên chuỗi từ `p`/`q` lên root:
+Let `h_p` and `h_q` be the node counts on the chains from `p` and `q` up to `root`:
 
-- Thời gian O(h_p + h_q) kỳ vọng, vì thao tác thêm/kiểm tra set dùng bảng băm theo mô hình thông thường.
-- Bộ nhớ O(h_p) cho set tổ tiên.
-- Nếu cây cân bằng, các độ sâu có thể O(log n); nếu cây lệch, O(n).
+- Time is expected O(h_p + h_q), since set insertion/lookup uses a hash table under the standard model.
+- Memory is O(h_p) for the ancestor set.
+- If the tree is balanced, depths are O(log n); if skewed, O(n).
 
-Cách này thuận tiện khi cấu trúc đã có `parent`. Nhưng thêm trường `parent` làm tăng bộ nhớ mỗi nút và mọi thao tác chèn, xóa, xoay cây phải cập nhật liên kết cha đúng.
+This is convenient when `parent` already exists. However, adding a `parent` field increases memory per node, and every insert, delete, and tree rotation must update parent pointers accurately.
 
-### 8.4. Không có parent thì không thể lần ngược trực tiếp
+### 8.4. Without `parent`, You Cannot Walk Upward Directly
 
-Trong cây chỉ có `left/right`, một nút không biết cha của nó. Muốn tìm tổ tiên phải:
+In a tree with only `left/right`, a node does not know its parent. Finding ancestors requires either:
 
-- Tìm đường từ root tới nút, hoặc
-- Duyệt cây từ root với thuật toán LCA một lượt.
+- Finding the path from `root` to the node, or
+- Traversing from `root` with a single-pass LCA algorithm.
 
-Đây là khác biệt quan trọng giữa **dữ liệu có tham chiếu cha** và **dữ liệu chỉ có liên kết từ cha xuống con**. Không thể giả định mọi cây đều có parent pointer.
+This is a key distinction between **data with parent references** and **data with only top-down links**. Never assume every tree has parent pointers.
 
-## 9. LCA trong cây tìm kiếm nhị phân (BST)
+## 9. LCA in a Binary Search Tree (BST)
 
-BST có thêm invariant thứ tự:
+A BST adds an ordering invariant:
 
-- Khóa trong cây con trái nhỏ hơn khóa nút.
-- Khóa trong cây con phải lớn hơn khóa nút.
-- Các cây con cũng là BST.
+- Keys in the left subtree are less than the node's key.
+- Keys in the right subtree are greater than the node's key.
+- Both subtrees are also BSTs.
 
-Nếu cả hai khóa `a` và `b` tồn tại trong BST, LCA có thể tìm bằng cách so sánh khóa, không cần duyệt toàn cây.
+If both keys `a` and `b` exist in the BST, the LCA can be found by comparing keys without traversing the whole tree.
 
-### 9.1. Ý tưởng phân nhánh
+### 9.1. Branching Idea
 
-Đặt `low = min(a,b)` và `high = max(a,b)`.
+Let `low = min(a,b)` and `high = max(a,b)`.
 
-Tại nút `node`:
+At node `node`:
 
-- Nếu `high < node.key`, cả hai khóa nằm bên trái: đi trái.
-- Nếu `low > node.key`, cả hai nằm bên phải: đi phải.
-- Nếu `low <= node.key <= high`, `node` là LCA vì hai khóa nằm ở hai phía hoặc một khóa chính là nút hiện tại.
+- If `high < node.key`, both keys lie on the left: go left.
+- If `low > node.key`, both lie on the right: go right.
+- If `low <= node.key <= high`, `node` is the LCA because the two keys split to opposite sides or one equals the current node.
 
-### 9.2. Mã Python và tiền điều kiện
+### 9.2. Python Code and Preconditions
 
 ```python
 def bst_contains(root: Node | None, key: int) -> bool:
@@ -691,7 +691,7 @@ def lca_bst(
     key_a: int,
     key_b: int,
 ) -> Node | None:
-    # Xác nhận cả hai khóa tồn tại để API có nghĩa rõ ràng.
+    # Confirm both keys exist so the API has clear semantics.
     if not bst_contains(root, key_a):
         return None
     if not bst_contains(root, key_b):
@@ -723,54 +723,54 @@ assert lca_bst(bst, 3, 7) is bst.left
 assert lca_bst(bst, 4, 99) is None
 ```
 
-Để ví dụ rõ ràng, BST này chứa các khóa duy nhất và dùng số nguyên có thứ tự tự nhiên. Trong API thực tế, nếu BST cho phép khóa trùng, cần định nghĩa quy tắc lưu trùng (ví dụ đếm tần suất hoặc quy định khóa trùng đi về một phía) và sửa thuật toán tương ứng.
+For clarity, this BST stores unique keys using integers with natural ordering. In a real API, if duplicate keys are allowed, define the duplicate storage rule (e.g., frequency counts or routing duplicates consistently to one side) and adapt the algorithm accordingly.
 
-### 9.3. Vì sao nút phân tách là LCA?
+### 9.3. Why Is the Splitting Node the LCA?
 
-Nếu cả hai khóa nhỏ hơn `node.key`, cả hai nằm trong cây trái; `node` không thể là LCA thấp nhất vì cây con trái đã chứa cả hai. Tương tự nếu cả hai lớn hơn.
+If both keys are less than `node.key`, both lie in the left subtree; `node` cannot be the lowest common ancestor because the left subtree already covers both. Similarly if both are greater.
 
-Khi `node.key` nằm giữa hai khóa:
+When `node.key` lies between the two keys:
 
-- Nếu một khóa bằng `node.key`, `node` là một trong hai nút và là tổ tiên của nút kia.
-- Nếu hai khóa ở hai phía, một nút nằm trong cây trái và nút còn lại trong cây phải. Mọi đường từ root tới chúng đều đi qua `node`, và không có nút con nào là tổ tiên chung của cả hai nhánh.
+- If one key equals `node.key`, `node` is one of the two nodes and an ancestor of the other.
+- If the keys lie on opposite sides, one node is in the left subtree and the other is in the right subtree. Every path from `root` to them passes through `node`, and no child of `node` is a common ancestor of both branches.
 
-Vì thế, `node` là LCA.
+Hence, `node` is the LCA.
 
-### 9.4. Độ phức tạp
+### 9.4. Complexity
 
-Gọi `h` là chiều cao BST:
+Let `h` be the height of the BST:
 
-- Hai lần xác nhận khóa tồn tại và một lần tìm LCA đều O(h), tổng vẫn O(h).
-- Bộ nhớ phụ trợ O(1) cho cách lặp.
-- Nếu BST cân bằng, `h=O(log n)`, nên truy vấn O(log n).
-- Nếu BST lệch, `h=O(n)`, nên trường hợp xấu nhất O(n).
+- Two containment checks and one LCA search each take O(h), totaling O(h).
+- Auxiliary memory is O(1) for the iterative version.
+- If the BST is balanced, `h=O(log n)`, so queries take O(log n).
+- If the BST is skewed, `h=O(n)`, so worst-case time is O(n).
 
-Không được gọi mọi BST là O(log n). Chỉ cây có bảo đảm cân bằng (AVL, Red–Black Tree...) mới đảm bảo chiều cao logarithmic trong trường hợp xấu nhất.
+Do not call every BST O(log n). Only balanced trees (AVL, Red–Black Tree, etc.) guarantee logarithmic height in the worst case.
 
-## 10. So sánh các phương pháp tìm LCA
+## 10. Comparing LCA Methods
 
-| Phương pháp | Tiền điều kiện | Thời gian cho một truy vấn | Bộ nhớ phụ trợ | Điểm mạnh |
+| Method | Preconditions | Time per query | Auxiliary memory | Strengths |
 |---|---|---:|---:|---|
-| Hai đường root-to-node | Có root, tìm được từng target | O(n) | O(h) | Dễ hiểu; có sẵn đường đi để dựng path giữa hai nút. |
-| Đệ quy một lượt trên cây thường | Có root, cấu trúc cây hợp lệ | O(n) | O(h) | Chỉ cần trả LCA và trạng thái hiện diện; không phải giữ hai đường. |
-| Parent pointer + set | Mỗi nút có liên kết cha đúng | O(h_p+h_q) kỳ vọng | O(h_p) | Không cần duyệt toàn cây từ root. |
-| BST theo khóa | Cây thỏa invariant BST, khóa truy vấn tồn tại | O(h) | O(1) với bản lặp | Dùng thứ tự khóa để bỏ qua nhánh không liên quan. |
-| BST tự cân bằng | BST cân bằng, khóa tồn tại | O(log n) | O(1) với bản lặp | Cận truy vấn logarithmic trong trường hợp xấu nhất. |
+| Two root-to-node paths | Has `root`, can locate each target | O(n) | O(h) | Easy to follow; paths are ready for building path between nodes. |
+| Single-pass recursion on general tree | Has `root`, valid tree structure | O(n) | O(h) | Returns LCA and presence flags without storing two path lists. |
+| Parent pointer + set | Each node has valid parent link | Expected O(h_p+h_q) | O(h_p) | Avoids traversing the whole tree from `root`. |
+| BST by key | Satisfies BST invariant, query keys exist | O(h) | O(1) iterative | Uses key ordering to skip irrelevant branches. |
+| Self-balancing BST | Balanced BST, keys exist | O(log n) | O(1) iterative | Logarithmic query bound in the worst case. |
 
-Lựa chọn phương pháp cần xem **thông tin cấu trúc có sẵn**. Không có parent pointer thì không thể dùng trực tiếp phương pháp lần ngược cha. Không có invariant BST thì không thể quyết định nhánh chỉ bằng so sánh khóa.
+Choosing a method depends on **what structural information is available**. Without parent pointers, you cannot walk upward directly. Without the BST invariant, you cannot pick a branch solely by comparing keys.
 
-## 11. Nhiều truy vấn LCA trên cùng một cây
+## 11. Multiple LCA Queries on the Same Tree
 
-Nếu chỉ có một vài truy vấn, DFS O(n) mỗi lần thường đủ đơn giản. Nếu cần trả lời **rất nhiều truy vấn** trên một cây không thay đổi, việc duyệt lại toàn cây cho từng truy vấn có thể tốn O(Qn), với `Q` là số truy vấn.
+If there are only a few queries, O(n) DFS each time is simple enough. If you must answer **very many queries** on an unchanging tree, re-traversing the tree per query can cost O(Qn) for `Q` queries.
 
-Một phương án phổ biến là **binary lifting (tổ tiên lũy thừa hai)**:
+A standard technique is **binary lifting (powers-of-two ancestors)**:
 
-- Tiền xử lý `depth[v]`.
-- `up[v][j]` lưu tổ tiên của `v` cách `2^j` cạnh lên trên.
-- Dùng DFS/BFS để tính `depth` và bảng `up`.
-- Khi truy vấn LCA, nâng nút sâu hơn lên cùng độ sâu, sau đó nâng cả hai theo các bước lớn nhất mà tổ tiên của chúng còn khác nhau.
+- Precompute `depth[v]`.
+- `up[v][j]` stores the ancestor of `v` located `2^j` edges above `v`.
+- Use DFS/BFS to compute `depth` and the `up` table.
+- On an LCA query, lift the deeper node up to the same depth, then lift both in the largest steps where their ancestors still differ.
 
-### 11.1. Công thức chuyển trạng thái
+### 11.1. State Transition Formula
 
 \[
 up[v][0]=parent(v)
@@ -780,46 +780,46 @@ up[v][0]=parent(v)
 up[v][j]=up[\,up[v][j-1]\,][j-1].
 \]
 
-Nói cách khác, tổ tiên cách `2^j` cạnh là tổ tiên cách `2^{j-1}` của tổ tiên cách `2^{j-1}`.
+In other words, the ancestor `2^j` edges up is the `2^{j-1}`-edge ancestor of the `2^{j-1}`-edge ancestor.
 
-Chỉ cần khoảng:
+You only need roughly:
 
 \[
 L=\lceil\log_2(n+1)\rceil
 \]
 
-mức tổ tiên cho cây có `n` nút.
+ancestor levels for an `n`-node tree.
 
-### 11.2. Độ phức tạp
+### 11.2. Complexity
 
-| Giai đoạn | Thời gian | Bộ nhớ |
-|---|---:|---:|
-| Duyệt cây tính depth/parent | O(n) | O(n) |
-| Xây bảng `up` | O(n log n) | O(n log n) |
-| Một truy vấn LCA | O(log n) | O(1) ngoài bảng tiền xử lý |
-| `Q` truy vấn | O(Q log n) | Bảng dùng chung O(n log n) |
+| Phase | Time | Memory |
+|---|---|---|
+| Tree pass for depth/parent | O(n) | O(n) |
+| Building `up` table | O(n log n) | O(n log n) |
+| Single LCA query | O(log n) | O(1) beyond preprocessed table |
+| `Q` queries | O(Q log n) | Shared O(n log n) table |
 
-Đây là cách đánh đổi **tiền xử lý và bộ nhớ** để giảm chi phí truy vấn lặp lại. Nếu cây thường xuyên thay đổi cấu trúc, bảng tổ tiên có thể phải cập nhật hoặc xây lại; không nên dùng bảng tĩnh mà bỏ qua việc thay đổi parent/depth.
+This trades **preprocessing and memory** to reduce repeated query cost. If the tree changes structure frequently, the ancestor table must be updated or rebuilt; do not use a static table while ignoring parent/depth edits.
 
-Một phương án khác là Euler tour kết hợp RMQ (Range Minimum Query), có các lựa chọn tiền xử lý và thời gian truy vấn khác nhau. Binary lifting dễ trình bày và thường đủ tốt cho bài toán LCA phổ biến.
+Another option is an Euler tour combined with RMQ (Range Minimum Query), offering different preprocessing and query tradeoffs. Binary lifting is straightforward to present and usually well-suited for common LCA workloads.
 
-## 12. Đường đi trong cây tổng quát và đồ thị
+## 12. Paths in General Trees and Graphs
 
-Trong **cây có gốc**, giữa hai nút có đúng một đường đơn, nên tìm hai đường root-to-node rồi ghép quanh LCA là đủ.
+In a **rooted tree**, there is a unique simple path between any two nodes, so finding two root-to-node paths and joining them around the LCA suffices.
 
-Trong **đồ thị tổng quát**, có thể có nhiều đường đi, chu trình hoặc không có đường nào. Khái niệm LCA không tự áp dụng cho đồ thị bất kỳ nếu chưa định nghĩa một cây gốc hoặc quan hệ tổ tiên. Để tìm một đường trong đồ thị không trọng số, ta thường dùng BFS và bảng `parent`/`predecessor`; để duyệt sâu, dùng DFS và `visited`.
+In a **general graph**, there can be many paths, cycles, or no path at all. The concept of LCA does not automatically apply to an arbitrary graph without first defining a rooted tree or ancestor relation. To find a path in an unweighted graph, we typically use BFS with a `parent`/`predecessor` map; for depth-first exploration, use DFS with `visited`.
 
-### 12.1. Vì sao BFS/DFS trên cây không cần visited?
+### 12.1. Why Do Tree BFS/DFS Not Need `visited`?
 
-Theo invariant cây:
+By tree invariants:
 
-- Không có chu trình.
-- Mỗi nút khác root chỉ có một cha.
-- Mỗi nút được tới qua đúng một đường từ root.
+- There are no cycles.
+- Every non-root node has only one parent.
+- Every node is reached by a unique path from `root`.
 
-Vì vậy, DFS từ root không thể đi vòng về nút đã thăm qua đường khác. Trên đồ thị, điều này không còn đúng; phải đánh dấu visited khi phát hiện nút để tránh lặp.
+Therefore, DFS from `root` cannot loop back to an already-visited node via another path. In graphs, that no longer holds; mark `visited` upon discovering a node to avoid infinite loops.
 
-### 12.2. Dùng bảng băm để ghi cha trong đồ thị
+### 12.2. Using a Hash Table to Record Parents in a Graph
 
 ```python
 from collections import deque
@@ -853,151 +853,151 @@ def graph_path(graph, start, target):
     return path
 ```
 
-Ở đây dictionary `parent` vừa là **bảng băm** lưu cha vừa đóng vai trò visited: một đỉnh đã có trong `parent` thì không đưa vào queue lần nữa. BFS tìm đường có ít cạnh nhất trong đồ thị không trọng số; điều này khác DFS trên cây, nơi đường đi đơn vốn duy nhất.
+Here the `parent` dictionary acts both as a **parent hash map** and as the `visited` set: a vertex already in `parent` is not enqueued again. BFS finds a fewest-edge path in an unweighted graph; unlike DFS on trees, where the simple path is already unique.
 
-### 12.3. Liên hệ với các cấu trúc khác
+### 12.3. Connections to Other Data Structures
 
-- **Stack:** DFS dùng LIFO để đi sâu và quay lui.
-- **Queue:** BFS dùng FIFO để duyệt theo mức và tìm đường ít cạnh nhất trong đồ thị không trọng số.
-- **Bảng băm:** lưu `visited`, `parent`, ID → nút để tra cứu nhanh theo khóa.
-- **Mảng:** nếu nút được đánh số `0..n-1`, mảng parent/depth thường gọn và truy cập O(1).
-- **Danh sách liên kết:** có thể dùng `parent` pointer nhưng cần cập nhật khi chuyển nút giữa các cha.
-- **Heap:** nếu cạnh có trọng số không âm và cần đường ngắn nhất theo tổng trọng số, Dijkstra thường dùng priority queue/heap; BFS đơn thuần không đủ.
-- **Cây tìm kiếm:** BST cung cấp hướng đi theo thứ tự khóa, nhưng LCA tổng quát không thể dựa vào phép so sánh nếu cây không thỏa invariant BST.
+- **Stack:** DFS uses LIFO to go deep and backtrack.
+- **Queue:** BFS uses FIFO to explore level by level and find fewest-edge paths in unweighted graphs.
+- **Hash table:** stores `visited`, `parent`, or ID → node mappings for fast key lookup.
+- **Array:** when nodes are indexed `0..n-1`, `parent`/`depth` arrays are compact and O(1) indexed.
+- **Linked list:** `parent` pointers can link upward, though they must be updated when moving nodes between parents.
+- **Heap:** when edges have non-negative weights and minimum total weight is required, Dijkstra's algorithm typically uses a priority queue/heap; plain BFS is not enough.
+- **Search tree:** a BST provides key-ordered guidance, whereas general LCA cannot rely on key comparisons without the BST invariant.
 
-## 13. Các lỗi và trường hợp biên
+## 13. Bugs and Edge Cases
 
-### 13.1. Một trong hai nút không thuộc cây
+### 13.1. One of the Two Nodes Is Not in the Tree
 
-API cần xác định hành vi. Trong bài, các hàm LCA trả `None` nếu một hoặc cả hai nút không thuộc cây. Điều này tránh trả nhầm nút còn lại như thể nó là LCA của cả hai.
+The API must specify behavior. In this lesson, LCA functions return `None` when one or both nodes are absent from the tree. This prevents mistakenly returning the present node as if it were the common ancestor of both.
 
-Nếu API đảm bảo từ trước rằng `p` và `q` đều thuộc cây, có thể dùng phiên bản rút gọn không cần cờ hiện diện. Nhưng tiền điều kiện phải được nói rõ.
+If the API guarantees beforehand that both `p` and `q` belong to the tree, a streamlined version without presence flags can be used. That precondition must be documented explicitly.
 
-### 13.2. Hai nút giống nhau
+### 13.2. Both Nodes Are the Same
 
-Nếu `p is q` và nút có trong cây, LCA là chính nó; đường đi giữa chúng chỉ có một nút, độ dài theo cạnh bằng 0. Nếu chỉ so sánh giá trị và hai nút khác nhau cùng giá trị, kết quả có thể sai.
+If `p is q` and the node is in the tree, the LCA is that node itself; the path between them has one node and edge length 0. If you only compare values and two distinct nodes share that value, the result can be wrong.
 
-### 13.3. Một nút là tổ tiên của nút còn lại
+### 13.3. One Node Is an Ancestor of the Other
 
-Ví dụ `p=E`, `q=H`. LCA là `E`. Không được yêu cầu hai nút phải nằm ở hai nhánh khác nhau; một nút có thể là tổ tiên của nút kia.
+For example, `p=E`, `q=H`. The LCA is `E`. Do not assume the two nodes must lie in separate branches; one can be an ancestor of the other.
 
-### 13.4. Cây rỗng hoặc một nút
+### 13.4. Empty Tree or Single Node
 
-- Root rỗng: không có đường tới bất kỳ target nào; LCA là `None`.
-- Cây một nút `A`: `LCA(A,A)=A`; target khác không thuộc cây thì kết quả `None`.
+- Empty root: no path to any target; LCA is `None`.
+- Single-node tree `A`: `LCA(A,A)=A`; for any other target not in the tree, the result is `None`.
 
-### 13.5. Nút có giá trị trùng
+### 13.5. Nodes with Duplicate Values
 
-Dùng identity hoặc ID duy nhất. Nếu API nhận giá trị, cần đặc tả rõ có thể trả **nút đầu tiên gặp** hay phải tìm **mọi nút có giá trị đó**. Không được ngầm giả định giá trị duy nhất nếu dữ liệu không bảo đảm.
+Use object identity or unique IDs. If an API accepts a value, specify whether it returns **the first matching node** or must locate **all nodes with that value**. Never silently assume uniqueness when data does not guarantee it.
 
-### 13.6. Cây thay đổi trong lúc truy vấn
+### 13.6. Tree Mutates During a Query
 
-Nếu một luồng khác sửa `left/right` hoặc `parent` giữa lúc tìm đường, các đường được ghi có thể không còn thuộc cùng một snapshot. Cần khóa, snapshot hoặc giao thức đồng bộ; ví dụ tuần tự trong bài không bảo đảm an toàn đồng thời.
+If another thread modifies `left/right` or `parent` while a path is being found, recorded paths may not reflect a consistent snapshot. Use locks, snapshots, or synchronization; the sequential examples here do not provide thread safety.
 
-### 13.7. Cây rất lệch và giới hạn đệ quy
+### 13.7. Very Skewed Trees and Recursion Limits
 
-Cây có thể suy biến thành một chuỗi dài `n` nút. Các hàm đệ quy có độ sâu O(n) và Python có thể phát sinh `RecursionError`. Dùng phiên bản iterative hoặc tăng giới hạn đệ quy chỉ sau khi hiểu rủi ro stack; tăng giới hạn không làm giảm bộ nhớ O(n).
+A tree can degenerate into a chain of `n` nodes. Recursive calls reach depth O(n), and Python can raise `RecursionError`. Use iterative versions or increase recursion limits only after understanding stack risk; increasing the limit does not remove O(n) memory cost.
 
-### 13.8. Parent pointer sai
+### 13.8. Corrupted Parent Pointers
 
-Nếu `child.parent` không trỏ lại đúng cha hoặc một nút có liên kết cha tạo chu trình, phép lần ngược có thể trả kết quả sai hoặc lặp vô hạn. Mọi thao tác gắn, tháo, di chuyển nút phải duy trì invariant hai chiều.
+If `child.parent` does not point back to the true parent or a node's parent link creates a cycle, walking upward can return wrong answers or loop infinitely. Every attach, detach, and move operation must preserve the two-way invariant.
 
-## 14. Bảng chi phí tổng hợp
+## 14. Summary Complexity Table
 
-Gọi `n` là số nút, `h` là chiều cao, `Q` là số truy vấn LCA và `k` là số nút trên đường kết quả.
+Let `n` be node count, `h` height, `Q` number of LCA queries, and `k` number of nodes on the resulting path.
 
-| Công việc | Thời gian | Bộ nhớ phụ trợ | Ghi chú |
+| Task | Time | Auxiliary memory | Notes |
 |---|---:|---:|---|
-| Tìm đường root → target bằng DFS đệ quy | O(n) | O(h) | Trả danh sách tối đa h nút. |
-| Tìm đường root → target bằng stack + parent map | O(n) | O(n) | Tránh recursion limit, giữ cha của các nút đã phát hiện. |
-| LCA bằng hai đường | O(n) | O(h) | Hai DFS, so sánh tiền tố chung. |
-| LCA đệ quy một lượt | O(n) | O(h) | Trả candidate và hai cờ hiện diện. |
-| LCA với parent pointer + set | O(h_p+h_q) kỳ vọng | O(h_p) | Không cần root. |
-| LCA trong BST | O(h) | O(1) bản lặp | Cần invariant BST và khóa tồn tại. |
-| LCA trong BST cân bằng | O(log n) | O(1) bản lặp | Chiều cao được bảo đảm logarithmic. |
-| Binary lifting: tiền xử lý | O(n log n) | O(n log n) | Phù hợp nhiều truy vấn trên cây tĩnh. |
-| Binary lifting: một truy vấn | O(log n) | O(1) | Bảng `up` đã có. |
-| Dựng đường p → q từ hai đường root | O(n) để tìm hai đường, O(h) để ghép | O(h) | Đường kết quả có tối đa 2h-1 nút. |
+| Root → target path via recursive DFS | O(n) | O(h) | Returns a list of at most h nodes. |
+| Root → target path via stack + parent map | O(n) | O(n) | Avoids recursion limit, holds parents of discovered nodes. |
+| LCA from two paths | O(n) | O(h) | Two DFS runs, common-prefix comparison. |
+| Single-pass recursive LCA | O(n) | O(h) | Returns candidate and two presence flags. |
+| LCA with parent pointers + set | Expected O(h_p+h_q) | O(h_p) | Does not require `root`. |
+| LCA in a BST | O(h) | O(1) iterative | Requires BST invariant and existing keys. |
+| LCA in a balanced BST | O(log n) | O(1) iterative | Height guaranteed logarithmic. |
+| Binary lifting: preprocessing | O(n log n) | O(n log n) | Fits many queries on a static tree. |
+| Binary lifting: one query | O(log n) | O(1) | Given precomputed `up` table. |
+| Building p → q path from two root paths | O(n) to find paths, O(h) to merge | O(h) | Output path has at most 2h-1 nodes. |
 
-Các cận trên giả định so sánh identity, truy cập liên kết và thao tác bảng băm có chi phí phù hợp. Nếu so sánh khóa dài, hash tốn theo kích thước khóa hoặc tạo bản sao payload, cần cộng thêm chi phí đó.
+Upper bounds assume constant-cost identity checks, link access, and hash operations. If comparing long keys, hashing proportionally to key length, or copying payloads, add those costs.
 
-## 15. Quy trình chọn cách giải
+## 15. Guide to Choosing a Solution
 
-Khi gặp bài toán “tìm đường hoặc tổ tiên chung”, hãy lần lượt hỏi:
+When faced with a "path finding or common ancestor" problem, ask in turn:
 
-1. **Cấu trúc có thật sự là cây không?** Có chu trình hoặc con dùng chung không? Nếu là đồ thị, cần visited và thuật toán graph.
-2. **Có root không?** Nếu có, DFS từ root có thể tìm đường; nếu chỉ có hai nút và parent pointer, có thể lần ngược cha.
-3. **Đích được nhận diện bằng gì?** Object identity, ID duy nhất hay giá trị có bảo đảm duy nhất?
-4. **Có cần đường đi đầy đủ hay chỉ LCA?** Nếu cần path, lưu hai đường root-to-node tiện hơn; nếu chỉ cần LCA, một lượt đệ quy giảm lưu trữ.
-5. **Cây có invariant BST không?** Nếu có, dùng so sánh khóa để đi theo một nhánh; nếu không, phải xét cả hai cây con.
-6. **Cây có parent pointer không?** Nếu có, dùng chuỗi cha; nếu không, đừng giả định có thể lần ngược.
-7. **Một truy vấn hay nhiều truy vấn?** Một vài truy vấn dùng DFS O(n); nhiều truy vấn trên cây tĩnh có thể tiền xử lý binary lifting.
-8. **Cây có thể rất sâu không?** Nếu có, cân nhắc thuật toán iterative để tránh giới hạn đệ quy.
-9. **Cây có thể thay đổi trong lúc truy vấn không?** Nếu có, cần quy tắc snapshot/đồng bộ và cập nhật metadata cha đúng.
+1. **Is the structure truly a tree?** Are there cycles or shared children? If it is a graph, use `visited` and graph algorithms.
+2. **Is `root` available?** If so, DFS from `root` can find paths; if you only have two nodes and parent pointers, walk upward.
+3. **How are targets identified?** Object identity, unique ID, or guaranteed unique value?
+4. **Do you need the full path or only the LCA?** If a path is needed, storing two root-to-node paths is convenient; if only LCA is needed, single-pass recursion saves storage.
+5. **Does the tree have a BST invariant?** If so, compare keys to follow one branch; otherwise inspect both subtrees.
+6. **Does the tree have parent pointers?** If so, use parent chains; if not, do not assume upward traversal is possible.
+7. **One query or many queries?** A few queries suit O(n) DFS; many queries on a static tree suit binary lifting preprocessing.
+8. **Can the tree be very deep?** If so, consider iterative algorithms to avoid recursion limits.
+9. **Can the tree mutate during queries?** If so, enforce snapshot/synchronization rules and keep parent metadata consistent.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-**Câu 1.** Với cây mẫu, đường từ root `A` tới `H` là gì?
+**Q1.** On the sample tree, what is the path from root `A` to `H`?
 
-**Đáp án:** `A → B → E → H`. Mỗi bước đi theo một cạnh từ cha xuống con.
+**Answer:** `A → B → E → H`. Each step follows one parent-to-child edge.
 
-**Câu 2.** Tổ tiên chung thấp nhất của `D` và `H` là nút nào?
+**Q2.** What is the lowest common ancestor of `D` and `H`?
 
-**Đáp án:** `B`. Hai đường root tương ứng là `A → B → D` và `A → B → E → H`; tiền tố chung cuối cùng là `A → B`.
+**Answer:** `B`. Their respective root paths are `A → B → D` and `A → B → E → H`; the longest common prefix is `A → B`.
 
-**Câu 3.** Tổ tiên chung thấp nhất của `H` và `G` là nút nào?
+**Q3.** What is the lowest common ancestor of `H` and `G`?
 
-**Đáp án:** `A`. Hai nút nằm trong hai cây con khác nhau của root.
+**Answer:** `A`. The two nodes lie in different subtrees of the root.
 
-**Câu 4.** Nếu `p=E` và `q=H`, LCA là gì? Có bắt buộc hai nút ở hai nhánh khác nhau không?
+**Q4.** If `p=E` and `q=H`, what is the LCA? Must the two nodes lie in separate branches?
 
-**Đáp án:** LCA là `E` vì `E` là tổ tiên của `H` và được tính là tổ tiên của chính nó. Hai nút không cần nằm ở hai nhánh khác nhau.
+**Answer:** The LCA is `E`, because `E` is an ancestor of `H` and is counted as an ancestor of itself. Two nodes do not have to lie in separate branches.
 
-**Câu 5.** Vì sao hàm tìm đường phải gọi `path.pop()` khi một nhánh không chứa target?
+**Q5.** Why must the path-finding function call `path.pop()` when a branch does not contain `target`?
 
-**Đáp án:** Để khôi phục đường tới cha trước khi thử nhánh khác. Nếu không bỏ nút của nhánh thất bại, đường trả về có thể chứa các nút không nằm trên đường root → target.
+**Answer:** To restore the path up to the parent before trying another branch. Without removing nodes from failed branches, the returned list would include nodes not on the `root → target` path.
 
-**Câu 6.** Tại sao nên so sánh `node is target` thay vì `node.value == target.value` trong ví dụ?
+**Q6.** Why compare `node is target` instead of `node.value == target.value` in the examples?
 
-**Đáp án:** Hai nút khác nhau có thể mang cùng giá trị. Identity xác định đúng đối tượng nút cần tìm, tránh nhầm vị trí.
+**Answer:** Two distinct nodes can carry the same value. Identity pinpoints the exact target node object and avoids picking the wrong position.
 
-**Câu 7.** Nếu một trong hai nút không nằm trong cây, hàm LCA nên trả gì trong API của bài?
+**Q7.** If one of the two nodes is not in the tree, what should the LCA function return in this lesson's API?
 
-**Đáp án:** `None`. Phiên bản một lượt giữ hai cờ `found_p` và `found_q`, chỉ trả candidate khi cả hai đều đúng.
+**Answer:** `None`. The single-pass version tracks two flags `found_p` and `found_q`, returning the candidate only when both are true.
 
-**Câu 8.** Vì sao LCA trong cây nhị phân tổng quát có thể cần O(n), trong khi LCA trong BST có thể O(h)?
+**Q8.** Why can LCA in a general binary tree take O(n) while LCA in a BST takes O(h)?
 
-**Đáp án:** Cây tổng quát không có invariant thứ tự khóa, nên có thể phải tìm ở cả hai cây con. BST cho biết cả hai khóa nằm cùng bên nào bằng so sánh, nên chỉ đi theo một đường cao tối đa h.
+**Answer:** A general tree lacks a key-ordering invariant, so both subtrees may have to be searched. A BST tells you which side both keys lie on via comparison, descending a single path of length at most h.
 
-**Câu 9.** Parent pointer giúp tìm LCA như thế nào?
+**Q9.** How do parent pointers help find the LCA?
 
-**Đáp án:** Lưu tất cả tổ tiên của `p` vào set, rồi lần từ `q` lên cha. Nút đầu tiên gặp trong set là tổ tiên chung thấp nhất.
+**Answer:** Store all ancestors of `p` in a set, then walk upward from `q` to its parents. The first node found in the set is the lowest common ancestor.
 
-**Câu 10.** Cây lệch có n nút ảnh hưởng gì đến bản đệ quy?
+**Q10.** How does a skewed tree of n nodes affect the recursive version?
 
-**Đáp án:** Chiều cao có thể O(n), nên stack lời gọi cũng O(n); Python có thể gặp `RecursionError`. Bản iterative tránh giới hạn đệ quy nhưng vẫn cần bộ nhớ cho stack/bảng cha.
+**Answer:** Height can be O(n), making the call stack O(n); Python can hit `RecursionError`. The iterative version avoids recursion limits while still needing memory for the stack/parent map.
 
-**Câu 11.** Vì sao chỉ lưu preorder hoặc giá trị nút không đủ để xác định đường giữa hai nút?
+**Q11.** Why is storing only preorder or node values insufficient to find the path between two nodes?
 
-**Đáp án:** Cần biết quan hệ cha–con và vị trí nhánh. Một dãy giá trị duyệt không tự mô tả đầy đủ hình dạng cây nếu thiếu marker hoặc thông tin liên kết.
+**Answer:** You need parent–child relationships and branch positions. A bare traversal value sequence does not fully capture tree shape without markers or link information.
 
-**Câu 12.** Khi nào binary lifting đáng dùng?
+**Q12.** When is binary lifting worth using?
 
-**Đáp án:** Khi cây ít thay đổi và có rất nhiều truy vấn LCA. Tiền xử lý O(n log n), sau đó mỗi truy vấn O(log n), thay vì duyệt O(n) cho từng truy vấn.
+**Answer:** When the tree rarely changes and receives very many LCA queries. Preprocessing takes O(n log n), after which each query takes O(log n) instead of O(n) traversal per query.
 
-**Câu 13.** Trong đồ thị tổng quát, vì sao cần visited khi tìm đường?
+**Q13.** In a general graph, why is `visited` needed when finding paths?
 
-**Đáp án:** Đồ thị có thể chứa chu trình và nhiều đường tới cùng đỉnh. Visited tránh lặp vô hạn và tránh đưa một đỉnh vào cấu trúc chờ nhiều lần.
+**Answer:** A graph can contain cycles and multiple paths to the same vertex. `visited` prevents infinite loops and avoids putting the same vertex into the waiting structure multiple times.
 
-**Câu 14.** Công thức khoảng cách theo depth và LCA là gì?
+**Q14.** What is the distance formula in terms of depth and LCA?
 
-**Đáp án:** `dist(p,q)=depth(p)+depth(q)-2*depth(LCA(p,q))`, với mỗi cạnh có trọng số 1. Đoạn root → LCA được trừ đi hai lần vì đã bị tính trong cả hai depth.
+**Answer:** `dist(p,q)=depth(p)+depth(q)-2*depth(LCA(p,q))`, when each edge has weight 1. The `root → LCA` segment is subtracted twice because it was counted in both depths.
 
-## Ghi nhớ
+## Takeaways
 
-- **Đường root → target** là dãy nút bắt đầu ở root và kết thúc ở target; trong cây hợp lệ, đường này duy nhất. DFS có thể tìm đường bằng danh sách path và backtracking.
-- **LCA** là tổ tiên chung sâu nhất; có thể tìm bằng cách so sánh tiền tố của hai đường root-to-node, duyệt đệ quy một lượt hoặc lần theo parent pointer.
-- **Nhận diện đúng nút rất quan trọng:** hai nút có thể cùng giá trị. Dùng identity hoặc ID duy nhất nếu giá trị không được bảo đảm duy nhất.
-- **BST có lợi thế thứ tự:** nếu invariant BST đúng và khóa tồn tại, LCA có thể tìm trong O(h); cây cân bằng cho O(log n), cây lệch có thể O(n).
-- Với một vài truy vấn, DFS O(n) thường đơn giản; với nhiều truy vấn trên cây tĩnh, **binary lifting** đổi tiền xử lý O(n log n) lấy truy vấn O(log n).
-- Khi cấu trúc có chu trình hoặc chia sẻ nút, đó có thể là **đồ thị**, không còn là cây đơn giản; cần visited và quy tắc duyệt phù hợp. Luôn duy trì invariant liên kết và phân tích cả thời gian lẫn bộ nhớ.
+- A **root → target path** is the sequence of nodes from `root` to `target`; in a valid tree, this path is unique. DFS finds it using a path list and backtracking.
+- The **LCA** is the deepest common ancestor; it can be found by comparing prefixes of two root-to-node paths, via single-pass recursion, or by following parent pointers.
+- **Accurate node identification is crucial:** two nodes can hold the same value. Use identity or a unique ID unless value uniqueness is guaranteed.
+- **BSTs offer ordering leverage:** if the BST invariant holds and both keys exist, LCA takes O(h); balanced trees give O(log n), while skewed trees can take O(n).
+- For a few queries, O(n) DFS is simple; for many queries on a static tree, **binary lifting** trades O(n log n) preprocessing for O(log n) queries.
+- When a structure has cycles or shared nodes, it may be a **graph** rather than a simple tree; use `visited` and matching traversal rules. Always maintain link invariants and analyze both time and space.

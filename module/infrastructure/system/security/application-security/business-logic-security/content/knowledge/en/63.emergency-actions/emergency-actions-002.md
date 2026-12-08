@@ -1,74 +1,74 @@
-# Thẩm quyền thực hiện hành động khẩn cấp (Emergency action authority)
+# Emergency action authority
 
-Trong chương **Emergency Actions** của module **Bảo mật logic nghiệp vụ**, bài học này giải thích ai được phép thực hiện hành động khẩn cấp, trên đối tượng nào, trong khoảng thời gian nào và dưới những điều kiện nào. Trọng tâm là bảo vệ quy tắc nghiệp vụ khi hệ thống cần phản ứng nhanh trước một sự cố.
+In the **Emergency Actions** chapter of the **Business Logic Security** module, this lesson explains who is permitted to perform an emergency action, on which objects, during which time window, and under what conditions. The focus is on protecting business rules when the system must react rapidly to an incident.
 
-Một thao tác có thể đúng về mặt kỹ thuật nhưng sai về thẩm quyền: tài khoản trực vận hành gọi được API dừng chi trả, song lại dừng nhầm toàn bộ khách hàng thay vì một đơn vị đang gặp sự cố. Tương tự, việc gắn nhãn “khẩn cấp” vào yêu cầu không làm cho thao tác sửa giá, bỏ qua phê duyệt hay hoàn tiền trở nên hợp lệ.
+An operation can be technically valid yet invalid in authority: an on-call operations account can call the payout pause API, yet mistakenly pauses all customers instead of a single unit experiencing an incident. Similarly, attaching an “emergency” label to a request does not make modifying prices, bypassing approval, or issuing refunds valid.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt quyền vận hành thông thường, quyền ứng cứu đã định trước và quyền khẩn cấp được kích hoạt tạm thời.
-- Mô hình hóa một lần cấp quyền khẩn cấp bằng chủ thể, hành động, đối tượng, giới hạn, thời hạn và bằng chứng phê duyệt.
-- Đặt các bất biến nghiệp vụ vào luồng cấp quyền, thực thi, thu hồi và hậu kiểm.
-- Ngăn lỗi kiểm tra quyền quá sớm, lạm dụng hàng đợi, vượt quyền theo đối tượng và thực thi trùng.
-- Thiết kế các tình huống kiểm thử chứng minh quyền khẩn cấp không biến thành đường vòng chiếm quyền quản trị.
+- Distinguish normal operational permissions, predefined emergency response permissions, and temporarily activated emergency grants.
+- Model an emergency authority grant using subject, action, target objects, limits, time window, and approval evidence.
+- Place business invariants into the grant, execution, revocation, and post-execution review flows.
+- Prevent premature authorization checks, queue abuse, object-level privilege escalation, and duplicate execution.
+- Design test scenarios demonstrating that emergency authority does not become a bypass for taking over administrative privileges.
 
-## 2. Hành động khẩn cấp không đồng nghĩa với toàn quyền
+## 2. Emergency action does not mean unlimited authority
 
-**Emergency action** là thao tác được thiết kế để hạn chế thiệt hại hoặc khôi phục hoạt động khi xảy ra sự cố. **Emergency action authority** là thẩm quyền hợp lệ để quyết định và thực hiện thao tác đó, kèm các điều kiện giới hạn.
+An **emergency action** is an operation designed to limit damage or restore service when an incident occurs. **Emergency action authority** is the valid authority to decide and execute that operation, together with its bounding conditions.
 
-**Break-glass** là cơ chế truy cập đặc biệt khi đường vận hành thông thường không đáp ứng nhu cầu ứng cứu. Cơ chế này có thể miễn một bước thông thường theo chính sách đã định trước, nhưng phải thay thế bằng kiểm soát khẩn cấp rõ ràng. Nó không mặc nhiên miễn xác thực, kiểm tra phạm vi, ghi nhận bằng chứng hay các bất biến không được phép phá vỡ.
+**Break-glass** is a special access mechanism used when normal operational paths cannot meet response needs. This mechanism may waive a normal step under a predefined policy, but it must replace it with explicit emergency controls. It does not implicitly waive authentication, scope checks, evidence recording, or non-negotiable invariants.
 
-Ví dụ trong một nền tảng thanh toán giả định:
+Examples in a hypothetical payment platform:
 
-| Hành động | Mục đích ứng cứu | Rủi ro về logic nghiệp vụ |
+| Action | Response purpose | Business logic risk |
 | --- | --- | --- |
-| Tạm dừng chi trả cho một đơn vị | Chặn dòng tiền khi nghi bị chiếm tài khoản | Dừng nhầm đơn vị hoặc giữ tiền vượt thời hạn |
-| Khóa chức năng đổi tài khoản nhận tiền | Ngăn đổi đích nhận tiền trái phép | Khóa nhầm khách hàng, khóa toàn hệ thống |
-| Dừng một chiến dịch khuyến mãi | Chặn việc khai thác sai điều kiện giảm giá | Sửa lại giá các đơn đã xác nhận hoặc hợp thức hóa đơn gian lận |
-| Chuyển chi trả sang kiểm duyệt thủ công | Giảm tốc độ thất thoát | Người ứng cứu đồng thời tự duyệt giao dịch của mình |
-| Khôi phục chi trả sau khi xử lý | Phục hồi dịch vụ | Mở lại khi nguyên nhân sự cố vẫn tồn tại |
+| Pause payouts for one unit | Stop money flow when account takeover is suspected | Pausing the wrong unit or holding funds past the allowed window |
+| Lock payout destination bank account changes | Prevent unauthorized payout destination changes | Locking the wrong customer or locking the entire system |
+| Stop a promotional campaign | Block abuse of discount conditions | Rewriting prices of confirmed orders or legitimizing fraudulent orders |
+| Route payouts to manual review | Slow down financial loss | Responder also self-approving their own transactions |
+| Resume payouts after remediation | Restore service | Reopening while the root cause of the incident still exists |
 
-Dừng, khôi phục, thay đổi giới hạn và chuyển tiền là các hành động khác nhau. Không cấp chung một quyền `EMERGENCY_ADMIN` rồi để mọi nhánh xử lý tin tưởng quyền đó.
+Pausing, resuming, changing limits, and transferring funds are different actions. Do not grant a single broad `EMERGENCY_ADMIN` permission and let every processing branch trust that permission.
 
-## 3. Tách ba câu hỏi: ai được yêu cầu, ai được duyệt, ai được thực thi
+## 3. Separate three questions: who may request, who may approve, who may execute
 
-Một sự cố thường có nhiều người tham gia. Việc là người trực ca, người chỉ huy sự cố hoặc quản trị viên hạ tầng không tự động trao quyền sửa mọi dữ liệu nghiệp vụ.
+An incident often involves multiple participants. Being the on-call engineer, incident commander, or infrastructure administrator does not automatically grant authority to modify all business data.
 
-| Vai trò | Trách nhiệm có thể được giao | Giới hạn cần thể hiện trong chính sách |
+| Role | Responsibility that may be assigned | Limits to express in policy |
 | --- | --- | --- |
-| Người phát hiện | Báo sự cố, đề xuất đối tượng cần cách ly | Không tự nhận quyền thực thi từ việc tạo incident |
-| Người yêu cầu | Mô tả hành động, phạm vi và lý do | Không sửa phạm vi sau khi phê duyệt mà giữ nguyên quyền cũ |
-| Người phê duyệt | Chấp thuận một đề nghị cụ thể | Phải đủ thẩm quyền với đúng phạm vi; không tự duyệt khi chính sách cấm |
-| Người thực thi | Gửi lệnh trong giới hạn đã cấp | Không chuyển quyền cho một tài khoản khác |
-| Dịch vụ thực thi | Kiểm tra điều kiện và thay đổi trạng thái | Không dùng quyền tài khoản dịch vụ để bỏ qua quyền của người khởi tạo |
-| Người hậu kiểm | Đối chiếu quyết định và tác động thực tế | Không được sửa hoặc xóa lịch sử phê duyệt để làm đẹp hồ sơ |
+| Detector | Report the incident, propose objects to isolate | Does not gain execution authority merely by creating an incident |
+| Requester | Describe the action, scope, and reason | Cannot alter scope after approval while keeping the old grant |
+| Approver | Approve a specific proposal | Must hold sufficient authority for that exact scope; cannot self-approve when policy forbids it |
+| Executor | Submit commands within granted bounds | Cannot transfer the grant to another account |
+| Execution service | Verify conditions and mutate state | Must not use a service account's privileges to bypass the initiator's authorization |
+| Post-execution reviewer | Reconcile decisions against actual impact | Must not edit or delete approval history to clean up records |
 
-**Phân tách nhiệm vụ** phải được kiểm tra bằng định danh ổn định và quan hệ quyền phù hợp, không chỉ so sánh tên hiển thị. Với hành động có rủi ro cao, hai tài khoản do cùng một người kiểm soát không tạo thành hai người phê duyệt độc lập.
+**Separation of duties** must be checked using stable identifiers and appropriate authority relationships, not merely by comparing display names. For high-risk actions, two accounts controlled by the same person do not constitute two independent approvers.
 
-Không phải thao tác khẩn cấp nào cũng bắt buộc chờ hai người. Một chính sách có thể cho phép người trực ca đã đăng ký tạm khóa một chức năng của đúng một đơn vị trong thời gian ngắn, sau đó yêu cầu hậu kiểm. Quyền này phải được thiết kế trước, có giới hạn rõ và có cảnh báo tức thời; không phải ngoại lệ do người gọi tự khai báo.
+Not every emergency operation must wait for two people. A policy may allow a registered on-call responder to temporarily lock one feature of exactly one unit for a short duration, then require post-execution review. This permission must be designed in advance, with clear limits and immediate alerting; it is not an exception self-declared by the caller.
 
-## 4. Đặt bất biến trước khi thiết kế API
+## 4. Define invariants before designing the API
 
-Bất biến là điều luôn phải đúng dù yêu cầu đi qua giao diện quản trị, API nội bộ, tác vụ nền hay công cụ dòng lệnh. Với hành động khẩn cấp, cần phân biệt ba nhóm:
+An invariant is a condition that must always hold whether the request arrives via the admin UI, an internal API, a background job, or a CLI tool. For emergency actions, distinguish three groups:
 
-1. **Điều kiện thông thường có thể thay thế:** chẳng hạn thay cuộc họp phê duyệt định kỳ bằng quy trình khẩn cấp có người trực được chỉ định.
-2. **Điều kiện khẩn cấp bắt buộc:** chẳng hạn xác thực tăng cường, gắn sự cố và giới hạn phạm vi.
-3. **Bất biến không được phá vỡ:** chẳng hạn không truy cập chéo đơn vị, không ghi lại lịch sử giao dịch như thể nó chưa từng xảy ra, không thực hiện một lệnh chuyển tiền hai lần.
+1. **Normal conditions that may be substituted:** for example, replacing a scheduled approval meeting with an emergency workflow involving designated on-call personnel.
+2. **Mandatory emergency conditions:** for example, step-up authentication, incident linkage, and scope limits.
+3. **Invariants that must not be broken:** for example, no cross-unit access, no rewriting transaction history as if it never happened, and never executing a money transfer twice.
 
-Các bất biến minh họa:
+Illustrative invariants:
 
-- Mỗi lệnh gắn với một chủ thể đã xác thực và một sự cố hợp lệ.
-- Quyền được cấp chỉ dùng cho hành động, đơn vị và đối tượng đã được phê duyệt.
-- Người yêu cầu không tự phê duyệt hành động mà chính sách yêu cầu người độc lập.
-- Quyền không có hiệu lực trước thời điểm bắt đầu hoặc từ thời điểm hết hạn trở đi.
-- Quyền bị thu hồi không được dùng để bắt đầu thêm thay đổi sau điểm thu hồi có hiệu lực.
-- Một lệnh nghiệp vụ chỉ tạo tác động một lần, kể cả khi máy khách gửi lại sau khi mất kết nối.
-- Quyền tạm khóa không bao hàm quyền mở khóa, sửa số dư hay thay người nhận tiền.
-- Thay đổi nghiệp vụ đã commit phải có bản ghi kiểm toán tương ứng được lưu bền vững.
+- Every command is tied to an authenticated subject and a valid incident.
+- A granted permission is used only for the approved action, unit, and target objects.
+- A requester cannot self-approve an action for which policy requires an independent person.
+- A grant is not effective before its start time or from its expiration time onward.
+- A revoked grant cannot be used to initiate further changes after the revocation becomes effective.
+- A business command produces its effect only once, even if the client retries after losing connectivity.
+- Permission to temporarily lock does not imply permission to unlock, adjust balances, or change payout recipients.
+- Every committed business change must have a corresponding durably stored audit record.
 
-Điều kiện cho một lần thực thi mới có thể biểu diễn như sau:
+The conditions for a new execution can be expressed as follows:
 
 ```text
 canExecute(subject, command, grant, target, now) =
@@ -86,30 +86,30 @@ canExecute(subject, command, grant, target, now) =
     AND transitionIsAllowed(target.state, command.action)
 ```
 
-Đây là tập điều kiện minh họa, không phải một biểu thức dùng nguyên xi cho mọi hệ thống. Các trường trong `command` là dữ liệu chưa đáng tin cho tới khi được đối chiếu với quyền cấp và đối tượng lấy từ phía máy chủ.
+This is an illustrative condition set, not a verbatim expression for every system. Fields inside `command` are untrusted data until verified against the grant and target object retrieved from the server side.
 
-## 5. Ma trận quyền khẩn cấp theo hành động và tác động
+## 5. Emergency authority matrix by action and impact
 
-Chính sách nên dựa vào tác động thực tế, không chỉ tên endpoint. Những giá trị thời gian trong bảng dưới đây là ví dụ phục vụ học tập, không phải chuẩn bắt buộc.
+Policy should be based on actual impact, not merely endpoint names. The durations in the table below are illustrative examples for study, not mandatory standards.
 
-| Hành động | Phạm vi ví dụ | Cách cấp quyền ví dụ | Điều kiện nghiệp vụ |
+| Action | Example scope | Example grant method | Business conditions |
 | --- | --- | --- | --- |
-| Tạm ngừng thay tài khoản nhận tiền | Một đơn vị | Người trực phù hợp kích hoạt quyền đã định trước, hiệu lực 15 phút | Không thay đích nhận tiền hiện tại; phát cảnh báo |
-| Tạm dừng chi trả | Một đơn vị, tối đa 30 phút | Một người đề nghị và một người phê duyệt độc lập | Ghi rõ lý do, không sửa giao dịch đã hoàn tất |
-| Dừng chi trả trên diện rộng | Danh sách đơn vị hoặc toàn hệ thống | Quy trình riêng với người duyệt có thẩm quyền tương ứng | Phạm vi được biểu diễn tường minh, có đánh giá tác động |
-| Khôi phục chi trả | Các đơn vị đã bị dừng | Quyền khôi phục riêng | Kiểm tra điều kiện phục hồi; chỉ gỡ nguyên nhân chặn thuộc thẩm quyền |
-| Hoàn tiền hoặc bút toán điều chỉnh | Giao dịch cụ thể, giới hạn số tiền | Quy trình tài chính riêng được xác định trước | Giữ sổ cái cân bằng, không xóa lịch sử, chống thực thi trùng |
+| Pause payout bank account changes | One unit | Qualified on-call responder activates a predefined permission, valid for 15 minutes | Do not alter the current payout destination; emit alert |
+| Pause payouts | One unit, max 30 minutes | One proposer and one independent approver | Record explicit reason; do not modify completed transactions |
+| Wide-area payout pause | List of units or system-wide | Dedicated workflow with appropriately authorized approvers | Scope represented explicitly, with impact assessment |
+| Resume payouts | Paused units | Separate resume permission | Verify recovery conditions; only clear blocking reasons within authority |
+| Refund or adjustment entry | Specific transaction, amount limit | Predefined dedicated financial workflow | Keep ledger balanced, do not delete history, prevent duplicate execution |
 
-Một quyền có thời hạn ngắn vẫn nguy hiểm nếu cho phép tác động toàn bộ đơn vị. Ngược lại, quyền chỉ tác động một đối tượng vẫn nguy hiểm nếu cho phép số tiền không giới hạn. Cần kết hợp giới hạn về đối tượng, tham số, số lượng, thời gian và loại chuyển trạng thái.
+A short-lived grant is still dangerous if it permits acting across all units. Conversely, a grant affecting only a single object is still dangerous if it allows an unlimited amount. Limits on targets, parameters, count, time, and allowed state transitions must be combined.
 
-Chính sách cũng phải xét **tác động cộng dồn**. Nếu mỗi quyền cho phép tối đa một số tiền nhưng một người có thể xin hàng nghìn quyền, giới hạn theo từng quyền chưa ngăn được lạm dụng. Hạn mức tích lũy phải được kiểm tra và cập nhật nguyên tử trong phạm vi cần bảo vệ.
+Policy must also account for **cumulative impact**. If each grant allows at most a capped amount but someone can request thousands of grants, per-grant limits alone will not prevent abuse. Cumulative quotas must be checked and updated atomically within the protected boundary.
 
-## 6. Mô hình một lần cấp quyền khẩn cấp
+## 6. Modeling an emergency authority grant
 
-Một bản ghi cấp quyền nên đủ cụ thể để máy chủ quyết định mà không phải suy diễn từ nội dung ghi chú:
+A grant record should be specific enough for the server to decide without inferring intent from free-text notes:
 
 ```yaml
-# Dữ liệu minh họa cho mô hình quyền, không phải cấu hình sẵn của module.
+# Illustrative data for an authority model, not a prebuilt module configuration.
 grantId: eg-481
 incidentId: inc-932
 requesterId: user-a
@@ -132,57 +132,58 @@ status: ACTIVE
 version: 4
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `executorId` ràng buộc người thực thi; biết `grantId` không đồng nghĩa được sử dụng quyền.
-- `tenantId` và danh sách đối tượng ngăn việc đổi ID trên URL để tác động sang phạm vi khác.
-- `allowedActions` không dùng ký tự đại diện nếu không có một chính sách riêng cho phạm vi đó.
-- `approvedRequestVersion` gắn phê duyệt với đúng nội dung đề nghị. Đổi người thực thi, đối tượng, hành động, hạn mức hoặc thời hạn phải làm mất hiệu lực phê duyệt cũ hoặc tạo đề nghị mới.
-- `version` hỗ trợ kiểm soát cập nhật đồng thời và đối chiếu thay đổi của quyền.
-- `expiresAt` là hạn cuối để quyền được dùng theo chính sách thực thi; nó không tự quy định thời điểm hệ thống mở khóa trở lại.
+- `executorId` binds the executor; knowing `grantId` does not mean being permitted to use the grant.
+- `tenantId` and the object list prevent changing an ID in the URL to affect another scope.
+- `allowedActions` must not use wildcards unless there is a dedicated policy for that scope.
+- `approvedRequestVersion` binds the approval to the exact proposal content. Changing the executor, target, action, limits, or duration must invalidate the old approval or create a new proposal.
+- `version` supports concurrency control and tracking changes to the grant.
+- `expiresAt` is the deadline for using the grant under the execution policy; it does not by itself define when the system unlocks the target again.
 
-Cần tách **thời hạn thẩm quyền** khỏi **thời hạn tác động**. Quyền có thể chỉ dùng được trong 15 phút, còn lệnh đã được thực thi hợp lệ có thể tạo trạng thái dừng kéo dài 30 phút. Một trạng thái dừng cũng có thể được giữ cho tới khi có lệnh khôi phục riêng. Việc tự mở khi hết hạn chỉ phù hợp nếu chính sách nghiệp vụ đã đánh giá và chấp nhận hành vi đó.
+**Authority lifetime** must be separated from **effect lifetime**. A grant might be usable for only 15 minutes, while a validly executed command can create a pause state lasting 30 minutes. A pause state may also be held until a separate resume command is issued. Automatic reopening upon expiration is appropriate only if business policy has evaluated and accepted that behavior.
 
-Một token có chữ ký có thể mang định danh hoặc một phần điều kiện cấp quyền, nhưng chữ ký không chứng minh quyền chưa bị thu hồi. Nếu yêu cầu thu hồi có hiệu lực ngay với lệnh mới, máy chủ cần kiểm tra trạng thái hiện tại từ nguồn có tính nhất quán phù hợp hoặc dùng cơ chế xác minh tương đương. Không để một JWT còn hạn trở thành quyền khẩn cấp bất biến trong suốt thời gian sống của nó.
+A signed token can carry identifiers or part of the grant conditions, but a signature does not prove the grant has not been revoked. If revocation must take effect immediately for new commands, the server must check the current state from a source with appropriate consistency or use an equivalent verification mechanism. Never let a non-expired JWT become immutable emergency authority for its entire lifetime.
 
-## 7. Máy trạng thái của quyền và máy trạng thái của nghiệp vụ
+## 7. Grant state machine and business state machine
 
-Hai máy trạng thái có liên quan nhưng không được gộp thành một.
+The two state machines are related but must not be merged into one.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> ACTIVE: Phê duyệt và kích hoạt hợp lệ
-    REQUESTED --> REJECTED: Từ chối
-    REQUESTED --> CANCELLED: Hủy đề nghị
-    ACTIVE --> EXPIRED: Đến hạn
-    ACTIVE --> REVOKED: Thu hồi
-    ACTIVE --> EXHAUSTED: Hết hạn mức nếu có
+    REQUESTED --> ACTIVE: Valid approval and activation
+    REQUESTED --> REJECTED: Rejected
+    REQUESTED --> CANCELLED: Proposal cancelled
+    REQUESTED --> EXPIRED: Expired
+    ACTIVE --> EXPIRED: Expired
+    ACTIVE --> REVOKED: Revoked
+    ACTIVE --> EXHAUSTED: Quota exhausted if applicable
 ```
 
-Trạng thái lưu trong cơ sở dữ liệu có thể chưa được tác vụ nền đổi sang `EXPIRED` đúng thời điểm. Vì vậy, mỗi lần thực thi vẫn phải so sánh thời gian hiện tại với `expiresAt`; không chỉ đọc `status == ACTIVE`.
+The state stored in the database might not yet have been transitioned to `EXPIRED` by a background job at the exact boundary. Therefore, every execution must still compare the current time against `expiresAt`; never read only `status == ACTIVE`.
 
-Với một hồ sơ chi trả, máy trạng thái nghiệp vụ có thể là:
+For a payout profile, the business state machine might be:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ENABLED
-    ENABLED --> PAUSED: PAYOUT_PAUSE được phép
-    PAUSED --> ENABLED: PAYOUT_RESUME và đủ điều kiện phục hồi
+    ENABLED --> PAUSED: PAYOUT_PAUSE permitted
+    PAUSED --> ENABLED: PAYOUT_RESUME and recovery conditions met
 ```
 
-Trong thực tế, một hồ sơ có thể bị chặn bởi nhiều nguyên nhân cùng lúc: sự cố an ninh, tranh chấp, kiểm tra tuân thủ hoặc thao tác vận hành. Khi đó, mô hình một cờ `paused` là chưa đủ. Có thể lưu các bản ghi chặn độc lập và chỉ cho phép chi trả khi không còn bản ghi chặn nào có hiệu lực.
+In practice, a profile can be blocked by multiple reasons simultaneously: a security incident, a dispute, a compliance check, or an operational action. In that case, a single `paused` boolean flag is insufficient. Independent hold records can be stored, allowing payouts only when no active hold records remain.
 
-Ví dụ: quyền của nhóm ứng cứu được phép gỡ bản ghi chặn do sự cố `inc-932`, nhưng không được xóa bản ghi chặn của một quy trình khác. Lệnh “khôi phục” phải chỉ rõ bản ghi được gỡ, thay vì đặt `paused = false` rồi vô tình loại bỏ mọi rào chắn.
+For example, the response team's permission allows removing the hold record created for incident `inc-932`, but must not delete a hold record belonging to another process. The “resume” command must specify which record is being cleared, rather than setting `paused = false` and inadvertently wiping out all safeguards.
 
-## 8. Kiểm tra quyền tại điểm tạo tác động
+## 8. Checking authority at the point of effect
 
-### 8.1. Không tin cờ khẩn cấp và dữ liệu quyền do máy khách gửi
+### 8.1. Do not trust emergency flags and authority data sent by the client
 
-Đoạn mã sau tạo ra đường vòng nguy hiểm:
+The following code creates a dangerous bypass:
 
 ```java
-// Ví dụ sai: máy khách tự chọn việc bỏ qua kiểm tra.
+// Bad example: the client chooses to skip checks.
 if (request.emergency()) {
     payoutService.pause(request.profileId());
     return;
@@ -190,25 +191,25 @@ if (request.emergency()) {
 checkNormalPermission(currentUser, request.profileId());
 ```
 
-Tương tự, `X-Emergency: true`, `approvedBy`, `role=incident-admin` hay một `tenantId` trong body không thể tự chứng minh thẩm quyền. Máy chủ phải lấy chủ thể từ ngữ cảnh xác thực và lấy quyết định phê duyệt từ kho dữ liệu tin cậy.
+Similarly, `X-Emergency: true`, `approvedBy`, `role=incident-admin`, or a `tenantId` in the request body cannot prove authority on their own. The server must obtain the subject from the authentication context and retrieve approval decisions from a trusted data store.
 
-Cũng không nên dùng một nhánh `catch` kiểu “dịch vụ phân quyền lỗi thì cho quản trị viên làm tiếp”. Chính sách cho đường khẩn cấp phải tồn tại độc lập, được nhận diện rõ, có giới hạn và bằng chứng riêng.
+Nor should there be a `catch` branch along the lines of “if the authorization service errors, let the admin proceed”. The emergency path policy must exist independently, be explicitly identified, and have its own limits and evidence.
 
-### 8.2. Quyền đã đúng lúc tiếp nhận có thể sai lúc xử lý
+### 8.2. Authority valid at intake can be invalid at processing time
 
-Một luồng lỗi thường gặp:
+A common flawed flow:
 
-1. API kiểm tra quyền và đưa lệnh vào hàng đợi.
-2. Quyền bị thu hồi hoặc hết hạn.
-3. Worker nhận lệnh, dùng tài khoản dịch vụ mạnh và thực thi mà không kiểm tra lại.
+1. The API checks permission and enqueues the command.
+2. The grant is revoked or expires.
+3. A worker picks up the command, uses a privileged service account, and executes without re-checking.
 
-Quyền của worker không thay thế quyền của người khởi tạo. Thông điệp cần mang định danh người khởi tạo, quyền cấp, sự cố, lệnh và tham số cần thiết qua một kênh có kiểm soát tính toàn vẹn. Worker phải lấy lại trạng thái quyền và đối tượng trước khi tạo tác động.
+A worker's privileges do not substitute for the initiator's authority. Messages must carry the initiator identifier, grant, incident, command, and necessary parameters over an integrity-controlled channel. The worker must reload the grant and target object state before producing an effect.
 
-Đối với tác vụ diện rộng chạy lâu, phải định nghĩa rõ đơn vị được cấp quyền là cả chiến dịch hay từng phần việc. Nếu yêu cầu thu hồi ngăn các phần chưa bắt đầu, mỗi phần phải kiểm tra lại trước điểm commit. Không dùng việc đã duyệt một tác vụ đầu tiên để hợp thức hóa vô hạn các phần việc phát sinh sau đó.
+For long-running broad tasks, it must be clearly defined whether the authorized unit is the entire campaign or each work item. If revocation must stop items that have not started, each item must be re-checked before its commit point. Do not let an approval of an initial job endlessly legitimize follow-on items spawned afterward.
 
-### 8.3. Đồng bộ kiểm tra quyền với cập nhật nghiệp vụ
+### 8.3. Synchronize authority checks with business updates
 
-Mã giả kiểu Java sau minh họa một lệnh tạm dừng trong phạm vi **một cơ sở dữ liệu**. Đây là cấu trúc thiết kế; các hàm phải được triển khai và kiểm chứng theo cơ chế transaction, khóa và kiểu thời gian của hệ quản trị thực tế.
+The Java-style pseudocode below illustrates a pause command within **a single database**. This is a design structure; functions must be implemented and verified according to the transaction, locking, and time semantics of the actual DBMS.
 
 ```java
 PauseResult pausePayout(AuthenticatedActor actor, PauseCommand cmd) {
@@ -216,37 +217,37 @@ PauseResult pausePayout(AuthenticatedActor actor, PauseCommand cmd) {
     requireRecentStepUpIfPolicyRequires(actor);
 
     return transaction.run(() -> {
-        // Kho lệnh dùng unique key trên actor + tenant + idempotencyKey.
-        // Hai request đồng thời phải được tuần tự hóa tại kho này.
+        // Command receipts use a unique key on actor + tenant + idempotencyKey.
+        // Concurrent requests must be serialized on this receipt.
         Receipt receipt = receipts.lockOrCreate(
             actor.id(), cmd.tenantId(), cmd.idempotencyKey()
         );
         receipt.requireSameCanonicalPayload(cmd);
 
         if (receipt.isCompleted()) {
-            // Chỉ trả kết quả cũ nếu người gọi còn quyền xem kết quả.
+            // Only return the prior result if the caller is still authorized to view it.
             requireCanReadReceipt(actor, receipt);
             return receipt.savedResult();
         }
 
-        // Luồng thu hồi cũng phải khóa chính bản ghi grant này.
+        // The revocation flow must also lock this exact grant record.
         EmergencyGrant grant = grants.lockForUpdate(cmd.grantId());
         PayoutProfile profile = profiles.lockForUpdate(cmd.profileId());
         Incident incident = incidents.lockForUpdate(grant.incidentId());
 
-        // Đọc thời gian có thẩm quyền sau khi lấy các khóa cần thiết.
+        // Read authoritative time after acquiring the required locks.
         Instant checkedAt = databaseClock.currentInstant();
         policy.requireAllowedPause(actor, cmd, grant, profile, incident, checkedAt);
         profile.requirePauseTransitionAllowed();
 
-        // Ghi một lý do chặn cụ thể, không ghi đè mọi lý do chặn khác.
+        // Record a specific blocking reason instead of overwriting all other blocking reasons.
         PayoutHold hold = profile.addIncidentHold(
             grant.incidentId(), cmd.requestedPauseSeconds(), checkedAt
         );
         grants.consumeBudgetIfLimited(grant, cmd);
         PauseResult result = PauseResult.from(hold);
 
-        // Audit và outbox được commit cùng thay đổi nghiệp vụ.
+        // Audit and outbox are committed together with the business change.
         audit.appendSuccess(actor, cmd, grant, profile, checkedAt);
         outbox.appendPayoutPaused(profile, hold, cmd.commandId());
         receipt.complete(result);
@@ -255,136 +256,136 @@ PauseResult pausePayout(AuthenticatedActor actor, PauseCommand cmd) {
 }
 ```
 
-Những điều kiện khiến cấu trúc này có ý nghĩa:
+Conditions that make this structure meaningful:
 
-- Hàm chính sách kiểm tra đầy đủ người thực thi, hành động, đơn vị, đối tượng, thời hạn, trạng thái sự cố, phê duyệt và hạn mức; không chỉ kiểm tra một vai trò.
-- Mọi đường cập nhật liên quan tuân theo thứ tự khóa nhất quán để hạn chế deadlock; nếu gặp deadlock hoặc xung đột thì retry theo chính sách có giới hạn và kiểm tra lại quyền.
-- Cấp lại quyền, sửa phạm vi, thu hồi và đóng sự cố phải phối hợp với những khóa hoặc cơ chế phiên bản tương ứng. Khóa một hàng không bảo vệ được dữ liệu chính sách ở một nơi khác tự do thay đổi.
-- Bản ghi lệnh có ràng buộc duy nhất thật sự trong cơ sở dữ liệu; kiểm tra tồn tại bằng một truy vấn thông thường chưa đủ chống hai request đồng thời.
-- Nếu ghi audit hoặc outbox thất bại, transaction không được commit thay đổi nghiệp vụ trong mô hình này.
+- The policy function checks all of executor, action, unit, target object, time window, incident status, approval, and quota; not merely a role.
+- All related update paths follow a consistent lock acquisition order to minimize deadlocks; if a deadlock or conflict occurs, retry under a bounded policy and re-check authority.
+- Re-granting, scope edits, revocation, and incident closure must coordinate with the corresponding locks or versioning mechanisms. Locking one row does not protect policy data that can be mutated freely elsewhere.
+- The command receipt has a real unique constraint in the database; checking existence with an ordinary query is insufficient against two concurrent requests.
+- If writing the audit or outbox fails, the transaction must not commit the business change in this model.
 
-Việc trả kết quả đã hoàn tất là **đọc lại biên nhận**, không phải một lần thực thi mới. Vì vậy, quyền khẩn cấp hết hạn không nhất thiết ngăn đọc kết quả cũ; quyền đọc biên nhận vẫn phải được kiểm tra để không rò rỉ dữ liệu.
+Returning an already completed result is **re-reading a receipt**, not a new execution. Therefore, an expired emergency grant does not necessarily prevent reading the old result; permission to read the receipt must still be checked to prevent data leakage.
 
-### 8.4. Định nghĩa rõ thời điểm hiệu lực của thu hồi và hết hạn
+### 8.4. Explicitly define when revocation and expiration take effect
 
-Không thể chỉ nói “thu hồi ngay lập tức” mà bỏ qua lệnh đang chạy. Trong mô hình khóa trên:
+One cannot simply say “revoke immediately” while ignoring in-flight commands. In the locking model above:
 
-- Nếu transaction thu hồi commit trước khi lệnh lấy và kiểm tra quyền, lệnh phải bị từ chối.
-- Nếu lệnh đã giữ khóa, kiểm tra hợp lệ và tiếp tục transaction, thao tác thu hồi chờ. Lệnh đó có thể commit trước khi thu hồi hoàn tất.
-- Khi thu hồi đã hoàn tất, một lệnh mới theo cùng giao thức không được dùng quyền cũ để tạo tác động.
+- If the revocation transaction commits before the command acquires and checks the grant, the command must be rejected.
+- If the command already holds the lock, passed validation, and continues the transaction, the revocation operation waits. That command may commit before revocation completes.
+- Once revocation has completed, a new command under the same protocol must not use the old grant to create an effect.
 
-Điểm kiểm tra dưới khóa là điểm quyết định quyền trong ví dụ. Hệ thống có thể cho phép một transaction ngắn đã được chấp nhận hoàn tất ngay sau `expiresAt`. Nếu yêu cầu nghiệp vụ chặt hơn, chẳng hạn không chấp nhận thao tác sau một mốc thời gian nhất định, phải mô hình hóa mốc hiệu lực và cơ chế kiểm soát tại nơi áp dụng tác động; không thể khẳng định một lần kiểm tra ở đầu request bảo đảm hạn chót tại commit.
+The check under lock is the authority decision point in this example. The system may allow a short already-accepted transaction to finish slightly past `expiresAt`. If business requirements are stricter—such as rejecting operations after a specific hard cutoff—the cutoff and enforcement mechanism must be modeled at the point where the effect is applied; one cannot claim that a check at request entry guarantees a commit-time deadline.
 
-Trong hệ phân tán, khóa của cơ sở dữ liệu này không tự ngăn một dịch vụ khác tiếp tục xử lý. Có thể cần phiên bản quyền tăng đơn điệu hoặc fencing token được dịch vụ đích kiểm tra nguyên tử khi áp dụng lệnh. Dịch vụ đích phải biết phiên bản đã bị vô hiệu hóa theo một giao thức nhất quán; chỉ thêm một trường `version` vào thông điệp chưa giải quyết thu hồi.
+In distributed systems, this database's locks do not automatically stop another service from continuing to process. A monotonically increasing grant version or fencing token checked atomically by the target service when applying the command may be needed. The target service must know which versions have been invalidated under a consistent protocol; merely adding a `version` field to a message does not solve revocation.
 
-## 9. Chống thực thi trùng và vượt hạn mức
+## 9. Preventing duplicate execution and quota bypass
 
-Người vận hành có thể bấm lại vì chưa thấy phản hồi. Proxy có thể retry, hàng đợi có thể giao lại và một kẻ lạm dụng có thể cố ý gửi song song.
+Operators may click again if they do not see a response. Proxies may retry, queues may redeliver, and an abuser may intentionally send requests in parallel.
 
-Thiết kế idempotency cần trả lời bốn câu hỏi:
+Idempotency design must answer four questions:
 
-1. **Khóa có phạm vi nào?** Ví dụ kết hợp người khởi tạo, đơn vị và `idempotencyKey`, phù hợp với mô hình ủy quyền của hệ thống.
-2. **Điều gì được xem là cùng lệnh?** So sánh dạng chuẩn hóa hoặc dấu vân tay của hành động, đối tượng, sự cố, quyền cấp và tham số nghiệp vụ có ý nghĩa.
-3. **Cùng khóa nhưng khác nội dung thì sao?** Từ chối xung đột; không dùng kết quả cũ cho một lệnh đã bị đổi đối tượng hoặc thời gian dừng.
-4. **Giữ kết quả bao lâu?** Phải phù hợp cửa sổ retry và nguy cơ giao lại. Khi biên nhận hết hạn, vẫn cần bất biến hoặc ràng buộc nghiệp vụ ngăn một tác động cũ bị tái tạo không hợp lệ.
+1. **What is the key's scope?** For example, a combination of initiator, unit, and `idempotencyKey`, matching the system's authorization model.
+2. **What counts as the same command?** Comparing a canonical representation or fingerprint of the action, target object, incident, grant, and meaningful business parameters.
+3. **What if the same key has different content?** Reject with conflict; never return an old result for a command whose target or pause duration was changed.
+4. **How long is the result retained?** It must cover the retry window and redelivery risk. Once a receipt expires, invariants or business constraints must still prevent an old effect from being invalidly recreated.
 
-Idempotency không thay thế phân quyền. Một lệnh có khóa mới nhưng quyền hết hạn vẫn phải bị từ chối. Ngược lại, cùng khóa và cùng payload đã commit chỉ được trả lại kết quả cũ, không tạo thêm hold, không tiêu hao hạn mức lần nữa và không phát thêm sự kiện thành công cho cùng tác động.
+Idempotency does not replace authorization. A command with a new key under an expired grant must still be rejected. Conversely, the same key and same payload already committed must only return the old result, without creating another hold, consuming quota again, or emitting another success event for the same effect.
 
-Nếu quyền giới hạn số lần thực hiện hoặc số tiền, việc kiểm tra và trừ hạn mức phải nằm trong cùng cơ chế nguyên tử với thay đổi nghiệp vụ. Hai transaction cùng thấy “còn một lượt” không được đều thành công.
+If the grant limits execution count or monetary amount, checking and deducting the quota must sit inside the same atomic mechanism as the business change. Two transactions that both see “one use remaining” must not both succeed.
 
-Với tác động bên ngoài như gọi cổng thanh toán, không giữ transaction cơ sở dữ liệu mở rồi coi việc gọi HTTP là một phần commit nguyên tử. Hãy lưu ý định và outbox trong transaction, gửi lệnh có khóa idempotency tới phía nhận, xử lý xác nhận và đối soát trạng thái. Phải xác định riêng quyền được kiểm tra khi tạo ý định, khi gửi, hay tại nơi nhận, cùng cách xử lý thu hồi giữa các thời điểm đó.
+For external effects such as calling a payment gateway, do not hold a database transaction open and treat the HTTP call as part of an atomic commit. Persist the intent and outbox inside the transaction, dispatch the command with an idempotency key to the receiver, process confirmations, and reconcile state. It must be separately defined whether authority is checked at intent creation, at dispatch, or at the receiver, along with how revocation between those points is handled.
 
-## 10. Kích hoạt khẩn cấp khi thành phần kiểm soát gặp sự cố
+## 10. Emergency activation when control components fail
 
-Nếu chính dịch vụ phê duyệt hoặc nhà cung cấp danh tính gặp sự cố, hệ thống có thể cần đường ứng cứu dự phòng. Cơ chế này phải được chuẩn bị trước khi xảy ra sự cố:
+If the approval service itself or the identity provider fails, the system may need a fallback response path. This mechanism must be prepared before an incident occurs:
 
-- Dùng định danh dự phòng có người chịu trách nhiệm và phương thức xác thực phù hợp; tránh tài khoản dùng chung không xác định được người thao tác.
-- Chỉ cho phép một tập hành động ứng cứu hẹp, chẳng hạn dừng một chức năng cụ thể, với phạm vi và thời hạn đã định.
-- Lưu được bằng chứng bền vững ngay tại đường thực thi, rồi đồng bộ về hệ thống kiểm toán khi khôi phục.
-- Quy định cách thông báo, thu hồi, hậu kiểm và chuyển về đường vận hành thông thường.
-- Diễn tập để chứng minh đường dự phòng vẫn kiểm tra đối tượng, hạn mức và chống lặp.
+- Use fallback identities with accountable individuals and appropriate authentication methods; avoid shared accounts where the operator cannot be identified.
+- Permit only a narrow set of response actions, such as pausing a specific function, with predefined scope and duration.
+- Persist durable evidence directly at the execution path, then sync to the audit system upon recovery.
+- Define procedures for notification, revocation, post-execution review, and returning to the normal operational path.
+- Run drills to prove the fallback path still checks target objects, quotas, and deduplication.
 
-“Fail-closed” nghĩa là một quyết định thiếu bằng chứng hợp lệ không tự biến thành được phép. Nó không có nghĩa mọi hành động phải phụ thuộc vào một dịch vụ trực tuyến duy nhất. Có thể thiết kế đường dự phòng độc lập, nhưng đường đó vẫn phải chứng minh được quyền trong phạm vi riêng của nó.
+“Fail-closed” means a decision lacking valid evidence does not automatically become allowed. It does not mean every action must depend on a single online service. An independent fallback path can be designed, but that path must still prove authority within its own scope.
 
-Nếu không thể lưu bằng chứng tối thiểu theo chính sách, không được âm thầm tiếp tục rồi hy vọng bổ sung sau. Một đường ứng cứu chấp nhận lưu cục bộ phải có kho bền vững, cơ chế chống sửa phù hợp và quy trình chuyển giao đã xác định trước; log chỉ nằm trong bộ nhớ không đáp ứng điều kiện này.
+If the minimum evidence required by policy cannot be stored, the system must not silently proceed and hope to backfill later. A response path permitted to log locally must have durable storage, appropriate tamper-resistance controls, and a predefined handoff procedure; in-memory-only logs do not satisfy this condition.
 
-## 11. Kiểm toán, cảnh báo và khôi phục thẩm quyền thông thường
+## 11. Auditing, alerting, and restoring normal authority
 
-Một bản ghi thành công nên giúp trả lời:
+A success record should make it possible to answer:
 
-- Ai yêu cầu, ai duyệt, ai thực thi và dịch vụ nào áp dụng?
-- Thuộc sự cố nào, phiên bản quyền nào và chính sách nào?
-- Đã tác động hành động, đơn vị và đối tượng nào?
-- Giới hạn nào được kiểm tra, trạng thái trước và sau là gì?
-- Khi nào kiểm tra quyền, khi nào ghi nhận kết quả và lệnh nào liên kết các bước?
-- Quyền đã hết hạn, bị thu hồi hay được dùng hết hạn mức ra sao?
+- Who requested, who approved, who executed, and which service applied it?
+- Which incident, grant version, and policy version did it belong to?
+- Which action, unit, and target objects were affected?
+- Which limits were checked, and what were the before and after states?
+- When was authority checked, when was the result recorded, and which commands link the steps?
+- How did the grant expire, get revoked, or exhaust its quota?
 
-Đối với yêu cầu bị từ chối, cần lưu lý do có cấu trúc đủ để điều tra, nhưng không vô tình làm lộ tài nguyên mà người gọi không có quyền biết. Không ghi token, mật khẩu, bí mật dự phòng hoặc dữ liệu nhạy cảm không cần thiết vào log. Không trả chi tiết chính sách nội bộ cho mọi máy khách chỉ vì hệ thống đã ghi chi tiết trong audit.
+For denied requests, store structured reasons sufficient for investigation, without inadvertently leaking resources the caller is not authorized to know about. Do not write tokens, passwords, backup secrets, or unnecessary sensitive data into logs. Do not return internal policy details to every client simply because the system recorded details in audit.
 
-Bản ghi từ chối cần đường ghi nhận riêng nếu transaction nghiệp vụ bị rollback; nếu ghi nó trong cùng transaction rồi rollback thì bằng chứng từ chối cũng mất. Việc ghi lại một quyết định từ chối không được biến lỗi thành một kết quả thành công.
+Denial records need a separate recording path if the business transaction rolls back; if recorded in the same transaction that rolls back, the denial evidence is lost as well. Recording a denial decision must not turn the failure into a success result.
 
-Thông báo cho người giám sát là một kiểm soát phát hiện; nó không thay thế việc chặn lệnh trái quyền. Nếu cần đảm bảo thông báo cuối cùng được gửi, hãy lưu sự kiện thông báo bền vững trước rồi phát qua cơ chế retry. Theo dõi độ trễ phát và xử lý tồn đọng.
+Alerting supervisors is a detective control; it does not replace blocking unauthorized commands. If guaranteed delivery of notifications is required, persist the notification event durably first and deliver via a retry mechanism. Monitor delivery latency and handle backlogs.
 
-Hậu kiểm nên đối chiếu hành động thực tế với nội dung đã được duyệt, kiểm tra quyền còn tồn tại, các lệnh đang chờ và trạng thái nghiệp vụ còn bị tác động. Đóng incident có thể làm mất hiệu lực quyền liên quan theo chính sách, nhưng không đồng nghĩa tự động mở mọi chức năng bị dừng.
+Post-execution review should reconcile actual actions against approved content, check remaining grants, pending commands, and business states still affected. Closing an incident may invalidate related grants per policy, but does not mean automatically reopening every paused function.
 
-Đối với thay đổi không thể đảo ngược, hãy dùng hành động bù trừ được phê duyệt riêng. Ví dụ, một khoản tiền đã chuyển không thể được “hoàn tác” bằng cách xóa dòng lịch sử. Mở lại chi trả cũng không đảo ngược được giao dịch đã phát sinh trong khoảng thời gian trước đó.
+For irreversible changes, use separately approved compensating actions. For example, a transferred amount cannot be “undone” by deleting a history row. Reopening payouts also does not reverse transactions that already occurred earlier.
 
-## 12. Tình huống xuyên suốt: dừng chi trả có giới hạn
+## 12. End-to-end scenario: bounded payout pause
 
-Giả sử có dấu hiệu thay đổi trái phép tài khoản nhận tiền của `tenant-17`. Người trực `user-a` đề nghị dừng hồ sơ `profile-21` tối đa 30 phút, gắn với sự cố `inc-932`.
+Suppose there are signs of unauthorized payout bank account changes on `tenant-17`. On-call responder `user-a` proposes pausing `profile-21` for at most 30 minutes, linked to incident `inc-932`.
 
-1. Máy chủ xác minh `user-a` thuộc nhóm có thể yêu cầu hành động này và sự cố cho phép quy trình ứng cứu tương ứng.
-2. `user-b`, có thẩm quyền với `tenant-17`, phê duyệt đúng phiên bản đề nghị. Hệ thống tạo `eg-481`, cho `user-a` thực thi trong 15 phút.
-3. `user-a` gửi lệnh với `idempotencyKey = pause-inc-932-profile-21`. API lấy định danh từ phiên xác thực, không lấy `executorId` do body tự khai.
-4. Transaction khóa biên nhận lệnh, quyền và đối tượng theo giao thức đã định; kiểm tra phạm vi, thời hạn, phê duyệt, trạng thái và giới hạn 30 phút.
-5. Hệ thống tạo một bản ghi chặn gắn với `inc-932`, lưu audit và outbox, rồi commit.
-6. Máy khách mất kết nối và gửi lại cùng lệnh. Hệ thống kiểm tra quyền xem biên nhận rồi trả kết quả đã lưu, không tạo thêm lần dừng.
-7. Nếu cùng khóa được gửi với `profile-99`, hệ thống từ chối vì nội dung lệnh khác. Nếu dùng khóa mới để tác động `profile-99`, quyền bị từ chối do ngoài phạm vi.
-8. Quyền `eg-481` hết hạn không tự gỡ bản ghi chặn. Sau điều tra, người có quyền khôi phục thực hiện quy trình riêng và chỉ gỡ bản ghi thuộc `inc-932` khi đủ điều kiện.
+1. The server verifies `user-a` belongs to a group eligible to request this action and that the incident allows the corresponding response workflow.
+2. `user-b`, who has authority over `tenant-17`, approves the exact proposal version. The system creates `eg-481`, allowing `user-a` to execute within 15 minutes.
+3. `user-a` sends the command with `idempotencyKey = pause-inc-932-profile-21`. The API obtains the identity from the authenticated session, not from a self-declared `executorId` in the body.
+4. The transaction locks the command receipt, grant, and target object under the defined protocol; checks scope, time window, approval, state, and the 30-minute limit.
+5. The system creates a hold record linked to `inc-932`, writes audit and outbox, and commits.
+6. The client loses connectivity and resends the same command. The system checks permission to view the receipt and returns the stored result without creating another pause.
+7. If the same key is sent with `profile-99`, the system rejects because the command content differs. If a new key is used to affect `profile-99`, the grant is rejected as out of scope.
+8. Expiration of grant `eg-481` does not automatically remove the hold record. After investigation, an actor with resume authority runs the separate workflow and removes only the record belonging to `inc-932` when conditions are met.
 
-Nếu worker đang chờ xử lý ở bước 4 mà quyền đã bị thu hồi trước điểm kiểm tra có hiệu lực, lệnh phải thất bại. Việc đã nhận HTTP thành công hoặc đã đưa vào hàng đợi không phải bằng chứng rằng tác động nghiệp vụ đã được cho phép và hoàn tất.
+If a worker is waiting at step 4 and the grant is revoked before the effective check point, the command must fail. Having received an HTTP success earlier or having been placed on a queue is not evidence that the business effect was authorized and completed.
 
-## 13. Kiểm thử các đường lạm dụng thẩm quyền
+## 13. Testing authority abuse paths
 
-Kiểm thử cần quan sát cả quyết định phân quyền lẫn trạng thái, hạn mức, biên nhận và sự kiện sau thực thi. Chỉ kiểm tra mã HTTP sẽ bỏ sót trường hợp API báo lỗi nhưng cơ sở dữ liệu đã bị thay đổi.
+Tests must observe both authorization decisions and post-execution state, quotas, receipts, and events. Checking only HTTP status codes misses cases where the API returned an error yet mutated the database.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| Tài khoản thông thường gửi cờ `emergency=true` | Không được cấp quyền từ cờ; dữ liệu nghiệp vụ không đổi |
-| Người thực thi đổi `tenantId` hoặc `profileId` | Bị chặn theo quyền trên đối tượng và phạm vi đơn vị |
-| Người không phải `executorId` dùng một `grantId` hợp lệ | Không được thực thi dù biết định danh quyền |
-| Người yêu cầu tự duyệt hành động cần người độc lập | Không tạo quyền có hiệu lực |
-| Đổi phạm vi hoặc tăng thời hạn sau phê duyệt | Phê duyệt cũ không còn đủ để thực thi nội dung mới |
-| Thời gian đúng bằng `expiresAt` | Lần kiểm tra mới bị từ chối theo điều kiện `now < expiresAt` |
-| `status` vẫn là `ACTIVE` nhưng đã quá hạn | Bị từ chối dù tác vụ nền chưa đổi trạng thái |
-| Quyền bị thu hồi trong khi lệnh còn ở hàng đợi | Worker kiểm tra lại và không tạo tác động mới |
-| Thu hồi cạnh tranh với transaction thực thi | Kết quả tuân theo điểm tuần tự hóa đã công bố, không tùy thời điểm đọc cache |
-| Hai request cùng khóa và cùng payload | Chỉ một tác động; các lần đọc lại trả cùng kết quả được phép xem |
-| Cùng khóa nhưng khác payload | Bị từ chối xung đột, không áp dụng nội dung mới |
-| Hai lệnh khác khóa cạnh tranh lượt sử dụng cuối | Tổng tác động không vượt hạn mức |
-| Quyền dừng được dùng để gọi khôi phục | Bị từ chối vì hành động khác |
-| Gỡ một lý do chặn khi còn lý do khác | Hồ sơ vẫn bị chặn theo lý do còn hiệu lực |
-| Đọc lại biên nhận bằng người hoặc đơn vị khác | Không làm lộ kết quả của lệnh |
-| Audit hoặc outbox không ghi được trong transaction | Thay đổi nghiệp vụ không commit theo mô hình đã chọn |
-| Dịch vụ phân quyền không phản hồi | Không tự cho phép; chỉ đường dự phòng đã định mới có thể hoạt động |
+| Regular account sends `emergency=true` flag | No authority granted from the flag; business data unchanged |
+| Executor changes `tenantId` or `profileId` | Blocked by object-level authorization and unit scope |
+| Someone other than `executorId` uses a valid `grantId` | Execution denied despite knowing the grant identifier |
+| Requester self-approves an action requiring an independent person | No effective grant is created |
+| Scope changed or duration increased after approval | Old approval is no longer sufficient to execute the new content |
+| Time equals `expiresAt` | New check is rejected under condition `now < expiresAt` |
+| `status` is still `ACTIVE` but past expiration | Rejected even though background job has not updated status |
+| Grant revoked while command is still in queue | Worker re-checks and creates no new effect |
+| Revocation races with execution transaction | Result obeys the published serialization point, not cache read timing |
+| Two requests with same key and same payload | Only one effect; replays return the same result if authorized to view |
+| Same key but different payload | Rejected with conflict; new content not applied |
+| Two commands with different keys race for the last use | Total effect does not exceed quota |
+| Pause grant used to call resume | Rejected because it is a different action |
+| Clearing one blocking reason when another remains | Profile remains blocked under the remaining active reason |
+| Reading receipt as another user or unit | Does not leak the command result |
+| Audit or outbox write fails in transaction | Business change does not commit under the chosen model |
+| Authorization service unresponsive | Does not fail open; only predefined fallback path may operate |
 
-Với kiểm thử đồng thời, dùng điểm đồng bộ hoặc công cụ điều khiển transaction để tạo chính xác thứ tự “kiểm tra, thu hồi, commit”. Không chỉ thêm một khoảng ngủ rồi coi việc không tái hiện lỗi là bằng chứng an toàn. Với kiểm thử hết hạn, dùng nguồn thời gian có thể điều khiển và kiểm tra trước hạn, đúng hạn, sau hạn.
+For concurrency tests, use synchronization barriers or transaction control tools to produce the exact “check, revoke, commit” ordering. Do not merely add a sleep and treat failure to reproduce a race as proof of safety. For expiration tests, use a controllable clock and test before, at, and after expiration.
 
-Đối với hàng đợi và outbox, kiểm thử thêm việc giao lại, đảo thứ tự nếu kiến trúc cho phép, mất phản hồi sau commit và khởi động lại worker. Kết quả cần chứng minh là bất biến vẫn đúng khi hạ tầng retry, không chỉ khi người dùng bấm đúng một lần.
+For queues and outbox, additionally test redelivery, out-of-order delivery if the architecture allows it, lost response after commit, and worker restarts. The result to prove is that invariants still hold when infrastructure retries, not only when the user clicks once.
 
-## 14. Những quyết định cần chốt trong thiết kế
+## 14. Design decisions to finalize
 
-Một thiết kế có thể xem là đủ cụ thể khi trả lời được các câu hỏi sau:
+A design can be considered concrete enough when it answers the following questions:
 
-1. Ai có thể yêu cầu, ai phê duyệt và ai thực thi từng hành động?
-2. Có hành động nào được kích hoạt ngay bằng quyền ứng cứu đã định trước? Giới hạn và hậu kiểm của nó là gì?
-3. Quyền gắn với những đối tượng, tham số, số lần và thời hạn nào?
-4. Thay đổi đề nghị sau phê duyệt có làm mất hiệu lực quyền cũ không?
-5. Điểm nào quyết định quyền, và lệnh đang chạy được xử lý thế nào khi quyền bị thu hồi hoặc hết hạn?
-6. API, worker và dịch vụ đích kiểm tra lại quyền ở đâu?
-7. Retry và lệnh song song được xử lý bằng ràng buộc nguyên tử nào?
-8. Việc hết hạn quyền ảnh hưởng gì tới tác động đã tạo, và ai có quyền khôi phục?
-9. Bằng chứng nào được lưu cùng transaction, bằng chứng nào cần cơ chế bền vững riêng?
-10. Nếu đường kiểm soát thông thường hỏng, đường dự phòng nào đã được cho phép trước?
+1. Who can request, who approves, and who executes each action?
+2. Are any actions triggered immediately using predefined response permissions? What are their limits and post-execution review requirements?
+3. Which objects, parameters, usage counts, and durations is a grant bound to?
+4. Do changes to a proposal after approval invalidate the old grant?
+5. Where is the authority decision point, and how are in-flight commands handled when a grant is revoked or expires?
+6. Where do the API, worker, and target service re-check authority?
+7. Which atomic constraints handle retries and concurrent commands?
+8. How does grant expiration affect already created effects, and who has authority to restore normal operation?
+9. Which evidence is stored in the same transaction, and which requires a separate durable mechanism?
+10. If normal control paths fail, which fallback path is pre-authorized?
 
-Thẩm quyền khẩn cấp được bảo vệ bằng các giới hạn có thể kiểm tra và các chuyển trạng thái có thể chứng minh. Mỗi đường ứng cứu phải giữ được khả năng xác định người chịu trách nhiệm, ngăn tác động vượt phạm vi và giải thích chính xác vì sao một thay đổi nghiệp vụ đã được cho phép.
+Emergency authority is protected by verifiable limits and provable state transitions. Every response path must preserve the ability to identify the accountable person, prevent out-of-scope effects, and explain accurately why a business change was permitted.

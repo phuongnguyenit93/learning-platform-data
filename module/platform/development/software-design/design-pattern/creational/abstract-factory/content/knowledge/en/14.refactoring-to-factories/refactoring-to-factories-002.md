@@ -1,12 +1,12 @@
-# Viết kiểm thử mô tả hành vi trước khi thay đổi cấu trúc tạo đối tượng
+# Writing Behavioral Tests Before Changing Object Creation Structure
 
-Trong quá trình **tái cấu trúc** sang **Abstract Factory**, thay đổi lớn thường nằm ở cách khởi tạo và liên kết các đối tượng: các lệnh `new` được chuyển từ client vào factory; client bắt đầu phụ thuộc vào interface; các sản phẩm cụ thể được nhóm theo từng họ. Nhưng những thay đổi cấu trúc đó **không được vô tình làm đổi hành vi mà người dùng đang dựa vào**.
+During **refactoring** to **Abstract Factory**, major changes usually lie in how objects are instantiated and wired together: `new` statements move from the client into the factory; the client starts depending on interfaces; concrete products are grouped by family. Yet those structural changes **must not accidentally alter behavior that users rely on**.
 
-Bài học này thuộc module **Học về abstract factory trong design pattern**, tập trung vào kỹ thuật **viết kiểm thử mô tả hành vi hiện có trước khi thay đổi cấu trúc tạo đối tượng**. Đây thường được gọi là *characterization testing*: quan sát hệ thống đang làm gì, ghi lại các kết quả quan trọng bằng kiểm thử, rồi sử dụng chúng như một mạng lưới an toàn khi refactor.
+This lesson belongs to the **Learning Abstract Factory in Design Patterns** module, focusing on the technique of **writing tests describing existing behavior before changing object creation structure**. This is commonly called *characterization testing*: observe what the system currently does, record important outcomes with tests, and use them as a safety net during refactoring.
 
-## 1. Vì sao cần kiểm thử trước khi đưa Abstract Factory vào?
+## 1. Why Are Tests Needed Before Introducing Abstract Factory?
 
-Giả sử màn hình cài đặt tự tạo `WinButton` và `WinCheckbox`:
+Suppose a settings screen creates `WinButton` and `WinCheckbox` directly:
 
 ```java
 final class SettingsScreen {
@@ -15,72 +15,72 @@ final class SettingsScreen {
 }
 ```
 
-Ta muốn hỗ trợ thêm macOS bằng `UiFactory`, `WindowsUiFactory` và `MacUiFactory`. Vấn đề là quá trình đổi cấu trúc có thể gây ra các lỗi mà trình biên dịch không phát hiện:
+We want to add macOS support using `UiFactory`, `WindowsUiFactory`, and `MacUiFactory`. The issue is that structural changes can introduce bugs that the compiler does not detect:
 
-- Gán callback cho nút khác với nút thực tế được hiển thị hoặc kích hoạt.
-- Tạo lại checkbox sau mỗi thao tác khiến trạng thái người dùng vừa chọn bị mất.
-- Chuyển sự kiện nhấn thành hai lần gọi hành động Lưu.
-- Vô ý thay đổi trạng thái khởi tạo của checkbox từ `false` thành `true`.
-- Trộn sản phẩm của hai họ nếu cấu hình hoặc phương thức factory sai.
+- Assigning the callback to a different button than the one actually displayed or activated.
+- Recreating the checkbox on every action, causing the user's selected state to be lost.
+- Turning a click event into two invocations of the Save action.
+- Accidentally changing the initial state of the checkbox from `false` to `true`.
+- Mixing products from two families if configuration or a factory method is wrong.
 
-Compiler có thể chấp nhận tất cả các tình huống trên nếu kiểu dữ liệu vẫn đúng. **Kiểm thử hành vi** giúp phát hiện lỗi ở tầng kết quả, độc lập với việc object được tạo bằng `new`, Factory Method hay Abstract Factory.
+The compiler may accept all the above situations as long as data types remain valid. **Behavioral tests** catch bugs at the outcome level, independent of whether objects are created via `new`, Factory Method, or Abstract Factory.
 
-Mục tiêu của refactoring là:
+The goal of refactoring is:
 
 \[
-\text{Hành vi quan sát được trước khi refactor}
+\text{Observed behavior before refactoring}
 =
-\text{Hành vi quan sát được sau khi refactor}
+\text{Observed behavior after refactoring}
 \]
 
-Đẳng thức này áp dụng trong **cùng điều kiện đầu vào và cùng cấu hình sản phẩm**. Việc bổ sung họ macOS là khả năng mới; hành vi hiện có của Windows cần được giữ ổn định.
+This equality applies under **the same input conditions and the same product configuration**. Adding the macOS family is a new capability; existing Windows behavior must remain stable.
 
-## 2. Phân biệt đặc tả hành vi với kiểm thử cấu trúc
+## 2. Distinguishing Behavioral Specification from Structural Testing
 
-Một bài test tốt nên mô tả *khi người dùng thao tác thì điều gì xảy ra* thay vì *đoạn mã đang tạo đối tượng bằng cách nào*.
+A good test should describe *what happens when the user interacts* rather than *how the code creates objects*.
 
-| Kiểm tra điều gì? | Nên giữ khi refactor? | Giải thích |
+| What to check? | Keep during refactoring? | Explanation |
 | --- | --- | --- |
-| Khi nhấn Lưu một lần, hành động Lưu được thực hiện một lần | Có | Đây là hành vi quan sát được. |
-| Checkbox ban đầu bỏ chọn; đổi hai lần thì trở về ban đầu | Có | Đây là quy tắc trạng thái mà màn hình cam kết. |
-| Chuyển trạng thái checkbox không tự động lưu | Có, nếu đó là hành vi hiện tại được yêu cầu | Phát hiện thay đổi sai trong luồng tương tác. |
-| Màn hình phải gọi `new WinButton()` | Không | Đây là chi tiết cấu trúc mà ta đang chủ định thay đổi. |
-| Factory phải được gọi theo đúng thứ tự `createButton()`, rồi `createCheckbox()` | Thường không | Chỉ nên kiểm tra thứ tự nếu thứ tự có ý nghĩa nghiệp vụ thật sự. |
-| Tên lớp cụ thể là `WinButton` | Không | Đổi tên hoặc thay triển khai không nhất thiết đổi hành vi. |
+| Clicking Save once executes the Save action once | Yes | This is observable behavior. |
+| Checkbox is initially unchecked; toggling twice returns to initial state | Yes | This is the state rule the screen commits to. |
+| Toggling the checkbox does not auto-save | Yes, if that is the currently required behavior | Detects unintended changes in the interaction flow. |
+| The screen must call `new WinButton()` | No | This is a structural detail we are intentionally changing. |
+| The factory must be called in the exact order `createButton()`, then `createCheckbox()` | Usually no | Only check order if order has genuine business meaning. |
+| The concrete class name is `WinButton` | No | Renaming or changing implementation does not necessarily change behavior. |
 
-**Phân biệt quan trọng:** characterization test có thể ghi nhận cả **hành vi hiện hữu chưa chắc đúng**. Nếu phát hiện bug, cần xác minh kỳ vọng trước khi biến nó thành hợp đồng lâu dài. Với bug đã biết, có thể bổ sung test mô tả hành vi mong muốn và sửa riêng, tránh lẫn thay đổi nghiệp vụ vào cùng một bước refactor.
+**Important distinction:** characterization tests may capture **existing behavior that is not necessarily right**. If a bug is discovered, verify expectations before turning it into a long-term contract. For known bugs, add a test describing the desired behavior and fix it separately, avoiding mixing business changes into the same refactoring step.
 
-## 3. Quy trình kiểm thử trước, refactor sau
+## 3. Test-First, Refactor-After Workflow
 
 ```mermaid
 flowchart TD
-    A["Khảo sát client và hành vi đang có"] --> B["Chọn đầu vào, trạng thái và kết quả quan sát được"]
-    B --> C["Viết characterization tests"]
-    C --> D{"Chạy trên mã hiện tại"}
-    D -->|"Đỏ / không ổn định"| E["Kiểm tra kỳ vọng, dữ liệu và yếu tố bất định"]
+    A["Survey client and existing behavior"] --> B["Choose inputs, state, and observable outcomes"]
+    B --> C["Write characterization tests"]
+    C --> D{"Run against current code"}
+    D -->|"Red / flaky"| E["Check expectations, data, and non-determinism"]
     E --> C
-    D -->|"Xanh, ổn định"| F["Giữ nguyên test; refactor từng bước nhỏ"]
-    F --> G{"Chạy lại test"}
-    G -->|"Đỏ"| H["Xác định sai lệch hành vi và sửa"]
+    D -->|"Green, stable"| F["Keep tests unchanged; refactor in small steps"]
+    F --> G{"Re-run tests"}
+    G -->|"Red"| H["Identify behavioral deviation and fix"]
     H --> F
-    G -->|"Xanh"| I["Hoàn tất cấu trúc factory và kiểm tra mọi họ sản phẩm"]
+    G -->|"Green"| I["Finalize factory structure and verify all product families"]
 ```
 
-Trình tự thực hành:
+Practical sequence:
 
-1. **Chọn luồng có giá trị:** ví dụ bật thông báo, nhấn Lưu, xem kết quả; ghi rõ trạng thái ban đầu và điều kiện sau thao tác.
-2. **Tìm điểm quan sát ổn định:** phương thức công khai, sự kiện nghiệp vụ, bản ghi đã lưu hoặc trạng thái trả về. Tránh phụ thuộc vào `new`, kiểu cụ thể hoặc chuỗi log debug.
-3. **Tạo dữ liệu đầu vào lặp lại được:** tách clock, randomness, kết nối ngoài nếu chúng khiến kết quả thay đổi giữa các lần chạy.
-4. **Viết test và chạy trên cấu trúc cũ:** xác nhận test thật sự xanh với hành vi hiện tại; một test chưa chạy được không phải mạng lưới an toàn.
-5. **Thay cấu trúc từng bước:** rút interface sản phẩm, khai báo factory interface, tạo concrete factory, chuyển client sang nhận factory qua constructor.
-6. **Chạy lại cùng bộ test sau mỗi bước:** nếu test đỏ, đối chiếu hành vi thay đổi thay vì sửa kỳ vọng cho phù hợp với code mới.
-7. **Sau khi bảo toàn hành vi cũ, bổ sung test cho cấu hình mới:** ví dụ kiểm tra cùng contract với Windows và macOS, kiểm tra mỗi concrete factory tạo các sản phẩm cùng họ.
+1. **Pick a valuable flow:** for example, enable notifications, click Save, view the result; record the initial state and post-action conditions.
+2. **Find stable observation points:** public methods, business events, persisted records, or returned state. Avoid depending on `new`, concrete types, or debug log strings.
+3. **Create repeatable input data:** isolate clocks, randomness, and external connections if they cause results to vary across runs.
+4. **Write tests and run on the old structure:** confirm the tests actually pass against current behavior; a test that has never run is not a safety net.
+5. **Change structure step by step:** extract product interfaces, declare the factory interface, create concrete factories, switch the client to accept the factory via constructor.
+6. **Re-run the same test suite after each step:** if a test turns red, investigate the changed behavior instead of editing expectations to fit the new code.
+7. **After preserving old behavior, add tests for new configurations:** for example, verify the same contract with Windows and macOS, and verify each concrete factory creates same-family products.
 
-## 4. Ví dụ: Client tạo widget trực tiếp trước khi refactor
+## 4. Example: Client Creating Widgets Directly Before Refactoring
 
-Xét một màn hình cài đặt mô phỏng bằng Java thuần. Người dùng có thể bật/tắt thông báo và nhấn Lưu; màn hình đếm số lần Lưu được kích hoạt. Số lần Lưu được dùng ở đây làm **kết quả quan sát được** trong ví dụ đơn giản; hệ thống thực tế có thể quan sát lời gọi lưu dữ liệu hoặc sự kiện đã phát ra.
+Consider a simulated settings screen in plain Java. The user can toggle notifications on/off and click Save; the screen counts how many times Save is triggered. The Save count is used here as the **observable outcome** in a simple example; a real system might observe data persistence calls or emitted events.
 
-Tệp `SettingsScreen.java` **trước khi refactor**:
+File `SettingsScreen.java` **before refactoring**:
 
 ```java
 import java.util.Objects;
@@ -136,24 +136,24 @@ public final class SettingsScreen {
 }
 ```
 
-Ở đây `SettingsScreen` phụ thuộc `WinButton` và `WinCheckbox`; chưa có Abstract Factory. Tuy vậy, ta **chưa sửa** đoạn mã này ngay: trước tiên phải đặc tả những gì nó đang làm.
+Here `SettingsScreen` depends on `WinButton` and `WinCheckbox`; there is no Abstract Factory yet. However, we **do not modify** this code immediately: first we must specify what it currently does.
 
-### 4.1. Viết các tình huống Given–When–Then
+### 4.1. Writing Given–When–Then Scenarios
 
-| Given — điều kiện trước | When — thao tác | Then — kết quả |
+| Given — precondition | When — action | Then — outcome |
 | --- | --- | --- |
-| Vừa mở màn hình | Chưa thao tác | Thông báo tắt; số lần Lưu bằng 0 |
-| Màn hình mới | Bật thông báo | Trạng thái bật; chưa lưu |
-| Thông báo đã bật | Đổi trạng thái lần nữa | Trở về tắt |
-| Màn hình mới | Nhấn Lưu 1 lần | Số lần Lưu bằng 1 |
-| Màn hình mới | Nhấn Lưu thêm lần nữa | Số lần Lưu bằng 2, không bị gọi trùng |
-| Có hai màn hình riêng | Chỉ thao tác màn hình thứ nhất | Màn hình thứ hai không đổi |
+| Screen just opened | No interaction yet | Notifications off; Save count equals 0 |
+| Fresh screen | Enable notifications | State is enabled; not saved yet |
+| Notifications enabled | Toggle state again | Returns to off |
+| Fresh screen | Click Save once | Save count equals 1 |
+| Fresh screen | Click Save one more time | Save count equals 2, not invoked twice |
+| Two separate screens exist | Interact with first screen only | Second screen is unchanged |
 
-Những tiêu chí này chưa nhắc đến factory; đó chính là chủ ý.
+These criteria do not mention a factory yet; that is intentional.
 
-### 4.2. Viết JUnit 5 tests trước khi thay đổi code
+### 4.2. Writing JUnit 5 Tests Before Changing Code
 
-Tệp `SettingsScreenTest.java`:
+File `SettingsScreenTest.java`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -218,25 +218,25 @@ class SettingsScreenTest {
 }
 ```
 
-Chạy các test này bằng test runner JUnit Jupiter của dự án (IDE, Maven hoặc Gradle đã cấu hình JUnit 5). Ở bước này, cả năm test phải **PASS với phiên bản cũ**. Chỉ sau đó mới bắt đầu thay đổi cấu trúc.
+Run these tests using the project's JUnit Jupiter test runner (IDE, Maven, or Gradle configured with JUnit 5). At this step, all five tests must **PASS on the old version**. Only then begin changing the structure.
 
-Kiểm thử có khả năng phát hiện hồi quy vì:
+The tests can detect regressions because:
 
-- Nếu constructor mới làm checkbox bật mặc định, test khởi tạo sẽ đỏ.
-- Nếu callback Lưu bị đăng ký hai lần, test số lần nhấn sẽ đỏ.
-- Nếu màn hình tạo checkbox mới mỗi lần truy cập, test chuyển trạng thái sẽ đỏ.
-- Nếu factory trả về singleton có trạng thái dùng chung cho nhiều màn hình, test về tính độc lập sẽ đỏ.
+- If a new constructor enables the checkbox by default, the initialization test turns red.
+- If the Save callback gets registered twice, the click count test turns red.
+- If the screen creates a new checkbox on each access, the toggle state test turns red.
+- If the factory returns a stateful singleton shared across multiple screens, the isolation test turns red.
 
-## 5. Refactor sang Abstract Factory khi test đã xanh
+## 5. Refactoring to Abstract Factory Once Tests Are Green
 
-Mục đích của thay đổi là chuyển **chi tiết tạo widget** vào concrete factory, đồng thời giữ nguyên API và hành vi màn hình mà các test đang gọi.
+The goal of the change is to move **widget creation details** into a concrete factory while preserving the screen's API and behavior called by the tests.
 
-Sau khi thay nội dung `SettingsScreen.java`, phiên bản mới có thể là:
+After replacing the contents of `SettingsScreen.java`, the new version can be:
 
 ```java
 import java.util.Objects;
 
-// Product interfaces: hợp đồng hành vi
+// Product interfaces: behavioral contracts
 interface Button {
     void setOnClick(Runnable action);
     void click();
@@ -247,13 +247,13 @@ interface Checkbox {
     boolean isChecked();
 }
 
-// Abstract Factory: tạo cả họ sản phẩm
+// Abstract Factory: creates the entire product family
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Concrete products thuộc họ Windows
+// Concrete products belonging to the Windows family
 final class WinButton implements Button {
     private Runnable onClick = () -> {};
 
@@ -282,7 +282,7 @@ final class WinCheckbox implements Checkbox {
     }
 }
 
-// Concrete Factory tạo nhất quán các sản phẩm Windows
+// Concrete Factory consistently creating Windows products
 final class WindowsUiFactory implements UiFactory {
     @Override
     public Button createButton() {
@@ -300,12 +300,12 @@ public final class SettingsScreen {
     private final Checkbox notifications;
     private int saveCount;
 
-    // Giữ constructor cũ để các caller và test hiện tại tiếp tục hoạt động
+    // Keep old constructor so existing callers and tests continue working
     public SettingsScreen() {
         this(new WindowsUiFactory());
     }
 
-    // Điểm inject factory cho các cấu hình và kiểm thử khác
+    // Factory injection point for other configurations and tests
     public SettingsScreen(UiFactory factory) {
         Objects.requireNonNull(factory);
         saveButton = Objects.requireNonNull(factory.createButton());
@@ -331,13 +331,13 @@ public final class SettingsScreen {
 }
 ```
 
-**Điểm then chốt:** Năm test trong mục 4.2 **không phải thay đổi**. `new SettingsScreen()` vẫn tạo bộ widget Windows; trạng thái khởi tạo, cách toggle, callback Lưu và tính độc lập của mỗi màn hình vẫn có cùng kết quả.
+**Key point:** The five tests in Section 4.2 **do not have to change**. `new SettingsScreen()` still creates the Windows widget set; initial state, toggling, the Save callback, and per-screen isolation still produce the same results.
 
-Lệnh `new WinButton()` và `new WinCheckbox()` vẫn tồn tại trong chương trình, nhưng đã được chuyển vào `WindowsUiFactory`, nơi việc biết concrete class là hợp lý. Bản thân `SettingsScreen` chỉ lưu `Button` và `Checkbox`.
+`new WinButton()` and `new WinCheckbox()` still exist in the program, but have been moved into `WindowsUiFactory`, where knowing concrete classes is appropriate. `SettingsScreen` itself only stores `Button` and `Checkbox`.
 
-### 5.1. Không sửa test để che một hồi quy
+### 5.1. Do Not Edit Tests to Hide a Regression
 
-Giả sử trong lúc refactor, ta vô ý viết:
+Suppose during refactoring we accidentally write:
 
 ```java
 public SettingsScreen(UiFactory factory) {
@@ -351,13 +351,13 @@ public SettingsScreen(UiFactory factory) {
 }
 ```
 
-Khi nhấn Lưu một lần, `saveCount` tăng hai lần. Test `eachSaveClickTriggersExactlyOneSave` sẽ đỏ. Cách sửa là khôi phục hành vi callback, **không** đổi kỳ vọng `assertEquals(1, ...)` thành `assertEquals(2, ...)` chỉ để test xanh. Ví dụ này còn nhắc rằng thiết lập callback bằng `setOnClick` có ngữ nghĩa thay thế callback cũ: hợp đồng phải rõ ràng giữa các biến thể.
+When clicking Save once, `saveCount` increments twice. The test `eachSaveClickTriggersExactlyOneSave` will turn red. The fix is to restore the callback behavior, **not** to change `assertEquals(1, ...)` to `assertEquals(2, ...)` just to make the test green. This example also reminds us that setting a callback via `setOnClick` has replacement semantics over the previous callback: the contract must be clear across variants.
 
-## 6. Bổ sung kiểm thử khi xuất hiện họ sản phẩm mới
+## 6. Adding Tests When a New Product Family Appears
 
-Các characterization tests ban đầu chủ yếu bảo vệ Windows, bởi đó là cấu hình đã tồn tại trước refactor. Sau khi refactor ổn định, ta mới thêm sản phẩm và factory cho macOS.
+The initial characterization tests primarily protect Windows, because that was the configuration existing before refactoring. Only after the refactoring is stable do we add products and a factory for macOS.
 
-Ví dụ, đặt các lớp sau trong tệp `MacUiFactory.java`:
+For example, place the following classes in `MacUiFactory.java`:
 
 ```java
 import java.util.Objects;
@@ -403,7 +403,7 @@ public final class MacUiFactory implements UiFactory {
 }
 ```
 
-Tại đây, việc kiểm tra **cùng hợp đồng trên mọi họ** trở nên hữu ích. Sử dụng JUnit 5 Parameterized Tests (cần có `junit-jupiter-params` trong cấu hình test):
+Here, testing **the same contract across every family** becomes useful. Using JUnit 5 Parameterized Tests (requires `junit-jupiter-params` in the test configuration):
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -449,100 +449,100 @@ class FactoryBehaviorTest {
 }
 ```
 
-Tên `family` trong parameterized test chỉ dùng để báo cáo ca kiểm thử; không tham gia logic sản phẩm. Trong một UI thật, hai họ có thể khác màu sắc và animation, nhưng hợp đồng **toggle**, **click** và trạng thái độc lập phải nhất quán.
+The `family` name in the parameterized test is only used for test case reporting; it does not participate in product logic. In a real UI, the two families may differ in colors and animations, yet the **toggle**, **click**, and isolated-state contracts must remain consistent.
 
-Việc factory tạo đúng họ (ví dụ `MacUiFactory` không tạo nhầm `WinButton`) có thể được kiểm tra thêm ở tầng wiring hoặc integration test nếu đó là rủi ro thực tế. Không cần buộc mọi characterization test so sánh tên lớp hoặc dùng `instanceof`.
+Checking that a factory creates the right family (e.g., `MacUiFactory` does not mistakenly create `WinButton`) can be additionally verified at the wiring or integration test layer if that is a real risk. There is no need to force every characterization test to compare class names or use `instanceof`.
 
-## 7. Chọn ranh giới kiểm thử để tránh phụ thuộc triển khai
+## 7. Choosing Test Boundaries to Avoid Implementation Coupling
 
-| Mức kiểm thử | Nên quan sát | Không nên khóa vào |
+| Test level | What to observe | What not to lock onto |
 | --- | --- | --- |
-| Characterization test cho client | Kết quả các thao tác mà client cung cấp; state transition; sự kiện thực sự có ý nghĩa | `new` nằm trong lớp nào; thứ tự gọi factory nếu không có cam kết |
-| Contract test cho product interface | Hành vi mà mọi concrete product phải giữ, như toggle hai lần trở về trạng thái đầu | Tên lớp, cấu trúc field, thư viện UI cụ thể |
-| Test tích hợp một họ sản phẩm | Cấu hình chọn đúng họ, tạo widget phù hợp, kết nối callback đúng | Toàn bộ từng phương thức private của concrete product |
-| Smoke test hoặc end-to-end | Một luồng người dùng quan trọng chạy từ đầu đến cuối | Chi tiết DOM/CSS không được cam kết, log tạm thời |
+| Characterization test for client | Outcomes of operations the client provides; state transitions; genuinely meaningful events | Which class contains `new`; factory call order if uncommitted |
+| Contract test for product interface | Behavior every concrete product must uphold, such as toggling twice returning to initial state | Class names, field layout, specific UI library |
+| Integration test for one product family | Configuration selects the right family, creates matching widgets, wires callbacks properly | Every individual private method of concrete products |
+| Smoke test or end-to-end | An important user flow running from start to finish | Uncommitted DOM/CSS details, temporary logs |
 
-**Không phải mọi thay đổi trong output đều là hồi quy:** chẳng hạn hiệu ứng hiển thị khác giữa Windows/macOS là một phần mục đích có nhiều họ. Test nghiệp vụ nên bảo vệ ý nghĩa người dùng cần; test giao diện riêng có thể kiểm tra hình thức phù hợp theo từng hệ điều hành.
+**Not every change in output is a regression:** for example, different visual effects between Windows and macOS are part of the reason for having multiple families. Business tests should protect the semantics users need; separate UI tests can verify platform-appropriate appearance.
 
-### 7.1. Khi hệ thống có I/O, thời gian hoặc ngẫu nhiên
+### 7.1. When the System Involves I/O, Time, or Randomness
 
-Trong dự án thực, nút Lưu thường ghi cơ sở dữ liệu, phát sự kiện hoặc gọi API. Thay vì dùng dữ liệu thật khiến test chậm và thiếu ổn định:
+In real projects, the Save button typically writes to a database, emits events, or calls an API. Instead of using real data that makes tests slow and flaky:
 
-- Dùng database test có thể khôi phục trạng thái, fake repository hoặc sự kiện được thu thập trong test, tùy tầng kiểm thử.
-- Tiêm `Clock` khi hành vi phụ thuộc thời gian; cố định thời điểm trong test.
-- Cố định seed hoặc inject bộ sinh ID khi mã sử dụng số ngẫu nhiên.
-- Kiểm tra **kết quả có ý nghĩa** (một bản ghi được lưu, một sự kiện được phát), thay vì bắt buộc cách gọi nội bộ trước và sau refactor giống từng bước.
+- Use a test database with state rollback, a fake repository, or events captured in the test, depending on the test layer.
+- Inject a `Clock` when behavior depends on time; fix the timestamp in tests.
+- Fix the seed or inject an ID generator when code uses random numbers.
+- Assert **meaningful outcomes** (a record was saved, an event was emitted), rather than forcing internal call sequences before and after refactoring to match step by step.
 
-Nếu mã hiện tại không cho inject những phụ thuộc này, có thể cần tạo một **seam nhỏ, an toàn** để test ổn định trước khi bắt đầu cuộc refactor lớn. Mỗi seam cũng phải có phạm vi hẹp và được kiểm tra để không làm thay đổi hành vi.
+If current code does not allow injecting these dependencies, you may need to create a **small, safe seam** to stabilize tests before starting a large refactoring. Each seam must also have narrow scope and be verified not to change behavior.
 
-### 7.2. Khi dùng snapshot hoặc golden master
+### 7.2. When Using Snapshots or Golden Masters
 
-Với hệ thống cũ có nhiều trường hợp đầu vào, lưu một tập output đại diện (*golden master*) đôi khi hữu ích để phát hiện sự khác biệt sau refactor. Tuy nhiên, không nên snapshot toàn bộ dữ liệu chứa timestamp, ID ngẫu nhiên, thứ tự không ổn định hoặc các chi tiết UI không được cam kết. Cần chuẩn hóa những phần bất định và review các thay đổi kỳ vọng như với bất kỳ yêu cầu nghiệp vụ nào.
+For legacy systems with many input cases, saving a representative set of outputs (*golden master*) is sometimes helpful to detect differences after refactoring. However, do not snapshot entire payloads containing timestamps, random IDs, unstable ordering, or uncommitted UI details. Normalize non-deterministic parts and review expected changes just like any business requirement.
 
-Snapshot giúp phát hiện **khác biệt**; nó không tự chứng minh kết quả cũ là **đúng**.
+A snapshot helps detect **differences**; it does not by itself prove the old output was **correct**.
 
-## 8. Những lỗi thường gặp khi viết test bảo vệ refactoring
+## 8. Common Mistakes When Writing Tests to Guard Refactoring
 
-### 8.1. Chỉ viết test sau khi đã đổi hết factory
+### 8.1. Only Writing Tests After Changing All Factories
 
-Nếu chưa chạy test trên phiên bản cũ, ta không có mốc so sánh đáng tin cậy. Một test xanh với phiên bản mới có thể đang khẳng định chính hành vi sai vừa xuất hiện.
+If you have not run tests on the old version, you have no reliable baseline. A test that passes on the new version may be asserting newly introduced buggy behavior.
 
-**Cách xử lý:** viết và chạy trước một nhóm test nhỏ bao phủ các luồng có giá trị; lưu kết quả baseline. Sau đó mới bắt đầu chuyển các lệnh tạo đối tượng.
+**How to handle:** write and run a small set of tests covering valuable flows first; establish the baseline result. Only then start moving object creation statements.
 
-### 8.2. Mock mọi lời gọi `new` và kiểm tra chi tiết nội bộ
+### 8.2. Mocking Every `new` Call and Checking Internal Details
 
-Kiểm thử như “`SettingsScreen` phải tạo đúng một `WinButton`” sẽ hỏng đúng lúc ta chuyển việc tạo sang factory, dù người dùng không thấy khác biệt.
+Tests like "`SettingsScreen` must create exactly one `WinButton`" will break the very moment you move creation into a factory, even though the user sees no difference.
 
-**Cách xử lý:** ưu tiên assert trạng thái hoặc kết quả. Chỉ xác nhận số lần tạo khi đó là yêu cầu thật về vòng đời đối tượng (ví dụ mỗi phiên giao dịch bắt buộc có state độc lập).
+**How to handle:** prefer asserting state or outcomes. Only verify creation counts when that is a genuine object lifecycle requirement (for example, each transaction session must have independent state).
 
-### 8.3. Chỉ có một happy path
+### 8.3. Only Having One Happy Path
 
-Một test nhấn Lưu thành công không bảo vệ trường hợp double-click, toggle hai lần, màn hình mới hoặc xử lý lỗi khi I/O thất bại.
+A single test clicking Save successfully does not protect double-clicks, toggling twice, fresh screens, or error handling when I/O fails.
 
-**Cách xử lý:** chọn cả trạng thái biên, chuỗi thao tác và lỗi có ý nghĩa. Mức bao phủ dựa trên **rủi ro hành vi** chứ không chỉ số dòng mã.
+**How to handle:** cover boundary states, action sequences, and meaningful errors as well. Coverage should be driven by **behavioral risk**, not just line count.
 
-### 8.4. Đổi hành vi và refactor trong cùng một bước lớn
+### 8.4. Changing Behavior and Refactoring in One Big Step
 
-Khi vừa thay factory vừa đổi quy tắc Lưu hoặc default checkbox, rất khó xác định test đỏ do đâu.
+When changing factories while simultaneously changing Save rules or checkbox defaults, it is very hard to tell why a test fails.
 
-**Cách xử lý:** giữ một mục tiêu cho mỗi bước: bảo toàn hành vi khi đổi cấu trúc; thay đổi yêu cầu nghiệp vụ nên được làm với test kỳ vọng mới ở bước riêng.
+**How to handle:** keep one goal per step: preserve behavior while changing structure; changing business requirements should be done with new expectation tests in a separate step.
 
-### 8.5. Sửa assertion theo kết quả mới mà không đánh giá
+### 8.5. Updating Assertions to Match New Output Without Evaluation
 
-Đây là cách vô hiệu hóa mạng lưới an toàn. Chỉ thay expected result khi có một quyết định nghiệp vụ rõ ràng rằng hành vi cần thay đổi, đồng thời cập nhật tài liệu và các test liên quan.
+This disables the safety net. Only change expected results when there is a clear business decision that behavior needs to change, while also updating documentation and related tests.
 
-### 8.6. Test phụ thuộc thứ tự chạy hoặc dùng tài nguyên chia sẻ
+### 8.6. Tests Depending on Execution Order or Shared Resources
 
-Nếu hai test dùng chung một singleton checkbox hoặc cơ sở dữ liệu còn trạng thái từ test trước, kết quả có thể thay đổi theo thứ tự thực thi.
+If two tests share a single checkbox singleton or a database carrying state from a prior test, outcomes can change depending on execution order.
 
-**Cách xử lý:** mỗi test tự dựng trạng thái đầu vào, cô lập dữ liệu và dọn tài nguyên theo vòng đời test. Test `separateScreensDoNotShareMutableState` ở trên là một ví dụ bảo vệ tính cô lập mà client mong đợi.
+**How to handle:** each test builds its own input state, isolates data, and cleans up resources per test lifecycle. The `separateScreensDoNotShareMutableState` test above is an example protecting the isolation clients expect.
 
-## 9. Đánh giá việc refactor đã hoàn thành
+## 9. Evaluating When Refactoring Is Complete
 
-Sau khi chuyển sang Abstract Factory, kiểm tra các điều kiện:
+After switching to Abstract Factory, check these conditions:
 
-1. **Test baseline vẫn xanh:** những hành vi cũ quan trọng được giữ nguyên trên cấu hình Windows.
-2. **Client sử dụng abstraction:** `SettingsScreen` nhận `UiFactory`, lưu `Button` và `Checkbox`, không cần ép kiểu về concrete product.
-3. **Concrete factory chịu trách nhiệm khởi tạo:** `WindowsUiFactory` tạo cả hai widget Windows; `MacUiFactory` tạo cả hai widget macOS.
-4. **Các họ tuân thủ contract:** luồng nhấn Lưu, đổi trạng thái và tính cô lập đều đúng với mỗi factory.
-5. **Cấu hình chọn họ ở ranh giới thích hợp:** ví dụ bootstrap của ứng dụng quyết định factory theo môi trường; logic màn hình không rải `if (os == ...)`.
-6. **Hồi quy được phát hiện ở mức người dùng:** thay đổi sai callback hoặc trạng thái sẽ làm test đỏ mà không cần biết cấu trúc tạo mới.
+1. **Baseline tests stay green:** important existing behaviors are preserved on the Windows configuration.
+2. **Client uses abstractions:** `SettingsScreen` receives `UiFactory`, stores `Button` and `Checkbox`, and does not need to cast to concrete products.
+3. **Concrete factories take responsibility for instantiation:** `WindowsUiFactory` creates both Windows widgets; `MacUiFactory` creates both macOS widgets.
+4. **Families comply with the contract:** Save click flow, state toggling, and isolation hold for every factory.
+5. **Configuration selects the family at the right boundary:** for example, application bootstrap decides the factory based on environment; screen logic does not scatter `if (os == ...)`.
+6. **Regressions are caught at the user level:** wrong callbacks or state changes turn tests red without knowing the new creation structure.
 
-Khi phải chuyển cả một hệ thống cũ, nên áp dụng từng màn hình hoặc từng nhóm đối tượng. Có thể giữ constructor mặc định tương thích như ví dụ để giảm rủi ro cho những caller chưa được chuyển, sau đó cân nhắc bỏ nó khi tất cả nơi gọi đã dùng dependency injection.
+When migrating an entire legacy system, apply this screen by screen or object group by object group. You can keep a compatible default constructor as in the example to reduce risk for unmigrated callers, then consider removing it once all call sites use dependency injection.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-**Đề bài:** Một màn hình `ExportScreen` hiện đang gọi trực tiếp `new CsvFormatter()` và `new LocalFileWriter()`. Công việc cần làm là hỗ trợ thêm họ `JsonFormatter` và `CloudFileWriter` bằng Abstract Factory.
+**Problem:** An `ExportScreen` currently calls `new CsvFormatter()` and `new LocalFileWriter()` directly. The task is to add support for the `JsonFormatter` and `CloudFileWriter` family using Abstract Factory.
 
-**Trước khi refactor**, hãy viết các test bảo vệ những hành vi đã được xác nhận:
+**Before refactoring**, write tests protecting confirmed behaviors:
 
-- Khi chọn Export, nội dung được xuất một lần.
-- Kết quả xuất chứa đúng thông tin nghiệp vụ của bản ghi mẫu.
-- Nếu thao tác ghi thất bại, màn hình trả về hoặc hiển thị lỗi theo hợp đồng hiện có, không báo thành công giả.
-- Hai lần xuất độc lập không vô tình dùng lại dữ liệu trạng thái của lần trước.
+- When Export is selected, content is exported once.
+- The exported output contains the correct business information of the sample record.
+- If the write operation fails, the screen returns or displays an error per the existing contract, without reporting false success.
+- Two independent exports do not accidentally reuse stateful data from the previous export.
 
-**Sau đó**, rút interface `Formatter`, `Writer`, xây dựng `ExportFactory` với `createFormatter()` và `createWriter()`, đưa concrete factory cho từng họ vào nơi cấu hình. Chạy lại test baseline cho CSV/local; viết thêm contract test hoặc integration test cho JSON/cloud nếu yêu cầu của họ này có điểm khác biệt. Tách rõ quy tắc nghiệp vụ nào phải giữ chung và định dạng nào được phép khác.
+**Afterward**, extract `Formatter` and `Writer` interfaces, build `ExportFactory` with `createFormatter()` and `createWriter()`, and move concrete factories for each family into configuration. Re-run baseline tests for CSV/local; write additional contract or integration tests for JSON/cloud if this family has distinct requirements. Clearly separate which business rules must stay shared and which formatting details are allowed to differ.
 
-Tự giải thích: Vì sao một test kiểm tra “`ExportScreen` gọi `new CsvFormatter()`” cần được thay, trong khi test “người dùng nhấn Export thì chỉ tạo một kết quả xuất” phải được giữ?
+Explain to yourself: Why does a test checking "`ExportScreen` calls `new CsvFormatter()`" need to be replaced, whereas the test "when the user clicks Export, only one export output is produced" must be kept?
 
-**Ghi nhớ:** Khi tái cấu trúc sang Abstract Factory, hãy **mô tả và xác minh hành vi hiện tại trước**, rồi thay đổi cách khởi tạo và phụ thuộc của đối tượng. Kiểm thử bảo vệ những điều người dùng và client thực sự quan sát được; Abstract Factory tổ chức cách chọn họ sản phẩm phía sau các hợp đồng. Cùng một bộ characterization tests xanh trước và sau là bằng chứng thiết thực rằng refactor đã giữ ổn định hành vi được kiểm tra, dù cấu trúc triển khai đã thay đổi.
+**Takeaway:** When refactoring to Abstract Factory, **describe and verify current behavior first**, then change how objects are instantiated and wired. Tests protect what users and clients actually observe; Abstract Factory organizes product-family selection behind contracts. The same suite of characterization tests passing before and after is practical evidence that the refactoring kept tested behavior stable even though implementation structure changed.

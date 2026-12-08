@@ -1,12 +1,12 @@
-# Thiết kế đường dẫn độc lập với Windows, Linux và macOS trong Apache Ant
+# Designing Paths Independent of Windows, Linux, and macOS in Apache Ant
 
-## 1. Vì sao đường dẫn là một phần của thiết kế build đa nền tảng?
+## 1. Why Are Paths Part of Cross-Platform Build Design?
 
-Một dự án Java có thể dùng cùng mã nguồn trên Windows, Linux và macOS, nhưng quá trình build vẫn thất bại nếu file `build.xml` giả định một hệ điều hành cụ thể. Ví dụ, đường dẫn `C:\work\app\src` chỉ có ý nghĩa trên một số máy Windows; `/home/dev/app/src` không phải vị trí mặc định trên Windows; danh sách các JAR ngăn bởi dấu `;` hoạt động theo quy ước Windows nhưng Linux và macOS thường dùng dấu `:`. Tên file `Main.java` và `main.java` cũng có thể được hệ thống file xử lý khác nhau.
+A Java project may use the same source code on Windows, Linux, and macOS, yet the build can still fail if `build.xml` assumes a specific operating system. For example, the path `C:\work\app\src` is only meaningful on certain Windows machines; `/home/dev/app/src` is not a default location on Windows; a list of JARs separated by `;` follows Windows conventions, whereas Linux and macOS typically use `:`. Filenames such as `Main.java` and `main.java` may also be handled differently by the filesystem.
 
-Trong Apache Ant, thiết kế đường dẫn đa nền tảng có nghĩa là **mô tả vị trí file theo cấu trúc dự án và để các tác vụ Ant xử lý quy tắc của hệ điều hành hiện tại**. Tính di động không đơn thuần là đổi `\` thành `/`: nó bao gồm cách xác định thư mục gốc, tạo đường dẫn, gom nhiều đường dẫn thành classpath, chọn file, gọi chương trình bên ngoài, xử lý khoảng trắng và các khác biệt của hệ thống file.
+In Apache Ant, cross-platform path design means **describing file locations relative to the project structure and letting Ant tasks handle the rules of the current operating system**. Portability is not simply replacing `\` with `/`: it encompasses how the root directory is determined, how paths are constructed, how multiple paths are grouped into a classpath, how files are selected, how external programs are invoked, and how whitespace and filesystem differences are handled.
 
-Một build có thiết kế tốt cho phép ba người cùng checkout một repository ở ba vị trí bất kỳ rồi dùng cùng lệnh logic:
+A well-designed build lets three people check out a repository to any three arbitrary locations and use the same logical commands:
 
 ```text
 Windows: C:\Users\Lan\Java Projects\portable-demo
@@ -14,32 +14,32 @@ Linux:   /home/lan/work/portable-demo
 macOS:   /Users/lan/Projects/portable-demo
 ```
 
-Họ không cần sửa `build.xml` để khớp với thư mục cá nhân hoặc ký tự phân cách của máy mình. Kết quả build được đặt tương đối theo gốc dự án, hoặc theo một thư mục đầu ra do môi trường build cung cấp có chủ đích.
+They do not need to modify `build.xml` to match their personal directories or their machine's path separators. Build outputs are placed relative to the project root, or in an output directory intentionally provided by the build environment.
 
-## 2. Những khác biệt cần phân biệt
+## 2. Differences to Distinguish
 
-| Khía cạnh | Windows | Linux | macOS | Điều cần làm trong Ant |
+| Aspect | Windows | Linux | macOS | What to Do in Ant |
 |---|---|---|---|---|
-| Ký tự phân cách thư mục quen thuộc | `\` | `/` | `/` | Dùng đường dẫn tương đối, thuộc tính `location` và các tác vụ file của Ant; trong đường dẫn Ant thường có thể viết `/` trên cả ba hệ điều hành. |
-| Đường dẫn tuyệt đối | `C:\work\app`, đường dẫn UNC | `/home/user/app` | `/Users/user/app` | Không cố định đường dẫn máy cá nhân trong `build.xml`. |
-| Phân cách *danh sách* đường dẫn | `;` trong classpath | `:` trong classpath | `:` trong classpath | Dùng `<path>`, `<pathelement>`, `<fileset>` thay vì tự nối chuỗi bằng `;` hay `:`. |
-| Phân biệt chữ hoa/chữ thường | Thường không phân biệt với cấu hình mặc định | Thường phân biệt | Thường không phân biệt với cấu hình mặc định, nhưng có thể được cấu hình khác | Giữ chính xác tên và chữ hoa/thường trong mã nguồn, tài nguyên, manifest và đường dẫn. |
-| Tên và ký tự file hợp lệ | Có nhiều tên dành riêng và hạn chế ký tự | Quy tắc đặt tên khác | Quy tắc đặt tên khác | Chọn tên file có thể dùng chung, tránh tên dành riêng và ký tự đặc biệt không cần thiết. |
-| Giới hạn độ dài đường dẫn, liên kết, quyền file | Phụ thuộc cấu hình Windows và filesystem | Phụ thuộc filesystem và quyền Unix | Phụ thuộc filesystem và quyền Unix | Giữ cấu trúc thư mục hợp lý, xử lý lỗi đọc/ghi và không giả định hỗ trợ symlink hoặc quyền thực thi giống nhau. |
+| Common directory separator | `\` | `/` | `/` | Use relative paths, the `location` attribute, and Ant file tasks; in Ant paths, you can generally write `/` on all three OSes. |
+| Absolute paths | `C:\work\app`, UNC paths | `/home/user/app` | `/Users/user/app` | Do not hardcode personal machine paths in `build.xml`. |
+| *Path list* separator | `;` in classpath | `:` in classpath | `:` in classpath | Use `<path>`, `<pathelement>`, and `<fileset>` instead of manually concatenating strings with `;` or `:`. |
+| Case sensitivity | Typically case-insensitive by default | Typically case-sensitive | Typically case-insensitive by default, though configurable otherwise | Keep exact names and casing consistent across source code, resources, manifests, and paths. |
+| Valid filenames and characters | Has several reserved names and character restrictions | Different naming rules | Different naming rules | Choose shareable filenames; avoid reserved names and unnecessary special characters. |
+| Path length limits, links, file permissions | Depends on Windows configuration and filesystem | Depends on filesystem and Unix permissions | Depends on filesystem and Unix permissions | Keep directory structures reasonable, handle read/write errors, and do not assume identical symlink or execute-permission support. |
 
-Đường dẫn thư mục `src/main/java` và biến môi trường `PATH` là **hai vấn đề khác nhau**. `src/main/java` mô tả cây file; `PATH` là danh sách thư mục mà hệ điều hành dùng khi tìm lệnh. Tương tự, `file.separator` mô tả dấu phân cách thành phần đường dẫn; `path.separator` mô tả dấu phân cách giữa các đường dẫn trong một danh sách. Nhầm lẫn hai loại separator này là nguyên nhân phổ biến khiến classpath chỉ chạy trên một nền tảng.
+Directory paths like `src/main/java` and the `PATH` environment variable are **two different concepts**. `src/main/java` describes a file tree; `PATH` is the list of directories the operating system searches when locating commands. Similarly, `file.separator` describes the separator between path components; `path.separator` describes the separator between paths in a list. Confusing these two separators is a common reason a classpath only works on one platform.
 
-## 3. Nguyên tắc cốt lõi: một gốc dự án, các đường dẫn dẫn xuất
+## 3. Core Principle: One Project Root, Derived Paths
 
-Ant có khái niệm **base directory** (`basedir`) của project. Nếu `build.xml` nằm ở gốc repository, khai báo:
+Ant has the concept of a project **base directory** (`basedir`). If `build.xml` sits at the repository root, declare:
 
 ```xml
 <project name="portable-demo" default="dist" basedir=".">
-    <!-- Các target đặt ở đây. -->
+    <!-- Targets go here. -->
 </project>
 ```
 
-Với `basedir="."`, các đường dẫn tương đối trong project này được hiểu từ thư mục chứa file build, không phải từ một thư mục cá nhân được hardcode. Ant cung cấp property `${basedir}` cho gốc project. Ta có thể dùng đường dẫn tương đối với thuộc tính `location`:
+With `basedir="."`, relative paths in this project are resolved from the directory containing the build file, rather than from a hardcoded personal directory. Ant provides the `${basedir}` property for the project root. You can use relative paths with the `location` attribute:
 
 ```xml
 <property name="src.dir" location="src/main/java"/>
@@ -50,21 +50,21 @@ Với `basedir="."`, các đường dẫn tương đối trong project này đư
 <property name="jar.file" location="${dist.dir}/portable-demo.jar"/>
 ```
 
-Khi Ant xử lý `location`, nó phân giải đường dẫn tương đối dựa trên `basedir` và biểu diễn đường dẫn theo hệ thống file hiện tại. Vì vậy cùng cấu hình `location="src/main/java"` có thể tham chiếu đến `C:\Users\Lan\Java Projects\portable-demo\src\main\java` trên Windows hoặc `/home/lan/work/portable-demo/src/main/java` trên Linux.
+When Ant processes `location`, it resolves the relative path against `basedir` and represents the path according to the current filesystem. Thus, the same `location="src/main/java"` configuration can refer to `C:\Users\Lan\Java Projects\portable-demo\src\main\java` on Windows or `/home/lan/work/portable-demo/src/main/java` on Linux.
 
-Một số quy tắc thiết kế hữu ích:
+Several useful design rules:
 
-1. **Khai báo gốc và đường dẫn ở một nơi.** Tránh rải nhiều chuỗi `build`, `dist`, `classes` viết độc lập trong các target.
-2. **Dẫn xuất đường dẫn con từ thư mục cha.** Khi thay `build.dir`, `classes.dir` và `dist.dir` cùng đổi theo.
-3. **Ưu tiên `location` cho property có ý nghĩa file/thư mục.** `value` phù hợp với dữ liệu chuỗi chung; `location` cho Ant cơ hội phân giải path ở thời điểm khai báo.
-4. **Dùng đúng thuộc tính của task.** `dir`, `srcdir`, `destdir`, `file`, `todir`, `destfile` và `classpath` thể hiện ý nghĩa rõ ràng hơn chuỗi lệnh shell.
-5. **Không dựa vào thư mục hiện hành tình cờ của shell.** Đặc biệt với `<exec>`, đặt `dir` cụ thể nếu chương trình ngoài đọc/ghi file tương đối.
+1. **Declare the root and paths in one place.** Avoid scattering independent `build`, `dist`, and `classes` strings across targets.
+2. **Derive child paths from parent directories.** When `build.dir` changes, `classes.dir` and `dist.dir` change along with it.
+3. **Prefer `location` for properties representing files or directories.** `value` suits general string data; `location` lets Ant resolve the path at declaration time.
+4. **Use the appropriate task attributes.** `dir`, `srcdir`, `destdir`, `file`, `todir`, `destfile`, and `classpath` express intent more clearly than shell command strings.
+5. **Do not rely on an accidental shell working directory.** Especially with `<exec>`, set `dir` explicitly if the external program reads or writes relative files.
 
-Chú ý: property truyền từ dòng lệnh bằng `-D` có thể ghi giá trị ưu tiên trước khai báo `<property>`. Vì vậy, một property được viết bằng `location` trong `build.xml` **không tự động chuẩn hóa** giá trị đã được người gọi override. Khi cho phép cấu hình vị trí đầu ra từ CI, phải quy định rõ tham số nhận đường dẫn tuyệt đối hay đường dẫn tương đối và kiểm soát các vị trí có thể bị xóa bởi `clean`.
+Note: properties passed on the command line via `-D` take precedence over `<property>` declarations. Therefore, a property written with `location` in `build.xml` **does not automatically normalize** a value already overridden by the caller. When allowing output locations to be configured from CI, you must clearly specify whether the parameter expects an absolute or relative path and control which locations `clean` is allowed to delete.
 
-## 4. Ví dụ hoàn chỉnh: một `build.xml` dùng trên ba hệ điều hành
+## 4. Complete Example: One `build.xml` Across Three Operating Systems
 
-Ta dùng cấu trúc nhỏ, không cần thư viện bên ngoài:
+We use a minimal structure requiring no external libraries:
 
 ```text
 portable-demo/
@@ -74,14 +74,14 @@ portable-demo/
 │       ├── java/
 │       │   └── example/
 │       │       └── Main.java
-│       └── resources/             # có thể không tồn tại
-└── out/                           # được Ant tạo, không commit
+│       └── resources/             # may not exist
+└── out/                           # created by Ant, not committed
     ├── classes/
     └── dist/
         └── portable-demo.jar
 ```
 
-File `src/main/java/example/Main.java`:
+`src/main/java/example/Main.java`:
 
 ```java
 package example;
@@ -93,13 +93,13 @@ public class Main {
 }
 ```
 
-File `build.xml`:
+`build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="portable-demo" default="dist" basedir=".">
 
-    <!-- 1. Khai báo đường dẫn dựa trên gốc project. -->
+    <!-- 1. Declare paths based on the project root. -->
     <property name="src.dir" location="src/main/java"/>
     <property name="resources.dir" location="src/main/resources"/>
     <property name="build.dir" location="out"/>
@@ -107,22 +107,22 @@ File `build.xml`:
     <property name="dist.dir" location="${build.dir}/dist"/>
     <property name="jar.file" location="${dist.dir}/portable-demo.jar"/>
 
-    <!-- 2. Kiểm tra dữ liệu đầu vào của build. -->
+    <!-- 2. Validate build inputs. -->
     <target name="validate">
         <available file="${src.dir}"
                    type="dir"
                    property="src.exists"/>
         <fail unless="src.exists"
-              message="Thiếu thư mục mã nguồn: ${src.dir}"/>
+              message="Missing source directory: ${src.dir}"/>
     </target>
 
-    <!-- 3. Tạo đầu ra; mkdir hoạt động trên cả ba hệ điều hành. -->
+    <!-- 3. Create outputs; mkdir works on all three operating systems. -->
     <target name="prepare" depends="validate">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
 
-    <!-- 4. Gọi compiler qua task javac của Ant. -->
+    <!-- 4. Invoke the compiler via Ant's javac task. -->
     <target name="compile" depends="prepare">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
@@ -131,7 +131,7 @@ File `build.xml`:
                release="17"/>
     </target>
 
-    <!-- 5. Copy resource nếu thư mục resource tồn tại. -->
+    <!-- 5. Copy resources if the resources directory exists. -->
     <target name="copy-resources" depends="prepare">
         <copy todir="${classes.dir}">
             <fileset dir="${resources.dir}"
@@ -139,7 +139,7 @@ File `build.xml`:
         </copy>
     </target>
 
-    <!-- 6. Tạo JAR tại đường dẫn dẫn xuất, không dùng dấu ổ đĩa. -->
+    <!-- 6. Build the JAR at a derived path, without drive letters. -->
     <target name="dist" depends="compile,copy-resources">
         <jar destfile="${jar.file}" basedir="${classes.dir}">
             <manifest>
@@ -148,23 +148,23 @@ File `build.xml`:
         </jar>
     </target>
 
-    <!-- 7. Chạy JAR qua task java, không viết lệnh shell. -->
+    <!-- 7. Run the JAR via the java task, without writing shell commands. -->
     <target name="run" depends="dist">
         <java jar="${jar.file}"
               fork="true"
               failonerror="true"/>
     </target>
 
-    <!-- 8. Chỉ xóa thư mục đầu ra mà build này sở hữu. -->
+    <!-- 8. Delete only the output directory owned by this build. -->
     <target name="clean">
         <delete dir="${build.dir}"/>
     </target>
 </project>
 ```
 
-Ví dụ dùng **JDK 17 trở lên** cùng phiên bản Apache Ant hỗ trợ thuộc tính `release` của `<javac>`. Nếu dự án dùng JDK khác, thay giá trị release theo Java mục tiêu và phiên bản Ant phù hợp. Thư mục tài nguyên được xem là tùy chọn nhờ `erroronmissingdir="false"` ở `<fileset>`.
+This example uses **JDK 17 or newer** along with an Apache Ant version that supports `<javac>`'s `release` attribute. If the project uses a different JDK, adjust the `release` value to match the target Java version and compatible Ant version. The resources directory is treated as optional thanks to `erroronmissingdir="false"` on `<fileset>`.
 
-Chạy từ thư mục `portable-demo/`:
+Run from the `portable-demo/` directory:
 
 ```bash
 ant -f build.xml clean
@@ -172,13 +172,13 @@ ant -f build.xml dist
 ant -f build.xml run
 ```
 
-Các lệnh Ant và tên target giống nhau trong PowerShell, Command Prompt, Bash và Zsh; phần khác biệt chỉ là cách cài JDK/Ant và gọi executable `ant` trong môi trường. Bạn có thể chạy `ant -f <đường-dẫn-đến-build.xml> dist` từ thư mục khác khi đường dẫn tới build file được shell đó hiểu đúng.
+The Ant commands and target names are identical in PowerShell, Command Prompt, Bash, and Zsh; the only difference is how JDK/Ant are installed and how the `ant` executable is invoked in the environment. You can run `ant -f <path-to-build.xml> dist` from another directory as long as the path to the build file is understood properly by that shell.
 
-`out/` sẽ được tạo dưới gốc của `portable-demo` trên từng máy. Ví dụ này cố ý để `out/` ở mức project vì dễ hiểu; nếu nhiều job cùng build đồng thời trên chung workspace thì nên dẫn xuất thư mục đầu ra theo project/job/run riêng để tránh ghi đè. Không đưa `out/` vào Git.
+`out/` is created under the `portable-demo` root on each machine. This example intentionally places `out/` at the project level for clarity; if multiple jobs build concurrently in a shared workspace, derive separate output directories per project/job/run to avoid overwriting. Do not commit `out/` to Git.
 
-### 4.1. Vì sao ví dụ không dùng lệnh `mkdir`, `cp`, `del` hay `rm` của shell?
+### 4.1. Why Doesn't the Example Use Shell `mkdir`, `cp`, `del`, or `rm`?
 
-Các lệnh và cú pháp shell khác nhau giữa các hệ điều hành:
+Shell commands and syntax differ across operating systems:
 
 ```text
 Windows cmd.exe:   mkdir out\classes
@@ -187,29 +187,29 @@ Windows cmd.exe:   del file.txt
 Linux/macOS shell: rm file.txt
 ```
 
-Trong Ant, `<mkdir>`, `<copy>`, `<move>`, `<delete>`, `<javac>`, `<jar>` và `<java>` cung cấp thao tác trực tiếp mà không buộc build script phải biết shell đang chạy. Vì thế, với thao tác file và Java thông thường, ưu tiên task gốc của Ant trước khi gọi một lệnh nền tảng riêng.
+In Ant, `<mkdir>`, `<copy>`, `<move>`, `<delete>`, `<javac>`, `<jar>`, and `<java>` provide direct operations without forcing the build script to know which shell is running. Therefore, for standard file and Java operations, prefer built-in Ant tasks before calling a platform-specific command.
 
-## 5. Phân biệt đường dẫn đơn, tập file và danh sách classpath
+## 5. Distinguishing Single Paths, File Sets, and Classpath Lists
 
-Ba khái niệm khác nhau nên dùng ba loại cấu hình phù hợp:
+Three different concepts call for three appropriate configuration constructs:
 
-| Cần mô tả | Dùng trong Ant | Ví dụ |
+| What to Describe | Use in Ant | Example |
 |---|---|---|
-| Một file hoặc thư mục cụ thể | `location`, `file`, `dir`, `destdir` | `<property name="src.dir" location="src/main/java"/>` |
-| Một nhóm file theo mẫu | `<fileset>`, `<patternset>` | `<fileset dir="${lib.dir}" includes="**/*.jar"/>` |
-| Một danh sách thư mục/JAR trên classpath | `<path>`, `<pathelement>`, `<fileset>` | `<path id="compile.classpath">...</path>` |
+| A specific file or directory | `location`, `file`, `dir`, `destdir` | `<property name="src.dir" location="src/main/java"/>` |
+| A group of files by pattern | `<fileset>`, `<patternset>` | `<fileset dir="${lib.dir}" includes="**/*.jar"/>` |
+| A list of directories/JARs on a classpath | `<path>`, `<pathelement>`, `<fileset>` | `<path id="compile.classpath">...</path>` |
 
-### 5.1. Không nối classpath bằng dấu cố định
+### 5.1. Do Not Join Classpaths with a Fixed Separator
 
-Cách dễ lỗi:
+Error-prone approach:
 
 ```xml
-<!-- Không di động: dấu ; phù hợp Windows, không phù hợp Unix. -->
+<!-- Not portable: ; fits Windows, not Unix. -->
 <property name="compile.classpath"
           value="lib/a.jar;lib/b.jar;${classes.dir}"/>
 ```
 
-Thay bằng kiểu dữ liệu `path` của Ant:
+Replace with Ant's `path` data type:
 
 ```xml
 <property name="lib.dir" location="lib"/>
@@ -232,15 +232,15 @@ Thay bằng kiểu dữ liệu `path` của Ant:
 </target>
 ```
 
-Ở đây `<fileset>` chọn các JAR trong `lib/`, còn `<path>` giữ từng thành phần classpath. Ant xây dựng biểu diễn classpath phù hợp với máy đang chạy. Không cần biết phải dùng `;` hay `:`. Nếu ứng dụng thực sự phụ thuộc các JAR trong `lib`, **classpath khi chạy** cũng phải được cấu hình tương ứng; đóng gói riêng class vào một JAR thông thường không tự động đóng gói toàn bộ dependency.
+Here `<fileset>` selects the JARs in `lib/`, while `<path>` holds each classpath entry. Ant builds a classpath representation suited to the current machine without needing to know whether to use `;` or `:`. If the application actually depends on JARs in `lib`, the **runtime classpath** must also be configured accordingly; packaging only the compiled classes into a regular JAR does not automatically bundle dependencies.
 
-Trong Java, `file.separator` và `path.separator` là hai thuộc tính hệ thống khác nhau. Ant có thể truy cập `${file.separator}` và `${path.separator}` trong nhiều ngữ cảnh, nhưng việc tự ghép chuỗi bằng các property đó thường làm script khó đọc và vẫn dễ bỏ sót trường hợp đặc biệt. `<path>` và các tham số đường dẫn có ý nghĩa của task nên là lựa chọn mặc định.
+In Java, `file.separator` and `path.separator` are two distinct system properties. Ant can access `${file.separator}` and `${path.separator}` in many contexts, but manually concatenating strings with those properties makes scripts harder to read and still leaves room for edge-case mistakes. `<path>` and semantic path parameters on tasks should be the default choice.
 
-### 5.2. Không dùng shell glob khi Ant đã có `<fileset>`
+### 5.2. Do Not Use Shell Globs When Ant Provides `<fileset>`
 
-Trong Bash, biểu thức `src/**/*.java` có thể được shell mở rộng theo một cấu hình nhất định; trong PowerShell hoặc `cmd.exe`, quy tắc mở rộng khác. Nếu Ant được gọi qua các shell hoặc script khác nhau, không nên dựa vào việc shell tự mở rộng wildcard.
+In Bash, `src/**/*.java` may be expanded by the shell under certain settings; in PowerShell or `cmd.exe`, expansion rules differ. If Ant is invoked from different shells or scripts, do not rely on the shell to expand wildcards.
 
-Ant có patternset riêng:
+Ant has its own patternset syntax:
 
 ```xml
 <copy todir="${build.dir}/config">
@@ -250,38 +250,38 @@ Ant có patternset riêng:
 </copy>
 ```
 
-Trong pattern Ant, dấu `/` thường dùng để phân cấp thư mục ngay cả khi build chạy trên Windows. `**` đại diện cho nhiều cấp thư mục, còn `*` đại diện cho tên phù hợp trong một cấp. `<fileset>` sẽ duyệt cây thư mục bằng API file của Java/Ant; không phụ thuộc vào việc shell có hiểu `**` hay không. Lưu ý thư mục `src/main/resources` trong ví dụ trên phải tồn tại, trừ khi cấu hình `erroronmissingdir="false"`.
+In Ant patterns, `/` is normally used for directory hierarchy even when the build runs on Windows. `**` matches zero or more directory levels, and `*` matches filenames within a level. `<fileset>` traverses the directory tree using Java/Ant file APIs without depending on whether the shell understands `**`. Note that `src/main/resources` in the example above must exist unless `erroronmissingdir="false"` is configured.
 
-### 5.3. Khi nào cần `<pathconvert>`?
+### 5.3. When Is `<pathconvert>` Needed?
 
-Một vài công cụ ngoài Ant bắt buộc nhận classpath hoặc danh sách file dưới dạng **một chuỗi duy nhất**. Khi đó, có thể chuyển `<path>` thành property để truyền vào công cụ, thay vì tự nối dấu phân cách:
+Some external tools require a classpath or file list as **a single string**. In that case, you can convert a `<path>` into a property to pass to the tool instead of manually joining separators:
 
 ```xml
 <pathconvert property="tool.classpath"
              refid="compile.classpath"/>
 
-<echo message="Classpath cho hệ điều hành hiện tại: ${tool.classpath}"/>
+<echo message="Classpath for current OS: ${tool.classpath}"/>
 ```
 
-Nếu đang tạo một file cấu hình cho **hệ điều hành đích khác** với máy build, `<pathconvert>` còn hỗ trợ `targetos="windows"` hoặc `targetos="unix"`. Nhưng cần hiểu ranh giới: chuyển dấu phân cách của một chuỗi **không** tự biến đường dẫn máy Linux thành đường dẫn thực sự tồn tại trên Windows, và không làm executable của hệ điều hành khác chạy được trên máy hiện tại.
+If you are generating a configuration file for a **target OS different** from the build machine, `<pathconvert>` also supports `targetos="windows"` or `targetos="unix"`. However, understand the boundary: converting string separators **does not** automatically turn a Linux path into a path that actually exists on Windows, nor does it make an executable for another OS runnable on the current machine.
 
-## 6. Gọi công cụ bên ngoài mà không làm hỏng đường dẫn có khoảng trắng
+## 6. Invoking External Tools Without Breaking Paths Containing Spaces
 
-`<exec>` cần thiết khi tác vụ Ant chuẩn không hỗ trợ một công cụ cụ thể. Đây cũng là nơi dễ xảy ra lỗi đa nền tảng nếu người viết trộn việc ghép đường dẫn với cú pháp shell.
+`<exec>` is necessary when standard Ant tasks do not support a particular tool. This is also a common source of cross-platform bugs when authors mix path concatenation with shell syntax.
 
-Ví dụ không nên dùng cho mục tiêu chạy trên cả ba OS:
+Example to avoid when targeting all three OSes:
 
 ```xml
-<!-- Dễ lỗi: phụ thuộc shell Unix, quote/redirect và executable. -->
+<!-- Fragile: depends on Unix shell, quoting/redirection, and executable. -->
 <exec executable="sh">
     <arg value="-c"/>
     <arg value="java -jar out/dist/portable-demo.jar > out/run.log"/>
 </exec>
 ```
 
-Lệnh trên yêu cầu có `sh`, có quy tắc redirection của shell và tự xử lý dấu cách trong path. Nếu chỉ cần chạy JAR, `<java jar="..." fork="true"/>` như ví dụ hoàn chỉnh là gọn và di động hơn.
+This command requires `sh`, relies on shell redirection rules, and handles spaces in paths manually. If you only need to run a JAR, `<java jar="..." fork="true"/>` as in the complete example is cleaner and more portable.
 
-Nếu bắt buộc dùng `<exec>`, truyền mỗi đối số một cách tường minh:
+If `<exec>` is required, pass each argument explicitly:
 
 ```xml
 <target name="inspect-jar" depends="dist">
@@ -294,15 +294,15 @@ Nếu bắt buộc dùng `<exec>`, truyền mỗi đối số một cách tườ
 </target>
 ```
 
-`<arg value="tf"/>` và `<arg file="${jar.file}"/>` tạo **hai tham số**, bất kể `${jar.file}` có khoảng trắng hay không. Đừng viết cả lệnh thành một `<arg line="..."/>` với phần quote tự ghép trừ khi thật sự hiểu cách Ant phân tích command line. `jar` là công cụ đi kèm JDK, nhưng `<exec executable="jar">` chỉ tìm thấy nó nếu executable đó có thể được hệ điều hành tìm thấy qua môi trường thực thi; các máy có thể cấu hình `PATH` khác nhau.
+`<arg value="tf"/>` and `<arg file="${jar.file}"/>` produce **two arguments**, regardless of whether `${jar.file}` contains spaces. Do not write the entire command in a single `<arg line="..."/>` with manual quoting unless you thoroughly understand how Ant parses command lines. `jar` ships with the JDK, yet `<exec executable="jar">` will only find it if the executable can be located by the operating system in the execution environment; different machines may configure `PATH` differently.
 
-Một chương trình có thể mong nhận đường dẫn theo định dạng riêng, chẳng hạn công cụ không chấp nhận dấu `/` trên Windows, hoặc mong dấu `:` và `;` theo hệ điều hành đích. Khi đó hãy đọc hợp đồng tham số của chính chương trình đó, dùng `file`/`path` của Ant ở nơi phù hợp, và chuyển đổi đúng tại biên gọi công cụ. Không có một phép thay thế toàn cục mọi `\` thành `/` giải quyết được tất cả công cụ ngoài.
+A program may expect paths in a specific format—for instance, a tool that rejects `/` on Windows, or expects `:` and `;` for a target OS. In such cases, read that program's argument contract, use Ant's `file`/`path` where appropriate, and convert specifically at the tool boundary. No single global replacement of `\` with `/` works for every external tool.
 
-Nếu công cụ chỉ có phiên bản Windows hoặc dùng `cmd /c`/`bash -c`, build đó không thể coi là độc lập hệ điều hành. Có thể phân nhánh theo OS bằng `<condition>` và thuộc tính `<os>`, nhưng nên cô lập nhánh đặc thù ở một target/adaptor thay vì để các lệnh OS rải rác khắp build file.
+If a tool is Windows-only or invokes `cmd /c` / `bash -c`, that build cannot be considered OS-independent. You can branch by OS using `<condition>` and `<os>`, but isolate platform-specific branches in a dedicated target or adapter instead of scattering OS commands throughout the build file.
 
-## 7. Đường dẫn khi build nhiều module và khi dùng `<ant>`/`<subant>`
+## 7. Paths in Multi-Module Builds and When Using `<ant>`/`<subant>`
 
-Với repository nhiều module, `build.xml` ở root có thể lấy `project.id` để tính vị trí source. Quy tắc chung vẫn là xác định đường dẫn từ root:
+In a multi-module repository, the root `build.xml` may use `project.id` to compute source locations. The general rule remains deriving paths from the root:
 
 ```xml
 <property name="modules.root" location="modules"/>
@@ -311,9 +311,9 @@ Với repository nhiều module, `build.xml` ở root có thể lấy `project.i
 <property name="module.out" location="${basedir}/out/${project.id}"/>
 ```
 
-Người gọi truyền `-Dproject.id=alpha` hoặc `-Dproject.id=beta`. Chỉ nên cho phép `project.id` thuộc một tập ID hợp lệ hoặc kiểm tra rõ ràng trước khi dùng vào đường dẫn. Không nhận tùy ý `../another-folder` từ người dùng hay nguồn không tin cậy rồi ghép trực tiếp vào `${module.dir}`; việc đó phá vỡ giới hạn thư mục dự kiến.
+Callers pass `-Dproject.id=alpha` or `-Dproject.id=beta`. Only allow `project.id` from a valid set of IDs or validate it explicitly before using it in a path. Never accept arbitrary values like `../another-folder` from users or untrusted sources and concatenate them directly into `${module.dir}`; doing so breaks intended directory boundaries.
 
-Khi gọi Ant con, phải hiểu `basedir` của project con có thể khác project cha. Ví dụ:
+When calling a child Ant build, keep in mind that the child project's `basedir` may differ from the parent's. For example:
 
 ```xml
 <target name="build-child">
@@ -325,37 +325,37 @@ Khi gọi Ant con, phải hiểu `basedir` của project con có thể khác pro
 </target>
 ```
 
-Đoạn này minh họa việc truyền một đường dẫn đầu ra đã xác định từ project cha vào Ant con. Build con phải thực sự đọc `${output.root}` để sử dụng; truyền property không tự tạo ra tác dụng. `inheritAll="false"` giúp tránh kế thừa toàn bộ property của cha một cách vô tình, nhưng các property do Ant quản lý và các property dòng lệnh vẫn có quy tắc kế thừa/ưu tiên riêng. Muốn hệ thống build con hoạt động ổn định, hãy định nghĩa rõ hợp đồng tham số giữa các build file và kiểm soát cả gốc tính đường dẫn.
+This snippet illustrates passing an already-resolved output path from the parent project into the child Ant build. The child build must actually read `${output.root}` to use it; passing a property has no effect on its own. `inheritAll="false"` prevents accidentally inheriting all parent properties, though Ant-managed properties and command-line properties still follow their own inheritance and precedence rules. For reliable sub-builds, clearly define the parameter contract between build files and control the path base directory.
 
-Lưu ý Ant `<import>` và `<include>` có quy tắc đường dẫn riêng: task trong file được import vẫn chịu ngữ cảnh project mà nó tham gia, nên không được giả định mọi path tương đối sẽ tự tính theo vị trí của file XML dùng chung. Với build logic chia sẻ giữa nhiều module, công khai property chỉ đến root/module của từng lượt gọi và thử thiết kế trong nhiều layout checkout khác nhau.
+Note that Ant `<import>` and `<include>` have their own path rules: tasks inside an imported file still run in the context of the importing project, so do not assume all relative paths automatically resolve relative to the shared XML file's location. For build logic shared across modules, expose explicit properties pointing to the root/module for each invocation and test the design across different checkout layouts.
 
-## 8. Khác biệt hệ thống file không thể bỏ qua
+## 8. Filesystem Differences You Cannot Ignore
 
-### 8.1. Phân biệt chữ hoa và chữ thường
+### 8.1. Case Sensitivity
 
-Giả sử source được đặt tên `src/main/java/example/Service.java` nhưng script lại tham chiếu `src/main/java/example/service.java`. Tùy filesystem, truy cập có thể thành công trên một máy và thất bại trên máy khác. Trường hợp tệ hơn là repository chứa hai file chỉ khác nhau ở chữ hoa/chữ thường (`Config.xml` và `config.xml`), dẫn tới xung đột khi checkout trên filesystem không phân biệt chữ hoa/thường.
+Suppose a source file is named `src/main/java/example/Service.java`, while a script references `src/main/java/example/service.java`. Depending on the filesystem, access may succeed on one machine and fail on another. Even worse, a repository containing two files differing only in case (`Config.xml` and `config.xml`) causes checkout conflicts on case-insensitive filesystems.
 
-Quy ước tên file nhất quán, dùng đúng kiểu chữ trong mọi đường dẫn, tránh cặp tên chỉ khác chữ hoa/thường và không dựa vào việc hệ thống file tự sửa lỗi. Điều này đặc biệt quan trọng với nguồn Java, resource trên classpath và tên trong `MANIFEST.MF`.
+Adopt consistent filename conventions, use exact casing across all paths, avoid pairs of names differing only by case, and do not rely on the filesystem to silently forgive mismatches. This is especially important for Java sources, classpath resources, and names in `MANIFEST.MF`.
 
-### 8.2. Tên dành riêng và ký tự đặc biệt
+### 8.2. Reserved Names and Special Characters
 
-Một số tên như `CON`, `PRN`, `AUX`, `NUL`, `COM1` hoặc `LPT1` được Windows dành riêng trong nhiều ngữ cảnh; dấu `:` cũng là một phần của cú pháp ổ đĩa trên Windows và thường không phù hợp trong tên file. Tránh dùng ký tự `\ / : * ? " < > |` trong tên artifact hoặc thư mục con cần chạy trên Windows. Trong XML, các ký tự `&`, `<` có quy tắc escape riêng; đây là vấn đề cú pháp XML, độc lập với OS.
+Certain names such as `CON`, `PRN`, `AUX`, `NUL`, `COM1`, or `LPT1` are reserved on Windows in many contexts; `:` is also part of Windows drive syntax and is generally unsuitable in filenames. Avoid characters `\ / : * ? " < > |` in artifact names or subdirectories that need to work on Windows. In XML, characters like `&` and `<` have their own escaping rules; that is an XML syntax concern independent of OS.
 
-Nếu đường dẫn được tạo từ tên branch, user input hay nhãn job CI, đừng ghép nguyên văn. Hãy chuyển thành ID thư mục có tập ký tự được kiểm soát, ví dụ chữ Latin không dấu, số, dấu gạch ngang và gạch dưới; xử lý cả trường hợp tên trùng sau khi chuẩn hóa.
+If paths are generated from branch names, user input, or CI job labels, do not interpolate them verbatim. Map them to a directory ID with a controlled character set—such as unaccented Latin letters, digits, hyphens, and underscores—and handle name collisions after normalization.
 
-### 8.3. Dấu cách, Unicode và đường dẫn dài
+### 8.3. Spaces, Unicode, and Long Paths
 
-Checkout ở `C:\Users\Lan\Java Projects\portable-demo` có khoảng trắng vẫn là trường hợp hợp lệ. Task Ant nhận path bằng thuộc tính như `file`, `dir`, `destfile`, `location` sẽ tránh phần lớn lỗi quote của shell. Với công cụ ngoài, truyền từng tham số, như `<arg file="..."/>`. Không giả định người dùng phải đặt workspace dưới `C:\code` chỉ để build chạy được.
+Checking out at `C:\Users\Lan\Java Projects\portable-demo` with spaces is a valid scenario. Ant tasks accepting paths through attributes such as `file`, `dir`, `destfile`, and `location` avoid most shell-quoting errors. For external tools, pass individual arguments such as `<arg file="..."/>`. Do not assume users must place their workspace under `C:\code` just to make the build work.
 
-Tên thư mục Unicode có thể hoạt động tốt nhưng phụ thuộc vào encoding, console và công cụ ngoài. Chỉ định encoding khi biên dịch (`encoding="UTF-8"`), dùng file XML UTF-8, và cân nhắc khả năng công cụ ngoài xử lý tên path Unicode. Ngoài ra, cấu trúc thư mục quá sâu có thể va vào giới hạn độ dài đường dẫn trên một số thiết lập Windows; nên giữ tên thư mục artifact có độ dài vừa phải và không coi một cấu hình filesystem cụ thể là đại diện cho mọi máy.
+Unicode directory names can work well, but they depend on encoding, console settings, and external tools. Specify encoding when compiling (`encoding="UTF-8"`), use UTF-8 XML files, and consider how external tools handle Unicode path names. In addition, deeply nested directory structures can hit path-length limits on certain Windows setups; keep artifact directory names reasonably concise and do not treat one filesystem configuration as representative of all machines.
 
-### 8.4. Quyền, symlink và chữ hoa/thường của volume
+### 8.4. Permissions, Symlinks, and Volume Case Sensitivity
 
-Script `.sh` có thể cần quyền thực thi trên Linux/macOS; file `.bat` là trường hợp riêng của Windows. Symbolic link, vị trí file tạm và quyền ghi cũng khác nhau theo máy và cấu hình. Ant giúp thao tác trên file nhưng không xóa bỏ khác biệt của filesystem. Nếu build cần symlink hoặc gọi script, mô tả điều kiện môi trường rõ ràng thay vì kỳ vọng mọi máy giống nhau.
+`.sh` scripts may require execute permissions on Linux/macOS; `.bat` files are specific to Windows. Symbolic links, temporary file locations, and write permissions also vary by machine and configuration. Ant helps operate on files, but it does not erase underlying filesystem differences. If a build requires symlinks or invoking scripts, state the environment preconditions clearly rather than expecting every machine to behave identically.
 
-## 9. Dọn đầu ra mà không phụ thuộc vị trí checkout
+## 9. Cleaning Outputs Without Depending on Checkout Location
 
-Build tái lập thường cần xóa sản phẩm cũ trước khi build lại. Quy tắc quan trọng là **chỉ xóa thư mục do build sở hữu**, ví dụ:
+Reproducible builds often need to remove previous artifacts before rebuilding. The key rule is to **only delete directories owned by the build**, for example:
 
 ```xml
 <property name="build.dir" location="out"/>
@@ -365,36 +365,36 @@ Build tái lập thường cần xóa sản phẩm cũ trước khi build lại.
 </target>
 ```
 
-`out` được tính từ project, nên dọn đúng output của checkout hiện tại. Không viết:
+`out` is resolved from the project, so it cleans only the current checkout's output. Do not write:
 
 ```xml
-<!-- Không di động và có nguy cơ xóa nhầm vùng chia sẻ. -->
+<!-- Not portable and risks deleting a shared location by mistake. -->
 <delete dir="C:\temp\build"/>
 ```
 
-Nếu CI cho phép truyền `-Dbuild.dir=...`, phải xác định `build.dir` có nằm trong vùng được phép dọn hay không. Đây là ranh giới giữa tính di động và quyền sở hữu đường dẫn: property `location` hỗ trợ quy tắc path, nhưng **không phải cơ chế bảo vệ** trước người có thể tùy ý override property hoặc sửa `build.xml`. Trong môi trường nhiều job chạy cùng lúc, thiết kế đường dẫn đầu ra theo project và run riêng để một lệnh `clean` không xóa file mà job khác đang dùng.
+If CI allows passing `-Dbuild.dir=...`, validate whether `build.dir` lies within an allowed cleanup area. This marks the boundary between portability and path ownership: `location` properties help enforce path rules, but **they are not a security boundary** against someone who can arbitrarily override properties or edit `build.xml`. When multiple jobs run concurrently, design output paths per project and run so one `clean` command cannot delete files another job is actively using.
 
-Tách thư mục build cũng chỉ giải quyết phần trạng thái trên filesystem. Với mục tiêu build byte-for-byte tái lập, cần kiểm soát thêm phiên bản JDK/Ant, dependency, encoding, timestamp và metadata khi đóng gói JAR.
+Separating build directories only addresses filesystem state. For byte-for-byte reproducible builds, you also need to control JDK/Ant versions, dependencies, encoding, timestamps, and JAR packaging metadata.
 
-## 10. Chạy và quan sát trên Windows, Linux, macOS
+## 10. Running and Observing on Windows, Linux, and macOS
 
-Khi thiết kế pipeline đa nền tảng, có thể tổ chức cùng một trình tự logic cho từng OS:
+When designing a cross-platform pipeline, you can structure the same logical sequence for each OS:
 
 ```text
-Checkout mã nguồn
+Check out source code
         ↓
-Xác nhận JDK và Ant phù hợp
+Verify compatible JDK and Ant
         ↓
 ant -f build.xml clean
         ↓
 ant -f build.xml dist
         ↓
-Kiểm tra artifact trong out/dist/
+Inspect artifacts in out/dist/
         ↓
-Lưu artifact từ chính workspace của job
+Archive artifacts from the job's own workspace
 ```
 
-Cùng lệnh `ant -f build.xml dist` có thể dùng trên ba hệ điều hành khi `ant` được cấu hình trong `PATH` và working directory chứa build file. Để quan sát Ant đang dùng gốc và đường dẫn nào, có thể bổ sung một target chẩn đoán **chỉ đọc**:
+The same `ant -f build.xml dist` command works across all three operating systems when `ant` is on `PATH` and the working directory contains the build file. To inspect which root and paths Ant is using, you can add a **read-only** diagnostic target:
 
 ```xml
 <target name="show-paths">
@@ -408,39 +408,39 @@ Cùng lệnh `ant -f build.xml dist` có thể dùng trên ba hệ điều hành
 </target>
 ```
 
-Ant tiếp nhận các system property của Java như `os.name`, `file.separator`, `path.separator`; đây là thông tin phục vụ quan sát, không phải yêu cầu phải tự ghép path bằng chuỗi. Khi build thất bại trên một OS, log các đường dẫn đã phân giải sẽ giúp biết build đang đọc/ghi tại đâu.
+Ant exposes Java system properties such as `os.name`, `file.separator`, and `path.separator`; these are useful for observation, not a reason to construct paths via string concatenation. When a build fails on one OS, logging resolved paths reveals where the build is actually reading and writing.
 
-Để đánh giá tính đa nền tảng của thiết kế, các tình huống có giá trị quan sát gồm:
+To evaluate the cross-platform resilience of a design, valuable scenarios to observe include:
 
-1. **Checkout ở thư mục có khoảng trắng** và chạy `dist`, `run`.
-2. **Chạy bằng cùng file `build.xml` trên ba OS** mà không sửa hardcoded path.
-3. **Xóa `out/` rồi build từ đầu** để phát hiện input vô tình đến từ file cũ.
-4. **Sử dụng tên file có chữ hoa/thường đúng với repository** để phát hiện sai khác case-sensitive.
-5. **Kiểm tra classpath khi có thư viện** để bảo đảm Ant tạo danh sách đường dẫn theo hệ điều hành hiện tại.
-6. **Gọi công cụ ngoài với đường dẫn chứa khoảng trắng** để phát hiện việc tự ghép command string gây lỗi.
+1. **Check out in a directory containing spaces** and run `dist` and `run`.
+2. **Run with the exact same `build.xml` on all three OSes** without editing hardcoded paths.
+3. **Delete `out/` and build from scratch** to catch accidental reliance on stale files.
+4. **Match filename casing strictly against the repository** to catch case-sensitivity mismatches.
+5. **Verify the classpath when libraries are present** to confirm Ant formats the path list for the current OS.
+6. **Invoke external tools with paths containing spaces** to detect fragile command-string concatenation.
 
-Các tình huống trên nhằm quan sát hành vi thực tế của build; cùng một hệ điều hành vẫn có thể khác nhau do filesystem, quyền và môi trường cài công cụ.
+These scenarios test real build behavior; even on the same OS, machines can differ due to filesystem type, permissions, and installed tooling.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**Hardcode vị trí workspace.** `C:\dev\my-app` hoặc `/Users/alice/Projects/my-app` khiến người khác phải sửa file build. Hãy dùng `basedir`, đường dẫn tương đối và property `location`.
+**Hardcoding workspace locations.** `C:\dev\my-app` or `/Users/alice/Projects/my-app` forces others to edit the build file. Use `basedir`, relative paths, and `location` properties.
 
-**Tự viết classpath bằng dấu `;` hoặc `:`.** Một chuỗi có thể chạy trên Windows nhưng không chạy trên Linux/macOS. Hãy dùng `<path>`, `<pathelement>` và `<fileset>`.
+**Writing classpaths manually with `;` or `:`.** A hardcoded string might work on Windows and break on Linux/macOS. Use `<path>`, `<pathelement>`, and `<fileset>`.
 
-**Dùng `\` tùy tiện cho đường dẫn và pattern Ant.** Trong Ant XML và file pattern, dùng `/` theo cấu trúc thư mục, để Ant chuẩn hóa khi cần. Với chương trình ngoài, tuân theo cú pháp đường dẫn mà chương trình ấy thật sự chấp nhận.
+**Using `\` arbitrarily in Ant paths and patterns.** In Ant XML and file patterns, use `/` for directory structure and let Ant normalize as needed. For external programs, follow the path syntax that specific program accepts.
 
-**Gọi shell để thực hiện việc Ant đã hỗ trợ.** `rm -rf`, `cp -r`, `mkdir -p` và `del` làm build phụ thuộc vào môi trường. Dùng `<delete>`, `<copy>`, `<mkdir>` khi phù hợp.
+**Calling the shell for work Ant already supports.** `rm -rf`, `cp -r`, `mkdir -p`, and `del` tie the build to a specific shell environment. Use `<delete>`, `<copy>`, and `<mkdir>` where appropriate.
 
-**Ghép đường dẫn có khoảng trắng vào một command string.** Shell có thể tách sai thành nhiều tham số. Trong `<exec>`, tách thành từng `<arg>` và dùng `file` cho tham số là đường dẫn.
+**Concatenating paths with spaces into a single command string.** Shells may split them into multiple arguments. Inside `<exec>`, split parameters into individual `<arg>` elements and use `file` for path arguments.
 
-**Dựa vào tên file không đúng kiểu chữ.** Một filesystem bỏ qua khác biệt hoa/thường có thể che giấu lỗi mà Linux phát hiện ngay. Giữ tên file và tham chiếu trùng khớp tuyệt đối.
+**Relying on incorrect filename casing.** A case-insensitive filesystem can hide bugs that Linux exposes immediately. Keep filenames and references strictly aligned.
 
-**Tưởng rằng đổi dấu phân cách sẽ làm công cụ ngoài di động.** Một script `.bat` vẫn là script Windows dù path được viết bằng `/`. Hãy thay bằng tác vụ Ant, công cụ Java đa nền tảng hoặc nhánh OS có phạm vi rõ ràng.
+**Assuming changing separators makes an external tool portable.** A `.bat` script remains a Windows script even if paths use `/`. Replace it with Ant tasks, cross-platform Java tools, or clearly scoped OS branches.
 
-**Cho phép `clean` xóa vùng ngoài project.** Đường dẫn có thể được override từ dòng lệnh; chỉ chạy thao tác xóa với cấu hình đã kiểm soát, tránh dùng thư mục chung khi nhiều job chạy song song.
+**Allowing `clean` to delete outside the project.** Properties can be overridden on the command line; perform deletions only against controlled paths, and avoid shared directories when jobs run concurrently.
 
-## 12. Nguyên tắc áp dụng vào dự án thật
+## 12. Principles for Real-World Projects
 
-Khi thiết kế một build Ant đa nền tảng, hãy xem **đường dẫn là dữ liệu có cấu trúc**: một gốc repository rõ ràng, các đường dẫn đơn biểu diễn qua thuộc tính file/location, các nhóm file qua resource collection và các danh sách classpath qua `<path>`. Cú pháp hệ điều hành chỉ nên xuất hiện ở biên gọi chương trình thực sự yêu cầu nó.
+When designing a cross-platform Ant build, treat **paths as structured data**: one clear repository root, single paths represented via `file`/`location` attributes, file groups via resource collections, and classpath lists via `<path>`. OS-specific syntax should appear only at the boundary when invoking a program that explicitly requires it.
 
-Nếu có thể checkout cùng nguồn tại `C:\Users\...`, `/home/...` và `/Users/...`, chạy cùng target Ant và nhận JAR từ thư mục đầu ra tương ứng mà không chỉnh file build, thiết kế đã đạt một nền tảng quan trọng của tính di động. Các khác biệt còn lại — toolchain, case-sensitive, quyền, encoding, symlink và metadata — phải được kiểm soát theo yêu cầu của dự án để build hoạt động nhất quán trên Windows, Linux và macOS.
+If you can check out the same source under `C:\Users\...`, `/home/...`, and `/Users/...`, run the same Ant target, and obtain the JAR from the corresponding output directory without modifying the build file, your design has established a solid foundation for portability. Remaining differences—toolchains, case sensitivity, permissions, encoding, symlinks, and metadata—must be controlled according to project requirements so the build behaves consistently across Windows, Linux, and macOS.

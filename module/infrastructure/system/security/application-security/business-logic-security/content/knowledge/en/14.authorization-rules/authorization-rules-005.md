@@ -1,94 +1,94 @@
-# Phân quyền theo quyền sở hữu đối tượng (Ownership authorization)
+# Object ownership authorization
 
-Một người đã đăng nhập không mặc nhiên được đọc hoặc sửa mọi đối tượng mà họ biết mã định danh. Với nhiều nghiệp vụ, quyền phụ thuộc quan hệ giữa chủ thể và đối tượng: ai sở hữu hồ sơ, ai đang được giao xử lý, đối tượng thuộc tenant nào và hành động đang yêu cầu là gì.
+An authenticated user is not automatically permitted to read or edit every object whose identifier they know. For many business workflows, permissions depend on the relationship between subject and object: who owns the record, who is currently assigned to handle it, which tenant owns the object, and what action is being requested.
 
-Ví dụ, nhân viên A có thể sửa đơn đề nghị mua hàng do mình sở hữu khi đơn còn là bản nháp. Nếu A đổi ID trên đường dẫn thành đơn của B, máy chủ phải chặn. Nếu A vẫn dùng đúng đơn của mình nhưng muốn tự phê duyệt hoặc sửa nội dung đã được duyệt, quan hệ sở hữu cũng không đủ để cho phép.
+For example, employee A may edit a purchase request they own while it is still a draft. If A changes the ID in the path to B's request, the server must block it. If A still targets their own request yet wants to self-approve it or modify already-approved content, ownership alone is also insufficient to allow it.
 
-Bài học thuộc chương **Authorization Rules** trong bảo mật logic nghiệp vụ. Trọng tâm là dùng ownership như một quan hệ phân quyền có nguồn đáng tin cậy, thực thi trên mọi đường truy cập và giữ đúng trước thay đổi đồng thời, retry hoặc chuyển chủ sở hữu.
+This lesson belongs to the **Authorization Rules** chapter of business logic security. The focus is using ownership as an authorization relationship backed by trusted sources, enforced across every access path, and preserved across concurrent updates, retries, or ownership transfers.
 
-## 1. Ownership là quan hệ có phạm vi, không phải quyền tuyệt đối
+## 1. Ownership is a scoped relationship, not absolute authority
 
-Có thể biểu diễn một quan hệ:
+A relationship can be expressed as:
 
 ```text
 Owns(subject, resource, tenant)
 ```
 
-Tuy nhiên, quyết định phân quyền cần thêm hành động và điều kiện:
+However, authorization decisions require adding the action and conditions:
 
 ```text
 Allow(subject, action, resource, context) =
 
-    subject đã được xác thực theo yêu cầu
-    AND subject được hoạt động trong tenant tương ứng
-    AND resource thuộc đúng phạm vi
-    AND quan hệ sở hữu hoặc quyền được cấp phù hợp với action
-    AND trạng thái và các điều kiện nghiệp vụ cho phép
+    subject is authenticated as required
+    AND subject is active in the corresponding tenant
+    AND resource belongs to the right scope
+    AND ownership or granted permission matches the action
+    AND state and business conditions permit
 ```
 
-Đối tượng thuộc về người gọi chỉ là một điều kiện trong quyết định. Nó không cho phép bỏ qua phê duyệt độc lập, hạn mức, tính hợp lệ của giá, trạng thái đã khóa hoặc cơ chế chống yêu cầu trùng.
+That the object belongs to the caller is only one condition in the decision. It does not permit bypassing independent approval, limits, price validity, locked states, or deduplication mechanisms.
 
-### 1.1. Ví dụ về quyền của chủ sở hữu
+### 1.1. Examples of owner permissions
 
-Với đơn đề nghị mua hàng trong bài:
+For the purchase request in this lesson:
 
-| Hành động | Chủ sở hữu có được làm không? |
+| Action | Is the owner allowed to perform it? |
 |---|---|
-| Xem đơn trong tenant được phép | Có, theo chính sách đọc |
-| Sửa nội dung bản nháp | Có, nếu có quyền nền và dữ liệu hợp lệ |
-| Gửi bản nháp vào xét duyệt | Có, nếu đáp ứng điều kiện gửi |
-| Tự duyệt chính đơn mình lập | Không, nếu vi phạm phân tách nhiệm vụ |
-| Sửa giá trị đã được phê duyệt mà giữ nguyên quyết định cũ | Không |
-| Chuyển đơn sang tenant khác | Không chỉ dựa vào ownership |
-| Chuyển quyền sở hữu | Chỉ qua hành động và quy tắc chuyển riêng |
-| Xem tài liệu không thuộc đơn | Không chỉ vì là chủ một đơn khác |
+| View request within permitted tenant | Yes, per read policy |
+| Edit draft content | Yes, if holding baseline permission and valid data |
+| Submit draft for review | Yes, if submission conditions are met |
+| Self-approve own request | No, if violating separation of duties |
+| Edit approved values while keeping old approval decision | No |
+| Move request to another tenant | Not based solely on ownership |
+| Transfer ownership | Only through a dedicated transfer action and rules |
+| View documents not belonging to the request | Not simply because of owning another request |
 
-Bảng này mô tả chính sách ví dụ. Một hệ thống khác có thể cho phép tập hành động khác, nhưng phải xác định rõ theo từng action.
+This table describes an illustrative policy. Another system may permit a different action set, but it must be defined explicitly per action.
 
-### 1.2. Không nhầm các quan hệ gần nhau
+### 1.2. Do not confuse closely related relationships
 
-| Trường hoặc quan hệ | Ý nghĩa |
+| Field or relationship | Meaning |
 |---|---|
-| `createdBy` | Danh tính thực sự tạo bản ghi, phục vụ nguồn gốc và audit |
-| `ownerSubjectId` | Chủ thể sở hữu theo mô hình nghiệp vụ hiện tại |
-| `assignedTo` | Người hoặc nhóm đang được giao một công việc |
-| `requestedFor` | Chủ thể được đại diện hoặc được hưởng kết quả đề nghị |
-| `tenantId` | Phạm vi tổ chức của đối tượng |
-| Vai trò quản trị tenant | Một tập thẩm quyền của tổ chức, không tự đồng nhất với ownership của từng tài nguyên |
+| `createdBy` | Identity that actually created the record, for provenance and audit |
+| `ownerSubjectId` | Subject owning the object under the current business model |
+| `assignedTo` | Person or group currently assigned a task |
+| `requestedFor` | Subject represented or benefiting from the request |
+| `tenantId` | Organizational scope of the object |
+| Tenant admin role | An organizational authority set, not automatically identical to ownership of each resource |
 
-Người tạo và chủ sở hữu có thể trùng lúc ban đầu nhưng thay đổi khác nhau về sau. Nếu có chức năng tạo hộ, không nên thay `createdBy` bằng người được khai trong body rồi làm mất danh tính thực.
+The creator and owner may match initially yet diverge later. If creating on behalf of someone else is supported, do not overwrite `createdBy` with the body-declared person and lose the true actor's identity.
 
-Tương tự, một người được giao duyệt không nhất thiết trở thành chủ sở hữu có thể sửa nội dung cần duyệt.
+Similarly, someone assigned to review does not necessarily become an owner able to alter the content under review.
 
-## 2. Xác định chủ sở hữu từ nguồn có thẩm quyền
+## 2. Determining the owner from authoritative sources
 
-Để kiểm tra ownership, hai phía của phép so sánh đều cần đáng tin cậy:
+To verify ownership, both sides of the comparison must be trustworthy:
 
 ```text
-chủ thể hiện tại từ ngữ cảnh xác thực và ánh xạ danh tính có thẩm quyền
-    so với
-quan hệ sở hữu hiện tại từ dữ liệu phía máy chủ
+current subject from verified authentication context and authoritative identity mapping
+    compared against
+current ownership relationship from server-side data
 ```
 
-Không lấy cả hai giá trị từ request rồi so sánh chúng với nhau.
+Never take both values from the request and compare them against each other.
 
-### 2.1. Khi tạo đối tượng
+### 2.1. When creating an object
 
-Một endpoint tự phục vụ có thể nhận nội dung nghiệp vụ:
+A self-service endpoint might accept business content:
 
 ```http
 POST /purchase-requests
 Content-Type: application/json
 
 {
-  "purpose": "Thiết bị cho nhóm triển khai",
+  "purpose": "Equipment for deployment team",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ]
 }
 ```
 
-Máy chủ xác định tenant và chủ sở hữu theo danh tính, quyền và chính sách. Client không được tự chèn:
+The server sets tenant and owner based on identity, permissions, and policy. The client must never inject:
 
 ```json
 {
@@ -99,81 +99,81 @@ Máy chủ xác định tenant và chủ sở hữu theo danh tính, quyền và
 }
 ```
 
-Nếu endpoint cho phép tạo hộ hoặc chọn nhóm sở hữu, cần kiểm tra quyền riêng cho việc đó và lưu cả người thực hiện lẫn chủ thể được chỉ định. Không dùng cùng một DTO cập nhật chung để vô tình cho mọi người thay owner.
+If the endpoint permits creating on someone's behalf or choosing an owning team, check dedicated permission for that capability and persist both the actual actor and the designated owner. Never reuse one generic update DTO that accidentally lets anyone swap the owner.
 
-### 2.2. Danh tính phải phù hợp với mô hình ownership
+### 2.2. Identity must match the ownership model
 
-Một account, một con người và một tổ chức có thể là các định danh khác nhau. Hệ thống cần chọn rõ ownership được gắn với loại chủ thể nào.
+An account, a person, and an organization can be distinct identifiers. The system must explicitly choose which subject type ownership attaches to.
 
-Ví dụ, nếu một người có hai tài khoản liên kết, việc đổi account không nhất thiết tạo ra một chủ thể nghiệp vụ khác. Ngược lại, chỉ có cùng tên hiển thị hoặc cùng địa chỉ liên hệ không đủ để kết luận là cùng chủ thể.
+For instance, if one person has two linked accounts, switching accounts does not necessarily create a different business subject. Conversely, sharing a display name or contact address does not prove two accounts belong to the same subject.
 
-Nếu hỗ trợ nhóm sở hữu, nên mô hình hóa loại chủ thể và ID tương ứng:
+If team ownership is supported, model the subject type and corresponding ID:
 
 ```text
-ownerType = PERSON hoặc TEAM
-ownerId   = định danh theo đúng loại
+ownerType = PERSON or TEAM
+ownerId   = identifier of the corresponding type
 ```
 
-Quyền của một thành viên nhóm phải được kiểm tra theo vai trò trong nhóm và hành động, không mặc định mọi thành viên được chuyển nhượng hoặc xóa tài nguyên.
+Permissions of a team member must be checked against their team role and action, never assuming every member may transfer or delete resources.
 
-Mã Java trong bài chỉ minh họa nhánh sở hữu trực tiếp bởi một chủ thể cá nhân. Nhánh nhóm hoặc ủy quyền cần chính sách riêng được kiểm chứng.
+The Java code in this lesson illustrates only the direct individual ownership branch. Team or delegation branches require separate verified policies.
 
-### 2.3. Thuộc tính trong phiên đăng nhập không thay thế owner của đối tượng
+### 2.3. Session attributes do not replace object ownership
 
-Một phiên có thể chứa tenant hoặc vai trò đã được cấp tại thời điểm phát hành. Nó không tự chứng minh một đối tượng cụ thể vẫn thuộc người dùng.
+A session may hold tenants or roles granted at issuance time. It does not prove a specific object still belongs to the user.
 
-Không nhận `ownerId` từ query, hidden field hoặc claim do client tự tạo làm nguồn chân lý. Khi quan hệ sở hữu thay đổi, các quyết định dùng dữ liệu cũ cần được vô hiệu hoặc đánh giá lại theo hợp đồng nhất quán của hệ thống.
+Never accept `ownerId` from query parameters, hidden fields, or client-crafted claims as the source of truth. When ownership changes, decisions relying on stale data must be invalidated or re-evaluated per the system's consistency contract.
 
-## 3. Chặn truy cập sai đối tượng trên từng hành động
+## 3. Blocking wrong-object access on every action
 
-Một lỗi điển hình:
+A classic bug:
 
 ```java
-// Chỉ chứng minh đã đăng nhập, chưa chứng minh quyền với đối tượng.
+// Only proves authenticated, does not prove permission on the object.
 requireAuthenticated();
 return repository.findById(requestId);
 ```
 
-Người A có thể đổi `requestId` thành mã của B. Rủi ro tương tự xuất hiện ở thao tác sửa, xóa, tải tài liệu, xuất báo cáo và endpoint con.
+User A can swap `requestId` to B's ID. Similar risks arise in updates, deletes, document downloads, report exports, and child endpoints.
 
-ID khó đoán không thay thế phân quyền đối tượng. Đường kiểm tra phải xác định người gọi có quyền với chính đối tượng được sử dụng trong hành động.
+Unpredictable IDs do not replace object-level authorization. The check path must verify the caller has permission on the exact object used in the action.
 
-### 3.1. Phạm vi tenant và owner phải cùng đúng
+### 3.1. Tenant scope and owner must both match
 
-Trong mô hình trực tiếp của bài:
+In this lesson's direct model:
 
 ```text
 resource.tenantId == authorizedTenant
 AND resource.ownerSubjectId == authenticatedSubject
 ```
 
-Chỉ so owner có thể sai nếu ID chủ thể không có ý nghĩa toàn cục hoặc một người hoạt động trong nhiều tổ chức với quyền khác nhau. Chỉ so tenant lại cho phép mọi thành viên tenant truy cập dữ liệu của nhau.
+Comparing only owner can fail if subject IDs are not globally unique or one person operates across multiple organizations with different permissions. Comparing only tenant allows every tenant member to access one another's data.
 
-Tenant được chọn trên giao diện cũng cần được kiểm tra với quyền hiện tại của người gọi. Một header `X-Tenant-Id` không tự tạo quyền tham gia tenant đó.
+A tenant selected in the UI must also be verified against the caller's current permissions. An `X-Tenant-Id` header does not grant membership in that tenant on its own.
 
-### 3.2. Tách quyền đọc, sửa và quyền đặc biệt
+### 3.2. Separating read, edit, and special permissions
 
-Một chính sách có thể cho phép:
+A policy may allow:
 
-- Chủ sở hữu đọc và sửa bản nháp của mình.
-- Người duyệt đọc nội dung cần xét và ghi quyết định khi được phân công hợp lệ.
-- Nhân viên hỗ trợ đọc một phần dữ liệu trong phạm vi được cấp.
-- Một vai trò riêng thực hiện chuyển ownership theo quy trình.
+- Owners to read and edit their own drafts.
+- Approvers to read content under review and record decisions when validly assigned.
+- Support staff to read a subset of data within granted scope.
+- A dedicated role to execute ownership transfers per workflow.
 
-Không nên gộp thành một điều kiện rộng:
+Do not collapse them into one broad condition:
 
 ```java
-// Quá rộng nếu nhánh admin không xét phạm vi và hành động.
+// Overly broad if the admin branch ignores scope and action.
 if (isOwner || isAdmin) {
     allowEverything();
 }
 ```
 
-Mỗi nhánh cho phép cần có action, phạm vi và guard rõ ràng. Nếu hệ thống cần quyền hỗ trợ hoặc quản trị xuyên đối tượng, đó là một chính sách có thẩm quyền riêng, có audit phù hợp.
+Each allow branch needs explicit actions, scopes, and guards. If the system needs cross-object support or administrative access, that is a separate authoritative policy with appropriate auditing.
 
-## 4. Giới hạn truy vấn đọc và danh sách
+## 4. Constraining read queries and lists
 
-Với tài nguyên chỉ chủ sở hữu được đọc, truy vấn có thể giới hạn ngay từ nguồn:
+For resources readable only by their owner, queries can constrain scope right at the source:
 
 ```sql
 SELECT id,
@@ -187,13 +187,13 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :request_id;
 ```
 
-Các placeholder là tham số bind. Hai giá trị về tenant và subject đến từ ngữ cảnh đã được kiểm tra, không phải lời khai tùy ý của request.
+Placeholders are bound parameters. Both tenant and subject values come from verified context, never arbitrary request claims.
 
-Nếu truy vấn không có kết quả, API có thể trả phản hồi không tìm thấy theo chính sách che giấu sự tồn tại. Không chạy thêm truy vấn toàn cục rồi trả tên chủ thật cho người đang bị chặn.
+If the query yields no row, the API may return a not-found response under an existence-hiding policy. Never run a global secondary query and return the real owner's name to the blocked caller.
 
-### 4.1. Danh sách, tìm kiếm và thống kê
+### 4.1. Lists, search, and statistics
 
-Endpoint danh sách cũng cần cùng phạm vi:
+List endpoints need the same scope:
 
 ```sql
 SELECT id, state, purpose
@@ -203,28 +203,28 @@ WHERE tenant_id = :authorized_tenant_id
 ORDER BY id;
 ```
 
-Phân trang, bộ lọc trạng thái và sắp xếp phải hoạt động trên tập đã được phân quyền. Không tải một trang dữ liệu của mọi người rồi loại bản ghi không được xem sau đó mà vẫn để lộ tổng số, nhóm thống kê hoặc các trường liên quan.
+Pagination, status filters, and sorting must operate over the already-authorized set. Do not load a page of everyone's data and strip unreadable records afterward while leaking total counts, group statistics, or related fields.
 
-Nếu có chế độ “đơn của nhóm”, “đơn chờ tôi duyệt” và “đơn của tôi”, cần xác định chính sách của từng chế độ. Một tham số `ownerId` do người dùng đổi không tự cho phép chuyển sang xem của người khác.
+If modes exist for “team requests”, “requests awaiting my approval”, and “my requests”, define each mode's policy explicitly. A user-modifiable `ownerId` parameter must never allow switching to view someone else's requests.
 
-### 4.2. Không đánh đổi quyền lấy tiện lợi của giao diện
+### 4.2. Never trade authorization for UI convenience
 
-Giao diện có thể giữ `canEdit` để hướng dẫn người dùng. Máy chủ vẫn phải kiểm tra khi nhận lệnh vì owner, trạng thái hoặc quyền thành viên có thể thay đổi.
+The UI may keep `canEdit` to guide users. The server must still check on command receipt because owner, state, or membership may have changed.
 
-Một API trả metadata ít hơn hoặc một tài liệu xem trước vẫn có thể làm lộ nội dung. Cần xét đúng dữ liệu được truy cập, không chỉ endpoint chính.
+An API returning less metadata or a preview document can still leak content. Examine the actual data accessed, not only the main endpoint.
 
-## 5. Bảo vệ thao tác ghi bằng quyền, trạng thái và transaction
+## 5. Protecting write operations with permissions, state, and transactions
 
-Với việc sửa bản nháp, cần cùng lúc xác nhận:
+When editing a draft, simultaneously confirm:
 
-1. Người gọi hoạt động hợp lệ trong tenant.
-2. Đối tượng hiện thuộc người gọi trong nhánh ownership trực tiếp.
-3. Người gọi có quyền nền thực hiện loại hành động.
-4. Đối tượng vẫn là bản nháp và version còn khớp.
-5. Đầu vào nghiệp vụ hợp lệ, chỉ tác động những trường được phép.
-6. Quyền và dữ liệu đã kiểm tra vẫn được bảo vệ đến khi ghi.
+1. The caller is active and valid within the tenant.
+2. The object currently belongs to the caller under the direct ownership branch.
+3. The caller holds baseline permission for the action type.
+4. The object is still a draft and version still matches.
+5. Business inputs are valid and affect only allowed fields.
+6. Checked permissions and data remain protected until written.
 
-### 5.1. DTO theo ý định nghiệp vụ
+### 5.1. DTOs aligned with business intent
 
 ```java
 record LineInput(String productId, int quantity) {}
@@ -237,13 +237,13 @@ record UpdateDraftCommand(
         String idempotencyKey) {}
 ```
 
-DTO không chứa `ownerSubjectId`, `tenantId`, `createdBy`, `approvedBy` hoặc `status`. Thao tác sửa nội dung không đồng thời là thao tác chuyển owner, chuyển tenant hay phê duyệt.
+The DTO contains no `ownerSubjectId`, `tenantId`, `createdBy`, `approvedBy`, or `status`. Editing content is not simultaneously transferring ownership, switching tenants, or approving.
 
-Nếu nghiệp vụ cho phép chọn đơn giá trong một loại giao dịch riêng, giá trị đó cũng cần quyền và quy tắc tương ứng. Với ví dụ này, client chỉ gửi sản phẩm, số lượng và mục đích; giá cùng các thành phần tổng tiền do máy chủ tính theo quy tắc có thẩm quyền.
+If business logic allows choosing unit prices in a distinct transaction type, that value also requires corresponding permissions and rules. In this example, clients send only product, quantity, and purpose; prices and total components are computed by the server per authoritative rules.
 
-### 5.2. Ví dụ Java ở nhánh chủ sở hữu trực tiếp
+### 5.2. Java example on the direct-owner branch
 
-Đây là mã giả theo cú pháp Java, thể hiện thứ tự và hợp đồng giữa các thành phần. Nó chưa bao gồm cấu hình framework, repository hoặc cơ chế idempotency có thể chạy độc lập.
+This is Java-syntax pseudocode showing execution order and component contracts. It excludes framework setup, repositories, or idempotency stores runnable standalone.
 
 ```java
 DraftUpdated updateOwnDraft(
@@ -274,7 +274,7 @@ DraftUpdated updateOwnDraft(
         request.requireVersion(command.expectedVersion());
         request.requireState(RequestState.DRAFT);
 
-        // Kiểm tra sản phẩm, số lượng và dựng giá theo quy tắc máy chủ.
+        // Validate products, quantities, and build prices per server rules.
         DraftContent content = draftBuilder.fromServerRules(
                 actor.tenantId(), command.purpose(), command.lines());
 
@@ -306,21 +306,21 @@ DraftUpdated updateOwnDraft(
 }
 ```
 
-Các hợp đồng cần có:
+Required contracts:
 
-- `actor` lấy từ nguồn xác thực và ánh xạ danh tính đáng tin cậy. `actorId` nhận diện tác nhân thực, còn `subjectId` là chủ thể dùng trong quan hệ sở hữu của mô hình này.
-- Mã giả chỉ dành cho luồng trực tiếp. Tạo ngữ cảnh “thực hiện thay” phải có kiểm tra ủy quyền; không cho client tùy ý chọn `subjectId`.
-- `findOwnedForUpdate` lọc cả tenant, owner và ID trước khi trả đối tượng, đồng thời giữ khóa phù hợp tới hết transaction.
-- `saveOwnedDraftIfVersion` cập nhật có điều kiện theo phạm vi, owner, trạng thái và version; mọi đường sửa có liên quan phải tuân thủ giao thức nhất quán.
-- Ghi root, các dòng hàng, audit thành công, outbox và kết quả idempotency cùng transaction cục bộ trong thiết kế minh họa.
-- `transactions.required` chỉ trả kết quả sau commit; lỗi kiểm tra hoặc lỗi ghi phải rollback các thay đổi tương ứng.
-- Nguồn giá, chính sách và quyền thành viên cần quy tắc hiệu lực rõ ràng. Khóa hàng đơn không tự khóa một dịch vụ danh mục hay một hệ thống danh tính bên ngoài.
+- `actor` comes from trusted authentication and identity mapping. `actorId` identifies the real actor, while `subjectId` is the subject used in this model's ownership relationship.
+- Pseudocode covers only the direct path. Creating an “act on behalf of” context requires delegation checks; never let clients pick `subjectId` arbitrarily.
+- `findOwnedForUpdate` filters by tenant, owner, and ID before returning the object, holding appropriate locks until the transaction ends.
+- `saveOwnedDraftIfVersion` updates conditionally by scope, owner, state, and version; all related edit paths must follow a consistent protocol.
+- Writing root, line items, success audit, outbox, and idempotency outcome share the local transaction in this illustrative design.
+- `transactions.required` returns results only after commit; validation or persistence failures must roll back corresponding changes.
+- Pricing sources, policies, and memberships need clear freshness rules. Locking a single row does not lock an external catalog service or identity system.
 
-Nhánh replay được đặt sau kiểm tra truy cập hiện tại nhưng trước các guard của một lần sửa mới. Nếu owner đã chuyển, người cũ không được nhận kết quả nhạy cảm chỉ vì biết idempotency key.
+The replay branch sits after current access checks yet before guards for a fresh edit. If ownership changed, the former owner must not receive sensitive results merely by knowing an idempotency key.
 
-### 5.3. Cập nhật có điều kiện tại nơi ghi
+### 5.3. Conditional updates at write time
 
-Một câu lệnh cho phần dữ liệu gốc có thể có dạng:
+An update statement for the root record might look like:
 
 ```sql
 UPDATE purchase_request
@@ -335,36 +335,36 @@ WHERE tenant_id = :authorized_tenant_id
   AND row_version = :expected_row_version;
 ```
 
-Câu lệnh này không sửa owner và không nhận tổng tiền tự khai làm dữ liệu có thẩm quyền.
+This statement never alters owner and never accepts self-declared totals as authoritative data.
 
-- Một hàng được cập nhật: điều kiện ghi đã khớp; vẫn chờ transaction hoàn tất.
-- Không hàng nào: có xung đột hoặc điều kiện không còn đúng; không tiếp tục sửa bảng con như thể đã thành công.
-- Nhiều hơn một hàng: giả định định danh hoặc truy vấn sai; rollback và điều tra.
+- One row updated: write conditions matched; still awaiting transaction completion.
+- Zero rows: conflict or conditions no longer hold; do not proceed to modify child tables as if succeeded.
+- More than one row: broken identity assumption or query; roll back and investigate.
 
-Không dùng số hàng bằng không để tự suy ra tên owner mới rồi tiết lộ cho người đã mất quyền. Phân loại lỗi cần phù hợp chính sách bảo mật và ngữ nghĩa API.
+Never use a zero-row result to look up and disclose the new owner's name to someone who lost access. Error classification must match security policy and API semantics.
 
-## 6. Tài nguyên con, đường dẫn lồng nhau và tài liệu
+## 6. Child resources, nested paths, and attachments
 
-Đường dẫn chứa ID của một đối tượng mà người gọi sở hữu chưa đủ để cho phép truy cập mọi ID con đi kèm.
+A path containing the ID of an object owned by the caller is insufficient to allow access to any accompanying child ID.
 
-Ví dụ:
+Example:
 
 ```http
 GET /purchase-requests/PR-A/attachments/ATT-B
 ```
 
-A sở hữu `PR-A`, nhưng `ATT-B` thuộc đơn của B. Nếu handler chỉ kiểm tra `PR-A` rồi tải attachment bằng ID toàn cục, A vẫn lấy được tài liệu của B.
+A owns `PR-A`, yet `ATT-B` belongs to B's request. If the handler checks only `PR-A` and loads the attachment by global ID, A still retrieves B's document.
 
-Cần chứng minh cả:
+Both must be proven:
 
 ```text
-người gọi có quyền với parent
-AND child thật sự thuộc đúng parent đó
-AND child cùng tenant hoặc quan hệ phạm vi hợp lệ
-AND action với child được chính sách cho phép
+caller has permission on parent
+AND child genuinely belongs to that exact parent
+AND child shares tenant or valid scope relationship
+AND action on child is permitted by policy
 ```
 
-Một truy vấn minh họa:
+An illustrative query:
 
 ```sql
 SELECT a.id, a.storage_key, a.document_version
@@ -378,112 +378,112 @@ WHERE p.tenant_id = :authorized_tenant_id
   AND a.id = :attachment_id_from_path;
 ```
 
-Nếu tài nguyên con có chính sách riêng, phải đánh giá thêm chính sách đó. Không dùng sự tồn tại của quan hệ parent như một quyền tuyệt đối.
+If child resources have separate policies, evaluate those too. Never treat parent existence as absolute authority.
 
-### 6.1. Tránh nhiều bản sao owner không nhất quán
+### 6.1. Avoid inconsistent duplicate owner copies
 
-Nếu bảng con sao chép owner của parent, một lần chuyển owner có thể cập nhật bảng gốc nhưng bỏ sót tài liệu, bình luận hoặc cache.
+If child tables copy the parent's owner, an ownership transfer might update the root table while missing attachments, comments, or caches.
 
-Cần chọn nguồn có thẩm quyền và cách duy trì nhất quán. Có thể suy quyền qua parent hoặc có một mô hình quyền riêng được đồng bộ rõ ràng; tránh để từng endpoint chọn ngẫu nhiên một cột owner khác nhau.
+Choose an authoritative source and a consistent maintenance strategy. Either derive permissions through the parent or maintain a distinct permission model synchronized explicitly; avoid endpoints randomly picking different owner columns.
 
-Các quan hệ dữ liệu cũng cần giữ tenant và parent đúng. Một khóa ngoại tới ID tồn tại chưa đủ biểu đạt mọi ràng buộc tenant nếu schema không thiết kế cho điều đó.
+Data relationships must also preserve tenant and parent integrity. A foreign key referencing an existing ID is insufficient to express all tenant constraints unless the schema is designed for it.
 
-### 6.2. Link tải và kho tệp
+### 6.2. Download links and file storage
 
-Kiểm tra quyền trước khi cấp quyền tải tài liệu hoặc sinh link truy cập. Không suy ra quyền đọc từ việc người dùng đã biết tên tệp hay storage key.
+Check permissions before granting document downloads or generating access links. Never infer read permission because the user knows a filename or storage key.
 
-Nếu dùng link có chữ ký, cần hiểu nó là một khả năng truy cập theo hợp đồng của cơ chế đó. Phạm vi, hiệu lực và khả năng thu hồi cần được xác định; việc owner đổi trong cơ sở dữ liệu không tự làm mọi link đã phát mất hiệu lực.
+If signed links are used, understand them as a capability under that mechanism's contract. Scope, validity duration, and revocability must be defined; changing owner in the database does not automatically invalidate every issued link.
 
-Thông tin trong thông báo và bản xem trước cũng cần cùng chính sách dữ liệu. Không chặn endpoint chính nhưng để lộ nội dung qua hình thu nhỏ hoặc URL tải công khai.
+Information in notifications and previews must follow the same data policy. Do not lock down the main endpoint while leaking content through thumbnails or public download URLs.
 
-## 7. Chuyển ownership là một hành động có kiểm soát riêng
+## 7. Ownership transfer is a separately controlled action
 
-Cho phép sửa nội dung không có nghĩa được sửa `ownerSubjectId`.
+Permission to edit content does not mean permission to edit `ownerSubjectId`.
 
-Một lệnh chuyển owner cần kiểm tra:
+An ownership transfer command must verify:
 
-| Điều kiện | Câu hỏi cần trả lời |
+| Condition | Question to answer |
 |---|---|
-| Quyền chuyển | Người gọi có được chuyển đối tượng này không? |
-| Trạng thái | Đối tượng có đang ở giai đoạn được phép chuyển không? |
-| Người nhận | Chủ thể mới có tồn tại, đang hoạt động và đủ điều kiện trong tenant không? |
-| Phạm vi | Đây là chuyển owner trong tenant hay một quy trình chuyển dữ liệu khác? |
-| Chấp nhận | Có cần người nhận đồng ý trước khi nhận trách nhiệm không? |
-| Nội dung và phê duyệt | Việc chuyển có ảnh hưởng quyết định, phân công hoặc điều kiện độc lập không? |
-| Đồng thời | Version, owner hiện tại và đề nghị chuyển có còn khớp không? |
+| Transfer permission | Is the caller allowed to transfer this object? |
+| State | Is the object in a stage where transfer is permitted? |
+| Recipient | Does the new subject exist, remain active, and qualify within the tenant? |
+| Scope | Is this an intra-tenant owner transfer or a different data migration workflow? |
+| Acceptance | Does the recipient need to consent before taking responsibility? |
+| Content and approvals | Does the transfer affect decisions, assignments, or independence rules? |
+| Concurrency | Do version, current owner, and transfer proposal still match? |
 
-Nếu cần chấp nhận hai phía, có thể tạo đề nghị chuyển rồi chỉ đổi owner sau khi người nhận chấp nhận hợp lệ. Trong thời gian chờ, phải xác định ai còn quyền gì và có đóng băng thao tác nào không.
+If mutual acceptance is needed, create a transfer proposal and change owner only after valid recipient acceptance. While pending, define who retains which permissions and whether any operations are frozen.
 
-Không cấp cho người được đề nghị nhận mọi quyền chỉ vì tên họ xuất hiện trong một yêu cầu chuyển chưa được chấp nhận. Họ có thể chỉ được xem những thông tin tối thiểu cần thiết theo chính sách.
+Do not grant a proposed recipient full permissions merely because their name appears in an unaccepted transfer request. They should see only the minimum information required by policy.
 
-### 7.1. Giữ nguyên nguồn gốc và chống né phân tách nhiệm vụ
+### 7.1. Preserve provenance and prevent separation-of-duties bypasses
 
-Chuyển owner không được xóa hoặc viết lại `createdBy`, người lập nội dung hay lịch sử các quyết định.
+Ownership transfer must never erase or rewrite `createdBy`, content author, or decision history.
 
-Nếu người A lập đơn, chuyển owner sang B rồi tự quay lại duyệt, chính sách không được quên A là người đã thực hiện hành động xung đột. Quy tắc phân tách nhiệm vụ cần dùng đúng quan hệ lịch sử mà nó định nghĩa.
+If person A creates a request, transfers ownership to B, and then returns to approve it themselves, policy must not forget that A performed the conflicting action. Separation-of-duties rules must consult the exact historical relationships they define.
 
-Các phê duyệt hoặc quyền liên quan có thể phải được đánh giá lại nếu ownership là thuộc tính ảnh hưởng quyết định. Điều đó cần một quy trình rõ ràng; không giữ nguyên mọi quyết định cũ một cách ngẫu nhiên.
+Approvals or related permissions may require re-evaluation if ownership is a decision-influencing attribute. That requires an explicit workflow; never keep all prior decisions blindly.
 
-### 7.2. Chuyển owner phải thay đổi version phù hợp
+### 7.2. Ownership transfer must update version appropriately
 
-Việc owner đổi là thay đổi có ý nghĩa với phân quyền. Mọi đường chuyển cần phối hợp với đường sửa đối tượng, tăng version hoặc thế hệ quyền tương ứng và ghi audit.
+An owner change is an authorization-significant mutation. Every transfer path must coordinate with object edit paths, increment corresponding versions or permission epochs, and write audits.
 
-Chỉ cập nhật một bảng danh bạ phụ mà không làm các đường truy cập biết quan hệ đã đổi có thể để owner cũ tiếp tục ghi bằng dữ liệu hoặc cache cũ.
+Updating only a secondary directory table without notifying access paths that the relationship changed can allow the former owner to keep writing using stale data or caches.
 
-## 8. Thay đổi đồng thời và dữ liệu phân quyền cũ
+## 8. Concurrent updates and stale authorization data
 
-Xét một luồng không được bảo vệ:
+Consider an unprotected flow:
 
 ```text
-T1: đọc đối tượng, thấy owner là A
-T2: chuyển owner từ A sang B, commit
-T1: ghi đối tượng chỉ theo id
+T1: reads object, sees owner is A
+T2: transfers owner from A to B, commits
+T1: writes object by id alone
 ```
 
-Lệnh của A có thể ghi sau khi A đã mất ownership. Một lần kiểm tra trước đó không đủ nếu điều kiện có thể đổi trước khi sử dụng.
+A's command may write after A has already lost ownership. A prior check is insufficient if conditions can change before use.
 
-Có thể kiểm soát bằng khóa hàng đối tượng trong transaction hoặc bằng cập nhật có điều kiện theo owner và version, kết hợp giao thức của mọi đường ghi. Trong ví dụ Java, truy vấn giữ khóa và câu cập nhật vẫn củng cố điều kiện.
+Control this via row locks inside transactions or conditional updates on owner and version, coordinated across every write path's protocol. In the Java example, both the locking query and the conditional update reinforce this constraint.
 
-### 8.1. Phạm vi của bảo đảm nhất quán
+### 8.1. Scope of consistency guarantees
 
-Khóa hàng tài nguyên không tự khóa:
+Locking a resource row does not automatically lock:
 
-- Quyền thành viên tenant ở một bảng hoặc dịch vụ khác.
-- Tư cách thành viên nhóm sở hữu.
-- Chính sách phân quyền và quan hệ ủy quyền.
-- Kho tệp, cache hoặc projection phục vụ truy vấn khác.
+- Tenant memberships in another table or service.
+- Owning team memberships.
+- Authorization policies and delegation relationships.
+- File stores, caches, or projections serving other queries.
 
-Nếu yêu cầu nghiệp vụ đòi thu hồi quyền có hiệu lực tại một mốc chặt chẽ, cần cơ chế phối hợp đúng các dữ kiện đó, như khóa liên quan, version chính sách, thế hệ quyền hoặc chiến lược kiểm chứng tương ứng.
+If business requirements demand permission revocation take effect at a strict boundary, coordinate the relevant facts via related locks, policy versions, permission epochs, or matching verification strategies.
 
-Một transaction cục bộ không tự tạo transaction toàn cục với hệ thống danh tính bên ngoài. Thiết kế phải nêu rõ mốc mà quyền được đánh giá và cách xử lý dữ liệu chưa xác minh được.
+A local transaction does not automatically form a global transaction with an external identity system. Design must state the exact point where permissions are evaluated and how unverified data is handled.
 
-### 8.2. Cache quyết định phân quyền
+### 8.2. Caching authorization decisions
 
-Cache có thể giảm chi phí, nhưng quyết định `ALLOW` cũ có thể tiếp tục cho owner cũ truy cập.
+Caching cuts cost, yet a stale `ALLOW` decision can continue granting access to a former owner.
 
-Khóa cache cần biểu đạt đủ ngữ cảnh liên quan, chẳng hạn tenant, subject, resource, action và các phiên bản ownership, membership, policy hoặc ủy quyền mà quyết định phụ thuộc.
+Cache keys must capture sufficient relevant context, such as tenant, subject, resource, action, and versions of ownership, membership, policy, or delegation that the decision depends on.
 
-Dù vậy, chỉ thêm `ownershipVersion` vào khóa chưa giải quyết được gì nếu hệ thống vẫn lấy version cũ từ chính cache đã lỗi thời. Cần cách biết phiên bản hiện tại hoặc một hợp đồng hết hiệu lực, làm mới phù hợp mức nhất quán yêu cầu.
+Even so, adding `ownershipVersion` to a key solves nothing if the system still reads the old version from a stale cache. You need a way to obtain the current version or an expiration/refresh contract matching required consistency.
 
-Thông báo vô hiệu cache bất đồng bộ có thể có độ trễ. Không xem nó như bảo đảm thu hồi tức thì nếu hệ thống chưa có cơ chế đáp ứng điều đó.
+Asynchronous cache invalidation notices may lag. Do not treat them as immediate revocation guarantees unless the system has mechanisms backing that claim.
 
-Khi cache hoặc nguồn quyền lỗi, không chuyển sang cho phép mọi người trong tenant hoặc coi người gọi là owner. Cách từ chối, thử lại và báo lỗi cần theo hợp đồng rõ ràng.
+When caches or authorization sources fail, never fall back to permitting everyone in the tenant or treating the caller as owner. Denial, retry, and error reporting must follow an explicit contract.
 
-### 8.3. Quyền tạo lập trước đây và quyền hiện tại
+### 8.3. Past creation rights vs current rights
 
-Một người đã tạo đối tượng hoặc đã từng sửa được nó không mặc nhiên còn quyền hiện tại. Tương tự, biết idempotency key hoặc requestId của lệnh cũ không phải một grant truy cập mới.
+Someone who created an object or previously edited it does not necessarily retain current permissions. Likewise, knowing an old command's idempotency key or requestId is not a new access grant.
 
-Kết quả replay phải được bảo vệ như dữ liệu bình thường. Trong ví dụ, người gọi phải qua kiểm tra owner hiện tại trước khi được nhận lại kết quả nhạy cảm của lần sửa trước.
+Replay results must be protected like normal data. In the example, the caller must pass current ownership checks before receiving sensitive results from a prior edit.
 
-Một số nghiệp vụ cho người tạo giữ quyền xem lịch sử sau chuyển owner. Nếu có, đó là chính sách đọc riêng với phạm vi cụ thể, không phải hệ quả ngầm của `createdBy`.
+Some workflows allow creators to keep historical view access after ownership transfer. If so, that is an explicit read policy with specific scope, not an implicit consequence of `createdBy`.
 
-## 9. Batch, tác vụ nền và đường truy cập thay thế
+## 9. Batch operations, background tasks, and alternate access paths
 
-Ownership phải được kiểm tra ở nơi thực hiện hành động, bao gồm các đường ngoài giao diện chính.
+Ownership must be enforced wherever actions run, including paths outside the main UI.
 
-### 9.1. Thao tác nhiều đối tượng
+### 9.1. Multi-object operations
 
-Một endpoint nhận danh sách ID có thể bị trộn đối tượng của A và B:
+An endpoint accepting a list of IDs might mix objects belonging to A and B:
 
 ```json
 {
@@ -491,157 +491,157 @@ Một endpoint nhận danh sách ID có thể bị trộn đối tượng của 
 }
 ```
 
-Không kiểm tra phần tử đầu rồi áp dụng kết quả cho toàn bộ danh sách.
+Never check only the first element and apply the result to the entire list.
 
-Hai hợp đồng có thể dùng:
+Two contracts may be used:
 
-| Hợp đồng | Điều cần bảo đảm |
+| Contract | What must be guaranteed |
 |---|---|
-| Tất cả cùng thành công hoặc cùng thất bại | Mọi đối tượng được kiểm tra và ghi trong ranh giới nhất quán phù hợp; một phần tử không hợp lệ không để lại cập nhật dở dang |
-| Xử lý từng phần tử | Mỗi phần tử có kiểm tra quyền và điều kiện riêng; kết quả không làm lộ nội dung của đối tượng bị chặn |
+| All succeed or all fail | Every object is checked and written inside an appropriate consistency boundary; one invalid item leaves no partial updates |
+| Per-item processing | Each item undergoes independent permission and rule checks; results never leak content of blocked objects |
 
-Với nhiều khóa, chọn thứ tự khóa ổn định để hạn chế deadlock. Bộ lọc tenant, owner và trạng thái vẫn cần được áp dụng ở các câu truy vấn liên quan.
+With multiple locks, pick a deterministic locking order to reduce deadlocks. Tenant, owner, and state filters must still be applied in related queries.
 
-Một câu lệnh ghi theo `id IN (...)` không tự mang theo các điều kiện đã được kiểm tra ở một phần tử khác.
+A write statement using `id IN (...)` does not automatically carry over checks performed on a single different item.
 
-### 9.2. Tác vụ xuất dữ liệu và báo cáo
+### 9.2. Export jobs and reports
 
-Job tạo báo cáo cần giữ danh tính yêu cầu, tenant, action và phạm vi được cấp một cách đáng tin cậy. Không để job chạy bằng tài khoản kỹ thuật rộng quyền rồi lấy toàn bộ dữ liệu khớp những ID mà người dùng đã gửi.
+Report-generation jobs must reliably preserve requester identity, tenant, action, and granted scope. Never let a job run under a broad technical account and fetch all records matching user-supplied IDs.
 
-Cần xác định quyền được đánh giá tại lúc tiếp nhận, lúc xử lý và lúc tải kết quả. Với báo cáo theo ownership hiện tại trong ví dụ, việc tạo hoặc tải sau chuyển owner phải được đánh giá lại theo chính sách đó.
+Define whether permissions are evaluated at submission, execution, and result download. For reports governed by current ownership in this example, generating or downloading after an ownership transfer must re-evaluate per that policy.
 
-Một snapshot báo cáo tạo ra trước khi chuyển owner cũng là dữ liệu cần bảo vệ. Chỉ kiểm tra quyền với đối tượng gốc nhưng để tệp báo cáo công khai vẫn làm lộ nội dung.
+A report snapshot generated before an ownership transfer is also protected data. Checking permissions on the source object while leaving report files public still leaks content.
 
-### 9.3. Tác vụ đã được chấp nhận và lệnh mới
+### 9.3. Accepted tasks vs new commands
 
-Một lệnh nghiệp vụ đã được chấp nhận hợp lệ có thể tiếp tục xử lý bất đồng bộ theo hợp đồng của workflow. Ownership thay đổi sau đó có chặn execution đã xếp hàng hay không là điều cần quy định, không thể suy ra từ một cờ owner.
+A validly accepted business command may continue executing asynchronously per workflow contract. Whether a subsequent ownership change blocks already-queued execution must be specified, never guessed from an owner flag.
 
-Nếu chính sách yêu cầu người gọi vẫn có quyền tại điểm thực thi, consumer phải kiểm tra điều kiện tương ứng trước tác dụng quan trọng. Nếu execution đã được cấp phép tại một mốc cụ thể, cần giữ căn cứ và giới hạn đó, đồng thời có quy tắc hủy hoặc thu hồi nếu áp dụng.
+If policy requires the caller to still hold permission at execution time, the consumer must check corresponding conditions before critical effects. If execution was authorized at a specific milestone, preserve that basis and scope, along with cancellation or revocation rules if applicable.
 
-Đọc lại một message không được tạo thêm quyền hoặc thực hiện trùng tác dụng chỉ vì worker có tài khoản kỹ thuật mạnh.
+Re-reading a message must never mint extra permissions or duplicate effects solely because the worker holds a powerful technical account.
 
-### 9.4. Đại diện và dịch vụ gọi thay
+### 9.4. Proxies and acting-on-behalf services
 
-Một dịch vụ nội bộ có thể gọi thay người dùng, nhưng sự hiện diện của một header `userId` không tự chứng minh quyền đại diện.
+An internal service may call on a user's behalf, yet the presence of a `userId` header does not prove delegation authority.
 
-Cần xác minh dịch vụ, chủ thể được đại diện, phạm vi action và resource, cùng điều kiện hiệu lực. Audit cần phân biệt tác nhân thực và chủ thể nghiệp vụ.
+Verify the calling service, represented subject, action and resource scope, and validity conditions. Audits must distinguish the real actor from the business subject.
 
-Không dùng danh tính tài khoản kết nối cơ sở dữ liệu làm owner của mọi đối tượng, cũng không gán owner bằng một trường body để khiến kiểm tra luôn khớp.
+Never use the database connection account's identity as owner of every object, nor assign owner from a body field that forces checks to always match.
 
-### 9.5. Kiểm tra đúng đối tượng cuối cùng được sử dụng
+### 9.5. Verify the exact final object being used
 
-Nếu đường dẫn chứa `PR-A` nhưng body hoặc message trỏ tới `PR-B`, handler không được kiểm tra A rồi ghi B.
+If the path contains `PR-A` while the body or message points to `PR-B`, the handler must never check A and write B.
 
-Controller nên tạo lệnh từ hợp đồng rõ ràng và phát hiện định danh mâu thuẫn. Repository thực hiện ghi cũng cần dùng đúng phạm vi đã được kiểm tra. Quy tắc này áp dụng cả khi chuyển dữ liệu qua nhiều tầng hoặc ánh xạ giữa mã công khai và khóa nội bộ.
+Controllers should construct commands from explicit contracts and detect conflicting identifiers. Persisting repositories must also apply the exact verified scope. This rule applies even across multiple layers or mappings between public codes and internal keys.
 
-## 10. Phản hồi và audit
+## 10. Responses and auditing
 
-Phản hồi cần giúp người có quyền xử lý tình huống, đồng thời tránh tiết lộ đối tượng của người khác.
+Responses should help authorized callers resolve issues while avoiding disclosure of others' objects.
 
-| Tình huống | Hành vi có thể áp dụng |
+| Situation | Possible behavior |
 |---|---|
-| Chưa xác thực | Phản hồi theo cơ chế xác thực |
-| Không có quyền với đối tượng | Từ chối hoặc che giấu sự tồn tại theo chính sách |
-| Đúng owner nhưng trạng thái không cho phép | Báo điều kiện nghiệp vụ không đạt ở mức người gọi được biết |
-| Version cũ | Báo xung đột, tải lại và xác nhận nội dung hiện tại |
-| Owner đã chuyển | Không tiếp tục thao tác bằng quan hệ cũ; chỉ trả thông tin được phép |
-| Chuyển owner thành công | Phản ánh kết quả chuyển, không hàm ý người nhận được mọi quyền đặc biệt |
+| Unauthenticated | Respond per authentication mechanism |
+| Lacks permission on object | Deny or conceal existence per policy |
+| Correct owner, disallowed state | Report unmet business condition to the level the caller may know |
+| Stale version | Report conflict; reload and confirm current content |
+| Owner already transferred | Do not proceed using stale relationship; return only permitted info |
+| Ownership transfer succeeded | Reflect transfer result without implying recipient gains special privileges |
 
-Không nên thông báo “đơn này thuộc người B, phòng tài chính, trị giá X” cho người đang bị chặn chỉ để giải thích lỗi. Mã lỗi và thời điểm phản hồi cũng cần được thiết kế nhất quán với chính sách tiết lộ.
+Do not tell a blocked caller “this request belongs to person B, finance team, worth X” just to explain an error. Error codes and response timing should also align consistently with disclosure policy.
 
-Các thao tác nhạy cảm nên có audit đủ để xác định tenant, đối tượng, action, chủ thể thực, chủ thể được đại diện nếu có, version và kết quả.
+Sensitive operations should have audits sufficient to identify tenant, object, action, actual actor, represented subject if any, version, and outcome.
 
-Với chuyển ownership, cần lưu owner cũ, owner mới, người chuyển, căn cứ và mốc có hiệu lực trong phạm vi dữ liệu được bảo vệ. Giữ lịch sử nguồn gốc và các quyết định liên quan.
+For ownership transfers, record old owner, new owner, transferrer, basis, and effective timestamp within protected data scope. Preserve provenance and related decision history.
 
-Audit thành công cần nhất quán với transaction. Lần thử bị chặn có thể được ghi qua đường quan sát thích hợp sau rollback; không tạo sự kiện báo sửa hoặc chuyển owner thành công cho lệnh thất bại.
+Success audits must align with transactions. Blocked attempts can be recorded via an appropriate observability path after rollback; never emit an edit-succeeded or transfer-succeeded event for a failed command.
 
-Nhiều lần đổi ID, truy cập đối tượng khác tenant hoặc thử lại sau khi mất quyền có thể là tín hiệu cần điều tra. Cần xem cùng ngữ cảnh và lưu lượng hợp lệ thay vì kết luận chỉ từ một lỗi đơn lẻ.
+Repeated ID changes, cross-tenant object access, or retries after losing access can signal investigation-worthy behavior. Evaluate alongside context and normal traffic rather than concluding from one isolated error.
 
-## 11. Kiểm thử các đường vượt quyền ownership
+## 11. Testing ownership privilege-bypass paths
 
-### 11.1. Ma trận người gọi, đối tượng và hành động
+### 11.1. Caller, object, and action matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| A đọc hoặc sửa bản nháp của A trong tenant hợp lệ | Cho phép khi đủ các điều kiện action và nghiệp vụ |
-| A đổi ID sang đơn của B cùng tenant | Chặn theo chính sách đối tượng |
-| A truy cập đối tượng tenant khác dù cùng một subject có mặt ở nhiều nơi | Không dùng quyền của tenant hiện tại cho phạm vi khác |
-| Client giả `ownerSubjectId` khi tạo hoặc sửa | Không thay đổi owner ngoài lệnh có thẩm quyền |
-| Có quyền đọc nhưng không có quyền sửa | Không cho phép ghi chỉ vì đã tải được đối tượng |
-| Đúng owner nhưng đơn đã được duyệt | Không sửa nội dung trái quy tắc trạng thái |
-| Đúng owner nhưng tự duyệt đơn mình lập | Phân tách nhiệm vụ vẫn chặn |
-| Quyền hỗ trợ chỉ cho đọc một phần dữ liệu | Không mở rộng thành quyền sửa hoặc xem mọi tài nguyên |
-| Parent thuộc A nhưng attachment thuộc B | Không tải được child không thuộc parent đã kiểm tra |
-| Path và body dùng hai requestId khác nhau | Không kiểm tra một đối tượng rồi cập nhật đối tượng khác |
-| Danh sách có đối tượng của nhiều owner | Phân trang, tổng số và kết quả đều theo phạm vi được phép |
-| Batch trộn ID của A và B | Thực hiện đúng hợp đồng toàn bộ hoặc từng phần tử, không ghi trái quyền |
-| Owner chuyển từ A sang B | A mất quyền theo chính sách; B nhận đúng quyền được chuyển |
-| A là người tạo cũ sau khi chuyển owner | Không tự suy ra còn quyền ghi hiện tại |
-| Grant hoặc ủy quyền đã hết hiệu lực | Không tiếp tục cho phép qua nhánh đại diện |
-| Cùng cache key tài nguyên nhưng người gọi khác | Không dùng quyết định cho phép của A cho B |
-| Job xuất chạy sau thay đổi owner | Áp dụng đúng mốc phân quyền đã công bố |
-| Retry lệnh cũ sau khi mất quyền truy cập | Không lộ kết quả nhạy cảm chỉ nhờ idempotency key |
+| A reads or edits A's draft in valid tenant | Permitted when action and business conditions hold |
+| A swaps ID to B's request in same tenant | Blocked by object policy |
+| A accesses object in another tenant despite same subject existing across orgs | Does not use current tenant's permissions for another scope |
+| Client spoofs `ownerSubjectId` on create or edit | Cannot alter owner outside authoritative command |
+| Has read permission but lacks edit permission | No write allowed merely because object was loaded |
+| Correct owner, request already approved | Cannot edit content violating state rules |
+| Correct owner, self-approves own request | Separation of duties still blocks |
+| Support permission allows reading subset of data | Does not expand to editing or viewing all resources |
+| Parent belongs to A, attachment belongs to B | Cannot fetch child not belonging to checked parent |
+| Path and body use two different requestIds | Never checks one object and updates another |
+| List contains objects of multiple owners | Pagination, total counts, and results stay within permitted scope |
+| Batch mixes IDs of A and B | Follows all-or-nothing or per-item contract without unauthorized writes |
+| Ownership transfers from A to B | A loses permissions per policy; B receives transferred rights |
+| A is former creator after ownership transfer | Does not imply current write permission |
+| Grant or delegation expired | No longer permitted via delegation path |
+| Same resource cache key, different callers | Never serves A's allow decision to B |
+| Export job runs after owner change | Enforces published authorization milestone |
+| Replay old command after losing access | Does not leak sensitive result solely via idempotency key |
 
-Cần kiểm tra cả những ID có thật và ID không tồn tại theo chính sách phản hồi. Không chỉ kiểm thử với một người dùng hợp lệ và một đối tượng duy nhất.
+Test both existing IDs and nonexistent IDs per response policy. Never test with only a single valid user and a single object.
 
-### 11.2. Kiểm thử cạnh tranh có đồng bộ
+### 11.2. Synchronized concurrency testing
 
-Các ca tích hợp có giá trị:
+Valuable integration cases:
 
-1. **Sửa đối đầu với chuyển owner:** nếu việc chuyển đã có hiệu lực theo giao thức trước lần ghi, lệnh dựa trên owner cũ không được ghi thành công.
-2. **Hai đề nghị chuyển đồng thời:** không tạo hai owner hiện tại hoặc hai kết quả được chấp nhận mâu thuẫn.
-3. **Sửa đối đầu với gửi duyệt:** không để nội dung tiếp tục thay đổi âm thầm sau khi đã được chốt vào vòng duyệt.
-4. **Chuyển owner cùng lúc nhận kết quả replay:** phản hồi phải tuân thủ chính sách truy cập hiện tại và ranh giới nhất quán đã định nghĩa.
-5. **Thu hồi tư cách nhóm hoặc tenant:** kiểm chứng đúng bảo đảm mà cơ chế quyền đã công bố, thay vì giả định khóa tài nguyên tự bảo vệ mọi nguồn.
-6. **Vô hiệu cache chậm:** owner cũ không được phép vượt quá giới hạn lỗi thời mà hệ thống đã chấp nhận.
+1. **Edit vs. ownership transfer:** if transfer takes effect per protocol before write, a command relying on the old owner must not write successfully.
+2. **Two concurrent transfer proposals:** never produce two current owners or conflicting accepted outcomes.
+3. **Edit vs. submit for approval:** never allow content to silently change after locking into the review cycle.
+4. **Ownership transfer simultaneous with replay retrieval:** response must comply with current access policy and defined consistency boundaries.
+5. **Team or tenant membership revocation:** verify actual guarantees published by the authorization mechanism rather than assuming resource locks protect all sources.
+6. **Delayed cache invalidation:** former owner must never retain access past the system's accepted staleness bound.
 
-Dùng điểm đồng bộ để tạo cuộc đua thực sự. Test chạy hai lệnh tuần tự không chứng minh được khả năng chặn thay đổi giữa kiểm tra và sử dụng.
+Use synchronization barriers to create genuine races. Sequential tests running two commands back-to-back do not prove protection against changes between check and use.
 
-Kiểm thử khóa và transaction cần cơ sở dữ liệu có đặc tính tương ứng triển khai. Mock repository thường chỉ kiểm tra được nhánh điều kiện, không chứng minh tính nhất quán dưới cạnh tranh.
+Locking and transaction tests need a database matching deployment characteristics. Mock repositories usually verify only conditional branches, not consistency under contention.
 
-### 11.3. Kiểm tra sự vắng mặt của thay đổi
+### 11.3. Verifying the absence of mutations
 
-Sau một lệnh sửa bị từ chối:
+After a rejected edit command:
 
 ```text
-nội dung và tổng tiền không đổi bởi lệnh thất bại
-owner, tenant và createdBy không bị sửa
-state, rowVersion và contentRevision không bị tăng dở dang
-các dòng hàng hoặc tài liệu con không bị thay thế
-không có audit báo sửa thành công
-không có outbox hoặc tác dụng nghiệp vụ từ lệnh bị chặn
-không trả dữ liệu ngoài phạm vi trong nội dung lỗi
+content and total remain unchanged by failed command
+owner, tenant, and createdBy are untouched
+state, rowVersion, and contentRevision do not partially advance
+line items or child documents are not replaced
+no edit-succeeded audit exists
+no outbox or business effect from the blocked command
+no out-of-scope data returned in error details
 ```
 
-Với lỗi xảy ra giữa cập nhật root và cập nhật dòng hàng, transaction phải rollback phần thay đổi liên quan. Một HTTP từ chối không đủ nếu dữ liệu thực tế đã bị ghi.
+If an error occurs between updating the root and updating line items, the transaction must roll back related changes. An HTTP error response is insufficient if data was actually persisted.
 
-Với chuyển owner, kiểm tra cả dữ liệu phụ, quyền tài liệu, cache và các liên kết cần thay đổi theo mô hình. Không chỉ xác nhận cột owner trên bảng chính có giá trị mới.
+For ownership transfer, check secondary data, document permissions, caches, and related links per model. Do not verify only that the owner column on the main table changed.
 
-### 11.4. Tạo dữ liệu kiểm thử đủ phân biệt các quan hệ
+### 11.4. Building test fixtures distinguishing relationships
 
-Nên có các trường hợp:
+Include cases where:
 
-- Người tạo vẫn là owner.
-- Người tạo đã chuyển ownership cho người khác.
-- Người được giao duyệt không phải owner.
-- Hai người cùng tenant nhưng sở hữu các đối tượng khác nhau.
-- Một người hoạt động trong nhiều tenant với quyền khác nhau.
-- Nhóm sở hữu có thành viên chỉ được đọc và thành viên được quản lý.
-- Người gọi thông qua dịch vụ đại diện có scope hẹp.
+- Creator is still the owner.
+- Creator transferred ownership to someone else.
+- Assigned reviewer is not the owner.
+- Two users in the same tenant own different objects.
+- One person operates across multiple tenants with different permissions.
+- Owning team has read-only members and managing members.
+- Caller arrives via a narrowly scoped acting-on-behalf service.
 
-Nếu mọi dữ liệu test đều có `createdBy == ownerSubjectId == assignedTo`, một lỗi dùng nhầm quan hệ rất dễ vẫn vượt qua bộ kiểm thử.
+If all test fixtures have `createdBy == ownerSubjectId == assignedTo`, a bug confusing those relationships easily slips past the test suite.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Thiết kế phân quyền cho đơn đề nghị mua hàng, cho phép chủ sở hữu sửa bản nháp, người được giao duyệt đọc nội dung và một vai trò riêng chuyển ownership trong cùng tenant.
+Design authorization for purchase requests, allowing owners to edit drafts, assigned reviewers to read content, and a separate role to transfer ownership within the same tenant.
 
-1. Viết bảng action theo từng quan hệ: owner, người tạo, người duyệt, người quản lý nhóm và người hỗ trợ.
-2. Xác định nguồn có thẩm quyền cho tenant, subject, owner và membership.
-3. Thiết kế DTO sửa bản nháp để không cho cập nhật owner, tenant hoặc trạng thái tùy ý.
-4. Viết điều kiện truy vấn cho đọc một đơn, liệt kê đơn và tải attachment.
-5. Chọn cơ chế bảo vệ trước việc owner thay đổi giữa lúc đọc và ghi.
-6. Mô tả quy trình chuyển owner, quyền người nhận trong thời gian chờ và cách giữ lịch sử người lập.
-7. Định nghĩa cách cache, job xuất và replay xử lý thay đổi quyền.
-8. Viết một ca tấn công đổi ID tài nguyên con và một ca chuyển owner đồng thời với cập nhật nội dung.
+1. Build an action table per relationship: owner, creator, reviewer, team manager, and support staff.
+2. Identify authoritative sources for tenant, subject, owner, and membership.
+3. Design a draft-edit DTO preventing arbitrary updates to owner, tenant, or state.
+4. Write query predicates for reading one request, listing requests, and downloading attachments.
+5. Choose a mechanism protecting against owner changes between read and write.
+6. Describe the ownership transfer workflow, recipient permissions while pending, and how creator history is preserved.
+7. Define how caches, export jobs, and replays handle permission changes.
+8. Write one attack test swapping a child resource ID and one test racing ownership transfer against content updates.
 
-Một thiết kế đúng cần giải thích được vì sao chủ thể này được thực hiện hành động này trên đối tượng này tại mốc kiểm tra đã định nghĩa. Quan hệ sở hữu phải đến từ dữ liệu đáng tin cậy và được áp dụng cùng phạm vi tenant, trạng thái, các quyền khác và cơ chế nhất quán ở mọi đường truy cập.
+A correct design must explain why this subject may perform this action on this object at the defined check point. Ownership relationships must come from trusted data and be enforced alongside tenant scope, state, other permissions, and consistency mechanisms across all access paths.

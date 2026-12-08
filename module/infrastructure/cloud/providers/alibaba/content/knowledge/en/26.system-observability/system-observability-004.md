@@ -1,65 +1,65 @@
-# Logstore, index, truy vấn và thời hạn lưu log trong Alibaba Cloud Simple Log Service
+# Logstore, Indexing, Querying, and Log Retention in Alibaba Cloud Simple Log Service
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Khi một ứng dụng Java/Spring Boot chạy trên Elastic Compute Service (ECS), Container Service for Kubernetes (ACK) hoặc các dịch vụ compute khác của Alibaba Cloud, log là một nguồn dữ liệu quan trọng để điều tra lỗi, theo dõi hoạt động và kiểm toán thao tác. Tuy nhiên, việc “đã ghi log” chưa có nghĩa là có thể tìm ra request lỗi trong vài giây, phân tích tỷ lệ lỗi theo thời gian hoặc truy xuất lại sự kiện cách đây nhiều tháng. Khả năng đó phụ thuộc vào **cách tổ chức Logstore, cấu hình index, câu truy vấn và thời hạn lưu dữ liệu**.
+When a Java/Spring Boot application runs on Elastic Compute Service (ECS), Container Service for Kubernetes (ACK), or other Alibaba Cloud compute services, logs are a vital data source for troubleshooting errors, tracking behavior, and auditing actions. However, merely "having written logs" does not mean you can locate a failing request in seconds, analyze error rates over time, or retrieve events from months ago. Those capabilities depend on **how Logstores are organized, how indexes are configured, query syntax, and data retention periods**.
 
-**Simple Log Service (SLS)**, còn được gọi là Log Service, cung cấp hạ tầng thu thập, lưu trữ, tìm kiếm, phân tích và quản lý vòng đời log trên Alibaba Cloud. Bài này nằm trong chương **Quan sát hệ thống** của module `CLOUD_PROVIDERS_ALIBABA`: người học sử dụng SLS để vận hành ứng dụng an toàn, giám sát hiệu năng và kiểm soát chi phí bên cạnh các dịch vụ ECS, VPC, OSS, cơ sở dữ liệu và container.
+**Simple Log Service (SLS)**, also known as Log Service, provides infrastructure for collecting, storing, searching, analyzing, and managing the lifecycle of logs on Alibaba Cloud. This lesson belongs to the **System Observability** chapter of the `CLOUD_PROVIDERS_ALIBABA` module: learners use SLS to operate applications securely, monitor performance, and control costs alongside ECS, VPC, OSS, databases, and containers.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `Project`, `Logstore`, cơ chế thu thập log, `Index` và vùng dữ liệu được phép truy vấn.
-2. Thiết kế schema log có cấu trúc cho ứng dụng Java và chọn index phù hợp với nhu cầu tìm kiếm hoặc SQL analytics.
-3. Viết truy vấn tìm log lỗi, lọc theo request ID, thống kê HTTP status, tính p95 latency và phân tích xu hướng theo thời gian.
-4. Thiết lập **retention**, phân biệt thời gian lưu dữ liệu với khoảng thời gian đang chọn trên giao diện truy vấn, và giải thích tác động của việc thay đổi retention.
-5. Lập kế hoạch phân quyền RAM, bảo vệ dữ liệu nhạy cảm, giám sát ingestion và ước tính chi phí.
+1. Distinguish `Project`, `Logstore`, log collection mechanisms, `Index`, and queryable data scopes.
+2. Design a structured log schema for Java applications and select indexes suited for search or SQL analytics.
+3. Write queries to find error logs, filter by request ID, aggregate HTTP statuses, compute p95 latency, and analyze time trends.
+4. Configure **retention**, distinguish data retention from the time range selected in the query UI, and explain the effects of changing retention.
+5. Plan RAM access control, protect sensitive data, monitor ingestion, and estimate costs.
 
-Tình huống xuyên suốt: hệ thống bán hàng có ứng dụng `order-api` chạy Spring Boot trong ACK, ghi log JSON ra stdout. Mục tiêu là tra cứu request trả về HTTP 500, tìm nguyên nhân từ `trace_id` và xác định tỷ lệ lỗi của dịch vụ trong 15 phút gần nhất.
+Running scenario: a retail system has an `order-api` Spring Boot application running in ACK, writing JSON logs to stdout. The goal is to look up requests returning HTTP 500, trace the root cause via `trace_id`, and determine the service error rate over the last 15 minutes.
 
-## 2. Logstore nằm ở đâu trong kiến trúc SLS?
+## 2. Where Does Logstore Fit in the SLS Architecture?
 
 ```mermaid
 flowchart LR
-    A[Spring Boot / Nginx trên ECS hoặc ACK] --> B[LoongCollector / Logtail / SDK]
+    A[Spring Boot / Nginx on ECS or ACK] --> B[LoongCollector / Logtail / SDK]
     B --> C[Simple Log Service: Project]
     C --> D[Logstore: order-api-prod]
-    D --> E[Dữ liệu log & thời hạn lưu]
+    D --> E[Log data & retention period]
     D --> F[Full-text / Field Index]
-    F --> G[Search & Analysis: bộ lọc + SQL]
-    G --> H[Dashboard / Alert / Điều tra sự cố]
-    E --> I[Hết retention: tự loại bỏ dữ liệu]
+    F --> G[Search & Analysis: filters + SQL]
+    G --> H[Dashboard / Alert / Incident investigation]
+    E --> I[Retention expired: data automatically purged]
 ```
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| **Project** | Đơn vị tổ chức và cô lập tài nguyên SLS, gắn với region và phạm vi quản lý quyền | `commerce-prod` |
-| **Logstore** | Vùng lưu trữ, truy vấn và cấu hình vòng đời cho một dòng hoặc nhóm log | `order-api-prod` |
-| **Log event** | Một sự kiện đã thu thập, gồm thời gian và các trường nội dung | Một HTTP request thất bại |
-| **Collector** | Đọc file, container stdout hoặc nguồn khác rồi chuyển log vào SLS | LoongCollector/Logtail hoặc SDK |
-| **Index** | Cấu trúc phục vụ tìm kiếm và phân tích nội dung log | `level` (text), `status_code` (long) |
-| **Search & Analysis** | Giao diện/API tìm kiếm, lọc và phân tích log | `status_code>=500 | SELECT ...` |
-| **Retention** | Khoảng thời gian log được giữ trong Logstore | 30 ngày cho log ứng dụng thông thường |
+| **Project** | Organizational and resource-isolation unit in SLS, tied to a region and permission boundary | `commerce-prod` |
+| **Logstore** | Storage, query, and lifecycle configuration boundary for a log stream or group | `order-api-prod` |
+| **Log event** | A collected event consisting of a timestamp and content fields | A failed HTTP request |
+| **Collector** | Reads files, container stdout, or other sources and ships logs to SLS | LoongCollector/Logtail or SDK |
+| **Index** | Structure supporting search and analytical queries over log content | `level` (text), `status_code` (long) |
+| **Search & Analysis** | UI/API for searching, filtering, and analyzing logs | `status_code>=500 | SELECT ...` |
+| **Retention** | Duration for which logs are kept in the Logstore | 30 days for standard application logs |
 
-Mối quan hệ cơ bản là **một Project chứa nhiều Logstore**. Có thể tách Logstore theo hệ thống, môi trường và mục đích: `order-api-prod`, `payment-api-prod`, `gateway-access-prod`, `audit-prod`. Tách hợp lý giúp đặt retention riêng, giảm nhầm lẫn khi truy vấn và giới hạn quyền của nhóm vận hành.
+The fundamental relationship is **one Project contains multiple Logstores**. You can separate Logstores by system, environment, and purpose: `order-api-prod`, `payment-api-prod`, `gateway-access-prod`, `audit-prod`. Sensible separation lets you assign independent retention, avoid query confusion, and restrict team permissions.
 
-Không nên mặc định tạo một Logstore cho từng pod, từng ngày hay từng request. Logstore **không tự tạo thư mục theo ngày/tháng**; việc phân tích theo thời gian dựa trên timestamp của sự kiện và khoảng thời gian người dùng chọn. Số replica biến động của ACK thường được biểu diễn bằng các trường `pod_name`, `namespace`, `service` trong cùng một Logstore phù hợp.
+Avoid creating a separate Logstore per pod, per day, or per request by default. A Logstore **does not automatically create daily/monthly folders**; time-based analysis relies on event timestamps and the user's selected query window. Dynamic ACK replicas are usually represented via `pod_name`, `namespace`, and `service` fields within the same appropriate Logstore.
 
-### 2.1. Logstore Standard và Query
+### 2.1. Standard and Query Logstores
 
-SLS có những loại Logstore với phạm vi tính năng khác nhau:
+SLS provides Logstore types with different feature scopes:
 
-| Loại | Điểm mạnh | Giới hạn/cân nhắc |
+| Type | Strengths | Limitations / considerations |
 | --- | --- | --- |
-| **Standard** | Tìm kiếm và **phân tích SQL**, dùng cho thống kê, dashboard, cảnh báo và vận hành thời gian thực | Khả năng phân tích/index có cơ chế tính phí tùy billing mode |
-| **Query** | Phù hợp nhu cầu truy xuất theo từ khóa, lưu log và điều tra khi ít cần phân tích | **Không hỗ trợ phân tích SQL** như `SELECT ... GROUP BY ...` |
+| **Standard** | Search and **SQL analysis**, used for statistics, dashboards, alerts, and real-time operations | Indexing/analytics incur charges depending on billing mode |
+| **Query** | Suited for keyword lookup, log storage, and basic investigation with minimal analytics needs | **Does not support SQL analytics** such as `SELECT ... GROUP BY ...` |
 
-Với yêu cầu tính tỷ lệ lỗi và p95 của `order-api`, lựa chọn **Standard Logstore**. Với kho log kiểm toán chỉ cần tìm kiếm từ khóa và có phương án lưu trữ phù hợp, có thể cân nhắc Query sau khi xác nhận tính năng còn đáp ứng yêu cầu kiểm toán. Cấu hình billing, giá và tính năng khả dụng cần đối chiếu với region, chế độ thanh toán hiện hành.
+For calculating `order-api` error rates and p95 latency, choose a **Standard Logstore**. For an audit log store that only requires keyword search and appropriate retention, you may consider Query after confirming it still meets audit requirements. Billing, pricing, and feature availability must be checked against your current region and payment mode.
 
-## 3. Thiết kế log có cấu trúc trước khi tạo index
+## 3. Designing Structured Logs Before Creating Indexes
 
-Index hoạt động tốt khi dữ liệu có tên trường, kiểu dữ liệu và ý nghĩa nhất quán. Log dạng câu văn tự do dễ ghi nhưng khó thống kê. Trong ứng dụng Spring Boot, ưu tiên JSON một dòng cho mỗi sự kiện (JSON Lines), tách trường quan trọng thay vì chỉ viết một `message` dài.
+Indexes work best when data has consistent field names, data types, and semantics. Free-form prose logs are easy to write but hard to aggregate. In Spring Boot applications, prefer single-line JSON per event (JSON Lines), extracting key fields rather than packing everything into one long `message`.
 
-Ví dụ **một log JSON minh họa** từ `order-api`:
+Example of an **illustrative JSON log** from `order-api`:
 
 ```json
 {
@@ -79,135 +79,135 @@ Ví dụ **một log JSON minh họa** từ `order-api`:
 }
 ```
 
-Ví dụ trên là bản đã chuẩn hóa và không chứa dữ liệu cá nhân. Khi thu thập thực tế, Logtail/LoongCollector cần được cấu hình **parse JSON thành các field riêng** hoặc thực hiện bước xử lý tương đương. Nếu collector chỉ đẩy nguyên chuỗi vào `content`, thì `status_code` và `latency_ms` có thể không tồn tại như trường độc lập để tạo field index.
+The example above is normalized and contains no personal data. In real collection, Logtail/LoongCollector must be configured to **parse JSON into separate fields** or perform equivalent processing. If the collector merely pushes the raw string into `content`, `status_code` and `latency_ms` may not exist as standalone fields for field indexing.
 
-| Trường | Kiểu dữ liệu mong muốn | Mục đích |
+| Field | Desired data type | Purpose |
 | --- | --- | --- |
-| `timestamp` | Chuỗi ISO 8601 | Thời gian nghiệp vụ; nhất quán múi giờ UTC hoặc có offset |
-| `level` | text | Tìm `ERROR`, `WARN`, `INFO` |
-| `service`, `environment`, `route` | text | Lọc theo dịch vụ, môi trường, nhóm API |
-| `trace_id`, `request_id` | text | Ghép log trong một request, kết nối với tracing |
-| `status_code` | long | Tìm HTTP lỗi bằng biểu thức số và thống kê |
-| `latency_ms` | double | Tính p95/p99, phát hiện request chậm |
-| `error_type` | text | Nhóm lỗi theo nguyên nhân |
-| `message` | text | Mô tả lỗi để tìm từ khóa khi cần |
+| `timestamp` | ISO 8601 string | Business event time; consistent UTC or explicit offset |
+| `level` | text | Search `ERROR`, `WARN`, `INFO` |
+| `service`, `environment`, `route` | text | Filter by service, environment, API group |
+| `trace_id`, `request_id` | text | Correlate logs within a request, link to tracing |
+| `status_code` | long | Numeric filtering for HTTP errors and aggregation |
+| `latency_ms` | double | Compute p95/p99, detect slow requests |
+| `error_type` | text | Group errors by cause |
+| `message` | text | Error description for keyword searches when needed |
 
-**Không log** access token, mật khẩu, API key, số thẻ, thông tin định danh nhạy cảm hoặc toàn bộ request/response mặc định. Hash, mask hoặc loại bỏ dữ liệu theo yêu cầu nghiệp vụ và pháp lý. `request_id` có thể dùng để ghép log mà không cần ghi thông tin cá nhân.
+**Do not log** access tokens, passwords, API keys, card numbers, sensitive identifiers, or full request/response bodies by default. Hash, mask, or omit fields according to business and regulatory requirements. `request_id` can correlate logs without recording personal data.
 
-Trong Java, có thể sử dụng **MDC (Mapped Diagnostic Context)** hoặc thư viện tracing để đưa `trace_id`/`request_id` vào mọi sự kiện được sinh trong thời gian xử lý request. Chú ý context propagation khi đi qua executor/async task; nếu bỏ qua, log bất đồng bộ có thể mất correlation ID. Cấu hình Logback/Log4j2 cho JSON logging phải phù hợp phiên bản Spring Boot và thư viện của dự án.
+In Java, you can use **MDC (Mapped Diagnostic Context)** or tracing libraries to populate `trace_id`/`request_id` on every event emitted during request handling. Pay attention to context propagation across executors/async tasks; otherwise, async logs can lose correlation IDs. Logback/Log4j2 JSON logging configuration must match your Spring Boot version and project libraries.
 
-### 3.1. Timestamp sự kiện, thời điểm nhận log và múi giờ
+### 3.1. Event Timestamp, Log Ingestion Time, and Timezone
 
-Cần phân biệt `timestamp` do ứng dụng tạo, timestamp SLS dùng cho tìm kiếm theo thời gian (các trường hệ thống như `__time__`) và thời điểm log được hệ thống tiếp nhận. Collector/SDK có thể ánh xạ thời gian sự kiện hoặc dùng thời gian thu thập tùy cấu hình. Nếu máy chủ lệch giờ hoặc collector bị backlog, hai thời điểm khác nhau đáng kể.
+Distinguish the application-generated `timestamp`, the timestamp SLS uses for time-range search (system fields such as `__time__`), and the time SLS ingests the log. Depending on configuration, the collector/SDK may map the event time or use collection time. If host clocks drift or the collector falls behind, those two times can diverge significantly.
 
-Để điều tra chính xác, đồng bộ NTP, giữ timestamp theo UTC hoặc kèm offset, chọn cùng timezone khi đối chiếu dashboard và kiểm tra cách parser gán thời gian cho SLS. **Khoảng thời gian trên trang Query & Analysis phải bao trùm timestamp mà SLS sử dụng**, không nhất thiết trùng thời điểm quan sát dòng log trên console.
+For accurate investigations, synchronize NTP, keep timestamps in UTC or with offsets, use matching timezones across dashboards, and verify how the parser assigns time to SLS. **The time range on the Query & Analysis page must cover the timestamp used by SLS**, which may differ from when you observed the line on the console.
 
-## 4. Tạo Logstore và đưa log từ ứng dụng lên SLS
+## 4. Creating a Logstore and Sending Application Logs to SLS
 
-### 4.1. Quy trình trên Console
+### 4.1. Console Workflow
 
-1. Mở [Simple Log Service Console](https://sls.console.alibabacloud.com/), chọn đúng **region**, mở hoặc tạo **Project** phục vụ hệ thống.
-2. Trong `Log Storage` → `Logstores`, tạo Logstore, ví dụ `order-api-prod`.
-3. Chọn **Standard** để có cả tìm kiếm và phân tích SQL. Chọn billing mode phù hợp (ví dụ pay-by-feature hoặc pay-by-ingested-data theo chế độ hiện có).
-4. Đặt **Data Retention Period** theo chính sách của nhóm, ví dụ 30 ngày; xác nhận shard, auto sharding và các tùy chọn lifecycle/storage tier nếu có.
-5. Lưu và cấu hình nguồn thu thập từ ECS/ACK/nguồn ứng dụng phù hợp. Xác nhận log mới xuất hiện đúng Logstore.
-6. Bật index rồi kiểm tra lại khả năng truy vấn sau khi index được áp dụng.
+1. Open the [Simple Log Service Console](https://sls.console.alibabacloud.com/), select the right **region**, and open or create a **Project** for the system.
+2. Under `Log Storage` → `Logstores`, create a Logstore, e.g. `order-api-prod`.
+3. Select **Standard** to enable both search and SQL analytics. Choose an appropriate billing mode (such as pay-by-feature or pay-by-ingested-data per current offerings).
+4. Set **Data Retention Period** according to team policy, e.g. 30 days; confirm shards, auto sharding, and storage tier/lifecycle options if available.
+5. Save and configure collection from ECS/ACK/application sources. Verify new logs appear in the target Logstore.
+6. Enable indexes, then re-verify query capability after indexing takes effect.
 
-Một số tên menu và cơ chế collector có thể thay đổi theo giao diện/region. Tên Logstore phải duy nhất trong Project; không thể đổi tên trực tiếp sau khi đã tạo. Khi triển khai theo IaC/API, giữ cấu hình Project, Logstore, index và retention trong bản quản lý cấu hình để dễ audit và phục hồi.
+Menu names and collector mechanics may vary by UI/region. Logstore names must be unique within a Project and cannot be renamed directly after creation. When deploying via IaC/API, keep Project, Logstore, index, and retention configurations under version control for easy auditing and recovery.
 
-### 4.2. Thu thập log từ ECS và ACK
+### 4.2. Collecting Logs from ECS and ACK
 
-| Nguồn | Cách tiếp cận | Kiểm chứng quan trọng |
+| Source | Approach | Critical checks |
 | --- | --- | --- |
-| Spring Boot trên ECS ghi file | Cài và cấu hình **LoongCollector/Logtail** đọc file theo đường dẫn, parse JSON, gửi vào Logstore | Collector có thể đọc file, quyền thư mục, log rotation, network |
-| Spring Boot trong ACK ghi stdout | Cấu hình tích hợp SLS/collector cho container logs, gắn thông tin pod/namespace/service | Container được chọn đúng, collector có quyền, không mất log khi pod rotate |
-| Nginx/ALB hoặc dịch vụ Alibaba Cloud khác | Sử dụng phương thức log delivery/tích hợp SLS mà dịch vụ hỗ trợ | Đúng Project/Logstore, định dạng trường và phí delivery |
-| Ứng dụng tự gửi qua SDK/API | Dùng SDK SLS, có batch/buffer/retry hợp lý | Không block luồng request, bảo vệ credential, xử lý giới hạn gửi |
+| Spring Boot on ECS writing files | Install and configure **LoongCollector/Logtail** to tail files, parse JSON, and ship to Logstore | Collector file access, directory permissions, log rotation, network |
+| Spring Boot in ACK writing stdout | Configure SLS/collector integration for container logs with pod/namespace/service metadata | Right containers selected, collector permissions, no log loss on pod rotation |
+| Nginx/ALB or other Alibaba Cloud services | Use service-supported log delivery/SLS integration | Correct Project/Logstore, field schema, and delivery fees |
+| App pushing directly via SDK/API | Use SLS SDK with proper batching/buffering/retries | Do not block request threads, protect credentials, handle rate limits |
 
-Đối với ứng dụng Java container, **ghi stdout có cấu trúc và để collector thu thập** thường giảm coupling giữa logic ứng dụng với hạ tầng log. Tuy nhiên phải đặt chính sách rotate/buffer và theo dõi collector. Trong ECS ghi file, cần cấu hình xử lý đổi tên file/truncate theo cơ chế collector để giảm khả năng mất hoặc đọc trùng bản ghi khi xoay log.
+For containerized Java apps, **writing structured stdout and letting the collector harvest it** reduces coupling between application logic and log infrastructure. Still, configure rotation/buffering and monitor the collector. For ECS file logging, configure collector handling for file renames/truncation to minimize missing or duplicate reads during rotation.
 
-Không suy diễn rằng log đến SLS ngay tức thì: pipeline gồm app → buffer/file → collector → mạng → ingest → index. Chênh lệch giữa thời gian phát sinh và thời gian có thể tìm kiếm là một chỉ số nên giám sát khi hệ thống cần điều tra gần thời gian thực.
+Never assume logs reach SLS instantaneously: the pipeline flows through app → buffer/file → collector → network → ingest → index. The lag between emission and searchability is a metric worth monitoring when near-real-time troubleshooting is needed.
 
-## 5. Index: điều kiện để tìm kiếm và phân tích
+## 5. Indexing: Prerequisite for Search and Analytics
 
-Log được lưu trong Logstore **không đồng nghĩa đã có index dùng được**. SLS sử dụng index để tìm kiếm và phục vụ truy vấn. Hai kiểu quan trọng là **full-text index** và **field index**.
+Logs stored in a Logstore **do not automatically have usable indexes**. SLS relies on indexes to accelerate search and queries. The two primary types are **full-text index** and **field index**.
 
-### 5.1. Full-text index
+### 5.1. Full-Text Index
 
-Full-text index chia nội dung văn bản thành các từ khóa (term) theo delimiter để tìm nhanh như `Timeout`, `ERROR` hoặc `DatabaseTimeoutException`. Một truy vấn chỉ gồm `Timeout` sẽ tìm từ khóa trong các trường văn bản được index theo cấu hình.
+A full-text index tokenizes text into terms using delimiters so you can quickly search for `Timeout`, `ERROR`, or `DatabaseTimeoutException`. A query consisting only of `Timeout` searches across indexed text fields per configuration.
 
-**Đặc điểm và giới hạn:**
+**Characteristics and limitations:**
 
-- Phù hợp tra cứu nhanh khi chưa biết field chứa từ khóa.
-- Không tự biến chuỗi số trong `message` thành một cột số cho SQL; muốn tính p95 hoặc lọc `latency_ms>500`, phải có field index số đúng kiểu.
-- Việc tách từ dựa trên delimiter, case sensitivity và tùy chọn xử lý ngôn ngữ. Nếu delimiter chứa `/`, ví dụ đường dẫn `/api/orders` có thể bị tách thành các token; truy vấn nguyên đường dẫn và truy vấn từ khóa có kết quả khác nhau.
-- Bật full-text trên mọi trường dài có thể tăng kích thước index và chi phí; chỉ bật theo nhu cầu tìm kiếm.
+- Good for quick lookups when you do not know which field holds a keyword.
+- Does not turn numeric strings inside `message` into numeric columns for SQL; to compute p95 or filter `latency_ms>500`, you need a properly typed numeric field index.
+- Tokenization depends on delimiters, case sensitivity, and language settings. If `/` is a delimiter, `/api/orders` may be split into tokens; querying the full path vs. a keyword produces different results.
+- Enabling full-text indexing on every long field increases index size and cost; enable only as needed for search.
 
-### 5.2. Field index
+### 5.2. Field Index
 
-Field index dựa trên tên trường và kiểu dữ liệu. SLS hỗ trợ `text`, `long`, `double` và `JSON` (cấu hình index trên phần tử JSON theo khả năng hỗ trợ).
+A field index is defined by field name and data type. SLS supports `text`, `long`, `double`, and `JSON` (configuring indexes on JSON subfields where supported).
 
-| Field | Kiểu index | Enable Analytics? | Mục đích |
+| Field | Index type | Enable Analytics? | Purpose |
 | --- | --- | --- | --- |
-| `level` | text | Có | `level:ERROR` và `GROUP BY level` |
-| `service` | text | Có | Lọc/đếm theo service |
-| `environment` | text | Có | Tách staging/prod |
-| `route` | text | Có | Nhóm theo endpoint mẫu, hạn chế giá trị ID động |
-| `trace_id` | text | Tùy nhu cầu | Truy vấn chính xác request liên quan; không nhất thiết tổng hợp |
-| `status_code` | long | Có | `status_code>=500`, `GROUP BY status_code` |
-| `latency_ms` | double | Có | `latency_ms>500`, `avg`, `approx_percentile` |
-| `error_type` | text | Có | Thống kê loại lỗi |
-| `message` | text | Tùy nhu cầu | Tìm chuỗi hoặc hiển thị trong báo cáo |
+| `level` | text | Yes | `level:ERROR` and `GROUP BY level` |
+| `service` | text | Yes | Filter/count by service |
+| `environment` | text | Yes | Separate staging/prod |
+| `route` | text | Yes | Group by endpoint template; avoid dynamic IDs |
+| `trace_id` | text | As needed | Exact lookup of related request; aggregation rarely needed |
+| `status_code` | long | Yes | `status_code>=500`, `GROUP BY status_code` |
+| `latency_ms` | double | Yes | `latency_ms>500`, `avg`, `approx_percentile` |
+| `error_type` | text | Yes | Aggregate error categories |
+| `message` | text | As needed | Search strings or display in reports |
 
-**Enable Analytics** phải được bật cho các field dùng trong `SELECT`/`GROUP BY` khi cấu hình field index theo yêu cầu của SLS. Nếu chỉ bật full-text index mà chạy `* | SELECT status_code, count(*) ...`, kết quả có thể không đúng kỳ vọng vì không có trường được lập chỉ mục ở kiểu phù hợp.
+**Enable Analytics** must be turned on for fields used in `SELECT`/`GROUP BY` when configuring field indexes per SLS requirements. If you only enable full-text indexing and run `* | SELECT status_code, count(*) ...`, queries can fail or return unexpected results because the field lacks an analytical index of the proper type.
 
-Một lưu ý quan trọng: khi cả full-text và field index cùng áp dụng cho một trường, **field index có độ ưu tiên cao hơn**. Nếu `latency_ms` được index là `text` thay vì `double`, phép so sánh phạm vi dạng số có thể không hoạt động như dự định. Khi đổi kiểu từ text sang số, cần xác nhận reindex dữ liệu cũ theo hướng dẫn dịch vụ.
+Important note: when both full-text and field indexes apply to a field, **the field index takes precedence**. If `latency_ms` is indexed as `text` instead of `double`, numeric range comparisons will not behave as intended. When changing a type from text to numeric, check service docs on reindexing historical data.
 
-### 5.3. Bật index và phạm vi hiệu lực
+### 5.3. Enabling Indexes and Effective Scope
 
-Trong Logstore chọn `Query & Analysis` → `Enable Index`, bật full-text nếu muốn tìm từ khóa, và tạo field index cho các field có nhu cầu lọc/phân tích. Có thể dùng tùy chọn tự sinh field index từ log mẫu làm bước khởi tạo, sau đó **rà lại kiểu dữ liệu**, nhất là trường số và timestamp.
+In the Logstore, go to `Query & Analysis` → `Enable Index`, enable full-text if keyword search is desired, and define field indexes for fields requiring filtering/analytics. You can use auto-generation from a sample log to bootstrap, then **review every data type**, especially numeric and timestamp fields.
 
-> **Điểm dễ bỏ sót:** Index mới hoặc index vừa sửa thường có độ trễ áp dụng khoảng một phút và **chỉ lập chỉ mục cho log mới tiếp nhận**. Muốn dữ liệu lịch sử được tìm kiếm theo index mới, cần dùng quy trình **reindex** được SLS hỗ trợ. Thay đổi index hôm nay không đồng nghĩa mọi log 20 ngày trước tự có trường mới để truy vấn.
+> **Easy-to-miss detail:** A newly created or modified index typically takes about a minute to apply and **only indexes newly ingested logs**. To search historical data under the new index, use the SLS-supported **reindex** workflow. Changing an index today does not automatically make logs from 20 days ago queryable by the new field.
 
-Với Logstore do dịch vụ Alibaba Cloud khác quản lý, các index mặc định có thể được dùng bởi dashboard/alert sẵn có. Thao tác xóa hoặc đổi index của Logstore chuyên dụng có thể làm hỏng dashboard/alert hiện hữu; cần kiểm tra trách nhiệm quản lý trước khi thay.
+For Logstores managed by other Alibaba Cloud services, default indexes may power built-in dashboards/alerts. Deleting or modifying indexes on a service-managed Logstore can break existing dashboards/alerts; verify ownership before making changes.
 
-## 6. Cú pháp truy vấn SLS: Search và SQL Analysis
+## 6. SLS Query Syntax: Search and SQL Analysis
 
-Trên trang `Query & Analysis`, trước tiên chọn **time range** (ví dụ `Last 15 Minutes`) và Logstore. SLS hỗ trợ hai phần cú pháp phân tách bằng dấu `|`:
+On the `Query & Analysis` page, first choose the **time range** (e.g. `Last 15 Minutes`) and Logstore. SLS supports two clauses separated by `|`:
 
 ```text
 <search expression> | <SQL analytic statement>
 ```
 
-Phần **Search** lọc log nhờ index. Phần **SQL** tổng hợp dữ liệu sau bước tìm kiếm và cần Standard Logstore cùng field index thích hợp. Nếu chỉ tìm log, không cần dấu `|` và SQL. Dấu `*` nghĩa là không áp điều kiện tìm kiếm, vẫn chịu giới hạn time range đang chọn.
+The **Search** part filters logs using indexes. The **SQL** part aggregates matched data and requires a Standard Logstore with appropriate field indexes. If you only want to browse logs, omit `|` and SQL. `*` means no search filter is applied, still bounded by the selected time range.
 
-### 6.1. Truy vấn tìm kiếm cơ bản
+### 6.1. Basic Search Queries
 
-Giả sử đã có các field index nêu trên:
+Assuming the field indexes listed above are configured:
 
 ```text
-# Mọi log thuộc time range đã chọn
+# All logs within the selected time range
 *
 
-# Tìm log có từ khóa Timeout (cần full-text index thích hợp)
+# Search logs containing the keyword Timeout (requires suitable full-text index)
 Timeout
 
-# Tìm log cấp ERROR của một dịch vụ
+# Find ERROR-level logs for a service
 level:ERROR and service:order-api
 
-# Tra một request theo trace ID (index text, giá trị nguyên vẹn)
+# Look up a request by trace ID (text index, exact value)
 trace_id:8eaf6b7d209b49d68f8f327be234891b
 
-# Request có HTTP status 5xx (field index long)
+# Requests with HTTP status 5xx (long field index)
 status_code>=500 and status_code<600
 
-# Request mất hơn 500 ms, ở production (field index double/text)
+# Requests slower than 500 ms in production (double/text field indexes)
 latency_ms>500 and environment:prod
 ```
 
-Các dòng bắt đầu bằng `#` trong ví dụ chỉ là **chú thích tài liệu**, không phải cú pháp bắt buộc được dán vào ô truy vấn SLS. Hãy chạy từng dòng không chú thích riêng biệt. Nếu trường hoặc giá trị chứa ký tự đặc biệt (dấu cách, dấu gạch ngang, dấu hai chấm...), cách trích dẫn và delimiter có thể ảnh hưởng kết quả; tham khảo cú pháp field search của SLS và thử trên dữ liệu mẫu trước khi dùng trong alert.
+Lines starting with `#` in the examples are **documentation comments**, not syntax to paste into the SLS query box. Run each uncommented line separately. If field names or values contain special characters (spaces, hyphens, colons, etc.), quoting and delimiters can affect results; consult SLS field search syntax and test on sample data before using in alerts.
 
-### 6.2. Thống kê log theo level
+### 6.2. Counting Logs by Level
 
 ```sql
 * | SELECT level, COUNT(*) AS total
@@ -216,11 +216,11 @@ Các dòng bắt đầu bằng `#` trong ví dụ chỉ là **chú thích tài l
     LIMIT 20
 ```
 
-Query trả về tổng số log từng level trong time range của Logstore. Lưu ý `COUNT(*)` đếm **bản ghi log**, không phải request HTTP nếu ứng dụng ghi nhiều dòng cho một request. Để xác định tỷ lệ lỗi HTTP, cần dữ liệu **mỗi request một bản ghi** hoặc thiết kế phép đếm distinct request phù hợp.
+This query returns log counts per level within the Logstore's selected time range. Note that `COUNT(*)` counts **log records**, not HTTP requests if an app logs multiple lines per request. To compute HTTP error rates, emit **one summary event per request** or design an appropriate distinct-request count.
 
-### 6.3. Tỷ lệ HTTP 5xx theo phút
+### 6.3. HTTP 5xx Rate per Minute
 
-Giả sử `order-api` ghi một event tóm tắt cho mỗi request với `status_code` là kiểu `long`. SQL phân nhóm theo thời điểm SLS của log:
+Assume `order-api` writes one summary event per request with `status_code` indexed as `long`. SQL grouping by the SLS log timestamp:
 
 ```sql
 service:order-api and environment:prod |
@@ -237,9 +237,9 @@ ORDER BY minute ASC
 LIMIT 1000
 ```
 
-Giá trị `error_rate_pct` là phần trăm HTTP 5xx trong số event request tóm tắt được index trong time range. Các response HTTP 4xx thường cần phân tích riêng theo nghiệp vụ; một HTTP 400 do validation không nhất thiết phản ánh lỗi server. Khi hệ thống có retry, cần phân biệt số HTTP attempt và số giao dịch nghiệp vụ thành công.
+`error_rate_pct` represents the percentage of HTTP 5xx responses among indexed request summary events in the time range. HTTP 4xx responses usually require separate business analysis; an HTTP 400 from client validation does not necessarily indicate a server error. When retries exist, distinguish HTTP attempts from successful business transactions.
 
-### 6.4. Tính p95/p99 độ trễ và tìm endpoint chậm
+### 6.4. Computing p95/p99 Latency and Finding Slow Endpoints
 
 ```sql
 service:order-api and environment:prod |
@@ -255,9 +255,9 @@ ORDER BY p95_ms DESC
 LIMIT 20
 ```
 
-`APPROX_PERCENTILE` cho kết quả **xấp xỉ** percentile, phù hợp cho khối lượng log lớn. Điều kiện `HAVING COUNT(*) >= 20` chỉ minh họa cách tránh diễn giải phân vị từ nhóm quá ít mẫu, chưa đủ để tạo một chính sách thống kê chung. Trước khi kết luận API chậm, cần đối chiếu định nghĩa `latency_ms`: thời gian xử lý ứng dụng, thời gian đầu cuối gateway hay một thời điểm khác. Cần dùng cùng một đơn vị (ms) giữa các log.
+`APPROX_PERCENTILE` computes an **approximate** percentile, suited for high log volumes. `HAVING COUNT(*) >= 20` merely illustrates avoiding percentile interpretation on tiny sample sizes; it is not a universal statistical policy. Before declaring an API slow, verify what `latency_ms` measures: application handler time, gateway end-to-end time, or another boundary. Ensure consistent units (ms) across logs.
 
-### 6.5. Tìm loại lỗi phổ biến nhất
+### 6.5. Finding the Most Common Error Types
 
 ```sql
 level:ERROR and service:order-api |
@@ -269,160 +269,160 @@ ORDER BY errors DESC
 LIMIT 10
 ```
 
-Sau khi thấy `DatabaseTimeoutException` tăng, tìm `trace_id` tương ứng và đối chiếu truy vết phân tán, metric pool connection, RDS và log hệ thống. Truy vấn log giúp **xác định sự kiện và tương quan**, nhưng không tự chứng minh nguyên nhân; cần so sánh theo thời gian với các chỉ số khác.
+After noticing a spike in `DatabaseTimeoutException`, look up matching `trace_id` values and cross-check distributed traces, connection pool metrics, RDS metrics, and system logs. Log queries help **identify events and correlations**, not prove root cause on their own; compare timelines across other signals.
 
-### 6.6. Truy vấn SQL với điều kiện thời gian
+### 6.6. SQL Queries with Time Conditions
 
-Thông thường người dùng giới hạn thời gian bằng bộ chọn `Last 15 Minutes` trên console. Trong SQL có thể tiếp tục lọc bằng `__time__` khi cần:
+Normally, users constrain time via the console selector such as `Last 15 Minutes`. Inside SQL, you can filter further using `__time__` if needed:
 
 ```sql
 * | SELECT COUNT(*) AS request_events
     WHERE __time__ >= to_unixtime(current_timestamp) - 900
 ```
 
-Tuy nhiên, **điều kiện SQL không thể đưa các log ngoài time range của request/console hoặc ngoài retention quay lại**. Ví dụ muốn tìm dữ liệu 7 ngày trước thì trước hết phải chọn cửa sổ tìm kiếm bao phủ 7 ngày trước. Cẩn thận múi giờ và việc timestamp của event được collector gán như thế nào.
+However, **SQL conditions cannot bring back logs outside the request/console time range or outside retention**. For example, to query data from 7 days ago, the search window itself must first span 7 days back. Watch timezones and how the collector assigns event timestamps.
 
-### 6.7. Khi kết quả khác kỳ vọng
+### 6.7. When Results Differ from Expectations
 
-| Triệu chứng | Khả năng thường gặp | Bước kiểm tra |
+| Symptom | Common possibilities | Checks |
 | --- | --- | --- |
-| Log thô thấy trên nguồn nhưng không thấy trong SLS | Collector chưa đẩy, sai region/Project/Logstore hoặc parser lỗi | Kiểm tra trạng thái collector, logs, quyền, mạng và đường dẫn |
-| Log đến SLS nhưng tìm `ERROR` không ra | Full-text chưa bật, delimiter/case khác hoặc index chưa áp dụng | Xem Index Attributes, thử log mới, kiểm tra `level` index |
-| `status_code>=500` không trả kết quả | `status_code` chưa được parse hoặc index sai kiểu (text) | Xem log content, schema và field index `long` |
-| Query SQL không chạy | Dùng Query Logstore hoặc thiếu field index/Enable Analytics | Xác minh loại Logstore và cấu hình index |
-| SQL chỉ có số liệu từ gần đây | Index mới áp dụng cho log mới | Reindex dữ liệu lịch sử nếu cần và được hỗ trợ |
-| Không tìm được log cũ | Hết retention, sai time range hoặc event timestamp lệch | Xem TTL, thời gian event, số liệu ingest và lịch sử đổi retention |
-| Thống kê lỗi bất thường | Log nhiều dòng/request hoặc ghi thiếu request success | Kiểm chứng mô hình event, sampling và số request từ gateway |
+| Raw logs visible at source but missing in SLS | Collector not shipping, wrong region/Project/Logstore, or parser failure | Check collector status, logs, permissions, network, and paths |
+| Logs arrive in SLS but searching `ERROR` returns nothing | Full-text disabled, delimiter/case mismatch, or index not yet active | Check Index Attributes, emit a new log, verify `level` index |
+| `status_code>=500` returns no results | `status_code` not parsed or indexed as wrong type (text) | Inspect log content, schema, and `long` field index |
+| SQL query fails to run | Using Query Logstore or missing field index/Enable Analytics | Verify Logstore type and index settings |
+| SQL shows metrics only from recent minutes | New index applies only to newly ingested logs | Reindex historical data if needed and supported |
+| Cannot find older logs | Retention expired, wrong time range, or skewed event timestamp | Check TTL, event times, ingest metrics, and retention change history |
+| Abnormal error statistics | Multiple log lines per request or missing success logs | Verify event model, sampling, and gateway request counts |
 
-## 7. Retention: log được giữ trong bao lâu?
+## 7. Retention: How Long Are Logs Kept?
 
-**Retention của Logstore** quyết định khoảng thời gian dữ liệu tồn tại trước khi được hệ thống xử lý hết hạn. Đây là một thiết lập **lifecycle của dữ liệu**, khác với việc chọn `Last 15 Minutes`, `Last 24 Hours` hay khung thời gian tùy ý trên trang tìm kiếm.
+**Logstore retention** governs how long data exists before expiration processing removes it. It is a **data lifecycle** setting, distinct from picking `Last 15 Minutes`, `Last 24 Hours`, or a custom range on the search page.
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Property | Example | Meaning |
 | --- | --- | --- |
-| Data Retention Period | 30 ngày | Log được giữ tối đa theo chính sách vòng đời hiện có |
-| Time range ở trang Search | 15 phút | Chỉ lọc log để hiển thị/phân tích trong khoảng này |
-| Index visibility | Sau khi lập chỉ mục | Quy định bản ghi/trường nào có thể tìm được qua index |
-| Storage tier | Hot / Infrequent Access / Archive nếu bật | Quyết định lớp lưu trữ, đặc tính truy cập và chi phí |
-| Export/Archive ngoài Logstore | OSS hoặc đích hỗ trợ | Một bản dữ liệu riêng với lifecycle và chính sách khôi phục riêng |
+| Data Retention Period | 30 days | Maximum time logs are retained under current lifecycle policy |
+| Search page time range | 15 minutes | Filters logs displayed/analyzed within this window only |
+| Index visibility | Post-indexing | Determines which records/fields are searchable via index |
+| Storage tier | Hot / Infrequent Access / Archive if enabled | Determines storage class, access behavior, and cost |
+| External export/archive | OSS or supported destinations | Separate copy with its own lifecycle and restore policy |
 
-Theo tài liệu quản lý Logstore, thời hạn theo số ngày thường trong khoảng **1–3650 ngày**; một số giao diện/API có tùy chọn **Permanent Storage**, và tài liệu CLI cũng mô tả `3650` là giá trị quy ước cho lưu vĩnh viễn. Giá trị mặc định khi tạo Logstore là **30 ngày** trong luồng tạo cơ bản. Với yêu cầu lưu lâu dài, hãy chọn đúng tùy chọn mà loại Logstore và API hiện tại hỗ trợ, rồi **xác nhận lại trong thuộc tính Logstore** thay vì chỉ suy luận từ một con số.
+Per Logstore management docs, day-based retention typically ranges from **1–3650 days**; some UIs/APIs offer **Permanent Storage**, and CLI docs also note `3650` as the convention for permanent retention. The default when creating a Logstore in the basic flow is **30 days**. For long-term retention, choose the exact option supported by your Logstore type and API, then **re-verify in Logstore attributes** rather than guessing from a single number.
 
-### 7.1. Cách cấu hình retention
+### 7.1. Configuring Retention
 
-1. Vào `Project` → `Log Storage` → `Logstores`.
-2. Chọn Logstore cần đổi, mở **Modify/Logstore Attributes**.
-3. Thay `Data Retention Period` hoặc tùy chọn lưu vĩnh viễn theo chính sách đã phê duyệt.
-4. Lưu, mở lại thuộc tính để xác nhận giá trị đã áp dụng.
-5. Ghi lại ai đổi, vì sao đổi và thời điểm đổi; kiểm tra dashboard/alert và yêu cầu kiểm toán liên quan.
+1. Go to `Project` → `Log Storage` → `Logstores`.
+2. Select the target Logstore and open **Modify/Logstore Attributes**.
+3. Update `Data Retention Period` or permanent storage per approved policy.
+4. Save and reopen attributes to confirm the applied value.
+5. Document who changed it, why, and when; verify related dashboards/alerts and audit requirements.
 
-**Rủi ro quan trọng:** SLS không cung cấp thao tác tùy ý xóa từng bản ghi log theo cách xóa từng hàng database; hệ thống xóa dữ liệu hết hạn theo retention. **Giảm retention có thể khiến log cũ vượt ngưỡng mới bị xóa trong khoảng thời gian ngắn (tài liệu hướng dẫn nêu trong vòng một giờ)**. Dữ liệu đã bị xóa không thể khôi phục chỉ bằng tăng retention sau đó. Việc xóa cả Logstore cũng làm mất dữ liệu trong Logstore và không thể hoàn tác. Vì thế nên kiểm tra yêu cầu pháp lý, audit, incident response và phương án lưu bản sao trước khi giảm TTL hoặc xóa Logstore.
+**Critical risk:** SLS does not offer arbitrary row-by-row log deletion like a database; it purges expired data according to retention. **Reducing retention can cause older logs beyond the new threshold to be deleted within a short time (documentation states within one hour)**. Deleted data cannot be recovered by increasing retention afterward. Deleting an entire Logstore also irreversibly destroys its logs. Always verify legal, audit, incident-response, and backup requirements before shortening TTL or deleting a Logstore.
 
-### 7.2. Chọn TTL theo nhu cầu thay vì dùng một giá trị cho tất cả
+### 7.2. Choosing TTL by Need Instead of One Value for All
 
-| Dòng log | TTL minh họa | Lý do cần tự điều chỉnh |
+| Log stream | Illustrative TTL | Reason to customize |
 | --- | --- | --- |
-| Debug trong môi trường phát triển | 3–7 ngày | Khối lượng lớn, giá trị điều tra ngắn hạn |
-| Access/application logs production | 14–30 ngày | Điều tra sự cố gần thời điểm phát sinh và theo dõi xu hướng |
-| Security/audit logs | 90–365 ngày hoặc lâu hơn | Có thể cần truy vết dài hạn, theo chính sách tổ chức và quy định áp dụng |
-| Log phục vụ sự cố đặc biệt | Theo kế hoạch lưu chứng cứ | Bảo đảm yêu cầu bảo toàn tính toàn vẹn và quyền truy cập |
+| Development debug | 3–7 days | High volume, short-lived diagnostic value |
+| Production access/application logs | 14–30 days | Recent incident investigation and trend tracking |
+| Security/audit logs | 90–365 days or longer | May require long-term traceability per organizational policy and regulations |
+| Special incident logs | Per evidence-preservation plan | Ensure integrity preservation and controlled access |
 
-Các giá trị chỉ là **ví dụ lập kế hoạch**, không phải chuẩn tuân thủ pháp lý của Alibaba Cloud. Thời hạn hợp lý phụ thuộc độ nhạy dữ liệu, tần suất điều tra, nghĩa vụ kiểm toán và ngân sách; tránh lưu dài hơn nhu cầu nếu log chứa thông tin nhạy cảm.
+These values are **planning examples**, not Alibaba Cloud legal compliance standards. Appropriate retention depends on data sensitivity, investigation frequency, audit obligations, and budget; avoid retaining logs longer than necessary if they contain sensitive information.
 
-### 7.3. Intelligent tiering và lưu trữ dài hạn
+### 7.3. Intelligent Tiering and Long-Term Storage
 
-SLS hỗ trợ các lớp dữ liệu như **Hot**, **Infrequent Access (IA)** và **Archive** ở những cấu hình phù hợp. Dữ liệu mới thường được truy vấn nhiều, trong khi log cũ dùng điều tra hoặc audit ít hơn. Phân tầng giúp giảm chi phí lưu dài hạn nhưng phải kiểm tra đặc tính truy vấn, độ trễ và cách tính phí của từng tier.
+SLS supports storage classes such as **Hot**, **Infrequent Access (IA)**, and **Archive** in compatible configurations. Fresh data is queried frequently, whereas older logs are used less often for investigations or audits. Tiering lowers long-term storage cost, though you must check query characteristics, retrieval latency, and pricing per tier.
 
 ```mermaid
 flowchart LR
-    A[Log mới đến] --> B[Hot storage: truy vấn thường xuyên]
-    B -->|Qua mốc hot TTL| C[IA: ít truy vấn hơn]
-    C -->|Theo lifecycle| D[Archive: lưu dài hạn]
-    D -->|Hết total retention| E[Hết hạn / bị xóa]
+    A[New logs arrive] --> B[Hot storage: frequent queries]
+    B -->|Past hot TTL| C[IA: less frequent queries]
+    C -->|Per lifecycle| D[Archive: long-term storage]
+    D -->|Total retention expires| E[Expired / deleted]
 ```
 
-Trong thiết kế nhiều tier, **tổng retention vẫn là giới hạn vòng đời**. Chuyển từ Hot sang IA/Archive không làm dữ liệu tồn tại vĩnh viễn nếu TTL tổng vẫn giới hạn. Khi cần bảo quản độc lập ngoài SLS, có thể thiết kế chuyển dữ liệu sang OSS bằng tính năng shipping/export được hỗ trợ; bản sao có lifecycle, quyền và chi phí riêng. Không đồng nhất việc lưu trên OSS với khả năng truy vấn tức thì bằng index của Logstore.
+In a multi-tier design, **total retention remains the lifecycle ceiling**. Moving from Hot to IA/Archive does not keep data forever if total TTL is finite. When independent preservation outside SLS is required, ship data to OSS using supported shipping/export features; the copy carries its own lifecycle, permissions, and cost. Do not equate OSS archival with instant Logstore index querying.
 
-## 8. Chi phí: ingestion, index, storage và truy vấn
+## 8. Cost: Ingestion, Indexing, Storage, and Queries
 
-Chi phí SLS chịu ảnh hưởng từ loại Logstore, billing mode, lượng dữ liệu đầu vào, trường được index, dung lượng lưu và các thao tác/truy vấn/tính năng bổ sung. Hai cách tính thường gặp:
+SLS costs depend on Logstore type, billing mode, ingested volume, indexed fields, stored volume, and queries/operations/add-on features. Two common models:
 
-- **Pay-by-feature:** các hạng mục như lưu trữ, index, đọc/ghi, data transformation và các tính năng liên quan có thể được tính riêng theo mức sử dụng.
-- **Pay-by-ingested-data:** tập trung tính phí theo lượng dữ liệu thô thu nạp, có phạm vi tính năng và thời gian lưu bao gồm trong gói theo chính sách hiện hành; cần kiểm tra phí vượt thời hạn và các dịch vụ bên ngoài.
+- **Pay-by-feature:** components such as storage, indexing, read/write, data transformation, and related features are billed individually by usage.
+- **Pay-by-ingested-data:** primarily billed by raw ingested data volume, bundling selected features and baseline retention per current policy; verify overage fees for extended retention and external services.
 
-Không được kết luận `retention 30 ngày = miễn phí` trong mọi billing mode. Chương trình free quota, giá theo region và thông số chính xác có thể thay đổi. Kiểm tra **billing documentation/price calculator hiện hành** và chi phí OSS, network, collector, dashboard hoặc sản phẩm liên quan trước khi triển khai.
+Never assume `30-day retention = free` across all billing modes. Free quotas, regional rates, and exact terms can change. Review the **current billing documentation/price calculator** plus OSS, network, collector, dashboard, or related service costs before rollout.
 
-### Ví dụ ước lượng dung lượng lưu
+### Storage Volume Estimation Example
 
-Giả sử toàn bộ ứng dụng tạo trung bình `10 GB log/ngày`, retention là `30 ngày`, không tính compression, index hay lớp lưu trữ khác:
+Assume the entire application generates an average of `10 GB logs/day`, retention is `30 days`, excluding compression, indexes, or other tiers:
 
 \[
-\text{Dung lượng log thô xấp xỉ} = 10\ \text{GB/ngày} \times 30\ \text{ngày} = 300\ \text{GB}
+\text{Approximate raw log volume} = 10\ \text{GB/day} \times 30\ \text{days} = 300\ \text{GB}
 \]
 
-Đây là ước lượng thô của **dữ liệu log**, không phải hóa đơn hay chính xác bytes được tính phí; index có thể tiêu thụ dung lượng và phí bổ sung, dữ liệu nén có hệ số khác và retention theo tier có đơn giá khác. Tính cả peak traffic, số replica và mức logging trong mùa cao điểm.
+This is a rough **raw log data** estimate, not an invoice or exact billable byte count; indexes consume additional space/fees, compression alters stored size, and storage tiers have different rates. Factor in peak traffic, replica counts, and logging levels during high seasons.
 
-Biện pháp kiểm soát:
+Cost-control measures:
 
-1. **Giảm log rác tại nguồn:** hạn chế log cùng một lỗi nhiều lần hoặc log payload nguyên vẹn; phân cấp `DEBUG/INFO/WARN/ERROR` hợp lý.
-2. **Thiết kế field index có chủ đích:** bật Analytics ở những field thực sự cần truy vấn/aggregate, đo chi phí trước khi index mọi JSON field.
-3. **Tách nhu cầu lưu trữ:** access log có TTL ngắn, audit log có TTL dài; chọn loại Logstore và storage tier tương ứng.
-4. **Theo dõi khối lượng ingestion, dung lượng và billing:** đặt dashboard, cảnh báo tăng đột biến và owner chịu trách nhiệm cho từng Logstore.
-5. **Kiểm tra giá truy vấn/ship:** trước khi chạy SQL quét khối lượng lớn hoặc shipping dữ liệu dài hạn.
+1. **Cut noise at the source:** avoid logging the same failure repeatedly or dumping full payloads; apply `DEBUG/INFO/WARN/ERROR` sensibly.
+2. **Design field indexes deliberately:** enable Analytics only on fields actually queried/aggregated; measure cost before indexing every JSON field.
+3. **Separate storage tiers/lifecycles:** give access logs shorter TTLs and audit logs longer TTLs; pick appropriate Logstore types and storage tiers.
+4. **Track ingestion volume, storage, and billing:** set up dashboards, spike alerts, and an accountable owner per Logstore.
+5. **Check query/shipping pricing:** before running large-scan SQL queries or long-term data shipping.
 
-## 9. Bảo mật, quyền truy cập và quản trị log
+## 9. Security, Access Control, and Log Governance
 
-Log thường chứa thông tin vận hành quý giá và có thể vô tình chứa thông tin nhạy cảm. SLS cần được quản trị như một hệ thống dữ liệu quan trọng.
+Logs often hold valuable operational data and can inadvertently capture sensitive data. SLS must be governed as a critical data store.
 
-| Rủi ro | Cách giảm thiểu |
+| Risk | Mitigation |
 | --- | --- |
-| Lộ log production cho người không có nhiệm vụ | RAM policy theo Project/Logstore và quyền đọc/ghi; phân tách tài khoản thu thập với người truy vấn |
-| Ghi secret/PII vào log | Mask/redact tại nguồn, tránh log request body và header nhạy cảm, kiểm tra thư viện logging |
-| App/collector dùng AccessKey cố định quá lâu | Ưu tiên role/temporary credential khi kiến trúc cho phép, xoay và giám sát credential |
-| Đổi retention/xóa dữ liệu không kiểm soát | Hạn chế quyền quản trị, quy trình duyệt, audit thay đổi cấu hình và chính sách giữ chứng cứ |
-| Truyền log qua mạng không bảo vệ | TLS/đường truy cập nội bộ theo hỗ trợ dịch vụ và thiết kế mạng |
-| Dữ liệu dùng cho audit bị sửa nguồn hoặc mất | Quy trình ghi log nhất quán, kiểm tra ingestion gap, phân quyền bất biến theo khả năng và bản sao cần thiết |
+| Exposing production logs to unauthorized users | Project/Logstore-scoped RAM policies for read/write; separate collector identities from human queriers |
+| Logging secrets/PII | Mask/redact at source, avoid logging request bodies and sensitive headers, audit logging libraries |
+| Long-lived static AccessKeys on apps/collectors | Prefer roles/temporary credentials where supported; rotate and monitor credentials |
+| Uncontrolled retention changes or deletions | Restrict admin rights, require approval workflows, audit config changes, enforce evidence holds |
+| Unencrypted log transit | Enforce TLS/internal network paths per service support and network design |
+| Tampering or loss of audit data | Consistent logging pipelines, ingestion gap checks, immutable permissions where supported, and required backups |
 
-Để phân quyền, không nhất thiết cấp `AliyunLogFullAccess` cho mọi developer; đọc/điều tra chỉ cần tập hành động phù hợp, và collector chỉ cần quyền ghi vào đích đã định. Cấu hình quyền cụ thể phụ thuộc SDK/agent, RAM role, Project/Logstore và chức năng đang dùng; kiểm thử với tài khoản ít quyền trước khi đưa vào production.
+For access control, avoid granting `AliyunLogFullAccess` to every developer; readers/investigators only need query permissions, and collectors only need write access to designated targets. Exact policies depend on SDK/agent, RAM roles, Project/Logstore, and active features; test with least-privilege accounts before production.
 
-## 10. Bài thực hành: quan sát lỗi từ một ứng dụng Spring Boot
+## 10. Hands-On Lab: Observing Errors from a Spring Boot App
 
-**Đề bài:** tạo Logstore cho `order-api`, gửi log JSON và trả lời câu hỏi “trong 15 phút vừa qua có bao nhiêu request HTTP 5xx, endpoint nào có p95 cao nhất và một request lỗi cụ thể đã làm gì?”.
+**Scenario:** create a Logstore for `order-api`, ship JSON logs, and answer: "How many HTTP 5xx requests occurred in the last 15 minutes, which endpoint has the highest p95, and what did a specific failing request do?"
 
-### Bước 1 — Chuẩn bị nguồn và Logstore
+### Step 1 — Prepare the Source and Logstore
 
-- Chọn Project trong region của môi trường thử nghiệm; ghi nhận tên và owner.
-- Tạo Standard Logstore `order-api-lab` với TTL 7 ngày (chỉ dùng cho bài lab này).
-- Thiết lập collector cho ứng dụng Spring Boot ECS hoặc ACK, parse JSON thành các field.
-- Sinh log thử với ít nhất vài chục request thành công và một số request trả lỗi có kiểm soát. Không dùng dữ liệu người dùng thật.
+- Select a Project in your test environment's region; record its name and owner.
+- Create a Standard Logstore `order-api-lab` with a 7-day TTL (for this lab only).
+- Set up a collector for your ECS or ACK Spring Boot app to parse JSON into fields.
+- Generate test logs with at least a few dozen successful requests and several controlled failing requests. Never use real user data.
 
-### Bước 2 — Cấu hình index
+### Step 2 — Configure Indexes
 
-Bật full-text nếu muốn tìm `Timeout`, rồi cấu hình field index:
+Enable full-text if you want to search `Timeout`, then configure field indexes:
 
 ```text
 level        text    analytics=on
 service      text    analytics=on
 environment  text    analytics=on
-trace_id     text    analytics=off (chỉ cần tìm kiếm)
+trace_id     text    analytics=off (search only)
 route        text    analytics=on
 status_code  long    analytics=on
 latency_ms   double  analytics=on
 error_type   text    analytics=on
 ```
 
-Chờ index áp dụng và **phát log thử mới** sau khi bật index. Dùng truy vấn `service:order-api` để xác nhận. Nếu không thấy log cũ, không vội kết luận collector mất dữ liệu; cần kiểm tra tác động của index mới và khả năng reindex.
+Wait for the index to take effect and **emit new test logs** afterward. Verify using `service:order-api`. If older logs do not appear, do not jump to blaming the collector for data loss; check the effect of the new index and reindexing options.
 
-### Bước 3 — Viết ba truy vấn
+### Step 3 — Write Three Queries
 
-1. **Đếm các request HTTP 5xx**:
+1. **Count HTTP 5xx requests:**
 
    ```sql
    service:order-api and status_code>=500 |
    SELECT COUNT(*) AS errors_5xx
    ```
 
-2. **Tìm endpoint p95 cao nhất**:
+2. **Find the endpoint with the highest p95:**
 
    ```sql
    service:order-api |
@@ -433,68 +433,68 @@ Chờ index áp dụng và **phát log thử mới** sau khi bật index. Dùng 
    LIMIT 10
    ```
 
-3. **Tìm một trace cụ thể** bằng `trace_id:<id>` (thay `<id>` bằng giá trị thật không có dấu ngoặc), đọc các event liên quan, tìm `error_type` và đối chiếu log/traces của dependency nếu có.
+3. **Look up a specific trace** via `trace_id:<id>` (replace `<id>` with a real value without angle brackets), read related events, check `error_type`, and cross-reference dependency logs/traces if available.
 
-### Bước 4 — Thử thay đổi time range và retention một cách an toàn
+### Step 4 — Safely Test Time Range and Retention Changes
 
-- Trên console, chuyển time range từ `Last 15 Minutes` sang `Last 1 Hour` để thấy khác biệt số bản ghi được **lọc**; retention Logstore **không đổi**.
-- Đọc và ghi lại cấu hình TTL hiện tại. Trong lab riêng không chứa dữ liệu cần giữ, có thể khảo sát giao diện điều chỉnh TTL nhưng **không giảm TTL của Logstore production**.
-- Mô tả điều gì sẽ xảy ra với log cũ nếu TTL chuyển từ 30 ngày xuống 7 ngày, và vì sao không thể khôi phục log đã hết hạn bằng cách nâng TTL trở lại.
+- In the console, switch the time range from `Last 15 Minutes` to `Last 1 Hour` to see how **filtering** changes while Logstore retention **stays unchanged**.
+- Inspect and record the current TTL setting. In an isolated lab without data that needs keeping, examine the TTL adjustment UI, but **never shorten the TTL of a production Logstore**.
+- Explain what happens to older logs if TTL changes from 30 days to 7 days, and why expired logs cannot be restored by raising TTL afterward.
 
-### Bước 5 — Tạo báo cáo và dọn tài nguyên lab
+### Step 5 — Write the Report and Clean Up Lab Resources
 
-Biên bản nên có:
+Your report should include:
 
 ```text
 Project/Region:                  <...>
 Logstore/Type:                  order-api-lab / Standard
 Collector/Source:               ECS/ACK + LoongCollector/Logtail
 Retention/Storage tier:         7 days / <tier>
-Schema và index:                <fields, types, analytics>
-Time range truy vấn:            <từ ... đến ...; múi giờ ...>
-Request 5xx:                   <số thực đo>
-Top endpoint p95:               <route và latency thực đo>
-Trace ID đã điều tra:           <id hoặc bản đã ẩn nếu nhạy cảm>
-Thời gian từ phát sinh đến tìm được log: <ước tính hoặc số đo>
-Chi phí và các tài nguyên lab:  <logstore, collector, storage, ...>
-Hướng xử lý / bài học rút ra:    <...>
+Schema and index:               <fields, types, analytics>
+Query time range:               <from ... to ...; timezone ...>
+5xx requests:                   <measured count>
+Top p95 endpoint:               <route and measured latency>
+Investigated Trace ID:          <id or redacted if sensitive>
+Emission-to-search latency:     <estimate or measurement>
+Lab costs and resources:        <logstore, collector, storage, ...>
+Remediation / lessons learned:  <...>
 ```
 
-Khi không còn cần dùng lab, xác nhận không có yêu cầu giữ dữ liệu rồi dọn tài nguyên theo quyền và quy trình của nhóm; kiểm tra billing để không giữ các cấu hình phát sinh phí ngoài dự kiến.
+When the lab is complete, confirm no data retention is required and clean up resources per team permissions and procedures; verify billing so no unexpected cost-generating configurations remain active.
 
-## 11. Những lỗi thiết kế thường gặp và cách tránh
+## 11. Common Design Mistakes and How to Avoid Them
 
-1. **Tạo Logstore rồi không tạo index:** log có thể được ingest nhưng không tìm kiếm theo field như mong muốn. Bật đúng index và phát log mới để kiểm tra.
-2. **Dùng Query Logstore để làm dashboard SQL:** loại Query không có SQL analytics. Cần Standard cho thống kê, cảnh báo và truy vấn phân tích.
-3. **Index mọi field JSON theo mặc định:** làm tăng chi phí và số lượng trường mà không bảo đảm ích lợi. Chọn theo yêu cầu thực tế và kiểm soát schema.
-4. **Đánh giá `latency_ms` như chuỗi text:** lọc số và percentile có thể sai; dùng field index `double` và kiểm tra đơn vị ms.
-5. **Lấy `COUNT(*)` trên log ứng dụng làm số lượng request:** một request có nhiều dòng log sẽ làm đếm sai. Ghi event tổng kết request hoặc đếm theo mô hình dữ liệu chính xác.
-6. **Thay index rồi mong log cũ tìm được ngay:** index mới chủ yếu áp dụng cho log mới; cần reindex lịch sử nếu thật sự cần.
-7. **Nhầm time range với retention:** mở rộng thời gian tìm kiếm không lấy lại log đã bị xóa theo TTL.
-8. **Đặt TTL dài cho mọi Logstore:** làm tăng diện tích dữ liệu nhạy cảm và chi phí. Phân loại log theo mục đích và chính sách giữ.
-9. **Đọc kết quả ở múi giờ sai:** timestamp app, SLS event time và timezone dashboard không đồng nhất sẽ khiến truy vết sai; chuẩn hóa thời gian.
-10. **Tắt index của Logstore do sản phẩm khác quản lý:** có thể làm dashboard/alert tích hợp hỏng; xác nhận quyền sở hữu và tác động trước thay đổi.
+1. **Creating a Logstore without configuring indexes:** logs may ingest, but field searches fail to work as expected. Enable proper indexes and emit new logs to verify.
+2. **Using a Query Logstore for SQL dashboards:** Query Logstores lack SQL analytics. Choose Standard for aggregations, alerts, and analytical queries.
+3. **Indexing every JSON field by default:** increases cost and field sprawl without guaranteed benefit. Select fields based on actual needs and control your schema.
+4. **Indexing `latency_ms` as text:** numeric filters and percentiles will fail; use a `double` field index and verify millisecond units.
+5. **Treating `COUNT(*)` on app logs as request count:** multiple log lines per request inflate the count. Emit one request summary event or count according to the exact data model.
+6. **Modifying an index and expecting old logs to appear immediately:** new indexes apply mainly to new logs; reindex historical data if truly needed.
+7. **Confusing query time range with retention:** widening the search window will not bring back logs already purged by TTL.
+8. **Setting long TTLs on every Logstore:** expands sensitive-data exposure and cost. Classify logs by purpose and retention policy.
+9. **Reading results in the wrong timezone:** mismatched app timestamps, SLS event times, and dashboard timezones derail investigations; standardize on UTC.
+10. **Disabling indexes on service-managed Logstores:** can break integrated dashboards/alerts; verify ownership and impact before making changes.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Project và Logstore khác nhau thế nào? Bạn sẽ tách access log, application log và audit log thành các Logstore theo tiêu chí gì?
-2. Vì sao có thể nhìn thấy một bản ghi vừa gửi lên SLS nhưng truy vấn `status_code>=500` lại không có kết quả?
-3. Full-text index giải quyết nhu cầu gì và khi nào bắt buộc phải dùng field index `long` hoặc `double`?
-4. Vì sao SQL `COUNT(*)` có thể sai khi dùng để tính tổng request từ log của một ứng dụng?
-5. Nếu TTL giảm từ 30 xuống 7 ngày, điều gì xảy ra với log đã 20 ngày tuổi? Sau khi tăng lại lên 30 ngày, bản ghi đã xóa có trở lại hay không?
-6. Khoảng thời gian `Last 15 Minutes` của truy vấn có liên quan thế nào tới TTL 30 ngày của Logstore?
-7. Khi tỷ lệ lỗi tăng nhanh, bạn sẽ kết hợp những truy vấn log nào với metric ECS/ACK, RDS và distributed tracing để xác nhận nguyên nhân?
-8. Làm thế nào lựa chọn loại Logstore, field index và storage tier để giảm chi phí mà vẫn đáp ứng SLO điều tra sự cố và yêu cầu audit?
+1. How do Project and Logstore differ? What criteria would you use to split access logs, application logs, and audit logs into separate Logstores?
+2. Why might a record you just sent to SLS be visible, yet `status_code>=500` returns no results?
+3. What problem does a full-text index solve, and when is a `long` or `double` field index mandatory?
+4. Why can SQL `COUNT(*)` produce wrong totals when used to count requests from application logs?
+5. If TTL drops from 30 to 7 days, what happens to 20-day-old logs? If you raise it back to 30 days afterward, do the deleted records return?
+6. How does a query window like `Last 15 Minutes` relate to a Logstore's 30-day TTL?
+7. When error rates spike rapidly, which log queries would you combine with ECS/ACK metrics, RDS metrics, and distributed tracing to confirm the root cause?
+8. How would you choose Logstore type, field indexes, and storage tiers to lower costs while still meeting incident-investigation SLOs and audit obligations?
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Alibaba Cloud — Manage Logstores](https://www.alibabacloud.com/help/en/sls/manage-a-logstore/): Project/Logstore, Standard/Query, billing mode, TTL và intelligent tiering.
-- [Alibaba Cloud — Create indexes](https://www.alibabacloud.com/help/en/sls/create-indexes): full-text index, field index, Analytics, index mới và reindex.
-- [Alibaba Cloud — Search syntax and functions](https://www.alibabacloud.com/help/en/sls/query-syntax/): tìm theo từ khóa, field, phép so sánh số và cách kết hợp điều kiện.
-- [Alibaba Cloud — SQL syntax and functions](https://www.alibabacloud.com/help/en/sls/sql-syntax-and-functions/): cú pháp `Search | SELECT`, nhóm, sắp xếp và tổng hợp.
-- [Alibaba Cloud — Query and analysis quick start](https://www.alibabacloud.com/help/en/sls/quick-guide-to-query-and-analysis): hướng dẫn từ việc bật index tới truy vấn thực tế.
-- [Alibaba Cloud — Approximate functions](https://www.alibabacloud.com/help/en/sls/approximate-functions): cách tính percentile xấp xỉ và các hàm phân tích lớn.
-- [Alibaba Cloud — How do I delete logs?](https://www.alibabacloud.com/help/en/sls/how-do-i-delete-logs): xóa log theo retention và rủi ro khi rút ngắn TTL.
-- [Alibaba Cloud — Log management](https://www.alibabacloud.com/help/en/sls/log-management): khái niệm, nguồn thu thập, quản trị log và lưu trữ.
+- [Alibaba Cloud — Manage Logstores](https://www.alibabacloud.com/help/en/sls/manage-a-logstore/): Project/Logstore, Standard/Query, billing modes, TTL, and intelligent tiering.
+- [Alibaba Cloud — Create indexes](https://www.alibabacloud.com/help/en/sls/create-indexes): full-text index, field index, Analytics, new indexes, and reindexing.
+- [Alibaba Cloud — Search syntax and functions](https://www.alibabacloud.com/help/en/sls/query-syntax/): keyword search, field search, numeric comparisons, and combining conditions.
+- [Alibaba Cloud — SQL syntax and functions](https://www.alibabacloud.com/help/en/sls/sql-syntax-and-functions/): `Search | SELECT` syntax, grouping, sorting, and aggregation.
+- [Alibaba Cloud — Query and analysis quick start](https://www.alibabacloud.com/help/en/sls/quick-guide-to-query-and-analysis): guide from enabling indexes to running queries.
+- [Alibaba Cloud — Approximate functions](https://www.alibabacloud.com/help/en/sls/approximate-functions): approximate percentiles and large-scale analytical functions.
+- [Alibaba Cloud — How do I delete logs?](https://www.alibabacloud.com/help/en/sls/how-do-i-delete-logs): retention-based deletion and risks of shortening TTL.
+- [Alibaba Cloud — Log management](https://www.alibabacloud.com/help/en/sls/log-management): concepts, collection sources, log governance, and storage.
 
-**Điểm cần ghi nhớ:** Logstore quyết định **log ở đâu và được giữ bao lâu**; index quyết định **có thể tìm và phân tích trường nào**; câu Search/SQL quyết định **câu hỏi vận hành được trả lời như thế nào**. Để SLS thật sự phục vụ observability, phải thiết kế log có cấu trúc từ ứng dụng, kiểm chứng pipeline thu thập, chọn index có chủ đích, đặt retention theo chính sách và ghép log với metrics/traces khi điều tra sự cố.
+**Key takeaway:** Logstore determines **where logs live and how long they are kept**; indexing determines **which fields can be searched and analyzed**; Search/SQL queries determine **which operational questions get answered**. For SLS to truly serve observability, design structured logs at the application, verify the collection pipeline, index intentionally, align retention with policy, and correlate logs with metrics and traces during investigations.

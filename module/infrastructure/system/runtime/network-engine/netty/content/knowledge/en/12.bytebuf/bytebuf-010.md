@@ -1,39 +1,39 @@
-# copy và dữ liệu được sao chép độc lập
+# copy and Independently Copied Data
 
-> **Chương:** ByteBuf  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** ByteBuf  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; managing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the `EventLoop`.
 
-Một handler Netty có thể nhận `ByteBuf` rồi chuyển dữ liệu sang tác vụ bất đồng bộ, ghi phản hồi hoặc lưu lại để xử lý sau. Vấn đề là **buffer gốc không nhất thiết còn sống sau khi callback kết thúc**. Với `SimpleChannelInboundHandler<ByteBuf>` mặc định, Netty tự giải phóng tham chiếu input sau `channelRead0`. Với `slice()` hay `duplicate()`, dữ liệu có thể vẫn dùng **chung vùng nhớ** với buffer gốc; bên khác sửa bytes thì view cũng thấy thay đổi.
+A Netty handler can receive a `ByteBuf` and then pass the data to an asynchronous task, write a response, or retain it for later processing. The catch is that **the original buffer does not necessarily remain alive after the callback returns**. With `SimpleChannelInboundHandler<ByteBuf>` by default, Netty automatically releases the input reference after `channelRead0`. With `slice()` or `duplicate()`, data can still **share the same memory** as the original buffer; if another party modifies bytes, the view observes the change too.
 
-`ByteBuf.copy()` giải quyết một bài toán cụ thể: **tạo một buffer chứa bản sao dữ liệu trong vùng lưu trữ độc lập**, giúp bản sao không phụ thuộc vào các lần sửa byte và giải phóng vùng nhớ của nguồn. Đổi lại, copy phải cấp phát và sao chép bytes, và bản sao **có vòng đời/reference count riêng cần quản lý**. Không nên dùng `copy()` để thay mọi thao tác `slice()` hay `retain()` mà không hiểu đánh đổi.
+`ByteBuf.copy()` solves a specific problem: **it creates a buffer holding a copy of the data in independent storage**, decoupling the copy from byte mutations and memory releases on the source. In exchange, copying must allocate and copy bytes, and the copy **has its own lifecycle and reference count to manage**. Do not blindly replace every `slice()` or `retain()` with `copy()` without understanding the trade-offs.
 
-Bài học tập trung vào tính độc lập của **nội dung bytes, ownership và vòng đời**, các biến thể copy, những API dễ nhầm, trường hợp chuyển thread, cùng ví dụ và kiểm thử Netty 4.x.
+This lesson focuses on the independence of **byte contents, ownership, and lifecycle**, copy variants, easily confused APIs, cross-thread handoffs, and Netty 4.x examples and tests.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `ByteBuf.copy()` và `copy(index, length)` sao chép dữ liệu như thế nào.
-2. Phân biệt **copy độc lập** với **view dùng chung bộ nhớ** tạo bởi `slice()`, `duplicate()`, `retainedSlice()` hoặc `retainedDuplicate()`.
-3. Dự đoán ảnh hưởng của `readerIndex` và `writerIndex` tới vùng dữ liệu được copy.
-4. Hiểu vì sao sửa source không làm đổi copy, sửa copy không làm đổi source và giải phóng source không làm hỏng bản sao hợp lệ.
-5. Quản lý reference count của từng ByteBuf sau khi copy, forward, đưa vào outbound hoặc chuyển sang worker thread.
-6. Chọn giữa `copy()`, `getBytes(...)` vào mảng mới, `readBytes(...)` và zero-copy view trong tình huống thực tế.
-7. Thiết kế code chống use-after-release, double release, leak và giữ bộ nhớ quá lâu khi queue bất đồng bộ đầy.
-8. Viết server TCP Netty 4.x phản hồi bằng một bản `copy()` của payload sau framing.
-9. Kiểm thử tính độc lập nội dung, index và refCnt bằng JUnit/`EmbeddedChannel`; biết giới hạn của test mô phỏng.
-10. Đánh giá chi phí copy, pooling, direct memory, TLS và backpressure theo workload thay vì suy luận “ít copy hơn luôn tốt hơn”.
+1. Explain how `ByteBuf.copy()` and `copy(index, length)` copy data.
+2. Distinguish an **independent copy** from a **shared-memory view** created by `slice()`, `duplicate()`, `retainedSlice()`, or `retainedDuplicate()`.
+3. Predict how `readerIndex` and `writerIndex` determine the copied data region.
+4. Understand why mutating the source does not alter the copy, mutating the copy does not alter the source, and releasing the source does not invalidate a valid copy.
+5. Manage the reference count of each `ByteBuf` after copying, forwarding, writing outbound, or passing to a worker thread.
+6. Choose among `copy()`, `getBytes(...)` into a new array, `readBytes(...)`, and zero-copy views in real scenarios.
+7. Write code resilient against use-after-release, double release, leaks, and excessive memory retention when async queues back up.
+8. Implement a Netty 4.x TCP server replying with a `copy()` of framed payloads.
+9. Test content independence, indices, and `refCnt` with JUnit/`EmbeddedChannel`, and understand the limits of simulated tests.
+10. Evaluate copy overhead, pooling, direct memory, TLS, and backpressure by workload rather than assuming "fewer copies is always better".
 
-## 2. ByteBuf là gì và vì sao ownership quan trọng?
+## 2. What Is ByteBuf and Why Does Ownership Matter?
 
-`ByteBuf` là abstraction quản lý bytes trong Netty, có thể dùng memory heap hoặc direct memory, có thể được cấp phát bằng allocator/pool. Một ByteBuf thông thường có:
+`ByteBuf` is Netty's byte-management abstraction, potentially backed by heap or direct memory and allocated by an allocator/pool. A typical `ByteBuf` has:
 
-- **Vùng lưu trữ bytes**: không nhất thiết là một mảng Java được truy cập trực tiếp.
-- **`capacity()`**: dung lượng tối đa hiện tại có thể truy cập theo chỉ số.
-- **`readerIndex()`**: vị trí đọc kế tiếp theo các phương thức đọc tuần tự.
-- **`writerIndex()`**: kết thúc dữ liệu được coi là đã ghi.
-- **`readableBytes() = writerIndex() - readerIndex()`**: số byte đang sẵn sàng đọc.
-- **Reference counting**: nhiều triển khai `ByteBuf` giữ `refCnt()` để xác định thời điểm vùng nhớ có thể được giải phóng/tái sử dụng.
+- **Byte storage region**: not guaranteed to be a directly accessible Java array.
+- **`capacity()`**: current maximum addressable capacity.
+- **`readerIndex()`**: next read position for sequential read methods.
+- **`writerIndex()`**: end of data considered written.
+- **`readableBytes() = writerIndex() - readerIndex()`**: number of bytes currently ready to read.
+- **Reference counting**: many `ByteBuf` implementations maintain `refCnt()` to determine when memory can be freed or returned to the pool.
 
 ```text
 capacity = 12
@@ -44,46 +44,46 @@ capacity = 12
          └──── readable bytes: [1, 8) ──────────┘
 ```
 
-Theo hợp đồng Netty, dữ liệu đọc được nằm trong khoảng **`[readerIndex, writerIndex)`**, trong khi các phương thức truy cập chỉ số tuyệt đối có điều kiện biên riêng. Không phải mọi byte trong `capacity()` đều là message đã nhận.
+Per Netty's contract, readable data spans **`[readerIndex, writerIndex)`**, while absolute-index methods enforce their own bounds. Not every byte within `capacity()` belongs to a received message.
 
-### Ownership không phải “ai đã tạo ByteBuf?”
+### Ownership Is Not "Who Created the ByteBuf?"
 
-Khi một handler nhận message:
+When a handler receives a message:
 
-- Nếu nó **chỉ quan sát rồi `ctx.fireChannelRead(msg)`**, nó chuyển tiếp quyền sử dụng tới handler kế tiếp; không được release thêm.
-- Nếu nó **tiêu thụ** `ByteBuf` và không forward, nó thường phải release khi xử lý xong, trừ trường hợp base handler đã auto-release.
-- Nếu nó **chuyển sang worker** hoặc giữ sau callback, nó phải có một nguồn dữ liệu hợp lệ lâu dài: copy độc lập hoặc một reference được giữ bằng retain đúng hợp đồng.
-- Nếu nó **tạo outbound ByteBuf và bàn giao** qua `ctx.writeAndFlush`, Netty tiếp nhận ownership theo đường write; không gọi `release()` thêm sau khi đã bàn giao thành công.
+- If it **only inspects and calls `ctx.fireChannelRead(msg)`**, it forwards usage rights to the next handler; it must not also release it.
+- If it **consumes** the `ByteBuf` without forwarding, it normally must release when finished, unless a base handler auto-releases.
+- If it **passes to a worker** or holds past the callback, it must retain long-lived access: either an independent copy or a reference properly retained per contract.
+- If it **creates an outbound `ByteBuf` and hands it off** via `ctx.writeAndFlush`, Netty takes over ownership along the write path; do not call `release()` again after a successful handoff.
 
-Copy không miễn trừ bất kỳ quy tắc nào ở trên; nó chỉ tạo **một chủ thể sở hữu dữ liệu mới**.
+Copying does not exempt you from any of the rules above; it simply creates **a new data-owning entity**.
 
-Nếu handler phải tiêu thụ một message có thể là `ReferenceCounted`, `ReferenceCountUtil.release(msg)` là tiện ích giúp release theo kiểu message. Chỉ dùng khi handler **còn sở hữu** message; không release sau khi đã `ctx.fireChannelRead(msg)` hoặc bàn giao sang outbound.
+If a handler must consume a message that may implement `ReferenceCounted`, `ReferenceCountUtil.release(msg)` safely releases per message type. Use it only while the handler **still owns** the message; never release after calling `ctx.fireChannelRead(msg)` or handing off outbound.
 
-## 3. `copy()`: sao chép bytes vào bộ nhớ độc lập
+## 3. `copy()`: Copying Bytes into Independent Memory
 
-Hai API cốt lõi:
+Two core APIs:
 
 ```java
 ByteBuf snapshot = source.copy();
 ByteBuf region = source.copy(index, length);
 ```
 
-Ý nghĩa:
+Semantics:
 
-- `copy()` sao chép **vùng dữ liệu hiện đang đọc được**, tức `source.readerIndex()` đến trước `source.writerIndex()`.
-- `copy(index, length)` sao chép **đúng vùng được chỉ định bằng chỉ số tuyệt đối**, không phụ thuộc vào vị trí reader hiện tại ngoài các kiểm tra phạm vi hợp lệ.
-- Kết quả có **nội dung byte độc lập** với nguồn; thay đổi bytes của một bên không ảnh hưởng bên kia.
-- Bản sao có vòng đời buffer riêng; release nguồn không đồng nghĩa release bản sao, và ngược lại.
-- `copy()` không phải thao tác đọc tuần tự `readBytes(...)`: nó **không tự làm tăng `readerIndex` của nguồn**.
-- Ở các buffer thông thường có dữ liệu, bản sao mới có `readerIndex = 0` và `writerIndex = length copied`. Không giả định mọi chi tiết nội bộ của allocator/pool, nhất là với buffer độ dài 0; hãy dựa trên semantics dữ liệu.
+- `copy()` copies the **currently readable data region**, i.e., from `source.readerIndex()` up to (excluding) `source.writerIndex()`.
+- `copy(index, length)` copies the **exact region specified by absolute indices**, independent of the current `readerIndex` aside from valid bounds checks.
+- The result has **independent byte contents** from the source; mutating bytes on one side never affects the other.
+- The copy has its own buffer lifecycle; releasing the source does not release the copy, and vice versa.
+- `copy()` is not a sequential `readBytes(...)` operation: it **does not advance `source`'s `readerIndex`**.
+- On typical non-empty buffers, the new copy starts with `readerIndex = 0` and `writerIndex = length copied`. Do not assume internal allocator/pool implementation details, especially for zero-length buffers; rely on data semantics.
 
 ```mermaid
 flowchart LR
-    S["Source ByteBuf<br/>reader=2, writer=7<br/>vùng nhớ A"] -->|"copy()"| C["Copied ByteBuf<br/>reader=0, writer=5<br/>vùng nhớ B"]
-    S -. "không chia sẻ bytes" .- C
+    S["Source ByteBuf<br/>reader=2, writer=7<br/>memory region A"] -->|"copy()"| C["Copied ByteBuf<br/>reader=0, writer=5<br/>memory region B"]
+    S -. "no shared bytes" .- C
 ```
 
-### Ví dụ: sửa source sau khi copy
+### Example: Mutating Source After Copy
 
 ```java
 ByteBuf original = Unpooled.copiedBuffer(
@@ -102,48 +102,48 @@ try {
 }
 ```
 
-Các import cần thiết: `io.netty.buffer.ByteBuf`, `io.netty.buffer.Unpooled`, `java.nio.charset.StandardCharsets`.
+Required imports: `io.netty.buffer.ByteBuf`, `io.netty.buffer.Unpooled`, `java.nio.charset.StandardCharsets`.
 
-Ở ví dụ, `setByte` thay byte tại index chỉ định mà **không tự di chuyển `readerIndex`/`writerIndex`**. Hai nội dung khác nhau chứng minh bản sao không dùng chung vùng dữ liệu có thể quan sát.
+In the example, `setByte` modifies the byte at the specified index **without moving `readerIndex`/`writerIndex`**. The diverging contents prove the copy shares no observable data storage.
 
-**Điểm chính:** “copy độc lập” nghĩa là **sao chép nội dung tại một thời điểm**, không phải tự cập nhật theo nguồn như một view và không phải liên kết copy-on-write.
+**Key point:** "independent copy" means **copying contents at a point in time**, not automatically tracking source updates like a view and not copy-on-write linkage.
 
-## 4. Copy độc lập so với slice/duplicate dùng chung dữ liệu
+## 4. Independent Copy vs. Shared-Data slice/duplicate
 
-Các phương thức có tên giống nhau nhưng khác bản chất:
+Methods with similar names behave fundamentally differently:
 
-| API | Sao chép bytes sang vùng độc lập? | Chia sẻ nội dung với nguồn? | Chỉ số đọc/ghi | Quan hệ ownership |
+| API | Copies bytes to independent space? | Shares content with source? | Read/write indices | Ownership relationship |
 | --- | --- | --- | --- | --- |
-| `copy()` | **Có** | **Không** | Buffer bản sao có indices riêng, thường bắt đầu 0/độ dài copy | Vòng đời bản sao riêng |
-| `copy(index,length)` | **Có** | **Không** | Vùng copy chuyển thành buffer riêng | Vòng đời bản sao riêng |
-| `slice(index,length)` | Không | **Có** | View theo vùng đã chọn, indices riêng | Thường dùng chung reference count với nguồn; phải bảo đảm nguồn còn sống |
-| `duplicate()` | Không | **Có** | View với indices riêng khởi tạo từ nguồn | Thường dùng chung vòng đời/refCnt của nguồn |
-| `retainedSlice(...)` | Không | **Có** | View theo vùng | Giữ reference để kéo dài vòng đời vùng nhớ; không tạo dữ liệu độc lập |
-| `retainedDuplicate()` | Không | **Có** | View với indices riêng | Giữ reference; vẫn chia sẻ bytes |
-| `asReadOnly()` | Không | **Có** | View không cho sửa qua view đó | Không phải snapshot dữ liệu |
-| `nioBuffer()` | Không bảo đảm copy | Có thể chia sẻ backing memory | Dùng `ByteBuffer` với indices riêng | Không tự biến dữ liệu thành bản sao sở hữu độc lập |
+| `copy()` | **Yes** | **No** | Copy buffer has its own indices, typically starting at 0 / copied length | Independent copy lifecycle |
+| `copy(index,length)` | **Yes** | **No** | Copied region becomes its own buffer | Independent copy lifecycle |
+| `slice(index,length)` | No | **Yes** | View of selected region, independent indices | Usually shares reference count with source; must keep source alive |
+| `duplicate()` | No | **Yes** | View with independent indices initialized from source | Usually shares source lifecycle/`refCnt` |
+| `retainedSlice(...)` | No | **Yes** | View of region | Retains reference to extend memory lifetime; does not create independent data |
+| `retainedDuplicate()` | No | **Yes** | View with independent indices | Retains reference; still shares bytes |
+| `asReadOnly()` | No | **Yes** | View forbidding writes through that view | Not a data snapshot |
+| `nioBuffer()` | Not guaranteed to copy | May share backing memory | `ByteBuffer` with separate indices | Does not turn data into an independently owned copy |
 
-**Lưu ý kỹ thuật:** Các dạng derived/pooled buffer có thể có cách quản lý reference count wrapper khác nhau tùy implementation. Nhưng `slice/duplicate/retainedSlice/retainedDuplicate` vẫn **chia sẻ dữ liệu vật lý**, không có bảo đảm độc lập bytes như `copy`. Việc retain giúp giữ vùng nhớ sống, **không ngăn dữ liệu bị bên khác sửa**.
+**Technical note:** Derived/pooled buffers may wrap reference counts differently across implementations. Still, `slice/duplicate/retainedSlice/retainedDuplicate` **share physical data** and lack `copy`'s byte independence. Retaining keeps memory alive, **it does not stop another party from mutating bytes**.
 
-### Tình huống nên dùng `slice`
+### When Should You Use `slice`?
 
-Một frame có header và payload. Bạn chỉ muốn xử lý payload ngay trong callback, không cần giữ sau đó; một view giúp tránh copy. Nếu handler tiếp nhận view còn cần dùng sau callback, phải giữ vùng nhớ sống bằng quy tắc retain/ownership phù hợp.
+A frame has a header and a payload. You only want to process the payload immediately inside the callback without keeping it afterward; a view avoids copying. If a downstream handler keeps the view past the callback, memory must stay alive via proper retain/ownership rules.
 
-### Tình huống nên dùng `copy`
+### When Should You Use `copy`?
 
-Bạn cần một snapshot ổn định để:
+You need a stable snapshot to:
 
-- Giao cho worker xử lý sau khi handler inbound trả về;
-- Giữ payload đã kiểm tra để so sánh với dữ liệu đến sau;
-- Tránh bên tạo/sở hữu nguồn thay đổi bytes trong lúc bạn xử lý;
-- Dùng lại dữ liệu khi buffer nguồn bị release/tái sử dụng trong pool;
-- Tách một mẫu bytes nhỏ khỏi buffer lớn, tránh giữ cả backing allocation chỉ vì một đoạn ngắn.
+- Hand off to a worker for processing after the inbound handler returns;
+- Keep an inspected payload to compare against later arrivals;
+- Prevent the source creator/owner from mutating bytes while you process;
+- Reuse data after the source buffer is released/returned to a pool;
+- Extract a small slice of bytes from a huge buffer to avoid keeping the entire large allocation alive.
 
-`copy` không giải quyết khả năng nhiều worker **cùng sửa chính bản copy**; muốn chia sẻ copy cho nhiều thread, vẫn cần immutable usage hoặc đồng bộ.
+`copy` does not prevent multiple workers from **mutating the copy itself concurrently**; sharing a copy across threads still requires immutable usage or synchronization.
 
-## 5. Thí nghiệm khác biệt giữa copy và view
+## 5. Experimenting with the Difference Between Copy and View
 
-Dùng code sau để thấy ngay:
+Run the following code to observe the distinction directly:
 
 ```java
 ByteBuf original = Unpooled.copiedBuffer(
@@ -154,51 +154,51 @@ ByteBuf snapshot = original.copy();
 try {
     original.setByte(0, 'X');
 
-    // view nhìn thấy sửa đổi của vùng nhớ gốc.
+    // view sees modifications to the original memory.
     assertEquals((int) 'X', (int) view.getUnsignedByte(0));
 
-    // snapshot vẫn giữ dữ liệu thời điểm copy.
+    // snapshot retains data from the time of copy.
     assertEquals((int) 'A', snapshot.getUnsignedByte(0));
 
     original.setByte(1, 'Y');
     assertEquals((int) 'Y', (int) view.getUnsignedByte(1));
     assertEquals((int) 'B', snapshot.getUnsignedByte(1));
 } finally {
-    // view không retained: KHÔNG release riêng sau original.
+    // Unretained view: DO NOT release separately after original.
     original.release();
     snapshot.release();
 }
 ```
 
-`assertEquals` ở đây là assertion của JUnit. `view` là slice **không retain**. Nếu release `original` trước rồi còn dùng `view`, view có thể không hợp lệ. Không gọi `view.release()` riêng trong ví dụ này, vì cùng reference count cơ sở có thể bị giảm thêm lần nữa.
+`assertEquals` here is a JUnit assertion. `view` is an **unretained** slice. Releasing `original` first and still using `view` makes `view` invalid. Never call `view.release()` separately in this example, because the same underlying reference count would be decremented twice.
 
-### `retainedSlice` có biến thành copy không?
+### Does `retainedSlice` Turn Into a Copy?
 
-Không. Xét:
+No. Consider:
 
 ```java
 ByteBuf retainedView = original.retainedSlice(0, 3);
 ```
 
-Nó chủ động giữ quyền sống cho vùng dữ liệu được chia sẻ, nhưng:
+It actively retains lifetime for the shared data region, yet:
 
-- Sửa `original` trong lúc cả hai còn hợp lệ vẫn làm `retainedView` thấy bytes mới.
-- Sửa `retainedView` có thể ảnh hưởng bytes của nguồn.
-- Cần release **tham chiếu đã retain** theo đúng ownership.
-- Phương thức retain **không** giải quyết concurrent mutation.
+- Mutating `original` while both remain valid still makes `retainedView` observe the new bytes.
+- Mutating `retainedView` can affect the source's bytes.
+- You must release the **retained reference** per ownership.
+- Retaining does **not** solve concurrent mutation.
 
-Nếu cần không nhìn thấy các thay đổi, chọn `copy` hoặc sao chép sang mảng/object bất biến.
+If changes must not be observed, choose `copy` or copy into an immutable array/object.
 
-## 6. `copy()` phụ thuộc readerIndex và writerIndex ra sao?
+## 6. How Does `copy()` Depend on readerIndex and writerIndex?
 
-Đây là khác biệt thực tế quan trọng nhất khi lập trình protocol decoder.
+This is the most important practical distinction when programming protocol decoders.
 
 ```java
 ByteBuf original = Unpooled.copiedBuffer(
     "HEADpayload", StandardCharsets.US_ASCII);
 
 original.readerIndex(4);
-// original.readableBytes() == 7; vùng đọc được là "payload".
+// original.readableBytes() == 7; readable region is "payload".
 
 ByteBuf readableCopy = original.copy();
 ByteBuf headerCopy = original.copy(0, 4);
@@ -213,7 +213,7 @@ try {
     assertEquals(0, readableCopy.readerIndex());
     assertEquals(7, readableCopy.writerIndex());
 
-    // copy(index,length) không làm dịch chuyển readerIndex.
+    // copy(index,length) does not shift readerIndex.
     assertEquals(4, original.readerIndex());
 } finally {
     original.release();
@@ -222,62 +222,62 @@ try {
 }
 ```
 
-`readableCopy` chỉ sao chép bytes từ index 4 tới 10. `headerCopy` sao chép index 0–3 dù vùng header đang nằm trước `readerIndex` của nguồn; vùng đó vẫn còn trong phạm vi index hợp lệ khi buffer còn sống và chưa bị thao tác như discard/compact.
+`readableCopy` only copies bytes from index 4 through 10. `headerCopy` copies indices 0–3 even though the header sits before `original`'s `readerIndex`; that range remains valid while the buffer is alive and has not been discarded/compacted.
 
-**Không suy ra `copy()` sao chép toàn bộ `capacity()`.** Nếu `capacity` lớn hơn `writerIndex`, bytes chưa ghi không thuộc message đọc được. Nếu cần copy vùng cụ thể, dùng `copy(index,length)` và tự xác định ranh giới hợp lệ theo protocol.
+**Never assume `copy()` copies the entire `capacity()`.** When `capacity` exceeds `writerIndex`, unwritten bytes do not belong to the readable message. To copy a specific range, call `copy(index, length)` and enforce valid boundaries per protocol.
 
-### Copy không thay index của nguồn
+### Copy Does Not Move Source Indices
 
-Một decoder có thể dùng `copy()` để lấy snapshot cho phân tích nhưng tiếp tục xử lý `source` như trước đó. Ngược lại, `readBytes(length)` là API đọc tuần tự, **tiến `readerIndex` nguồn**. Nhầm hai phương thức có thể khiến parser bỏ sót trường hoặc decode lặp.
+A decoder can call `copy()` to capture an analysis snapshot while continuing to process `source` as before. Conversely, `readBytes(length)` is a sequential read API that **advances the source's `readerIndex`**. Confusing the two can make a parser skip fields or decode twice.
 
-## 7. Các API copy dữ liệu dễ nhầm
+## 7. Easily Confused Data-Copy APIs
 
-| API | Có tạo dữ liệu độc lập? | Ảnh hưởng readerIndex nguồn | Kết quả/quyền sở hữu |
+| API | Creates independent data? | Affects source `readerIndex` | Result / ownership |
 | --- | --- | --- | --- |
-| `source.copy()` | Có | Không | Một `ByteBuf` mới cần release |
-| `source.copy(index,len)` | Có | Không | `ByteBuf` mới cho đúng vùng |
-| `source.readBytes(length)` | Có, với buffer đích được cấp phát cho dữ liệu đọc | **Có**, tăng theo length | Trả một `ByteBuf` mới cần release |
-| `source.getBytes(index, byte[])` | Có, nếu mảng đích riêng và không bị dùng chung | Không | Dữ liệu trong `byte[]`, do GC quản lý |
-| `source.readBytes(byte[])` | Có, sao chép vào mảng đích | **Có** | Mảng được ứng dụng quản lý |
-| `source.slice(index,len)` | Không | Không tự thay index nguồn | View dùng chung dữ liệu |
-| `source.readSlice(length)` | Không | **Có** | View dùng chung dữ liệu, không tự retain |
-| `source.readRetainedSlice(length)` | Không | **Có** | View giữ reference; cần release quyền sở hữu |
-| `source.duplicate()` | Không | Không tự thay index nguồn | View có indices riêng |
-| `source.retainedDuplicate()` | Không | Không tự thay index nguồn | View được retain nhưng vẫn chia sẻ bytes |
+| `source.copy()` | Yes | No | A new `ByteBuf` requiring release |
+| `source.copy(index,len)` | Yes | No | A new `ByteBuf` for the exact region |
+| `source.readBytes(length)` | Yes, with a newly allocated destination buffer | **Yes**, advances by `length` | Returns a new `ByteBuf` requiring release |
+| `source.getBytes(index, byte[])` | Yes, if target array is dedicated and unshared | No | Data in `byte[]`, GC-managed |
+| `source.readBytes(byte[])` | Yes, copies into target array | **Yes** | Array managed by application |
+| `source.slice(index,len)` | No | Does not alter source index | Shared-data view |
+| `source.readSlice(length)` | No | **Yes** | Shared-data view, not auto-retained |
+| `source.readRetainedSlice(length)` | No | **Yes** | Retained view; recipient must release ownership |
+| `source.duplicate()` | No | Does not alter source index | View with independent indices |
+| `source.retainedDuplicate()` | No | Does not alter source index | Retained view, yet still shares bytes |
 
-### Lấy một mảng byte độc lập
+### Extracting an Independent Byte Array
 
 ```java
 byte[] snapshot = new byte[source.readableBytes()];
 source.getBytes(source.readerIndex(), snapshot);
 ```
 
-Mẫu này rất hữu ích khi giao dữ liệu sang thư viện Java thông thường, lưu trong object/DTO hoặc muốn để **Netty ByteBuf được release sớm**. Không có `ByteBuf` mới để `release()`; mảng `snapshot` được JVM thu hồi khi không còn tham chiếu.
+This pattern is very useful when handing data to standard Java libraries, storing in DTOs/objects, or letting the **Netty `ByteBuf` be released early**. There is no new `ByteBuf` to `release()`; the `snapshot` array is reclaimed by the JVM once unreachable.
 
-Tuy nhiên, `byte[]` vẫn **mutable**. Nếu chia sẻ nó với nhiều thread, đừng để một thread thay đổi nội dung khi thread khác đang đọc. Muốn immutable ở mức API, cần đóng gói và không rò reference mutable, hoặc dùng value object/snapshot có kiểm soát.
+However, `byte[]` is still **mutable**. If shared across threads, never let one thread mutate it while another reads. To achieve API-level immutability, encapsulate it without leaking mutable references, or use controlled value objects/snapshots.
 
-### `ByteBuffer` không phải luôn là bản sao
+### `ByteBuffer` Is Not Always a Copy
 
-`source.nioBuffer(...)` có thể cho một `java.nio.ByteBuffer` nhìn vào cùng vùng lưu trữ. Đừng gửi nó ra khỏi callback rồi nghĩ vùng nhớ đã độc lập. Để tạo bản sao, phải tự cấp phát và chép bytes, hoặc dùng `ByteBuf.copy()` rồi chuyển đổi theo ownership thích hợp.
+`source.nioBuffer(...)` can return a `java.nio.ByteBuffer` viewing the same storage. Never send it out past a callback thinking the memory is now independent. To make a copy, explicitly allocate and copy bytes, or call `ByteBuf.copy()` and convert per appropriate ownership.
 
-### Tránh dùng `array()` không kiểm tra
+### Avoid Unchecked `array()` Calls
 
-Không phải mọi `ByteBuf` đều có mảng Java; direct buffer thường `hasArray() == false`. Với buffer có mảng, `array()` có thể trả backing array dùng chung, **không phải bản sao**. Để tạo dữ liệu độc lập, `getBytes` vào mảng mới là lựa chọn dễ kiểm tra hơn.
+Not every `ByteBuf` has a Java backing array; direct buffers usually have `hasArray() == false`. Even when an array exists, `array()` may return a shared backing array, **not a copy**. To produce independent data, `getBytes` into a fresh array is far easier to verify.
 
-## 8. Copy và reference counting: hai vòng đời tách biệt
+## 8. Copy and Reference Counting: Two Separate Lifecycles
 
-Giả sử input là một `ByteBuf` refCnt 1. Gọi `copy()` tạo một ByteBuf khác; sau đó có **hai đối tượng dữ liệu độc lập về vòng đời**:
+Suppose input is a `ByteBuf` with `refCnt == 1`. Calling `copy()` produces a second `ByteBuf`; afterward there are **two objects with independent data lifecycles**:
 
 ```text
-Source ByteBuf ── backing memory A ── refCnt source
+Source ByteBuf ── backing memory A ── source refCnt
        │
        └── copy()
                │
                ▼
-Copied ByteBuf ─ backing memory B ── refCnt copy
+Copied ByteBuf ── backing memory B ── copy refCnt
 ```
 
-Với các buffer bình thường có dữ liệu, cả hai thường bắt đầu với `refCnt() == 1`. Khi release source, copy vẫn đọc được nếu nó chưa bị release. Khi release copy, source cũng không bị tác động.
+For normal non-empty buffers, both typically start at `refCnt() == 1`. Releasing `source` leaves `copied` readable while unreleased. Releasing `copied` does not affect `source`.
 
 ```java
 ByteBuf source = Unpooled.copiedBuffer(
@@ -287,7 +287,7 @@ ByteBuf copied = source.copy();
 source.release();
 
 try {
-    // source đã không còn hợp lệ; không truy cập nội dung source.
+    // source is no longer valid; do not access source contents.
     assertEquals("NETTY",
         copied.toString(StandardCharsets.US_ASCII));
 } finally {
@@ -295,18 +295,18 @@ try {
 }
 ```
 
-Không kiểm thử “buffer đã release có còn bytes cũ không” bằng cách đọc nó: đó là sử dụng sau release, kết quả không hợp lệ và có thể ném `IllegalReferenceCountException`.
+Never test "whether a released buffer still holds old bytes" by reading it: that is use-after-release, its behavior is invalid, and it can throw `IllegalReferenceCountException`.
 
-### Copy không phải retain
+### Copy Is Not Retain
 
-- `retain()` **tăng quyền giữ vùng nhớ hiện có**, không copy dữ liệu.
-- `copy()` **tạo dữ liệu riêng**, không kéo dài vòng đời vùng nhớ gốc.
-- `retainedDuplicate()`/`retainedSlice()` vẫn chia sẻ dữ liệu với nguồn, dù có cơ chế giữ reference.
-- Sau `copy()`, nếu không còn cần nguồn, nguồn vẫn phải được release bởi đúng owner ban đầu. Copy không tự giải phóng nguồn.
+- `retain()` **increases the hold on existing memory**, without copying data.
+- `copy()` **creates dedicated data**, without extending the original memory's lifetime.
+- `retainedDuplicate()`/`retainedSlice()` still share data with the source, despite holding a reference.
+- After `copy()`, if the source is no longer needed, the source must still be released by its original owner. Copying does not auto-release the source.
 
-### Auto-release trong SimpleChannelInboundHandler
+### Auto-Release in SimpleChannelInboundHandler
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release input được nó chấp nhận sau khi `channelRead0` kết thúc. Do đó:
+`SimpleChannelInboundHandler<ByteBuf>` auto-releases accepted input after `channelRead0` completes by default. Thus:
 
 ```java
 @Override
@@ -316,32 +316,32 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
     try {
         inspect(snapshot);
     } finally {
-        snapshot.release(); // Copy thuộc sở hữu handler hiện tại.
+        snapshot.release(); // Copy is owned by the current handler.
     }
 
-    // Không release msg lần nữa: base handler auto-release.
+    // Do not release msg again: base handler auto-releases it.
 }
 ```
 
-Đoạn này giả định `inspect` do ứng dụng định nghĩa và không giữ snapshot sau lời gọi. Nếu handler **bàn giao snapshot cho Netty outbound hoặc cho worker**, không được release ở cùng đường code như thể vẫn còn ownership (xem mục tiếp theo).
+This snippet assumes `inspect` is application-defined and does not keep `snapshot` past the call. If the handler **hands `snapshot` off to Netty outbound or a worker**, it must not release on the same path as if it still owned it (see next section).
 
-## 9. Vì sao copy đặc biệt hữu ích khi chuyển công việc sang thread khác?
+## 9. Why Is Copy Especially Useful When Offloading Work to Another Thread?
 
-Một EventLoop xử lý nhiều Channel; không nên thực hiện JDBC blocking, xử lý file chậm hoặc tính toán CPU nặng dài trên callback I/O. Giải pháp thường là chuyển job sang executor khác, trả kết quả về EventLoop sau đó.
+One EventLoop serves many Channels; avoid running blocking JDBC, slow file I/O, or long heavy CPU work on I/O callbacks. The standard solution is offloading jobs to another executor and posting results back to the EventLoop afterward.
 
-### Lỗi kinh điển: giữ ByteBuf inbound mà không retain/copy
+### Classic Bug: Holding an Inbound ByteBuf Without Retaining or Copying
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-    businessExecutor.execute(() -> process(msg)); // SAI.
-    // channelRead0 trả về: msg có thể bị auto-release.
+    businessExecutor.execute(() -> process(msg)); // WRONG.
+    // channelRead0 returns: msg may be auto-released.
 }
 ```
 
-Worker có thể chỉ chạy sau khi `msg` đã bị release. Với pooled direct buffer, vùng nhớ thậm chí có thể đã được tái sử dụng cho dữ liệu kết nối khác. Lỗi này dễ xuất hiện dưới tải cao và không nhất thiết tái hiện trong test đơn giản.
+The worker may run only after `msg` has already been released. With pooled direct buffers, the memory block may even have been recycled for another connection's data. This bug surfaces under high load and may not reproduce in trivial tests.
 
-### An toàn hơn: copy và chuyển ownership cho worker
+### Safer: Copy and Transfer Ownership to the Worker
 
 ```java
 @Override
@@ -353,85 +353,85 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
             try {
                 process(snapshot);
             } finally {
-                snapshot.release(); // Worker sở hữu snapshot sau submit.
+                snapshot.release(); // Worker owns snapshot after submit.
             }
         });
     } catch (RejectedExecutionException rejected) {
-        // Submit thất bại: worker không nhận ownership.
+        // Submit failed: worker never received ownership.
         snapshot.release();
-        ctx.close(); // Chính sách overload minh họa.
+        ctx.close(); // Illustrative overload policy.
     }
 
-    // msg gốc được SimpleChannelInboundHandler auto-release.
+    // Original msg is auto-released by SimpleChannelInboundHandler.
 }
 ```
 
-Snippet giả định `businessExecutor` là executor có giới hạn, `process` được định nghĩa và **không giữ snapshot sau khi trả về**. Nếu `process` ném exception, `finally` vẫn release bản copy. Nếu executor từ chối task, thread caller release copy ngay. Nếu executor dừng và bỏ các task **đã nhận nhưng chưa chạy**, hệ thống vẫn cần chính sách cleanup cho những snapshot còn nằm trong queue; chỉ `shutdownNow()` và bỏ qua các `Runnable` trả về có thể gây leak.
+The snippet assumes `businessExecutor` is a bounded executor and `process` is defined and **does not retain `snapshot` after returning**. If `process` throws, `finally` still releases the copy. If the executor rejects the task, the caller thread releases the copy immediately. If the executor shuts down and drops **accepted-but-unstarted** tasks, the system still needs a cleanup policy for snapshots sitting in the queue; simply calling `shutdownNow()` and ignoring returned `Runnable`s will leak memory.
 
-### Copy không làm một ByteBuf tự động thread-safe
+### Copying Does Not Make a ByteBuf Automatically Thread-Safe
 
-Nếu worker A và worker B cùng giữ **cùng một snapshot** và cả hai sửa bytes, vẫn có data race. Tính độc lập của copy chỉ so với **buffer nguồn** và các view không chia sẻ vùng lưu trữ với copy. Các lựa chọn:
+If worker A and worker B hold **the same snapshot** and both mutate bytes, a data race still occurs. Copy independence only isolates from the **source buffer** and views not sharing storage with the copy. Options:
 
-- Mỗi worker có copy riêng nếu thực sự cần sửa bytes độc lập.
-- Chỉ một worker sở hữu snapshot, chuyển quyền sở hữu rõ qua queue.
-- Chuyển sang DTO bất biến hoặc `byte[]` chỉ đọc theo hợp đồng; tránh chia sẻ reference mutable.
-- Dùng retain cho shared read-only buffer khi chấp nhận aliasing và quản lý lifetime phù hợp.
+- Give each worker its own copy if independent byte mutations are truly needed.
+- Have only one worker own the snapshot, transferring ownership cleanly via a queue.
+- Convert into an immutable DTO or contractually read-only `byte[]`; avoid sharing mutable references.
+- Use `retain` on a shared read-only buffer when aliasing is acceptable and lifetime is properly managed.
 
-## 10. Snapshot nhỏ từ một buffer lớn: trade-off về memory retention
+## 10. Small Snapshot from a Large Buffer: Memory Retention Trade-Offs
 
-Giả sử decoder nhận buffer lớn 1 MiB, trong đó bạn chỉ cần 32 byte header để audit hoặc gửi tới worker.
+Suppose a decoder receives a large 1 MiB buffer, from which you only need a 32-byte header for auditing or passing to a worker.
 
 ```java
 ByteBuf smallView = bigBuffer.retainedSlice(headerOffset, 32);
 ByteBuf smallCopy = bigBuffer.copy(headerOffset, 32);
 ```
 
-Cả hai mô tả 32 byte, nhưng khác memory ownership:
+Both represent 32 bytes, yet differ in memory ownership:
 
-- **retainedSlice** có thể giữ vùng nhớ backing lớn của `bigBuffer` sống cho tới khi view được release. Không copy bytes, chi phí tạo view nhỏ; phù hợp khi lifetime ngắn và kích thước buffer không phải vấn đề.
-- **copy** cấp phát vùng mới chứa 32 byte, cho phép backing storage lớn của nguồn được release theo vòng đời riêng. Có chi phí sao chép 32 byte, nhưng có thể giảm thời gian giữ một allocation lớn.
-- Với pool/direct allocator, memory vẫn có thể nằm trong vùng pool sau khi release; “source có thể được release” **không đồng nghĩa** OS được trả ngay tất cả bộ nhớ, và cũng không đồng nghĩa bytes nhạy cảm bị xóa.
+- **`retainedSlice`** can keep `bigBuffer`'s large backing allocation alive until the view is released. No bytes are copied and view creation is cheap; suitable when lifetimes are short and buffer size is not an issue.
+- **`copy`** allocates a small new 32-byte region, allowing the source's large backing storage to be released on its own lifecycle. It pays a 32-byte copy cost, yet avoids pinning a large allocation.
+- With pooled/direct allocators, memory can remain inside pool chunks after release; "the source can be released" **does not mean** the OS immediately gets all memory back, nor does it mean sensitive bytes are wiped.
 
-### Tại sao copy không phải lúc nào cũng giải phóng tổng bộ nhớ sớm?
+### Why Does Copying Not Always Reduce Peak Total Memory Early?
 
-Nếu một queue giữ 100.000 snapshot, mỗi snapshot 4 KiB, tổng vùng lưu trữ snapshot vẫn rất lớn, dù source có thể release sớm. Cần **giới hạn số job/bytes trong hàng đợi**, timeout và xử lý cancellation. Copy chỉ chuyển hình dạng ownership, không tự tạo backpressure.
+If a queue holds 100,000 snapshots of 4 KiB each, total snapshot memory is still huge even though sources were released early. You need **bounds on queued jobs/bytes**, timeouts, and cancellation handling. Copying only changes ownership shape; it does not create backpressure by itself.
 
-### Quy tắc chọn nhanh
+### Quick Selection Rules
 
-| Tình huống | Lựa chọn thường hợp lý |
+| Scenario | Usually sensible choice |
 | --- | --- |
-| Parse frame ngay trong callback | Dùng buffer hiện tại, không copy nếu không cần |
-| Chia header/body để xử lý ngay | `slice`/`readSlice` với ownership rõ |
-| Gửi 16 byte snapshot ra một worker chậm | `copy(index,16)` hoặc `byte[]` độc lập |
-| Giữ bản ghi nhỏ từ một buffer lớn | `copy` để tránh giữ backing memory lớn |
-| Giao payload lớn, read-only, lifetime được kiểm soát | Retain/retained view có thể hiệu quả hơn, nhưng không được sửa đồng thời |
-| Muốn sửa payload mà không làm thay đổi dữ liệu nguồn | `copy` |
-| Cần gọi thư viện nhận `byte[]` | Tạo mảng riêng bằng `getBytes` |
-| Message đã có DTO immutable | Truyền DTO, không tạo ByteBuf copy vô ích |
+| Parse frame synchronously inside callback | Use current buffer; avoid copying if unnecessary |
+| Split header/body for immediate processing | `slice`/`readSlice` with explicit ownership |
+| Send a 16-byte snapshot to a slow worker | `copy(index, 16)` or an independent `byte[]` |
+| Retain a small record from a huge buffer | `copy` to avoid pinning large backing memory |
+| Pass large read-only payload with controlled lifetime | Retain / retained view may be faster, provided no concurrent mutation occurs |
+| Need to mutate payload without changing source data | `copy` |
+| Need to call a library accepting `byte[]` | Create a separate array via `getBytes` |
+| Message already converted to an immutable DTO | Pass the DTO; avoid pointless `ByteBuf` copies |
 
-## 11. Ví dụ TCP Netty 4.x: echo bằng bản sao ByteBuf
+## 11. Netty 4.x TCP Example: Echoing With a ByteBuf Copy
 
-Server sau dùng protocol **4-byte length-prefix big-endian**. Mỗi frame inbound có header length và payload. `LengthFieldBasedFrameDecoder` tách frame, sau đó `CopyEchoHandler` tạo bản `copy()` của payload rồi gửi bản copy ra outbound. `LengthFieldPrepender` gắn header mới cho response.
+The server below uses a **4-byte big-endian length-prefix** protocol. Each inbound frame has a length header and payload. `LengthFieldBasedFrameDecoder` extracts frames, after which `CopyEchoHandler` creates a `copy()` of the payload and writes the copy outbound. `LengthFieldPrepender` prepends a fresh header for the response.
 
-Ví dụ không chuyển công việc sang pool vì echo không blocking; mục đích là cho thấy **source inbound bị auto-release nhưng bản copy outbound vẫn hợp lệ**.
+The example does not offload to a thread pool because echoing is non-blocking; the goal is to demonstrate that **inbound `source` is auto-released while the outbound copy stays valid**.
 
-### 11.1. Quy ước giao thức
+### 11.1. Protocol Convention
 
 ```text
 Client request:
 +-------------------------+----------------------------+
-| 4-byte payload length BE | N bytes arbitrary payload  |
+| 4-byte payload length BE| N bytes arbitrary payload  |
 +-------------------------+----------------------------+
 
 Server response:
 +-------------------------+----------------------------+
-| 4-byte payload length BE | Exact copy of payload      |
+| 4-byte payload length BE| Exact copy of payload      |
 +-------------------------+----------------------------+
 ```
 
-Payload là **bytes tùy ý**, không bắt buộc UTF-8. Nếu client gửi `00 00 00 04 50 49 4E 47`, server gửi lại đúng tám byte đó. Header length tính theo **bytes**, không theo Java `String.length()`.
+The payload is **arbitrary bytes**, not required to be UTF-8. If the client sends `00 00 00 04 50 49 4E 47`, the server returns those exact eight bytes. Header length counts **bytes**, not Java `String.length()`.
 
-### 11.2. Code server đầy đủ
+### 11.2. Complete Server Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -479,7 +479,7 @@ public final class CopyEchoServer {
         }
     }
 
-    // Mỗi child sở hữu frame decoder có trạng thái riêng.
+    // Each child owns a stateful frame decoder.
     static void installChildPipeline(ChannelPipeline p) {
         p.addLast("frameDecoder",
                  new LengthFieldBasedFrameDecoder(
@@ -499,23 +499,23 @@ public final class CopyEchoServer {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx,
                                     ByteBuf frame) {
-            // Cấp phát một buffer sở hữu dữ liệu độc lập.
-            // Copy hiện đang thuộc ownership của handler.
+            // Allocate a buffer owning independent data.
+            // The copy is currently owned by the handler.
             ByteBuf independentCopy = frame.copy();
 
-            // Bàn giao copy cho outbound pipeline.
-            // KHÔNG release independentCopy sau khi write được bàn giao.
+            // Hand off copy to outbound pipeline.
+            // DO NOT release independentCopy after write handoff.
             ctx.writeAndFlush(independentCopy)
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 
-            // frame gốc được SimpleChannelInboundHandler auto-release
-            // khi channelRead0 trả về. Copy vẫn sống trong outbound.
+            // Original frame is auto-released by SimpleChannelInboundHandler
+            // when channelRead0 returns. Copy remains alive in outbound.
         }
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx,
                                     Throwable cause) {
-            // Demo: đóng child khi frame/transport có lỗi.
+            // Demo: close child on frame/transport error.
             System.err.println("Client failed: " + cause);
             ctx.close();
         }
@@ -523,15 +523,15 @@ public final class CopyEchoServer {
 }
 ```
 
-### 11.3. Vì sao ví dụ cần đặt LengthFieldPrepender trước EchoHandler?
+### 11.3. Why Must LengthFieldPrepender Be Placed Before EchoHandler?
 
-Inbound đi từ **HEAD → TAIL**:
+Inbound flows from **HEAD → TAIL**:
 
 ```text
-Transport TCP bytes → LengthFieldBasedFrameDecoder → CopyEchoHandler
+TCP transport bytes → LengthFieldBasedFrameDecoder → CopyEchoHandler
 ```
 
-Outbound do `CopyEchoHandler` gọi `ctx.writeAndFlush(ByteBuf)` bắt đầu ở **phía trước context hiện tại**, chạy ngược về HEAD:
+Outbound initiated by `CopyEchoHandler` calling `ctx.writeAndFlush(ByteBuf)` starts **before the current context** and travels backward toward HEAD:
 
 ```text
 CopyEchoHandler
@@ -541,23 +541,23 @@ LengthFieldPrepender(4)
 TCP transport
 ```
 
-Nếu encoder ở sau `CopyEchoHandler`, `ctx.writeAndFlush` có thể bỏ qua nó. Lỗi này làm response thiếu header dù handler đã copy đúng payload.
+If the encoder were placed after `CopyEchoHandler`, `ctx.writeAndFlush` would bypass it. That mistake causes responses to lack headers even though the handler copied the payload properly.
 
-### 11.4. Điều gì được release?
+### 11.4. What Gets Released?
 
-- Input `frame` đã được framing decoder bàn giao cho `SimpleChannelInboundHandler<ByteBuf>`.
-- Khi callback `channelRead0` kết thúc, base handler auto-release input `frame` theo hợp đồng.
-- `independentCopy` có nội dung không alias với `frame`; khi handler gọi `ctx.writeAndFlush`, quyền sở hữu của copy được chuyển cho Netty outbound.
-- Handler **không** gọi `independentCopy.release()` sau `writeAndFlush`.
-- Nếu test đọc ByteBuf từ outbound queue của EmbeddedChannel, **test** phải release buffer đó sau khi xác minh.
+- Input `frame` was handed by the framing decoder to `SimpleChannelInboundHandler<ByteBuf>`.
+- When `channelRead0` ends, the base handler auto-releases input `frame` per contract.
+- `independentCopy` has unaliased contents from `frame`; when the handler calls `ctx.writeAndFlush`, ownership of the copy transfers to Netty outbound.
+- The handler **does not** call `independentCopy.release()` after `writeAndFlush`.
+- If a test reads a `ByteBuf` from `EmbeddedChannel`'s outbound queue, **the test** must release that buffer after checking it.
 
-Server echo này copy từng payload nên có chi phí O(N) per message. Trong server echo tối ưu throughput, bạn có thể cân nhắc chuyển tiếp/retain inbound theo đúng ownership thay vì copy, nhưng phải đo và hiểu tương tác decoder/outbound.
+This echo server copies every payload, incurring O(N) cost per message. In a throughput-optimized echo server, you might forward/retain inbound properly instead of copying, provided you measure and understand decoder/outbound interactions.
 
-## 12. EmbeddedChannel: kiểm thử source bị release, copy vẫn đúng
+## 12. EmbeddedChannel: Testing That Copy Survives Source Release
 
-`EmbeddedChannel` chạy cùng logic decoder/handler/encoder trong bộ nhớ; không tạo TCP socket thật. Test dưới đây sử dụng cấu hình pipeline của `CopyEchoServer` và payload bị chia làm nhiều mảnh.
+`EmbeddedChannel` runs the exact decoder/handler/encoder logic in memory without real TCP sockets. The test below uses `CopyEchoServer`'s pipeline configuration and a fragmented payload.
 
-### 12.1. Test full pipeline với payload phân mảnh
+### 12.1. Full Pipeline Test with Fragmented Payload
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -576,13 +576,13 @@ class CopyEchoServerTest {
         CopyEchoServer.installChildPipeline(ch.pipeline());
 
         try {
-            // Hai byte đầu của header: chưa đủ frame.
+            // First two header bytes: frame incomplete.
             ByteBuf part1 = Unpooled.wrappedBuffer(
                 new byte[] {0, 0});
             ch.writeInbound(part1);
             assertNull(ch.readOutbound());
 
-            // Phần còn lại: length = 4 và payload "PING".
+            // Remainder: length = 4 and payload "PING".
             ByteBuf part2 = Unpooled.wrappedBuffer(
                 new byte[] {0, 4, 'P', 'I', 'N', 'G'});
             ch.writeInbound(part2);
@@ -599,7 +599,7 @@ class CopyEchoServerTest {
                 }
             }
 
-            // Business handler đã tiêu thụ message inbound.
+            // Business handler consumed the inbound message.
             assertNull(ch.readInbound());
             assertNull(ch.readOutbound());
         } finally {
@@ -609,9 +609,9 @@ class CopyEchoServerTest {
 }
 ```
 
-Test chứng minh rằng khi input frame đã đi hết decoder/handler và được release theo hợp đồng, response copy có thể được Netty giữ ở outbound queue để test đọc và kiểm tra. Test **không** khẳng định kernel đã gửi packet TCP hay kiểm tra thời gian reclaim memory pool.
+The test proves that after the input frame passes through decoder/handler and is released per contract, the response copy remains safely in the outbound queue for the test to read and inspect. The test does **not** prove the kernel sent TCP packets or verify memory pool reclamation timing.
 
-### 12.2. Test đơn vị: copy không alias nội dung hoặc refCnt
+### 12.2. Unit Test: Copy Does Not Alias Content or refCnt
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -687,9 +687,9 @@ class ByteBufCopyIndependenceTest {
 }
 ```
 
-Lưu ý: kiểm tra `refCnt` sau release trong test chỉ để xác nhận vòng đời; **không truy cập dữ liệu của buffer đã release**. Cần release từng copy vì chúng độc lập với nguồn.
+Note: checking `refCnt` after release in tests only verifies lifecycle; **never access the data of a released buffer**. Each copy must be released separately because it is independent of the source.
 
-### 12.3. Test so sánh slice và copy
+### 12.3. Test Comparing slice and copy
 
 ```java
 @Test
@@ -704,32 +704,32 @@ void sliceSharesBytesButCopyDoesNot() {
         assertEquals((int) 'Z', (int) view.getUnsignedByte(0));
         assertEquals((int) 'H', (int) copy.getUnsignedByte(0));
     } finally {
-        // view không retained; không release riêng view.
+        // view is not retained; do not release view separately.
         original.release();
         copy.release();
     }
 }
 ```
 
-Đây là method test độc lập; đặt trong class test với import JUnit/Netty tương ứng. Test này không chứng minh toàn bộ các dạng pooled derived buffer có refCnt giống nhau, mà chứng minh **aliasing nội dung** của slice so với **độc lập nội dung** của copy.
+This is a standalone test method; place it in a test class with the appropriate JUnit/Netty imports. It does not prove every pooled derived buffer type shares identical `refCnt` numbers, but it does prove **content aliasing** of `slice` vs. **content independence** of `copy`.
 
-### 12.4. Khi nào test cần socket TCP thật?
+### 12.4. When Do Tests Require Real TCP Sockets?
 
-`EmbeddedChannel` không mô phỏng chính xác:
+`EmbeddedChannel` does not faithfully simulate:
 
-- NIO selector/epoll/kqueue và các thời điểm callback ở nhiều EventLoop;
-- Kernel send/receive buffers, packetization và partial write;
-- Mối quan hệ giữa slow consumer, backpressure và pending writes;
-- TLS handshake, mã hóa/giải mã và các bước copy thêm;
-- Hành vi GC/pool/NUMA khi tải lớn.
+- NIO selector/epoll/kqueue and callback timing across multiple EventLoops;
+- Kernel send/receive buffers, packetization, and partial writes;
+- Interactions among slow consumers, backpressure, and pending writes;
+- TLS handshakes, encryption/decryption, and extra copy steps;
+- GC/pool/NUMA behavior under high load.
 
-Vì thế nên thêm integration test với server/client TCP thật, payload nhị phân và Unicode, client gửi frame bị chia mảnh, client đọc chậm, nhiều kết nối đồng thời và shutdown giữa lúc đang có write pending.
+Therefore, add integration tests with real TCP servers/clients, binary and Unicode payloads, fragmented client sends, slow-reading clients, many concurrent connections, and shutdowns while writes are pending.
 
-## 13. Mẫu offload đầy đủ về ownership: snapshot → worker → EventLoop
+## 13. Full Ownership Offload Pattern: snapshot → worker → EventLoop
 
-Đối với công việc CPU tốn thời gian hoặc I/O blocking, cách xử lý an toàn là **copy input trước khi callback kết thúc**, giao ownership bản copy cho worker, release copy trong worker rồi **post kết quả độc lập** về EventLoop. Mục sau đây là ví dụ class có thể tích hợp vào pipeline đã lắp framing và length encoder.
+For CPU-intensive work or blocking I/O, the safe handling pattern is **copying input before the callback ends**, handing copy ownership to the worker, releasing the copy inside the worker, and **posting an independent result** back to the EventLoop. Below is a class ready to plug into a pipeline configured with framing and a length encoder.
 
-Dùng `ThreadPoolExecutor` có hàng đợi hữu hạn để không giữ vô hạn snapshot. Bài toán minh họa: worker tính tổng các giá trị byte không dấu của một frame và trả một chuỗi `SUM:<number>` dưới dạng payload UTF-8 được định khung length-prefix.
+Use a bounded-queue `ThreadPoolExecutor` to avoid keeping unbounded snapshots. Example task: the worker sums unsigned byte values of a frame and replies with `SUM:<number>` as a length-prefixed UTF-8 payload.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -754,7 +754,7 @@ public final class AsyncSnapshotSumHandler
     @Override
     protected void channelRead0(ChannelHandlerContext ctx,
                                 ByteBuf frame) {
-        // frame inbound sẽ được auto-release sau callback.
+        // Inbound frame is auto-released after callback.
         ByteBuf snapshot = frame.copy();
 
         try {
@@ -771,11 +771,11 @@ public final class AsyncSnapshotSumHandler
                     }
                     sum = accumulator;
                 } finally {
-                    // Worker đã kết thúc dùng vùng nhớ copy.
+                    // Worker finished using the copied memory.
                     snapshot.release();
                 }
 
-                // Kết quả String không dùng reference counting.
+                // String result uses no reference counting.
                 final String response = "SUM:" + sum;
                 try {
                     ctx.executor().execute(() -> {
@@ -786,20 +786,20 @@ public final class AsyncSnapshotSumHandler
                         ByteBuf bytes = Unpooled.copiedBuffer(
                             response, StandardCharsets.UTF_8);
 
-                        // LengthFieldPrepender phải đứng trước
-                        // handler này trong child pipeline.
+                        // LengthFieldPrepender must precede this handler
+                        // in the child pipeline.
                         ctx.writeAndFlush(bytes).addListener(
                             ChannelFutureListener.CLOSE_ON_FAILURE);
                     });
                 } catch (RejectedExecutionException stopping) {
-                    // EventLoop có thể đang shutdown.
-                    // Snapshot đã release; String để GC quản lý.
+                    // EventLoop may be shutting down.
+                    // Snapshot already released; String left to GC.
                 }
             });
         } catch (RejectedExecutionException overloaded) {
-            // Không enqueue => worker chưa nhận ownership.
+            // Not enqueued => worker never received ownership.
             snapshot.release();
-            ctx.close(); // Overload policy của ví dụ.
+            ctx.close(); // Example overload policy.
         }
     }
 
@@ -811,265 +811,264 @@ public final class AsyncSnapshotSumHandler
 }
 ```
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- Cần khởi tạo `ThreadPoolExecutor` **bounded**, đưa vào constructor khi thêm handler cho child; không dùng executor với hàng đợi vô hạn.
-- Đây là ví dụ `ByteBuf.copy()` trong worker, **không bắt buộc** phải sử dụng ByteBuf để tính tổng bytes. Một `byte[]` độc lập được tạo bằng `getBytes` có thể đơn giản hơn nếu worker không cần API Netty.
-- Nếu công việc worker ném exception trong quá trình tính, `finally` vẫn release snapshot, nhưng đoạn minh họa **chưa triển khai error-response cho job thất bại**; ứng dụng production cần completion/error policy và metric riêng.
-- Nếu `shutdownNow()` trả về các `Runnable` chưa chạy, cần **hủy và release mọi snapshot đang được giữ trong những task đó**, hoặc thiết kế worker task có hàm cleanup/idempotency. Không được lặng lẽ bỏ queue, làm leak direct memory.
-- Job đã chạy nhưng Channel đóng trước lúc trả kết quả: callback kiểm tra `isActive()`; buffer snapshot đã release, response String được GC quản lý.
-- Nếu EventLoop từ chối completion vì shutdown, không tạo một ByteBuf outbound trước khi biết đã vào đúng callback; cách này tránh nhánh rejection giữ ByteBuf chưa bàn giao.
-- Thứ tự response không được bảo đảm nếu nhiều worker tính xong khác thứ tự request. Protocol đòi ordering phải có request ID, serial queue hoặc reorder có giới hạn.
-- Nếu executor từ chối do queue đầy, đóng Channel chỉ là một chính sách demo. Production có thể trả lỗi overload, pause read, timeout hoặc giảm tốc producer theo hợp đồng.
+- Initialize a **bounded** `ThreadPoolExecutor` and pass it into the constructor when adding the handler to child pipelines; never use an unbounded-queue executor.
+- This demonstrates `ByteBuf.copy()` in a worker; using a `ByteBuf` just to sum bytes is not mandatory. An independent `byte[]` via `getBytes` can be simpler when the worker does not need Netty APIs.
+- If worker logic throws during computation, `finally` still releases `snapshot`, yet the example **does not implement an error response for failed jobs**; production applications need explicit completion/error policies and metrics.
+- If `shutdownNow()` returns unstarted `Runnable`s, you must **cancel and release every snapshot held by those tasks**, or design worker tasks with idempotent cleanup. Never drop queued tasks silently and leak direct memory.
+- Job completed after Channel closed before reply: the callback checks `isActive()`; `snapshot` is already released and `response` `String` is managed by GC.
+- If the EventLoop rejects completion due to shutdown, avoid allocating the outbound `ByteBuf` before entering the callback; this prevents rejection paths from holding unhanded buffers.
+- Response ordering is not guaranteed when multiple workers finish out of request order. Protocols requiring ordering need request IDs, serialized queues, or bounded reordering.
+- If the executor rejects due to a full queue, closing the Channel is merely a demo policy. Production systems may return an overload error, pause reads, enforce timeouts, or throttle producers per contract.
 
-### Thread ownership vẫn quan trọng
+### Thread Ownership Still Matters
 
-`copy()` bảo đảm vùng bytes riêng, nhưng **không biến state riêng của handler thành thread-safe**. Worker trong ví dụ chỉ đọc snapshot và tính sum. Nó không sửa `Channel`/session mutable; việc kiểm tra active và ghi phản hồi diễn ra trên `ctx.executor()`.
+`copy()` guarantees independent bytes, but **does not make handler state thread-safe**. The worker here only reads `snapshot` and computes the sum. It never mutates mutable `Channel`/session state; checking active state and writing the response happen on `ctx.executor()`.
 
-Đối với handler có custom `EventExecutorGroup`, `ctx.executor()` có thể không trùng `channel.eventLoop()`. Hãy đưa cập nhật state về executor thật sự sở hữu callback/state, không mặc định `EventLoopGroup.next()` nào cũng phù hợp.
+For handlers with a custom `EventExecutorGroup`, `ctx.executor()` may differ from `channel.eventLoop()`. Dispatch state updates to the executor that actually owns the callback/state rather than assuming any `EventLoopGroup.next()` will do.
 
-## 14. Chọn copy theo loại buffer và allocator
+## 14. Choosing Copy by Buffer Type and Allocator
 
-Netty thường dùng `ByteBufAllocator` như `PooledByteBufAllocator` để quản lý bộ nhớ, có thể cấp phát heap hoặc direct buffer. Ví dụ:
+Netty commonly uses a `ByteBufAllocator` such as `PooledByteBufAllocator` to manage memory, capable of allocating heap or direct buffers. Example:
 
 ```java
 ByteBuf direct = ctx.alloc().directBuffer(1024);
 ByteBuf heap = ctx.alloc().heapBuffer(1024);
 ```
 
-`ctx` giả định đang ở một handler Netty. Cả hai buffer phải được release nếu code còn sở hữu chúng và chưa bàn giao. `copy()` trả về một ByteBuf mới theo semantics của implementation/allocator; **đừng giả định loại heap/direct hoặc pooled/unpooled của bản copy luôn giống một quy tắc cố định trên mọi nguồn và phiên bản**. Nếu loại memory là yêu cầu kỹ thuật, đo/kiểm tra `isDirect()` và cấp phát tường minh bằng allocator phù hợp rồi chép bytes.
+`ctx` is assumed inside a Netty handler. Both buffers must be released if code still owns them without handing them off. `copy()` returns a new `ByteBuf` per the implementation/allocator semantics; **never assume the copy's heap/direct or pooled/unpooled kind always follows a fixed rule across all sources and versions**. If memory kind is a strict technical requirement, verify `isDirect()` and allocate explicitly via the appropriate allocator before copying bytes.
 
-### Copy có thể đắt hơn view vì sao?
+### Why Can Copy Cost More Than a View?
 
-Copy thường cần:
+Copying usually involves:
 
-1. Cấp phát một buffer khác hoặc lấy vùng trống từ pool.
-2. Đọc các bytes cần copy.
-3. Ghi bytes sang vùng đích.
-4. Quản lý reference count/metadata mới.
-5. Sau đó release bản copy đúng thời điểm.
+1. Allocating another buffer or obtaining a free block from the pool.
+2. Reading the bytes to copy.
+3. Writing the bytes into the destination region.
+4. Managing a new reference count and metadata.
+5. Releasing the copy at the appropriate time afterward.
 
-Với payload kích thước N, chi phí chép nội dung có bậc O(N). Một `slice`/`duplicate` không sao chép payload nên thường chỉ cần tạo view/metadata; tuy nhiên nó buộc vòng đời backing storage ràng buộc với dữ liệu được chia sẻ.
+For a payload of size N, copying content scales as O(N). A `slice`/`duplicate` avoids copying payload bytes and usually only creates view metadata; however, it couples backing-storage lifetime to shared data.
 
-### Direct memory và copy
+### Direct Memory and Copying
 
-Một bản copy có thể giúp tránh giữ backing allocation lớn nhưng cũng tạo thêm áp lực direct memory/pooled allocator. Nếu không release đúng, direct memory tăng và có thể gây `OutOfDirectMemoryError` hoặc lỗi cấp phát khác, dù heap trông vẫn ổn.
+A copy can avoid pinning a large backing allocation, yet it also adds pressure to direct memory / pooled allocators. Failing to release properly causes direct memory growth and can trigger `OutOfDirectMemoryError` or other allocation failures, even while Java heap looks healthy.
 
-Không suy rằng “dùng direct ByteBuf thì zero-copy” cho toàn bộ hệ thống. TLS, compression, serialization, JNI hoặc chuyển heap/direct có thể tạo những lần copy khác. `copy()` chủ động tạo một **memory copy**, khác với những kỹ thuật zero-copy hướng tới giảm sao chép.
+Never conclude "using direct `ByteBuf` gives zero-copy" across the whole system. TLS, compression, serialization, JNI, or heap/direct conversions can introduce other copies. `copy()` explicitly performs a **memory copy**, distinct from zero-copy techniques aimed at reducing copies.
 
-## 15. Hiệu năng: đo khi nào copy hợp lý
+## 15. Performance: Measuring When Copying Makes Sense
 
-Câu hỏi thực tế không phải “copy nhanh hay chậm” chung chung, mà là **có cần độc lập nội dung/lifetime không**, và nếu cần thì copy vào đâu.
+The practical question is not whether "copy is fast or slow" in the abstract, but **whether content/lifetime independence is needed**, and if so, where to copy.
 
-| Workload | Có thể phù hợp với | Điều phải đo |
+| Workload | May fit best with | What to measure |
 | --- | --- | --- |
-| Parse request ngắn đồng bộ | Không copy; đọc trực tiếp frame | CPU/allocations và độ trễ EventLoop |
-| Audit 32-byte header ngoài thread | `copy(index,32)` hoặc mảng nhỏ | Chi phí cấp phát, queue memory |
-| Gửi file/stream lớn | Giữ view/transfer có kiểm soát khi phù hợp | Memory retention, throughput, TLS |
-| Worker cần đọc payload 4 KiB sau callback | `copy()` hoặc mảng mới | Throughput, CPU, GC/direct mem |
-| Worker sửa payload độc lập với socket buffer | `copy()` | Tính đúng, chi phí sao chép |
-| Nhiều worker chỉ đọc cùng payload lớn | Retain read-only hoặc immutable snapshot tùy ownership | Contention, memory hold time, cancellation |
-| Kết nối chậm, queue outbound lớn | Backpressure trước, rồi xét tối ưu copy | Pending bytes, p99, max memory |
+| Synchronous short request parsing | No copy; read frame directly | CPU/allocations and EventLoop latency |
+| Auditing a 32-byte header off-thread | `copy(index, 32)` or small array | Allocation cost, queue memory |
+| Sending large files/streams | Controlled retained views/transfers when appropriate | Memory retention, throughput, TLS |
+| Worker needs to read 4 KiB payload post-callback | `copy()` or fresh array | Throughput, CPU, GC/direct mem |
+| Worker mutates payload independently of socket buffer | `copy()` | Correctness, copy cost |
+| Many workers reading the same large payload | Read-only retain or immutable snapshot per ownership | Contention, memory hold time, cancellation |
+| Slow connection, large outbound queue | Backpressure first, then copy optimization | Pending bytes, p99, max memory |
 
-### Benchmark có kiểm soát
+### Controlled Benchmarking
 
-1. Tạo các payload đại diện: 64 B, 1 KiB, 8 KiB, 64 KiB; xác định heap/direct, pooled/unpooled.
-2. Đo ít nhất hai chính sách có semantics đúng: `copy` và `retainedSlice` nếu bài toán cho phép shared read-only; đừng so sánh hai phương án **không tương đương an toàn** như thể chúng thay thế trực tiếp.
-3. Quan sát throughput, p95/p99 latency, CPU user/system, allocations, direct memory, GC, queue length và lỗi refCnt.
-4. Đo cả khi worker xử lý ngay và khi worker bị chậm: **lifetime của source** có thể ảnh hưởng tổng memory footprint hơn chi phí copy.
-5. Giữ số Channel, rate, kích thước frame, TLS và cấu hình allocator giống nhau; chạy nhiều lần sau warm-up.
-6. Đảm bảo test đóng Channel, release buffer và không leak; benchmark nhanh nhưng sai ownership không phải tối ưu.
+1. Build representative payloads: 64 B, 1 KiB, 8 KiB, 64 KiB; specify heap/direct and pooled/unpooled.
+2. Measure at least two semantically sound policies: `copy` and `retainedSlice` when shared read-only is allowed; never compare two options that are **not equivalently safe** as direct substitutes.
+3. Observe throughput, p95/p99 latency, user/system CPU, allocations, direct memory, GC, queue depth, and `refCnt` errors.
+4. Measure both with fast workers and slow workers: **source lifetime** can dominate total memory footprint more than copy cost.
+5. Hold Channel count, rate, frame size, TLS, and allocator settings constant; run multiple iterations after warm-up.
+6. Ensure tests close Channels, release buffers, and never leak; a fast benchmark with broken ownership is not an optimization.
 
-### Không kết luận chỉ từ số lần copy
+### Never Conclude From Copy Count Alone
 
-Một ứng dụng giảm copy từ 2 xuống 1 lần/message nhưng giữ một buffer 1 MiB trong queue suốt vài giây có thể tiêu tốn nhiều memory hơn phương án copy 32-byte snapshot rồi release source sớm. Ngược lại, copy mọi payload 1 MiB chỉ để đọc một checksum có thể làm tăng memory bandwidth/CPU không cần thiết. Quyết định dựa vào **kích thước, thời gian giữ dữ liệu và yêu cầu bất biến**.
+An application that trims copies from 2 to 1 per message yet pins a 1 MiB buffer in a queue for several seconds can consume far more memory than copying a 32-byte snapshot and releasing the source early. Conversely, copying every 1 MiB payload just to read a checksum wastes memory bandwidth and CPU unnecessarily. Decide based on **size, retention duration, and immutability needs**.
 
-## 16. TLS, UDP và an toàn dữ liệu
+## 16. TLS, UDP, and Data Safety
 
-### TLS trên pipeline TCP
+### TLS on a TCP Pipeline
 
-Nếu child pipeline có `SslHandler`, dữ liệu encrypted TCP được giải mã thành plaintext ByteBuf rồi chuyển vào application decoder. Copy plaintext để đưa sang worker tạo một snapshot độc lập, nhưng **snapshot chứa dữ liệu nhạy cảm thật**.
+If the child pipeline includes `SslHandler`, encrypted TCP data is decrypted into plaintext `ByteBuf` instances before passing to application decoders. Copying plaintext to pass to a worker produces an independent snapshot, yet **that snapshot contains real sensitive data**.
 
-- Giới hạn những gì cần copy; không sao chép token/password nếu không cần.
-- Không ghi toàn bộ ByteBuf copy vào log.
-- Sau release, vùng nhớ pooled có thể được tái sử dụng; **release không đồng nghĩa zeroize bảo mật**.
-- TLS record boundaries không trùng ranh giới message ứng dụng. Vẫn dùng framing nếu protocol yêu cầu.
-- Một bản copy trên application layer không loại bỏ chi phí mã hóa/giải mã TLS hoặc đảm bảo dữ liệu được bảo mật khi đặt vào cache/audit queue.
+- Limit what you copy; avoid copying tokens/passwords unnecessarily.
+- Never dump entire copied `ByteBuf` payloads into logs.
+- After release, pooled memory can be reused; **release does not equate to secure zeroization**.
+- TLS record boundaries do not match application message boundaries. Still use framing when required by the protocol.
+- An application-layer copy does not eliminate TLS encryption/decryption cost or secure plaintext sitting in caches/audit queues.
 
-### UDP và DatagramPacket
+### UDP and DatagramPacket
 
-UDP đưa thông điệp theo datagram có ranh giới, thường dưới dạng `DatagramPacket` có nội dung `ByteBuf` và địa chỉ nguồn/đích. Nếu cần giữ payload sau khi inbound handler trả về:
+UDP delivers bounded datagrams, typically as a `DatagramPacket` holding a `ByteBuf` content plus sender/recipient addresses. To keep the payload after an inbound handler returns:
 
 ```java
 ByteBuf independentPayload = packet.content().copy();
 ```
 
-`packet` ở đây là `io.netty.channel.socket.DatagramPacket` do handler nhận; API copy áp dụng cho **content bytes**, không tự sao chép metadata địa chỉ/timestamp hoặc tạo một `DatagramPacket` mới. Nếu cần sender/recipient, lưu lại giá trị metadata thích hợp.
+`packet` here is the `io.netty.channel.socket.DatagramPacket` received by the handler; `copy()` applies only to the **content bytes**, without copying address/timestamp metadata or creating a new `DatagramPacket`. Save needed sender/recipient metadata separately.
 
-`DatagramPacket` là message reference-counted theo nội dung; nếu handler tự release packet sau khi copy, bản `independentPayload` vẫn có dữ liệu, nhưng nó cần được release bởi bên sở hữu sau. UDP không có TCP receive-window flow control; queue không tiêu thụ kịp có thể dẫn đến packet drops.
+`DatagramPacket` is reference-counted through its content; if the handler releases the packet after copying, `independentPayload` still holds its data, yet must be released later by its owner. UDP has no TCP receive-window flow control; queues failing to drain quickly can cause packet drops.
 
-### Snapshot dữ liệu không đồng nghĩa tính toàn vẹn nghiệp vụ
+### A Data Snapshot Does Not Guarantee Business Integrity
 
-Một bản copy độc lập bảo vệ khỏi **sửa đổi không mong muốn do aliasing buffer**, nhưng không:
+An independent copy protects against **unintended mutation via buffer aliasing**, yet does not:
 
-- Kiểm tra dữ liệu đến có hợp lệ hay đã được xác thực;
-- Cung cấp checksum/signature;
-- Bảo đảm thread an toàn nếu nhiều thread sửa chính copy;
-- Bảo đảm response đã đến client;
-- Bảo đảm data đã được mã hóa khi giữ trong RAM/queue.
+- Validate or authenticate incoming data;
+- Provide checksums or signatures;
+- Guarantee thread safety if multiple threads mutate the copy itself;
+- Guarantee a response reached the client;
+- Encrypt data residing in RAM or queues.
 
-Với dữ liệu nhạy cảm cần chính sách retention và xóa theo yêu cầu riêng ngoài semantics `ByteBuf.release()`.
+Sensitive data requires dedicated retention and erasure policies beyond `ByteBuf.release()` semantics.
 
-## 17. Backpressure: copy không tự giới hạn số dữ liệu đang chờ
+## 17. Backpressure: Copying Does Not Bound Pending Data
 
-Giả sử mỗi request có payload 8 KiB, và mỗi request được `copy()` sang worker queue. Với 10.000 jobs chờ, riêng các bản snapshot đã chiếm khoảng **80.000 KiB (~78 MiB)** dữ liệu, chưa tính overhead allocator, object, executor và các hàng đợi khác. Đây chỉ là phép tính tải danh nghĩa, không phải số memory thực đo.
+Suppose each request has an 8 KiB payload and each is `copy()`'d into a worker queue. With 10,000 queued jobs, the snapshots alone occupy roughly **80,000 KiB (~78 MiB)**, before counting allocator overhead, objects, executor overhead, and other queues. This is only nominal payload math, not actual measured memory.
 
 ```mermaid
 flowchart LR
     K["TCP receive buffer"] --> D["Netty framing decoder"]
     D --> C["copy() snapshot"]
     C --> Q["Bounded worker queue"]
-    Q --> W["Worker xử lý + release"]
+    Q --> W["Worker processes + releases"]
     W --> E["EventLoop response"]
     E --> O["Outbound buffer / slow peer"]
 ```
 
-Cần ít nhất:
+You need at minimum:
 
-- Giới hạn frame (`LengthFieldBasedFrameDecoder` hoặc cơ chế tương đương).
-- Giới hạn số công việc in-flight theo Channel/user/toàn server.
-- `ThreadPoolExecutor`/business queue hữu hạn hoặc mô hình async có hạn mức.
-- Nhánh reject/timeout/cancel có **cleanup snapshot** rõ ràng.
-- Chính sách `AUTO_READ=false` hoặc pause/resume khi downstream không còn capacity, nhưng không giả định một `read()` chỉ tạo một request.
-- Theo dõi `Channel.isWritable()` và `WRITE_BUFFER_WATER_MARK` cho outbound; tín hiệu này khác với năng lực business queue.
-- Không giữ vô hạn ByteBuf trong các task bị kẹt khi client đóng.
+- Frame bounds (`LengthFieldBasedFrameDecoder` or equivalent).
+- Per-Channel / per-user / server-wide in-flight work limits.
+- Bounded `ThreadPoolExecutor`/business queues or bounded async pipelines.
+- Explicit **snapshot cleanup** on reject/timeout/cancel branches.
+- `AUTO_READ=false` or pause/resume policies when downstream runs out of capacity, without assuming one `read()` produces only one request.
+- Monitoring `Channel.isWritable()` and `WRITE_BUFFER_WATER_MARK` for outbound; this signal is separate from business queue capacity.
+- Never keeping `ByteBuf` instances indefinitely inside stalled tasks after client disconnect.
 
-### Hai loại rò rỉ cần phân biệt
+### Two Kinds of Leaks to Distinguish
 
-**Leak reference count:** Một snapshot chưa được release sau khi không còn ai cần, làm vùng nhớ không được trả về allocator đúng hạn.
+**Reference-count leak:** A snapshot is never released after nobody needs it, preventing memory from returning to the allocator on time.
 
-**Retention hợp lệ nhưng quá lâu:** Snapshot vẫn được giữ đúng ownership trong queue, nhưng số lượng quá lớn. Leak detector có thể không báo lỗi vì reference count vẫn hợp lệ; hệ thống vẫn có thể hết memory.
+**Valid yet excessive retention:** Snapshots remain properly owned inside a queue, yet the queue grows huge. Leak detectors may report zero warnings because reference counts are valid; the system can still run out of memory.
 
-Cả hai cần được quan sát. Chỉ sửa các lời gọi `release()` không giải quyết retention do queue quá sâu.
+Both must be monitored. Simply fixing `release()` calls does not fix excessive queue retention.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Tại sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | Fix |
 | --- | --- | --- |
-| Tưởng `slice()` là copy | Slice chia sẻ bytes với source | Dùng `copy()` khi cần snapshot độc lập |
-| Tưởng `retainedSlice()` là snapshot | Retain giữ lifetime, không tách dữ liệu | Phân biệt ownership và tính bất biến bytes |
-| Nghĩ `copy()` copy toàn bộ `capacity()` | Nó copy vùng readable hiện tại | Dùng `copy(index,length)` nếu cần vùng cụ thể |
-| Tưởng `copy()` làm tăng `readerIndex` | Nó không đọc tuần tự | Dùng `readBytes(length)` nếu muốn consume nguồn |
-| Dùng `array()` như mảng độc lập | Có thể là backing array dùng chung hoặc không hỗ trợ | Tạo `byte[]` mới với `getBytes` |
-| Giữ `ByteBuf` inbound để worker dùng sau callback | Auto-release làm buffer không còn hợp lệ | Copy/retain có ownership đúng |
-| Copy rồi không release | Bản copy có vòng đời riêng | Release ở finally hoặc chuyển ownership đúng |
-| Release copy ngay sau `ctx.writeAndFlush(copy)` | Netty đã nhận ownership outbound | Không release sau khi bàn giao |
-| Release cả source và view slice không retained | Có thể giảm cùng refCnt hai lần | Chỉ release đúng owner/reference |
-| Tưởng copy là immutable | Copy vẫn có thể bị sửa | Không chia sẻ copy mutable giữa thread |
-| Dùng `retainedDuplicate` rồi cho thread khác sửa bytes | Hai view vẫn alias nội dung | Tạo bản copy riêng nếu cần sửa |
-| Copy mọi frame trước khi parse đồng bộ | Tăng CPU/allocations vô ích | Chỉ copy ở ranh giới lifetime/mutation cần thiết |
-| Đóng worker pool bằng `shutdownNow()` mà bỏ queued tasks | Các snapshot trong task chưa chạy bị giữ/leak | Dọn queue/task ownership khi hủy |
-| Bật TLS rồi log snapshot plaintext | Rò rỉ dữ liệu nhạy cảm | Thu thập tối thiểu, cấm logging secrets |
-| Chỉ giới hạn frame size, không giới hạn số copy | Queue vẫn có thể ăn hết memory | Quota in-flight/queue/bytes |
-| Dùng EmbeddedChannel để chứng minh TCP delivery | Không có socket thật | Thêm integration test |
-| Mong release làm zeroize vùng nhớ | Release không có hợp đồng xóa bí mật | Chính sách dữ liệu nhạy cảm riêng |
+| Thinking `slice()` is a copy | `slice` shares bytes with source | Use `copy()` when an independent snapshot is needed |
+| Thinking `retainedSlice()` is a snapshot | Retain preserves lifetime, not data isolation | Distinguish ownership from byte immutability |
+| Thinking `copy()` copies all of `capacity()` | It copies the current readable region | Use `copy(index, length)` for an explicit range |
+| Thinking `copy()` advances `readerIndex` | It is not a sequential read | Use `readBytes(length)` to consume source |
+| Using `array()` as an independent array | May return shared backing array or throw | Create a fresh `byte[]` via `getBytes` |
+| Holding inbound `ByteBuf` for worker post-callback | Auto-release invalidates the buffer | Copy or retain with clear ownership |
+| Copying and forgetting to release | The copy has its own lifecycle | Release in `finally` or transfer ownership properly |
+| Releasing copy right after `ctx.writeAndFlush(copy)` | Netty took over outbound ownership | Never release after handoff |
+| Releasing both source and unretained slice view | May decrement the same `refCnt` twice | Release only valid owners/references |
+| Thinking a copy is immutable | The copy can still be mutated | Do not share mutable copies across threads |
+| Using `retainedDuplicate` then letting another thread mutate bytes | Both views still alias content | Create a separate copy if mutation is needed |
+| Copying every frame before synchronous parsing | Wastes CPU and allocations | Copy only at lifetime or mutation boundaries |
+| Closing worker pool via `shutdownNow()` and ignoring queued tasks | Snapshots in unstarted tasks leak | Drain/clean up queued task ownership on cancellation |
+| Enabling TLS then logging plaintext snapshots | Leaks sensitive data | Minimize collection, forbid logging secrets |
+| Limiting only frame size, not copy count | Queues can still exhaust memory | Bound in-flight count, queues, and bytes |
+| Using `EmbeddedChannel` to prove TCP delivery | No real socket exists | Add integration tests |
+| Expecting `release` to zeroize memory | Release makes no secret-erasure contract | Use dedicated sensitive-data handling policies |
 
-### Bảng quyết định ngắn
+### Short Decision Table
 
-| Câu hỏi | Nếu trả lời “có” | Hướng thiết kế |
+| Question | If "yes" | Design choice |
 | --- | --- | --- |
-| Cần dùng dữ liệu sau khi source callback kết thúc? | Có | Copy hoặc retain theo ownership |
-| Dữ liệu có thể bị một bên sửa trong lúc bên kia dùng? | Có | **Copy** trước khi chia sẻ |
-| Chỉ cần một vùng rất nhỏ từ source lớn? | Có | Cân nhắc `copy(index,length)` |
-| Phần mềm ngoài Netty yêu cầu mảng Java? | Có | `byte[]` riêng từ `getBytes` |
-| Dữ liệu chỉ đọc tức thời trên cùng EventLoop? | Có | Thường không cần copy |
-| Payload rất lớn và chỉ đọc, lifetime ngắn? | Có | Cân nhắc retained view và đo memory |
-| Worker queue có thể đầy/hủy job? | Có | Release copy ở reject/cancel/cleanup |
-| Kết quả phải gửi đi sau khi source release? | Có | Copy hoặc transfer ownership hợp lệ |
+| Need data after source callback finishes? | Yes | Copy or retain per ownership |
+| Could one party mutate data while another reads it? | Yes | **Copy** before sharing |
+| Need only a tiny range from a large source? | Yes | Consider `copy(index, length)` |
+| External Java software expects a Java array? | Yes | Separate `byte[]` via `getBytes` |
+| Data only read transiently on the same EventLoop? | Yes | Usually no copy needed |
+| Payload very large, read-only, short lifetime? | Yes | Consider retained view and measure memory |
+| Can worker queue fill up or cancel jobs? | Yes | Release copy on reject/cancel/cleanup |
+| Must result be sent after source is released? | Yes | Copy or transfer valid ownership |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài A — Dự đoán indices
+### Exercise A — Predict Indices
 
-Một buffer chứa `"HEADpayload"` có `readerIndex=4` và `writerIndex=11`.
+A buffer contains `"HEADpayload"` with `readerIndex=4` and `writerIndex=11`.
 
-1. `source.copy()` chứa chuỗi gì?
-2. `source.copy(0,4)` chứa chuỗi gì?
-3. `copy()` có làm thay đổi readerIndex nguồn không?
-4. `readBytes(4)` khác với `copy(0,4)` ở những điểm nào?
-5. Sau khi source release, bản copy nào còn được sử dụng?
+1. What string does `source.copy()` contain?
+2. What string does `source.copy(0, 4)` contain?
+3. Does `copy()` modify the source's `readerIndex`?
+4. How does `readBytes(4)` differ from `copy(0, 4)`?
+5. After releasing `source`, which copies remain usable?
 
-Viết test cụ thể bằng `Unpooled.copiedBuffer` để xác minh.
+Write concrete tests using `Unpooled.copiedBuffer` to verify.
 
-### Bài B — So sánh các view
+### Exercise B — Compare Views
 
-Tạo `original` từ `"NETTY"`. Tạo lần lượt `slice(1,3)`, `retainedSlice(1,3)` và `copy(1,3)`. Thay đổi byte index 1 của original khi mọi đối tượng vẫn còn hợp lệ, rồi mô tả:
+Create `original` from `"NETTY"`. Create `slice(1, 3)`, `retainedSlice(1, 3)`, and `copy(1, 3)`. Mutate byte index 1 of `original` while all objects remain valid, then describe:
 
-- Đối tượng nào thấy thay đổi?
-- Đối tượng nào có vùng bytes độc lập?
-- Cần release reference nào và không được double-release object nào?
-- Tại sao retained view không bảo đảm “snapshot immutable”?
+- Which objects observe the change?
+- Which objects hold independent bytes?
+- Which references must be released and which must never be double-released?
+- Why does a retained view not guarantee an "immutable snapshot"?
 
-Thực hành với cleanup tách bạch, không truy cập view sau khi backing source đã bị giải phóng.
+Practice with separated cleanup, never accessing views after backing storage is released.
 
-### Bài C — Offload an toàn
+### Exercise C — Safe Offload
 
-Viết `SimpleChannelInboundHandler<ByteBuf>` chuyển mỗi payload sang worker tính checksum. Thử ba cách:
+Write a `SimpleChannelInboundHandler<ByteBuf>` that sends each payload to a worker to compute a checksum. Try three approaches:
 
-1. Giao trực tiếp `msg` cho worker (cố tình sai trong test);
-2. `retain()` source và release trên worker;
-3. `copy()` rồi release copy trên worker.
+1. Hand `msg` directly to the worker (intentionally broken in a test);
+2. `retain()` source and release on the worker;
+3. `copy()` and release the copy on the worker.
 
-So sánh thời gian sống, khả năng sửa bytes từ thread khác và nguy cơ leak. Chỉ dùng cách sai trong test cô lập, không đưa vào production.
+Compare lifetimes, cross-thread mutation risks, and leak hazards. Use the broken approach only in an isolated test, never in production.
 
-### Bài D — Test snapshot sau source release
+### Exercise D — Test Snapshot After Source Release
 
-Dùng `ByteBufCopyIndependenceTest`:
+Using `ByteBufCopyIndependenceTest`:
 
-- Sửa source và xác nhận copy không đổi.
-- Sửa copy và xác nhận source không đổi.
-- Release source, đọc copy thành công.
-- Release copy; xác minh cleanup.
-- Thử `copy(index,length)` với chỉ số hợp lệ và trường hợp vượt biên.
+- Mutate source and verify copy is unchanged.
+- Mutate copy and verify source is unchanged.
+- Release source, read copy successfully.
+- Release copy; verify cleanup.
+- Test `copy(index, length)` with valid indices and out-of-bounds cases.
 
-### Bài E — Memory retention
+### Exercise E — Memory Retention
 
-Tạo một buffer lớn và giữ 32 byte của nó bằng `retainedSlice` trong một task async. Sau đó thử cùng logic bằng `copy(index,32)`. Thu metrics memory với direct/pooled buffer và thay đổi thời gian task nằm trong queue. Giải thích vì sao bản slice nhỏ có thể khiến vùng backing lớn tồn tại lâu, trong khi copy có thể làm thay đổi memory profile.
+Create a large buffer and hold 32 bytes of it via `retainedSlice` inside an async task. Repeat the logic using `copy(index, 32)`. Collect memory metrics with direct/pooled buffers while varying queue wait time. Explain why a tiny slice can keep a large backing block alive while copying shifts the memory profile.
 
-### Bài F — TCP integration và backpressure
+### Exercise F — TCP Integration and Backpressure
 
-Dùng server `CopyEchoServer`, mở nhiều TCP clients gửi payload 8 KiB, kết nối đọc chậm hoặc đóng giữa chừng. Đo:
+Using `CopyEchoServer`, open multiple TCP clients sending 8 KiB payloads, including slow-reading or mid-stream closing connections. Measure:
 
-- Throughput và p95/p99 latency;
-- Pending outbound bytes và `isWritable()`;
-- Direct memory, GC và leak detection;
-- Số frame decode thành công, số kết nối đóng;
-- Mức chênh khi thay copy bằng cơ chế chuyển ownership an toàn.
+- Throughput and p95/p99 latency;
+- Pending outbound bytes and `isWritable()`;
+- Direct memory, GC, and leak detection;
+- Successfully decoded frames and closed connections;
+- Difference when replacing `copy` with safe ownership transfer.
 
-Không kết luận chỉ từ throughput; phải xác nhận response bytes đúng và buffer không leak.
+Never draw conclusions from throughput alone; verify response byte correctness and zero buffer leaks.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-1. `ByteBuf.copy()` sao chép phần nào của source?
-2. `copy(index,length)` có phụ thuộc readerIndex hiện tại không?
-3. `copy()` có tăng readerIndex nguồn không?
-4. `slice` và `copy` khác nhau thế nào về nội dung và memory ownership?
-5. `retainedDuplicate` có ngăn source sửa nội dung được không?
-6. Vì sao `source.array()` không phải giải pháp tạo snapshot chung cho mọi ByteBuf?
-7. `getBytes` vào `byte[]` mới khác gì so với `readBytes(byte[])`?
-8. Sau khi release source, vì sao copy thường vẫn hợp lệ?
-9. Vì sao phải release bản copy riêng?
-10. Với `SimpleChannelInboundHandler<ByteBuf>`, callback trả về thì input thường ra sao?
-11. Khi nào transfer copy cho worker, ai chịu trách nhiệm release?
-12. Tại sao `shutdownNow()` có thể tạo leak khi queued tasks giữ snapshot?
-13. Khi nào `retainedSlice` tiết kiệm hơn copy? Nó có thể giữ memory lớn lâu hơn vì sao?
-14. Vì sao copy không giải quyết vấn đề nhiều worker cùng sửa chính copy?
-15. `EmbeddedChannel` chứng minh điều gì và không kiểm thử được TCP/TLS thực ở đâu?
-16. Nếu outbound write đã nhận copy, handler có được release ngay không?
-17. Tại sao TLS plaintext snapshot là dữ liệu cần bảo vệ?
-18. Những giới hạn nào nên đặt trước khi copy hàng nghìn frame vào business queue?
+1. Which part of the source does `ByteBuf.copy()` copy?
+2. Does `copy(index, length)` depend on the current `readerIndex`?
+3. Does `copy()` advance the source's `readerIndex`?
+4. How do `slice` and `copy` differ in content and memory ownership?
+5. Can `retainedDuplicate` stop the source from mutating content?
+6. Why is `source.array()` not a universal snapshot solution across all `ByteBuf` types?
+7. How does `getBytes` into a new `byte[]` differ from `readBytes(byte[])`?
+8. After releasing the source, why does the copy normally remain valid?
+9. Why must the copy be released separately?
+10. With `SimpleChannelInboundHandler<ByteBuf>`, what normally happens to input when the callback returns?
+11. When transferring a copy to a worker, who is responsible for releasing it?
+12. Why can `shutdownNow()` cause leaks when queued tasks hold snapshots?
+13. When does `retainedSlice` save more than copying? Why can it pin large memory longer?
+14. Why does copying not solve multiple workers concurrently mutating the copy itself?
+15. What does `EmbeddedChannel` prove, and what real TCP/TLS aspects can it not test?
+16. Once an outbound write accepts a copy, may the handler release it immediately?
+17. Why are TLS plaintext snapshots sensitive data requiring protection?
+18. What limits should be enforced before copying thousands of frames into a business queue?
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**`ByteBuf.copy()` tạo dữ liệu byte độc lập từ vùng đang đọc được; `copy(index,length)` tạo một bản sao độc lập của vùng chỉ định.** Bản sao không alias với nguồn, có vòng đời quản lý riêng và thường không di chuyển readerIndex của nguồn. Trái lại, `slice`, `duplicate` và các biến thể `retained` chia sẻ backing bytes; retain giúp quản lý lifetime, **không tạo snapshot dữ liệu**. Copy phù hợp khi cần giữ nội dung ổn định qua callback, release nguồn hoặc bàn giao dữ liệu sang worker có yêu cầu không alias, nhưng phải trả giá cấp phát và chép bytes. Thiết kế Netty đúng phải quản lý **ownership và release ở mọi nhánh**, giới hạn hàng đợi/in-flight, tránh chặn EventLoop, đồng thời kiểm thử nội dung/readerIndex/refCnt bằng `EmbeddedChannel` và kiểm tra transport thật bằng integration test.
-
+**`ByteBuf.copy()` creates independent byte data from the readable region; `copy(index, length)` creates an independent copy of the specified range.** The copy does not alias the source, has its own managed lifecycle, and normally leaves the source's `readerIndex` unchanged. Conversely, `slice`, `duplicate`, and `retained` variants share backing bytes; retaining manages lifetime, **it does not create a data snapshot**. Copying fits when you need stable content across callbacks, source releases, or handoffs to workers requiring unaliased data, at the cost of allocation and byte copying. Correct Netty designs enforce **ownership and release on every branch**, bound queues/in-flight work, avoid blocking the EventLoop, test contents/`readerIndex`/`refCnt` with `EmbeddedChannel`, and verify real transports with integration tests.

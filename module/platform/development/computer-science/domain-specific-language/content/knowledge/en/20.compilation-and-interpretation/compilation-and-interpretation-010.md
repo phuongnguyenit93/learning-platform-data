@@ -1,15 +1,15 @@
-# Đánh đổi giữa biên dịch và thông dịch
+# Trade-offs Between Compilation and Interpretation
 
-## 1. Hai cách thực thi trong DSL
+## 1. Two Execution Strategies in DSLs
 
-Khi thiết kế một ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*), nhóm phát triển phải chọn cách chuyển chương trình nguồn thành hành vi thực thi. Hai chiến lược truyền thống là **biên dịch (*compilation*)** và **thông dịch (*interpretation*)**.
+When designing a Domain-Specific Language (*DSL*), the team must decide how to turn source programs into runtime behavior. The two classic strategies are **compilation** and **interpretation**.
 
-- **Biên dịch:** một compiler phân tích chương trình nguồn, kiểm tra các quy tắc cần thiết rồi chuyển chương trình thành một dạng đích, chẳng hạn mã máy, bytecode, mã trung gian hoặc mã của một ngôn ngữ khác. Dạng đích sau đó được thực thi bởi phần cứng, máy ảo hoặc runtime tương ứng.
-- **Thông dịch:** một interpreter đọc cấu trúc chương trình và trực tiếp điều khiển việc đánh giá biểu thức, câu lệnh hoặc thao tác của DSL trong môi trường chạy.
+- **Compilation:** a compiler analyzes the source program, enforces required rules, and translates the program into a target form such as machine code, bytecode, intermediate code, or source code in another language. That target form is then executed by hardware, a virtual machine, or a corresponding runtime.
+- **Interpretation:** an interpreter reads the program structure and directly drives the evaluation of DSL expressions, statements, or operations inside a runtime environment.
 
-Hai cách này là hai đầu của một phổ thiết kế. Nhiều hệ thống thực tế kết hợp chúng: parser tạo AST, compiler chuyển AST thành bytecode, rồi virtual machine thông dịch bytecode; hoặc runtime biên dịch các đoạn mã thường dùng sang mã máy bằng JIT (*Just-in-Time compilation*).
+These two strategies represent opposite ends of a design spectrum. Many practical systems combine them: a parser constructs an AST, a compiler lowers the AST to bytecode, and a virtual machine interprets the bytecode; or a runtime compiles frequently executed segments to machine code via JIT (*Just-in-Time compilation*).
 
-Ví dụ, cùng một DSL quy tắc:
+For example, the same rule DSL:
 
 ~~~text
 rule "large-order" {
@@ -18,15 +18,15 @@ rule "large-order" {
 }
 ~~~
 
-Một interpreter có thể duyệt AST, đánh giá điều kiện rồi gọi hàm thực thi tương ứng. Một compiler có thể chuyển rule thành bytecode hoặc mã máy, sau đó runtime chạy kết quả đã biên dịch.
+An interpreter can traverse the AST, evaluate the condition, and call the corresponding execution function. A compiler can translate the rule into bytecode or machine code, after which the runtime executes the compiled output.
 
-Mục tiêu của bài toán không phải tìm một cách luôn tốt hơn cách còn lại. Cần chọn kiến trúc phù hợp với quy mô chương trình, số lần chạy, môi trường triển khai, yêu cầu phản hồi lỗi, tính linh hoạt và rủi ro vận hành của DSL.
+The goal of this problem is not to find one approach that always beats the other. You must pick an architecture suited to program scale, execution frequency, deployment environment, error-feedback needs, flexibility, and operational risks of the DSL.
 
-## 2. Pipeline biên dịch và thông dịch
+## 2. Compilation and Interpretation Pipelines
 
-### 2.1. Pipeline của compiler
+### 2.1. Compiler Pipeline
 
-Một compiler điển hình có các bước:
+A typical compiler consists of the following steps:
 
 ~~~text
 DSL source
@@ -59,11 +59,11 @@ Machine code / bytecode / target source
 Execution
 ~~~
 
-Tùy hệ thống, một số bước có thể được gộp hoặc lặp lại. Ví dụ compiler có thể sinh bytecode cho VM thay vì mã máy trực tiếp. Một compiler-to-source có thể sinh Java, JavaScript hoặc SQL rồi giao việc thực thi cho nền tảng đích.
+Depending on the system, some steps may be merged or repeated. For example, a compiler might emit bytecode for a VM instead of native machine code. A source-to-source compiler might generate Java, JavaScript, or SQL and delegate execution to the target platform.
 
-### 2.2. Pipeline của interpreter
+### 2.2. Interpreter Pipeline
 
-Một interpreter truyền thống thường có pipeline:
+A traditional interpreter typically follows this pipeline:
 
 ~~~text
 DSL source
@@ -87,13 +87,13 @@ Evaluation environment
 Result / side effects
 ~~~
 
-Interpreter vẫn cần lexer, parser và thường cần semantic analysis. Khác biệt chính nằm ở bước thực thi: thay vì tạo một chương trình đích độc lập, interpreter duyệt cấu trúc chương trình và thực hiện hành vi tương ứng.
+An interpreter still needs a lexer, parser, and usually semantic analysis. The primary difference lies in the execution step: instead of producing a standalone target program, the interpreter walks the program structure and performs the corresponding behavior.
 
-Một interpreter có thể phân tích source mỗi lần chạy hoặc lưu AST đã parse để chạy nhiều lần. Vì vậy, không nên đồng nhất “thông dịch” với việc đọc từng ký tự và thực hiện ngay lập tức.
+An interpreter can parse source on every run or cache the parsed AST to run repeatedly. Hence, never equate "interpretation" with reading characters one by one and executing them on the spot.
 
-### 2.3. Pipeline lai
+### 2.3. Hybrid Pipeline
 
-Một DSL có thể dùng bytecode VM:
+A DSL can use a bytecode VM:
 
 ~~~text
 DSL source
@@ -118,62 +118,62 @@ Virtual machine
              Native code
 ~~~
 
-Cách này giữ được tính linh hoạt của runtime và có thể đạt hiệu năng cao khi các đoạn mã được thực thi thường xuyên. Đổi lại, hệ thống cần quản lý bytecode format, VM, profiling, cache và nhiều lớp chẩn đoán.
+This approach retains runtime flexibility and can achieve high performance when code segments execute frequently. In return, the system must manage the bytecode format, VM, profiling, caches, and multiple diagnostic layers.
 
-## 3. So sánh tổng quan
+## 3. High-Level Comparison
 
-| Tiêu chí | Biên dịch | Thông dịch |
+| Criterion | Compilation | Interpretation |
 |---|---|---|
-| Thời điểm chuyển đổi | Trước khi chạy hoặc khi build/deploy | Trong lúc chạy hoặc ngay trước khi đánh giá |
-| Kết quả trung gian | Mã máy, bytecode, IR hoặc mã đích | AST, semantic model hoặc instruction được interpreter xử lý |
-| Thời gian khởi động | Có thể thấp nếu artifact đã sẵn sàng; build có thể tốn thời gian | Có thể nhanh với script nhỏ, nhưng parse/analysis lúc chạy làm tăng startup |
-| Hiệu năng lặp lại | Thường tốt khi mã đích được tối ưu | Có thể thấp hơn do dispatch và kiểm tra lúc chạy |
-| Tối ưu hóa | Có thể tối ưu toàn chương trình hoặc theo module | Có thể tối ưu động, nhưng phụ thuộc interpreter/JIT |
-| Phản hồi lỗi | Có thể phát hiện nhiều lỗi trước khi chạy | Có thể phát hiện lỗi khi đường thực thi đi qua |
-| Tính linh hoạt | Thay đổi thường cần biên dịch lại artifact | Có thể nạp hoặc thay rule trong runtime |
-| Triển khai | Có thể cần artifact riêng cho nền tảng đích | Cần interpreter/runtime tương thích |
-| Debug source | Cần source map hoặc metadata | AST/source location thường gần với source hơn |
-| Bảo mật | Artifact có thể khó đọc hơn nhưng vẫn cần sandbox và kiểm tra | Runtime có thể kiểm soát capability tập trung; source dễ kiểm tra hơn |
-| Phụ thuộc nền tảng | Mã máy thường phụ thuộc kiến trúc; bytecode phụ thuộc VM | Phụ thuộc interpreter và runtime |
-| Phù hợp | Chương trình ổn định, chạy nhiều, yêu cầu throughput cao | Rule thay đổi thường xuyên, tác vụ ngắn, cần tương tác và kiểm soát động |
+| Conversion timing | Before running or during build/deploy | At runtime or right before evaluation |
+| Intermediate output | Machine code, bytecode, IR, or target code | AST, semantic model, or instructions processed by interpreter |
+| Startup time | Can be low if artifacts are ready; builds can take time | Can be fast for small scripts, though runtime parse/analysis adds startup cost |
+| Repeated performance | Usually strong when target code is optimized | Can be lower due to dispatch and runtime checks |
+| Optimization | Can optimize whole programs or per module | Can optimize dynamically, depending on interpreter/JIT |
+| Error feedback | Can catch many errors before running | May catch errors only when an execution path runs |
+| Flexibility | Changes usually require recompiling artifacts | Can load or swap rules at runtime |
+| Deployment | May need platform-specific artifacts | Requires a compatible interpreter/runtime |
+| Source debugging | Needs source maps or metadata | AST/source locations usually stay closer to source |
+| Security | Artifacts may be harder to read yet still need sandboxes and checks | Runtime can centralize capability checks; source is easier to inspect |
+| Platform dependence | Machine code depends on architecture; bytecode depends on VM | Depends on interpreter and runtime |
+| Best suited for | Stable programs, high execution counts, high throughput needs | Frequently changing rules, short tasks, interactive and dynamic control |
 
-Các xu hướng trong bảng không phải bảo đảm tuyệt đối. Một interpreter có JIT tốt có thể nhanh hơn một compiler đơn giản; một compiler có thể tạo bytecode portable; một interpreter có thể cache AST và không parse lại mỗi lần chạy. Phải đo trên workload thật.
+Trends in this table are not absolute guarantees. An interpreter with a solid JIT can outperform a naive compiler; a compiler can emit portable bytecode; an interpreter can cache ASTs and avoid re-parsing on every run. Measure on real workloads.
 
-## 4. Đánh đổi về hiệu năng
+## 4. Performance Trade-offs
 
-### 4.1. Chi phí thực thi
+### 4.1. Execution Overhead
 
-Interpreter thường phải thực hiện một vòng dispatch cho mỗi node hoặc instruction. Ví dụ, khi đánh giá biểu thức:
+An interpreter usually executes a dispatch cycle for every node or instruction. For instance, when evaluating:
 
 ~~~text
 total = subtotal + tax
 ~~~
 
-Interpreter có thể:
-1. Đọc node Add.
-2. Gọi hàm đánh giá toán hạng trái.
-3. Gọi hàm đánh giá toán hạng phải.
-4. Kiểm tra kiểu và thực hiện phép cộng.
-5. Gán kết quả vào môi trường.
+An interpreter may:
+1. Read the `Add` node.
+2. Call the evaluator for the left operand.
+3. Call the evaluator for the right operand.
+4. Check types and perform addition.
+5. Store the result into the environment.
 
-Nếu biểu thức được chạy hàng triệu lần, chi phí dispatch, lookup biến và kiểm tra động có thể đáng kể.
+If this expression runs millions of times, dispatch, variable lookup, and dynamic checking overhead can become substantial.
 
-Compiler có thể chuyển biểu thức thành instruction hoặc mã máy gần với phép tính đích. Nhiều bước điều phối đã được xử lý trước. Compiler cũng có thể inline hàm, loại bỏ phép tính dư hoặc tối ưu truy cập dữ liệu nếu ngữ nghĩa cho phép.
+A compiler can translate the expression into instructions or machine code close to target primitives. Much coordination work is resolved upfront. A compiler can also inline functions, eliminate redundant computations, or optimize data access when semantics permit.
 
-### 4.2. Chi phí biên dịch
+### 4.2. Compilation Cost
 
-Biên dịch có chi phí trước khi chạy:
-- Phân tích và kiểm tra chương trình.
-- Xây dựng IR.
-- Tối ưu hóa.
-- Sinh mã đích.
-- Lưu hoặc tải artifact.
+Compilation incurs upfront costs before execution:
+- Parsing and checking the program.
+- Constructing IR.
+- Optimization.
+- Target code generation.
+- Saving or loading artifacts.
 
-Với một rule chỉ chạy một lần, thời gian biên dịch có thể lớn hơn thời gian thực thi tiết kiệm được. Với một chương trình chạy hàng triệu lần, chi phí biên dịch ban đầu có thể được phân bổ trên nhiều lần chạy.
+For a rule run only once, compile time may exceed saved execution time. For a program run millions of times, initial compile cost amortizes across many runs.
 
-### 4.3. Break-even point
+### 4.3. Break-Even Point
 
-Có thể mô hình hóa tổng thời gian theo số lần chạy N:
+Total time over $N$ runs can be modeled as:
 
 ~~~text
 T_interpreter(N) = T_parse + N * T_eval
@@ -181,143 +181,143 @@ T_interpreter(N) = T_parse + N * T_eval
 T_compiler(N) = T_parse + T_compile + N * T_native
 ~~~
 
-Trong đó:
-- T_parse là chi phí parse và phân tích dùng chung.
-- T_compile là chi phí biên dịch bổ sung.
-- T_eval là chi phí mỗi lần chạy qua interpreter.
-- T_native là chi phí mỗi lần chạy artifact đã biên dịch.
+Where:
+- `T_parse` is shared parse and analysis overhead.
+- `T_compile` is additional compilation cost.
+- `T_eval` is per-run cost through the interpreter.
+- `T_native` is per-run cost of the compiled artifact.
 
-Nếu T_eval lớn hơn T_native, số lần chạy hòa vốn xấp xỉ:
+If `T_eval` exceeds `T_native`, the break-even run count is roughly:
 
 ~~~text
 N_break_even = T_compile / (T_eval - T_native)
 ~~~
 
-Đây là mô hình đơn giản. Nó chưa tính cache, JIT warm-up, garbage collection, I/O, thời gian tải runtime và chi phí tối ưu. Tuy vậy, nó giúp đặt câu hỏi đúng: chương trình sẽ chạy bao nhiêu lần và chi phí biên dịch có được bù lại không?
+This is a simplified model. It omits caching, JIT warm-up, garbage collection, I/O, runtime load times, and optimization costs. Still, it asks the right question: how many times will the program run, and will compilation cost pay for itself?
 
-### 4.4. Throughput và latency
+### 4.4. Throughput and Latency
 
-Hai hệ thống có thể có mục tiêu hiệu năng khác nhau:
+Two systems may have different performance goals:
 
-- **Throughput:** số lượng rule hoặc giao dịch xử lý được trong một đơn vị thời gian.
-- **Latency:** thời gian phản hồi cho một lần đánh giá.
+- **Throughput:** number of rules or transactions processed per unit time.
+- **Latency:** response time for a single evaluation.
 
-Compiler thường có lợi thế throughput khi artifact được chạy lặp lại. Interpreter đơn giản có thể có latency tốt cho một script rất nhỏ vì không cần build artifact riêng. JIT có thể cải thiện throughput sau warm-up nhưng làm latency ban đầu tăng.
+Compilers typically favor throughput when artifacts run repeatedly. Simple interpreters can deliver low latency for tiny scripts because no separate build step is needed. JITs can boost throughput after warm-up while increasing initial latency.
 
-Nếu DSL dùng cho API cần phản hồi ổn định trong vài mili giây, thời gian khởi động và độ biến thiên latency có thể quan trọng hơn benchmark throughput trung bình.
+If a DSL powers an API requiring steady sub-few-millisecond responses, startup time and latency variance can matter more than average throughput benchmarks.
 
-### 4.5. Memory footprint
+### 4.5. Memory Footprint
 
-Compiler có thể tạo artifact lớn, IR, metadata debug và cache mã máy. Interpreter cần AST, environment, runtime và có thể lưu nhiều object node. JIT có thể giữ cả bytecode lẫn mã native.
+Compilers can produce sizable artifacts, IR, debug metadata, and machine-code caches. Interpreters need ASTs, environments, runtime state, and may retain many node objects. JITs can hold both bytecode and native code.
 
-Không thể kết luận cách nào luôn dùng ít bộ nhớ hơn. Cần đo:
-- Kích thước source và AST.
-- Kích thước bytecode hoặc native artifact.
-- Bộ nhớ cache.
-- Số chương trình đồng thời.
-- Bộ nhớ tạm trong compile/optimization.
-- Chi phí runtime dùng chung.
+Neither approach universally uses less memory. Measure:
+- Source and AST size.
+- Bytecode or native artifact size.
+- Cache memory.
+- Number of concurrent programs.
+- Temporary memory during compilation/optimization.
+- Shared runtime overhead.
 
-## 5. Đánh đổi về thời gian khởi động và vòng đời chương trình
+## 5. Startup Time and Program Lifecycle Trade-offs
 
-### 5.1. Chạy một lần
+### 5.1. One-Off Runs
 
-Với script nhỏ chạy một lần, interpreter có thể phù hợp vì tránh bước build riêng. Tuy nhiên, interpreter vẫn cần parse source và có thể thực hiện semantic analysis trước khi đánh giá.
+For small scripts run once, an interpreter can fit well by avoiding a separate build step. Still, the interpreter must parse source and possibly run semantic analysis before evaluating.
 
-Nếu compiler hỗ trợ compile nhanh hoặc artifact đã được build trước, khác biệt startup có thể rất nhỏ.
+If a compiler compiles quickly or artifacts are prebuilt, startup differences can be tiny.
 
-### 5.2. Chạy lặp lại
+### 5.2. Repeated Runs
 
-Với rule hoặc workflow được gọi liên tục, biên dịch một lần rồi tái sử dụng artifact có thể giảm chi phí mỗi lần chạy.
+For rules or workflows invoked continuously, compiling once and reusing the artifact reduces per-run cost.
 
-Ví dụ, một pricing rule được đánh giá cho hàng nghìn đơn hàng mỗi phút. Việc compile rule khi cấu hình thay đổi, sau đó thực thi artifact cho từng đơn, có thể phù hợp hơn parse và interpret lại liên tục.
+For example, a pricing rule is evaluated on thousands of orders per minute. Compiling the rule when configuration changes and executing the artifact per order is typically preferable to repeatedly parsing and interpreting.
 
-### 5.3. Nạp nóng và cập nhật rule
+### 5.3. Hot Loading and Rule Updates
 
-Interpreter có thể dễ dàng nạp AST mới khi người quản trị cập nhật rule. Nhưng compiler cũng có thể hỗ trợ hot reload:
-1. Nhận source mới.
-2. Compile ở background.
-3. Kiểm tra artifact.
-4. Atomically chuyển phiên bản rule đang hoạt động.
-5. Giữ phiên bản cũ cho các request đã bắt đầu.
+Interpreters can easily load a fresh AST when an administrator updates a rule. However, compilers can also support hot reload:
+1. Receive new source.
+2. Compile in the background.
+3. Verify the artifact.
+4. Atomically swap the active rule version.
+5. Keep the older version for in-flight requests.
 
-Vấn đề không chỉ là compiler hay interpreter. Nó còn liên quan đến transaction, versioning, cache invalidation và cách xử lý các lần chạy đang diễn ra.
+The challenge is not merely compiler versus interpreter. It also involves transactions, versioning, cache invalidation, and handling in-flight executions.
 
-### 5.4. Cold start và warm start
+### 5.4. Cold Starts and Warm Starts
 
-Serverless hoặc môi trường scale-to-zero nhạy cảm với cold start. Interpreter cần nạp runtime và có thể parse source; compiler cần tải artifact, VM hoặc native library. Nếu JIT được dùng, thời gian warm-up có thể ảnh hưởng request đầu tiên.
+Serverless or scale-to-zero environments are sensitive to cold starts. Interpreters must load the runtime and possibly parse source; compilers must load artifacts, VMs, or native libraries. If a JIT is used, warm-up time can affect initial requests.
 
-Nên đo riêng:
+Measure separately:
 - Cold start.
 - Warm start.
-- Thời gian compile.
-- Thời gian nạp artifact.
-- Thời gian đánh giá lần đầu.
-- Thời gian sau khi cache/JIT đã ổn định.
+- Compile time.
+- Artifact load time.
+- First-evaluation time.
+- Steady-state time after caches/JIT warm up.
 
-## 6. Đánh đổi về phát hiện lỗi và diagnostics
+## 6. Error Detection and Diagnostics Trade-offs
 
-### 6.1. Lỗi phát hiện trước khi chạy
+### 6.1. Errors Detected Before Execution
 
-Compiler thường có thể thực hiện nhiều kiểm tra trước execution:
+Compilers typically run many checks before execution:
 - Name resolution.
 - Type checking.
-- Kiểm tra overload.
-- Kiểm tra cấu trúc và ràng buộc.
-- Kiểm tra một số điều kiện không thể thực hiện.
+- Overload checking.
+- Structure and constraint checking.
+- Checking certain unreachable or impossible conditions.
 
-Điều này giúp người dùng nhận lỗi sớm. Tuy nhiên, chỉ những lỗi có thể xác định tĩnh mới được phát hiện; lỗi phụ thuộc dữ liệu runtime vẫn có thể xuất hiện khi chạy.
+This surfaces errors early for authors. Still, only statically determinable issues are caught; errors depending on runtime data can still surface at runtime.
 
-### 6.2. Lỗi phát hiện khi chạy
+### 6.2. Errors Detected at Runtime
 
-Interpreter có thể kiểm tra điều kiện khi đánh giá node. Ví dụ, nếu một nhánh không được thực hiện thì lỗi trong biểu thức của nhánh đó có thể không xuất hiện trong lần chạy hiện tại.
+An interpreter may check conditions when evaluating nodes. For example, if a branch is not taken, an error in that branch's expression might not surface during the current run.
 
-Đây là hành vi có thể mong muốn với DSL động, nhưng có thể khiến lỗi chỉ xuất hiện khi một dữ liệu hoặc đường thực thi hiếm gặp được sử dụng.
+This behavior can be desirable in dynamic DSLs, yet risks hiding bugs until rare data or execution paths occur.
 
-### 6.3. Static checking và dynamic checking
+### 6.3. Static Checking vs. Dynamic Checking
 
-Biên dịch không đồng nghĩa mọi lỗi đều được phát hiện tĩnh; thông dịch cũng không đồng nghĩa không có static checking.
+Compilation does not mean all errors are caught statically; interpretation does not mean static checking is absent.
 
-Một interpreter vẫn có thể parse, resolve symbol, kiểm tra kiểu và validate constraint trước khi chạy. Một compiler có thể tạo mã và để nhiều kiểm tra kiểu hoặc null safety diễn ra ở runtime.
+An interpreter can still parse, resolve symbols, check types, and validate constraints before running. A compiler can emit code that defers many type or null-safety checks to runtime.
 
-Cần tách hai quyết định:
-- DSL có những quy tắc nào được kiểm tra tĩnh?
-- Runtime thực thi theo chiến lược biên dịch hay thông dịch?
+Separate two decisions:
+- Which DSL rules are checked statically?
+- Does the runtime execute via compilation or interpretation?
 
-### 6.4. Source mapping
+### 6.4. Source Mapping
 
-Compiler thường chuyển source thành IR hoặc mã đích, nên diagnostics và stack trace cần source map:
-- IR instruction tương ứng với đoạn source nào.
-- Mã native tương ứng với node DSL nào.
-- Inline function hoặc tối ưu hóa đã thay đổi vị trí ra sao.
+Compilers lower source into IR or target code, so diagnostics and stack traces need source maps:
+- Which source snippet corresponds to an IR instruction.
+- Which DSL node corresponds to native code.
+- How inlined functions or optimizations shifted positions.
 
-Interpreter thường giữ liên hệ trực tiếp giữa AST node và source span, nên có thể chỉ dòng và cột dễ hơn. Tuy nhiên, interpreter vẫn cần quản lý mapping khi macro, template hoặc code generation được dùng.
+Interpreters typically retain direct links between AST nodes and source spans, making line and column reporting easier. Still, interpreters must manage mappings whenever macros, templates, or code generation are used.
 
-### 6.5. Debugging và trace
+### 6.5. Debugging and Tracing
 
-Interpreter có thể ghi trace ở cấp AST:
-- Node nào được đánh giá.
-- Giá trị trung gian.
-- Nhánh điều kiện được chọn.
-- Hàm nào được gọi.
-- Biến nào thay đổi.
+Interpreters can record AST-level traces:
+- Which node was evaluated.
+- Intermediate values.
+- Which conditional branch was taken.
+- Which functions were called.
+- Which variables changed.
 
-Compiler có thể cung cấp debug metadata và instrumentation, nhưng thường cần thêm công việc để ánh xạ mã đã tối ưu về source. Ngược lại, compiler có thể tận dụng debugger của nền tảng đích nếu sinh mã cho một runtime quen thuộc.
+Compilers can emit debug metadata and instrumentation, though mapping optimized code back to source takes extra work. Conversely, compilers can leverage target-platform debuggers when emitting code for a familiar runtime.
 
-## 7. Đánh đổi về tối ưu hóa
+## 7. Optimization Trade-offs
 
-### 7.1. Tối ưu hóa tĩnh
+### 7.1. Static Optimization
 
-Compiler có thể phân tích nhiều phần chương trình trước khi chạy:
+Compilers can analyze broad program scopes ahead of execution:
 - Constant folding.
 - Dead code elimination.
 - Common subexpression elimination.
 - Inlining.
 - Loop optimization.
-- Specialization dựa trên kiểu đã biết.
-- Loại bỏ kiểm tra dư thừa khi có chứng minh hợp lệ.
+- Specialization based on known types.
+- Eliminating redundant checks when safely proven.
 
-Ví dụ:
+For example:
 
 ~~~text
 let threshold = 10 * 100
@@ -326,261 +326,261 @@ if order.total > threshold then
 end
 ~~~
 
-Compiler có thể tính trước threshold thành 1000. Tuy nhiên, chỉ được tối ưu nếu không thay đổi hành vi quan sát được, bao gồm lỗi, overflow, thứ tự tác dụng phụ và độ chính xác số.
+The compiler can precompute `threshold` as `1000`. However, optimize only without altering observable behavior, including errors, overflow, side-effect ordering, and numeric precision.
 
-### 7.2. Tối ưu hóa động
+### 7.2. Dynamic Optimization
 
-Interpreter có thể tối ưu bằng:
-- Cache kết quả resolve tên.
-- Inline cache cho property access.
-- Cache parse tree hoặc compiled expression.
-- Specialization theo kiểu dữ liệu thường gặp.
-- Memoization cho biểu thức thuần.
+Interpreters can optimize via:
+- Caching name-resolution results.
+- Inline caches for property access.
+- Caching parse trees or compiled expressions.
+- Specializing for common runtime data types.
+- Memoizing pure expressions.
 
-JIT có thể dùng profiling để nhận diện đoạn code nóng và biên dịch chuyên biệt dựa trên kiểu hoặc dữ liệu thực tế. Nếu giả định tối ưu không còn đúng, runtime cần deoptimization để quay lại đường thực thi tổng quát.
+A JIT can use profiling to spot hot code and compile specialized versions based on observed types or data. When optimization assumptions break, the runtime must deoptimize back to the general execution path.
 
-### 7.3. Chi phí và độ phức tạp
+### 7.3. Cost and Complexity
 
-Tối ưu hóa có thể làm tăng:
-- Thời gian compile.
-- Bộ nhớ IR và cache.
-- Độ phức tạp debugger.
-- Khó khăn khi giải thích trace.
-- Rủi ro bug trong optimizer.
-- Thời gian warm-up và deoptimization.
+Optimization increases:
+- Compile time.
+- IR and cache memory.
+- Debugger complexity.
+- Difficulty explaining execution traces.
+- Risk of optimizer bugs.
+- Warm-up and deoptimization overhead.
 
-Với DSL quy tắc nhỏ, tối ưu hóa đơn giản hoặc interpreter có cache có thể đủ. Không nên thêm JIT chỉ vì kỳ vọng lý thuyết; cần benchmark chứng minh lợi ích.
+For small rule DSLs, simple optimizations or a caching interpreter may suffice. Do not add a JIT solely on theoretical expectations; require benchmarks proving net benefit.
 
-## 8. Đánh đổi về tính linh hoạt và tính động
+## 8. Flexibility and Dynamism Trade-offs
 
-### 8.1. Dynamic behavior
+### 8.1. Dynamic Behavior
 
-Interpreter thường thuận tiện khi DSL hỗ trợ:
-- Nạp rule từ database.
-- Tạo expression trong runtime.
-- Thay đổi cấu hình theo tenant.
-- Khai báo hàm hoặc biến động.
-- Reflection hoặc truy cập metadata.
-- Mở rộng bằng plugin.
+Interpreters are usually convenient when the DSL supports:
+- Loading rules from a database.
+- Constructing expressions at runtime.
+- Per-tenant configuration changes.
+- Dynamic function or variable declarations.
+- Reflection or metadata inspection.
+- Plugin extensibility.
 
-Vì AST có thể được tạo và đánh giá ngay, hệ thống có thể hỗ trợ các cấu trúc chưa biết trước khi build ứng dụng.
+Because ASTs can be built and evaluated immediately, systems can support constructs unknown when building the application.
 
-### 8.2. Compile-time validation
+### 8.2. Compile-Time Validation
 
-Compiler phù hợp khi muốn:
-- Từ chối chương trình sai trước khi deploy.
-- Tạo artifact có thể kiểm tra và ký.
-- Cố định dependency và kiểu.
-- Xác định capability được yêu cầu.
-- Tối ưu theo schema hoặc context đã biết.
-- Tạo manifest mô tả tài nguyên cần thiết.
+Compilers fit well when you want to:
+- Reject broken programs before deployment.
+- Produce inspectable, signable artifacts.
+- Pin dependencies and types.
+- Identify required capabilities.
+- Optimize against known schemas or contexts.
+- Emit manifests describing required resources.
 
-Các tính năng này cũng có thể được xây trên interpreter thông qua một bước validation riêng.
+These features can also be layered atop an interpreter via a dedicated validation step.
 
-### 8.3. Dynamic loading trong hệ biên dịch
+### 8.3. Dynamic Loading in Compiled Systems
 
-Compiler không bắt buộc chương trình phải được biên dịch cùng ứng dụng. Có thể compile từng rule khi người dùng cập nhật, lưu artifact rồi tải vào runtime.
+Compilation does not force programs to be compiled together with the host application. Individual rules can be compiled when users update them, stored as artifacts, and loaded into the runtime.
 
-Điều cần thiết là xác định:
-- Artifact tương thích với runtime version nào.
-- Schema và symbol nào được bind.
-- Khi nào cache cần bị vô hiệu hóa.
-- Làm sao rollback về artifact trước.
-- Các request đang chạy dùng phiên bản nào.
+This requires specifying:
+- Which runtime versions an artifact is compatible with.
+- Which schemas and symbols are bound.
+- When caches must be invalidated.
+- How to roll back to an earlier artifact.
+- Which version in-flight requests use.
 
-## 9. Đánh đổi về khả năng di động và nền tảng
+## 9. Portability and Platform Trade-offs
 
-### 9.1. Native compilation
+### 9.1. Native Compilation
 
-Compiler sinh mã máy thường phải quan tâm:
+Compilers emitting machine code must account for:
 - CPU architecture.
 - Operating system.
 - ABI.
-- Calling convention.
-- Runtime library.
-- Instruction set và feature phần cứng.
+- Calling conventions.
+- Runtime libraries.
+- Hardware instruction sets and features.
 
-Nếu phân phối native artifact, có thể cần build riêng cho từng nền tảng. Đổi lại, artifact có thể tích hợp trực tiếp với hệ điều hành và thư viện native.
+Distributing native artifacts often means separate builds per platform. In return, artifacts integrate directly with the OS and native libraries.
 
-### 9.2. Bytecode và virtual machine
+### 9.2. Bytecode and Virtual Machines
 
-Compiler sinh bytecode cho VM có thể đạt tính di động cao hơn native code. Artifact chạy được trên mọi môi trường có VM tương thích.
+Compilers targeting bytecode for a VM achieve higher portability than native code. Artifacts run anywhere a compatible VM exists.
 
-Đổi lại, cần phân phối VM và quản lý:
-- Bytecode version.
-- VM runtime version.
+In return, you must distribute the VM and manage:
+- Bytecode versions.
+- VM runtime versions.
 - Compatibility.
 - Security verification.
-- Runtime library.
+- Runtime libraries.
 
-### 9.3. Interpreter đa nền tảng
+### 9.3. Cross-Platform Interpreters
 
-Một interpreter được viết bằng ngôn ngữ portable có thể chạy trên nhiều nền tảng. Người dùng phân phối source DSL và runtime tương thích.
+An interpreter written in a portable language runs across many platforms. Users distribute DSL source alongside a compatible runtime.
 
-Điều này đơn giản hóa artifact nhưng tạo phụ thuộc vào phiên bản interpreter. Cùng một source có thể cho hành vi khác nếu runtime thay đổi ngữ nghĩa hoặc thư viện miền.
+This simplifies artifacts while creating dependence on interpreter versions. The same source can behave differently if the runtime changes semantics or domain libraries.
 
 ### 9.4. Transpilation
 
-Compiler có thể chuyển DSL thành một ngôn ngữ đích như Java, JavaScript, SQL hoặc WebAssembly. Khi đó:
-- Tận dụng compiler/runtime của nền tảng đích.
-- Dễ tích hợp vào hệ sinh thái có sẵn.
-- Cần ánh xạ diagnostics và semantics của DSL sang semantics đích.
-- Phải kiểm soát khác biệt kiểu, null, concurrency, exception và numeric behavior.
+Compilers can translate DSL into a target language like Java, JavaScript, SQL, or WebAssembly. Then:
+- You leverage the target platform's compiler/runtime.
+- Integration into existing ecosystems is easy.
+- DSL diagnostics and semantics must map cleanly to target semantics.
+- Differences in types, `null`, concurrency, exceptions, and numeric behavior must be controlled.
 
-Sinh code đích không tự động bảo đảm ngữ nghĩa tương đương. Compiler phải giữ đúng hợp đồng của DSL.
+Emitting target code does not automatically ensure semantic equivalence. The compiler must enforce the DSL's contract.
 
-## 10. Đánh đổi về triển khai và vận hành
+## 10. Deployment and Operations Trade-offs
 
-### 10.1. Phân phối source hay artifact
+### 10.1. Distributing Source vs. Artifacts
 
-Interpreter thường cần source DSL và runtime. Điều này thuận tiện cho chỉnh sửa và audit, nhưng source có thể tiết lộ logic nghiệp vụ.
+Interpreters typically need DSL source and the runtime. This helps editing and auditing, though source can expose business logic.
 
-Compiler có thể phân phối bytecode hoặc native artifact. Artifact không nhất thiết bảo vệ bí mật; bytecode có thể được reverse engineer và native binary vẫn có thể bị phân tích. Nếu cần bảo vệ logic, phải xem xét kiểm soát truy cập, mã hóa, ký artifact và threat model thay vì dựa vào việc biên dịch.
+Compilers can distribute bytecode or native artifacts. Artifacts do not guarantee secrecy; bytecode can be reverse engineered and native binaries can be analyzed. If logic needs protection, rely on access controls, encryption, artifact signing, and threat modeling rather than assuming compilation hides secrets.
 
-### 10.2. Build pipeline
+### 10.2. Build Pipelines
 
-Compiler thường thêm bước:
+Compilers typically add steps:
 - Compile.
-- Validate artifact.
-- Package dependency.
-- Ký và lưu artifact.
-- Kiểm tra tương thích runtime.
-- Quản lý cache và rollback.
+- Validate artifacts.
+- Package dependencies.
+- Sign and store artifacts.
+- Verify runtime compatibility.
+- Manage caches and rollbacks.
 
-Interpreter có thể bỏ bước build artifact nhưng vẫn cần:
-- Validate source.
-- Quản lý version.
-- Nạp runtime.
-- Kiểm tra capability.
-- Cache parse tree hoặc semantic model.
-- Giám sát execution.
+Interpreters can skip artifact building yet still need:
+- Source validation.
+- Version management.
+- Runtime loading.
+- Capability checks.
+- Parse-tree or semantic-model caching.
+- Execution monitoring.
 
-### 10.3. Cập nhật và rollback
+### 10.3. Updates and Rollbacks
 
-Với compiler, có thể triển khai artifact versioned và rollback về bản trước. Với interpreter, có thể rollback source hoặc AST version. Cả hai đều cần đảm bảo request đang chạy không bị đổi semantics giữa chừng.
+With a compiler, you can deploy versioned artifacts and roll back to an earlier build. With an interpreter, you can roll back source or AST versions. Both must ensure in-flight requests do not switch semantics mid-execution.
 
-Một pattern phổ biến:
-1. Compile hoặc validate phiên bản mới.
-2. Chạy thử trên test fixtures.
-3. Đưa phiên bản vào trạng thái ready.
-4. Chuyển traffic hoặc rule evaluation sang phiên bản mới.
-5. Theo dõi lỗi và latency.
-6. Rollback nếu vượt ngưỡng.
+A common pattern:
+1. Compile or validate the new version.
+2. Run against test fixtures.
+3. Mark the version ready.
+4. Shift traffic or rule evaluation to the new version.
+5. Monitor errors and latency.
+6. Roll back if thresholds are breached.
 
-### 10.4. Quan sát và audit
+### 10.4. Observability and Auditing
 
-DSL nghiệp vụ có thể cần audit:
-- Ai thay đổi rule.
-- Source hoặc artifact version nào được chạy.
-- Context đầu vào nào được dùng.
-- Kết quả và side effect nào xảy ra.
-- Runtime version nào xử lý.
-- Diagnostic hoặc exception nào xuất hiện.
+Business DSLs may require auditing:
+- Who changed a rule.
+- Which source or artifact version ran.
+- Which input context was supplied.
+- Which results and side effects occurred.
+- Which runtime version processed it.
+- Which diagnostics or exceptions occurred.
 
-Interpreter có thể dễ trace ở mức node; compiler có thể dùng artifact hash và execution metadata. Dù chọn cách nào, audit cần gắn với phiên bản bất biến để có thể tái dựng sự kiện.
+Interpreters trace easily at the node level; compilers can rely on artifact hashes and execution metadata. Either way, audits must tie to immutable versions so events are reproducible.
 
-## 11. Đánh đổi về bảo mật và cách ly
+## 11. Security and Isolation Trade-offs
 
-### 11.1. Interpreter không tự động an toàn
+### 11.1. Interpreters Are Not Automatically Safe
 
-Một interpreter cho phép gọi mọi hàm của host application có thể nguy hiểm như bất kỳ cơ chế thực thi code nào. DSL cần giới hạn capability:
-- Chỉ expose API cần thiết.
-- Giới hạn file/network access.
-- Kiểm soát reflection.
-- Giới hạn thời gian và bộ nhớ.
-- Kiểm soát số lần gọi dịch vụ.
-- Cô lập dữ liệu giữa tenant.
+An interpreter that allows calling arbitrary host application methods can be as dangerous as any code-execution engine. DSLs need capability limits:
+- Expose only necessary APIs.
+- Restrict file/network access.
+- Control reflection.
+- Enforce time and memory limits.
+- Cap service call counts.
+- Isolate data across tenants.
 
-### 11.2. Compiler không tự động an toàn
+### 11.2. Compilers Are Not Automatically Safe
 
-Compiler sinh native code hoặc bytecode vẫn có thể tạo chương trình thực hiện hành động nguy hiểm nếu DSL cho phép. Compiler cần:
-- Validate construct được phép.
-- Không sinh lời gọi ngoài capability.
-- Kiểm tra artifact và metadata.
-- Ký artifact nếu cần bảo đảm nguồn gốc.
-- Chạy trong sandbox phù hợp.
-- Áp dụng resource limits ở runtime.
+A compiler emitting native code or bytecode can still produce dangerous programs if the DSL permits them. Compilers must:
+- Validate allowed constructs.
+- Never emit calls beyond granted capabilities.
+- Verify artifacts and metadata.
+- Sign artifacts when provenance guarantees are needed.
+- Execute inside an appropriate sandbox.
+- Enforce runtime resource limits.
 
-### 11.3. Static validation và runtime enforcement
+### 11.3. Static Validation vs. Runtime Enforcement
 
-Static checking có thể phát hiện một số hành vi không được phép trước khi chạy. Tuy nhiên, quyền có thể thay đổi, dữ liệu có thể không tin cậy và dependency bên ngoài có thể bị thay thế.
+Static checks can catch certain disallowed actions before execution. However, permissions change, data can be untrusted, and external dependencies can change.
 
-Vì vậy, thao tác nhạy cảm cần được kiểm tra quyền tại runtime hoặc ở lớp service đích, kể cả khi compiler đã kiểm tra trước đó.
+Therefore, sensitive operations need permission checks at runtime or inside target services, even if the compiler checked them beforehand.
 
-### 11.4. Multi-tenant DSL
+### 11.4. Multi-Tenant DSLs
 
-Nếu mỗi tenant có rule riêng:
-- Interpreter có thể tạo environment riêng và dễ nạp rule động.
-- Compiler có thể compile theo tenant hoặc theo nhóm rule, sau đó cache artifact theo tenant và version.
-- Cache phải cách ly để không dùng nhầm artifact hoặc context giữa các tenant.
-- Log và diagnostics không được tiết lộ source hoặc dữ liệu của tenant khác.
+If each tenant authors its own rules:
+- Interpreters can spin up isolated environments and load rules dynamically.
+- Compilers can compile per tenant or rule group, then cache artifacts by tenant and version.
+- Caches must isolate tenants so artifacts or contexts never cross boundaries.
+- Logs and diagnostics must never leak another tenant's source or data.
 
-Lựa chọn cần xét số tenant, tần suất thay rule, số lần chạy và mức độ cách ly cần thiết.
+The choice depends on tenant count, rule-change frequency, invocation volume, and isolation requirements.
 
-## 12. Chi phí phát triển và bảo trì
+## 12. Development and Maintenance Costs
 
-### 12.1. Interpreter đơn giản
+### 12.1. Simple Interpreters
 
-Một interpreter AST cơ bản có thể dễ xây dựng:
-- Mỗi loại node có một hàm evaluate.
-- Runtime environment quản lý biến và scope.
-- Các phép toán gọi hàm xử lý tương ứng.
-- Có thể trace từng node.
+A basic AST interpreter can be easy to build:
+- Each node type has an `evaluate` function.
+- A runtime environment manages variables and scopes.
+- Operations invoke corresponding handlers.
+- Every node can be traced.
 
-Đối với DSL nhỏ, đây là cách nhanh để tạo prototype và xác nhận ngữ nghĩa với người dùng miền.
+For small DSLs, this is a fast way to prototype and validate semantics with domain experts.
 
-### 12.2. Compiler
+### 12.2. Compilers
 
-Compiler có thể cần thêm:
-- IR ổn định.
+Compilers may additionally require:
+- A stable IR.
 - Type lowering.
 - Code generation.
-- Register hoặc stack model.
-- Runtime ABI.
+- A register or stack model.
+- A runtime ABI.
 - Optimization passes.
 - Debug metadata.
 - Artifact versioning.
 
-Độ phức tạp tăng đáng kể nếu target là nhiều nền tảng hoặc cần tối ưu mạnh.
+Complexity rises sharply if multiple target platforms or aggressive optimizations are needed.
 
-### 12.3. Interpreter phức tạp
+### 12.3. Complex Interpreters
 
-Một interpreter production cũng có thể rất lớn nếu hỗ trợ:
+A production interpreter can also grow very large when supporting:
 - Type inference.
 - Closures.
 - Concurrency.
-- Transaction.
+- Transactions.
 - Sandboxing.
 - Incremental evaluation.
 - Profiling.
 - Caching.
 - Hot reload.
-- Debugger.
+- A debugger.
 
-Do đó, so sánh chi phí cần dựa trên feature set thực tế, không phải giả định mọi interpreter đều nhỏ và mọi compiler đều lớn.
+Thus, cost comparisons should examine actual feature sets rather than assuming every interpreter is small and every compiler is large.
 
-### 12.4. Chi phí tương thích
+### 12.4. Compatibility Costs
 
-Compiler artifact cần tương thích với runtime và target. Interpreter cần duy trì hành vi giữa các phiên bản engine. Cả hai đều phải quản lý:
-- Version của DSL.
-- Version của standard library.
-- Schema hoặc domain model.
-- Deprecation.
-- Migration.
+Compiler artifacts must remain compatible with runtimes and targets. Interpreters must preserve behavior across engine versions. Both must manage:
+- DSL versions.
+- Standard library versions.
+- Schemas or domain models.
+- Deprecations.
+- Migrations.
 - Regression tests.
 
-## 13. Mô hình lai: bytecode, VM và JIT
+## 13. Hybrid Models: Bytecode, VM, and JIT
 
 ### 13.1. Bytecode VM
 
-Một compiler có thể chuyển AST thành bytecode:
+A compiler can translate an AST into bytecode:
 
 ~~~text
 DSL:
 total = subtotal + tax
 ~~~
 
-Bytecode minh họa:
+Illustrative bytecode:
 
 ~~~text
 LOAD subtotal
@@ -589,55 +589,55 @@ ADD
 STORE total
 ~~~
 
-VM đọc từng instruction và thực hiện. Đây là thông dịch ở cấp bytecode, dù DSL đã trải qua bước biên dịch.
+The VM reads and executes each instruction. This is interpretation at the bytecode level, even though the DSL went through a compilation step.
 
-Ưu điểm:
-- Instruction set nhỏ và ổn định.
-- Dễ kiểm soát capability.
-- Artifact gọn hơn AST trong một số hệ thống.
-- Có thể cache và tái sử dụng.
-- Dễ thêm verifier cho bytecode.
+Advantages:
+- Small, stable instruction set.
+- Easy capability enforcement.
+- Artifacts smaller than ASTs in many systems.
+- Cacheable and reusable.
+- Easy to add a bytecode verifier.
 
-Hạn chế:
-- Cần thiết kế và bảo trì VM.
-- Cần version bytecode.
-- Hiệu năng phụ thuộc interpreter dispatch và tối ưu.
-- Debug source cần mapping từ instruction về source.
+Limitations:
+- Must design and maintain the VM.
+- Must version bytecode.
+- Performance depends on interpreter dispatch and optimizations.
+- Source debugging requires mapping instructions back to source.
 
-### 13.2. Just-in-Time compilation
+### 13.2. Just-in-Time Compilation
 
-JIT biên dịch code trong lúc chạy. Một chiến lược thường gặp:
-1. Bắt đầu bằng interpreter hoặc bytecode VM.
-2. Thu thập profiling data.
-3. Xác định function hoặc rule được gọi thường xuyên.
-4. Compile đoạn nóng sang mã native.
-5. Chạy mã native.
-6. Deoptimize nếu giả định tối ưu không còn đúng.
+JIT compiles code at runtime. A common strategy:
+1. Start with an interpreter or bytecode VM.
+2. Collect profiling data.
+3. Identify frequently called functions or rules.
+4. Compile hot segments to native code.
+5. Run native code.
+6. Deoptimize if optimization assumptions break.
 
-JIT phù hợp khi có đoạn code chạy lặp nhiều lần nhưng không thể hoặc không muốn compile toàn bộ trước khi deploy.
+JIT fits code executed repeatedly where compiling everything before deployment is impossible or undesirable.
 
-### 13.3. Ahead-of-Time compilation
+### 13.3. Ahead-of-Time Compilation
 
-AOT (*Ahead-of-Time compilation*) biên dịch trước khi chương trình chạy. Nó có thể giảm startup và tránh chi phí JIT warm-up, đồng thời tạo artifact có thể kiểm tra và triển khai.
+AOT (*Ahead-of-Time compilation*) compiles before the program runs. It reduces startup time, avoids JIT warm-up costs, and emits inspectable, deployable artifacts.
 
-AOT có thể làm mất một số lợi ích specialization theo dữ liệu thực tế. Một số hệ thống kết hợp AOT cho phần ổn định với JIT cho phần động.
+AOT may sacrifice some runtime data specialization. Some systems combine AOT for stable code with JIT for dynamic code.
 
-### 13.4. Khi nào chọn mô hình lai?
+### 13.4. When to Choose a Hybrid Model
 
-Mô hình lai hữu ích khi:
-- Rule cần nạp động nhưng được chạy nhiều lần.
-- Cần startup nhanh và throughput cao sau warm-up.
-- Cần kiểm tra tĩnh nhưng vẫn hỗ trợ một phần động.
-- Muốn phân phối bytecode portable và tối ưu các đoạn nóng.
-- Workload có độ lệch lớn: một số rule rất nóng, nhiều rule chỉ chạy ít lần.
+A hybrid model is useful when:
+- Rules need dynamic loading yet execute many times.
+- Fast startup and high post-warm-up throughput are both needed.
+- Static checks are needed alongside partial dynamism.
+- You want portable bytecode distribution plus native speed on hot paths.
+- Workloads are skewed: a few rules are very hot while many rules run rarely.
 
-Chi phí là kiến trúc phức tạp hơn, cần profiling, cache, invalidation, deoptimization và công cụ debug nhiều tầng.
+The cost is greater architectural complexity requiring profiling, caching, invalidation, deoptimization, and multi-tier debugging tools.
 
-## 14. Ví dụ lựa chọn cho các loại DSL
+## 14. Example Choices for Different Kinds of DSLs
 
-### 14.1. DSL cấu hình
+### 14.1. Configuration DSLs
 
-Ví dụ:
+For example:
 
 ~~~text
 service "billing" {
@@ -647,19 +647,19 @@ service "billing" {
 }
 ~~~
 
-Cấu hình thường được parse và validate rồi chuyển thành object hoặc model. Không nhất thiết cần interpreter đầy đủ hay compiler native.
+Configurations are usually parsed, validated, and converted into objects or models. A full interpreter or native compiler is rarely necessary.
 
-Một cách phù hợp có thể là:
-- Parse source thành model.
-- Validate kiểu, trường bắt buộc và constraint.
-- Chuyển model thành cấu hình runtime.
-- Cache kết quả đã validate.
+A suitable approach can be:
+- Parse source into a model.
+- Validate types, required fields, and constraints.
+- Convert the model into runtime config.
+- Cache validated results.
 
-Nếu cấu hình chứa expression động, có thể dùng interpreter nhỏ cho expression đó.
+If configs include dynamic expressions, a small interpreter can evaluate those expressions.
 
-### 14.2. DSL quy tắc nghiệp vụ
+### 14.2. Business Rule DSLs
 
-Ví dụ:
+For example:
 
 ~~~text
 rule "vip-customer" {
@@ -668,141 +668,140 @@ rule "vip-customer" {
 }
 ~~~
 
-Nếu người dùng thường xuyên thay rule và cần áp dụng ngay, interpreter hoặc bytecode compiler với hot reload có thể phù hợp.
+If users edit rules frequently and need immediate effect, an interpreter or bytecode compiler with hot reload works well.
 
-Nếu rule được đánh giá hàng triệu lần, có thể compile một lần sau khi cập nhật rồi cache artifact. Nên đo số rule, số lần chạy, kích thước context và độ phức tạp biểu thức.
+If rules are evaluated millions of times, compile once on update and cache the artifact. Measure rule count, execution count, context size, and expression complexity.
 
-### 14.3. DSL truy vấn
+### 14.3. Query DSLs
 
-DSL truy vấn có thể được compile sang SQL hoặc một query plan. Compiler giúp:
-- Kiểm tra tên bảng và cột theo schema.
-- Bind parameter.
-- Tối ưu predicate.
-- Tạo query plan.
-- Giới hạn câu truy vấn được phép.
+Query DSLs can compile to SQL or a query plan. Compilation helps:
+- Validate table and column names against schemas.
+- Bind parameters.
+- Optimize predicates.
+- Build query plans.
+- Restrict permitted queries.
 
-Một interpreter có thể hữu ích cho expression filter hoặc môi trường không có backend query compiler. Nhưng nếu mục tiêu là tận dụng optimizer của database, compilation sang SQL/query plan thường tự nhiên hơn.
+An interpreter can help for in-memory filter expressions or environments lacking a query compiler backend. However, if the goal is leveraging a database optimizer, compiling to SQL/query plans is more natural.
 
-### 14.4. DSL workflow
+### 14.4. Workflow DSLs
 
-Workflow thường cần trạng thái bền vững, retry, timeout, event và compensation. Interpreter có thể điều phối từng step từ workflow model. Compiler có thể chuyển workflow thành state machine hoặc execution plan.
+Workflows usually require durable state, retries, timeouts, events, and compensation. An interpreter can orchestrate steps from a workflow model. A compiler can translate workflows into state machines or execution plans.
 
-Một engine workflow thường là mô hình lai: parse/validate workflow, compile thành plan, sau đó runtime engine diễn giải plan và lưu trạng thái. Đây là ví dụ cho thấy hai chiến lược có thể cùng tồn tại ở các tầng khác nhau.
+Workflow engines are often hybrid: parse/validate the workflow, compile into a plan, then let a runtime engine interpret the plan while persisting state. This illustrates how both strategies coexist at different layers.
 
-### 14.5. DSL tính toán số hoặc biến đổi dữ liệu
+### 14.5. Numerical or Data-Transformation DSLs
 
-Nếu biểu thức được chạy lặp trên lượng dữ liệu lớn, compiler hoặc vectorized execution có thể có lợi thế. Nếu biểu thức nhỏ, thay đổi liên tục và cần kiểm soát linh hoạt, interpreter có thể đơn giản hơn.
+If expressions run repeatedly over large datasets, compilers or vectorized execution offer advantages. If expressions are small, constantly changing, and need flexible control, an interpreter can be simpler.
 
-## 15. Ma trận quyết định
+## 15. Decision Matrix
 
-Có thể đánh giá theo các câu hỏi sau:
+Evaluate against the following questions:
 
-| Câu hỏi | Nghiêng về thông dịch | Nghiêng về biên dịch |
+| Question | Favors Interpretation | Favors Compilation |
 |---|---|---|
-| Rule có thay đổi thường xuyên không? | Có, cần áp dụng ngay | Ít thay đổi, có thể build artifact |
-| Mỗi chương trình chạy bao nhiêu lần? | Ít lần hoặc không dự đoán được | Nhiều lần, workload ổn định |
-| Có yêu cầu throughput cao không? | Có thể cần JIT/cache | Thường phù hợp compile trước |
-| Cần báo lỗi tĩnh trước deploy? | Có thể thêm static validation | Compiler thuận tiện cho pipeline này |
-| Cần nạp expression động? | Tự nhiên | Có thể compile khi nạp |
-| Target có nhiều nền tảng? | Phân phối source và runtime | Bytecode/VM hoặc nhiều native target |
-| Cần tận dụng optimizer nền tảng? | Thường ít trực tiếp hơn | Compile sang target phù hợp |
-| Có cần trace từng node? | Thường thuận tiện | Cần debug metadata/instrumentation |
-| Runtime có bị giới hạn tài nguyên? | Có thể quản lý qua evaluator | Có thể quản lý qua verifier và sandbox |
-| Nhóm có năng lực xây compiler? | Interpreter dễ bắt đầu hơn | Cần đầu tư IR/codegen/tooling |
+| Do rules change frequently? | Yes, immediate activation needed | Infrequently, artifacts can be built |
+| How often does each program run? | Few times or unpredictable | Many times, steady workload |
+| Is high throughput required? | May require JIT/caching | Usually suits ahead-of-time compilation |
+| Must static errors block deployment? | Static validation can be added | Compilers fit this pipeline naturally |
+| Must expressions load dynamically? | Natural fit | Can compile upon loading |
+| Are there multiple target platforms? | Ship source and runtime | Bytecode/VM or multiple native targets |
+| Must platform optimizers be leveraged? | Usually less direct | Compile to appropriate target |
+| Is per-node tracing required? | Usually straightforward | Needs debug metadata/instrumentation |
+| Is the runtime resource-constrained? | Manageable via evaluator | Manageable via verifier and sandbox |
+| Does the team have compiler expertise? | Interpreters are easier to start | Requires investing in IR/codegen/tooling |
 
-Bảng này dùng để định hướng, không thay thế benchmark hoặc đánh giá rủi ro.
+This matrix guides thinking; it does not replace benchmarks or risk analysis.
 
-## 16. Cách đo trước khi quyết định
+## 16. How to Measure Before Deciding
 
-Không nên chọn compiler chỉ dựa trên giả định "compiled code luôn nhanh hơn", hoặc chọn interpreter chỉ vì code ít hơn. Hãy tạo benchmark theo workload thực tế.
+Do not pick a compiler assuming "compiled code is always faster," or pick an interpreter solely because it takes less code. Build benchmarks reflecting real workloads.
 
-### 16.1. Xác định workload
+### 16.1. Characterize the Workload
 
-Thu thập:
-- Số lượng DSL program/rule.
-- Kích thước source trung bình và lớn nhất.
-- Tần suất cập nhật.
-- Số lần đánh giá mỗi version.
-- Độ phức tạp biểu thức.
-- Số lần gọi hàm host hoặc service.
-- Kích thước context.
-- Tỷ lệ rule được chạy và không được chạy.
-- Số tenant hoặc workspace đồng thời.
+Gather:
+- Number of DSL programs/rules.
+- Average and maximum source sizes.
+- Update frequency.
+- Evaluations per version.
+- Expression complexity.
+- Host function or service call counts.
+- Context size.
+- Ratio of executed vs. skipped rules.
+- Number of concurrent tenants or workspaces.
 
-### 16.2. Đo các chỉ số
+### 16.2. Metrics to Measure
 
-| Chỉ số | Cách đo |
+| Metric | How to Measure |
 |---|---|
-| Parse time | Thời gian tạo AST/model |
-| Compile time | Thời gian tạo bytecode/native artifact |
-| First-run latency | Thời gian lần chạy đầu |
-| Warm latency | Thời gian sau cache/JIT warm-up |
-| Throughput | Số lần đánh giá mỗi giây |
-| Memory | Heap, native memory, artifact cache |
-| Update latency | Thời gian từ sửa rule đến khi áp dụng |
-| Error latency | Thời gian phát hiện và trả diagnostic |
-| Tail latency | P95/P99 thay vì chỉ trung bình |
+| Parse time | Time to build AST/model |
+| Compile time | Time to produce bytecode/native artifact |
+| First-run latency | Duration of the initial run |
+| Warm latency | Duration after cache/JIT warm-up |
+| Throughput | Evaluations per second |
+| Memory | Heap, native memory, artifact caches |
+| Update latency | Time from rule edit to activation |
+| Error latency | Time to detect and return diagnostics |
+| Tail latency | P95/P99 instead of averages alone |
 
-### 16.3. Benchmark công bằng
+### 16.3. Fair Benchmarks
 
-So sánh phải dùng cùng:
-- Input và semantics.
+Comparisons must hold constant:
+- Inputs and semantics.
 - Data context.
 - Side effects.
 - Runtime limits.
-- Chính sách cache.
-- Mức tối ưu hóa phù hợp.
-- Điều kiện máy và concurrency.
+- Caching policies.
+- Appropriate optimization levels.
+- Machine specs and concurrency.
 
-Nếu interpreter được phép cache AST còn compiler phải compile lại mỗi request, phép so sánh không phản ánh kiến trúc production. Ngược lại, nếu compiler được compile trước nhưng interpreter phải parse mỗi lần, cũng không công bằng nếu production có thể cache parse tree.
+Letting an interpreter cache ASTs while forcing a compiler to recompile on every request misrepresents production architectures. Conversely, precompiling for the compiler while forcing the interpreter to re-parse on every run is equally unfair if production can cache parse trees.
 
-### 16.4. Đo cả correctness
+### 16.4. Measure Correctness Too
 
-Tốc độ không đủ. Hai implementation phải tạo kết quả tương đương:
-- Giá trị trả về.
-- Thay đổi trạng thái.
-- Thứ tự side effect.
-- Exception/diagnostics.
-- Quy tắc null và numeric precision.
-- Hành vi khi timeout hoặc cancellation.
+Speed is not enough. Both implementations must yield equivalent results:
+- Return values.
+- State mutations.
+- Side-effect ordering.
+- Exceptions/diagnostics.
+- Null rules and numeric precision.
+- Behavior on timeouts or cancellation.
 
-Tối ưu hóa chỉ hợp lệ khi bảo toàn semantics đã công bố.
+Optimizations are valid only when preserving published semantics.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common Misconceptions
 
-1. **Ngôn ngữ biên dịch thì luôn nhanh hơn:** hiệu năng phụ thuộc compiler, runtime, workload và chi phí gọi host.
-2. **Ngôn ngữ thông dịch không có compile step:** interpreter có thể compile sang bytecode hoặc dùng JIT.
-3. **Compiler phát hiện mọi lỗi trước khi chạy:** lỗi phụ thuộc dữ liệu và môi trường vẫn có thể chỉ xuất hiện lúc runtime.
-4. **Interpreter không thể kiểm tra kiểu tĩnh:** interpreter có thể dùng type checker và semantic validator đầy đủ.
-5. **Bytecode là thông dịch thuần túy:** bytecode thường là đầu ra của compiler, sau đó VM có thể thông dịch hoặc JIT.
-6. **Biên dịch làm source an toàn hoặc bí mật:** artifact vẫn có thể reverse engineer và hành vi vẫn cần sandbox.
-7. **Interpreter luôn dễ bảo trì hơn:** interpreter production có thể cần nhiều hệ thống cache, profiling, transaction và security.
-8. **Compiler luôn khó debug hơn:** source mapping, debug metadata và tooling tốt có thể cung cấp trải nghiệm debug tốt.
-9. **JIT luôn cải thiện hiệu năng:** workload ngắn hoặc biến động có thể không bù được warm-up và compile overhead.
-10. **Có thể tối ưu mà không đổi kết quả:** numeric behavior, exception, evaluation order và side effects có thể khiến phép biến đổi không tương đương.
+1. **Compiled languages are always faster:** performance depends on compiler, runtime, workload, and host-call overhead.
+2. **Interpreted languages have no compile step:** interpreters may compile to bytecode or use JIT.
+3. **Compilers catch every error before runtime:** data- and environment-dependent errors can still surface only at runtime.
+4. **Interpreters cannot do static type checking:** interpreters can include full type checkers and semantic validators.
+5. **Bytecode is pure interpretation:** bytecode is usually compiler output, which a VM may then interpret or JIT.
+6. **Compiling keeps source safe or secret:** artifacts can still be reverse engineered, and behavior still needs sandboxing.
+7. **Interpreters are always easier to maintain:** production interpreters often need complex caching, profiling, transactions, and security.
+8. **Compilers are always harder to debug:** source maps, debug metadata, and solid tooling provide strong debugging experiences.
+9. **JIT always improves performance:** short-lived or volatile workloads may not amortize warm-up and compile overhead.
+10. **You can optimize freely without changing results:** numeric behavior, exceptions, evaluation order, and side effects can make transformations non-equivalent.
 
-## 18. Quy trình chọn kiến trúc cho DSL
+## 18. Process for Choosing a DSL Architecture
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Xác định mục đích DSL:** cấu hình, rule, query, workflow, scripting hay tính toán.
-2. **Xác định vòng đời source:** được viết lúc build, bởi developer, hay do người dùng thay đổi trong production.
-3. **Mô tả semantics:** kiểu, thứ tự đánh giá, side effect, error và capability.
-4. **Xác định tần suất chạy:** số lần chạy mỗi version và phân bố hot/cold rule.
-5. **Đặt yêu cầu latency và throughput:** bao gồm cold start và tail latency.
-6. **Xác định target:** native, VM, browser, database, serverless hoặc nhiều nền tảng.
-7. **Chọn mức kiểm tra tĩnh:** quyết định lỗi nào phải chặn trước deploy.
-8. **Thử interpreter baseline:** đo chi phí parse, evaluate, lookup và host calls.
-9. **Thử compiler hoặc bytecode prototype:** đo compile overhead, artifact size và tốc độ chạy.
-10. **Đánh giá vận hành:** hot reload, rollback, audit, source mapping, sandbox và versioning.
-11. **Chọn kiến trúc nhỏ nhất đáp ứng yêu cầu:** chỉ thêm JIT hoặc optimizer phức tạp khi số liệu chứng minh cần thiết.
-12. **Giữ conformance tests chung:** xác nhận interpreter và compiler có cùng hành vi nếu cùng hỗ trợ một DSL.
+1. **Define the DSL's purpose:** configuration, rules, queries, workflows, scripting, or computation.
+2. **Define source lifecycle:** authored at build time, by developers, or modified by users in production.
+3. **Specify semantics:** types, evaluation order, side effects, errors, and capabilities.
+4. **Estimate execution frequency:** runs per version and hot/cold rule skew.
+5. **Set latency and throughput targets:** including cold starts and tail latency.
+6. **Identify targets:** native, VM, browser, database, serverless, or multi-platform.
+7. **Pick static checking strictness:** decide which errors must block deployment.
+8. **Benchmark an interpreter baseline:** measure parse, evaluate, lookup, and host-call costs.
+9. **Prototype a compiler or bytecode backend:** measure compile overhead, artifact size, and execution speed.
+10. **Assess operations:** hot reload, rollback, auditing, source mapping, sandboxing, and versioning.
+11. **Choose the smallest architecture meeting requirements:** add JIT or complex optimizers only when measurements justify them.
+12. **Maintain shared conformance tests:** verify that interpreter and compiler behave identically when both support a DSL.
 
-Một thiết kế tốt thường bắt đầu bằng semantics và workload. Khi đã biết hành vi phải bảo đảm và cách chương trình được sử dụng, việc chọn interpreter, compiler hay mô hình lai sẽ có cơ sở hơn.
+A solid design starts from semantics and workload. Once guaranteed behavior and usage patterns are clear, choosing an interpreter, compiler, or hybrid model rests on concrete evidence.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Biên dịch và thông dịch là hai chiến lược thực thi có những đánh đổi khác nhau. Biên dịch thường có lợi thế khi chương trình chạy lặp lại, cần tối ưu mạnh, cần artifact được kiểm soát hoặc cần tích hợp với một nền tảng đích. Thông dịch thường thuận tiện khi DSL cần nạp động, thay đổi nhanh, trace trực tiếp theo AST hoặc có workload nhỏ và linh hoạt.
+Compilation and interpretation are two execution strategies with distinct trade-offs. Compilation typically shines when programs run repeatedly, need heavy optimization, require controlled artifacts, or must integrate with a target platform. Interpretation is usually convenient when a DSL needs dynamic loading, rapid updates, direct AST tracing, or flexible, small workloads.
 
-Các hệ thống DSL thực tế thường kết hợp cả hai: parse và validate trước, compile sang bytecode, dùng VM để thực thi và có thể JIT các đoạn nóng. Lựa chọn nên dựa trên vòng đời rule, số lần chạy, latency, throughput, portability, diagnostics, bảo mật và chi phí vận hành. Dù chọn cách nào, interpreter và compiler phải tuân theo cùng một đặc tả ngữ nghĩa để chương trình DSL cho kết quả nhất quán.
-
+Practical DSL systems often blend both: parse and validate upfront, compile to bytecode, execute via a VM, and optionally JIT hot segments. Base the choice on rule lifecycle, invocation counts, latency, throughput, portability, diagnostics, security, and operational cost. Regardless of the path chosen, interpreters and compilers must obey the same semantic specification so DSL programs behave consistently.

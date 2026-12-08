@@ -1,54 +1,54 @@
-# Xây HTTP streaming endpoint hoặc WebSocket server
+# Building an HTTP Streaming Endpoint or WebSocket Server
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Trong bài này, bạn xây dựng một endpoint HTTP gửi dữ liệu theo từng đợt bằng Netty. Endpoint trả về luồng Server-Sent Events (SSE), gửi một sự kiện mỗi giây và kết thúc sau mười sự kiện. Qua đó, bạn thực hành cách Netty giải mã HTTP, tổ chức `ChannelPipeline`, ghi dữ liệu bất đồng bộ, quản lý vòng đời `Channel` và tạm dừng phát dữ liệu khi client đọc chậm.
+In this lesson, you build an HTTP endpoint that streams data in chunks using Netty. The endpoint returns a Server-Sent Events (SSE) stream, sending one event per second and ending after ten events. Through this, you practice how Netty decodes HTTP, organizes `ChannelPipeline`, writes data asynchronously, manages `Channel` lifecycle, and pauses emission when a client reads slowly.
 
-Sau khi hoàn thành, bạn có thể:
+After completing it, you can:
 
-- Giải thích đường đi của một HTTP request và response qua `ChannelPipeline`.
-- Phân biệt HTTP streaming với WebSocket và chọn cách phù hợp cho một luồng dữ liệu.
-- Tạo `HttpResponse`, ghi nhiều `HttpContent` và kết thúc response bằng `LastHttpContent`.
-- Tạo `ByteBuf` đúng cách, hiểu thời điểm quyền sở hữu bộ đệm được chuyển cho Netty.
-- Dùng `EventLoop` để lên lịch công việc nhẹ, xử lý backpressure và dọn tác vụ khi channel đóng.
-- Kiểm thử handler bằng `EmbeddedChannel` và nhận biết những việc không được thực hiện trên EventLoop.
+- Explain the path of an HTTP request and response through `ChannelPipeline`.
+- Distinguish HTTP streaming from WebSocket and choose the right approach for a data stream.
+- Create an `HttpResponse`, write multiple `HttpContent` chunks, and terminate the response with `LastHttpContent`.
+- Allocate `ByteBuf` properly and understand when buffer ownership transfers to Netty.
+- Use `EventLoop` to schedule lightweight work, handle backpressure, and clean up tasks when the channel closes.
+- Test handlers with `EmbeddedChannel` and identify what must not run on the EventLoop.
 
-## 1. Chọn HTTP streaming hay WebSocket
+## 1. Choosing HTTP Streaming or WebSocket
 
-HTTP streaming giữ một HTTP response mở và gửi nội dung thành nhiều phần. Với SSE, server gửi sự kiện một chiều tới trình duyệt theo định dạng văn bản. Trình duyệt có thể dùng `EventSource` để nhận sự kiện và tự kết nối lại khi kết nối bị ngắt.
+HTTP streaming keeps an HTTP response open and sends content in multiple parts. With SSE, the server pushes unidirectional events to the browser in a text format. The browser can use `EventSource` to receive events and automatically reconnect when the connection drops.
 
-WebSocket bắt đầu bằng HTTP handshake rồi nâng cấp kết nối thành một kênh hai chiều. Client và server đều có thể gửi frame bất cứ lúc nào. Ứng dụng phải tự thiết kế heartbeat, xử lý reconnect và giới hạn dữ liệu chờ gửi.
+WebSocket begins with an HTTP handshake and then upgrades the connection into a bidirectional channel. Both client and server can send frames at any time. The application must design its own heartbeat, handle reconnects, and bound queued outbound data.
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Requirement | Appropriate Choice | Reason |
 |---|---|---|
-| Server đẩy trạng thái đơn hàng, tiến độ hoặc thông báo tới trình duyệt | SSE | Một chiều, dùng HTTP và có cơ chế reconnect ở `EventSource` |
-| Client và server trao đổi liên tục, chẳng hạn chat hoặc cộng tác trực tiếp | WebSocket | Hai chiều trên cùng kết nối sau handshake |
-| Trình duyệt gửi lệnh theo HTTP thông thường, server chỉ cần trả kết quả dài | HTTP streaming | Vẫn giữ ngữ nghĩa request/response của HTTP |
+| Server pushes order status, progress, or notifications to browser | SSE | Unidirectional, uses HTTP, and has built-in reconnect in `EventSource` |
+| Client and server exchange continuously, e.g., chat or live collaboration | WebSocket | Bidirectional over the same connection after handshake |
+| Browser sends a standard HTTP request and server returns a long response | HTTP streaming | Preserves HTTP request/response semantics |
 
-Trong phần chính, ta xây SSE endpoint tại `GET /events`. Phần cuối trình bày cách chuyển pipeline sang WebSocket nếu yêu cầu sản phẩm cần giao tiếp hai chiều.
+In the main section, we build an SSE endpoint at `GET /events`. The final section shows how to switch the pipeline to WebSocket if product requirements call for bidirectional communication.
 
-## 2. Thiết kế pipeline và luồng xử lý
+## 2. Pipeline Design and Processing Flow
 
-Server dùng một `NioEventLoopGroup` để nhận kết nối và một nhóm worker để xử lý I/O của các channel đã được chấp nhận. Mỗi channel được gắn với một EventLoop; các callback I/O của channel đó được thực thi tuần tự trên EventLoop tương ứng.
+The server uses an `NioEventLoopGroup` to accept connections and a worker group to handle I/O for accepted channels. Each channel is bound to an EventLoop; I/O callbacks for that channel execute sequentially on its corresponding EventLoop.
 
 ```mermaid
 flowchart LR
     C[HTTP client] -->|TCP bytes| S[SocketChannel]
-    S --> TLS[Tùy chọn: SslHandler]
+    S --> TLS[Optional: SslHandler]
     TLS --> CODEC[HttpServerCodec]
     CODEC --> H[SseHandler]
-    H -->|HttpResponse và HttpContent| CODEC
+    H -->|HttpResponse and HttpContent| CODEC
     CODEC -->|HTTP bytes| S
     S --> C
 ```
 
-Pipeline được thêm theo thứ tự inbound: TLS, HTTP codec, rồi handler nghiệp vụ. Inbound data đi từ đầu pipeline về cuối. Khi `SseHandler` gọi `ctx.writeAndFlush(...)`, outbound data đi ngược qua các handler đứng trước nó; `HttpServerCodec` mã hóa các HTTP object thành bytes trước khi gửi qua socket.
+The pipeline is assembled in inbound order: TLS, HTTP codec, then business handler. Inbound data travels from head to tail. When `SseHandler` calls `ctx.writeAndFlush(...)`, outbound data travels backward through preceding handlers; `HttpServerCodec` encodes HTTP objects into bytes before sending over the socket.
 
-`HttpServerCodec` xử lý cả giải mã request và mã hóa response. Ta không thêm `HttpObjectAggregator` vào pipeline SSE này: aggregator ghép các phần request thành một thông điệp đầy đủ và có thể giữ lại một lượng dữ liệu lớn. Endpoint chỉ cần đọc request line và header, còn response sẽ được phát thành nhiều phần.
+`HttpServerCodec` handles both request decoding and response encoding. We do not add `HttpObjectAggregator` to this SSE pipeline: the aggregator merges request parts into a complete message and could buffer large amounts of data. The endpoint only needs to read the request line and headers, while the response will be streamed in multiple chunks.
 
-## 3. Tạo HTTP server
+## 3. Creating the HTTP Server
 
-Ví dụ dùng Netty 4.1.x. Hãy dùng cùng phiên bản Netty đã được quản lý trong build của dự án; dependency tối thiểu cho HTTP codec là `netty-codec-http`.
+The examples use Netty 4.1.x. Use the same Netty version managed by your project's build; the minimal dependency for the HTTP codec is `netty-codec-http`.
 
 ```xml
 <dependency>
@@ -63,7 +63,7 @@ Ví dụ dùng Netty 4.1.x. Hãy dùng cùng phiên bản Netty đã được qu
 </dependency>
 ```
 
-Các đoạn Java bên dưới dùng những import Netty chính sau; test dùng JUnit 5:
+The Java snippets below use the following core Netty imports; tests use JUnit 5:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -94,7 +94,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 ```
 
-Tạo server với một boss group nhận kết nối và một worker group phục vụ các channel:
+Create the server with a boss group accepting connections and a worker group serving channels:
 
 ```java
 public final class SseServer {
@@ -129,11 +129,11 @@ public final class SseServer {
 }
 ```
 
-`bind(...).sync()` chờ thao tác bind hoàn tất trong luồng khởi động server. Không đưa thao tác chờ kiểu này vào handler đang chạy trên EventLoop. Khi server dừng, hai group được shutdown để giải phóng thread và tài nguyên.
+`bind(...).sync()` waits for binding to complete on the server startup thread. Never put this kind of blocking wait inside a handler running on an EventLoop. When the server stops, both groups are shut down to release threads and resources.
 
-## 4. Viết handler phát SSE
+## 4. Writing the SSE-Emitting Handler
 
-SSE yêu cầu response có content type `text/event-stream`. Mỗi sự kiện kết thúc bằng một dòng trống. Trong ví dụ này, mỗi sự kiện có `id`, `event` và `data`; HTTP response dùng transfer encoding dạng chunked vì tổng kích thước response chưa biết trước.
+SSE requires a response with content type `text/event-stream`. Each event ends with a blank line. In this example, each event has `id`, `event`, and `data`; the HTTP response uses chunked transfer encoding because the total response size is unknown upfront.
 
 ```java
 public final class SseHandler extends SimpleChannelInboundHandler<HttpObject> {
@@ -147,7 +147,7 @@ public final class SseHandler extends SimpleChannelInboundHandler<HttpObject> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, HttpObject message) {
         if (!(message instanceof HttpRequest)) {
-            // HttpContent của request được SimpleChannelInboundHandler tự giải phóng.
+            // Request HttpContent is auto-released by SimpleChannelInboundHandler.
             return;
         }
         HttpRequest request = (HttpRequest) message;
@@ -158,7 +158,7 @@ public final class SseHandler extends SimpleChannelInboundHandler<HttpObject> {
         }
 
         if (streaming) {
-            // Một response streaming đang mở; không nhận request thứ hai trên channel này.
+            // A streaming response is already open; do not accept a second request on this channel.
             ctx.close();
             return;
         }
@@ -187,7 +187,7 @@ public final class SseHandler extends SimpleChannelInboundHandler<HttpObject> {
         response.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-cache");
         response.headers().set("X-Accel-Buffering", "no");
         HttpUtil.setTransferEncodingChunked(response, true);
-        // Demo hữu hạn: đóng kết nối sau event cuối.
+        // Finite demo: close connection after the final event.
         HttpUtil.setKeepAlive(response, false);
 
         ctx.writeAndFlush(response).addListener(future -> {
@@ -205,7 +205,7 @@ public final class SseHandler extends SimpleChannelInboundHandler<HttpObject> {
         }
 
         if (!ctx.channel().isWritable()) {
-            // Đợi outbound buffer giảm xuống dưới ngưỡng low water mark.
+            // Wait for outbound buffer to drop below the low water mark.
             waitingForWritable = true;
             return;
         }
@@ -292,31 +292,31 @@ public final class SseHandler extends SimpleChannelInboundHandler<HttpObject> {
 }
 ```
 
-### Những điểm cần hiểu trong handler
+### Key Points to Understand in the Handler
 
-**Response được gửi thành nhiều phần.** `DefaultHttpResponse` gửi status và header. Mỗi `DefaultHttpContent` mang một phần nội dung. `LastHttpContent.EMPTY_LAST_CONTENT` báo rằng response đã kết thúc; nếu bỏ qua phần kết thúc này, client có thể tiếp tục chờ dữ liệu và kết nối không hoàn tất đúng giao thức.
+**The response is sent in multiple parts.** `DefaultHttpResponse` sends the status and headers. Each `DefaultHttpContent` carries a chunk of body content. `LastHttpContent.EMPTY_LAST_CONTENT` signals that the response has ended; omitting this terminator may leave the client waiting for more data and prevent proper protocol completion.
 
-**Ranh giới HTTP chunk không phải ranh giới SSE event.** Một HTTP chunk có thể chứa một hoặc nhiều phần dữ liệu ứng dụng. Client phân tích SSE dựa trên các dòng và dòng trống trong payload, không dựa vào cách HTTP chia chunk trên wire.
+**HTTP chunk boundaries are not SSE event boundaries.** An HTTP chunk can contain one or more parts of application data. Clients parse SSE based on lines and blank lines inside the payload, not based on how HTTP splits chunks on the wire.
 
-**Không chặn EventLoop.** `ctx.executor().schedule(...)` lên lịch phát sự kiện nhẹ trên EventLoop của channel. Không dùng `Thread.sleep`, truy vấn database đồng bộ, đọc file lớn, gọi HTTP đồng bộ hoặc chạy vòng lặp tính toán dài trong handler. Những việc tốn thời gian cần chuyển sang executor có giới hạn; khi có kết quả, đưa thao tác ghi trở lại EventLoop bằng `ctx.executor().execute(...)` và kiểm tra channel còn hoạt động.
+**Do not block the EventLoop.** `ctx.executor().schedule(...)` schedules lightweight event emission on the channel's EventLoop. Never use `Thread.sleep`, synchronous database queries, large file reads, synchronous HTTP calls, or long computation loops inside a handler. Time-consuming work must be offloaded to a bounded executor; once results are ready, dispatch the write back to the EventLoop via `ctx.executor().execute(...)` and check that the channel is still active.
 
-**Tôn trọng quyền sở hữu ByteBuf.** `Unpooled.copiedBuffer(...)` tạo một buffer mới. Khi truyền `DefaultHttpContent` vào `writeAndFlush`, quyền sở hữu message được chuyển cho pipeline Netty; handler không được tự giải phóng buffer đó sau khi ghi. Với inbound message được xử lý bởi `SimpleChannelInboundHandler`, Netty tự release message sau `channelRead0`. Nếu cần giữ một inbound `ByteBuf` để dùng sau callback, phải `retain()` đúng lúc và `release()` khi hoàn tất.
+**Respect ByteBuf ownership.** `Unpooled.copiedBuffer(...)` creates a new buffer. When passing `DefaultHttpContent` into `writeAndFlush`, message ownership transfers to the Netty pipeline; the handler must not release that buffer after writing. For inbound messages handled by `SimpleChannelInboundHandler`, Netty auto-releases the message after `channelRead0`. If an inbound `ByteBuf` must be kept past the callback, `retain()` it at the right time and `release()` it when done.
 
-**Backpressure được kiểm tra trước khi tạo chunk tiếp theo.** `Channel.isWritable()` phản ánh trạng thái outbound buffer so với write buffer watermarks. Khi channel không writable, handler tạm dừng phát; `channelWritabilityChanged` tiếp tục khi buffer giảm xuống dưới ngưỡng cho phép. Điều này giúp tránh tiếp tục đẩy dữ liệu vào một kết nối đang đọc chậm. Với hệ thống thực tế, hãy bổ sung giới hạn thời gian chờ, giới hạn số dữ liệu đang chờ, chính sách bỏ/coalesce sự kiện cũ và metric cho client chậm.
+**Backpressure is checked before creating the next chunk.** `Channel.isWritable()` reflects outbound buffer state relative to write buffer watermarks. When the channel is not writable, the handler pauses emission; `channelWritabilityChanged` resumes when the buffer drops below the allowed threshold. This prevents continuing to push data into a slow-reading connection. In production systems, add wait-time limits, queued data limits, policies to drop/coalesce stale events, and metrics for slow clients.
 
-**Tác vụ phải kết thúc cùng channel.** Scheduled task được hủy trong `channelInactive` và `exceptionCaught`. Nếu không dọn tác vụ, nó có thể tiếp tục giữ tham chiếu tới handler hoặc channel sau khi client đã ngắt kết nối.
+**Tasks must terminate alongside the channel.** Scheduled tasks are cancelled in `channelInactive` and `exceptionCaught`. Failing to clean up tasks can keep references to the handler or channel alive after the client disconnects.
 
-## 5. Chạy và quan sát endpoint
+## 5. Running and Observing the Endpoint
 
-Khởi động `SseServer`, sau đó mở terminal khác và chạy:
+Start `SseServer`, then open another terminal and run:
 
 ```bash
 curl -i -N http://localhost:8080/events
 ```
 
-`-N` yêu cầu curl không buffer output ở phía client. Bạn sẽ nhận được response `200 OK`, content type `text/event-stream` và mười sự kiện cách nhau khoảng một giây. Sau sự kiện cuối, server gửi `LastHttpContent` rồi đóng kết nối.
+`-N` tells curl not to buffer output on the client side. You will receive a `200 OK` response, content type `text/event-stream`, and ten events spaced roughly one second apart. After the final event, the server sends `LastHttpContent` and closes the connection.
 
-Trong trình duyệt, có thể kiểm tra bằng:
+In a browser, you can test with:
 
 ```javascript
 const source = new EventSource("http://localhost:8080/events");
@@ -330,13 +330,13 @@ source.onerror = (error) => {
 };
 ```
 
-`EventSource` tự thử kết nối lại khi stream kết thúc hoặc bị ngắt. Ví dụ server hiện tại luôn bắt đầu lại từ event id `1`; để khôi phục đúng vị trí, ứng dụng cần đọc header `Last-Event-ID` và phát tiếp từ event tương ứng. Khi triển khai sau reverse proxy, kiểm tra proxy có buffer response hay áp dụng idle timeout quá ngắn không. Header `X-Accel-Buffering: no` hỗ trợ tắt buffering trên Nginx khi cấu hình cho phép.
+`EventSource` automatically attempts to reconnect when the stream ends or drops. The current example server always restarts from event id `1`; to resume from the exact position, the application needs to read the `Last-Event-ID` header and stream from the corresponding event onward. When deploying behind a reverse proxy, check whether the proxy buffers responses or enforces an overly short idle timeout. The `X-Accel-Buffering: no` header helps disable buffering on Nginx when configuration permits.
 
-Endpoint minh họa dùng HTTP/1.1 và chunked transfer encoding. Với HTTP/2, không gửi header `Transfer-Encoding: chunked`; cần dùng codec/frame API HTTP/2 phù hợp. TLS cũng cần được cấu hình ở pipeline trước HTTP codec.
+The illustrative endpoint uses HTTP/1.1 and chunked transfer encoding. With HTTP/2, do not send the `Transfer-Encoding: chunked` header; use appropriate HTTP/2 codecs/frame APIs instead. TLS must also be configured in the pipeline before the HTTP codec.
 
-## 6. Kiểm thử handler bằng EmbeddedChannel
+## 6. Testing the Handler with EmbeddedChannel
 
-`EmbeddedChannel` cho phép đưa message vào pipeline và đọc outbound message mà không cần mở socket thật. Có thể kiểm tra status, header chunked và chunk đầu tiên:
+`EmbeddedChannel` allows feeding messages into the pipeline and reading outbound messages without opening real sockets. We can verify the status, chunked header, and first chunk:
 
 ```java
 class SseHandlerTest {
@@ -376,35 +376,35 @@ class SseHandlerTest {
 }
 ```
 
-Trong test đầu, `EmbeddedChannel` chạy listener ghi header và chunk đầu tiên ngay trong pipeline; scheduled task cho chunk tiếp theo chưa đến hạn. Test giải phóng chunk đã đọc và gọi `finishAndReleaseAll()` để dọn các message còn lại. Khi mở rộng test backpressure hoặc lịch phát, dùng khả năng điều khiển thời gian/tác vụ của phiên bản Netty đang dùng hoặc tách bộ phát sự kiện thành thành phần có thể kiểm soát trong test.
+In the first test, `EmbeddedChannel` runs the listener writing headers and the first chunk immediately inside the pipeline; the scheduled task for the next chunk is not due yet. The test releases the read chunk and calls `finishAndReleaseAll()` to clean up remaining messages. When extending tests for backpressure or emission schedules, use the time/task control features of your Netty version or extract the event emitter into a test-controllable component.
 
-Ngoài unit test, nên kiểm tra thủ công các tình huống sau:
+Beyond unit tests, manually verify the following scenarios:
 
-- Client ngắt kết nối giữa chừng: scheduled task phải bị hủy và không còn ghi lên channel đã đóng.
-- Client đọc chậm: handler ngừng phát khi channel không writable và tiếp tục khi channel writable trở lại.
-- Request sai method, sai path hoặc có body: server trả status phù hợp và đóng kết nối.
-- Nhiều client đồng thời: mỗi client có trạng thái phát riêng; một client chậm không được làm nghẽn EventLoop của các client khác.
+- Client disconnects mid-stream: scheduled task must be cancelled and no further writes may occur on the closed channel.
+- Slow-reading client: handler stops emitting when the channel becomes unwritable and resumes when it becomes writable again.
+- Request with wrong method, wrong path, or a body: server returns the appropriate status and closes the connection.
+- Multiple concurrent clients: each client maintains independent streaming state; one slow client must not stall the EventLoop for other clients.
 
-## 7. Bật TLS cho HTTP streaming
+## 7. Enabling TLS for HTTP Streaming
 
-Với HTTPS, tạo `SslContext` một lần khi khởi động server rồi thêm `SslHandler` trước `HttpServerCodec`:
+For HTTPS, build `SslContext` once during server startup and add `SslHandler` before `HttpServerCodec`:
 
 ```java
 SslContext sslContext = SslContextBuilder
     .forServer(certificateFile, privateKeyFile)
     .build();
 
-// Trong ChannelInitializer:
+// Inside ChannelInitializer:
 pipeline.addLast("tls", sslContext.newHandler(channel.alloc()));
 pipeline.addLast("http", new HttpServerCodec());
 pipeline.addLast("sse", new SseHandler());
 ```
 
-`SslHandler` giải mã TLS trước khi bytes tới HTTP codec và mã hóa response trước khi dữ liệu ra socket. Đường dẫn certificate và private key phải đến từ cấu hình triển khai an toàn. Không tạo `SslContext` mới cho từng kết nối; việc khởi tạo context tốn tài nguyên và nên được thực hiện một lần rồi tái sử dụng.
+`SslHandler` decrypts TLS before bytes reach the HTTP codec and encrypts responses before data leaves the socket. Certificate and private key paths must come from secure deployment configuration. Never create a new `SslContext` per connection; context initialization is expensive and should happen once and be reused.
 
-## 8. Biến thể WebSocket server
+## 8. WebSocket Server Variant
 
-Nếu client cần gửi và nhận dữ liệu liên tục, có thể dùng WebSocket. Pipeline cần gom HTTP handshake thành `FullHttpRequest` trước khi xử lý upgrade. `HttpObjectAggregator` trong ví dụ được giới hạn ở 64 KiB để tránh gom request không giới hạn.
+If clients need to send and receive data continuously, WebSocket can be used. The pipeline must aggregate the HTTP handshake into a `FullHttpRequest` before processing the upgrade. `HttpObjectAggregator` in the example is bounded at 64 KiB to prevent unbounded request aggregation.
 
 ```java
 pipeline.addLast("http", new HttpServerCodec());
@@ -421,9 +421,9 @@ pipeline.addLast("frames", new SimpleChannelInboundHandler<WebSocketFrame>() {
 });
 ```
 
-`WebSocketServerProtocolHandler` thực hiện handshake và xử lý các frame điều khiển theo giao thức. Handler phía sau xử lý frame dữ liệu, ở đây chỉ echo text frame. Do dùng `SimpleChannelInboundHandler`, frame inbound được tự động release sau callback. Nếu cần chuyển nội dung của một frame sang tác vụ bất đồng bộ, phải retain phần dữ liệu cần giữ và release sau khi tác vụ hoàn tất.
+`WebSocketServerProtocolHandler` executes the handshake and handles protocol control frames. Downstream handlers process data frames, here simply echoing text frames. Because `SimpleChannelInboundHandler` is used, inbound frames are automatically released after the callback. If passing a frame's content to an async task, retain the data being kept and release it once the task completes.
 
-Client thử nghiệm trong trình duyệt:
+Browser test client:
 
 ```javascript
 const socket = new WebSocket("ws://localhost:8080/ws");
@@ -432,27 +432,27 @@ socket.addEventListener("open", () => socket.send("hello Netty"));
 socket.addEventListener("message", (event) => console.log(event.data));
 ```
 
-Khi triển khai qua TLS, dùng `wss://` và đặt `SslHandler` trước `HttpServerCodec`, giống pipeline HTTPS. Với WebSocket thực tế, cần xác thực ở handshake, giới hạn kích thước frame, đặt idle timeout, theo dõi ping/pong và xử lý reconnect ở client. Không gửi dữ liệu không giới hạn khi channel không writable.
+When deploying over TLS, use `wss://` and place `SslHandler` before `HttpServerCodec`, just like an HTTPS pipeline. In production WebSockets, authenticate during the handshake, limit frame sizes, configure idle timeouts, track ping/pong, and handle client reconnects. Never send unbounded data when the channel is not writable.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Client nhận header nhưng không nhận event | Handler chưa gọi `writeAndFlush`, task chưa được lên lịch hoặc channel đã đóng | Kiểm tra future của lần ghi header, `channelActive`, `channelInactive` và scheduled task |
-| Client chờ mãi dù server đã gửi dữ liệu | Thiếu `LastHttpContent`, proxy buffer response hoặc response chưa flush | Kiểm tra phần kết thúc response, dùng `curl -N` và kiểm tra cấu hình proxy |
-| Bộ nhớ tăng khi client đọc chậm | Producer tiếp tục ghi vào outbound buffer hoặc queue ứng dụng không có giới hạn | Theo dõi `channel.isWritable()`, watermarks và số byte đang chờ |
-| `IllegalReferenceCountException` | Buffer đã release nhưng vẫn được đọc/ghi, hoặc retain mà không release | Xác định nơi chuyển quyền sở hữu; kiểm tra từng nhánh retain/release |
-| EventLoop bị trễ trên nhiều kết nối | Handler đang block hoặc thực hiện công việc CPU nặng | Lấy thread dump, đo thời gian handler và chuyển tác vụ chậm sang executor có giới hạn |
-| WebSocket handshake thất bại | Sai path, thiếu aggregator, proxy không chuyển tiếp Upgrade hoặc sai TLS scheme | Kiểm tra HTTP status handshake, header Upgrade và cấu hình proxy |
+| Client receives headers but no events | Handler never called `writeAndFlush`, task not scheduled, or channel closed | Inspect header write future, `channelActive`, `channelInactive`, and scheduled tasks |
+| Client hangs even though server sent data | Missing `LastHttpContent`, proxy buffering responses, or response not flushed | Verify response termination, test with `curl -N`, and inspect proxy config |
+| Memory grows when client reads slowly | Producer keeps writing to outbound buffer or unbounded app queue | Monitor `channel.isWritable()`, watermarks, and queued byte counts |
+| `IllegalReferenceCountException` | Buffer read/written after release, or retained without release | Trace ownership transfers; check every retain/release branch |
+| EventLoop delayed across many connections | Handler is blocking or doing heavy CPU work | Take thread dumps, measure handler duration, and offload slow tasks to bounded executor |
+| WebSocket handshake fails | Wrong path, missing aggregator, proxy stripping Upgrade header, or wrong TLS scheme | Check HTTP handshake status, Upgrade header, and proxy configuration |
 
-## 10. Bài tập mở rộng và tiêu chí hoàn thành
+## 10. Extension Exercises and Completion Criteria
 
-1. Thay dữ liệu mẫu bằng sự kiện trạng thái đơn hàng; mỗi sự kiện có `id` ổn định và payload JSON.
-2. Đọc `Last-Event-ID` để tiếp tục stream từ sự kiện kế tiếp sau reconnect.
-3. Thêm giới hạn thời gian cho một client không trở lại trạng thái writable; đóng channel khi vượt giới hạn.
-4. Đặt `WriteBufferWaterMark` tường minh và quan sát thời điểm `channelWritabilityChanged` được gọi.
-5. Viết test cho request sai method, request có body, client disconnect và việc hủy scheduled task.
-6. Bật TLS, sau đó xác minh client kết nối qua HTTPS.
-7. Nếu chọn WebSocket, bổ sung broadcast tới nhiều client, ping/pong, xác thực handshake và giới hạn frame.
+1. Replace the sample data with order status events; each event has a stable `id` and JSON payload.
+2. Read `Last-Event-ID` to resume the stream from the next event after reconnect.
+3. Add a time limit for how long a client can stay unwritable; close the channel when exceeded.
+4. Set an explicit `WriteBufferWaterMark` and observe when `channelWritabilityChanged` fires.
+5. Write tests for wrong HTTP method, requests with a body, client disconnect, and scheduled task cancellation.
+6. Enable TLS, then verify the client connects over HTTPS.
+7. If choosing WebSocket, add multi-client broadcasting, ping/pong, handshake authentication, and frame limits.
 
-Bài thực hành đạt yêu cầu khi server phục vụ đúng route, gửi được nhiều event theo thời gian, kết thúc response hợp lệ, dọn scheduled task khi channel đóng, tôn trọng trạng thái writable và có kiểm thử `EmbeddedChannel` cho luồng thành công lẫn request không hợp lệ. Người học cần giải thích được vì sao handler không block EventLoop và ai chịu trách nhiệm release mỗi `ByteBuf` trong các đường đi đã triển khai.
+This practice meets its criteria when the server serves the right route, emits multiple events over time, terminates the response validly, cleans up scheduled tasks on channel close, respects writable state, and has `EmbeddedChannel` tests for both success flows and invalid requests. You should be able to explain why handlers do not block the EventLoop and who is responsible for releasing every `ByteBuf` along all implemented paths.

@@ -1,106 +1,106 @@
-# Chọn kiểm tra theo mức rủi ro và tốc độ phản hồi
+# Selecting Checks Based on Risk Level and Feedback Speed
 
-Trong chương **Cổng chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách quyết định kiểm tra nào cần chạy, chạy ở thời điểm nào và điều kiện nào phải chặn một thay đổi. Một pipeline có nhiều bước chưa chắc bảo vệ phần mềm tốt hơn một pipeline ngắn. Điều quan trọng là **mỗi kiểm tra phải phát hiện rủi ro có ý nghĩa, xuất hiện đúng lúc và trả kết quả đủ nhanh để người phát triển còn nhớ mình vừa thay đổi điều gì**.
+In the **Quality Gates** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore how to decide which checks to run, when to run them, and which conditions must block a change. A pipeline with many steps does not necessarily protect software better than a short one. What matters is that **each check detects meaningful risk, runs at the right time, and returns results quickly enough that the developer still remembers what they just changed**.
 
-Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Cổng chất lượng (*quality gate*) hỗ trợ các thuộc tính ấy bằng cách đặt điều kiện trước khi thay đổi được merge, phát hành hoặc triển khai. Nếu mọi PR đều phải chờ một bộ kiểm thử end-to-end kéo dài hàng giờ, phản hồi chậm có thể làm gián đoạn công việc. Ngược lại, nếu chỉ chạy formatter và vài unit test nhanh, thay đổi về phân quyền, schema hoặc giao dịch có thể đi qua mà chưa được kiểm tra ở ranh giới quan trọng.
+The module's goal is to understand the attributes that determine whether source code is **reliable, understandable, and changeable**. A quality gate supports these attributes by setting conditions before a change is merged, released, or deployed. If every PR had to wait for an hours-long end-to-end test suite, slow feedback would disrupt work. Conversely, if only a formatter and a few fast unit tests run, changes to authorization, schemas, or transactions could slip through unverified at critical boundaries.
 
-> **Chọn cổng chất lượng theo rủi ro của thay đổi và giá trị của bằng chứng; đặt kiểm tra nhanh, ổn định ở đường phản hồi ngắn, rồi bổ sung kiểm tra sâu hơn tại những mốc phù hợp trước khi phát hành hoặc triển khai.**
+> **Select quality gates according to the risk of the change and the value of the evidence; place fast, stable checks in the short feedback loop, and add deeper checks at appropriate milestones before release or deployment.**
 
-Bài này hướng dẫn cách phân loại rủi ro, tổ chức các tầng kiểm tra, phân biệt điều kiện chặn với cảnh báo, cân bằng tốc độ và độ tin cậy, cùng ví dụ áp dụng trong dự án Java.
+This lesson guides you through risk classification, organizing check tiers, distinguishing blocking conditions from warnings, balancing speed and reliability, and applying these ideas in a Java project.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của quality gate trong quy trình phát triển và phát hành phần mềm.
-2. Phân biệt **kiểm tra**, **cổng chất lượng**, **điều kiện chặn** và **cảnh báo hỗ trợ quyết định**.
-3. Đánh giá rủi ro thay đổi dựa trên tác động, khả năng xảy ra, phạm vi ảnh hưởng, mức độ bất định và khả năng khôi phục.
-4. Chọn kiểm tra tương ứng với loại thay đổi: unit, integration, contract, end-to-end, security, performance, static analysis và migration.
-5. Sắp xếp kiểm tra theo tốc độ phản hồi và chi phí thực thi.
-6. Thiết kế pipeline nhiều tầng để phát hiện vấn đề sớm mà vẫn có bằng chứng đủ sâu trước khi phát hành.
-7. Xử lý test không ổn định, false positive, ngoại lệ gate và trường hợp cần bypass có kiểm soát.
-8. Đánh giá quality gate bằng khả năng giảm rủi ro, chất lượng tín hiệu, thời gian phản hồi và chi phí vận hành.
+1. Explain the role of quality gates in software development and release processes.
+2. Distinguish **checks**, **quality gates**, **blocking conditions**, and **advisory warnings**.
+3. Assess change risk based on impact, likelihood, blast radius, uncertainty, and recoverability.
+4. Select checks matching the change type: unit, integration, contract, end-to-end, security, performance, static analysis, and migration.
+5. Order checks by feedback speed and execution cost.
+6. Design multi-tier pipelines to detect issues early while retaining deep enough evidence before release.
+7. Handle flaky tests, false positives, gate exceptions, and controlled bypass cases.
+8. Evaluate quality gates by risk reduction, signal quality, feedback latency, and operational cost.
 
-## 2. Quality gate là gì?
+## 2. What Is a Quality Gate?
 
-Một **quality gate** là tập hợp điều kiện cần thỏa mãn tại một điểm trong vòng đời thay đổi trước khi được phép tiếp tục. Điểm đó có thể là trước khi commit hoặc gửi pull request, trước khi merge vào nhánh tích hợp, trước khi tạo artifact phát hành, trước khi triển khai vào production, hoặc trong quá trình vận hành khi một ngưỡng an toàn bị vi phạm.
+A **quality gate** is a set of conditions that must be satisfied at a point in a change's lifecycle before it is allowed to proceed. That point may be before committing or submitting a pull request, before merging into the integration branch, before producing a release artifact, before deploying to production, or during operation when a safety threshold is breached.
 
-Ví dụ, trước khi merge một PR Java, nhóm có thể yêu cầu mã biên dịch thành công, unit test bắt buộc đỗ, không có vi phạm bảo mật nghiêm trọng đã xác nhận, và các kiểm tra bổ sung theo loại thay đổi phải hoàn tất.
+For example, before merging a Java PR, a team may require code to compile cleanly, mandatory unit tests to pass, no confirmed critical security violations, and additional checks matching the change type to complete.
 
-Một kiểm tra đơn lẻ không nhất thiết là gate. Nó có thể chỉ tạo báo cáo để reviewer xem. **Gate xuất hiện khi kết quả kiểm tra gắn với một quyết định tiếp tục, chặn hoặc yêu cầu người có thẩm quyền xem xét.**
+A single check is not necessarily a gate. It might only produce a report for reviewers. **A gate exists when a check result is bound to a decision to proceed, block, or require authorized review.**
 
-### 2.1. Phân biệt các thành phần
+### 2.1. Distinguishing the Components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Check** | Thực hiện một phép xác minh. | Chạy JUnit, compile, quét dependency. |
-| **Result** | Bằng chứng đầu ra của check. | Test pass/fail, cảnh báo static analysis. |
-| **Gate rule** | Diễn giải result thành điều kiện. | Không cho merge nếu unit test bắt buộc thất bại. |
-| **Decision** | Quyết định tiếp tục, chặn hoặc ngoại lệ. | Merge được phép sau khi các gate đạt. |
-| **Feedback** | Giải thích lỗi và cách xử lý. | Báo test ShippingFeePolicyTest thất bại tại ngưỡng 300.000. |
+| **Check** | Executes a verification step. | Running JUnit, compiling, scanning dependencies. |
+| **Result** | Output evidence from the check. | Test pass/fail, static analysis warnings. |
+| **Gate rule** | Interprets results into a condition. | Disallow merge if a required unit test fails. |
+| **Decision** | Choice to proceed, block, or grant an exception. | Merge permitted after gates pass. |
+| **Feedback** | Explains failures and how to resolve them. | Reports `ShippingFeePolicyTest` failed at threshold 300,000. |
 
-Một pipeline chỉ báo “FAILED” mà không chỉ ra test, log hoặc cách tái hiện sẽ có giá trị phản hồi thấp, dù gate chặn đúng.
+A pipeline that only reports "FAILED" without pointing to the test, logs, or reproduction steps has low feedback value, even if the gate blocked properly.
 
-### 2.2. Gate không thay thế trách nhiệm review
+### 2.2. Gates Do Not Replace Review Responsibility
 
-Máy có thể kiểm tra cú pháp, test, một số mẫu bảo mật và ngưỡng đo. Reviewer vẫn cần đánh giá thay đổi có đúng yêu cầu không, có bỏ sót hành vi hoặc điều kiện biên không, thiết kế có dễ hiểu và thay đổi không, phạm vi test có tương ứng rủi ro không, và có tác dụng phụ nào không được thể hiện trong báo cáo tự động.
+Machines can check syntax, tests, certain security patterns, and measured thresholds. Reviewers still need to evaluate whether the change matches requirements, misses behaviors or boundary conditions, has an understandable and changeable design, has test scope matching risk, and causes side effects not captured in automated reports.
 
-**Gate hỗ trợ review**, không biến quyết định kỹ thuật thành một phép tính tự động hoàn toàn.
+**Gates support review**; they do not turn engineering decisions into a fully automated calculation.
 
-## 3. Vì sao không nên chạy mọi kiểm tra ở mọi thời điểm?
+## 3. Why Shouldn't Every Check Run at Every Moment?
 
-Mỗi kiểm tra có chi phí và giá trị khác nhau:
+Each check carries different costs and values:
 
-- Compile thường nhanh và phát hiện lỗi cơ bản.
-- Unit test có thể chạy nhanh, cô lập và lặp lại thường xuyên.
-- Integration test cần database, broker hoặc service phụ thuộc, nên tốn thời gian thiết lập.
-- End-to-end test cần nhiều thành phần chạy cùng nhau, thường chậm và nhạy với môi trường.
-- Kiểm thử tải hoặc hiệu năng cần dữ liệu, tài nguyên và thời gian chạy lớn.
-- Security review chuyên sâu có thể cần chuyên gia, threat model và môi trường riêng.
+- Compilation is usually fast and catches basic errors.
+- Unit tests can run fast, isolated, and repeatedly.
+- Integration tests need databases, brokers, or dependent services, taking setup time.
+- End-to-end tests require multiple components running together, often slow and environment-sensitive.
+- Load or performance tests require substantial data, resources, and runtime.
+- Deep security reviews may need specialists, threat models, and dedicated environments.
 
-Nếu tất cả được đặt trong đường phản hồi ngắn nhất, người phát triển phải chờ lâu cho cả thay đổi nhỏ. Nếu chỉ chạy kiểm tra nhanh và không có tầng sâu hơn, rủi ro tích hợp có thể lọt qua.
+If all of these sit in the shortest feedback loop, developers wait too long even for minor edits. If only fast checks run without deeper tiers, integration risks can slip through.
 
-### 3.1. Hai câu hỏi phải trả lời đồng thời
+### 3.1. Two Questions to Answer Together
 
-**Kiểm tra nào cần thiết để giảm rủi ro?**
+**Which checks are needed to reduce risk?**
 
-Ví dụ, thay đổi SQL migration cần test với database tương thích; unit test thuần túy không đủ chứng minh migration chạy đúng.
+For instance, a SQL migration change needs testing against a compatible database; pure unit tests cannot prove the migration runs cleanly.
 
-**Kiểm tra đó nên chạy ở thời điểm nào?**
+**When should that check run?**
 
-Compile có thể chạy ở mỗi PR. Kiểm thử migration có thể chạy trong pipeline tích hợp bắt buộc trước merge hoặc trước phát hành, tùy mức rủi ro và độ sẵn sàng của môi trường.
+Compilation can run on every PR. Migration tests can run in a mandatory integration pipeline pre-merge or pre-release, depending on risk and environment readiness.
 
-Một gate hợp lý phải cân bằng **độ sâu bằng chứng** với **thời gian phản hồi**.
+A sound gate balances **depth of evidence** with **feedback time**.
 
-## 4. Đánh giá rủi ro của thay đổi trước khi chọn gate
+## 4. Assessing Change Risk Before Selecting Gates
 
-Không phải mọi PR có cùng mức rủi ro. Một thay đổi tên biến cục bộ khác với thay đổi quyền truy cập, cấu trúc dữ liệu hoặc logic thanh toán.
+Not every PR carries the same risk. Renaming a local variable differs from altering access permissions, data structures, or payment logic.
 
-Có thể đánh giá qua năm chiều:
+Risk can be assessed across five dimensions:
 
-| Chiều rủi ro | Câu hỏi | Ví dụ rủi ro tăng |
+| Risk Dimension | Question | Examples of Higher Risk |
 | --- | --- | --- |
-| **Tác động nếu sai** | Hậu quả đối với người dùng, dữ liệu và vận hành là gì? | Tính tiền sai, lộ dữ liệu, mất giao dịch. |
-| **Khả năng xảy ra** | Có điều kiện nào dễ gây lỗi không? | Logic phức tạp, phụ thuộc chưa ổn định, test yếu. |
-| **Phạm vi ảnh hưởng** | Bao nhiêu module, client hoặc tenant bị tác động? | API dùng chung nhiều dịch vụ. |
-| **Mức bất định** | Ta hiểu yêu cầu và môi trường đến đâu? | Thay đổi schema chưa rõ tương thích. |
-| **Khả năng khôi phục** | Có thể rollback hoặc vô hiệu hóa an toàn không? | Migration mất dữ liệu hoặc thay đổi không tương thích. |
+| **Impact if wrong** | What are the consequences for users, data, and operations? | Wrong billing, data leak, lost transactions. |
+| **Likelihood** | Are there error-prone conditions? | Complex logic, unstable dependencies, weak tests. |
+| **Blast radius** | How many modules, clients, or tenants are affected? | Public APIs shared across many services. |
+| **Uncertainty** | How well do we understand requirements and environment? | Schema changes with unclear compatibility. |
+| **Recoverability** | Can it be rolled back or disabled safely? | Data-destructive migrations or breaking changes. |
 
-Không cần gán điểm số máy móc cho mọi chiều. Một thay đổi có **tác động rất lớn** như phân quyền hoặc dữ liệu nhạy cảm vẫn cần kiểm tra sâu dù diff nhỏ và xác suất lỗi ước tính thấp.
+You do not need mechanical numeric scores for every dimension. A **very high-impact** change like authorization or sensitive data still needs deep verification even when the diff is small and estimated bug probability is low.
 
-### 4.1. Phân loại rủi ro để chọn mức kiểm tra
+### 4.1. Risk Classification to Select Check Levels
 
-Có thể dùng ba mức định hướng:
+Three guiding levels can be used:
 
-- **Thấp:** thay đổi cục bộ, không đổi hợp đồng, ít tác dụng phụ, dễ rollback.
-- **Trung bình:** thay đổi logic nghiệp vụ, cấu trúc dữ liệu nội bộ hoặc phụ thuộc giữa một số thành phần.
-- **Cao:** thay đổi bảo mật, tiền/dữ liệu quan trọng, API công khai, migration phá tương thích, giao dịch, concurrency hoặc cơ chế triển khai khó rollback.
+- **Low:** localized change, no contract changes, few side effects, easy rollback.
+- **Medium:** changes to business logic, internal data structures, or dependencies across several components.
+- **High:** changes to security, money/critical data, public APIs, breaking migrations, transactions, concurrency, or hard-to-rollback deployment mechanisms.
 
-Đây là cách phân loại để bắt đầu thảo luận, không phải chuẩn điểm số áp dụng cho mọi tổ chức. Nhóm cần định nghĩa ví dụ cụ thể dựa trên sản phẩm và hậu quả thực tế.
+This classification is a starting point for discussion, not a universal scoring standard. Teams should define concrete examples grounded in their product and real-world consequences.
 
-### 4.2. Độ lớn của diff không phải thước đo rủi ro đáng tin cậy
+### 4.2. Diff Size Is Not a Reliable Risk Measure
 
-Một thay đổi một dòng:
+A one-line change:
 
 ~~~java
 if (user.isAdmin() || request.isInternal()) {
@@ -108,121 +108,121 @@ if (user.isAdmin() || request.isInternal()) {
 }
 ~~~
 
-có thể mở rộng quyền truy cập cho nhiều request. Ngược lại, một PR đổi tên và sắp xếp hàng trăm dòng mà không thay đổi hành vi có thể có rủi ro thấp hơn.
+can broaden access permissions across many requests. Conversely, a PR renaming and formatting hundreds of lines without changing behavior may carry lower risk.
 
-Vì vậy, gate nên dựa trên **ý nghĩa và tác động của thay đổi**, không chỉ số dòng thêm/xóa.
+Therefore, gates should be based on the **meaning and impact of the change**, not merely line counts added or deleted.
 
-## 5. Ghép rủi ro với loại kiểm tra
+## 5. Matching Risk to Check Types
 
-Mỗi loại test trả lời một câu hỏi khác nhau.
+Each type of test answers a different question.
 
-| Loại kiểm tra | Câu hỏi chính | Ví dụ khi cần |
+| Check Type | Primary Question | Examples When Needed |
 | --- | --- | --- |
-| **Compile/build** | Mã có biên dịch và đóng gói được không? | Mọi thay đổi Java. |
-| **Unit test** | Logic cục bộ có đúng với đầu vào và hợp đồng đã định không? | Thuật toán, policy, validation. |
-| **Static analysis/lint** | Có mẫu lỗi hoặc vi phạm quy ước được nhận diện không? | Nullability, resource handling, code style, bug patterns. |
-| **Integration test** | Các thành phần thật có phối hợp đúng không? | Repository với database, producer/consumer với broker. |
-| **Contract test** | Producer và consumer có cùng hiểu hợp đồng giao tiếp không? | REST API, event schema, SDK. |
-| **End-to-end test** | Một luồng người dùng quan trọng hoạt động xuyên hệ thống không? | Checkout, đăng nhập, hoàn tiền. |
-| **Security test/review** | Ranh giới tin cậy, quyền và dữ liệu có được bảo vệ không? | Authentication, authorization, secret handling. |
-| **Performance/load test** | Hệ thống đáp ứng mục tiêu độ trễ và tài nguyên dưới tải nào? | Thay đổi query, cache, concurrency. |
-| **Migration/compatibility test** | Dữ liệu và client cũ có chuyển tiếp an toàn không? | Schema migration, API versioning. |
-| **Manual/exploratory review** | Có hành vi hoặc ngữ cảnh nào chưa được mô hình hóa tự động? | Luồng mới, UI, quy trình vận hành. |
+| **Compile/build** | Does the code compile and package? | Every Java change. |
+| **Unit test** | Is local logic right for defined inputs and contracts? | Algorithms, policies, validation. |
+| **Static analysis/lint** | Are recognized bug patterns or convention violations present? | Nullability, resource handling, code style, bug patterns. |
+| **Integration test** | Do real components coordinate properly? | Repository with database, producer/consumer with broker. |
+| **Contract test** | Do producer and consumer agree on the communication contract? | REST API, event schema, SDK. |
+| **End-to-end test** | Does a critical user journey work across the system? | Checkout, login, refund. |
+| **Security test/review** | Are trust boundaries, permissions, and data protected? | Authentication, authorization, secret handling. |
+| **Performance/load test** | How does the system meet latency and resource targets under load? | Query, cache, concurrency changes. |
+| **Migration/compatibility test** | Do legacy data and clients transition safely? | Schema migration, API versioning. |
+| **Manual/exploratory review** | Are there behaviors or contexts not modeled automatically? | New flows, UI, operational procedures. |
 
-Không cần chạy mọi loại cho mọi PR. Cần bảo đảm **rủi ro có liên quan được kiểm tra ở một điểm trước khi nó có thể gây hậu quả không thể chấp nhận**.
+You do not need to run every type on every PR. Ensure that **relevant risks are verified at some point before they can cause unacceptable consequences**.
 
-## 6. Tổ chức các tầng phản hồi theo thời gian
+## 6. Organizing Feedback Tiers by Time
 
-Một pipeline có thể chia thành các tầng:
+A pipeline can be structured into tiers:
 
 ~~~text
-Lập trình viên
+Developer
     |
     v
-Tại máy cá nhân / trước commit
-    |  Format, compile nhanh, unit test chọn lọc
+Local machine / pre-commit
+    |  Format, fast compile, selective unit tests
     v
-Pull request — phản hồi ngắn
-    |  Build sạch, unit test, lint, static analysis,
-    |  test theo phần thay đổi và các gate bắt buộc
+Pull request — short feedback
+    |  Clean build, unit tests, lint, static analysis,
+    |  change-scoped tests, and mandatory gates
     v
-Tích hợp — phản hồi sâu hơn
+Integration — deeper feedback
     |  Integration, contract, migration, security checks
     v
-Trước phát hành / triển khai
-    |  E2E quan trọng, performance theo rủi ro,
-    |  tương thích, phê duyệt vận hành
+Pre-release / deployment
+    |  Critical E2E, risk-based performance,
+    |  compatibility, operational approvals
     v
 Production
-       Health checks, telemetry, alert, rollback criteria
+       Health checks, telemetry, alerts, rollback criteria
 ~~~
 
-Đây là **mô hình tham khảo**. Ranh giới thực tế phụ thuộc thời gian chạy, kiến trúc, công cụ và khả năng môi trường.
+This is a **reference model**. Actual boundaries depend on runtime duration, architecture, tooling, and environment capabilities.
 
-### 6.1. Tầng phản hồi ngắn
+### 6.1. Short Feedback Tier
 
-Mục tiêu là phát hiện lỗi phổ biến khi người viết còn nhớ thay đổi. Tầng này thường gồm formatter, compile/build tối thiểu, unit test nhanh và ổn định, static analysis có tín hiệu tốt, kiểm tra cấu hình/schema cơ bản, secret scanning và một số kiểm tra bảo mật tự động phù hợp.
+The goal is catching common mistakes while the author still remembers the change. This tier typically includes formatters, minimal compile/build, fast and stable unit tests, high-signal static analysis, basic config/schema checks, secret scanning, and suitable automated security checks.
 
-Tầng này nên dễ chạy lại, ít phụ thuộc dịch vụ ngoài và trả lỗi rõ. Nếu một test mất 15 phút nhưng chỉ kiểm tra một phép tính thuần túy, có thể xem lại cách cô lập hoặc tổ chức test.
+This tier should be easy to re-run, minimally dependent on external services, and produce clear error messages. If a test takes 15 minutes just to check a pure calculation, revisit test isolation or organization.
 
-### 6.2. Tầng tích hợp
+### 6.2. Integration Tier
 
-Mục tiêu là xác minh ranh giới giữa các thành phần, chẳng hạn database migration trên phiên bản tương thích, serialization/deserialization của event, API contract giữa producer và consumer, transaction/rollback và phân quyền tại endpoint/service boundary.
+The goal is verifying boundaries between components—such as database migrations on compatible versions, event serialization/deserialization, API contracts between producers and consumers, transactions/rollbacks, and authorization at endpoint/service boundaries.
 
-Tầng này thường tốn thời gian hơn, nhưng cần hoàn tất trước mốc mà thay đổi có thể gây tác động lớn. Có thể chạy song song hoặc dùng môi trường ephemeral để giảm thời gian chờ.
+This tier usually takes longer, yet must finish before milestones where changes have wide impact. Parallel execution or ephemeral environments can reduce wait times.
 
-### 6.3. Tầng trước phát hành
+### 6.3. Pre-Release Tier
 
-Mục tiêu là có bằng chứng đủ cho luồng nghiệp vụ và điều kiện vận hành quan trọng. Có thể gồm end-to-end cho luồng trọng yếu, kiểm tra migration/tương thích dữ liệu, smoke test trên artifact đã đóng gói, cấu hình theo môi trường, performance/load test khi thay đổi có thể tác động độ trễ/throughput/tài nguyên, và xác nhận rollback/feature flag nếu áp dụng.
+The goal is gathering sufficient evidence for critical business flows and operational conditions. It may include E2E tests for core flows, migration/data-compatibility checks, smoke tests on packaged artifacts, environment-specific configurations, performance/load tests when changes may affect latency/throughput/resources, and rollback/feature-flag verification where applicable.
 
-Không phải mọi pipeline đều cần chạy lại toàn bộ kiểm thử tải ở mỗi PR. Có thể chạy bộ kiểm tra đại diện khi thay đổi liên quan, và thực hiện kế hoạch kiểm thử hiệu năng đầy đủ ở mốc phát hành phù hợp.
+Not every pipeline needs a full load test on every PR. Representative checks can run for relevant changes, with full performance testing scheduled at appropriate release milestones.
 
-### 6.4. Tầng production
+### 6.4. Production Tier
 
-Quality gate không kết thúc khi deploy. Một số điều kiện chỉ có thể quan sát trong môi trường thật: tỷ lệ lỗi hoặc timeout vượt ngưỡng, p95/p99 độ trễ xấu đi, queue backlog tăng, tỷ lệ giao dịch thất bại tăng, health check hoặc dependency không ổn định.
+Quality gates do not stop at deployment. Some conditions can only be observed in the real environment: error or timeout rates exceeding thresholds, worsening p95/p99 latency, growing queue backlogs, rising failed transaction rates, or unstable health checks and dependencies.
 
-Những tín hiệu này có thể kích hoạt dừng rollout, giảm tỷ lệ traffic hoặc rollback theo quy trình. **Telemetry và rollback guard là một phần của chiến lược chất lượng**, không thay thế kiểm tra trước phát hành.
+These signals can trigger halting a rollout, reducing traffic share, or rolling back per procedure. **Telemetry and rollback guards are part of the quality strategy**, not replacements for pre-release checks.
 
-## 7. Chọn điều kiện chặn và điều kiện cảnh báo
+## 7. Selecting Blocking vs. Advisory Conditions
 
-Không phải mọi cảnh báo đều nên chặn merge. Nếu gate chặn vì quá nhiều cảnh báo không liên quan, người phát triển có thể mất niềm tin và tìm cách bỏ qua.
+Not every warning should block a merge. If a gate blocks over too many unrelated warnings, developers lose trust and look for ways around it.
 
-### 7.1. Điều kiện nên chặn khi có căn cứ rõ
+### 7.1. Conditions That Should Block with Clear Basis
 
-Ví dụ:
+Examples:
 
-- Build bắt buộc thất bại.
-- Test hồi quy bắt buộc tái hiện lỗi chức năng.
-- Vi phạm bảo mật nghiêm trọng đã được xác nhận theo chính sách.
-- API contract bắt buộc bị phá mà không có kế hoạch version/migration được chấp nhận.
-- Migration không chạy được trên phiên bản dữ liệu được hỗ trợ.
-- Thay đổi quan trọng chưa có bằng chứng bắt buộc theo quy trình đã thống nhất.
+- Required build fails.
+- Required regression tests reproduce a functional bug.
+- Confirmed severe security violations per policy.
+- Mandatory API contract broken without an accepted versioning/migration plan.
+- Migration fails on supported database versions.
+- High-risk change lacks mandatory evidence per agreed process.
 
-### 7.2. Điều kiện phù hợp với cảnh báo hoặc yêu cầu xem xét
+### 7.2. Conditions Suited for Warnings or Review Prompts
 
-Ví dụ: complexity tăng nhưng chưa có bằng chứng gây khó bảo trì; coverage giảm nhẹ ở mã không quan trọng; dependency có bản cập nhật mới nhưng chưa xác định mức ảnh hưởng; cảnh báo hiệu năng có mẫu nhỏ; link tài liệu cần kiểm tra nhưng chưa ảnh hưởng hợp đồng đang phát hành.
+Examples: increased complexity without evidence of hurting maintainability; slight coverage drop in non-critical code; a dependency having a newer version without confirmed impact; a performance warning with small sample size; documentation links needing checks without affecting the released contract.
 
-Cảnh báo vẫn cần chủ sở hữu hoặc hành động tiếp theo; nếu chỉ tích lũy vô thời hạn, dashboard trở thành nhiễu.
+Warnings still need an owner or follow-up action; if they merely accumulate indefinitely, the dashboard becomes noise.
 
-### 7.3. Cần có quy trình cho ngoại lệ
+### 7.3. Need a Process for Exceptions
 
-Một gate có thể cần ngoại lệ khi có false positive được xác minh, sự cố môi trường làm check không thể chạy, cần hotfix khẩn cấp với phạm vi kiểm soát, hoặc kiểm tra sâu được lên lịch ở mốc khác và có điều kiện bù đắp.
+A gate may need an exception for a verified false positive, an environment outage preventing a check from running, an emergency hotfix within controlled scope, or a deep check scheduled at another milestone with compensating controls.
 
-Ngoại lệ cần ghi **lý do, người chấp thuận, phạm vi, thời hạn và biện pháp bù đắp**. Không nên tạo bypass vĩnh viễn không theo dõi. Với rủi ro nghiêm trọng như lộ secret hoặc mất dữ liệu, việc bỏ gate cần tuân theo quy trình xử lý khẩn cấp và thẩm quyền của tổ chức.
+Exceptions must record **rationale, approver, scope, expiration, and compensating measures**. Never create permanent, untracked bypasses. For critical risks like exposed secrets or data loss, waiving a gate must follow organizational emergency processes and authority.
 
-## 8. Ví dụ Java: chọn gate cho thay đổi chính sách vận chuyển
+## 8. Java Example: Choosing Gates for a Shipping Policy Change
 
-Giả sử một service tính phí vận chuyển:
+Suppose a shipping fee service has these rules:
 
-- STANDARD miễn phí từ 500.000 đơn vị tiền nhỏ nhất.
-- PREMIUM miễn phí từ 300.000.
-- Dưới ngưỡng tương ứng, phí là 30.000.
-- Đúng ngưỡng được miễn phí.
-- Tổng tiền âm hoặc hạng khách hàng null bị từ chối.
+- STANDARD is free from 500,000 smallest currency units.
+- PREMIUM is free from 300,000.
+- Below the respective threshold, the fee is 30,000.
+- At the exact threshold, shipping is free.
+- Negative subtotals or null customer tiers are rejected.
 
-Đây là ví dụ giả định. Ta muốn sửa logic chính sách và không làm thay đổi hợp đồng của các màn hình gọi service.
+This is a hypothetical example. We want to modify policy logic without breaking the contract for screens calling the service.
 
-### 8.1. Logic Java
+### 8.1. Java Logic
 
 ~~~java
 import java.util.Objects;
@@ -249,7 +249,7 @@ final class ShippingFeePolicy {
 }
 ~~~
 
-### 8.2. Unit test nhanh cho hợp đồng
+### 8.2. Fast Unit Tests for the Contract
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -284,28 +284,28 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Những test này nhanh và cô lập. Chúng bảo vệ một số trường hợp quan trọng của phép tính, nhưng **không chứng minh API truyền đúng hạng, cấu hình production đúng hoặc dữ liệu database có đúng đơn vị**.
+These tests are fast and isolated. They protect key calculation cases, yet **do not prove the API passes the right tier, production configuration is valid, or database records store the right units**.
 
-### 8.3. Chọn kiểm tra theo thay đổi
+### 8.3. Selecting Checks by Change Type
 
-| Loại thay đổi | Rủi ro cần quan tâm | Gate phù hợp |
+| Change Type | Risk to Watch | Appropriate Gate |
 | --- | --- | --- |
-| Đổi tên biến cục bộ trong hàm phí | Hành vi ít khả năng đổi nhưng vẫn cần build. | Compile, unit test nhanh, lint. |
-| Đổi toán tử >= thành > | Lỗi đúng tại ngưỡng. | Unit test biên bắt buộc; gate test chặn merge. |
-| Thêm hạng VIP | Các điểm gọi, enum serialization, cấu hình và API có thể bị ảnh hưởng. | Unit + integration/contract test theo ranh giới. |
-| Đổi kiểu cột tiền trong database | Migration, dữ liệu cũ, tương thích rollback. | Migration test trên database tương thích, compatibility review, backup/rollback plan. |
-| Thay thuật toán truy vấn phí | Hiệu năng và kết quả có thể thay đổi. | Unit/integration, profiling hoặc benchmark theo tải đại diện. |
-| Đổi quyền gọi endpoint báo phí | Truy cập trái phép hoặc từ chối nhầm. | Security test cho vai trò và contract/integration test. |
+| Rename local variable in fee function | Behavior unlikely to change, still needs build | Compile, fast unit tests, lint. |
+| Change operator `>=` to `>` | Bug right at threshold | Mandatory boundary unit tests; test gate blocks merge. |
+| Add VIP tier | Callers, enum serialization, configs, and APIs may be affected | Unit + boundary integration/contract tests. |
+| Change money column type in DB | Migration, legacy data, rollback compatibility | Migration tests on compatible DB, compatibility review, backup/rollback plan. |
+| Change fee lookup query algorithm | Performance and results may change | Unit/integration, profiling or representative-load benchmark. |
+| Change permission to call fee quote endpoint | Unauthorized access or false denials | Role-based security tests and contract/integration tests. |
 
-**Một gate không nên chỉ dựa vào tên file hoặc số dòng.** Cần hiểu nội dung thay đổi và ranh giới chịu ảnh hưởng. Tự động phân loại diff có thể hỗ trợ, nhưng với thay đổi rủi ro cao cần reviewer xác nhận.
+**A gate should not rely solely on filenames or line counts.** Understand the content of the change and affected boundaries. Automated diff classification can assist, but high-risk changes require reviewer confirmation.
 
-## 9. Tốc độ phản hồi: đo cả thời gian chờ lẫn thời gian sửa
+## 9. Feedback Speed: Measure Both Wait Time and Fix Time
 
-Một kiểm tra nhanh không chỉ là check chạy trong vài giây. Người phát triển cần biết nó đang chạy ở đâu, nhận thông tin lỗi đủ cụ thể, có thể chạy lại cùng lệnh ở máy cá nhân hoặc môi trường tương đương, không phải chờ các job không liên quan mới xem được lỗi cơ bản, và không nhận kết quả nhiễu khiến phải điều tra false positive.
+A fast check is not just one that executes in seconds. Developers need to know where it is running, receive actionable error details, be able to re-run the exact command locally or in an equivalent environment, avoid waiting for unrelated jobs to see basic failures, and avoid noisy false positives.
 
-### 9.1. Các thành phần của thời gian phản hồi
+### 9.1. Components of Feedback Time
 
-Có thể xem:
+Consider:
 
 \[
 T_{\text{feedback}} =
@@ -315,163 +315,163 @@ T_{\text{execution}} +
 T_{\text{report}}
 \]
 
-Trong đó:
+Where:
 
-- *T_queue*: thời gian chờ runner hoặc tài nguyên.
-- *T_setup*: thời gian cài đặt, khởi tạo database/container, tải dependency.
-- *T_execution*: thời gian check thực thi.
-- *T_report*: thời gian tổng hợp và hiển thị kết quả.
+- *T_queue*: time waiting for a runner or resources.
+- *T_setup*: time installing tools, starting databases/containers, downloading dependencies.
+- *T_execution*: check execution time.
+- *T_report*: time aggregating and displaying results.
 
-Tối ưu chỉ thời gian chạy test có thể không giúp nhiều nếu pipeline chờ runner lâu hoặc phải cài lại mọi dependency ở từng job.
+Optimizing test execution time alone helps little if the pipeline waits in queue or reinstalls every dependency on each job.
 
-### 9.2. Đưa lỗi có giá trị cao lên trước
+### 9.2. Put High-Value Failures First
 
-Một thứ tự tham khảo: kiểm tra định dạng và compile; unit test nhanh; static analysis và các kiểm tra rủi ro cao có chi phí thấp; integration/contract test; end-to-end hoặc kiểm thử sâu hơn; kiểm tra hiệu năng hoặc bảo mật chuyên sâu theo phạm vi.
+A reference ordering: formatting and compile checks; fast unit tests; static analysis and low-cost high-risk checks; integration/contract tests; end-to-end or deeper tests; scoped performance or specialized security checks.
 
-Không phải lúc nào cũng chạy tuần tự. Những check độc lập có thể chạy song song để giảm tổng thời gian. Nếu một check nhanh thất bại, hệ thống nên dừng hoặc hủy những job tốn kém không còn cần thiết khi công cụ hỗ trợ.
+Execution need not always be sequential. Independent checks can run in parallel to reduce total duration. If a fast check fails, the system should stop or cancel expensive downstream jobs no longer needed when tooling supports it.
 
-### 9.3. Đừng tối ưu tốc độ bằng cách làm mất tín hiệu
+### 9.3. Never Optimize Speed by Losing Signal
 
-Các cách giảm thời gian có thể phản tác dụng: bỏ test flaky mà không có kế hoạch sửa; chỉ chạy test mới dù thay đổi có tác động rộng; dùng cache CI sai khóa; chia sẻ database mutable giữa các job; retry tới khi xanh mà không lưu lần thất bại; hoặc bỏ kiểm tra bảo mật mà không có phương án thay thế.
+Counterproductive shortcuts include: dropping flaky tests without a fix plan; running only new tests despite broad change impact; using miskeyed CI caches; sharing mutable databases across jobs; retrying until green without recording failures; or skipping security checks without alternatives.
 
-Mục tiêu là **giảm thời gian phản hồi mà vẫn giữ độ tin cậy của kết quả**.
+The goal is **reducing feedback time while preserving result trustworthiness**.
 
-## 10. Chạy test theo phạm vi thay đổi và giữ bộ kiểm tra đầy đủ ở mốc phù hợp
+## 10. Running Change-Scoped Tests While Keeping Full Regression at the Right Milestone
 
-Một repository lớn có thể chứa hàng nghìn test. Chạy tất cả ở mỗi lần lưu file là không cần thiết, nhưng chỉ chạy test liên quan trực tiếp cũng có thể bỏ sót ảnh hưởng gián tiếp.
+A large repository may hold thousands of tests. Running all of them on every file save is unnecessary, yet running only directly related tests can miss indirect impacts.
 
-### 10.1. Test chọn lọc
+### 10.1. Selective Testing
 
-Có thể chạy test class vừa sửa, test của module phụ thuộc trực tiếp, test theo package/tag, hoặc test được xác định bởi dependency graph hay công cụ impact analysis.
+You can run test classes just edited, tests of directly dependent modules, tests by package/tag, or tests selected via dependency graphs or impact analysis tools.
 
-Lợi ích là phản hồi nhanh. Giới hạn là công cụ có thể **không nhận diện đủ đường phụ thuộc động**, reflection, cấu hình hoặc hành vi tích hợp.
+The benefit is fast feedback. The limitation is that tools may **miss dynamic dependencies**, reflection, configuration, or integration behavior.
 
-### 10.2. Bộ regression đầy đủ
+### 10.2. Full Regression Suite
 
-Nên có một mốc chạy bộ regression rộng hơn, ví dụ trước merge vào nhánh phát hành, trước release hoặc theo lịch CI. Mốc cụ thể phụ thuộc chi phí và rủi ro.
+There should be a milestone running a broader regression suite—such as before merging to a release branch, before release, or on a CI schedule. The exact milestone depends on cost and risk.
 
-Nếu bộ test đầy đủ kéo dài, có thể tách nhóm test theo thời gian và mức độ quan trọng, chạy song song trên runner cô lập, dùng môi trường tạm có dữ liệu chuẩn, chạy test theo thay đổi ở PR và bộ rộng hơn sau merge, đồng thời theo dõi test nào đang bị bỏ qua và lý do.
+If the full suite is long, split tests by duration and criticality, parallelize on isolated runners, use ephemeral environments with standard data, run change-scoped tests on PRs and broader suites post-merge, and track which tests are skipped and why.
 
-**Test chọn lọc không được âm thầm trở thành bộ test duy nhất** nếu phạm vi ảnh hưởng của thay đổi rộng hơn khả năng phân tích.
+**Selective testing must not silently become the only test suite** when a change's blast radius exceeds analysis capabilities.
 
-### 10.3. Phân tầng test không phải phân cấp giá trị
+### 10.3. Test Tiering Is Not a Value Hierarchy
 
-Unit test nhanh không “tốt hơn” integration test; chúng trả lời câu hỏi khác nhau. Nếu lỗi nằm ở transaction database, một trăm unit test có mock repository không thay thế được integration test xác minh transaction.
+Fast unit tests are not "better" than integration tests; they answer different questions. If a bug lies in a database transaction, a hundred unit tests with mocked repositories cannot replace an integration test verifying the transaction.
 
-Cần đặt mỗi loại test ở nơi cung cấp phản hồi phù hợp với rủi ro và chi phí.
+Place each test type where it provides feedback matching risk and cost.
 
-## 11. Static analysis, coverage và ngưỡng chất lượng
+## 11. Static Analysis, Coverage, and Quality Thresholds
 
-Static analysis có thể phát hiện bug patterns, nullability, resource leak hoặc vi phạm quy ước. Coverage cho biết phần mã được thực thi. Complexity hỗ trợ nhận diện vùng luồng điều khiển đáng xem xét.
+Static analysis detects bug patterns, nullability issues, resource leaks, or convention violations. Coverage indicates which code was executed. Complexity helps identify control flows worth examining.
 
-### 11.1. Ngưỡng coverage không phải bằng chứng đầy đủ
+### 11.1. Coverage Thresholds Are Not Complete Proof
 
-Một gate như “line coverage ít nhất 80%” có thể hữu ích như tín hiệu tổng quan, nhưng coverage cao không bảo đảm assertion đúng; line coverage không tương đương branch coverage; code sinh tự động hoặc mã ngoài phạm vi có thể làm thay đổi mẫu số; thay đổi rủi ro cao vẫn cần test cụ thể dù tổng tỷ lệ đã đạt; tỷ lệ toàn repository có thể che phần mã mới chưa được test.
+A gate like "minimum 80% line coverage" can serve as a high-level signal, yet high coverage does not guarantee valid assertions; line coverage is not branch coverage; generated or out-of-scope code can skew denominators; high-risk changes still need targeted tests even if overall coverage passes; and repository-wide percentages can hide untested new code.
 
-Một cách tiếp cận có thể tốt hơn là yêu cầu **các hành vi rủi ro của phần thay đổi có test phù hợp**, rồi dùng coverage như một tín hiệu bổ sung.
+A better approach is requiring **risky behaviors in changed code to have appropriate tests**, using coverage as a supporting signal.
 
-### 11.2. Static analysis nên có quy tắc rõ
+### 11.2. Static Analysis Needs Clear Rules
 
-Một gate phân tích tĩnh hiệu quả cần xác định quy tắc nào bắt buộc, mức nghiêm trọng nào chặn, cảnh báo mới được xử lý ra sao, cảnh báo cũ có baseline không, false positive được báo và chấp thuận thế nào, ai chịu trách nhiệm khi nâng phiên bản analyzer hoặc thay rule set.
+An effective static analysis gate defines which rules are mandatory, which severities block, how new warnings are handled, whether old warnings have a baseline, how false positives are reported and approved, and who owns analyzer upgrades or ruleset changes.
 
-Nếu mọi cảnh báo đều chặn nhưng nhiều cảnh báo cũ không được xử lý, nhóm có thể mất khả năng phân biệt rủi ro mới.
+If every warning blocks while many legacy warnings remain unresolved, the team may lose the ability to distinguish new risks.
 
-### 11.3. Baseline không được biến thành nơi giấu vấn đề
+### 11.3. Baselines Must Not Become Hiding Places for Issues
 
-Baseline giúp không để hàng nghìn cảnh báo cũ làm mất phản hồi cho thay đổi mới. Nhưng cần lưu nguồn và thời điểm tạo baseline, theo dõi số cảnh báo còn tồn tại, không tự thêm cảnh báo mới vào baseline để qua gate, có chủ sở hữu và kế hoạch giảm cảnh báo nghiêm trọng, và chạy lại khi rule set hoặc phạm vi phân tích thay đổi.
+Baselines prevent thousands of legacy warnings from drowning out feedback on new changes. However, record the baseline origin and timestamp, track remaining warning counts, disallow casually adding new warnings to the baseline just to pass the gate, assign owners and reduction plans for severe warnings, and re-run when rulesets or analysis scopes change.
 
-## 12. Security gate: ưu tiên theo tác động, không chỉ theo số cảnh báo
+## 12. Security Gates: Prioritize by Impact, Not Just Alert Count
 
-Một thay đổi bảo mật cần kiểm tra phù hợp với ranh giới tin cậy và dữ liệu: authentication/authorization, input validation/output encoding, secret handling/log redaction, dependency có lỗ hổng đã biết, serialization/deserialization, file upload/path handling/truy vấn dữ liệu, và phân tách tenant hoặc quyền truy cập giữa người dùng.
+Security changes must be checked against trust and data boundaries: authentication/authorization, input validation/output encoding, secret handling/log redaction, dependencies with known vulnerabilities, serialization/deserialization, file upload/path handling/data queries, and tenant or user-level access isolation.
 
-### 12.1. Phân biệt phát hiện tự động với lỗ hổng đã xác nhận
+### 12.1. Distinguish Automated Findings from Confirmed Vulnerabilities
 
-SAST, dependency scanning hoặc secret scanning có thể tạo false positive. Gate cần chính sách mức nghiêm trọng, khả năng khai thác, phạm vi và quy trình triage.
+SAST, dependency scanning, or secret scanning can produce false positives. Gates need policies for severity, exploitability, scope, and a triage process.
 
-Không nên bỏ qua một secret thật chỉ vì scanner cũng có false positive. Ngược lại, không nên chặn vô thời hạn mọi PR vì một cảnh báo đã được xác minh là không áp dụng, nhưng phải lưu lý do và người phê duyệt.
+Never ignore a real secret just because the scanner also produces false positives. Conversely, do not block every PR indefinitely over a warning verified inapplicable—record the rationale and approver.
 
-### 12.2. Kiểm tra bảo mật theo thời điểm
+### 12.2. Security Checks by Milestone
 
-- **PR:** secret scan, SAST và kiểm tra dependency có thể chạy thường xuyên.
-- **Trước release:** kiểm tra cấu hình, quyền, artifact và những thay đổi có rủi ro cao.
-- **Theo lịch:** đánh giá dependency mới, threat model và kiểm thử chuyên sâu.
-- **Production:** giám sát bất thường, truy cập và sự kiện bảo mật.
+- **PR:** secret scans, SAST, and dependency checks can run routinely.
+- **Pre-release:** inspect configurations, permissions, artifacts, and high-risk changes.
+- **Scheduled:** review new dependencies, threat models, and deep testing.
+- **Production:** monitor anomalies, access patterns, and security events.
 
-Một lần scan pass không bảo đảm không có lỗ hổng. Gate cần được xem là **một lớp phòng vệ**, cùng với thiết kế an toàn, review và vận hành.
+Passing a single scan does not guarantee zero vulnerabilities. Treat the gate as **one layer of defense**, alongside secure design, reviews, and operations.
 
-## 13. Gate cho API, database migration và tương thích
+## 13. Gates for APIs, Database Migrations, and Compatibility
 
-Một số thay đổi có tác động vượt ngoài module vừa sửa. Đây là nơi kiểm tra tích hợp và tương thích đặc biệt quan trọng.
+Some changes reach beyond the modified module. Integration and compatibility checks are especially critical here.
 
-### 13.1. API contract
+### 13.1. API Contracts
 
-Khi thay đổi request/response, kiểm tra schema và mã lỗi; xác định trường mới có bắt buộc không; xác minh client cũ còn hoạt động hay cần version mới; chạy contract test giữa producer/consumer; và kiểm tra ví dụ tài liệu cùng migration guide.
+When changing requests/responses, verify schemas and error codes; determine whether new fields are required; verify whether older clients still work or need a new version; run consumer/provider contract tests; and check documentation examples and migration guides.
 
-Một unit test ở controller không bảo đảm các client bên ngoài vẫn tương thích.
+A controller unit test does not guarantee external clients remain compatible.
 
-### 13.2. Database migration
+### 13.2. Database Migrations
 
-Với thay đổi schema, chạy migration trên phiên bản database được hỗ trợ; kiểm tra dữ liệu hiện có và constraint; xác minh thứ tự deploy giữa schema và ứng dụng; đánh giá backward compatibility trong giai đoạn chuyển tiếp; kiểm tra rollback hoặc phương án forward-fix vì không phải migration nào cũng có rollback an toàn; và xem xét backup/restore nếu thao tác có thể làm mất hoặc biến đổi dữ liệu.
+For schema changes, run migrations against supported database versions; verify existing data and constraints; verify deployment order between schema and application; evaluate backward compatibility during transition; test rollback or forward-fix plans because not every migration rolls back safely; and consider backup/restore if operations transform or risk losing data.
 
-Migration phá tương thích hoặc chuyển đổi dữ liệu lớn thường cần gate sâu hơn một thay đổi code cục bộ.
+Breaking migrations or large data conversions usually require deeper gates than localized code edits.
 
-### 13.3. Event schema và message broker
+### 13.3. Event Schemas and Message Brokers
 
-Nếu event được tiêu thụ bởi nhiều service, cần kiểm tra trường bắt buộc và mặc định, khả năng đọc event phiên bản cũ, cách consumer xử lý trường không biết, retry/dead-letter queue/idempotency, và thứ tự hoặc tính nhất quán nếu nghiệp vụ phụ thuộc.
+If events are consumed by multiple services, check required and default fields, backward readability of older event versions, how consumers handle unknown fields, retries/dead-letter queues/idempotency, and ordering or consistency where business logic depends on it.
 
-Một producer build thành công không chứng minh consumer khác hiểu schema mới.
+A producer building cleanly does not prove other consumers understand the new schema.
 
-## 14. Performance gate: chỉ chặn khi phép đo đủ tin cậy
+## 14. Performance Gates: Block Only When Measurements Are Reliable
 
-Kiểm thử hiệu năng thường tốn tài nguyên và dễ bị ảnh hưởng bởi môi trường. Vì vậy, cần đặt nó ở nơi có ý nghĩa: benchmark vi mô cho thay đổi thuật toán; load test cho thay đổi concurrency/query/cache; so sánh p95/p99 khi thay đổi luồng người dùng quan trọng; theo dõi CPU, heap, allocation, GC và số truy vấn; kiểm tra giới hạn tài nguyên hoặc quota trong môi trường gần production.
+Performance tests are resource-intensive and environment-sensitive. Place them where meaningful: microbenchmarks for algorithm changes; load tests for concurrency/query/cache changes; p95/p99 comparisons on critical user flows; tracking CPU, heap, allocation, GC, and query counts; checking resource or quota limits in production-like environments.
 
-### 14.1. Tránh ngưỡng cứng không ổn định
+### 14.1. Avoid Unstable Hard Thresholds
 
-Ví dụ gate “mọi test phải hoàn thành dưới 100 ms” có thể thất bại ngẫu nhiên vì runner khác cấu hình. Nếu đo không kiểm soát, gate tạo false alarm thay vì tín hiệu.
+For example, a gate requiring "every test finishes under 100 ms" can fail randomly due to runner hardware variance. Uncontrolled measurements generate false alarms instead of signal.
 
-Một ngưỡng hiệu năng cần môi trường và dữ liệu đủ ổn định, nhiều lượt đo hoặc phương pháp thống kê phù hợp, baseline tương đồng, hiểu độ biến động tự nhiên và ngưỡng gắn với SLO hoặc ngân sách tài nguyên có ý nghĩa.
+A performance threshold requires a sufficiently stable environment and dataset, multiple runs or sound statistics, comparable baselines, understanding of natural variance, and thresholds tied to meaningful SLOs or resource budgets.
 
-### 14.2. Không phải mọi PR cần load test đầy đủ
+### 14.2. Not Every PR Needs Full Load Testing
 
-Một thay đổi tên biến không cần load test. Thay đổi thuật toán tính giá chạy hàng triệu lần hoặc query được gọi trên mỗi request có thể cần benchmark hoặc profiling. Thay đổi pool connection hoặc concurrency có thể cần load test ở mốc tích hợp.
+Renaming a variable does not need a load test. Changing a pricing algorithm called millions of times or a per-request query may need benchmarking or profiling. Changing connection pools or concurrency may need load testing at the integration milestone.
 
-Điều quan trọng là **liên hệ check với giả thuyết rủi ro**.
+What matters is **linking the check to a risk hypothesis**.
 
-## 15. Test không ổn định và độ tin cậy của gate
+## 15. Flaky Tests and Gate Trustworthiness
 
-Một test thất bại ngẫu nhiên có thể khiến pipeline chặn thay đổi đúng. Nếu nhóm thường xuyên thấy gate đỏ do flaky test, họ có thể bỏ qua kết quả thật.
+A test failing intermittently can cause pipelines to block valid changes. If teams repeatedly see red gates from flaky tests, they may start ignoring real results.
 
-### 15.1. Nhận diện flaky test
+### 15.1. Identifying Flaky Tests
 
-Dấu hiệu thường gặp:
+Common signs:
 
-- Cùng commit và môi trường, chạy lại cho kết quả khác.
-- Test phụ thuộc thời gian, timezone hoặc thứ tự chạy.
-- Dùng chung file, database hoặc port giữa các test.
-- Có sleep cố định thay cho chờ điều kiện.
-- Phụ thuộc mạng hoặc dịch vụ ngoài không được kiểm soát.
-- Dữ liệu test không được làm sạch giữa các lần chạy.
+- Same commit and environment produce different results on re-run.
+- Tests depend on current time, timezone, or execution order.
+- Tests share files, databases, or ports.
+- Fixed sleeps are used instead of condition waits.
+- Reliance on uncontrolled networks or external services.
+- Test data is not cleaned up between runs.
 
-### 15.2. Cách xử lý
+### 15.2. How to Handle Them
 
-1. Tái hiện bằng cùng artifact và môi trường.
-2. Thu log, seed dữ liệu và thông tin thứ tự chạy.
-3. Sửa nguyên nhân: clock giả, dữ liệu cô lập, chờ điều kiện, cleanup hoặc dependency giả phù hợp.
-4. Nếu buộc phải quarantine tạm thời, gắn owner, issue, lý do và ngày hết hạn.
-5. Giữ một kiểm tra bù đắp nếu test đó bảo vệ hành vi rủi ro cao.
-6. Theo dõi số test bị quarantine và thời gian tồn tại.
+1. Reproduce using the exact artifact and environment.
+2. Collect logs, data seeds, and execution ordering.
+3. Fix root causes: injected clocks, isolated data, condition waits, cleanup, or appropriate test doubles.
+4. If temporary quarantine is unavoidable, attach an owner, issue, rationale, and expiration date.
+5. Maintain a compensating check if the test guards high-risk behavior.
+6. Track quarantined test counts and age.
 
-**Retry tự động không phải cách sửa flaky test.** Retry có thể giúp phân biệt lỗi hạ tầng thoáng qua trong một số pipeline, nhưng nếu dùng để biến test đỏ thành xanh mà không lưu lại lần thất bại, nó che mất tín hiệu.
+**Automatic retry is not a fix for flaky tests.** Retries can distinguish transient infrastructure errors in some pipelines, yet turning red tests green without saving the failed run hides signal.
 
-### 15.3. Gate cũng cần được đo chất lượng
+### 15.3. Measure Gate Quality Too
 
-Có thể theo dõi tỷ lệ job thất bại do lỗi sản phẩm so với lỗi môi trường, tỷ lệ rerun thành công không đổi mã, thời gian chờ và thời gian chạy, số ngoại lệ/bypass, số lỗi thực tế lọt qua gate, và số cảnh báo không có hành động.
+Track job failure rates caused by product bugs vs. environment errors, re-runs passing without code changes, wait and execution durations, exception/bypass counts, real bugs escaping the gate, and unactioned warnings.
 
-Một gate đáng tin phải **có tín hiệu đủ tốt để người phát triển tôn trọng kết quả**.
+A reliable gate must **provide high enough signal that developers respect its results**.
 
-## 16. Pipeline ví dụ: chia nhanh và sâu trong dự án Java
+## 16. Example Pipeline: Fast and Deep Split in a Java Project
 
-Đây là ví dụ khái niệm về cách tổ chức job; cú pháp và tên job phải được điều chỉnh theo nền tảng CI thực tế.
+This is a conceptual example of job organization; exact syntax and job names must be adapted to your actual CI platform.
 
 ~~~yaml
 stages:
@@ -511,199 +511,198 @@ release:
     required_before: production-rollout
 ~~~
 
-Đây là **pseudo-configuration**, không phải file cấu hình CI có thể chạy trực tiếp. Nó minh họa việc chọn gate theo loại thay đổi.
+This is a **pseudo-configuration**, not an executable CI config file. It illustrates gate selection by change type.
 
-### 16.1. Một luồng PR có thể hoạt động thế nào?
+### 16.1. How Might a PR Flow Work?
 
-1. PR mở: chạy compile, formatter, unit test và static checks.
-2. Nếu thay đổi database: thêm migration/integration test.
-3. Nếu thay đổi API: thêm contract test.
-4. Nếu thay đổi quyền truy cập hoặc xử lý dữ liệu nhạy cảm: áp dụng security review/check phù hợp.
-5. Khi các gate bắt buộc hoàn tất: reviewer đánh giá diff, hợp đồng và phạm vi kiểm thử.
-6. Trước rollout: chạy smoke test trên artifact, kiểm tra cấu hình và các gate phát hành.
-7. Sau rollout: quan sát health, lỗi và latency; dừng rollout nếu guardrail vi phạm.
+1. PR opened: run compile, formatter, unit tests, and static checks.
+2. If database changes: add migration/integration tests.
+3. If API changes: add contract tests.
+4. If access permissions or sensitive data handling change: apply appropriate security reviews/checks.
+5. Once mandatory gates finish: reviewers evaluate diffs, contracts, and test scope.
+6. Before rollout: run artifact smoke tests, verify config, and satisfy release gates.
+7. Post-rollout: monitor health, errors, and latency; halt rollout if guardrails are breached.
 
-### 16.2. Dùng dependency giữa job để tiết kiệm thời gian
+### 16.2. Use Job Dependencies to Save Time
 
-Các job độc lập như unit test và static analysis có thể chạy song song. Integration test có thể chờ artifact build, nhưng không cần chờ một báo cáo không liên quan nếu hệ thống CI hỗ trợ dependency phù hợp.
+Independent jobs such as unit tests and static analysis can run in parallel. Integration tests can wait for build artifacts without waiting for unrelated reports if the CI platform supports fine-grained dependencies.
 
-Cần tránh tạo quá nhiều job nhỏ khiến thời gian queue và khởi tạo runner lớn hơn thời gian kiểm tra. **Tối ưu tổng thời gian phản hồi**, không chỉ tối ưu từng job riêng.
+Avoid creating too many tiny jobs where queue and runner startup times exceed check execution time. **Optimize total feedback time**, not individual job durations in isolation.
 
-## 17. Quy trình ngoại lệ và bypass có trách nhiệm
+## 17. Responsible Exception and Bypass Processes
 
-Một quality gate tốt phải có cách xử lý tình huống bất thường. Nhưng bypass không nên là đường đi mặc định khi pipeline chậm hoặc cảnh báo gây phiền.
+A good quality gate must handle abnormal situations. However, bypassing must never be the default path when pipelines are slow or warnings feel annoying.
 
-Một ngoại lệ cần ghi gate nào được miễn hoặc trì hoãn, lý do và bằng chứng, phạm vi commit/artifact/môi trường, người có thẩm quyền phê duyệt, rủi ro còn lại và biện pháp bù đắp, thời hạn hoặc điều kiện hết hiệu lực, và người chịu trách nhiệm chạy lại kiểm tra.
+An exception must record which gate is waived or deferred, rationale and evidence, commit/artifact/environment scope, authorized approver, residual risk and compensating controls, expiration date or condition, and the owner responsible for re-running the check.
 
-### 17.1. Ví dụ hotfix khẩn cấp
+### 17.1. Emergency Hotfix Example
 
-Giả sử production không thể xử lý đăng nhập. Nhóm cần hotfix ngay, nhưng một bộ E2E phụ thuộc môi trường test bên ngoài đang không khả dụng.
+Suppose production cannot process logins. The team needs an immediate hotfix, yet an E2E suite depending on an external test environment is down.
 
-Một phương án có kiểm soát có thể là giữ compile, unit test của xác thực và security review cần thiết; ghi nhận E2E nào chưa chạy và lý do; xin người có thẩm quyền chấp thuận phạm vi bypass; triển khai canary hoặc rollout hạn chế nếu kiến trúc hỗ trợ; theo dõi metric/alert và giữ khả năng rollback; chạy bù kiểm tra sâu khi môi trường phục hồi.
+A controlled approach might keep compile, auth unit tests, and needed security reviews; log which E2E tests did not run and why; obtain authorized approval for the bypass scope; deploy via canary or limited rollout if architecture permits; monitor metrics/alerts and keep rollback ready; and back-fill deep checks once the environment recovers.
 
-Không nên bỏ qua mọi kiểm tra chỉ vì nhãn “hotfix”. Mức khẩn cấp làm thay đổi cách tổ chức bằng chứng, không làm rủi ro biến mất.
+Do not skip all checks simply because of a "hotfix" label. Urgency changes how evidence is sequenced, not whether risks exist.
 
-## 18. Thiết kế gate theo mức thay đổi: bảng quyết định mẫu
+## 18. Designing Gates by Change Level: Sample Decision Table
 
-| Thay đổi | Fast gate | Gate sâu cần cân nhắc |
+| Change | Fast Gate | Deep Gate to Consider |
 | --- | --- | --- |
-| Đổi tên/format nội bộ | Compile, lint, unit test liên quan. | Thường không cần E2E riêng nếu không đổi hành vi. |
-| Đổi logic nghiệp vụ | Compile, unit test biên, static analysis. | Integration test nếu logic đi qua dữ liệu hoặc phụ thuộc ngoài. |
-| Thay đổi authorization | Unit test policy và compile. | Security test ở endpoint/service boundary, contract/integration. |
-| Thêm API field | Compile, unit, schema validation. | Contract test producer/consumer, compatibility và migration guide. |
-| Đổi database schema | Compile, unit, migration lint nếu có. | Migration test trên database hỗ trợ, compatibility/rollback review. |
-| Thay cache hoặc concurrency | Unit và static checks. | Load/concurrency test, kiểm tra tính nhất quán và telemetry. |
-| Thay dependency quan trọng | Compile, unit, dependency scan. | Integration/regression và security review theo mức ảnh hưởng. |
-| Thay pipeline/deploy config | Validate config, build artifact. | Smoke test, deployment rehearsal, rollback/operational review. |
+| Internal rename/formatting | Compile, lint, relevant unit tests. | Usually no dedicated E2E needed if behavior is unchanged. |
+| Business logic change | Compile, boundary unit tests, static analysis. | Integration tests if logic touches data or external dependencies. |
+| Authorization change | Policy unit tests and compile. | Endpoint/service-boundary security tests, contract/integration. |
+| Add API field | Compile, unit, schema validation. | Producer/consumer contract tests, compatibility and migration guide. |
+| Database schema change | Compile, unit, migration lint if available. | Migration tests on supported DBs, compatibility/rollback review. |
+| Cache or concurrency change | Unit and static checks. | Load/concurrency tests, consistency checks, and telemetry. |
+| Major dependency change | Compile, unit, dependency scan. | Integration/regression and security review per impact. |
+| Pipeline/deploy config change | Validate config, build artifact. | Smoke tests, deployment rehearsal, rollback/operational review. |
 
-Bảng này giúp bắt đầu thảo luận, không phải quy tắc tự động cho mọi dự án. Reviewer có thể yêu cầu thêm hoặc giảm kiểm tra nếu có bằng chứng rõ về phạm vi.
+This table is a discussion starter, not an automated rule for every project. Reviewers may request more or fewer checks given clear evidence of scope.
 
-## 19. Đánh giá một quality gate sau khi triển khai
+## 19. Evaluating a Quality Gate After Deployment
 
-Sau khi thiết lập gate, nhóm cần hỏi liệu nó có thực sự cải thiện quy trình hay chỉ làm thời gian chờ tăng.
+Once a gate is set up, teams should ask whether it truly improves the process or merely increases wait times.
 
-### 19.1. Bốn nhóm tiêu chí
+### 19.1. Four Criteria Groups
 
-**Khả năng phát hiện:** Gate có phát hiện lỗi mà nhóm quan tâm không? Có lỗi nghiêm trọng nào thường lọt qua? Có false positive hoặc false negative đáng kể không?
+**Detection capability:** Does the gate catch bugs the team cares about? Are severe bugs slipping through? Are there significant false positives or false negatives?
 
-**Tốc độ phản hồi:** Thời gian từ commit tới kết quả đầu tiên là bao lâu? Thời gian chờ runner chiếm bao nhiêu? Người phát triển mất bao lâu để hiểu và sửa lỗi?
+**Feedback speed:** How long from commit to first result? How much time is spent waiting for runners? How long do developers take to understand and fix failures?
 
-**Độ tin cậy:** Check có ổn định qua các lần chạy? Môi trường có tái lập được? Có test bị quarantine hoặc bypass quá lâu không?
+**Reliability:** Are checks stable across runs? Are environments reproducible? Are tests quarantined or bypassed for too long?
 
-**Chi phí vận hành:** Runner, database test và dịch vụ phụ thuộc tốn bao nhiêu tài nguyên? Có job trùng lặp hoặc chạy không cần thiết? Có gate nào ít giá trị nhưng thường xuyên làm chậm release?
+**Operational cost:** How many resources do runners, test DBs, and dependent services consume? Are jobs duplicated or running unnecessarily? Is any low-value gate repeatedly delaying releases?
 
-### 19.2. Không chỉ đo số lỗi bị gate chặn
+### 19.2. Do Not Measure Only Blocked PR Counts
 
-Một gate chặn nhiều PR không nhất thiết tốt. Có thể nó bắt lỗi thật; cũng có thể nó có quá nhiều cảnh báo không liên quan. Ngược lại, gate ít chặn có thể do mã tốt hoặc do kiểm tra quá nông.
+A gate blocking many PRs is not necessarily good. It might catch real bugs; or it might produce too many irrelevant warnings. Conversely, a gate rarely blocking might reflect clean code or overly shallow checks.
 
-Cần xem **mẫu lỗi được phát hiện, độ nghiêm trọng, thời gian sửa và những lỗi lọt qua**. Kết quả này giúp hiệu chỉnh gate theo thực tế.
+Examine **detected bug patterns, severity, fix times, and escaped bugs**. These results help calibrate gates against reality.
 
-### 19.3. Thay đổi gate cũng cần được review
+### 19.3. Gate Changes Also Need Review
 
-Khi nâng phiên bản tool, thêm rule hoặc đổi ngưỡng, cần đánh giá có thay đổi mẫu số/cách tính không, cảnh báo mới có false positive cao không, thời gian pipeline thay đổi ra sao, có chặn nhầm nhánh phát hành không, và có cần chạy song song phiên bản cũ/mới trước khi chuyển hẳn không.
+When upgrading tools, adding rules, or changing thresholds, evaluate whether denominators/calculations changed, whether new warnings carry high false-positive rates, how pipeline durations change, whether release branches could be accidentally blocked, and whether old/new versions should shadow-run first.
 
-Một thay đổi cấu hình gate có thể ảnh hưởng toàn đội; nó cũng cần được kiểm thử và có kế hoạch khôi phục.
+A gate configuration change affects the entire team; it also needs testing and a rollback plan.
 
-## 20. Những lỗi thường gặp khi thiết kế quality gate
+## 20. Common Mistakes When Designing Quality Gates
 
-### 20.1. Mọi thứ đều là gate chặn
+### 20.1. Everything Is a Blocking Gate
 
-Kết quả: PR nhỏ chờ hàng giờ, người phát triển bị gián đoạn và tìm cách bỏ qua pipeline.
+Result: tiny PRs wait for hours, developers get interrupted and find ways to skip the pipeline.
 
-Cải thiện: phân biệt kiểm tra bắt buộc, kiểm tra theo rủi ro và cảnh báo; đưa feedback nhanh lên trước.
+Improvement: distinguish mandatory checks, risk-based checks, and warnings; move fast feedback earlier.
 
-### 20.2. Chỉ chạy unit test
+### 20.2. Running Only Unit Tests
 
-Kết quả: lỗi schema, transaction, quyền truy cập và tương thích client có thể lọt qua.
+Result: schema, transaction, permission, and client compatibility bugs slip through.
 
-Cải thiện: bổ sung integration/contract/security checks ở những ranh giới chịu rủi ro.
+Improvement: add integration/contract/security checks at risk-bearing boundaries.
 
-### 20.3. Dùng một ngưỡng coverage cho mọi module
+### 20.3. Using One Coverage Threshold for Every Module
 
-Kết quả: mã dễ test bị ưu tiên làm đẹp tỷ lệ, còn rủi ro thật không được xem xét.
+Result: easy-to-test code gets inflated to polish percentages while real risks go unexamined.
 
-Cải thiện: xem test cho hành vi rủi ro, coverage phần thay đổi và oracle; dùng ngưỡng tổng như tín hiệu bổ sung.
+Improvement: examine tests for risky behavior, changed-code coverage, and oracles; use overall thresholds as supplementary signals.
 
-### 20.4. Quarantine test không thời hạn
+### 20.4. Indefinite Test Quarantine
 
-Kết quả: một đường kiểm tra quan trọng biến mất khỏi gate mà không ai chịu trách nhiệm.
+Result: an important verification path vanishes from the gate with nobody accountable.
 
-Cải thiện: owner, issue, thời hạn, biện pháp bù và báo cáo số test bị cách ly.
+Improvement: owner, issue, deadline, compensating controls, and reporting of quarantined test counts.
 
-### 20.5. Retry tới khi xanh
+### 20.5. Retrying Until Green
 
-Kết quả: lỗi ngẫu nhiên bị che và pipeline có vẻ ổn định hơn thực tế.
+Result: intermittent errors get masked and the pipeline appears more stable than reality.
 
-Cải thiện: giữ lại lần thất bại, phân loại lỗi môi trường/sản phẩm và sửa nguyên nhân.
+Improvement: preserve initial failures, classify environment vs. product errors, and fix root causes.
 
-### 20.6. Bypass không ghi nhận
+### 20.6. Unrecorded Bypasses
 
-Kết quả: không biết thay đổi nào đã đi qua mà thiếu bằng chứng, ai quyết định và còn việc gì phải hoàn tất.
+Result: no visibility into which changes passed without evidence, who decided, or what follow-up remains.
 
-Cải thiện: log ngoại lệ, giới hạn phạm vi và thời hạn, người phê duyệt cùng kiểm tra bù.
+Improvement: log exceptions, limit scope and duration, record approvers and follow-up verification.
 
-### 20.7. Chạy test sâu nhưng dữ liệu không đại diện
+### 20.7. Running Deep Tests on Non-Representative Data
 
-Kết quả: load test trên một dữ liệu nhỏ hoặc môi trường khác xa production tạo cảm giác an toàn sai.
+Result: load tests on tiny data or environments far from production create a false sense of security.
 
-Cải thiện: nêu rõ giới hạn, dùng mẫu tải phù hợp và kết hợp telemetry sau rollout.
+Improvement: state limitations, use realistic load patterns, and combine with post-rollout telemetry.
 
-## 21. Bài tập tình huống
+## 21. Case Studies
 
-### Tình huống A: pipeline mất 45 phút cho mọi PR
+### Scenario A: Pipeline Takes 45 Minutes for Every PR
 
-Một dự án Java chạy compile, unit test, integration test, E2E, scan dependency và load test tuần tự cho mọi thay đổi. Phần lớn PR chỉ sửa tên hoặc logic cục bộ.
+A Java project runs compile, unit tests, integration tests, E2E, dependency scans, and load tests sequentially for every change. Most PRs only rename variables or adjust local logic.
 
-**Câu hỏi:** nên thiết kế lại phản hồi ra sao mà vẫn giữ bằng chứng cần thiết?
+**Question:** How should feedback be redesigned while preserving needed evidence?
 
-**Gợi ý:** phân tầng compile/lint/unit nhanh; chạy integration và contract theo ranh giới thay đổi; E2E quan trọng trước mốc phát hành; load test khi thay đổi ảnh hưởng hiệu năng. Chạy song song job độc lập và giữ regression rộng ở mốc phù hợp.
+**Hint:** Tier fast compile/lint/unit checks; run integration and contracts based on changed boundaries; run critical E2E before release milestones; run load tests when changes affect performance. Run independent jobs in parallel and place broad regression at suitable milestones.
 
-### Tình huống B: coverage 95% nhưng lỗi đúng ngưỡng vẫn lọt
+### Scenario B: 95% Coverage Yet Boundary Bug Slips Through
 
-Một hàm tính phí có coverage cao, nhưng đơn đúng ngưỡng bị tính phí sai.
+A fee function has high coverage, yet orders right at the threshold are charged wrongly.
 
-**Câu hỏi:** gate hiện tại thiếu bằng chứng gì?
+**Question:** What evidence is the current gate missing?
 
-**Gợi ý:** test giá trị biên và assertion dựa trên đặc tả. Coverage cho biết phần mã đã chạy, không chứng minh oracle đúng. Cần gate test hồi quy chặn merge cho ngưỡng quan trọng.
+**Hint:** Boundary-value tests and specification-based assertions. Coverage shows code was executed, not that the oracle is right. Add regression test gates blocking merges for critical boundaries.
 
-### Tình huống C: một security scan chặn mọi PR
+### Scenario C: A Security Scan Blocks Every PR
 
-Scanner báo cùng một dependency có lỗ hổng nhưng phiên bản bị ảnh hưởng không được dùng trong ứng dụng. Nhóm đã xác minh false positive, song chưa có cơ chế triage.
+The scanner reports the same dependency vulnerability, yet the affected code path is not used in the application. The team verified the false positive, but lacks a triage mechanism.
 
-**Câu hỏi:** làm thế nào để giữ gate đáng tin?
+**Question:** How to keep the gate trustworthy?
 
-**Gợi ý:** ghi kết quả xác minh, phạm vi dependency, người chấp thuận và thời hạn xem lại; điều chỉnh rule hoặc suppression có kiểm soát. Không tắt toàn bộ scan và vẫn theo dõi các cảnh báo mới.
+**Hint:** Record verification results, dependency scope, approver, and review deadline; adjust rules or controlled suppressions. Do not disable the entire scan and keep monitoring new alerts.
 
-### Tình huống D: migration không có rollback
+### Scenario D: Non-Reversible Migration
 
-Một thay đổi đổi kiểu cột và chuyển đổi dữ liệu lớn. Ứng dụng mới chỉ hoạt động với schema mới, còn phiên bản cũ không đọc được dữ liệu sau migration.
+A change alters a column type and performs a large data conversion. The new app works only with the new schema, while the older version cannot read data post-migration.
 
-**Câu hỏi:** gate nào cần trước rollout?
+**Question:** Which gates are needed before rollout?
 
-**Gợi ý:** migration test với dữ liệu đại diện, xác minh thứ tự deploy và tương thích, backup/restore hoặc forward-fix plan, rehearsal trên môi trường tương đương. Không mặc định mọi migration đều có thể rollback bằng cách chạy migration ngược.
+**Hint:** Migration tests on representative data, deployment-order and compatibility verification, backup/restore or forward-fix plan, and rehearsal on an equivalent environment. Never assume every migration can roll back via reverse migration.
 
-### Tình huống E: test flaky ở luồng thanh toán
+### Scenario E: Flaky Test in Payment Flow
 
-Một E2E test thanh toán đôi lúc timeout, nhóm đề xuất retry ba lần và chỉ lấy kết quả cuối.
+A payment E2E test occasionally times out; the team proposes retrying three times and taking only the final result.
 
-**Câu hỏi:** điều gì có thể bị che khuất?
+**Question:** What might be hidden?
 
-**Gợi ý:** lỗi thực của sản phẩm hoặc sự không ổn định của dependency. Cần giữ kết quả từng lần, thu trace và phân loại; nếu quarantine, cần owner, thời hạn và test bù cho rủi ro giao dịch.
+**Hint:** Real product bugs or dependency instability. Preserve every run's results, collect traces, and classify; if quarantined, assign an owner, deadline, and compensating checks for transaction risk.
 
-### Tình huống F: hotfix cần bỏ một gate
+### Scenario F: Hotfix Needs to Skip a Gate
 
-Production bị lỗi nghiêm trọng, nhưng môi trường E2E đang hỏng. Nhóm muốn bypass toàn bộ pipeline.
+Production suffers a critical bug, yet the E2E environment is broken. The team wants to bypass the whole pipeline.
 
-**Câu hỏi:** cần giữ những điều kiện nào và ghi lại điều gì?
+**Question:** Which conditions must remain, and what should be recorded?
 
-**Gợi ý:** giữ build, unit test trọng yếu, kiểm tra bảo mật phù hợp và review của người có thẩm quyền; ghi gate nào chưa chạy, lý do, phạm vi bypass, biện pháp canary/monitor/rollback và thời điểm chạy bù.
+**Hint:** Keep build, critical unit tests, relevant security checks, and authorized review; record which gates did not run, rationale, bypass scope, canary/monitor/rollback measures, and when follow-up checks will run.
 
-## 22. Checklist thiết kế và vận hành quality gate
+## 22. Quality Gate Design and Operations Checklist
 
-- [ ] Mỗi gate gắn với một rủi ro hoặc hợp đồng cần bảo vệ.
-- [ ] Mức rủi ro được đánh giá theo tác động, khả năng xảy ra, phạm vi, bất định và khả năng khôi phục.
-- [ ] Không dùng kích thước diff làm đại diện duy nhất cho rủi ro.
-- [ ] Kiểm tra nhanh, ổn định được đặt ở đường phản hồi ngắn.
-- [ ] Integration, contract, migration, security và performance checks xuất hiện tại mốc phù hợp.
-- [ ] Các job độc lập được tổ chức song song khi có lợi và môi trường đủ cô lập.
-- [ ] Điều kiện chặn và cảnh báo có định nghĩa rõ, có người chịu trách nhiệm.
-- [ ] Coverage, complexity và static analysis được diễn giải theo đúng giới hạn.
-- [ ] Test chọn lọc không âm thầm thay thế mọi regression test rộng.
-- [ ] Test flaky được điều tra; quarantine có owner, lý do và thời hạn.
-- [ ] Retry không che mất kết quả thất bại ban đầu.
-- [ ] Bypass có phê duyệt, phạm vi, thời hạn và bằng chứng bù.
-- [ ] Migration và thay đổi phá tương thích có kế hoạch triển khai/khôi phục.
-- [ ] Pipeline trả lỗi đủ cụ thể để người viết biết cách sửa.
-- [ ] Thời gian queue, setup, execution và report được xem xét.
-- [ ] Gate được đánh giá bằng lỗi phát hiện, lỗi lọt qua, false positive, tốc độ và chi phí.
-- [ ] Thay đổi rule set hoặc công cụ gate được review như một thay đổi kỹ thuật.
-- [ ] Sau rollout có telemetry và điều kiện dừng/rollback phù hợp.
+- [ ] Every gate ties to a risk or contract needing protection.
+- [ ] Risk level is evaluated by impact, likelihood, blast radius, uncertainty, and recoverability.
+- [ ] Diff size is not used as the sole proxy for risk.
+- [ ] Fast, stable checks sit in the short feedback loop.
+- [ ] Integration, contract, migration, security, and performance checks appear at suitable milestones.
+- [ ] Independent jobs are parallelized when beneficial and environments are isolated.
+- [ ] Blocking conditions and warnings are clearly defined with accountable owners.
+- [ ] Coverage, complexity, and static analysis are interpreted within their limits.
+- [ ] Selective tests do not silently replace all broad regression tests.
+- [ ] Flaky tests are investigated; quarantines have owners, rationale, and deadlines.
+- [ ] Retries do not erase initial failure results.
+- [ ] Bypasses have approvals, scope, deadlines, and compensating evidence.
+- [ ] Migrations and breaking changes have deployment/recovery plans.
+- [ ] Pipelines return actionable failures so authors know how to fix them.
+- [ ] Queue, setup, execution, and reporting times are monitored.
+- [ ] Gates are evaluated on caught defects, escaped defects, false positives, speed, and cost.
+- [ ] Gate ruleset or tooling changes are reviewed like engineering changes.
+- [ ] Post-rollout has telemetry and appropriate halt/rollback criteria.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Chọn kiểm tra theo mức rủi ro và tốc độ phản hồi** giúp quality gate bảo vệ phần mềm mà không biến pipeline thành một hàng đợi kiểm tra dài và thiếu trọng tâm.
+**Selecting checks by risk level and feedback speed** enables quality gates to protect software without turning pipelines into long, unfocused queues.
 
-Một thiết kế tốt đặt **build, unit test và các kiểm tra nhanh có tín hiệu cao** ở đường phản hồi ngắn; bổ sung **integration, contract, migration, security và performance checks** theo ranh giới chịu ảnh hưởng; rồi dùng kiểm tra trước phát hành và telemetry production để quản lý rủi ro còn lại. Điều kiện chặn phải có lý do rõ, còn cảnh báo và ngoại lệ phải có người chịu trách nhiệm.
+A strong design puts **builds, unit tests, and high-signal fast checks** in the short feedback path; adds **integration, contract, migration, security, and performance checks** along affected boundaries; and uses pre-release checks and production telemetry to manage remaining risks. Blocking conditions must have clear justification, while warnings and exceptions must have accountable owners.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, quality gate có ích khi nó giúp nhóm phát hiện vấn đề sớm, bảo vệ hợp đồng và đưa ra quyết định phát hành dựa trên bằng chứng. Hãy đánh giá cả **độ sâu kiểm tra, độ tin cậy của tín hiệu, thời gian phản hồi và chi phí vận hành**. Một pipeline nhanh nhưng bỏ sót rủi ro không đáng tin; một pipeline rất sâu nhưng phản hồi quá chậm cũng khó duy trì. Mục tiêu là **đúng kiểm tra, đúng thời điểm, đúng mức rủi ro**.
-
+In **CODE_QUALITY_FUNDAMENTALS**, quality gates add value when they help teams catch problems early, protect contracts, and make evidence-based release decisions. Evaluate **verification depth, signal trustworthiness, feedback latency, and operational cost**. A fast pipeline that misses risks is untrustworthy; a deep pipeline with sluggish feedback is hard to sustain. The goal is **the right checks, at the right time, for the right risk**.

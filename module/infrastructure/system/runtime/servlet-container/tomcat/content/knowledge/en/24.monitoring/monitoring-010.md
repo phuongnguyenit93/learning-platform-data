@@ -1,56 +1,56 @@
-# Cảnh báo theo mức bão hòa và ảnh hưởng người dùng
+# Alerting on Saturation and User Impact
 
-Khi vận hành Apache Tomcat cho ứng dụng web Java, một hệ thống có thể có CPU cao mà người dùng vẫn thao tác bình thường, hoặc CPU thấp nhưng phần lớn request đã timeout vì database không phản hồi. Vì vậy, một chiến lược giám sát tốt không thể chỉ dựa vào quy tắc “CPU trên 80% thì gửi cảnh báo”. Cần phân biệt **mức bão hòa tài nguyên (saturation)** và **ảnh hưởng thực sự tới người dùng (user impact)**, rồi kết nối chúng trong cùng quy trình quan sát và ứng cứu.
+When operating Apache Tomcat for Java web applications, a system can show high CPU while users still transact smoothly, or low CPU while most requests time out because the database is unresponsive. Therefore, a sound monitoring strategy cannot rely on naive rules like “alert whenever CPU exceeds 80%”. You must distinguish **resource saturation** from **actual user impact**, connecting both inside a unified observability and incident-response workflow.
 
-Trong Tomcat, hiện tượng bão hòa có thể xuất hiện ở HTTP Connector/Executor, số kết nối đồng thời, hàng chờ trước Connector, JDBC connection pool, heap/GC, database hoặc một dịch vụ downstream. Ảnh hưởng người dùng thường biểu hiện ở request chậm, tăng lỗi, không thể đăng nhập, không tạo được đơn hàng hoặc một luồng nghiệp vụ quan trọng bị gián đoạn. Hai nhóm tín hiệu này có liên quan nhưng **không thay thế được nhau**.
+In Tomcat, saturation can occur at the HTTP Connector/Executor, concurrent connection limits, pre-Connector queues, JDBC connection pool, heap/GC, database, or downstream services. User impact manifests as slow requests, rising errors, login failures, failed order creation, or disrupted core workflows. These two signal sets are related yet **not interchangeable**.
 
-Bài học hướng dẫn thiết kế SLI/SLO, lựa chọn metric Tomcat/JVM/ứng dụng, thiết lập ngưỡng và cửa sổ quan sát, phân biệt paging với cảnh báo năng lực, dùng PromQL/Alertmanager ở mức minh họa, kiểm tra quy tắc tránh báo động giả và tổ chức runbook điều tra theo bằng chứng. Những ngưỡng số trong ví dụ cần được hiệu chỉnh theo lưu lượng, mức chịu tải, SLO và trách nhiệm trực vận hành thực tế; không phải ngưỡng tối ưu chung cho mọi cụm Tomcat.
+This lesson explains designing SLIs/SLOs, selecting Tomcat/JVM/application metrics, setting thresholds and evaluation windows, distinguishing paging from capacity notices, illustrative PromQL/Alertmanager rules, testing rules to cut false positives, and structuring evidence-driven investigation runbooks. Numeric thresholds in examples must be calibrated to actual traffic, capacity, SLOs, and on-call responsibilities; they are not universal defaults for every Tomcat cluster.
 
-## 1. Hai chiều của một cảnh báo: người dùng và tài nguyên
+## 1. Two dimensions of an alert: users and resources
 
-**User impact** trả lời: *Người dùng có nhận được dịch vụ đúng và đủ nhanh hay không?*
+**User impact** answers: *Are users getting accurate responses fast enough?*
 
-Ví dụ:
+Examples:
 
-- `POST /checkout` trả `500` hoặc `503` tăng cao.
-- Đăng nhập thất bại do ứng dụng hoặc dependency lỗi.
-- p95/p99 latency của endpoint tra cứu tăng vượt mục tiêu.
-- Lệnh thanh toán báo thành công ở HTTP nhưng thực tế không hoàn tất nghiệp vụ.
-- Trình duyệt không thiết lập được WebSocket, hoặc sự kiện SSE tới quá chậm.
-- Một số vùng, ISP hoặc tenant không truy cập được qua public endpoint.
+- `POST /checkout` returns elevated `500` or `503` responses.
+- Logins fail due to application or dependency errors.
+- p95/p99 latency on lookup endpoints breaches targets.
+- Checkout returns HTTP success yet fails to complete the business transaction.
+- Browsers cannot establish WebSockets, or SSE events arrive far too late.
+- Certain regions, ISPs, or tenants cannot reach the public endpoint.
 
-**Saturation** trả lời: *Hệ thống đang gần hay đã vượt giới hạn tài nguyên nào?*
+**Saturation** answers: *Which resource is nearing or exceeding its capacity limit?*
 
-Ví dụ:
+Examples:
 
-- Worker threads thực sự bận sát giới hạn Executor/Connector.
-- Kết nối đang mở gần `maxConnections`, yêu cầu mới bắt đầu chờ hoặc bị từ chối.
-- JDBC pool hết connection khả dụng, nhiều request đứng ở `getConnection()`.
-- CPU liên tục cao, heap thiếu vùng trống và GC pause tăng.
-- Database xuất hiện lock contention, hết connection hoặc I/O quá tải.
-- Proxy/load balancer có backlog, upstream reset và retry storm.
+- Worker threads are genuinely busy near the Executor/Connector limit.
+- Open connections near `maxConnections`, causing new requests to queue or fail.
+- JDBC pool runs out of available connections, leaving threads blocked in `getConnection()`.
+- CPU stays high, heap runs out of room, and GC pauses climb.
+- Database hits lock contention, connection exhaustion, or I/O overload.
+- Proxy/load balancer develops backlogs, upstream resets, and retry storms.
 
-### 1.1. Ma trận quyết định
+### 1.1. Decision matrix
 
-| User impact | Saturation | Ý nghĩa | Phản ứng thường phù hợp |
+| User impact | Saturation | Meaning | Appropriate response |
 |---|---|---|---|
-| Chưa thấy | Thấp | Hoạt động bình thường hoặc chưa có đủ tín hiệu | Theo dõi baseline và chất lượng telemetry |
-| Chưa thấy | Cao | Gần giới hạn; có thể có headroom hoặc workload bình thường | Cảnh báo sớm/đánh giá capacity, không tự động page |
-| Có | Cao | Có khả năng nghẽn tài nguyên ảnh hưởng dịch vụ | Page theo SLO, dùng saturation để xác định nút thắt |
-| Có | Thấp | Lỗi phần mềm, downstream, DNS, TLS, auth hoặc metric đo sai | Page theo impact; **không** bỏ qua vì CPU/threads thấp |
+| None observed | Low | Normal operation or insufficient signals | Monitor baselines and telemetry quality |
+| None observed | High | Nearing limit; headroom may suffice or load is normal | Early capacity warning/review; do not auto-page |
+| Yes | High | Resource bottleneck likely harming service | Page on SLO; use saturation to pinpoint bottleneck |
+| Yes | Low | Software bug, downstream failure, DNS, TLS, auth, or bad metric | Page on impact; **never** ignore because CPU/threads look low |
 
-**Nguyên tắc vận hành:** ưu tiên đánh thức người trực vì triệu chứng người dùng hoặc nguy cơ mất SLO đã được chứng minh. Tín hiệu tài nguyên là chỉ dẫn *vì sao* hệ thống có thể hỏng, hoặc là cảnh báo sớm khi có hành động phòng ngừa rõ ràng.
+**Operational principle:** wake on-call primarily for proven user symptoms or imminent SLO loss. Resource signals explain *why* the system may fail, or serve as early capacity warnings with clear preventive actions.
 
-## 2. Đường đi của request và những nơi có thể nghẽn
+## 2. Request path and potential choke points
 
-Một request HTTPS thường đi qua nhiều tài nguyên trước khi người dùng nhận response:
+An HTTPS request typically traverses multiple resources before reaching the user:
 
 ~~~mermaid
 flowchart LR
     U[Browser / mobile client] --> P[CDN / load balancer / proxy]
     P --> C[Tomcat Connector]
     C --> E[Executor / Servlet worker]
-    E --> A[Ứng dụng / WAR]
+    E --> A[Application / WAR]
     A --> D[JNDI JDBC pool]
     D --> DB[(Database)]
     A --> X[HTTP downstream]
@@ -61,178 +61,178 @@ flowchart LR
     DB --> M4[Database latency]
 ~~~
 
-Khi `POST /orders` mất 10 giây, nguyên nhân có thể là:
+When `POST /orders` takes 10 seconds, causes can include:
 
-1. Proxy không kết nối tới backend, nên Tomcat **không nhìn thấy request**.
-2. Tomcat nhận connection nhưng worker bị chiếm bởi thao tác khác.
-3. Worker vào Servlet và bị chặn khi mượn JDBC connection.
-4. JDBC connection đã mượn, nhưng SQL chờ lock hoặc database quá tải.
-5. Ứng dụng chờ một HTTP service khác, trong khi database vẫn khỏe.
-6. Ứng dụng xử lý thành công nhưng response bị lỗi ở proxy hoặc client mất kết nối.
+1. The proxy cannot reach the backend, so Tomcat **never sees the request**.
+2. Tomcat accepts the connection yet workers are tied up elsewhere.
+3. A worker enters the Servlet and blocks borrowing a JDBC connection.
+4. A JDBC connection is acquired, yet SQL stalls on locks or an overloaded database.
+5. The app waits on another HTTP service while the database stays healthy.
+6. The app finishes successfully yet the response fails at the proxy or the client disconnects.
 
-Nếu chỉ monitor `currentThreadsBusy`, không thể phân biệt đầy đủ những trường hợp trên. Cần lấy **SLI tại điểm nhìn người dùng**, kết hợp metric ở mỗi hop, và dùng trace/log để chứng minh quan hệ.
+Monitoring `currentThreadsBusy` alone cannot distinguish all these cases. Capture **user-facing SLIs**, instrument each hop, and prove causality with traces and logs.
 
-### 2.1. Đo từ hai phía
+### 2.1. Measuring from both sides
 
-- **Từ ngoài vào (black-box):** HTTPS probe, synthetic login/checkout, tỷ lệ HTTP response thực tế và latency tại edge. Phát hiện lỗi DNS, TLS, LB, route và Tomcat.
-- **Từ bên trong (white-box):** JMX, JVM, application timers, JDBC pool, dependency latency. Giúp xác định nút thắt và dự đoán saturation.
-- **Từ người dùng thật (RUM):** web/mobile timing, JavaScript errors, trải nghiệm theo vùng/thiết bị khi có yêu cầu và cơ chế bảo vệ dữ liệu phù hợp.
+- **From outside in (black-box):** HTTPS probes, synthetic logins/checkouts, real HTTP response rates, and edge latency. Catches DNS, TLS, LB, routing, and Tomcat failures.
+- **From inside out (white-box):** JMX, JVM, app timers, JDBC pools, dependency latency. Pinpoints bottlenecks and predicts saturation.
+- **From real users (RUM):** web/mobile timings, JS errors, regional/device UX where required and privacy-protected.
 
-Không nên cho liveness probe của Tomcat đại diện cho “người dùng mua hàng được”. Liveness trả lời tiến trình có còn hoạt động, còn giao dịch nghiệp vụ có thể thất bại ở bất kỳ thành phần nào.
+Never let Tomcat's liveness probe stand in for “users can purchase successfully”. Liveness answers whether the process runs, whereas business transactions can fail at any component.
 
-## 3. Golden signals và SLI cho ứng dụng Tomcat
+## 3. Golden signals and SLIs for Tomcat applications
 
-Bốn tín hiệu phổ biến để đánh giá một dịch vụ là **traffic, errors, latency, saturation**.
+Four common signals evaluate service health: **traffic, errors, latency, saturation**.
 
-| Golden signal | Câu hỏi | Ví dụ metric | Lưu ý khi dùng |
+| Golden signal | Question | Example metrics | Caveats |
 |---|---|---|---|
-| Traffic | Dịch vụ nhận bao nhiêu yêu cầu/công việc? | Requests/s, login attempts/s, orders/min | Traffic thấp bất thường có thể là lỗi routing, không phải “khỏe” |
-| Errors | Bao nhiêu yêu cầu không đạt kỳ vọng? | HTTP 5xx, timeout, checkout failure | Không phải mọi 4xx là lỗi hệ thống, cũng không phải mọi 200 là thành công |
-| Latency | Người dùng chờ bao lâu? | p50/p95/p99, SLI tỷ lệ request dưới ngưỡng | Phân tách fast error với slow success; đừng chỉ dùng average |
-| Saturation | Thành phần nào đang hết năng lực xử lý? | Busy threads/max, DB pool active/max, CPU, heap/GC | Utilization cao không tự chứng minh user impact |
+| Traffic | How much work is the service receiving? | Requests/s, login attempts/s, orders/min | Unusually low traffic may be a routing outage, not “healthy” |
+| Errors | How many requests miss expectations? | HTTP 5xx, timeouts, checkout failures | Not every 4xx is a server failure; not every 200 is a success |
+| Latency | How long do users wait? | p50/p95/p99, fraction under threshold | Separate fast errors from slow successes; never rely solely on mean |
+| Saturation | Which component is running out of capacity? | Busy/max threads, DB pool active/max, CPU, heap/GC | High utilization alone does not prove user impact |
 
-### 3.1. Lựa chọn đúng “request tốt”
+### 3.1. Defining “good requests” properly
 
-Giả sử dịch vụ `orders` có SLO cho endpoint checkout. Một request tốt có thể được định nghĩa là **được ứng dụng nhận và hoàn tất thành công trong 2 giây**, không vi phạm điều kiện nghiệp vụ. Một request lỗi gồm:
+Suppose `orders` has a checkout SLO. A good request may be defined as **accepted by the app and completing successfully within 2 seconds**, meeting business constraints. Bad requests include:
 
-- HTTP `5xx` do server hoặc dependency gây ra.
-- Deadline/timeout khiến người dùng không nhận được kết quả hợp lệ.
-- Response HTTP `200` nhưng payload nghiệp vụ báo lỗi server-side.
-- Request bị từ chối vì saturation (ví dụ `503` hoặc `429` theo chính sách), **nếu trải nghiệm đó thuộc phạm vi bad events của SLO**.
+- HTTP `5xx` from the server or dependencies.
+- Deadlines/timeouts leaving users without valid results.
+- HTTP `200` responses whose business payload reports a server-side failure.
+- Saturation rejections (e.g., `503` or `429` per policy) **when those experiences belong to SLO bad events**.
 
-Nên **phân loại 4xx có chủ đích**. `401` do nhập sai mật khẩu và `404` do client gọi URL không tồn tại thường không được tính là availability failure của service. Nhưng `429` do hệ thống quá tải với user hợp lệ, hoặc `403` xảy ra hàng loạt vì lỗi phân quyền sau release, có thể cần tính là ảnh hưởng người dùng. Quy tắc SLI phải công khai, nhất quán giữa đội vận hành và product.
+**Classify 4xx intentionally.** `401` from bad passwords and `404` from invalid client URLs usually do not count as service availability failures. Conversely, `429` hitting legitimate users under overload, or mass `403`s from a post-release permission bug, may need to count as user impact. Keep SLI rules explicit and shared between engineering and product.
 
-### 3.2. Phạm vi SLI
+### 3.2. SLI scope
 
-Nên đo các luồng đủ quan trọng và có người chịu trách nhiệm:
+Cover critical, owned journeys:
 
-- `POST /orders/checkout`: tỷ lệ tạo đơn thành công và latency.
-- `POST /login`: xác thực hợp lệ hoàn tất, không nhầm invalid credentials với outage.
-- `GET /catalog`: latency và 5xx cho truy cập thường xuyên.
-- WebSocket connect: handshake `101` và thiết lập kết nối thành công; trải nghiệm realtime sau handshake cần metric riêng.
-- SSE/long polling: độ trễ gửi/nhận sự kiện và reconnect, không chỉ một HTTP status.
+- `POST /orders/checkout`: completion rate and latency.
+- `POST /login`: valid auth completion, without confusing bad passwords with outages.
+- `GET /catalog`: latency and 5xx on high-traffic browsing.
+- WebSocket connect: `101` handshake success; post-handshake real-time UX needs separate metrics.
+- SSE/long polling: event delivery latency and reconnects, not just HTTP status.
 
-Dùng **route template** như `/orders/{id}` thay vì raw path `/orders/8472901` để tránh cardinality cao. Đừng dùng request ID, user ID, session ID hay email làm label cho metric.
+Use **route templates** like `/orders/{id}` rather than raw paths `/orders/8472901` to prevent high cardinality. Never put request IDs, user IDs, session IDs, or emails into metric labels.
 
-## 4. SLI, SLO và error budget
+## 4. SLI, SLO, and error budget
 
-**SLI (Service Level Indicator)** là chỉ số đo trải nghiệm, ví dụ tỷ lệ request tốt. **SLO (Service Level Objective)** là mục tiêu của SLI trên một cửa sổ thời gian; **error budget** là phần không đáp ứng mục tiêu được phép theo SLO.
+An **SLI (Service Level Indicator)** measures user experience, such as the good-request ratio. An **SLO (Service Level Objective)** sets the SLI target over a time window; the **error budget** is the allowed margin of unreliability under that SLO.
 
-Với một availability SLO tính theo request:
+For a request-based availability SLO:
 
 \[
-\mathrm{SLI}_{\text{good}} = \frac{\text{số request tốt}}{\text{tổng request đủ điều kiện}}
+\mathrm{SLI}_{\text{good}} = \frac{\text{good requests}}{\text{total eligible requests}}
 \]
 
 \[
 \mathrm{ErrorRatio}=1-\mathrm{SLI}_{\text{good}}
 \]
 
-Ví dụ SLO **99,9% request tốt** trong 30 ngày:
+Example **99.9% good requests** SLO over 30 days:
 
-- Tỷ lệ request lỗi được phép theo mục tiêu: **0,1%**, hay `0.001`.
-- Nếu coi đây là availability dựa trên thời gian và traffic liên tục, phép quy đổi trực quan là `30 × 24 × 60 × 0,001 = 43,2 phút`.
-- **Nhưng nếu SLO thực sự dựa trên số request**, ngân sách là **0,1% số request đủ điều kiện**, không phải bảo đảm đúng 43,2 phút downtime; traffic từng thời điểm có thể khác nhau.
+- Permitted failure ratio under target: **0.1%**, or `0.001`.
+- If expressed intuitively as time-based availability with constant traffic: `30 × 24 × 60 × 0.001 = 43.2 minutes`.
+- **However, for a request-based SLO**, the budget is **0.1% of eligible requests**, not a fixed 43.2-minute downtime allowance, since traffic fluctuates over time.
 
-### 4.1. Burn rate là gì?
+### 4.1. What is burn rate?
 
-**Error-budget burn rate** so sánh tỷ lệ lỗi quan sát được với tỷ lệ lỗi mà SLO cho phép:
+**Error-budget burn rate** compares the observed error ratio to the SLO's allowed error ratio:
 
 \[
 \mathrm{BurnRate} =
 \frac{\mathrm{ErrorRatio}_{\text{observed}}}{1-\mathrm{SLOTarget}}
 \]
 
-Với SLO 99,9%:
+For a 99.9% SLO:
 
-| Error ratio quan sát | Burn rate | Diễn giải |
+| Observed error ratio | Burn rate | Interpretation |
 |---|---|---|
-| 0,1% | 1 | Đang tiêu thụ budget ở tốc độ tương ứng toàn bộ mức cho phép |
-| 0,6% | 6 | Tiêu thụ nhanh gấp 6 lần tốc độ budget cơ sở |
-| 1,44% | 14,4 | Tiêu thụ nhanh gấp 14,4 lần |
-| 5% | 50 | Ảnh hưởng lớn nếu lưu lượng đủ đại diện |
+| 0.1% | 1 | Consuming budget right at the allowed average pace |
+| 0.6% | 6 | Burning 6x faster than baseline budget |
+| 1.44% | 14.4 | Burning 14.4x faster |
+| 5% | 50 | Severe impact if traffic sample is representative |
 
-Một spike 5% trong **1 phút với 10 request** khác với 5% trong **1 giờ với 100.000 request**. Phải kết hợp cửa sổ thời gian, mẫu quan sát và mức ảnh hưởng thực tế, không page theo một phép chia từ vài request.
+A 5% error rate across **1 minute with 10 requests** differs completely from 5% across **1 hour with 100,000 requests**. Combine windows, sample counts, and impact rather than paging off tiny denominators.
 
-### 4.2. Multiple-window, multiple-burn-rate
+### 4.2. Multiple-window, multiple-burn-rate alerting
 
-Một chiến lược thường dùng hai cửa sổ cho cùng một mức burn rate:
+A common pattern pairs two windows for each burn rate:
 
-- **Cửa sổ dài:** hạn chế page vì những spike quá ngắn.
-- **Cửa sổ ngắn:** phát hiện sự cố còn diễn ra, tránh page cho một đợt lỗi đã kết thúc.
+- **Long window:** suppresses pages from fleeting spikes.
+- **Short window:** confirms the issue is actively ongoing so resolved spikes do not page late.
 
-Ví dụ minh họa với 99,9% SLO:
+Illustrative example for a 99.9% SLO:
 
-| Tầng | Hai cửa sổ | Burn rate | Mục tiêu cảnh báo |
+| Tier | Two windows | Burn rate | Alerting goal |
 |---|---|---|---|
-| Fast page | 1 giờ và 5 phút | Trên 14,4 | Ảnh hưởng lớn đang diễn ra, cần phản ứng nhanh |
-| Slow page | 6 giờ và 30 phút | Trên 6 | Ảnh hưởng vừa nhưng kéo dài |
-| Ticket/review | 1–3 ngày và cửa sổ ngắn tương ứng | Thấp hơn | Cải thiện chất lượng/capacity, không đánh thức người trực cho mọi trường hợp |
+| Fast page | 1 hour and 5 minutes | Above 14.4 | Major ongoing impact needing rapid response |
+| Slow page | 6 hours and 30 minutes | Above 6 | Moderate yet persistent impact |
+| Ticket/review | 1–3 days and matching short window | Lower | Quality/capacity work; do not wake on-call |
 
-Ngưỡng và cửa sổ phải được thiết kế từ SLO của chính dịch vụ, traffic thực tế và on-call policy; những giá trị trên chỉ là **mẫu tham khảo**. Với hệ thống ít traffic, cân nhắc tổng số bad events, synthetic probes hoặc SLI dạng time-window thay vì alert dựa trên một request lỗi duy nhất.
+Thresholds and windows must fit your service's actual SLO, traffic volume, and on-call policy; values above are **reference examples**. For low-traffic systems, consider absolute bad-event counts, synthetic probes, or time-window SLIs instead of paging on a single failing request.
 
-## 5. Các metric saturation quan trọng trong Tomcat
+## 5. Key saturation metrics in Tomcat
 
-Tomcat đưa nhiều số liệu qua JMX; tên MBean và tên Prometheus series sau export **phụ thuộc phiên bản, Connector, Executor và JMX exporter mapping**. Cần xác nhận bằng endpoint metrics/JMX của instance đang chạy, không sao chép tên series minh họa như thể chúng luôn có sẵn.
+Tomcat exposes telemetry via JMX; exact MBean names and exported Prometheus series **depend on version, Connector, Executor, and JMX exporter mapping**. Verify against live instance metrics/JMX rather than copying example series names blindly.
 
-### 5.1. Connector và Executor
+### 5.1. Connector and Executor
 
-| Tín hiệu | Ý nghĩa | Khi nào đáng lo | Không được suy ra |
+| Signal | Meaning | When concerning | Do not infer |
 |---|---|---|---|
-| `currentThreadsBusy` | Số worker đang bận xử lý tại ThreadPool/Executor tương ứng | Tăng sát năng lực thực tế và kèm wait/error/latency | Mỗi connection mở giữ một worker |
-| `currentThreadCount` | Số worker hiện có | Tăng tới giới hạn, threads busy cao liên tục | Tổng này bằng `maxThreads` ở mọi cấu hình |
-| `maxThreads` / Executor max | Năng lực thread được cấu hình | Busy ratio kéo dài cao | Có thể chia được cho mọi Connector mà không xét shared Executor |
-| Connections/open sockets | Số kết nối đang mở qua listener theo exporter hỗ trợ | Gần giới hạn và xuất hiện đợi/chấp nhận chậm | Bằng số request đang xử lý |
-| `maxConnections` | Giới hạn connections tại Connector theo cấu hình | Kết hợp occupancy và accept behavior | `acceptCount` là số request đang queue thực tế |
-| `requestCount`/`errorCount` | Bộ đếm request/error trong GlobalRequestProcessor tùy Connector | Tốc độ lỗi tăng, phải xét reset và ý nghĩa metric | Bằng số request “xấu” của SLO ứng dụng |
-| `processingTime`/latency | Chỉ số xử lý ở Connector/Exporter | Tăng cùng tải thực tế | Bằng latency end-to-end của browser |
+| `currentThreadsBusy` | Active workers executing in that ThreadPool/Executor | Approaches effective capacity alongside waits/errors/latency | Every open connection holds a worker |
+| `currentThreadCount` | Existing workers in pool | Hits ceiling with sustained busy threads | Always equals `maxThreads` in every config |
+| `maxThreads` / Executor max | Configured thread capacity | Sustained high busy ratio | Safely divisible for every Connector without checking shared Executors |
+| Connections/open sockets | Open connections on listener if exported | Approaches cap alongside accept delays/rejections | Equals active in-flight requests |
+| `maxConnections` | Configured Connector connection limit | Evaluated with occupancy and accept behavior | `acceptCount` shows current queued requests |
+| `requestCount`/`errorCount` | Request/error counters in `GlobalRequestProcessor` per Connector | Rising error rate; watch resets and semantics | Equals application SLO “bad requests” |
+| `processingTime`/latency | Connector/exporter processing duration | Rises alongside real load | Equals browser end-to-end latency |
 
-**Đặc biệt:** nếu nhiều Connector cùng sử dụng một shared Executor, lấy số busy/max từ đúng Executor tương ứng. Metric từ Connector không thể được cộng/tổng hợp tùy ý để tính một tỷ lệ bận tổng cluster. Với NIO, socket idle có thể không giữ worker thread nhưng vẫn tiêu thụ connection/file descriptor và memory.
+**Specifically:** when multiple Connectors share one Executor, read busy/max from that Executor. Connector metrics cannot simply be summed blindly to form a cluster busy ratio. With NIO, idle sockets do not hold worker threads yet still consume connections, FDs, and memory.
 
-### 5.2. `acceptCount` không phải queue depth metric
+### 5.2. `acceptCount` is not a queue depth metric
 
-`acceptCount` là một **tham số cấu hình giới hạn backlog/accept behavior** ở tầng socket/Connector, chịu ảnh hưởng của hệ điều hành và implementation. Nó không phải đồng hồ cho biết “hiện tại có 50 request đang chờ”. Nếu nghi backlog:
+`acceptCount` is a **configuration limit governing socket/Connector listen backlog**, shaped by the OS and implementation. It is not a gauge saying “50 requests are queued right now”. If suspecting backlog saturation:
 
-- Đo connection attempts và lỗi `connect timeout`/reset.
-- Kiểm tra dropped connections và SYN/accept queue từ metric OS/proxy thích hợp.
-- Đối chiếu `maxConnections`, worker busy, upstream connect time và `502/503/504`.
-- Xác minh cấu hình Connector và khả năng của listener theo đúng Tomcat/JDK/OS.
+- Measure connection attempts and `connect timeout`/reset errors.
+- Inspect dropped connections and SYN/accept queues via OS/proxy metrics.
+- Correlate `maxConnections`, busy workers, upstream connect times, and `502/503/504`.
+- Confirm Connector configuration and listener behavior for your exact Tomcat/JDK/OS.
 
-Không dựng alert `queue_utilization = acceptCount/maxConnections`; hai cấu hình đó không đại diện số lượng đang sử dụng.
+Never build an alert `queue_utilization = acceptCount/maxConnections`; neither config attribute measures live queue occupancy.
 
-### 5.3. JVM: CPU, heap và GC
+### 5.3. JVM: CPU, heap, and GC
 
-| Chỉ số | Tín hiệu | Diễn giải đúng |
+| Metric | Signal | Proper interpretation |
 |---|---|---|
-| JVM process CPU | Số CPU-time tiến trình sử dụng | So với **CPU quota/core có sẵn**, xét container throttling |
-| Heap used/max | Mức chiếm dụng heap | Tăng cao chưa phải OOM; cần xem sau GC và tốc độ allocation |
-| GC pause p95/p99 / GC time | Thời gian ứng dụng có thể bị gián đoạn | Pause dài ảnh hưởng tail latency |
-| Old-gen occupancy sau full/major GC | Khả năng thu hồi bộ nhớ | Tăng liên tục có thể gợi ý leak/pressure |
-| Threads, blocked/waiting states | Hoạt động của JVM threads | Cần thread dump có kiểm soát để phân biệt lock và I/O |
-| Container memory usage / OOM kills | Cận giới hạn hệ thống | Heap thấp vẫn có thể OOM do native/direct memory, metaspace, threads |
+| JVM process CPU | CPU-time consumed by process | Compare against **available CPU quota/cores**, factoring in throttling |
+| Heap used/max | Heap occupancy | High usage is not OOM; inspect post-GC floor and allocation rate |
+| GC pause p95/p99 / GC time | Application stall duration | Long pauses inflate tail latency |
+| Post-full/major-GC old-gen | Memory reclaimability | Steady growth suggests leaks or pressure |
+| Threads, blocked/waiting states | JVM thread behavior | Pair with controlled thread dumps to separate locks from I/O |
+| Container memory / OOM kills | System ceiling | Low heap can still OOM via native/direct memory, metaspace, or threads |
 
-**Heap 85% không tự nghĩa là khẩn cấp.** JVM có thể sử dụng heap đáng kể trước khi GC rồi giảm. Ngược lại, CPU thấp cùng GC pause/lock contention hoặc database timeout vẫn có thể tạo user impact nghiêm trọng. Cần kết hợp metric thay vì chỉ một ngưỡng tĩnh.
+**85% heap is not automatically urgent.** The JVM regularly fills heap before GC reclaims it. Conversely, low CPU alongside GC pauses/locks or DB timeouts can still break UX severely. Combine signals instead of trusting one static ceiling.
 
-### 5.4. JDBC pool và dependency
+### 5.4. JDBC pool and dependencies
 
-Các ứng dụng Tomcat dùng JNDI `DataSource` có thể dùng DBCP 2 hoặc Tomcat JDBC Pool. Các metric thiết yếu:
+Tomcat JNDI `DataSource`s often use DBCP 2 or Tomcat JDBC Pool. Essential metrics:
 
-- Active connections / pool limit (`maxTotal` với DBCP 2, `maxActive` với Tomcat JDBC Pool).
-- Idle connections, threads waiting for connection.
-- `getConnection()` acquisition latency và timeout rate.
+- Active connections / pool ceiling (`maxTotal` in DBCP 2, `maxActive` in Tomcat JDBC Pool).
+- Idle connections, threads waiting for a connection.
+- `getConnection()` acquisition latency and timeout rate.
 - Connection creation/validation failures.
-- Database query/transaction latency, lock waits và `max_connections` budget toàn cụm.
-- HTTP downstream call latency, timeout, circuit-breaker opens và retry rate.
+- Database query/transaction latency, lock waits, and cluster-wide `max_connections` budget.
+- Outbound HTTP latency, timeouts, circuit-breaker opens, and retries.
 
-**Đừng tăng pool chỉ vì active đạt max.** Nếu connection được giữ qua một HTTP call chậm, tăng pool chỉ cho nhiều request hơn cùng chờ dependency; có thể khiến database quá tải và làm tình hình xấu hơn.
+**Never increase pool size solely because active hits max.** If connections are held across slow HTTP calls, larger pools simply let more requests wait on dependencies, overloading the database and worsening the outage.
 
-### 5.5. Session và WebSocket
+### 5.5. Sessions and WebSockets
 
-Số active sessions từ Tomcat Manager **không phải** số request in-flight. Nhiều sessions có thể idle; một session có thể gửi nhiều request đồng thời. Với WebSocket/SSE, theo dõi số connections còn mở, handshake failures, heartbeat, outbound queue, reconnect và message latency riêng; `currentThreadsBusy` thấp không chứng minh hệ thống còn nhiều socket/memory capacity.
+`activeSessions` from Tomcat Manager is **not** in-flight requests. Most sessions sit idle; one session can issue concurrent requests. For WebSocket/SSE, monitor open connections, handshake failures, heartbeats, outbound queues, reconnects, and message latency separately; low `currentThreadsBusy` does not prove ample socket/memory headroom.
 
-## 6. Tính tỷ lệ saturation và headroom có ý nghĩa
+## 6. Computing meaningful saturation ratios and headroom
 
-Một metric utilization đơn giản:
+A basic utilization metric:
 
 \[
 \mathrm{BusyThreadRatio} =
@@ -240,15 +240,15 @@ Một metric utilization đơn giản:
 {\mathrm{configuredEffectiveMaxThreads}}
 \]
 
-Ví dụ instance Tomcat có Executor tối đa 200 threads, đang bận 170:
+For instance, a Tomcat Executor capped at 200 threads with 170 busy:
 
 \[
 170/200 = 85\%
 \]
 
-Tỷ lệ này giúp hiểu mức dùng capacity tại thời điểm đo, nhưng **không bảo đảm 15% threads còn trống đủ cho một burst**. Trong cùng khoảng thời gian, latency có thể tăng do database chậm, request giữ thread lâu hơn và hệ thống nhanh chóng đạt 100%.
+This ratio shows capacity usage at sample time, yet **does not guarantee the remaining 15% can absorb a burst**. Meanwhile, a slowing database can make requests hold threads longer and drive usage to 100% rapidly.
 
-Với JDBC pool:
+For the JDBC pool:
 
 \[
 \mathrm{DBPoolUtilization} =
@@ -256,104 +256,104 @@ Với JDBC pool:
 {\mathrm{ConfiguredMaxConnections}}
 \]
 
-Ví dụ 28/32 = 87,5%. Cần nhìn thêm số waiters và acquire p99. Pool 90% active nhưng `getConnection()` vẫn nhanh và DB khỏe có thể phù hợp với traffic ngắn; pool 60% mà acquire timeout nhiều có thể là lỗi driver/network/validation hoặc metric sai.
+For example, `28/32 = 87.5%`. Always inspect waiter counts and acquire p99 alongside it. A 90% active pool with fast `getConnection()` and a healthy DB can suit short-lived traffic, while a 60% pool suffering frequent acquire timeouts points to driver/network/validation bugs or wrong metrics.
 
 ### 6.1. High utilization ≠ high saturation
 
-**Utilization** là mức tài nguyên đang dùng; **saturation** còn hàm ý tài nguyên phải xếp hàng, bị chặn hoặc sắp hết khả năng phục vụ. Vì thế, khi điều tra:
+**Utilization** measures how busy a resource is; **saturation** implies queuing, blocking, or impending exhaustion. When investigating:
 
-- Threads bận cao + tăng HTTP queue/latency → bằng chứng saturation mạnh hơn busy ratio đơn độc.
-- Active DB pool cao + waiters tăng + borrow timeout → nguy cơ mất dịch vụ rõ.
-- CPU cao + throttling + p99 tăng → cần điều tra capacity hoặc workload.
-- CPU cao mà latency/errors ổn, không có queue và có dự phòng autoscale → thường nên đánh giá capacity thay vì page ngay.
+- High busy threads + rising HTTP queues/latency → far stronger saturation proof than busy ratio alone.
+- High active DB pool + rising waiters + borrow timeouts → clear outage risk.
+- High CPU + throttling + rising p99 → investigate capacity or workload.
+- High CPU with flat latency/errors, zero queues, and autoscale headroom → review capacity rather than paging immediately.
 
-### 6.2. Ngưỡng phải dựa vào baseline và tải thử
+### 6.2. Ground thresholds in baselines and load tests
 
-Ví dụ một hệ thống phục vụ traffic burst ngắn thường có busy ratio 90% trong vài giây mà không ảnh hưởng người dùng. Một hệ thống khác đạt 70% trong 10 phút đã làm p99 tăng vì phần request còn lại đồng thời chờ một DB pool nhỏ.
+A service handling brief traffic bursts might hit 90% busy threads for seconds with zero user impact. Another service hitting 70% for 10 minutes already suffers p99 spikes because remaining threads pile onto a tiny DB pool.
 
-Hãy dùng:
+Use:
 
-1. Đồ thị normal day, peak day, release và sự kiện traffic lớn.
-2. Load test đo throughput, p95/p99, 5xx, queue và điểm throughput không tăng thêm.
-3. Capacity headroom theo một node thất bại (N-1) nếu yêu cầu high availability.
-4. Autoscaling latency/cooldown, readiness và startup duration thực tế.
-5. Giới hạn của database, OS file descriptors, proxy và downstream.
+1. Charts from normal days, peak days, releases, and major traffic events.
+2. Load tests measuring throughput, p95/p99, 5xx, queues, and throughput saturation points.
+3. Capacity headroom assuming one failed node (`N-1`) where HA applies.
+4. Realistic autoscaling latency/cooldowns, readiness, and startup durations.
+5. Limits on databases, OS file descriptors, proxies, and downstream systems.
 
-Ngưỡng saturation là một **dấu hiệu có ngữ cảnh** chứ không phải chân lý áp dụng cho mọi môi trường.
+Saturation thresholds are **contextual clues**, not universal constants.
 
-## 7. Thiết kế cảnh báo theo mức độ ưu tiên
+## 7. Prioritizing alerts by severity
 
-Nên chia các alert thành hai nhóm chính: **triệu chứng (symptom)** và **nguyên nhân/áp lực tài nguyên (cause/capacity)**.
+Split alerts into two primary groups: **symptoms** and **causes/resource pressure**.
 
-| Alert | Điều kiện minh họa | Độ ưu tiên tham khảo | Hành động |
+| Alert | Illustrative condition | Reference priority | Action |
 |---|---|---|---|
-| SLO error-budget burn rate cao | Fast/slow burn với đủ traffic | **Page** | Triage user impact, rollback/cô lập/giảm tải |
-| Synthetic checkout/login liên tục thất bại | Nhiều probe/vùng/cửa sổ xác nhận | **Page** khi luồng trọng yếu hỏng | Kiểm tra toàn tuyến edge→app→dependency |
-| End-to-end latency SLI xấu kéo dài | Tỷ lệ request vượt deadline cao | **Page** nếu vi phạm SLO lớn | Kiểm tra queue, threads, DB, GC, downstream |
-| Một Tomcat instance busy ratio cao | >85–90% trong 10 phút, chưa user impact | Ticket/notification | Dự báo capacity, xem autoscale/traffic |
-| JDBC pool waiters + borrow timeout | Waiters và timeout tăng, users bị ảnh hưởng | Page theo impact; alert chẩn đoán | Kiểm tra leaks, SQL, pool size và DB |
-| JVM memory/GC pressure kéo dài | Old-gen/GC pause tăng cùng latency | Warning/page tùy ảnh hưởng | Heap, allocation, GC, OOM risk |
-| Một backend không scrape được | `up=0` hoặc exporter mất | Warning hay page tùy số replicas/availability | Phân biệt process down với telemetry down |
-| HTTP request rate giảm gần 0 bất thường | Historical baseline/synthetic probes xác nhận | Page nếu public service mất traffic | Kiểm tra DNS/LB/ingress/collector |
-| SSO/login error tăng riêng | Tỷ lệ xác thực bất thường theo flow | Page nếu user không đăng nhập được | Kiểm tra Realm/IdP/cookie/TLS |
+| High SLO error-budget burn rate | Fast/slow burn with sufficient traffic | **Page** | Triage user impact, roll back/isolate/shed load |
+| Persistent synthetic checkout/login failure | Multiple probes/regions/confirmation windows | **Page** when core flows break | Check full path edge→app→dependency |
+| Sustained poor end-to-end latency SLI | High share of requests missing deadline | **Page** on major SLO breach | Inspect queues, threads, DB, GC, downstream |
+| Single Tomcat instance busy ratio high | >85–90% for 10 minutes, zero user impact | Ticket/notification | Forecast capacity, check autoscale/traffic |
+| JDBC pool waiters + borrow timeouts | Rising waiters/timeouts impacting users | Page on impact; diagnostic alert | Check leaks, SQL, pool size, and DB |
+| Sustained JVM memory/GC pressure | Old-gen/GC pauses rising with latency | Warning/page based on impact | Heap, allocations, GC, OOM risk |
+| Backend unscrapable | `up=0` or lost exporter | Warning or page based on replicas/availability | Separate process down from telemetry down |
+| HTTP request rate drops near 0 abnormally | Confirmed by historical baseline/synthetic probes | Page if public service lost traffic | Check DNS/LB/ingress/collector |
+| Isolated SSO/login error spike | Abnormal auth failure rate per flow | Page if users cannot sign in | Check Realm/IdP/cookies/TLS |
 
-Ngưỡng `>85–90%` chỉ là ví dụ để minh họa alert về headroom. Độ ưu tiên nên dựa trên **hệ quả và hành động**: cảnh báo nào không thể hành động vào ban đêm và không làm mất user-facing SLO thì thường không nên đánh thức người trực.
+`>85–90%` is merely an example headroom warning. Base priority on **consequences and actionability**: if an alert triggers no nighttime action and threatens no user-facing SLO, it should not wake on-call.
 
-### 7.1. Page, ticket và dashboard
+### 7.1. Pages, tickets, and dashboards
 
-- **Page:** có ảnh hưởng người dùng hiện tại hoặc sắp mất SLO nhanh, người trực có hành động khẩn cấp rõ.
-- **Ticket:** rủi ro capacity, xu hướng xấu hoặc công việc cải thiện không cần đánh thức ngay.
-- **Dashboard:** các metric hữu ích cho điều tra nhưng chưa đủ bằng chứng để tự gửi alert.
+- **Page:** active user impact or rapid SLO burn requiring immediate intervention.
+- **Ticket:** capacity risk, negative trends, or improvements not needing overnight wakeups.
+- **Dashboard:** diagnostic metrics valuable for investigation yet insufficient to alert directly.
 
-Đừng tạo một page cho mọi chỉ số cao. Khi DB chết, hàng chục alert “Tomcat busy”, “DB pool empty”, “error rate high” cùng page sẽ làm chậm ứng cứu. Dùng grouping/inhibition/suppression hợp lý để một sự cố có **một tập cảnh báo có ngữ cảnh**.
+Never page on every high metric simultaneously. During a DB outage, firing dozens of “Tomcat busy”, “DB pool empty”, and “error rate high” pages slows response. Use grouping/inhibition/suppression so one incident yields **one contextual alert group**.
 
-### 7.2. Thời gian chờ `for` và cửa sổ đánh giá
+### 7.2. `for` duration vs. evaluation windows
 
-Một biểu thức `for: 5m` yêu cầu điều kiện duy trì trong thời gian tương ứng của hệ thống alerting; nó **không** đồng nghĩa PromQL đang đo một cửa sổ 5 phút. Có thể kết hợp:
+A `for: 5m` clause requires the condition to stay true for 5 minutes in the alerting engine; it **does not** mean PromQL measures a 5-minute rate window. Combine both intentionally:
 
-- `rate(metric[5m])`: ước lượng biến động trong 5 phút dữ liệu.
-- `for: 5m`: điều kiện so sánh còn đúng trong ít nhất khoảng đó.
+- `rate(metric[5m])`: estimates rate across 5 minutes of samples.
+- `for: 5m`: requires the comparison to remain true for at least 5 minutes.
 
-Một alert dùng cả hai thường chậm hơn 5 phút từ sự kiện ban đầu tới lúc kích hoạt; cần tính tổng độ trễ dự kiến với scrape interval, evaluation interval, ingestion latency và thời gian phản ứng mong muốn.
+Alerts combining both fire more than 5 minutes after initial onset; budget total latency including scrape interval, evaluation interval, ingestion lag, and response SLA.
 
-## 8. Instrumentation: đặt contract metric trước khi viết PromQL
+## 8. Instrumentation: define the metric contract before writing PromQL
 
-Các metric bên dưới là **schema minh họa do ứng dụng/exporter phát hành**, không phải tên metric mặc định chắc chắn có trong Tomcat:
+Metrics below are an **illustrative app/exporter schema**, not built-in metric names guaranteed in Tomcat:
 
-| Metric minh họa | Loại | Labels khuyến nghị | Ý nghĩa |
+| Illustrative metric | Type | Recommended labels | Meaning |
 |---|---|---|---|
-| `app_http_requests_total` | Counter | service, route, method, status_class, outcome | Tổng request đủ điều kiện SLI |
-| `app_http_request_duration_seconds_bucket` | Histogram | service, route, method, le | Thời gian server-side HTTP |
-| `tomcat_worker_busy_threads` | Gauge | instance, connector/executor | Worker đang bận |
-| `tomcat_worker_max_threads` | Gauge | instance, connector/executor | Giới hạn effective threads |
-| `tomcat_connections_open` | Gauge | instance, connector | Socket đang mở, nếu exporter cung cấp |
-| `jdbc_pool_active_connections` | Gauge | service, instance, pool | Connection đang mượn |
-| `jdbc_pool_max_connections` | Gauge | service, instance, pool | Giới hạn của pool |
-| `jdbc_pool_waiting_threads` | Gauge | service, instance, pool | Threads chờ connection |
-| `jdbc_pool_borrow_timeouts_total` | Counter | service, instance, pool | Số timeout khi mượn connection |
-| `jvm_gc_pause_seconds_bucket` | Histogram | service, instance, le | GC pause theo instrumentation |
-| `synthetic_journey_success` | Gauge | journey, region | Kết quả kiểm tra end-to-end |
+| `app_http_requests_total` | Counter | `service`, `route`, `method`, `status_class`, `outcome` | Total SLI-eligible requests |
+| `app_http_request_duration_seconds_bucket` | Histogram | `service`, `route`, `method`, `le` | Server-side HTTP duration |
+| `tomcat_worker_busy_threads` | Gauge | `instance`, `connector`/`executor` | Busy workers |
+| `tomcat_worker_max_threads` | Gauge | `instance`, `connector`/`executor` | Effective thread limit |
+| `tomcat_connections_open` | Gauge | `instance`, `connector` | Open sockets, if exported |
+| `jdbc_pool_active_connections` | Gauge | `service`, `instance`, `pool` | Borrowed connections |
+| `jdbc_pool_max_connections` | Gauge | `service`, `instance`, `pool` | Pool ceiling |
+| `jdbc_pool_waiting_threads` | Gauge | `service`, `instance`, `pool` | Threads waiting for connection |
+| `jdbc_pool_borrow_timeouts_total` | Counter | `service`, `instance`, `pool` | Connection borrow timeouts |
+| `jvm_gc_pause_seconds_bucket` | Histogram | `service`, `instance`, `le` | GC pauses per instrumentation |
+| `synthetic_journey_success` | Gauge | `journey`, `region` | End-to-end synthetic check outcome |
 
-Trong production, nên chọn hoặc đặt tên metrics theo chuẩn của stack đang dùng (Micrometer, OpenTelemetry Collector, JMX exporter, Prometheus instrumentation). **Xác minh tên, type, đơn vị, nhãn và cách tính series thật** trước khi triển khai rule. Ví dụ một exporter có `tomcat_threads_busy` thay vì `tomcat_worker_busy_threads` là điều bình thường; đổi tên metric trong rule theo mapping thực tế.
+In production, align names with your chosen stack (Micrometer, OpenTelemetry Collector, JMX exporter, Prometheus instrumentation). **Verify actual metric names, types, units, labels, and series math** before deploying rules. For instance, an exporter using `tomcat_threads_busy` instead of `tomcat_worker_busy_threads` is normal—adapt rule names to real mappings.
 
-### 8.1. Counters, gauges và histogram
+### 8.1. Counters, gauges, and histograms
 
-- **Counter** tăng theo số sự kiện; dùng `rate()`/`increase()` để tính theo thời gian, vì counter có thể reset khi Tomcat restart.
-- **Gauge** mô tả giá trị tại thời điểm đo như active connections hoặc busy threads; không dùng `rate()` lên gauge rồi hiểu là utilization.
-- **Histogram** hỗ trợ tỷ lệ dưới ngưỡng (SLI) và ước lượng quantiles từ bucket; classic histogram có label `le`.
-- **Summary quantile** và histogram không thể cộng gộp giống nhau; lựa chọn phải phù hợp mục tiêu phân tích toàn cụm.
+- **Counters** track cumulative events; use `rate()`/`increase()` because counters reset when Tomcat restarts.
+- **Gauges** represent instantaneous levels like active connections or busy threads; never apply `rate()` to a gauge and call it utilization.
+- **Histograms** compute threshold compliance (SLI) and bucket-based quantiles; classic histograms carry an `le` label.
+- **Summary quantiles** cannot be aggregated across instances like histograms; choose what fits cluster-wide analysis.
 
-Không đưa raw URL, request ID, IP client hoặc session ID vào labels. Dùng `route="/orders/{id}"`, `status_class="5xx"` và những nhãn có tập giá trị kiểm soát.
+Never place raw URLs, request IDs, client IPs, or session IDs into labels. Use bounded values like `route="/orders/{id}"` and `status_class="5xx"`.
 
-### 8.2. Đo ở proxy hay application?
+### 8.2. Measuring at the proxy or the application?
 
-SLO từ browser/edge có thể bao gồm proxy queue, network tới Tomcat và lỗi trước Servlet. SLI từ ứng dụng đo business events sau khi request đã vào service. Cả hai có giá trị, nhưng **không được trộn tử và mẫu số từ hai nguồn không tương thích**.
+Browser/edge SLOs capture proxy queues, network hops to Tomcat, and pre-Servlet errors. App SLIs measure business logic once requests enter the service. Both matter, yet **never mix numerators and denominators from mismatched sources**.
 
-Nếu `app_http_requests_total` chỉ ghi các request đã vào Servlet, nó **không** thấy `502` khi Nginx không kết nối được backend. Với availability public, nên có edge metrics hoặc synthetic checks bổ sung, hoặc định nghĩa SLO ứng dụng với phạm vi được giới hạn rõ.
+If `app_http_requests_total` only counts requests reaching the Servlet, it **misses** `502`s when Nginx cannot connect to the backend. For public availability, add edge metrics or synthetic checks, or document an explicitly app-scoped SLO.
 
-## 9. PromQL minh họa: lỗi HTTP và latency
+## 9. Illustrative PromQL: HTTP errors and latency
 
-Giả sử ứng dụng `orders` xuất các counter/histogram đúng như mục trên, một cách tính HTTP 5xx ratio:
+Assuming `orders` emits the counters/histograms defined above, HTTP 5xx ratio:
 
 ~~~promql
 sum(rate(app_http_requests_total{
@@ -366,9 +366,9 @@ clamp_min(
 )
 ~~~
 
-`clamp_min()` tránh chia cho 0 quá gần 0 nhưng **không tự xử lý đầy đủ low traffic hoặc missing series**. Để alert, cần gate theo số request quan sát, kiểm tra lỗ hổng telemetry và xác định những lỗi nghiệp vụ HTTP 200 có cần nằm trong SLI khác hay không.
+`clamp_min()` guards mathematically against division by zero, yet **does not handle low traffic or missing series**. Alert rules should gate on minimum request counts, watch for telemetry gaps, and consider whether HTTP 200 business failures belong in another SLI.
 
-Ví dụ yêu cầu đủ **ít nhất 100 request trong 5 phút** mới áp dụng ngưỡng 5xx ratio 5%:
+Example requiring **at least 100 requests in 5 minutes** before firing a 5% 5xx ratio alert:
 
 ~~~promql
 (
@@ -386,9 +386,9 @@ sum(increase(app_http_requests_total{
 }[5m])) >= 100
 ~~~
 
-Đây là rule **tham khảo**. Với traffic thấp, gate này có thể che mất một endpoint quan trọng bị hỏng. Phải bổ sung synthetic probes hoặc một alert chuyên biệt cho các luồng trọng yếu. Nếu error counter chưa tồn tại ở thời điểm không có lỗi, kiểm tra instrumentation và vector matching để tránh nhầm “no data” với 0% lỗi.
+This is a **reference rule**. At low traffic, the volume gate can mask a critical broken endpoint. Pair with synthetic probes or dedicated alerts on vital routes. If the error counter does not exist until the first error occurs, check instrumentation and vector matching so “no data” is never mistaken for 0% errors.
 
-### 9.1. Latency p95 từ classic histogram
+### 9.1. p95 latency from classic histograms
 
 ~~~promql
 histogram_quantile(
@@ -401,9 +401,9 @@ histogram_quantile(
 )
 ~~~
 
-Kết quả là ước lượng p95 **từ bucket** ở cửa sổ đã chọn, không phải giá trị p95 chính xác của mọi request từng xảy ra. Nó chịu ảnh hưởng độ rộng bucket và lưu lượng mẫu. Với histogram mới theo native format, câu truy vấn và cách aggregation có thể khác; cần đối chiếu hệ Prometheus/exporter đang dùng.
+This estimates p95 **from buckets** over the window, not exact request p95. Accuracy depends on bucket widths and sample counts. Native histograms use different queries and aggregation syntax; consult docs for your Prometheus/exporter version.
 
-Nếu muốn **latency SLI** kiểu “ít nhất 99% checkout request kết thúc dưới 2 giây”, tỷ lệ vượt deadline có thể tính trực tiếp từ histogram buckets:
+For a **latency SLI** like “at least 99% of checkout requests finish under 2 seconds”, compute the fraction exceeding the deadline directly from histogram buckets:
 
 ~~~promql
 (
@@ -424,19 +424,19 @@ clamp_min(
 )
 ~~~
 
-Biểu thức này yêu cầu histogram thực sự có bucket **`le="2"`**, tính theo **giây**, và metric count/bucket có cùng tập nhãn/nguồn. Nếu không có bucket 2 giây, phải cấu hình instrumentation hoặc lựa chọn lại mục tiêu, không tùy tiện nội suy như một kết quả đo trực tiếp. HTTP request kết thúc bằng lỗi nhanh cần được xét chung với availability SLI để không “đạt latency” nhờ trả lỗi ngay lập tức.
+This requires the histogram to actually expose a **`le="2"`** bucket in **seconds**, with matching labels across count and bucket series. Without a 2-second bucket, adjust instrumentation or the target rather than interpolating arbitrarily as a direct metric. Fast-failing errors must also be tracked alongside availability SLIs so instant 500s do not look like “great latency”.
 
-### 9.2. Tách cảnh báo symptom khỏi cause
+### 9.2. Separating symptom alerts from cause alerts
 
-Số liệu ứng dụng lỗi/latency là **symptom**; busy threads, DB waiters và GC là **cause evidence**. Một rule chỉ page nếu error ratio cao **và** worker threads busy >90% có thể bỏ sót outage do database, DNS hoặc TLS khi threads không busy. Vì thế, thiết kế thông thường là:
+Error/latency metrics are **symptoms**; busy threads, DB waiters, and GC are **cause evidence**. A rule paging only when error ratio is high **and** busy threads exceed 90% misses database, DNS, or TLS outages where threads stay idle. Therefore, standard design:
 
-1. Page theo SLO/user impact độc lập.
-2. Đưa saturation metrics và dashboard link vào alert annotations/runbook.
-3. Có cảnh báo saturation riêng với mức độ thấp hơn hoặc page khi đã chứng minh capacity sắp gây impact không thể tránh.
+1. Page independently on SLO/user impact.
+2. Include saturation metrics and dashboard links in alert annotations/runbooks.
+3. Keep separate lower-severity saturation alerts, or page only when capacity exhaustion makes user impact imminent.
 
-## 10. PromQL minh họa: cảnh báo theo burn rate
+## 10. Illustrative PromQL: burn-rate alerting
 
-Giả sử đã có recording rules tính **tỷ lệ bad events** trong những cửa sổ tương ứng, cùng labels `service` và tên series:
+Suppose recording rules already compute **bad-event ratios** across matching windows with a `service` label:
 
 ~~~text
 slo:availability_bad_ratio:5m
@@ -445,7 +445,7 @@ slo:availability_bad_ratio:30m
 slo:availability_bad_ratio:6h
 ~~~
 
-Các series này **không tự tồn tại** trong Tomcat/Prometheus; đội vận hành phải định nghĩa từ cùng SLI numerator/denominator, xử lý traffic thấp và thiếu telemetry. Khi SLO là 99,9%, tỷ lệ budget cơ sở là 0,001.
+These series **do not exist automatically** in Tomcat/Prometheus; operators must define them from consistent SLI numerators/denominators, handling low traffic and missing telemetry. At a 99.9% SLO, the baseline error budget is `0.001`.
 
 ~~~yaml
 groups:
@@ -463,8 +463,8 @@ groups:
           service: orders
           severity: page
         annotations:
-          summary: "Orders đang tiêu thụ error budget rất nhanh"
-          description: "SLO 99.9%, burn rate >14.4 trên 1h và 5m."
+          summary: "Orders is burning error budget rapidly"
+          description: "SLO 99.9%, burn rate >14.4 over 1h and 5m."
           runbook_url: "https://runbooks.example.test/orders/slo"
 
       - alert: OrdersSlowBudgetBurn
@@ -479,24 +479,24 @@ groups:
           service: orders
           severity: page
         annotations:
-          summary: "Orders tiêu thụ error budget kéo dài"
-          description: "SLO 99.9%, burn rate >6 trên 6h và 30m."
+          summary: "Orders is suffering sustained error budget burn"
+          description: "SLO 99.9%, burn rate >6 over 6h and 30m."
           runbook_url: "https://runbooks.example.test/orders/slo"
 ~~~
 
-**Các địa chỉ runbook trong ví dụ là placeholder**, không phải URL có thật. Các ngưỡng đã được chuyển từ burn rate thành bad ratio: `14,4 × 0,001 = 0,0144`; `6 × 0,001 = 0,006`. Ví dụ trên chỉ mô tả alert rule; phải bổ sung định nghĩa recording rules, scrape configuration, SLI validation, low-traffic handling và quy tắc routing của Alertmanager trước khi dùng.
+**Runbook URLs in this example are placeholders**, not real links. Thresholds translate burn rates into bad ratios: `14.4 × 0.001 = 0.0144`; `6 × 0.001 = 0.006`. These rules require accompanying recording rules, scrape configs, SLI validation, low-traffic handling, and Alertmanager routing before production use.
 
-### 10.1. Tại sao dùng hai cửa sổ?
+### 10.1. Why use two windows?
 
-Nếu `1h` vượt ngưỡng nhưng `5m` đã bình thường, đợt lỗi có thể đã kết thúc; không cần page một sự cố lịch sử chỉ vì cửa sổ dài còn mang lỗi. Nếu `5m` xấu trong một đợt ngắn nhưng `1h` chưa xấu, hệ thống có thể đợi thêm bằng chứng trước khi page. Hai cửa sổ kết hợp giảm nhiễu, nhưng không thay thế synthetic alert cho outage nặng trên hệ thống traffic thấp.
+If `1h` still exceeds threshold yet `5m` has recovered, the outage is likely over; no need to page on a past spike lingering in the long window. If `5m` spikes briefly yet `1h` stays fine, wait for corroborating duration before paging. Dual windows curb noise, though they do not replace synthetic alerts for hard outages on low-traffic services.
 
-### 10.2. Error-budget-based paging không thay thế tất cả cảnh báo
+### 10.2. Error-budget paging does not replace all alerts
 
-Một hệ thống không có traffic vì DNS fail có thể không tạo `bad requests` trong ứng dụng. Một sự cố bảo mật, sắp hết hạn chứng chỉ TLS, ổ đĩa sắp đầy hoặc dữ liệu trong queue không được xử lý cũng có thể cần cảnh báo riêng dù HTTP SLO chưa xấu. Mỗi alert bổ sung nên có **threat model hoặc hậu quả user-facing dự kiến** và hành động rõ ràng.
+A service receiving zero traffic due to DNS failure produces zero application `bad requests`. Security incidents, expiring TLS certificates, filling disks, or stuck queues also need dedicated alerts even before HTTP SLOs degrade. Every supplemental alert should map to a **clear threat model or expected user consequence** and concrete action.
 
-## 11. PromQL minh họa: saturation của Tomcat và DB pool
+## 11. Illustrative PromQL: Tomcat and DB pool saturation
 
-Với các gauges do exporter thực sự phát theo contract ở mục 8:
+Assuming exporters emit gauges matching the contract in Section 8:
 
 ~~~promql
 tomcat_worker_busy_threads
@@ -504,9 +504,9 @@ tomcat_worker_busy_threads
 clamp_min(tomcat_worker_max_threads, 1)
 ~~~
 
-Đây là tỷ lệ theo từng tập labels instance/connector/executor. **Đừng dùng `sum(busy)/sum(max)` toàn cluster nếu mục tiêu là phát hiện một node bị nghẽn**, vì tỷ lệ trung bình có thể che node đã 100% khi các node khác còn rảnh.
+This ratio is scoped per `instance`/`connector`/`executor`. **Never use cluster-wide `sum(busy)/sum(max)` when trying to catch a single saturated node**, as cluster averaging masks one node stuck at 100% while peers sit idle.
 
-Một rule về headroom, chỉ gửi notification/ticket:
+A headroom warning sending tickets/notifications only:
 
 ~~~yaml
 groups:
@@ -523,13 +523,13 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Tomcat worker busy >90% trong 10 phút"
-          description: "Kiểm tra p95, 5xx, DB waiters và shared Executor trước khi tăng maxThreads."
+          summary: "Tomcat worker busy >90% for 10 minutes"
+          description: "Check p95, 5xx, DB waiters, and shared Executor before increasing maxThreads."
 ~~~
 
-Rule này **không nên tự page chỉ vì busy 90%**. Phải xác nhận exporter phản ánh đúng Executor nếu có pool chung; nếu metrics rỗng do exporter lỗi, rule này cũng có thể không kích hoạt.
+This rule **should not page directly solely at 90% busy**. Verify the exporter reflects the shared Executor when used; if metrics vanish because the exporter died, this rule will also stay silent.
 
-Với JDBC pool, một biểu thức tỷ lệ active:
+For JDBC pools, active utilization ratio:
 
 ~~~promql
 jdbc_pool_active_connections
@@ -537,7 +537,7 @@ jdbc_pool_active_connections
 clamp_min(jdbc_pool_max_connections, 1)
 ~~~
 
-Nên bổ sung các dấu hiệu về **chờ và thất bại**:
+Pair with **waiting and failure** signals:
 
 ~~~promql
 (
@@ -549,70 +549,70 @@ and on(service, instance, pool)
 )
 ~~~
 
-Ví dụ chỉ áp dụng nếu metrics có cùng labels `service, instance, pool` và metric timeout counter thực sự được instrument. Một pool active 100% nhưng không có waiters/borrow errors chưa chắc cần page; ngược lại, borrow timeout ở một tenant quan trọng dù tỷ lệ active trung bình chưa cao vẫn có thể cần điều tra ngay.
+This applies only if metrics share `service, instance, pool` labels and the timeout counter is genuinely instrumented. A 100% active pool with zero waiters or borrow errors may not need paging, whereas borrow timeouts on a critical tenant still warrant immediate attention even at modest average pool utilization.
 
-### 11.1. Metric saturation không phải nguyên nhân tự động
+### 11.1. Saturation metrics are not automatic root causes
 
-Khi Worker threads busy cao, có thể phải:
+When busy worker threads spike, check:
 
-- Kiểm tra thread dump có control về quyền và dữ liệu nhạy cảm.
-- Xác định thread đang chờ DB, synchronized lock, remote HTTP, file I/O hay CPU.
-- Đo `getConnection()` latency và transaction hold time.
-- Đối chiếu p99 GC pause, CPU throttling và proxy upstream latency.
-- Phân biệt quá tải do traffic mới với giữ worker quá lâu do bug/dependency.
+- Thread dumps under proper authorization and data-privacy controls.
+- Whether threads wait on DB, `synchronized` locks, remote HTTP, file I/O, or CPU.
+- `getConnection()` latency and transaction hold time.
+- p99 GC pauses, CPU throttling, and proxy upstream latency.
+- Traffic-driven load vs. bugs/dependencies holding workers indefinitely.
 
-**Tăng `maxThreads` khi DB pool đã hết có thể chỉ làm nhiều request chờ DB hơn**, tăng memory và áp lực scheduler mà không cải thiện throughput.
+**Raising `maxThreads` when the DB pool is exhausted just queues more requests on the DB**, increasing memory and scheduler pressure without raising throughput.
 
-## 12. Phát hiện lỗi “không còn dữ liệu” và thiếu traffic
+## 12. Detecting “no data” failures and missing traffic
 
-Hệ thống monitoring cũng có thể lỗi. Một dashboard thiếu series `tomcat_worker_busy_threads` không đồng nghĩa số busy là 0; nó có thể do exporter chết, target label đổi, JMX authentication thất bại hoặc collector không scrape được.
+The monitoring pipeline itself can break. A dashboard missing `tomcat_worker_busy_threads` does not mean 0 busy threads; the exporter may be dead, target labels may have drifted, JMX auth may fail, or the collector may fail to scrape.
 
-### 12.1. Kiểm soát `up` và exporter availability
+### 12.1. Monitoring `up` and exporter availability
 
-Trong Prometheus, `up` thường biểu thị trạng thái scrape target:
+In Prometheus, `up` reports target scrape health:
 
 ~~~promql
 up{job="tomcat-jmx-exporter"} == 0
 ~~~
 
-Nếu target **biến mất khỏi service discovery**, series có thể không còn xuất hiện, nên rule `up == 0` một mình không bảo đảm phát hiện mọi missing target. Cần đối chiếu inventory/desired replica count, target discovery, heartbeats hoặc external checks theo nền tảng orchestrator.
+If a target **vanishes from service discovery**, the series disappears completely, so `up == 0` alone will not catch every missing target. Compare active targets against expected replica inventories, target discovery health, heartbeats, or orchestrator checks.
 
-Khi một trong ba Tomcat nodes mất JMX exporter nhưng HTTP traffic vẫn được phục vụ, có thể là **telemetry degradation** chứ không phải user outage. Độ ưu tiên phụ thuộc mức mất khả năng quan sát và số node còn lại. Nếu toàn bộ fleet không còn metrics, cần cảnh báo về monitoring pipeline ngay cả khi không có lỗi HTTP được ghi.
+When one of three Tomcat nodes loses its JMX exporter while still serving HTTP traffic, that is **telemetry degradation**, not necessarily a user outage. Severity depends on lost visibility and remaining coverage. If the entire fleet loses metrics, alert on monitoring pipeline failure even with zero HTTP errors reported.
 
-### 12.2. Traffic thấp khác sự cố rớt traffic
+### 12.2. Low traffic vs. dropped traffic
 
-Một service ban đêm không nhận request có thể hoàn toàn bình thường. Một service công khai đang có hàng nghìn request/giây rồi đột ngột về 0 có thể do DNS, LB hoặc CDN mất tuyến, trong khi Tomcat `requestCount` không tăng và không ghi thêm 5xx.
+An overnight service receiving zero requests may be completely normal. A public service normally handling thousands of RPS suddenly dropping to 0 can indicate a DNS, LB, or CDN outage—during which Tomcat's `requestCount` stops moving and logs zero 5xxs.
 
-Cách kiểm chứng:
+How to verify:
 
-- Đo incoming traffic tại **edge**, không chỉ ở Tomcat.
-- So với baseline có ngày/giờ/chu kỳ; tránh ngưỡng “rps < 1” cho mọi service.
-- Dùng synthetic probe từ bên ngoài để xác minh người dùng có thể truy cập.
-- Kiểm tra collector và metric scrape trước khi kết luận traffic thực sự mất.
-- Cân nhắc nhu cầu theo vùng để tránh bỏ sót sự cố một khu vực.
+- Measure incoming traffic at the **edge**, not solely at Tomcat.
+- Compare against time-of-day/day-of-week baselines; avoid naive `rps < 1` thresholds across every service.
+- Run external synthetic probes to confirm public reachability.
+- Verify collector and metric scrapes before assuming traffic truly stopped.
+- Account for regional traffic so single-region outages are not masked.
 
-### 12.3. Counter reset và rollout
+### 12.3. Counter resets and rollouts
 
-Khi restart Tomcat hoặc exporter, counters có thể reset. `rate()` xử lý counter resets theo thuật toán tương ứng, nhưng một rollout có thể thay instance label và làm series cũ biến mất. Cần kiểm tra việc tổng hợp theo service và sự thay đổi discovery trước/sau release. Không coi sụt request count trên một instance đang draining là outage của toàn dịch vụ.
+When Tomcat or exporters restart, counters reset. `rate()` handles resets properly, yet rollouts changing instance labels replace old series with new ones. Inspect service-level aggregation and service discovery transitions across releases. Never mistake dropping `requestCount` on a draining instance for a service-wide outage.
 
-## 13. Alertmanager: phân nhóm, chống trùng và định tuyến
+## 13. Alertmanager: grouping, deduplication, and routing
 
-Giả sử database bị treo khiến toàn cụm Tomcat tăng latency, `currentThreadsBusy` cao, JDBC pool waiters tăng, `5xx` tăng. Một incident có thể sinh hàng chục alert. Hệ thống trực cần thấy **ảnh hưởng, phạm vi và bằng chứng**, không phải nhận 30 notifications giống nhau.
+Suppose a database hangs, driving up latency, `currentThreadsBusy`, JDBC pool waiters, and `5xx` across the entire Tomcat cluster. One incident can fire dozens of alerts. On-call needs **impact, scope, and evidence**, not 30 duplicate notifications.
 
-Quy tắc nên có:
+Key configurations:
 
-- **Grouping:** gom theo `service`, `environment`, `team`, đôi khi `cluster`; hạn chế tách theo mỗi instance với cùng incident symptom.
-- **Inhibition:** khi alert cấp service cho biết user impact rõ ràng, giảm thông báo cause-level trùng lặp hoặc routing chúng thành context.
-- **Deduplication:** giữ fingerprint ổn định; tránh labels thay đổi theo mỗi request/timestamp.
-- **Escalation:** xác định lịch trực, fallback team, thời gian acknowledge và owner của service.
-- **Silence có hạn:** dùng khi maintenance được phê duyệt; đặt thời gian kết thúc, lý do và người chịu trách nhiệm.
-- **Runbook link:** mỗi page cần có URL runbook, dashboard và hướng hành động đầu tiên.
+- **Grouping:** group by `service`, `environment`, `team`, and optionally `cluster`; avoid splitting identical symptoms into separate pages per instance.
+- **Inhibition:** when a service-level alert already signals clear user impact, suppress redundant cause-level notifications or fold them into context.
+- **Deduplication:** keep alert fingerprints stable; never put per-request values or timestamps into labels.
+- **Escalation:** define on-call schedules, fallback teams, acknowledgment windows, and service owners.
+- **Time-bounded silences:** use during approved maintenance with explicit end times, reasons, and owners.
+- **Runbook links:** every page must link to its runbook, dashboard, and first-step guidance.
 
-Không dùng inhibition quá rộng tới mức che mất **hai lỗi độc lập** hoặc làm mất cảnh báo bảo mật/safety-critical. Một alert page cấp SLO nên đi kèm link sang dashboard saturation, chứ không yêu cầu 20 alert saturation cùng page mới chứng minh sự cố.
+Avoid overly broad inhibition rules that mask **two independent failures** or suppress security/safety-critical alerts. An SLO page should link straight to saturation dashboards rather than requiring 20 separate saturation pages to prove an incident.
 
-### 13.1. Alert annotation hữu ích phải nói gì?
+### 13.1. What useful alert annotations should say
 
-Một thông báo nên có:
+A notification should include:
 
 ~~~text
 Service: orders
@@ -627,244 +627,243 @@ Dashboard: <approved service dashboard>
 Owner/on-call: orders-platform
 ~~~
 
-Tránh nhét raw session ID, IP người dùng, URL có token hoặc request body vào alert. Một alert có thể bao gồm **correlation ID của request mẫu** nếu hợp chính sách, nhưng không đưa request ID vào label tạo ra hàng triệu alert riêng biệt.
+Never stuff raw session IDs, user IPs, URLs with tokens, or request bodies into alerts. Including a **sample request correlation ID** is fine if permitted by policy, yet never put request IDs into labels that create millions of distinct alerts.
 
-## 14. Runbook: điều tra alert ảnh hưởng người dùng theo thứ tự
+## 14. Runbook: investigating a user-impact alert in order
 
-Khi nhận page “checkout SLO burn cao”, mục tiêu 5–10 phút đầu tiên là **xác nhận impact, phạm vi và hướng giảm thiểu**, không phải chỉnh ngay `maxThreads`.
+When paged for “high checkout SLO burn”, spend the first 5–10 minutes **confirming impact, scope, and safe mitigation**, not immediately tweaking `maxThreads`.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận alert SLO / synthetic user failure] --> B{Telemetry và user impact có thật?}
-    B -->|Chưa chắc| C[Kiểm tra edge metrics, synthetic probe, no-data]
-    B -->|Có| D[Khoanh vùng endpoint, region, node, release]
-    D --> E{Bottleneck thể hiện ở đâu?}
-    E -->|Connector/Executor| F[Busy, open connections, accepts, thread state]
+    A[Receive SLO / synthetic user failure alert] --> B{Are telemetry and user impact real?}
+    B -->|Uncertain| C[Check edge metrics, synthetic probes, no-data]
+    B -->|Yes| D[Isolate endpoint, region, node, release]
+    D --> E{Where does the bottleneck appear?}
+    E -->|Connector/Executor| F[Busy, open connections, accepts, thread states]
     E -->|JDBC/DB| G[Pool waiters, SQL latency, DB locks]
-    E -->|JVM/CPU| H[GC pause, heap, CPU throttle, OOM]
-    E -->|Proxy/downstream| I[Upstream errors, connect timeout, dependency latency]
-    F --> J[Mitigation có kiểm soát]
+    E -->|JVM/CPU| H[GC pauses, heap, CPU throttle, OOM]
+    E -->|Proxy/downstream| I[Upstream errors, connect timeouts, dependency latency]
+    F --> J[Controlled mitigation]
     G --> J
     H --> J
     I --> J
-    J --> K[Verify user SLI giảm lỗi, latency phục hồi]
+    J --> K[Verify user SLI error drop and latency recovery]
     C --> K
     K --> L[Postmortem, alert tuning, capacity plan]
 ~~~
 
-### Bước 1. Xác minh triệu chứng
+### Step 1. Verify the symptom
 
-- Xem tỷ lệ lỗi và latency từ **proxy/ingress**, không chỉ trên ứng dụng.
-- Kiểm tra synthetic transaction và lỗi người dùng ở các vùng/tenant quan trọng.
-- Xem số request đủ điều kiện để tránh một mẫu quá nhỏ.
-- So sánh trước/sau release, config change, traffic burst hoặc DB failover.
-- Nếu dữ liệu rỗng, kiểm tra monitoring pipeline và route trước khi suy “hết lỗi”.
+- Inspect error rates and latency at the **proxy/ingress**, not just inside the app.
+- Check synthetic transactions and user failures across key regions/tenants.
+- Verify eligible request volume to rule out tiny-sample anomalies.
+- Compare before/after recent releases, config changes, traffic surges, or DB failovers.
+- If data is empty, inspect the monitoring pipeline and routing before assuming “errors cleared”.
 
-### Bước 2. Khoanh vùng
+### Step 2. Narrow the scope
 
-Xác định lỗi có ở tất cả endpoints hay chỉ `/checkout`; ở tất cả Tomcat nodes hay một node; từ một vùng hay toàn cầu; với request có database hay cả static content.
+Determine whether errors hit all endpoints or just `/checkout`; all Tomcat nodes or one node; one region or globally; DB-backed endpoints or static assets too.
 
-Một node lỗi sau release có thể có WAR/JDK/config drift. Nếu chỉ API gọi DB lỗi mà static endpoints vẫn nhanh, nên xem DB pool/dependency trước khi tăng worker threads.
+A single failing node post-release points to WAR/JDK/config drift. If DB-backed APIs fail while static endpoints stay fast, check DB pools/dependencies before raising worker threads.
 
-### Bước 3. Tìm nguồn bão hòa bằng nhiều metric
+### Step 3. Locate the saturation source via multiple metrics
 
-| Dấu hiệu đồng thời | Hướng điều tra | Hành động nên cân nhắc |
+| Concurrent signs | Investigation direction | Actions to consider |
 |---|---|---|
-| Worker busy gần max, DB pool waiters thấp, CPU cao | CPU-bound code, GC, blocking locks | Profile/thread dump, giảm tải, thêm capacity khi có cơ sở |
-| Worker busy cao, JDBC waiters cao, SQL latency tăng | DB pool bottleneck hoặc transaction giữ connection lâu | Giảm hold time, xử lý SQL/lock, kiểm tra DB capacity |
-| Busy threads thấp, edge `502` cao | Không tới được backend, TLS/routing/health check | Kiểm tra LB, proxy logs, Connector listener |
-| Errors tăng sau deploy, utilization bình thường | Regression/auth/config/dependency lỗi | Canary rollback hoặc fix nhanh, không chỉ thêm server |
-| GC pause p99 tăng, heap sau GC không giảm | Memory pressure/leak hoặc allocation burst | Heap/GC analysis, giới hạn tải, rolling restart có đánh giá |
-| DB timeout trong một số endpoints | SQL/locks, connection budget toàn cluster | Query plans, pg_stat_activity, pool metrics, transaction scope |
-| Kết nối WebSocket giảm, HTTP SLO bình thường | Idle timeout, heartbeat, draining | WS-specific SLI và proxy/LB timeouts |
+| Busy workers near max, DB waiters low, CPU high | CPU-bound code, GC, blocking locks | Profile/thread dumps, shed load, scale capacity if warranted |
+| High busy workers, high JDBC waiters, rising SQL latency | DB pool bottleneck or long-held connections | Cut hold times, fix SQL/locks, check DB capacity |
+| Low busy threads, high edge `502`s | Traffic not reaching backend, TLS/routing/health checks | Check LB, proxy logs, Connector listeners |
+| Errors rise post-deploy, utilization normal | Code/auth/config/dependency regression | Canary rollback or quick fix; do not just add servers |
+| GC pause p99 climbs, post-GC heap stays high | Memory pressure/leak or allocation burst | Heap/GC analysis, rate limiting, evaluated rolling restarts |
+| DB timeouts on specific endpoints | SQL/locks, cluster-wide connection budget | Query plans, `pg_stat_activity`, pool metrics, tx scope |
+| WebSocket connections drop, HTTP SLO normal | Idle timeouts, heartbeats, draining | WS-specific SLIs and proxy/LB timeouts |
 
-### Bước 4. Giảm thiểu và xác minh
+### Step 4. Mitigate and verify
 
-Tùy sự cố, có thể rollback bản deploy vừa gây lỗi, rút node lỗi khỏi LB, tắt một feature gây tải, giới hạn admission/retry, giảm tác vụ batch cạnh tranh hoặc scale theo capacity đã biết. Đừng tự động restart tất cả node hoặc tăng pool vô hạn: việc đó có thể làm mất session, tạo reconnect storm hoặc ép DB vào tình trạng xấu hơn.
+Depending on cause, roll back a faulty deploy, drain a bad node from the LB, disable a heavy feature flag, curb admission/retries, throttle competing batch jobs, or scale within known capacity. Never auto-restart every node or raise pool caps indefinitely—that drops sessions, triggers reconnect storms, and crushes the DB harder.
 
-Sau mỗi thay đổi, xác minh **user-facing SLI**, không chỉ thấy CPU giảm. CPU giảm vì đã chặn toàn bộ request cũng không phải phục hồi dịch vụ.
+After any change, verify **user-facing SLIs**, not merely lower CPU. Dropping CPU because all traffic got blocked is not service recovery.
 
-## 15. Tình huống 1: Threads bận cao nhưng người dùng chưa ảnh hưởng
+## 15. Scenario 1: High busy threads without user impact
 
-Một cụm ba Tomcat nodes chạy với Executor khoảng 200 workers mỗi node. Trong đợt lưu lượng tăng:
+A three-node Tomcat cluster runs Executors with ~200 workers per node. During a traffic surge:
 
 ~~~text
-Tomcat worker busy ratio: 88–94% (kéo dài 8 phút)
+Tomcat worker busy ratio: 88–94% (sustained 8 minutes)
 Checkout HTTP error ratio: 0.05%
-Checkout latency p95: 450 ms (mục tiêu < 2 s)
+Checkout latency p95: 450 ms (target < 2 s)
 JDBC pool acquire p99: 12 ms
-Proxy HTTP 5xx: vẫn ở baseline
+Proxy HTTP 5xx: still at baseline
 ~~~
 
-Đây là **cảnh báo áp lực capacity**, chưa phải sự cố người dùng theo ví dụ. Một page “CPU/thread >90%” ngay lúc này có thể gây nhiễu. Hướng thích hợp hơn:
+In this example, this is a **capacity pressure warning**, not a user-facing incident. Paging “CPU/threads >90%” right now creates noise. Better steps:
 
-1. Quan sát traffic peak, duration, trend và autoscaling headroom.
-2. Kiểm tra khả năng vẫn đáp ứng SLO nếu một node bị mất (N-1).
-3. Xác định burst cuối ngày có lặp lại hay không.
-4. Mở ticket capacity nếu headroom nhỏ, chưa cần trực đêm khi không có dấu hiệu sắp mất SLO không thể tránh.
+1. Observe peak traffic, duration, trend, and autoscaling headroom.
+2. Check whether SLOs would still hold if one node failed (`N-1`).
+3. Check whether end-of-day bursts repeat regularly.
+4. File a capacity ticket if headroom is tight rather than waking on-call without imminent unavoidable SLO loss.
 
-Nếu sau đó user-facing latency tăng và burn rate vượt threshold, page theo **triệu chứng**; busy ratio là bằng chứng hướng tới nút thắt.
+If user-facing latency later climbs and burn rate crosses threshold, page on the **symptom** while busy ratio points straight to the bottleneck.
 
-## 16. Tình huống 2: Ảnh hưởng người dùng trong khi CPU thấp
+## 16. Scenario 2: User impact while CPU stays low
 
-Giả sử ứng dụng `orders` gửi request tới payment provider và nhiều lời gọi timeout:
+Suppose `orders` calls a payment provider and many calls time out:
 
 ~~~text
-CPU process Tomcat: 22%
+Tomcat process CPU: 22%
 Tomcat worker busy: 160/200
 DB pool active: 12/40
-Payment HTTP timeout rate: tăng mạnh
+Payment HTTP timeout rate: spiking sharply
 Checkout success ratio: 91%
 Checkout p95 latency: 9 s
 ~~~
 
-CPU thấp không chứng minh Tomcat khỏe: nhiều worker có thể đang **chờ I/O**. Trong tình huống này:
+Low CPU does not prove Tomcat is healthy: workers are **waiting on I/O**. In this situation:
 
-- Page dựa trên checkout success/burn-rate và latency.
-- Kiểm tra outbound HTTP client timeout, connection pool, circuit breaker và retry policy.
-- Dùng distributed trace để thấy request nằm ở bước payment.
-- Tạm giảm concurrency của dependency hoặc chuyển sang phương án nghiệp vụ an toàn nếu được phép.
-- Đảm bảo retry không tạo thanh toán trùng; dùng idempotency key và transaction logic phù hợp.
+- Page on checkout success/burn rate and latency.
+- Inspect outbound HTTP client timeouts, connection pools, circuit breakers, and retry policies.
+- Use distributed traces to confirm time sits inside the payment call.
+- Temporarily throttle dependency concurrency or switch to a safe fallback if permitted.
+- Ensure retries cannot double-charge; use idempotency keys and sound transaction logic.
 
-Tăng `maxThreads` có thể làm nhiều request gọi payment provider đang lỗi hơn, gây retry storm. **Ảnh hưởng người dùng phải được đo trực tiếp, còn saturation metrics giúp không chữa sai chỗ.**
+Raising `maxThreads` simply pushes more threads onto the failing payment provider, triggering retry storms. **Measure user impact directly, and use saturation metrics to avoid fixing the wrong layer.**
 
-## 17. Tình huống 3: Saturation DB pool dẫn tới vi phạm SLO
+## 17. Scenario 3: DB pool saturation causing an SLO breach
 
-Giả sử bốn Tomcat instances, mỗi instance có JNDI pool giới hạn 32 connections. Một release mới giữ connection qua HTTP call thay vì trả ngay sau SQL:
+Suppose four Tomcat instances each run a JNDI pool capped at 32 connections. A new release holds DB connections across external HTTP calls instead of releasing them right after SQL:
 
 ~~~text
-Trước release: getConnection p99 8 ms, active 10–15 / 32
-Sau release:   getConnection p99 2.3 s, active 32 / 32
-Pool waiters:  tăng nhanh; borrow timeouts xuất hiện
-Checkout 5xx:  tăng; p95 checkout vượt 8 s
+Before release: getConnection p99 8 ms, active 10–15 / 32
+After release:  getConnection p99 2.3 s, active 32 / 32
+Pool waiters:   climbing rapidly; borrow timeouts appearing
+Checkout 5xx:   climbing; checkout p95 exceeds 8 s
 ~~~
 
-Cần kiểm tra transaction hold time và thread stacks. Nếu nguyên nhân đúng là giữ connection qua network call, rollback hoặc sửa lifecycle có thể hiệu quả hơn tăng `maxTotal` lên 80 mỗi node (tổng 320), vốn có thể vượt ngân sách kết nối database.
+Inspect transaction hold times and thread stacks. If holding connections across network calls is the root cause, rolling back or fixing the lifecycle is far more effective than raising `maxTotal` to 80 per node (320 total), which risks blowing past the database's connection budget.
 
-Quy trình ứng cứu:
+Response steps:
 
-1. Tìm những endpoint có borrow latency/timeout tăng.
-2. Kiểm tra active, idle, waiting theo từng instance và DB server connections/locks.
-3. Đối chiếu commit release và thời gian bắt đầu sự cố.
-4. Cô lập hoặc rollback có kiểm soát nếu release là nguyên nhân.
-5. Xác minh acquire p99, SLO error ratio, latency phục hồi.
-6. Bổ sung alert **pool timeout + user impact**, không page chỉ vì pool active cao trong thời gian ngắn.
+1. Identify endpoints with rising borrow latency/timeouts.
+2. Check active, idle, and waiting counts per instance alongside DB server connections/locks.
+3. Correlate release commits against incident onset time.
+4. Isolate or perform a controlled rollback if the release caused it.
+5. Verify acquire p99, SLO error ratio, and latency recover.
+6. Add an alert combining **pool timeouts + user impact**, rather than paging on brief high active counts.
 
-## 18. Kiểm thử cảnh báo trước production
+## 18. Testing alerts before production
 
-Một alert expression có vẻ hợp lý không đủ để chắc paging sẽ đúng. Cần thử những tình huống thực tế trong staging, replay dữ liệu hoặc rule unit test:
+A plausible-looking alert expression does not guarantee reliable paging. Test realistic scenarios in staging, replay data, or run rule unit tests:
 
-### 18.1. Kịch bản cần thử
+### 18.1. Scenarios to test
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| Normal traffic, latency và errors ổn | Không page |
-| Traffic burst, busy threads cao 30 giây nhưng SLO tốt | Không page chỉ do saturation |
-| Errors tăng 5–10 phút với đủ mẫu | Alert fast burn theo điều kiện đã thiết kế |
-| Errors đã phục hồi nhưng cửa sổ 1h còn xấu | Cửa sổ ngắn làm alert tự hết khi phù hợp |
-| Traffic rất thấp, một request lỗi | Không tạo báo động tỷ lệ giả; synthetic coverage nếu quan trọng |
-| Toàn bộ traffic từ edge biến mất | External probe/traffic anomaly phát hiện, không nhầm 0 errors là khỏe |
-| JMX exporter bị tắt | Có alert telemetry/target missing, không coi gauge thiếu là 0 |
-| Tomcat restart, counter reset | `rate()` và rules không tạo spike sai |
-| Một node lỗi, hai node khỏe | Dashboard thấy node lỗi; service SLI quyết định impact |
-| DB pool hết, latency/error tăng | Page symptom và hiện chẩn đoán DB pool |
-| Proxy `502` trước khi tới Tomcat | Edge SLI/synthetic phát hiện dù app metric không có |
-| Alertmanager mất đường gửi notification | Có test end-to-end cho routing/escalation và dự phòng |
-| Planned maintenance | Silence hợp lệ, hữu hạn, không che sự cố ngoài phạm vi |
+| Normal traffic, healthy latency and errors | No page |
+| Traffic burst, busy threads high for 30s yet SLO holds | No page purely from saturation |
+| Errors rise for 5–10 minutes with sufficient samples | Fast-burn alert fires per design |
+| Errors recover while 1h window stays elevated | Short window resolves alert promptly as designed |
+| Very low traffic, one failing request | No false ratio page; synthetic coverage if critical |
+| All edge traffic disappears | External probe/traffic anomaly catches it rather than mistaking 0 errors for health |
+| JMX exporter disabled | Telemetry/missing-target alert fires instead of treating missing gauges as 0 |
+| Tomcat restarts, counters reset | `rate()` and rules produce no fake spikes |
+| One node broken, two healthy | Dashboard highlights broken node; service SLI governs impact |
+| DB pool exhausted, latency/errors rise | Symptom pages with DB pool context attached |
+| Proxy `502` before reaching Tomcat | Edge SLI/synthetics catch it despite zero app metrics |
+| Alertmanager loses notification channel | End-to-end routing/escalation and fallback tests catch it |
+| Planned maintenance | Valid, time-bounded silence without masking unrelated incidents |
 
-### 18.2. Kiểm thử rule và đường gửi alert
+### 18.2. Testing rules and delivery paths
 
-Với Prometheus, có thể kiểm tra cú pháp/rules theo công cụ của hệ thống, ví dụ `promtool check rules` trong pipeline quản lý configuration đã được phê duyệt. Nhưng cú pháp đúng không bảo đảm semantics đúng: cần dùng test series hoặc dữ liệu lịch sử để xác nhận thời điểm firing/resolved, low traffic, missing data, vector matching và labels.
+For Prometheus, validate syntax/rules with tooling such as `promtool check rules` inside approved config pipelines. Valid syntax alone does not prove valid semantics: test against synthetic time series or historical replays to verify firing/resolved timing, low traffic, missing data, vector matching, and labels.
 
-Đồng thời phải kiểm tra Alertmanager thực sự nhóm và định tuyến notification tới đúng người trực; alert chỉ có trong Prometheus UI nhưng không tới kênh cảnh báo vẫn là một lỗi vận hành.
+Also verify Alertmanager actually groups and delivers notifications to the right on-call channels; an alert sitting inside Prometheus UI that never reaches responders is an operational failure.
 
-### 18.3. Kiểm thử load và giới hạn an toàn
+### 18.3. Safe load testing within bounds
 
-Muốn kiểm chứng saturation alert, dùng load test được giới hạn và phê duyệt trong staging/canary, không cố đẩy production đến OOM. Theo dõi:
+To verify saturation alerts, run bounded, authorized load tests in staging/canary—never push production into OOM. Observe:
 
-- Throughput, concurrent requests, latency p95/p99, 5xx và pool waiters.
-- Worker/connection/DB/GC utilization và queue/backpressure.
-- Khả năng scale khi thêm node và trạng thái readiness.
-- Ảnh hưởng khi một node bị drain hoặc mất kết nối.
-- Thời gian alert kích hoạt và resolved sau khi giảm tải.
-- Rủi ro retry storm và khả năng phục hồi của client.
+- Throughput, concurrent requests, p95/p99 latency, 5xx, and pool waiters.
+- Worker/connection/DB/GC utilization and queues/backpressure.
+- Scaling behavior and readiness checks as nodes are added.
+- Impact when a node drains or drops connections.
+- Time until alerts fire and resolve once load subsides.
+- Retry storm risks and client recovery behavior.
 
-Kết quả load test nên làm cơ sở hiệu chỉnh ngưỡng và capacity plan, không biến một con số thử nghiệm thành chính sách vĩnh viễn.
+Use load-test observations to calibrate thresholds and capacity plans, not as rigid permanent rules.
 
-## 19. Thiết kế dashboard phục vụ người trực
+## 19. Designing dashboards for on-call responders
 
-Một dashboard có thể tổ chức thành các tầng theo thứ tự quyết định:
+Organize dashboards into tiers matching decision order:
 
-**Tầng 1 — Trải nghiệm người dùng**
+**Tier 1 — User experience**
 
-- SLO good/bad ratio và burn rate (5m/1h, 30m/6h).
-- Edge HTTP status, success ratio của luồng checkout/login.
-- p50/p95/p99 và tỷ lệ request vượt deadline.
-- Synthetic transaction theo vùng, RUM nếu có.
-- Traffic để tránh diễn giải nhầm tỷ lệ lỗi trên mẫu nhỏ.
+- SLO good/bad ratio and burn rate (`5m`/`1h`, `30m`/`6h`).
+- Edge HTTP statuses, success ratios for checkout/login flows.
+- p50/p95/p99 and fraction of requests missing deadlines.
+- Regional synthetic transactions, plus RUM if available.
+- Traffic volume to prevent misreading ratios over tiny samples.
 
-**Tầng 2 — Phạm vi sự cố**
+**Tier 2 — Incident scope**
 
-- Traffic/error/latency theo route template, region, deployment và backend.
-- Canary vs stable, tỷ lệ traffic thực nhận của mỗi node.
-- Lỗi phía ingress trước khi tới Tomcat và lỗi do chính ứng dụng trả về.
+- Traffic/errors/latency by route template, region, deployment, and backend.
+- Canary vs. stable, actual traffic share hitting each node.
+- Ingress failures before Tomcat vs. errors returned by the application itself.
 
-**Tầng 3 — Saturation và dependency**
+**Tier 3 — Saturation and dependencies**
 
-- Busy/max threads của đúng Executor, open connections và listen accept behavior.
-- JVM CPU/throttling, GC, heap sau GC, OOM/restarts.
+- Busy/max threads on the exact Executor, open connections, and listen accept behavior.
+- JVM CPU/throttling, GC, post-GC heap, OOM/restarts.
 - JDBC active/max, waiters, acquisition latency, borrow timeouts.
-- Database SQL latency, locks, connection count.
-- Downstream HTTP timeout, retry, circuit breaker.
+- Database SQL latency, locks, connection counts.
+- Downstream HTTP timeouts, retries, circuit breakers.
 
-**Tầng 4 — Bằng chứng chi tiết**
+**Tier 4 — Detailed evidence**
 
-- Links sang logs theo correlation ID và trace theo trace ID.
+- Deep links to logs by correlation ID and traces by trace ID.
 - Release/deployment events, config changes, autoscaling events.
-- Runbook, on-call owner, ticket/incident và các ghi chú mitigation.
+- Runbook, on-call owner, incident tickets, and mitigation notes.
 
-Đừng để dashboard chỉ có các gauges màu đỏ mà không có latency/errors/traffic. Một người mới trực cần trả lời nhanh “người dùng ảnh hưởng ở đâu?”, “có đúng vừa deploy không?” và “nút thắt hiện ở hop nào?”.
+Never build dashboards full of red gauges lacking latency, errors, and traffic. A newly paged responder needs immediate answers to “where are users affected?”, “did a deploy just happen?”, and “which hop holds the bottleneck?”.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-### SLI, SLO và dữ liệu quan sát
+### SLIs, SLOs, and telemetry
 
-- [ ] Đã xác định luồng người dùng quan trọng và tiêu chí good/bad events rõ ràng.
-- [ ] Đã thống nhất SLO target, cửa sổ đánh giá, phạm vi endpoints và ownership.
-- [ ] Đã phân biệt edge-level và app-level SLI, không trộn tử/mẫu số khác nguồn.
-- [ ] 4xx, 5xx, timeout, `429` và lỗi nghiệp vụ HTTP 200 được phân loại theo contract.
-- [ ] Histogram/timers có bucket phù hợp deadline, labels không chứa raw path/PII.
-- [ ] Có synthetic/black-box coverage cho lỗi trước khi request đến Tomcat.
+- [ ] Identified critical user journeys and explicit good/bad event criteria.
+- [ ] Agreed on SLO targets, evaluation windows, endpoint scope, and ownership.
+- [ ] Separated edge-level and app-level SLIs without mixing numerators/denominators across sources.
+- [ ] Classified 4xx, 5xx, timeouts, `429`, and HTTP 200 business failures in contract.
+- [ ] Histograms/timers carry buckets matching deadlines; labels exclude raw paths and PII.
+- [ ] Added synthetic/black-box coverage for failures occurring before requests reach Tomcat.
 
-### Metric saturation
+### Saturation metrics
 
-- [ ] JMX/Exporter được kiểm chứng theo **đúng Tomcat version, Connector/Executor** và tên series thực.
-- [ ] Busy/max threads đo đúng shared Executor nếu có, không chỉ Connector mặc định.
-- [ ] Không nhầm `acceptCount` với queue depth hoặc `activeSessions` với in-flight requests.
-- [ ] Có metric JDBC active/idle/waiters/borrow latency, database và downstream.
-- [ ] Theo dõi GC, CPU throttling, memory, open sockets và restart/OOM.
-- [ ] Có ngưỡng saturation dựa trên baseline/load test và N-1 capacity khi phù hợp.
+- [ ] JMX/exporters verified against **exact Tomcat version, Connector/Executor**, and real series names.
+- [ ] Busy/max threads measure the shared Executor when used, not just the default Connector.
+- [ ] Never confused `acceptCount` with queue depth or `activeSessions` with in-flight requests.
+- [ ] Collected JDBC active/idle/waiters/borrow latency, database, and downstream metrics.
+- [ ] Tracked GC, CPU throttling, memory, open sockets, and restarts/OOMs.
+- [ ] Calibrated saturation thresholds via baselines/load tests and `N-1` capacity where relevant.
 
-### Alerting và triage
+### Alerting and triage
 
-- [ ] Page dựa trên SLO burn-rate/synthetic user impact, capacity warnings có mức ưu tiên riêng.
-- [ ] Multi-window burn rate và điều kiện low traffic/missing data đã được kiểm thử.
-- [ ] Alerts có service/team/environment, summary rõ và runbook/dashboard links.
-- [ ] Grouping, inhibition và silence có giới hạn; không che những sự cố độc lập.
-- [ ] Có alert cho monitoring pipeline mất dữ liệu, exporter down và traffic mất bất thường.
-- [ ] Đã diễn tập ít nhất một case lỗi proxy, một case saturation JVM và một case DB pool.
+- [ ] Pages fire on SLO burn rate/synthetic user impact; capacity warnings have lower severity.
+- [ ] Multi-window burn rates plus low-traffic/missing-data guards tested.
+- [ ] Alerts carry service/team/environment, clear summaries, and runbook/dashboard links.
+- [ ] Grouping, inhibition, and silences are bounded without hiding independent outages.
+- [ ] Alerts exist for lost telemetry pipelines, down exporters, and abnormal traffic drops.
+- [ ] Drilled at least one proxy failure, one JVM saturation case, and one DB pool case.
 
-### Vận hành sau rollout
+### Post-rollout operations
 
-- [ ] Đã thử alert firing/resolution, routing và escalation end-to-end.
-- [ ] Dashboard phân biệt node canary/stable, version và thời điểm deploy.
-- [ ] Có tiêu chí rollback hoặc giảm tải khi SLO xuống cấp sau release.
-- [ ] Sau incident, điều chỉnh alert để giảm noise nhưng không xóa triệu chứng quan trọng.
-- [ ] Metrics/logs/traces có retention, quyền truy cập và bảo vệ dữ liệu phù hợp.
+- [ ] Tested alert firing/resolution, routing, and escalation end-to-end.
+- [ ] Dashboards separate canary/stable nodes, versions, and deployment markers.
+- [ ] Rollback or load-shedding criteria defined when SLOs degrade post-release.
+- [ ] Post-incident reviews tune alerts to cut noise without muting real symptoms.
+- [ ] Metrics/logs/traces enforce retention, access controls, and data protection.
 
-## Kết luận
+## Conclusion
 
-Trong Apache Tomcat, **cảnh báo theo bão hòa** cho biết hệ thống đang mất headroom ở worker threads, connections, JVM, JDBC pool hay dependency; **cảnh báo theo ảnh hưởng người dùng** cho biết dịch vụ đang không đáp ứng kỳ vọng về thành công và latency. Một chiến lược vận hành có hiệu quả phải kết hợp cả hai, nhưng không dùng saturation đơn lẻ làm thước đo sức khỏe.
+In Apache Tomcat, **saturation alerts** warn that headroom is shrinking in worker threads, connections, JVM, JDBC pools, or dependencies; **user-impact alerts** reveal when the service fails success or latency expectations. Effective operations combine both without treating saturation alone as the definition of health.
 
-Hãy lấy SLI/SLO và burn rate làm trung tâm cho những page liên quan trực tiếp tới trải nghiệm, dùng JMX và application metrics để định vị nút thắt, bổ sung synthetic monitoring để phát hiện lỗi trước khi tới Tomcat, đồng thời thiết kế alert routing có runbook và chống nhiễu. **CPU hay worker busy thấp không chứng minh người dùng khỏe; worker busy cao cũng không tự chứng minh người dùng bị ảnh hưởng.** Chỉ khi đo được cả triệu chứng, nguyên nhân và quá trình phục hồi, đội vận hành mới đưa ra hành động đúng và xác nhận một sự cố đã thực sự được khắc phục.
-
+Anchor urgent pages on SLIs/SLOs and burn rates tied directly to user experience, use JMX and app metrics to pinpoint bottlenecks, add synthetic checks to catch pre-Tomcat outages, and route alerts with clear runbooks and noise suppression. **Low CPU or low busy workers do not prove users are happy; high busy workers do not automatically mean users are suffering.** Only by measuring symptoms, causes, and recovery together can operators take the right action and confirm an incident is truly resolved.

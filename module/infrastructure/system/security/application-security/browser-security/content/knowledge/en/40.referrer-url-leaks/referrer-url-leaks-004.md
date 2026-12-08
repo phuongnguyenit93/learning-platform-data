@@ -1,56 +1,56 @@
-# URL trong analytics: nhận diện và ngăn rò rỉ dữ liệu
+# URLs in Analytics: Identifying and Preventing Data Leaks
 
-## 1. URL trong analytics là gì?
+## 1. What Are URLs in Analytics?
 
-Analytics thường ghi nhận trang mà người dùng xem, nguồn điều hướng và hành động xảy ra trên trang. Một event page view có thể chứa tên sự kiện, route, URL hiện tại, referrer, title, campaign parameter và các thuộc tính khác. Nếu gửi nguyên URL vào analytics, query string hoặc path có thể làm lộ dữ liệu mà ứng dụng không định gửi cho hệ thống đo lường.
+Analytics typically records which pages users view, navigation sources, and actions occurring on a page. A page-view event may include event name, route, current URL, referrer, title, campaign parameters, and other attributes. If the raw URL is sent to analytics, the query string or path can expose data the application never intended to send to measurement systems.
 
-Ví dụ một trang đặt lại mật khẩu có URL:
+For example, a password reset page has the URL:
 
 ```text
 https://app.example.com/account/reset?email=demo@example.test&token=FAKE-RESET-123
 ```
 
-URL này chứa email và token giả lập. Nếu analytics SDK tự động ghi `location.href` hoặc ứng dụng gửi toàn bộ URL, dữ liệu có thể được chuyển tới analytics vendor, hệ thống log hoặc công cụ giám sát. Nếu trang còn tải script bên thứ ba, script đó thường có thể đọc URL hiện tại trong page context và gửi dữ liệu đi.
+This URL contains an email and a simulated token. If an analytics SDK automatically records `location.href` or the application sends the entire URL, that data can be transmitted to the analytics vendor, logging systems, or monitoring tools. If the page also loads third-party scripts, those scripts can generally read the current URL in the page context and exfiltrate the data.
 
-URL leak không chỉ xảy ra qua query string. Path có thể chứa account ID, email hoặc mã đơn hàng; fragment có thể chứa state phía client hoặc token; referrer có thể tiết lộ trang trước đó; redirect và link decoration có thể mang identifier sang website tiếp theo.
+URL leaks do not happen only through query strings. Paths can contain account IDs, emails, or order numbers; fragments can hold client-side state or tokens; referrers can reveal the previous page; and redirects and link decoration can carry identifiers to subsequent websites.
 
-**Nguyên tắc:** URL là dữ liệu đầu vào có thể chứa thông tin nhạy cảm. Analytics nên nhận tên route và các thuộc tính đã allowlist, không mặc định nhận URL đầy đủ, query string, fragment hoặc referrer thô.
+**Principle:** URLs are input data that may contain sensitive information. Analytics should receive route names and allowlisted attributes—never full URLs, query strings, fragments, or raw referrers by default.
 
-Bài viết thuộc chương **Referrer và URL leak** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung kết nối URL analytics với origin, Referrer-Policy, request metadata, third-party scripts, logging, redirect, browser history và bảo vệ dữ liệu trong ứng dụng web.
+This article belongs to the **Referrer and URL Leaks** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. It connects URL analytics to origins, Referrer-Policy, request metadata, third-party scripts, logging, redirects, browser history, and data protection in web applications.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm trong path, query và fragment.
-- Phân biệt dữ liệu URL mà server, browser và JavaScript có thể nhìn thấy.
-- Giải thích cách URL đi vào analytics qua page-view tự động, SPA route, beacon và SDK tự động.
-- Hiểu Referrer-Policy và giới hạn của header Referer.
-- Nhận diện rò rỉ qua server log, CDN, APM, error reporting và redirect.
-- Thiết kế analytics payload theo route allowlist và data minimization.
-- Xử lý URL callback chứa authorization code hoặc reset token.
-- Dùng replaceState để loại bỏ parameter nhạy cảm sau khi xử lý đúng cách.
-- Kết hợp CSP, consent và kiểm soát script bên thứ ba.
-- Thực hành so sánh raw URL với event đã lọc bằng lab local.
+- Identify sensitive data in paths, queries, and fragments.
+- Distinguish which URL data is visible to the server, browser, and JavaScript.
+- Explain how URLs enter analytics via automatic page views, SPA routes, beacons, and automated SDKs.
+- Understand Referrer-Policy and the limitations of the Referer header.
+- Identify leaks via server logs, CDNs, APMs, error reporting, and redirects.
+- Design analytics payloads using route allowlists and data minimization.
+- Handle callback URLs containing authorization codes or reset tokens.
+- Use replaceState to strip sensitive parameters after proper processing.
+- Combine CSP, consent, and third-party script governance.
+- Practice comparing raw URLs with filtered events using a local lab.
 
-## 2. URL gồm những phần nào?
+## 2. What Components Make Up a URL?
 
-Một URL có thể gồm scheme, authority, path, query và fragment:
+A URL can consist of scheme, authority, path, query, and fragment:
 
 ```text
 https://app.example.com/orders/4821?email=demo%40example.test&tab=history#invoice
 ```
 
-| Thành phần | Ví dụ | Có thể tiết lộ |
+| Component | Example | Can Reveal |
 |---|---|---|
-| Scheme | `https` | Giao thức được dùng |
-| Host | `app.example.com` | Website/dịch vụ được truy cập |
-| Port | `:8443` | Cấu hình endpoint |
-| Path | `/orders/4821` | Account ID, order ID, loại trang hoặc dữ liệu định danh |
+| Scheme | `https` | Protocol in use |
+| Host | `app.example.com` | Website/service being accessed |
+| Port | `:8443` | Endpoint configuration |
+| Path | `/orders/4821` | Account ID, order ID, page type, or identifying data |
 | Query | `?email=...&tab=history` | Email, search term, token, campaign ID, filter |
-| Fragment | `#invoice` | Trạng thái điều hướng phía client, tab hoặc dữ liệu ứng dụng |
+| Fragment | `#invoice` | Client-side navigation state, tab, or application data |
 
-### 2.1. Path cũng có thể chứa dữ liệu nhạy cảm
+### 2.1. Paths Can Also Contain Sensitive Data
 
-Không phải chỉ query string mới cần lọc. Các route dạng sau có thể làm lộ định danh:
+Query strings are not the only part that requires filtering. Routes such as these can leak identifiers:
 
 ```text
 https://app.example.com/users/alice@example.test
@@ -58,58 +58,58 @@ https://app.example.com/reset/FAKE-RESET-TOKEN
 https://app.example.com/invoices/customer-93821/4821
 ```
 
-Path được gửi trong request line tới server và thường xuất hiện trong access log, proxy log hoặc APM. Vì vậy, đưa ID người dùng vào path vẫn có thể làm lộ dữ liệu dù không có query string.
+The path is sent in the request line to the server and usually appears in access logs, proxy logs, or APM. Thus, putting user IDs into the path can still expose data even without a query string.
 
-Hãy dùng route template hoặc tên trang đã định nghĩa trong analytics, ví dụ `user-profile` hoặc `invoice-detail`, thay vì gửi path thực tế.
+Use route templates or predefined page names in analytics, such as `user-profile` or `invoice-detail`, instead of sending actual paths.
 
-### 2.2. Query string thường được ghi lại ở nhiều lớp
+### 2.2. Query Strings Are Often Recorded at Multiple Layers
 
-Query string được gửi cùng HTTP request tới server. Nó có thể xuất hiện trong:
+Query strings are sent with the HTTP request to the server. They can appear in:
 
-- Browser developer tools và network logs.
-- Web server access log.
-- Reverse proxy, CDN, load balancer và WAF logs.
-- APM, tracing và error monitoring.
-- Analytics SDK hoặc tag manager.
-- Link được copy, gửi qua chat hoặc lưu trong bookmark.
-- Browser history và đồng bộ history giữa thiết bị.
+- Browser developer tools and network logs.
+- Web server access logs.
+- Reverse proxy, CDN, load balancer, and WAF logs.
+- APM, tracing, and error monitoring.
+- Analytics SDKs or tag managers.
+- Copied links sent via chat or saved in bookmarks.
+- Browser history and cross-device history sync.
 
-Một URL có HTTPS vẫn có thể bị ghi lại ở endpoint, proxy hoặc browser. HTTPS bảo vệ dữ liệu trên đường truyền giữa các điểm kết nối; nó không tự động xóa query khỏi log hoặc analytics payload.
+Even over HTTPS, a URL can still be logged at endpoints, proxies, or browsers. HTTPS protects data in transit between endpoints; it does not automatically strip queries from logs or analytics payloads.
 
-### 2.3. Fragment có hành vi khác query
+### 2.3. Fragments Behave Differently from Queries
 
-Phần sau dấu `#` được gọi là fragment. Browser không gửi fragment trong HTTP request tới server và không đưa fragment vào header Referer theo quy tắc URL/referrer thông thường.
+The part after `#` is called the fragment. Browsers do not send fragments in HTTP requests to the server and do not include fragments in the Referer header under standard URL/referrer rules.
 
-Tuy nhiên, JavaScript của trang có thể đọc fragment qua `location.hash` hoặc toàn bộ URL qua `location.href`. Vì vậy, nếu analytics SDK gửi nguyên URL từ JavaScript, fragment vẫn có thể bị thu thập.
+However, page JavaScript can read the fragment via `location.hash` or the entire URL via `location.href`. Therefore, if an analytics SDK sends the raw URL from JavaScript, the fragment can still be collected.
 
-Ví dụ:
+Example:
 
 ```js
 console.log(location.pathname); // /callback
 console.log(location.search);   // ?code=...
 console.log(location.hash);     // #state=...
-console.log(location.href);     // Có cả query và fragment
+console.log(location.href);     // Contains both query and fragment
 ```
 
-Không suy luận rằng fragment an toàn chỉ vì server không nhận nó. Nó vẫn có thể xuất hiện trong browser history, screenshot, clipboard, log phía client hoặc event analytics.
+Do not infer that a fragment is safe just because the server does not receive it. It can still appear in browser history, screenshots, clipboards, client-side logs, or analytics events.
 
-### 2.4. Userinfo và các phần URL khác
+### 2.4. Userinfo and Other URL Parts
 
-URL có thể có userinfo trước host, nhưng không nên nhúng username/password vào URL. Các thành phần này có thể xuất hiện trong history, copy/paste hoặc công cụ xử lý URL và tạo rủi ro ngoài ý muốn.
+A URL can contain userinfo before the host, though embedding username/password into URLs should be avoided. These components can appear in history, copy/paste, or URL-processing tools and create unintended risks.
 
-Khi phân tích URL, dùng API `URL` và `URLSearchParams` thay vì tự tách chuỗi bằng regex. Nhưng parse đúng cú pháp không làm dữ liệu trở nên an toàn; ứng dụng vẫn cần quyết định trường nào được phép gửi.
+When parsing URLs, use the `URL` and `URLSearchParams` APIs instead of splitting strings manually with regex. Yet syntactically correct parsing does not make data safe; the application still needs to decide which fields are allowed to be sent.
 
-## 3. URL đi vào analytics bằng cách nào?
+## 3. How Do URLs Enter Analytics?
 
-### 3.1. Page view tự động
+### 3.1. Automatic Page Views
 
-Nhiều analytics SDK có thể tự thu thập page view hoặc tự đính kèm các thuộc tính như page location, page title và referrer. Tên field và mặc định phụ thuộc sản phẩm, phiên bản và cấu hình.
+Many analytics SDKs automatically collect page views or attach attributes such as page location, page title, and referrer. Field names and defaults depend on the product, version, and configuration.
 
-Nếu URL hiện tại có token hoặc dữ liệu cá nhân, tính năng auto page view có thể gửi các giá trị đó trước khi ứng dụng kịp lọc. Cần kiểm tra cấu hình SDK và payload thực tế trong Network tab, không dựa vào tên gọi "ẩn danh" hoặc "analytics cơ bản".
+If the current URL has a token or personal data, auto page-view features can send those values before the application has a chance to filter them. Inspect SDK configuration and actual payloads in the Network tab rather than relying on labels like "anonymous" or "basic analytics".
 
-### 3.2. Ứng dụng tự gửi location.href
+### 3.2. Applications Explicitly Sending location.href
 
-Một pattern dễ gây rò rỉ:
+A pattern prone to leaks:
 
 ```js
 analytics.track("page_view", {
@@ -118,28 +118,28 @@ analytics.track("page_view", {
 });
 ```
 
-Cả hai field đều có thể chứa dữ liệu không cần thiết. `location.href` có thể chứa path, query và fragment; `document.referrer` có thể chứa URL trang trước tùy Referrer-Policy và nguồn điều hướng.
+Both fields can contain unnecessary data. `location.href` may contain paths, queries, and fragments; `document.referrer` may contain the previous page's URL depending on Referrer-Policy and navigation source.
 
-Nếu vendor cần biết trang nào được xem, gửi page name hoặc route template thay vì URL thô.
+If the vendor needs to know which page was viewed, send a page name or route template rather than the raw URL.
 
-### 3.3. Single-page application (SPA)
+### 3.3. Single-Page Applications (SPAs)
 
-Trong SPA, điều hướng thường thay đổi bằng History API mà không tải document mới. Analytics có thể được gọi trong router hook hoặc listener cho `popstate`.
+In an SPA, navigation typically updates via the History API without loading a new document. Analytics may be invoked in router hooks or `popstate` listeners.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Gửi URL đầy đủ sau mỗi lần `pushState`.
-- Gửi search term hoặc filter trong query.
-- Gửi route chứa user ID hoặc order ID.
-- Gửi cả URL cũ và URL mới khi transition.
-- Gửi page view trước khi consent hoặc privacy preference được áp dụng.
-- Gửi lại page view nhiều lần khi component mount/remount.
+- Sending the full URL after every `pushState`.
+- Sending search terms or filters in queries.
+- Sending routes containing user IDs or order IDs.
+- Sending both the old URL and new URL during transitions.
+- Sending page views before consent or privacy preferences are applied.
+- Firing duplicate page views when components mount/remount.
 
-Hãy xây dựng một hàm tạo analytics event duy nhất, nhận route đã phân loại và chỉ xuất các field được phép.
+Build a single analytics event factory that accepts a classified route and emits only permitted fields.
 
-### 3.4. Beacon và event khi rời trang
+### 3.4. Beacons and Page-Exit Events
 
-`navigator.sendBeacon()` thường được dùng để gửi analytics không chặn navigation. Nếu payload chứa `location.href`, query và fragment có thể bị gửi tới collector.
+`navigator.sendBeacon()` is commonly used to send analytics without blocking navigation. If the payload includes `location.href`, queries and fragments can be sent to the collector.
 
 ```js
 const payload = {
@@ -155,136 +155,136 @@ navigator.sendBeacon(
 );
 ```
 
-sendBeacon không phải cơ chế tự động ẩn dữ liệu. Nó chỉ là một cách gửi request; nội dung payload vẫn do ứng dụng quyết định. Không gửi URL thô chỉ vì request được gửi trong sự kiện pagehide hoặc navigation.
+sendBeacon is not an automatic data-hiding mechanism. It is merely a method for sending requests; the payload contents remain up to the application. Do not send raw URLs just because the request is dispatched in a pagehide or navigation event.
 
-### 3.5. Referrer và analytics
+### 3.5. Referrer and Analytics
 
-Một analytics SDK có thể tự đọc `document.referrer` hoặc browser có thể gửi header `Referer` khi tải resource. Hai cơ chế này liên quan nhưng không đồng nhất:
+An analytics SDK may read `document.referrer` directly, or the browser may send a `Referer` header when loading resources. These two mechanisms are related but not identical:
 
-- `document.referrer` là thuộc tính của document, phản ánh referrer mà browser cung cấp cho navigation hiện tại.
-- Header `Referer` là request header được browser gửi tới server đích theo Referrer Policy.
-- Analytics payload là dữ liệu JavaScript chủ động gửi; policy của Referer không tự lọc payload đó.
+- `document.referrer` is a document property reflecting the referrer the browser provided for the current navigation.
+- The `Referer` header is a request header sent by the browser to the destination server per Referrer Policy.
+- The analytics payload is data actively sent by JavaScript; Referer policies do not automatically filter that payload.
 
-Vì vậy, đặt Referrer-Policy không đủ nếu code analytics vẫn gửi `location.href` hoặc `document.referrer`.
+Therefore, setting Referrer-Policy is insufficient if analytics code still sends `location.href` or `document.referrer`.
 
-## 4. Những dữ liệu không nên đặt trong URL
+## 4. Data That Should Not Be Placed in URLs
 
-URL có thể đi qua nhiều hệ thống và người nhận hơn dự kiến. Tránh đặt trực tiếp:
+URLs can traverse more systems and recipients than expected. Avoid placing directly:
 
-- Password, PIN hoặc OTP.
-- Access token, refresh token hoặc session secret.
-- Reset-password token hoặc invite token có quyền sử dụng.
-- Email, số điện thoại hoặc địa chỉ cá nhân nếu không cần.
-- Search term có thể chứa thông tin riêng tư.
-- Dữ liệu sức khỏe, tài chính hoặc nội dung form.
-- Session ID, account ID ổn định hoặc identifier có thể liên kết người dùng.
-- Thông tin nội bộ về khách hàng, hợp đồng hoặc tài nguyên được bảo vệ.
+- Passwords, PINs, or OTPs.
+- Access tokens, refresh tokens, or session secrets.
+- Password-reset tokens or actionable invite tokens.
+- Personal emails, phone numbers, or addresses when not required.
+- Search terms that could contain private information.
+- Health, financial, or form submission data.
+- Session IDs, stable account IDs, or identifiers capable of correlating users.
+- Internal information about customers, contracts, or protected resources.
 
-Ngay cả khi parameter đã được URL-encode, dữ liệu vẫn là dữ liệu gốc sau khi decode. Encoding không phải encryption và không làm query string trở thành nơi lưu secret an toàn.
+Even when parameters are URL-encoded, the data remains the original data once decoded. Encoding is not encryption and does not make query strings a safe place to store secrets.
 
-### 4.1. Token trong URL
+### 4.1. Tokens in URLs
 
-Một URL reset password dạng:
+A password reset URL such as:
 
 ```text
 https://app.example.com/reset?token=ONE_TIME_SECRET
 ```
 
-có thể làm token xuất hiện trong access log, analytics, history và referrer. Nếu trang tải script bên thứ ba trước khi xử lý token, script cùng page context có thể đọc URL.
+can cause the token to appear in access logs, analytics, history, and referrers. If the page loads third-party scripts before processing the token, scripts in the same page context can read the URL.
 
-Nếu kiến trúc bắt buộc dùng token trong link email:
+If the architecture requires tokens in email links:
 
-1. Dùng token ngẫu nhiên, một lần và thời hạn ngắn.
-2. Chỉ gửi token qua HTTPS.
-3. Không tải analytics, quảng cáo hoặc script bên thứ ba trên trang callback/reset.
-4. Đặt Referrer-Policy chặt, thường là `no-referrer` cho trang nhạy cảm.
-5. Đổi token lấy một phiên xử lý phía server, xác minh và tiêu thụ token ngay.
-6. Loại token khỏi URL/history sau khi đã xử lý bằng cách phù hợp.
-7. Redact query trong access log, proxy, APM và error monitoring.
-8. Không ghi token vào log ứng dụng hoặc telemetry.
+1. Use random, single-use, short-lived tokens.
+2. Send tokens only over HTTPS.
+3. Do not load analytics, ads, or third-party scripts on callback/reset pages.
+4. Set a strict Referrer-Policy, typically `no-referrer` for sensitive pages.
+5. Exchange the token for a server-side processing session, verify, and consume the token immediately.
+6. Remove the token from the URL/history after processing using an appropriate method.
+7. Redact queries in access logs, proxies, APM, and error monitoring.
+8. Do not write tokens to application logs or telemetry.
 
-`history.replaceState()` chỉ làm sạch URL hiển thị trong history hiện tại sau khi trang đã tải. Nó không xóa request ban đầu khỏi server log, CDN log hoặc các hệ thống đã nhận URL trước thời điểm cleanup.
+`history.replaceState()` only cleans the URL displayed in current history after the page has loaded. It does not remove the initial request from server logs, CDN logs, or systems that received the URL prior to cleanup.
 
-### 4.2. OAuth/OIDC callback
+### 4.2. OAuth/OIDC Callbacks
 
-Một số flow OAuth/OIDC trả authorization code và state trong query của callback URL. Authorization code là credential ngắn hạn, dùng một lần và cần được trao đổi đúng client/redirect URI; nó vẫn phải được bảo vệ cho tới khi exchange hoàn tất.
+Some OAuth/OIDC flows return an authorization code and state in the callback URL query. An authorization code is a short-lived, single-use credential that must be exchanged by the proper client/redirect URI; it must still be protected until the exchange completes.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng Authorization Code Flow với PKCE cho public clients theo hướng dẫn hiện hành.
-- Xác thực state và các tham số giao thức trước khi hoàn tất callback.
-- Không gửi URL callback nguyên vẹn tới analytics hoặc third-party script.
-- Hạn chế log query tại edge/server.
-- Đổi code lấy token qua back channel theo đúng flow.
-- Sau khi xử lý, dùng replaceState để loại code/state khỏi URL nếu không còn cần.
-- Không dùng access token trong query string.
+- Use Authorization Code Flow with PKCE for public clients per current guidance.
+- Validate state and protocol parameters before completing the callback.
+- Do not send intact callback URLs to analytics or third-party scripts.
+- Restrict query logging at the edge/server.
+- Exchange the code for tokens via the back channel per the flow.
+- After processing, use replaceState to remove code/state from the URL if no longer needed.
+- Never place access tokens in the query string.
 
-Không loại bỏ state trước khi ứng dụng đã xác minh nó. Không đưa code hoặc token vào event, exception message hoặc support log.
+Do not remove state before the application has verified it. Do not include codes or tokens in events, exception messages, or support logs.
 
-## 5. Referrer và Referrer-Policy
+## 5. Referrers and Referrer-Policy
 
-### 5.1. Header Referer
+### 5.1. The Referer Header
 
-Khi browser điều hướng hoặc tải tài nguyên, nó có thể gửi header `Referer` để cho server biết nguồn điều hướng. Tên header được viết theo lịch sử là "Referer".
+When the browser navigates or loads resources, it can send the `Referer` header to inform the server of the navigation source. The header name is historically spelled "Referer".
 
-Giá trị có thể bao gồm origin, path và query của URL nguồn, tùy Referrer Policy. Fragment và userinfo không được gửi trong Referer thông thường.
+The value can include the origin, path, and query of the source URL, depending on Referrer Policy. Fragments and userinfo are not sent in normal Referer headers.
 
-Server nhận Referer có thể ghi nó vào access log, analytics hoặc fraud monitoring. Vì thế, URL nguồn nhạy cảm có thể rò rỉ sang một endpoint khác nếu policy cho phép.
+A server receiving Referer may record it in access logs, analytics, or fraud monitoring. Thus, a sensitive source URL can leak to another endpoint if the policy allows it.
 
 ### 5.2. Referrer-Policy
 
-Referrer Policy quyết định lượng thông tin referrer browser gửi:
+Referrer Policy determines how much referrer information the browser sends:
 
-| Policy | Hành vi khái quát |
+| Policy | General Behavior |
 |---|---|
-| `no-referrer` | Không gửi Referer |
-| `same-origin` | Chỉ gửi Referer cho request same-origin |
-| `origin` | Chỉ gửi origin |
-| `strict-origin` | Chỉ gửi origin; không gửi khi downgrade từ HTTPS xuống HTTP |
-| `origin-when-cross-origin` | Full URL same-origin, chỉ origin cross-origin |
-| `strict-origin-when-cross-origin` | Full URL same-origin; chỉ origin cross-origin; bỏ referrer khi downgrade |
-| `no-referrer-when-downgrade` | Gửi full URL trừ trường hợp downgrade |
-| `unsafe-url` | Gửi full URL trong nhiều trường hợp, kể cả cross-origin; tránh dùng cho dữ liệu nhạy cảm |
+| `no-referrer` | Do not send Referer |
+| `same-origin` | Send Referer only for same-origin requests |
+| `origin` | Send origin only |
+| `strict-origin` | Send origin only; do not send on HTTPS-to-HTTP downgrade |
+| `origin-when-cross-origin` | Full URL same-origin, origin only cross-origin |
+| `strict-origin-when-cross-origin` | Full URL same-origin; origin only cross-origin; drop referrer on downgrade |
+| `no-referrer-when-downgrade` | Send full URL except on downgrade |
+| `unsafe-url` | Send full URL in many cases, including cross-origin; avoid for sensitive data |
 
-Các browser hiện đại thường dùng `strict-origin-when-cross-origin` làm default nếu trang không đặt policy khác. Không nên dựa vào default vì header, meta tag hoặc thuộc tính element có thể thay đổi kết quả.
+Modern browsers typically default to `strict-origin-when-cross-origin` if a page sets no other policy. Do not rely on defaults because headers, meta tags, or element attributes can change the outcome.
 
-### 5.3. Đặt policy ở response header
+### 5.3. Setting Policy via Response Headers
 
-Ví dụ:
+Example:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Với trang chứa token hoặc thông tin nhạy cảm, có thể dùng policy chặt hơn:
+For pages containing tokens or sensitive information, a stricter policy can be used:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Response header áp dụng cho document và các request phát sinh theo quy tắc của browser. Cần kiểm tra header trên response thực tế, kể cả trang callback, error page và route SPA được server fallback.
+Response headers apply to the document and its spawned requests according to browser rules. Verify headers on actual responses, including callback pages, error pages, and server-fallback SPA routes.
 
-### 5.4. Meta tag và thuộc tính element
+### 5.4. Meta Tags and Element Attributes
 
-Có thể khai báo trong HTML:
+Can be declared in HTML:
 
 ```html
 <meta name="referrer" content="no-referrer">
 ```
 
-Hoặc giới hạn một link cụ thể:
+Or restricted on a specific link:
 
 ```html
 <a href="https://external.example.net/" rel="noreferrer">
-  Mở website bên ngoài
+  Open external website
 </a>
 ```
 
-Thuộc tính `referrerpolicy` cũng có thể áp dụng cho một số element tải resource. Tuy vậy, policy ở response header thường dễ quản lý tập trung hơn.
+The `referrerpolicy` attribute can also apply to certain resource-loading elements. Still, policies in response headers are generally easier to manage centrally.
 
-### 5.5. Referrer-Policy không lọc analytics payload
+### 5.5. Referrer-Policy Does Not Filter Analytics Payloads
 
-Nếu JavaScript chạy trong page gửi:
+If JavaScript running in the page sends:
 
 ```js
 analytics.track("page_view", {
@@ -292,61 +292,61 @@ analytics.track("page_view", {
 });
 ```
 
-thì browser không tự loại query/fragment theo Referrer-Policy. Policy kiểm soát referrer metadata, không kiểm soát mọi dữ liệu mà script chủ động gửi.
+the browser will not automatically strip queries/fragments under Referrer-Policy. The policy controls referrer metadata, not arbitrary data that scripts actively send.
 
-Ngoài ra, third-party classic script thường chạy trong realm của page và có thể đọc `location.href`. Đặt `no-referrer` không ngăn script đó đọc URL hiện tại.
+Furthermore, third-party classic scripts usually run in the page's realm and can read `location.href`. Setting `no-referrer` does not stop those scripts from reading the current URL.
 
-## 6. Các đường rò rỉ URL thường gặp
+## 6. Common URL Leakage Paths
 
-### 6.1. Browser history và đồng bộ
+### 6.1. Browser History and Sync
 
-URL đầy đủ có thể lưu trong history, bookmark, session restore và cơ chế đồng bộ browser giữa thiết bị. Người dùng có thể copy link hoặc chia sẻ màn hình; ứng dụng không kiểm soát toàn bộ các nơi này.
+Full URLs can be saved in history, bookmarks, session restore, and browser cross-device sync mechanisms. Users can copy links or share screens; the application does not control all of these places.
 
-Đừng coi URL query là nơi an toàn chỉ vì nó không hiển thị trong nội dung trang.
+Do not assume a URL query is safe just because it is not displayed in the page content.
 
-### 6.2. Server và infrastructure logs
+### 6.2. Server and Infrastructure Logs
 
-HTTP request target thường gồm path và query. Các hệ thống có thể ghi lại:
+The HTTP request target normally includes path and query. Systems that may record it include:
 
-- CDN/reverse proxy access log.
-- Web server access log.
-- WAF/security event.
-- Load balancer log.
-- APM trace/span URL.
-- Error reporting và exception context.
-- Audit log của backend.
+- CDN/reverse proxy access logs.
+- Web server access logs.
+- WAF/security events.
+- Load balancer logs.
+- APM trace/span URLs.
+- Error reporting and exception context.
+- Backend audit logs.
 
-Thiết lập log theo route template, redact các parameter nhạy cảm và giới hạn quyền truy cập/retention. Nếu cần query để xử lý request, backend vẫn có thể dùng query nhưng không nhất thiết phải ghi nguyên giá trị vào log.
+Configure logging by route template, redact sensitive parameters, and restrict access/retention. If the backend needs a query to process a request, it can still use the query without having to write the raw value to logs.
 
-### 6.3. Third-party resource request
+### 6.3. Third-Party Resource Requests
 
-Trang có URL nhạy cảm có thể tải image, font, script, iframe hoặc beacon từ bên thứ ba. Referer được gửi tùy policy. Ngoài ra, script bên thứ ba chạy trong page có thể đọc URL trực tiếp.
+Pages with sensitive URLs may load images, fonts, scripts, iframes, or beacons from third parties. Referer is sent according to policy. Additionally, third-party scripts running in the page can read the URL directly.
 
-Đặc biệt, một script analytics được phép thực thi trong document có thể truy cập các thuộc tính JavaScript mà page có quyền đọc. Referrer-Policy chỉ giảm một kênh metadata; nó không sandbox script.
+In particular, an analytics script allowed to execute in the document can access JavaScript properties the page itself can read. Referrer-Policy reduces only one metadata channel; it does not sandbox scripts.
 
-### 6.4. Redirect và link decoration
+### 6.4. Redirects and Link Decoration
 
-Một redirector có thể nhận URL chứa click ID hoặc query rồi chuyển tiếp sang site khác. Nếu ứng dụng chuyển tiếp toàn bộ query string không kiểm soát, secret hoặc identifier có thể đi qua nhiều domain.
+A redirector may receive a URL containing a click ID or query and forward it to another site. If the application forwards the entire query string unchecked, secrets or identifiers can travel across multiple domains.
 
-Chỉ chuyển tiếp parameter đã allowlist. Không nối toàn bộ query vào redirect URL đích. Kiểm tra open redirect và không cho phép attacker tùy ý chọn host đích.
+Forward only allowlisted parameters. Do not append the entire query to the destination redirect URL. Check for open redirects and do not allow attackers to arbitrarily choose the destination host.
 
-### 6.5. Error monitoring
+### 6.5. Error Monitoring
 
-Một số SDK ghi lại current URL khi xảy ra exception hoặc gửi breadcrumb navigation. Nếu query có token hoặc dữ liệu cá nhân, exception event có thể chứa dữ liệu đó dù analytics page view đã được lọc.
+Some SDKs record the current URL when an exception occurs or send navigation breadcrumbs. If the query contains tokens or personal data, exception events can carry that data even when analytics page views are filtered.
 
-Cấu hình redaction ở error monitoring, không đính kèm URL thô mặc định và tránh đưa secret vào exception message.
+Configure redaction in error monitoring, do not attach raw URLs by default, and avoid putting secrets in exception messages.
 
-### 6.6. Screenshot, support ticket và clipboard
+### 6.6. Screenshots, Support Tickets, and Clipboard
 
-URL có thể được copy vào ticket hỗ trợ, chat, email hoặc ảnh chụp màn hình. Nếu token nằm trong URL, việc chia sẻ link vô tình có thể trao quyền sử dụng token cho người nhận.
+URLs can be copied into support tickets, chats, emails, or screenshots. If a token is in the URL, accidentally sharing the link can grant the recipient permission to use the token.
 
-Dùng URL sạch trước khi người dùng được yêu cầu copy/chia sẻ. Hướng dẫn support không yêu cầu gửi URL chứa token; nếu cần điều tra, dùng request ID hoặc correlation ID không có quyền truy cập dữ liệu.
+Use clean URLs before asking users to copy/share them. Instruct support not to ask for URLs containing tokens; for investigation, use request IDs or correlation IDs that grant no data access.
 
-## 7. Thiết kế analytics an toàn
+## 7. Designing Safe Analytics
 
-### 7.1. Ưu tiên route name thay URL
+### 7.1. Prefer Route Names Over URLs
 
-Thay vì gửi:
+Instead of sending:
 
 ```js
 analytics.track("page_view", {
@@ -355,7 +355,7 @@ analytics.track("page_view", {
 });
 ```
 
-hãy gửi một tên trang do ứng dụng kiểm soát:
+send an application-controlled page name:
 
 ```js
 const pageNames = new Map([
@@ -376,11 +376,11 @@ function trackPageView() {
 }
 ```
 
-Nếu route có dynamic ID, không gửi nguyên path. Dùng route matcher để phân loại thành `product-detail` hoặc `order-detail` mà không đính kèm ID.
+If a route has a dynamic ID, do not send the raw path. Use a route matcher to classify it as `product-detail` or `order-detail` without attaching the ID.
 
-### 7.2. Allowlist parameter thực sự cần
+### 7.2. Allowlist Only Truly Necessary Parameters
 
-Nếu cần đo campaign, chỉ cho phép các giá trị đã định dạng và không chứa identifier cá nhân:
+If campaign measurement is needed, allow only formatted values that contain no personal identifiers:
 
 ```js
 function getAllowedCampaign(url) {
@@ -401,11 +401,11 @@ analytics.track("page_view", {
 });
 ```
 
-Allowlist cần gắn với mục đích cụ thể. Đừng cho phép toàn bộ query chỉ vì hiện tại ứng dụng "chưa dùng token". Một parameter tưởng như vô hại có thể được tái sử dụng cho email, account ID hoặc search term trong tương lai.
+Allowlists must map to a specific purpose. Never permit the entire query just because the application "doesn't use tokens yet." A seemingly harmless parameter can be repurposed for an email, account ID, or search term in the future.
 
-### 7.3. Referrer category thay referrer URL
+### 7.3. Referrer Category Instead of Referrer URL
 
-Nếu analytics cần đo nguồn điều hướng, có thể chỉ gửi nhóm nguồn:
+If analytics needs to measure navigation sources, you can send just the source category:
 
 ```js
 function getReferrerCategory(referrerValue) {
@@ -430,17 +430,17 @@ analytics.track("page_view", {
 });
 ```
 
-Nếu cần phân tích campaign/referral, dùng taxonomy rõ ràng và không gửi full path/query. Việc gửi origin/domain vẫn có thể tiết lộ nguồn truy cập; chỉ giữ khi metric thực sự cần.
+If campaign/referral analysis is required, use an explicit taxonomy and avoid sending full paths/queries. Sending origin/domain can still reveal traffic sources; retain it only when metrics genuinely require it.
 
-### 7.4. Tắt auto page view và gửi event sau khi lọc
+### 7.4. Disable Auto Page Views and Send Events After Filtering
 
-Với SDK hỗ trợ auto page view, hãy kiểm tra cách tắt hoặc cấu hình lại. Sau đó, ứng dụng tự gửi page view sau khi route đã được phân loại và consent đã được áp dụng.
+For SDKs supporting automatic page views, check how to disable or reconfigure them. Then have the application send page views manually after routes are classified and consent is applied.
 
-Tên cấu hình khác nhau giữa vendor. Không copy một option cụ thể nếu chưa kiểm tra tài liệu SDK đang dùng. Hãy xác minh bằng Network payload rằng SDK không còn gửi page_location/page_referrer thô.
+Configuration option names vary by vendor. Do not copy a specific option without checking the documentation for the SDK in use. Verify via Network payloads that the SDK no longer sends raw page_location/page_referrer.
 
-### 7.5. SPA route tracking
+### 7.5. SPA Route Tracking
 
-Tạo một hàm chung cho router:
+Create a shared helper for the router:
 
 ```js
 function onRouteChanged(route) {
@@ -451,22 +451,22 @@ function onRouteChanged(route) {
   });
 }
 
-// Router gọi hàm này sau mỗi navigation thành công.
+// The router calls this function after each successful navigation.
 ```
 
-Không tự động gửi `location.href` trong listener `popstate` hoặc hook route. Đảm bảo page view không bị gửi trùng và trạng thái consent được kiểm tra trước mỗi event.
+Do not automatically send `location.href` inside `popstate` listeners or route hooks. Ensure page views are not sent multiple times and consent status is checked before each event.
 
-### 7.6. Data minimization và retention
+### 7.6. Data Minimization and Retention
 
-Chỉ thu thập field cần thiết cho metric. Đặt thời hạn lưu, giới hạn quyền truy cập và xác định vendor/subprocessor nhận dữ liệu. Pseudonymous ID vẫn có thể liên kết hành vi và không tự động trở thành dữ liệu ẩn danh.
+Collect only fields needed for metrics. Set retention periods, restrict access, and identify vendors/subprocessors receiving data. Pseudonymous IDs can still correlate behavior and do not automatically become anonymous data.
 
-Không thu thập URL đầy đủ chỉ vì analytics SDK có field mặc định đó. Định nghĩa metric trước, sau đó chọn dữ liệu tối thiểu để tính metric.
+Do not collect full URLs simply because an analytics SDK includes that field by default. Define the metric first, then choose the minimum data needed to compute it.
 
-## 8. Làm sạch URL nhạy cảm
+## 8. Cleaning Sensitive URLs
 
-### 8.1. Dùng replaceState sau khi đã xử lý
+### 8.1. Use replaceState After Processing
 
-Khi ứng dụng buộc phải nhận một token hoặc code trong URL, có thể xóa parameter khỏi thanh địa chỉ/history sau khi xác minh và xử lý xong:
+When an application must receive a token or code in the URL, you can remove the parameter from the address bar/history once verification and processing complete:
 
 ```js
 function removeSensitiveParameters() {
@@ -481,7 +481,7 @@ function removeSensitiveParameters() {
     url.searchParams.delete(name);
   }
 
-  // Fragment có thể chứa state phía client; chỉ xóa sau khi đã xử lý.
+  // The fragment may contain client-side state; delete only after processing.
   url.hash = "";
 
   history.replaceState(
@@ -492,102 +492,102 @@ function removeSensitiveParameters() {
 }
 ```
 
-Không chạy cleanup trước khi hoàn tất việc xác minh và exchange cần thiết. Với OAuth callback, server-side callback và code exchange thường là lựa chọn tốt hơn để giảm thời gian code nằm trong page context.
+Do not run cleanup before completing required verification and exchanges. For OAuth callbacks, server-side callbacks and code exchanges are usually a better choice to minimize how long the code sits in the page context.
 
-### 8.2. Cleanup không xóa log đã phát sinh
+### 8.2. Cleanup Does Not Delete Logs Already Emitted
 
-Khi browser yêu cầu trang, server/CDN đã nhận path và query trước khi JavaScript chạy. `replaceState` không thể thu hồi dữ liệu khỏi:
+When the browser requests the page, the server/CDN has already received the path and query before JavaScript runs. `replaceState` cannot recall data from:
 
-- Request log đã ghi.
-- Proxy/CDN/WAF log.
-- Analytics event đã gửi.
-- Referrer đã được gửi tới request khác.
-- Screenshot, clipboard hoặc history đã đồng bộ.
+- Already-written request logs.
+- Proxy/CDN/WAF logs.
+- Already-sent analytics events.
+- Referrers already sent to other requests.
+- Screenshots, clipboards, or already-synced history.
 
-Do đó, cleanup là lớp giảm tiếp xúc tiếp theo. Biện pháp chính vẫn là không đặt secret trong URL hoặc redact tại nơi nhận request.
+Thus, cleanup is a follow-up exposure-reduction layer. The primary control remains not putting secrets in URLs or redacting at the request-receiving layer.
 
-### 8.3. Tránh third-party code trước khi cleanup
+### 8.3. Avoid Third-Party Code Before Cleanup
 
-Trang callback hoặc reset token nên là trang tối giản:
+Callback or reset-token pages should be minimal pages:
 
-- Không tải analytics/ad/tag manager.
-- Không nhúng widget bên ngoài.
-- Đặt Referrer-Policy phù hợp, thường là no-referrer.
-- Không ghi URL vào console hoặc error monitoring.
-- Xử lý token/code ngay và loại bỏ khỏi URL.
-- Điều hướng sang trang sạch sau khi hoàn tất.
+- Do not load analytics/ads/tag managers.
+- Do not embed external widgets.
+- Set an appropriate Referrer-Policy, typically no-referrer.
+- Do not log URLs to the console or error monitoring.
+- Process tokens/codes immediately and remove them from the URL.
+- Navigate to a clean page upon completion.
 
-Nếu script bên thứ ba đã chạy trước cleanup, nó có thể đọc URL nhạy cảm qua location.
+If a third-party script runs before cleanup, it can read the sensitive URL via location.
 
-### 8.4. Cache và response nhạy cảm
+### 8.4. Caching and Sensitive Responses
 
-Với trang xử lý token hoặc thông tin cá nhân, cân nhắc:
+For pages handling tokens or personal information, consider:
 
 ```http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-`no-store` hạn chế lưu response vào HTTP cache theo quy tắc caching. Nó không xóa browser history, server log hoặc analytics payload. Vẫn cần xử lý URL, script và log riêng.
+`no-store` restricts storing the response in HTTP caches per caching rules. It does not erase browser history, server logs, or analytics payloads. URLs, scripts, and logs still need separate handling.
 
-## 9. Kiểm soát logging ở server
+## 9. Controlling Server-Side Logging
 
-### 9.1. Log route template thay vì URL đầy đủ
+### 9.1. Log Route Templates Instead of Full URLs
 
-Một access log có thể ghi:
+An access log might record:
 
 ```text
 GET /orders/4821?email=demo@example.test 200
 ```
 
-Thay vì lưu nguyên request target, log route template và request ID:
+Instead of storing the raw request target, log the route template and a request ID:
 
 ```text
 GET /orders/:orderId 200 request_id=7f3a...
 ```
 
-Nếu cần giữ query để điều tra, chỉ log tên parameter đã allowlist hoặc trạng thái có/không có, không log value nhạy cảm.
+If queries are needed for investigation, log only allowlisted parameter names or presence/absence flags, not sensitive values.
 
-### 9.2. Redact ở mọi tầng
+### 9.2. Redact at Every Layer
 
-Redaction chỉ ở analytics SDK là chưa đủ. Kiểm tra:
+Redaction in the analytics SDK alone is not enough. Check:
 
-- CDN và edge logs.
-- Reverse proxy và ingress controller.
+- CDN and edge logs.
+- Reverse proxies and ingress controllers.
 - Web server access logs.
 - Application logs.
 - APM/tracing.
 - Error monitoring.
-- Security/WAF event.
-- Analytics collector.
-- Data warehouse và export.
+- Security/WAF events.
+- Analytics collectors.
+- Data warehouses and exports.
 
-Một hệ thống có thể đã nhận URL trước khi ứng dụng lọc payload. Hãy áp dụng quy tắc redaction càng gần điểm thu nhận càng tốt và giới hạn quyền truy cập log.
+A system may already have received the URL before the application filters payloads. Apply redaction rules as close to the ingestion point as possible and restrict log access permissions.
 
-### 9.3. Correlation ID thay URL chứa secret
+### 9.3. Correlation IDs Instead of URLs with Secrets
 
-Để debug, tạo request ID ngẫu nhiên không chứa quyền truy cập và liên kết log qua ID đó. Support hoặc developer có thể tra cứu trace bằng request ID theo quyền được cấp, thay vì yêu cầu người dùng gửi URL chứa token.
+For debugging, generate a random request ID carrying no access rights and correlate logs via that ID. Support or developers can look up traces by request ID under granted permissions rather than asking users to send URLs containing tokens.
 
-Không dùng email, access token hoặc session ID làm correlation ID.
+Do not use emails, access tokens, or session IDs as correlation IDs.
 
-### 9.4. Retention và access control
+### 9.4. Retention and Access Control
 
-Log vẫn có thể chứa dữ liệu cá nhân ngay cả khi đã redact một số parameter. Cần:
+Logs can still contain personal data even after some parameters are redacted. Require:
 
-- Thời hạn lưu phù hợp mục đích.
-- Quyền truy cập theo vai trò.
-- Audit việc truy cập log.
-- Mã hóa storage log và backup.
-- Quy trình xóa hoặc xử lý yêu cầu dữ liệu.
-- Kiểm tra dữ liệu log được export sang vendor nào.
+- Retention periods appropriate to the purpose.
+- Role-based access permissions.
+- Audit logging for log searches/exports.
+- Encryption of log storage and backups.
+- Deletion or data-request handling procedures.
+- Reviews of which vendors receive exported log data.
 
-## 10. CSP và các lớp bảo vệ liên quan
+## 10. CSP and Related Defense Layers
 
-### 10.1. CSP giới hạn nơi script gửi dữ liệu
+### 10.1. CSP Restricts Where Scripts Send Data
 
-`connect-src` giới hạn một số đích của fetch, XHR, WebSocket, EventSource và beacon. `img-src` giới hạn image/pixel; `script-src` giới hạn script; `frame-src` giới hạn iframe.
+`connect-src` limits certain destinations for fetch, XHR, WebSocket, EventSource, and beacons. `img-src` restricts images/pixels; `script-src` restricts scripts; `frame-src` restricts iframes.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```http
 Content-Security-Policy:
@@ -600,48 +600,48 @@ Content-Security-Policy:
   base-uri 'self'
 ```
 
-Policy phải phù hợp ứng dụng và được kiểm thử. Nếu analytics endpoint được cho phép trong connect-src, script vẫn có thể gửi dữ liệu tới endpoint đó. CSP không tự lọc query hoặc payload.
+Policies must fit the application and be tested. If an analytics endpoint is allowed in connect-src, scripts can still send data to that endpoint. CSP does not automatically filter queries or payloads.
 
-### 10.2. CSP không thay thế data minimization
+### 10.2. CSP Does Not Replace Data Minimization
 
-Một endpoint được allowlist vẫn có thể nhận dữ liệu quá mức. Hãy kết hợp:
+An allowlisted endpoint can still receive excessive data. Combine:
 
-- Route allowlist.
-- Field allowlist.
+- Route allowlists.
+- Field allowlists.
 - Consent gating.
-- Script inventory.
-- Review vendor.
+- Script inventories.
+- Vendor reviews.
 - Server-side redaction.
-- Kiểm tra payload thực tế.
+- Actual payload inspection.
 
-### 10.3. SRI và third-party script
+### 10.3. SRI and Third-Party Scripts
 
-Subresource Integrity giúp browser xác minh nội dung script/style tĩnh khớp hash mong đợi. Nó giảm nguy cơ tài nguyên bị thay đổi ngoài ý muốn, nhưng script đã được xác minh vẫn có thể đọc URL nếu được thực thi trong page realm.
+Subresource Integrity helps browsers verify that static script/style contents match expected hashes. It reduces the risk of unexpected resource tampering, yet a verified script can still read the URL if executed in the page realm.
 
-SRI là kiểm soát tính toàn vẹn, không phải bộ lọc privacy. Hãy giảm số script bên thứ ba và chỉ cấp dữ liệu cần thiết.
+SRI is an integrity control, not a privacy filter. Minimize third-party scripts and supply only necessary data.
 
-### 10.4. Consent và preference
+### 10.4. Consent and Preferences
 
-Nếu analytics cần consent theo yêu cầu áp dụng, tag không cần thiết phải chờ lựa chọn phù hợp. Khi người dùng từ chối hoặc rút lại consent, ngăn event mới và áp dụng chính sách cho state đã lưu.
+If analytics requires consent under applicable requirements, non-essential tags must wait for the appropriate choice. When users decline or withdraw consent, prevent new events and apply policies to stored state.
 
-Consent banner không làm sạch URL, không xóa log và không ngăn script đã chạy đọc location. Hãy áp dụng consent trước khi khởi tạo analytics hoặc tag manager.
+A consent banner does not clean URLs, erase logs, or stop already-running scripts from reading location. Apply consent before initializing analytics or tag managers.
 
-## 11. Lab local: so sánh URL thô và analytics event đã lọc
+## 11. Local Lab: Comparing Raw URLs and Filtered Analytics Events
 
-Lab dùng hai server loopback trên hai port:
+The lab uses two loopback servers on two ports:
 
-- Ứng dụng: `http://127.0.0.1:8080`.
-- Analytics collector giả lập: `http://127.0.0.1:8081`.
+- Application: `http://127.0.0.1:8080`.
+- Simulated analytics collector: `http://127.0.0.1:8081`.
 
-Trang demo sẽ được mở bằng URL có dữ liệu hoàn toàn giả. Server ứng dụng có thể nhìn thấy query trong request; fragment không được gửi tới server. Khi bấm nút, browser gửi một payload analytics tới collector để so sánh cách gửi URL thô với route name đã lọc.
+The demo page is opened using a URL with completely synthetic data. The application server can see the query in the request; the fragment is not sent to the server. When buttons are clicked, the browser sends an analytics payload to the collector to compare sending the raw URL versus a filtered route name.
 
-Chỉ dùng dữ liệu giả trong lab. Không nhập token, email hoặc URL thật của tài khoản.
+Use synthetic data only in the lab. Never enter real tokens, emails, or account URLs.
 
-### 11.1. Tạo file index.html
+### 11.1. Create index.html
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -651,12 +651,12 @@ Chỉ dùng dữ liệu giả trong lab. Không nhập token, email hoặc URL t
 <body>
   <h1>URL analytics privacy lab</h1>
   <p id="current-route"></p>
-  <p id="status" aria-live="polite">Chưa gửi event.</p>
+  <p id="status" aria-live="polite">No event sent yet.</p>
 
-  <button id="send-raw">Gửi URL thô (demo rủi ro)</button>
-  <button id="send-safe">Gửi event đã lọc</button>
+  <button id="send-raw">Send raw URL (risk demo)</button>
+  <button id="send-safe">Send filtered event</button>
 
-  <h2>Payload chuẩn bị gửi</h2>
+  <h2>Payload to be sent</h2>
   <pre id="preview"></pre>
 
   <script>
@@ -682,16 +682,16 @@ Chỉ dùng dữ liệu giả trong lab. Không nhập token, email hoặc URL t
 
       const queued = navigator.sendBeacon(collector, body);
       status.textContent = queued
-        ? "Browser đã xếp request vào hàng đợi. Xem terminal collector để xác nhận."
-        : "Browser không xếp được request; thử lại.";
+        ? "Browser queued the request. Check the collector terminal to confirm."
+        : "Browser failed to queue the request; retry.";
       preview.textContent = JSON.stringify(payload, null, 2);
     }
 
     document.getElementById("current-route").textContent =
-      "Route hiện tại: " + getPageName(location.pathname);
+      "Current route: " + getPageName(location.pathname);
 
     document.getElementById("send-raw").addEventListener("click", () => {
-      // Chỉ dùng URL giả trong lab để thấy query và fragment có thể bị gửi.
+      // Use synthetic URLs only in the lab to see that queries and fragments can be sent.
       sendPayload({
         event: "page_view",
         page_url: location.href,
@@ -700,7 +700,7 @@ Chỉ dùng dữ liệu giả trong lab. Không nhập token, email hoặc URL t
     });
 
     document.getElementById("send-safe").addEventListener("click", () => {
-      // Payload production nên chỉ gồm route name và field đã allowlist.
+      // Production payloads should include only route names and allowlisted fields.
       sendPayload({
         event: "page_view",
         page_name: getPageName(location.pathname)
@@ -711,7 +711,7 @@ Chỉ dùng dữ liệu giả trong lab. Không nhập token, email hoặc URL t
 </html>
 ```
 
-### 11.2. Tạo file server.mjs
+### 11.2. Create server.mjs
 
 ```js
 import { createServer } from "node:http";
@@ -729,8 +729,8 @@ const appServer = createServer((req, res) => {
     return;
   }
 
-  // Lab cố ý hiển thị query giả để chứng minh server nhận query,
-  // nhưng fragment không nằm trong HTTP request.
+  // The lab intentionally logs synthetic queries to prove the server receives queries,
+  // whereas fragments are absent from the HTTP request.
   console.log("APP REQUEST:", {
     path: url.pathname,
     query: url.search
@@ -789,124 +789,124 @@ analyticsServer.listen(8081, "127.0.0.1", () => {
 });
 ```
 
-### 11.3. Chạy lab
+### 11.3. Run the Lab
 
-Trong thư mục chứa hai file, chạy:
+In the directory containing both files, run:
 
 ```bash
 node server.mjs
 ```
 
-Mở URL giả sau trong browser:
+Open the following synthetic URL in the browser:
 
 ```text
 http://127.0.0.1:8080/account/reset?email=demo%40example.test&token=FAKE-RESET-123#access_token=FAKE-FRAGMENT-456
 ```
 
-Các giá trị trên chỉ là chuỗi giả. Không thay bằng token hoặc email thật.
+The values above are strictly synthetic strings. Do not replace them with real tokens or emails.
 
-### 11.4. Quan sát kết quả
+### 11.4. Observe the Results
 
-1. Xem terminal app server: request có path và query; không có fragment.
-2. Trang hiển thị route name `password-reset`.
-3. Mở DevTools → Network và bật Preserve log.
-4. Bấm **Gửi URL thô**.
-5. Xem terminal collector: payload chứa query và fragment vì JavaScript gửi `location.href`.
-6. Xem header Referer của request collector: với policy strict-origin-when-cross-origin và hai port khác nhau, browser thường chỉ gửi origin, không gửi full path/query.
-7. Bấm **Gửi event đã lọc**.
-8. Xem terminal collector: payload chỉ có event và page name.
-9. So sánh hai payload; request đã lọc không mang email/token giả.
-10. Xóa query và fragment khỏi URL, reload và thử lại.
+1. Check the app server terminal: the request includes the path and query; there is no fragment.
+2. The page displays the route name `password-reset`.
+3. Open DevTools → Network and enable Preserve log.
+4. Click **Send raw URL**.
+5. Check the collector terminal: the payload contains both the query and fragment because JavaScript sent `location.href`.
+6. Check the Referer header on the collector request: with strict-origin-when-cross-origin and two different ports, the browser typically sends only the origin, not the full path/query.
+7. Click **Send filtered event**.
+8. Check the collector terminal: the payload contains only the event and page name.
+9. Compare the two payloads; the filtered request carries no synthetic email/token.
+10. Remove the query and fragment from the URL, reload, and try again.
 
-`sendBeacon()` trả về boolean cho biết browser đã chấp nhận xếp request vào hàng đợi; nó không chứng minh collector đã xử lý thành công. Terminal collector là nơi xác nhận request đã tới trong lab.
+`sendBeacon()` returns a boolean indicating whether the browser accepted queuing the request; it does not prove the collector processed it successfully. The collector terminal confirms the request arrived in the lab.
 
-### 11.5. Thử Referrer-Policy
+### 11.5. Test Referrer-Policy
 
-Thử thay response header trong lab thành `no-referrer` rồi reload. Khi bấm gửi event, kiểm tra header Referer ở collector không còn được gửi.
+Try changing the response header in the lab to `no-referrer` and reload. When clicking send event, verify the Referer header on the collector is no longer sent.
 
-Sau đó thử `origin` để quan sát chỉ origin được gửi. Không thử `unsafe-url` trên dữ liệu thật; policy này có thể gửi full URL trong nhiều context và làm tăng rò rỉ.
+Then try `origin` to observe that only the origin is sent. Do not test `unsafe-url` on real data; this policy can send full URLs across many contexts and increases leakage.
 
-Kết quả có thể khác theo browser và context. Hãy kiểm tra request headers thực tế thay vì suy luận từ cấu hình.
+Results can vary by browser and context. Inspect actual request headers rather than inferring from configuration.
 
-### 11.6. Giới hạn của lab
+### 11.6. Lab Limitations
 
-Lab minh họa sự khác biệt giữa request URL, fragment, Referer và analytics payload. Nó không mô phỏng toàn bộ analytics SDK, CDN, APM hoặc consent platform. Trong production, cần kiểm tra cả network payload, browser logs, server logs và vendor configuration.
+The lab demonstrates the difference between request URLs, fragments, Referer, and analytics payloads. It does not simulate full analytics SDKs, CDNs, APMs, or consent platforms. In production, inspect network payloads, browser logs, server logs, and vendor configurations.
 
-## 12. Checklist review URL trong analytics
+## 12. Analytics URL Review Checklist
 
-Trước khi phát hành analytics hoặc trang có URL callback:
+Before releasing analytics or pages with callback URLs:
 
-1. **URL inventory:** Path/query/fragment có thể chứa ID, token, email hoặc search term không?
-2. **Page view:** SDK có auto-collect page_location/page_referrer không?
-3. **SPA:** Router có gửi URL thô sau pushState/popstate không?
-4. **Beacon:** Payload khi pagehide có chứa location.href không?
-5. **Referrer:** Response có Referrer-Policy phù hợp không?
-6. **Third-party script:** Script bên ngoài có thể đọc URL trước khi cleanup không?
-7. **OAuth/reset:** Code/token có ngắn hạn, một lần và được xử lý đúng flow không?
-8. **Cleanup:** URL có được làm sạch sau khi xác minh/exchange hoàn tất không?
-9. **Server logs:** CDN, proxy, web server, WAF và APM có redact query nhạy cảm không?
-10. **Error monitoring:** SDK có ghi current URL hoặc breadcrumb chứa query không?
-11. **Allowlist:** Analytics chỉ nhận route name và field đã được duyệt không?
-12. **Consent:** Analytics có chỉ chạy sau lựa chọn phù hợp không?
-13. **CSP:** connect-src/img-src/script-src có giới hạn theo vendor cần thiết không?
-14. **Retention:** Payload và log có retention/access control rõ ràng không?
-15. **Verification:** Đã kiểm tra Network payload và collector thực tế chưa?
+1. **URL inventory:** Can paths/queries/fragments contain IDs, tokens, emails, or search terms?
+2. **Page views:** Does the SDK auto-collect page_location/page_referrer?
+3. **SPA:** Does the router send raw URLs after pushState/popstate?
+4. **Beacons:** Do pagehide payloads include location.href?
+5. **Referrer:** Do responses carry an appropriate Referrer-Policy?
+6. **Third-party scripts:** Can external scripts read the URL before cleanup?
+7. **OAuth/reset:** Are codes/tokens short-lived, single-use, and processed via proper flows?
+8. **Cleanup:** Is the URL cleaned after verification/exchange completes?
+9. **Server logs:** Do CDNs, proxies, web servers, WAFs, and APMs redact sensitive queries?
+10. **Error monitoring:** Does the SDK log current URLs or breadcrumbs containing queries?
+11. **Allowlist:** Does analytics receive only route names and approved fields?
+12. **Consent:** Does analytics run only after appropriate choices?
+13. **CSP:** Are connect-src/img-src/script-src restricted to necessary vendors?
+14. **Retention:** Do payloads and logs have explicit retention/access controls?
+15. **Verification:** Have actual Network payloads and collector logs been verified?
 
-## 13. Những hiểu lầm phổ biến
+## 13. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| "HTTPS làm query string bí mật." | HTTPS bảo vệ trên đường truyền; endpoint và log vẫn có thể thấy query. |
-| "Fragment không gửi lên server nên luôn an toàn." | JavaScript có thể đọc fragment và gửi nó trong analytics payload. |
-| "Referrer-Policy no-referrer lọc mọi URL analytics." | Policy chỉ kiểm soát referrer metadata; script vẫn có thể gửi location.href. |
-| "Không có CORS header thì analytics không nhận event." | CORS liên quan quyền đọc response; không nên dựa vào nó để lọc dữ liệu gửi. |
-| "Chỉ query string mới nhạy cảm." | Path, fragment, referrer và redirect parameter cũng có thể chứa dữ liệu. |
-| "Hash token không thể bị lộ." | Hash không được gửi trong request ban đầu nhưng có thể bị JavaScript, history hoặc analytics thu thập. |
-| "replaceState xóa token khỏi mọi nơi." | Nó cập nhật URL/history hiện tại; server/CDN log và event đã gửi vẫn còn. |
-| "Analytics vendor chỉ nhận field mình truyền thủ công." | SDK có thể tự thu page URL, title, referrer hoặc navigation event tùy cấu hình. |
-| "Ẩn query trên UI là đủ." | Network request, log, SDK và script vẫn có thể nhìn thấy URL. |
-| "Hash email là anonymous." | Hash có thể được đối chiếu và liên kết; thường chỉ là pseudonymous identifier. |
-| "CSP tự loại parameter nhạy cảm." | CSP giới hạn nguồn request/script, không làm sạch payload. |
-| "SRI ngăn analytics đọc URL." | SRI xác minh file; script đã chạy vẫn có quyền của page realm. |
-| "Server-side analytics không thể rò rỉ URL." | Backend vẫn có thể gửi URL hoặc identifier nếu payload không được lọc. |
-| "Consent banner làm sạch dữ liệu đã thu." | Consent điều khiển việc xử lý theo lựa chọn; không thu hồi log/event đã gửi trước đó. |
+| "HTTPS makes query strings secret." | HTTPS protects data in transit; endpoints and logs can still see queries. |
+| "Fragments are not sent to the server, so they are always safe." | JavaScript can read fragments and send them in analytics payloads. |
+| "Referrer-Policy no-referrer filters all analytics URLs." | The policy controls referrer metadata only; scripts can still send location.href. |
+| "Without CORS headers, analytics won't receive events." | CORS governs response reading permissions; do not rely on it to filter outbound data. |
+| "Only query strings are sensitive." | Paths, fragments, referrers, and redirect parameters can also contain sensitive data. |
+| "Hash tokens cannot leak." | Hashes are omitted from initial requests but can be collected by JavaScript, history, or analytics. |
+| "replaceState removes tokens everywhere." | It updates only the current URL/history; server/CDN logs and already-sent events remain. |
+| "Analytics vendors receive only fields I pass manually." | SDKs may auto-collect page URLs, titles, referrers, or navigation events depending on configuration. |
+| "Hiding queries in the UI is enough." | Network requests, logs, SDKs, and scripts can still see the URL. |
+| "Hashing an email makes it anonymous." | Hashes can be matched and correlated; they are usually only pseudonymous identifiers. |
+| "CSP automatically strips sensitive parameters." | CSP restricts request/script origins; it does not sanitize payloads. |
+| "SRI stops analytics from reading URLs." | SRI verifies file integrity; running scripts still have the permissions of the page realm. |
+| "Server-side analytics cannot leak URLs." | Backends can still transmit URLs or identifiers if payloads are not filtered. |
+| "Consent banners purge already-collected data." | Consent governs processing per choice; it does not recall previously sent logs/events. |
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-1. URL có những thành phần nào và thành phần nào thường xuất hiện trong HTTP request?
-2. Vì sao path có thể làm lộ thông tin cá nhân dù không có query?
-3. Fragment khác query string ở điểm nào?
-4. Vì sao JavaScript analytics có thể thu thập fragment?
-5. Analytics SDK có thể tự động thu những thuộc tính page nào?
-6. SPA có thể tạo URL leak qua những hook/navigation event nào?
-7. sendBeacon có tự lọc URL không?
-8. Referrer-Policy điều khiển thông tin gì?
-9. strict-origin-when-cross-origin xử lý referrer same-origin và cross-origin ra sao?
-10. Vì sao no-referrer không ngăn script đọc location.href?
-11. Những hệ thống nào có thể log query string?
-12. Vì sao token reset password không nên tồn tại lâu trong URL?
-13. OAuth authorization code cần được bảo vệ như thế nào?
-14. replaceState có giới hạn gì khi cleanup URL?
-15. Vì sao route allowlist tốt hơn gửi URL đầy đủ?
-16. Tại sao analytics cần kiểm soát cả client SDK và server collector?
-17. CSP và SRI giúp giảm rủi ro nào, và không giải quyết rủi ro nào?
-18. Những bước nào cần kiểm tra trong lab để chứng minh URL đã được lọc?
+1. What components can a URL have and which ones normally appear in HTTP requests?
+2. Why can paths expose personal information even without a query?
+3. How do fragments differ from query strings?
+4. Why can JavaScript analytics collect fragments?
+5. Which page attributes can analytics SDKs collect automatically?
+6. Through which hooks/navigation events can an SPA cause URL leaks?
+7. Does sendBeacon automatically filter URLs?
+8. What information does Referrer-Policy control?
+9. How does strict-origin-when-cross-origin handle same-origin and cross-origin referrers?
+10. Why does no-referrer not stop scripts from reading location.href?
+11. Which systems can log query strings?
+12. Why should password reset tokens not linger in URLs?
+13. How should OAuth authorization codes be protected?
+14. What are the limitations of replaceState when cleaning URLs?
+15. Why is a route allowlist better than sending full URLs?
+16. Why must analytics be controlled at both the client SDK and server collector?
+17. Which risks do CSP and SRI mitigate, and which do they not solve?
+18. What steps should be checked in the lab to prove a URL has been filtered?
 
-**Đáp án định hướng:** (1) Scheme, host, port, path, query và fragment; fragment không gửi trong request HTTP thông thường. (2) Path được gửi tới server và thường có trong log. (3) Query gửi tới server; fragment giữ phía client nhưng JavaScript có thể đọc. (4) Vì location.href/location.hash truy cập được trong page. (5) Page location, title, referrer và navigation event tùy SDK. (6) pushState, replaceState, popstate và router hook. (7) Không; payload do ứng dụng tạo. (8) Header Referer được gửi tới request đích. (9) Full URL same-origin, chỉ origin cross-origin và bỏ khi downgrade. (10) Nó không hạn chế JavaScript trong page. (11) CDN, proxy, server, WAF, APM, error monitoring và analytics. (12) URL có thể vào history, logs, referrer và third-party scripts. (13) Dùng code ngắn hạn, một lần, PKCE, xác minh state và exchange đúng flow. (14) Không xóa request/log/event đã phát sinh trước cleanup. (15) Route name tránh gửi ID, query và fragment không cần thiết. (16) Client có thể tự gửi dữ liệu; server/infrastructure đã nhận URL trước khi client lọc. (17) CSP giới hạn nguồn; SRI kiểm tra integrity; không tự redact dữ liệu. (18) So sánh request thô và safe payload, kiểm tra collector logs, Referer và app request query.
+**Guided answers:** (1) Scheme, host, port, path, query, and fragment; fragments are not sent in normal HTTP requests. (2) Paths are sent to the server and commonly appear in logs. (3) Queries are sent to the server; fragments stay client-side but JavaScript can read them. (4) Because location.href/location.hash are accessible inside the page. (5) Page location, title, referrer, and navigation events depending on SDK. (6) pushState, replaceState, popstate, and router hooks. (7) No; payloads are built by the application. (8) The Referer header sent to destination requests. (9) Full URL same-origin, origin only cross-origin, and dropped on downgrade. (10) It does not restrict JavaScript inside the page. (11) CDNs, proxies, servers, WAFs, APMs, error monitoring, and analytics. (12) URLs can enter history, logs, referrers, and third-party scripts. (13) Use short-lived, single-use codes, PKCE, state verification, and proper flow exchange. (14) It does not delete requests/logs/events emitted prior to cleanup. (15) Route names avoid sending unnecessary IDs, queries, and fragments. (16) Clients can send data directly; servers/infrastructure already received URLs before client filtering. (17) CSP restricts sources; SRI checks integrity; neither redacts data automatically. (18) Compare raw requests and safe payloads, and inspect collector logs, Referer, and app request queries.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RFC 9110 — HTTP Semantics, Referer](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.3): Ý nghĩa và quy tắc header Referer.
-- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): Các policy và cách cấu hình.
-- [MDN — Referer header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referer): Thông tin referrer trong HTTP request.
-- [MDN — URL API](https://developer.mozilla.org/en-US/docs/Web/API/URL): Parse và thao tác URL an toàn.
-- [MDN — URLSearchParams](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams): Đọc và sửa query parameter.
-- [MDN — History.replaceState()](https://developer.mozilla.org/en-US/docs/Web/API/History/replaceState): Cập nhật URL/history mà không tải lại document.
-- [MDN — Navigator.sendBeacon()](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon): Gửi dữ liệu nhỏ khi navigation/page lifecycle thay đổi.
-- [OWASP — Information Exposure Through Query Strings in URL](https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url): Rủi ro dữ liệu nhạy cảm trong query string.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): Quản lý log, dữ liệu nhạy cảm và retention.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): Khuyến nghị bảo vệ OAuth flow và authorization code.
-- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): Giới hạn nguồn script và kết nối.
-- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): Kiểm tra tính toàn vẹn của script/style bên ngoài.
+- [RFC 9110 — HTTP Semantics, Referer](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.3): Meaning and rules of the Referer header.
+- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): Policies and configuration methods.
+- [MDN — Referer header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referer): Referrer information in HTTP requests.
+- [MDN — URL API](https://developer.mozilla.org/en-US/docs/Web/API/URL): Safe URL parsing and manipulation.
+- [MDN — URLSearchParams](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams): Reading and modifying query parameters.
+- [MDN — History.replaceState()](https://developer.mozilla.org/en-US/docs/Web/API/History/replaceState): Updating URL/history without reloading the document.
+- [MDN — Navigator.sendBeacon()](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon): Sending small payloads on navigation/page lifecycle changes.
+- [OWASP — Information Exposure Through Query Strings in URL](https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url): Risks of sensitive data in query strings.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): Log management, sensitive data, and retention.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): Recommendations for protecting OAuth flows and authorization codes.
+- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): Restricting script and connection sources.
+- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): Verifying integrity of external scripts/styles.
 
-**Kết nối với mô hình bảo mật web:** URL có thể đi vào analytics qua page-view tự động, SPA navigation, beacon, referrer và log ở nhiều tầng. Query và path được gửi tới server; fragment không được gửi trong HTTP request thông thường nhưng JavaScript vẫn có thể đọc và chuyển tiếp. Referrer-Policy chỉ giới hạn header Referer, còn CSP chỉ giới hạn nguồn tài nguyên. Hãy ưu tiên route/field allowlist, không đặt secret trong URL, redact log tại edge và backend, kiểm tra SDK thực tế và làm sạch callback URL sau khi xử lý đúng flow.
+**Connection to the web security model:** URLs can enter analytics via automatic page views, SPA navigation, beacons, referrers, and multi-layer logs. Queries and paths are sent to the server; fragments are omitted from standard HTTP requests but JavaScript can still read and forward them. Referrer-Policy restricts only the Referer header, while CSP restricts only resource sources. Prioritize route/field allowlists, keep secrets out of URLs, redact logs at edge and backend layers, audit actual SDK behavior, and clean callback URLs after processing them via proper flows.

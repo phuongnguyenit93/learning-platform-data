@@ -1,120 +1,120 @@
-# Chọn phạm vi kiểm tra schema, ngữ nghĩa và lỗi của API
+# Scoping API Schema, Semantic, and Error Validation
 
-Trong module `VALIDATION_TESTING_STRATEGY`, kiểm thử API cần xác nhận hợp đồng mà một dịch vụ cung cấp cho các bên tiêu thụ. Hợp đồng API không chỉ quy định tên endpoint hoặc cấu trúc JSON. Nó còn bao gồm kiểu dữ liệu, trường bắt buộc, ý nghĩa của dữ liệu, điều kiện nghiệp vụ, quyền truy cập, trạng thái phản hồi và cách hệ thống xử lý khi có lỗi.
+Within the `VALIDATION_TESTING_STRATEGY` module, API testing must verify the contract that a service provides to its consumers. An API contract does not merely specify endpoint names or JSON structure. It also includes data types, required fields, data meaning, business conditions, access permissions, response statuses, and how the system behaves when errors occur.
 
-Khi xác định phạm vi kiểm tra, cần phân biệt ba lớp chính:
+When determining validation scope, distinguish three primary layers:
 
-- **Schema:** hình dạng và ràng buộc cấu trúc của request, response, header và các đối tượng dữ liệu.
-- **Ngữ nghĩa (semantics):** ý nghĩa và quy tắc xử lý của dữ liệu, trạng thái, hành động và kết quả nghiệp vụ.
-- **Lỗi API:** cách API phản hồi khi đầu vào, quyền hạn, trạng thái hệ thống hoặc phụ thuộc không đáp ứng điều kiện.
+- **Schema:** the shape and structural constraints of requests, responses, headers, and data objects.
+- **Semantics:** the meaning and processing rules of data, states, actions, and business outcomes.
+- **API errors:** how the API responds when inputs, permissions, system state, or dependencies fail to meet conditions.
 
-Ba lớp có liên hệ nhưng cung cấp các bằng chứng khác nhau. Một response có thể hợp lệ theo JSON Schema nhưng vẫn chứa tổng tiền sai. Một request có thể đúng cấu trúc nhưng vi phạm quyền nghiệp vụ. Một API có thể xử lý đúng luồng thành công nhưng trả lỗi không nhất quán hoặc để lại tác dụng phụ khi timeout.
+The three layers are related yet provide different forms of evidence. A response can be valid against a JSON Schema and still contain the wrong total amount. A request can be structurally valid yet violate business authorization. An API can handle the happy path properly yet return inconsistent errors or leave side effects behind on timeout.
 
-Bài học này hướng dẫn cách chọn phạm vi kiểm tra schema, ngữ nghĩa và lỗi dựa trên hợp đồng, thay đổi và rủi ro. Mục tiêu là tạo danh mục kiểm thử có thể truy vết, đủ sâu ở các điểm quan trọng và phù hợp với vai trò của API trong hệ thống.
+This lesson guides how to scope schema, semantic, and error checks based on contracts, changes, and risks. The goal is to build a traceable test catalog that goes deep enough at critical points and aligns with the API's role in the system.
 
-## 1. Hiểu hợp đồng API trước khi chọn phạm vi
+## 1. Understanding the API Contract Before Scoping
 
-### 1.1. Hợp đồng API bao gồm những gì?
+### 1.1. What Does an API Contract Include?
 
-Hợp đồng API (API contract) mô tả cách bên tiêu thụ tương tác với bên cung cấp và những điều hai bên có thể kỳ vọng. Tùy giao thức và kiểu API, hợp đồng có thể bao gồm:
+An API contract describes how consumers interact with a provider and what both sides can expect. Depending on protocol and API style, a contract may include:
 
-- Đường dẫn, phương thức và phiên bản endpoint.
-- Query parameter, path parameter, header và nội dung request.
-- Schema của request và response.
-- Mã trạng thái, header và cấu trúc response.
-- Quy tắc xác thực, phân quyền và giới hạn sử dụng.
-- Ý nghĩa nghiệp vụ của trường dữ liệu và thao tác.
-- Quy tắc idempotency, thứ tự xử lý và trạng thái bất đồng bộ.
-- Cách biểu diễn lỗi, điều kiện retry và khả năng phục hồi.
-- Các giới hạn tương thích và chính sách thay đổi phiên bản.
+- Endpoint paths, methods, and versions.
+- Query parameters, path parameters, headers, and request body.
+- Request and response schemas.
+- Status codes, headers, and response structures.
+- Authentication, authorization, and usage limit rules.
+- Business meaning of data fields and operations.
+- Idempotency rules, processing order, and asynchronous states.
+- Error representation, retry conditions, and recoverability.
+- Compatibility constraints and version change policies.
 
-Hợp đồng có thể được mô tả bằng OpenAPI, AsyncAPI, JSON Schema, tài liệu giao thức, ví dụ request/response hoặc thỏa thuận giữa các nhóm. Tài liệu chỉ là một phần bằng chứng; cần đối chiếu với hành vi triển khai và kỳ vọng của consumer.
+Contracts may be described using OpenAPI, AsyncAPI, JSON Schema, protocol documentation, request/response examples, or agreements between teams. Documentation is only one piece of evidence; it must be cross-checked against implementation behavior and consumer expectations.
 
-### 1.2. Ba lớp kiểm tra
+### 1.2. The Three Validation Layers
 
-| Lớp | Câu hỏi chính | Ví dụ phát hiện |
+| Layer | Core Question | Examples of Defects Found |
 |---|---|---|
-| Schema | Dữ liệu có đúng hình dạng và ràng buộc cấu trúc không? | Trường bắt buộc bị thiếu, sai kiểu, enum không hợp lệ |
-| Ngữ nghĩa | Dữ liệu và hành vi có đúng ý nghĩa nghiệp vụ không? | Tổng tiền sai, trạng thái chuyển không hợp lệ, quyền truy cập vượt phạm vi |
-| Lỗi API | Khi điều kiện không đạt, API có phản hồi và giữ trạng thái đúng không? | Trả sai mã lỗi, lộ stack trace, tạo dữ liệu một phần sau khi thất bại |
+| Schema | Does the data match the declared shape and structural constraints? | Missing required field, wrong type, invalid enum |
+| Semantics | Do the data and behavior match business meaning? | Wrong total amount, invalid state transition, out-of-scope access |
+| API Errors | When conditions are not met, does the API respond and preserve state properly? | Wrong error code, leaked stack trace, partial data created after failure |
 
-Một trường hợp kiểm thử có thể bao phủ nhiều lớp. Ví dụ, gửi một request có kiểu dữ liệu hợp lệ nhưng số lượng âm có thể kiểm tra schema nếu schema quy định minimum, đồng thời kiểm tra ngữ nghĩa nếu quy tắc nghiệp vụ cấm số lượng âm. Khi ghi phạm vi, nêu rõ mục tiêu chính để tránh hiểu nhầm về độ bao phủ.
+A single test case can cover multiple layers. For example, sending a request with valid data types but a negative quantity can test the schema if the schema defines a minimum, while also testing semantics if business rules forbid negative quantities. When documenting scope, state the primary objective clearly to avoid misunderstandings about coverage.
 
-### 1.3. Phân biệt kiểm tra API với kiểm thử giao diện
+### 1.3. Distinguishing API Testing from UI Testing
 
-Kiểm thử API tập trung vào hợp đồng và hành vi của endpoint hoặc thông điệp. Nó có thể chạy trực tiếp qua HTTP, RPC, message broker hoặc công cụ phù hợp với giao thức. Kiểm thử giao diện xác nhận cách người dùng tương tác với sản phẩm.
+API testing focuses on the contract and behavior of endpoints or messages. It can run directly over HTTP, RPC, a message broker, or protocol-appropriate tooling. UI testing verifies how users interact with the product.
 
-API có thể đúng hợp đồng nhưng giao diện gửi sai dữ liệu. Ngược lại, giao diện có thể hiển thị đúng một thông báo trong khi API lưu dữ liệu không chính xác. Vì vậy, cần phối hợp kiểm thử ở các tầng:
+An API may adhere to its contract while the UI sends incorrect data. Conversely, the UI may display the right message while the API persists inaccurate data. Therefore, testing must be coordinated across layers:
 
-- Schema và contract test để xác nhận hình dạng giao tiếp.
-- Kiểm thử thành phần và tích hợp để xác nhận logic cùng tương tác dịch vụ.
-- Kiểm thử API theo ngữ nghĩa để xác nhận quy tắc nghiệp vụ.
-- E2E để xác nhận hành trình người dùng khi kết quả phụ thuộc nhiều thành phần.
+- Schema and contract tests to verify communication shape.
+- Component and integration tests to verify logic and service interactions.
+- Semantic API tests to verify business rules.
+- E2E tests to verify user journeys when outcomes depend on multiple components.
 
-Không cần đẩy mọi trường hợp lên E2E nếu API có thể được kiểm tra trực tiếp với dữ liệu và bằng chứng đáng tin cậy.
+There is no need to push every case up to E2E if the API can be tested directly with reliable data and evidence.
 
-## 2. Chọn phạm vi kiểm tra schema
+## 2. Scoping Schema Validation
 
-Schema xác định cấu trúc dữ liệu mà API chấp nhận hoặc trả về. Kiểm tra schema giúp phát hiện sai lệch giữa tài liệu, consumer và provider trước khi chúng gây lỗi ở các tầng cao hơn.
+Schemas define the data structures that an API accepts or returns. Schema checks help detect discrepancies among documentation, consumers, and providers before they cause failures at higher layers.
 
-### 2.1. Những thành phần schema cần xem xét
+### 2.1. Schema Elements to Consider
 
-Với request và response, kiểm tra các thuộc tính phù hợp:
+For requests and responses, check the relevant properties:
 
-| Thành phần | Câu hỏi kiểm tra | Ví dụ |
+| Element | Validation Question | Example |
 |---|---|---|
-| Kiểu dữ liệu | Giá trị có đúng kiểu được công bố không? | `amount` là number, `createdAt` là string theo định dạng thời gian |
-| Trường bắt buộc | Trường nào phải có? | Request tạo đơn cần `customerId` và `items` |
-| Nullable | Trường có được phép nhận null không? | `middleName` có thể null theo hợp đồng |
-| Định dạng | Giá trị có đúng định dạng được quy định không? | UUID, email, date-time |
-| Giới hạn số | Giá trị tối thiểu, tối đa và độ dài có đúng không? | `quantity` lớn hơn 0 |
-| Enum | Giá trị có thuộc tập cho phép không? | `status` là một trong các trạng thái được công bố |
-| Mảng | Kiểu phần tử, số lượng và tính duy nhất có đúng không? | `items` là mảng các item, có ít nhất một phần tử |
-| Đối tượng lồng nhau | Cấu trúc con có đúng không? | Mỗi item có `productId` và `quantity` |
-| Trường bổ sung | Có cho phép thuộc tính ngoài schema không? | Hợp đồng quy định reject hay ignore trường không biết |
-| Header | Content-Type, Accept, Authorization và header tùy chỉnh có đúng không? | Response JSON có Content-Type phù hợp |
+| Data type | Does the value match the published type? | `amount` is a number, `createdAt` is a date-time string |
+| Required fields | Which fields must be present? | Order creation request requires `customerId` and `items` |
+| Nullable | Is the field allowed to accept null? | `middleName` may be null per the contract |
+| Format | Does the value match the specified format? | UUID, email, date-time |
+| Numeric/length bounds | Are minimum, maximum, and length constraints respected? | `quantity` is greater than 0 |
+| Enum | Does the value belong to the allowed set? | `status` is one of the published statuses |
+| Arrays | Are element types, counts, and uniqueness valid? | `items` is an array of items with at least one element |
+| Nested objects | Is the nested structure valid? | Each item has `productId` and `quantity` |
+| Additional properties | Are properties outside the schema allowed? | Contract specifies whether unknown fields are rejected or ignored |
+| Headers | Are Content-Type, Accept, Authorization, and custom headers valid? | JSON response has an appropriate Content-Type |
 
-Không phải mọi schema đều dùng cùng cách biểu diễn null, format hoặc trường bổ sung. Hãy đọc đúng phiên bản đặc tả và xác định công cụ kiểm tra có diễn giải các từ khóa giống provider hay không.
+Not all schemas represent null, formats, or additional properties the same way. Read the exact specification version and check whether the test tool interprets keywords the same way as the provider.
 
-### 2.2. Kiểm tra request schema
+### 2.2. Validating Request Schemas
 
-Request schema cần được kiểm tra với:
+Request schemas should be tested with:
 
-- Request hợp lệ tối thiểu theo hợp đồng.
-- Request hợp lệ có các trường tùy chọn.
-- Thiếu từng trường bắt buộc quan trọng.
-- Sai kiểu dữ liệu.
-- Giá trị null ở trường không cho phép null.
-- Giá trị ngoài giới hạn hoặc sai định dạng.
-- Enum không được hỗ trợ.
-- Mảng rỗng, phần tử sai kiểu hoặc vượt giới hạn.
-- Đối tượng lồng nhau thiếu hoặc sai trường.
-- Trường không được công bố hoặc trường mở rộng theo chính sách.
-- Header hoặc content type không phù hợp.
+- Minimal valid request per the contract.
+- Valid request including optional fields.
+- Omitting each key required field.
+- Wrong data types.
+- Null values on non-nullable fields.
+- Out-of-range or malformed values.
+- Unsupported enum values.
+- Empty arrays, wrong element types, or exceeding array bounds.
+- Missing or invalid fields in nested objects.
+- Undeclared or extension fields according to policy.
+- Inappropriate headers or content types.
 
-Không cần tạo tổ hợp mọi trường sai trong một request. Nên chọn trường hợp cô lập để xác định rõ quy tắc bị vi phạm và bổ sung một số trường hợp kết hợp có ý nghĩa để kiểm tra thứ tự xác thực hoặc xử lý nhiều lỗi.
+You do not need to combine every invalid field into a single request. Choose isolated cases to clearly identify the violated rule, and supplement with a few meaningful combinations to test validation ordering or multi-error handling.
 
-### 2.3. Kiểm tra response schema
+### 2.3. Validating Response Schemas
 
-Response schema thường bị bỏ sót vì nhóm chỉ tập trung vào request. Tuy nhiên, response là hợp đồng mà consumer dựa vào để xử lý dữ liệu.
+Response schemas are often overlooked when teams focus only on requests. However, the response is the contract consumers rely on to process data.
 
-Kiểm tra:
+Check:
 
-- Response thành công có đủ trường được cam kết.
-- Kiểu, định dạng và nullability ổn định.
-- Giá trị enum thuộc tập đã công bố.
-- Các trường tùy chọn xuất hiện đúng điều kiện.
-- Mảng và đối tượng lồng nhau có cấu trúc đúng.
-- Trường nhạy cảm hoặc trường nội bộ không bị trả ra ngoài.
-- Response lỗi tuân theo schema lỗi đã thống nhất.
-- Các mã trạng thái khác nhau trả về cấu trúc phù hợp.
-- Header, pagination và metadata có định dạng đúng.
+- Successful responses contain all committed fields.
+- Types, formats, and nullability remain stable.
+- Enum values belong to the published set.
+- Optional fields appear under the right conditions.
+- Arrays and nested objects have valid structure.
+- Sensitive or internal fields are not leaked externally.
+- Error responses conform to the agreed error schema.
+- Different status codes return appropriate structures.
+- Headers, pagination, and metadata are formatted correctly.
 
-Nếu một trường response mới được thêm, cần đánh giá liệu consumer cũ có chấp nhận trường bổ sung không. Nếu trường cũ bị xóa, đổi kiểu hoặc đổi ý nghĩa, nguy cơ phá vỡ tương thích cao hơn.
+If a new response field is added, evaluate whether existing consumers accept additional fields. If an old field is removed, changes type, or changes meaning, the risk of breaking compatibility is much higher.
 
-### 2.4. Ví dụ schema request và response
+### 2.4. Request and Response Schema Example
 
-Giả sử API tạo đơn hàng nhận danh sách sản phẩm và trả về mã đơn cùng trạng thái:
+Suppose an order creation API accepts a list of products and returns an order ID and status:
 
 ```yaml
 CreateOrderRequest:
@@ -161,364 +161,364 @@ CreateOrderResponse:
       minimum: 0
 ```
 
-Từ schema này có thể tạo kiểm tra cho trường bắt buộc, kiểu UUID, mảng items, quantity và các trường response. Tuy nhiên, schema chưa mô tả đầy đủ các quy tắc như khách hàng có được phép mua sản phẩm đó không, giá lấy từ nguồn nào, tồn kho có đủ không hoặc tổng tiền đã bao gồm thuế và phí nào. Những điều đó thuộc kiểm tra ngữ nghĩa và nghiệp vụ.
+From this schema, checks can be derived for required fields, UUID format, the items array, quantity, and response fields. However, the schema does not fully express rules such as whether the customer is permitted to buy that product, where the price comes from, whether inventory is sufficient, or which taxes and fees are included in the total amount. Those belong to semantic and business validation.
 
-### 2.5. Kiểm tra schema có tính tương thích
+### 2.5. Checking Schema Compatibility
 
-Khi hợp đồng thay đổi, cần đánh giá tác động đến consumer hiện tại.
+When a contract changes, evaluate the impact on existing consumers.
 
-| Thay đổi schema | Rủi ro thường gặp | Câu hỏi cần xác minh |
+| Schema Change | Common Risk | Question to Verify |
 |---|---|---|
-| Thêm trường response tùy chọn | Consumer nghiêm ngặt có thể từ chối trường lạ | Consumer có bỏ qua trường chưa biết không? |
-| Thêm trường request bắt buộc | Consumer cũ có thể không gửi trường mới | Có default, phiên bản mới hoặc giai đoạn chuyển tiếp không? |
-| Xóa trường response | Consumer đang đọc trường có thể lỗi | Có consumer nào còn phụ thuộc không? |
-| Đổi kiểu trường | Consumer không parse được | Có thể thêm trường mới và duy trì trường cũ tạm thời không? |
-| Thu hẹp enum | Giá trị cũ có thể không còn được chấp nhận | Có consumer hoặc dữ liệu đang dùng giá trị bị loại không? |
-| Thay đổi nullable | Consumer có thể xử lý null hoặc thiếu trường sai cách | Hành vi cũ và mới có tương thích không? |
-| Đổi ý nghĩa trường nhưng giữ kiểu | Schema checker có thể không phát hiện | Có cần trường mới hoặc phiên bản hợp đồng mới không? |
+| Add optional response field | Strict consumers may reject unknown fields | Do consumers ignore unknown fields? |
+| Add required request field | Old consumers may not send the new field | Is there a default, a new version, or a transition period? |
+| Remove response field | Consumers reading that field may fail | Are any consumers still dependent on it? |
+| Change field type | Consumers cannot parse it | Can a new field be added while keeping the old field temporarily? |
+| Narrow an enum | Old values may no longer be accepted | Are consumers or data still using the removed values? |
+| Change nullability | Consumers may mishandle null or missing fields | Are old and new behaviors compatible? |
+| Change field meaning while keeping type | Schema checkers may miss it | Is a new field or new contract version needed? |
 
-Một số thay đổi nhìn qua có vẻ bổ sung nhưng vẫn phá vỡ consumer. Ví dụ, thêm một trường bắt buộc trong request có thể khiến mọi client cũ gửi request không còn hợp lệ. Cần kiểm tra tương thích theo cả chiều request và response, theo cách provider và consumer sử dụng hợp đồng.
+Some seemingly additive changes still break consumers. For example, adding a required field to a request can invalidate requests from all legacy clients. Compatibility must be checked in both request and response directions, reflecting how providers and consumers actually use the contract.
 
-## 3. Chọn phạm vi kiểm tra ngữ nghĩa API
+## 3. Scoping API Semantic Validation
 
-Schema xác nhận cấu trúc; ngữ nghĩa xác nhận giá trị và hành vi có đúng ý nghĩa hay không. Đây là lớp cần kiến thức nghiệp vụ và hiểu biết về vòng đời dữ liệu.
+Schemas verify structure; semantics verify whether values and behavior make business sense. This layer requires domain knowledge and an understanding of the data lifecycle.
 
-### 3.1. Kiểm tra quy tắc nghiệp vụ
+### 3.1. Checking Business Rules
 
-Với mỗi endpoint, xác định:
+For each endpoint, identify:
 
-- Điều kiện để thao tác được phép.
-- Quy tắc tính toán hoặc biến đổi dữ liệu.
-- Quan hệ giữa các trường.
-- Điều kiện chuyển trạng thái.
-- Tác động đến dữ liệu và đối tượng liên quan.
-- Quyền hạn của tác nhân.
-- Hành vi khi cùng một thao tác được gửi lặp hoặc đồng thời.
+- Preconditions for the operation to be permitted.
+- Data calculation or transformation rules.
+- Cross-field relationships.
+- State transition conditions.
+- Effects on related data and entities.
+- Actor permissions.
+- Behavior when the same operation is sent repeatedly or concurrently.
 
-Ví dụ, `quantity` là số nguyên dương theo schema vẫn chưa đủ. API cần xác nhận số lượng không vượt tồn kho khả dụng, sản phẩm còn được bán và khách hàng được phép mua trong giới hạn chính sách.
+For example, `quantity` being a positive integer under the schema is not enough. The API must confirm that the quantity does not exceed available inventory, the product is still for sale, and the customer is allowed to purchase within policy limits.
 
-### 3.2. Kiểm tra quan hệ giữa các trường
+### 3.2. Checking Cross-Field Relationships
 
-Nhiều quy tắc không thể diễn tả chỉ bằng kiểu dữ liệu của từng trường:
+Many rules cannot be expressed solely by individual field types:
 
-- `startDate` phải trước `endDate`.
-- `currency` phải phù hợp với đơn vị tiền trong `amount`.
-- `discountAmount` không được lớn hơn giá trị đủ điều kiện giảm.
-- Nếu `paymentMethod` là chuyển khoản, một số thông tin ngân hàng có thể bắt buộc.
-- Nếu `status` là CONFIRMED, phải có điều kiện xác nhận tương ứng.
-- Tổng các dòng chi tiết phải khớp với tổng đơn theo quy tắc làm tròn.
+- `startDate` must precede `endDate`.
+- `currency` must match the currency unit in `amount`.
+- `discountAmount` must not exceed the eligible discount value.
+- If `paymentMethod` is bank transfer, certain bank details may be required.
+- If `status` is CONFIRMED, corresponding confirmation conditions must be met.
+- The sum of line items must match the order total under rounding rules.
 
-Các trường hợp này cần kiểm tra ở lớp nghiệp vụ hoặc validation logic của API. Schema có thể biểu diễn một số quan hệ đơn giản, nhưng không nên giả định schema checker đã xác minh mọi bất biến.
+These cases must be tested in the API's business or validation logic layer. Schemas can express some simple relationships, but do not assume a schema checker verifies every invariant.
 
-### 3.3. Kiểm tra trạng thái và chuyển trạng thái
+### 3.3. Checking State and State Transitions
 
-Với API thay đổi trạng thái, cần xác định:
+For APIs that mutate state, identify:
 
-- Trạng thái ban đầu hợp lệ.
-- Hành động được phép trong trạng thái đó.
-- Trạng thái tiếp theo.
-- Các chuyển đổi bị cấm.
-- Hành vi khi yêu cầu lặp.
-- Tác động đến dữ liệu hoặc dịch vụ liên quan.
+- Valid initial states.
+- Actions allowed in each state.
+- Next states.
+- Forbidden transitions.
+- Behavior on repeated requests.
+- Effects on related data or services.
 
-Ví dụ với đơn hàng:
+Example with an order:
 
-| Trạng thái hiện tại | Hành động | Kết quả mong đợi |
+| Current State | Action | Expected Result |
 |---|---|---|
-| PENDING_PAYMENT | Thanh toán thành công | Chuyển sang trạng thái đã xác nhận theo quy trình |
-| PENDING_PAYMENT | Hủy đơn | Hủy nếu chính sách cho phép và giải phóng giữ chỗ |
-| CONFIRMED | Hủy đơn | Xử lý theo chính sách hủy sau xác nhận |
-| SHIPPED | Hủy đơn | Từ chối hoặc chuyển sang quy trình trả hàng phù hợp |
-| CANCELLED | Xác nhận thanh toán mới | Không tự động khôi phục đơn nếu không có quy trình hợp lệ |
+| PENDING_PAYMENT | Payment succeeds | Transitions to confirmed state per workflow |
+| PENDING_PAYMENT | Cancel order | Cancels if policy allows and releases reservation |
+| CONFIRMED | Cancel order | Handled according to post-confirmation cancellation policy |
+| SHIPPED | Cancel order | Rejected or routed to appropriate return workflow |
+| CANCELLED | New payment confirmation | Does not automatically restore the order without a valid workflow |
 
-Bảng là ví dụ minh họa. Trạng thái và chuyển đổi thực tế phải được xác nhận theo nghiệp vụ. Kiểm thử cần quan sát cả response và trạng thái được lưu, vì API có thể trả thành công nhưng dữ liệu chuyển sai.
+The table is an illustrative example. Actual states and transitions must be confirmed against business rules. Tests should observe both the response and persisted state, because an API can return success while writing the wrong state transition.
 
-### 3.4. Kiểm tra quyền và ngữ cảnh người gọi
+### 3.4. Checking Caller Permissions and Context
 
-Một request đúng schema vẫn có thể không được phép thực hiện. Phạm vi ngữ nghĩa cần xem xét:
+A schema-valid request may still be unauthorized. Semantic scope must consider:
 
-- Người gọi đã xác thực hay chưa.
-- Vai trò có quyền gọi endpoint không.
-- Người gọi có quyền trên đối tượng cụ thể không.
-- Có giới hạn theo tenant, tổ chức hoặc chủ sở hữu dữ liệu không.
-- Quyền có thay đổi theo trạng thái đối tượng không.
-- Dữ liệu nhạy cảm có bị lộ trong response hoặc error không.
+- Whether the caller is authenticated.
+- Whether the role has permission to call the endpoint.
+- Whether the caller has permission on the specific target resource.
+- Whether there are tenant, organization, or data-owner restrictions.
+- Whether permissions change based on resource state.
+- Whether sensitive data is exposed in responses or errors.
 
-Kiểm tra cả truy cập hợp lệ, thiếu quyền, quyền sai phạm vi và truy cập trực tiếp bằng ID của đối tượng không thuộc người gọi. Đừng chỉ dựa vào việc giao diện ẩn nút thao tác; API phải thực thi kiểm soát quyền ở phía server.
+Test valid access, missing permissions, out-of-scope permissions, and direct access using IDs of objects not owned by the caller. Do not rely solely on the UI hiding action buttons; the API must enforce authorization on the server side.
 
-### 3.5. Kiểm tra tính lặp và đồng thời
+### 3.5. Checking Idempotency and Concurrency
 
-Với các thao tác tạo, thanh toán, đặt chỗ hoặc cập nhật trạng thái, gửi lại request có thể tạo tác dụng phụ trùng lặp. Cần làm rõ API có hỗ trợ idempotency key hay không, key có phạm vi và thời hạn ra sao, và cùng key với payload khác được xử lý thế nào.
+For creation, payment, reservation, or state-update operations, resending requests can produce duplicate side effects. Clarify whether the API supports idempotency keys, what the key scope and retention period are, and how the same key with a different payload is handled.
 
-Các tình huống cần cân nhắc:
+Scenarios to consider:
 
-- Gửi cùng request hai lần liên tiếp.
-- Gửi lại sau khi client timeout nhưng server có thể đã xử lý.
-- Hai request đồng thời cập nhật cùng đối tượng.
-- Hai người cùng lấy tài nguyên cuối cùng.
-- Cùng idempotency key nhưng payload khác.
-- Retry sau khi nhận lỗi tạm thời.
+- Sending the same request twice in succession.
+- Resending after a client timeout when the server may have already processed the request.
+- Two concurrent requests updating the same object.
+- Two callers competing for the last unit of a resource.
+- Same idempotency key with a different payload.
+- Retrying after receiving a transient error.
 
-Kết quả cần kiểm tra số bản ghi, số giao dịch, trạng thái cuối và response của từng lần gọi. Một mã HTTP thành công không đủ chứng minh thao tác chỉ được thực hiện một lần.
+Results must check record counts, transaction counts, final state, and the response of each call. A successful HTTP status code alone does not prove the operation executed only once.
 
-### 3.6. Kiểm tra thời gian, đơn vị và độ chính xác
+### 3.6. Checking Time, Units, and Precision
 
-Các lỗi ngữ nghĩa thường xuất hiện khi dữ liệu có thời gian hoặc đơn vị:
+Semantic bugs frequently appear when data involves time or units:
 
-- Timestamp có timezone hay không.
-- Ngày giờ được hiểu theo UTC hay múi giờ nghiệp vụ.
-- Khoảng thời gian có bao gồm thời điểm đầu hoặc cuối không.
-- Số tiền dùng đơn vị nhỏ nhất hay số thập phân.
-- Quy tắc làm tròn và độ chính xác được áp dụng ở đâu.
-- Đơn vị đo có được chuyển đổi đúng không.
-- Giá trị mặc định có ý nghĩa gì khi trường bị bỏ qua.
+- Whether timestamps include a time zone.
+- Whether dates and times are interpreted in UTC or a business time zone.
+- Whether time ranges are inclusive or exclusive of start or end points.
+- Whether monetary amounts use the smallest currency unit or decimals.
+- Where rounding and precision rules are applied.
+- Whether measurement units are converted accurately.
+- What default values mean when a field is omitted.
 
-Ví dụ, `amount: 1000` có thể là 1.000 đồng, 1.000 đơn vị tiền hoặc 10,00 theo đơn vị nhỏ nhất tùy hợp đồng. Nếu không xác định rõ đơn vị và currency, schema vẫn hợp lệ nhưng consumer có thể xử lý sai giá trị.
+For example, `amount: 1000` could mean 1,000 dong, 1,000 currency units, or 10.00 in minor units depending on the contract. Without clear unit and currency definitions, the schema remains valid while the consumer miscalculates the value.
 
-## 4. Chọn phạm vi kiểm tra lỗi API
+## 4. Scoping API Error Validation
 
-Kiểm thử lỗi xác nhận API phản hồi đúng khi điều kiện không đạt và không tạo ra tác dụng phụ sai. Phạm vi cần bao gồm cả lỗi do client, quyền hạn, trạng thái nghiệp vụ, giới hạn hệ thống và phụ thuộc.
+Error validation confirms that the API responds properly when conditions are not met and leaves no erroneous side effects. Scope must cover client errors, authorization, business state, system limits, and dependencies.
 
-### 4.1. Nhóm lỗi cần xem xét
+### 4.1. Error Categories to Consider
 
-| Nhóm | Ví dụ | Điều cần kiểm tra |
+| Category | Example | What to Verify |
 |---|---|---|
-| Request không hợp lệ | Thiếu trường, sai kiểu, sai format | Mã trạng thái, cấu trúc lỗi, không tạo dữ liệu |
-| Xác thực | Token thiếu, hết hạn hoặc không hợp lệ | Từ chối truy cập, không lộ thông tin |
-| Phân quyền | Vai trò hoặc chủ sở hữu không đủ quyền | Không thực hiện thao tác, không tiết lộ dữ liệu ngoài phạm vi |
-| Không tìm thấy | ID không tồn tại hoặc tài nguyên không khả dụng | Phản hồi nhất quán và không làm thay đổi trạng thái |
-| Xung đột trạng thái | Cập nhật không phù hợp trạng thái hiện tại | Báo xung đột theo hợp đồng và giữ dữ liệu nhất quán |
-| Giới hạn sử dụng | Vượt rate limit hoặc quota | Phản hồi giới hạn và thông tin retry nếu có |
-| Phụ thuộc lỗi | Database, dịch vụ ngoài hoặc hàng đợi không sẵn sàng | Timeout, lỗi tạm thời, phục hồi và trạng thái cuối |
-| Lỗi nội bộ | Exception hoặc lỗi xử lý ngoài dự kiến | Phản hồi an toàn, log có thể truy vết, không lộ chi tiết nhạy cảm |
-| Payload quá lớn | Vượt giới hạn kích thước hoặc số phần tử | Từ chối có kiểm soát, không làm cạn tài nguyên |
-| Trùng lặp hoặc đồng thời | Gửi lại hoặc tranh chấp tài nguyên | Không tạo tác dụng phụ trùng và xử lý xung đột đúng |
+| Invalid request | Missing field, wrong type, bad format | Status code, error structure, no data created |
+| Authentication | Missing, expired, or invalid token | Access denied, no information leaked |
+| Authorization | Insufficient role or ownership | Operation not executed, no out-of-scope data leaked |
+| Not found | Non-existent ID or unavailable resource | Consistent response and no state mutation |
+| State conflict | Update incompatible with current state | Conflict reported per contract and data kept consistent |
+| Usage limits | Rate limit or quota exceeded | Limit response and retry information if provided |
+| Dependency failure | Database, external service, or queue unavailable | Timeout, transient error, recovery, and final state |
+| Internal error | Unexpected exception or processing failure | Safe response, traceable logs, no sensitive details leaked |
+| Oversized payload | Exceeds size or element count limit | Controlled rejection without exhausting resources |
+| Duplicate or concurrent | Resubmission or resource contention | No duplicate side effects and proper conflict handling |
 
-Không phải mọi API cần tất cả tình huống với cùng mức độ. Chọn theo chức năng, rủi ro, hợp đồng và khả năng ảnh hưởng đến consumer.
+Not every API needs all scenarios to the same degree. Select based on functionality, risk, contract, and potential consumer impact.
 
-### 4.2. Kiểm tra mã trạng thái và error schema
+### 4.2. Checking Status Codes and Error Schemas
 
-Với mỗi lỗi được công bố, xác nhận:
+For each published error, verify:
 
-- Mã trạng thái HTTP hoặc mã lỗi theo giao thức phù hợp.
-- Content-Type và cấu trúc payload.
-- Mã lỗi máy đọc được có ổn định theo hợp đồng.
-- Thông điệp đủ hữu ích nhưng không tiết lộ thông tin nhạy cảm.
-- Trường chi tiết hoặc lỗi theo từng field nếu hợp đồng yêu cầu.
-- Correlation ID hoặc trace ID để hỗ trợ điều tra nếu được thiết kế.
-- Header retry hoặc thời điểm thử lại nếu có.
-- Không trả stack trace, câu truy vấn, secret hoặc dữ liệu nội bộ cho consumer.
+- Appropriate HTTP status code or protocol-level error code.
+- Content-Type and payload structure.
+- Machine-readable error code that stays stable per the contract.
+- Helpful message that avoids leaking sensitive information.
+- Detail fields or per-field errors if required by the contract.
+- Correlation ID or trace ID to support investigation if designed.
+- Retry headers or retry timing if applicable.
+- No stack traces, query strings, secrets, or internal data returned to consumers.
 
-Không nên giả định mọi lỗi đều dùng một mã chung. Ví dụ, request sai cấu trúc thường được xử lý khác với request hợp lệ về cấu trúc nhưng xung đột với trạng thái hiện tại. Mã và cấu trúc cụ thể phải theo hợp đồng đã thống nhất.
+Do not assume all errors share a single generic code. For example, a structurally malformed request is typically handled differently from a structurally valid request that conflicts with current state. Specific codes and structures must follow the agreed contract.
 
-### 4.3. Phân biệt lỗi client và lỗi server
+### 4.3. Distinguishing Client Errors from Server Errors
 
-Ở mức khái quát, nhóm có thể xem xét:
+Broadly speaking, teams can consider:
 
-- **Lỗi phía client:** request không hợp lệ, thiếu xác thực, không đủ quyền, tài nguyên không tồn tại hoặc xung đột trạng thái.
-- **Lỗi phía server hoặc phụ thuộc:** lỗi nội bộ, dịch vụ phụ thuộc không sẵn sàng, gateway timeout hoặc lỗi xử lý tạm thời.
+- **Client-side errors:** invalid request, missing authentication, insufficient permissions, non-existent resource, or state conflict.
+- **Server-side or dependency errors:** internal error, dependent service unavailable, gateway timeout, or transient processing failure.
 
-Cách phân loại này giúp định hướng retry và chẩn đoán, nhưng không nên chỉ dựa vào dải mã trạng thái để quyết định. Hợp đồng cần nói rõ lỗi nào có thể thử lại, lỗi nào cần sửa request hoặc yêu cầu người dùng can thiệp.
+This classification guides retry and diagnosis, but decisions should not rely solely on status code ranges. The contract must clearly state which errors are retryable and which require modifying the request or user intervention.
 
-### 4.4. Kiểm tra tác dụng phụ khi API thất bại
+### 4.4. Checking Side Effects When an API Fails
 
-Một API có thể trả lỗi nhưng đã tạo một phần dữ liệu. Đây là vấn đề quan trọng với thao tác nhiều bước.
+An API may return an error after already creating partial data. This is a critical issue for multi-step operations.
 
-Ví dụ, API tạo đơn ghi bản ghi đơn hàng, sau đó gọi dịch vụ thanh toán và gặp timeout. Cần xác định trạng thái nào được phép tồn tại, cách đối soát và cơ chế thử lại. Kiểm thử nên xác minh:
+For example, an order creation API persists an order record, then calls the payment service and hits a timeout. Determine which intermediate states are permitted to exist, how reconciliation works, and how retries behave. Tests should verify:
 
-- Có bản ghi nào đã được tạo hoặc cập nhật?
-- Trạng thái có phản ánh đúng mức độ hoàn tất không?
-- Có giao dịch hoặc sự kiện trùng không?
-- Có cơ chế rollback, compensation hoặc reconciliation không?
-- Request retry có tạo thêm tác dụng phụ không?
-- Consumer có đủ thông tin để biết kết quả chưa xác định không?
+- Were any records created or updated?
+- Does the state accurately reflect the degree of completion?
+- Are there duplicate transactions or events?
+- Is there rollback, compensation, or reconciliation?
+- Does retrying the request create additional side effects?
+- Does the consumer receive enough information to know the outcome is indeterminate?
 
-Đừng mặc định timeout nghĩa là server chưa xử lý. Client có thể mất phản hồi sau khi server đã hoàn tất thao tác. Với thao tác có tác dụng phụ, cần kiểm tra cơ chế truy vấn trạng thái hoặc idempotency.
+Never assume a timeout means the server did not process the request. The client can lose the response after the server has completed the operation. For operations with side effects, test status-query or idempotency mechanisms.
 
-### 4.5. Kiểm tra lỗi bảo mật và dữ liệu
+### 4.5. Checking Security and Data Errors
 
-Với lỗi xác thực, phân quyền và validation, cần xác nhận:
+For authentication, authorization, and validation errors, confirm:
 
-- Không thể truy cập tài nguyên bằng cách thay ID.
-- Không tiết lộ sự tồn tại của tài khoản hoặc dữ liệu nếu chính sách yêu cầu che giấu.
-- Không trả lại dữ liệu nhạy cảm trong response lỗi.
-- Không ghi secret hoặc token vào log không phù hợp.
-- Không thể dùng trường bổ sung để ghi đè thuộc tính được bảo vệ.
-- Đầu vào được xử lý an toàn ở truy vấn, biểu thức hoặc lệnh.
-- Thông tin lỗi không tạo kênh dò tìm hoặc lộ cấu trúc nội bộ.
+- Resources cannot be accessed by substituting IDs.
+- Account or data existence is not revealed if policy requires concealment.
+- Sensitive data is not echoed back in error responses.
+- Secrets or tokens are not written to inappropriate logs.
+- Protected properties cannot be overwritten via extra fields.
+- Inputs are safely handled in queries, expressions, or commands.
+- Error details do not create an enumeration oracle or expose internal architecture.
 
-Các kiểm tra này cần dữ liệu và tài khoản được cấp phép trong môi trường phù hợp. Phạm vi kiểm thử bảo mật cần tuân theo quy trình và quyền truy cập của tổ chức.
+These checks require authorized data and test accounts in an appropriate environment. Security testing scope must comply with organizational procedures and access approvals.
 
-## 5. Phân bổ kiểm tra schema, ngữ nghĩa và lỗi theo tầng
+## 5. Allocating Schema, Semantic, and Error Checks Across Layers
 
-Không phải mọi kiểm tra đều cần thực hiện qua cùng một tầng. Chọn tầng phù hợp giúp phản hồi nhanh, cô lập nguyên nhân và vẫn giữ được bằng chứng tích hợp.
+Not every check needs to run at the same layer. Choosing the right layer provides fast feedback, isolates root causes, and still preserves integration evidence.
 
-### 5.1. Ma trận phân bổ gợi ý
+### 5.1. Recommended Allocation Matrix
 
-| Mục tiêu | Tầng phù hợp | Lý do |
+| Objective | Appropriate Layer | Rationale |
 |---|---|---|
-| Kiểu, required, enum và giới hạn schema | Unit / schema validation / contract | Kiểm tra nhanh và có thể tạo nhiều trường hợp |
-| Request và response đúng với OpenAPI hoặc JSON Schema | Contract test | Phát hiện lệch hợp đồng giữa provider và consumer |
-| Quy tắc quan hệ giữa trường | Unit / component / API test | Có thể kiểm tra logic nghiệp vụ với dữ liệu kiểm soát |
-| Quyền truy cập theo vai trò và đối tượng | API integration / security test | Cần xác nhận kiểm soát thực ở phía server |
-| Chuyển trạng thái và tác dụng phụ | Component / integration | Kiểm tra logic và tương tác với lưu trữ hoặc dịch vụ |
-| Timeout, retry, idempotency | Integration / fault injection | Cần kiểm tra hành vi ở ranh giới phụ thuộc |
-| Hành trình nghiệp vụ xuyên dịch vụ | E2E | Xác nhận kết quả cuối cùng cho consumer hoặc người dùng |
-| Hiệu năng và giới hạn tải API | Performance test | Đo trong điều kiện tải, dữ liệu và môi trường xác định |
+| Types, required fields, enums, and schema constraints | Unit / schema validation / contract | Fast execution and easy generation of many cases |
+| Request and response compliance with OpenAPI or JSON Schema | Contract test | Detects contract drift between provider and consumer |
+| Cross-field relationship rules | Unit / component / API test | Verifies business logic with controlled data |
+| Role-based and object-level access control | API integration / security test | Confirms actual server-side enforcement |
+| State transitions and side effects | Component / integration | Tests logic and interactions with storage or services |
+| Timeouts, retries, idempotency | Integration / fault injection | Tests behavior at dependency boundaries |
+| Cross-service business journeys | E2E | Verifies final outcome for consumers or users |
+| API performance and load limits | Performance test | Measures under defined load, data, and environment conditions |
 
-### 5.2. Dùng contract test đúng mục tiêu
+### 5.2. Using Contract Tests for Their Intended Purpose
 
-Contract test xác nhận provider và consumer hiểu cùng một hợp đồng. Nó đặc biệt hữu ích khi các nhóm phát triển độc lập hoặc triển khai theo lịch khác nhau.
+Contract tests verify that provider and consumer share the same understanding of a contract. They are especially valuable when teams develop independently or deploy on separate schedules.
 
-Có thể kiểm tra:
+They can verify:
 
-- Consumer chỉ yêu cầu các trường provider cam kết hỗ trợ.
-- Provider trả về schema và status phù hợp.
-- Các giá trị enum, nullability và trường tùy chọn không phá vỡ consumer.
-- Header, version và error response được giữ nhất quán.
-- Thay đổi hợp đồng không làm hỏng các consumer đã đăng ký.
+- Consumers only require fields that the provider commits to supporting.
+- The provider returns matching schemas and status codes.
+- Enum values, nullability, and optional fields do not break consumers.
+- Headers, versions, and error responses stay consistent.
+- Contract changes do not break registered consumers.
 
-Contract test không thay thế kiểm thử nghiệp vụ đầy đủ. Một provider có thể trả JSON đúng schema nhưng tổng tiền hoặc trạng thái vẫn sai. Vì vậy, cần thêm kiểm thử ngữ nghĩa ở tầng phù hợp.
+Contract tests do not replace full business validation. A provider can return schema-valid JSON while total amounts or statuses remain wrong. Therefore, add semantic checks at the appropriate layer.
 
-### 5.3. Tránh lặp kiểm tra không tạo thêm bằng chứng
+### 5.3. Avoiding Duplicate Checks That Add No New Evidence
 
-Nếu cùng một quy tắc schema đã được xác minh bằng validator trong CI, không nhất thiết lặp mọi tổ hợp qua E2E. E2E nên tập trung vào một số hành trình đại diện và xác nhận các điểm tích hợp quan trọng.
+If a schema rule is already verified by a validator in CI, there is no need to repeat every permutation in E2E. E2E should focus on a few representative journeys and verify critical integration points.
 
-Tuy nhiên, cần có kiểm tra ở provider thực tế để bảo đảm cấu hình và serialization không làm response khác với schema đã xác thực. Kiểm thử hợp đồng và kiểm thử triển khai có thể bổ sung cho nhau.
+However, checks against the real provider remain necessary to ensure configuration and serialization do not cause responses to differ from the validated schema. Contract tests and deployment-level tests complement each other.
 
-## 6. Xác định phạm vi theo thay đổi và rủi ro
+## 6. Scoping by Change and Risk
 
-Phạm vi kiểm tra API cần được cập nhật khi schema, logic, quyền hạn, cấu hình hoặc phụ thuộc thay đổi.
+API validation scope must be updated whenever schemas, logic, permissions, configuration, or dependencies change.
 
-### 6.1. Khi thay đổi schema
+### 6.1. When Schemas Change
 
-Mở rộng kiểm tra khi:
+Expand checks when:
 
-- Thêm, xóa hoặc đổi tên trường.
-- Đổi kiểu, format, enum hoặc nullability.
-- Thay đổi trường bắt buộc hoặc giới hạn.
-- Thay đổi cấu trúc đối tượng lồng nhau.
-- Thay đổi response hoặc error schema.
-- Thay đổi version hoặc content negotiation.
-- Có consumer mới hoặc consumer cũ chưa được cập nhật.
+- Fields are added, removed, or renamed.
+- Types, formats, enums, or nullability change.
+- Required fields or constraints change.
+- Nested object structures change.
+- Response or error schemas change.
+- Versions or content negotiation change.
+- New consumers appear or legacy consumers have not yet updated.
 
-Tìm consumer thực tế và xác định cách họ dùng trường. Không thể kết luận tương thích chỉ dựa vào việc schema validator của provider chạy qua.
+Identify actual consumers and determine how they use fields. Compatibility cannot be concluded solely because the provider's schema validator passes.
 
-### 6.2. Khi thay đổi ngữ nghĩa
+### 6.2. When Semantics Change
 
-Mở rộng kiểm tra khi:
+Expand checks when:
 
-- Thay đổi công thức hoặc quy tắc nghiệp vụ.
-- Thay đổi trạng thái và chuyển trạng thái.
-- Thay đổi nguồn dữ liệu hoặc cách tính dữ liệu dẫn xuất.
-- Thay đổi quyền hạn hoặc phạm vi tài nguyên.
-- Thay đổi idempotency, retry hoặc xử lý đồng thời.
-- Thay đổi thời gian, đơn vị, làm tròn hoặc quy tắc mặc định.
-- Thay đổi thứ tự xử lý hoặc hành vi bất đồng bộ.
+- Formulas or business rules change.
+- States and state transitions change.
+- Data sources or derived data calculations change.
+- Permissions or resource scopes change.
+- Idempotency, retries, or concurrency handling changes.
+- Time handling, units, rounding, or default rules change.
+- Processing order or asynchronous behavior changes.
 
-Ngoài các trường hợp mới, cần kiểm tra lại các consumer và luồng nghiệp vụ phụ thuộc vào ý nghĩa cũ.
+Beyond new cases, re-test consumers and business flows that depended on the old semantics.
 
-### 6.3. Khi thay đổi xử lý lỗi
+### 6.3. When Error Handling Changes
 
-Mở rộng kiểm tra khi:
+Expand checks when:
 
-- Thay đổi mã trạng thái hoặc error code.
-- Thay đổi payload lỗi hoặc thông điệp.
-- Thay đổi điều kiện retry hoặc timeout.
-- Thay đổi rollback, compensation hoặc reconciliation.
-- Thay đổi cách log và mã tương quan.
-- Thay đổi cơ chế xác thực, phân quyền hoặc giới hạn sử dụng.
+- Status codes or error codes change.
+- Error payloads or messages change.
+- Retry or timeout conditions change.
+- Rollback, compensation, or reconciliation changes.
+- Logging and correlation IDs change.
+- Authentication, authorization, or usage limit mechanisms change.
 
-Một thay đổi error response có thể phá vỡ client dù luồng thành công không thay đổi. Consumer có thể dựa vào status, error code hoặc trường chi tiết để hiển thị thông báo và quyết định retry.
+An error response change can break clients even when the happy path is untouched. Consumers may rely on status codes, error codes, or detail fields to display messages and decide on retries.
 
-### 6.4. Ưu tiên theo rủi ro
+### 6.4. Prioritizing by Risk
 
-Đánh giá các yếu tố:
+Evaluate these factors:
 
-1. Mức độ hậu quả nếu API xử lý sai.
-2. Số lượng consumer và phạm vi người dùng bị ảnh hưởng.
-3. Khả năng xảy ra lỗi và độ phức tạp của đường xử lý.
-4. Khả năng phát hiện hoặc đối soát.
-5. Khả năng phục hồi và đảo ngược tác dụng phụ.
-6. Lịch sử lỗi ở endpoint hoặc dịch vụ.
-7. Mức độ thay đổi của hợp đồng và phụ thuộc.
+1. Severity of consequences if the API behaves incorrectly.
+2. Number of consumers and scope of affected users.
+3. Likelihood of defects and complexity of the processing path.
+4. Detectability or reconcilability.
+5. Recoverability and reversibility of side effects.
+6. Defect history of the endpoint or service.
+7. Rate of change in the contract and dependencies.
 
-| Mức ưu tiên | Dấu hiệu | Phạm vi gợi ý |
+| Priority | Indicators | Suggested Scope |
 |---|---|---|
-| Rất cao | API xử lý tiền, quyền truy cập nhạy cảm, dữ liệu quan trọng hoặc luồng cốt lõi | Schema request/response, ngữ nghĩa, lỗi, bảo mật, retry và tác dụng phụ |
-| Cao | Nhiều consumer hoặc phụ thuộc liên dịch vụ | Contract, schema, luồng chính, lỗi phổ biến và tương thích |
-| Trung bình | API có phạm vi sử dụng giới hạn, tác động có thể phục hồi | Schema, quy tắc chính và lỗi đại diện |
-| Thấp | API nội bộ ít dùng, rủi ro thấp và dễ phát hiện | Kiểm tra hợp đồng và các quy tắc cơ bản; mở rộng khi có thay đổi |
+| Very High | API handles money, sensitive access, critical data, or core flows | Request/response schema, semantics, errors, security, retries, and side effects |
+| High | Many consumers or cross-service dependencies | Contract, schema, main flows, common errors, and compatibility |
+| Medium | Limited usage scope, recoverable impact | Schema, key rules, and representative errors |
+| Low | Low-usage internal API, low risk, easy to detect | Contract checks and basic rules; expand when changes occur |
 
-Đây là hướng dẫn phân bổ, không phải thay thế đánh giá nghiệp vụ. Một endpoint ít được gọi nhưng cấp quyền truy cập dữ liệu nhạy cảm vẫn có thể có mức ưu tiên rất cao.
+This is an allocation guide, not a substitute for business judgment. A rarely called endpoint that grants access to sensitive data can still carry very high priority.
 
-## 7. Ví dụ tổng hợp: API tạo đơn hàng
+## 7. End-to-End Example: Order Creation API
 
-Giả sử API `POST /orders` nhận khách hàng và danh sách sản phẩm, sau đó tạo đơn và khởi tạo thanh toán.
+Suppose `POST /orders` accepts a customer and a list of products, then creates an order and initiates payment.
 
-### 7.1. Phạm vi schema
+### 7.1. Schema Scope
 
-| Trường hợp | Loại kiểm tra | Kết quả mong đợi |
+| Case | Check Type | Expected Result |
 |---|---|---|
-| Thiếu `customerId` | Required | Từ chối theo hợp đồng |
-| `customerId` sai format | Format | Từ chối request |
-| `items` là mảng rỗng | Constraint | Từ chối request |
-| `quantity` là chuỗi | Type | Từ chối request |
-| `quantity` bằng 0 hoặc âm | Schema/business constraint | Từ chối theo quy tắc |
-| `note` dài hơn giới hạn | Length | Từ chối hoặc xử lý theo hợp đồng |
-| Response thiếu `orderId` | Response schema | Phát hiện provider không tuân thủ hợp đồng |
+| Missing `customerId` | Required | Rejected per contract |
+| Malformed `customerId` | Format | Request rejected |
+| Empty `items` array | Constraint | Request rejected |
+| `quantity` is a string | Type | Request rejected |
+| `quantity` is 0 or negative | Schema/business constraint | Rejected per rule |
+| `note` exceeds limit | Length | Rejected or handled per contract |
+| Response missing `orderId` | Response schema | Provider contract non-compliance detected |
 
-### 7.2. Phạm vi ngữ nghĩa
+### 7.2. Semantic Scope
 
-| Trường hợp | Mục tiêu xác minh | Bằng chứng |
+| Case | Verification Objective | Evidence |
 |---|---|---|
-| Khách hàng tồn tại và được phép đặt | Quyền và điều kiện nghiệp vụ | Kết quả API và bản ghi đơn |
-| Sản phẩm còn hàng | Quy tắc tồn kho | Số lượng giữ hoặc trừ |
-| Sản phẩm không còn hàng | Từ chối đúng và không tạo đơn đã xác nhận | Response, trạng thái đơn và tồn kho |
-| Giá thay đổi trước khi xác nhận | Dùng nguồn giá có thẩm quyền | Chi tiết giá và tổng đơn |
-| Hai request đồng thời mua sản phẩm cuối | Không vượt tồn kho | Số đơn xác nhận và số lượng còn lại |
-| Cùng idempotency key được gửi lại | Không tạo tác dụng phụ trùng | Mã đơn, mã giao dịch và response |
-| Khách không sở hữu tài nguyên | Không truy cập trái phép | Status, error code và không rò dữ liệu |
+| Customer exists and is permitted to order | Permissions and business preconditions | API response and order record |
+| Product is in stock | Inventory rule | Reserved or deducted quantity |
+| Product is out of stock | Reject properly and do not create a confirmed order | Response, order status, and inventory |
+| Price changes before confirmation | Use authoritative pricing source | Price breakdown and order total |
+| Two concurrent requests buy the last unit | Do not oversell inventory | Confirmed order count and remaining stock |
+| Same idempotency key resent | No duplicate side effects | Order ID, transaction ID, and response |
+| Customer does not own the resource | No unauthorized access | Status, error code, and no data leaked |
 
-### 7.3. Phạm vi lỗi
+### 7.3. Error Scope
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to Verify |
 |---|---|
-| Thiếu hoặc sai token | Từ chối xác thực, không tạo đơn |
-| Token hợp lệ nhưng thiếu quyền | Từ chối phân quyền, không lộ dữ liệu |
-| Dịch vụ tồn kho timeout | Trạng thái đơn không bị xác nhận sai |
-| Cổng thanh toán từ chối | Đơn và thanh toán phản ánh đúng kết quả |
-| Server timeout sau khi đã tạo đơn | Client có thể truy vấn hoặc retry an toàn |
-| Vượt rate limit | Response và thông tin retry theo hợp đồng |
-| Lỗi nội bộ | Error response an toàn, có mã truy vết phù hợp |
-| Payload quá lớn | Từ chối có kiểm soát và không làm cạn tài nguyên |
+| Missing or invalid token | Authentication rejected, no order created |
+| Valid token lacking permission | Authorization rejected, no data leaked |
+| Inventory service timeout | Order status is not erroneously confirmed |
+| Payment gateway declines | Order and payment accurately reflect outcome |
+| Server timeout after creating order | Client can safely query or retry |
+| Rate limit exceeded | Response and retry info per contract |
+| Internal error | Safe error response with appropriate trace ID |
+| Oversized payload | Controlled rejection without exhausting resources |
 
-### 7.4. Kết luận phạm vi
+### 7.4. Scope Conclusion
 
-Với API tạo đơn hàng, schema cần được kiểm tra ở cả request và response; ngữ nghĩa cần bao phủ quyền, tồn kho, giá, trạng thái và idempotency; lỗi cần bao phủ xác thực, xung đột, phụ thuộc và timeout. Các tổ hợp chi tiết có thể được kiểm tra ở unit hoặc component, còn tích hợp và E2E xác nhận phối hợp thực giữa dịch vụ đơn hàng, tồn kho và thanh toán.
+For the order creation API, schemas must be validated for both requests and responses; semantics must cover permissions, inventory, pricing, state, and idempotency; errors must cover authentication, conflicts, dependencies, and timeouts. Detailed combinations can be verified at unit or component level, while integration and E2E confirm real coordination among the order, inventory, and payment services.
 
-## 8. Ghi nhận phạm vi và bằng chứng
+## 8. Documenting Scope and Evidence
 
-### 8.1. Mẫu ma trận kiểm tra API
+### 8.1. API Validation Matrix Template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| API ID | Mã endpoint hoặc operation |
-| Consumer / Provider | Bên sử dụng và bên cung cấp |
-| Version | Phiên bản hợp đồng |
-| Schema scope | Request, response, header, error schema |
-| Semantic scope | Quy tắc, bất biến, quyền, trạng thái và tác dụng phụ |
-| Error scope | Mã lỗi, error payload, retry và phục hồi |
-| Rủi ro | Hậu quả nếu hợp đồng hoặc hành vi sai |
-| Test ID | Các trường hợp kiểm thử liên quan |
-| Tầng kiểm thử | Schema, contract, component, integration, E2E |
-| Bằng chứng | Response, log, dữ liệu, trace hoặc báo cáo |
-| Trạng thái | Chưa thiết kế, sẵn sàng, đạt, không đạt, bị chặn |
-| Giới hạn | Điều kiện chưa kiểm tra hoặc phụ thuộc được mô phỏng |
+| API ID | Endpoint or operation identifier |
+| Consumer / Provider | Consuming side and providing side |
+| Version | Contract version |
+| Schema scope | Request, response, headers, error schema |
+| Semantic scope | Rules, invariants, permissions, states, and side effects |
+| Error scope | Error codes, error payloads, retries, and recovery |
+| Risk | Consequences if contract or behavior is wrong |
+| Test ID | Related test cases |
+| Test layer | Schema, contract, component, integration, E2E |
+| Evidence | Responses, logs, data, traces, or reports |
+| Status | Not designed, ready, passed, failed, blocked |
+| Limitations | Untested conditions or simulated dependencies |
 
-### 8.2. Mẫu truy vết hợp đồng
+### 8.2. Contract Traceability Template
 
-Một luồng truy vết có thể tổ chức như sau:
+A traceability flow can be structured as follows:
 
 ```
 API requirement
@@ -531,58 +531,58 @@ API requirement
                     -> Decision
 ```
 
-Ví dụ:
+Example:
 
-| Requirement | Contract rule | Test case | Bằng chứng |
+| Requirement | Contract Rule | Test Case | Evidence |
 |---|---|---|---|
-| Tạo đơn hợp lệ | Request cần customerId và items | API-001 | Request/response và bản ghi đơn |
-| Không bán vượt tồn kho | quantity được kiểm tra với tồn kho khả dụng | API-002 | Số lượng giữ và trạng thái đơn |
-| Không thu tiền trùng | Idempotency key duy nhất trong phạm vi xác định | API-003 | Mã giao dịch và số lần thu |
-| Không truy cập đơn người khác | Quyền kiểm tra theo chủ sở hữu | API-004 | Response lỗi và không có dữ liệu lộ |
-| Xử lý timeout an toàn | Trạng thái có thể đối soát sau timeout | API-005 | Trace, trạng thái đơn và giao dịch |
+| Create valid order | Request requires customerId and items | API-001 | Request/response and order record |
+| Prevent overselling | quantity checked against available inventory | API-002 | Reserved quantity and order status |
+| Prevent duplicate charges | Idempotency key unique within defined scope | API-003 | Transaction ID and charge count |
+| Prevent accessing others' orders | Permissions checked by owner | API-004 | Error response and no leaked data |
+| Handle timeouts safely | State reconcilable after timeout | API-005 | Trace, order status, and transaction |
 
-### 8.3. Ghi nhận giới hạn và điều chưa kiểm tra
+### 8.3. Documenting Limitations and Untested Conditions
 
-Nếu một phụ thuộc không có môi trường thử nghiệm hoặc không thể mô phỏng một lỗi, hãy ghi rõ:
+If a dependency lacks a test environment or a failure cannot be simulated, state clearly:
 
-- Thành phần nào được thay thế bằng mock hoặc stub.
-- Tình huống nào không thể tái hiện.
-- Bằng chứng nào được dùng thay thế.
-- Rủi ro còn lại.
-- Người chịu trách nhiệm chấp nhận hoặc theo dõi.
-- Điều kiện để kiểm tra lại khi môi trường sẵn sàng.
+- Which components were replaced by mocks or stubs.
+- Which scenarios could not be reproduced.
+- What substitute evidence was used.
+- Remaining risks.
+- Who is responsible for accepting or monitoring them.
+- Conditions for re-testing once the environment is ready.
 
-Không nên báo cáo “API đã kiểm thử đầy đủ” nếu chỉ xác minh schema mà chưa kiểm tra ngữ nghĩa hoặc lỗi quan trọng.
+Do not report "API fully tested" if only schemas were verified without checking critical semantics or errors.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Pitfalls
 
-1. **Chỉ kiểm tra schema:** request và response đúng kiểu nhưng dữ liệu hoặc quy tắc nghiệp vụ sai.
-2. **Bỏ qua response schema:** consumer gặp lỗi vì provider thay đổi kiểu hoặc thiếu trường.
-3. **Coi schema là toàn bộ hợp đồng:** bỏ qua quyền, trạng thái, idempotency và ý nghĩa dữ liệu.
-4. **Chỉ kiểm tra mã HTTP:** không kiểm tra error payload, tác dụng phụ và trạng thái cuối.
-5. **Retry mọi lỗi:** tạo tác dụng phụ trùng hoặc làm tăng tải khi lỗi không thể phục hồi bằng retry.
-6. **Không kiểm tra timeout sau xử lý:** hiểu nhầm client timeout là server chưa thực hiện thao tác.
-7. **Không xác minh quyền ở API:** chỉ kiểm tra giao diện và bỏ qua truy cập trực tiếp.
-8. **Bỏ qua tương thích consumer:** thay đổi schema mà không tìm các bên đang sử dụng.
-9. **Chỉ kiểm thử endpoint riêng lẻ:** không kiểm tra tương tác với dịch vụ và dữ liệu liên quan.
-10. **Dùng mock nhưng kết luận đã xác minh tích hợp thật:** không công khai giới hạn bằng chứng.
-11. **Không truy vết phiên bản hợp đồng:** kết quả kiểm thử không rõ áp dụng cho phiên bản nào.
-12. **Đánh giá thấp lỗi ngữ nghĩa:** một response hợp lệ về cấu trúc vẫn có thể gây hậu quả tài chính hoặc quyền truy cập.
+1. **Checking only schemas:** requests and responses have valid types, yet data or business rules are wrong.
+2. **Ignoring response schemas:** consumers break because the provider changed a type or omitted a field.
+3. **Treating the schema as the entire contract:** ignoring permissions, state, idempotency, and data meaning.
+4. **Checking only HTTP status codes:** failing to check error payloads, side effects, and final state.
+5. **Retrying every error:** creating duplicate side effects or increasing load when errors cannot recover via retry.
+6. **Failing to test post-processing timeouts:** assuming a client timeout means the server never executed the operation.
+7. **Skipping API-level authorization checks:** testing only the UI and overlooking direct API access.
+8. **Ignoring consumer compatibility:** changing schemas without finding active consumers.
+9. **Testing endpoints in isolation only:** failing to test interactions with related services and data.
+10. **Using mocks yet claiming real integration is verified:** failing to disclose evidence limitations.
+11. **Not tracing contract versions:** test results lack clarity on which version they apply to.
+12. **Underestimating semantic bugs:** a structurally valid response can still cause financial or access-control consequences.
 
-## 10. Checklist chọn phạm vi kiểm tra API
+## 10. API Validation Scoping Checklist
 
-- [ ] Đã xác định API, consumer, provider và phiên bản hợp đồng.
-- [ ] Đã xác định request, response, header và error schema liên quan.
-- [ ] Đã kiểm tra kiểu, trường bắt buộc, nullability, format, enum và giới hạn.
-- [ ] Đã đánh giá tương thích khi thêm, xóa hoặc đổi trường.
-- [ ] Đã xác định quy tắc nghiệp vụ và quan hệ giữa các trường.
-- [ ] Đã kiểm tra quyền, trạng thái, idempotency và xử lý đồng thời nếu liên quan.
-- [ ] Đã xác định lỗi đầu vào, xác thực, phân quyền, xung đột và phụ thuộc.
-- [ ] Đã kiểm tra mã trạng thái, error schema, thông tin retry và bảo vệ dữ liệu.
-- [ ] Đã xác minh tác dụng phụ khi lỗi, timeout hoặc retry.
-- [ ] Đã phân bổ kiểm tra vào schema, contract, unit, component, integration hoặc E2E phù hợp.
-- [ ] Đã liên kết yêu cầu, quy tắc hợp đồng, test case và bằng chứng.
-- [ ] Đã ghi rõ phụ thuộc mô phỏng, giới hạn và rủi ro còn lại.
-- [ ] Đã xác định người chịu trách nhiệm xác nhận kết quả và chấp nhận rủi ro.
+- [ ] Identified the API, consumers, provider, and contract version.
+- [ ] Identified relevant request, response, header, and error schemas.
+- [ ] Checked types, required fields, nullability, formats, enums, and constraints.
+- [ ] Assessed compatibility when adding, removing, or changing fields.
+- [ ] Identified business rules and cross-field relationships.
+- [ ] Checked permissions, state, idempotency, and concurrency where applicable.
+- [ ] Identified input, authentication, authorization, conflict, and dependency errors.
+- [ ] Checked status codes, error schemas, retry information, and data protection.
+- [ ] Verified side effects on errors, timeouts, or retries.
+- [ ] Allocated checks appropriately across schema, contract, unit, component, integration, or E2E.
+- [ ] Linked requirements, contract rules, test cases, and evidence.
+- [ ] Documented simulated dependencies, limitations, and remaining risks.
+- [ ] Identified the person responsible for confirming results and accepting risk.
 
-Chọn đúng phạm vi kiểm tra schema, ngữ nghĩa và lỗi giúp nhóm xác nhận API ở cả cấu trúc, ý nghĩa và hành vi khi điều kiện không thuận lợi. Khi các lớp kiểm tra được phân bổ theo hợp đồng và rủi ro, consumer có bằng chứng đáng tin cậy hơn để tích hợp, còn provider có thể thay đổi API với mức kiểm soát rõ ràng.
+Choosing the right validation scope for schemas, semantics, and errors enables teams to verify APIs across structure, meaning, and behavior under adverse conditions. When validation layers are allocated by contract and risk, consumers gain more reliable evidence to integrate, and providers can evolve APIs with clear control.

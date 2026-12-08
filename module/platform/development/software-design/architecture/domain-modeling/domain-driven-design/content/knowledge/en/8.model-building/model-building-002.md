@@ -1,168 +1,168 @@
-# Mô hình miền và mô hình phân tích: quan hệ với mã nguồn chạy được
+# Domain Model and Analysis Model: Relationship to Running Code
 
-Trong phát triển phần mềm, đội ngũ thường tạo ra nhiều cách mô tả một bài toán: yêu cầu, ca sử dụng, sơ đồ phân tích, mô hình khái niệm, sơ đồ lớp và mã nguồn. Những mô tả này có thể hỗ trợ nhau, nhưng nếu chúng dùng thuật ngữ khác nhau hoặc không phản ánh cùng một quy tắc, chúng sẽ nhanh chóng trở thành những phiên bản hiểu biết tách rời.
+In software development, teams often create multiple ways to describe a problem: requirements, use cases, analysis diagrams, conceptual models, class diagrams, and source code. These descriptions can support one another, but if they use different terminology or fail to reflect the same rules, they quickly diverge into disconnected versions of understanding.
 
-Domain-Driven Design (DDD) đặt **mô hình miền (domain model)** ở vị trí trung tâm của quá trình thiết kế. Mô hình được hình thành từ hiểu biết nghiệp vụ, diễn đạt bằng ngôn ngữ chung và được thể hiện trong mã nguồn để phần mềm thực thi các quy tắc quan trọng. **Mô hình phân tích (analysis model)** giúp đội hiểu và cấu trúc vấn đề; mô hình miền đi sâu vào những khái niệm, hành vi và bất biến cần được phần mềm bảo vệ; mã nguồn hiện thực hóa mô hình trong một thiết kế có thể chạy được.
+Domain-Driven Design (DDD) places the **domain model** at the center of the design process. The model is shaped from business understanding, expressed in a shared language, and embodied in source code so that the software enforces critical rules. The **analysis model** helps the team understand and structure the problem; the domain model dives into the concepts, behaviors, and invariants that software must protect; and the source code realizes the model in an executable design.
 
-Ba góc nhìn này có thể chồng lấn và cùng tiến hóa. Mục tiêu không phải tạo thật nhiều sơ đồ, mà là giữ cho cách hiểu nghiệp vụ, mô hình thiết kế và hành vi thực thi nhất quán với nhau.
+These three perspectives can overlap and evolve together. The goal is not to produce as many diagrams as possible, but to keep business understanding, design models, and runtime behavior consistent with one another.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mô hình phân tích, mô hình miền và mã nguồn thực thi.
-- Giải thích cách mô hình miền chuyển hiểu biết nghiệp vụ thành thiết kế phần mềm.
-- Nhận biết khi nào sơ đồ phân tích hữu ích và khi nào cần diễn đạt quy tắc bằng mô hình có hành vi.
-- Liên hệ mô hình với Entity, Value Object, Aggregate, Repository, Domain Service và Domain Event.
-- Đánh giá mức độ nhất quán giữa ngôn ngữ nghiệp vụ, mô hình và mã nguồn.
-- Dùng ví dụ và kiểm thử để giữ mô hình có ý nghĩa khi phần mềm thay đổi.
+- Distinguish between an analysis model, a domain model, and executable source code.
+- Explain how a domain model translates business understanding into software design.
+- Recognize when analysis diagrams are helpful and when rules must be expressed through a behavioral model.
+- Relate the model to Entity, Value Object, Aggregate, Repository, Domain Service, and Domain Event.
+- Evaluate the level of consistency between business language, model, and source code.
+- Use examples and tests to keep the model meaningful as software changes.
 
-## 1. Ba góc nhìn: phân tích, miền và mã nguồn
+## 1. Three Perspectives: Analysis, Domain, and Source Code
 
-### Mô hình phân tích: hiểu vấn đề và hành vi mong đợi
+### Analysis Model: Understanding the Problem and Expected Behavior
 
-Mô hình phân tích mô tả vấn đề cần giải quyết và cách hệ thống được kỳ vọng hỗ trợ người dùng hoặc quy trình. Nó thường được hình thành từ yêu cầu, ca sử dụng, luồng nghiệp vụ, mô hình khái niệm và các tương tác giữa vai trò.
+An analysis model describes the problem to solve and how the system is expected to support users or workflows. It is typically formed from requirements, use cases, business flows, conceptual models, and interactions between roles.
 
-Ví dụ, với ca sử dụng “xác nhận đơn hàng”, mô hình phân tích có thể ghi lại:
+For example, for the “confirm order” use case, an analysis model might capture:
 
-- Nhân viên bán hàng chọn một đơn đang ở trạng thái nháp.
-- Hệ thống kiểm tra đơn có ít nhất một dòng hàng.
-- Hệ thống kiểm tra các điều kiện cần thiết để xác nhận.
-- Nếu hợp lệ, đơn chuyển sang trạng thái đã xác nhận.
-- Nếu không hợp lệ, hệ thống giải thích lý do và giữ nguyên trạng thái.
+- A sales representative selects an order currently in draft status.
+- The system checks that the order has at least one order line.
+- The system checks the required conditions for confirmation.
+- If valid, the order transitions to confirmed status.
+- If invalid, the system explains why and leaves the status unchanged.
 
-Mô hình phân tích giúp làm rõ phạm vi, tác nhân, luồng chính, luồng thay thế và kết quả mong đợi. Nó có thể dùng sơ đồ hoạt động, sơ đồ tuần tự, mô hình khái niệm hoặc mô tả bằng văn bản. Ở giai đoạn này, một số chi tiết triển khai có thể chưa cần quyết định.
+The analysis model helps clarify scope, actors, main flows, alternative flows, and expected outcomes. It may use activity diagrams, sequence diagrams, conceptual models, or textual descriptions. At this stage, some implementation details do not need to be decided yet.
 
-### Mô hình miền: diễn đạt khái niệm và quy tắc nghiệp vụ
+### Domain Model: Expressing Concepts and Business Rules
 
-Mô hình miền là sự trừu tượng hóa có chủ đích về một phần miền nghiệp vụ trong một phạm vi cụ thể. Nó mô tả những khái niệm có ý nghĩa, mối quan hệ, trạng thái, hành vi và quy tắc cần thiết để giải quyết bài toán.
+A domain model is a deliberate abstraction of part of a business domain within a specific scope. It describes the meaningful concepts, relationships, states, behaviors, and rules needed to solve the problem.
 
-Trong ví dụ đơn hàng, mô hình miền có thể có:
+In the order example, the domain model may contain:
 
-- **Order:** đơn hàng có định danh, các dòng hàng và trạng thái.
-- **OrderLine:** mặt hàng cùng số lượng và đơn giá đã chấp nhận.
-- **Money:** giá trị tiền gồm số tiền và đơn vị tiền tệ.
-- **OrderStatus:** trạng thái trong vòng đời đơn hàng.
-- Hành vi **confirm()**: xác nhận đơn nếu các điều kiện nghiệp vụ được đáp ứng.
+- **Order:** an order with an identity, order lines, and a status.
+- **OrderLine:** an item along with its quantity and accepted unit price.
+- **Money:** a monetary value consisting of an amount and a currency.
+- **OrderStatus:** a status in the order lifecycle.
+- Behavior **confirm()**: confirms the order if business conditions are satisfied.
 
-Mô hình miền không chỉ ghi lại rằng trạng thái đơn hàng có thể thay đổi. Nó làm rõ ai có quyền thay đổi, khi nào được thay đổi và điều kiện nào phải luôn đúng. Những quy tắc này giúp phần mềm tránh các trạng thái không hợp lệ.
+A domain model does not merely record that an order's status can change. It clarifies who has the authority to change it, when it may change, and which conditions must always remain true. These rules help the software prevent invalid states.
 
-### Mã nguồn chạy được: hiện thực hóa và kiểm chứng mô hình
+### Running Code: Realizing and Verifying the Model
 
-Mã nguồn là thiết kế được biểu diễn bằng ngôn ngữ lập trình và có thể thực thi. Khi áp dụng DDD, mã nguồn quan trọng nên thể hiện được các khái niệm và hành vi của mô hình miền.
+Source code is a design expressed in a programming language that can be executed. When applying DDD, critical source code should express the concepts and behaviors of the domain model.
 
-Ví dụ, thay vì để nhiều controller tự cập nhật một cột trạng thái, mã nguồn có thể gọi **order.confirm()**. Phương thức này kiểm tra điều kiện và thực hiện chuyển trạng thái. Repository chịu trách nhiệm tải và lưu Aggregate; application service điều phối ca sử dụng và các tương tác bên ngoài.
+For example, instead of letting multiple controllers update a status column directly, the code can call **order.confirm()**. This method checks conditions and performs the state transition. A repository is responsible for loading and saving the Aggregate; an application service orchestrates the use case and external interactions.
 
-Mã nguồn không phải bản sao nguyên xi của sơ đồ. Nó có thêm chi tiết về kiểu dữ liệu, giao dịch, xử lý lỗi, lưu trữ, giao tiếp và hiệu năng. Tuy vậy, những chi tiết đó cần hỗ trợ mô hình và giữ được ý nghĩa nghiệp vụ.
+Source code is not a literal copy of a diagram. It adds details about data types, transactions, error handling, persistence, communication, and performance. Even so, those details should support the model and preserve its business meaning.
 
-| Góc nhìn | Câu hỏi chính | Đầu ra thường gặp |
+| Perspective | Core Question | Common Outputs |
 | --- | --- | --- |
-| Mô hình phân tích | Vấn đề là gì và hệ thống cần hỗ trợ hành vi nào? | Ca sử dụng, luồng nghiệp vụ, mô hình khái niệm, sơ đồ tương tác |
-| Mô hình miền | Những khái niệm và quy tắc nào giải thích, bảo vệ nghiệp vụ? | Entity, Value Object, Aggregate, hành vi, Domain Event |
-| Mã nguồn chạy được | Mô hình được thực thi và tích hợp như thế nào? | Lớp, phương thức, module, repository implementation, adapter, kiểm thử |
+| Analysis model | What is the problem and what behavior must the system support? | Use cases, business flows, conceptual models, interaction diagrams |
+| Domain model | Which concepts and rules explain and protect the business? | Entities, Value Objects, Aggregates, behaviors, Domain Events |
+| Running code | How is the model executed and integrated? | Classes, methods, modules, repository implementations, adapters, tests |
 
-Ba góc nhìn có thể dùng chung một số thuật ngữ và sơ đồ. Khác biệt nằm ở mục đích và mức độ chi tiết, không phải bắt buộc mỗi góc nhìn phải nằm trong một bộ tài liệu riêng.
+The three perspectives can share some terminology and diagrams. The difference lies in their purpose and level of detail—not a requirement that each perspective live in a separate set of documents.
 
-## 2. Từ hiểu biết nghiệp vụ đến mô hình
+## 2. From Business Understanding to Model
 
-Mô hình miền không nên được tạo ra chỉ bằng cách đọc danh sách yêu cầu rồi chuyển mọi danh từ thành lớp. Đội phát triển cần khám phá tình huống thực tế cùng chuyên gia nghiệp vụ, tìm ra khái niệm, hành vi, trạng thái và quy tắc có ý nghĩa.
+A domain model should not be created simply by reading a requirements list and turning every noun into a class. The development team needs to explore real-world scenarios with domain experts to uncover meaningful concepts, behaviors, states, and rules.
 
-Một quy trình khám phá có thể bắt đầu bằng các câu hỏi:
+A discovery process can start with questions such as:
 
-- Ai đang thực hiện công việc và họ muốn đạt kết quả gì?
-- Đối tượng nào được tạo, thay đổi hoặc theo dõi?
-- Những hành động nào làm thay đổi trạng thái?
-- Điều kiện nào khiến hành động hợp lệ hoặc bị từ chối?
-- Có ngoại lệ nào làm thay đổi cách xử lý?
-- Một thuật ngữ có nghĩa giống nhau trong toàn phạm vi đang xét không?
+- Who is performing the work and what outcome do they want to achieve?
+- Which objects are created, modified, or tracked?
+- Which actions change state?
+- Which conditions make an action valid or cause it to be rejected?
+- Are there exceptions that alter how things are processed?
+- Does a term mean the same thing across the entire scope under consideration?
 
-Ví dụ, yêu cầu “cho phép hủy đơn” chưa đủ để thiết kế mô hình. Cần làm rõ khách hàng có thể hủy ở trạng thái nào, nhân viên có quyền hủy sau khi xác nhận không, đơn đã giao cho vận chuyển được xử lý ra sao, khoản thanh toán có cần hoàn lại không và hàng đã giữ có được giải phóng không.
+For example, the requirement “allow cancelling an order” is not enough to design a model. You need to clarify in which statuses a customer can cancel, whether staff can cancel after confirmation, how an order already handed over to shipping is handled, whether payment needs to be refunded, and whether reserved inventory should be released.
 
-Những câu trả lời có thể làm lộ ra nhiều khái niệm và trách nhiệm: **Order** quản lý vòng đời đơn, **Payment** quản lý giao dịch tài chính, **StockReservation** quản lý việc giữ hàng và **Shipment** quản lý giao nhận. Chúng có thể thuộc các Aggregate hoặc Bounded Context khác nhau. Mô hình cần thể hiện đúng quan hệ giữa chúng thay vì gom mọi thứ vào một lớp **OrderManager**.
+Those answers may reveal multiple concepts and responsibilities: **Order** manages the order lifecycle, **Payment** manages financial transactions, **StockReservation** manages inventory holds, and **Shipment** manages delivery. They may belong to different Aggregates or Bounded Contexts. The model must reflect the true relationships among them instead of dumping everything into an **OrderManager** class.
 
-### Dùng ca sử dụng để tìm hành vi, không dùng nó làm sơ đồ lớp tự động
+### Use Use Cases to Find Behavior, Not as an Automatic Class Diagram
 
-Ca sử dụng giúp tìm các hành động mà người dùng hoặc hệ thống khác yêu cầu. Động từ trong ca sử dụng là gợi ý để khám phá hành vi miền, nhưng không phải mọi động từ đều trở thành phương thức của một Entity.
+Use cases help discover the actions users or other systems request. Verbs in use cases are hints for discovering domain behavior, though not every verb becomes a method on an Entity.
 
-Ví dụ:
+For example:
 
-- “Tìm đơn hàng” có thể là truy vấn phục vụ màn hình, không nhất thiết là hành vi làm thay đổi trạng thái của Order.
-- “Xác nhận đơn” là hành vi có thể thuộc Order hoặc một dịch vụ miền phối hợp các chính sách liên quan.
-- “Gửi email xác nhận” thường là trách nhiệm của thành phần thông báo sau khi sự kiện xác nhận xảy ra, không phải trách nhiệm cốt lõi của Order.
+- “Search orders” may be a query serving a screen, not necessarily a state-changing behavior on Order.
+- “Confirm order” is a behavior that may belong to Order or a domain service coordinating related policies.
+- “Send confirmation email” is typically the responsibility of a notification component reacting after the confirmation event occurs, not a core responsibility of Order.
 
-Đội cần hỏi hành động đó thay đổi sự thật nghiệp vụ nào và ai có thẩm quyền thay đổi nó. Cách đặt trách nhiệm sẽ rõ hơn khi hiểu bản chất của hành vi.
+The team should ask which business fact the action changes and who has authority to change it. Where responsibilities belong becomes clearer once you understand the nature of the behavior.
 
-### Giữ ngôn ngữ chung nhất quán
+### Keep the Ubiquitous Language Consistent
 
-Thuật ngữ được chuyên gia và đội phát triển thống nhất cần xuất hiện trong mô hình và mã nguồn. Nếu nghiệp vụ phân biệt “đặt hàng”, “tiếp nhận đơn” và “xác nhận đơn”, không nên gộp chúng thành một phương thức **process()** chỉ vì cả ba đều xử lý một bản ghi.
+Terms agreed upon by domain experts and the development team should appear in both the model and the source code. If the business distinguishes between “placing an order,” “receiving an order,” and “confirming an order,” do not collapse all three into a single **process()** method just because all three operate on the same record.
 
-Ngôn ngữ chung có phạm vi trong Bounded Context. Một từ có thể mang nghĩa khác ở context khác; khi đó mô hình và mã nguồn của từng context cần giữ đúng định nghĩa tại chỗ. Việc tích hợp cần chuyển đổi qua hợp đồng rõ ràng.
+The Ubiquitous Language is scoped to a Bounded Context. One word may carry a different meaning in another context; in that case, each context's model and code should preserve its local definition. Integration should translate across explicit contracts.
 
-## 3. Mô hình miền cần có hành vi và bảo vệ quy tắc
+## 3. A Domain Model Needs Behavior and Rule Protection
 
-Một mô hình chỉ có các lớp dữ liệu với getter/setter có thể hữu ích cho một số kiểu hệ thống, nhưng thường không thể hiện đầy đủ quy tắc nghiệp vụ phức tạp. Trong DDD, mô hình miền có ý nghĩa khi các hành vi và bất biến quan trọng được đặt ở nơi phù hợp.
+A model consisting only of data classes with getters/setters can work for certain types of systems, but it often fails to express complex business rules adequately. In DDD, a domain model becomes meaningful when critical behaviors and invariants are placed where they belong.
 
-### Entity và Value Object
+### Entity and Value Object
 
-Entity có định danh xuyên suốt vòng đời. Một đơn hàng vẫn là cùng một đơn hàng dù trạng thái, địa chỉ giao hoặc thông tin khác thay đổi. Vì vậy, **Order** thường là Entity.
+An Entity has an identity that persists across its lifecycle. An order remains the same order even if its status, shipping address, or other details change. Therefore, **Order** is usually an Entity.
 
-Value Object được xác định bởi giá trị của các thuộc tính, không cần định danh riêng. **Money** gồm số tiền và loại tiền tệ; hai giá trị tiền bằng nhau nếu các thành phần có ý nghĩa của chúng bằng nhau. Value Object thường bất biến để giảm nguy cơ thay đổi ngoài ý muốn.
+A Value Object is defined by the values of its attributes and needs no separate identity. **Money** consists of an amount and a currency; two monetary values are equal if their meaningful components are equal. Value Objects are usually immutable to reduce the risk of unintended changes.
 
-### Aggregate và bất biến
+### Aggregate and Invariants
 
-Aggregate xác định ranh giới nhất quán của một nhóm đối tượng. Aggregate Root là điểm truy cập để thay đổi trạng thái bên trong Aggregate và bảo vệ các bất biến cần được duy trì.
+An Aggregate defines the consistency boundary of a group of objects. The Aggregate Root serves as the entry point for modifying state inside the Aggregate and protects invariants that must be maintained.
 
-Nếu **Order** là Aggregate Root, thao tác thêm dòng hàng hoặc xác nhận đơn nên đi qua Order để kiểm tra trạng thái và điều kiện. Các đối tượng bên ngoài không nên tùy ý sửa danh sách dòng hàng hoặc thay đổi trạng thái nội bộ.
+If **Order** is an Aggregate Root, adding an order line or confirming the order should go through Order so status and conditions are checked. External objects should not arbitrarily mutate the line list or internal state.
 
-### Repository, Domain Service và Domain Event
+### Repository, Domain Service, and Domain Event
 
-- **Repository** cung cấp cách truy xuất và lưu Aggregate theo góc nhìn của miền. Nó không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ.
-- **Domain Service** biểu diễn một quy tắc hoặc hành vi miền không tự nhiên thuộc về một Entity hay Value Object cụ thể.
-- **Domain Event** ghi nhận một sự kiện nghiệp vụ đã xảy ra, chẳng hạn **OrderConfirmed**, để các phần khác có thể phản ứng.
+- **Repository** provides a way to retrieve and save Aggregates from the domain's perspective. It should not become the home for all business rules.
+- **Domain Service** represents a domain rule or behavior that does not naturally belong to a single Entity or Value Object.
+- **Domain Event** records a meaningful business occurrence that has happened, such as **OrderConfirmed**, so other parts of the system can react.
 
-Các mẫu này không phải danh sách phải áp dụng cho mọi lớp. Chỉ sử dụng khi chúng giúp diễn đạt mô hình và trách nhiệm rõ hơn.
+These patterns are not a checklist to force onto every class. Use them only when they help express the model and responsibilities more clearly.
 
-## 4. Mô hình và mã nguồn cần tiến hóa cùng nhau
+## 4. Model and Source Code Must Evolve Together
 
-Trong Model-Driven Design của DDD, mô hình miền không chỉ là tài liệu để tham khảo trước khi lập trình. Nó là cơ sở của thiết kế và cần được phản ánh trong mã nguồn. Khi mô hình thay đổi, mã nguồn cần được điều chỉnh; khi triển khai làm lộ ra một quy tắc chưa hiểu đúng, mô hình cần được xem xét lại.
+In DDD's Model-Driven Design, the domain model is not just a reference document written before coding. It is the foundation of the design and must be reflected in the code. When the model changes, the code must be adjusted; when implementation reveals a misunderstood rule, the model must be revisited.
 
-Có thể hình dung vòng lặp như sau:
+This loop can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Khám phá miền nghiệp vụ<br/>Trao đổi với chuyên gia"] --> B["Mô hình phân tích<br/>Ca sử dụng, luồng, ngoại lệ"]
-    B --> C["Mô hình miền<br/>Khái niệm, hành vi, bất biến"]
-    C --> D["Thiết kế và mã nguồn chạy được"]
-    D --> E["Kiểm thử và phản hồi vận hành"]
-    E -->|Hiểu biết mới hoặc sai lệch| A
-    E -->|Mô hình được xác nhận| C
+    A["Explore business domain<br/>Collaborate with experts"] --> B["Analysis model<br/>Use cases, flows, exceptions"]
+    B --> C["Domain model<br/>Concepts, behaviors, invariants"]
+    C --> D["Design and running source code"]
+    D --> E["Testing and operational feedback"]
+    E -->|New insights or discrepancies| A
+    E -->|Model confirmed| C
 ```
 
-Vòng lặp không có điểm kết thúc cố định. Mỗi lần phát hiện một ngoại lệ, thay đổi chính sách hoặc hiểu sai thuật ngữ, nhóm có thể cần cập nhật mô hình. Mã nguồn và kiểm thử phải theo kịp để không tồn tại hai định nghĩa khác nhau về cùng một hành vi.
+This loop has no fixed endpoint. Every time an exception, policy change, or terminology misunderstanding surfaces, the team may need to update the model. Source code and tests must keep pace so two different definitions of the same behavior never coexist.
 
-### Khi sơ đồ và mã nguồn mâu thuẫn
+### When Diagrams and Source Code Conflict
 
-Giả sử sơ đồ phân tích nói rằng đơn chỉ được xác nhận khi có ít nhất một dòng hàng, nhưng mã nguồn cho phép xác nhận đơn rỗng. Đây là một sai lệch cần giải quyết. Đội cần xác nhận quy tắc với chuyên gia, cập nhật mô hình nếu hiểu biết đã thay đổi, rồi sửa mã nguồn và kiểm thử.
+Suppose an analysis diagram states that an order can only be confirmed when it has at least one order line, yet the code allows confirming an empty order. This is a discrepancy that must be resolved. The team must verify the rule with domain experts, update the model if understanding has changed, and then fix the source code and tests.
 
-Không nên mặc định sơ đồ luôn đúng hoặc mã nguồn luôn đúng. Sơ đồ có thể đã lỗi thời; mã nguồn có thể chứa lỗi; cả hai có thể dựa trên một giả định chưa được xác nhận. Nguồn xác thực cuối cùng là hiểu biết nghiệp vụ đã được thống nhất trong phạm vi liên quan, cùng bằng chứng từ hành vi thực tế.
+Never assume diagrams are always right or code is always right. Diagrams may be outdated; code may contain bugs; both may rest on an unverified assumption. The ultimate source of truth is the business understanding agreed upon within the relevant scope, backed by evidence from real behavior.
 
-### Mã nguồn giúp mô hình có thể kiểm chứng
+### Source Code Makes the Model Testable
 
-Một mô hình trong tài liệu có thể trông hợp lý nhưng không thực thi được vì thiếu quy tắc, mâu thuẫn hoặc không phù hợp với các ràng buộc thực tế. Khi mô hình được thể hiện trong mã nguồn, đội có thể kiểm thử hành vi, xác minh bất biến và quan sát hệ quả của thay đổi.
+A model in a document may look reasonable on paper yet fail in execution due to missing rules, contradictions, or mismatches with real-world constraints. When the model is expressed in code, the team can test behavior, verify invariants, and observe the consequences of changes.
 
-Kiểm thử nên diễn đạt các ví dụ nghiệp vụ bằng ngôn ngữ chung. Tên kiểm thử như **cannotConfirmAnEmptyOrder()** hoặc **confirmedOrderCannotBeCancelledAfterDispatch()** giúp kết nối ví dụ nghiệp vụ với hành vi thực thi. Một kiểm thử chỉ kiểm tra getter/setter không đủ chứng minh mô hình bảo vệ quy tắc.
+Tests should express business examples in the shared language. Test names such as **cannotConfirmAnEmptyOrder()** or **confirmedOrderCannotBeCancelledAfterDispatch()** connect business examples with executable behavior. A test that only checks getters and setters does not prove the model protects any rules.
 
-## 5. Ví dụ: mô hình đơn hàng được thể hiện trong mã Java
+## 5. Example: An Order Model Expressed in Java Code
 
-Giả sử nghiệp vụ quy định:
+Suppose the business specifies:
 
-- Đơn hàng mới bắt đầu ở trạng thái nháp.
-- Chỉ đơn nháp mới được thêm dòng hàng.
-- Số lượng của dòng hàng phải lớn hơn 0.
-- Đơn chỉ được xác nhận khi có ít nhất một dòng hàng.
-- Một đơn đã xác nhận không thể xác nhận lần thứ hai.
+- A new order starts in draft status.
+- Order lines can only be added to a draft order.
+- An order line's quantity must be greater than 0.
+- An order can only be confirmed when it has at least one line.
+- A confirmed order cannot be confirmed a second time.
 
-Mô hình phân tích mô tả ca sử dụng “Xác nhận đơn hàng” với tác nhân, điều kiện trước, luồng chính và luồng lỗi. Mô hình miền thể hiện **Order**, **OrderLine**, **Money**, **OrderStatus** cùng hành vi **confirm()**. Mã Java sau hiện thực hóa các quy tắc cốt lõi đó:
+The analysis model describes the “Confirm Order” use case with actors, preconditions, main flow, and error flows. The domain model expresses **Order**, **OrderLine**, **Money**, **OrderStatus**, and the **confirm()** behavior. The following Java code implements those core rules:
 
 ```java
 import java.math.BigDecimal;
@@ -296,19 +296,19 @@ final class Order {
 }
 ```
 
-Đoạn mã minh họa một số quyết định của mô hình:
+This snippet illustrates several modeling decisions:
 
-- **OrderId** và **ProductId** thể hiện định danh có kiểu riêng, giảm việc truyền nhầm chuỗi.
-- **Money** là Value Object, kiểm tra tiền không âm và không cho cộng hai loại tiền khác nhau.
-- **OrderLine** bảo vệ quy tắc số lượng dương.
-- **Order** là Aggregate Root, kiểm soát việc thêm dòng hàng và xác nhận đơn.
-- **lines()** trả về bản sao không thể sửa danh sách nội bộ từ bên ngoài.
+- **OrderId** and **ProductId** express strongly typed identifiers, reducing the chance of passing strings in the wrong order.
+- **Money** is a Value Object that enforces non-negative amounts and prevents adding two different currencies.
+- **OrderLine** protects the positive-quantity rule.
+- **Order** is the Aggregate Root, controlling line additions and order confirmation.
+- **lines()** returns an unmodifiable copy so the internal list cannot be mutated from outside.
 
-Ví dụ này cố ý giữ phạm vi nhỏ. Trong hệ thống thực tế, chính sách tiền tệ, làm tròn, giảm giá, thuế và đơn hàng rỗng cần được xác định theo nghiệp vụ. Việc xác nhận đơn có thể cần tương tác với tồn kho hoặc thanh toán; các tương tác đó thường được điều phối ở application service hoặc qua các Bounded Context khác, không nên giả định Order tự truy cập mọi hệ thống.
+This example intentionally keeps the scope small. In a real system, currency policies, rounding, discounts, taxes, and empty orders must be defined by the business. Confirming an order may require interacting with inventory or payment; those interactions are typically orchestrated in an application service or across Bounded Contexts, rather than assuming Order directly accesses every system.
 
-### Application Service điều phối ca sử dụng
+### Application Service Orchestrates the Use Case
 
-Application Service điều phối một thao tác của ứng dụng: tải Aggregate, gọi hành vi miền, lưu thay đổi và điều phối các tương tác cần thiết. Nó không thay thế mô hình miền bằng một nơi chứa tất cả quy tắc.
+An Application Service coordinates an application operation: it loads the Aggregate, invokes domain behavior, saves changes, and orchestrates required interactions. It does not replace the domain model by becoming the place where all rules live.
 
 ```java
 public final class ConfirmOrderService {
@@ -333,35 +333,35 @@ interface OrderRepository {
 }
 ```
 
-Trong ứng dụng thực tế, thao tác này thường nằm trong ranh giới giao dịch phù hợp. Nếu cần phát Domain Event, hệ thống phải bảo đảm sự kiện được ghi nhận nhất quán với thay đổi dữ liệu, chẳng hạn bằng transactional outbox. Chi tiết đó thuộc thiết kế hạ tầng; ý nghĩa miền vẫn là “đơn đã được xác nhận”.
+In a real application, this operation typically runs within an appropriate transaction boundary. If Domain Events must be published, the system must ensure events are persisted consistently with data changes, such as via a transactional outbox. That detail belongs to infrastructure design; the domain meaning remains “the order has been confirmed.”
 
-## 6. Phân biệt mô hình miền với mô hình dữ liệu và mô hình giao diện
+## 6. Distinguishing Domain Models from Data Models and View Models
 
-Ba loại mô hình thường bị nhầm lẫn vì cùng chứa thông tin về đơn hàng, khách hàng hoặc sản phẩm.
+These three types of models are often confused because they all contain information about orders, customers, or products.
 
-| Loại mô hình | Mục đích | Ví dụ |
+| Model Type | Purpose | Example |
 | --- | --- | --- |
-| Domain Model | Diễn đạt ý nghĩa, hành vi và quy tắc nghiệp vụ | **Order.confirm()** kiểm tra đơn có dòng hàng |
-| Data Model | Tổ chức dữ liệu để lưu trữ và truy vấn | Bảng **orders**, **order_lines**, khóa ngoại |
-| Presentation/View Model | Cung cấp dữ liệu phù hợp cho màn hình hoặc API | **OrderSummaryView** có mã đơn, tổng tiền, trạng thái hiển thị |
+| Domain Model | Expresses business meaning, behavior, and rules | **Order.confirm()** checks that the order has lines |
+| Data Model | Organizes data for storage and querying | Tables **orders**, **order_lines**, foreign keys |
+| Presentation/View Model | Supplies data tailored for a screen or API | **OrderSummaryView** with order ID, total amount, display status |
 
-Một **OrderSummaryView** có thể chứa tên khách hàng, số dòng hàng, tổng tiền và nhãn trạng thái để hiển thị. Nó không nhất thiết là Aggregate Order. Tương tự, một bảng **orders** có thể chứa cột trạng thái và thời điểm xác nhận, nhưng cấu trúc bảng không tự mô tả quy tắc chuyển trạng thái.
+An **OrderSummaryView** may contain customer name, line count, total amount, and display status label. It does not need to be the Order Aggregate. Similarly, an **orders** table may contain a status column and confirmation timestamp, yet the table schema alone does not describe state transition rules.
 
-Không nên ép mọi loại mô hình thành cùng một lớp chỉ để giảm số lượng kiểu dữ liệu. Khi mục đích khác nhau, việc có mô hình riêng giúp mỗi thành phần chỉ chứa thông tin cần thiết. Tuy vậy, cũng không nên tạo lớp chuyển đổi không cần thiết cho mọi trường hợp đơn giản; quyết định cần dựa trên khác biệt về trách nhiệm và vòng đời.
+Do not force all model types into the same class just to reduce the number of types. When purposes differ, separate models keep each component focused on only the information it needs. At the same time, do not create unnecessary mapper classes for trivial cases; base the decision on differences in responsibility and lifecycle.
 
-## 7. Làm thế nào để giữ mô hình và mã nguồn nhất quán?
+## 7. How to Keep the Model and Source Code Consistent?
 
-### Dùng cùng thuật ngữ trong thảo luận và code
+### Use the Same Terminology in Discussions and Code
 
-Khi chuyên gia nói “xác nhận đơn”, tên phương thức nên diễn đạt hành vi đó nếu nó thuộc trách nhiệm của đối tượng. Tránh để tài liệu dùng “Confirm Order”, sơ đồ dùng “Process Request”, còn mã nguồn dùng **updateFlag()** cho cùng một khái niệm.
+When domain experts say “confirm order,” the method name should express that behavior if it belongs to the object's responsibility. Avoid having documentation say “Confirm Order,” diagrams say “Process Request,” and source code call **updateFlag()** for the exact same concept.
 
-### Đặt quy tắc tại nơi có thể bảo vệ chúng
+### Place Rules Where They Can Be Protected
 
-Nếu Order có bất biến về trạng thái và dòng hàng, hãy đặt các hành vi liên quan tại Aggregate Root. Nếu một chính sách liên quan đến nhiều Aggregate hoặc cần phối hợp các context, cân nhắc Domain Service hoặc Application Service phù hợp. Không nên đưa mọi quy tắc vào controller hoặc một service tổng quát.
+If Order has invariants covering its status and lines, place the related behaviors on the Aggregate Root. If a policy spans multiple Aggregates or requires coordinating contexts, consider an appropriate Domain Service or Application Service. Avoid putting every rule into a controller or a catch-all service.
 
-### Dùng kiểm thử như ví dụ sống của mô hình
+### Use Tests as Living Examples of the Model
 
-Tên kiểm thử và dữ liệu kiểm thử nên diễn đạt tình huống nghiệp vụ:
+Test names and test data should express business scenarios:
 
 ```java
 @Test
@@ -404,57 +404,57 @@ void confirmedOrderCannotAcceptAnotherItem() {
 }
 ```
 
-Các kiểm thử này minh họa hai quy tắc. Trong dự án thật, cần kiểm thử thêm chuyển đổi trạng thái, tính tiền, chính sách hủy và các trường hợp phối hợp với context khác. Kiểm thử đơn vị giúp xác nhận hành vi Aggregate; kiểm thử tích hợp giúp xác nhận repository, giao dịch và hợp đồng bên ngoài.
+These tests illustrate two rules. In a real project, you will also want tests for state transitions, monetary calculations, cancellation policies, and cross-context coordination cases. Unit tests verify Aggregate behavior; integration tests verify repositories, transactions, and external contracts.
 
-### Refactor mô hình khi hiểu biết thay đổi
+### Refactor the Model When Understanding Evolves
 
-Khi chuyên gia làm rõ một thuật ngữ hoặc quy tắc, hãy cập nhật glossary, mô hình, mã nguồn và kiểm thử có liên quan. Không nên để sơ đồ mô tả một hành vi, code thực hiện hành vi khác và tài liệu API dùng một tên thứ ba.
+When domain experts clarify a term or rule, update the glossary, model, source code, and relevant tests. Never leave diagrams describing one behavior, code executing another, and API documentation using a third name.
 
-Một mô hình tốt không phải mô hình không bao giờ thay đổi. Nó là mô hình có thể được cải thiện có kiểm soát khi đội học thêm về nghiệp vụ.
+A good model is not one that never changes. It is one that can be refined in a controlled way as the team learns more about the business.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-- **Chuyển mọi danh từ trong yêu cầu thành Entity:** một số danh từ chỉ là thuộc tính, Value Object, vai trò hoặc khái niệm trong một báo cáo.
-- **Xem sơ đồ phân tích là thiết kế hoàn chỉnh:** sơ đồ có thể chưa diễn đạt bất biến, quyền sở hữu và hành vi chi tiết.
-- **Xem mô hình miền là sơ đồ lớp tĩnh:** mô hình cần thể hiện hành vi, trạng thái và quy tắc, không chỉ thuộc tính.
-- **Để mã nguồn tách khỏi ngôn ngữ nghiệp vụ:** tên bảng, mã trạng thái và phương thức chung chung khiến mô hình khó nhận biết.
-- **Đưa toàn bộ quy tắc vào Application Service:** Aggregate mất khả năng tự bảo vệ bất biến khi được gọi từ nhiều luồng.
-- **Đồng nhất Domain Model với Data Model:** thay đổi lưu trữ không nên tự động quyết định ý nghĩa của mô hình.
-- **Cố gắng mô hình hóa toàn bộ thế giới thực:** mô hình chỉ nên giữ những gì cần thiết cho vấn đề và Bounded Context đang xét.
-- **Để tài liệu và code lệch nhau:** sơ đồ lỗi thời có thể gây hiểu nhầm; code chưa được kiểm thử có thể thực thi sai quy tắc.
+- **Turning every noun in requirements into an Entity:** some nouns are merely attributes, Value Objects, roles, or reporting concepts.
+- **Treating an analysis diagram as a complete design:** diagrams may not yet express invariants, ownership, or detailed behaviors.
+- **Treating the domain model as a static class diagram:** the model must express behavior, state, and rules, not just attributes.
+- **Letting source code drift from business language:** table names, raw status codes, and generic methods obscure the model.
+- **Putting all rules in Application Services:** Aggregates lose the ability to protect their invariants when invoked from multiple entry points.
+- **Equating Domain Models with Data Models:** storage changes should not automatically dictate the meaning of the model.
+- **Trying to model the entire real world:** the model should keep only what is needed for the problem and Bounded Context at hand.
+- **Letting documentation and code diverge:** outdated diagrams mislead readers; untested code may enforce the wrong rules.
 
-## 9. Quy trình thực hành từ phân tích đến mã nguồn
+## 9. Practical Workflow from Analysis to Source Code
 
-Khi bắt đầu một chức năng nghiệp vụ, có thể đi theo các bước sau:
+When starting a business feature, you can follow these steps:
 
-1. **Hiểu tình huống và mục tiêu.** Trao đổi với chuyên gia, xác định tác nhân, kết quả mong đợi và ngoại lệ.
-2. **Lập mô hình phân tích vừa đủ.** Mô tả ca sử dụng, luồng chính, luồng thay thế và các thuật ngữ cần làm rõ.
-3. **Khám phá mô hình miền.** Xác định Entity, Value Object, hành vi, trạng thái, bất biến và sự kiện.
-4. **Xác định ranh giới.** Làm rõ Bounded Context, trách nhiệm và dữ liệu có thẩm quyền.
-5. **Thiết kế mô hình có hành vi.** Đặt quy tắc tại Aggregate hoặc dịch vụ miền phù hợp.
-6. **Hiện thực hóa trong mã nguồn.** Tổ chức module, repository, application service và adapter theo ranh giới.
-7. **Viết kiểm thử theo ví dụ nghiệp vụ.** Kiểm tra hành vi hợp lệ, không hợp lệ và các trường hợp biên.
-8. **Đối chiếu và điều chỉnh.** Khi code hoặc vận hành làm lộ hiểu biết mới, cập nhật mô hình và ngôn ngữ chung.
+1. **Understand the scenario and goal.** Talk with domain experts, identify actors, expected outcomes, and exceptions.
+2. **Create a just-enough analysis model.** Describe use cases, main flows, alternative flows, and terms needing clarification.
+3. **Discover the domain model.** Identify Entities, Value Objects, behaviors, states, invariants, and events.
+4. **Define boundaries.** Clarify Bounded Contexts, responsibilities, and authoritative data.
+5. **Design a behavioral model.** Place rules on the appropriate Aggregates or domain services.
+6. **Implement in source code.** Organize modules, repositories, application services, and adapters along the boundaries.
+7. **Write tests from business examples.** Test valid behaviors, invalid behaviors, and edge cases.
+8. **Reconcile and adjust.** When code or operations expose new insights, update the model and Ubiquitous Language.
 
-Không phải dự án nào cũng cần sơ đồ phân tích chi tiết cho mọi thay đổi. Với một thay đổi nhỏ đã hiểu rõ, trao đổi ngắn và kiểm thử có thể đủ. Với quy trình nhiều vai trò, nhiều ngoại lệ hoặc liên quan nhiều Bounded Context, mô hình hóa rõ ràng giúp phát hiện mâu thuẫn trước khi triển khai.
+Not every project needs detailed analysis diagrams for every change. For a small, well-understood change, a brief discussion and tests may suffice. For workflows involving multiple roles, many exceptions, or multiple Bounded Contexts, explicit modeling helps uncover contradictions before implementation.
 
-## 10. Checklist review mô hình và mã nguồn
+## 10. Checklist for Reviewing Model and Source Code
 
-Khi review một thiết kế DDD, hãy kiểm tra:
+When reviewing a DDD design, verify:
 
-- [ ] Mô hình phân tích có mô tả đúng mục tiêu và tình huống nghiệp vụ không?
-- [ ] Các thuật ngữ trong mô hình và mã nguồn có thống nhất với ngôn ngữ chung không?
-- [ ] Domain Model có thể hiện các hành vi và bất biến quan trọng không?
-- [ ] Entity và Value Object được phân biệt dựa trên ý nghĩa, không chỉ dựa trên cách lưu dữ liệu?
-- [ ] Aggregate Root có bảo vệ các thay đổi cần giữ nhất quán không?
-- [ ] Repository và dịch vụ có trách nhiệm rõ ràng không?
-- [ ] Quy tắc thuộc context khác có bị đưa vào mô hình hiện tại không?
-- [ ] Mã nguồn có phản ánh mô hình đã thống nhất không?
-- [ ] Kiểm thử có diễn đạt được các ví dụ nghiệp vụ và trường hợp ngoại lệ không?
-- [ ] Tài liệu, glossary và hợp đồng tích hợp có được cập nhật khi mô hình thay đổi không?
+- [ ] Does the analysis model accurately describe the business goal and scenarios?
+- [ ] Are terms in the model and source code consistent with the Ubiquitous Language?
+- [ ] Does the Domain Model express key behaviors and invariants?
+- [ ] Are Entities and Value Objects distinguished by meaning rather than merely by how data is stored?
+- [ ] Does the Aggregate Root protect changes that must remain consistent together?
+- [ ] Do repositories and services have clear responsibilities?
+- [ ] Have rules belonging to other contexts been kept out of the current model?
+- [ ] Does the source code reflect the agreed-upon model?
+- [ ] Do tests express business examples and exception cases?
+- [ ] Are documentation, the glossary, and integration contracts updated when the model changes?
 
-## Kết luận
+## Conclusion
 
-Mô hình phân tích giúp đội hiểu vấn đề, vai trò, luồng và kết quả mong đợi. Mô hình miền tổ chức những khái niệm, hành vi và quy tắc có ý nghĩa trong một Bounded Context. Mã nguồn chạy được hiện thực hóa mô hình và cho phép kiểm chứng nó bằng kiểm thử và vận hành.
+The analysis model helps the team understand the problem, roles, flows, and expected outcomes. The domain model organizes meaningful concepts, behaviors, and rules within a Bounded Context. Running source code realizes the model and allows it to be verified through testing and operations.
 
-Trong DDD, mô hình miền cần có ảnh hưởng thực sự đến thiết kế và mã nguồn. Khi ngôn ngữ chung, hành vi, bất biến và trách nhiệm được thể hiện nhất quán, phần mềm dễ đọc hơn, quy tắc dễ kiểm tra hơn và đội phát triển có thể điều chỉnh mô hình khi hiểu biết nghiệp vụ tiến triển.
+In DDD, the domain model must genuinely shape the design and code. When Ubiquitous Language, behaviors, invariants, and responsibilities are expressed consistently, software becomes easier to read, rules become easier to verify, and the team can adapt the model as business understanding evolves.

@@ -1,33 +1,33 @@
-# Field injection làm phụ thuộc bắt buộc không thể hiện qua API khởi tạo
+# Field injection prevents required dependencies from showing in the initialization API
 
-Trong chương **Lỗi thiết kế** của module **Dependency Injection (DI)**, một sai lầm dễ gặp là dùng **field injection** cho những cộng tác viên mà đối tượng **bắt buộc phải có mới có thể hoạt động đúng**. Service có thể khai báo một constructor không tham số, trong khi các dependency quan trọng chỉ xuất hiện dưới dạng field được framework gán giá trị sau khi tạo instance. Người đọc API khởi tạo không biết rằng service không thể dùng an toàn nếu chưa được tiêm đủ.
+In the **Design Errors** chapter of the **Dependency Injection (DI)** module, a common mistake is using **field injection** for collaborators that an object **must have to function properly**. A service may declare a no-argument constructor, while critical dependencies appear only as fields populated by the framework after instance creation. Readers of the initialization API cannot tell that the service cannot be used safely until all dependencies have been injected.
 
-**Field injection vẫn là một hình thức dependency injection.** Vấn đề không phải cứ có annotation trên field là IoC biến mất, và cũng không phải một DI container luôn để field chưa được tiêm. Container được cấu hình đúng thường có cơ chế phát hiện dependency bắt buộc bị thiếu trước khi công bố bean. Vấn đề thiết kế là **hợp đồng khởi tạo của class không nói rõ những gì nó cần**, khiến một instance có thể được tạo bằng Java thuần ở trạng thái chưa sẵn sàng, khó bảo toàn bất biến và khó kiểm thử độc lập.
+**Field injection is still a form of dependency injection.** The issue is not that putting an annotation on a field makes IoC disappear, nor that a DI container always leaves a field uninjected. A properly configured container usually has mechanisms to detect missing required dependencies before publishing a bean. The design problem is that **the class's initialization contract does not explicitly state what it needs**, allowing an instance to be created in plain Java in an unready state, making it harder to preserve invariants and harder to test in isolation.
 
-Đối với dependency bắt buộc, ưu tiên **constructor injection**: class nhận toàn bộ cộng tác viên cần thiết tại thời điểm tạo, giữ trong field phù hợp (thường là `private final`), kiểm tra đầu vào và có thể được dùng ngay sau khi constructor hoàn tất. **Composition root** — viết tay bằng Java thuần hoặc được biểu diễn bằng cấu hình DI container — có trách nhiệm cấp các dependency đó.
+For required dependencies, prefer **constructor injection**: the class receives all necessary collaborators at creation time, stores them in appropriate fields (typically `private final`), validates the inputs, and can be used immediately once the constructor completes. The **composition root**—hand-written in plain Java or expressed through DI container configuration—is responsible for supplying those dependencies.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Nhìn vào constructor và nhận ra dependency bắt buộc có được biểu đạt bằng API khởi tạo hay không.
-- Phân biệt field, constructor và setter/method injection theo **thời điểm thiết lập bất biến**.
-- Chứng minh vì sao field injection làm unit test phải phụ thuộc container, reflection hoặc gán field thủ công.
-- Nhận diện các lỗi như partial initialization, dependency ẩn, vòng phụ thuộc và sai scope.
-- Refactor từng bước sang constructor injection, không làm thay đổi hành vi nghiệp vụ.
-- Chạy thử một ví dụ **Java 11 thuần**: field injection giả lập gây lỗi muộn sau side effect; constructor injection báo thiếu dependency sớm; test bằng fake không cần framework.
-- Hiểu khi nào field/method injection có thể là quyết định được cân nhắc, thay vì áp dụng quy tắc cứng nhắc.
+- Look at a constructor and tell whether required dependencies are expressed by the initialization API.
+- Distinguish field, constructor, and setter/method injection by **when invariants are established**.
+- Demonstrate why field injection forces unit tests to rely on a container, reflection, or manual field assignment.
+- Recognize errors such as partial initialization, hidden dependencies, circular dependencies, and scope mismatches.
+- Refactor step by step to constructor injection without changing business behavior.
+- Run a **plain Java 11** example: simulated field injection fails late after side effects; constructor injection reports a missing dependency early; testing with fakes requires no framework.
+- Understand when field/method injection can be a deliberate decision rather than applying a rigid rule.
 
-## 1. API khởi tạo là một phần của hợp đồng đối tượng
+## 1. The initialization API is part of the object's contract
 
-Giả sử hệ thống thuê xe có `BookingService` với ba yêu cầu bắt buộc:
+Suppose a car rental system has a `BookingService` with three required dependencies:
 
-1. `PricingPolicy` để tính giá.
-2. `BookingRepository` để lưu booking.
-3. `BookingNotifier` để gửi xác nhận sau khi lưu.
+1. `PricingPolicy` to calculate the price.
+2. `BookingRepository` to persist the booking.
+3. `BookingNotifier` to send a confirmation after saving.
 
-Nếu thiếu một trong ba, service không thực hiện đầy đủ use case theo hợp đồng. Một thiết kế với field injection có thể trông như sau:
+If any of the three is missing, the service cannot fulfill the use case according to its contract. A design using field injection might look like this:
 
 ```java
-// Minh họa Spring; cần dependency/import tương ứng trong ứng dụng thật.
+// Spring illustration; requires corresponding dependencies/imports in a real application.
 @Service
 public class BookingService {
     @Autowired
@@ -49,12 +49,12 @@ public class BookingService {
 }
 ```
 
-Nhìn từ Java thuần, class này có thể được tạo bằng `new BookingService()` nếu không có constructor khác được khai báo. Nhưng lời gọi `book(...)` phụ thuộc việc một cơ chế bên ngoài **đã gán xong ba field**. Chữ ký `BookingService()` không thể hiện điều đó.
+From a plain Java perspective, this class can be instantiated with `new BookingService()` if no other constructor is declared. Yet calling `book(...)` depends on an external mechanism **having already populated all three fields**. The `BookingService()` signature does not express that.
 
-Một phiên bản dùng constructor injection nói thẳng yêu cầu:
+A version using constructor injection states its requirements upfront:
 
 ```java
-// Ví dụ cấu trúc; các kiểu cộng tác viên được định nghĩa ở ứng dụng.
+// Structural example; collaborator types are defined in the application.
 public final class BookingService {
     private final PricingPolicy pricing;
     private final BookingRepository repository;
@@ -69,134 +69,134 @@ public final class BookingService {
         this.notifier = Objects.requireNonNull(notifier, "notifier");
     }
 
-    // Phương thức book(...) không cần biết ai tạo các dependency.
+    // The book(...) method does not need to know who creates the dependencies.
 }
 ```
 
-Đây là hai thiết kế **thay thế nhau**, không phải hai class cùng tên cần đặt chung trong một file. Phần 5 cung cấp chương trình Java 11 tự chứa với tên khác nhau và kiểm chứng hành vi.
+These are two **alternative designs**, not two classes with the same name meant to live in the same file. Section 5 provides a self-contained Java 11 program with distinct names and verifies the behavior.
 
-Từ chữ ký mới, IDE, compiler, người gọi và bài test đều thấy rằng **muốn tạo `BookingService` phải cấp ba tham số**. `Objects.requireNonNull` còn giúp phát hiện giá trị `null` ngay tại điểm xây dựng, thay vì đến khi một luồng nghiệp vụ tình cờ sử dụng field đó.
+From the new signature, the IDE, compiler, callers, and tests can all see that **creating `BookingService` requires passing three arguments**. `Objects.requireNonNull` also catches `null` values right at construction time, rather than when a business flow happens to touch that field.
 
-### 1.1. So sánh điều mà người dùng class có thể nhìn thấy
+### 1.1. Comparing what a user of the class can see
 
-| Tiêu chí | Field injection | Constructor injection |
+| Criterion | Field injection | Constructor injection |
 | --- | --- | --- |
-| Dependency bắt buộc nằm ở đâu? | Field và annotation hoặc cấu hình injection | Danh sách tham số constructor |
-| Có thể gọi constructor mà không cung cấp dependency? | Thường có, khi class có constructor mặc định | Không, nếu chỉ có constructor yêu cầu đủ tham số |
-| Thời điểm instance sẵn sàng | Sau khi container/cơ chế tiêm hoàn tất | Ngay sau khi constructor hợp lệ hoàn tất |
-| Khả năng dùng `private final` cho dependency | Field injection thông thường không thuận tiện cho field `final` | Tự nhiên, gán một lần trong constructor |
-| Kiểm thử Java thuần bằng `new` | Phải gán field, dùng reflection hoặc chạy container | Cấp fake/stub ngay trong constructor |
-| Nhận diện dependency trong code review | Phải xem field, annotation và cấu hình | Chỉ cần bắt đầu từ chữ ký constructor |
-| Phụ thuộc vào cơ chế framework để khởi tạo đủ | Thường cao nếu class chỉ khai báo field injection | Thấp đối với phần nghiệp vụ |
-| Dependency thay đổi khi object đang sống | Về mặt cấu trúc có thể bị gán lại nếu field mutable | Có thể giữ tham chiếu ổn định qua `final` |
+| Where do required dependencies live? | Fields and annotations or injection configuration | Constructor parameter list |
+| Can the constructor be called without providing dependencies? | Usually yes, when the class has a default constructor | No, if only the constructor requiring all parameters is provided |
+| When is the instance ready? | After the container/injection mechanism finishes | Immediately after a valid constructor completes |
+| Ability to use `private final` for dependencies | Standard field injection is inconvenient for `final` fields | Natural, assigned once in the constructor |
+| Plain Java testing with `new` | Must assign fields, use reflection, or run a container | Supply fakes/stubs directly in the constructor |
+| Identifying dependencies in code review | Must inspect fields, annotations, and configuration | Simply start from the constructor signature |
+| Coupling to framework mechanism for complete initialization | Usually high if the class only declares field injection | Low for the business logic |
+| Dependencies changing while the object is alive | Structurally reassignable if fields are mutable | References can be kept stable via `final` |
 
-**Không suy ra rằng constructor injection loại bỏ mọi lỗi.** Người gọi vẫn có thể cấp nhầm implementation, tạo sai scope, hoặc cấp một adapter có hành vi lỗi. Constructor chỉ làm rõ và kiểm tra **điều kiện đầu vào của object**, còn composition root/test phải đảm bảo **đồ thị lắp ghép** và hành vi nghiệp vụ đúng.
+**Do not infer that constructor injection eliminates all bugs.** A caller can still pass the wrong implementation, create the wrong scope, or supply a buggy adapter. The constructor only makes explicit and checks **the object's input preconditions**, while the composition root/tests must ensure a correct **wiring graph** and business behavior.
 
-## 2. Field injection che các điều kiện bắt buộc như thế nào?
+## 2. How does field injection hide required preconditions?
 
-### 2.1. Một đối tượng có thể được tạo khi chưa hợp lệ
+### 2.1. An object can be created while not yet valid
 
-Với field injection, quá trình khởi tạo thường có dạng khái niệm:
+With field injection, the initialization process typically takes this conceptual form:
 
 ```text
-Tạo instance bằng constructor
-      -> các field dependency chưa được thiết lập
-      -> framework tìm và gán dependency
-      -> chạy các bước khởi tạo/lifecycle liên quan
-      -> công bố bean sẵn sàng cho consumer
+Create instance via constructor
+      -> dependency fields are not yet set
+      -> framework locates and assigns dependencies
+      -> run related initialization/lifecycle steps
+      -> publish ready bean to consumers
 ```
 
-Framework được cấu hình đúng có thể đảm bảo consumer chỉ nhận bean sau các bước cần thiết. Tuy nhiên, **constructor của class không tự đảm bảo điều đó**. Trong Java thuần, `new BookingService()` tạo một object thiếu ba dependency. Trong unit test hoặc một đoạn code bên ngoài container, rủi ro này xuất hiện ngay.
+A properly configured framework can ensure consumers only receive the bean after the required steps. However, **the class's constructor does not guarantee this on its own**. In plain Java, `new BookingService()` creates an object missing three dependencies. In unit tests or code outside the container, this risk surfaces immediately.
 
-Với constructor injection:
+With constructor injection:
 
 ```text
-Composition root có PricingPolicy, BookingRepository, BookingNotifier
+Composition root has PricingPolicy, BookingRepository, BookingNotifier
       -> new BookingService(pricing, repository, notifier)
-      -> constructor kiểm tra và gán field
-      -> object hoàn tất khởi tạo
-      -> consumer dùng object
+      -> constructor validates and assigns fields
+      -> object finishes initialization
+      -> consumer uses object
 ```
 
-Nếu dependency bắt buộc bị thiếu, điểm thất bại nằm **gần nguyên nhân**: nơi gọi constructor. Class không tồn tại như một đối tượng đã khởi tạo bình thường nhưng thiếu dependency chỉ vì bỏ quên bước injection.
+If a required dependency is missing, the point of failure is **close to the cause**: the constructor call site. The class cannot exist as a normally constructed object missing dependencies simply because an injection step was forgotten.
 
-### 2.2. Lỗi có thể xuất hiện sau khi một side effect đã xảy ra
+### 2.2. Failure can occur after a side effect has already happened
 
-Giả sử field `pricing` và `repository` đã được gán, còn `notifier` vẫn là `null`. Khi gọi `book(...)`:
+Suppose the `pricing` and `repository` fields have been assigned, while `notifier` is still `null`. When `book(...)` is called:
 
-1. Tính giá thành công.
-2. Lưu booking thành công.
-3. Gọi `notifier.confirmed(...)` và gặp `NullPointerException`.
+1. Price calculation succeeds.
+2. Saving the booking succeeds.
+3. Calling `notifier.confirmed(...)` throws a `NullPointerException`.
 
-Đây là một dạng **phát hiện lỗi muộn**: đã có side effect lưu dữ liệu nhưng yêu cầu không hoàn tất. Điều này không có nghĩa constructor injection tự giải quyết giao dịch phân tán hoặc rollback; nó chỉ giúp **tránh đưa một service thiếu dependency bắt buộc vào trạng thái sẵn sàng ngay từ đầu**.
+This is a form of **late error detection**: data has already been persisted as a side effect, yet the request does not complete. This does not mean constructor injection automatically solves distributed transactions or rollback; it simply helps **prevent a service missing required dependencies from entering a ready state in the first place**.
 
-Trong production, Spring có thể từ chối tạo bean khi một `@Autowired` bắt buộc không có ứng viên. Kịch bản trên đặc biệt hữu ích để nhìn thấy vấn đề của **API Java thuần và các cách khởi tạo/tiêm không đầy đủ**, không nên khẳng định đây là kết quả tất yếu của mọi container.
+In production, Spring may refuse to create a bean when a required `@Autowired` dependency has no candidate. The scenario above is particularly useful for seeing the problem with **the plain Java API and incomplete initialization/injection**, rather than claiming this is the inevitable outcome in every container.
 
-### 2.3. Phụ thuộc ẩn khiến thay đổi khó nhìn thấy
+### 2.3. Hidden dependencies make changes harder to see
 
-Khi bổ sung yêu cầu `AuditSink` vào service field-injected, constructor vẫn có vẻ không đổi:
+When adding an `AuditSink` requirement to a field-injected service, the constructor still appears unchanged:
 
 ```java
-// Chỉ minh họa sự thay đổi API bị che khuất:
+// Illustrates only the obscured API change:
 @Autowired
 private AuditSink auditSink;
 ```
 
-Những nơi tự gọi `new BookingService()` vẫn biên dịch như cũ, nhưng có thể bắt đầu lỗi khi gặp nhánh audit. Với constructor injection, thêm tham số `AuditSink auditSink` khiến các call site tạo service phải xem xét và cập nhật. **Compiler giúp chỉ ra phạm vi thay đổi** ngay khi code được biên dịch.
+Places that manually call `new BookingService()` still compile as before, yet may start failing when hitting the audit branch. With constructor injection, adding an `AuditSink auditSink` parameter forces call sites that instantiate the service to be reviewed and updated. **The compiler helps pinpoint the scope of the change** as soon as the code is compiled.
 
-Trong framework, việc thêm một dependency bắt buộc cũng có thể khiến kiểm tra context fail khi startup. Tuy nhiên, test Java thuần chỉ có lợi ích tương đương nếu dependency được biểu diễn bằng constructor.
+In a framework, adding a required dependency can also cause context checks to fail at startup. However, plain Java tests only gain the equivalent benefit if dependencies are expressed via the constructor.
 
-## 3. Đây là vấn đề của Dependency Injection, không chỉ của annotation
+## 3. This is a Dependency Injection issue, not just an annotation issue
 
-Field injection có thể dùng `@Autowired` của Spring, `@Inject` của Jakarta hoặc một cơ chế riêng. Thông điệp chung là **mã ngoài constructor gán một dependency vào field**.
+Field injection may use Spring's `@Autowired`, Jakarta's `@Inject`, or a custom mechanism. The common thread is **code outside the constructor assigning a dependency into a field**.
 
-**Constructor injection** diễn đạt một quy tắc mạnh: "*Không có các cộng tác viên này thì không tạo được instance dùng được*". Đây là một cách bảo vệ **invariant** của object. Invariant là điều kiện phải luôn đúng tại các thời điểm object được phép sử dụng, chẳng hạn các dependency bắt buộc không được `null`.
+**Constructor injection** expresses a strong rule: "*Without these collaborators, a usable instance cannot be created*". This is a way to protect the object's **invariants**. An invariant is a condition that must always hold whenever the object is permitted to be used—for example, required dependencies must not be `null`.
 
-Một số điểm cần phân biệt:
+Several points should be distinguished:
 
-- **IoC** nói rằng điều phối vòng tạo và gọi được giao cho phía ngoài object; field injection và constructor injection đều có thể tham gia IoC.
-- **DI** nói rằng dependency được cung cấp từ ngoài, không để consumer tự tìm hoặc tạo tùy tiện.
-- **Composition root** là nơi cấu hình và lắp ghép dependency. Với Java thuần, nó gọi constructor; với container, nó có thể được biểu diễn bằng bean definitions và cơ chế đăng ký.
-- **DIP** (Dependency Inversion Principle) bàn về hướng phụ thuộc giữa abstraction và implementation. Một service dùng constructor để nhận JDBC class cụ thể vẫn có thể bị buộc chặt vào hạ tầng; một service dùng field injection qua interface vẫn có thể theo hướng DIP. **Kiểu injection** và **hướng phụ thuộc** là hai quyết định liên quan nhưng không đồng nhất.
-- **Bất biến tham chiếu** qua `final` khác với **bất biến của object được tham chiếu**. `private final BookingRepository repository` không chứng minh repository thread-safe hoặc không giữ trạng thái mutable.
+- **IoC** states that orchestration of creation and invocation is handed over to outside the object; both field injection and constructor injection can participate in IoC.
+- **DI** states that dependencies are provided from the outside rather than letting the consumer look them up or create them arbitrarily.
+- **Composition root** is where dependencies are configured and wired together. In plain Java, it calls constructors; with a container, it may be expressed via bean definitions and registration mechanisms.
+- **DIP** (Dependency Inversion Principle) concerns the direction of dependencies between abstractions and implementations. A service that uses a constructor to receive a concrete JDBC class can still be tightly coupled to infrastructure; a service using field injection via interfaces can still follow DIP. **Injection style** and **dependency direction** are two related but distinct decisions.
+- **Reference immutability** via `final` differs from **immutability of the referenced object**. `private final BookingRepository repository` does not prove that the repository is thread-safe or holds no mutable state.
 
-Do đó, mục tiêu không phải đổi annotation một cách máy móc, mà là **thể hiện đúng contract khởi tạo và trách nhiệm lắp ghép**.
+Therefore, the goal is not to mechanically swap annotations, but to **accurately express the initialization contract and wiring responsibilities**.
 
-## 4. Sơ đồ: từ phụ thuộc ẩn sang đồ thị thấy ngay tại constructor
+## 4. Diagram: from hidden dependencies to a graph visible right at the constructor
 
 ```mermaid
 flowchart TB
-    subgraph Hidden["Field injection: điều kiện bắt buộc nằm ngoài constructor"]
+    subgraph Hidden["Field injection: required preconditions lie outside the constructor"]
         Legacy["BookingService()"]
         Injector["Framework / reflective injector"]
         P1["PricingPolicy"]
         R1["BookingRepository"]
         N1["BookingNotifier"]
-        Injector -->|"gán field sau khi tạo"| Legacy
+        Injector -->|"assigns fields after creation"| Legacy
         Injector -.-> P1
         Injector -.-> R1
         Injector -.-> N1
     end
-    subgraph Explicit["Constructor injection: API khởi tạo thể hiện phụ thuộc"]
+    subgraph Explicit["Constructor injection: initialization API expresses dependencies"]
         Root["Composition root / container"]
         P2["PricingPolicy"]
         R2["BookingRepository"]
         N2["BookingNotifier"]
         Service["BookingService(pricing, repository, notifier)"]
         Root --> Service
-        P2 -->|"tham số constructor"| Service
-        R2 -->|"tham số constructor"| Service
-        N2 -->|"tham số constructor"| Service
+        P2 -->|"constructor parameter"| Service
+        R2 -->|"constructor parameter"| Service
+        N2 -->|"constructor parameter"| Service
     end
 ```
 
-Đây là sơ đồ **khả năng quan sát hợp đồng khởi tạo**, không phải kết luận rằng field injection bắt buộc sai ở mọi tình huống. Framework có thể dựng và kiểm tra đồ thị field injection, nhưng **người gọi constructor bằng Java thuần không có được sự đảm bảo tương đương**.
+This is a diagram of **initialization contract observability**, not a conclusion that field injection is necessarily wrong in every situation. A framework can build and validate a field-injection graph, but **plain Java callers of the constructor do not get the equivalent guarantee**.
 
-## 5. Ví dụ Java 11 thuần: phát hiện lỗi muộn và lỗi sớm
+## 5. Plain Java 11 example: late failure vs. early failure
 
-Ví dụ sử dụng **một file `FieldInjectionPitfallDemo.java`**, biên dịch và chạy với Java 11 trở lên, **không cần Spring, CDI, JUnit hoặc thư viện ngoài**.
+The example uses **a single file `FieldInjectionPitfallDemo.java`**, compiles and runs with Java 11 or later, and **requires no Spring, CDI, JUnit, or external libraries**.
 
-Chương trình mô phỏng chính vấn đề của field injection bằng cách để các field ở trạng thái có thể được gán sau khi khởi tạo. Đây là **mô phỏng để giảng giải**, không phải một DI container. Trong container thật, framework sử dụng metadata và cơ chế injection riêng; ví dụ không cần reflection để chỉ ra rủi ro của API khởi tạo.
+The program simulates the core issue of field injection by leaving fields in a state where they can be assigned after initialization. This is a **simulation for teaching**, not a DI container. In a real container, the framework uses metadata and its own injection mechanism; the example needs no reflection to expose the risk in the initialization API.
 
 ```bash
 javac FieldInjectionPitfallDemo.java
@@ -211,7 +211,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class FieldInjectionPitfallDemo {
-    // 1. Dữ liệu và những hợp đồng nghiệp vụ.
+    // 1. Data and business contracts.
     static final class Booking {
         final String id;
         final int days;
@@ -285,15 +285,15 @@ public final class FieldInjectionPitfallDemo {
         void confirmed(Booking booking);
     }
 
-    // 2. Anti-pattern: phụ thuộc bắt buộc không xuất hiện trong constructor.
-    // Field được để package-private chỉ để mô phỏng một lần tiêm không đầy đủ.
-    // Trong ứng dụng field-injected thật, chúng thường là private + annotation.
+    // 2. Anti-pattern: required dependencies do not appear in the constructor.
+    // Fields are left package-private solely to simulate incomplete injection.
+    // In real field-injected applications, they are typically private + annotated.
     static final class FieldInjectedBookingService {
         PricingPolicy pricing;
         BookingRepository repository;
         BookingNotifier notifier;
 
-        // Java tự cung cấp constructor không tham số.
+        // Java automatically provides a no-argument constructor.
         Booking book(String id, int days) {
             if (id == null || id.isBlank() || days < 1) {
                 throw new IllegalArgumentException("Invalid request");
@@ -305,7 +305,7 @@ public final class FieldInjectionPitfallDemo {
         }
     }
 
-    // 3. Thiết kế tốt hơn: phụ thuộc bắt buộc được kiểm tra lúc khởi tạo.
+    // 3. Better design: required dependencies are validated at initialization.
     static final class ConstructorInjectedBookingService {
         private final PricingPolicy pricing;
         private final BookingRepository repository;
@@ -332,7 +332,7 @@ public final class FieldInjectionPitfallDemo {
         }
     }
 
-    // 4. Composition root tạo và nối các instance cần thiết.
+    // 4. Composition root creates and wires the required instances.
     static final class AppGraph {
         final ConstructorInjectedBookingService bookings;
         final InMemoryBookingRepository repository;
@@ -356,7 +356,7 @@ public final class FieldInjectionPitfallDemo {
         return new AppGraph(bookings, repository);
     }
 
-    // 5. Kiểm chứng vấn đề: đối tượng thiếu notifier vẫn tạo được.
+    // 5. Demonstrating the problem: an object missing notifier can still be created.
     static void demonstratePartialFieldInjection() {
         InMemoryBookingRepository repository =
                 new InMemoryBookingRepository();
@@ -364,13 +364,13 @@ public final class FieldInjectionPitfallDemo {
                 new FieldInjectedBookingService();
         legacy.pricing = new WeeklyPricing(100_000L);
         legacy.repository = repository;
-        // legacy.notifier bị bỏ quên: vẫn null.
+        // legacy.notifier is forgotten: remains null.
 
         try {
             legacy.book("LEG-001", 2);
             throw new AssertionError("Expected missing notifier failure");
         } catch (NullPointerException expected) {
-            // Đã ghi dữ liệu trước khi lỗi trên notifier bị phát hiện.
+            // Data was already written before the missing notifier failure was detected.
             if (repository.count() != 1
                     || repository.find("LEG-001") == null) {
                 throw new AssertionError("Unexpected partial side effect");
@@ -379,7 +379,7 @@ public final class FieldInjectionPitfallDemo {
         System.out.println("Field injection: loi muon sau khi luu");
     }
 
-    // 6. Với constructor, lỗi được phát hiện trước khi gọi use case.
+    // 6. With a constructor, the error is detected before calling the use case.
     static void demonstrateConstructorFailFast() {
         InMemoryBookingRepository repository =
                 new InMemoryBookingRepository();
@@ -396,7 +396,7 @@ public final class FieldInjectionPitfallDemo {
         System.out.println("Constructor injection: loi ngay khi tao");
     }
 
-    // 7. Kiểm thử service thật qua constructor, chỉ fake ở biên thông báo.
+    // 7. Testing the real service via its constructor, faking only at the notification boundary.
     static void testWithoutContainer() {
         InMemoryBookingRepository repository =
                 new InMemoryBookingRepository();
@@ -419,7 +419,7 @@ public final class FieldInjectionPitfallDemo {
             service.book("BAD-DAYS", 0);
             throw new AssertionError("Expected invalid request");
         } catch (IllegalArgumentException expected) {
-            // Invalid input không được lưu hoặc thông báo.
+            // Invalid input must not be saved or notified.
         }
         if (repository.count() != 1 || notifications.size() != 1) {
             throw new AssertionError("Invalid request caused a side effect");
@@ -443,7 +443,7 @@ public final class FieldInjectionPitfallDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Field injection: loi muon sau khi luu
@@ -453,35 +453,35 @@ Tong tien: 1260000 VND
 Kiem thu Java thuan: PASS
 ```
 
-Với đơn giá `200_000` VND/ngày, 7 ngày có giá gốc `1_400_000` VND; giảm 10% còn **1_260_000 VND**. Ở bài test riêng, 2 ngày với đơn giá `100_000` VND cho kết quả **200_000 VND**.
+At a rate of `200_000` VND/day, 7 days has a gross price of `1_400_000` VND; a 10% discount leaves **1_260_000 VND**. In the separate test, 2 days at `100_000` VND/day yields **200_000 VND**.
 
-### 5.1. Kết quả nào thực sự được chứng minh?
+### 5.1. What results are actually proven?
 
-| Kiểm tra | Quan sát | Kết luận |
+| Check | Observation | Conclusion |
 | --- | --- | --- |
-| `new FieldInjectedBookingService()` rồi gán thiếu field | Instance được tạo, lỗi chỉ xuất hiện khi gọi notifier | Constructor không biểu đạt đủ điều kiện sử dụng |
-| `new ConstructorInjectedBookingService(..., null)` | `Objects.requireNonNull` ném lỗi ngay | Điều kiện bắt buộc được xác nhận ở boundary khởi tạo |
-| `compose()` | Tạo policy, repository, notifier rồi truyền vào constructor | Composition root chịu trách nhiệm nối các thành phần |
-| `testWithoutContainer()` | Dùng repository bộ nhớ và fake notifier | Consumer có thể kiểm thử độc lập, không cần khởi động framework |
-| Input `days = 0` | Lỗi xảy ra trước khi ghi hoặc thông báo | Kiểm tra nghiệp vụ vẫn cần nằm trong use case |
+| `new FieldInjectedBookingService()` with a field omitted | Instance is created; error appears only when calling notifier | The constructor does not express all usage preconditions |
+| `new ConstructorInjectedBookingService(..., null)` | `Objects.requireNonNull` throws immediately | Required preconditions are validated at the initialization boundary |
+| `compose()` | Creates policy, repository, notifier, then passes them to the constructor | The composition root is responsible for wiring components |
+| `testWithoutContainer()` | Uses an in-memory repository and fake notifier | The consumer can be tested in isolation without starting a framework |
+| Input `days = 0` | Failure occurs before saving or notifying | Business validation still belongs inside the use case |
 
-**Giới hạn của ví dụ:** đoạn field injection trong Java thuần chỉ **mô phỏng việc gán field không đầy đủ**; nó không khẳng định Spring luôn cho phép bean có `@Autowired` bắt buộc chưa được cấp chạy bình thường. Ví dụ cũng **không kiểm tra tính nguyên tử giữa database và notification**. Một notifier thực tế có thể lỗi sau khi lưu dù mọi dependency đã được cấp đầy đủ; cần transaction/outbox/retry/idempotency theo yêu cầu nghiệp vụ.
+**Limitations of the example:** the field-injection snippet in plain Java only **simulates incomplete field assignment**; it does not claim Spring always allows a bean with a missing required `@Autowired` dependency to run normally. The example also **does not verify atomicity between the database and notification**. A real notifier can fail after saving even when all dependencies are supplied; transaction/outbox/retry/idempotency mechanisms are needed according to business requirements.
 
-### 5.2. Những gì không nên sửa bằng cách thêm `new` vào service
+### 5.2. What not to fix by adding `new` inside the service
 
-Nếu gặp lỗi thiếu dependency, đừng làm như sau:
+If you encounter a missing-dependency error, do not do the following:
 
 ```java
-// Anti-pattern: consumer tự quyết định công nghệ hạ tầng.
+// Anti-pattern: consumer decides the infrastructure technology itself.
 // private final BookingRepository repository =
 //         new JdbcBookingRepository(...);
 ```
 
-Mục tiêu của DI là **tách nơi sử dụng khỏi nơi tạo**. Constructor injection không yêu cầu service tự tìm implementation. Người gọi hoặc container mới lựa chọn repository phù hợp với môi trường.
+The goal of DI is to **separate usage from creation**. Constructor injection does not ask the service to locate an implementation on its own. The caller or container selects the repository appropriate for the environment.
 
-## 6. Khi chuyển sang Spring hoặc CDI
+## 6. When moving to Spring or CDI
 
-Trong Spring, một constructor duy nhất của bean được quản lý thường có thể được dùng cho constructor injection **không cần gắn `@Autowired` trên constructor**. Ví dụ sau là **cấu hình minh họa**; nó cần dependency Spring và các type top-level tương ứng trong project, **không** nằm trong file `FieldInjectionPitfallDemo.java` ở phần 5:
+In Spring, a single constructor on a managed bean can typically be used for constructor injection **without placing `@Autowired` on the constructor**. The following example is an **illustrative configuration**; it requires Spring dependencies and corresponding top-level types in the project, and is **not** part of `FieldInjectionPitfallDemo.java` in Section 5:
 
 ```java
 @Service
@@ -501,53 +501,53 @@ public final class BookingService {
 }
 ```
 
-Để Spring có thể tạo bean này, composition root/framework configuration phải có các bean phù hợp cho `PricingPolicy`, `BookingRepository` và `BookingNotifier`. Chỉ chuyển field thành constructor **không tự đăng ký** implementation.
+For Spring to create this bean, the composition root/framework configuration must have matching beans for `PricingPolicy`, `BookingRepository`, and `BookingNotifier`. Simply converting fields into a constructor **does not automatically register** implementations.
 
-Nếu có nhiều implementation `PricingPolicy`, cần quyết định ứng viên bằng qualifier, cấu hình hoặc selector phù hợp. Nếu bean bị tạo ngoài Spring, constructor vẫn yêu cầu dependency đầy đủ; đó là ưu điểm cho test Java thuần.
+If there are multiple `PricingPolicy` implementations, you must choose the candidate using a qualifier, configuration, or an appropriate selector. If the bean is instantiated outside Spring, the constructor still requires full dependencies—an advantage for plain Java tests.
 
-Với CDI/Jakarta, dùng `@Inject` trên constructor theo quy tắc của container tương ứng. Cú pháp, constructor requirements, bean discovery và lifecycle khác Spring; không suy đoán khả năng autowire chỉ từ annotation. Các nguyên tắc **dependency bắt buộc hiện trong API khởi tạo** vẫn áp dụng.
+With CDI/Jakarta, place `@Inject` on the constructor according to that container's rules. Syntax, constructor requirements, bean discovery, and lifecycle differ from Spring; do not assume autowiring capabilities solely from annotations. The principle that **required dependencies appear in the initialization API** still applies.
 
-### 6.1. Container có thể bắt lỗi field injection, vậy tại sao vẫn ưu tiên constructor?
+### 6.1. Containers can catch field-injection errors, so why still prefer constructors?
 
-Một container cấu hình đúng có thể:
+A properly configured container can:
 
-- Phát hiện field injection bắt buộc không có binding khi khởi tạo bean.
-- Kiểm tra một số vòng phụ thuộc hoặc scope theo cơ chế framework.
-- Thiết lập các field trước khi giao bean hoàn tất cho consumer.
+- Detect missing bindings for required field injections when initializing beans.
+- Check certain circular dependencies or scopes according to framework rules.
+- Populate fields before handing the completed bean to consumers.
 
-Nhưng những bảo đảm đó thuộc **quy trình khởi tạo của container**, không nằm trong **hợp đồng constructor của class**. Unit test dùng `new`, chương trình command-line hoặc một module khác có thể không đi qua container. Constructor injection làm điều kiện bắt buộc có giá trị ở cả **môi trường có và không có framework**.
+However, those guarantees belong to **the container's initialization process**, not to **the class's constructor contract**. Unit tests using `new`, command-line programs, or another module may not go through the container. Constructor injection enforces required preconditions in both **framework and non-framework environments**.
 
-### 6.2. Không dùng service locator để thay field injection
+### 6.2. Do not replace field injection with a service locator
 
-Phương án này không giải quyết đúng vấn đề:
+This approach does not solve the right problem:
 
 ```java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 // class BookingService {
 //     private final BookingRepository repository =
 //             GlobalContainer.get(BookingRepository.class);
 // }
 ```
 
-Đưa việc tìm dependency vào trong consumer chỉ chuyển phụ thuộc ẩn từ field injection thành **service locator**. Chữ ký constructor vẫn không nói rõ cần repository nào, test phải có registry hoặc mock global state, còn mã nghiệp vụ phụ thuộc cách tổ chức container. Hãy để **composition root** cấp dependency qua constructor.
+Moving dependency lookup inside the consumer merely converts hidden dependencies from field injection into a **service locator**. The constructor signature still fails to declare which repository is needed, tests require a registry or mocking global state, and business code becomes coupled to how the container is organized. Let the **composition root** supply dependencies via the constructor.
 
-## 7. Constructor injection có thay thế mọi kiểu injection không?
+## 7. Does constructor injection replace every injection style?
 
-Không. Chọn hình thức injection theo ý nghĩa của phụ thuộc:
+No. Choose the injection style based on the semantics of the dependency:
 
-| Hình thức | Khi phù hợp | Rủi ro cần kiểm soát |
+| Style | When appropriate | Risks to control |
 | --- | --- | --- |
-| **Constructor injection** | Dependency **bắt buộc**, ổn định trong vòng đời đối tượng | Constructor quá nhiều tham số có thể là tín hiệu class ôm nhiều trách nhiệm |
-| **Setter/method injection** | Có một tùy chọn thực sự có thể thay đổi sau khi tạo hoặc một giai đoạn cấu hình có hợp đồng rõ | Trạng thái "đã tạo nhưng chưa cấu hình"; cần quy định thời điểm gọi và thread-safety |
-| **Field injection** | Một số integration/legacy/framework-controlled case có ràng buộc đặc thù | API khởi tạo ẩn dependency; khó test độc lập và khó dùng `final` |
-| **Factory/provider injection** | Consumer thật sự cần tạo instance theo request, transaction hoặc tham số runtime | Không để factory lan khắp nơi hoặc biến thành service locator |
-| **Method parameter** | Dữ liệu chỉ cần trong **một lần gọi**, không phải dependency cố định của object | Tránh lưu request state vào field của singleton |
+| **Constructor injection** | **Required** dependencies, stable for the object's lifetime | Too many constructor parameters can signal the class has too many responsibilities |
+| **Setter/method injection** | Genuinely optional dependency changeable after creation, or a configuration phase with a clear contract | "Created but unconfigured" state; call timing and thread safety must be specified |
+| **Field injection** | Certain integration/legacy/framework-controlled cases with specific constraints | Initialization API hides dependencies; hard to test in isolation and prevents `final` |
+| **Factory/provider injection** | Consumer genuinely needs to create instances per request, transaction, or runtime parameter | Do not let factories spread everywhere or turn into a service locator |
+| **Method parameter** | Data needed for **a single call**, not a fixed dependency of the object | Avoid storing request state in singleton fields |
 
-Một dependency là **tùy chọn thật sự** khi class có thể hoạt động có nghĩa mà không cần nó, với hành vi mặc định đã được định nghĩa. Không nên chỉ chuyển annotation sang `required = false` hoặc gắn `@Nullable` để làm ứng dụng khởi động, rồi mặc nhiên cho rằng dependency bắt buộc đã trở thành tùy chọn.
+A dependency is **truly optional** when the class can operate meaningfully without it, with well-defined default behavior. Do not simply switch an annotation to `required = false` or add `@Nullable` just to make the application start, and then assume a required dependency has become optional.
 
-### 7.1. Optional nên được thể hiện có chủ đích
+### 7.1. Optionality should be expressed deliberately
 
-Giả sử audit có thể tắt trong môi trường local. Một lựa chọn là dùng **Null Object** cho `AuditSink`:
+Suppose auditing can be disabled in the local environment. One option is to use a **Null Object** for `AuditSink`:
 
 ```java
 interface AuditSink {
@@ -557,38 +557,38 @@ interface AuditSink {
 final class NoOpAuditSink implements AuditSink {
     @Override
     public void record(String action) {
-        // Không làm gì, được lựa chọn có chủ đích ở composition root.
+        // Does nothing; deliberately chosen at the composition root.
     }
 }
 ```
 
-Sau đó `BookingService` vẫn nhận `AuditSink` qua constructor. Điều đó tránh việc service phải liên tục kiểm tra `audit != null`. Nhưng nếu audit là yêu cầu pháp lý/nghiệp vụ bắt buộc, **không được dùng NoOp** chỉ để che lỗi cấu hình.
+Then `BookingService` still receives `AuditSink` via its constructor. This avoids sprinkling `audit != null` checks throughout the service. However, if auditing is a legal/business requirement, **never use a NoOp** just to mask a configuration error.
 
-Một lựa chọn khác là `Optional<AuditSink>` hay một cờ cấu hình phù hợp, khi sự vắng mặt là một trạng thái nghiệp vụ rõ ràng. Đừng trộn "dependency thiếu do cấu hình lỗi" với "tính năng được chủ động tắt".
+Another option is `Optional<AuditSink>` or an appropriate configuration flag when absence is an explicit business state. Do not conflate "missing dependency due to misconfiguration" with "feature deliberately turned off".
 
-### 7.2. Constructor quá dài là tín hiệu cần phân tích, không phải lý do quay lại field injection
+### 7.2. An overly long constructor is a signal to analyze, not a reason to revert to field injection
 
-Một constructor có mười lăm tham số là khó đọc. Tuy nhiên, đổi toàn bộ tham số thành field injection chỉ **che đi** sự phức tạp. Cần hỏi:
+A constructor with fifteen parameters is hard to read. However, turning all parameters into field injection only **hides** the complexity. Ask:
 
-- Service có đang gánh nhiều use case hoặc nhiều trách nhiệm khác nhau?
-- Có cần tách coordinator và các thành phần nghiệp vụ con?
-- Các tham số có phải dependency thật, hay chỉ là dữ liệu theo từng request nên chuyển vào method?
-- Có thể nhóm các giá trị **có cùng ý nghĩa nghiệp vụ** thành một kiểu cấu hình bất biến hợp lý không?
+- Is the service carrying multiple use cases or multiple distinct responsibilities?
+- Should a coordinator and sub-business components be separated?
+- Are some parameters not true dependencies, but per-request data that belong in method parameters?
+- Can values that **share the same business meaning** be grouped into a sensible immutable configuration type?
 
-Không nên tạo một `GlobalDependencies` chứa mọi service chỉ để rút ngắn danh sách tham số: nó có thể trở thành **service locator có kiểu** và làm mất khả năng quan sát dependency thực.
+Do not create a `GlobalDependencies` holding every service just to shorten the parameter list: it can turn into a **typed service locator** and destroy observability of real dependencies.
 
-## 8. Vòng phụ thuộc và trạng thái chưa khởi tạo
+## 8. Circular dependencies and uninitialized state
 
-Field/setter injection đôi khi được dùng để "giải" một vòng constructor:
+Field/setter injection is sometimes used to "resolve" a constructor cycle:
 
 ```text
 BookingService  -> PaymentService
 PaymentService  -> BookingService
 ```
 
-Nếu cả hai constructor yêu cầu nhau, lắp ghép trực tiếp bằng `new` không có thứ tự tạo đầy đủ. Một container có thể hỗ trợ một số cơ chế lắp ghép trễ, proxy hoặc cho phép tham chiếu vòng trong vài trường hợp, nhưng **không có nghĩa vòng trách nhiệm đã hợp lý**.
+If both constructors require each other, direct wiring with `new` has no valid creation order. A container may support lazy wiring, proxies, or allow circular references in some cases, but **that does not mean the responsibility cycle is sound**.
 
-Điều cần phân tích là ai **sở hữu workflow**. Ví dụ:
+What needs analysis is who **owns the workflow**. For example:
 
 ```mermaid
 flowchart TD
@@ -605,55 +605,55 @@ flowchart TD
     Payment --> Gateway
 ```
 
-Một `CheckoutCoordinator` điều phối các bước tạo booking và thanh toán, còn `BookingService` và `PaymentService` chỉ giữ trách nhiệm của mình. Constructor injection khiến vòng có thể được phát hiện rõ hơn trong đồ thị; giải pháp đúng là **xem lại hướng phụ thuộc**, không nhất thiết đổi loại injection.
+A `CheckoutCoordinator` orchestrates the booking creation and payment steps, while `BookingService` and `PaymentService` each keep their own responsibilities. Constructor injection makes cycles more visible in the graph; the right solution is to **revisit dependency direction**, not necessarily switch injection styles.
 
-### 8.1. Field injection và đối tượng được công bố trước khi sẵn sàng
+### 8.1. Field injection and objects published before they are ready
 
-Với hệ thống có nhiều thread hoặc callback khởi tạo, **công bố `this` quá sớm** có thể cho code khác nhìn thấy trạng thái chưa hoàn tất. Đây là nguy cơ chung khi thiết kế object mutable có các pha khởi tạo; **không nên quy kết mọi bean field-injected đều bị công bố sai** vì container có thể đảm bảo thứ tự init.
+In multi-threaded systems or initialization callbacks, **publishing `this` too early** can expose incomplete state to other code. This is a general risk when designing mutable objects with initialization phases; **do not attribute improper publication to every field-injected bean**, since a container can enforce initialization ordering.
 
-Constructor injection và `final` giúp xây dựng object ổn định hơn, nhưng vẫn phải tránh leak `this` từ constructor, đăng ký listener quá sớm hoặc khởi động thread khi invariant chưa được thiết lập. Java Memory Model và framework lifecycle là những vấn đề khác với việc chỉ có annotation trên field.
+Constructor injection and `final` help build more stable objects, but you still must avoid leaking `this` from a constructor, registering listeners too early, or starting threads before invariants are established. The Java Memory Model and framework lifecycle are separate concerns from merely having annotations on fields.
 
-## 9. Scope và ownership không tự đúng chỉ vì đổi sang constructor
+## 9. Scope and ownership do not automatically become right just by switching to constructors
 
-Trong thực tế một `BookingService` có thể là singleton, còn session/transaction thì chỉ sống theo một request. Nếu constructor của singleton nhận **một instance transaction-scoped cụ thể** và giữ trong field `final`, service vẫn có nguy cơ dùng session sau khi request kết thúc hoặc giữa nhiều request.
+In practice, a `BookingService` may be a singleton while a session/transaction lives only for a single request. If the singleton's constructor accepts **a specific transaction-scoped instance** and holds it in a `final` field, the service still risks using the session after the request ends or across multiple requests.
 
-| Thành phần | Scope gợi ý | Cách lắp ghép cần cân nhắc |
+| Component | Suggested scope | Wiring approach to consider |
 | --- | --- | --- |
-| `PricingPolicy` bất biến | Có thể dùng chung | Inject trực tiếp qua constructor |
-| `BookingService` không giữ dữ liệu request | Có thể dùng chung | Các dependency cũng phải an toàn theo scope tương ứng |
-| `BookingRepository` dùng connection pool | Theo runtime ứng dụng nếu adapter thread-safe | Inject adapter dài hạn; mượn connection theo transaction |
-| `JobSession`/transaction | Theo một request hoặc task | Worker/use case mở và đóng trong đúng scope |
-| `JobSessionFactory` | Có thể dùng chung | Inject factory vào đúng thành phần cần mở session |
-| `ExecutorService` | Theo runtime | Composition root/runtime sở hữu shutdown |
-| `HttpClient`/connection pool | Theo runtime hoặc module sở hữu | Không để consumer tự đóng sau một request |
+| Immutable `PricingPolicy` | Can be shared | Inject directly via constructor |
+| `BookingService` holding no request data | Can be shared | Its dependencies must also be safe for the corresponding scope |
+| `BookingRepository` using a connection pool | Application runtime if the adapter is thread-safe | Inject long-lived adapter; borrow connection per transaction |
+| `JobSession`/transaction | Per request or task | Worker/use case opens and closes within the right scope |
+| `JobSessionFactory` | Can be shared | Inject factory into the component that needs to open sessions |
+| `ExecutorService` | Runtime | Composition root/runtime owns shutdown |
+| `HttpClient`/connection pool | Runtime or owning module | Do not let consumers close it after a single request |
 
-**`final` chỉ ổn định tham chiếu**, không tự bảo vệ dữ liệu mutable bên trong adapter hoặc bảo đảm thread-safety. Phải phân biệt **lifetime của consumer** với **lifetime của dependency**. Khi request kết thúc mà công việc nền còn chạy, không nên chuyển một object request-scoped đã được mở sẵn sang background task; worker cần factory tạo scope của riêng nó.
+**`final` only stabilizes the reference**; it does not protect mutable data inside the adapter or guarantee thread safety. You must distinguish the **consumer's lifetime** from the **dependency's lifetime**. When a request ends while background work is still running, do not pass an already-opened request-scoped object to the background task; the worker needs a factory to create its own scope.
 
-### 9.1. Ai có quyền đóng tài nguyên?
+### 9.1. Who has the right to close resources?
 
-Với DI thủ công, composition root thường sở hữu connection pool, executor và network client. Consumer được cấp dependency để sử dụng không nhất thiết có quyền gọi `close()`. Nếu container quản lý tài nguyên, destroy hook và scope cần được cấu hình theo hợp đồng framework.
+With manual DI, the composition root typically owns connection pools, executors, and network clients. Consumers receiving a dependency to use do not necessarily have the right to call `close()`. If a container manages resources, destroy hooks and scopes must be configured according to the framework contract.
 
-Việc chuyển từ field injection sang constructor injection **không tự động quản lý tài nguyên**. Khi refactor, hãy giữ nguyên hoặc cải thiện đường khởi động/shutdown và kiểm tra những nơi đã từng mặc định rằng dependency luôn là singleton.
+Switching from field injection to constructor injection **does not automatically manage resources**. When refactoring, preserve or improve startup/shutdown paths and check places that previously assumed a dependency was always a singleton.
 
-## 10. Refactor từ field injection sang constructor injection có kiểm soát
+## 10. Controlled refactoring from field injection to constructor injection
 
-Không nhất thiết thay đổi toàn bộ dự án trong một commit. Một quy trình thực tế:
+You do not have to change the entire project in a single commit. A practical process:
 
-1. **Xác định dependency thật sự bắt buộc.** Đọc field, annotation, phương thức sử dụng và điều kiện cấu hình. Phân loại dependency cố định, tùy chọn và dữ liệu theo lần gọi.
-2. **Giữ nguyên hợp đồng nghiệp vụ.** Không thay database, công thức giá hoặc cơ chế gửi email cùng lúc nếu mục tiêu là đổi kiểu injection.
-3. **Thêm constructor nhận các dependency bắt buộc.** Kiểm tra `null`/invariant phù hợp và lưu trong `private final` khi vòng đời ổn định.
-4. **Bỏ field injection ở những field đã chuyển.** Không dùng đồng thời constructor và annotation gán lại cùng một field nếu không có lý do kỹ thuật.
-5. **Cập nhật composition root/cấu hình container.** Đảm bảo có đủ bean/instance, đúng qualifier, scope và ownership. Với Spring, một constructor duy nhất trong managed bean thường đủ cho autowiring.
-6. **Sửa các chỗ tự tạo service bằng Java thuần.** Compiler sẽ chỉ ra call site chưa cung cấp tham số; dùng fake hoặc adapter phù hợp thay cho registry toàn cục.
-7. **Kiểm thử hành vi trước/sau.** Dùng cùng tình huống thành công, input sai và lỗi I/O. Thêm kiểm tra khởi tạo container cho cấu hình thật.
-8. **Xem lại vòng phụ thuộc và lifecycle.** Nếu chuyển field sang constructor làm lộ một vòng, phân lại trách nhiệm thay vì bật lazy/setter chỉ để tránh lỗi.
+1. **Identify truly required dependencies.** Read fields, annotations, method usages, and configuration conditions. Classify fixed dependencies, optional ones, and per-call data.
+2. **Preserve the business contract.** Do not change the database, pricing formula, or email mechanism at the same time if the goal is changing injection style.
+3. **Add a constructor accepting the required dependencies.** Check `null`/invariants appropriately and store them in `private final` fields when lifetimes are stable.
+4. **Remove field injection on converted fields.** Do not use both constructor injection and an annotation reassigning the same field unless there is a technical reason.
+5. **Update the composition root/container configuration.** Ensure all beans/instances are present with the right qualifiers, scopes, and ownership. In Spring, a single constructor in a managed bean is usually enough for autowiring.
+6. **Fix places instantiating the service in plain Java.** The compiler will flag call sites missing arguments; use appropriate fakes or adapters instead of a global registry.
+7. **Verify before/after behavior.** Use the same success cases, invalid inputs, and I/O failures. Add container startup checks for the real configuration.
+8. **Review circular dependencies and lifecycles.** If switching from fields to constructors exposes a cycle, redistribute responsibilities rather than enabling lazy/setters just to silence the error.
 
-### 10.1. Một phép chuyển cụ thể
+### 10.1. A concrete transformation
 
-Trước:
+Before:
 
 ```java
-// Đoạn Spring minh họa; cần import và class thực tế.
+// Spring illustration; requires real imports and classes.
 @Service
 class ReservationService {
     @Autowired
@@ -669,7 +669,7 @@ class ReservationService {
 }
 ```
 
-Sau:
+After:
 
 ```java
 @Service
@@ -691,129 +691,129 @@ class ReservationService {
 }
 ```
 
-**Hành vi `reserve(...)` không đổi**. Thay đổi nằm ở **hợp đồng khởi tạo**. Khi sử dụng Spring, các bean cho `ReservationRepository` và `ReservationNotifier` vẫn cần được đăng ký. Khi dùng Java thuần, test có thể tạo service với repository fake và notifier fake ngay tại constructor.
+**The behavior of `reserve(...)` is unchanged**. The change lies in **the initialization contract**. When using Spring, beans for `ReservationRepository` and `ReservationNotifier` still need to be registered. In plain Java, tests can instantiate the service with a fake repository and fake notifier right at the constructor.
 
-Lưu ý tên class trước/sau là hai phiên bản thay thế; không đặt chung trong một file với cùng tên. Đoạn mã không tự bảo đảm database và notification có một transaction chung; đây là chủ đề riêng về tính nhất quán I/O.
+Note that the before/after class names are two alternative versions; do not place both with the same name in a single file. The snippet does not automatically guarantee that the database and notification share a single transaction; that is a separate topic about I/O consistency.
 
-## 11. Kiểm thử không phụ thuộc container: cái được và giới hạn
+## 11. Container-independent testing: benefits and limits
 
-Với constructor injection, một test có thể tập trung vào use case:
+With constructor injection, a test can focus on the use case:
 
 ```java
-// Dạng ý tưởng: dùng các interface trong project thực.
+// Conceptual sketch: use the interfaces in the real project.
 List<Booking> notified = new ArrayList<>();
 BookingRepository repository = new InMemoryBookingRepository();
 BookingNotifier notifier = notified::add;
 BookingService service =
         new BookingService(new WeeklyPricing(...), repository, notifier);
 
-// Gọi service và kiểm tra kết quả, trạng thái lưu, thông báo.
+// Call the service and check the result, saved state, and notifications.
 ```
 
-Trong file tự chạy ở phần 5, `testWithoutContainer()` đã thực hiện tương đương với loại test này. Không cần mock tất cả class: chính sách giá thuần có thể dùng class thật; fake thường cần ở biên I/O hoặc nơi phải điều khiển lỗi.
+In the self-contained file in Section 5, `testWithoutContainer()` did the equivalent for this kind of test. There is no need to mock every class: pure pricing policies can use the real class; fakes are usually needed at the I/O boundary or where failures must be controlled.
 
-Với field injection, một test thuần thường phải:
+With field injection, a plain test typically has to:
 
-- Gán field nếu visibility cho phép — dễ bỏ quên hoặc làm lộ field không nên công khai.
-- Dùng reflection/test utility để đặt field private — test bị gắn chặt với tên field và chi tiết triển khai.
-- Khởi động Spring/CDI context chỉ để tiêm vài dependency — test trở thành kiểm tra cấu hình/lifecycle, thường chậm và khó cô lập hơn.
+- Assign fields if visibility permits—easy to forget or forces exposing fields that should not be public.
+- Use reflection/test utilities to set private fields—coupling the test to field names and implementation details.
+- Boot a Spring/CDI context just to inject a few dependencies—turning the test into a configuration/lifecycle check, usually slower and harder to isolate.
 
-**Kiểm thử bằng container không phải xấu.** Ta vẫn cần context/integration test để xác nhận các bean được đăng ký đúng, qualifier không mơ hồ, scope phù hợp và lifecycle thật hoạt động. Chỉ không nên bắt một test thuật toán đơn giản phải khởi tạo toàn bộ framework khi constructor injection cho phép test thuần.
+**Testing with a container is not bad.** We still need context/integration tests to verify beans are registered properly, qualifiers are unambiguous, scopes match, and real lifecycles work. Just avoid forcing a simple algorithm test to boot the entire framework when constructor injection allows plain testing.
 
-### 11.1. Những gì phải kiểm tra sau khi refactor
+### 11.1. What must be tested after refactoring
 
-| Cấp kiểm thử | Kỳ vọng |
+| Test level | Expectation |
 | --- | --- |
-| Constructor test | Truyền `null` cho dependency bắt buộc bị từ chối sớm |
-| Unit test use case | Đầu vào hợp lệ cho kết quả đúng; đầu vào sai không gây side effect |
-| Failure-path test | Repository/notifier lỗi được xử lý theo hợp đồng |
-| Wiring test | Composition root hoặc DI container cấp đủ dependency và chọn đúng implementation |
-| Scope/lifecycle test | Service dùng chung không giữ nhầm session request; tài nguyên được đóng đúng chủ |
-| Integration test | Database/client hoạt động với transaction, retry và timeout thực tế |
+| Constructor test | Passing `null` for a required dependency is rejected early |
+| Use case unit test | Valid inputs yield correct results; invalid inputs cause no side effects |
+| Failure-path test | Repository/notifier errors are handled according to contract |
+| Wiring test | Composition root or DI container supplies all dependencies and selects the right implementations |
+| Scope/lifecycle test | Shared services do not hold request sessions by mistake; resources are closed by the right owner |
+| Integration test | Database/client works with real transactions, retries, and timeouts |
 
-Một test "constructor không nhận null" **không thay thế** test hành vi nghiệp vụ. Một test context khởi động thành công **không chứng minh** booking được lưu và thông báo chính xác. Hãy giữ phạm vi khẳng định của từng loại test rõ ràng.
+A "constructor rejects null" test **does not replace** business behavior tests. A "context starts successfully" test **does not prove** bookings are saved and notified accurately. Keep the scope of what each test type asserts clear.
 
-## 12. Những phản biện thường gặp
+## 12. Common objections
 
-### "Field injection ít code hơn."
+### "Field injection takes less code."
 
-Nó rút ngắn constructor nhưng chuyển chi phí sang cấu hình ẩn, test setup và lifecycle. Với một lớp chỉ có vài dependency bắt buộc, constructor rõ ràng thường đem lại lợi ích đọc hiểu và kiểm soát cao hơn. Có thể dùng khả năng sinh constructor của IDE hoặc các công cụ build phù hợp, nhưng **đừng để công cụ che mất hợp đồng thật**.
+It shortens the constructor but shifts the cost to hidden configuration, test setup, and lifecycle management. For a class with a few required dependencies, an explicit constructor usually offers much higher readability and control. You can use your IDE's constructor generation or appropriate build tools, but **do not let tools hide the real contract**.
 
-### "Framework vẫn tự tiêm, sao cần constructor?"
+### "The framework injects them anyway, so why need a constructor?"
 
-Vì yêu cầu của class nên có hiệu lực **không phụ thuộc việc ai tạo object**. Một class nghiệp vụ có thể được dùng trong unit test, CLI, batch job hoặc được lắp ghép bằng một container khác. Constructor injection giảm lệ thuộc vào chi tiết khởi tạo bằng reflection/annotation.
+Because a class's requirements should hold **regardless of who creates the object**. A business class may be used in unit tests, a CLI, a batch job, or wired by another container. Constructor injection reduces dependence on reflection/annotation-based initialization details.
 
-### "Tôi cần mock dependency, field injection cũng làm được."
+### "I need to mock dependencies, and field injection can do that too."
 
-Đúng — reflection hoặc test framework có thể gán field. Nhưng khả năng làm được không đồng nghĩa đó là API tốt. Constructor cho phép đưa fake vào bằng cơ chế Java bình thường, không cần quyền truy cập đặc biệt và không khiến test phụ thuộc tên field.
+True—reflection or a test framework can populate fields. Being possible, however, does not make it a good API. A constructor lets you pass fakes using normal Java mechanisms, without special access privileges and without coupling tests to field names.
 
-### "Bắt buộc phải dùng interface cho mọi dependency?"
+### "Must every dependency have an interface?"
 
-Không. Nếu `PriceCalculator` là một class thuần, ổn định và không có nhu cầu thay implementation, có thể inject trực tiếp class đó. Port/interface hữu ích ở ranh giới hạ tầng hoặc chỗ cần đa hình có ý nghĩa. **DI không đồng nghĩa tạo interface cho tất cả class**.
+No. If `PriceCalculator` is a pure, stable class with no need to swap implementations, you can inject that class directly. Ports/interfaces are useful at infrastructure boundaries or where meaningful polymorphism is needed. **DI does not mean creating an interface for every class**.
 
-### "Constructor quá nhiều tham số là lỗi của constructor injection."
+### "Too many constructor parameters is a flaw of constructor injection."
 
-Thường đó là tín hiệu cần xem lại **quá nhiều trách nhiệm hoặc phụ thuộc**. Field injection che số lượng dependency chứ không làm class đơn giản hơn. Hãy đánh giá cách tách use case, policy, coordinator và module.
+Usually it is a signal to inspect for **too many responsibilities or dependencies**. Field injection hides the dependency count rather than simplifying the class. Evaluate how to split use cases, policies, coordinators, and modules.
 
-### "Đổi sang constructor sẽ khiến vòng phụ thuộc không dựng được."
+### "Switching to constructors will cause circular dependencies that fail to build."
 
-Đó là cơ hội nhìn ra vòng mà trước đó bị che. Xem lại ranh giới trách nhiệm, dùng một coordinator hợp lý hoặc tách một thành phần chung. Không tự động chuyển sang provider/lazy chỉ để đối phó thông báo lỗi container.
+That is an opportunity to spot cycles that were previously hidden. Revisit responsibility boundaries, introduce an appropriate coordinator, or extract a shared component. Do not automatically switch to providers/lazy just to work around a container error message.
 
-### "Field injection luôn không an toàn hoặc luôn bị null trong Spring."
+### "Field injection is always unsafe or always null in Spring."
 
-Không chính xác. Container được cấu hình đúng có thể inject và xác thực field trước khi bean được sử dụng. Lý do ưu tiên constructor là **hợp đồng khởi tạo minh bạch, invariant dễ giữ và test độc lập**, không phải một tuyên bố sai rằng mọi framework luôn thất bại với field injection.
+Inaccurate. A properly configured container can inject and validate fields before a bean is used. The reason to prefer constructors is **a transparent initialization contract, easier invariant preservation, and independent testability**, not a false claim that every framework always fails with field injection.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-assessment exercises
 
-**Bài 1 — API khởi tạo.** Class `PaymentService` có `@Autowired private PaymentGateway gateway` nhưng không khai báo constructor. Có thể biết class này bắt buộc có `PaymentGateway` chỉ bằng cách nhìn lời gọi `new PaymentService()` không?
+**Exercise 1 — Initialization API.** Class `PaymentService` has `@Autowired private PaymentGateway gateway` and declares no constructor. Can you tell that this class requires `PaymentGateway` just by looking at `new PaymentService()`?
 
-*Gợi ý:* Không. Constructor mặc định không thể hiện gateway; phải đọc field/annotation và dựa vào container hoặc cơ chế tiêm khác.
+*Hint:* No. The default constructor does not reveal the gateway; you must inspect fields/annotations and rely on a container or another injection mechanism.
 
-**Bài 2 — Lỗi muộn.** `BookingService` có ba field injected. Hai field được gán, một field notifier còn `null`. Service lưu booking rồi gọi notifier. Có thể xảy ra điều gì?
+**Exercise 2 — Late failure.** `BookingService` has three injected fields. Two are populated, while the notifier field remains `null`. The service saves the booking and then calls the notifier. What can happen?
 
-*Gợi ý:* Có thể lưu thành công trước khi ném `NullPointerException`. Constructor injection với validation không cho phép tạo service thiếu notifier; nhưng vẫn phải xử lý lỗi I/O và tính nhất quán riêng.
+*Hint:* Saving may succeed before throwing a `NullPointerException`. Constructor injection with validation prevents creating a service without a notifier; however, I/O errors and consistency still need separate handling.
 
-**Bài 3 — Chuyển sang constructor.** Viết constructor cho `EmailService` cần `EmailClient` và `RetryPolicy`. Nên đặt field như thế nào?
+**Exercise 3 — Converting to a constructor.** Write a constructor for `EmailService` requiring `EmailClient` and `RetryPolicy`. How should the fields be declared?
 
-*Gợi ý:* `private final EmailClient client` và `private final RetryPolicy retryPolicy`, gán bằng `Objects.requireNonNull` trong constructor. Composition root cấp implementation phù hợp.
+*Hint:* `private final EmailClient client` and `private final RetryPolicy retryPolicy`, assigned using `Objects.requireNonNull` in the constructor. The composition root provides appropriate implementations.
 
-**Bài 4 — Khi phụ thuộc tùy chọn.** `AuditSink` có thể vắng mặt theo yêu cầu nghiệp vụ. Cần chuyển field bắt buộc thành `@Autowired(required=false)` để hết lỗi không?
+**Exercise 4 — When a dependency is optional.** `AuditSink` may be absent per business requirements. Should you change a required field to `@Autowired(required=false)` to stop the error?
 
-*Gợi ý:* Trước tiên xác định hành vi khi không audit. Có thể chọn `NoOpAuditSink` ở composition root hoặc biểu diễn tùy chọn rõ. Không che một lỗi thiếu audit bắt buộc bằng annotation.
+*Hint:* First define the behavior when auditing is absent. You might choose `NoOpAuditSink` at the composition root or express optionality explicitly. Do not mask a missing required audit with an annotation.
 
-**Bài 5 — Vòng phụ thuộc.** `OrderService` cần `PaymentService`, trong khi `PaymentService` cần lại `OrderService`. Dùng field injection cho một phía có phải hướng giải quyết trách nhiệm tốt nhất không?
+**Exercise 5 — Circular dependencies.** `OrderService` needs `PaymentService`, while `PaymentService` also needs `OrderService`. Is using field injection on one side the best way to resolve responsibilities?
 
-*Gợi ý:* Không nhất thiết. Xem hai service có cùng điều phối checkout không; trích xuất coordinator hoặc thành phần dùng chung nếu phù hợp.
+*Hint:* Not necessarily. Check whether both services are orchestrating checkout; extract a coordinator or shared component if appropriate.
 
-**Bài 6 — Scope.** Một singleton có constructor nhận một `RequestSession` đã được tạo ở request đầu tiên. Vì mọi field đều `final`, có thể dùng instance đó trong các request sau không?
+**Exercise 6 — Scope.** A singleton has a constructor taking a `RequestSession` created on the first request. Since all fields are `final`, can that instance be used safely across subsequent requests?
 
-*Gợi ý:* Không được kết luận như vậy. Session có scope ngắn và có thể không còn hợp lệ. Cần factory/scoped provider phù hợp; không chia sẻ session đã hết vòng đời.
+*Hint:* You must not conclude that. The session has a short scope and may no longer be valid. An appropriate factory/scoped provider is needed; do not share expired sessions.
 
-**Bài 7 — Kiểm thử.** Bạn muốn unit test thuật toán tính phí của `BookingService` nhưng service có private fields được `@Autowired`. Tại sao constructor injection có lợi?
+**Exercise 7 — Testing.** You want to unit test the fee calculation algorithm of `BookingService`, but the service has `@Autowired` private fields. Why is constructor injection advantageous?
 
-*Gợi ý:* Test có thể `new` service với policy thật và fake repository/notifier mà không cần reflection hoặc khởi tạo Spring context.
+*Hint:* The test can `new` the service with the real policy and fake repository/notifier without reflection or starting a Spring context.
 
-**Bài 8 — Lỗi cấu hình thật.** Sau khi refactor, Spring báo có hai bean `PricingPolicy`. Constructor injection có tạo ra vấn đề đó không?
+**Exercise 8 — Real configuration error.** After refactoring, Spring reports two beans of type `PricingPolicy`. Did constructor injection create that problem?
 
-*Gợi ý:* Không. Đó là vấn đề lựa chọn implementation/qualifier trong đồ thị đăng ký. Cần một lựa chọn có chủ đích hoặc selector nghiệp vụ; field injection cũng có thể gặp cùng sự mơ hồ.
+*Hint:* No. That is an implementation selection/qualifier issue in the registration graph. A deliberate choice or business selector is needed; field injection would face the same ambiguity.
 
-**Bài 9 — Quyền đóng.** Một repository được inject qua constructor dùng connection pool chung. Repository có được gọi `pool.close()` sau mỗi lần `save` không?
+**Exercise 9 — Right to close.** A constructor-injected repository uses a shared connection pool. Should the repository call `pool.close()` after each `save`?
 
-*Gợi ý:* Không nếu nó chỉ mượn pool; runtime/container sở hữu pool. Repository có thể đóng logical connection/lease theo mỗi thao tác để trả về pool, theo hợp đồng API.
+*Hint:* Not if it only borrows from the pool; the runtime/container owns the pool. The repository may close the per-operation logical connection/lease to return it to the pool, per the API contract.
 
-## 14. Checklist khi review field injection
+## 14. Checklist when reviewing field injection
 
-- Những field nào là **dependency bắt buộc** để class hoạt động đúng?
-- Có thể tạo object bằng constructor mặc định nhưng **chưa đủ dependency** không?
-- Dependency bắt buộc đã được biểu diễn trong **constructor có kiểu rõ ràng** chưa?
-- Constructor có kiểm tra `null`/bất biến thích hợp, lưu vào field `private final` khi phù hợp chưa?
-- Mã nghiệp vụ có tránh gọi container/service locator hoặc tự `new` adapter hạ tầng không?
-- Một constructor dài có đang bộc lộ class quá nhiều trách nhiệm cần tách không?
-- Dependency nào thật sự tùy chọn, và hành vi khi vắng mặt đã được thiết kế rõ chưa?
-- Có vòng constructor nào cho thấy ranh giới giữa các service chưa hợp lý không?
-- Scope của singleton, request/session và tài nguyên dài hạn có phù hợp với consumer không?
-- Composition root hoặc cấu hình container có đăng ký đủ dependency, xử lý qualifier và ownership chưa?
-- Unit test có thể tạo service **bằng Java thuần** với fake/adapter phù hợp mà không dùng reflection không?
-- Các test startup/container và integration test có kiểm tra wiring, scope và vòng đời thực tế không?
+- Which fields are **required dependencies** for the class to work properly?
+- Can the object be created via a default constructor **without sufficient dependencies**?
+- Are required dependencies expressed in a **strongly typed constructor**?
+- Does the constructor check `null`/appropriate invariants and store them in `private final` fields when lifetimes match?
+- Does business code avoid calling a container/service locator or calling `new` on infrastructure adapters directly?
+- Does a long constructor reveal a class with too many responsibilities that should be split?
+- Which dependencies are genuinely optional, and is their behavior when absent clearly designed?
+- Do any constructor cycles indicate poorly drawn boundaries between services?
+- Do scopes of singletons, request/session objects, and long-lived resources match their consumers?
+- Does the composition root or container configuration register all required dependencies and handle qualifiers and ownership?
+- Can unit tests instantiate the service **in plain Java** with appropriate fakes/adapters without reflection?
+- Do startup/container tests and integration tests verify real wiring, scopes, and lifecycles?
 
-**Field injection làm phụ thuộc bắt buộc khó nhìn thấy từ API khởi tạo, dù framework có thể hỗ trợ nó đúng cách.** Khi một cộng tác viên là điều kiện để object tồn tại hợp lệ, hãy thể hiện bằng **constructor injection** và kiểm tra ngay lúc tạo. **Composition root** vẫn chọn implementation và quản lý vòng đời; service chỉ dùng các dependency được cấp. Cách tổ chức này làm rõ **DI và IoC**, giúp kiểm thử bằng Java thuần và phát hiện lỗi lắp ghép sớm hơn trước khi mở rộng sang DI container.
+**Field injection obscures required dependencies from the initialization API, even when a framework can support it properly.** Whenever a collaborator is a precondition for an object to exist validly, express it via **constructor injection** and validate it at creation time. The **composition root** still selects implementations and manages lifecycles; the service simply uses the dependencies provided. This organization clarifies **DI and IoC**, enables plain Java testing, and catches wiring mistakes earlier before scaling up to a DI container.

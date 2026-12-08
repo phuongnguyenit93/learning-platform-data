@@ -1,86 +1,86 @@
-# Reputation and trust signals — Danh tiếng và tín hiệu tin cậy
+# Reputation and Trust Signals
 
-## 1. Vì sao danh tiếng là một tài sản nghiệp vụ?
+## 1. Why Is Reputation a Business Asset?
 
-Trong chương **Business Assets** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), tài sản cần bảo vệ không chỉ là tiền, tồn kho hay dữ liệu riêng tư. **Danh tiếng** và các **tín hiệu tin cậy** cũng có thể quyết định người dùng mua gì, chọn ai và có tiếp tục sử dụng hệ thống hay không.
+In the **Business Assets** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), assets requiring protection are not limited to money, inventory, or private data. **Reputation** and **trust signals** can also determine what users buy, whom they choose, and whether they continue using the platform.
 
-Một sàn giao dịch có thể dùng điểm sao, số lượt đánh giá, tỷ lệ hoàn thành đơn và huy hiệu người bán để hỗ trợ quyết định. Một ứng dụng khác có thể dùng nhãn “đã xác minh”, điểm đóng góp hoặc lịch sử xử lý yêu cầu.
+A marketplace may use star ratings, review counts, order completion rates, and seller badges to support decisions. Another application may use “verified” labels, contribution scores, or request-handling histories.
 
-Nếu những tín hiệu này có thể được tạo, sửa hoặc đếm sai, người lạm dụng có thể:
+If these signals can be fabricated, altered, or miscounted, abusers can:
 
-- Tự tạo hình ảnh đáng tin cậy để nhận thêm đơn hoặc quyền lợi.
-- Làm giảm uy tín của đối thủ bằng đóng góp không đủ điều kiện.
-- Dùng lại bằng chứng cũ cho đối tượng hoặc nội dung khác.
-- Gửi yêu cầu trùng để tăng số lượt đánh giá.
-- Sửa nội dung sau kiểm duyệt nhưng tiếp tục giữ nhãn đã được chấp thuận.
-- Khiến người dùng hiểu một huy hiệu rộng hơn điều mà hệ thống thực sự đã kiểm tra.
+- Manufacture a trustworthy image to win more orders or privileges.
+- Damage competitors' reputations with ineligible contributions.
+- Reuse old evidence for another object or content.
+- Submit duplicate requests to inflate review counts.
+- Edit content after moderation while retaining the previously approved label.
+- Cause users to interpret a badge more broadly than what the system actually verified.
 
-Đây là các vấn đề của business logic security: từng request có thể hợp lệ về định dạng và đến từ tài khoản đã đăng nhập, nhưng chuỗi hành động tạo ra một sự khẳng định sai về độ tin cậy.
+These are business logic security problems: individual requests may be syntactically valid and come from authenticated accounts, yet the sequence of actions produces a false assertion of trustworthiness.
 
-Mục tiêu là bảo vệ **ý nghĩa, nguồn gốc, phạm vi và tính nhất quán của tín hiệu**, đồng thời giữ rõ giới hạn của điều hệ thống có thể chứng minh.
+The goal is protecting **the meaning, provenance, scope, and consistency of signals**, while keeping clear boundaries on what the system can actually prove.
 
-## 2. Phân biệt danh tiếng, tín hiệu và bằng chứng
+## 2. Distinguishing Reputation, Signals, and Evidence
 
-### 2.1. Ba khái niệm liên quan nhưng không đồng nhất
+### 2.1. Three Related but Distinct Concepts
 
-**Danh tiếng** là nhận định được tích lũy về một chủ thể, sản phẩm hoặc tổ chức. Nó chịu ảnh hưởng của trải nghiệm thực tế, thông tin hiển thị và cách hệ thống tổng hợp dữ liệu.
+**Reputation** is the accumulated perception of a subject, product, or organization. It is shaped by real-world experience, displayed information, and how the system aggregates data.
 
-**Tín hiệu tin cậy** là thông tin mà hệ thống đưa ra để người khác đánh giá mức độ đáng tin, chẳng hạn điểm trung bình hoặc một huy hiệu.
+**Trust signal** is information presented by the system so others can evaluate trustworthiness, such as an average rating or a badge.
 
-**Bằng chứng** là dữ liệu có nguồn gốc và ngữ cảnh để hỗ trợ một khẳng định cụ thể: sự kiện giao hàng, kết quả xác minh một thuộc tính, quyết định kiểm duyệt hoặc lịch sử giao dịch.
+**Evidence** is data with provenance and context supporting a specific claim: a delivery event, verification result of an attribute, moderation decision, or transaction history.
 
-Quan hệ có thể hình dung như sau:
+The relationship can be pictured as:
 
 ```text
-Bằng chứng có thẩm quyền
-    → áp dụng chính sách
-    → tạo hoặc cập nhật tín hiệu
-    → ảnh hưởng nhận định và quyết định của người dùng
+Authoritative evidence
+    → apply policy
+    → create or update signal
+    → influence user perception and decisions
 ```
 
-Sai lệch ở bất kỳ bước nào đều có thể làm tổn hại danh tiếng hoặc làm mất niềm tin vào chính nền tảng.
+Errors at any step can harm reputation or erode trust in the platform itself.
 
-### 2.2. Mỗi tín hiệu phải có một lời khẳng định rõ ràng
+### 2.2. Every Signal Must Carry a Clear Claim
 
-| Tín hiệu | Điều có thể được khẳng định theo chính sách | Điều không thể tự suy ra |
+| Signal | What Can Be Asserted Under Policy | What Cannot Be Automatically Inferred |
 | --- | --- | --- |
-| “Đã mua hàng” | Có bằng chứng giao dịch đáp ứng điều kiện của nền tảng và gắn với người đánh giá, sản phẩm | Nội dung đánh giá là đúng hoặc không có động cơ thiên lệch |
-| Điểm trung bình | Kết quả tổng hợp của tập đóng góp đủ điều kiện theo công thức đã công bố | Tất cả khách hàng đều được đại diện hoặc sản phẩm chắc chắn phù hợp |
-| “Đã xác minh thông tin” | Một thuộc tính cụ thể đã được kiểm tra bằng quy trình xác định | Mọi thông tin, hành vi và năng lực của chủ thể đều đáng tin |
-| Huy hiệu người bán | Các tiêu chí định nghĩa cho huy hiệu được đáp ứng trong phạm vi và thời gian tương ứng | Mọi giao dịch tương lai đều thành công |
-| Số năm hoạt động | Tài khoản hoặc chủ thể có lịch sử theo mốc được lưu | Chủ thể luôn giữ cùng người kiểm soát hoặc chưa từng vi phạm |
-| Số giao dịch hoàn thành | Các giao dịch được đếm đã đạt trạng thái theo quy tắc | Mỗi giao dịch tương ứng một khách hàng độc lập |
+| “Verified Purchase” | Transaction evidence meets platform rules and binds to reviewer and product | That the review text is accurate or unbiased |
+| Average rating | Aggregated result of eligible contributions per published formula | That all customers are represented or the product fits everyone |
+| “Verified Info” | A specific attribute was checked by a defined process | That all attributes, behavior, and capabilities of the subject are trustworthy |
+| Seller badge | Criteria defined for the badge are met within corresponding scope and window | That every future transaction will succeed |
+| Years active | Account or subject has stored history back to that milestone | That the same operator always controlled it or had no violations |
+| Completed transactions | Counted transactions reached the rule-defined status | That each transaction corresponds to an independent customer |
 
-Một hệ thống an toàn không biến bằng chứng hẹp thành lời bảo chứng tuyệt đối. Ví dụ, kiểm tra địa chỉ email không đủ để hiển thị “người bán đã được xác minh toàn diện”.
+A secure system does not turn narrow evidence into an absolute guarantee. For instance, checking an email address is insufficient to display “fully verified seller”.
 
-### 2.3. Tính đúng của tín hiệu không đồng nghĩa chân lý về con người
+### 2.3. Signal Correctness Does Not Equal Human Truth
 
-Hệ thống có thể bảo đảm rằng một đánh giá được tạo từ tài khoản gắn với giao dịch đủ điều kiện. Nó thường không thể chỉ từ đó bảo đảm người viết độc lập với người bán, không bị mua chuộc hoặc mô tả khách quan.
+The system can ensure a review came from an account tied to an eligible transaction. Usually it cannot guarantee from that alone that the author is independent from the seller, unbribed, or objective.
 
-Cần tách:
+Separate:
 
-- **Bảo đảm có thể thực thi:** nguồn bằng chứng, quyền thao tác, điều kiện tham gia, tính duy nhất và công thức tổng hợp.
-- **Đánh giá rủi ro:** dấu hiệu thông đồng, chất lượng nội dung hoặc quan hệ khó xác định giữa nhiều tài khoản.
+- **Enforceable guarantees:** evidence provenance, operation authorization, eligibility conditions, uniqueness, and aggregation formulas.
+- **Risk assessment:** collusion indicators, content quality, or hard-to-verify links across multiple accounts.
 
-Nhầm hai lớp này dễ tạo ra huy hiệu mang ý nghĩa quá rộng và cơ chế phòng vệ có vẻ mạnh hơn thực tế.
+Conflating these two layers easily creates overly broad badges and defenses that look stronger than they really are.
 
-## 3. Ví dụ xuyên suốt: đánh giá sản phẩm có bằng chứng mua hàng
+## 3. Running Example: Product Reviews Backed by Purchase Evidence
 
-Bài học sử dụng một hệ thống đánh giá sản phẩm trong một tenant. Để có thể suy luận cụ thể, chính sách minh họa là:
+This lesson uses a product review system within a tenant. To reason concretely, the illustrative policy is:
 
-1. Chỉ người mua gắn với một dòng hàng đã thanh toán và hoàn tất giao nhận mới được tạo đánh giá đủ điều kiện.
-2. Mỗi bộ `(tenantId, buyerId, productId)` chỉ có tối đa một đánh giá hiện hành. Mua nhiều đơn không tạo thêm phiếu điểm độc lập cho cùng tài khoản và sản phẩm.
-3. Điểm đánh giá là số nguyên từ 1 đến 5.
-4. Chỉ nội dung đã qua quy trình xuất bản của hệ thống, ở đúng phiên bản được chấp thuận, mới được công khai và tham gia điểm tổng.
-5. Khi sửa điểm hoặc nội dung, phiên bản mới phải đi lại quy trình xuất bản tương ứng; quyết định cũ không tự áp dụng.
-6. Tài khoản có quan hệ với tổ chức bán hàng theo dữ liệu mà nền tảng quản lý không được tạo đánh giá tự chứng thực cho sản phẩm của tổ chức đó.
-7. Hoàn tiền sau giao nhận không tự xóa lịch sử đã mua và không tự loại đánh giá tiêu cực. Việc ẩn, loại khỏi tổng hợp hoặc thu hồi nhãn phải theo lý do và quy trình riêng được xác định.
+1. Only a buyer linked to a paid and delivered order line may create an eligible review.
+2. Each `(tenantId, buyerId, productId)` tuple has at most one active review. Buying multiple orders does not create extra independent score votes for the same account and product.
+3. Rating is an integer from 1 to 5.
+4. Only content that passed the system's publication workflow, at the exact approved revision, is publicly displayed and included in aggregate scores.
+5. When editing rating or body, the new revision must pass the publication workflow again; the old decision does not carry over automatically.
+6. Accounts linked to the selling organization in platform-managed data cannot create self-attesting reviews for that organization's products.
+7. Post-delivery refunds do not automatically erase purchase history or remove negative reviews. Hiding, excluding from aggregation, or revoking labels must follow dedicated defined reasons and workflows.
 
-Điều kiện số 7 tránh một kiểu sai lệch: người bán hoàn tiền rồi hệ thống tự xóa mọi đánh giá không có lợi, dù khách hàng đã thực sự trải nghiệm sản phẩm.
+Condition 7 prevents one distortion: sellers issuing refunds so the system automatically deletes unfavorable reviews even though the customer genuinely experienced the product.
 
-Đây là một lựa chọn chính sách của ví dụ. Hệ thống khác có thể chọn quy tắc khác, nhưng phải mô tả rõ và áp dụng nhất quán.
+This is a policy choice for the example. Another system may choose different rules, provided they are clearly documented and consistently enforced.
 
-### 3.1. Dữ liệu cốt lõi
+### 3.1. Core Data
 
 ```text
 Review
@@ -102,8 +102,8 @@ PurchaseEvidence
     purchaseLineId
     buyerId
     productId
-    sự kiện xác nhận điều kiện giao dịch
-    nguồn và định danh bằng chứng
+    transaction eligibility confirmation event
+    evidence source and identifier
 
 ProductRatingProjection
     tenantId
@@ -113,30 +113,30 @@ ProductRatingProjection
     projectionVersion
 ```
 
-`publicationStatus` mô tả tình trạng xuất bản. `eligibilityStatus` mô tả việc đóng góp có đủ điều kiện tham gia hay không. Hai khía cạnh này cần được xét rõ, dù một triển khai đơn giản có thể biểu diễn bằng một mô hình trạng thái kết hợp.
+`publicationStatus` describes publication state. `eligibilityStatus` describes whether the contribution is eligible to participate. Both dimensions must be considered explicitly, though a simple implementation may represent them with a combined state model.
 
-### 3.2. Dòng chảy của tín hiệu
+### 3.2. Signal Flow
 
 ```mermaid
 flowchart LR
-    T[Bằng chứng giao dịch] --> E[Kiểm tra quyền và điều kiện]
-    E --> R[Đánh giá có phiên bản]
-    R --> M[Quyết định xuất bản]
-    M --> C[Đóng góp đủ điều kiện]
-    C --> P[Tổng hợp điểm]
-    P --> U[Điểm và nhãn hiển thị]
-    R --> A[Lịch sử và bằng chứng]
+    T[Transaction Evidence] --> E[Authorization & Eligibility Check]
+    E --> R[Versioned Review]
+    R --> M[Publication Decision]
+    M --> C[Eligible Contribution]
+    C --> P[Score Aggregation]
+    P --> U[Displayed Score & Labels]
+    R --> A[History & Evidence]
     M --> A
     C --> A
 ```
 
-Mỗi mũi tên là một ranh giới cần kiểm soát. Frontend không được tự chọn một `purchaseLineId` bất kỳ rồi yêu cầu máy chủ gắn nhãn “đã mua hàng”.
+Every arrow is a boundary to guard. The frontend must not pick an arbitrary `purchaseLineId` and tell the server to attach a “Verified Purchase” label.
 
-## 4. Những bất biến cần bảo vệ
+## 4. Invariants to Protect
 
-### 4.1. Bằng chứng phải đúng chủ thể và đối tượng
+### 4.1. Evidence Must Match Subject and Object
 
-Với đánh giá đủ điều kiện `r` và bằng chứng `e`:
+For eligible review `r` and evidence `e`:
 
 ```text
 r.tenantId = e.tenantId
@@ -145,170 +145,170 @@ r.productId = e.productId
 r.purchaseLineId = e.purchaseLineId
 ```
 
-Ngoài quan hệ định danh, bằng chứng phải chứng minh được trạng thái giao dịch theo chính sách. Một dòng hàng đã tạo nhưng chưa thanh toán hoặc chưa giao không đáp ứng điều kiện của ví dụ.
+Beyond identifier matching, evidence must prove transaction status per policy. An order line created but unpaid or undelivered fails the example's condition.
 
-Các định danh từ request chỉ giúp chỉ ra đối tượng cần kiểm tra. Chúng không chứng minh người gọi sở hữu giao dịch.
+Identifiers from a request only point to the object to inspect. They do not prove the caller owns the transaction.
 
-### 4.2. Một chủ thể không được tạo nhiều đóng góp ngoài chính sách
+### 4.2. One Subject Must Not Create Extra Contributions Outside Policy
 
-Trong ví dụ:
+In the example:
 
 ```text
-Số đánh giá hiện hành cho (tenantId, buyerId, productId) <= 1
+Active review count for (tenantId, buyerId, productId) <= 1
 ```
 
-Điều này khác với “mỗi idempotency key chỉ tạo một review”. Người dùng có thể đổi khóa, hoặc gửi hai yêu cầu đồng thời.
+This differs from “one review per idempotency key”. A user can rotate keys or send two concurrent requests.
 
-Khái niệm “hiện hành” phải được định nghĩa khi có xóa mềm hoặc lưu lịch sử. Có thể duy trì một bản ghi chính cho bộ ba và lưu các phiên bản riêng, thay vì tạo vô hạn bản ghi mới sau mỗi lần xóa.
+“Active” must be defined when soft deletes or history exist. You can maintain one primary record per triple and store revisions separately instead of letting users create unlimited new records after each deletion.
 
-### 4.3. Quyết định xuất bản phải gắn với đúng nội dung
+### 4.3. Publication Decisions Must Bind to the Exact Content
 
 ```text
-review được công khai
-⇒ quyết định xuất bản hợp lệ
+review is published
+⇒ valid publication decision
    ∧ approvedRevision = contentRevision
 ```
 
-Nếu review đã được chấp thuận ở phiên bản 3 rồi nội dung chuyển sang phiên bản 4, hệ thống không được tiếp tục diễn giải quyết định cho phiên bản 3 là quyết định cho phiên bản 4.
+If a review was approved at revision 3 and content moves to revision 4, the system must not continue treating the revision 3 decision as applying to revision 4.
 
-### 4.4. Điểm tổng phải được tính từ đúng tập đóng góp
+### 4.4. Aggregate Scores Must Compute from the Exact Contribution Set
 
-Đặt `EligiblePublished(p)` là tập đánh giá của sản phẩm `p` vừa đủ điều kiện vừa được công khai ở phiên bản được chấp thuận:
+Let `EligiblePublished(p)` be the set of reviews for product `p` that are both eligible and published at their approved revision:
 
 ```text
-publishedCount(p) = số phần tử của EligiblePublished(p)
+publishedCount(p) = cardinality of EligiblePublished(p)
 
-ratingSum(p) = tổng rating của EligiblePublished(p)
+ratingSum(p) = sum of ratings in EligiblePublished(p)
 
-Nếu publishedCount > 0:
+If publishedCount > 0:
     average = ratingSum / publishedCount
-Nếu publishedCount = 0:
-    chưa có điểm, không diễn giải thành điểm 0 sao
+If publishedCount = 0:
+    no score yet; do not interpret as 0 stars
 ```
 
-Vì rating nằm trong 1 đến 5:
+Since ratings range from 1 to 5:
 
 ```text
 publishedCount >= 0
 publishedCount <= ratingSum <= 5 × publishedCount
 ```
 
-Các bất đẳng thức này chỉ là kiểm tra nhất quán cơ bản. Tổng sai vẫn có thể nằm trong miền hợp lệ; cần đối chiếu với dữ liệu nguồn để biết tập đóng góp có đúng không.
+These inequalities are only basic consistency checks. Wrong totals can still lie within valid bounds; reconciling against source data is required to verify the contribution set is accurate.
 
-### 4.5. Tín hiệu phải đúng phạm vi và hiệu lực
+### 4.5. Signals Must Match Scope and Validity
 
-Một huy hiệu được cấp cho một gian hàng không tự động áp dụng cho mọi gian hàng khác của cùng người quản lý. Bằng chứng cho một sản phẩm không tự động áp dụng cho sản phẩm mới được thay thế.
+A badge granted to one store does not automatically apply to every other store managed by the same owner. Evidence for one product does not automatically apply to a newly substituted product.
 
-Với huy hiệu có thời hạn:
+For time-bounded badges:
 
 ```text
-hiển thị là còn hiệu lực
-⇒ đúng subject
-   ∧ đúng loại khẳng định
-   ∧ đáp ứng điều kiện hiệu lực
-   ∧ chưa bị thu hồi theo chính sách
+displayed as valid
+⇒ exact subject
+   ∧ exact claim type
+   ∧ meets validity conditions
+   ∧ not revoked per policy
 ```
 
-Hệ thống cũng cần phân biệt một **sự kiện lịch sử** với một **khẳng định hiện tại**. “Đã hoàn tất một giao dịch vào tháng trước” và “hiện đáp ứng mọi tiêu chí người bán uy tín” có yêu cầu hiệu lực khác nhau.
+The system must also distinguish a **historical event** from a **current assertion**. “Completed a transaction last month” and “currently meets all trusted seller criteria” carry different validity requirements.
 
-## 5. Các cách lạm dụng cần đưa vào mô hình đe dọa
+## 5. Abuse Patterns to Include in Threat Modeling
 
-| Cách lạm dụng | Lỗi logic bị khai thác | Tài sản bị ảnh hưởng |
+| Abuse Pattern | Logic Flaw Exploited | Affected Asset |
 | --- | --- | --- |
-| Đánh giá bằng đơn của người khác | Chỉ kiểm tra purchaseLineId tồn tại | Tính xác thực của nguồn đóng góp |
-| Tạo nhiều review cho cùng quyền tham gia | Không có tính duy nhất theo nghiệp vụ | Điểm, số lượng và thứ hạng |
-| Tự gắn huy hiệu | Cho client ghi cờ xác minh hoặc mã loại huy hiệu | Ý nghĩa của tín hiệu |
-| Sửa sau kiểm duyệt | Quyết định không gắn với contentRevision | Chất lượng và tính toàn vẹn của nội dung công khai |
-| Dùng nhiều tài khoản để tạo ảnh hưởng giả | Đồng nhất tài khoản với người độc lập | Tính đại diện của danh tiếng |
-| Thông đồng qua giao dịch đủ hình thức | Điều kiện giao dịch quá hẹp so với lời khẳng định | Độ tin cậy của đánh giá |
-| Xóa rồi tạo lại để được đếm thêm | Xóa mềm hoặc khôi phục không giữ định danh đóng góp | Công thức tổng hợp |
-| Phát lại sự kiện xuất bản | Consumer tăng count cho mọi event nhận được | Tính đúng của projection |
-| Áp dụng nhãn sai sản phẩm hoặc tenant | Không ràng buộc phạm vi bằng chứng | Danh tiếng của đối tượng |
-| Người có quyền quản trị sửa điểm tùy ý | Quyền vận hành quá rộng, thiếu dấu vết | Cả dữ liệu và niềm tin vào nền tảng |
+| Reviewing with someone else's order | Only checking `purchaseLineId` exists | Authenticity of contribution source |
+| Creating multiple reviews for one eligibility | Missing business uniqueness | Score, count, and ranking |
+| Self-attaching badges | Letting clients set verification flags or badge codes | Meaning of the signal |
+| Editing after moderation | Decisions not bound to `contentRevision` | Quality and integrity of public content |
+| Using multiple accounts for fake influence | Equating accounts with independent people | Representativeness of reputation |
+| Colluding via formally valid trades | Transaction rules narrower than the implied claim | Reliability of reviews |
+| Deleting and recreating to recount | Soft delete or restore drops contribution identity | Aggregation formula |
+| Replaying publication events | Consumer increments count on every received event | Projection accuracy |
+| Applying labels to wrong product or tenant | Unscoped evidence binding | Target object's reputation |
+| Admins arbitrarily editing scores | Overly broad operational rights, missing audit trail | Both data and trust in platform |
 
-**Sybil** là tình huống một chủ thể kiểm soát nhiều danh tính để tạo ra hình ảnh có nhiều người độc lập. Ràng buộc một review trên mỗi tài khoản và sản phẩm chỉ giới hạn tài khoản, không chứng minh mỗi tài khoản là một người.
+**Sybil** describes a single actor controlling multiple identities to create the appearance of many independent participants. Limiting one review per account and product only caps accounts; it does not prove each account is a distinct person.
 
-Tương tự, việc có giao dịch thật giúp chứng minh một điều kiện tham gia, nhưng không tự loại bỏ giao dịch thông đồng hoặc nội dung được tài trợ mà không khai báo theo chính sách nền tảng.
+Similarly, requiring real transactions proves an eligibility condition, yet does not by itself eliminate collusive trades or undisclosed sponsored content per platform policy.
 
-Cách mô hình hóa đúng là xác định điều cơ chế cứng có thể giữ, rồi bổ sung phát hiện rủi ro và quy trình xem xét cho phần không thể kết luận bằng một phép kiểm tra.
+The right modeling approach defines what hard controls can guarantee, then layers risk detection and review workflows for what cannot be settled by a single check.
 
-## 6. Nguồn có thẩm quyền và quyền theo đối tượng
+## 6. Authoritative Sources and Object-Level Authorization
 
-### 6.1. Những gì client có thể gửi
+### 6.1. What the Client May Send
 
-Client có thể gửi nội dung mong muốn, chẳng hạn:
+Clients may submit desired content, such as:
 
 ```text
 productId
-purchaseLineId muốn dùng làm bằng chứng
+purchaseLineId proposed as evidence
 rating
 body
-expectedContentRevision khi sửa
+expectedContentRevision when editing
 idempotencyKey
 ```
 
-Máy chủ cần tự xác định hoặc kiểm tra:
+The server must independently determine or verify:
 
 ```text
-tenantId và buyerId từ ngữ cảnh danh tính được xác thực
-quyền trên review hiện hành
-quan hệ giữa purchaseLine, buyer và product
-điều kiện giao dịch
-quan hệ tự đánh giá theo chính sách
-trạng thái xuất bản
-nhãn bằng chứng
-contentRevision và rowVersion
-đóng góp vào điểm tổng
+tenantId and buyerId from authenticated identity context
+authority over active review
+relationship among purchaseLine, buyer, and product
+transaction eligibility conditions
+self-review relationship per policy
+publication status
+evidence label
+contentRevision and rowVersion
+inclusion in aggregate score
 ```
 
-Không cho phép mass assignment các trường như `verifiedPurchase`, `approvedRevision`, `publicationStatus`, `ratingSum` hoặc `publishedCount`. Mass assignment ở đây là việc tự động gán cả những trường mà người gọi không có quyền quyết định từ request vào model lưu trữ.
+Disallow mass assignment of fields such as `verifiedPurchase`, `approvedRevision`, `publicationStatus`, `ratingSum`, or `publishedCount`. Mass assignment here means automatically binding fields the caller has no right to decide from the request into persistence models.
 
-Việc đổi tên trường thành `trusted` hoặc đặt trong một DTO riêng chưa tạo ra bảo đảm nếu nó vẫn được bind từ dữ liệu client.
+Renaming a field to `trusted` or placing it in a separate DTO offers no guarantee if it is still bound from client data.
 
-### 6.2. Các lệnh có quyền khác nhau
+### 6.2. Commands Require Distinct Permissions
 
-| Hành động | Phạm vi quyền tiêu biểu |
+| Action | Typical Permission Scope |
 | --- | --- |
-| Tạo đánh giá | Người mua đủ điều kiện trên sản phẩm tương ứng |
-| Sửa đánh giá | Chủ đánh giá, đúng phiên bản và trạng thái cho phép |
-| Xuất bản hoặc ẩn | Vai trò kiểm duyệt với scope phù hợp và quyết định có lý do |
-| Cấp huy hiệu | Thành phần hoặc nhân sự có quyền xác nhận đúng loại bằng chứng |
-| Thu hồi huy hiệu | Quy trình có quyền thu hồi trên đối tượng cụ thể |
-| Tính lại điểm | Tác vụ được kiểm soát, áp dụng công thức và nguồn dữ liệu chuẩn |
+| Create review | Eligible buyer on corresponding product |
+| Edit review | Review owner, matching revision and allowed status |
+| Publish or hide | Moderation role with proper scope and justified decision |
+| Grant badge | Component or staff authorized to verify that exact evidence type |
+| Revoke badge | Workflow authorized to revoke on the specific object |
+| Recalculate scores | Controlled task applying canonical formula and source data |
 
-Người bán không nên có quyền trực tiếp sửa sao hoặc loại các review tiêu cực khỏi điểm tổng. Nếu được báo cáo nội dung, báo cáo đó là một yêu cầu xem xét, không phải quyết định xóa.
+Sellers should not directly edit star ratings or strip negative reviews from aggregate scores. Content reports filed by sellers are review requests, not deletion decisions.
 
-Một tài khoản quản trị cũng không nên mặc nhiên có mọi quyền thay đổi bằng chứng. Có thể cần tách quyền xét duyệt với quyền vận hành dữ liệu theo mức tác động.
+An admin account also should not implicitly hold every power to alter evidence. Separating review/moderation permissions from operational data edits may be necessary based on impact.
 
-### 6.3. Bằng chứng không được chuyển nhượng ngoài chính sách
+### 6.3. Evidence Must Not Transfer Outside Policy
 
-Để tránh dùng lại bằng chứng sai phạm vi, hãy ràng buộc nó với chủ thể và đối tượng cụ thể. Nếu gộp sản phẩm, chuyển quyền sở hữu cửa hàng hoặc đổi danh tính kinh doanh, cần một quy trình ánh xạ và xử lý tín hiệu phù hợp.
+To prevent reusing evidence out of scope, bind it to specific subjects and objects. When merging products, transferring store ownership, or changing business identities, an appropriate mapping and signal-handling workflow is required.
 
-Ví dụ, chuyển toàn bộ đánh giá từ sản phẩm cũ sang một sản phẩm khác chỉ vì tái sử dụng mã nội bộ có thể làm người dùng hiểu sai. Định danh kỹ thuật phải giữ được ý nghĩa đối tượng mà lịch sử danh tiếng nói tới.
+For example, migrating all reviews from an old product to a different product merely because an internal SKU was recycled can mislead users. Technical identifiers must preserve the object identity referenced by reputation history.
 
-## 7. Vòng đời của đánh giá và quyết định xuất bản
+## 7. Review Lifecycle and Publication Decisions
 
-### 7.1. Biểu diễn các bước có ý nghĩa
+### 7.1. Representing Meaningful Steps
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> PUBLISHED: Đủ điều kiện, chấp thuận đúng revision
-    PUBLISHED --> PENDING: Sửa nội dung hoặc điểm
-    PUBLISHED --> HIDDEN: Quyết định ẩn có lý do
-    HIDDEN --> PENDING: Yêu cầu xem xét lại hợp lệ
-    PENDING --> REMOVED: Quyết định loại
-    HIDDEN --> REMOVED: Quyết định loại
+    PENDING --> PUBLISHED: Eligible, approved at exact revision
+    PUBLISHED --> PENDING: Edit body or rating
+    PUBLISHED --> HIDDEN: Justified hide decision
+    HIDDEN --> PENDING: Valid re-review request
+    PENDING --> REMOVED: Removal decision
+    HIDDEN --> REMOVED: Removal decision
     REMOVED --> [*]
 ```
 
-Đây là mô hình minh họa. Trong bài, `REMOVED` không được tự khôi phục qua lệnh sửa thông thường. Nếu nghiệp vụ có kháng nghị hoặc phục hồi, cần thêm cạnh và guard riêng.
+This is an illustrative model. In this lesson, `REMOVED` cannot be auto-restored via normal edit commands. If the business supports appeals or restoration, add explicit edges and guards.
 
-Mỗi cạnh phải kiểm tra actor, scope, trạng thái nguồn và phiên bản. Quyền sở hữu review không tạo ra quyền tự xuất bản.
+Every edge must verify actor, scope, source state, and revision. Owning a review does not grant self-publication rights.
 
-### 7.2. Không tái sử dụng quyết định cho nội dung đã đổi
+### 7.2. Never Reuse Decisions for Changed Content
 
-Giả sử:
+Suppose:
 
 ```text
 reviewId = R
@@ -318,97 +318,97 @@ rating = 5
 status = PUBLISHED
 ```
 
-Người dùng sửa thành rating 1 và thay nội dung:
+The user edits rating to 1 and changes the body:
 
 ```text
 contentRevision = 9
-approvedRevision không còn áp dụng cho phiên bản mới
+approvedRevision no longer applies to the new revision
 status = PENDING
 ```
 
-Cần xử lý đóng góp của phiên bản 8 theo chính sách. Ví dụ của bài tạm loại review khỏi tập công khai và điểm tổng cho đến khi phiên bản 9 được chấp thuận.
+Handle revision 8's contribution per policy. The lesson's example temporarily excludes the review from public display and aggregate scores until revision 9 is approved.
 
-Một hệ thống khác có thể tiếp tục hiển thị phiên bản 8 trong lúc chờ. Khi đó phải lưu rõ phiên bản đang công khai, thay vì hiển thị body phiên bản 9 dưới quyết định dành cho phiên bản 8.
+Another system might continue displaying revision 8 while pending. In that case, store which revision is currently public rather than displaying revision 9's body under a decision made for revision 8.
 
-Đây là một lựa chọn sản phẩm ảnh hưởng trực tiếp mô hình dữ liệu và công thức điểm.
+This is a product choice directly affecting the data model and score formula.
 
-### 7.3. Huy hiệu cũng có vòng đời
+### 7.3. Badges Also Have a Lifecycle
 
-Huy hiệu nên được xem như một quyết định có cấu trúc:
+Badges should be modeled as structured decisions:
 
 ```text
 badgeId
 tenantId
-subjectType và subjectId
+subjectType and subjectId
 claimType
 evidenceReference
-policyVersion nếu cần tái dựng
+policyVersion if reconstruction is needed
 issuedAt
-validUntil nếu có
-revokedAt và reason nếu bị thu hồi
+validUntil if applicable
+revokedAt and reason if revoked
 ```
 
-`evidenceReference` không nên trỏ tới một dữ liệu có thể bị sửa tùy ý rồi tiếp tục được diễn giải như bằng chứng ban đầu. Có thể cần snapshot hoặc phiên bản.
+`evidenceReference` should not point to mutable data that could be arbitrarily edited and still interpreted as original evidence. Snapshots or revisions may be needed.
 
-Nếu huy hiệu mô tả một thuộc tính hiện tại, cần quy tắc hết hạn và tái xác minh. Nếu mô tả một sự kiện lịch sử, cần tránh hiển thị nó như bảo đảm liên tục cho mọi hành vi hiện tại.
+If a badge describes a current attribute, expiration and re-verification rules are required. If it describes a historical event, avoid presenting it as an ongoing guarantee for all current behavior.
 
-Cache huy hiệu phải tôn trọng chính sách hiệu lực và thu hồi. Nếu có khoảng trễ được chấp nhận, cần xác định nó; nếu yêu cầu chặn ngay một hành động nhạy cảm, không dùng bản sao hiển thị có thể đã cũ làm quyền quyết định.
+Badge caches must obey validity and revocation policies. If latency tolerance exists, define it explicitly; if a sensitive action requires immediate blocking, do not use potentially stale display copies as authorization proof.
 
-## 8. Giữ tính duy nhất và điều kiện tham gia khi có cạnh tranh
+## 8. Preserving Uniqueness and Eligibility Under Concurrency
 
-### 8.1. Không chỉ kiểm tra “chưa có review”
+### 8.1. Do Not Just Check “No Review Yet”
 
-Mẫu dễ lỗi:
+Error-prone pattern:
 
 ```text
-if không thấy review hiện hành:
-    tạo review mới
+if no active review found:
+    create new review
 ```
 
-Hai request đồng thời có thể cùng không thấy bản ghi rồi cùng tạo.
+Two concurrent requests can both find no record and both create one.
 
-Với mô hình một bản ghi chính trên mỗi buyer và product, một phần cơ chế có thể là:
+With a one-primary-record-per-buyer-and-product model, part of the enforcement can be:
 
 ```sql
 UNIQUE (tenant_id, buyer_id, product_id)
 CHECK (rating BETWEEN 1 AND 5)
 ```
 
-Các cột tham gia phải có ràng buộc null phù hợp. Nếu dùng lịch sử riêng, ràng buộc này nằm trên bản ghi chính hoặc cấu trúc đại diện cho đóng góp hiện hành.
+Participating columns must have proper nullability constraints. If storing separate history, this constraint sits on the primary record or structure representing the active contribution.
 
-Idempotency giúp xử lý retry của cùng command; unique constraint giữ quy tắc khi người dùng đổi khóa. Hai lớp giải quyết hai vấn đề khác nhau.
+Idempotency handles retries of the same command; unique constraints enforce the rule when the user changes keys. These two layers solve different problems.
 
-### 8.2. Quyết định tham gia phải dùng dữ liệu đúng
+### 8.2. Eligibility Decisions Must Use Accurate Data
 
-Trong một transaction hoặc cơ chế nhất quán tương đương:
+Within a transaction or equivalent consistency mechanism:
 
 ```text
-1. Xác định actor và tenant.
-2. Tải purchaseLine và bằng chứng lịch sử theo scope.
-3. Đối chiếu buyerId, productId và các điều kiện giao dịch.
-4. Kiểm tra quan hệ tự đánh giá theo chính sách.
-5. Tạo hoặc cập nhật review chính với tính duy nhất phù hợp.
-6. Ghi bằng chứng và outbox cần thiết.
+1. Identify actor and tenant.
+2. Load purchaseLine and historical evidence within scope.
+3. Match buyerId, productId, and transaction conditions.
+4. Check self-review rules per policy.
+5. Create or update primary review with appropriate uniqueness.
+6. Persist evidence and required outbox.
 7. Commit.
 ```
 
-Nếu chính sách xét dữ liệu hiện tại có thể thay đổi đồng thời, cần khóa, kiểm soát phiên bản hoặc cơ chế phối hợp thích hợp cho dữ liệu đó.
+If policy inspects live mutable data, use locking, version checks, or suitable coordination for that data.
 
-Một bằng chứng lịch sử bất biến về giao nhận có tính chất khác với cờ `eligible` có thể bị thu hồi. Cơ chế phải phản ánh đúng ngữ nghĩa của từng dữ liệu, không chỉ đọc một lần rồi tin mãi.
+Immutable delivery history behaves differently from a revocable `eligible` flag. Mechanisms must reflect each datum's true semantics rather than reading once and trusting forever.
 
-### 8.3. Sửa và xuất bản cạnh tranh
+### 8.3. Concurrent Editing and Publishing
 
-Ví dụ:
+Example:
 
 ```text
-A đọc review revision 8 để xuất bản.
-B sửa review thành revision 9.
-A ghi status = PUBLISHED bằng một update không có điều kiện.
+A reads review revision 8 to publish.
+B edits review to revision 9.
+A writes status = PUBLISHED via an unconditional update.
 ```
 
-Nội dung phiên bản 9 có thể xuất hiện mà chưa được xét.
+Unreviewed revision 9 content could appear publicly.
 
-Cần bảo vệ bằng cách khóa bản ghi trong lúc quyết định hoặc cập nhật có điều kiện theo revision và trạng thái:
+Protect by locking during decision or updating conditionally on revision and status:
 
 ```sql
 UPDATE review
@@ -423,25 +423,25 @@ WHERE tenant_id = :tenant_id
   AND eligibility_status = 'ELIGIBLE';
 ```
 
-Chỉ coi thành công khi cập nhật đúng một dòng. Lệnh này minh họa điều kiện trên review; quyền kiểm duyệt và tính hợp lệ của bằng chứng vẫn cần cơ chế riêng trong cùng lập luận về tính đúng.
+Consider it successful only when updating exactly one row. This command illustrates guards on the review; moderation authority and evidence validity still need checks within the same correctness reasoning.
 
-Nếu cập nhật 0 dòng, không tự đổi `reviewed_revision` sang phiên bản mới rồi xuất bản tiếp. Quyết định cũ không đại diện cho nội dung người xét chưa xem.
+If zero rows are updated, do not swap `reviewed_revision` to the new revision and keep publishing. An old decision does not cover content the reviewer never saw.
 
-## 9. Tổng hợp điểm từ đóng góp có trạng thái
+## 9. Aggregating Scores from Stateful Contributions
 
-### 9.1. Tránh tăng bộ đếm theo tên sự kiện
+### 9.1. Avoid Incrementing Counters by Event Name
 
-Consumer dễ được viết như sau:
+Consumers are often written as:
 
 ```text
-Nhận ReviewPublished:
+On ReviewPublished:
     count += 1
     sum += event.rating
 ```
 
-Nếu event được gửi lại, count và sum tăng thêm. Nếu nội dung được sửa rồi xuất bản lại, cùng một review có thể bị tính như một đánh giá mới.
+If the event is redelivered, count and sum double. If content is edited and republished, the same review can be counted as a brand-new review.
 
-Nên mô hình hóa **đóng góp hiện hành của từng review**:
+Model **each review's current contribution** instead:
 
 ```text
 ReviewContribution
@@ -453,9 +453,9 @@ ReviewContribution
     rating
 ```
 
-`included = true` khi review thuộc tập đủ điều kiện và công khai. Với đóng góp không được tính, có thể chuẩn hóa `rating = 0` trong projection đóng góp; điều này không thay đổi điểm gốc mà người dùng đã gửi.
+`included = true` when the review belongs to the eligible and published set. For excluded contributions, normalize `rating = 0` in the contribution projection; this does not alter the original rating submitted by the user.
 
-Mỗi lần thay đổi là thay thế đóng góp cũ bằng đóng góp mới:
+Every change replaces the old contribution with the new contribution:
 
 ```text
 newCount = oldCount - contributionCountBefore + contributionCountAfter
@@ -463,7 +463,7 @@ newCount = oldCount - contributionCountBefore + contributionCountAfter
 newSum = oldSum - contributionRatingBefore + contributionRatingAfter
 ```
 
-### 9.2. Ví dụ Java tính phần thay đổi
+### 9.2. Java Example Computing Deltas
 
 ```java
 record RatingContribution(boolean included, int rating) {
@@ -500,210 +500,210 @@ record RatingDelta(int countChange, int sumChange) {
 }
 ```
 
-Một chuỗi ví dụ:
+An example sequence:
 
-| Thay đổi | Đóng góp trước | Đóng góp sau | Delta count | Delta sum |
+| Change | Before Contribution | After Contribution | Delta count | Delta sum |
 | --- | --- | --- | ---: | ---: |
-| Xuất bản lần đầu, 5 sao | Không tính | Tính 5 | +1 | +5 |
-| Sửa và chờ xét lại | Tính 5 | Không tính | −1 | −5 |
-| Xuất bản phiên bản mới, 4 sao | Không tính | Tính 4 | +1 | +4 |
-| Ẩn theo quyết định hợp lệ | Tính 4 | Không tính | −1 | −4 |
+| First publish, 5 stars | Excluded | Included 5 | +1 | +5 |
+| Edit and await re-review | Included 5 | Excluded | −1 | −5 |
+| Publish new revision, 4 stars | Excluded | Included 4 | +1 | +4 |
+| Hide via valid decision | Included 4 | Excluded | −1 | −4 |
 
-Hàm Java chỉ minh họa phép tính. Nó không tự cung cấp idempotency, kiểm tra nguồn event, kiểm soát cạnh tranh hoặc bảo đảm rằng before là đóng góp đang lưu.
+The Java snippet only illustrates arithmetic. It does not provide idempotency, event provenance checks, concurrency control, or guarantee that `before` matches the stored contribution.
 
-### 9.3. Áp dụng thay thế một cách nguyên tử
+### 9.3. Applying Replacements Atomically
 
-Một consumer sử dụng event snapshot có phiên bản đơn điệu cho từng review có thể thực hiện:
+A consumer consuming snapshot events with monotonic per-review versions can run:
 
 ```text
 BEGIN
 
-1. Tải và bảo vệ đóng góp hiện hành của review.
-   Nếu chưa có, tạo hoặc giành quyền tạo theo unique key.
+1. Load and protect the review's current contribution.
+   If absent, create or claim creation via unique key.
 
-2. Nếu event.sourceVersion <= contribution.sourceVersion:
-       không áp dụng lại thay đổi.
+2. If event.sourceVersion <= contribution.sourceVersion:
+       do not reapply the change.
 
-3. Nếu là phiên bản mới:
-       xác định đóng góp mới từ snapshot có nguồn tin cậy;
-       tính delta so với đóng góp đang lưu;
-       cập nhật tổng sản phẩm;
-       lưu đóng góp mới và sourceVersion.
+3. If newer version:
+       determine new contribution from trusted-source snapshot;
+       compute delta relative to stored contribution;
+       update product totals;
+       save new contribution and sourceVersion.
 
 COMMIT
 ```
 
-Khóa hoặc cập nhật có điều kiện phải ngăn hai consumer cùng dùng một before rồi cùng cộng delta. Cập nhật đóng góp và tổng cần nằm trong cùng ranh giới nhất quán đã chọn.
+Locks or conditional updates must prevent two consumers from reading the same `before` and both applying deltas. Updating the contribution and product totals must share the chosen consistency boundary.
 
-Phiên bản nguồn phải tăng với mọi thay đổi ảnh hưởng đóng góp, gồm xuất bản, sửa, ẩn, thu hồi điều kiện và khôi phục. Chỉ dùng `contentRevision` là chưa đủ nếu thao tác ẩn không thay nội dung.
+Source version must increment on every change affecting contribution, including publish, edit, hide, eligibility revocation, and restore. Relying on `contentRevision` alone fails if hiding does not change text.
 
-Thuật toán bỏ qua phiên bản cũ phù hợp khi event mới mang snapshot đủ để xác định trạng thái đóng góp. Nếu event chỉ mang delta hoặc là một bước cần áp dụng tuần tự, không được bỏ qua các bước trung gian mà thiếu một cơ chế sắp thứ tự hoặc phục hồi phù hợp.
+Skipping older versions works when newer events carry full snapshots sufficient to compute contribution state. If events carry only deltas or sequential steps, never skip intermediate steps without an appropriate ordering or recovery mechanism.
 
-### 9.4. Xóa và khôi phục cũng là thay đổi đóng góp
+### 9.4. Deletion and Restoration Are Also Contribution Changes
 
-Khi loại review khỏi điểm, cần giữ đủ dấu vết về phiên bản đã áp dụng. Nếu xóa sạch bản ghi đóng góp và quên version, một event cũ có thể làm review được tính trở lại.
+When removing a review from scores, retain sufficient version trace. If you hard-delete the contribution record and forget its version, a stale event can bring the review back into scores.
 
-Có thể giữ tombstone hoặc một mốc phiên bản đã xử lý theo thiết kế. Khôi phục cần một sự kiện hoặc command mới có phiên bản lớn hơn và điều kiện hợp lệ.
+Maintain tombstones or processed version watermarks by design. Restoration requires a new event or command with a higher version and valid eligibility.
 
-Không nên tạo reviewId mới chỉ để tránh giải quyết vòng đời cũ, vì điều đó có thể phá tính duy nhất và tạo thêm đóng góp cho cùng chủ thể.
+Never mint a new `reviewId` merely to bypass resolving the old lifecycle, as that can break uniqueness and create extra contributions for the same subject.
 
-### 9.5. Xác định mức nhất quán của điểm hiển thị
+### 9.5. Define Consistency Levels for Displayed Scores
 
-Có hai mô hình cần phân biệt:
+Distinguish two models:
 
-- **Cập nhật cùng transaction:** dữ liệu nguồn, đóng góp và tổng được cập nhật trong cùng quyết định cục bộ; công thức tổng đúng tại ranh giới commit của quyết định đó.
-- **Projection bất đồng bộ:** tổng có thể chậm hơn dữ liệu nguồn. Cần định danh phiên bản hoặc mốc xử lý, theo dõi độ trễ và kiểm tra tính đúng theo trạng thái nguồn tương ứng.
+- **Same-transaction update:** source data, contribution, and totals update in the same local decision; aggregate invariants hold at that decision's commit boundary.
+- **Asynchronous projection:** totals may lag source data. Track applied versions or processing watermarks, monitor lag, and verify accuracy against matching source state.
 
-Không thể vừa chấp nhận queue có độ trễ vừa hứa mọi bản sao hiển thị khớp tức thời với nguồn. Với projection bất đồng bộ, cần có tiến trình tính lại hoặc đối soát từ nguồn chuẩn.
+You cannot accept lagging queues while promising every display replica matches source instantly. Asynchronous projections require recomputation or reconciliation processes against canonical sources.
 
-Khi so sánh số liệu trong kiểm thử hoặc đối soát, phải dùng cùng mốc nhất quán, tránh kết luận sai vì một phía đã xử lý bản cập nhật mới hơn.
+When comparing numbers in tests or reconciliation, use the same consistency watermark to avoid false conclusions caused by one side already processing a newer update.
 
-Chỉ lưu count và sum chính xác rồi tính điểm trung bình để hiển thị. Không nên cập nhật trung bình bằng các phép làm tròn lặp lại, vì có thể tích lũy sai số và làm khó việc khôi phục.
+Store exact `count` and `sum` only, computing averages for display. Never update averages via repeated rounded arithmetic, which accumulates drift and hinders recovery.
 
-## 10. Chống thao túng mà không biến tín hiệu thành lời hứa quá mức
+## 10. Anti-Manipulation Without Overpromising Signal Guarantees
 
-### 10.1. Ràng buộc cứng và phát hiện rủi ro
+### 10.1. Hard Constraints and Risk Detection
 
-| Lớp | Ví dụ | Giới hạn |
+| Layer | Example | Limitation |
 | --- | --- | --- |
-| Ràng buộc nghiệp vụ | Một đóng góp trên mỗi buyer và product | Không xác định một người có bao nhiêu tài khoản |
-| Bằng chứng giao dịch | Đúng người mua, đúng sản phẩm, đủ trạng thái | Không chứng minh ý kiến khách quan |
-| Kiểm soát tần suất | Hạn chế tốc độ gửi hoặc thay đổi bất thường | Không ngăn mọi nhóm thông đồng có nhịp chậm |
-| Phân tích rủi ro | Mẫu quan hệ, giao dịch, nội dung hoặc thời gian đáng chú ý | Có thể nhận định sai, cần ngữ cảnh |
-| Xem xét và kháng nghị | Người có thẩm quyền đánh giá trường hợp bị gắn cờ | Cần kiểm soát quyền và tính nhất quán của quyết định |
+| Business constraints | One contribution per buyer and product | Does not identify how many accounts one person owns |
+| Transaction evidence | Right buyer, right product, valid status | Does not prove opinions are objective |
+| Rate controls | Limit submission or edit velocity | Does not stop slow-paced colluding rings |
+| Risk analysis | Notable graph, transaction, content, or timing patterns | False positives possible; requires context |
+| Review and appeals | Authorized staff evaluate flagged cases | Requires authorization controls and decision consistency |
 
-Một cơ chế có ích không cần chứng minh được mọi thứ. Nó cần giới hạn đúng loại lạm dụng và không làm người sử dụng hiểu sai năng lực của nó.
+A useful control does not have to prove everything. It must curb targeted abuse without misleading users about its actual guarantees.
 
-Dữ liệu mạng, thiết bị hoặc quan hệ có thể là một tín hiệu rủi ro, nhưng không nên đồng nhất một địa chỉ mạng với một người. Những người độc lập có thể dùng chung hạ tầng.
+Network, device, or relational signals can inform risk scoring, yet never equate a network address with one person. Independent users can share infrastructure.
 
-### 10.2. Không dùng cảm xúc tích cực làm điều kiện “hợp lệ”
+### 10.2. Do Not Treat Positive Sentiment as “Valid”
 
-Một đánh giá tiêu cực không tự trở thành gian lận vì làm giảm điểm. Quy tắc tham gia và kiểm duyệt cần phân biệt nội dung không được phép với ý kiến bất lợi nhưng hợp lệ.
+A negative review does not become fraud merely for lowering scores. Participation and moderation rules must separate disallowed content from valid unfavorable opinions.
 
-Tương tự, việc người dùng được hoàn tiền không tự chứng minh họ chưa từng mua hoặc chưa trải nghiệm sản phẩm. Chính sách loại bỏ review theo sự kiện tài chính cần xét ý nghĩa của bằng chứng, tránh tạo cơ chế mua lại hoặc xóa bỏ lịch sử tiêu cực.
+Similarly, a user receiving a refund does not prove they never bought or used the product. Policies excluding reviews on financial events must examine the evidence's meaning to avoid creating ways to buy off or erase negative history.
 
-Nếu có nội dung được tài trợ hoặc một chương trình khuyến khích đánh giá, cách phân loại và trình bày cần phản ánh chính sách đã chọn; không nên hòa chúng vào tập đóng góp mà người đọc mặc nhiên hiểu là độc lập nếu điều đó không đúng.
+If sponsored content or incentivized review programs exist, classification and presentation must reflect chosen policy; never blend them into contributions readers assume are independent if that is untrue.
 
-### 10.3. Điểm danh tiếng không phải quyền truy cập
+### 10.3. Reputation Scores Are Not Access Permissions
 
-Điểm cao có thể hỗ trợ phân tích rủi ro hoặc ưu tiên một quy trình theo chính sách. Nó không thay thế xác thực và quyền theo đối tượng.
+High scores can inform risk scoring or prioritize workflows per policy. They do not replace authentication and object-level authorization.
 
-Ví dụ, người bán điểm cao vẫn không được:
+For instance, a high-rated seller still cannot:
 
-- Đọc dữ liệu riêng của người mua ngoài phạm vi.
-- Tự duyệt giao dịch cần tách vai trò.
-- Sửa điểm và bằng chứng của chính mình.
-- Vượt hạn mức chỉ vì giao diện đang hiển thị một huy hiệu.
+- Read buyers' private data out of scope.
+- Self-approve transactions requiring separation of duties.
+- Edit their own scores or evidence.
+- Bypass limits merely because the UI displays a badge.
 
-Nếu điểm tham gia quyết định cấp một quyền lợi, cần một rule server rõ ràng, nguồn dữ liệu phù hợp và ranh giới nhất quán tương ứng. Một điểm cache phục vụ hiển thị không tự đủ để quyết định hành động nhạy cảm.
+If a score participates in granting a privilege, define an explicit server rule, authoritative data source, and matching consistency boundary. A display cache is insufficient to authorize sensitive actions.
 
-## 11. Thiết kế cách hiển thị để giữ đúng ý nghĩa tín hiệu
+## 11. Designing Presentation to Preserve Signal Meaning
 
-### 11.1. Nhãn phải nói đúng điều được xác minh
+### 11.1. Labels Must State Exactly What Was Verified
 
-Thay vì một nhãn rộng như “đáng tin cậy”, nên xác định người dùng cần biết thuộc tính nào và bằng chứng gì hỗ trợ thuộc tính đó.
+Instead of broad labels like “Trustworthy”, identify which attribute users need to know and which evidence supports it.
 
-Thông tin giải thích có thể nêu:
+Explanatory details can state:
 
-- Đã xác minh điều gì.
-- Tín hiệu áp dụng cho chủ thể nào.
-- Tiêu chí hoặc phạm vi cơ bản.
-- Mốc cập nhật hoặc thời hạn nếu ảnh hưởng cách hiểu.
-- Số lượng và loại đóng góp tạo ra điểm.
+- What was verified.
+- Which subject the signal applies to.
+- Core criteria or scope.
+- Last updated timestamp or expiration if relevant to interpretation.
+- Count and type of contributions forming the score.
 
-Không cần lộ chi tiết phát hiện gian lận để giải thích ý nghĩa một huy hiệu.
+You do not need to expose fraud-detection internals to explain a badge's meaning.
 
-### 11.2. Điểm trung bình cần đi kèm ngữ cảnh
+### 11.2. Average Scores Need Context
 
-Điểm 5,0 từ một review có ý nghĩa khác với 4,8 từ hàng nghìn review. Hiển thị số lượng, phân bố hoặc khoảng thời gian phù hợp giúp người dùng hiểu dữ liệu.
+A 5.0 from one review means something different from 4.8 across thousands of reviews. Showing counts, distributions, or time windows helps users interpret data.
 
-Nếu công thức có trọng số, giảm dần theo thời gian hoặc điều chỉnh theo độ tin cậy thống kê, cần phân biệt điểm đó với trung bình cộng đơn giản. Công thức phải có phiên bản và có thể tái dựng ở mức cần thiết.
+If formulas apply weights, time decay, or statistical confidence adjustments, distinguish that score from a simple arithmetic mean. Formulas should be versioned and reproducible as needed.
 
-Khi chưa có đóng góp, hiển thị “chưa có đánh giá” rõ nghĩa hơn biến nó thành 0 sao hoặc một điểm mặc định giống đánh giá thật.
+When no contributions exist, displaying “no reviews yet” is clearer than turning it into 0 stars or a default score resembling real reviews.
 
-### 11.3. Tổng khác bộ lọc cần được diễn giải nhất quán
+### 11.3. Filtered Totals Must Be Interpreted Consistently
 
-Số sao, số review công khai, số giao dịch và số khách hàng là các đại lượng khác nhau. Không nên gắn nhãn khiến người đọc hiểu chúng là một.
+Star ratings, published review counts, transaction counts, and customer counts are distinct metrics. Never label them in ways that imply they are identical.
 
-Nếu bộ lọc đang chỉ hiển thị review gần đây nhưng điểm tổng tính toàn bộ lịch sử, cần thể hiện phạm vi rõ ràng. Nếu một số review không tham gia điểm theo chính sách, việc tính và giải thích cần nhất quán.
+If a filter displays only recent reviews while the overall score aggregates all history, display scopes clearly. If certain reviews are excluded from scoring per policy, calculation and explanation must stay aligned.
 
-Đối với trường hợp bị thu hồi hoặc đang chờ xem xét, phải xác định điều gì còn hiển thị và điều gì còn đóng góp. Giữ nhãn hiện tại trong cache sau khi nguồn đã thu hồi có thể làm lời khẳng định sai dù dữ liệu nền đã được sửa.
+For revoked or pending-review cases, define what remains visible and what still contributes. Leaving stale labels in cache after source revocation can make assertions false despite fixed underlying data.
 
-## 12. Kiểm thử tình huống lạm dụng tín hiệu tin cậy
+## 12. Testing Trust-Signal Abuse Scenarios
 
-| Bảo đảm | Tình huống cần thử | Kết quả cần quan sát |
+| Guarantee | Test Scenario | Observed Result Required |
 | --- | --- | --- |
-| Đúng người mua | Gửi purchaseLineId của người khác | Không tạo review đủ điều kiện hoặc nhãn đã mua hàng |
-| Đúng tenant | Dùng giao dịch tenant khác | Không đọc hoặc sử dụng bằng chứng ngoài scope |
-| Đúng sản phẩm | Dùng giao dịch sản phẩm A để đánh giá B | Không gắn nhầm bằng chứng |
-| Đúng điều kiện | Dùng đơn chưa thanh toán hoặc chưa giao | Không đi qua guard của chính sách ví dụ |
-| Không tự chứng thực | Actor thuộc tổ chức bán hàng được nhận diện | Không tạo đóng góp tự đánh giá trái chính sách |
-| Tính duy nhất | Gửi hai request đồng thời, khác idempotency key | Chỉ một review chính cho buyer và product |
-| Chống mass assignment | Gửi verifiedPurchase, approvedRevision hoặc status trong body | Client không quyết định các trường có thẩm quyền |
-| Đúng revision | Sửa nội dung sau khi kiểm duyệt nhưng trước khi xuất bản | Không công khai phiên bản chưa được chấp thuận |
-| Không đếm lại | Phát lại event xuất bản | Count và sum không tăng lần nữa |
-| Chịu được sai thứ tự | Event ẩn mới tới trước event xuất bản cũ | Trạng thái cũ không làm khôi phục đóng góp |
-| Sửa điểm đúng | Sửa review công khai rồi xuất bản lại | Loại đóng góp cũ và thêm đóng góp mới đúng một lần |
-| Xóa và khôi phục đúng | Lặp các command ẩn, xóa, phục hồi và replay | Không âm count, không nhân đôi đóng góp |
-| Giữ bằng chứng lịch sử | Hoàn tiền sau giao nhận | Xử lý theo chính sách đã nêu, không tự xóa đánh giá tiêu cực |
-| Huy hiệu đúng scope | Dùng badgeId của đối tượng khác | Không hiển thị hay áp dụng nhãn sai chủ thể |
-| Hết hạn và thu hồi | Cache còn dữ liệu cũ khi nguồn đổi | Hành vi tuân theo chính sách hiệu lực và mức trễ đã xác định |
-| Quyền kiểm duyệt | Người bán tự gọi endpoint ẩn review của mình | Không biến quyền quản lý gian hàng thành quyền xóa đánh giá |
-| Phục hồi projection | Tính lại từ nguồn và so với projection cùng mốc | Count, sum và tập đóng góp khớp |
-| Không cấp quyền từ điểm | Tài khoản điểm cao gọi hành động ngoài scope | Quyền theo đối tượng vẫn được thực thi |
+| Right buyer | Submit another user's `purchaseLineId` | No eligible review or verified-purchase label created |
+| Right tenant | Use transaction from another tenant | Cannot read or use out-of-scope evidence |
+| Right product | Use product A transaction to review product B | Evidence not misbound |
+| Eligible state | Use unpaid or undelivered order | Fails example policy guard |
+| No self-attestation | Recognized actor belonging to seller org | Cannot create off-policy self-review contribution |
+| Uniqueness | Two concurrent requests with different idempotency keys | At most one primary review per buyer and product |
+| Anti-mass-assignment | Send `verifiedPurchase`, `approvedRevision`, or `status` in body | Client cannot set authoritative fields |
+| Exact revision | Edit content after moderation but before publication | Unapproved revision not published |
+| No recount | Replay publication event | Count and sum do not increment again |
+| Out-of-order resilience | Newer hide event arrives before stale publish event | Stale state does not restore contribution |
+| Accurate score edits | Edit published review then republish | Removes old contribution and adds new one exactly once |
+| Proper delete and restore | Sequence hide, delete, restore, and replay commands | No negative count, no duplicated contribution |
+| Preserve historical proof | Refund after delivery | Handled per stated policy; does not auto-erase negative reviews |
+| Scoped badges | Use another object's `badgeId` | No misapplied label or wrong-subject display |
+| Expiration and revocation | Cache holds stale data when source changes | Behavior honors validity policy and defined lag bounds |
+| Moderation permissions | Seller calls hide endpoint on own review | Store management rights do not become review deletion rights |
+| Projection recovery | Recompute from source and compare at matching watermark | Count, sum, and contribution set match |
+| Scores do not grant access | High-score account invokes out-of-scope action | Object-level authorization still enforced |
 
-### 12.1. Quan sát dữ liệu sau commit
+### 12.1. Inspect Data Post-Commit
 
-Không chỉ kiểm tra mã HTTP hoặc số sao trên một màn hình. Cần đọc lại review chính, revision, quyết định xuất bản, nguồn bằng chứng, đóng góp và tổng tương ứng.
+Do not check only HTTP codes or stars on one screen. Read back the primary review, revision, publication decision, evidence source, contributions, and corresponding totals.
 
-Với projection bất đồng bộ, chờ tới mốc xử lý xác định hoặc kiểm tra trạng thái nhất quán tương ứng. Không dùng sleep cố định làm bằng chứng rằng mọi event đã được áp dụng.
+For asynchronous projections, wait for a deterministic processing watermark or check matching consistency state. Never rely on fixed sleeps as proof that all events were applied.
 
-Kiểm thử cạnh tranh cần cơ sở dữ liệu và cơ chế đồng bộ phù hợp, để chủ động tái tạo hai yêu cầu cùng tạo review hoặc một bên sửa trong khi bên kia xuất bản.
+Concurrency tests need real databases and synchronization primitives to actively reproduce two requests creating reviews simultaneously or one editing while another publishes.
 
-### 12.2. Những gì kiểm thử kỹ thuật chưa chứng minh
+### 12.2. What Technical Tests Alone Cannot Prove
 
-Một bộ kiểm thử có thể chứng minh việc đếm và ràng buộc nguồn đúng theo mô hình. Nó không tự chứng minh mọi người viết đều độc lập hoặc mọi đánh giá đều trung thực.
+A test suite can prove counting and source bindings match the model. It cannot automatically prove all authors are independent or all reviews are honest.
 
-Phần đó cần được quản lý bằng chính sách, phân tích rủi ro, xem xét và cách truyền đạt giới hạn của tín hiệu. Kết quả kiểm thử không nên bị chuyển thành một huy hiệu bảo chứng rộng hơn phạm vi đã kiểm tra.
+That part must be governed by policy, risk analysis, human review, and transparent communication of signal limitations. Test results should not be turned into a badge claiming guarantees wider than what was tested.
 
-## 13. Vận hành, đối soát và xử lý khi tín hiệu đã sai
+## 13. Operations, Reconciliation, and Handling Compromised Signals
 
-Các tín hiệu có ảnh hưởng đến quyết định của nhiều người cần có khả năng điều tra và phục hồi.
+Signals influencing many users' decisions require investigation and recovery capabilities.
 
-Dữ liệu quan sát hữu ích gồm:
+Useful observability data includes:
 
-- Số lần từ chối bằng chứng sai người mua, sản phẩm hoặc tenant.
-- Xung đột tạo review trùng và xung đột revision.
-- Độ trễ projection, số event bị bỏ qua vì cũ và lỗi áp dụng.
-- Chênh lệch count, sum và đóng góp khi tính lại.
-- Lịch sử cấp, thu hồi, xuất bản và ẩn với actor, lý do, scope.
-- Những thay đổi bất thường cần xem xét theo chính sách rủi ro.
+- Rejections for wrong buyer, product, or tenant evidence.
+- Duplicate review creation conflicts and revision conflicts.
+- Projection lag, events skipped as stale, and application errors.
+- Count, sum, and contribution mismatches upon recomputation.
+- Grant, revocation, publish, and hide history with actor, reason, and scope.
+- Anomalous spikes requiring review under risk policies.
 
-Chỉ lưu dữ liệu phục vụ mục tiêu đã xác định, kiểm soát quyền truy cập và tránh ghi bí mật hoặc dữ liệu cá nhân không cần thiết vào log.
+Store only data needed for defined goals, control access, and avoid logging secrets or unnecessary personal data.
 
-Khi phát hiện điểm bị đếm sai, không nên chỉ sửa con số hiển thị. Cần xác định đóng góp nguồn, cơ chế đã gây sai, phiên bản bị ảnh hưởng và cách tính lại mà không áp dụng trùng các thay đổi đang đến.
+When miscounted scores are detected, never just patch the displayed number. Identify source contributions, the flawed mechanism, affected revisions, and how to recompute without double-applying incoming changes.
 
-Khi phát hiện một huy hiệu sai, cần xử lý cả dữ liệu gốc, bản sao, cache và các quyết định đang sử dụng huy hiệu theo phạm vi ảnh hưởng. Phục hồi phải đi qua đường có quyền và có dấu vết tương đương những thay đổi bình thường.
+When an invalid badge is found, address source records, replicas, caches, and active decisions relying on the badge across the blast radius. Recovery must go through authorized paths with audit trails equal to normal mutations.
 
-Một lần sửa projection không tự sửa được thiệt hại danh tiếng đã xảy ra. Khả năng giải thích quyết định và quy trình xem xét khiếu nại là một phần của việc duy trì niềm tin vào nền tảng.
+Fixing a projection does not automatically undo reputational harm already done. Decision explainability and dispute-review workflows are part of maintaining trust in the platform.
 
-## 14. Hồ sơ tài sản cho một tín hiệu tin cậy
+## 14. Asset Profile for a Trust Signal
 
-Trước khi thêm một điểm số hoặc huy hiệu, hãy mô tả nó như một tài sản nghiệp vụ:
+Before adding a score or badge, document it as a business asset:
 
-| Thành phần | Câu hỏi cần chốt |
+| Component | Questions to Finalize |
 | --- | --- |
-| Lời khẳng định | Người đọc được hiểu chính xác điều gì từ tín hiệu? |
-| Chủ thể | Tín hiệu nói về tài khoản, người bán, sản phẩm hay tổ chức nào? |
-| Bằng chứng | Nguồn nào có thẩm quyền, có phiên bản và có thể đối chiếu? |
-| Điều kiện tham gia | Ai được đóng góp, khi nào và bao nhiêu lần? |
-| Vòng đời | Khi nào cấp, xuất bản, sửa, hết hạn, ẩn, thu hồi hoặc khôi phục? |
-| Bất biến | Những quan hệ nào phải đúng sau mỗi quyết định và tại mốc tổng hợp? |
-| Quyền | Ai được tạo, xét duyệt, điều chỉnh và xem dữ liệu nhạy cảm? |
-| Cạnh tranh và retry | Khóa, version, uniqueness và idempotency được dùng ở đâu? |
-| Tổng hợp | Tập nguồn, công thức, quy tắc làm tròn và phiên bản projection là gì? |
-| Phát hiện lạm dụng | Dấu hiệu rủi ro nào cần xem xét, giới hạn và khả năng sai là gì? |
-| Phục hồi | Có tính lại, đối soát và sửa sai có dấu vết được không? |
-| Giới hạn | Tín hiệu không đủ bằng chứng để khẳng định những điều gì? |
+| Claim | What exact conclusion is a reader led to draw from the signal? |
+| Subject | Which account, seller, product, or organization does the signal describe? |
+| Evidence | Which source is authoritative, versioned, and reconcilable? |
+| Eligibility | Who may contribute, when, and how many times? |
+| Lifecycle | When is it granted, published, edited, expired, hidden, revoked, or restored? |
+| Invariants | Which relationships must hold after every decision and at aggregation points? |
+| Permissions | Who may create, moderate, adjust, and view sensitive evidence? |
+| Concurrency & retries | Where are locks, revisions, uniqueness, and idempotency enforced? |
+| Aggregation | What are the source set, formula, rounding rules, and projection version? |
+| Abuse detection | Which risk signals need review, what are their limits and false-positive risks? |
+| Recovery | Can we recompute, reconcile, and repair with full audit trails? |
+| Limitations | What does the signal lack sufficient evidence to claim? |
 
-Danh tiếng có giá trị vì người khác dùng nó để ra quyết định. Bảo vệ tài sản này đòi hỏi hệ thống giữ đúng mối liên hệ giữa lời khẳng định và bằng chứng, từ từng command đến dữ liệu tổng hợp và cách hiển thị cuối cùng.
+Reputation has value because others use it to make decisions. Protecting this asset requires preserving the integrity of the link between claims and evidence, from individual commands to aggregated projections and final presentation.

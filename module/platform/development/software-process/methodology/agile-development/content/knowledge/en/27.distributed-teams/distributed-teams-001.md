@@ -1,1349 +1,1349 @@
-# Thiết lập thỏa thuận cộng tác cho nhóm làm việc từ xa
+# Establishing Working Agreements for Remote Teams
 
-Một nhóm phát triển nền tảng học trực tuyến có Developers làm việc tại hai múi giờ, Product Owner thường trao đổi với khách hàng vào buổi sáng và một thành viên kiểm thử làm việc theo lịch linh hoạt. Mỗi người đều có chuyên môn tốt, nhưng Sprint liên tục xuất hiện những trở ngại khó lý giải: một pull request đợi phản hồi hai ngày, hai người sửa cùng một quy tắc phân quyền, quyết định đổi API chỉ nằm trong cuộc gọi mà người vắng mặt không biết, và một tin nhắn “cần gấp” tới lúc nửa đêm khiến cả nhóm căng thẳng.
+An e-learning platform development team has Developers working across two time zones, a Product Owner who frequently meets with customers in the morning, and a testing specialist working on a flexible schedule. Everyone has strong expertise, yet each Sprint keeps running into hard-to-explain obstacles: a pull request waits two days for feedback, two people modify the same authorization rule, a decision to change an API exists only in a call that absent members do not know about, and an "urgent" message arriving at midnight stresses out the entire team.
 
-Vấn đề không chỉ nằm ở khoảng cách địa lý hay lựa chọn ứng dụng chat. Nhóm chưa có **thỏa thuận rõ về cách làm việc với nhau**: khi nào cần tương tác trực tiếp, khi nào nên viết bất đồng bộ, thông tin ở đâu là nguồn đáng tin, ai cần tham gia quyết định, cách xử lý blocker và khi nào có thể kỳ vọng người khác phản hồi.
+The problem does not lie solely in geographic distance or the choice of chat application. The team lacks **clear agreements on how to work together**: when direct interaction is needed, when to write asynchronously, where information serves as the trustworthy source, who needs to participate in decisions, how to handle blockers, and when one can expect others to respond.
 
-**Thỏa thuận cộng tác (*working agreement/team agreement*)** là tập hợp các quy tắc thực hành do những người liên quan cùng thảo luận và thường xuyên xem lại. Nó mô tả **cách nhóm phối hợp để tạo giá trị, bảo đảm chất lượng và tôn trọng thời gian của nhau**. Đối với nhóm từ xa, một bản thỏa thuận tốt tạo **khả năng dự đoán** mà không biến thành giám sát liên tục hay ép mọi người trực tuyến cả ngày.
+A **working agreement (*working agreement/team agreement*)** is a set of practical rules discussed together by the people involved and reviewed regularly. It describes **how the team coordinates to create value, ensure quality, and respect one another's time**. For a remote team, a good agreement creates **predictability** without turning into constant surveillance or forcing everyone to stay online all day.
 
-Bài thuộc chương **Nhóm phân tán** của mô-đun **AGILE_DEVELOPMENT**. Mục đích là áp dụng các giá trị Agile — giao tiếp, cộng tác, phản hồi sớm, giao Increment, thích ứng và cải tiến — vào môi trường có nhiều địa điểm, múi giờ và cách thức làm việc. Thỏa thuận không thay thế user story, Product Backlog, Scrum, Kanban hay thực hành XP; nó giúp những phương pháp ấy **vận hành được trong bối cảnh phân tán**.
+This lesson belongs to the **Distributed Teams** chapter of the **AGILE_DEVELOPMENT** module. Its purpose is to apply Agile values—communication, collaboration, early feedback, delivering Increments, adaptation, and improvement—in an environment with multiple locations, time zones, and ways of working. An agreement does not replace user stories, the Product Backlog, Scrum, Kanban, or XP practices; it helps those practices **operate effectively in a distributed context**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **thỏa thuận cộng tác** khác nội quy công ty, hợp đồng lao động, bản mô tả công việc hoặc lịch họp như thế nào.
-- Xác định những chủ đề cần thống nhất: **thời gian làm việc, múi giờ, kênh liên lạc, mức độ khẩn cấp, kỳ vọng phản hồi, quyết định, trạng thái công việc, chất lượng và xử lý xung đột**.
-- Phân biệt **bất đồng bộ (*asynchronous*)** và **đồng bộ (*synchronous*)**, lựa chọn cách phù hợp dựa trên độ phức tạp, độ khẩn và mức độ cần tương tác.
-- Thiết kế lịch có **giờ giao nhau (*overlap window*)** hợp lý, không yêu cầu tất cả mọi người luôn có mặt.
-- Viết thông điệp bất đồng bộ đủ **bối cảnh, yêu cầu, hạn trả lời hợp lý và liên kết tới nguồn thông tin**.
-- Thiết lập cơ chế **công bố quyết định và lưu lịch sử** để người không dự họp vẫn tiếp tục làm việc.
-- Làm rõ cách dùng **board, WIP, blocker, Definition of Done, code review, CI và pairing** trong nhóm phân tán.
-- Xây dựng chính sách **escalation và trực sự cố** khác với nhắn tin gấp cho bất kỳ cá nhân nào ngoài giờ.
-- Tổ chức cách góp ý, phản biện và xử lý mâu thuẫn có tính **an toàn tâm lý**, bảo mật và công bằng giữa địa điểm.
-- Soạn một **bản working agreement ngắn, có người theo dõi, ngày áp dụng và mốc xem lại**.
-- Đo hiệu quả thỏa thuận bằng các tín hiệu **thời gian chờ, work item age, cycle time, chất lượng và outcome**, không dùng trạng thái online làm thước đo năng suất.
+- Explain how a **working agreement** differs from company policies, employment contracts, job descriptions, or meeting schedules.
+- Identify the topics that need alignment: **working hours, time zones, communication channels, urgency levels, response expectations, decisions, work status, quality, and conflict resolution**.
+- Distinguish between **asynchronous** and **synchronous** communication, and choose the appropriate mode based on complexity, urgency, and interaction needs.
+- Design a schedule with a reasonable **overlap window**, without requiring everyone to be present at all times.
+- Write asynchronous messages with sufficient **context, request, reasonable response deadline, and links to information sources**.
+- Establish a mechanism for **publishing decisions and keeping history** so that people who did not attend a meeting can still continue working.
+- Clarify how to use **boards, WIP, blockers, Definition of Done, code reviews, CI, and pairing** in a distributed team.
+- Build an **escalation and on-call incident** policy that differs from messaging any individual urgently outside working hours.
+- Organize ways to give feedback, critique, and resolve conflicts with **psychological safety**, confidentiality, and fairness across locations.
+- Draft a **short working agreement with a steward, effective date, and review milestone**.
+- Measure agreement effectiveness using signals such as **wait time, work item age, cycle time, quality, and outcomes**, without using online status as a productivity metric.
 
-## 2. Thỏa thuận cộng tác là gì và không phải là gì?
+## 2. What Is a Working Agreement and What Is It Not?
 
-### 2.1. Định nghĩa thực dụng
+### 2.1. Pragmatic Definition
 
-Một thỏa thuận cộng tác tốt trả lời các câu hỏi thường gặp:
+A good working agreement answers common questions:
 
-1. Khi cần giúp đỡ, tôi hỏi **ở đâu** và cung cấp bối cảnh gì?
-2. Khi nào tôi có thể **mong đợi phản hồi** mà không gây sức ép ngoài giờ?
-3. Quyết định nào cần trao đổi trực tiếp, **ghi ở đâu** và ai có quyền quyết định?
-4. Một hạng mục bị chặn hoặc chưa đạt DoD phải được **hiển thị và xử lý** thế nào?
-5. Khi chúng ta bất đồng, làm sao **phản biện mà vẫn tôn trọng**?
-6. Khi xảy ra sự cố thật, **ai nhận cảnh báo và làm theo quy trình nào**?
-7. Làm sao biết thỏa thuận hữu ích, **khi nào thay đổi nó**?
+1. When I need help, **where** do I ask and what context do I provide?
+2. When can I **expect a response** without creating pressure outside working hours?
+3. Which decisions require direct discussion, **where are they recorded**, and who has decision-making authority?
+4. How must a blocked item or one that does not yet meet DoD be **surfaced and handled**?
+5. When we disagree, how do we **push back respectfully**?
+6. When a real incident occurs, **who receives the alert and which process do they follow**?
+7. How do we know whether the agreement is useful, and **when do we change it**?
 
-Nó là **cam kết về hành vi phối hợp có thể quan sát**, không chỉ một khẩu hiệu kiểu “phải tôn trọng và giao tiếp tốt”.
+It is a **commitment to observable collaborative behaviors**, not merely a slogan such as "we must respect one another and communicate well."
 
-### 2.2. Những điều không nên nhầm lẫn
+### 2.2. Things Not to Confuse
 
-| Khái niệm | Vai trò | Quan hệ với working agreement |
+| Concept | Role | Relationship to Working Agreement |
 | --- | --- | --- |
-| **Quy định pháp lý và chính sách tổ chức** | Quyền truy cập, bảo mật, giờ làm, nghỉ phép, tuân thủ | Là giới hạn bắt buộc mà thỏa thuận phải tôn trọng; nhóm không được tự bỏ |
-| **Hợp đồng lao động / đánh giá cá nhân** | Quan hệ lao động và nghĩa vụ chính thức | Không nên biến working agreement thành bảng chấm điểm giờ online |
-| **Team charter** | Mục tiêu, thành phần, sứ mệnh, bối cảnh nhóm | Có thể chứa hoặc liên kết tới working agreement |
-| **Working agreement** | Cách phối hợp hằng ngày và giải quyết trở ngại | Là những quy tắc có thể thử nghiệm, kiểm tra và sửa |
-| **Definition of Done (DoD)** | Tiêu chuẩn chất lượng bắt buộc cho Increment trong Scrum | Cần được tham chiếu, không được thay thế bằng lịch họp |
-| **Definition of Workflow (Kanban)** | Ranh giới, trạng thái, WIP, chính sách luồng và SLE | Có thể là nguồn quy tắc luồng được working agreement liên kết |
-| **Quy trình ứng phó sự cố** | Phân loại, trách nhiệm, liên lạc, khôi phục | Working agreement chỉ cần xác định cách kích hoạt đúng quy trình |
-| **Lịch họp** | Các mốc tương tác đã được xếp | Là một phần nhỏ, không phải toàn bộ thỏa thuận |
+| **Legal regulations and organizational policies** | Access permissions, security, working hours, leave, compliance | Mandatory boundaries the agreement must respect; the team cannot waive them |
+| **Employment contract / individual performance evaluation** | Employment relationship and formal obligations | A working agreement must not be turned into a scorecard for online hours |
+| **Team charter** | Purpose, composition, mission, team context | May contain or link to the working agreement |
+| **Working agreement** | Day-to-day coordination and obstacle resolution | Rules that can be experimented with, inspected, and revised |
+| **Definition of Done (DoD)** | Mandatory quality standard for an Increment in Scrum | Must be referenced, not replaced by a meeting schedule |
+| **Definition of Workflow (Kanban)** | Boundaries, states, WIP, flow policies, and SLE | May serve as the source of flow rules linked by the working agreement |
+| **Incident response process** | Triage, responsibilities, communication, recovery | The working agreement only needs to specify how to trigger the right process |
+| **Meeting schedule** | Scheduled interaction slots | A small part, not the entire agreement |
 
-**Trong Scrum, working agreement không phải artifact hay sự kiện bắt buộc được Scrum Guide định nghĩa.** Nó là một thực hành cộng tác có thể hỗ trợ Scrum Team tự quản và đa chức năng.
+**In Scrum, a working agreement is not a mandatory artifact or event defined by the Scrum Guide.** It is a collaborative practice that can support a self-managing, cross-functional Scrum Team.
 
-### 2.3. Không phải “ký một lần rồi cất đi”
+### 2.3. Not "Sign Once and File Away"
 
-Nhóm phân tán thay đổi khi:
+Distributed teams change when:
 
-- Có thành viên mới ở múi giờ khác.
-- Khách hàng hoặc đối tác đổi giờ phản hồi.
-- Có dịch vụ mới cần người trực.
-- Pipeline kiểm thử/CI thay đổi.
-- Tần suất release tăng hoặc mô hình hỗ trợ đổi.
-- Một quy tắc cũ gây họp nhiều hơn mức cần thiết.
+- A new member joins in another time zone.
+- A customer or partner changes response hours.
+- A new service needs on-call coverage.
+- The testing/CI pipeline changes.
+- Release frequency increases or the support model changes.
+- An old rule causes more meetings than necessary.
 
-Vì vậy, working agreement nên có **ngày áp dụng, phiên bản, chủ thể cùng thống nhất và mốc đánh giá lại**. Điều chỉnh không phải thất bại; đó là cách kiểm tra và thích ứng theo Agile.
+Therefore, a working agreement should have an **effective date, version, co-owners/participants who agreed to it, and a review milestone**. Adjusting it is not failure; it is the Agile way to inspect and adapt.
 
-## 3. Những nguyên tắc khi thiết kế thỏa thuận
+## 3. Principles for Designing an Agreement
 
-### 3.1. Minh bạch thay cho suy đoán
+### 3.1. Transparency Instead of Guesswork
 
-Trong văn phòng, người ta đôi khi nhìn thấy một đồng nghiệp đang bận hoặc tự hỏi nhanh bên bàn. Từ xa, những tín hiệu ấy biến mất. Thay vì suy đoán:
+In an office, people can sometimes see that a colleague is busy or walk over to ask a quick question at their desk. Remotely, those signals disappear. Instead of guessing:
 
-- Thông tin quan trọng được **viết ở nơi chung**.
-- Mỗi hạng mục có **trạng thái và blocker** rõ.
-- Quyết định có **lý do và người được thông báo**.
-- Kỳ vọng phản hồi có **giới hạn**.
-- Trạng thái “ngoài giờ làm” không bị giải thích là thiếu cam kết.
+- Important information is **written in a shared place**.
+- Every item has a clear **status and blocker**.
+- Decisions include **rationale and who was notified**.
+- Response expectations have **clear boundaries**.
+- An "outside working hours" status is not interpreted as a lack of commitment.
 
-### 3.2. Bất đồng bộ theo mặc định, đồng bộ khi tạo giá trị
+### 3.2. Asynchronous by Default, Synchronous When It Adds Value
 
-**Async-first** nghĩa là ưu tiên chuẩn bị thông tin có thể đọc và phản hồi không cần cùng thời điểm, chứ không phải cấm họp hoặc pairing. Có những vấn đề cần đối thoại ngay: xung đột hiểu yêu cầu, whiteboard kiến trúc, rủi ro bảo mật, khủng hoảng sản phẩm hoặc phản hồi khó nói qua văn bản.
+**Async-first** means prioritizing preparing information that can be read and responded to without needing everyone at the same time—not banning meetings or pairing. Some issues need immediate dialogue: conflicting interpretations of requirements, architecture whiteboarding, security risks, product crises, or feedback that is hard to convey in text.
 
-Câu hỏi thực hành:
+A practical guiding question:
 
-> “Cách nào giúp người liên quan **hiểu, quyết định và tiếp tục công việc** với ít chờ đợi và ít gián đoạn nhất?”
+> "Which approach helps the people involved **understand, decide, and continue working** with the least waiting and least interruption?"
 
-### 3.3. Tôn trọng thời gian và quyền không phản hồi ngoài giờ
+### 3.3. Respect Time and the Right Not to Respond After Hours
 
-Người từ xa không đương nhiên phải có mặt mọi lúc. Một thỏa thuận bền vững cần:
+Remote workers are not automatically available at all times. A sustainable agreement needs to:
 
-- Tôn trọng giờ làm việc, ngày nghỉ, khác biệt múi giờ.
-- Hạn chế kỳ vọng phản hồi ngay cho việc không khẩn.
-- Không dùng dấu xanh online để đo đóng góp.
-- Có kế hoạch người thay thế cho công việc quan trọng.
-- Tách rõ **lịch trực đã thỏa thuận** khỏi **việc bất kỳ ai cũng phải trực 24/7**.
+- Respect working hours, holidays, and time zone differences.
+- Limit expectations for immediate replies on non-urgent matters.
+- Never use green online indicators to measure contribution.
+- Have backup plans for critical work.
+- Clearly separate an **agreed on-call schedule** from **expecting anyone to be on call 24/7**.
 
-### 3.4. Ưu tiên kết quả và chất lượng
+### 3.4. Prioritize Outcomes and Quality
 
-Đội không làm việc tốt hơn chỉ vì thêm nhiều cuộc họp. Kết quả quan trọng hơn là **user story được làm rõ, PBI đạt DoD, lỗi giảm, người dùng nhận giá trị sớm và người trong nhóm có thể phối hợp bền vững**.
+A team does not perform better simply by adding more meetings. What matters more is that **user stories are clarified, PBIs meet DoD, defects decrease, users receive value early, and team members can collaborate sustainably**.
 
-### 3.5. Có thể thử nghiệm và điều chỉnh
+### 3.5. Testable and Adaptable
 
-Một quy tắc đáng có nếu trả lời được:
+A rule is worth keeping if it answers:
 
-- Nó giảm vấn đề cụ thể nào?
-- Hành vi cần thực hiện là gì?
-- Ngoại lệ và giới hạn nào áp dụng?
-- Điều gì chứng minh quy tắc hữu ích?
-- Khi nào nhóm sẽ xem lại?
+- What specific problem does it reduce?
+- What behavior needs to be practiced?
+- What exceptions and limits apply?
+- What proves the rule is helpful?
+- When will the team review it?
 
-Không nên viết “mọi người phải giao tiếp tốt” mà không nêu cách nhận biết **khi nào một quyết định cần được ghi lại**.
+Avoid writing "everyone must communicate well" without stating how to recognize **when a decision needs to be documented**.
 
-## 4. Bắt đầu từ thực tế của nhóm, không từ mẫu có sẵn
+## 4. Start from the Team's Reality, Not a Ready-Made Template
 
-### 4.1. Vẽ bản đồ công việc và địa điểm
+### 4.1. Map Work and Locations
 
-Một buổi làm việc ngắn có thể thu thập:
+A short working session can gather:
 
-| Nhóm thông tin | Câu hỏi |
+| Information Group | Questions |
 | --- | --- |
-| **Mục tiêu sản phẩm** | Nhóm tạo giá trị cho ai? Những thay đổi nào phải cùng hoàn tất? |
-| **Vai trò và kỹ năng** | Ai có chuyên môn gì? Khu vực nào chỉ một người biết? |
-| **Múi giờ và lịch làm** | Mỗi người có khoảng thời gian thường xuyên hiện diện nào? Có lịch linh hoạt hoặc ràng buộc chăm sóc không? |
-| **Điểm nghẽn** | Những phần nào thường đợi review, test, câu trả lời nghiệp vụ hoặc quyền truy cập? |
-| **Công cụ và quyền** | Nơi lưu backlog, mã nguồn, quyết định, tài liệu và cảnh báo là đâu? |
-| **Rủi ro đặc thù** | Dữ liệu riêng tư, hệ thống thanh toán, thời gian phát hành, sự cố sản phẩm? |
-| **Điều đang tốt** | Thực hành nào nên giữ để không tạo thay đổi vô ích? |
+| **Product goal** | Who does the team create value for? Which changes must be completed together? |
+| **Roles and skills** | Who has which expertise? Which areas does only one person know? |
+| **Time zones and schedules** | What regular availability window does each person have? Are there flexible schedules or caregiving constraints? |
+| **Bottlenecks** | Which parts frequently wait on reviews, testing, business answers, or access permissions? |
+| **Tools and access** | Where are the backlog, source code, decisions, documentation, and alerts stored? |
+| **Specific risks** | Private data, payment systems, release windows, product incidents? |
+| **What already works** | Which practices should be kept to avoid unnecessary churn? |
 
-Không cần thu thập **địa chỉ riêng, lịch chăm sóc gia đình hoặc lý do cá nhân nhạy cảm** của mọi người. Chỉ cần hiểu **khả năng phối hợp và giới hạn thời gian được mỗi người chủ động chia sẻ**.
+There is no need to collect **home addresses, family caregiving schedules, or sensitive personal reasons** from everyone. You only need to understand **coordination capacity and time boundaries voluntarily shared by each person**.
 
-### 4.2. Tìm các điểm đau có ví dụ
+### 4.2. Identify Pain Points with Concrete Examples
 
-Thay vì hỏi chung “chúng ta có giao tiếp tốt không?”, hãy hỏi:
+Instead of asking broadly "do we communicate well?", ask:
 
-- PR nào đã chờ quá lâu? **Chờ do thiếu reviewer hay chưa đủ ngữ cảnh?**
-- Quyết định nào đã bị hiểu khác nhau? **Nguồn sự thật hiện ở đâu?**
-- Cuộc họp nào cần người chưa thể tham gia theo múi giờ?
-- PBI nào bị gắn Done dù chưa đạt kiểm thử?
-- Khi một người nghỉ, nhóm có biết **việc đang mở và bước tiếp theo** không?
-- Có ai đang thường xuyên phải giải quyết việc không khẩn sau giờ làm?
+- Which PR waited too long? **Did it wait due to a lack of reviewers or insufficient context?**
+- Which decision was interpreted differently? **Where is the source of truth currently located?**
+- Which meeting required someone who could not join due to their time zone?
+- Which PBI was marked Done even though it failed testing?
+- When someone takes leave, does the team know **open work and next steps**?
+- Is anyone regularly having to handle non-urgent work after hours?
 
-Có thể dùng **Retrospective hoặc một buổi workshop** với thông tin chuẩn bị trước để mọi người đều có cơ hội góp ý.
+You can use a **Retrospective or a workshop** with pre-work so everyone has an opportunity to contribute.
 
-### 4.3. Thỏa thuận phải được đồng xây dựng
+### 4.3. Agreements Must Be Co-Created
 
-Nếu một người quản lý tự viết 40 quy tắc và yêu cầu mọi người “tuân thủ”, thỏa thuận dễ thành chính sách kiểm soát một chiều. Phương án hợp tác hơn:
+If a manager writes 40 rules alone and tells everyone to "comply," the agreement easily becomes a one-way control policy. A more collaborative approach:
 
-1. Mọi người đề xuất vấn đề và nhu cầu riêng.
-2. Nhóm gộp đề xuất giống nhau.
-3. Thảo luận các đánh đổi, đặc biệt là người ít giờ giao nhau.
-4. Chọn những quy tắc **ít nhưng rõ**.
-5. Đặt thời hạn thử nghiệm và người nhắc xem lại.
-6. Thống nhất cách xử lý trường hợp bất đồng và ngoại lệ.
+1. Everyone proposes their own issues and needs.
+2. The team groups similar proposals.
+3. Discuss trade-offs, especially for those with fewer overlap hours.
+4. Select **few but clear** rules.
+5. Set a trial duration and a reminder owner for review.
+6. Agree on how to handle disagreements and exceptions.
 
-**Không cần mọi quyết định đều bỏ phiếu**. Nhóm có thể áp dụng đồng thuận, consent hoặc cơ chế quyền quyết định hiện hữu; điều quan trọng là minh bạch ai có trách nhiệm với kết quả.
+**Not every decision requires a vote.** The team may use consensus, consent, or existing decision-authority mechanisms; what matters is transparency about who is accountable for the outcome.
 
-## 5. Sáu bước thiết lập working agreement
+## 5. Six Steps to Establish a Working Agreement
 
-### Bước 1 — Phát biểu mục đích
+### Step 1 — State the Purpose
 
-Ví dụ:
+For example:
 
-> “Trong bốn tuần tới, chúng ta muốn giảm thời gian chờ quyết định và review, bảo đảm PBI có thể đạt DoD dù thành viên ở nhiều múi giờ, đồng thời không tạo kỳ vọng trực ngoài giờ.”
+> "Over the next four weeks, we want to reduce wait times for decisions and reviews, ensure PBIs can reach DoD despite members being across multiple time zones, and avoid creating after-hours on-call expectations."
 
-Mục đích này cụ thể hơn “tăng hiệu suất làm việc từ xa”.
+This purpose is more concrete than "improve remote productivity."
 
-### Bước 2 — Xác định những phần bắt buộc phải rõ
+### Step 2 — Identify What Must Be Clear
 
-Ưu tiên các lĩnh vực đang gây vấn đề:
+Prioritize areas currently causing problems:
 
-- Lịch khả dụng và giờ giao nhau.
-- Quy tắc kênh và mức khẩn cấp.
-- Cấu trúc yêu cầu hỗ trợ.
-- Nguồn ghi quyết định và cách thông báo.
-- Cập nhật backlog, blocker và trạng thái Done.
-- Code review, test, CI, bàn giao và incident.
+- Availability schedules and overlap windows.
+- Channel rules and urgency levels.
+- Structure for help requests.
+- Where decisions are recorded and how they are announced.
+- Backlog, blocker, and Done status updates.
+- Code review, testing, CI, handoffs, and incidents.
 
-### Bước 3 — Chọn quy tắc nhỏ, quan sát được
+### Step 3 — Choose Small, Observable Rules
 
-Ví dụ không tốt:
+Poor example:
 
-> “Đừng để PR treo.”
+> "Don't leave PRs hanging."
 
-Ví dụ hữu ích hơn:
+More useful example:
 
-> “PR cần mô tả mục tiêu, rủi ro, kiểm tra đã chạy và reviewer phù hợp. Nếu quá một ngày làm việc của reviewer chưa được nhìn nhận, người tạo PR ghi blocker trên board và hỏi ở kênh phát triển chung; nếu ảnh hưởng Sprint Goal, Developers trao đổi để phân công hỗ trợ.”
+> "A PR must describe its goal, risks, checks run, and suitable reviewers. If it has not been acknowledged within one working day of the reviewer, the PR author records a blocker on the board and asks in the general dev channel; if it affects the Sprint Goal, Developers discuss how to assign support."
 
-Đây là **một ví dụ chính sách**, không phải SLA phù hợp cho mọi sản phẩm.
+This is **an example policy**, not an SLA suitable for every product.
 
-### Bước 4 — Ghi ngoại lệ và mức ưu tiên
+### Step 4 — Document Exceptions and Priority Levels
 
-Ví dụ, sự cố mất dữ liệu thật có thể cần liên lạc ngay với **người trực đã được phân công**; không thể chờ một ngày như câu hỏi backlog thường. Cần quy định rõ trường hợp nào được gọi là **khẩn cấp**, ai có quyền kích hoạt và sau đó ghi lại điều gì.
+For example, a real data-loss incident may require immediate contact with the **assigned on-call responder**; it cannot wait a day like a routine backlog question. Clearly define what counts as **urgent**, who has authority to trigger it, and what is recorded afterward.
 
-### Bước 5 — Công bố một phiên bản dễ tìm
+### Step 5 — Publish One Easy-to-Find Version
 
-Không rải nội dung ở 20 tin nhắn. Có thể dùng **một tài liệu chính** liên kết tới:
+Do not scatter the content across 20 messages. Use **one primary document** linking to:
 
 - Board/backlog.
 - Definition of Done.
-- Definition of Workflow nếu dùng Kanban.
-- Quy ước mã và CI.
+- Definition of Workflow if using Kanban.
+- Coding conventions and CI.
 - Decision log/ADR.
-- Runbook sự cố.
-- Lịch trực và hướng dẫn onboarding.
+- Incident runbooks.
+- On-call schedule and onboarding guide.
 
-### Bước 6 — Thử rồi xem lại
+### Step 6 — Trial and Review
 
-Sau một hoặc hai Sprint hoặc một khoảng thời gian tương đương, nhóm hỏi:
+After one or two Sprints or an equivalent period, the team asks:
 
-- Có giảm thời gian chờ?
-- Quyết định có dễ tìm?
-- Có cuộc họp nào không còn cần?
-- Có quy tắc nào gây áp lực ngoài giờ?
-- Sự cố có đi đúng đường?
-- Có cần thay đổi overlap khi có thành viên mới?
+- Did wait times decrease?
+- Are decisions easy to find?
+- Are any meetings no longer needed?
+- Does any rule create after-hours pressure?
+- Did incidents follow the right path?
+- Does overlap need adjustment when a new member joins?
 
 ```mermaid
 flowchart LR
-    A["Quan sát vướng mắc thực tế"] --> B["Đồng thiết kế vài quy tắc rõ"]
-    B --> C["Ghi và công bố nguồn chung"]
-    C --> D["Thử nghiệm trong công việc thật"]
-    D --> E["Đo chất lượng, chờ và trải nghiệm nhóm"]
-    E --> F{"Quy tắc có giúp?"}
-    F -->|Có| G["Giữ và làm rõ ngoại lệ"]
-    F -->|Chưa| H["Sửa, giảm hoặc bỏ quy tắc"]
+    A["Observe real friction"] --> B["Co-design a few clear rules"]
+    B --> C["Record and publish in a shared source"]
+    C --> D["Trial in real work"]
+    D --> E["Measure quality, wait times, and team experience"]
+    E --> F{"Does the rule help?"}
+    F -->|Yes| G["Keep and clarify exceptions"]
+    F -->|Not yet| H["Revise, simplify, or drop the rule"]
     G --> D
     H --> C
 ```
 
-Thỏa thuận tồn tại để **giúp công việc và con người**, không phải ngược lại.
+The agreement exists to **serve the work and the people**, not the other way around.
 
-## 6. Múi giờ: dùng mốc chung để tránh nhầm lẫn
+## 6. Time Zones: Use a Shared Reference to Avoid Confusion
 
-### 6.1. Không chỉ viết “họp lúc 9 giờ”
+### 6.1. Do Not Just Write "Meet at 9 o'clock"
 
-Nếu đội gồm người ở những vùng khác nhau, câu “họp 9 giờ” thiếu ít nhất:
+If a team spans different regions, "meet at 9" omits at least:
 
-- 9 giờ ở **múi giờ nào**?
-- Ngày nào nếu chênh lệch qua đêm?
-- Có thay đổi **giờ mùa hè (*daylight saving time*)** không?
-- Lịch mời họp có hiển thị đúng múi giờ từng người không?
+- 9 o'clock in **which time zone**?
+- Which calendar day if the offset crosses midnight?
+- Is there a **daylight saving time (DST)** shift?
+- Does the calendar invite display the right time zone for each person?
 
-Nên ghi mốc thời gian bằng **UTC hoặc một múi giờ có tên định danh**, đồng thời để lịch làm việc chuyển sang giờ địa phương. Với ngày quan trọng có thể ghi **ngày, giờ, múi giờ và offset** theo thời điểm ấy.
+Record times using **UTC or a named IANA time zone**, and let the calendar convert to local time. For important dates, include **date, time, time zone, and the offset** as of that date.
 
-### 6.2. Ví dụ tìm cửa sổ giao nhau
+### 6.2. Example of Finding an Overlap Window
 
-Giả sử hai nhóm làm việc theo lịch **minh họa với offset cố định**:
+Suppose two sub-teams work on **illustrative schedules with fixed offsets**:
 
-- Nhóm A: **UTC+7**, giờ làm ví dụ 09:00–18:00 địa phương.
-- Nhóm B: **UTC+2**, giờ làm ví dụ 09:00–17:00 địa phương.
+- Group A: **UTC+7**, illustrative local hours 09:00–18:00.
+- Group B: **UTC+2**, illustrative local hours 09:00–17:00.
 
-| Mốc UTC | UTC+7 (nhóm A) | UTC+2 (nhóm B) | Nhận xét |
+| UTC Time | UTC+7 (Group A) | UTC+2 (Group B) | Notes |
 | --- | --- | --- | --- |
-| 08:00 | 15:00 | 10:00 | Đều trong giờ làm |
-| 09:00 | 16:00 | 11:00 | Có thể họp ngắn |
-| 10:00 | 17:00 | 12:00 | Cần chú ý giờ nghỉ trưa của B |
-| 11:00 | 18:00 | 13:00 | A đã tới cuối giờ |
-| 12:00 | 19:00 | 14:00 | Ngoài giờ giả định của A |
+| 08:00 | 15:00 | 10:00 | Both within working hours |
+| 09:00 | 16:00 | 11:00 | Suitable for a short meeting |
+| 10:00 | 17:00 | 12:00 | Watch out for B's lunch break |
+| 11:00 | 18:00 | 13:00 | End of day for A |
+| 12:00 | 19:00 | 14:00 | Outside A's assumed hours |
 
-Nhóm có thể chọn **08:00–09:00 UTC** cho một số buổi cần đồng bộ, nếu phù hợp giờ nghỉ và thỏa thuận. **Đây không phải đề xuất mọi người phải họp hằng ngày**.
+The team can pick **08:00–09:00 UTC** for sessions that require synchronization, if it fits breaks and agreements. **This is not a recommendation that everyone must meet daily.**
 
-Offset UTC+2 trong ví dụ là **giả định cố định**. Nếu người thật làm ở nơi có daylight saving time, offset có thể đổi theo mùa; cần kiểm tra lịch vào ngày họp, không chuyển đổi máy móc quanh năm.
+The UTC+2 offset in the example is a **fixed assumption**. If real people work in a location with daylight saving time, the offset may shift seasonally; check the calendar on the actual meeting date rather than converting mechanically year-round.
 
-### 6.3. Giờ giao nhau là tài nguyên khan hiếm
+### 6.3. Overlap Hours Are a Scarce Resource
 
-Trong khoảng overlap ngắn, ưu tiên:
+During short overlap windows, prioritize:
 
-- Quyết định khó cần nhiều góc nhìn.
-- Pairing cho vấn đề bị chặn.
-- Phản hồi đối thoại nhạy cảm.
-- Cùng làm rõ user story chưa thống nhất.
-- Sự kiện Scrum cần tương tác thật.
-- Điều phối sự cố hoặc thay đổi rủi ro cao.
+- Difficult decisions requiring multiple perspectives.
+- Pairing on blocked problems.
+- Sensitive conversational feedback.
+- Jointly clarifying user stories that lack alignment.
+- Scrum events requiring real-time interaction.
+- Coordinating incidents or high-risk changes.
 
-Không lấp hết overlap bằng các cuộc họp chỉ đọc báo cáo. **Việc có thể đọc trước nên được chuẩn bị bất đồng bộ**.
+Do not fill the entire overlap with status-readout meetings. **Anything that can be read ahead should be prepared asynchronously.**
 
-### 6.4. Công bằng giữa các múi giờ
+### 6.4. Fairness Across Time Zones
 
-Nếu một nhóm liên tục phải họp muộn, thỏa thuận có thể:
+If one group consistently has to attend late meetings, the agreement can:
 
-- Xoay vòng giờ họp khi phù hợp.
-- Cho gửi câu hỏi và góp ý trước.
-- Ghi kết luận và lựa chọn sau họp.
-- Dùng người đại diện có quyền báo lại nhưng không tự ý che tiếng nói người vắng.
-- Tránh họp bất thường ngoài giờ trừ quy trình khẩn cấp chính thức.
+- Rotate meeting times when appropriate.
+- Allow submitting questions and input beforehand.
+- Record conclusions and options after the meeting.
+- Use a representative empowered to relay updates without silencing absent members.
+- Avoid ad-hoc after-hours meetings outside formal emergency procedures.
 
-Không nên coi người ở múi giờ thiểu số là **người luôn phải điều chỉnh**. Công bằng có thể nghĩa là **chia sẻ bất tiện có chủ đích**.
+Do not treat people in minority time zones as **the ones who must always adjust**. Fairness can mean **intentional sharing of inconvenience**.
 
-## 7. Bất đồng bộ (*async-first*) không phải im lặng
+## 7. Async-First Is Not Silence
 
-### 7.1. Khi nào ưu tiên bất đồng bộ?
+### 7.1. When to Prefer Asynchronous Communication?
 
-Các tình huống thường phù hợp:
+Commonly suitable situations:
 
-- Thông báo thay đổi kế hoạch đã rõ.
-- Gửi PR kèm bối cảnh và test.
-- Xin ý kiến về một đề xuất có tài liệu đọc được.
-- Cập nhật blocker và yêu cầu hỗ trợ.
-- Tổng hợp phản hồi Sprint Review.
-- Ghi quyết định sau khi đã thống nhất.
-- Câu hỏi không cần trả lời trong vài phút.
-- Chuẩn bị backlog refinement bằng ví dụ trước buổi trao đổi.
+- Announcing an already-clear plan change.
+- Submitting a PR with context and tests.
+- Requesting feedback on a proposal with readable documentation.
+- Updating blockers and asking for support.
+- Summarizing Sprint Review feedback.
+- Recording a decision once agreed upon.
+- Questions that do not need an answer within minutes.
+- Preparing backlog refinement with examples before the discussion.
 
-Lợi ích là **giảm ngắt quãng và bảo vệ thời gian tập trung**, nhất là khi các múi giờ ít giao nhau.
+The benefit is **fewer interruptions and protected focus time**, especially when time zones have minimal overlap.
 
-### 7.2. Khi nào cần đồng bộ?
+### 7.2. When Is Synchronous Needed?
 
-- Hai người tranh luận nhiều vòng nhưng chưa hiểu cùng vấn đề.
-- Một quyết định quan trọng có nhiều mâu thuẫn về giả định.
-- Pair programming hoặc debugging cùng nhau.
-- Phản hồi cá nhân nhạy cảm và xung đột quan hệ.
-- Sự cố cần hành động phối hợp theo thời gian thực.
-- Cần xem sơ đồ/tác động thiết kế với nhiều chuyên môn cùng lúc.
+- Two people debate across multiple rounds without understanding the same problem.
+- An important decision has many conflicting assumptions.
+- Pair programming or debugging together.
+- Sensitive personal feedback and interpersonal conflict.
+- Incidents requiring real-time coordinated action.
+- Reviewing a diagram or design impact across multiple specialties simultaneously.
 
-Không nên biến nguyên tắc async-first thành “mọi chuyện phải xử lý qua 50 tin nhắn”. Nếu chi phí trao đổi tăng, **một cuộc gọi ngắn có mục tiêu và ghi lại kết luận** có thể hiệu quả hơn.
+Do not turn async-first into "everything must be resolved via 50 chat messages." When exchange overhead grows, **a short, focused call with a written conclusion** can be more effective.
 
-### 7.3. Quy tắc chuyển từ async sang sync
+### 7.3. Rule for Switching from Async to Sync
 
-Một ví dụ:
+An example:
 
-> “Nếu một chủ đề đã có hai vòng hỏi–đáp mà chưa làm rõ giả định, hoặc đang chặn Sprint Goal, người điều phối đề nghị một cuộc trao đổi 15–25 phút trong giờ giao nhau. Trước buổi gọi phải gửi bối cảnh; sau gọi có kết luận bằng văn bản.”
+> "If a topic has gone through two rounds of Q&A without clarifying assumptions, or is blocking the Sprint Goal, the facilitator proposes a 15–25 minute discussion during overlap hours. Context must be sent beforehand; a written conclusion follows the call."
 
-Ngưỡng hai vòng chỉ là **heuristic**, không phải chuẩn Agile. Nhóm chọn ngưỡng theo thực tế.
+The two-round threshold is merely a **heuristic**, not an Agile standard. Each team picks a threshold that fits its reality.
 
-### 7.4. Không dùng reaction emoji thay quyết định
+### 7.4. Do Not Use Emoji Reactions in Place of Decisions
 
-Một biểu tượng “đã thấy” có thể xác nhận người nhận đã xem, nhưng không nhất thiết là đồng thuận với quyết định. Với thay đổi tác động dữ liệu, quyền truy cập, giá tiền hoặc API:
+A "seen" reaction may confirm someone read a message, but it does not necessarily indicate agreement with a decision. For changes affecting data, access permissions, pricing, or APIs:
 
-- Ghi rõ phương án đã chọn.
-- Nêu người chịu trách nhiệm quyết định theo cơ chế thực tế.
-- Liệt kê người cần được thông báo.
-- Ghi hành động tiếp theo.
-- Nêu điều kiện cần kiểm tra lại.
+- Explicitly state the chosen option.
+- Identify the decision owner under the actual authority model.
+- List who needs to be notified.
+- Record next actions.
+- State conditions requiring re-evaluation.
 
-## 8. Ma trận kênh liên lạc
+## 8. Communication Channel Matrix
 
-Nhóm nên hạn chế “một vấn đề có bốn nguồn sự thật”. Ma trận gợi ý:
+Teams should prevent "one issue having four sources of truth." A suggested matrix:
 
-| Loại thông tin | Nơi chính | Cách sử dụng |
+| Information Type | Primary Home | How to Use |
 | --- | --- | --- |
-| **Mục tiêu sản phẩm và thứ tự công việc** | Product Backlog / công cụ quản lý công việc | Mỗi PBI có ngữ cảnh, acceptance criteria và trạng thái |
-| **Trao đổi kỹ thuật theo thay đổi mã** | Pull request / issue liên quan | Ghi lý do, kiểm chứng, review và quyết định trực tiếp |
-| **Hỏi đáp ngắn, hỗ trợ nhóm** | Kênh chat theo chủ đề | Đặt câu hỏi có liên kết; kết luận quan trọng chuyển về nguồn chính |
-| **Quyết định kiến trúc dài hạn** | Decision log hoặc ADR | Ghi lựa chọn, bối cảnh, đánh đổi và thời điểm xem lại |
-| **Tài liệu vận hành** | Runbook / nơi tài liệu được quản lý | Hướng dẫn sự cố, quyền truy cập và khôi phục theo chính sách |
-| **Lịch làm việc và buổi đồng bộ** | Calendar có múi giờ | Ghi mục đích, người cần thiết, tài liệu chuẩn bị |
-| **Phản hồi nhạy cảm** | Trao đổi phù hợp và bảo mật | Không đưa nhận xét cá nhân vào kênh công khai gây tổn thương |
-| **Sự cố thực** | Kênh incident / công cụ cảnh báo trực | Kích hoạt người trực, ghi timeline và tình trạng phục hồi |
+| **Product goals and work order** | Product Backlog / work management tool | Each PBI has context, acceptance criteria, and status |
+| **Technical discussion on code changes** | Pull request / related issue | Record rationale, verification, review, and direct decisions |
+| **Short Q&A, team support** | Topic-based chat channels | Ask questions with links; move important conclusions back to the primary source |
+| **Long-lived architecture decisions** | Decision log or ADR | Record choice, context, trade-offs, and review trigger |
+| **Operational documentation** | Runbook / managed documentation space | Incident steps, access permissions, and recovery per policy |
+| **Work schedules and sync sessions** | Time-zone-aware calendar | State purpose, required attendees, pre-read materials |
+| **Sensitive feedback** | Appropriate private channel | Do not put personal criticism into public channels where it causes harm |
+| **Real incidents** | Incident channel / on-call alerting tool | Engage on-call responder, log timeline and recovery status |
 
-**Kênh chat không nên trở thành nơi duy nhất lưu một quyết định bắt buộc**. Lịch sử tin nhắn khó tìm và người mới có thể không đủ quyền xem.
+**Chat channels should not become the sole storage place for a binding decision.** Message history is hard to search, and new joiners may lack access to older history.
 
-### 8.1. Quy tắc chọn kênh ba bước
+### 8.1. Three-Step Channel Selection Rule
 
-1. **Tác động và độ khẩn:** việc thường, blocker hay sự cố thật?
-2. **Tính bền vững của thông tin:** người khác có cần tìm lại sau nhiều tuần?
-3. **Đối tượng cần tham gia:** ai cần quyết định, ai chỉ cần được thông báo?
+1. **Impact and urgency:** routine work, blocker, or real incident?
+2. **Information durability:** will others need to look it up weeks later?
+3. **Required audience:** who needs to decide, and who only needs to be informed?
 
-Ví dụ về lỗi phân quyền học viên: ticket ghi tác động và các bước tái hiện **không lộ dữ liệu riêng**; PR ghi cách sửa và test; incident channel được dùng nếu đang có nguy cơ rò rỉ thật; backlog được cập nhật về việc còn lại.
+Example for a learner-authorization bug: the ticket records impact and reproduction steps **without exposing private data**; the PR records the fix and tests; the incident channel is used if there is an active leak risk; and the backlog is updated with remaining work.
 
-## 9. Kỳ vọng phản hồi: rõ ràng nhưng không phải trực 24/7
+## 9. Response Expectations: Clear, Yet Not 24/7 On-Call
 
-### 9.1. Đặt “response expectation” theo loại yêu cầu
+### 9.1. Set "Response Expectations" by Request Type
 
-Một bảng **chỉ mang tính ví dụ để nhóm điều chỉnh**:
+An **illustrative table for the team to adapt**:
 
-| Loại yêu cầu | Kênh đề xuất | Kỳ vọng ban đầu | Nếu chưa phản hồi |
+| Request Type | Suggested Channel | Initial Expectation | If No Response Yet |
 | --- | --- | --- | --- |
-| **Câu hỏi thường, không chặn việc** | Ticket hoặc chat theo chủ đề | Xác nhận trong khoảng một ngày làm việc của người nhận | Ghi thêm bối cảnh, nhắc trong nhịp phối hợp tiếp theo |
-| **PR cần review để hoàn tất PBI** | PR + board | Reviewer nhìn nhận trong một ngày làm việc theo lịch đã thống nhất | Đưa blocker lên board, tìm reviewer dự phòng có năng lực |
-| **Quyết định có ảnh hưởng Sprint Goal** | Ticket + kênh nhóm | Trao đổi trong cửa sổ overlap gần nhất phù hợp | Developers/PO điều chỉnh kế hoạch và người tham gia |
-| **Sự cố sản phẩm nghiêm trọng** | Cảnh báo incident theo lịch trực | Theo chính sách trực và mức độ sự cố | Kích hoạt cấp tiếp theo trong runbook |
-| **Thông báo nghỉ/vắng** | Calendar/trạng thái công việc | Công bố trước khi vắng nếu có thể | Người phụ trách dự phòng tiếp nhận việc đã bàn giao |
+| **Routine question, non-blocking** | Ticket or topic chat | Acknowledge within roughly one working day of the recipient | Add more context, follow up at next coordination cadence |
+| **PR needing review to finish a PBI** | PR + board | Reviewer acknowledges within one working day per agreed schedule | Surface blocker on board, find a qualified backup reviewer |
+| **Decision affecting Sprint Goal** | Ticket + team channel | Discuss in the nearest suitable overlap window | Developers/PO adjust plan and participants |
+| **Severe production incident** | Incident alert per on-call roster | Per on-call policy and incident severity | Escalate to next tier in runbook |
+| **Leave / absence notice** | Calendar / work status | Announce ahead of absence when possible | Backup owner takes over handed-off work |
 
-“Phản hồi” có thể là **đã nhận, sẽ xử lý lúc nào hoặc cần ai hỗ trợ**, chưa chắc là giải quyết trọn vẹn trong cùng một ngày.
+A "response" can mean **received, when it will be handled, or who else is needed**—not necessarily full resolution on the same day.
 
-### 9.2. Tính theo giờ làm của người nhận
+### 9.2. Count by the Recipient's Working Hours
 
-Một tin gửi lúc 18:30 theo giờ người nhận không nên tự động được đánh giá chậm nếu tới 08:30 hôm sau chưa có phản hồi. Với lịch linh hoạt, hãy thống nhất **khung khả dụng công khai ở mức đủ dùng**, không bắt cá nhân giải trình mọi khoảng nghỉ.
+A message sent at 18:30 in the recipient's time zone should not automatically be judged late if there is no reply by 08:30 the next morning. For flexible schedules, agree on **a practical public availability window**, without forcing individuals to justify every personal break.
 
-Ví dụ:
+For example:
 
-> “Câu hỏi bình thường: xác nhận trong một ngày làm việc theo lịch khả dụng đã thông báo; không kỳ vọng trả lời ngoài giờ. Nếu thực sự khẩn, dùng quy trình incident thay vì gắn @all.”
+> "Normal questions: acknowledge within one working day based on posted availability; no expectation to reply after hours. If genuinely urgent, follow the incident process instead of using @all."
 
-### 9.3. Độ khẩn phải dựa trên tác động, không dựa vào cách viết
+### 9.3. Urgency Must Be Based on Impact, Not Formatting
 
-Tin nhắn có chữ **URGENT** không tự động thành sự cố. Hãy định nghĩa:
+A message containing **URGENT** does not automatically make an issue an incident. Define:
 
-- Có nguy cơ mất/lộ dữ liệu, mất dịch vụ hoặc ảnh hưởng nghiêm trọng tới người sử dụng?
-- Có deadline tuân thủ hoặc giao dịch thời gian thực?
-- Có cách giảm tác động an toàn tạm thời?
-- Ai có quyền khai báo mức độ và kích hoạt người trực?
-- Cần ghi lại quyết định và sự kiện ra sao?
+- Is there risk of data loss/exposure, service outage, or severe user impact?
+- Is there a compliance deadline or real-time transaction impact?
+- Is there a safe temporary mitigation?
+- Who has authority to declare severity and page the on-call responder?
+- How must decisions and events be logged?
 
-Không nên dùng @everyone liên tục cho mọi câu hỏi, vì nó làm mất ý nghĩa của thông báo thật sự khẩn.
+Avoid overusing @everyone for routine questions, as it dilutes the signal of genuinely urgent alerts.
 
-## 10. Mẫu thông điệp bất đồng bộ dễ xử lý
+## 10. Actionable Asynchronous Message Template
 
-Một tin nhắn hữu ích cần đủ dữ kiện để người ở múi giờ khác **không phải chờ một vòng hỏi lại**.
+A useful message provides enough facts so a teammate in another time zone **does not have to wait an extra round just to ask clarifying questions**.
 
-### 10.1. Mẫu chung
+### 10.1. General Template
 
 ```text
-[Chủ đề / PBI / liên kết]
-Bối cảnh: chúng ta đang làm gì, nhằm mục tiêu nào?
-Hiện trạng: điều gì đã được thử/kiểm tra, kết quả ra sao?
-Vấn đề hoặc quyết định cần: câu hỏi cụ thể là gì?
-Phương án đề xuất: A/B và đánh đổi nếu đã có.
-Tác động/thời hạn: hạng mục nào bị chặn; cần phản hồi khi nào?
-Người cần phản hồi: ai có thông tin/quyền quyết định?
-Nếu chưa có phản hồi: việc an toàn nào vẫn có thể tiếp tục?
+[Topic / PBI / Link]
+Context: what are we doing and toward what goal?
+Current state: what has been tried/checked, and what were the results?
+Issue or decision needed: what is the specific question?
+Proposed options: A/B and trade-offs if already identified.
+Impact / deadline: which item is blocked; when is a response needed?
+Who needs to respond: who has the information or decision authority?
+If no response yet: what safe work can still continue?
 ```
 
-Không nhất thiết mọi tin ngắn cần đủ tám dòng. **Mức thông tin nên tương xứng với chi phí của việc hiểu sai**.
+Not every short message needs all eight lines. **Information depth should match the cost of misunderstanding.**
 
-### 10.2. Tin nhắn mơ hồ và phiên bản tốt hơn
+### 10.2. Vague Message vs. Actionable Version
 
-**Mơ hồ:**
+**Vague:**
 
-> “API có vấn đề. Ai đó xem giúp mình ngay nhé.”
+> "API has an issue. Someone look at this right away please."
 
-**Có thể xử lý:**
+**Actionable:**
 
-> “PBI LP-42 – ‘Tiếp tục bài học’: integration test tài khoản B đọc tiến độ A đang thất bại tại endpoint `GET /learning-progress/{id}`. Tôi đã kiểm tra unit test của policy (đạt) và tái hiện lỗi trong môi trường thử, không dùng dữ liệu người dùng thật. Tôi đề xuất kiểm tra nơi lấy learnerId từ phiên đăng nhập; cần người hiểu authentication pairing trong khung giao nhau ngày mai. PR và kết quả test ở liên kết trong ticket. Hiện hạng mục bị chặn và tôi sẽ bổ sung kịch bản A/B.”
+> "PBI LP-42 – 'Resume lesson': integration test where account B reads account A's progress is failing at endpoint `GET /learning-progress/{id}`. I checked the policy unit tests (passing) and reproduced the bug in staging without using real user data. I suspect `learnerId` is being read from the request instead of the session; I need someone familiar with authentication to pair during tomorrow's overlap window. PR and test results are linked in the ticket. This item is currently blocked and I will add test cases A/B in the meantime."
 
-Tin thứ hai giúp người nhận **hiểu nhu cầu, mức rủi ro và bước tiếp theo** ngay cả khi trả lời sau nhiều giờ.
+The second message helps the recipient **understand the need, risk level, and next step** even when replying hours later.
 
-### 10.3. Phân biệt “FYI” và “Action required”
+### 10.3. Distinguish "FYI" from "Action Required"
 
-Một quy tắc nhỏ có ích:
+A small, helpful convention:
 
-- **FYI:** để biết, không cần phản hồi trừ khi phát hiện rủi ro.
-- **Input requested:** cần góp ý trước mốc phù hợp.
-- **Decision requested:** cần người có thẩm quyền chọn phương án.
-- **Blocked:** không thể tiếp tục phần việc theo cách an toàn.
-- **Incident:** đi theo kênh trực sự cố, không phải ticket thông thường.
+- **FYI:** informational only; no response needed unless you spot a risk.
+- **Input requested:** feedback needed before an appropriate milestone.
+- **Decision requested:** authorized person needed to choose an option.
+- **Blocked:** cannot safely proceed with this piece of work.
+- **Incident:** goes through the on-call incident channel, not a normal ticket.
 
-Không dựa vào emoji hay màu chữ để truyền đạt **thông tin bắt buộc** mà người dùng công cụ trợ năng có thể bỏ lỡ.
+Do not rely solely on emojis or text color to convey **mandatory information** that assistive-technology users might miss.
 
-## 11. Tài liệu và quyết định: một nguồn sự thật dễ tìm
+## 11. Documentation and Decisions: One Easy-to-Find Source of Truth
 
-### 11.1. Vì sao quyết định bằng lời nói dễ mất?
+### 11.1. Why Verbal Decisions Get Lost
 
-Giả sử trong một cuộc gọi, ba người quyết định **kiểm tra quyền khóa học tại backend thay vì frontend**. Hai người không tham gia vẫn đang sửa API theo giả định cũ. Nếu không có kết luận bằng văn bản, cùng một nhóm có thể tạo hai thiết kế mâu thuẫn.
+Suppose during a call three people decide **to enforce course access checks in the backend rather than the frontend**. Two absent members continue updating the API under the old assumption. Without a written conclusion, the same team can build two conflicting designs.
 
-Một nguồn ghi quyết định nên có:
+A decision record source should contain:
 
-- Vấn đề và bối cảnh.
-- Những phương án đã cân nhắc.
-- Phương án chọn và lý do.
-- Tác động, rủi ro, giả định.
-- Người/nhóm chịu trách nhiệm quyết định.
-- Ngày có hiệu lực và điều kiện cần xem lại.
-- Liên kết đến PBI/PR hoặc tài liệu liên quan.
+- Problem and context.
+- Options considered.
+- Chosen option and rationale.
+- Impact, risks, and assumptions.
+- Person or group accountable for the decision.
+- Effective date and conditions for review.
+- Links to related PBIs/PRs or documentation.
 
-### 11.2. Mẫu Decision Record ngắn
+### 11.2. Short Decision Record Template
 
 ```text
 Decision ID: DR-07
-Chủ đề: Nguồn danh tính cho API tiến độ học
-Bối cảnh: client có thể gửi learnerId không đáng tin
-Lựa chọn: lấy danh tính từ cơ chế xác thực phía server;
-             chính sách phân quyền dùng cùng learnerId đã xác thực
-Lý do: tránh truy cập tiến độ tài khoản khác và giảm khác biệt endpoint
-Ảnh hưởng: cập nhật API, test tài khoản A/B, kiểm tra dữ liệu cũ
-Người tham gia: Developers, chuyên gia bảo mật khi cần, PO về hành vi
-Quyết định bởi: người/nhóm được phân quyền thiết kế theo chính sách
-Ngày áp dụng: ngày ghi trong tài liệu
-Xem lại: khi thay đổi cơ chế xác thực hoặc hợp đồng API
-Liên kết: PBI, PR, test và hướng dẫn bảo mật liên quan
+Topic: Identity source for the learning progress API
+Context: client may send untrusted learnerId
+Choice: extract identity from server-side authentication mechanism;
+        authorization policy uses the same authenticated learnerId
+Rationale: prevent cross-account progress access and reduce endpoint divergence
+Impact: API update, account A/B tests, legacy data check
+Participants: Developers, security specialist as needed, PO on behavior
+Decided by: person/group delegated design authority per policy
+Effective date: date recorded in document
+Review when: authentication mechanism or API contract changes
+Links: related PBI, PR, tests, and security guidelines
 ```
 
-Mẫu là ví dụ, không phải định dạng bắt buộc. Một thay đổi tên biến nhỏ thường không cần ADR; quyết định ảnh hưởng nhiều module hoặc khó đảo ngược có thể đáng ghi kỹ hơn.
+This template is an example, not a mandatory format. A minor variable rename rarely needs an ADR; decisions affecting multiple modules or hard to reverse are worth documenting thoroughly.
 
-### 11.3. Họp xong phải để người vắng mặt vẫn làm tiếp
+### 11.3. After a Meeting, Absent Members Must Still Be Able to Proceed
 
-Sau một cuộc họp có quyết định:
+After a meeting that yields decisions:
 
-1. Ghi **kết luận và người chịu trách nhiệm bước tiếp theo**.
-2. Ghi điều gì còn chưa rõ.
-3. Liên kết vào ticket/board.
-4. Thông báo đúng đối tượng, không gửi cả tổ chức nếu không cần.
-5. Cho phép người vắng mặt nêu tác động mới theo khoảng phản hồi đã thỏa thuận.
+1. Record the **conclusion and owner of next steps**.
+2. Record what remains unclear.
+3. Link it to the ticket/board.
+4. Notify the right audience, avoiding broadcasting to the whole organization unnecessarily.
+5. Allow absent members to raise new impacts within an agreed response window.
 
-**Bản ghi cuộc họp không thay thế quyết định dễ đọc**. Video dài 60 phút không phải hình thức tìm kiếm hiệu quả và có thể gây rủi ro riêng tư; cần chính sách ghi hình và đồng ý phù hợp.
+**A meeting recording does not replace a readable decision.** A 60-minute video is inefficient to search and can pose privacy risks; appropriate recording and consent policies are required.
 
-## 12. Sự kiện Scrum trong nhóm từ xa
+## 12. Scrum Events in a Remote Team
 
-### 12.1. Nhịp Scrum giữ mục tiêu, không biến thành báo cáo trạng thái
+### 12.1. Keep the Purpose of Scrum Events, Not Turn Them into Status Reports
 
-Nếu nhóm dùng Scrum:
+If the team uses Scrum:
 
-- **Sprint Planning** làm rõ vì sao Sprint có giá trị, PBI nào có thể hoàn tất và cách thực hiện.
-- **Daily Scrum** là sự kiện 15 phút của Developers vào mỗi ngày làm việc của Sprint để kiểm tra tiến độ hướng Sprint Goal và thích ứng Sprint Backlog.
-- **Sprint Review** kiểm tra kết quả cùng stakeholder và điều chỉnh hướng sản phẩm.
-- **Sprint Retrospective** xem cách tăng chất lượng và hiệu quả.
-- **Refinement** là hoạt động liên tục làm rõ Product Backlog, không phải một sự kiện chính thức được timebox riêng trong Scrum Guide.
+- **Sprint Planning** clarifies why the Sprint is valuable, which PBIs can be completed, and how to get the work done.
+- **Daily Scrum** is a 15-minute event for Developers on every working day of the Sprint to inspect progress toward the Sprint Goal and adapt the Sprint Backlog.
+- **Sprint Review** inspects the outcome with stakeholders and adapts product direction.
+- **Sprint Retrospective** examines ways to increase quality and effectiveness.
+- **Refinement** is an ongoing activity to clarify the Product Backlog, not a separate timeboxed official event in the Scrum Guide.
 
-Không cần cố đưa mọi chi tiết vào cùng một cuộc họp chỉ vì mọi người có ít giờ giao nhau.
+Do not cram every detail into one call just because overlap hours are limited.
 
-### 12.2. Daily Scrum khi các múi giờ ít giao nhau
+### 12.2. Daily Scrum When Time Zones Barely Overlap
 
-Các khả năng hỗ trợ:
+Supporting practices:
 
-- Chọn thời điểm tương tác trực tiếp ngắn trong overlap hợp lý.
-- Cho Developers cập nhật board trước để sự kiện tập trung vào **kế hoạch và trở ngại**.
-- Thảo luận sâu sau Daily Scrum chỉ với người liên quan.
-- Ghi kết quả điều chỉnh có ý nghĩa vào Sprint Backlog.
+- Pick a brief synchronous slot within a reasonable overlap window.
+- Have Developers update the board beforehand so the event focuses on **the plan and impediments**.
+- Hold deep technical discussions after the Daily Scrum with only the relevant people.
+- Record meaningful plan adjustments in the Sprint Backlog.
 
-**Một chuỗi tin nhắn “hôm qua làm gì, hôm nay làm gì” không tự động đáp ứng mục đích của Daily Scrum** nếu Developers không cùng kiểm tra tiến độ và thích ứng kế hoạch. Nhóm dùng Scrum cần bảo vệ mục đích và yêu cầu của sự kiện, đồng thời chọn cách tổ chức phù hợp.
+**A thread of "what I did yesterday, what I'll do today" messages does not automatically fulfill the purpose of Daily Scrum** if Developers are not jointly inspecting progress and adapting their plan. Teams using Scrum must protect the purpose and requirements of the event while choosing a suitable format.
 
-Nếu nhóm ở múi giờ gần như không có giao nhau, đó là **trở ngại tổ chức thật sự**, cần trao đổi lại cấu trúc Scrum Team, lịch làm việc hoặc cách phối hợp; đừng chỉ gọi bất kỳ bản tin async nào là “đã có Daily Scrum”.
+If a team's time zones have virtually no overlap, that is a **real organizational impediment** requiring a conversation about Scrum Team structure, working schedules, or coordination model—do not simply label any async update feed "Daily Scrum."
 
-### 12.3. Sprint Planning không bắt đầu từ cuộc gọi trắng
+### 12.3. Sprint Planning Does Not Start from a Blank Call
 
-Trước cuộc họp:
+Before the meeting:
 
-- PO chuẩn bị thứ tự Product Backlog và mục tiêu cần trao đổi.
-- Developers xem thông tin, rủi ro, phụ thuộc và năng lực dự kiến.
-- Những câu hỏi có thể giải đáp trước được viết vào PBI.
-- Người khó tham gia một phần được tạo cơ hội gửi bối cảnh.
+- The PO prepares Product Backlog ordering and goals to discuss.
+- Developers review context, risks, dependencies, and expected capacity.
+- Questions answerable beforehand are written on the PBI.
+- People unable to join part of the session have a way to submit context ahead of time.
 
-Trong cuộc họp, tập trung quyết định **Sprint Goal, những việc có thể làm và cách khởi động**. Sau cuộc họp, Sprint Backlog rõ cho người không ở cùng địa điểm.
+During the meeting, focus on deciding the **Sprint Goal, feasible work, and how to start**. Afterward, the Sprint Backlog is clear to members in other locations.
 
-### 12.4. Sprint Review cần phản hồi hai chiều
+### 12.4. Sprint Review Needs Two-Way Feedback
 
-Một buổi demo qua video chưa đủ nếu nhóm chỉ trình chiếu rồi kết thúc. Hãy:
+A video demo is insufficient if the team merely presents slides and ends the call. Instead:
 
-- Chia sẻ Increment sử dụng được theo điều kiện phù hợp.
-- Nhờ stakeholder nêu tình huống sử dụng, tác động kinh doanh và thay đổi ngoài nhóm.
-- Cho người vắng mặt gửi phản hồi theo kênh đã thống nhất.
-- Ghi câu hỏi và lựa chọn mới vào Product Backlog.
+- Share a usable Increment under appropriate conditions.
+- Ask stakeholders to share usage scenarios, business impact, and external changes.
+- Let absent stakeholders submit feedback through an agreed channel.
+- Record new questions and options in the Product Backlog.
 
-**Sprint Review không phải cổng duyệt release**, cũng không phải cuộc thi trình bày công việc của từng người.
+**Sprint Review is not a release approval gate**, nor is it a showcase for individuals to present their personal work.
 
-### 12.5. Retrospective tạo không gian cải tiến thật
+### 12.5. Retrospective Creates Real Space for Improvement
 
-Nhóm từ xa cần tạo điều kiện để người ít nói hoặc không ở múi giờ ưu thế có thể góp ý:
+Remote teams need mechanisms so quieter members or those outside the dominant time zone can speak up:
 
-1. Cho viết ý kiến cá nhân trước buổi họp.
-2. Nhóm chủ đề mà không gán lỗi cho cá nhân.
-3. Thảo luận tác động và điều có thể đổi.
-4. Chọn tối đa một vài thử nghiệm khả thi.
-5. Đặt người theo dõi và mốc xem lại.
-6. Công bố kết quả ở nơi dễ tìm.
+1. Allow writing individual input before the meeting.
+2. Group themes without blaming individuals.
+3. Discuss impacts and what can be changed.
+4. Pick at most a few feasible experiments.
+5. Assign a steward and a review milestone.
+6. Publish outcomes somewhere easy to find.
 
-Khi chủ đề nhạy cảm, không nên mặc định mọi phản hồi phải đưa lên bảng công khai nguyên văn; cần tôn trọng chính sách và sự an toàn của người tham gia.
+For sensitive topics, do not default to putting every piece of feedback verbatim on a public board; respect policies and participant safety.
 
-## 13. Board, WIP và việc hiển thị blocker
+## 13. Boards, WIP, and Making Blockers Visible
 
-### 13.1. Board là nơi xem việc, không phải màn hình giám sát người
+### 13.1. The Board Is for Viewing Work, Not Monitoring People
 
-Một workflow ví dụ:
+An example workflow:
 
 ```text
 Product Backlog -> Ready -> In Progress -> Review -> Verification -> Done
-                               ____________ WIP ___________/
+                              ____________ WIP ___________/
 ```
 
-Team agreement có thể liên kết tới **Definition of Workflow (Kanban)** và làm rõ:
+The team agreement can link to the **Definition of Workflow (Kanban)** and clarify:
 
-- Start và Finish ở đâu?
-- Khi nào một PBI chuyển trạng thái?
-- Blocked được đánh dấu thế nào?
-- WIP limit áp dụng cho cột hoặc toàn hệ thống nào?
-- Trạng thái Done có thật sự gắn với DoD không?
-- Ai điều phối khi WIP cao hoặc một item đã già?
-- Cách tiếp nhận việc khẩn có ngoại lệ gì?
+- Where do Start and Finish sit?
+- When does a PBI transition states?
+- How is Blocked marked?
+- Which columns or whole system do WIP limits apply to?
+- Does the Done state truly tie to DoD?
+- Who coordinates when WIP is high or an item ages?
+- What exceptions apply for urgent intake?
 
-Board không cần có cột “người đang online” hoặc phần đếm số giờ gõ phím.
+The board does not need an "online users" column or keystroke-hour counters.
 
-### 13.2. Blocker không được biến mất khi người phụ trách nghỉ
+### 13.2. Blockers Must Not Disappear When the Owner Is Off
 
-Một quy tắc minh họa:
+An illustrative rule:
 
-> “Khi một PBI bị chặn hơn một khoảng đáng chú ý của ngày làm việc, người đang xử lý ghi blocker, tác động và hỗ trợ cần thiết lên board; khi đi nghỉ hoặc chuyển ca, ghi bước tiếp theo và người có thể tiếp nhận.”
+> "When a PBI is blocked for a noticeable portion of a working day, the person handling it records the blocker, impact, and needed support on the board; when going on leave or ending a shift, record the next step and who can pick it up."
 
-Ngưỡng cụ thể do nhóm chọn theo loại dịch vụ. Điểm chính là **thông tin đủ để công việc tiếp tục**, không phải ghi log từng phút.
+Specific thresholds are chosen by the team based on service type. The key is **enough information for work to continue**, not minute-by-minute logging.
 
-### 13.3. Khi WIP tăng, ưu tiên hoàn tất
+### 13.3. When WIP Rises, Prioritize Finishing
 
-Nhóm phân tán dễ mở thêm việc mới để “không ngồi chờ”. Nhưng điều đó có thể làm review, QA và tích hợp bị nghẽn.
+Distributed teams easily start new items "so nobody sits waiting." Yet doing so can congest review, QA, and integration.
 
-Khi bảng cho thấy nhiều item đang chờ:
+When the board shows many items waiting:
 
-- Kiểm tra item già nhất và quan hệ với Sprint Goal.
-- Hỏi ai có thể pairing/test/review để đưa item tới Done.
-- Dừng kéo việc mới khi chính sách WIP yêu cầu.
-- Chọn lát cắt nhỏ và tích hợp sớm.
-- Thông báo điều chỉnh dự báo cho người liên quan.
+- Check the oldest item and its relation to the Sprint Goal.
+- Ask who can pair, test, or review to move the item to Done.
+- Stop pulling new work when WIP policy requires it.
+- Choose smaller slices and integrate early.
+- Communicate forecast adjustments to stakeholders.
 
-**WIP limit là cơ chế cộng tác trên toàn hệ thống**, không phải chỉ tiêu kiểm soát một cá nhân.
+**WIP limits are a system-wide collaboration mechanism**, not an individual control target.
 
-## 14. Review mã, pairing và chất lượng trong nhóm phân tán
+## 14. Code Review, Pairing, and Quality in Distributed Teams
 
-### 14.1. Collective code ownership cần dấu vết hiểu được
+### 14.1. Collective Code Ownership Needs Understandable Trails
 
-Trong XP, **collective code ownership** cho phép Developers cải thiện phần mã cần thiết theo chuẩn của đội, giảm phụ thuộc tác giả gốc. Khi ở xa nhau, điều đó cần:
+In XP, **collective code ownership** enables Developers to improve needed code according to team standards, reducing dependence on the original author. Across distance, that requires:
 
-- Quy ước mã thống nhất.
-- Bộ test đủ tin cậy.
-- CI chạy trên thay đổi liên quan.
-- PR mô tả ý định và rủi ro.
-- Người biết module có thể pairing hoặc hỗ trợ review.
-- Quyền truy cập và phê duyệt phù hợp đối với phần nhạy cảm.
+- Consistent coding conventions.
+- A reliable test suite.
+- CI running on relevant changes.
+- PRs describing intent and risks.
+- Module-familiar peers available to pair or assist with reviews.
+- Appropriate access permissions and approvals for sensitive areas.
 
-**Ai cũng có thể góp phần sửa mã không đồng nghĩa ai cũng được bỏ kiểm tra chất lượng hoặc quyền bảo mật.**
+**Anyone being able to contribute code fixes does not mean anyone can bypass quality checks or security permissions.**
 
-### 14.2. Mẫu pull request dễ review bất đồng bộ
+### 14.2. Async-Friendly Pull Request Template
 
 ```text
-Mục tiêu / PBI: người học mở đúng bài đang dở
-Thay đổi chính: sửa chính sách chọn tiến độ theo tài khoản
-Điều không thay đổi: không mở rộng sang đồng bộ nhiều thiết bị
-Rủi ro: quyền truy cập A/B, dữ liệu tiến độ cũ, API client
-Kiểm chứng: unit tests, API integration tests, CI
-Cách thử: liên kết test / môi trường phù hợp
-Người cần review: backend hiểu authentication, người kiểm thử API
-Quyết định cần: có giữ tương thích trường cũ không?
-Khi cần hỗ trợ: liên kết ticket và khung overlap đề xuất
+Goal / PBI: learner opens the exact in-progress lesson
+Key changes: update policy selecting progress by account
+Out of scope: no expansion to multi-device sync
+Risks: A/B access permissions, legacy progress data, client API
+Verification: unit tests, API integration tests, CI
+How to test: test link / suitable environment
+Reviewers needed: backend familiar with authentication, API tester
+Decision needed: keep backward compatibility for legacy field?
+If help is needed: ticket link and proposed overlap window
 ```
 
-Nhờ đó reviewer ở múi giờ khác có thể đánh giá **không cần mở cuộc gọi chỉ để hỏi nội dung PR**.
+That way a reviewer in another time zone can evaluate the PR **without opening a call just to ask what the PR is about**.
 
-### 14.3. Pair programming từ xa
+### 14.3. Remote Pair Programming
 
-Pairing có thể thực hiện qua chia sẻ màn hình hoặc công cụ lập trình cộng tác, nhưng cần chú ý:
+Pairing can happen via screen sharing or collaborative coding tools, with care for:
 
-- Chọn bài toán cụ thể, thời lượng phù hợp.
-- Nêu mục tiêu và cách nhận biết kết quả.
-- Đổi vai driver/navigator khi hữu ích.
-- Dùng cùng test/CI để kiểm chứng.
-- Ghi phần quyết định quan trọng sau phiên.
-- Tránh chia sẻ màn hình có secret hoặc dữ liệu cá nhân không cần thiết.
+- Picking a concrete problem and appropriate duration.
+- Stating the goal and how to recognize completion.
+- Swapping driver/navigator roles when helpful.
+- Using the same tests/CI to verify.
+- Recording key decisions after the session.
+- Avoiding sharing screens that expose secrets or unnecessary personal data.
 
-Một phiên pairing tốt không phải **người giỏi nói, người mới chỉ nhìn**. Cả hai cần có cơ hội đặt câu hỏi, giải thích và hình thành kiến thức có thể sử dụng sau đó.
+A good pairing session is not **the senior drives and talks while the newcomer only watches**. Both should have room to ask questions, explain, and build reusable knowledge.
 
-### 14.4. Không biến review thành hàng chờ của một chuyên gia
+### 14.4. Do Not Turn Review into a Single Expert's Queue
 
-Nếu mọi PR đều cần một người duyệt dù rủi ro thấp, người ấy trở thành điểm nghẽn khi đi nghỉ. Đội có thể:
+If every PR requires one specific person's approval regardless of low risk, that person becomes a bottleneck whenever they take leave. The team can:
 
-- Phân loại review theo rủi ro.
-- Tạo reviewer dự phòng có đủ năng lực.
-- Dùng pair review cho khu vực khó.
-- Tự động hóa formatter/lint để con người tập trung vào hành vi.
-- Ghi quyết định kỹ thuật chung để giảm phụ thuộc.
-- Giữ phê duyệt chuyên môn bắt buộc cho dữ liệu, thanh toán, an toàn.
+- Classify reviews by risk.
+- Cultivate qualified backup reviewers.
+- Use pair reviews for complex areas.
+- Automate formatters/linters so humans focus on behavior.
+- Document shared technical decisions to reduce dependency.
+- Keep mandatory specialist approvals for data, payments, and safety.
 
-**Thời gian review nên được quan sát cùng chất lượng**, không dùng tốc độ merge làm lý do bỏ kiểm tra cần thiết.
+**Review time should be observed alongside quality**, never using merge speed as an excuse to skip necessary checks.
 
-## 15. Bàn giao xuyên múi giờ: đưa ngữ cảnh đi trước người
+## 15. Cross-Time-Zone Handoffs: Send Context Ahead of People
 
-### 15.1. Khi nào cần bàn giao?
+### 15.1. When Is a Handoff Needed?
 
-Bàn giao (*handoff*) đặc biệt quan trọng khi:
+*Handoffs* are especially important when:
 
-- Một người kết thúc giờ làm trước khi người ở múi giờ khác bắt đầu.
-- Một sự cố cần tiếp tục theo lịch trực.
-- Một PBI có nhiều chuyên môn tham gia.
-- Reviewer phát hiện vấn đề mà người sửa chưa thể phản hồi ngay.
-- Thành viên nghỉ phép hoặc đổi nhiệm vụ.
+- One person ends their workday before someone in another time zone starts.
+- An incident needs continuation across an on-call rotation.
+- Multiple specialties collaborate on one PBI.
+- A reviewer spots an issue the author cannot immediately address.
+- A member goes on leave or switches tasks.
 
-Bàn giao không có nghĩa **luôn phải chia việc nối tiếp theo múi giờ**. Quá nhiều handoff có thể tăng chờ và mất ngữ cảnh. Với công việc đòi thiết kế chung sâu, pairing trực tiếp có thể tốt hơn.
+Handoffs do not mean **work must always be passed sequentially across time zones**. Too many handoffs increase wait times and lose context. For work requiring deep shared design, direct pairing may be better.
 
-### 15.2. Mẫu bàn giao sáu thông tin
+### 15.2. Six-Item Handoff Template
 
 ```text
-Hạng mục và mục tiêu: LP-42 – kiểm tra đúng quyền truy cập tiến độ
-Trạng thái hiện tại: PR đã mở, test A/B còn đỏ
-Điều đã kiểm tra: policy unit test xanh; API integration test lỗi
-Giả thuyết / rủi ro: learnerId đang lấy từ request thay vì session
-Bước an toàn kế tiếp: kiểm tra authentication gateway và bổ sung test
-Cần hỗ trợ / người liên quan: backend reviewer, bảo mật nếu thay hợp đồng
-Liên kết: ticket, PR, kết quả CI, decision record
+Item and goal: LP-42 – enforce correct progress access permissions
+Current status: PR open, A/B tests still red
+What was checked: policy unit tests green; API integration test failing
+Hypothesis / risk: learnerId is taken from request instead of session
+Next safe step: inspect authentication gateway and add tests
+Support needed / stakeholders: backend reviewer, security if contract changes
+Links: ticket, PR, CI results, decision record
 ```
 
-Không ghi token, thông tin đăng nhập hoặc dữ liệu học viên thật vào mẫu bàn giao.
+Never put tokens, credentials, or real learner data in handoff notes.
 
-### 15.3. Tránh hứa “follow-the-sun” khi điều kiện chưa đủ
+### 15.3. Avoid Promising "Follow-the-Sun" Before Conditions Are Met
 
-*Follow-the-sun* có thể tạo tiến triển qua nhiều múi giờ nếu công việc **được chia đủ rõ, kiểm chứng được và ít phụ thuộc trao đổi trực tiếp**. Nhưng nếu mỗi nhóm phải mất hai giờ hiểu lại và sửa sai bàn giao, hệ thống chỉ đang tăng số lần chuyển giao.
+*Follow-the-sun* can sustain progress across time zones if work is **clearly partitioned, verifiable, and low on live-discussion dependencies**. But if each group spends two hours re-learning context and fixing handoff mistakes, the system is merely adding transfer overhead.
 
-Trước khi chọn mô hình này, hãy hỏi:
+Before adopting this model, ask:
 
-- Có test và tài liệu đủ tốt không?
-- Đường đi tiếp theo đã rõ chưa?
-- Quyền truy cập được cấp đúng chưa?
-- Có người nhận chính thức không?
-- Lỗi bất ngờ được leo thang thế nào?
-- Có làm ai phải trực ngoài giờ thường xuyên không?
+- Are tests and documentation strong enough?
+- Is the next path clear?
+- Are access permissions properly provisioned?
+- Is there an explicit receiving owner?
+- How are unexpected failures escalated?
+- Does it force anyone to work after hours regularly?
 
-## 16. Quyết định và quyền tự quản: ai cần tham gia?
+## 16. Decisions and Self-Management: Who Needs to Be Involved?
 
-### 16.1. Đội tự quản không đồng nghĩa mọi việc phải được mọi người phê duyệt
+### 16.1. A Self-Managing Team Does Not Mean Everyone Approves Everything
 
-Trong Scrum, **Scrum Team tự quản**: họ quyết định trong nội bộ ai làm gì, khi nào và như thế nào để tạo giá trị trong giới hạn Scrum. **Product Owner** chịu trách nhiệm về thứ tự Product Backlog và tối đa hóa giá trị sản phẩm; **Developers** chịu trách nhiệm xây Increment đáp ứng DoD; **Scrum Master** chịu trách nhiệm hiệu quả Scrum và hỗ trợ nhóm.
+In Scrum, **Scrum Teams are self-managing**: they decide internally who does what, when, and how to create value within Scrum boundaries. The **Product Owner** is accountable for ordering the Product Backlog and maximizing product value; **Developers** are accountable for creating an Increment that meets DoD; the **Scrum Master** is accountable for Scrum effectiveness and supporting the team.
 
-Working agreement nên giúp người khác biết:
+A working agreement should help people know:
 
-- Quyết định ưu tiên Product Backlog đưa tới ai.
-- Quyết định thực hiện kỹ thuật và chia công việc thuộc ai.
-- Khi nào cần chuyên gia bảo mật, dữ liệu hoặc vận hành tham gia.
-- Ai có quyền phát hành hoặc xử lý production theo chính sách.
-- Ai chỉ cần được thông báo sau quyết định.
+- Who receives Product Backlog prioritization decisions.
+- Who owns technical implementation and task breakdown decisions.
+- When security, data, or operations specialists must be involved.
+- Who is authorized to release or act on production per policy.
+- Who only needs to be informed after a decision.
 
-**Không nên biến mọi việc thành cuộc bỏ phiếu toàn nhóm**, đặc biệt khi việc cần phản hồi trong lúc múi giờ không giao nhau.
+**Do not turn everything into a team-wide vote**, especially when feedback is needed while time zones do not overlap.
 
-### 16.2. Ghi rõ thời hạn góp ý khi cần
+### 16.2. State Feedback Deadlines Clearly When Needed
 
-Một mẫu quyết định bất đồng bộ:
+An asynchronous decision example:
 
-> “Đề xuất đổi tên trường `lastLessonId` thành `resumeLessonId` trong API v2. Có mô tả tác động tới client và phương án tương thích trong ticket. Những người dùng API vui lòng góp ý trước 09:00 UTC thứ Năm. Nếu có rủi ro chưa được giải quyết, chúng ta họp 20 phút; người được phân quyền quyết định sẽ công bố lựa chọn cuối.”
+> "Proposal to rename field `lastLessonId` to `resumeLessonId` in API v2. Client impact and compatibility plan are described in the ticket. API consumers please comment before 09:00 UTC Thursday. If unresolved risks remain, we will hold a 20-minute call; the delegated decision owner will publish the final choice."
 
-**Hết thời hạn góp ý không đương nhiên đồng nghĩa mọi người đã đồng ý**, nhất là với người nghỉ hoặc quyết định có quy tắc phê duyệt bắt buộc. Phải theo cơ chế quyền quyết định đã thống nhất.
+**An expired feedback window does not automatically mean everyone agreed**, especially for people on leave or decisions with mandatory approval rules. Follow the agreed decision-authority mechanism.
 
-### 16.3. Quyết định có thể đảo ngược và khó đảo ngược
+### 16.3. Reversible vs. Hard-to-Reverse Decisions
 
-Không cần cùng một mức nghi thức cho:
+You do not need the same level of ceremony for:
 
-- Đổi tên biến trong một module có test.
-- Đổi hợp đồng API công khai.
-- Migration dữ liệu người dùng.
-- Chuyển phương án xác thực.
-- Thay đổi chính sách lưu dữ liệu.
+- Renaming a variable inside a tested module.
+- Changing a public API contract.
+- Migrating user data.
+- Switching authentication mechanisms.
+- Changing data retention policies.
 
-Càng khó đảo ngược hoặc có rủi ro lớn, càng cần **bằng chứng, review và ghi lại đánh đổi**. Async-first không được dùng để bỏ qua các kiểm soát chính đáng.
+The harder to reverse or higher the risk, the more **evidence, review, and recorded trade-offs** are needed. Async-first must never be used to bypass legitimate controls.
 
-## 17. An toàn tâm lý và xử lý bất đồng khi không cùng phòng
+## 17. Psychological Safety and Handling Disagreements Across Rooms
 
-### 17.1. Văn bản dễ bị hiểu sai giọng điệu
+### 17.1. Text Easily Misrepresents Tone
 
-Một câu ngắn như “Thiết kế này sai” có thể được hiểu là đánh giá con người thay vì phản biện cách làm. Khi giao tiếp qua văn bản:
+A terse remark like "This design is wrong" can be read as judging the person rather than critiquing the approach. When communicating in writing:
 
-- Nêu **quan sát cụ thể**.
-- Giải thích tác động, rủi ro hoặc test đã chứng minh.
-- Hỏi về giả định mà mình chưa hiểu.
-- Đề xuất cách kiểm chứng.
-- Dùng kênh riêng khi phản hồi cá nhân nhạy cảm.
-- Tránh suy luận động cơ từ việc trả lời chậm.
+- State **concrete observations**.
+- Explain impacts, risks, or tests demonstrating the issue.
+- Ask about assumptions you may not understand.
+- Propose a way to verify.
+- Use private channels for sensitive personal feedback.
+- Avoid inferring motives from slow replies.
 
-Ví dụ:
+Examples:
 
-| Phản hồi khó cộng tác | Phiên bản hữu ích hơn |
+| Hard-to-Collaborate Feedback | More Helpful Version |
 | --- | --- |
-| “Bạn không hiểu code này.” | “Đường API hiện chưa kiểm tra tài khoản A/B; chúng ta thêm test tích hợp trước khi merge nhé?” |
-| “Sao giờ này mới trả lời?” | “Vấn đề đang chặn PBI. Chúng ta có thể thống nhất người dự phòng hoặc khung phản hồi phù hợp múi giờ không?” |
-| “Viết tài liệu thế này vô dụng.” | “Decision record còn thiếu lý do bỏ phương án B; bổ sung để người ở ca sau hiểu được không?” |
-| “Ai cũng phải bật camera.” | “Cuộc trao đổi này cần tương tác. Ta có thể dùng lời nói, chat hoặc bảng chung, tôn trọng khả năng kết nối của mọi người.” |
+| "You don't understand this code." | "The API path doesn't check account A/B yet; shall we add an integration test before merging?" |
+| "Why are you only replying now?" | "This is blocking the PBI. Can we agree on a backup reviewer or time-zone-appropriate response window?" |
+| "Writing docs like this is useless." | "The decision record is missing why option B was rejected; can we add that so the next shift understands?" |
+| "Everyone must turn on their camera." | "This session needs active interaction. We can use voice, chat, or the shared board, respecting everyone's connection constraints." |
 
-### 17.2. Đặt quy tắc khi căng thẳng
+### 17.2. Set Rules for Tense Moments
 
-Một thỏa thuận có thể nêu:
+An agreement can state:
 
-1. Tránh chỉ trích cá nhân trong kênh công khai.
-2. Chuyển sang trao đổi trực tiếp có điều phối khi văn bản tạo hiểu lầm kéo dài.
-3. Tóm tắt các điểm **đã đồng ý** và **còn bất đồng**.
-4. Dùng bằng chứng/tiêu chí ra quyết định thay vì cấp bậc cá nhân khi phù hợp.
-5. Nếu liên quan hành vi không an toàn, quấy rối hoặc phân biệt đối xử, dùng **quy trình bảo vệ và báo cáo của tổ chức** thay vì ép mọi người tự hòa giải.
+1. Avoid personal attacks in public channels.
+2. Switch to facilitated direct conversation when text creates persistent misunderstanding.
+3. Summarize points **agreed upon** and **still in disagreement**.
+4. Use evidence and decision criteria rather than individual seniority when appropriate.
+5. If unsafe behavior, harassment, or discrimination is involved, use **organizational protection and reporting processes** instead of forcing people to mediate informally.
 
-**An toàn tâm lý không nghĩa không phản biện hoặc không có trách nhiệm giải trình.** Nó giúp người trong nhóm nói thật về rủi ro và sai sót đủ sớm.
+**Psychological safety does not mean no critique or no accountability.** It helps team members speak honestly about risks and mistakes early enough.
 
-### 17.3. Không ép mọi người công khai hoàn cảnh riêng
+### 17.3. Never Force People to Disclose Private Circumstances
 
-Một thành viên có thể từ chối camera vì băng thông, môi trường riêng tư, lý do cá nhân hoặc khả năng tiếp cận. Thỏa thuận nên tập trung vào **khả năng tham gia và đầu ra của cuộc trao đổi**, không coi việc không bật camera là thiếu cam kết.
+A member may decline video due to bandwidth, home privacy, personal reasons, or accessibility. The agreement should focus on **participation capability and session outcomes**, never treating camera-off as lack of commitment.
 
-## 18. Tính hòa nhập, khả năng tiếp cận và bảo mật
+## 18. Inclusion, Accessibility, and Security
 
-### 18.1. Hòa nhập người có điều kiện làm việc khác nhau
+### 18.1. Include People with Different Working Conditions
 
-Cân nhắc:
+Consider:
 
-- Khả năng đọc và trả lời theo nhiều múi giờ.
-- Chất lượng kết nối không đồng đều.
-- Người dùng công cụ trợ năng, phụ đề hoặc bàn phím.
-- Khác biệt ngôn ngữ và mức tự tin khi nói trong cuộc gọi.
-- Ngày nghỉ và lịch làm việc địa phương.
-- Vai trò chăm sóc hoặc công việc khác đã được thỏa thuận hợp lệ.
-- Thành viên mới chưa biết toàn bộ từ viết tắt và ngữ cảnh.
+- Ability to read and respond across multiple time zones.
+- Uneven network quality.
+- Users of assistive technology, captions, or keyboard navigation.
+- Language differences and speaking confidence on calls.
+- Local holidays and working schedules.
+- Caregiving responsibilities or validly agreed other commitments.
+- New members unfamiliar with acronyms and historical context.
 
-Việc ghi kết luận rõ, có bản tóm tắt và tránh trói thông tin vào video có thể giúp nhiều người hơn một cách **không cần biết lý do riêng tư của họ**.
+Recording clear conclusions, providing summaries, and not locking information inside videos helps more people **without needing to know their private reasons**.
 
-### 18.2. Nguyên tắc bảo mật trong cộng tác từ xa
+### 18.2. Security Principles in Remote Collaboration
 
-- Không chia sẻ secret, token hoặc mật khẩu vào chat và PR.
-- Không dùng dữ liệu người dùng thật trong ảnh chụp nếu chưa được phép.
-- Không mặc định ghi âm/ghi hình mọi cuộc họp.
-- Bảo vệ link tài liệu theo phân quyền cần thiết.
-- Không chuyển tài liệu nội bộ sang dịch vụ cá nhân trái chính sách.
-- Khi pair screen-sharing, kiểm tra cửa sổ và dữ liệu sẽ hiển thị.
-- Dùng thiết bị, VPN và quy trình truy cập theo yêu cầu tổ chức.
-- Hủy quyền truy cập khi thay đổi vai trò hoặc nghỉ việc theo chính sách.
+- Never paste secrets, tokens, or passwords into chat or PRs.
+- Never use real user data in screenshots without authorization.
+- Do not record all meetings by default.
+- Protect document links with appropriate access controls.
+- Do not move internal documents to personal services against policy.
+- During pairing screen-sharing, check which windows and data will be visible.
+- Use organization-required devices, VPNs, and access workflows.
+- Revoke access when roles change or members leave per policy.
 
-**Thỏa thuận đội không thể ghi đè chính sách bảo mật và quyền riêng tư**. Với mã xử lý dữ liệu nhạy cảm, cần review và kiểm chứng tương xứng rủi ro.
+**A team agreement cannot override security and privacy policies.** Code handling sensitive data requires review and verification proportionate to risk.
 
-### 18.3. Ghi hình và AI hỗ trợ tóm tắt cần ranh giới
+### 18.3. Meeting Recordings and AI Summaries Need Boundaries
 
-Nếu dùng công cụ ghi cuộc họp hoặc AI tóm tắt:
+If using meeting recording or AI summary tools:
 
-- Kiểm tra chính sách tổ chức và sự đồng ý khi áp dụng.
-- Biết dữ liệu được lưu ở đâu, ai có quyền xem và thời hạn lưu.
-- Không đưa secret hoặc dữ liệu riêng vào nội dung không được phép.
-- Người tham gia xác nhận quyết định quan trọng, vì bản tóm tắt tự động có thể sai.
-- Bảo đảm người không dùng được công cụ vẫn có thể tiếp cận kết luận.
+- Check organizational policy and consent requirements.
+- Know where data is stored, who can view it, and retention limits.
+- Never feed secrets or private data into unauthorized tools.
+- Have participants confirm important decisions, as automated summaries can be wrong.
+- Ensure those who cannot use the tool can still access conclusions.
 
-Bản ghi tự động **không phải nguồn sự thật không cần kiểm tra**.
+Automated transcripts or summaries **are not an unverified source of truth**.
 
-## 19. Sự cố thật và yêu cầu thường ngày cần hai con đường khác nhau
+## 19. Real Incidents vs. Routine Requests Need Two Separate Paths
 
-### 19.1. Phân biệt “bị chặn” với “dịch vụ đang có sự cố”
+### 19.1. Distinguish "Blocked" from "Service Incident"
 
-Ví dụ:
+Examples:
 
-- **Blocker phát triển:** chờ thông tin API để hoàn tất PBI; cần hỗ trợ trong giờ làm hoặc overlap.
-- **Sự cố production:** có dấu hiệu tiến độ tài khoản A lộ cho B; cần kích hoạt quy trình bảo vệ người dùng và người trực phù hợp.
-- **Yêu cầu kinh doanh gấp:** stakeholder muốn đổi nhãn nút trước buổi trình bày; cần đánh giá mục đích và thứ tự, không tự động là incident.
-- **Rủi ro hệ thống:** CI không chạy do runner lỗi; tác động tùy khả năng giao sản phẩm, có thể cần đội hạ tầng theo chính sách.
+- **Development blocker:** waiting on API details to finish a PBI; needs support during working hours or overlap.
+- **Production incident:** signs that account A's progress is exposed to B; requires activating user-protection workflows and the assigned on-call responder.
+- **Urgent business request:** a stakeholder wants a button label changed before a presentation; assess goal and priority—not automatically an incident.
+- **Systemic risk:** CI fails to run due to a broken runner; impact depends on delivery capability and may need infrastructure support per policy.
 
-Dùng một nhãn “khẩn” cho tất cả sẽ khiến người nhận **mệt mỏi vì cảnh báo** và phản ứng chậm với sự cố thật.
+Using one "urgent" label for everything causes **alert fatigue** and slows response to real incidents.
 
-### 19.2. Mẫu thỏa thuận escalation
-
-```text
-1. Người phát hiện đánh giá tác động, không tự làm lộ dữ liệu nhạy cảm.
-2. Nếu là sự cố thuộc tiêu chí nghiêm trọng:
-   - kích hoạt kênh incident và người trực đã được phân công;
-   - cung cấp hệ thống, thời điểm, biểu hiện và tác động;
-   - theo runbook giảm tác động và bảo vệ dữ liệu.
-3. Người điều phối sự cố ghi diễn biến, quyết định và người nhận việc.
-4. Nếu cần chuyển ca, bàn giao bằng trạng thái và bước tiếp theo rõ.
-5. Sau khôi phục, làm rõ nguyên nhân và cơ chế phòng ngừa phù hợp.
-6. Nếu chỉ là blocker thường, dùng board/kênh hỗ trợ theo giờ làm.
-```
-
-Đây là **mẫu tổ chức trao đổi**, không phải quy trình kỹ thuật đủ dùng cho mọi sự cố. Hệ thống thật phải tuân thủ incident-response plan và trách nhiệm pháp lý của tổ chức.
-
-### 19.3. Lịch trực phải được phân công và bền vững
-
-Nếu sản phẩm cần hỗ trợ ngoài giờ:
-
-- Có lịch trực và người dự phòng rõ.
-- Người trực biết mức tác động nào phải hành động.
-- Có quyền và runbook cần thiết.
-- Có cơ chế nghỉ bù/chính sách phù hợp theo tổ chức.
-- Có cách bàn giao ca và xử lý trường hợp không thể liên lạc.
-- Không gán mặc định trách nhiệm trực cho “người viết module”.
-
-**Sự hiện diện bất đồng bộ 24/7 của cả nhóm không phải điều kiện để làm Agile.**
-
-## 20. Mẫu working agreement hoàn chỉnh để điều chỉnh
-
-Phần này là **mẫu thỏa thuận minh họa** cho một Scrum Team phát triển nền tảng học. Những thời gian và ngưỡng không phải chuẩn bắt buộc. Nhóm thật cần đồng thuận, đối chiếu chính sách tổ chức và thay bằng điều kiện phù hợp.
-
-### 20.1. Thông tin phiên bản và mục đích
+### 19.2. Escalation Agreement Template
 
 ```text
-Tên: Working Agreement – Learning Platform Team
-Phiên bản: 1.0 (thử nghiệm)
-Áp dụng: từ Sprint tiếp theo
-Mục đích:
-  - giảm chờ ở review/verification;
-  - minh bạch quyết định và blocker giữa múi giờ;
-  - giữ Increment đạt DoD;
-  - bảo vệ giờ nghỉ và giảm cảnh báo không cần thiết.
-Người tham gia thỏa thuận: toàn bộ Scrum Team
-Người nhắc đánh giá lại: một thành viên được nhóm chọn luân phiên
-Xem lại: sau hai Sprint tại Retrospective
-Phạm vi: công việc sản phẩm và cộng tác của nhóm
-Giới hạn: không thay quyền truy cập, chính sách tổ chức hay DoD
+1. Discoverer assesses impact without exposing sensitive data.
+2. If it meets severe incident criteria:
+   - trigger the incident channel and assigned on-call responder;
+   - provide system, timestamp, symptoms, and impact;
+   - follow the runbook to mitigate impact and protect data.
+3. Incident coordinator logs timeline, decisions, and action owners.
+4. If shift handoff is needed, hand over with clear status and next steps.
+5. After recovery, clarify root causes and appropriate preventive measures.
+6. If it is only a normal blocker, use the board/support channel during working hours.
 ```
 
-### 20.2. Các điều khoản vận hành
+This is a **communication-organization template**, not a sufficient technical procedure for every incident. Real systems must follow the organization's incident-response plan and legal obligations.
 
-| Mã | Thỏa thuận hành vi minh họa | Cách kiểm tra |
+### 19.3. On-Call Rotations Must Be Assigned and Sustainable
+
+If a product requires after-hours support:
+
+- Maintain a clear on-call schedule and backup responder.
+- On-call responders know which impact levels require action.
+- Necessary access permissions and runbooks are in place.
+- Compensatory rest or organizational policies are established.
+- Shift handoffs and unreachable-responder procedures exist.
+- Do not default on-call duty to "whoever wrote the module."
+
+**24/7 asynchronous availability from the entire team is not a requirement for doing Agile.**
+
+## 20. Complete Working Agreement Template to Adapt
+
+This section is an **illustrative agreement template** for a Scrum Team building a learning platform. Times and thresholds are not mandatory standards. Real teams must agree on them, check organizational policies, and substitute appropriate conditions.
+
+### 20.1. Version Metadata and Purpose
+
+```text
+Name: Working Agreement – Learning Platform Team
+Version: 1.0 (trial)
+Effective: starting next Sprint
+Purpose:
+  - reduce wait times in review/verification;
+  - make decisions and blockers transparent across time zones;
+  - keep Increments meeting DoD;
+  - protect rest hours and reduce unnecessary alerts.
+Participants: entire Scrum Team
+Review steward: rotating team member chosen by the team
+Review date: after two Sprints at Retrospective
+Scope: product work and team collaboration
+Limits: does not replace access permissions, org policies, or DoD
+```
+
+### 20.2. Operational Clauses
+
+| ID | Illustrative Behavioral Agreement | How to Verify |
 | --- | --- | --- |
-| **WA-01** | Lịch khả dụng theo múi giờ được công bố ở mức cần thiết; không kỳ vọng trả lời ngoài giờ | Người mới biết khung phù hợp, không có áp lực phản hồi không khẩn ngoài giờ |
-| **WA-02** | Dùng UTC trong lời mời chung; lịch hiển thị giờ địa phương; xem lại khi có DST | Không có cuộc họp bị bỏ lỡ vì nhầm giờ |
-| **WA-03** | Câu hỏi thường ghi ở ticket/kênh chủ đề; nêu bối cảnh và yêu cầu rõ | Người nhận không phải hỏi lại nhiều lần |
-| **WA-04** | Câu hỏi thường được nhìn nhận trong khoảng một ngày làm việc của người nhận; blocker ảnh hưởng Sprint Goal được nêu rõ | Giảm chờ không được nhận diện |
-| **WA-05** | Quyết định có tác động bền được ghi trong decision log và liên kết PBI | Người vắng cuộc gọi tiếp tục được công việc |
-| **WA-06** | Board phản ánh trạng thái thật; blocked vẫn được hiển thị; Done tuân thủ DoD | Không có item “Done giả” hoặc biến mất khi bị chặn |
-| **WA-07** | PR mô tả mục đích, test và rủi ro; review theo chính sách rủi ro với người dự phòng khi phù hợp | Thời gian chờ review giảm mà lỗi không tăng |
-| **WA-08** | Trong overlap, ưu tiên việc cần tương tác; gửi tài liệu chuẩn bị trước, ghi kết luận sau | Họp ngắn, có quyết định và hành động |
-| **WA-09** | Sự cố production dùng incident channel và lịch trực, không dùng @all cho blocker thường | Cảnh báo nghiêm trọng tới đúng người |
-| **WA-10** | Phản biện dựa trên hành vi/bằng chứng, chuyển sang đối thoại khi văn bản hiểu lầm | Thành viên dám nêu rủi ro, xung đột được giải quyết |
-| **WA-11** | Không chia sẻ secret/dữ liệu riêng trong chat, PR, họp; ghi hình theo chính sách | Giữ an toàn và quyền riêng tư |
-| **WA-12** | Sau hai Sprint xem age của item bị chặn, thời gian review, chất lượng và ý kiến nhóm để điều chỉnh | Thỏa thuận được cải thiện, không thành tài liệu chết |
+| **WA-01** | Availability schedules by time zone are shared as needed; no replies expected after hours | New joiners know suitable windows; no pressure to answer non-urgent pings off-hours |
+| **WA-02** | Use UTC in shared invites; calendars display local time; review when DST shifts | No missed meetings due to time-zone confusion |
+| **WA-03** | Routine questions are logged on tickets/topic channels with clear context and asks | Recipients do not have to ask multiple clarifying rounds |
+| **WA-04** | Routine questions are acknowledged within roughly one working day of recipient; Sprint Goal blockers are flagged clearly | Reduced unacknowledged wait times |
+| **WA-05** | Durable decisions are recorded in the decision log and linked to PBIs | Absent teammates can continue working |
+| **WA-06** | Board reflects real state; blocked items stay visible; Done complies with DoD | No "fake Done" items or hidden blocked work |
+| **WA-07** | PRs state goal, tests, and risks; reviewed per risk policy with backups when appropriate | Review wait drops without defects rising |
+| **WA-08** | During overlap, prioritize interactive work; send pre-reads before, write conclusions after | Short meetings with clear decisions and actions |
+| **WA-09** | Production incidents use the incident channel and on-call roster; never @all for routine blockers | Critical alerts reach the right person |
+| **WA-10** | Critique targets behaviors and evidence; switch to live dialogue when text causes misunderstanding | Members feel safe raising risks; conflicts resolve |
+| **WA-11** | Never share secrets/private data in chat, PRs, or calls; record only per policy | Security and privacy maintained |
+| **WA-12** | After two Sprints, inspect blocked item age, review time, quality, and team feedback to adjust | Agreement evolves rather than becoming a dead document |
 
-### 20.3. Kênh, giờ giao nhau và ngoại lệ
+### 20.3. Channels, Overlap Windows, and Exceptions
 
 ```text
-Kênh nguồn:
-- Backlog/board: mục tiêu, công việc, trạng thái, blocker
-- PR/issue: thay đổi kỹ thuật, test, review
-- Decision log/ADR: quyết định bền và lý do
-- Kênh nhóm: hỏi đáp ngắn, liên kết đến nguồn chính
-- Incident channel: sự cố thật theo runbook
-- Calendar: lịch đồng bộ và lịch vắng mặt ở mức cần thiết
+Authoritative channels:
+- Backlog/board: goals, work, status, blockers
+- PR/issue: technical changes, tests, reviews
+- Decision log/ADR: durable decisions and rationale
+- Team channel: short Q&A linking back to authoritative sources
+- Incident channel: real incidents per runbook
+- Calendar: sync schedule and leave/absence as needed
 
-Thời gian đồng bộ (minh họa):
-- Múi giờ hiển thị: UTC và giờ địa phương
-- Các buổi chung xếp chủ yếu trong overlap 08:00–09:00 UTC
-- Không mặc định mọi ngày đều phải họp trong toàn bộ overlap
-- Nếu xếp ngoài giờ một người, cần trao đổi phương án phù hợp
+Sync hours (illustrative):
+- Display time zones: UTC and local time
+- Shared sessions mainly scheduled in 08:00–09:00 UTC overlap
+- Do not assume daily meetings filling the entire overlap
+- If scheduling outside someone's hours, discuss suitable options
 
-Kỳ vọng:
-- Việc thường: phản hồi ban đầu theo ngày làm việc người nhận
-- PR: reviewer nêu thời điểm xem, hoặc nhờ người dự phòng
-- Blocker: hiện trên board, nêu tác động và hỗ trợ cần thiết
-- Sự cố: đi theo lịch trực và mức khẩn, không theo quy tắc chat thường
+Expectations:
+- Routine work: initial response within recipient's working day
+- PRs: reviewer states when they will look, or delegates to backup
+- Blockers: visible on board with impact and needed support
+- Incidents: follow on-call roster and severity, not normal chat rules
 
-Ngoại lệ:
-- Nghỉ phép hoặc ốm: cập nhật trạng thái và bàn giao khi phù hợp
-- Sự cố: theo runbook, lưu decision/timeline có kiểm soát
-- Quy định bảo mật/tuân thủ: luôn có hiệu lực ưu tiên
+Exceptions:
+- Leave or illness: update status and hand off as appropriate
+- Incidents: follow runbook, log decisions/timeline with access control
+- Security/compliance rules: always take precedence
 ```
 
-### 20.4. Điều gì không thuộc mẫu?
+### 20.4. What Does Not Belong in the Template?
 
-Mẫu không yêu cầu:
+The template does not require:
 
-- Mọi thành viên bật camera trong mọi buổi.
-- Ai cũng online giống giờ của người quản lý.
-- Trả lời chat ngay trong vòng vài phút.
-- Chụp màn hình hoặc báo cáo từng giờ để chứng minh làm việc.
-- Mọi quyết định kỹ thuật phải có sự chấp thuận của toàn bộ nhóm.
-- Bỏ review/CI để “giảm thời gian phản hồi”.
-- Chia sẻ lịch cá nhân chi tiết.
-- Tự ý gọi một người ngoài giờ bất kể người ấy có trực hay không.
+- Turning cameras on in every session.
+- Being online during the manager's hours.
+- Replying to chat within minutes.
+- Screenshots or hourly reports to prove work.
+- Unanimous team approval for every technical decision.
+- Skipping reviews/CI to "improve response time."
+- Sharing detailed personal schedules.
+- Calling someone unannounced after hours regardless of on-call duty.
 
-**Mẫu cần được đội cùng sửa**, không chép nguyên rồi đánh giá người khác theo những ngưỡng chưa thống nhất.
+**Teams must adapt the template together**, rather than copying it verbatim and judging people against unagreed thresholds.
 
-## 21. Tình huống xuyên suốt: làm việc tại hai múi giờ
+## 21. End-to-End Scenario: Working Across Two Time Zones
 
-Toàn bộ tên, mốc và số liệu trong phần này là **giả định để học**, không phải dữ liệu của một doanh nghiệp có thật.
+All names, dates, and numbers in this section are **fictional for learning purposes**, not data from a real company.
 
-### 21.1. Nhóm và vấn đề
+### 21.1. The Team and the Problem
 
-Scrum Team phát triển nền tảng học lập trình gồm:
+A Scrum Team developing a coding learning platform consists of:
 
-- **Product Owner:** thường trao đổi yêu cầu sản phẩm trong giờ UTC+7.
-- **Hai Developers backend:** UTC+7, phụ trách luồng dữ liệu tiến độ và xác thực.
-- **Hai Developers frontend/integration:** UTC+2, phụ trách giao diện và tích hợp API.
-- **Một người có chuyên môn kiểm thử:** lịch linh hoạt, tham gia cùng Developers.
-- **Scrum Master:** hỗ trợ Scrum Team tháo gỡ trở ngại và cải tiến cách cộng tác.
+- **Product Owner:** typically discusses product requirements during UTC+7 hours.
+- **Two backend Developers:** UTC+7, handling learning progress data flows and authentication.
+- **Two frontend/integration Developers:** UTC+2, handling UI and API integration.
+- **One testing specialist:** flexible schedule, collaborating with Developers.
+- **Scrum Master:** supports the Scrum Team in removing impediments and improving collaboration.
 
-Ba Sprint gần đây có tình trạng:
+Over the past three Sprints:
 
-- Hai nơi kiểm tra quyền tiến độ học khác nhau.
-- PR thường chờ người review ở múi giờ khác.
-- Một quyết định API chỉ được nói trong cuộc gọi.
-- Từ “urgent” xuất hiện trong cả câu hỏi thường và sự cố.
-- Một số người có cảm giác phải để chat mở suốt buổi tối.
+- Two different places check learning progress permissions differently.
+- PRs frequently wait for reviewers in the other time zone.
+- An API decision was only spoken on a call.
+- The word "urgent" appeared in both routine questions and incidents.
+- Several members felt obligated to keep chat open all evening.
 
-### 21.2. Dữ liệu baseline minh họa
+### 21.2. Illustrative Baseline Data
 
-| Tín hiệu | Quan sát giả định |
+| Signal | Fictional Observation |
 | --- | --- |
-| Cycle time trung vị của PBI Done | 8 ngày lịch |
-| Work item age của PBI đang mở lâu nhất | 15 ngày |
-| PR chờ phản hồi ban đầu | Trung vị khoảng 2 ngày làm việc |
-| Số lần phải hỏi lại vì thiếu bối cảnh trong một tuần | 9 trường hợp được ghi nhận |
-| Sự cố dữ liệu quyền truy cập mới | 1 trường hợp cần xử lý |
-| Phản hồi nhóm | Nhiều tin không khẩn tới ngoài giờ |
+| Median cycle time of Done PBIs | 8 calendar days |
+| Oldest open PBI work item age | 15 days |
+| PR wait for initial feedback | Median ~2 working days |
+| Clarifying follow-ups needed due to missing context in one week | 9 recorded cases |
+| New access-permission data incidents | 1 case needing handling |
+| Team feedback | Many non-urgent messages arrive after hours |
 
-Các chỉ số trên chỉ gợi ý **cơ hội điều tra**. Không thể suy ra rằng mọi chậm trễ đều do cách làm việc từ xa hay do cá nhân nào.
+These metrics only point to **opportunities to investigate**. One cannot conclude that all delays stem from remote work or any individual.
 
-### 21.3. Buổi workshop thiết kế thỏa thuận
+### 21.3. Agreement Design Workshop
 
-Trước buổi gọi, mọi người viết:
+Before the call, everyone writes down:
 
-- Vướng mắc nhiều nhất trong tuần.
-- Khung giờ có thể tham gia trao đổi hiệu quả.
-- Điều họ cần từ quyết định kỹ thuật.
-- Những việc không nên bị ngắt quãng.
-- Ý tưởng giảm chờ và bảo vệ chất lượng.
+- Top friction points from the week.
+- Windows when they can participate effectively in discussions.
+- What they need from technical decisions.
+- Work that should not be interrupted.
+- Ideas to reduce waiting while protecting quality.
 
-Trong overlap, họ chọn **bốn ưu tiên**:
+During overlap, they pick **four priorities**:
 
-1. Một nguồn ghi quyết định API và dữ liệu.
-2. Mẫu PR và người review dự phòng theo năng lực.
-3. Quy tắc blocker/response khác incident.
-4. Hạn chế họp báo cáo trạng thái, dùng board trước khi tương tác.
+1. One authoritative source for API and data decisions.
+2. A PR template and qualified backup reviewers.
+3. Blocker/response rules separate from incident rules.
+4. Fewer status-readout meetings; use the board before interacting.
 
-### 21.4. Tuần đầu áp dụng
+### 21.4. First Week of Application
 
-PBI **“Tiếp tục bài học đúng quyền”** cần đổi API. Developers viết ticket có:
+PBI **"Resume lesson with proper authorization"** requires an API change. Developers write the ticket with:
 
-- User story, acceptance criteria.
-- Trường hợp tài khoản A/B.
-- Điều kiện khóa đã hết quyền.
-- Phạm vi không bao gồm đồng bộ nhiều thiết bị.
-- Rủi ro client cũ.
+- User story and acceptance criteria.
+- Account A/B edge cases.
+- Expired course-access condition.
+- Explicit exclusion of multi-device sync.
+- Legacy client compatibility risk.
 
-Người frontend UTC+2 gửi đề xuất field mới bất đồng bộ trước overlap. Người backend UTC+7 thấy trước, chuẩn bị hai phương án. Nhóm gọi ngắn để chốt thiết kế, sau đó ghi decision record. **Những người không có mặt không phải dựa vào trí nhớ hoặc bản ghi video để biết quyết định**.
+A UTC+2 frontend Developer posts the new field proposal asynchronously before overlap. UTC+7 backend Developers read it beforehand and prepare two options. The team holds a short call to finalize the design, then records a decision record. **Absent members do not have to rely on memory or a video recording to know the decision.**
 
-### 21.5. Review ở hai ca mà không ép trực ngoài giờ
+### 21.5. Two-Shift Reviews Without After-Hours Pressure
 
-Người backend tạo PR với test A/B và mô tả. Khi kết thúc ca UTC+7, ticket ghi:
+A backend Developer creates a PR with A/B tests and a description. At the end of the UTC+7 shift, the ticket notes:
 
-> “PR sẵn sàng review, đã chạy unit và API tests, còn một câu hỏi về tương thích client. Người UTC+2 có thể xem trong giờ của mình; nếu cần quyết định bảo mật, đề nghị buổi pairing trong overlap hôm sau. Không có yêu cầu phản hồi tối nay.”
+> "PR ready for review; unit and API tests ran; one open question on client compatibility. UTC+2 folks can review during their working hours; if a security decision is needed, suggest pairing in tomorrow's overlap. No reply needed tonight."
 
-Người UTC+2 review vào giờ làm, ghi một vấn đề hợp đồng, không tự merge khi điều kiện bắt buộc chưa đạt. Hôm sau họ phối hợp kiểm tra và hoàn tất PBI theo DoD.
+A UTC+2 Developer reviews during their working hours, notes a contract issue, and does not merge while mandatory checks remain unmet. The next day they coordinate verification and complete the PBI per DoD.
 
-**Tốc độ đến từ bối cảnh rõ và kiểm chứng tốt, không từ việc một người phải thức muộn.**
+**Speed comes from clear context and solid verification, not from someone staying up late.**
 
-### 21.6. Một sự cố thật đi con đường khác
+### 21.6. A Real Incident Takes a Different Path
 
-Giả sử hệ thống phát hiện nguy cơ người học B đọc được tiến độ của A. Đây là rủi ro quyền riêng tư; nhóm không để ticket “đợi ngày mai vì async-first”.
+Suppose the system detects a risk where learner B can read learner A's progress. This is a privacy risk; the team does not leave the ticket "until tomorrow because of async-first."
 
-Theo chính sách tổ chức:
+Per organizational policy:
 
-1. Kích hoạt kênh incident và người trực đang được phân công.
-2. Đánh giá phạm vi, giảm tác động và bảo vệ dữ liệu.
-3. Ghi sự kiện và quyết định vào nơi có quyền truy cập thích hợp.
-4. Nếu phải chuyển ca, bàn giao đầy đủ tình trạng.
-5. Sau khôi phục, đánh giá nguyên nhân kỹ thuật và cải tiến test/quy ước.
+1. Activate the incident channel and assigned on-call responder.
+2. Assess scope, mitigate impact, and protect data.
+3. Log events and decisions in a suitably access-controlled place.
+4. If a shift handoff is needed, hand over full status.
+5. After recovery, evaluate technical root causes and improve tests/conventions.
 
-Điều này **không tạo kỳ vọng rằng mọi thành viên của Scrum Team phải online 24/7**.
+This **does not create an expectation that every Scrum Team member is online 24/7**.
 
-### 21.7. Retrospective sau hai Sprint
+### 21.7. Retrospective After Two Sprints
 
-Một bảng hậu kiểm giả định:
+A fictional post-trial table:
 
-| Tín hiệu | Baseline | Sau thử nghiệm |
+| Signal | Baseline | After Trial |
 | --- | ---: | ---: |
-| Cycle time trung vị của PBI Done | 8 ngày | 6 ngày |
-| Age lớn nhất của PBI đang mở | 15 ngày | 11 ngày |
-| Thời gian PR chờ phản hồi đầu | 2 ngày làm việc | 1 ngày làm việc |
-| Số lần hỏi lại vì thiếu bối cảnh/tuần | 9 | 4 |
-| Lỗi hồi quy được ghi nhận trong kỳ | 1 | 1 |
+| Median cycle time of Done PBIs | 8 days | 6 days |
+| Max age of open PBIs | 15 days | 11 days |
+| PR wait for initial feedback | 2 working days | 1 working day |
+| Context-missing follow-up rounds/week | 9 | 4 |
+| Recorded regressions in period | 1 | 1 |
 
-Có **tín hiệu tích cực**, nhưng chưa thể khẳng định working agreement là nguyên nhân duy nhất. Nhóm cũng có thể đã chia PBI nhỏ hơn, CI ổn định hơn hoặc không gặp sự cố lớn. Cần xem:
+There are **positive signals**, yet one cannot claim the working agreement was the sole cause. The team might also have split PBIs smaller, stabilized CI, or avoided major incidents. Check:
 
-- Loại PBI có tương tự không?
-- DoD có giữ nguyên không?
-- Dữ liệu có được ghi nhất quán không?
-- Người ở các múi giờ có thấy ít áp lực hơn không?
-- Chất lượng và người dùng có bị ảnh hưởng xấu không?
+- Were the PBI types comparable?
+- Did DoD remain unchanged?
+- Was data recorded consistently?
+- Do people across time zones feel less pressure?
+- Were quality and users adversely affected?
 
-Một kết luận thực dụng:
+A pragmatic conclusion:
 
-> “Giữ cách ghi quyết định và mẫu PR vì nhóm đánh giá hữu ích. Thử giảm thêm một cuộc họp báo cáo, chuyển nội dung sang board; tiếp tục theo dõi blocker và lỗi hồi quy hai Sprint nữa.”
+> "Keep decision records and the PR template because the team finds them helpful. Try cutting one more status meeting by moving content to the board; keep monitoring blockers and regressions for two more Sprints."
 
-## 22. Onboarding và khi một thành viên vắng mặt
+## 22. Onboarding and When a Member Is Absent
 
-### 22.1. Working agreement là bản đồ cho người mới
+### 22.1. The Working Agreement Is a Map for Newcomers
 
-Người mới vào nhóm phân tán cần biết:
+A newcomer to a distributed team needs to know:
 
-- Mục tiêu sản phẩm và ai là người dùng.
-- Giờ làm và cách liên lạc hợp lý.
-- Board/backlog nằm ở đâu.
-- Điều gì được coi là Start, Blocked, Done.
-- Cách chạy test và mở PR.
-- Nơi lưu quyết định kỹ thuật.
-- Khi nào cần pairing hoặc review chuyên môn.
-- Quy trình xử lý incident và ai được phép truy cập dữ liệu.
-- Cách góp ý thay đổi thỏa thuận.
+- The product goal and who the users are.
+- Working hours and reasonable ways to reach teammates.
+- Where the board and backlog live.
+- What counts as Start, Blocked, and Done.
+- How to run tests and open a PR.
+- Where technical decisions are stored.
+- When pairing or specialist review is needed.
+- The incident process and who is authorized to access data.
+- How to propose changes to the agreement.
 
-Một **buddy** có thể hỗ trợ trong vài tuần đầu. Không nên đòi người mới tự suy ra mọi quy tắc từ lịch sử chat.
+A **buddy** can help during the first few weeks. Newcomers should not have to deduce every rule from chat history.
 
-### 22.2. Nghỉ phép cần bàn giao theo rủi ro
+### 22.2. Leave Requires Risk-Based Handoff
 
-Một mẫu chuẩn bị trước khi vắng:
+A pre-absence checklist:
 
-- Những PBI chưa Done và trạng thái mới nhất.
-- Những quyết định đang chờ.
-- Rủi ro cần theo dõi và test đang lỗi.
-- Người có khả năng tiếp nhận khi thật cần.
-- Các quyền/trực đã được điều chỉnh theo lịch phù hợp.
-- Những mốc người vắng **không thể phản hồi**.
+- Unfinished PBIs and their latest status.
+- Pending decisions.
+- Risks to watch and failing tests.
+- Capable backup contacts when truly needed.
+- Permissions and on-call duties adjusted on the schedule.
+- Dates when the absent member **cannot respond**.
 
-Không bắt người đang nghỉ phải luôn sẵn sàng. Một hệ thống tốt **có thể vận hành khi một thành viên vắng mặt** nhờ tri thức được chia sẻ và đường escalation đúng.
+Never expect someone on leave to remain available. A healthy system **continues operating when a member is away** thanks to shared knowledge and proper escalation paths.
 
-### 22.3. Phân tán theo tổ chức khác phân tán trong một nhóm
+### 22.3. Organizational Distribution Differs from Intra-Team Distribution
 
-Nếu nhiều Scrum Team cùng làm một sản phẩm, việc phối hợp có thể yêu cầu:
+If multiple Scrum Teams work on one product, coordination may require:
 
-- Cùng Product Goal, Product Backlog và Product Owner theo *Scrum Guide* nếu thực sự là các Scrum Teams trên một sản phẩm.
-- Một **Definition of Done chung** cho cùng sản phẩm.
-- Thỏa thuận API/contract và cách tích hợp giữa các nhóm.
-- Quy trình xử lý phụ thuộc không tạo hàng chờ vô hạn.
-- Nguồn quyết định có thể truy cập cho những nhóm liên quan.
+- One shared Product Goal, Product Backlog, and Product Owner per the *Scrum Guide* if they are truly Scrum Teams on one product.
+- One shared **Definition of Done** for the same product.
+- API/contract agreements and cross-team integration practices.
+- Dependency handling that avoids unbounded queues.
+- Decision sources accessible to relevant teams.
 
-Mỗi nhóm vẫn có thể có working agreement riêng về giờ và cách trao đổi; nhưng **thỏa thuận cục bộ không được mâu thuẫn với các ràng buộc chất lượng chung**.
+Each team may still keep its own working agreement for hours and communication; however, **local agreements must not contradict shared quality constraints**.
 
-## 23. Đo hiệu quả thỏa thuận mà không giám sát con người
+## 23. Measuring Agreement Effectiveness Without Surveilling People
 
-### 23.1. Tín hiệu nên theo dõi
+### 23.1. Signals Worth Tracking
 
-| Tín hiệu | Câu hỏi cần trả lời | Giới hạn |
+| Signal | Question to Answer | Limitations |
 | --- | --- | --- |
-| **Work item age** | Có PBI nào đang mở quá lâu và cần hỗ trợ? | Chưa cho biết nguyên nhân nếu không đọc blocker |
-| **Cycle time** | Thời gian từ Start tới Done có thay đổi? | Chịu ảnh hưởng kích thước PBI và loại công việc |
-| **WIP** | Nhóm có mở quá nhiều việc song song? | Phải tính việc blocked, không được giấu |
-| **Throughput** | Có bao nhiêu PBI thực sự Done theo kỳ? | Đếm item không tự đo giá trị |
-| **Thời gian chờ review/decision** | Có giảm nút cổ chai giao tiếp? | Cần phân biệt thời gian làm và chờ |
-| **Số lần hỏi lại vì thiếu bối cảnh** | Mẫu thông điệp/tài liệu có giúp? | Chỉ là tín hiệu định tính, cách ghi có thể đổi |
-| **Lỗi hồi quy / sự cố** | Chất lượng có bị đánh đổi khi tăng tốc? | Tần suất chịu ảnh hưởng lưu lượng và cách báo cáo |
-| **Phản hồi nhóm về khả năng tập trung** | Có giảm gián đoạn và áp lực ngoài giờ? | Cần hỏi an toàn, không suy từ giờ online |
-| **Outcome người sử dụng** | Increment có cải thiện trải nghiệm? | Không thể suy ra chỉ từ chat/board |
+| **Work item age** | Is any PBI open too long and needing support? | Does not reveal root cause without reading blockers |
+| **Cycle time** | Has time from Start to Done shifted? | Affected by PBI size and work type |
+| **WIP** | Is the team opening too many parallel items? | Must include blocked items, never hide them |
+| **Throughput** | How many PBIs truly reach Done per period? | Item count alone does not measure value |
+| **Review/decision wait time** | Are communication bottlenecks shrinking? | Must separate active work from waiting |
+| **Missing-context follow-ups** | Are message/doc templates helping? | Qualitative signal; recording habits can vary |
+| **Regressions / incidents** | Was quality traded off for speed? | Frequency depends on traffic and reporting |
+| **Team feedback on focus** | Are interruptions and after-hours pressure dropping? | Requires safe inquiry, not inference from online hours |
+| **User outcomes** | Does the Increment improve user experience? | Cannot be inferred from chat/board alone |
 
-### 23.2. Những chỉ số không nên dùng để xếp hạng cá nhân
+### 23.2. Metrics Not to Use for Individual Ranking
 
-Tránh áp chỉ tiêu đơn lẻ như:
+Avoid single-number individual quotas such as:
 
-- Số giờ “available” hoặc chấm xanh trong chat.
-- Số tin nhắn/ngày.
-- Số cuộc họp đã tham dự.
-- Số lần bật camera.
-- Thời gian phản hồi tin nhắn tính từng phút không xét lịch làm.
-- Số commit hoặc số ticket Done theo người.
+- Hours marked "available" or green chat dots.
+- Messages sent per day.
+- Meetings attended.
+- Camera-on frequency.
+- Minute-by-minute message response times ignoring work schedules.
+- Commits or tickets Done per person.
 
-Những thước đo này có thể tạo **động cơ giả vờ bận, ngắt quãng liên tục và bỏ qua công việc khó**, trái với mục tiêu tạo phần mềm có giá trị.
+Such metrics incentivize **performative busyness, constant interruptions, and avoiding hard work**, running counter to delivering valuable software.
 
-### 23.3. Đánh giá bằng trước–sau có bối cảnh
+### 23.3. Contextual Before–After Evaluation
 
-Một thử nghiệm working agreement nên ghi:
+A working agreement experiment should record:
 
-1. Vấn đề quan sát ban đầu.
-2. Thay đổi quy tắc cụ thể.
-3. Tín hiệu dự kiến cải thiện.
-4. Guardrail không được xấu đi.
-5. Điều kiện gây nhiễu có thể xảy ra.
-6. Mốc xem lại và quyết định sau thử nghiệm.
+1. Initial observed problem.
+2. Specific rule change.
+3. Expected signals of improvement.
+4. Guardrails that must not degrade.
+5. Potential confounding factors.
+6. Review milestone and post-trial decision.
 
-**Không có cuộc họp nào tốt chỉ vì nó diễn ra đúng giờ; nó tốt khi giúp nhóm quyết định, phối hợp và giao phần mềm đáng tin hơn.**
+**No meeting is good just because it starts on time; it is good when it helps the team decide, coordinate, and deliver software more reliably.**
 
-## 24. Kế hoạch áp dụng trong bốn tuần
+## 24. Four-Week Adoption Plan
 
-| Tuần | Mục tiêu | Hoạt động thực tế | Cách biết đã tiến triển |
+| Week | Goal | Practical Activities | How to Know Progress Was Made |
 | --- | --- | --- | --- |
-| **1 — Quan sát** | Biết trở ngại do phân tán và điểm đang tốt | Thu thập ví dụ chờ review, quyết định thất lạc, giờ họp bất công, blocker bị ẩn; lập baseline | Có 3–5 vấn đề cụ thể và mục tiêu rõ |
-| **2 — Đồng xây thỏa thuận** | Chọn quy tắc ít, khả thi | Workshop theo overlap; chốt kênh, giờ, phản hồi, quyết định, PR/DoD và incident; công bố bản v1 | Mọi người biết tìm tài liệu, đồng ý thử và hiểu ngoại lệ |
-| **3 — Thử trong PBI thật** | Kiểm tra khả năng phối hợp | Dùng mẫu async/PR, ghi quyết định, pairing theo nhu cầu, xử lý aging WIP | Ít vòng hỏi lại, blocker và người nhận việc rõ |
-| **4 — Kiểm tra và thích ứng** | Quyết định giữ/sửa/bỏ | Xem review wait, work item age, chất lượng và ý kiến thành viên; bỏ quy tắc gây gián đoạn | Có bản v1.1 và một số cải tiến dựa trên bằng chứng |
+| **1 — Observe** | Identify distribution friction and existing strengths | Gather examples of review waits, lost decisions, unfair meeting hours, hidden blockers; set baseline | 3–5 concrete problems and clear goals identified |
+| **2 — Co-create agreement** | Pick few, workable rules | Overlap workshop; align channels, hours, response expectations, decisions, PR/DoD, and incidents; publish v1 | Everyone knows where to find the doc, agrees to trial it, and understands exceptions |
+| **3 — Trial on real PBIs** | Test coordination in practice | Use async/PR templates, log decisions, pair as needed, address aging WIP | Fewer clarifying rounds; blockers and owners are clear |
+| **4 — Inspect and adapt** | Decide keep/revise/drop | Review review wait, work item age, quality, and member feedback; drop disruptive rules | v1.1 published alongside evidence-based improvements |
 
-Đây là **lộ trình thử nghiệm**, không phải nghĩa vụ mọi nhóm phải hoàn thành trong đúng bốn tuần. Với sản phẩm có rủi ro cao, những kiểm soát an toàn cần được tuân thủ ngay, không chờ đến tuần sau.
+This is an **experimental roadmap**, not an obligation for every team to finish in exactly four weeks. For high-risk products, safety controls must be upheld immediately rather than waiting until next week.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-| Ngộ nhận / anti-pattern | Vì sao gây hại | Cách điều chỉnh |
+| Myth / Anti-Pattern | Why It Causes Harm | Adjustment |
 | --- | --- | --- |
-| “Remote tốt là mọi người online cùng giờ.” | Bỏ qua múi giờ, giờ tập trung và cách làm linh hoạt. | Có khung overlap đủ dùng, ưu tiên async có bối cảnh. |
-| “Nhắn tin là xong trách nhiệm giao tiếp.” | Người nhận có thể thiếu thông tin hoặc không biết hành động cần làm. | Nêu bối cảnh, yêu cầu, thời hạn và nguồn liên quan. |
-| “Mọi câu hỏi cần trả lời trong 5 phút.” | Tạo ngắt quãng và trực không chính thức. | Kỳ vọng theo mức khẩn và giờ làm của người nhận. |
-| “Không bật camera là không tham gia.” | Thiếu tôn trọng riêng tư, băng thông và khả năng tiếp cận. | Đánh giá chất lượng đóng góp, tạo nhiều cách tham gia. |
-| “Họp nhiều chứng minh cộng tác tốt.” | Giảm thời gian tập trung và tạo bất công múi giờ. | Họp khi cần tương tác, chuẩn bị trước và ghi kết luận. |
-| “Async-first nghĩa là không bao giờ họp.” | Vấn đề phức tạp dễ kéo dài qua nhiều vòng tin nhắn. | Chuyển sang sync ngắn khi có lợi ích rõ. |
-| “Kết luận trong cuộc gọi là đủ.” | Người vắng mặt không biết và quyết định khó truy tìm. | Ghi decision record/summary ở nguồn chung. |
-| “Ai có mặt là người quyết định.” | Có thể loại bỏ người có trách nhiệm hoặc kiến thức quan trọng. | Công bố quyền quyết định và cách lấy ý kiến. |
-| “Thỏa thuận nghĩa là ai cũng phải đồng ý mọi quyết định.” | Tạo hàng chờ và không rõ trách nhiệm. | Phân quyền quyết định hợp lý, công khai bối cảnh và kết quả. |
-| “Daily Scrum chỉ cần điền ba dòng status.” | Có thể mất mục đích kiểm tra Sprint Goal và thích ứng kế hoạch. | Giữ mục đích tương tác của sự kiện Scrum, dùng async hỗ trợ. |
-| “PBI code xong là Done.” | Bỏ qua test, tích hợp và DoD. | Duy trì ranh giới chất lượng chung. |
-| “Blocked thì chuyển về Backlog để WIP thấp.” | Che công việc đang chờ và mất lịch sử. | Ghi blocker minh bạch, xử lý công việc thực. |
-| “Chỉ tác giả mới được review/sửa module.” | Tạo điểm nghẽn khi tác giả vắng. | Pairing, chia sẻ tri thức và reviewer dự phòng đủ năng lực. |
-| “Một người phải trực 24/7 vì họ viết code.” | Không bền vững và vi phạm ranh giới công việc. | Lịch trực, runbook và người thay thế theo chính sách. |
-| “Không khẩn nhưng gắn @everyone cho nhanh.” | Làm mất ý nghĩa cảnh báo nghiêm trọng. | Kênh và mức độ khẩn rõ. |
-| “Bản ghi video thay được quyết định.” | Khó tìm, có rủi ro lưu trữ/riêng tư và sai ngữ cảnh. | Tóm tắt kết luận bằng văn bản. |
-| “Mọi cuộc họp cần ghi hình mặc định.” | Có thể xâm phạm riêng tư và chính sách tổ chức. | Chỉ ghi khi phù hợp và có quyền/đồng ý cần thiết. |
-| “Một template áp dụng cho mọi đội.” | Bỏ qua rủi ro, múi giờ, sản phẩm và quy trình. | Đồng thiết kế từ vấn đề thực và xem lại. |
-| “Thỏa thuận được ký thì không cần sửa.” | Quy tắc nhanh chóng lỗi thời. | Có phiên bản, thử nghiệm và retrospective. |
-| “Nhiều tin nhắn/ngày là có năng suất.” | Khuyến khích hoạt động bề mặt thay vì outcome. | Đo luồng, chất lượng, giá trị và trải nghiệm phối hợp. |
+| "Good remote work means everyone online at the same hours." | Ignores time zones, focus time, and flexible schedules. | Use sufficient overlap windows; default to context-rich async. |
+| "Sending a message completes communication responsibility." | Recipient may lack context or clear next steps. | Provide context, ask, deadline, and relevant links. |
+| "Every question needs a reply in 5 minutes." | Causes constant interruption and informal on-call pressure. | Set expectations by urgency and recipient's working hours. |
+| "Camera off means not participating." | Disregards privacy, bandwidth, and accessibility. | Evaluate contribution quality; offer multiple participation modes. |
+| "More meetings prove better collaboration." | Cuts focus time and creates time-zone unfairness. | Meet when interaction adds value; prepare ahead and log conclusions. |
+| "Async-first means never meeting." | Complex issues drag across endless message threads. | Switch to short sync calls when clearly beneficial. |
+| "A verbal conclusion on a call is enough." | Absent members miss it; decisions become untraceable. | Record a decision record/summary in a shared source. |
+| "Whoever is in the room decides." | Can exclude accountable roles or critical expertise. | Publish decision authority and consultation rules. |
+| "Agreement means everyone must approve every decision." | Creates queues and blurs accountability. | Delegate decisions sensibly; share context and outcomes openly. |
+| "Daily Scrum just needs three lines of status." | Loses inspection of the Sprint Goal and plan adaptation. | Protect the interactive purpose of the Scrum event; use async to support it. |
+| "A PBI is Done once code is written." | Skips testing, integration, and DoD. | Uphold shared quality boundaries. |
+| "Move Blocked items back to Backlog to keep WIP low." | Hides waiting work and loses history. | Display blockers transparently and address the real work. |
+| "Only the author may review/edit a module." | Creates bottlenecks when the author is away. | Pair, share knowledge, and build qualified backup reviewers. |
+| "One person must be on call 24/7 because they wrote the code." | Unsustainable and violates work boundaries. | Establish on-call rosters, runbooks, and backups by policy. |
+| "Not urgent, yet tag @everyone for speed." | Dilutes genuine critical alerts. | Use clear channels and urgency tiers. |
+| "Video recordings replace written decisions." | Hard to search, creates storage/privacy risk, loses context. | Summarize conclusions in writing. |
+| "Record every meeting by default." | May violate privacy and organizational policy. | Record only when appropriate with proper permissions/consent. |
+| "One template fits every team." | Ignores risks, time zones, product, and process. | Co-design from real problems and review regularly. |
+| "Once signed, the agreement never changes." | Rules quickly go stale. | Use versioning, trials, and retrospectives. |
+| "Many messages/day means high productivity." | Rewards surface activity over outcomes. | Measure flow, quality, value, and collaboration experience. |
 
-## 26. Checklist tự đánh giá
+## 26. Self-Assessment Checklist
 
-### 26.1. Trước khi công bố thỏa thuận
+### 26.1. Before Publishing the Agreement
 
-- [ ] Đã tham khảo những người chịu tác động, bao gồm múi giờ thiểu số.
-- [ ] Có ví dụ trở ngại thật và mục đích rõ.
-- [ ] Đã kiểm tra giới hạn chính sách bảo mật, nhân sự, tuân thủ.
-- [ ] Có quy tắc giờ làm, overlap và ngày nghỉ không áp đặt 24/7.
-- [ ] Có ma trận kênh theo loại thông tin và mức khẩn.
-- [ ] Có cách phân biệt câu hỏi thường, blocker và incident.
-- [ ] Có ranh giới nguồn sự thật cho backlog, PR, quyết định và runbook.
-- [ ] Có cách xem DoD và WIP/board được giữ minh bạch.
-- [ ] Có cơ chế trao đổi khi bất đồng, bao gồm phản hồi nhạy cảm.
-- [ ] Có người nhắc xem lại và mốc đánh giá cụ thể.
+- [ ] Consulted affected members, including minority time zones.
+- [ ] Included real friction examples and a clear purpose.
+- [ ] Checked security, HR, and compliance policy boundaries.
+- [ ] Set working-hour, overlap, and leave rules without imposing 24/7 availability.
+- [ ] Included a channel matrix by information type and urgency.
+- [ ] Distinguished routine questions, blockers, and incidents.
+- [ ] Defined source-of-truth boundaries for backlog, PRs, decisions, and runbooks.
+- [ ] Defined how DoD and WIP/board visibility are maintained.
+- [ ] Included mechanisms for disagreements, including sensitive feedback.
+- [ ] Assigned a review steward and concrete review milestone.
 
-### 26.2. Trong công việc hằng ngày
+### 26.2. In Daily Work
 
-- [ ] Khi cần phản hồi async, thông điệp có đủ bối cảnh và yêu cầu.
-- [ ] Khi họp, có mục đích và người cần thiết.
-- [ ] Khi quyết định, có kết luận bằng văn bản và liên kết tới công việc.
-- [ ] Khi item bị chặn, board phản ánh đúng thực tế.
-- [ ] Khi PR cần review, có test, rủi ro và người dự phòng phù hợp.
-- [ ] Khi thành viên vắng, công việc quan trọng có bàn giao vừa đủ.
-- [ ] Không kỳ vọng người không trực phải phản hồi sự cố ngoài giờ.
-- [ ] Không dùng thông tin nhạy cảm trong nơi cộng tác không được phép.
-- [ ] Mỗi Increment vẫn tuân thủ chất lượng và DoD.
+- [ ] When requesting async feedback, messages include sufficient context and asks.
+- [ ] Meetings have a clear purpose and the right attendees.
+- [ ] Decisions have written conclusions linked back to the work.
+- [ ] When an item is blocked, the board reflects reality.
+- [ ] When a PR needs review, it includes tests, risks, and appropriate backups.
+- [ ] When a member is away, critical work has right-sized handoffs.
+- [ ] Non-on-call members are not expected to answer off-hours incidents.
+- [ ] Sensitive data is kept out of unauthorized collaboration spaces.
+- [ ] Every Increment still meets quality standards and DoD.
 
-### 26.3. Khi xem lại
+### 26.3. During Review
 
-- [ ] Những quy tắc nào giúp giảm chờ hoặc làm rõ quyết định?
-- [ ] Quy tắc nào tạo thêm thủ tục không cần thiết?
-- [ ] Người ở các múi giờ có cơ hội tham gia công bằng?
-- [ ] Có giảm áp lực ngoài giờ không?
-- [ ] Cycle time, aging WIP, review wait và lỗi hồi quy có xu hướng nào?
-- [ ] Người mới có thể tự tìm ngữ cảnh mà không phải hỏi một người liên tục?
-- [ ] Điều gì cần cập nhật vì công cụ, thành phần nhóm hoặc sản phẩm thay đổi?
-- [ ] Nhóm có quyết định **giữ, sửa hoặc bỏ** một quy tắc dựa trên bằng chứng?
+- [ ] Which rules reduced wait times or clarified decisions?
+- [ ] Which rules added unnecessary overhead?
+- [ ] Do members across time zones have fair opportunities to participate?
+- [ ] Has after-hours pressure decreased?
+- [ ] What trends appear in cycle time, aging WIP, review wait, and regressions?
+- [ ] Can newcomers find context independently without repeatedly asking one person?
+- [ ] What needs updating due to changes in tools, team composition, or product?
+- [ ] Did the team decide to **keep, revise, or drop** rules based on evidence?
 
-## 27. Bài tập thực hành
+## 27. Practical Exercises
 
-### Bài tập 1 — Từ khẩu hiệu thành quy tắc
+### Exercise 1 — From Slogans to Rules
 
-Một nhóm có ba câu:
+A team has three statements:
 
-1. “Mọi người phải giao tiếp chủ động.”
-2. “Không được để PR lâu.”
-3. “Luôn tôn trọng thời gian của nhau.”
+1. "Everyone must communicate proactively."
+2. "Never let PRs sit for long."
+3. "Always respect each other's time."
 
-Hãy viết lại thành ba quy tắc **quan sát được**, nêu kênh, hành vi, ngoại lệ và cách kiểm tra sau hai Sprint.
+Rewrite them into three **observable** rules, specifying channel, behavior, exceptions, and how to evaluate after two Sprints.
 
-### Bài tập 2 — Lịch hai múi giờ
+### Exercise 2 — Two-Time-Zone Schedule
 
-Nhóm A làm 09:00–18:00 tại UTC+7; nhóm B làm 09:00–17:00 tại UTC+2, theo **offset cố định giả định**.
+Group A works 09:00–18:00 in UTC+7; Group B works 09:00–17:00 in UTC+2, assuming **illustrative fixed offsets**.
 
-- Chuyển các khung giờ về UTC.
-- Tìm ít nhất một khoảng overlap.
-- Đề xuất giờ họp 30 phút phù hợp.
-- Nếu nhóm B chuyển sang offset khác theo mùa, phải kiểm tra gì?
-- Làm sao tránh áp cùng bất tiện lên một nhóm mãi?
+- Convert both windows to UTC.
+- Find at least one overlap window.
+- Propose a suitable 30-minute meeting slot.
+- If Group B shifts to a seasonal offset, what must be checked?
+- How do you avoid forcing the same inconvenience onto one group permanently?
 
-### Bài tập 3 — Tình huống tin nhắn thiếu bối cảnh
+### Exercise 3 — Context-Poor Message Scenario
 
-Một Developer nhắn: “Mình đang bị chặn ở backend, cần giúp gấp”, rồi kết thúc ca.
+A Developer writes: "I'm blocked on the backend, need urgent help," and ends their shift.
 
-Hãy viết lại tin bằng mẫu async sao cho người ở ca khác có thể **đọc, tái hiện và đề xuất bước an toàn tiếp theo** mà không phải chờ người gửi thức dậy. Không dùng dữ liệu người dùng thật.
+Rewrite the message using the async template so someone on another shift can **read, reproduce, and propose a safe next step** without waiting for the sender to wake up. Do not use real user data.
 
-### Bài tập 4 — Lựa chọn async hay sync
+### Exercise 4 — Choosing Async vs. Sync
 
-Phân loại và giải thích cách xử lý:
+Classify and explain how to handle:
 
-1. Xin ý kiến về một thay đổi tên API có tài liệu.
-2. Hai Developers tranh luận ba vòng không thống nhất quyền truy cập.
-3. Báo thông tin Sprint Review đã được ghi.
-4. Một người báo bị xúc phạm qua tin nhắn review.
-5. PR sửa lỗi nhỏ với unit test đầy đủ.
-6. Sự cố production có nguy cơ lộ tiến độ người học.
+1. Asking for feedback on a documented API rename.
+2. Two Developers arguing across three rounds without agreeing on access permissions.
+3. Sharing that a Sprint Review recording has been posted.
+4. Someone reporting feeling insulted in a review comment.
+5. A small bug-fix PR with complete unit tests.
+6. A production incident risking exposure of learner progress.
 
-Nêu khi nào cần **cuộc gọi ngắn, kênh riêng hoặc incident channel**.
+State when a **short call, private channel, or incident channel** is required.
 
-### Bài tập 5 — Working agreement và Scrum
+### Exercise 5 — Working Agreements and Scrum
 
-Scrum Team dùng Sprint hai tuần. Nhóm đổi Daily Scrum thành một biểu mẫu status tự động, không có dịp Developers cùng điều chỉnh kế hoạch.
+A Scrum Team uses two-week Sprints. The team turns Daily Scrum into an automated status form, with no opportunity for Developers to jointly adapt their plan.
 
-- Mục đích cốt lõi của Daily Scrum là gì?
-- Vì sao biểu mẫu có thể hỗ trợ nhưng chưa chắc thay được sự kiện?
-- Đề xuất cách tạo tương tác phù hợp overlap mà vẫn tôn trọng lịch làm việc.
-- Nếu không có giờ giao nhau thực tế, nhóm cần trao đổi trở ngại tổ chức nào?
+- What is the core purpose of Daily Scrum?
+- Why can a form support the event yet fail to replace it?
+- Propose how to create interaction within overlap while respecting schedules.
+- If no realistic overlap exists, what organizational impediment must the team surface?
 
-### Bài tập 6 — Review không phụ thuộc một người
+### Exercise 6 — Review Without Single-Person Dependency
 
-Một module xác thực chỉ có một senior reviewer. PR loại thường chờ ba ngày; senior đang nghỉ phép.
+An authentication module has only one senior reviewer. Routine PRs wait three days; the senior reviewer is now on leave.
 
-Hãy đề xuất:
+Propose:
 
-- Cách phân loại thay đổi theo rủi ro.
-- Reviewer dự phòng hoặc pairing để tăng tri thức.
-- Các test/CI bắt buộc.
-- Cách ghi và leo thang blocker.
-- Điều không được bỏ qua với thay đổi liên quan bảo mật.
+- How to classify changes by risk.
+- Backup reviewers or pairing to spread knowledge.
+- Mandatory tests/CI checks.
+- How to record and escalate blockers.
+- What must never be skipped for security-related changes.
 
-### Bài tập 7 — Quyết định bị thất lạc
+### Exercise 7 — Lost Decision
 
-Ba người đã đồng ý đổi trường `lastLessonId` trong cuộc gọi, nhưng client team không được thông báo và tiếp tục dùng hợp đồng cũ.
+Three people agreed on a call to rename `lastLessonId`, but the client team was never notified and kept using the old contract.
 
-Hãy viết một **decision record ngắn**, nêu phương án tương thích, người cần biết, cách xem lại và bước kiểm chứng.
+Write a **short decision record** covering compatibility plan, who needs to know, review trigger, and verification steps.
 
-### Bài tập 8 — Sự cố ngoài giờ
+### Exercise 8 — After-Hours Incident
 
-Một người phát hiện nguy cơ tài khoản B đọc tiến độ của A lúc nửa đêm theo giờ mình. Không có ai được phân công trực, nhưng quản lý yêu cầu gọi toàn bộ nhóm.
+Someone discovers a risk where account B can read account A's progress at midnight their local time. Nobody is assigned on-call, yet a manager demands calling the entire team.
 
-Phân tích thiếu sót của working agreement và đề xuất **chính sách incident/on-call bền vững**, bao gồm phân quyền, người dự phòng, tài liệu, bảo vệ người dùng và ranh giới giờ làm.
+Analyze the gaps in the working agreement and propose a **sustainable incident/on-call policy**, including permissions, backups, documentation, user protection, and working-hour boundaries.
 
-### Bài tập 9 — Đọc số liệu không đổ lỗi
+### Exercise 9 — Reading Metrics Without Blame
 
-Sau hai Sprint, cycle time giảm 8 xuống 6 ngày và thời gian review chờ giảm từ 2 xuống 1 ngày; lỗi hồi quy giữ nguyên. Một người đề nghị “cứ bắt mọi người phản hồi chat dưới 10 phút là nhanh hơn”.
+After two Sprints, cycle time drops from 8 to 6 days and review wait drops from 2 to 1 day; regressions stay flat. Someone suggests "just require everyone to reply to chat under 10 minutes to go even faster."
 
-Hãy đánh giá:
+Evaluate:
 
-- Số liệu hiện có hỗ trợ điều gì?
-- Những yếu tố gây nhiễu là gì?
-- Quy tắc phản hồi 10 phút có tác dụng phụ nào?
-- Có thử nghiệm nhỏ nào hữu ích hơn?
-- Kết hợp chỉ số flow, chất lượng và trải nghiệm nhóm thế nào?
+- What do the current metrics support?
+- What confounding factors exist?
+- What side effects would a 10-minute reply rule create?
+- What smaller, more useful experiment could be tried instead?
+- How do you combine flow, quality, and team-experience signals?
 
-### Bài tập 10 — Soạn bản thỏa thuận ngắn
+### Exercise 10 — Draft a Short Agreement
 
-Hãy viết **working agreement v1.0 tối đa một trang** cho nhóm Agile có hai múi giờ và PBI cần phối hợp frontend/backend/kiểm thử. Yêu cầu có:
+Write a **maximum one-page working agreement v1.0** for an Agile team across two time zones whose PBIs require frontend/backend/testing coordination. Include:
 
-- Mục tiêu và phạm vi.
-- Giờ giao nhau và không trực ngoài giờ.
-- Kênh theo loại thông tin.
-- Kỳ vọng phản hồi thường/blocker/incident.
-- Decision log và nguồn sự thật.
-- Board/WIP và DoD.
-- PR, pairing, CI.
-- Cách góp ý và xử lý bất đồng.
-- Mốc xem lại sau hai Sprint và một tín hiệu thành công.
+- Goal and scope.
+- Overlap hours and no off-hours on-call expectation.
+- Channels by information type.
+- Response expectations for routine/blocker/incident items.
+- Decision log and source of truth.
+- Board/WIP and DoD.
+- PRs, pairing, and CI.
+- How to give feedback and handle disagreements.
+- Two-Sprint review milestone and one success signal.
 
-Giải thích vì sao **một trang dùng được** tốt hơn 20 trang không ai mở.
+Explain why **one usable page** beats 20 pages nobody opens.
 
-### Bài tập 11 — Onboarding thành viên mới
+### Exercise 11 — Onboarding a New Member
 
-Một Developer mới ở múi giờ khác chỉ được đưa liên kết chat cũ và yêu cầu “cứ hỏi bất kỳ ai”. Sau một tuần, họ bỏ lỡ quyết định kiến trúc và không biết chạy integration tests.
+A new Developer in another time zone is only given an old chat link and told to "just ask anyone." After a week, they missed an architecture decision and do not know how to run integration tests.
 
-Hãy tạo **checklist onboarding 10 mục**, phân loại nội dung nào thuộc working agreement, tài liệu kỹ thuật, quyền truy cập hoặc buddy support.
+Create a **10-item onboarding checklist**, categorizing each item under working agreement, technical documentation, access permissions, or buddy support.
 
-### Bài tập 12 — Retrospective cải tiến thỏa thuận
+### Exercise 12 — Retrospective to Improve the Agreement
 
-Đội nhận thấy giờ overlap ít nhưng đang có ba cuộc họp status mỗi tuần. PR vẫn chậm, PBI blocked chưa được cập nhật và người ở múi giờ thứ hai thường phải họp muộn.
+The team notices overlap hours are scarce yet they hold three status meetings per week. PRs remain slow, blocked PBIs go un-updated, and the second time zone often joins late meetings.
 
-Hãy đề xuất **hai thử nghiệm cho hai Sprint tiếp theo**, nêu:
+Propose **two experiments for the next two Sprints**, specifying:
 
-- Giả thuyết giảm trở ngại.
-- Quy tắc sẽ thay đổi.
-- Ai chịu trách nhiệm theo dõi, không phải “sở hữu người khác”.
-- Tín hiệu đo và guardrail.
-- Cách người vắng họp vẫn có tiếng nói.
-- Khi nào nên giữ, sửa hoặc bỏ thử nghiệm.
+- Hypothesis for reducing friction.
+- Rule to change.
+- Who stewards tracking (without "owning other people").
+- Signals and guardrails.
+- How absent members still have a voice.
+- When to keep, revise, or drop the experiment.
 
-## 28. Ghi nhớ cốt lõi
+## 28. Key Takeaways
 
-**Thỏa thuận cộng tác cho nhóm làm việc từ xa là tập hợp các cách phối hợp được đồng xây dựng, minh bạch và có thể sửa**, chứ không phải một bảng nội quy theo dõi giờ online. Nó nên quy định đủ rõ về **múi giờ, overlap, async/sync, kênh liên lạc, kỳ vọng phản hồi, quyết định, board và blocker, review/test/DoD, bàn giao, sự cố, bảo mật và xử lý bất đồng**.
+**A working agreement for a remote team is a co-created, transparent, and revisable set of coordination practices**—not a policy sheet for policing online hours. It should be clear enough on **time zones, overlap, async/sync, channels, response expectations, decisions, board and blockers, review/test/DoD, handoffs, incidents, security, and handling disagreements**.
 
-Nguyên tắc thực hành là **ưu tiên bất đồng bộ khi có thể, tương tác trực tiếp khi giúp giải quyết vấn đề, lưu kết luận ở nguồn chung và bảo vệ giờ nghỉ**. Người ở múi giờ khác không nên bị loại khỏi quyết định; người có chuyên môn sâu không nên biến thành nút cổ chai; sự cố thật cần con đường khẩn cấp riêng thay vì ép cả nhóm trực liên tục.
+The guiding practice is **default to asynchronous when possible, interact live when it resolves problems, store conclusions in a shared source, and protect rest hours**. People in other time zones should not be shut out of decisions; deep specialists should not become bottlenecks; real incidents need a dedicated emergency path rather than forcing the whole team onto perpetual stand-by.
 
-Trong **AGILE_DEVELOPMENT**, thỏa thuận hỗ trợ Scrum Team tự quản, giao Increment đáp ứng DoD, áp dụng Kanban để nhìn blocker và WIP, dùng những thực hành XP như pairing, CI và collective code ownership để giảm chờ kỹ thuật. **Mục tiêu cuối cùng là khả năng giao giá trị, nhận phản hồi sớm và cải tiến liên tục**, không phải tối đa số cuộc họp, tin nhắn hay giờ có mặt.
+In **AGILE_DEVELOPMENT**, working agreements help Scrum Teams stay self-managing and deliver Increments meeting DoD, apply Kanban to surface blockers and WIP, and use XP practices like pairing, CI, and collective code ownership to reduce technical waiting. **The ultimate goal is the ability to deliver value, get early feedback, and improve continuously**—not maximizing meetings, messages, or hours spent online.
 
-Một working agreement hữu ích cần được **viết ngắn, dễ tìm, thử trong công việc thật, đo tác động và thay đổi khi không còn phù hợp**.
+A useful working agreement should be **concise, easy to find, tested in real work, measured by impact, and changed when it stops fitting**.
 
-## Tài liệu tham khảo
+## References
 
-1. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao tiếp, cộng tác, trao đổi thường xuyên, chất lượng kỹ thuật và thích ứng.
-2. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), phiên bản tháng 11/2020 — Scrum Team tự quản/đa chức năng, Sprint Goal, Daily Scrum, Sprint Review, Retrospective, Definition of Done.
-3. [The Kanban Guide](https://kanbanguides.org/english/) — Definition of Workflow, WIP, work item age, cycle time, throughput và các chính sách luồng rõ ràng.
-4. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — giá trị XP, pairing, collective code ownership, CI, phản hồi và giao phần mềm tăng dần.
-5. [Agile Alliance — Working Agreements](https://agilealliance.org/glossary/working-agreements/) — khái niệm thỏa thuận làm việc như thực hành cộng tác.
-6. [Agile Alliance — Distributed Teams](https://agilealliance.org/glossary/distributed-teams/) — thách thức giao tiếp và phối hợp của nhóm phân tán.
-7. Matthew Skelton & Manuel Pais, *Team Topologies: Organizing Business and Technology Teams for Fast Flow* (2019) — các ranh giới cộng tác, luồng công việc và chi phí phối hợp giữa nhóm.
-8. Jason Fried & David Heinemeier Hansson, *REMOTE: Office Not Required* (2013) — suy nghĩ về làm việc từ xa, giao tiếp, thời gian tập trung và kỷ luật phối hợp.
-9. John O'Duinn, *Distributed Teams: The Art and Practice of Working Together While Physically Apart* (2018) — thực hành quản lý nhóm không cùng địa điểm và múi giờ.
-10. [Google Engineering Practices — Code Review Developer Guide](https://google.github.io/eng-practices/review/) — cách đánh giá và trao đổi thay đổi mã trong quá trình review.
-11. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thay đổi thường xuyên, kiểm tra tự động và vòng phản hồi kỹ thuật.
+1. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — communication, collaboration, frequent interaction, technical quality, and adaptation.
+2. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — self-managing/cross-functional Scrum Team, Sprint Goal, Daily Scrum, Sprint Review, Retrospective, Definition of Done.
+3. [The Kanban Guide](https://kanbanguides.org/english/) — Definition of Workflow, WIP, work item age, cycle time, throughput, and explicit flow policies.
+4. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd edition (2004) — XP values, pairing, collective code ownership, CI, feedback, and incremental delivery.
+5. [Agile Alliance — Working Agreements](https://agilealliance.org/glossary/working-agreements/) — the concept of working agreements as a collaborative practice.
+6. [Agile Alliance — Distributed Teams](https://agilealliance.org/glossary/distributed-teams/) — communication and coordination challenges in distributed teams.
+7. Matthew Skelton & Manuel Pais, *Team Topologies: Organizing Business and Technology Teams for Fast Flow* (2019) — collaboration boundaries, flow of work, and cross-team coordination overhead.
+8. Jason Fried & David Heinemeier Hansson, *REMOTE: Office Not Required* (2013) — perspectives on remote work, communication, focus time, and coordination discipline.
+9. John O'Duinn, *Distributed Teams: The Art and Practice of Working Together While Physically Apart* (2018) — practices for working across locations and time zones.
+10. [Google Engineering Practices — Code Review Developer Guide](https://google.github.io/eng-practices/review/) — how to evaluate and discuss code changes during review.
+11. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration, automated checks, and technical feedback loops.

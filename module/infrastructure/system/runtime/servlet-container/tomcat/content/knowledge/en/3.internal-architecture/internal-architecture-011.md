@@ -1,31 +1,31 @@
-# Filter khác Valve ở phạm vi và vòng đời
+# How Filter Differs from Valve in Scope and Lifecycle
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt Servlet Filter và Tomcat Valve theo vị trí trong luồng xử lý request, phạm vi tác động và API được sử dụng.
-- Giải thích cách Filter chain và Valve pipeline chuyển tiếp request, cũng như cách mỗi thành phần có thể dừng hoặc bao quanh quá trình xử lý.
-- So sánh cách cấu hình, thứ tự thực thi, vòng đời và cách triển khai Filter với Valve.
-- Chọn đúng extension point cho một yêu cầu cụ thể, chẳng hạn kiểm tra quyền trong ứng dụng, ghi access log toàn Host hoặc xử lý thông tin proxy.
-- Nhận biết các lỗi thường gặp khi dùng sai phạm vi, chia sẻ trạng thái không an toàn hoặc để tài nguyên tồn tại sau khi ứng dụng được redeploy.
+- Distinguish a Servlet Filter from a Tomcat Valve by position in the request-processing flow, scope of impact, and API used.
+- Explain how a Filter chain and a Valve pipeline forward requests, as well as how each component can halt or wrap processing.
+- Compare configuration, execution order, lifecycle, and deployment between Filter and Valve.
+- Choose the right extension point for a specific requirement, such as checking permissions in an application, writing Host-wide access logs, or handling proxy metadata.
+- Recognize common mistakes caused by choosing the wrong scope, sharing unsafe state, or leaving resources alive after application redeployment.
 
-## 2. Hai extension point ở hai lớp khác nhau
+## 2. Two Extension Points at Two Different Layers
 
-**Filter** là thành phần của Servlet API. Nó nằm trong web application và can thiệp vào request/response trước hoặc sau Servlet đích. Filter phù hợp với logic gắn với ứng dụng web như kiểm tra quyền, chuẩn hóa request, thêm header, ghi nhận request ID hoặc bọc request/response.
+**Filter** is a component of the Servlet API. It resides inside a web application and intercepts requests/responses before or after the target Servlet. Filters suit web-application-level logic such as authorization checks, request normalization, adding headers, recording request IDs, or wrapping requests/responses.
 
-**Valve** là extension point riêng của Apache Tomcat trong kiến trúc Catalina. Valve được gắn vào Pipeline của một Container như Engine, Host, Context hoặc Wrapper. Nó can thiệp vào request ở lớp container, trước khi luồng xử lý đi tiếp đến thành phần kế tiếp trong cây Catalina.
+**Valve** is an extension point specific to Apache Tomcat in the Catalina architecture. A Valve is attached to the Pipeline of a Container such as Engine, Host, Context, or Wrapper. It intercepts requests at the container layer before processing proceeds to the next component in the Catalina tree.
 
-Hai thành phần có thể cùng xuất hiện trong một request. Chúng không phải hai cách viết khác nhau của cùng một API:
+Both components can appear in the same request. They are not two ways of writing the same API:
 
-- Filter thuộc Servlet API, được ứng dụng khai báo và container gọi theo mapping.
-- Valve thuộc API nội bộ mở rộng của Tomcat, được cấu hình vào Pipeline của Catalina.
+- Filter belongs to the Servlet API, is declared by the application, and is invoked by the container according to mappings.
+- Valve belongs to Tomcat's internal extension API and is configured into Catalina's Pipeline.
 
-Khác biệt này quyết định phạm vi, khả năng di chuyển giữa các servlet container, cách cấu hình và vòng đời của chúng.
+This distinction determines their scope, portability across servlet containers, configuration method, and lifecycle.
 
-## 3. Vị trí trong luồng xử lý request
+## 3. Position in the Request-Processing Flow
 
-Một request HTTP đi vào Tomcat qua Connector của Coyote. Catalina sau đó định tuyến request qua cây Container. Mỗi cấp Container có thể có một Pipeline riêng chứa các Valve. Khi request tới Context và Wrapper phù hợp, Tomcat xây dựng Filter chain theo mapping của ứng dụng rồi gọi Servlet.
+An HTTP request enters Tomcat through a Coyote Connector. Catalina then routes the request through the Container tree. Each Container level can have its own Pipeline containing Valves. Once the request reaches the matching Context and Wrapper, Tomcat constructs the Filter chain per the application's mappings and invokes the Servlet.
 
 ~~~mermaid
 flowchart TD
@@ -45,27 +45,27 @@ flowchart TD
     CO --> C
 ~~~
 
-Sơ đồ thể hiện các lớp chính để so sánh. Pipeline có thể được rút gọn hoặc mở rộng tùy cấu hình và loại Container. Filter chain chỉ được tạo khi request đã được định tuyến đến web application và Servlet mapping tương ứng.
+The diagram highlights the main layers for comparison. Pipelines can be simplified or extended depending on configuration and Container type. The Filter chain is created only after the request has been routed to the web application and its corresponding Servlet mapping.
 
-### 3.1. Valve chạy trong Catalina Pipeline
+### 3.1. Valves run inside the Catalina Pipeline
 
-Tomcat tổ chức Catalina theo cây Server, Service, Engine, Host, Context và Wrapper. Trong các Container có Pipeline, Valve được nối thành chuỗi. Mỗi Valve nhận đối tượng Request và Response của Tomcat, thực hiện công việc của mình rồi thường gọi Valve kế tiếp.
+Tomcat organizes Catalina along the Server, Service, Engine, Host, Context, and Wrapper tree. Inside Containers that have Pipelines, Valves are linked into a chain. Each Valve receives Tomcat's Request and Response objects, performs its work, and normally calls the next Valve.
 
-Ví dụ, một Valve gắn ở Host có thể ghi nhận request của mọi web application thuộc Host đó. Một Valve gắn ở Context chỉ tác động đến một web application. Valve gắn ở Engine có phạm vi rộng hơn, bao phủ các Host phía dưới Engine.
+For example, a Valve attached to a Host can record requests for every web application on that Host. A Valve attached to a Context affects only that single web application. A Valve attached to an Engine has a broader scope, spanning the Hosts beneath that Engine.
 
-Các Valve chuẩn ở cuối Pipeline, thường được gọi là basic Valve, tiếp tục điều phối request xuống Container con hoặc đến Servlet processing tương ứng. Valve bổ sung được thực thi theo thứ tự trong Pipeline trước basic Valve.
+The standard Valve at the end of a Pipeline, commonly called the basic Valve, continues dispatching the request down to the child Container or to the corresponding Servlet processing. Additional Valves run in Pipeline order before the basic Valve.
 
-### 3.2. Filter chạy trong Servlet Filter chain
+### 3.2. Filters run inside the Servlet Filter chain
 
-Filter được chọn dựa trên cấu hình mapping của web application. Mapping có thể dựa trên URL pattern hoặc tên Servlet và có thể giới hạn theo dispatcher type như REQUEST, FORWARD, INCLUDE, ERROR hoặc ASYNC.
+Filters are selected based on the web application's mapping configuration. Mappings can target URL patterns or Servlet names and can be restricted by dispatcher type such as `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, or `ASYNC`.
 
-Filter nhận ServletRequest, ServletResponse và FilterChain. Nó có thể:
+A Filter receives `ServletRequest`, `ServletResponse`, and `FilterChain`. It can:
 
-- Đọc hoặc thay đổi thông tin request trước khi chuyển tiếp.
-- Bọc request/response bằng HttpServletRequestWrapper hoặc HttpServletResponseWrapper.
-- Gọi chain.doFilter để chuyển sang Filter tiếp theo hoặc Servlet đích.
-- Không gọi chain.doFilter để kết thúc request sớm, ví dụ trả về 401 hoặc 403.
-- Thực hiện công việc sau khi Filter/Servlet phía sau hoàn tất.
+- Read or modify request data before forwarding.
+- Wrap request/response using `HttpServletRequestWrapper` or `HttpServletResponseWrapper`.
+- Call `chain.doFilter` to pass control to the next Filter or target Servlet.
+- Omit calling `chain.doFilter` to terminate the request early, e.g., returning 401 or 403.
+- Perform post-processing work after downstream Filters/Servlet finish.
 
 ~~~mermaid
 sequenceDiagram
@@ -87,54 +87,54 @@ sequenceDiagram
     ValveA-->>Client: Response
 ~~~
 
-Trong thực tế, các Valve có thể được đặt ở nhiều cấp khác nhau; sơ đồ chỉ minh họa quan hệ bao quanh giữa lớp Valve và Filter chain. Nếu một Valve không gọi Valve kế tiếp hoặc một Filter không gọi chain.doFilter, request sẽ không tiếp tục theo đường xử lý bình thường.
+In practice, Valves can be placed at several different levels; the diagram simply illustrates the wrapping relationship between the Valve layer and the Filter chain. If a Valve does not invoke the next Valve or a Filter does not call `chain.doFilter`, the request stops advancing along the normal processing path.
 
-## 4. So sánh phạm vi tác động
+## 4. Comparing Scope of Impact
 
-Phạm vi là khác biệt quan trọng nhất khi quyết định dùng Filter hay Valve.
+Scope is the most important difference when deciding between Filter and Valve.
 
-| Vị trí cấu hình | Phạm vi điển hình |
+| Configuration Location | Typical Scope |
 |---|---|
-| Filter trong một web application | Những request của ứng dụng khớp URL/Servlet mapping và dispatcher type |
-| Valve tại Wrapper | Request đi qua Wrapper/Servlet tương ứng |
-| Valve tại Context | Các request thuộc một web application |
-| Valve tại Host | Các request thuộc những ứng dụng trên virtual host đó |
-| Valve tại Engine | Các request đi qua Engine, thường bao phủ nhiều Host |
+| Filter in a web application | Application requests matching URL/Servlet mappings and dispatcher types |
+| Valve at Wrapper | Requests passing through the corresponding Wrapper/Servlet |
+| Valve at Context | Requests belonging to one web application |
+| Valve at Host | Requests belonging to applications on that virtual host |
+| Valve at Engine | Requests passing through the Engine, typically spanning multiple Hosts |
 
-Một Filter khai báo trong ứng dụng A không tự động áp dụng cho ứng dụng B. Muốn dùng lại Filter ở nhiều ứng dụng, cần đóng gói thư viện và khai báo cấu hình ở từng ứng dụng hoặc tạo cơ chế triển khai phù hợp.
+A Filter declared in application A does not automatically apply to application B. To reuse a Filter across multiple applications, you must package it as a library and declare its configuration in each application, or create a suitable deployment mechanism.
 
-Ngược lại, một Valve gắn ở Host hoặc Engine có thể áp dụng cho nhiều ứng dụng mà không cần chỉnh từng WAR. Đây là lý do Valve thường được dùng cho chính sách hoặc chức năng ở lớp Tomcat. Tuy nhiên, phạm vi rộng cũng làm tăng ảnh hưởng của một lỗi cấu hình hoặc lỗi triển khai Valve.
+Conversely, a Valve attached to Host or Engine can apply across multiple applications without modifying individual WARs. That is why Valves are often used for Tomcat-layer policies or capabilities. However, a broader scope also magnifies the blast radius of a Valve misconfiguration or deployment bug.
 
-### 4.1. Ví dụ chọn phạm vi
+### 4.1. Example of choosing scope
 
-Giả sử một Tomcat có hai ứng dụng:
+Suppose one Tomcat runs two applications:
 
-- /shop chạy trên Host shop.example.com.
-- /admin chạy trên cùng Host đó.
+- `/shop` running on Host `shop.example.com`.
+- `/admin` running on the same Host.
 
-Nếu chỉ muốn kiểm tra quyền truy cập các URL quản trị của ứng dụng admin, Filter trong ứng dụng admin là lựa chọn tự nhiên. Nếu muốn ghi access log cho mọi ứng dụng trên Host, AccessLogValve ở cấp Host phù hợp hơn. Nếu muốn chuẩn hóa địa chỉ client từ một reverse proxy tin cậy cho nhiều Host, có thể cân nhắc RemoteIpValve ở cấp phù hợp với kiến trúc triển khai.
+If you only want to check access permissions for administrative URLs in the admin app, a Filter inside the admin app is the natural choice. If you want to record access logs for every application on the Host, `AccessLogValve` at the Host level is a better fit. If you want to normalize client addresses from a trusted reverse proxy across multiple Hosts, consider `RemoteIpValve` at a level matching your deployment architecture.
 
-## 5. So sánh API và dữ liệu request/response
+## 5. Comparing API and Request/Response Data
 
-| Tiêu chí | Servlet Filter | Tomcat Valve |
+| Criterion | Servlet Filter | Tomcat Valve |
 |---|---|---|
-| API | Servlet API, thuộc nền tảng Jakarta Servlet hoặc Java EE cũ | API riêng của Tomcat, thuộc Catalina |
-| Kiểu request/response | ServletRequest/ServletResponse; thường dùng HttpServletRequest/HttpServletResponse | org.apache.catalina.connector.Request và Response |
-| Cách chuyển tiếp | FilterChain.doFilter(request, response) | Valve kế tiếp qua getNext().invoke(request, response) |
-| Bọc request/response | Có Servlet wrapper chuẩn | Làm việc trực tiếp với đối tượng request/response của Tomcat; không dùng Servlet Filter wrapper như cơ chế chính |
-| Mapping | URL pattern, Servlet name và dispatcher type | Vị trí Valve trong Pipeline của Container |
-| Tính di động | Có thể dùng trên các servlet container tuân thủ cùng phiên bản Servlet API | Gắn với Tomcat và phiên bản API nội bộ tương ứng |
-| Mục đích thường gặp | Logic ở tầng web application | Logic ở tầng container/server |
+| API | Servlet API, part of Jakarta Servlet or legacy Java EE | Tomcat-specific API, part of Catalina |
+| Request/response types | `ServletRequest`/`ServletResponse`; commonly `HttpServletRequest`/`HttpServletResponse` | `org.apache.catalina.connector.Request` and `Response` |
+| Forwarding mechanism | `FilterChain.doFilter(request, response)` | Next Valve via `getNext().invoke(request, response)` |
+| Wrapping request/response | Standard Servlet wrappers available | Works directly with Tomcat request/response objects; does not use Servlet Filter wrappers as its primary mechanism |
+| Mapping | URL pattern, Servlet name, and dispatcher type | Valve placement inside a Container's Pipeline |
+| Portability | Portable across servlet containers conforming to the same Servlet API version | Coupled to Tomcat and its corresponding internal API version |
+| Common purpose | Web-application-layer logic | Container/server-layer logic |
 
-Filter dùng kiểu API chuẩn của Servlet nên mã thường dễ mang sang một servlet container khác nếu ứng dụng không phụ thuộc API riêng của Tomcat. Valve có thể truy cập khả năng đặc thù của Catalina, nhưng đổi lại mã nguồn và binary phụ thuộc vào Tomcat.
+Filters use standard Servlet API types, so code is generally easy to port to another servlet container as long as the application does not depend on Tomcat-specific APIs. Valves can access Catalina-specific capabilities, at the trade-off of coupling source code and binaries to Tomcat.
 
-Một Filter thường nhận đối tượng request/response theo abstraction của Servlet API. Valve làm việc với đối tượng của Tomcat, vì vậy có thể truy cập một số thông tin và khả năng ở tầng connector/container mà Servlet API không chuẩn hóa. Khi dùng các API nội bộ đó, cần kiểm tra tương thích khi nâng phiên bản Tomcat.
+A Filter normally receives request/response abstractions from the Servlet API. A Valve operates on Tomcat's objects, enabling access to certain connector/container information and features not standardized by the Servlet API. When relying on such internal APIs, verify compatibility across Tomcat upgrades.
 
-## 6. Cấu hình và thứ tự thực thi
+## 6. Configuration and Execution Order
 
-### 6.1. Khai báo Filter
+### 6.1. Declaring a Filter
 
-Filter có thể được khai báo bằng annotation, deployment descriptor web.xml hoặc đăng ký động qua ServletContext. Ví dụ dùng annotation:
+Filters can be declared via annotations, the `web.xml` deployment descriptor, or programmatic registration via `ServletContext`. Example using annotations:
 
 ~~~java
 import jakarta.servlet.DispatcherType;
@@ -157,7 +157,7 @@ public class RequestIdFilter implements Filter {
 
     @Override
     public void init(FilterConfig config) throws ServletException {
-        // Đọc cấu hình hoặc chuẩn bị tài nguyên ở phạm vi ứng dụng.
+        // Read configuration or prepare application-scoped resources.
     }
 
     @Override
@@ -179,18 +179,18 @@ public class RequestIdFilter implements Filter {
 
     @Override
     public void destroy() {
-        // Giải phóng tài nguyên do Filter sở hữu.
+        // Release resources owned by the Filter.
     }
 }
 ~~~
 
-Ví dụ tạo request ID mới cho mỗi dispatch kiểu REQUEST. Trong hệ thống thực tế, nếu cần giữ cùng một ID xuyên qua nhiều dịch vụ, ứng dụng phải xác định cách tiếp nhận và xác thực ID do upstream gửi đến; không nên tin một header tùy ý từ client mà không có quy tắc kiểm soát.
+This example generates a new request ID for each `REQUEST`-type dispatch. In production systems, if the same ID must be preserved across multiple services, the application must define how to accept and validate IDs sent by upstream services; never trust an arbitrary client-supplied header without validation rules.
 
-Khi khai báo Filter trong web.xml, thứ tự các khai báo và mapping ảnh hưởng thứ tự Filter được áp dụng. Filter có thể được ánh xạ theo URL pattern, Servlet name và dispatcher type. Với đăng ký động, ứng dụng cũng có thể chỉ định mapping và thứ tự đăng ký theo quy tắc của Servlet API.
+When declaring Filters in `web.xml`, the order of declarations and mappings affects the order in which Filters apply. Filters can be mapped by URL pattern, Servlet name, and dispatcher type. With dynamic registration, the application can also specify mappings and registration order per Servlet API rules.
 
-### 6.2. Khai báo Valve
+### 6.2. Declaring a Valve
 
-Valve được khai báo trong cấu hình Tomcat tại Container sở hữu Pipeline. Ví dụ, AccessLogValve có thể được đặt bên trong Host để ghi access log cho các ứng dụng thuộc Host:
+Valves are declared in Tomcat configuration on the Container owning the Pipeline. For example, `AccessLogValve` can be placed inside a Host to write access logs for applications on that Host:
 
 ~~~xml
 <Host
@@ -208,9 +208,9 @@ Valve được khai báo trong cấu hình Tomcat tại Container sở hữu Pip
 </Host>
 ~~~
 
-Đây là đoạn cấu hình minh họa trong cấu trúc server.xml; khi áp dụng cần đặt Valve vào đúng Host đã khai báo và kiểm tra các thuộc tính theo phiên bản Tomcat đang chạy. Valve khác có thể được cấu hình ở Engine, Host hoặc Context tùy chức năng và phạm vi mong muốn.
+This snippet illustrates placement inside `server.xml`; when applying, place the Valve in the right declared Host and verify attributes against your running Tomcat version. Other Valves can be configured at Engine, Host, or Context depending on the desired functionality and scope.
 
-Với Valve tùy chỉnh, lớp triển khai thường mở rộng ValveBase và cài đặt phương thức invoke. Lớp đó phải nằm ở vị trí classloader mà Tomcat có thể nạp khi khởi tạo cấu hình, đồng thời phải tương thích với API của phiên bản Tomcat đang dùng.
+For a custom Valve, the implementation class typically extends `ValveBase` and implements `invoke`. The class must reside where Tomcat's classloader can load it during configuration startup, and must match the API of the target Tomcat version.
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -237,117 +237,117 @@ public class RequestTimingValve extends ValveBase {
 }
 ~~~
 
-Đoạn mã minh họa cách Valve bao quanh lời gọi kế tiếp. Khi triển khai thực tế, cần hoàn thiện định dạng log, xử lý trường hợp không có Valve kế tiếp nếu cấu trúc Pipeline cho phép, tránh ghi dữ liệu nhạy cảm và bảo đảm logging không tạo thêm nút thắt hiệu năng.
+This snippet illustrates how a Valve wraps the next call. In a real implementation, finalize the log format, handle the case where there is no next Valve if the Pipeline structure allows it, avoid logging sensitive data, and ensure logging does not create a performance bottleneck.
 
-### 6.3. Thứ tự và khả năng dừng request
+### 6.3. Order and halting requests
 
-Với Filter, thứ tự chạy được quyết định bởi mapping và quy tắc của Servlet container. Filter đầu tiên có thể gọi Filter tiếp theo bằng chain.doFilter. Khi lời gọi này quay về, Filter có thể thực hiện xử lý hậu kỳ trước khi response hoàn tất.
+For Filters, execution order is governed by mappings and Servlet container rules. The first Filter can call the next Filter via `chain.doFilter`. When that call returns, the Filter can perform post-processing before the response completes.
 
-Với Valve, thứ tự được quyết định bởi Pipeline của Container. Valve gọi Valve kế tiếp bằng invoke. Valve có thể thực hiện công việc trước lời gọi tiếp theo và trong khối finally thực hiện công việc sau khi request đã đi qua phần còn lại của Pipeline.
+For Valves, order is governed by the Container's Pipeline. A Valve invokes the next Valve via `invoke`. It can perform work before the next call and, in a `finally` block, perform work after the request has traversed the rest of the Pipeline.
 
-Cả hai đều có thể dừng luồng xử lý:
+Both can halt processing:
 
-- Filter có thể không gọi chain.doFilter, đặt status và ghi response.
-- Valve có thể không gọi Valve kế tiếp, đặt trạng thái response hoặc xử lý lỗi theo chính sách container.
+- A Filter can omit calling `chain.doFilter`, set a status code, and write a response.
+- A Valve can omit calling the next Valve, set response status, or handle errors per container policy.
 
-Việc dừng request cần được thực hiện có chủ đích. Nếu Filter hoặc Valve quên chuyển tiếp request trong nhánh xử lý bình thường, ứng dụng có thể trả về response rỗng hoặc trạng thái không mong muốn.
+Halting a request must be intentional. If a Filter or Valve forgets to forward the request on the normal path, the application may return an empty response or an unexpected status.
 
-## 7. Vòng đời và quản lý tài nguyên
+## 7. Lifecycle and Resource Management
 
-Filter và Valve đều là đối tượng được dùng lại để phục vụ nhiều request. Chúng không được tạo mới cho từng request. Vì nhiều thread có thể gọi cùng một instance đồng thời, trạng thái mutable đặt trong field cần được bảo vệ hoặc thiết kế thread-safe.
+Both Filters and Valves are reused across many requests. They are not instantiated per request. Because multiple threads can invoke the same instance concurrently, mutable state stored in fields must be protected or designed to be thread-safe.
 
-### 7.1. Vòng đời Filter
+### 7.1. Filter lifecycle
 
-Vòng đời Filter gắn với web application:
+A Filter's lifecycle is tied to the web application:
 
-1. Tomcat đọc cấu hình Filter và tạo instance khi khởi tạo ứng dụng hoặc khi Filter được cần đến theo cấu hình.
-2. Container gọi init(FilterConfig) một lần cho instance để truyền cấu hình và ServletContext liên quan.
-3. Container gọi doFilter cho các request/dispatch khớp mapping.
-4. Khi web application dừng hoặc được reload, container gọi destroy để Filter giải phóng tài nguyên.
+1. Tomcat reads Filter configuration and creates an instance at application startup or when the Filter is needed per configuration.
+2. The container invokes `init(FilterConfig)` once on the instance to pass configuration and the associated `ServletContext`.
+3. The container invokes `doFilter` for requests/dispatches matching the mapping.
+4. When the web application stops or reloads, the container calls `destroy` so the Filter releases resources.
 
-Filter có thể đọc init parameter, truy cập ServletContext và sử dụng các abstraction của Servlet API. Khi ứng dụng redeploy, Filter instance của ứng dụng cũ được hủy và instance mới được tạo theo cấu hình mới.
+A Filter can read init parameters, access `ServletContext`, and use Servlet API abstractions. When an application redeploys, the old Filter instance is destroyed and a new instance is created from the new configuration.
 
-Nếu Filter tạo thread nền, timer, connection hoặc đăng ký listener toàn cục, nó phải dừng hoặc hủy các tài nguyên đó trong destroy. Nếu không, tài nguyên có thể giữ classloader cũ và gây rò rỉ bộ nhớ qua nhiều lần redeploy.
+If a Filter creates background threads, timers, connections, or registers global listeners, it must stop or cancel those resources in `destroy`. Otherwise, resources can retain the old classloader and cause memory leaks across repeated redeploys.
 
-### 7.2. Vòng đời Valve
+### 7.2. Valve lifecycle
 
-Vòng đời Valve gắn với Catalina Container và Pipeline nơi Valve được lắp vào. Valve thường được Tomcat tạo từ cấu hình khi khởi tạo cấu trúc Container; lifecycle của Valve được quản lý cùng quá trình khởi động, dừng hoặc hủy Container/Pipeline tương ứng.
+A Valve's lifecycle is tied to the Catalina Container and Pipeline where it is installed. Valves are typically created by Tomcat from configuration during Container tree initialization; a Valve's lifecycle is managed alongside starting, stopping, or destroying the corresponding Container/Pipeline.
 
-ValveBase tham gia lifecycle của Tomcat và cung cấp các hook nội bộ như khởi tạo, bắt đầu, dừng và hủy. Lớp Valve tùy chỉnh thường tập trung triển khai invoke; nếu cần cấp phát tài nguyên dài hạn, phải dùng đúng hook lifecycle và giải phóng chúng khi Valve dừng hoặc bị hủy.
+`ValveBase` participates in Tomcat's lifecycle and exposes internal hooks for init, start, stop, and destroy. Custom Valve classes generally focus on implementing `invoke`; if long-lived resources must be allocated, use proper lifecycle hooks and release them when the Valve stops or is destroyed.
 
-Phạm vi cấu hình ảnh hưởng thời gian sống thực tế:
+Configuration scope determines the actual lifespan:
 
-- Valve ở Engine hoặc Host thường tồn tại cùng Container cấp đó, có thể tiếp tục tồn tại khi một web application con được redeploy.
-- Valve ở Context gắn với vòng đời của Context ứng dụng.
-- Valve ở Wrapper gắn với Container quản lý Servlet tương ứng.
+- Valves on Engine or Host typically live as long as that Container tier, continuing to exist while a child web application redeploys.
+- Valves on Context are tied to the lifecycle of that application Context.
+- Valves on Wrapper are tied to the Container managing the corresponding Servlet.
 
-Do đó, không nên giả định rằng mọi lần redeploy một WAR đều tạo lại Valve ở Engine hoặc Host. Ngược lại, một Valve đặt trong Context có thể bị dừng và tạo lại khi Context được reload.
+Therefore, do not assume every WAR redeploy recreates Engine or Host Valves. Conversely, a Valve placed on Context can be stopped and recreated when the Context reloads.
 
-### 7.3. So sánh vòng đời
+### 7.3. Lifecycle comparison
 
-| Khía cạnh | Filter | Valve |
+| Aspect | Filter | Valve |
 |---|---|---|
-| Chủ sở hữu | Web application | Catalina Container/Pipeline |
-| Khởi tạo | Container tạo instance và gọi init(FilterConfig) | Tomcat tạo từ cấu hình và quản lý lifecycle của Valve |
-| Xử lý request | doFilter theo mapping và dispatcher type | invoke khi request đi qua Pipeline có Valve |
-| Kết thúc | destroy khi ứng dụng dừng/reload | lifecycle stop/destroy theo Container/Pipeline |
-| Cấu hình runtime | Servlet mapping, init parameter, ServletContext | Thuộc tính Valve và cấu hình Container |
-| Phạm vi redeploy | Theo web application chứa Filter | Phụ thuộc cấp Container đặt Valve |
+| Owner | Web application | Catalina Container/Pipeline |
+| Initialization | Container instantiates and calls `init(FilterConfig)` | Tomcat instantiates from config and manages Valve lifecycle |
+| Request handling | `doFilter` by mapping and dispatcher type | `invoke` when request traverses the Pipeline containing the Valve |
+| Termination | `destroy` when application stops/reloads | Lifecycle stop/destroy with Container/Pipeline |
+| Runtime context | Servlet mapping, init parameters, `ServletContext` | Valve attributes and Container configuration |
+| Redeploy scope | Tied to the web application containing the Filter | Depends on the Container level hosting the Valve |
 
-Với cả hai, việc giải phóng tài nguyên phải tương ứng với nơi sở hữu tài nguyên. Không giữ request, response hoặc dữ liệu người dùng trong field của instance sau khi request kết thúc.
+For both, resource cleanup must match resource ownership. Never retain request, response, or user data in instance fields after a request completes.
 
-## 8. Nên dùng Filter hay Valve?
+## 8. When to Use Filter vs. Valve?
 
-| Yêu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Usually Suitable Choice | Reason |
 |---|---|---|
-| Kiểm tra quyền dựa trên user, role hoặc session của ứng dụng | Filter | Có ServletContext, HttpServletRequest và mapping theo URL |
-| Thêm header hoặc request ID cho một ứng dụng | Filter | Logic thuộc ứng dụng và dùng API chuẩn |
-| Bọc request để đọc body hoặc chuẩn hóa dữ liệu cho Servlet | Filter | Servlet wrapper được thiết kế cho mục đích này |
-| Ghi access log chung cho nhiều ứng dụng của một Host | AccessLogValve | Đặt ở Host để áp dụng tập trung |
-| Chuẩn hóa thông tin IP/scheme từ reverse proxy tin cậy | RemoteIpValve | Xử lý thông tin request ở lớp Tomcat trước khi ứng dụng đọc |
-| Áp dụng một chính sách container cho nhiều web application | Valve ở cấp phù hợp | Phạm vi có thể là Context, Host hoặc Engine |
-| Cần mã chạy trên nhiều servlet container | Filter | API thuộc Servlet specification |
-| Cần truy cập API đặc thù Catalina | Valve | Valve được tích hợp trực tiếp vào Tomcat Pipeline |
+| Checking permissions based on app user, role, or session | Filter | Has `ServletContext`, `HttpServletRequest`, and URL mapping |
+| Adding headers or request IDs for one application | Filter | Application-level logic using standard APIs |
+| Wrapping request to read body or normalize data for Servlet | Filter | Servlet wrappers are designed for this purpose |
+| Writing shared access logs for multiple apps on a Host | `AccessLogValve` | Placed on Host for centralized application |
+| Normalizing IP/scheme info from a trusted reverse proxy | `RemoteIpValve` | Processes request metadata at Tomcat layer before the app reads it |
+| Applying a container policy across multiple web apps | Valve at appropriate level | Scope can be Context, Host, or Engine |
+| Code must run across multiple servlet containers | Filter | API belongs to the Servlet specification |
+| Needs access to Catalina-specific APIs | Valve | Valves integrate directly into the Tomcat Pipeline |
 
-Quy tắc lựa chọn thực tế:
+Practical selection rules:
 
-1. Nếu yêu cầu gắn với nghiệp vụ, user, session hoặc URL của một ứng dụng, bắt đầu với Filter.
-2. Nếu yêu cầu thuộc vận hành Tomcat và cần áp dụng trước khi đi vào ứng dụng hoặc trên nhiều ứng dụng, xem xét Valve.
-3. Nếu cần triển khai trên nhiều servlet container, ưu tiên Filter và Servlet API chuẩn.
-4. Nếu dùng Valve tùy chỉnh, chấp nhận phụ thuộc phiên bản Tomcat và kiểm thử khi nâng cấp.
-5. Đặt extension point ở phạm vi hẹp nhất đáp ứng yêu cầu để giới hạn ảnh hưởng khi có lỗi.
+1. If the requirement ties to business logic, users, sessions, or URLs of one application, start with a Filter.
+2. If the requirement belongs to Tomcat operations and must apply before entering the app or across multiple apps, consider a Valve.
+3. If deploying across different servlet containers, prefer Filters and the standard Servlet API.
+4. If writing a custom Valve, accept Tomcat version coupling and test on upgrades.
+5. Place the extension point at the narrowest scope that satisfies requirements to limit blast radius on failure.
 
-Filter và Valve có thể bổ sung cho nhau. Ví dụ, RemoteIpValve chuẩn hóa địa chỉ client ở lớp Tomcat; Filter trong ứng dụng sau đó dùng thông tin request đã được container xử lý để ghi trace hoặc áp dụng quy tắc nghiệp vụ.
+Filters and Valves can complement one another. For instance, `RemoteIpValve` normalizes client addresses at the Tomcat layer; an application Filter then uses the container-processed request info to record traces or enforce business rules.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-### 9.1. Dùng Valve cho logic nghiệp vụ của một ứng dụng
+### 9.1. Using a Valve for single-application business logic
 
-Một Valve đặt ở Engine hoặc Host có thể ảnh hưởng nhiều ứng dụng. Nếu logic phụ thuộc role, session hoặc cấu hình nghiệp vụ riêng của một WAR, đưa nó vào Valve toàn cục làm tăng liên kết giữa cấu hình server và ứng dụng. Filter thường phù hợp hơn vì có Servlet API và mapping rõ ràng.
+A Valve placed on Engine or Host can affect multiple applications. If logic depends on roles, sessions, or business settings specific to one WAR, placing it in a global Valve increases coupling between server config and the application. A Filter is usually better because it provides the Servlet API and explicit mappings.
 
-### 9.2. Dùng Filter để thay đổi cấu hình connector
+### 9.2. Using a Filter to alter connector behavior
 
-Filter chỉ được gọi sau khi request đã đi vào web application. Nó không phải điểm mở rộng phù hợp để thay đổi cách Connector tiếp nhận kết nối, chuẩn hóa thông tin proxy ở lớp server hoặc cấu hình listener/cổng. Những việc này thuộc cấu hình Tomcat hoặc Valve phù hợp.
+A Filter is only invoked after a request has entered a web application. It is not an appropriate extension point for changing how Connectors accept connections, normalizing proxy info at the server layer, or configuring listeners/ports. Those belong to Tomcat configuration or suitable Valves.
 
-### 9.3. Đặt Valve ở phạm vi quá rộng
+### 9.3. Placing a Valve at too broad a scope
 
-Một Valve lỗi tại Engine có thể làm gián đoạn request của nhiều Host và ứng dụng. Trước khi triển khai, xác định chính xác Container sở hữu Pipeline, kiểm thử trên môi trường staging và có cách rollback cấu hình.
+A broken Valve on Engine can disrupt requests across multiple Hosts and applications. Before deploying, pinpoint the exact Container owning the Pipeline, test in staging, and prepare a configuration rollback.
 
-### 9.4. Không xử lý đồng thời an toàn
+### 9.4. Unsafe concurrency handling
 
-Một instance Filter hoặc Valve có thể xử lý nhiều request cùng lúc. Không lưu request ID, user hiện tại, start time hoặc đối tượng request trong field dùng chung. Hãy dùng biến cục bộ, request attribute hoặc cấu trúc đồng bộ phù hợp.
+A single Filter or Valve instance can serve many concurrent requests. Never store request ID, current user, start time, or request objects in shared fields. Use local variables, request attributes, or proper synchronization structures.
 
-### 9.5. Quên giải phóng tài nguyên
+### 9.5. Forgetting to release resources
 
-Thread nền, executor, timer, file handle hoặc connection do Filter/Valve tạo ra phải được đóng theo lifecycle của chính thành phần đó. Nếu tài nguyên thuộc ứng dụng, giải phóng khi Filter destroy hoặc ứng dụng dừng. Nếu tài nguyên thuộc Valve, giải phóng khi Valve dừng/hủy theo lifecycle của Container.
+Background threads, executors, timers, file handles, or connections created by a Filter/Valve must be closed according to that component's own lifecycle. If owned by the app, release in Filter `destroy` or app stop. If owned by a Valve, release when the Valve stops/destroys per Container lifecycle.
 
-### 9.6. Tin forwarded header từ mọi client
+### 9.6. Trusting forwarded headers from any client
 
-RemoteIpValve và các cơ chế xử lý forwarded header chỉ an toàn khi Tomcat xác định đúng proxy đáng tin cậy. Nếu client có thể tự gửi X-Forwarded-For hoặc X-Forwarded-Proto và Tomcat tin các giá trị đó, log, redirect, URL tuyệt đối hoặc kiểm soát truy cập dựa trên IP có thể bị sai lệch.
+`RemoteIpValve` and forwarded-header handlers are only safe when Tomcat accurately identifies trusted proxies. If arbitrary clients can send `X-Forwarded-For` or `X-Forwarded-Proto` and Tomcat trusts them, logs, redirects, absolute URLs, or IP-based access controls can be spoofed.
 
-## 10. Ví dụ luồng xử lý kết hợp
+## 10. Example Combined Processing Flow
 
-Giả sử Tomcat chạy hai ứng dụng trên cùng Host. Host có AccessLogValve; Context của ứng dụng shop có một Valve đo thời gian; ứng dụng shop đăng ký RequestIdFilter và AuthenticationFilter.
+Suppose Tomcat runs two applications on the same Host. The Host has an `AccessLogValve`; the shop application's Context has a timing Valve; the shop app registers `RequestIdFilter` and `AuthenticationFilter`.
 
 ~~~mermaid
 flowchart TD
@@ -367,34 +367,34 @@ flowchart TD
     H --> O[HTTP response]
 ~~~
 
-Trong luồng này:
+In this flow:
 
-1. AccessLogValve ghi nhận request ở phạm vi Host, nên có thể ghi cả request của ứng dụng khác cùng Host.
-2. Context Timing Valve chỉ đo request đi qua Context của shop.
-3. RequestIdFilter tạo hoặc xác lập request ID ở phạm vi ứng dụng.
-4. AuthenticationFilter kiểm tra phiên đăng nhập hoặc quyền truy cập theo chính sách của shop.
-5. Servlet thực hiện nghiệp vụ và tạo response.
-6. Các Filter và Valve thực hiện phần hậu xử lý sau khi lời gọi tiếp theo hoàn tất.
+1. `AccessLogValve` records requests at the Host scope, so it can also log requests for the other app on that Host.
+2. The Context Timing Valve measures only requests traversing the shop Context.
+3. `RequestIdFilter` generates or establishes the request ID at the application scope.
+4. `AuthenticationFilter` verifies the login session or access permissions per shop policy.
+5. The Servlet executes business logic and produces the response.
+6. Filters and Valves perform post-processing after downstream calls complete.
 
-Nếu AuthenticationFilter từ chối request và không gọi chain.doFilter, Servlet không được gọi. Tuy nhiên, các Valve bao quanh Context vẫn có thể hoàn tất phần hậu xử lý và AccessLogValve vẫn có thể ghi kết quả nếu request đã đi qua vị trí của nó.
+If `AuthenticationFilter` rejects a request and skips `chain.doFilter`, the Servlet is not called. However, Valves wrapping the Context still execute their post-processing, and `AccessLogValve` still logs the result if the request passed through its position.
 
-## 11. Quy trình triển khai an toàn
+## 11. Safe Deployment Workflow
 
-Trước khi triển khai Filter hoặc Valve, hãy xác định yêu cầu, phạm vi và chủ sở hữu tài nguyên.
+Before deploying a Filter or Valve, define requirements, scope, and resource ownership.
 
-- Viết rõ request nào phải đi qua extension point và request nào không cần.
-- Chọn Filter cho logic ở tầng ứng dụng; chọn Valve cho logic ở tầng Tomcat.
-- Đặt Filter mapping hoặc Valve vào đúng URL, Servlet, dispatcher type hoặc Container.
-- Xác định thứ tự thực thi và hành vi khi thành phần từ chối hoặc lỗi.
-- Kiểm tra tính thread-safe vì một instance có thể được nhiều request sử dụng đồng thời.
-- Kiểm tra logging không ghi token, cookie, session ID hoặc dữ liệu nhạy cảm.
-- Đóng tài nguyên trong đúng lifecycle hook.
-- Kiểm thử request bình thường, request lỗi, forward/include/error dispatch và async nếu ứng dụng sử dụng.
-- Khi dùng Valve tùy chỉnh, kiểm tra classloader và tương thích API của phiên bản Tomcat đích.
-- Triển khai trên môi trường thử nghiệm, kiểm tra log/metric và chuẩn bị rollback.
+- Explicitly document which requests must pass through the extension point and which should not.
+- Choose Filter for application-layer logic; choose Valve for Tomcat-layer logic.
+- Place the Filter mapping or Valve on the exact URL, Servlet, dispatcher type, or Container.
+- Define execution order and behavior when the component rejects or errors.
+- Verify thread-safety because one instance can serve many concurrent requests.
+- Verify logging never writes tokens, cookies, session IDs, or sensitive data.
+- Close resources inside the appropriate lifecycle hook.
+- Test normal requests, error requests, forward/include/error dispatches, and async if used by the app.
+- For custom Valves, verify classloader placement and API compatibility with the target Tomcat version.
+- Deploy to a staging environment, monitor logs/metrics, and prepare a rollback plan.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Filter và Valve đều có thể quan sát, thay đổi hoặc chặn một request trước khi request đến Servlet, đồng thời có thể thực hiện công việc hậu xử lý khi response quay trở lại. Sự khác biệt cốt lõi nằm ở lớp kiến trúc mà chúng thuộc về: Filter là extension point chuẩn của Servlet trong một web application; Valve là extension point riêng của Tomcat trong Pipeline của Catalina.
+Both Filter and Valve can inspect, modify, or block a request before it reaches a Servlet, and perform post-processing when the response returns. The core difference lies in the architectural layer they inhabit: Filter is the standard Servlet extension point inside a web application; Valve is Tomcat's proprietary extension point in Catalina's Pipeline.
 
-Filter phù hợp với logic ứng dụng cần Servlet API, URL mapping, session và khả năng di chuyển giữa các servlet container. Valve phù hợp với chức năng ở lớp Tomcat cần phạm vi từ một Context đến Host hoặc Engine, hoặc cần khả năng đặc thù của Catalina. Chọn đúng phạm vi và gắn việc cấp phát/giải phóng tài nguyên với đúng vòng đời sẽ giúp hệ thống dễ vận hành, kiểm thử và nâng cấp hơn.
+Filters suit application logic requiring the Servlet API, URL mappings, sessions, and portability across servlet containers. Valves suit Tomcat-layer functionality needing scope from a single Context up to Host or Engine, or requiring Catalina-specific capabilities. Choosing the right scope and tying resource allocation/cleanup to the right lifecycle makes systems easier to operate, test, and upgrade.

@@ -1,43 +1,43 @@
-# Phân biệt tạo mới, dùng lại và cache sản phẩm trong cùng một factory
+# Distinguishing Fresh Creation, Reuse, and Product Caching Within the Same Factory
 
-## Mục tiêu
+## Objectives
 
-Trong **Abstract Factory**, một factory cung cấp các cách tạo ra **một họ sản phẩm có liên quan** (ví dụ: nút bấm, bảng màu và biểu tượng của giao diện Dark). Mẫu thiết kế này quy định cách client yêu cầu sản phẩm qua các abstraction; nó **không bắt buộc mọi lời gọi phải cấp phát một đối tượng mới**. Chính sách vòng đời của từng sản phẩm là quyết định thiết kế riêng, miễn tuân thủ contract mà client được hứa hẹn.
+In **Abstract Factory**, a factory provides ways to create **a family of related products** (for example: buttons, palette, and icons of the Dark theme). This design pattern specifies how clients request products through abstractions; it **does not require every call to allocate a new object**. Each product's lifecycle policy is a separate design decision, as long as it adheres to the contract promised to the client.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tạo mới**, **dùng lại một instance** và **cache theo khóa**, kể cả ý nghĩa của identity (`==`) và trạng thái.
-- Chọn chính sách phù hợp cho các sản phẩm khác nhau **trong cùng một concrete factory**.
-- Xác định chủ sở hữu tài nguyên, thời điểm giải phóng, giới hạn cache và các rủi ro khi chia sẻ đối tượng.
+- Distinguish **fresh creation**, **reusing a single instance**, and **keyed caching**, including the semantics of identity (`==`) and state.
+- Choose the appropriate policy for different products **within the same concrete factory**.
+- Identify resource ownership, release timing, cache limits, and the risks of sharing objects.
 
-## 1. Ba chính sách vòng đời khác nhau ở đâu?
+## 1. Where Do the Three Lifecycle Policies Differ?
 
-Giả sử `DarkUiFactory` tạo ra các sản phẩm thuộc cùng họ giao diện tối:
+Suppose `DarkUiFactory` creates products belonging to the same dark UI family:
 
-- `createButton("Save")`: mỗi lần trả về một nút mới vì nút có trạng thái tương tác riêng.
-- `palette()`: luôn trả về một bảng màu bất biến của factory, vì mọi client có thể đọc chung.
-- `icon("save")`: lần đầu tạo icon cho khóa `save`; các lần gọi tiếp theo với cùng khóa nhận lại icon đã cache.
+- `createButton("Save")`: returns a new button on each call because a button has its own interaction state.
+- `palette()`: always returns an immutable color palette of the factory, because all clients can read it in common.
+- `icon("save")`: creates an icon for key `save` on the first call; subsequent calls with the same key receive the cached icon.
 
-| Tiêu chí | Tạo mới (*new per call*) | Dùng lại (*shared instance*) | Cache (*keyed reuse*) |
+| Criterion | Fresh creation (*new per call*) | Reuse (*shared instance*) | Caching (*keyed reuse*) |
 |---|---|---|---|
-| Quy tắc trả về | Một instance mới cho mỗi lần gọi | Một instance đã có, thường cố định theo factory | Tra theo khóa; trúng cache thì dùng lại, trượt thì tạo và lưu |
-| Điều kiện dùng phù hợp | Có trạng thái độc lập, có quyền sở hữu riêng | Không đổi trạng thái hoặc có thể chia sẻ an toàn | Kết quả có thể chia sẻ và việc tạo/tải lại đủ tốn kém |
-| Identity khi gọi hai lần | Thường khác nhau | Giống nhau trong cùng phạm vi chia sẻ | Giống nhau nếu **cùng khóa, cache còn hiệu lực** |
-| Số lượng instance | Tăng theo số lần tạo | Thường một instance mỗi factory/phạm vi | Tối đa theo số khóa đang được giữ |
-| Bộ nhớ/tài nguyên | Nhiều instance đang hoạt động | Giữ một instance lâu dài | Tốn bộ nhớ theo số mục; cần giới hạn hoặc loại bỏ |
-| Bên quản lý vòng đời điển hình | Client nhận sản phẩm | Factory/container | Factory/cache |
+| Return rule | A new instance for each call | An existing instance, usually fixed per factory | Look up by key; reuse on cache hit, create and store on miss |
+| Suitable conditions | Has independent state, has separate ownership | Does not change state or can be shared safely | Result is shareable and creation/reloading is sufficiently expensive |
+| Identity across two calls | Usually different | Identical within the same sharing scope | Identical if **same key and cache entry is still valid** |
+| Number of instances | Grows with the number of creations | Usually one instance per factory/scope | Up to the number of keys currently retained |
+| Memory/resources | Many active instances | Holds one instance long-term | Consumes memory per entry; requires limits or eviction |
+| Typical lifecycle manager | Client receiving the product | Factory/container | Factory/cache |
 
-**Lưu ý về thuật ngữ:** cache cũng là một hình thức *dùng lại*. Trong bài này, “dùng lại” chỉ trường hợp chia sẻ một instance xác định, còn “cache” nhấn mạnh cơ chế **tra cứu theo khóa, tạo lười và vô hiệu hóa**. Singleton, shared instance và object pool cũng không đồng nghĩa: pool thường *cho mượn rồi thu hồi* những đối tượng hữu hạn, còn cache thường giữ kết quả để trả lại khi yêu cầu trùng khóa.
+**Terminology note:** caching is also a form of *reuse*. In this lesson, “reuse” refers to sharing a fixed instance, whereas “cache” emphasizes the mechanism of **keyed lookup, lazy creation, and invalidation**. Singleton, shared instance, and object pool are not synonymous either: a pool typically *lends out and reclaims* finite objects, while a cache typically retains results to return them when a request matches the same key.
 
-## 2. Ví dụ Java: ba chính sách trong một Abstract Factory
+## 2. Java Example: Three Policies in One Abstract Factory
 
-Contract công khai cho phép client làm việc với họ sản phẩm `Button`, `Palette`, `Icon` mà không phụ thuộc lớp Dark cụ thể:
+The public contract allows clients to work with the `Button`, `Palette`, and `Icon` product family without depending on concrete Dark classes:
 
 ```java
 interface UiFactory {
-    Button createButton(String label); // Mới mỗi lần
-    Palette palette();                  // Dùng chung trong factory
-    Icon icon(String id);               // Cache theo id
+    Button createButton(String label); // New each time
+    Palette palette();                  // Shared within the factory
+    Icon icon(String id);               // Cached by id
 }
 
 interface Button {
@@ -56,7 +56,7 @@ interface Icon {
 }
 ```
 
-Một concrete factory của họ Dark có thể triển khai cả ba chiến lược. Đoạn dưới đây là ví dụ hoàn chỉnh chạy với **Java 17+**; dữ liệu `source` chỉ mô phỏng đường dẫn tài nguyên icon để dễ quan sát cơ chế cache.
+A concrete factory of the Dark family can implement all three strategies. The snippet below is a complete example running on **Java 17+**; the `source` data merely simulates an icon resource path to make the caching mechanism easy to observe.
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -103,18 +103,18 @@ final class DarkButton implements Button {
     }
 }
 
-// record giữ dữ liệu bất biến: phù hợp để chia sẻ.
+// Record holds immutable data: suitable for sharing.
 record DarkPalette(String background, String foreground)
         implements Palette {}
 
 record DarkIcon(String id, String source) implements Icon {}
 
 final class DarkUiFactory implements UiFactory {
-    // Tạo một lần cho chính instance factory này.
+    // Created once for this factory instance itself.
     private final Palette sharedPalette =
             new DarkPalette("#202124", "#FFFFFF");
 
-    // Cache tách biệt cho từng instance factory.
+    // Separate cache per factory instance.
     private final ConcurrentMap<String, Icon> iconCache =
             new ConcurrentHashMap<>();
 
@@ -161,121 +161,120 @@ public class Demo {
 }
 ```
 
-Ở đây `DarkButton` là đối tượng có trạng thái (`clicks`), nên mỗi nút phải độc lập. `DarkPalette` và `DarkIcon` là các `record` bất biến, có thể chia sẻ an toàn. `ConcurrentHashMap` bảo vệ thao tác tra cứu/thêm mục cache khi nhiều luồng gọi factory; tính an toàn của **chính sản phẩm được cache** vẫn phải được bảo đảm riêng.
+Here `DarkButton` is a stateful object (`clicks`), so each button must be independent. `DarkPalette` and `DarkIcon` are immutable `record`s, which can be shared safely. `ConcurrentHashMap` protects cache lookup/insertion operations when multiple threads call the factory; the safety of **the cached product itself** must still be ensured separately.
 
-Factory thứ hai như `LightUiFactory` có thể triển khai **cùng interface `UiFactory`** nhưng tạo `LightButton`, `LightPalette`, `LightIcon`. Nhờ đó client đổi cả họ sản phẩm bằng cách đổi factory, trong khi chính sách vòng đời của từng loại vẫn do concrete factory kiểm soát. Cache icon bên trong `DarkUiFactory` chỉ chứa icon Dark, giúp tránh lẫn sản phẩm Dark/Light.
+A second factory such as `LightUiFactory` can implement **the same `UiFactory` interface** while creating `LightButton`, `LightPalette`, and `LightIcon`. Thus the client switches the entire product family by swapping the factory, while the lifecycle policy of each kind remains under the concrete factory's control. The icon cache inside `DarkUiFactory` holds only Dark icons, helping prevent mixing Dark/Light products.
 
-### Minh họa luồng trả về
+### Return Flow Illustration
 
 ```mermaid
 flowchart TD
-    C["Client dùng UiFactory"] --> F["DarkUiFactory"]
-    F -->|"createButton(label)"| N["new DarkButton mỗi lần"]
-    F -->|"palette()"| S["sharedPalette: một instance"]
-    F -->|"icon(id)"| K{"iconCache có id?"}
-    K -->|"Có"| H["Trả về icon đang lưu"]
-    K -->|"Chưa"| M["Tạo DarkIcon(id), lưu cache"]
+    C["Client using UiFactory"] --> F["DarkUiFactory"]
+    F -->|"createButton(label)"| N["new DarkButton each time"]
+    F -->|"palette()"| S["sharedPalette: single instance"]
+    F -->|"icon(id)"| K{"iconCache has id?"}
+    K -->|"Yes"| H["Return stored icon"]
+    K -->|"No"| M["Create DarkIcon(id), store in cache"]
     M --> H
 ```
 
-**Điều code minh họa chưa làm:** cache đang giữ mọi khóa mãi cho đến khi factory không còn được tham chiếu. Đây là ví dụ về *cơ chế*, chưa phải cấu hình cache dùng cho hệ thống có tập khóa rất lớn hoặc tài nguyên cần đóng.
+**What the illustration code does not yet handle:** the cache retains every key forever until the factory is no longer referenced. This is an example of the *mechanism*, not a cache configuration for systems with a very large key set or closeable resources.
 
-## 3. Chọn chính sách từ đặc điểm của sản phẩm
+## 3. Choosing a Policy Based on Product Characteristics
 
-### A. Tạo mới khi trạng thái phải độc lập
+### A. Fresh Creation When State Must Be Independent
 
-Một sản phẩm như button, form, request context hoặc transaction có thể mang dữ liệu riêng của người dùng/lần sử dụng. Nếu factory trả cùng một instance, client này có thể nhìn thấy hoặc làm thay đổi trạng thái của client khác.
+A product such as a button, form, request context, or transaction can carry data specific to a user or invocation. If the factory returns the same instance, one client could observe or mutate another client's state.
 
-- Dùng `new` trên mỗi lần gọi nếu mỗi yêu cầu phải có dữ liệu riêng hoặc có vòng đời riêng.
-- Không cache các đối tượng đang thay đổi theo phiên, request hoặc transaction bằng khóa quá rộng.
-- Nếu tạo đối tượng tốn kém nhưng buộc phải có trạng thái tách biệt, cân nhắc *object pool* với cơ chế mượn/trả và reset trạng thái; đừng biến cache thành pool ngầm.
+- Use `new` on every call if each request must have its own data or its own lifecycle.
+- Do not cache objects that change per session, request, or transaction under an overly broad key.
+- If creating an object is expensive yet isolated state is mandatory, consider an *object pool* with borrow/return and state-reset mechanisms; do not turn a cache into an implicit pool.
 
-Ví dụ sai: cache `Button` theo nhãn `"Save"`. Hai màn hình cùng tên nút có thể chia sẻ số lần click, trạng thái disabled hoặc listener ngoài ý muốn.
+Wrong example: caching `Button` by the `"Save"` label. Two screens with the same button name could unintentionally share click counts, disabled state, or listeners.
 
-### B. Dùng lại khi một giá trị có thể chia sẻ ổn định
+### B. Reuse When a Value Can Be Shared Stably
 
-Bảng màu hoặc cấu hình bất biến có thể được tạo ở constructor factory rồi cấp lại cho mọi client. Một shared instance có thể tốt hơn cache khi sản phẩm **không có khóa biến thể** và luôn dùng cùng một cấu hình trong phạm vi factory.
+An immutable palette or configuration can be created in the factory constructor and handed out to all clients. A shared instance can be better than a cache when the product **has no keyed variants** and always uses the same configuration within the factory's scope.
 
-- Xác định rõ **phạm vi chia sẻ**: một factory instance, một request, một tenant, hay toàn ứng dụng.
-- Ưu tiên kiểu bất biến (ví dụ `record` chứa các giá trị bất biến), hoặc bảo đảm đồng bộ hóa nếu cần dùng chung đối tượng mutable.
-- Không mặc định mọi thứ được dùng lại đều là Singleton toàn ứng dụng: hai instance `DarkUiFactory` trong ví dụ có hai `sharedPalette` khác nhau.
+- Clearly define the **sharing scope**: one factory instance, one request, one tenant, or the entire application.
+- Prefer immutable types (e.g., a `record` containing immutable values), or ensure synchronization if a mutable object must be shared.
+- Do not assume everything reused is an application-wide Singleton: two `DarkUiFactory` instances in the example have two distinct `sharedPalette` instances.
 
-### C. Cache khi có các biến thể theo khóa
+### C. Caching When Keyed Variants Exist
 
-Icon `save`, template biên dịch, metadata schema hoặc kết quả phân tích cấu hình thường có nhiều biến thể; việc tải, giải mã hay xây dựng lại có thể tốn thời gian. Cache trả lại kết quả nếu khóa giống nhau và kết quả vẫn hợp lệ.
+A `save` icon, compiled template, schema metadata, or configuration parsing result often has many variants; loading, decoding, or rebuilding them can take significant time. A cache returns the result if the key matches and the result is still valid.
 
-Một cache đúng cần làm rõ:
+A proper cache needs to clarify:
 
-1. **Khóa:** khóa phải chứa *mọi thông tin ảnh hưởng đến kết quả*. Nếu icon phụ thuộc tên, kích thước, ngôn ngữ, theme, version thì chỉ dùng `id` có thể sai. Khi factory cố định theme Dark, có thể bỏ theme khỏi khóa **trong cache riêng của factory Dark**.
-2. **Giá trị:** nên là bất biến hoặc thread-safe; không chia sẻ đối tượng có mutable state chỉ dành cho một client.
-3. **Phạm vi:** cache sống theo factory, request hay ứng dụng? Hai factory có thể cần cache khác nhau để không rò dữ liệu giữa theme/tenant.
-4. **Hết hạn:** cấu hình thay đổi, asset cập nhật hoặc yêu cầu tải lại thì cần invalidation, TTL, giới hạn kích thước hay version của khóa.
-5. **Lỗi:** không nên biến một thất bại tải tài nguyên tạm thời thành giá trị hợp lệ được cache mãi.
+1. **Key:** the key must contain *all information affecting the result*. If an icon depends on name, size, language, theme, and version, using only `id` can be wrong. When a factory fixes the Dark theme, theme can be omitted from the key **inside the Dark factory's private cache**.
+2. **Value:** should be immutable or thread-safe; do not share an object with mutable state intended for a single client.
+3. **Scope:** does the cache live per factory, per request, or per application? Two factories may need separate caches to avoid leaking data across themes/tenants.
+4. **Expiration:** when configuration changes, assets are updated, or a reload is requested, invalidation, TTL, size limits, or key versioning are required.
+5. **Errors:** a transient resource-loading failure should not be turned into a valid value cached indefinitely.
 
-Nếu icon thật phụ thuộc thêm `scale` và `locale`, khóa có thể là:
+If a real icon also depends on `scale` and `locale`, the key can be:
 
 ```java
 record IconKey(String id, int scale, String locale) {}
 
-// Ví dụ: ConcurrentMap<IconKey, Icon> iconCache
-// Chỉ dùng id khi scale và locale đã cố định trong phạm vi factory.
+// Example: ConcurrentMap<IconKey, Icon> iconCache
+// Use only id when scale and locale are already fixed within the factory scope.
 ```
 
-**Hiệu năng thực tế:** cache có lợi khi chi phí tạo/tải và tần suất gọi lặp đủ lớn để bù bộ nhớ, lookup, đồng bộ hóa và chi phí invalidation. Đừng thêm cache chỉ vì gọi `new` trông có vẻ tốn kém; hãy đo thời gian, số lần hit/miss và dung lượng.
+**Actual performance:** caching pays off when creation/loading cost and call repetition frequency are high enough to offset memory, lookup, synchronization, and invalidation overhead. Do not add a cache just because calling `new` looks expensive; measure latency, hit/miss counts, and memory footprint.
 
-## 4. Ai sở hữu sản phẩm và khi nào giải phóng?
+## 4. Who Owns the Product and When Is It Released?
 
-Abstract Factory mô tả cách cung cấp sản phẩm, nhưng **không tự định nghĩa quyền sở hữu tài nguyên**. Contract API cần trả lời ai được `close()`, ai giữ tham chiếu và khi nào sản phẩm hết hiệu lực.
+Abstract Factory describes how products are provided, but **does not itself define resource ownership**. The API contract needs to answer who is allowed to call `close()`, who holds references, and when a product becomes invalid.
 
-| Trường hợp | Chủ sở hữu thường gặp | Kết thúc vòng đời |
+| Case | Common owner | End of lifecycle |
 |---|---|---|
-| Mỗi lần tạo mới, có tài nguyên đóng được | Client nhận sản phẩm | Client `close()` sau khi sử dụng, thường bằng `try-with-resources` |
-| Shared instance do factory quản lý | Factory hoặc DI container | Factory/container đóng một lần khi kết thúc scope |
-| Sản phẩm được cache do factory quản lý | Cache/factory | Evict/invalidate và đóng khi chắc chắn không còn ai sử dụng; dọn cache khi factory đóng |
-| Đối tượng mượn từ pool | Pool | Client **trả về pool** sau khi dùng; pool quyết định đóng tài nguyên gốc |
+| Created fresh each time, with a closeable resource | Client receiving the product | Client calls `close()` after use, typically via `try-with-resources` |
+| Shared instance managed by the factory | Factory or DI container | Factory/container closes it once when the scope ends |
+| Cached product managed by the factory | Cache/factory | Evict/invalidate and close when certain no one is still using it; clear cache when the factory closes |
+| Object borrowed from a pool | Pool | Client **returns it to the pool** after use; the pool decides when to close the underlying resource |
 
-Ví dụ với kết nối cơ sở dữ liệu: không cache **một connection đang có transaction** rồi đưa cho mọi client. Nếu cần dùng lại kết nối, dùng connection pool quản lý việc mượn/trả; transaction phải độc lập. Tương tự, nếu factory cache đối tượng `AutoCloseable`, tránh để client tùy ý đóng shared object mà client khác vẫn đang dùng.
+For example, with database connections: do not cache **a connection carrying an active transaction** and hand it out to every client. If connections need to be reused, use a connection pool to manage borrowing/returning; transactions must stay isolated. Similarly, if a factory caches `AutoCloseable` objects, avoid letting a client arbitrarily close a shared object that other clients are still using.
 
-Một số nguyên tắc thực thi:
+Some implementation principles:
 
-- Factory có cache tài nguyên cần một cơ chế hủy rõ ràng, chẳng hạn `close()` hoặc lifecycle hook do container gọi.
-- Nếu sản phẩm vẫn còn được client sử dụng, **eviction không đồng nghĩa được đóng ngay**; có thể cần reference counting, lease, hoặc chính sách không đóng trong khi còn người mượn.
-- Nếu factory có thể bị đóng khi còn người gọi, phải xác định hành vi sau `close()` (thường từ chối yêu cầu mới) và xử lý an toàn việc đóng trùng.
-- Không trả reference tới tài nguyên dùng chung thuộc scope ngắn hơn vòng đời của client (ví dụ cache trong request nhưng giữ reference sang request sau).
+- A factory that caches resources needs an explicit teardown mechanism, such as `close()` or a lifecycle hook invoked by the container.
+- If a product is still in use by a client, **eviction does not mean closing immediately**; reference counting, a lease, or a policy of not closing while borrowers remain may be required.
+- If a factory can be closed while callers still exist, behavior after `close()` must be defined (typically rejecting new requests) and duplicate closes must be handled safely.
+- Do not return a reference to a shared resource whose scope is shorter than the client's lifecycle (for instance, caching per request yet retaining the reference into a subsequent request).
 
-## 5. Tính đúng đắn khi có nhiều luồng và khi cấu hình đổi
+## 5. Correctness Under Multithreading and Configuration Changes
 
-`ConcurrentHashMap.computeIfAbsent` phù hợp để minh họa cache đơn giản: việc thêm giá trị theo khóa là nguyên tử đối với map; nhiều lời gọi đồng thời cùng khóa thường nhận lại cùng giá trị được lưu. Tuy nhiên:
+`ConcurrentHashMap.computeIfAbsent` is suitable for illustrating a simple cache: inserting a value by key is atomic with respect to the map; concurrent calls for the same key typically receive the same stored value. However:
 
-- Chỉ có map thread-safe **không có nghĩa** mọi method của sản phẩm cached thread-safe. Sản phẩm mutable vẫn cần đồng bộ hoặc cô lập.
-- Hàm tạo giá trị cho `computeIfAbsent` nên ngắn, không có side effect nguy hiểm, không cập nhật đệ quy chính map; có thể thử tạo lại khi lần trước thất bại hoặc không lưu được giá trị.
-- Cache không giới hạn có thể tăng bộ nhớ liên tục. Hệ thống thật thường dùng thư viện cache có `maximumSize`, TTL, thống kê hit/miss và chính sách loại bỏ.
-- Nếu theme, asset hoặc cấu hình ảnh hưởng tới sản phẩm thay đổi, cần **tạo factory mới**, thay khóa bằng version mới hoặc chủ động invalidate cache. Không được tiếp tục cấp kết quả cũ như thể còn hợp lệ.
-- Nếu constructor của cached product tải file, gọi mạng hay nắm handle, cần cân nhắc timeout, lỗi và cơ chế đóng/thu hồi tài nguyên khi evict.
+- Simply having a thread-safe map **does not mean** every method on the cached product is thread-safe. Mutable products still require synchronization or isolation.
+- The value-computation function for `computeIfAbsent` should be short, free of dangerous side effects, and must not recursively update the map itself; it can retry creation when a previous attempt failed or did not store a value.
+- An unbounded cache can grow memory continuously. Real systems typically use a cache library with `maximumSize`, TTL, hit/miss statistics, and eviction policies.
+- If the theme, assets, or configuration affecting the product change, one must **create a new factory**, switch to a new versioned key, or proactively invalidate the cache. Stale results must not continue to be served as if still valid.
+- If the cached product's constructor loads files, makes network calls, or acquires handles, timeouts, errors, and resource closing/reclamation upon eviction must be considered.
 
-Đặc biệt, **đừng biến identity thành logic nghiệp vụ**. `factory.icon("save") == factory.icon("save")` đúng trong ví dụ khi cùng cache còn hiệu lực, nhưng client nên so sánh các giá trị nghiệp vụ hoặc sử dụng hành vi của `Icon`. Nếu một ngày factory đổi sang cache có TTL, hai lần gọi cách xa nhau có thể trả hai instance khác nhau nhưng vẫn có cùng ý nghĩa.
+In particular, **do not turn object identity into business logic**. `factory.icon("save") == factory.icon("save")` holds in the example while the same cache remains valid, yet clients should compare business values or use `Icon` behavior. If one day the factory switches to a TTL cache, two calls spaced far apart may return two different instances that still carry the exact same meaning.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common Design Pitfalls
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cache sản phẩm mutable theo khóa không đủ cụ thể | Rò trạng thái giữa người dùng/lần gọi | Tạo mới hoặc xác định khóa và phạm vi tách biệt thật sự |
-| Dùng shared instance cho tài nguyên không thread-safe | Race condition, dữ liệu sai | Bất biến, đồng bộ hóa hoặc cấp instance riêng |
-| Cache theo `id` dù kết quả còn phụ thuộc theme/version | Trả sai họ sản phẩm hoặc dữ liệu cũ | Đưa dependency vào khóa, tách cache theo concrete factory, invalidate |
-| Giữ cache vô hạn | Tăng heap, giữ tài nguyên quá lâu | Giới hạn dung lượng/TTL/eviction và đo hit/miss |
-| Client đóng một shared/cached resource | Client khác nhận đối tượng đã đóng | Quy định ownership; factory/pool quản lý việc giải phóng |
-| Chỉ kiểm tra `==` để kết luận chức năng đúng | Test quá phụ thuộc chiến lược tối ưu | Kiểm thử đồng thời **nội dung, trạng thái độc lập, họ sản phẩm và vòng đời** |
+| Caching a stateful/mutable product under an insufficiently specific key | State leaks across users/invocations | Create fresh instances or define truly isolated keys and scopes |
+| Using a shared instance for a non-thread-safe resource | Race conditions, corrupted data | Make immutable, synchronize, or issue separate instances |
+| Caching only by `id` even though results also depend on theme/version | Returns wrong product family or stale data | Include dependencies in the key, separate caches per concrete factory, invalidate |
+| Keeping an unbounded cache | Heap growth, holding resources too long | Bound capacity/TTL/eviction and measure hit/miss |
+| Client closes a shared/cached resource | Other clients receive an already-closed object | Specify ownership; factory/pool manages release |
+| Checking only `==` to conclude functionality is correct | Tests become overly coupled to an optimization strategy | Test **content, state isolation, product family, and lifecycle** together |
 
-## 7. Cách tự kiểm tra thiết kế
+## 7. How to Self-Check Your Design
 
-Với một interface Abstract Factory, hãy tự trả lời bốn câu hỏi cho **từng method**, không áp cùng một chính sách lên toàn bộ factory:
+For an Abstract Factory interface, answer four questions for **each method**, without applying the same policy blindly across the entire factory:
 
-1. Sản phẩm có trạng thái riêng của từng client hay không? Nếu có, ưu tiên tạo mới.
-2. Sản phẩm có thể chia sẻ an toàn và chỉ có một biến thể trong scope hiện tại hay không? Nếu có, dùng lại một instance.
-3. Có nhiều biến thể xác định được bằng khóa và việc tạo lại có chi phí đáng kể hay không? Nếu có, cân nhắc cache có giới hạn/invalidation.
-4. Ai giữ, ai đóng và sản phẩm còn dùng được đến thời điểm nào? Viết rõ contract trước khi client bắt đầu giữ tham chiếu lâu dài.
+1. Does the product carry per-client state? If yes, prefer fresh creation.
+2. Can the product be shared safely and does it have only a single variant in the current scope? If yes, reuse one instance.
+3. Are there multiple variants identifiable by key, and is re-creating them significantly costly? If yes, consider a bounded cache with invalidation.
+4. Who holds it, who closes it, and until when is the product usable? Write the contract clearly before clients start holding long-lived references.
 
-Trong ví dụ, có thể xác minh ba tính chất chính: hai button mới không chia sẻ `clickCount`; palette trả cùng giá trị nhất quán của họ Dark; icon cùng khóa được dùng lại, khác khóa cho ra icon tương ứng. Khi mở rộng sang `LightUiFactory`, xác minh mọi sản phẩm do factory đó cấp đều thuộc họ Light.
+In the example, three core properties can be verified: two new buttons do not share `clickCount`; `palette()` returns the same consistent value of the Dark family; icons with the same key are reused, while different keys yield corresponding icons. When extending to `LightUiFactory`, verify that every product issued by that factory belongs to the Light family.
 
-**Kết luận:** Abstract Factory chịu trách nhiệm giữ client độc lập với **họ sản phẩm cụ thể**. Còn **tạo mới, dùng lại hay cache** là các chính sách vòng đời có thể cùng tồn tại bên trong một factory, tùy trạng thái, chi phí, phạm vi chia sẻ và quyền sở hữu tài nguyên của từng loại sản phẩm.
-
+**Conclusion:** Abstract Factory is responsible for keeping clients independent of **concrete product families**. Meanwhile, **fresh creation, reuse, or caching** are lifecycle policies that can coexist within one factory, depending on each product type's state, cost, sharing scope, and resource ownership.

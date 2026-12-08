@@ -1,72 +1,72 @@
-# Deque đơn điệu cho cực trị trên cửa sổ trượt
+# Monotonic Deque for Sliding Window Extrema
 
-Một hệ thống giám sát muốn biết **giá trị lớn nhất trong 60 mẫu mới nhất** sau mỗi mẫu cảm biến mới. Một bảng điểm muốn tìm **điểm thấp nhất của 5 bài kiểm tra liên tiếp**. Một ứng dụng phân tích thời gian phản hồi muốn theo dõi **độ trễ cao nhất trong k yêu cầu gần đây**. Cả ba đều có dạng bài toán **cực trị trên cửa sổ trượt (sliding window maximum/minimum)**.
+A monitoring system wants the **maximum value across the latest 60 sensor samples** after each new reading. A gradebook wants the **lowest score across every 5 consecutive quizzes**. A latency profiler tracks the **highest latency among the latest k requests**. All three are instances of the **sliding window maximum/minimum** problem.
 
-Cách trực tiếp là quét lại tất cả k phần tử của mỗi cửa sổ. Nếu có n phần tử, thời gian có thể tới **O(nk)**. Nhưng các cửa sổ kế tiếp **chồng lấn rất nhiều**: mỗi bước chỉ có một phần tử cũ rời đi và một phần tử mới đi vào. Bằng một **deque đơn điệu (monotonic deque)** lưu các *chỉ số ứng viên*, ta có thể tính mọi cực đại hoặc cực tiểu của các cửa sổ độ dài k trong **O(n) thời gian, O(k) bộ nhớ phụ**.
+The straightforward approach rescans all k elements of every window. Given n elements, that can take **O(nk)** time. Yet consecutive windows **overlap heavily**: each step drops one old element and adds one new element. Using a **monotonic deque** storing *candidate indices*, we can compute all maxima or minima across windows of length k in **O(n) time and O(k) auxiliary space**.
 
-Bài nằm trong chương **Hàng đợi và deque** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**; học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Ở đây, cấu trúc deque được dùng theo một quy tắc mạnh hơn FIFO thông thường: **giữ thứ tự chỉ số và thứ tự giá trị để đầu deque luôn là ứng viên cực trị**.
+This lesson sits in the **Queues and Deques** chapter of **COMPUTER_SCIENCE_DATA_STRUCTURES**. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, studying invariants, operations, and time/space complexity to select appropriate structures. Here, a deque follows a stricter discipline than ordinary FIFO: **maintaining both index order and value monotonicity so the front of the deque is always the extremum candidate**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định chính xác cửa sổ độ dài k ở bước i, kể cả biên trái/phải và thời điểm một phần tử hết hạn.
-2. Phân biệt deque thông thường với **deque đơn điệu**: thêm ở cuối, xóa ứng viên kém hơn ở cuối, xóa phần tử hết hạn ở đầu.
-3. Cài đặt **sliding window maximum** và **sliding window minimum** bằng `collections.deque` trong Python.
-4. Phát biểu và duy trì bất biến: **chỉ số tăng từ đầu đến cuối deque**, **giá trị giảm dần với bài toán max** hoặc **tăng dần với bài toán min**.
-5. Giải thích an toàn khi loại một phần tử nhỏ hơn hoặc bằng phần tử mới trong bài toán max, và nêu quy tắc xử lý các giá trị trùng nhau.
-6. Chứng minh tổng thời gian **O(n)** bằng phân tích khấu hao dù trong mã có `while` nằm trong vòng `for`.
-7. So sánh deque đơn điệu với quét trực tiếp, heap, cây có thứ tự và cấu trúc hỗ trợ truy vấn khoảng.
-8. Áp dụng cho luồng dữ liệu, tìm max/min đồng thời và xử lý đúng các trường hợp biên.
+1. Identify the exact window of length k at step i, including left/right bounds and when an element expires.
+2. Distinguish an ordinary deque from a **monotonic deque**: append at back, pop weaker candidates from back, pop expired items from front.
+3. Implement **sliding window maximum** and **sliding window minimum** using `collections.deque` in Python.
+4. State and preserve the invariants: **indices increase from front to back**, while **values decrease for max** or **increase for min**.
+5. Explain why removing elements less than or equal to the new element is safe in max mode, and state tie-breaking rules for duplicate values.
+6. Prove **O(n)** total time via amortized analysis despite `while` loops nested inside `for`.
+7. Compare monotonic deques against brute-force scanning, heaps, balanced search trees, and range-query structures.
+8. Apply the pattern to streaming inputs, simultaneous min/max, and edge cases properly.
 
-## 2. Phát biểu chính xác bài toán cửa sổ trượt
+## 2. Formalizing the Sliding Window Problem
 
-Cho mảng số:
+Given an array of numbers:
 
 \[
 a=[a_0,a_1,\ldots,a_{n-1}]
 \]
 
-và độ dài cửa sổ cố định `k`, với:
+and a fixed window length `k`, where:
 
 \[
 1 \le k \le n.
 \]
 
-Cửa sổ thứ j bắt đầu ở vị trí j và gồm **đúng k phần tử liên tiếp**:
+The j-th window starts at index j and spans **exactly k contiguous elements**:
 
 \[
 W_j=[a_j,a_{j+1},\ldots,a_{j+k-1}],
 \qquad 0\le j\le n-k.
 \]
 
-Ta cần tính:
+We want to compute:
 
 \[
 M_j=\max(W_j)
 \]
 
-hoặc:
+or:
 
 \[
 m_j=\min(W_j).
 \]
 
-Có **n−k+1 cửa sổ** hoàn chỉnh, nên kết quả max hoặc min cũng gồm **n−k+1 giá trị**.
+There are **n−k+1 complete windows**, so the maximum or minimum output also has **n−k+1 values**.
 
-### 2.1. Ví dụ chuẩn
+### 2.1. Standard Example
 
-Với:
+Given:
 
 ~~~text
-Chỉ số:  0   1   2   3   4   5   6   7
-Giá trị: 1   3  -1  -3   5   3   6   7
+Index:   0   1   2   3   4   5   6   7
+Value:   1   3  -1  -3   5   3   6   7
 k = 3
 ~~~
 
-Các cửa sổ và cực đại:
+Windows and maxima:
 
-| Cửa sổ | Chỉ số | Phần tử | Cực đại |
+| Window | Indices | Elements | Maximum |
 | --- | --- | --- | ---: |
 | 1 | 0..2 | `[1,3,-1]` | 3 |
 | 2 | 1..3 | `[3,-1,-3]` | 3 |
@@ -75,46 +75,46 @@ Các cửa sổ và cực đại:
 | 5 | 4..6 | `[5,3,6]` | 6 |
 | 6 | 5..7 | `[3,6,7]` | 7 |
 
-Kết quả:
+Results:
 
 ~~~python
 maxima = [3, 3, 5, 5, 6, 7]
 minima = [-1, -3, -3, -3, 3, 3]
 ~~~
 
-Điểm mấu chốt: giữa `[1,3,-1]` và `[3,-1,-3]`, chỉ có `1` rời cửa sổ và `-3` được thêm. Ta nên **tái sử dụng ứng viên cực đại còn hữu ích** thay vì tìm lại từ đầu.
+Key insight: between `[1,3,-1]` and `[3,-1,-3]`, only `1` leaves the window and `-3` enters. We should **reuse still-valid extremum candidates** rather than rescanning from scratch.
 
-### 2.2. Công thức cửa sổ khi quét tới chỉ số i
+### 2.2. Window Formula When Scanning to Index i
 
-Khi vừa đọc phần tử `a[i]`, cửa sổ gần nhất có tối đa k phần tử và có biên trái:
+Right after reading `a[i]`, the latest window holds up to k elements with left boundary:
 
 \[
 L(i)=\max(0,i-k+1).
 \]
 
-Khi `i \ge k-1`, cửa sổ đã đủ k phần tử và là:
+When `i \ge k-1`, the window has all k elements:
 
 \[
 [a_{i-k+1},\ldots,a_i].
 \]
 
-Vì thế, trước khi tính cực trị tại bước i, mọi chỉ số **nhỏ hơn `i-k+1`** đều không còn thuộc cửa sổ. Ta sẽ loại chúng khỏi đầu deque bằng một điều kiện tương đương:
+Thus, before computing the extremum at step i, any index **strictly less than `i-k+1`** is outside the window. We evict them from the front of the deque using the equivalent check:
 
 ~~~python
 dq[0] <= i - k
 ~~~
 
-Đọc kỹ dấu: chỉ số `i-k` đã **hết hạn**; chỉ số `i-k+1` vẫn **hợp lệ**. Sai dấu `<` hoặc `<=` ở đây thường gây lỗi lệch một vị trí.
+Check the inequality carefully: `i-k` has **expired**, while `i-k+1` remains **valid**. Mixing up `<` and `<=` here causes classic off-by-one bugs.
 
-## 3. Vì sao cách quét lại tốn O(nk)?
+## 3. Why Does Naive Scanning Cost O(nk)?
 
-Một lời giải đơn giản:
+A straightforward solution:
 
 ~~~python
 def sliding_max_naive(values, k):
     n = len(values)
     if not 1 <= k <= n:
-        raise ValueError("Cần 1 <= k <= len(values)")
+        raise ValueError("Require 1 <= k <= len(values)")
 
     result = []
 
@@ -129,103 +129,103 @@ a = [1, 3, -1, -3, 5, 3, 6, 7]
 assert sliding_max_naive(a, 3) == [3, 3, 5, 5, 6, 7]
 ~~~
 
-Với mỗi trong số n−k+1 cửa sổ, `max` xét k phần tử; việc cắt lát Python còn tạo một danh sách tạm kích thước k. Tổng thời gian:
+For each of the n−k+1 windows, `max` inspects k elements; Python slicing also allocates a temporary list of size k. Total time:
 
 \[
 T(n,k)=\Theta((n-k+1)\cdot k)
 \]
 
-cho phép quét trực tiếp này. Trong trường hợp k có bậc n, tổng đạt **O(n²)**. Khi k là hằng số rất nhỏ, O(nk) cũng là O(n), nên một vòng quét đơn giản vẫn có thể phù hợp vì ít mã hơn và hằng số nhỏ.
+for this direct scan. When k is proportional to n, total time hits **O(n²)**. When k is a tiny constant, O(nk) is also O(n), so a simple loop can be preferable for fewer lines and small constant factors.
 
-Có thể tránh bản sao bằng vòng lặp qua chỉ số, nhưng vẫn phải so sánh k giá trị mỗi cửa sổ, không thay đổi bậc thời gian. Để cải thiện khi k lớn hoặc số cửa sổ nhiều, cần nhận ra những phần tử **không bao giờ còn khả năng trở thành cực đại** trong bất kỳ cửa sổ tương lai nào.
+You can avoid slicing copies with an inner index loop, yet still compare k values per window without changing asymptotic complexity. To improve when k is large or windows are numerous, notice which elements **can never become the maximum** in any future window.
 
-## 4. Trực giác: giữ ứng viên, không giữ mọi phần tử
+## 4. Intuition: Keep Candidates, Not Every Element
 
-### 4.1. Ứng viên nào có thể bị loại vĩnh viễn?
+### 4.1. Which Candidates Can Be Discarded Permanently?
 
-Giả sử đang xử lý một cửa sổ và có hai phần tử:
+Suppose we are scanning and have two elements:
 
-- Giá trị cũ `a[j]=4` ở chỉ số j.
-- Giá trị mới `a[i]=7` ở chỉ số i, với `j<i`.
+- Older value `a[j]=4` at index j.
+- Newer value `a[i]=7` at index i, with `j<i`.
 
-Nếu đang tìm **cực đại**, 4 sẽ không bao giờ đánh bại 7 trong một cửa sổ tương lai chứa cả hai. Hơn nữa, vì 7 ở **vị trí mới hơn**, trong mọi cửa sổ cố định trượt sang phải, chỉ số j sẽ hết hạn **trước hoặc cùng lúc** với chỉ số i.
+When seeking the **maximum**, 4 can never beat 7 in any future window containing both. Moreover, because 7 sits at a **newer position**, in any fixed-size window sliding right, index j expires **before or at the same time as** index i.
 
-Do đó, sau khi phần tử 7 xuất hiện, **4 không cần được giữ làm ứng viên cực đại nữa**. Ta có thể xóa chỉ số j khỏi phần **cuối deque** và giữ chỉ số i.
+Therefore, once 7 appears, **4 never needs to remain a maximum candidate**. We can pop index j from the **back of the deque** and keep index i.
 
 ~~~text
-Đã thấy:      ... 4 ... 7
-Chỉ số:           j     i  (j < i)
+Seen so far:  ... 4 ... 7
+Index:            j     i  (j < i)
 
-Tìm MAX:
-4 nhỏ hơn 7, lại cũ hơn 7.
-Nếu 7 còn trong cửa sổ, 4 không thể là max.
-Khi 7 rời cửa sổ, 4 đã rời trước.
-=> Có thể loại ứng viên 4.
+Finding MAX:
+4 is smaller than 7, and older than 7.
+While 7 stays in the window, 4 cannot be the max.
+Once 7 leaves the window, 4 has already left earlier.
+=> Safe to discard candidate 4.
 ~~~
 
-Lập luận này gọi là **domination (bị lấn át)**. Một phần tử mới lớn hơn có thể loại bỏ những ứng viên cũ **không lớn hơn nó** ở cuối deque.
+This reasoning is called **domination**. A larger newer element dominates and eliminates older candidates **not greater than it** at the back of the deque.
 
-Nếu bài toán là **cực tiểu**, quan hệ đảo lại: một phần tử **mới nhỏ hơn** làm những ứng viên cũ **không nhỏ hơn** nó trở nên không cần thiết.
+For **minimum**, the relation reverses: a **smaller newer** element renders older candidates **not smaller than** it unnecessary.
 
-### 4.2. Vì sao vẫn giữ một số ứng viên nhỏ hơn cực đại hiện tại?
+### 4.2. Why Still Keep Candidates Smaller Than the Current Maximum?
 
-Nếu deque chứa giá trị ứng viên `[9,7,4]` tại các chỉ số tăng dần, 9 là cực đại hiện tại. Nhưng 9 có thể **hết hạn** ở bước sau, trong khi 7 vẫn còn trong cửa sổ. Khi ấy 7 có thể trở thành cực đại.
+If the deque holds candidate values `[9,7,4]` at increasing indices, 9 is the current maximum. Yet 9 may **expire** on a later step while 7 stays inside the window, making 7 the new maximum.
 
-Vì vậy ta không chỉ lưu **một** cực đại hiện tại; ta lưu một dãy các **ứng viên chưa bị phần tử mới hơn và tốt hơn lấn át**.
+That is why we store not just **one** current maximum, but a sequence of **candidates not yet dominated by any newer, better element**.
 
 ~~~text
-deque cho MAX (đầu -> cuối):
-chỉ số:  [2, 4, 6]
-giá trị: [9, 7, 4]
+deque for MAX (front -> back):
+indices: [2, 4, 6]
+values:  [9, 7, 4]
 
-Chỉ số tăng dần để biết phần tử nào cũ nhất.
-Giá trị giảm dần để đầu deque là cực đại.
+Indices increase so the oldest candidate sits at the front.
+Values decrease so the front of the deque is the maximum.
 ~~~
 
-Đây là lý do cấu trúc này vừa là **deque** (loại đầu hoặc cuối nhanh) vừa là **đơn điệu** (các giá trị ứng viên có thứ tự).
+That explains why this structure is both a **deque** (fast removal at both front and back) and **monotonic** (candidate values remain ordered).
 
-## 5. Ba thao tác cốt lõi của deque đơn điệu
+## 5. Three Core Operations of a Monotonic Deque
 
-Thay vì lưu giá trị đơn thuần, deque `dq` chứa **chỉ số của các phần tử trong mảng**. Khi xử lý `a[i]`, thực hiện lần lượt:
+Instead of storing bare values, `dq` stores **array indices**. When processing `a[i]`, execute in order:
 
-1. **Loại chỉ số hết hạn từ đầu**: trong khi `dq[0] <= i-k`, gọi `popleft()`.
-2. **Loại ứng viên bị lấn át từ cuối**: khi tìm max, trong khi `a[dq[-1]] <= a[i]`, gọi `pop()`.
-3. **Thêm chỉ số mới vào cuối**: gọi `append(i)`; nếu đã có đủ k phần tử, cực đại là `a[dq[0]]`.
+1. **Evict expired indices from front**: while `dq[0] <= i-k`, call `popleft()`.
+2. **Evict dominated candidates from back**: for max, while `a[dq[-1]] <= a[i]`, call `pop()`.
+3. **Append new index at back**: call `append(i)`; once k items have been seen, the maximum is `a[dq[0]]`.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
-deque dq = rỗng
+deque dq = empty
 result = []
 
-for i từ 0 tới n - 1:
-    # Bước A: bỏ các nút đã ra khỏi cửa sổ.
-    while dq không rỗng và dq.front <= i - k:
+for i from 0 to n - 1:
+    # Step A: drop indices that slid out of the window.
+    while dq not empty and dq.front <= i - k:
         dq.pop_front()
 
-    # Bước B: bỏ các ứng viên cũ không tốt hơn a[i].
-    while dq không rỗng và a[dq.back] <= a[i]:
+    # Step B: drop older candidates no better than a[i].
+    while dq not empty and a[dq.back] <= a[i]:
         dq.pop_back()
 
-    # Bước C: thêm vị trí i.
+    # Step C: append position i.
     dq.push_back(i)
 
-    # Bước D: chỉ xuất kết quả khi cửa sổ đã đủ k phần tử.
+    # Step D: emit output only once the window reaches size k.
     if i >= k - 1:
         result.append(a[dq.front])
 ~~~
 
-**Bất biến cho bài toán max sau khi xử lý chỉ số i:**
+**Invariants for max after processing index i:**
 
-- Mọi chỉ số trong dq đều thuộc đoạn còn hiệu lực \([L(i),i]\).
-- Các chỉ số trong dq **tăng nghiêm ngặt từ đầu đến cuối**.
-- Các giá trị `a[index]` trong dq **giảm nghiêm ngặt từ đầu đến cuối**, khi dùng điều kiện loại `<=`.
-- Mọi phần tử còn trong cửa sổ nhưng **không nằm trong dq** đều bị một phần tử có chỉ số lớn hơn hoặc bằng và giá trị lớn hơn hoặc bằng lấn át.
-- `a[dq[0]]` là **cực đại của đoạn còn hiệu lực**; khi `i >= k-1`, đây là cực đại của cửa sổ đầy đủ.
+- Every index in `dq` lies in the active range \([L(i),i]\).
+- Indices in `dq` **increase strictly from front to back**.
+- Values `a[index]` in `dq` **decrease strictly from front to back** when using `<=` eviction.
+- Every active element in the window **not in `dq`** was dominated by some element with index ≥ its own and value ≥ its own.
+- `a[dq[0]]` is the **maximum of the active segment**; when `i >= k-1`, this is the full window's maximum.
 
-Điều kiện `<=` khiến các giá trị bằng nhau bị loại ở phía cũ, vì phần tử bằng nhau nhưng **mới hơn** sẽ ở lại lâu hơn. Nếu muốn **ưu tiên chỉ số xuất hiện sớm nhất** khi có nhiều giá trị cùng cực đại, có thể dùng `<` thay vì `<=` và chấp nhận giá trị trong deque là **không tăng** (cho phép bằng nhau). Ta sẽ xét ở mục 9.
+Using `<=` removes older equal values because the **newer** equal element stays in the window longer. If you need the **earliest index** when ties occur, use `<` instead of `<=` and allow **non-increasing** values in the deque. We examine this in Section 9.
 
-## 6. Cài đặt sliding window maximum trong Python
+## 6. Implementing Sliding Window Maximum in Python
 
 ~~~python
 from collections import deque
@@ -234,24 +234,24 @@ from collections import deque
 def sliding_window_max(values, k):
     n = len(values)
     if not 1 <= k <= n:
-        raise ValueError("Cần 1 <= k <= len(values)")
+        raise ValueError("Require 1 <= k <= len(values)")
 
-    dq = deque()  # Lưu CHỈ SỐ, không lưu trực tiếp giá trị.
+    dq = deque()  # Stores INDICES, not raw values.
     result = []
 
     for i, value in enumerate(values):
-        # 1. Chỉ số nhỏ hơn đầu cửa sổ phải rời deque.
+        # 1. Indices before window start must leave the deque.
         while dq and dq[0] <= i - k:
             dq.popleft()
 
-        # 2. Giá trị mới lấn át các giá trị <= nó ở cuối.
+        # 2. New value dominates trailing values <= it.
         while dq and values[dq[-1]] <= value:
             dq.pop()
 
-        # 3. Đưa phần tử mới vào.
+        # 3. Append the new element.
         dq.append(i)
 
-        # 4. Chỉ trả max của cửa sổ đầy đủ.
+        # 4. Emit max only for complete windows.
         if i >= k - 1:
             result.append(values[dq[0]])
 
@@ -270,48 +270,48 @@ assert sliding_window_max([7, 1, 9], 1) == [7, 1, 9]
 assert sliding_window_max([7, 1, 9], 3) == [9]
 ~~~
 
-### 6.1. Vì sao không lưu giá trị trực tiếp?
+### 6.1. Why Not Store Values Directly?
 
-Nếu deque chỉ lưu `[5,5,3]`, làm sao biết **số 5 nào** đã rời khỏi cửa sổ? Giá trị trùng nhau không cho ta vị trí. Ngoài ra, điều kiện hết hạn cần biết chỉ số so với biên trái.
+If the deque only stored `[5,5,3]`, how would you know **which 5** left the window? Duplicate values hide positions. Moreover, expiration checks require comparing the index against the left boundary.
 
-Lưu **chỉ số** giải quyết đồng thời:
+Storing **indices** solves everything at once:
 
-- `dq[0] <= i-k`: biết phần tử có quá cũ không.
-- `values[dq[-1]] <= value`: so sánh ứng viên ở cuối với giá trị mới.
-- `values[dq[0]]`: lấy cực đại hiện tại.
-- Có thể trả thêm **chỉ số cực đại** nếu yêu cầu thay đổi.
+- `dq[0] <= i-k`: tells whether an element is too old.
+- `values[dq[-1]] <= value`: compares trailing candidate against the new value.
+- `values[dq[0]]`: retrieves the current maximum.
+- Easily returns the **maximum's index** if requirements ask for it.
 
-Trong một luồng không giữ toàn bộ mảng đầu vào, ta có thể lưu cặp **`(index, value)`** thay vì index đơn lẻ. Với n mẫu rất lớn, cách này giảm nhu cầu giữ toàn bộ lịch sử và vẫn cho O(k) bộ nhớ trạng thái deque.
+In streaming inputs where the full array isn't retained, store **`(index, value)`** pairs instead of bare indices. For huge streams of n samples, this avoids retaining full history while keeping deque state in O(k) memory.
 
-### 6.2. Vì sao phải kiểm tra `i >= k-1`?
+### 6.2. Why Check `i >= k-1`?
 
-Trước khi xử lý đủ k phần tử, chưa có cửa sổ đầy đủ độ dài k. Ví dụ, k=3:
+Before seeing k elements, there is no complete window of length k. For k=3:
 
 ~~~text
-i=0: đã có [1]        -> chưa xuất kết quả
-i=1: đã có [1,3]      -> chưa xuất kết quả
-i=2: đã có [1,3,-1]   -> xuất max = 3
+i=0: seen [1]        -> do not emit yet
+i=1: seen [1,3]      -> do not emit yet
+i=2: seen [1,3,-1]   -> emit max = 3
 ~~~
 
-Nếu xuất kết quả ngay từ i=0, ta đang trả cực đại cho **cửa sổ tiền tố chưa đủ k**, chứ không phải yêu cầu đã phát biểu. Một API xử lý luồng có thể chủ ý trả cực trị trên tiền tố đang có, nhưng khi đó phải ghi rõ hợp đồng khác.
+Emitting from i=0 would return extrema for **incomplete prefix windows**, violating the stated contract. A streaming API may intentionally emit running prefix extrema, in which case that differing contract must be documented explicitly.
 
-### 6.3. Điều kiện hợp lệ của k
+### 6.3. Valid Conditions for k
 
-Trong cài đặt trên, tiền điều kiện là `1 <= k <= n`. Vì thế:
+Above, the precondition is `1 <= k <= n`. Thus:
 
-- `k = 1`: mỗi cửa sổ gồm một phần tử, kết quả bằng dữ liệu đầu vào.
-- `k = n`: chỉ có một cửa sổ, kết quả là cực đại toàn mảng.
-- `k = 0` hoặc `k < 0`: không có cửa sổ độ dài dương hợp lệ, ném `ValueError`.
-- `k > n`: không có cửa sổ đầy đủ, ném `ValueError`.
-- `n = 0`: không có k nào thỏa `1 <= k <= n`, nên cũng ném `ValueError`.
+- `k = 1`: each window has one element; output equals input.
+- `k = n`: single window; output is the global maximum.
+- `k = 0` or `k < 0`: no valid positive-length window; raises `ValueError`.
+- `k > n`: no complete window exists; raises `ValueError`.
+- `n = 0`: no k satisfies `1 <= k <= n`, so also raises `ValueError`.
 
-Một số API khác chọn trả `[]` khi k không hợp lệ; quan trọng nhất là chọn **quy tắc nhất quán và được tài liệu hóa**, không để hành vi biên phụ thuộc lỗi truy cập ngẫu nhiên.
+Some APIs choose to return `[]` for invalid k; what matters is adopting a **consistent, documented rule** rather than letting edge cases fail with random index errors.
 
-## 7. Theo dõi từng bước của thuật toán
+## 7. Step-by-Step Algorithm Trace
 
-Với `a=[1,3,-1,-3,5,3,6,7]`, `k=3`, ta duyệt từ trái sang phải. Bảng sau ghi **trạng thái deque sau khi đã xóa phần tử hết hạn, xóa ứng viên bị lấn át và thêm chỉ số mới**.
+With `a=[1,3,-1,-3,5,3,6,7]`, `k=3`, scan left to right. The table shows **deque state after evicting expired items, popping dominated items, and appending the new index**.
 
-| i | a[i] | Biên trái hiệu lực | Deque chỉ số sau bước | Giá trị tương ứng | Max xuất ra |
+| i | a[i] | Active left bound | Index deque after step | Corresponding values | Emitted max |
 | ---: | ---: | ---: | --- | --- | ---: |
 | 0 | 1 | 0 | `[0]` | `[1]` | — |
 | 1 | 3 | 0 | `[1]` | `[3]` | — |
@@ -322,79 +322,79 @@ Với `a=[1,3,-1,-3,5,3,6,7]`, `k=3`, ta duyệt từ trái sang phải. Bảng 
 | 6 | 6 | 4 | `[6]` | `[6]` | 6 |
 | 7 | 7 | 5 | `[7]` | `[7]` | 7 |
 
-### 7.1. Giải thích ba thời điểm quan trọng
+### 7.1. Explaining Three Key Moments
 
-**i = 1:** phần tử 3 mới hơn và lớn hơn 1. Chỉ số 0 bị xóa từ **cuối deque**, rồi thêm chỉ số 1. Chỉ số 0 không cần được giữ vì ở mọi cửa sổ tương lai có cả 1 và 3, giá trị 3 thắng; khi 3 hết hạn thì 1 đã hết hạn trước.
+**i = 1:** element 3 is newer and larger than 1. Index 0 is popped from the **back of the deque**, then index 1 is appended. Index 0 is unneeded because in every future window holding both 1 and 3, 3 wins; when 3 expires, 1 has already expired.
 
-**i = 3:** biên trái là 1, chỉ số 1 vẫn hợp lệ. Mảng ứng viên có giá trị `[3,-1,-3]` giảm dần; đầu deque là chỉ số 1, nên max của `[3,-1,-3]` là 3.
+**i = 3:** left bound is 1, so index 1 remains valid. Candidate values `[3,-1,-3]` decrease monotonically; the front is index 1, so max of `[3,-1,-3]` is 3.
 
-**i = 4:** biên trái là 2, chỉ số 1 hết hạn nên bị xóa từ **đầu deque**. Phần tử mới 5 lớn hơn cả −3 và −1 nên chúng bị xóa từ **cuối deque**. Cuối cùng chỉ còn chỉ số 4 với giá trị 5.
+**i = 4:** left bound is 2, so index 1 expires and is popped from the **front of the deque**. New value 5 exceeds both −3 and −1, popping them from the **back of the deque**. Only index 4 with value 5 remains.
 
-**Đừng hiểu nhầm bảng:** tại i=4, các phần tử −1 và −3 vẫn thuộc cửa sổ `[-1,-3,5]`; chúng chỉ **không còn là ứng viên cực đại**. Deque không nhất thiết chứa đủ k phần tử, và không nên dùng kích thước deque để suy ra kích thước cửa sổ.
+**Do not misread the table:** at i=4, −1 and −3 still sit inside window `[-1,-3,5]`; they merely **stopped being maximum candidates**. The deque need not hold k items, so never infer window size from deque length.
 
-## 8. Chứng minh tính đúng đắn bằng bất biến
+## 8. Proof of Correctness via Invariants
 
-Để dùng deque đơn điệu một cách tin cậy, cần hiểu vì sao việc bỏ một ứng viên không làm mất cực đại tương lai.
+To use monotonic deques reliably, understand why discarding candidates never loses future extrema.
 
-### 8.1. Loại phần tử hết hạn ở đầu là an toàn
+### 8.1. Evicting Expired Items from the Front Is Safe
 
-Tại bước i, các chỉ số hợp lệ thuộc \([L(i),i]\) với `L(i)=max(0,i-k+1)`. Mọi chỉ số j nhỏ hơn L(i) không còn ở cửa sổ hiện tại và **không thể quay lại** trong bất kỳ cửa sổ tương lai nào vì biên trái chỉ tiến sang phải.
+At step i, valid indices lie in \([L(i),i]\) where `L(i)=max(0,i-k+1)`. Any index j < L(i) is outside the current window and **can never re-enter** any future window because the left boundary only advances right.
 
-Deque giữ các chỉ số tăng dần, nên chỉ số cũ nhất nằm ở **đầu**. Vì vậy chỉ cần `popleft` cho đến khi đầu deque hợp lệ; không cần quét giữa deque để tìm phần tử quá cũ.
+Since the deque stores indices in increasing order, the oldest index always sits at the **front**. Thus `popleft` until the front is valid suffices; scanning the middle of the deque is unnecessary.
 
-### 8.2. Loại ứng viên nhỏ hơn từ cuối là an toàn
+### 8.2. Evicting Smaller Candidates from the Back Is Safe
 
-Giả sử deque đang chứa một chỉ số j ở cuối và đang thêm chỉ số mới i với `i>j`. Nếu:
+Suppose the deque holds index j at the back and we are adding index i with `i>j`. If:
 
 \[
 a_j \le a_i,
 \]
 
-thì với bất kỳ cửa sổ hiện tại hoặc tương lai nào vẫn chứa j, cửa sổ ấy cũng chứa i **nếu i đã được xử lý và cửa sổ trượt sang phải với độ dài k cố định**. Lý do: i xuất hiện sau j và sẽ hết hạn muộn hơn j.
+then for any current or future window containing j, that window also contains i **once i has been processed and the fixed-length-k window slides right**. Reason: i arrived after j and will expire later than j.
 
-Vì vậy j không thể là cực đại vượt qua i; bỏ j **không làm mất giá trị cực đại** cần trả. Lặp từ cuối loại toàn bộ các chỉ số bị phần tử mới i lấn át.
+Thus j can never win as maximum over i; dropping j **never loses the true maximum**. Looping from the back removes all indices dominated by i.
 
-### 8.3. Vì sao phần tử ở đầu là cực đại?
+### 8.3. Why Is the Front Element the Maximum?
 
-Sau khi loại hết hạn và loại ứng viên bị lấn át, deque giữ các chỉ số hợp lệ có giá trị **giảm nghiêm ngặt** (khi dùng điều kiện `<=`). Vì vậy giá trị tại đầu deque là lớn nhất **trong các ứng viên còn lại**.
+After evicting expired and dominated indices, the deque holds valid indices with **strictly decreasing** values (under `<=`). Thus the front value is the largest **among remaining candidates**.
 
-Mọi phần tử hợp lệ đã bị bỏ khỏi deque lại có một ứng viên mới hơn và không nhỏ hơn nó lấn át; nếu ứng viên ấy sau đó bị bỏ, chuỗi lấn át tiếp tục dẫn tới một ứng viên còn lại có giá trị không nhỏ hơn. Vì thế không phần tử bị bỏ nào có thể lớn hơn giá trị tại đầu deque.
+Any valid index previously removed from the deque was dominated by a newer element with value at least as large; if that element was later removed, the domination chain leads to a surviving candidate with value at least as large. Hence no removed valid element can exceed the value at the front of the deque.
 
-Suy ra:
+Therefore:
 
 \[
 a_{\mathrm{dq.front}}=\max(a_{L(i)},\ldots,a_i).
 \]
 
-Khi `i >= k-1`, đây chính là cực đại của cửa sổ đầy đủ.
+When `i >= k-1`, this is the exact maximum of the complete window.
 
-### 8.4. Đảm bảo phần tử mới được thêm đúng một lần
+### 8.4. Guaranteeing Each Index Enters Once
 
-Sau khi loại từ cuối, ta thêm i. Mọi chỉ số còn lại nhỏ hơn i, nên thứ tự chỉ số tiếp tục tăng. Vì một chỉ số chỉ được thêm **khi nó lần đầu được đọc**, nó không thể xuất hiện hai lần trong deque.
+After popping from the back, we append i. All remaining indices are strictly less than i, preserving increasing index order. Because an index is appended **only when first scanned**, it never appears twice in the deque.
 
-Cấu trúc có thể **không giữ tất cả phần tử**, nhưng vẫn giữ đủ ứng viên để tính đúng cực trị ở mọi thời điểm.
+The structure **drops non-candidate elements**, yet retains sufficient candidates to report exact extrema at all times.
 
-## 9. Phần tử trùng nhau: dùng <= hay <?
+## 9. Equal Elements: Use `<=` or `<`?
 
-Với bài toán **chỉ cần giá trị cực đại**, hai quy tắc sau đều cho kết quả đúng:
+When **only the maximum value** is required, both rules produce identical outputs:
 
-- `while values[dq[-1]] <= value: dq.pop()`: bỏ cả ứng viên **bằng nhau** cũ, giữ phần tử **mới hơn** trong những giá trị bằng nhau. Dãy giá trị ứng viên **giảm nghiêm ngặt**.
-- `while values[dq[-1]] < value: dq.pop()`: chỉ bỏ ứng viên **nhỏ hơn**, giữ các phần tử bằng nhau. Dãy giá trị ứng viên **không tăng**.
+- `while values[dq[-1]] <= value: dq.pop()`: drops older **equal** candidates too, keeping the **newest** occurrence among ties. Candidate values are **strictly decreasing**.
+- `while values[dq[-1]] < value: dq.pop()`: drops only **strictly smaller** candidates, retaining ties. Candidate values are **non-increasing**.
 
-Ví dụ `values=[5,5,5]`, `k=2`:
+Example `values=[5,5,5]`, `k=2`:
 
 ~~~text
-Dùng <=, sau i=1: deque [1]       (giữ số 5 mới nhất)
-Dùng  <, sau i=1: deque [0,1]     (giữ cả hai số 5)
-Cả hai đều trả max = 5.
+Using <=, after i=1: deque [1]       (keeps newest 5)
+Using  <, after i=1: deque [0,1]     (keeps both 5s)
+Both return max = 5.
 ~~~
 
-**Nếu bài toán còn yêu cầu chỉ số cực đại:**
+**If the problem also asks for the index of the maximum:**
 
-- Muốn **vị trí mới nhất** khi các giá trị cực đại bằng nhau, quy tắc `<=` là phù hợp.
-- Muốn **vị trí sớm nhất còn nằm trong cửa sổ**, giữ các phần tử bằng nhau bằng quy tắc `<`. Đầu deque sẽ chọn nút bằng nhau cũ nhất vẫn hợp lệ.
+- To get the **latest index** among equal maxima, `<=` is appropriate.
+- To get the **earliest valid index in the window**, retain equal candidates using `<`. The front of the deque picks the oldest valid tie.
 
-Ví dụ trả `(index, value)` cho **cực đại sớm nhất khi hòa**:
+Example returning `(index, value)` for the **earliest maximum index on ties**:
 
 ~~~python
 from collections import deque
@@ -402,7 +402,7 @@ from collections import deque
 
 def sliding_max_earliest_index(values, k):
     if not 1 <= k <= len(values):
-        raise ValueError("Kích thước cửa sổ không hợp lệ")
+        raise ValueError("Invalid window size")
 
     dq = deque()
     output = []
@@ -411,7 +411,7 @@ def sliding_max_earliest_index(values, k):
         while dq and dq[0] <= i - k:
             dq.popleft()
 
-        # Chỉ loại các ứng viên nhỏ hơn, giữ phần tử bằng.
+        # Evict only strictly smaller candidates; retain equal values.
         while dq and values[dq[-1]] < value:
             dq.pop()
 
@@ -429,24 +429,24 @@ assert sliding_max_earliest_index([5, 5, 4, 5], 2) == [
 ]
 ~~~
 
-Kiểm tra từng cửa sổ: `[5,5]` chọn chỉ số 0; `[5,4]` chọn 1; `[4,5]` chọn 3. Nếu chỉ cần **giá trị**, chính sách loại bằng nhau thường giúp deque ngắn hơn và không ảnh hưởng kết quả.
+Check each window: `[5,5]` selects index 0; `[5,4]` selects 1; `[4,5]` selects 3. When only **values** are needed, dropping ties usually keeps the deque shorter without altering results.
 
-**Lưu ý:** nếu dữ liệu có giá trị không có quan hệ thứ tự nhất quán, như `NaN` theo phép so sánh dấu phẩy động thông thường, các bất biến `<=`/`>=` có thể không hoạt động theo ý nghĩa “max/min” mong muốn. Cần định nghĩa cách xử lý các giá trị đặc biệt trước khi áp dụng thuật toán.
+**Note:** if data contains values lacking a consistent total order, such as floating-point `NaN`, `<=`/`>=` invariants may break desired max/min semantics. Define how special values are handled before running the algorithm.
 
-## 10. Đổi sang deque đơn điệu cho cực tiểu
+## 10. Switching to a Monotonic Deque for Minimum
 
-Cấu trúc max và min là **đối xứng**. Khi tìm **min**, một phần tử mới **nhỏ hơn hoặc bằng** sẽ lấn át những ứng viên cũ **lớn hơn hoặc bằng** nó.
+Max and min structures are **symmetric**. When seeking **min**, a **smaller or equal** newer value dominates older candidates **greater than or equal** to it.
 
-Vì vậy, thay duy nhất điều kiện loại ở cuối:
+Change only the back-eviction condition:
 
 ~~~text
 MAX: while a[dq.back] <= a[i]: pop_back()
 MIN: while a[dq.back] >= a[i]: pop_back()
 ~~~
 
-Với `MIN`, giá trị trong deque tăng nghiêm ngặt từ đầu tới cuối khi dùng `>=`. Đầu deque là **phần tử nhỏ nhất** còn hiệu lực.
+For `MIN`, values in the deque increase strictly from front to back when using `>=`. The front of the deque is the **smallest** valid element.
 
-### 10.1. Cài đặt Python
+### 10.1. Python Implementation
 
 ~~~python
 from collections import deque
@@ -455,7 +455,7 @@ from collections import deque
 def sliding_window_min(values, k):
     n = len(values)
     if not 1 <= k <= n:
-        raise ValueError("Cần 1 <= k <= len(values)")
+        raise ValueError("Require 1 <= k <= len(values)")
 
     dq = deque()
     result = []
@@ -464,7 +464,7 @@ def sliding_window_min(values, k):
         while dq and dq[0] <= i - k:
             dq.popleft()
 
-        # Đối xứng với max: xóa ứng viên >= giá trị mới.
+        # Symmetric to max: pop candidates >= new value.
         while dq and values[dq[-1]] >= value:
             dq.pop()
 
@@ -484,14 +484,14 @@ assert sliding_window_min([7, 1, 9], 1) == [7, 1, 9]
 assert sliding_window_min([7, 1, 9], 3) == [1]
 ~~~
 
-Độ phức tạp vẫn **O(n) thời gian, O(k) bộ nhớ phụ** với k cố định và thao tác deque hai đầu O(1).
+Complexity remains **O(n) time and O(k) auxiliary space** for fixed k and O(1) double-ended deque operations.
 
-### 10.2. Tính cả max và min trong một lượt
+### 10.2. Computing Both Max and Min in One Pass
 
-Có thể duy trì **hai deque song song**:
+We can maintain **two parallel deques**:
 
-- `maxdq`: giá trị theo chỉ số giảm dần.
-- `mindq`: giá trị theo chỉ số tăng dần.
+- `maxdq`: values decreasing by index.
+- `mindq`: values increasing by index.
 
 ~~~python
 from collections import deque
@@ -499,7 +499,7 @@ from collections import deque
 
 def sliding_min_max(values, k):
     if not 1 <= k <= len(values):
-        raise ValueError("Cần 1 <= k <= len(values)")
+        raise ValueError("Require 1 <= k <= len(values)")
 
     maxdq = deque()
     mindq = deque()
@@ -539,11 +539,11 @@ assert sliding_min_max(a, 3) == [
 ]
 ~~~
 
-Hai deque không làm độ phức tạp đổi từ O(n) thành O(n²): mỗi chỉ số được thêm một lần vào mỗi deque và bị loại nhiều nhất một lần **trên mỗi deque**.
+Using two deques does not raise complexity from O(n) to O(n²): each index enters each deque once and leaves each deque at most once.
 
-## 11. Chứng minh O(n): phân tích khấu hao
+## 11. Proving O(n): Amortized Analysis
 
-Mã có vòng:
+The loop structure is:
 
 ~~~python
 for i in range(n):
@@ -554,66 +554,66 @@ for i in range(n):
     dq.append(i)
 ~~~
 
-Thoạt nhìn có hai vòng `while` lồng trong `for`, dễ đoán nhầm **O(n²)**. Cách đếm đúng là xem **tổng số lần thêm/xóa** trong cả quá trình:
+At first glance, two `while` loops nested inside `for` can mislead people into guessing **O(n²)**. The right way to count is tracking **total insertions and deletions** across the entire run:
 
-1. Mỗi chỉ số i được **append đúng một lần**.
-2. Một chỉ số đã rời deque qua `popleft` hoặc `pop` thì **không bao giờ quay lại**.
-3. Do đó, trên toàn bộ n bước, tổng số lần xóa từ cả hai đầu **không vượt n**.
-4. Phần còn lại trong mỗi vòng `for` là một số phép kiểm tra và đọc chỉ số hằng số.
+1. Each index `i` is **appended exactly once**.
+2. An index leaving the deque via `popleft` or `pop` **never re-enters**.
+3. Thus, across all n iterations, total removals from both ends **cannot exceed n**.
+4. The remaining steps in each `for` iteration perform constant checks and index reads.
 
-Vì vậy:
+Hence:
 
 \[
 \begin{aligned}
-\text{Tổng append} &\le n,\\
-\text{Tổng pop + popleft} &\le n,\\
-\text{Tổng thời gian} &= O(n).
+\text{Total appends} &\le n,\\
+\text{Total pop + popleft} &\le n,\\
+\text{Total time} &= O(n).
 \end{aligned}
 \]
 
-Đây là **phân tích khấu hao**: một lần xử lý phần tử mới có thể `pop` nhiều ứng viên, nhưng các ứng viên ấy chỉ bị xóa **một lần trong toàn bộ vòng đời**.
+This is **amortized analysis**: one iteration may pop many candidates, yet each candidate can only be popped **once in its entire lifetime**.
 
-### 11.1. Ví dụ nhiều lần pop vẫn tuyến tính
+### 11.1. Even Heavy-Pop Examples Stay Linear
 
-Cho dãy **tăng nghiêm ngặt**:
+Consider a **strictly increasing** sequence:
 
 ~~~text
 a = [1, 2, 3, 4, 5, 6]
 k = 4
 ~~~
 
-Mỗi phần tử mới xóa ứng viên ngay trước nó và deque thường chỉ còn một chỉ số. Có n lần append và n−1 lần pop, vẫn là **O(n)**.
+Each new item pops the immediately preceding candidate so the deque usually holds one index: n appends and n−1 pops, still **O(n)**.
 
-Một tình huống khác: deque đã tích lũy nhiều ứng viên giảm dần `[9,8,7,6,5]`, rồi thêm `10`. Một lượt có thể pop **năm** ứng viên, nhưng năm ứng viên ấy không bị pop lần thứ hai ở bước khác. Đếm số pop trên **từng phần tử**, thay vì lấy “chi phí lớn nhất của một lượt × n”, mới cho cận chặt.
+Another scenario: the deque accumulates many decreasing candidates `[9,8,7,6,5]`, then `10` arrives. That single iteration pops **five** candidates, yet none of those five can be popped a second time elsewhere. Counting pops **per element**, rather than multiplying "worst single step × n," yields the tight bound.
 
-### 11.2. Tại sao bộ nhớ phụ là O(k)?
+### 11.2. Why Is Auxiliary Space O(k)?
 
-Tại mọi thời điểm sau bước loại hết hạn, các chỉ số trong deque thuộc cửa sổ gần nhất dài **tối đa k**. Mỗi chỉ số xuất hiện nhiều nhất một lần, nên:
+At every point after evicting expired indices, all indices in the deque belong to the latest window of length **at most k**. Each index appears at most once, so:
 
 \[
 |\mathrm{dq}|\le k.
 \]
 
-Deque giữ nhiều nhất k **chỉ số**, dùng O(k) bộ nhớ phụ. Nếu trả các cực trị cho toàn bộ `n-k+1` cửa sổ, danh sách **kết quả đầu ra** dùng thêm O(n−k+1) bộ nhớ. Vì thế:
+The deque holds at most k **indices**, taking O(k) auxiliary space. Storing outputs for all `n-k+1` windows adds O(n−k+1) space. Thus:
 
-- **Không tính output:** O(k) bộ nhớ trạng thái thuật toán.
-- **Có tính output:** O(k+n−k+1) = O(n) trong cài đặt lưu tất cả kết quả.
-- **Trên luồng và phát kết quả ngay:** có thể duy trì O(k) trạng thái, không cần giữ toàn bộ mảng hay danh sách kết quả.
+- **Excluding output:** O(k) algorithm state memory.
+- **Including output:** O(k+n−k+1) = O(n) when materializing all results.
+- **Streaming and emitting immediately:** maintains O(k) state without retaining the full array or result list.
 
-### 11.3. Khi nào O(n) có thể không còn là mô hình đủ?
+### 11.3. When Can O(n) Fail to Model Actual Cost?
 
-Phân tích giả định:
+The analysis assumes:
 
-- Truy cập `values[i]` và so sánh hai giá trị tốn O(1).
-- Thao tác `append`, `pop`, `popleft` ở hai đầu deque có chi phí O(1) theo API đang dùng.
-- Kích thước chỉ số nằm trong phạm vi số học máy thông thường.
-- Dữ liệu không bị sửa ngầm theo cách làm thay đổi giá trị của những chỉ số đã đưa vào deque.
+- Accessing `values[i]` and comparing two values take O(1).
+- `append`, `pop`, and `popleft` on the deque cost O(1) under the API used.
+- Index values fit standard machine arithmetic.
+- Underlying elements are not mutated behind the scenes so values at stored indices change.
 
-Nếu so sánh hai đối tượng có chi phí lớn hoặc phép truy cập kích hoạt I/O, phải tính thêm chi phí đó. Big-O theo số phần tử không tự dự đoán thời gian chờ bộ nhớ/đĩa hay chi phí của phép so sánh đặc biệt.
+If object comparison is expensive or indexing triggers I/O, add those costs. Big-O in element count alone does not predict memory/disk stalls or heavy comparators.
 
-## 12. Biến thể dữ liệu đến liên tục: không giữ cả mảng
+## 12. Streaming Variant: Without Storing the Whole Array
 
-Khi các mẫu đến từng cái một và không biết trước tổng n, ta có thể lưu **`(index, value)`** trong deque. Khi đó mọi thông tin cần tính max cho k phần tử gần nhất nằm trong deque, không cần lưu tất cả các mẫu đã tới.
+When samples arrive one by one and total n is unknown upfront, store **`(index, value)`** pairs inside the deque. All state needed to compute the max of the latest k samples resides inside the deque without keeping all past inputs.
 
 ~~~python
 from collections import deque
@@ -622,27 +622,27 @@ from collections import deque
 class StreamingWindowMax:
     def __init__(self, k):
         if not isinstance(k, int) or k <= 0:
-            raise ValueError("k phải là số nguyên dương")
+            raise ValueError("k must be a positive integer")
 
         self.k = k
         self.next_index = 0
-        self.dq = deque()  # (index, value) từ cũ đến mới.
+        self.dq = deque()  # (index, value) from oldest to newest.
 
     def push(self, value):
         i = self.next_index
         self.next_index += 1
 
-        # Bỏ ứng viên ngoài k mẫu gần nhất.
+        # Evict candidates outside the latest k samples.
         while self.dq and self.dq[0][0] <= i - self.k:
             self.dq.popleft()
 
-        # Ứng viên cũ <= giá trị mới không còn cần thiết.
+        # Older candidates <= new value are no longer needed.
         while self.dq and self.dq[-1][1] <= value:
             self.dq.pop()
 
         self.dq.append((i, value))
 
-        # Chưa có đủ k mẫu để tạo cửa sổ hoàn chỉnh.
+        # Not enough samples yet for a complete window.
         if i < self.k - 1:
             return None
 
@@ -657,105 +657,105 @@ assert [
 ] == [None, None, 3, 3, 5, 5, 6, 7]
 ~~~
 
-**Hợp đồng của ví dụ:** giá trị đầu vào là số có quan hệ so sánh nhất quán; `None` được dùng làm ký hiệu “chưa đủ k mẫu”, vì vậy không dùng `None` làm giá trị số hợp lệ. Mỗi `push` làm **tối đa một lần thêm vào cuối**, có thể làm nhiều lần xóa từ hai đầu, tổng O(n) sau n mẫu.
+**Contract of this example:** inputs are numbers with a consistent comparison order; `None` signals "fewer than k samples seen," so do not pass `None` as a valid sample value. Each `push` does **at most one rear append** and potentially multiple removals from either end, totaling O(n) across n samples.
 
-Một phiên bản phục vụ hệ thống thật có thể phát sự kiện kết quả tới consumer ngay khi cửa sổ đủ k, hạn chế việc giữ lịch sử. Nếu cần lưu lại toàn bộ các mẫu để truy vấn khác, đó là một **cấu trúc riêng** bên cạnh deque ứng viên.
+A production stream processor can emit output events to downstream consumers as soon as the window reaches k items, avoiding keeping full history. If historical samples must still be retained for other queries, manage that in a **separate structure** alongside the candidate deque.
 
-### 12.1. Cửa sổ theo thời gian khác cửa sổ theo số mẫu
+### 12.1. Time-Based Windows Differ from Count-Based Windows
 
-Ví dụ trên quản lý **k mẫu gần nhất**, không phải **60 giây gần nhất**. Nếu các mẫu đến không đều, cửa sổ theo thời gian phải dùng timestamp làm điều kiện hết hạn:
-
-~~~text
-Loại đầu deque khi timestamp của ứng viên < t_hiện_tại - Δ
-~~~
-
-Cần xác định rõ biên thời gian bao gồm hay không bao gồm điểm đúng ngưỡng, thứ tự dữ liệu đến và cách xử lý mẫu đến muộn. Nếu thời gian của các mẫu **không giảm** theo thứ tự xử lý, biên trái tiến một chiều nên lập luận loại ứng viên cũ còn áp dụng. Nếu các mẫu đến **không theo thứ tự thời gian** và có thể chèn ngược vào quá khứ, deque một chiều không tự giải quyết yêu cầu; cần sắp xếp, buffer lại sự kiện hoặc cấu trúc có truy vấn khoảng thích hợp.
-
-## 13. Trường hợp biên và những điều kiện khó
-
-### 13.1. Dữ liệu giảm dần
-
-Nếu `a=[9,8,7,6,5]` và k=3, các giá trị mới luôn nhỏ hơn các ứng viên cũ, nên deque có thể chứa tới k chỉ số:
+The example above tracks the **latest k samples**, not the **latest 60 seconds**. When arrivals are irregular, a time-based window expires by timestamp:
 
 ~~~text
-Cửa sổ [9,8,7] -> deque giá trị [9,8,7] -> max=9
-Cửa sổ [8,7,6] -> bỏ 9 ở đầu             -> max=8
-Cửa sổ [7,6,5] -> bỏ 8 ở đầu             -> max=7
+Pop front of deque while candidate's timestamp < t_current - Δ
 ~~~
 
-Khi không có ứng viên mới nào lấn át ứng viên cũ, việc giữ nhiều ứng viên giúp thuật toán **chuyển sang cực đại tiếp theo** khi phần tử lớn nhất hết hạn.
+Define clearly whether the boundary is inclusive or exclusive, arrival ordering, and late-arriving samples. If sample timestamps are **non-decreasing** in processing order, the left boundary moves monotonically forward and the same pruning logic holds. If samples arrive **out of timestamp order** and backfill past times, a one-way deque cannot solve it alone; sort, buffer events, or use a range-query structure.
 
-### 13.2. Dữ liệu tăng dần
+## 13. Edge Cases and Challenging Conditions
 
-Nếu `a=[1,2,3,4,5]`, k=3, mỗi giá trị mới loại các ứng viên nhỏ hơn ở cuối:
+### 13.1. Strictly Decreasing Data
+
+If `a=[9,8,7,6,5]` and k=3, new values are always smaller than older candidates, so the deque holds up to k indices:
 
 ~~~text
-Cửa sổ [1,2,3] -> max 3
-Cửa sổ [2,3,4] -> max 4
-Cửa sổ [3,4,5] -> max 5
+Window [9,8,7] -> deque values [9,8,7] -> max=9
+Window [8,7,6] -> pop 9 from front     -> max=8
+Window [7,6,5] -> pop 8 from front     -> max=7
 ~~~
 
-Deque thường có một phần tử, nhưng tổng số pop vẫn O(n).
+When no new candidate dominates older ones, keeping multiple candidates lets the algorithm **fall back to the next maximum** once the largest expires.
 
-### 13.3. Toàn bộ giá trị bằng nhau
+### 13.2. Strictly Increasing Data
 
-Nếu `a=[5,5,5,5]`, k=3, mọi cực đại và cực tiểu đều bằng 5. Với `<=` ở max và `>=` ở min, deque chỉ giữ chỉ số mới nhất của các phần tử bằng nhau. Với điều kiện nghiêm ngặt `<`/`>`, deque giữ nhiều chỉ số bằng nhau; vẫn không quá k và vẫn O(n).
+If `a=[1,2,3,4,5]`, k=3, each new value pops smaller trailing candidates:
 
-### 13.4. Dãy có số âm
+~~~text
+Window [1,2,3] -> max 3
+Window [2,3,4] -> max 4
+Window [3,4,5] -> max 5
+~~~
 
-Deque dựa trên **quan hệ so sánh** chứ không dựa trên giá trị dương hay âm. Ví dụ `[-10,-4,-7]`, k=2 có max `[-4,-4]` và min `[-10,-7]`. Khởi tạo giá trị cực đại bằng 0 sẽ sai với dãy toàn số âm; cài đặt dùng deque lấy dữ liệu thật nên tránh được lỗi đó.
+The deque typically holds one item, and total pops stay O(n).
 
-### 13.5. Đầu vào bị thay đổi trong lúc duyệt
+### 13.3. All Equal Values
 
-Nếu ta lưu chỉ số và dựa vào `values[dq[-1]]` để so sánh, nhưng một luồng khác hoặc một đoạn mã khác **thay giá trị của phần tử đã xử lý** trong mảng, tính đơn điệu trước đây có thể không còn đúng. Thuật toán giả định các giá trị **đã đi qua không bị sửa** trong lúc xử lý cùng dãy cửa sổ.
+If `a=[5,5,5,5]`, k=3, every max and min equals 5. With `<=` for max and `>=` for min, the deque holds only the newest index among ties. With strict `<`/`>`, it retains multiple equal indices, still bounded by k and still O(n).
 
-Nếu cần cập nhật phần tử bất kỳ và truy vấn cực trị sau cập nhật, hãy cân nhắc cấu trúc hỗ trợ cập nhật/truy vấn khoảng như **segment tree** hoặc cấu trúc có thứ tự, thay vì cố dùng deque đơn điệu như một chỉ mục động tổng quát.
+### 13.4. Arrays with Negative Numbers
 
-### 13.6. k thay đổi theo thời gian
+The deque relies purely on **relative comparisons**, not sign. For instance `[-10,-4,-7]` with k=2 has maxima `[-4,-4]` and minima `[-10,-7]`. Initializing a running max to `0` fails on all-negative inputs; pulling real data via the deque avoids that bug.
 
-Kỹ thuật trên dựa vào việc biên trái **chỉ tiến sang phải**. Nếu k thay đổi làm cửa sổ **mở rộng ngược về bên trái**, các phần tử đã loại khỏi deque có thể cần quay lại, nhưng thuật toán không lưu chúng nữa.
+### 13.5. Input Mutated Mid-Scan
 
-Do đó, không thể chỉ đổi biến k tùy ý và mong deque cũ vẫn cho kết quả đúng. Nếu k thay đổi mà biên trái `L` vẫn không giảm và biên phải `R` chỉ tăng, ta có thể điều chỉnh điều kiện hết hạn theo L. Nếu có truy vấn trên khoảng bất kỳ, cần phương pháp dữ liệu thích hợp hơn.
+Because we store indices and compare via `values[dq[-1]]`, if another thread or routine **modifies an already-processed element** in the array, prior monotonicity invariants break. The algorithm assumes **already-scanned values stay immutable** while processing that window sequence.
 
-## 14. So sánh với heap, cây và truy vấn khoảng
+If arbitrary point updates and range-extremum queries are required, consider a **segment tree** or balanced ordered structure instead of misusing a monotonic deque as a general dynamic index.
 
-Không có một cấu trúc tối ưu cho mọi loại truy vấn. Đặc điểm bài toán là **mỗi cửa sổ dịch đúng một vị trí và có độ dài cố định**. Đó là điều deque đơn điệu khai thác.
+### 13.6. Changing k Over Time
 
-| Phương pháp | Tổng thời gian cho mọi cửa sổ | Bộ nhớ phụ điển hình | Khi nào phù hợp? |
+This technique relies on the left boundary **advancing monotonically right**. If `k` suddenly grows so the window **expands backward to the left**, previously evicted candidates may be needed again, yet the deque no longer has them.
+
+Hence you cannot arbitrarily mutate `k` and expect valid results from the existing deque. If `k` varies such that left bound `L` never decreases and right bound `R` only increases, you can adjust the expiration check against `L`. For arbitrary range queries, choose a suitable data structure.
+
+## 14. Comparison with Heaps, Trees, and Range Queries
+
+No single structure fits every query pattern. This problem's signature is **each window shifts by one position with monotonic boundaries**. That is what a monotonic deque exploits.
+
+| Approach | Total time for all windows | Typical auxiliary space | When appropriate |
 | --- | --- | --- | --- |
-| Quét k phần tử mỗi cửa sổ | **O((n-k+1)k)** | O(1) nếu không tạo lát cắt | k nhỏ, bài đơn giản, ít cửa sổ |
-| Deque đơn điệu | **O(n)** | **O(k)** | Cửa sổ trượt theo một chiều, max/min |
-| Max-heap với cặp `(-value,index)` và xóa lười | **O(n log n)** cận trên đơn giản | Có thể **O(n)** nếu phần tử cũ nằm sâu trong heap | Cần thay đổi cách ưu tiên, dùng lại heap hoặc có tiện ích heap khác |
-| Multiset/cây tìm kiếm cân bằng lưu đúng các phần tử trong cửa sổ | **O(n log k)** | **O(k)** | Cần thứ tự, min/max, xóa một phần tử bất kỳ |
-| Segment tree trên mảng cố định | Xây **O(n)**, mỗi truy vấn **O(log n)** | **O(n)** | Nhiều khoảng truy vấn không nhất thiết trượt tuần tự, có cập nhật điểm |
-| Sparse table cho min/max tĩnh | Tiền xử lý **O(n log n)**, truy vấn **O(1)** | **O(n log n)** | Nhiều truy vấn đoạn bất kỳ, dữ liệu không cập nhật |
+| Scan k elements per window | **O((n-k+1)k)** | O(1) without slicing copies | Tiny k, simple scripts, few windows |
+| Monotonic deque | **O(n)** | **O(k)** | One-directional sliding window max/min |
+| Max-heap of `(-value,index)` with lazy deletion | **O(n log n)** simple upper bound | Can reach **O(n)** if stale items sit deep in heap | Need priority flexibility or existing heap machinery |
+| Multiset / balanced BST holding exact window items | **O(n log k)** | **O(k)** | Need rank/order queries, min/max, arbitrary element removal |
+| Segment tree over fixed array | Build **O(n)**, query **O(log n)** | **O(n)** | Arbitrary non-sliding query ranges with point updates |
+| Sparse table for static min/max | Preprocess **O(n log n)**, query **O(1)** | **O(n log n)** | Many arbitrary static range queries without updates |
 
-**Lưu ý về heap:** với heap thông thường không hỗ trợ xóa một phần tử bất kỳ theo chỉ số trong O(log k), nhiều lời giải dùng **lazy deletion**: cứ thêm các cặp `(value,index)` và chỉ bỏ phần tử quá cũ khi nó trồi lên đỉnh. Khi đó heap có thể giữ nhiều mục quá hạn ở bên dưới, nên kích thước của nó có thể tăng tới O(n), dù cửa sổ chỉ dài k. Muốn có cận O(k) bộ nhớ và O(n log k) thời gian, phải chủ động quản lý xóa theo chỉ số hoặc dùng cấu trúc hỗ trợ delete phù hợp; không nên tự gán cận ấy cho mọi phiên bản `heapq`.
+**Note on heaps:** standard heaps don't support O(log k) deletion by arbitrary index, so solutions often use **lazy deletion**: push `(value,index)` pairs and discard stale items only when they reach the top. The heap can accumulate stale entries underneath and grow to O(n) size despite window length k. Achieving O(k) space and O(n log k) time requires indexed deletion or a structure supporting delete; do not assume `heapq` gives those bounds automatically.
 
-**Heap/priority queue** và **deque đơn điệu** đều có thể lấy cực trị, nhưng heap phù hợp với việc chọn theo ưu tiên tổng quát, còn deque ở đây tận dụng **tính tuần tự của biên cửa sổ**. Bảng băm giúp tìm theo khóa; cây cân bằng hỗ trợ thứ tự và cập nhật; đồ thị có quan hệ cạnh. Đây chính là ý nghĩa của việc chọn cấu trúc dữ liệu theo **thao tác chủ đạo và bất biến**.
+**Heaps/priority queues** and **monotonic deques** both find extrema, yet heaps serve general priority selection while monotonic deques exploit **sequential window boundaries**. Hash tables handle key lookup; balanced trees handle order and updates; graphs capture edge relations. That is why structure selection follows **dominant operations and invariants**.
 
-## 15. Ứng dụng thực tế
+## 15. Real-World Applications
 
-### 15.1. Giám sát cảm biến
+### 15.1. Sensor Monitoring
 
-Cho một mẫu mỗi giây và cửa sổ k=60, cần biết **nhiệt độ lớn nhất trong 60 mẫu gần đây**. Dùng deque đơn điệu max, sau khi nhận đủ 60 mẫu, mỗi mẫu mới phát một cực đại. Tổng xử lý tuyến tính theo số mẫu, trạng thái O(60) ứng viên, không cần quét lại đủ 60 lần mỗi giây.
+Given one reading per second and window k=60, find the **peak temperature across the latest 60 readings**. A max monotonic deque emits one maximum per new sample after warming up, running linearly in sample count with O(60) state instead of rescanning 60 items every second.
 
-Nếu cảm biến gửi mẫu **không đều**, việc dùng k=60 không tương đương 60 giây. Phải xác định rõ muốn cửa sổ theo số mẫu hay theo timestamp.
+If sensor readings arrive **irregularly**, k=60 samples is not 60 seconds. Decide explicitly between sample-count windows and timestamp windows.
 
-### 15.2. Cảnh báo độ trễ lớn nhất
+### 15.2. Maximum Latency Alerting
 
-Một dịch vụ nhận các số đo độ trễ `latency_ms`. Nếu ngưỡng cho phép là 250 ms và cần cảnh báo khi **max trong k yêu cầu gần đây vượt ngưỡng**, ta có thể:
+A service records `latency_ms` measurements. Given a 250 ms threshold and needing an alert whenever **max latency over the last k requests exceeds the threshold**:
 
-1. Đưa số đo mới vào bộ giám sát deque đơn điệu max.
-2. Nhận cực đại nếu đã có k mẫu.
-3. So sánh với 250.
-4. Phát sự kiện nếu vượt ngưỡng.
+1. Push each new measurement into a max monotonic deque tracker.
+2. Read the maximum once k samples exist.
+3. Compare against 250.
+4. Emit an alert event if exceeded.
 
-Deque chỉ giảm chi phí tính toán; nó không thay thế chính sách hệ thống như kiểm soát mất mẫu, phân phối tải, xử lý cảnh báo trùng hay giới hạn tần suất gửi cảnh báo.
+The deque lowers computation cost; it does not replace system policies like sample-loss handling, load shedding, alert deduplication, or rate limiting.
 
-### 15.3. Biên độ trong cửa sổ
+### 15.3. Window Range (Amplitude)
 
-Khi cần biết **max − min** của mỗi cửa sổ, duy trì hai deque như mục 10:
+When you need **max − min** per window, maintain two deques as in Section 10:
 
 ~~~python
 a = [4, 2, 12, 3, 8]
@@ -768,45 +768,45 @@ assert pairs == [(2, 4), (2, 12), (3, 12), (3, 8)]
 assert ranges == [2, 10, 9, 5]
 ~~~
 
-Dạng này có thể dùng đo biên độ dao động nhiệt độ, giá trị tín hiệu hoặc độ ổn định của những đoạn dữ liệu liên tiếp. Nếu yêu cầu còn bao gồm trung bình hoặc tổng, có thể duy trì **tổng cửa sổ** riêng bằng kỹ thuật sliding window; deque không tự cho tổng bằng O(1) nếu không có cấu trúc hỗ trợ.
+This measures temperature swing, signal amplitude, or local stability across consecutive segments. If averages or sums are also required, maintain a separate **sliding window sum**; a deque does not compute sums in O(1) by itself.
 
-### 15.4. Cửa sổ của một chuỗi bit
+### 15.4. Windows Over a Bit Stream
 
-Nếu dữ liệu là dãy bit 0/1, cực đại của cửa sổ bằng 1 nếu có ít nhất một bit 1, cực tiểu bằng 0 nếu có ít nhất một bit 0. Deque đơn điệu vẫn đúng nhưng có thể không phải cách đơn giản nhất: đếm số bit 1 trong cửa sổ là đủ để suy ra cực đại/cực tiểu cho bài toán Boolean. Chọn cấu trúc theo **miền giá trị** và **đại lượng cần tính**, không dùng deque đơn điệu chỉ vì có từ “cửa sổ”.
+For a sequence of 0/1 bits, the window max is 1 iff at least one 1-bit exists, and min is 0 iff at least one 0-bit exists. A monotonic deque still works, yet counting 1-bits in the window is far simpler for Boolean extrema. Match the structure to the **value domain** and **target metric**, not merely the phrase "sliding window."
 
-## 16. Lỗi triển khai thường gặp và cách khắc phục
+## 16. Common Implementation Bugs and Fixes
 
-**Lỗi 1 — Chỉ lưu giá trị, không lưu chỉ số.** Không biết chính xác mục nào đã hết hạn khi giá trị trùng nhau. Hãy lưu chỉ số hoặc cặp `(index,value)`.
+**Bug 1 — Storing values instead of indices.** Cannot tell which duplicate expired. Store indices or `(index,value)` pairs.
 
-**Lỗi 2 — Loại phần tử hết hạn bằng `dq[0] < i-k`.** Chỉ số `i-k` cũng đã ở ngoài cửa sổ `[i-k+1,i]`. Dùng `dq[0] <= i-k` hoặc `dq[0] < i-k+1`.
+**Bug 2 — Evicting expired items with `dq[0] < i-k`.** Index `i-k` is already outside `[i-k+1,i]`. Use `dq[0] <= i-k` or `dq[0] < i-k+1`.
 
-**Lỗi 3 — Dùng điều kiện của max cho min.** Max xóa ở cuối khi `old <= new`; min xóa khi `old >= new`.
+**Bug 3 — Using max eviction condition for min.** Max pops from back when `old <= new`; min pops when `old >= new`.
 
-**Lỗi 4 — Xóa phần tử bị lấn át từ đầu.** Phần tử mới chỉ lấn át các ứng viên **ở cuối deque** cho tới khi thứ tự đơn điệu được phục hồi. Đầu deque là ứng viên cũ nhất và có thể đang giữ cực trị cần xuất.
+**Bug 4 — Popping dominated items from the front.** New items only dominate candidates **at the back** until monotonicity is restored. The front holds the oldest candidate and may be the active extremum.
 
-**Lỗi 5 — Xuất kết quả từ i=0 dù k>1.** Cửa sổ chưa đủ k phần tử. Chỉ bắt đầu xuất khi `i>=k-1`, trừ khi API chủ ý định nghĩa cửa sổ tiền tố.
+**Bug 5 — Emitting output starting at i=0 when k>1.** The window hasn't reached k items yet. Emit only when `i>=k-1`, unless prefix windows are explicitly specified.
 
-**Lỗi 6 — Nghĩ deque phải luôn chứa k phần tử.** Nó chỉ giữ các **ứng viên không bị lấn át**; số ứng viên có thể từ 1 đến k đối với đoạn không rỗng.
+**Bug 6 — Assuming the deque always holds k elements.** It holds only **non-dominated candidates**; count ranges from 1 to k on non-empty inputs.
 
-**Lỗi 7 — Đếm hai vòng while rồi kết luận O(n²).** Một chỉ số chỉ vào deque một lần và rời deque một lần; tổng pop O(n).
+**Bug 7 — Counting nested `while` loops and concluding O(n²).** Each index enters once and leaves once; total pops are O(n).
 
-**Lỗi 8 — Không xác định chính sách hòa bằng nhau.** `<=` giữ phần tử mới nhất khi bằng nhau; `<` giữ các phần tử hòa để trả vị trí sớm nhất. Chỉ lấy **giá trị cực trị** thì cả hai đều đúng.
+**Bug 8 — Omitting tie-breaking policy.** `<=` keeps the newest tie; `<` keeps ties to return the earliest index. If only the **extremum value** is needed, both are correct.
 
-**Lỗi 9 — Quên giới hạn k.** Với k=0, k>n hoặc mảng rỗng, định nghĩa cửa sổ đầy đủ không hợp lệ; nên kiểm tra tiền điều kiện rõ ràng.
+**Bug 9 — Forgetting bounds on k.** For k=0, k>n, or empty arrays, full windows are undefined; validate preconditions explicitly.
 
-**Lỗi 10 — Tái sử dụng deque sau khi mở rộng cửa sổ về bên trái.** Các ứng viên cũ đã bị loại có thể cần thiết trở lại. Chỉ dùng biến thể này khi biên trái không giảm theo thời gian.
+**Bug 10 — Reusing a deque after expanding the window leftward.** Previously evicted candidates cannot be recovered. Use this approach only when the left bound never moves backward.
 
-**Lỗi 11 — Giữ index vào mảng đang bị chèn/xóa/sắp lại.** Chỉ số có thể đổi ý nghĩa. Thuật toán giả định một dãy đầu vào bất biến trong quá trình quét, hoặc một luồng chỉ append ở cuối.
+**Bug 11 — Holding indices into an array being inserted into, deleted from, or reordered.** Indices change meaning. The algorithm assumes an immutable scanned prefix, or an append-only stream.
 
-**Lỗi 12 — Nhầm deque đơn điệu với một danh sách đã sắp bất kỳ.** Deque vẫn bảo đảm thứ tự **thời gian/chỉ số**, không cho phép chèn dữ liệu ở giữa hoặc truy vấn cực trị của một đoạn tùy ý bằng chính trạng thái hiện tại.
+**Bug 12 — Mistaking a monotonic deque for an arbitrary sorted list.** It maintains **time/index** ordering and does not support middle insertions or arbitrary subrange extremum queries on demand.
 
-## 17. Bài tập vận dụng và đáp án
+## 17. Practice Exercises and Solutions
 
-### Bài 1. Tính kết quả bằng tay
+### Exercise 1. Hand Tracing
 
-Cho `a=[4,2,12,3,8]`, `k=2`. Liệt kê cực đại và cực tiểu của mọi cửa sổ đầy đủ.
+Given `a=[4,2,12,3,8]`, `k=2`. List the maximum and minimum of every complete window.
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 [4, 2]  -> max 4,  min 2
@@ -818,68 +818,68 @@ Max = [4, 12, 12, 8]
 Min = [2, 2, 3, 3]
 ~~~
 
-### Bài 2. Theo dõi deque cho max
+### Exercise 2. Tracing the Max Deque
 
-Cho `a=[9,7,8,6]`, `k=3` và dùng điều kiện xóa `<=`. Sau khi xử lý `i=2`, deque chứa những **chỉ số** nào? Sau `i=3`, deque chứa gì và cực đại là bao nhiêu?
+Given `a=[9,7,8,6]`, `k=3` with `<=` eviction. After processing `i=2`, which **indices** are in the deque? After `i=3`, what is in the deque and what is the maximum?
 
-**Gợi ý đáp án:** i=0 → `[0]`; i=1 → `[0,1]`; i=2 có giá trị 8 nên xóa chỉ số 1 (giá trị 7), còn `[0,2]` (giá trị `[9,8]`). Ở i=3, biên trái là 1 nên chỉ số 0 hết hạn; thêm chỉ số 3 có giá trị 6, deque `[2,3]` với giá trị `[8,6]`, max = 8.
+**Answer hint:** i=0 → `[0]`; i=1 → `[0,1]`; i=2 has value 8 so pops index 1 (value 7), leaving `[0,2]` (values `[9,8]`). At i=3, left bound is 1 so index 0 expires; append index 3 (value 6), leaving `[2,3]` with values `[8,6]`, max = 8.
 
-### Bài 3. Vì sao không cần giữ giá trị nhỏ hơn?
+### Exercise 3. Why Drop Smaller Older Values?
 
-Trong bài toán max, có `a[3]=5` và `a[6]=8`; tại i=6, vì sao có thể bỏ chỉ số 3 khỏi deque khi 8 xuất hiện?
+In max mode, given `a[3]=5` and `a[6]=8`; at i=6, why can index 3 be popped when 8 arrives?
 
-**Đáp án:** 8 vừa lớn hơn vừa mới hơn 5. Mọi cửa sổ tương lai chứa cả hai sẽ chọn 8; 5 hết hạn trước 8. Do đó 5 không thể trở thành cực đại trong một cửa sổ nào sau khi 8 đã xuất hiện.
+**Answer:** 8 is both larger and newer than 5. Any future window holding both picks 8, and 5 expires before 8. Thus 5 can never become the maximum of any window once 8 appears.
 
-### Bài 4. Chỉ số hết hạn
+### Exercise 4. Expired Indices
 
-Với k=4 và đang xử lý i=9, cửa sổ đầy đủ gồm những chỉ số nào? Trong deque, chỉ số 5 còn hợp lệ không?
+With k=4 and currently at i=9, which indices form the complete window? Is index 5 still valid in the deque?
 
-**Đáp án:** cửa sổ là chỉ số `[6,7,8,9]`; chỉ số 5 đã hết hạn vì `5 <= 9-4`. Phải loại khỏi đầu deque nếu nó ở đó.
+**Answer:** the window is indices `[6,7,8,9]`; index 5 has expired since `5 <= 9-4`. Evict it from the front if present.
 
-### Bài 5. Trùng giá trị và vị trí argmax
+### Exercise 5. Duplicate Values and argmax Position
 
-Cho `a=[5,5,4,5]`, k=2. Nếu yêu cầu **chỉ số cực đại xuất hiện sớm nhất trong mỗi cửa sổ**, dùng so sánh `<=` hay `<` khi xóa từ cuối?
+Given `a=[5,5,4,5]`, k=2. If asked for the **earliest maximum index in each window**, use `<=` or `<` when popping from the back?
 
-**Đáp án:** dùng `<`, giữ các ứng viên **bằng nhau**. Các chỉ số cực đại sớm nhất của ba cửa sổ là `[0,1,3]`; các giá trị cực đại đều là 5.
+**Answer:** use `<`, retaining **equal** candidates. The earliest max indices across the three windows are `[0,1,3]`; all max values equal 5.
 
-### Bài 6. Chứng minh thời gian tuyến tính
+### Exercise 6. Proving Linear Time
 
-Có n phần tử và hai vòng `while` bên trong `for`. Một chỉ số có thể bị `pop` và `popleft` **cùng nhiều lần** không? Từ đó suy ra tổng số lần xóa.
+With n items and two `while` loops inside `for`, can an index be popped via `pop` and `popleft` **multiple times**? Deduce total removals.
 
-**Đáp án:** không. Chỉ số được append đúng một lần và một khi rời deque thì không được chèn trở lại. Nó chỉ có thể bị xóa một lần bằng một trong hai kiểu xóa. Tổng số lần xóa trong cả thuật toán **không vượt n**, nên tổng thời gian O(n).
+**Answer:** no. Each index is appended once and never reinserted after leaving. It can be removed at most once by either end. Total removals across the whole run **never exceed n**, giving O(n) total time.
 
-### Bài 7. Cửa sổ k=1 và k=n
+### Exercise 7. Boundary Cases k=1 and k=n
 
-Cho `a=[-2,5,1]`. Tính kết quả max với k=1 và k=3.
+Given `a=[-2,5,1]`. Compute max results for k=1 and k=3.
 
-**Đáp án:** k=1 → `[-2,5,1]`; k=3 → `[5]`. Đây là hai kiểm thử biên quan trọng.
+**Answer:** k=1 → `[-2,5,1]`; k=3 → `[5]`. Both are key boundary tests.
 
-### Bài 8. Streaming k mẫu gần đây
+### Exercise 8. Streaming the Latest k Samples
 
-Bộ giám sát `StreamingWindowMax(3)` nhận `[2,1,4,3]`. Hàm `push` trong ví dụ trả gì ở bốn lần gọi?
+`StreamingWindowMax(3)` receives `[2,1,4,3]`. What does `push` return on each of the four calls?
 
-**Đáp án:** `[None,None,4,4]`. Hai lần đầu chưa có cửa sổ đủ ba mẫu; cửa sổ `[2,1,4]` và `[1,4,3]` đều có cực đại 4.
+**Answer:** `[None,None,4,4]`. The first two calls lack a full three-sample window; windows `[2,1,4]` and `[1,4,3]` both have maximum 4.
 
-### Bài 9. Đổi độ dài cửa sổ
+### Exercise 9. Changing Window Length
 
-Sau khi đã loại mọi chỉ số trước i−k+1, nếu đột nhiên tăng k gấp đôi để cửa sổ **mở ngược về bên trái**, deque hiện tại có chắc tính đúng không?
+After evicting all indices before i−k+1, if k suddenly doubles so the window **expands leftward**, can the current deque still compute accurate answers?
 
-**Đáp án:** không. Các ứng viên cũ đã bị xóa theo biên trái trước đây không thể được khôi phục chỉ từ deque. Phải xây lại từ dữ liệu lịch sử, hoặc dùng phương pháp hỗ trợ các khoảng tùy ý.
+**Answer:** no. Older candidates evicted under the earlier left boundary cannot be reconstructed from the deque alone. You must rebuild from historical data or use a structure supporting arbitrary ranges.
 
-### Bài 10. Tìm biên độ dao động
+### Exercise 10. Finding Range Amplitude
 
-Cho `a=[4,2,12,3,8]`, k=2. Tính `max-min` cho mỗi cửa sổ và cho biết cách cài O(n).
+Given `a=[4,2,12,3,8]`, k=2. Compute `max-min` per window and explain how to do it in O(n).
 
-**Đáp án:** `[2,10,9,5]`. Duy trì đồng thời một deque cho max và một deque cho min; mỗi phần tử vào/ra mỗi deque nhiều nhất một lần, nên tổng O(n), trạng thái O(k).
+**Answer:** `[2,10,9,5]`. Maintain one max deque and one min deque simultaneously; each element enters and leaves each deque at most once, giving O(n) total time and O(k) state.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Deque đơn điệu** là một kỹ thuật tối ưu cho cực trị trên các **cửa sổ trượt theo thứ tự**, không chỉ là deque thông thường:
+A **monotonic deque** optimizes extremum queries over **ordered sliding windows**, going beyond an ordinary deque:
 
-- Với **max**, lưu chỉ số theo thứ tự tăng dần; giá trị ứng viên **giảm dần**. Xóa phần tử đã hết hạn từ đầu, xóa phần tử cũ `<=` giá trị mới từ cuối, thêm chỉ số mới và lấy `a[dq[0]]`.
-- Với **min**, đổi điều kiện loại từ cuối thành `>=`, khiến giá trị ứng viên **tăng dần**.
-- **Tính đúng đắn** dựa trên hai ý: chỉ số cũ rời cửa sổ vĩnh viễn, và phần tử mới tốt hơn có thể lấn át phần tử cũ vì nó hết hạn muộn hơn.
-- **Thời gian O(n)** vì mỗi chỉ số vào và ra deque nhiều nhất một lần; **bộ nhớ phụ O(k)** vì chỉ giữ ứng viên trong cửa sổ gần nhất.
-- Khi cần cả max và min, dùng **hai deque** vẫn O(n). Khi dữ liệu đến theo luồng, lưu `(index,value)` và phát kết quả từ mẫu thứ k.
+- For **max**, store indices in ascending order with candidate values **strictly decreasing**. Pop expired indices from front, pop older values `<=` new value from back, append new index, and read `a[dq[0]]`.
+- For **min**, flip the back-eviction check to `>=`, keeping candidate values **increasing**.
+- **Correctness** rests on two facts: old indices leave the window permanently, and newer better elements dominate older ones because they also expire later.
+- **O(n) time** holds because each index enters and leaves the deque at most once; **O(k) auxiliary space** holds because only active-window candidates are kept.
+- When both max and min are needed, **two deques** remain O(n). For streaming data, store `(index,value)` pairs and emit starting at sample k.
 
-Cấu trúc này hiệu quả nhất khi **biên phải tiến dần, biên trái không lùi lại, giá trị có thứ tự so sánh rõ ràng và dữ liệu đã xử lý không bị sửa**. Nếu cần cập nhật tùy ý, truy vấn khoảng ngẫu nhiên hoặc cửa sổ mở rộng về quá khứ, hãy cân nhắc heap có hỗ trợ xóa, cây cân bằng hoặc cấu trúc truy vấn khoảng. Lựa chọn đúng luôn bắt đầu từ **bất biến dữ liệu và thao tác cần tối ưu**, thay vì chỉ từ tên cấu trúc.
+This technique excels when **the right bound advances, the left bound never retreats, values are totally ordered, and scanned values stay immutable**. If arbitrary updates, random range queries, or backward-expanding windows are needed, consider indexed heaps, balanced trees, or range-query structures. Right choices always begin with **data invariants and target operations**, never just a structure's name.

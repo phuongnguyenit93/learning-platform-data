@@ -1,146 +1,146 @@
-# Kiểu dữ liệu, lỗi và ngoại lệ đi qua ranh giới phụ thuộc
+# Data Types, Errors, and Exceptions Crossing Dependency Boundaries
 
-Trong **Dependency Injection (DI)**, thay một implementation bằng implementation khác chỉ an toàn khi chúng cùng tuân thủ **hợp đồng phụ thuộc** (*dependency contract*). Hợp đồng ấy không dừng ở tên phương thức và kiểu tham số: nó còn xác định **giá trị hợp lệ**, **kết quả khi nghiệp vụ không thành công**, **lỗi khi không thể thực hiện thao tác**, **ngoại lệ có thể phát sinh** và **trách nhiệm đối với tài nguyên**.
+In **Dependency Injection (DI)**, replacing one implementation with another is safe only when both obey the same **dependency contract**. That contract does not stop at method names and parameter types: it also defines **valid values**, **outcomes when business logic does not succeed**, **errors when an operation cannot be performed**, **exceptions that may be thrown**, and **responsibilities for resources**.
 
-Xét hai implementation của `ProductCatalog`: một đọc từ bộ nhớ, một truy vấn cơ sở dữ liệu. Cả hai có thể khai báo:
+Consider two implementations of `ProductCatalog`: one reads from memory, and one queries a database. Both can declare:
 
 ```java
 Optional<Product> findById(String productId) throws CatalogAccessException;
 ```
 
-Nhưng để một `ProductService` có thể sử dụng chúng như nhau, ta phải thống nhất thêm:
+However, for a `ProductService` to use them interchangeably, we must also agree that:
 
-- `Optional.of(product)` nghĩa là đã tìm thấy dữ liệu hợp lệ.
-- `Optional.empty()` nghĩa là đã truy vấn thành công nhưng **không có sản phẩm tương ứng**.
-- `CatalogAccessException` nghĩa là không lấy được câu trả lời đáng tin cậy do lỗi truy cập; **không được coi tương đương với “không tìm thấy”**.
-- Không implementation nào được trả về `null` thay cho `Optional`.
-- `productId` phải hợp lệ; ứng xử với tham số sai cũng phải rõ ràng.
+- `Optional.of(product)` means valid data was found.
+- `Optional.empty()` means the query succeeded, yet **no matching product exists**.
+- `CatalogAccessException` means a reliable answer could not be obtained due to an access error; **it must not be treated as equivalent to "not found."**
+- No implementation may return `null` instead of an `Optional`.
+- `productId` must be valid; behavior for invalid arguments must also be clear.
 
-Bài học thuộc chương **Hợp đồng phụ thuộc** của module **DEPENDENCY_INJECTION**, kết nối thiết kế API với **Inversion of Control (IoC)**, constructor injection, composition root, quản lý scope/vòng đời và kiểm thử bằng Java thuần trước khi dùng DI container.
+This lesson belongs to the **Dependency Contracts** chapter of the **DEPENDENCY_INJECTION** module, connecting API design with **Inversion of Control (IoC)**, constructor injection, the composition root, scope/lifecycle management, and pure Java testing before using a DI container.
 
-## 1. Ranh giới phụ thuộc là nơi nào?
+## 1. Where Is the Dependency Boundary?
 
-Một *ranh giới phụ thuộc* là điểm mà thành phần sử dụng gọi một hợp đồng do thành phần khác cung cấp. Ví dụ:
+A *dependency boundary* is the point where a consuming component invokes a contract provided by another component. For example:
 
 ```mermaid
 flowchart LR
-    Caller["API / giao diện người dùng"]
-    Service["ProductService<br/>logic ứng dụng"]
-    Port["ProductCatalog<br/>hợp đồng/port"]
-    Db["DbProductCatalog<br/>adapter cơ sở dữ liệu"]
-    Memory["InMemoryProductCatalog<br/>adapter bộ nhớ"]
+    Caller["API / user interface"]
+    Service["ProductService<br/>application logic"]
+    Port["ProductCatalog<br/>contract/port"]
+    Db["DbProductCatalog<br/>database adapter"]
+    Memory["InMemoryProductCatalog<br/>in-memory adapter"]
 
     Caller --> Service
-    Service -->|"constructor injection + gọi findById"| Port
+    Service -->|"constructor injection + calls findById"| Port
     Db -.->|"implements"| Port
     Memory -.->|"implements"| Port
 ```
 
-`ProductService` chỉ cần biết API của `ProductCatalog`, không cần biết chi tiết truy vấn SQL, HTTP hay cách dữ liệu được cache. Khi chạy, **composition root** chọn adapter cụ thể rồi truyền nó vào service.
+`ProductService` only needs to know `ProductCatalog`'s API, not SQL query details, HTTP, or how data is cached. At runtime, the **composition root** selects a concrete adapter and passes it into the service.
 
-Đối với mỗi lời gọi qua ranh giới ấy, cần mô tả tối thiểu bốn mặt của hợp đồng:
+For every call across that boundary, at least four aspects of the contract must be described:
 
-| Mặt hợp đồng | Câu hỏi cần trả lời | Ví dụ |
+| Contract aspect | Question to answer | Example |
 | --- | --- | --- |
-| **Kiểu dữ liệu vào** | Đầu vào nào hợp lệ? Có được `null` không? | `productId` là chuỗi không rỗng |
-| **Kiểu dữ liệu ra** | Giá trị nào biểu đạt thành công và không có dữ liệu? | `Optional<Product>`; `empty` là không tìm thấy |
-| **Lỗi và ngoại lệ** | Trường hợp nào là kết quả nghiệp vụ; trường hợp nào là sự cố? | Không tìm thấy khác với mất kết nối |
-| **Thời gian sống và quyền sở hữu** | Ai quản lý dependency và tài nguyên được trả về? | Root đóng kết nối do adapter sở hữu; caller không đóng dependency dùng chung |
+| **Input types** | Which inputs are valid? Is `null` allowed? | `productId` is a non-blank string |
+| **Output types** | Which values represent success and missing data? | `Optional<Product>`; `empty` means not found |
+| **Errors and exceptions** | Which cases are business outcomes, and which are failures? | Not found differs from lost connection |
+| **Lifetime and ownership** | Who manages the dependency and returned resources? | Root closes connections owned by the adapter; caller does not close shared dependencies |
 
-**Interface Java giúp thể hiện một phần hợp đồng**, đặc biệt là tên, kiểu và ngoại lệ kiểm tra (*checked exception*). Các bảo đảm như “không trả về `null`”, “không đóng tài nguyên của bên gọi” hoặc “`empty` chỉ mang nghĩa không tìm thấy” vẫn cần được ghi trong tài liệu và xác minh bằng kiểm thử.
+**Java interfaces express part of the contract**, specifically names, types, and checked exceptions. Guarantees such as "never return `null`," "do not close the caller's resources," or "`empty` strictly means not found" still need to be documented and verified with tests.
 
-## 2. Chọn kiểu dữ liệu để diễn đạt đúng ý nghĩa nghiệp vụ
+## 2. Choose Data Types to Express Business Meaning Accurately
 
-### 2.1. Kiểu đầu vào: tránh mất nghĩa khi đi qua ranh giới
+### 2.1. Input Types: Avoid Losing Meaning Across the Boundary
 
-Phương thức sau có thể biên dịch nhưng cho phép nhiều giá trị vô nghĩa:
+The following method compiles yet permits many meaningless values:
 
 ```java
 void charge(String id, double amount, String currency);
 ```
 
-Các vấn đề cần xem xét:
+Issues to consider:
 
-- `id` có thể là `null` hoặc chuỗi toàn khoảng trắng.
-- `double` có sai số biểu diễn nhị phân; không phù hợp để đại diện trực tiếp cho tiền tệ cần tính chính xác.
-- `currency` có thể là bất kỳ chuỗi nào, chẳng hạn `"ABC"` hoặc chuỗi rỗng.
-- Không rõ `amount` là đơn vị tiền chính hay đơn vị nhỏ nhất.
+- `id` can be `null` or a whitespace-only string.
+- `double` has binary floating-point representation errors; it is unsuitable for representing money requiring exact calculation.
+- `currency` can be any arbitrary string, such as `"ABC"` or an empty string.
+- It is unclear whether `amount` is in major units or minor units.
 
-Với một ứng dụng thực tế, có thể thay bằng kiểu mang ý nghĩa rõ hơn: `OrderId`, `Money` và `Currency`, hoặc dùng `long amountVnd` với quy ước rõ **đơn vị VND** cho bài tập đơn giản. Khi dùng `BigDecimal` cho tiền, cần thống nhất đơn vị, scale và cách làm tròn ở ranh giới, thay vì chỉ đổi từ `double` sang `BigDecimal` rồi xem như đã đủ.
+In a real application, you can replace these with more meaningful types: `OrderId`, `Money`, and `Currency`, or use `long amountVnd` with a clear **VND unit** convention for simple exercises. When using `BigDecimal` for money, agree on units, scale, and rounding rules at the boundary rather than merely switching from `double` to `BigDecimal` and assuming that is enough.
 
-Đừng tạo kiểu riêng cho mọi chuỗi nếu không đem lại giá trị. Nhưng các giá trị có nhiều ràng buộc, được dùng xuyên nhiều dependency hoặc dễ nhầm đơn vị thường xứng đáng có **value object bất biến** và kiểm tra đầu vào tại nơi tạo.
+Do not create a custom type for every string if it adds no value. However, values with multiple constraints, shared across multiple dependencies, or prone to unit confusion often deserve **immutable value objects** with validation at creation time.
 
-### 2.2. Kiểu đầu ra: phân biệt “không có” với “không truy cập được”
+### 2.2. Output Types: Distinguish "Absent" from "Unreachable"
 
-| Tình huống | Cách biểu đạt thường phù hợp | Điều cần chú ý |
+| Situation | Typically suitable representation | What to watch out for |
 | --- | --- | --- |
-| Tìm được đúng một sản phẩm | `Product` hoặc `Optional.of(product)` | Đối tượng trả về hợp lệ và theo hợp đồng |
-| Truy vấn thành công nhưng không tìm thấy | `Optional.empty()` | Không đồng nghĩa lỗi database |
-| Truy vấn danh sách thành công nhưng không có phần tử | Danh sách rỗng, ví dụ `List.of()` | Thường không cần trả về `null` |
-| Có nhiều kết quả nghiệp vụ dự kiến | Kiểu kết quả với trạng thái rõ ràng, ví dụ `APPROVED` / `DECLINED` | Không nhét nhiều trạng thái mơ hồ vào `null` hoặc boolean |
-| Không thể nhận kết quả đáng tin cậy | Ngoại lệ hoặc kiểu lỗi tường minh, tùy hợp đồng | Caller phải phân biệt với vắng dữ liệu thông thường |
+| Found exactly one product | `Product` or `Optional.of(product)` | Returned object is valid and matches the contract |
+| Query succeeded but no match found | `Optional.empty()` | Does not mean a database error |
+| List query succeeded with zero items | Empty list, e.g. `List.of()` | Usually no need to return `null` |
+| Multiple expected business outcomes | Result type with explicit states, e.g. `APPROVED` / `DECLINED` | Do not overload `null` or booleans with multiple ambiguous states |
+| Cannot obtain a reliable answer | Exception or explicit error type, per contract | Caller must distinguish this from normal absence of data |
 
-`Optional<T>` đặc biệt hữu ích ở **giá trị trả về** của truy vấn có thể không tìm thấy. Nó không phải phương án thay thế mặc định cho mọi field, tham số hoặc tập hợp. Với danh sách, thường trả về danh sách rỗng sẽ đơn giản hơn `Optional<List<T>>`.
+`Optional<T>` is especially useful as the **return type** of a query that may find no match. It is not a default replacement for fields, parameters, or collections. For lists, returning an empty list is usually simpler than `Optional<List<T>>`.
 
-Ví dụ, nếu một phương thức xử lý thanh toán có các trạng thái **thành công, bị từ chối vì quy tắc nghiệp vụ, cần xác thực thêm**, `Optional<Receipt>` sẽ che mất những lý do đó. Khi ấy, nên dùng kiểu kết quả phân biệt rõ các trường hợp: enum cùng dữ liệu liên quan, hoặc các kiểu kết quả riêng phù hợp với phiên bản Java và nhu cầu hệ thống.
+For instance, if a payment method has states **approved, declined by business rules, requires additional verification**, `Optional<Receipt>` hides those reasons. In that case, use a result type that clearly separates the cases: an enum with associated data, or dedicated result types appropriate to the Java version and system needs.
 
-### 2.3. Tránh cho kiểu hạ tầng xâm nhập hợp đồng nghiệp vụ
+### 2.3. Prevent Infrastructure Types from Entering Business Contracts
 
-Một hợp đồng nghiệp vụ không nên bắt caller phải hiểu `ResultSet`, `SQLException`, `HttpResponse` hay JSON DTO do nhà cung cấp bên ngoài định nghĩa nếu những khái niệm ấy không thuộc nghiệp vụ. Khi đổi từ JDBC sang API HTTP, lớp ứng dụng sẽ bị ảnh hưởng không cần thiết nếu kiểu hạ tầng lộ ra ngoài port.
+A business contract should not force callers to understand `ResultSet`, `SQLException`, `HttpResponse`, or JSON DTOs defined by an external vendor when those concepts do not belong to the business domain. When switching from JDBC to an HTTP API, the application layer will suffer unnecessary impact if infrastructure types leak out of the port.
 
-Thay vì:
+Instead of:
 
 ```java
-// Ví dụ API bị gắn với JDBC:
+// Example API coupled to JDBC:
 java.sql.ResultSet findProduct(String id) throws java.sql.SQLException;
 ```
 
-ta có thể định nghĩa:
+we can define:
 
 ```java
 interface ProductCatalog {
-    // Optional.empty(): đã đọc thành công nhưng không tìm thấy.
-    // CatalogAccessException: không thể có câu trả lời đáng tin cậy.
+    // Optional.empty(): read succeeded but product was not found.
+    // CatalogAccessException: could not obtain a reliable answer.
     java.util.Optional<Product> findById(String id)
             throws CatalogAccessException;
 }
 ```
 
-*Hai đoạn này minh họa hình dạng API; phần tiếp theo cung cấp chương trình Java đầy đủ có thể chạy.*
+*These two snippets illustrate API shape; the next section provides a complete runnable Java program.*
 
-Hợp đồng thứ hai cho phép adapter thực hiện công việc **chuyển đổi dữ liệu** và **dịch lỗi hạ tầng** trước khi trả quyền kiểm soát cho lớp nghiệp vụ.
+The second contract allows the adapter to perform **data translation** and **infrastructure error translation** before returning control to the business layer.
 
-## 3. Phân loại lỗi trước khi quyết định dùng kết quả hay ngoại lệ
+## 3. Classify Failures Before Choosing Return Values vs. Exceptions
 
-Cần làm rõ sự khác biệt giữa **kết quả dự kiến** và **thất bại của thao tác**. Đây là một lựa chọn thiết kế, không chỉ là sở thích đặt tên ngoại lệ.
+Clarify the distinction between an **expected outcome** and an **operation failure**. This is a design choice, not merely an exception-naming preference.
 
-| Loại tình huống | Ví dụ | Biểu đạt đề xuất | Caller có thể làm gì? |
+| Situation category | Example | Suggested representation | What can the caller do? |
 | --- | --- | --- | --- |
-| Thành công | Tìm thấy sản phẩm | Giá trị hợp lệ | Dùng kết quả |
-| Không có dữ liệu là bình thường | Không có sản phẩm theo ID | `Optional.empty()` | Hiển thị không tìm thấy |
-| Từ chối nghiệp vụ dự kiến | Tài khoản không đủ hạn mức | `Declined` trong kiểu kết quả | Thông báo, yêu cầu hành động khác |
-| Dữ liệu đầu vào không hợp lệ | ID rỗng, số lượng âm | Validate; có thể ném `IllegalArgumentException` ở API nội bộ | Sửa đầu vào; ở biên HTTP có thể trả lỗi 400 |
-| Phụ thuộc không sẵn sàng | Hết thời gian truy vấn, DB mất kết nối | Ngoại lệ hạ tầng qua port và được dịch ở lớp thích hợp | Xử lý lỗi tạm thời; có thể retry theo chính sách |
-| Vi phạm hợp đồng/lỗi lập trình | Adapter trả `null` khi hứa `Optional` | Phát hiện và báo lỗi rõ | Sửa implementation hoặc test |
-| Hủy/gián đoạn thao tác | Thread bị interrupt | Tuân theo hợp đồng hủy/interrupt | Dừng, làm sạch tài nguyên, không nuốt tín hiệu |
+| Success | Product found | Valid value | Use the result |
+| Normal absence of data | No product matches ID | `Optional.empty()` | Display "not found" |
+| Expected business rejection | Insufficient account limit | `Declined` in result type | Notify user, request another action |
+| Invalid input data | Blank ID, negative quantity | Validate; may throw `IllegalArgumentException` on internal APIs | Fix input; at an HTTP boundary, return error 400 |
+| Dependency unavailable | Query timeout, DB connection lost | Infrastructure exception across port, translated at the right layer | Handle transient failure; may retry per policy |
+| Contract violation / programming bug | Adapter returns `null` when promising `Optional` | Detect and report clearly | Fix the implementation or tests |
+| Operation cancellation / interruption | Thread interrupted | Follow cancellation/interruption contract | Stop, clean up resources, never swallow the signal |
 
-Đây là **gợi ý thiết kế**, không có một quy tắc Java duy nhất buộc mọi kết quả dự kiến phải dùng giá trị hoặc mọi sự cố phải ném ngoại lệ. Quan trọng là các implementation cùng diễn giải một trạng thái theo **cùng nghĩa** và consumer biết cách xử lý.
+These are **design guidelines**, not a single Java rule forcing every expected outcome to use a return value or every fault to throw an exception. What matters is that implementations interpret each state with the **same meaning** and consumers know how to handle it.
 
-Không nên viết:
+Avoid writing:
 
 ```java
 try {
     return catalog.findById(id);
 } catch (Exception error) {
-    return java.util.Optional.empty(); // SAI: biến mọi lỗi thành "không tìm thấy".
+    return java.util.Optional.empty(); // WRONG: turns every error into "not found".
 }
 ```
 
-Đoạn này làm sai hợp đồng: kết quả không tìm thấy bị lẫn với lỗi mạng, lỗi cấu hình, lỗi lập trình và có thể cả tình trạng bị gián đoạn. Người dùng nhận kết quả sai, còn vận hành mất tín hiệu về sự cố.
+This code breaks the contract: "not found" is conflated with network failures, configuration errors, programming bugs, and potentially thread interruption. Users receive wrong results, and operations lose failure signals.
 
-## 4. Chương trình Java thuần: một hợp đồng, hai kết quả và một lỗi hạ tầng
+## 4. Pure Java Program: One Contract, Two Outcomes, and One Infrastructure Failure
 
-Tạo file `DependencyContractDemo.java`. Chương trình dùng một interface cho truy vấn sản phẩm, mô phỏng adapter bộ nhớ và service nhận phụ thuộc qua constructor.
+Create `DependencyContractDemo.java`. The program uses an interface for product lookup, simulates an in-memory adapter, and injects the dependency into the service via its constructor.
 
 ```java
 import java.util.Objects;
@@ -148,7 +148,7 @@ import java.util.Optional;
 
 public class DependencyContractDemo {
 
-    // Dữ liệu mà lớp ứng dụng hiểu; không chứa kiểu JDBC/HTTP.
+    // Data understood by the application layer; contains no JDBC/HTTP types.
     static final class Product {
         private final String id;
         private final String title;
@@ -167,7 +167,7 @@ public class DependencyContractDemo {
         }
     }
 
-    // Lỗi khi truy cập catalog: không thể có kết quả đáng tin cậy.
+    // Failure accessing catalog: cannot obtain a reliable result.
     static final class CatalogAccessException extends Exception {
         CatalogAccessException(String message) {
             super(message);
@@ -178,19 +178,19 @@ public class DependencyContractDemo {
         }
     }
 
-    // Hợp đồng bắt buộc mọi adapter tuân thủ.
+    // Contract that every adapter must obey.
     interface ProductCatalog {
         /**
-         * @param productId ID hợp lệ, không null hoặc rỗng.
-         * @return sản phẩm nếu tìm thấy; Optional.empty() nếu không có.
-         *         Không bao giờ trả về null.
-         * @throws CatalogAccessException nếu truy cập thất bại.
+         * @param productId valid ID, non-null and non-blank.
+         * @return the product if found; Optional.empty() if absent.
+         *         Never returns null.
+         * @throws CatalogAccessException if access fails.
          */
         Optional<Product> findById(String productId)
                 throws CatalogAccessException;
     }
 
-    // Adapter mô phỏng: không cần database hay mạng.
+    // Simulated adapter: no database or network needed.
     static final class InMemoryProductCatalog implements ProductCatalog {
         private final boolean unavailable;
 
@@ -206,14 +206,14 @@ public class DependencyContractDemo {
             }
 
             if ("P-101".equals(productId)) {
-                return Optional.of(new Product("P-101", "Java co ban"));
+                return Optional.of(new Product("P-101", "Java Basics"));
             }
 
             return Optional.empty();
         }
     }
 
-    // Lỗi có ý nghĩa ở tầng ứng dụng, không ràng buộc vào adapter.
+    // Meaningful error at the application layer, decoupled from the adapter.
     static final class ProductLookupUnavailableException
             extends RuntimeException {
         ProductLookupUnavailableException(String message, Throwable cause) {
@@ -224,7 +224,7 @@ public class DependencyContractDemo {
     static final class ProductService {
         private final ProductCatalog catalog;
 
-        // Constructor injection: service không tự new/tra cứu adapter.
+        // Constructor injection: service does not instantiate or look up the adapter.
         ProductService(ProductCatalog catalog) {
             this.catalog = Objects.requireNonNull(catalog, "catalog");
         }
@@ -238,7 +238,7 @@ public class DependencyContractDemo {
             try {
                 return catalog.findById(productId).map(Product::getTitle);
             } catch (CatalogAccessException cause) {
-                // Giữ nguyên cause để chẩn đoán; không trả empty().
+                // Preserve cause for diagnostics; do not return empty().
                 throw new ProductLookupUnavailableException(
                         "Cannot look up product now", cause);
             }
@@ -246,7 +246,7 @@ public class DependencyContractDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root chọn implementation và lắp ghép đối tượng.
+        // Composition root selects implementations and wires objects.
         ProductCatalog catalog = new InMemoryProductCatalog(false);
         ProductService service = new ProductService(catalog);
 
@@ -267,22 +267,22 @@ public class DependencyContractDemo {
 }
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```bash
 javac DependencyContractDemo.java
 java DependencyContractDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-FOUND: Java co ban
+FOUND: Java Basics
 MISSING: missing
 ERROR: TEMPORARILY_UNAVAILABLE
 ```
 
-### 4.1. Ba đường đi khác nhau qua cùng một ranh giới
+### 4.1. Three Distinct Paths Across the Same Boundary
 
 ```mermaid
 flowchart TD
@@ -293,36 +293,36 @@ flowchart TD
     Broken["CatalogAccessException"]
     Title["Optional.of(title)"]
     Empty["Optional.empty()"]
-    Failure["ProductLookupUnavailableException<br/>(giữ nguyên cause)"]
+    Failure["ProductLookupUnavailableException<br/>(preserves cause)"]
 
     Service --> Port
-    Port -->|"tìm thấy"| Found
-    Port -->|"không tìm thấy"| Missing
-    Port -->|"truy cập thất bại"| Broken
+    Port -->|"found"| Found
+    Port -->|"not found"| Missing
+    Port -->|"access failed"| Broken
     Found --> Title
     Missing --> Empty
     Broken --> Failure
 ```
 
-Điều quan trọng: `Optional.empty()` và `CatalogAccessException` có **ngữ nghĩa khác nhau**. Consumer có thể chuyển chúng thành giao diện người dùng hoặc phản hồi HTTP khác nhau. Một API HTTP thường có thể map *không tìm thấy* thành 404 và *hạ tầng tạm thời không sẵn sàng* thành 503, tùy chính sách của ứng dụng; đây là quyết định tại **biên HTTP**, không phải chi tiết cần chèn vào `ProductCatalog`.
+Crucially, `Optional.empty()` and `CatalogAccessException` carry **different semantics**. Consumers can translate them into different UI states or HTTP responses. An HTTP API might typically map *not found* to 404 and *temporarily unavailable infrastructure* to 503, depending on application policy; that is a decision at the **HTTP boundary**, not a detail to inject into `ProductCatalog`.
 
-### 4.2. Những ranh giới được bảo vệ trong ví dụ
+### 4.2. Boundaries Protected in the Example
 
-- **Dữ liệu vào:** service chặn ID `null` hoặc toàn khoảng trắng trước khi gọi port. Với hệ thống thật, có thể đưa ID vào một value object nếu nhiều nơi cần cùng quy tắc.
-- **Dữ liệu ra:** port trả `Optional<Product>`; service chuyển sang `Optional<String>` phù hợp với nhu cầu của caller.
-- **Lỗi:** adapter báo `CatalogAccessException`, service dịch thành `ProductLookupUnavailableException` và giữ nguyên `cause`.
-- **Lắp ghép:** `main` quyết định dùng adapter nào; service chỉ biết interface.
-- **Vòng đời:** adapter mô phỏng không nắm tài nguyên nên không có `close()`. Adapter thật có kết nối hoặc tài nguyên cần đóng phải có chủ sở hữu rõ ràng, thường được tổ chức ở composition root.
+- **Input data:** the service blocks `null` or blank IDs before calling the port. In a real system, the ID can be wrapped in a value object if multiple places share the same rule.
+- **Output data:** the port returns `Optional<Product>`; the service transforms it into `Optional<String>` matching the caller's needs.
+- **Errors:** the adapter reports `CatalogAccessException`, and the service translates it into `ProductLookupUnavailableException` while preserving `cause`.
+- **Wiring:** `main` decides which adapter to use; the service only knows the interface.
+- **Lifecycle:** the simulated adapter holds no resources, so it has no `close()`. Real adapters owning connections or closeable resources must have a clear owner, usually coordinated at the composition root.
 
-## 5. Dịch lỗi tại đúng ranh giới, giữ nguyên nguyên nhân
+## 5. Translate Errors at the Right Boundary, Preserving Cause
 
-Không nên để tầng ứng dụng bắt trực tiếp các lỗi riêng của từng adapter, ví dụ `SQLException` hoặc ngoại lệ của HTTP client. Thay vào đó, adapter chuyển lỗi kỹ thuật sang **lỗi được định nghĩa ở hợp đồng port**; service có thể tiếp tục dịch sang lỗi ứng dụng khi cần.
+The application layer should not catch adapter-specific errors directly, such as `SQLException` or HTTP client exceptions. Instead, the adapter converts technical errors into **errors defined by the port contract**; the service can further translate them into application errors when needed.
 
 ```text
-SQLException / IOException / lỗi thư viện HTTP
+SQLException / IOException / HTTP library error
                   |
                   v
-       Adapter cụ thể
+       Concrete adapter
        -> CatalogAccessException(cause)
                   |
                   v
@@ -333,49 +333,49 @@ SQLException / IOException / lỗi thư viện HTTP
        -> ProductLookupUnavailableException(cause)
                   |
                   v
-       Biên API: quyết định phản hồi và log phù hợp
+       API boundary: decides appropriate response and logging
 ```
 
-Ví dụ khung xử lý bên trong một adapter JDBC:
+Illustrative skeleton inside a JDBC adapter:
 
 ```java
-// Minh họa đoạn xử lý trong adapter; không phải file chạy độc lập.
+// Illustrates handling inside an adapter; not a standalone runnable file.
 try {
-    // Mở kết nối và thực hiện truy vấn với try-with-resources.
-    // Chuyển dữ liệu ResultSet thành Product.
+    // Open connection and run query using try-with-resources.
+    // Map ResultSet data to Product.
 } catch (java.sql.SQLException cause) {
     throw new CatalogAccessException("Catalog query failed", cause);
 }
 ```
 
-`CatalogAccessException` là lỗi theo hợp đồng port; `SQLException` được giữ trong chuỗi nguyên nhân để tìm vấn đề kỹ thuật. Phương thức `ProductService` không phụ thuộc vào JDBC và có thể dùng adapter khác mà không đổi phần xử lý lỗi.
+`CatalogAccessException` belongs to the port contract; `SQLException` is preserved in the cause chain to diagnose technical issues. `ProductService` does not depend on JDBC and can switch to another adapter without changing its error handling.
 
-Các nguyên tắc khi dịch lỗi:
+Principles when translating errors:
 
-1. **Chỉ bắt những ngoại lệ có thể giải thích được tại tầng hiện tại.** Tránh `catch (Exception)` hoặc `catch (Throwable)` bao trùm để chuyển tất cả lỗi thành một giá trị.
-2. **Giữ `cause`** khi chuyển loại ngoại lệ để không mất stack trace và bối cảnh chẩn đoán.
-3. **Không làm rò rỉ thông tin nhạy cảm** trong thông báo trả cho người dùng; thông điệp hiển thị có thể tổng quát, trong khi log nội bộ được kiểm soát ghi chi tiết phù hợp.
-4. **Không tuyên bố thành công khi trạng thái chưa xác định.** Một lỗi mạng không chứng minh nghiệp vụ đã thất bại.
-5. **Đừng dịch lại vô hạn ở mọi lớp.** Chỉ tạo loại lỗi mới khi tầng nhận cần thêm ý nghĩa ổn định hoặc một chính sách xử lý khác.
+1. **Catch only exceptions interpretable at the current layer.** Avoid blanket `catch (Exception)` or `catch (Throwable)` blocks that collapse every failure into a single value.
+2. **Preserve `cause`** when switching exception types so stack traces and diagnostic context are not lost.
+3. **Do not leak sensitive details** in messages returned to users; user-facing messages can be generic while controlled internal logs record appropriate details.
+4. **Do not claim success when state is unknown.** A network error does not prove a business operation failed or succeeded.
+5. **Do not re-wrap endlessly at every layer.** Introduce a new error type only when the receiving layer needs additional stable semantics or a different handling policy.
 
-Các thư viện có thể ném ngoại lệ unchecked, checked hoặc báo lỗi bằng đối tượng kết quả. Adapter cần làm cho những cách biểu diễn ấy thống nhất với hợp đồng port, chứ không bắt buộc phải bọc mọi `RuntimeException`.
+Libraries may throw unchecked exceptions, checked exceptions, or return error objects. Adapters must normalize those representations to match the port contract, without blindly wrapping every `RuntimeException`.
 
-### Checked exception và unchecked exception
+### Checked Exceptions vs. Unchecked Exceptions
 
-Java có hai nhóm thường dùng:
+Java has two common categories:
 
-| Nhóm | Ví dụ | Ý nghĩa với API |
+| Category | Examples | Meaning for the API |
 | --- | --- | --- |
-| **Checked** | `IOException`, `CatalogAccessException extends Exception` | Caller phải bắt hoặc khai báo `throws`; hữu ích khi dự kiến có đường xử lý cụ thể |
-| **Unchecked** | `IllegalArgumentException`, `ProductLookupUnavailableException extends RuntimeException` | Không bắt buộc khai báo `throws`; vẫn là một phần ngữ nghĩa cần tài liệu hóa |
+| **Checked** | `IOException`, `CatalogAccessException extends Exception` | Callers must catch or declare `throws`; useful when a specific recovery path is expected |
+| **Unchecked** | `IllegalArgumentException`, `ProductLookupUnavailableException extends RuntimeException` | No mandatory `throws` declaration; still part of semantics that must be documented |
 
-Không có quy tắc “checked luôn tốt hơn” hoặc “unchecked luôn tốt hơn”. Trong ví dụ, port dùng checked exception để làm rõ lỗi truy cập; service đổi sang unchecked exception để tầng ứng dụng có thể xử lý ở biên tập trung. Một hệ thống có thể chọn checked exception xuyên các tầng hoặc một kiểu `Result<Success, Error>` nếu muốn lỗi xuất hiện ngay trong kiểu trả về. Dù chọn gì, **đừng trộn lẫn một cách vô thức các quy ước giữa các implementation của cùng port**.
+There is no rule that "checked is always better" or "unchecked is always better." In our example, the port uses a checked exception to make access failures explicit; the service converts it to an unchecked exception so the application layer can handle it at a centralized boundary. A system may choose checked exceptions across layers or a `Result<Success, Error>` type if it wants errors surfaced directly in the return type. Whichever you choose, **do not inconsistently mix conventions across implementations of the same port**.
 
-Khi thay đổi ngoại lệ checked trong chữ ký public, các bên gọi và implementation có thể phải cập nhật. Đây cũng là một phần của **quản lý phiên bản hợp đồng**.
+Changing checked exceptions in a public signature can force callers and implementations to update. That is also part of **contract versioning**.
 
-## 6. Kiểm thử bằng Java thuần: buộc ba tình huống có nghĩa khác nhau
+## 6. Pure Java Testing: Enforcing Three Semantically Distinct Cases
 
-Constructor injection cho phép tạo test double của `ProductCatalog` mà không cần database, HTTP hay DI container. Tạo file `DependencyContractTest.java` cùng thư mục với chương trình trên:
+Constructor injection lets us create a test double for `ProductCatalog` without a database, HTTP, or a DI container. Create `DependencyContractTest.java` in the same directory as the program above:
 
 ```java
 import java.util.Optional;
@@ -412,12 +412,12 @@ public class DependencyContractTest {
     public static void main(String[] args) {
         FakeCatalog found = new FakeCatalog(
                 Optional.of(new DependencyContractDemo.Product(
-                        "P-101", "Sach Java")), false);
+                        "P-101", "Java Book")), false);
         DependencyContractDemo.ProductService service =
                 new DependencyContractDemo.ProductService(found);
 
         String title = service.findTitle("P-101").orElse("missing");
-        if (!"Sach Java".equals(title)
+        if (!"Java Book".equals(title)
                 || found.calls != 1
                 || !"P-101".equals(found.lastId)) {
             throw new AssertionError("Found case failed");
@@ -441,7 +441,7 @@ public class DependencyContractTest {
             }
         }
 
-        // Dữ liệu sai bị chặn trước khi chạm vào dependency.
+        // Invalid input is blocked before touching the dependency.
         int callsBefore = found.calls;
         try {
             service.findTitle("   ");
@@ -457,43 +457,43 @@ public class DependencyContractTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac DependencyContractDemo.java DependencyContractTest.java
 java DependencyContractTest
 ```
 
-Kết quả mong đợi: `PASS`.
+Expected output: `PASS`.
 
-Bài test trên kiểm tra bốn cam kết:
+The test above verifies four commitments:
 
-1. Khi tìm thấy, service dùng dữ liệu của dependency và gọi đúng đầu vào.
-2. Khi không tìm thấy, service giữ nguyên ý nghĩa “không có dữ liệu”.
-3. Khi truy cập lỗi, service ném ngoại lệ ứng dụng, **không giả thành không tìm thấy**, đồng thời giữ `cause`.
-4. Khi đầu vào sai, service từ chối trước khi gọi dependency.
+1. When found, the service uses the dependency's data and passes the right input.
+2. When not found, the service preserves the "no data" meaning.
+3. When access fails, the service throws an application exception, **never pretending it was not found**, while preserving `cause`.
+4. When input is invalid, the service rejects it before calling the dependency.
 
-Một bộ **contract test** cho từng adapter có thể bổ sung kiểm tra rằng adapter luôn trả về `Optional` khác `null`, không đánh đồng truy vấn rỗng với lỗi truy cập và chuyển lỗi của thư viện thành `CatalogAccessException`. Unit test của service không thay thế cho việc kiểm tra adapter thật.
+A **contract test** suite per adapter can additionally verify that the adapter always returns a non-null `Optional`, never equates an empty query with an access error, and translates library errors into `CatalogAccessException`. Service unit tests do not replace testing real adapters.
 
-## 7. Hợp đồng lỗi với thao tác có tác dụng phụ cần chặt chẽ hơn
+## 7. Error Contracts for Operations with Side Effects Must Be Stricter
 
-Ví dụ truy vấn `findById` là thao tác **đọc**; nếu lỗi, service có thể nói “không lấy được câu trả lời”. Với một thao tác **ghi hoặc thực hiện thanh toán**, ranh giới phải mô tả cả khả năng **trạng thái không rõ**.
+The `findById` query is a **read** operation; on failure, the service can say "could not get an answer." For a **write or payment operation**, the boundary must also describe **unknown state**.
 
-Giả sử service gửi yêu cầu:
+Suppose a service sends a request:
 
 ```java
 PaymentDecision charge(ChargeRequest request) throws PaymentAccessException;
 ```
 
-Có ít nhất ba trạng thái khác nhau:
+There are at least three distinct states:
 
-- **`APPROVED`:** cổng thanh toán đã xác nhận giao dịch thành công.
-- **`DECLINED`:** cổng thanh toán đã trả lời rõ việc từ chối theo quy tắc nghiệp vụ.
-- **Mất kết nối hoặc timeout:** bên gọi **có thể không biết** cổng đã ghi giao dịch thành công hay chưa.
+- **`APPROVED`:** the payment gateway confirmed the transaction succeeded.
+- **`DECLINED`:** the payment gateway explicitly returned a rejection per business rules.
+- **Lost connection or timeout:** the caller **may not know** whether the gateway already recorded the transaction as successful.
 
-Lỗi timeout sau khi gửi yêu cầu **không được tự động quy thành `DECLINED`**. Cũng không thể tùy tiện retry mọi yêu cầu ghi; retry có thể tạo tác dụng phụ lặp lại. Hợp đồng cần quy định ID yêu cầu, cơ chế **idempotency** (nếu có), truy vấn đối soát hoặc trạng thái “chưa xác định” để caller xử lý an toàn.
+A timeout after sending the request **must not be automatically classified as `DECLINED`**. Nor can every write request be arbitrarily retried; retries can trigger duplicate side effects. The contract must specify request IDs, **idempotency** mechanisms (if supported), reconciliation queries, or an "undetermined" state so callers can handle it safely.
 
-Ví dụ mô hình trạng thái nghiệp vụ có thể dùng enum:
+Example business state model using an enum:
 
 ```java
 enum PaymentStatus {
@@ -503,15 +503,15 @@ enum PaymentStatus {
 }
 ```
 
-Enum này chỉ minh họa **từ vựng nghiệp vụ**; với giao dịch thực, thường còn cần dữ liệu đi kèm như transaction ID, mã từ chối hoặc idempotency key. Cũng cần quy định trường hợp nào được trả như `PENDING_RECONCILIATION`, trường hợp nào cần ném ngoại lệ, và ai chịu trách nhiệm đối soát.
+This enum illustrates **business vocabulary** only; real transactions typically need accompanying data such as transaction IDs, decline codes, or idempotency keys. You must also specify which cases return `PENDING_RECONCILIATION`, which throw exceptions, and who is responsible for reconciliation.
 
-Đừng tạo một “thùng rác lỗi” duy nhất cho mọi tình huống. Sự khác biệt giữa **đã bị từ chối** và **không biết đã xử lý hay chưa** có thể quyết định việc ứng dụng có gây ghi trùng hay không.
+Do not create a single "error catch-all bucket" for every situation. The difference between **explicitly declined** and **uncertain whether processed** can determine whether the application causes duplicate writes.
 
-## 8. Dữ liệu bất biến, `null` và cách giữ hợp đồng ổn định
+## 8. Immutability, `null`, and Keeping Contracts Stable
 
-### 8.1. Hạn chế chia sẻ dữ liệu mutable qua ranh giới
+### 8.1. Limit Sharing Mutable Data Across Boundaries
 
-Một dependency trả về `List<Order>` có thể khiến caller sửa trực tiếp danh sách nội bộ của adapter nếu trả alias. Với dữ liệu dùng làm snapshot, nên cân nhắc trả về bản sao bất biến:
+A dependency returning `List<Order>` could allow callers to directly mutate the adapter's internal list if it returns an alias. For snapshot data, consider returning an unmodifiable copy:
 
 ```java
 // Java 10+
@@ -519,11 +519,11 @@ java.util.List<String> snapshot =
         java.util.List.copyOf(internalNames);
 ```
 
-`List.copyOf` tạo danh sách không thể thêm/xóa thông qua API nhưng là **sao chép nông**: nếu phần tử mutable thì trạng thái của phần tử vẫn có thể bị đổi qua tham chiếu khác. Cần xác định liệu dữ liệu trả về là snapshot, view “sống” hay đối tượng domain có identity và trạng thái được quản lý.
+`List.copyOf` creates a list that cannot be added to or removed from via its API, but it is a **shallow copy**: if elements are mutable, element state can still be altered through another reference. Determine whether returned data is a snapshot, a "live" view, or a domain object with managed identity and state.
 
-### 8.2. Đừng trả `null` khi hợp đồng hứa `Optional`
+### 8.2. Never Return `null` When the Contract Promises `Optional`
 
-Nếu một adapter trả `null` cho `Optional<Product>`, service sẽ gặp lỗi khi gọi `map`. Đó là **vi phạm hợp đồng**, không phải ý nghĩa “không tìm thấy”. Có thể phát hiện sớm bằng test adapter hoặc kiểm tra điều kiện hậu:
+If an adapter returns `null` for `Optional<Product>`, the service will fail when calling `map`. That is a **contract violation**, not the meaning "not found." It can be caught early via adapter tests or postcondition checks:
 
 ```java
 java.util.Optional<Product> result = java.util.Objects.requireNonNull(
@@ -531,98 +531,98 @@ java.util.Optional<Product> result = java.util.Objects.requireNonNull(
         "ProductCatalog returned null instead of Optional");
 ```
 
-*Đoạn trên minh họa trong phạm vi có các kiểu `Product`, `ProductCatalog` và `CatalogAccessException` đã định nghĩa; nếu chèn vào phương thức, cần xử lý checked exception theo hợp đồng.*
+*This snippet assumes `Product`, `ProductCatalog`, and `CatalogAccessException` are defined in scope; if placed inside a method, checked exceptions must be handled per the contract.*
 
-Nên đặt quy ước `null` nhất quán: không trả `null` nếu hợp đồng đã dùng `Optional`, không biến một đối tượng không hợp lệ thành “kết quả trống” chỉ để tránh ngoại lệ.
+Establish a consistent `null` convention: never return `null` when a contract uses `Optional`, and never turn an invalid object into an "empty result" just to avoid throwing an exception.
 
-### 8.3. Phân biệt thời gian, tiền tệ và mã định danh
+### 8.3. Distinguish Time, Currency, and Identifiers
 
-Trong hợp đồng phụ thuộc, tên `amount`, `time`, `id` có thể không đủ để bảo vệ caller. Ví dụ:
+In dependency contracts, names like `amount`, `time`, and `id` may not be enough to protect callers. For example:
 
-- `Instant` biểu diễn một thời điểm trên dòng thời gian; `LocalDate` biểu diễn ngày theo lịch mà không mang múi giờ.
-- `long amountMinorUnits` và `BigDecimal amountMajorUnits` là các quy ước khác nhau cần tài liệu hóa.
-- Mã định danh nội bộ có thể khác mã do nhà cung cấp bên ngoài cấp; adapter phải chuyển đổi có kiểm soát.
+- `Instant` represents a point on the timeline; `LocalDate` represents a calendar date without a time zone.
+- `long amountMinorUnits` and `BigDecimal amountMajorUnits` are different conventions that must be documented.
+- Internal identifiers may differ from external provider identifiers; adapters must translate them in a controlled manner.
 
-Mục tiêu là **đưa các ràng buộc quan trọng vào kiểu dữ liệu hoặc hợp đồng rõ ràng**, hạn chế hiểu ngầm và tránh chuyển gánh nặng giải thích lên từng consumer.
+The goal is to **encode important constraints into data types or explicit contracts**, minimizing implicit assumptions and avoiding shifting interpretation burdens onto each consumer.
 
-## 9. Ngoại lệ, hủy thao tác và quản lý vòng đời
+## 9. Exceptions, Cancellation, and Lifecycle Management
 
-### 9.1. Không nuốt tín hiệu gián đoạn
+### 9.1. Do Not Swallow Interruption Signals
 
-Nếu adapter gọi API ném `InterruptedException`, đừng biến nó thành “không tìm thấy” hoặc âm thầm tiếp tục. Khi API cần dịch `InterruptedException` thành ngoại lệ riêng và không thể ném tiếp checked exception đó, thường cần khôi phục cờ interrupt:
+If an adapter calls an API that throws `InterruptedException`, do not turn it into "not found" or silently continue. When an API must translate `InterruptedException` into its own exception and cannot propagate the checked exception directly, it generally must restore the interrupt flag:
 
 ```java
 try {
-    // Thao tác có thể bị interrupt.
+    // Operation that may be interrupted.
 } catch (InterruptedException cause) {
     Thread.currentThread().interrupt();
     throw new CatalogAccessException("Catalog request interrupted", cause);
 }
 ```
 
-*Đây là đoạn minh họa trong một phương thức có khai báo `throws CatalogAccessException`; ví dụ chính không sử dụng luồng hay tác vụ async.* Với `CancellationException` hoặc hệ thống bất đồng bộ, cần xem cách framework biểu diễn hủy thao tác để không chuyển nhầm hủy chủ động thành lỗi truy cập có thể retry.
+*This snippet illustrates code inside a method declaring `throws CatalogAccessException`; the main example does not use threads or async tasks.* With `CancellationException` or asynchronous systems, examine how the framework represents cancellation so intentional cancellation is not mistaken for a retryable access failure.
 
-### 9.2. Nơi tạo và sở hữu resource phải có điểm đóng rõ ràng
+### 9.2. Whoever Creates and Owns Resources Must Have a Clear Close Point
 
-Constructor injection truyền tham chiếu vào service nhưng **không mặc nhiên chuyển quyền sở hữu tài nguyên**. Nếu adapter JDBC có `DataSource`, client HTTP hay tài nguyên `AutoCloseable`, thành phần tạo/lắp ghép cần quản lý vòng đời tương ứng.
+Constructor injection passes a reference into the service, yet **does not implicitly transfer resource ownership**. If a JDBC adapter holds a `DataSource`, HTTP client, or `AutoCloseable` resource, the component that creates/wires it must manage its lifecycle accordingly.
 
 ```mermaid
 flowchart TB
     Root["Composition root"]
     Adapter["DbProductCatalog<br/>adapter"]
     Service["ProductService"]
-    Port["ProductCatalog<br/>hợp đồng"]
-    Resource["Client/connection pool<br/>tài nguyên"]
-    Root -->|"tạo, cấu hình, quản lý vòng đời"| Adapter
-    Root -->|"tạo và inject"| Service
-    Service -->|"chỉ sử dụng"| Port
+    Port["ProductCatalog<br/>contract"]
+    Resource["Client/connection pool<br/>resource"]
+    Root -->|"creates, configures, manages lifecycle"| Adapter
+    Root -->|"creates and injects"| Service
+    Service -->|"only uses"| Port
     Adapter -.->|"implements"| Port
-    Adapter -->|"sử dụng tài nguyên"| Resource
-    Root -->|"sắp xếp đóng đúng lúc"| Resource
+    Adapter -->|"uses resource"| Resource
+    Root -->|"arranges timely closing"| Resource
 ```
 
-Nếu một tài nguyên được tạo riêng cho từng truy vấn, adapter có thể mở và đóng ngay trong phương thức bằng `try-with-resources`. Nếu là pool dùng chung, chủ sở hữu pool chỉ đóng khi các consumer đã ngừng hoạt động. **Scope** quyết định khoảng sử dụng hợp lệ; **ownership** quyết định ai chịu trách nhiệm đóng. Những quy tắc này quan trọng ngay cả trước khi có DI container.
+If a resource is created solely for a single query, the adapter can open and close it inside the method with `try-with-resources`. If it is a shared pool, the pool's owner closes it only after consumers have stopped running. **Scope** determines the valid usage window; **ownership** determines who is responsible for closing. These rules matter even before introducing a DI container.
 
-Ngoại lệ không làm mất quy tắc đóng tài nguyên. `try-with-resources` đóng resource khi thoát khối và có cơ chế *suppressed exceptions* nếu cả công việc chính lẫn thao tác đóng đều phát sinh lỗi. Không nên tự bắt và bỏ qua lỗi đóng chỉ để cho phương thức có vẻ “thành công”.
+Exceptions do not waive resource-closing rules. `try-with-resources` closes resources upon exiting the block and supports *suppressed exceptions* if both primary work and closing fail. Do not catch and ignore closing errors simply to make a method look "successful."
 
-## 10. Thiết kế hợp đồng có thể phát triển mà không khóa chặt implementation
+## 10. Designing Contracts That Evolve Without Locking Down Implementations
 
-Khi API đã có nhiều implementation, mỗi thay đổi có thể ảnh hưởng đồng thời đến consumer, test double và adapter thật:
+Once an API has multiple implementations, each change can simultaneously affect consumers, test doubles, and real adapters:
 
-| Thay đổi | Tác động cần kiểm tra |
+| Change | Impact to check |
 | --- | --- |
-| Đổi `ProductCatalog.findById` từ `Optional<Product>` sang `Product` | Caller phải xác định cách thể hiện không tìm thấy |
-| Thêm checked exception vào chữ ký | Caller/implementation có thể phải sửa để xử lý hoặc khai báo |
-| Đổi nghĩa `Optional.empty()` để bao gồm timeout | Thay đổi ngữ nghĩa nguy hiểm, dù chữ ký giữ nguyên |
-| Thêm field bắt buộc vào kiểu đầu vào | Cần cập nhật nơi tạo, kiểm tra tính tương thích dữ liệu |
-| Đổi kiểu domain thành DTO HTTP/JDBC | Consumer bị ràng buộc vào hạ tầng mới |
-| Thay scope adapter dùng chung bằng tạo mới theo request | Kiểm tra trạng thái chia sẻ, chi phí tạo và thời điểm đóng |
-| Tự động retry trong adapter | Kiểm tra idempotency, thời hạn và ngữ nghĩa lỗi |
+| Changing `ProductCatalog.findById` from `Optional<Product>` to `Product` | Callers must determine how "not found" is represented |
+| Adding a checked exception to the signature | Callers/implementations may need edits to handle or declare it |
+| Changing `Optional.empty()` to include timeouts | Dangerous semantic change, even though the signature stays identical |
+| Adding a required field to an input type | Creation sites must be updated; check data compatibility |
+| Replacing domain types with HTTP/JDBC DTOs | Consumers become coupled to new infrastructure |
+| Changing a shared adapter scope to per-request instantiation | Check shared state, creation cost, and closing timing |
+| Retrying automatically inside an adapter | Check idempotency, deadlines, and error semantics |
 
-Thay đổi **ý nghĩa** có thể phá hợp đồng ngay cả khi Java vẫn biên dịch. Ví dụ, một adapter bỗng trả `Optional.empty()` khi mất kết nối sẽ khiến màn hình hiển thị sai “không tìm thấy”; đây là lỗi thiết kế dù các kiểu vẫn khớp hoàn toàn.
+A change in **meaning** can break a contract even when Java still compiles. For example, if an adapter suddenly returns `Optional.empty()` on connection loss, the screen will falsely display "not found"; this is a design bug even though types match completely.
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Viết Javadoc ngắn cho đầu vào, đầu ra, ngoại lệ và quyền sở hữu resource ở nơi bất thường hoặc dễ hiểu nhầm.
-2. Dùng cùng bộ **contract test** cho các adapter tương đương; thêm test cho dữ liệu biên, lỗi hạ tầng và các cam kết về `null`.
-3. Giữ kiểu và lỗi ở port ổn định theo nhu cầu của consumer; chuyển đổi chi tiết thư viện bên trong adapter.
-4. Xem lại tác dụng phụ, retry, idempotency và thời điểm đóng khi đổi loại implementation hoặc scope.
-5. Đặt quyết định cấu hình tại **composition root**, nơi có thể chọn fake cho test, adapter thật cho production và quản lý vòng đời thích hợp.
+1. Write brief Javadocs for inputs, outputs, exceptions, and resource ownership where non-obvious or easily misunderstood.
+2. Run the same **contract test** suite against equivalent adapters; add tests for boundary data, infrastructure errors, and `null` guarantees.
+3. Keep port types and errors stable around consumer needs; translate library specifics inside adapters.
+4. Re-check side effects, retries, idempotency, and closing timing whenever switching implementations or scopes.
+5. Keep configuration decisions in the **composition root**, where fakes are chosen for tests, real adapters for production, and lifecycles are managed appropriately.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Phân loại đường đi.** Một `CustomerRepository.findByEmail` trả về `null` khi không tìm thấy, trả một `Customer` khi có và cũng trả `null` nếu mất kết nối. Hãy chỉ ra vì sao hợp đồng này mơ hồ. **Gợi ý:** chuyển thành `Optional<Customer>` cho trường hợp có/không có và dùng ngoại lệ có ngữ nghĩa rõ cho sự cố truy cập.
+**Exercise 1 — Classify Execution Paths.** A `CustomerRepository.findByEmail` returns `null` when not found, returns a `Customer` when present, and also returns `null` if the connection drops. Explain why this contract is ambiguous. **Hint:** switch to `Optional<Customer>` for presence/absence and use an exception with clear semantics for access failures.
 
-**Bài 2 — Thiết kế kết quả nghiệp vụ.** Một `CouponService.apply` có các kết quả: áp dụng thành công, mã hết hạn, mã không tồn tại và máy chủ kiểm tra coupon không khả dụng. Nên dùng một boolean duy nhất không? **Gợi ý:** tạo kiểu kết quả cho các trạng thái nghiệp vụ dự kiến (ví dụ `APPLIED`, `EXPIRED`, `NOT_FOUND`) và diễn đạt sự cố dịch vụ bằng đường lỗi riêng.
+**Exercise 2 — Design Business Outcomes.** A `CouponService.apply` has outcomes: successfully applied, code expired, code does not exist, and coupon verification server unavailable. Should a single boolean be used? **Hint:** create a result type for expected business states (such as `APPLIED`, `EXPIRED`, `NOT_FOUND`) and express service outages through a separate error path.
 
-**Bài 3 — Thay adapter.** Giữ nguyên `ProductService` trong ví dụ. Tạo `AlwaysMissingCatalog` thực thi `ProductCatalog` và luôn trả `Optional.empty()`. Truyền nó qua constructor; giải thích vì sao không cần sửa `ProductService`. Sau đó tạo `InvalidCatalog` trả `null` và xác định cam kết nào bị vi phạm.
+**Exercise 3 — Swap Adapters.** Keep `ProductService` from the example unchanged. Create `AlwaysMissingCatalog` implementing `ProductCatalog` that always returns `Optional.empty()`. Pass it via the constructor; explain why `ProductService` needs no changes. Next, create `InvalidCatalog` returning `null` and identify which commitment is violated.
 
-**Bài 4 — Bảo toàn nguyên nhân.** Sửa test để `FakeCatalog` ném một `CatalogAccessException` có `IOException` làm `cause`. Kiểm tra `ProductLookupUnavailableException.getCause()` vẫn giữ ngoại lệ port và nguyên nhân gốc. **Gợi ý:** không kiểm tra chuỗi thông báo như cách duy nhất để phân biệt loại lỗi.
+**Exercise 4 — Preserve Cause.** Modify the test so `FakeCatalog` throws a `CatalogAccessException` with an `IOException` as its `cause`. Verify `ProductLookupUnavailableException.getCause()` preserves the port exception and root cause. **Hint:** do not rely on message strings as the sole way to distinguish failure types.
 
-**Bài 5 — Timeout sau thao tác ghi.** Một thao tác đặt chỗ gửi yêu cầu thành công nhưng mất kết nối trước khi nhận xác nhận. Hãy mô tả vì sao không thể xem là “đặt chỗ thất bại chắc chắn”, rồi đề xuất vai trò của request ID và cơ chế tra cứu/đối soát.
+**Exercise 5 — Timeout After a Write Operation.** A booking operation sends a request successfully yet loses connection before receiving confirmation. Describe why this cannot be treated as "booking definitely failed," and propose the role of a request ID and a lookup/reconciliation mechanism.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Hợp đồng phụ thuộc là tập cam kết về dữ liệu và hành vi**, không chỉ là một interface có đúng chữ ký. Kiểu dữ liệu cần thể hiện ý nghĩa đầu vào/đầu ra; kết quả dự kiến phải được phân biệt với sự cố hạ tầng; ngoại lệ qua ranh giới cần có ngữ nghĩa ổn định và giữ đủ nguyên nhân để chẩn đoán.
+**A dependency contract is a set of commitments about data and behavior**, not just an interface with matching signatures. Data types should express input/output meaning; expected outcomes must be separated from infrastructure failures; exceptions crossing boundaries need stable semantics and sufficient cause information for diagnostics.
 
-Constructor injection giúp phần nghiệp vụ **sử dụng** hợp đồng mà không tự **tạo, chọn và lắp ghép** adapter. Composition root kiểm soát implementation, scope và vòng đời; test double trong Java thuần kiểm chứng cùng các cam kết. Khi các ranh giới rõ ràng, chuyển sang DI container sau này chủ yếu thay đổi cơ chế lắp ghép, thay vì phải sửa ý nghĩa của dữ liệu, lỗi và ngoại lệ trong chương trình.
+Constructor injection lets the business layer **use** contracts without **creating, selecting, and wiring** adapters itself. The composition root controls implementations, scopes, and lifecycles; pure Java test doubles verify those same commitments. When boundaries are clear, adopting a DI container later mainly changes the wiring mechanism rather than forcing changes to data semantics, errors, and exceptions across the program.

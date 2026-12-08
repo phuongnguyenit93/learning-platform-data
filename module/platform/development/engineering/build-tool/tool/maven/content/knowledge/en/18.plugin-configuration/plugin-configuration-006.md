@@ -1,48 +1,48 @@
-# Hợp nhất cấu hình execution khi kế thừa parent POM trong Maven
+# Merging Execution Configuration When Inheriting a Parent POM in Maven
 
-## 1. Vấn đề thực tế: tại sao goal chạy hai lần hoặc không chạy ở child?
+## 1. The Practical Problem: Why Does a Goal Run Twice or Not Run in a Child?
 
-Trong một dự án Maven nhiều module, tổ chức thường đặt những công việc chung vào `pom.xml` của parent. Ví dụ, parent dùng `maven-antrun-plugin` để thực hiện kiểm tra ở phase `validate`, rồi module `app` muốn thay thông điệp hoặc điều kiện của kiểm tra đó. Nếu module thêm một execution với **ID khác**, Maven có thể giữ execution cũ và bổ sung execution mới: cùng một goal chạy hai lần. Nếu module khai **cùng ID**, Maven có thể hợp nhất cấu hình và chỉ có một execution hiệu lực. Nếu parent gắn `<inherited>false</inherited>`, một execution có thể hoàn toàn không truyền xuống child.
+In a multi-module Maven project, organizations typically place shared tasks in the parent's `pom.xml`. For example, the parent uses `maven-antrun-plugin` to run a check at the `validate` phase, and the `app` module wants to change that check's message or condition. If the module adds an execution with a **different ID**, Maven can keep the old execution and add the new one: the same goal runs twice. If the module declares the **same ID**, Maven can merge the configurations and produce a single effective execution. If the parent sets `<inherited>false</inherited>`, an execution may not be passed down to the child at all.
 
-Để kiểm soát hiện tượng này, bạn cần hiểu **POM inheritance**, **plugin execution**, **execution ID** và **XML configuration merge**. Chúng là bốn lớp khác nhau nhưng thường xuất hiện cùng lúc.
+To control this phenomenon, you need to understand **POM inheritance**, **plugin execution**, **execution ID**, and **XML configuration merge**. These are four distinct layers, though they often appear together.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Giải thích Maven ghép execution từ parent và child theo ID thế nào.
-2. Phân biệt thêm execution có ID mới với sửa execution kế thừa có ID cũ.
-3. Xác định khi nào dùng `<inherited>false</inherited>` ở plugin level hoặc execution level.
-4. Hiểu `combine.self="override"`, `combine.children="append"` và default XML merge.
-5. Phân biệt `build/plugins` với `build/pluginManagement`, cũng như inheritance với aggregation.
-6. Chạy lab đầy đủ gồm parent POM, child POM, Maven Antrun Plugin và class Java 17.
-7. Dùng `help:effective-pom -Dverbose=true` để kiểm tra phase, goals, configuration sau khi merge.
-8. Tránh lệnh build chạy trùng tác vụ, gây side effects, hoặc kế thừa những execution chỉ dành cho parent.
+1. Explain how Maven merges executions from parent and child by ID.
+2. Distinguish adding an execution with a new ID from modifying an inherited execution with the existing ID.
+3. Determine when to use `<inherited>false</inherited>` at plugin level or execution level.
+4. Understand `combine.self="override"`, `combine.children="append"`, and default XML merging.
+5. Distinguish `build/plugins` from `build/pluginManagement`, as well as inheritance from aggregation.
+6. Run a full lab comprising a parent POM, child POM, Maven AntRun Plugin, and a Java 17 class.
+7. Use `help:effective-pom -Dverbose=true` to inspect phase, goals, and configuration after merging.
+8. Avoid builds running duplicate tasks, causing side effects, or inheriting executions meant solely for the parent.
 
-Điều quan trọng nhất: **cùng ID không có nghĩa child tự tạo thêm một lần chạy**, và **khác ID không có nghĩa child tự ghi đè execution cũ**. Hãy xem effective POM và log thực thi để xác minh.
+Most importantly: **the same ID does not mean the child creates an extra run**, and **a different ID does not mean the child overrides the old execution**. Always inspect the effective POM and execution logs to verify.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Plugin và goal
+### 2.1. Plugin and goal
 
-Maven plugin là artifact chứa một hoặc nhiều tác vụ. Chẳng hạn:
+A Maven plugin is an artifact containing one or more tasks. For example:
 
 ~~~text
 org.apache.maven.plugins:maven-antrun-plugin:3.1.0
 ~~~
 
-Plugin này cung cấp goal `antrun:run` để thực hiện Ant tasks. Tương tự, Maven Compiler Plugin cung cấp `compiler:compile` và `compiler:testCompile`. Một **goal** có thể được gọi trực tiếp bằng CLI hoặc được gắn vào lifecycle phase.
+This plugin provides the `antrun:run` goal to execute Ant tasks. Similarly, the Maven Compiler Plugin provides `compiler:compile` and `compiler:testCompile`. A **goal** can be invoked directly via CLI or bound to a lifecycle phase.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn compile
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.14.0:compile
 ~~~
 
-Lệnh thứ nhất gọi **phase compile** của default lifecycle; Maven chạy những goals được bind vào các phase cho đến `compile`. Lệnh thứ hai yêu cầu gọi **goal compiler:compile trực tiếp**. Hai cách không đồng nghĩa về toàn bộ các phase/goals được chạy.
+The first command invokes the **`compile` phase** of the default lifecycle; Maven runs goals bound to phases up to `compile`. The second requests a **direct `compiler:compile` goal invocation**. The two forms are not equivalent in terms of all phases/goals executed.
 
-### 2.2. Execution và execution ID
+### 2.2. Execution and execution ID
 
-Một execution khai goal, phase và những tham số cần dùng:
+An execution declares the goal, phase, and parameters to use:
 
 ~~~xml
 <execution>
@@ -59,23 +59,23 @@ Một execution khai goal, phase và những tham số cần dùng:
 </execution>
 ~~~
 
-Đoạn trên đặt trong `<build><plugins><plugin><executions>`. Nó chưa phải một POM hoàn chỉnh.
+The snippet above goes inside `<build><plugins><plugin><executions>`. It is not yet a complete POM.
 
-| Thành phần | Vai trò |
+| Element | Role |
 | --- | --- |
-| `<id>` | Định danh execution; dùng khi merge các execution kế thừa và hiển thị log |
-| `<phase>` | Phase gắn execution trong lifecycle |
-| `<goals><goal>` | Goal(s) sẽ chạy trong execution |
-| `<configuration>` | Các tham số áp dụng riêng cho execution |
-| `<inherited>` | Cho phép hoặc chặn kế thừa execution sang child |
+| `<id>` | Identifies the execution; used when merging inherited executions and displaying logs |
+| `<phase>` | Lifecycle phase to which the execution is bound |
+| `<goals><goal>` | Goal(s) to run in the execution |
+| `<configuration>` | Parameters applied specifically to the execution |
+| `<inherited>` | Allows or blocks inheriting the execution to children |
 
-`<id>` không phải tên plugin. Một plugin có thể có nhiều execution IDs; hai plugin khác nhau có thể có execution cùng ID mà không có nghĩa Maven sẽ gộp chúng.
+`<id>` is not the plugin name. One plugin can have multiple execution IDs; two different plugins can have executions with the same ID without Maven merging them.
 
-Theo Maven Model, execution không có `<id>` được xem là có ID mặc định `default`. Vì vậy trong **cùng một plugin, cùng một POM**, đừng tạo nhiều execution không khai ID rồi mong Maven tự cấp định danh khác nhau. Hãy dùng ID có ý nghĩa và duy nhất.
+Per the Maven Model, an execution without `<id>` is treated as having the default ID `default`. Therefore, within **the same plugin in the same POM**, do not create multiple executions omitting ID and expect Maven to assign distinct identifiers automatically. Use meaningful, unique IDs.
 
-### 2.3. Parent khác aggregator
+### 2.3. Parent vs. aggregator
 
-`<parent>` trong child làm Maven biết cần **kế thừa** cấu hình:
+`<parent>` in a child tells Maven to **inherit** configuration:
 
 ~~~xml
 <parent>
@@ -86,7 +86,7 @@ Theo Maven Model, execution không có `<id>` được xem là có ID mặc đ�
 </parent>
 ~~~
 
-Trong khi đó, `<modules>` ở root chỉ đưa modules vào **reactor**:
+Meanwhile, `<modules>` at the root only adds modules to the **reactor**:
 
 ~~~xml
 <modules>
@@ -94,15 +94,15 @@ Trong khi đó, `<modules>` ở root chỉ đưa modules vào **reactor**:
 </modules>
 ~~~
 
-Một root có thể là parent kiêm aggregator, nhưng **aggregation không tự tạo inheritance**. Nếu `app/pom.xml` được liệt kê trong `<modules>` mà không khai đúng `<parent>`, app không tự nhận các executions của root.
+A root can be both parent and aggregator, but **aggregation does not automatically create inheritance**. If `app/pom.xml` is listed in `<modules>` without declaring a proper `<parent>`, `app` does not automatically receive the root's executions.
 
-Đây là nguồn gây hiểu nhầm phổ biến khi `mvn validate` từ root in một thông điệp mà bạn tưởng nó xuất phát từ child. Có thể đó là execution **của chính parent project**.
+This is a common source of confusion when `mvn validate` from the root prints a message you assume came from a child. It may be an execution **of the parent project itself**.
 
-## 3. Quy tắc hợp nhất theo execution ID
+## 3. Merge Rules by Execution ID
 
-### 3.1. ID khác nhau: các executions thường cùng tồn tại
+### 3.1. Different IDs: executions typically coexist
 
-Parent khai:
+Parent declares:
 
 ~~~xml
 <execution>
@@ -115,7 +115,7 @@ Parent khai:
 </execution>
 ~~~
 
-Child khai dưới **cùng plugin**:
+Child declares under the **same plugin**:
 
 ~~~xml
 <execution>
@@ -128,20 +128,20 @@ Child khai dưới **cùng plugin**:
 </execution>
 ~~~
 
-Nếu plugin và các executions được kế thừa/sử dụng phù hợp, effective POM của child có cả `parent-check` lẫn `child-check`. Vì đều bind vào `validate`, hai mục có thể chạy trong cùng lượt `mvn validate`.
+If the plugin and executions are inherited/applied appropriately, the child's effective POM contains both `parent-check` and `child-check`. Because both bind to `validate`, both can run in the same `mvn validate` invocation.
 
-Mẫu nội dung output:
+Expected output snippet:
 
 ~~~text
 PARENT CHECK
 CHILD CHECK
 ~~~
 
-Đây là **chuỗi echo cần tìm trong log**, không phải toàn bộ stdout; Ant/Maven thường có tiền tố `[echo]` và các header plugin goals.
+These are the **echo strings to look for in the log**, not the complete stdout; Ant/Maven normally add `[echo]` prefixes and plugin goal headers.
 
-Theo hướng dẫn chính thức *Guide to Configuring Plug-ins*, khi các executions khác ID cùng được áp dụng thì chúng được ghép theo thứ tự hierarchy (parent trước child). Thứ tự của toàn bộ goals trong một phase còn chịu ảnh hưởng bởi packaging bindings, nhiều plugin khác và execution plan, vì vậy không dựa vào thứ tự một dòng log để thiết kế một chuỗi phụ thuộc phức tạp.
+Per the official *Guide to Configuring Plug-ins*, when executions with different IDs apply together, they are combined in hierarchy order (parent before child). The overall order of goals in a phase is also affected by packaging bindings, other plugins, and the execution plan, so do not rely on a single log line order to design complex sequential dependencies.
 
-### 3.2. ID trùng: child điều chỉnh execution kế thừa
+### 3.2. Matching IDs: child customizes inherited execution
 
 Parent:
 
@@ -171,15 +171,15 @@ Child:
 </execution>
 ~~~
 
-Maven nhận diện `shared-check` theo ID trong cùng plugin và **hợp nhất thành một execution logic**. Child có cấu hình target mới. Vì `combine.self="override"` áp tại `target`, target kế thừa được thay trọn bằng target của child.
+Maven identifies `shared-check` by ID within the same plugin and **merges them into one logical execution**. The child provides a new `target` configuration. Because `combine.self="override"` is applied on `target`, the inherited target is completely replaced by the child's target.
 
-Trong ví dụ này, child không khai `phase` hoặc `goals`, nên các trường đó được giữ từ nguồn parent theo model merge; effective execution vẫn gắn `antrun:run` vào `validate`. Khi chạy child, bạn kỳ vọng `FROM CHILD`, không phải một execution độc lập khác in `FROM PARENT`.
+In this example, the child does not specify `phase` or `goals`, so those fields are kept from the parent source via model merging; the effective execution still binds `antrun:run` to `validate`. When running the child, you expect `FROM CHILD`, not an independent extra execution printing `FROM PARENT`.
 
-Một số tài liệu diễn đạt execution cùng ID là “overwritten by child configuration”. **Không nên hiểu điều này là toàn bộ trường của execution parent bị xóa**. Maven có cơ chế merge fields/XML: trường nào child xác định có thể ưu tiên, phần parent chưa bị thay vẫn có thể xuất hiện. Đọc effective POM để kết luận chính xác.
+Some documentation phrases matching-ID execution handling as "overwritten by child configuration." **Do not interpret this as wiping out every field of the parent execution.** Maven uses a field/XML merge mechanism: fields specified by the child can take precedence, while parent parts that were not replaced can remain. Inspect the effective POM to be sure.
 
-### 3.3. Cùng ID nhưng muốn đổi phase
+### 3.3. Same ID but wanting to change the phase
 
-Child có thể sửa:
+The child can change:
 
 ~~~xml
 <execution>
@@ -188,20 +188,20 @@ Child có thể sửa:
 </execution>
 ~~~
 
-Điều này thể hiện ý định chuyển execution kế thừa từ `validate` sang `verify`, không thêm execution mới. `phase` được child cung cấp, còn phần `goals` và cấu hình khác có thể được giữ theo merge.
+This expresses the intent to move the inherited execution from `validate` to `verify`, without adding a new execution. `phase` is supplied by the child, while `goals` and other configuration can be retained through merging.
 
-Khi kiểm tra:
+When verifying:
 
 ~~~bash
 mvn validate
 mvn verify
 ~~~
 
-Execution không còn được kỳ vọng chạy ở `validate` trong trường hợp phase đã được ghi đè thành `verify`. Nhưng `verify` đi qua các phase trước, vì vậy những execution khác ở `validate` vẫn có thể chạy trong lệnh `mvn verify`.
+The execution is no longer expected to run at `validate` once its phase has been overridden to `verify`. However, `verify` passes through earlier phases, so other executions at `validate` can still run during `mvn verify`.
 
-### 3.4. ID chỉ cần duy nhất trong một plugin
+### 3.4. IDs only need to be unique within one plugin
 
-Hai plugin khác nhau có thể dùng `<id>generate-code</id>` mà không bị merge với nhau. Cơ chế nhận diện execution xét **plugin coordinate** và ID tương ứng. Nếu tìm `generate-code` trong effective POM, hãy ghi đủ:
+Two different plugins can both use `<id>generate-code</id>` without being merged with each other. Execution matching checks both **plugin coordinates** and the corresponding ID. When locating `generate-code` in the effective POM, record all details:
 
 ~~~text
 plugin: org.apache.maven.plugins:maven-antrun-plugin
@@ -210,11 +210,11 @@ phase: validate
 goal: run
 ~~~
 
-Với một plugin, nhiều execution cùng ID **trong cùng một POM** không phải cách tạo hai lần chạy; có thể làm validation báo duplicate ID. ID trùng giữa **parent và child** lại được thiết kế để phục vụ inheritance merge.
+For one plugin, multiple executions with the same ID **within the same POM** is not a way to create two runs; it can trigger a duplicate ID validation error. Matching IDs between **parent and child**, by contrast, are designed for inheritance merging.
 
-## 4. Kế thừa hoặc không kế thừa: inherited ở hai cấp
+## 4. Inheriting or Not Inheriting: `inherited` at Two Levels
 
-### 4.1. `inherited=false` tại một execution
+### 4.1. `inherited=false` on a single execution
 
 Parent:
 
@@ -230,18 +230,18 @@ Parent:
 </execution>
 ~~~
 
-Execution `parent-only` vẫn có thể chạy ở **parent project**. Nhưng Maven không truyền execution đó xuống child khi xử lý inheritance. Đây là cách phù hợp cho:
+The `parent-only` execution can still run on the **parent project**. However, Maven does not pass that execution down to children during inheritance processing. This fits:
 
-- Một tác vụ kiểm tra file chỉ tồn tại ở root.
-- Sinh file metadata phục vụ parent/aggregator.
-- Tác vụ chỉ cần chạy một lần trong một reactor.
-- Những công việc có side effects nên tránh thực thi lặp trên mọi module.
+- A check for files that exist only at the root.
+- Generating metadata files for the parent/aggregator.
+- Tasks that need to run only once per reactor.
+- Tasks with side effects that should not run repeatedly on every module.
 
-**Cảnh báo:** `inherited=false` không có nghĩa “không chạy trong parent”. Nó chỉ điều khiển **truyền xuống POM con**.
+**Warning:** `inherited=false` does not mean "do not run in the parent." It only controls **propagation down to child POMs**.
 
-### 4.2. `inherited=false` tại plugin level
+### 4.2. `inherited=false` at plugin level
 
-Parent có thể khai:
+The parent can declare:
 
 ~~~xml
 <plugin>
@@ -250,46 +250,46 @@ Parent có thể khai:
     <version>3.1.0</version>
     <inherited>false</inherited>
     <executions>
-        <!-- Các execution dành riêng cho parent -->
+        <!-- Executions exclusively for the parent -->
     </executions>
 </plugin>
 ~~~
 
-Cách này chặn inheritance của **plugin declaration** xuống child, rộng hơn nhiều so với `inherited=false` trên một execution. Nếu bạn muốn child kế thừa `shared-check` nhưng không kế thừa `parent-only`, hãy đặt `inherited=false` ở **parent-only execution** chứ không ở toàn plugin.
+This blocks inheritance of the **plugin declaration** down to children, which is much broader than putting `inherited=false` on a single execution. If you want children to inherit `shared-check` but not `parent-only`, put `inherited=false` on the **`parent-only` execution**, not on the entire plugin.
 
-| Vị trí | Kết quả chính |
+| Location | Main Effect |
 | --- | --- |
-| `plugin/inherited=false` | Plugin declaration của parent không được kế thừa theo cơ chế thông thường |
-| `plugin/executions/execution/inherited=false` | Chỉ execution tương ứng không được truyền xuống child |
-| Không khai inherited | Mặc định `true` trong Maven Model |
+| `plugin/inherited=false` | Parent's plugin declaration is not inherited through normal inheritance |
+| `plugin/executions/execution/inherited=false` | Only that specific execution is not passed down to children |
+| `inherited` omitted | Defaults to `true` in the Maven Model |
 
-Khi child có plugin declaration riêng trùng tọa độ, Maven còn có cơ chế quản lý/merge khác cần kiểm tra. Đừng suy từ một flag đơn lẻ rằng child không thể sử dụng plugin đó nữa.
+When a child has its own plugin declaration with matching coordinates, Maven also has other management/merge rules to check. Do not infer from a single flag that the child can no longer use that plugin at all.
 
-### 4.3. Quan sát reactor log đúng cách
+### 4.3. Reading reactor logs properly
 
-Nếu root vừa là parent vừa là aggregator:
+If the root is both parent and aggregator:
 
 ~~~bash
 mvn -B -ntp -f pom.xml validate
 ~~~
 
-có thể chạy các executions trên project root rồi tới child. Thông điệp `ONLY IN PARENT` xuất hiện trong log tổng thể **không** chứng minh execution bị kế thừa sang app.
+it can execute executions on the root project first and then on the child. Seeing `ONLY IN PARENT` in the overall log **does not** prove the execution was inherited by `app`.
 
-Để tập trung kiểm tra child:
+To focus on checking the child:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml validate
 ~~~
 
-Hãy xác nhận log hiển thị `@ app`, execution ID và message; hoặc đọc effective POM của app.
+Verify that the log shows `@ app`, the execution ID, and the message; or read `app`'s effective POM.
 
-## 5. Hợp nhất các phần tử XML trong configuration
+## 5. Merging XML Elements Inside Configuration
 
-Hợp nhất **execution theo ID** và hợp nhất **configuration XML** là hai lớp khác nhau. Cấu hình plugin/goal được Maven ghép theo tên phần tử XML, với những quy tắc mặc định và hai thuộc tính đặc biệt.
+Merging **executions by ID** and merging **configuration XML** are two different layers. Plugin/goal configuration is merged by Maven by XML element name, using default rules and two special attributes.
 
-### 5.1. Default merge: phần tử child ưu tiên, các phần khác có thể được giữ
+### 5.1. Default merge: child elements win, other parts can remain
 
-Parent (đây là cấu trúc minh họa của một plugin giả định, **không phải POM runnable**):
+Parent (this is an illustrative structure of a hypothetical plugin, **not a runnable POM**):
 
 ~~~xml
 <configuration>
@@ -318,7 +318,7 @@ Child:
 </configuration>
 ~~~
 
-Sau default merge, phần XML tiêu biểu có thể là:
+After default merging, a typical XML outcome is:
 
 ~~~xml
 <configuration>
@@ -333,11 +333,11 @@ Sau default merge, phần XML tiêu biểu có thể là:
 </configuration>
 ~~~
 
-`strict` còn từ parent, `language` dùng child, `trace` được thêm. Đối với list có các phần tử `item` lặp lại, **không có bảo đảm mặc định là toàn bộ list parent luôn được nối thêm**. Maven merge theo XML, không tự suy ý nghĩa danh sách của plugin.
+`strict` remains from parent, `language` uses child, `trace` is added. For lists containing repeated `item` elements, **there is no default guarantee that the entire parent list is appended**. Maven merges by XML structure without inferring plugin list semantics on its own.
 
-### 5.2. `combine.self="override"` thay cả phần tử
+### 5.2. `combine.self="override"` replaces the entire element
 
-Nếu child muốn bỏ toàn bộ `options` của parent:
+If the child wants to discard all parent `options`:
 
 ~~~xml
 <configuration>
@@ -347,9 +347,9 @@ Nếu child muốn bỏ toàn bộ `options` của parent:
 </configuration>
 ~~~
 
-Kết quả có phần tử `options` chỉ chứa `language=vi` của child; không còn `strict` từ parent trong phần tử đó.
+The result has an `options` element containing only the child's `language=vi`; `strict` from the parent is no longer present in that element.
 
-Đây là lý do ví dụ Antrun dùng:
+This is why the AntRun example uses:
 
 ~~~xml
 <configuration>
@@ -359,9 +359,9 @@ Kết quả có phần tử `options` chỉ chứa `language=vi` của child; kh
 </configuration>
 ~~~
 
-Với một `target` chứa nhiều Ant tasks, **thay trọn target** thường dễ dự đoán hơn việc vô tình merge nhiều thẻ `echo` cùng tên.
+With a `target` containing multiple Ant tasks, **replacing the entire target** is usually more predictable than accidentally merging multiple `echo` tags of the same name.
 
-### 5.3. `combine.children="append"` nối danh sách
+### 5.3. `combine.children="append"` concatenates lists
 
 Parent:
 
@@ -384,7 +384,7 @@ Child:
 </configuration>
 ~~~
 
-Kết quả minh họa:
+Illustrative result:
 
 ~~~xml
 <configuration>
@@ -396,22 +396,22 @@ Kết quả minh họa:
 </configuration>
 ~~~
 
-Dùng append khi plugin thật sự chấp nhận phần tử dạng danh sách cần nối. Với Ant tasks, output files, resources hoặc includes/excludes, việc nối có thể tạo side effects; cần xác minh kết quả.
+Use `append` when the plugin truly accepts a list-like element meant to be appended. For Ant tasks, output files, resources, or includes/excludes, appending can create side effects; verify the outcome.
 
-### 5.4. Quy tắc và giới hạn combine
+### 5.4. `combine` rules and limits
 
-- `combine.self` hỗ trợ `merge` (mặc định) hoặc `override`.
-- `combine.children` hỗ trợ `merge` (mặc định) hoặc `append`.
-- Nếu cùng một phần tử dùng cả override và append, **override thắng**.
-- Thuộc tính áp dụng cho **phần tử được đánh dấu**, không tự lan tới mọi phần tử con.
-- Những thuộc tính này có thể **được kế thừa từ parent**, ảnh hưởng tới cả grandchild.
-- `combine.*` **không phải** cơ chế cho execution IDs. Muốn thêm execution dùng ID mới; muốn sửa execution dùng ID cũ rồi merge configuration ở đúng nơi.
+- `combine.self` supports `merge` (default) or `override`.
+- `combine.children` supports `merge` (default) or `append`.
+- If the same element has both `override` and `append`, **override wins**.
+- The attribute applies to the **annotated element**, and does not automatically cascade to every child element.
+- These attributes can **be inherited from parent**, affecting grandchildren too.
+- `combine.*` is **not** a mechanism for execution IDs. To add an execution, use a new ID; to modify an execution, use the existing ID and merge configuration in the right place.
 
-Cơ chế này được Maven POM Reference mô tả cho cấu hình plugin; plugin sẽ diễn giải XML sau khi Maven ghép. Maven không tự biết các phần tử mang semantics “merge by key”, “concat tasks” hay “replace rule” trừ khi model/plugin hỗ trợ.
+This mechanism is described in the Maven POM Reference for plugin configuration; plugins interpret the XML after Maven merges it. Maven does not automatically know whether elements carry "merge by key", "concat tasks", or "replace rule" semantics unless the model/plugin supports it.
 
-## 6. Plugin-level và execution-level configuration
+## 6. Plugin-Level and Execution-Level Configuration
 
-Trong một plugin có hai nơi cấu hình:
+Inside a plugin there are two places for configuration:
 
 ~~~xml
 <plugin>
@@ -420,7 +420,7 @@ Trong một plugin có hai nơi cấu hình:
     <version>3.1.0</version>
 
     <configuration>
-        <!-- Tham số chung cho plugin -->
+        <!-- Shared plugin parameters -->
     </configuration>
 
     <executions>
@@ -429,18 +429,18 @@ Trong một plugin có hai nơi cấu hình:
             <phase>validate</phase>
             <goals><goal>run</goal></goals>
             <configuration>
-                <!-- Tham số riêng của execution one -->
+                <!-- Parameters specific to execution one -->
             </configuration>
         </execution>
     </executions>
 </plugin>
 ~~~
 
-Cấp `plugin/configuration` thường đặt mặc định chung, còn `execution/configuration` áp cho goal trong execution đó. Khi Maven thực thi, các tham số có thể được ghép thêm với plugin descriptor, system/user properties và các ngữ cảnh liên quan.
+`plugin/configuration` usually holds shared defaults, while `execution/configuration` applies to the goal in that execution. When Maven executes, parameters can also be combined with the plugin descriptor, system/user properties, and related contexts.
 
-Nếu child muốn sửa **chỉ execution `one`**, nên khai cùng ID trong `executions` và chỉnh `execution/configuration`. Nếu child đặt tham số ở `plugin/configuration`, thay đổi có thể ảnh hưởng các execution khác của plugin.
+If a child wants to change **only execution `one`**, declare the same ID in `executions` and adjust `execution/configuration`. If the child places parameters in `plugin/configuration`, the change can affect other executions of the plugin.
 
-Khi kiểm tra, luôn ghi đầy đủ đường dẫn:
+When inspecting, always trace the full path:
 
 ~~~text
 project
@@ -454,11 +454,11 @@ project
             configuration
 ~~~
 
-Không đọc `<configuration>` ở một cấp rồi suy rằng nó có tác động y hệt ở mọi cấp.
+Do not read `<configuration>` at one level and assume it has the identical effect at every level.
 
-## 7. pluginManagement và cách execution được áp dụng
+## 7. `pluginManagement` and How Executions Are Applied
 
-Parent có thể quản lý plugin thay vì trực tiếp kích hoạt nó:
+The parent can manage a plugin instead of directly activating it:
 
 ~~~xml
 <build>
@@ -486,7 +486,7 @@ Parent có thể quản lý plugin thay vì trực tiếp kích hoạt nó:
 </build>
 ~~~
 
-**Chỉ có khai báo trên không đảm bảo `antrun:run` tự thực thi ở mọi child**. `pluginManagement` lưu thông tin version/config/executions để áp dụng khi plugin được sử dụng. Child có thể chọn dùng Antrun:
+**Having only the declaration above does not guarantee `antrun:run` automatically runs in every child.** `pluginManagement` stores version/config/executions to apply when the plugin is used. A child can opt into using AntRun:
 
 ~~~xml
 <build>
@@ -499,31 +499,31 @@ Parent có thể quản lý plugin thay vì trực tiếp kích hoạt nó:
 </build>
 ~~~
 
-Trong ngữ cảnh đó Maven có thể áp managed version/execution, và child vẫn có thể khai execution cùng ID để điều chỉnh. Nhưng khi không có việc sử dụng plugin/binding phù hợp, không nên kỳ vọng managed execution tự chạy.
+In that context, Maven can apply the managed version/execution, and the child can still declare an execution with the same ID to customize it. Without appropriate plugin usage/binding, do not expect a managed execution to run by itself.
 
-**Một ngoại lệ cần biết:** một số plugins được packaging bind mặc định, ví dụ Compiler Plugin đối với dự án `jar`. `pluginManagement` vẫn có thể quản lý chúng khi Maven sử dụng chúng qua lifecycle binding. Vì thế câu “pluginManagement chỉ có tác dụng nếu child khai plugin dưới build/plugins” là một cách nói quá tuyệt đối.
+**One exception to know:** some plugins are bound by default through packaging, such as the Compiler Plugin for `jar` projects. `pluginManagement` can still manage them when Maven uses them via lifecycle bindings. Therefore, saying "`pluginManagement` only takes effect if the child declares the plugin under `build/plugins`" is an overgeneralization.
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 | --- | --- |
-| `parent build/plugins`, `inherited=true` | Plugin và executions có thể được kế thừa để chạy ở child |
-| `parent build/pluginManagement` | Chỉ quản lý version/config/executions cho plugin khi được sử dụng |
-| `child build/plugins` cùng tọa độ plugin | Có thể nhận/ghi đè phần quản lý hoặc kế thừa |
-| `execution inherited=false` | Execution đó không được kế thừa |
-| `plugin inherited=false` | Khai báo plugin không được kế thừa theo cách thông thường |
+| `parent build/plugins`, `inherited=true` | Plugin and executions can be inherited to run in the child |
+| `parent build/pluginManagement` | Only manages version/config/executions for the plugin when used |
+| `child build/plugins` with matching plugin coordinates | Can receive/override managed or inherited settings |
+| `execution inherited=false` | That execution is not inherited |
+| `plugin inherited=false` | The plugin declaration is not inherited in the normal way |
 
-## 8. Lab hoàn chỉnh: một parent và một child Java 17
+## 8. Complete Lab: One Parent and One Java 17 Child
 
-Mục đích lab là tạo **thông điệp khác nhau cho các executions**, để có bằng chứng trực tiếp về việc execution nào chạy ở project nào.
+The goal of the lab is to produce **distinct messages for the executions**, providing direct evidence of which execution runs in which project.
 
-### 8.1. Điều kiện và cấu trúc
+### 8.1. Prerequisites and structure
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 trở lên; Maven chạy được bằng `mvn -version`.
-- Maven 3.9.x (hoặc bản đã kiểm tra tương thích) và kết nối tới artifact repositories cho lần tải plugin đầu.
-- Không cần database, Docker, Spring Boot hay tài khoản dịch vụ ngoài.
+- JDK 17 or higher; Maven runnable via `mvn -version`.
+- Maven 3.9.x (or a tested compatible version) and connectivity to artifact repositories for initial plugin downloads.
+- No database, Docker, Spring Boot, or external service accounts required.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 execution-inheritance-lab/
@@ -538,11 +538,11 @@ execution-inheritance-lab/
                         └── App.java
 ~~~
 
-Root `pom.xml` là parent kiêm aggregator với `packaging=pom`. Child `app` khai `<parent>` trỏ lên root.
+Root `pom.xml` is both parent and aggregator with `packaging=pom`. Child `app` declares `<parent>` pointing to root.
 
-### 8.2. Parent POM đầy đủ
+### 8.2. Complete Parent POM
 
-Tạo `execution-inheritance-lab/pom.xml`:
+Create `execution-inheritance-lab/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -593,7 +593,7 @@ Tạo `execution-inheritance-lab/pom.xml`:
                 <version>3.1.0</version>
 
                 <executions>
-                    <!-- Execution dùng chung nhưng child sẽ thay target -->
+                    <!-- Shared execution whose target the child will replace -->
                     <execution>
                         <id>common-banner</id>
                         <phase>validate</phase>
@@ -605,7 +605,7 @@ Tạo `execution-inheritance-lab/pom.xml`:
                         </configuration>
                     </execution>
 
-                    <!-- Execution chia sẻ nguyên vẹn -->
+                    <!-- Execution shared intact -->
                     <execution>
                         <id>shared-hook</id>
                         <phase>validate</phase>
@@ -617,7 +617,7 @@ Tạo `execution-inheritance-lab/pom.xml`:
                         </configuration>
                     </execution>
 
-                    <!-- Execution chỉ chạy trên project parent -->
+                    <!-- Execution that runs only on the parent project -->
                     <execution>
                         <id>parent-only</id>
                         <inherited>false</inherited>
@@ -636,17 +636,17 @@ Tạo `execution-inheritance-lab/pom.xml`:
 </project>
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `common-banner` có ID ổn định, phase `validate`, goal `run` và target in `PARENT COMMON`.
-2. `shared-hook` cùng plugin nhưng ID khác, được kế thừa mặc định.
-3. `parent-only` đặt `inherited=false` ở **execution** nên không truyền sang child.
-4. `pluginManagement` quản lý Compiler/JAR/Clean versions cho build Java; đó không phải các executions Antrun.
-5. Parent packaging `pom` có thể chạy **execution Antrun được bind vào validate**, dù không có Java source tại root.
+1. `common-banner` has a stable ID, phase `validate`, goal `run`, and target printing `PARENT COMMON`.
+2. `shared-hook` is in the same plugin with a different ID, inherited by default.
+3. `parent-only` sets `inherited=false` on the **execution** so it does not propagate to the child.
+4. `pluginManagement` manages Compiler/JAR/Clean versions for the Java build; those are not AntRun executions.
+5. A parent with `pom` packaging can still run **AntRun executions bound to `validate`**, even with no Java sources at the root.
 
-### 8.3. Child POM đầy đủ
+### 8.3. Complete Child POM
 
-Tạo `execution-inheritance-lab/app/pom.xml`:
+Create `execution-inheritance-lab/app/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -672,7 +672,7 @@ Tạo `execution-inheritance-lab/app/pom.xml`:
                 <artifactId>maven-antrun-plugin</artifactId>
 
                 <executions>
-                    <!-- Cùng ID với parent: thay toàn bộ target -->
+                    <!-- Same ID as parent: replace the entire target -->
                     <execution>
                         <id>common-banner</id>
                         <configuration>
@@ -682,7 +682,7 @@ Tạo `execution-inheritance-lab/app/pom.xml`:
                         </configuration>
                     </execution>
 
-                    <!-- ID khác: execution mới do child bổ sung -->
+                    <!-- Different ID: new execution added by child -->
                     <execution>
                         <id>child-only</id>
                         <phase>validate</phase>
@@ -700,13 +700,13 @@ Tạo `execution-inheritance-lab/app/pom.xml`:
 </project>
 ~~~
 
-Lý do cố ý không khai `<phase>` hoặc `<goals>` trong `common-banner` của child: chúng sẽ được giữ từ execution parent cùng ID sau merge. Điều chỉnh chỉ nằm trong `target`.
+Why `<phase>` and `<goals>` are intentionally omitted in `common-banner` of the child: they are retained from the parent execution with the same ID after merging. The modification is only in `target`.
 
-Không có `<version>` ở plugin Antrun trong child vì version đã có ở parent. `child-only` có ID riêng và đầy đủ phase/goals, vì đây là execution mới chứ không phải phần mở rộng của execution parent.
+There is no `<version>` on AntRun in the child because the version is already in the parent. `child-only` has its own ID and full phase/goals, because it is a new execution rather than a customization of a parent execution.
 
-### 8.4. File Java chạy được
+### 8.4. Runnable Java file
 
-Tạo `app/src/main/java/dev/example/App.java`:
+Create `app/src/main/java/dev/example/App.java`:
 
 ~~~java
 package dev.example;
@@ -721,30 +721,30 @@ public final class App {
 }
 ~~~
 
-Lệnh từ thư mục root `execution-inheritance-lab`:
+Commands from the root directory `execution-inheritance-lab`:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml clean package
 java -cp app/target/classes dev.example.App
 ~~~
 
-Với JDK 17+ và build thành công, **stdout chính xác từ lệnh Java cuối**:
+With JDK 17+ and a successful build, the **exact stdout from the final Java command**:
 
 ~~~text
 Execution inheritance demo: 12
 ~~~
 
-Câu lệnh `mvn clean package` còn in log lifecycle, echo từ Antrun và các goal khác. Không coi dòng Java ở trên là toàn bộ Maven stdout.
+The `mvn clean package` command also prints lifecycle logs, AntRun echoes, and other goals. Do not treat the Java line above as the entire Maven stdout.
 
-### 8.5. Kiểm chứng execution sau merge chỉ trên child
+### 8.5. Verifying merged executions on the child only
 
-Từ root lab:
+From the lab root:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml validate
 ~~~
 
-Các thông điệp bạn cần tìm trong log:
+Messages to look for in the log:
 
 ~~~text
 CHILD OVERRIDES COMMON
@@ -752,28 +752,28 @@ PARENT SHARED HOOK
 CHILD EXTRA
 ~~~
 
-Ba thông điệp có thể được in với tiền tố `[echo]` và các header của plugin. **Không có thông điệp PARENT COMMON ở execution cùng ID** và **không có PARENT ONLY trong project child**.
+The three messages may be printed with `[echo]` prefixes and plugin headers. **There is no `PARENT COMMON` message from the matching-ID execution** and **no `PARENT ONLY` in the child project**.
 
-Đối chiếu:
+Comparison:
 
-| ID | Nguồn | Trong effective POM child? | Hiệu ứng |
+| ID | Source | In child's effective POM? | Effect |
 | --- | --- | --- | --- |
-| `common-banner` | Parent + child cùng ID | Có, một execution | `CHILD OVERRIDES COMMON` |
-| `shared-hook` | Chỉ parent | Có | `PARENT SHARED HOOK` |
-| `parent-only` | Parent, inherited=false | Không | Không chạy ở child |
-| `child-only` | Chỉ child | Có | `CHILD EXTRA` |
+| `common-banner` | Parent + child with same ID | Yes, one execution | `CHILD OVERRIDES COMMON` |
+| `shared-hook` | Parent only | Yes | `PARENT SHARED HOOK` |
+| `parent-only` | Parent, `inherited=false` | No | Does not run in child |
+| `child-only` | Child only | Yes | `CHILD EXTRA` |
 
-Đây là bằng chứng quan sát trực tiếp của **same ID merge**, **different ID addition** và **inherited=false**.
+This is directly observable evidence of **same-ID merge**, **different-ID addition**, and **`inherited=false`**.
 
-### 8.6. So với build reactor từ root
+### 8.6. Comparing with a reactor build from the root
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp -f pom.xml validate
 ~~~
 
-Lệnh này có thể xử lý **project parent và module child** trong reactor. Trong block log của parent, bạn có thể thấy:
+This command can process **both the parent project and the child module** in the reactor. In the parent's log block, you can see:
 
 ~~~text
 PARENT COMMON
@@ -781,7 +781,7 @@ PARENT SHARED HOOK
 PARENT ONLY
 ~~~
 
-Trong block của app, tìm:
+In `app`'s block, look for:
 
 ~~~text
 CHILD OVERRIDES COMMON
@@ -789,19 +789,19 @@ PARENT SHARED HOOK
 CHILD EXTRA
 ~~~
 
-Vì `PARENT ONLY` được thiết kế để chạy ở parent nên sự xuất hiện của nó trong **toàn bộ log reactor** không chứng minh nó đã lọt vào child. Luôn xác nhận tên project cạnh execution header.
+Because `PARENT ONLY` is designed to run on the parent, its appearance in the **overall reactor log** does not prove it leaked into the child. Always verify the project name next to the execution header.
 
-### 8.7. Xuất effective POM của child
+### 8.7. Exporting the child's effective POM
 
-Tại root lab:
+From the lab root:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=app-effective-pom.xml
 ~~~
 
-`help:effective-pom` xuất mô hình sau inheritance/profile interpolation. `-Dverbose=true` (Help Plugin hỗ trợ từ 3.2.0) thêm XML comments về nguồn phần tử. Đường dẫn `app-effective-pom.xml` là tương đối; vị trí output phụ thuộc ngữ cảnh goal/project, nên kiểm tra log hoặc dùng đường dẫn tuyệt đối khi cần.
+`help:effective-pom` outputs the model after inheritance/profile interpolation. `-Dverbose=true` (supported since Help Plugin 3.2.0) adds XML comments showing element origins. The path `app-effective-pom.xml` is relative; the output location depends on the goal/project context, so check the log or use an absolute path when needed.
 
-Trong file XML, tìm:
+Inside the XML file, locate:
 
 ~~~text
 project
@@ -814,11 +814,11 @@ project
           child-only
 ~~~
 
-`common-banner` có phase `validate` và goal `run` từ parent, nhưng `target` in `CHILD OVERRIDES COMMON`. `parent-only` không nằm trong effective executions của app. Nếu file chứa plugin đó trong `pluginManagement`, đừng nhầm với danh sách plugin thực sự được dùng ở `build/plugins`.
+`common-banner` has phase `validate` and goal `run` from the parent, while its `target` prints `CHILD OVERRIDES COMMON`. `parent-only` is absent from `app`'s effective executions. If the file contains that plugin inside `pluginManagement`, do not confuse it with the list of plugins actually used in `build/plugins`.
 
-### 8.8. Nhận diện execution header
+### 8.8. Identifying execution headers
 
-Ở Maven 3.9.x, một số header log thường có dạng:
+In Maven 3.9.x, log headers typically look like:
 
 ~~~text
 --- maven-antrun-plugin:3.1.0:run (common-banner) @ app ---
@@ -826,17 +826,17 @@ project
 --- maven-antrun-plugin:3.1.0:run (child-only) @ app ---
 ~~~
 
-Đây là **mẫu nhận diện**, không phải kết quả nguyên văn bắt buộc. Logger, console style, Maven core và plugin version có thể đổi cách hiển thị. Nội dung cần xác nhận là **plugin coordinate, execution ID và project đang chạy**.
+This is an **identification pattern**, not a required verbatim output. Loggers, console styles, Maven core, and plugin versions can alter display formatting. What you need to verify is **plugin coordinates, execution ID, and running project**.
 
-## 9. Các thí nghiệm thay đổi có kiểm soát
+## 9. Controlled Modification Experiments
 
-### 9.1. Đổi ID của child nhưng không thêm phase/goal
+### 9.1. Changing the child's ID without adding phase/goal
 
-Trong `app/pom.xml` đổi `<id>common-banner</id>` thành `<id>different-banner</id>` mà không đổi cấu hình khác.
+In `app/pom.xml`, change `<id>common-banner</id>` to `<id>different-banner</id>` without changing other configuration.
 
-Khi đó Maven không còn ghép với execution `common-banner` của parent. Parent `common-banner` tiếp tục được kế thừa; execution `different-banner` mới **chưa có phase và goals** trong POM child, nên không thể tự kết luận rằng nó sẽ chạy trong `mvn validate`.
+Then Maven no longer merges with the parent's `common-banner` execution. Parent `common-banner` continues to be inherited; the new `different-banner` execution **lacks `<phase>` and `<goals>`** in the child POM, so you cannot assume it will run during `mvn validate`.
 
-**Đây là một bẫy:** khác ID tạo thêm execution model, nhưng việc nó được thực thi còn phụ thuộc phase/goal. Nếu muốn chứng minh hai lần chạy, bổ sung đầy đủ:
+**This is a trap:** a different ID creates an additional execution model entry, but whether it runs still depends on phase/goal. To prove two runs occur, supply the full execution:
 
 ~~~xml
 <execution>
@@ -849,21 +849,21 @@ Khi đó Maven không còn ghép với execution `common-banner` của parent. P
 </execution>
 ~~~
 
-Khi đó parent `common-banner` và child `different-banner` là hai execution độc lập, đều bind vào `validate`; thông thường sẽ có cả `PARENT COMMON` và `CHILD SECOND BANNER`.
+Then parent `common-banner` and child `different-banner` are two independent executions, both bound to `validate`; normally both `PARENT COMMON` and `CHILD SECOND BANNER` will appear.
 
-### 9.2. Giữ ID nhưng chuyển phase
+### 9.2. Keeping the ID while changing the phase
 
-Trong execution `common-banner` của child, thêm:
+In the child's `common-banner` execution, add:
 
 ~~~xml
 <phase>verify</phase>
 ~~~
 
-Giữ `<id>common-banner</id>` và phần target mới. Khi xem effective POM, bạn kỳ vọng execution được chuyển sang phase `verify`. Chạy `mvn -f app/pom.xml validate` để thấy riêng execution này không chạy ở `validate`; chạy `mvn -f app/pom.xml verify` để thấy execution chạy khi đến `verify`. Những execution khác ở validate vẫn chạy khi Maven tiến tới verify.
+Keep `<id>common-banner</id>` and the new target. Checking the effective POM, you expect the execution to move to the `verify` phase. Run `mvn -f app/pom.xml validate` to see that this specific execution does not run at `validate`; run `mvn -f app/pom.xml verify` to see it run upon reaching `verify`. Other executions at `validate` still run when Maven proceeds to `verify`.
 
-### 9.3. Bỏ combine.self
+### 9.3. Removing `combine.self`
 
-Đổi:
+Change:
 
 ~~~xml
 <target combine.self="override">
@@ -871,7 +871,7 @@ Giữ `<id>common-banner</id>` và phần target mới. Khi xem effective POM, b
 </target>
 ~~~
 
-thành:
+to:
 
 ~~~xml
 <target>
@@ -879,36 +879,36 @@ thành:
 </target>
 ~~~
 
-Khi merge mặc định, Maven ghép cấu trúc XML theo tên phần tử. Việc có các thẻ `echo` cùng tên trong Ant target có thể cho kết quả không như bạn đoán. Hãy **xuất effective POM rồi chạy mục tiêu**; không dùng thay đổi này trong production nếu chưa xác minh side effects. `combine.self="override"` trong lab làm rõ ý định **thay toàn bộ target**.
+With default merging, Maven merges XML structure by element name. Having `echo` tags with the same name inside an Ant target can produce results different from what you expect. **Export the effective POM and run the target**; do not deploy this change to production without verifying side effects. `combine.self="override"` in the lab clarifies the intent to **replace the entire target**.
 
-### 9.4. Bỏ inherited=false ở parent-only
+### 9.4. Removing `inherited=false` on `parent-only`
 
-Từ parent, xóa `<inherited>false</inherited>` trong execution `parent-only`. Nó trở lại trạng thái inherited mặc định, có thể xuất hiện và chạy ở child khi `validate`. Sau khi hoàn nguyên, execution lại bị chặn ở child nhưng vẫn có thể chạy ở parent.
+In the parent, delete `<inherited>false</inherited>` from the `parent-only` execution. It returns to the default inherited state and can appear and run in the child on `validate`. After reverting, the execution is blocked in the child again while still able to run in the parent.
 
-### 9.5. Đưa toàn plugin vào pluginManagement
+### 9.5. Moving the whole plugin into `pluginManagement`
 
-Thử chuyển entry `maven-antrun-plugin` ở parent từ `build/plugins` vào `build/pluginManagement/plugins`. Lúc đó parent chỉ **quản lý** plugin; không còn tự khai một build plugin trực tiếp để chạy Antrun goals trong project parent. Vì child lab **đang khai Antrun** ở `build/plugins`, các managed settings/executions có thể được áp dụng vào plugin được dùng ở child.
+Try moving the `maven-antrun-plugin` entry in the parent from `build/plugins` into `build/pluginManagement/plugins`. Now the parent only **manages** the plugin; it no longer declares a direct build plugin to run AntRun goals on the parent project. Because the lab child **still declares AntRun** in `build/plugins`, managed settings/executions can apply to the plugin used in the child.
 
-Nếu bỏ luôn entry Antrun khỏi `build/plugins` của child, không được mặc định `antrun:run` sẽ tự chạy ở `validate`. Đây là kiểm chứng rõ sự khác nhau giữa **pluginManagement** và **plugins thực sự được sử dụng**.
+If you also remove the AntRun entry from the child's `build/plugins`, do not expect `antrun:run` to run automatically at `validate`. This clearly verifies the difference between **`pluginManagement`** and **actually used `plugins`**.
 
-### 9.6. Khai inherited=false ở plugin level
+### 9.6. Setting `inherited=false` at plugin level
 
-Khi parent khai `<inherited>false</inherited>` ngay dưới plugin, child không còn nhận plugin declaration qua inheritance thông thường. Nếu child vẫn muốn dùng Antrun, cần cấu hình theo cơ chế riêng hoặc quản lý version qua pluginManagement. Đây là biện pháp **rộng hơn** nhiều so với việc chặn một execution parent-only.
+When the parent sets `<inherited>false</inherited>` directly under the plugin, the child no longer receives the plugin declaration via normal inheritance. If the child still wants to use AntRun, it needs its own configuration or version management via `pluginManagement`. This is a **much broader** measure than blocking a single `parent-only` execution.
 
-### 9.7. Hoàn nguyên POM và chạy kiểm chứng
+### 9.7. Reverting the POM and running verification
 
-Sau mỗi thí nghiệm, hoàn nguyên fragment đã đổi về POM gốc ở mục 8 rồi chạy:
+After each experiment, revert modified fragments back to the original POMs in Section 8 and run:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml validate
 mvn -B -ntp -f app/pom.xml clean package
 ~~~
 
-Đừng kết luận từ một file output cũ hoặc log của lần trước; với execution tạo mã/tài nguyên, cần xác nhận ảnh hưởng thực tế lên artifact sau khi build sạch.
+Do not draw conclusions from a stale output file or a previous log; for executions that generate code/resources, confirm the real effect on artifacts after a clean build.
 
-## 10. Kế thừa nhiều tầng: grandparent, parent và child
+## 10. Multi-Level Inheritance: Grandparent, Parent, and Child
 
-Một tổ chức lớn thường có:
+A large organization often has:
 
 ~~~text
 company-parent (POM)
@@ -920,24 +920,24 @@ service-parent (POM)
 payment-service (JAR)
 ~~~
 
-Giả sử grandparent định nghĩa `security-check` ở `validate`, parent khai cùng `security-check` để bổ sung một số tham số, child lại khai cùng ID để thay target. Maven có thể ghép chúng qua **nhiều tầng parent chain**, tạo một execution logic có ID `security-check` với phase/goal/config cuối.
+Suppose grandparent defines `security-check` at `validate`, parent declares the same `security-check` to add some parameters, and child declares the same ID to replace the target. Maven can merge them across **multiple levels of the parent chain**, yielding one logical execution with ID `security-check` and final phase/goal/config.
 
-Nếu parent đặt `<inherited>false</inherited>` tại execution, nó có thể chặn việc truyền tác động đó xuống cấp sau. Nếu child khai `security-check-v2` thay vì `security-check`, nó có thể tạo thêm execution. Nếu một tầng dùng `combine.children="append"` hoặc `combine.self="override"`, thuộc tính XML cũng có thể được kế thừa và ảnh hưởng tới các tầng sau.
+If parent sets `<inherited>false</inherited>` on the execution, it can block propagating that effect down to the next level. If child declares `security-check-v2` instead of `security-check`, it can create an extra execution. If any level uses `combine.children="append"` or `combine.self="override"`, the XML attributes can also be inherited and affect lower levels.
 
-Vì vậy trước khi sửa hãy xác định:
+Therefore, before making edits, determine:
 
-- Parent nào thực sự được phân giải (đúng GAV và `relativePath`).
-- POM nào chứa execution gốc.
-- Các execution ở mỗi tầng có cùng ID hay khác.
-- Tầng nào đặt `inherited=false`.
-- Profile nào đang active, có bổ sung execution hay không.
-- Những phần XML nào dùng `combine.*` và được ghép ở tầng nào.
+- Which parent is actually resolved (exact GAV and `relativePath`).
+- Which POM contains the original execution.
+- Whether executions at each level share the same ID or differ.
+- Which level sets `inherited=false`.
+- Which profiles are active and whether they add executions.
+- Which XML sections use `combine.*` and at which level they are merged.
 
-**Không sửa một parent chung chỉ vì một child bị lỗi mà chưa xem ảnh hưởng tới những child khác.** Một execution ở parent có thể phục vụ nhiều module với mục đích khác nhau.
+**Do not modify a shared parent just because one child fails without checking the impact on other children.** A parent execution may serve multiple modules for different purposes.
 
-## 11. Profile có thể bổ sung execution nhưng bản thân profile không được kế thừa nguyên khối
+## 11. Profiles Can Add Executions, Though Profiles Themselves Are Not Inherited as a Whole
 
-Profile có thể bổ sung build plugin khi active:
+A profile can add a build plugin when active:
 
 ~~~xml
 <profiles>
@@ -973,22 +973,22 @@ Profile có thể bổ sung build plugin khi active:
 </profiles>
 ~~~
 
-Đây là **fragment phân tích**, không phải POM hoàn chỉnh. Khi profile `ci-checks` active ở POM chứa nó, tác động của profile được áp dụng vào model. Nếu plugin/execution được kế thừa, child có thể nhận tác động đó; nhưng profile không tự được truyền nguyên khối như một đối tượng profile.
+This is an **analysis fragment**, not a complete POM. When the `ci-checks` profile is active in the POM containing it, the profile's effects are applied to the model. If the plugin/execution is inherited, the child can receive that effect; however, the profile itself is not inherited intact as a profile object.
 
-Nếu một execution được đưa vào từ profile trùng ID với execution trong POM/parent, nó có thể tham gia merge theo ID. Do đó hai môi trường dùng cùng file POM nhưng có profile active khác nhau có thể sinh effective executions khác nhau.
+If an execution introduced by a profile has the same ID as an execution in the POM/parent, it can participate in ID-based merging. Thus, two environments using the exact same POM files but different active profiles can produce different effective executions.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 mvn -B -ntp -f app/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=app-effective-pom.xml
 ~~~
 
-Nếu lệnh build thực tế có `-Pci-checks` hoặc `-Dci.checks=true`, phải tái hiện chúng ở lệnh điều tra. Không dùng effective POM không bật profile để kết luận về hành vi CI khi profile được bật.
+If the actual build command includes `-Pci-checks` or `-Dci.checks=true`, reproduce them in your diagnostic commands. Do not use an effective POM generated without the profile to conclude about CI behavior when the profile is enabled.
 
-## 12. Default executions và thứ tự thực thi
+## 12. Default Executions and Execution Order
 
-Một số execution IDs xuất hiện trong log/effective model là ID **mặc định của Maven lifecycle**, ví dụ:
+Some execution IDs appearing in logs/effective models are **Maven lifecycle defaults**, for example:
 
 ~~~text
 default-compile
@@ -998,9 +998,9 @@ default-jar
 default-cli
 ~~~
 
-Chúng khác với ID `default` từ một execution trong POM không khai `<id>`. Khi Maven dùng `packaging=jar`, một số goals như `compiler:compile` đã được bind vào lifecycle. Vì thế thêm một execution mới của `compiler:compile` ở phase `compile` có thể khiến goal **chạy thêm lần nữa**.
+They differ from the `default` ID of an execution in the POM that omits `<id>`. When Maven uses `packaging=jar`, certain goals like `compiler:compile` are already bound to the lifecycle. Hence adding a new `compiler:compile` execution at the `compile` phase can cause the goal to **run an extra time**.
 
-Nếu bạn chỉ muốn đổi Java release, thường nên dùng:
+If you only want to change the Java release, you should usually use:
 
 ~~~xml
 <properties>
@@ -1008,111 +1008,111 @@ Nếu bạn chỉ muốn đổi Java release, thường nên dùng:
 </properties>
 ~~~
 
-và đặt version Compiler Plugin phù hợp, thay vì tự khai một execution compiler thứ hai.
+and set an appropriate Compiler Plugin version, rather than declaring a second compiler execution yourself.
 
-Trong cùng một phase:
+Within the same phase:
 
-- Packaging có thể cung cấp goals mặc định.
-- Parent và child có thể cung cấp executions riêng.
-- Một plugin có thể có nhiều executions cùng phase.
-- Profiles có thể thêm executions khi active.
+- Packaging can supply default goals.
+- Parent and child can supply their own executions.
+- One plugin can have multiple executions in the same phase.
+- Profiles can add executions when active.
 
-Maven thường chạy những goals từ packaging binding trước các goals bổ sung qua POM. Với executions khác ID, thứ tự parent trước child là nguyên tắc được tài liệu cấu hình plugin nêu. Tuy vậy **thứ tự cuối cùng** còn tùy lifecycle, plugin, execution order và Maven version; không nên dùng tên ID để “ra lệnh thứ tự” nếu plugin/phases không bảo đảm điều đó.
+Maven typically runs goals from packaging bindings before goals added via the POM. For executions with different IDs, parent before child is the principle stated in plugin configuration docs. Still, the **final order** also depends on lifecycle, plugins, execution order, and Maven version; do not use ID naming to "force order" if plugins/phases do not guarantee it.
 
-Nếu một task bắt buộc chạy sau task khác, hãy chọn phase và execution strategy phù hợp, rồi kiểm chứng bằng log/test thay vì mong thứ tự chữ cái của ID quyết định.
+If one task must run after another task, choose the appropriate phase and execution strategy, then verify via logs/tests rather than hoping alphabetical order of IDs decides it.
 
-## 13. Các lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-### 13.1. Goal chạy hai lần thay vì một lần
+### 13.1. Goal runs twice instead of once
 
-**Triệu chứng:** log có hai execution headers cho cùng goal, hoặc output file bị ghi hai lần.
+**Symptom:** the log shows two execution headers for the same goal, or an output file is written twice.
 
-**Nguyên nhân:** parent execution có ID `generate-code`, child tạo execution mới ID `generate-code-child`. Hai ID khác nhau nên cả hai có thể tồn tại.
+**Cause:** parent execution has ID `generate-code`, and child creates a new execution with ID `generate-code-child`. Because the IDs differ, both can exist.
 
-**Sửa:** nếu muốn **sửa execution kế thừa**, dùng **cùng ID**. Nếu thật sự cần hai executions, giữ ID khác nhau nhưng bảo đảm outputs không xung đột.
+**Fix:** if you intend to **modify the inherited execution**, use the **same ID**. If you genuinely need two executions, keep different IDs and ensure outputs do not collide.
 
-### 13.2. Execution parent không thấy trong child
+### 13.2. Parent execution is missing in the child
 
-Kiểm tra:
+Check:
 
-1. Child có `<parent>` đúng GAV/relativePath?
-2. Plugin ở `build/plugins` hay chỉ `pluginManagement`?
-3. Plugin hoặc execution có `inherited=false`?
-4. Profile chứa execution có active không?
-5. Execution có phase/goals hợp lệ không?
-6. Command Maven đã chạy tới phase đó chưa?
-7. Có đang đọc log của **đúng module** không?
+1. Does the child have `<parent>` with the right GAV/`relativePath`?
+2. Is the plugin in `build/plugins` or only `pluginManagement`?
+3. Does the plugin or execution have `inherited=false`?
+4. Is the profile containing the execution active?
+5. Does the execution have valid phase/goals?
+6. Did the Maven command reach that phase?
+7. Are you reading the log of the **right module**?
 
-Không copy toàn bộ POM parent vào child như biện pháp đầu tiên; điều đó làm mất ý nghĩa quản lý tập trung.
+Do not copy the entire parent POM into the child as a first resort; that defeats centralized management.
 
-### 13.3. Execution bị lọt xuống child dù chỉ dành cho parent
+### 13.3. Parent-only execution leaks down to the child
 
-**Nguyên nhân:** thiếu `<inherited>false</inherited>` ở execution hoặc plugin.
+**Cause:** missing `<inherited>false</inherited>` on the execution or plugin.
 
-**Sửa:** thêm inherited=false **đúng cấp**. Nếu còn các execution chia sẻ khác, chặn tại execution parent-only, không tại toàn plugin.
+**Fix:** add `inherited=false` at the **right level**. If other shared executions remain, block inheritance on the parent-only execution, not on the entire plugin.
 
-### 13.4. Thấy PARENT ONLY trong log root dù đã chặn inheritance
+### 13.4. Seeing `PARENT ONLY` in the root log even though inheritance is blocked
 
-**Nguyên nhân:** root reactor thực thi **chính project parent**. Inherited=false không cấm execution ở parent.
+**Cause:** the root reactor executes the **parent project itself**. `inherited=false` does not disable an execution on the parent.
 
-**Sửa:** xem project headers; thử `mvn -f app/pom.xml validate` và effective POM child.
+**Fix:** inspect project headers; check `mvn -f app/pom.xml validate` and the child's effective POM.
 
-### 13.5. Child chỉnh XML nhưng vẫn giữ tham số parent
+### 13.5. Child edits XML yet retains parent parameters
 
-**Nguyên nhân:** default merge giữ các phần tử XML mà child chưa thay.
+**Cause:** default merging preserves XML elements the child did not replace.
 
-**Sửa:** dùng `combine.self="override"` trên phần tử muốn thay trọn hoặc khai đầy đủ trường cần ghi đè; sau đó kiểm tra effective POM.
+**Fix:** use `combine.self="override"` on the element to replace wholesale, or explicitly declare all fields to override; then inspect the effective POM.
 
-### 13.6. Child thêm list nhưng list parent biến mất
+### 13.6. Child adds a list yet parent items disappear
 
-**Nguyên nhân:** XML merge mặc định không phải nối vô điều kiện các phần tử lặp.
+**Cause:** default XML merging does not unconditionally append repeated elements.
 
-**Sửa:** xem `combine.children="append"` ở phần tử list, đồng thời kiểm tra plugin có hỗ trợ semantics đó hay không.
+**Fix:** check `combine.children="append"` on the list element, while verifying whether the plugin supports those semantics.
 
-### 13.7. Child chuyển phase nhưng goal không chạy khi dự kiến
+### 13.7. Child changes phase yet goal does not run when expected
 
-**Nguyên nhân:** execution cùng ID được ghi phase mới; hoặc execution chưa có goals, hoặc Maven chưa chạy tới phase tương ứng.
+**Cause:** same-ID execution received a new phase, or the execution lacks goals, or Maven did not run up to that phase.
 
-**Sửa:** xem effective execution `phase` và `goals`, đọc plugin descriptor để biết default phase nếu không khai, rồi chạy lệnh tới đúng phase.
+**Fix:** inspect effective execution `phase` and `goals`, check the plugin descriptor for default phase if omitted, and invoke a command reaching that phase.
 
-### 13.8. Chỉ có pluginManagement mà không thấy goal chạy
+### 13.8. Only `pluginManagement` exists and goal does not run
 
-**Nguyên nhân:** quản lý plugin không tự kích hoạt mọi goal.
+**Cause:** managing a plugin does not automatically activate every goal.
 
-**Sửa:** khai plugin trong `build/plugins` hoặc dùng một binding phù hợp. Với plugin do packaging mặc định bind, xem version/config hiệu lực thay vì giả định phải luôn khai lại.
+**Fix:** declare the plugin in `build/plugins` or use an appropriate binding. For plugins bound by default through packaging, check effective version/config instead of assuming redeclaration is always required.
 
-### 13.9. Cùng một plugin được khai hai lần trong cùng POM
+### 13.9. Same plugin declared twice in the same POM
 
-**Nguyên nhân:** người viết tạo hai `<plugin>` entries cùng groupId/artifactId để chia executions.
+**Cause:** the author created two `<plugin>` entries with the same `groupId`/`artifactId` to split executions.
 
-**Sửa:** gom vào **một plugin declaration** có nhiều `<execution>` IDs. Maven 3 thường cảnh báo duplicate plugin declarations và Maven 4 có validation chặt hơn.
+**Fix:** consolidate into **one plugin declaration** with multiple `<execution>` IDs. Maven 3 commonly warns on duplicate plugin declarations and Maven 4 validates more strictly.
 
-### 13.10. Hai execution cùng plugin không có ID
+### 13.10. Two executions of the same plugin omit IDs
 
-**Nguyên nhân:** đều dùng ID mặc định `default`, dễ xảy ra trùng.
+**Cause:** both use the default ID `default`, easily causing a collision.
 
-**Sửa:** dùng ID rõ nghĩa, duy nhất trong cùng plugin của cùng POM.
+**Fix:** use meaningful, unique IDs within the same plugin of the same POM.
 
-### 13.11. Build local khác CI
+### 13.11. Local build differs from CI
 
-Xem Maven Wrapper, JDK, parent version, profiles, CLI `-D`/` -P `, `.mvn/maven.config` và plugin versions. Đặc biệt phải so **effective POM** sau merge, không chỉ so file child POM.
+Check Maven Wrapper, JDK, parent version, profiles, CLI `-D`/`-P`, `.mvn/maven.config`, and plugin versions. In particular, compare the **effective POM** after merging, not just the child POM file.
 
-### 13.12. Thấy execution trong effective POM nhưng không thấy tác động
+### 13.12. Execution appears in effective POM yet has no effect
 
-Effective POM thể hiện **model cấu hình**; nó không chứng minh goal đã được gọi, phase đã chạy hay plugin đã xử lý tham số như mong muốn. Cần xem goal log và output thực tế. Nếu goal skip do property/CLI hoặc lỗi điều kiện, execution vẫn có thể hiện diện trong model.
+The effective POM reflects the **configuration model**; it does not prove the goal was invoked, the phase ran, or the plugin processed parameters as expected. Inspect goal logs and actual output. If a goal is skipped due to a property/CLI flag or conditional failure, the execution can still appear in the model.
 
-## 14. Quy trình điều tra có thể lặp lại
+## 14. Repeatable Investigation Workflow
 
-**Bước 1 — xác nhận môi trường và project:**
+**Step 1 — confirm environment and project:**
 
 ~~~bash
 mvn -version
 mvn -B -ntp -f app/pom.xml validate
 ~~~
 
-Đảm bảo đúng Maven core, JVM và POM.
+Ensure the right Maven core, JVM, and POM.
 
-**Bước 2 — xác định plugin và execution đang gặp vấn đề:**
+**Step 2 — identify the plugin and execution in question:**
 
 ~~~text
 plugin = org.apache.maven.plugins:maven-antrun-plugin:3.1.0
@@ -1121,91 +1121,91 @@ phase = validate
 goal = run
 ~~~
 
-**Bước 3 — xuất effective POM và chú thích nguồn:**
+**Step 3 — export the effective POM with source annotations:**
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=app-effective-pom.xml
 ~~~
 
-**Bước 4 — đọc đúng nhánh XML:** `project/build/plugins/plugin/executions/execution` của đúng plugin. Nếu có `pluginManagement`, đối chiếu riêng nhánh managed config.
+**Step 4 — inspect the exact XML branch:** `project/build/plugins/plugin/executions/execution` for the right plugin. If `pluginManagement` is present, compare the managed config branch separately.
 
-**Bước 5 — lần theo parent và profile:** kiểm tra GAV/relativePath của parent, execution cùng/khác ID, `inherited`, `combine.*` và profile đang active.
+**Step 5 — trace parents and profiles:** check parent GAV/`relativePath`, same/different execution IDs, `inherited`, `combine.*`, and active profiles.
 
-**Bước 6 — đánh giá behavior:** chạy đúng phase và đọc output/log theo module. Nếu execution sinh file, kiểm tra artifact mới thực sự được tạo, không chỉ log báo BUILD SUCCESS.
+**Step 6 — evaluate behavior:** run the appropriate phase and inspect per-module output/logs. If the execution generates files, verify the new artifact was actually created, not just `BUILD SUCCESS` in the log.
 
-**Bước 7 — thay đổi nhỏ:** chỉnh đúng ID/phase/configuration/inheritance thay vì copy toàn bộ POM.
+**Step 7 — make a minimal change:** adjust the exact ID/phase/configuration/inheritance instead of copying whole POMs.
 
-**Bước 8 — xác minh lần cuối:** xuất lại effective POM, chạy `validate` hoặc `verify` và so kết quả. Với lab Java 17, chạy `clean package` và Java main để kiểm tra build không bị ảnh hưởng.
+**Step 8 — final verification:** re-export the effective POM, run `validate` or `verify`, and compare results. For the Java 17 lab, run `clean package` and the Java `main` class to verify the build is unaffected.
 
-## 15. Bài tập thực hành kèm đáp án
+## 15. Practice Exercises with Answers
 
-**A — khác ID:** Parent có `prepare-A` ở `generate-sources`, child có `prepare-B` cùng phase/goal. Child có thể có cả hai không?
+**A — different IDs:** Parent has `prepare-A` at `generate-sources`, child has `prepare-B` at the same phase/goal. Can the child have both?
 
-**Đáp án:** có, nếu các execution đều được áp dụng và mục tiêu phase/goal phù hợp. Vì khác ID, chúng không tự merge thành một.
+**Answer:** yes, if both executions apply and the phase/goal targets are valid. Because their IDs differ, they do not automatically merge into one.
 
-**B — cùng ID:** Parent và child đều khai `prepare-A`, child chỉ sửa configuration. Có mặc định chạy hai lần không?
+**B — same ID:** Parent and child both declare `prepare-A`, and child only edits configuration. Does it run twice by default?
 
-**Đáp án:** không. Maven ghép theo ID trong cùng plugin và ưu tiên cấu hình child tại phần tử tương ứng; xem effective POM để biết phần parent còn lại.
+**Answer:** no. Maven merges by ID within the same plugin and gives child configuration precedence on matching elements; check the effective POM to see what remains from the parent.
 
-**C — inherited=false:** Parent có `root-only` với inherited=false. Khi `mvn validate` từ root thấy log `root-only`, có nghĩa child nhận nó không?
+**C — `inherited=false`:** Parent has `root-only` with `inherited=false`. When `mvn validate` from root logs `root-only`, does it mean the child received it?
 
-**Đáp án:** chưa. Đó có thể là execution của project parent; xem `-f app/pom.xml` và effective POM child.
+**Answer:** not necessarily. That may be the parent project's own execution; inspect `-f app/pom.xml` and the child's effective POM.
 
-**D — merge default:** Parent có `<options><strict>true</strict><lang>en</lang></options>`, child khai `<options><lang>vi</lang></options>`. `strict` còn không?
+**D — default merge:** Parent has `<options><strict>true</strict><lang>en</lang></options>`, child declares `<options><lang>vi</lang></options>`. Does `strict` remain?
 
-**Đáp án:** theo merge XML mặc định, `strict` có thể được giữ từ parent và `lang` lấy child. Muốn bỏ cả phần parent, dùng `combine.self="override"` tại `options`.
+**Answer:** under default XML merging, `strict` can be kept from the parent while `lang` comes from the child. To discard the entire parent block, use `combine.self="override"` on `options`.
 
-**E — nối list:** Child muốn giữ hai `<item>` của parent rồi thêm một item, nên dùng gì?
+**E — appending lists:** Child wants to keep parent's two `<item>` elements and add one more item. What should be used?
 
-**Đáp án:** `combine.children="append"` ở phần tử list phù hợp; vẫn cần xác nhận plugin nhận danh sách đúng thứ tự.
+**Answer:** `combine.children="append"` on the appropriate list element; still verify that the plugin receives the list in the right order.
 
-**F — pluginManagement:** Parent quản lý Antrun execution trong `pluginManagement`, child không dùng Antrun qua build/plugins hoặc binding. Có chắc chạy `mvn validate` thì Antrun thực thi?
+**F — `pluginManagement`:** Parent manages an AntRun execution in `pluginManagement`, and child does not use AntRun via `build/plugins` or a binding. Is AntRun guaranteed to run on `mvn validate`?
 
-**Đáp án:** không. Quản lý không đồng nghĩa kích hoạt.
+**Answer:** no. Management does not equal activation.
 
-**G — parent/aggregator:** Root có `<modules>` nhưng child không có `<parent>`. Plugin executions có tự kế thừa không?
+**G — parent/aggregator:** Root has `<modules>`, yet child has no `<parent>`. Are plugin executions inherited automatically?
 
-**Đáp án:** không. `<modules>` chỉ định reactor membership; `<parent>` mới tạo quan hệ inheritance.
+**Answer:** no. `<modules>` defines reactor membership; `<parent>` establishes the inheritance relationship.
 
-**H — duplicate IDs:** Hai execution của một plugin trong cùng POM đều không có ID. Maven có tự đặt ID độc nhất không?
+**H — duplicate IDs:** Two executions of one plugin in the same POM both omit IDs. Does Maven assign unique IDs automatically?
 
-**Đáp án:** không nên giả định; ID mặc định là `default` nên có thể trùng và gây validation error. Đặt ID tường minh.
+**Answer:** do not assume so; the default ID is `default`, which can collide and cause a validation error. Set explicit IDs.
 
-**I — default compile:** Project `jar` đã có binding `compiler:compile`, rồi thêm execution mới cùng goal ở phase `compile`. Có thể chạy compiler hai lần không?
+**I — default compile:** A `jar` project already has the `compiler:compile` binding, and someone adds a new execution for the same goal at the `compile` phase. Can the compiler run twice?
 
-**Đáp án:** có. Muốn đổi Compiler Plugin version/Java release, dùng quản lý plugin/configuration phù hợp thay vì thêm execution chỉ để thay tham số.
+**Answer:** yes. To change Compiler Plugin version or Java release, use proper plugin management/configuration instead of adding an execution just to change parameters.
 
-**J — thí nghiệm:** Với hai POM mẫu, chạy `mvn -f app/pom.xml validate`. Tìm những dòng nào?
+**J — experiment:** With the two sample POMs, run `mvn -f app/pom.xml validate`. Which lines do you look for?
 
-**Đáp án:** `CHILD OVERRIDES COMMON`, `PARENT SHARED HOOK` và `CHILD EXTRA`. Không kỳ vọng `PARENT ONLY` trong log của child.
+**Answer:** `CHILD OVERRIDES COMMON`, `PARENT SHARED HOOK`, and `CHILD EXTRA`. Do not expect `PARENT ONLY` in the child's log.
 
-## 16. Checklist trước khi merge thay đổi parent POM
+## 16. Checklist Before Merging Parent POM Changes
 
-- [ ] Đã phân biệt parent inheritance và reactor aggregation.
-- [ ] Đã xác định đúng plugin groupId/artifactId/version.
-- [ ] Mỗi execution có ID có ý nghĩa và duy nhất trong cùng plugin của cùng POM.
-- [ ] Child dùng cùng ID khi sửa execution parent, khác ID khi chủ ý thêm execution.
-- [ ] Đã xem phase/goals/configuration sau merge, không chỉ đọc child POM.
-- [ ] Đã phân biệt inherited=false ở plugin level và execution level.
-- [ ] Không nhầm log root/parent với log của child module.
-- [ ] Khi muốn thay toàn bộ XML element, đã xét `combine.self="override"`.
-- [ ] Khi muốn nối list, đã xét `combine.children="append"` và semantics plugin.
-- [ ] Đã phân biệt `build/plugins` với `build/pluginManagement`.
-- [ ] Đã xét profile đang active và các tầng parent khác.
-- [ ] Không thêm goal do packaging đã bind mặc định nếu không chủ ý chạy thêm.
-- [ ] Đã xuất `help:effective-pom -Dverbose=true` của đúng module.
-- [ ] Đã so execution ID trong log với effective POM và kiểm tra output thực.
-- [ ] Đã thử trên Maven/JDK versions của CI và kiểm tra side effects.
-- [ ] Nếu thay parent chung, đã đánh giá tác động tới tất cả modules kế thừa.
+- [ ] Distinguished parent inheritance from reactor aggregation.
+- [ ] Identified the exact plugin `groupId`/`artifactId`/`version`.
+- [ ] Each execution has a meaningful ID unique within the same plugin of the same POM.
+- [ ] Child uses the same ID when modifying a parent execution, and a different ID when intentionally adding an execution.
+- [ ] Inspected `phase`/`goals`/configuration after merging, rather than reading only the child POM.
+- [ ] Distinguished `inherited=false` at plugin level vs. execution level.
+- [ ] Did not confuse root/parent logs with child module logs.
+- [ ] Considered `combine.self="override"` when wanting to replace an entire XML element.
+- [ ] Considered `combine.children="append"` and plugin semantics when wanting to append a list.
+- [ ] Distinguished `build/plugins` from `build/pluginManagement`.
+- [ ] Accounted for active profiles and other parent levels.
+- [ ] Did not add goals already bound by packaging unless intentionally adding extra runs.
+- [ ] Exported `help:effective-pom -Dverbose=true` for the exact module.
+- [ ] Matched execution IDs in logs against the effective POM and checked actual outputs.
+- [ ] Tested on CI Maven/JDK versions and checked for side effects.
+- [ ] When changing a shared parent, evaluated the impact on all inheriting modules.
 
-## 17. Tài liệu Apache Maven chính thức
+## 17. Official Apache Maven Documentation
 
-1. [Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): execution ID, merge theo hierarchy, thứ tự executions.
-2. [POM Reference](https://maven.apache.org/pom.html): plugin/execution inheritance, `combine.children`, `combine.self`, pluginManagement.
-3. [Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): project inheritance, merge plugin executions, aggregation.
-4. [Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase, goal, default packaging bindings, execution order.
-5. [Maven Model 3.9.9](https://maven.apache.org/ref/3.9.9/maven-model/maven.html): execution ID, phase, goals, inherited, configuration.
-6. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xuất model hiệu lực và chú thích nguồn.
-7. [Maven Help Plugin — help:active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): kiểm tra profile active.
-8. [Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): goal `run` và Ant `target/echo`.
-9. [Maven AntRun Plugin 3.1.0 — Target attributes](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/examples/tasksAttributes.html): cấu hình target Ant.
+1. [Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): execution IDs, hierarchy merging, execution ordering.
+2. [POM Reference](https://maven.apache.org/pom.html): plugin/execution inheritance, `combine.children`, `combine.self`, `pluginManagement`.
+3. [Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): project inheritance, merging plugin executions, aggregation.
+4. [Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals, default packaging bindings, execution order.
+5. [Maven Model 3.9.9](https://maven.apache.org/ref/3.9.9/maven-model/maven.html): execution ID, phase, goals, `inherited`, configuration.
+6. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): exporting effective model and source annotations.
+7. [Maven Help Plugin — help:active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): inspecting active profiles.
+8. [Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): `run` goal and Ant `target`/`echo`.
+9. [Maven AntRun Plugin 3.1.0 — Target attributes](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/examples/tasksAttributes.html): configuring Ant targets.

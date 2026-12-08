@@ -1,45 +1,45 @@
-# Độ phức tạp ở cấp phương thức, lớp và toàn luồng xử lý
+# Complexity at the Method, Class, and End-to-End Flow Levels
 
-Một phương thức chỉ có mười dòng vẫn có thể khó sửa nếu nó phụ thuộc vào nhiều trạng thái ẩn. Một lớp có nhiều phương thức chưa chắc phức tạp nếu chúng cùng phục vụ một trách nhiệm rõ ràng. Một luồng đặt hàng gồm toàn những phương thức ngắn vẫn có thể khó kiểm soát khi phải phối hợp tồn kho, thanh toán và thông báo trên nhiều dịch vụ.
+A ten-line method can still be hard to change if it depends on many hidden states. A class with many methods is not necessarily complex if they all serve a single cohesive responsibility. An order-placement flow made entirely of short methods can still be hard to control when it must coordinate inventory, payment, and notifications across multiple services.
 
-Trong chương **Độ phức tạp** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu vì sao chất lượng mã nguồn phụ thuộc vào **nơi sự phức tạp xuất hiện**. Mã đáng tin cậy, dễ hiểu và dễ thay đổi cần được xem xét ở ba mức: **phương thức**, **lớp** và **toàn luồng xử lý**. Cải thiện một mức không tự động làm hai mức còn lại đơn giản hơn.
+In the **Complexity** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is to understand why code quality depends on **where complexity appears**. Reliable, understandable, and modifiable code must be examined at three levels: **method**, **class**, and **end-to-end flow**. Improving one level does not automatically make the other two simpler.
 
-## 1. Ba cấp độ cần quan sát
+## 1. Three Levels to Observe
 
-| Cấp độ | Đơn vị quan sát | Câu hỏi chính | Dấu hiệu đáng kiểm tra |
+| Level | Unit of observation | Key question | Signs worth checking |
 | --- | --- | --- | --- |
-| **Phương thức** (*method*) | Một hàm hoặc thao tác | Có dễ hiểu các nhánh quyết định, dữ liệu vào/ra và tác dụng phụ không? | Điều kiện lồng sâu, nhiều trường hợp đặc biệt, tham số khó phân biệt, biến thay đổi nhiều lần |
-| **Lớp** (*class*) | Một đơn vị có trạng thái, phương thức và phụ thuộc | Lớp có một trách nhiệm mạch lạc và giữ được bất biến của mình không? | Nhiều lý do phải thay đổi, phụ thuộc chằng chịt, phương thức không liên quan, trạng thái dùng chung khó theo dõi |
-| **Toàn luồng xử lý** (*end-to-end flow*) | Chuỗi bước xuyên qua lớp, module hoặc dịch vụ | Một yêu cầu được xử lý qua bao nhiêu trạng thái, hệ thống và đường lỗi? | Nhiều lượt gọi, nhánh lỗi giao thoa, retry, timeout, giao dịch phân tán, khó lần theo kết quả cuối |
+| **Method** | A single function or operation | Are its decision branches, inputs/outputs, and side effects easy to understand? | Deeply nested conditions, many special cases, indistinguishable parameters, repeatedly reassigned variables |
+| **Class** | A unit with state, methods, and dependencies | Does the class have one coherent responsibility and preserve its invariants? | Multiple reasons to change, tangled dependencies, unrelated methods, hard-to-trace shared state |
+| **End-to-end flow** | Sequence of steps across classes, modules, or services | How many states, systems, and error paths does a single request traverse? | Multiple calls, intersecting error branches, retries, timeouts, distributed transactions, hard-to-trace final outcomes |
 
-Ba cấp độ này có liên hệ nhưng không thể thay thế nhau. Khi tách một phương thức dài thành năm phương thức ngắn, **độ phức tạp tại từng phương thức** có thể giảm, còn **số bước cần lần theo** ở cấp lớp hoặc toàn luồng có thể tăng. Khi chia một lớp lớn thành nhiều dịch vụ, trách nhiệm mỗi lớp có thể rõ hơn nhưng số giao tiếp và tình huống lỗi liên dịch vụ cũng có thể tăng.
+These three levels are related yet cannot substitute for one another. Splitting one long method into five short methods may reduce **per-method complexity**, while increasing **the number of steps to trace** at the class or flow level. Splitting one large class into multiple services may clarify each unit's responsibility while increasing cross-service communication and failure scenarios.
 
-Trong bài này, từ **độ phức tạp** chủ yếu chỉ độ khó để **hiểu, kiểm chứng và thay đổi hành vi**. Đừng nhầm nó với **độ phức tạp thuật toán** như `O(n)` hoặc `O(n log n)`: một thuật toán chạy nhanh vẫn có thể chứa nhiều nhánh nghiệp vụ khó bảo trì; một vòng lặp `O(n)` đơn giản có thể rất dễ hiểu.
+In this lesson, **complexity** mainly refers to the difficulty of **understanding, verifying, and changing behavior**. Do not confuse it with **algorithmic complexity** such as `O(n)` or `O(n log n)`: a fast algorithm can still hold many hard-to-maintain business branches, and a simple `O(n)` loop can be very easy to read.
 
-### 1.1. Những dạng phức tạp thường giao nhau
+### 1.1. Forms of Complexity That Often Intersect
 
-- **Phức tạp điều khiển:** có bao nhiêu nhánh, vòng lặp, đường thoát và trường hợp ngoại lệ?
-- **Phức tạp dữ liệu:** các giá trị có nhiều trạng thái hợp lệ, điều kiện tương quan hoặc thay đổi theo thời gian không?
-- **Phức tạp phụ thuộc:** muốn hiểu một đơn vị phải đọc bao nhiêu nơi khác, bao gồm các tác dụng phụ?
-- **Phức tạp phối hợp:** có bao nhiêu bước phải đồng bộ, khôi phục, thử lại hoặc xử lý kết quả không chắc chắn?
+- **Control complexity:** how many branches, loops, exit paths, and exceptional cases exist?
+- **Data complexity:** do values have many valid states, correlated conditions, or changes over time?
+- **Dependency complexity:** how many other places must be read to understand one unit, including side effects?
+- **Coordination complexity:** how many steps must be synchronized, recovered, retried, or reconciled when results are uncertain?
 
-Không có một phép đo duy nhất phản ánh đầy đủ cả bốn dạng. Muốn chọn cách cải thiện đúng, trước hết phải **xác định cấp độ và loại khó khăn cụ thể**.
+No single measurement fully captures all four forms. To choose the right improvement, first **identify the specific level and type of difficulty**.
 
-## 2. Cấp phương thức: hiểu những quyết định được thực hiện
+## 2. Method Level: Understanding the Decisions Made
 
-Ở cấp phương thức, người đọc cần trả lời được: điều kiện nào dẫn tới kết quả nào; thứ tự ưu tiên giữa các quy tắc ra sao; trạng thái nào bị sửa; và điều gì xảy ra khi đầu vào không hợp lệ?
+At the method level, a reader needs to answer: which conditions lead to which outcomes; what is the priority order among rules; what state is mutated; and what happens on invalid input?
 
-Ví dụ giả định về phí giao hàng:
+Hypothetical shipping fee example:
 
-1. Đơn thuộc **vùng xa** chịu phí 45.000 VND, ưu tiên so với mọi trường hợp khác.
-2. Đơn ở vùng thường chọn **giao nhanh** chịu phí 30.000 VND.
-3. Đơn ở vùng thường, **giao tiêu chuẩn**, khách là thành viên và tiền hàng sau giảm giá đạt từ 500.000 VND được miễn phí.
-4. Các đơn giao tiêu chuẩn còn lại chịu phí 15.000 VND.
-5. Tiền hàng và giảm giá không âm; giảm giá không được vượt tiền hàng.
+1. Orders in a **remote area** incur a 45,000 VND fee, taking priority over all other cases.
+2. Regular-area orders choosing **express delivery** incur a 30,000 VND fee.
+3. Regular-area, **standard delivery** orders by members with a post-discount merchandise total of at least 500,000 VND ship free.
+4. All other standard-delivery orders incur a 15,000 VND fee.
+5. Merchandise subtotal and discount are non-negative; discount must not exceed merchandise subtotal.
 
-Đây là **chính sách minh họa đã được giả định rõ** để phục vụ ví dụ, không phải quy tắc bắt buộc của một hệ thống thương mại điện tử cụ thể.
+This is an **explicitly assumed illustrative policy** for the example, not a mandatory rule of any specific e-commerce system.
 
-### 2.1. Phiên bản lồng nhánh khó theo dõi
+### 2.1. Hard-to-Follow Nested Branches Version
 
 ```java
 package com.example.shipping;
@@ -83,13 +83,13 @@ public final class LegacyShippingFee {
 }
 ```
 
-Đoạn mã có thể cho kết quả đúng theo chính sách đã đặt ra, nhưng người đọc phải giữ trong đầu nhiều mức lồng nhau mới thấy được **vùng xa được ưu tiên**, **giao nhanh loại trừ miễn phí**, và **quy tắc miễn phí chỉ áp dụng giao tiêu chuẩn**. Các tham số Boolean liên tiếp còn khiến lời gọi như `feeVnd(600_000, 100_000, true, false, true)` khó đọc: `true` cuối cùng là ý gì?
+This snippet can return the right answer under the stated policy, yet readers must keep multiple nesting levels in mind to see that **remote area takes priority**, **express overrides free shipping**, and **the free-shipping rule applies only to standard delivery**. Consecutive Boolean parameters also make calls like `feeVnd(600_000, 100_000, true, false, true)` hard to read: what does the last `true` mean?
 
-### 2.2. Phiên bản làm rõ đầu vào và thứ tự quyết định
+### 2.2. Version Clarifying Inputs and Decision Order
 
-Các đoạn mã sau dùng **Java 17** (cú pháp `record` đã được hỗ trợ) và cùng package `com.example.shipping`.
+The following code uses **Java 17** (`record` syntax is supported) in the same `com.example.shipping` package.
 
-Tạo bản ghi dữ liệu trong tệp `ShippingRequest.java`:
+Create the data record in `ShippingRequest.java`:
 
 ```java
 package com.example.shipping;
@@ -106,7 +106,7 @@ public record ShippingRequest(
 }
 ```
 
-Và chính sách tính phí trong `ShippingFeePolicy.java`:
+And the fee policy in `ShippingFeePolicy.java`:
 
 ```java
 package com.example.shipping;
@@ -155,13 +155,13 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Trình tự điều kiện giờ đọc từ trên xuống: **vùng xa → giao nhanh → chính sách miễn phí giao tiêu chuẩn**. Kiểu `DeliverySpeed` và `DeliveryArea` làm rõ ý nghĩa tham số; các hằng số làm rõ đơn vị và ngưỡng. Hàm `qualifiesForFreeStandardShipping` chỉ được gọi sau khi hai trường hợp ưu tiên đã được loại trừ, nên tên hàm phản ánh đúng phạm vi sử dụng.
+The condition sequence now reads top-down: **remote area → express → free standard shipping policy**. `DeliverySpeed` and `DeliveryArea` clarify parameter meanings; constants clarify units and thresholds. `qualifiesForFreeStandardShipping` is called only after the two higher-priority cases are excluded, so its name matches its exact scope.
 
-Điều đáng chú ý: phiên bản mới **không loại bỏ sự phức tạp thực sự của quy tắc nghiệp vụ**. Nó chỉ tổ chức lại cách diễn đạt để giảm số ngữ cảnh phải giữ trong đầu khi đọc một phương thức. Tổng số quy tắc, trường hợp biên và lựa chọn nghiệp vụ vẫn cần được kiểm chứng.
+Notably, the new version **does not eliminate the actual complexity of the business rules**. It only reorganizes their expression to reduce how much context must be held in mind when reading a method. The total number of rules, boundary cases, and business choices still must be verified.
 
-### 2.3. Kiểm thử hành vi bảo vệ việc cải thiện
+### 2.3. Behavioral Tests Protecting the Improvement
 
-Các ví dụ JUnit 5 dưới đây giả sử hai lớp mới ở cùng package `com.example.shipping`:
+The JUnit 5 examples below assume the two new classes live in the same `com.example.shipping` package:
 
 ```java
 package com.example.shipping;
@@ -215,28 +215,28 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Bộ kiểm thử kiểm tra một số nhánh quan trọng và thứ tự ưu tiên; **nó chưa bao phủ mọi tổ hợp**. Với chính sách thật, cần thêm các trường hợp vùng xa giao tiêu chuẩn, giá trị đúng dưới/trên ngưỡng, đầu vào `null` và những trạng thái nghiệp vụ khác được hỗ trợ. Các đoạn mã chỉ là ví dụ hướng dẫn, chưa phải kết quả biên dịch hoặc chạy kiểm thử trong dự án.
+This suite checks several key branches and priority rules; **it does not yet cover every combination**. For a real policy, add cases for remote standard delivery, exact values below/above the threshold, `null` inputs, and other supported business states. These snippets are instructional examples, not compiled or executed project test outputs.
 
-### 2.4. Đo độ phức tạp của phương thức thế nào?
+### 2.4. How Is Method Complexity Measured?
 
-Hai nhóm phép đo thường được thảo luận:
+Two groups of metrics are commonly discussed:
 
-- **Cyclomatic complexity (độ phức tạp chu trình):** mô tả số đường đi độc lập tuyến tính qua đồ thị luồng điều khiển. Với đồ thị liên thông đơn giản một thành phần, có thể viết `V(G) = E - N + 2`, trong đó `E` là số cạnh và `N` là số nút. Cách tính thực tế cho toán tử Boolean, `switch`, `catch` hoặc các cấu trúc ngôn ngữ có thể khác nhau giữa công cụ.
-- **Cognitive complexity (độ phức tạp nhận thức):** một nhóm quy tắc chấm điểm nhằm phản ánh mức khó hiểu của luồng điều khiển; thường tăng theo lồng nhánh và những lần ngắt mạch đọc tự nhiên. Đây là **điểm theo một quy tắc công cụ**, không phải phép đo trực tiếp năng lực hiểu của từng người.
+- **Cyclomatic complexity:** describes the number of linearly independent paths through a control-flow graph. For a simple single-component connected graph, it can be written `V(G) = E - N + 2`, where `E` is the edge count and `N` is the node count. Actual counting for Boolean operators, `switch`, `catch`, or language constructs can differ across tools.
+- **Cognitive complexity:** a set of scoring rules aiming to reflect how hard control flow is to understand; typically increases with branch nesting and breaks in natural reading flow. This is a **score under a tool's rules**, not a direct measure of individual human comprehension.
 
-| Tín hiệu | Nó giúp phát hiện | Điều nó không tự chứng minh |
+| Signal | What it helps spot | What it does not prove on its own |
 | --- | --- | --- |
-| Nhiều `if`, `switch` và vòng lặp | Có nhiều quyết định cần kiểm tra | Các quyết định đó đều có thể giản lược |
-| Lồng nhánh sâu | Người đọc phải nhớ nhiều điều kiện bao quanh | Đổi mọi nhánh thành guard clause luôn tốt |
-| Nhiều tham số Boolean | Ý nghĩa lời gọi có thể khó nhận ra | Mỗi Boolean đều cần một lớp kiểu mới |
-| Nhiều đường thoát và ngoại lệ | Khó lần theo hậu điều kiện/tác dụng phụ | Một phương thức bắt buộc phải có một `return` |
-| Chỉ số cyclomatic hoặc cognitive cao | Ứng viên đáng kiểm tra sâu hơn | Phương thức chắc chắn sai hoặc sửa sẽ có lợi |
+| Many `if`, `switch`, and loops | Many decisions need verification | That those decisions can be simplified away |
+| Deep branch nesting | Readers must remember many enclosing conditions | That turning every branch into a guard clause is always better |
+| Many Boolean parameters | Call-site meaning may be hard to spot | That every Boolean needs a new type class |
+| Multiple exits and exceptions | Harder to trace postconditions / side effects | That a method must have only one `return` |
+| High cyclomatic or cognitive score | Candidate worth inspecting more closely | That the method is definitely buggy or worth rewriting |
 
-Không có ngưỡng “mọi phương thức quá X điểm đều phải tách” đúng cho tất cả dự án. Khi đánh giá, hãy xét số quy tắc thực tế, tần suất thay đổi, thử nghiệm có sẵn và mức độ dễ tái hiện lỗi.
+No threshold like “every method above X points must be split” fits every project. When evaluating, weigh the number of real rules, change frequency, available tests, and ease of reproducing bugs.
 
-## 3. Cấp lớp: các trách nhiệm và trạng thái liên kết ra sao?
+## 3. Class Level: How Responsibilities and State Are Coupled
 
-Một lớp có thể gồm toàn phương thức ngắn nhưng vẫn khó bảo trì nếu phải sửa nó vì **nhiều loại thay đổi không liên quan**. Ví dụ, lớp `CheckoutManager` vừa tính khuyến mãi, giữ hàng, thanh toán, lưu đơn, gửi email và giải quyết thanh toán thất bại. Mỗi phương thức có thể ngắn, nhưng lớp phải biết quá nhiều thành phần:
+A class can consist solely of short methods yet still be hard to maintain if it must be edited for **many unrelated kinds of changes**. For example, a `CheckoutManager` class calculates promotions, reserves stock, charges payment, persists the order, emails confirmation, and handles payment failures. Each method may be short, yet the class knows about too many components:
 
 ```text
 CheckoutManager
@@ -250,224 +250,224 @@ CheckoutManager
   - handlePaymentFailure(...)
 ```
 
-Đây chỉ là **phác họa trách nhiệm**, không phải lớp Java hoàn chỉnh. Vấn đề chưa nằm ở số lượng tám phương thức; nó nằm ở những câu hỏi như:
+This is just a **sketch of responsibilities**, not a complete Java class. The problem does not lie in the count of eight methods; it lies in questions such as:
 
-1. Khi bảng phí thay đổi, có cần sửa cùng lớp đang quyết định thứ tự thanh toán không?
-2. Khi cổng thanh toán đổi API, có thể sửa riêng phần tích hợp không?
-3. Khi một phương thức giữ hàng thay đổi trạng thái, những phương thức nào đang ngầm dựa vào trạng thái đó?
-4. Muốn kiểm thử tính phí có phải dựng cơ sở dữ liệu, cổng thanh toán và dịch vụ email không?
-5. Một thay đổi nhỏ có làm nhiều kiểm thử không liên quan thất bại không?
+1. When the fee schedule changes, do we have to edit the same class that decides payment ordering?
+2. When the payment gateway changes its API, can we edit the integration part separately?
+3. When a stock-reservation method changes state, which other methods implicitly rely on that state?
+4. To test fee calculation, do we have to spin up a database, payment gateway, and email service?
+5. Does one small change break many unrelated tests?
 
-### 3.1. Phân chia theo trách nhiệm có ý nghĩa
+### 3.1. Dividing Along Meaningful Responsibilities
 
-Một hướng thiết kế minh họa:
+An illustrative design direction:
 
 ```mermaid
 flowchart LR
-    C["CheckoutCoordinator<br/>điều phối một yêu cầu"] --> P["PricingPolicy<br/>tính quy tắc tiền"]
-    C --> S["ShippingFeePolicy<br/>tính phí giao hàng"]
-    C --> I["InventoryPort<br/>giữ/trả tồn kho"]
-    C --> G["PaymentPort<br/>ủy quyền/đối soát thanh toán"]
-    C --> O["OrderRepository<br/>lưu trạng thái đơn"]
-    C --> E["NotificationPublisher<br/>phát sự kiện"]
+    C["CheckoutCoordinator<br/>orchestrates a request"] --> P["PricingPolicy<br/>computes monetary rules"]
+    C --> S["ShippingFeePolicy<br/>computes shipping fees"]
+    C --> I["InventoryPort<br/>reserves/releases inventory"]
+    C --> G["PaymentPort<br/>authorizes/reconciles payment"]
+    C --> O["OrderRepository<br/>persists order state"]
+    C --> E["NotificationPublisher<br/>emits events"]
 ```
 
-Ở sơ đồ này, `PricingPolicy` và `ShippingFeePolicy` có thể được kiểm thử như các tính toán thuần; thành phần giao tiếp tồn kho và thanh toán có hợp đồng riêng. `CheckoutCoordinator` vẫn có trách nhiệm **điều phối thứ tự và các nhánh lỗi**; không thể xóa trách nhiệm ấy chỉ bằng cách di chuyển từng lời gọi sang lớp khác.
+In this diagram, `PricingPolicy` and `ShippingFeePolicy` can be tested as pure calculations; inventory and payment ports have their own contracts. `CheckoutCoordinator` still owns **orchestrating order and error branches**; you cannot erase that responsibility merely by moving individual calls to other classes.
 
-Điều cần bảo đảm là các ranh giới khớp với **lý do thay đổi** và **bất biến nghiệp vụ**. Nếu tách một quy tắc nhỏ thành năm lớp không mang thêm ý nghĩa, người đọc lại phải mở năm tệp mới hiểu được một hành vi. Việc tăng số lớp hoặc sử dụng interface không mặc nhiên làm hệ thống ít phức tạp hơn.
+Ensure boundaries align with **reasons to change** and **business invariants**. Splitting one small rule into five meaningless classes forces readers to open five files just to understand one behavior. Increasing class count or adding interfaces does not automatically make a system less complex.
 
-### 3.2. Đọc độ phức tạp cấp lớp bằng nhiều góc nhìn
+### 3.2. Reading Class-Level Complexity from Multiple Perspectives
 
-| Góc nhìn | Câu hỏi nên đặt | Dấu hiệu cần xem xét |
+| Perspective | Question to ask | Signs to inspect |
 | --- | --- | --- |
-| **Cohesion – tính gắn kết** | Các phương thức có cùng phục vụ một trách nhiệm rõ ràng không? | Nhiều nhóm phương thức không dùng chung quy tắc hoặc dữ liệu |
-| **Coupling – mức liên kết** | Lớp phải biết bao nhiêu chi tiết của lớp khác? | Gọi sâu vào cấu trúc nội bộ, thay đổi lan rộng |
-| **Trách nhiệm thay đổi** | Có bao nhiêu nguyên nhân độc lập khiến lớp phải sửa? | Khuyến mãi, giao vận và thanh toán đều tác động lên cùng lớp |
-| **Trạng thái nội bộ** | Các trường có quan hệ, bất biến và vòng đời rõ không? | Cập nhật từng phần làm trạng thái không nhất quán |
-| **Bề mặt công khai** | Người gọi cần biết bao nhiêu thao tác và thứ tự gọi? | API buộc gọi `prepare` rồi `reserve` rồi `commit` mà không bảo vệ thứ tự |
-| **Khả năng kiểm thử** | Một hành vi có kiểm tra độc lập được không? | Kiểm thử phép tính thuần lại phải khởi tạo nhiều dịch vụ |
+| **Cohesion** | Do the methods serve one clear responsibility together? | Multiple method groups sharing no rules or data |
+| **Coupling** | How many internals of other classes must this class know? | Deep calls into internal structure, wide ripple edits |
+| **Reasons to change** | How many independent causes force edits to this class? | Promotions, shipping, and payments all touch the same class |
+| **Internal state** | Do fields have clear relationships, invariants, and lifecycle? | Partial updates leaving state inconsistent |
+| **Public surface** | How many operations and call orders must callers know? | API requires calling `prepare` then `reserve` then `commit` without enforcing order |
+| **Testability** | Can one behavior be tested independently? | Testing pure calculation requires initializing multiple services |
 
-Một số công cụ báo cáo **WMC** (trọng số các phương thức của lớp), **CBO** (mức liên kết giữa các lớp), **LCOM** (các biến thể chỉ số thiếu gắn kết), hoặc fan-in/fan-out. **Định nghĩa và cách tính phụ thuộc công cụ**, nên kết quả chỉ hữu ích khi biết phiên bản, phạm vi và quy tắc chấm điểm. Một lớp điều phối có fan-out cao có thể là điều **có chủ đích**; một lớp mô hình có nhiều phương thức nhưng cùng bảo vệ một bất biến có thể hợp lý.
+Some tools report **WMC** (Weighted Methods per Class), **CBO** (Coupling Between Objects), **LCOM** (variants of Lack of Cohesion of Methods), or fan-in/fan-out. **Definitions and calculations depend on the tool**, so results are only meaningful when you know the version, scope, and scoring rules. A coordinator class with high fan-out can be **intentional**; a model class with many methods all protecting one invariant can be sound.
 
-### 3.3. Đừng đẩy bất biến ra khắp nơi
+### 3.3. Do Not Scatter Invariants Everywhere
 
-Giả sử lớp `Stock` phải giữ bất biến `available + reserved = total`. Tách phép trừ `available` vào `AvailableStockUpdater` và phép cộng `reserved` vào `ReservedStockUpdater` mà không có thao tác nguyên tử sẽ làm việc duy trì bất biến khó hơn. Ranh giới thiết kế tốt là ranh giới **bảo vệ được quy tắc**, không chỉ tối thiểu số dòng mỗi lớp.
+Suppose class `Stock` must maintain the invariant `available + reserved = total`. Splitting the subtraction of `available` into `AvailableStockUpdater` and the addition of `reserved` into `ReservedStockUpdater` without an atomic operation makes preserving the invariant harder. A good design boundary is one that **protects rules**, not one that merely minimizes lines per class.
 
-Trong nhiều trường hợp, giữ các thao tác bảo toàn trạng thái trong **một đối tượng có trách nhiệm rõ** lại dễ hiểu và đáng tin cậy hơn chia ra các lớp nhỏ tùy tiện.
+In many cases, keeping state-preserving operations inside **one clearly responsible object** is easier to understand and more reliable than splitting into arbitrary tiny classes.
 
-## 4. Toàn luồng xử lý: đường đi qua các hệ thống
+## 4. End-to-End Flow: The Path Across Systems
 
-Hãy xét quy trình đặt hàng giả định:
+Consider a hypothetical order-placement workflow:
 
-1. Kiểm tra yêu cầu và áp dụng chính sách giá.
-2. Tạo đơn ở trạng thái `PENDING`.
-3. Gửi yêu cầu giữ hàng.
-4. Yêu cầu cổng thanh toán ủy quyền thanh toán.
-5. Chuyển đơn sang `CONFIRMED` và phát sự kiện xác nhận.
-6. Gửi thông báo cho khách bằng bộ xử lý sự kiện riêng.
+1. Validate the request and apply pricing policies.
+2. Create the order in `PENDING` state.
+3. Send an inventory reservation request.
+4. Ask the payment gateway to authorize payment.
+5. Transition the order to `CONFIRMED` and emit a confirmation event.
+6. Send a customer notification via a separate event handler.
 
-Nếu chỉ đọc từng phương thức, tất cả đều có thể ngắn. Tuy nhiên, tính đúng đắn của cả quy trình phụ thuộc vào **thứ tự**, **trạng thái chung** và **cách xử lý khi một bước thất bại**.
+Reading each method individually, every method can look short. Yet the correctness of the entire workflow depends on **ordering**, **shared state**, and **how failures are handled at any step**.
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu đặt hàng"] --> B["Kiểm tra & tính giá"]
-    B --> C["Tạo đơn PENDING"]
-    C --> D["Giữ hàng"]
-    D --> E{"Giữ hàng thành công?"}
-    E -- "Không" --> F["Đánh dấu không đủ hàng"]
-    E -- "Có" --> G["Yêu cầu ủy quyền thanh toán"]
-    G --> H{"Kết quả thanh toán"}
-    H -- "Từ chối" --> I["Trả giữ hàng, ghi trạng thái từ chối"]
-    H -- "Không rõ / timeout" --> J["Chờ đối soát bằng mã yêu cầu"]
-    H -- "Ủy quyền thành công" --> K["Ghi CONFIRMED, phát sự kiện"]
-    K --> L["Gửi thông báo qua xử lý sự kiện"]
+    A["Receive order request"] --> B["Validate & calculate price"]
+    B --> C["Create PENDING order"]
+    C --> D["Reserve inventory"]
+    D --> E{"Reservation succeeded?"}
+    E -- "No" --> F["Mark insufficient stock"]
+    E -- "Yes" --> G["Request payment authorization"]
+    G --> H{"Payment outcome"}
+    H -- "Declined" --> I["Release inventory hold, record declined state"]
+    H -- "Unknown / timeout" --> J["Await reconciliation via request ID"]
+    H -- "Authorized" --> K["Save CONFIRMED, emit event"]
+    K --> L["Send notification via event handler"]
 ```
 
-Sơ đồ thể hiện **luồng nghiệp vụ mong muốn**, chưa phải triển khai bảo đảm giao dịch của nhiều hệ thống. Giữa các bước có thể xảy ra sự cố mạng, dữ liệu ghi một phần hoặc phản hồi bị thất lạc. Muốn kiểm chứng tính đúng đắn, cần xác định trạng thái nào hợp lệ ở **mỗi ranh giới** và ai chịu trách nhiệm khôi phục.
+The diagram shows the **intended business flow**, not an implementation guaranteeing multi-system transactions. Between steps, network outages, partial writes, or lost responses can occur. To verify correctness, define which states are valid at **each boundary** and who is responsible for recovery.
 
-### 4.1. Các đường lỗi làm tăng độ phức tạp
+### 4.1. Failure Paths That Increase Complexity
 
-| Điểm lỗi | Câu hỏi cần giải quyết | Chính sách minh họa |
+| Failure point | Question to resolve | Illustrative policy |
 | --- | --- | --- |
-| Không tạo được đơn `PENDING` | Có tác dụng bên ngoài nào đã xảy ra chưa? | Từ chối yêu cầu trước khi gọi hệ thống ngoài |
-| Không giữ được hàng | Đơn chuyển sang trạng thái nào? | Ghi `REJECTED` hoặc trạng thái tương đương |
-| Cổng thanh toán từ chối | Lượng hàng đã giữ được trả thế nào? | Hoàn trả giữ hàng và lưu kết quả từ chối |
-| Thanh toán timeout | Đã trừ tiền hay chưa? | Dùng khóa idempotency và truy vấn/đối soát trạng thái trước khi quyết định thử lại |
-| Đã ủy quyền nhưng ghi `CONFIRMED` thất bại | Ai phát hiện và khôi phục trạng thái? | Có cơ chế retry/đối soát bền vững; tránh tạo giao dịch thanh toán thứ hai |
-| Email xác nhận thất bại | Có cần hủy đơn đã thanh toán không? | Gửi lại thông báo theo cơ chế xử lý sự kiện; không tự động thu tiền lại |
+| Failed to create `PENDING` order | Have any external effects occurred yet? | Reject the request before calling external systems |
+| Failed to reserve inventory | What state does the order enter? | Record `REJECTED` or equivalent status |
+| Payment gateway declined | How is reserved inventory released? | Release reservation and persist declined outcome |
+| Payment timed out | Was money charged or not? | Use idempotency key and query/reconcile status before deciding to retry |
+| Authorized but failed to save `CONFIRMED` | Who detects and recovers state? | Durable retry/reconciliation mechanism; avoid creating a second charge |
+| Confirmation email failed | Should a paid order be cancelled? | Retry notification via event mechanism; never re-charge automatically |
 
-Các lựa chọn trên cần được cụ thể hóa trong thiết kế thật. Ví dụ, “trả giữ hàng” hoặc “hủy ủy quyền thanh toán” đều là **thao tác mới có thể thất bại**, nên phải được theo dõi và đối soát; không thể giả định một câu lệnh `catch` đã làm mọi thứ trở lại trạng thái ban đầu.
+These choices must be concrete in a real design. For example, “release inventory hold” or “void payment authorization” are **new operations that can themselves fail**, so they must be tracked and reconciled; you cannot assume a `catch` block restores everything to its starting state.
 
-Giao dịch cơ sở dữ liệu cục bộ **không tự bảo đảm tính nguyên tử** của cả chuỗi gọi dịch vụ kho, cổng thanh toán và hệ thống thông báo. Những chiến lược như **idempotency**, **outbox**, **saga** hoặc hàng đợi có thể hỗ trợ các yêu cầu cụ thể, nhưng mỗi cơ chế cũng thêm thành phần, trạng thái và quy tắc vận hành. Chỉ đưa vào khi rủi ro và hợp đồng luồng xử lý thật sự cần.
+Local database transactions **do not automatically guarantee atomicity** across calls to an inventory service, payment gateway, and notification system. Strategies such as **idempotency**, **outbox**, **saga**, or queues can support specific needs, though each adds components, states, and operational rules. Introduce them only when flow risks and contracts genuinely demand them.
 
-### 4.2. Số tổ hợp tăng nhanh theo các quyết định độc lập
+### 4.2. Combinations Grow Rapidly with Independent Decisions
 
-Một luồng có:
+A flow has:
 
-- 2 hình thức giao hàng;
-- 3 trạng thái thanh toán có ý nghĩa (`SUCCESS`, `DECLINED`, `UNKNOWN`);
-- 2 khả năng giữ hàng (thành công hoặc không);
-- 2 loại khách hàng (thành viên hoặc thường).
+- 2 delivery modes;
+- 3 meaningful payment states (`SUCCESS`, `DECLINED`, `UNKNOWN`);
+- 2 inventory-reservation outcomes (succeeded or not);
+- 2 customer types (member or regular).
 
-Nếu xem chúng là các chiều lựa chọn độc lập để lập **không gian kiểm thử thô**, có thể có tới `2 × 3 × 2 × 2 = 24` tổ hợp. Không phải tất cả tổ hợp đều có thể đến được trong luồng thật: chẳng hạn khi giữ hàng thất bại, hệ thống có thể không gọi thanh toán. Đây là **ước lượng để nhận diện rủi ro bùng nổ trường hợp**, không phải số đường đi thực tế chính xác.
+Treating them as independent dimensions for a **rough test space**, there can be up to `2 × 3 × 2 × 2 = 24` combinations. Not all combinations are reachable in the real flow: for example, when stock reservation fails, the system may never call payment. This is an **estimate to spot case-explosion risk**, not an exact count of real paths.
 
-Để lập kiểm thử, cần thêm **ràng buộc giữa các bước**, ưu tiên trường hợp biên, bất biến và đường lỗi có tác động lớn. Có thể dùng bảng quyết định, kiểm thử theo trạng thái hoặc kỹ thuật kết hợp cặp (*pairwise*) trong những tình huống thích hợp; nhưng pairwise không thay thế kiểm thử chuỗi trạng thái hoặc tương tác nguy hiểm đã biết.
+To plan tests, apply **inter-step constraints**, prioritizing boundary cases, invariants, and high-impact error paths. Decision tables, state-based testing, or *pairwise* techniques can fit appropriate cases; yet pairwise testing does not replace state-sequence tests or known hazardous interactions.
 
-### 4.3. Các thước đo ở cấp toàn luồng
+### 4.3. End-to-End Flow Measurements
 
-| Cần quan sát | Dữ liệu có thể thu thập | Giới hạn cần nhớ |
+| Aspect to observe | Data to collect | Limits to remember |
 | --- | --- | --- |
-| Số bước và hệ thống tham gia | Sơ đồ sequence/flow và dependency graph | Nhiều bước không đồng nghĩa thiết kế sai nếu trách nhiệm rõ |
-| Số trạng thái và chuyển trạng thái | State machine, sự kiện, các trường hợp lỗi | Đếm trạng thái chưa phản ánh độ khó của quy tắc chuyển |
-| Đường lỗi và khôi phục | Ma trận timeout, retry, compensation, đối soát | Bỏ đường lỗi khỏi sơ đồ làm số liệu thấp giả |
-| Độ phụ thuộc theo thời gian | Những bước phải chờ, dữ liệu cần nhất quán, thứ tự bắt buộc | Bất đồng bộ làm mất bước chờ nhưng thêm yêu cầu theo dõi trạng thái |
-| Quan sát và chẩn đoán | Correlation ID, mã yêu cầu, log/tracing theo từng bước | Ít log không làm luồng đơn giản hơn; chỉ làm khó hiểu sự cố hơn |
-| Thay đổi nghiệp vụ lan xa | Số module và hợp đồng cần cập nhật khi đổi một quy tắc | Phải phân biệt thay đổi bắt buộc và thay đổi do coupling không cần thiết |
+| Number of steps and participating systems | Sequence/flow diagrams and dependency graphs | Many steps do not mean bad design if responsibilities are clear |
+| Number of states and transitions | State machine, events, failure cases | Counting states does not reflect transition-rule difficulty |
+| Error and recovery paths | Timeout, retry, compensation, reconciliation matrix | Omitting error paths from diagrams makes metrics artificially low |
+| Temporal dependencies | Steps that block, data needing consistency, required ordering | Asynchrony removes blocking waits but adds state-tracking demands |
+| Observability and diagnosis | Correlation IDs, request IDs, step-by-step logs/traces | Fewer logs do not simplify the flow; they only make incidents harder to diagnose |
+| Ripple effect of business changes | Number of modules and contracts updated per rule change | Distinguish mandatory updates from unnecessary coupling edits |
 
-Một công cụ báo cáo độ phức tạp của từng phương thức **không nhìn thấy đầy đủ** các lần gọi mạng, chính sách thử lại, thời gian chờ và thứ tự sự kiện. Vì vậy một hệ thống có điểm cyclomatic thấp vẫn có thể có độ phức tạp toàn luồng cao.
+A tool reporting per-method complexity **does not fully see** network calls, retry policies, timeouts, or event ordering. Consequently, a system with low cyclomatic scores can still have high end-to-end flow complexity.
 
-## 5. Ví dụ: thay đổi nhỏ ở đâu thì phù hợp?
+## 5. Example: Where Does a Small Fix Belong?
 
-Giả sử nhóm phát hiện lỗi: **khách thành viên không được miễn phí giao hàng khi tiền hàng sau giảm giá đúng 500.000 VND**.
+Suppose the team finds a bug: **members do not receive free shipping when post-discount merchandise subtotal equals exactly 500,000 VND**.
 
-| Cấp độ | Cần kiểm tra | Hành động có thể phù hợp |
+| Level | What to check | Possibly appropriate action |
 | --- | --- | --- |
-| **Phương thức** | Có dùng `> 500_000` thay vì `>= 500_000`? Quy tắc áp dụng ở nhánh nào? | Sửa điều kiện đúng phạm vi và thêm kiểm thử biên |
-| **Lớp** | Có nhiều phương thức/lớp cùng tự tính điều kiện miễn phí không? | Xác định điểm quản lý chính sách, tránh sao chép các quy tắc khác nhau |
-| **Toàn luồng** | Giá trị sau giảm giá được tính ở đâu? Lúc tạo đơn và lúc báo giá có dùng cùng giá trị không? | Kiểm tra đường dữ liệu qua API, dịch vụ giá, đơn hàng và các trạng thái được lưu |
+| **Method** | Did code use `> 500_000` instead of `>= 500_000`? Which branch applies the rule? | Fix the condition in scope and add boundary tests |
+| **Class** | Do multiple methods/classes calculate free-shipping eligibility on their own? | Establish a single policy owner; avoid diverging copies |
+| **Flow** | Where is post-discount subtotal computed? Do quoting and order creation use the same value? | Trace data flow across APIs, pricing service, orders, and persisted states |
 
-Nếu lỗi chỉ đến từ dấu so sánh trong một hàm thuần, có thể sửa ở cấp phương thức. Nếu dịch vụ báo giá và dịch vụ chốt đơn sử dụng **hai bản sao chính sách khác nhau**, sửa một hàm chưa đủ. Nếu tiền hàng đến muộn hoặc bị cập nhật giữa bước báo giá và đặt đơn, vấn đề còn liên quan tới hợp đồng toàn luồng.
+If the bug comes solely from a comparison operator in a pure function, fix it at the method level. If the quoting service and checkout service use **two different copies of the policy**, fixing one function is insufficient. If merchandise totals arrive stale or change between quoting and order placement, the issue involves end-to-end flow contracts.
 
-**Nguyên tắc:** xác định nguyên nhân ở cấp nào thì sửa ở cấp đó, rồi kiểm chứng các cấp liên quan. Tránh thiết kế lại cả hệ thống chỉ vì một điều kiện nhỏ, nhưng cũng tránh tuyên bố hoàn tất khi mới sửa phần nhìn thấy đầu tiên.
+**Principle:** fix the root cause at the level where it arises, then verify related levels. Avoid redesigning the entire system for a minor conditional bug, and avoid declaring victory after fixing only the first place you spot.
 
-## 6. Một cải thiện ở cấp này có thể làm cấp khác phức tạp hơn
+## 6. An Improvement at One Level Can Complicate Another
 
-| Kỹ thuật | Lợi ích có thể đạt | Chi phí cần kiểm tra |
+| Technique | Potential benefit | Cost to check |
 | --- | --- | --- |
-| Trả về sớm (*guard clauses*) | Giảm lồng nhánh trong phương thức | Nhiều điểm thoát cần giữ cùng hợp đồng hậu điều kiện |
-| Tách phương thức | Đặt tên cho bước logic, dễ kiểm thử cục bộ | Người đọc phải chuyển giữa nhiều hàm; dữ liệu bị chuyền vòng |
-| Tách lớp theo trách nhiệm | Hạn chế lý do thay đổi, cô lập phụ thuộc | Tăng số đối tượng và hợp đồng phối hợp |
-| Dùng chiến lược/đa hình | Tách chính sách khác nhau theo loại nghiệp vụ | Khó nhìn toàn bộ lựa chọn nếu số chiến lược quá lớn |
-| Chuyển lời gọi đồng bộ thành sự kiện | Giảm chờ và kết nối trực tiếp ở một số điểm | Thêm độ trễ, thứ tự sự kiện, retry và đối soát |
-| Chia một module thành microservice | Có thể độc lập triển khai và mở rộng khi cần | Thêm giao tiếp mạng, tính nhất quán phân tán và vận hành |
-| Tập trung chính sách trong một thành phần | Giảm trùng lặp quy tắc | Có thể tạo điểm phụ thuộc chung hoặc nghẽn nếu thiết kế không phù hợp |
+| Early returns (*guard clauses*) | Reduces branch nesting in a method | Multiple exit points must uphold postconditions |
+| Extract method | Names logical steps, eases local testing | Readers must jump across functions; data passed through chains |
+| Split classes by responsibility | Limits reasons to change, isolates dependencies | Increases object count and coordination contracts |
+| Strategy / polymorphism | Separates policies by business variant | Hard to see all choices if strategy count explodes |
+| Switch sync calls to events | Reduces waiting and direct coupling at some points | Adds latency, event ordering, retries, and reconciliation |
+| Split module into microservices | Enables independent deployment and scaling when needed | Adds network hops, distributed consistency, and ops overhead |
+| Centralize policy in one component | Reduces rule duplication | Can create a shared dependency bottleneck if poorly designed |
 
-Đặc biệt cần tránh hai cực đoan: **một phương thức khổng lồ để “không phải nhảy tệp”** và **hàng chục lớp/phương thức siêu nhỏ chỉ để đạt chỉ số công cụ**. Kích thước hợp lý là kích thước giúp người đọc hiểu **một trách nhiệm có ý nghĩa**, kiểm tra được ranh giới và thay đổi ít lan rộng.
+In particular, avoid both extremes: **one giant method to “avoid file jumping”** and **dozens of micro-methods/classes just to satisfy tool metrics**. The right size lets readers understand **one meaningful responsibility**, test boundaries cleanly, and limit change propagation.
 
-## 7. Quy trình đánh giá độ phức tạp có bằng chứng
+## 7. Evidence-Based Complexity Assessment Workflow
 
-Một cách làm thực tế gồm sáu bước:
+A practical six-step approach:
 
-1. **Chọn tình huống cụ thể.** Ví dụ: thêm ưu đãi giao hàng thường mất nhiều thời gian review và hay gây lỗi hồi quy.
-2. **Vẽ đường thực thi.** Ở phương thức, liệt kê điều kiện; ở lớp, liệt kê trách nhiệm và phụ thuộc; ở toàn luồng, ghi các bước, trạng thái và đường lỗi.
-3. **Ghi mốc ban đầu.** Lưu ví dụ đầu vào/đầu ra, kiểm thử hiện có, sơ đồ phụ thuộc và chỉ số phù hợp. Ghi rõ phạm vi và công cụ đo.
-4. **Nêu giả thuyết.** Chẳng hạn “chuyển chính sách tính phí vào một thành phần thuần sẽ giúp thay đổi ngưỡng mà không cần sửa bộ điều phối thanh toán”.
-5. **Thay đổi nhỏ và kiểm chứng.** Chạy lại kiểm thử nghiệp vụ, kiểm thử tích hợp cho đường dữ liệu và kiểm tra các đường lỗi có thể bị ảnh hưởng.
-6. **Đánh giá lại trên cả ba cấp.** Mã có dễ đọc hơn không? Trách nhiệm và phụ thuộc có rõ hơn không? Toàn luồng có thêm trạng thái hoặc lần gọi làm rủi ro tăng không?
+1. **Pick a concrete scenario.** Example: adding a shipping promotion often takes long reviews and causes regressions.
+2. **Map execution paths.** In methods, list conditions; in classes, list responsibilities and dependencies; in flows, list steps, states, and error paths.
+3. **Record a baseline.** Capture input/output examples, existing tests, dependency diagrams, and relevant metrics. Note exact scope and measuring tools.
+4. **State a hypothesis.** For example: “moving the fee policy into a pure component will let us change thresholds without editing the payment coordinator.”
+5. **Make a small change and verify.** Re-run business tests, integration tests for data flow, and checks on potentially affected failure paths.
+6. **Re-evaluate across all three levels.** Is code easier to read? Are responsibilities and dependencies clearer? Did the flow gain risky new states or calls?
 
-### 7.1. Ví dụ bản ghi đánh giá
+### 7.1. Example Assessment Record
 
 ```text
-Vấn đề quan sát:
-- Quy tắc miễn phí giao hàng được tính khác nhau ở báo giá và chốt đơn.
+Observed issue:
+- Free-shipping rule is calculated differently at quote time vs. checkout.
 
-Phạm vi:
-- Method: các nhánh quyết định phí.
-- Class: nơi sở hữu chính sách và dữ liệu sau giảm giá.
-- Flow: dữ liệu từ báo giá qua tạo đơn.
+Scope:
+- Method: fee decision branches.
+- Class: ownership of policy and post-discount amount data.
+- Flow: data from quoting through order creation.
 
 Baseline:
-- Trường hợp đúng ngưỡng 500.000 VND.
-- Kết quả của hai đường đi với cùng đầu vào.
-- Những nơi đang chứa bản sao chính sách.
+- Exact 500,000 VND threshold case.
+- Results from both paths on identical inputs.
+- Locations holding duplicated policy copies.
 
-Giả thuyết:
-- Một chính sách dùng chung, có hợp đồng rõ, giảm lệch nghĩa.
+Hypothesis:
+- One shared policy with a clear contract reduces semantic drift.
 
-Bằng chứng sau thay đổi cần có:
-- Hai đường đi cho cùng quyết định với cùng dữ liệu hợp lệ.
-- Các kiểm thử biên và tích hợp liên quan đều đạt.
-- Đường lỗi không phát sinh thay đổi ngoài phạm vi.
+Required post-change evidence:
+- Both paths produce identical decisions for identical valid data.
+- Related boundary and integration tests pass.
+- Error paths introduce no out-of-scope behavior changes.
 ```
 
-Đây là mẫu để ghi nhận **bằng chứng cần thu thập**, không phải báo cáo đã đo hoặc đã cải thiện một hệ thống thực tế. Không nên kết luận “đã giảm 30% độ phức tạp” chỉ từ số dòng giảm, hoặc so điểm công cụ trên hai cấu hình phân tích khác nhau.
+This is a template for recording **evidence to collect**, not a report claiming an actual system was measured or improved. Never claim “reduced complexity by 30%” from line-count drops alone, or compare tool scores across differing analysis configurations.
 
-## 8. Những ngộ nhận thường gặp
+## 8. Common Misconceptions
 
-| Ngộ nhận | Vì sao chưa đúng | Cách xem xét tốt hơn |
+| Misconception | Why it is inaccurate | Better way to evaluate |
 | --- | --- | --- |
-| “Phương thức ngắn luôn đơn giản.” | Logic có thể ẩn trong nhiều helper, callback hoặc trạng thái ngoài | Lần theo hợp đồng và đường dữ liệu |
-| “Nhiều phương thức nghĩa là lớp phức tạp.” | Các phương thức có thể cùng bảo vệ một trách nhiệm mạch lạc | Đánh giá cohesion, coupling và lý do thay đổi |
-| “Tách microservice là giảm độ phức tạp.” | Ranh giới mạng thêm lỗi và trạng thái phân tán | Đo cả độ phức tạp vận hành và toàn luồng |
-| “Cyclomatic complexity thấp nghĩa là luồng an toàn.” | Chỉ số cục bộ không phản ánh timeout, retry, nhất quán liên hệ thống | Vẽ state machine và kiểm thử đường lỗi |
-| “Giảm số dòng đồng nghĩa cải thiện chất lượng.” | Mã nén có thể che giấu quy tắc | So khả năng hiểu và kiểm chứng hành vi |
-| “Tăng độ bao phủ kiểm thử đủ giải quyết mọi rủi ro.” | Kiểm thử sai kỳ vọng hoặc bỏ sót trạng thái vẫn có thể xanh | Bám yêu cầu, điều kiện biên và bất biến |
-| “Mỗi nhánh đều độc lập, chỉ cần test từng nhánh.” | Nhiều điều kiện tương tác tạo tình huống mới | Kết hợp decision table, test trạng thái và luồng tích hợp |
+| “Short methods are always simple.” | Logic may hide across helpers, callbacks, or external state | Trace contracts and data flow |
+| “Many methods mean a complex class.” | Methods may jointly uphold one coherent responsibility | Evaluate cohesion, coupling, and reasons to change |
+| “Splitting into microservices reduces complexity.” | Network boundaries add failures and distributed state | Measure operational and end-to-end flow complexity too |
+| “Low cyclomatic complexity means a safe flow.” | Local metrics miss timeouts, retries, cross-system consistency | Draw state machines and test failure paths |
+| “Fewer lines equals better quality.” | Compressed code can obscure rules | Compare comprehension and behavioral verification |
+| “Higher test coverage solves all risks.” | Tests with weak assertions or missed states can still pass | Ground in requirements, boundaries, and invariants |
+| “Every branch is independent, just test each branch.” | Interacting conditions create new scenarios | Combine decision tables, state tests, and integration flows |
 
-## 9. Bài tập vận dụng
+## 9. Applied Exercise
 
-**Tình huống:** một hệ thống hoàn tiền hỗ trợ ba phương thức thanh toán, hai loại ưu đãi và hai trạng thái giao hàng. Mã hiện tại có:
+**Scenario:** a refund system supports three payment methods, two promotion types, and two delivery states. Existing code has:
 
-- `RefundService.refund()` dài 160 dòng, nhiều `if` lồng nhau.
-- `OrderManager` vừa tính số tiền hoàn, cập nhật đơn và gửi email.
-- Yêu cầu hoàn tiền gọi cổng thanh toán rồi cập nhật trạng thái đơn; khi cổng thanh toán timeout, người vận hành không biết có thể thử lại hay không.
+- `RefundService.refund()` at 160 lines with many nested `if` statements.
+- `OrderManager` calculating refund amounts, updating orders, and sending emails.
+- Refund requests calling the payment gateway then updating order status; when the gateway times out, operators do not know whether retrying is safe.
 
-Hãy tự thực hiện:
+Work through these steps:
 
-1. **Ở cấp phương thức:** liệt kê các quyết định, điều kiện biên (hoàn toàn phần, hoàn một phần, giá trị 0) và đề xuất cách biểu diễn bảng quy tắc cho rõ. Tại sao chỉ tách thành ba helper chưa chắc đủ?
-2. **Ở cấp lớp:** phân định trách nhiệm giữa chính sách tính hoàn tiền, điều phối hoàn tiền, lưu trạng thái và cổng thanh toán. Bất biến nào nên được giữ trong cùng một thành phần?
-3. **Ở cấp toàn luồng:** vẽ các trạng thái tối thiểu như `PENDING`, `SUCCEEDED`, `DECLINED`, `UNKNOWN` và quy tắc xử lý timeout. Khi thử lại, dùng thông tin nào để tránh hoàn tiền hai lần?
-4. **Về đo lường:** đề xuất một dấu hiệu/metric thích hợp cho từng cấp và giải thích vì sao metric đó chưa thể tự chứng minh chất lượng.
-5. **Về kiểm chứng:** viết ít nhất sáu trường hợp cần thử, gồm một đường thành công, một trường hợp biên, một đường thất bại và một đường kết quả thanh toán không rõ.
+1. **At the method level:** list decisions, edge conditions (full refund, partial refund, zero amount), and propose a clear rule-table representation. Why is splitting into three helpers not necessarily enough?
+2. **At the class level:** divide responsibilities among refund-calculation policy, refund orchestration, state persistence, and payment gateway. Which invariants should stay inside one component?
+3. **At the flow level:** sketch minimal states such as `PENDING`, `SUCCEEDED`, `DECLINED`, `UNKNOWN` and timeout handling rules. When retrying, what information prevents double refunds?
+4. **On measurement:** propose one suitable signal/metric for each level and explain why that metric cannot prove quality on its own.
+5. **On verification:** write at least six test cases, including a success path, a boundary case, a failure path, and an unknown payment outcome path.
 
-**Gợi ý tự đối chiếu:** Ở phương thức, cần bảng quyết định và kiểm thử theo quy tắc; ở lớp, tính tiền hoàn nên có hợp đồng rõ và không cần mạng để kiểm thử; ở toàn luồng, một timeout không cho biết lệnh hoàn tiền đã thất bại hay thành công. Việc **đối soát bằng mã giao dịch/khóa idempotency** và chuyển trạng thái có kiểm soát quan trọng hơn việc chỉ giảm số dòng của `refund()`. Kết quả triển khai phải được kiểm tra ở mọi ranh giới đã ảnh hưởng.
+**Self-check hint:** At the method level, you need a decision table and rule-based tests; at the class level, refund calculation should have a clear contract testable without network I/O; at the flow level, a timeout does not tell whether the refund succeeded or failed. **Reconciling via transaction ID / idempotency key** and controlled state transitions matter far more than merely reducing `refund()`'s line count. Implementation results must be verified at every affected boundary.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Phương thức:** xem các nhánh quyết định, dữ liệu và tác dụng phụ; cấu trúc rõ giúp giảm gánh nặng nhận thức.
-- **Lớp:** xem trách nhiệm, bất biến, trạng thái và mức liên kết; chia lớp theo ranh giới có ý nghĩa.
-- **Toàn luồng:** xem thứ tự, trạng thái, dịch vụ phụ thuộc và đường lỗi; chú ý kết quả không chắc chắn và khả năng phục hồi.
-- **Chỉ số là tín hiệu:** cyclomatic, cognitive, WMC, CBO hoặc số bước đều cần ngữ cảnh, không phải phán quyết tự động.
-- **Refactor có bằng chứng:** bảo vệ hành vi hiện tại, sửa đúng cấp độ phát sinh khó khăn, rồi đánh giá tác động lên cả ba cấp.
+- **Method:** inspect decision branches, data, and side effects; clear structure lowers cognitive load.
+- **Class:** inspect responsibilities, invariants, state, and coupling; divide classes along meaningful boundaries.
+- **Flow:** inspect ordering, states, dependent services, and error paths; pay attention to uncertain outcomes and recoverability.
+- **Metrics are signals:** cyclomatic, cognitive, WMC, CBO, or step counts all require context rather than serving as automatic verdicts.
+- **Evidence-based refactoring:** protect existing behavior, fix at the level where difficulty originates, and evaluate impact across all three levels.
 
-Một hệ thống dễ bảo trì không nhất thiết có ít phương thức, ít lớp hay ít dịch vụ nhất. Điều quyết định là người phát triển có thể **chỉ ra nơi quy tắc được quyết định, nơi trạng thái được bảo vệ và cách cả luồng đạt kết quả đúng** mà không phải dựa vào những giả định ẩn.
+A maintainable system does not necessarily have the fewest methods, classes, or services. What decides maintainability is whether developers can **point to where rules are decided, where state is protected, and how the whole flow reaches the right outcome** without relying on hidden assumptions.

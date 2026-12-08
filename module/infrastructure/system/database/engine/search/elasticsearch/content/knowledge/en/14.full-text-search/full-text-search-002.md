@@ -1,24 +1,24 @@
-# Match Phrase, slop và thứ tự từ trong câu
+# Match Phrase, slop, and Word Order in Sentences
 
-Khi người dùng tìm một cụm từ như “tìm kiếm toàn văn”, họ thường muốn các từ xuất hiện **theo đúng thứ tự và gần nhau**. Một truy vấn tìm từng từ riêng lẻ có thể trả về document chứa đủ token nhưng đảo thứ tự hoặc nằm cách xa nhau. Elasticsearch cung cấp **`match_phrase`** để tìm theo vị trí token; tham số **`slop`** cho phép nới lỏng yêu cầu về khoảng cách và một phần thay đổi thứ tự.
+When users search for a phrase such as "tìm kiếm toàn văn", they typically want the words to appear **in the exact order and close together**. A query searching for individual words may return documents containing all the tokens, but in reversed order or far apart. Elasticsearch provides **`match_phrase`** to search by token position; the **`slop`** parameter relaxes the distance requirement and partially allows order changes.
 
-Bài học thuộc chương **Tìm kiếm toàn văn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối với mapping, analyzer, Query DSL, relevance scoring, tối ưu truy vấn, quản trị index và tích hợp Java/Spring Data Elasticsearch. Trọng tâm là hiểu cách phrase query hoạt động trên positional inverted index và biết chọn mức linh hoạt phù hợp với ý định tìm kiếm.
+This lesson belongs to the **Full-Text Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content connects mappings, analyzers, Query DSL, relevance scoring, query optimization, index administration, and Java/Spring Data Elasticsearch integration. The focus is on understanding how phrase queries work on a positional inverted index and choosing the right flexibility level for the search intent.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tìm từng term, `match` với `operator: and`, `match_phrase` và `match_phrase_prefix`.
-2. Giải thích vị trí token (position), khoảng cách giữa token và vì sao thứ tự từ ảnh hưởng kết quả.
-3. Dùng `slop` để cho phép từ chen giữa hoặc một số trường hợp đảo vị trí; hiểu đây là positional edit distance chứ không phải số từ được phép thêm trong mọi trường hợp.
-4. Phân tích tác động của analyzer, stopword, synonym, mảng giá trị và `position_increment_gap`.
-5. Nhận biết field phải có positional index options để phrase query hoạt động.
-6. Thực hành truy vấn tiếng Việt, đánh giá precision/recall và điều chỉnh scoring.
-7. Tích hợp phrase query vào ứng dụng Java/Spring Boot, đồng thời kiểm soát latency và dữ liệu đầu vào.
+1. Distinguish individual-term search, `match` with `operator: and`, `match_phrase`, and `match_phrase_prefix`.
+2. Explain token positions, distances between tokens, and why word order affects results.
+3. Use `slop` to allow intervening words or certain transpositions; understand it as positional edit distance rather than simply the number of extra words allowed in all cases.
+4. Analyze the impact of analyzers, stopwords, synonyms, value arrays, and `position_increment_gap`.
+5. Recognize that a field must have positional index options for phrase queries to work.
+6. Practice Vietnamese queries, evaluate precision/recall, and tune scoring.
+7. Integrate phrase queries into Java/Spring Boot applications while controlling latency and input data.
 
-> **Phạm vi:** Các ví dụ sử dụng Elasticsearch 8.19/9.x và analyzer mặc định. Token cụ thể phụ thuộc analyzer, plugin, mapping và phiên bản. Luôn dùng `_analyze` để xác minh token/position trên cluster thực tế trước khi kết luận kết quả.
+> **Scope:** Examples use Elasticsearch 8.19/9.x and default analyzers. Exact tokens depend on analyzers, plugins, mappings, and version. Always use `_analyze` to verify tokens/positions on your actual cluster before drawing conclusions about results.
 
-## 1. Vì sao cần tìm theo cụm từ?
+## 1. Why Do We Need Phrase Search?
 
-Giả sử index có các tiêu đề:
+Suppose an index has the following titles:
 
 ```text
 1. Elasticsearch hỗ trợ tìm kiếm cụm từ
@@ -27,58 +27,58 @@ Giả sử index có các tiêu đề:
 4. Tìm kiếm cụm từ chính xác
 ```
 
-Người dùng tìm `"tìm kiếm cụm từ"`. Có ba mức yêu cầu khác nhau:
+A user searches for `"tìm kiếm cụm từ"`. There are three different requirement levels:
 
-- **Khớp một trong các từ:** document có ít nhất một token trong query.
-- **Khớp đủ các từ:** document có tất cả token, nhưng chúng có thể nằm ở vị trí bất kỳ.
-- **Khớp cụm từ:** token xuất hiện theo đúng thứ tự, tại các vị trí tương ứng và với khoảng cách cho phép.
+- **Match any word:** the document contains at least one token from the query.
+- **Match all words:** the document contains all tokens, though they can be at any position.
+- **Match phrase:** tokens appear in the exact order, at corresponding positions, and within allowed distance.
 
-Ví dụ document “Cụm từ tìm kiếm trong Elasticsearch” có đủ ba token `cụm`, `từ`, `tìm`, `kiếm`, nhưng thứ tự khác cụm truy vấn. Nếu chỉ yêu cầu tất cả từ, document này vẫn có thể xuất hiện. Với `match_phrase` và `slop: 0`, thứ tự và vị trí được kiểm tra.
+For instance, the document "Cụm từ tìm kiếm trong Elasticsearch" contains all tokens `cụm`, `từ`, `tìm`, `kiếm`, yet their order differs from the query phrase. If only requiring all words, this document can still appear. With `match_phrase` and `slop: 0`, order and positions are verified.
 
-### 1.1. So sánh các truy vấn
+### 1.1. Comparing Queries
 
-| Query | Điều kiện chính | Có bắt buộc đúng thứ tự? | Có cho từ chen giữa? |
+| Query | Main Condition | Enforces Exact Order? | Allows Intervening Words? |
 |---|---|---:|---:|
-| `match` mặc định | Khớp ít nhất một token (OR) | Không | Không xét cụm |
-| `match` với `operator: and` | Khớp tất cả token | Không | Không xét cụm |
-| `match_phrase`, `slop: 0` | Khớp phrase theo vị trí chính xác | Có | Không |
-| `match_phrase`, `slop > 0` | Khớp phrase trong giới hạn positional distance | Không tuyệt đối; có thể cho phép chuyển vị | Có |
-| `match_phrase_prefix` | Phrase, trong đó token cuối là prefix | Có theo vị trí | Có thể kết hợp slop |
-| `intervals` | Mô tả quy tắc khoảng cách/thứ tự linh hoạt và có cấu trúc | Theo rule | Theo rule |
+| Default `match` | Matches at least one token (OR) | No | Does not check phrase |
+| `match` with `operator: and` | Matches all tokens | No | Does not check phrase |
+| `match_phrase`, `slop: 0` | Matches phrase at exact consecutive positions | Yes | No |
+| `match_phrase`, `slop > 0` | Matches phrase within positional distance limit | Not strictly; may allow transpositions | Yes |
+| `match_phrase_prefix` | Phrase where the last token is a prefix | Yes by position | Can combine with slop |
+| `intervals` | Describes flexible, structured distance/order rules | Per rule | Per rule |
 
-`match_phrase` không phải phép so sánh chuỗi nguyên văn trên `_source`. Nó phân tích query thành token, sau đó tìm chuỗi token theo vị trí trong inverted index. Vì thế, kết quả chịu ảnh hưởng của analyzer và mapping.
+`match_phrase` is not a literal substring comparison on `_source`. It analyzes the query into tokens, then searches for the token sequence by position in the inverted index. Therefore, results are affected by analyzers and mappings.
 
-### 1.2. Ví dụ tiếng Việt: đủ từ chưa chắc đúng cụm
+### 1.2. Vietnamese Example: Having All Words Does Not Mean Matching the Phrase
 
-| Document | Các token chính (minh họa) | Query `học sinh` |
+| Document | Main Tokens (Illustrative) | Query `học sinh` |
 |---|---|---|
-| “Lớp học sinh học lập trình” | `lớp, học, sinh, học, lập, trình` | Phrase có thể khớp cụm `học sinh` |
-| “Sinh học là môn khoa học” | `sinh, học, là, môn, khoa, học` | Có cả `học` và `sinh` nhưng đảo thứ tự ở đầu câu |
-| “Học trực tuyến cho sinh viên” | `học, trực, tuyến, cho, sinh, viên` | Có hai token nhưng không tạo cụm `học sinh` |
+| "Lớp học sinh học lập trình" | `lớp, học, sinh, học, lập, trình` | Phrase can match `học sinh` |
+| "Sinh học là môn khoa học" | `sinh, học, là, môn, khoa, học` | Has both `học` and `sinh` but reversed at the beginning |
+| "Học trực tuyến cho sinh viên" | `học, trực, tuyến, cho, sinh, viên` | Has both tokens but does not form the phrase `học sinh` |
 
-`match` với `operator: and` có thể trả các tài liệu chứa cả `học` và `sinh`, bất kể khoảng cách hoặc thứ tự. `match_phrase` mặc định chỉ tìm chuỗi vị trí `học` rồi `sinh`. Khi tăng `slop`, document đảo thứ tự có thể bắt đầu khớp; đây là đánh đổi cần hiểu rõ.
+`match` with `operator: and` can return documents containing both `học` and `sinh` regardless of distance or order. `match_phrase` by default looks only for the positional sequence `học` followed by `sinh`. As `slop` increases, documents with reversed order may start matching; this is a trade-off that must be clearly understood.
 
-## 2. Phrase query dựa trên vị trí token
+## 2. Phrase Queries Rely on Token Positions
 
-### 2.1. Inverted index lưu positions
+### 2.1. Inverted Index Stores Positions
 
-Với field `text`, Elasticsearch phân tích văn bản thành token và thường lưu tần suất cùng vị trí token. Ví dụ analyzer tạo token:
+For `text` fields, Elasticsearch analyzes text into tokens and typically stores term frequencies along with token positions. For example, an analyzer produces tokens:
 
 ```text
-Văn bản: "quick brown fox jumps"
+Text: "quick brown fox jumps"
 
 Token:       quick   brown   fox   jumps
 Position:       0       1      2      3
 ```
 
-Query `"quick fox"` được phân tích thành:
+The query `"quick fox"` is analyzed into:
 
 ```text
 Token:       quick   fox
 Position:       0      1
 ```
 
-Để phrase khớp với `slop: 0`, khoảng cách vị trí giữa các token phải tương ứng với query. Trong document, `quick` ở vị trí 0 và `fox` ở vị trí 2, còn query yêu cầu chúng ở vị trí 0 và 1. Cần di chuyển một đơn vị vị trí, nên `slop: 1` có thể cho phép khớp.
+For the phrase to match with `slop: 0`, the positional spacing between tokens must match the query. In the document, `quick` is at position 0 and `fox` is at position 2, whereas the query expects them at positions 0 and 1. Shifting by one positional unit is needed, so `slop: 1` can allow a match.
 
 ```text
 Document: quick  brown  fox  jumps
@@ -87,43 +87,43 @@ Position:   0      1     2     3
 Query:      quick         fox
 Position:     0            1
 
-Khoảng cách vị trí cần nới: 1
+Positional distance to relax: 1
 ```
 
-Đây là lý do phrase query cần dữ liệu **positions**. Chỉ lưu document IDs hoặc term frequencies thì không đủ để xác định các token xuất hiện liền nhau hay cách nhau bao xa.
+This is why phrase queries require **positions** data. Storing only document IDs or term frequencies is insufficient to determine whether tokens appear adjacent or how far apart they are.
 
-### 2.2. Phrase không phải chuỗi ký tự liên tục
+### 2.2. A Phrase Is Not a Contiguous Character String
 
-Giữa các từ có thể có dấu câu, ký tự định dạng hoặc biến thể tokenization. Nếu analyzer loại bỏ dấu câu, chuỗi:
+Between words there may be punctuation, formatting characters, or tokenization variations. If the analyzer strips punctuation, the string:
 
 ```text
 "Elasticsearch, tìm kiếm toàn văn"
 ```
 
-có thể tạo cùng các token vị trí như:
+can produce the same positional tokens as:
 
 ```text
 "Elasticsearch tìm kiếm toàn văn"
 ```
 
-Vì vậy, phrase query quan tâm **token positions sau analysis**, không nhất thiết phải khớp byte hoặc ký tự nguyên văn. Nếu cần exact string, dùng field `keyword`/subfield raw với `term` hoặc normalizer thích hợp; `match_phrase` không phải lựa chọn thay thế exact match.
+Thus, phrase queries care about **token positions after analysis**, not necessarily matching exact raw bytes or characters. If an exact string is needed, use a `keyword` field / raw subfield with `term` or an appropriate normalizer; `match_phrase` is not a replacement for exact matching.
 
-### 2.3. Từ chen giữa và positional distance
+### 2.3. Intervening Words and Positional Distance
 
-Giả sử query `"quick fox"`:
+Suppose the query is `"quick fox"`:
 
-| Văn bản document | Vị trí token | `slop` cần thiết (minh họa) |
+| Document Text | Token Positions | Required `slop` (Illustrative) |
 |---|---|---:|
 | `quick fox` | `quick:0, fox:1` | 0 |
 | `quick brown fox` | `quick:0, brown:1, fox:2` | 1 |
 | `quick very brown fox` | `quick:0, fox:3` | 2 |
-| `fox quick` | `fox:0, quick:1` | 2 cho phép chuyển vị hai term |
+| `fox quick` | `fox:0, quick:1` | 2 allows transposing two terms |
 
-Bảng minh họa quy tắc positional distance cơ bản. Với cụm nhiều term, token graph, stopword và nhiều cách di chuyển, không nên tính slop chỉ bằng số từ chen giữa. Hãy kiểm chứng bằng query thực tế.
+The table illustrates basic positional distance rules. With multi-term phrases, token graphs, stopwords, and multiple possible shifts, do not calculate slop solely by counting intervening words. Always verify with actual queries.
 
-## 3. `match_phrase` và tham số `slop`
+## 3. `match_phrase` and the `slop` Parameter
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```http
 GET /articles/_search
@@ -139,18 +139,18 @@ GET /articles/_search
 }
 ```
 
-Các tham số thường dùng:
+Common parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `query` | Chuỗi truy vấn được analyzer phân tích thành token/position |
-| `slop` | Mức positional edit distance được phép; mặc định `0` |
-| `analyzer` | Analyzer dùng để phân tích query; nếu bỏ qua, dùng search analyzer phù hợp với field |
-| `zero_terms_query` | Hành vi khi analyzer loại bỏ toàn bộ token, thường là `none` hoặc `all` |
-| `boost` | Hệ số điều chỉnh score của query |
-| `_name` | Tên query để nhận diện trong response khi cần |
+| `query` | Query string analyzed into tokens/positions |
+| `slop` | Allowed positional edit distance; defaults to `0` |
+| `analyzer` | Analyzer used to analyze the query; if omitted, uses the field's appropriate search analyzer |
+| `zero_terms_query` | Behavior when the analyzer removes all tokens, usually `none` or `all` |
+| `boost` | Multiplier adjusting the query's score |
+| `_name` | Query name for identification in the response when needed |
 
-### 3.1. `slop: 0` — phrase chính xác
+### 3.1. `slop: 0` — Exact Phrase
 
 ```http
 GET /articles/_search
@@ -165,9 +165,9 @@ GET /articles/_search
 }
 ```
 
-Khi không truyền `slop`, giá trị mặc định là 0. Query yêu cầu các token ở vị trí liên tiếp và đúng thứ tự theo token stream. Nó khớp `quick fox` nhưng không khớp `quick brown fox`.
+When `slop` is omitted, the default value is 0. The query requires tokens at consecutive positions in the exact order of the token stream. It matches `quick fox` but not `quick brown fox`.
 
-### 3.2. `slop: 1` — cho phép một vị trí chen giữa
+### 3.2. `slop: 1` — Allowing One Intervening Position
 
 ```http
 GET /articles/_search
@@ -183,23 +183,23 @@ GET /articles/_search
 }
 ```
 
-Query có thể khớp `quick brown fox` vì `brown` chiếm một vị trí ở giữa. Với query nhiều term, slop được tính trên tổng độ dịch chuyển vị trí của các term; không nên hiểu đơn giản “slop 1 cho phép một từ bất kỳ xuất hiện ở bất kỳ đâu”.
+The query can match `quick brown fox` because `brown` occupies one position in between. For multi-term queries, slop is calculated over the total positional movement of terms; it should not simply be interpreted as "slop 1 allows any single word anywhere".
 
-### 3.3. Chuyển vị từ có chi phí
+### 3.3. Word Transposition Has a Cost
 
-Một chi tiết dễ nhầm: **đổi chỗ hai term liền kề có positional cost là 2** trong cách tính slop của Lucene phrase query.
+An easily misunderstood detail: **swapping two adjacent terms has a positional cost of 2** in Lucene's phrase query slop calculation.
 
-Ví dụ query `"quick fox"` trên document `"fox quick"`:
+For example, query `"quick fox"` against document `"fox quick"`:
 
-- `slop: 0`: không khớp vì thứ tự đảo.
-- `slop: 1`: chưa đủ cho chuyển vị.
-- `slop: 2`: có thể khớp vì cho phép hai term chuyển vị.
+- `slop: 0`: does not match because the order is reversed.
+- `slop: 1`: insufficient for a transposition.
+- `slop: 2`: can match because it allows the two terms to transpose.
 
-`slop` vì vậy không phải khoảng cách Levenshtein để sửa ký tự, cũng không phải fuzzy matching. Nó điều khiển **chuyển động vị trí của term**. Query `"quik fox"` không tự khớp `"quick fox"` chỉ vì tăng slop; lỗi chính tả là vấn đề khác.
+`slop` is therefore neither Levenshtein character edit distance nor fuzzy matching. It controls **positional movement of terms**. The query `"quik fox"` will not automatically match `"quick fox"` just by increasing slop; spelling typos are a separate issue.
 
-### 3.4. Slop cao làm phrase rộng hơn
+### 3.4. High Slop Broadens Phrases
 
-Nếu tăng slop quá cao, query có thể khớp nhiều document có các từ cách xa nhau hoặc đảo vị trí. Điều đó tăng recall nhưng có thể làm giảm precision, đặc biệt với từ phổ biến:
+Increasing slop too much causes the query to match many documents where words appear far apart or in swapped order. That boosts recall but can hurt precision, especially with common words:
 
 ```http
 GET /articles/_search
@@ -215,13 +215,13 @@ GET /articles/_search
 }
 ```
 
-Một body dài có thể chứa `học` và `sinh` ở các ngữ cảnh khác nhau. Slop 8 cho phép khoảng cách vị trí rộng, không có nghĩa nội dung thực sự nói về “học sinh”. Hãy chọn slop dựa trên ngôn ngữ và hành vi người dùng, rồi đo false positives trên tập test.
+A long body may contain `học` and `sinh` in unrelated contexts. A slop of 8 allows a wide positional gap, which does not mean the content is actually about "học sinh". Choose slop based on language and user behavior, then measure false positives on a test set.
 
-## 4. Lab 1 — Tạo index và kiểm tra positions
+## 4. Lab 1 — Creating an Index and Inspecting Positions
 
-Chạy trong **Kibana Dev Tools → Console** trên index lab riêng. Các lệnh sử dụng built-in `standard` analyzer và không cần plugin.
+Run in **Kibana Dev Tools → Console** on a dedicated lab index. The commands use the built-in `standard` analyzer and require no plugins.
 
-### 4.1. Tạo mapping
+### 4.1. Creating the Mapping
 
 ```http
 PUT /phrase_lab
@@ -255,9 +255,9 @@ PUT /phrase_lab
 }
 ```
 
-`text` mặc định index positions, nên mapping trên hỗ trợ phrase query. `number_of_replicas: 0` chỉ để lab một node không bị yellow do replica chưa cấp phát; production cần chọn replica theo yêu cầu chịu lỗi.
+`text` indexes positions by default, so the mapping above supports phrase queries. `number_of_replicas: 0` is only so a single-node lab does not turn yellow from unassigned replicas; production needs replicas selected according to fault-tolerance requirements.
 
-### 4.2. Kiểm tra analyzer và vị trí
+### 4.2. Checking the Analyzer and Positions
 
 ```http
 POST /phrase_lab/_analyze
@@ -267,9 +267,9 @@ POST /phrase_lab/_analyze
 }
 ```
 
-Quan sát `token`, `position`, `start_offset` và `end_offset` trong response. Tokenization chính xác có thể phụ thuộc phiên bản và quy tắc Unicode; đừng hard-code một kết quả chưa kiểm tra.
+Observe `token`, `position`, `start_offset`, and `end_offset` in the response. Exact tokenization can depend on version and Unicode rules; do not hard-code an unverified expectation.
 
-Thử thêm câu có dấu câu:
+Try another sentence with punctuation:
 
 ```http
 POST /phrase_lab/_analyze
@@ -279,9 +279,9 @@ POST /phrase_lab/_analyze
 }
 ```
 
-Nếu dấu phẩy/chấm than không tạo token riêng, phrase query sẽ dựa trên các token từ còn lại. Điều này minh họa rằng cụm từ được xác định trên token stream, không phải chuỗi ký tự gốc.
+If commas/exclamation marks do not produce separate tokens, the phrase query relies on the remaining word tokens. This demonstrates that phrases are evaluated on the token stream, not the raw character string.
 
-### 4.3. Index document mẫu
+### 4.3. Indexing Sample Documents
 
 ```http
 PUT /phrase_lab/_doc/1?refresh=wait_for
@@ -339,11 +339,11 @@ PUT /phrase_lab/_doc/6?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` giúp từng document có thể tìm thấy sau refresh. Với ingest throughput cao, không nên buộc mỗi document chờ refresh; có thể dùng bulk và chiến lược refresh theo batch.
+`refresh=wait_for` makes each document searchable after a refresh. With high ingest throughput, you should not force every document to wait for refresh; use bulk operations and a batch refresh strategy instead.
 
-## 5. Lab 2 — So sánh match, AND và phrase
+## 5. Lab 2 — Comparing match, AND, and phrase
 
-### 5.1. `match` mặc định (OR)
+### 5.1. Default `match` (OR)
 
 ```http
 GET /phrase_lab/_search
@@ -356,9 +356,9 @@ GET /phrase_lab/_search
 }
 ```
 
-Mặc định `match` dùng OR: document có một hoặc nhiều token query có thể được trả về. Các document có từ “tìm kiếm”, “cụm” hoặc “từ” có thể xuất hiện, tùy tokenization và score.
+By default, `match` uses OR: documents with one or more query tokens can be returned. Documents containing "tìm kiếm", "cụm", or "từ" may appear, depending on tokenization and score.
 
-### 5.2. `match` với `operator: and`
+### 5.2. `match` with `operator: and`
 
 ```http
 GET /phrase_lab/_search
@@ -374,9 +374,9 @@ GET /phrase_lab/_search
 }
 ```
 
-AND yêu cầu tất cả token được phân tích có mặt trong field, nhưng **không yêu cầu liền nhau hoặc đúng thứ tự**. Document `3` có thể khớp nếu nó chứa đủ các token, dù thứ tự khác query. Đây là cách lọc đủ từ, không phải tìm cụm chính xác.
+AND requires all analyzed tokens to be present in the field, but **does not require them to be adjacent or in order**. Document `3` can match if it contains all the tokens, even though their order differs from the query. This filters for all words present, not an exact phrase.
 
-### 5.3. `match_phrase` với slop mặc định bằng 0
+### 5.3. `match_phrase` with Default Slop of 0
 
 ```http
 GET /phrase_lab/_search
@@ -391,9 +391,9 @@ GET /phrase_lab/_search
 }
 ```
 
-Kỳ vọng document `1` và `2` vì chúng chứa chuỗi token `tìm → kiếm → cụm → từ` theo thứ tự liên tiếp. Document `3` có các từ nhưng bắt đầu `cụm → từ → tìm → kiếm`, nên không khớp phrase chính xác.
+Expect documents `1` and `2` because they contain the token sequence `tìm → kiếm → cụm → từ` in consecutive order. Document `3` has the words but starts with `cụm → từ → tìm → kiếm`, so it does not match the exact phrase.
 
-### 5.4. Cho phép một từ chen giữa
+### 5.4. Allowing One Intervening Word
 
 ```http
 GET /phrase_lab/_search
@@ -409,9 +409,9 @@ GET /phrase_lab/_search
 }
 ```
 
-Document `1` hoặc `2` có thể khớp vì giữa `kiếm` và `từ` có token `cụm`. Thử lại với `slop: 0` để quan sát khác biệt.
+Documents `1` or `2` can match because the token `cụm` sits between `kiếm` and `từ`. Retry with `slop: 0` to observe the difference.
 
-### 5.5. Kiểm tra đảo thứ tự
+### 5.5. Testing Word Order Reversal
 
 ```http
 GET /phrase_lab/_search
@@ -427,9 +427,9 @@ GET /phrase_lab/_search
 }
 ```
 
-Document `5` chứa cụm `học sinh` nên khớp; document `6` có `sinh học` theo thứ tự ngược nên không khớp với slop 0.
+Document `5` contains the phrase `học sinh` so it matches; document `6` has `sinh học` in reverse order so it does not match with slop 0.
 
-Thử tăng slop:
+Try increasing slop:
 
 ```http
 GET /phrase_lab/_search
@@ -445,9 +445,9 @@ GET /phrase_lab/_search
 }
 ```
 
-Document `6` có thể xuất hiện do hai term được phép chuyển vị với positional cost 2. Đây là ví dụ cho thấy slop cao hơn có thể tạo false positive về ngữ nghĩa: “sinh học” là một khái niệm khác “học sinh”. Nếu nghiệp vụ cần chính xác, hãy giữ slop thấp và đánh giá thêm phrase/context.
+Document `6` can appear because the two terms are allowed to transpose at a positional cost of 2. This example shows how higher slop can produce semantic false positives: "sinh học" (biology) is a different concept from "học sinh" (student). If business requirements demand precision, keep slop low and evaluate additional phrase/context rules.
 
-### 5.6. Lọc category mà không ảnh hưởng score
+### 5.6. Filtering Category Without Affecting Score
 
 ```http
 GET /phrase_lab/_search
@@ -476,22 +476,22 @@ GET /phrase_lab/_search
 }
 ```
 
-`must` chứa phrase query để tài liệu phải khớp; `filter` giới hạn category mà không tham gia tính relevance score. Khi đã có `must` hoặc `filter`, các clause `should` thường chỉ đóng vai trò tùy chọn/boost trừ khi thiết lập `minimum_should_match`. Đây là điểm quan trọng khi thiết kế query kết hợp nhiều tín hiệu.
+`must` contains the phrase query so documents must match it; `filter` restricts the category without participating in relevance scoring. When `must` or `filter` is present, `should` clauses typically act only as optional/boosting signals unless `minimum_should_match` is set. This is an important point when designing queries that combine multiple signals.
 
-## 6. `slop` không phải fuzzy matching hay prefix search
+## 6. `slop` Is Not Fuzzy Matching or Prefix Search
 
-| Tính năng | Nó nới lỏng điều gì? | Ví dụ |
+| Feature | What Does It Relax? | Example |
 |---|---|---|
-| `slop` của `match_phrase` | Vị trí/khoảng cách/thứ tự token | `quick brown fox` khớp `quick fox` với slop phù hợp |
-| `fuzziness` của `match` | Số ký tự chỉnh sửa trong term | `quik` có thể khớp `quick` |
-| `prefix` query | Giá trị term bắt đầu bằng chuỗi cho trước | `elas` khớp token `elasticsearch` nếu phù hợp |
-| `match_phrase_prefix` | Token cuối của phrase có thể là prefix | `"quick bro"` có thể khớp `quick brown` |
-| `synonym_graph` | Mở rộng một token/cụm thành từ đồng nghĩa | `"ai"` ↔ `"trí tuệ nhân tạo"` |
-| `intervals` | Quy tắc khoảng cách và thứ tự phức tạp hơn | Token A trước B trong giới hạn khoảng cách |
+| `slop` in `match_phrase` | Token positions / spacing / order | `quick brown fox` matches `quick fox` with suitable slop |
+| `fuzziness` in `match` | Character edit distance within a term | `quik` can match `quick` |
+| `prefix` query | Term value starting with a given string | `elas` matches token `elasticsearch` if applicable |
+| `match_phrase_prefix` | Last token of the phrase can be a prefix | `"quick bro"` can match `quick brown` |
+| `synonym_graph` | Expands a token/phrase into synonyms | `"ai"` ↔ `"trí tuệ nhân tạo"` |
+| `intervals` | More complex ordering and distance rules | Token A before B within a distance limit |
 
 ### 6.1. `match_phrase_prefix`
 
-Khi người dùng đang gõ, query có thể chưa hoàn chỉnh:
+When users are typing, the query may still be incomplete:
 
 ```http
 GET /phrase_lab/_search
@@ -507,11 +507,11 @@ GET /phrase_lab/_search
 }
 ```
 
-Token cuối `cụm` được dùng như prefix theo cơ chế phrase-prefix; `max_expansions` giới hạn số term được mở rộng. Đây là lựa chọn cho autocomplete phrase trong một số tình huống, nhưng không giống phrase query thông thường. Prefix expansion quá rộng có thể làm tăng chi phí query.
+The final token `cụm` is used as a prefix under phrase-prefix semantics; `max_expansions` limits the number of expanded terms. This is an option for phrase autocomplete in certain cases, though not the same as a standard phrase query. Overly broad prefix expansion can increase query cost.
 
-### 6.2. Khi cần quy tắc phức tạp hơn: Intervals query
+### 6.2. When More Complex Rules Are Needed: Intervals Query
 
-Intervals query mô tả quan hệ giữa các term/phrase như thứ tự, khoảng cách, lồng nhau và loại trừ. Ví dụ:
+The Intervals query describes relationships between terms/phrases such as ordering, distance, nesting, and exclusion. Example:
 
 ```http
 GET /phrase_lab/_search
@@ -533,13 +533,13 @@ GET /phrase_lab/_search
 }
 ```
 
-Cấu trúc intervals có thể diễn đạt nhiều quy tắc hơn phrase slop, nhưng cần hiểu cách tokenizer và các rule con tạo interval. Dùng `match_phrase` cho yêu cầu đơn giản, dễ đọc; chỉ chuyển sang intervals khi nghiệp vụ thật sự cần kiểm soát quan hệ term phức tạp.
+Interval structures can express more rules than phrase slop, though you must understand how the tokenizer and sub-rules produce intervals. Use `match_phrase` for simple, readable requirements; switch to intervals only when the business case genuinely demands fine-grained control over term relationships.
 
-## 7. Analyzer, search_analyzer và vị trí token
+## 7. Analyzer, search_analyzer, and Token Positions
 
-Phrase query chỉ đúng khi token positions ở index và query có ý nghĩa tương thích.
+Phrase queries are only accurate when token positions at index time and query time have compatible semantics.
 
-### 7.1. Analyzer lúc index và lúc search
+### 7.1. Index-Time vs. Search-Time Analyzers
 
 ```text
 Document:
@@ -547,7 +547,7 @@ Document:
 
 Index analyzer:
   elasticsearch@0
-  hỗ_trợ@1 (minh họa nếu custom segmenter)
+  hỗ_trợ@1 (illustrative if using a custom segmenter)
   tìm@2
   kiếm@3
   cụm@4
@@ -562,12 +562,12 @@ Search analyzer:
   cụm@2
   từ@3
 
-Phrase query so quan hệ position trong hai token stream.
+Phrase query compares positional relationships across the two token streams.
 ```
 
-Nếu index analyzer tạo một token `hỗ_trợ` nhưng search analyzer tạo hai token `hỗ`, `trợ`, query phrase có thể không tương thích. Với tiếng Việt, tokenizer chung thường tách âm tiết theo khoảng trắng; nếu dùng bộ tách từ chuyên biệt, cần chạy cùng chính sách ở cả index và search.
+If the index analyzer produces a single token `hỗ_trợ` while the search analyzer produces two tokens `hỗ` and `trợ`, the phrase query may be incompatible. For Vietnamese, generic tokenizers usually split syllables by whitespace; if using a specialized word segmenter, apply the same policy at both index and search time.
 
-Mapping có thể khai báo:
+Mapping can declare:
 
 ```json
 {
@@ -581,32 +581,32 @@ Mapping có thể khai báo:
 }
 ```
 
-Dùng analyzer khác nhau là có thể, nhưng phải thiết kế token/position graph tương thích. Không thay analyzer của field đang chứa dữ liệu và nghĩ document cũ tự được phân tích lại; thay đổi analysis thường cần reindex.
+Using different analyzers is possible, but the token/position graphs must be designed to be compatible. Do not change the analyzer of a field that already holds data and expect old documents to be re-analyzed automatically; analysis changes generally require reindexing.
 
-### 7.2. Stopword và position increments
+### 7.2. Stopwords and Position Increments
 
-Stopword filter có thể loại token như “và”, “là”, “của”. Token bị loại có thể để lại **khoảng trống vị trí** vì bộ lọc giữ position increments. Ví dụ:
+A stopword filter can remove tokens like "và", "là", "của". Removed tokens can leave **positional gaps** because the filter preserves position increments. Example:
 
 ```text
-Câu gốc: "tìm kiếm trong Elasticsearch"
+Original sentence: "tìm kiếm trong Elasticsearch"
 
-Sau khi bỏ stopword "trong":
+After removing stopword "trong":
   tìm@0, kiếm@1, Elasticsearch@3
 
-Khoảng trống ở position 2 vẫn có thể tồn tại.
+A gap at position 2 can still exist.
 ```
 
-Điều này có nghĩa phrase query `"tìm kiếm Elasticsearch"` với slop 0 không nhất thiết khớp câu gốc nếu query analyzer không tạo cùng khoảng trống. Hãy kiểm tra cả index analyzer và search analyzer bằng `_analyze`; không đoán từ văn bản hiển thị.
+This means a phrase query `"tìm kiếm Elasticsearch"` with slop 0 will not necessarily match the original sentence unless the query analyzer creates the same gap. Inspect both the index analyzer and search analyzer with `_analyze`; do not guess from the displayed text.
 
-Nếu cả index/query analyzer xử lý stopword theo cách tương ứng, phrase query có thể bảo toàn ý nghĩa vị trí. Khi thay danh sách stopwords, cần reindex nếu token positions trong index đã thay đổi.
+If both index and query analyzers handle stopwords consistently, phrase queries can preserve positional semantics. When changing a stopword list, reindex if token positions in the index have changed.
 
-### 7.3. Synonyms nhiều từ và token graph
+### 7.3. Multi-Word Synonyms and Token Graphs
 
-`synonym_graph` có thể tạo token graph cho cụm đồng nghĩa nhiều token. Ví dụ `"ai"` ↔ `"trí tuệ nhân tạo"`. Phrase query có thể hoạt động với token graph được tạo bởi analyzer search phù hợp. Cần khai báo filter ở search time theo đúng quy tắc, kiểm tra `_analyze` và test query. Không coi synonym graph là cách thay thế bộ tách từ hoặc mô hình hiểu ngữ nghĩa.
+`synonym_graph` can build a token graph for multi-token synonym phrases. For example, `"ai"` ↔ `"trí tuệ nhân tạo"`. Phrase queries can work with token graphs generated by an appropriate search analyzer. Configure the filter at search time according to the rules, inspect with `_analyze`, and test queries. Do not treat synonym graphs as a substitute for word segmentation or semantic understanding models.
 
-## 8. Mảng text và `position_increment_gap`
+## 8. Text Arrays and `position_increment_gap`
 
-Một field text có thể nhận nhiều giá trị:
+A text field can hold multiple values:
 
 ```json
 {
@@ -617,11 +617,11 @@ Một field text có thể nhận nhiều giá trị:
 }
 ```
 
-Elasticsearch đặt một khoảng vị trí giữa các giá trị array để phrase query mặc định không nối từ cuối phần tử thứ nhất với từ đầu phần tử thứ hai. Với text fields, `position_increment_gap` mặc định là **100**.
+Elasticsearch inserts a positional gap between array values so phrase queries do not by default join the last word of the first element with the first word of the second element. For text fields, the default `position_increment_gap` is **100**.
 
-Vì vậy query `"kiếm toàn"` thường không khớp qua ranh giới hai giá trị với `slop: 0`. Đây là bảo vệ có chủ đích: nếu array chứa các đoạn văn độc lập, phrase không nên vô tình ghép chúng thành một câu.
+Therefore, the query `"kiếm toàn"` typically does not match across the boundary of the two values with `slop: 0`. This is an intentional safeguard: if an array holds independent paragraphs, phrases should not accidentally bridge them into a single sentence.
 
-Có thể tùy chỉnh gap trong mapping:
+The gap can be customized in the mapping:
 
 ```json
 {
@@ -634,18 +634,18 @@ Có thể tùy chỉnh gap trong mapping:
 }
 ```
 
-- Gap lớn làm phrase query khó vượt qua ranh giới array.
-- Gap nhỏ làm phrase query dễ nối các giá trị khác nhau.
-- Đặt gap bằng 0 có thể khiến từ cuối phần tử này và từ đầu phần tử tiếp theo được xem như liền nhau; chỉ làm vậy khi đó thực sự là một luồng văn bản bị chia nhỏ về mặt lưu trữ.
-- `slop` đủ lớn có thể vượt qua gap; vì vậy không dùng slop rộng trên field array nếu không muốn phrase nối giữa các giá trị.
+- A large gap makes it harder for phrase queries to cross array boundaries.
+- A small gap makes it easier for phrase queries to connect separate values.
+- Setting the gap to 0 can make the last word of one element and the first word of the next appear adjacent; only do this when it is genuinely one text stream split for storage purposes.
+- Sufficiently large `slop` can bridge the gap; therefore, avoid wide slop on array fields if you do not want phrases matching across values.
 
-Nếu các array entries là tiêu đề/đoạn độc lập, nên giữ gap mặc định hoặc thiết kế field riêng theo ý nghĩa nghiệp vụ.
+If array entries are independent titles/paragraphs, keep the default gap or model separate fields according to business semantics.
 
-## 9. Phrase query cần positions trong inverted index
+## 9. Phrase Queries Require Positions in the Inverted Index
 
-Mapping `text` mặc định dùng `index_options: positions`, cho phép lưu vị trí token. Nhưng nếu một field được cấu hình `index_options: docs` hoặc `freqs`, positional data không còn đủ cho phrase query.
+`text` mappings default to `index_options: positions`, which stores token positions. However, if a field is configured with `index_options: docs` or `freqs`, positional data is no longer available for phrase queries.
 
-Ví dụ mapping không thích hợp cho phrase:
+Example mapping unsuitable for phrases:
 
 ```http
 PUT /no_positions_lab
@@ -661,26 +661,26 @@ PUT /no_positions_lab
 }
 ```
 
-`index_options` có các mức thông dụng:
+Common `index_options` levels:
 
-| Giá trị | Thông tin index được lưu | Phrase query |
+| Value | Stored Index Information | Phrase Query |
 |---|---|---|
-| `docs` | Document IDs | Không có positions |
-| `freqs` | Document IDs và term frequency | Không có positions |
-| `positions` | Document IDs, frequency và positions | Có |
-| `offsets` | Positions cùng offsets ký tự | Có; hữu ích thêm cho một số highlighting |
+| `docs` | Document IDs | No positions |
+| `freqs` | Document IDs and term frequency | No positions |
+| `positions` | Document IDs, frequency, and positions | Yes |
+| `offsets` | Positions plus character offsets | Yes; additionally useful for certain highlighting |
 
-Với field đã index thiếu positions, query phrase có thể báo lỗi rằng field được index mà không có position data. Không thể bật positions cho dữ liệu đã index và tự khôi phục thông tin cũ bằng cách đổi mapping; cần tạo index mới với `index_options: positions` rồi reindex.
+On a field indexed without positions, a phrase query may throw an error stating that the field was indexed without position data. You cannot enable positions on already-indexed data and automatically recover the missing data by updating the mapping; you must create a new index with `index_options: positions` and reindex.
 
-`term_vector` không phải điều kiện bắt buộc để chạy `match_phrase`. Term vectors có thể hữu ích cho một số tác vụ phân tích/highlighting, nhưng positions trong inverted index là điều kiện cốt lõi của phrase query.
+`term_vector` is not required to run `match_phrase`. Term vectors can be useful for certain analysis/highlighting tasks, whereas positions in the inverted index are the core requirement for phrase queries.
 
-## 10. Relevance scoring và kết hợp query
+## 10. Relevance Scoring and Combining Queries
 
-Phrase query không chỉ là bộ lọc đúng/sai; nó tham gia tính điểm relevance. Những document khớp cụm chính xác có thể được ưu tiên hơn các document chỉ chứa term rời rạc.
+Phrase queries are not just true/false filters; they participate in relevance scoring. Documents matching the exact phrase can be prioritized over documents that merely contain scattered terms.
 
-### 10.1. Dùng phrase làm tín hiệu tăng điểm
+### 10.1. Using a Phrase as a Boosting Signal
 
-Ví dụ muốn trả về kết quả khớp các từ, nhưng tăng điểm cho tiêu đề có cụm chính xác:
+For example, returning results matching the words while boosting titles containing the exact phrase:
 
 ```http
 GET /phrase_lab/_search
@@ -713,15 +713,15 @@ GET /phrase_lab/_search
 }
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `must` yêu cầu đủ token.
-- `should` thưởng thêm nếu các token nằm đúng cụm.
-- `boost` điều chỉnh đóng góp score, không phải một bảo đảm thứ tự tuyệt đối.
+- `must` requires all tokens to be present.
+- `should` rewards documents when the tokens form the exact phrase.
+- `boost` adjusts the score contribution, rather than guaranteeing an absolute ordering.
 
-Nếu có `must` hoặc `filter` trong bool query, `should` mặc định là tùy chọn khi không đặt `minimum_should_match`. Đây là lý do dùng `should` để boost mà không vô tình loại document chỉ khớp điều kiện must.
+If `must` or `filter` is present in a bool query, `should` is optional by default when `minimum_should_match` is unset. This is why `should` is used for boosting without accidentally excluding documents that only satisfy `must`.
 
-### 10.2. Dùng phrase làm điều kiện bắt buộc
+### 10.2. Using a Phrase as a Mandatory Condition
 
 ```http
 GET /phrase_lab/_search
@@ -750,9 +750,9 @@ GET /phrase_lab/_search
 }
 ```
 
-Điều này giảm kết quả nhưng có thể bỏ sót document chứa biến thể cách diễn đạt hoặc từ chen giữa. Hãy xác định rõ người dùng muốn **cụm xuất hiện chính xác** hay chỉ muốn **nội dung liên quan**.
+This narrows the results, though it may miss documents with phrasing variations or intervening words. Clarify whether users want an **exact phrase appearance** or simply **relevant content**.
 
-### 10.3. Highlight phrase matches
+### 10.3. Highlighting Phrase Matches
 
 ```http
 GET /phrase_lab/_search
@@ -773,28 +773,28 @@ GET /phrase_lab/_search
 }
 ```
 
-Highlight hiển thị đoạn văn bản liên quan theo cấu hình highlighter. Nó không phải bằng chứng rằng toàn bộ document chỉ chứa đúng phrase; highlighter có quy tắc riêng và có thể cần điều chỉnh fragment size/number of fragments cho field dài.
+Highlighting displays relevant text snippets according to highlighter configuration. It is not proof that the entire document contains only that exact phrase; highlighters have their own rules and may need fragment size / number of fragments adjusted for long fields.
 
-## 11. Hiệu năng và chiến lược chọn slop
+## 11. Performance and Slop Selection Strategy
 
-Phrase query phải xét vị trí của nhiều term và có thể tốn công hơn một query term đơn giản. Chi phí phụ thuộc độ dài field, tần suất term, độ phổ biến của token, slop, số shard, số document ứng viên và analyzer.
+Phrase queries must inspect positions of multiple terms and can be more expensive than a simple term query. Cost depends on field length, term frequency, token popularity, slop, shard count, candidate document count, and analyzer.
 
-Một số nguyên tắc:
+Some guiding principles:
 
-1. Dùng slop nhỏ nhất thỏa yêu cầu người dùng; mặc định 0 là lựa chọn rõ ràng cho exact phrase.
-2. Không đặt slop rất cao cho mọi query; term phổ biến có thể tạo nhiều candidate phrase.
-3. Lọc bằng `bool.filter` trên các field keyword/date khi có thể giảm phạm vi tài liệu trước khi xếp hạng.
-4. Ưu tiên field tiêu đề hoặc trường ngắn cho phrase boost nếu mục tiêu là tên/tên sản phẩm; phrase trên body rất dài có thể tốn hơn.
-5. Đặt giới hạn độ dài query và kích thước response ở API ứng dụng.
-6. Đo latency p50/p95/p99, timeout và rejected dưới workload gần production.
-7. Dùng `_profile` để hiểu phần query tốn thời gian, nhưng nhớ profiling có overhead.
-8. Không thay phrase query bằng wildcard/regexp khi yêu cầu chỉ là thứ tự từ.
+1. Use the smallest slop that satisfies user requirements; the default of 0 is the clear choice for exact phrases.
+2. Do not set very high slop for all queries; common terms can generate many phrase candidates.
+3. Filter using `bool.filter` on keyword/date fields when possible to narrow the document scope before ranking.
+4. Prefer title or short fields for phrase boosts if targeting names/product titles; phrase queries on very long body fields can be costlier.
+5. Enforce query length and response size limits in the application API.
+6. Measure p50/p95/p99 latency, timeouts, and rejections under production-like workloads.
+7. Use `_profile` to understand expensive query parts, keeping in mind profiling has overhead.
+8. Do not replace phrase queries with wildcard/regexp when the requirement is simply word order.
 
-### 11.1. Khi nào dùng `intervals` thay vì slop lớn?
+### 11.1. When to Use `intervals` Instead of Large Slop?
 
-Nếu yêu cầu là “A xuất hiện trước B”, “cụm X cách cụm Y tối đa 3 vị trí”, “có term A nhưng không có term C trong khoảng”, intervals query diễn đạt ý định rõ hơn một slop lớn chung. Nó giúp tránh mở rộng mọi hoán vị của phrase khi chỉ một quan hệ cụ thể được phép.
+If the requirement is "A appears before B", "phrase X within 3 positions of phrase Y", or "contains term A without term C in between", an intervals query expresses intent more clearly than a broad general slop. It avoids expanding all phrase permutations when only a specific relationship is permitted.
 
-### 11.2. Kiểm tra scoring bằng `_explain`
+### 11.2. Checking Scoring with `_explain`
 
 ```http
 GET /phrase_lab/_explain/1
@@ -810,9 +810,9 @@ GET /phrase_lab/_explain/1
 }
 ```
 
-`_explain` trả lý do một document được/không được khớp và các thành phần điểm số. Dùng nó để so sánh document có phrase chính xác với document chỉ khớp term riêng lẻ.
+`_explain` returns why a document matched or did not match and its score components. Use it to compare documents with exact phrases against those matching only individual terms.
 
-### 11.3. Dùng `_profile` khi cần phân tích query
+### 11.3. Using `_profile` When Query Analysis Is Needed
 
 ```http
 GET /phrase_lab/_search
@@ -829,13 +829,13 @@ GET /phrase_lab/_search
 }
 ```
 
-Profile cho thấy breakdown các query execution trên shard. Không bật profiling thường trực trên mọi request người dùng; nó tạo overhead và output lớn. Chỉ dùng trong staging hoặc điều tra có kiểm soát.
+Profile shows the breakdown of query execution on shards. Do not enable profiling permanently on every user request; it adds overhead and large outputs. Use it only in staging or controlled investigations.
 
-## 12. Tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch Integration
 
 ### 12.1. Elasticsearch Java API Client
 
-Một ví dụ Java với `ElasticsearchClient` đã được cấu hình:
+A Java example with a configured `ElasticsearchClient`:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -850,15 +850,15 @@ SearchResponse<Article> response = client.search(
     Article.class
 );
 
-// Article là DTO tương ứng với _source.
-// Duyệt response.hits().hits() để lấy source và score.
+// Article is the DTO corresponding to _source.
+// Iterate over response.hits().hits() to get source and score.
 ```
 
-`slop(1)` được đặt trên builder của MatchPhrase query. Cấu trúc builder cụ thể và cách lấy metadata có thể thay đổi theo phiên bản Java API Client; hãy biên dịch với dependency version của dự án. Ví dụ giả định client, TLS và credentials đã được cấu hình.
+`slop(1)` is set on the MatchPhrase query builder. Specific builder structures and metadata retrieval may vary across Java API Client versions; compile against your project's dependency version. The example assumes the client, TLS, and credentials are already configured.
 
 ### 12.2. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có thể xây dựng truy vấn native thông qua `ElasticsearchOperations`/`NativeQuery` tùy release train. Nếu phiên bản API DSL không cung cấp đúng builder cần dùng, hãy tạo native query hoặc gọi Java API Client trực tiếp. Query JSON tương đương:
+Spring Data Elasticsearch can build native queries via `ElasticsearchOperations`/`NativeQuery` depending on the release train. If the DSL API version lacks the exact builder needed, construct a native query or call the Java API Client directly. Equivalent query JSON:
 
 ```json
 {
@@ -873,95 +873,95 @@ Spring Data Elasticsearch có thể xây dựng truy vấn native thông qua `El
 }
 ```
 
-Không hard-code slop tùy ý trong repository cho mọi màn hình. Có thể cấu hình theo use case: tiêu đề sản phẩm exact phrase dùng slop 0; tìm câu trong nội dung cho phép một từ chen giữa dùng slop 1; tìm kiếm ngữ nghĩa không nên dựa duy nhất vào phrase.
+Do not hard-code arbitrary slop in repositories for every screen. Configure it per use case: exact product title phrases use slop 0; sentence search in body allowing one intervening word uses slop 1; semantic search should not rely solely on phrases.
 
-### 12.3. API contract và bảo vệ query
+### 12.3. API Contract and Query Safeguards
 
-Backend nên kiểm soát:
+The backend should control:
 
-- Field được phép query, không cho client tự chọn mọi field nội bộ.
-- Giới hạn độ dài query, số token và slop tối đa theo use case.
-- Quyền truy cập index/tenant và filter bắt buộc theo người dùng.
-- Timeout, `track_total_hits`, page size và response fields.
-- Log query template và latency, tránh ghi thông tin nhạy cảm từ nội dung tìm kiếm.
-- Phân biệt query phrase sai cú pháp với không có kết quả và lỗi cluster.
+- Allowed queryable fields, never letting clients arbitrarily choose internal fields.
+- Limits on query length, token count, and maximum slop per use case.
+- Index/tenant access permissions and mandatory user-scoped filters.
+- Timeout, `track_total_hits`, page size, and response fields.
+- Logging query templates and latency, while avoiding logging sensitive search content.
+- Distinguishing malformed phrase queries from zero results and cluster errors.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `match_phrase` không khớp dù nhìn thấy đủ từ | Từ không liền nhau, sai thứ tự hoặc analyzer tạo token khác | Chạy `_analyze` cho document/query |
-| `slop: 1` vẫn không khớp đảo thứ tự | Chuyển vị hai term cần positional cost 2 | Thử slop 2 và xác minh nghiệp vụ có chấp nhận đảo thứ tự không |
-| Phrase khớp quá nhiều document | Slop cao, term phổ biến, query analyzer loại token | Hạ slop, kiểm tra positions/stopwords và test precision |
-| `match` AND trả kết quả không đúng cụm | AND chỉ yêu cầu đủ token, không kiểm tra thứ tự/liền kề | Dùng `match_phrase` |
-| `match_phrase` báo field thiếu positions | Field được index với `index_options: docs` hoặc `freqs` | Tạo index mới có `positions` và reindex |
-| Phrase query nối hai giá trị array | Slop đủ lớn vượt `position_increment_gap` | Kiểm tra mapping gap và giảm slop/đổi model |
-| Từ bị loại bởi stopword làm phrase sai | Position increments của index/search analyzer khác nhau | Kiểm tra token và position qua `_analyze` |
-| Cụm đồng nghĩa nhiều từ không khớp | Token graph/synonym rule/analyzer không tương thích | Kiểm tra `synonym_graph` và search analyzer |
-| Query typo không khớp dù slop cao | Slop chỉ đổi vị trí, không sửa ký tự | Cân nhắc fuzzy match riêng và giới hạn |
-| Phrase prefix quá chậm | Prefix cuối mở rộng quá nhiều term | Giảm `max_expansions`, thiết kế autocomplete riêng |
-| Score không ưu tiên phrase như kỳ vọng | Boost thấp/cao, BM25 và corpus ảnh hưởng | Dùng `_explain`, tập relevance labels và tuning |
-| Mapping đã sửa positions nhưng phrase vẫn lỗi | Document cũ được index theo mapping trước | Tạo index mới và reindex |
+| `match_phrase` fails despite all words being visible | Words are not adjacent, out of order, or analyzer produces different tokens | Run `_analyze` on both document and query |
+| `slop: 1` still does not match reversed order | Transposing two terms has a positional cost of 2 | Try slop 2 and verify whether business logic accepts reversed order |
+| Phrase matches too many documents | High slop, common terms, or query analyzer strips tokens | Lower slop, check positions/stopwords, and test precision |
+| `match` AND returns non-phrase results | AND only requires all tokens, not order/adjacency | Use `match_phrase` |
+| `match_phrase` reports field lacks positions | Field was indexed with `index_options: docs` or `freqs` | Create a new index with `positions` and reindex |
+| Phrase query bridges two array values | Slop is large enough to cross `position_increment_gap` | Check mapping gap and reduce slop / change model |
+| Stopword removal breaks phrase | Index/search analyzer position increments differ | Inspect tokens and positions via `_analyze` |
+| Multi-word synonyms fail to match | Token graph / synonym rule / analyzer incompatibility | Check `synonym_graph` and search analyzer |
+| Typo query fails even with high slop | Slop only shifts positions, not characters | Consider separate limited fuzzy matching |
+| Phrase prefix is too slow | Last prefix expands to too many terms | Reduce `max_expansions`, design dedicated autocomplete |
+| Score does not prioritize phrase as expected | Low/high boost, BM25, and corpus effects | Use `_explain`, relevance label sets, and tuning |
+| Mapping updated with positions yet phrase still errors | Old documents were indexed under the prior mapping | Create a new index and reindex |
 
-### 13.1. Quy trình debug ngắn
+### 13.1. Short Debugging Workflow
 
-1. Xem mapping thực tế: `GET /{index}/_mapping`.
-2. Chạy `_analyze` với đúng analyzer của field.
-3. So token và position của câu nguồn với query.
-4. Kiểm tra `index_options` có lưu positions không.
-5. Kiểm tra stopword, synonym, array gap và search analyzer.
-6. Bắt đầu bằng slop 0; tăng từng bước nhỏ và ghi nhận document mới xuất hiện.
-7. Dùng `_explain` để kiểm tra score; dùng `profile` nếu cần phân tích chi phí.
-8. Đánh giá lại precision/recall trước khi thay đổi mặc định production.
+1. Inspect the actual mapping: `GET /{index}/_mapping`.
+2. Run `_analyze` using the field's exact analyzer.
+3. Compare tokens and positions of the source sentence against the query.
+4. Check whether `index_options` stores positions.
+5. Check stopwords, synonyms, array gaps, and the search analyzer.
+6. Start at slop 0; increase in small increments and observe newly appearing documents.
+7. Use `_explain` to inspect scoring; use `profile` if cost analysis is required.
+8. Re-evaluate precision/recall before changing production defaults.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `match` với `operator: and` có bảo đảm token xuất hiện theo đúng thứ tự và liền nhau không?  
-*Đáp án:* Không. Nó yêu cầu đủ token nhưng không kiểm tra quan hệ phrase.
+**Question 1.** Does `match` with `operator: and` guarantee tokens appear in exact order and adjacent?  
+*Answer:* No. It requires all tokens to be present, without checking phrase relationships.
 
-**Câu 2.** `match_phrase` mặc định có giá trị slop bao nhiêu?  
-*Đáp án:* 0, nghĩa là phrase theo đúng vị trí/thứ tự.
+**Question 2.** What is the default `slop` value of `match_phrase`?  
+*Answer:* 0, meaning the phrase matches exact positions/order.
 
-**Câu 3.** Query `quick fox` khớp document `quick brown fox` với slop tối thiểu bao nhiêu trong ví dụ đơn giản?  
-*Đáp án:* 1 vì có một vị trí token chen giữa.
+**Question 3.** What is the minimum slop needed for query `quick fox` to match document `quick brown fox` in a simple example?  
+*Answer:* 1, because there is one intervening token position.
 
-**Câu 4.** Vì sao query `quick fox` cần slop 2 để khớp `fox quick`?  
-*Đáp án:* Chuyển vị hai term liền kề có positional cost 2.
+**Question 4.** Why does query `quick fox` need slop 2 to match `fox quick`?  
+*Answer:* Transposing two adjacent terms incurs a positional cost of 2.
 
-**Câu 5.** Slop có sửa lỗi gõ `quik` thành `quick` không?  
-*Đáp án:* Không. Slop điều khiển vị trí token; typo tolerance là vấn đề khác.
+**Question 5.** Does slop fix a typo like `quik` into `quick`?  
+*Answer:* No. Slop controls token positions; typo tolerance is a separate concern.
 
-**Câu 6.** Vì sao `match_phrase` cần positions?  
-*Đáp án:* Nó phải biết thứ tự và khoảng cách token trong document.
+**Question 6.** Why does `match_phrase` require positions?  
+*Answer:* It must know token order and spacing within the document.
 
-**Câu 7.** `position_increment_gap` mặc định giữa các giá trị của text array là bao nhiêu?  
-*Đáp án:* 100; điều này ngăn phrase query thông thường ghép các phần tử array độc lập.
+**Question 7.** What is the default `position_increment_gap` between values in a text array?  
+*Answer:* 100; this prevents ordinary phrase queries from joining independent array elements.
 
-**Câu 8.** Phrase query trên field `text` có stopword filter có thể bị ảnh hưởng bởi điều gì?  
-*Đáp án:* Token bị loại có thể để lại position gap; index/search analyzer phải tương thích.
+**Question 8.** What can affect a phrase query on a `text` field with a stopword filter?  
+*Answer:* Removed tokens can leave position gaps; index and search analyzers must be compatible.
 
-**Câu 9.** Khi nào dùng `match_phrase_prefix`?  
-*Đáp án:* Khi token cuối của phrase chưa hoàn chỉnh, ví dụ autocomplete.
+**Question 9.** When should `match_phrase_prefix` be used?  
+*Answer:* When the final token of a phrase is incomplete, such as in autocomplete.
 
-**Câu 10.** Nếu field đã index với `index_options: docs`, có thể bật positions chỉ bằng update mapping không?  
-*Đáp án:* Không khôi phục được positions cũ; cần index mới có positions và reindex.
+**Question 10.** If a field was indexed with `index_options: docs`, can positions be enabled simply by updating the mapping?  
+*Answer:* Old positions cannot be recovered; a new index with positions and reindexing are required.
 
-**Câu 11.** `should` phrase boost trong bool query có luôn bắt buộc khớp không?  
-*Đáp án:* Không nếu đã có must/filter; mặc định nó thường chỉ tăng score, trừ khi đặt `minimum_should_match`.
+**Question 11.** Is a `should` phrase boost in a bool query always required to match?  
+*Answer:* No if `must`/`filter` are already present; by default it typically only boosts the score unless `minimum_should_match` is set.
 
-**Câu 12.** Khi cần quy tắc thứ tự/khoảng cách phức tạp hơn một phrase slop, nên xem query nào?  
-*Đáp án:* Intervals query.
+**Question 12.** When more complex ordering/spacing rules are needed beyond a phrase slop, which query should be considered?  
+*Answer:* The Intervals query.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 1. [Match phrase query — Elasticsearch Query DSL](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase).
-2. [Match query — operator, analyzer và minimum_should_match](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
+2. [Match query — operator, analyzer, and minimum_should_match](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
 3. [Match phrase prefix query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase-prefix).
-4. [Intervals query — quy tắc term positions](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-intervals-query).
+4. [Intervals query — term position rules](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-intervals-query).
 5. [Index options — docs, freqs, positions, offsets](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-options).
-6. [Position increment gap trong text field mapping](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/position-increment-gap).
-7. [Analyzer — pipeline char filter, tokenizer, token filter](https://www.elastic.co/docs/reference/text-analysis/analyzer).
-8. [Analyze API — kiểm tra token và position](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze).
+6. [Position increment gap in text field mapping](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/position-increment-gap).
+7. [Analyzer — char filter, tokenizer, token filter pipeline](https://www.elastic.co/docs/reference/text-analysis/analyzer).
+8. [Analyze API — inspect tokens and positions](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze).
 9. [Stop token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stop-tokenfilter).
 10. [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
 11. [Boolean query — must, should, filter, minimum_should_match](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query).
@@ -971,15 +971,15 @@ Backend nên kiểm soát:
 15. [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java).
 16. [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/).
 
-Các tài liệu Elastic dạng `/docs/reference` thường là bản hiện hành. Khi triển khai, hãy đối chiếu với phiên bản cluster và release train Java/Spring Data thực tế; token positions và kết quả phrase query cần được xác minh bằng dữ liệu của ứng dụng.
+Elastic documents under `/docs/reference` generally reflect current releases. During implementation, always verify against your actual cluster version and Java/Spring Data release train; token positions and phrase query results should be verified against your application's data.
 
-## 16. Dọn dữ liệu lab
+## 16. Cleaning Up Lab Data
 
-Chỉ xóa index sau khi hoàn thành thực hành trên môi trường lab riêng:
+Delete the indexes only after completing practice in your isolated lab environment:
 
 ```http
 DELETE /phrase_lab
 DELETE /no_positions_lab
 ```
 
-Các lệnh trên xóa index cùng toàn bộ document. Không chạy với index production hoặc dữ liệu dùng chung.
+These commands delete the indexes along with all their documents. Never run them against production indexes or shared data.

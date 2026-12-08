@@ -1,52 +1,52 @@
-# Eventual consistency risk: khi dữ liệu cũ cấp quyền thực hiện nghiệp vụ
+# Eventual consistency risk: when stale data authorizes business actions
 
-## 1. Eventual consistency ảnh hưởng đến bảo mật nghiệp vụ thế nào?
+## 1. How does eventual consistency affect business logic security?
 
-Trong chương **Distributed Consistency**, eventual consistency mô tả một dạng bảo đảm mà các bản sao có thể khác nhau tạm thời, rồi hội tụ theo giao thức khi các điều kiện đồng bộ được đáp ứng. Điều đó không tự bảo đảm rằng mọi lần đọc đều là mới nhất, mọi sự kiện đến đúng thứ tự, hoặc dữ liệu sẽ đồng bộ trong một khoảng thời gian cố định.
+In the **Distributed Consistency** chapter, eventual consistency describes a form of guarantee in which replicas may differ temporarily and then converge according to the protocol once synchronization conditions are met. This does not automatically guarantee that every read is the latest, every event arrives in order, or data synchronizes within a fixed time bound.
 
-Rủi ro bảo mật xuất hiện khi một bản sao cũ được dùng để cho phép hành động không còn hợp lệ: xuất hàng sau khi đơn đã hủy, đọc tài liệu sau khi quyền đã bị thu hồi, sử dụng voucher quá số lần cho phép hoặc áp dụng giá đã hết hiệu lực.
+Security risk arises when a stale copy is used to authorize an action that is no longer valid: shipping goods after an order was cancelled, reading a document after permissions were revoked, redeeming a voucher more times than allowed, or applying an expired price.
 
-Trong phạm vi module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, câu hỏi trọng tâm là:
+Within the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, the central question is:
 
-> Một quyết định đang dựa trên dữ liệu có độ trễ có thể phá vỡ bất biến nghiệp vụ nào, và dịch vụ nào có quyền chốt quyết định đó?
+> Which business invariant can a decision based on lagged data violate, and which service holds authority to finalize that decision?
 
-Một trang thống kê hiển thị chậm vài giây có thể chấp nhận được. Một API dùng chính bản sao đó để cấp quyền thanh toán hoặc giao hàng cần một hợp đồng khác. Độ trễ hiển thị và quyền thực hiện tác động là hai yêu cầu phải được xác định riêng.
+An analytics page lagging by a few seconds may be acceptable. An API using that same replica to authorize payment or shipment needs a different contract. Display latency and authorization to execute side effects are two requirements that must be defined separately.
 
-## 2. Hội tụ dữ liệu chưa đủ bảo vệ bất biến
+## 2. Data convergence is not enough to protect invariants
 
-### 2.1. Safety và liveness
+### 2.1. Safety and liveness
 
-Hai tính chất cần phân biệt:
+Two properties to distinguish:
 
-| Tính chất | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 | --- | --- | --- |
-| An toàn, hay safety | Có xảy ra một hành động bị cấm không? | Có xuất hàng cho đơn mà thao tác hủy đã thắng quyền quyết định không? |
-| Tiến triển, hay liveness | Một thao tác hợp lệ có đi đến kết quả không? | Đơn đã được chấp nhận có thoát khỏi trạng thái chờ khi hệ thống phục hồi không? |
+| Safety | Does a prohibited action ever occur? | Is a shipment created for an order where a cancellation operation already won decision authority? |
+| Liveness | Does a valid operation reach an outcome? | Does an accepted order leave the pending state once the system recovers? |
 
-Một hệ thống có thể hội tụ về trạng thái `CANCELLED` ở mọi màn hình nhưng đã gửi kiện hàng trước đó. Dữ liệu cuối cùng giống nhau không đảo ngược được tác động ngoài đời. Tương tự, hai vùng cùng cấp một quyền lợi “mỗi người một lần” rồi hợp nhất thành cờ `used = true` vẫn không xóa được hai quyền lợi đã cấp.
+A system can converge to `CANCELLED` on every screen yet have already dispatched the parcel beforehand. Identical final data does not reverse real-world side effects. Similarly, two regions both granting a "once per person" benefit and then merging into `used = true` still does not erase the two benefits already granted.
 
-Ngược lại, từ chối mọi hành động khi thiếu thông tin có thể giữ an toàn nhưng khiến thao tác không tiến triển. Thiết kế phải nêu rõ trường hợp nào được chờ, trường hợp nào bị từ chối và cách phục hồi sau lỗi.
+Conversely, rejecting every action when information is incomplete preserves safety but prevents operations from progressing. The design must explicitly state when to wait, when to reject, and how to recover after failure.
 
-### 2.2. Không mặc định có một giới hạn độ trễ
+### 2.2. Do not assume a fixed latency bound
 
-Độ trễ thường quan sát được là 100 ms không có nghĩa mọi bản sao đều mới trong 100 ms. Message có thể bị retry, nằm trong hàng lỗi, bị xử lý sai thứ tự hoặc dừng ở một consumer không khỏe. Khi mạng bị phân đoạn, độ trễ có thể kéo dài hơn nhiều.
+An ordinarily observed latency of 100 ms does not mean every replica is fresh within 100 ms. Messages can be retried, sit in a dead-letter queue, be processed out of order, or stall at an unhealthy consumer. During a network partition, lag can last much longer.
 
-Nếu nghiệp vụ yêu cầu một giới hạn cứng, hệ thống phải có cơ chế chứng minh điều kiện đó và cách xử lý khi không chứng minh được. Một biểu đồ độ trễ trung bình không phải bằng chứng dữ liệu của một đối tượng cụ thể đã đủ mới cho thao tác hiện tại.
+If the business requires a hard bound, the system must have a mechanism to prove that condition and a fallback for when it cannot be proved. An average latency chart is not proof that a specific object's data is fresh enough for the current operation.
 
-## 3. Kịch bản: đơn đã hủy nhưng phía kho vẫn thấy được duyệt
+## 3. Scenario: order cancelled, yet the warehouse still sees it as approved
 
-Giả sử dịch vụ đơn hàng sở hữu trạng thái đơn. Dịch vụ kho giữ một projection để tìm các đơn cần xử lý:
+Suppose the order service owns order state. The warehouse service maintains a projection to find orders ready for processing:
 
-| Mốc | Nguồn trạng thái đơn có thẩm quyền | Projection tại kho |
+| Time | Authoritative order state source | Warehouse projection |
 | --- | --- | --- |
-| T0 | `APPROVED`, phiên bản 17 | `APPROVED`, phiên bản 17 |
-| T1 | Yêu cầu hủy hợp lệ commit: `CANCELLED`, phiên bản 18 | Chưa nhận sự kiện, vẫn ở phiên bản 17 |
-| T2 | Vẫn `CANCELLED` | Worker đọc `APPROVED` và gọi bên vận chuyển |
-| T3 | `CANCELLED` | Nhận phiên bản 18, đổi thành `CANCELLED` |
+| T0 | `APPROVED`, version 17 | `APPROVED`, version 17 |
+| T1 | Valid cancel request commits: `CANCELLED`, version 18 | Has not received event yet, still at version 17 |
+| T2 | Still `CANCELLED` | Worker reads `APPROVED` and calls carrier |
+| T3 | `CANCELLED` | Receives version 18, updates to `CANCELLED` |
 
-Ở T3, hai nơi đã hội tụ nhưng quy tắc “đơn hủy thành công không được cấp quyền xuất hàng mới” đã bị phá vỡ.
+At T3, both places have converged, yet the rule "a successfully cancelled order must not be granted a new shipment authorization" has been broken.
 
-Một đoạn xử lý dễ mắc lỗi:
+An error-prone handler snippet:
 
 ```text
 order = fulfillment_projection.find(order_id)
@@ -54,51 +54,51 @@ if order.status == APPROVED:
     carrier.create_shipment(order)
 ```
 
-Thêm chữ ký vào sự kiện `OrderApproved` không giải quyết độ mới. Sự kiện đó có thể thật và từng đúng, nhưng quyền suy ra từ nó đã không còn phù hợp tại T2.
+Signing the `OrderApproved` event does not solve freshness. That event may be authentic and once true, yet the authorization inferred from it is no longer valid at T2.
 
-Ngay cả việc gọi API đọc trạng thái mới nhất rồi mới gọi bên vận chuyển vẫn có cửa sổ TOCTOU: hủy có thể commit giữa lần đọc và hành động. Cần một bước **giành quyền xuất hàng** cạnh tranh nguyên tử với hủy, thay vì một lần đọc đơn thuần.
+Even calling an API to read the latest state right before calling the carrier still has a TOCTOU window: cancellation can commit between the read and the action. A step that **claims dispatch authorization** atomically in contention with cancellation is required, rather than a plain read.
 
-## 4. Xác định chủ sở hữu của từng bất biến
+## 4. Identify the owner of each invariant
 
-Không nên giải quyết mọi vấn đề bằng một yêu cầu chung chung là “đọc dữ liệu mới hơn”. Trước hết cần gắn từng quy tắc với điểm có thẩm quyền:
+Do not solve every problem with a vague requirement to "read fresher data." First, bind each rule to its authoritative decision point:
 
-| Bất biến | Nơi chốt quyết định | Vai trò phù hợp của dữ liệu bất đồng bộ |
+| Invariant | Where the decision is finalized | Appropriate role for asynchronous data |
 | --- | --- | --- |
-| Hủy và cấp quyền xuất là hai kết quả loại trừ nhau | Chủ sở hữu trạng thái điều khiển đơn | Kho tìm ứng viên cần xử lý, giao diện hiển thị tiến độ |
-| Không giữ vượt tồn của một kho/SKU | Chủ sở hữu tồn kho hoặc lượng quyền tồn đã phân bổ | Trang sản phẩm và báo cáo tồn gần đúng |
-| Một khách chỉ nhận một quyền lợi trong một kỳ | Chủ sở hữu hạn mức/quyền lợi | Danh sách khuyến mại và thống kê |
-| Tác động phải dùng đúng nội dung đã duyệt | Chủ sở hữu nội dung và quyết định duyệt | Bản sao phục vụ tìm kiếm hoặc xem lịch sử |
-| Quyền đã thu hồi không còn được sử dụng theo hợp đồng | Điểm phân quyền có thẩm quyền hoặc giao thức cấp quyền được định nghĩa rõ | Cache quyền theo giới hạn và chính sách đã công bố |
+| Cancellation and dispatch authorization are mutually exclusive | Owner of order control state | Warehouse finding candidate orders to process; UI displaying progress |
+| Do not over-allocate stock of a warehouse/SKU | Owner of inventory or pre-allocated stock entitlements | Product pages and approximate stock reports |
+| A customer receives a benefit at most once per period | Owner of quota/entitlement | Promotion lists and analytics |
+| Side effects must use the exact approved content | Owner of content and approval decision | Replicas serving search or history views |
+| Revoked permissions can no longer be used per contract | Authoritative authorization point or clearly defined grant protocol | Permission caches within published bounds and policies |
 
-Chủ sở hữu ở đây là một điểm điều phối logic, không nhất thiết là một process duy nhất. Nhiều instance vẫn cần cùng ràng buộc dữ liệu hoặc giao thức điều phối để bảo vệ quyết định cạnh tranh.
+Here, an owner is a logical coordination point, not necessarily a single process. Multiple instances still need shared data constraints or a coordination protocol to protect contending decisions.
 
-Các bất biến cứng nên được chốt nơi có khả năng thực thi chúng nguyên tử, hoặc bằng một giao thức chứng minh quyền đã được phân bổ. Nếu một quy tắc chỉ được kiểm tra trên các bản sao độc lập, cần chứng minh vì sao hai quyết định cùng lúc vẫn không vi phạm quy tắc đó.
+Hard invariants should be finalized where they can be enforced atomically, or via a protocol proving the right has been allocated. If a rule is checked only on independent replicas, you must prove why two concurrent decisions still cannot violate that rule.
 
-## 5. Cấp quyền xuất hàng tại nguồn có thẩm quyền
+## 5. Granting dispatch authorization at the authoritative source
 
-### 5.1. Định nghĩa điểm thắng giữa hủy và xuất
+### 5.1. Defining the winning point between cancellation and dispatch
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> AWAITING_APPROVAL
-    AWAITING_APPROVAL --> APPROVED: Duyệt đúng nội dung
-    AWAITING_APPROVAL --> CANCELLED: Hủy hợp lệ
-    APPROVED --> CANCELLED: Hủy thắng quyền quyết định
-    APPROVED --> DISPATCH_COMMITTED: Cấp quyền xuất thắng
-    DISPATCH_COMMITTED --> SHIPPED: Kho xác nhận đã giao vận
+    AWAITING_APPROVAL --> APPROVED: Approved for exact content
+    AWAITING_APPROVAL --> CANCELLED: Valid cancellation
+    APPROVED --> CANCELLED: Cancellation wins decision
+    APPROVED --> DISPATCH_COMMITTED: Dispatch authorization wins
+    DISPATCH_COMMITTED --> SHIPPED: Warehouse confirms handed to carrier
     CANCELLED --> [*]
     SHIPPED --> [*]
 ```
 
-Trong mô hình này, `DISPATCH_COMMITTED` nghĩa là quyền xuất đã được cấp bền vững; chưa khẳng định kiện hàng đã rời kho. Sau mốc đó, hủy nếu được hỗ trợ phải đi qua quy trình chặn giao hoặc hoàn trả riêng, không tự chuyển về `CANCELLED` như thể quyền xuất chưa từng được cấp.
+In this model, `DISPATCH_COMMITTED` means dispatch authorization has been durably granted; it does not yet assert the parcel has left the warehouse. After that point, cancellation—if supported—must go through a separate intercept-shipment or return workflow, rather than transitioning back to `CANCELLED` as if dispatch authorization were never granted.
 
-“Hủy thành công” được định nghĩa bằng giao dịch chuyển trạng thái tại nguồn, không phải lúc người dùng bấm nút hoặc lúc request bắt đầu đi qua mạng. Điều này giúp xác định rõ kết quả khi hai yêu cầu cạnh tranh.
+"Successful cancellation" is defined by the state-transition transaction at the source, not when the user clicks a button or when the request enters the network. This makes the outcome deterministic when two requests contend.
 
-### 5.2. Gắn kiểm tra với phép chuyển trạng thái
+### 5.2. Binding checks to the state transition
 
-Một câu SQL minh họa tại dịch vụ sở hữu trạng thái:
+An illustrative SQL statement at the service owning state:
 
 ```sql
 UPDATE order_control
@@ -112,79 +112,79 @@ WHERE tenant_id = :tenant_id
   AND approved_content_version = content_version;
 ```
 
-Các cột được hiểu như sau: `version` là phiên bản trạng thái điều khiển đơn; `content_version` là phiên bản nội dung cần duyệt; `approved_content_version` ghi nhận nội dung đã được duyệt. Nội dung bao gồm các trường có ý nghĩa như mặt hàng, số lượng, giá và địa chỉ theo chính sách sản phẩm. Sửa nội dung không được phép tiếp tục dùng quyết định duyệt của phiên bản cũ.
+The columns mean: `version` is the order control state version; `content_version` is the version of the content requiring approval; `approved_content_version` records which content was approved. Content includes meaningful fields such as items, quantities, prices, and addresses per product policy. Editing content must not reuse an approval decision from an older version.
 
-Nguồn phải kiểm tra quyền của caller trên tenant và đơn trước khi cấp quyền xuất. Những điều kiện quyền có thể thay đổi phải được bảo vệ tại điểm quyết định theo mô hình phân quyền tương ứng; chỉ kiểm tra một lần ở gateway không tự giữ ổn định mọi nguồn quyền.
+The source must verify the caller's permission on the tenant and order before granting dispatch authorization. Permission conditions that can change must be protected at the decision point per the relevant authorization model; checking once at the gateway does not by itself keep all permission sources consistent.
 
-Phép chuyển hủy cạnh tranh trên cùng trạng thái nguồn. Theo mô hình khóa và transaction của DB, chỉ một nhánh hợp lệ được commit. Khi cập nhật 0 dòng hoặc engine báo xung đột, caller phải đọc lại kết quả hoặc retry theo chính sách; không tiếp tục xuất dựa trên projection cũ.
+The cancellation transition contends on the same source state. Per the DB's locking and transaction model, only one valid branch commits. When 0 rows are updated or the engine reports a conflict, the caller must re-read the outcome or retry per policy; it must not proceed to ship based on a stale projection.
 
-### 5.3. Permit, receipt và outbox cùng commit
+### 5.3. Permit, receipt, and outbox committed together
 
-Luồng cấp quyền tại nguồn:
+Authorization flow at the source:
 
 ```text
-xác thực caller và chuẩn hóa yêu cầu
+authenticate caller and normalize request
 
 BEGIN TRANSACTION
-  khóa và đọc order_control
-  kiểm tra quyền theo đối tượng
+  lock and read order_control
+  verify object-level authorization
 
-  nếu có receipt cho cùng request key:
-      kiểm tra cùng fingerprint
-      trả permit đã lưu theo quyền hiện tại
+  if receipt exists for the same request key:
+      verify same fingerprint
+      return stored permit subject to current authorization
 
-  thử chuyển APPROVED -> DISPATCH_COMMITTED với điều kiện phiên bản/nội dung
-  yêu cầu đúng một dòng thành công
-  tạo dispatch_permit và lưu receipt ổn định
-  ghi outbox để chuyển permit sang kho
+  attempt APPROVED -> DISPATCH_COMMITTED transition with version/content conditions
+  require exactly one row updated
+  create dispatch_permit and store stable receipt
+  write outbox to deliver permit to warehouse
 COMMIT
 
-trả permit đã commit
+return committed permit
 ```
 
-Permit cần định danh ổn định và ràng buộc nghiệp vụ để một đơn không được cấp nhiều quyền xuất độc lập. Ví dụ ràng buộc duy nhất `(tenant_id, order_id)` phù hợp khi mỗi đơn chỉ có một lần xuất logic. Nếu cho phép giao nhiều đợt, cần một kế hoạch đợt giao và khóa riêng được nguồn quản lý; không dùng mỗi event ID mới làm một đợt giao mới.
+The permit needs a stable identity and business constraints so an order cannot be granted multiple independent dispatch authorizations. For example, a unique constraint `(tenant_id, order_id)` fits when each order has only one logical dispatch. If split shipments are allowed, a shipment plan and separate source-managed keys are needed; do not turn every new event ID into a new shipment wave.
 
-Receipt, permit, trạng thái đơn và outbox phải cùng giao dịch cục bộ. Nếu mất phản hồi sau commit, retry cùng key khôi phục permit cũ. Nếu DB chưa cấp quyền hoặc kết quả chưa rõ, phía kho chờ hoặc phân giải, không coi lỗi mạng là một quyền xuất ngầm định.
+Receipt, permit, order state, and outbox must share the same local transaction. If the response is lost after commit, retrying with the same key recovers the old permit. If the DB did not grant authorization or the outcome is unknown, the warehouse waits or resolves—never treat a network error as an implicit dispatch authorization.
 
-Kho tiếp nhận permit qua kênh được xác thực, kiểm tra tenant, đích nhận và phạm vi hành động, rồi tạo công việc xuất với inbox và khóa nghiệp vụ cục bộ. Relay có thể gửi trùng; nhận được hai message không có nghĩa được tạo hai kiện hàng. Lời gọi bên vận chuyển cũng cần danh tính thao tác ổn định và cách tra cứu nếu kết quả chưa rõ.
+The warehouse receives the permit over an authenticated channel, checks tenant, target recipient, and action scope, and creates the shipment task using an inbox and local business lock. The relay may send duplicates; receiving two messages does not mean creating two parcels. Outbound carrier calls also need a stable operation identity and a lookup path if outcomes are unknown.
 
-## 6. Chọn chính sách độ mới theo tác động
+## 6. Choosing freshness policies by impact
 
-Không phải mọi endpoint cần cùng một mức nhất quán, nhưng mỗi endpoint cần một hợp đồng rõ ràng:
+Not every endpoint needs the same consistency level, but every endpoint needs an explicit contract:
 
-| Tác vụ | Cách dùng dữ liệu có độ trễ | Khi thiếu bằng chứng đủ mới |
+| Task | How lagged data may be used | When sufficiently fresh evidence is missing |
 | --- | --- | --- |
-| Hiển thị số đơn theo ngày | Cho phép bản sao và ghi rõ độ cập nhật khi cần | Có thể hiển thị dữ liệu cũ theo hợp đồng |
-| Liệt kê sản phẩm có thể còn hàng | Dùng để tìm kiếm, chưa hứa giữ hàng | Kiểm tra và chiếm tồn tại chủ sở hữu khi đặt |
-| Đọc tài liệu cần quyền đang có hiệu lực | Theo chính sách phân quyền và thu hồi đã định nghĩa | Từ chối hoặc chờ nếu không chứng minh được quyền theo yêu cầu |
-| Cấp quyền xuất hàng | Giành permit tại nguồn, không chỉ đọc trạng thái | Giữ chờ hoặc phân giải; không tự xuất |
-| Chốt giá hoặc duyệt nội dung | Kiểm tra đúng phiên bản tại điểm chốt | Yêu cầu xác nhận lại hoặc trả xung đột phiên bản |
-| Gửi tác động ra ngoài | Dựa trên ý định nghiệp vụ đã commit và quyền đã cấp | Không suy quyền từ message cũ hoặc lỗi mạng |
+| Displaying daily order counts | Allow replicas and indicate freshness as needed | May display stale data per contract |
+| Listing potentially in-stock products | Used for search, does not promise stock reservation | Check and claim stock at owner during checkout |
+| Reading documents requiring active permission | Per defined authorization and revocation policy | Deny or wait if required permission cannot be proved |
+| Granting shipment dispatch authorization | Claim permit at source, not just read status | Hold pending or resolve; do not ship autonomously |
+| Finalizing price or approving content | Verify exact version at finalization point | Require re-confirmation or return version conflict |
+| Sending external side effects | Based on committed business intent and granted rights | Do not infer authorization from stale messages or network errors |
 
-Với các quyết định nhạy cảm, thiếu thông tin không được tự biến thành cho phép. Chờ xử lý là một lựa chọn nghiệp vụ hợp lệ khi hệ thống chưa có đủ bằng chứng. Cần phân biệt trạng thái “đang xác minh” với “đã chấp nhận” để client không hành động tiếp dựa trên một kết quả chưa tồn tại.
+For sensitive decisions, missing information must not silently become permission. Waiting for resolution is a valid business choice when the system lacks sufficient evidence. Distinguish "verifying" from "accepted" so clients do not act further on a nonexistent result.
 
-Token hoặc permit có chữ ký chứng minh nội dung do nguồn tương ứng cấp theo giao thức. Nó không tự chứng minh quyền chưa bị thu hồi, chưa hết hạn hay chưa bị sử dụng. Cần kiểm tra đúng chủ thể, tenant, đối tượng, loại tác động, đích nhận, thời hạn nếu có và quy tắc sử dụng lại.
+A signed token or permit proves its content was issued by the corresponding source under the protocol. It does not by itself prove the right has not been revoked, expired, or already used. Verify the correct principal, tenant, object, action type, target, expiration if any, and reuse rules.
 
-Đối với permit xuất ở phần trước, quyền đã được giao tại trạng thái `DISPATCH_COMMITTED`; chính sách hủy sau mốc đó phải phối hợp với quyền đang tồn tại. Không vừa hứa permit có thể thực hiện độc lập khi nguồn mất kết nối, vừa hứa mọi thay đổi thu hồi ở nguồn có hiệu lực tức thì tại mọi nơi mà không có giao thức bổ sung.
+For the dispatch permit above, authorization has been delegated at `DISPATCH_COMMITTED`; cancellation policy after that milestone must coordinate with the existing authorization. You cannot simultaneously promise that a permit can execute independently while the source is disconnected and promise that every revocation at the source takes immediate effect everywhere without an additional protocol.
 
-## 7. Giữ projection khỏi đi lùi hoặc mất cập nhật
+## 7. Preventing projections from regressing or losing updates
 
-### 7.1. Outbox và inbox bảo vệ quá trình truyền, không thay thế quy tắc
+### 7.1. Outbox and inbox protect delivery, not rules
 
-Nguồn có thể ghi thay đổi trạng thái và outbox trong cùng transaction, rồi relay phát sự kiện. Consumer ghi inbox cùng transaction với cập nhật projection, ack sau khi có kết quả bền vững. Các bước này giúp phục hồi khi process chết hoặc broker giao lại.
+The source can write state changes and outbox in the same transaction, and a relay then publishes events. The consumer writes to the inbox in the same transaction as updating the projection, ACKing after durable results. These steps help recover when processes crash or the broker redelivers.
 
-Tuy nhiên:
+However:
 
-- Outbox không bảo đảm consumer đã cập nhật ngay khi nguồn commit.
-- Inbox chặn cùng danh tính sự kiện bị xử lý lặp, không tự chặn một sự kiện cũ có ID khác.
-- Giao nhận thành công không chứng minh trạng thái trong message vẫn cấp quyền thực hiện tác động.
-- Message bị kẹt trong hàng lỗi có thể làm projection ngừng tiến triển dù các message khác vẫn chạy.
+- Outbox does not guarantee the consumer updated immediately when the source committed.
+- Inbox prevents the same event identity from being processed twice; it does not automatically block an older event carrying a different ID.
+- Successful delivery does not prove the state inside the message still authorizes executing side effects.
+- A message stuck in a dead-letter queue can halt a projection's progress even while other messages continue flowing.
 
-Vì vậy projection cần quản lý phiên bản và nguồn dữ liệu, ngoài cơ chế giao nhận.
+Therefore, projections need version and source management in addition to delivery mechanisms.
 
-### 7.2. Sự kiện snapshot đầy đủ
+### 7.2. Full-snapshot events
 
-Giả sử sự kiện chứa toàn bộ trạng thái cần thay thế của một đơn và có phiên bản tăng theo nguồn cho chính đơn đó:
+Suppose an event carries the complete replacement state for an order and has a version increasing per source for that order:
 
 ```json
 {
@@ -198,7 +198,7 @@ Giả sử sự kiện chứa toàn bộ trạng thái cần thay thế của m�
 }
 ```
 
-Một phép cập nhật projection có điều kiện:
+A conditional projection update:
 
 ```sql
 UPDATE order_projection
@@ -211,245 +211,245 @@ WHERE tenant_id = :tenant_id
   AND source_version < :incoming_version;
 ```
 
-Nếu phiên bản 18 đã được áp dụng, snapshot phiên bản 17 đến sau không được ghi đè nó. Nếu chưa có dòng, cần đường insert với khóa duy nhất `(tenant_id, order_id)` và cách xử lý cạnh tranh phù hợp với DB; cập nhật 0 dòng không luôn có nghĩa đã nhận một bản cũ.
+If version 18 has already been applied, a snapshot for version 17 arriving later must not overwrite it. If no row exists yet, an insert path with a unique key `(tenant_id, order_id)` and DB-appropriate concurrency handling is needed; 0 updated rows does not always mean a stale copy was received.
 
-Điều kiện này chỉ bảo vệ projection theo giả định: cùng nguồn hợp lệ, phiên bản có ý nghĩa cho cùng aggregate, và snapshot thực sự chứa đủ dữ liệu cần thay thế. Nó không làm phiên bản 18 chắc chắn là trạng thái mới nhất hiện tại ở nguồn; nguồn có thể đã lên 19.
+This condition protects the projection only under its assumptions: same valid source, meaningful version for the same aggregate, and the snapshot genuinely contains all fields to replace. It does not make version 18 guaranteed to be the latest current state at the source; the source may already be at 19.
 
-Quyền phát snapshot cũng phải bị giới hạn. Nếu một nguồn không có thẩm quyền được tự gửi phiên bản cực lớn hoặc đổi tenant, nó có thể làm projection bị đầu độc. Version là bằng chứng thứ tự trong giao thức tin cậy, không phải một quyền có thể nhận tùy ý từ body.
+Authority to emit snapshots must also be restricted. If an unauthorized source can send an arbitrarily large version or swap tenants, it can poison the projection. Version is ordering evidence within a trusted protocol, not an authority blindly accepted from the body.
 
-### 7.3. Sự kiện delta cần xử lý khoảng trống
+### 7.3. Delta events need gap handling
 
-Không áp dụng máy móc quy tắc “nhận version lớn hơn thì bỏ version nhỏ hơn” cho mọi loại sự kiện.
-
-```text
-Phiên bản 11: cộng 100 đơn vị vào một bộ đếm
-Phiên bản 12: trừ 10 đơn vị
-```
-
-Nếu 12 đến trước rồi 11 bị bỏ vì cũ, bộ đếm có thể thiếu phép cộng 100. Đối với delta phụ thuộc chuỗi, cần phát hiện version kỳ vọng tiếp theo, lưu chờ hoặc phục hồi phần thiếu, hoặc tái dựng từ snapshot có thẩm quyền. Những phép toán có giao thức hợp nhất riêng phải chứng minh tính đúng của giao thức đó và cơ chế nhận diện thao tác trùng.
-
-Không ghi receipt “đã hoàn tất” cho một delta chưa áp dụng chỉ vì nó đến sớm. Việc chờ, retry hay đưa vào vùng lưu tạm cần có trạng thái bền vững phù hợp, để message không biến mất khỏi quy trình phục hồi.
-
-### 7.4. Tombstone và dữ liệu bị xóa
-
-Nếu xóa hẳn dòng projection mà không giữ dấu phiên bản xóa, một sự kiện tạo/cập nhật cũ đến muộn có thể làm đối tượng xuất hiện lại. Một tombstone lưu danh tính và phiên bản xóa giúp nhận diện trường hợp đó theo giao thức lưu dữ liệu đã chọn.
-
-Tombstone cũng có thời gian lưu và quy tắc khôi phục. Xóa dấu lịch sử trong khi vẫn cho phép replay sự kiện cũ có thể mở lại khả năng phục sinh dữ liệu hoặc quyền đã bị loại bỏ. Việc này cần được thiết kế cùng retention và backfill, không chỉ như một job dọn bảng.
-
-## 8. Quyền, giá và phê duyệt có nhiều nguồn phụ thuộc
-
-### 8.1. Một phiên bản không đại diện cho mọi nguồn
-
-Một quyết định có thể phụ thuộc đồng thời vào:
+Do not mechanically apply "accept higher version, drop lower version" to every event type.
 
 ```text
-order: ORD-2048, phiên bản 18
-approval: APR-71, nội dung đã duyệt phiên bản 4
-price: PRICE-25, phiên bản 6
-policy: tenant-a, phiên bản 12
-inventory: reservation RSV-91 còn quyền sử dụng
+Version 11: add 100 units to a counter
+Version 12: subtract 10 units
 ```
 
-Không so sánh trực tiếp “policy 12 lớn hơn price 6” để kết luận một bản mới hơn bản kia. Các phiên bản thuộc các miền khác nhau. Điều cần kiểm chứng là đúng quan hệ phụ thuộc: quyết định duyệt áp dụng cho nội dung nào, giá được chấp nhận tại phiên bản nào, quyền giữ tồn thuộc reservation nào và chính sách nào cấp quyền thực hiện.
+If 12 arrives first and 11 is dropped as stale, the counter may miss the +100 addition. For sequence-dependent deltas, detect the next expected version, buffer while waiting or recover the missing piece, or rebuild from an authoritative snapshot. Operations with custom merge protocols must prove protocol correctness and duplicate-operation detection.
 
-Đọc tuần tự nhiều API “mới nhất” cũng không tự tạo một snapshot nguyên tử chung. Một nguồn có thể thay đổi sau khi đã được đọc. Với bất biến cứng trải trên nhiều nguồn, cần giao thức cấp quyền/reservation, một điểm chốt quyết định phù hợp hoặc một cách tổ chức lại dữ liệu để bảo vệ điều kiện.
+Do not record a "completed" receipt for an unapplied delta merely because it arrived early. Waiting, retrying, or staging in temporary storage needs appropriate durable state so messages do not vanish from recovery workflows.
 
-### 8.2. Thu hồi quyền và partition
+### 7.4. Tombstones and deleted data
 
-Giả sử người dùng bị thu hồi quyền ở dịch vụ phân quyền, nhưng một API đang giữ cache cũ vẫn cho thao tác. Dữ liệu cuối cùng có thể đồng bộ sau đó, song thông tin đã bị lộ hoặc thay đổi đã được thực hiện.
+If a projection row is hard-deleted without keeping a deletion version marker, a late-arriving create/update event can resurrect the object. A tombstone storing identity and deletion version detects that case under the chosen data-storage protocol.
 
-Nếu hợp đồng yêu cầu mọi thao tác mới sau điểm thu hồi đều bị chặn, điểm cấp quyền và điểm thu hồi phải được điều phối theo hợp đồng đó. Khi không liên lạc được nơi xác minh, không thể tự biết một quyền còn hiệu lực hay đã bị thu hồi ở phía bị cô lập.
+Tombstones also have retention periods and recovery rules. Purging historical markers while still allowing replay of old events can reopen the possibility of resurrecting removed data or permissions. This must be designed together with retention and backfills, not merely as a table-cleanup job.
 
-Một hệ thống có thể chọn quyền được cấp theo thời hạn hoặc một lease với quy tắc rõ ràng. Khi đó phải chấp nhận và mô tả đúng khoảng quyền còn hiệu lực theo thiết kế, cùng điều kiện đồng hồ và thu hồi. Đặt TTL cho cache không tự biến nó thành một giao thức thu hồi tức thì.
+## 8. Permissions, prices, and approvals with multiple dependencies
 
-### 8.3. Phê duyệt gắn với nội dung
+### 8.1. One version does not represent every source
 
-Ví dụ một đơn được duyệt khi tổng tiền là 1 triệu, sau đó bị sửa thành 10 triệu trong khi projection vẫn hiển thị `approved = true`. Một cờ boolean không chứng minh nội dung mới đã được duyệt.
+A decision may depend simultaneously on:
 
-Nguồn phải lưu mối liên hệ giữa phê duyệt và phiên bản hoặc fingerprint nội dung được duyệt, rồi kiểm chứng tại điểm chốt. Nếu nội dung thay đổi, chuyển về trạng thái cần duyệt lại theo chính sách. Sự kiện `Approved` cũ không được tái cấp quyền cho một nội dung mới chỉ vì có cùng order ID.
+```text
+order: ORD-2048, version 18
+approval: APR-71, approved content version 4
+price: PRICE-25, version 6
+policy: tenant-a, version 12
+inventory: reservation RSV-91 still holds valid usage rights
+```
 
-Tương tự, giá hoặc hạn mức ở cache có thể hỗ trợ hiển thị, nhưng số tiền và quyền hưởng ưu đãi khi chốt phải được xác lập bởi nguồn có thẩm quyền hoặc một báo giá/quyền lợi đã được cấp với phạm vi rõ ràng.
+Do not directly compare "policy 12 is greater than price 6" to conclude one is newer than the other. Versions belong to different domains. What must be verified is the exact dependency relationship: which content the approval decision applies to, which price version was accepted, which reservation holds inventory rights, and which policy grants execution permission.
 
-## 9. Các kỹ thuật giảm độ trễ và giới hạn của chúng
+Sequentially reading multiple "latest" APIs also does not automatically create a shared atomic snapshot. One source may change after it was read. For hard invariants spanning multiple sources, you need a grant/reservation protocol, an appropriate decision finalization point, or data reorganization to protect the condition.
 
-| Kỹ thuật | Giúp được gì? | Không tự bảo đảm điều gì? |
+### 8.2. Permission revocation and partitions
+
+Suppose a user has permissions revoked at the authorization service, yet an API holding a stale cache still allows operations. Data may eventually synchronize afterward, yet information has already been exposed or changes executed.
+
+If the contract requires blocking all new operations after revocation, the grant point and revocation point must be coordinated under that contract. When the verification point is unreachable, you cannot automatically know whether a permission is still valid or was revoked on the isolated side.
+
+A system may choose to grant permissions with an expiration or lease under explicit rules. In that case, you must accept and accurately document the window during which permissions remain valid by design, along with clock and revocation conditions. Setting a cache TTL does not automatically turn it into an instant revocation protocol.
+
+### 8.3. Approvals bound to content
+
+For example, an order is approved when the total is 1 million, then edited to 10 million while a projection still shows `approved = true`. A boolean flag does not prove the new content was approved.
+
+The source must store the link between the approval and the approved content version or fingerprint, and verify it at the finalization point. If content changes, transition back to requiring re-approval per policy. A stale `Approved` event must not re-grant authorization to new content merely because it shares the same order ID.
+
+Similarly, cached prices or quotas can assist display, but the amount and benefit eligibility at checkout must be established by the authoritative source or an issued quote/benefit with an explicit scope.
+
+## 9. Latency-reduction techniques and their limits
+
+| Technique | What does it help with? | What does it NOT guarantee on its own? |
 | --- | --- | --- |
-| Đọc từ nguồn có thẩm quyền | Tránh phụ thuộc một replica chậm cho lần đọc đó | Điều kiện không thay đổi giữa đọc và ghi |
-| Read-your-writes | Phiên người dùng quan sát được kết quả viết của mình theo giao thức | Đã thấy các cập nhật của chủ thể khác hoặc mọi thay đổi quyền |
-| Chờ tối thiểu một version | Projection đã áp dụng tới mốc được yêu cầu cho đối tượng/phạm vi đó | Mốc đó vẫn là trạng thái mới nhất khi ra quyết định |
-| Sticky session | Có thể giảm việc đọc qua các bản sao khác nhau | Nhất quán khi failover hoặc khi dữ liệu được người khác cập nhật |
-| TTL và invalidation cache | Giảm khoảng thời gian thường gặp của dữ liệu cũ | Giới hạn cứng cho mọi lỗi, thứ tự message hoặc race ghi lại cache |
-| Dùng transaction và cập nhật có điều kiện tại nguồn | Gắn kiểm tra với tác động thuộc phạm vi nguồn đó | Nguyên tử xuyên nhiều DB hoặc tác động ngoài hệ thống |
+| Read from authoritative source | Avoids depending on a lagged replica for that read | Conditions do not change between read and write |
+| Read-your-writes | User session observes its own writes per protocol | Other principals' updates or all permission changes are seen |
+| Wait for at least a version | Projection has applied up to the required milestone for that object/scope | That milestone is still the latest state when deciding |
+| Sticky sessions | Can reduce reading across different replicas | Consistency on failover or when data is updated by others |
+| Cache TTL and invalidation | Reduces typical duration of stale data | Hard bound across all failures, message ordering, or cache-repopulation races |
+| Transactions and conditional updates at source | Binds checks to effects within that source's scope | Atomicity across multiple DBs or external side effects |
 
-Khi dùng mốc phiên bản, cần ghi rõ mốc thuộc aggregate, partition hoặc nguồn nào. Một watermark đã xử lý của partition không đại diện cho mọi partition; một con số “lag toàn hệ thống bằng 0” không tự chứng minh mọi phụ thuộc của một đơn đã hiện diện đúng.
+When using version milestones, specify which aggregate, partition, or source the milestone belongs to. A processed partition watermark does not represent all partitions; a "system-wide lag = 0" number does not automatically prove every dependency of an order is properly present.
 
-`last_synced_at` mới cũng chưa đủ nếu một message cụ thể bị kẹt hoặc bị bỏ. Ngược lại, một đối tượng lâu không cập nhật có timestamp cũ nhưng vẫn có thể đang chính xác. Cần theo dõi cả đường đi và phiên bản có ý nghĩa, không chỉ tuổi của một dòng dữ liệu.
+A recent `last_synced_at` is also insufficient if a specific message is stuck or dropped. Conversely, an object not updated for a long time has an old timestamp yet may still be accurate. Track both delivery paths and meaningful versions, not just a row's age.
 
-Timestamp từ nhiều máy có thể lệch nhau và không tự tạo thứ tự nhân quả. Chọn bản ghi “mới nhất” bằng đồng hồ không phải cách thay thế cho state machine, phiên bản nguồn hoặc giao thức hợp nhất đã được chứng minh.
+Timestamps from multiple machines can skew and do not automatically establish causal order. Picking the "latest" record by wall-clock time is not a substitute for state machines, source versions, or proven merge protocols.
 
-## 10. Hạn mức nhiều vùng: điều phối hoặc phân bổ quyền trước
+## 10. Multi-region quotas: coordinate or pre-allocate rights
 
-### 10.1. Hai bản sao cùng thấy còn hạn mức
+### 10.1. Two replicas both seeing remaining quota
 
-Giả sử một chương trình còn đúng một voucher. Vùng A và B đều đang thấy `remaining = 1`. Nếu mỗi vùng cấp một voucher độc lập rồi mới gửi cập nhật sang nhau, tổng đã cấp là 2. Hợp nhất bộ đếm sau đó không thể làm hai mã voucher chưa từng được cấp.
+Suppose a campaign has exactly one voucher left. Regions A and B both see `remaining = 1`. If each region grants one voucher independently and then sends updates to the other, the total granted is 2. Merging counters afterward cannot make two issued voucher codes un-issued.
 
-Một lựa chọn là định tuyến mọi quyết định cho cùng hạn mức về một chủ sở hữu có khả năng cập nhật nguyên tử. Chủ sở hữu có thể được chia theo tenant, chương trình hoặc khóa nghiệp vụ, nhưng cách định tuyến phải do hệ thống kiểm soát. Client không được tự chọn vùng hoặc shard khác để nhận lại cùng quyền lợi.
+One option is routing all decisions for the same quota to an owner capable of atomic updates. Ownership can be sharded by tenant, campaign, or business key, provided routing is system-controlled. Clients must not pick a different region or shard to claim the same benefit again.
 
-Khi nguồn quyết định không khả dụng, thao tác có thể phải chờ. Không tự cho cả hai vùng trở thành chủ sở hữu độc lập của cùng một quyền chưa được phân bổ.
+When the decision source is unavailable, the operation may have to wait. Do not let both regions become independent owners of the same unallocated right.
 
-### 10.2. Phân bổ trước lượng quyền không chồng lấn
+### 10.2. Pre-allocating non-overlapping rights
 
-Với một số tài nguyên đếm được, có thể phân chia quyền tiêu thụ trước:
+For certain countable resources, consumption rights can be partitioned upfront:
 
 ```text
-Tổng quyền Q = 100
-Cấp cho vùng A: qA = 60
-Cấp cho vùng B: qB = 40
+Total right Q = 100
+Allocated to region A: qA = 60
+Allocated to region B: qB = 40
 
-Mỗi vùng bảo vệ nguyên tử:
+Each region enforces atomically:
   0 <= cA <= qA
   0 <= cB <= qB
 
-Suy ra:
+Implies:
   cA + cB <= qA + qB = 100
 ```
 
-Cách này chỉ đúng nếu quyền được phân bổ thực sự không bị đếm hai lần, mỗi vùng chặn tiêu vượt phần mình và mọi đường cấp đều tuân thủ giao thức. Việc chuyển quyền giữa hai vùng cũng cần trạng thái và bằng chứng bền vững; không để cùng một lượng vừa còn được dùng ở nơi gửi vừa đã được dùng ở nơi nhận.
+This works only if allocated rights are genuinely not double-counted, each region blocks spending beyond its share, and every grant path obeys the protocol. Transferring rights between two regions also requires durable state and evidence; do not allow the same quota to remain usable at the sender while already usable at the receiver.
 
-Phân chia tổng lượng bảo vệ giới hạn tổng, chưa tự bảo vệ quy tắc “mỗi người chỉ một lần”. Một người vẫn có thể nhận ở hai vùng nếu danh tính tác động theo người dùng không được điều phối. Mỗi bất biến cần một lập luận riêng.
+Splitting a total quantity protects the aggregate cap, not automatically a "once per person" rule. One person could still claim in both regions if user-level action identities are not coordinated. Each invariant requires its own argument.
 
-### 10.3. Đổi chủ sở hữu và worker cũ
+### 10.3. Ownership transfer and stale workers
 
-Khi chuyển chủ hoặc phục hồi sau partition, worker cũ có thể vẫn đang chạy. Một lease hết hạn ở dịch vụ khóa không tự khiến process cũ ngừng tác động.
+During ownership handoff or partition recovery, an old worker may still be running. An expired lease in a lock service does not automatically stop the old process from producing side effects.
 
-Nếu dùng fencing token, nơi thực sự nhận lệnh phải kiểm tra và từ chối token cũ theo giao thức. Chỉ đính kèm một số tăng dần trong log mà DB hoặc dịch vụ đích không cưỡng chế thì không chặn được stale worker. Với dịch vụ ngoài không hỗ trợ cơ chế đó, cần một thiết kế cấp quyền và idempotency phù hợp ở ranh giới có thể kiểm soát.
+If using fencing tokens, the component actually receiving commands must verify and reject stale tokens per the protocol. Merely attaching a monotonically increasing number in logs without the DB or target service enforcing it does not stop stale workers. For external services lacking such mechanisms, an appropriate grant and idempotency design at a controllable boundary is required.
 
-Phân bổ quyền, điều phối chủ sở hữu và quyết định chờ đều là những lựa chọn có điều kiện. Không có một cache hoặc khóa cục bộ đơn lẻ tự giải quyết mọi bất biến xuyên vùng.
+Right allocation, owner coordination, and waiting policies are all conditional design choices. No single cache or local lock automatically solves all cross-region invariants.
 
-## 11. Phục hồi và bù trừ không được hợp thức hóa tác động sai
+## 11. Recovery and compensation must not legitimize invalid effects
 
-### 11.1. Trạng thái chờ phải có đường thoát
+### 11.1. Pending states must have exit paths
 
-Các trạng thái như `PENDING_VALIDATION`, `WAITING_FOR_VERSION` hoặc `RESOLVING` cần có điều kiện vào/ra, giới hạn retry, nơi lưu tiến độ và khả năng theo dõi. Không đánh dấu thành công chỉ để giải phóng hàng đợi khi nguồn chưa cấp quyền.
+States such as `PENDING_VALIDATION`, `WAITING_FOR_VERSION`, or `RESOLVING` need entry/exit conditions, retry limits, progress storage, and observability. Do not mark success just to drain queues when the source has not granted authorization.
 
-Khi phụ thuộc phục hồi, worker phải đọc lại trạng thái và dùng cùng danh tính thao tác. Điều kiện lúc retry có thể đã thay đổi: đơn đã hủy, quyền đã thu hồi hoặc báo giá đã hết hạn. Không tiếp tục dùng một quyết định cũ chỉ vì lần thử đầu từng đi đến bước đó.
+When dependencies recover, workers must re-read state and reuse the same operation identity. Conditions at retry time may have changed: the order cancelled, permissions revoked, or quote expired. Do not continue using an old decision merely because the first attempt reached that step.
 
-Nếu thiếu một version, hệ thống có thể yêu cầu phát lại phần thiếu hoặc lấy snapshot có thẩm quyền theo giao thức. Nếu message sai schema nằm trong hàng lỗi, cần xử lý nó hoặc có đường phục hồi tương đương; một cam kết “eventually consistent” không làm message lỗi tự biến thành đúng.
+If a version is missing, the system can request replay of the missing piece or fetch an authoritative snapshot per protocol. If a schema-invalid message sits in a dead-letter queue, handle it or provide an equivalent recovery path; an "eventually consistent" promise does not turn a broken message into a valid one.
 
-### 11.2. Saga không phải rollback tức thì
+### 11.2. Sagas are not instant rollbacks
 
-Saga tổ chức nhiều giao dịch cục bộ và các bước bù cho một quy trình phân tán. Nó giúp quản lý kết quả dở dang nhưng không tự bảo đảm mọi trạng thái trung gian đều được phép thực hiện mọi tác động.
+Sagas organize multiple local transactions and compensating steps for a distributed workflow. They help manage partial outcomes, yet do not automatically guarantee every intermediate state is permitted to perform every side effect.
 
-Nếu tiền đã thu nhưng quyền xuất chưa được cấp, hệ thống có thể cần chờ, hủy ủy quyền hoặc hoàn theo chính sách. Nếu kiện hàng đã rời kho, bước bù không giống việc rollback một dòng DB. Nếu thông tin đã bị lộ sau thu hồi quyền, một message bù không thể khiến người nhận chưa từng thấy thông tin.
+If funds were captured but dispatch authorization was never granted, the system may need to wait, void authorization, or refund per policy. If the parcel already left the warehouse, compensation is not like rolling back a DB row. If information was disclosed after permission revocation, a compensating message cannot make the recipient unsee the information.
 
-Vì vậy cần chặn tác động không được phép trước điểm khó đảo ngược. Các bước bù phải tham chiếu tác động gốc, có quyền và idempotency riêng; không tạo một khoản hoàn chỉ vì một read model tạm thời hiển thị trạng thái chưa cập nhật.
+Therefore, unauthorized side effects must be blocked before hard-to-reverse boundaries. Compensating steps must reference original side effects, have their own authorization and idempotency; do not issue a refund simply because a read model temporarily displays an un-updated status.
 
-### 11.3. Đối soát và backfill
+### 11.3. Reconciliation and backfill
 
-Đối soát nên so nguồn điều khiển, permit đã cấp và công việc phía kho theo các danh tính nghiệp vụ liên quan. Cần phân biệt độ trễ bình thường với trạng thái không thể hợp lệ, chẳng hạn một công việc xuất không có permit nguồn.
+Reconciliation should compare the control source, issued permits, and warehouse tasks using relevant business identities. Distinguish normal lag from impossible states, such as a shipment job lacking a source permit.
 
-Do mỗi dịch vụ có thể được đọc ở thời điểm khác nhau, một lần chụp rời rạc có thể tạo cảnh báo lệch tạm thời. Dùng các mốc phiên bản, receipt, thời điểm xử lý và bước xác minh tiếp theo để kết luận. Không vì thấy hai giá trị khác nhau mà tự sao chép một phía đè lên phía còn lại.
+Because each service may be read at different times, a fragmented snapshot can produce temporary mismatch alerts. Use version milestones, receipts, processing timestamps, and follow-up verification steps to conclude. Do not overwrite one side with the other simply upon seeing two different values.
 
-Backfill projection nên ghi vào đích và chế độ phù hợp với mục đích tái dựng. Phát lại lịch sử không được vô tình cấp permit, tạo giao hàng hoặc gửi hoàn tiền thật. Quyền thực hiện các tác động đó vẫn phải do luồng nghiệp vụ hiện tại quyết định.
+Projection backfills should write to targets and modes suited to reconstruction purposes. Replaying history must not accidentally grant permits, create shipments, or issue real refunds. Authority to execute those effects must remain governed by the live business flow.
 
-## 12. Kiểm thử rủi ro bằng lịch giao nhận có kiểm soát
+## 12. Testing risks with controlled delivery schedules
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Cách tạo điều kiện | Bất biến cần kiểm tra |
+| Scenario | How to set up the condition | Invariant to verify |
 | --- | --- | --- |
-| Projection kho chậm | Giữ lại `OrderCancelled`, để kho còn thấy `APPROVED` | Không tạo công việc xuất mới nếu nguồn đã hủy trước khi cấp permit |
-| Hủy đua với cấp permit | Hai transaction cạnh tranh tại nguồn | Chỉ một kết quả thắng theo state machine |
-| Snapshot đến ngược thứ tự | Giao version 18 trước 17 | Projection không đi lùi về 17 |
-| Delta bị thiếu | Giao delta 12 khi 11 chưa có | Phát hiện khoảng trống; không bỏ mất tác động 11 |
-| Message giao trùng | Relay hoặc broker gửi lại permit | Một công việc xuất logic theo khóa nghiệp vụ |
-| Mất phản hồi cấp permit | Nguồn commit rồi ngắt response | Retry cùng key khôi phục permit cũ |
-| Quyền bị thu hồi | Giữ cache quyền cũ, thao tác tiếp sau điểm thu hồi | Kết quả tuân thủ đúng hợp đồng thu hồi đã chọn |
-| Sửa nội dung sau duyệt | Thay số lượng, giá hoặc địa chỉ thuộc phạm vi duyệt | Quyết định duyệt cũ không cấp quyền cho nội dung mới |
-| Nguồn không khả dụng | Cắt kết nối tới điểm chốt quyết định | Chờ hoặc từ chối theo chính sách, không tự cho phép |
-| Sai nguồn hoặc tenant | Gửi snapshot/permit từ principal không được phép | Không đầu độc projection và không thực hiện tác động |
-| Xóa rồi replay sự kiện cũ | Xóa tại version mới, giao update version cũ | Không phục sinh đối tượng trái quy tắc tombstone |
-| Hai vùng tranh cùng hạn mức | Mỗi vùng đang thấy cùng một lượng còn lại | Tổng tiêu không vượt quyền đã được điều phối/phân bổ |
-| Đổi chủ sở hữu | Cho worker cũ gửi lệnh sau khi quyền đã chuyển | Nơi nhận cưỡng chế giao thức chặn lệnh cũ |
-| Hàng lỗi không tiến triển | Giữ một message phụ thuộc trong DLQ | Phát hiện chờ kéo dài và không coi đối tượng đã đủ mới |
-| Replay để dựng báo cáo | Chạy lại lịch sử vào projection thử nghiệm | Không tạo tác động thật ở kho, thanh toán hoặc quyền lợi |
+| Lagged warehouse projection | Hold back `OrderCancelled` so warehouse still sees `APPROVED` | Do not create new shipment task if source cancelled before permit grant |
+| Cancellation racing permit grant | Two competing transactions at the source | Only one outcome wins per state machine |
+| Out-of-order snapshots | Deliver version 18 before 17 | Projection does not regress to 17 |
+| Missing delta | Deliver delta 12 when 11 is absent | Gap detected; effect of 11 is not lost |
+| Duplicate delivery message | Relay or broker resends permit | One logical shipment task per business key |
+| Permit grant response lost | Source commits, then cuts off response | Retry with same key recovers old permit |
+| Permission revoked | Keep stale permission cache, act after revocation point | Result conforms to chosen revocation contract |
+| Edit content after approval | Change quantity, price, or address within approval scope | Old approval decision does not authorize new content |
+| Source unavailable | Cut connection to decision finalization point | Wait or reject per policy; do not auto-allow |
+| Wrong source or tenant | Send snapshot/permit from unauthorized principal | Does not poison projection and does not execute side effect |
+| Delete then replay stale event | Delete at newer version, deliver older update | Does not resurrect object violating tombstone rules |
+| Two regions contend on same quota | Each region sees the same remaining amount | Total consumption does not exceed coordinated/allocated rights |
+| Ownership transfer | Let stale worker send command after rights moved | Receiver enforces protocol blocking stale commands |
+| Stuck dead-letter queue | Keep a dependency message in DLQ | Prolonged wait detected; object not treated as fresh enough |
+| Replay to build reports | Replay history into a test projection | Does not create real side effects in warehouse, payment, or benefits |
 
-### 12.2. Tái hiện kịch bản hủy trước, kho đọc cũ sau
+### 12.2. Reproducing cancel-first, warehouse-reads-stale-later
 
-Một fixture xác định được thứ tự:
-
-```text
-1. Nguồn và projection cùng có APPROVED, version 17.
-2. Dừng giao sự kiện từ nguồn sang projection.
-3. Thực hiện hủy tại nguồn và chờ commit CANCELLED, version 18.
-4. Xác minh projection vẫn đang là APPROVED, version 17.
-5. Chạy worker kho theo luồng sản xuất.
-6. Worker phải yêu cầu permit tại nguồn và bị từ chối theo trạng thái.
-7. Kiểm tra không có permit mới và không có công việc xuất của lần thử.
-8. Mở giao sự kiện và kiểm tra projection hội tụ về CANCELLED.
-```
-
-Nếu bài chỉ đợi projection cập nhật xong rồi mới chạy worker, nó đã bỏ qua chính cửa sổ rủi ro cần kiểm tra. Không chỉ assertion trạng thái cuối; cần assertion cả số ý định xuất và tác động đã được tạo trong khoảng chậm.
-
-### 12.3. Tái hiện cuộc đua hủy và cấp quyền
-
-Dùng hai connection và hai worker riêng, đưa chúng đến barrier trước phép chuyển trạng thái tại nguồn. Sau khi cả hai kết thúc hoặc retry theo chính sách:
+A deterministic fixture sequence:
 
 ```text
-Nếu hủy được xác nhận thắng:
-  trạng thái nguồn = CANCELLED
-  không có dispatch permit của lần cấp quyền cạnh tranh
-  không có công việc xuất được tạo từ lần đó
-
-Nếu cấp quyền xuất được xác nhận thắng:
-  có đúng một permit nghiệp vụ đã commit
-  hủy không được báo thành công theo nhánh trước xuất
-  giao lại permit không tạo công việc xuất logic thứ hai
+1. Source and projection both have APPROVED, version 17.
+2. Pause event delivery from source to projection.
+3. Execute cancellation at source and wait for CANCELLED, version 18 commit.
+4. Verify projection still shows APPROVED, version 17.
+5. Run warehouse worker following production flow.
+6. Worker must request permit at source and be rejected by state.
+7. Verify no new permit and no shipment job from the attempt.
+8. Resume event delivery and verify projection converges to CANCELLED.
 ```
 
-Không yêu cầu cùng một bên luôn thắng mọi lịch chạy. Điều phải luôn đúng là hệ thống không đồng thời báo hủy thành công theo nhánh này và cấp quyền xuất mới cho cùng phạm vi.
+If a test simply waits for the projection to finish updating before running the worker, it skips the exact risk window being tested. Do not assert only the final state; assert the count of shipment intents and side effects created during the lag window.
 
-### 12.4. Kiểm tra cả an toàn lẫn tiến triển
+### 12.3. Reproducing the cancellation vs. authorization race
 
-Sau khi khôi phục đường truyền, cần kiểm tra thao tác hợp lệ không bị chờ mãi và projection đạt mốc mong đợi. Dùng polling có deadline theo hợp đồng của bài kiểm thử, thay vì một lần `sleep` rồi giả định mọi môi trường đều đã đồng bộ.
+Use two connections and two separate workers, bringing them to a barrier before the source state transition. After both finish or retry per policy:
 
-Deadline kiểm thử giúp phát hiện không tiến triển; nó không tự tạo ra một bảo đảm độ trễ cho sản phẩm. Bài kiểm thử cần cả trường hợp chậm hơn thông thường, message lặp, đổi thứ tự và mất phản hồi ở điểm commit.
+```text
+If cancellation is confirmed to win:
+  source status = CANCELLED
+  no dispatch permit from the competing authorization attempt
+  no shipment job created from that attempt
 
-Với bên vận chuyển hoặc dịch vụ ngoài, kiểm tra tác động theo hợp đồng idempotency thực tế của ranh giới đó. Một inbox trong kho chưa đủ chứng minh bên ngoài không tạo trùng nếu adapter dùng ID mới mỗi lần retry.
+If dispatch authorization is confirmed to win:
+  exactly one committed business permit exists
+  cancellation is not reported as succeeded under the pre-dispatch branch
+  redelivering the permit does not create a second logical shipment job
+```
 
-## 13. Quan sát theo đối tượng và theo điểm quyết định
+Do not require the same side to always win every schedule. What must always hold is that the system never simultaneously reports cancellation succeeded under this branch and issues a new dispatch authorization for the same scope.
 
-Nhật ký nên liên kết được tenant, order, request key ở dạng phù hợp, phiên bản nguồn được quan sát, phiên bản nội dung đã duyệt, permit ID, message ID, kết quả cấp quyền và mã tương quan. Không ghi secret ký, token đầy đủ hoặc dữ liệu nhạy cảm vượt nhu cầu điều tra.
+### 12.4. Testing both safety and liveness
 
-Những chỉ số có ý nghĩa gồm:
+After restoring communication, verify valid operations do not wait forever and projections reach expected milestones. Use polling with a deadline per the test contract, rather than a single `sleep` assuming every environment has synchronized.
 
-- Khoảng cách phiên bản hoặc mốc xử lý theo nguồn/phạm vi, không chỉ lag trung bình.
-- Số yêu cầu bị từ chối vì projection hoặc phiên bản nội dung đã cũ.
-- Số thao tác đang chờ nguồn xác minh và thời gian chờ theo loại phụ thuộc.
-- Số lần cấp permit, replay trả permit cũ và xung đột fingerprint.
-- Số khoảng trống delta, sự kiện sai thứ tự, tombstone bị replay và message trong hàng lỗi.
-- Số công việc không có bằng chứng quyền nguồn, cùng kết quả đối soát.
-- Phần quyền đã phân bổ, đã tiêu và đang chuyển giữa các vùng nếu dùng mô hình phân bổ.
+Test deadlines detect lack of progress; they do not by themselves create a production latency guarantee. Tests must include slower-than-normal runs, duplicate messages, reordering, and lost responses at commit points.
 
-Một dashboard xanh theo độ trễ trung bình không thay thế được bằng chứng cho một hành động cụ thể. Khi điều tra một đơn, cần biết dịch vụ nào quyết định, dựa trên phiên bản nào, quyền nào đã được cấp và tác động nào đã commit.
+For carriers or external services, verify side effects against that boundary's real idempotency contract. A warehouse inbox alone does not prove the external party will not duplicate if the adapter generates a new ID on every retry.
 
-Định nghĩa cảnh báo cho trạng thái chờ quá lâu và sai lệch bất biến riêng. Độ trễ cao cần phục hồi luồng đồng bộ; một giao hàng không có permit cần điều tra đường đi đã bỏ qua kiểm soát. Hai vấn đề đó không nên bị gộp thành cùng một lỗi “cache chậm”.
+## 13. Observability per object and per decision point
 
-## 14. Checklist áp dụng
+Logs should correlate tenant, order, request key in an appropriate form, observed source version, approved content version, permit ID, message ID, grant outcome, and correlation ID. Do not log signing secrets, full tokens, or sensitive data beyond investigative needs.
 
-- [ ] Đã phân biệt dữ liệu hiển thị với dữ liệu có quyền cấp tác động nghiệp vụ.
-- [ ] Mỗi bất biến có một chủ sở hữu hoặc một giao thức phân bổ/điều phối được xác định.
-- [ ] Hủy, xuất, thanh toán và phê duyệt có điểm quyết định cùng quy tắc cạnh tranh rõ ràng.
-- [ ] Kiểm tra quyền và phiên bản gắn với thao tác có hiệu lực, không chỉ với một lần đọc trước đó.
-- [ ] Permit hoặc reservation có phạm vi, danh tính, thời hạn nếu cần và cách xử lý trùng.
-- [ ] Projection chống đi lùi; snapshot và delta có chính sách xử lý khoảng trống khác nhau.
-- [ ] Phiên bản và watermark được hiểu trong đúng phạm vi nguồn/aggregate/partition.
-- [ ] Thu hồi quyền, thay đổi giá và sửa nội dung đã duyệt có hợp đồng độ mới cụ thể.
-- [ ] Mất kết nối tới nguồn không tự biến thành cho phép tác động nhạy cảm.
-- [ ] Outbox, inbox, retry và DLQ có đường phục hồi bền vững.
-- [ ] Hạn mức nhiều vùng có chứng minh không cấp trùng quyền, kể cả khi đổi chủ sở hữu.
-- [ ] Bù trừ không được dùng để bỏ qua kiểm soát trước tác động khó đảo ngược.
-- [ ] Có kiểm thử giữ lại sự kiện, sai thứ tự, replay và cuộc đua tại nguồn.
-- [ ] Có quan sát và đối soát theo đối tượng, bằng chứng quyền và phiên bản.
+Meaningful metrics include:
 
-Eventual consistency có thể phù hợp với nhiều luồng đọc và trao đổi dữ liệu, nhưng quyền thực hiện tác động phải có cơ sở rõ ràng. Bảo vệ bất biến ngay tại điểm cấp quyền giúp hệ thống tiếp tục an toàn trong khoảng các bản sao chưa đồng bộ, thay vì chỉ hy vọng trạng thái cuối sẽ sửa được hậu quả.
+- Version distance or processing milestone lag per source/scope, not just average lag.
+- Number of requests rejected due to stale projection or content version.
+- Number of operations awaiting source verification and wait duration by dependency type.
+- Number of permit grants, replays returning old permits, and fingerprint conflicts.
+- Number of delta gaps, out-of-order events, replayed tombstones, and messages in DLQ.
+- Number of jobs lacking source authorization evidence, along with reconciliation outcomes.
+- Allocated, consumed, and in-transit quota shares across regions if an allocation model is used.
+
+A green dashboard based on average latency does not replace evidence for a specific action. When investigating an order, you must know which service decided, based on which version, which right was granted, and which effect committed.
+
+Define separate alerts for prolonged waiting states and invariant discrepancies. High lag needs sync pipeline recovery; a shipment without a permit requires investigating a path that bypassed controls. Those two issues should not be lumped into one "slow cache" error.
+
+## 14. Implementation checklist
+
+- [ ] Distinguished display data from data authorized to trigger business side effects.
+- [ ] Every invariant has a defined owner or allocation/coordination protocol.
+- [ ] Cancellation, dispatch, payment, and approval have clear decision points and contention rules.
+- [ ] Permission and version checks are bound to the active operation, not just an earlier read.
+- [ ] Permits or reservations have scope, identity, expiration if needed, and duplicate handling.
+- [ ] Projections prevent regression; snapshots and deltas have distinct gap-handling policies.
+- [ ] Versions and watermarks are interpreted within their exact source/aggregate/partition scope.
+- [ ] Permission revocation, price changes, and edits to approved content have explicit freshness contracts.
+- [ ] Disconnection from the source does not silently permit sensitive side effects.
+- [ ] Outbox, inbox, retries, and DLQ have durable recovery paths.
+- [ ] Multi-region quotas prove no duplicate rights are granted, even across ownership handoffs.
+- [ ] Compensation is not used to skip checks before hard-to-reverse side effects.
+- [ ] Tests cover held-back events, out-of-order delivery, replays, and races at the source.
+- [ ] Observability and reconciliation exist per object, authorization evidence, and version.
+
+Eventual consistency can fit many read and data-exchange flows, but authorization to execute side effects must rest on a clear foundation. Protecting invariants right at the authorization point keeps the system safe while replicas are out of sync, rather than merely hoping the final state will undo the aftermath.

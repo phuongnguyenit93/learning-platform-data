@@ -1,90 +1,90 @@
-# Kiểm thử cạnh tranh cập nhật và gửi thao tác lặp
+# Testing Concurrent Updates and Duplicate Submissions
 
-Trong ứng dụng Model–View–Controller (MVC), nhiều request có thể cùng đọc và thay đổi một dữ liệu gần như đồng thời. Người dùng có thể mở một đơn hàng ở hai tab, hai nhân viên cùng sửa một hồ sơ, hoặc trình duyệt gửi lại lệnh vì mạng bị gián đoạn. Một thao tác cũng có thể được gửi hai lần khi người dùng nhấn nút liên tiếp, client tự retry hoặc proxy gửi lại request sau timeout.
+In a Model–View–Controller (MVC) application, multiple requests can read and modify the same data nearly simultaneously. A user might open an order in two browser tabs, two staff members might edit the same record concurrently, or a browser might re-send a command due to an interrupted network connection. An action can also be submitted twice when a user double-clicks a button, a client retries automatically, or a proxy replays a request after a timeout.
 
-Những tình huống này không được giải quyết chỉ bằng cách vô hiệu hóa nút trong View. Máy chủ phải bảo vệ dữ liệu ở tầng nghiệp vụ và cơ sở dữ liệu; kiểm thử phải tạo được tình huống cạnh tranh thật để chứng minh chỉ một kết quả hợp lệ được ghi nhận. Bài học này trình bày cách nhận diện race condition, chọn cơ chế đồng bộ và viết kiểm thử đáng tin cậy cho các request cạnh tranh hoặc lặp.
+These issues cannot be solved merely by disabling a button in the View. The server must protect data at the business and database layers, and tests must reproduce real contention to prove only one valid outcome is persisted. This lesson explains how to identify race conditions, choose synchronization mechanisms, and write reliable tests for concurrent or duplicate requests.
 
-## 1. Hai vấn đề khác nhau: cập nhật cạnh tranh và thao tác lặp
+## 1. Two distinct problems: concurrent updates and duplicate submissions
 
-Hai tình huống thường xuất hiện cùng nhau nhưng cần được phân biệt:
+These two situations frequently appear together yet must be distinguished:
 
-- **Cập nhật cạnh tranh (concurrent update):** hai hoặc nhiều request thao tác trên cùng dữ liệu trong khoảng thời gian chồng lấn. Kết quả có thể ghi đè thay đổi của nhau hoặc vi phạm bất biến.
-- **Gửi thao tác lặp (duplicate submission):** cùng một ý định nghiệp vụ được gửi nhiều lần. Hệ thống có thể tạo hai đơn, trừ tiền hai lần hoặc gửi nhiều thông báo.
+- **Concurrent update:** two or more requests operate on the same data in overlapping time windows. Results may overwrite one another or violate invariants.
+- **Duplicate submission:** the exact same business intent is sent multiple times. The system could create two orders, charge twice, or send duplicate notifications.
 
-Ví dụ một đơn hàng có trạng thái `DRAFT`:
+Consider an order in the `DRAFT` state:
 
-1. Nhân viên A và B cùng mở trang chi tiết.
-2. Cả hai đều nhìn thấy trạng thái `DRAFT`.
-3. A xác nhận đơn.
-4. B cũng gửi lệnh xác nhận từ trang đã mở trước đó.
+1. Staff members A and B both open the detail page.
+2. Both see the `DRAFT` status.
+3. A confirms the order.
+4. B also sends a confirm command from the previously opened page.
 
-Đây là cập nhật cạnh tranh trên cùng trạng thái. Nếu B nhấn nút hai lần hoặc client retry POST của B, hệ thống còn gặp thao tác lặp.
+This is a concurrent update on the same state. If B clicks the button twice or B's client retries the POST, the system also faces a duplicate submission.
 
-| Tình huống | Rủi ro chính | Cơ chế thường dùng |
+| Scenario | Primary risk | Common mechanism |
 |---|---|---|
-| Hai người sửa cùng một bản ghi | Lost update, ghi đè dữ liệu mới | Optimistic locking, pessimistic locking |
-| Hai request cùng đặt chỗ cuối cùng | Vượt số lượng còn lại | Atomic update, row lock, constraint |
-| Cùng một lệnh thanh toán được gửi lại | Trừ tiền hoặc tạo giao dịch hai lần | Idempotency key, mã giao dịch duy nhất |
-| Consumer xử lý lại message | Tác động bên ngoài bị lặp | Deduplication, inbox/outbox, idempotent handler |
-| Client timeout sau khi server đã commit | Người dùng retry dù thao tác đã thành công | Idempotency và truy vấn trạng thái kết quả |
+| Two users edit the same record | Lost update, overwriting newer data | Optimistic locking, pessimistic locking |
+| Two requests book the last available slot | Exceeding remaining capacity | Atomic update, row lock, constraint |
+| Same payment command re-sent | Double charge or duplicate transaction | Idempotency key, unique transaction reference |
+| Consumer re-processes a message | Repeated external side effects | Deduplication, inbox/outbox, idempotent handler |
+| Client times out after server commit | User retries despite prior success | Idempotency and status inquiry |
 
-Một request hợp lệ về cấu trúc và quyền vẫn có thể không còn hợp lệ tại thời điểm ghi. Vì vậy, validation ở Controller không thay thế kiểm soát đồng thời trong application service, Model và database.
+A request that passes structural validation and authorization can still be invalid at write time. Consequently, Controller validation never replaces concurrency control in application services, Models, and the database.
 
-## 2. Hiểu race condition và lost update
+## 2. Understanding race conditions and lost updates
 
-Race condition xuất hiện khi kết quả phụ thuộc vào thứ tự hoặc thời điểm các thao tác chạy đồng thời. Một ví dụ đơn giản là hai request cùng đọc số lượng tồn kho:
-
-```text
-Tồn kho ban đầu: 1
-
-Request A đọc tồn kho = 1
-Request B đọc tồn kho = 1
-Request A kiểm tra đủ hàng
-Request B kiểm tra đủ hàng
-Request A ghi tồn kho = 0
-Request B ghi tồn kho = 0
-
-Kết quả: hai đơn được chấp nhận dù chỉ có một sản phẩm.
-```
-
-Giá trị cuối trong database vẫn là 0 nên có thể không thấy lỗi bằng cách chỉ kiểm tra số tồn. Lỗi nằm ở việc hai đơn đều được chấp nhận dựa trên cùng một giá trị cũ.
-
-### Lost update
-
-Lost update xảy ra khi hai request đọc cùng một phiên bản, mỗi request tính giá trị mới, rồi lần ghi sau ghi đè kết quả của lần ghi trước.
-
-Ví dụ số dư ban đầu là 100:
+A race condition arises when the outcome depends on the relative ordering or timing of concurrent operations. A classic example is two requests reading inventory count simultaneously:
 
 ```text
-Request A đọc 100, muốn cộng 20, tính ra 120
-Request B đọc 100, muốn trừ 10, tính ra 90
-Request A ghi 120
-Request B ghi 90
+Initial stock: 1
 
-Kết quả cuối: 90
-Kết quả đúng nếu cả hai thao tác được áp dụng: 110
+Request A reads stock = 1
+Request B reads stock = 1
+Request A checks stock sufficient
+Request B checks stock sufficient
+Request A writes stock = 0
+Request B writes stock = 0
+
+Result: two orders accepted even though only one item existed.
 ```
 
-Đây là lý do không nên dựa vào quy trình “đọc, tính trong Java, ghi lại” nếu có thể có request đồng thời. Phải có cơ chế đảm bảo thao tác dựa trên trạng thái còn hợp lệ.
+The final database value is still `0`, so inspecting the stock count alone can hide the defect. The bug is that two orders succeeded based on the same stale read.
 
-### Xác định bất biến cần bảo vệ
+### Lost updates
 
-Trước khi chọn locking, hãy viết rõ điều kiện không được phép bị phá vỡ:
+A lost update occurs when two requests read the same version, each computes a new value, and the later write overwrites the earlier write.
 
-- Số lượng tồn kho không được âm.
-- Một mã đặt chỗ chỉ được cấp cho một khách hàng.
-- Một đơn hàng chỉ được xác nhận từ trạng thái cho phép.
-- Một khóa đăng ký chỉ được sử dụng một lần.
-- Một payment intent chỉ tạo tối đa một giao dịch thành công.
-- Tổng số chỗ đã xác nhận không vượt sức chứa.
+Suppose the initial balance is 100:
 
-Kiểm thử phải xác minh bất biến và tác động nghiệp vụ cuối cùng, không chỉ kiểm tra HTTP status.
+```text
+Request A reads 100, wants to add 20, computes 120
+Request B reads 100, wants to subtract 10, computes 90
+Request A writes 120
+Request B writes 90
 
-## 3. Optimistic locking với version
+Final result: 90
+Expected result if both applied: 110
+```
 
-Optimistic locking phù hợp khi xung đột không thường xuyên. Mỗi bản ghi có một trường version. Khi đọc, ORM lấy version hiện tại; khi cập nhật, câu lệnh SQL chỉ thành công nếu version vẫn giống giá trị đã đọc. Nếu một request khác đã cập nhật trước, request sau nhận lỗi xung đột thay vì ghi đè âm thầm.
+This is why "read, compute in Java, write back" cannot be relied upon when concurrent requests are possible. You need a mechanism ensuring mutations operate only on still-valid state.
 
-Ví dụ với JPA:
+### Define the invariants to protect
+
+Before picking a locking strategy, state explicitly which conditions must never break:
+
+- Inventory count must never go negative.
+- A reservation code can belong to at most one customer.
+- An order can be confirmed only from an eligible state.
+- A registration token can be redeemed only once.
+- A payment intent creates at most one successful charge.
+- Total confirmed seats never exceed capacity.
+
+Tests must verify invariants and final business side effects, not just HTTP status codes.
+
+## 3. Optimistic locking with version fields
+
+Optimistic locking fits scenarios where conflicts are infrequent. Each record carries a version field. On read, the ORM fetches the current version; on update, SQL succeeds only if the version still matches what was read. If another request updated first, the later request fails with a conflict instead of silently overwriting.
+
+Example with JPA:
 
 ```java
 @Entity
@@ -107,7 +107,7 @@ public class Order {
 }
 ```
 
-Khi flush, JPA provider thường phát lệnh tương đương:
+On flush, the JPA provider typically issues an update equivalent to:
 
 ```sql
 UPDATE orders
@@ -115,11 +115,11 @@ SET status = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Nếu không có hàng nào được cập nhật vì version đã đổi, provider báo optimistic locking failure. Tùy thời điểm flush và commit, lỗi có thể xuất hiện khi gọi `flush()` hoặc khi transaction commit.
+If zero rows are updated because the version changed, the provider raises an optimistic locking failure. Depending on flush and commit timing, the error may surface on `flush()` or at transaction commit.
 
-### Xử lý xung đột trong MVC
+### Handling conflicts in MVC
 
-Application service để transaction rollback khi xảy ra optimistic locking failure. Ở biên HTTP, ứng dụng có thể ánh xạ xung đột thành `409 Conflict` và yêu cầu người dùng tải lại dữ liệu:
+Application services let the transaction roll back when an optimistic locking failure occurs. At the HTTP boundary, the application can map the conflict to `409 Conflict` and prompt the user to reload:
 
 ```java
 @RestControllerAdvice
@@ -132,21 +132,21 @@ public class ApiConflictHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ApiError(
                 "CONCURRENT_UPDATE",
-                "Dữ liệu đã được thay đổi. Hãy tải lại trước khi thử lại."
+                "Data has changed. Please reload before trying again."
             ));
     }
 }
 ```
 
-Đây là ví dụ rút gọn; trong ứng dụng thực tế cần kiểm tra cả exception được bọc ở tầng transaction và tránh khai báo handler trùng lặp. Không bắt lỗi optimistic lock bên trong transaction rồi tiếp tục ghi như thể transaction vẫn hợp lệ.
+This is a condensed example; real applications must account for exceptions wrapped by the transaction layer and avoid duplicate exception handlers. Never swallow an optimistic lock failure inside a transaction and continue writing as if the transaction were still valid.
 
-Với form HTML, có thể trả lại trang thông báo xung đột kèm đường dẫn tải dữ liệu mới. Nếu dùng ETag và `If-Match`, `412 Precondition Failed` cũng là một lựa chọn phù hợp khi điều kiện phiên bản của HTTP không còn đúng. Hãy giữ một hợp đồng lỗi nhất quán cho client.
+For HTML forms, return a conflict page with a link to reload fresh data. When using ETags and `If-Match`, `412 Precondition Failed` is also appropriate when the HTTP precondition no longer holds. Keep the error contract consistent for clients.
 
-## 4. Pessimistic locking và cập nhật nguyên tử
+## 4. Pessimistic locking and atomic updates
 
-Pessimistic locking khóa bản ghi trong transaction để request khác phải chờ hoặc thất bại khi lấy khóa. Cách này phù hợp với đoạn xử lý có xung đột thường xuyên hoặc cần tuần tự hóa một tài nguyên trong thời gian ngắn.
+Pessimistic locking locks the row inside a transaction so competing requests wait or fail to acquire the lock. This fits high-contention hotspots or short-lived serialization on a single resource.
 
-Ví dụ Spring Data JPA:
+Spring Data JPA example:
 
 ```java
 public interface InventoryRepository
@@ -158,7 +158,7 @@ public interface InventoryRepository
 }
 ```
 
-Application service giữ khóa trong transaction:
+The application service holds the lock within a transaction:
 
 ```java
 @Transactional
@@ -170,17 +170,17 @@ public void reserve(UUID inventoryId, int quantity) {
 }
 ```
 
-Pessimistic lock cần được dùng có chủ đích:
+Use pessimistic locks deliberately:
 
-- Transaction phải ngắn; không gọi dịch vụ bên ngoài khi đang giữ khóa.
-- Các luồng lấy nhiều khóa cần thứ tự nhất quán để giảm deadlock.
-- Phải có timeout và xử lý lock timeout/deadlock phù hợp.
-- Hành vi khóa phụ thuộc database, isolation level và query thực tế.
-- Cần kiểm thử trên cùng loại database được dùng khi triển khai.
+- Keep transactions short; never call external network services while holding locks.
+- Acquire multiple locks in a consistent order across flows to reduce deadlocks.
+- Configure timeouts and handle lock timeouts/deadlocks properly.
+- Lock semantics depend on database engine, isolation level, and actual query execution.
+- Test against the same database engine used in deployment.
 
-### Atomic update
+### Atomic updates
 
-Với thao tác đơn giản như giảm tồn kho, một câu lệnh có điều kiện có thể vừa kiểm tra vừa cập nhật:
+For simple operations like decrementing stock, a conditional update statement checks and mutates in one step:
 
 ```sql
 UPDATE inventory
@@ -189,16 +189,16 @@ WHERE id = :inventoryId
   AND available >= :quantity;
 ```
 
-Ứng dụng kiểm tra số hàng bị ảnh hưởng:
+The application checks the affected row count:
 
-- `1`: cập nhật thành công.
-- `0`: không tồn tại bản ghi hoặc không đủ tồn kho; cần phân biệt nếu nghiệp vụ yêu cầu.
+- `1`: update succeeded.
+- `0`: record missing or insufficient stock; distinguish if business rules require.
 
-Phép kiểm tra và thay đổi nằm trong cùng câu lệnh nên tránh khoảng trống giữa đọc và ghi. Cần bổ sung validation `quantity > 0`, kiểm tra ID và xử lý đúng kết quả update. Atomic update không tự xử lý các tác động liên quan như tạo đơn hàng, ghi lịch sử hoặc phát sự kiện; chúng cần nằm trong transaction hoặc cơ chế nhất quán phù hợp.
+Because check and update execute in one atomic statement, no gap opens between read and write. Validate `quantity > 0`, verify IDs, and handle the affected row count carefully. Atomic updates alone do not handle related writes such as creating order records, writing history, or emitting events; keep those inside a transaction or matching consistency mechanism.
 
-### Ràng buộc database là lớp bảo vệ cuối
+### Database constraints as the final line of defense
 
-Các bất biến có thể biểu diễn bằng constraint nên được bảo vệ ở database:
+Invariants expressible as constraints should be enforced in the database:
 
 ```sql
 ALTER TABLE inventory
@@ -209,34 +209,34 @@ CREATE UNIQUE INDEX uq_reservation_reference
 ON reservations (external_reference);
 ```
 
-Constraint bảo vệ dữ liệu kể cả khi có nhiều instance ứng dụng, script quản trị hoặc một luồng code quên kiểm tra. Kiểm tra trong Java giúp đưa ra thông báo thân thiện; constraint bảo vệ tính đúng đắn cuối cùng.
+Constraints protect data even across multiple application instances, admin scripts, or code paths that forgot an application check. Java checks provide friendly messages; constraints guarantee final correctness.
 
-## 5. Thao tác lặp và idempotency
+## 5. Duplicate submissions and idempotency
 
-Một thao tác idempotent có kết quả nghiệp vụ tương đương khi được thực hiện nhiều lần với cùng ý định. Tính idempotent phải được định nghĩa theo nghiệp vụ; không phải cứ trả cùng HTTP status là đã idempotent.
+An idempotent operation produces the same business effect when executed multiple times with the same intent. Idempotency must be defined in business terms—returning the same HTTP status alone does not make an operation idempotent.
 
-Ví dụ:
+Examples:
 
-- `GET /orders/42` là thao tác đọc và không nên thay đổi trạng thái.
-- `PUT /profile/42` có thể idempotent nếu cùng payload đặt tài nguyên về cùng trạng thái.
-- `POST /orders` thường tạo tài nguyên mới mỗi lần, nên gửi lại có thể tạo hai đơn.
-- `POST /payments` có thể trừ tiền nhiều lần nếu không có cơ chế chống trùng.
+- `GET /orders/42` is a read and should never mutate state.
+- `PUT /profile/42` can be idempotent if identical payloads leave the resource in the same state.
+- `POST /orders` normally creates a new resource each time, so re-sending can create two orders.
+- `POST /payments` can double-charge unless duplicate protection exists.
 
-### Vì sao vô hiệu hóa nút chưa đủ?
+### Why disabling buttons is not enough
 
-View có thể disable nút sau lần nhấn đầu tiên để tránh người dùng nhấn liên tiếp. Tuy nhiên, request vẫn có thể được gửi lặp bởi:
+A View can disable a submit button after the first click to prevent rapid double-clicks. Yet duplicate requests can still arrive because:
 
-- Người dùng mở nhiều tab.
-- Mạng chập chờn khiến client retry.
-- Máy chủ đã commit nhưng response bị mất.
-- Client hoặc proxy gửi lại request.
-- Một người dùng khác thực hiện cùng hành động.
+- A user opens multiple tabs.
+- Unstable networks trigger client retries.
+- The server committed, but the response was lost in transit.
+- A client or proxy replays the request.
+- Another user submits the same action.
 
-Do đó, chống gửi trùng phải được thực hiện ở server và database. Disable button chỉ là cải thiện trải nghiệm.
+Therefore, duplicate protection must live on the server and database. Disabling buttons is purely a UX improvement.
 
-### Idempotency key
+### Idempotency keys
 
-Với thao tác tạo tài nguyên hoặc thanh toán, client có thể gửi một key đại diện cho một ý định nghiệp vụ:
+For creation or payment operations, clients can attach a key representing one business intent:
 
 ```http
 POST /api/payments
@@ -244,76 +244,76 @@ Idempotency-Key: 6b1b6f8c-7c9a-4e4a-a8b4-...
 Content-Type: application/json
 ```
 
-Server lưu key cùng phạm vi người dùng, loại thao tác, dấu vân tay payload và kết quả. Một cấu trúc tối thiểu có thể gồm:
+The server stores the key scoped to actor, operation, payload fingerprint, and outcome. A minimal schema might include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| actor_id | Người dùng hoặc tenant tạo thao tác |
-| operation | Loại hành động, ví dụ CREATE_PAYMENT |
-| idempotency_key | Khóa duy nhất client gửi |
-| request_hash | Dấu vân tay payload đã chuẩn hóa |
-| status | Trạng thái xử lý |
-| response_code | HTTP status của kết quả đã ghi nhận |
-| response_body | Kết quả có thể phát lại theo hợp đồng |
-| created_at / expires_at | Thời gian lưu và thời hạn key |
+| `actor_id` | User or tenant initiating the operation |
+| `operation` | Action type, e.g., `CREATE_PAYMENT` |
+| `idempotency_key` | Client-supplied unique key |
+| `request_hash` | Canonicalized payload fingerprint |
+| `status` | Processing status |
+| `response_code` | Recorded HTTP status |
+| `response_body` | Replayable response per contract |
+| `created_at` / `expires_at` | Creation timestamp and key TTL |
 
-Database cần unique constraint trên phạm vi key, ví dụ `(actor_id, operation, idempotency_key)`. Nếu cùng key được gửi lại:
+The database needs a unique constraint over the key scope, such as `(actor_id, operation, idempotency_key)`. When the same key arrives again:
 
-1. Cùng payload và thao tác đã hoàn tất: trả lại kết quả đã lưu.
-2. Cùng key nhưng payload khác: từ chối vì một key không được đại diện cho hai ý định khác nhau.
-3. Request đầu tiên vẫn đang xử lý: chờ kết quả, trả trạng thái đang xử lý hoặc dùng cơ chế phối hợp đã thiết kế.
-4. Key đã hết thời hạn: xử lý theo chính sách lưu trữ và khả năng một request cũ xuất hiện lại.
+1. Same payload and operation finished: return the stored response.
+2. Same key with a different payload: reject, because one key cannot represent two different intents.
+3. First request still in progress: wait for completion, return an in-progress status, or apply the designed coordination strategy.
+4. Expired key: handle according to retention policy and late-retry risk.
 
-Không chỉ kiểm tra key bằng một câu SELECT rồi mới insert. Hai request có thể cùng thấy key chưa tồn tại và cùng chạy nghiệp vụ. Việc chiếm key cần được bảo vệ bằng unique constraint hoặc thao tác nguyên tử trong database.
+Never implement idempotency with just a `SELECT` followed by `INSERT`. Two concurrent requests can both see no existing key and both execute the business logic. Claiming the key must be guarded by a unique constraint or atomic database operation.
 
-Khi một request thua cuộc đua insert do unique constraint, transaction của request đó có thể đã bị đánh dấu rollback-only. Hãy rollback transaction hiện tại rồi đọc kết quả đã lưu trong một transaction mới; không tiếp tục truy vấn hoặc ghi trong transaction đã hỏng.
+When a request loses the insert race due to a unique constraint violation, its transaction may already be marked rollback-only. Roll back that transaction first and read the stored result in a fresh transaction—never continue querying or writing inside a broken transaction.
 
-### Ranh giới transaction của idempotency
+### Transaction boundaries for idempotency
 
-Với tác động chỉ nằm trong cùng database, việc ghi nhận key, thay đổi nghiệp vụ và lưu kết quả nên được thiết kế nguyên tử trong một transaction phù hợp. Nếu transaction rollback, không được để lại trạng thái “đã hoàn tất” trong khi nghiệp vụ chưa được commit.
+For side effects contained within a single database, recording the key, mutating business state, and saving the response should happen atomically in one transaction. If the transaction rolls back, never leave a "completed" key record behind when the business change rolled back.
 
-Với tác động bên ngoài như gọi cổng thanh toán, gửi email hoặc phát message, không thể dựa vào một transaction database để bảo đảm mọi hệ thống bên ngoài chỉ thực hiện đúng một lần. Có thể dùng transactional outbox, mã tham chiếu duy nhất và consumer deduplication. Hãy thiết kế retry an toàn ở từng ranh giới.
+For external side effects—such as calling a payment gateway, sending emails, or publishing messages—one database transaction alone cannot guarantee every external system executes exactly once. Use transactional outbox, unique external reference IDs, and consumer deduplication. Design safe retries at each boundary.
 
-Không nên hứa hẹn “exactly once” tuyệt đối giữa nhiều hệ thống phân tán. Thực tế thường là giao nhận ít nhất một lần kết hợp idempotent processing và deduplication để đạt hiệu quả nghiệp vụ mong muốn.
+Avoid promising absolute "exactly once" across distributed systems. In practice, systems combine at-least-once delivery with idempotent processing and deduplication to achieve the desired business guarantee.
 
-## 6. PRG, retry và các HTTP response
+## 6. PRG, retries, and HTTP responses
 
-Post/Redirect/Get (PRG) giúp refresh trang kết quả không gửi lại POST trong luồng trình duyệt thông thường. PRG không ngăn hai POST đến cùng lúc và không giải quyết timeout sau khi server đã commit.
+Post/Redirect/Get (PRG) prevents browser page refreshes from re-sending POSTs in standard navigation. However, PRG neither stops two simultaneous POSTs nor resolves timeouts occurring after the server committed.
 
-Một số phản hồi thường gặp:
+Common responses:
 
-| Status | Ý nghĩa trong tình huống |
+| Status | Meaning in context |
 |---|---|
-| `200 OK` | Đọc hoặc trả kết quả đã xử lý thành công |
-| `201 Created` | Tạo tài nguyên thành công |
-| `303 See Other` | Sau POST, trình duyệt tiếp tục bằng GET tới URL đích |
-| `409 Conflict` | Xung đột trạng thái hoặc thao tác trùng không được chấp nhận |
-| `412 Precondition Failed` | Điều kiện phiên bản/ETag của request không còn đúng |
-| `422 Unprocessable Content` | Dữ liệu có cấu trúc hợp lệ nhưng không thể xử lý theo quy tắc ứng dụng, nếu API chọn quy ước này |
+| `200 OK` | Read succeeded or replayed stored completed outcome |
+| `201 Created` | Resource created successfully |
+| `303 See Other` | After POST, browser continues with GET to target URL |
+| `409 Conflict` | State conflict or unaccepted duplicate submission |
+| `412 Precondition Failed` | Request's version/ETag precondition no longer holds |
+| `422 Unprocessable Content` | Syntactically valid payload rejected by application rules, if API adopts this convention |
 
-Khi client timeout, không nên mặc định gửi một POST mới với key mới. Client cần giữ cùng idempotency key cho cùng một ý định retry. Nếu key không được hỗ trợ, client nên truy vấn trạng thái tài nguyên hoặc hiển thị hướng dẫn kiểm tra trước khi thử lại.
+When a client hits a timeout, it should not blindly issue a new POST with a fresh key. The client should keep the same idempotency key when retrying the same intent. If keys are unsupported, the client should query resource status or guide the user to check before retrying.
 
-## 7. Thiết kế kiểm thử cạnh tranh đáng tin cậy
+## 7. Designing reliable concurrency tests
 
-Kiểm thử concurrency cần tạo ra sự chồng lấn có chủ đích. Không dùng `Thread.sleep()` để hy vọng hai luồng chạy đúng thời điểm; cách đó không ổn định giữa máy nhanh, máy chậm và CI.
+Concurrency tests must force deliberate overlap. Never rely on `Thread.sleep()` hoping two threads collide at the right moment—that breaks unpredictably across fast machines, slow machines, and CI runners.
 
-Các công cụ đồng bộ phù hợp trong Java:
+Useful Java synchronization primitives:
 
-- `CountDownLatch`: chờ nhiều worker tới một điểm rồi cùng tiếp tục.
-- `CyclicBarrier`: đồng bộ một nhóm worker tại cùng một mốc.
-- `Phaser`: điều phối nhiều pha đồng bộ.
-- `ExecutorService` hoặc virtual threads: chạy các request/task song song.
-- Timeout trong `await` và `Future.get`: tránh test treo vô hạn.
+- `CountDownLatch`: wait until multiple workers reach a point, then release them together.
+- `CyclicBarrier`: synchronize a group of workers at a common barrier.
+- `Phaser`: coordinate multi-phase synchronization.
+- `ExecutorService` or virtual threads: execute requests/tasks in parallel.
+- Timeouts on `await` and `Future.get`: prevent tests from hanging indefinitely.
 
-Mỗi worker phải dùng transaction và persistence context riêng. Không chia sẻ một `EntityManager` hoặc một entity JPA mutable giữa các thread. Với test Spring, gọi application service qua proxy hoặc dùng `TransactionTemplate` trong từng worker để transaction thực sự được mở riêng.
+Each worker must use its own transaction and persistence context. Never share an `EntityManager` or mutable JPA entity across threads. In Spring tests, call application services through their proxies or wrap each worker in its own `TransactionTemplate` so separate transactions genuinely open.
 
-### Kiểm thử optimistic locking với hai transaction
+### Testing optimistic locking across two transactions
 
-Giả sử entity có `@Version`. Mục tiêu là bảo đảm hai transaction cùng đọc một version, cùng cố ghi và chỉ một transaction thành công.
+Suppose an entity carries `@Version`. The goal is ensuring two transactions read the same version, both attempt writes, and exactly one succeeds.
 
-Fixture của test cần được commit trước khi chạy worker, với ghi chú ban đầu khác `updated` và version bằng 0. Như vậy cả hai transaction chắc chắn đọc cùng phiên bản và thao tác thay đổi tạo ra dirty state.
+The test fixture must be committed before workers start, with an initial note different from `"updated"` and version `0`. That guarantees both transactions read the exact same version and the mutation produces dirty state.
 
-Ví dụ minh họa với JUnit, `TransactionTemplate` và các latch:
+Illustrative example with JUnit, `TransactionTemplate`, and latches:
 
 ```java
 @Test
@@ -365,9 +365,9 @@ void onlyOneConcurrentUpdateWins() throws Exception {
 }
 ```
 
-Đây là khung kiểm thử cần điều chỉnh theo repository, transaction manager và entity của dự án. Hàm `await` phải có timeout và biến timeout thành lỗi test; `hasOptimisticLockCause` cần nhận diện exception gốc có thể được bọc bởi transaction layer. `EntityManager` được inject trong Spring thường là proxy gắn với transaction hiện tại; mỗi worker vẫn phải có transaction riêng.
+Adapt this test scaffold to your project's repositories, transaction manager, and entities. The `await` helper must enforce a timeout and fail the test on expiry; `hasOptimisticLockCause` must walk the cause chain since transaction proxies may wrap the root exception. `EntityManager` injected by Spring is usually a transaction-scoped proxy; each worker still requires its own transaction.
 
-Ví dụ hai helper có thể được viết như sau:
+Example helper implementations:
 
 ```java
 private static void await(CountDownLatch latch) {
@@ -392,37 +392,37 @@ private static boolean hasOptimisticLockCause(Throwable error) {
 }
 ```
 
-Điểm quan trọng của test:
+Key mechanics of the test:
 
-1. Hai worker tải cùng bản ghi trước khi được phép ghi.
-2. Latch bảo đảm cả hai đã đọc xong trước khi mở cổng ghi.
-3. Mỗi worker flush trong transaction riêng để lỗi version xuất hiện sớm.
-4. Một kết quả thành công và một kết quả xung đột được mong đợi.
-5. Đọc lại sau khi cả hai transaction kết thúc để xác minh version và trạng thái cuối.
+1. Both workers load the same record before either is allowed to write.
+2. Latches guarantee both finished reading before releasing writes.
+3. Each worker flushes inside its own transaction so version failures surface immediately.
+4. Exactly one success and one conflict outcome are expected.
+5. Re-reading after both transactions finish confirms final version and state.
 
-Connection pool của test phải có ít nhất hai connection khả dụng. Không để test method mở một transaction bao trùm toàn bộ test nếu các worker cần transaction độc lập; dữ liệu khởi tạo nên được commit trước khi chạy worker.
+The test connection pool must hold at least two connections. Never annotate the test method itself with an enclosing transaction when workers need independent transactions; commit initial seed data before launching workers.
 
-### Không khẳng định thứ tự thắng
+### Do not assert which thread wins
 
-Test không nên giả định worker A luôn thắng worker B. Scheduler và database quyết định thứ tự thực tế. Điều cần kiểm tra là chỉ một cập nhật được commit và cập nhật còn lại bị xử lý theo chính sách xung đột.
+Tests should never assume worker A always beats worker B. OS scheduling and database locking decide the winner. Assert only that one update commits and the other hits the conflict policy.
 
-Nếu cả hai cập nhật đều có thể thành công theo nghiệp vụ, chẳng hạn hai thao tác cộng dồn được thiết kế nguyên tử, hãy kiểm tra kết quả tổng hợp mong đợi thay vì bắt buộc một worker thất bại.
+When both updates can legitimately succeed—such as two atomic increments—assert the combined final aggregate rather than forcing one worker to fail.
 
-## 8. Kiểm thử thao tác lặp với idempotency key
+## 8. Testing duplicate submissions with idempotency keys
 
-Với endpoint tạo payment, hãy gửi đồng thời hai request có cùng actor, operation, key và payload. Kết quả cần chứng minh:
+For a payment creation endpoint, send two concurrent requests sharing the same actor, operation, key, and payload. Verify:
 
-- Chỉ có một payment nghiệp vụ được tạo.
-- Tác động bên ngoài hoặc outbox event chỉ được tạo theo quy tắc một lần.
-- Hai response có kết quả nhất quán theo hợp đồng.
-- Request cùng key nhưng payload khác bị từ chối.
-- Request với key khác đại diện ý định mới có thể tạo tài nguyên mới nếu nghiệp vụ cho phép.
+- Only one business payment record is created.
+- External side effects or outbox events are emitted at most once per rule.
+- Both responses return consistent outcomes per contract.
+- Requests reusing the same key with a different payload are rejected.
+- Requests with a new key represent a new intent and create a new resource when allowed.
 
-Một bài kiểm thử tích hợp có thể dùng hai HTTP client hoặc hai task gọi application service. Dùng barrier để cả hai cùng bắt đầu; kiểm tra unique constraint và số bản ghi sau khi hoàn tất. Nếu test qua service, cần bảo đảm cả hai lời gọi đi qua transaction boundary thật.
+An integration test can dispatch two HTTP clients or two tasks calling the application service. Use a barrier so both start simultaneously; verify the unique constraint and record counts afterward. If testing through the service directly, ensure both calls cross real transaction boundaries.
 
-Không chỉ mock repository để kiểm thử idempotency. Mock có thể xác minh nhánh xử lý nhưng không chứng minh unique constraint, transaction isolation hoặc hành vi khi hai insert cạnh tranh. Hãy có integration test chạy với database thật hoặc container của cùng hệ quản trị.
+Do not mock the repository to test idempotency. Mocks can test branching logic, yet cannot prove unique constraints, transaction isolation, or concurrent insert behavior. Write integration tests against a real database or container of the same engine.
 
-### Kiểm thử cùng key nhưng payload khác
+### Testing same key with a different payload
 
 ```java
 @Test
@@ -441,39 +441,39 @@ void rejectsReusingKeyForDifferentPayload() {
 }
 ```
 
-Test này xác minh key gắn với payload đã chuẩn hóa. Cần bảo đảm count chỉ tính đúng phạm vi dữ liệu được tạo bởi test và transaction đầu tiên đã commit trước khi kiểm tra.
+This test verifies the key is bound to the canonicalized payload. Ensure the count scopes strictly to data created by this test and that the first transaction committed before asserting.
 
-## 9. Kiểm thử atomic update và ràng buộc dữ liệu
+## 9. Testing atomic updates and data constraints
 
-Với tồn kho, test nên tạo hai request cùng đặt một đơn vị khi chỉ còn một đơn vị. Nếu dùng atomic update có điều kiện, chỉ một request nhận số hàng cập nhật bằng 1.
+For inventory, test two concurrent requests booking one unit when only one unit remains. With a conditional atomic update, only one request sees an updated row count of `1`.
 
-Các assertion quan trọng:
+Key assertions:
 
-- Chỉ một reservation được tạo.
-- `available` cuối cùng bằng 0, không âm.
-- Request còn lại nhận kết quả hết hàng hoặc xung đột theo hợp đồng.
-- Không có order/line nào được tạo dở dang nếu reservation thất bại.
-- Transaction rollback toàn bộ phần ghi liên quan khi có lỗi.
+- Only one reservation is created.
+- Final `available` equals `0`, never negative.
+- The losing request receives an out-of-stock or conflict response per contract.
+- No partial order or line items remain if reservation fails.
+- The transaction rolls back all related writes on error.
 
-Ngoài test đồng thời, cần test trực tiếp constraint bằng cách thử ghi dữ liệu vi phạm trong integration test. Constraint database là lớp bảo vệ cuối và không thể được xác minh chỉ bằng unit test Model.
+Beyond concurrent tests, test constraints directly by attempting invalid writes in integration tests. Database constraints are the last safeguard and cannot be proven by Model unit tests alone.
 
-## 10. Kiểm thử ở các tầng MVC
+## 10. Testing across MVC layers
 
-Không phải mọi loại test đều cần chạy song song. Chọn tầng kiểm thử theo hành vi cần chứng minh:
+Not every test needs parallel threads. Pick the test layer based on what you need to prove:
 
-| Tầng | Điều cần kiểm tra | Công cụ/gợi ý |
+| Layer | What to verify | Tools / suggestions |
 |---|---|---|
-| Unit test Model | Bất biến, trạng thái hợp lệ, hành động lặp theo quy tắc miền | JUnit, assertion |
-| Unit test policy/service | Quyền và orchestration | Mockito khi phù hợp |
-| Repository integration | `@Version`, lock, unique/check constraint, atomic query | Spring Boot Test, Testcontainers |
-| Application service concurrency | Hai transaction thật cùng cập nhật | ExecutorService, latch/barrier |
-| Controller test | Mapping lỗi thành `409`, `412`, redirect hoặc response đúng | MockMvc |
-| HTTP integration | Hai request thực cùng đi qua security, filter và transaction | Test server + HTTP client |
-| End-to-end | Người dùng nhấn lặp, hai tab và phản hồi khi xung đột | Browser automation |
+| Model unit test | Invariants, valid states, repeated calls per domain rules | JUnit, assertions |
+| Policy/service unit test | Authorization and orchestration | Mockito where appropriate |
+| Repository integration | `@Version`, locks, unique/check constraints, atomic queries | Spring Boot Test, Testcontainers |
+| Application service concurrency | Two real transactions updating concurrently | `ExecutorService`, latches/barriers |
+| Controller test | Mapping conflict errors to `409`, `412`, redirects, or responses | MockMvc |
+| HTTP integration | Two real requests passing through security, filters, and transactions | Test server + HTTP client |
+| End-to-end | Double-clicks, two tabs, and conflict recovery UX | Browser automation |
 
-### Kiểm thử Controller cho conflict
+### Testing Controller conflict handling
 
-MockMvc có thể xác minh exception được ánh xạ đúng:
+MockMvc verifies conflict exceptions map cleanly:
 
 ```java
 mockMvc.perform(post("/api/orders/{id}/confirm", orderId)
@@ -483,100 +483,100 @@ mockMvc.perform(post("/api/orders/{id}/confirm", orderId)
     .andExpect(jsonPath("$.code").value("CONCURRENT_UPDATE"));
 ```
 
-Ví dụ này giả định service được cấu hình để ném lỗi xung đột. Nó kiểm tra hợp đồng HTTP; nó không chứng minh race condition thực sự xảy ra. Phần đó cần test ở application service/repository với transaction và database thực.
+This assumes the service is stubbed to throw a conflict error. It verifies the HTTP contract, not that a real race condition is handled—that requires application service/repository tests with real transactions and a real database.
 
-### Kiểm thử hành vi giao diện
+### Testing UI behavior
 
-Ở browser test, có thể kiểm tra:
+In browser tests, verify:
 
-- Nút chuyển sang trạng thái đang gửi sau lần nhấn đầu.
-- Người dùng được thông báo khi server trả xung đột.
-- Dữ liệu mới được tải lại trước khi người dùng thử lại.
-- Client giữ nguyên idempotency key khi retry cùng ý định.
-- Client tạo key mới khi người dùng bắt đầu một ý định nghiệp vụ mới.
+- The button enters a submitting state after the first click.
+- Users receive clear notification when the server returns a conflict.
+- Fresh data is reloaded before the user retries.
+- Clients preserve the same idempotency key when retrying the same intent.
+- Clients generate a fresh key when initiating a new business intent.
 
-Không coi việc nút bị disable là bằng chứng thao tác chỉ chạy một lần. Browser test cần quan sát số request và trạng thái cuối ở server.
+Never treat a disabled button as proof that an action runs only once. Browser tests should observe actual network request counts and final server state.
 
-## 11. Chọn database test phù hợp
+## 11. Choosing an appropriate test database
 
-Locking, isolation, unique constraint và câu lệnh atomic có thể khác nhau giữa hệ quản trị. H2 in-memory tiện cho test nhanh nhưng không đảm bảo mô phỏng đúng PostgreSQL, MySQL, SQL Server hoặc Oracle trong mọi tình huống.
+Locking, isolation, unique constraints, and atomic updates vary across database engines. In-memory H2 is handy for quick tests, yet does not faithfully replicate PostgreSQL, MySQL, SQL Server, or Oracle in all cases.
 
-Với test phụ thuộc hành vi database:
+For database-dependent concurrency tests:
 
-- Dùng Testcontainers chạy đúng engine và phiên bản gần môi trường triển khai.
-- Dùng schema migration giống ứng dụng thực tế.
-- Không dùng transaction bao ngoài test nếu nó khiến worker không nhìn thấy dữ liệu đã tạo.
-- Cấu hình connection pool đủ cho số transaction chạy đồng thời.
-- Đặt timeout rõ ràng để phát hiện deadlock hoặc test treo.
-- Dọn dữ liệu sau test bằng cách cô lập schema/database hoặc xóa theo ID test.
+- Use Testcontainers running the exact engine and version matching deployment.
+- Use the real application schema migrations.
+- Do not wrap the test method in an enclosing transaction if workers need to see seeded data.
+- Size the connection pool to support concurrent transactions.
+- Set explicit timeouts to catch deadlocks or hung tests.
+- Clean up test data via isolated schemas/databases or deleting by test ID.
 
-Testcontainers làm test chậm hơn unit test nhưng cung cấp bằng chứng phù hợp hơn cho các thuộc tính phụ thuộc database. Có thể chạy số lượng test tích hợp vừa đủ trong CI và giữ phần lớn logic nghiệp vụ ở unit test nhanh.
+Testcontainers runs slower than unit tests, yet delivers trustworthy evidence for database-dependent semantics. Maintain a targeted set of integration tests in CI while keeping most business rules in fast unit tests.
 
-## 12. Tránh kiểm thử concurrency không ổn định
+## 12. Avoiding flaky concurrency tests
 
-Một số lỗi thường làm test chập chờn:
+Common causes of flakiness:
 
-- Dùng `Thread.sleep()` để đoán thời điểm hai luồng cùng đọc dữ liệu.
-- Dùng chung entity hoặc EntityManager giữa các thread.
-- Chạy hai task nhưng vô tình dùng chung một transaction.
-- Không flush nên xung đột chỉ xuất hiện sau khi test đã kết thúc phần assertion.
-- Dùng database in-memory khác với production cho lock semantics.
-- Chỉ assert status HTTP mà không kiểm tra số bản ghi và bất biến.
-- Giả định một thread cụ thể luôn thắng.
-- Không giải phóng latch trong `finally`, khiến worker bị treo khi assertion thất bại.
-- Chỉ chạy test một lần; không chạy lặp trong CI để phát hiện tính không ổn định.
+- Using `Thread.sleep()` to guess when two threads read simultaneously.
+- Sharing entities or `EntityManager` instances across threads.
+- Running two tasks that accidentally share a single transaction.
+- Forgetting to flush, causing conflicts to appear after test assertions finished.
+- Testing lock semantics on an in-memory database that differs from production.
+- Asserting only HTTP status without checking record counts and invariants.
+- Assuming a particular thread always wins.
+- Failing to release latches in `finally`, leaving workers hung when assertions fail.
+- Running tests once instead of repeating them in CI to detect intermittency.
 
-Hãy đồng bộ tại một điểm có ý nghĩa trong luồng, dùng timeout hữu hạn và kiểm tra trạng thái cuối sau khi tất cả worker đã kết thúc.
+Synchronize at meaningful points in the execution flow, enforce finite timeouts, and verify final state after all workers finish.
 
-## 13. Kiểm thử deadlock, lock timeout và retry
+## 13. Testing deadlocks, lock timeouts, and retries
 
-Nếu transaction lấy nhiều khóa theo thứ tự khác nhau, có thể xảy ra deadlock. Ví dụ transaction A khóa bản ghi X rồi Y, trong khi B khóa Y rồi X. Database thường chọn một transaction làm nạn nhân và rollback.
+When transactions acquire multiple locks in inconsistent orders, deadlocks can occur—for instance, transaction A locks X then Y while B locks Y then X. Databases typically pick one transaction as victim and roll it back.
 
-Kiểm thử cần xác minh:
+Tests should verify:
 
-- Deadlock hoặc lock timeout được nhận diện và chuyển thành lỗi phù hợp.
-- Transaction bị rollback hoàn toàn.
-- Retry chỉ thực hiện với lỗi có thể retry và có giới hạn số lần.
-- Mỗi lần retry bắt đầu transaction mới.
-- Không retry mù quáng thao tác không idempotent.
-- Người dùng nhận phản hồi có thể hành động, chẳng hạn thử lại sau hoặc tải dữ liệu mới.
+- Deadlocks or lock timeouts are caught and mapped to appropriate errors.
+- Failed transactions roll back completely.
+- Retries run only for retryable errors and stop after a max attempt cap.
+- Each retry starts a fresh transaction.
+- Non-idempotent operations are never blindly retried.
+- Users receive actionable feedback, such as trying again or reloading data.
 
-Không nên giữ transaction mở trong lúc chờ người dùng hoặc gọi dịch vụ mạng. Điều đó kéo dài thời gian giữ khóa và làm tăng nguy cơ contention.
+Never hold transactions open while waiting on user input or external network calls—that prolongs lock duration and increases contention.
 
-## 14. Các tình huống kiểm thử cần có
+## 14. Essential test scenarios
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Hai người sửa cùng version | Một cập nhật thành công, cập nhật còn lại nhận conflict |
-| Hai thao tác cùng đặt đơn vị tồn cuối | Chỉ một reservation thành công, tồn kho không âm |
-| Cùng idempotency key và payload đồng thời | Một tác động nghiệp vụ, kết quả được trả nhất quán |
-| Cùng key nhưng payload khác | Từ chối request thứ hai |
-| Hai key khác nhau cho hai ý định mới | Cả hai có thể thành công nếu nghiệp vụ cho phép |
-| Client retry sau timeout | Không tạo tác động trùng |
-| Hai request xác nhận cùng một đơn | Trạng thái cuối hợp lệ, side effect không lặp |
-| Unique reference được insert đồng thời | Database chỉ chấp nhận một giá trị duy nhất |
-| Transaction lỗi sau khi cập nhật một phần | Rollback toàn bộ thay đổi trong transaction |
-| Deadlock/lock timeout | Lỗi được xử lý, không để lại dữ liệu dở dang |
-| Client gửi version cũ | Server trả conflict/precondition failure theo hợp đồng |
-| Request không đủ quyền | Không có thay đổi dữ liệu dù request hợp lệ về cấu trúc |
+| Two users edit the same version | One update succeeds; the other receives a conflict |
+| Two operations book the last unit of stock | Only one reservation succeeds; stock never goes negative |
+| Concurrent identical idempotency key and payload | Single business effect; consistent responses returned |
+| Same key with a different payload | Second request rejected |
+| Different keys for two distinct intents | Both can succeed if business rules allow |
+| Client retries after timeout | No duplicate business effect created |
+| Two requests confirm the same order | Valid final state; no duplicate side effects |
+| Concurrent inserts of a unique reference | Database accepts only one unique entry |
+| Transaction fails after partial updates | All writes within the transaction roll back |
+| Deadlock/lock timeout | Error handled cleanly without partial state |
+| Client sends stale version | Server returns conflict/precondition failure per contract |
+| Unauthorized request | Zero data mutations even if structurally valid |
 
-## 15. Checklist thiết kế và kiểm thử
+## 15. Design and testing checklist
 
-- Đã viết rõ bất biến dữ liệu cần giữ khi có nhiều request chưa?
-- Đã phân biệt xung đột cập nhật với gửi lặp cùng một ý định chưa?
-- Cơ chế optimistic lock, pessimistic lock, atomic update hay constraint có phù hợp không?
-- Transaction có ngắn và giữ đúng ranh giới ghi không?
-- Có unique/check constraint bảo vệ những bất biến quan trọng không?
-- Thao tác có tác động phụ đã có idempotency key hoặc cơ chế deduplication chưa?
-- Cùng key nhưng payload khác có bị từ chối không?
-- Client có giữ key khi retry cùng ý định không?
-- Kiểm thử có dùng transaction và persistence context riêng cho từng worker không?
-- Có dùng latch/barrier thay cho sleep để đồng bộ test không?
-- Có kiểm tra số bản ghi, version, tồn kho và side effect sau khi tất cả worker kết thúc không?
-- Integration test có chạy trên database tương đương môi trường triển khai không?
-- Controller/API có trả conflict và thông báo nhất quán không?
-- Có kiểm thử cả retry, timeout, deadlock và rollback không?
+- Have data invariants under concurrent load been written down?
+- Have concurrent update conflicts been distinguished from duplicate submissions of one intent?
+- Are optimistic locking, pessimistic locking, atomic updates, and constraints matched to the case?
+- Are transactions kept short and scoped tightly to write boundaries?
+- Are critical invariants protected by unique/check constraints in the database?
+- Do operations with side effects use idempotency keys or deduplication?
+- Are requests reusing a key with a different payload rejected?
+- Do clients keep the same key when retrying the same intent?
+- Do concurrency tests isolate transactions and persistence contexts per worker?
+- Do tests use latches/barriers rather than sleeps for synchronization?
+- Are record counts, versions, stock levels, and side effects verified after all workers complete?
+- Do integration tests run on a database matching deployment?
+- Do Controllers/APIs return consistent conflicts and messages?
+- Are retries, timeouts, deadlocks, and rollbacks tested?
 
-## Kết luận
+## Conclusion
 
-Kiểm thử cạnh tranh cập nhật và thao tác lặp phải chứng minh tính đúng đắn của dữ liệu khi nhiều request cùng đến, kể cả khi trình duyệt hoặc client retry. Optimistic locking phát hiện ghi đè dựa trên version; pessimistic locking tuần tự hóa truy cập khi cần; atomic update và constraint bảo vệ bất biến tại database; idempotency key ngăn cùng một ý định tạo tác động nhiều lần. Hãy dùng transaction riêng, latch hoặc barrier để tạo cạnh tranh có kiểm soát, rồi kiểm tra trạng thái và side effect cuối cùng. MockMvc xác minh hợp đồng HTTP, còn integration test trên database phù hợp mới chứng minh được locking và constraint hoạt động như dự kiến.
+Testing concurrent updates and duplicate submissions proves data correctness when multiple requests arrive together, including when browsers or clients retry. Optimistic locking detects overwrites via versions; pessimistic locking serializes access when needed; atomic updates and constraints enforce invariants in the database; and idempotency keys prevent a single intent from applying multiple times. Use separate transactions and latches or barriers to stage controlled contention, then verify final state and side effects. MockMvc verifies the HTTP contract, while integration tests against an appropriate database prove locking and constraints behave as expected.

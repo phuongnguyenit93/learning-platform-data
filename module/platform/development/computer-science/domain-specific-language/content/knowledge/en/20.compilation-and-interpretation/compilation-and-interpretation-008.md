@@ -1,20 +1,20 @@
-# Biên dịch tăng dần
+# Incremental Compilation
 
-Trong một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), chương trình có thể gồm nhiều tệp, module, schema, quy tắc và tài nguyên. Khi người dùng sửa một phần nhỏ, việc biên dịch lại toàn bộ dự án có thể tốn thời gian dù phần lớn nội dung không thay đổi. **Biên dịch tăng dần** (*incremental compilation*) là kỹ thuật chỉ thực hiện lại những công việc bị ảnh hưởng bởi thay đổi, đồng thời tái sử dụng kết quả hợp lệ từ lần biên dịch trước.
+In a DSL (*Domain-Specific Language*), a program can consist of multiple files, modules, schemas, rules, and resources. When a user edits a small part, recompiling the entire project can be slow even though most contents have not changed. **Incremental compilation** is the technique of recomputing only the work affected by changes while reusing valid results from the previous compilation.
 
-Ví dụ, một dự án DSL triển khai hệ thống có các module `shared`, `billing`, `inventory` và `api`. Nếu người dùng chỉ đổi nội dung một thông điệp log trong `api`, compiler không nhất thiết phải phân tích kiểu và sinh mã lại cho toàn bộ `billing` hay `inventory`. Nếu người dùng đổi kiểu công khai `Money` trong `shared`, các module phụ thuộc vào kiểu đó có thể phải được kiểm tra lại.
+For example, a DSL project deploying a system has modules `shared`, `billing`, `inventory`, and `api`. If a user only changes the text of a log message inside `api`, the compiler does not necessarily need to re-type-check and regenerate code for all of `billing` or `inventory`. If the user changes a public type `Money` in `shared`, modules depending on that type may need to be rechecked.
 
-Biên dịch tăng dần dựa trên ba ý tưởng chính:
+Incremental compilation rests on three core ideas:
 
-1. Ghi nhận quan hệ phụ thuộc giữa các đơn vị chương trình.
-2. Phát hiện chính xác phần đầu vào hoặc kết quả trung gian đã thay đổi.
-3. Vô hiệu hóa và tính lại những kết quả có thể bị ảnh hưởng, giữ lại phần còn hợp lệ.
+1. Recording dependency relationships among program units.
+2. Accurately detecting which inputs or intermediate results have changed.
+3. Invalidating and recomputing potentially affected results while keeping still-valid ones.
 
-Mục tiêu là giảm thời gian phản hồi mà vẫn tạo ra kết quả tương đương với một lần biên dịch đầy đủ trên cùng trạng thái nguồn và cấu hình.
+The goal is reducing response times while producing output equivalent to a full compilation over the exact same source state and configuration.
 
-## 1. Biên dịch tăng dần là gì?
+## 1. What Is Incremental Compilation?
 
-Một compiler truyền thống có thể thực hiện toàn bộ pipeline mỗi lần chạy:
+A traditional compiler might run the entire pipeline on every build:
 
 ```text
 Source files
@@ -38,103 +38,103 @@ Code generation
 Artifacts
 ```
 
-Với dự án lớn, nhiều bước trong pipeline lặp lại dù đầu vào liên quan không thay đổi. Biên dịch tăng dần lưu lại kết quả của các bước trước và xác định phần nào cần chạy lại.
+In large projects, many pipeline steps repeat even when relevant inputs have not changed. Incremental compilation saves results from earlier runs and determines which parts must rerun.
 
-Ví dụ, nếu `models.dsl` định nghĩa kiểu `Customer`, còn `service.dsl` sử dụng kiểu đó, thay đổi nội dung một câu lệnh độc lập trong `service.dsl` có thể chỉ làm mất hiệu lực kết quả của tệp này. Nhưng nếu chữ ký công khai của `Customer` thay đổi, các tệp sử dụng kiểu đó cần được đánh giá lại.
+For example, if `models.dsl` defines type `Customer` and `service.dsl` uses that type, changing an isolated statement inside `service.dsl` may invalidate only that file's results. However, if the public signature of `Customer` changes, files using that type must be re-evaluated.
 
-### 1.1. Đơn vị tăng dần
+### 1.1. Incremental Units
 
-Compiler có thể cập nhật theo nhiều đơn vị:
+A compiler can update at different granularities:
 
-- **Tệp:** một tệp nguồn là đơn vị phân tích và cache.
-- **Module:** nhiều tệp được gom thành một đơn vị có giao diện công khai.
-- **Declaration:** chỉ một khai báo như kiểu, hàm hoặc rule được tính lại.
-- **Biểu thức hoặc node:** một phần nhỏ trong AST hoặc IR được cập nhật.
-- **Task:** một bước build như sinh schema, compile module hoặc đóng gói artifact.
+- **File:** a single source file is the unit of analysis and caching.
+- **Module:** multiple files grouped into a unit with a public interface.
+- **Declaration:** only a single declaration such as a type, function, or rule is recomputed.
+- **Expression or node:** a small portion of the AST or IR is updated.
+- **Task:** a build step such as schema generation, module compilation, or artifact packaging.
 
-Đơn vị càng nhỏ thì tiềm năng tiết kiệm càng lớn, nhưng việc theo dõi phụ thuộc và giữ kết quả nhất quán cũng phức tạp hơn. Một DSL vừa phải có thể bắt đầu ở mức tệp hoặc module; IDE có thể cần phân tích tăng dần đến mức declaration hoặc biểu thức.
+Finer granularity offers greater savings potential, yet tracking dependencies and maintaining consistency become more complex. A moderate DSL can start at the file or module level; an IDE may need incremental analysis down to declarations or expressions.
 
-### 1.2. Kết quả phải tương đương biên dịch đầy đủ
+### 1.2. Output Must Match Full Compilation
 
-Tính đúng đắn quan trọng nhất là kết quả incremental phải phù hợp với kết quả nếu compiler chạy lại đầy đủ trên cùng nguồn, cấu hình và dependency.
+The most critical correctness requirement is that incremental results match what a full compiler run would produce on the same source, configuration, and dependencies.
 
-Nếu một thay đổi ảnh hưởng đến một module nhưng compiler không phát hiện dependency, nó có thể tái sử dụng artifact cũ và tạo chương trình sai. Vì vậy, bỏ sót dependency nguy hiểm hơn việc tính lại dư một số đơn vị.
+If a change affects a module but the compiler misses the dependency, it might reuse a stale artifact and emit a broken program. Therefore, missing a dependency is far more dangerous than recomputing extra units.
 
-## 2. Vì sao cần biên dịch tăng dần?
+## 2. Why Is Incremental Compilation Needed?
 
-Biên dịch tăng dần có ích khi chi phí phân tích hoặc sinh mã cao và mỗi lần chỉnh sửa chỉ ảnh hưởng một phần chương trình.
+Incremental compilation pays off when analysis or code generation is expensive and each edit touches only part of the program.
 
-Những lợi ích thường gặp:
+Common benefits include:
 
-- **Phản hồi nhanh:** người dùng thấy lỗi cú pháp và kiểu sớm hơn trong IDE.
-- **Tiết kiệm tài nguyên:** tránh lặp lại công việc phân tích và sinh mã không cần thiết.
-- **Build nhanh hơn:** chỉ xây dựng lại module hoặc task bị ảnh hưởng.
-- **Tăng năng suất:** vòng lặp sửa – chạy – kiểm tra ngắn hơn.
-- **Hỗ trợ dự án lớn:** thời gian cập nhật có thể tỷ lệ với phạm vi thay đổi thay vì toàn bộ repository.
+- **Faster feedback:** users see syntax and type errors sooner in the IDE.
+- **Resource savings:** avoids repeating unnecessary analysis and code generation work.
+- **Faster builds:** rebuilds only affected modules or tasks.
+- **Higher productivity:** shorter edit–run–test cycles.
+- **Scaling to large projects:** update time scales with change scope rather than repository size.
 
-Ví dụ, một dự án có 300 module nhưng người dùng chỉ sửa một module lá. Nếu dependency graph cho thấy không có module nào khác phụ thuộc vào phần nội bộ vừa đổi, compiler có thể chỉ cần xử lý lại module đó và các artifact trực tiếp liên quan.
+For example, a project has 300 modules and the user modifies a leaf module. If the dependency graph shows no other module depends on the changed internals, the compiler can reprocess only that module and directly related artifacts.
 
-Tuy nhiên, incremental compilation không phải lúc nào cũng nhanh hơn. Với dự án rất nhỏ, chi phí theo dõi dependency, tính hash và quản lý cache có thể lớn hơn lợi ích. Một compiler có thể chọn full rebuild khi phạm vi thay đổi quá lớn hoặc trạng thái cache không đáng tin cậy.
+However, incremental compilation is not always faster. For tiny projects, tracking dependencies, computing hashes, and managing caches can cost more than a full build. A compiler may choose a full rebuild when change scope is too wide or cache state is untrustworthy.
 
-## 3. Các khái niệm nền tảng
+## 3. Foundational Concepts
 
-### 3.1. Đầu vào và kết quả trung gian
+### 3.1. Inputs and Intermediate Results
 
-Mỗi giai đoạn compiler nhận một tập đầu vào và tạo kết quả. Ví dụ:
+Each compiler stage takes a set of inputs and produces outputs. For example:
 
-| Giai đoạn | Đầu vào | Kết quả |
+| Stage | Inputs | Outputs |
 |---|---|---|
-| Lexing | Văn bản nguồn | Token stream |
+| Lexing | Source text | Token stream |
 | Parsing | Token stream | AST |
-| Name resolution | AST, symbol index, imports | AST có symbol reference |
-| Type checking | AST đã resolve, type environment | Thông tin kiểu và diagnostics |
-| Lowering | AST hoặc typed AST | IR |
-| Optimization | IR, target options | IR đã tối ưu |
-| Code generation | IR, target configuration | Object code hoặc artifact |
+| Name resolution | AST, symbol index, imports | AST with symbol references |
+| Type checking | Resolved AST, type environment | Type info and diagnostics |
+| Lowering | AST or typed AST | IR |
+| Optimization | IR, target options | Optimized IR |
+| Code generation | IR, target configuration | Object code or artifact |
 
-Một kết quả trung gian có thể được tái sử dụng nếu mọi đầu vào có ảnh hưởng đến nó vẫn giữ nguyên.
+An intermediate result can be reused if all inputs affecting it remain unchanged.
 
 ### 3.2. Dependency
 
-Một đơn vị phụ thuộc vào đơn vị khác nếu thay đổi ở đơn vị kia có thể làm kết quả của nó không còn hợp lệ.
+One unit depends on another if a change in the latter can invalidate the former's result.
 
-Ví dụ:
+For example:
 
 ```text
 service.dsl uses billing.charge
 billing.dsl defines billing.charge
 ```
 
-Kết quả phân tích `service.dsl` phụ thuộc vào giao diện hoặc ngữ nghĩa liên quan của `billing.charge`.
+The analysis result of `service.dsl` depends on the interface or relevant semantics of `billing.charge`.
 
-### 3.3. Dirty và clean
+### 3.3. Dirty and Clean
 
-Một đơn vị thường được gọi là:
+A unit is typically called:
 
-- **Clean:** kết quả đã có và vẫn hợp lệ với các đầu vào hiện tại.
-- **Dirty:** đầu vào hoặc dependency có thay đổi khiến kết quả cần được tính lại.
+- **Clean:** a result already exists and remains valid for current inputs.
+- **Dirty:** an input or dependency changed, requiring the result to be recomputed.
 
-Dirty là trạng thái cần cập nhật, không nhất thiết có nghĩa bản thân văn bản của đơn vị đó đã được sửa. Một tệp không đổi vẫn có thể dirty vì kiểu mà nó sử dụng trong tệp khác vừa thay đổi.
+Dirty indicates needing an update, not necessarily that the unit's own source text was edited. An untouched file can become dirty because a type it consumes from another file changed.
 
 ### 3.4. Invalidation
 
-**Invalidation** là việc đánh dấu một kết quả cache hoặc artifact không còn được phép sử dụng vì đầu vào liên quan đã thay đổi.
+**Invalidation** is marking a cached result or artifact as no longer usable because a relevant input changed.
 
-Ví dụ, khi chữ ký `charge(amount: Money)` đổi thành `charge(amount: Decimal)`, kết quả kiểm tra kiểu của các nơi gọi hàm có thể bị invalidated.
+For example, when the signature `charge(amount: Money)` changes to `charge(amount: Decimal)`, type-checking results at its call sites may be invalidated.
 
-### 3.5. Cache key và fingerprint
+### 3.5. Cache Keys and Fingerprints
 
-Cache key xác định điều kiện để tái sử dụng kết quả. Nó có thể bao gồm hash nội dung, phiên bản compiler, tùy chọn, dependency fingerprint và target platform.
+A cache key specifies conditions for reusing a result. It may include content hashes, compiler version, options, dependency fingerprints, and target platform.
 
-Fingerprint là dấu vân tay biểu diễn trạng thái của một đầu vào hoặc giao diện. Nếu fingerprint thay đổi, các kết quả phụ thuộc có thể cần tính lại.
+A fingerprint represents the state of an input or interface. If the fingerprint changes, dependent results may need recomputation.
 
-## 4. Đồ thị phụ thuộc
+## 4. Dependency Graphs
 
-Biên dịch tăng dần cần biết quan hệ giữa các đơn vị. Những quan hệ này thường được lưu thành **đồ thị phụ thuộc** (*dependency graph*).
+Incremental compilation needs to know relationships between units. These relationships are typically stored in a **dependency graph**.
 
-Mỗi node biểu diễn một đơn vị như tệp, module, symbol hoặc task. Một cạnh biểu diễn rằng kết quả của một node phụ thuộc vào node khác.
+Each node represents a unit such as a file, module, symbol, or task. An edge indicates that one node's result depends on another node.
 
-Ví dụ:
+For example:
 
 ```text
              shared-types
@@ -146,105 +146,105 @@ Ví dụ:
                  api
 ```
 
-Trong sơ đồ, `billing`, `inventory` và `api` dùng các định nghĩa chung từ `shared-types`. `api` còn phụ thuộc kết quả của `billing` và `inventory`.
+In this diagram, `billing`, `inventory`, and `api` use shared definitions from `shared-types`. `api` also depends on results from `billing` and `inventory`.
 
-### 4.1. Quy ước hướng cạnh
+### 4.1. Edge Direction Conventions
 
-Có hai cách biểu diễn phổ biến:
+Two conventions are common:
 
-- Cạnh từ đơn vị sử dụng đến đơn vị được sử dụng: `api -> billing`.
-- Cạnh từ đơn vị được sử dụng đến đơn vị sử dụng: `billing -> api`.
+- Edge from consumer to dependency: `api -> billing`.
+- Edge from dependency to consumer: `billing -> api`.
 
-Cả hai đều có thể dùng được. Compiler phải chọn một quy ước nhất quán để duyệt đồ thị, tìm các đơn vị bị ảnh hưởng và tạo thứ tự build.
+Either works. The compiler must choose a consistent convention to traverse the graph, locate affected units, and establish build order.
 
-### 4.2. Dependency trực tiếp và bắc cầu
+### 4.2. Direct and Transitive Dependencies
 
-Nếu `A` phụ thuộc `B`, và `B` phụ thuộc `C`, thì `A` phụ thuộc gián tiếp vào `C`.
+If `A` depends on `B`, and `B` depends on `C`, then `A` transitively depends on `C`.
 
-Khi `C` thay đổi, tác động có thể lan qua `B` đến `A`. Compiler cần xác định liệu thay đổi đó có ảnh hưởng đến giao diện mà `A` sử dụng hay không, thay vì luôn giả định mọi thay đổi của `C` đều buộc `A` phải compile lại.
+When `C` changes, the impact can propagate through `B` to `A`. The compiler must check whether that change affects the interface `A` consumes, rather than always assuming every edit in `C` forces `A` to recompile.
 
-### 4.3. Dependency ở các cấp khác nhau
+### 4.3. Dependencies at Different Levels
 
-Một compiler có thể lưu nhiều đồ thị:
+A compiler can maintain multiple graphs:
 
-- File dependency: tệp nào import tệp hoặc module nào.
-- Symbol dependency: khai báo nào tham chiếu symbol nào.
-- Type dependency: kết quả kiểu nào phụ thuộc vào định nghĩa kiểu nào.
-- Task dependency: task build nào cần đầu ra của task khác.
-- Artifact dependency: artifact nào được sinh từ những đầu vào nào.
+- File dependencies: which files import which files or modules.
+- Symbol dependencies: which declarations reference which symbols.
+- Type dependencies: which type results depend on which type definitions.
+- Task dependencies: which build tasks require outputs of other tasks.
+- Artifact dependencies: which artifacts were built from which inputs.
 
-Đồ thị chi tiết giúp giảm công việc thừa nhưng đòi hỏi cập nhật chính xác khi AST, symbol index hoặc cấu hình thay đổi.
+Fine-grained graphs reduce redundant work, though they require keeping metadata accurate as ASTs, symbol indexes, or configurations change.
 
-## 5. Phát hiện đầu vào thay đổi
+## 5. Detecting Changed Inputs
 
-Trước khi quyết định tính lại, compiler cần xác định đầu vào có thay đổi hay không.
+Before deciding to recompute, the compiler must determine whether inputs have changed.
 
-### 5.1. Timestamp
+### 5.1. Timestamps
 
-Một cách đơn giản là so sánh thời gian sửa đổi của tệp nguồn và artifact.
+A simple approach compares modification times of source files and artifacts.
 
-Nếu tệp nguồn mới hơn artifact, có thể đánh dấu task cần chạy lại.
+If a source file is newer than the artifact, the task can be marked to rerun.
 
-Ưu điểm:
+Advantages:
 
-- Dễ triển khai.
-- Không cần đọc và hash toàn bộ nội dung khi timestamp đáng tin cậy.
-- Phù hợp với một số workflow build truyền thống.
+- Easy to implement.
+- Avoids reading and hashing full contents when timestamps are reliable.
+- Suits traditional build workflows.
 
-Hạn chế:
+Limitations:
 
-- Timestamp có thể không chính xác hoặc có độ phân giải thấp.
-- Sao chép tệp có thể giữ timestamp cũ.
-- Đồng hồ hệ thống có thể lệch.
-- Một số công cụ tạo lại tệp với nội dung giống hệt nhưng timestamp mới.
+- Timestamps can be inaccurate or low-resolution.
+- Copying files may preserve old timestamps.
+- System clocks can skew.
+- Some tools rewrite files with identical contents but newer timestamps.
 
-Timestamp hữu ích như một tín hiệu nhanh, nhưng với cache cần độ tin cậy cao, thường nên kết hợp với nội dung hoặc fingerprint.
+Timestamps work well as a fast signal, though high-reliability caches generally pair them with content hashes or fingerprints.
 
-### 5.2. Hash nội dung
+### 5.2. Content Hashing
 
-Compiler có thể tính hash từ byte hoặc nội dung chuẩn hóa của tệp. Nếu hash không đổi, có thể xem nội dung nguồn không đổi theo mô hình hash được dùng.
+The compiler can compute a hash from raw bytes or normalized file contents. If the hash is unchanged, the source is treated as unchanged under the chosen hash model.
 
-Ví dụ:
+For example:
 
 ```text
 hash(models.dsl) = H1
 ```
 
-Sau khi người dùng sửa tệp:
+After the user edits the file:
 
 ```text
 hash(models.dsl) = H2
 ```
 
-Nếu `H1 != H2`, nội dung đã thay đổi và các kết quả phụ thuộc cần được xem xét.
+If `H1 != H2`, contents changed and dependent results must be reviewed.
 
-Hash nội dung thường đáng tin cậy hơn timestamp cho việc phát hiện thay đổi, nhưng cần đọc nội dung để tính hash. Với tệp lớn, compiler có thể kết hợp timestamp để tránh tính hash khi không cần.
+Content hashes are more reliable than timestamps for detecting edits, though they require reading contents. For large files, compilers can check timestamps first to skip unnecessary hashing.
 
-### 5.3. Hash đầu vào đầy đủ của task
+### 5.3. Hashing All Task Inputs
 
-Một task không chỉ phụ thuộc vào một tệp. Kết quả có thể phụ thuộc vào:
+A task does not depend on just one file. Outputs can depend on:
 
-- Tất cả tệp nguồn liên quan.
-- Phiên bản compiler và plugin.
-- Cờ biên dịch.
-- Phiên bản grammar hoặc schema.
-- Target architecture và runtime.
-- Environment variables được khai báo là đầu vào.
-- Dependency artifact và API fingerprint.
+- All relevant source files.
+- Compiler and plugin versions.
+- Compilation flags.
+- Grammar or schema versions.
+- Target architecture and runtime.
+- Environment variables declared as inputs.
+- Dependency artifacts and API fingerprints.
 
-Cache key cần phản ánh mọi yếu tố có thể làm thay đổi kết quả. Nếu bỏ sót một đầu vào, compiler có thể dùng artifact cũ trong khi kết quả đúng đã thay đổi.
+The cache key must capture every factor that can alter output. Omitting any input risks reusing stale artifacts when the true output has changed.
 
-### 5.4. Chuẩn hóa trước khi hash
+### 5.4. Normalization Before Hashing
 
-Trong một số trường hợp, compiler có thể hash biểu diễn chuẩn hóa thay vì văn bản thô. Ví dụ, thay đổi khoảng trắng hoặc comment có thể không làm thay đổi AST và ngữ nghĩa.
+In some cases, compilers hash a normalized representation rather than raw text. For example, whitespace or comment changes may not affect the AST or semantics.
 
-Tuy nhiên, chuẩn hóa chỉ an toàn nếu compiler xác định chính xác phần nào không ảnh hưởng kết quả. Với DSL nhạy thụt lề, khoảng trắng có thể mang ý nghĩa. Với macro hoặc source map, vị trí nguồn và comment có thể ảnh hưởng tooling dù không đổi ngữ nghĩa runtime.
+However, normalization is safe only if the compiler knows precisely what cannot affect output. In indentation-sensitive DSLs, whitespace carries meaning. With macros or source maps, source positions and comments can affect tooling even without changing runtime semantics.
 
-## 6. Phân biệt thay đổi nội bộ và thay đổi giao diện
+## 6. Distinguishing Internal Changes from Interface Changes
 
-Một trong những cách quan trọng để giảm biên dịch lại là phân biệt thay đổi phần triển khai nội bộ với thay đổi giao diện mà module khác sử dụng.
+One key way to cut down recompilation is distinguishing internal implementation edits from changes to interfaces consumed by other modules.
 
-Ví dụ:
+For example:
 
 ```text
 module billing {
@@ -253,52 +253,52 @@ module billing {
 }
 ```
 
-Nếu chỉ sửa phần thân `applyDiscount` mà chữ ký và hợp đồng công khai không đổi, module tiêu thụ có thể không cần kiểm tra kiểu lại.
+If only the body of `applyDiscount` is edited while public signatures and contracts stay the same, consuming modules may not need re-type-checking.
 
-Nếu đổi chữ ký public:
+If the public signature changes:
 
 ```text
 total(items: List<Item>, taxRate: Decimal): Money
 ```
 
-thì các nơi gọi `total` có thể bị ảnh hưởng.
+then call sites invoking `total` may be affected.
 
-### 6.1. API fingerprint
+### 6.1. API Fingerprints
 
-Compiler có thể tạo fingerprint từ phần giao diện công khai của module, gồm:
+The compiler can compute a fingerprint from a module's public interface, including:
 
-- Tên và loại symbol được export.
-- Chữ ký hàm và phương thức.
-- Kiểu dữ liệu và generic constraints.
-- Quan hệ kế thừa hoặc interface công khai.
-- Visibility và metadata ảnh hưởng đến người sử dụng.
-- Các bất biến hoặc contract mà compiler đưa vào ngữ nghĩa API.
+- Exported symbol names and kinds.
+- Function and method signatures.
+- Data types and generic constraints.
+- Inheritance or public interface relationships.
+- Visibility and metadata affecting consumers.
+- Invariants or contracts baked into API semantics.
 
-Nếu phần triển khai nội bộ thay đổi nhưng API fingerprint giữ nguyên, một số kết quả của module phụ thuộc có thể được tái sử dụng.
+If the internal implementation changes while the API fingerprint remains unchanged, some results for dependent modules can be reused.
 
-### 6.2. Thay đổi thân hàm
+### 6.2. Changing a Function Body
 
-Thay đổi thân hàm có thể không làm thay đổi type checking ở nơi gọi, nhưng vẫn có thể ảnh hưởng đến:
+Changing a function body may not alter type checking at call sites, yet it can still affect:
 
-- Code generation của module chứa hàm.
-- Inline expansion nếu compiler inline hàm.
-- Constant evaluation nếu hàm được dùng tại compile time.
-- Macro hoặc template phụ thuộc nội dung hàm.
-- Kiểm tra hiệu ứng hoặc contract nếu chúng được suy ra từ phần thân.
+- Code generation of the module containing the function.
+- Inline expansion if the compiler inlines the function.
+- Constant evaluation if the function runs at compile time.
+- Macros or templates depending on function internals.
+- Effect or contract checks if inferred from the body.
 
-Vì vậy, “API không đổi” chỉ cho phép giữ lại những kết quả mà thật sự chỉ phụ thuộc API. Artifact cuối cùng của module chứa phần thân thay đổi vẫn cần được sinh lại.
+Therefore, "unchanged API" permits reusing only results that truly depend solely on the API. The final artifact of the module whose body changed still must be regenerated.
 
-### 6.3. Thay đổi private nhưng ảnh hưởng public
+### 6.3. Private Changes Affecting Public Behavior
 
-Một hàm private có thể được dùng để tính giá trị mặc định công khai hoặc tạo metadata export. Nếu thay đổi của nó làm thay đổi kết quả công khai, API fingerprint hoặc một fingerprint ngữ nghĩa liên quan cũng cần thay đổi.
+A private function might compute a public default value or generate exported metadata. If editing it changes public outputs, the API fingerprint or an associated semantic fingerprint must change too.
 
-Không nên quyết định dựa vào từ khóa `private` một cách máy móc; phải xét quan hệ phụ thuộc thực tế.
+Do not decide purely by the `private` keyword; trace actual dependency relationships.
 
-## 7. Invalidation và lan truyền thay đổi
+## 7. Invalidation and Change Propagation
 
-Khi một đầu vào thay đổi, compiler cần xác định các kết quả có thể bị ảnh hưởng. Quá trình này gọi là invalidation.
+When an input changes, the compiler must identify potentially affected results. This process is invalidation.
 
-Giả sử đồ thị có hướng theo quy ước “node sử dụng trỏ đến dependency”:
+Suppose a directed graph follows the convention "consumer points to dependency":
 
 ```text
 api -> billing
@@ -307,25 +307,25 @@ billing -> shared
 inventory -> shared
 ```
 
-Nếu `shared` thay đổi, các node phụ thuộc trực tiếp hoặc gián tiếp có thể cần được xem xét: `billing`, `inventory` và `api`.
+If `shared` changes, direct and transitive consumers may need review: `billing`, `inventory`, and `api`.
 
-### 7.1. Tính tập ảnh hưởng
+### 7.1. Computing the Impacted Set
 
-Compiler có thể duyệt ngược đồ thị dependency để tìm tất cả consumer của một node thay đổi. Nếu đồ thị lưu chiều ngược, việc tìm consumer có thể là duyệt theo các cạnh đi ra.
+The compiler can traverse reverse dependency edges to find all consumers of a changed node. If the graph stores reverse edges, finding consumers follows outgoing edges.
 
-Không phải mọi consumer đều phải chạy lại mọi bước. Có thể chỉ một phần kết quả của chúng bị invalidated, tùy loại thay đổi và loại dependency.
+Not every consumer needs to rerun every step. Only part of its results may be invalidated, depending on the change kind and dependency kind.
 
-### 7.2. Invalidation bảo thủ
+### 7.2. Conservative Invalidation
 
-Nếu compiler không chắc một thay đổi có ảnh hưởng hay không, nó có thể đánh dấu nhiều đơn vị hơn cần chạy lại. Cách này giảm nguy cơ dùng kết quả sai nhưng có thể làm build chậm.
+If the compiler is unsure whether a change impacts a unit, it can mark extra units for recomputation. This reduces the risk of stale results at the expense of slower builds.
 
-### 7.3. Invalidation chính xác
+### 7.3. Precise Invalidation
 
-Nếu compiler theo dõi dependency đến symbol hoặc interface fingerprint, nó có thể giữ lại nhiều kết quả hơn. Cách này nhanh hơn nhưng đòi hỏi mô hình dependency đầy đủ và cập nhật đúng.
+If the compiler tracks dependencies down to symbols or interface fingerprints, it can preserve more results. This is faster but requires a complete, accurately updated dependency model.
 
-### 7.4. Thay đổi lan truyền
+### 7.4. Cascading Propagation
 
-Một thay đổi có thể lan qua nhiều tầng:
+A change can propagate across multiple layers:
 
 ```text
 Change in shared type
@@ -343,28 +343,28 @@ Recheck api if a consumed interface changed
 Regenerate affected artifacts
 ```
 
-Nếu fingerprint của một dependency không đổi, lan truyền có thể dừng ở đó cho những bước chỉ phụ thuộc giao diện.
+If a dependency's fingerprint does not change, propagation can stop there for steps depending solely on that interface.
 
-## 8. Cache trong biên dịch tăng dần
+## 8. Caching in Incremental Compilation
 
-Cache lưu kết quả đã tính để tái sử dụng. Một compiler có thể cache token stream, AST, symbol index, type result, IR, object code hoặc artifact cuối.
+Caches store computed results for reuse. A compiler can cache token streams, ASTs, symbol indexes, type results, IR, object code, or final artifacts.
 
-### 8.1. Cache theo giai đoạn
+### 8.1. Stage-by-Stage Caching
 
-| Cache | Có thể tái sử dụng khi |
+| Cache | Reusable When |
 |---|---|
-| Token stream | Nội dung và cấu hình lexer liên quan không đổi |
-| AST | Token/nguồn và phiên bản grammar không đổi |
-| Symbol index | Tập khai báo và quy tắc namespace liên quan không đổi |
-| Typed AST | AST cùng các symbol/type dependency không đổi |
-| IR | Typed AST và cấu hình lowering không đổi |
-| Optimized IR | IR và tùy chọn optimizer không đổi |
-| Object code | IR, backend, target và cờ sinh mã không đổi |
-| Artifact đóng gói | Các artifact đầu vào và cấu hình package không đổi |
+| Token stream | Source content and relevant lexer settings are unchanged |
+| AST | Tokens/source and grammar version are unchanged |
+| Symbol index | Declarations and relevant namespace rules are unchanged |
+| Typed AST | AST and referenced symbol/type dependencies are unchanged |
+| IR | Typed AST and lowering configuration are unchanged |
+| Optimized IR | IR and optimizer options are unchanged |
+| Object code | IR, backend, target, and codegen flags are unchanged |
+| Packaged artifact | Input artifacts and packaging configuration are unchanged |
 
-### 8.2. Cache key
+### 8.2. Cache Keys
 
-Một cache key cần kết hợp những đầu vào quyết định kết quả. Ví dụ khái niệm:
+A cache key must combine all inputs determining the output. Conceptual example:
 
 ```text
 cacheKey = hash(
@@ -377,31 +377,31 @@ cacheKey = hash(
 )
 ```
 
-Nếu `compileOptions` thay đổi từ tối ưu hóa mức 1 sang mức 2, object code có thể khác dù nguồn không đổi. Vì vậy, không thể chỉ dùng hash tệp nguồn làm cache key cho mọi giai đoạn.
+If `compileOptions` changes from optimization level 1 to level 2, object code may differ even though source did not change. Hence, source file hashes alone cannot key every stage.
 
-### 8.3. Cache cục bộ và cache từ xa
+### 8.3. Local Cache and Remote Cache
 
-- **Local cache:** lưu trên máy phát triển hoặc máy build hiện tại, giúp các lần chạy tiếp theo nhanh hơn.
-- **Remote cache:** lưu artifact theo cache key ở một nơi dùng chung, cho phép máy khác tái sử dụng kết quả đã tạo.
+- **Local cache:** stored on the developer or build machine, speeding up subsequent runs.
+- **Remote cache:** stores artifacts keyed by cache key in a shared location, enabling other machines to reuse previously built results.
 
-Remote cache hữu ích trong CI hoặc nhóm nhiều người, nhưng cần đảm bảo artifact gắn với đúng cache key và được kiểm tra nguồn gốc. Không nên tin artifact chỉ vì nó có tên tệp giống với đầu ra mong muốn.
+Remote caching helps in CI and teams, provided artifacts bind strictly to valid cache keys and undergo provenance verification. Never trust an artifact merely because its filename matches the expected output.
 
-### 8.4. Cache hit và cache miss
+### 8.4. Cache Hits and Cache Misses
 
-- **Cache hit:** tìm được kết quả tương ứng với cache key hiện tại và kết quả được xác minh hợp lệ.
-- **Cache miss:** không có kết quả phù hợp; task phải chạy lại.
+- **Cache hit:** an entry matching the current cache key is found and verified valid.
+- **Cache miss:** no matching entry exists; the task must rerun.
 
-Một hệ thống có thể ghi log lý do cache miss như source changed, compiler changed, dependency fingerprint changed hoặc output missing. Thông tin này giúp người phát triển hiểu vì sao build vẫn phải chạy.
+A system can log cache miss reasons such as source changed, compiler changed, dependency fingerprint changed, or output missing. This helps developers understand why builds still ran.
 
-### 8.5. Cache không phải nguồn sự thật duy nhất
+### 8.5. Caches Are Not the Single Source of Truth
 
-Cache là bản sao của kết quả có thể tái tạo. Nếu cache bị thiếu, hỏng hoặc không đáng tin, compiler phải có khả năng tính lại từ đầu. Xóa cache có thể làm build chậm hơn nhưng không được làm thay đổi ngữ nghĩa chương trình.
+A cache is a copy of reproducible results. If the cache is missing, corrupted, or untrusted, the compiler must be able to recompute from scratch. Clearing the cache can slow builds down, but must never alter program semantics.
 
-## 9. Build graph và thứ tự thực thi
+## 9. Build Graphs and Execution Order
 
-Biên dịch tăng dần thường được phối hợp với một build system quản lý task graph.
+Incremental compilation typically integrates with a build system managing a task graph.
 
-Ví dụ:
+For example:
 
 ```text
 compile-shared
@@ -411,32 +411,32 @@ compile-shared
       +-------> compile-inventory --+--> compile-api --> package
 ```
 
-Mỗi task khai báo đầu vào, đầu ra và dependency. Build system có thể:
+Each task declares inputs, outputs, and dependencies. The build system can:
 
-1. Kiểm tra đầu vào và cache key của từng task.
-2. Bỏ qua task có đầu ra hợp lệ.
-3. Đưa task cần chạy vào hàng đợi.
-4. Chỉ chạy task sau khi dependency của nó hoàn tất.
-5. Chạy song song những task độc lập.
-6. Ghi lại artifact và metadata để lần sau tái sử dụng.
+1. Check each task's inputs and cache key.
+2. Skip tasks with valid outputs.
+3. Enqueue tasks that need execution.
+4. Run a task only after its dependencies finish.
+5. Run independent tasks in parallel.
+6. Record artifacts and metadata for future reuse.
 
-### 9.1. Task graph khác dependency graph ngữ nghĩa
+### 9.1. Task Graph vs. Semantic Dependency Graph
 
-Dependency graph ngữ nghĩa mô tả quan hệ giữa symbol, kiểu hoặc module trong DSL. Build graph mô tả quan hệ giữa các công việc tạo artifact.
+A semantic dependency graph describes relationships among symbols, types, or modules in the DSL. A build graph describes relationships among tasks producing artifacts.
 
-Hai đồ thị liên quan nhưng không nhất thiết giống nhau. Một module có thể cần nhiều task như generate schema, compile source, package resource. Một task có thể phụ thuộc vào tệp cấu hình không phải mã DSL.
+The two graphs are related though not always identical. One module might involve multiple tasks such as generating schemas, compiling source, and packaging resources. A task may depend on non-DSL configuration files.
 
-### 9.2. Thứ tự topo
+### 9.2. Topological Order
 
-Nếu build graph không có chu trình, build system có thể tạo thứ tự topo để task đầu vào hoàn tất trước task sử dụng đầu ra đó.
+If the build graph is acyclic, the build system can compute a topological order so input tasks finish before consumer tasks.
 
-### 9.3. Task không khai báo đủ dependency
+### 9.3. Tasks Failing to Declare All Dependencies
 
-Nếu task đọc một tệp nhưng không khai báo tệp đó là input, build system có thể không biết khi nào cần chạy lại. Đây là lỗi cấu hình nguy hiểm vì build incremental có thể báo thành công nhưng artifact cũ vẫn được dùng.
+If a task reads a file without declaring it as an input, the build system will not know when to rerun it. This is a dangerous configuration error because incremental builds can report success while shipping stale artifacts.
 
-## 10. Biên dịch tăng dần trong DSL nhiều tệp
+## 10. Incremental Compilation in Multi-File DSLs
 
-Xét một project DSL:
+Consider a DSL project:
 
 ```text
 shop/
@@ -446,7 +446,7 @@ shop/
 └── api/checkout.dsl
 ```
 
-Nội dung phụ thuộc:
+Dependencies:
 
 ```text
 # shared/types.dsl
@@ -474,29 +474,29 @@ import billing.calculateTotal
 import inventory.available
 ```
 
-### 10.1. Thay đổi nội bộ ở checkout
+### 10.1. Internal Change in Checkout
 
-Nếu chỉ sửa một thông điệp log trong `checkout.dsl`, compiler cần parse và compile lại phần bị ảnh hưởng trong module `api`. Nếu log không ảnh hưởng API được export, `billing` và `inventory` có thể giữ nguyên.
+If only a log message in `checkout.dsl` changes, the compiler must re-parse and recompile the affected portion of `api`. If the log does not affect exported APIs, `billing` and `inventory` stay intact.
 
-### 10.2. Thay đổi giao diện Money
+### 10.2. Interface Change in Money
 
-Nếu `Money` đổi từ alias `Decimal` thành kiểu danh nghĩa có quy tắc riêng, `billing.calculateTotal` có thể cần type check lại. Các nơi gọi hàm này trong `api` có thể cũng cần kiểm tra lại nếu fingerprint giao diện của hàm thay đổi.
+If `Money` changes from a `Decimal` alias to a nominal type with distinct rules, `billing.calculateTotal` may require re-type-checking. Call sites in `api` may also need rechecking if the function's interface fingerprint changed.
 
-`inventory` không sử dụng `Money`, nên có thể không cần chạy lại.
+`inventory` does not use `Money`, so it can skip rerunning.
 
-### 10.3. Thay đổi compiler option
+### 10.3. Changing Compiler Options
 
-Nếu đổi target từ runtime A sang runtime B, các bước sinh mã có thể cần chạy lại ngay cả khi source và AST không đổi. Một số cache ở giai đoạn parse hoặc semantic analysis vẫn có thể dùng lại nếu target không ảnh hưởng chúng.
+If the target switches from runtime A to runtime B, code-generation steps must rerun even if source and AST are unchanged. Some parse or semantic analysis caches may still be reused if the target does not affect them.
 
-### 10.4. Thay đổi dependency version
+### 10.4. Changing Dependency Versions
 
-Nếu phiên bản module `shared` thay đổi, analyzer cần resolve lại dependency và so sánh API fingerprint. Nếu giao diện không đổi, một số module tiêu thụ có thể giữ lại semantic result; nếu API thay đổi, consumer liên quan phải được invalidated.
+If the version of `shared` changes, the analyzer must re-resolve dependencies and compare API fingerprints. If interfaces did not change, some consuming modules can keep semantic results; if APIs changed, affected consumers must be invalidated.
 
-## 11. Biên dịch tăng dần và macro, template, code generation
+## 11. Incremental Compilation with Macros, Templates, and Code Generation
 
-DSL có thể hỗ trợ macro, template hoặc sinh mã từ schema. Những cơ chế này làm dependency phức tạp hơn vì đầu ra có thể phụ thuộc vào nhiều nguồn.
+A DSL may support macros, templates, or code generation from schemas. These mechanisms complicate dependencies because output can depend on multiple sources.
 
-Ví dụ:
+For example:
 
 ```text
 generateClient from schema "api.schema"
@@ -504,116 +504,116 @@ using template "client.template"
 target "typescript"
 ```
 
-Artifact client phụ thuộc vào:
+The client artifact depends on:
 
-- Nội dung `api.schema`.
-- Nội dung template.
-- Phiên bản generator.
-- Tùy chọn target TypeScript.
-- Các dependency mà schema tham chiếu.
+- Contents of `api.schema`.
+- Contents of the template.
+- Generator version.
+- TypeScript target options.
+- Dependencies referenced by the schema.
 
-Nếu chỉ hash schema mà bỏ qua template hoặc generator version, compiler có thể dùng client code cũ dù template đã thay đổi.
+If you hash only the schema while ignoring the template or generator version, the compiler can reuse stale client code after the template changed.
 
-### 11.1. Macro expansion
+### 11.1. Macro Expansion
 
-Macro có thể mở rộng thành AST hoặc token. Kết quả expansion phụ thuộc định nghĩa macro, tham số, môi trường và có thể cả vị trí gọi. Khi macro definition thay đổi, mọi nơi dùng macro có thể cần được phân tích lại.
+Macros can expand into ASTs or tokens. Expansion results depend on the macro definition, arguments, environment, and potentially the call site. When a macro definition changes, every macro invocation may need reanalysis.
 
-### 11.2. Template generation
+### 11.2. Template Generation
 
-Template sinh mã thường phụ thuộc dữ liệu mô hình và template file. Compiler cần theo dõi cả hai loại đầu vào, đồng thời lưu source map hoặc origin metadata nếu cần truy vết lỗi về DSL.
+Code-generation templates typically depend on model data and template files. The compiler must track both input kinds and retain source maps or origin metadata if errors need tracing back to the DSL.
 
-### 11.3. Generated source
+### 11.3. Generated Source
 
-Nếu mã sinh ra lại được đưa vào pipeline compile, cần xác định artifact đó là đầu vào dẫn xuất. Không nên coi nó như nguồn độc lập không có quan hệ với generator, nếu không invalidation có thể bỏ sót thay đổi ở nguồn gốc.
+If generated code is fed back into the compilation pipeline, mark that artifact as a derived input. Never treat it as an independent source detached from its generator, or invalidation will miss changes to original sources.
 
-## 12. Tính đúng đắn và tính xác định
+## 12. Correctness and Determinism
 
-Incremental compilation chỉ có ích nếu kết quả đúng. Một nguyên tắc quan trọng là mọi đầu vào có ảnh hưởng phải được khai báo hoặc phát hiện.
+Incremental compilation helps only if results are correct. A core rule is that every influential input must be declared or tracked.
 
-### 12.1. Không bỏ sót dependency
+### 12.1. Never Miss a Dependency
 
-Nếu task đọc một file cấu hình, environment variable hoặc resource ngoài nhưng không ghi nhận dependency, thay đổi ở đó có thể không kích hoạt rebuild.
+If a task reads a config file, environment variable, or external resource without recording a dependency, edits there may fail to trigger rebuilds.
 
-### 12.2. Không dùng cache của cấu hình khác
+### 12.2. Never Reuse Caches Across Different Configurations
 
-Cache phải phân biệt các tùy chọn ảnh hưởng kết quả, chẳng hạn:
+Caches must distinguish options affecting output, such as:
 
-- Phiên bản compiler.
-- Phiên bản plugin.
+- Compiler version.
+- Plugin versions.
 - Target platform.
-- Cờ tối ưu hóa.
-- Feature flag.
-- Phiên bản schema hoặc dependency.
-- Encoding và tùy chọn parser nếu chúng ảnh hưởng kết quả.
+- Optimization flags.
+- Feature flags.
+- Schema or dependency versions.
+- Encoding and parser options if they affect output.
 
-### 12.3. Tính xác định của compiler
+### 12.3. Compiler Determinism
 
-Nếu compiler phụ thuộc vào thời gian hiện tại, thứ tự duyệt tệp không ổn định hoặc dữ liệu mạng thay đổi, cùng đầu vào có thể tạo kết quả khác nhau. Điều này làm cache khó tin cậy.
+If the compiler depends on wall-clock time, unstable file traversal order, or changing network data, identical inputs can yield differing outputs. This makes caching unreliable.
 
-Compiler nên tránh phụ thuộc ngầm vào môi trường. Những đầu vào ngoài cần thiết phải được khai báo, cố định hoặc đưa vào cache key.
+Compilers should avoid implicit environmental dependencies. Necessary external inputs must be declared, pinned, or included in cache keys.
 
-### 12.4. Kiểm tra incremental so với full build
+### 12.4. Comparing Incremental Builds Against Full Builds
 
-Một cách kiểm chứng ở cấp hệ thống là so sánh artifact hoặc kết quả semantic của incremental build với full build trên cùng snapshot. Đây là chiến lược xác nhận tính tương đương của cơ chế build; việc kiểm thử chi tiết thuộc quy trình kiểm tra riêng của dự án.
+One system-level verification approach compares artifacts or semantic outputs of an incremental build against a full build over the same snapshot. This validates build-mechanism equivalence; detailed testing belongs in the project's test suite.
 
-## 13. Thay đổi xóa, đổi tên và di chuyển
+## 13. Deletions, Renames, and Moves
 
-Theo dõi thay đổi không chỉ gồm nội dung tệp được sửa. Compiler cần xử lý cả việc xóa, đổi tên và di chuyển nguồn.
+Change tracking covers more than edited file contents. The compiler must also handle deleting, renaming, and moving sources.
 
-### 13.1. Xóa tệp
+### 13.1. Deleting a File
 
-Nếu một tệp bị xóa, các symbol nó cung cấp không còn tồn tại. Những consumer tham chiếu đến symbol đó cần được phân tích lại và có thể phát lỗi unresolved reference.
+If a file is deleted, the symbols it provided no longer exist. Consumers referencing those symbols must be reanalyzed and may raise unresolved-reference errors.
 
-### 13.2. Đổi tên tệp
+### 13.2. Renaming a File
 
-Nếu đường dẫn là một phần của module identity hoặc source mapping, đổi tên tệp có thể thay đổi danh tính nguồn. Nếu namespace không phụ thuộc đường dẫn, việc đổi tên có thể chỉ làm thay đổi metadata và vị trí diagnostic.
+If file paths form part of module identity or source mappings, renaming a file alters source identity. If namespaces are path-independent, renaming may update only metadata and diagnostic locations.
 
-### 13.3. Di chuyển tệp
+### 13.3. Moving a File
 
-Compiler cần phân biệt di chuyển cùng nội dung với xóa tệp cũ và thêm tệp mới. Cache có thể tái sử dụng AST nếu nội dung và điều kiện liên quan không đổi, nhưng source span và URI cần được cập nhật.
+The compiler must distinguish moving identical contents from deleting an old file and adding a new one. Caches may reuse the AST if contents and relevant conditions remain unchanged, though source spans and URIs must be updated.
 
-### 13.4. Đổi tên symbol
+### 13.4. Renaming a Symbol
 
-Đổi tên symbol ảnh hưởng các tham chiếu đã resolve đến symbol đó. Nếu analyzer có symbol identity và reference index, nó có thể tìm chính xác consumer thay vì tìm kiếm chuỗi tên trên toàn project.
+Renaming a symbol affects resolved references to that symbol. If the analyzer maintains symbol identities and a reference index, it can pinpoint consumers rather than text-searching the entire project.
 
-## 14. Phân tích tăng dần trong IDE
+## 14. Incremental Analysis in IDEs
 
-IDE cần phản hồi ngay khi người dùng gõ, vì vậy incremental analysis thường hoạt động ở mức nhỏ hơn build thông thường.
+IDEs need immediate feedback as users type, so incremental analysis typically operates at finer granularity than normal builds.
 
-Một Language Server có thể duy trì:
+A Language Server can maintain:
 
-- Nội dung và version của các tài liệu đang mở.
-- Token stream và AST của từng tệp.
-- Symbol index và dependency graph.
-- Kết quả phân giải tên và kiểm tra kiểu.
-- Diagnostics theo document version.
-- Cache của các biểu thức hoặc declaration không thay đổi.
+- Contents and versions of open documents.
+- Token streams and ASTs per file.
+- Symbol indexes and dependency graphs.
+- Name-resolution and type-checking results.
+- Diagnostics keyed by document version.
+- Caches of unchanged expressions or declarations.
 
-### 14.1. Sửa một biểu thức
+### 14.1. Editing an Expression
 
-Nếu người dùng sửa một literal trong hàm, parser có thể chỉ cần cập nhật vùng AST liên quan. Semantic analyzer kiểm tra lại node và các biểu thức phụ thuộc.
+If the user edits a literal inside a function, the parser may update only the affected AST region. The semantic analyzer rechecks that node and dependent expressions.
 
-### 14.2. Sửa chữ ký công khai
+### 14.2. Editing a Public Signature
 
-Nếu người dùng đổi kiểu tham số của hàm công khai, analyzer cần tìm các call site đã resolve đến hàm đó. Những nơi gọi có thể phải được type check lại.
+If the user changes a parameter type on a public function, the analyzer finds call sites resolved to that function. Those call sites may need re-type-checking.
 
-### 14.3. Tài liệu chưa lưu
+### 14.3. Unsaved Documents
 
-IDE thường phân tích nội dung mới trong bộ nhớ, không chỉ nội dung trên đĩa. Khi nhiều tệp đang mở và chưa lưu, workspace snapshot cần kết hợp đúng phiên bản hiện tại của từng tài liệu.
+IDEs analyze live in-memory buffers, not only files on disk. When multiple files are open and unsaved, the workspace snapshot must combine the current version of each document accurately.
 
-### 14.4. Hủy tác vụ cũ
+### 14.4. Cancelling Stale Work
 
-Người dùng có thể gõ tiếp khi một lần phân tích đang chạy. IDE có thể hủy hoặc bỏ qua kết quả cũ nếu version đã lỗi thời, rồi ưu tiên phân tích snapshot mới nhất.
+Users may keep typing while an analysis pass runs. The IDE can cancel or discard stale results once a document version is superseded, prioritizing the latest snapshot.
 
-### 14.5. Phân tích gần đúng khi tệp chưa hoàn chỉnh
+### 14.5. Approximate Analysis on Incomplete Files
 
-Trong lúc gõ, mã nguồn có thể tạm thời không hợp cú pháp. Parser phục hồi có thể tạo AST một phần để IDE vẫn cung cấp completion và diagnostics cho vùng còn hiểu được.
+While typing, source code may temporarily be syntactically invalid. Recovering parsers can build a partial AST so the IDE still provides completions and diagnostics for intelligible regions.
 
-## 15. Biên dịch tăng dần và thực thi song song
+## 15. Incremental Compilation and Parallel Execution
 
-Khi dependency graph đã xác định, các đơn vị độc lập có thể được xử lý song song.
+Once the dependency graph is established, independent units can be processed in parallel.
 
-Ví dụ:
+For example:
 
 ```text
            shared
@@ -625,103 +625,103 @@ Ví dụ:
              api
 ```
 
-Sau khi `shared` hoàn tất, `billing` và `inventory` có thể được compile song song nếu không có dependency bổ sung giữa chúng. `api` chỉ chạy sau khi các đầu ra cần thiết đã sẵn sàng.
+After `shared` completes, `billing` and `inventory` can compile in parallel if no additional dependency connects them. `api` runs once required outputs are ready.
 
-### 15.1. Lợi ích
+### 15.1. Benefits
 
-- Tận dụng nhiều core CPU.
-- Giảm thời gian build cho graph có nhiều nhánh độc lập.
-- Có thể kết hợp với remote cache và task scheduling.
+- Utilizes multiple CPU cores.
+- Reduces build time for graphs with independent branches.
+- Combines naturally with remote caching and task scheduling.
 
-### 15.2. Điều kiện
+### 15.2. Requirements
 
-- Dependency graph phải đầy đủ.
-- Task không được ghi đè đầu ra của nhau ngoài quy tắc đã định.
-- Cache và artifact phải an toàn khi truy cập đồng thời.
-- Thứ tự publish hoặc commit output phải được kiểm soát.
-- Lỗi ở một task cần được truyền đến task phụ thuộc theo chính sách.
+- The dependency graph must be complete.
+- Tasks must not overwrite each other's outputs outside defined rules.
+- Caches and artifacts must be concurrency-safe.
+- Publishing or committing outputs must be controlled.
+- Task errors must propagate to dependent tasks per policy.
 
-### 15.3. Race condition trong cache
+### 15.3. Cache Race Conditions
 
-Hai worker có thể cùng yêu cầu một cache key. Hệ thống nên tránh việc cả hai ghi artifact không hoàn chỉnh hoặc một worker đọc file khi worker khác đang ghi.
+Two workers may request the same missing cache key concurrently. Avoid having both write partial artifacts or one worker reading while another writes.
 
-Một cách triển khai là ghi vào tệp tạm, xác minh thành công rồi đổi tên nguyên tử vào vị trí cache. Lock hoặc cơ chế content-addressed storage cũng có thể được dùng tùy kiến trúc.
+One pattern writes to a temporary file, verifies completion, and atomically renames into the cache location. Locks or content-addressed storage can also be used depending on architecture.
 
-## 16. Biên dịch tăng dần và trạng thái lỗi
+## 16. Incremental Compilation and Error States
 
-Khi một đơn vị compile thất bại, compiler cần quản lý artifact cũ của đơn vị đó và các consumer.
+When one unit fails to compile, the compiler must manage stale artifacts of that unit and its consumers.
 
-### 16.1. Không dùng artifact cũ như thể vừa build thành công
+### 16.1. Never Treat Stale Artifacts as Newly Built
 
-Nếu `billing` thay đổi nhưng compile thất bại, artifact `billing` cũ có thể vẫn tồn tại trên đĩa. Build system không được âm thầm đóng gói artifact cũ như kết quả của source mới, trừ khi chế độ cụ thể cho phép dùng bản gần nhất và hiển thị rõ trạng thái.
+If `billing` changes and fails compilation, an older `billing` artifact may remain on disk. The build system must never silently bundle the stale artifact as the result of new source, unless an explicit mode permits falling back to the last good build and clearly displays that status.
 
-### 16.2. Giữ kết quả thành công độc lập
+### 16.2. Retaining Independent Successes
 
-Một module không liên quan có thể compile thành công và giữ artifact mới ngay cả khi module khác lỗi. Tuy nhiên, artifact cuối của toàn project chỉ nên được công bố khi các điều kiện build được thỏa mãn.
+An unrelated module can compile cleanly and retain its new artifact even when another module fails. However, the final project artifact should be published only once build conditions are met.
 
-### 16.3. Diagnostic cũ
+### 16.3. Stale Diagnostics
 
-Khi một tệp được sửa và phân tích lại, diagnostics cũ của version trước cần được thay thế hoặc xóa. Nếu không, IDE có thể hiển thị lỗi đã được sửa.
+When a file is edited and reanalyzed, old diagnostics from previous versions must be replaced or cleared. Otherwise, the IDE may keep displaying already-fixed errors.
 
-### 16.4. Lỗi dependency
+### 16.4. Dependency Failures
 
-Nếu module nền tảng không compile được, các module phụ thuộc có thể không đủ thông tin để tiếp tục. Compiler có thể dừng nhánh đó và vẫn phân tích các nhánh độc lập để đưa ra nhiều thông tin hữu ích.
+If a foundational module fails to compile, dependent modules may lack enough information to proceed. The compiler can halt that branch while still analyzing independent branches to give helpful feedback.
 
-## 17. Thiết kế cache an toàn
+## 17. Designing Safe Caches
 
-Cache có thể nằm trên máy local hoặc máy chủ dùng chung. Một số nguyên tắc giúp tránh dùng kết quả sai:
+Caches can reside locally or on a shared server. Key principles prevent serving wrong results:
 
-- Cache key phải bao gồm mọi đầu vào có ảnh hưởng.
-- Artifact nên được ghi nguyên tử sau khi task thành công.
-- Metadata cache cần lưu phiên bản compiler và dependency.
-- Không tái sử dụng artifact không xác định được nguồn gốc.
-- Có thể kiểm tra checksum để phát hiện hỏng dữ liệu.
-- Có chính sách hết hạn hoặc dọn cache để quản lý dung lượng.
-- Cache miss phải dẫn đến tính lại, không làm thay đổi ngữ nghĩa.
+- Cache keys must include every influential input.
+- Artifacts should be written atomically after task success.
+- Cache metadata must store compiler and dependency versions.
+- Never reuse artifacts of unknown provenance.
+- Verify checksums to detect data corruption.
+- Enforce expiration or cache cleanup policies to manage storage.
+- Cache misses must trigger recomputation without altering semantics.
 
-### 17.1. Content-addressed storage
+### 17.1. Content-Addressed Storage
 
-Một số hệ thống đặt tên artifact theo hash nội dung hoặc cache key. Nhờ vậy, cùng một đầu vào có thể tham chiếu đến cùng một artifact, và nhiều project có thể chia sẻ kết quả nếu toàn bộ điều kiện tương ứng giống nhau.
+Some systems key artifacts by content hash or cache key hash. Identical inputs map to identical artifacts, letting multiple projects share results when all matching conditions align.
 
-### 17.2. Remote cache và độ tin cậy
+### 17.2. Remote Caches and Trust
 
-Remote cache giúp nhiều máy dùng chung artifact, nhưng cần kiểm soát quyền ghi, quyền đọc và tính toàn vẹn. Nếu artifact bị thay thế bởi nội dung không tương ứng với cache key, build có thể tạo kết quả sai hoặc không an toàn.
+Remote caches let multiple machines share artifacts, but require read/write access controls and integrity verification. If an artifact is replaced with contents not matching its cache key, builds can produce broken or unsafe results.
 
-### 17.3. Cache eviction
+### 17.3. Cache Eviction
 
-Cache eviction xóa những entry ít được dùng hoặc đã cũ để giải phóng dung lượng. Vì cache có thể tái tạo, eviction không được làm mất nguồn dữ liệu duy nhất của project.
+Cache eviction deletes old or rarely used entries to reclaim space. Because caches are reproducible, eviction must never destroy the project's sole source of truth.
 
-## 18. Các mức độ tăng dần
+## 18. Levels of Incrementality
 
-Không phải compiler nào cũng có cùng mức granular. Có thể phân loại khái quát:
+Not every compiler shares the same granularity. They can be broadly categorized:
 
-| Mức | Đơn vị cập nhật | Đặc điểm |
+| Level | Update Unit | Characteristics |
 |---|---|---|
-| Build theo tệp | Tệp nguồn | Đơn giản, phù hợp dự án nhỏ hoặc module độc lập |
-| Build theo module | Module | Dựa vào giao diện module và dependency |
-| Build theo task | Task/artifact | Tích hợp với build system, hỗ trợ cache và song song |
-| Semantic incremental | Symbol/declaration | Theo dõi tham chiếu và API fingerprint |
-| IDE incremental | Node hoặc vùng tài liệu | Phản hồi nhanh khi người dùng chỉnh sửa |
+| File-level build | Source file | Simple, suitable for small projects or independent modules |
+| Module-level build | Module | Based on module interfaces and dependencies |
+| Task-level build | Task/artifact | Integrated with build systems, supports caching and parallelism |
+| Semantic incremental | Symbol/declaration | Tracks references and API fingerprints |
+| IDE incremental | AST node or document region | Fast feedback while editing |
 
-Các mức này có thể cùng tồn tại. Một IDE có thể phân tích tăng dần theo node, trong khi build phát hành vẫn đóng gói theo module.
+These levels can coexist. An IDE can analyze incrementally at the node level while release builds package at the module level.
 
-## 19. So sánh biên dịch đầy đủ và biên dịch tăng dần
+## 19. Comparing Full Compilation and Incremental Compilation
 
-| Tiêu chí | Full compilation | Incremental compilation |
+| Criterion | Full Compilation | Incremental Compilation |
 |---|---|---|
-| Phạm vi | Tính lại toàn bộ pipeline hoặc phần lớn project | Chỉ tính lại phần bị ảnh hưởng |
-| Thời gian khi thay đổi nhỏ | Có thể tốn nhiều thời gian | Thường nhanh hơn nếu dependency được theo dõi tốt |
-| Độ phức tạp triển khai | Tương đối đơn giản | Cao hơn do dependency, cache và invalidation |
-| Rủi ro cache lỗi thời | Ít hơn nếu luôn tính lại | Cần kiểm soát chặt đầu vào và cache key |
-| Tính nhất quán | Dễ xác định theo một snapshot nguồn | Phải quản lý snapshot và trạng thái từng đơn vị |
-| Sử dụng tài nguyên | Có thể lặp công việc lớn | Có thể tiết kiệm CPU và I/O |
-| Phù hợp | Dự án nhỏ, build sạch, kiểm tra đối chiếu | Dự án lớn, IDE, vòng lặp phát triển thường xuyên |
+| Scope | Recomputes the full pipeline or most of the project | Recomputes only affected parts |
+| Time for small edits | Can be slow | Usually faster if dependencies are well tracked |
+| Implementation complexity | Relatively simple | Higher due to dependencies, caching, and invalidation |
+| Risk of stale cache | Lower when recomputing everything | Requires strict control over inputs and cache keys |
+| Consistency | Easy to reason about from one source snapshot | Must manage snapshots and per-unit states |
+| Resource usage | May repeat substantial work | Saves CPU and I/O |
+| Best suited for | Small projects, clean builds, baseline checks | Large projects, IDEs, frequent edit loops |
 
-Full compilation vẫn hữu ích làm đường cơ sở, chế độ build sạch và cách khôi phục khi cache hoặc dependency metadata không đáng tin.
+Full compilation remains useful as a baseline, clean build mode, and recovery path when caches or dependency metadata become untrustworthy.
 
-## 20. Ví dụ quy trình incremental compilation
+## 20. Example Incremental Compilation Workflow
 
-Giả sử project có các module:
+Suppose a project has modules:
 
 ```text
 core-types
@@ -731,68 +731,68 @@ core-types
     +----> orders ------+----> storefront
 ```
 
-Mỗi module có một API fingerprint và artifact riêng.
+Each module has its own API fingerprint and artifact.
 
-### 20.1. Lần build đầu tiên
+### 20.1. Initial Build
 
-Ở lần đầu, chưa có cache hợp lệ. Compiler cần:
+On the first run, no valid cache exists. The compiler must:
 
-1. Parse và kiểm tra `core-types`.
-2. Tạo API fingerprint và artifact của `core-types`.
-3. Compile `payments` và `orders` dựa trên giao diện của `core-types`.
-4. Compile `storefront` dựa trên giao diện của `payments` và `orders`.
-5. Lưu cache key, fingerprint và artifact cho từng đơn vị.
+1. Parse and check `core-types`.
+2. Produce the API fingerprint and artifact for `core-types`.
+3. Compile `payments` and `orders` against `core-types`'s interface.
+4. Compile `storefront` against the interfaces of `payments` and `orders`.
+5. Save cache keys, fingerprints, and artifacts for each unit.
 
-### 20.2. Sửa nội dung nội bộ của orders
+### 20.2. Internal Edit to Orders
 
-Người dùng thay đổi thuật toán bên trong một hàm private trong `orders` nhưng không thay đổi API công khai.
+The user changes an internal algorithm inside a private function in `orders` without altering its public API.
 
-Compiler có thể:
+The compiler can:
 
-1. Phát hiện hash nội dung `orders` thay đổi.
-2. Parse và compile lại `orders`.
-3. Tính lại API fingerprint.
-4. So sánh fingerprint mới với fingerprint cũ.
-5. Nếu fingerprint không đổi, giữ lại kết quả semantic của `storefront` phụ thuộc API đó.
-6. Tạo artifact mới cho `orders` và đóng gói phần bị ảnh hưởng.
+1. Detect that the content hash of `orders` changed.
+2. Re-parse and recompile `orders`.
+3. Recompute its API fingerprint.
+4. Compare the new fingerprint with the old one.
+5. Since the fingerprint did not change, retain semantic results of `storefront` depending on that API.
+6. Emit a new artifact for `orders` and repackage affected components.
 
-### 20.3. Đổi chữ ký hàm public
+### 20.3. Changing a Public Function Signature
 
-Nếu `orders.createOrder` đổi tham số hoặc kiểu trả về, API fingerprint thay đổi. Khi đó `storefront` cần được kiểm tra lại vì có thể đang gọi hàm theo chữ ký cũ.
+If `orders.createOrder` changes its parameters or return type, its API fingerprint changes. `storefront` must be rechecked because it may call that function with the old signature.
 
-`payments` không nhất thiết phải chạy lại nếu nó không phụ thuộc symbol hoặc metadata bị thay đổi.
+`payments` does not need to rerun if it does not depend on the modified symbol or metadata.
 
-### 20.4. Thay compiler version
+### 20.4. Changing the Compiler Version
 
-Nếu compiler version thay đổi, cache key của những giai đoạn phụ thuộc phiên bản compiler có thể không còn hợp lệ. Một số cache nguồn hoặc token có thể vẫn dùng lại nếu định dạng và ngữ nghĩa tương thích, nhưng quyết định này phải do compiler quy định.
+If the compiler version changes, cache keys for stages depending on the compiler version become invalid. Some source or token caches may still be reused if format and semantics are compatible, though the compiler must explicitly govern that policy.
 
-## 21. Các yếu tố đặc biệt ảnh hưởng incremental build
+## 21. Special Factors Affecting Incremental Builds
 
-### 21.1. Environment variables
+### 21.1. Environment Variables
 
-Nếu compiler đọc biến môi trường để chọn target hoặc feature, giá trị đó phải được coi là đầu vào. Nếu không, thay đổi môi trường có thể không kích hoạt build lại.
+If the compiler reads an environment variable to choose targets or features, that value must be treated as an input. Otherwise, environment changes fail to trigger rebuilds.
 
-### 21.2. File được sinh tự động
+### 21.2. Auto-Generated Files
 
-Generated file cần có quan hệ nguồn gốc với generator và đầu vào của nó. Khi schema thay đổi, generated file và consumer của nó có thể cần được cập nhật.
+Generated files must retain provenance links to their generator and its inputs. When a schema changes, generated files and their consumers may need updates.
 
-### 21.3. Plugin và compiler extension
+### 21.3. Plugins and Compiler Extensions
 
-Plugin có thể thêm grammar, rule hoặc code generation. Cache key cần tính đến phiên bản plugin và cấu hình plugin nếu chúng ảnh hưởng kết quả.
+Plugins can add grammar rules, validation rules, or code generation. Cache keys must factor in plugin versions and plugin configurations if they affect output.
 
-### 21.4. Thời gian và dữ liệu mạng
+### 21.4. Time and Network Data
 
-Một bước build đọc thời gian hiện tại hoặc truy vấn API từ xa có thể tạo kết quả không xác định. Muốn cache đáng tin, cần cố định dữ liệu đầu vào, ghi nhận snapshot hoặc đánh dấu task không thể cache an toàn.
+A build step reading current wall-clock time or querying a remote API can produce non-deterministic results. Reliable caching requires pinning inputs, capturing snapshots, or marking the task uncacheable.
 
-### 21.5. Tệp cấu hình và lockfile
+### 21.5. Configuration Files and Lockfiles
 
-Thay đổi project configuration, dependency lockfile hoặc target settings có thể ảnh hưởng nhiều task dù source không đổi. Những tệp này phải được đưa vào dependency graph.
+Edits to project configuration, dependency lockfiles, or target settings can affect many tasks even when sources are untouched. Include those files in the dependency graph.
 
-## 22. Quan sát và chẩn đoán incremental build
+## 22. Observing and Diagnosing Incremental Builds
 
-Khi build không chạy như mong đợi, người phát triển cần biết task nào được chạy, task nào được bỏ qua và lý do.
+When a build behaves unexpectedly, developers need to see which tasks ran, which were skipped, and why.
 
-Một log hữu ích có thể hiển thị:
+Useful build logs might show:
 
 ```text
 [UP-TO-DATE] compile:core-types
@@ -802,65 +802,65 @@ Một log hữu ích có thể hiển thị:
 [FROM-CACHE] package:assets
 ```
 
-Những thông tin hữu ích gồm:
+Helpful information includes:
 
-- Cache hit hoặc miss.
-- Đầu vào nào thay đổi.
-- Dependency fingerprint nào thay đổi.
-- Task nào bị invalidated.
-- Lý do task phải chạy lại.
-- Thời gian của từng giai đoạn.
-- Artifact được tạo ở đâu và từ cache key nào.
+- Cache hit or miss.
+- Which input changed.
+- Which dependency fingerprint changed.
+- Which tasks were invalidated.
+- Reason a task had to rerun.
+- Duration of each stage.
+- Where artifacts were written and from which cache key.
 
-Thông tin này giúp phân biệt build chậm do dependency graph quá rộng, cache miss thường xuyên hay một task vốn phải chạy lại.
+This information distinguishes slow builds caused by overly broad dependency graphs, frequent cache misses, or tasks legitimately needing recomputation.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-**Chỉ so sánh timestamp.** Timestamp có thể không phản ánh chính xác nội dung; nên dùng fingerprint hoặc cơ chế xác minh phù hợp.
+**Comparing timestamps alone.** Timestamps may not accurately reflect content; use fingerprints or proper verification mechanisms.
 
-**Chỉ hash tệp nguồn.** Kết quả còn phụ thuộc compiler version, option, target, plugin và dependency.
+**Hashing source files alone.** Outputs also depend on compiler version, options, targets, plugins, and dependencies.
 
-**Không ghi nhận dependency ẩn.** Một task đọc tệp hoặc environment variable nhưng không khai báo input có thể giữ artifact lỗi thời.
+**Omitting hidden dependencies.** A task reading a file or environment variable without declaring it as an input can keep stale artifacts.
 
-**Invalidation quá rộng.** Mọi thay đổi đều làm build lại toàn project sẽ làm mất phần lớn lợi ích incremental.
+**Overly broad invalidation.** Rebuilding the whole project on every edit throws away most incremental gains.
 
-**Invalidation quá hẹp.** Bỏ sót consumer của một API thay đổi có thể khiến compiler dùng kết quả không còn hợp lệ.
+**Overly narrow invalidation.** Missing a consumer of a modified API causes the compiler to reuse invalid results.
 
-**Nhầm thay đổi nội bộ với thay đổi API.** Có thể giữ lại một số kết quả semantic của consumer nếu giao diện không đổi, nhưng artifact của module có thân hàm thay đổi vẫn cần cập nhật.
+**Confusing internal edits with API changes.** You can keep certain semantic results of consumers if interfaces did not change, though the artifact of the module whose body changed still needs updating.
 
-**Tái sử dụng artifact sau khi compile thất bại.** Artifact cũ không được trình bày như kết quả của source mới nếu chưa được xác nhận hợp lệ.
+**Reusing artifacts after failed compilations.** Stale artifacts must not be presented as outputs of new source unless verified valid.
 
-**Không quản lý version của tài liệu IDE.** Kết quả phân tích cũ có thể được áp dụng lên nội dung mới và hiển thị diagnostics sai.
+**Not versioning IDE documents.** Stale analysis results can be applied to newer text and show wrong diagnostics.
 
-**Không có full rebuild để đối chiếu.** Khi cache hoặc dependency tracking gặp vấn đề, cần có cách tạo lại kết quả từ đầu để khôi phục và so sánh.
+**Lacking a full rebuild for comparison.** When caching or dependency tracking misbehaves, you need a clean rebuild from scratch to recover and compare.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- Biên dịch tăng dần chỉ tính lại những phần bị ảnh hưởng và tái sử dụng kết quả còn hợp lệ.
-- Dependency graph cho biết thay đổi ở một đơn vị có thể ảnh hưởng đến đơn vị nào.
-- Dirty, clean và invalidation mô tả trạng thái hợp lệ của kết quả trung gian.
-- Timestamp, hash nội dung và fingerprint giúp phát hiện thay đổi; cache key phải bao gồm mọi đầu vào ảnh hưởng kết quả.
-- Phân biệt thay đổi nội bộ với thay đổi API giúp giảm việc biên dịch lại consumer.
-- Invalidation cần đủ bảo thủ để không bỏ sót dependency, nhưng đủ chính xác để tránh tính lại không cần thiết.
-- Cache có thể lưu AST, symbol index, typed AST, IR, object code và artifact; mỗi loại cần điều kiện tái sử dụng riêng.
-- Build graph điều phối task, thứ tự topo, cache và thực thi song song.
-- Macro, template, plugin, generated source và environment variables cũng có thể là dependency.
-- IDE cần snapshot và document version để kết quả incremental không bị lỗi thời.
-- Full build vẫn hữu ích làm chế độ sạch, khôi phục và cơ sở đối chiếu.
+- Incremental compilation recomputes only affected parts and reuses still-valid results.
+- Dependency graphs indicate which units can be impacted by edits to another unit.
+- Dirty, clean, and invalidation describe validity states of intermediate results.
+- Timestamps, content hashes, and fingerprints detect changes; cache keys must include all influential inputs.
+- Distinguishing internal edits from API changes reduces consumer recompilation.
+- Invalidation must be conservative enough not to miss dependencies, yet precise enough to avoid redundant recomputation.
+- Caches can store ASTs, symbol indexes, typed ASTs, IR, object code, and artifacts; each needs its own reuse conditions.
+- Build graphs orchestrate tasks, topological ordering, caching, and parallel execution.
+- Macros, templates, plugins, generated sources, and environment variables can also be dependencies.
+- IDEs need snapshots and document versions so incremental results do not go stale.
+- Full builds remain valuable as clean builds, recovery paths, and comparison baselines.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Biên dịch tăng dần là gì và nó giải quyết vấn đề nào trong dự án DSL lớn?
-2. Phân biệt dependency graph ngữ nghĩa với build task graph.
-3. Vì sao một tệp không thay đổi vẫn có thể bị đánh dấu dirty?
-4. Invalidation là gì? Hãy nêu ví dụ khi kiểu công khai thay đổi.
-5. Timestamp và hash nội dung có ưu điểm, hạn chế nào khi phát hiện thay đổi?
-6. Cache key cần bao gồm những loại đầu vào nào ngoài nội dung tệp nguồn?
-7. API fingerprint giúp phân biệt thay đổi nội bộ với thay đổi giao diện như thế nào?
-8. Vì sao thay đổi thân một hàm private vẫn có thể yêu cầu sinh mã lại cho module chứa nó?
-9. Hãy mô tả cách thay đổi ở một module nền tảng lan truyền qua dependency graph.
-10. Cache hit và cache miss có ý nghĩa gì? Vì sao cache không nên là nguồn sự thật duy nhất?
-11. Tại sao một task đọc environment variable hoặc template phải khai báo dependency tương ứng?
-12. Incremental analysis trong IDE cần quản lý document version và workspace snapshot ra sao?
-13. Khi hai task độc lập cùng cần chạy, build system có thể thực thi song song với những điều kiện nào?
-14. Vì sao cần có khả năng full rebuild để khôi phục hoặc đối chiếu kết quả incremental?
+1. What is incremental compilation, and what problem does it solve in large DSL projects?
+2. Distinguish between a semantic dependency graph and a build task graph.
+3. Why can an unmodified file still be marked dirty?
+4. What is invalidation? Give an example when a public type changes.
+5. What are the advantages and limitations of timestamps vs. content hashes when detecting changes?
+6. What kinds of inputs besides source file contents should a cache key include?
+7. How do API fingerprints distinguish internal edits from interface changes?
+8. Why might editing a private function's body still require regenerating code for the module containing it?
+9. Describe how a change in a foundational module propagates through the dependency graph.
+10. What do cache hit and cache miss mean? Why should caches not be the single source of truth?
+11. Why must a task reading an environment variable or template declare the corresponding dependency?
+12. How must incremental analysis in an IDE manage document versions and workspace snapshots?
+13. When two independent tasks both need to run, under what conditions can the build system run them in parallel?
+14. Why is the ability to run a full rebuild needed for recovery or verifying incremental results?

@@ -1,215 +1,215 @@
-# Quan hệ giữa ranh giới mô hình và quyền sở hữu của nhóm
+# Relationship Between Model Boundaries and Team Ownership
 
-Trong Domain-Driven Design (DDD), bounded context xác định phạm vi mà một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán. Ranh giới này cũng là một cơ sở quan trọng để xác định nhóm nào chịu trách nhiệm phát triển và duy trì phần nghiệp vụ đó. Khi quyền sở hữu của nhóm phù hợp với ranh giới mô hình, nhóm có thể hiểu sâu nghiệp vụ, đưa ra quyết định nhất quán và thay đổi hệ thống với ít phụ thuộc không cần thiết hơn.
+In Domain-Driven Design (DDD), a bounded context defines the scope within which a business model and language have consistent meaning. This boundary is also an important foundation for determining which team is responsible for developing and maintaining that business area. When team ownership aligns with model boundaries, teams can build deep domain understanding, make consistent decisions, and evolve the system with fewer unnecessary dependencies.
 
-Ranh giới mô hình và ranh giới nhóm có liên hệ chặt chẽ nhưng không đồng nhất. Một nhóm có thể sở hữu nhiều bounded context có liên quan; một bounded context lớn có thể cần nhiều nhóm cộng tác, nhưng vẫn cần một cơ chế chịu trách nhiệm rõ ràng cho mô hình và các quyết định chung. DDD không yêu cầu mỗi context phải trở thành một microservice hoặc một nhóm riêng. Điều cần thiết là xác định rõ ai sở hữu mô hình, ai quyết định thay đổi và các nhóm trao đổi với nhau bằng hợp đồng nào.
+Model boundaries and team boundaries are closely connected, yet not identical. One team can own multiple related bounded contexts; a large bounded context might require collaboration across multiple teams, though a clear accountability mechanism for the model and shared decisions is still necessary. DDD does not mandate that every context become a microservice or a separate team. What matters is clearly establishing who owns the model, who decides changes, and which contracts teams use to communicate with one another.
 
-## 1. Bounded context xác định ranh giới của mô hình
+## 1. Bounded Context Defines Model Boundaries
 
-Một bounded context là phạm vi trong đó thuật ngữ, quy tắc và mô hình miền được hiểu theo một cách nhất quán. Bên trong ranh giới đó, đội phát triển và chuyên gia nghiệp vụ có thể dùng cùng một ngôn ngữ để mô tả các khái niệm và hành vi.
+A bounded context is a scope within which terms, rules, and the domain model are understood consistently. Inside that boundary, the development team and domain experts can use the same language to describe concepts and behaviors.
 
-Ví dụ, trong một nền tảng thương mại B2B, từ “sản phẩm” có thể mang những ý nghĩa khác nhau:
+For example, in a B2B commerce platform, the word "product" can carry different meanings:
 
-- Trong **Danh mục sản phẩm (Catalog)**, sản phẩm là mặt hàng được mô tả bằng tên, hình ảnh, thông số và mã SKU để người mua tìm kiếm.
-- Trong **Định giá (Pricing)**, sản phẩm được xét cùng hợp đồng, thị trường, bậc số lượng, tiền tệ và thời hạn hiệu lực của giá.
-- Trong **Kho vận (Inventory)**, sản phẩm gắn với đơn vị lưu kho, vị trí, lô hàng, số lượng khả dụng và lượng đã được giữ.
+- In **Catalog**, a product is an item described by name, images, specifications, and SKU code for buyers to search.
+- In **Pricing**, a product is evaluated alongside contracts, markets, volume tiers, currency, and price validity periods.
+- In **Inventory**, a product is tied to storage units, locations, batches, available quantities, and reserved quantities.
 
-Nếu các nhóm cùng cố dùng một lớp `Product` với mọi thuộc tính và quy tắc của cả ba lĩnh vực, mô hình sẽ chứa nhiều trường không liên quan và nhiều điều kiện phụ thuộc vào nơi sử dụng. Thay đổi trong kho vận có thể ảnh hưởng ngoài dự kiến đến danh mục hoặc định giá.
+If teams try to share a single `Product` class containing all attributes and rules from all three areas, the model will accumulate irrelevant fields and conditionals depending on where it is used. Changes in inventory could unexpectedly impact catalog or pricing.
 
-Bounded context cho phép mỗi phạm vi có mô hình riêng:
+Bounded context lets each scope have its own model:
 
 ```mermaid
 flowchart LR
     subgraph Catalog["Catalog context"]
-        CP["CatalogProduct\nTên, mô tả, SKU"]
+        CP["CatalogProduct\nName, description, SKU"]
     end
     subgraph Pricing["Pricing context"]
-        PP["PricedItem\nHợp đồng, giá, hiệu lực"]
+        PP["PricedItem\nContract, price, validity"]
     end
     subgraph Inventory["Inventory context"]
-        IP["StockItem\nVị trí, lô, số lượng"]
+        IP["StockItem\nLocation, batch, quantity"]
     end
-    Catalog -->|"Thông tin mặt hàng"| Pricing
-    Catalog -->|"Định danh SKU"| Inventory
+    Catalog -->|"Item details"| Pricing
+    Catalog -->|"SKU identifier"| Inventory
 ```
 
-Các mô hình có thể cùng tham chiếu một mã SKU, nhưng ý nghĩa và quy tắc bên trong từng context do chính context đó xác định. Dữ liệu được trao đổi qua hợp đồng có chủ sở hữu rõ ràng, thay vì để các phần truy cập trực tiếp vào cấu trúc nội bộ của nhau.
+Models can reference the same SKU code, while meaning and rules inside each context are determined by that context itself. Data is exchanged via contracts with clear owners instead of letting parts directly access each other's internal structures.
 
-## 2. Vì sao ranh giới mô hình liên quan đến quyền sở hữu của nhóm?
+## 2. Why Do Model Boundaries Relate to Team Ownership?
 
-Mô hình miền luôn thay đổi khi doanh nghiệp học thêm về nghiệp vụ, thay đổi chính sách hoặc mở rộng quy trình. Một nhóm cần có đủ hiểu biết và quyền quyết định để duy trì mô hình mà nhóm chịu trách nhiệm.
+Domain models constantly evolve as the business learns more about operations, changes policies, or expands workflows. A team needs sufficient knowledge and decision-making authority to maintain the model it is accountable for.
 
-Khi một bounded context có chủ sở hữu rõ ràng, nhóm đó có thể:
+When a bounded context has a clear owner, that team can:
 
-- Trao đổi thường xuyên với chuyên gia nghiệp vụ của lĩnh vực.
-- Duy trì định nghĩa thuật ngữ, quy tắc và bất biến của mô hình.
-- Quyết định cách tổ chức mã nguồn, dữ liệu và các hành vi nội bộ.
-- Thiết kế, công bố và duy trì API hoặc domain event mà context cung cấp.
-- Đánh giá tác động của yêu cầu mới và lên kế hoạch thay đổi.
-- Chịu trách nhiệm về chất lượng, khả năng vận hành và hỗ trợ của phần mềm trong phạm vi sở hữu.
+- Communicate regularly with domain experts in that area.
+- Maintain definitions of terms, rules, and invariants of the model.
+- Decide how source code, data, and internal behaviors are structured.
+- Design, publish, and maintain APIs or domain events provided by the context.
+- Assess the impact of new requirements and plan changes.
+- Take accountability for quality, operability, and support of software within its ownership scope.
 
-Nếu nhiều nhóm cùng sửa một mô hình mà không có cơ chế quyết định rõ ràng, các vấn đề thường xuất hiện: tên gọi bị diễn giải khác nhau, quy tắc bị sao chép, thay đổi phải chờ nhiều bên phê duyệt và lỗi phát sinh khó xác định trách nhiệm. Một nhóm có thể cần thay đổi mô hình nhưng không có quyền quyết định, trong khi nhóm khác có quyền sửa mã nhưng thiếu hiểu biết nghiệp vụ.
+If multiple teams modify the same model without a clear decision-making mechanism, issues commonly arise: names get interpreted differently, rules get duplicated, changes stall waiting for multi-party approval, and bugs are hard to trace to an owner. One team may need a model change without having decision authority, while another team has commit access to code without domain understanding.
 
-Quyền sở hữu vì vậy không chỉ là quyền commit vào một thư mục. Nó bao gồm trách nhiệm hiểu nghiệp vụ, quyết định mô hình, duy trì hợp đồng tích hợp và tiếp nhận phản hồi khi phần đó gặp vấn đề.
+Ownership is therefore not just permission to commit to a folder. It encompasses responsibility for understanding the business, deciding the model, maintaining integration contracts, and responding when that area encounters issues.
 
-## 3. Nguyên tắc căn chỉnh nhóm với bounded context
+## 3. Principles for Aligning Teams with Bounded Contexts
 
-Một nguyên tắc hữu ích là tổ chức nhóm quanh những năng lực nghiệp vụ có ranh giới tương đối rõ, thay vì chỉ chia theo tầng kỹ thuật.
+A useful principle is organizing teams around business capabilities with relatively clear boundaries, rather than dividing purely by technical layers.
 
-Ví dụ, nếu một nhóm phụ trách toàn bộ backend, một nhóm khác phụ trách frontend và nhóm thứ ba phụ trách cơ sở dữ liệu, một thay đổi đơn giản trong quy trình định giá có thể phải đi qua cả ba nhóm. Không nhóm nào chịu trách nhiệm đầy đủ cho kết quả nghiệp vụ. Các quyết định thường được tối ưu theo tầng kỹ thuật thay vì theo năng lực mà doanh nghiệp cần.
+For example, if one team owns the entire backend, another owns frontend, and a third owns the database, a simple change in the pricing workflow may have to pass through all three teams. No team holds full accountability for the business outcome. Decisions tend to optimize for technical layers rather than the capabilities the business needs.
 
-Khi tổ chức nhóm theo phạm vi nghiệp vụ, nhóm Catalog có thể phụ trách trải nghiệm và quy tắc danh mục; nhóm Pricing phụ trách chính sách và tính giá; nhóm Inventory phụ trách số lượng, giữ hàng và giải phóng hàng. Mỗi nhóm có thể phát triển các phần cần thiết trong phạm vi của mình và phối hợp qua hợp đồng đã thống nhất.
+When organizing teams by business scope, the Catalog team can own catalog experience and rules; the Pricing team owns pricing policies and calculations; the Inventory team owns quantities, reservations, and releases. Each team can build the necessary components within its scope and coordinate through agreed contracts.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-1. **Một context cần có chủ sở hữu chịu trách nhiệm chính.** Người dùng và nhóm khác phải biết nơi nào có thẩm quyền thay đổi mô hình, quy tắc và hợp đồng của context.
-2. **Một nhóm có thể sở hữu nhiều context.** Điều này phù hợp khi các context nhỏ, có liên hệ nghiệp vụ gần nhau hoặc chưa cần tách thành các đơn vị tổ chức riêng.
-3. **Không chia context chỉ để khớp sơ đồ tổ chức hiện tại.** Ranh giới phải bắt nguồn từ sự khác biệt về ngôn ngữ, quy tắc và trách nhiệm nghiệp vụ. Cơ cấu nhóm có thể được điều chỉnh để hỗ trợ ranh giới đó.
-4. **Tránh nhiều nhóm cùng sở hữu một mô hình mà không có quy ước.** Nếu cần cộng tác, hãy xác định nhóm chịu trách nhiệm cuối cùng và cách các nhóm khác đề xuất hoặc đóng góp thay đổi.
-5. **Trao quyền quyết định đi cùng trách nhiệm.** Nhóm cần có khả năng thay đổi và phát hành phần mềm trong phạm vi sở hữu, đồng thời chịu trách nhiệm về chất lượng và tác động của thay đổi.
+1. **A context needs a primary accountable owner.** Users and other teams must know who holds authority to change the context's model, rules, and contracts.
+2. **One team can own multiple contexts.** This works well when contexts are small, closely related in business terms, or do not yet warrant separate organizational units.
+3. **Do not split contexts just to match the current org chart.** Boundaries must stem from differences in language, rules, and business responsibilities. Team structure can be adjusted to support those boundaries.
+4. **Avoid shared ownership of one model without conventions.** If collaboration is needed, designate the ultimately accountable team and how other teams propose or contribute changes.
+5. **Pair decision authority with accountability.** Teams need the ability to change and release software within their ownership scope while remaining accountable for quality and change impact.
 
-Đây là hướng dẫn để giảm phụ thuộc, không phải công thức cứng. Quy mô nhóm, năng lực chuyên môn, yêu cầu pháp lý và mức độ liên kết nghiệp vụ có thể khiến một tổ chức chọn cách phân công khác. Điều quan trọng là cơ chế sở hữu phải rõ ràng và phù hợp với cách mô hình thực sự được thay đổi.
+These are guidelines for reducing coupling, not rigid formulas. Team size, expertise, regulatory requirements, and business coupling may lead an organization to choose a different assignment. What matters is that the ownership mechanism is explicit and matches how models actually change.
 
-## 4. Một nhóm không nhất thiết tương ứng một microservice
+## 4. One Team Does Not Necessarily Equal One Microservice
 
-Bounded context là ranh giới của mô hình và ngôn ngữ. Microservice là một lựa chọn triển khai và vận hành. Hai khái niệm có thể tương ứng trong một số hệ thống, nhưng không đồng nghĩa.
+A bounded context is a boundary of model and language. A microservice is a deployment and operational choice. The two concepts may correspond in some systems, but they are not synonymous.
 
-Một nhóm Pricing có thể sở hữu bounded context Pricing được triển khai dưới dạng module bên trong một ứng dụng nguyên khối có tổ chức (modular monolith). Module có API nội bộ rõ ràng, giữ dữ liệu và quy tắc riêng, trong khi nhóm vẫn triển khai cùng ứng dụng với các nhóm khác. Khi nhu cầu mở rộng, phát hành độc lập hoặc cô lập vận hành xuất hiện, tổ chức có thể xem xét tách module thành service.
+A Pricing team can own the Pricing bounded context deployed as a module inside a well-structured monolith (modular monolith). The module has clear internal APIs and keeps separate data and rules, while the team deploys the same application alongside other teams. When scaling, independent release, or operational isolation needs arise, the organization can consider extracting the module into a service.
 
-Ngược lại, một microservice có thể chứa nhiều mô hình hoặc ranh giới chưa rõ. Việc tách một tiến trình triển khai riêng không tự động tạo ra bounded context tốt. Nếu các nhóm vẫn truy cập chung bảng dữ liệu, phụ thuộc vào class nội bộ hoặc cùng thay đổi một mô hình không có chủ sở hữu, sự phụ thuộc vẫn còn dù hệ thống đã được chia thành nhiều service.
+Conversely, a microservice may contain multiple models or unclear boundaries. Separating a standalone deployment process does not automatically create a good bounded context. If teams still share database tables, depend on internal classes, or jointly modify an unowned model, dependencies persist even though the system has been split into many services.
 
-Hãy đánh giá ranh giới theo các câu hỏi:
+Evaluate boundaries with these questions:
 
-- Các thuật ngữ và quy tắc trong phạm vi này có nhất quán không?
-- Có thể xác định rõ dữ liệu và hành vi nào thuộc trách nhiệm của nó không?
-- Nhóm sở hữu có thể thay đổi phần nội bộ mà không buộc nhóm khác sửa mã không?
-- Những gì cần chia sẻ đã được mô tả qua hợp đồng ổn định chưa?
-- Việc tách triển khai có đem lại lợi ích vận hành đủ lớn để bù chi phí phân tán không?
+- Are terms and rules within this scope consistent?
+- Can the data and behaviors under its responsibility be clearly identified?
+- Can the owning team change internals without forcing other teams to edit code?
+- Is what needs to be shared described via stable contracts?
+- Does splitting deployment bring operational benefits large enough to offset distributed overhead?
 
-Nếu câu trả lời cho các câu hỏi về mô hình và quyền sở hữu chưa rõ, tách microservice thường làm tăng số điểm tích hợp mà chưa giải quyết được vấn đề gốc.
+If answers regarding models and ownership are unclear, splitting microservices often increases integration points without solving the root problem.
 
-## 5. Context map và bản đồ quyền sở hữu nhóm
+## 5. Context Maps and Team Ownership Maps
 
-Context map mô tả quan hệ giữa các bounded context: context nào cung cấp thông tin, context nào tiêu thụ, nơi nào có phụ thuộc và hai bên phối hợp theo cách nào. Bản đồ quyền sở hữu nhóm trả lời câu hỏi khác: nhóm nào chịu trách nhiệm cho từng context và ai là đầu mối khi cần thay đổi.
+A context map describes relationships between bounded contexts: which context provides information, which consumes it, where dependencies exist, and how both sides coordinate. A team ownership map answers a different question: which team is accountable for each context and who is the point of contact when changes are needed.
 
-Hai bản đồ nên được xem cùng nhau. Nếu một context có nhiều phụ thuộc nhưng nhóm sở hữu không có kênh trao đổi rõ với các nhóm tiêu thụ, thay đổi sẽ khó phối hợp. Nếu một nhóm phụ thuộc vào nhiều context do nhiều nhóm khác nhau sở hữu, cần thiết kế hợp đồng và lịch trao đổi phù hợp.
+Both maps should be viewed together. If a context has many dependencies yet the owning team lacks clear communication channels with consuming teams, changes become hard to coordinate. If one team depends on many contexts owned by different teams, appropriate contracts and communication cadences are needed.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    subgraph TeamA["Nhóm Catalog"]
+    subgraph TeamA["Catalog Team"]
         A["Catalog context"]
     end
-    subgraph TeamB["Nhóm Pricing"]
+    subgraph TeamB["Pricing Team"]
         B["Pricing context"]
     end
-    subgraph TeamC["Nhóm Order Management"]
+    subgraph TeamC["Order Management Team"]
         C["Order context"]
     end
-    subgraph TeamD["Nhóm Inventory"]
+    subgraph TeamD["Inventory Team"]
         D["Inventory context"]
     end
-    A -->|"SKU và mô tả mặt hàng"| B
-    A -->|"Định danh sản phẩm"| C
-    B -->|"Báo giá"| C
-    C <-->|"Yêu cầu giữ / giải phóng hàng"| D
+    A -->|"SKU and item descriptions"| B
+    A -->|"Product identifier"| C
+    B -->|"Price quotes"| C
+    C <-->|"Reserve / release stock requests"| D
 ```
 
-Trong ví dụ này, mỗi nhóm sở hữu một mô hình và công bố thông tin cần thiết cho nhóm khác. Nhóm Order Management không cần biết cách Pricing tính từng thành phần của giá hoặc cách Inventory tổ chức vị trí kho. Nó chỉ cần hiểu hợp đồng báo giá và kết quả giữ hàng.
+In this example, each team owns one model and publishes the necessary information to other teams. The Order Management team does not need to know how Pricing computes each price component or how Inventory organizes warehouse bins. It only needs to understand quote contracts and reservation outcomes.
 
-Có thể ghi lại bản đồ sở hữu dưới dạng bảng:
+Ownership mapping can be recorded in a table:
 
-| Bounded context | Nhóm sở hữu chính | Trách nhiệm chính | Hợp đồng liên nhóm |
+| Bounded context | Primary Owning Team | Primary Responsibilities | Cross-Team Contracts |
 | --- | --- | --- | --- |
-| Catalog | Nhóm Catalog | Thông tin mặt hàng, SKU, phân loại và khả năng hiển thị | API hoặc sự kiện cập nhật sản phẩm |
-| Pricing | Nhóm Pricing | Chính sách giá, báo giá, hiệu lực và chiết khấu | API tạo báo giá hoặc sự kiện thay đổi chính sách |
-| Order Management | Nhóm Order Management | Vòng đời đơn hàng và điều kiện xác nhận, hủy | API lệnh đơn hàng và sự kiện trạng thái đơn |
-| Inventory | Nhóm Inventory | Số lượng khả dụng, giữ hàng và giải phóng hàng | API giữ hàng và kết quả giữ hàng |
+| Catalog | Catalog Team | Item info, SKUs, categories, and visibility | Product update API or events |
+| Pricing | Pricing Team | Pricing policies, quotes, validity, and discounts | Quote creation API or policy change events |
+| Order Management | Order Management Team | Order lifecycle and confirmation/cancellation rules | Order command API and order status events |
+| Inventory | Inventory Team | Available quantities, stock reservation, and release | Reservation API and reservation outcomes |
 
-Đây là ví dụ minh họa. Trong một tổ chức nhỏ, một nhóm có thể sở hữu cả Catalog và Pricing; khi đó vẫn cần giữ rõ ranh giới mô hình nếu hai lĩnh vực có ngôn ngữ và quy tắc khác nhau.
+This is an illustrative example. In a small organization, one team may own both Catalog and Pricing; even then, keep model boundaries distinct if the two areas have different languages and rules.
 
-## 6. Phối hợp giữa các nhóm qua hợp đồng và quan hệ context
+## 6. Cross-Team Coordination via Contracts and Context Relationships
 
-Các bounded context thường cần trao đổi dữ liệu hoặc phản ứng với sự kiện từ context khác. DDD mô tả những quan hệ này trong context map. Cách tổ chức nhóm cần hỗ trợ các quan hệ đó bằng trách nhiệm và quy trình phối hợp rõ ràng.
+Bounded contexts frequently need to exchange data or react to events from other contexts. DDD describes these relationships in a context map. Team organization must support those relationships with clear responsibilities and coordination processes.
 
 ### 6.1. Customer-Supplier
 
-Trong quan hệ Customer-Supplier, một context tiêu thụ khả năng hoặc dữ liệu do context khác cung cấp. Nhóm downstream (khách hàng) cần một hợp đồng đáp ứng nhu cầu của mình; nhóm upstream (nhà cung cấp) chịu trách nhiệm cung cấp và duy trì hợp đồng đó.
+In a Customer-Supplier relationship, one context consumes capabilities or data provided by another. The downstream team (customer) needs a contract meeting its needs; the upstream team (supplier) is responsible for providing and maintaining that contract.
 
-Ví dụ, Order Management cần báo giá để xác nhận đơn. Pricing là upstream vì nó sở hữu chính sách và kết quả định giá; Order Management là downstream vì nó sử dụng báo giá. Hai nhóm nên thống nhất dữ liệu cần thiết, cách xử lý báo giá hết hạn và cách thông báo khi hợp đồng thay đổi.
+For example, Order Management needs price quotes to confirm orders. Pricing is upstream because it owns pricing policies and results; Order Management is downstream because it uses quotes. Both teams should agree on required data, how expired quotes are handled, and how contract changes are announced.
 
-Nếu hai nhóm thường xuyên phải thương lượng thay đổi, mô hình Customer-Supplier khuyến khích một mối quan hệ có trách nhiệm hai chiều: nhóm tiêu thụ diễn đạt nhu cầu, nhóm cung cấp cân nhắc và lên kế hoạch đáp ứng. Không nên để nhóm downstream âm thầm phụ thuộc vào chi tiết nội bộ của upstream.
+If two teams frequently negotiate changes, the Customer-Supplier model encourages a two-way accountable relationship: the consuming team expresses needs, and the supplying team weighs and plans to meet them. Downstream should not silently depend on upstream's internal details.
 
 ### 6.2. Partnership
 
-Quan hệ Partnership phù hợp khi hai context phụ thuộc chặt chẽ vào nhau và thành công của mỗi bên cần sự phối hợp của bên kia. Các nhóm phải cùng lập kế hoạch, trao đổi thường xuyên và đồng bộ những thay đổi có ảnh hưởng qua lại.
+Partnership fits when two contexts depend tightly on each other and each side's success requires the other's coordination. Teams must plan together, communicate regularly, and synchronize mutually impacting changes.
 
-Ví dụ, trong một giai đoạn tái thiết kế quy trình đặt hàng và giữ hàng, nhóm Order Management và Inventory có thể cần phối hợp để thống nhất cách xử lý giữ hàng hết hạn, hủy đơn và thử lại khi có xung đột. Hai nhóm cần cùng xác định trình tự và hợp đồng sự kiện.
+For example, during a redesign of ordering and stock reservation workflows, Order Management and Inventory teams may need to coordinate to align handling of expired reservations, order cancellations, and retries upon conflict. Both teams must jointly define sequences and event contracts.
 
-Partnership không có nghĩa là cùng sở hữu mọi mã nguồn. Mỗi nhóm vẫn nên có phạm vi trách nhiệm và đầu mối quyết định rõ; quan hệ cộng tác tập trung vào các phần giao nhau.
+Partnership does not mean sharing ownership of all source code. Each team should still maintain clear areas of responsibility and decision-making contacts; collaboration focuses on overlapping areas.
 
-### 6.3. Anti-Corruption Layer và Conformist
+### 6.3. Anti-Corruption Layer and Conformist
 
-Khi một context tích hợp với hệ thống bên ngoài có mô hình không phù hợp, nhóm có thể xây dựng **Anti-Corruption Layer (ACL)** để chuyển đổi dữ liệu và ý nghĩa sang mô hình nội bộ. Nhóm sở hữu context cần chịu trách nhiệm về lớp chuyển đổi đó, vì nó bảo vệ ngôn ngữ và quy tắc của context.
+When a context integrates with an external system that has an unsuitable model, the team can build an **Anti-Corruption Layer (ACL)** to translate data and meaning into the internal model. The team owning the context must take responsibility for that translation layer, as it protects the context's language and rules.
 
-Nếu nhóm chấp nhận mô hình của upstream mà không cần bảo vệ một mô hình riêng, quan hệ có thể là **Conformist**. Đây có thể là lựa chọn hợp lý khi lợi ích của việc duy trì mô hình riêng thấp hơn chi phí chuyển đổi. Quyết định này cần được hiểu rõ để tránh vô tình phụ thuộc vào mô hình bên ngoài mà không nhận thức được.
+If the team adopts upstream's model without needing to protect a separate model, the relationship may be **Conformist**. This can be a reasonable choice when the benefit of maintaining a separate model is lower than the translation cost. This decision must be made consciously to avoid unintentionally depending on an external model without realizing it.
 
 ### 6.4. Shared Kernel
 
-Shared Kernel là một phần nhỏ của mô hình được hai context cùng chia sẻ. Cách này tạo ra sự phụ thuộc trực tiếp và đòi hỏi các nhóm thống nhất cách thay đổi, kiểm thử và phát hành phần dùng chung.
+A Shared Kernel is a small part of a model shared between two contexts/teams. This creates direct coupling and requires teams to align on modifying, testing, and releasing the shared portion.
 
-Nếu dùng Shared Kernel, cần xác định rõ:
+If using a Shared Kernel, clearly define:
 
-- Phần mô hình nào thực sự được chia sẻ và vì sao.
-- Nhóm nào chịu trách nhiệm duy trì phần dùng chung.
-- Thay đổi cần được xem xét và kiểm thử bởi những bên nào.
-- Cách phát hành tương thích để không làm hỏng context còn lại.
+- Which part of the model is actually shared and why.
+- Which team is responsible for maintaining the shared portion.
+- Which parties must review and test changes.
+- How compatible releases are handled so the other context is not broken.
 
-Không nên biến Shared Kernel thành một thư viện chứa mọi kiểu dữ liệu mà các nhóm cùng sử dụng. Khi phần dùng chung phình to, các nhóm sẽ khó thay đổi độc lập và mô hình của từng context dễ bị ràng buộc vào nhau.
+Do not turn a Shared Kernel into a library containing every data type teams use together. When the shared portion bloats, teams struggle to change independently and each context's model becomes bound to the other.
 
-## 7. Dấu hiệu ranh giới mô hình và quyền sở hữu đang lệch nhau
+## 7. Signs That Model Boundaries and Ownership Are Misaligned
 
-Một số dấu hiệu thường gặp cho thấy ranh giới bounded context và tổ chức nhóm chưa phù hợp:
+Common signs that bounded context boundaries and team structure are misaligned include:
 
-- **Nhiều nhóm cùng sửa một mô hình nhưng không có người quyết định cuối cùng.** Các thay đổi nhỏ phải chờ thống nhất hoặc tạo ra cách diễn giải không nhất quán.
-- **Một nhóm phải xin phép nhóm khác cho hầu hết thay đổi nội bộ.** Điều này có thể cho thấy hợp đồng chưa rõ, dữ liệu bị chia sẻ trực tiếp hoặc context chưa có quyền tự chủ cần thiết.
-- **Nhóm được tổ chức theo tầng kỹ thuật.** Một thay đổi nghiệp vụ phải lần lượt đi qua nhiều nhóm frontend, backend, database hoặc integration.
-- **Một context có nhiều thuật ngữ mâu thuẫn.** Các nhóm dùng cùng tên nhưng định nghĩa và quy tắc khác nhau, hoặc dùng nhiều tên cho cùng một khái niệm.
-- **Một nhóm sở hữu quá nhiều lĩnh vực không liên quan.** Nhóm khó duy trì hiểu biết chuyên sâu và phải xử lý nhiều quy trình có nhịp thay đổi khác nhau.
-- **Hợp đồng tích hợp thay đổi thường xuyên mà không có phối hợp.** Nhóm tiêu thụ bị bất ngờ bởi thay đổi từ nhóm cung cấp.
-- **Trách nhiệm vận hành không đi cùng quyền sở hữu.** Nhóm bị yêu cầu xử lý lỗi nhưng không có quyền sửa mô hình hoặc hợp đồng gây ra lỗi.
+- **Multiple teams edit one model with no final decision-maker.** Minor changes wait for consensus or produce inconsistent interpretations.
+- **One team must ask permission from another team for most internal changes.** This may indicate unclear contracts, directly shared data, or a context lacking necessary autonomy.
+- **Teams are organized by technical layers.** A single business change must pass sequentially through frontend, backend, database, or integration teams.
+- **One context has conflicting terminology.** Teams use the same names with different definitions and rules, or multiple names for the same concept.
+- **One team owns too many unrelated areas.** The team struggles to maintain deep expertise and must juggle workflows with differing rates of change.
+- **Integration contracts change frequently without coordination.** Consuming teams are surprised by changes from supplying teams.
+- **Operational accountability does not match ownership.** A team is paged to fix errors without having authority to modify the model or contract causing them.
 
-Những dấu hiệu này không tự động chứng minh bounded context được chia sai. Nguyên nhân cũng có thể nằm ở quy trình phát hành, thiếu tự động hóa, thiếu năng lực hoặc giao tiếp chưa hiệu quả. Hãy xem xét cả mô hình, hợp đồng, cấu trúc nhóm và luồng công việc trước khi thay đổi ranh giới.
+These signs do not automatically prove bounded contexts are divided wrongly. Causes may also lie in release processes, lack of automation, skill gaps, or ineffective communication. Examine models, contracts, team structure, and workflows together before altering boundaries.
 
-## 8. Cách thiết kế và điều chỉnh quyền sở hữu
+## 8. How to Design and Adjust Ownership
 
-Có thể bắt đầu bằng một quy trình thực tế:
+You can start with a practical process:
 
-1. **Xác định các năng lực nghiệp vụ:** mô tả kết quả mà doanh nghiệp cần, các quy trình chính và những quy tắc tạo ra khác biệt.
-2. **Khám phá bounded context:** tìm nơi thuật ngữ, mô hình và quy tắc có ý nghĩa nhất quán. Ghi lại những khái niệm trùng tên nhưng khác nghĩa.
-3. **Lập context map:** xác định các quan hệ upstream/downstream, phụ thuộc, hợp đồng và điểm cần phối hợp.
-4. **Đối chiếu với nhóm hiện tại:** xác định nhóm nào có tri thức, quyền quyết định và khả năng duy trì từng context. Tìm các điểm một thay đổi phải đi qua quá nhiều nhóm.
-5. **Chỉ định chủ sở hữu chính:** công bố nhóm chịu trách nhiệm cho mô hình, dữ liệu, hợp đồng, chất lượng và lộ trình của mỗi context.
-6. **Thiết kế cơ chế cộng tác:** quy định cách đề xuất thay đổi, phiên bản hợp đồng, kiểm thử tương thích, xử lý sự cố và phối hợp khi có phụ thuộc.
-7. **Điều chỉnh dần:** theo dõi thời gian chờ giữa các nhóm, số lần thay đổi phải sửa nhiều context, lỗi tích hợp và mức độ tự chủ. Điều chỉnh ranh giới hoặc cơ cấu nhóm khi có bằng chứng thực tế.
+1. **Identify business capabilities:** describe outcomes the business needs, core workflows, and rules creating differentiation.
+2. **Discover bounded contexts:** find where terms, models, and rules have consistent meaning. Record concepts sharing names but differing in meaning.
+3. **Create a context map:** identify upstream/downstream relationships, dependencies, contracts, and coordination points.
+4. **Map against current teams:** identify which teams hold knowledge, decision authority, and capacity to maintain each context. Spot where a single change passes through too many teams.
+5. **Assign primary owners:** announce the team accountable for the model, data, contracts, quality, and roadmap of each context.
+6. **Design collaboration mechanisms:** establish how changes are proposed, contract versioning, compatibility testing, incident handling, and dependency coordination.
+7. **Adjust incrementally:** monitor wait times between teams, how often changes touch multiple contexts, integration failures, and autonomy levels. Adjust boundaries or team structures based on real evidence.
 
-Không nhất thiết tái tổ chức toàn bộ công ty ngay sau khi vẽ context map. Có thể bắt đầu bằng cách làm rõ chủ sở hữu, thống nhất hợp đồng và giảm truy cập trực tiếp vào dữ liệu của context khác. Khi phụ thuộc vẫn gây cản trở đáng kể, mới cân nhắc thay đổi phạm vi nhóm hoặc cách triển khai.
+Reorganizing the entire company right after drawing a context map is unnecessary. You can start by clarifying owners, aligning contracts, and reducing direct access to another context's data. Only when dependencies still cause significant friction should you consider changing team scopes or deployment structure.
 
-## 9. Ví dụ lựa chọn quyền sở hữu theo quy mô tổ chức
+## 9. Example Ownership Choices by Organization Scale
 
-Giả sử một sản phẩm thương mại có bốn bounded context: Catalog, Pricing, Order Management và Inventory.
+Suppose a commercial product has four bounded contexts: Catalog, Pricing, Order Management, and Inventory.
 
-**Tổ chức nhỏ:** một nhóm sản phẩm gồm sáu người có thể sở hữu cả bốn context. Các context vẫn có module, mô hình và hợp đồng nội bộ riêng. Việc phân ranh giới giúp mã nguồn không trộn lẫn quy tắc dù chưa cần chia nhóm hoặc service.
+**Small organization:** a six-person product team can own all four contexts. Contexts still have separate internal modules, models, and contracts. Boundary separation keeps rules from mixing in source code even without splitting teams or services.
 
-**Tổ chức đang phát triển:** có thể hình thành hai nhóm. Nhóm Commerce sở hữu Catalog và Pricing; nhóm Order sở hữu Order Management và phối hợp với một nhóm Inventory chuyên trách. Khi đó cần làm rõ hợp đồng giữa Order và Inventory, đặc biệt với thao tác giữ hàng và giải phóng hàng.
+**Growing organization:** two teams may form. The Commerce team owns Catalog and Pricing; the Order team owns Order Management and coordinates with a dedicated Inventory team. At this point, contracts between Order and Inventory must be clarified, especially for stock reservation and release operations.
 
-**Tổ chức lớn:** mỗi năng lực có thể có nhóm sở hữu riêng. Context map và bản đồ nhóm giúp xác định nơi cần quan hệ Customer-Supplier, Partnership hoặc ACL. Cần chú ý chi phí phối hợp tăng lên khi số nhóm và số hợp đồng tăng.
+**Large organization:** each capability may have its own owning team. The context map and team map help identify where Customer-Supplier, Partnership, or ACL relationships are needed. Watch out for rising coordination costs as the number of teams and contracts grows.
 
-Trong cả ba trường hợp, bounded context vẫn được xác định bởi ý nghĩa nghiệp vụ. Quy mô tổ chức quyết định cách phân công và triển khai, chứ không làm thay đổi định nghĩa nghiệp vụ chỉ để khớp số lượng nhóm.
+In all three cases, bounded contexts are still determined by business meaning. Organization scale shapes assignment and deployment, rather than changing business definitions merely to match team counts.
 
-## 10. Nguyên tắc cần ghi nhớ
+## 10. Key Takeaways
 
-Ranh giới bounded context giúp xác định nơi một mô hình và ngôn ngữ có ý nghĩa nhất quán. Quyền sở hữu nhóm giúp bảo đảm có người hiểu, duy trì và chịu trách nhiệm về mô hình đó. Khi hai yếu tố được căn chỉnh, nhóm có thể phát triển năng lực nghiệp vụ sâu hơn, giảm phụ thuộc và thay đổi phần mềm với phạm vi ảnh hưởng dễ dự đoán.
+Bounded context boundaries determine where a model and language have consistent meaning. Team ownership ensures someone understands, maintains, and takes accountability for that model. When the two align, teams can deepen domain capabilities, reduce dependencies, and change software with predictable impact scope.
 
-Hãy dùng context map để hiểu các mô hình phụ thuộc vào nhau thế nào, và dùng bản đồ quyền sở hữu để hiểu ai chịu trách nhiệm cho từng mô hình. Một nhóm có thể sở hữu nhiều context; một context có thể cần nhiều nhóm cộng tác, nhưng phải có cơ chế quyết định và trách nhiệm rõ ràng. Chỉ tách service khi lợi ích triển khai và vận hành phù hợp. Mục tiêu là để cấu trúc phần mềm, cách phối hợp và trách nhiệm của tổ chức cùng hỗ trợ việc phát triển nghiệp vụ.
+Use context maps to understand how models depend on one another, and use ownership maps to understand who is accountable for each model. One team can own multiple contexts; one context may require multiple teams to collaborate, provided decision-making mechanisms and accountability remain clear. Only split services when deployment and operational benefits justify it. The goal is for software structure, collaboration patterns, and organizational accountability to jointly support business evolution.

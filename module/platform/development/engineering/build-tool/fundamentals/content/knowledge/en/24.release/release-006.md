@@ -1,14 +1,14 @@
-# Kiểm chứng trước phát hành bằng một dự án tiêu thụ độc lập
+# Pre-Release Verification Using an Independent Consumer Project
 
-Một thư viện Gradle có thể biên dịch thành công, vượt qua unit test và tạo được JAR nhưng vẫn phát hành ra một package mà project khác không sử dụng được. Nguyên nhân có thể nằm ở publication metadata, tọa độ artifact, dependency transitive, variant, file bị thiếu trong package hoặc cấu hình repository.
+A Gradle library can compile successfully, pass unit tests, and produce a JAR yet still release a package that other projects cannot use. Causes may lie in publication metadata, artifact coordinates, transitive dependencies, variants, missing files inside the package, or repository configuration.
 
-Kiểm chứng bằng một **dự án tiêu thụ độc lập** giúp kiểm tra sản phẩm từ góc nhìn của người dùng thư viện. Dự án consumer chỉ biết tọa độ dependency và repository được công bố; nó không tham chiếu source project, task nội bộ hoặc đường dẫn build của producer.
+Verification with an **independent consumer project** tests the product from a library user's perspective. The consumer project knows only the published dependency coordinates and repository; it does not reference the producer's source project, internal tasks, or build paths.
 
-Đây là bước quan trọng trước khi release một library, plugin, platform hoặc package dùng chung. Nó xác nhận artifact đã publish có thể được tìm thấy, resolve, biên dịch, chạy và sử dụng theo contract mà nhà phát hành cam kết.
+This is a critical step before releasing a shared library, plugin, platform, or package. It confirms the published artifact can be discovered, resolved, compiled, executed, and used according to the contract promised by the publisher.
 
-## 1. Vì sao cần một consumer độc lập?
+## 1. Why Is an Independent Consumer Needed?
 
-Trong cùng một Gradle multi-project build, consumer có thể khai báo:
+Within the same Gradle multi-project build, a consumer may declare:
 
 ~~~groovy
 dependencies {
@@ -16,22 +16,22 @@ dependencies {
 }
 ~~~
 
-Gradle dùng project component của producer để cung cấp variant và artifact phù hợp. Cách này tốt cho phát triển nhiều mô-đun trong cùng build, nhưng chưa kiểm tra đầy đủ những gì người dùng bên ngoài sẽ nhận được sau khi publish.
+Gradle uses the producer's project component to supply matching variants and artifacts. This works well for developing multiple modules in the same build, yet does not fully test what external users will receive after publishing.
 
-Một publication có thể gặp lỗi mà project dependency không bộc lộ:
+A publication can suffer issues that project dependencies do not reveal:
 
-- JAR được publish thiếu class hoặc resource cần thiết.
-- POM không khai báo đúng dependency transitive.
-- Gradle Module Metadata mô tả sai variant hoặc dependency.
-- Tọa độ group, artifact hoặc version khác với tài liệu.
-- Artifact classifier hoặc packaging không đúng.
-- API công khai sử dụng kiểu từ dependency nhưng dependency không được công bố đúng scope.
-- Plugin marker hoặc plugin implementation không được publish đầy đủ.
-- Module descriptor không có trong JAR hoặc khai báo sai tên module.
-- Consumer cần một repository hoặc credential chưa được hướng dẫn.
-- Publication chỉ hoạt động trên máy producer vì consumer vô tình dùng project path hoặc artifact cũ trong local repository.
+- The published JAR is missing required classes or resources.
+- The POM does not declare transitive dependencies accurately.
+- Gradle Module Metadata describes incorrect variants or dependencies.
+- Group, artifact, or version coordinates differ from documentation.
+- Artifact classifiers or packaging are wrong.
+- The public API uses types from a dependency that was not published with the right scope.
+- Plugin markers or plugin implementations are not published completely.
+- Module descriptors are absent from the JAR or declare the wrong module name.
+- Consumers need an undocumented repository or credential setup.
+- The publication works only on the producer's machine because the consumer accidentally used a project path or stale artifact in the local repository.
 
-Một consumer độc lập loại bỏ các đường tắt đó. Nó chỉ dùng artifact đã publish và các repository được cấu hình như một người dùng thực tế.
+An independent consumer removes those shortcuts. It consumes only published artifacts and configured repositories, just like a real user.
 
 ~~~text
 Producer project
@@ -63,45 +63,45 @@ Independent consumer project
 Release decision
 ~~~
 
-Kiểm thử này không thay thế unit test hoặc integration test của producer. Nó bổ sung một góc nhìn khác: artifact mà repository thực sự cung cấp có dùng được như một dependency độc lập hay không.
+This testing does not replace the producer's unit or integration tests. It adds another perspective: whether the artifact actually provided by the repository works as an independent dependency.
 
-## 2. Phân biệt project dependency với published dependency
+## 2. Distinguishing Project Dependencies from Published Dependencies
 
-Hai cách khai báo dưới đây có ý nghĩa khác nhau:
+These two declarations have different meanings:
 
 ~~~groovy
-// Cùng một Gradle build
+// Same Gradle build
 dependencies {
     implementation project(':orders-client')
 }
 ~~~
 
 ~~~groovy
-// Một build độc lập tiêu thụ artifact đã publish
+// An independent build consuming a published artifact
 dependencies {
     implementation 'com.example.orders:orders-client:1.4.0-rc.1'
 }
 ~~~
 
-Ở cách thứ nhất, Gradle biết producer project và có thể lấy component từ project model. Ở cách thứ hai, Gradle phải resolve module theo tọa độ từ một repository.
+In the first form, Gradle knows the producer project and can pull components from the project model. In the second form, Gradle must resolve the module by coordinates from a repository.
 
-| Khía cạnh | Project dependency | Published dependency |
+| Aspect | Project dependency | Published dependency |
 |---|---|---|
-| Nguồn component | Project trong cùng build | Repository |
-| Định danh | Project path, ví dụ :orders-client | Group, artifact, version |
-| Metadata | Project component/variants | Gradle Module Metadata, POM hoặc metadata repository |
-| File được dùng | Output component của project | Artifact đã publish |
-| Kiểm tra publication | Chưa đầy đủ | Có |
-| Phụ thuộc cấu trúc multi-project | Có | Không |
-| Gần với trải nghiệm người dùng thư viện | Một phần | Có |
+| Component source | Project in the same build | Repository |
+| Identifier | Project path, e.g., `:orders-client` | Group, artifact, version |
+| Metadata | Project components/variants | Gradle Module Metadata, POM, or repository metadata |
+| Files used | Project component outputs | Published artifacts |
+| Tests publication | Not completely | Yes |
+| Depends on multi-project layout | Yes | No |
+| Mirrors library user experience | Partially | Yes |
 
-Một consumer độc lập không nên có dòng project dependency tới producer, không include producer bằng composite build và không đọc JAR từ thư mục build của producer. Nếu dùng một trong các cách đó, bài kiểm tra không còn chứng minh publication có thể được tiêu thụ qua repository.
+An independent consumer must not contain a project dependency on the producer, must not include the producer via composite build, and must not read JARs from the producer's build directory. Doing any of those means the test no longer proves the publication can be consumed via a repository.
 
-## 3. Các thành phần cần kiểm chứng trong một publication
+## 3. Components to Verify in a Publication
 
-Một publication không chỉ là file JAR. Nó là một tập hợp artifact và metadata gắn với tọa độ module.
+A publication is not merely a JAR file. It is a set of artifacts and metadata attached to module coordinates.
 
-Với một thư viện Java dùng Maven Publish plugin, repository thường có cấu trúc:
+For a Java library using the Maven Publish plugin, the repository typically has the structure:
 
 ~~~text
 staging-repository/
@@ -117,25 +117,25 @@ staging-repository/
             orders-client-1.4.0-rc.1-javadoc.jar
 ~~~
 
-Tập file chính xác phụ thuộc publication và cấu hình. Ví dụ, sources JAR và Javadoc JAR chỉ có nếu producer yêu cầu tạo và publish chúng.
+The exact file set depends on the publication and configuration. For instance, sources JARs and Javadoc JARs appear only if the producer requested creating and publishing them.
 
-| Thành phần | Mục đích kiểm chứng |
+| Component | Verification purpose |
 |---|---|
-| Main artifact | Có đúng binary và nội dung cần phân phối không? |
-| POM | Maven consumer có nhận đúng tọa độ, dependency và metadata không? |
-| Gradle Module Metadata | Gradle consumer có nhận đúng variants, attributes và dependency không? |
-| Sources JAR | Source code được publish có khớp với binary/API không? |
-| Javadoc JAR | Documentation artifact có được tạo và publish không? |
-| Checksums/signatures | File có thể được xác minh tính toàn vẹn và nguồn gốc không? |
-| Plugin marker | Với Gradle plugin, plugin ID có thể được resolve qua plugin DSL không? |
+| Main artifact | Does it contain the right binary and distributable contents? |
+| POM | Do Maven consumers receive accurate coordinates, dependencies, and metadata? |
+| Gradle Module Metadata | Do Gradle consumers receive accurate variants, attributes, and dependencies? |
+| Sources JAR | Does published source code match the binary/API? |
+| Javadoc JAR | Is the documentation artifact generated and published? |
+| Checksums/signatures | Can files be verified for integrity and origin? |
+| Plugin marker | For Gradle plugins, can the plugin ID be resolved via the plugin DSL? |
 
-Không phải mọi loại publication đều cần mọi file. Cần kiểm tra đúng contract của sản phẩm và consumer mà tổ chức hỗ trợ.
+Not every publication type requires every file. Verify according to the product's contract and the consumers your organization supports.
 
-## 4. Chọn repository staging để thử publication
+## 4. Choosing a Staging Repository to Test Publications
 
-Nên publish bản thử nghiệm vào một repository riêng, dễ xóa và không ảnh hưởng đến release đã phát hành. Một Maven repository dạng thư mục cục bộ là lựa chọn thuận tiện để kiểm tra trước khi đẩy lên repository từ xa.
+Publish test builds to a dedicated, easily removable repository that does not affect released versions. A directory-backed Maven repository locally is a convenient option for testing before pushing to a remote repository.
 
-Ví dụ cấu trúc workspace:
+Example workspace structure:
 
 ~~~text
 workspace/
@@ -151,19 +151,19 @@ workspace/
     src/
 ~~~
 
-Hai project là hai Gradle build riêng biệt. Consumer không được include producer trong settings.
+The two projects are two separate Gradle builds. The consumer must not include the producer in its settings.
 
-Repository staging đặt dưới thư mục build của producer giúp output thử nghiệm được quản lý cùng build và có thể xóa bằng clean. Trong CI, nếu consumer chạy ở job hoặc runner khác, cần upload staging repository hoặc publication bundle làm artifact để job consumer tải xuống.
+Placing the staging repository under the producer's `build` directory keeps test outputs managed alongside the build and removable via `clean`. In CI, if the consumer runs in another job or runner, upload the staging repository or publication bundle as a CI artifact so the consumer job can download it.
 
-### Vì sao không nên mặc định dùng mavenLocal?
+### Why Shouldn't You Default to `mavenLocal`?
 
-Có thể publish bằng:
+You can publish using:
 
 ~~~shell
 ./gradlew publishToMavenLocal
 ~~~
 
-và thêm:
+and add:
 
 ~~~groovy
 repositories {
@@ -171,21 +171,21 @@ repositories {
 }
 ~~~
 
-Cách này tiện cho thử nghiệm nhanh nhưng Maven local repository thường được chia sẻ giữa nhiều project và nhiều lần build trên cùng máy. Nó có thể chứa version cũ, publication từ nhánh khác hoặc file được cài thủ công. Một consumer có thể resolve thành công từ artifact cũ và tạo ra kết quả sai lệch.
+This is convenient for quick experiments, yet the Maven local repository is usually shared across many projects and builds on the same machine. It may contain old versions, publications from other branches, or manually installed files. A consumer could resolve successfully from a stale artifact and produce misleading results.
 
-Repository staging riêng có lợi thế:
+A dedicated staging repository offers advantages:
 
-- Đường dẫn và nội dung được kiểm soát cho đúng lần thử.
-- Không cần dọn toàn bộ Maven local repository.
-- Có thể giới hạn module được resolve từ staging.
-- Dễ đóng gói và chuyển sang CI job khác.
-- Tránh nhầm lẫn với artifact do project khác publish cùng tọa độ.
+- Path and contents are controlled for that specific test run.
+- No need to wipe the entire Maven local repository.
+- Module resolution can be scoped strictly to staging.
+- Easy to archive and pass to another CI job.
+- Prevents collisions with artifacts published by other projects under the same coordinates.
 
-Nếu vẫn dùng mavenLocal, hãy dùng version thử nghiệm riêng, kiểm tra chính xác file đã cài và bảo đảm consumer không vô tình lấy artifact từ repository khác.
+If you still use `mavenLocal`, use a distinct test version, verify exact installed files, and ensure the consumer does not accidentally resolve from another repository.
 
-## 5. Cấu hình producer để publish vào staging repository
+## 5. Configuring the Producer to Publish to a Staging Repository
 
-Giả sử producer là một Java library:
+Suppose the producer is a Java library:
 
 ~~~groovy
 plugins {
@@ -220,45 +220,45 @@ publishing {
 }
 ~~~
 
-Ví dụ dùng Groovy DSL. Với Kotlin DSL, cú pháp khai báo plugin, publication và property sẽ khác.
+This example uses Groovy DSL. With Kotlin DSL, plugin, publication, and property syntax will differ.
 
-Các phần quan trọng:
+Key parts:
 
-- Java Library plugin cung cấp component Java với compile/runtime variants.
-- Maven Publish plugin tạo publication từ component.
-- Group, artifact và version xác định tọa độ module.
-- Sources/Javadoc JAR được yêu cầu tạo để có thể đưa vào publication.
-- Repository tên staging trỏ đến thư mục riêng của producer.
+- Java Library plugin provides the Java component with compile/runtime variants.
+- Maven Publish plugin builds a publication from the component.
+- Group, artifact, and version establish module coordinates.
+- Sources/Javadoc JARs are requested so they can be included in the publication.
+- The repository named `staging` points to a dedicated directory on the producer.
 
-Khi publication tên mavenJava và repository tên staging, Gradle tạo task publish tương ứng, thường có tên:
+With publication named `mavenJava` and repository named `staging`, Gradle creates the corresponding publish task, typically named:
 
 ~~~shell
 ./gradlew publishMavenJavaPublicationToStagingRepository
 ~~~
 
-Có thể xem task được đăng ký bằng:
+You can view registered tasks with:
 
 ~~~shell
 ./gradlew tasks --all
 ~~~
 
-Tên task thực tế phụ thuộc publication và repository name. Không nên đoán tên nếu project có nhiều publication.
+Actual task names depend on publication and repository names. Do not guess task names if a project has multiple publications.
 
-### Dùng version thử nghiệm riêng
+### Use Distinct Test Versions
 
-Ví dụ version:
+Example version:
 
 ~~~text
 1.4.0-rc.1
 ~~~
 
-Version này cho biết đây là release candidate. Có thể dùng version riêng cho mỗi build thử nghiệm nếu quy trình cần phân biệt nhiều candidate. Tránh ghi đè cùng tọa độ trên một repository release bất biến.
+This version indicates a release candidate. Distinct versions can be used per test build if the workflow needs to distinguish multiple candidates. Avoid overwriting identical coordinates on an immutable release repository.
 
-Một repository staging cục bộ có thể cho phép ghi đè file, nhưng điều đó không nên trở thành cách phát hành chính thức. Nếu thay đổi nội dung artifact, tăng version candidate hoặc tạo staging repository mới để bảo đảm kết quả có thể truy vết.
+A local staging repository may allow overwriting files, yet that should not become the official release pattern. If artifact contents change, increment the candidate version or create a clean staging repository to keep results traceable.
 
-### Tọa độ phải nhất quán
+### Coordinates Must Match
 
-Tọa độ được công bố phải khớp với dependency mà consumer khai báo:
+Published coordinates must match the dependency declared by the consumer:
 
 ~~~text
 groupId:    com.example.orders
@@ -266,7 +266,7 @@ artifactId: orders-client
 version:    1.4.0-rc.1
 ~~~
 
-Consumer sẽ dùng:
+The consumer will use:
 
 ~~~groovy
 dependencies {
@@ -274,11 +274,11 @@ dependencies {
 }
 ~~~
 
-Nếu group/artifact/version trong publication khác một phần, consumer sẽ không tìm thấy module theo tọa độ mong muốn. Hãy kiểm tra POM và cấu trúc repository thay vì chỉ nhìn project name hoặc tên file JAR.
+If group/artifact/version in the publication differ even slightly, consumers will not locate the module at the expected coordinates. Inspect the POM and repository structure rather than looking solely at the project name or JAR filename.
 
-## 6. Tạo consumer project thực sự độc lập
+## 6. Creating a Truly Independent Consumer Project
 
-Consumer nên là một Gradle build riêng, có settings và build script riêng. Ví dụ:
+The consumer should be a separate Gradle build with its own settings and build script. Example:
 
 ~~~text
 consumer-smoke/
@@ -295,15 +295,15 @@ consumer-smoke/
           OrdersClientSmokeTest.java
 ~~~
 
-settings.gradle:
+`settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'orders-client-consumer-smoke'
 ~~~
 
-Consumer không khai báo include producer, không dùng project(':orders-client') và không includeBuild producer.
+The consumer does not include the producer, does not use `project(':orders-client')`, and does not `includeBuild` the producer.
 
-Build script consumer:
+Consumer build script:
 
 ~~~groovy
 plugins {
@@ -341,33 +341,33 @@ test {
 }
 ~~~
 
-Đường dẫn repository là ví dụ theo cấu trúc workspace ở trên. Cần điều chỉnh theo vị trí thực tế của hai build.
+The repository path follows the workspace layout above. Adjust it according to the actual relative location of the two builds.
 
-### Vì sao dùng exclusiveContent?
+### Why Use `exclusiveContent`?
 
-Cấu hình này yêu cầu module orders-client được lấy từ repository staging đã chỉ định. Các dependency khác có thể được resolve từ Maven Central.
+This configuration forces the `orders-client` module to be fetched strictly from the specified staging repository. Other dependencies can resolve from Maven Central.
 
-Điều đó giúp tránh trường hợp consumer tìm thấy cùng tọa độ ở một repository khác và vô tình kiểm tra nhầm artifact. Nếu Gradle version của project không hỗ trợ cấu hình này, có thể dùng repository content filter hoặc một repository test riêng với chính sách tương đương.
+This prevents the consumer from finding the same coordinates in another repository and accidentally testing the wrong artifact. If your project's Gradle version does not support this syntax, use repository content filters or a dedicated test repository with equivalent policy.
 
-Nếu library có transitive dependency riêng nằm trong repository nội bộ, hãy cấu hình thêm repository phù hợp cho những module đó. Không giới hạn staging chỉ cho module chính nếu các dependency cần kiểm chứng cũng được publish vào cùng staging repository.
+If the library has private transitive dependencies located in an internal repository, configure the appropriate repository for those modules as well. Do not restrict staging solely to the main module if required dependencies are also published into that same staging repository.
 
-### Consumer cần khai báo đúng dependency công khai
+### Consumer Should Declare Only Public Dependencies
 
-Consumer chỉ khai báo tọa độ của library. Nó không cần biết:
+The consumer declares only the library's coordinates. It does not need to know:
 
-- Source project nằm ở đâu.
-- Task nào tạo JAR.
-- Thư mục build của producer.
-- Tên class nội bộ dùng để đóng gói.
-- Publication được tạo từ task nào.
+- Where the source project lives.
+- Which task built the JAR.
+- The producer's build directory.
+- Internal class names used for packaging.
+- Which task produced the publication.
 
-Đây chính là góc nhìn cần kiểm chứng trước phát hành.
+This is the exact perspective that must be verified before release.
 
-## 7. Viết smoke test dùng public API
+## 7. Writing Smoke Tests Using the Public API
 
-Consumer cần import và sử dụng API công khai như một người dùng thực tế.
+The consumer must import and exercise the public API like a real user.
 
-Ví dụ source consumer:
+Example consumer source:
 
 ~~~java
 package com.example.consumer;
@@ -382,7 +382,7 @@ public class Main {
 }
 ~~~
 
-Ví dụ JUnit test:
+Example JUnit test:
 
 ~~~java
 package com.example.consumer;
@@ -405,36 +405,36 @@ class OrdersClientSmokeTest {
 }
 ~~~
 
-Tên class và method ở đây là minh họa; thay bằng API thực tế của thư viện.
+Class and method names here are illustrative; replace them with the library's actual API.
 
-Test này chứng minh một số điều:
+This test proves several things:
 
-- Consumer resolve được tọa độ publication.
-- Compiler tìm thấy public API trong artifact.
-- Consumer compile được với classpath đã resolve.
-- Test runtime có thể nạp và sử dụng class.
-- Hành vi cơ bản của API hoạt động khi dùng artifact đã publish.
+- The consumer can resolve the publication coordinates.
+- The compiler finds the public API in the artifact.
+- The consumer compiles with the resolved classpath.
+- The test runtime can load and use the classes.
+- Basic API behavior works when using the published artifact.
 
-Smoke test nên kiểm tra những điểm đại diện cho contract công khai. Không cần sao chép toàn bộ unit test nội bộ của producer sang consumer.
+Smoke tests should verify points representative of the public contract. There is no need to copy all of the producer's internal unit tests into the consumer.
 
-### Chạy compile, test và application
+### Running Compile, Test, and Application
 
-Từ thư mục consumer:
+From the consumer directory:
 
 ~~~shell
 ./gradlew clean test
 ./gradlew run
 ~~~
 
-Lệnh đầu compile main/test source và chạy smoke test. Lệnh thứ hai chạy application sample nếu đã cấu hình application plugin.
+The first command compiles main/test sources and runs smoke tests. The second runs the sample application if the application plugin is configured.
 
-Nếu consumer chỉ là project test không có main class, có thể bỏ application plugin và dùng task test hoặc một task nhỏ để kiểm tra runtime.
+If the consumer is purely a test project without a main class, omit the application plugin and use `test` or a small verification task.
 
-## 8. Kiểm tra transitive dependencies
+## 8. Verifying Transitive Dependencies
 
-Một publication có thể chứa JAR đúng nhưng thiếu dependency cần thiết. Vấn đề thường chỉ xuất hiện khi consumer gọi API hoặc chạy code thực tế.
+A publication may have a valid JAR yet lack required dependencies. Problems often appear only when consumers invoke the API or run real code.
 
-Ví dụ library công khai một method trả về kiểu từ dependency khác:
+For instance, a library exposes a method returning a type from another dependency:
 
 ~~~java
 package com.example.orders.api;
@@ -446,7 +446,7 @@ public interface OrderPrice {
 }
 ~~~
 
-Consumer phải có khả năng biên dịch với kiểu Money nếu kiểu đó xuất hiện trong public API. Với Java Library plugin, producer thường cần khai báo dependency đó bằng configuration api:
+Consumers must be able to compile against the `Money` type when it appears in the public API. With the Java Library plugin, the producer normally needs to declare that dependency with the `api` configuration:
 
 ~~~groovy
 plugins {
@@ -458,52 +458,52 @@ dependencies {
 }
 ~~~
 
-Nếu producer khai báo dependency là implementation nhưng public API cần kiểu của dependency đó, consumer có thể gặp lỗi compile hoặc không có dependency trên compile API như mong đợi.
+If the producer declares the dependency as `implementation` while the public API requires its types, consumers may hit compile errors or fail to receive the dependency on the compile API as expected.
 
-### api và implementation có ý nghĩa trong publication
+### `api` and `implementation` Have Meaning in Publications
 
-| Producer configuration | Ý nghĩa với consumer |
+| Producer configuration | Meaning for consumer |
 |---|---|
-| api | Dependency thuộc compile API được công bố cho consumer theo Java Library model |
-| implementation | Dependency phục vụ implementation/runtime; không được phơi bày như compile API dependency |
-| runtimeOnly | Dependency chỉ cần ở runtime |
-| compileOnly | Dependency cần ở compile của producer nhưng không được đưa vào runtime theo cách thông thường |
-| annotationProcessor | Dependency phục vụ annotation processing |
+| `api` | Compile API dependency published to consumers per Java Library model |
+| `implementation` | Implementation/runtime dependency; not exposed as a compile API dependency |
+| `runtimeOnly` | Dependency needed only at runtime |
+| `compileOnly` | Needed for producer compile, not propagated to runtime in the normal way |
+| `annotationProcessor` | Dependency serving annotation processing |
 
-POM và Gradle Module Metadata biểu diễn dependency theo cách khác nhau. Gradle consumer có thể nhận thêm thông tin variant từ Gradle Module Metadata; Maven consumer chủ yếu dựa vào POM scopes. Vì vậy, cần kiểm tra đúng định dạng mà người dùng mục tiêu sẽ tiêu thụ.
+POM and Gradle Module Metadata represent dependencies differently. Gradle consumers may receive additional variant information from Gradle Module Metadata; Maven consumers rely mainly on POM scopes. Therefore, verify the exact format your target users will consume.
 
-### Kiểm tra dependency graph của consumer
+### Inspecting the Consumer's Dependency Graph
 
-Chạy:
+Run:
 
 ~~~shell
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu một dependency công khai bị thiếu ở compileClasspath hoặc dependency runtime không có ở runtimeClasspath, kiểm tra configuration producer và publication metadata.
+If a public dependency is missing from `compileClasspath` or a runtime dependency is missing from `runtimeClasspath`, inspect producer configurations and publication metadata.
 
-Có thể xem chi tiết một dependency:
+You can inspect details of a specific dependency:
 
 ~~~shell
 ./gradlew dependencyInsight --dependency money-model --configuration compileClasspath
 ~~~
 
-Lệnh này giúp xác định dependency đến từ đâu, version nào được chọn và vì sao.
+This command shows where the dependency came from, which version was selected, and why.
 
-### Không chỉ kiểm tra resolve thành công
+### Do Not Check Only Resolution Success
 
-Một dependency graph resolve được chưa chứng minh mọi API cần thiết đều dùng được. Hãy compile source consumer có sử dụng public types và chạy test thực tế. Việc đó mới kiểm tra được cả metadata lẫn binary.
+A dependency graph resolving cleanly does not prove every required API works. Compile consumer sources using public types and run real tests. Only then are both metadata and binaries verified.
 
-## 9. Kiểm tra POM và Gradle Module Metadata
+## 9. Inspecting POM and Gradle Module Metadata
 
-Gradle publication thường có thể tạo cả POM và Gradle Module Metadata.
+Gradle publications can normally produce both a POM and Gradle Module Metadata.
 
-**POM** là metadata Maven XML, được Maven và nhiều công cụ khác sử dụng. Nó mô tả tọa độ module, packaging, dependency và các scope Maven.
+**POM** is Maven XML metadata used by Maven and many other tools. It describes module coordinates, packaging, dependencies, and Maven scopes.
 
-**Gradle Module Metadata** là metadata riêng của Gradle, mô tả variants, attributes, capabilities và dependency theo mô hình phong phú hơn POM.
+**Gradle Module Metadata** is Gradle-specific metadata describing variants, attributes, capabilities, and dependencies in a richer model than POM.
 
-Ví dụ đường dẫn:
+Example paths:
 
 ~~~text
 com/example/orders/orders-client/1.4.0-rc.1/
@@ -511,53 +511,53 @@ com/example/orders/orders-client/1.4.0-rc.1/
   orders-client-1.4.0-rc.1.module
 ~~~
 
-### Vì sao cần kiểm tra cả hai?
+### Why Inspect Both?
 
-Gradle consumer có thể chọn Gradle Module Metadata nếu metadata này được publish và repository cung cấp. Maven consumer không sử dụng file .module theo cách Gradle sử dụng; nó dựa vào POM.
+Gradle consumers can select Gradle Module Metadata if it is published and served by the repository. Maven consumers do not use `.module` files the way Gradle does; they rely on the POM.
 
-Một publication có thể hoạt động với Gradle consumer nhưng có vấn đề với Maven consumer nếu POM không thể hiện đúng dependency/scope hoặc metadata tùy chỉnh chỉ có trong Gradle Module Metadata.
+A publication may work for Gradle consumers yet fail for Maven consumers if the POM does not express dependencies/scopes properly or if custom metadata exists only in Gradle Module Metadata.
 
-| Consumer | Metadata thường dùng |
+| Consumer | Commonly used metadata |
 |---|---|
-| Gradle | Gradle Module Metadata nếu có và được chọn; có thể dùng POM |
+| Gradle | Gradle Module Metadata if present and selected; can use POM |
 | Maven | POM |
-| Công cụ khác hỗ trợ Maven repository | Thường dựa vào POM và artifact |
-| Consumer cần variant đặc thù Gradle | Gradle Module Metadata có thể quan trọng |
+| Other tools supporting Maven repositories | Usually rely on POM and artifacts |
+| Consumers needing Gradle-specific variants | Gradle Module Metadata may be essential |
 
-### Kiểm tra nội dung POM
+### Inspecting POM Contents
 
-Mở file POM trong staging repository và xem:
+Open the POM file in the staging repository and check:
 
-- groupId.
-- artifactId.
-- version.
-- packaging.
-- dependencies.
-- dependency scopes.
-- exclusions nếu có.
-- dependency management hoặc BOM liên quan.
-- thông tin license, developers và SCM nếu publication yêu cầu.
+- `groupId`.
+- `artifactId`.
+- `version`.
+- `packaging`.
+- `dependencies`.
+- `dependency` scopes.
+- `exclusions` if present.
+- `dependencyManagement` or related BOMs.
+- license, developers, and SCM information if required by the publication.
 
-Không chỉ kiểm tra POM có tồn tại. Hãy đối chiếu dependency và scope với API/runtime contract.
+Do not check only that the POM exists. Cross-check dependencies and scopes against the API/runtime contract.
 
-### Kiểm tra Gradle Module Metadata
+### Inspecting Gradle Module Metadata
 
-File .module có thể chứa nhiều variant. Xem:
+The `.module` file may hold multiple variants. Check:
 
-- Variant API/compile.
-- Variant runtime.
-- Attributes như Usage, Category, LibraryElements và target JVM.
-- Dependency và dependency constraints.
-- Artifact file và checksum metadata.
-- Capability nếu publication có dùng.
+- API/compile variant.
+- Runtime variant.
+- Attributes such as Usage, Category, LibraryElements, and target JVM.
+- Dependencies and dependency constraints.
+- Artifact files and checksum metadata.
+- Capabilities if used by the publication.
 
-Nếu consumer gặp lỗi no matching variant, hãy so sánh attributes consumer yêu cầu với variants producer công bố. Đừng sửa bằng cách thêm file JAR trực tiếp vì cách đó bỏ qua contract metadata đang cần kiểm chứng.
+If a consumer encounters a "no matching variant" error, compare attributes requested by the consumer against variants published by the producer. Do not work around it by adding JAR files directly, as that bypasses the metadata contract being verified.
 
-## 10. Kiểm thử bằng Maven consumer khi cần hỗ trợ Maven
+## 10. Testing with a Maven Consumer When Maven Must Be Supported
 
-Nếu library công bố cho cả người dùng Gradle và Maven, một Gradle consumer độc lập chưa đủ để kiểm tra POM behavior.
+If the library publishes for both Gradle and Maven users, an independent Gradle consumer alone is not enough to verify POM behavior.
 
-Có thể tạo một Maven project nhỏ:
+You can create a small Maven project:
 
 ~~~text
 maven-consumer/
@@ -566,7 +566,7 @@ maven-consumer/
     com/example/consumer/Main.java
 ~~~
 
-pom.xml minh họa:
+Illustrative `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -595,55 +595,55 @@ pom.xml minh họa:
 </project>
 ~~~
 
-Đường dẫn file repository phải được thay bằng đường dẫn hợp lệ trên máy hoặc CI runner. Với repository từ xa, dùng URL và credential theo chính sách tương ứng.
+The file repository path must be replaced with a valid path on the machine or CI runner. For remote repositories, use the URL and credentials per policy.
 
-Chạy:
+Run:
 
 ~~~shell
 mvn clean test
 ~~~
 
-Maven consumer kiểm tra POM và dependency scopes theo cách Maven thực sự resolve. Nếu Maven là một consumer được hỗ trợ, đây là kiểm chứng có giá trị.
+The Maven consumer verifies the POM and dependency scopes the way Maven actually resolves them. If Maven is a supported consumer, this is valuable verification.
 
-### Trường hợp không cần Maven consumer
+### When a Maven Consumer Is Not Needed
 
-Nếu sản phẩm chỉ cam kết hỗ trợ Gradle, consumer Gradle độc lập có thể là bước chính. Tuy nhiên, POM vẫn có thể được dùng bởi công cụ khác hoặc repository. Cần công bố rõ hệ sinh thái consumer được hỗ trợ và kiểm tra metadata tương ứng.
+If the product commits to supporting only Gradle, an independent Gradle consumer may serve as the primary gate. However, the POM may still be used by other tools or repositories. Clearly state which consumer ecosystems are supported and verify corresponding metadata.
 
-## 11. Kiểm tra nội dung JAR đã publish
+## 11. Inspecting Contents of the Published JAR
 
-Một JAR có thể tồn tại nhưng không chứa class hoặc resource mà API cần.
+A JAR may exist yet lack classes or resources required by the API.
 
-Dùng công cụ JDK:
+Use JDK tooling:
 
 ~~~shell
 jar --list --file orders-client-1.4.0-rc.1.jar
 ~~~
 
-Hoặc:
+Or:
 
 ~~~shell
 jar tf orders-client-1.4.0-rc.1.jar
 ~~~
 
-Kiểm tra:
+Check:
 
-- Public API class có trong JAR không.
-- Package path có đúng không.
-- Resource cần thiết có được đóng gói không.
-- File service descriptor có được đưa vào không.
-- Module descriptor có trong JAR nếu sản phẩm dùng JPMS không.
-- Không có file nội bộ hoặc secret không nên phát hành.
-- Class file target có phù hợp với JDK được hỗ trợ không.
+- Are public API classes inside the JAR?
+- Are package paths correct?
+- Are required resources packaged?
+- Are service descriptor files included?
+- Is the module descriptor inside the JAR if the product uses JPMS?
+- Are there any internal files or secrets that should not be released?
+- Does the class file target match supported JDKs?
 
-### Kiểm tra module descriptor nếu dùng JPMS
+### Inspecting the Module Descriptor If Using JPMS
 
-Nếu library là explicit named module:
+If the library is an explicit named module:
 
 ~~~shell
 jar --describe-module --file orders-client-1.4.0-rc.1.jar
 ~~~
 
-Kết quả cần phù hợp với tên module và các directive dự kiến. Consumer named module có thể khai báo:
+Output should match the expected module name and directives. A named-module consumer can declare:
 
 ~~~java
 module com.example.consumer {
@@ -651,21 +651,21 @@ module com.example.consumer {
 }
 ~~~
 
-Tên module trong ví dụ phải được thay bằng module name thực tế được khai báo trong module-info.java hoặc suy ra theo quy tắc automatic module.
+The module name in the example must be replaced with the actual module name declared in `module-info.java` or derived via automatic module rules.
 
-Một consumer chạy trên classpath không kiểm tra được mọi quy tắc readability/exports của JPMS. Nếu library cam kết hỗ trợ named modules, hãy có một consumer modular riêng để compile và chạy trên module path.
+A consumer running on the classpath does not check all JPMS readability/exports rules. If the library commits to supporting named modules, maintain a separate modular consumer to compile and run on the module path.
 
-### Kiểm tra classifier và file đính kèm
+### Inspecting Classifiers and Attached Files
 
-Nếu publication có sources JAR, Javadoc JAR hoặc artifact classifier khác, xác nhận chúng được tạo và upload đúng. Một số repository có thể nhận main JAR nhưng thiếu artifact phụ do cấu hình publication.
+If the publication includes a sources JAR, Javadoc JAR, or other classifier artifacts, verify they were generated and uploaded properly. Some repositories might receive the main JAR while missing secondary artifacts due to publication settings.
 
-Không giả định rằng việc main JAR resolve được đồng nghĩa tất cả classifier đã được publish.
+Do not assume that resolving the main JAR means all classifiers were published.
 
-## 12. Kiểm tra variant và target JVM
+## 12. Verifying Variants and Target JVM
 
-Một library có thể công bố metadata cho target JVM. Consumer yêu cầu target khác có thể nhận hoặc từ chối variant tùy attributes và compatibility rules.
+A library may publish metadata for a target JVM. Consumers requesting a different target may accept or reject variants depending on attributes and compatibility rules.
 
-Ví dụ producer dùng Java toolchain:
+Example producer using a Java toolchain:
 
 ~~~groovy
 java {
@@ -675,40 +675,40 @@ java {
 }
 ~~~
 
-Nếu library được biên dịch cho Java 17, consumer cần có runtime tương thích hoặc cao hơn theo bytecode compatibility. Consumer dùng JDK 11 không thể chạy class file Java 17.
+If the library is compiled for Java 17, consumers need a matching or higher runtime per bytecode compatibility. A consumer running JDK 11 cannot execute Java 17 class files.
 
-Cần kiểm tra:
+Check:
 
-- JDK dùng để chạy Gradle.
-- Toolchain dùng để compile library.
+- JDK used to run Gradle.
+- Toolchain used to compile the library.
 - Target bytecode/compiler release.
-- Target JVM attribute trong publication.
-- JDK của consumer và runtime mục tiêu.
-- Dependency transitive có yêu cầu Java version cao hơn không.
+- Target JVM attribute in the publication.
+- Consumer JDK and target runtime.
+- Whether transitive dependencies require a higher Java version.
 
-Không chỉ nhìn java -version trên máy producer. Toolchain có thể chọn JDK khác JVM chạy Gradle.
+Do not look solely at `java -version` on the producer machine. A toolchain can pick a different JDK from the JVM running Gradle.
 
-### Kiểm thử ma trận phiên bản
+### Version Matrix Testing
 
-Nếu library hỗ trợ nhiều phiên bản Java hoặc Gradle, nên kiểm tra consumer ở các môi trường đại diện:
+If the library supports multiple Java or Gradle versions, test the consumer across representative environments:
 
-| Consumer environment | Mục tiêu |
+| Consumer environment | Goal |
 |---|---|
-| JDK thấp nhất được hỗ trợ | Xác nhận bytecode và API tương thích |
-| JDK hiện tại của CI | Kiểm tra build chính |
-| Gradle version tối thiểu được hỗ trợ | Kiểm tra metadata/plugin compatibility |
-| Gradle version mới hơn | Phát hiện thay đổi resolution hoặc deprecation |
-| Maven version được hỗ trợ | Kiểm tra POM interoperability nếu cần |
+| Lowest supported JDK | Confirm bytecode and API compatibility |
+| Current CI JDK | Verify primary build |
+| Minimum supported Gradle version | Verify metadata/plugin compatibility |
+| Newer Gradle version | Detect resolution changes or deprecations |
+| Supported Maven version | Verify POM interoperability if needed |
 
-Không cần chạy mọi tổ hợp nếu ma trận quá lớn. Chọn tổ hợp dựa trên cam kết hỗ trợ của sản phẩm.
+There is no need to run every combination if the matrix is huge. Choose combinations based on the product's support commitments.
 
-## 13. Kiểm tra dependency locking và tính tái lập
+## 13. Verifying Dependency Locking and Reproducibility
 
-Consumer độc lập nên khai báo version rõ ràng cho artifact đang thử. Các dependency transitive có thể được quản lý bằng version catalog, constraints hoặc dependency locking theo chính sách.
+An independent consumer should declare an explicit version for the artifact under test. Transitive dependencies can be managed via version catalogs, constraints, or dependency locking per policy.
 
-Dependency locking giúp consumer tái lập kết quả resolution giữa các lần build khi repository có version mới hoặc metadata thay đổi.
+Dependency locking helps consumers reproduce resolution outcomes across builds when repositories gain new versions or metadata changes.
 
-Ví dụ bật locking cho configurations:
+Example enabling locking for configurations:
 
 ~~~groovy
 dependencyLocking {
@@ -716,27 +716,27 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi resolve dependency, Gradle có thể tạo lock state bằng task hoặc tùy chọn phù hợp với Gradle version/project.
+After resolving dependencies, Gradle can write lock state using the task or options matching the Gradle version/project.
 
-Trong smoke test trước phát hành, điều quan trọng là ghi nhận dependency graph thực tế và version đã được chọn. Nếu dùng dynamic version trong dependency của library, cần đánh giá kỹ tác động đến tính tái lập.
+In pre-release smoke testing, it is important to record the actual dependency graph and selected versions. If dynamic versions are used in the library's dependencies, carefully evaluate their impact on reproducibility.
 
-### Kiểm tra dependency constraints và platform
+### Checking Dependency Constraints and Platforms
 
-Nếu library công bố constraints hoặc dùng platform/BOM, consumer cần xác nhận các constraints được truyền đúng. Ví dụ:
+If the library publishes constraints or uses a platform/BOM, the consumer should verify constraints propagate properly. For example:
 
-- Dependency version được chọn có phù hợp không.
-- Platform/BOM có được resolve không.
-- Strict version constraint có gây conflict ngoài dự kiến không.
-- Dependency bị exclude có làm thiếu class/runtime component không.
-- Optional dependency có được tài liệu hóa đúng không.
+- Were appropriate dependency versions chosen?
+- Did the platform/BOM resolve?
+- Did strict version constraints cause unexpected conflicts?
+- Did excluded dependencies cause missing classes/runtime components?
+- Are optional dependencies documented properly?
 
-Gradle Module Metadata có thể mang thông tin phong phú hơn POM. Nếu người dùng Maven cũng cần sử dụng platform hoặc constraints, hãy kiểm tra cách chúng được biểu diễn trong POM.
+Gradle Module Metadata can carry richer information than POM. If Maven users also need to use platforms or constraints, verify how they are represented in the POM.
 
-## 14. Kiểm thử Gradle plugin bằng một build consumer riêng
+## 14. Testing a Gradle Plugin with a Separate Consumer Build
 
-Nếu sản phẩm phát hành là Gradle plugin, consumer độc lập cần áp dụng plugin bằng plugin DSL theo cách người dùng sẽ dùng.
+If the released product is a Gradle plugin, the independent consumer should apply the plugin using the plugin DSL just as users will.
 
-Ví dụ producer:
+Example producer:
 
 ~~~groovy
 plugins {
@@ -757,7 +757,7 @@ gradlePlugin {
 }
 ~~~
 
-Plugin project có thể tạo plugin marker artifact và implementation artifact. Publication phải bao gồm những thành phần cần thiết để plugin DSL resolve theo plugin ID/version.
+A plugin project can produce a plugin marker artifact and an implementation artifact. The publication must include the components required for the plugin DSL to resolve by plugin ID/version.
 
 Consumer settings:
 
@@ -780,58 +780,58 @@ plugins {
 }
 ~~~
 
-Consumer cần có một build script tối thiểu áp dụng plugin và gọi task hoặc cấu hình mà plugin công bố.
+The consumer should have a minimal build script applying the plugin and invoking tasks or configurations exposed by the plugin.
 
-### Những gì cần kiểm tra
+### What to Verify
 
-- Plugin ID có resolve qua plugin DSL không.
-- Plugin marker artifact có được publish không.
-- Marker có trỏ đến đúng implementation module/version không.
-- Plugin implementation có được resolve không.
-- Plugin có tương thích Gradle/JDK tối thiểu được hỗ trợ không.
-- Plugin task/configuration hoạt động trong một build độc lập.
-- Plugin không phụ thuộc vào file hoặc project path của repository phát triển.
+- Does the plugin ID resolve through the plugin DSL?
+- Is the plugin marker artifact published?
+- Does the marker point to the right implementation module/version?
+- Does the plugin implementation resolve?
+- Is the plugin compatible with the minimum supported Gradle/JDK?
+- Do plugin tasks/configurations work in an independent build?
+- Does the plugin avoid relying on files or project paths from the development repository?
 
-Chỉ thêm implementation JAR vào buildscript classpath không kiểm tra được toàn bộ trải nghiệm plugin DSL. Hãy kiểm thử đúng cách sử dụng mà tài liệu hướng dẫn cho người dùng.
+Merely adding the implementation JAR to the `buildscript` classpath does not test the full plugin DSL experience. Test the exact usage pattern documented for users.
 
-## 15. Tránh consumer vô tình dùng artifact cũ
+## 15. Avoiding Consumers Accidentally Using Stale Artifacts
 
-Một trong những lỗi nguy hiểm nhất là smoke test pass nhưng đang resolve artifact cũ.
+One of the most dangerous mistakes is a smoke test passing because it resolved an old artifact.
 
-Các nguồn gây nhầm:
+Common sources of confusion:
 
-- Maven local repository có version cũ.
-- Repository cache còn metadata/artifact từ lần trước.
-- Consumer vẫn dùng project dependency hoặc composite build.
-- Repository order cho phép lấy artifact cùng tọa độ từ một nguồn khác.
-- Snapshot/changing module có metadata cache.
-- Consumer build không được chạy từ thư mục độc lập như dự kiến.
+- Maven local repository has an old version.
+- Repository cache retains metadata/artifacts from a previous run.
+- Consumer still uses a project dependency or composite build.
+- Repository order allows fetching the same coordinates from another source.
+- Snapshots/changing modules have cached metadata.
+- Consumer build is not run from an independent directory as intended.
 
-### Các cách giảm nguy cơ
+### Ways to Reduce Risk
 
-1. Dùng version candidate riêng cho publication cần thử.
-2. Dùng staging repository mới hoặc xóa riêng repository staging của lần thử.
-3. Dùng exclusiveContent để giới hạn tọa độ module về staging repository.
-4. Xác nhận consumer build không include producer.
-5. Kiểm tra resolved dependency report và đường dẫn artifact.
-6. Dùng --refresh-dependencies khi cần xác nhận lại metadata; không dùng nó thay cho việc chọn đúng repository.
-7. Không dựa vào file đã tồn tại trong consumer workspace.
+1. Use a distinct candidate version for the publication under test.
+2. Use a fresh staging repository or clean only the test staging repository.
+3. Use `exclusiveContent` to restrict the module coordinates to the staging repository.
+4. Confirm the consumer build does not include the producer.
+5. Inspect resolved dependency reports and artifact paths.
+6. Use `--refresh-dependencies` when re-verifying metadata; do not use it as a substitute for choosing the right repository.
+7. Do not rely on files already present in the consumer workspace.
 
-Có thể kiểm tra dependency:
+You can inspect the dependency:
 
 ~~~shell
 ./gradlew dependencyInsight --dependency orders-client --configuration runtimeClasspath
 ~~~
 
-Nếu cần kiểm tra file được resolve, có thể dùng Gradle dependency report hoặc một task chẩn đoán trong consumer để in artifact file. Trong quy trình phát hành, lưu log resolution để biết chính xác nguồn và version.
+To check exact resolved files, use Gradle dependency reports or a diagnostic task in the consumer that prints artifact file paths. In a release workflow, retain resolution logs to know exact sources and versions.
 
-## 16. Repository order, content filter và exclusive content
+## 16. Repository Order, Content Filters, and Exclusive Content
 
-Gradle repository được cấu hình theo thứ tự và content rules. Nếu cùng tọa độ tồn tại ở nhiều repository, hành vi resolution có thể phụ thuộc repository metadata đã chọn và cache.
+Gradle repositories are configured with ordering and content rules. If identical coordinates exist across multiple repositories, resolution behavior may depend on selected repository metadata and caches.
 
-Đối với kiểm chứng publication, nên đảm bảo module đang thử chỉ có thể đến từ staging repository.
+For publication verification, ensure the module under test can come only from the staging repository.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -851,22 +851,22 @@ repositories {
 }
 ~~~
 
-Điều này giữ module chính ở staging repository và vẫn cho phép dependency khác lấy từ Maven Central.
+This keeps the main module in the staging repository while allowing other dependencies to come from Maven Central.
 
-Nếu publication có nhiều module cùng được tạo trong staging, thêm từng module vào filter hoặc dùng một repository scope phù hợp. Đừng giới hạn repository quá chặt đến mức transitive dependency nội bộ không thể resolve.
+If a publication has multiple modules built together in staging, add each module to the filter or use an appropriate repository scope. Do not restrict the repository so tightly that internal transitive dependencies fail to resolve.
 
-### Kiểm tra repository được cấu hình ở đúng scope
+### Verify Repositories Are Configured in the Right Scope
 
-- Dependency consumer: repositories của consumer build hoặc dependencyResolutionManagement.
-- Plugin DSL: pluginManagement.repositories trong settings.
-- Legacy buildscript dependency: buildscript.repositories.
-- Repository phát hành: publishing.repositories của producer.
+- Consumer dependencies: consumer build `repositories` or `dependencyResolutionManagement`.
+- Plugin DSL: `pluginManagement.repositories` in settings.
+- Legacy buildscript dependencies: `buildscript.repositories`.
+- Publishing repository: producer's `publishing.repositories`.
 
-Repository dùng để publish không tự động trở thành repository dùng để resolve dependency. Producer và consumer là hai cấu hình độc lập.
+A repository used for publishing does not automatically become a repository used to resolve dependencies. Producer and consumer are two independent configurations.
 
-## 17. Kiểm tra bằng CI job độc lập
+## 17. Verifying via an Independent CI Job
 
-Consumer độc lập có thể được đưa vào pipeline như một job sau khi producer publish vào staging.
+An independent consumer can be added to the pipeline as a job following producer publishing to staging.
 
 ~~~text
 Build producer
@@ -892,67 +892,67 @@ Independent consumer job
 Release gate
 ~~~
 
-Nếu producer và consumer chạy trên cùng một runner trong cùng job, consumer có thể đọc file repository qua path cục bộ. Nếu chúng chạy trên hai runner khác nhau, file system của producer không tự xuất hiện ở consumer. Phải truyền staging repository hoặc publication bundle qua CI artifact storage, shared repository hoặc một repository staging từ xa.
+If producer and consumer run on the same runner in the same job, the consumer can read the repository files via a local path. If they run on two separate runners, the producer's filesystem does not automatically appear on the consumer. Transfer the staging repository or publication bundle via CI artifact storage, a shared repository, or a remote staging repository.
 
-### Consumer job không nên checkout producer source để thay dependency
+### Consumer Job Should Not Check Out Producer Source to Substitute Dependencies
 
-Consumer job có thể checkout source của consumer smoke project. Nó không cần checkout producer source để compile thư viện từ source. Nếu pipeline checkout producer và thêm nó vào composite build, nó sẽ kiểm tra source integration thay vì published artifact.
+The consumer job can check out source for the consumer smoke project. It does not need to check out producer source to compile the library from source. If the pipeline checks out the producer and adds it to a composite build, it tests source integration rather than the published artifact.
 
-Một consumer job có thể dùng commit riêng hoặc source fixture được quản lý độc lập. Điều quan trọng là dependency library phải resolve theo tọa độ đã publish.
+A consumer job may use its own commit or independently managed source fixtures. What matters is that the library dependency resolves by published coordinates.
 
-### Giữ thông tin build giữa các jobs
+### Preserve Build Information Across Jobs
 
-Nên lưu metadata của publication cùng artifact:
+Store publication metadata alongside artifacts:
 
 - Group/artifact/version.
-- Commit SHA của producer.
+- Producer commit SHA.
 - Pipeline run ID.
 - Repository/staging identifier.
-- Checksum.
-- Gradle/JDK version.
-- Publication variant hoặc classifier nếu có.
+- Checksums.
+- Gradle/JDK versions.
+- Publication variants or classifiers if applicable.
 
-Consumer job có thể dùng metadata này để xác nhận đúng package candidate đang được thử.
+The consumer job can use this metadata to confirm the exact candidate package is being tested.
 
-## 18. Kiểm tra package đúng với binary đã build
+## 18. Verifying the Package Matches the Built Binary
 
-Khi publish, cần xác nhận artifact trong repository là output của đúng build candidate.
+When publishing, confirm the artifact in the repository is the output of the exact candidate build.
 
-Có thể so sánh checksum của JAR trong thư mục output producer với JAR đã publish:
+You can compare checksums of the JAR in the producer output directory with the published JAR:
 
 ~~~shell
 sha256sum orders-client-1.4.0-rc.1.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash .\orders-client-1.4.0-rc.1.jar -Algorithm SHA256
 ~~~
 
-Nếu publication repository chứa artifact đã ký hoặc được transform, checksum của file có thể khác theo đúng quy trình. Khi đó cần xác định artifact nào là nguồn và kiểm tra signature/metadata tương ứng.
+If the publication repository holds signed or transformed artifacts, file checksums may differ as expected by the workflow. In that case, identify which artifact is authoritative and verify corresponding signatures/metadata.
 
-Checksum giúp phát hiện file bị thay đổi trong quá trình copy/upload/download. Nó không chứng minh người tạo artifact là ai nếu nguồn checksum không đáng tin cậy.
+Checksums help detect files altered during copy/upload/download. They do not prove who created the artifact if the checksum source is untrusted.
 
-### Kiểm tra chữ ký
+### Verifying Signatures
 
-Nếu publication yêu cầu signing, consumer hoặc release verification step cần kiểm tra chữ ký theo public key/trust policy đã công bố.
+If the publication requires signing, the consumer or release verification step must verify signatures against published public keys/trust policies.
 
-Không chỉ xác nhận có file .asc. Cần kiểm tra:
+Do not check merely for the presence of an `.asc` file. Verify:
 
-- Chữ ký tương ứng với đúng artifact và metadata.
-- Key fingerprint đúng.
-- Key còn được tin cậy theo chính sách.
-- File không bị thay đổi sau khi ký.
-- Signature metadata được upload cùng publication.
+- The signature matches the exact artifact and metadata.
+- The key fingerprint is correct.
+- The key remains trusted per policy.
+- Files were not modified after signing.
+- Signature metadata was uploaded alongside the publication.
 
-Cách ký và kiểm tra phụ thuộc repository và quy trình phát hành.
+How signing and verification work depends on the repository and release process.
 
-## 19. Kiểm tra sources, Javadoc và tài liệu người dùng
+## 19. Checking Sources, Javadoc, and User Documentation
 
-Một library phát hành thường cung cấp thêm source/Javadoc artifacts để IDE và người dùng tra cứu API.
+A released library commonly provides additional source/Javadoc artifacts for IDEs and users looking up APIs.
 
-Với Java plugin:
+With the Java plugin:
 
 ~~~groovy
 java {
@@ -961,49 +961,49 @@ java {
 }
 ~~~
 
-Khi publication được tạo từ component Java, các artifact phụ có thể được gắn vào publication theo cấu hình plugin.
+When the publication is built from the Java component, secondary artifacts can be attached to the publication per plugin configuration.
 
-Kiểm tra:
+Check:
 
-- Sources JAR có class tương ứng với binary không.
-- Javadoc JAR có được tạo thành công không.
-- Public API có tài liệu đủ dùng không.
-- Class/method deprecated có thông tin phù hợp không.
-- Ví dụ trong README dùng đúng tọa độ và API của version candidate.
-- Tài liệu không tham chiếu project path hoặc task nội bộ mà consumer không có.
+- Does the sources JAR contain classes corresponding to the binary?
+- Did the Javadoc JAR generate successfully?
+- Is the public API adequately documented?
+- Do deprecated classes/methods carry appropriate notes?
+- Do README examples use the exact coordinates and API of the candidate version?
+- Does documentation avoid referencing internal project paths or tasks that consumers do not have?
 
-Sources/Javadoc không thay thế smoke test. Chúng là artifact phụ giúp người dùng hiểu và tích hợp package.
+Sources/Javadoc do not replace smoke tests. They are supplementary artifacts helping users understand and integrate the package.
 
-## 20. Kiểm tra backward compatibility trước release
+## 20. Checking Backward Compatibility Before Release
 
-Một consumer mới compile được với version candidate không tự chứng minh library tương thích ngược với version trước.
+A fresh consumer compiling against the candidate version does not by itself prove the library is backward-compatible with previous versions.
 
-Nếu library có cam kết semantic versioning, cần kiểm tra:
+If the library commits to semantic versioning, check:
 
-- Public class/interface đã bị xóa hoặc đổi tên chưa.
-- Method signature, visibility và generic type có thay đổi không.
-- Constructor hoặc overload có bị thay đổi không.
-- Exception behavior và nullability contract có thay đổi không.
-- Dependency public API có thay đổi không.
-- Module name, exported package và service contract có thay đổi không.
-- Runtime behavior có phá vỡ consumer hiện có không.
+- Have public classes/interfaces been removed or renamed?
+- Have method signatures, visibility, or generic types changed?
+- Have constructors or overloads changed?
+- Have exception behaviors or nullability contracts changed?
+- Have dependencies exposed in the public API changed?
+- Have module names, exported packages, or service contracts changed?
+- Does runtime behavior break existing consumers?
 
-Có thể duy trì một consumer fixture đại diện cho cách sử dụng version trước, sau đó nâng dependency sang candidate và chạy compile/test. Điều này giúp phát hiện một số breaking change ở source/binary contract.
+You can maintain a consumer fixture representing usage of the previous version, upgrade the dependency to the candidate, and run compile/test. This catches a class of breaking changes in source/binary contracts.
 
-Với library quan trọng, có thể dùng công cụ API compatibility chuyên dụng và lưu baseline. Consumer smoke test là một lớp xác nhận thực tế, không thay thế phân tích API compatibility đầy đủ.
+For critical libraries, use dedicated API compatibility tools and keep baselines. Consumer smoke tests are a practical verification layer, not a replacement for full API compatibility analysis.
 
-## 21. Version candidate, snapshot và release bất biến
+## 21. Candidate Versions, Snapshots, and Immutable Releases
 
-Trước release, thường có nhiều trạng thái version:
+Prior to release, multiple version states often exist:
 
 - Snapshot/development version.
 - Release candidate.
 - Final release.
-- Hotfix hoặc patch release.
+- Hotfix or patch release.
 
-Version snapshot thường có thể thay đổi theo quy ước repository. Release candidate nên được định danh rõ để người tiêu thụ biết đó chưa phải final. Final release thường cần tọa độ bất biến: cùng tọa độ không được ghi đè bằng nội dung khác.
+Snapshot versions may typically change per repository convention. Release candidates should be clearly labeled so consumers know they are not final. Final releases normally require immutable coordinates: identical coordinates must not be overwritten with different contents.
 
-Ví dụ:
+Example:
 
 ~~~text
 1.4.0-SNAPSHOT
@@ -1012,61 +1012,61 @@ Ví dụ:
 1.4.0
 ~~~
 
-Tên và thứ tự version phải tuân theo chính sách dự án và version scheme được công bố.
+Naming and ordering must follow project policy and the published version scheme.
 
-### Không sửa nội dung dưới cùng tọa độ release
+### Do Not Modify Contents Under the Same Release Coordinates
 
-Nếu artifact đã được publish dưới version 1.4.0 và consumer đã dùng, thay file tại cùng tọa độ có thể khiến các máy resolve ra nội dung khác nhau tùy cache và thời điểm. Điều này phá tính tái lập và gây khó truy vết.
+If an artifact has already been published under version `1.4.0` and consumers have used it, swapping files at those coordinates can cause different machines to resolve different contents depending on caches and timing. This breaks reproducibility and hinders traceability.
 
-Nếu cần sửa, tạo version mới hoặc tuân theo quy trình repository cho phép thay đổi snapshot/candidate. Không ghi đè release final.
+If fixes are required, create a new version or follow repository procedures that permit modifying snapshots/candidates. Never overwrite a final release.
 
-## 22. Những lỗi thường gặp trong consumer verification
+## 22. Common Errors in Consumer Verification
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Could not find module | Sai tọa độ hoặc repository | So sánh dependency với POM và staging path |
-| Consumer resolve được version cũ | mavenLocal/cache/repository khác | Dùng version candidate mới và giới hạn nguồn |
-| Compile không tìm thấy public class | JAR thiếu class hoặc package không được công bố | Kiểm tra JAR contents và publication component |
-| Thiếu kiểu từ dependency trong API | Producer dùng implementation thay vì api | Kiểm tra API dependency và metadata |
-| Runtime NoClassDefFoundError | Runtime dependency thiếu hoặc scope sai | Xem runtimeClasspath và POM/module metadata |
-| Gradle consumer chạy, Maven consumer lỗi | POM không biểu diễn dependency như mong đợi | Kiểm tra Maven scopes và POM |
-| No matching variant | Attributes/target JVM không tương thích | Xem consumer attributes và published variants |
-| Plugin DSL không tìm thấy plugin | Marker artifact hoặc plugin repository sai | Kiểm tra plugin marker publication và pluginManagement |
-| JPMS module not found | Module name hoặc module path sai | Kiểm tra module-info và JAR descriptor |
-| Consumer chỉ chạy trong producer repo | Vẫn dùng project dependency hoặc included build | Tách build và resolve tọa độ từ repository |
-| Sources/Javadoc không tải được | Artifact phụ chưa publish | Kiểm tra withSourcesJar/withJavadocJar và publication |
-| Test consumer dùng sai binary | Artifact cũ hoặc khác run được tải | Kiểm tra run ID, commit và checksum |
-| Snapshot không cập nhật | Metadata cache hoặc snapshot policy | Kiểm tra repository snapshot behavior và refresh policy |
+| Could not find module | Wrong coordinates or repository | Compare dependency against POM and staging path |
+| Consumer resolves an old version | `mavenLocal`/cache/another repository | Use a new candidate version and restrict sources |
+| Compilation cannot find public class | JAR missing class or package unpublished | Inspect JAR contents and publication component |
+| Missing type from API dependency | Producer used `implementation` instead of `api` | Inspect API dependencies and metadata |
+| Runtime `NoClassDefFoundError` | Missing runtime dependency or wrong scope | Check `runtimeClasspath` and POM/module metadata |
+| Gradle consumer works, Maven consumer fails | POM fails to express expected dependencies | Check Maven scopes and POM |
+| No matching variant | Incompatible attributes/target JVM | Inspect consumer attributes and published variants |
+| Plugin DSL cannot find plugin | Wrong marker artifact or plugin repository | Inspect plugin marker publication and `pluginManagement` |
+| JPMS module not found | Wrong module name or module path | Check `module-info` and JAR descriptor |
+| Consumer runs only inside producer repo | Still using project dependency or included build | Separate builds and resolve coordinates from repository |
+| Sources/Javadoc fail to download | Secondary artifacts not published | Check `withSourcesJar`/`withJavadocJar` and publication |
+| Consumer test uses wrong binary | Stale or different-run artifact downloaded | Check run ID, commit, and checksums |
+| Snapshot does not update | Metadata cache or snapshot policy | Check repository snapshot behavior and refresh policy |
 
-## 23. Quy trình kiểm chứng trước phát hành
+## 23. Pre-Release Verification Workflow
 
-Một quy trình thực tế có thể đi theo thứ tự sau:
+A practical workflow can follow this sequence:
 
-1. **Xác định contract**: tọa độ, API công khai, runtime requirements, Gradle/Maven/Java versions được hỗ trợ.
-2. **Build producer**: tạo artifact và chạy test nội bộ theo pipeline.
-3. **Publish candidate**: publish vào staging repository riêng, dùng version candidate.
-4. **Kiểm tra file publication**: xác nhận JAR, POM, Gradle Module Metadata và classifier cần thiết.
-5. **Tạo consumer độc lập**: dùng build riêng, không project dependency và không composite include producer.
-6. **Giới hạn nguồn artifact**: cấu hình consumer resolve module candidate từ staging repository.
-7. **Compile public API**: viết code dùng các class/method được tài liệu công bố.
-8. **Kiểm tra dependency graph**: xác nhận compile/runtime transitive dependency và version.
-9. **Chạy test/runtime**: kiểm tra hành vi cơ bản và các use case đại diện.
-10. **Kiểm tra metadata khác hệ sinh thái**: chạy Maven consumer hoặc modular consumer nếu sản phẩm cam kết hỗ trợ.
-11. **Kiểm tra identity/integrity**: xác nhận version, commit, run ID, checksum và signature nếu có.
-12. **Ghi kết quả candidate**: lưu log, metadata và kết luận để release gate sử dụng.
+1. **Define the contract**: coordinates, public API, runtime requirements, supported Gradle/Maven/Java versions.
+2. **Build producer**: build artifacts and run internal tests per pipeline.
+3. **Publish candidate**: publish to a dedicated staging repository using a candidate version.
+4. **Inspect publication files**: verify JAR, POM, Gradle Module Metadata, and required classifiers.
+5. **Create independent consumer**: use a separate build, no project dependency, and no composite include of the producer.
+6. **Restrict artifact source**: configure the consumer to resolve the candidate module strictly from staging.
+7. **Compile public API**: write code using documented public classes/methods.
+8. **Inspect dependency graph**: verify compile/runtime transitive dependencies and versions.
+9. **Run tests/runtime**: verify basic behavior and representative use cases.
+10. **Verify cross-ecosystem metadata**: run a Maven consumer or modular consumer if supported by the product.
+11. **Verify identity/integrity**: confirm version, commit, run ID, checksums, and signatures if applicable.
+12. **Record candidate results**: store logs, metadata, and verdicts for the release gate.
 
-Không phải mọi library đều cần Maven, JPMS và mọi JDK matrix. Chọn consumer fixtures theo cam kết hỗ trợ thực tế, nhưng luôn có ít nhất một consumer độc lập cho artifact được phát hành.
+Not every library needs Maven, JPMS, and every JDK matrix entry. Select consumer fixtures matching actual support commitments, while always keeping at least one independent consumer for released artifacts.
 
-## 24. Ví dụ lệnh từ producer đến consumer
+## 24. Command Example from Producer to Consumer
 
-Giả sử producer đã cấu hình publication tên mavenJava và repository staging:
+Suppose the producer has configured a publication named `mavenJava` and a `staging` repository:
 
 ~~~shell
 cd orders-client
 ./gradlew clean test publishMavenJavaPublicationToStagingRepository
 ~~~
 
-Sau khi publish thành công, chuyển sang consumer:
+After publishing succeeds, switch to the consumer:
 
 ~~~shell
 cd ../consumer-smoke
@@ -1074,30 +1074,30 @@ cd ../consumer-smoke
 ./gradlew run
 ~~~
 
-Lệnh consumer resolve dependency theo tọa độ từ staging repository được cấu hình trong build script.
+The consumer commands resolve dependencies by coordinates from the staging repository configured in the build script.
 
-Có thể xem dependency graph:
+You can inspect the dependency graph:
 
 ~~~shell
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Và kiểm tra một module cụ thể:
+And inspect a specific module:
 
 ~~~shell
 ./gradlew dependencyInsight --dependency orders-client --configuration runtimeClasspath
 ~~~
 
-Các lệnh trên là ví dụ cho shell kiểu Unix. Trên Windows PowerShell, có thể chạy Wrapper tương ứng và dùng Set-Location hoặc lệnh chuyển thư mục phù hợp.
+The commands above are examples for Unix-style shells. On Windows PowerShell, invoke the corresponding Wrapper and use `Set-Location` or the appropriate directory-change command.
 
-Nếu consumer job chạy ở runner khác, cần upload staging repository hoặc artifact bundle từ producer job rồi download vào vị trí mà consumer build cấu hình. Không giả định đường dẫn local của runner producer tồn tại ở runner consumer.
+If the consumer job runs on a different runner, upload the staging repository or artifact bundle from the producer job and download it to the location configured in the consumer build. Do not assume local paths from the producer runner exist on the consumer runner.
 
-## 25. Tổ chức consumer fixture có thể tái sử dụng
+## 25. Organizing Reusable Consumer Fixtures
 
-Đối với library được phát hành thường xuyên, có thể giữ một hoặc nhiều consumer fixture trong repository riêng hoặc thư mục verification độc lập.
+For frequently released libraries, you can maintain one or more consumer fixtures in a separate repository or an independent verification directory.
 
-Ví dụ:
+Example:
 
 ~~~text
 verification/
@@ -1114,19 +1114,19 @@ verification/
     src/
 ~~~
 
-Các fixture có thể đại diện cho:
+Fixtures can represent:
 
-- Consumer Gradle dùng API chính.
-- Consumer Maven nếu Maven được hỗ trợ.
-- Consumer JPMS nếu module support là một phần của contract.
-- Consumer chạy trên JDK thấp nhất được hỗ trợ.
-- Consumer sử dụng plugin bằng plugin DSL nếu sản phẩm là Gradle plugin.
+- A Gradle consumer using the primary API.
+- A Maven consumer if Maven is supported.
+- A JPMS consumer if module support is part of the contract.
+- A consumer running on the lowest supported JDK.
+- A consumer applying the plugin via the plugin DSL if the product is a Gradle plugin.
 
-### Fixture phải tiêu thụ publication thực tế
+### Fixtures Must Consume the Actual Publication
 
-Khi chạy fixture, pipeline cần publish candidate trước và truyền repository/coordinate của candidate vào consumer. Không nên để fixture tự include producer hoặc compile source producer trực tiếp.
+When running fixtures, the pipeline must publish the candidate first and pass the candidate's repository/coordinates into the consumer. Fixtures must not include the producer or compile producer source directly.
 
-Có thể parameterize version/repository bằng Gradle property:
+Version/repository can be parameterized via Gradle properties:
 
 ~~~groovy
 def candidateVersion = providers.gradleProperty('candidateVersion')
@@ -1137,51 +1137,51 @@ dependencies {
 }
 ~~~
 
-Nếu cần, repository path cũng có thể được cấu hình bằng property để CI dùng file repository đã download. Giá trị property phải được truyền rõ trong pipeline và log để truy vết.
+If needed, the repository path can also be configured via a property so CI uses the downloaded file repository. Property values must be passed explicitly in pipeline runs and logs for traceability.
 
-## 26. Release gate: khi nào candidate sẵn sàng?
+## 26. Release Gate: When Is a Candidate Ready?
 
-Consumer verification là một bằng chứng trong quyết định release. Có thể đặt các điều kiện:
+Consumer verification provides evidence for the release decision. Criteria can include:
 
-| Điều kiện | Bằng chứng |
+| Condition | Evidence |
 |---|---|
-| Producer build thành công | Build log/task result |
-| Unit test pass | Test report |
-| Publication đầy đủ | File listing của staging repository |
-| Consumer resolve được artifact | Dependency resolution log |
-| Public API compile được | Consumer compile/test result |
-| Runtime dependency đầy đủ | Consumer runtime test |
-| Metadata đúng | POM và .module inspection |
-| Compatibility phù hợp | JDK/Gradle/Maven consumer matrix |
-| Binary đúng candidate | Version, commit, run ID, checksum |
-| Integrity/trust đạt yêu cầu | Signature/provenance verification nếu có |
+| Producer build succeeds | Build logs/task results |
+| Unit tests pass | Test reports |
+| Publication is complete | File listing of staging repository |
+| Consumer resolves artifact | Dependency resolution log |
+| Public API compiles | Consumer compile/test results |
+| Runtime dependencies are complete | Consumer runtime tests |
+| Metadata is accurate | POM and `.module` inspection |
+| Compatibility holds | JDK/Gradle/Maven consumer matrix |
+| Binary matches candidate | Version, commit, run ID, checksums |
+| Integrity/trust requirements met | Signature/provenance verification if applicable |
 
-Nếu consumer verification thất bại, cần phân loại nguyên nhân: lỗi artifact, metadata, repository, môi trường consumer hoặc fixture. Không nên chuyển candidate thành release chỉ vì producer unit test pass.
+If consumer verification fails, classify the root cause: artifact bug, metadata error, repository issue, consumer environment issue, or fixture bug. Do not promote a candidate to release solely because producer unit tests passed.
 
-Khi tất cả điều kiện bắt buộc đạt, có thể promote cùng artifact đã kiểm chứng sang repository release. Nếu quy trình yêu cầu rebuild để ký hoặc tạo metadata final, phải xác định rõ binary cuối cùng có còn đúng với binary đã kiểm thử hay không và lặp lại bước xác minh phù hợp.
+Once all required criteria pass, promote the exact verified artifact to the release repository. If the workflow requires rebuilding to sign or generate final metadata, confirm whether the final binary remains identical to the tested binary and repeat appropriate verification steps.
 
-## 27. Những nhầm lẫn thường gặp
+## 27. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Common misconception | Accurate understanding |
 |---|---|
-| Project dependency pass nghĩa publication đúng | Project dependency dùng project component, chưa kiểm tra đầy đủ repository metadata |
-| Consumer độc lập chỉ cần import class | Cần resolve theo tọa độ, compile, kiểm tra dependency và runtime |
-| JAR tồn tại nghĩa package hoàn chỉnh | POM, .module, classifier và plugin marker có thể còn thiếu |
-| Gradle consumer pass nghĩa Maven consumer pass | Maven dựa vào POM; Gradle có thể dùng Gradle Module Metadata |
-| mavenLocal luôn là staging sạch | Nó là repository dùng chung, có thể chứa artifact cũ |
-| Build producer thành công là đủ | Người dùng có thể gặp lỗi publication/metadata sau khi publish |
-| Cache hit chứng minh artifact mới được publish | Cache có thể khôi phục output task; nó không xác nhận repository chứa candidate |
-| Consumer fixture có thể include producer | Điều đó bỏ qua published dependency path |
-| Resolve thành công nghĩa API tương thích | Cần compile source và chạy test sử dụng public API |
-| Main JAR có mặt nghĩa mọi classifier có mặt | Sources/Javadoc/artifact phụ phải được publish riêng |
-| Cùng version có thể ghi đè an toàn | Release tọa độ nên bất biến để bảo đảm tính tái lập |
-| Upload staging repository qua CI không cần metadata | Consumer cần đúng tọa độ, version và repository layout |
-| Smoke test thay thế toàn bộ QA | Nó bổ sung kiểm chứng publication, không thay unit/integration/API compatibility test |
+| Passing project dependency means publication is valid | Project dependencies use project components and do not fully verify repository metadata |
+| Independent consumer only needs to import classes | Must resolve by coordinates, compile, check dependencies, and test runtime |
+| Existing JAR means complete package | POM, `.module`, classifiers, and plugin markers may still be missing |
+| Passing Gradle consumer means Maven consumer passes | Maven relies on POM; Gradle may use Gradle Module Metadata |
+| `mavenLocal` is always a clean staging area | It is a shared repository and may contain stale artifacts |
+| Producer build succeeding is sufficient | Users may hit publication/metadata errors after release |
+| Cache hit proves the new artifact was published | Caches can restore task outputs; they do not confirm repository contents |
+| Consumer fixture can include producer | Doing so bypasses the published dependency path |
+| Successful resolution means API is compatible | Source using public API must be compiled and tested |
+| Main JAR present means all classifiers are present | Sources/Javadoc/supplementary artifacts must be published separately |
+| Same version can be safely overwritten | Release coordinates should be immutable to preserve reproducibility |
+| Uploading staging repo in CI needs no metadata | Consumers need exact coordinates, versions, and repository layouts |
+| Smoke tests replace full QA | They supplement publication verification, not unit/integration/API compatibility tests |
 
-## 28. Nguyên tắc kiểm chứng trước phát hành
+## 28. Principles for Pre-Release Verification
 
-Hãy kiểm tra package từ góc nhìn của người sẽ sử dụng nó. Producer chịu trách nhiệm tạo và publish artifact; consumer độc lập chỉ nhận tọa độ và repository, sau đó resolve, compile và chạy bằng public API.
+Test the package from the perspective of someone who will consume it. The producer is responsible for building and publishing artifacts; the independent consumer receives only coordinates and a repository, then resolves, compiles, and runs against the public API.
 
-Dùng repository staging riêng và version candidate để tránh nhầm artifact. Kiểm tra JAR cùng POM/Gradle Module Metadata, transitive dependencies, variants và runtime behavior. Nếu sản phẩm hỗ trợ Maven, JPMS hoặc Gradle plugin DSL, tạo consumer tương ứng để kiểm chứng đúng con đường tích hợp đó.
+Use a dedicated staging repository and candidate version to prevent mixing up artifacts. Inspect the JAR together with POM/Gradle Module Metadata, transitive dependencies, variants, and runtime behavior. If the product supports Maven, JPMS, or Gradle plugin DSL, create matching consumers to verify those exact integration paths.
 
-Khi candidate đạt release gate, giữ nguyên identity của artifact đã kiểm chứng và promote nó theo quy trình phát hành. Mục tiêu là xác nhận người dùng có thể tiêu thụ đúng package đã publish, không chỉ xác nhận source project của nhà phát triển có thể build thành công.
+Once the candidate clears the release gate, preserve the verified artifact's identity and promote it per release policy. The goal is to confirm users can consume the actual published package, not merely that the developer's source project can build.

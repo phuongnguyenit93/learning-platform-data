@@ -1,53 +1,53 @@
-# Đóng gói và chứng minh một dịch vụ có thể phát hành độc lập
+# Packaging and Proving a Service Is Independently Deployable
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong kiến trúc microservices, một dịch vụ chỉ thực sự độc lập khi nhóm phụ trách có thể **xây dựng, kiểm thử, đóng gói, triển khai, quan sát và quay lui phiên bản của dịch vụ đó mà không cần phát hành đồng bộ toàn bộ hệ thống**.
+In a microservices architecture, a service is truly independent only when its owning team can **build, test, package, deploy, observe, and roll back versions of that service without releasing the entire system in lockstep**.
 
-Đóng gói (packaging) tạo ra một đơn vị triển khai có thể tái tạo và chuyển giao, thường là executable JAR hoặc container image. Chứng minh khả năng phát hành độc lập (independent deployability) cần nhiều hơn việc tạo được file JAR: phải có bằng chứng rằng artifact chạy được trong môi trường mục tiêu, cấu hình và dữ liệu thuộc quyền sở hữu của dịch vụ, hợp đồng tích hợp vẫn tương thích, pipeline chỉ phát hành dịch vụ này, và phiên bản mới có thể được triển khai hoặc rollback an toàn.
+Packaging creates a reproducible, deliverable deployment unit—typically an executable JAR or container image. Proving independent deployability requires far more than producing a JAR file: there must be evidence that the artifact runs in the target environment, configuration and data belong to the service's ownership boundary, integration contracts remain compatible, the pipeline deploys only this service, and new versions can be safely rolled out or rolled back.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt build artifact với deployable artifact.
-- Đóng gói một ứng dụng Spring Boot thành JAR và container image.
-- Tách cấu hình môi trường, secret và dependency khỏi image.
-- Thiết kế kiểm thử để phát hiện phụ thuộc triển khai giữa các dịch vụ.
-- Xây dựng bằng chứng phát hành độc lập bằng contract test, integration test, smoke test và deployment evidence.
-- Lập quy trình phát hành, theo dõi và rollback một dịch vụ mà không buộc các dịch vụ khác phải phát hành cùng lúc.
+- Distinguish a build artifact from a deployable artifact.
+- Package a Spring Boot application as a JAR and a container image.
+- Separate environment configuration, secrets, and dependencies from the image.
+- Design tests that uncover deployment coupling between services.
+- Build proof of independent deployability using contract tests, integration tests, smoke tests, and deployment evidence.
+- Establish a release, monitoring, and rollback process for one service without forcing other services to release simultaneously.
 
-## 2. Independent deployability nghĩa là gì?
+## 2. What Does Independent Deployability Mean?
 
-Một microservice có thể được triển khai độc lập khi một phiên bản mới của nó có thể được đưa vào production mà không yêu cầu đồng thời thay đổi hoặc khởi động lại các dịch vụ khác. Các dịch vụ khác có thể tiếp tục chạy phiên bản hiện tại trong suốt quá trình triển khai.
+A microservice is independently deployable when a new version of it can be released to production without requiring simultaneous changes or restarts to other services. Other services can continue running their existing versions throughout the deployment.
 
-Điều này không có nghĩa dịch vụ không có dependency runtime. Một dịch vụ vẫn có thể gọi API, gửi message, truy cập database riêng hoặc sử dụng nền tảng dùng chung. Điểm cốt lõi là **thay đổi và phát hành của dịch vụ không tạo ra yêu cầu release đồng bộ ngoài phạm vi sở hữu của nó**.
+This does not mean the service has zero runtime dependencies. A service may still call APIs, emit messages, access its own database, or rely on shared infrastructure. The core point is that **changes and releases to this service impose no synchronized release requirement outside its own ownership boundary**.
 
-### 2.1. Những điều kiện cần có
+### 2.1. Necessary Conditions
 
-| Khía cạnh | Dấu hiệu có thể phát hành độc lập |
+| Aspect | Sign of Independent Deployability |
 |---|---|
-| Build | Có thể build và test từ repository hoặc module thuộc dịch vụ, không cần build toàn bộ hệ thống |
-| Artifact | Tạo được artifact có version, checksum hoặc image digest xác định |
-| Runtime | Khởi động bằng cấu hình môi trường, không phụ thuộc file cấu hình bí mật được đóng cứng trong artifact |
-| Data ownership | Có quyền sở hữu schema/dữ liệu của mình; thay đổi schema không buộc dịch vụ khác cập nhật cùng lúc |
-| API và event | Hợp đồng có versioning hoặc quy tắc tương thích ngược; consumer cũ vẫn hoạt động trong giai đoạn chuyển đổi |
-| Deployment | Pipeline có thể phát hành riêng service, không yêu cầu release train đồng bộ |
-| Health và rollback | Có health check, quan sát được lỗi và có phiên bản trước để quay lui |
+| Build | Can build and test from the service's repository or module without building the entire system |
+| Artifact | Produces an artifact with a deterministic version, checksum, or image digest |
+| Runtime | Starts from environment configuration without hardcoded secret config files inside the artifact |
+| Data ownership | Owns its schema/data; schema changes do not force other services to update simultaneously |
+| APIs and events | Contracts are versioned or backward-compatible; existing consumers keep working during transitions |
+| Deployment | Pipeline can release this service alone without requiring a synchronized release train |
+| Health and rollback | Provides health checks, error observability, and a prior version for rollback |
 
-Một container image riêng chưa đủ chứng minh independent deployability. Nếu triển khai image đó vẫn yêu cầu dừng toàn bộ hệ thống, cập nhật database dùng chung theo cách phá vỡ consumer cũ, hoặc phát hành đồng thời nhiều service, thì ranh giới triển khai vẫn chưa độc lập.
+A separate container image alone does not prove independent deployability. If deploying that image still requires halting the entire system, updating a shared database in a way that breaks old consumers, or releasing multiple services together, deployment boundaries are not yet independent.
 
-### 2.2. Phân biệt ba khái niệm
+### 2.2. Distinguishing Three Concepts
 
-- **Buildable:** mã nguồn có thể biên dịch và tạo artifact.
-- **Runnable:** artifact có thể khởi động khi được cấp đúng runtime, cấu hình và dependency.
-- **Independently deployable:** artifact có thể được phát hành riêng trong khi các consumer và service liên quan vẫn hoạt động với phiên bản hiện tại.
+- **Buildable:** source code compiles and produces an artifact.
+- **Runnable:** the artifact boots when supplied with the right runtime, configuration, and dependencies.
+- **Independently deployable:** the artifact can be released on its own while existing consumers and peer services continue operating on their current versions.
 
-Quy trình kiểm chứng phải đi qua cả ba cấp độ, đặc biệt là cấp độ thứ ba.
+Verification must pass through all three levels, especially the third.
 
-## 3. Chuẩn bị ứng dụng Spring Boot
+## 3. Preparing a Spring Boot Application
 
-Ví dụ sử dụng một dịch vụ tên `orders-service`, chạy Java 21 và Spring Boot 3.x. Tên package, phiên bản plugin và dependency cần điều chỉnh theo baseline thực tế của dự án; không nên nâng phiên bản nền tảng chỉ để làm theo ví dụ.
+This example uses a service named `orders-service`, running Java 21 and Spring Boot 3.x. Adjust package names, plugin versions, and dependencies to your project's actual baseline; do not upgrade platform baselines just to match an example.
 
-Một cấu trúc source code tối thiểu:
+Minimal source layout:
 
 ```text
 orders-service/
@@ -69,13 +69,13 @@ orders-service/
 └── README.md
 ```
 
-Điểm quan trọng không phải tên package mà là artifact của dịch vụ có ranh giới rõ ràng: controller/API, use case, domain và adapter hạ tầng thuộc cùng một đơn vị phát hành. Tránh để quá trình build của service phải lấy source code chưa phát hành từ repository của service khác.
+What matters is not exact package names, but that the service artifact has clear boundaries: controllers/APIs, use cases, domain, and infrastructure adapters belong to one release unit. Avoid letting a service's build pull unreleased source code from another service's repository.
 
-## 4. Đóng gói Spring Boot thành executable JAR
+## 4. Packaging Spring Boot as an Executable JAR
 
-Spring Boot Maven Plugin có thể đóng gói ứng dụng và các dependency cần thiết thành executable JAR.
+The Spring Boot Maven Plugin packages the application and required dependencies into an executable JAR.
 
-Ví dụ cấu hình plugin trong `pom.xml`:
+Example plugin configuration in `pom.xml`:
 
 ```xml
 <build>
@@ -88,45 +88,45 @@ Ví dụ cấu hình plugin trong `pom.xml`:
 </build>
 ```
 
-Với Maven Wrapper được commit trong repository, có thể build bằng:
+With the Maven Wrapper committed to the repository, build via:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd clean verify
 ```
 
-Sau khi build, kiểm tra artifact trong thư mục `target/`:
+After building, inspect the artifact in `target/`:
 
 ```bash
 ls -lh target/
 java -jar target/orders-service-0.0.1-SNAPSHOT.jar
 ```
 
-Nếu ứng dụng có profile hoặc cấu hình bắt buộc, cung cấp chúng qua environment variable hoặc tham số runtime. Không đưa password, token hay private key vào command được lưu trong log CI.
+If the application requires profiles or configuration, pass them via environment variables or runtime arguments. Never put passwords, tokens, or private keys into commands captured in CI logs.
 
-### 4.1. Build phải tái tạo được
+### 4.1. Builds Must Be Reproducible
 
-Để có thể phát hành và rollback đáng tin cậy:
+To support reliable releases and rollbacks:
 
-1. Pin phiên bản JDK, Maven plugin và dependency quan trọng.
-2. Commit Maven Wrapper hoặc Gradle Wrapper cùng cấu hình checksum phù hợp.
-3. Dùng lock/dependency constraints khi hệ sinh thái build hỗ trợ.
-4. Không phụ thuộc vào file nằm ngoài repository mà pipeline không khai báo.
-5. Ghi nhận commit SHA, build number, thời điểm build và version artifact.
-6. Lưu kết quả test cùng artifact được tạo ra từ chính lần build đó.
+1. Pin JDK, Maven plugin, and key dependency versions.
+2. Commit the Maven Wrapper or Gradle Wrapper with appropriate checksum verification.
+3. Use lockfiles/dependency constraints where the build ecosystem supports them.
+4. Do not depend on undeclared files outside the repository.
+5. Record commit SHA, build number, build timestamp, and artifact version.
+6. Store test results alongside the exact artifact built in that run.
 
-Không nên build lại source ở từng môi trường rồi giả định các artifact là giống nhau. Thực hành tốt là **build một lần, promote cùng một artifact** qua các môi trường; chỉ cấu hình runtime thay đổi.
+Do not rebuild from source per environment and assume resulting artifacts are identical. Best practice is **build once, promote the exact same artifact** across environments; only runtime configuration changes.
 
-## 5. Cấu hình runtime không gắn cứng vào artifact
+## 5. Keeping Runtime Configuration Out of Artifacts
 
-Một service có thể được triển khai ở local, staging và production bằng cùng một image nếu cấu hình môi trường được truyền vào lúc chạy.
+A service can deploy to local, staging, and production using the exact same image when environment config is injected at runtime.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 server:
@@ -151,23 +151,23 @@ management:
         enabled: true
 ```
 
-Các biến `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` được cấp từ secret/configuration store của môi trường triển khai. Không commit giá trị production vào repository và không bake secret vào Docker image.
+Variables `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` come from the target environment's secret/configuration store. Never commit production values to the repository and never bake secrets into Docker images.
 
-Nguyên tắc:
+Principles:
 
-- Image chứa code và runtime dependency, không chứa dữ liệu bí mật.
-- Cấu hình không nhạy cảm có thể truyền qua environment variable hoặc config service.
-- Secret phải được quản lý bằng secret manager hoặc cơ chế secret của nền tảng.
-- Không dùng một profile riêng chứa password thật để đóng gói vào JAR.
-- Log không được in password, access token hoặc connection string có credential.
+- Images contain code and runtime dependencies, never secrets.
+- Non-sensitive configs can pass through environment variables or a config service.
+- Secrets must be managed via a secret manager or platform secret mechanism.
+- Never package a special profile containing real passwords inside the JAR.
+- Logs must never print passwords, access tokens, or connection strings containing credentials.
 
-## 6. Đóng gói thành Docker image
+## 6. Packaging as a Docker Image
 
-Container image giúp chuẩn hóa runtime và tạo đơn vị phát hành có thể gắn tag, lưu registry, triển khai và rollback.
+Container images standardize the runtime and produce a deliverable unit that can be tagged, pushed to a registry, deployed, and rolled back.
 
-### 6.1. Dockerfile multi-stage
+### 6.1. Multi-Stage Dockerfile
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:21-jdk AS build
@@ -192,13 +192,13 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Trong pipeline thực tế, không nên mặc định bỏ qua test như ví dụ build image trên nếu test chưa chạy ở stage trước. Có thể chạy `./mvnw clean verify` trước, sau đó build image từ artifact đã xác minh. Cần đảm bảo image cuối cùng chứa đúng artifact đã test, tránh build lại một JAR khác trong Docker stage.
+In a real pipeline, do not skip tests as in the image build example unless tests already ran in an earlier stage. You can run `./mvnw clean verify` first and then build the image directly from the verified artifact. Ensure the final image holds the exact tested artifact rather than rebuilding a different JAR inside the Docker stage.
 
-Đối với production, pin base image bằng version cụ thể và cân nhắc digest để kiểm soát chính xác nội dung image. Cập nhật base image theo quy trình bảo mật, không dùng tag `latest` làm định danh release.
+For production, pin base images by explicit version and consider digests to fix image contents precisely. Update base images through security patch workflows; never use `latest` as a release identifier.
 
-### 6.2. Loại trừ file không cần thiết
+### 6.2. Excluding Unnecessary Files
 
-Ví dụ `.dockerignore`:
+Example `.dockerignore`:
 
 ```text
 .git
@@ -211,9 +211,9 @@ target/
 secrets/
 ```
 
-Nếu build cần dùng artifact trong `target/`, hãy điều chỉnh quy trình build và `.dockerignore` nhất quán. Tuyệt đối không đưa file secret vào build context.
+If your build packages a prebuilt artifact from `target/`, align your build workflow and `.dockerignore` accordingly. Never let secret files enter the build context.
 
-### 6.3. Build và chạy image
+### 6.3. Building and Running the Image
 
 ```bash
 docker build -t orders-service:1.4.0 .
@@ -224,33 +224,33 @@ docker run --rm -p 8080:8080 \
   orders-service:1.4.0
 ```
 
-Thông tin đăng nhập trên chỉ minh họa cho môi trường local. Không dùng secret giả lập hoặc password mẫu trong production.
+Credentials above are strictly for local illustration. Never use placeholder or sample passwords in production.
 
-Kiểm tra image:
+Inspect the image:
 
 ```bash
 docker image inspect orders-service:1.4.0
 docker image ls orders-service
 ```
 
-Khi push lên registry, tag theo release version và có thể thêm tag theo commit SHA:
+When pushing to a registry, tag by release version and optionally add a commit SHA tag:
 
 ```bash
 docker tag orders-service:1.4.0 registry.example.com/team/orders-service:1.4.0
 docker push registry.example.com/team/orders-service:1.4.0
 ```
 
-Trong manifest triển khai production, ưu tiên tham chiếu image bằng digest thay vì chỉ dùng tag có thể bị ghi đè.
+In production deployment manifests, prefer referencing images by digest rather than relying solely on mutable tags.
 
-## 7. Health check và khả năng vận hành
+## 7. Health Checks and Operability
 
-Một service không được xem là sẵn sàng chỉ vì process Java đang chạy. Nền tảng triển khai cần phân biệt:
+A service is not ready merely because the Java process started. Deployment platforms must distinguish:
 
-- **Liveness:** ứng dụng còn hoạt động hay đã rơi vào trạng thái không thể tự phục hồi.
-- **Readiness:** ứng dụng đã sẵn sàng nhận traffic hay chưa.
-- **Startup:** ứng dụng có đủ thời gian khởi động trước khi liveness bắt đầu kiểm tra hay không.
+- **Liveness:** is the application alive or wedged in an unrecoverable state?
+- **Readiness:** is the application ready to serve traffic?
+- **Startup:** does the application have enough startup headroom before liveness checks begin?
 
-Spring Boot Actuator hỗ trợ health endpoint và Kubernetes probe. Ví dụ cấu hình:
+Spring Boot Actuator supports health endpoints and Kubernetes probes. Example configuration:
 
 ```yaml
 management:
@@ -264,111 +264,111 @@ management:
         include: health,info
 ```
 
-Các endpoint thường dùng:
+Common endpoints:
 
 - `/actuator/health`
 - `/actuator/health/liveness`
 - `/actuator/health/readiness`
 
-Chỉ expose endpoint phù hợp với chính sách bảo mật. Không công khai toàn bộ actuator endpoint ra internet. Readiness có thể phụ thuộc vào database hoặc dependency bắt buộc để xử lý request; liveness không nên thất bại chỉ vì một dependency bên ngoài tạm thời chậm, nếu điều đó khiến nền tảng restart service liên tục.
+Expose only endpoints matching security policies. Never expose all Actuator endpoints to the public internet. Readiness can depend on the database or mandatory request-serving dependencies; liveness should not fail simply because a downstream system temporarily slows down, if doing so causes the platform to restart pods repeatedly.
 
-Một service có thể deploy độc lập cần tối thiểu:
+An independently deployable service needs at minimum:
 
-- Log có cấu trúc, có correlation/trace ID khi xử lý request liên dịch vụ.
-- Metric về request rate, error rate, latency và resource usage.
-- Health/readiness endpoint.
-- Timeout, retry có giới hạn và circuit breaker phù hợp cho lời gọi mạng.
-- Thông tin version/build trong log hoặc endpoint info để nhận diện phiên bản đang chạy.
+- Structured logs carrying correlation/trace IDs for cross-service requests.
+- Metrics for request rates, error rates, latency, and resource usage.
+- Health/readiness endpoints.
+- Appropriate timeouts, bounded retries, and circuit breakers on network calls.
+- Version/build metadata in logs or an info endpoint to identify running versions.
 
-## 8. Giữ ranh giới dữ liệu để tránh release đồng bộ
+## 8. Preserving Data Boundaries to Avoid Synchronized Releases
 
-Database dùng chung với schema bị nhiều service tùy ý đọc/ghi là một trong các nguyên nhân phổ biến khiến microservice không thể phát hành độc lập.
+Shared databases whose tables are freely read and written by multiple services are one of the most common reasons microservices cannot deploy independently.
 
-### 8.1. Service sở hữu dữ liệu của mình
+### 8.1. Services Own Their Data
 
-`orders-service` nên sở hữu dữ liệu đơn hàng và quy tắc thay đổi schema của phần dữ liệu đó. Service khác không nên ghi trực tiếp vào bảng nội bộ của orders; nếu cần thông tin, hãy dùng API hoặc event đã công bố.
+`orders-service` should own order data and schema evolution rules for that data. Other services should not write directly to orders' internal tables; when they need data, use published APIs or events.
 
-Có thể cùng sử dụng một cụm database vật lý, nhưng quyền sở hữu logic, schema, migration và quyền truy cập phải rõ ràng. Tách database vật lý không tự động bảo đảm độc lập nếu các service vẫn phải thay đổi cùng nhau.
+Services may share a physical database cluster, provided logical ownership, schemas, migrations, and access permissions remain isolated. Physically separating databases alone will not guarantee independence if services still change together.
 
-### 8.2. Migration tương thích ngược
+### 8.2. Backward-Compatible Migrations
 
-Không triển khai migration phá vỡ consumer cũ trong cùng một bước release. Dùng chiến lược expand-and-contract:
+Never deploy a migration breaking existing consumers in the same release step. Follow expand-and-contract:
 
-1. **Expand:** thêm cột hoặc bảng mới theo cách phiên bản đang chạy vẫn hoạt động.
-2. **Dual compatibility:** ứng dụng có thể đọc/ghi theo cấu trúc cũ và mới trong giai đoạn chuyển tiếp khi cần.
-3. **Migrate:** backfill dữ liệu, chuyển dần logic sang cấu trúc mới.
-4. **Switch:** xác nhận phiên bản đang chạy không còn phụ thuộc cấu trúc cũ.
-5. **Contract:** xóa cột/bảng cũ ở một release sau, khi không còn consumer sử dụng.
+1. **Expand:** add new columns or tables in a way existing running versions tolerate.
+2. **Dual compatibility:** applications read/write both old and new structures during transition when needed.
+3. **Migrate:** backfill data and shift logic incrementally to the new structure.
+4. **Switch:** confirm running versions no longer depend on the old structure.
+5. **Contract:** drop old columns/tables in a later release once no consumers remain.
 
-Migration phải được version hóa, review và chạy có kiểm soát. Rollback ứng dụng không nhất thiết đồng nghĩa rollback database; migration đã chạy cần có chiến lược tương thích và khôi phục dữ liệu riêng.
+Migrations must be versioned, reviewed, and executed under control. Rolling back application binaries does not automatically roll back databases; applied migrations need separate compatibility and data recovery strategies.
 
-## 9. API và event phải tương thích giữa các phiên bản
+## 9. Keeping APIs and Events Compatible Across Versions
 
-Một service chỉ deploy độc lập nếu consumer hiện tại vẫn làm việc được khi provider nâng cấp.
+A service deploys independently only if existing consumers continue working when the provider upgrades.
 
-### 9.1. Thay đổi API an toàn
+### 9.1. Safe API Changes
 
-Các thay đổi thường ít rủi ro hơn:
+Generally lower-risk changes:
 
-- Thêm field response optional mà consumer cũ bỏ qua được.
-- Thêm endpoint mới.
-- Thêm giá trị mặc định hoặc hành vi mới không làm thay đổi ý nghĩa cũ.
-- Tăng giới hạn theo cách không phá vỡ client hiện hữu.
+- Adding optional response fields old consumers ignore.
+- Adding new endpoints.
+- Adding defaults or new behaviors that preserve old semantics.
+- Relaxing limits without breaking existing clients.
 
-Các thay đổi có nguy cơ breaking:
+Potentially breaking changes:
 
-- Xóa hoặc đổi tên field đang được consumer sử dụng.
-- Đổi kiểu dữ liệu hoặc ý nghĩa field.
-- Làm một field optional trở thành required.
-- Đổi semantics, mã lỗi hoặc quy tắc authorization.
-- Thay đổi thứ tự/ý nghĩa message mà consumer dựa vào.
+- Removing or renaming fields relied on by consumers.
+- Changing field data types or meanings.
+- Making an optional field required.
+- Changing semantics, error codes, or authorization rules.
+- Altering message ordering/meaning consumers depend on.
 
-Với breaking change, dùng versioning và giai đoạn chuyển đổi: công bố contract mới, cho consumer migrate, theo dõi traffic cũ, rồi mới loại bỏ contract cũ.
+For breaking changes, use versioning and transition periods: publish the new contract, let consumers migrate, monitor old traffic, and only then retire the old contract.
 
-### 9.2. Event schema
+### 9.2. Event Schemas
 
-Event nên có tên và schema rõ ràng, ví dụ `OrderCreated`. Khi thêm field, ưu tiên field optional có default hoặc cách xử lý tương thích. Không giả định mọi consumer được nâng cấp cùng lúc; message cũ có thể vẫn nằm trong queue sau khi producer đã release.
+Events need clear names and schemas, such as `OrderCreated`. When adding fields, prefer optional fields with defaults or compatible handling. Never assume all consumers upgrade simultaneously; older messages can still sit in queues after producers release.
 
-Consumer cần xử lý event idempotent khi hệ thống có thể giao message nhiều lần. Version schema và kiểm tra compatibility trong CI giúp phát hiện thay đổi nguy hiểm trước khi deploy.
+Consumers must handle events idempotently when delivery can repeat. Schema versioning and CI compatibility checks catch breaking changes before deployment.
 
-## 10. Kiểm thử để chứng minh service có thể phát hành riêng
+## 10. Testing to Prove a Service Can Release Independently
 
-Không một loại test đơn lẻ nào chứng minh được independent deployability. Cần kết hợp các tầng kiểm thử.
+No single test tier proves independent deployability. Combine testing layers.
 
-| Loại kiểm thử | Câu hỏi cần trả lời |
+| Test Type | Question Answered |
 |---|---|
-| Unit test | Quy tắc domain/use case có đúng không? |
-| Spring slice test | Controller, repository hoặc cấu hình Spring có hoạt động đúng trong phạm vi nhỏ không? |
-| Integration test | Service có làm việc với database, broker hoặc adapter thật/giả lập đúng cách không? |
-| Contract test | Consumer hiện tại có tiếp tục tương thích với API/event của provider không? |
-| Migration test | Schema mới có nâng cấp được và không phá phiên bản đang chạy không? |
-| Container test | Image có khởi động, nhận cấu hình và expose health endpoint đúng không? |
-| Smoke test | Sau deploy, endpoint quan trọng có phản hồi đúng không? |
-| Rollback test | Có thể quay về artifact trước mà không làm mất tính tương thích dữ liệu không? |
+| Unit test | Are domain/use-case rules correct? |
+| Spring slice test | Do controllers, repositories, or Spring configs behave properly in narrow scope? |
+| Integration test | Does the service work properly with real/mocked databases, brokers, or adapters? |
+| Contract test | Do current consumers stay compatible with the provider's APIs/events? |
+| Migration test | Does the new schema upgrade cleanly without breaking running versions? |
+| Container test | Does the image boot, read configuration, and expose health endpoints properly? |
+| Smoke test | Post-deploy, do critical endpoints respond properly? |
+| Rollback test | Can we revert to the prior artifact without losing data compatibility? |
 
-### 10.1. Integration test với Testcontainers
+### 10.1. Integration Tests with Testcontainers
 
-Testcontainers cho phép kiểm tra service với dependency thực tế trong container thay vì chỉ dựa vào mock. Ví dụ với PostgreSQL, test có thể xác minh migration, repository query và transaction behavior.
+Testcontainers verifies the service against real containerized dependencies rather than mocks alone. For PostgreSQL, tests verify migrations, repository queries, and transaction behavior.
 
-Nguyên tắc:
+Principles:
 
-- Khởi tạo database/container cho test.
-- Chạy migration như pipeline production.
-- Kiểm tra các truy vấn quan trọng và constraint.
-- Dọn dữ liệu sau test hoặc dùng database cô lập.
-- Không để test phụ thuộc database production hay dữ liệu dùng chung.
+- Start dedicated databases/containers for tests.
+- Run migrations just like production pipelines.
+- Verify critical queries and constraints.
+- Clean up test data or use isolated databases.
+- Never let tests depend on production databases or shared staging data.
 
-### 10.2. Consumer-driven contract test
+### 10.2. Consumer-Driven Contract Tests
 
-Contract test giúp provider thay đổi mà không phải yêu cầu mọi consumer release đồng thời. Consumer mô tả phần API/event mà nó thực sự sử dụng; provider pipeline xác minh phiên bản mới vẫn đáp ứng contract đó.
+Contract tests let providers evolve without forcing simultaneous consumer releases. Consumers specify the API/event subsets they actually rely on; provider pipelines verify the new version still satisfies those contracts.
 
-Contract test không thay thế integration test hoặc end-to-end test. Nó tập trung vào ranh giới giao tiếp và phát hiện breaking change sớm.
+Contract tests do not replace integration tests or end-to-end tests. They focus on communication boundaries and catch breaking changes early.
 
-## 11. Pipeline CI/CD độc lập cho một service
+## 11. Independent CI/CD Pipeline for One Service
 
-Pipeline của `orders-service` nên có thể chạy khi có thay đổi trong repository/service này và phát hành đúng artifact của nó.
+The pipeline for `orders-service` should trigger on changes to this repository/service and release only its artifact.
 
-Một luồng tham khảo:
+Reference pipeline:
 
 ```text
 Commit / Pull Request
@@ -404,65 +404,65 @@ Approval / Progressive Production Rollout
 Monitor + Record Release Evidence
 ```
 
-Pipeline cần bảo đảm:
+The pipeline must ensure:
 
-1. Chỉ build và deploy service được chọn, không ép toàn bộ microservices release cùng lúc.
-2. Chạy test và contract verification trước khi phát hành.
-3. Gắn version hoặc commit SHA duy nhất cho artifact.
-4. Lưu image digest và SBOM để truy xuất nguồn gốc.
-5. Promote cùng một image qua staging và production.
-6. Dùng cấu hình/secret của từng môi trường tại thời điểm deploy.
-7. Chờ readiness và smoke test trước khi tăng traffic.
-8. Ghi lại deployment event, người/phê duyệt nếu quy trình yêu cầu, và kết quả sau deploy.
+1. Build and deploy only the selected service without forcing all microservices into one release.
+2. Run tests and contract verification before publishing.
+3. Tag artifacts with unique versions or commit SHAs.
+4. Store image digests and SBOMs for provenance.
+5. Promote the exact same image through staging and production.
+6. Inject environment-specific configuration/secrets at deployment time.
+7. Wait for readiness and smoke tests before shifting traffic.
+8. Record deployment events, required approvals, and post-deploy outcomes.
 
-Nếu pipeline hiện tại luôn build toàn bộ repository monolith hoặc bắt buộc deploy tất cả service trong một release train, cần tách pipeline theo service boundary hoặc tạo deployment unit riêng trước khi tuyên bố đã đạt independent deployability.
+If current pipelines still build an entire monolithic repository or force every service onto a single release train, split pipelines along service boundaries or create distinct deployment units before claiming independent deployability.
 
-## 12. Chiến lược triển khai an toàn
+## 12. Safe Deployment Strategies
 
-Có thể sử dụng rolling deployment, canary hoặc blue-green tùy nền tảng. Dù chọn cách nào, cần có tiêu chí dừng và rollback cụ thể.
+Use rolling deployments, canary, or blue-green depending on platform capabilities. Whichever you choose, define concrete halt and rollback criteria.
 
-### 12.1. Rolling deployment
+### 12.1. Rolling Deployment
 
-Thay dần instance cũ bằng instance mới. Readiness probe bảo đảm instance mới chỉ nhận traffic khi đã sẵn sàng. Cần kiểm tra khả năng tương thích giữa phiên bản cũ và mới trong giai đoạn cả hai cùng chạy.
+Gradually replaces old instances with new ones. Readiness probes ensure new instances receive traffic only once ready. Verify compatibility between old and new versions while both run simultaneously.
 
-### 12.2. Canary deployment
+### 12.2. Canary Deployment
 
-Chuyển một tỷ lệ nhỏ traffic sang phiên bản mới, theo dõi error rate, latency và business metric trước khi tăng dần tỷ lệ. Nếu vượt ngưỡng, dừng rollout và chuyển traffic về phiên bản ổn định.
+Routes a small slice of traffic to the new version while monitoring error rates, latency, and business metrics before scaling up. If thresholds breach, halt the rollout and route traffic back to the stable version.
 
-### 12.3. Blue-green deployment
+### 12.3. Blue-Green Deployment
 
-Duy trì hai môi trường/version song song, xác minh green rồi chuyển traffic từ blue sang green. Phương án này cần kiểm soát session, dữ liệu và chi phí tài nguyên.
+Runs two parallel environments/versions, verifies green, and switches traffic from blue to green. Requires managing sessions, data compatibility, and resource overhead.
 
 ### 12.4. Rollback
 
-Rollback ứng dụng bằng cách triển khai lại image digest đã biết là ổn định, không build lại source cũ một cách tùy tiện. Trước khi rollback cần xác minh schema/data thay đổi vẫn tương thích với phiên bản cũ.
+Roll back applications by redeploying a known-stable image digest rather than hastily rebuilding old source. Before rolling back, verify schema/data changes remain compatible with the older version.
 
-Rollback plan cần nêu rõ:
+A rollback plan must specify:
 
-- Phiên bản/image digest sẽ quay về.
-- Ngưỡng lỗi hoặc điều kiện kích hoạt rollback.
-- Ai hoặc automation có quyền dừng rollout.
-- Cách khôi phục traffic và kiểm tra readiness.
-- Cách xử lý migration đã thực hiện.
-- Bằng chứng sau rollback: health, error rate, latency và nghiệp vụ quan trọng.
+- Target rollback version/image digest.
+- Error thresholds or conditions triggering rollback.
+- Who or which automation has authority to halt the rollout.
+- How traffic restores and readiness is re-verified.
+- How applied migrations are handled.
+- Post-rollback verification evidence: health, error rates, latency, and critical business flows.
 
-## 13. Bằng chứng cần lưu để chứng minh independent deployability
+## 13. Evidence Required to Prove Independent Deployability
 
-Một tuyên bố “service deploy độc lập” nên dựa trên bằng chứng có thể kiểm tra lại, không chỉ dựa trên việc pipeline xanh.
+Claiming "our services deploy independently" requires verifiable evidence, not merely a green CI run.
 
-| Nhóm bằng chứng | Nội dung cần lưu |
+| Evidence Category | Content to Record |
 |---|---|
 | Source | Repository, commit SHA, branch/tag, version |
-| Build | JDK/build tool version, build ID, kết quả build |
-| Artifact | JAR checksum, image tag và immutable digest |
-| Supply chain | Dependency/image scan, SBOM, nguồn base image |
-| Tests | Unit, integration, contract, migration và smoke test result |
-| Compatibility | Contract version, consumer compatibility result, schema migration plan |
-| Deployment | Service name, environment, deployment ID, image digest, thời điểm |
-| Runtime | Readiness/liveness, log, metric, trace và error rate sau rollout |
-| Recovery | Phiên bản rollback, thao tác đã thực hiện và kết quả xác minh |
+| Build | JDK/build tool versions, build ID, build result |
+| Artifact | JAR checksum, image tag, and immutable digest |
+| Supply chain | Dependency/image scans, SBOM, base image provenance |
+| Tests | Unit, integration, contract, migration, and smoke test outcomes |
+| Compatibility | Contract versions, consumer compatibility outcomes, schema migration plans |
+| Deployment | Service name, environment, deployment ID, image digest, timestamp |
+| Runtime | Readiness/liveness, logs, metrics, traces, and post-rollout error rates |
+| Recovery | Rollback version, actions taken, and verification outcomes |
 
-Ví dụ release record tối thiểu:
+Minimal release record example:
 
 ```text
 Service: orders-service
@@ -478,78 +478,78 @@ Smoke test: PASS
 Rollback target: <previous-image-digest>
 ```
 
-Các giá trị trong dấu ngoặc nhọn là placeholder, phải thay bằng dữ liệu thực tế từ pipeline. Không ghi release record với trạng thái PASS nếu chưa có kết quả kiểm thử hoặc deployment tương ứng.
+Values in angle brackets are placeholders to populate with actual pipeline data. Never mark a release record PASS without matching executed tests or deployment outcomes.
 
-## 14. Quy trình thực hành từ đầu đến cuối
+## 14. End-to-End Practical Procedure
 
-Dùng checklist sau cho một lần phát hành thử nghiệm:
+Use this checklist for a trial independent release:
 
-1. Xác nhận service có repository/module và owner rõ ràng.
-2. Chạy `./mvnw clean verify`; lưu kết quả test.
-3. Tạo executable JAR và kiểm tra có thể chạy bằng `java -jar`.
-4. Build container image từ artifact đã xác minh.
-5. Chạy image bằng cấu hình môi trường riêng, không nhúng secret.
-6. Kiểm tra health/readiness và log khởi động.
-7. Chạy integration test với database/broker tương ứng.
-8. Chạy contract test với các consumer contract hiện hành.
-9. Kiểm tra migration tương thích với phiên bản cũ trong giai đoạn rollout.
-10. Push image versioned và lưu digest.
-11. Deploy riêng service lên staging, không phát hành các service khác.
-12. Chạy smoke test, theo dõi error rate và latency.
-13. Xác minh có thể dừng rollout và quay lại image trước.
-14. Lưu release record cùng artifact, test result và deployment evidence.
+1. Confirm the service has a clear repository/module and owner.
+2. Run `./mvnw clean verify`; record test results.
+3. Build the executable JAR and verify it starts with `java -jar`.
+4. Build the container image from the verified artifact.
+5. Run the image using external environment config, with zero embedded secrets.
+6. Verify health/readiness endpoints and startup logs.
+7. Run integration tests against matching databases/brokers.
+8. Run contract tests against active consumer contracts.
+9. Verify migrations stay compatible with the running older version during rollout.
+10. Push the versioned image and record its digest.
+11. Deploy only this service to staging without releasing peer services.
+12. Run smoke tests and monitor error rates and latency.
+13. Verify ability to halt rollout and revert to the previous image.
+14. Store the release record alongside artifact, test results, and deployment evidence.
 
-Chỉ khi các bước trên được thực hiện thành công và không cần phát hành đồng bộ service khác, mới có cơ sở kết luận service đã chứng minh được khả năng deploy độc lập trong phạm vi đã kiểm tra.
+Only when these steps succeed without synchronizing peer service releases is there solid proof the service has demonstrated independent deployability within the tested scope.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-### Đóng gói được JAR nhưng không chạy được ở môi trường khác
+### Packaging a JAR That Fails Outside the Developer Machine
 
-Nguyên nhân thường là cấu hình, file hoặc dependency bị lấy từ máy developer. Khắc phục bằng build tái tạo được, cấu hình runtime tách biệt và kiểm thử container trong môi trường gần production.
+Usually caused by local configurations, files, or dependencies pulled from a developer's workstation. Fix with reproducible builds, externalized runtime configuration, and container testing in production-like environments.
 
-### Image có secret hoặc cấu hình production
+### Images Containing Secrets or Production Configs
 
-Điều này tạo rủi ro lộ credential và buộc phải build image mới khi đổi môi trường. Hãy chuyển secret sang secret manager và cấu hình sang runtime.
+Creates credential leak risks and forces rebuilding images for every environment. Move secrets to a secret manager and configuration to runtime injection.
 
-### Service dùng chung database theo kiểu phụ thuộc bảng nội bộ
+### Services Sharing a Database via Internal Table Coupling
 
-Một migration có thể phá nhiều service và buộc release đồng thời. Hãy thiết lập data ownership, API/event contract và migration expand-contract.
+One migration breaks multiple services and forces simultaneous releases. Establish data ownership, API/event contracts, and expand-contract migrations.
 
-### Breaking API hoặc event schema
+### Breaking API or Event Schemas
 
-Provider release mới làm consumer cũ lỗi dù consumer chưa thay đổi. Hãy kiểm tra contract trong CI, version hóa breaking change và duy trì giai đoạn tương thích.
+A new provider release breaks older unchanged consumers. Gate contracts in CI, version breaking changes, and maintain transition compatibility windows.
 
-### Build lại image cho từng môi trường
+### Rebuilding Images Per Environment
 
-Các môi trường có thể chạy binary khác nhau dù cùng version. Hãy build một lần, lưu digest và promote chính artifact đó.
+Environments end up running different binaries despite identical version tags. Build once, record the digest, and promote that exact artifact.
 
-### Không có rollback thực tế
+### No Practical Rollback Path
 
-Có thể deploy phiên bản mới nhưng không thể quay lui vì schema đã bị phá vỡ hoặc artifact cũ không còn. Hãy lưu immutable artifact và thiết kế migration tương thích nhiều phiên bản.
+New versions deploy yet cannot revert because schemas broke backward compatibility or old artifacts vanished. Retain immutable artifacts and design multi-version-compatible migrations.
 
-### Chỉ kiểm tra process, không kiểm tra readiness
+### Checking Process Liveness Without Checking Readiness
 
-Container đang chạy không đồng nghĩa service xử lý request được. Hãy sử dụng readiness/liveness đúng mục đích và smoke test sau deploy.
+A running container does not mean the service can handle requests. Use readiness/liveness properly alongside post-deploy smoke tests.
 
-## 16. Checklist hoàn tất
+## 16. Completion Checklist
 
-- [ ] Service có build pipeline riêng.
-- [ ] Executable JAR được tạo và chạy được.
-- [ ] Container image được version hóa và định danh bằng digest.
-- [ ] Image không chứa secret hoặc cấu hình môi trường cố định.
-- [ ] Cấu hình runtime được cấp từ môi trường triển khai.
-- [ ] Health, readiness và liveness hoạt động đúng.
-- [ ] Unit và integration test chạy độc lập.
-- [ ] Contract test xác minh consumer hiện tại vẫn tương thích.
-- [ ] Database migration không buộc service khác release cùng lúc.
-- [ ] Pipeline có thể deploy service mà không phát hành toàn bộ hệ thống.
-- [ ] Cùng một artifact được promote qua các môi trường.
-- [ ] Có smoke test và tiêu chí theo dõi sau deploy.
-- [ ] Có artifact/version trước đó và quy trình rollback khả thi.
-- [ ] Release evidence có thể truy xuất từ commit đến deployment.
+- [ ] Service has its own build pipeline.
+- [ ] Executable JAR builds and runs.
+- [ ] Container image is versioned and identified by digest.
+- [ ] Image contains no secrets or hardcoded environment configuration.
+- [ ] Runtime configuration is supplied by the target environment.
+- [ ] Health, readiness, and liveness function accurately.
+- [ ] Unit and integration tests run independently.
+- [ ] Contract tests verify existing consumers remain compatible.
+- [ ] Database migrations do not force other services to release simultaneously.
+- [ ] Pipeline can deploy the service without releasing the entire system.
+- [ ] The exact same artifact is promoted across environments.
+- [ ] Smoke tests and post-deploy monitoring criteria exist.
+- [ ] Previous artifact/version and a viable rollback procedure exist.
+- [ ] Release evidence is traceable from commit to deployment.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Đóng gói là bước tạo ra một deployable artifact; independent deployability là thuộc tính của toàn bộ ranh giới dịch vụ, dữ liệu, hợp đồng giao tiếp và quy trình vận hành. Với Java và Spring, executable JAR và Docker image tạo nền tảng kỹ thuật, nhưng bằng chứng quan trọng nhất là service có thể được build, test, promote, deploy, theo dõi và rollback riêng trong khi các consumer và service khác tiếp tục hoạt động.
+Packaging creates a deployable artifact; independent deployability is a property of the entire service boundary, data ownership, communication contracts, and operational process. With Java and Spring, executable JARs and Docker images form the technical foundation, yet the decisive proof is that a service can be built, tested, promoted, deployed, monitored, and rolled back on its own while consumers and peer services keep running undisturbed.
 
-Một microservice chỉ thực sự độc lập khi thay đổi của nó có thể đi qua một vòng đời phát hành riêng, có kiểm soát và có thể truy xuất bằng chứng — không chỉ khi nó có một container riêng.
+A microservice is truly independent only when its changes move through an isolated, controlled, and auditable release lifecycle—not merely when it runs in its own container.

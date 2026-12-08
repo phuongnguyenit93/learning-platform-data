@@ -1,108 +1,108 @@
-# Chuyển trạng thái nghiệp vụ qua API (API state transition)
+# API state transition
 
-Một API thay đổi trạng thái có thể làm phát sinh phê duyệt, mua hàng, thanh toán hoặc cấp quyền. Nếu nó chỉ nhận một chuỗi status rồi lưu, người gọi có thể bỏ qua bước, tự khai đã được duyệt hoặc ghi đè kết quả của một lệnh khác.
+An API that changes state can trigger approvals, purchases, payments, or privilege grants. If it merely accepts a status string and saves it, the caller can skip steps, self-assert approval, or overwrite another command's outcome.
 
-Vấn đề không được giải quyết chỉ bằng cách đặt tên endpoint là approve hay execute. Máy chủ cần xác định ai được thực hiện lệnh nào trên đối tượng nào, từ trạng thái nào, với phiên bản nội dung và bằng chứng gì; sau đó ghi nhận kết quả cùng các tác dụng liên quan một cách nhất quán.
+The problem is not solved simply by naming an endpoint `approve` or `execute`. The server must determine who may execute which command on which object, from which state, with which content version and evidence; then record the result alongside related side effects consistently.
 
-Bài học thuộc chương **API Business Rules** trong bảo mật logic nghiệp vụ. Trọng tâm là thiết kế hợp đồng API gắn với state machine và bảo vệ nó trước gọi thẳng endpoint, sửa tham số, dữ liệu cũ, yêu cầu trùng và xử lý bất đồng bộ.
+This lesson belongs to the **API Business Rules** chapter in business logic security. The focus is on designing API contracts bound to a state machine and protecting them against direct endpoint calls, parameter tampering, stale data, duplicate requests, and asynchronous processing.
 
-## 1. Bắt đầu từ ý định và chuyển trạng thái
+## 1. Start from intent and state transitions
 
-Một chuyển trạng thái nghiệp vụ không chỉ là phép gán:
+A business state transition is not merely an assignment:
 
 ```text
 request.state = input.state
 ```
 
-Nó có thể được mô tả:
+It can be described as:
 
 ```text
 Transition:
     command
     sourceState
-    actor và quyền
-    dữ kiện, bằng chứng và guard
+    actor and permissions
+    facts, evidence, and guards
     targetState
-    thay đổi đi kèm
-    tác dụng phải điều phối
+    accompanying changes
+    side effects to coordinate
 ```
 
-Ví dụ, thực thi đề nghị mua hàng đã được duyệt cần kiểm tra nội dung vẫn khớp quyết định, người thực hiện có quyền và chưa có execution được chấp nhận cho vòng nghiệp vụ đó.
+For example, executing an approved purchase request requires checking that content still matches the decision, the executor has permission, and no execution has already been accepted for that business round.
 
-### 1.1. Command khác với trạng thái đích
+### 1.1. A command differs from a target state
 
-| Dữ kiện | Ý nghĩa |
+| Fact | Meaning |
 |---|---|
-| Command APPROVE | Người gọi đề nghị ghi một quyết định phê duyệt |
-| Trạng thái APPROVED | Quy trình đã đáp ứng điều kiện để được coi là duyệt xong |
-| Command EXECUTE | Đề nghị bắt đầu một hành động sau phê duyệt |
-| Trạng thái EXECUTING | Execution đã được chấp nhận và chưa có kết quả cuối |
-| Trạng thái COMPLETED | Các bằng chứng hoàn tất theo hợp đồng đã được xác nhận |
+| Command `APPROVE` | Caller proposes recording an approval decision |
+| State `APPROVED` | Workflow has met the conditions to be considered fully approved |
+| Command `EXECUTE` | Requests starting a post-approval action |
+| State `EXECUTING` | Execution has been accepted and does not yet have a final outcome |
+| State `COMPLETED` | Completion evidence under the contract has been confirmed |
 
-Trong quy trình nhiều người duyệt, một command APPROVE có thể ghi quyết định nhưng vẫn để trạng thái SUBMITTED. Chỉ khi đủ điều kiện tổng hợp mới chuyển thành APPROVED.
+In a multi-approver workflow, an `APPROVE` command may record a decision while keeping the state `SUBMITTED`. Only when aggregate conditions are met does it transition to `APPROVED`.
 
-Tương tự, endpoint nhận lệnh thực thi không được nói đã hoàn tất chỉ vì đã đưa message vào hàng đợi.
+Similarly, an execution-command endpoint must not say completed merely because a message was placed onto a queue.
 
-### 1.2. Cùng trạng thái vẫn có thay đổi có ý nghĩa
+### 1.2. Meaningful changes can occur within the same state
 
-Sửa bản nháp hoặc ghi thêm một quyết định chưa đủ quorum có thể không đổi tên state, nhưng vẫn làm thay đổi version, nội dung hoặc bằng chứng.
+Editing a draft or recording an additional decision before reaching quorum may leave the state name unchanged, yet still change the version, content, or evidence.
 
-Không dùng điều kiện “state trước bằng state sau” để bỏ qua quyền, audit hoặc kiểm soát cạnh tranh cho những hành động đó.
+Do not use a "before state equals after state" condition to skip permissions, auditing, or concurrency control for those actions.
 
-## 2. Mô hình quy trình minh họa
+## 2. Illustrative workflow model
 
-Xét một đề nghị mua hàng nội bộ:
+Consider an internal purchase request:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| DRAFT | Đang soạn nội dung |
-| SUBMITTED | Nội dung đã chốt để xét duyệt |
-| APPROVED | Đã đủ phê duyệt cho nội dung cụ thể |
-| EXECUTING | Đã chấp nhận một execution sau phê duyệt |
-| COMPLETED | Đã xác nhận kết quả cuối theo hợp đồng |
-| REJECTED | Đề nghị bị từ chối theo quy trình |
-| CANCELLED | Được hủy ở giai đoạn chính sách cho phép |
-| EXECUTION_FAILED | Có kết quả thất bại xác định của execution theo chính sách |
+| `DRAFT` | Content is being drafted |
+| `SUBMITTED` | Content is finalized for review |
+| `APPROVED` | Sufficient approvals exist for specific content |
+| `EXECUTING` | One post-approval execution has been accepted |
+| `COMPLETED` | Final outcome confirmed per contract |
+| `REJECTED` | Request rejected per workflow |
+| `CANCELLED` | Cancelled at a policy-permitted stage |
+| `EXECUTION_FAILED` | Deterministic failure outcome of execution per policy |
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
     DRAFT --> SUBMITTED: SUBMIT
     DRAFT --> CANCELLED: CANCEL
-    SUBMITTED --> APPROVED: đủ quyết định hợp lệ
+    SUBMITTED --> APPROVED: sufficient valid decisions
     SUBMITTED --> REJECTED: REJECT
     SUBMITTED --> CANCELLED: CANCEL
     APPROVED --> EXECUTING: EXECUTE
-    EXECUTING --> COMPLETED: xác nhận hoàn tất
-    EXECUTING --> EXECUTION_FAILED: xác nhận thất bại
+    EXECUTING --> COMPLETED: confirm completion
+    EXECUTING --> EXECUTION_FAILED: confirm failure
 ```
 
-Đây là quy trình ví dụ, không phải state machine bắt buộc của mọi hệ thống. Nó chưa định nghĩa mở lại, thu hồi phê duyệt hoặc thực thi lại sau thất bại; nếu cần, phải thêm lệnh và điều kiện rõ ràng.
+This is an example workflow, not a mandatory state machine for every system. It does not yet define reopening, revoking approvals, or retrying execution after failure; if needed, explicit commands and conditions must be added.
 
-### 2.1. Một cạnh cần cả guard và thẩm quyền
+### 2.1. An edge needs both guards and authority
 
-Ví dụ:
+Example:
 
-| Command | Nguồn | Đích trong ví dụ | Một số điều kiện |
+| Command | Source | Target in example | Some conditions |
 |---|---|---|---|
-| SUBMIT | DRAFT | SUBMITTED | Người gửi có quyền, nội dung hợp lệ, chốt snapshot |
-| APPROVE | SUBMITTED | APPROVED khi đủ điều kiện | Đúng người, hạn mức, revision và tính độc lập |
-| REJECT | SUBMITTED | REJECTED | Quyền ra quyết định, lý do theo hợp đồng |
-| CANCEL | DRAFT hoặc SUBMITTED | CANCELLED | Đúng phạm vi và chính sách hủy |
-| EXECUTE | APPROVED | EXECUTING | Quyền thực thi, phê duyệt còn phù hợp, chưa có execution xung đột |
-| CONFIRM_COMPLETION | EXECUTING | COMPLETED | Nguồn kết quả có thẩm quyền, đúng execution và nội dung |
+| `SUBMIT` | `DRAFT` | `SUBMITTED` | Submitter has permission, valid content, lock snapshot |
+| `APPROVE` | `SUBMITTED` | `APPROVED` when conditions met | Right person, limit, revision, and independence |
+| `REJECT` | `SUBMITTED` | `REJECTED` | Decision authority, reason per contract |
+| `CANCEL` | `DRAFT` or `SUBMITTED` | `CANCELLED` | Right scope and cancellation policy |
+| `EXECUTE` | `APPROVED` | `EXECUTING` | Execution permission, approval still valid, no conflicting execution |
+| `CONFIRM_COMPLETION` | `EXECUTING` | `COMPLETED` | Authoritative result source, matching execution and content |
 
-Một vai trò mạnh không tự tạo cạnh DRAFT → COMPLETED. Một lệnh hợp lệ về cấu trúc không tự có guard hoặc quyền tương ứng.
+A powerful role does not automatically create a `DRAFT` → `COMPLETED` edge. A structurally valid command does not automatically carry its guards or authority.
 
-### 2.2. Timeout không phải một cạnh thành công hoặc thất bại chắc chắn
+### 2.2. Timeouts are not deterministic success or failure edges
 
-Một execution timeout có thể đã xảy ra ở bên ngoài nhưng chưa xác nhận được. Không tự chuyển COMPLETED hoặc EXECUTION_FAILED chỉ để kết thúc trạng thái chờ.
+An execution timeout may mean the action occurred externally without confirmation yet. Never transition automatically to `COMPLETED` or `EXECUTION_FAILED` just to clear a waiting state.
 
-Cần lưu trạng thái thao tác như chưa rõ kết quả trong mô hình execution và đối soát theo định danh ổn định. Chỉ dùng cạnh cuối khi có bằng chứng đáp ứng hợp đồng.
+Persist operation status as unknown outcome in the execution model and reconcile via stable identifiers. Only take a terminal edge when evidence satisfies the contract.
 
-## 3. Thiết kế hợp đồng API theo lệnh
+## 3. Designing command-based API contracts
 
-Một nhóm endpoint có thể là:
+A set of endpoints could be:
 
 ```text
 POST  /purchase-requests
@@ -114,11 +114,11 @@ POST  /purchase-requests/{id}/cancel
 POST  /purchase-requests/{id}/execute
 ```
 
-Các đường dẫn chỉ là lựa chọn biểu đạt của API minh họa. Quy tắc phải được thực thi tại ranh giới ứng dụng hoặc miền dùng chung, không phụ thuộc tên route.
+Paths are merely expressive choices in the illustrative API. Rules must be enforced at the shared application or domain boundary, independent of route names.
 
-### 3.1. Đầu vào thể hiện ý định, không tự khai kết quả
+### 3.1. Inputs express intent, not self-asserted outcomes
 
-Ví dụ lệnh thực thi:
+Example execution command:
 
 ```http
 POST /purchase-requests/PR-410/execute
@@ -130,9 +130,9 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ xác định actor, tenant, trạng thái nguồn, nội dung được duyệt, executionId và trạng thái đích.
+The server determines actor, tenant, source state, approved content, `executionId`, and target state.
 
-Những dữ kiện sau không được tự nhận làm thẩm quyền:
+The following facts must not be accepted as authoritative:
 
 ```json
 {
@@ -145,25 +145,25 @@ Những dữ kiện sau không được tự nhận làm thẩm quyền:
 }
 ```
 
-Nếu API thật sự nhận một số thông tin này cho mục đích khác, cần schema cùng quyền rõ. Chúng không được ghi đè nguồn quyết định của lệnh thực thi.
+If an API truly accepts some of this information for other purposes, require clear schemas and permissions. They must not override the decision sources of the execution command.
 
-### 3.2. Vì sao cập nhật status tổng quát dễ sai?
+### 3.2. Why generic status updates are error-prone
 
-Một endpoint PATCH cho mọi field entity có thể cho phép người gọi gửi status APPROVED hoặc sửa approvedContentRevision.
+A `PATCH` endpoint for all entity fields might allow a caller to send `status` `APPROVED` or modify `approvedContentRevision`.
 
-Kiểm tra giá trị thuộc enum chỉ xác nhận tên state được biết. Nó không chứng minh:
+Validating enum membership only confirms the state name is known. It does not prove:
 
-- Có cạnh từ trạng thái hiện tại.
-- Người gọi có thẩm quyền thực hiện cạnh.
-- Nội dung đã được xét đúng.
-- Không có execution hoặc quyết định xung đột.
-- Các tác dụng đi kèm đã được điều phối.
+- An edge exists from the current state.
+- The caller has authority to execute the edge.
+- Content was properly reviewed.
+- No conflicting execution or decision exists.
+- Accompanying side effects were coordinated.
 
-Nếu phải duy trì một API tổng quát cũ, cần ánh xạ thay đổi trạng thái thành các lệnh được kiểm soát và chạy đủ policy. Không để status setter trở thành đường riêng bỏ qua state machine.
+If a legacy generic API must be maintained, map state changes to controlled commands and run full policies. Never let a status setter become a side path that bypasses the state machine.
 
-### 3.3. Phản hồi nói đúng mốc được chấp nhận
+### 3.3. Responses state the exact accepted milestone
 
-Sau khi chấp nhận EXECUTE, một payload có thể là:
+After accepting `EXECUTE`, a payload might be:
 
 ```json
 {
@@ -175,117 +175,117 @@ Sau khi chấp nhận EXECUTE, một payload có thể là:
 }
 ```
 
-Payload này không nói mua hàng hoặc thanh toán bên ngoài đã xong. Client cần theo dõi kết quả theo contract.
+This payload does not claim external purchasing or payment has finished. The client needs to track the outcome per contract.
 
-Nếu API trả biên nhận command, cần phân biệt nó với trạng thái hiện tại của toàn quy trình. Biên nhận cũ vẫn là kết quả của mốc xử lý trước dù state hiện tại đã tiến thêm.
+If the API returns a command receipt, distinguish it from the current state of the overall workflow. An old receipt still represents the earlier processing milestone even after the current state has advanced further.
 
-## 4. Tập trung policy ở nơi mọi đường ghi phải đi qua
+## 4. Centralize policy where every write path must pass
 
-Một quyết định chuyển có thể được mô tả:
+A transition decision can be described as:
 
 ```text
 AllowTransition(actor, request, command, input) =
 
-    đúng tenant và phạm vi đối tượng
-    AND actor có quyền cho action
-    AND trạng thái nguồn thực tế cho phép command
-    AND version hoặc precondition còn khớp
-    AND dữ liệu và bằng chứng nghiệp vụ phù hợp
-    AND các guard của cạnh được đáp ứng
-    AND có cơ chế bảo vệ tới lúc ghi
+    right tenant and object scope
+    AND actor has permission for action
+    AND actual source state allows command
+    AND version or preconditions still match
+    AND business data and evidence are suitable
+    AND edge guards are satisfied
+    AND mechanism protects until write
 ```
 
-Tất cả điều kiện phải cùng đạt. Việc một lớp cho phép không bù cho một lớp còn thiếu.
+All conditions must hold together. One layer allowing the request does not compensate for a missing check in another layer.
 
-### 4.1. Controller không phải điểm bảo vệ duy nhất
+### 4.1. Controllers are not the sole point of protection
 
-Cùng hành động có thể đến từ:
+The same action may arrive from:
 
 ```text
 HTTP controller ─────┐
 Consumer ────────────┼──> Application command handler / domain policy
 Admin tool ──────────┤                 ↓
-Batch adapter ───────┘           Persistence có kiểm soát
+Batch adapter ───────┘           Controlled persistence
 ```
 
-Nếu chỉ controller mới kiểm tra state, một consumer gọi repository trực tiếp có thể tạo cạnh trái quy tắc.
+If only the controller checks state, a consumer calling the repository directly can create a rule-breaking edge.
 
-Repository nên cung cấp phép ghi có ý nghĩa hoặc điều kiện đủ chặt. Một hàm công khai `setAnyStatus` có thể làm state machine bị bỏ qua khi code khác dùng cho tiện.
+Repositories should expose meaningful write operations or sufficiently tight conditions. A public `setAnyStatus` method can allow the state machine to be bypassed whenever other code uses it for convenience.
 
-### 4.2. Không dùng trạng thái client làm nguồn chân lý
+### 4.2. Never use client state as the source of truth
 
-Một màn hình có thể đang giữ SUBMITTED trong khi server đã REJECTED hoặc APPROVED.
+A screen may still display `SUBMITTED` while the server is already `REJECTED` or `APPROVED`.
 
-Client có thể gửi expectedState như một precondition nếu contract cho phép. Máy chủ phải so nó với trạng thái có thẩm quyền; giá trị đó không tự làm đối tượng trở thành trạng thái nguồn mong muốn.
+The client may send `expectedState` as a precondition if the contract allows. The server must compare it against authoritative state; that value never turns the object into the desired source state.
 
-Tương tự, một allowedActions trả ở lần đọc trước không phải grant cho tương lai. Quyền, nội dung và guard có thể đổi trước khi người dùng gửi lệnh.
+Similarly, an `allowedActions` list returned on an earlier read is not a future grant. Permissions, content, and guards can change before the user sends the command.
 
-### 4.3. Đánh giá quyền trên chính đối tượng được thay đổi
+### 4.3. Evaluate permissions on the exact object being modified
 
-Một role APPROVER chưa chứng minh được duyệt mọi đề nghị. Cần tenant, đơn vị, phân công, hạn mức và các quan hệ theo policy.
+An `APPROVER` role does not prove authority to approve every request. Tenant, unit, assignment, limits, and policy relationships are required.
 
-Không kiểm tra quyền với ID ở path rồi cập nhật ID khác trong body hoặc message. Mọi tầng phải giữ cùng target và context đã được kiểm tra.
+Never check permissions against the path ID and then update a different ID in the body or message. Every layer must preserve the exact target and context that were verified.
 
-Nhánh quản trị hoặc ngoại lệ cũng phải có lệnh, phạm vi và căn cứ rõ. Không dùng cờ admin để bỏ toàn bộ guard của cạnh.
+Administrative or exception branches must also have explicit commands, scopes, and grounds. Never use an admin flag to skip all edge guards.
 
-### 4.4. Enum và transaction không tự tạo state machine
+### 4.4. Enums and transactions do not create a state machine on their own
 
-Một constraint chỉ cho các giá trị state thuộc danh sách không ngăn được DRAFT → COMPLETED, vì cả hai có thể đều là giá trị hợp lệ.
+A constraint restricting state values to an allowed list does not stop `DRAFT` → `COMPLETED`, because both can be valid values.
 
-Một transaction chứa phép gán sai vẫn có thể commit sai một cách nguyên tử. Cần cả quy tắc miền lẫn kiểm soát nhất quán.
+A transaction containing a wrong assignment can still commit invalid state atomically. Both domain rules and consistency controls are required.
 
-Với bất biến nhiều đối tượng như tổng hạn mức hoặc chỉ một yêu cầu đang hoạt động, phạm vi phối hợp phải bao phủ tài nguyên liên quan. Khóa mỗi request riêng không tự bảo vệ tổng mức dùng chung.
+For multi-object invariants such as total limits or at most one active request, the coordination scope must cover related resources. Locking each request individually does not protect a shared total limit.
 
-## 5. Gắn chuyển trạng thái với đúng nội dung và vòng quy trình
+## 5. Bind state transitions to the exact content and workflow round
 
-Một API chuyển trạng thái thường cần nhiều loại phiên bản:
+A state-transition API often needs multiple types of versions:
 
-| Giá trị | Mục đích |
+| Value | Purpose |
 |---|---|
-| rowVersion | Phát hiện lần ghi cạnh tranh trên đối tượng |
-| contentRevision | Xác định nội dung nghiệp vụ được xét hoặc thực thi |
-| workflowGeneration | Phân biệt các vòng xử lý khi có gửi lại hoặc mở lại hợp lệ |
-| policyVersion | Tham chiếu bộ quy tắc áp dụng theo hợp đồng |
-| activeExecutionId | Liên kết kết quả bên ngoài với execution đang có hiệu lực |
+| `rowVersion` | Detects concurrent writes on the object |
+| `contentRevision` | Identifies business content reviewed or executed |
+| `workflowGeneration` | Distinguishes processing rounds when valid resubmission or reopening occurs |
+| `policyVersion` | References the applicable rule set per contract |
+| `activeExecutionId` | Links external outcomes to the active execution |
 
-Không nên dùng một trường status thay cho mọi dữ kiện này.
+Do not use a single `status` field in place of all these facts.
 
-### 5.1. Bằng chứng duyệt phải khớp nội dung
+### 5.1. Approval evidence must match content
 
-Ví dụ:
+Example:
 
 ```text
 DRAFT, contentRevision 7
-    → SUBMIT, chốt snapshot revision 7
-    → APPROVE, quyết định đủ điều kiện cho revision 7
-    → EXECUTE, kế hoạch dùng đúng snapshot revision 7
+    → SUBMIT, lock snapshot revision 7
+    → APPROVE, decisions meet conditions for revision 7
+    → EXECUTE, plan uses exact snapshot revision 7
 ```
 
-Nếu một đường khác sửa số tiền hoặc người thụ hưởng thành revision 8 nhưng giữ APPROVED, lệnh thực thi phải phát hiện thiếu căn cứ cho nội dung mới.
+If another path edits the amount or beneficiary to revision 8 while keeping `APPROVED`, the execute command must detect missing grounds for the new content.
 
-Một lựa chọn là đóng băng các trường cần xét từ khi gửi duyệt. Nếu cho sửa, phải có lệnh và quy trình vô hiệu hoặc thay thế bằng chứng, giữ lịch sử và gửi lại theo policy.
+One option is freezing fields under review upon submission. If editing is allowed, require a command and workflow that invalidates or replaces evidence, preserves history, and resubmits per policy.
 
-Không tự đặt approvedContentRevision bằng revision mới chỉ để vượt phép kiểm tra khớp.
+Never automatically set `approvedContentRevision` to the new revision just to pass the match check.
 
-### 5.2. Hiệu lực quyết định và quyền hiện tại cần ngữ nghĩa rõ
+### 5.2. Decision validity and current permissions need clear semantics
 
-Quyền của người ra quyết định tại lúc duyệt và chính sách giữ hiệu lực của quyết định tới lúc thực thi là hai dữ kiện liên quan nhưng khác nhau.
+The decision maker's permission at approval time and the policy keeping that decision valid until execution are related yet distinct facts.
 
-Không tự dùng role hiện tại để viết lại lịch sử đã hợp lệ; cũng không mặc định mọi quyết định cũ đều đủ dùng bất chấp hết hạn hoặc thay đổi nội dung.
+Do not automatically use current roles to rewrite valid history; nor assume all old decisions stay usable regardless of expiration or content changes.
 
-Guard thực thi phải áp dụng đúng chính sách về bằng chứng, thời hạn và thay đổi quyền mà hệ thống chọn.
+Execution guards must enforce the exact system policy on evidence, expiration, and permission changes.
 
-### 5.3. Dữ liệu cũ không nên được sửa hộ người dùng
+### 5.3. Stale data should not be auto-corrected on the user's behalf
 
-Khi expectedVersion không còn khớp, API cần trả kết quả xung đột theo hợp đồng. Client tải lại và xác nhận nếu cần.
+When `expectedVersion` no longer matches, the API must return a conflict per contract. The client reloads and re-confirms if needed.
 
-Không tự thay version bằng bản mới nhất rồi duyệt hoặc thực thi. Điều đó có thể chấp nhận nội dung mà người gọi chưa xem.
+Never swap in the latest version automatically and approve or execute. Doing so may accept content the caller never saw.
 
-Với retry đúng lệnh đã hoàn tất, nhánh replay có thể trả biên nhận đã lưu theo quyền truy cập phù hợp. Nó cần được phân biệt với một lần thực hiện mới dựa trên version cũ.
+For retries of an already-completed command, the replay branch can return the saved receipt under proper access permissions. It must be distinguished from a new execution based on an old version.
 
-## 6. Ví dụ Java: APPROVED → EXECUTING
+## 6. Java example: APPROVED → EXECUTING
 
-Lệnh ví dụ chỉ chứa target, version kỳ vọng và thông tin nhận diện retry:
+The example command contains only target, expected version, and retry identifier:
 
 ```java
 record ExecuteCommand(
@@ -294,7 +294,7 @@ record ExecuteCommand(
         String idempotencyKey) {}
 ```
 
-Các đoạn tiếp theo là mã giả theo cú pháp Java. Các cổng transaction, phân quyền và persistence cần được triển khai theo hợp đồng thực tế.
+The following snippets are Java-syntax pseudocode. Transaction, authorization, and persistence ports must be implemented according to real contracts.
 
 ```java
 ExecuteAccepted execute(
@@ -356,27 +356,27 @@ ExecuteAccepted execute(
 }
 ```
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- VerifiedRequest được tạo từ nguồn xác thực đã kiểm chứng, không deserialize từ body.
-- Actor context xác định tenant và đại diện hợp lệ; role hoặc actorId tự khai không được ghi đè.
-- Query tải đúng tenant và giữ cơ chế khóa hoặc phối hợp tới hết transaction.
-- Quyền đọc context hoặc biên nhận không được nhầm với quyền mở một execution mới.
-- PermissionResolver dùng assignment và policy có thẩm quyền. Những nguồn có thể thay đổi độc lập cần cơ chế hiệu lực phù hợp.
-- ExecutionPolicy kiểm tra bằng chứng, tính độc lập, hạn mức và các điều kiện không được bỏ qua chỉ vì state đã là APPROVED.
-- Planner dùng nội dung đã được duyệt và nguồn máy chủ, tạo executionId cùng giới hạn cần thiết. Nó không gọi hệ thống ngoài.
-- Phép ghi bảo vệ trạng thái nguồn, version, generation và revision đã được xét.
-- Đối tượng, execution, lịch sử chuyển, outbox và kết quả idempotency cùng transaction cục bộ minh họa.
-- Transactions.required chỉ trả kết quả sau commit; lỗi phải rollback thay đổi tương ứng.
-- Biên nhận EXECUTING không tự chứng minh execution đã hoàn tất bên ngoài.
+- `VerifiedRequest` is built from verified authentication sources, not deserialized from the body.
+- Actor context determines tenant and valid principal; self-declared role or `actorId` cannot override it.
+- The query loads within the right tenant and holds locking or coordination until the end of the transaction.
+- Permission to read context or receipts must not be confused with permission to open a new execution.
+- `PermissionResolver` uses authoritative assignments and policies. Sources that can change independently need appropriate validity mechanisms.
+- `ExecutionPolicy` checks evidence, independence, limits, and conditions that cannot be skipped simply because state is `APPROVED`.
+- The planner uses approved content and server sources, generating `executionId` and needed bounds. It does not call external systems.
+- The write guards source state, version, generation, and reviewed revision.
+- Object, execution, transition history, outbox, and idempotency result share the illustrative local transaction.
+- `Transactions.required` only returns after commit; errors must roll back corresponding changes.
+- An `EXECUTING` receipt does not prove execution has finished externally.
 
-Nhánh replay được đặt trước các guard chỉ dành cho một lần thực hiện mới. Lần thành công đầu có thể đã tăng version và đổi state; retry không được tạo thêm execution vì những dữ kiện đó đã đổi.
+The replay branch is placed before guards meant only for a new run. The first successful run may have incremented the version and changed the state; a retry must not create another execution just because those facts changed.
 
-Nếu endpoint dùng thêm một cơ chế điều kiện ở tầng giao thức, phải thiết kế tương tác với replay theo hợp đồng tương ứng. Không mặc định cache có thể bỏ mọi precondition.
+If the endpoint uses an additional protocol-level conditional mechanism, design its interaction with replay under the corresponding contract. Do not assume caches can bypass all preconditions.
 
-## 7. Ghi nguyên tử và xử lý cạnh tranh
+## 7. Atomic writes and handling concurrency
 
-Một câu lệnh cập nhật có điều kiện có thể củng cố những giả định của handler:
+A conditional update statement can reinforce the handler's assumptions:
 
 ```sql
 UPDATE purchase_request
@@ -392,102 +392,102 @@ WHERE tenant_id = :authorized_tenant_id
   AND approved_content_revision = content_revision;
 ```
 
-Các placeholder là tham số bind. Những giá trị kỳ vọng phải liên kết với dữ kiện đã được kiểm tra, không phải lời khai chưa xác minh.
+Placeholders are bind parameters. Expected values must be bound to verified facts, not unverified claims.
 
-- Đúng một hàng: phép ghi vượt điều kiện này; vẫn chờ toàn bộ transaction commit.
-- Không có hàng: không giành được quyền chuyển theo snapshot và điều kiện hiện tại; không tiếp tục tạo tác dụng như thể đã thắng.
-- Nhiều hơn một hàng: giả định định danh hoặc truy vấn sai; rollback và điều tra.
+- Exactly one row: write passed this condition; still awaits full transaction commit.
+- Zero rows: failed to win transition authority under current snapshot and conditions; do not proceed to create side effects as if won.
+- More than one row: faulty identity or query assumption; roll back and investigate.
 
-Câu lệnh không tự kiểm tra mọi role, quorum hoặc bằng chứng ở nguồn khác. Các dữ kiện liên quan vẫn cần ranh giới nhất quán phù hợp.
+The statement does not check all roles, quorums, or evidence in other sources on its own. Related facts still need appropriate consistency boundaries.
 
-### 7.1. APPROVE cạnh tranh với CANCEL
+### 7.1. APPROVE competing with CANCEL
 
-Giả sử cả hai lệnh dựa trên SUBMITTED, version 8.
+Suppose both commands are based on `SUBMITTED`, version 8.
 
-Nếu APPROVE thắng và chuyển APPROVED, CANCEL không được ghi đè thành CANCELLED khi policy chỉ cho hủy từ DRAFT hoặc SUBMITTED.
+If `APPROVE` wins and transitions to `APPROVED`, `CANCEL` must not overwrite it to `CANCELLED` when policy only permits cancelling from `DRAFT` or `SUBMITTED`.
 
-Nếu CANCEL thắng, APPROVE không được tạo quyết định làm yêu cầu trở thành APPROVED từ CANCELLED.
+If `CANCEL` wins, `APPROVE` must not record a decision that turns the request into `APPROVED` from `CANCELLED`.
 
-Khóa hàng hoặc version giúp xác định một thứ tự hợp lệ. Đặt hai câu lệnh trong transaction nhưng không bảo vệ điều kiện có thể vẫn để xảy ra ghi đè.
+Row locks or versions help establish a valid ordering. Putting two statements in transactions without protecting conditions can still allow overwrites.
 
-### 7.2. Hai lệnh EXECUTE
+### 7.2. Two EXECUTE commands
 
-Hai request dùng cùng key cần được xử lý theo cơ chế idempotency. Hai request dùng key khác vẫn phải chịu trạng thái nguồn và ràng buộc nghiệp vụ.
+Two requests using the same key must be handled by the idempotency mechanism. Two requests using different keys remain subject to source state and business constraints.
 
-Trong mô hình ví dụ, một vòng quy trình chỉ có một execution logic cho action thực thi. Có thể củng cố bằng ràng buộc duy nhất trên tenant, request, workflowGeneration và loại action.
+In the example model, one workflow round has only one logical execution for the execute action. This can be reinforced with a unique constraint on tenant, request, `workflowGeneration`, and action type.
 
-Các lần thử giao lệnh kỹ thuật dùng lại execution đó. Chúng không tự là các execution nghiệp vụ mới.
+Technical delivery attempts reuse that execution. They do not become new business executions on their own.
 
-Nếu nghiệp vụ cho phép thực thi lại sau một thất bại xác định, cần lệnh, căn cứ và mô hình thế hệ hoặc attempt được định nghĩa. Không tăng generation tùy ý chỉ để né ràng buộc.
+If the business allows re-execution after a deterministic failure, require a defined command, basis, and generation or attempt model. Never increment generation arbitrarily just to dodge constraints.
 
-### 7.3. Lỗi ở bước sau phải rollback cả chuyển trạng thái
+### 7.3. Later-step failures must roll back the state transition too
 
-Nếu root đã chuyển EXECUTING nhưng insert execution hoặc ghi outbox thất bại, transaction minh họa phải rollback root.
+If the root transitioned to `EXECUTING` but inserting the execution or writing the outbox fails, the illustrative transaction must roll back the root.
 
-Không bắt lỗi constraint rồi tiếp tục trả thành công với một execution khác chưa được kiểm chứng. Nếu cần trả một kết quả đã tồn tại, phải đối soát trong trạng thái transaction phù hợp và kiểm tra quyền.
+Never catch a constraint error and proceed to return success with another unverified execution. If an existing result needs to be returned, reconcile within an appropriate transaction state and verify permissions.
 
-Tương tự, audit “đã thực thi” không được tồn tại như một kết quả thành công nếu transaction mở execution đã rollback.
+Similarly, an "executed" audit must not exist as a successful outcome if the transaction opening the execution rolled back.
 
-## 8. Idempotency cho command thay đổi trạng thái
+## 8. Idempotency for state-changing commands
 
-State machine và idempotency giải quyết các câu hỏi khác nhau:
+State machines and idempotency answer different questions:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| State machine | Từ dữ liệu hiện tại, command này có được thực hiện không? |
-| Idempotency của command | Đây có phải bản gửi lại của cùng một lệnh đã được xử lý không? |
-| Version hoặc precondition | Lệnh còn dựa trên nền dữ liệu phù hợp không? |
-| Ràng buộc nghiệp vụ | Có được tạo thêm một kết quả logic như thế này không? |
+| State machine | Given current data, is this command allowed to run? |
+| Command idempotency | Is this a resend of the same command already processed? |
+| Version or precondition | Is the command still based on a suitable data foundation? |
+| Business constraint | Is creating another logical outcome like this permitted? |
 
-Không dùng một cơ chế để thay cho mọi cơ chế còn lại.
+Never use one mechanism to replace all the others.
 
-### 8.1. Scope và fingerprint
+### 8.1. Scope and fingerprint
 
-Scope khóa có thể gồm tenant, actor hoặc chủ thể thích hợp và loại command.
+Key scope may include tenant, actor or appropriate subject, and command type.
 
-Fingerprint cần giữ target, expectedVersion và các trường ảnh hưởng ý nghĩa. Nếu contract nhận precondition generation, lựa chọn đích hoặc nội dung khác, chúng cũng cần được ràng buộc tương ứng.
+The fingerprint needs to preserve target, `expectedVersion`, and fields affecting meaning. If the contract accepts generation preconditions, target choices, or other content, bind them accordingly.
 
-Không chỉ băm body rồi bỏ ID đường dẫn. Cũng không đưa một role tự khai vào fingerprint rồi coi nó là nguồn thẩm quyền.
+Do not hash only the body and omit the path ID. Nor include a self-declared role in the fingerprint and treat it as an authority source.
 
-Cùng key nhưng khác nội dung phải có phản hồi rõ. Khi lần đầu còn thực hiện, lần sau cần chờ có giới hạn hoặc nhận trạng thái theo contract, không tự chạy độc lập thêm một lần.
+Same key with different content must produce a clear response. While the first attempt is still executing, a later one must wait within bounds or receive status per contract, rather than running independently a second time.
 
-### 8.2. Nhận diện replay trước guard của lần chạy mới
+### 8.2. Recognize replays before new-run guards
 
-Lần EXECUTE đầu có thể đã đổi state sang EXECUTING và tăng version. Nếu luôn kiểm tra APPROVED trước khi nhận diện replay, retry hợp lệ có thể bị trả lỗi không đúng ý nghĩa lệnh.
+The first `EXECUTE` may have already changed state to `EXECUTING` and incremented version. Always checking `APPROVED` before recognizing replay can cause a valid retry to fail with an error misaligned with the command's intent.
 
-Nhánh replay cần được bảo vệ quyền đọc kết quả, rồi trả kết quả đã lưu theo hợp đồng. Nó không chạy lại transition hoặc thêm lịch sử chuyển thành công.
+The replay branch must be guarded by result-read permissions, then return the saved result per contract. It does not re-run the transition or append duplicate transition-success history.
 
-Một biên nhận EXECUTING đã lưu vẫn có thể là biên nhận đúng của lệnh trước dù quy trình hiện đã COMPLETED. Nếu client cần trạng thái hiện tại, dùng action đọc được phân quyền phù hợp.
+A saved `EXECUTING` receipt can still be the valid receipt for the prior command even if the workflow is now `COMPLETED`. If the client needs current state, use an appropriately authorized read action.
 
-### 8.3. Các kiểu thất bại có hành vi khác nhau
+### 8.3. Different failure modes behave differently
 
-- Parse hoặc binding thất bại: chưa có command hợp lệ để thực hiện.
-- Quyền hoặc guard không đạt: không tạo thay đổi nghiệp vụ thành công.
-- Transaction rollback: retry cần dữ kiện hiện tại và chính sách xử lý tương ứng.
-- Commit thành công nhưng mất phản hồi: đối soát hoặc replay cùng lệnh.
-- Tác dụng ngoài timeout: giữ execution và giải quyết kết quả chưa rõ.
+- Parse or binding failure: no valid command existed to execute.
+- Permission or guard failure: no successful business change produced.
+- Transaction rollback: retry requires current facts and corresponding handling policy.
+- Commit succeeded but response lost: reconcile or replay the same command.
+- External side effect timed out: keep the execution and resolve the unknown outcome.
 
-Việc lưu kết quả lỗi theo key là một lựa chọn hợp đồng riêng. Không tự ghi lỗi như một thành công hoặc dùng cùng key cho một lệnh khác mà không kiểm tra.
+Persisting error outcomes by key is a separate contract choice. Do not record an error as a success or reuse the same key for a different command without checking.
 
-Hết thời gian giữ command log không xóa bất biến workflow. Một request cũ quay lại vẫn không được tạo execution mới trái quy tắc chỉ vì key không còn trong kho.
+Expiring command log retention does not erase workflow invariants. An old request returning later still must not create a rule-breaking new execution simply because the key is no longer in the store.
 
-## 9. Chuyển trạng thái bất đồng bộ và callback
+## 9. Asynchronous state transitions and callbacks
 
-Một quy trình có thể có hai state machine liên quan:
+A workflow may have two related state machines:
 
 ```text
-Yêu cầu nghiệp vụ:
-    APPROVED → EXECUTING → COMPLETED hoặc EXECUTION_FAILED
+Business request:
+    APPROVED → EXECUTING → COMPLETED or EXECUTION_FAILED
 
 Execution:
-    chờ gửi → đã gửi → xác nhận, chưa rõ hoặc thất bại xác định
+    pending dispatch → dispatched → confirmed, unknown, or deterministic failure
 ```
 
-Không cần mọi hệ thống dùng đúng tên trên. Điều cần giữ là trạng thái tiến độ của hạ tầng không tự thay cho kết quả nghiệp vụ.
+Not every system needs these exact names. What must be preserved is that infrastructure progress states do not automatically substitute for business outcomes.
 
-### 9.1. Outbox chỉ ghi ý định đã được chấp nhận
+### 9.1. Outbox only records an accepted intent
 
-Một luồng có thể là:
+A flow can look like:
 
 ```mermaid
 sequenceDiagram
@@ -498,242 +498,242 @@ sequenceDiagram
     participant P as External service
 
     C->>A: EXECUTE + version + key
-    A->>D: Ghi EXECUTING, execution, history, outbox
+    A->>D: Write EXECUTING, execution, history, outbox
     A->>D: Commit
-    A-->>C: Biên nhận execution
-    W->>D: Đọc execution có thẩm quyền
-    W->>P: Thực hiện với định danh thao tác ổn định
-    P-->>W: Kết quả hoặc kết quả chưa rõ
-    W->>D: Áp dụng command kết quả có kiểm soát
+    A-->>C: Execution receipt
+    W->>D: Read authoritative execution
+    W->>P: Execute with stable operation identifier
+    P-->>W: Result or unknown outcome
+    W->>D: Apply controlled result command
 ```
 
-Worker có thể retry hoặc nhận lại event. Cần giữ executionId và các cơ chế khử trùng lặp theo hợp đồng tích hợp.
+Workers can retry or redeliver events. Preserve `executionId` and deduplication mechanisms per the integration contract.
 
-Không gọi hệ thống ngoài trước commit rồi kỳ vọng rollback local sẽ thu hồi tác dụng. Nếu ngoài đã thành công nhưng chưa ghi nhận được, cần đối soát thay vì tạo một execution nghiệp vụ mới.
+Never call an external system before commit and expect a local rollback to undo the effect. If the external call succeeded before local recording, reconcile instead of creating a new business execution.
 
-### 9.2. Kết quả phải khớp execution đang có hiệu lực
+### 9.2. Results must match the active execution
 
-Một callback hoặc message cần được kiểm tra:
+A callback or message must be checked for:
 
-- Nguồn gửi có thẩm quyền và dữ kiện đã được xác minh theo hợp đồng.
-- Định danh thao tác ánh xạ tới đúng tenant và request.
-- ExecutionId khớp lần thực thi có hiệu lực.
-- WorkflowGeneration và nội dung liên quan khớp.
-- Kết quả có đủ ý nghĩa để đi qua cạnh tương ứng.
-- Event chưa được áp dụng như một tác dụng mới.
+- Authoritative sender and verified facts per contract.
+- Operation identifier mapping to the right tenant and request.
+- `executionId` matching the active execution attempt.
+- `workflowGeneration` and related content matching.
+- Outcome carrying sufficient meaning to cross the corresponding edge.
+- Event not already applied as a new effect.
 
-Chỉ có một chữ SUCCESS từ body không đủ chuyển mọi request sang COMPLETED.
+A `SUCCESS` string in the body alone is insufficient to move any request to `COMPLETED`.
 
-Tenant hoặc requestId trong callback là dữ liệu cần đối chiếu với mapping phía máy chủ. Không dùng chúng để tự gắn một kết quả ngoài vào đối tượng bất kỳ.
+Tenant or `requestId` in a callback are values to reconcile against server-side mappings. Never use them to arbitrarily attach an external outcome to any object.
 
-### 9.3. Callback muộn hoặc mâu thuẫn
+### 9.3. Late or conflicting callbacks
 
-Kết quả của execution cũ không được làm hoàn tất một vòng workflow mới.
+An old execution's outcome must not complete a new workflow round.
 
-Nếu một kết quả thất bại đến sau COMPLETED, hoặc thành công đến sau một thất bại đã được ghi nhận, không dùng quy tắc “message cuối thắng” để đổi trạng thái tùy ý. Cần lưu bằng chứng và xử lý theo cơ chế đối soát, sửa kết quả hoặc bù trừ có thẩm quyền.
+If a failure arrives after `COMPLETED`, or success arrives after a recorded failure, do not apply a "last message wins" rule to arbitrarily flip states. Store the evidence and handle via authorized reconciliation, correction, or compensation mechanisms.
 
-Không làm mất kết quả có ý nghĩa chỉ vì nó đến muộn, nhưng cũng không biến nó thành quyền bỏ qua state machine.
+Do not discard meaningful results merely because they arrive late, yet never turn them into authority to bypass the state machine.
 
-### 9.4. Quyền và deadline của execution
+### 9.4. Execution permissions and deadlines
 
-Cần xác định quyền được chốt tại lúc chấp nhận hay phải kiểm tra lại trước tác dụng quan trọng. Nếu execution có deadline hoặc điều kiện thu hồi, worker phải thực thi đúng hợp đồng đó.
+Define whether permissions are locked at acceptance or must be re-checked before significant effects. If an execution has a deadline or revocation condition, the worker must enforce that exact contract.
 
-ExecutionPlan không nên là một quyền chung để worker lấy thêm ID, đổi người nhận hoặc dùng giá mới nhất ngoài snapshot đã được duyệt.
+`ExecutionPlan` should not be a blank check for the worker to fetch extra IDs, change recipients, or use the latest price outside the approved snapshot.
 
-Nếu điều kiện giá hoặc bằng chứng không còn dùng được, cần đi theo luồng đánh giá lại phù hợp. Không âm thầm đổi nội dung rồi giữ quyết định cũ.
+If price conditions or evidence are no longer usable, follow an appropriate re-evaluation flow. Never silently change content while keeping the old decision.
 
-## 10. Nhiều phiên bản API, batch và đường quản trị
+## 10. Multiple API versions, batches, and administrative paths
 
-### 10.1. Mọi phiên bản dùng cùng bất biến
+### 10.1. All versions enforce the same invariants
 
-Một route cũ cập nhật status không được trở thành đường bỏ qua guard của route command mới.
+An old status-updating route must not become a bypass around the new command route's guards.
 
-Có thể cần adapter ánh xạ input cũ thành command, nhưng nguồn quyền, state machine và điều kiện ghi phải còn đủ. Tương thích không nên được thực hiện bằng cách bỏ version hoặc phê duyệt cho client cũ.
+Adapters may map old inputs to commands, but permission sources, state machines, and write conditions must remain intact. Compatibility should not be achieved by dropping version checks or approvals for old clients.
 
-Nếu một phiên bản không thể diễn đạt điều kiện bắt buộc, cần chính sách chuyển đổi hoặc từ chối phù hợp, thay vì tự lấy dữ liệu mới nhất rồi làm thay.
+If a version cannot express a required precondition, define a migration or rejection policy rather than fetching the latest data and substituting it on the caller's behalf.
 
-### 10.2. Trạng thái công khai và trạng thái nội bộ
+### 10.2. Public states and internal states
 
-API có thể trình bày một state công khai tổng quát hơn mô hình nội bộ. Mapping cần rõ và không làm client hiểu sai điều đã hoàn tất.
+An API may expose a coarser public state than the internal model. Mappings must be clear and not mislead clients about what has completed.
 
-Client cũ gặp một state chưa biết không nên tự coi đó là DRAFT hoặc APPROVED rồi bật hành động nguy hiểm. Máy chủ vẫn là nơi kiểm tra command.
+An old client encountering an unknown state must not treat it as `DRAFT` or `APPROVED` and enable dangerous actions. The server remains responsible for validating commands.
 
-Tương tự, server gặp dữ liệu state không hiểu không được đoán một cạnh được phép. Cần lỗi hoặc cơ chế xử lý tương thích có thẩm quyền.
+Similarly, a server encountering an unrecognized state value must not guess an allowed edge. An error or authoritative compatibility handling is required.
 
-### 10.3. Batch không phải setStatus cho mọi ID
+### 10.3. Batches are not `setStatus` across all IDs
 
-Mỗi đối tượng trong batch cần đúng tenant, quyền, trạng thái nguồn và version theo contract.
+Every object in a batch needs proper tenant, permissions, source state, and version per contract.
 
-Nếu batch nguyên tử, một phần tử không hợp lệ phải ngăn toàn bộ thay đổi liên quan. Nếu cho kết quả từng phần tử, mỗi phần tử vẫn là một đơn vị có kiểm soát, không lưu nửa một transition.
+If the batch is atomic, one invalid item must prevent all related changes. If partial results are allowed, each item remains a controlled unit with no half-saved transitions.
 
-Cần thứ tự khóa phù hợp khi chạm nhiều đối tượng. Không kiểm tra quyền hoặc state của phần tử đầu rồi áp cho phần còn lại.
+Use proper lock ordering when touching multiple objects. Never check permissions or state on the first item and apply them to the rest.
 
-### 10.4. Quản trị và sửa dữ liệu đặc biệt
+### 10.4. Administration and special data fixes
 
-Một nhu cầu sửa lỗi có thể cần hành động đặc biệt, nhưng phải xác định phạm vi, thẩm quyền, căn cứ và audit.
+Troubleshooting needs may call for special actions, yet scope, authority, grounds, and audits must be defined.
 
-Không gắn role quản trị với khả năng đặt mọi state mà không có bằng chứng. Nếu cần xác nhận hoặc sửa một kết quả ngoài, đó là một command có ý nghĩa riêng, không phải ghi một chuỗi COMPLETED để hết cảnh báo.
+Never equate an admin role with the ability to set any state without evidence. When an external outcome needs confirmation or correction, model that as a command with its own meaning rather than writing a `COMPLETED` string to silence alerts.
 
-Các công cụ nhập dữ liệu, migration và tác vụ định kỳ cũng có thể phá bất biến nếu ghi trực tiếp. Cần quy trình rõ cho những đường này, thay vì giả định chúng an toàn vì không phải API công khai.
+Data import tools, migrations, and scheduled jobs can also break invariants if they write directly. Establish explicit procedures for those paths instead of assuming they are safe because they are not public APIs.
 
-## 11. Phản hồi, giao diện và lịch sử chuyển trạng thái
+## 11. Responses, UI, and state-transition history
 
-API cần nói rõ lệnh đã bị từ chối, được chấp nhận hay đã có kết quả cuối. Không dùng một thông báo chung khiến client hiểu việc nhận command là hoàn tất workflow.
+The API must state clearly whether a command was rejected, accepted, or reached a final outcome. Never use a generic message that leads clients to treat command acceptance as workflow completion.
 
-Các mã lỗi miền có thể gồm:
+Domain error codes may include:
 
-| Mã minh họa | Ý nghĩa |
+| Illustrative code | Meaning |
 |---|---|
-| TRANSITION_NOT_ALLOWED | Không có cạnh được phép từ trạng thái hiện tại |
-| STALE_VERSION | Lệnh dựa trên phiên bản không còn khớp |
-| APPROVAL_CONTENT_MISMATCH | Bằng chứng không khớp nội dung cần thực thi |
-| EXECUTION_ALREADY_EXISTS | Đã có execution logic theo phạm vi bị giới hạn |
-| EXECUTION_RESULT_UNVERIFIED | Chưa đủ căn cứ dùng kết quả để chuyển trạng thái |
-| OUTDATED_EXECUTION_RESULT | Kết quả thuộc lần thực thi không còn phù hợp |
+| `TRANSITION_NOT_ALLOWED` | No permitted edge from current state |
+| `STALE_VERSION` | Command is based on a version that no longer matches |
+| `APPROVAL_CONTENT_MISMATCH` | Evidence does not match content to execute |
+| `EXECUTION_ALREADY_EXISTS` | Logical execution already exists within restricted scope |
+| `EXECUTION_RESULT_UNVERIFIED` | Insufficient grounds to use outcome for state transition |
+| `OUTDATED_EXECUTION_RESULT` | Outcome belongs to an execution attempt no longer valid |
 
-Cách ánh xạ sang phản hồi HTTP cần nhất quán với contract. Chi tiết trạng thái và nguyên nhân chỉ được trả ở mức caller có quyền biết.
+HTTP response mappings must stay consistent with the contract. State details and causes should only be returned to the extent the caller is allowed to know.
 
-### 11.1. Không dùng lỗi để dò đối tượng
+### 11.1. Do not use errors to probe objects
 
-Nếu caller ngoài tenant hoặc không có quyền đọc, không trả state, người duyệt, số tiền hoặc executionId của đối tượng chỉ để giải thích tại sao không thực hiện được.
+If the caller is outside the tenant or lacks read permission, never return state, approvers, amount, or `executionId` of the object just to explain why the command failed.
 
-Truy vấn và kết quả replay đều phải giữ scope. Một key trùng không phải lý do tiết lộ biên nhận của người khác.
+Queries and replay results must both preserve scope. A matching key is no reason to disclose another user's receipt.
 
-### 11.2. allowedActions là hướng dẫn giao diện
+### 11.2. `allowedActions` is a UI guide
 
-API có thể trả state, version và danh sách action được phép theo actor hiện tại.
+The API can return state, version, and allowed actions for the current actor.
 
-Giao diện dùng chúng để hiển thị nút phù hợp, nhưng máy chủ vẫn kiểm tra lại khi nhận lệnh. Quyền, quota hoặc dữ liệu có thể đổi giữa hai request.
+The UI uses them to display appropriate buttons, while the server still re-verifies upon receiving a command. Permissions, quotas, or data may change between requests.
 
-Nếu lệnh xung đột, client có thể tải lại. Không tự gửi lại APPROVE hoặc EXECUTE trên một nội dung mới mà không có xác nhận cần thiết.
+If a command conflicts, the client can reload. Never automatically resubmit `APPROVE` or `EXECUTE` on new content without necessary confirmation.
 
-Một projection chậm có thể dùng cho hiển thị tiến độ theo contract. Không dùng state cache cũ làm nguồn duy nhất cho phép ghi nhạy cảm.
+A lagging projection may be used for progress display per contract. Never use stale cached state as the sole source for sensitive writes.
 
-### 11.3. Audit phải gắn với lần chuyển thực tế
+### 11.3. Audits must tie to actual transitions
 
-Lịch sử thành công nên liên kết:
+Success history should link:
 
 ```text
-tenant, requestId và workflowGeneration
-commandId và action
-actor thực cùng subject được đại diện nếu có
-state trước và sau
-version, contentRevision và policy liên quan
-decisionId hoặc executionId
-mốc quyết định và correlation
+tenant, requestId, and workflowGeneration
+commandId and action
+actual actor along with represented subject if any
+before and after states
+version, contentRevision, and relevant policy
+decisionId or executionId
+decision timestamp and correlation
 ```
 
-Một action không đổi tên state vẫn có thể cần lịch sử vì đã ghi quyết định hoặc thay nội dung.
+An action that does not change the state name may still need history because it recorded a decision or changed content.
 
-Audit thành công phải nhất quán với transaction. Lần thử bị chặn có đường quan sát phù hợp, không được biến thành sự kiện chuyển đã thành công.
+Success audits must be transactionally consistent. Blocked attempts have their own observability path and must not become false success-transition events.
 
-Với callback, audit cần giữ nguồn và căn cứ kết quả. Không ghi như người dùng đã bấm một hành động mà thực tế do hệ thống tích hợp xác nhận.
+For callbacks, audits must capture origin and result grounds. Never log as if a user clicked an action that was actually confirmed by an integrated system.
 
-Không ghi nguyên credential hoặc toàn bộ payload nhạy cảm khi một tham chiếu được bảo vệ đã đủ cho mục đích kiểm chứng.
+Do not log raw credentials or full sensitive payloads when a protected reference suffices for verification.
 
-## 12. Kiểm thử API theo cạnh, quyền và cạnh tranh
+## 12. Testing APIs by edges, permissions, and concurrency
 
-### 12.1. Ma trận các đường gọi sai
+### 12.1. Matrix of invalid call paths
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Result to verify |
 |---|---|
-| Gọi APPROVE khi còn DRAFT | Không bỏ qua SUBMIT |
-| Gọi EXECUTE khi chưa đủ phê duyệt | Không chuyển EXECUTING |
-| Client gửi fromState hoặc toState giả | Không thay nguồn quyết định của server |
-| Caller có role nhưng sai tenant hoặc scope | Không đọc hoặc chuyển đối tượng ngoài quyền |
-| Owner tự duyệt trái phân tách nhiệm vụ | Quyền sở hữu không làm mất guard độc lập |
-| ExpectedVersion cũ | Không áp dụng lên nội dung mới ngoài contract |
-| State trên giao diện cũ | Handler dùng dữ liệu có thẩm quyền |
-| Nội dung đổi sau quyết định duyệt | Không thực thi bằng phê duyệt không khớp |
-| Một quyết định chưa đủ quorum | Không coi toàn yêu cầu là APPROVED |
-| Cùng key phát lại EXECUTE đã hoàn tất xử lý | Trả biên nhận được phép, không thêm execution |
-| Cùng key nhưng đổi target hoặc nội dung | Phát hiện lệnh khác |
-| Key khác nhưng cùng vòng thực thi đã được chấp nhận | Bất biến nghiệp vụ vẫn ngăn thực thi trùng |
-| APPROVE và CANCEL cạnh tranh | Chỉ có diễn tiến hợp lệ theo thứ tự được bảo vệ |
-| Callback SUCCESS tự khai | Không chuyển COMPLETED nếu chưa xác minh |
-| Callback đúng nguồn nhưng sai execution hoặc generation | Không hoàn tất vòng hiện tại |
-| Callback mâu thuẫn hoặc đến muộn | Không áp dụng quy tắc message cuối thắng |
-| Timeout chưa rõ kết quả | Không tự chốt thành công hoặc thất bại xác định |
-| Route cũ hoặc method khác gọi cùng nghiệp vụ | Không bỏ qua policy |
-| Batch trộn trạng thái hoặc tenant | Xử lý đúng đơn vị nguyên tử và quyền từng đối tượng |
-| Công cụ quản trị đặt status tùy ý | Không tạo cạnh không có căn cứ trong luồng thông thường |
-| Action ghi quyết định nhưng state không đổi | Vẫn kiểm tra quyền, version và lịch sử đúng |
+| Calling `APPROVE` while still `DRAFT` | Does not skip `SUBMIT` |
+| Calling `EXECUTE` without sufficient approvals | Does not transition to `EXECUTING` |
+| Client sends fake `fromState` or `toState` | Does not alter server's decision source |
+| Caller has role but wrong tenant or scope | No reading or transitioning out-of-scope objects |
+| Owner self-approves violating separation of duties | Ownership does not remove independence guard |
+| Stale `expectedVersion` | Not applied to new content outside contract |
+| Stale UI state | Handler uses authoritative data |
+| Content changed after approval decision | Not executed using mismatched approval |
+| Single decision before quorum | Does not treat whole request as `APPROVED` |
+| Same key replays completed `EXECUTE` | Returns permitted receipt; no extra execution |
+| Same key but changed target or content | Detected as a different command |
+| Different key while current execution round already accepted | Business invariant still prevents duplicate execution |
+| `APPROVE` and `CANCEL` competing | Only valid progression under protected ordering |
+| Self-asserted `SUCCESS` callback | Does not transition to `COMPLETED` unverified |
+| Valid-source callback for wrong execution or generation | Does not complete current round |
+| Conflicting or late callback | Does not apply last-message-wins rule |
+| Timeout with unknown outcome | Does not auto-finalize success or deterministic failure |
+| Legacy route or different method invoking same business flow | Does not bypass policy |
+| Batch mixing states or tenants | Enforces atomic unit and per-object permissions |
+| Admin tool setting arbitrary status | No ungrounded edges in normal flows |
+| Action records decision without changing state | Still checks permissions, version, and records history |
 
-### 12.2. Kiểm thử cạnh tranh có đồng bộ
+### 12.2. Synchronized concurrency tests
 
-Các cặp lệnh đáng kiểm tra:
+Command pairs worth testing:
 
-1. APPROVE với CANCEL trên cùng SUBMITTED và version.
-2. Hai EXECUTE với key khác nhau trên cùng vòng APPROVED.
-3. Sửa nội dung với SUBMIT.
-4. Chuyển ownership với action phụ thuộc owner hiện tại.
-5. Hai kết quả trái ngược của cùng execution.
-6. Replay command trong khi callback làm state tiến thêm.
+1. `APPROVE` against `CANCEL` on the same `SUBMITTED` state and version.
+2. Two `EXECUTE` calls with different keys on the same `APPROVED` round.
+3. Editing content against `SUBMIT`.
+4. Transferring ownership against an action depending on current owner.
+5. Two contradictory results for the same execution.
+6. Command replay while a callback advances the state further.
 
-Dùng điểm đồng bộ để tạo tranh chấp thật, rồi đọc lại nguồn đã commit. Test tuần tự hoặc mock trả một state cố định không chứng minh được tính đúng của khóa và điều kiện ghi.
+Use synchronization points to create real contention, then re-read committed sources. Sequential tests or mocks returning fixed states do not prove correctness of locks and write conditions.
 
-Nếu dữ kiện quyền hoặc policy nằm ngoài transaction local, test cần bám vào bảo đảm nhất quán đã công bố. Không tự coi việc khóa request là đã giải quyết mọi thay đổi đồng thời.
+If permission or policy facts live outside the local transaction, tests must follow published consistency guarantees. Do not assume locking the request resolves all concurrent modifications.
 
-### 12.3. Chèn lỗi giữa các bước
+### 12.3. Fault injection between steps
 
-Các điểm lỗi cần xem xét:
+Failure points to consider:
 
-- Sau cập nhật root nhưng trước insert execution.
-- Sau insert execution nhưng trước lịch sử hoặc outbox.
-- Sau ghi outbox nhưng trước commit.
-- Commit thành công nhưng mất phản hồi.
-- Worker gọi hệ thống ngoài nhưng chưa biết kết quả.
-- Kết quả ngoài đã có nhưng callback hoặc consumer bị giao lại.
-- Command log đã hết thời gian giữ nhưng request cũ quay lại.
+- After updating root but before inserting execution.
+- After inserting execution but before history or outbox.
+- After writing outbox but before commit.
+- Commit succeeded but response lost.
+- Worker called external system with unknown outcome.
+- External result arrived but callback or consumer redelivered.
+- Command log retention expired while old request returns.
 
-Với lỗi trước commit, dữ liệu local liên quan phải rollback. Với mất phản hồi sau commit, không mở thêm execution. Với kết quả ngoài chưa rõ, giữ căn cứ để đối soát.
+For pre-commit failures, related local data must roll back. For post-commit lost responses, do not open another execution. For unknown external outcomes, preserve evidence for reconciliation.
 
-Không kiểm tra duy nhất response. Cần xem root, decision, execution, outbox, lịch sử và tác dụng thực tế liên quan.
+Do not inspect only the response. Check root, decisions, execution, outbox, history, and related actual side effects.
 
-### 12.4. Dữ liệu phải giữ nguyên khi transition bị chặn
+### 12.4. Data must stay intact when transitions are blocked
 
 ```text
-state không đổi bởi lệnh thất bại
-version và generation không tăng dở dang
-nội dung, giá, owner và tenant không bị sửa để hợp thức hóa lệnh
-không có decision hoặc execution mới trái quy tắc
-không có lịch sử báo chuyển thành công giả
-không có outbox yêu cầu tác dụng từ lệnh bị chặn
-không gọi hệ thống ngoài trước cổng chấp nhận
-không xóa dữ liệu hợp lệ đã tồn tại từ lệnh trước
+state unchanged by failed command
+version and generation do not increment partway
+content, price, owner, and tenant not altered to legitimize command
+no rule-breaking new decision or execution
+no fake success-transition history
+no outbox requesting effects from blocked command
+no external calls before acceptance gate
+no deletion of valid data from prior commands
 ```
 
-Log từ chối và các chỉ số bảo vệ có thể được ghi theo chính sách. Chúng không được nhầm với một transition đã commit.
+Denial logs and protective metrics may be written per policy. They must never be confused with a committed transition.
 
-### 12.5. Kiểm thử theo chuỗi lệnh
+### 12.5. Command-sequence testing
 
-Ngoài từng cạnh, nên có chuỗi như:
+Beyond individual edges, include sequences such as:
 
 ```text
 SUBMIT → CANCEL → APPROVE
-SUBMIT → sửa nội dung trái quy tắc → APPROVE
+SUBMIT → rule-violating content edit → APPROVE
 APPROVE → EXECUTE → retry EXECUTE
-EXECUTE → timeout → nhận lại callback
-mở vòng mới hợp lệ → nhận callback của vòng cũ
+EXECUTE → timeout → callback redelivery
+open valid new round → receive callback from old round
 ```
 
-Sau từng bước, kiểm tra bất biến và những tác dụng đã được tạo. Một bước bị chặn không nên làm các bước sau nhìn thấy dữ liệu dở dang.
+After each step, verify invariants and produced effects. A blocked step must not expose partial data to subsequent steps.
 
-Cần giữ đúng lịch sử: request đã từng được duyệt, bị từ chối hay có execution chưa rõ không được xóa dấu vết chỉ để tạo một tuyến happy path mới.
+Preserve accurate history: a request once approved, rejected, or holding an unknown execution must not have its trail wiped just to create a clean happy path.
 
-## 13. Bài tập áp dụng
+## 13. Practical exercise
 
-Thiết kế API cho đề nghị mua hàng có gửi duyệt, phê duyệt độc lập và thực thi bất đồng bộ.
+Design an API for a purchase request with submission, independent approval, and asynchronous execution.
 
-1. Viết bảng command, nguồn, đích, quyền và guard cho từng cạnh.
-2. Phân biệt action không đổi state với action thật sự chuyển cạnh.
-3. Thiết kế DTO để client không tự đặt actor, trạng thái duyệt, giá hoặc executionId.
-4. Chọn version, contentRevision và workflowGeneration cần dùng.
-5. Vẽ transaction mở execution và các bản ghi phải cùng commit.
-6. Định nghĩa scope, fingerprint và replay của idempotency.
-7. Mô tả cách callback được xác minh và gắn với execution hiện tại.
-8. Chỉ ra cách giữ cùng bất biến qua route cũ, batch và công cụ quản trị.
-9. Viết ca APPROVE cạnh tranh với CANCEL và callback cũ đến sau khi mở vòng mới.
-10. Xác định phản hồi, audit và dữ liệu cần kiểm chứng khi một cạnh bị từ chối.
+1. Write a table of command, source, target, permissions, and guards for each edge.
+2. Distinguish actions that leave state unchanged from actions that cross an edge.
+3. Design DTOs so clients cannot set actor, approval status, price, or `executionId`.
+4. Choose `version`, `contentRevision`, and `workflowGeneration` to use.
+5. Diagram the transaction opening execution and records that must commit together.
+6. Define idempotency scope, fingerprint, and replay behavior.
+7. Describe how callbacks are verified and bound to the active execution.
+8. Show how the same invariants hold across legacy routes, batches, and admin tools.
+9. Write test cases for `APPROVE` competing with `CANCEL` and an old callback arriving after opening a new round.
+10. Specify responses, audits, and data to verify when an edge is rejected.
 
-Một API chuyển trạng thái an toàn phải biến ý định của người gọi thành một quyết định có quyền, có nguồn trạng thái và có căn cứ nghiệp vụ. Kết quả cần được ghi nhận nhất quán với các tác dụng liên quan để gọi thẳng endpoint, đổi thứ tự bước, gửi trùng hoặc nhận kết quả muộn đều không tạo được một đường đi trái quy tắc.
+A secure state-transition API turns caller intent into an authorized decision with valid source state and business grounds. Outcomes must be recorded consistently with related effects so direct endpoint calls, out-of-order steps, duplicate sends, or late results cannot forge an unauthorized path.

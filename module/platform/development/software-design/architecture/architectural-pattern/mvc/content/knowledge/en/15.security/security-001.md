@@ -1,76 +1,76 @@
-# Ranh giới tin cậy từ đầu vào tới dữ liệu hiển thị
+# Trust Boundaries from Input to Rendered Data
 
-Trong kiến trúc Model–View–Controller (MVC), dữ liệu đi qua nhiều thành phần trước khi trở thành nội dung người dùng nhìn thấy. Một giá trị có thể bắt đầu từ URL, biểu mẫu, cookie, header hoặc một hệ thống bên ngoài; đi qua Controller, dịch vụ ứng dụng, Model và cơ sở dữ liệu; sau đó được truy vấn, chuyển thành ViewModel và render thành HTML hoặc JSON. Ở mỗi chặng, ứng dụng phải xác định dữ liệu đến từ đâu, ai được phép sử dụng nó và cách biểu diễn nó an toàn.
+In the Model–View–Controller (MVC) architecture, data passes through many components before becoming content visible to the user. A value may originate from a URL, form, cookie, header, or an external system; pass through the Controller, application service, Model, and database; and then be queried, transformed into a ViewModel, and rendered as HTML or JSON. At each stage, the application must determine where the data came from, who is allowed to use it, and how to represent it safely.
 
-**Ranh giới tin cậy** là điểm mà dữ liệu hoặc hành động đi từ một vùng có mức tin cậy này sang vùng khác. Trong ứng dụng web, trình duyệt và mọi dữ liệu do client gửi đều nằm ngoài vùng kiểm soát của máy chủ. Việc một trường được ẩn trong giao diện, có kiểu dữ liệu đúng hoặc đã từng được máy chủ gửi xuống không khiến giá trị gửi ngược trở thành đáng tin.
+A **trust boundary** is the point where data or an action crosses from a zone of one trust level to another. In a web application, the browser and all data sent by the client lie outside the server's control. The fact that a field is hidden in the UI, has the right data type, or was previously sent down by the server does not make the value sent back trustworthy.
 
-Một thiết kế MVC an toàn giữ các kiểm tra tại đúng lớp: Controller kiểm tra cấu trúc request, lớp bảo mật xác thực và phân quyền, Model bảo vệ bất biến nghiệp vụ, tầng lưu trữ dùng truy vấn có tham số, còn View mã hóa dữ liệu theo ngữ cảnh hiển thị. Không một bước đơn lẻ nào thay thế được các bước còn lại.
+A secure MVC design keeps checks at the right layers: the Controller validates request structure, the security layer handles authentication and authorization, the Model protects business invariants, the persistence layer uses parameterized queries, and the View encodes data according to the output context. No single step replaces the others.
 
-## 1. Nhận diện các ranh giới tin cậy
+## 1. Identifying Trust Boundaries
 
-Các nguồn dữ liệu đầu vào phổ biến gồm:
+Common input sources include:
 
-- Path parameter và query parameter được client điều khiển; fragment chỉ tồn tại ở phía trình duyệt, không được gửi trong HTTP request nhưng có thể ảnh hưởng logic giao diện.
-- Form field, JSON body, multipart file upload và nội dung rich text.
-- Header HTTP, cookie, user agent, origin và referer.
-- Giá trị hidden, dữ liệu trong localStorage, sessionStorage hoặc JavaScript state.
-- Webhook, message queue, dữ liệu nhập từ CSV/Excel và hệ thống tích hợp.
-- Dữ liệu đọc từ cơ sở dữ liệu nếu trước đó nó được tạo từ đầu vào không tin cậy.
+- Client-controlled path parameters and query parameters; fragments exist only on the browser side, are not sent in the HTTP request, but can affect UI logic.
+- Form fields, JSON bodies, multipart file uploads, and rich text content.
+- HTTP headers, cookies, user agent, origin, and referer.
+- Hidden values, data in localStorage, sessionStorage, or JavaScript state.
+- Webhooks, message queues, CSV/Excel imports, and integrated systems.
+- Data read from the database if it was previously created from untrusted input.
 
-Ngay cả dữ liệu lấy từ cơ sở dữ liệu cũng không tự động an toàn. Một tên khách hàng có thể chứa chuỗi HTML độc hại được lưu từ một request trước đó. Khi hiển thị lại, đây vẫn là dữ liệu không tin cậy và cần được xử lý theo ngữ cảnh đầu ra.
+Even data retrieved from the database is not automatically safe. A customer name may contain a malicious HTML string stored from an earlier request. When displayed again, this is still untrusted data and needs to be handled according to the output context.
 
 ```mermaid
 flowchart TD
-    U[Trình duyệt / hệ thống bên ngoài] -->|Dữ liệu không tin cậy| F[Security filters]
-    F -->|Danh tính được xác minh| C[Controller + Request DTO]
-    C -->|Validation cấu trúc| A[Application service]
-    A -->|Authorization theo tài nguyên| D[Domain Model / Policy]
-    D -->|Bất biến nghiệp vụ| R[Repository / Database]
+    U[Browser / external system] -->|Untrusted data| F[Security filters]
+    F -->|Verified identity| C[Controller + Request DTO]
+    C -->|Structural validation| A[Application service]
+    A -->|Resource-level authorization| D[Domain Model / Policy]
+    D -->|Business invariants| R[Repository / Database]
     R --> Q[Query result]
     Q --> P[Presenter / ViewModel]
-    P -->|Encode theo ngữ cảnh| V[HTML / JSON / View]
-    V --> B[Trình duyệt]
+    P -->|Context-aware encoding| V[HTML / JSON / View]
+    V --> B[Browser]
 ```
 
-Sơ đồ mô tả các lớp kiểm soát thường gặp. Thứ tự cụ thể có thể khác tùy framework: security filter thường chạy trước Controller; validation có thể được kích hoạt bởi framework; transaction bao quanh application service. Điều quan trọng là không để dữ liệu vượt qua ranh giới mà không có kiểm tra phù hợp.
+The diagram illustrates common control layers. The exact order may vary by framework: security filters typically run before the Controller; validation may be triggered by the framework; transactions wrap the application service. What matters is not letting data cross a boundary without appropriate checks.
 
-### Dữ liệu không tin cậy không đồng nghĩa dữ liệu xấu
+### Untrusted Data Does Not Mean Bad Data
 
-Một email, tên hiển thị hoặc ghi chú do người dùng nhập có thể hoàn toàn hợp lệ. Gọi dữ liệu là “không tin cậy” chỉ có nghĩa ứng dụng chưa thể giả định nó an toàn hoặc đúng quyền sử dụng. Nó cần được kiểm tra theo mục đích trước khi dùng.
+An email address, display name, or note entered by a user can be completely valid. Calling data "untrusted" simply means the application cannot assume it is safe or authorized for use. It must be verified for its intended purpose before use.
 
-| Dữ liệu | Điều cần xác minh |
+| Data | What needs verification |
 |---|---|
-| orderId từ URL | Có đúng định dạng không, đơn hàng có tồn tại và người dùng có quyền truy cập không |
-| quantity từ biểu mẫu | Có phải số nguyên trong miền cho phép không, tồn kho và quy tắc đặt hàng có đáp ứng không |
-| role từ request | Client có được phép thay đổi vai trò này không; thông thường không được nhận từ client |
-| returnUrl | Có phải đích điều hướng nội bộ được phép không |
-| comment lưu trong database | Có được mã hóa khi render HTML không |
-| Tên file tải lên | Có nằm trong chính sách loại file, kích thước và nội dung được phép không |
+| orderId from URL | Whether the format is valid, the order exists, and the user has access permission |
+| quantity from form | Whether it is an integer within the allowed range, and stock and ordering rules are satisfied |
+| role from request | Whether the client is allowed to change this role; normally must not be accepted from the client |
+| returnUrl | Whether it is an allowed internal navigation destination |
+| comment stored in database | Whether it is encoded when rendered in HTML |
+| Uploaded filename | Whether it complies with allowed file type, size, and content policies |
 
-## 2. Phân biệt xác thực, phân quyền và validation
+## 2. Distinguishing Authentication, Authorization, and Validation
 
-Ba hoạt động này giải quyết ba câu hỏi khác nhau:
+These three activities address three different questions:
 
-- **Authentication (xác thực):** request đến từ ai? Ví dụ, session hoặc token có xác định được người dùng không?
-- **Authorization (phân quyền):** người dùng đó có được phép thực hiện hành động trên tài nguyên cụ thể không?
-- **Validation (kiểm tra dữ liệu):** dữ liệu có đúng cấu trúc, kiểu, định dạng và giới hạn được chấp nhận không?
+- **Authentication:** Who is the request coming from? For example, does the session or token identify the user?
+- **Authorization:** Is that user allowed to perform the action on the specific resource?
+- **Validation:** Does the data have the right structure, type, format, and acceptable bounds?
 
-Một request có thể vượt qua một bước nhưng thất bại ở bước khác. Người dùng đã đăng nhập vẫn có thể gửi một UUID không tồn tại; một biểu mẫu có dữ liệu đúng định dạng vẫn có thể cố sửa đơn hàng của người khác; một người có quyền xem đơn hàng vẫn không được xác nhận đơn đã hủy.
+A request can pass one step yet fail another. A logged-in user can still submit a nonexistent UUID; a form with properly formatted data can still attempt to modify someone else's order; someone authorized to view an order still cannot confirm a canceled order.
 
-| Câu hỏi | Ví dụ | Cơ chế thường dùng |
+| Question | Example | Common mechanism |
 |---|---|---|
-| Ai đang gửi? | Người dùng đã đăng nhập | Session, cookie xác thực, token |
-| Có quyền với tài nguyên? | Người dùng là chủ đơn hoặc nhân viên có quyền | Policy, permission check, method security |
-| Dữ liệu có đúng hình thức? | Ghi chú không quá 300 ký tự | Bean Validation, parser, allowlist |
-| Hành động có hợp lệ theo nghiệp vụ? | Chỉ đơn DRAFT mới được xác nhận | Domain Model / application service |
+| Who is sending? | Logged-in user | Session, auth cookie, token |
+| Authorized for resource? | User is order owner or authorized staff | Policy, permission check, method security |
+| Data well-formed? | Note at most 300 characters | Bean Validation, parser, allowlist |
+| Action valid per business rules? | Only DRAFT orders can be confirmed | Domain Model / application service |
 
-Không nên gộp cả ba thành một câu lệnh kiểm tra ở giao diện. Client có thể bị sửa hoặc bỏ qua hoàn toàn; các quyết định bảo mật và nghiệp vụ phải được xác minh ở máy chủ.
+Do not collapse all three into a single check in the UI. The client can be modified or bypassed completely; security and business decisions must be verified on the server.
 
-## 3. Tiếp nhận dữ liệu bằng Request DTO/Form
+## 3. Receiving Input with a Request DTO/Form
 
-Controller là biên tiếp nhận request HTTP. Nên bind dữ liệu vào một DTO hoặc form chỉ chứa những trường mà client được phép gửi cho hành động đó. Không nên bind trực tiếp request vào entity có nhiều trường nội bộ.
+The Controller is the boundary receiving HTTP requests. Data should be bound into a DTO or form containing only the fields the client is permitted to send for that action. Do not bind the request directly to an entity that has many internal fields.
 
-Ví dụ, người dùng chỉ được nhập ghi chú khi xác nhận đơn:
+For example, the user may only enter a note when confirming an order:
 
 ```java
 public record ConfirmOrderForm(
@@ -80,7 +80,7 @@ public record ConfirmOrderForm(
 ) {}
 ```
 
-Controller kiểm tra cấu trúc đầu vào rồi chuyển dữ liệu được phép sang application service:
+The Controller validates the input structure and then passes permitted data to the application service:
 
 ```java
 @Controller
@@ -106,18 +106,18 @@ public class OrderController {
         ));
 
         redirectAttributes.addFlashAttribute(
-            "message", "Đơn hàng đã được xác nhận"
+            "message", "Order has been confirmed"
         );
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Trong Spring MVC, BindingResult đặt ngay sau tham số được validate để Controller đọc lỗi binding và validation. principal.userId() lấy danh tính đã được security layer xác thực, thay vì nhận userId do client tự gửi.
+In Spring MVC, `BindingResult` is placed immediately after the validated parameter so the Controller can read binding and validation errors. `principal.userId()` obtains the identity authenticated by the security layer rather than accepting a `userId` supplied by the client.
 
-### Vì sao không bind trực tiếp Entity?
+### Why Not Bind Entities Directly?
 
-Giả sử Order có các trường:
+Suppose `Order` has the following fields:
 
 ```java
 public class Order {
@@ -130,40 +130,40 @@ public class Order {
 }
 ```
 
-Nếu Controller bind trực tiếp entity, client có thể thêm các trường ownerId, status, total hoặc approved vào request dù giao diện không hiển thị chúng. Đây là dạng lỗi mass assignment / over-posting. DTO hẹp giới hạn những gì request có thể đề xuất; Model vẫn quyết định trạng thái cuối cùng theo quy tắc nghiệp vụ.
+If the Controller binds directly to the entity, the client can add `ownerId`, `status`, `total`, or `approved` fields to the request even though the UI does not display them. This is a mass assignment / over-posting vulnerability. A narrow DTO limits what the request can propose; the Model still decides the final state according to business rules.
 
-### Validation cần có giới hạn thực tế
+### Validation Needs Practical Bounds
 
-Nên xác định:
+You should define:
 
-- Trường bắt buộc, độ dài tối đa và kiểu dữ liệu.
-- Miền giá trị cho số lượng, giá, ngày và trạng thái được phép nhập.
-- Định dạng mã định danh, email hoặc số điện thoại theo yêu cầu nghiệp vụ.
-- Số lượng phần tử trong danh sách và kích thước payload.
-- Những trường nào được phép xuất hiện trong từng command.
+- Required fields, maximum lengths, and data types.
+- Value ranges for quantities, prices, dates, and allowed input statuses.
+- Identifier, email, or phone number formats per business requirements.
+- Number of elements in collections and payload size.
+- Which fields are permitted to appear in each command.
 
-Validation ở client giúp phản hồi nhanh, nhưng máy chủ phải kiểm tra lại. Không nên chỉ dùng regex khổng lồ hoặc cố “lọc sạch” mọi chuỗi; hãy xác định rõ định dạng được phép và mục đích sử dụng của từng trường.
+Client-side validation provides quick feedback, but the server must re-validate. Avoid relying solely on massive regexes or trying to "sanitize" every string; clearly specify allowed formats and the intended use of each field.
 
-## 4. Chuẩn hóa dữ liệu trước khi kiểm tra và sử dụng
+## 4. Normalizing Data Before Checking and Using It
 
-Một số dữ liệu có thể có nhiều biểu diễn cho cùng một giá trị. Ví dụ, khoảng trắng đầu/cuối email, Unicode normalization, đường dẫn file hoặc URL có thể tạo ra cách so sánh không nhất quán.
+Some data can have multiple representations for the same value. For instance, leading/trailing spaces in emails, Unicode normalization, file paths, or URLs can produce inconsistent comparisons.
 
-Quy trình nên cân nhắc:
+A workflow to consider:
 
-1. Giải mã request theo đúng encoding và parser của giao thức.
-2. Chuẩn hóa theo quy tắc xác định cho trường dữ liệu đó.
-3. Kiểm tra định dạng và miền giá trị.
-4. Kiểm tra quyền và quy tắc nghiệp vụ.
-5. Lưu dữ liệu theo dạng chuẩn đã thống nhất.
-6. Mã hóa khi xuất ra đúng ngữ cảnh.
+1. Decode the request according to the protocol's proper encoding and parser.
+2. Normalize according to deterministic rules for that data field.
+3. Validate format and value range.
+4. Check permissions and business rules.
+5. Store data in the agreed canonical form.
+6. Encode on output for the exact target context.
 
-Không giải mã hoặc encode tùy tiện nhiều lần. Double decoding có thể làm một chuỗi tưởng như vô hại trở thành ký tự điều khiển hoặc dấu phân cách sau bước tiếp theo. Hãy để framework xử lý parsing giao thức, chỉ chuẩn hóa những giá trị có quy tắc rõ ràng.
+Do not decode or encode arbitrarily multiple times. Double decoding can turn an apparently harmless string into control characters or delimiters in a subsequent step. Let the framework handle protocol parsing and normalize only values with clear rules.
 
-### Allowlist và denylist
+### Allowlist vs. Denylist
 
-**Allowlist** mô tả các giá trị hoặc định dạng được phép; **denylist** cố liệt kê các giá trị bị cấm. Với dữ liệu có miền hữu hạn như sort field, trạng thái hoặc loại báo cáo, allowlist thường dễ kiểm soát hơn.
+An **allowlist** describes the permitted values or formats; a **denylist** attempts to enumerate forbidden values. For data with a finite domain such as sort fields, statuses, or report types, an allowlist is usually easier to control.
 
-Ví dụ:
+For example:
 
 ```java
 public enum OrderSort {
@@ -173,13 +173,13 @@ public enum OrderSort {
 }
 ```
 
-Controller chuyển query parameter sang enum đã biết thay vì nối trực tiếp tên cột do client gửi vào câu SQL. Với tên trường động, hướng sắp xếp hoặc loại template, hãy ánh xạ từ lựa chọn đã cho phép sang biểu thức cố định trong mã.
+The Controller converts the query parameter to a known enum instead of concatenating a client-supplied column name directly into SQL. For dynamic field names, sort directions, or template types, map from an allowed choice to a fixed expression in code.
 
-## 5. Phân quyền tại đúng tài nguyên
+## 5. Authorizing at the Right Resource
 
-Xác thực người dùng không có nghĩa họ được truy cập mọi ID. Nếu endpoint nhận /orders/{id}, máy chủ phải kiểm tra quyền trên đúng đơn hàng. Không được dựa vào việc UUID khó đoán hoặc nút liên kết chỉ xuất hiện với chủ đơn.
+Authenticating a user does not mean they can access every ID. If an endpoint accepts `/orders/{id}`, the server must verify permissions on that exact order. Do not rely on UUIDs being hard to guess or on action links only appearing for the order owner.
 
-Ví dụ application service:
+Application service example:
 
 ```java
 @Service
@@ -200,19 +200,19 @@ public class OrderApplicationService {
 }
 ```
 
-OrderAccessPolicy kiểm tra quan hệ giữa người dùng và tài nguyên, chẳng hạn người dùng là chủ đơn hoặc có quyền nhân viên phù hợp. Sau đó Order.confirm() kiểm tra bất biến miền như trạng thái hiện tại và điều kiện xác nhận.
+`OrderAccessPolicy` checks the relationship between the user and the resource, such as whether the user is the order owner or has appropriate staff permissions. Then `Order.confirm()` enforces domain invariants like the current status and confirmation preconditions.
 
-Có thể dùng method security như @PreAuthorize cho các quyền ở mức phương thức hoặc vai trò. Tuy nhiên, kiểm tra vai trò chung như ROLE_USER không thay thế kiểm tra quyền trên từng tài nguyên. Với truy vấn danh sách, nên giới hạn dữ liệu ngay trong query theo người dùng hoặc phạm vi tổ chức được phép.
+Method security such as `@PreAuthorize` can be used for method-level or role-based permissions. However, checking a general role like `ROLE_USER` does not replace per-resource authorization checks. For list queries, restrict data directly in the query by the permitted user or organization scope.
 
-### IDOR và BOLA
+### IDOR and BOLA
 
-Insecure Direct Object Reference (IDOR), còn được gọi trong ngữ cảnh API là Broken Object Level Authorization (BOLA), xảy ra khi client có thể thay ID để đọc hoặc thay đổi tài nguyên của người khác. Cách phòng tránh là kiểm tra quyền ở máy chủ cho từng thao tác đọc và ghi, không chỉ ở trang chi tiết.
+Insecure Direct Object Reference (IDOR), also referred to in API contexts as Broken Object Level Authorization (BOLA), occurs when a client can swap an ID to read or modify someone else's resource. Prevention requires server-side authorization checks on every read and write operation, not just on the detail page.
 
-Ví dụ, việc trang danh sách chỉ hiển thị đơn hàng của người dùng hiện tại là chưa đủ. Endpoint GET /orders/{id}, POST /orders/{id}/confirm, PATCH /orders/{id} và endpoint tải file đính kèm đều phải kiểm tra quyền tương ứng.
+For example, having the list page show only the current user's orders is not enough. The `GET /orders/{id}`, `POST /orders/{id}/confirm`, `PATCH /orders/{id}`, and attachment download endpoints must all enforce their respective permissions.
 
-## 6. Giữ quy tắc nghiệp vụ trong Model
+## 6. Keeping Business Rules in the Model
 
-Controller không nên tự quyết định trạng thái hợp lệ dựa trên dữ liệu gửi từ trình duyệt. Quy tắc phải được bảo vệ trong Model hoặc policy nghiệp vụ để mọi kênh truy cập đều tuân thủ.
+The Controller should not decide valid states based on data sent from the browser. Rules must be protected inside the Model or domain policies so all access channels comply.
 
 ```java
 public class Order {
@@ -232,20 +232,20 @@ public class Order {
 }
 ```
 
-Ẩn nút xác nhận trong View chỉ là hỗ trợ trải nghiệm. Người dùng có thể gọi endpoint trực tiếp, sửa HTML hoặc gửi request bằng công cụ khác. Model vẫn phải từ chối chuyển trạng thái không hợp lệ.
+Hiding the confirm button in the View is only a UX aid. Users can call the endpoint directly, edit the HTML, or send requests with another tool. The Model must still reject invalid state transitions.
 
-Với thao tác liên quan nhiều bản ghi, dùng transaction phù hợp và cơ chế kiểm soát cập nhật đồng thời. Nếu dữ liệu có thể thay đổi giữa lúc đọc và ghi, cân nhắc optimistic locking hoặc khóa phù hợp để tránh race condition.
+For operations spanning multiple records, use appropriate transactions and concurrency controls. If data can change between read and write, consider optimistic locking or appropriate locks to avoid race conditions.
 
-## 7. Ngăn SQL Injection và injection ở tầng truy vấn
+## 7. Preventing SQL Injection and Query-Layer Injection
 
-SQL injection xuất hiện khi dữ liệu không tin cậy được ghép trực tiếp vào câu lệnh SQL như một phần cú pháp. Không nối chuỗi để tạo điều kiện truy vấn:
+SQL injection occurs when untrusted data is concatenated directly into an SQL statement as part of its syntax. Never concatenate strings to build query conditions:
 
 ```java
-// Không an toàn: dữ liệu client trở thành một phần câu SQL.
+// Unsafe: client data becomes part of the SQL statement.
 String sql = "SELECT * FROM orders WHERE order_number = '" + orderNumber + "'";
 ```
 
-Hãy dùng prepared statement hoặc API truy vấn có tham số:
+Use prepared statements or parameterized query APIs:
 
 ```java
 String sql = "SELECT * FROM orders WHERE order_number = ?";
@@ -254,76 +254,76 @@ statement.setString(1, orderNumber);
 ResultSet result = statement.executeQuery();
 ```
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ```java
 @Query("select o from Order o where o.orderNumber = :number")
 Optional<Order> findByOrderNumber(@Param("number") String number);
 ```
 
-Tham số hóa bảo vệ giá trị dữ liệu khỏi bị diễn giải như cú pháp SQL. Nó không tự bảo vệ những phần cú pháp không thể bind như tên cột, tên bảng hoặc hướng sắp xếp. Với các phần đó, dùng enum hoặc allowlist và ánh xạ sang biểu thức cố định.
+Parameterization protects data values from being interpreted as SQL syntax. It does not automatically protect syntactic parts that cannot be bound, such as column names, table names, or sort directions. For those parts, use an enum or allowlist and map to fixed expressions.
 
-Tương tự, tránh nối chuỗi không tin cậy vào biểu thức JPQL, HQL, Mongo query, LDAP filter hoặc lệnh shell. Mỗi hệ thống có API tham số hóa và quy tắc escape riêng; không dùng một hàm sanitize chung cho mọi loại injection.
+Similarly, avoid concatenating untrusted strings into JPQL, HQL, Mongo queries, LDAP filters, or shell commands. Each system has its own parameterized APIs and escaping rules; do not use a single generic sanitize function for every kind of injection.
 
-## 8. Chống CSRF cho request thay đổi trạng thái
+## 8. Preventing CSRF on State-Changing Requests
 
-Với ứng dụng dùng cookie/session để xác thực, trình duyệt tự động gửi cookie theo quy tắc của nó. Kẻ tấn công có thể dụ người dùng đang đăng nhập mở một trang khác và khiến trình duyệt gửi request đến ứng dụng. Nếu không có biện pháp chống Cross-Site Request Forgery (CSRF), request có thể được xử lý bằng phiên hợp lệ của người dùng.
+For applications using cookies/sessions for authentication, the browser automatically sends cookies according to its rules. An attacker can trick a logged-in user into opening another page and cause the browser to send a request to the application. Without Cross-Site Request Forgery (CSRF) protection, the request may be processed under the user's valid session.
 
-Các nguyên tắc cơ bản:
+Core principles:
 
-- Không dùng GET cho hành động thay đổi trạng thái.
-- Bật CSRF protection cho các luồng xác thực bằng cookie/session.
-- Đưa CSRF token vào form hoặc header theo cơ chế framework hỗ trợ.
-- Kiểm tra token ở máy chủ cho request thay đổi trạng thái.
-- Không loại bỏ CSRF protection chỉ vì endpoint là AJAX hoặc vì form được tạo bởi JavaScript.
-- Cấu hình cookie Secure, HttpOnly và SameSite phù hợp; các thuộc tính này bổ trợ chứ không thay thế toàn bộ CSRF defense.
+- Do not use GET for state-changing actions.
+- Enable CSRF protection for cookie/session authentication flows.
+- Include the CSRF token in forms or headers using the mechanism supported by the framework.
+- Verify the token on the server for state-changing requests.
+- Do not disable CSRF protection simply because an endpoint is AJAX or because a form is built with JavaScript.
+- Configure `Secure`, `HttpOnly`, and `SameSite` cookie attributes appropriately; these attributes complement rather than replace full CSRF defense.
 
-Trong Spring Security, CSRF protection thường được bật mặc định cho cấu hình web dùng session. Khi xây dựng API stateless hoặc dùng bearer token không tự động gửi bởi trình duyệt, cần đánh giá mô hình xác thực và nguy cơ CSRF cụ thể trước khi cấu hình. Không nên tắt bảo vệ theo thói quen mà không hiểu cách credential được trình duyệt gửi.
+In Spring Security, CSRF protection is typically enabled by default for session-based web configurations. When building stateless APIs or using bearer tokens not automatically sent by the browser, evaluate the specific authentication model and CSRF risk before configuring. Never disable protection out of habit without understanding how credentials are sent by the browser.
 
-## 9. Mã hóa đầu ra và ngăn Cross-Site Scripting (XSS)
+## 9. Output Encoding and Preventing Cross-Site Scripting (XSS)
 
-XSS xảy ra khi dữ liệu không tin cậy được trình duyệt diễn giải thành mã thực thi thay vì nội dung. Dữ liệu nguy hiểm có thể đến trực tiếp từ request hoặc được lưu trong database rồi hiển thị lại sau này (stored XSS).
+XSS occurs when untrusted data is interpreted by the browser as executable code rather than content. Dangerous data can come directly from a request or be stored in the database and displayed later (stored XSS).
 
-**Validation đầu vào không thay thế output encoding.** Một chuỗi có thể hợp lệ làm tên hiển thị nhưng vẫn chứa ký tự đặc biệt cần được mã hóa khi đặt vào HTML. Output encoding phải phù hợp với ngữ cảnh:
+**Input validation does not replace output encoding.** A string can be valid as a display name and still contain special characters that must be encoded when placed into HTML. Output encoding must match the context:
 
 - HTML text node.
 - HTML attribute.
-- JavaScript string hoặc JSON.
+- JavaScript string or JSON.
 - URL component.
 - CSS value.
 
-Không có một hàm escape duy nhất an toàn cho tất cả ngữ cảnh.
+There is no single escape function that is safe for all contexts.
 
-### Dùng cơ chế escape của template
+### Using Template Escaping Mechanisms
 
-Với Thymeleaf, th:text escape nội dung theo ngữ cảnh HTML:
+With Thymeleaf, `th:text` escapes content for the HTML context:
 
 ```html
-<p th:text="${order.customerName}">Tên khách hàng</p>
+<p th:text="${order.customerName}">Customer name</p>
 ```
 
-Nếu tên khách hàng là chuỗi `<script>alert(1)</script>`, nó được hiển thị như văn bản thay vì được chạy như script.
+If the customer name is `<script>alert(1)</script>`, it is displayed as plain text rather than executed as a script.
 
-Tránh dùng th:utext với dữ liệu do người dùng hoặc hệ thống bên ngoài cung cấp:
+Avoid using `th:utext` with data supplied by users or external systems:
 
 ```html
-<!-- Không an toàn nếu comment chưa được làm sạch bằng quy trình HTML sanitizer phù hợp. -->
+<!-- Unsafe if comment has not been cleaned by an appropriate HTML sanitizer pipeline. -->
 <div th:utext="${order.customerComment}"></div>
 ```
 
-th:utext chèn nội dung không escape. Chỉ dùng khi thật sự cần render HTML đã được kiểm soát bằng một HTML sanitizer đáng tin cậy, có allowlist thẻ và thuộc tính rõ ràng. Không tự viết regex để lọc HTML.
+`th:utext` inserts unescaped content. Only use it when you genuinely need to render HTML controlled by a trusted HTML sanitizer with an explicit tag and attribute allowlist. Never write custom regexes to filter HTML.
 
-### Không nối dữ liệu vào JavaScript hoặc HTML thô
+### Do Not Concatenate Data into Raw JavaScript or HTML
 
-Tránh tạo script bằng cách ghép chuỗi từ dữ liệu người dùng. Nếu cần truyền dữ liệu từ server sang JavaScript, dùng cơ chế JSON serialization an toàn của framework hoặc tải dữ liệu qua endpoint JSON và parse bằng response.json(). Khi đưa dữ liệu vào thuộc tính HTML, dùng template binding có escape và tránh event handler inline chứa dữ liệu.
+Avoid building scripts by string concatenation from user data. If you need to pass data from the server to JavaScript, use the framework's safe JSON serialization or load data via a JSON endpoint and parse with `response.json()`. When placing data into HTML attributes, use escaping template bindings and avoid inline event handlers containing data.
 
-Content Security Policy (CSP) có thể giảm tác động của một số XSS bằng cách giới hạn nguồn script và chặn inline script không được phép. CSP là lớp phòng thủ bổ sung; nó không thay thế escape đúng ngữ cảnh và loại bỏ sink nguy hiểm.
+Content Security Policy (CSP) can reduce the impact of some XSS by restricting script sources and blocking unauthorized inline scripts. CSP is a defense-in-depth layer; it does not replace context-aware escaping and eliminating dangerous sinks.
 
-## 10. Giới hạn dữ liệu đưa vào View
+## 10. Limiting Data Passed to the View
 
-ViewModel nên chứa đúng các trường mà người dùng hiện tại được phép xem. Không gửi toàn bộ entity rồi dựa vào CSS hoặc điều kiện template để ẩn dữ liệu.
+A ViewModel should contain only the fields the current user is permitted to see. Do not send the entire entity and rely on CSS or template conditionals to hide data.
 
-Ví dụ, entity đơn hàng có thể chứa internalNote, paymentReference và thông tin khách hàng. Trang khách hàng có thể chỉ nhận:
+For example, an order entity may contain `internalNote`, `paymentReference`, and customer details. The customer page may only receive:
 
 ```java
 public record CustomerOrderView(
@@ -333,66 +333,66 @@ public record CustomerOrderView(
 ) {}
 ```
 
-Trang quản trị có thể có một ViewModel riêng chứa ghi chú nội bộ nếu người xem có quyền. Quyền cần được xác minh trước khi query hoặc tạo dữ liệu trình bày. Việc ẩn một phần tử HTML không bảo vệ dữ liệu nếu trường đó vẫn nằm trong response hoặc JavaScript state.
+An admin page can have a separate ViewModel containing internal notes if the viewer is authorized. Permissions must be verified before querying or constructing presentation data. Hiding an HTML element does not protect data if that field remains in the response or JavaScript state.
 
-Ngoài quyền truy cập, hãy áp dụng nguyên tắc tối thiểu:
+Beyond access permissions, apply the principle of least data:
 
-- Không đưa mật khẩu, token, secret hoặc dữ liệu xác thực vào ViewModel.
-- Không trả trường nội bộ chỉ vì entity đã có sẵn.
-- Không đưa stack trace, SQL hoặc chi tiết hạ tầng vào thông báo lỗi.
-- Giới hạn số lượng bản ghi, độ dài nội dung và kích thước response.
-- Với danh sách lớn, dùng query có phân trang thay vì tải toàn bộ dữ liệu.
+- Do not put passwords, tokens, secrets, or authentication data into the ViewModel.
+- Do not return internal fields simply because the entity already has them.
+- Do not expose stack traces, SQL, or infrastructure details in error messages.
+- Limit record counts, content lengths, and response sizes.
+- For large lists, use paginated queries instead of loading all data.
 
-## 11. Xử lý URL, redirect và tài nguyên bên ngoài
+## 11. Handling URLs, Redirects, and External Resources
 
-Một URL do người dùng nhập không phải lúc nào cũng an toàn để redirect hoặc để máy chủ tự truy cập.
+A user-supplied URL is not always safe to redirect to or for the server to fetch on its own.
 
-### Open redirect
+### Open Redirect
 
-Nếu endpoint đăng nhập nhận returnUrl=https://example-attacker.invalid, rồi redirect trực tiếp đến giá trị đó, người dùng có thể bị đưa đến trang giả mạo sau khi đăng nhập. Hãy chỉ cho phép đường dẫn nội bộ hoặc dùng allowlist route. Không dựa vào kiểm tra chuỗi đơn giản như “URL có chứa tên miền của mình” vì cách đó dễ bị vượt qua bằng hostname hoặc encoding khác.
+If a login endpoint accepts `returnUrl=https://example-attacker.invalid` and redirects directly to that value, the user can be sent to a spoofed page after logging in. Allow only internal paths or use a route allowlist. Do not rely on naive string checks such as "the URL contains my domain name" because they are easily bypassed using different hostnames or encodings.
 
 ### Server-Side Request Forgery (SSRF)
 
-Nếu ứng dụng nhận URL rồi tải nội dung từ URL đó, người dùng có thể khiến máy chủ truy cập địa chỉ nội bộ, metadata service hoặc hệ thống không được công khai. Nếu tính năng buộc phải tải URL:
+If the application accepts a URL and fetches content from it, a user can make the server access internal addresses, metadata services, or non-public systems. If a feature must fetch URLs:
 
-- Chỉ cho phép scheme và host cần thiết.
-- Chặn loopback, private, link-local và địa chỉ nội bộ theo chính sách mạng.
-- Kiểm tra lại địa chỉ sau DNS resolution và xử lý redirect an toàn.
-- Đặt timeout, giới hạn kích thước response và loại nội dung.
-- Dùng egress network policy để giới hạn đích truy cập.
+- Allow only necessary schemes and hosts.
+- Block loopback, private, link-local, and internal addresses per network policy.
+- Re-check resolved IP addresses after DNS resolution and handle redirects safely.
+- Set timeouts, response size limits, and content type restrictions.
+- Use egress network policies to restrict reachable destinations.
 
-Đừng dùng URL từ client làm đường dẫn file hoặc đích mạng mà không có quy tắc rõ ràng.
+Never use a client-supplied URL as a file path or network destination without clear rules.
 
-## 12. Xử lý file upload như dữ liệu không tin cậy
+## 12. Treating File Uploads as Untrusted Data
 
-Tên file, phần mở rộng, MIME type và nội dung file đều có thể bị giả mạo. Không chỉ kiểm tra phần mở rộng do client gửi.
+Filenames, extensions, MIME types, and file contents can all be spoofed. Do not check only the extension sent by the client.
 
-Một quy trình upload nên cân nhắc:
+An upload pipeline should consider:
 
-1. Yêu cầu người dùng có quyền upload vào tài nguyên đích.
-2. Giới hạn kích thước, số file và thời gian xử lý.
-3. Kiểm tra loại nội dung bằng cách kết hợp allowlist phần mở rộng, MIME và chữ ký file khi phù hợp.
-4. Tạo tên lưu trữ ngẫu nhiên phía máy chủ; không dùng trực tiếp tên file làm đường dẫn.
-5. Lưu ngoài web root hoặc vùng không thực thi được.
-6. Quét malware hoặc xử lý cách ly nếu yêu cầu hệ thống cần.
-7. Khi tải xuống, kiểm tra quyền trên file và đặt content disposition/content type phù hợp.
+1. Requiring the user to have permission to upload to the target resource.
+2. Limiting file size, file count, and processing time.
+3. Validating content type by combining extension allowlists, MIME types, and file signatures when appropriate.
+4. Generating random server-side storage names; never use the original filename directly as a path.
+5. Storing files outside the web root or in a non-executable location.
+6. Scanning for malware or quarantining if required by system policy.
+7. Checking file permissions on download and setting appropriate `Content-Disposition` / `Content-Type` headers.
 
-Không hiển thị file bằng cách ghép đường dẫn client gửi vào filesystem. Tránh path traversal bằng cách ánh xạ ID file sang vị trí lưu trữ phía máy chủ và kiểm tra quyền trước khi trả nội dung.
+Do not serve files by concatenating a client-sent path onto the filesystem. Prevent path traversal by mapping a file ID to a server-side storage location and verifying permissions before returning content.
 
-## 13. Lỗi, thông báo và logging
+## 13. Errors, Messages, and Logging
 
-Phản hồi cho người dùng cần hữu ích nhưng không tiết lộ chi tiết nội bộ. Ví dụ, khi đơn hàng không thể xác nhận, có thể hiển thị “Đơn hàng hiện không thể xác nhận. Hãy tải lại để xem trạng thái mới.” Log phía máy chủ có thể lưu exception type, correlation ID và thông tin chẩn đoán cần thiết theo chính sách.
+User-facing responses must be helpful without leaking internal details. For example, when an order cannot be confirmed, display "The order cannot currently be confirmed. Please refresh to view its latest status." Server-side logs can record the exception type, correlation ID, and necessary diagnostic information per policy.
 
-Không ghi vào log:
+Do not log:
 
-- Password, access token, refresh token, session ID hoặc CSRF token.
-- Toàn bộ cookie hoặc header xác thực.
-- Dữ liệu thanh toán hoặc thông tin cá nhân không cần thiết.
-- Nội dung bí mật từ request body nếu không có lý do và biện pháp bảo vệ phù hợp.
+- Passwords, access tokens, refresh tokens, session IDs, or CSRF tokens.
+- Full cookies or authorization headers.
+- Payment data or unnecessary personal information.
+- Confidential content from request bodies without justification and appropriate safeguards.
 
-Log cũng là một sink cần bảo vệ. Chuỗi do người dùng nhập có thể chứa ký tự xuống dòng hoặc ký tự điều khiển để làm giả cấu trúc log. Hãy dùng structured logging, encode/escape trường phù hợp và giới hạn độ dài.
+Logs are also a sink that needs protection. User-supplied strings can contain newlines or control characters to forge log structure. Use structured logging, encode/escape fields appropriately, and limit lengths.
 
-Một bộ xử lý lỗi API có thể ánh xạ lỗi nghiệp vụ thành response ổn định:
+An API exception handler can map business errors to stable responses:
 
 ```java
 @RestControllerAdvice
@@ -402,68 +402,68 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ApiError(
                 "INVALID_ORDER_STATE",
-                "Đơn hàng hiện không thể thực hiện thao tác này"
+                "This action cannot currently be performed on the order"
             ));
     }
 }
 ```
 
-Không trả exception.getMessage() một cách máy móc nếu message có thể chứa SQL, đường dẫn nội bộ hoặc dữ liệu do client kiểm soát. Hãy ánh xạ sang mã lỗi và thông báo công khai được thiết kế trước.
+Do not mechanically return `exception.getMessage()` if the message might contain SQL, internal paths, or client-controlled data. Map errors to pre-designed error codes and public messages.
 
-## 14. Một luồng MVC an toàn từ đầu vào tới View
+## 14. A Secure MVC Flow from Input to View
 
-Xét chức năng cập nhật địa chỉ giao hàng:
+Consider updating a shipping address:
 
-1. Trình duyệt gửi POST /orders/{id}/shipping-address cùng form DTO và CSRF token.
-2. Security filter xác thực session và kiểm tra CSRF.
-3. Controller bind request vào UpdateShippingAddressForm; Bean Validation kiểm tra trường bắt buộc, độ dài và định dạng.
-4. Controller lấy user ID từ principal đã xác thực, không nhận ID người thao tác từ body.
-5. Application service tải đơn hàng, kiểm tra quyền truy cập trên đúng đơn và xác định trạng thái có cho phép đổi địa chỉ không.
-6. Model kiểm tra bất biến và cập nhật địa chỉ nếu hợp lệ.
-7. Repository lưu thay đổi trong transaction.
-8. Query service lấy dữ liệu được phép hiển thị và presenter tạo ViewModel.
-9. Controller trả redirect hoặc JSON response theo hợp đồng.
-10. View escape dữ liệu theo ngữ cảnh HTML; các hành động tiếp theo vẫn được xác minh ở server.
+1. The browser sends `POST /orders/{id}/shipping-address` along with the form DTO and CSRF token.
+2. Security filters validate the session and check CSRF.
+3. The Controller binds the request into `UpdateShippingAddressForm`; Bean Validation checks required fields, lengths, and formats.
+4. The Controller obtains the user ID from the authenticated principal rather than accepting an actor ID from the body.
+5. The application service loads the order, checks access permission on that specific order, and verifies whether its state allows changing the address.
+6. The Model checks invariants and updates the address if valid.
+7. The repository persists changes within a transaction.
+8. The query service fetches permitted display data and the presenter builds the ViewModel.
+9. The Controller returns a redirect or JSON response according to the contract.
+10. The View escapes data for the HTML context; subsequent actions are still verified on the server.
 
-Luồng này cho thấy bảo mật không nằm ở một lớp security duy nhất. Mỗi thành phần có trách nhiệm riêng và phải giữ ranh giới tin cậy khi chuyển dữ liệu.
+This flow shows that security does not reside in a single security layer. Each component has its own responsibility and must preserve trust boundaries when passing data.
 
-## 15. Kiểm thử ranh giới tin cậy
+## 15. Testing Trust Boundaries
 
-Kiểm thử cần xác minh dữ liệu bị từ chối đúng lúc và không thể vượt qua bằng cách bỏ qua giao diện.
+Tests must verify that invalid data is rejected at the right time and cannot slip through by bypassing the UI.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected outcome |
 |---|---|---|
-| Request validation | Gửi chuỗi quá dài hoặc sai định dạng | Trả lỗi validation; nghiệp vụ không được gọi |
-| Mass assignment | Thêm ownerId, status hoặc approved vào body | Các trường ngoài DTO bị bỏ qua hoặc request bị từ chối; không thay đổi quyền/trạng thái |
-| Authentication | Gửi request không có session/token hợp lệ | Security layer từ chối |
-| Authorization | Người dùng A truy cập ID của người dùng B | Không đọc hoặc sửa được tài nguyên |
-| Domain invariant | Xác nhận đơn đã hủy | Model từ chối chuyển trạng thái |
-| SQL injection | Gửi payload có dấu nháy và cú pháp SQL vào tham số | Giá trị được xử lý như dữ liệu, không đổi cấu trúc truy vấn |
-| CSRF | Gửi request thay đổi trạng thái thiếu token hợp lệ | Request bị từ chối |
-| XSS | Tên hoặc comment chứa markup/script | Nội dung hiển thị như văn bản, không thực thi |
-| Data exposure | Người dùng không có quyền xem ghi chú nội bộ | Trường nhạy cảm không xuất hiện trong response |
-| File upload | Upload file sai loại, quá lớn hoặc tên có path traversal | Bị từ chối hoặc cách ly theo chính sách |
-| Redirect | Gửi return URL trỏ ra ngoài | Chỉ redirect đến đích nội bộ được phép |
-| Logging | Request chứa token hoặc chuỗi điều khiển | Secret không xuất hiện; log có cấu trúc an toàn |
+| Request validation | Send an overly long or malformed string | Returns validation error; business logic is not invoked |
+| Mass assignment | Add `ownerId`, `status`, or `approved` to body | Fields outside DTO are ignored or request rejected; permissions/state unchanged |
+| Authentication | Send request without valid session/token | Security layer rejects |
+| Authorization | User A accesses User B's ID | Cannot read or modify resource |
+| Domain invariant | Confirm a canceled order | Model rejects state transition |
+| SQL injection | Send payload with quotes and SQL syntax in parameter | Value treated as data; query structure unchanged |
+| CSRF | Send state-changing request missing valid token | Request rejected |
+| XSS | Name or comment contains markup/script | Content rendered as text, not executed |
+| Data exposure | User without permission views internal notes | Sensitive fields absent from response |
+| File upload | Upload wrong type, oversized file, or filename with path traversal | Rejected or quarantined per policy |
+| Redirect | Send external return URL | Redirects only to allowed internal destination |
+| Logging | Request contains token or control characters | Secrets omitted; logs remain safely structured |
 
-Với Spring MVC, có thể dùng MockMvc để kiểm tra request binding, status, response body và CSRF. Dùng Spring Security Test để mô phỏng user và authority. Kiểm thử template cần kiểm tra nội dung đã escape. Các kiểm thử tích hợp nên xác minh dữ liệu trong database không thay đổi khi validation, authorization hoặc domain rule thất bại.
+With Spring MVC, you can use `MockMvc` to test request binding, status codes, response bodies, and CSRF. Use Spring Security Test to simulate users and authorities. Template tests should verify escaped output. Integration tests should verify database state remains unchanged when validation, authorization, or domain rules fail.
 
-## 16. Checklist bảo mật MVC
+## 16. MVC Security Checklist
 
-- Mọi nguồn đầu vào từ client và hệ thống bên ngoài có được coi là không tin cậy không?
-- Request DTO/Form chỉ chứa các trường client được phép đề xuất không?
-- Validation có kiểm tra kiểu, độ dài, miền giá trị và kích thước payload không?
-- Danh tính được lấy từ security context thay vì trường do client tự khai báo không?
-- Quyền có được kiểm tra trên từng tài nguyên và hành động không?
-- Model có bảo vệ bất biến dù request bỏ qua View hoặc Controller khác không?
-- Query có dùng tham số; các tên cột và hướng sort động có allowlist không?
-- CSRF protection có phù hợp với cách trình duyệt gửi credential không?
-- Dữ liệu có được encode theo đúng ngữ cảnh đầu ra không?
-- ViewModel chỉ chứa trường cần thiết và được phép xem không?
-- Redirect, URL tải từ server và file upload có được giới hạn theo chính sách không?
-- Response lỗi và log có tránh tiết lộ secret hoặc chi tiết nội bộ không?
-- Có kiểm thử mass assignment, IDOR/BOLA, SQL injection, CSRF, XSS và lộ dữ liệu không?
+- Are all input sources from clients and external systems treated as untrusted?
+- Does the Request DTO/Form contain only fields the client is allowed to propose?
+- Does validation check types, lengths, value ranges, and payload sizes?
+- Is identity obtained from the security context rather than a client-supplied field?
+- Are permissions checked per resource and per action?
+- Does the Model enforce invariants even if a request bypasses the View or comes from another Controller?
+- Do queries use parameterization; do dynamic column names and sort directions use allowlists?
+- Does CSRF protection match how the browser sends credentials?
+- Is output data encoded according to the exact output context?
+- Does the ViewModel contain only necessary and authorized fields?
+- Are redirects, server-fetched URLs, and file uploads restricted by policy?
+- Do error responses and logs avoid exposing secrets or internal details?
+- Are there tests for mass assignment, IDOR/BOLA, SQL injection, CSRF, XSS, and data exposure?
 
-## Kết luận
+## Conclusion
 
-Ranh giới tin cậy trong MVC kéo dài từ lúc request đi vào đến khi dữ liệu được render hoặc trả về client. Controller giới hạn và kiểm tra hình thức đầu vào; security layer xác thực; application service và policy kiểm tra quyền trên tài nguyên; Model bảo vệ quy tắc nghiệp vụ; repository tham số hóa truy vấn; presenter tạo dữ liệu tối thiểu; View mã hóa theo ngữ cảnh. Khi mỗi lớp giữ đúng trách nhiệm, dữ liệu không thể tự nâng mức tin cậy chỉ vì đã đi qua một thành phần nội bộ, và ứng dụng có thể bảo vệ nhất quán cả luồng đọc lẫn luồng ghi.
+Trust boundaries in MVC span from the moment a request enters until data is rendered or returned to the client. The Controller constrains and validates input shape; the security layer authenticates; the application service and policy authorize per resource; the Model protects business rules; the repository parameterizes queries; the presenter builds minimal data; and the View encodes by context. When every layer upholds its responsibility, data cannot silently elevate its trust level merely by passing through an internal component, and the application protects both read and write flows consistently.

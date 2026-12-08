@@ -1,82 +1,82 @@
-# Thuật toán lặp và thuật toán đệ quy
+# Iterative Algorithms and Recursive Algorithms
 
-> **Chương:** Nền tảng thuật toán  
-> **Trọng tâm:** Hai cách tổ chức phép tính lặp lại — dùng vòng lặp và dùng lời gọi hàm đệ quy — cùng cách lập luận về tính đúng đắn, tính dừng, chi phí thời gian, bộ nhớ và lựa chọn phù hợp trong hệ thống thực.
+> **Chapter:** Algorithm Foundations  
+> **Focus:** Two ways of organizing repeated computation — using loops and using recursive function calls — along with reasoning about correctness, termination, time and space costs, and choosing appropriately in real systems.
 
-Một thư viện cần kiểm tra danh sách sách đã mượn để cộng tổng phí trễ hạn. Ta có thể lần lượt duyệt từng bản ghi bằng **vòng lặp**. Nhưng nếu muốn tìm một cuốn sách trong **cây phân loại** gồm nhiều chuyên mục lồng nhau, việc xử lý một chuyên mục rồi áp dụng chính quy trình đó cho các chuyên mục con bằng **đệ quy** lại rất tự nhiên.
+A library needs to inspect a list of borrowed books to sum total late fees. We can step through each record one by one using a **loop**. Yet to search for a book inside a **classification tree** of nested categories, handling a category and then applying that very same procedure to its subcategories via **recursion** feels quite natural.
 
-Hai kỹ thuật đều mô tả cách giải một bài toán lớn bằng các bước nhỏ. Chúng khác nhau ở **cách duy trì trạng thái và điều khiển tiến trình thực thi**:
+Both techniques describe how to solve a larger problem in smaller steps. They differ in **how state is maintained and execution progress is controlled**:
 
-- **Lặp** (*iteration*) sử dụng cấu trúc như `for`, `while` để chạy một đoạn xử lý nhiều lần, thường cập nhật các biến điều khiển.
-- **Đệ quy** (*recursion*) dùng một hàm gọi lại chính nó, trực tiếp hoặc gián tiếp, để xử lý một phiên bản nhỏ hơn của bài toán.
+- **Iteration** uses constructs like `for` and `while` to run a processing block repeatedly, usually updating control variables.
+- **Recursion** has a function call itself, directly or indirectly, to handle a smaller version of the problem.
 
-Không có quy tắc “đệ quy luôn tốt hơn vòng lặp” hay ngược lại. Chọn cách nào phụ thuộc cấu trúc bài toán, yêu cầu về tính đúng, giới hạn tài nguyên, khả năng đọc hiểu và đặc điểm ngôn ngữ thực thi.
+There is no rule that "recursion is always better than loops" or vice versa. Which to choose depends on problem structure, correctness requirements, resource limits, readability, and characteristics of the runtime language.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cấu trúc **khởi tạo – điều kiện – bước cập nhật** của thuật toán lặp.
-2. Xác định **trường hợp cơ sở**, **bước đệ quy** và **đại lượng tiến triển** của thuật toán đệ quy.
-3. Dùng **bất biến vòng lặp** và **quy nạp toán học** để giải thích tính đúng đắn.
-4. Phân tích số lần thực hiện, chiều sâu lời gọi, thời gian và bộ nhớ phụ trợ.
-5. Chuyển đổi giữa phiên bản lặp và đệ quy đối với các bài toán phù hợp.
-6. Nhận ra đệ quy chồng lặp, áp dụng ghi nhớ kết quả hoặc quy hoạch động khi thích hợp.
-7. Lựa chọn cách thực hiện cho tìm kiếm nhị phân, duyệt cây/đồ thị và xử lý dữ liệu lồng nhau.
+1. Explain the **initialization – condition – update step** structure of an iterative algorithm.
+2. Identify the **base case**, **recursive step**, and **progress measure** of a recursive algorithm.
+3. Use **loop invariants** and **mathematical induction** to explain correctness.
+4. Analyze step counts, call depth, time, and auxiliary space.
+5. Convert between iterative and recursive versions for suitable problems.
+6. Recognize overlapping subproblems in recursion and apply memoization or dynamic programming when appropriate.
+7. Choose an implementation approach for binary search, tree/graph traversal, and nested data processing.
 
-## 2. Đặt nền tảng: thuật toán, trạng thái và tính dừng
+## 2. Foundation: Algorithms, State, and Termination
 
-Một **thuật toán** là quy trình xác định để biến đầu vào thành kết quả theo một đặc tả. Cả lặp và đệ quy đều cần trả lời ba câu hỏi:
+An **algorithm** is a definite procedure for transforming inputs into outputs per a specification. Both iteration and recursion must answer three questions:
 
-1. **Trạng thái hiện tại là gì?** Các biến nào đã mang thông tin về công việc hoàn thành?
-2. **Bước tiếp theo làm gì?** Mỗi bước xử lý một phần và cập nhật trạng thái ra sao?
-3. **Vì sao quy trình kết thúc?** Khi nào dừng, và điều gì bảo đảm ta tiến gần tới điểm dừng?
+1. **What is the current state?** Which variables carry information about completed work?
+2. **What does the next step do?** How does each step process a part and update state?
+3. **Why does the procedure terminate?** When does it stop, and what guarantees progress toward stopping?
 
-Ví dụ tính tổng danh sách số:
-
-```text
-Đầu vào: [4, 7, 2]
-Đầu ra: 13
-Ý tưởng: Cộng lần lượt từng số vào tổng đang có.
-```
-
-Biến `tong` giữ **trạng thái tích lũy**. Với đệ quy, trạng thái có thể nằm trong **tham số lời gọi hàm** và các giá trị đang chờ trả về. Hai cách có thể thực hiện cùng một phép tính, nhưng không nhất thiết dùng cùng thời gian và lượng bộ nhớ.
-
-### 2.1. Đặc tả phải có trường hợp biên
-
-Với hàm tính tổng một danh sách số nguyên:
-
-- **Đầu vào:** danh sách hữu hạn chứa các số nguyên.
-- **Đầu ra:** tổng các phần tử.
-- **Danh sách rỗng:** kết quả là 0.
-- **Không làm thay đổi danh sách:** nếu đó là yêu cầu của bài toán.
-
-Với hàm giai thừa \(n!\):
-
-- **Đầu vào hợp lệ:** số nguyên \(n\ge0\).
-- **Kết quả:** tích \(1\cdot2\cdots n\).
-- **Quy ước:** \(0!=1\).
-- **Đầu vào âm:** cần bị từ chối hoặc xử lý theo một hợp đồng khác đã thống nhất, không tự động cho vào thuật toán.
-
-Đặc tả rõ giúp tránh vòng lặp sai biên hoặc đệ quy không có trường hợp dừng.
-
-## 3. Thuật toán lặp: tổ chức công việc thành các vòng
-
-Một vòng lặp `while` thường có ba thành phần:
-
-1. **Khởi tạo:** gán trạng thái trước vòng đầu tiên.
-2. **Điều kiện tiếp tục:** xác định còn công việc cần làm hay không.
-3. **Thân vòng lặp:** thực hiện công việc và cập nhật trạng thái để tiến tới kết thúc.
+Example summing a list of numbers:
 
 ```text
-KHỞI TẠO trạng thái
-TRONG KHI điều_kiện_tiếp_tục đúng:
-    thực hiện một bước xử lý
-    cập nhật trạng thái
-TRẢ VỀ kết quả
+Input: [4, 7, 2]
+Output: 13
+Idea: Add each number one by one to the running total.
 ```
 
-### 3.1. Ví dụ: tính giai thừa bằng vòng lặp
+Variable `total` holds the **accumulated state**. With recursion, state may reside in **function call parameters** and pending return values. Both approaches can compute the exact same operation, yet need not consume the same time and memory.
+
+### 2.1. Specifications Must Include Edge Cases
+
+For a function summing an integer list:
+
+- **Input:** finite list containing integers.
+- **Output:** sum of elements.
+- **Empty list:** result is 0.
+- **Do not mutate list:** if required by the problem.
+
+For the factorial function \(n!\):
+
+- **Valid input:** integer \(n\ge0\).
+- **Output:** product \(1\cdot2\cdots n\).
+- **Convention:** \(0!=1\).
+- **Negative input:** must be rejected or handled under an agreed contract, not fed blindly into the algorithm.
+
+Clear specifications prevent off-by-one loops or recursion lacking a stopping case.
+
+## 3. Iterative Algorithms: Organizing Work into Passes
+
+A `while` loop typically has three parts:
+
+1. **Initialization:** set state before the first pass.
+2. **Continuation condition:** determine whether work remains.
+3. **Loop body:** perform work and update state to move toward termination.
+
+```text
+INITIALIZE state
+WHILE continuation_condition holds:
+    perform one processing step
+    update state
+RETURN result
+```
+
+### 3.1. Example: Computing Factorial Iteratively
 
 \[
 n!=\prod_{i=1}^{n}i,\qquad 0!=1.
@@ -85,7 +85,7 @@ n!=\prod_{i=1}^{n}i,\qquad 0!=1.
 ```python
 def giai_thua_lap(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     ket_qua = 1
     i = 1
@@ -102,50 +102,50 @@ assert giai_thua_lap(1) == 1
 assert giai_thua_lap(5) == 120
 ```
 
-Ở đây, `i` cho biết thừa số tiếp theo cần nhân; `ket_qua` giữ tích các thừa số đã xử lý. Với `n=0`, điều kiện `i <= n` sai ngay từ đầu, và hàm trả 1 như yêu cầu.
+Here, `i` indicates the next factor to multiply; `ket_qua` holds the product of processed factors. When `n=0`, `i <= n` is false from the start, and the function returns 1 as required.
 
-### 3.2. Theo dõi trạng thái vòng lặp
+### 3.2. Tracing Loop State
 
-Với \(n=4\):
+For \(n=4\):
 
-| Trước/sau bước | `i` tiếp theo | `ket_qua` | Ý nghĩa |
+| Before/after step | Next `i` | `ket_qua` | Meaning |
 | --- | ---: | ---: | --- |
-| Khởi tạo | 1 | 1 | Chưa nhân thừa số nào; tích rỗng bằng 1. |
-| Sau vòng 1 | 2 | 1 | Đã xử lý \(1\). |
-| Sau vòng 2 | 3 | 2 | Đã xử lý \(1\cdot2\). |
-| Sau vòng 3 | 4 | 6 | Đã xử lý \(1\cdot2\cdot3\). |
-| Sau vòng 4 | 5 | 24 | Đã xử lý \(1\cdot2\cdot3\cdot4\). |
+| Init | 1 | 1 | No factors multiplied yet; empty product is 1. |
+| After pass 1 | 2 | 1 | Processed \(1\). |
+| After pass 2 | 3 | 2 | Processed \(1\cdot2\). |
+| After pass 3 | 4 | 6 | Processed \(1\cdot2\cdot3\). |
+| After pass 4 | 5 | 24 | Processed \(1\cdot2\cdot3\cdot4\). |
 
-Điều kiện `i <= 4` trở thành sai khi `i=5`; kết quả là 24.
+Condition `i <= 4` becomes false at `i=5`; result is 24.
 
-### 3.3. Bất biến vòng lặp: chứng minh không chỉ bằng vài ví dụ
+### 3.3. Loop Invariants: Proving Beyond a Few Examples
 
-Một **bất biến vòng lặp** (*loop invariant*) là tính chất đúng trước mỗi lần kiểm tra điều kiện lặp và được bảo toàn sau từng bước xử lý.
+A **loop invariant** is a property true before each loop-condition check and preserved after every processing step.
 
-Với chương trình trên, ta chọn:
+For the program above, choose:
 
 \[
 \boxed{\texttt{ket\_qua}=(i-1)!}.
 \]
 
-Ta chứng minh ba phần:
+We prove three parts:
 
-1. **Khởi tạo:** `i=1`, `ket_qua=1` nên \(\texttt{ket\_qua}=0!=1\). Bất biến đúng.
-2. **Duy trì:** giả sử đầu vòng \(\texttt{ket\_qua}=(i-1)!\). Thân vòng nhân thêm `i`, được \(i!\), sau đó tăng `i` lên \(i+1\). Khi trở lại đầu vòng, giá trị bằng \(((i+1)-1)!\). Bất biến vẫn đúng.
-3. **Kết thúc:** vòng chỉ kết thúc khi `i>n`. Vì `i` bắt đầu từ 1 và tăng đúng 1 mỗi vòng, khi thoát có `i=n+1`, do đó `ket_qua=n!`.
+1. **Initialization:** `i=1`, `ket_qua=1`, so \(\texttt{ket\_qua}=0!=1\). The invariant holds.
+2. **Maintenance:** assume at loop start \(\texttt{ket\_qua}=(i-1)!\). The body multiplies by `i`, yielding \(i!\), then increments `i` to \(i+1\). Returning to loop start, the value equals \(((i+1)-1)!\). The invariant still holds.
+3. **Termination:** the loop exits only when `i>n`. Since `i` starts at 1 and increments by exactly 1 each pass, upon exit `i=n+1`, hence `ket_qua=n!`.
 
-**Tính dừng** cũng cần được giải thích: khi `i <= n`, lượng \(n-i+1\) là số nguyên dương, giảm 1 sau mỗi vòng và không thể giảm mãi mà vẫn dương. Đây là một **hàm xếp hạng** (*ranking function*) cho vòng lặp.
+**Termination** also needs explanation: while `i <= n`, the quantity \(n-i+1\) is a positive integer decreasing by 1 each pass and cannot decrease forever while staying positive. This is a **ranking function** for the loop.
 
-Kiểm thử có thể tìm lỗi, còn lập luận về bất biến và tính dừng giúp lý giải vì sao thuật toán đúng cho toàn bộ miền đầu vào đã nêu.
+Testing can uncover bugs, whereas invariant and termination arguments explain why the algorithm is right across the entire stated input domain.
 
-### 3.4. Lặp bằng `for` và `while`
+### 3.4. Looping with `for` and `while`
 
-Trong Python, khi cần đi qua một dãy hoặc một khoảng đã biết, `for` thường ngắn gọn:
+In Python, when iterating over a sequence or known range, `for` is usually concise:
 
 ```python
 def giai_thua_for(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     ket_qua = 1
     for i in range(1, n + 1):
@@ -153,19 +153,19 @@ def giai_thua_for(n: int) -> int:
     return ket_qua
 ```
 
-`range(1, n + 1)` tạo các giá trị \(1,2,\ldots,n\); với `n=0`, khoảng rỗng. `while` thích hợp khi điều kiện dừng phụ thuộc nhiều hơn vào trạng thái động, ví dụ chờ hàng đợi hết phần tử.
+`range(1, n + 1)` generates \(1,2,\ldots,n\); for `n=0`, the range is empty. `while` suits cases where termination depends more on dynamic state, such as waiting until a queue empties.
 
-Không thể kết luận mọi vòng `for` luôn kết thúc chỉ từ cú pháp: một vòng duyệt trên một bộ sinh vô hạn cũng có thể chạy mãi. Tính dừng phụ thuộc miền giá trị và cách các bước tiến triển.
+One cannot conclude every `for` loop terminates from syntax alone: iterating over an infinite generator can run forever. Termination depends on value domain and how steps progress.
 
-## 4. Đệ quy: mô tả bài toán bằng những bài toán nhỏ hơn
+## 4. Recursion: Expressing a Problem via Smaller Subproblems
 
-Một hàm được gọi là **đệ quy trực tiếp** khi nó gọi lại chính nó. Cốt lõi của thiết kế là:
+A function is **directly recursive** when it calls itself. The core of the design consists of:
 
-1. **Trường hợp cơ sở (*base case*):** trả kết quả ngay, không gọi đệ quy nữa.
-2. **Bước đệ quy (*recursive step*):** đưa bài toán hiện tại về một bài toán **nhỏ hơn** thuộc cùng dạng.
-3. **Điều kiện tiến triển:** mỗi lời gọi phải đưa ta gần hơn tới trường hợp cơ sở.
+1. **Base case:** returns a result immediately with no further recursive calls.
+2. **Recursive step:** reduces the current problem to a **smaller** problem of the same form.
+3. **Progress condition:** each call must move closer to the base case.
 
-Với giai thừa:
+For factorial:
 
 \[
 n!=
@@ -175,12 +175,12 @@ n\cdot(n-1)!, & n\ge1.
 \end{cases}
 \]
 
-Công thức ấy trở thành chương trình:
+That formula becomes the program:
 
 ```python
 def giai_thua_de_quy(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     if n == 0:
         return 1
@@ -192,92 +192,92 @@ assert giai_thua_de_quy(0) == 1
 assert giai_thua_de_quy(5) == 120
 ```
 
-Nếu quên `if n == 0`, các lời gọi tiếp tục với \(n-1,n-2,\ldots\) và không có điểm dừng như đặc tả. Nếu giữ trường hợp cơ sở nhưng gọi với `n + 1` thay vì `n - 1`, bài toán cũng không tiến gần tới điểm dừng.
+Omitting `if n == 0` causes calls to continue with \(n-1,n-2,\ldots\) with no stopping point per specification. Keeping the base case while calling `n + 1` instead of `n - 1` also fails to move toward the stopping point.
 
-### 4.1. Theo dấu lời gọi và kết quả trả về
+### 4.1. Tracing Calls and Return Values
 
-Với `giai_thua_de_quy(4)`:
+For `giai_thua_de_quy(4)`:
 
 ```text
 giai_thua_de_quy(4)
-  cần 4 * giai_thua_de_quy(3)
-             cần 3 * giai_thua_de_quy(2)
-                        cần 2 * giai_thua_de_quy(1)
-                                   cần 1 * giai_thua_de_quy(0)
-                                              trả 1
+  needs 4 * giai_thua_de_quy(3)
+             needs 3 * giai_thua_de_quy(2)
+                        needs 2 * giai_thua_de_quy(1)
+                                   needs 1 * giai_thua_de_quy(0)
+                                              returns 1
 
-Trả ngược lên:
+Returning upward:
   giai_thua_de_quy(1) = 1 * 1  = 1
   giai_thua_de_quy(2) = 2 * 1  = 2
   giai_thua_de_quy(3) = 3 * 2  = 6
   giai_thua_de_quy(4) = 4 * 6  = 24
 ```
 
-Quá trình có hai pha:
+The process has two phases:
 
-- **Đi xuống:** liên tục gọi bài toán nhỏ hơn cho tới trường hợp cơ sở.
-- **Trở lên:** từng lời gọi nhận kết quả con để hoàn thành kết quả của mình.
+- **Going down:** repeatedly calling smaller subproblems down to the base case.
+- **Coming back up:** each call receives its child's result to finish computing its own result.
 
-Không phải mọi hàm đệ quy đều cần xử lý sau khi lời gọi con trả về. Nhưng ví dụ giai thừa `return n * ...` có việc nhân đang chờ hoàn tất, nên mỗi lời gọi phải giữ đủ thông tin để thực hiện phép nhân sau đó.
+Not every recursive function needs work after its child call returns. Yet the factorial example `return n * ...` has a pending multiplication waiting to finish, so each call must retain enough information to perform that multiplication afterward.
 
-### 4.2. Ngăn xếp lời gọi (*call stack*)
+### 4.2. The Call Stack
 
-Trong cơ chế thực thi thông dụng, mỗi lần gọi hàm tạo một **khung lời gọi** (*stack frame*) chứa thông tin cần để tiếp tục xử lý, như tham số, biến cục bộ và vị trí trở về. Các khung thường được quản lý theo nguyên tắc **vào sau ra trước** (*LIFO*).
+In standard execution mechanisms, each function call creates a **stack frame** holding information needed to resume, such as parameters, local variables, and return address. Frames are typically managed in **last-in, first-out** (*LIFO*) order.
 
 ```mermaid
 flowchart TD
-    A["giai_thua(4) chờ kết quả của 3"] --> B["giai_thua(3) chờ kết quả của 2"]
-    B --> C["giai_thua(2) chờ kết quả của 1"]
-    C --> D["giai_thua(1) chờ kết quả của 0"]
-    D --> E["giai_thua(0): trả 1"]
+    A["giai_thua(4) waiting for result of 3"] --> B["giai_thua(3) waiting for result of 2"]
+    B --> C["giai_thua(2) waiting for result of 1"]
+    C --> D["giai_thua(1) waiting for result of 0"]
+    D --> E["giai_thua(0): returns 1"]
 ```
 
-Chiều sâu ngăn xếp của cách tính giai thừa đệ quy tăng theo \(n\), tức **\(O(n)\) khung** nếu mỗi lần gọi tốn lượng tài nguyên khung hữu hạn. Đó là một khác biệt quan trọng với phiên bản lặp chỉ giữ vài biến điều khiển.
+Stack depth of recursive factorial grows with \(n\), i.e., **\(O(n)\) frames** assuming each call takes finite frame resources. That is an important difference from the iterative version keeping only a few control variables.
 
-**Liên hệ hệ điều hành:** lời gọi hàm được môi trường chạy tổ chức trong bộ nhớ của tiến trình/luồng; ngăn xếp có giới hạn trong hệ thống thực. Gọi đệ quy quá sâu có thể gây lỗi giới hạn đệ quy hoặc tràn ngăn xếp, tùy ngôn ngữ và môi trường. Bộ lập lịch của hệ điều hành không tự thay đổi tính đúng đắn của công thức đệ quy.
+**OS connection:** function calls are managed by the runtime inside process/thread memory; stacks are bounded in real systems. Recursing too deeply can trigger recursion-limit errors or stack overflow, depending on language and environment. The OS scheduler does not by itself alter the correctness of a recursive formula.
 
-### 4.3. Chứng minh đúng bằng quy nạp
+### 4.3. Proving Correctness by Induction
 
-Đệ quy có cấu trúc gần với **quy nạp toán học**. Chứng minh `giai_thua_de_quy(n)` trả \(n!\) cho mọi \(n\ge0\):
+Recursion closely mirrors **mathematical induction**. Proving `giai_thua_de_quy(n)` returns \(n!\) for all \(n\ge0\):
 
-1. **Cơ sở:** với \(n=0\), hàm trả 1, đúng bằng \(0!\).
-2. **Giả thiết quy nạp:** với một \(n\ge1\), giả sử lời gọi trên \(n-1\) trả \((n-1)!\).
-3. **Bước quy nạp:** lời gọi trên \(n\) trả \(n\times(n-1)!=n!\).
+1. **Base case:** for \(n=0\), the function returns 1, equal to \(0!\).
+2. **Inductive hypothesis:** for some \(n\ge1\), assume the call on \(n-1\) returns \((n-1)!\).
+3. **Inductive step:** the call on \(n\) returns \(n\times(n-1)!=n!\).
 
-Tính dừng đi kèm: mỗi lời gọi với \(n>0\) chuyển tới \(n-1\); đại lượng \(n\) là số nguyên không âm giảm nghiêm ngặt, cuối cùng bằng 0.
+Termination accompanies it: every call with \(n>0\) moves to \(n-1\); `n` is a strictly decreasing non-negative integer, eventually hitting 0.
 
-Để chứng minh đúng **toàn phần**, cần cả kết quả đúng **và** tính dừng. Viết công thức đệ quy đúng về mặt toán học chưa đủ nếu mã hiện thực không tiến tới trường hợp cơ sở.
+To prove **total correctness**, both right output **and** termination are required. Writing a mathematically valid recurrence is insufficient if the implemented code fails to progress toward a base case.
 
-## 5. Lặp và đệ quy: cùng kết quả, cách dùng tài nguyên khác nhau
+## 5. Iteration and Recursion: Same Result, Different Resource Usage
 
-Với giai thừa, hai hiện thực đều tính \(n!\) trên miền hợp lệ nhưng có đặc điểm khác nhau:
+For factorial, both implementations compute \(n!\) on the valid domain yet have different characteristics:
 
-| Tiêu chí | Phiên bản lặp | Phiên bản đệ quy |
+| Criterion | Iterative Version | Recursive Version |
 | --- | --- | --- |
-| Cách tổ chức | Vòng `for`/`while` với biến tích lũy. | Hàm tự gọi với `n-1`. |
-| Điều kiện dừng | Điều kiện của vòng lặp sai. | Đạt trường hợp cơ sở `n=0`. |
-| Lập luận đúng | Bất biến vòng lặp. | Quy nạp theo kích thước đầu vào. |
-| Số bước tính toán chính | \(O(n)\). | \(O(n)\). |
-| Bộ nhớ phụ trợ điều khiển | \(O(1)\) biến. | \(O(n)\) khung lời gọi. |
-| Rủi ro thường gặp | Sai điều kiện biên, quên tăng biến. | Thiếu base case, đệ quy quá sâu. |
-| Khi nào dễ diễn đạt | Quá trình quét tuyến tính, tích lũy. | Định nghĩa bài toán tự nhiên theo bài toán con. |
+| Organization | `for`/`while` loop with accumulator variable. | Function calling itself with `n-1`. |
+| Stopping condition | Loop condition becomes false. | Reaches base case `n=0`. |
+| Correctness proof | Loop invariant. | Induction on input size. |
+| Core computation steps | \(O(n)\). | \(O(n)\). |
+| Auxiliary control space | \(O(1)\) variables. | \(O(n)\) call frames. |
+| Common pitfalls | Off-by-one bounds, forgetting variable update. | Missing base case, excessive recursion depth. |
+| When natural to express | Linear scanning, accumulation. | Problem naturally defined via subproblems. |
 
-**Giới hạn của bảng:** các độ phức tạp trên đếm phép nhân và khung điều khiển trong mô hình chi phí đơn vị. Giai thừa tạo số nguyên rất lớn khi \(n\) tăng; chi phí nhân các số nhiều bit và bộ nhớ lưu kết quả thực tế không còn là hằng số. Vì vậy `O(1)` bộ nhớ phụ trợ của cách lặp **không** có nghĩa tổng bộ nhớ chương trình là hằng số nếu tính cả số nguyên kết quả.
+**Limitations of the table:** these complexities count multiplications and control frames in a unit-cost model. Factorial produces huge integers as `n` grows; multi-bit integer multiplication cost and memory to store the result are no longer constant in practice. Thus `O(1)` auxiliary space for iteration does **not** mean total program memory is constant if the resulting integer is counted.
 
-Đệ quy không nhất thiết chậm hơn một cách tuyệt đối, cũng không nhất thiết dùng bộ nhớ \(O(n)\) với mọi thuật toán: chiều sâu đệ quy có thể là \(O(\log n)\), \(O(h)\) theo chiều cao cây, hoặc một giới hạn khác. Phải phân tích từng bài toán và môi trường thực thi.
+Recursion is not unconditionally slower, nor does it always use \(O(n)\) space across all algorithms: recursion depth can be \(O(\log n)\), \(O(h)\) for tree height, or another bound. One must analyze each problem and execution environment individually.
 
-## 6. Chuyển đệ quy thành lặp và ngược lại
+## 6. Converting Recursion to Iteration and Vice Versa
 
-Về ý tưởng, mỗi lời gọi đệ quy có thể được mô phỏng bằng một cấu trúc dữ liệu lưu **những công việc chưa hoàn thành**. Ngược lại, nhiều vòng lặp có thể được mô tả bằng một hàm đệ quy mang theo trạng thái.
+Conceptually, any recursion can be simulated using a data structure storing **pending work**. Conversely, many loops can be expressed as a recursive function carrying state.
 
-### 6.1. Đệ quy mang biến tích lũy
+### 6.1. Recursion Carrying an Accumulator
 
-Thay vì đợi kết quả `(n-1)!` để nhân sau, ta chuyển kết quả đang có xuống lời gọi kế tiếp:
+Instead of waiting for `(n-1)!` to multiply afterward, pass the running product down to the next call:
 
 ```python
 def giai_thua_tich_luy(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     def buoc(k: int, tich: int) -> int:
         if k > n:
@@ -290,16 +290,16 @@ def giai_thua_tich_luy(n: int) -> int:
 assert giai_thua_tich_luy(5) == 120
 ```
 
-Lời gọi `buoc(...)` là thao tác cuối cùng của hàm ở nhánh đệ quy. Đây là **đệ quy đuôi** (*tail recursion*). Về mặt lý thuyết, trình biên dịch hoặc bộ thông dịch **có thể** tối ưu một số lời gọi đuôi để không tăng khung ngăn xếp.
+The call `buoc(...)` is the very last operation of the function in the recursive branch. This is **tail recursion**. In theory, a compiler or interpreter **may** optimize certain tail calls to avoid growing the call stack.
 
-**Nhưng Python tiêu chuẩn không bảo đảm tối ưu lời gọi đuôi**; đoạn mã trên vẫn có giới hạn chiều sâu lời gọi. Vì vậy, nếu muốn tránh ngăn xếp đệ quy trong Python, nên dùng vòng lặp thay vì chỉ đổi sang đệ quy đuôi.
+**However, standard Python does not guarantee tail-call optimization**; the code above remains subject to call-depth limits. Therefore, to avoid recursion stack usage in Python, use a loop rather than merely switching to tail recursion.
 
-### 6.2. Viết lại bằng vòng lặp
+### 6.2. Rewriting with a Loop
 
 ```python
 def giai_thua_tich_luy_lap(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     k = 1
     tich = 1
@@ -309,44 +309,44 @@ def giai_thua_tich_luy_lap(n: int) -> int:
     return tich
 ```
 
-Biến `k`, `tich` trong vòng lặp tương ứng với tham số `k`, `tich` của lời gọi đệ quy. Điều kiện chuyển trạng thái là như nhau, nhưng cách lặp không cần giữ một khung hàm mới ở mỗi bước.
+Variables `k`, `tich` in the loop correspond to parameters `k`, `tich` of the recursive call. State-transition conditions match, yet the loop needs no new stack frame per step.
 
-### 6.3. Mô phỏng đệ quy bằng ngăn xếp tường minh
+### 6.3. Simulating Recursion with an Explicit Stack
 
-Nếu đệ quy xử lý nhiều nhánh hoặc cần thực hiện thao tác **sau** khi các bài toán con hoàn thành, một cặp biến đơn giản có thể không đủ. Khi đó ta lưu các tác vụ chưa xử lý trong một **ngăn xếp do chương trình quản lý**.
+If recursion handles multiple branches or must perform work **after** subproblems complete, a simple pair of variables may not suffice. Then we store pending tasks on a **program-managed stack**.
 
 ```text
-NGAN_XEP <- [công_việc_gốc]
-TRONG KHI NGAN_XEP không rỗng:
-    công_việc <- lấy phần tử cuối
-    NẾU công_việc là trường hợp cơ sở:
-        xử lý trực tiếp
-    NGƯỢC LẠI:
-        thêm các công_việc_con vào ngăn xếp
+STACK <- [root_task]
+WHILE STACK is not empty:
+    task <- pop top item
+    IF task is base case:
+        handle directly
+    ELSE:
+        push sub_tasks onto stack
 ```
 
-Việc chuyển sang ngăn xếp tường minh **không tự động giảm bậc bộ nhớ**: nếu thuật toán cần giữ \(O(n)\) tác vụ chưa xử lý, ngăn xếp tường minh vẫn có thể chiếm \(O(n)\). Lợi ích có thể là kiểm soát tài nguyên, tránh giới hạn lời gọi hoặc điều khiển rõ thứ tự xử lý.
+Switching to an explicit stack **does not automatically lower memory order**: if the algorithm must hold \(O(n)\) pending tasks, the explicit stack can still occupy \(O(n)\). Benefits can include controlling resources, avoiding call-depth limits, or explicitly controlling processing order.
 
-## 7. Fibonacci: ví dụ về đệ quy chồng lặp
+## 7. Fibonacci: An Example of Overlapping Recursion
 
-Dãy Fibonacci được định nghĩa:
+The Fibonacci sequence is defined by:
 
 \[
-F(0)=0,\quad F(1)=1,\quad F(n)=F(n-1)+F(n-2)\text{ với }n\ge2.
+F(0)=0,\quad F(1)=1,\quad F(n)=F(n-1)+F(n-2)\text{ for }n\ge2.
 \]
 
-Công thức đệ quy ngắn gọn:
+Concise recursive formula:
 
 ```python
 def fibonacci_de_quy(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n < 2:
         return n
     return fibonacci_de_quy(n - 1) + fibonacci_de_quy(n - 2)
 ```
 
-Với `F(5)`, lời gọi `F(3)` xuất hiện ở nhiều nhánh:
+For `F(5)`, the call `F(3)` appears in multiple branches:
 
 ```text
 F(5)
@@ -360,11 +360,11 @@ F(5)
     └── F(1)
 ```
 
-Vì những bài toán con giống nhau bị tính lại, số lời gọi tăng theo hàm mũ. Có thể phát biểu thời gian của cách đệ quy ngây thơ là **\(O(2^n)\)** như một cận trên đơn giản; phân tích chặt hơn cho số lời gọi là \(\Theta(\varphi^n)\), với \(\varphi=(1+\sqrt5)/2\). Chiều sâu lời gọi tối đa vẫn chỉ \(O(n)\).
+Because identical subproblems are recomputed, call count grows exponentially. One can state naive recursion's time as **\(O(2^n)\)** as a simple upper bound; tighter analysis gives call count \(\Theta(\varphi^n)\), with \(\varphi=(1+\sqrt5)/2\). Maximum call depth remains only \(O(n)\).
 
-**Bài học:** đệ quy không tự động đồng nghĩa thuật toán hiệu quả. Nếu cây lời gọi chứa nhiều bài toán con trùng nhau, cần cân nhắc **ghi nhớ kết quả** (*memoization*) hoặc **quy hoạch động**.
+**Lesson:** recursion does not automatically imply an efficient algorithm. When the call tree contains many overlapping subproblems, consider **memoization** or **dynamic programming**.
 
-### 7.1. Ghi nhớ kết quả
+### 7.1. Memoization
 
 ```python
 from functools import lru_cache
@@ -373,7 +373,7 @@ from functools import lru_cache
 @lru_cache(maxsize=None)
 def fibonacci_nho(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n < 2:
         return n
     return fibonacci_nho(n - 1) + fibonacci_nho(n - 2)
@@ -382,18 +382,18 @@ def fibonacci_nho(n: int) -> int:
 assert fibonacci_nho(10) == 55
 ```
 
-Với một lần tính và bộ nhớ đệm ban đầu trống, mỗi giá trị `F(k)` từ 0 đến `n` chỉ được tính thật sự một lần; số trạng thái con là \(O(n)\). Theo mô hình các phép cộng có chi phí đơn vị, thời gian \(O(n)\), bộ nhớ lưu cache \(O(n)\), và lời gọi đệ quy có thể sâu \(O(n)\).
+For a single call with an initially empty cache, each value `F(k)` from 0 to `n` is actually computed once; the number of sub-states is \(O(n)\). Under a unit-cost addition model, time is \(O(n)\), cache memory is \(O(n)\), and recursion depth can still reach \(O(n)\).
 
-Ghi nhớ kết quả có thể làm giảm lượng tính toán lặp lại **nhưng không loại bỏ giới hạn chiều sâu đệ quy**. Cache không phải lựa chọn phù hợp cho mọi bài toán, đặc biệt nếu dữ liệu đầu vào thay đổi trong lúc xử lý hoặc hàm có tác dụng phụ cần thực hiện mỗi lần gọi.
+Memoization reduces duplicate computation **yet does not eliminate recursion-depth limits**. Caching is not suitable for every problem, especially if input data mutates during processing or the function has side effects required on every call.
 
-### 7.2. Quy hoạch động theo cách lặp
+### 7.2. Iterative Dynamic Programming
 
-Chỉ cần giữ hai giá trị Fibonacci gần nhất:
+Only the two most recent Fibonacci values are needed:
 
 ```python
 def fibonacci_lap(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     a, b = 0, 1
     for _ in range(n):
@@ -404,26 +404,26 @@ def fibonacci_lap(n: int) -> int:
 assert [fibonacci_lap(i) for i in range(7)] == [0, 1, 1, 2, 3, 5, 8]
 ```
 
-Ở đầu mỗi vòng, `a=F(k)` và `b=F(k+1)` sau `k` lần cập nhật. Phép gán đồng thời đưa cặp thành `(F(k+1), F(k+2))`. Đây là bất biến giúp chứng minh kết quả khi vòng kết thúc ở `k=n`.
+At the start of each iteration, `a=F(k)` and `b=F(k+1)` after `k` updates. Simultaneous assignment advances the pair to `(F(k+1), F(k+2))`. This invariant proves the result when the loop finishes at `k=n`.
 
-Trong mô hình cộng số có chi phí đơn vị, cách lặp dùng thời gian \(O(n)\) và bộ nhớ điều khiển \(O(1)\), không có ngăn xếp đệ quy hay bảng cache kích thước \(n\). Nhưng với số nguyên Fibonacci lớn, số bit của giá trị tăng theo \(n\); chi phí cộng và lưu chính các giá trị này không phải hằng số theo độ dài bit.
+Under a unit-cost addition model, the iterative version uses \(O(n)\) time and \(O(1)\) control space, with no recursion stack or cache table of size \(n\). However, for large Fibonacci numbers, the bit-length of values grows as \(n\); addition and storage of the numbers themselves are not constant cost in bit-length.
 
-| Phương án Fibonacci | Thời gian (phép toán đơn vị) | Bộ nhớ phụ trợ | Đặc điểm |
+| Fibonacci Approach | Time (unit operations) | Auxiliary Space | Characteristics |
 | --- | --- | --- | --- |
-| Đệ quy ngây thơ | \(O(2^n)\) cận trên; thực tế tăng hàm mũ | \(O(n)\) ngăn xếp | Rõ định nghĩa nhưng tính lặp bài toán con. |
-| Đệ quy + memoization | \(O(n)\) | \(O(n)\) cache và ngăn xếp | Giảm tính trùng, vẫn có chiều sâu lời gọi. |
-| Lặp hai biến | \(O(n)\) | \(O(1)\) biến điều khiển | Ít bộ nhớ phụ trợ, phù hợp tính tuần tự. |
+| Naive recursion | \(O(2^n)\) upper bound; actually exponential | \(O(n)\) stack | Clear definition yet recomputes subproblems. |
+| Recursion + memoization | \(O(n)\) | \(O(n)\) cache and stack | Eliminates recomputation, still has call depth. |
+| Two-variable iteration | \(O(n)\) | \(O(1)\) control variables | Minimal auxiliary space, suited for sequential computation. |
 
-## 8. Tìm kiếm nhị phân: cùng ý tưởng theo hai dạng
+## 8. Binary Search: Same Idea in Two Forms
 
-Với **mảng đã sắp xếp không giảm** và có thể truy cập phần tử theo chỉ số trong \(O(1)\), tìm kiếm nhị phân liên tục loại bỏ khoảng một nửa không gian tìm.
+Given an **array sorted non-decreasingly** with \(O(1)\) indexed access, binary search repeatedly discards roughly half the search space.
 
-### 8.1. Phiên bản lặp
+### 8.1. Iterative Version
 
 ```python
 def tim_nhi_phan_lap(a: list[int], x: int) -> int | None:
-    """a phải được sắp xếp không giảm; trả một vị trí khớp hoặc None."""
-    left, right = 0, len(a)  # Khoảng nửa mở [left, right)
+    """a must be sorted non-decreasingly; return a matching index or None."""
+    left, right = 0, len(a)  # Half-open interval [left, right)
 
     while left < right:
         mid = left + (right - left) // 2
@@ -436,11 +436,11 @@ def tim_nhi_phan_lap(a: list[int], x: int) -> int | None:
     return None
 ```
 
-### 8.2. Phiên bản đệ quy
+### 8.2. Recursive Version
 
 ```python
 def tim_nhi_phan_de_quy(a: list[int], x: int) -> int | None:
-    """a phải được sắp xếp không giảm; trả một vị trí khớp hoặc None."""
+    """a must be sorted non-decreasingly; return a matching index or None."""
     def tim(left: int, right: int) -> int | None:
         if left >= right:
             return None
@@ -462,42 +462,42 @@ assert tim_nhi_phan_lap(du_lieu, 11) is None
 assert tim_nhi_phan_de_quy(du_lieu, 11) is None
 ```
 
-Trong hai phiên bản:
+In both versions:
 
-- **Trạng thái** là khoảng chỉ số ứng viên `[left, right)`.
-- **Bất biến:** nếu `x` tồn tại, có ít nhất một vị trí chứa `x` trong khoảng ứng viên.
-- **Tiến triển:** mỗi nhánh loại bỏ ít nhất phần tử giữa; độ dài khoảng giảm nghiêm ngặt.
-- **Điều kiện dừng:** tìm thấy `x` hoặc khoảng trở nên rỗng.
+- **State** is the candidate index interval `[left, right)`.
+- **Invariant:** if `x` exists, at least one position containing `x` lies inside the candidate interval.
+- **Progress:** each branch discards at least the middle element; interval length strictly decreases.
+- **Stopping condition:** `x` is found or the interval becomes empty.
 
-Theo số lần xem phần tử giữa, cả hai dùng \(O(\log n)\) thời gian trong trường hợp xấu nhất. Phiên bản lặp có \(O(1)\) bộ nhớ điều khiển; phiên bản đệ quy có \(O(\log n)\) khung lời gọi trong trường hợp xấu nhất.
+In terms of middle-element inspections, both take \(O(\log n)\) worst-case time. The iterative version uses \(O(1)\) control space; the recursive version uses \(O(\log n)\) call frames in the worst case.
 
-**Không được bỏ tiền điều kiện mảng đã sắp xếp.** Ví dụ, với mảng chưa sắp, quyết định “`x` lớn hơn phần tử giữa thì bỏ nửa trái” có thể loại bỏ luôn vị trí chứa đáp án. Một thuật toán hoàn toàn đúng trong một tiền điều kiện có thể sai nếu sử dụng ngoài tiền điều kiện đó.
+**Never omit the sorted-array precondition.** For instance, on an unsorted array, deciding "if `x` is larger than middle, discard the left half" can discard the very position holding the answer. An algorithm completely correct under one precondition can fail if used outside it.
 
-### 8.3. Đừng cắt danh sách trong mỗi lần đệ quy nếu cần tránh sao chép
+### 8.3. Do Not Slice Lists on Each Recursive Step When Copying Must Be Avoided
 
-Cách viết `tim(a[:mid], x)` hoặc `tim(a[mid+1:], x)` có thể dễ hiểu nhưng trong Python, **lát cắt danh sách tạo danh sách mới** và sao chép các phần tử tham chiếu trong lát cắt. Khi ấy mỗi bước không còn chỉ tốn \(O(1)\) cho việc giới hạn vùng tìm; tổng thời gian có thể thành \(O(n)\) do các lần sao chép và dùng thêm bộ nhớ.
+Writing `tim(a[:mid], x)` or `tim(a[mid+1:], x)` may look clear, yet in Python, **list slicing creates a new list** and copies the referenced elements in the slice. Each step then no longer costs \(O(1)\) to narrow the search region; total time can become \(O(n)\) from copying and extra memory usage.
 
-Truyền **chỉ số trái/phải** như ví dụ trên giữ được ý tưởng giảm bài toán mà không cần sao chép mảng đầu vào.
+Passing **left/right indices** as in the example above preserves the problem-reduction idea without copying the input array.
 
-## 9. Đệ quy trên cây và đồ thị
+## 9. Recursion on Trees and Graphs
 
-Cây là cấu trúc có các nút và quan hệ cha–con. Nút con có thể là gốc của **một cây con**; vì thế bài toán duyệt cây rất phù hợp với đệ quy.
+A tree is a structure with nodes and parent–child relationships. A child node can itself be the root of **a subtree**; thus tree traversal fits recursion very naturally.
 
-### 9.1. Duyệt cây theo chiều sâu
+### 9.1. Depth-First Tree Traversal
 
-Giả sử một cây thư mục hoặc chuyên mục sách:
+Suppose we have a directory or book category tree:
 
 ```text
-Khoa học máy tính
-├── Thuật toán
-│   ├── Tìm kiếm
-│   └── Sắp xếp
-└── Hệ thống
-    ├── Hệ điều hành
-    └── Mạng máy tính
+Computer Science
+├── Algorithms
+│   ├── Searching
+│   └── Sorting
+└── Systems
+    ├── Operating Systems
+    └── Computer Networks
 ```
 
-Ta có thể duyệt theo kiểu **thăm nút trước, sau đó thăm các con** (*preorder*):
+We can traverse **node first, then children** (*preorder*):
 
 ```python
 def duyet_cay(nut: dict) -> list[str]:
@@ -513,36 +513,36 @@ def duyet_cay(nut: dict) -> list[str]:
 
 
 goc = {
-    "ten": "Khoa học máy tính",
+    "ten": "Computer Science",
     "con": [
-        {"ten": "Thuật toán", "con": [{"ten": "Tìm kiếm"}, {"ten": "Sắp xếp"}]},
-        {"ten": "Hệ thống", "con": [{"ten": "Hệ điều hành"}, {"ten": "Mạng máy tính"}]},
+        {"ten": "Algorithms", "con": [{"ten": "Searching"}, {"ten": "Sorting"}]},
+        {"ten": "Systems", "con": [{"ten": "Operating Systems"}, {"ten": "Computer Networks"}]},
     ],
 }
 
 assert duyet_cay(goc) == [
-    "Khoa học máy tính", "Thuật toán", "Tìm kiếm",
-    "Sắp xếp", "Hệ thống", "Hệ điều hành", "Mạng máy tính",
+    "Computer Science", "Algorithms", "Searching",
+    "Sorting", "Systems", "Operating Systems", "Computer Networks",
 ]
 ```
 
-Ví dụ giả định đầu vào là **một cây hữu hạn không có vòng tham chiếu**. Nếu một nút có thể dẫn ngược về tổ tiên qua tham chiếu, thuật toán này có thể gọi lại những nút cũ mãi và không còn phù hợp.
+The example assumes the input is **a finite tree with no reference cycles**. If a node can point back to an ancestor via references, this algorithm can revisit old nodes forever and is no longer suitable.
 
-### 9.2. Độ phức tạp duyệt cây
+### 9.2. Tree Traversal Complexity
 
-Giả sử cây có \(N\) nút, mỗi nút được thăm một lần; việc tạo/ghép danh sách ở ví dụ trên có thể được tính theo số phần tử được ghép.
+Suppose the tree has \(N\) nodes, each visited once; creating/concatenating lists in the example above can be counted by elements appended.
 
-- Nếu xử lý mỗi nút trong \(O(1)\), như phiên bản dùng một danh sách kết quả chung và thêm đúng một tên cho mỗi nút ở trên, duyệt cây có thời gian \(O(N)\).
-- Chiều sâu ngăn xếp lời gọi là \(O(h)\), với \(h\) là chiều cao cây.
-- Nếu **lưu toàn bộ kết quả** trong danh sách, phải dùng thêm \(O(N)\) bộ nhớ cho danh sách đó.
+- If processing each node takes \(O(1)\), as in the version sharing one result list and appending one name per node above, tree traversal takes \(O(N)\) time.
+- Call stack depth is \(O(h)\), where \(h\) is tree height.
+- If **storing the entire result** in a list, an extra \(O(N)\) memory is used for that list.
 
-Cây cân bằng có thể có \(h=O(\log N)\), nhưng cây lệch hoàn toàn có thể có \(h=O(N)\). Không nên mặc định đệ quy trên mọi cây đều có chiều sâu logarit.
+A balanced tree can have \(h=O(\log N)\), yet a completely skewed tree can have \(h=O(N)\). One must not assume recursion on every tree has logarithmic depth.
 
-Nếu thay phiên bản trên bằng cách **trả danh sách riêng từ từng cây con rồi ghép** vào danh sách cha, chi phí sao chép/ghép có thể lớn hơn \(O(N)\): cùng một tên có thể bị sao chép qua nhiều tầng. Vì thế cần tính cả chi phí **tạo và kết hợp kết quả**, không chỉ đếm số nút đã ghé thăm.
+If the version above were replaced by **returning a separate list from each subtree and concatenating** into the parent list, copying/merging cost could exceed \(O(N)\): the same name might be copied across multiple levels. Thus one must count the cost of **building and combining results**, not merely visited nodes.
 
-### 9.3. Khi cấu trúc có chu trình: duyệt đồ thị
+### 9.3. When Structures Have Cycles: Graph Traversal
 
-Đồ thị có thể có đường quay lại một đỉnh đã thăm. Ta cần một tập `da_tham` để tránh duyệt lặp:
+A graph can have paths returning to an already-visited vertex. We need a `da_tham` (*visited*) set to avoid infinite revisiting:
 
 ```python
 def dfs_de_quy(do_thi: dict[str, list[str]], bat_dau: str) -> list[str]:
@@ -564,15 +564,15 @@ def dfs_de_quy(do_thi: dict[str, list[str]], bat_dau: str) -> list[str]:
 do_thi = {
     "A": ["B", "C"],
     "B": ["D"],
-    "C": ["A"],  # Quay lại A tạo chu trình.
+    "C": ["A"],  # Back to A forming a cycle.
     "D": [],
 }
 assert dfs_de_quy(do_thi, "A") == ["A", "B", "D", "C"]
 ```
 
-Khi lưu đồ thị bằng danh sách kề, mỗi đỉnh được xử lý một lần và mỗi cạnh trong các danh sách kề được xét hữu hạn lần. Với \(V\) đỉnh và \(E\) cạnh, DFS có thời gian \(O(V+E)\) đối với phần đồ thị được thăm; tập đã thăm và ngăn xếp dùng \(O(V)\) bộ nhớ trong trường hợp xấu nhất.
+When storing the graph as an adjacency list, each vertex is processed once and each edge in adjacency lists is inspected finitely many times. With \(V\) vertices and \(E\) edges, DFS takes \(O(V+E)\) time on the visited portion of the graph; the visited set and stack use \(O(V)\) space in the worst case.
 
-Với đồ thị lớn hoặc có một đường rất sâu, phiên bản đệ quy có thể vượt giới hạn ngăn xếp. Có thể thay bằng **DFS với ngăn xếp tường minh**:
+For large graphs or very deep paths, the recursive version can exceed stack limits. It can be replaced by **DFS with an explicit stack**:
 
 ```python
 def dfs_lap(do_thi: dict[str, list[str]], bat_dau: str) -> list[str]:
@@ -588,7 +588,7 @@ def dfs_lap(do_thi: dict[str, list[str]], bat_dau: str) -> list[str]:
         da_tham.add(dinh)
         thu_tu.append(dinh)
 
-        # Đẩy ngược để thứ tự thăm gần với DFS đệ quy ở ví dụ.
+        # Push in reverse so visit order matches recursive DFS in example.
         for ke in reversed(do_thi.get(dinh, [])):
             if ke not in da_tham:
                 ngan_xep.append(ke)
@@ -599,60 +599,60 @@ def dfs_lap(do_thi: dict[str, list[str]], bat_dau: str) -> list[str]:
 assert dfs_lap(do_thi, "A") == ["A", "B", "D", "C"]
 ```
 
-Đối với đồ thị bất kỳ, các đỉnh chưa được đánh dấu có thể được đẩy vào ngăn xếp **nhiều lần** trước khi được thăm. Để giới hạn chặt kích thước ngăn xếp ở \(O(V)\), có thể đánh dấu ngay **khi đưa vào ngăn xếp**; nhưng làm vậy có thể thay đổi thứ tự DFS trong một số trường hợp. Phiên bản minh họa bên trên dùng \(O(V+E)\) thời gian và có thể có \(O(E)\) phần tử chờ trong ngăn xếp ở một số đồ thị nếu cho phép đẩy trùng. Điều quan trọng là xác định rõ **thời điểm đánh dấu** và **cách duy trì thứ tự duyệt**.
+On an arbitrary graph, unmarked vertices can be pushed onto the stack **multiple times** before being visited. To strictly cap stack size at \(O(V)\), one can mark **upon pushing onto the stack**; yet doing so can alter DFS visit order in some cases. The illustrative version above runs in \(O(V+E)\) time and can hold \(O(E)\) pending entries on the stack in some graphs if duplicate pushes are permitted. What matters is specifying **when marking happens** and **how traversal order is maintained**.
 
-Trong hệ thống thật, duyệt cấu trúc thư mục có thể gặp **liên kết tượng trưng (*symbolic link*)**, quyền truy cập, tệp bị thay đổi giữa lúc duyệt hoặc vòng tham chiếu. Thuật toán cần thêm quy tắc dừng, xử lý lỗi và bảo vệ tài nguyên; phiên bản cây lý tưởng chưa giải quyết hết những tình huống đó.
+In real systems, traversing a directory structure may encounter **symbolic links**, access permissions, files mutated mid-traversal, or reference cycles. Algorithms need extra stopping rules, error handling, and resource safeguards; the idealized tree version does not cover all such situations.
 
-## 10. Chia để trị: khi đệ quy tạo nhiều bài toán con
+## 10. Divide and Conquer: When Recursion Spawns Multiple Subproblems
 
-Không phải mọi hàm đệ quy chỉ gọi chính mình **một lần**. Một thuật toán **chia để trị** (*divide and conquer*) thường:
+Not every recursive function calls itself **only once**. A **divide-and-conquer** algorithm typically:
 
-1. Chia bài toán lớn thành nhiều bài toán con nhỏ hơn.
-2. Giải các bài toán con (thường bằng đệ quy).
-3. Ghép kết quả thành lời giải bài toán ban đầu.
+1. Divides a large problem into multiple smaller subproblems.
+2. Solves the subproblems (usually recursively).
+3. Combines the results into the solution for the original problem.
 
-Ví dụ, **merge sort** chia một dãy thành hai nửa, sắp xếp từng nửa, rồi trộn hai nửa đã sắp xếp.
+For example, **merge sort** splits a sequence into two halves, sorts each half, and then merges the two sorted halves.
 
 ```text
-SAP_XEP_TRON(a):
-    nếu a có tối đa 1 phần tử:
-        trả a
-    chia a thành left và right
-    sorted_left  = SAP_XEP_TRON(left)
-    sorted_right = SAP_XEP_TRON(right)
-    trả TRON_HAI_DAY_DA_SAP_XEP(sorted_left, sorted_right)
+MERGE_SORT(a):
+    if a has at most 1 element:
+        return a
+    split a into left and right
+    sorted_left  = MERGE_SORT(left)
+    sorted_right = MERGE_SORT(right)
+    return MERGE_TWO_SORTED(sorted_left, sorted_right)
 ```
 
-Nếu chia khá cân bằng, với chi phí trộn hai dãy có tổng \(n\) phần tử là \(\Theta(n)\), thời gian thỏa một hệ thức truy hồi dạng:
+If split fairly evenly, with merging two sequences totaling \(n\) elements costing \(\Theta(n)\), runtime satisfies a recurrence of the form:
 
 \[
 T(n)=2T(n/2)+\Theta(n).
 \]
 
-Có khoảng \(\log_2 n\) tầng chia đôi; tổng công việc trộn ở mỗi tầng là \(\Theta(n)\), do đó:
+There are roughly \(\log_2 n\) splitting levels; total merge work at each level is \(\Theta(n)\), so:
 
 \[
 \boxed{T(n)=\Theta(n\log n)}.
 \]
 
-**So sánh quan trọng:** tìm kiếm nhị phân cũng chia đôi, nhưng sau mỗi bước chỉ tiếp tục xử lý **một nửa**. Merge sort xử lý **cả hai nửa** và thêm chi phí trộn. Vì vậy không thể thấy “đệ quy chia đôi” là kết luận ngay \(O(\log n)\).
+**Important comparison:** binary search also splits in half, yet after each step continues processing **only one half**. Merge sort processes **both halves** and adds merge cost. Thus seeing "halving recursion" does not immediately imply \(O(\log n)\).
 
-### 10.1. Phân tích hệ thức truy hồi khác nhau
+### 10.1. Analyzing Different Recurrence Relations
 
-| Mẫu đệ quy | Mô hình chi phí | Bậc thời gian điển hình |
+| Recursion Pattern | Cost Model | Typical Time Order |
 | --- | --- | --- |
-| Giai thừa | \(T(n)=T(n-1)+\Theta(1)\) | \(\Theta(n)\) theo phép toán đơn vị. |
-| Tìm nhị phân | \(T(n)=T(n/2)+\Theta(1)\) | \(\Theta(\log n)\). |
+| Factorial | \(T(n)=T(n-1)+\Theta(1)\) | \(\Theta(n)\) under unit operations. |
+| Binary search | \(T(n)=T(n/2)+\Theta(1)\) | \(\Theta(\log n)\). |
 | Merge sort | \(T(n)=2T(n/2)+\Theta(n)\) | \(\Theta(n\log n)\). |
-| Fibonacci ngây thơ | \(T(n)=T(n-1)+T(n-2)+\Theta(1)\) | Tăng hàm mũ, \(\Theta(\varphi^n)\). |
+| Naive Fibonacci | \(T(n)=T(n-1)+T(n-2)+\Theta(1)\) | Exponential growth, \(\Theta(\varphi^n)\). |
 
-Hệ thức truy hồi chỉ có ích khi **chi phí mỗi bước, kích thước bài toán con, trường hợp cơ sở và giả định** được xác định. Đừng dùng cùng một công thức cho các thuật toán khác nhau chỉ vì đều có lời gọi đệ quy.
+Recurrence relations are useful only when **per-step cost, subproblem sizes, base cases, and assumptions** are defined. Do not apply the same formula to different algorithms merely because both contain recursive calls.
 
-## 11. Đệ quy, bộ nhớ và giới hạn trong ngôn ngữ thực thi
+## 11. Recursion, Memory, and Execution-Language Limits
 
-### 11.1. Giới hạn chiều sâu
+### 11.1. Depth Limits
 
-Trong Python, gọi đệ quy quá sâu thường phát sinh `RecursionError`. Trong những ngôn ngữ và môi trường khác, ngăn xếp của luồng có thể bị tràn hoặc chương trình bị kết thúc khi vượt giới hạn.
+In Python, recursing too deeply typically raises `RecursionError`. In other languages and environments, the thread stack may overflow or the process may terminate when limits are exceeded.
 
 ```python
 def dem_lui_de_quy(n: int) -> int:
@@ -661,72 +661,72 @@ def dem_lui_de_quy(n: int) -> int:
     return 1 + dem_lui_de_quy(n - 1)
 ```
 
-Hàm trên có thể trả đúng với \(n\) nhỏ, nhưng với \(n\) đủ lớn, số khung lời gọi tăng lên và có nguy cơ vượt giới hạn. Nó cũng **không được thiết kế cho \(n<0\)**: khi đó `n` giảm mãi và không đạt cơ sở `n==0`.
+The function above may return accurately for small `n`, yet for sufficiently large `n`, call frames accumulate and risk exceeding limits. It is also **not designed for \(n<0\)**: then `n` decreases forever without ever reaching the base case `n==0`.
 
-Không nên cố nâng giới hạn đệ quy một cách tùy tiện để “chữa” một thuật toán sai hoặc để xử lý cấu trúc cực sâu. Cần kiểm tra tính tiến triển, lựa chọn hiện thực lặp hoặc chia nhỏ xử lý và đặt giới hạn dữ liệu hợp lý.
+One should not arbitrarily raise the recursion limit to "fix" a buggy algorithm or handle extraordinarily deep structures. Verify progress, choose an iterative implementation or chunked processing, and set sensible data limits.
 
-### 11.2. Đệ quy đuôi không đồng nghĩa tối ưu ngăn xếp
+### 11.2. Tail Recursion Does Not Automatically Mean Stack Optimization
 
-Một hàm có **lời gọi đuôi** khi lời gọi đệ quy là thao tác cuối của nhánh, không cần xử lý gì sau khi kết quả trở về. Một số trình biên dịch/ngôn ngữ có thể áp dụng **tối ưu lời gọi đuôi** (*tail-call optimization*) để tái sử dụng khung thực thi.
+A function has a **tail call** when the recursive call is the very last operation of a branch, requiring no further work once the result returns. Some compilers/languages can apply **tail-call optimization** to reuse the execution frame.
 
-Tuy nhiên:
+However:
 
-- Không phải ngôn ngữ nào cũng bảo đảm tối ưu này.
-- Không phải mọi lời gọi đệ quy đều ở vị trí đuôi.
-- Bảo đảm về stack cần dựa trên ngôn ngữ, trình biên dịch và môi trường chạy cụ thể.
+- Not every language guarantees this optimization.
+- Not every recursive call sits in tail position.
+- Stack guarantees depend on the specific language, compiler, and runtime environment.
 
-Đừng đánh giá bộ nhớ của một thuật toán chỉ từ “đệ quy đuôi” nếu môi trường chưa bảo đảm tối ưu.
+Do not judge an algorithm's space usage purely from "tail recursion" if the environment does not guarantee optimization.
 
-### 11.3. Khi đầu vào không đáng tin cậy
+### 11.3. When Input Is Untrusted
 
-Trong máy chủ web, trình xử lý JSON lồng nhau, biểu thức do người dùng nhập hoặc dữ liệu cây từ dịch vụ ngoài, độ sâu cấu trúc có thể bị kiểm soát bởi người gửi.
+In web servers, nested JSON parsers, user-entered expressions, or tree data from external services, structure depth may be controlled by the sender.
 
-Một chương trình đệ quy không giới hạn độ sâu có thể:
+An unbounded-depth recursive program can:
 
-- Tốn ngăn xếp, CPU và bộ nhớ bất thường.
-- Gặp lỗi xử lý đối với tài liệu lồng rất sâu.
-- Bị lợi dụng để gây cạn tài nguyên nếu không có giới hạn phù hợp.
+- Consume abnormal stack, CPU, and memory.
+- Fail on deeply nested documents.
+- Be exploited to exhaust resources if proper limits are absent.
 
-Vì vậy đặc tả đầu vào nên nêu **độ sâu tối đa, kích thước tối đa, cách xử lý chu trình, timeout và chính sách lỗi**. Dùng vòng lặp không tự giải quyết mọi vấn đề: nếu cây có hàng tỷ nút, lượng công việc vẫn có thể quá lớn.
+Therefore, input specifications should state **maximum depth, maximum size, cycle handling, timeouts, and error policies**. Switching to a loop does not automatically solve everything: if a tree has billions of nodes, the total work can still be too large.
 
-## 12. Từ thuật toán tới hệ điều hành, mạng và cơ sở dữ liệu
+## 12. From Algorithms to Operating Systems, Networks, and Databases
 
-Tư duy lặp/đệ quy xuất hiện trong nhiều tầng của hệ thống:
+Iterative and recursive thinking appear across many system layers:
 
-| Lĩnh vực | Dạng bài toán | Lựa chọn và ràng buộc |
+| Domain | Problem Type | Choices and Constraints |
 | --- | --- | --- |
-| **Hệ điều hành** | Bộ lập lịch lặp qua hàng đợi tác vụ, trình duyệt cây thư mục. | Vòng lặp phù hợp xử lý liên tục; đệ quy duyệt cây cần giới hạn chiều sâu và tránh chu trình liên kết. |
-| **Mạng** | Đọc từng thông điệp, phân tích cấu trúc gói hoặc cây biểu diễn giao thức. | Vòng lặp nhận/xử lý yêu cầu; khi đệ quy trên dữ liệu lồng nhau cần kiểm soát đầu vào. |
-| **Cơ sở dữ liệu** | Quét bản ghi, duyệt cây chỉ mục, xử lý quan hệ phân cấp. | Vòng lặp phù hợp quét; truy vấn đệ quy hoặc cấu trúc cây hữu ích cho dữ liệu có quan hệ cha–con. |
-| **Ứng dụng** | Tính tổng giao dịch, duyệt giỏ hàng phân nhóm, duyệt cây giao diện. | Chọn theo cấu trúc dữ liệu, khả năng đọc hiểu và chi phí bộ nhớ. |
+| **Operating systems** | Scheduler looping over task queues, directory tree traversal. | Loops fit continuous processing; recursive directory walks need depth limits and symlink-cycle avoidance. |
+| **Networking** | Reading messages one by one, parsing packet structures or protocol trees. | Loops receive/handle requests; recursing on nested data requires input bounds. |
+| **Databases** | Scanning records, traversing index trees, handling hierarchical relations. | Loops fit scans; recursive queries or tree structures aid parent–child data. |
+| **Applications** | Summing transactions, traversing grouped shopping carts, walking UI trees. | Choose by data structure, readability, and memory cost. |
 
-### 12.1. Vòng lặp xử lý yêu cầu không có nghĩa thuật toán “không kết thúc”
+### 12.1. A Request-Handling Loop Does Not Mean "Non-Terminating Algorithm"
 
-Một máy chủ thường có vòng lặp chủ động chờ và tiếp nhận nhiều yêu cầu:
+A server typically runs a loop actively awaiting and accepting multiple requests:
 
 ```text
-TRONG KHI dịch_vụ_đang_chạy:
-    nhận_yêu_cầu()
-    xử_lý_yêu_cầu()
+WHILE service_is_running:
+    receive_request()
+    handle_request()
 ```
 
-Đây có thể là hành vi **đúng mục đích** của dịch vụ, không phải lỗi vô hạn. Đặc tả nên xét **mỗi yêu cầu** có được xử lý và kết thúc trong giới hạn mong muốn hay không; vòng đời toàn bộ dịch vụ có thể kéo dài cho đến khi nhận lệnh dừng.
+This can be **intended behavior** of the service, not an infinite-loop bug. Specifications should verify whether **each individual request** is processed and finishes within desired bounds; the overall service lifecycle can persist until receiving a shutdown command.
 
-Trong thực tế, máy chủ còn có mô hình bất đồng bộ, hàng đợi sự kiện, luồng và tiến trình. Một vòng lặp ở mức mô hình không đồng nghĩa toàn bộ yêu cầu được xử lý tuần tự trên một luồng.
+In practice, servers also employ asynchronous models, event queues, threads, and processes. One loop at the conceptual model level does not mean all requests run sequentially on a single thread.
 
-### 12.2. Truy vấn đệ quy trong cơ sở dữ liệu
+### 12.2. Recursive Queries in Databases
 
-Quan hệ **cha–con** như chuyên mục sách có thể được lưu trong bảng:
+A **parent–child** relationship such as book categories can be stored in a table:
 
 ```text
 categories(id, parent_id, name)
 ```
 
-Nhiều hệ quản trị cơ sở dữ liệu hỗ trợ **CTE đệ quy** (*recursive common table expression*) để duyệt phân cấp. Ý tưởng:
+Many database management systems support **recursive CTEs** (*recursive common table expressions*) to traverse hierarchies. Idea:
 
-1. Tìm nút gốc (**trường hợp cơ sở**).
-2. Lấy các nút con có `parent_id` bằng `id` của nút đã tìm (**bước đệ quy**).
-3. Tiếp tục đến khi không còn nút mới (**điều kiện kết thúc**).
+1. Find the root node (**base case**).
+2. Fetch child nodes whose `parent_id` equals the `id` of already-found nodes (**recursive step**).
+3. Continue until no new nodes remain (**termination condition**).
 
 ```sql
 WITH RECURSIVE subtree AS (
@@ -744,77 +744,77 @@ SELECT id, parent_id, name
 FROM subtree;
 ```
 
-Đây là **ví dụ cú pháp kiểu SQL hỗ trợ `WITH RECURSIVE`**, không phải cam kết mọi hệ quản trị đều có cú pháp và giới hạn thực thi giống nhau. Truy vấn giả định quan hệ phân cấp hợp lệ, không có chu trình; nếu dữ liệu tạo chu trình, `UNION ALL` có thể sinh lại bản ghi nhiều lần. Cần quy tắc ngăn chu trình, giới hạn độ sâu hoặc cơ chế phát hiện đã thăm tùy hệ quản trị và yêu cầu nghiệp vụ.
+This is an **illustrative SQL-style syntax example supporting `WITH RECURSIVE`**, not a guarantee that every DBMS shares identical syntax and execution limits. The query assumes a valid acyclic hierarchy; if data forms a cycle, `UNION ALL` can regenerate records repeatedly. Cycle-prevention rules, depth limits, or visited-node tracking are needed depending on the DBMS and business rules.
 
-### 12.3. Đệ quy logic không nhất thiết là lời gọi hàm trên ngăn xếp
+### 12.3. Logical Recursion Need Not Be Stack-Based Function Calls
 
-Một CTE đệ quy, một cấu trúc truy vấn hoặc một bộ xử lý công việc phân tán có thể dùng **định nghĩa đệ quy ở mức logic** nhưng triển khai bằng các vòng lặp, tập kết quả trung gian hoặc hàng đợi. Đừng mặc định mọi khái niệm đệ quy đều tạo ra một lời gọi hàm và một khung stack như mã Python.
+A recursive CTE, query structure, or distributed job processor can use **a recursive definition at the logical level** while executing via loops, intermediate result tables, or queues. Never assume every recursive concept creates a function call and stack frame like Python code.
 
-Điều quan trọng là tách:
+It is important to separate:
 
-- **Cách đặc tả bài toán:** một quy tắc có thể tự tham chiếu tới phiên bản nhỏ hơn.
-- **Cách thực thi:** một trình chạy có thể hiện thực bằng call stack, bảng nhớ, hàng đợi hay bộ máy khác.
+- **Problem specification:** a rule may refer to smaller instances of itself.
+- **Execution mechanism:** a runtime may implement it using a call stack, memo table, queue, or another engine.
 
-## 13. Khi nào chọn lặp, khi nào chọn đệ quy?
+## 13. When to Choose Iteration, When to Choose Recursion?
 
-Một quyết định thiết kế tốt nên xét đồng thời cấu trúc bài toán và môi trường chạy:
+A sound design decision weighs both problem structure and runtime environment:
 
-| Tình huống | Cách thường đáng cân nhắc | Lý do |
+| Situation | Approach Worth Considering | Reason |
 | --- | --- | --- |
-| Cộng, đếm, tìm cực trị trong dãy dài | **Lặp** | Trạng thái tích lũy nhỏ, dễ tránh sâu ngăn xếp. |
-| Duyệt cây nông, cấu trúc lồng nhau rõ | **Đệ quy** | Mã phản ánh trực tiếp cấu trúc dữ liệu. |
-| Duyệt cây/đồ thị sâu hoặc do người dùng cung cấp | **Lặp + ngăn xếp tường minh** | Kiểm soát độ sâu và tài nguyên rõ hơn. |
-| Tìm kiếm nhị phân trên mảng | **Cả hai** | Đều \(O(\log n)\) thời gian; lặp tiết kiệm khung stack. |
-| Fibonacci theo định nghĩa toán học | **Đệ quy để học cấu trúc** | Trực quan nhưng có thể tính trùng rất nhiều. |
-| Fibonacci cần hiệu quả | **Lặp hoặc memoization** | Tránh tính lại các bài toán con. |
-| Thuật toán chia để trị trên nhiều nhánh | **Đệ quy thường thuận** | Chia, giải và ghép bài toán con tự nhiên. |
-| Dịch vụ xử lý luồng sự kiện dài hạn | **Vòng lặp/kiến trúc sự kiện** | Vòng đời xử lý liên tục không cần tăng chiều sâu lời gọi. |
+| Summing, counting, finding extrema in long sequences | **Iteration** | Small accumulator state, easily avoids deep stack. |
+| Traversing shallow trees, clear nested structures | **Recursion** | Code mirrors data structure directly. |
+| Traversing deep or user-supplied trees/graphs | **Iteration + explicit stack** | Better control over depth and resources. |
+| Binary search on an array | **Either** | Both \(O(\log n)\) time; iteration saves stack frames. |
+| Fibonacci from mathematical definition | **Recursion for learning structure** | Intuitive yet can recompute heavily. |
+| Fibonacci needing efficiency | **Iteration or memoization** | Avoids recomputing subproblems. |
+| Multi-branch divide-and-conquer algorithms | **Recursion often convenient** | Splitting, solving, and merging subproblems is natural. |
+| Long-lived event-stream services | **Loops / event-driven architecture** | Continuous lifecycle without growing call depth. |
 
-Tiêu chí chọn không chỉ là số dòng mã. Hãy kiểm tra:
+Selection criteria go beyond line count. Check:
 
-1. **Tính đúng và dễ kiểm chứng:** bất biến hay quy nạp có diễn đạt được rõ không?
-2. **Tính dừng:** trạng thái có tiến tới điều kiện dừng trong mọi đầu vào hợp lệ không?
-3. **Tài nguyên:** số bước, chiều sâu, bộ nhớ, chi phí cấp phát và sao chép là bao nhiêu?
-4. **Đặc điểm ngôn ngữ:** có giới hạn đệ quy, có tối ưu lời gọi đuôi, có tính toán số lớn không?
-5. **Quy mô dữ liệu:** đầu vào có thể rất sâu, có chu trình hoặc không đáng tin cậy không?
-6. **Khả năng bảo trì:** người khác có dễ đọc, kiểm thử và xử lý lỗi không?
+1. **Correctness and verifiability:** can an invariant or induction proof be stated clearly?
+2. **Termination:** does state progress toward a stopping condition on all valid inputs?
+3. **Resources:** what are step count, depth, memory, allocation, and copying costs?
+4. **Language characteristics:** are there recursion limits, tail-call optimization, or big-integer arithmetic?
+5. **Data scale:** can inputs be very deep, cyclic, or untrusted?
+6. **Maintainability:** can others easily read, test, and handle errors?
 
-Không nên ép mọi bài toán thành đệ quy vì “đẹp”, cũng không nên loại bỏ đệ quy nếu nó làm cấu trúc thuật toán rõ ràng và tài nguyên được kiểm soát tốt.
+Do not force every problem into recursion because it looks "elegant," nor banish recursion when it makes algorithm structure clear and resources are well controlled.
 
-## 14. Những lỗi thường gặp và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-| Lỗi | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix Direction |
 | --- | --- | --- |
-| `while i <= n` nhưng không cập nhật `i`. | Có thể lặp vô hạn. | Xác định đại lượng phải thay đổi và chứng minh tiến triển. |
-| Quên trường hợp cơ sở. | Đệ quy không có điểm dừng. | Viết base case trước, kiểm tra đầu vào nhỏ nhất. |
-| Lời gọi đệ quy không thu nhỏ bài toán. | Có thể gọi mãi với cùng trạng thái. | Dùng hàm xếp hạng giảm nghiêm ngặt, ví dụ `n` hoặc độ dài khoảng. |
-| Chỉ xử lý `n==1`, quên `n==0`. | Sai dữ liệu biên, thậm chí không dừng. | Dựa trên miền đầu vào và quy ước toán học. |
-| Tính Fibonacci ngây thơ với `n` lớn. | Lặp lại nhiều bài toán con, thời gian hàm mũ. | Memoization hoặc quy hoạch động lặp. |
-| Dùng lát cắt mảng ở mỗi bước tìm nhị phân. | Sao chép dữ liệu, làm tăng chi phí ngoài dự kiến. | Truyền chỉ số biên thay vì tạo mảng mới. |
-| Duyệt đồ thị như cây mà không đánh dấu. | Chu trình có thể gây xử lý vô hạn. | Tập đã thăm, quy tắc xử lý trùng và tiêu chí dừng. |
-| Duyệt dữ liệu do người dùng gửi mà không giới hạn độ sâu. | Nguy cơ hết tài nguyên hoặc lỗi stack. | Giới hạn đầu vào, xử lý an toàn, chuyển sang lặp khi phù hợp. |
-| Chỉ đếm số lời gọi, bỏ qua chi phí trong từng lời gọi. | Phân tích độ phức tạp không chính xác. | Viết hệ thức truy hồi, tính cả công việc và sao chép dữ liệu. |
-| Nghĩ đệ quy đuôi luôn dùng \(O(1)\) stack. | Không đúng trên nhiều môi trường như Python. | Kiểm tra bảo đảm của ngôn ngữ/trình biên dịch. |
-| Chỉ thử vài đầu vào nhỏ rồi kết luận thuật toán luôn dừng. | Bỏ sót vòng lặp ở biên hoặc sâu bất thường. | Kết hợp kiểm thử với chứng minh tiến triển. |
+| `while i <= n` without updating `i`. | Can loop infinitely. | Identify the quantity that must change and prove progress. |
+| Forgetting base case. | Recursion lacks a stopping point. | Write base case first; test smallest input. |
+| Recursive call fails to shrink problem. | Can recurse forever with the same state. | Use a strictly decreasing ranking function, e.g. `n` or interval width. |
+| Handling only `n==1`, forgetting `n==0`. | Wrong on boundary input, or fails to terminate. | Follow input domain and mathematical conventions. |
+| Naive Fibonacci for large `n`. | Repeats many subproblems, exponential time. | Memoization or iterative dynamic programming. |
+| Slicing array at each binary search step. | Copies data, unexpectedly inflating cost. | Pass boundary indices instead of creating new arrays. |
+| Traversing a graph like a tree without marking. | Cycles can cause infinite processing. | Visited set, duplicate handling, and stopping criteria. |
+| Recursing on user-supplied data without depth limit. | Risk of resource exhaustion or stack error. | Cap input, validate safely, switch to iteration when appropriate. |
+| Counting only calls, ignoring per-call work. | Inaccurate complexity analysis. | Write recurrence accounting for work and data copying. |
+| Assuming tail recursion always uses \(O(1)\) stack. | False in many environments like Python. | Verify language/compiler guarantees. |
+| Testing a few small inputs and concluding it always halts. | Misses boundary loops or unusually deep paths. | Combine testing with progress proofs. |
 
-## 15. Kiểm thử và chứng minh tính đúng
+## 15. Testing and Proving Correctness
 
-### 15.1. Thiết kế ca kiểm thử theo đặc tả
+### 15.1. Designing Test Cases from Specification
 
-Với giai thừa:
+For factorial:
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected Output |
 | --- | --- | --- |
-| Cơ sở | `0` | `1` |
-| Một phần tử tích | `1` | `1` |
-| Bình thường | `5` | `120` |
-| Giá trị lớn vừa phải | `10` | `3628800` |
-| Không hợp lệ | `-1` | Lỗi đầu vào. |
-| Không đúng kiểu theo hợp đồng | `2.5` | Lỗi đầu vào. |
+| Base | `0` | `1` |
+| Single product factor | `1` | `1` |
+| Normal | `5` | `120` |
+| Moderately large value | `10` | `3628800` |
+| Invalid | `-1` | Input error. |
+| Wrong type per contract | `2.5` | Input error. |
 
-Với tìm kiếm nhị phân: thử mảng rỗng, một phần tử, giá trị ở đầu/giữa/cuối, giá trị không có, phần tử trùng và sai tiền điều kiện “đã sắp xếp”. Với duyệt đồ thị: thử chu trình, đỉnh cô lập, đồ thị rỗng theo hợp đồng, và chuỗi đỉnh rất sâu.
+For binary search: test empty array, single element, value at start/middle/end, absent value, duplicate elements, and violated "sorted" precondition. For graph traversal: test cycles, isolated vertices, empty graph per contract, and very deep vertex chains.
 
-### 15.2. So sánh hai hiện thực trên cùng miền
+### 15.2. Comparing Two Implementations on the Same Domain
 
 ```python
 for n in range(0, 20):
@@ -827,31 +827,31 @@ for x in (2, 3, 8, 13, 20, 99):
     assert tim_nhi_phan_lap(du_lieu, x) == tim_nhi_phan_de_quy(du_lieu, x)
 ```
 
-Đây là **mẫu kiểm thử minh họa**, giả định các hàm và dữ liệu ví dụ ở trên đã được định nghĩa trong cùng môi trường thực thi. Kết quả so sánh giống nhau **không tự chứng minh cả hai đúng** nếu chúng cùng mắc lỗi logic; cần đối chiếu đặc tả, kiểm thử giá trị kỳ vọng và chứng minh độc lập.
+These are **illustrative test patterns**, assuming the functions and sample data above are defined in the same runtime environment. Matching results **do not by themselves prove both are right** if both share a logic bug; cross-check against specifications, expected-value tests, and independent proofs.
 
-Ở vòng so sánh tìm nhị phân, nếu mảng có nhiều phần tử bằng nhau, hai thuật toán có thể trả hai **chỉ số khác nhau nhưng cùng hợp lệ**. Khi đó tiêu chí nên kiểm tra rằng chỉ số nằm trong biên và `a[index]==x`, hoặc `None` khi không có, thay vì buộc hai chỉ số luôn bằng nhau.
+In the binary search comparison loop, if the array has duplicate elements, two algorithms may return two **different yet equally valid indices**. Then the criterion should verify that the index is in bounds and `a[index]==x` (or `None` when absent), rather than forcing both indices to be identical.
 
-### 15.3. Lập luận bằng bất biến và quy nạp
+### 15.3. Reasoning with Invariants and Induction
 
-Mối liên hệ cốt lõi:
+Core connection:
 
-- **Lặp:** tìm bất biến đúng trước/sau mỗi vòng, cộng với điều kiện dừng.
-- **Đệ quy:** chứng minh base case, giả sử lời gọi con đúng rồi chứng minh lời gọi lớn đúng, cộng với thước đo tiến triển.
+- **Iteration:** find an invariant holding before/after each pass, plus a termination condition.
+- **Recursion:** prove base case, assume child calls are correct then prove parent call is correct, plus a progress measure.
 
-Hai phương pháp là những cách nhìn tương đồng về **chứng minh theo số bước hoặc kích thước bài toán**. Với hệ thống nhiều luồng, cơ sở dữ liệu hoặc mạng, còn cần phân tích tương tranh, giao dịch, lỗi và điều kiện thực thi; chứng minh đúng một hàm thuần chưa bảo đảm cả hệ thống luôn đúng.
+Both methods are analogous perspectives on **proving by step count or problem size**. For multi-threaded systems, databases, or networks, concurrency, transactions, faults, and execution conditions must also be analyzed; proving one pure function correct does not guarantee the entire system is always right.
 
-## 16. Bài tập thực hành có hướng giải
+## 16. Practice Exercises with Guided Solutions
 
-### Bài 1 — Tính tổng dãy bằng hai cách
+### Exercise 1 — Summing a Sequence Two Ways
 
-Viết hàm tính tổng \(1+2+\cdots+n\) bằng lặp và đệ quy với \(n\ge0\).
+Write iterative and recursive functions computing \(1+2+\cdots+n\) for \(n\ge0\).
 
-**Gợi ý:**
+**Hint:**
 
 ```python
 def tong_lap(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     ket_qua = 0
     for i in range(1, n + 1):
         ket_qua += i
@@ -860,41 +860,41 @@ def tong_lap(n: int) -> int:
 
 def tong_de_quy(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n == 0:
         return 0
     return n + tong_de_quy(n - 1)
 ```
 
-Khi `n` tăng, cả hai dùng \(O(n)\) phép cộng trong mô hình số học đơn vị; phiên bản đệ quy giữ \(O(n)\) khung, còn bản lặp chỉ cần vài biến. Một cách khác dùng công thức \(n(n+1)/2\) có thể tính bằng số phép toán cố định theo mô hình đơn vị, cho thấy **lựa chọn thuật toán** quan trọng hơn chỉ lựa chọn hình thức lặp hay đệ quy.
+As `n` grows, both use \(O(n)\) additions in a unit-cost arithmetic model; the recursive version holds \(O(n)\) frames, while the iterative version needs only a few variables. Another approach using \(n(n+1)/2\) computes in a fixed number of unit-cost operations, showing that **algorithm choice** matters more than merely choosing loop vs. recursion.
 
-### Bài 2 — Ước chung lớn nhất bằng thuật toán Euclid
+### Exercise 2 — Greatest Common Divisor via Euclid's Algorithm
 
-Với hai số nguyên không âm \(a,b\), không đồng thời bằng 0, thuật toán Euclid dùng:
+For two non-negative integers \(a,b\), not both 0, Euclid's algorithm uses:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b),\quad b>0,
 \]
 
-và \(\gcd(a,0)=a\) với \(a>0\).
+and \(\gcd(a,0)=a\) for \(a>0\).
 
-**Phiên bản đệ quy:**
+**Recursive version:**
 
 ```python
 def gcd_de_quy(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("Cần a, b không âm và không cùng bằng 0")
+        raise ValueError("Need non-negative a, b not both 0")
     if b == 0:
         return a
     return gcd_de_quy(b, a % b)
 ```
 
-**Phiên bản lặp:**
+**Iterative version:**
 
 ```python
 def gcd_lap(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("Cần a, b không âm và không cùng bằng 0")
+        raise ValueError("Need non-negative a, b not both 0")
     while b != 0:
         a, b = b, a % b
     return a
@@ -904,9 +904,9 @@ assert gcd_lap(48, 18) == 6
 assert gcd_de_quy(48, 18) == 6
 ```
 
-**Câu hỏi:** vì sao thuật toán dừng? Vì khi \(b>0\), số dư \(a\bmod b\) nằm trong khoảng \([0,b-1]\) đối với các số nguyên không âm, nên thành phần thứ hai giảm nghiêm ngặt đến 0 sau hữu hạn bước.
+**Question:** why does the algorithm terminate? Because when \(b>0\), the remainder \(a\bmod b\) lies in \([0,b-1]\) for non-negative integers, so the second component strictly decreases to 0 in finitely many steps.
 
-### Bài 3 — Tìm lỗi trong một hàm đệ quy
+### Exercise 3 — Finding a Bug in a Recursive Function
 
 ```python
 def tim_sai(n):
@@ -915,58 +915,58 @@ def tim_sai(n):
     return n * tim_sai(n - 1)
 ```
 
-**Câu hỏi:** điều gì xảy ra với `n=0` hoặc `n=-2`? Trả lời: chương trình không đạt `n==1` nếu cứ giảm `n`, nên sẽ tiếp tục gọi đến khi gặp giới hạn thực thi. Cần đặc tả miền `n>=0`, từ chối số âm và dùng trường hợp cơ sở `n==0` trả 1.
+**Question:** what happens for `n=0` or `n=-2`? Answer: the program never reaches `n==1` while decrementing `n`, so it keeps recursing until hitting a runtime limit. Specify domain `n>=0`, reject negative numbers, and use base case `n==0` returning 1.
 
-### Bài 4 — Tìm số bước đệ quy
+### Exercise 4 — Counting Recursive Steps
 
-Một hàm xử lý một nửa dữ liệu mỗi lần:
+A function processes half the data each time:
 
 ```text
 T(n) = T(n/2) + O(1), n > 1
 T(1) = O(1)
 ```
 
-**Câu hỏi:** với \(n=2^{10}\), có bao nhiêu lần giảm một nửa trước khi còn 1 phần tử? **Gợi ý:** 10 lần chia đôi; tính cả lời gọi ở trường hợp cơ sở thì đường gọi có 11 khung trong ví dụ lý tưởng. Từ đó suy ra thời gian \(O(\log n)\) và chiều sâu ngăn xếp \(O(\log n)\).
+**Question:** for \(n=2^{10}\), how many halvings occur before reaching 1 element? **Hint:** 10 halvings; counting the base-case call as well gives a call path of 11 frames in the idealized example. From this, deduce \(O(\log n)\) time and \(O(\log n)\) stack depth.
 
-### Bài 5 — Cấu trúc phân cấp có chu trình
+### Exercise 5 — Hierarchical Structure with Cycles
 
-Danh mục chuyên mục có `A → B → C → A`. Hãy giải thích:
+A category directory has `A → B → C → A`. Explain:
 
-1. Vì sao hàm duyệt cây đệ quy ở mục 9.1 không đủ?
-2. Tập `da_tham` được dùng để ngăn điều gì?
-3. Nếu các nút có thể được thêm/xóa khi đang duyệt, phải đưa vào đặc tả những giả định nào?
+1. Why is the recursive tree traversal in Section 9.1 insufficient?
+2. What does the `da_tham` set prevent?
+3. If nodes can be added/removed during traversal, what assumptions must go into the specification?
 
-**Gợi ý:** đây là đồ thị có chu trình, không phải cây thuần. Cần đánh dấu đã thăm và xác định cách xử lý dữ liệu thay đổi đồng thời, quyền truy cập, lỗi truy xuất và thứ tự kết quả.
+**Hint:** this is a cyclic graph, not a pure tree. We must mark visited nodes and define how concurrent mutation, permissions, access errors, and result ordering are handled.
 
-### Bài 6 — Chọn cách hiện thực theo yêu cầu
+### Exercise 6 — Choosing an Implementation Based on Requirements
 
-Một hệ thống phải xử lý cây JSON mà người dùng có thể gửi độ sâu lên tới hàng chục nghìn tầng. Hãy đề xuất cách thiết kế.
+A system must process a JSON tree whose user-submitted depth can reach tens of thousands of levels. Propose a design.
 
-**Gợi ý:** nên có giới hạn độ sâu/kích thước hợp lý, kiểm tra dữ liệu và cân nhắc ngăn xếp tường minh hoặc bộ phân tích cú pháp dạng luồng. Không nên giả định trình chạy Python sẽ chịu được hàng chục nghìn lời gọi đệ quy. Đồng thời xác định cách trả lỗi có kiểm soát khi dữ liệu vượt giới hạn.
+**Hint:** enforce reasonable depth/size limits, validate data, and consider an explicit stack or streaming parser. Do not assume the Python runtime can endure tens of thousands of recursive calls. Also specify controlled error responses when data exceeds limits.
 
-## 17. Bảng tự kiểm tra trước khi chọn lặp hoặc đệ quy
+## 17. Self-Check Table Before Choosing Iteration or Recursion
 
-| Câu hỏi | Tín hiệu đã thiết kế đúng hướng |
+| Question | Sign of Good Design Direction |
 | --- | --- |
-| Bài toán đã có miền đầu vào và kết quả mong đợi rõ chưa? | Có đặc tả trường hợp rỗng, nhỏ nhất và dữ liệu không hợp lệ. |
-| Trạng thái hiện tại được giữ ở đâu? | Xác định biến lặp hoặc tham số/khung đệ quy. |
-| Có cơ sở hoặc điều kiện dừng đúng không? | Không xử lý quá biên, không gọi mãi với cùng kích thước. |
-| Có đại lượng tiến triển không? | Giảm số phần tử chưa xét, giảm \(n\), hoặc thu hẹp khoảng. |
-| Có thể giải thích tính đúng không? | Bất biến vòng lặp hoặc lập luận quy nạp rõ ràng. |
-| Có bao nhiêu nhánh đệ quy và chi phí mỗi nhánh? | Viết được hệ thức truy hồi hoặc đếm vòng. |
-| Có bài toán con trùng nhau không? | Cân nhắc memoization hoặc quy hoạch động. |
-| Chiều sâu có thể lớn đến mức nào? | Giới hạn stack được biết và xử lý. |
-| Dữ liệu có chu trình hoặc do bên ngoài cung cấp không? | Tập đã thăm, hạn mức và xử lý lỗi được đặc tả. |
-| Kết quả có được kiểm thử ở biên và quy mô thực tế? | Có kiểm thử cùng giá trị kỳ vọng và đánh giá tài nguyên. |
+| Are the input domain and expected output clear? | Specifications cover empty, minimal, and invalid cases. |
+| Where is current state held? | Loop variables or recursive parameters/frames are identified. |
+| Is there a valid base case or stopping condition? | Does not overrun bounds; does not call forever with same size. |
+| Is there a progress measure? | Reduces remaining elements, decrements `n`, or shrinks interval. |
+| Can correctness be explained? | Clear loop invariant or inductive argument. |
+| How many recursive branches and what per-branch cost? | Recurrence relation written or loop iterations counted. |
+| Are there overlapping subproblems? | Memoization or dynamic programming considered. |
+| How large can depth get? | Stack limits known and handled. |
+| Can data have cycles or come from external sources? | Visited set, quotas, and error handling specified. |
+| Are results tested at boundaries and realistic scale? | Tests cover expected values and resource evaluation. |
 
-## 18. Tổng kết
+## 18. Summary
 
-**Lặp** và **đệ quy** là hai cách tổ chức cùng một ý tưởng quan trọng: giải bài toán bằng các bước có trạng thái và phải tiến tới điều kiện dừng.
+**Iteration** and **recursion** are two ways of organizing the same core idea: solving a problem via stateful steps that must progress toward a termination condition.
 
-- Vòng lặp thường sử dụng **biến điều khiển và bất biến vòng lặp**; đệ quy thường dựa vào **trường hợp cơ sở, lời gọi bài toán con và chứng minh quy nạp**.
-- Hai cách có thể giải cùng một bài toán nhưng khác nhau về **chiều sâu ngăn xếp, bộ nhớ phụ trợ, số bước, chi phí sao chép và khả năng bảo trì**.
-- Đệ quy phản ánh tốt cấu trúc **cây, đồ thị, dữ liệu lồng nhau và thuật toán chia để trị**, nhưng cần lưu ý bài toán con trùng, chu trình và giới hạn lời gọi.
-- Một thuật toán đệ quy có thể không hiệu quả như Fibonacci ngây thơ; **ghi nhớ kết quả, quy hoạch động hoặc chuyển sang lặp** giúp tránh tính toán trùng.
-- Cả hai đều cần **đặc tả đúng, kiểm tra trường hợp biên và phân tích tài nguyên**. Không thể chỉ nhìn số dòng mã hay số lần gọi để kết luận thuật toán tốt hơn.
+- Loops typically rely on **control variables and loop invariants**; recursion typically relies on **base cases, subproblem calls, and inductive proofs**.
+- Both can solve the same problem yet differ in **stack depth, auxiliary space, step count, copying cost, and maintainability**.
+- Recursion naturally mirrors **trees, graphs, nested data, and divide-and-conquer algorithms**, though overlapping subproblems, cycles, and call limits require care.
+- A recursive algorithm can be inefficient like naive Fibonacci; **memoization, dynamic programming, or converting to iteration** avoids redundant work.
+- Both require **clear specifications, edge-case testing, and resource analysis**. One cannot judge an algorithm superior merely from line count or call count.
 
-Khi gặp bài toán mới, hãy tự hỏi: **“Phần nhỏ hơn của bài toán là gì? Trạng thái nào phải được giữ? Bước nào làm tiến tới kết thúc? Và có cần giữ những lời gọi chưa hoàn thành trên ngăn xếp không?”** Những câu hỏi này giúp lựa chọn lặp hay đệ quy dựa trên lý do kỹ thuật thay vì thói quen.
+When tackling a new problem, ask: **"What is the smaller part of the problem? What state must be preserved? Which step drives progress toward termination? And do unfinished calls really need to sit on the stack?"** Those questions guide choosing iteration or recursion based on engineering rationale rather than habit.

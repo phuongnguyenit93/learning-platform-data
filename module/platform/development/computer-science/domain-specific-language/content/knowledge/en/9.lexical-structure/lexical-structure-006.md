@@ -1,39 +1,39 @@
-# Khoảng trắng
+# Whitespace
 
-Trong một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), từ vựng (*lexicon*) gồm các đơn vị mà công cụ nhận diện khi đọc văn bản nguồn: từ khóa, tên định danh, số, chuỗi, toán tử, dấu phân cách và những ký hiệu khác. **Khoảng trắng** (*whitespace*) là một phần quan trọng của lớp từ vựng vì nó có thể tách các token, giúp mã dễ đọc hoặc thậm chí biểu diễn cấu trúc của chương trình.
+In a DSL (*Domain-Specific Language*), the *lexicon* consists of the units a tool recognizes when reading source text: keywords, identifiers, numbers, strings, operators, delimiters, and other symbols. **Whitespace** is an important part of the lexical layer because it can separate tokens, make code readable, or even express program structure.
 
-Khoảng trắng thường gồm dấu cách, tab, ký tự xuống dòng và một số ký tự phân cách dòng khác. Tùy thiết kế DSL, chúng có thể chỉ phục vụ trình bày, có thể là dấu phân cách bắt buộc giữa token, hoặc có thể mang ý nghĩa cấu trúc như xác định phạm vi khối lệnh.
+Whitespace typically includes spaces, tabs, newline characters, and certain other line-separator characters. Depending on the DSL design, it may serve purely for formatting, act as a mandatory separator between tokens, or carry structural meaning such as defining block scopes.
 
-Vì vậy, khi thiết kế DSL, cần quy định rõ khoảng trắng được xử lý như thế nào ở từng ngữ cảnh. Nếu đặc tả không rõ, cùng một tệp có thể được hiểu khác nhau bởi lexer, parser, formatter hoặc công cụ chạy trên các hệ điều hành khác nhau.
+Therefore, when designing a DSL, clearly specify how whitespace is handled in every context. If the specification is ambiguous, the same file may be interpreted differently by the lexer, parser, formatter, or tools running on different operating systems.
 
-## 1. Khoảng trắng gồm những ký tự nào?
+## 1. Which Characters Count as Whitespace?
 
-Trong nhiều ngôn ngữ, các ký tự khoảng trắng thường gặp gồm:
+In many languages, common whitespace characters include:
 
-| Ký tự | Tên thường gọi | Cách dùng phổ biến |
+| Character | Common name | Common usage |
 |---|---|---|
-| U+0020 | Dấu cách (space) | Tách từ khóa, tên và giá trị |
-| U+0009 | Tab ngang (horizontal tab) | Thụt lề hoặc căn chỉnh |
-| U+000A | Line Feed (LF) | Kết thúc dòng trên nhiều hệ thống Unix-like |
-| U+000D | Carriage Return (CR) | Kết thúc dòng kiểu cũ hoặc kết hợp với LF |
-| U+000D U+000A | CRLF | Cách kết thúc dòng phổ biến trên Windows |
-| U+000C | Form feed | Ít gặp trong DSL hiện đại; cần quy định nếu chấp nhận |
+| U+0020 | Space | Separates keywords, names, and values |
+| U+0009 | Horizontal tab | Indentation or alignment |
+| U+000A | Line Feed (LF) | Line ending on many Unix-like systems |
+| U+000D | Carriage Return (CR) | Legacy line ending or paired with LF |
+| U+000D U+000A | CRLF | Common line ending on Windows |
+| U+000C | Form feed | Rare in modern DSLs; must be specified if accepted |
 
-Unicode còn có những ký tự phân cách và khoảng trắng khác. Một DSL có thể chỉ chấp nhận dấu cách ASCII và tab, hoặc chấp nhận một tập Unicode rộng hơn. Điều quan trọng là lexer và các công cụ liên quan phải dùng cùng một quy tắc.
+Unicode also defines other separator and whitespace characters. A DSL may accept only ASCII space and tab, or accept a broader Unicode set. What matters is that the lexer and related tools apply the exact same rule.
 
-Không nên mặc định rằng mọi ký tự trông giống dấu cách đều được xử lý giống nhau. Ví dụ, dấu cách không ngắt dòng (*non-breaking space*) có thể xuất hiện khi sao chép văn bản từ tài liệu hoặc trang web. Nếu DSL không hỗ trợ nó, công cụ nên báo lỗi dễ hiểu thay vì âm thầm xử lý khác với dấu cách thông thường.
+Do not assume every space-like character is treated identically. For instance, a *non-breaking space* can sneak in when copying text from documents or web pages. If the DSL does not support it, the tool should report a clear error rather than silently treating it differently from an ordinary space.
 
-## 2. Khoảng trắng dùng để tách token
+## 2. Whitespace Used to Separate Tokens
 
-Một vai trò cơ bản của khoảng trắng là tạo ranh giới giữa các token. Lexer đọc chuỗi ký tự và xác định các đơn vị như từ khóa, định danh, số hoặc toán tử.
+A fundamental role of whitespace is establishing boundaries between tokens. The lexer reads character sequences and identifies units such as keywords, identifiers, numbers, or operators.
 
-Ví dụ:
+Example:
 
 ```text
 select name from employees
 ```
 
-Lexer có thể nhận diện bốn từ khóa hoặc định danh riêng:
+The lexer can recognize four distinct keywords or identifiers:
 
 ```text
 KEYWORD("select")
@@ -42,58 +42,58 @@ KEYWORD("from")
 IDENTIFIER("employees")
 ```
 
-Nếu bỏ toàn bộ khoảng trắng:
+If all whitespace is removed:
 
 ```text
 selectnamefromemployees
 ```
 
-chuỗi này có thể trở thành một định danh duy nhất thay vì bốn token. Khoảng trắng vì thế không chỉ giúp trình bày; trong nhiều trường hợp nó là dấu phân cách từ vựng cần thiết.
+this string can become a single identifier instead of four tokens. Whitespace therefore does not merely aid formatting; in many cases it is a necessary lexical delimiter.
 
-### 2.1. Khoảng trắng giữa từ khóa và định danh
+### 2.1. Whitespace between keywords and identifiers
 
-Một từ khóa và tên định danh thường cần được tách rõ:
+A keyword and an identifier usually need clear separation:
 
 ```text
 service catalog
 ```
 
-Nếu DSL quy định `service` là từ khóa và `catalog` là tên dịch vụ, lexer cần nhận ra hai token. Nếu không có dấu phân cách, công cụ có thể đọc `servicecatalog` như một định danh.
+If the DSL defines `service` as a keyword and `catalog` as a service name, the lexer needs to recognize two tokens. Without a separator, the tool may read `servicecatalog` as one identifier.
 
-### 2.2. Khoảng trắng quanh toán tử
+### 2.2. Whitespace around operators
 
-Nhiều DSL cho phép hoặc khuyến khích đặt khoảng trắng quanh toán tử:
+Many DSLs allow or encourage placing whitespace around operators:
 
 ```text
 total = price + tax
 ```
 
-Một số DSL vẫn nhận diện được biểu thức khi không có khoảng trắng:
+Some DSLs still recognize expressions without whitespace:
 
 ```text
 total=price+tax
 ```
 
-Tuy nhiên, khả năng bỏ khoảng trắng phụ thuộc vào cách token được phân định. Ví dụ, nếu dấu `-` vừa có thể là toán tử trừ vừa có thể xuất hiện trong tên định danh, `item-count` có thể khó phân tích nếu grammar không quy định rõ.
+However, whether whitespace can be omitted depends on how tokens are delimited. For example, if `-` can act both as a subtraction operator and appear inside identifier names, `item-count` can be hard to parse without clear grammar rules.
 
-Một lexer thường dùng quy tắc khớp dài nhất (*maximal munch*) để chọn token hợp lệ dài nhất tại vị trí hiện tại. Quy tắc này giải quyết một số trường hợp như `>=` so với `>`, nhưng không thể thay thế việc thiết kế ranh giới token rõ ràng.
+A lexer typically uses the *maximal munch* (longest-match) rule to select the longest valid token at the current position. This rule resolves some cases like `>=` versus `>`, but cannot substitute for designing clear token boundaries.
 
-### 2.3. Khoảng trắng không phải lúc nào cũng bắt buộc
+### 2.3. Whitespace is not always mandatory
 
-Nếu ký hiệu đã tạo ranh giới token rõ ràng, khoảng trắng có thể là tùy chọn:
+If symbols already establish clear token boundaries, whitespace can be optional:
 
 ```text
 call(name, age)
 call ( name , age )
 ```
 
-Hai cách viết có thể tạo cùng cấu trúc nếu grammar không gán ý nghĩa khác cho khoảng trắng giữa tên hàm và dấu ngoặc. Tuy nhiên, có ngôn ngữ quy định khoảng trắng đó có ý nghĩa, nên không được suy luận rằng mọi DSL đều xử lý giống nhau.
+Both spellings can produce the same structure if the grammar assigns no distinct meaning to whitespace between a function name and parentheses. However, some languages treat that whitespace as significant, so do not assume every DSL behaves identically.
 
-## 3. Khoảng trắng không mang ý nghĩa cấu trúc
+## 3. Non-Structural Whitespace
 
-Một DSL được gọi là không nhạy khoảng trắng (*whitespace-insensitive*) trong một phạm vi nào đó nếu việc thay đổi khoảng trắng ở phạm vi ấy không làm thay đổi cấu trúc hoặc kết quả chương trình.
+A DSL is called *whitespace-insensitive* within a given scope if changing whitespace in that scope does not alter program structure or results.
 
-Ví dụ, nếu dấu xuống dòng chỉ để trình bày, hai câu lệnh sau có thể tương đương:
+For example, if newlines are purely cosmetic, the following two statements are equivalent:
 
 ```text
 select name, salary from employees where salary > 50000
@@ -106,19 +106,19 @@ from employees
 where salary > 50000
 ```
 
-Trong trường hợp này, lexer bỏ qua khoảng trắng và dấu xuống dòng ngoài chuỗi, comment hoặc những ngữ cảnh đặc biệt. Parser chỉ nhận chuỗi token nên không cần biết người viết đặt bao nhiêu dấu cách giữa chúng.
+In this case, the lexer ignores spaces and newlines outside strings, comments, or special contexts. The parser receives only the token stream and does not need to know how many spaces the author placed between tokens.
 
-### 3.1. Quy tắc bỏ qua khoảng trắng
+### 3.1. Rules for skipping whitespace
 
-Một lexer đơn giản có thể xử lý khoảng trắng theo trình tự:
+A simple lexer can process whitespace in sequence:
 
-1. Đọc ký tự hiện tại.
-2. Nếu là dấu cách hoặc tab được phép bỏ qua, chuyển sang ký tự tiếp theo.
-3. Nếu là ký tự xuống dòng không có ý nghĩa cấu trúc, cập nhật vị trí dòng/cột rồi tiếp tục.
-4. Nếu là comment, bỏ qua phần comment theo quy tắc của DSL.
-5. Nếu không phải khoảng trắng, bắt đầu nhận diện token.
+1. Read the current character.
+2. If it is a space or tab permitted to be skipped, advance to the next character.
+3. If it is a non-structural newline, update line/column position and continue.
+4. If it is a comment, skip the comment per the DSL's rules.
+5. If it is not whitespace, begin scanning a token.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 while not end_of_input:
@@ -133,19 +133,19 @@ while not end_of_input:
         emit(next_token())
 ```
 
-Đây chỉ là mô hình đơn giản. Lexer thực tế cần xử lý chuỗi, escape, comment nhiều dòng, Unicode, lỗi đầu vào và vị trí nguồn một cách nhất quán.
+This is only a simplified model. A real lexer must handle strings, escapes, multiline comments, Unicode, input errors, and source locations consistently.
 
-### 3.2. Bỏ qua khoảng trắng không có nghĩa là xóa mọi dấu cách
+### 3.2. Skipping whitespace does not mean stripping all spaces
 
-Ngay cả trong DSL không nhạy khoảng trắng, dấu cách vẫn cần thiết để tách các token có thể dính vào nhau. Lexer có thể bỏ qua khoảng trắng sau khi dùng nó để kết thúc token trước và bắt đầu token sau.
+Even in a whitespace-insensitive DSL, spaces are still necessary to separate tokens that would otherwise merge. The lexer can discard whitespace only after using it to terminate the preceding token and start the next one.
 
-Ví dụ, `from employees` cần được tách thành `from` và `employees`. Nếu chỉ xóa dấu cách trước khi phân tích, chuỗi sẽ trở thành `fromemployees` và mất ranh giới token.
+For example, `from employees` must be split into `from` and `employees`. Stripping spaces prior to scanning would turn the string into `fromemployees` and lose token boundaries.
 
-## 4. Khoảng trắng có ý nghĩa cấu trúc
+## 4. Structural Whitespace
 
-Một DSL nhạy khoảng trắng (*whitespace-sensitive*) sử dụng vị trí hoặc số lượng khoảng trắng để xác định cấu trúc. Phổ biến nhất là dùng mức thụt lề để biểu diễn khối lệnh.
+A *whitespace-sensitive* DSL uses the position or amount of whitespace to determine structure. Most commonly, indentation levels represent code blocks.
 
-Ví dụ cú pháp giả định:
+Hypothetical syntax example:
 
 ```text
 pipeline daily_report:
@@ -154,9 +154,9 @@ pipeline daily_report:
     output report.csv
 ```
 
-Ba dòng được thụt lề nằm trong khối `pipeline`. Nếu bỏ thụt lề hoặc thay đổi mức thụt lề, cấu trúc có thể không còn hợp lệ.
+The three indented lines belong inside the `pipeline` block. Removing or altering indentation can make the structure invalid.
 
-Trong DSL dạng này, lexer không thể bỏ qua toàn bộ khoảng trắng. Nó cần theo dõi mức thụt lề và phát ra token cấu trúc, chẳng hạn:
+In this kind of DSL, the lexer cannot discard all whitespace. It must track indentation levels and emit structural tokens, such as:
 
 ```text
 KEYWORD("pipeline")
@@ -176,20 +176,20 @@ NEWLINE
 DEDENT
 ```
 
-`INDENT` và `DEDENT` là token ảo do lexer tạo ra. Chúng không tương ứng với ký tự riêng trong tệp, mà phản ánh thay đổi mức thụt lề.
+`INDENT` and `DEDENT` are virtual tokens synthesized by the lexer. They do not correspond to dedicated characters in the file, but reflect changes in indentation level.
 
-### 4.1. Ngăn xếp mức thụt lề
+### 4.1. Indentation stack
 
-Một cách triển khai thường gặp là dùng ngăn xếp (*stack*) lưu các mức thụt lề hiện tại. Ban đầu, ngăn xếp chứa mức `0`.
+A common implementation uses a *stack* to store active indentation levels. Initially, the stack holds level `0`.
 
-Khi bắt đầu một dòng mới:
+When a new line begins:
 
-- Nếu mức thụt lề tăng so với dòng trước, lexer đẩy mức mới vào stack và phát `INDENT`.
-- Nếu mức thụt lề giảm, lexer phát một hoặc nhiều `DEDENT` cho đến khi trở về mức đã có trong stack.
-- Nếu mức thụt lề mới không khớp với bất kỳ mức nào đang có, lexer báo lỗi thụt lề không nhất quán.
-- Nếu mức thụt lề không đổi, không phát token cấu trúc mới.
+- If indentation increases compared to the previous line, the lexer pushes the new level onto the stack and emits `INDENT`.
+- If indentation decreases, the lexer emits one or more `DEDENT` tokens until returning to an existing level on the stack.
+- If the new indentation level does not match any level currently on the stack, the lexer reports an inconsistent-indentation error.
+- If indentation is unchanged, no new structural token is emitted.
 
-Ví dụ:
+Example:
 
 ```text
 root:
@@ -199,28 +199,28 @@ root:
 after
 ```
 
-Các mức thụt lề lần lượt là `0`, `4`, `8`, `4`, `0`. Lexer phát `INDENT` khi đi từ `0` lên `4` và từ `4` lên `8`; phát `DEDENT` khi quay về `4` và sau đó về `0`.
+The indentation levels are `0`, `4`, `8`, `4`, `0`. The lexer emits `INDENT` when going from `0` to `4` and `4` to `8`; it emits `DEDENT` when returning to `4` and then to `0`.
 
-### 4.2. Quy tắc tab và dấu cách
+### 4.2. Tab and space rules
 
-Nếu thụt lề mang ý nghĩa cú pháp, DSL phải quy định tab và dấu cách được xử lý thế nào. Một lựa chọn phổ biến là chỉ cho phép dấu cách để thụt lề, hoặc quy định tab tương đương một số cột cố định.
+If indentation carries syntactic meaning, the DSL must specify how tabs and spaces are handled. A common choice is allowing only spaces for indentation, or defining a tab as equal to a fixed number of columns.
 
-Trộn tab và dấu cách có thể làm mức thụt lề hiển thị khác nhau giữa editor. Ví dụ, cùng một ký tự tab có thể được hiển thị rộng 2, 4 hoặc 8 cột tùy thiết lập. Vì vậy, một DSL nhạy thụt lề nên:
+Mixing tabs and spaces can make indentation render differently across editors. For instance, the same tab character can display as 2, 4, or 8 columns depending on settings. Therefore, an indentation-sensitive DSL should:
 
-- Chọn một quy tắc thụt lề duy nhất.
-- Phát hiện và báo lỗi khi trộn tab và dấu cách nếu cách kết hợp không được hỗ trợ.
-- Cung cấp formatter để chuẩn hóa mức thụt lề.
-- Hiển thị vị trí lỗi rõ ràng khi mức thụt lề không khớp.
+- Pick a single indentation rule.
+- Detect and report errors when mixing tabs and spaces if unsupported.
+- Provide a formatter to normalize indentation levels.
+- Show clear error locations when indentation mismatches occur.
 
-### 4.3. Dòng trống và dòng chỉ có comment
+### 4.3. Blank lines and comment-only lines
 
-DSL cần quy định dòng trống và dòng chỉ chứa comment có ảnh hưởng đến cấu trúc hay không. Thông thường, các dòng này không tạo khối mới và không làm thay đổi mức thụt lề. Tuy nhiên, nếu comment được gắn với khai báo kế tiếp hoặc có ý nghĩa metadata, công cụ cần giữ thông tin liên quan.
+The DSL must specify whether blank lines and comment-only lines affect structure. Typically, these lines neither open new blocks nor change indentation levels. However, if comments attach to the following declaration or carry metadata, tooling must preserve the relevant info.
 
-## 5. Dấu xuống dòng và ranh giới câu lệnh
+## 5. Newlines and Statement Boundaries
 
-Dấu xuống dòng có thể chỉ là khoảng trắng trình bày, nhưng cũng có thể đóng vai trò kết thúc câu lệnh.
+Newlines can be purely cosmetic whitespace, or they can act as statement terminators.
 
-Ví dụ, một DSL khai báo có thể dùng mỗi dòng là một thuộc tính:
+For example, a declarative DSL might treat each line as one property:
 
 ```text
 replicas = 3
@@ -228,13 +228,13 @@ region = "asia-southeast1"
 enabled = true
 ```
 
-Nếu dấu xuống dòng kết thúc câu lệnh, lexer hoặc parser cần nhận diện token `NEWLINE`. Ngược lại, nếu DSL cho phép biểu thức kéo dài qua nhiều dòng, cần quy định khi nào newline được bỏ qua hoặc tiếp tục biểu thức.
+If newlines terminate statements, the lexer or parser must recognize a `NEWLINE` token. Conversely, if the DSL allows expressions to span multiple lines, specify when newlines are ignored or continue an expression.
 
-### 5.1. Dòng mới có ý nghĩa như dấu chấm phẩy
+### 5.1. Newlines functioning like semicolons
 
-Một số DSL dùng newline để phân tách câu lệnh thay cho dấu `;`. Cách này dễ đọc với cấu hình và script ngắn, nhưng cần quy tắc cho câu lệnh nhiều dòng.
+Some DSLs use newlines to separate statements instead of `;`. This reads cleanly for configuration and short scripts, but requires rules for multiline statements.
 
-Ví dụ:
+Example:
 
 ```text
 select name,
@@ -242,11 +242,11 @@ select name,
 from employees
 ```
 
-Nếu newline luôn kết thúc câu lệnh, dòng đầu sẽ bị xem là một câu lệnh chưa hoàn chỉnh. Có thể giải quyết bằng cách cho phép tiếp tục khi cú pháp đang ở trong ngoặc, sau dấu phẩy hoặc sau toán tử, hoặc yêu cầu dấu nối dòng rõ ràng.
+If a newline always ends a statement, the first line would be treated as an incomplete statement. This can be solved by allowing continuation inside parentheses, after commas, or after operators, or by requiring an explicit line-continuation marker.
 
-### 5.2. Dòng mới bị bỏ qua trong biểu thức nhiều dòng
+### 5.2. Newlines ignored in multiline expressions
 
-Một DSL có thể cho phép:
+A DSL might allow:
 
 ```text
 total = price
@@ -254,29 +254,29 @@ total = price
         + shipping
 ```
 
-Để phân tích đúng, lexer hoặc parser phải biết biểu thức vẫn đang tiếp tục. Một cách thường dùng là giữ trạng thái độ sâu ngoặc: khi đang ở trong `(` hoặc `[`, newline có thể được coi như khoảng trắng. Ngoài ngoặc, quy tắc có thể dựa vào token trước đó hoặc ký hiệu nối dòng.
+To parse accurately, the lexer or parser must know the expression continues. A common technique tracks bracket nesting depth: inside `(` or `[`, newlines are treated as ordinary whitespace. Outside brackets, continuation rules can depend on the preceding token or a line-continuation symbol.
 
-### 5.3. Kết thúc câu lệnh ngầm định
+### 5.3. Implicit statement termination
 
-Một số ngôn ngữ tự chèn dấu kết thúc câu lệnh khi gặp newline ở vị trí phù hợp. Nếu DSL chọn cách này, cần định nghĩa chính xác điều kiện chèn để tránh trường hợp cùng một chương trình bị hiểu khác khi xuống dòng.
+Some languages automatically insert statement terminators when encountering a newline in eligible positions. If a DSL adopts this approach, define the exact insertion conditions to prevent the same program from being parsed differently across line breaks.
 
-Đặc biệt, không nên chỉ dựa vào hình thức xuống dòng để suy đoán nếu một biểu thức có thể tiếp tục. Đặc tả cần mô tả các token trước và sau newline có cho phép kết thúc câu lệnh hay không.
+In particular, do not rely on visual wrapping alone to guess whether an expression continues. The specification must explicitly state which tokens before and after a newline permit statement termination.
 
-## 6. Khoảng trắng bên trong literal và comment
+## 6. Whitespace Inside Literals and Comments
 
-Quy tắc bỏ qua khoảng trắng thường chỉ áp dụng bên ngoài các vùng văn bản có nội dung riêng. Trong chuỗi ký tự, khoảng trắng thường là dữ liệu và phải được giữ nguyên.
+Whitespace-skipping rules normally apply only outside regions with their own content rules. Inside string literals, whitespace is typically data and must be preserved verbatim.
 
-Ví dụ:
+Example:
 
 ```text
 message = "Hello     world"
 ```
 
-Nhiều dấu cách bên trong chuỗi có thể là một phần của giá trị. Nếu lexer chuẩn hóa chúng thành một dấu cách, nội dung người dùng muốn biểu diễn sẽ bị thay đổi.
+Multiple spaces inside the string may be part of the value. If the lexer collapsed them into one space, user-intended content would be altered.
 
-### 6.1. Chuỗi nhiều dòng
+### 6.1. Multiline strings
 
-Nếu DSL hỗ trợ chuỗi nhiều dòng, cần quy định dấu xuống dòng có được giữ lại, chuẩn hóa hay escape. Ví dụ:
+If the DSL supports multiline strings, specify whether newlines are kept, normalized, or escaped. Example:
 
 ```text
 description = """
@@ -286,142 +286,142 @@ Third line
 """
 ```
 
-Một số ngôn ngữ giữ nguyên toàn bộ khoảng trắng trong chuỗi nhiều dòng; một số có quy tắc loại bỏ phần thụt lề chung. Đây là ngữ nghĩa của literal và cần được đặc tả riêng, không nên nhầm với quy tắc thụt lề của chương trình.
+Some languages preserve all whitespace inside multiline strings; others have rules to strip common leading indentation. This is literal semantics and must be specified separately rather than confused with program indentation rules.
 
-### 6.2. Chuỗi có escape
+### 6.2. Strings with escapes
 
-DSL có thể cho phép escape để biểu diễn ký tự đặc biệt:
+A DSL may allow escapes to represent special characters:
 
 ```text
 message = "first line\nsecond line"
 path = "C:\\data\\report.csv"
 ```
 
-Lexer cần phân biệt ký tự gạch chéo ngược dùng để escape với dấu phân cách thật. Quy tắc này giúp xử lý đúng dấu nháy, tab, newline và ký tự đặc biệt bên trong chuỗi.
+The lexer must distinguish backslashes used for escaping from real delimiters. This rule ensures quotes, tabs, newlines, and special characters inside strings are handled accurately.
 
-### 6.3. Comment
+### 6.3. Comments
 
-Comment thường bị bỏ qua khi tạo token, nhưng vị trí của comment có thể hữu ích cho formatter, tài liệu hoặc công cụ chỉnh sửa mã.
+Comments are usually ignored during token emission, though comment locations can be useful for formatters, documentation, or editing tools.
 
-Ví dụ:
+Example:
 
 ```text
-# Số bản sao của dịch vụ
+# Number of service replicas
 replicas = 3
 ```
 
-Nếu DSL hỗ trợ comment cuối dòng:
+If the DSL supports end-of-line comments:
 
 ```text
-replicas = 3  # giữ ba bản sao
+replicas = 3  # keep three replicas
 ```
 
-Lexer cần biết comment bắt đầu ở đâu và kết thúc ở đâu. Nếu ký hiệu comment xuất hiện trong chuỗi, nó phải được xem là dữ liệu:
+The lexer must know where comments start and end. If a comment marker appears inside a string, it must be treated as data:
 
 ```text
 url = "https://example.com/path#section"
 ```
 
-Ở ví dụ này, `#section` thuộc chuỗi URL chứ không phải comment.
+In this example, `#section` belongs to the URL string rather than starting a comment.
 
-## 7. Chuẩn hóa khoảng trắng
+## 7. Whitespace Normalization
 
-Chuẩn hóa (*normalization*) là việc chuyển các cách trình bày tương đương về một dạng thống nhất. Với DSL không nhạy khoảng trắng, formatter có thể chuẩn hóa khoảng trắng bên ngoài literal và comment theo quy tắc định dạng.
+*Normalization* converts equivalent presentations into a unified form. In whitespace-insensitive DSLs, a formatter can normalize whitespace outside literals and comments according to formatting rules.
 
-Ví dụ:
+Example:
 
 ```text
 before: total=price+tax
 after:  total = price + tax
 ```
 
-Nếu grammar xem hai cách viết là tương đương, formatter có thể tạo đầu ra chuẩn để mã dễ đọc và diff trong version control ít nhiễu hơn.
+If the grammar treats both spellings as equivalent, a formatter can emit canonical output so code is readable and version-control diffs have less noise.
 
-Tuy nhiên, cần phân biệt ba việc:
+However, distinguish three activities:
 
-- **Bỏ qua khoảng trắng khi phân tích:** lexer không tạo token cho khoảng trắng không có ý nghĩa.
-- **Chuẩn hóa định dạng:** formatter thay đổi cách trình bày mà không đổi ý nghĩa chương trình.
-- **Chuẩn hóa giá trị:** xử lý nội dung literal theo quy tắc miền, ví dụ chuẩn hóa dạng ngày hoặc đơn vị. Đây là việc khác với định dạng văn bản.
+- **Ignoring whitespace during parsing:** the lexer emits no tokens for insignificant whitespace.
+- **Formatting normalization:** the formatter alters layout without changing program meaning.
+- **Value normalization:** processing literal contents per domain rules, such as canonicalizing dates or units. This differs from text formatting.
 
-Không nên xóa hoặc gộp khoảng trắng một cách mù quáng trên toàn bộ văn bản nguồn. Cách làm đó có thể thay đổi chuỗi, comment, dữ liệu nhiều dòng hoặc nội dung được nhúng.
+Do not blindly delete or collapse whitespace across the entire source text. That can mutate strings, comments, multiline data, or embedded content.
 
-## 8. Kết thúc dòng và tính di động giữa hệ điều hành
+## 8. Line Endings and Cross-OS Portability
 
-Các hệ điều hành có thể lưu dấu kết thúc dòng theo cách khác nhau:
+Operating systems can store line endings differently:
 
-- LF (`\n`) thường gặp trên Linux và macOS hiện đại.
-- CRLF (`\r\n`) thường gặp trên Windows.
-- CR (`\r`) xuất hiện trong một số định dạng cũ.
+- LF (`\n`), common on modern Linux and macOS.
+- CRLF (`\r\n`), common on Windows.
+- CR (`\r`), appearing in some legacy formats.
 
-Nếu DSL coi newline là dấu phân cách câu lệnh hoặc dùng newline để tạo `INDENT`/`DEDENT`, lexer cần xử lý các kiểu kết thúc dòng nhất quán. Nếu không, cùng một tệp có thể tạo số dòng hoặc token khác nhau trên các nền tảng.
+If the DSL treats newlines as statement delimiters or uses newlines to emit `INDENT`/`DEDENT`, the lexer must handle all line-ending styles consistently. Otherwise, the same file could produce different line counts or tokens across platforms.
 
-Một số nguyên tắc thực tế:
+Practical principles:
 
-- Chấp nhận LF và CRLF theo một quy tắc thống nhất nếu cần hỗ trợ nhiều hệ điều hành.
-- Không đếm CRLF thành hai dòng logic.
-- Chuẩn hóa định dạng tệp khi lưu bằng formatter hoặc quy ước repository.
-- Giữ đúng offset nguồn nếu công cụ cần chỉ vị trí ký tự.
-- Xử lý BOM nếu DSL cho phép tệp UTF-8 có byte order mark.
+- Accept LF and CRLF under a unified rule if supporting multiple OSes.
+- Do not count CRLF as two logical lines.
+- Normalize file formatting when saving via a formatter or repository convention.
+- Preserve exact source offsets if tools need character positions.
+- Handle BOMs if the DSL allows UTF-8 files with a byte order mark.
 
-## 9. Ảnh hưởng của khoảng trắng đến lexer và parser
+## 9. Impact of Whitespace on the Lexer and Parser
 
-Thiết kế khoảng trắng tác động đến nhiều thành phần của công cụ DSL.
+Whitespace design affects multiple components of DSL tooling.
 
-| Thành phần | DSL không nhạy khoảng trắng | DSL nhạy khoảng trắng |
+| Component | Whitespace-insensitive DSL | Whitespace-sensitive DSL |
 |---|---|---|
-| Lexer | Thường bỏ qua dấu cách, tab và newline không có ý nghĩa | Phải giữ newline hoặc tạo token từ mức thụt lề |
-| Parser | Dựa chủ yếu vào token nội dung | Phải xử lý token layout và ranh giới dòng |
-| Grammar | Thường không mô tả dấu cách trình bày | Có thể chứa `NEWLINE`, `INDENT`, `DEDENT` hoặc quy tắc dòng |
-| Formatter | Chuẩn hóa khoảng trắng mà không đổi cấu trúc | Phải giữ đúng mức thụt lề và ranh giới dòng |
-| Thông báo lỗi | Cần vị trí dòng/cột dù khoảng trắng bị bỏ qua | Cần chỉ rõ lỗi thụt lề hoặc kết thúc dòng |
-| Kiểm thử | Kiểm tra nhiều cách đặt khoảng trắng tương đương | Kiểm tra mức thụt lề, dòng trống và kiểu newline |
+| Lexer | Usually skips spaces, tabs, and insignificant newlines | Must preserve newlines or emit tokens from indentation levels |
+| Parser | Relies mainly on content tokens | Must handle layout tokens and line boundaries |
+| Grammar | Usually omits cosmetic spacing | May contain `NEWLINE`, `INDENT`, `DEDENT`, or line rules |
+| Formatter | Normalizes whitespace without changing structure | Must preserve exact indentation levels and line boundaries |
+| Error messages | Needs line/column locations even when whitespace is skipped | Must pinpoint indentation or line-ending errors clearly |
+| Testing | Tests equivalent whitespace placements | Tests indentation levels, blank lines, and newline variants |
 
-Một lexer có thể bỏ qua khoảng trắng trong hầu hết chương trình nhưng vẫn giữ newline trong một số trạng thái. Ví dụ, newline bên trong chuỗi nhiều dòng không được xử lý giống newline giữa hai câu lệnh.
+A lexer can skip whitespace across most of a program while still preserving newlines in specific states. For instance, newlines inside multiline strings must not be handled like newlines between two statements.
 
-## 10. Thiết kế chính sách khoảng trắng cho DSL
+## 10. Designing a Whitespace Policy for a DSL
 
-Khi thiết kế DSL, nên ghi rõ chính sách khoảng trắng trong đặc tả ngôn ngữ thay vì để mỗi công cụ tự suy đoán.
+When designing a DSL, document the whitespace policy explicitly in the language specification instead of leaving each tool to guess.
 
-### 10.1. Xác định nhóm ký tự được chấp nhận
+### 10.1. Define the accepted character set
 
-Quy định dấu cách, tab, newline, CRLF và ký tự Unicode nào được chấp nhận. Nếu chỉ chấp nhận một tập hẹp, công cụ nên báo lỗi có vị trí cho các ký tự khác.
+Specify which spaces, tabs, newlines, CRLF, and Unicode characters are accepted. If accepting only a narrow subset, tools should report located errors for other characters.
 
-### 10.2. Xác định nơi khoảng trắng có ý nghĩa
+### 10.2. Define where whitespace matters
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- Khoảng trắng giữa token.
-- Khoảng trắng trong biểu thức.
-- Khoảng trắng đầu dòng và cuối dòng.
-- Khoảng trắng dùng để thụt lề.
-- Khoảng trắng bên trong chuỗi hoặc literal.
-- Khoảng trắng trong comment.
+- Whitespace between tokens.
+- Whitespace inside expressions.
+- Leading and trailing whitespace on lines.
+- Whitespace used for indentation.
+- Whitespace inside strings or literals.
+- Whitespace inside comments.
 
-Không nhất thiết phải có cùng quy tắc cho mọi vùng.
+Not every region needs the same rule.
 
-### 10.3. Chọn DSL nhạy hay không nhạy thụt lề
+### 10.3. Choose indentation-sensitive vs. indentation-insensitive
 
-DSL nhạy thụt lề có thể tạo cấu trúc gọn và dễ đọc cho cấu hình phân cấp hoặc script. Đổi lại, lexer và formatter phức tạp hơn, và người dùng cần tuân thủ quy tắc tab/dấu cách.
+Indentation-sensitive DSLs can make hierarchical configs or scripts compact and readable. In return, the lexer and formatter become more complex, and authors must follow tab/space rules.
 
-DSL dùng dấu ngoặc để nhóm khối thường ít phụ thuộc vào trình soạn thảo hơn, nhưng phải có dấu mở/đóng rõ ràng. Lựa chọn nên dựa trên người dùng, môi trường viết và độ phức tạp cấu trúc.
+DSLs using brackets to group blocks depend less on editors, though they require explicit opening/closing delimiters. Choose based on users, authoring environment, and structural complexity.
 
-### 10.4. Định nghĩa cách xuống dòng trong biểu thức
+### 10.4. Define line breaks inside expressions
 
-Quy định newline có kết thúc câu lệnh không, có thể tiếp tục biểu thức qua dòng hay không, và dấu ngoặc ảnh hưởng đến việc tiếp tục như thế nào. Cần có ví dụ hợp lệ và không hợp lệ cho từng trường hợp.
+Specify whether newlines terminate statements, whether expressions can continue across lines, and how brackets affect continuation. Provide valid and invalid examples for each case.
 
-### 10.5. Bảo toàn khoảng trắng trong literal
+### 10.5. Preserve whitespace inside literals
 
-Chuỗi và literal nhiều dòng cần có quy tắc riêng. Formatter hoặc bước chuẩn hóa không được thay đổi dữ liệu bên trong literal nếu không có quy định ngữ nghĩa rõ ràng.
+Strings and multiline literals need dedicated rules. Formatters or normalizers must not alter data inside literals without explicit semantic rules.
 
-### 10.6. Cung cấp formatter và style guide
+### 10.6. Provide a formatter and style guide
 
-Formatter nên tạo cách trình bày thống nhất, xử lý đúng chuỗi/comment và giữ cấu trúc của DSL nhạy khoảng trắng. Style guide nên quy định thụt lề, cách xuống dòng, dấu cách quanh toán tử và vị trí comment.
+A formatter should produce consistent layout, handle strings/comments accurately, and preserve structure in whitespace-sensitive DSLs. A style guide should define indentation, line wrapping, spacing around operators, and comment placement.
 
-## 11. Ví dụ so sánh ba cách xử lý khoảng trắng
+## 11. Comparative Examples of Three Whitespace Approaches
 
-### 11.1. DSL không nhạy khoảng trắng
+### 11.1. Whitespace-insensitive DSL
 
-Hai đoạn sau có thể tương đương:
+These two snippets can be equivalent:
 
 ```text
 set replicas=3
@@ -434,18 +434,18 @@ set    replicas = 3
 set region = "asia-southeast1"
 ```
 
-Lexer bỏ qua khoảng trắng trình bày và parser nhận cùng cấu trúc token, miễn là DSL không gán ý nghĩa đặc biệt cho dòng trống.
+The lexer skips formatting whitespace and the parser receives the same token structure, provided the DSL assigns no special meaning to blank lines.
 
-### 11.2. DSL dùng newline làm dấu kết thúc câu lệnh
+### 11.2. DSL using newlines as statement terminators
 
 ```text
 replicas = 3
 region = "asia-southeast1"
 ```
 
-Mỗi newline kết thúc một khai báo. Nếu muốn viết một biểu thức nhiều dòng, DSL phải có quy tắc tiếp tục dòng.
+Each newline ends a declaration. To write a multiline expression, the DSL must define line-continuation rules.
 
-### 11.3. DSL dùng thụt lề để tạo khối
+### 11.3. DSL using indentation to form blocks
 
 ```text
 service catalog:
@@ -454,19 +454,19 @@ service catalog:
         port = 8080
 ```
 
-Mức thụt lề xác định thuộc tính nằm trong dịch vụ hay trong khối `network`. Thay đổi thụt lề có thể làm thay đổi cây cú pháp.
+Indentation level determines whether a property belongs to the service or to the `network` block. Changing indentation can alter the syntax tree.
 
-Ba cách này có thể cùng tồn tại ở những DSL khác nhau. Điều quan trọng là mỗi ngôn ngữ phải có chính sách nhất quán và công cụ hiểu đúng chính sách đó.
+All three approaches can coexist across different DSLs. What matters is that each language maintains a consistent policy and tooling implements that policy faithfully.
 
-## 12. Kiểm thử khoảng trắng
+## 12. Testing Whitespace
 
-Khoảng trắng dễ tạo ra lỗi khó nhận thấy vì nhiều trường hợp trông giống nhau trong trình soạn thảo. Nên kiểm thử cả trường hợp hợp lệ, không hợp lệ và các biến thể nền tảng.
+Whitespace easily introduces subtle bugs because many cases look identical in an editor. Test valid cases, invalid cases, and cross-platform variants.
 
-### 12.1. Kiểm thử token separation
+### 12.1. Token-separation tests
 
-Kiểm tra từ khóa và định danh có được tách đúng không, các toán tử dài có được nhận diện đúng không và khoảng trắng có bị bỏ ở vị trí làm thay đổi token hay không.
+Verify that keywords and identifiers separate properly, long operators are recognized accurately, and whitespace is not stripped where it would alter tokens.
 
-Ví dụ cần so sánh:
+Examples to compare:
 
 ```text
 from employees
@@ -475,67 +475,67 @@ a >= b
 a > = b
 ```
 
-Kết quả mong đợi phụ thuộc grammar, nhưng phải được xác định trước trong đặc tả.
+Expected results depend on the grammar, but must be predetermined in the specification.
 
-### 12.2. Kiểm thử newline
+### 12.2. Newline tests
 
-Kiểm tra LF, CRLF, dòng trống, dòng cuối không có newline, comment cuối dòng và biểu thức kéo dài qua nhiều dòng.
+Test LF, CRLF, blank lines, final lines without trailing newlines, end-of-line comments, and expressions spanning multiple lines.
 
-### 12.3. Kiểm thử thụt lề
+### 12.3. Indentation tests
 
-Nếu DSL dùng thụt lề, kiểm tra:
+If the DSL uses indentation, test:
 
-- Mức thụt lề tăng một cấp.
-- Mức thụt lề giảm một cấp hoặc nhiều cấp.
-- Dòng có mức thụt lề không khớp.
-- Trộn tab và dấu cách.
-- Dòng trống và dòng chỉ có comment.
-- Khối cuối tệp chưa được đóng theo quy tắc.
+- Indentation increasing by one level.
+- Indentation decreasing by one or multiple levels.
+- Lines with mismatched indentation levels.
+- Mixing tabs and spaces.
+- Blank lines and comment-only lines.
+- Blocks unclosed at the end of the file per rules.
 
-### 12.4. Kiểm thử literal và comment
+### 12.4. Literal and comment tests
 
-Đảm bảo khoảng trắng bên trong chuỗi được giữ đúng, escape được giải mã đúng, ký hiệu comment bên trong chuỗi không kết thúc chuỗi và comment nhiều dòng không làm sai vị trí nguồn.
+Ensure whitespace inside strings is preserved verbatim, escapes decode properly, comment markers inside strings do not terminate strings prematurely, and multiline comments do not corrupt source positions.
 
-### 12.5. Kiểm thử formatter
+### 12.5. Formatter tests
 
-Formatter cần giữ nguyên ý nghĩa chương trình. Có thể kiểm tra bằng cách phân tích trước và sau khi định dạng rồi so sánh AST hoặc IR chuẩn hóa. Với DSL nhạy khoảng trắng, formatter phải giữ chính xác cấu trúc khối.
+Formatters must preserve program meaning. Verify by parsing before and after formatting and comparing normalized ASTs or IR. For whitespace-sensitive DSLs, formatters must preserve exact block structure.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Xóa mọi khoảng trắng trước khi phân tích.** Việc này làm dính token, thay đổi chuỗi và có thể phá comment hoặc literal nhiều dòng.
+**Stripping all whitespace before parsing.** This glues tokens together, alters strings, and can break comments or multiline literals.
 
-**Cho rằng newline luôn tương đương dấu cách.** Một số DSL dùng newline để kết thúc câu lệnh hoặc xác định cấu trúc khối.
+**Assuming newlines always equal spaces.** Some DSLs use newlines to terminate statements or define block structure.
 
-**Trộn tab và dấu cách trong DSL nhạy thụt lề.** Cách hiển thị khác nhau giữa editor có thể khiến người viết và lexer hiểu mức thụt lề khác nhau.
+**Mixing tabs and spaces in indentation-sensitive DSLs.** Differing editor display widths can make authors and lexers disagree on indentation levels.
 
-**Không phân biệt khoảng trắng ngoài và trong chuỗi.** Khoảng trắng trong literal thường là dữ liệu; chuẩn hóa chúng có thể làm thay đổi nội dung chương trình.
+**Failing to distinguish whitespace outside vs. inside strings.** Whitespace inside literals is typically data; normalizing it can alter program contents.
 
-**Bỏ qua CRLF và LF.** Nếu newline có ý nghĩa cú pháp, xử lý không thống nhất có thể làm tệp chạy khác nhau trên các hệ điều hành.
+**Ignoring CRLF vs. LF differences.** When newlines carry syntactic meaning, inconsistent handling makes files behave differently across operating systems.
 
-**Không giữ vị trí nguồn khi bỏ qua khoảng trắng.** Lexer vẫn cần cập nhật dòng, cột và offset để thông báo lỗi chỉ đúng vị trí.
+**Not tracking source locations while skipping whitespace.** The lexer still needs to update lines, columns, and offsets so error messages point to the right spot.
 
-**Để formatter tự quyết định cú pháp.** Formatter phải tuân theo đặc tả; nó không được thay đổi cấu trúc chỉ vì một cách trình bày trông đẹp hơn.
+**Letting the formatter invent syntax.** A formatter must obey the specification; it must never change structure just because another layout looks prettier.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Khoảng trắng gồm dấu cách, tab, newline và các ký tự phân cách khác; tập ký tự hợp lệ cần được đặc tả.
-- Khoảng trắng thường tách token, nhưng mức độ ảnh hưởng đến cú pháp tùy DSL.
-- DSL không nhạy khoảng trắng có thể bỏ qua khoảng trắng trình bày bên ngoài literal và comment.
-- DSL nhạy khoảng trắng có thể dùng newline hoặc thụt lề để xác định câu lệnh và khối lệnh.
-- Lexer của DSL nhạy thụt lề có thể tạo token ảo `INDENT` và `DEDENT` từ mức thụt lề.
-- Khoảng trắng bên trong chuỗi thường là dữ liệu và cần được bảo toàn.
-- Cần xử lý nhất quán LF, CRLF, tab, Unicode, comment và vị trí nguồn.
-- Formatter và kiểm thử phải tuân theo cùng chính sách khoảng trắng của ngôn ngữ.
+- Whitespace comprises spaces, tabs, newlines, and other separators; the valid character set must be specified.
+- Whitespace typically separates tokens, though its syntactic impact depends on the DSL.
+- Whitespace-insensitive DSLs can skip formatting whitespace outside literals and comments.
+- Whitespace-sensitive DSLs can use newlines or indentation to delimit statements and blocks.
+- Lexers for indentation-sensitive DSLs may synthesize virtual `INDENT` and `DEDENT` tokens from indentation levels.
+- Whitespace inside strings is normally data and must be preserved.
+- Handle LF, CRLF, tabs, Unicode, comments, and source positions consistently.
+- Formatters and tests must follow the exact same whitespace policy as the language.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Khoảng trắng có những vai trò nào trong quá trình phân tích từ vựng của DSL?
-2. Vì sao không thể xóa mọi dấu cách trước khi lexer nhận diện token?
-3. DSL không nhạy khoảng trắng khác DSL nhạy khoảng trắng như thế nào?
-4. Token `INDENT` và `DEDENT` được tạo ra từ thông tin nào?
-5. Vì sao cần quy định cách xử lý tab và dấu cách trong DSL dùng thụt lề?
-6. Newline có thể được dùng làm dấu kết thúc câu lệnh trong những trường hợp nào?
-7. Vì sao formatter không được tự ý gộp khoảng trắng bên trong chuỗi?
-8. CRLF và LF có thể gây vấn đề gì nếu newline mang ý nghĩa cú pháp?
-9. Hãy nêu các trường hợp cần kiểm thử khi xây dựng lexer cho một DSL nhạy khoảng trắng.
-10. Một DSL cấu hình dùng thụt lề để nhóm thuộc tính. Cần quy định những gì để tệp có cùng cách hiểu trên nhiều trình soạn thảo?
+1. What roles can whitespace play during lexical analysis of a DSL?
+2. Why can't you strip all spaces before the lexer recognizes tokens?
+3. How does a whitespace-insensitive DSL differ from a whitespace-sensitive DSL?
+4. From what information are `INDENT` and `DEDENT` tokens generated?
+5. Why must tab and space handling be specified in an indentation-based DSL?
+6. In what scenarios can newlines serve as statement terminators?
+7. Why must a formatter not arbitrarily collapse whitespace inside strings?
+8. What issues can CRLF and LF cause when newlines carry syntactic meaning?
+9. List the test cases needed when building a lexer for a whitespace-sensitive DSL.
+10. A configuration DSL uses indentation to group properties. What must be specified so files are interpreted identically across multiple editors?

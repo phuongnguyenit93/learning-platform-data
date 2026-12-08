@@ -1,209 +1,209 @@
-# Shell sort và vai trò của dãy bước nhảy
+# Shell Sort and the Role of the Gap Sequence
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả **Shell sort** như một chuỗi các lượt **insertion sort có bước nhảy** (gapped insertion sort) và phân biệt nó với insertion sort thông thường.
-2. Hiểu **dãy bước nhảy (gap sequence)** quyết định cách chia các nhóm vị trí, thứ tự xử lý và chi phí di chuyển phần tử.
-3. Tự mô phỏng một lượt `gap = h`, kiểm tra bất biến **h-sorted**, giải thích tại sao lượt cuối `gap = 1` bảo đảm mảng được sắp xếp.
-4. Cài đặt Shell sort tăng dần trong Java 17+, kiểm thử mảng rỗng, mảng trùng, số âm và giải thích đầu ra từng lượt.
-5. Phân biệt các đặc tính: **in-place**, **không bảo đảm ổn định**, thời gian phụ thuộc dãy gap, bộ nhớ phụ `O(1)`.
-6. So sánh các lựa chọn dãy gap phổ biến mà không nhầm hiệu quả thực nghiệm với một bảo đảm lý thuyết.
+1. Describe **Shell sort** as a sequence of **gapped insertion sort** passes and distinguish it from standard insertion sort.
+2. Understand how the **gap sequence** governs index grouping, processing order, and element movement cost.
+3. Trace a `gap = h` pass by hand, check the **h-sorted** invariant, and explain why the final `gap = 1` pass guarantees the array is sorted.
+4. Implement ascending Shell sort in Java 17+, test empty arrays, duplicate values, and negative numbers, and explain the output of each pass.
+5. Distinguish its properties: **in-place**, **not guaranteed stable**, gap-dependent running time, and `O(1)` auxiliary memory.
+6. Compare common gap-sequence choices without confusing empirical efficiency with a theoretical guarantee.
 
-## 1. Trực giác: sửa nhược điểm của insertion sort bằng cách di chuyển xa
+## 1. Intuition: Fixing Insertion Sort's Weakness with Long-Distance Moves
 
-**Insertion sort** thông thường duyệt phần tử từ trái sang phải, đưa mỗi phần tử vào đúng chỗ trong đoạn đã có thứ tự bằng cách dịch các giá trị lớn hơn sang phải. Nó rất hiệu quả trên dữ liệu gần có thứ tự, nhưng với mảng đảo ngược, một phần tử nhỏ ở gần cuối có thể phải dịch qua gần hết mảng. Độ phức tạp tệ nhất của insertion sort là `Θ(n²)` phép so sánh/di chuyển.
+Standard **insertion sort** scans elements from left to right, placing each element into its proper spot in the sorted prefix by shifting larger values right. It is very efficient on nearly sorted data, yet on a reversed array, a small element near the end may have to shift across nearly the entire array. Standard insertion sort's worst-case complexity is `Θ(n²)` comparisons/moves.
 
-**Shell sort** cải tiến ý tưởng bằng cách cho các phần tử **di chuyển qua những khoảng xa hơn một vị trí ở các lượt đầu**, rồi giảm dần khoảng cách:
+**Shell sort** improves this idea by allowing elements to **move across distances larger than one position in early passes**, then gradually shrinking the distance:
 
 ```text
-Insertion sort thông thường: khoảng cách giữa hai phần tử so sánh = 1.
+Standard insertion sort: distance between two compared elements = 1.
 
 Shell sort:
-     gap = 4  -> chỉnh các vị trí cách nhau 4
-     gap = 2  -> chỉnh các vị trí cách nhau 2
-     gap = 1  -> insertion sort hoàn thiện mảng
+     gap = 4  -> sort elements spaced 4 apart
+     gap = 2  -> sort elements spaced 2 apart
+     gap = 1  -> insertion sort finishes the array
 ```
 
-Khi `gap` lớn, một phần tử ở phía sau có thể tiến về phía trước nhanh hơn vì mỗi lần dịch chuyển nhảy qua nhiều chỉ số. Các lượt sau với gap nhỏ hơn làm mảng ngày càng gần đúng thứ tự cuối. Lượt `gap=1` đóng vai trò hoàn thiện việc sắp xếp.
+When `gap` is large, an element near the back can move forward quickly because each shift jumps across multiple indices. Subsequent passes with smaller gaps bring the array progressively closer to its final order. The `gap=1` pass finishes sorting completely.
 
-Shell sort là **thuật toán sắp xếp so sánh** trên dãy, thường được cài đặt **tại chỗ** trên mảng. Nó không dùng thêm một mảng độ dài `n`; chỉ cần một vài biến tạm. Tên “Shell” gắn với Donald Shell, người đề xuất thuật toán vào năm 1959.
+Shell sort is a **comparison sorting algorithm** on sequences, commonly implemented **in-place** on arrays. It does not allocate an extra length-`n` array; it needs only a few temporary variables. The name "Shell" honors Donald Shell, who proposed the algorithm in 1959.
 
-Bài toán được đặc tả ở đây:
+The problem specified here:
 
-- **Input:** mảng `int[] a` không `null`, độ dài `n≥0`, có thể chứa số âm, phần tử trùng, các giá trị `int` cực trị.
-- **Output:** chính mảng `a` sau khi sắp xếp **không giảm**, tức `a[0] ≤ a[1] ≤ ... ≤ a[n-1]`.
-- **Bảo toàn:** không thêm/bỏ phần tử, không đổi số lần xuất hiện của mỗi giá trị.
-- **Chính sách bằng nhau:** chỉ yêu cầu thứ tự theo giá trị; thuật toán **không bảo đảm giữ thứ tự tương đối của những bản ghi có khóa bằng nhau**.
+- **Input:** a non-`null` array `int[] a`, length `n≥0`, possibly containing negative numbers, duplicates, and extreme `int` values.
+- **Output:** the same array `a` sorted **non-decreasingly**, i.e., `a[0] ≤ a[1] ≤ ... ≤ a[n-1]`.
+- **Preservation:** no elements added or removed, and the multiplicity of each value stays unchanged.
+- **Equality policy:** requires only value ordering; the algorithm **does not guarantee preserving the relative order of records with equal keys**.
 
-Nếu cần thứ tự giảm dần hoặc sắp bản ghi theo Comparator, phải đổi phép so sánh một cách nhất quán và định nghĩa rõ quan hệ thứ tự.
+If descending order or sorting records by a Comparator is required, update the comparison consistently and define the ordering relation clearly.
 
-## 2. Một lượt gap h làm gì?
+## 2. What Does a Gap-h Pass Do?
 
-Giả sử `h` là số nguyên dương. Các chỉ số được chia theo **phần dư khi chia cho h**. Mỗi nhóm gồm những vị trí cách nhau đúng `h`:
+Suppose `h` is a positive integer. Indices are partitioned by their **remainder modulo h**. Each group consists of positions spaced exactly `h` apart:
 
 ```text
 n = 8, h = 4
 
-Nhóm 0: chỉ số 0, 4
-Nhóm 1: chỉ số 1, 5
-Nhóm 2: chỉ số 2, 6
-Nhóm 3: chỉ số 3, 7
+Group 0: indices 0, 4
+Group 1: indices 1, 5
+Group 2: indices 2, 6
+Group 3: indices 3, 7
 ```
 
-Một lượt **h-insertion sort** sắp từng nhóm theo thứ tự tăng dần, nhưng **ghi trực tiếp về đúng những vị trí của nhóm ấy trên mảng ban đầu**. Không cần tách nhóm thành mảng phụ.
+One **h-insertion sort** pass sorts each group in ascending order, yet **writes directly back into those same positions of the original array**. There is no need to extract groups into auxiliary arrays.
 
-Ví dụ:
+Example:
 
 ```text
-Trước gap = 4:
-Chỉ số:  0  1  2  3  4  5  6  7
-Giá trị: 9  8  3  7  5  6  4  1
+Before gap = 4:
+Indices: 0  1  2  3  4  5  6  7
+Values:  9  8  3  7  5  6  4  1
 
-Nhóm 0: [9,5] -> [5,9]
-Nhóm 1: [8,6] -> [6,8]
-Nhóm 2: [3,4] -> [3,4]
-Nhóm 3: [7,1] -> [1,7]
+Group 0: [9,5] -> [5,9]
+Group 1: [8,6] -> [6,8]
+Group 2: [3,4] -> [3,4]
+Group 3: [7,1] -> [1,7]
 
-Sau gap = 4:
-Giá trị: 5  6  3  1  9  8  4  7
+After gap = 4:
+Values:  5  6  3  1  9  8  4  7
 ```
 
-Mảng chưa tăng dần từ trái sang phải vì `5 > 3` và `6 > 1`. Tuy nhiên, nó thỏa thuộc tính **4-sorted**: mỗi phần tử ở chỉ số `i≥4` lớn hơn hoặc bằng phần tử ở `i-4`.
+The array is not yet ascending left to right because `5 > 3` and `6 > 1`. However, it satisfies the **4-sorted** property: every element at index `i≥4` is greater than or equal to the element at `i-4`.
 
-### Định nghĩa h-sorted
+### Definition of h-Sorted
 
-Với mảng `a` và `h≥1`, gọi mảng là **h-sorted** nếu:
+For an array `a` and `h≥1`, the array is called **h-sorted** if:
 
 \[
 \forall i\in[h,n-1],\qquad a[i-h]\le a[i].
 \]
 
-Tương đương, tất cả các dãy con:
+Equivalently, all subsequences:
 
 \[
 a[r],a[r+h],a[r+2h],\ldots
 \]
 
-với `r=0,1,\ldots,h-1` (nếu chỉ số còn hợp lệ) đều không giảm.
+for `r=0,1,\ldots,h-1` (where indices are valid) are non-decreasing.
 
-- `h=4`: chỉ cần các nhóm cách nhau 4 có thứ tự.
-- `h=2`: các vị trí chẵn tạo một dãy đã sắp xếp và các vị trí lẻ tạo một dãy đã sắp xếp.
-- **`h=1`:** chính toàn bộ mảng phải không giảm. Vì vậy **một lượt insertion sort với gap 1 đủ để hoàn tất sắp xếp**, bất kể mảng ban đầu ra sao.
+- `h=4`: only groups spaced 4 apart need to be ordered.
+- `h=2`: even positions form one sorted sequence and odd positions form one sorted sequence.
+- **`h=1`:** the entire array itself must be non-decreasing. Therefore, **one insertion sort pass with gap 1 suffices to complete sorting**, regardless of the initial array.
 
-Đây là **bất biến sau một lượt gap**, không có nghĩa các lượt sau luôn giữ nguyên thuộc tính `h-sorted` của mọi gap đã dùng trước. Điều ta cần để chứng minh đầu ra đúng là lượt cuối `h=1` sắp toàn bộ mảng.
+This is the **post-pass invariant** for a gap pass; it does not mean subsequent passes always preserve the `h-sorted` property for every previously used gap. What we need to prove the output is right is that the final `h=1` pass sorts the whole array.
 
-## 3. Cơ chế gapped insertion sort
+## 3. Mechanics of Gapped Insertion Sort
 
-Với một gap `h`, duyệt chỉ số `i` từ `h` đến `n-1`:
+For a gap `h`, iterate index `i` from `h` to `n-1`:
 
-1. Lưu `temp = a[i]` để không mất phần tử đang chèn.
-2. Bắt đầu `j=i`.
-3. Trong khi `j≥h` và `a[j-h]>temp`, dời `a[j-h]` sang ô `a[j]`; rồi giảm `j` đi `h`.
-4. Ghi `temp` vào `a[j]` sau khi đã tìm được vị trí thích hợp **trong nhóm chỉ số cùng phần dư modulo h**.
-5. Chuyển sang `i` tiếp theo.
+1. Save `temp = a[i]` so the element being inserted is not lost.
+2. Start `j=i`.
+3. While `j≥h` and `a[j-h]>temp`, shift `a[j-h]` to `a[j]`; then decrease `j` by `h`.
+4. Write `temp` into `a[j]` once the proper slot **within the residue class modulo h** is found.
+5. Advance to the next `i`.
 
-Giả mã cho một lượt:
+Pseudocode for one pass:
 
 ```text
 GAPPED_INSERTION(a, h):
-    yêu cầu: 1 <= h < n  (với n >= 2)
-    for i từ h đến n-1:
+    require: 1 <= h < n  (for n >= 2)
+    for i from h to n-1:
         temp <- a[i]
         j <- i
 
-        while j >= h và a[j-h] > temp:
+        while j >= h and a[j-h] > temp:
             a[j] <- a[j-h]
             j <- j-h
 
         a[j] <- temp
 ```
 
-Điểm khác insertion sort thông thường là `j` giảm **h**, không phải 1. Mỗi lượt chèn chỉ so sánh/di chuyển trong một nhóm đồng dư `j mod h`.
+The difference from standard insertion sort is that `j` decreases by **h**, not 1. Each insertion only compares and shifts within one congruence class `j mod h`.
 
-Sự so sánh `a[j-h] > temp`, thay vì `>=`, giúp một lượt chèn không chủ động đảo thứ tự các phần tử **bằng khóa trong cùng nhóm**; tuy nhiên **toàn bộ Shell sort vẫn có thể không ổn định**, vì các nhóm giao thoa theo những gap khác nhau ở các lượt tiếp theo.
+Comparing `a[j-h] > temp` rather than `>=` keeps a single pass from actively reordering **equal-key elements within the same group**; however, **Shell sort as a whole can still be unstable**, because groups interleave across different gaps in subsequent passes.
 
-### Ví dụ chèn với h = 2
+### Insertion Example with h = 2
 
-Giả sử một thời điểm của lượt gap 2 có các vị trí chẵn như sau:
+Suppose at some point in the gap-2 pass the even positions are:
 
 ```text
-Chỉ số chẵn:  0    2    4    6
-Giá trị:     3    5    9    4
-                            ^
-                          temp=4
+Even indices:  0    2    4    6
+Values:        3    5    9    4
+                              ^
+                            temp=4
 ```
 
-Khi đưa 4 vào nhóm: dịch 9 sang vị trí 6, dịch 5 sang vị trí 4, rồi ghi 4 tại vị trí 2. Dãy vị trí chẵn trở thành `[3,4,5,9]`. Các phần tử ở vị trí lẻ không bị thay đổi bởi lần chèn này.
+When inserting 4 into the group: shift 9 to index 6, shift 5 to index 4, then write 4 at index 2. The even-index sequence becomes `[3,4,5,9]`. Elements at odd positions are untouched by this insertion.
 
-Vì Shell sort dùng nhiều lượt gap, một phần tử có thể tiến xa chỉ trong một lần chèn. Đó là lý do việc chọn khoảng cách ban đầu và lộ trình giảm gap có thể cải thiện đáng kể hiệu năng so với insertion sort trực tiếp trên mảng rất lộn xộn.
+Because Shell sort uses multiple gap passes, an element can travel far in just a few shifts. That is why choosing initial distances and a gap-reduction schedule can substantially improve performance over direct insertion sort on highly scrambled arrays.
 
-## 4. Dãy bước nhảy quyết định quá trình sắp xếp
+## 4. The Gap Sequence Governs the Sorting Process
 
-**Dãy bước nhảy (gap sequence)** là một dãy số nguyên dương `h_1,h_2,...,h_t`, thường dùng theo **thứ tự giảm dần**, với **`h_t=1`** để bảo đảm sắp xếp hoàn chỉnh.
+A **gap sequence** is a sequence of positive integers `h_1,h_2,...,h_t`, normally applied in **descending order**, ending with **`h_t=1`** to guarantee complete sorting.
 
-Mỗi gap xác định:
+Each gap determines:
 
-- Những cặp vị trí nào được so sánh và có thể dịch chuyển trong một lượt.
-- Số **nhóm đồng dư** theo gap và độ dài mỗi nhóm.
-- Khả năng đưa phần tử về gần vị trí cuối một cách nhanh chóng.
-- Tổng số lượt, số so sánh, số lần dịch chuyển và đặc điểm truy cập bộ nhớ.
+- Which pairs of positions are compared and can exchange elements in a pass.
+- The number of **congruence groups** under the gap and the length of each group.
+- How quickly elements can move close to their final positions.
+- Total passes, comparisons, shifts, and memory access patterns.
 
-Một dãy gap không thể được đánh giá chỉ bằng **số lượt**. Dãy có ít lượt hơn đôi khi khiến lượt `gap=1` phải sửa rất nhiều sai lệch còn sót lại; dãy có thêm các bước trung gian hữu ích lại có thể giảm tổng công việc.
+A gap sequence cannot be judged solely by **pass count**. A sequence with fewer passes can leave too many inversions for the `gap=1` pass to fix; a sequence with helpful intermediate steps can reduce total work.
 
-### Dãy halving (Shell gốc)
+### Halving Sequence (Original Shell)
 
-Một lựa chọn dễ hiểu và dễ cài:
+An easy-to-understand and easy-to-implement choice:
 
 \[
 h_1=\lfloor n/2\rfloor,\quad
 h_{k+1}=\lfloor h_k/2\rfloor
 \]
 
-cho đến khi nhận được `1`, sau đó kết thúc. Ví dụ:
+until reaching `1`, after which it stops. Examples:
 
-| Kích thước `n` | Dãy gap thực hiện |
+| Size `n` | Gap Sequence Executed |
 | ---: | --- |
-| 0 hoặc 1 | Không cần lượt nào |
+| 0 or 1 | No passes needed |
 | 5 | `2,1` |
 | 8 | `4,2,1` |
 | 10 | `5,2,1` |
 | 16 | `8,4,2,1` |
 | 25 | `12,6,3,1` |
 
-Ưu điểm: rất dễ tạo, không cần lưu danh sách gap, số lượt `O(log n)` với `n≥2`. Nhược điểm: hiệu năng trường hợp xấu có thể tới bậc hai; các gap là bội/chia đôi liên tiếp nên ở nhiều lượt, các vị trí được ghép theo những cấu trúc tương đối giống nhau.
+Pros: very easy to generate, no gap list to store, `O(log n)` passes for `n≥2`. Cons: worst-case performance can reach quadratic; gaps are repeated multiples/halvings so across several passes positions are paired in fairly similar patterns.
 
-**Không nên kết luận halving “luôn kém” hoặc một dãy khác “luôn tốt nhất”** chỉ dựa trên một mảng ngắn hay một phép đo.
+**Do not conclude halving is "always bad" or another sequence is "always best"** based on just one short array or a single benchmark.
 
-### Một số dãy gap thường gặp
+### Some Common Gap Sequences
 
-Các dãy dưới đây thường được **liệt kê tăng dần trong tài liệu** nhưng phải **lấy các giá trị nhỏ hơn `n` và chạy theo thứ tự giảm dần** trong Shell sort:
+The sequences below are often **listed ascending in literature**, yet must be **filtered to values smaller than `n` and run in descending order** in Shell sort:
 
-| Tên dãy | Các giá trị tăng dần ban đầu | Ý tưởng / lưu ý |
+| Sequence Name | Initial Ascending Values | Idea / Notes |
 | --- | --- | --- |
-| **Hibbard** | `1,3,7,15,31,...` với `2^k-1`, `k≥1` | Tạo gap không chỉ là những lần chia đôi liên tiếp; dùng `gap<n`. |
-| **Knuth** | `1,4,13,40,121,...` theo `h_{k+1}=3h_k+1` từ `h_1=1` | Đơn giản và thông dụng; với `n=20`, thực hiện `13,4,1`. |
-| **Ciura** | `1,4,10,23,57,132,301,701,1750` | Các gap thực nghiệm thường dùng cho cỡ dữ liệu phù hợp; muốn mở rộng lên kích thước lớn phải công bố rõ quy tắc sinh thêm. |
-| **Halving** | Sinh từ `⌊n/2⌋` rồi chia đôi dần | Phụ thuộc trực tiếp vào `n`; ví dụ `n=20` có `10,5,2,1`. |
+| **Hibbard** | `1,3,7,15,31,...` as `2^k-1`, `k≥1` | Produces gaps that are not mere successive halvings; use `gap<n`. |
+| **Knuth** | `1,4,13,40,121,...` via `h_{k+1}=3h_k+1` from `h_1=1` | Simple and common; for `n=20`, executes `13,4,1`. |
+| **Ciura** | `1,4,10,23,57,132,301,701,1750` | Empirical gaps commonly used for matching data sizes; extending to larger sizes requires explicitly stating the extension rule. |
+| **Halving** | Generated from `⌊n/2⌋` dividing by 2 repeatedly | Depends directly on `n`; e.g., `n=20` gives `10,5,2,1`. |
 
-Một phần mềm có thể dùng dãy khác nếu đáp ứng hợp đồng đúng đắn. Không có bảo đảm rằng dãy Ciura, Knuth hay Hibbard sẽ chạy nhanh nhất trên **mọi** loại đầu vào, kích thước, phần cứng và chi phí so sánh.
+Software may use other sequences as long as the correctness contract holds. There is no guarantee that Ciura, Knuth, or Hibbard runs fastest across **every** input type, size, hardware, and comparison cost.
 
-### Quy tắc chọn gap hợp lệ
+### Rules for a Valid Gap Schedule
 
-Với `n≥2`, một lịch trình dễ kiểm soát nên:
+For `n≥2`, a controllable schedule should:
 
-1. Chỉ dùng gap nguyên dương; thường bỏ gap `h≥n` vì lượt đó không thực hiện lần chèn nào.
-2. Chạy từ gap lớn đến gap nhỏ, thường **giảm nghiêm ngặt** để không xử lý lặp một gap không cần thiết.
-3. **Kết thúc bằng gap 1**; nếu chỉ chạy đến gap 2, các nhóm chẵn/lẻ có thể đã sắp nhưng mảng vẫn chưa tăng dần.
-4. Được xác định rõ khi `n` nhỏ, khi một gap trùng nhau hoặc khi sinh gap có nguy cơ tràn kiểu nguyên.
-5. Được đo/kiểm thử trên dạng dữ liệu cần xử lý thật, đồng thời phân biệt thực nghiệm với giới hạn toán học.
+1. Use only positive integer gaps; typically skip `h≥n` since that pass performs zero insertions.
+2. Run from largest to smallest gap, normally **strictly decreasing** to avoid redundantly reprocessing the same gap.
+3. **End with gap 1**; stopping at gap 2 can leave even/odd groups sorted while the overall array is still unsorted.
+4. Be well-defined for small `n`, when gaps might coincide, or when gap generation risks integer overflow.
+5. Be measured/tested on the actual target data distribution, while distinguishing empirical findings from mathematical bounds.
 
-Tính đúng không đòi hỏi các gap phải là bội số của nhau. Đó là một trong những lý do tồn tại nhiều dãy gap được nghiên cứu: **thứ tự và cấu trúc gap thay đổi cách các phần tử gặp nhau** trong những lượt sắp xếp trước lượt cuối.
+Correctness does not require gaps to be multiples of each other. That is one reason many gap sequences have been studied: **the order and structure of gaps change which elements meet one another** in passes before the final pass.
 
-## 5. Mô phỏng đầy đủ: gap 4 → 2 → 1
+## 5. Full Walkthrough: gap 4 → 2 → 1
 
-Xét đầu vào:
+Consider the input:
 
 ```text
 a = [9, 8, 3, 7, 5, 6, 4, 1]
@@ -211,58 +211,58 @@ n = 8
 gap = floor(n/2) = 4
 ```
 
-### Lượt 1 — gap = 4
+### Pass 1 — gap = 4
 
-Các nhóm có hai phần tử:
+Groups of two elements:
 
-- Chỉ số `0,4`: `[9,5]` → `[5,9]`.
-- Chỉ số `1,5`: `[8,6]` → `[6,8]`.
-- Chỉ số `2,6`: `[3,4]` → giữ nguyên.
-- Chỉ số `3,7`: `[7,1]` → `[1,7]`.
+- Indices `0,4`: `[9,5]` → `[5,9]`.
+- Indices `1,5`: `[8,6]` → `[6,8]`.
+- Indices `2,6`: `[3,4]` → unchanged.
+- Indices `3,7`: `[7,1]` → `[1,7]`.
 
-Kết quả:
+Result:
 
 ```text
 [5, 6, 3, 1, 9, 8, 4, 7]
 ```
 
-Mọi phần tử ở chỉ số `i≥4` đều không nhỏ hơn phần tử ở chỉ số `i-4`. Mảng đã **4-sorted**, nhưng chưa sắp xếp toàn bộ.
+Every element at index `i≥4` is no smaller than the element at index `i-4`. The array is **4-sorted**, though not yet fully sorted.
 
-### Lượt 2 — gap = 2
+### Pass 2 — gap = 2
 
-Chia hai nhóm theo chỉ số:
+Split into two groups by index:
 
-- **Vị trí chẵn** `0,2,4,6`: `[5,3,9,4]` → `[3,4,5,9]`.
-- **Vị trí lẻ** `1,3,5,7`: `[6,1,8,7]` → `[1,6,7,8]`.
+- **Even positions** `0,2,4,6`: `[5,3,9,4]` → `[3,4,5,9]`.
+- **Odd positions** `1,3,5,7`: `[6,1,8,7]` → `[1,6,7,8]`.
 
-Ghép về đúng chỉ số:
+Placed back at their indices:
 
 ```text
 [3, 1, 4, 6, 5, 7, 9, 8]
 ```
 
-Mảng hiện **2-sorted**: những chỉ số chẵn và những chỉ số lẻ riêng rẽ đều có giá trị không giảm. Vẫn còn cặp kề nhau đảo thứ tự, như `3>1` hay `6>5`.
+The array is now **2-sorted**: even indices and odd indices separately have non-decreasing values. Adjacent out-of-order pairs remain, such as `3>1` and `6>5`.
 
-### Lượt 3 — gap = 1
+### Pass 3 — gap = 1
 
-Tất cả vị trí thuộc một nhóm. Insertion sort theo từng phần tử sẽ hoàn thiện thứ tự:
+All positions belong to a single group. Element-by-element insertion sort completes the ordering:
 
 ```text
 [1, 3, 4, 5, 6, 7, 8, 9]
 ```
 
-Chỉ cần nhớ **mỗi lượt gap làm các nhóm tương ứng có thứ tự**; lượt gap 1 mới là điều kiện trực tiếp xác nhận toàn mảng có thứ tự. Đừng nhầm “sau gap 4 nhìn gần đúng hơn” với “đã hoàn tất sắp xếp”.
+Simply remember that **each gap pass orders its corresponding groups**; the `gap 1` pass is what directly certifies the whole array is ordered. Do not mistake "looks closer to sorted after gap 4" for "sorting is complete."
 
-| Lượt | Gap | Mảng sau lượt | Bất biến vừa thiết lập |
+| Pass | Gap | Array After Pass | Invariant Established |
 | ---: | ---: | --- | --- |
-| Trước | — | `[9,8,3,7,5,6,4,1]` | Chưa có yêu cầu |
+| Before | — | `[9,8,3,7,5,6,4,1]` | None yet |
 | 1 | 4 | `[5,6,3,1,9,8,4,7]` | 4-sorted |
 | 2 | 2 | `[3,1,4,6,5,7,9,8]` | 2-sorted |
-| 3 | 1 | `[1,3,4,5,6,7,8,9]` | 1-sorted = đã sắp xếp |
+| 3 | 1 | `[1,3,4,5,6,7,8,9]` | 1-sorted = sorted |
 
-## 6. Java 17+: Shell sort với dãy gap halving
+## 6. Java 17+: Shell Sort with Halving Gap Sequence
 
-Ví dụ này là chương trình đầy đủ lưu dưới tên **`ShellSortDemo.java`**. Nó sắp xếp mảng `int[]` **tại chỗ**, in mảng sau từng lượt gap và kiểm tra hậu điều kiện. Hàm yêu cầu đầu vào không `null`.
+This example is a complete program saved as **`ShellSortDemo.java`**. It sorts an `int[]` array **in-place**, prints the array after each gap pass, and checks the postcondition. The method requires a non-`null` input.
 
 ```java
 import java.util.Arrays;
@@ -314,14 +314,14 @@ public class ShellSortDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac ShellSortDemo.java
 java ShellSortDemo
 ```
 
-Đầu ra chuẩn chính xác:
+Exact standard output:
 
 ```text
 before: [9, 8, 3, 7, 5, 6, 4, 1]
@@ -332,58 +332,58 @@ after: [1, 3, 4, 5, 6, 7, 8, 9]
 sorted: true
 ```
 
-**Giải thích từng phần của code:**
+**Explanation of each part of the code:**
 
-- `for (gap = n/2; gap > 0; gap /= 2)` sinh dãy gap halving và kết thúc sau gap 1. Với `n=0` hoặc `n=1`, vòng không chạy; mảng đã có thứ tự.
-- `i` chạy từ `gap`, vì chỉ các phần tử có vị trí đứng sau ít nhất một phần tử cùng nhóm mới cần chèn.
-- `value=a[i]` giữ phần tử cần đưa vào vị trí đúng, trong khi các phần tử lớn hơn bị dịch về bên phải theo khoảng `gap`.
-- `j>=gap` bảo đảm `j-gap` luôn là chỉ số hợp lệ.
-- `a[j-gap]>value` sắp xếp **tăng dần**. Không dùng phép trừ `a[j-gap]-value` làm điều kiện so sánh vì phép trừ hai `int` có thể tràn số.
-- `a[j]=value` ghi phần tử đã lưu vào đúng chỗ sau khi dịch; nếu đã đúng chỗ, đó chỉ là phép gán lại cùng giá trị.
-- `shellSort` thay đổi **chính mảng đầu vào**, không trả mảng mới. Dòng in từng gap là để học tập; trong thư viện thực tế có thể bỏ thao tác in.
-- `isSorted` chỉ kiểm tra quan hệ thứ tự, chưa tự chứng minh tính **bảo toàn đa tập phần tử**. Để kiểm thử đầy đủ có thể so với bản sao đã gọi `Arrays.sort`.
+- `for (gap = n/2; gap > 0; gap /= 2)` generates the halving gap sequence and finishes after gap 1. For `n=0` or `n=1`, the loop does not execute; the array is already ordered.
+- `i` runs from `gap`, because only elements with at least one preceding element in the same group need insertion.
+- `value=a[i]` holds the element to place into its proper spot while larger elements shift right by `gap`.
+- `j>=gap` ensures `j-gap` is always a valid index.
+- `a[j-gap]>value` sorts **ascending**. Do not use subtraction `a[j-gap]-value` as a comparison condition because subtracting two `int` values can overflow.
+- `a[j]=value` writes the saved element into its proper slot after shifting; if already in place, this simply reassigns the same value.
+- `shellSort` mutates **the input array itself**, without returning a new array. Printing each gap is for study; in a real library, printing would be omitted.
+- `isSorted` checks only the ordering relation, not **multiset preservation**. For full testing, compare against a clone sorted with `Arrays.sort`.
 
-Đây là Java 17+ thuần túy, dùng các API chuẩn `Arrays` và `Objects`. Với phần tử số âm, phần tử trùng hoặc giá trị `Integer.MIN_VALUE` và `Integer.MAX_VALUE`, phép so sánh `>` vẫn hợp lệ. Nếu mảng `null`, chương trình ném `NullPointerException` theo `Objects.requireNonNull`; đây là một phần của hợp đồng hàm ví dụ.
+This is pure Java 17+, using standard `Arrays` and `Objects` APIs. For negative elements, duplicate elements, or `Integer.MIN_VALUE` and `Integer.MAX_VALUE`, the `>` comparison remains valid. If the array is `null`, the program throws `NullPointerException` via `Objects.requireNonNull`; that is part of the example method's contract.
 
-## 7. Chứng minh tính đúng và tính dừng
+## 7. Proving Correctness and Termination
 
-### Bất biến trong một lượt gap h
+### Invariant Within a Gap-h Pass
 
-Với `h>0` cố định, khi xử lý `i` theo thứ tự tăng dần, ta chỉ chèn `a[i]` vào nhóm vị trí:
+For fixed `h>0`, when processing `i` in ascending order, we only insert `a[i]` into the group of indices:
 
 \[
 i\bmod h,\; i\bmod h+h,\; i\bmod h+2h,\ldots,i.
 \]
 
-**Bất biến:** trước khi chèn phần tử tại `i`, những phần tử đã xử lý trước đó của cùng nhóm tạo thành một dãy không giảm; sau khi chèn bằng cách dịch các phần tử lớn hơn sang phải, nhóm ấy vẫn không giảm.
+**Invariant:** before inserting the element at `i`, the previously processed elements of that same group form a non-decreasing sequence; after inserting by shifting larger elements right, that group remains non-decreasing.
 
-- **Khởi tạo:** phần tử đầu tiên của mỗi nhóm (một phần tử) hiển nhiên đã có thứ tự.
-- **Duy trì:** `value` được đưa về vị trí sau các phần tử `≤value` và trước các phần tử `>value` trong tiền tố cùng nhóm. Các phần tử khác chỉ bị dịch một vị trí nhóm, nên thứ tự tiền tố được giữ.
-- **Kết thúc lượt:** mọi phần tử mỗi nhóm đã được đưa vào đúng vị trí trong nhóm; do đó toàn mảng là **h-sorted**.
+- **Initialization:** the first element of each group (one element) is trivially ordered.
+- **Maintenance:** `value` is placed after elements `≤value` and before elements `>value` in the group's prefix. Other elements are merely shifted by one group position, so prefix order is preserved.
+- **Pass termination:** every element of every group has been placed into its sorted spot within the group; thus the entire array is **h-sorted**.
 
-### Vì sao toàn bộ Shell sort sắp đúng?
+### Why Does Full Shell Sort Sort Correctly?
 
-Tại **lượt cuối `h=1`**, chỉ có một nhóm chứa mọi chỉ số `0,1,...,n-1`. Bất biến của gapped insertion sort với `h=1` kết luận cả nhóm được sắp xếp không giảm, tức hậu điều kiện sắp xếp đúng.
+In the **final pass `h=1`**, there is only one group containing all indices `0,1,...,n-1`. The invariant of gapped insertion sort for `h=1` concludes that the whole group is sorted non-decreasingly, satisfying the sorting postcondition.
 
-Ngoài ra, mỗi bước chỉ **dịch và chèn lại những phần tử đã có**, không tạo giá trị mới và không bỏ phần tử, nên đa tập giá trị được bảo toàn.
+Furthermore, each step only **shifts and reinserts existing elements**, neither creating new values nor dropping elements, so the value multiset is preserved.
 
-Vì thế, **bất kỳ dãy gap hữu hạn gồm các số nguyên dương, được xử lý hợp lệ và có lượt cuối `gap=1`, đều cho kết quả sắp xếp đúng** nếu từng lượt gapped insertion sort được cài đúng. Hiệu năng có thể khác rất nhiều, nhưng điều kiện đúng đắn cơ bản này không phụ thuộc vào việc chọn halving, Knuth hay Ciura.
+Therefore, **any finite sequence of positive integer gaps, validly processed and ending with `gap=1`, produces a correctly sorted result** if each gapped insertion pass is implemented properly. Performance can vary widely, yet this basic correctness property does not depend on choosing halving, Knuth, or Ciura.
 
-### Tính dừng
+### Termination
 
-- Số gap trong dãy halving là hữu hạn: `gap` bắt đầu từ `⌊n/2⌋`, mỗi lần chia nguyên cho 2 và cuối cùng về 0.
-- Ở mỗi lượt gap, `i` tăng từ `gap` đến `n-1` nên chỉ có hữu hạn bước.
-- Trong vòng `while`, `j` giảm đúng `gap>0`, luôn giữ không âm; không thể lặp vô hạn.
+- The number of gaps in the halving sequence is finite: `gap` starts at `⌊n/2⌋`, undergoes integer division by 2 each step, and eventually reaches 0.
+- In each gap pass, `i` increases from `gap` to `n-1`, taking finitely many steps.
+- In the `while` loop, `j` decreases by `gap>0` and always remains non-negative; it cannot loop forever.
 
-Thuật toán vì vậy dừng với mọi mảng `int[]` hữu hạn hợp lệ.
+The algorithm therefore terminates on every valid finite `int[]` array.
 
-## 8. Độ phức tạp: điều gì chắc chắn, điều gì phụ thuộc gap?
+## 8. Complexity: What Is Certain vs. What Depends on Gaps?
 
-### Chi phí một lượt gap
+### Cost of One Gap Pass
 
-Với một gap `h`, dãy được chia thành `h` nhóm (một số nhóm có thể rỗng nếu `h>n`). Mỗi nhóm có khoảng `n/h` phần tử. Insertion sort trên nhóm độ dài `m` có chi phí tệ nhất `O(m²)` phép so sánh/dịch chuyển.
+For a gap `h`, the sequence splits into `h` groups (some may be empty if `h>n`). Each group has roughly `n/h` elements. Insertion sort on a group of length `m` has worst-case cost `O(m²)` comparisons/shifts.
 
-Cộng chi phí của các nhóm cho một lượt:
+Summing costs across groups for one pass:
 
 \[
 O\!\left(\sum_{r=0}^{h-1}m_r^2\right)
@@ -391,142 +391,142 @@ O\!\left(\sum_{r=0}^{h-1}m_r^2\right)
 \quad (1\le h<n).
 \]
 
-Với `h` lớn, mỗi nhóm ngắn hơn, nên lượt ấy có thể xử lý tương đối nhanh. Với `h=1`, chặn trên của một lượt chính là `O(n²)` của insertion sort thông thường. Nhưng các lượt gap lớn trước đó **có thể làm lượt 1 nhẹ hơn đáng kể** trên dữ liệu thực tế.
+When `h` is large, each group is shorter, so that pass can run relatively quickly. When `h=1`, the single-pass upper bound is the standard `O(n²)` of insertion sort. However, earlier large-gap passes **can make the gap-1 pass substantially lighter** on real data.
 
-### Trường hợp dãy halving
+### Case of the Halving Sequence
 
-- Có `O(log n)` lượt gap khi `n≥2`.
-- Cộng các chặn theo từng lượt gap của dãy chia đôi cho chặn trên tệ nhất **`O(n²)`**.
-- Với mảng đã sắp xếp, mỗi lượt vẫn cần quét các vị trí, còn vòng dịch hầu như không chạy; tổng công việc theo cách cài này là **`O(n log n)`**.
-- **Bộ nhớ phụ `O(1)`**: biến `gap`, `i`, `j`, `value`; mảng đầu vào được sửa tại chỗ.
-- Với các dãy gap khác, số lượt và giới hạn chi phí thay đổi; không được tự nhận “mọi Shell sort là `O(n log n)` trong worst-case”.
+- There are `O(log n)` gap passes when `n≥2`.
+- Summing per-pass bounds for the halving sequence yields a worst-case upper bound of **`O(n²)`**.
+- On an already sorted array, each pass still scans indices while the shift loop barely executes; total work in this implementation is **`O(n log n)`**.
+- **Auxiliary space `O(1)`**: variables `gap`, `i`, `j`, `value`; the input array is mutated in-place.
+- For other gap sequences, pass counts and cost bounds change; do not claim "all Shell sort variants are `O(n log n)` worst-case."
 
-**Chú ý cách phát biểu:** `O(n²)` ở đây là một **chặn trên** an toàn của bản halving. Để phát biểu một cận chặt `Θ(...)` cho một họ gap khác cần phân tích cụ thể, không suy từ vài kết quả benchmark.
+**Note on phrasing:** `O(n²)` here is a safe **upper bound** for the halving version. Stating a tight bound `Θ(...)` for another gap family requires dedicated analysis, not extrapolating from a few benchmark runs.
 
-### Vì sao dãy bước nhảy có thể ảnh hưởng mạnh?
+### Why Can the Gap Sequence Have Such a Strong Impact?
 
-1. **Gap lớn giúp phần tử đi xa:** ví dụ phần tử nhỏ nằm sát cuối dãy có thể được chuyển lên rất nhiều vị trí chỉ sau ít lần dịch.
-2. **Gap trung gian giúp trộn các nhóm:** một lịch trình toàn những gap có liên hệ chia hết mạnh có thể để lại mẫu đảo thứ tự khó sửa ở lượt 1; những khoảng khác nhau tạo nhiều cặp vị trí cần so sánh hơn.
-3. **Gap quá nhỏ quá sớm:** gần giống insertion sort trên dãy còn rất lộn xộn, làm nhiều phép dịch.
-4. **Gap quá lớn hoặc lặp lại:** nếu `h≥n`, không có lần chèn nào; nếu lặp h, mảng đã h-sorted nên lượt sau thường ít tác dụng.
-5. **Đặc tính truy cập bộ nhớ và CPU:** gap lớn dẫn tới truy cập cách xa nhau; số lượt, lượng dịch và tính cục bộ bộ nhớ cùng ảnh hưởng thời gian thật.
-6. **Phân phối dữ liệu và kích thước:** mảng gần sắp, mảng đảo, mảng ngẫu nhiên, nhiều khóa trùng hay gần như không trùng có thể cho những kết quả đo khác nhau.
+1. **Large gaps move elements far:** a small element near the end can jump forward many positions in just a few shifts.
+2. **Intermediate gaps mix groups:** a schedule full of strongly divisible gaps can leave inversion patterns hard to fix in pass 1; varied intervals introduce more diverse comparison pairs.
+3. **Gaps shrinking too quickly:** resembles plain insertion sort on still-scrambled data, causing many shifts.
+4. **Too-large or repeated gaps:** if `h≥n`, zero insertions happen; repeating `h` finds the array already h-sorted, so the second pass does little.
+5. **Memory access and CPU behavior:** large gaps cause strided accesses; pass count, shift volume, and memory locality all affect wall-clock time.
+6. **Data distribution and size:** nearly sorted, reversed, random, many duplicate keys, or nearly distinct keys can yield different measurements.
 
-Tổng thời gian thực nghiệm cần đo **cả quá trình**. Một dãy có ít phép so sánh chưa chắc luôn thắng khi phải đánh đổi bằng truy cập bộ nhớ bất lợi; cũng không thể đánh giá bằng cách chỉ nhìn số gap.
+Empirical performance must measure **the entire run**. A sequence with fewer comparisons might not always win if it trades away cache locality; nor can it be judged solely by the number of gaps.
 
-## 9. Shell sort có ổn định không?
+## 9. Is Shell Sort Stable?
 
-**Không bảo đảm ổn định (not stable).** Sắp xếp ổn định nghĩa là nếu hai bản ghi có **khóa bằng nhau**, thứ tự tương đối của chúng trong đầu ra phải giống thứ tự đầu vào.
+**Not guaranteed stable.** A stable sort means that if two records have **equal keys**, their relative order in the output must match their order in the input.
 
-Phản ví dụ với `n=4`, gap halving `2,1`. Ký hiệu `2A` và `2B` là hai bản ghi khác nhau nhưng cùng khóa số `2`:
+Counterexample with `n=4`, halving gaps `2,1`. Denote `2A` and `2B` as two distinct records sharing numeric key `2`:
 
 ```text
-Đầu vào:          [2A, 3, 1, 2B]
-                         gap=2
-Nhóm chỉ số 0,2:  [2A,1] -> [1,2A]
-Nhóm chỉ số 1,3:  [3,2B] -> [2B,3]
+Input:               [2A, 3, 1, 2B]
+                          gap=2
+Index group 0,2:     [2A,1] -> [1,2A]
+Index group 1,3:     [3,2B] -> [2B,3]
 
-Sau gap=2:        [1, 2B, 2A, 3]
-Sau gap=1:        [1, 2B, 2A, 3]
+After gap=2:         [1, 2B, 2A, 3]
+After gap=1:         [1, 2B, 2A, 3]
 ```
 
-Ở đầu vào, `2A` đứng trước `2B`; ở đầu ra, `2B` đứng trước `2A`, dù khóa của hai bản ghi bằng nhau. Lượt gap 1 có thể dùng phép so sánh nghiêm `>` và không hoán đổi trực tiếp các khóa bằng nhau, nhưng **sự đảo thứ tự đã xảy ra ở lượt gap 2**. Do đó dùng `>` thay `>=` không thể biến toàn bộ Shell sort thành ổn định.
+In the input, `2A` came before `2B`; in the output, `2B` comes before `2A`, even though both records have the same key. The `gap=1` pass can use strict `>` comparison and never directly swap equal keys, yet **the order inversion already happened during the `gap=2` pass**. Hence using `>` instead of `>=` cannot make Shell sort as a whole stable.
 
-- Với **số nguyên thuần túy**, hai giá trị 2 không mang danh tính nên đầu ra vẫn là một dãy giá trị đúng.
-- Với **bản ghi**, nếu nghiệp vụ bắt buộc bảo toàn thứ tự giữa các khóa bằng nhau, phải chọn thuật toán ổn định hoặc áp dụng chiến lược thêm chỉ số đầu vào vào khóa so sánh (khi chấp nhận chi phí/đặc tả mới).
+- For **plain integers**, two `2`s carry no distinct identity, so the output is still a valid sorted value sequence.
+- For **records**, if business rules require preserving equal-key order, choose a stable algorithm or add the input index to the comparison key (when that extra cost/specification is acceptable).
 
-Một thuật toán có thể đúng về **thứ tự giá trị** nhưng sai với hợp đồng nghiệp vụ yêu cầu **ổn định**. Vì vậy tính ổn định cần được công bố ngay trong đặc tả.
+An algorithm can be right on **value order** yet fail a business contract requiring **stability**. Stability must therefore be stated explicitly in the specification.
 
-## 10. So sánh Shell sort với một số thuật toán cùng nhóm
+## 10. Comparing Shell Sort with Related Algorithms
 
-| Thuật toán | Ý tưởng | Đặc điểm nổi bật |
+| Algorithm | Idea | Key Characteristics |
 | --- | --- | --- |
-| **Insertion sort** | Chèn từng phần tử vào tiền tố đã có thứ tự, bước nhảy 1 | Đơn giản, ổn định nếu dùng phép so sánh nghiêm và cài đúng; tệ nhất `Θ(n²)` |
-| **Shell sort** | Nhiều lượt insertion sort với gap giảm dần và kết thúc ở 1 | In-place `O(1)` bộ nhớ phụ, không ổn định; thời gian phụ thuộc dãy gap |
-| **Merge sort** | Chia nhỏ rồi trộn các đoạn có thứ tự | Có thể ổn định; thời gian `O(n log n)` với thiết kế chuẩn; bản cài đặt mảng thường cần `O(n)` bộ nhớ phụ |
-| **Heap sort** | Xây heap rồi lần lượt lấy phần tử cực trị | Thời gian tệ nhất `O(n log n)` và có cài đặt `O(1)` bộ nhớ phụ; thông thường không ổn định |
+| **Insertion sort** | Insert each element into sorted prefix, step 1 | Simple, stable when using strict comparison and proper setup; worst `Θ(n²)` |
+| **Shell sort** | Multiple insertion sort passes with decreasing gaps ending at 1 | In-place `O(1)` auxiliary space, unstable; time depends on gap sequence |
+| **Merge sort** | Split and merge ordered segments | Can be stable; `O(n log n)` time with standard design; array version typically needs `O(n)` auxiliary space |
+| **Heap sort** | Build heap and repeatedly extract extremum | `O(n log n)` worst-case time and has `O(1)` auxiliary space implementation; usually unstable |
 
-**Khi cân nhắc Shell sort:** thích hợp để nghiên cứu mối quan hệ giữa các lượt tiền xử lý và chi phí sắp xếp, hoặc trong bối cảnh cần code nhỏ, in-place và dữ liệu kích thước vừa phải. Không nên mặc định chọn nó cho mọi tập dữ liệu lớn hoặc hệ thống cần worst-case `O(n log n)`/độ ổn định; hãy đối chiếu yêu cầu thực và thuật toán thư viện sẵn có.
+**When to consider Shell sort:** good for studying how preprocessing passes affect sorting cost, or in settings needing small code size, in-place execution, and moderate data size. Do not default to it for very large datasets or systems requiring `O(n log n)` worst-case / stability; compare against actual requirements and standard library algorithms.
 
-Một lựa chọn thực tế trong Java để sắp `int[]` là `Arrays.sort(a)`; đó là một API thư viện chứ **không phải Shell sort**. Có thể dùng nó làm đối chứng đúng đắn trong các bài test, nhưng không gán đặc tính nội bộ của một thuật toán cụ thể cho mọi phiên bản thư viện mà không kiểm tra hợp đồng tương ứng.
+A practical choice in Java to sort `int[]` is `Arrays.sort(a)`; that is a library API, **not Shell sort**. It can serve as a correctness reference in tests, though you should not ascribe internal traits of one specific algorithm to every library implementation without checking its contract.
 
-## 11. Các lỗi cài đặt và hiểu sai thường gặp
+## 11. Common Implementation Bugs and Misconceptions
 
-1. **Quên gap cuối bằng 1.** Với gap cuối là 2, các phần tử chẵn/lẻ có thứ tự riêng nhưng toàn mảng có thể vẫn lộn xộn.
-2. **Giảm `j` đi 1 thay vì `gap`.** Như vậy vòng chèn không còn chỉ xử lý các phần tử trong cùng nhóm, sai ý nghĩa h-sorted.
-3. **Dùng `i=0` ở mọi lượt rồi truy cập `a[i-gap]` mà không chặn chỉ số.** Đúng hơn là bắt đầu từ `i=gap` và kiểm tra `j>=gap`.
-4. **Dùng `j>gap` thay cho `j>=gap`.** Khi `j=gap`, phần tử `a[0]` vẫn cần có cơ hội được so sánh; bỏ nó có thể làm nhóm không được sắp xếp.
-5. **Quên lưu `value` trước khi dịch.** Việc dịch phần tử có thể ghi đè giá trị đang cần chèn.
-6. **Chia gap bằng cách không bảo đảm tiến tới 1.** Một dãy custom có gap 0, gap âm, gap lặp hoặc không có gap 1 có thể làm lặp sai, không xử lý gì hoặc không sắp hoàn chỉnh.
-7. **Kết luận thuật toán ổn định vì vòng while dùng `>`.** Các lượt gap khác có thể đổi thứ tự các bản ghi bằng khóa, như phản ví dụ ở mục 9.
-8. **Khẳng định worst-case `O(n log n)` cho mọi dãy gap.** Chưa được chứng minh; tính toán phụ thuộc gap cụ thể.
-9. **Đếm một vòng `while` có thể chạy dài rồi lập tức kết luận mọi lượt đều bậc hai.** Cần xét chiều dài từng nhóm `n/h` và toàn bộ chuỗi gap.
-10. **Chạy benchmark cùng phần in ra console.** In mảng sau mỗi lượt làm méo kết quả đo; nên bỏ `println` khi benchmark.
-11. **Thay đổi input giữa các phép thử thuật toán.** Muốn so sánh hiệu năng công bằng, dùng bản sao các mảng có cùng nội dung và cùng cấu hình JVM/môi trường đo.
-12. **Không kiểm thử dữ liệu trùng, âm, rỗng hay đảo ngược.** Các ca đó giúp phát hiện lỗi chỉ số, phép so sánh và hợp đồng.
+1. **Forgetting the final gap of 1.** Ending at gap 2 leaves even/odd elements separately ordered while the full array can remain scrambled.
+2. **Decrementing `j` by 1 instead of `gap`.** The insertion loop then leaves its congruence group, breaking the h-sorted property.
+3. **Starting `i=0` on every pass and accessing `a[i-gap]` out of bounds.** Start at `i=gap` and check `j>=gap`.
+4. **Using `j>gap` instead of `j>=gap`.** When `j=gap`, element `a[0]` still needs a chance to be compared; skipping it can leave the group unsorted.
+5. **Forgetting to save `value` before shifting.** Shifting elements can overwrite the value being inserted.
+6. **Reducing gaps in a way that fails to reach 1.** Custom sequences with gap 0, negative gaps, repeated gaps, or no gap 1 can misbehave, do nothing, or fail to finish sorting.
+7. **Concluding the algorithm is stable because the while loop uses `>`.** Different gap passes can reorder equal-key records, as shown in Section 9's counterexample.
+8. **Claiming `O(n log n)` worst-case for all gap sequences.** Unproven; bounds depend on the specific gap sequence.
+9. **Seeing one `while` loop that can run long and immediately claiming every pass is quadratic.** Account for individual group lengths `n/h` and the whole gap schedule.
+10. **Benchmarking with console printing enabled.** Printing the array after every pass distorts timings; remove `println` when benchmarking.
+11. **Changing inputs between algorithm tests.** For fair performance comparisons, use clones of identical arrays under the same JVM configuration and measurement environment.
+12. **Skipping tests for duplicates, negatives, empty, or reversed data.** Those cases expose indexing, comparison, and contract bugs.
 
-## 12. Kiểm thử kết quả và lựa chọn dãy gap
+## 12. Verifying Results and Selecting a Gap Sequence
 
-Để kiểm tra tính đúng, dùng các nhóm đầu vào sau:
+To test correctness, use these input categories:
 
-| Trường hợp | Input ví dụ | Output kỳ vọng |
+| Case | Example Input | Expected Output |
 | --- | --- | --- |
-| Rỗng | `[]` | `[]` |
-| Một phần tử | `[5]` | `[5]` |
-| Đã tăng dần | `[1,2,3,4]` | `[1,2,3,4]` |
-| Đảo ngược | `[5,4,3,2,1]` | `[1,2,3,4,5]` |
-| Có số âm | `[0,-4,2,-1]` | `[-4,-1,0,2]` |
-| Nhiều phần tử trùng | `[4,2,4,2,4]` | `[2,2,4,4,4]` |
-| Tất cả trùng | `[7,7,7]` | `[7,7,7]` |
-| Cực trị nguyên | `[2147483647,-2147483648,0]` | `[-2147483648,0,2147483647]` |
+| Empty | `[]` | `[]` |
+| Singleton | `[5]` | `[5]` |
+| Already ascending | `[1,2,3,4]` | `[1,2,3,4]` |
+| Reversed | `[5,4,3,2,1]` | `[1,2,3,4,5]` |
+| Negative numbers | `[0,-4,2,-1]` | `[-4,-1,0,2]` |
+| Many duplicates | `[4,2,4,2,4]` | `[2,2,4,4,4]` |
+| All identical | `[7,7,7]` | `[7,7,7]` |
+| Integer extremes | `[2147483647,-2147483648,0]` | `[-2147483648,0,2147483647]` |
 
-Ngoài so sánh toàn bộ mảng với bản sao được `Arrays.sort`, nên xác minh:
+Beyond comparing the entire array against a clone sorted with `Arrays.sort`, verify:
 
-- **Có thứ tự:** `a[i-1]<=a[i]` với mọi `i` từ 1 đến `n-1`.
-- **Bảo toàn dữ liệu:** số lần xuất hiện mỗi giá trị trong kết quả bằng trong đầu vào.
-- **Kết quả độc lập với lựa chọn dãy gap hợp lệ:** các dãy gap hợp lệ có thể cho chi phí và trạng thái trung gian khác nhau, nhưng với `int[]`, kết quả sắp tăng dần phải cùng một dãy giá trị.
-- **Đặc tính không ổn định:** nếu bài toán sử dụng bản ghi có khóa bằng nhau, test phải kiểm tra yêu cầu về thứ tự tương đối riêng; `Arrays.toString` trên mảng số nguyên không cho thấy danh tính.
+- **Ordered:** `a[i-1]<=a[i]` for all `i` from 1 to `n-1`.
+- **Data preservation:** the count of each value in the output equals its count in the input.
+- **Independence from valid gap choice:** valid gap sequences may differ in cost and intermediate states, yet for `int[]` the final ascending output must be the exact same value sequence.
+- **Instability:** if the problem uses records with equal keys, tests must explicitly check relative-order requirements; `Arrays.toString` on an integer array does not show identities.
 
-Để đo ảnh hưởng của gap:
+To measure gap impact:
 
-1. Cố định kích thước `n` và bộ dữ liệu đầu vào.
-2. Chạy halving, Knuth hoặc Ciura trên **những bản sao giống nhau**; loại bỏ in console khi đo.
-3. Lặp đủ lần và cân nhắc hiệu ứng JIT, khởi động JVM, GC và nhiễu hệ thống.
-4. Ghi số so sánh và số dịch chuyển (nếu muốn hiểu thuật toán), đồng thời đo thời gian thực tế một cách nhất quán.
-5. Thử nhiều kiểu dữ liệu: ngẫu nhiên, gần tăng dần, đảo ngược, nhiều khóa trùng, kích thước nhỏ/lớn.
-6. Báo kết quả **theo bộ dữ liệu và môi trường đã đo**, không suy ra chứng minh worst-case từ vài benchmark.
+1. Fix the size `n` and input dataset.
+2. Run halving, Knuth, or Ciura on **identical copies**; remove console printing while measuring.
+3. Repeat enough times and consider JIT effects, JVM warmup, GC, and system noise.
+4. Record comparisons and shifts (if studying mechanics) alongside consistent wall-clock measurements.
+5. Test diverse data shapes: random, nearly ascending, reversed, many duplicate keys, small/large sizes.
+6. Report findings **for the measured datasets and environment**, without extrapolating worst-case proofs from a few benchmarks.
 
-Nếu dùng kiểu đối tượng mà so sánh phức tạp (ví dụ chuỗi dài), **chi phí mỗi phép so sánh có thể không phải `O(1)`**; phân tích theo số lần so sánh cần được kết hợp với chi phí so sánh khóa thật.
+If using object types with expensive comparisons (such as long strings), **each comparison may not cost `O(1)`**; comparison-count analysis must be combined with actual key-comparison cost.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1 — Nhóm theo gap.** Với `a=[9,8,3,7,5,6,4,1]` và `h=4`, liệt kê các nhóm chỉ số cùng phần dư modulo 4, và trạng thái mảng sau khi tất cả nhóm được sắp.
+**Exercise 1 — Grouping by gap.** Given `a=[9,8,3,7,5,6,4,1]` and `h=4`, list the index groups modulo 4 and the array state after all groups are sorted.
 
-**Bài 2 — Vì sao bắt buộc gap 1?** Cho `a=[2,1,4,3]`. Nếu chỉ thực hiện lượt gap 2 rồi dừng, mảng đã sắp xếp toàn bộ chưa? Vì sao?
+**Exercise 2 — Why is gap 1 mandatory?** Given `a=[2,1,4,3]`, if you only run gap 2 and stop, is the full array sorted? Why?
 
-**Bài 3 — Dãy gap.** Với `n=20`, ghi dãy gap halving và dãy gap Knuth được dùng khi bỏ mọi gap `h≥n`, chạy các gap còn lại theo thứ tự giảm dần.
+**Exercise 3 — Gap sequences.** For `n=20`, write the halving gap sequence and the Knuth gap sequence used after discarding all gaps `h≥n`, running remaining gaps in descending order.
 
-**Bài 4 — Mô phỏng.** Với `a=[9,8,3,7,5,6,4,1]`, hãy mô phỏng gap 2 sau gap 4; kiểm tra mọi cặp `a[i-2]<=a[i]` với `i≥2`.
+**Exercise 4 — Tracing.** Given `a=[9,8,3,7,5,6,4,1]`, trace gap 2 after gap 4; check every pair `a[i-2]<=a[i]` for `i≥2`.
 
-**Bài 5 — Bất biến.** Tại sao chỉ cần chứng minh mỗi lượt tạo ra mảng h-sorted là đủ để chứng minh tính đúng của Shell sort có gap cuối bằng 1? Cần thêm lập luận nào về bảo toàn phần tử?
+**Exercise 5 — Invariant.** Why is proving that each pass yields an h-sorted array sufficient to prove correctness of Shell sort ending with gap 1? What extra argument is needed regarding element preservation?
 
-**Bài 6 — Không ổn định.** Với các bản ghi `[2A,3,1,2B]` và gap `2,1`, hãy tìm thứ tự cuối cùng. Bản ghi A có còn đứng trước B khi cả hai cùng khóa 2 không?
+**Exercise 6 — Instability.** With records `[2A,3,1,2B]` and gaps `2,1`, find the final order. Does record A still precede B when both share key 2?
 
-**Bài 7 — Chi phí.** Vì sao một lượt gap h có thể xem như h lượt insertion sort trên các nhóm độ dài xấp xỉ n/h? Điều đó nói gì về chi phí của gap rất lớn và gap 1?
+**Exercise 7 — Cost.** Why can a gap-h pass be viewed as `h` insertion sorts on groups of length roughly `n/h`? What does that say about the cost of very large gaps vs. gap 1?
 
-**Bài 8 — Chọn thuật toán.** Một ứng dụng bắt buộc giữ thứ tự nhập của các bản ghi có cùng điểm và cần chặn worst-case `O(n log n)` cho mảng rất lớn. Có nên chọn Shell sort halving làm phương án mặc định không? Giải thích dựa trên yêu cầu, không dựa vào sở thích cá nhân.
+**Exercise 8 — Algorithm selection.** An application requires preserving input order of records sharing the same score and needs an `O(n log n)` worst-case bound for very large arrays. Should halving Shell sort be chosen as the default? Explain based on requirements, not personal preference.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Nhóm `(0,4):[9,5]`, `(1,5):[8,6]`, `(2,6):[3,4]`, `(3,7):[7,1]`. Sau lượt: `[5,6,3,1,9,8,4,7]`.
-2. Chưa. Hai nhóm `(0,2):[2,4]` và `(1,3):[1,3]` đã có thứ tự; mảng `[2,1,4,3]` vẫn có `2>1`. Cần lượt gap 1.
-3. Halving: `10,5,2,1`. Knuth: `13,4,1` (dãy tăng `1,4,13,40,...`, bỏ 40 vì `40≥20`).
-4. Sau gap 2: `[3,1,4,6,5,7,9,8]`. Các vị trí chẵn `[3,4,5,9]` và lẻ `[1,6,7,8]` đều tăng.
-5. Với gap 1, h-sorted đồng nghĩa `a[i-1]<=a[i]` cho mọi `i≥1`. Mỗi lần chèn chỉ dịch/gán lại giá trị có sẵn nên đa tập được bảo toàn.
-6. Sau gap 2 và gap 1: `[1,2B,2A,3]`. `2B` đã đứng trước `2A` nên không ổn định.
-7. Mỗi nhóm có độ dài khoảng `n/h` và insertion sort trên nhóm tốn tối đa bậc hai theo chiều dài nhóm. Cộng lại có chặn `O(n+n²/h)` cho một lượt; gap 1 là insertion sort toàn mảng.
-8. Không nên chọn làm mặc định khi hai yêu cầu ấy là bắt buộc: Shell sort không bảo đảm ổn định, còn halving không cung cấp bảo đảm worst-case `O(n log n)`. Cần chọn thuật toán/cách cài phù hợp cả tính ổn định lẫn giới hạn thời gian.
+1. Groups `(0,4):[9,5]`, `(1,5):[8,6]`, `(2,6):[3,4]`, `(3,7):[7,1]`. After pass: `[5,6,3,1,9,8,4,7]`.
+2. Not yet. Both groups `(0,2):[2,4]` and `(1,3):[1,3]` are ordered; yet `[2,1,4,3]` still has `2>1`. A gap-1 pass is needed.
+3. Halving: `10,5,2,1`. Knuth: `13,4,1` (ascending sequence `1,4,13,40,...`, dropping 40 since `40≥20`).
+4. After gap 2: `[3,1,4,6,5,7,9,8]`. Even positions `[3,4,5,9]` and odd positions `[1,6,7,8]` are both ascending.
+5. For gap 1, h-sorted means `a[i-1]<=a[i]` for all `i≥1`. Each insertion only shifts and reassigns existing values, so the multiset is preserved.
+6. After gap 2 and gap 1: `[1,2B,2A,3]`. `2B` now precedes `2A`, so it is unstable.
+7. Each group has length about `n/h`, and insertion sort on a group takes at most quadratic time in group length. Summing gives an `O(n+n²/h)` bound for one pass; gap 1 is full-array insertion sort.
+8. Do not choose it as default when those two requirements are mandatory: Shell sort does not guarantee stability, and halving provides no `O(n log n)` worst-case guarantee. Choose an algorithm/implementation meeting both stability and time bounds.
 
-## Ghi nhớ
+## Remember
 
-Shell sort thực hiện **gapped insertion sort** ở nhiều bước nhảy, thường từ lớn về nhỏ và **kết thúc bằng 1**. Sau mỗi lượt gap h, các dãy con gồm vị trí cách nhau h được sắp xếp; lượt **gap 1** hoàn thiện thứ tự của toàn mảng. **Dãy bước nhảy là lựa chọn quan trọng nhất chi phối số lượt, mẫu so sánh và chi phí thực tế**. Thuật toán dùng `O(1)` bộ nhớ phụ và cài tại chỗ, nhưng **không bảo đảm ổn định** và không có một độ phức tạp thời gian chung cho mọi lựa chọn gap. Hãy chứng minh tính đúng riêng với hiệu năng, rồi đánh giá dãy gap trên dữ liệu và yêu cầu cụ thể.
+Shell sort performs **gapped insertion sort** across multiple step sizes, typically from large to small and **ending at 1**. After each gap-h pass, subsequences of elements spaced `h` apart are sorted; the **gap-1** pass completes the ordering of the entire array. **The gap sequence is the most important choice governing pass counts, comparison patterns, and practical cost**. The algorithm uses `O(1)` auxiliary space and runs in-place, yet **does not guarantee stability** and has no single general time complexity across all gap choices. Prove correctness separately from performance, then evaluate gap sequences against your specific data and requirements.

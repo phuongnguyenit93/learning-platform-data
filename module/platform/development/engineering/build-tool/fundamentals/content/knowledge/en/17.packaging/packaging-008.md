@@ -1,58 +1,58 @@
-# WAR và phạm vi sử dụng trong môi trường Servlet
+# WAR and Scope of Use in a Servlet Environment
 
-WAR (Web Application Archive) là định dạng đóng gói một ứng dụng web Java để triển khai vào môi trường hỗ trợ Servlet, thường là servlet container hoặc application server. WAR chứa class đã biên dịch, web resource, thư viện ứng dụng và metadata cần thiết để container nạp ứng dụng, tạo web context và xử lý request HTTP.
+WAR (Web Application Archive) is a packaging format for a Java web application designed to deploy into a Servlet-capable environment, typically a servlet container or application server. A WAR holds compiled classes, web resources, application libraries, and metadata needed for the container to load the application, create a web context, and handle HTTP requests.
 
-WAR không đơn giản là một JAR đổi phần mở rộng. Một JAR thông thường thường đóng gói library hoặc Java application. WAR có cấu trúc và hợp đồng triển khai dành cho web application: container quản lý vòng đời ứng dụng, Servlet, filter, listener, session, mapping URL và một số dịch vụ web khác theo phiên bản nền tảng mà nó hỗ trợ.
+A WAR is not simply a JAR with a different file extension. A standard JAR normally packages a library or Java application. A WAR defines a layout and deployment contract tailored to web applications: the container manages application lifecycle, Servlets, filters, listeners, sessions, URL mappings, and other web services according to the platform version it supports.
 
-Khi chọn WAR, cần xác định rõ ứng dụng sẽ chạy trong môi trường Servlet nào, container cung cấp những API nào, thư viện nào phải được đóng gói, và phiên bản Servlet/Jakarta EE nào tương thích. Đây là những yếu tố quyết định WAR có thể triển khai và chạy đúng hay không.
+When choosing WAR packaging, clearly identify which Servlet environment the application will run in, which APIs the container supplies, which libraries must be bundled, and which Servlet/Jakarta EE version is compatible. These factors determine whether the WAR can deploy and run properly.
 
-## 1. WAR được dùng để làm gì?
+## 1. What Is a WAR Used For?
 
-Một WAR thường được tạo khi ứng dụng web được triển khai lên một máy chủ có khả năng chạy Servlet. Ví dụ môi trường có thể là Apache Tomcat, Eclipse Jetty, Eclipse GlassFish, Payara hoặc một application server Jakarta EE phù hợp.
+A WAR is typically created when a web application is deployed to a server capable of running Servlets. Examples include Apache Tomcat, Eclipse Jetty, Eclipse GlassFish, Payara, or a compatible Jakarta EE application server.
 
-Ứng dụng web có thể gồm:
+A web application may consist of:
 
-- Servlet xử lý HTTP request.
-- Filter thực hiện xác thực, logging, CORS hoặc xử lý request/response.
-- Listener theo dõi vòng đời web application hoặc session.
-- Controller và thành phần framework như Spring MVC.
-- HTML, CSS, JavaScript, ảnh và các web resource khác.
-- Template hoặc view technology như JSP nếu container và cấu hình hỗ trợ.
-- Thư viện ứng dụng cần thiết ở runtime.
-- Cấu hình triển khai và metadata.
+- Servlets handling HTTP requests.
+- Filters performing authentication, logging, CORS, or request/response processing.
+- Listeners observing web application or session lifecycle events.
+- Controllers and framework components such as Spring MVC.
+- HTML, CSS, JavaScript, images, and other web resources.
+- Templates or view technologies such as JSP when supported by the container and configuration.
+- Application libraries required at runtime.
+- Deployment configuration and metadata.
 
-Container nhận WAR, triển khai nó thành một web application, khởi tạo context và cung cấp các dịch vụ Servlet. Khi request tới URL thuộc context đó, container chọn servlet/filter mapping phù hợp và điều phối việc xử lý.
+The container receives the WAR, deploys it as a web application, initializes the context, and supplies Servlet services. When a request arrives at a URL belonging to that context, the container selects the matching servlet/filter mapping and dispatches handling.
 
-### 1.1. WAR là một hợp đồng giữa ứng dụng và container
+### 1.1. A WAR Is a Contract Between the Application and the Container
 
-Ứng dụng được đóng gói thành WAR để container có thể hiểu cấu trúc và khởi tạo nó. Container thường chịu trách nhiệm:
+The application is packaged as a WAR so the container can understand its structure and initialize it. The container is typically responsible for:
 
-- Nạp web application và tạo ServletContext.
-- Quản lý vòng đời Servlet, Filter và Listener.
-- Ánh xạ request tới servlet hoặc framework dispatcher.
-- Quản lý HTTP session và các thành phần liên quan.
-- Cung cấp Servlet API và một số dịch vụ nền tảng.
-- Áp dụng cấu hình bảo mật và cấu hình web theo khả năng của container.
-- Dừng ứng dụng và giải phóng tài nguyên khi undeploy hoặc shutdown.
+- Loading the web application and creating the `ServletContext`.
+- Managing the lifecycle of Servlets, Filters, and Listeners.
+- Routing requests to servlets or framework dispatchers.
+- Managing HTTP sessions and related components.
+- Supplying the Servlet API and foundational services.
+- Applying security and web configuration within the container's capabilities.
+- Stopping the application and releasing resources on undeploy or shutdown.
 
-Ứng dụng vẫn chịu trách nhiệm về logic nghiệp vụ, cấu hình ứng dụng, xử lý lỗi và quản lý tài nguyên do chính nó tạo ra. WAR không tự cung cấp một máy chủ HTTP độc lập. Nó cần môi trường triển khai có hỗ trợ Servlet.
+The application remains responsible for business logic, application configuration, error handling, and managing resources it creates itself. A WAR does not carry an independent HTTP server; it requires a deployment environment supporting Servlets.
 
-### 1.2. WAR khác JAR như thế nào?
+### 1.2. How Does a WAR Differ from a JAR?
 
-| Đặc điểm | JAR thông thường | WAR |
+| Characteristic | Standard JAR | WAR |
 |---|---|---|
-| Mục đích phổ biến | Java library hoặc application archive | Web application triển khai vào Servlet environment |
-| Cấu trúc đặc trưng | Package class, resource, META-INF | WEB-INF, classes, lib và web resources |
-| Thành phần runtime | Tùy loại JAR và cách chạy | Servlet container cung cấp Servlet runtime |
-| Cách triển khai | Đưa vào classpath, module path hoặc chạy executable JAR | Deploy vào servlet container/application server |
-| URL mapping, Servlet lifecycle | Không phải hợp đồng mặc định của JAR | Là phần cốt lõi của môi trường WAR |
-| Thư viện Servlet API | Tùy cách dùng | Thông thường container cung cấp API tương ứng |
+| Common purpose | Java library or application archive | Web application deployed to a Servlet environment |
+| Characteristic structure | Package classes, resources, `META-INF` | `WEB-INF`, `classes`, `lib`, and web resources |
+| Runtime components | Depends on JAR type and launch mode | Servlet container provides the Servlet runtime |
+| Deployment method | Placed on classpath, module path, or run as executable JAR | Deployed into a servlet container/application server |
+| URL mapping, Servlet lifecycle | Not part of standard JAR contract | Core part of the WAR environment |
+| Servlet API library | Depends on usage | Normally provided by the container |
 
-Một JAR có thể là thư viện được đặt trong WEB-INF/lib của WAR. WAR có thể chứa một application JAR hoặc nhiều thư viện, nhưng bản thân WAR là gói web application có cấu trúc riêng.
+A JAR can be a library placed inside a WAR's `WEB-INF/lib`. A WAR can contain an application JAR or multiple libraries, yet the WAR itself is a web application bundle with its own distinct structure.
 
-## 2. Cấu trúc bên trong một WAR
+## 2. Internal Structure of a WAR
 
-WAR là archive dựa trên định dạng ZIP. Một cấu trúc phổ biến:
+A WAR is a ZIP-based archive. A common structure:
 
 ~~~text
 orders-web.war
@@ -73,13 +73,13 @@ orders-web.war
         └── json-library.jar
 ~~~
 
-Không phải WAR nào cũng có đầy đủ các file trên. Ví dụ, web.xml có thể không cần thiết nếu ứng dụng dùng annotation hoặc cơ chế cấu hình khác được hỗ trợ. Thư mục WEB-INF/lib có thể không chứa dependency nếu ứng dụng dựa vào thư viện được container cung cấp hoặc dùng cấu trúc triển khai đặc thù.
+Not every WAR contains all of these files. For example, `web.xml` may be unnecessary if the application uses annotations or another supported configuration mechanism. `WEB-INF/lib` may have no dependencies if the application relies on container-provided libraries or uses a specialized deployment setup.
 
-### 2.1. Web resources ở root của WAR
+### 2.1. Web Resources at the WAR Root
 
-Các file nằm ngoài WEB-INF thường có thể được phục vụ như web resource theo cấu hình container và ứng dụng.
+Files outside `WEB-INF` can usually be served as public web resources depending on container and application configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders-web.war
@@ -92,15 +92,15 @@ orders-web.war
     └── logo.png
 ~~~
 
-Nếu context path của ứng dụng là /orders, resource index.html có thể được truy cập qua URL tương ứng như /orders/index.html, tùy cấu hình welcome file và routing.
+If the application's context path is `/orders`, `index.html` may be accessible at the corresponding URL `/orders/index.html`, subject to welcome-file and routing rules.
 
-Không nên đặt secret, file cấu hình nội bộ hoặc dữ liệu không dành cho client ở root của WAR. Resource ở vị trí công khai có thể được container phục vụ qua HTTP.
+Do not place secrets, internal config files, or non-client data at the root of a WAR. Resources in public locations may be served directly over HTTP by the container.
 
-### 2.2. WEB-INF/classes
+### 2.2. `WEB-INF/classes`
 
-WEB-INF/classes thường chứa class đã biên dịch của ứng dụng và resource trên classpath.
+`WEB-INF/classes` normally holds the application's compiled classes and classpath resources.
 
-Ví dụ:
+Example:
 
 ~~~text
 WEB-INF/classes/
@@ -109,15 +109,15 @@ WEB-INF/classes/
 └── application.properties
 ~~~
 
-Container và ứng dụng có thể nạp các class này thông qua classloader của web application. Resource như properties, XML hoặc template có thể được ứng dụng đọc từ classpath tùy framework.
+The container and application load these classes through the web application's classloader. Resources such as properties, XML, or templates can be read from the classpath depending on the framework.
 
-Không nên chỉnh sửa trực tiếp class files bên trong WAR để sửa lỗi. Hãy sửa source hoặc build configuration rồi tạo lại artifact.
+Do not edit class files directly inside a WAR to patch bugs. Update source code or build configuration and rebuild the artifact.
 
-### 2.3. WEB-INF/lib
+### 2.3. `WEB-INF/lib`
 
-WEB-INF/lib chứa các thư viện JAR được đóng gói cùng web application.
+`WEB-INF/lib` holds JAR libraries packaged with the web application.
 
-Ví dụ:
+Example:
 
 ~~~text
 WEB-INF/lib/
@@ -126,24 +126,24 @@ WEB-INF/lib/
 └── jackson-databind-....jar
 ~~~
 
-Các thư viện này thường được đưa vào classloader của web application theo cơ chế container. Chúng phục vụ ứng dụng khi chạy.
+These libraries are usually added to the web application's classloader by the container's loading mechanism to serve the application at runtime.
 
-Một số API do container cung cấp, đặc biệt Servlet API, thường không nên được đóng gói lại trong WEB-INF/lib. Đóng gói phiên bản API khác với phiên bản container hỗ trợ có thể gây xung đột classloading hoặc lỗi tương thích.
+Container-provided APIs, especially the Servlet API, generally should not be packaged inside `WEB-INF/lib`. Bundling an API version different from the one supported by the container can cause classloading conflicts or compatibility errors.
 
-### 2.4. WEB-INF/web.xml
+### 2.4. `WEB-INF/web.xml`
 
-web.xml là deployment descriptor của web application. Nó có thể khai báo:
+`web.xml` is the web application's deployment descriptor. It can declare:
 
-- Servlet và servlet mapping.
-- Filter và filter mapping.
-- Listener.
+- Servlets and servlet mappings.
+- Filters and filter mappings.
+- Listeners.
 - Welcome files.
 - Session configuration.
-- Error page.
+- Error pages.
 - Security constraints.
-- Context parameters và một số thiết lập web khác.
+- Context parameters and other web settings.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -164,68 +164,68 @@ Ví dụ tối giản:
 </web-app>
 ~~~
 
-Ví dụ trên minh họa descriptor cho Jakarta Servlet 6.0. Khi dùng phiên bản Servlet khác, namespace, schema và version phải khớp với nền tảng mục tiêu.
+The example illustrates a descriptor for Jakarta Servlet 6.0. When using a different Servlet version, the namespace, schema, and version must match the target platform.
 
-Từ Servlet 3.0 trở đi, annotation và programmatic registration có thể thay thế nhiều khai báo truyền thống trong web.xml. Việc có hay không có descriptor phụ thuộc cách ứng dụng cấu hình và yêu cầu của container.
+From Servlet 3.0 onward, annotations and programmatic registration can replace many traditional `web.xml` declarations. Whether a descriptor is present depends on how the application is configured and container requirements.
 
-### 2.5. META-INF và metadata khác
+### 2.5. `META-INF` and Other Metadata
 
-Một JAR bên trong WAR có thể chứa thư mục META-INF riêng. WAR cũng có thể có metadata hoặc file dành riêng cho container. Ví dụ, một số server hỗ trợ file context hoặc deployment descriptor mở rộng.
+A JAR inside a WAR may contain its own `META-INF` directory. The WAR itself may also contain metadata or container-specific files. For instance, some servers support context files or vendor-specific deployment descriptors.
 
-Cần phân biệt metadata chuẩn của web application với cấu hình riêng của một container. File đặc thù cho Tomcat hoặc một application server khác có thể làm WAR phụ thuộc vào nhà cung cấp đó. Nếu cần portability, hãy ưu tiên cấu hình chuẩn Servlet/Jakarta EE và tách phần cấu hình riêng của môi trường ra khỏi gói dùng chung khi có thể.
+Distinguish standard web application metadata from container-specific configuration. Files tailored to Tomcat or a specific application server can tie the WAR to that vendor. When portability is desired, prefer standard Servlet/Jakarta EE configuration and separate environment-specific configuration from the shared bundle where possible.
 
-## 3. Servlet container làm gì khi triển khai WAR?
+## 3. What Does a Servlet Container Do When Deploying a WAR?
 
-Một Servlet container là runtime thực hiện hợp đồng Servlet. Tomcat và Jetty thường được gọi là servlet container; các application server Jakarta EE có thể cung cấp Servlet cùng nhiều dịch vụ nền tảng khác.
+A Servlet container is the runtime implementing the Servlet contract. Tomcat and Jetty are commonly called servlet containers; Jakarta EE application servers may provide Servlets along with many additional platform services.
 
-Quy trình khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["WAR được đưa vào container"] --> B["Container đọc archive và metadata"]
-    B --> C["Tạo web application context"]
-    C --> D["Nạp classes và libraries"]
-    D --> E["Khởi tạo Servlet, Filter, Listener"]
-    E --> F["Ứng dụng sẵn sàng nhận request"]
-    F --> G["HTTP request đến context"]
-    G --> H["Filter chain và servlet/framework"]
+    A["WAR is placed into container"] --> B["Container reads archive and metadata"]
+    B --> C["Create web application context"]
+    C --> D["Load classes and libraries"]
+    D --> E["Initialize Servlets, Filters, Listeners"]
+    E --> F["Application ready to serve requests"]
+    F --> G["HTTP request arrives at context"]
+    G --> H["Filter chain and servlet/framework"]
     H --> I["HTTP response"]
-    I --> J["Undeploy hoặc shutdown"]
-    J --> K["Destroy components và giải phóng tài nguyên"]
+    I --> J["Undeploy or shutdown"]
+    J --> K["Destroy components and release resources"]
 ~~~
 
-Các bước thực tế phụ thuộc container, cấu hình, descriptor, annotation và framework. Một số thành phần được khởi tạo khi deploy; một số Servlet có thể được khởi tạo lần đầu khi có request nếu cấu hình lazy initialization.
+Actual steps depend on the container, configuration, descriptors, annotations, and frameworks. Some components initialize upon deployment; some Servlets may initialize on the first request if lazy initialization is configured.
 
-### 3.1. Web application context
+### 3.1. Web Application Context
 
-Mỗi WAR được triển khai thường tạo một web application context riêng. Context có ServletContext, cấu hình, classloader và các thành phần thuộc ứng dụng.
+Each deployed WAR typically gets its own web application context. The context has a `ServletContext`, configuration, classloader, and application-scoped components.
 
-Container có thể gán context path dựa trên tên WAR, cấu hình deploy hoặc quy tắc của server. Ví dụ, WAR tên orders.war có thể được triển khai tại /orders, nhưng đây không phải quy tắc bắt buộc trong mọi cấu hình.
+The container may assign the context path based on the WAR filename, deploy configuration, or server rules. For example, `orders.war` might deploy at `/orders`, though this is not mandatory in every configuration.
 
-URL bên ngoài thường có dạng:
+External URLs typically look like:
 
 ~~~text
 http://host:port/context-path/resource-or-endpoint
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 http://localhost:8080/orders/api/orders/1001
 ~~~
 
-Trong đó /orders là context path, còn /api/orders/1001 được ứng dụng hoặc framework xử lý theo mapping đã cấu hình.
+Here `/orders` is the context path, while `/api/orders/1001` is handled by the application or framework according to configured mappings.
 
-### 3.2. Servlet lifecycle
+### 3.2. Servlet Lifecycle
 
-Một Servlet thường có vòng đời do container quản lý:
+A Servlet typically has a container-managed lifecycle:
 
-1. Container tạo instance Servlet theo cấu hình.
-2. Container gọi init() để khởi tạo.
-3. Container gọi service() cho request; với HttpServlet, phương thức này điều phối tới doGet(), doPost() và các phương thức HTTP tương ứng.
-4. Khi ứng dụng dừng hoặc Servlet bị loại bỏ, container gọi destroy().
+1. The container instantiates the Servlet per configuration.
+2. The container calls `init()` to initialize it.
+3. The container calls `service()` per request; for `HttpServlet`, this dispatches to `doGet()`, `doPost()`, and matching HTTP methods.
+4. When the application stops or the Servlet is removed, the container calls `destroy()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.orders;
@@ -239,7 +239,7 @@ import java.io.IOException;
 public class OrderServlet extends HttpServlet {
     @Override
     public void init() throws ServletException {
-        // Khởi tạo tài nguyên thuộc vòng đời Servlet
+        // Initialize resources tied to the Servlet lifecycle
     }
 
     @Override
@@ -253,131 +253,131 @@ public class OrderServlet extends HttpServlet {
 
     @Override
     public void destroy() {
-        // Giải phóng tài nguyên đã tạo trong init()
+        // Release resources created in init()
     }
 }
 ~~~
 
-Đây là ví dụ với Jakarta Servlet API. Code dùng package jakarta.servlet không tương thích nhị phân trực tiếp với container chỉ cung cấp API javax.servlet.
+This example uses the Jakarta Servlet API. Code compiled against `jakarta.servlet` is not binary-compatible with containers supplying only `javax.servlet`.
 
-### 3.3. Filter và Listener
+### 3.3. Filters and Listeners
 
-Filter có thể chạy trước/sau Servlet để thực hiện các thao tác dùng chung như xác thực, ghi log, kiểm tra header hoặc xử lý encoding.
+Filters can execute before/after Servlets to perform cross-cutting operations such as authentication, logging, header inspection, or encoding handling.
 
-Listener nhận sự kiện vòng đời như khởi tạo/dừng web application hoặc tạo/hủy session. Chúng thường được đăng ký bằng annotation hoặc deployment descriptor.
+Listeners receive lifecycle events such as web application startup/shutdown or session creation/destruction. They are usually registered via annotations or deployment descriptors.
 
-WAR cung cấp các class và metadata; container chịu trách nhiệm phát hiện, khởi tạo và gọi chúng theo hợp đồng Servlet. Vì vậy, một class Filter có trong JAR nhưng không được đăng ký đúng cách có thể không chạy như mong đợi.
+The WAR supplies the classes and metadata; the container discovers, instantiates, and invokes them per the Servlet contract. Thus, a Filter class present in a JAR but not properly registered may not execute as expected.
 
-### 3.4. Classloader của web application
+### 3.4. Web Application Classloader
 
-Container sử dụng classloader để nạp class của ứng dụng và thư viện. Mô hình classloader khác nhau giữa các server và có thể có quy tắc parent-first hoặc cơ chế ưu tiên riêng cho một số thư viện.
+Containers use classloaders to load application and library classes. Classloader models differ across servers and may enforce parent-first rules or special precedence for certain libraries.
 
-Nếu WAR đóng gói một phiên bản thư viện xung đột với thư viện do container cung cấp, có thể xảy ra lỗi như:
+If a WAR packages a library version conflicting with a container-provided library, errors may occur such as:
 
-- NoSuchMethodError.
-- ClassCastException giữa các class cùng tên nhưng được nạp bởi classloader khác nhau.
-- LinkageError.
-- Lỗi khởi tạo framework do API không tương thích.
+- `NoSuchMethodError`.
+- `ClassCastException` between identically named classes loaded by different classloaders.
+- `LinkageError`.
+- Framework initialization failures caused by incompatible APIs.
 
-Không nên khắc phục bằng cách chép tùy tiện thêm JAR vào thư mục server. Hãy xác định thư viện nào do container cung cấp, thư viện nào thuộc ứng dụng và quy tắc classloading của môi trường triển khai.
+Do not attempt to fix this by randomly dropping extra JARs into the server's directories. Identify which libraries the container provides, which belong to the application, and the classloading rules of the deployment environment.
 
-## 4. Phạm vi sử dụng: khi nào nên chọn WAR?
+## 4. Scope of Use: When Should You Choose WAR?
 
-WAR phù hợp khi ứng dụng cần được triển khai trong một Servlet container hoặc application server đã được tổ chức vận hành quản lý.
+WAR fits when an application must be deployed into a Servlet container or application server managed by operations.
 
-Các trường hợp phổ biến:
+Common cases:
 
-- Tổ chức có Tomcat/Jetty hoặc application server dùng chung.
-- Nhiều web application cùng chạy trong một container hoặc cụm server.
-- Hạ tầng yêu cầu triển khai artifact web theo chuẩn WAR.
-- Ứng dụng dùng Servlet API, JSP hoặc framework web dựa trên Servlet.
-- Đơn vị vận hành muốn tách việc build artifact khỏi quản lý runtime server.
-- Một hệ thống cũ đã chuẩn hóa pipeline deploy WAR.
+- The organization operates shared Tomcat/Jetty or application servers.
+- Multiple web applications run together inside one container or server cluster.
+- Infrastructure requires deploying web artifacts in standard WAR format.
+- The application uses the Servlet API, JSP, or a Servlet-based web framework.
+- Operations wants to decouple artifact building from runtime server management.
+- Legacy systems already standardize on WAR deployment pipelines.
 
-WAR cũng có thể được dùng trong môi trường container hóa. Ví dụ, một Docker image có thể cài Tomcat rồi copy WAR vào thư mục deployment. Khi đó WAR vẫn là web application artifact; container image là artifact triển khai cấp cao hơn.
+WARs can also be used in containerized environments. For instance, a Docker image can install Tomcat and copy the WAR into the deployment directory. The WAR remains the web application artifact; the container image is a higher-level deployment artifact.
 
-### 4.1. Khi nào WAR không cần thiết?
+### 4.1. When Is a WAR Unnecessary?
 
-Nếu ứng dụng được thiết kế để tự khởi chạy với embedded server, executable JAR có thể đơn giản hơn. Ví dụ, Spring Boot application thường có thể đóng gói server nhúng trong executable JAR và chạy bằng java -jar.
+If the application is designed to self-launch with an embedded server, an executable JAR can be simpler. For example, Spring Boot applications commonly bundle an embedded server inside an executable JAR launched with `java -jar`.
 
-Nếu ứng dụng là command-line tool hoặc background worker không dùng Servlet, WAR thường không phải định dạng phù hợp.
+If the application is a command-line tool or background worker not using Servlets, WAR is usually not suitable.
 
-Nếu ứng dụng chỉ là library cho project khác sử dụng, nên phát hành library JAR cùng metadata dependency thay vì WAR.
+If the artifact is solely a library for other projects, publish a library JAR with dependency metadata instead of a WAR.
 
-Lựa chọn package cần theo cách vận hành thực tế, không theo thói quen rằng mọi ứng dụng Java đều phải là WAR.
+Choose packaging based on actual operational requirements rather than assuming every Java application must be a WAR.
 
-### 4.2. WAR trong môi trường truyền thống và containerized
+### 4.2. WAR in Traditional and Containerized Environments
 
-| Môi trường | Cách sử dụng WAR |
+| Environment | How WAR Is Used |
 |---|---|
-| Máy chủ Tomcat/Jetty dùng chung | Deploy WAR vào container đã cài đặt |
-| Application server Jakarta EE | Deploy WAR theo khả năng và profile của server |
-| Docker/Kubernetes | Đóng WAR vào image có Servlet container, sau đó triển khai image |
-| Nền tảng PaaS hỗ trợ Servlet | Upload WAR theo hợp đồng của nền tảng |
-| Runtime chỉ chạy executable JAR | WAR có thể không được hỗ trợ trực tiếp; cần chuyển đổi cách đóng gói hoặc dùng server phù hợp |
+| Shared Tomcat/Jetty server | Deploy WAR into the installed container |
+| Jakarta EE application server | Deploy WAR per server capabilities and profile |
+| Docker/Kubernetes | Package WAR inside an image containing a Servlet container, then deploy image |
+| Servlet-capable PaaS | Upload WAR according to platform contract |
+| Runtime supporting only executable JARs | WAR may not be directly supported; adjust packaging or use an appropriate server |
 
-WAR không tự mang theo Servlet container. Nếu muốn package chứa cả runtime server, thường cần tạo container image hoặc một distribution khác.
+A WAR does not carry its own Servlet container. If you want a package containing the runtime server as well, you usually need a container image or another distribution format.
 
-## 5. Phiên bản Servlet và tương thích container
+## 5. Servlet Versions and Container Compatibility
 
-WAR chỉ chạy đúng khi ứng dụng và container tương thích về Servlet API, Jakarta EE level, Java runtime và các framework được dùng.
+A WAR only runs properly when the application and container agree on the Servlet API, Jakarta EE level, Java runtime, and frameworks used.
 
-Đặc biệt cần phân biệt hai namespace:
+In particular, distinguish the two namespaces:
 
-- Java EE cũ sử dụng package javax.servlet.
-- Jakarta EE 9 trở đi chuyển sang package jakarta.servlet.
+- Legacy Java EE uses package `javax.servlet`.
+- Jakarta EE 9 onward moved to package `jakarta.servlet`.
 
-Đây là thay đổi package ở cấp API, không chỉ là đổi tên artifact. Một ứng dụng đã biên dịch với javax.servlet.HttpServlet không thể chạy nguyên trạng trên container chỉ cung cấp jakarta.servlet.HttpServlet.
+This is an API-level package change, not just an artifact rename. An application compiled against `javax.servlet.HttpServlet` cannot run unchanged on a container supplying only `jakarta.servlet.HttpServlet`.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Namespace cũ
+// Legacy namespace
 import javax.servlet.http.HttpServlet;
 ~~~
 
 ~~~java
-// Namespace Jakarta
+// Jakarta namespace
 import jakarta.servlet.http.HttpServlet;
 ~~~
 
-### 5.1. Các mốc tương thích thường gặp
+### 5.1. Common Compatibility Milestones
 
-| Nền tảng | Servlet API | Namespace | Ví dụ container phù hợp |
+| Platform | Servlet API | Namespace | Example Compatible Container |
 |---|---|---|---|
-| Java EE 8 | Servlet 4.0 | javax.servlet | Tomcat 9 hỗ trợ Servlet 4.0 |
-| Jakarta EE 9 | Servlet 5.0 | jakarta.servlet | Tomcat 10.0 hỗ trợ Servlet 5.0 |
-| Jakarta EE 10 | Servlet 6.0 | jakarta.servlet | Tomcat 10.1 hỗ trợ Servlet 6.0 |
-| Jakarta EE 11 | Servlet 6.1 | jakarta.servlet | Tomcat 11 hỗ trợ Servlet 6.1 |
+| Java EE 8 | Servlet 4.0 | `javax.servlet` | Tomcat 9 supports Servlet 4.0 |
+| Jakarta EE 9 | Servlet 5.0 | `jakarta.servlet` | Tomcat 10.0 supports Servlet 5.0 |
+| Jakarta EE 10 | Servlet 6.0 | `jakarta.servlet` | Tomcat 10.1 supports Servlet 6.0 |
+| Jakarta EE 11 | Servlet 6.1 | `jakarta.servlet` | Tomcat 11 supports Servlet 6.1 |
 
-Bảng này là định hướng tương thích phổ biến; khi chọn môi trường thật, hãy kiểm tra phiên bản container, JDK tối thiểu, các API Jakarta EE được hỗ trợ và framework đang dùng. Một container hỗ trợ Servlet version cụ thể không đồng nghĩa nó cung cấp toàn bộ Jakarta EE platform.
+This table serves as a general compatibility guide; when selecting a real environment, verify the container version, minimum JDK, supported Jakarta EE APIs, and framework versions in use. Supporting a specific Servlet version does not mean a container provides the entire Jakarta EE platform.
 
-### 5.2. Tomcat không phải full Jakarta EE application server
+### 5.2. Tomcat Is Not a Full Jakarta EE Application Server
 
-Tomcat chủ yếu cung cấp Servlet/JSP và một số công nghệ web liên quan theo phiên bản. Nó không mặc nhiên cung cấp mọi dịch vụ của một full Jakarta EE application server, chẳng hạn mọi thành phần enterprise API.
+Tomcat primarily provides Servlet/JSP and a subset of related web technologies depending on version. It does not automatically supply every service of a full Jakarta EE application server, such as all enterprise APIs.
 
-Nếu ứng dụng phụ thuộc vào JPA provider, Jakarta Transactions, CDI hoặc các dịch vụ khác, cần xác định chúng được đóng gói trong ứng dụng hay được cung cấp bởi runtime/server. Không nên giả định mọi WAR đều có thể triển khai trên mọi server chỉ vì server hỗ trợ Servlet.
+If an application depends on a JPA provider, Jakarta Transactions, CDI, or other services, clarify whether they are packaged inside the application or supplied by the runtime/server. Never assume any WAR can deploy to any server merely because the server supports Servlets.
 
-### 5.3. Java version cũng là điều kiện tương thích
+### 5.3. Java Version Is Also a Compatibility Requirement
 
-Mỗi Servlet/container generation có yêu cầu Java runtime riêng. Framework và thư viện trong WAR cũng có thể yêu cầu JDK mới hơn container tối thiểu.
+Each Servlet/container generation has its own Java runtime requirement. Frameworks and libraries inside the WAR may also require a newer JDK than the container's minimum.
 
-Khi phát hành WAR, cần ghi nhận ít nhất:
+When releasing a WAR, record at least:
 
-- Java source/target hoặc toolchain version.
-- JDK runtime tối thiểu.
+- Java source/target or toolchain version.
+- Minimum runtime JDK.
 - Servlet API level.
-- Container version được hỗ trợ.
-- Framework version và namespace.
-- Các API nền tảng khác mà ứng dụng yêu cầu.
+- Supported container versions.
+- Framework version and namespace.
+- Any other foundational APIs the application requires.
 
-Một WAR compile thành công trên máy developer vẫn có thể thất bại khi deploy nếu server chạy JDK cũ hoặc cung cấp API khác.
+A WAR that compiles cleanly on a developer's machine can still fail on deployment if the server runs an older JDK or provides different APIs.
 
-## 6. Gradle tạo WAR bằng War plugin
+## 6. Gradle Building a WAR with the War Plugin
 
-Gradle cung cấp War plugin để đóng gói web application thành WAR. Plugin này áp dụng Java plugin và thêm task war cùng các cấu hình liên quan.
+Gradle provides the War plugin to package web applications as WARs. This plugin applies the Java plugin and adds the `war` task along with related configurations.
 
-Khai báo cơ bản:
+Basic declaration:
 
 ~~~groovy
 plugins {
@@ -388,30 +388,30 @@ group = 'com.example'
 version = '1.4.0'
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ./gradlew war
 ~~~
 
-WAR thường được tạo trong:
+The WAR is typically written to:
 
 ~~~text
 build/libs/
 └── <project-name>-<version>.war
 ~~~
 
-Tên file có thể thay đổi theo archive configuration. Task war lấy output đã biên dịch của source set chính, web application resources và dependency phù hợp để đóng gói.
+The filename can vary with archive configuration. The `war` task takes compiled outputs from the main source set, web application resources, and appropriate dependencies for packaging.
 
-### 6.1. Vị trí web application resources
+### 6.1. Web Application Resource Location
 
-Theo convention thông dụng của War plugin, web application source directory mặc định là:
+By standard War plugin convention, the default web application source directory is:
 
 ~~~text
 src/main/webapp/
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 orders-web/
@@ -427,11 +427,11 @@ orders-web/
                 └── web.xml
 ~~~
 
-Nội dung trong src/main/webapp được đưa vào root của WAR theo cấu hình mặc định. Java classes và resources từ source set được đặt vào các vị trí tương ứng như WEB-INF/classes.
+Contents of `src/main/webapp` go into the root of the WAR under default settings. Java classes and resources from the source set go into their corresponding locations such as `WEB-INF/classes`.
 
-Có thể thay web application directory hoặc thêm nội dung bằng cấu hình task war.
+You can change the web application directory or include extra contents via `war` task configuration.
 
-### 6.2. Ví dụ cấu hình WAR
+### 6.2. WAR Configuration Example
 
 ~~~groovy
 plugins {
@@ -452,25 +452,25 @@ tasks.named('war') {
 }
 ~~~
 
-Ví dụ này đổi tên archive và thêm nội dung vào một thư mục bên trong WEB-INF. Hãy đảm bảo file được thêm vào đúng vị trí mà ứng dụng hoặc container mong đợi.
+This example sets the archive filename and adds content to a directory inside `WEB-INF`. Ensure added files sit at the exact paths expected by the application or container.
 
-Có thể xem nội dung WAR bằng:
+You can inspect WAR contents with:
 
 ~~~bash
 jar tf build/libs/orders-web-1.4.0.war
 ~~~
 
-WAR là ZIP archive nên các công cụ xử lý archive cũng có thể liệt kê nội dung. Dùng công cụ JDK giúp kiểm tra trực tiếp cấu trúc mà không cần deploy.
+Because a WAR is a ZIP archive, archive tools can list its entries too. Using the JDK tool directly verifies the layout without needing to deploy.
 
-## 7. Dependency do Servlet container cung cấp
+## 7. Dependencies Provided by the Servlet Container
 
-Một điểm quan trọng khi build WAR là xác định thư viện nào được đóng gói và thư viện nào được container cung cấp.
+An essential step when building a WAR is deciding which libraries are packaged and which are supplied by the container.
 
-Ví dụ, Servlet API cần cho compile source nhưng container sẽ cung cấp khi chạy. Nếu đưa Servlet API vào WEB-INF/lib, ứng dụng có thể gặp xung đột với API implementation của container.
+For instance, the Servlet API is needed to compile source code, yet the container supplies it at runtime. Placing the Servlet API in `WEB-INF/lib` can conflict with the container's API implementation.
 
-Gradle War plugin cung cấp các configuration đặc biệt như providedCompile và providedRuntime để khai báo dependency cần khi biên dịch hoặc chạy nhưng không nên đóng vào WAR theo mô hình provided dependency.
+Gradle's War plugin provides dedicated configurations like `providedCompile` and `providedRuntime` to declare dependencies needed for compilation or runtime that should not be packaged into the WAR under the provided-dependency model.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -488,36 +488,36 @@ dependencies {
 }
 ~~~
 
-Trong ví dụ, Servlet API được dùng để compile nhưng được kỳ vọng do container cung cấp khi chạy. Jackson là dependency của ứng dụng và thường được đóng gói trong WAR.
+In this example, the Servlet API is used for compilation but expected to be provided by the container at runtime. Jackson is an application dependency and is normally packaged in the WAR.
 
-Tên/version Servlet API phải khớp với container mục tiêu. Nếu dùng Tomcat 9 và Servlet 4.0, ứng dụng cần namespace javax.servlet và artifact API tương ứng, không phải Jakarta Servlet 6.0.
+The Servlet API name/version must match the target container. If targeting Tomcat 9 and Servlet 4.0, the application needs the `javax.servlet` namespace and matching API artifact, not Jakarta Servlet 6.0.
 
-### 7.1. providedCompile và providedRuntime
+### 7.1. `providedCompile` and `providedRuntime`
 
-Hai configuration có ý nghĩa gần như sau:
+These two configurations work roughly as follows:
 
-| Configuration | Dùng khi nào? | Có đóng vào WAR không? |
+| Configuration | When to Use | Packaged into WAR? |
 |---|---|---|
-| providedCompile | API cần để biên dịch nhưng môi trường triển khai cung cấp | Không |
-| providedRuntime | Dependency cần khi chạy nhưng container/runtime cung cấp | Không |
-| implementation | Dependency thuộc ứng dụng, cần trong compile/runtime theo cấu hình | Thường có, theo packaging của War plugin |
-| runtimeOnly | Dependency chỉ cần khi chạy ứng dụng | Thường có nếu thuộc runtime dependency được đóng gói |
+| `providedCompile` | API needed to compile, provided by deployment environment | No |
+| `providedRuntime` | Dependency needed at runtime, provided by container/runtime | No |
+| `implementation` | Application dependency needed at compile/runtime per config | Usually yes, per War plugin packaging |
+| `runtimeOnly` | Dependency needed only when running the app | Usually yes if part of packaged runtime dependencies |
 
-providedRuntime thường được dùng cho thành phần runtime do server cung cấp hoặc một thư viện chỉ cần trong môi trường triển khai. Cần hiểu rõ dependency nào thật sự có mặt trên server; khai báo provided khi container không cung cấp sẽ khiến WAR thiếu class lúc chạy.
+`providedRuntime` is often used for server-supplied runtime components or libraries present only in the deployment environment. Know clearly which dependencies actually exist on the server; marking something `provided` when the container lacks it causes missing-class errors at runtime.
 
-Với một số framework hoặc plugin, cách phân loại dependency có thể khác. Hãy xem dependency configuration và nội dung WAR sau khi build để xác nhận kết quả thực tế.
+With certain frameworks or plugins, dependency classification can differ. Check dependency configurations and inspect WAR contents after building to confirm the actual result.
 
-### 7.2. Không đóng Servlet API vào WAR một cách tùy tiện
+### 7.2. Do Not Bundle the Servlet API into a WAR Indiscriminately
 
-Nếu container đã cung cấp Servlet API, WAR nên tham chiếu API đó thông qua compile-time provided dependency. Đóng thêm một bản Servlet API vào WEB-INF/lib có thể tạo ra nhiều class cùng tên từ các classloader khác nhau, dẫn đến lỗi linkage hoặc hành vi không được hỗ trợ.
+If the container already supplies the Servlet API, the WAR should reference it via a compile-time `provided` dependency. Adding another Servlet API copy into `WEB-INF/lib` can load duplicate classes under different classloaders, causing linkage errors or unsupported behavior.
 
-Đối với API khác, chẳng hạn JPA, CDI hoặc Jakarta Transactions, không nên mặc định container có sẵn. Kiểm tra profile/capability của server và cách framework yêu cầu dependency.
+For other APIs—such as JPA, CDI, or Jakarta Transactions—do not assume the container provides them automatically. Check the server's profile/capabilities and your framework's dependency requirements.
 
-## 8. Spring application dưới dạng WAR
+## 8. Spring Applications Packaged as a WAR
 
-Spring Boot thường được triển khai dưới dạng executable JAR với embedded server, nhưng cũng hỗ trợ đóng gói WAR để triển khai lên Servlet container bên ngoài.
+Spring Boot is commonly deployed as an executable JAR with an embedded server, but it also supports WAR packaging for deploying to an external Servlet container.
 
-Một cấu hình khái quát:
+High-level configuration:
 
 ~~~groovy
 plugins {
@@ -531,9 +531,9 @@ dependencies {
 }
 ~~~
 
-Trong Spring Boot, phiên bản plugin và dependency cần được quản lý đồng bộ theo dependency management của dự án. Ví dụ trên minh họa mô hình; không nên sao chép version mà không kiểm tra yêu cầu Spring Boot và JDK của ứng dụng.
+In Spring Boot, plugin and dependency versions should align with the project's dependency management. The snippet illustrates the pattern; do not copy versions without verifying your application's Spring Boot and JDK requirements.
 
-Application class thường mở rộng SpringBootServletInitializer:
+The application class usually extends `SpringBootServletInitializer`:
 
 ~~~java
 @SpringBootApplication
@@ -552,25 +552,25 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ~~~
 
-Cách này cho phép ứng dụng khởi tạo trong external Servlet container thông qua cơ chế Servlet initialization của Spring Boot. Khi đóng gói thành WAR, dependency container phù hợp được đánh dấu provided để không đóng gói trùng server runtime.
+This allows the application to initialize inside an external Servlet container via Spring Boot's Servlet initialization mechanism. When packaged as a WAR, the container dependency is marked `provided` so the server runtime is not redundantly packaged.
 
-### 8.1. Một WAR có thể hỗ trợ cả java -jar và external container
+### 8.1. A WAR May Support Both `java -jar` and External Containers
 
-Tùy cấu hình Spring Boot và loại WAR được tạo, ứng dụng có thể vừa chạy bằng cơ chế executable archive vừa triển khai vào Servlet container bên ngoài. Tuy nhiên, điều này phụ thuộc task/plugin và dependency packaging. Không phải WAR bất kỳ nào cũng chạy được bằng java -jar.
+Depending on Spring Boot configuration and the WAR type generated, the application may both run as an executable archive and deploy to an external Servlet container. However, this depends on task/plugin settings and dependency packaging. Not every arbitrary WAR can run with `java -jar`.
 
-Cần phân biệt WAR truyền thống do War plugin tạo với executable WAR do Spring Boot plugin đóng gói. Kiểm tra manifest, cấu trúc archive và hướng dẫn của framework để xác định cách khởi chạy.
+Distinguish a traditional WAR generated by the War plugin from an executable WAR packaged by Spring Boot's plugin. Inspect the manifest, archive layout, and framework documentation to verify launch modes.
 
-### 8.2. Namespace Jakarta trong Spring Boot hiện đại
+### 8.2. Jakarta Namespace in Modern Spring Boot
 
-Spring Boot 3 chuyển sang Jakarta EE APIs, gồm package jakarta.servlet và yêu cầu Java 17 trở lên. Ứng dụng Spring Boot 3 không thể triển khai trực tiếp lên Tomcat 9 chỉ cung cấp Servlet 4.0 với namespace javax.servlet.
+Spring Boot 3 migrated to Jakarta EE APIs, including the `jakarta.servlet` package, and requires Java 17 or higher. A Spring Boot 3 application cannot be deployed directly to Tomcat 9, which only provides Servlet 4.0 with `javax.servlet`.
 
-Nếu cần duy trì môi trường Tomcat 9/Java EE 8, cần dùng stack framework tương thích với javax namespace hoặc thực hiện migration có chủ đích. Không thể chỉ đổi dependency version mà không chuyển code, framework và các thư viện liên quan.
+If you must remain on Tomcat 9 / Java EE 8, use a framework stack compatible with the `javax` namespace or perform a deliberate migration. You cannot simply change a dependency version without updating code, frameworks, and related libraries.
 
-## 9. Cấu hình deployment và context path
+## 9. Deployment Configuration and Context Path
 
-WAR thường được deploy dưới một context path. Context path xác định phần URL gốc của web application trong server.
+A WAR is usually deployed under a context path. The context path defines the root URL prefix for the web application inside the server.
 
-Ví dụ:
+Example:
 
 ~~~text
 /orders
@@ -579,17 +579,17 @@ Ví dụ:
     /health
 ~~~
 
-Nếu context path là /orders và Servlet mapping là /api/orders/*, endpoint có thể được truy cập qua:
+If the context path is `/orders` and the Servlet mapping is `/api/orders/*`, the endpoint is reachable at:
 
 ~~~text
 https://example.com/orders/api/orders/1001
 ~~~
 
-Context path có thể đến từ tên WAR hoặc cấu hình của container. Một số server cho phép cấu hình context path độc lập. Vì vậy, ứng dụng không nên hard-code giả định context path luôn là tên project hoặc tên file WAR.
+The context path may come from the WAR filename or container configuration. Some servers let you configure the context path independently. Therefore, the application should not hard-code assumptions that the context path is always the project name or WAR filename.
 
-### 9.1. Servlet mapping
+### 9.1. Servlet Mapping
 
-Servlet mapping xác định URL pattern nào được xử lý bởi Servlet. Mapping có thể được khai báo trong web.xml:
+Servlet mappings determine which URL patterns a Servlet handles. Mappings can be declared in `web.xml`:
 
 ~~~xml
 <servlet-mapping>
@@ -598,7 +598,7 @@ Servlet mapping xác định URL pattern nào được xử lý bởi Servlet. M
 </servlet-mapping>
 ~~~
 
-Hoặc thông qua annotation:
+or via annotation:
 
 ~~~java
 @WebServlet("/api/orders/*")
@@ -606,25 +606,25 @@ public class OrderServlet extends HttpServlet {
 }
 ~~~
 
-Nếu dùng framework như Spring MVC, framework có thể đăng ký dispatcher servlet và quản lý controller mapping. Khi điều tra lỗi 404, cần xem cả context path, servlet mapping, framework route và reverse proxy path nếu có.
+When using a framework like Spring MVC, the framework registers a dispatcher servlet and manages controller mappings. When debugging a 404, inspect the context path, servlet mapping, framework routes, and any reverse proxy paths.
 
-### 9.2. Cấu hình theo môi trường
+### 9.2. Environment-Specific Configuration
 
-Một WAR có thể được triển khai lên nhiều môi trường như development, staging và production. Không nên nhúng secret hoặc endpoint nhạy cảm cố định vào WAR nếu cùng artifact cần được promotion qua nhiều môi trường.
+A WAR may be deployed across multiple environments such as development, staging, and production. Do not embed fixed secrets or sensitive endpoints inside the WAR if the same artifact must be promoted across environments.
 
-Nên cung cấp cấu hình môi trường qua biến môi trường, externalized configuration, secret store hoặc cơ chế của container/platform. Điều này giúp một artifact bất biến được sử dụng ở nhiều môi trường với cấu hình tương ứng.
+Supply environment configuration via environment variables, externalized configuration, a secret store, or container/platform mechanisms. This allows an immutable artifact to run across environments with tailored configuration.
 
-Một số container hỗ trợ context parameters hoặc resource configuration riêng. Khi sử dụng, cần ghi nhận phần nào là chuẩn Servlet và phần nào phụ thuộc nhà cung cấp.
+Some containers support custom context parameters or resource definitions. When using them, document what is standard Servlet configuration and what is vendor-specific.
 
-## 10. Session, concurrency và tài nguyên trong Servlet environment
+## 10. Sessions, Concurrency, and Resources in a Servlet Environment
 
-Container có thể quản lý HTTP session cho web application. Session thường được định danh bằng cookie hoặc cơ chế phù hợp. Nếu chạy nhiều instance sau load balancer, cần cân nhắc session replication, sticky session hoặc lưu trạng thái session bên ngoài.
+The container can manage HTTP sessions for the web application. Sessions are usually identified via cookies or an equivalent mechanism. When running multiple instances behind a load balancer, consider session replication, sticky sessions, or external session storage.
 
-Không nên giả định session trong bộ nhớ của một instance sẽ tự chia sẻ giữa các server node. Nếu ứng dụng scale ngang, dữ liệu cần thiết cho request tiếp theo phải được quản lý theo kiến trúc triển khai.
+Never assume in-memory sessions on one instance are automatically shared across server nodes. When scaling horizontally, request-spanning state must be managed according to the deployment architecture.
 
-Servlet container có thể xử lý nhiều request đồng thời. Servlet instance thường được dùng để xử lý nhiều request, vì vậy không nên lưu dữ liệu riêng của request vào mutable instance fields nếu không có đồng bộ thích hợp.
+A Servlet container can serve many concurrent requests. Servlet instances are normally shared across requests, so do not store per-request data in mutable instance fields without proper synchronization.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public class OrderServlet extends HttpServlet {
@@ -641,130 +641,130 @@ public class OrderServlet extends HttpServlet {
 }
 ~~~
 
-Nhiều request đồng thời có thể ghi đè currentOrderId của nhau. Dữ liệu request nên được giữ trong biến cục bộ hoặc đối tượng có scope phù hợp.
+Concurrent requests can overwrite each other's `currentOrderId`. Request data should stay in local variables or appropriately scoped objects.
 
-Tương tự, resource như thread pool, connection pool, scheduler hoặc client cần được khởi tạo và đóng đúng vòng đời. Có thể dùng listener, framework lifecycle hoặc cơ chế quản lý dependency injection. Khi undeploy, container cần có cơ hội giải phóng classloader và tài nguyên; thread do ứng dụng tự tạo mà không dừng có thể gây memory leak khi redeploy.
+Similarly, resources such as thread pools, connection pools, schedulers, or clients must be initialized and closed following lifecycle boundaries. Use listeners, framework lifecycles, or dependency injection lifecycle hooks. On undeploy, the container needs to release classloaders and resources; application-created threads that never stop can cause memory leaks across redeployments.
 
-## 11. Bảo mật và nội dung không nên đưa vào WAR
+## 11. Security and What Should Not Go Into a WAR
 
-WAR là gói được chuyển qua build pipeline và triển khai. Trước khi phát hành, cần kiểm soát nội dung:
+A WAR moves through build pipelines and deployments. Before release, control its contents:
 
-- Không đưa password, token, private key hoặc secret vào archive.
-- Không đóng log, dump, test report hoặc file tạm không cần thiết vào package runtime.
-- Không đặt file cấu hình nội bộ ở vị trí có thể được phục vụ trực tiếp qua HTTP.
-- Chỉ đóng dependency cần thiết và dùng version đã được kiểm soát.
-- Kiểm tra license/notice của thư viện được phân phối.
-- Giới hạn quyền ghi của thư mục ứng dụng theo yêu cầu runtime.
-- Tách cấu hình môi trường và dữ liệu vận hành ra khỏi artifact khi phù hợp.
-- Kiểm tra WAR không chứa file source hoặc debug data ngoài ý muốn.
+- Never put passwords, tokens, private keys, or secrets in the archive.
+- Do not include logs, dumps, test reports, or unnecessary temporary files in runtime packages.
+- Do not place internal configuration files where they could be served directly over HTTP.
+- Package only necessary dependencies at controlled versions.
+- Check licenses/notices of distributed libraries.
+- Restrict write permissions on application directories per runtime requirements.
+- Separate environment configuration and operational data from the artifact where appropriate.
+- Confirm the WAR contains no unintended source files or debug data.
 
-Một số file trong WEB-INF không được phục vụ trực tiếp như web resource thông thường, nhưng không nên dùng vị trí thư mục làm cơ chế duy nhất để bảo vệ secret. Secret cần được quản lý bởi hệ thống cấu hình an toàn.
+Files inside `WEB-INF` are not normally served directly as public web resources, yet directory location must not be your sole protection for secrets. Secrets belong in a secure configuration system.
 
-## 12. Kiểm tra WAR trước khi triển khai
+## 12. Inspecting a WAR Before Deployment
 
-Việc task war thành công chỉ cho biết archive được tạo theo build configuration. Trước khi deploy, nên kiểm tra nội dung và compatibility.
+A passing `war` task only indicates the archive was created per build configuration. Before deploying, inspect contents and compatibility.
 
-### 12.1. Liệt kê nội dung archive
+### 12.1. Listing Archive Contents
 
 ~~~bash
 jar tf build/libs/orders-web-1.4.0.war
 ~~~
 
-Xác nhận các phần cần thiết:
+Confirm required parts:
 
-- Class ứng dụng nằm trong WEB-INF/classes.
-- Dependency ứng dụng nằm trong WEB-INF/lib.
-- Static resource nằm ở đúng vị trí.
-- WEB-INF/web.xml có mặt nếu ứng dụng yêu cầu.
-- Không có bản Servlet API bị đóng gói ngoài ý muốn.
-- Không có file secret, log hoặc output tạm.
+- Application classes sit in `WEB-INF/classes`.
+- Application dependencies sit in `WEB-INF/lib`.
+- Static resources sit in the proper locations.
+- `WEB-INF/web.xml` is present if required by the application.
+- No Servlet API copy was accidentally packaged.
+- No secrets, logs, or temporary outputs are present.
 
-### 12.2. Kiểm tra metadata và thư viện
+### 12.2. Checking Metadata and Libraries
 
-Kiểm tra manifest nếu cần:
+Inspect the manifest if needed:
 
 ~~~bash
 unzip -p build/libs/orders-web-1.4.0.war META-INF/MANIFEST.MF
 ~~~
 
-Liệt kê thư viện trong WEB-INF/lib để xác định version thực tế được đóng gói. Đối chiếu dependency graph của Gradle với nội dung WAR, vì một dependency có thể nằm trong configuration provided và không được đóng gói.
+List libraries in `WEB-INF/lib` to verify actual packaged versions. Cross-check Gradle's dependency graph with WAR contents, since dependencies in `provided` configurations are omitted.
 
-### 12.3. Kiểm tra tương thích Servlet container
+### 12.3. Checking Servlet Container Compatibility
 
-Trước khi deploy, xác nhận:
+Before deploying, confirm:
 
-- Container hỗ trợ đúng Servlet API version.
-- Namespace javax hoặc jakarta phù hợp.
-- JDK runtime đáp ứng yêu cầu của application và container.
-- Framework version hỗ trợ container/JDK đó.
-- Các API bổ sung mà ứng dụng cần có sẵn hoặc được đóng gói đúng cách.
-- Cấu hình context path, datasource, JNDI hoặc resource tương ứng đã được thiết lập.
+- The container supports the exact Servlet API version.
+- The `javax` or `jakarta` namespace matches.
+- The runtime JDK meets application and container requirements.
+- The framework version supports that container/JDK.
+- Additional APIs required by the application are available or properly bundled.
+- Context path, datasources, JNDI, or matching server resources are configured.
 
-### 12.4. Deploy thử vào môi trường tương thích
+### 12.4. Test-Deploying to a Compatible Environment
 
-Một smoke test có thể gồm:
+A smoke test can include:
 
-1. Deploy WAR vào container cùng phiên bản mục tiêu.
-2. Xác nhận web application được khởi tạo thành công.
-3. Kiểm tra log deploy và startup.
-4. Gọi health endpoint hoặc một endpoint cơ bản.
-5. Xác nhận static resource được phục vụ.
-6. Thực hiện một luồng request đơn giản qua Servlet/controller.
-7. Kiểm tra kết nối tới dependency ngoài như database nếu đó là điều kiện bắt buộc.
-8. Undeploy hoặc restart để xác nhận ứng dụng giải phóng tài nguyên đúng cách.
+1. Deploying the WAR into a container of the exact target version.
+2. Confirming the web application initializes cleanly.
+3. Checking deployment and startup logs.
+4. Calling a health endpoint or basic endpoint.
+5. Verifying static resources are served.
+6. Exercising a simple request flow through a Servlet/controller.
+7. Checking connections to external dependencies such as databases if required.
+8. Undeploying or restarting to verify clean resource release.
 
-Smoke test nên chạy trên container tương thích với production. Chạy unit test trong Gradle không chứng minh WAR deploy được lên mọi Servlet container.
+Smoke tests should run on a container compatible with production. Passing unit tests in Gradle does not prove a WAR deploys cleanly on every Servlet container.
 
-## 13. Những lỗi phổ biến khi triển khai WAR
+## 13. Common Errors When Deploying a WAR
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| WAR không deploy được | Descriptor sai, class thiếu, version API không tương thích | Đọc deployment log và kiểm tra archive |
-| ClassNotFoundException | Dependency thiếu hoặc không có trên classloader | Kiểm tra WEB-INF/lib, provided dependencies và container libraries |
-| NoClassDefFoundError cho Servlet API | App compile với API nhưng runtime không cung cấp API tương ứng | Kiểm tra container và Servlet version |
-| NoSuchMethodError | Dependency/API version khác lúc compile và runtime | So sánh JAR đóng gói với thư viện server |
-| ClassCastException giữa class cùng tên | Cùng class được nạp bởi classloader khác nhau | Kiểm tra server shared libraries và WEB-INF/lib |
-| 404 cho mọi endpoint | Context path, servlet mapping hoặc route sai | Kiểm tra URL, context và mapping |
-| Static resource không tìm thấy | Resource nằm sai vị trí trong WAR hoặc bị filter/routing xử lý | Liệt kê archive và kiểm tra resource path |
-| Reflection bị chặn | Framework không được mở package hoặc API không tương thích | Kiểm tra module/security access và framework |
-| Chạy được local nhưng lỗi trên server | Khác JDK, Servlet API, environment config hoặc classloading | So sánh môi trường và deployment log |
-| Redeploy gây memory leak | Thread, driver, executor hoặc resource không được đóng | Kiểm tra lifecycle cleanup và log container |
+| WAR fails to deploy | Invalid descriptor, missing classes, incompatible API version | Inspect deployment logs and archive |
+| `ClassNotFoundException` | Missing dependency or absent from classloader | Check `WEB-INF/lib`, `provided` dependencies, and container libraries |
+| `NoClassDefFoundError` for Servlet API | App compiled against API yet runtime lacks matching API | Check container and Servlet version |
+| `NoSuchMethodError` | Compile-time and runtime dependency/API versions differ | Compare packaged JARs against server libraries |
+| `ClassCastException` between identically named classes | Same class loaded by different classloaders | Check shared server libraries and `WEB-INF/lib` |
+| 404 on all endpoints | Wrong context path, servlet mapping, or route | Check URL, context, and mappings |
+| Static resource not found | Resource placed at wrong path in WAR or intercepted by filter/routing | List archive and inspect resource paths |
+| Reflection blocked | Framework lacks opened packages or incompatible API | Check module/security access and framework |
+| Works locally but fails on server | Different JDK, Servlet API, environment config, or classloading | Compare environments and deployment logs |
+| Redeploy causes memory leak | Threads, drivers, executors, or resources not closed | Inspect lifecycle cleanup and container logs |
 
-Đừng chỉ dựa vào thông báo lỗi đầu tiên. Deployment log thường có nguyên nhân gốc ở phần stack trace sâu hơn hoặc ở lỗi xuất hiện trước khi container đánh dấu deploy thất bại.
+Do not look only at the first error message. Deployment logs often reveal the root cause deeper in the stack trace or in an earlier failure before the container marks deployment failed.
 
-## 14. WAR trong CI/CD và quy trình phát hành
+## 14. WARs in CI/CD and Release Pipelines
 
-Một pipeline triển khai WAR thường tách các bước:
+A WAR deployment pipeline typically separates stages:
 
 ~~~mermaid
 flowchart TD
     A["Checkout source"] --> B["Resolve dependencies"]
-    B --> C["Compile và test"]
-    C --> D["Tạo WAR"]
-    D --> E["Kiểm tra nội dung và metadata"]
-    E --> F["Deploy thử vào Servlet container"]
+    B --> C["Compile and test"]
+    C --> D["Build WAR"]
+    D --> E["Inspect contents and metadata"]
+    E --> F["Test-deploy into Servlet container"]
     F --> G{"Smoke test pass?"}
-    G -->|No| H["Lưu log và báo cáo lỗi"]
-    G -->|Yes| I["Lưu artifact bất biến"]
-    I --> J["Promotion/deploy môi trường tiếp theo"]
+    G -->|No| H["Save logs and report failure"]
+    G -->|Yes| I["Store immutable artifact"]
+    I --> J["Promote/deploy to next environment"]
 ~~~
 
-Một artifact WAR nên gắn với commit/source revision và version rõ ràng. Nếu cùng một WAR được promotion qua staging và production, hãy giữ nguyên nội dung artifact và thay cấu hình theo môi trường qua cơ chế externalized configuration.
+A WAR artifact should be tied to a clear commit/source revision and version. When promoting the same WAR through staging and production, keep the artifact contents unchanged and vary environment settings via externalized configuration.
 
-Pipeline nên lưu:
+The pipeline should retain:
 
-- WAR đã tạo.
-- Test report và build log.
-- Dependency metadata hoặc SBOM nếu quy trình yêu cầu.
-- Checksum hoặc chữ ký.
-- Thông tin source revision và toolchain.
-- Kết quả smoke test trên container mục tiêu.
+- The built WAR.
+- Test reports and build logs.
+- Dependency metadata or SBOM if required by policy.
+- Checksums or signatures.
+- Source revision and toolchain metadata.
+- Smoke test results on the target container.
 
-Nếu smoke test fail, giữ log và report để điều tra. Chỉ chuyển artifact sang bước phát hành khi các điều kiện chấp nhận đã đạt.
+If smoke tests fail, preserve logs and reports for investigation. Only advance the artifact to release once acceptance criteria are met.
 
-## 15. Ví dụ tổng hợp một Gradle WAR project
+## 15. Comprehensive Example of a Gradle WAR Project
 
-Một project có thể có cấu trúc:
+A project may have the layout:
 
 ~~~text
 orders-web/
@@ -781,7 +781,7 @@ orders-web/
                 └── web.xml
 ~~~
 
-Build script minh họa cho Jakarta Servlet 6.0:
+Illustrative build script for Jakarta Servlet 6.0:
 
 ~~~groovy
 plugins {
@@ -805,13 +805,13 @@ tasks.named('war') {
 }
 ~~~
 
-Có thể build:
+You can build:
 
 ~~~bash
 ./gradlew clean war
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 build/
@@ -819,60 +819,60 @@ build/
     └── orders-web-1.4.0.war
 ~~~
 
-Bên trong WAR, classes và resource của project được đặt theo cấu trúc web application; Jackson và dependency runtime phù hợp được đóng gói; Servlet API được đánh dấu provided để container mục tiêu cung cấp.
+Inside the WAR, project classes and resources follow web application layout; Jackson and appropriate runtime dependencies are packaged; the Servlet API is marked `provided` so the target container supplies it.
 
-Nếu triển khai lên Tomcat 10.1, ứng dụng cần dùng Jakarta Servlet 6.0 và JDK phù hợp với phiên bản Tomcat đó. Nếu mục tiêu là Tomcat 9, cần dùng stack javax.servlet/Servlet 4.0 tương thích. Không thể dùng nguyên ví dụ Jakarta Servlet 6.0 cho Tomcat 9.
+If deploying to Tomcat 10.1, the app must use Jakarta Servlet 6.0 and a JDK compatible with that Tomcat version. If targeting Tomcat 9, use a compatible `javax.servlet` / Servlet 4.0 stack. You cannot use the Jakarta Servlet 6.0 example directly on Tomcat 9.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| WAR chỉ là JAR đổi đuôi | WAR có cấu trúc và hợp đồng triển khai web application |
-| WAR tự chứa Servlet container | Container là runtime riêng, trừ khi package cấp cao hơn như image có chứa server |
-| Mọi WAR chạy được trên mọi server | Cần tương thích Servlet/Jakarta EE, JDK, framework và API |
-| Có web.xml là bắt buộc | Có thể dùng annotation hoặc programmatic configuration nếu nền tảng hỗ trợ |
-| Servlet API phải nằm trong WEB-INF/lib | Thông thường container cung cấp; dùng provided dependency |
-| providedCompile có nghĩa dependency không cần ở đâu cả | Nó cần cho compile nhưng được kỳ vọng có sẵn trong môi trường triển khai |
-| WAR luôn chạy được bằng java -jar | Chỉ một số executable WAR/framework package hỗ trợ cách chạy đó |
-| Tomcat cung cấp toàn bộ Jakarta EE | Tomcat chủ yếu là Servlet container, không phải full Jakarta EE server |
-| javax.servlet và jakarta.servlet tương thích nhị phân | Đây là hai namespace API khác nhau |
-| Build task war pass chứng minh deploy thành công | Cần kiểm tra archive và smoke test trên container mục tiêu |
-| File trong WEB-INF luôn an toàn để chứa secret | Secret cần externalized và quản lý qua hệ thống an toàn |
-| Mọi dependency trong Gradle graph đều được đóng vào WAR | Provided dependencies và các configuration khác có thể không được đóng gói |
+| WAR is just a renamed JAR | A WAR has a dedicated web application layout and deployment contract |
+| WAR bundles a Servlet container | The container is a separate runtime, unless a higher-level package like an image contains the server |
+| Any WAR runs on any server | Requires compatibility across Servlet/Jakarta EE, JDK, frameworks, and APIs |
+| `web.xml` is mandatory | Annotations or programmatic configuration can be used where supported |
+| Servlet API belongs in `WEB-INF/lib` | Usually provided by the container; use `provided` dependency |
+| `providedCompile` means the dependency isn't needed anywhere | It is needed for compilation and expected in the deployment environment |
+| Every WAR runs via `java -jar` | Only certain executable WAR/framework bundles support that |
+| Tomcat provides all of Jakarta EE | Tomcat is primarily a Servlet container, not a full Jakarta EE server |
+| `javax.servlet` and `jakarta.servlet` are binary-compatible | They are two distinct API namespaces |
+| Passing `war` task proves deployment will succeed | Must still inspect the archive and smoke-test on the target container |
+| Files in `WEB-INF` are always safe for secrets | Secrets must be externalized and managed by a secure system |
+| Every dependency in Gradle's graph goes into the WAR | `provided` dependencies and certain configurations may be excluded |
 
-## 17. Checklist chọn và phát hành WAR
+## 17. Checklist for Choosing and Releasing a WAR
 
-Trước khi chọn WAR:
+Before choosing WAR:
 
-- [ ] Ứng dụng thực sự cần Servlet environment.
-- [ ] Container đích đã được xác định.
-- [ ] Servlet API level và javax/jakarta namespace đã khớp.
-- [ ] JDK và framework version tương thích.
-- [ ] Các dịch vụ nền tảng ngoài Servlet đã được xác định nguồn cung cấp.
+- [ ] The application genuinely needs a Servlet environment.
+- [ ] The target container is identified.
+- [ ] Servlet API level and `javax`/`jakarta` namespace match.
+- [ ] JDK and framework versions are compatible.
+- [ ] Platform services beyond Servlets have identified providers.
 
-Khi cấu hình build:
+When configuring the build:
 
-- [ ] War plugin được áp dụng đúng project.
-- [ ] Web resources nằm trong source directory phù hợp.
-- [ ] Classes và resource được đóng vào đúng vị trí.
-- [ ] Servlet API và server-provided dependencies được khai báo provided phù hợp.
-- [ ] Runtime libraries của ứng dụng được đóng gói.
-- [ ] Archive name và version rõ ràng.
-- [ ] Không đưa secret hoặc file tạm vào WAR.
+- [ ] War plugin is applied to the right project.
+- [ ] Web resources sit in the appropriate source directory.
+- [ ] Classes and resources are packaged in the proper locations.
+- [ ] Servlet API and server-provided dependencies are marked `provided` appropriately.
+- [ ] Application runtime libraries are packaged.
+- [ ] Archive name and version are clear.
+- [ ] No secrets or temporary files enter the WAR.
 
-Trước khi deploy:
+Before deploying:
 
-- [ ] Đã liệt kê nội dung WAR.
-- [ ] Không đóng gói nhầm Servlet API/container library.
-- [ ] Deployment descriptor hoặc annotation mapping hợp lệ.
-- [ ] Context path và environment config đã được xác định.
-- [ ] Deploy thử trên container cùng phiên bản mục tiêu.
-- [ ] Endpoint và static resources hoạt động.
-- [ ] Log không có lỗi khởi tạo hoặc classloading.
-- [ ] Artifact, checksum và metadata được lưu theo release policy.
+- [ ] WAR contents have been listed.
+- [ ] No Servlet API or container library was accidentally packaged.
+- [ ] Deployment descriptor or annotation mappings are valid.
+- [ ] Context path and environment configuration are defined.
+- [ ] Test-deployed on a container matching the target version.
+- [ ] Endpoints and static resources work.
+- [ ] Logs show no initialization or classloading errors.
+- [ ] Artifact, checksum, and metadata are stored per release policy.
 
-## Kết luận
+## Conclusion
 
-WAR là định dạng đóng gói web application Java dành cho môi trường hỗ trợ Servlet. Cấu trúc của nó gồm web resources, class trong WEB-INF/classes, thư viện ứng dụng trong WEB-INF/lib và metadata triển khai như WEB-INF/web.xml khi cần. Servlet container nạp WAR, tạo web context, quản lý Servlet/Filter/Listener, xử lý request và điều phối vòng đời ứng dụng.
+WAR is the packaging format for Java web applications targeting Servlet-capable environments. Its structure includes web resources, classes in `WEB-INF/classes`, application libraries in `WEB-INF/lib`, and deployment metadata such as `WEB-INF/web.xml` when needed. The Servlet container loads the WAR, creates the web context, manages Servlets/Filters/Listeners, handles requests, and coordinates application lifecycle.
 
-Khi build bằng Gradle, War plugin tạo archive từ source set, web application resources và dependency được cấu hình. Những API do container cung cấp, như Servlet API, thường cần được khai báo dưới dạng provided để không đóng gói trùng. Khả năng triển khai phụ thuộc chặt vào container, JDK, Servlet version và namespace javax hoặc jakarta. Vì vậy, một WAR chỉ sẵn sàng phát hành khi nội dung archive đúng, dependency được phân loại đúng và ứng dụng đã được thử deploy trên môi trường tương thích.
+When building with Gradle, the War plugin creates the archive from source sets, web application resources, and configured dependencies. Container-provided APIs, such as the Servlet API, generally must be declared as `provided` to prevent duplicate packaging. Deployability depends tightly on the container, JDK, Servlet version, and `javax` or `jakarta` namespace. Therefore, a WAR is only ready for release when archive contents are accurate, dependencies are classified properly, and the application has been test-deployed in a compatible environment.

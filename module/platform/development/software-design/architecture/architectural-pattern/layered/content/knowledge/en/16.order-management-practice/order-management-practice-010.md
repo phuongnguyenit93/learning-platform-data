@@ -1,26 +1,26 @@
-# Kiểm thử luồng tích hợp, hợp đồng và tự động phát hiện phụ thuộc sai
+# Testing Integration Flows, Contracts, and Automated Detection of Invalid Dependencies
 
-Một ứng dụng phân tầng có thể vượt qua unit test nhưng vẫn lỗi khi các tầng được nối với nhau: controller ánh xạ sai request, Spring inject nhầm adapter, repository truy vấn sai, transaction không bao trọn các cập nhật hoặc response không còn tương thích với client. Vì vậy, cần kiểm thử ở nhiều ranh giới bổ sung cho nhau: **kiểm thử luồng tích hợp** xác minh các thành phần phối hợp khi chạy; **kiểm thử hợp đồng** xác minh các bên giao tiếp hiểu cùng một định dạng và ngữ nghĩa; **kiểm thử kiến trúc** tự động phát hiện những phụ thuộc mã nguồn đi ngược quy tắc thiết kế.
+A layered application can pass all unit tests and still fail when layers are wired together: a controller maps requests incorrectly, Spring injects the wrong adapter, a repository runs a broken query, a transaction fails to wrap all updates, or a response breaks compatibility with clients. Therefore, testing is needed across complementary boundaries: **integration flow tests** verify real components collaborate at runtime; **contract tests** verify communicating parties agree on formats and semantics; and **architecture tests** automatically detect source-code dependencies that violate design rules.
 
-Trong module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này dùng một hệ thống quản lý đơn hàng làm ví dụ. Mục tiêu là kiểm tra được luồng từ adapter đầu vào qua ca sử dụng, domain và adapter lưu trữ; bảo vệ hợp đồng HTTP/message; đồng thời đưa quy tắc phụ thuộc giữa presentation, application, domain và infrastructure vào CI để vi phạm được phát hiện ngay khi có thay đổi.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — learning to organize software using a layered architecture — this lesson uses an order management system as an example. The goal is to verify the flow from inbound adapters through use cases, domain, and storage adapters; protect HTTP/message contracts; and enforce dependency rules between presentation, application, domain, and infrastructure in CI so violations are caught as soon as changes occur.
 
-## 1. Ba loại kiểm thử trả lời ba câu hỏi khác nhau
+## 1. Three test types answer three different questions
 
-Các loại kiểm thử này có thể cùng dùng một test framework, nhưng chúng xác minh những thuộc tính khác nhau:
+These test types may share the same test framework, yet they verify distinct properties:
 
-| Loại kiểm thử | Câu hỏi chính | Phạm vi thường gặp | Lỗi có thể phát hiện |
+| Test type | Key question | Typical scope | Bugs caught |
 |---|---|---|---|
-| Luồng tích hợp (integration flow) | Các thành phần thật có phối hợp đúng trong một ca sử dụng không? | Spring context, controller hoặc message adapter, application service, domain, repository và storage. | Wiring sai, mapping sai, transaction không đúng, truy vấn hoặc cập nhật dữ liệu sai. |
-| Hợp đồng (contract) | Hai bên giao tiếp có thống nhất schema, mã lỗi và ý nghĩa dữ liệu không? | REST API, message event, HTTP client hoặc tích hợp giữa service. | Đổi field không tương thích, sai kiểu, thiếu header, sai status hoặc thay đổi ngữ nghĩa event. |
-| Kiến trúc (architecture/dependency) | Mã nguồn có tuân thủ hướng phụ thuộc đã chọn không? | Package, class, module và quy tắc build. | Domain import Spring/JPA, application phụ thuộc adapter cụ thể, chu trình package/module. |
+| Integration flow | Do real components collaborate properly in a use case? | Spring context, controller or message adapter, application service, domain, repository, and storage. | Wrong wiring, broken mapping, misconfigured transactions, incorrect data queries or updates. |
+| Contract | Do communicating parties agree on schema, error codes, and data semantics? | REST APIs, message events, HTTP clients, or inter-service integrations. | Incompatible field changes, type mismatches, missing headers, wrong statuses, or changed event semantics. |
+| Architecture / dependency | Does source code follow the chosen dependency direction? | Packages, classes, modules, and build rules. | Domain importing Spring/JPA, application depending on concrete adapters, package/module cycles. |
 
-Một unit test cho Order có thể chứng minh đơn không được xác nhận khi không có dòng hàng. Nó không chứng minh request HTTP được chuyển đúng thành command hoặc JPA adapter lưu đúng trạng thái. Một integration test có thể chứng minh luồng chạy, nhưng không tự động phát hiện mọi thay đổi phá vỡ client bên ngoài. Một contract test có thể bảo vệ API, nhưng không chứng minh domain không phụ thuộc vào infrastructure. Vì vậy, hãy chọn test theo rủi ro cần kiểm soát.
+A unit test for `Order` can prove an order is not confirmed without lines. It does not prove an HTTP request maps properly into a command or that the JPA adapter persists state accurately. An integration test can prove the flow runs, yet it does not automatically catch every change breaking an external client. A contract test protects the API, yet it does not prove domain has no infrastructure dependencies. Choose tests according to the risk you want to control.
 
-Có thể hình dung các lớp bảo vệ như sau:
+These protective layers can be visualized as follows:
 
 ~~~mermaid
 flowchart TB
-    Client["Client / hệ thống tích hợp"]
+    Client["Client / integrated systems"]
     Contract["Contract tests<br/>HTTP, event schema"]
     Flow["Integration flow tests<br/>Spring + database"]
     Architecture["Architecture tests<br/>package/module dependencies"]
@@ -31,31 +31,31 @@ flowchart TB
     Contract --> Code
     Flow --> Code
     Code --> Storage
-    Architecture -.kiểm tra cấu trúc.-> Code
+    Architecture -.verifies structure.-> Code
 ~~~
 
-Sơ đồ thể hiện các test quan sát những khía cạnh khác nhau của cùng hệ thống. Không nhất thiết mọi test đều phải khởi động toàn bộ ứng dụng hoặc chạy qua mạng thật.
+The diagram shows tests observing different aspects of the same system. Not every test needs to boot the entire application or run across a real network.
 
-## 2. Xác định luồng tích hợp cần bảo vệ
+## 2. Identify the integration flow to protect
 
-Với ca sử dụng tạo đơn hàng, một luồng điển hình là:
+For the order creation use case, a typical flow is:
 
-1. REST controller nhận request và kiểm tra cấu trúc.
-2. Controller chuyển request thành command và gọi PlaceOrderUseCase.
-3. Dịch vụ ứng dụng tải sản phẩm, phối hợp domain tạo đơn và yêu cầu lưu dữ liệu.
-4. Domain bảo vệ bất biến như số lượng dương và đơn phải có ít nhất một dòng hàng.
-5. Repository adapter ánh xạ mô hình nghiệp vụ sang JPA entity và lưu vào database.
-6. Ứng dụng trả kết quả; controller chuyển kết quả thành HTTP response.
+1. The REST controller receives the request and validates structure.
+2. The controller converts the request into a command and calls `PlaceOrderUseCase`.
+3. The application service loads products, coordinates with domain to create the order, and requests persistence.
+4. Domain enforces invariants such as positive quantities and at least one order line.
+5. The repository adapter maps the business model to JPA entities and saves to the database.
+6. Application returns the result; the controller maps it to an HTTP response.
 
-Khi kiểm thử luồng này, hãy xác định ranh giới thật và ranh giới giả lập. Một integration test có thể dùng Spring context, controller, service, domain, repository và PostgreSQL thật, trong khi thay cổng thanh toán hoặc dịch vụ email bằng test double. Cách này tập trung vào luồng đơn hàng và tránh phụ thuộc vào dịch vụ ngoài không liên quan đến mục tiêu test.
+When testing this flow, define real versus faked boundaries. An integration test can use the real Spring context, controller, service, domain, repository, and PostgreSQL while replacing payment gateways or email services with test doubles. This focuses on the order flow and avoids depending on external services unrelated to the test goal.
 
-Đừng gọi một test dùng controller giả, repository mock và database không được truy cập là integration test của toàn luồng. Nó có thể là unit test hoặc slice test hữu ích, nhưng phạm vi cần được ghi đúng để người đọc hiểu điều gì đã được xác minh.
+Do not label a test using a fake controller, mocked repository, and untouched database as a full-flow integration test. It may be a useful unit test or slice test, but scope must be labeled accurately so readers know what was actually verified.
 
-## 3. Kiểm thử luồng Spring qua HTTP và database thật
+## 3. Test the Spring flow through HTTP and a real database
 
-Với ứng dụng Spring Boot, có thể dùng @SpringBootTest cùng @AutoConfigureMockMvc để khởi động application context và gửi request qua Spring MVC. Testcontainers cung cấp database engine gần production để kiểm tra repository và transaction.
+In a Spring Boot application, `@SpringBootTest` with `@AutoConfigureMockMvc` boots the application context and sends requests through Spring MVC. Testcontainers provides a database engine close to production to verify repositories and transactions.
 
-Ví dụ dưới đây giả định Spring Boot 3.1 trở lên, PostgreSQL là storage của ứng dụng và dự án đã khai báo dependency Spring Boot Test, Spring Boot Testcontainers, Testcontainers JUnit/PostgreSQL:
+The example below assumes Spring Boot 3.1 or later, PostgreSQL as application storage, and the project declares Spring Boot Test, Spring Boot Testcontainers, and Testcontainers JUnit/PostgreSQL dependencies:
 
 ~~~java
 @SpringBootTest
@@ -118,24 +118,24 @@ class PlaceOrderFlowIntegrationTest {
 }
 ~~~
 
-Ví dụ minh họa đường đi từ HTTP adapter đến database. Các lớp entity, repository, endpoint và trạng thái là thành phần của ứng dụng mẫu; tên phương thức cần điều chỉnh theo dự án thực tế. Test không gắn @Transactional ở cấp phương thức để request được xử lý và commit qua transaction của ca sử dụng. Sau khi MockMvc nhận response, truy vấn repository đọc lại trạng thái đã lưu trong một persistence context mới của thao tác repository.
+This example illustrates the path from the HTTP adapter to the database. Entity, repository, endpoint, and status classes belong to the sample application; adjust method names to match your real project. The test omits `@Transactional` at the test-method level so the request executes and commits through the use case's own transaction. After `MockMvc` receives the response, repository queries read the persisted state back in a fresh persistence context of the repository call.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Dữ liệu ban đầu được ghi và commit trước khi gọi endpoint.
-- Request thực sự đi qua Spring MVC binding và validation.
-- Bean của use case và repository được Spring wiring như cấu hình chạy thật.
-- Database test là engine cần hỗ trợ, không tự động bị thay bằng H2.
-- Test đọc lại dữ liệu đã lưu, không chỉ kiểm tra response.
-- Dữ liệu test có ID riêng để không phụ thuộc thứ tự chạy.
+- Seed data is written and committed before calling the endpoint.
+- The request genuinely passes through Spring MVC binding and validation.
+- Use case and repository beans are wired by Spring as in real runtime configuration.
+- The test database matches the supported engine rather than silently falling back to H2.
+- The test reads back persisted data rather than checking only the response.
+- Test data uses unique IDs so tests do not depend on execution order.
 
-Nếu chỉ muốn kiểm tra controller mapping mà không cần database, dùng @WebMvcTest và mock use case. Nếu muốn kiểm tra repository, mapping và SQL, dùng @DataJpaTest. Dùng full application context khi mục tiêu là kiểm tra các tầng phối hợp qua cấu hình Spring.
+When testing only controller mapping without a database, use `@WebMvcTest` and mock the use case. When testing repositories, mappings, and SQL, use `@DataJpaTest`. Use the full application context when the goal is verifying layers working together under Spring wiring.
 
-## 4. Kiểm tra tính nguyên tử và nhất quán của ca sử dụng
+## 4. Verify atomicity and consistency of a use case
 
-Một integration flow test nên kiểm tra không chỉ kết quả thành công mà cả trường hợp thất bại giữa chừng. Giả sử đặt hàng gồm hai thay đổi trong cùng PostgreSQL database: giữ tồn kho và lưu đơn. Nếu lưu đơn thất bại sau khi tồn kho đã được giữ, hai thay đổi phải rollback cùng nhau khi nghiệp vụ yêu cầu chúng là một đơn vị nguyên tử.
+An integration flow test should verify not only the happy path, but also mid-flow failures. Suppose placing an order makes two changes in the same PostgreSQL database: reserving inventory and saving the order. If saving the order fails after inventory was reserved, both changes must roll back together when the business requires them to be an atomic unit.
 
-Tầng ứng dụng thường đặt ranh giới transaction trên phương thức ca sử dụng:
+The application layer normally places the transaction boundary on the use case method:
 
 ~~~java
 @Service
@@ -161,46 +161,46 @@ class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Transaction cục bộ có thể bảo đảm tính nguyên tử khi các repository tham gia cùng transaction manager và cùng resource manager phù hợp, ví dụ cùng một PostgreSQL datasource. Nếu một thao tác ghi ném RuntimeException làm transaction rollback theo chính sách mặc định của Spring, các thay đổi đã thực hiện trong transaction đó sẽ rollback cùng nhau. Checked exception không tự động kích hoạt rollback theo mặc định; nếu ca sử dụng cần rollback với loại checked exception cụ thể, phải cấu hình rollbackFor phù hợp. Nếu ứng dụng bắt lỗi rồi trả kết quả bình thường, transaction có thể commit trừ khi được đánh dấu rollback-only.
+A local transaction guarantees atomicity when repositories share the same transaction manager and compatible resource manager, such as a single PostgreSQL datasource. If a write operation throws a `RuntimeException`, triggering rollback under Spring's defaults, changes performed inside that transaction roll back together. Checked exceptions do not trigger rollback automatically by default; if a use case must roll back on a specific checked exception, configure `rollbackFor` appropriately. If application catches an error and returns normally, the transaction can commit unless marked rollback-only.
 
-Có thể kiểm tra rollback bằng một test tích hợp có chủ đích làm bước ghi đơn thất bại sau khi đã giữ tồn kho. Ví dụ, test dùng một adapter kiểm thử được cấu hình để ném lỗi ở bước lưu đơn, trong khi thao tác giữ tồn kho vẫn chạy trên database thật. Sau khi lời gọi ca sử dụng kết thúc bằng lỗi, test đọc lại bằng transaction mới và xác minh tồn kho trở về giá trị ban đầu, đồng thời không có đơn được lưu. Điều quan trọng là lời gọi phải đi qua Spring transaction proxy và test không bọc toàn bộ kịch bản trong transaction ngoài làm che khuất thời điểm commit/rollback.
+You can test rollback with an integration test that intentionally makes the order-save step fail after inventory reservation succeeds. For example, configure a test adapter to throw at order save while inventory reservation runs against the real database. After the use case call ends with an error, read back in a new transaction and verify inventory returned to its initial quantity and no order was persisted. Crucially, the call must go through the Spring transaction proxy and the test must not wrap the whole scenario in an outer test transaction that obscures commit/rollback timing.
 
-Nếu đơn hàng và tồn kho nằm ở hai database/service khác nhau, một transaction Spring cục bộ không thể tự rollback cả hai hệ thống. Khi đó cần workflow nhiều bước như saga, trạng thái chờ, retry và hành động bù phù hợp. Nếu cần phát sự kiện sau khi lưu đơn, transactional outbox ghi trạng thái đơn và bản ghi outbox trong cùng database transaction; worker phát message sau commit. Consumer cần idempotency vì việc gửi message có thể lặp. Test phải xác minh từng transaction cục bộ và khả năng phục hồi, không giả định có một transaction ACID xuyên suốt mạng.
+If orders and inventory live in two separate databases/services, a local Spring transaction cannot roll back both systems automatically. That requires a multi-step workflow such as a saga, pending states, retries, and compensating actions. When events must be emitted after saving an order, a transactional outbox writes the order state and outbox record in the same database transaction; a worker publishes messages after commit. Consumers need idempotency because message delivery can repeat. Tests must verify each local transaction and recovery path rather than assuming one ACID transaction across the network.
 
-### Ma trận kịch bản luồng tích hợp
+### Integration flow scenario matrix
 
-| Kịch bản | Trạng thái mong đợi | Điều cần xác minh |
+| Scenario | Expected state | What to verify |
 |---|---|---|
-| Đặt hàng thành công | Đơn được lưu, tồn kho được giữ/trừ đúng | HTTP response, domain state và dữ liệu DB nhất quán. |
-| Số lượng không hợp lệ | Request bị từ chối trước khi tạo đơn | Lỗi validation đúng; không có ghi dữ liệu. |
-| Sản phẩm không tồn tại | Ca sử dụng không tạo đơn | Mã lỗi nghiệp vụ/tài nguyên phù hợp; không thay đổi tồn kho. |
-| Không đủ tồn kho | Không xác nhận đơn | Kiểm tra tồn kho có tính nguyên tử hoặc khóa phù hợp. |
-| Lưu đơn thất bại sau khi giữ hàng | Không có cập nhật một phần | Transaction rollback cả thao tác giữ hàng và lưu đơn nếu cùng resource manager. |
-| Database không khả dụng | Ca sử dụng không báo thành công giả | Lỗi hạ tầng được chuyển đúng; không để trạng thái thành công không có dữ liệu. |
-| Message phát sau commit bị lỗi | Đơn và ý định phát sự kiện vẫn được lưu | Outbox còn pending và worker có thể gửi lại an toàn. |
+| Order placed successfully | Order saved, inventory properly reserved/deducted | HTTP response, domain state, and DB data are consistent. |
+| Invalid quantity | Request rejected before creating order | Proper validation error; no data writes occur. |
+| Product does not exist | Use case creates no order | Proper business/resource error code; no inventory changes. |
+| Insufficient inventory | Order is not confirmed | Inventory check is atomic or properly locked. |
+| Order save fails after reserving stock | No partial updates | Transaction rolls back both reservation and order save if sharing a resource manager. |
+| Database unavailable | Use case never reports false success | Infrastructure error is translated properly; no success state without persisted data. |
+| Post-commit message publish fails | Order and emit intent remain saved | Outbox stays pending and worker can retry safely. |
 
-## 5. Kiểm thử hợp đồng REST API
+## 5. REST API contract testing
 
-Hợp đồng API xác định những gì client có thể gửi và những gì server cam kết trả về. Hợp đồng nên mô tả ít nhất:
+An API contract specifies what clients may send and what the server commits to returning. A contract should document at least:
 
-- HTTP method, path và query/path parameter.
-- Header cần thiết như Content-Type, Authorization, If-Match hoặc idempotency key nếu có.
-- Schema request và response, trường bắt buộc, kiểu, giới hạn và enum.
-- HTTP status cho thành công, validation, conflict, business rejection và lỗi server.
-- Ngữ nghĩa của field, đơn vị tiền tệ, timezone, phân trang và quy tắc tương thích phiên bản.
+- HTTP method, path, and query/path parameters.
+- Required headers such as `Content-Type`, `Authorization`, `If-Match`, or idempotency keys if applicable.
+- Request and response schemas, required fields, types, bounds, and enums.
+- HTTP status codes for success, validation errors, conflicts, business rejections, and server errors.
+- Field semantics, currency units, timezones, pagination, and version compatibility rules.
 
-Ví dụ, API tạo đơn có thể công bố:
+For example, the order creation API might publish:
 
-| Trường hợp | Request/điều kiện | Kết quả hợp đồng |
+| Case | Request/condition | Contract outcome |
 |---|---|---|
-| Thành công | Request hợp lệ, đủ điều kiện đặt hàng | 201 Created; response có orderId và status. |
-| Sai cú pháp/validation | JSON hỏng, thiếu items hoặc quantity không hợp lệ | 400 Bad Request; mã lỗi và fieldErrors ổn định. |
-| Không có quyền | Người gọi không được phép tạo đơn cho khách hàng đó | 403 Forbidden theo chính sách bảo mật. |
-| Xung đột trạng thái | Idempotency/version hoặc trạng thái hiện tại xung đột | 409 Conflict nếu phù hợp với ngữ nghĩa API. |
-| Từ chối nghiệp vụ | Không đáp ứng chính sách đặt hàng | Mã status đã được API tài liệu hóa, ví dụ 422 Unprocessable Content. |
-| Lỗi phụ thuộc | Database hoặc upstream không sẵn sàng | 5xx phù hợp; không lộ stack trace hoặc chi tiết nội bộ. |
+| Success | Valid request, eligible to place order | `201 Created`; response includes `orderId` and `status`. |
+| Syntax/validation failure | Malformed JSON, missing `items`, or invalid `quantity` | `400 Bad Request`; stable error code and `fieldErrors`. |
+| Unauthorized | Caller lacks permission to place order for that customer | `403 Forbidden` per security policy. |
+| State conflict | Idempotency/version or current state conflict | `409 Conflict` when fitting API semantics. |
+| Business rejection | Does not meet ordering policy | Documented API status code, e.g., `422 Unprocessable Content`. |
+| Dependency failure | Database or upstream unavailable | Appropriate `5xx`; never leak stack traces or internal details. |
 
-Một test controller có thể xác minh response theo hợp đồng:
+A controller test can verify the response against the contract:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -240,22 +240,22 @@ class OrderControllerContractTest {
 }
 ~~~
 
-Ví dụ dùng @MockitoBean trong các phiên bản Spring Framework mới; với phiên bản cũ hơn, dự án có thể đang dùng @MockBean. Test này kiểm tra controller và hợp đồng response, không kiểm tra database hoặc logic đặt hàng thật vì use case đã được thay bằng mock. Đó là chủ ý: contract test của adapter nên nhanh và chỉ xác minh chuyển đổi HTTP. Luồng end-to-end hơn được kiểm tra riêng bằng integration flow test.
+The example uses `@MockitoBean` in newer Spring Framework versions; older versions may use `@MockBean`. This test verifies the controller and response contract, not the database or real ordering logic because the use case is mocked. That is intentional: adapter contract tests should be fast and verify HTTP translation only. Broader end-to-end flows are tested separately via integration flow tests.
 
-Với API được nhiều client sử dụng, nên quản lý hợp đồng bằng OpenAPI và kiểm tra response/request thực tế so với schema. Khi một service cung cấp API cho service khác, consumer-driven contract testing bằng Pact hoặc Spring Cloud Contract có thể xác minh provider vẫn đáp ứng những tương tác mà consumer đang sử dụng. Test provider cần chạy với implementation thật của endpoint; test consumer ghi nhận yêu cầu mà client thực sự gửi. Hợp đồng được kiểm tra trong CI trước khi phát hành để phát hiện thay đổi không tương thích.
+For APIs shared across many clients, manage contracts with OpenAPI and validate actual requests/responses against the schema. When one service provides an API to another service, consumer-driven contract testing with Pact or Spring Cloud Contract verifies that the provider still satisfies interactions relied upon by consumers. Provider tests must run against real endpoint implementations; consumer tests capture the requests clients actually send. Contracts are verified in CI before release to catch breaking changes.
 
-## 6. Kiểm thử hợp đồng message và sự kiện
+## 6. Message and event contract testing
 
-Trong hệ thống đơn hàng, một sự kiện OrderPlaced có thể được gửi tới dịch vụ giao hàng, phân tích hoặc thông báo. Schema sự kiện là hợp đồng giữa producer và consumer. Cần kiểm tra:
+In an order system, an `OrderPlaced` event may be sent to delivery, analytics, or notification services. The event schema is the contract between producer and consumer. Verify:
 
-- Tên event và version/schema được công bố.
-- Field bắt buộc, kiểu dữ liệu, định dạng ID và thời gian.
-- Ngữ nghĩa field: amount là tổng trước hay sau thuế, currency dùng mã nào, occurredAt là thời điểm UTC hay offset.
-- Quy tắc thêm field tùy chọn và loại bỏ field cũ.
-- Consumer xử lý event lặp hoặc đến sai thứ tự như thế nào.
-- Consumer xử lý event phiên bản cũ trong giai đoạn triển khai cuốn chiếu ra sao.
+- Event name and published version/schema.
+- Required fields, data types, ID formats, and timestamps.
+- Field semantics: whether `amount` is pre-tax or post-tax, currency codes, and whether `occurredAt` is UTC or an offset timestamp.
+- Rules for adding optional fields and deprecating old fields.
+- How consumers handle duplicate or out-of-order events.
+- How consumers process older event versions during rolling deployments.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -267,13 +267,13 @@ Ví dụ payload:
 }
 ~~~
 
-Producer test nên xác minh event được tạo với schema và ý nghĩa đúng. Consumer contract test nên cung cấp payload mẫu theo version được hỗ trợ và xác minh consumer đọc được, thực hiện đúng hành vi. Nếu schema dùng Avro, Protobuf hoặc JSON Schema, có thể dùng registry/tooling tương ứng để kiểm tra compatibility theo chính sách của tổ chức.
+Producer tests should verify events are produced with the right schema and meaning. Consumer contract tests should supply sample payloads for supported versions and verify consumers parse and act on them properly. When schemas use Avro, Protobuf, or JSON Schema, use the corresponding registry/tooling to check compatibility per organizational policy.
 
-Không nên thay đổi tên hoặc ý nghĩa field hiện có mà không có kế hoạch versioning. Thêm một field bắt buộc có thể làm consumer cũ lỗi; đổi đơn vị tiền hoặc timezone có thể phá hợp đồng dù schema vẫn hợp lệ. Với message broker, delivery thường có thể là at-least-once; consumer nên idempotent dựa trên eventId hoặc business key phù hợp. Việc broker xác nhận message không chứng minh side effect của consumer đã commit nếu consumer xử lý database và offset ở các resource manager khác nhau.
+Never change existing field names or meanings without a versioning plan. Adding a required field can break older consumers; changing currency units or timezones can break the contract even while the schema remains valid. With message brokers, delivery is often at-least-once; consumers should be idempotent based on `eventId` or an appropriate business key. A broker acknowledging a message does not prove the consumer's side effects committed if the consumer manages database and offsets across separate resource managers.
 
-## 7. Tự động phát hiện phụ thuộc sai bằng ArchUnit
+## 7. Automated detection of invalid dependencies with ArchUnit
 
-Sơ đồ kiến trúc chỉ có giá trị nếu mã nguồn tuân thủ. ArchUnit cho phép viết test kiểm tra phụ thuộc package và lớp Java. Ví dụ, domain không được phụ thuộc presentation hoặc infrastructure; application không được import adapter hạ tầng cụ thể:
+An architecture diagram is only valuable if source code obeys it. ArchUnit lets you write tests verifying Java package and class dependencies. For instance, domain must not depend on presentation or infrastructure; application must not import concrete infrastructure adapters:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -304,15 +304,15 @@ class LayerArchitectureTest {
 }
 ~~~
 
-Đoạn mã giả định các package thực tế tuân theo cấu trúc đã nêu và test source có dependency ArchUnit JUnit 5. Các static import thường dùng gồm ArchRuleDefinition.noClasses, ArchRuleDefinition.slices, ArchUnit runner annotations AnalyzeClasses và ArchTest. Điều chỉnh package pattern theo cấu trúc dự án; nếu pattern quá rộng hoặc không khớp, rule có thể bỏ sót lớp hoặc kiểm tra nhầm package.
+This snippet assumes real packages match the stated layout and test sources include the ArchUnit JUnit 5 dependency. Common static imports include `ArchRuleDefinition.noClasses`, `ArchRuleDefinition.slices`, and ArchUnit runner annotations `AnalyzeClasses` and `ArchTest`. Adjust package patterns to match your project; overly broad or mismatched patterns can miss classes or inspect the wrong packages.
 
-Có thể thêm rule về tầng trình bày chỉ phụ thuộc application, hoặc application/domain không import các kiểu Spring Web, Spring Data và Hibernate. Tuy nhiên, hãy chọn quy tắc theo kiến trúc mà nhóm thực sự cam kết. Một ứng dụng CRUD nhỏ có thể cho phép một đường truy vấn đơn giản đi thẳng tới read repository; nếu đó là ngoại lệ có chủ đích, hãy giới hạn và ghi rõ thay vì tạo một rule quá rộng khiến nhóm phải vô hiệu hóa cả bộ kiểm thử.
+You can add rules enforcing that presentation depends only on application, or that application/domain never import Spring Web, Spring Data, or Hibernate types. However, tailor rules to the architecture the team genuinely commits to. A small CRUD application may allow a simple read path to call a read repository directly; if that is an intentional exception, scope and document it rather than enforcing an overly rigid rule that tempts the team to disable the whole suite.
 
-ArchUnit kiểm tra tham chiếu tĩnh trong bytecode ở phạm vi nó hỗ trợ. Nó không tự phát hiện đầy đủ dependency qua reflection, bean được chọn theo profile, SQL động, cấu hình mạng hoặc lời gọi HTTP runtime. Cần bổ sung test cấu hình, integration test, contract test và quan sát runtime cho các loại phụ thuộc đó.
+ArchUnit inspects static bytecode references within its supported scope. It does not fully detect dependencies via reflection, profile-selected beans, dynamic SQL, network config, or runtime HTTP calls. Complement it with configuration tests, integration tests, contract tests, and runtime observability for those dependency types.
 
-## 8. Kiểm tra ranh giới module trong build
+## 8. Enforce module boundaries in the build
 
-Khi ứng dụng dùng nhiều Gradle/Maven module, hãy bảo vệ dependency graph ở cấp build. Ví dụ một cấu trúc có thể là:
+When an application uses multiple Gradle/Maven modules, enforce the dependency graph at the build level. For example, a structure could be:
 
 ~~~text
 orders
@@ -322,73 +322,72 @@ orders
 └── orders-bootstrap
 ~~~
 
-Một quy ước có thể là:
+A set of conventions might be:
 
-- orders-domain không phụ thuộc Spring Boot, JPA hoặc module infrastructure.
-- orders-application phụ thuộc orders-domain và định nghĩa use case/port.
-- orders-infrastructure phụ thuộc application/domain để triển khai port.
-- orders-bootstrap kết nối các module và cung cấp cấu hình khởi động.
-- Adapter presentation có thể nằm trong bootstrap hoặc một module riêng, tùy cách đóng gói.
+- `orders-domain` does not depend on Spring Boot, JPA, or infrastructure modules.
+- `orders-application` depends on `orders-domain` and defines use cases/ports.
+- `orders-infrastructure` depends on application/domain to implement ports.
+- `orders-bootstrap` wires modules together and provides startup configuration.
+- Presentation adapters may live in `bootstrap` or a separate module, depending on packaging.
 
-Build script cần khai báo dependency theo hướng đó. Nếu application khai báo implementation project(":orders-infrastructure"), build graph đã cho thấy một phụ thuộc ngược cần xem xét. Có thể kiểm tra dependency tree trong review và dùng convention plugin hoặc rule build để giới hạn dependency được phép. Việc tách Gradle module không đồng nghĩa phải deploy từng module thành service riêng; nhiều module vẫn có thể đóng gói trong một ứng dụng.
+Build scripts must declare dependencies in that direction. If `application` declares `implementation project(":orders-infrastructure")`, the build graph reveals a reversed dependency requiring review. Inspect the dependency tree during reviews and use convention plugins or build rules to restrict allowed dependencies. Splitting Gradle modules does not imply deploying each module as a separate service; multiple modules can still be packaged into a single application.
 
-## 9. Đưa các kiểm thử vào pipeline CI
+## 9. Put these tests into the CI pipeline
 
-Một pipeline hợp lý thường chạy test nhanh trước, rồi tới test cần môi trường tích hợp:
+A practical pipeline runs fast checks first, followed by tests requiring integration environments:
 
 ~~~mermaid
 flowchart TD
-    Commit["Commit / Pull request"] --> Compile["Compile và static checks"]
+    Commit["Commit / Pull request"] --> Compile["Compile and static checks"]
     Compile --> Unit["Unit tests"]
     Unit --> Arch["Architecture dependency tests"]
     Arch --> Contract["API / message contract tests"]
     Contract --> Integration["Integration flow tests + real storage"]
-    Integration --> Report["Test report và coverage"]
-    Report --> Ready["Đủ điều kiện review/release"]
+    Integration --> Report["Test report and coverage"]
+    Report --> Ready["Ready for review/release"]
 ~~~
 
-Thứ tự có thể thay đổi tùy thời gian chạy và cách quản lý môi trường. Architecture test thường nhanh nên có thể chạy cùng unit test. Contract test có thể chạy với provider/consumer riêng. Integration test dùng Testcontainers cần runner hỗ trợ Docker hoặc một database test được quản lý.
+Ordering can vary based on runtime and environment management. Architecture tests are typically fast and can run alongside unit tests. Contract tests can run separately for providers and consumers. Integration tests using Testcontainers require runners supporting Docker or a managed test database.
 
-Không nên chỉ dựa vào tổng tỷ lệ coverage. Một test có thể chạy qua nhiều dòng code nhưng không kiểm tra đúng hợp đồng hoặc không xác minh trạng thái database sau commit. Hãy theo dõi test nào bảo vệ từng ranh giới và kịch bản lỗi quan trọng.
+Do not rely solely on overall coverage percentages. A test can execute many lines of code without verifying contracts or checking database state after commit. Track which tests protect each boundary and critical failure scenario.
 
-### Ma trận kiểm thử cho hệ thống quản lý đơn hàng
+### Test matrix for the order management system
 
-| Rủi ro | Kiểm thử phù hợp | Bằng chứng cần có |
+| Risk | Suitable test | Evidence required |
 |---|---|---|
-| Controller chuyển request sai | MVC/contract test | Command được tạo đúng; response đúng schema/status. |
-| Ca sử dụng không phối hợp đúng | Application unit test và integration flow | Các bước nghiệp vụ và repository được gọi đúng; trạng thái cuối đúng. |
-| ORM mapping hoặc query sai | Repository integration test | Dữ liệu được flush, clear và đọc lại từ database thật. |
-| Transaction tạo cập nhật một phần | Integration test có fault injection | Tất cả thay đổi trong cùng transaction rollback cùng nhau. |
-| Client bị phá bởi API change | OpenAPI/Pact/Spring Cloud Contract | Provider đáp ứng hợp đồng consumer đang sử dụng. |
-| Consumer không đọc được event mới | Message schema/consumer contract test | Payload phiên bản được hỗ trợ được parse và xử lý đúng. |
-| Domain import framework hoặc adapter | ArchUnit test | Rule phụ thuộc pass trong CI. |
-| Gradle module phụ thuộc sai chiều | Build dependency rule/review | Module graph tuân thủ hướng đã thống nhất. |
-| Gọi dịch vụ ngoài timeout hoặc retry sai | Adapter integration/contract test | Timeout, retry, idempotency và lỗi được xử lý đúng. |
+| Controller converts requests wrongly | MVC/contract test | Command constructed accurately; response matches schema/status. |
+| Use case orchestrates incorrectly | Application unit test and integration flow | Business steps and repositories called properly; final state accurate. |
+| Broken ORM mapping or query | Repository integration test | Data flushed, cleared, and read back from a real database. |
+| Transaction produces partial updates | Integration test with fault injection | All changes in the same transaction roll back together. |
+| Clients broken by API changes | OpenAPI/Pact/Spring Cloud Contract | Provider honors contracts used by consumers. |
+| Consumer fails to read new events | Message schema/consumer contract test | Supported-version payloads parse and process properly. |
+| Domain imports frameworks or adapters | ArchUnit test | Dependency rules pass in CI. |
+| Gradle module depends in wrong direction | Build dependency rule/review | Module graph obeys agreed direction. |
+| External service call times out or retries wrongly | Adapter integration/contract test | Timeouts, retries, idempotency, and errors are handled properly. |
 
-## 10. Những lỗi thường gặp khi thiết kế bộ kiểm thử
+## 10. Common mistakes when designing a test suite
 
-- **Dùng mock cho mọi thứ:** test chạy nhanh nhưng không xác minh wiring, database, transaction hoặc schema thật.
-- **Gọi test controller là end-to-end:** nếu use case và repository đều mock, test chỉ xác minh adapter HTTP.
-- **Chỉ kiểm tra HTTP status:** response có thể trả 201 nhưng database chưa có đơn hoặc tồn kho bị cập nhật sai.
-- **Bọc test trong transaction ngoài mà không để ý:** có thể che khuất hành vi commit của transaction ca sử dụng.
-- **Giả định mọi ngoại lệ đều rollback:** Spring mặc định rollback với RuntimeException và Error; checked exception cần cấu hình nếu phải rollback.
-- **Giả định một transaction bao trùm broker hoặc service ngoài:** transaction cục bộ không tạo atomicity xuyên nhiều resource manager độc lập.
-- **Không version hóa contract:** thay field hoặc ngữ nghĩa event có thể phá consumer đang triển khai.
-- **Rule kiến trúc quá nghiêm hoặc không chính xác:** nhóm dễ bỏ qua hoặc vô hiệu hóa rule nếu nó không phản ánh kiến trúc thực tế.
-- **Chỉ kiểm tra dependency tĩnh:** runtime wiring và network dependency vẫn có thể sai dù ArchUnit pass.
-- **Không cô lập dữ liệu test:** test phụ thuộc thứ tự hoặc làm hỏng dữ liệu của nhau.
+- **Mocking everything:** tests run fast yet verify neither wiring, database, transactions, nor real schema.
+- **Calling controller tests end-to-end:** if both use cases and repositories are mocked, the test only verifies the HTTP adapter.
+- **Checking only HTTP status:** a response may return `201` while the database lacks the order or inventory updated wrongly.
+- **Wrapping tests in an outer transaction inadvertently:** can mask real commit behavior of the use case transaction.
+- **Assuming every exception triggers rollback:** Spring rolls back by default on `RuntimeException` and `Error`; checked exceptions require configuration if rollback is needed.
+- **Assuming one transaction covers brokers or external services:** local transactions do not provide atomicity across independent resource managers.
+- **Not versioning contracts:** changing event fields or semantics can break deployed consumers.
+- **Overly strict or inaccurate architecture rules:** teams easily ignore or disable rules that fail to reflect the real architecture.
+- **Checking only static dependencies:** runtime wiring and network dependencies can still break even when ArchUnit passes.
+- **Not isolating test data:** tests become order-dependent or corrupt each other's data.
 
-## 11. Quy trình áp dụng cho một thay đổi trong hệ thống đơn hàng
+## 11. Process to apply for a change in the order system
 
-Khi thêm hoặc sửa một ca sử dụng, hãy thực hiện:
+When adding or modifying a use case, follow these steps:
 
-1. Xác định luồng từ adapter đầu vào đến database hoặc message adapter; đánh dấu thành phần thật và thành phần giả lập trong từng test.
-2. Xác định bất biến và các thay đổi phải cùng commit. Nếu nằm trong cùng database, kiểm tra transaction boundary và rollback; nếu qua nhiều service, thiết kế workflow và phục hồi.
-3. Viết integration flow test cho đường thành công và ít nhất một trường hợp thất bại có thể gây cập nhật một phần.
-4. Cập nhật contract test khi request, response, status, header hoặc event schema thay đổi.
-5. Chạy ArchUnit và kiểm tra module dependency để bảo đảm code mới không tạo phụ thuộc sai chiều hoặc chu trình.
-6. Chạy test trong CI với database engine/schema phù hợp và lưu lại báo cáo.
-7. Nếu cần ngoại lệ kiến trúc, ghi rõ lý do, phạm vi, rủi ro và điều kiện xem xét lại.
+1. Trace the flow from inbound adapter to database or message adapter; mark real versus faked components in each test.
+2. Identify invariants and changes that must commit together. Within the same database, test transaction boundaries and rollbacks; across services, design workflows and recovery.
+3. Write integration flow tests for the happy path and at least one failure case capable of causing partial updates.
+4. Update contract tests whenever requests, responses, statuses, headers, or event schemas change.
+5. Run ArchUnit and inspect module dependencies to ensure new code introduces no reversed dependencies or cycles.
+6. Run tests in CI with the matching database engine/schema and retain test reports.
+7. If an architectural exception is needed, document its rationale, scope, risks, and review conditions.
 
-Một chiến lược kiểm thử tốt không dựa vào một loại test duy nhất. Integration flow chứng minh các tầng phối hợp đúng với cấu hình và storage thực; contract test bảo vệ thỏa thuận giữa hệ thống với client hoặc consumer; architecture test giữ cho đồ thị phụ thuộc phù hợp với ranh giới đã chọn. Khi ba loại kiểm thử này được đặt vào pipeline và gắn với các kịch bản nghiệp vụ cụ thể, nhóm có thể phát hiện lỗi tích hợp, thay đổi phá vỡ hợp đồng và phụ thuộc sai trước khi chúng trở thành sự cố khi triển khai.
-
+An effective testing strategy does not rely on a single test type. Integration flows prove layers collaborate properly under real wiring and storage; contract tests protect agreements between the system and clients or consumers; architecture tests keep the dependency graph aligned with chosen boundaries. When all three test categories live in the pipeline and map to concrete business scenarios, the team catches integration bugs, contract-breaking changes, and invalid dependencies before they become deployment incidents.

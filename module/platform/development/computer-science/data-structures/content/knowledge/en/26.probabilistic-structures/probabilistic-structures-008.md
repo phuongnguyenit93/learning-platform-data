@@ -1,62 +1,62 @@
-# Count-Min Sketch cho ước lượng tần suất phần tử
+# Count-Min Sketch for Element Frequency Estimation
 
-Trong một luồng dữ liệu lớn, hệ thống có thể nhận hàng triệu sự kiện mỗi phút nhưng chỉ cần biết gần đúng những khóa nào xuất hiện thường xuyên và tần suất của chúng. Lưu một bộ đếm riêng cho mọi khóa bằng bảng băm có thể tiêu tốn bộ nhớ tăng theo số khóa khác nhau. **Count-Min Sketch (CMS)** là cấu trúc dữ liệu xác suất dùng một ma trận bộ đếm nhỏ và các hàm băm để ước lượng tần suất phần tử với bộ nhớ được giới hạn trước.
+In a high-volume data stream, a system may receive millions of events per minute yet only need to know roughly which keys occur frequently and their approximate counts. Storing a separate counter for every key in a hash table can consume memory proportional to the number of distinct keys. A **Count-Min Sketch (CMS)** is a probabilistic data structure that uses a compact counter matrix and hash functions to estimate element frequencies within bounded memory.
 
-CMS phù hợp với dữ liệu dạng luồng như lượt xem trang, truy vấn tìm kiếm, yêu cầu API, sự kiện mạng hoặc số lần một sản phẩm được nhắc đến. Với cập nhật không âm, cấu trúc không đánh giá thấp tần suất thật; nó có thể đánh giá cao do nhiều khóa cùng va chạm vào một bộ đếm. Thiết kế tham số cho phép kiểm soát mức sai số cộng và xác suất bảo đảm.
+CMS fits streaming data such as page views, search queries, API requests, network events, or product mentions. With non-negative updates, the structure never underestimates true frequencies; it can overestimate when multiple keys collide into the same counter. Parameter choices let you control the additive error bound and guarantee probability.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để chọn cấu trúc phù hợp. CMS là một ví dụ về cách dùng mảng và hàm băm để xử lý dữ liệu lớn khi không thể lưu trạng thái chính xác cho mọi khóa.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and space complexity to select the right structure. CMS illustrates using arrays and hash functions to process large-scale data when storing exact state per key is infeasible.
 
-## 1. Bài toán ước lượng tần suất
+## 1. The Frequency Estimation Problem
 
-Giả sử hệ thống nhận một luồng sự kiện:
+Suppose a system receives an event stream:
 
 ~~~text
 search, view, search, click, search, view, ...
 ~~~
 
-Với mỗi khóa x, tần suất thật f(x) là số lần khóa đó xuất hiện trong luồng. Một bảng băm có thể lưu cặp khóa và bộ đếm:
+For each key x, the true frequency f(x) is the number of times that key appears in the stream. A hash table can store key-counter pairs:
 
 ~~~text
 frequency[x] = frequency[x] + 1
 ~~~
 
-Tra cứu và cập nhật bảng băm thường nhanh, nhưng bộ nhớ phải lưu khóa và bộ đếm cho mọi khóa khác nhau. Nếu luồng chứa hàng trăm triệu địa chỉ IP, URL hoặc mã truy vấn, số khóa phân biệt có thể quá lớn.
+Hash table lookups and updates are typically fast, yet memory must store the key and counter for every distinct key. If a stream contains hundreds of millions of IP addresses, URLs, or query strings, distinct keys can grow too large.
 
-CMS giải quyết bài toán bằng cách không lưu khóa. Mỗi sự kiện chỉ cập nhật một số bộ đếm được chọn bởi hàm băm. Khi cần hỏi tần suất của khóa x, CMS tính lại các vị trí tương ứng và kết hợp các bộ đếm ở đó để đưa ra ước lượng.
+CMS solves this by not storing keys. Each event merely updates a few counters selected by hash functions. When querying the frequency of key x, CMS recomputes the corresponding positions and combines those counters into an estimate.
 
-Đây là cấu trúc **ước lượng điểm** (point-frequency estimation): nó trả lời câu hỏi “khóa x đã xuất hiện khoảng bao nhiêu lần?”. CMS không tự lưu danh sách khóa đã gặp, do đó không thể tự liệt kê tất cả khóa hoặc tìm khóa có tần suất cao nhất nếu không có cơ chế theo dõi ứng viên bổ sung.
+This is a **point-frequency estimation** structure: it answers “roughly how many times has key x appeared?”. CMS does not maintain a list of seen keys, so it cannot enumerate all keys or find the most frequent keys without an auxiliary candidate-tracking mechanism.
 
-## 2. Cấu tạo của Count-Min Sketch
+## 2. Anatomy of a Count-Min Sketch
 
-CMS chuẩn gồm:
+A standard CMS comprises:
 
-1. Một ma trận bộ đếm có **d hàng** và **w cột**. Tất cả bộ đếm ban đầu bằng 0.
-2. d hàm băm, mỗi hàm gắn với một hàng và ánh xạ khóa vào một cột trong khoảng từ 0 đến w - 1.
-3. Một quy tắc cập nhật và truy vấn dùng cùng các hàm băm, kích thước ma trận và cấu hình.
+1. A counter matrix with **d rows** and **w columns**. All counters start at 0.
+2. d hash functions, one associated with each row, mapping keys to a column from 0 to w - 1.
+3. An update and query rule using the same hash functions, matrix dimensions, and configuration.
 
-Mỗi hàng có một hàm băm riêng. Với một khóa x, mỗi hàm chọn một bộ đếm trong hàng tương ứng. Các hàm băm cần phân bố khóa tương đối đều; phân tích bảo đảm thường giả định một họ hàm băm độc lập từng cặp (pairwise independent) hoặc một giả định tương đương phù hợp.
+Each row has its own hash function. For a key x, each function selects one counter in its respective row. Hash functions should distribute keys relatively uniformly; analytical guarantees typically assume a pairwise independent hash family or an equivalent suitable assumption.
 
-Ký hiệu:
+Notation:
 
-- **w:** số cột, tức số bộ đếm trong mỗi hàng.
-- **d:** số hàng, cũng là số hàm băm.
-- **N:** tổng trọng số cập nhật không âm đã xử lý.
-- **f(x):** tần suất thật của khóa x trong luồng.
-- **estimate(x):** tần suất CMS ước lượng cho x.
+- **w:** number of columns, i.e., counters per row.
+- **d:** number of rows, also the number of hash functions.
+- **N:** total non-negative update weight processed.
+- **f(x):** true frequency of key x in the stream.
+- **estimate(x):** frequency estimated by CMS for x.
 
-Mỗi hàng là một bản tóm tắt khác nhau của luồng. Một va chạm trong một hàng có thể làm bộ đếm lớn hơn tần suất của khóa, nhưng nếu khóa không va chạm với nhiều dữ liệu ở một hàng khác thì hàng đó có thể cho ước lượng gần tần suất thật hơn.
+Each row acts as a different summary of the stream. A collision in one row can push a counter above the key's frequency, yet if the key collides with less traffic in another row, that row can yield an estimate closer to the true frequency.
 
-## 3. Hai thao tác cốt lõi
+## 3. Two Core Operations
 
-### 3.1. Cập nhật tần suất
+### 3.1. Updating Frequency
 
-Khi luồng nhận một bản ghi gồm khóa x và trọng số tăng c, CMS cập nhật đúng một bộ đếm trong mỗi hàng:
+When the stream receives a record with key x and increment weight c, CMS updates exactly one counter in each row:
 
-1. Với từng hàng i, tính cột j = h_i(x).
-2. Cộng c vào bộ đếm tại hàng i, cột j.
-3. Lặp lại cho tất cả d hàng.
+1. For each row i, compute column `j = h_i(x)`.
+2. Add c to the counter at row i, column j.
+3. Repeat across all d rows.
 
-Với luồng đếm số lần xuất hiện, c thường bằng 1. Dùng trọng số cho phép một sự kiện đại diện cho nhiều lượt, miễn là trọng số không âm nếu muốn giữ bảo đảm một phía của CMS chuẩn.
+For event-counting streams, c is typically 1. Using weights allows a single event to represent multiple hits, provided weights remain non-negative to preserve the one-sided guarantee of standard CMS.
 
 ~~~text
 update(x, c):
@@ -65,13 +65,13 @@ update(x, c):
         table[i][j] = table[i][j] + c
 ~~~
 
-### 3.2. Ước lượng tần suất
+### 3.2. Estimating Frequency
 
-Để truy vấn khóa x:
+To query key x:
 
-1. Tính một cột trong mỗi hàng bằng chính hàm băm đã dùng khi cập nhật.
-2. Đọc d bộ đếm tại các vị trí đó.
-3. Trả về giá trị nhỏ nhất trong d bộ đếm.
+1. Compute one column per row using the same hash functions used during updates.
+2. Read the d counters at those positions.
+3. Return the minimum among the d counters.
 
 ~~~text
 estimate(x):
@@ -82,110 +82,110 @@ estimate(x):
     return result
 ~~~
 
-Tên Count-Min xuất phát từ thao tác này: đếm các bộ đếm được chọn rồi lấy giá trị nhỏ nhất. Nếu cập nhật chỉ tăng hoặc giữ nguyên bộ đếm, mỗi bộ đếm được truy vấn chứa ít nhất đóng góp của khóa x cùng các khóa va chạm với x. Vì vậy, từng bộ đếm được chọn không nhỏ hơn tần suất thật; lấy giá trị nhỏ nhất giảm ảnh hưởng của va chạm.
+The name Count-Min comes from this operation: count into selected counters, then take the minimum. When updates only increment or leave counters unchanged, each queried counter holds at least x's contributions plus any colliding keys. Therefore, every selected counter is no less than the true frequency; taking the minimum reduces collision inflation.
 
-## 4. Ví dụ ma trận và một truy vấn
+## 4. Matrix and Query Example
 
-Xét ma trận có 3 hàng và 5 cột, chỉ số cột từ 0 đến 4. Giả sử các hàm băm cho ba khóa như sau:
+Consider a matrix with 3 rows and 5 columns, column indices 0 through 4. Suppose hash functions produce for three keys:
 
-| Khóa | Hàng 0 | Hàng 1 | Hàng 2 |
+| Key | Row 0 | Row 1 | Row 2 |
 |---|---:|---:|---:|
 | A | 1 | 3 | 0 |
 | B | 1 | 2 | 4 |
 | C | 3 | 3 | 2 |
 
-Luồng có 3 lần xuất hiện của A, 5 lần của B và 2 lần của C. Sau khi cập nhật, ma trận là:
+The stream has 3 occurrences of A, 5 of B, and 2 of C. After updates, the matrix is:
 
-| Hàng / cột | 0 | 1 | 2 | 3 | 4 |
+| Row / Column | 0 | 1 | 2 | 3 | 4 |
 |---|---:|---:|---:|---:|---:|
-| Hàng 0 | 0 | 8 | 0 | 2 | 0 |
-| Hàng 1 | 0 | 0 | 5 | 5 | 0 |
-| Hàng 2 | 3 | 0 | 2 | 0 | 5 |
+| Row 0 | 0 | 8 | 0 | 2 | 0 |
+| Row 1 | 0 | 0 | 5 | 5 | 0 |
+| Row 2 | 3 | 0 | 2 | 0 | 5 |
 
-Khóa A được truy vấn tại các bộ đếm 8, 5 và 3. CMS trả về:
+Key A is queried at counters 8, 5, and 3. CMS returns:
 
 ~~~text
 estimate(A) = min(8, 5, 3) = 3
 ~~~
 
-Tần suất thật của A là 3, nên ví dụ này cho kết quả chính xác. Hai hàng đầu có va chạm với B hoặc C, còn hàng cuối không có khóa khác cùng vị trí với A.
+The true frequency of A is 3, so this example gives an exact answer. The first two rows had collisions with B or C, while the last row had no other key sharing A's position.
 
-Nếu truy vấn khóa X chưa từng xuất hiện nhưng các hàm băm của X lần lượt cho cột 1, 2 và 4, CMS đọc được các bộ đếm 8, 5 và 5:
+If an unseen key X is queried whose hashes map to columns 1, 2, and 4, CMS reads counters 8, 5, and 5:
 
 ~~~text
 estimate(X) = min(8, 5, 5) = 5
 ~~~
 
-Tần suất thật của X là 0, nhưng CMS ước lượng thành 5 vì X va chạm với các khóa đã cập nhật. Đây là một ví dụ về ước lượng cao do va chạm. CMS không thể xác nhận một khóa đã xuất hiện chỉ từ kết quả ước lượng dương.
+The true frequency of X is 0, yet CMS estimates 5 because X collided with updated keys. This is an example of overestimation due to collisions. CMS cannot confirm a key ever appeared purely from a positive estimate.
 
-## 5. Bảo đảm sai số
+## 5. Error Guarantees
 
-Với cập nhật không âm, CMS có hai tính chất quan trọng:
+With non-negative updates, CMS has two important properties:
 
-- **Không đánh giá thấp:** estimate(x) luôn lớn hơn hoặc bằng f(x).
-- **Giới hạn sai số cộng với xác suất cao:** với tham số được chọn phù hợp, phần vượt quá tần suất thật được giới hạn bởi một phần của tổng trọng số luồng.
+- **Never underestimates:** `estimate(x)` is always greater than or equal to `f(x)`.
+- **Bounded additive error with high probability:** with suitably chosen parameters, the excess above true frequency is bounded by a fraction of total stream weight.
 
-Cho hai tham số:
+Given two parameters:
 
-- **ε (epsilon):** mức sai số tương đối theo tổng trọng số.
-- **δ (delta):** xác suất thất bại tối đa của bảo đảm.
+- **ε (epsilon):** relative error factor against total weight.
+- **δ (delta):** maximum failure probability of the guarantee.
 
-Một lựa chọn tham số phổ biến là:
+A standard parameter choice is:
 
 ~~~text
 w = ceil(e / ε)
 d = ceil(ln(1 / δ))
 ~~~
 
-Với họ hàm băm phù hợp và cập nhật không âm, với xác suất ít nhất **1 - δ**, truy vấn cho một khóa x thỏa:
+With an appropriate hash family and non-negative updates, with probability at least **1 - δ**, a query for key x satisfies:
 
 ~~~text
 f(x) <= estimate(x) <= f(x) + εN
 ~~~
 
-Trong đó N là tổng trọng số của toàn bộ luồng. Đây là giới hạn sai số cộng (additive error). Ví dụ, nếu N = 1.000.000 và ε = 0,01 thì phần vượt quá tần suất thật được giới hạn ở khoảng 10.000 trong sự kiện bảo đảm nêu trên.
+Where N is the total weight across the entire stream. This is an additive error bound. For example, if N = 1,000,000 and ε = 0.01, the excess over true frequency is bounded by about 10,000 under the guarantee event above.
 
-Xác suất 1 - δ áp dụng cho bảo đảm của truy vấn theo mô hình phân tích và họ hàm băm đã chọn. Khi cần bảo đảm đồng thời cho một tập lớn truy vấn, cần xem xét cách chọn tham số và phân bổ xác suất thất bại cho toàn bộ tập truy vấn; không nên diễn giải bảo đảm một truy vấn thành cam kết tuyệt đối cho mọi khóa và mọi luồng.
+Probability 1 - δ applies to a single query under the analytical model and chosen hash family. When needing simultaneous guarantees over a large set of queries, consider parameter selection and failure probability allocation across the query set; do not interpret a single-query guarantee as an absolute commitment across all keys and streams.
 
-### 5.1. Ý nghĩa của ε và δ
+### 5.1. Meaning of ε and δ
 
-- Giảm ε làm sai số cho phép nhỏ hơn, vì vậy cần tăng w và dùng nhiều bộ nhớ hơn.
-- Giảm δ làm xác suất bảo đảm thất bại nhỏ hơn, vì vậy cần tăng d.
-- Tăng N làm giới hạn sai số cộng εN lớn hơn. Vì vậy, cùng một cấu hình có thể cho sai số tuyệt đối lớn hơn khi luồng kéo dài.
+- Decreasing ε shrinks allowable error, requiring larger w and more memory.
+- Decreasing δ lowers guarantee failure probability, requiring larger d.
+- Increasing N increases the additive error bound εN. Hence, the same configuration can produce larger absolute errors as a stream grows longer.
 
-ε không phải tỷ lệ phần trăm sai số của riêng từng khóa. Nó nhân với tổng trọng số N. Với khóa hiếm, sai số cộng εN có thể lớn hơn nhiều lần tần suất thật của khóa. Đây là lý do CMS có thể hữu ích để theo dõi lưu lượng lớn hoặc tìm các khóa rất phổ biến, nhưng không phù hợp nếu cần số đếm chính xác cho mọi khóa hiếm.
+ε is not a percentage error relative to each individual key. It multiplies total weight N. For rare keys, the additive error εN can be many times larger than the key's true frequency. That is why CMS is useful for tracking heavy traffic or finding very frequent keys, yet unsuitable when exact counts are required for rare keys.
 
-## 6. Chọn kích thước và tính bộ nhớ
+## 6. Choosing Dimensions and Calculating Memory
 
-Số cột và số hàng được xác định từ ngân sách sai số:
+Column and row counts are derived from the error budget:
 
-- w tỷ lệ nghịch với ε.
-- d tăng theo logarit của 1/δ.
-- Tổng số bộ đếm là w × d.
+- w is inversely proportional to ε.
+- d grows logarithmically with 1/δ.
+- Total number of counters is w × d.
 
-Do đó, số bộ đếm cần thiết có bậc:
+Thus, the required counter count scales as:
 
 ~~~text
 O((1 / ε) × ln(1 / δ))
 ~~~
 
-Nếu mỗi bộ đếm dùng B bit, bộ nhớ cho ma trận xấp xỉ:
+If each counter uses B bits, matrix memory is approximately:
 
 ~~~text
 memory_bits = w × d × B
 ~~~
 
-Chọn độ rộng bộ đếm theo tổng trọng số lớn nhất dự kiến. Nếu bộ đếm có thể tràn số nguyên, kết quả cập nhật có thể sai và bảo đảm toán học không còn áp dụng. Với bộ đếm không dấu có B bit, giá trị lớn nhất là 2^B - 1; hệ thống phải chọn B đủ lớn, dùng bộ đếm mở rộng hoặc có quy tắc xử lý bão hòa rõ ràng.
+Select counter bit width based on the maximum expected total weight. If counters can overflow, update results become wrong and mathematical guarantees cease to apply. With B-bit unsigned counters, the maximum value is `2^B - 1`; the system must choose B large enough, use expandable counters, or have clear saturation handling rules.
 
-### 6.1. Ví dụ cấu hình
+### 6.1. Configuration Example
 
-Giả sử hệ thống muốn:
+Suppose a system targets:
 
-- ε = 0,01.
-- δ = 0,001.
-- Mỗi bộ đếm dùng số nguyên 64 bit.
+- ε = 0.01.
+- δ = 0.001.
+- 64-bit integer counters.
 
-Ta có:
+We get:
 
 ~~~text
 w = ceil(e / 0.01) = 272
@@ -193,47 +193,47 @@ d = ceil(ln(1000)) = 7
 number_of_counters = 272 × 7 = 1,904
 ~~~
 
-Ma trận cần 1.904 bộ đếm. Với 8 byte mỗi bộ đếm, phần dữ liệu bộ đếm chiếm 15.232 byte, xấp xỉ 14,9 KiB, chưa tính phần lưu hàm băm và cấu trúc quản lý. Dung lượng này không phụ thuộc trực tiếp vào số khóa khác nhau trong luồng; nó được quyết định trước bởi ε, δ và độ rộng bộ đếm.
+The matrix needs 1,904 counters. At 8 bytes per counter, counter storage takes 15,232 bytes, roughly 14.9 KiB, excluding hash functions and management structures. This capacity does not depend directly on the number of distinct keys in the stream; it is fixed upfront by ε, δ, and counter width.
 
-## 7. Độ phức tạp thời gian và bộ nhớ
+## 7. Time and Space Complexity
 
-Với ma trận d hàng và w cột:
+With a matrix of d rows and w columns:
 
-| Thao tác | Độ phức tạp | Giải thích |
+| Operation | Complexity | Explanation |
 |---|---:|---|
-| Khởi tạo | O(wd) | Đặt toàn bộ bộ đếm về 0 |
-| Cập nhật một khóa | O(d) | Tính d hàm băm và tăng d bộ đếm |
-| Truy vấn tần suất | O(d) | Đọc d bộ đếm và lấy giá trị nhỏ nhất |
-| Bộ nhớ | O(wd) bộ đếm | Kích thước ma trận cố định theo cấu hình |
+| Initialization | O(wd) | Resets all counters to 0 |
+| Update one key | O(d) | Computes d hashes and increments d counters |
+| Query frequency | O(d) | Reads d counters and takes the minimum |
+| Memory | O(wd) counters | Matrix size fixed by configuration |
 
-Các mức trên xem việc tính một hàm băm và truy cập một bộ đếm là thao tác hằng số. Thời gian thực tế còn phụ thuộc chi phí chuẩn hóa khóa, hàm băm, truy cập bộ nhớ và đồng bộ khi nhiều luồng cập nhật cùng lúc.
+These bounds treat evaluating one hash function and accessing one counter as constant-time operations. Practical runtime also depends on key normalization cost, hash functions, memory access, and synchronization under concurrent updates.
 
-Vì CMS không lưu khóa, bộ nhớ không tăng theo số khóa phân biệt. Đổi lại, nó không thể trả lời câu hỏi “những khóa nào có tần suất này?” nếu không có cấu trúc phụ lưu các ứng viên.
+Because CMS does not store keys, memory does not grow with distinct key counts. In return, it cannot answer “which keys have this frequency?” without an auxiliary structure tracking candidates.
 
-## 8. Ứng dụng: theo dõi tần suất và heavy hitters
+## 8. Applications: Frequency Tracking and Heavy Hitters
 
-### 8.1. Phân tích sự kiện trực tuyến
+### 8.1. Online Event Analytics
 
-Một dịch vụ có thể cập nhật CMS cho mỗi lượt xem trang, yêu cầu API hoặc truy vấn tìm kiếm. Hệ thống định kỳ hỏi tần suất của những khóa quan tâm mà không cần lưu bộ đếm chính xác cho toàn bộ không gian khóa.
+A service can update a CMS on every page view, API request, or search query. The system periodically queries frequencies of keys of interest without maintaining exact counters across the entire key space.
 
-Ví dụ, bộ giám sát API có thể ước lượng số yêu cầu theo từng API key. Nếu một số khóa có tần suất ước lượng cao, hệ thống có thể đưa chúng vào danh sách cần kiểm tra giới hạn tốc độ hoặc điều tra bất thường. Các hành động ảnh hưởng đến quyền truy cập hoặc thanh toán nên dùng dữ liệu chính xác hay xác minh bổ sung theo yêu cầu nghiệp vụ.
+For example, an API gateway monitor can estimate request counts per API key. If certain keys have high estimated frequencies, the system can flag them for rate-limit inspection or anomaly investigation. Actions impacting access rights or billing should rely on exact data or additional verification per business rules.
 
-### 8.2. Tìm phần tử xuất hiện nhiều
+### 8.2. Finding Heavy Hitters
 
-Phần tử có tần suất lớn được gọi là heavy hitter. CMS có thể ước lượng tần suất của một khóa ứng viên và giúp xếp hạng các khóa đã biết. Tuy nhiên, bản thân ma trận CMS không giữ khóa nào đã tạo ra các bộ đếm. Để tìm heavy hitters trong toàn luồng, thường cần kết hợp CMS với một cấu trúc theo dõi ứng viên, chẳng hạn Space-Saving, bảng băm giới hạn kích thước hoặc thuật toán tìm ứng viên phù hợp.
+Frequent items are called heavy hitters. CMS can estimate the frequency of a candidate key and help rank known keys. However, the CMS matrix itself does not record which keys generated those counts. To find heavy hitters across a stream, CMS is typically paired with a candidate-tracking structure such as Space-Saving, a bounded hash map, or a suitable candidate algorithm.
 
-Quy trình kết hợp thường gồm:
+A typical combined workflow:
 
-1. Cập nhật CMS cho mọi sự kiện để có ước lượng tần suất.
-2. Cập nhật cấu trúc ứng viên để giữ một tập khóa có khả năng phổ biến.
-3. Dùng CMS ước lượng lại các ứng viên và xếp hạng.
-4. Nếu cần kết quả chính xác, xác minh các khóa đứng đầu bằng dữ liệu gốc hoặc một lượt xử lý bổ sung.
+1. Update CMS on all events for frequency estimation.
+2. Update the candidate structure to retain a set of likely popular keys.
+3. Use CMS to re-estimate candidates and rank them.
+4. When exact counts are needed, verify top keys against raw data or an extra pass.
 
-CMS đảm nhiệm việc ước lượng tần suất; cấu trúc ứng viên đảm nhiệm việc ghi nhớ khóa cần xem xét. Hai nhiệm vụ này không nên bị nhầm lẫn.
+CMS handles frequency estimation; the candidate structure handles remembering which keys to examine. Those two responsibilities should not be conflated.
 
-### 8.3. Hợp nhất các bản tóm tắt
+### 8.3. Merging Summaries
 
-Hai CMS có thể được hợp nhất bằng cách cộng từng ô tương ứng nếu chúng có cùng số hàng, số cột, cùng các hàm băm, cùng seed và cùng quy ước khóa. Nếu một bản tóm tắt xử lý nửa đầu luồng và bản còn lại xử lý nửa sau, ma trận tổng là bản tóm tắt cho toàn bộ luồng.
+Two CMS instances can be merged by adding corresponding cells if they share row count, column count, hash functions, seeds, and key normalization rules. If one summary processed the first half of a stream and the other processed the second half, the summed matrix summarizes the entire stream.
 
 ~~~text
 merge(A, B):
@@ -244,66 +244,66 @@ merge(A, B):
     return A
 ~~~
 
-Không thể cộng trực tiếp hai ma trận dùng hàm băm hoặc cấu hình khác nhau vì cùng một ô có thể đại diện cho các nhóm khóa khác nhau. Cũng cần kiểm tra tràn bộ đếm sau khi hợp nhất.
+Matrices using different hash functions or configurations cannot be added directly because the same cell could represent different key groups. Also check for counter overflow after merging.
 
-## 9. Cập nhật âm, biến thể và giới hạn
+## 9. Negative Updates, Variants, and Limitations
 
-### 9.1. Vì sao cập nhật âm làm thay đổi bảo đảm?
+### 9.1. Why Do Negative Updates Change Guarantees?
 
-CMS chuẩn được phân tích cho luồng cập nhật không âm. Khi cập nhật chỉ tăng bộ đếm, mỗi ô được chọn luôn chứa đóng góp của khóa đang truy vấn cộng với nhiễu không âm từ các khóa va chạm. Vì thế, ước lượng lấy min không nhỏ hơn tần suất thật.
+Standard CMS is analyzed for streams with non-negative updates. When updates only increment counters, each selected cell always holds the queried key's contribution plus non-negative noise from colliding keys. Thus, the minimum estimate never falls below true frequency.
 
-Nếu giảm bộ đếm, một cập nhật âm của khóa khác có thể làm giảm ô đang được khóa x sử dụng. Khi đó, bộ đếm được truy vấn có thể nhỏ hơn tần suất hiện tại của x và tính chất không đánh giá thấp không còn được bảo đảm. Dữ liệu có cập nhật tăng và giảm cần một mô hình hoặc cấu trúc phù hợp với signed updates; không nên áp dụng nguyên kết luận của CMS chuẩn cho trường hợp này. Count Sketch là một lựa chọn thường được xem xét cho các luồng có cập nhật âm.
+If counters are decremented, a negative update on another key can lower a cell used by key x. A queried counter can then drop below x's current frequency, breaking the no-underestimation guarantee. Streams with both increments and decrements need a model or structure built for signed updates; standard CMS conclusions should not be carried over unchanged. Count Sketch is a common alternative considered for streams with negative updates.
 
-### 9.2. Conservative update
+### 9.2. Conservative Update
 
-Một biến thể có tên conservative update chỉ tăng các bộ đếm được chọn nếu chúng đang bằng giá trị nhỏ nhất trong số các bộ đếm mà khóa ánh xạ tới. Ý tưởng là hạn chế việc tăng quá mức những ô vốn đã lớn do va chạm, qua đó có thể cải thiện sai số thực nghiệm trong một số phân bố dữ liệu.
+A variant called conservative update increments selected counters only if they currently equal the minimum among the counters that the key maps to. The idea is limiting unnecessary inflation of cells already elevated by collisions, which can improve empirical error on some data distributions.
 
-Biến thể này có quy tắc cập nhật khác CMS chuẩn và cần được phân tích, cài đặt cũng như đánh giá riêng. Không nên thay thao tác cập nhật chuẩn bằng conservative update rồi mặc nhiên dùng mọi bảo đảm hoặc giả định của một triển khai khác.
+This variant uses a different update rule than standard CMS and requires separate analysis, implementation, and evaluation. Do not swap standard updates for conservative updates while silently assuming every guarantee or assumption of another implementation still holds.
 
-### 9.3. Va chạm và phân bố hàm băm
+### 9.3. Collisions and Hash Distribution
 
-Nếu hàm băm phân bố kém hoặc dữ liệu có thể chủ động tạo va chạm, một số bộ đếm có thể tăng nhanh và làm ước lượng cao. Cần chọn hàm băm phù hợp, dùng seed hoặc họ hàm băm được kiểm soát, và giám sát tải cũng như sai số quan sát. Tăng w giảm va chạm trung bình; tăng d tăng số hàng độc lập để phép lấy min có nhiều cơ hội tránh nhiễu.
+If hash distribution is poor or data can deliberately trigger collisions, certain counters can grow rapidly and inflate estimates. Choose appropriate hashes, use controlled seeds or hash families, and monitor load as well as observed error. Increasing w reduces average collisions; increasing d provides more independent rows so the minimum has a better chance of avoiding noise.
 
-### 9.4. Không thay thế kho dữ liệu chính xác
+### 9.4. Not a Replacement for Exact Data Stores
 
-CMS không lưu khóa, không liệt kê được toàn bộ phần tử, không trả về bản ghi gốc và không đảm bảo giá trị chính xác cho từng khóa. Nếu nghiệp vụ cần kiểm toán số đếm, đối soát giao dịch hoặc tính phí chính xác, hãy dùng nguồn dữ liệu chính xác. CMS phù hợp cho đo lường, giám sát, xếp hạng sơ bộ và quyết định có thể chịu được sai số đã định lượng.
+CMS does not store keys, cannot enumerate all elements, cannot return original records, and does not guarantee exact values per key. When business rules require auditable counts, transaction reconciliation, or exact billing, use an authoritative data source. CMS fits telemetry, monitoring, preliminary ranking, and decisions tolerant of quantified error.
 
-## 10. So sánh với các cấu trúc liên quan
+## 10. Comparison with Related Structures
 
-| Cấu trúc | Câu hỏi chính | Kết quả và đánh đổi |
+| Structure | Primary Question | Result and Trade-offs |
 |---|---|---|
-| Bảng băm / Hash map | Khóa có tồn tại và bộ đếm chính xác là bao nhiêu? | Lưu khóa và giá trị; bộ nhớ tăng theo số khóa |
-| Bloom filter | Khóa chắc chắn vắng mặt hay có thể tồn tại? | Kiểm tra thành viên nhỏ gọn; có dương tính giả, không ước lượng tần suất |
-| Count-Min Sketch | Khóa xuất hiện khoảng bao nhiêu lần? | Ước lượng tần suất; với cập nhật không âm, sai số chỉ theo hướng cao |
-| Count Sketch | Tần suất trong luồng có cập nhật tăng và giảm là bao nhiêu? | Dùng dấu ngẫu nhiên để xử lý nhiễu có dấu; có bảo đảm và tham số khác |
-| Space-Saving | Những khóa nào có khả năng là heavy hitters? | Theo dõi ứng viên trong bộ nhớ giới hạn; không thay thế bộ đếm chính xác cho mọi khóa |
+| Hash table / Hash map | Does the key exist and what is its exact count? | Stores keys and values; memory scales with key count |
+| Bloom filter | Is the key definitely absent or possibly present? | Compact membership check; has false positives, does not estimate frequency |
+| Count-Min Sketch | Roughly how many times did the key appear? | Frequency estimate; with non-negative updates, error is strictly one-sided upward |
+| Count Sketch | What is frequency in streams with increments and decrements? | Uses random signs to handle signed noise; different guarantees and parameters |
+| Space-Saving | Which keys are likely heavy hitters? | Tracks candidates within bounded memory; does not replace exact counters for all keys |
 
-Chọn cấu trúc theo câu hỏi cần trả lời. Bloom filter dùng để sàng lọc sự tồn tại; CMS dùng để ước lượng tần suất; bảng băm dùng khi cần lưu khóa và kết quả chính xác; thuật toán heavy hitters dùng khi cần tìm các khóa nổi bật trong luồng.
+Pick the structure by the question to answer. Bloom filters screen existence; CMS estimates frequency; hash tables store keys and exact counts; heavy-hitter algorithms identify prominent keys in a stream.
 
-## 11. Bất biến và lưu ý khi triển khai
+## 11. Invariants and Implementation Notes
 
-### Cùng một cấu hình băm
+### Identical Hashing Configuration
 
-Mọi cập nhật và truy vấn phải dùng cùng số hàng, số cột, hàm băm, seed và cách chuẩn hóa khóa. Nếu một nút cập nhật dùng cấu hình khác với nút truy vấn, hệ thống có thể đọc nhầm bộ đếm và phá vỡ bảo đảm.
+All updates and queries must use the same row count, column count, hash functions, seeds, and key normalization. If an updater uses a different configuration than a querier, the system reads the wrong counters and invalidates guarantees.
 
-### Bộ đếm không âm và không tràn
+### Non-Negative and Non-Overflowing Counters
 
-Với CMS chuẩn, bộ đếm khởi đầu từ 0 và chỉ tăng bằng trọng số không âm. Bộ đếm phải đủ rộng để lưu tổng trọng số có thể dồn vào một ô. Tràn số nguyên có thể biến một giá trị lớn thành số nhỏ, làm sai kết quả và tạo ra ước lượng thấp giả tạo.
+For standard CMS, counters start at 0 and only increase by non-negative weights. Counters must be wide enough to hold the maximum total weight that could accumulate in one cell. Integer overflow can wrap a large count into a small number, corrupting results and creating artificial underestimates.
 
-### Cập nhật đồng thời
+### Concurrent Updates
 
-Nhiều luồng có thể cập nhật cùng một ô. Phép cộng cần an toàn trước tranh chấp dữ liệu, bằng thao tác nguyên tử, khóa hoặc cách phân vùng phù hợp. Nếu cập nhật bị mất do ghi đè đồng thời, ma trận không còn phản ánh đầy đủ luồng và bảo đảm sai số không còn áp dụng.
+Multiple threads may update the same cell. Addition must be safe from data races via atomic operations, locks, or suitable partitioning. If updates are lost due to concurrent overwrites, the matrix no longer reflects the full stream and error guarantees cease to hold.
 
-### Chuẩn hóa khóa
+### Key Normalization
 
-Quy tắc chuẩn hóa phải giống nhau ở bước cập nhật và truy vấn. Ví dụ, nếu hệ thống coi chữ hoa và chữ thường là cùng một khóa, cần chuyển về cùng dạng trước khi băm. Tương tự, URL, Unicode và khoảng trắng cần có quy ước nhất quán.
+Normalization rules must match between updates and queries. For example, if the system treats uppercase and lowercase as the same key, convert to a canonical form before hashing. Likewise, URLs, Unicode, and whitespace require consistent conventions.
 
-### Kiểm tra sai số thực tế
+### Measuring Empirical Error
 
-Nếu có thể lấy một mẫu hoặc một cửa sổ dữ liệu để đếm chính xác, hãy so sánh ước lượng CMS với tần suất thật. Theo dõi sai số tuyệt đối, sai số theo tổng trọng số, mức sử dụng bộ nhớ và thời gian cập nhật giúp xác nhận cấu hình còn phù hợp khi phân bố luồng thay đổi.
+If a sample or data window can be counted exactly, compare CMS estimates against true frequencies. Tracking absolute error, error relative to total weight, memory usage, and update latency confirms the configuration remains suitable as stream distributions evolve.
 
-## 12. Ghi nhớ
+## 12. Summary
 
-Count-Min Sketch dùng ma trận d × w bộ đếm và d hàm băm để tóm tắt luồng dữ liệu. Mỗi cập nhật tăng một ô trong mỗi hàng; mỗi truy vấn lấy giá trị nhỏ nhất trong các ô được chọn. Với cập nhật không âm, ước lượng không thấp hơn tần suất thật và có giới hạn sai số cộng εN với xác suất ít nhất 1 - δ khi chọn w và d theo công thức thiết kế.
+Count-Min Sketch uses a d × w counter matrix and d hash functions to summarize a data stream. Each update increments one cell per row; each query takes the minimum across selected cells. With non-negative updates, estimates never fall below true frequencies and carry an additive error bound εN with probability at least 1 - δ when w and d follow the design formulas.
 
-CMS có thời gian cập nhật và truy vấn O(d), bộ nhớ O(wd), không phụ thuộc trực tiếp số khóa phân biệt. Hãy dùng nó khi cần ước lượng tần suất trong luồng lớn và có thể chấp nhận sai số định lượng; kết hợp cấu trúc ứng viên nếu cần tìm heavy hitters, và giữ nguồn chính xác cho các quyết định đòi hỏi số đếm tuyệt đối.
+CMS has O(d) update and query time and O(wd) memory, independent of distinct key counts. Use it when estimating frequencies in large streams where quantified error is acceptable; pair it with a candidate structure to find heavy hitters, and keep an exact source for decisions demanding absolute counts.

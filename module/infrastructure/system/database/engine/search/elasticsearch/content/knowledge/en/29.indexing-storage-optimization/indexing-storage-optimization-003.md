@@ -1,55 +1,55 @@
-# Refresh interval, replica và đánh đổi khi nạp dữ liệu ban đầu
+# Refresh Interval, Replicas, and Initial Data Load Trade-offs
 
-Bài học thuộc chương **Tối ưu ghi và dung lượng** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module học cách dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Indexing and Storage Optimization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Khi nạp một lượng lớn document lần đầu, Elasticsearch phải xử lý đồng thời thao tác ghi, tạo segment, làm mới khả năng tìm kiếm và đồng bộ các bản sao shard. Hai thiết lập thường được cân nhắc để tăng tốc giai đoạn này là `index.refresh_interval` và `index.number_of_replicas`. Cả hai đều có thể thay đổi động, nhưng tác động của chúng khác nhau: refresh interval điều khiển độ trễ xuất hiện trên kết quả tìm kiếm; replica điều khiển số bản sao dữ liệu và mức tài nguyên dành cho khả năng chịu lỗi, phục vụ truy vấn.
+When loading a large volume of documents for the first time, Elasticsearch must simultaneously process writes, create segments, refresh search visibility, and synchronize shard copies. Two settings commonly considered to speed up this phase are `index.refresh_interval` and `index.number_of_replicas`. Both can be changed dynamically, but their impacts differ: the refresh interval controls how quickly new writes appear in search results; replicas control the number of data copies and the resources dedicated to fault tolerance and query serving.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao document đã được ghi thành công nhưng chưa xuất hiện ngay trong kết quả tìm kiếm.
-- Chọn refresh interval phù hợp giữa tốc độ indexing và độ mới của dữ liệu.
-- Đánh giá lợi ích và rủi ro khi tạm giảm số replica trong đợt bulk load.
-- Thiết kế quy trình thay đổi setting trước, trong và sau lần nạp dữ liệu lớn.
-- Kiểm tra trạng thái shard và xác nhận dữ liệu có thể tìm kiếm sau khi khôi phục setting.
+- Explain why successfully written documents do not immediately appear in search results.
+- Choose an appropriate refresh interval balancing indexing speed and data freshness.
+- Evaluate the benefits and risks of temporarily reducing replicas during a bulk load.
+- Design a procedure for changing settings before, during, and after a large data load.
+- Inspect shard state and verify data searchability after restoring settings.
 
-## 1. Điều gì xảy ra khi Elasticsearch ghi document?
+## 1. What Happens When Elasticsearch Writes a Document?
 
-Elasticsearch là hệ thống tìm kiếm gần thời gian thực (*near real-time*). Một thao tác ghi thành công không có nghĩa document lập tức xuất hiện trong kết quả search. Để hiểu vì sao, cần phân biệt ba hoạt động:
+Elasticsearch is a *near real-time* search system. A successful write operation does not mean the document immediately appears in search results. To understand why, distinguish three activities:
 
-- **Indexing:** Elasticsearch xử lý document trên primary shard và các replica shard đang hoạt động. Dữ liệu được đưa vào cấu trúc indexing của Lucene; thao tác cũng được ghi vào transaction log (translog) để hỗ trợ khôi phục.
-- **Refresh:** Elasticsearch tạo và mở các Lucene segment/searcher mới để những thay đổi vừa ghi có thể được truy vấn. Đây là bước làm document trở nên nhìn thấy được qua search.
-- **Flush:** Elasticsearch tạo Lucene commit và xoay vòng translog. Flush liên quan đến quản lý commit và translog; nó không phải thao tác cần gọi sau mỗi document để làm dữ liệu xuất hiện trong search.
+- **Indexing:** Elasticsearch processes the document on the primary shard and active replica shards. Data is added to Lucene's indexing structures; the operation is also written to the transaction log (translog) to support recovery.
+- **Refresh:** Elasticsearch creates and opens new Lucene segments/searchers so recently written changes become queryable. This is the step that makes documents visible to search.
+- **Flush:** Elasticsearch performs a Lucene commit and rotates the translog. Flush relates to commit and translog management; it is not an operation you call after every document to make data appear in search.
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 flowchart TD
-    A[Bulk hoặc Index request] --> B[Primary shard xử lý]
-    B --> C[Translog và cấu trúc indexing]
-    B --> D[Replica shard xử lý bản sao]
-    C --> E[Refresh mở segment và searcher mới]
+    A[Bulk or Index request] --> B[Primary shard processes]
+    B --> C[Translog and indexing structures]
+    B --> D[Replica shards process copy]
+    C --> E[Refresh opens new segments and searcher]
     D --> E
-    E --> F[Document có thể xuất hiện trong search]
-    C --> G[Flush tạo Lucene commit và xoay translog]
+    E --> F[Documents become visible in search]
+    C --> G[Flush creates Lucene commit and rotates translog]
 ```
 
-Refresh và flush phục vụ hai mục đích khác nhau. Tăng refresh interval không đồng nghĩa tắt ghi translog hay tắt cơ chế bảo đảm độ bền của write request. Tương tự, gọi refresh không thay thế flush.
+Refresh and flush serve two different purposes. Increasing the refresh interval does not turn off translog writes or disable write request durability guarantees. Likewise, calling refresh does not replace flush.
 
-Trong điều kiện bình thường, Elasticsearch tự refresh định kỳ. Giá trị cấu hình thường gặp của `index.refresh_interval` là `1s`; hành vi refresh tự động có thể được tối ưu theo hoạt động tìm kiếm và thay đổi giữa các phiên bản. Hãy kiểm tra setting thực tế của index thay vì dựa hoàn toàn vào một giá trị mặc định.
+Under normal conditions, Elasticsearch refreshes periodically on its own. A common configured value for `index.refresh_interval` is `1s`; automatic refresh behavior can be optimized based on search activity and varies across versions. Always check the index's actual settings instead of relying solely on an assumed default.
 
-## 2. Điều chỉnh refresh interval
+## 2. Tuning the Refresh Interval
 
-`index.refresh_interval` xác định khoảng thời gian giữa các lần refresh tự động của một index.
+`index.refresh_interval` specifies the interval between automatic refreshes for an index.
 
-| Cấu hình | Hành vi | Khi phù hợp |
+| Setting | Behavior | When Appropriate |
 |---|---|---|
-| `1s` | Dữ liệu thường sớm xuất hiện trong search | Index có yêu cầu độ mới cao |
-| `30s` | Gom nhiều thao tác ghi hơn giữa các lần refresh | Bulk load vẫn cần khả năng tìm kiếm định kỳ |
-| `-1` | Tắt refresh tự động | Nạp dữ liệu ngoại tuyến, có thể chờ đến cuối đợt mới search |
+| `1s` | Data typically appears in search quickly | Indexes with high freshness requirements |
+| `30s` | Batches more writes between refreshes | Bulk loads that still need periodic searchability |
+| `-1` | Disables automatic refresh | Offline data loads that can wait until the end before being searched |
 
-Ví dụ, tăng chu kỳ refresh của index `catalog` lên 30 giây:
+For example, increasing the refresh cycle of the `catalog` index to 30 seconds:
 
 ```http
 PUT /catalog/_settings
@@ -60,7 +60,7 @@ PUT /catalog/_settings
 }
 ```
 
-Trong một lần nạp dữ liệu có thể chờ đến khi hoàn tất mới tìm kiếm, có thể tắt refresh tự động:
+During a data load where searching can wait until completion, automatic refresh can be disabled:
 
 ```http
 PUT /catalog/_settings
@@ -71,13 +71,13 @@ PUT /catalog/_settings
 }
 ```
 
-Sau khi nạp xong, gọi refresh một lần để công bố các document đã ghi cho search:
+Once loading finishes, trigger a single refresh to make written documents visible to search:
 
 ```http
 POST /catalog/_refresh
 ```
 
-Sau đó khôi phục chu kỳ phù hợp với yêu cầu vận hành:
+Then restore a cycle suited to operational requirements:
 
 ```http
 PUT /catalog/_settings
@@ -88,17 +88,17 @@ PUT /catalog/_settings
 }
 ```
 
-Các setting trên có thể cập nhật động. Khi thay đổi trên một index đang nhận traffic, hãy tính đến việc người dùng có thể thấy dữ liệu mới chậm hơn trong thời gian refresh interval được kéo dài.
+These settings can be updated dynamically. When modifying them on an index actively serving traffic, account for users seeing new data with greater delay while the refresh interval is extended.
 
-### Refresh theo từng request
+### Per-request refresh
 
-API ghi hỗ trợ tham số `refresh` với các lựa chọn thường dùng:
+Write APIs support a `refresh` parameter with common options:
 
-- `refresh=false`: không yêu cầu refresh ngay; đây là lựa chọn mặc định cho phần lớn thao tác ghi.
-- `refresh=true`: yêu cầu refresh các shard liên quan trước khi request hoàn tất. Dùng thường xuyên có thể tạo nhiều segment nhỏ và làm giảm throughput.
-- `refresh=wait_for`: chờ lần refresh kế tiếp làm dữ liệu của request có thể tìm kiếm, thay vì chủ động ép một lần refresh ngay lập tức.
+- `refresh=false`: does not request an immediate refresh; this is the default for most write operations.
+- `refresh=true`: forces a refresh of the affected shards before the request completes. Frequent use can generate many small segments and degrade throughput.
+- `refresh=wait_for`: waits for the next scheduled refresh to make the request's data searchable, rather than forcing an immediate refresh.
 
-Ví dụ:
+Example:
 
 ```http
 POST /catalog/_bulk?refresh=wait_for
@@ -106,19 +106,19 @@ POST /catalog/_bulk?refresh=wait_for
 { "name": "Keyboard", "category": "accessories" }
 ```
 
-`wait_for` hữu ích khi ứng dụng cần xác nhận dữ liệu có thể tìm kiếm trước khi tiếp tục một bước nghiệp vụ. Tuy nhiên, nó làm tăng thời gian chờ của request. Nếu đã đặt `refresh_interval: -1`, request chờ refresh có thể tiếp tục chờ cho đến khi có thao tác refresh phù hợp. Không nên thêm `refresh=true` vào mọi request chỉ để tránh độ trễ nhìn thấy dữ liệu.
+`wait_for` is useful when an application needs confirmation that data is searchable before continuing a business step. However, it increases request wait time. If `refresh_interval: -1` is set, requests waiting for a refresh may continue waiting until an explicit refresh occurs. Avoid appending `refresh=true` to every request just to eliminate visibility delay.
 
-### Đánh đổi của refresh interval
+### Refresh interval trade-offs
 
-Refresh thường xuyên giúp dữ liệu mới nhanh xuất hiện trong search, nhưng cũng làm Elasticsearch phải tạo và mở segment thường xuyên hơn. Khi có nhiều segment nhỏ, hệ thống phải tốn thêm công việc quản lý và merge segment. Trong một đợt ghi lớn, chi phí này cạnh tranh CPU, I/O và tài nguyên với chính hoạt động indexing.
+Frequent refreshes make new data appear in search quickly, but they also force Elasticsearch to create and open segments more often. Having many small segments forces the system to spend extra work managing and merging segments. During a heavy write phase, this overhead competes for CPU, I/O, and resources with indexing itself.
 
-Kéo dài interval hoặc tắt refresh tự động có thể cải thiện tốc độ bulk load vì giảm số lần refresh trong thời gian nạp. Đổi lại, dữ liệu mới sẽ chưa thể tìm kiếm cho đến lần refresh tiếp theo. Đây là lựa chọn về độ trễ hiển thị, không phải lựa chọn để giảm độ bền của dữ liệu đã ghi.
+Extending the interval or disabling automatic refresh can improve bulk load speed by reducing the number of refreshes during ingestion. In return, new data will not be searchable until the next refresh. This is a trade-off on visibility latency, not a trade-off that reduces the durability of written data.
 
-## 3. Điều chỉnh số replica
+## 3. Adjusting the Number of Replicas
 
-Mỗi index có primary shard và có thể có một hoặc nhiều replica shard cho mỗi primary. Replica giữ bản sao dữ liệu trên node khác theo quy tắc phân bổ shard, giúp hệ thống tiếp tục phục vụ khi một node gặp sự cố và tăng khả năng phục vụ truy vấn đọc.
+Every index has primary shards and may have one or more replica shards per primary. Replicas maintain copies of data on other nodes according to shard allocation rules, allowing the system to keep serving if a node fails and increasing read query capacity.
 
-Thiết lập `index.number_of_replicas` quy định số replica cho mỗi primary shard. Ví dụ, đặt một replica:
+The `index.number_of_replicas` setting specifies the number of replicas per primary shard. For example, setting one replica:
 
 ```http
 PUT /catalog/_settings
@@ -129,7 +129,7 @@ PUT /catalog/_settings
 }
 ```
 
-Trong lúc bulk load, mỗi bản sao shard cũng cần xử lý thao tác ghi và sử dụng tài nguyên CPU, bộ nhớ, đĩa và mạng. Tạm đặt số replica về 0 có thể giảm công việc sao chép đồng thời với indexing:
+During a bulk load, every shard copy also has to process write operations and consume CPU, memory, disk, and network resources. Temporarily setting replicas to `0` can reduce replication work running concurrently with indexing:
 
 ```http
 PUT /catalog/_settings
@@ -140,9 +140,9 @@ PUT /catalog/_settings
 }
 ```
 
-Cách làm này chỉ phù hợp khi hệ thống chấp nhận khoảng thời gian index không có bản sao dự phòng. Nếu node đang giữ primary shard gặp sự cố trong giai đoạn đó, shard có thể mất khả năng phục vụ và dữ liệu có nguy cơ mất nếu bản dữ liệu trên node cũng không thể khôi phục. Cần cân nhắc snapshot, nguồn dữ liệu gốc và khả năng nạp lại trước khi chọn phương án này.
+This approach is appropriate only when the system can tolerate a period where the index has no redundant copies. If a node holding a primary shard fails during that window, the shard may become unavailable and data risks being lost if the on-node copy cannot be recovered. Evaluate snapshots, the original data source, and reloadability before choosing this option.
 
-Sau khi nạp xong, đặt lại số replica mong muốn:
+Once loading finishes, restore the desired replica count:
 
 ```http
 PUT /catalog/_settings
@@ -153,31 +153,31 @@ PUT /catalog/_settings
 }
 ```
 
-Elasticsearch sẽ phân bổ và phục hồi replica từ primary shard. Quá trình này cần thời gian, băng thông mạng và I/O đĩa; nó không hoàn tất tức thì. Vì vậy, giảm replica trong lúc nạp có tác dụng **dời phần lớn công việc tạo bản sao sang giai đoạn sau**, chứ không loại bỏ nhu cầu lưu trữ và đồng bộ các bản sao đó.
+Elasticsearch will allocate and recover replicas from the primary shards. This process takes time, network bandwidth, and disk I/O; it does not finish instantaneously. Therefore, reducing replicas during loading effectively **defers most of the replica creation work to a later phase**, rather than eliminating the storage and synchronization cost of those copies.
 
-### Đánh đổi của replica
+### Replica trade-offs
 
-| Số replica | Chi phí ghi | Khả năng chịu lỗi | Khả năng phục vụ đọc |
+| Replicas | Write Cost | Fault Tolerance | Read Serving Capacity |
 |---|---|---|---|
-| `0` | Ít công việc sao chép đồng thời hơn | Không có replica dự phòng | Không có bản sao để chia tải đọc |
-| `1` | Primary và một replica cùng xử lý ghi | Có một bản sao dự phòng nếu được phân bổ đúng | Có thể phục vụ search từ primary hoặc replica |
-| `2+` | Nhiều công việc sao chép và dung lượng hơn | Có thêm bản sao | Có thêm shard copy có thể tham gia phục vụ search |
+| `0` | Less concurrent replication work | No redundant replicas | No copies to share read load |
+| `1` | Primary and one replica both process writes | One redundant copy if allocated properly | Search can be served from primary or replica |
+| `2+` | More replication work and storage space | Additional redundant copies | More shard copies available to serve search |
 
-Số replica phù hợp phụ thuộc vào số node, yêu cầu sẵn sàng, lưu lượng đọc và dung lượng lưu trữ. Đặt replica lớn hơn 0 trong cluster chỉ có một node thường khiến replica không thể được phân bổ; index có thể ở trạng thái `yellow` dù primary đã hoạt động. Trạng thái sức khỏe cần được đọc cùng topology thực tế của cluster.
+The right replica count depends on node count, availability requirements, read traffic, and storage capacity. Setting replicas greater than 0 in a single-node cluster prevents replicas from being allocated; the index may stay `yellow` even though primaries are active. Health status must be interpreted alongside actual cluster topology.
 
-## 4. Quy trình tối ưu cho lần nạp dữ liệu ban đầu
+## 4. Optimization Workflow for Initial Data Loads
 
-Giả sử cần tạo index `catalog` từ một nguồn dữ liệu lớn. Ứng dụng có thể chấp nhận việc dữ liệu chỉ xuất hiện trong search sau khi bulk load hoàn tất. Một quy trình thực tế gồm các bước sau.
+Suppose you need to build the `catalog` index from a large data source, and the application can accept data becoming searchable only after the bulk load completes. A practical workflow consists of the following steps.
 
-### Bước 1: Xác nhận điều kiện trước khi nạp
+### Step 1: Verify preconditions before loading
 
-Kiểm tra cluster đang ổn định, dung lượng đĩa còn đủ, mapping và số primary shard đã được xác định. Xác định thời gian hệ thống có thể chấp nhận việc index không có replica. Nếu dữ liệu quan trọng hoặc khó tái tạo, chuẩn bị snapshot hay xác nhận nguồn dữ liệu có thể nạp lại.
+Confirm the cluster is stable, disk space is sufficient, and the mapping and primary shard count are finalized. Determine how long the system can accept having no replicas on the index. If the data is critical or hard to regenerate, prepare a snapshot or verify that the source data can be reloaded.
 
-Không nên giảm replica khi cluster vốn đang thiếu node, có shard lỗi hoặc đang phục hồi dữ liệu. Khi đó, thay đổi sẽ làm giảm thêm khả năng chịu lỗi.
+Do not reduce replicas when the cluster is already missing nodes, has failed shards, or is recovering data. Doing so further weakens fault tolerance.
 
-### Bước 2: Áp dụng setting tạm thời
+### Step 2: Apply temporary settings
 
-Nếu không cần search trong lúc nạp, có thể kết hợp tắt refresh tự động và tạm giảm replica:
+If search is not needed during loading, combine disabling automatic refresh with temporarily reducing replicas:
 
 ```http
 PUT /catalog/_settings
@@ -189,17 +189,17 @@ PUT /catalog/_settings
 }
 ```
 
-Nếu vẫn cần theo dõi kết quả search trong khi ingest, dùng một interval dài hơn, chẳng hạn `30s`, và cân nhắc giữ replica theo yêu cầu sẵn sàng của hệ thống.
+If you still need to inspect search results during ingest, use a longer interval such as `30s`, and consider retaining replicas according to system availability requirements.
 
-### Bước 3: Nạp bằng Bulk API
+### Step 3: Load using the Bulk API
 
-Gửi document theo từng batch bằng Bulk API. Chọn kích thước batch dựa trên thông lượng thực tế, kích thước document, heap, CPU và I/O. Theo dõi lỗi từng item trong response bulk; HTTP request thành công không có nghĩa mọi item trong batch đều được ghi thành công.
+Send documents in batches via the Bulk API. Choose batch size based on observed throughput, document size, heap, CPU, and I/O. Check per-item errors in bulk responses; a successful HTTP request does not mean every item in the batch was written.
 
-Trong giai đoạn này, tránh ép refresh sau từng batch nếu không có yêu cầu nghiệp vụ rõ ràng. Theo dõi indexing throughput, write rejection, heap, disk usage và hoạt động merge để nhận biết khi nào hệ thống bắt đầu quá tải.
+During this phase, avoid forcing a refresh after every batch unless there is a clear business requirement. Monitor indexing throughput, write rejections, heap, disk usage, and merge activity to recognize when the system starts overloading.
 
-### Bước 4: Khôi phục setting và làm dữ liệu có thể tìm kiếm
+### Step 4: Restore settings and make data searchable
 
-Sau khi xử lý xong các batch và xác nhận không còn item lỗi cần nạp lại, khôi phục refresh interval và số replica:
+Once all batches are processed and you have confirmed no failed items remain to reload, restore the refresh interval and replica count:
 
 ```http
 PUT /catalog/_settings
@@ -211,23 +211,23 @@ PUT /catalog/_settings
 }
 ```
 
-Nếu cần xác nhận dữ liệu đã có thể tìm kiếm ngay, gọi refresh:
+If you need to confirm immediately that the data is searchable, call refresh:
 
 ```http
 POST /catalog/_refresh
 ```
 
-Việc đặt lại replica sẽ kích hoạt phân bổ và recovery. Theo dõi cho đến khi các shard copy đạt trạng thái mong muốn. Trong cluster nhiều node đủ điều kiện phân bổ, có thể chờ trạng thái green:
+Restoring replicas triggers allocation and recovery. Monitor until shard copies reach the desired state. In a multi-node cluster eligible for allocation, you can wait for `green` status:
 
 ```http
 GET /_cluster/health/catalog?wait_for_status=green&timeout=10m
 ```
 
-Với cluster một node hoặc topology không thể phân bổ replica, chờ green sẽ không thành công khi số replica lớn hơn 0. Khi đó, kiểm tra lý do shard chưa được phân bổ và đánh giá trạng thái theo cấu hình cluster; không coi việc timeout đơn thuần là bằng chứng dữ liệu bulk load bị lỗi.
+In a single-node cluster or a topology unable to allocate replicas, waiting for `green` will fail whenever replicas exceed 0. In that case, check why shards are unassigned and evaluate health against the cluster configuration; do not treat a timeout alone as evidence that the bulk load data failed.
 
-### Bước 5: Xác minh sau nạp
+### Step 5: Post-load verification
 
-Dùng các API kiểm tra để xác nhận số shard, trạng thái bản sao và khả năng tìm kiếm:
+Use inspection APIs to confirm shard counts, replica states, and searchability:
 
 ```http
 GET /_cat/indices/catalog?v
@@ -237,59 +237,58 @@ GET /catalog/_count
 GET /catalog/_search
 ```
 
-So sánh số document với nguồn dữ liệu hoặc số item bulk thành công, đồng thời chạy một vài truy vấn đại diện cho ứng dụng. Nếu số lượng không khớp, kiểm tra lỗi từng item, document bị từ chối, ID trùng và logic ghi đè trước khi kết luận rằng refresh hoặc replica là nguyên nhân.
+Compare the document count against the data source or successful bulk item count, and run several queries representative of the application. If counts do not match, check per-item errors, rejected documents, duplicate IDs, and overwrite logic before concluding that refresh or replicas caused the discrepancy.
 
-## 5. Chọn cấu hình theo loại workload
+## 5. Choosing Configurations by Workload Type
 
-| Workload | Refresh interval | Replica | Lý do |
+| Workload | Refresh Interval | Replicas | Reason |
 |---|---|---|---|
-| Index phục vụ tìm kiếm tương tác cần dữ liệu mới nhanh | Ngắn, thường khoảng `1s` | Theo yêu cầu HA và tải đọc | Giảm độ trễ nhìn thấy dữ liệu |
-| Import định kỳ, vẫn cần search trong lúc chạy | Dài hơn, ví dụ `30s` | Thường giữ theo chính sách sẵn sàng | Giảm refresh nhưng vẫn duy trì bản sao |
-| Tạo index mới từ dữ liệu có thể tái tạo, search chỉ bắt đầu sau import | Có thể `-1` trong lúc nạp | Có thể tạm `0` nếu chấp nhận rủi ro | Dồn refresh và replica recovery về sau |
-| Hệ thống production cần tính sẵn sàng liên tục | Điều chỉnh thận trọng theo SLA | Giữ số replica đáp ứng yêu cầu | Tránh khoảng thời gian mất dự phòng |
+| Interactive search index needing fast freshness | Short, typically around `1s` | Per HA and read load requirements | Minimizes data visibility latency |
+| Periodic import where search is still needed during run | Longer, e.g., `30s` | Usually retained per availability policy | Reduces refreshes while maintaining copies |
+| Building a new index from regenerable data; search starts after import | Can use `-1` during load | Can temporarily set `0` if risk is acceptable | Defers refresh and replica recovery until afterward |
+| Production system requiring continuous availability | Adjust cautiously per SLA | Maintain required replica count | Avoids any window without redundancy |
 
-Không có một cấu hình tối ưu cho mọi cluster. Nếu thời gian bulk load giảm nhưng replica recovery sau đó kéo dài, tổng thời gian đến khi index sẵn sàng vẫn có thể không cải thiện nhiều. Cần đo cả thời gian nạp, thời gian phục hồi replica và thời điểm hệ thống đáp ứng lại SLA tìm kiếm.
+There is no single optimal configuration for every cluster. If bulk load time drops but subsequent replica recovery takes a long time, total time until the index is ready may still barely improve. Measure total load time, replica recovery time, and the point when the system meets its search SLA again.
 
-Với hệ thống production, một lựa chọn ít rủi ro hơn có thể là tăng refresh interval trong một khoảng có kiểm soát nhưng giữ replica. Nếu có thể tạo index mới song song, một quy trình triển khai thường an toàn hơn là nạp vào index mới, xác minh dữ liệu và shard, rồi chuyển alias sang index mới. Việc chuyển alias cần được thiết kế theo luồng ghi của ứng dụng để tránh bỏ sót dữ liệu phát sinh trong lúc chuyển đổi.
+For production systems, a lower-risk option can be increasing the refresh interval within controlled bounds while keeping replicas intact. If building a new index in parallel is feasible, a safer deployment workflow is often loading into the new index, verifying data and shards, and then switching the alias to the new index. Alias cutover must be designed around the application's write path to avoid missing data generated during the switch.
 
-## 6. Những lỗi vận hành thường gặp
+## 6. Common Operational Mistakes
 
-- **Nhầm refresh với flush:** refresh làm thay đổi mới có thể được search; flush quản lý Lucene commit và translog. Gọi flush liên tục không phải cách thay thế cho cấu hình refresh hợp lý.
-- **Giữ `refresh_interval: -1` sau khi import:** dữ liệu mới có thể tiếp tục chưa xuất hiện trong search. Đưa interval về giá trị vận hành và refresh khi cần.
-- **Quên khôi phục replica:** index có thể vẫn hoạt động nhưng không có bản sao dự phòng. Đưa setting về chính sách replica và theo dõi recovery.
-- **Giảm replica mà không đánh giá rủi ro:** node chứa primary gặp sự cố trong giai đoạn không có replica có thể làm shard ngừng phục vụ và gây mất dữ liệu nếu không thể khôi phục bản lưu.
-- **Ép refresh quá thường xuyên:** nhiều lần refresh nhỏ làm tăng số segment và chi phí merge, có thể triệt tiêu lợi ích từ bulk indexing.
-- **Chờ trạng thái green trong cluster không đủ node:** replica không thể nằm cùng node với primary của nó. Cần kiểm tra topology và lý do unassigned shard trước khi đánh giá kết quả.
-- **Chỉ kiểm tra HTTP status của Bulk API:** response bulk có thể chứa item lỗi. Phải kiểm tra trường `errors` và kết quả từng item.
+- **Confusing refresh with flush:** refresh makes new changes searchable; flush manages Lucene commits and the translog. Calling flush repeatedly is not a substitute for proper refresh configuration.
+- **Leaving `refresh_interval: -1` after import:** new data may continue not appearing in search. Restore the operational interval and refresh when needed.
+- **Forgetting to restore replicas:** the index may keep running without redundant copies. Restore the setting to the replica policy and monitor recovery.
+- **Reducing replicas without evaluating risk:** losing a node holding a primary during a zero-replica window can make shards unavailable and cause data loss if stored data cannot be recovered.
+- **Forcing refreshes too frequently:** many small refreshes increase segment count and merge overhead, which can cancel out the gains of bulk indexing.
+- **Waiting for `green` in a cluster without enough nodes:** a replica cannot reside on the same node as its primary. Inspect topology and unassigned shard reasons before judging results.
+- **Checking only the Bulk API HTTP status:** a bulk response can contain failed items. Always inspect the `errors` field and per-item results.
 
-## 7. Bài thực hành
+## 7. Hands-On Exercise
 
-Tạo một index thử nghiệm và nạp một tập document đủ lớn để quan sát khác biệt. Thực hiện hai lượt với cùng mapping, cùng dữ liệu và điều kiện cluster tương đương:
+Create a test index and load a dataset large enough to observe differences. Perform two runs with the same mapping, dataset, and equivalent cluster conditions:
 
-1. Lượt A dùng refresh interval ngắn và một replica.
-2. Lượt B dùng refresh interval dài hoặc `-1`; chỉ tạm đặt replica bằng 0 nếu môi trường thử nghiệm cho phép.
-3. Ghi lại thời gian bulk load, số item lỗi, indexing throughput và tài nguyên cluster.
-4. Khôi phục setting sau lượt B, đo thời gian replica recovery và thời điểm search trả về đầy đủ dữ liệu.
-5. So sánh tổng thời gian từ lúc bắt đầu import đến lúc index sẵn sàng phục vụ ứng dụng.
+1. Run A uses a short refresh interval and one replica.
+2. Run B uses a long refresh interval or `-1`; temporarily set replicas to `0` only if the test environment permits.
+3. Record bulk load duration, failed item count, indexing throughput, and cluster resources.
+4. Restore settings after Run B, measure replica recovery time, and note when search returns full data.
+5. Compare total elapsed time from import start until the index is ready to serve the application.
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-- Document đã được ghi thành công nhưng chưa xuất hiện trong search thì bước nào còn chưa xảy ra?
-- Khi chuyển refresh interval từ `1s` sang `30s`, độ trễ hiển thị và chi phí indexing thay đổi theo hướng nào?
-- Đặt replica bằng 0 giúp giảm loại chi phí nào trong lúc bulk load? Công việc nào sẽ phát sinh khi đặt replica trở lại?
-- Vì sao không thể dùng trạng thái green làm điều kiện duy nhất cho mọi cluster?
-- Với dữ liệu quan trọng trong production, bạn cần chuẩn bị những gì trước khi tạm giảm replica?
+- If a document was written successfully but has not yet appeared in search, which step has not occurred yet?
+- When changing the refresh interval from `1s` to `30s`, in which direction do visibility latency and indexing overhead move?
+- What costs does setting replicas to `0` reduce during bulk load? What work arises when setting replicas back?
+- Why cannot `green` status be used as the sole pass condition for every cluster?
+- For critical production data, what preparations are needed before temporarily reducing replicas?
 
-## 8. Checklist trước khi kết thúc bulk load
+## 8. Pre-Completion Checklist for Bulk Loads
 
-- [ ] Đã xác nhận mapping, primary shard và dung lượng đĩa.
-- [ ] Đã đánh giá thời gian có thể chấp nhận việc giảm hoặc tắt replica.
-- [ ] Đã chọn refresh interval theo yêu cầu search trong thời gian nạp.
-- [ ] Đã kiểm tra lỗi ở từng item của Bulk API.
-- [ ] Đã khôi phục refresh interval và số replica theo chính sách vận hành.
-- [ ] Đã refresh index nếu cần xác nhận dữ liệu xuất hiện ngay trong search.
-- [ ] Đã theo dõi shard allocation và replica recovery.
-- [ ] Đã đối chiếu số document và chạy truy vấn kiểm tra đại diện.
+- [ ] Verified mapping, primary shards, and disk capacity.
+- [ ] Evaluated the acceptable duration for reducing or disabling replicas.
+- [ ] Chosen a refresh interval matching search requirements during loading.
+- [ ] Checked per-item errors from the Bulk API.
+- [ ] Restored refresh interval and replica count to operational policy.
+- [ ] Refreshed the index if immediate search visibility confirmation is needed.
+- [ ] Monitored shard allocation and replica recovery.
+- [ ] Reconciled document counts and ran representative verification queries.
 
-Refresh interval và replica là hai nút điều chỉnh hữu ích cho indexing ban đầu. Quyết định đúng cần cân bằng throughput, thời điểm dữ liệu có thể tìm kiếm, khả năng chịu lỗi và thời gian phục hồi sau khi nạp. Hãy đo toàn bộ quy trình trước khi áp dụng setting tạm thời cho workload production.
-
+Refresh interval and replicas are two useful levers for initial indexing. The right decision balances throughput, time-to-searchability, fault tolerance, and post-load recovery time. Measure the entire workflow before applying temporary settings to production workloads.

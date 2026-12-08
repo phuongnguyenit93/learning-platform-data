@@ -1,8 +1,8 @@
 # Desugaring
 
-Trong quá trình biến đổi ngôn ngữ (*language transformation*), **desugaring** là bước chuyển những cấu trúc cú pháp thuận tiện, giàu tính biểu đạt hoặc chuyên biệt thành các cấu trúc đơn giản hơn đã được ngôn ngữ lõi hỗ trợ. Cấu trúc ban đầu thường được gọi là *syntactic sugar* (cú pháp đường), còn dạng sau khi chuyển đổi là biểu diễn lõi (*core representation* hoặc *core language*).
+In *language transformation*, **desugaring** is the step of translating convenient, expressive, or specialized syntactic constructs into simpler constructs already supported by the core language. The original construct is commonly referred to as *syntactic sugar*, while the transformed form is the *core representation* or *core language*.
 
-Ví dụ, một DSL có thể cho phép viết vòng lặp ngắn:
+For example, a DSL may allow writing a shorthand loop:
 
 ```text
 repeat 3 times {
@@ -10,17 +10,17 @@ repeat 3 times {
 }
 ```
 
-Nếu ngôn ngữ lõi chỉ có biến, điều kiện và vòng lặp `while`, compiler có thể chuyển cấu trúc `repeat` thành một biến đếm cùng vòng lặp `while`. Các giai đoạn kiểm tra, tối ưu hóa và sinh mã phía sau chỉ cần xử lý dạng lõi.
+If the core language only has variables, conditionals, and `while` loops, the compiler can transform the `repeat` construct into a counter variable and a `while` loop. Subsequent stages such as checking, optimization, and code generation only need to process the core form.
 
-Desugaring giúp DSL có cú pháp dễ đọc cho người dùng miền nghiệp vụ mà không buộc compiler phải có một cơ chế thực thi riêng cho mọi dạng cú pháp tiện lợi. Nó cũng tạo ra một ranh giới rõ giữa ngôn ngữ bề mặt (*surface language*) và ngôn ngữ lõi.
+Desugaring gives a DSL readable syntax for domain users without forcing the compiler to implement a separate execution mechanism for every convenience syntax. It also establishes a clear boundary between the *surface language* and the core language.
 
-Điều quan trọng là phép biến đổi phải giữ nguyên ý nghĩa chương trình theo hợp đồng của DSL. Một phép desugaring sai có thể thay đổi thứ tự đánh giá, số lần thực hiện biểu thức, phạm vi biến, xử lý lỗi hoặc tác dụng phụ.
+Crucially, the transformation must preserve program meaning under the DSL contract. An incorrect desugaring can alter evaluation order, the number of times an expression is evaluated, variable scope, error handling, or side effects.
 
-## 1. Syntactic sugar và ngôn ngữ lõi
+## 1. Syntactic Sugar and Core Language
 
-Syntactic sugar là cú pháp được bổ sung để người viết diễn đạt một ý tưởng ngắn gọn hoặc tự nhiên hơn. Thông thường, nó không làm tăng sức biểu đạt tính toán của ngôn ngữ lõi vì có thể được chuyển thành những cấu trúc đã tồn tại.
+Syntactic sugar is syntax added so authors can express an idea more concisely or naturally. Normally, it does not increase the computational expressiveness of the core language because it can be translated into existing constructs.
 
-Ví dụ, nếu DSL hỗ trợ:
+For example, if a DSL supports:
 
 ```text
 when user.isActive {
@@ -28,7 +28,7 @@ when user.isActive {
 }
 ```
 
-nhưng core language chỉ có `if`, desugaring có thể tạo:
+but the core language only has `if`, desugaring can produce:
 
 ```text
 if user.isActive {
@@ -36,38 +36,38 @@ if user.isActive {
 }
 ```
 
-Trong trường hợp này, `when` chỉ là cách viết khác của điều kiện `if` theo quy tắc đã định.
+In this case, `when` is simply an alternative way of writing an `if` conditional according to defined rules.
 
-### 1.1. Surface language
+### 1.1. Surface Language
 
-Surface language là tập cú pháp mà người dùng DSL trực tiếp viết. Nó có thể bao gồm:
+The surface language is the set of syntax that DSL users write directly. It may include:
 
-- Cấu trúc điều khiển chuyên biệt theo miền.
-- Cú pháp khai báo rút gọn.
-- Toán tử tiện lợi.
-- Cấu trúc truy vấn hoặc pipeline.
-- Cú pháp mặc định, tùy chọn hoặc bao gói tài nguyên.
-- Cú pháp gần với ngôn ngữ nghiệp vụ.
+- Domain-specific control-flow constructs.
+- Shorthand declaration syntax.
+- Convenience operators.
+- Query or pipeline syntax.
+- Default, optional, or resource-wrapping syntax.
+- Syntax close to business terminology.
 
-Surface language ưu tiên khả năng đọc và cách diễn đạt tự nhiên của người dùng.
+The surface language prioritizes readability and natural expression for users.
 
-### 1.2. Core language
+### 1.2. Core Language
 
-Core language là tập cấu trúc nền tảng mà các giai đoạn sau của compiler hiểu. Nó thường nhỏ hơn surface language và có ngữ nghĩa đơn giản, thống nhất.
+The core language is the set of foundational constructs understood by later stages of the compiler. It is usually smaller than the surface language and has simpler, more uniform semantics.
 
-Một core language có thể chỉ bao gồm:
+A core language might consist only of:
 
-- Literal và biến.
-- Khai báo và truy cập biến.
-- Hàm và lời gọi hàm.
-- Biểu thức toán học và logic cơ bản.
-- Điều kiện và vòng lặp.
-- Khối lệnh và điều khiển luồng.
-- Kiểu dữ liệu, tham chiếu và thao tác nền tảng.
+- Literals and variables.
+- Variable declarations and accesses.
+- Functions and function calls.
+- Basic mathematical and logical expressions.
+- Conditionals and loops.
+- Statement blocks and control flow.
+- Data types, references, and foundational operations.
 
-Không có một danh sách core language chung cho mọi DSL. Core được lựa chọn theo mục tiêu của compiler và miền ứng dụng.
+There is no single universal core language for all DSLs. The core is chosen according to compiler goals and the application domain.
 
-### 1.3. Quan hệ giữa hai dạng
+### 1.3. Relationship Between the Two Forms
 
 ```text
 Surface DSL
@@ -88,65 +88,65 @@ IR or executable representation
 Target code
 ```
 
-Một số compiler thực hiện name resolution hoặc type checking trước desugaring; một số thực hiện một phần sau đó. Thứ tự cụ thể tùy cấu trúc AST, kiểu cú pháp và các quy tắc cần áp dụng. Điểm cốt lõi là những cấu trúc bề mặt được chuyển thành biểu diễn mà các bước tiếp theo có thể xử lý nhất quán.
+Some compilers perform name resolution or type checking before desugaring; others perform part of it afterward. The exact order depends on AST structure, syntax kinds, and required rules. The key point is that surface constructs are transformed into a representation that subsequent steps can process consistently.
 
-## 2. Vì sao cần desugaring?
+## 2. Why Is Desugaring Needed?
 
-Nếu mọi cú pháp bề mặt đều có đường thực thi riêng, compiler và runtime có thể trở nên phức tạp. Mỗi tính năng cần parser, semantic checks, optimizer, code generator, debugger và tooling riêng.
+If every surface syntax had its own execution path, the compiler and runtime could become overly complex. Each feature would require its own parser, semantic checks, optimizer, code generator, debugger, and tooling.
 
-Desugaring mang lại một số lợi ích:
+Desugaring provides several benefits:
 
-- **Giảm kích thước core language:** nhiều cú pháp tiện lợi dùng chung một số cấu trúc lõi.
-- **Tái sử dụng các giai đoạn sau:** type checker, optimizer và backend chỉ cần hiểu core nodes.
-- **Tách cú pháp khỏi thực thi:** người thiết kế có thể cải thiện cách viết mà ít thay đổi runtime.
-- **Tạo quy tắc ngữ nghĩa nhất quán:** các dạng bề mặt tương đương được xử lý qua cùng cơ chế lõi.
-- **Hỗ trợ nhiều backend:** một core representation có thể được sinh mã cho nhiều nền tảng.
-- **Đơn giản hóa kiểm thử:** có thể kiểm tra phép biến đổi bề mặt sang lõi độc lập với backend.
+- **Reducing core language size:** multiple convenience syntaxes share a small set of core constructs.
+- **Reusing later stages:** the type checker, optimizer, and backend only need to understand core nodes.
+- **Decoupling syntax from execution:** designers can improve syntax with minimal runtime changes.
+- **Enforcing consistent semantic rules:** equivalent surface forms are processed through the same core mechanism.
+- **Supporting multiple backends:** a single core representation can generate code for multiple platforms.
+- **Simplifying testing:** surface-to-core transformations can be verified independently of backends.
 
-Ví dụ, DSL workflow có thể có cú pháp `retry`, `transaction`, `unless` và `for each`. Nếu chúng đều được hạ về các node điều kiện, vòng lặp, lời gọi hàm và khối xử lý lỗi, backend không cần hiểu từng từ khóa bề mặt.
+For example, a workflow DSL might have `retry`, `transaction`, `unless`, and `for each` syntax. If they all lower to conditional, loop, function call, and error-handling nodes, the backend does not need to understand every surface keyword.
 
-## 3. Desugaring khác parsing và code generation như thế nào?
+## 3. How Desugaring Differs from Parsing and Code Generation
 
-Các giai đoạn này có liên quan nhưng làm những công việc khác nhau.
+These stages are related but perform different tasks.
 
-| Giai đoạn | Nhiệm vụ | Ví dụ đầu ra |
+| Stage | Responsibility | Example output |
 |---|---|---|
-| Lexing | Chuyển ký tự thành token | `IF`, `IDENTIFIER`, `LBRACE` |
-| Parsing | Xây cấu trúc cú pháp | Surface AST có node `Repeat` |
-| Desugaring | Chuyển cú pháp tiện lợi thành cấu trúc lõi | `Let`, `While`, `If` |
-| Semantic analysis | Phân giải tên, kiểm tra kiểu và quy tắc | AST có symbol/type information |
-| Lowering | Chuyển cấu trúc cấp cao sang IR thấp hơn | Basic blocks, temporaries |
-| Code generation | Sinh mã cho target | Bytecode, JavaScript, native code |
+| Lexing | Convert characters to tokens | `IF`, `IDENTIFIER`, `LBRACE` |
+| Parsing | Build syntactic structure | Surface AST with `Repeat` node |
+| Desugaring | Translate convenience syntax to core constructs | `Let`, `While`, `If` |
+| Semantic analysis | Resolve names, check types and rules | AST with symbol/type information |
+| Lowering | Convert high-level constructs to lower IR | Basic blocks, temporaries |
+| Code generation | Emit code for target | Bytecode, JavaScript, native code |
 
-Ranh giới giữa desugaring và lowering không phải lúc nào cũng tuyệt đối. Trong một compiler, desugaring có thể là một phần của lowering. Tuy nhiên, về mặt khái niệm, desugaring thường tập trung vào việc loại bỏ cú pháp đường ở mức ngôn ngữ, còn lowering có thể tiếp tục chuyển cấu trúc lõi sang biểu diễn gần máy hoặc runtime hơn.
+The boundary between desugaring and lowering is not always absolute. In a compiler, desugaring may be part of lowering. Conceptually, however, desugaring focuses on removing syntactic sugar at the language level, while lowering may continue converting core constructs into representations closer to the machine or runtime.
 
-### 3.1. Parsing không tự động loại bỏ cú pháp đường
+### 3.1. Parsing Does Not Automatically Eliminate Syntactic Sugar
 
-Parser có thể tạo node riêng cho cú pháp bề mặt:
+The parser can produce dedicated nodes for surface syntax:
 
 ```text
 RepeatStatement(count, body)
 ```
 
-Node đó giữ được ý định ban đầu của người viết. Desugaring là bước tiếp theo chuyển nó thành các node core.
+That node preserves the author's original intent. Desugaring is the next step that converts it into core nodes.
 
-### 3.2. Desugaring không nhất thiết sinh mã máy
+### 3.2. Desugaring Does Not Necessarily Emit Machine Code
 
-Sau desugaring, chương trình vẫn có thể ở dạng AST. Compiler chưa cần quyết định thanh ghi, địa chỉ bộ nhớ hoặc lệnh máy.
+After desugaring, the program can still be an AST. The compiler does not yet need to decide on registers, memory addresses, or machine instructions.
 
-### 3.3. Một phép biến đổi có thể gồm nhiều bước
+### 3.3. A Transformation May Consist of Multiple Steps
 
-Một cấu trúc bề mặt có thể được chuyển qua một hoặc nhiều biểu diễn trung gian:
+A surface construct can pass through one or more intermediate representations:
 
 ```text
 Surface AST -> Normalized AST -> Core AST -> IR
 ```
 
-Tách thành nhiều bước giúp mỗi phép biến đổi có phạm vi rõ, dễ truy vết và dễ xác định lỗi.
+Splitting into multiple steps keeps each transformation focused, traceable, and easier to debug.
 
-## 4. Ví dụ đơn giản: cú pháp `unless`
+## 4. Simple Example: The `unless` Construct
 
-Một DSL có thể hỗ trợ:
+A DSL might support:
 
 ```text
 unless user.isBlocked {
@@ -154,7 +154,7 @@ unless user.isBlocked {
 }
 ```
 
-Nếu core language chỉ có `if`, có thể chuyển thành:
+If the core language only has `if`, it can be transformed into:
 
 ```text
 if not user.isBlocked {
@@ -162,20 +162,20 @@ if not user.isBlocked {
 }
 ```
 
-Quy tắc chuyển đổi:
+Transformation rule:
 
 ```text
 Unless(condition, body)
     => If(Not(condition), body, EmptyBlock)
 ```
 
-Trong đó `EmptyBlock` là nhánh else rỗng nếu core AST yêu cầu đủ hai nhánh. Nếu core AST cho phép else tùy chọn, không cần node rỗng.
+Here `EmptyBlock` is an empty else branch if the core AST requires both branches. If the core AST allows an optional else branch, no empty node is needed.
 
-Phép biến đổi này đơn giản vì điều kiện chỉ được đánh giá một lần trong cả hai dạng. Nếu DSL có quy tắc đặc biệt về giá trị null hoặc truthiness, `not` phải giữ đúng quy tắc đó.
+This transformation is straightforward because the condition is evaluated only once in both forms. If the DSL has special rules for null values or truthiness, `not` must preserve those exact rules.
 
-## 5. Desugaring vòng lặp `repeat`
+## 5. Desugaring the `repeat` Loop
 
-Giả sử DSL hỗ trợ:
+Suppose a DSL supports:
 
 ```text
 repeat 3 times {
@@ -183,7 +183,7 @@ repeat 3 times {
 }
 ```
 
-Core language có biến, phép so sánh, phép tăng và `while`. Một phép desugaring có thể tạo:
+The core language has variables, comparisons, increments, and `while`. Desugaring can produce:
 
 ```text
 let counter = 0
@@ -193,9 +193,9 @@ while counter < 3 {
 }
 ```
 
-### 5.1. Quy tắc chuyển đổi
+### 5.1. Transformation Rule
 
-Có thể mô tả bằng quy tắc:
+It can be expressed conceptually as:
 
 ```text
 Repeat(count, body)
@@ -204,11 +204,11 @@ Repeat(count, body)
                  Block(body, temp = temp + 1)))
 ```
 
-Đây là mô tả khái niệm. Trong triển khai thực tế, cần xử lý giá trị `count`, kiểu của bộ đếm, tên biến tạm, overflow và quy tắc khi số lần lặp âm hoặc không phải số nguyên.
+This is a conceptual description. In an actual implementation, one must handle the `count` value, counter type, temporary variable naming, overflow, and behavior when the repeat count is negative or non-integer.
 
-### 5.2. Đánh giá biểu thức số lần lặp đúng một lần
+### 5.2. Evaluating the Repeat Count Expression Exactly Once
 
-Xét:
+Consider:
 
 ```text
 repeat calculateLimit() times {
@@ -216,7 +216,7 @@ repeat calculateLimit() times {
 }
 ```
 
-Nếu phép desugaring tạo:
+If desugaring produces:
 
 ```text
 while counter < calculateLimit() {
@@ -225,9 +225,9 @@ while counter < calculateLimit() {
 }
 ```
 
-thì `calculateLimit()` được gọi ở mỗi lần kiểm tra điều kiện. Điều này khác với một cấu trúc `repeat` có ngữ nghĩa đánh giá số lần lặp đúng một lần trước khi bắt đầu.
+then `calculateLimit()` is called on every condition check. This differs from a `repeat` construct whose semantics evaluate the repeat count once before starting.
 
-Để giữ ngữ nghĩa, cần lưu kết quả vào biến tạm:
+To preserve semantics, store the result in a temporary variable:
 
 ```text
 let limit = calculateLimit()
@@ -238,37 +238,37 @@ while counter < limit {
 }
 ```
 
-Đây là ví dụ quan trọng cho thấy desugaring không chỉ là thay từ khóa bằng một đoạn mã trông tương tự. Nó phải giữ số lần đánh giá và tác dụng phụ của biểu thức.
+This is an important example showing that desugaring is not just replacing keywords with similar-looking code. It must preserve evaluation counts and expression side effects.
 
-## 6. Desugaring phép gán kết hợp
+## 6. Desugaring Compound Assignments
 
-Một DSL có thể hỗ trợ toán tử gán kết hợp:
+A DSL may support compound assignment operators:
 
 ```text
 total += amount
 ```
 
-Nếu core language chỉ có phép gán và phép cộng, có thể chuyển thành:
+If the core language only has assignment and addition, this can be transformed into:
 
 ```text
 total = total + amount
 ```
 
-Với biến đơn giản, phép chuyển đổi thường đúng. Nhưng với biểu thức đích phức tạp:
+For simple variables, the transformation is usually correct. However, for complex target expressions:
 
 ```text
 getAccount().balance += calculateFee()
 ```
 
-Nếu chuyển trực tiếp thành:
+If directly converted to:
 
 ```text
 getAccount().balance = getAccount().balance + calculateFee()
 ```
 
-thì `getAccount()` bị gọi hai lần. Nếu hàm có tác dụng phụ hoặc trả về hai đối tượng khác nhau, hành vi đã thay đổi.
+then `getAccount()` is called twice. If the function has side effects or returns two different objects, behavior has changed.
 
-Một phép desugaring đúng cần đánh giá phần đích một lần và lưu tham chiếu cần thiết:
+A correct desugaring must evaluate the target once and store the necessary reference:
 
 ```text
 let receiver = getAccount()
@@ -277,84 +277,84 @@ let newValue = oldValue + calculateFee()
 receiver.balance = newValue
 ```
 
-Chi tiết triển khai phụ thuộc mô hình l-value, getter/setter, thuộc tính có thể tính toán và quy tắc thứ tự đánh giá của DSL.
+Implementation details depend on the DSL's l-value model, getters/setters, computed properties, and evaluation order rules.
 
-## 7. Desugaring toán tử logic
+## 7. Desugaring Logical Operators
 
-Một DSL có thể hỗ trợ toán tử `and` và `or` với đánh giá ngắn mạch (*short-circuit evaluation*).
+A DSL may support `and` and `or` operators with *short-circuit evaluation*.
 
-Nếu core language chỉ có `if`, biểu thức:
+If the core language only has `if`, the expression:
 
 ```text
 a and b
 ```
 
-có thể được chuyển thành:
+can be transformed into:
 
 ```text
 if a then b else false
 ```
 
-Và:
+And:
 
 ```text
 a or b
 ```
 
-có thể được chuyển thành:
+can be transformed into:
 
 ```text
 if a then true else b
 ```
 
-Điểm quan trọng là `b` chỉ được đánh giá khi cần thiết. Nếu chuyển thành một lời gọi hàm thông thường:
+The crucial point is that `b` is evaluated only when necessary. If translated into a regular function call:
 
 ```text
 and(a, b)
 ```
 
-và ngôn ngữ chủ đánh giá cả hai tham số trước khi gọi hàm, `b` sẽ luôn được đánh giá. Điều đó phá vỡ short-circuit nếu `b` có thể lỗi hoặc tạo tác dụng phụ.
+and the host language evaluates both arguments before calling the function, `b` will always be evaluated. That breaks short-circuiting if `b` can fail or cause side effects.
 
-Desugaring phải dùng một cấu trúc core có khả năng trì hoãn việc đánh giá nhánh chưa cần thiết, chẳng hạn `if` hoặc một node điều khiển luồng tương đương.
+Desugaring must use a core construct capable of deferring evaluation of the unneeded branch, such as `if` or an equivalent control-flow node.
 
-## 8. Desugaring toán tử null-coalescing
+## 8. Desugaring the Null-Coalescing Operator
 
-Một DSL có thể cung cấp toán tử `??` để chọn giá trị mặc định khi biểu thức bên trái là null:
+A DSL may provide the `??` operator to select a default value when the left-hand expression is null:
 
 ```text
 displayName = user.nickname ?? "Anonymous"
 ```
 
-Nếu core language có điều kiện và biến tạm, có thể chuyển thành:
+If the core language has conditionals and temporary variables, this can be transformed into:
 
 ```text
 let temp = user.nickname
 let displayName = if temp != null then temp else "Anonymous"
 ```
 
-Biến tạm bảo đảm `user.nickname` chỉ được đọc một lần. Điều này có thể quan trọng nếu truy cập thuộc tính là getter có hiệu ứng hoặc giá trị có thể thay đổi giữa hai lần đọc.
+The temporary variable guarantees `user.nickname` is read only once. This can matter if property access invokes a getter with side effects or if the value could change between two reads.
 
-### 8.1. Phân biệt null với giá trị false
+### 8.1. Distinguishing Null from Falsy Values
 
-Một số ngôn ngữ dùng toán tử fallback theo truthiness, nhưng `??` thường chỉ kiểm tra null hoặc giá trị vắng mặt. Nếu DSL phân biệt `false`, `0`, chuỗi rỗng và null, phép desugaring phải kiểm tra đúng điều kiện.
+Some languages use fallback operators based on truthiness, whereas `??` typically checks only for null or absent values. If the DSL distinguishes `false`, `0`, empty string, and null, desugaring must check the exact condition.
 
-Ví dụ, `0 ?? 10` thường trả về `0`, không phải `10`, nếu toán tử chỉ thay thế null.
+For example, `0 ?? 10` normally returns `0`, not `10`, if the operator only replaces null.
 
-### 8.2. Kiểu dữ liệu
+### 8.2. Data Types
 
-Nếu `user.nickname` có kiểu `Option<String>` hoặc nullable string, phép desugaring phải tạo kết quả đúng kiểu. Core language có thể dùng pattern matching hoặc kiểm tra null để lấy giá trị bên trong.
+If `user.nickname` has type `Option<String>` or nullable string, desugaring must produce a result of the right type. The core language can use pattern matching or null checks to unwrap the inner value.
 
-## 9. Desugaring optional chaining
+## 9. Desugaring Optional Chaining
 
-Optional chaining giúp truy cập sâu qua một giá trị có thể null mà không gây lỗi khi một mắt xích vắng mặt.
+Optional chaining allows deep access through a potentially null value without raising an error when an intermediate link is absent.
 
-Ví dụ:
+For example:
 
 ```text
 city = customer?.address?.city
 ```
 
-Một phép chuyển đổi khái niệm:
+A conceptual transformation:
 
 ```text
 let c = customer
@@ -370,25 +370,25 @@ if c == null {
 }
 ```
 
-Các biến tạm bảo đảm mỗi receiver được đánh giá đúng số lần. Nếu truy cập thuộc tính có getter, việc gọi lặp có thể tạo tác dụng phụ hoặc kết quả khác.
+Temporary variables guarantee each receiver is evaluated the exact number of times. If property accesses invoke getters, repeated calls could cause side effects or different results.
 
-### 9.1. Optional method call
+### 9.1. Optional Method Call
 
-Một cú pháp như:
+Syntax such as:
 
 ```text
 customer?.refresh()
 ```
 
-cần được chuyển thành điều kiện chỉ gọi `refresh()` khi `customer` khác null. Không được gọi phương thức trước rồi mới kiểm tra receiver.
+must be transformed into a conditional that calls `refresh()` only when `customer` is non-null. The method must not be invoked first before checking the receiver.
 
-### 9.2. Optional chaining và kiểu kết quả
+### 9.2. Optional Chaining and Result Type
 
-Kết quả thường được nâng thành kiểu nullable hoặc optional. Nếu `city` vốn có kiểu `String`, biểu thức optional chaining có thể có kiểu `String?`. Type checker cần hiểu kiểu sau desugaring hoặc lưu metadata về phép nâng kiểu.
+The result is typically lifted into a nullable or optional type. If `city` normally has type `String`, the optional chaining expression may have type `String?`. The type checker needs to understand the post-desugaring type or store metadata about the type lifting.
 
-## 10. Desugaring vòng lặp `for each`
+## 10. Desugaring `for each` Loops
 
-Một DSL có thể cho phép:
+A DSL may allow:
 
 ```text
 for item in items {
@@ -396,7 +396,7 @@ for item in items {
 }
 ```
 
-Nếu core language có iterator protocol, có thể chuyển thành:
+If the core language has an iterator protocol, it can be transformed into:
 
 ```text
 let iterator = items.iterator()
@@ -406,9 +406,9 @@ while iterator.hasNext() {
 }
 ```
 
-### 10.1. Đánh giá collection một lần
+### 10.1. Evaluating the Collection Once
 
-Collection expression cần được đánh giá đúng một lần:
+The collection expression must be evaluated exactly once:
 
 ```text
 for item in loadItems() {
@@ -416,19 +416,19 @@ for item in loadItems() {
 }
 ```
 
-Nếu gọi `loadItems()` ở mỗi vòng lặp, hành vi và hiệu năng có thể thay đổi. Desugaring nên lưu collection hoặc iterator vào biến tạm.
+If `loadItems()` were called on every iteration, behavior and performance could change. Desugaring should store the collection or iterator in a temporary variable.
 
-### 10.2. Phạm vi biến lặp
+### 10.2. Loop Variable Scope
 
-Biến `item` thường chỉ tồn tại trong thân vòng lặp. Nếu core representation dùng một biến có phạm vi rộng hơn, compiler phải tạo scope hoặc tên tạm để tránh xung đột với biến cùng tên bên ngoài.
+The variable `item` typically exists only inside the loop body. If the core representation uses a variable with a broader scope, the compiler must create an inner scope or temporary name to avoid colliding with an outer variable of the same name.
 
-### 10.3. Break và continue
+### 10.3. Break and Continue
 
-Nếu DSL hỗ trợ `break` và `continue`, phép chuyển đổi phải giữ đúng điểm điều khiển. Với iterator loop, `continue` thường quay lại kiểm tra `hasNext`; `break` thoát khỏi vòng lặp. Nếu vòng lặp được hạ thành cấu trúc phức tạp hơn, cần ánh xạ chính xác các nhánh này.
+If the DSL supports `break` and `continue`, the transformation must preserve exact control points. With an iterator loop, `continue` typically jumps back to the `hasNext` check; `break` exits the loop. If the loop is lowered into a more complex structure, these branches must be mapped accurately.
 
-## 11. Desugaring khai báo mặc định
+## 11. Desugaring Default Declarations
 
-Một DSL khai báo có thể cho phép bỏ qua giá trị mặc định:
+A declarative DSL may allow omitting default values:
 
 ```text
 service "catalog" {
@@ -436,7 +436,7 @@ service "catalog" {
 }
 ```
 
-Nếu `replicas` mặc định là `1`, compiler có thể mở rộng thành biểu diễn đầy đủ:
+If `replicas` defaults to `1`, the compiler can expand it to the full representation:
 
 ```text
 service "catalog" {
@@ -445,21 +445,21 @@ service "catalog" {
 }
 ```
 
-Đây có thể được xem là desugaring hoặc một bước chuẩn hóa mô hình, tùy kiến trúc compiler.
+This can be treated as desugaring or a model normalization step, depending on compiler architecture.
 
-### 11.1. Phân biệt giá trị vắng mặt và giá trị null
+### 11.1. Distinguishing Absent Values from Null Values
 
-Nếu người dùng không khai báo `timeout`, điều đó có thể có nghĩa “dùng mặc định”. Nếu họ khai báo `timeout = null`, ý nghĩa có thể là “không đặt timeout”. Hai trường hợp không được hợp nhất nếu DSL quy định chúng khác nhau.
+If a user omits `timeout`, it may mean "use default." If they declare `timeout = null`, the meaning might be "no timeout." The two cases must not be conflated if the DSL specifies them differently.
 
-### 11.2. Giá trị mặc định có thể phụ thuộc ngữ cảnh
+### 11.2. Context-Dependent Defaults
 
-Một giá trị mặc định có thể phụ thuộc target, môi trường hoặc cấu hình module. Nếu vậy, desugaring cần có đủ context để tính giá trị, và cache hoặc source mapping phải ghi nhận các dependency đó.
+A default value may depend on target, environment, or module configuration. If so, desugaring needs sufficient context to compute the value, and caches or source mappings must record those dependencies.
 
-## 12. Desugaring cú pháp khai báo thành lời gọi API
+## 12. Desugaring Declarative Syntax into API Calls
 
-DSL có thể cho phép cú pháp chuyên biệt cho miền nhưng core language chỉ có lời gọi hàm.
+A DSL may allow domain-specific syntax while the core language only has function calls.
 
-Ví dụ:
+For example:
 
 ```text
 database "orders" {
@@ -468,7 +468,7 @@ database "orders" {
 }
 ```
 
-Cấu trúc này có thể được chuyển thành một lời gọi builder:
+This construct can be transformed into a builder call:
 
 ```text
 DatabaseBuilder.create("orders")
@@ -477,21 +477,21 @@ DatabaseBuilder.create("orders")
     .build()
 ```
 
-Hoặc thành một node core khai báo resource có schema chuẩn hóa. Cách chuyển đổi phụ thuộc runtime và kiến trúc DSL.
+Or into a core resource-declaration node with a normalized schema. The transformation choice depends on the runtime and DSL architecture.
 
-### 12.1. Builder không phải lúc nào cũng tương đương
+### 12.1. Builders Are Not Always Equivalent
 
-Nếu builder gọi từng setter theo thứ tự, thứ tự đánh giá và tác dụng phụ có thể khác với cấu trúc khai báo vốn được xem là dữ liệu thuần. Cần xác định liệu các thuộc tính có thứ tự có ý nghĩa hay không và khi nào builder được thực thi.
+If a builder calls setters sequentially, evaluation order and side effects may differ from a declarative construct intended as pure data. One must determine whether property order carries meaning and when the builder is executed.
 
-### 12.2. Validation trước khi thực thi
+### 12.2. Validation Before Execution
 
-Một DSL khai báo thường muốn kiểm tra toàn bộ cấu hình trước khi tạo tài nguyên. Vì vậy, desugaring thành lời gọi builder không nên vô tình thực hiện I/O ngay trong lúc phân tích cú pháp. Có thể tạo một mô hình cấu hình lõi rồi để runtime áp dụng sau validation.
+A declarative DSL often wants to validate the entire configuration before creating resources. Therefore, desugaring into builder calls should not accidentally perform I/O during syntax analysis. A core configuration model can be built first, allowing the runtime to apply it after validation.
 
-## 13. Desugaring và bảo toàn ngữ nghĩa
+## 13. Desugaring and Semantic Preservation
 
-Một phép desugaring đúng cần bảo toàn hành vi theo định nghĩa ngữ nghĩa của DSL. Đây thường được gọi là **semantic preservation**.
+A valid desugaring must preserve behavior as defined by the DSL's semantics. This is commonly called **semantic preservation**.
 
-Có thể diễn đạt trực giác:
+Intuitively, this can be expressed as:
 
 \[
 \operatorname{Meaning}(source)
@@ -499,43 +499,43 @@ Có thể diễn đạt trực giác:
 \operatorname{Meaning}(desugar(source))
 \]
 
-Ký hiệu trên biểu thị hai dạng phải tương đương theo những quan sát mà DSL cam kết. Tùy ngôn ngữ, các quan sát có thể gồm giá trị, trạng thái cuối, thứ tự I/O, ngoại lệ, thời điểm đánh giá và luồng điều khiển.
+This notation indicates that the two forms must be equivalent with respect to the observations guaranteed by the DSL. Depending on the language, observations may include return values, final state, I/O order, exceptions, evaluation timing, and control flow.
 
-### 13.1. Thứ tự đánh giá
+### 13.1. Evaluation Order
 
-Nếu DSL quy định đánh giá từ trái sang phải, desugaring phải giữ thứ tự đó. Không được chuyển biểu thức thành các lời gọi tạm theo thứ tự khác nếu các biểu thức có tác dụng phụ.
+If the DSL specifies left-to-right evaluation, desugaring must preserve that order. Expressions must not be rearranged into temporary calls in a different order if they have side effects.
 
-Ví dụ:
+For example:
 
 ```text
 combine(nextId(), writeAudit())
 ```
 
-Nếu `nextId()` phải chạy trước `writeAudit()`, core representation cần giữ thứ tự này.
+If `nextId()` must run before `writeAudit()`, the core representation must maintain this order.
 
-### 13.2. Số lần đánh giá
+### 13.2. Evaluation Count
 
-Một biểu thức trong cú pháp đường có thể chỉ được đánh giá một lần. Nếu phép chuyển đổi sao chép biểu thức vào nhiều vị trí, nó có thể được đánh giá nhiều lần.
+An expression in syntactic sugar may be meant to evaluate only once. If the transformation duplicates the expression across multiple positions, it could be evaluated multiple times.
 
-Ví dụ, `getValue()` trong `x += getValue()` chỉ nên được gọi một lần. Desugaring phải dùng temporary để giữ kết quả.
+For example, `getValue()` in `x += getValue()` should be called only once. Desugaring must use a temporary to hold the result.
 
-### 13.3. Tác dụng phụ
+### 13.3. Side Effects
 
-Desugaring phải giữ nguyên những tác động quan sát được như ghi dữ liệu, phát sự kiện hoặc thay đổi trạng thái. Không được bỏ một lời gọi chỉ vì giá trị trả về không được sử dụng nếu lời gọi đó có hiệu ứng.
+Desugaring must preserve observable effects such as writing data, emitting events, or mutating state. A call must not be dropped merely because its return value is unused if that call has side effects.
 
-### 13.4. Ngoại lệ và lỗi
+### 13.4. Exceptions and Errors
 
-Thứ tự đánh giá có thể quyết định lỗi nào xảy ra trước. Nếu cú pháp đường đánh giá một biểu thức trước biểu thức khác, dạng core phải giữ thứ tự để ngoại lệ và diagnostic runtime không thay đổi bất ngờ.
+Evaluation order can determine which error occurs first. If syntactic sugar evaluates one expression before another, the core form must preserve that order so exceptions and runtime diagnostics do not change unexpectedly.
 
-### 13.5. Phạm vi và binding
+### 13.5. Scope and Binding
 
-Biến tạm được tạo trong quá trình desugaring không được làm xung đột với tên do người dùng khai báo. Compiler cần tạo tên nội bộ hoặc symbol ID riêng, đồng thời giữ đúng lexical scope.
+Temporary variables created during desugaring must not collide with user-declared names. The compiler needs to generate internal names or distinct symbol IDs while maintaining proper lexical scope.
 
-## 14. Hygiene và tên biến tạm
+## 14. Hygiene and Temporary Variable Names
 
-Khi desugaring tạo biến mới, cần tránh capture hoặc shadowing ngoài ý muốn.
+When desugaring introduces new variables, accidental capture or shadowing must be avoided.
 
-Ví dụ người dùng viết:
+For example, a user writes:
 
 ```text
 let temp = 100
@@ -544,31 +544,31 @@ repeat 2 times {
 }
 ```
 
-Nếu compiler cũng tạo biến tạm tên `temp`, nó có thể che khuất biến của người dùng hoặc khiến tham chiếu bên trong thân vòng lặp trỏ sai symbol.
+If the compiler also creates a temporary variable named `temp`, it might shadow the user's variable or cause references inside the loop body to resolve to the wrong symbol.
 
-### 14.1. Fresh names
+### 14.1. Fresh Names
 
-Compiler thường tạo tên nội bộ duy nhất như:
+Compilers often generate unique internal names such as:
 
 ```text
 __desugar_counter_17
 ```
 
-Tuy nhiên, chỉ tạo chuỗi tên khó trùng không phải giải pháp mạnh nhất. Một AST có thể dùng symbol ID hoặc identifier được đánh dấu internal để bảo đảm không nhầm với tên nguồn.
+However, generating hard-to-collide name strings alone is not the strongest solution. An AST can use symbol IDs or identifiers marked internal to guarantee they cannot be confused with source names.
 
-### 14.2. Scope chính xác
+### 14.2. Accurate Scope
 
-Biến tạm phải được khai báo trong phạm vi nhỏ nhất phù hợp với ngữ nghĩa. Nếu biến chỉ cần trong một vòng lặp, không nên để nó trở thành biến công khai của module.
+Temporary variables must be declared in the smallest scope appropriate for semantics. If a variable is needed only within a loop, it should not become a module-public variable.
 
-### 14.3. Hygiene và macro
+### 14.3. Hygiene and Macros
 
-Hygienic macro là cơ chế rộng hơn desugaring đơn giản. Nó bảo đảm định danh được tạo bởi macro không vô tình bắt giữ định danh ở nơi gọi, và ngược lại. Một hệ thống desugaring có thể cần một số nguyên tắc hygiene tương tự khi tạo biến hoặc mở rộng cú pháp.
+Hygienic macros are a broader mechanism than simple desugaring. They ensure identifiers introduced by a macro do not accidentally capture identifiers at the call site, and vice versa. A desugaring system may require similar hygiene principles when creating variables or expanding syntax.
 
-Không phải mọi phép desugaring đều là macro expansion. Desugaring thường là biến đổi có quy tắc cố định do compiler định nghĩa; macro có thể cho phép người dùng hoặc thư viện định nghĩa phép mở rộng mới.
+Not all desugaring is macro expansion. Desugaring usually consists of fixed transformations defined by the compiler; macros can allow users or libraries to define new expansion rules.
 
-## 15. Desugaring pattern matching
+## 15. Desugaring Pattern Matching
 
-Một DSL có thể hỗ trợ `match`:
+A DSL may support `match`:
 
 ```text
 match result {
@@ -577,9 +577,9 @@ match result {
 }
 ```
 
-Nếu core language chỉ có kiểm tra tag, điều kiện và truy cập trường, compiler có thể chuyển pattern matching thành chuỗi kiểm tra.
+If the core language only has tag checks, conditionals, and field access, the compiler can convert pattern matching into a chain of checks.
 
-Biểu diễn khái niệm:
+Conceptual representation:
 
 ```text
 let temp = result
@@ -596,31 +596,31 @@ if temp.tag == Success {
 
 ### 15.1. Exhaustiveness
 
-Trước hoặc trong quá trình desugaring, compiler có thể kiểm tra mọi trường hợp của kiểu sum type đã được bao phủ chưa. Nếu `Result` chỉ có `Success` và `Failure`, hai nhánh trên là đầy đủ.
+Before or during desugaring, the compiler can verify whether all cases of a sum type are covered. If `Result` has only `Success` and `Failure`, the two branches above are exhaustive.
 
-### 15.2. Pattern lồng nhau
+### 15.2. Nested Patterns
 
-Pattern có thể chứa tuple, record, literal hoặc pattern lồng. Việc chuyển đổi có thể cần tạo cây quyết định (*decision tree*) để tránh kiểm tra lặp và giữ đúng thứ tự.
+Patterns may contain tuples, records, literals, or nested patterns. Conversion may require building a *decision tree* to avoid redundant checks and preserve proper order.
 
-### 15.3. Guard
+### 15.3. Guards
 
-Một nhánh có guard như:
+A branch with a guard such as:
 
 ```text
 Success(value) if value > 0 => use(value)
 ```
 
-cần kiểm tra pattern trước, sau đó mới đánh giá guard. Nếu guard thất bại, quá trình matching có thể tiếp tục nhánh tiếp theo theo ngữ nghĩa DSL. Desugaring phải giữ thứ tự và phạm vi binding.
+must check the pattern first, then evaluate the guard. If the guard fails, matching continues to the next branch according to DSL semantics. Desugaring must preserve evaluation order and binding scope.
 
-## 16. Desugaring comprehension và pipeline
+## 16. Desugaring Comprehensions and Pipelines
 
-DSL dữ liệu có thể cung cấp list comprehension:
+Data DSLs may offer list comprehensions:
 
 ```text
 activeNames = [user.name for user in users if user.active]
 ```
 
-Nếu core language chỉ có iterator và vòng lặp, có thể chuyển thành:
+If the core language only has iterators and loops, it can be transformed into:
 
 ```text
 let result = newList()
@@ -631,71 +631,71 @@ for user in users {
 }
 ```
 
-### 16.1. Thứ tự duyệt
+### 16.1. Traversal Order
 
-Nếu comprehension lồng nhiều vòng lặp, thứ tự duyệt phải được giữ. Ví dụ:
+If a comprehension nests multiple loops, traversal order must be preserved. For example:
 
 ```text
 [(x, y) for x in xs for y in ys]
 ```
 
-thường có nghĩa với mỗi `x`, duyệt tất cả `y`. Đổi thứ tự hai vòng lặp có thể thay đổi thứ tự phần tử và tác dụng phụ trong điều kiện hoặc biểu thức.
+typically means for each `x`, iterate over all `y`. Swapping the two loops can change element order and side effects in conditions or expressions.
 
-### 16.2. Lazy và eager evaluation
+### 16.2. Lazy vs. Eager Evaluation
 
-Một comprehension có thể tạo danh sách ngay (*eager*) hoặc tạo luồng giá trị lười (*lazy*). Chuyển lazy sequence thành list eagerly có thể làm thay đổi thời điểm đánh giá, bộ nhớ sử dụng và tác dụng phụ.
+A comprehension might build a list immediately (*eager*) or produce a *lazy* stream of values. Converting a lazy sequence into an eager list can change evaluation timing, memory usage, and side effects.
 
-Desugaring cần giữ mô hình đánh giá mà DSL công bố. Nếu core language không biểu diễn được lazy sequence, có thể cần thêm iterator/generator primitive thay vì hạ tất cả thành danh sách.
+Desugaring must preserve the evaluation model declared by the DSL. If the core language cannot express lazy sequences, iterator/generator primitives may need to be added rather than lowering everything to lists.
 
-### 16.3. Pipeline operator
+### 16.3. Pipeline Operator
 
-Một cú pháp pipeline:
+A pipeline syntax:
 
 ```text
 orders |> filter(isPaid) |> map(total) |> sum
 ```
 
-có thể được chuyển thành lời gọi lồng nhau:
+can be transformed into nested calls:
 
 ```text
 sum(map(filter(orders, isPaid), total))
 ```
 
-Phép biến đổi phải xác định cách truyền đối số, xử lý hàm nhiều tham số, thứ tự đánh giá và việc pipeline có lazy hay eager.
+The transformation must define how arguments are passed, how multi-parameter functions are handled, evaluation order, and whether the pipeline is lazy or eager.
 
-## 17. Desugaring và type checking
+## 17. Desugaring and Type Checking
 
-Thứ tự giữa type checking và desugaring là quyết định kiến trúc quan trọng.
+The ordering between type checking and desugaring is an important architectural decision.
 
-### 17.1. Desugar trước type checking
+### 17.1. Desugar Before Type Checking
 
-Ưu điểm:
+Pros:
 
-- Type checker chỉ cần xử lý core AST.
-- Những cú pháp tương đương dùng chung quy tắc kiểu.
-- Có thể giảm số trường hợp trong semantic analyzer.
+- The type checker only needs to handle the core AST.
+- Equivalent syntaxes share the same type rules.
+- Can reduce the number of cases in the semantic analyzer.
 
-Hạn chế:
+Cons:
 
-- Một số cú pháp bề mặt cần kiểm tra kiểu riêng trước khi chuyển đổi.
-- Diagnostic có thể khó gắn với cú pháp ban đầu nếu mất source mapping.
-- Thông tin về ý định của người dùng có thể bị loại bỏ quá sớm.
+- Some surface syntaxes require dedicated type checks before transformation.
+- Diagnostics can be hard to tie back to original syntax if source mapping is lost.
+- Information about user intent may be discarded too early.
 
-### 17.2. Type check trước desugaring
+### 17.2. Type Check Before Desugaring
 
-Ưu điểm:
+Pros:
 
-- Có thể kiểm tra quy tắc kiểu đặc thù của cú pháp bề mặt.
-- Dễ tạo diagnostic theo khái niệm mà người dùng đã viết.
+- Can enforce type rules specific to surface syntax.
+- Easier to produce diagnostics using concepts the user wrote.
 
-Hạn chế:
+Cons:
 
-- Type checker phải hiểu nhiều node bề mặt hơn.
-- Có thể lặp logic kiểu giữa cú pháp đường và core construct tương ứng.
+- The type checker must understand more surface nodes.
+- Type logic may be duplicated between syntactic sugar and corresponding core constructs.
 
-### 17.3. Hybrid approach
+### 17.3. Hybrid Approach
 
-Một compiler có thể thực hiện một số bước trước và sau desugaring:
+A compiler can perform certain steps before and after desugaring:
 
 ```text
 Surface AST
@@ -713,35 +713,35 @@ Core type checking
 IR lowering
 ```
 
-Ví dụ, compiler có thể resolve tên và kiểm tra số lượng tham số của cú pháp đặc biệt trước, rồi desugar và dùng type checker lõi cho phần còn lại.
+For example, the compiler can resolve names and check parameter counts of special syntax first, then desugar and rely on the core type checker for the rest.
 
-## 18. Source mapping và diagnostic sau desugaring
+## 18. Source Mapping and Diagnostics After Desugaring
 
-Sau desugaring, một node core có thể được tạo từ nhiều node nguồn, hoặc nhiều node core cùng bắt nguồn từ một cú pháp bề mặt.
+After desugaring, a single core node may be created from multiple source nodes, or multiple core nodes may originate from one surface construct.
 
-Ví dụ:
+For example:
 
 ```text
 repeat 5 times { work() }
 ```
 
-có thể tạo các node core:
+can produce core nodes for:
 
-- Khai báo biến đếm.
-- Khởi tạo giá trị đếm.
-- Kiểm tra điều kiện.
-- Thực hiện thân vòng lặp.
-- Tăng biến đếm.
+- Declaring the counter variable.
+- Initializing the counter value.
+- Checking the condition.
+- Executing the loop body.
+- Incrementing the counter.
 
-Người dùng không trực tiếp viết những node này. Nếu lỗi phát sinh ở một node core, compiler nên ánh xạ diagnostic về dòng `repeat` hoặc đoạn thân phù hợp.
+The user did not directly write these nodes. If an error arises in a generated core node, the compiler should map the diagnostic back to the `repeat` line or appropriate body span.
 
-### 18.1. Giữ source span
+### 18.1. Preserving Source Spans
 
-Node được tạo có thể mang source span của node bề mặt đã tạo ra nó. Nếu một node core tương ứng với một phần nhỏ cụ thể, có thể giữ span chính xác hơn.
+Generated nodes can carry the source span of the surface node that produced them. If a core node corresponds to a specific sub-part, a more precise span can be kept.
 
-### 18.2. Origin metadata
+### 18.2. Origin Metadata
 
-Compiler có thể lưu metadata như:
+The compiler can store metadata such as:
 
 ```text
 CoreNode {
@@ -751,89 +751,89 @@ CoreNode {
 }
 ```
 
-Nếu node sinh ra từ nhiều nguồn, metadata có thể lưu nhiều origin hoặc một quan hệ expansion.
+If a node originates from multiple sources, metadata can store multiple origins or an expansion relationship.
 
-### 18.3. Diagnostic dễ hiểu
+### 18.3. Understandable Diagnostics
 
-Thông báo lỗi nên ưu tiên khái niệm bề mặt. Ví dụ, thay vì báo “invalid comparison in generated while condition”, có thể báo “số lần lặp của `repeat` phải là số nguyên không âm”.
+Error messages should favor surface concepts. For example, instead of reporting "invalid comparison in generated while condition", report "the iteration count of `repeat` must be a non-negative integer."
 
-Source mapping giúp compiler giữ được trải nghiệm này dù các bước semantic analysis làm việc trên core AST.
+Source mapping lets the compiler maintain this experience even when semantic analysis runs on the core AST.
 
-## 19. Desugaring và macro expansion
+## 19. Desugaring vs. Macro Expansion
 
-Desugaring và macro expansion đều có thể biến đổi cú pháp, nhưng mục đích và mức độ mở rộng khác nhau.
+Both desugaring and macro expansion transform syntax, but their purposes and extensibility differ.
 
-| Tiêu chí | Desugaring | Macro expansion |
+| Criterion | Desugaring | Macro expansion |
 |---|---|---|
-| Nguồn quy tắc | Thường do compiler định nghĩa | Có thể do ngôn ngữ hoặc người dùng/thư viện định nghĩa |
-| Phạm vi | Cú pháp đường đã biết | Có thể tạo cú pháp mới hoặc mở rộng cấu trúc tổng quát |
-| Tính tùy biến | Thường cố định theo phiên bản compiler | Có thể mở rộng theo module hoặc package |
-| Hygiene | Cần quản lý tên tạm và scope | Thường cần cơ chế hygiene rõ ràng |
-| Mục tiêu | Chuyển surface syntax về core syntax | Mở rộng hoặc biến đổi chương trình theo quy tắc macro |
+| Rule source | Usually defined by the compiler | Can be defined by the language, user, or library |
+| Scope | Known syntactic sugar | Can introduce new syntax or general construct transformations |
+| Customizability | Usually fixed per compiler version | Can be extended per module or package |
+| Hygiene | Needs temporary name and scope management | Typically requires explicit hygiene mechanisms |
+| Goal | Convert surface syntax to core syntax | Expand or transform programs according to macro rules |
 
-Một compiler có thể chạy macro expansion trước desugaring, hoặc xen kẽ các bước tùy ngôn ngữ. Cần tránh để macro tạo ra cú pháp mà desugarer không hiểu hoặc để desugarer làm mất metadata cần cho macro diagnostics.
+A compiler may run macro expansion before desugaring, or interleave steps depending on the language. One must avoid having macros generate syntax the desugarer does not understand, or having the desugarer strip metadata needed for macro diagnostics.
 
-## 20. Desugaring và tối ưu hóa
+## 20. Desugaring and Optimization
 
-Desugaring thường không nhằm tối ưu chương trình. Mục tiêu chính là chuyển cú pháp bề mặt thành cấu trúc lõi tương đương.
+Desugaring is generally not aimed at optimizing programs. Its primary goal is translating surface syntax into an equivalent core structure.
 
-Ví dụ:
+For example:
 
 ```text
 unless condition { action() }
 ```
 
-được chuyển thành `if not condition`. Compiler chưa cần quyết định có inline `action`, loại bỏ nhánh không thể xảy ra hay kết hợp basic blocks.
+is transformed into `if not condition`. The compiler does not yet need to decide whether to inline `action`, eliminate unreachable branches, or merge basic blocks.
 
-### 20.1. Tách desugaring và optimization
+### 20.1. Separating Desugaring and Optimization
 
-Tách hai bước giúp:
+Separating the two steps helps:
 
-- Dễ xác định phép biến đổi nào chỉ thay cú pháp.
-- Dễ kiểm tra semantic preservation.
-- Dễ bật/tắt optimization mà vẫn giữ cùng ngữ nghĩa.
-- Dễ phân tích lỗi do frontend hay optimizer gây ra.
+- Easily identify which transformations only alter syntax.
+- Verify semantic preservation more easily.
+- Enable/disable optimizations while keeping identical semantics.
+- Isolate bugs caused by the frontend versus the optimizer.
 
-### 20.2. Có thể có normalization
+### 20.2. Normalization May Follow
 
-Sau desugaring, compiler có thể chuẩn hóa core AST về một dạng thống nhất, ví dụ chuyển mọi vòng lặp về `while`, mọi phép gán mở rộng về assignment cơ bản hoặc mọi pattern thành decision tree. Normalization có thể được xem là một phần của desugaring hoặc một pass riêng.
+After desugaring, the compiler can normalize the core AST into a uniform shape, such as converting all loops to `while`, all compound assignments to basic assignments, or all patterns into decision trees. Normalization can be treated as part of desugaring or as a separate pass.
 
-## 21. Thiết kế core language cho DSL
+## 21. Designing a Core Language for a DSL
 
-Chất lượng desugaring phụ thuộc vào việc core language có đủ primitive để biểu diễn các cấu trúc bề mặt hay không.
+Desugaring quality depends on whether the core language has enough primitives to express surface constructs.
 
-### 21.1. Core quá nhỏ
+### 21.1. Core Too Small
 
-Nếu core chỉ có biến và lời gọi hàm, việc biểu diễn `try/catch`, lazy evaluation hoặc generator có thể rất khó. Compiler có thể phải tạo nhiều runtime helper hoặc mất khả năng giữ nguyên ngữ nghĩa.
+If the core only has variables and function calls, expressing `try/catch`, lazy evaluation, or generators can be very difficult. The compiler may need to generate many runtime helpers or lose the ability to preserve semantics cleanly.
 
-### 21.2. Core quá lớn
+### 21.2. Core Too Large
 
-Nếu core giữ gần như mọi cú pháp bề mặt, desugaring không giảm đáng kể độ phức tạp. Các giai đoạn sau vẫn phải xử lý nhiều loại node và nhiều trường hợp đặc biệt.
+If the core keeps nearly all surface syntax, desugaring does not meaningfully reduce complexity. Later stages still have to handle many node kinds and edge cases.
 
-### 21.3. Chọn primitive theo nhu cầu
+### 21.3. Choosing Primitives Based on Needs
 
-Một core hợp lý thường giữ những khái niệm nền tảng khó biểu diễn hiệu quả bằng các primitive khác, chẳng hạn:
+A well-balanced core typically keeps foundational concepts that are hard to express efficiently with other primitives, such as:
 
-- Conditional branch.
-- Function call và return.
-- Mutable binding hoặc immutable binding.
-- Loop hoặc jump primitives.
-- Exception/effect handling nếu ngôn ngữ cần.
-- Pattern matching primitive nếu không thể hạ an toàn về điều kiện cơ bản.
+- Conditional branches.
+- Function calls and returns.
+- Mutable or immutable bindings.
+- Loop or jump primitives.
+- Exception/effect handling if needed by the language.
+- Pattern matching primitives if they cannot be safely lowered to basic conditionals.
 
-Không nhất thiết phải hạ mọi cấu trúc xuống mức thấp nhất ngay lập tức. Một số node cấp cao có thể tồn tại trong core hoặc IR để backend và optimizer khai thác.
+It is not necessary to lower every construct to the lowest level immediately. Some high-level nodes can remain in the core or IR for the backend and optimizer to leverage.
 
-## 22. Tổ chức desugaring pass
+## 22. Organizing Desugaring Passes
 
-Một compiler có thể triển khai desugaring như một visitor hoặc transformer duyệt AST.
+A compiler can implement desugaring as a visitor or transformer traversing the AST.
 
-Ví dụ giao diện khái niệm:
+Conceptual interface example:
 
 ```text
 desugar(node: SurfaceNode, context: Context): CoreNode
 ```
 
-Mỗi loại node được xử lý theo quy tắc riêng:
+Each node type is processed by its own rule:
 
 ```text
 desugar(Unless(condition, body)):
@@ -848,28 +848,28 @@ desugar(Repeat(count, body)):
                 Block(desugar(body), index = index + 1))))
 ```
 
-Đây là mã giả. Một triển khai thực tế cần xử lý kiểu dữ liệu, source origin, scope, symbol identity, control-flow target và lỗi biến đổi.
+This is pseudocode. A real implementation must handle data types, source origins, scopes, symbol identities, control-flow targets, and transformation errors.
 
-### 22.1. Transformer bất biến
+### 22.1. Immutable Transformers
 
-Một cách thiết kế là tạo AST mới thay vì sửa trực tiếp node cũ. Transformer nhận node bề mặt và trả node core mới. Cách này giúp giữ lại AST nguồn để hiển thị lỗi hoặc debug.
+One design pattern is creating a new AST rather than mutating old nodes in place. The transformer takes a surface node and returns a new core node. This preserves the source AST for error reporting or debugging.
 
 ### 22.2. Context
 
-Context có thể chứa:
+The context may contain:
 
-- Bảng cấp tên tạm.
-- Scope và symbol environment.
-- Kiểu đã biết hoặc thông tin type inference.
-- Source mapping.
+- Temporary name allocator.
+- Scope and symbol environment.
+- Known types or type inference information.
+- Source mappings.
 - Target feature flags.
 - Diagnostic collector.
 
-Context cần được quản lý rõ để phép biến đổi có thể lặp lại và không phụ thuộc trạng thái toàn cục không xác định.
+Context must be managed explicitly so transformations are repeatable and do not depend on non-deterministic global state.
 
-### 22.3. Nhiều pass nhỏ
+### 22.3. Multiple Small Passes
 
-Thay vì một hàm khổng lồ xử lý mọi cú pháp đường, có thể chia thành nhiều pass:
+Instead of one monolithic function handling all syntactic sugar, desugaring can be split into multiple passes:
 
 ```text
 DesugarControlFlow
@@ -879,71 +879,71 @@ DesugarDeclarations
 NormalizeCoreAst
 ```
 
-Thứ tự pass phải được xác định. Một pass có thể tạo node mà pass sau hiểu, nhưng không nên tạo cấu trúc mà pass trước đã chạy rồi.
+Pass ordering must be well-defined. A pass may produce nodes understood by a later pass, but should not emit constructs handled only by an earlier pass.
 
-## 23. Kiểm thử desugaring
+## 23. Testing Desugaring
 
-Phép desugaring cần được kiểm thử như một phép biến đổi ngữ nghĩa, không chỉ kiểm tra AST đầu ra có đúng loại node mong muốn.
+Desugaring must be tested as a semantic transformation, not merely by checking whether the output AST has the expected node kinds.
 
-### 23.1. Kiểm tra cấu trúc đầu ra
+### 23.1. Checking Output Structure
 
-Với:
+For:
 
 ```text
 unless blocked { allow() }
 ```
 
-có thể kiểm tra AST core có dạng `If(Not(blocked), allow(), ...)`.
+tests can check that the core AST has the form `If(Not(blocked), allow(), ...)`.
 
-### 23.2. Kiểm tra số lần đánh giá
+### 23.2. Checking Evaluation Count
 
-Với:
+For:
 
 ```text
 repeat getLimit() times { action() }
 ```
 
-cần xác nhận `getLimit()` chỉ được gọi một lần nếu đó là ngữ nghĩa của surface construct.
+tests must verify that `getLimit()` is called only once if that is the surface construct's semantics.
 
-### 23.3. Kiểm tra thứ tự và tác dụng phụ
+### 23.3. Checking Order and Side Effects
 
-Tạo các biểu thức có log hoặc cập nhật trạng thái để xác nhận thứ tự đánh giá trước và sau desugaring tương đương.
+Construct expressions that log or update state to verify that evaluation order before and after desugaring is equivalent.
 
-### 23.4. Kiểm tra scope và capture
+### 23.4. Checking Scope and Capture
 
-Tạo chương trình có biến trùng với tên mà compiler thường dùng cho temporary. Kết quả phải giữ tham chiếu đúng symbol nguồn.
+Create programs with variables matching the names the compiler typically generates for temporaries. The result must still bind references to the right source symbols.
 
-### 23.5. Kiểm tra lỗi và source mapping
+### 23.5. Checking Errors and Source Mapping
 
-Nếu node core gây lỗi, diagnostic cần trỏ về vị trí bề mặt có ý nghĩa. Không nên chỉ hiển thị tên biến tạm hoặc node được sinh tự động.
+If a core node triggers an error, diagnostics must point to a meaningful surface location. It should not merely show temporary variable names or auto-generated nodes.
 
-### 23.6. Kiểm tra tương đương thực thi
+### 23.6. Checking Execution Equivalence
 
-Với một tập chương trình mẫu, có thể so sánh quan sát của chương trình surface chạy qua interpreter tham chiếu với chương trình core sau desugaring. Quan sát có thể gồm giá trị trả về, trạng thái cuối, thứ tự sự kiện và lỗi.
+For a suite of sample programs, compare observable execution of the surface program via a reference interpreter against the core program after desugaring. Observations may include return values, final state, event order, and errors.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-**Chỉ thay cú pháp bằng đoạn mã trông tương tự.** Phép chuyển đổi phải giữ ngữ nghĩa, không chỉ giữ hình thức.
+**Replacing syntax with similar-looking code only.** Transformations must preserve semantics, not merely appearance.
 
-**Đánh giá biểu thức nhiều lần.** Khi mở rộng `+=`, optional chaining hoặc vòng lặp, cần lưu kết quả trung gian nếu biểu thức nguồn chỉ được đánh giá một lần.
+**Evaluating expressions multiple times.** When expanding `+=`, optional chaining, or loops, store intermediate results if the source expression is meant to evaluate once.
 
-**Làm mất short-circuit.** Chuyển `and` hoặc `or` thành lời gọi hàm thông thường có thể khiến cả hai vế đều được đánh giá.
+**Breaking short-circuiting.** Translating `and` or `or` into normal function calls can cause both operands to be evaluated.
 
-**Tạo biến tạm có thể xung đột.** Tên do compiler sinh cần fresh identity và scope chính xác.
+**Generating colliding temporary variables.** Compiler-generated names need fresh identities and accurate scopes.
 
-**Làm mất source location.** Diagnostic sau desugaring phải truy ngược được về cú pháp người dùng viết.
+**Losing source locations.** Diagnostics after desugaring must trace back to user-written syntax.
 
-**Trộn desugaring với optimization.** Khi hai loại biến đổi nằm trong cùng pass không rõ ranh giới, việc chứng minh và tìm lỗi trở nên khó hơn.
+**Mixing desugaring with optimization.** When both types of transformations sit in the same pass without clear boundaries, proving correctness and debugging become harder.
 
-**Hạ quá nhiều cấu trúc xuống core quá sớm.** Một số cấu trúc cấp cao vẫn có giá trị cho type checking, diagnostics, optimization hoặc backend.
+**Lowering too many constructs into the core too early.** Some high-level constructs remain valuable for type checking, diagnostics, optimization, or backends.
 
-**Bỏ qua thứ tự đánh giá và ngoại lệ.** Thay đổi thứ tự có thể làm chương trình quan sát được hành vi khác.
+**Ignoring evaluation order and exceptions.** Changing order can cause programs to exhibit different observable behavior.
 
-**Giả định mọi cú pháp đường đều có thể hạ thành lời gọi hàm.** Short-circuit, binding, control flow và lazy evaluation có thể cần primitive chuyên biệt.
+**Assuming all syntactic sugar can be lowered to function calls.** Short-circuiting, bindings, control flow, and lazy evaluation may require dedicated primitives.
 
-## 25. Ví dụ tổng hợp: DSL workflow
+## 25. End-to-End Example: Workflow DSL
 
-Giả sử DSL workflow hỗ trợ:
+Suppose a workflow DSL supports:
 
 ```text
 workflow notifyCustomer(order) {
@@ -959,53 +959,53 @@ workflow notifyCustomer(order) {
 }
 ```
 
-Core language có thể hỗ trợ:
+The core language can support:
 
-- Biến và temporary.
-- `while` và `if`.
-- Function call.
-- Kiểm tra null.
+- Variables and temporaries.
+- `while` and `if`.
+- Function calls.
+- Null checks.
 - Exception handling.
 - Assignment.
 
-Các phép desugaring có thể được tổ chức:
+Desugaring passes can be organized as:
 
-1. `repeat 2 times` thành temporary counter và `while`.
-2. `retry ... on NetworkError` thành vòng điều khiển thử lại với handler lỗi phù hợp.
-3. `unless condition` thành `if not condition`.
-4. Optional chaining thành kiểm tra null lồng nhau với temporary.
-5. `??` thành kiểm tra null và chọn giá trị mặc định.
+1. `repeat 2 times` into a temporary counter and `while`.
+2. `retry ... on NetworkError` into a retry control loop with an appropriate error handler.
+3. `unless condition` into `if not condition`.
+4. Optional chaining into nested null checks with temporaries.
+5. `??` into a null check and default value selection.
 
-Thứ tự các bước cần bảo đảm các pass hiểu được node mà pass trước tạo ra. `retry` có thể cần giữ lại thông tin loại lỗi và ranh giới tác vụ cho đến khi exception lowering xử lý. Optional chaining cần giữ đúng số lần đánh giá từng receiver. `repeat` cần đánh giá số lần lặp đúng theo quy tắc DSL.
+Pass ordering must ensure later passes understand nodes produced by earlier passes. `retry` may need to retain error type info and task boundaries until exception lowering processes it. Optional chaining must preserve exact evaluation counts for each receiver. `repeat` must evaluate its iteration count strictly according to DSL rules.
 
-Sau desugaring, type checker và backend có thể làm việc với core AST thống nhất hơn, trong khi source mapping vẫn cho phép diagnostics hiển thị `repeat`, `unless`, `?.` hoặc `??` như người dùng đã viết.
+After desugaring, the type checker and backend can operate on a more uniform core AST, while source mappings still allow diagnostics to display `repeat`, `unless`, `?.`, or `??` as written by the user.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- Desugaring chuyển cú pháp đường của surface language thành cấu trúc đơn giản hơn trong core language.
-- Syntactic sugar giúp DSL dễ viết và dễ đọc; core language giúp compiler dùng chung các giai đoạn semantic analysis, optimization và code generation.
-- Desugaring khác parsing: parser tạo AST bề mặt, còn desugarer biến đổi AST đó.
-- Desugaring không đồng nghĩa với code generation; kết quả thường vẫn là AST hoặc biểu diễn trung gian.
-- Semantic preservation yêu cầu giữ giá trị, trạng thái, thứ tự đánh giá, số lần đánh giá, tác dụng phụ, ngoại lệ và scope theo hợp đồng DSL.
-- Temporary và symbol identity giúp tránh đánh giá lặp và tránh capture tên.
-- Short-circuit, optional chaining, vòng lặp và gán kết hợp là các ví dụ cần xử lý cẩn thận.
-- Source mapping giúp diagnostic sau biến đổi vẫn trỏ về cú pháp bề mặt.
-- Desugaring khác macro expansion; macro thường mở rộng khả năng tùy biến cú pháp rộng hơn.
-- Tách desugaring khỏi optimization giúp compiler dễ hiểu, kiểm thử và bảo trì.
+- Desugaring translates syntactic sugar from the surface language into simpler constructs in the core language.
+- Syntactic sugar makes a DSL easier to write and read; a core language lets the compiler share semantic analysis, optimization, and code generation stages.
+- Desugaring differs from parsing: the parser builds the surface AST, while the desugarer transforms that AST.
+- Desugaring is not synonymous with code generation; the result is usually still an AST or intermediate representation.
+- Semantic preservation requires maintaining values, state, evaluation order, evaluation counts, side effects, exceptions, and scope per the DSL contract.
+- Temporaries and symbol identities prevent duplicate evaluations and variable capture.
+- Short-circuiting, optional chaining, loops, and compound assignments are cases that require careful handling.
+- Source mapping keeps post-transformation diagnostics pointing back to surface syntax.
+- Desugaring differs from macro expansion; macros typically provide broader syntactic extensibility.
+- Separating desugaring from optimization makes the compiler easier to understand, test, and maintain.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Desugaring là gì? Syntactic sugar và core language khác nhau như thế nào?
-2. Vì sao một DSL có thể cung cấp nhiều cú pháp bề mặt nhưng chỉ cần một tập core construct nhỏ?
-3. Phân biệt parsing, desugaring, lowering và code generation.
-4. Khi chuyển `repeat calculateLimit() times`, vì sao cần lưu kết quả `calculateLimit()` vào temporary?
-5. Vì sao không thể luôn chuyển `a and b` thành lời gọi hàm `and(a, b)`?
-6. Khi desugar `getAccount().balance += fee()`, cần bảo đảm điều gì về số lần gọi `getAccount()`?
-7. Optional chaining cần giữ những thuộc tính ngữ nghĩa nào?
-8. Vì sao biến tạm do compiler sinh cần fresh identity và scope riêng?
-9. Semantic preservation cần xem xét những quan sát nào ngoài giá trị trả về?
-10. Source mapping giúp người dùng như thế nào khi lỗi phát sinh trong node core được sinh tự động?
-11. Desugaring khác macro expansion ở mục tiêu và khả năng mở rộng ra sao?
-12. Hãy mô tả cách hạ `for item in items` thành vòng lặp iterator và giải thích cách giữ đúng `break`/`continue`.
-13. Khi nào nên giữ một cấu trúc cấp cao trong core hoặc IR thay vì hạ ngay thành primitive thấp hơn?
-14. Hãy đề xuất các trường hợp cần kiểm thử để chứng minh phép desugaring của một toán tử tiện lợi không làm thay đổi tác dụng phụ.
+1. What is desugaring? How do syntactic sugar and the core language differ?
+2. Why might a DSL provide rich surface syntax while needing only a small set of core constructs?
+3. Distinguish parsing, desugaring, lowering, and code generation.
+4. When translating `repeat calculateLimit() times`, why should the result of `calculateLimit()` be stored in a temporary?
+5. Why can't `a and b` always be translated into a function call `and(a, b)`?
+6. When desugaring `getAccount().balance += fee()`, what must be guaranteed about the number of times `getAccount()` is called?
+7. Which semantic properties must optional chaining preserve?
+8. Why do compiler-generated temporary variables need fresh identities and separate scopes?
+9. Besides return values, what observations must semantic preservation consider?
+10. How does source mapping help users when errors occur in auto-generated core nodes?
+11. How does desugaring differ from macro expansion in purpose and extensibility?
+12. Describe how to lower `for item in items` into an iterator loop and explain how to preserve `break`/`continue`.
+13. When should a high-level construct be kept in the core or IR instead of immediately lowering it to lower-level primitives?
+14. Propose test cases to prove that desugaring a convenience operator does not alter side effects.

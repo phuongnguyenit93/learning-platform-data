@@ -1,52 +1,52 @@
-# Biến đổi giá trị bằng map, flatMap và kết hợp Provider trong Gradle
+# Transforming Values with `map`, `flatMap`, and Combining Providers in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một giá trị cấu hình Gradle có thể chỉ được biết khi đọc Gradle property, biến môi trường hoặc đầu ra của task khác. Nếu lấy giá trị đó quá sớm bằng **get()**, build dễ mất tính lười (lazy), tạo lỗi thứ tự cấu hình hoặc làm Gradle không theo dõi được quan hệ task. **Provider** giúp biểu diễn một giá trị *có thể chưa sẵn sàng*, còn **map**, **flatMap** và **zip** giúp tạo những giá trị dẫn xuất mà chưa buộc chúng phải được tính ngay.
+A Gradle configuration value may only be known when reading a Gradle property, an environment variable, or another task's output. Retrieving that value too early with **get()** can break laziness, create configuration-ordering bugs, or prevent Gradle from tracking task relationships. **Provider** represents a value *that might not be ready yet*, while **map**, **flatMap**, and **zip** create derived values without forcing immediate computation.
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Provider<T>** (nguồn giá trị để đọc) với **Property<T>** (giá trị có thể cấu hình và cũng là Provider).
-2. Dùng **map** để biến một giá trị **T → R** mà vẫn nhận về **Provider<R>**.
-3. Dùng **flatMap** khi hàm biến đổi trả về **Provider<R>**, chẳng hạn chọn nguồn cấu hình theo một giá trị khác hoặc nối output của task.
-4. Dùng **zip** để kết hợp hai Provider và nối nhiều phép kết hợp theo chuỗi.
-5. Hiểu trường hợp **Provider không có giá trị**, **orElse**, **getOrElse**, **isPresent** và quy tắc xử lý null.
-6. Truyền Provider vào **Property.set(provider)** hoặc input của task để Gradle duy trì phép tính lazy và task dependencies.
-7. Nhận biết lỗi như gọi **get()** ở configuration phase, tạo **Provider<Provider<T>>**, bỏ lỡ dependency của producer, hoặc gây tác dụng phụ trong transformer.
+1. Distinguish **Provider<T>** (a read-only value source) from **Property<T>** (a configurable value that is also a Provider).
+2. Use **map** to transform a value **T → R** while still returning a **Provider<R>**.
+3. Use **flatMap** when the transformation function returns a **Provider<R>**, such as selecting a configuration source based on another value or wiring a task output.
+4. Use **zip** to combine two Providers and chain multiple combinations.
+5. Understand **absent Providers**, **orElse**, **getOrElse**, **isPresent**, and null handling rules.
+6. Pass Providers into **Property.set(provider)** or task inputs so Gradle maintains lazy evaluation and task dependencies.
+7. Recognize errors such as calling **get()** during the configuration phase, creating **Provider<Provider<T>>**, dropping producer dependencies, or causing side effects inside transformers.
 
-Bài dùng **Gradle Groovy DSL** trong **build.gradle** làm ví dụ chính; có bảng đối chiếu **Kotlin DSL** ở cuối. Những câu lệnh mẫu được thực hiện trong dự án Gradle có Wrapper đáng tin cậy.
+This lesson uses **Gradle Groovy DSL** in **build.gradle** as the primary examples; a **Kotlin DSL** comparison appears near the end. Sample commands are run in a Gradle project with a reliable Wrapper.
 
-## 1. Nhắc lại: Provider là gì và vì sao cần biến đổi giá trị?
+## 1. Recap: What Is a Provider and Why Transform Values?
 
-**Provider<T>** mô tả một giá trị kiểu T mà Gradle có thể tính hoặc cung cấp theo yêu cầu. Có Provider luôn có giá trị; có Provider có thể **absent** nếu nguồn chưa tồn tại. Provider cũng có thể mang **thông tin dependency của task** đã tạo ra giá trị ấy.
+**Provider<T>** describes a value of type `T` that Gradle can compute or supply on demand. Some Providers always have a value; others may be **absent** if the source does not exist. A Provider can also carry **dependency metadata of the task** that produced the value.
 
-Ví dụ một Gradle property được truyền bằng **-Pservice=orders**:
+Example of a Gradle property passed via **-Pservice=orders**:
 
 ~~~groovy
 def service = providers.gradleProperty('service')
 ~~~
 
-Ở dòng này **service** có kiểu ý nghĩa **Provider<String>**. Nó chưa phải chuỗi **"orders"**. Nếu gọi **service.get()**, bạn yêu cầu lấy giá trị ngay, và thao tác sẽ thất bại nếu property **service** không có.
+On this line, **service** has the semantic type **Provider<String>**. It is not the string **"orders"** yet. Calling **service.get()** requests the value immediately, and that operation will fail if the **service** property is absent.
 
-Cách cung cấp mặc định mà vẫn giữ Provider:
+How to supply a default while keeping it a Provider:
 
 ~~~groovy
 def service = providers.gradleProperty('service').orElse('orders')
 ~~~
 
-**orElse('orders')** trả về **một Provider mới**, lấy giá trị gốc nếu có; nếu gốc không có thì dùng chuỗi **orders**. Nó không phải câu lệnh lấy giá trị ngay.
+**orElse('orders')** returns **a new Provider**, taking the original value if present, or using **orders** if absent. It is not an immediate retrieval statement.
 
-Có hai loại API thường gặp:
+There are two common API categories:
 
-| Kiểu/API | Vai trò | Ví dụ |
+| Type/API | Role | Example |
 | --- | --- | --- |
-| **Provider<T>** | Giá trị được đọc/biến đổi; không có API thay giá trị qua **set** | **providers.gradleProperty('service')** |
-| **Property<T>** | Provider có thể cấu hình bằng **set**, **convention** và các quy tắc hoàn tất | **objects.property(String)** |
-| **RegularFileProperty** | Property cho đường dẫn file theo mô hình Gradle | **objects.fileProperty()** |
-| **DirectoryProperty** | Property cho thư mục theo mô hình Gradle | **objects.directoryProperty()** |
-| **TaskProvider<T>** | Đại diện cho Task được đăng ký lazy | **tasks.register('generate')** |
+| **Provider<T>** | Value to read/transform; has no **set** API to change its value | **providers.gradleProperty('service')** |
+| **Property<T>** | Provider configurable via **set**, **convention**, and finalization rules | **objects.property(String)** |
+| **RegularFileProperty** | Property for a file path in Gradle's model | **objects.fileProperty()** |
+| **DirectoryProperty** | Property for a directory in Gradle's model | **objects.directoryProperty()** |
+| **TaskProvider<T>** | Represents a lazily registered Task | **tasks.register('generate')** |
 
-Bạn có thể đặt Provider thành nguồn của Property:
+You can set a Provider as a Property's source:
 
 ~~~groovy
 def endpoint = objects.property(String)
@@ -55,9 +55,9 @@ def source = providers.gradleProperty('endpoint').orElse('http://localhost')
 endpoint.set(source)
 ~~~
 
-Đây là **kết nối lười**: endpoint phụ thuộc source, thay vì đọc source rồi sao chép một chuỗi ngay trong configuration phase.
+This is **lazy wiring**: `endpoint` depends on `source`, instead of reading `source` and copying a string immediately during the configuration phase.
 
-### 1.1. Một sơ đồ về dòng dữ liệu
+### 1.1. A Data Flow Diagram
 
 ~~~text
 Provider<String>  ── map(T -> R) ──> Provider<R>
@@ -69,19 +69,19 @@ Provider<A> ─┐
 Provider<B> ─┘
 ~~~
 
-**map** tạo giá trị mới; **flatMap** chuyển tới một Provider mới; **zip** kết hợp hai nguồn. Cả ba đều tạo ra Provider có thể tiếp tục kết hợp hoặc gắn vào task input.
+**map** produces a new value; **flatMap** switches to a new Provider; **zip** combines two sources. All three produce a Provider that can be further combined or attached to a task input.
 
-**Lazy không có nghĩa transformer bắt buộc chỉ chạy đúng một lần.** Gradle có thể truy vấn Provider nhiều lần, hoặc cấu hình cache có thể materialize một phần chuỗi tính toán. Transformer nên là hàm **thuần**, không ghi file, không chạy lệnh ngoài và không thay đổi global state.
+**Lazy does not mean a transformer is guaranteed to run strictly once.** Gradle may query a Provider multiple times, or the configuration cache may materialize part of the computation chain. Transformers should be **pure** functions—no file writes, external process launches, or global state mutations.
 
-## 2. map: biến đổi giá trị thường mà chưa lấy giá trị ngay
+## 2. `map`: Transforming a Plain Value Without Reading Immediately
 
-**Chữ ký về mặt ý tưởng:**
+**Conceptual signature:**
 
 ~~~text
 Provider<T>.map(T -> R) : Provider<R>
 ~~~
 
-Ví dụ từ **service** là chuỗi thành chữ in hoa:
+Example turning **service** into uppercase:
 
 ~~~groovy
 def service = providers.gradleProperty('service').orElse('orders')
@@ -90,14 +90,14 @@ def upperService = service.map { value ->
 }
 ~~~
 
-Ở đây:
+Here:
 
 - **service**: **Provider<String>**.
-- Closure nhận **String** khi nguồn được truy vấn.
-- **value.toUpperCase()** trả về **String**, không phải Provider.
-- **upperService**: **Provider<String>**, giá trị dự kiến là **ORDERS** nếu không truyền **-Pservice**.
+- Closure receives a **String** when the source is queried.
+- **value.toUpperCase()** returns a **String**, not a Provider.
+- **upperService**: **Provider<String>**, expected to yield **ORDERS** if **-Pservice** is not passed.
 
-Có thể nối **map** để thực hiện nhiều bước:
+You can chain **map** for multi-step transformations:
 
 ~~~groovy
 def cleanService = service
@@ -106,32 +106,32 @@ def cleanService = service
     .map { it.replace(' ', '-') }
 ~~~
 
-Với **-Pservice="Order API"**, phép tính logic là:
+With **-Pservice="Order API"**, the logical computation is:
 
 ~~~text
 "Order API" -> "Order API" -> "order api" -> "order-api"
 ~~~
 
-Các closure này chỉ được sử dụng khi Gradle cần giá trị từ Provider dẫn xuất; tạo chuỗi **map** không có nghĩa chuỗi đã được tính tại dòng khai báo.
+These closures are evaluated only when Gradle needs a value from the derived Provider; constructing the **map** chain does not compute the string at the declaration line.
 
-**Lưu ý về kiểu:** **Provider.map** không biến đổi kiểu tĩnh của nguồn ban đầu; nó trả về **Provider mới**. Nếu muốn lấy Integer từ String:
+**Note on types:** **Provider.map** does not mutate the static type of the original source; it returns a **new Provider**. To obtain an `Integer` from a `String`:
 
 ~~~groovy
 def portText = providers.gradleProperty('port').orElse('8080')
 def portNumber = portText.map { it.toInteger() }
 ~~~
 
-**portNumber** là Provider của giá trị số nguyên **8080** khi nguồn hợp lệ. Nếu truyền **-Pport=abc**, thao tác **toInteger()** sẽ lỗi **khi Provider được tính**, không nhất thiết ở dòng định nghĩa map. Nên có thông báo validation rõ ràng khi dữ liệu có thể sai.
+**portNumber** is a Provider of the integer **8080** when the source is valid. If **-Pport=abc** is passed, **toInteger()** fails **when the Provider is evaluated**, not necessarily on the `map` definition line. Provide clear validation messages when input data can be invalid.
 
-### 2.1. Không dùng map để tạo Provider lồng nhau
+### 2.1. Do Not Use `map` to Create Nested Providers
 
-Giả sử cấu hình chứa **service** và tên property bổ sung **endpoint.orders**, **endpoint.billing**, ...:
+Suppose configuration includes **service** plus extra property names **endpoint.orders**, **endpoint.billing**, etc.:
 
 ~~~groovy
 def service = providers.gradleProperty('service').orElse('orders')
 ~~~
 
-Nếu viết:
+If you write:
 
 ~~~groovy
 def nested = service.map { name ->
@@ -139,19 +139,19 @@ def nested = service.map { name ->
 }
 ~~~
 
-Closure trả về **Provider<String>**. Về ý nghĩa, bạn nhận **Provider<Provider<String>>**, không phải Provider<String> mong muốn. **map** chỉ biến đổi giá trị; nó không tự động làm phẳng Provider do callback tạo ra.
+The closure returns **Provider<String>**. Semantically, you get **Provider<Provider<String>>**, not the desired `Provider<String>`. **map** only transforms values; it does not automatically flatten a Provider returned by the callback.
 
-Khi transformer trả về Provider, hãy chuyển sang **flatMap**.
+Whenever a transformer returns a Provider, switch to **flatMap**.
 
-## 3. flatMap: chọn hoặc nối một Provider khác
+## 3. `flatMap`: Selecting or Connecting Another Provider
 
-**Chữ ký về ý tưởng:**
+**Conceptual signature:**
 
 ~~~text
 Provider<T>.flatMap(T -> Provider<R>) : Provider<R>
 ~~~
 
-Ví dụ chọn endpoint theo service:
+Example selecting an endpoint based on `service`:
 
 ~~~groovy
 def service = providers.gradleProperty('service').orElse('orders')
@@ -162,29 +162,29 @@ def endpoint = service.flatMap { name ->
 }
 ~~~
 
-Cơ chế:
+Mechanism:
 
-1. **service** chưa được lấy giá trị khi khai báo.
-2. Khi **endpoint** được truy vấn, Gradle lấy giá trị từ **service**.
-3. Nếu service là **orders**, callback tạo Provider cho property **endpoint.orders**.
-4. **flatMap** lấy giá trị từ Provider được trả về, giúp endpoint cuối là **Provider<String>**, không có một Provider lồng bên trong.
-5. Nếu **endpoint.orders** không được khai báo, **orElse** cung cấp **http://orders.internal**.
-6. Với **-Pservice=billing -Pendpoint.billing=https://billing.example.invalid**, kết quả endpoint là chuỗi URL đã truyền.
+1. **service** is not evaluated when declared.
+2. When **endpoint** is queried, Gradle obtains the value from **service**.
+3. If `service` is **orders**, the callback creates a Provider for the property **endpoint.orders**.
+4. **flatMap** unwraps the value from the returned Provider, keeping the final `endpoint` as **Provider<String>** with no nested Provider.
+5. If **endpoint.orders** is not declared, **orElse** supplies **http://orders.internal**.
+6. With **-Pservice=billing -Pendpoint.billing=https://billing.example.invalid**, `endpoint` yields the passed URL string.
 
-Đoạn code là **ví dụ chọn chuỗi cấu hình**, không tự thực hiện HTTP request. Domain **.invalid** trong lệnh minh họa không phải endpoint đang hoạt động.
+This code is an **example of selecting a configuration string**, not performing an actual HTTP request. The **.invalid** domain in the sample command is not a live endpoint.
 
-### 3.1. Khác nhau về loại kết quả của transformer
+### 3.1. Difference in Transformer Return Types
 
-| Phép toán | Closure trả về | Kiểu Provider đầu ra | Dùng trong tình huống |
+| Operation | Closure Returns | Output Provider Type | Use Case |
 | --- | --- | --- | --- |
-| **map** | Giá trị thường **R** | **Provider<R>** | Uppercase, parse số, tạo tên file |
-| **flatMap** | **Provider<R>** | **Provider<R>** | Chọn Gradle property khác, lấy output Property của Task |
-| **map** trả về Provider | **Provider<R>** | Provider lồng nhau về mặt ý nghĩa | Thường là sai mô hình |
-| **flatMap** trả về chuỗi thường | **String** | Sai hợp đồng transformer | Chuyển sang **map** |
+| **map** | Plain value **R** | **Provider<R>** | Uppercasing, parsing numbers, constructing filenames |
+| **flatMap** | **Provider<R>** | **Provider<R>** | Selecting another Gradle property, retrieving a Task output Property |
+| **map** returning a Provider | **Provider<R>** | Semantically nested Provider | Usually the wrong model |
+| **flatMap** returning a plain string | **String** | Breaks transformer contract | Switch to **map** |
 
-**Tư duy nhanh:** hỏi “closure này trả về chuỗi/file/số, hay một Provider?” Trả về dữ liệu thường thì dùng **map**; trả về Provider thì dùng **flatMap**.
+**Quick rule of thumb:** ask “does this closure return a string/file/number, or a Provider?” Returning plain data uses **map**; returning a Provider uses **flatMap**.
 
-### 3.2. flatMap và lựa chọn cấu hình theo môi trường
+### 3.2. `flatMap` and Environment-Based Configuration Selection
 
 ~~~groovy
 def env = providers.gradleProperty('environment').orElse('local')
@@ -195,17 +195,17 @@ def apiUrl = env.flatMap { selected ->
 }
 ~~~
 
-Khi chạy với **-Penvironment=staging -PapiUrl.staging=https://staging.example.invalid**, **apiUrl** phản ánh nguồn tương ứng. Không cần tạo if/else đọc các property khác nhau ngay ở configuration phase.
+When run with **-Penvironment=staging -PapiUrl.staging=https://staging.example.invalid**, **apiUrl** reflects the matching source. There is no need for `if/else` blocks reading different properties eagerly during the configuration phase.
 
-## 4. zip: kết hợp hai Provider độc lập
+## 4. `zip`: Combining Two Independent Providers
 
-**Chữ ký về ý tưởng:**
+**Conceptual signature:**
 
 ~~~text
 Provider<A>.zip(Provider<B>, (A, B) -> R) : Provider<R>
 ~~~
 
-Ví dụ kết hợp service và environment:
+Example combining `service` and `environment`:
 
 ~~~groovy
 def service = providers.gradleProperty('service').orElse('orders')
@@ -216,9 +216,9 @@ def target = service.zip(env) { name, environment ->
 }
 ~~~
 
-**target** là **Provider<String>**. Nếu dùng mặc định, nó mang giá trị **orders@local** khi được truy vấn. Callback có hai đối số là giá trị đã được lấy từ hai Provider; kết quả của callback ở đây là một String.
+**target** is a **Provider<String>**. With defaults, it carries **orders@local** when queried. The callback receives two arguments—the values obtained from the two Providers—and the callback returns a `String` here.
 
-Cách gọi từ **ProviderFactory** cũng hợp lệ trong Gradle hiện đại:
+Calling via **ProviderFactory** is also valid in modern Gradle:
 
 ~~~groovy
 def target = providers.zip(service, env) { name, environment ->
@@ -226,11 +226,11 @@ def target = providers.zip(service, env) { name, environment ->
 }
 ~~~
 
-Hai cách đều kết hợp Provider. Dạng thứ nhất tiện để nối method trên Provider nguồn; dạng thứ hai gọi trực tiếp **ProviderFactory.zip**. Không nhầm với **Groovy List.zip** hoặc các phương thức zip của thư viện khác.
+Both forms combine Providers. The first is convenient for chaining on a source Provider; the second calls **ProviderFactory.zip** directly. Do not confuse it with **Groovy List.zip** or zip utilities from other libraries.
 
-### 4.1. Kết hợp nhiều hơn hai Provider
+### 4.1. Combining More Than Two Providers
 
-Với ba nguồn, có thể zip theo từng bước:
+With three sources, you can zip step by step:
 
 ~~~groovy
 def service = providers.gradleProperty('service').orElse('orders')
@@ -238,7 +238,7 @@ def env = providers.gradleProperty('environment').orElse('local')
 def region = providers.gradleProperty('region').orElse('ap-southeast-1')
 
 def serviceEnv = service.zip(env) { name, environment ->
-    [name: name, environment: environment]  // Một Map thông thường
+    [name: name, environment: environment]  // A plain Map
 }
 
 def summary = serviceEnv.zip(region) { left, rightRegion ->
@@ -246,13 +246,13 @@ def summary = serviceEnv.zip(region) { left, rightRegion ->
 }
 ~~~
 
-**summary** là Provider<String>. Với các giá trị mặc định, kết quả là:
+**summary** is a `Provider<String>`. With default values, the result is:
 
 ~~~text
 orders@local/ap-southeast-1
 ~~~
 
-Hoặc có thể sử dụng kết hợp **map** và **zip**:
+Or you can combine **map** and **zip**:
 
 ~~~groovy
 def upper = service.map { it.toUpperCase() }
@@ -261,11 +261,11 @@ def result = upper.zip(region) { name, code ->
 }
 ~~~
 
-Dù có ba hay nhiều bước, **không gọi get() ở giữa**: giữ chuỗi Provider và chỉ yêu cầu giá trị ở nơi thật sự tiêu thụ.
+Whether there are three or more steps, **do not call `get()` in the middle**: keep the Provider chain intact and only request the value at the true consumption point.
 
-### 4.2. Khi một nguồn chưa có giá trị
+### 4.2. When One Source Has No Value
 
-Với:
+With:
 
 ~~~groovy
 def service = providers.gradleProperty('service')
@@ -275,9 +275,9 @@ def target = service.zip(env) { name, environment ->
 }
 ~~~
 
-Nếu **service** hoặc **environment** chưa được cung cấp, **target** cũng **không có giá trị**. Hàm kết hợp không được gọi khi một nguồn thiếu.
+If either **service** or **environment** is not provided, **target** also **has no value**. The combiner function is not invoked when a source is missing.
 
-Nếu cả hai đều không bắt buộc, thêm fallback trước khi zip:
+If both are optional, add fallbacks before zipping:
 
 ~~~groovy
 def safeService = providers.gradleProperty('service').orElse('orders')
@@ -286,17 +286,17 @@ def safeEnv = providers.gradleProperty('environment').orElse('local')
 def safeTarget = safeService.zip(safeEnv) { a, b -> "${a}@${b}" }
 ~~~
 
-Hoặc thêm fallback sau khi kết hợp:
+Or add a fallback after combining:
 
 ~~~groovy
 def targetOrFallback = target.orElse('unknown-target')
 ~~~
 
-Hai cách có semantics khác nhau: **fallback trên từng nguồn** cho phép giữ những nguồn đã có; **fallback trên kết quả zip** thay toàn bộ kết quả nếu bất kỳ nguồn nào thiếu. Chọn theo yêu cầu thực tế.
+The two approaches have different semantics: **per-source fallbacks** preserve whichever sources are present; **a fallback on the zipped result** replaces the entire result if any source is missing. Choose based on actual requirements.
 
-## 5. Ví dụ build.gradle hoàn chỉnh, thực hành map + flatMap + zip
+## 5. Complete `build.gradle` Example Practicing `map` + `flatMap` + `zip`
 
-Tạo một thư mục thực hành có **Gradle Wrapper** hợp lệ, tạo hai tệp sau. Ví dụ dùng **Groovy DSL**.
+Create a practice directory with a valid **Gradle Wrapper** and create the following two files. The example uses **Groovy DSL**.
 
 **settings.gradle**:
 
@@ -326,7 +326,7 @@ def target = service.zip(environment) { name, env ->
 
 tasks.register('showProviders') {
     group = 'help'
-    description = 'Trình bày map, flatMap và zip'
+    description = 'Demonstrate map, flatMap, and zip'
 
     doLast {
         println "service=${service.get()}"
@@ -338,7 +338,7 @@ tasks.register('showProviders') {
 }
 ~~~
 
-Mở terminal từ **root build**:
+Open a terminal at the **build root**:
 
 ~~~bash
 # Linux/macOS
@@ -350,7 +350,7 @@ Mở terminal từ **root build**:
 .\gradlew.bat showProviders
 ~~~
 
-Với các giá trị mặc định, **năm dòng do task in ra**:
+With default values, the **five lines printed by the task**:
 
 ~~~text
 service=orders
@@ -360,15 +360,15 @@ port=8080
 target=orders@local
 ~~~
 
-Log của Gradle còn có thông báo task và trạng thái build; đây chỉ là phần stdout từ **doLast**.
+Gradle's log also includes task headers and build status; above is only the stdout from **doLast**.
 
-Thử truyền thuộc tính cụ thể:
+Try passing explicit properties:
 
 ~~~bash
 ./gradlew showProviders -Pservice=billing -Penvironment=staging -Pport.billing=9090
 ~~~
 
-Với Windows, thay **./gradlew** thành **.\gradlew.bat**. Phần stdout của task:
+On Windows, replace **./gradlew** with **.\gradlew.bat**. The task stdout:
 
 ~~~text
 service=billing
@@ -378,20 +378,20 @@ port=9090
 target=billing@staging
 ~~~
 
-**Giải thích theo luồng dữ liệu:**
+**Data-flow explanation:**
 
-1. **providers.gradleProperty('service')** đọc nguồn Gradle property một cách lười; **orElse('orders')** cho Provider có mặc định.
-2. **map** tạo upperService, biến chuỗi thành chữ hoa.
-3. **flatMap** dùng service để tìm đúng property **port.billing** hoặc **port.orders**.
-4. **zip** kết hợp service với environment thành nhãn target.
-5. Những **get()** nằm trong **doLast**, tức ở task action, giúp ví dụ quan sát giá trị sau khi các Provider đã được nối.
-6. Đối với build logic dùng lâu dài, nên khai báo input của task bằng **Property<T>** có annotation thích hợp và gán nguồn Provider vào nó, giúp Gradle quản lý incremental build và configuration cache chính xác hơn. Ví dụ **doLast** dùng closure là bài thực hành giải thích giá trị, chưa phải thiết kế plugin/typed task đầy đủ cho production.
+1. **providers.gradleProperty('service')** lazily reads the Gradle property source; **orElse('orders')** gives the Provider a default.
+2. **map** creates `upperService`, converting the string to uppercase.
+3. **flatMap** uses `service` to look up the matching **port.billing** or **port.orders** property.
+4. **zip** combines `service` and `environment` into the `target` label.
+5. The **get()** calls sit inside **doLast**, i.e., in the task action, letting the example observe values after all Providers have been wired.
+6. For long-lived build logic, declare task inputs with appropriately annotated **Property<T>** properties and assign Provider sources to them, enabling Gradle to manage incremental builds and configuration caching accurately. A **doLast** closure example is a practice exercise for inspecting values, not a full production plugin/typed-task design.
 
-**Không cần tính từng giá trị trước bằng get()**. Cốt lõi bài này là nối những Provider từ phần đầu của script và chỉ giải quyết khi task thật sự sử dụng.
+**Do not precompute every value with `get()`**. The core of this lesson is wiring Providers near the top of the script and resolving them only when the task actually uses them.
 
-## 6. Chuyển Provider thành đầu vào task
+## 6. Turning a Provider into a Task Input
 
-Trong Gradle, **Property<T>** là một dạng Provider có setter. Có thể thiết lập input bằng Provider:
+In Gradle, **Property<T>** is a Provider subtype with a setter. You can configure an input using a Provider:
 
 ~~~groovy
 def mode = providers.gradleProperty('mode').orElse('debug')
@@ -401,9 +401,9 @@ def inputProperty = objects.property(String)
 inputProperty.set(normalizedMode)
 ~~~
 
-**inputProperty** vẫn là Property<String>, mang nguồn từ normalizedMode; **set(...)** không yêu cầu bạn gọi **normalizedMode.get()** ngay.
+**inputProperty** stays a `Property<String>`, taking its source from `normalizedMode`; **set(...)** does not require calling **normalizedMode.get()** immediately.
 
-Với custom task, mô hình điển hình:
+With a custom task, the typical pattern:
 
 ~~~groovy
 abstract class PrintLabel extends DefaultTask {
@@ -424,36 +424,36 @@ tasks.register('printLabel', PrintLabel) {
 }
 ~~~
 
-Đoạn này là nội dung có thể đặt trong **build.gradle** Groovy DSL. Gradle có default script imports cho các type cơ bản như **DefaultTask**, **Property**, **Input** và **TaskAction**; nếu viết plugin Java/Groovy độc lập, cần khai báo imports theo cấu trúc source tương ứng.
+This snippet can be placed in a Groovy DSL **build.gradle**. Gradle provides default script imports for core types like **DefaultTask**, **Property**, **Input**, and **TaskAction**; when writing a standalone Java/Groovy plugin, declare imports per the source structure.
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew printLabel
 ~~~
 
-Dòng do task in ra:
+Line printed by the task:
 
 ~~~text
 HELLO
 ~~~
 
-Lợi ích:
+Benefits:
 
-- **@Input** mô tả giá trị đầu vào của task để Gradle có thể theo dõi.
-- **label.set(normalized)** nối Provider với Property; không cần ép lấy giá trị sớm.
-- **@TaskAction** đọc **label.get()** khi task được thực thi.
-- Nếu **-Plabel=world**, action in **WORLD**.
+- **@Input** describes the task input value so Gradle can track it.
+- **label.set(normalized)** wires the Provider to the Property without forcing early value retrieval.
+- **@TaskAction** reads **label.get()** when the task executes.
+- With **-Plabel=world**, the action prints **WORLD**.
 
-Lưu ý: custom task nên được định nghĩa trong **buildSrc/convention plugin** khi sử dụng nhiều nơi; class trong script thuận tiện để học, nhưng cấu trúc build logic lớn cần tổ chức và kiểm thử phù hợp.
+Note: custom tasks should be defined in **buildSrc/convention plugins** when reused across multiple places; inline classes in scripts are convenient for learning, whereas large build logic needs proper structure and testing.
 
-## 7. flatMap với TaskProvider: nối producer và consumer đúng cách
+## 7. `flatMap` with `TaskProvider`: Connecting Producer and Consumer Properly
 
-Một ứng dụng đặc biệt quan trọng của **flatMap** là kết nối **đầu ra của task A** với **đầu vào task B**.
+An especially important use of **flatMap** is connecting **task A's output** to **task B's input**.
 
-Giả sử có một task tạo file và một task đọc file đó. Mỗi task khai báo property có annotation để Gradle biết **đâu là output và đâu là input**.
+Suppose one task creates a file and another task reads it. Each task declares annotated properties so Gradle knows **what is output and what is input**.
 
-Ví dụ độc lập cho **build.gradle** Groovy DSL:
+Standalone example for Groovy DSL **build.gradle**:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -495,58 +495,58 @@ tasks.register('readMessage', ReadMessage) {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **tasks.register('writeMessage', WriteMessage)** trả về **TaskProvider<WriteMessage>**.
-2. **producer.flatMap { task -> task.outputFile }** lấy **RegularFileProperty**, chính là một Provider cho file được sản xuất.
-3. **inputFile.set(...)** kết nối Provider này vào **@InputFile** của ReadMessage.
-4. Gradle có thể nhận diện producer từ liên kết output → input, tự sắp thứ tự thực hiện khi chọn **readMessage**, không phải tự đoán đường dẫn hoặc ép thêm **dependsOn** chỉ vì file trùng tên.
-5. **@TaskAction** của producer gọi **outputFile.get()** ở execution phase; file được tạo khi task chạy.
-6. Consumer đọc file của producer qua input property đã nối.
+1. **tasks.register('writeMessage', WriteMessage)** returns **TaskProvider<WriteMessage>**.
+2. **producer.flatMap { task -> task.outputFile }** retrieves **RegularFileProperty**, which is a Provider for the produced file.
+3. **inputFile.set(...)** connects this Provider to `ReadMessage`'s **@InputFile**.
+4. Gradle can recognize the producer from the output → input link, scheduling execution order automatically when **readMessage** is requested without guessing paths or forcing manual **dependsOn** just because filenames match.
+5. The producer's **@TaskAction** calls **outputFile.get()** in the execution phase; the file is created when the task runs.
+6. The consumer reads the producer's file through its wired input property.
 
-Với Wrapper và Gradle/JDK tương thích, chạy:
+With a Wrapper and compatible Gradle/JDK, run:
 
 ~~~bash
 ./gradlew readMessage
 ~~~
 
-Phần stdout của action reader:
+Stdout from the reader action:
 
 ~~~text
 Hello from producer!
 ~~~
 
-Gradle có thể in **> Task :writeMessage** và **> Task :readMessage**, trạng thái build, cùng những log khác. Lần chạy kế tiếp có thể có trạng thái UP-TO-DATE tùy inputs/outputs và điều kiện môi trường.
+Gradle may print **> Task :writeMessage** and **> Task :readMessage**, build status, and other logs. Subsequent runs may show `UP-TO-DATE` depending on inputs/outputs and environment conditions.
 
-**Quan trọng:** chính việc **nối Property đầu ra được annotate trực tiếp** vào Property đầu vào cho Gradle biết task dependency. Không nên nghĩ rằng hai task tự có quan hệ chỉ vì cùng nhắc tới một đường dẫn file.
+**Important:** It is **directly wiring an annotated output Property** into an input Property that tells Gradle about the task dependency. Do not assume two tasks are related just because they mention the same file path.
 
-### 7.1. Sai lầm phá mất dependency
+### 7.1. Mistakes That Break Dependencies
 
-Đoạn dưới là **ví dụ sai**, không chạy như lời khuyên:
+The snippet below is an **incorrect example**, not recommended usage:
 
 ~~~groovy
-// SAI: tạo một Provider riêng, không giữ metadata producer đúng cách.
+// WRONG: creates a standalone Provider that does not preserve producer metadata properly.
 def file = providers.provider {
     layout.buildDirectory.file('generated/message.txt').get().asFile
 }
 ~~~
 
-Một Provider được tạo độc lập bằng **providers.provider { ... }** không tự bảo đảm mang dependency của task đã sản xuất file; nó có thể làm consumer tìm file trước khi producer chạy.
+An independent Provider created via **providers.provider { ... }** does not guarantee carrying the dependency of the task that produced the file; it can cause the consumer to look for the file before the producer runs.
 
-Cũng tránh:
+Also avoid:
 
 ~~~groovy
-// SAI về ý tưởng: ép lấy file lúc cấu hình/biến đổi sai cách.
+// CONCEPTUALLY WRONG: forcing file retrieval during configuration/improper transformation.
 def rawFile = producer.get().outputFile.get().asFile
 ~~~
 
-Dòng này ép hiện thực hóa task và lấy giá trị quá sớm, làm mất lợi ích của lazy task configuration. Hướng đúng là **producer.flatMap { it.outputFile }** và truyền nó sang input property.
+This forces task realization and early value retrieval, losing the benefits of lazy task configuration. The right approach is **producer.flatMap { it.outputFile }** passed to an input property.
 
-**Lưu ý kỹ:** với **TaskProvider.flatMap**, transformer cần trả về **Provider/Property đầu ra** đã được Gradle annotate phù hợp; **map** dùng khi cần biến một giá trị có sẵn thành giá trị thường. Không đọc output file trong configuration phase nếu producer chưa chạy. Các ví dụ task output/input nâng cao cần tuân thủ Gradle configuration-cache requirements.
+**Careful note:** with **TaskProvider.flatMap**, the transformer must return the properly annotated **output Provider/Property**; **map** is for converting an available value into a plain value. Do not read an output file during the configuration phase before the producer has run. Advanced task output/input patterns must also satisfy Gradle configuration-cache requirements.
 
-## 8. Kết hợp flatMap và map trên output
+## 8. Combining `flatMap` and `map` on an Output
 
-Khi cần lấy tên file từ output property, có thể nối:
+When you need the filename from an output property, you can chain them:
 
 ~~~groovy
 def producedFile = producer.flatMap { task ->
@@ -558,11 +558,11 @@ def fileName = producedFile.map { regularFile ->
 }
 ~~~
 
-- **flatMap** lấy **Provider<RegularFile>** từ task producer và mang thông tin phụ thuộc của output phù hợp.
-- **map** biến **RegularFile** thành **String** (tên file), nên dùng **map** thay cho flatMap ở bước này.
-- **fileName** vẫn là một Provider<String>.
+- **flatMap** obtains **Provider<RegularFile>** from the producer task and carries proper output dependency metadata.
+- **map** turns **RegularFile** into a **String** (the filename), so **map** is used instead of `flatMap` in this step.
+- **fileName** remains a `Provider<String>`.
 
-Nếu lấy nội dung file:
+If reading file contents:
 
 ~~~groovy
 def text = producedFile.map { regularFile ->
@@ -570,22 +570,22 @@ def text = producedFile.map { regularFile ->
 }
 ~~~
 
-**Đừng đọc text lúc cấu hình**. Nhưng với việc kết nối input có nội dung file phục vụ task khác, hãy khai báo input kiểu phù hợp và bảo đảm Gradle đã biết producer. Việc file tồn tại hay chưa là điều kiện thực tế khi Provider được truy vấn; không phải chỉ vì có map mà Gradle tự chạy producer trong mọi ngữ cảnh. Đây là lý do nên truyền Provider qua **task input** thay vì gọi **text.get()** trong configuration phase.
+**Do not read text during configuration.** Moreover, when wiring an input representing file content for another task, declare the proper input type and make sure Gradle knows the producer. Whether the file exists is a runtime condition when the Provider is queried; having `map` alone does not mean Gradle automatically executes the producer in every context. That is why passing the Provider through a **task input** is preferred over calling **text.get()** during configuration.
 
-## 9. Giá trị vắng mặt: absent, null, getOrElse và orElse
+## 9. Absent Values: `absent`, `null`, `getOrElse`, and `orElse`
 
-Provider có thể không có giá trị, chẳng hạn **providers.gradleProperty('optionalFlag')** khi không truyền property đó.
+A Provider may have no value, such as **providers.gradleProperty('optionalFlag')** when that property is not supplied.
 
-| API | Tác dụng | Có giữ Provider không? |
+| API | Effect | Preserves Provider? |
 | --- | --- | --- |
-| **get()** | Lấy giá trị; thất bại nếu absent | Không, trả giá trị T |
-| **getOrNull()** | Lấy T hoặc null nếu absent | Không |
-| **getOrElse(default)** | Lấy T nếu có, ngược lại trả default T | Không |
-| **isPresent()** | Hỏi có giá trị hay không | Không, trả boolean |
-| **orElse(default)** | Tạo Provider với fallback T | Có |
-| **orElse(otherProvider)** | Tạo Provider dùng nguồn fallback khi nguồn chính absent | Có |
+| **get()** | Retrieves value; fails if absent | No, returns value `T` |
+| **getOrNull()** | Retrieves `T` or `null` if absent | No |
+| **getOrElse(default)** | Retrieves `T` if present, else returns default `T` | No |
+| **isPresent()** | Queries whether a value exists | No, returns boolean |
+| **orElse(default)** | Creates Provider with fallback `T` | Yes |
+| **orElse(otherProvider)** | Creates Provider using fallback source when primary is absent | Yes |
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def primary = providers.gradleProperty('buildLabel')
@@ -598,18 +598,18 @@ tasks.register('showLabel') {
 }
 ~~~
 
-Nếu không có **buildLabel**, task in **local**. **primary.get()** sẽ lỗi nếu bạn dùng trong trường hợp này, còn **primary.getOrElse('local')** lấy ngay một String thay vì trả Provider; khác rõ với **orElse**.
+If **buildLabel** is absent, the task prints **local**. **primary.get()** would fail in this case, while **primary.getOrElse('local')** retrieves a `String` immediately rather than returning a Provider—clearly distinct from **orElse**.
 
-### 9.1. map/flatMap/zip khi nguồn absent
+### 9.1. `map`/`flatMap`/`zip` When a Source Is Absent
 
-- **map:** nếu nguồn absent, Provider dẫn xuất cũng absent; closure không được gọi.
-- **flatMap:** nếu nguồn absent, Provider kết quả cũng absent. Nếu callback tạo Provider absent, kết quả cũng absent.
-- **zip:** nếu **bất kỳ** nguồn nào absent, Provider kết quả absent; combiner không được gọi.
-- **map/flatMap/zip:** callback có thể trả **null** theo API tương ứng; kết quả được xem là **không có giá trị**. Không dùng null như một giá trị thay thế ổn định trong workflow này.
+- **map:** if the source is absent, the derived Provider is also absent; the closure is not called.
+- **flatMap:** if the source is absent, the resulting Provider is absent. If the callback returns an absent Provider, the result is also absent.
+- **zip:** if **either** source is absent, the resulting Provider is absent; the combiner is not called.
+- **map/flatMap/zip:** callbacks may return **null** per their API contracts; the result is treated as **absent**. Do not use `null` as a stable sentinel value in this workflow.
 
-**Absent không giống chuỗi rỗng.** Với property được khai báo là **-Pservice=**, Provider có thể có giá trị **""** (String rỗng). **orElse('orders')** không tự thay chuỗi rỗng bằng **orders** vì nguồn *có* giá trị. Nếu muốn thay cả giá trị rỗng, dùng map hoặc logic lọc có chủ đích rồi kết hợp fallback phù hợp.
+**Absent is not the same as an empty string.** With a property declared as **-Pservice=**, the Provider can have value **""** (empty String). **orElse('orders')** will not replace an empty string with **orders** because a value *is* present. If you want to replace blank values too, use `map` or intentional filtering logic paired with an appropriate fallback.
 
-Ví dụ chuẩn hóa nội dung rỗng:
+Example normalizing blank contents:
 
 ~~~groovy
 def service = providers.gradleProperty('service')
@@ -618,58 +618,58 @@ def service = providers.gradleProperty('service')
     .orElse('orders')
 ~~~
 
-Chuỗi này giữ Provider lazy và xử lý cả **absent** (orElse) lẫn **blank** (map). Tránh lẫn lộn giữa logic “giá trị không tồn tại” và “giá trị tồn tại nhưng không hợp lệ”.
+This chain keeps the Provider lazy and handles both **absent** (`orElse`) and **blank** (`map`). Avoid mixing up “value does not exist” with “value exists but is invalid.”
 
-### 9.2. Gọi isPresent có thể làm phát sinh đánh giá
+### 9.2. Calling `isPresent` Can Trigger Evaluation
 
-**isPresent()** là API hỏi trạng thái Provider và có thể khiến Gradle đánh giá nguồn/chuỗi cần thiết để xác định có giá trị. Không nên gọi nó hàng loạt ở configuration phase chỉ để “debug lazy” rồi ngạc nhiên vì cấu hình trở nên eager.
+**isPresent()** is an API querying Provider status and may cause Gradle to evaluate the source/chain needed to determine presence. Avoid calling it wholesale during configuration just to “debug laziness” and then wondering why configuration became eager.
 
-Tương tự, việc in trực tiếp object Provider không cho bạn nội dung String giống **get()**. Nếu muốn xem kết quả trong một bài tập, hãy in ở task action, và cần biết Provider có giá trị hoặc có fallback.
+Similarly, printing a Provider object directly will not print its String content like **get()**. To inspect results in an exercise, print inside a task action once the Provider has a value or fallback.
 
-## 10. Provider biến đổi không nên có tác dụng phụ
+## 10. Provider Transformers Should Have No Side Effects
 
-Một transformer **map/flatMap/zip** có thể được Gradle gọi khi cần giá trị, và có thể được gọi nhiều lần tùy cách dùng, cấu hình cache và nguồn dữ liệu. Vì thế, tránh:
+A **map/flatMap/zip** transformer can be invoked by Gradle whenever a value is needed, and may run multiple times depending on usage, cache configuration, and data sources. Therefore, avoid:
 
 ~~~groovy
-// KHÔNG NÊN: tác dụng phụ trong transformer.
+// DO NOT DO THIS: side effect inside a transformer.
 def label = providers.gradleProperty('service').map { name ->
     new File('label.txt').text = name
     name.toUpperCase()
 }
 ~~~
 
-Lỗi tư duy: **map** là để **mô tả biến đổi giá trị**, không phải để viết file. Tác vụ tạo file nên là **Task** với **@OutputFile** và **@TaskAction**, input được Gradle quản lý.
+Conceptual error: **map** is for **describing a value transformation**, not writing files. File creation belongs in a **Task** with **@OutputFile** and **@TaskAction**, with inputs managed by Gradle.
 
-Tương tự, tránh đọc biến môi trường bằng **System.getenv(...)** hoặc đọc file tùy ý bên trong transformer nếu Gradle đã có API Provider phù hợp:
+Similarly, avoid reading environment variables via **System.getenv(...)** or performing arbitrary file reads inside a transformer when Gradle already offers a dedicated Provider API:
 
 ~~~groovy
-// Nên dùng nguồn Provider do Gradle quản lý:
+// Prefer Gradle-managed Provider sources:
 def branch = providers.environmentVariable('BUILD_BRANCH')
 def normalized = branch.map { it.trim() }
 ~~~
 
-Điều này giúp Gradle quan sát input của cấu hình và giảm nguy cơ configuration cache không nhận diện được trạng thái bên ngoài. Nếu cần dùng một kết quả process hoặc file, xem **providers.exec**, **providers.fileContents**, **ValueSource** hay API task input/output tương ứng; không tự thêm I/O vô điều kiện vào closure biến đổi.
+This allows Gradle to observe configuration inputs and lowers the risk of the configuration cache missing external state. If you need a process or file result, look at **providers.exec**, **providers.fileContents**, **ValueSource**, or task input/output APIs; do not place unconditional I/O in transformation closures.
 
-### 10.1. Configuration cache và captured state
+### 10.1. Configuration Cache and Captured State
 
-Gradle có thể lưu chuỗi Provider theo giá trị hoặc theo phép tính. Nếu closure transformer giữ tham chiếu tới object không tương thích configuration cache (ví dụ Project/Task ở chỗ execution không được phép), build có thể thất bại khi dùng **--configuration-cache**.
+Gradle may store a Provider chain either by value or by computation. If a transformer closure captures references to configuration-cache-incompatible objects (such as `Project`/`Task` where disallowed at execution), the build can fail under **--configuration-cache**.
 
-Tránh transformer chụp toàn bộ **project**, **Gradle** hoặc mutable object ngoài phạm vi mà không cần. Nên lấy dữ liệu qua Provider được Gradle cung cấp, tổ chức custom task thành typed properties, và làm các phép biến đổi càng thuần, càng rõ càng tốt.
+Avoid letting transformers unnecessarily capture the entire **project**, **Gradle**, or external mutable objects. Obtain data through Gradle-provided Providers, organize custom tasks into typed properties, and keep transformations as pure and explicit as possible.
 
-Ví dụ thay vì:
+For example, instead of:
 
 ~~~groovy
-// Không nên tùy tiện lấy project.version trong transformer task input.
+// Avoid arbitrarily capturing project.version inside a task input transformer.
 def label = providers.gradleProperty('prefix').map { p ->
     "${p}-${project.version}"
 }
 ~~~
 
-Có thể đưa version thành Provider đầu vào thích hợp và **zip** với prefix, khi nguồn và thời điểm lấy giá trị đã được xác định rõ. Cần hiểu rằng những giá trị cấp Project chỉ có ý nghĩa trong configuration phase; lựa chọn cách nối/chuyển chúng sang Provider phụ thuộc mô hình build đang viết.
+You can expose version through an appropriate input Provider and **zip** it with `prefix`, once the source and evaluation timing are clearly defined. Understand that Project-level values are only meaningful during the configuration phase; choosing how to pass/convert them into Providers depends on the build model you are writing.
 
-## 11. Kotlin DSL: cùng ý tưởng, cú pháp khác
+## 11. Kotlin DSL: Same Ideas, Different Syntax
 
-Những phép toán là API Gradle chung. Ví dụ tương ứng trong **build.gradle.kts**:
+These operations are shared Gradle APIs. The corresponding example in **build.gradle.kts**:
 
 ~~~kotlin
 val service = providers.gradleProperty("service").orElse("orders")
@@ -695,13 +695,13 @@ tasks.register("showProviders") {
 }
 ~~~
 
-Groovy DSL dùng closure **{ name -> ... }** và có thể bỏ ngoặc lời gọi; Kotlin DSL dùng lambda, type-safe accessors và cú pháp Kotlin. Không trộn cú pháp hai DSL trong cùng file. Với custom task trong Kotlin, nên dùng **abstract val input: Property<String>** có annotation phù hợp hoặc Kotlin typed plugin code để Gradle quản lý input.
+Groovy DSL uses closures **{ name -> ... }** and optional parentheses; Kotlin DSL uses lambdas, type-safe accessors, and Kotlin syntax. Do not mix syntax from both DSLs in the same file. For custom tasks in Kotlin, use **`abstract val input: Property<String>`** with proper annotations or Kotlin typed plugin code so Gradle manages inputs.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1: chọn map hay flatMap?
+### Exercise 1: Choose `map` or `flatMap`?
 
-Có hai phép biến đổi:
+Given two transformations:
 
 ~~~groovy
 def a = providers.gradleProperty('port').map { it.toInteger() }
@@ -710,9 +710,9 @@ def b = providers.gradleProperty('service').flatMap { name ->
 }
 ~~~
 
-**Đáp án:** **a** dùng map vì closure trả về Integer; **b** dùng flatMap vì closure trả về Provider<String>. Nếu muốn giá trị port của **b** là Integer, nối thêm **.map { it.toInteger() }**.
+**Answer:** **a** uses `map` because the closure returns an `Integer`; **b** uses `flatMap` because the closure returns a `Provider<String>`. If you want **b**'s port value as an `Integer`, append **.map { it.toInteger() }**.
 
-### Bài 2: dự đoán zip absent
+### Exercise 2: Predict Absent `zip`
 
 ~~~groovy
 def left = providers.gradleProperty('left')
@@ -720,9 +720,9 @@ def right = providers.gradleProperty('right')
 def together = left.zip(right) { a, b -> "${a}:${b}" }
 ~~~
 
-Chỉ có **-Pleft=one**, không truyền right. **Đáp án:** together **absent**; **together.get()** sẽ lỗi. Muốn có kết quả mặc định, dùng **right.orElse('two')** trước zip, hoặc fallback sau zip với semantics bạn chọn.
+Only **-Pleft=one** is passed; `right` is omitted. **Answer:** `together` is **absent**; **together.get()** will fail. To produce a default result, use **right.orElse('two')** before `zip`, or a fallback after `zip` depending on your desired semantics.
 
-### Bài 3: điền đầu ra
+### Exercise 3: Fill in the Output
 
 ~~~groovy
 def code = providers.gradleProperty('code').orElse('core')
@@ -730,17 +730,17 @@ def upper = code.map { it.toUpperCase() }
 def key = code.zip(upper) { a, b -> "${a}-${b}" }
 ~~~
 
-Khi không truyền code, **key** khi đọc là **core-CORE**.
+When `code` is not passed, **key** evaluates to **core-CORE** when read.
 
-### Bài 4: vì sao không gọi get trong configuration?
+### Exercise 4: Why Not Call `get` During Configuration?
 
 ~~~groovy
-// Cách làm chưa tốt:
+// Poor approach:
 def name = providers.gradleProperty('name').get()
 def upper = name.toUpperCase()
 ~~~
 
-**Đáp án:** **get()** yêu cầu giá trị ngay lúc cấu hình, lỗi nếu property thiếu và làm mất lợi ích nối Provider. Nên dùng:
+**Answer:** **get()** demands the value immediately during configuration, fails if the property is missing, and loses the benefits of Provider wiring. Use:
 
 ~~~groovy
 def upper = providers.gradleProperty('name')
@@ -748,47 +748,47 @@ def upper = providers.gradleProperty('name')
     .map { it.toUpperCase() }
 ~~~
 
-### Bài 5: nối TaskProvider
+### Exercise 5: Wiring `TaskProvider`
 
-Producer là **TaskProvider<WriteMessage>** có **@OutputFile RegularFileProperty outputFile**. Muốn đưa file này vào **@InputFile RegularFileProperty inputFile** của consumer, chọn câu nào?
+Producer is **TaskProvider<WriteMessage>** with **@OutputFile RegularFileProperty outputFile**. To pass this file into **@InputFile RegularFileProperty inputFile** on the consumer, which line should you pick?
 
 ~~~groovy
 // (A)
 inputFile.set(producer.flatMap { it.outputFile })
 
-// (B) KHÔNG NÊN
+// (B) AVOID
 inputFile.set(producersFilePath)
 ~~~
 
-**Đáp án:** **(A)** vì Provider từ output property giúp Gradle giữ thông tin task dependency. Với **(B)** nếu chỉ đặt đường dẫn như một giá trị độc lập, Gradle không tự biết task nào cần tạo file ấy.
+**Answer:** **(A)** because a Provider from the output property lets Gradle preserve task dependency metadata. With **(B)**, passing just a path as an independent value prevents Gradle from automatically knowing which task produces that file.
 
-### Bài 6: fallback đặt ở đâu?
+### Exercise 6: Where Should the Fallback Go?
 
-Giả sử cần hai nguồn **service** và **env**; nếu env thiếu, vẫn muốn giữ service hiện có và mặc định env là **local**. Hãy đặt **env.orElse('local')** trước khi zip. Nếu đặt **zip(...).orElse('unknown')** sau cùng, bạn sẽ mất phần service dù nó đang hiện hữu.
+Suppose you need both **service** and **env**; if `env` is missing, you still want to keep the present `service` and default `env` to **local**. Place **env.orElse('local')** before zipping. If you put **zip(...).orElse('unknown')** at the end, you discard `service` even when it is present.
 
-## 13. Checklist và lỗi thường gặp
+## 13. Checklist and Common Errors
 
-| Hiện tượng | Nguyên nhân | Giải pháp |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Provider thành Provider lồng nhau | Dùng **map** nhưng closure trả Provider | Chuyển sang **flatMap** |
-| **flatMap** báo sai kiểu | Closure trả chuỗi/số thay vì Provider | Dùng **map** cho dữ liệu thường |
-| **get()** lỗi vì không có giá trị | Nguồn absent | Thêm fallback có chủ đích bằng **orElse**, hoặc kiểm tra/khai báo input bắt buộc |
-| **zip** không gọi combiner | Một trong hai Provider absent | Xem nguồn, chọn fallback trước/sau zip |
-| Chuỗi rỗng không kích hoạt orElse | Giá trị rỗng vẫn là giá trị hiện hữu | Chuẩn hóa blank trước bằng map |
-| Task consumer chạy trước producer | Chỉ truyền path/file tĩnh, mất quan hệ output input | Dùng **producer.flatMap { it.outputFile }** với annotation đúng |
-| Lấy output file quá sớm | Gọi **producer.get()** và **outputFile.get()** trong configuration | Giữ TaskProvider/Property, kết nối bằng flatMap |
-| Build không ổn định vì map ghi file/chạy process | Transformer có tác dụng phụ, có thể bị gọi nhiều lần | Chuyển logic I/O vào task action hoặc API Gradle quản lý |
-| Configuration cache báo capture object | Closure giữ Project/Task hoặc mutable state không hợp lệ | Sử dụng Provider rõ ràng, typed tasks, transformer thuần |
-| In **println(provider)** thấy thông tin object | Chưa lấy giá trị hoặc đang in mô tả Provider | In trong task action bằng **get()**, sau khi có fallback hoặc xác nhận nguồn |
-| Tưởng Provider được tính duy nhất một lần | Provider có thể là live, thay đổi khi truy vấn | Không dựa vào side effects hay số lần gọi transformer |
+| Provider becomes nested Provider | Used **map** when closure returned a Provider | Switch to **flatMap** |
+| **flatMap** reports type mismatch | Closure returned string/number instead of Provider | Use **map** for plain data |
+| **get()** fails due to missing value | Absent source | Add intentional fallback via **orElse**, or validate/declare required input |
+| **zip** does not invoke combiner | One of the two Providers is absent | Inspect sources, choose pre- or post-zip fallback |
+| Empty string does not trigger `orElse` | Empty string is still a present value | Normalize blank strings first with `map` |
+| Consumer runs before producer | Passed static path/file, losing output-input link | Use **producer.flatMap { it.outputFile }** with proper annotations |
+| Output file retrieved too early | Called **producer.get()** and **outputFile.get()** during configuration | Keep TaskProvider/Property, wire with `flatMap` |
+| Unstable build because `map` writes files/runs processes | Transformer has side effects and may run multiple times | Move I/O logic into a task action or Gradle-managed API |
+| Configuration cache reports captured object | Closure captures `Project`/`Task` or invalid mutable state | Use explicit Providers, typed tasks, pure transformers |
+| **println(provider)** prints object description | Value was not retrieved or Provider object was printed | Print inside task action with **get()**, after fallback or source validation |
+| Assuming Provider computes strictly once | Providers can be live, re-evaluating when queried | Never rely on side effects or transformer invocation counts |
 
-## Tài liệu Gradle chính thức
+## Official Gradle Documentation
 
-- [Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): **map**, **flatMap**, **zip**, **orElse**, cách nối Provider và Property.
-- [Provider API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Provider.html): chữ ký, absent values, query methods, transformer semantics.
-- [ProviderFactory API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html): nguồn Gradle/environment property và **ProviderFactory.zip**.
-- [Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): nối producer/consumer với **flatMap** và rủi ro gọi get sớm.
-- [Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): mô hình task/property/provider lười.
-- [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): tạo task qua **register**, tránh hiện thực hóa không cần thiết.
+- [Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): **map**, **flatMap**, **zip**, **orElse**, wiring Providers and Properties.
+- [Provider API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Provider.html): signatures, absent values, query methods, transformer semantics.
+- [ProviderFactory API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html): Gradle/environment property sources and **ProviderFactory.zip**.
+- [Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): wiring producer/consumer with **flatMap** and risks of early `get`.
+- [Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): lazy task/property/provider model.
+- [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): creating tasks via **register**, avoiding unnecessary realization.
 
-**Điểm cần nhớ:** **map** biến đổi giá trị, **flatMap** nối hoặc chọn Provider khác, **zip** kết hợp hai Provider. Thực hành tốt nhất là giữ chuỗi lazy, gắn nó vào **Property/Input** của task, và chỉ lấy giá trị khi task thực thi hoặc Gradle cần giải quyết nó.
+**Key takeaway:** **map** transforms a value, **flatMap** chains or selects another Provider, and **zip** combines two Providers. The best practice is to keep the chain lazy, wire it into a task's **Property/Input**, and retrieve the value only when the task executes or Gradle needs to resolve it.

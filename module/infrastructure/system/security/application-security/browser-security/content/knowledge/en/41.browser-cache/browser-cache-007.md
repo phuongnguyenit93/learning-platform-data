@@ -1,23 +1,23 @@
 # Sensitive response cache
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt browser HTTP cache, shared cache/CDN, Cache Storage của service worker và trạng thái trang được giữ trong bộ nhớ.
-- Chọn `Cache-Control` phù hợp cho response chứa thông tin cá nhân, dữ liệu tài khoản hoặc nội dung theo phiên đăng nhập.
-- Hiểu sự khác nhau giữa `no-store`, `no-cache`, `private`, `public`, `max-age`, `s-maxage` và `must-revalidate`.
-- Nhận diện vì sao `Set-Cookie`, request có `Authorization` hoặc CORS không tự bảo đảm response nhạy cảm được cache an toàn.
-- Ngăn dữ liệu người dùng A xuất hiện trong phiên người dùng B qua browser cache, CDN, Cache API hoặc service worker.
-- Kiểm thử cache sau đăng nhập, logout, đổi tài khoản, hết hạn session và điều hướng Back/Forward.
+- Distinguish the browser HTTP cache, shared caches/CDNs, service worker Cache Storage, and page state retained in memory.
+- Select appropriate `Cache-Control` policies for responses containing personal information, account data, or session-bound content.
+- Understand the differences among `no-store`, `no-cache`, `private`, `public`, `max-age`, `s-maxage`, and `must-revalidate`.
+- Identify why `Set-Cookie`, requests with `Authorization`, or CORS do not automatically guarantee safe caching of sensitive responses.
+- Prevent User A's data from appearing in User B's session via the browser cache, CDN, Cache API, or service worker.
+- Test caching across login, logout, account switching, session expiration, and Back/Forward navigation.
 
-## 1. Vì sao sensitive response cần chính sách cache riêng?
+## 1. Why do sensitive responses need dedicated cache policies?
 
-Ứng dụng web thường trả về response chứa dữ liệu chỉ một người dùng hoặc một nhóm quyền được phép xem, ví dụ hồ sơ cá nhân, lịch sử giao dịch, thông tin nhân sự, dữ liệu sức khỏe, báo cáo nội bộ hoặc nội dung quản trị. Những response này có thể đi qua nhiều tầng cache trước khi hiển thị trong browser.
+Web applications frequently return responses containing data that only a specific user or privilege group is allowed to see—such as personal profiles, transaction histories, HR records, health data, internal reports, or administrative content. These responses can traverse multiple cache layers before rendering in the browser.
 
-Nếu cache dùng sai key hoặc giữ response quá lâu, một người dùng khác có thể nhìn thấy dữ liệu cũ sau khi đăng xuất, chuyển tài khoản hoặc dùng chung thiết bị. Một CDN cấu hình sai còn có thể trả response của một người cho request của người khác. Lỗi này thường không phải do authorization endpoint bỏ kiểm tra, mà do cache trả lại response đã lưu trước khi request đến được ứng dụng.
+If a cache uses the wrong key or retains a response too long, another user may see stale data after logout, account switching, or sharing a device. A misconfigured CDN can even serve one person's response to another person's request. This flaw usually stems not from missing authorization checks at the endpoint, but from a cache returning a stored response before the request ever reaches the application.
 
-Hãy xem cache là một phần của đường đi dữ liệu:
+Treat caches as part of the data path:
 
 ```mermaid
 flowchart LR
@@ -30,106 +30,106 @@ flowchart LR
   API --> DB[(Database)]
 ```
 
-Sơ đồ chỉ mô tả các lớp thường gặp; thứ tự thực tế tùy kiến trúc. Service worker có thể chặn request trước khi nó đi đến network, CDN có thể nằm trước nhiều service backend, và browser có thể giữ trang trong Back/Forward Cache (BFCache) mà không thực hiện request mới.
+This diagram illustrates common layers; actual ordering varies by architecture. A service worker can intercept a request before it reaches the network, a CDN can sit in front of multiple backend services, and the browser can hold a page in the Back/Forward Cache (BFCache) without issuing a new request.
 
-Với response nhạy cảm, câu hỏi không chỉ là “server có xác thực không?” mà còn là “mọi tầng trung gian có được phép lưu response không, key cache có phân biệt đúng người dùng không, và khi quyền thay đổi thì response cũ có còn được dùng không?”.
+For sensitive responses, the question is not just "does the server authenticate?" but also "are intermediate layers allowed to store the response, does the cache key properly distinguish users, and when permissions change, can old responses still be served?".
 
-## 2. Các loại cache cần phân biệt
+## 2. Cache types to distinguish
 
-| Loại | Phạm vi | Rủi ro chính |
+| Type | Scope | Primary risk |
 | --- | --- | --- |
-| Browser HTTP cache | Cache HTTP riêng của browser profile, có thể dùng lại giữa các tab trong cùng môi trường. | Dữ liệu còn trên thiết bị sau logout hoặc khi đổi tài khoản. |
-| Shared cache | Proxy, gateway hoặc cache dùng chung cho nhiều người dùng. | Response cá nhân bị trả nhầm cho người dùng khác nếu cấu hình và key không đúng. |
-| CDN/reverse proxy cache | Cache ở biên hoặc trước application server. | Rule cache có thể bỏ qua cookie, authorization hoặc header chỉ định response riêng tư. |
-| Cache Storage | Kho cache do ứng dụng/service worker quản lý bằng Cache API. | Code có thể lưu response riêng tư dù HTTP cache header yêu cầu không lưu. |
-| Framework/application cache | Cache trong process, Redis hoặc tầng dữ liệu của ứng dụng. | Cache key thiếu user/tenant/permission context hoặc không invalidation khi quyền thay đổi. |
-| Back/Forward Cache (BFCache) | Snapshot trang trong bộ nhớ để quay lại nhanh. | Trang cũ có thể được khôi phục mà không gọi lại API hoặc render lại từ server. |
+| Browser HTTP cache | Private HTTP cache of a browser profile; reusable across tabs in the same environment. | Data remains on the device after logout or when switching accounts. |
+| Shared cache | Proxy, gateway, or cache shared across multiple users. | Personal responses mistakenly served to other users if configuration and keys are wrong. |
+| CDN/reverse proxy cache | Edge cache or cache in front of application servers. | Cache rules may strip cookies, authorization, or headers marking private responses. |
+| Cache Storage | Cache store managed by the application/service worker via the Cache API. | Code may store private responses even when HTTP cache headers forbid storage. |
+| Framework/application cache | In-process cache, Redis, or application data-layer cache. | Cache key lacks user/tenant/permission context or lacks invalidation on permission changes. |
+| Back/Forward Cache (BFCache) | In-memory page snapshot for instant Back/Forward navigation. | Stale page can be restored without re-calling APIs or re-rendering from the server. |
 
-Các lớp này có quy tắc khác nhau. `Cache-Control` là cơ chế chính cho HTTP caching, nhưng không thay thế logic kiểm soát Cache Storage do JavaScript chủ động ghi. Xóa browser HTTP cache cũng không tự động xóa Redis, CDN hoặc mọi dữ liệu đang nằm trong bộ nhớ của trang.
+These layers obey different rules. `Cache-Control` is the primary mechanism for HTTP caching, but it does not replace logic controlling Cache Storage written explicitly by JavaScript. Clearing the browser HTTP cache also does not automatically clear Redis, CDNs, or data currently held in page memory.
 
-## 3. HTTP caching và Cache-Control
+## 3. HTTP caching and Cache-Control
 
-Server gửi `Cache-Control` trong response để hướng dẫn cache cách lưu và tái sử dụng representation. Với dữ liệu nhạy cảm, cần hiểu rõ từng directive.
+The server sends `Cache-Control` in the response to instruct caches on how to store and reuse the representation. For sensitive data, understand each directive precisely.
 
 ### 3.1. `no-store`
 
-`no-store` chỉ thị cache không lưu request/response liên quan theo quy tắc HTTP caching. Đây là lựa chọn phù hợp cho response chứa bí mật, dữ liệu cá nhân nhạy cảm, token, trang thanh toán hoặc response mà tổ chức không muốn lưu vào HTTP cache.
+`no-store` instructs caches not to store the associated request/response under HTTP caching rules. This is the right choice for responses containing secrets, sensitive personal data, tokens, payment pages, or responses the organization wants excluded from HTTP caches.
 
 ```http
 Cache-Control: no-store
 ```
 
-`no-store` không có nghĩa dữ liệu biến mất khỏi bộ nhớ, DOM, screenshot, clipboard, log hoặc hệ thống mà ứng dụng tự gửi. Nó cũng không tự ngăn service worker gọi `cache.put()` để lưu response. Vì vậy, cần kết hợp cấu hình HTTP cache với chính sách rõ ràng ở service worker, CDN và ứng dụng.
+`no-store` does not mean the data vanishes from memory, the DOM, screenshots, the clipboard, logs, or systems to which the application sends it. Nor does it stop a service worker from calling `cache.put()` to store the response. Therefore, combine HTTP cache configuration with explicit policies in the service worker, CDN, and application.
 
 ### 3.2. `no-cache`
 
-`no-cache` cho phép cache lưu response, nhưng cache phải xác thực lại với server trước khi dùng response đã lưu cho request tiếp theo. Tên directive dễ gây hiểu nhầm: nó không có nghĩa “không lưu”.
+`no-cache` permits caches to store the response, but requires revalidation with the server before reusing the stored response for subsequent requests. The directive name is misleading: it does not mean "do not store."
 
 ```http
 Cache-Control: no-cache
 ```
 
-Khi response có validator như `ETag` hoặc `Last-Modified`, browser có thể gửi request có điều kiện (`If-None-Match` hoặc `If-Modified-Since`). Server trả `304 Not Modified` nếu representation vẫn hợp lệ. Với response nhạy cảm, server phải xác thực session và authorization trước khi trả `304`; không được xác nhận response cũ chỉ dựa trên ETag mà bỏ qua danh tính hiện tại.
+When a response has a validator such as `ETag` or `Last-Modified`, the browser can send a conditional request (`If-None-Match` or `If-Modified-Since`). The server returns `304 Not Modified` if the representation remains valid. For sensitive responses, the server must authenticate the session and verify authorization before returning `304`; never validate an old response solely by ETag while ignoring current identity.
 
 ### 3.3. `private`
 
-`private` cho phép private cache của người dùng (thường là browser cache) lưu response, nhưng chỉ thị shared cache không lưu response đó.
+`private` allows the user's private cache (typically the browser cache) to store the response, while instructing shared caches not to store it.
 
 ```http
 Cache-Control: private, max-age=60
 ```
 
-Directive này phù hợp khi response được cá nhân hóa nhưng sản phẩm chấp nhận browser cache trong một khoảng thời gian ngắn. Cần nhớ browser profile có thể được dùng bởi nhiều người trên cùng thiết bị; `private` không có nghĩa chỉ user account hiện tại mới truy cập được dữ liệu. Nếu logout hoặc chuyển tài khoản trong khi response còn fresh, browser có thể tái sử dụng bản lưu mà không hỏi server.
+This directive fits when a response is personalized yet the product accepts short-lived browser caching. Remember that a browser profile can be used by multiple people on the same device; `private` does not mean only the current user account can access the data. If the user logs out or switches accounts while the response is still fresh, the browser may reuse the stored copy without asking the server.
 
 ### 3.4. `public`
 
-`public` cho phép response được lưu trong shared cache ngay cả trong một số trường hợp mà mặc định cache có thể không lưu, chẳng hạn response gắn với request có `Authorization` theo các điều kiện của HTTP caching.
+`public` permits a response to be stored in shared caches even in scenarios where caching might otherwise be disallowed, such as responses paired with requests carrying `Authorization` under HTTP caching conditions.
 
 ```http
 Cache-Control: public, max-age=300
 ```
 
-Không dùng `public` cho response cá nhân hoặc response chứa dữ liệu theo session chỉ để tăng hiệu năng. Một CDN có thể phục vụ bản lưu cho nhiều người dùng.
+Never use `public` for personal responses or session-dependent responses merely to improve performance. A CDN could serve the stored copy to many users.
 
-### 3.5. `max-age` và `s-maxage`
+### 3.5. `max-age` and `s-maxage`
 
-- `max-age=N` xác định thời gian response được xem là fresh tính bằng giây.
-- `s-maxage=N` áp dụng freshness lifetime cho shared cache và ghi đè `max-age` ở shared cache.
+- `max-age=N` specifies how long the response is considered fresh in seconds.
+- `s-maxage=N` sets the freshness lifetime for shared caches and overrides `max-age` in shared caches.
 
-Ví dụ:
+Example:
 
 ```http
 Cache-Control: public, max-age=60, s-maxage=300
 ```
 
-Ví dụ này phù hợp hơn với nội dung công khai có thể được cache ở CDN. Với response nhạy cảm, đừng đặt `s-maxage` hoặc `public` trừ khi đã thiết kế cache có phân quyền rõ ràng và chấp nhận rủi ro.
+This example fits public content suitable for CDN caching. For sensitive responses, never set `s-maxage` or `public` unless an explicitly permission-aware cache architecture has been designed and its risks accepted.
 
 ### 3.6. `must-revalidate`
 
-`must-revalidate` yêu cầu cache không dùng response đã stale nếu chưa xác thực lại với server. Nó hữu ích khi response có thể được lưu nhưng không được dùng lại sau khi hết freshness lifetime nếu không có xác nhận từ origin.
+`must-revalidate` forbids caches from serving a stale response without revalidating with the server. It helps when a response may be stored, yet must never be reused after freshness expires without origin confirmation.
 
 ```http
 Cache-Control: private, max-age=0, must-revalidate
 ```
 
-Với response cá nhân, `private, no-cache` thường diễn đạt rõ rằng browser có thể giữ bản sao nhưng phải revalidate trước khi dùng. Nếu không muốn lưu bản sao HTTP, dùng `no-store`.
+For personal responses, `private, no-cache` usually expresses more clearly that the browser may retain a copy but must revalidate before use. When no HTTP copy should be retained at all, use `no-store`.
 
-## 4. Chọn policy cho response nhạy cảm
+## 4. Choosing policies for sensitive responses
 
-Policy cần phản ánh độ nhạy cảm và khả năng chấp nhận dữ liệu cũ.
+Policies should reflect sensitivity and tolerance for stale data.
 
-| Loại response | Policy khởi đầu | Lý do |
+| Response type | Starting policy | Rationale |
 | --- | --- | --- |
-| Password, token, dữ liệu xác thực, reset link | `Cache-Control: no-store` | Không muốn HTTP cache giữ credential hoặc response nhạy cảm. |
-| Hồ sơ cá nhân, dữ liệu tài chính/y tế, nội dung quản trị | `Cache-Control: no-store` | Giảm nguy cơ response còn trong cache sau logout hoặc đổi tài khoản. |
-| API cá nhân hóa ít nhạy cảm, có nhu cầu revalidate | `Cache-Control: private, no-cache` | Browser có thể lưu nhưng phải hỏi server trước khi tái sử dụng. |
-| Nội dung riêng tư có thể dùng lại trong thời gian rất ngắn | `Cache-Control: private, max-age=30` (chỉ khi threat model cho phép) | Không dùng shared cache; vẫn có cửa sổ stale ở browser. |
-| CSS/JS/font/icon công khai, có version trong URL | `Cache-Control: public, max-age=31536000, immutable` | Tài nguyên tĩnh không cá nhân hóa có thể cache lâu. |
-| HTML shell công khai | Tùy khả năng cập nhật; thường revalidate hoặc thời hạn ngắn | Tránh browser giữ HTML cũ trỏ đến asset đã xóa. |
+| Passwords, tokens, auth data, reset links | `Cache-Control: no-store` | Prevent HTTP caches from retaining credentials or sensitive responses. |
+| Personal profiles, financial/medical data, admin content | `Cache-Control: no-store` | Reduce risk of responses lingering in cache after logout or account switch. |
+| Less-sensitive personalized APIs needing revalidation | `Cache-Control: private, no-cache` | Browser may store, but must check with server before reuse. |
+| Private content reusable for a very short window | `Cache-Control: private, max-age=30` (only if threat model permits) | Avoids shared cache; still creates a stale window in the browser. |
+| Public CSS/JS/fonts/icons with versioned URLs | `Cache-Control: public, max-age=31536000, immutable` | Non-personalized static assets can be cached long-term. |
+| Public HTML shell | Depends on update cadence; usually revalidate or short lifetime | Prevents browsers from keeping old HTML pointing to deleted assets. |
 
-Với dữ liệu nhạy cảm, ưu tiên `no-store` ở response API và HTML liên quan. Nếu cần offline, hãy xác định riêng dữ liệu nào được phép lưu và cơ chế mã hóa, phân vùng, retention, logout cleanup cùng authorization; đừng vô tình đưa response riêng tư vào Cache Storage chỉ để hỗ trợ offline.
+For sensitive data, prefer `no-store` on API responses and associated HTML. If offline support is required, separately define which data may be stored along with encryption, partitioning, retention, logout cleanup, and authorization rules; never accidentally dump private responses into Cache Storage just to enable offline mode.
 
-Ví dụ response API cá nhân:
+Example personal API response:
 
 ```http
 HTTP/1.1 200 OK
@@ -141,44 +141,44 @@ Vary: Accept-Encoding
 {"accountId":"acct-demo","balance":1250}
 ```
 
-`Pragma: no-cache` có thể được thêm để tương thích với một số cache HTTP/1.0 cũ. `Cache-Control` vẫn là cơ chế chính cho HTTP hiện đại. Không cần thêm `Expires` tùy tiện nếu `no-store` đã được áp dụng; nếu cần tương thích với hệ thống cũ, hãy dùng giá trị HTTP-date hợp lệ và kiểm tra cache thực tế.
+`Pragma: no-cache` can be added for compatibility with older HTTP/1.0 caches. `Cache-Control` remains the primary mechanism for modern HTTP. Do not add arbitrary `Expires` headers when `no-store` is already applied; if legacy compatibility requires one, use a valid HTTP-date value and verify actual cache behavior.
 
-## 5. Authorization, cookie và Set-Cookie không tự bảo vệ cache
+## 5. Authorization, cookies, and Set-Cookie do not automatically protect caches
 
-Một số giả định dễ dẫn đến lỗi:
+Several common assumptions lead to vulnerabilities:
 
-- Request có `Authorization` không có nghĩa mọi cache đều tự động xử lý an toàn. Shared cache có quy tắc hạn chế reuse response cho request có `Authorization`, nhưng response directive như `public`, `s-maxage` hoặc `must-revalidate` có thể cho phép shared caching theo điều kiện chuẩn. Hãy khai báo policy rõ ràng thay vì dựa vào mặc định.
-- Cookie xác thực không tự động làm response không thể cache. Cache/CDN có thể được cấu hình bỏ qua cookie hoặc dùng URL làm cache key; nếu response cá nhân bị lưu, dữ liệu có thể bị dùng sai ngữ cảnh.
-- Header `Set-Cookie` tự nó không phải lệnh cấm cache phổ quát. Response có `Set-Cookie` vẫn có thể được cache theo các quy tắc và cấu hình tương ứng.
-- `Vary: Cookie` không phải giải pháp thay thế cho `private` hoặc `no-store`. Nó tạo cache key theo giá trị Cookie và có thể gây cardinality rất lớn; cấu hình CDN có thể bỏ qua hoặc chuẩn hóa header này.
-- CORS quyết định JavaScript từ origin nào có thể đọc response. CORS không ngăn browser, proxy hoặc CDN lưu response sai cách.
+- A request carrying `Authorization` does not mean every cache automatically handles it safely. Shared caches have rules restricting reuse of responses to `Authorization` requests, yet response directives like `public`, `s-maxage`, or `must-revalidate` can permit shared caching under standard conditions. Declare explicit policies instead of relying on defaults.
+- Authentication cookies do not automatically make responses uncacheable. Caches/CDNs can be configured to strip cookies or key by URL; if a personal response is stored, data can be served in the wrong context.
+- The `Set-Cookie` header is not itself a universal cache-forbidding directive. Responses containing `Set-Cookie` can still be cached under applicable rules and configurations.
+- `Vary: Cookie` is not a replacement for `private` or `no-store`. It keys caches on `Cookie` values, causing huge cardinality; CDN rules may also ignore or normalize this header.
+- CORS governs which origins' JavaScript may read responses. CORS does not stop browsers, proxies, or CDNs from storing responses improperly.
 
-Với endpoint yêu cầu đăng nhập, hãy đặt `Cache-Control: no-store` hoặc policy private/revalidation đã được đánh giá. Đồng thời cấu hình CDN/reverse proxy không cache route đó. Không dựa vào việc response có cookie hoặc API có bearer token để suy ra cache tự động an toàn.
+For endpoints requiring authentication, set `Cache-Control: no-store` or an evaluated private/revalidation policy. Concurrently configure CDNs/reverse proxies not to cache those routes. Never infer automatic cache safety merely because a response sets a cookie or an API uses bearer tokens.
 
-## 6. Vary và cache key
+## 6. Vary and cache keys
 
-HTTP cache thường dùng method và target URI làm phần chính của cache key. `Vary` bổ sung các request header mà representation phụ thuộc vào. Ví dụ:
+HTTP caches typically use the method and target URI as the main part of the cache key. `Vary` adds request headers on which the representation depends. Example:
 
 ```http
 Vary: Accept-Encoding
 ```
 
-Nếu response thay đổi theo `Origin`, server thường cần:
+If a response changes by `Origin`, the server typically needs:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Nếu cache không phân biệt origin, một response CORS được tạo cho origin A có thể bị dùng lại trong ngữ cảnh origin B. `Vary: Origin` giúp cache phân biệt representation theo header đó, nhưng server vẫn phải chỉ cho phép origin đúng.
+If the cache fails to differentiate origins, a CORS response generated for Origin A may be reused in Origin B's context. `Vary: Origin` helps caches distinguish representations by that header, though the server must still allow only valid origins.
 
-Với response cá nhân, không nên tự tạo cache key dựa trên `userId` hoặc `tenantId` do client gửi. Nếu một hệ thống có lý do đặc biệt để cache dữ liệu cá nhân ở server-side cache, key phải lấy từ identity đã xác thực và bao gồm đầy đủ tenant, permission/version và các yếu tố làm thay đổi representation. Cần invalidation khi quyền, membership hoặc dữ liệu thay đổi. Browser HTTP cache thông thường không phải nơi thích hợp để triển khai logic phân quyền phức tạp.
+For personal responses, never construct cache keys from client-supplied `userId` or `tenantId` values. If a system has a specific reason to cache personal data in a server-side cache, the key must derive from authenticated identity and include tenant, permission/version, and all factors altering the representation. Invalidation is required whenever permissions, membership, or data change. Standard browser HTTP caches are not an appropriate place to implement complex authorization logic.
 
-## 7. Conditional request và validator trên dữ liệu riêng tư
+## 7. Conditional requests and validators on private data
 
-`ETag` và `Last-Modified` hỗ trợ cache kiểm tra xem representation đã thay đổi chưa. Với response cá nhân, validator cần gắn với đúng representation và đúng principal/tenant context.
+`ETag` and `Last-Modified` help caches check whether a representation has changed. For personal responses, validators must be bound to the right representation and the right principal/tenant context.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -187,7 +187,7 @@ ETag: "account-acct-demo-v12"
 Content-Type: application/json
 ```
 
-Khi browser gửi:
+When the browser sends:
 
 ```http
 GET /api/account HTTP/1.1
@@ -195,24 +195,24 @@ If-None-Match: "account-acct-demo-v12"
 Cookie: __Host-session=...
 ```
 
-Server phải xác thực session, xác định người dùng và quyền hiện tại, sau đó mới quyết định có trả `304 Not Modified` hay không. Nếu người dùng đã logout hoặc đổi tài khoản, server không được trả `304` chỉ vì validator trùng với bản cũ của browser. Nếu representation thay đổi theo user, validator phải tránh va chạm giữa người dùng và không được làm lộ thông tin nhạy cảm qua giá trị ETag.
+The server must authenticate the session, identify the current user and permissions, and only then decide whether to return `304 Not Modified`. If the user logged out or switched accounts, the server must never return `304` simply because the validator matched the browser's old copy. If representations vary per user, validators must avoid collisions across users and must not leak sensitive info through ETag values.
 
-Không đưa email, số tài khoản, token hoặc dữ liệu cá nhân trực tiếp vào ETag. Dùng validator không tiết lộ nội dung và thiết kế sao cho revalidation luôn đi qua kiểm tra authorization.
+Never embed emails, account numbers, tokens, or personal data directly in ETags. Use opaque validators and ensure revalidation always passes through authorization checks.
 
-## 8. Cache trong Fetch API
+## 8. Caching in the Fetch API
 
-Fetch API có `Request.cache` để điều khiển tương tác của request với browser HTTP cache. Các giá trị thường dùng:
+The Fetch API offers `Request.cache` to control a request's interaction with the browser HTTP cache. Common values:
 
-| Giá trị | Hành vi khái quát |
+| Value | General behavior |
 | --- | --- |
-| `default` | Dùng cache nếu response còn fresh; nếu stale có thể revalidate rồi cập nhật. |
-| `no-store` | Không đọc từ HTTP cache và không cập nhật HTTP cache cho request này. |
-| `reload` | Không dùng bản cache hiện có làm response; tải qua network và cập nhật cache theo quy tắc. |
-| `no-cache` | Có thể đọc entry đã lưu nhưng yêu cầu revalidate trước khi dùng. |
-| `force-cache` | Ưu tiên cache, kể cả entry stale; chỉ ra network khi không có entry phù hợp. |
-| `only-if-cached` | Chỉ dùng cache; nếu không có entry phù hợp có thể trả lỗi gateway timeout. Mode này chỉ dùng cùng `mode: "same-origin"`. |
+| `default` | Uses cache if response is fresh; if stale, may revalidate and update. |
+| `no-store` | Neither reads from nor updates the HTTP cache for this request. |
+| `reload` | Does not serve existing cached copy; fetches via network and updates cache per rules. |
+| `no-cache` | May read stored entry, but forces revalidation before use. |
+| `force-cache` | Prefers cache, even stale entries; hits network only when no matching entry exists. |
+| `only-if-cached` | Uses cache only; if no matching entry exists, may fail with gateway timeout. Usable only with `mode: "same-origin"`. |
 
-Ví dụ gọi API nhạy cảm:
+Example calling a sensitive API:
 
 ```js
 const response = await fetch("/api/account", {
@@ -225,15 +225,15 @@ const response = await fetch("/api/account", {
 });
 ```
 
-`cache: "no-store"` là lựa chọn phía client cho browser HTTP cache. Server vẫn nên trả `Cache-Control: no-store` để các cache HTTP khác trên đường đi cũng nhận được chỉ thị. Nếu service worker intercept request, code trong worker vẫn có thể chủ động lấy response rồi ghi vào Cache Storage; cần kiểm tra riêng đường đi đó.
+`cache: "no-store"` is a client-side choice for the browser HTTP cache. The server should still return `Cache-Control: no-store` so intermediate HTTP caches also receive the directive. If a service worker intercepts the request, worker code can still fetch the response and write it into Cache Storage; audit that path separately.
 
-Không dùng `force-cache` cho API riêng tư chỉ để giảm request. Nó có thể trả dữ liệu cũ mà không xác minh session hiện tại. `no-cache` hữu ích khi muốn revalidate; `no-store` phù hợp khi không muốn HTTP cache giữ response.
+Never use `force-cache` on private APIs just to reduce requests. It can return stale data without checking the current session. `no-cache` is useful when revalidation is desired; `no-store` fits when HTTP caches must not retain the response.
 
-## 9. Cache Storage và Service Worker
+## 9. Cache Storage and Service Workers
 
-Cache API là một kho lưu trữ do ứng dụng quản lý. Nó không tự động tuân thủ đầy đủ các HTTP caching directives như browser HTTP cache. Service worker có thể gọi `cache.put()` để lưu response mà ứng dụng đã nhận, kể cả khi response có header `Cache-Control: no-store`. Vì vậy, không được giả định chỉ cần đặt header là Cache Storage sẽ không ghi.
+The Cache API is an application-managed store. It does not automatically enforce full HTTP caching directives like the browser HTTP cache. A service worker can call `cache.put()` to store a response received by the application, even when that response carries `Cache-Control: no-store`. Therefore, never assume setting a header prevents Cache Storage writes.
 
-Ví dụ policy allowlist chỉ cache tài nguyên tĩnh công khai:
+Example allowlist policy caching only public static assets:
 
 ```js
 const STATIC_CACHE = "app-static-v4";
@@ -259,7 +259,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.pathname.startsWith("/api/private/")) {
-    // API riêng tư luôn đi qua network; không gọi cache.match/put.
+    // Private APIs always go to the network; never call cache.match/put.
     event.respondWith(fetch(request, { cache: "no-store" }));
     return;
   }
@@ -273,24 +273,24 @@ self.addEventListener("fetch", (event) => {
 });
 ```
 
-Ví dụ trên minh họa allowlist cho static asset và bypass cache cho API riêng tư. Ứng dụng thật cần xử lý lỗi network, update cache, URL có query, version asset và scope service worker. Không cache mọi response GET theo một quy tắc tổng quát.
+This example illustrates an allowlist for static assets and cache bypass for private APIs. Real applications must handle network errors, cache updates, URLs with queries, asset versioning, and service worker scope. Never cache all GET responses under a blanket rule.
 
-Nếu sản phẩm bắt buộc hỗ trợ offline cho dữ liệu cá nhân, hãy thiết kế một kho offline riêng với các quyết định rõ ràng: dữ liệu nào được phép lưu, partition theo account/tenant ra sao, retention bao lâu, xử lý đổi tài khoản và logout thế nào, có mã hóa at-rest hay không, và cách đồng bộ/thu hồi quyền. Mã hóa phía client không bảo vệ được dữ liệu khỏi XSS nếu mã độc cùng origin có thể gọi logic giải mã hoặc đọc dữ liệu sau khi giải mã.
+If the product requires offline support for personal data, design a dedicated offline store with explicit decisions: which data may be stored, how it is partitioned by account/tenant, retention duration, how account switching and logout are handled, whether at-rest encryption is applied, and how permissions are synced/revoked. Client-side encryption does not protect data from XSS if same-origin malicious scripts can invoke decryption logic or read decrypted data.
 
-## 10. Logout và chuyển tài khoản
+## 10. Logout and account switching
 
-Logout không tự động xóa browser HTTP cache, Cache Storage, IndexedDB hoặc mọi state trong tab. Nếu response riêng tư được phép cache, dữ liệu có thể vẫn còn trong browser profile sau khi session đã bị thu hồi.
+Logout does not automatically clear the browser HTTP cache, Cache Storage, IndexedDB, or in-tab state. If private responses were permitted to be cached, data can linger in the browser profile after the session is revoked.
 
-Với ứng dụng không có nhu cầu offline cho dữ liệu cá nhân, policy đơn giản và an toàn hơn là:
+For applications without offline requirements for personal data, a simpler and safer policy is:
 
-1. Server trả `Cache-Control: no-store` cho API và HTML nhạy cảm.
-2. CDN/reverse proxy bypass cache cho endpoint xác thực và route cá nhân.
-3. Service worker không lưu response từ API riêng tư vào Cache Storage.
-4. Logout thu hồi session phía server và hết hạn cookie.
-5. Frontend xóa state trong memory, đóng kết nối realtime và dọn cache/storage riêng tư do ứng dụng tạo.
-6. Các tab khác nhận tín hiệu logout và gọi API để xác minh session đã kết thúc trước khi hiển thị dữ liệu.
+1. Server returns `Cache-Control: no-store` on sensitive APIs and HTML.
+2. CDN/reverse proxy bypasses caching for authentication endpoints and personal routes.
+3. Service worker never stores responses from private APIs in Cache Storage.
+4. Logout revokes the server-side session and expires cookies.
+5. Frontend clears in-memory state, closes realtime connections, and clears application-created private caches/storage.
+6. Other tabs receive the logout signal and call an API to verify the session has ended before displaying data.
 
-Ví dụ đồng bộ logout giữa các tab:
+Example synchronizing logout across tabs:
 
 ```js
 const authChannel = new BroadcastChannel("app-auth");
@@ -310,15 +310,15 @@ authChannel.addEventListener("message", ({ data }) => {
 });
 ```
 
-Thông điệp giữa các tab chỉ đồng bộ giao diện. Server vẫn phải từ chối session đã thu hồi. Không truyền token hoặc dữ liệu cá nhân trong `BroadcastChannel`.
+Cross-tab messaging only synchronizes the UI. The server must still reject revoked sessions. Never transmit tokens or personal data over `BroadcastChannel`.
 
-## 11. Back/Forward Cache và dữ liệu còn trong bộ nhớ
+## 11. Back/Forward Cache and data remaining in memory
 
-BFCache giữ snapshot của một trang để browser khôi phục nhanh khi người dùng bấm Back/Forward. Đây không giống browser HTTP cache: khi khôi phục từ BFCache, browser có thể phục hồi DOM và JavaScript state mà không gửi request tải tài liệu mới.
+BFCache holds a snapshot of a page so the browser can restore it instantly when the user clicks Back/Forward. Unlike the browser HTTP cache, restoring from BFCache can revive the DOM and JavaScript state without sending a new document fetch.
 
-Vì vậy, người dùng có thể logout ở tab hoặc một luồng khác rồi bấm Back và nhìn thấy giao diện cũ được khôi phục. Điều này không nhất thiết có nghĩa session phía server vẫn hợp lệ, nhưng UI có thể hiển thị dữ liệu cũ cho đến khi ứng dụng kiểm tra lại trạng thái.
+Consequently, a user may log out in another tab or flow, click Back, and see the previous UI restored. That does not mean the server session is still valid, yet the UI may display stale data until the application re-checks state.
 
-Ví dụ kiểm tra khi trang được khôi phục:
+Example check upon page restoration:
 
 ```js
 window.addEventListener("pageshow", async (event) => {
@@ -339,15 +339,15 @@ window.addEventListener("pageshow", async (event) => {
 });
 ```
 
-Đây là ví dụ cần điều chỉnh theo ứng dụng. Endpoint session phải xác minh session hiện tại; `refreshSensitiveView()` phải tải lại dữ liệu với authorization mới. Có thể ẩn hoặc che nội dung nhạy cảm trước khi hoàn tất kiểm tra. Không dựa vào `Cache-Control: no-store` như một bảo đảm phổ quát rằng browser sẽ không giữ trang trong BFCache; hành vi BFCache thay đổi theo browser/version và có thể có ngoại lệ.
+Adjust this example to your application. The session endpoint must verify the active session; `refreshSensitiveView()` must reload data under current authorization. You can hide or mask sensitive content until verification completes. Never rely on `Cache-Control: no-store` as a universal guarantee that browsers will exclude the page from BFCache; BFCache behavior varies across browsers/versions and exceptions exist.
 
-Ngay cả khi HTTP cache không lưu response, dữ liệu vẫn có thể tồn tại trong memory, DOM, JavaScript heap, screenshot hoặc clipboard. Chính sách cache không thay thế quy trình xóa dữ liệu ứng dụng và kiểm soát thiết bị dùng chung.
+Even when the HTTP cache stores nothing, data can still remain in memory, the DOM, the JavaScript heap, screenshots, or the clipboard. Cache policies do not replace application data cleanup and shared-device controls.
 
-## 12. Cấu hình server và CDN
+## 12. Server and CDN configuration
 
-### 12.1. Ví dụ Node.js/Express
+### 12.1. Node.js/Express example
 
-Có thể đặt policy cho route nhạy cảm bằng middleware:
+Policies can be applied to sensitive routes via middleware:
 
 ```js
 function noStoreSensitiveResponse(req, res, next) {
@@ -365,11 +365,11 @@ app.get("/api/account", noStoreSensitiveResponse, authenticateSession,
 );
 ```
 
-Middleware nên chạy cho mọi response của route, kể cả lỗi authorization, redirect và lỗi nghiệp vụ. Trong thực tế có thể đặt policy ở router hoặc reverse proxy để tránh một nhánh lỗi bỏ sót header. Không cache response lỗi có chứa thông tin nội bộ hoặc dữ liệu theo user.
+Middleware should run for every response on the route, including authorization errors, redirects, and business errors. In practice, apply the policy at the router or reverse proxy so no error branch omits the headers. Never cache error responses containing internal details or user-specific data.
 
 ### 12.2. Reverse proxy/CDN
 
-Với route riêng tư, cấu hình CDN/reverse proxy bypass cache theo path và theo chính sách xác thực. Ví dụ khái niệm:
+For private routes, configure the CDN/reverse proxy to bypass caching by path and authentication policy. Conceptual example:
 
 ```text
 /api/private/*   -> bypass cache, respect origin Cache-Control
@@ -377,68 +377,68 @@ Với route riêng tư, cấu hình CDN/reverse proxy bypass cache theo path và
 /assets/*        -> cache public, versioned, immutable
 ```
 
-Tên rule và thứ tự ưu tiên phụ thuộc nhà cung cấp CDN. Cần kiểm tra cả cache key, origin response header, cookie forwarding, `Authorization` handling, stale response policy và cache purge. Đừng chỉ dựa vào một rule path nếu endpoint cá nhân có thể được gọi qua alias hoặc route khác.
+Rule names and precedence depend on the CDN provider. Check cache keys, origin response headers, cookie forwarding, `Authorization` handling, stale response policies, and cache purging. Do not rely on a single path rule if personal endpoints can be reached via aliases or alternate routes.
 
-Nếu CDN có header riêng như `CDN-Cache-Control` hoặc `Surrogate-Control`, hãy hiểu thứ tự ưu tiên giữa header của CDN và `Cache-Control` gửi đến browser. Cấu hình CDN có thể ghi đè hoặc bỏ qua origin directive; xác minh bằng response header và trạng thái cache thực tế trên môi trường triển khai.
+If the CDN uses proprietary headers such as `CDN-Cache-Control` or `Surrogate-Control`, understand the precedence between CDN headers and the `Cache-Control` sent to browsers. CDN rules can override or strip origin directives; verify actual response headers and cache statuses in the deployment environment.
 
-## 13. Kiểm thử sensitive response cache
+## 13. Testing sensitive response caching
 
-Thực hiện trên staging/local với hai tài khoản thử A và B. Không dùng dữ liệu cá nhân thật.
+Execute in staging/local with two test accounts A and B. Never use real personal data.
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected outcome |
 | --- | --- | --- |
-| Response cá nhân có no-store | Gọi API account, xem response headers và lặp request. | Response có `Cache-Control: no-store`; không được tái sử dụng từ HTTP cache. |
-| CDN cache nhầm response | Đăng nhập A, gọi endpoint cá nhân; sau đó dùng B gọi cùng URL. Kiểm tra `Age`, `X-Cache` hoặc header tương đương. | CDN bypass cache; B không nhận dữ liệu của A. |
-| Cookie không ngăn cache | Kiểm tra response có `Set-Cookie` và quan sát cache behavior trong môi trường lab. | Policy cache được xác định rõ bằng header/rule, không dựa vào Set-Cookie tự động. |
-| Authorization response | Gọi API với bearer token qua proxy test. | Shared cache không lưu/reuse response nhạy cảm theo policy. |
-| `private` và `no-cache` | Cho browser lưu response riêng tư rồi yêu cầu lại sau khi thay đổi session. | Browser revalidate; server kiểm tra session/authorization trước khi trả 304. |
-| Service worker Cache Storage | Mở API riêng tư rồi kiểm tra Application → Cache Storage. | Không có response riêng tư được lưu trong cache do ứng dụng quản lý. |
-| Đổi tài khoản | A xem dữ liệu, logout, B đăng nhập cùng browser profile và mở lại URL. | Không xuất hiện dữ liệu A; API trả dữ liệu B sau khi xác minh session. |
-| Back/Forward | Mở trang nhạy cảm, logout ở tab khác rồi bấm Back. | Ứng dụng che dữ liệu cũ và xác minh session khi trang được khôi phục. |
-| Offline | Mở API cá nhân rồi ngắt mạng và tải lại. | Không phục vụ dữ liệu cá nhân cũ từ Cache Storage ngoài policy offline đã phê duyệt. |
-| Response 304 | Gửi request có `If-None-Match` sau khi đổi user/session. | Server không trả 304 dựa trên validator của principal cũ. |
-| Error/redirect response | Thử 401, 403, 302 và lỗi server ở route cá nhân. | Các response nhạy cảm cũng có cache policy đúng; redirect không tiết lộ dữ liệu. |
+| Personal response has no-store | Call account API, inspect response headers, and repeat request. | Response has `Cache-Control: no-store`; not reused from HTTP cache. |
+| CDN mis-caches response | Log in as A, call personal endpoint; then call same URL as B. Inspect `Age`, `X-Cache`, or equivalent. | CDN bypasses cache; B never receives A's data. |
+| Cookies do not block caching | Inspect responses with `Set-Cookie` and observe cache behavior in lab. | Cache policy is explicitly set via headers/rules, not assumed from Set-Cookie. |
+| Authorization responses | Call API with bearer token via test proxy. | Shared cache does not store/reuse sensitive responses per policy. |
+| `private` and `no-cache` | Let browser store private response, then re-request after session change. | Browser revalidates; server checks session/authorization before returning 304. |
+| Service worker Cache Storage | Call private API, then inspect Application → Cache Storage. | No private responses stored in application-managed caches. |
+| Account switch | A views data, logs out, B logs into same browser profile and reopens URL. | None of A's data appears; API returns B's data after session verification. |
+| Back/Forward | Open sensitive page, log out in another tab, then click Back. | Application masks old data and verifies session on page restore. |
+| Offline | Open personal API, disconnect network, and reload. | Stale personal data is not served from Cache Storage outside approved offline policy. |
+| 304 responses | Send request with `If-None-Match` after changing user/session. | Server does not return 304 based on the previous principal's validator. |
+| Error/redirect responses | Trigger 401, 403, 302, and server errors on personal routes. | Sensitive responses carry proper cache policies; redirects do not leak data. |
 
-### 13.1. Quan sát bằng DevTools
+### 13.1. Observing in DevTools
 
-Trong Network panel:
+In the Network panel:
 
-1. Bật/tắt “Disable cache” để hiểu sự khác biệt giữa request đi qua cache và request tải lại từ network. Tùy chọn này chỉ có tác dụng trong điều kiện DevTools đang mở và không kiểm tra thay cho policy production.
-2. Chọn response và xem `Cache-Control`, `Expires`, `ETag`, `Last-Modified`, `Age`, `Vary`, `Set-Cookie` và các header cache của CDN.
-3. Quan sát cột Size/Transferred hoặc thông báo “from memory cache”/“from disk cache” nếu browser hiển thị.
-4. Mở Application → Cache Storage để kiểm tra cache do service worker/app tạo.
-5. Mở Application → Service Workers và thử bypass worker để so sánh đường network.
-6. Dùng cùng browser profile đăng nhập A rồi B để kiểm tra dữ liệu có bị tái sử dụng không.
-7. Kiểm tra tab Network sau logout và sau Back/Forward để xác định trang có được tải lại hay khôi phục từ BFCache.
+1. Toggle "Disable cache" on/off to understand the difference between cached requests and network reloads. This option takes effect only while DevTools is open and does not test production policy.
+2. Select responses and inspect `Cache-Control`, `Expires`, `ETag`, `Last-Modified`, `Age`, `Vary`, `Set-Cookie`, and CDN cache headers.
+3. Check the Size/Transferred column or notices like "from memory cache"/"from disk cache" when displayed by the browser.
+4. Open Application → Cache Storage to inspect caches created by service workers/apps.
+5. Open Application → Service Workers and test bypass for network to compare network paths.
+6. Use the same browser profile to log in as A and then B to verify no data is reused.
+7. Inspect the Network tab after logout and after Back/Forward to confirm whether the page reloads or restores from BFCache.
 
-Đừng coi việc DevTools báo “from memory cache” là bằng chứng dữ liệu đã bị lộ cho người khác; cần kiểm tra ngữ cảnh profile và principal. Ngược lại, việc không thấy cache hit trong một lần thử cũng không chứng minh CDN hoặc browser không thể cache trong điều kiện khác.
+Do not treat DevTools reporting "from memory cache" as proof that data leaked to someone else; verify the profile and principal context. Conversely, seeing no cache hit on a single attempt does not prove the CDN or browser cannot cache under other conditions.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `no-cache` với ý nghĩa không lưu | Browser vẫn có thể lưu response và revalidate. | Dùng `no-store` nếu không muốn HTTP cache lưu response. |
-| Chỉ đặt `private` cho dữ liệu rất nhạy cảm | Browser cache vẫn có thể giữ response sau logout hoặc đổi tài khoản. | Dùng `no-store` cho dữ liệu nhạy cảm; nếu cần cache, revalidate và đánh giá thiết bị dùng chung. |
-| Nghĩ `Set-Cookie` tự ngăn cache | Shared/private cache có thể vẫn lưu theo policy. | Đặt `Cache-Control` rõ ràng và cấu hình CDN. |
-| Nghĩ request có `Authorization` luôn bypass mọi cache | Shared cache có ngoại lệ theo response directives và cấu hình. | Trả `no-store`/`private` và cấu hình bypass cho endpoint nhạy cảm. |
-| Dùng `Vary: Cookie` làm cơ chế phân quyền | Cache key có thể không được cấu hình đúng; cardinality tăng và dữ liệu vẫn có thể bị dùng sai. | Không cache response cá nhân ở shared cache; xác thực và authorization ở server. |
-| Chỉ đặt `Cache-Control` nhưng service worker vẫn `cache.put()` | Cache Storage vẫn có thể giữ response riêng tư. | Review fetch handler và chỉ cache allowlist tài nguyên công khai. |
-| Chỉ xóa cookie khi logout | HTTP cache, Cache Storage, IndexedDB và BFCache có thể còn dữ liệu. | Thu hồi session, dùng no-store và dọn state/cache do ứng dụng quản lý. |
-| Cho rằng `no-store` xóa dữ liệu khỏi bộ nhớ | DOM, JS heap, screenshot và clipboard có thể còn dữ liệu. | Che/reset UI, xóa state và kiểm tra lại session khi restore. |
-| Trả 304 trước khi kiểm tra quyền | Browser có thể tái sử dụng body cũ trong ngữ cảnh không còn hợp lệ. | Xác thực session và authorization trước khi trả 304. |
+| Using `no-cache` to mean do not store | Browsers can still store responses and revalidate. | Use `no-store` if HTTP caches must not retain the response. |
+| Setting only `private` for highly sensitive data | Browser cache can still hold responses after logout or account switching. | Use `no-store` for sensitive data; if caching is needed, revalidate and assess shared devices. |
+| Thinking `Set-Cookie` automatically prevents caching | Shared/private caches may still store per policy. | Set explicit `Cache-Control` and configure the CDN. |
+| Thinking `Authorization` requests always bypass all caches | Shared caches have exceptions per response directives and configs. | Return `no-store`/`private` and configure bypass on sensitive endpoints. |
+| Using `Vary: Cookie` as an access control mechanism | Cache keys may be misconfigured; cardinality rises and data can still be misused. | Never cache personal responses in shared caches; authenticate and authorize at the server. |
+| Setting `Cache-Control` while service worker still calls `cache.put()` | Cache Storage can still retain private responses. | Review fetch handlers and cache only an allowlist of public resources. |
+| Deleting only cookies on logout | HTTP cache, Cache Storage, IndexedDB, and BFCache may retain data. | Revoke session, use `no-store`, and clear application-managed state/caches. |
+| Assuming `no-store` clears data from memory | DOM, JS heap, screenshots, and clipboard may still retain data. | Mask/reset UI, clear state, and re-verify session upon restore. |
+| Returning 304 before checking permissions | Browsers may reuse stale bodies in invalid contexts. | Authenticate session and verify authorization before returning 304. |
 
-## 15. Bài thực hành
+## 15. Hands-on exercise
 
-Hãy xây dựng một API `/api/account` trả dữ liệu riêng cho hai tài khoản thử A và B, cùng một service worker có cache static asset.
+Build an `/api/account` API returning distinct data for two test accounts A and B, alongside a service worker caching static assets.
 
-1. Cấu hình `/api/account` trả `Cache-Control: no-store` và kiểm tra response trong Network.
-2. Tạo một route tài nguyên công khai có version trong URL và cache bằng service worker.
-3. Xác nhận fetch handler bypass Cache Storage cho `/api/private/*` và không gọi `cache.put()` với response riêng tư.
-4. Thử `cache: "no-store"` trong Fetch API rồi so sánh với response header server.
-5. Thử policy `private, no-cache` với ETag trong lab; xác minh server kiểm tra session và quyền trước khi trả 304.
-6. Đăng nhập A, xem dữ liệu, logout rồi đăng nhập B trong cùng browser profile. Kiểm tra Network, HTTP cache và Cache Storage.
-7. Mở trang cá nhân, logout ở tab khác rồi bấm Back. Xử lý `pageshow` để xác minh session và che dữ liệu cũ.
-8. Cấu hình CDN/reverse proxy staging bypass cache cho route cá nhân; xác nhận response không có cache hit hoặc Age bất thường.
-9. Ghi lại policy cho API nhạy cảm, HTML tài khoản, static asset và dữ liệu offline nếu có.
+1. Configure `/api/account` to return `Cache-Control: no-store` and inspect the response in Network.
+2. Create a public asset route with a versioned URL and cache it using the service worker.
+3. Verify the fetch handler bypasses Cache Storage for `/api/private/*` and never calls `cache.put()` on private responses.
+4. Test `cache: "no-store"` in the Fetch API and compare it against server response headers.
+5. Test a `private, no-cache` policy with `ETag` in the lab; verify the server checks session and permissions before returning `304`.
+6. Log in as A, view data, log out, and log in as B in the same browser profile. Inspect Network, HTTP cache, and Cache Storage.
+7. Open a personal page, log out in another tab, and click Back. Handle `pageshow` to verify the session and hide stale data.
+8. Configure a staging CDN/reverse proxy to bypass caching for personal routes; verify responses show no unexpected cache hits or `Age`.
+9. Document policies for sensitive APIs, account HTML, static assets, and offline data if any.
 
-Hoàn thành bài thực hành khi bạn chứng minh được response nhạy cảm không bị lưu hoặc tái sử dụng ngoài thiết kế, dữ liệu của tài khoản A không xuất hiện ở tài khoản B, và bạn phân biệt được HTTP cache với Cache Storage cùng BFCache.
+You complete the exercise when you prove sensitive responses are never stored or reused outside design, Account A's data never appears under Account B, and you can distinguish the HTTP cache from Cache Storage and BFCache.

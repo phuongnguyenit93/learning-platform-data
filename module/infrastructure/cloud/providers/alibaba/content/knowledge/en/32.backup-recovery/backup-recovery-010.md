@@ -1,105 +1,105 @@
-# Quản lý retention, chi phí backup và bằng chứng khôi phục
+# Managing Retention, Backup Costs, and Recovery Evidence
 
-> **Chương:** Sao lưu và khôi phục  
+> **Chapter:** Backup and Recovery  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Vận hành ứng dụng trên Alibaba Cloud sử dụng tài khoản/RAM, VPC, ECS, OSS, ApsaraDB RDS, container và dịch vụ liên quan; thiết kế hạ tầng an toàn, mở rộng, có giám sát, kiểm soát chi phí và khả năng phục hồi.
+> **Context:** Operating applications on Alibaba Cloud using accounts/RAM, VPC, ECS, OSS, ApsaraDB RDS, containers, and integrated services; designing secure, scalable, observable, cost-controlled, and recoverable infrastructure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Kết thúc bài học, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Phân biệt **lịch sao lưu (backup schedule)**, **retention**, **recovery point**, **immutable backup**, **archive tier** và **thời điểm phục hồi có thể dùng được**.
-2. Xác định **RPO, RTO**, mức độ ưu tiên phục hồi và nghĩa vụ lưu giữ theo từng loại dữ liệu.
-3. Thiết kế retention theo ngày/tuần/tháng, bảo đảm tồn tại các điểm khôi phục cần thiết mà không tích lũy vô hạn.
-4. Giải thích cách tính phí đối với **Cloud Backup vault**, **ECS snapshot**, **RDS backup**, **OSS versioning/lifecycle** và **bản sao liên region**.
-5. Thiết lập giám sát backup job, đánh giá trạng thái `Completed` so với `Partially Completed`, và cảnh báo khi không có bản sao hợp lệ.
-6. Xây dựng **restore drill** an toàn, có xác minh nội dung dữ liệu, quyền truy cập, tính nhất quán và thời gian phục hồi.
-7. Thu thập **bằng chứng khôi phục** phục vụ vận hành, audit và cải tiến runbook mà không làm lộ dữ liệu khách hàng.
-8. Rà soát bản backup sau khi xóa hoặc giải phóng tài nguyên để tránh phí ẩn và mất khả năng phục hồi.
+1. Distinguish **backup schedules**, **retention**, **recovery points**, **immutable backups**, **archive tiers**, and **usable recovery points**.
+2. Define **RPO, RTO**, recovery priorities, and retention obligations for each data category.
+3. Design daily/weekly/monthly retention tiers ensuring needed recovery points exist without unbounded accumulation.
+4. Explain billing mechanics for **Cloud Backup vaults**, **ECS snapshots**, **RDS backups**, **OSS versioning/lifecycle**, and **cross-region copies**.
+5. Configure backup job monitoring, evaluate `Completed` vs. `Partially Completed` statuses, and alert when valid copies are missing.
+6. Build safe **restore drills** verifying data content, access permissions, consistency, and recovery duration.
+7. Gather **recovery evidence** for operations, audits, and runbook improvement without exposing customer data.
+8. Audit lingering backups after deleting or releasing resources to eliminate hidden charges and recovery blind spots.
 
-**Tình huống xuyên suốt:** Shop bán hàng viết Spring Boot, chạy trên ECS/ACK sau ALB; đơn hàng trong ApsaraDB RDS MySQL, ảnh đính kèm trong OSS, tài liệu vận hành trên NAS, log trong SLS. Một lỗi triển khai hoặc thao tác nhầm có thể làm mất đơn hàng, ảnh giao hàng và cấu hình. Nhóm cần biết **giữ backup bao lâu**, **hóa đơn đến từ đâu** và **bằng chứng nào chứng minh vẫn khôi phục được checkout**.
+**Running scenario:** A Spring Boot e-commerce platform runs on ECS/ACK behind an ALB; orders reside in ApsaraDB RDS MySQL, attachments in OSS, operational docs on NAS, and logs in SLS. A bad deployment or human error could wipe orders, delivery photos, and configs. The team needs to know **how long to keep backups**, **where billing charges originate**, and **what evidence proves checkout still recovers**.
 
-## 2. Các thuật ngữ phải hiểu trước khi chọn retention
+## 2. Terms You Must Understand Before Choosing Retention
 
-| Khái niệm | Câu hỏi thực tế | Ví dụ |
+| Concept | Practical Question | Example |
 | --- | --- | --- |
-| **Backup job** | Tác vụ có chạy và hoàn tất không? | Backup lúc 01:00, trạng thái Completed |
-| **Recovery point** | Có thể phục hồi trạng thái ở mốc nào? | Mốc 01:00 ngày 29/11 |
-| **Retention period** | Giữ recovery point hoặc backup set bao lâu? | 30 ngày, tính từ lúc backup hoàn tất theo chính sách |
-| **Backup frequency** | Khoảng cách giữa các lần tạo bản sao? | Mỗi 24 giờ |
-| **RPO** | Tối đa cho phép mất bao nhiêu dữ liệu tính theo thời gian? | 15 phút giao dịch |
-| **RTO** | Tối đa chấp nhận chậm phục vụ lại bao lâu? | 60 phút |
-| **Restore drill** | Đã thử khôi phục và kiểm tra ứng dụng chưa? | Khôi phục RDS vào instance test, chạy smoke test |
-| **Archive** | Backup nào chuyển sang lớp lưu rẻ hơn, phục hồi chậm hơn? | Bản 90 ngày không phục vụ khôi phục gấp |
-| **Immutable backup** | Có bảo vệ bản sao khỏi sửa/xóa trước hạn không? | Backup Lock hoặc OSS WORM khi được hỗ trợ |
-| **Recovery evidence** | Có thể chứng minh khôi phục đạt RPO/RTO không? | Job ID, timestamp, test kết quả, người phê duyệt |
+| **Backup job** | Did the task run and finish? | Backup at 01:00, status `Completed` |
+| **Recovery point** | Which point in time can data recover to? | Point from 01:00 on Nov 29 |
+| **Retention period** | How long is a recovery point or backup set kept? | 30 days, measured from backup completion per policy |
+| **Backup frequency** | How often are new copies created? | Every 24 hours |
+| **RPO** | Maximum tolerable data loss measured in time? | 15 minutes of transactions |
+| **RTO** | Maximum tolerable service outage duration? | 60 minutes |
+| **Restore drill** | Have we tested restoring and verifying the app? | Restore RDS to test instance, run smoke tests |
+| **Archive** | Which backups move to cheaper, slower-to-restore storage? | 90-day copies not needed for urgent restores |
+| **Immutable backup** | Are copies locked against early edits/deletion? | Backup Lock or OSS WORM where supported |
+| **Recovery evidence** | Can we prove recovery meets RPO/RTO? | Job IDs, timestamps, test results, approvers |
 
-**Retention không phải RPO.** Giữ 365 ngày bản sao chỉ được tạo **mỗi tuần** vẫn có thể mất gần một tuần dữ liệu khi sự cố xảy ra ngay trước lần backup kế tiếp.
+**Retention is not RPO.** Retaining **weekly** backups for 365 days can still lose nearly a full week of data if an outage hits right before the next run.
 
-**Backup job Completed không phải restore test PASS.** Tác vụ có thể sao lưu đúng dữ liệu sai, không kèm cấu hình, chứa corruption đã tồn tại, không giải mã được do thiếu khóa hoặc thiếu thời gian dựng lại ứng dụng.
+**Backup job `Completed` is not restore test `PASS`.** A job may faithfully back up corrupted data, omit configs, preserve latent corruption, fail decryption due to missing keys, or lack enough time to rebuild the app.
 
-### 2.1. Ví dụ kết hợp RPO, RTO và retention
+### 2.1. Example Pairing RPO, RTO, and Retention
 
-| Dữ liệu | RPO giả định | RTO giả định | Retention gợi ý để thiết kế |
+| Data | Hypothetical RPO | Hypothetical RTO | Suggested Design Retention |
 | --- | --- | --- | --- |
-| RDS đơn hàng | 15 phút | 60 phút | PITR ngắn hạn nếu hỗ trợ; backup ngày và bản dài hạn theo nghĩa vụ |
-| Ảnh khách tải lên OSS | 24 giờ hoặc thấp hơn theo nhu cầu | 4 giờ | Versioning + backup theo lịch, giữ theo chính sách |
-| Cấu hình triển khai | Mức commit gần nhất | 30 phút | Git + backup repo/cấu hình, secret references |
-| NAS tài liệu nội bộ | 24 giờ | 1 ngày | Backup ngày và các bản tháng |
-| Log kiểm toán | Theo quy định audit | Theo yêu cầu điều tra | Retention riêng trong SLS/OSS, bảo vệ sửa/xóa |
+| RDS orders | 15 minutes | 60 minutes | Short-term PITR if supported; daily and long-term backups per obligations |
+| Customer uploads in OSS | 24 hours or tighter per need | 4 hours | Versioning + scheduled backup, retained per policy |
+| Deployment configs | Latest commit | 30 minutes | Git + repo/config backups, secret references |
+| Internal NAS documents | 24 hours | 1 day | Daily backups and monthly points |
+| Audit logs | Per audit regulations | Per investigation requirements | Separate retention in SLS/OSS with tamper/delete protection |
 
-Tất cả mốc thời gian là **yêu cầu ví dụ**. Phải kiểm chứng tính khả thi theo sản phẩm, edition, region, tốc độ backup/restore, độ lớn dữ liệu và năng lực đội trực.
+All timeframes are **illustrative requirements**. Feasibility must be verified against products, editions, regions, backup/restore throughput, data size, and on-call capacity.
 
-## 3. Backup khác HA, replication và archive
+## 3. Backup vs. HA, Replication, and Archive
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng shop"] --> DB["RDS primary"]
-    A --> OSS["OSS nguồn"]
+    A["Shop app"] --> DB["RDS primary"]
+    A --> OSS["Source OSS"]
     DB --> HA["HA replica / failover"]
-    DB --> B1["Backup + log/PITR"]
+    DB --> B1["Backup + logs/PITR"]
     OSS --> V["Versioning"]
     OSS --> B2["Cloud Backup vault"]
-    B1 --> T["Restore drill trong môi trường tách biệt"]
+    B1 --> T["Restore drill in isolated environment"]
     B2 --> T
-    V -. "Khôi phục một phiên bản" .-> T
-    HA -. "Khả dụng, không phải lịch sử xóa nhầm" .-> DB
+    V -. "Restore single version" .-> T
+    HA -. "Availability, not accidental-delete history" .-> DB
 ~~~
 
-- **HA / Multi-AZ** giúp tiếp tục phục vụ khi một node hoặc AZ lỗi; xóa nhầm hoặc câu lệnh sai có thể ảnh hưởng cả primary và replica.
-- **Replication** sao chép thay đổi, có thể tiếp tục sao chép cả thao tác xóa hoặc corruption. Dùng riêng replication không thay backup lịch sử.
-- **Backup** lưu một hoặc nhiều recovery points để tái tạo dữ liệu ở mốc trước đó.
-- **Archive** tối ưu lưu lâu và ít đọc, thường đánh đổi bằng độ trễ/tác vụ rehydrate và phí retrieval.
-- **Versioning** giữ các phiên bản trước của object, có ích để khôi phục nhầm xóa/ghi đè; nó không mặc định bảo vệ mọi hỏng hóc ở cả tài khoản hoặc mọi region.
+- **HA / Multi-AZ** keeps serving through node or AZ outages; accidental deletes or faulty SQL hit both primary and replica.
+- **Replication** copies mutations, including deletions or corruption. Replication alone does not replace historical backups.
+- **Backups** store one or more recovery points to restore data to an earlier state.
+- **Archive** optimizes long-term cold storage at the trade-off of rehydration latency/jobs and retrieval fees.
+- **Versioning** retains older object versions to recover accidental deletes/overwrites; it does not automatically protect against account-wide compromise or region failures.
 
-Một thiết kế thường kết hợp **HA để giảm downtime**, **backup/PITR để khôi phục dữ liệu theo thời điểm**, **bản sao độc lập/immutable để phòng sự cố diện rộng hoặc tấn công**.
+Well-rounded designs combine **HA to cut downtime**, **backups/PITR to rewind data**, and **independent/immutable copies against broad outages or attacks**.
 
-## 4. Kiểm kê đầy đủ các nguồn backup
+## 4. Complete Inventory of Backup Sources
 
-Trước khi chỉnh retention, lập **backup inventory**. Không chỉ liệt kê tên tác vụ; phải đối chiếu dữ liệu gốc và nơi bản sao được giữ.
+Before tuning retention, build a **backup inventory**. Go beyond listing job names; map original sources to where copies actually live.
 
-| Trường | Phải ghi gì? |
+| Field | What to Record? |
 | --- | --- |
 | Source ID | RDS instance, ECS disk, OSS bucket, NAS file system, Tablestore table |
-| Owner | Người chịu trách nhiệm dữ liệu và người trực |
-| Criticality | Phân loại bảo mật/toàn vẹn/khả dụng |
+| Owner | Data steward and on-call owner |
+| Criticality | Confidentiality/integrity/availability classification |
 | Source region | Region, AZ, account, VPC |
-| Backup mechanism | RDS backup/PITR, ECS snapshot, Cloud Backup, OSS versioning... |
+| Backup mechanism | RDS backup/PITR, ECS snapshot, Cloud Backup, OSS versioning, etc. |
 | Backup location | Vault/instance/region, replication destination |
-| Schedule | Giờ và tần suất chạy, timezone |
-| Retention | Số ngày hoặc bộ quy tắc daily/weekly/monthly, trường hợp ngoại lệ |
-| Recovery objective | RPO/RTO, thứ tự khôi phục dịch vụ |
-| Restore destination | Môi trường tách biệt, tài nguyên và quota dự kiến |
-| Encryption | KMS key/permission, trạng thái mã hóa |
-| Last valid point | Recovery point gần nhất hoàn tất và có thể truy cập |
-| Last successful drill | Thời điểm, job ID, test kết quả, RPO/RTO đo được |
-| Cost center | Tag, resource group, billing owner |
-| Legal hold / immutable | Có cấm xóa trước hạn không? Ai phê duyệt? |
+| Schedule | Run times, frequency, timezone |
+| Retention | Day counts or daily/weekly/monthly rules, exceptions |
+| Recovery objective | RPO/RTO, service recovery order |
+| Restore destination | Isolated environment, planned resources and quotas |
+| Encryption | KMS keys/permissions, encryption status |
+| Last valid point | Latest completed and accessible recovery point |
+| Last successful drill | Timestamp, job ID, test outcome, measured RPO/RTO |
+| Cost center | Tags, resource group, billing owner |
+| Legal hold / immutable | Blocked from early deletion? Who approves? |
 
-**Mẫu inventory** do đội vận hành thiết kế:
+**Sample inventory** maintained by operations:
 
 ~~~yaml
-# Hồ sơ kiểm kê nội bộ, không phải cấu hình API Alibaba Cloud.
+# Internal inventory record — NOT an Alibaba Cloud API config.
 dataset: "shop-orders-prod"
 owner: "commerce-platform"
 source:
@@ -123,308 +123,308 @@ cost:
   budget_reference: "<budget-id>"
 ~~~
 
-### 4.1. Những bản sao dễ bỏ sót
+### 4.1. Commonly Forgotten Copies
 
-- Snapshot **thủ công** của ECS có thể tồn tại sau khi instance/disk bị xóa.
-- RDS backup của **instance đã giải phóng** có thể tiếp tục phát sinh phí.
-- Backup vault **đã dừng lịch** nhưng còn backup points vẫn tiêu tốn storage.
-- OSS có **previous versions**, delete markers, replication destination và archive copies.
-- Snapshot phục vụ ECS custom image hoặc launch template có thể vẫn là dependency.
-- File export, bản tải về, dữ liệu test từ production và thư mục tạm khi diễn tập restore cũng cần retention và xóa an toàn.
+- **Manual** ECS snapshots surviving after instances/disks are deleted.
+- RDS backups for **released instances** continuing to accrue storage charges.
+- Backup vaults with **paused schedules** whose existing backup points still consume storage.
+- OSS **previous versions**, delete markers, replication targets, and archive copies.
+- Snapshots backing ECS custom images or launch templates that remain dependencies.
+- File exports, downloads, test copies of production data, and temporary drill folders needing retention and safe disposal.
 
-## 5. Thiết kế chính sách retention theo rủi ro và nghĩa vụ lưu giữ
+## 5. Designing Retention Policies Around Risk and Obligations
 
-Không đặt 365 ngày chỉ vì đó là giá trị “có vẻ an toàn”. Hỏi theo thứ tự:
+Do not pick 365 days merely because it "sounds safe." Ask in order:
 
-1. **Khôi phục vận hành:** cần quay lại bao nhiêu ngày sau khi lỗi được phát hiện?
-2. **Phòng mất dữ liệu:** tối đa mất bao nhiêu phút/giờ; cần log backup/PITR hay chỉ backup ngày?
-3. **Sự cố an ninh:** cần phiên bản sạch trước thời điểm xâm nhập được phát hiện muộn không?
-4. **Pháp lý/hợp đồng:** có quy định giữ tối thiểu, legal hold hoặc nghĩa vụ xóa khi hết mục đích không?
-5. **Chi phí/khả dụng:** dữ liệu nào cần phục hồi tức thì, dữ liệu nào chấp nhận đợi archive?
-6. **Phụ thuộc:** backup app có đủ để restore RDS, OSS, secret, DNS, network, IAM và schema nhất quán không?
+1. **Operational recovery:** how many days back must we rewind after late fault detection?
+2. **Data loss protection:** max tolerable minutes/hours lost; need log backups/PITR or daily backups?
+3. **Security incidents:** need clean versions predating stealthy intrusions discovered late?
+4. **Legal/contractual:** minimum statutory holds, legal holds, or mandatory deletion once purpose ends?
+5. **Cost/availability:** which data needs instant restore vs. tolerating archive latency?
+6. **Dependencies:** do app backups align consistently with RDS, OSS, secrets, DNS, networking, IAM, and schemas?
 
-**Retention là quyết định của data owner và người chịu trách nhiệm tuân thủ**, không phải riêng kỹ sư chỉnh ngày trong console.
+**Retention is a decision for data owners and compliance officers**, not merely an engineer typing numbers into a console.
 
-### 5.1. GFS (Grandfather–Father–Son) như một mô hình học tập
+### 5.1. GFS (Grandfather–Father–Son) as a Learning Model
 
-GFS tổ chức nhiều lớp điểm khôi phục có thời hạn khác nhau:
+GFS organizes tiered recovery points with distinct lifespans:
 
-| Lớp | Ví dụ tần suất | Ví dụ giữ | Mục đích |
+| Tier | Example Frequency | Example Retention | Purpose |
 | --- | --- | --- | --- |
-| **Son / Daily** | Mỗi ngày | 14–30 ngày | Khôi phục xóa nhầm/lỗi triển khai gần đây |
-| **Father / Weekly** | Bản đại diện mỗi tuần | 8–12 tuần | Sự cố được phát hiện sau vài tuần |
-| **Grandfather / Monthly** | Bản đại diện mỗi tháng | 12 tháng | Mốc lịch sử/audit hoặc điều tra dài hơn |
-| **Special / Annual** | Mốc năm nếu có nghĩa vụ | Theo chính sách | Lưu hồ sơ lâu dài |
+| **Son / Daily** | Daily | 14–30 days | Recover recent accidental deletes or bad deploys |
+| **Father / Weekly** | Weekly representative point | 8–12 weeks | Incidents discovered weeks later |
+| **Grandfather / Monthly** | Monthly representative point | 12 months | Historical milestones/audits or longer investigations |
+| **Special / Annual** | Annual point if mandated | Per policy | Long-term record keeping |
 
-Bảng chỉ là **mẫu kiến trúc**, không phải retention bắt buộc hoặc tính năng áp dụng y hệt cho mọi dịch vụ. Mỗi loại backup có thể sử dụng lịch riêng, special retention hoặc bản sao xuất/lưu được duyệt.
+This table is an **architectural pattern**, not mandatory retention or identical features across all services. Different backup types use distinct schedules, special retention rules, or approved exports.
 
-**Không cộng máy móc “30 + 12×7 + 12×30” rồi suy ra đúng số bản sao vật lý.** Các bản full/incremental có khối dữ liệu dùng chung, deduplication, đồng thời chính sách theo tuần/tháng có thể chọn một recovery point chung. Cần đọc số lượng và dung lượng thực ở console.
+**Never add mechanically "30 + 12×7 + 12×30" to predict exact physical copies.** Full/incremental chains share blocks via deduplication, and weekly/monthly rules often tag a shared recovery point. Check actual counts and sizes in the console.
 
-### 5.2. Mẫu ma trận chính sách
+### 5.2. Sample Policy Matrix
 
-| Nhóm dữ liệu | Retention ngắn hạn | Dài hạn | Điều kiện xóa |
+| Data Group | Short-Term Retention | Long-Term | Deletion Prerequisites |
 | --- | --- | --- | --- |
-| Đơn hàng RDS | RDS backup + log/PITR theo khả năng | Bản lưu dài hơn khi cần | Hết nghĩa vụ, restore drill đạt, có phê duyệt |
-| Tệp NAS hoạt động | Cloud Backup theo ngày | Bản tháng có chọn lọc | Không còn tác vụ/pháp lý phụ thuộc |
-| ECS system/data disk | Snapshot trước thay đổi + theo lịch | Golden image/snapshot đã test theo nhu cầu | Không còn instance/Auto Scaling/DR phụ thuộc |
-| OSS ảnh khách | Versioning + backup thích hợp | Archive nếu ít đọc, đủ điều kiện | Đã kiểm tra previous versions/replica/hold |
-| Log SLS | Retention theo điều tra/bảo mật | Export được phê duyệt nếu cần | Theo chính sách và chủ sở hữu |
+| RDS orders | RDS backup + logs/PITR per capability | Longer copies if required | Obligations ended, drill passed, approved |
+| Active NAS files | Daily Cloud Backup | Selective monthly points | No dependent jobs/legal holds |
+| ECS system/data disks | Pre-change + scheduled snapshots | Tested golden images/snapshots as needed | No dependent instances/Auto Scaling/DR |
+| OSS customer photos | Versioning + suitable backup | Archive if cold & eligible | Checked previous versions/replicas/holds |
+| SLS logs | Retention per investigation/security | Approved exports if needed | Per policy and data owner |
 
-Lưu dữ liệu “vĩnh viễn” không phải phương án mặc định: tăng chi phí, rủi ro lộ dữ liệu và khó tuân thủ xóa dữ liệu. Ngược lại, một policy xóa quá sớm có thể làm mất điểm phục hồi chưa kịp kiểm thử.
+Retaining data "forever" is not a safe default: it raises costs, expands exposure, and complicates lawful erasure. Conversely, pruning too early wipes clean recovery points before testing occurs.
 
-## 6. Cloud Backup: Policy Center, vault và lifecycle
+## 6. Cloud Backup: Policy Center, Vaults, and Lifecycle
 
-Alibaba Cloud **Cloud Backup** quản lý sao lưu nhiều nguồn như file ECS, NAS, OSS, Tablestore, backup ECS instance và một số hệ thống khác. Các nhóm nguồn, vùng khả dụng và chức năng thay đổi theo **data source/region/policy type**.
+Alibaba Cloud **Cloud Backup** manages backups across ECS files, NAS, OSS, Tablestore, ECS instances, and more. Supported sources, regional availability, and capabilities vary by **data source/region/policy type**.
 
-Theo tài liệu `Cloud Backup → Backup → Policy Center`, một chính sách thường xác định:
+Per `Cloud Backup → Backup → Policy Center` documentation, a policy typically defines:
 
-- **Execution Plan:** thời điểm bắt đầu, tần suất và lịch chạy.
-- **Lifecycle / Retention Period:** thời gian giữ recovery point, thường tính từ lúc backup hoàn tất.
-- **Special Retention:** có thể giữ bản tuần/tháng/năm lâu hơn theo hỗ trợ chính sách.
-- **Automatic Archive:** chuyển backup đến archive tier sau số ngày nhất định.
-- **Backup Vault / Encryption:** nơi lưu, loại vault, cách mã hóa.
-- **Replication Policy:** có sao chép liên region hay không.
-- **Data Security:** Backup Lock/Immutable Backup và một số tùy chọn kiểm tra backup point nếu phù hợp.
-- **Resource association:** áp chính sách cho những nguồn/tag đúng phạm vi.
+- **Execution Plan:** start time, frequency, and run schedule.
+- **Lifecycle / Retention Period:** duration recovery points stay stored, usually counted from backup completion.
+- **Special Retention:** keeps weekly/monthly/annual points longer where policy supports it.
+- **Automatic Archive:** transitions backups to archive tier after N days.
+- **Backup Vault / Encryption:** destination repository, vault type, encryption method.
+- **Replication Policy:** whether to replicate across regions.
+- **Data Security:** Backup Lock/Immutable Backup and backup-point inspection options where applicable.
+- **Resource association:** binds policies to scoped sources or tags.
 
-**Cần kiểm tra tính khả dụng theo từng nguồn:** không phải mọi backup type đều hỗ trợ permanent retention, archive, special retention hay replication giống nhau. Đặc biệt, tài liệu Policy Center nêu **ECS instance backup không được cấu hình giữ vĩnh viễn**.
+**Check availability per source:** permanent retention, archiving, special retention, and replication vary across backup types. Notably, Policy Center documentation states **ECS instance backup cannot be configured for permanent retention**.
 
-### 6.1. Ví dụ chính sách 210 ngày
+### 6.1. Example 210-Day Policy
 
-Một mẫu kiến trúc cho nguồn có hỗ trợ archive:
+An architectural template for an archive-eligible source:
 
 ~~~text
-Sao lưu hàng ngày
+Daily backup
   │
-  ├─ Ngày 0–29: lưu Standard tier để restore nhanh
+  ├─ Days 0–29: kept in Standard tier for fast restore
   │
-  ├─ Sau ngày 30: chuyển bản đủ điều kiện sang Archive tier
+  ├─ After Day 30: eligible points transition to Archive tier
   │
-  └─ Đến ngày 210: hết hạn tổng retention
-      (180 ngày lưu trong Archive tier)
+  └─ Day 210: total retention expires
+      (180 days stored in Archive tier)
 ~~~
 
-Tài liệu Cloud Backup yêu cầu phần thời gian ở **archive tier ít nhất 60 ngày**; do đó **total retention ≥ days-before-archive + 60 ngày** khi áp dụng tính năng. Với bài toán cần khôi phục trong 30 phút, phải đánh giá cẩn thận việc chuyển **recovery point cuối cùng** sang archive: bước rehydrate có thể làm vượt RTO.
+Cloud Backup docs require **at least 60 days in the Archive tier**; therefore **total retention ≥ days-before-archive + 60 days** when enabled. If checkout must recover in 30 minutes, be careful transitioning the **newest recovery point** to Archive: rehydration latency can blow RTO.
 
-**Một bản archive không đồng nghĩa bản có thể restore ngay.** Cần lập hai mục tiêu riêng: có bản sao lịch sử và có bản sao hot/standard phục vụ ứng cứu nhanh.
+**An archived copy is not immediately restorable.** Set two separate targets: long-term historical copies and hot/Standard copies for rapid incident response.
 
-### 6.2. Keep At Least One Backup và các giới hạn
+### 6.2. Keep At Least One Backup and Limitations
 
-Tài liệu Cloud Backup đề cập tùy chọn **Keep At Least One Backup Version** ở nhiều chính sách nhằm tránh không còn recovery point khi các bản cũ hết hạn. Dù vậy, không nên coi một tùy chọn này đủ để đạt mục tiêu RPO: một bản giữ lại có thể quá cũ, thiếu dữ liệu hoặc không restore được.
+Cloud Backup docs mention **Keep At Least One Backup Version** on many policies to prevent zero-backup states when older points expire. Still, never rely on this toggle alone for RPO: the sole remaining point could be stale, incomplete, or unrestorable.
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- **Tuổi của backup point hợp lệ mới nhất**.
-- **Số lượng backup point còn trong khoảng RPO/retention**.
-- **Tình trạng run của lịch mới**.
-- **Kết quả restore drill** và điểm lỗi lặp lại.
+- **Age of the newest valid backup point**.
+- **Count of backup points within RPO/retention**.
+- **Status of recent scheduled runs**.
+- **Restore drill outcomes** and recurring errors.
 
-### 6.3. Backup Lock / immutable backup
+### 6.3. Backup Lock / Immutable Backup
 
-Cloud Backup hỗ trợ **Backup Lock/Immutable Backup** theo loại nguồn/chính sách/vault. Với vault bảo vệ bất biến, dữ liệu được bảo vệ không thể xóa trước khi hết hạn theo cơ chế đã bật. Một số tính năng **không thể tắt sau khi bật**. Tài liệu cũng lưu ý **ECS instance backup points chỉ được khóa từ chu kỳ backup sau khi bật**, không áp dụng hồi tố cho điểm đã tạo.
+Cloud Backup supports **Backup Lock/Immutable Backup** depending on source/policy/vault type. In immutable vaults, locked points cannot be deleted early per enabled settings. Some modes **cannot be disabled once turned on**. Docs also note **ECS instance backup points only lock from cycles run after enabling**—never retroactively locking older points.
 
-Vì vậy trước khi bật:
+Before enabling:
 
-1. Xác nhận đúng **đối tượng, region, nguồn, quyền và thời hạn**.
-2. Xác nhận dữ liệu không bị ràng buộc bởi nghĩa vụ xóa sớm mâu thuẫn.
-3. Chọn retention phù hợp; **không thử trên production** khi chưa hiểu tác động bất biến và phí.
-4. Có người phê duyệt và lưu bằng chứng cấu hình.
-5. Thử restore backup point được khóa trong môi trường độc lập, tránh thay đổi hoặc xóa nguồn.
+1. Verify exact **targets, regions, sources, permissions, and duration**.
+2. Confirm data has no conflicting early-erasure mandates.
+3. Set appropriate retention; **never experiment in production** without understanding immutability and billing lock-in.
+4. Obtain owner sign-off and save config evidence.
+5. Test restoring a locked backup point in an isolated environment without altering or deleting the source.
 
-**Immutable là biện pháp bảo vệ chống xóa/sửa, không xác nhận bản backup không bị corruption trước lúc tạo.** Vẫn cần kiểm tra nội dung sau restore.
+**Immutability protects against deletion/tampering—it does not guarantee the backup was corruption-free when taken.** Post-restore content validation remains mandatory.
 
-## 7. ECS: retention snapshot và những khoản phí cần lưu ý
+## 7. ECS: Snapshot Retention and Cost Caveats
 
-ECS cloud disk snapshot giúp khôi phục dữ liệu đĩa tại một mốc thời gian. Tài liệu Alibaba Cloud ghi **ECS không tự sao lưu dữ liệu cloud disk chỉ vì instance đang chạy**; cần tạo snapshot theo lịch hoặc bằng dịch vụ phù hợp.
+ECS cloud disk snapshots restore disk contents to a chosen timestamp. Alibaba Cloud docs explicitly note **ECS does not automatically back up cloud disks merely because an instance is running**; snapshots must be scheduled or managed via a backup service.
 
 ### 7.1. Automatic Snapshot Policy
 
-Trên **ECS Console → Storage & Snapshots → Automatic Snapshot Policies** (đường dẫn có thể thay đổi theo console):
+In **ECS Console → Storage & Snapshots → Automatic Snapshot Policies** (menu paths may vary by UI):
 
-1. Chọn **region** và đúng disk hoặc nhóm disk/instance.
-2. Tạo policy với thời điểm/tần suất, retention và các tùy chọn liên vùng nếu cần.
-3. Gắn policy vào đĩa hoặc cơ chế liên kết theo tag được hỗ trợ.
-4. Kiểm tra lịch tạo snapshot thực tế, trạng thái hoàn tất và điểm khôi phục mới nhất.
-5. Xem phí ở **Snapshots → Snapshot Size** hoặc Billing để đánh giá dung lượng thực.
-6. Xác minh tác động của tùy chọn **Delete Automatic Snapshots While Releasing Disk**.
+1. Select **region** and exact disks or disk/instance groups.
+2. Create a policy specifying time/frequency, retention, and cross-region options if needed.
+3. Bind the policy to disks or supported tag associations.
+4. Monitor actual snapshot creation schedules, completion statuses, and newest recovery points.
+5. Inspect charges under **Snapshots → Snapshot Size** or Billing to see real footprint.
+6. Verify the effect of **Delete Automatic Snapshots While Releasing Disk**.
 
-**Lưu ý quan trọng:** Khi chỉnh retention của policy, theo tài liệu ECS 09–10/2026, giá trị mới áp dụng cho **snapshot được tạo sau đó**; các snapshot cũ có thể giữ thời gian cũ. Đừng dự đoán phí sẽ giảm ngay sau khi đổi policy 30 ngày thành 7 ngày.
+**Important note:** Per September–October 2026 ECS docs, editing a policy's retention applies to **snapshots created afterward**; existing snapshots retain their previous expiry. Do not expect storage bills to drop immediately after changing a policy from 30 days to 7 days.
 
-### 7.2. Snapshot không phải lúc nào cũng application-consistent
+### 7.2. Snapshots Are Not Always Application-Consistent
 
-Snapshot mặc định của cloud disk phản ánh dữ liệu đã ghi xuống disk (**crash-consistent**), không bảo đảm trạng thái transaction trong bộ nhớ hay dữ liệu nhiều disk/DB đồng nhất theo nghiệp vụ.
+Default cloud disk snapshots reflect writes flushed to disk (**crash-consistent**), without guaranteeing in-memory transaction state or multi-disk/DB business alignment.
 
-Đối với RDS hoặc ứng dụng có transaction, cần:
+For RDS or transactional workloads:
 
-- Sử dụng **backup cơ sở dữ liệu được sản phẩm hỗ trợ** thay cho chỉ snapshot OS disk.
-- Với ECS tự chạy DB: xác minh phương pháp quiesce/flush, consistent snapshot group, backup agent và log DB khi thích hợp.
-- Khôi phục thử và chạy integrity/transaction checks sau khi dựng lại.
-- Không thay đổi production data để “thử restore” nếu có thể restore vào tài nguyên mới.
+- Use **product-supported database backups** instead of OS disk snapshots alone.
+- For self-managed DBs on ECS: verify quiesce/flush methods, consistent snapshot groups, backup agents, and DB logs where suitable.
+- Perform test restores and run integrity/transaction checks post-rebuild.
+- Never alter production data to "test restore" when you can restore to new resources.
 
-### 7.3. Phí snapshot
+### 7.3. Snapshot Pricing Factors
 
-Chi phí ECS snapshot dựa trên **dung lượng snapshot lưu trữ thực**, **loại Standard/Archive**, **thời gian giữ**, **region** và tùy chọn liên region; các bản sau có thể tận dụng dữ liệu khối không thay đổi thay vì lưu lại toàn bộ theo mô hình riêng lẻ.
+ECS snapshot charges depend on **actual stored snapshot size**, **Standard/Archive tier**, **retention duration**, **region**, and cross-region copy options; subsequent snapshots leverage unchanged block sharing rather than storing full standalone copies.
 
-Cần chú ý:
+Watch out for:
 
-- Tạo policy không có phí riêng, nhưng snapshot được tạo **có thể bị tính phí lưu trữ**.
-- Snapshot copy sang region khác có **phí truyền và dung lượng tại đích**.
-- Archive snapshot có thời gian lưu tối thiểu và **early deletion fee** nếu xóa trước hạn; tài liệu ECS 2026 nêu tối thiểu 60 ngày đối với Archive tier.
-- Một số gói/SCU có thể bù **phí Standard snapshot storage** trong phạm vi cho phép, không mặc định bù phí replication traffic.
-- Manual snapshots có thể vẫn tồn tại sau khi xóa disk; automatic snapshots phụ thuộc tùy chọn xóa cùng disk.
+- Creating a policy incurs no fee itself, yet generated snapshots **incur storage charges**.
+- Copying snapshots across regions adds **transfer and destination storage fees**.
+- Archive snapshots carry minimum retention and **early deletion fees** if purged early; 2026 ECS docs specify a 60-day minimum for Archive tier.
+- Certain packages/SCUs may offset **Standard snapshot storage** within allowances, without automatically covering replication traffic.
+- Manual snapshots can persist after disk deletion; automatic snapshots depend on the delete-with-disk setting.
 
-**Không xóa snapshot chỉ vì disk đã giải phóng**: xác minh image, backup, khôi phục và nghĩa vụ giữ trước khi xóa.
+**Never delete snapshots just because a disk was released**: check dependent images, backups, recovery needs, and retention obligations first.
 
-## 8. RDS: backup retention, PITR và phí sau khi giải phóng instance
+## 8. RDS: Backup Retention, PITR, and Post-Release Billing
 
-Với **ApsaraDB RDS for MySQL**, tài liệu 2026 cho biết **data backup mặc định bật** và không thể tắt hoàn toàn theo kiểu “không sao lưu gì”. Chính sách thường giữ ít nhất 7 ngày; lịch tự động tối thiểu hai lần/tuần, nhưng giới hạn thực tế tùy engine/edition/storage type. Không áp dụng các số này một cách máy móc cho PostgreSQL, SQL Server, PolarDB hoặc mọi bản RDS khác.
+For **ApsaraDB RDS for MySQL**, 2026 docs state **data backup is enabled by default** and cannot be fully turned off ("zero backups"). Policies typically keep at least 7 days with automatic runs at least twice weekly, though exact limits vary by engine/edition/storage type. Never apply these figures blindly to PostgreSQL, SQL Server, PolarDB, or all RDS variants.
 
-### 8.1. Data backup khác log backup
+### 8.1. Data Backup vs. Log Backup
 
-| Thành phần | Tác dụng | Hạn chế |
+| Component | Purpose | Limitations |
 | --- | --- | --- |
-| **Data/full backup** | Khôi phục về thời điểm có backup set | Không tự cho phép về từng phút nếu thiếu log |
-| **Log backup** | Áp dụng bản ghi thay đổi sau full backup khi phục hồi | Cần cấu hình/giữ đủ log và phụ thuộc tính năng |
-| **PITR** | Khôi phục đến thời điểm cụ thể trong dải được hỗ trợ | Chỉ khi các điều kiện backup/log/edition đáp ứng |
-| **Manual backup** | Mốc bảo vệ trước migration/DDL | Phải kiểm tra retention và ảnh hưởng tài nguyên |
-| **Backup của instance đã xóa** | Khôi phục khi instance nguồn không còn | Có chính sách riêng và có thể phát sinh phí |
+| **Data/full backup** | Restores to backup set completion time | Cannot target arbitrary minutes without logs |
+| **Log backup** | Replays changes after full backup during restore | Requires log retention/config and feature support |
+| **PITR** | Restores to a specific timestamp within supported range | Works only when backup/log/edition conditions hold |
+| **Manual backup** | Safety checkpoint before migrations/DDL | Check retention and resource impact |
+| **Deleted-instance backups** | Recovery after source instance is released | Separate retention policy and potential charges |
 
-Theo tài liệu RDS MySQL, nếu **tắt log backup**, không thể giả định khôi phục tới từng phút mà chỉ có thể khôi phục theo điểm data backup có sẵn. Một thay đổi retention data backup/log backup có thể làm mất các mốc cần cho PITR; trước khi chỉnh phải xem **available restoration time range** trên console.
+Per RDS MySQL docs, **disabling log backups** drops minute-level PITR, leaving only discrete data backup points. Shortening data/log backup retention can prune points needed for PITR; inspect **available restoration time range** on the console before modifying policies.
 
-### 8.2. Backup giữ sau khi RDS MySQL bị release
+### 8.2. Backups Retained After Releasing RDS MySQL
 
-Đây là nguồn **phí bị bỏ quên** thường gặp.
+This is a frequent source of **forgotten charges**.
 
-Theo tài liệu chính thức cập nhật 28/10/2026:
+Per official docs updated 2026-10-28:
 
-- RDS MySQL **cloud-disk instance mua từ 01/02/2024 trở đi** có chính sách backup sau release mặc định **Latest** (giữ bản đã hoàn tất mới nhất) trong phạm vi tính năng hỗ trợ.
-- Backup giữ lại được lưu **miễn phí 7 ngày đầu sau release**; từ ngày tiếp theo có phí lưu trữ theo lượng dữ liệu và thời gian.
-- Các tùy chọn retention sau release gồm **Latest / All / Do Not Retain**.
-- Thay vì chọn một số ngày cố định, cơ chế này có thể giữ lâu cho đến khi người dùng thay đổi chính sách hoặc xóa bản sao.
-- Có thể kiểm tra tại **RDS Console → Backups → Backups for Deleted Instances**.
-- Có loại instance/edition không hỗ trợ tính năng và **default** khác, chẳng hạn một số local SSD instances.
+- RDS MySQL **cloud-disk instances purchased on or after 2024-02-01** default to **Latest** post-release retention (keeping the newest completed backup) within supported scope.
+- Retained backups are stored **free for the first 7 days post-release**; from day 8 onward, storage charges apply based on size and duration.
+- Post-release retention modes include **Latest / All / Do Not Retain**.
+- Rather than a fixed day count, retained backups can persist until users change the policy or delete the copies.
+- Inspect via **RDS Console → Backups → Backups for Deleted Instances**.
+- Some instance classes/editions lack this feature or have **different defaults**, such as certain local SSD instances.
 
-**Bài học FinOps:** xóa RDS instance **không chắc dừng mọi khoản phí backup**. Trước khi release phải quyết định có giữ bản cuối để rollback/migration không; sau release phải kiểm tra billing và backup inventory.
+**FinOps lesson:** deleting an RDS instance **does not guarantee all backup fees stop**. Before releasing, decide whether to keep a final rollback/migration copy; after releasing, audit billing and backup inventories.
 
-### 8.3. Phục hồi RDS và bằng chứng cần lấy
+### 8.3. RDS Restoration and Required Evidence
 
-Khôi phục một bản data backup hoặc thời điểm PITR thường cần **tạo instance clone/temporary mới** trong quy trình hỗ trợ thay vì ghi đè ngay nguồn. Với RDS MySQL, tài liệu mô tả restore sang instance mới, sau đó kiểm tra tính toàn vẹn dữ liệu.
+Restoring a data backup or PITR timestamp typically requires **provisioning a new clone/temporary instance** in supported workflows instead of overwriting the live source. RDS MySQL docs describe restoring to a new instance and then verifying integrity.
 
-Một restore drill đạt yêu cầu nên ghi:
+A valid restore drill record includes:
 
-- Source instance ID, engine/edition và region.
-- Data backup set ID / restore time point được chọn.
-- Clone/temporary destination ID và cấu hình kiểm soát truy cập.
-- Thời gian từ bắt đầu đến **ứng dụng có thể dùng dữ liệu**.
-- Integrity checks: schema, count được ước lượng, checksum hoặc bản ghi kiểm thử đã chuẩn bị.
-- Kết quả đăng nhập/checkout mô phỏng, quyền và kết nối.
-- Chi phí instance mới, backup/traffic và kế hoạch cleanup sau diễn tập.
+- Source instance ID, engine/edition, and region.
+- Selected data backup set ID / restore timestamp.
+- Clone/temporary destination ID and access control config.
+- Elapsed time until **the application can use the data**.
+- Integrity checks: schema, expected row counts, checksums, or seeded synthetic records.
+- Results of simulated sign-in/checkout, permissions, and connectivity.
+- Costs of the new instance, backups/traffic, and post-drill cleanup plan.
 
-Không dùng `RDS restore succeeded` làm bằng chứng duy nhất nếu ứng dụng Spring Boot không khởi động, secret KMS không giải mã được hoặc dữ liệu không đúng tại mốc yêu cầu.
+Never treat `RDS restore succeeded` as sole evidence if Spring Boot fails to start, KMS secrets fail decryption, or data does not reflect the target timestamp.
 
-## 9. OSS: versioning, lifecycle, backup và Object Lock
+## 9. OSS: Versioning, Lifecycle, Backups, and Object Lock
 
-Trong OSS, cần phân biệt **bản hiện hành**, **bản cũ (noncurrent version)**, **delete marker**, **bản backup Cloud Backup** và **replica CRR**.
+In OSS, distinguish **current version**, **noncurrent version**, **delete marker**, **Cloud Backup copy**, and **CRR replica**.
 
-### 9.1. Versioning giúp gì và tính phí gì?
+### 9.1. What Versioning Helps With and What It Costs
 
-Khi bucket bật versioning:
+When bucket versioning is enabled:
 
-- Ghi đè object tạo **phiên bản mới**, bản trước vẫn còn.
-- Xóa thông thường có thể tạo **delete marker**, chưa xóa vật lý phiên bản trước.
-- Có thể khôi phục một phiên bản bằng cách sao chép version cũ thành current version.
-- Các phiên bản current và noncurrent đều có thể **tính phí dung lượng**.
-- Xóa **vĩnh viễn một version theo version ID** là hành động khác với đặt delete marker; có thể không phục hồi được.
+- Overwriting an object creates a **new version** while retaining the prior one.
+- Standard deletion inserts a **delete marker** without physically erasing prior versions.
+- Restoring an older version copies that noncurrent version to become current.
+- Both current and noncurrent versions **incur storage charges**.
+- **Permanent deletion by version ID** differs from adding a delete marker and may be unrecoverable.
 
-**Không coi OSS versioning là cơ chế backup độc lập toàn diện.** Nếu cùng account bị chiếm quyền hoặc mọi version bị xóa/khóa chính sách sai, bạn vẫn có thể mất dữ liệu. Có thể kết hợp Cloud Backup OSS, chính sách immutability và replication được thiết kế có chủ đích.
+**Never treat OSS versioning as a complete independent backup.** If the account is compromised or all versions/policies are abused, data can still be lost. Combine with Cloud Backup OSS, immutability policies, and thoughtfully designed replication.
 
-### 9.2. Lifecycle quản lý current/noncurrent
+### 9.2. Lifecycle Management for Current/Noncurrent Versions
 
-Một bucket versioning cần chính sách riêng cho:
+A versioned bucket requires explicit rules for:
 
-| Đối tượng | Mục tiêu | Hành động cẩn trọng |
+| Object State | Goal | Caution |
 | --- | --- | --- |
-| Current version | Dữ liệu đang dùng | Không xóa trước thời hạn nghiệp vụ |
-| Noncurrent versions | Lịch sử ghi đè/xóa | Chuyển lớp hoặc hết hạn theo chính sách |
-| Delete markers | Dấu object bị xóa | Dọn có kiểm soát để không nhầm phục hồi |
-| Replicated versions | Bản ở vùng/đích khác | Chính sách độc lập và điều kiện cross-border |
-| Legal-hold/WORM object | Bản bị khóa không được xóa sớm | Không cấu hình lifecycle xung đột |
+| Current version | Active data | Never expire before business lifecycle ends |
+| Noncurrent versions | Overwrite/delete history | Transition class or expire per policy |
+| Delete markers | Markers for deleted objects | Clean cleanly to avoid restore confusion |
+| Replicated versions | Copies in another region/target | Independent rules and cross-border terms |
+| Legal-hold/WORM objects | Locked against early deletion | Avoid conflicting lifecycle rules |
 
-Alibaba Cloud ghi rõ: lifecycle expiration của **current version** trong bucket versioning có thể tạo **delete marker** chứ không xóa toàn bộ lịch sử. Ngược lại, expiration của **noncurrent version** có thể **xóa vĩnh viễn version đó**.
+Alibaba Cloud explicitly warns: lifecycle expiration on a **current version** in a versioned bucket can insert a **delete marker** rather than wiping history. Conversely, expiration on **noncurrent versions** can **permanently delete those versions**.
 
-Vì vậy một policy “xóa sau 30 ngày” phải nói rõ **30 ngày của bản hiện hành hay 30 ngày tính từ khi trở thành bản cũ** và tương thích với nhu cầu phục hồi.
+Therefore, a "delete after 30 days" rule must clarify **30 days as current vs. 30 days since becoming noncurrent** and match recovery needs.
 
-### 9.3. WORM retention và Backup Lock khác nhau
+### 9.3. WORM Retention vs. Backup Lock
 
-OSS có **Bucket-level WORM retention policy (BucketWorm)** giúp chống sửa/xóa object trong thời hạn đã khóa. Theo tài liệu OSS 2026, việc **lock** là quyết định khó hoặc không thể đảo ngược trong thời hạn bảo vệ; phải hiểu tương tác với versioning và lifecycle.
+OSS offers **Bucket-level WORM retention policies (BucketWorm)** preventing object modification/deletion during the locked period. Per 2026 OSS docs, **locking** a policy is difficult or impossible to reverse within the protection period; understand interactions with versioning and lifecycle rules.
 
-Cloud Backup lại có cơ chế **Backup Lock** gắn với backup vault/backup points theo sản phẩm. Không dùng hai tên này thay thế cho nhau hoặc giả định bảo vệ ở nguồn OSS tự động áp dụng cho vault Cloud Backup.
+Cloud Backup offers **Backup Lock** tied to backup vaults/points per product rules. Never swap these terms or assume source OSS protections automatically govern Cloud Backup vaults.
 
-Chỉ bật WORM khi:
-1. Data owner và bộ phận tuân thủ xác nhận nghĩa vụ lưu.
-2. Hiểu retention, phạm vi bucket/object, chính sách có thể khóa.
-3. Đã tính phí lưu dữ liệu không thể xóa trước hạn.
-4. Có lộ trình giải quyết yêu cầu xóa dữ liệu/ngoại lệ.
-5. Đã kiểm thử trên bucket thử với dữ liệu giả.
+Enable WORM only when:
+1. Data owners and compliance confirm retention mandates.
+2. Exact retention, bucket/object scope, and policy lock mechanics are understood.
+3. Storage costs for non-deletable data are budgeted.
+4. Legal exceptions/erasure request processes exist.
+5. Tested thoroughly on a dummy-data test bucket.
 
-### 9.4. Cold/Archive storage và thời gian khôi phục
+### 9.4. Cold/Archive Storage and Restore Latency
 
-OSS có lớp Standard, Infrequent Access, Archive, Cold Archive, Deep Cold Archive. Các lớp ít truy cập có thể có phí truy xuất, phí thời gian lưu tối thiểu và độ trễ restore. Theo tài liệu OSS 2026, thời gian lưu tối thiểu thường **30 ngày IA; 60 ngày Archive; 180 ngày Cold/Deep Cold**.
+OSS offers Standard, Infrequent Access, Archive, Cold Archive, and Deep Cold Archive tiers. Cooler tiers carry retrieval fees, minimum storage durations, and restore delays. Per 2026 OSS docs, minimum durations are typically **30 days IA; 60 days Archive; 180 days Cold/Deep Cold**.
 
-Một bản cần phục hồi **checkout trong 1 giờ** không nên chỉ tồn tại ở lớp phải rehydrate nhiều giờ. Có thể dùng chiến lược hot recovery points ngắn hạn và cold archive cho nhu cầu lưu lâu được phê duyệt.
+A backup needed to recover **checkout within 1 hour** must never sit solely in a tier requiring hours to rehydrate. Pair short-term hot recovery points with cold archives for approved long-term retention.
 
-## 10. Cloud Backup cho OSS, NAS, file ECS và nguồn khác
+## 10. Cloud Backup for OSS, NAS, ECS Files, and Other Sources
 
-Không phải tất cả dữ liệu trong một workload nằm trong RDS và ECS system disk. Có thể cần sao lưu:
+Not all workload data lives in RDS and ECS system disks. Backups may also cover:
 
-- **ECS files**: file cấu hình hoặc tài liệu không nằm trong managed database.
-- **Apsara File Storage NAS**: file dùng chung giữa nhiều ECS/Pod.
-- **OSS objects**: đối tượng cần bản sao có recovery point độc lập.
-- **Tablestore tables**: dữ liệu NoSQL theo nguồn hỗ trợ.
-- **ECS instances**: toàn instance hoặc tập disk có mục tiêu bảo vệ.
-- **ACK persistent data**: đánh giá loại volume/storage và dịch vụ backup hỗ trợ; không coi container image là backup của PersistentVolume.
+- **ECS files**: config files or documents outside managed databases.
+- **Apsara File Storage NAS**: files shared across ECS/Pods.
+- **OSS objects**: objects needing independent recovery-point copies.
+- **Tablestore tables**: NoSQL data per supported sources.
+- **ECS instances**: entire instances or disk sets with protection goals.
+- **ACK persistent data**: evaluate volume/storage types and supported backup services; never treat container images as PersistentVolume backups.
 
-Cloud Backup có thể dùng **backup vault** chứa dữ liệu nén/deduplicated; riêng **ECS instance backup** có mô hình lưu trữ/phí snapshot khác với file backup trong vault.
+Cloud Backup stores deduplicated/compressed data in **backup vaults**; **ECS instance backup** follows snapshot storage/billing models distinct from vault-based file backups.
 
-### 10.1. Khi nào chọn Cloud Backup thay vì snapshot/versioning riêng?
+### 10.1. Choosing Cloud Backup Over Standalone Snapshots/Versioning
 
-| Nhu cầu | Lựa chọn cần đánh giá |
+| Need | Option to Evaluate |
 | --- | --- |
-| Khôi phục một tệp đã xóa từ ECS/NAS | Cloud Backup file/NAS, có chọn đường dẫn đích |
-| Khôi phục cả đĩa ECS về điểm trước | ECS snapshot hoặc Cloud Backup ECS instance |
-| Khôi phục object phiên bản trước | OSS versioning, hoặc Cloud Backup OSS theo chính sách |
-| Phục hồi RDS tới thời điểm | RDS data + log backup/PITR |
-| Độc lập hơn với nguồn ở cùng region | Cloud Backup vault và replication theo khả năng |
-| Chống xóa backup cố ý/nhầm | Immutable Backup, OSS WORM hoặc kiểm soát tách quyền đúng sản phẩm |
+| Restore a deleted file from ECS/NAS | Cloud Backup file/NAS with selectable target path |
+| Restore an entire ECS disk to an earlier point | ECS snapshot or Cloud Backup ECS instance backup |
+| Restore an older object version | OSS versioning, or Cloud Backup OSS per policy |
+| Point-in-time RDS restore | RDS data + log backups/PITR |
+| Greater isolation from source in same region | Cloud Backup vault and replication per capabilities |
+| Resist intentional/accidental backup deletion | Immutable Backup, OSS WORM, or product-specific privilege separation |
 
-**Không sao lưu trùng mọi dữ liệu mà không tính giá trị phục hồi.** Ví dụ nếu RDS managed backup đủ yêu cầu RPO/RTO, một bản backup filesystem chứa cùng DB files nhưng không nhất quán có thể chỉ tăng phí và tạo cảm giác an toàn giả.
+**Never double-back-up data without recovery value.** For instance, if RDS managed backups already satisfy RPO/RTO, filesystem backups reading live DB files inconsistently waste money and create false confidence.
 
-## 11. Mô hình chi phí backup và cách lập ngân sách
+## 11. Backup Cost Models and Budgeting
 
-Bản backup gây chi phí tại **nhiều lớp**, không chỉ “GB lưu trữ”.
+Backups accrue charges across **multiple layers**, not merely "stored GBs."
 
-### 11.1. Bảng nguồn phí
+### 11.1. Cost Drivers Table
 
-| Nguồn phí | Tác nhân | Hướng kiểm soát |
+| Cost Driver | Cause | Control Strategy |
 | --- | --- | --- |
-| Cloud Backup Standard vault | Dung lượng sau deduplication/compression, thời gian lưu | Dự báo retention, xem usage theo vault |
-| Cloud Backup software/client | Số ECS/file client hoặc nguồn được bảo vệ theo loại | Rà soát agent, client và plan không còn cần |
-| Cloud Backup Archive tier | Dung lượng archive, retrieval, tối thiểu tính phí | Chỉ archive bản ít phục hồi, kiểm tra RTO |
-| Cloud Backup cross-region | Storage vault đích + traffic replication | Chỉ bật nơi có DR/residency yêu cầu |
-| ECS snapshot | GB snapshot thực x thời gian x region/tier | Rà soát disk/snapshot cũ, retention, archive |
-| ECS snapshot replication | Traffic + storage tại region đích | Kiểm tra phương án DR và số region |
-| RDS backups | Backup storage vượt quota, backup/log đặc thù | Điều chỉnh policy trong giới hạn, theo dõi billing |
-| RDS released-instance backups | Backup giữ sau release | Rà soát mục Deleted Instance Backups |
-| OSS versioning | Tất cả current/noncurrent versions | Lifecycle có xét version, tránh bản cũ tích lũy |
-| OSS request/replication/retrieval | Request, copy, egress, restore | Đánh giá phương án sao chép và restore drill |
-| KMS/audit/monitoring | Khóa, API, lưu log và events | Phân quyền, retention log và theo dõi usage |
-| Restore drill | ECS/RDS clone, disk, traffic và nhân sự | Dọn đích test đúng lúc, kiểm soát lab budget |
+| Cloud Backup Standard vault | Post-dedup/compression volume and duration | Forecast retention; monitor usage per vault |
+| Cloud Backup software/client | Protected ECS/file clients or sources by type | Audit unneeded agents, clients, and plans |
+| Cloud Backup Archive tier | Archive volume, retrievals, minimum billing periods | Archive cold backups only; check RTO impact |
+| Cloud Backup cross-region | Target vault storage + replication traffic | Enable only where DR/residency mandates |
+| ECS snapshots | Actual snapshot GB × duration × region/tier | Prune old disks/snapshots, tune retention/archive |
+| ECS snapshot replication | Transfer + destination storage | Review DR requirements and region counts |
+| RDS backups | Storage exceeding free quota, specialized logs/backups | Tune policies within limits; track billing |
+| RDS released-instance backups | Backups retained post-release | Audit Deleted Instance Backups |
+| OSS versioning | All current + noncurrent versions | Version-aware lifecycle rules to curb sprawl |
+| OSS requests/replication/retrieval | Requests, copies, egress, restores | Evaluate replication design and drill footprint |
+| KMS/audits/monitoring | Keys, API calls, log storage, events | Permissions, log retention, usage tracking |
+| Restore drills | Cloned ECS/RDS, disks, traffic, engineering time | Clean up test targets promptly; bound lab spend |
 
-Theo tài liệu Cloud Backup billing 2026: **dừng một backup plan không xóa backup đã có**, nên phí storage có thể tiếp tục; một số phí software usage cũng còn nếu dữ liệu backup của client còn được giữ. Gói mua trước không nhất thiết bù các khoản **cross-region replication traffic, archival fees hoặc ECS snapshots**. Phải kiểm tra đúng **billing item**, không chỉ tổng hóa đơn Cloud Backup.
+Per 2026 Cloud Backup billing docs: **pausing a backup plan does not delete existing backups**, so storage billing continues; certain software usage fees may also persist while client backup data remains stored. Pre-purchased resource plans do not necessarily cover **cross-region replication traffic, archival fees, or ECS snapshots**. Inspect exact **billing items**, not just total Cloud Backup invoice lines.
 
-### 11.2. Công thức ước lượng đơn giản
+### 11.2. Simple Estimation Formulas
 
-Đối với dịch vụ tính storage theo dung lượng/thời gian:
+For volume-time-billed storage:
 
 ~~~text
 Estimated storage cost
@@ -437,34 +437,34 @@ Total backup cost
     + OSS requests + KMS/log/other service charges
 ~~~
 
-**Minh họa tính toán, KHÔNG dùng làm giá Alibaba Cloud:**
+**Illustrative calculation — DO NOT use as Alibaba Cloud pricing:**
 
-- Dung lượng trung bình sau dedup/compression: **500 GB**.
-- Đơn giá giả định để học toán: **USD 0,025/GB-tháng**.
-- Mô hình hóa một tháng trọn vẹn: **500 × 0,025 = USD 12,50** cho phần storage giả định.
-- Nếu có bản sao đích trung bình **200 GB** với cùng đơn giá giả định, thêm **USD 5,00** storage đích; **chưa tính traffic, phần mềm, archive và VAT**.
+- Average volume after dedup/compression: **500 GB**.
+- Hypothetical unit price for math practice: **USD 0.025/GB-month**.
+- Full-month estimate: **500 × 0.025 = USD 12.50** for hypothetical storage alone.
+- With an average **200 GB** target copy at the same hypothetical rate, add **USD 5.00** target storage—**excluding traffic, software, archive, and taxes**.
 
-Dữ liệu thực phải lấy từ **usage/billing của từng region, loại nguồn và thời gian**. Không nhân dung lượng database thô với số bản full rồi kết luận chính xác phí khi backend sử dụng incremental, dedup hoặc snapshot block sharing.
+Always use **actual usage/billing data per region, source type, and period**. Never multiply raw DB capacity by full-backup counts to forecast spend when backends rely on incrementals, dedup, or block-sharing snapshots.
 
-### 11.3. Phí do giữ dài hơn không nhất thiết tăng tuyến tính
+### 11.3. Why Longer Retention Costs Do Not Scale Linearly
 
-- **Incremental change rate**: dữ liệu thay đổi nhiều làm snapshot versions lớn.
-- **Full/incremental chain**: xóa một recovery point không nhất thiết giải phóng toàn bộ dung lượng vì khối dữ liệu còn được điểm khác tham chiếu.
-- **Versioning**: object bị cập nhật liên tục giữ thêm nhiều phiên bản.
-- **Archive minimum duration**: xóa sớm có thể phát sinh phí thời hạn tối thiểu.
-- **RDS log/PITR**: giữ được khoảng restore liên tục đòi hỏi backup/log đủ.
-- **Replication**: cùng dữ liệu có thể tạo hai kho tính phí độc lập.
+- **Incremental change rate**: high-churn data produces larger snapshot deltas.
+- **Full/incremental chains**: deleting one recovery point may free little space if blocks remain referenced by other points.
+- **Versioning**: frequently overwritten objects multiply stored versions.
+- **Archive minimum duration**: early deletion triggers minimum-term fees.
+- **RDS logs/PITR**: continuous restore windows demand sufficient log retention.
+- **Replication**: identical datasets can incur storage charges across two separate sites.
 
-Cách tối ưu đúng là đo **backup volume, change rate, retention, restore frequency và hóa đơn thực** trước khi thay chính sách.
+Optimize responsibly by measuring **backup volumes, change rates, retention, restore frequency, and actual invoices** before altering policies.
 
-## 12. FinOps cho backup: quan sát, budget và ngăn phí ẩn
+## 12. Backup FinOps: Visibility, Budgets, and Stopping Hidden Fees
 
-### 12.1. Phân bổ trách nhiệm chi phí
+### 12.1. Cost Ownership Allocation
 
-Mỗi source/vault/snapshot nên có metadata nội bộ:
+Tag every source/vault/snapshot with internal metadata:
 
 ~~~yaml
-# Tag/cost allocation mẫu do tổ chức định nghĩa.
+# Organization-defined cost allocation tag sample.
 application: shop-api
 environment: production
 owner: commerce-platform
@@ -475,56 +475,56 @@ review_cycle: monthly
 restore_owner: sre-oncall
 ~~~
 
-Tag có ích nhưng khả năng gắn/billing allocation phụ thuộc loại resource; nơi không có tag hãy dùng instance IDs, billing export hoặc mapping inventory.
+Tags help, yet billing allocation support varies by resource type; where tags lack coverage, rely on instance IDs, billing exports, or inventory mappings.
 
-### 12.2. Checklist rà soát hóa đơn hàng tháng
+### 12.2. Monthly Bill Review Checklist
 
-1. Mở **Billing / Cost Management** và lọc theo account, sản phẩm, region, resource, billing item.
-2. Đối chiếu với **Cloud Backup vault usage** và ECS Snapshots/Snapshot Size.
-3. Kiểm tra **RDS Backups for Deleted Instances**: có bản còn phí sau khi xóa DB không?
-4. Kiểm tra backup plan bị tạm dừng, nguồn không còn tồn tại nhưng **backup data vẫn giữ**.
-5. Kiểm tra **cross-region replica** và vùng đích; có đủ lý do DR/cư trú dữ liệu không?
-6. Kiểm tra OSS noncurrent versions, delete markers, WORM/hold và archive tiers.
-7. Kiểm tra retention đã thay đổi gần đây có tác động **chỉ tới bản mới** hay đã bao phủ bản cũ.
-8. Xác định backup points **đã hết mục đích** nhưng chưa thể xóa do legal hold/Backup Lock; phân biệt khoản phí cần thiết với waste.
-9. Lập đề xuất giảm phí **kèm tác động tới RPO/RTO/retention** và người phê duyệt.
-10. Thiết lập ngân sách/cảnh báo chi phí, theo dõi xu hướng thay vì chỉ nhìn hóa đơn tháng hiện tại.
+1. Open **Billing / Cost Management** and filter by account, product, region, resource, and billing item.
+2. Reconcile against **Cloud Backup vault usage** and ECS Snapshots/Snapshot Size.
+3. Inspect **RDS Backups for Deleted Instances**: are released DBs still incurring charges?
+4. Check paused backup plans or deleted sources whose **backup data persists**.
+5. Audit **cross-region replicas** and target regions—are DR or residency justifications still valid?
+6. Audit OSS noncurrent versions, delete markers, WORM/holds, and archive tiers.
+7. Check whether recent retention edits affected **only new points** or existing points as well.
+8. Identify backup points **past business need** yet locked by legal holds/Backup Lock; separate mandatory cost from waste.
+9. Document cost-reduction proposals **paired with RPO/RTO/retention impact** and approver sign-offs.
+10. Configure cost budgets/alerts tracking trends rather than reacting to single monthly bills.
 
-### 12.3. KPI FinOps hợp lý
+### 12.3. Practical FinOps KPIs
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Backup spend / service / month | Chi phí bảo vệ mỗi ứng dụng |
-| Storage growth per week | Dung lượng backup tăng đều hay bất thường |
-| Cross-region spend | Phí copy/vault đích so với kế hoạch DR |
-| Cost per valid recovery point | Liên hệ phí với số điểm còn thực sự có ích |
-| Unowned backup spend | Chi phí backup chưa gắn owner |
-| Expired/unneeded backup candidates | Điểm hết mục đích nhưng còn tồn tại |
-| Restore drill cost | Chi phí xác thực khả năng phục hồi |
-| Percentage with successful restore drill | Hiệu quả bảo vệ thực tế |
+| Backup spend / service / month | Protection cost per application |
+| Storage growth per week | Steady vs. anomalous backup growth |
+| Cross-region spend | Copy/target vault costs vs. DR plan |
+| Cost per valid recovery point | Ties spend to genuinely usable points |
+| Unowned backup spend | Backup costs missing an accountable owner |
+| Expired/unneeded backup candidates | Obsolete points still accruing storage |
+| Restore drill cost | Cost of validating recoverability |
+| Percentage with successful restore drill | Actual protection effectiveness |
 
-**Không tối ưu một chỉ số đơn lẻ.** Giảm phí xuống 0 bằng cách xóa tất cả backups tạo rủi ro không thể chấp nhận cho hệ thống nhận đơn hàng.
+**Never optimize a single metric blindly.** Cutting backup spend to zero by deleting all backups creates unacceptable risk for order-taking systems.
 
-## 13. “Bằng chứng khôi phục” là gì?
+## 13. What Is "Recovery Evidence"?
 
-Bằng chứng khôi phục là tập dữ kiện xác minh rằng **đã dựng lại dữ liệu và ứng dụng đến trạng thái được chấp nhận** bằng một recovery point. Nó phải phân biệt **tác vụ chạy**, **dữ liệu khôi phục**, **ứng dụng chạy** và **mục tiêu thời gian**.
+Recovery evidence is the body of artifacts proving **data and applications were rebuilt to an acceptable state** from a recovery point. It distinguishes **job execution**, **data restoration**, **application readiness**, and **time objectives**.
 
-### 13.1. Năm mức bằng chứng
+### 13.1. Five Evidence Tiers
 
-| Mức | Bằng chứng | Giới hạn |
+| Tier | Evidence | Limitation |
 | --- | --- | --- |
-| **E0: Job scheduled** | Policy tồn tại, lần kế tiếp được lên lịch | Chưa chứng minh backup đã chạy |
-| **E1: Backup completed** | Job ID, recovery point ID, status Completed | Chưa chứng minh nội dung dùng được |
-| **E2: Restore completed** | Restore job ID, destination, trạng thái Completed | Chưa chứng minh dữ liệu/ứng dụng đúng |
-| **E3: Data verified** | Hash/checksum, row/sample, schema và quyền truy cập đạt | Chưa chắc toàn bộ luồng nghiệp vụ có thể hoạt động |
-| **E4: Service verified** | Smoke/E2E và RPO/RTO đo được; owner duyệt | Bằng chứng mạnh nhất của một drill cụ thể |
+| **E0: Job scheduled** | Policy exists and next run is scheduled | Does not prove backups ever ran |
+| **E1: Backup completed** | Job ID, recovery point ID, status `Completed` | Does not prove contents are usable |
+| **E2: Restore completed** | Restore job ID, destination, status `Completed` | Does not prove data or app correctness |
+| **E3: Data verified** | Hashes/checksums, row/sample checks, schema, and access pass | Does not prove full business flows work |
+| **E4: Service verified** | Smoke/E2E and RPO/RTO measured; owner signed off | Strongest proof for a specific drill |
 
-Nên đặt mục tiêu **E4 cho dịch vụ quan trọng** và yêu cầu E2/E3 tùy dữ liệu. Một biên bản chỉ chụp màn hình “Backup Success” chưa đạt tiêu chí khôi phục ứng dụng.
+Target **E4 for critical services** and E2/E3 by data tier. A report containing only a "Backup Success" screenshot falls short of proving application recovery.
 
-### 13.2. Hồ sơ restore drill mẫu
+### 13.2. Sample Restore Drill Record
 
 ~~~yaml
-# Evidence record mẫu; không phải API Alibaba Cloud.
+# Sample evidence record — NOT an Alibaba Cloud API.
 drill_id: "DRILL-SHOP-2026-11"
 scope:
   application: "shop-checkout"
@@ -559,87 +559,87 @@ references:
   runbook_version: "<git-commit>"
 ~~~
 
-**Ví dụ RTO 42 phút không tự chứng minh RPO 15 phút.** Để đo RPO, phải so sánh **mốc dữ liệu cuối cùng khôi phục được** với **thời điểm sự cố giả lập/thời điểm cần khôi phục**.
+**A 42-minute RTO does not automatically prove a 15-minute RPO.** Measuring RPO requires comparing the **newest recoverable data timestamp** against a **simulated incident/recovery target timestamp**.
 
-### 13.3. Những loại bằng chứng cần giữ
+### 13.3. Types of Evidence to Retain
 
-- **Đầu vào:** source ID, policy version, region, backup set/point ID, checksum mốc thử nếu có.
-- **Thực thi:** job ID, người khởi tạo, thời điểm, status và danh sách lỗi/skip.
-- **Kết quả:** destination, số lượng file/row, hash hoặc integrity checks, schema và loại dữ liệu.
-- **Khả dụng:** API/readiness/checkout dry-run, kết quả nghiệp vụ và quyền truy cập.
-- **Thời gian:** start, restore ready, traffic restored, calculated RTO/RPO theo ngữ cảnh.
-- **Bảo mật:** key/secret reference (không phải giá trị), kiểm soát quyền môi trường phục hồi.
-- **Chi phí và cleanup:** resource được tạo, thời điểm xóa và chi phí ước lượng.
-- **Phê duyệt:** owner nhận xét scope giới hạn, vấn đề chưa giải quyết, thời hạn sửa và lịch drill lại.
+- **Inputs:** source ID, policy version, region, backup set/point ID, test checksums if applicable.
+- **Execution:** job ID, initiator, timestamps, status, error/skip lists.
+- **Data results:** destination, file/row counts, hashes or integrity checks, schemas, data types.
+- **Service readiness:** API/readiness/checkout dry-run outcomes, business checks, permissions.
+- **Timings:** start, restore ready, traffic restored, contextualized RTO/RPO calculations.
+- **Security:** key/secret references (never raw values), recovery environment access controls.
+- **Costs and cleanup:** provisioned resources, deletion timestamps, estimated spend.
+- **Sign-off:** owner comments on scope limits, open issues, fix deadlines, next drill date.
 
-Không chụp màn hình có dữ liệu PII/secret; dùng ID, kết quả hash, synthetic record, bản báo cáo được kiểm soát quyền. Audit log phải giữ đủ lâu theo chính sách, nhưng không để quyền đọc bằng chứng đồng nghĩa quyền đọc toàn bộ backup.
+Never capture screenshots exposing PII or secrets; rely on IDs, hashes, synthetic records, and access-controlled reports. Retain audit evidence per policy, ensuring evidence-read rights do not grant broad read access to backup payloads.
 
-## 14. Kiểm thử restore an toàn: từ backup point đến hệ thống hoạt động
+## 14. Safe Restore Testing: From Backup Point to Running System
 
-### 14.1. Quy trình chung
+### 14.1. General Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn nguồn và recovery point"] --> B["Kiểm tra backup job, retention, encryption"]
-    B --> C["Chuẩn bị restore destination riêng"]
-    C --> D["Khôi phục qua tính năng của dịch vụ"]
+    A["Select source and recovery point"] --> B["Verify backup job, retention, encryption"]
+    B --> C["Prepare isolated restore destination"]
+    C --> D["Restore via service mechanism"]
     D --> E{"Restore job Completed?"}
-    E -->|"Không"| F["Phân tích Failed/Partially Completed"]
-    F --> G["Sửa nguyên nhân, chạy lại drill"]
-    E -->|"Có"| H["Kiểm tra hash/schema/row và quyền"]
-    H --> I["Khởi động ứng dụng test, smoke/E2E"]
-    I --> J["Đo RTO/RPO, lưu bằng chứng"]
-    J --> K["Phê duyệt và cleanup môi trường drill"]
+    E -->|"No"| F["Analyze Failed/Partially Completed"]
+    F --> G["Fix root cause, rerun drill"]
+    E -->|"Yes"| H["Check hashes/schema/rows and permissions"]
+    H --> I["Start test app, run smoke/E2E"]
+    I --> J["Measure RTO/RPO, archive evidence"]
+    J --> K["Sign off and clean up drill environment"]
 ~~~
 
-**Nguyên tắc an toàn:** Mặc định restore sang **instance/bucket/path mới trong môi trường test tách biệt**, dùng dữ liệu giả hoặc kiểm soát chặt dữ liệu sản xuất. Không ghi đè production trong bài lab.
+**Safety principle:** default to restoring to a **new instance/bucket/path inside an isolated test environment**, using synthetic data or tightly controlled production data. Never overwrite production in a lab drill.
 
-### 14.2. ECS files — kiểm tra từng tệp
+### 14.2. ECS Files — Verifying File by File
 
-Cloud Backup có thao tác phục hồi ECS files và tab **Restore Jobs** cho trạng thái tác vụ. Theo tài liệu 2026:
+Cloud Backup provides ECS file restores and a **Restore Jobs** status view. Per 2026 docs:
 
-- `Completed (100%)` nghĩa là restore job hoàn thành; người vận hành vẫn cần truy cập destination để **xác nhận tệp**.
-- `Partially Completed` yêu cầu xem danh sách file lỗi/skip, không được coi là PASS toàn bộ.
-- `Failed` cần kiểm tra cấu hình, client status, log và mã lỗi.
+- `Completed (100%)` means the restore job finished; operators must still inspect the destination to **confirm files**.
+- `Partially Completed` requires inspecting skipped/failed files—never declare full PASS.
+- `Failed` requires inspecting configuration, client status, logs, and error codes.
 
-Một bài restore drill file nên:
+A file restore drill should:
 
-1. Tạo tệp test có nội dung **không nhạy cảm**, ghi SHA-256 và thuộc tính.
-2. Chọn một backup point chứa tệp đó.
-3. Restore vào **directory/instance test**, không ghi đè thư mục gốc.
-4. Đối chiếu số lượng file, hash, quyền đọc, owner và mốc thời gian khi cần.
-5. Kiểm tra phần mềm có thể đọc dữ liệu phục hồi.
-6. Lưu job ID, trạng thái và bằng chứng; dọn dữ liệu test theo chính sách.
+1. Create a **non-sensitive** test file; record SHA-256 and attributes.
+2. Pick a backup point containing that file.
+3. Restore to a **test directory/instance** without overwriting source folders.
+4. Compare file count, hashes, read permissions, ownership, and timestamps if needed.
+5. Confirm software can read the restored file.
+6. Archive job ID, status, and evidence; clean up test data per policy.
 
-### 14.3. RDS — kiểm tra consistency theo nghiệp vụ
+### 14.3. RDS — Checking Business Consistency
 
-Sau khi restore RDS MySQL vào clone test:
+After restoring RDS MySQL to a test clone:
 
-1. Kiểm tra instance engine/edition/schema và tài khoản truy cập.
-2. Kiểm tra **một bản ghi tổng hợp** và các **bản ghi test có ID dự kiến** thay vì dump toàn DB.
-3. Nếu có PITR, chứng minh bản ghi trước mốc cần phục hồi tồn tại, bản ghi sau mốc được giả lập đúng kỳ vọng.
-4. Chạy ứng dụng Spring Boot ở môi trường tách biệt với secret test và DB clone.
-5. Thử luồng đọc sản phẩm/đơn hàng và checkout dry-run không phát sinh thanh toán thật.
-6. Đo thời gian đến khi ứng dụng phục vụ request hợp lệ, không chỉ thời gian restore instance tạo xong.
+1. Verify engine/edition/schema and login accounts.
+2. Inspect **summary counts** and **expected synthetic test IDs** rather than dumping the entire DB.
+3. With PITR, prove pre-cutoff records exist and post-cutoff mutations match expectations.
+4. Run Spring Boot in an isolated environment with test secrets pointing at the DB clone.
+5. Exercise product/order reads and a dry-run checkout without real payments.
+6. Measure time until the app serves valid requests, not just instance creation completion.
 
-### 14.4. OSS — kiểm tra version ID và checksum
+### 14.4. OSS — Checking Version IDs and Checksums
 
-Với bucket bật versioning:
+For versioned buckets:
 
-1. Chọn object giả lập, ghi **object key, version ID, size, checksum tự tính**.
-2. Tạo phiên bản mới hoặc delete marker trên **bucket test**.
-3. Khôi phục phiên bản cũ bằng thao tác đúng trong console/API.
-4. Tải object test hoặc đọc qua đường truy cập được ủy quyền; kiểm tra SHA-256 so với mốc gốc.
-5. Xác nhận chính sách retention/lifecycle không làm mất version cần dùng.
-6. Xóa dữ liệu test đúng quy trình sau drill, lưu kết quả nhưng không công bố object private.
+1. Pick a synthetic object; record **object key, version ID, size, and self-computed checksum**.
+2. Create a new version or delete marker in the **test bucket**.
+3. Restore the older version via proper console/API actions.
+4. Download the test object or read via authorized paths; compare SHA-256 against the baseline.
+5. Confirm retention/lifecycle rules did not purge needed versions.
+6. Clean up test data properly post-drill, saving results without exposing private objects.
 
-**Không sử dụng ETag như bằng chứng SHA-256 tổng quát.** Với multipart upload hoặc cách mã hóa/copy khác nhau, ETag không nhất thiết là MD5 của toàn bộ nội dung. Hãy tính/đối chiếu hash phù hợp trên dữ liệu kiểm thử.
+**Never use ETag as general SHA-256 proof.** With multipart uploads or varying encryption/copy paths, ETag is not guaranteed to match full-content MD5. Compute and compare actual hashes on test payloads.
 
-## 15. Backup dữ liệu ứng dụng nhiều dịch vụ cần kiểm tra điểm cắt
+## 15. Multi-Service App Backups Need Cut-Point Checks
 
-Shop sử dụng RDS cho đơn hàng và OSS cho ảnh chứng từ. Nếu phục hồi RDS đến 03:00 nhưng OSS tới 02:00, bản ghi đơn hàng có thể tham chiếu object **chưa tồn tại tại thời điểm OSS được khôi phục**. Ngược lại, có object không còn bản ghi tương ứng.
+The shop stores orders in RDS and attachment images in OSS. If RDS restores to 03:00 while OSS restores to 02:00, order rows may reference objects that **do not exist at the restored OSS timestamp**. Conversely, orphan objects may lack matching DB records.
 
-### 15.1. Thiết kế “consistency window” cho hệ thống
+### 15.1. Designing a System "Consistency Window"
 
 ~~~mermaid
 sequenceDiagram
@@ -647,8 +647,8 @@ sequenceDiagram
     participant DB as RDS Orders
     participant OBJ as OSS Attachments
     participant BK as Backup Systems
-    App->>DB: Ghi order + attachment reference
-    App->>OBJ: Tải chứng từ
+    App->>DB: Write order + attachment reference
+    App->>OBJ: Upload document
     DB-->>BK: Data/log backup point at tDB
     OBJ-->>BK: Object backup point at tOSS
     BK-->>App: Restore trial at selected points
@@ -656,258 +656,258 @@ sequenceDiagram
     App->>OBJ: Verify referenced object versions
 ~~~
 
-Để bảo vệ tính nhất quán:
+To protect consistency:
 
-- Xác định **source of truth** và thứ tự ghi. Với upload, có thể ghi object trước, tạo order reference sau hoặc sử dụng trạng thái trung gian.
-- Nếu hai sản phẩm không có snapshot giao dịch phân tán, phải thiết kế **quy tắc chọn recovery points tương thích** và quy trình reconcile.
-- Ghi **object version ID** cho liên kết quan trọng khi ứng dụng cần khôi phục chính xác một bản.
-- Chạy kiểm tra **orphan records/orphan objects** sau restore.
-- Dùng idempotency và cơ chế retry để xử lý giao dịch chưa hoàn tất trước sự cố.
-- Kiểm tra backup của **IAM/secret references, DNS, ALB, mạng/VPC và cấu hình deploy** bằng IaC, tránh chỉ khôi phục dữ liệu rồi không đưa dịch vụ hoạt động.
+- Define the **source of truth** and write ordering. For uploads, write the object first and store order references afterward, or use intermediate states.
+- When two products lack distributed transactional snapshots, define **rules for picking compatible recovery points** and reconciliation jobs.
+- Record **object version IDs** for critical links when apps must restore exact versions.
+- Run **orphan record / orphan object** scans post-restore.
+- Use idempotency and retries to resolve transactions interrupted before the incident.
+- Back up **IAM/secret references, DNS, ALB, VPC/networking, and deploy configs** via IaC so restored data actually runs a live service.
 
-### 15.2. Thứ tự khôi phục mẫu
+### 15.2. Sample Recovery Order
 
-1. Thiết lập VPC, Security Group, RAM role và KMS key/permission cần thiết.
-2. Khôi phục RDS vào instance an toàn và chọn recovery point theo RPO.
-3. Khôi phục OSS objects/versions hoặc cung cấp bucket đúng mốc.
-4. Khởi động ECS/ACK workloads ở môi trường recovery, cấu hình các endpoint mới.
-5. Chạy DB integrity, object reference checks, smoke/E2E an toàn.
-6. Kiểm tra traffic routing, certificate, DNS nếu phải chuyển production.
-7. Ghi trạng thái, người duyệt, RTO/RPO thực đạt và mốc quay lại hoạt động.
+1. Provision required VPC, Security Groups, RAM roles, and KMS keys/permissions.
+2. Restore RDS to a safe instance choosing the RPO-compliant recovery point.
+3. Restore OSS objects/versions or mount the point-consistent bucket.
+4. Start ECS/ACK workloads in the recovery environment with updated endpoints.
+5. Run DB integrity, object reference, and safe smoke/E2E tests.
+6. Verify traffic routing, certificates, and DNS if cutting over production.
+7. Log status, approver, achieved RTO/RPO, and return-to-service timestamp.
 
-**KMS key hỏng hoặc không có quyền decrypt có thể làm backup không sử dụng được** dù bản sao còn nguyên. Khóa và quyền cần là thành phần bắt buộc của recovery plan.
+**Broken KMS keys or missing decrypt permissions can render backups useless** even when copies are intact. Keys and permissions are mandatory parts of every recovery plan.
 
-## 16. Bảo vệ backup trước xóa nhầm và ransomware
+## 16. Protecting Backups Against Accidental Deletion and Ransomware
 
-Retention dài có ý nghĩa rất ít nếu người tấn công có quyền xóa toàn bộ bản sao. Một chiến lược phù hợp nên cân nhắc:
+Long retention means little if an attacker holds permissions to wipe all copies. Consider:
 
-1. **Phân tách nhiệm vụ**: người sửa dữ liệu production không mặc định được xóa backup hoặc thay retention.
-2. **RAM least privilege/STS/MFA**: giới hạn danh tính và thời hạn phiên nhạy cảm.
-3. **Immutable/Backup Lock/WORM** trên sản phẩm hỗ trợ, sau khi đã kiểm tra hệ quả và chi phí.
-4. **Backup vùng hoặc tài khoản độc lập** khi yêu cầu rủi ro cao; cross-region cần phê duyệt residency và chi phí.
-5. **KMS key governance**: không cho xóa/vô hiệu hóa khóa trái phép; thử decrypt trong recovery.
-6. **Audit/alerts**: thay backup policy, xóa snapshot, thay role, thất bại backup, bất thường dung lượng.
-7. **Restoration testing**: thử bản từ trước thời điểm nhiễm, xác minh không khôi phục mã độc/quyền cấu hình nguy hiểm.
-8. **Giữ một số điểm sạch khác nhau theo thời gian** để không bị “đè” bởi các bản sao đã chứa corruption.
+1. **Separation of duties**: users mutating production data cannot by default delete backups or shorten retention.
+2. **RAM least privilege/STS/MFA**: restrict identities and sensitive session lifetimes.
+3. **Immutability/Backup Lock/WORM** on supported products after evaluating cost and lock implications.
+4. **Separate region or account backups** for high-risk workloads; cross-region requires residency and cost approval.
+5. **KMS key governance**: block unauthorized key deletion/disabling; test decryption during drills.
+6. **Audits/alerts**: alert on policy edits, snapshot deletions, role changes, backup failures, and storage spikes.
+7. **Restoration testing**: verify pre-infection points restore cleanly without reintroducing malware or risky permissions.
+8. **Maintain multiple clean points over time** so corrupted runs cannot overwrite every good copy.
 
-Một mô hình **3-2-1** có thể dùng làm nguyên tắc thảo luận (ba bản sao, hai phương tiện/miền lỗi khác nhau, một bản tách biệt), nhưng trên cloud cần định nghĩa **failure domain và quyền quản trị** cụ thể; ba bản sao trong cùng account với cùng quyền xóa không tự bảo đảm độc lập trước tấn công.
+The **3-2-1** model is a helpful discussion framework (three copies, two media/failure domains, one off-site), yet cloud designs must specify exact **failure domains and admin permissions**; three copies inside one account under shared delete privileges do not provide attack independence.
 
-## 17. Cảnh báo backup phải theo cả tuổi điểm khôi phục và khả năng restore
+## 17. Alerting Must Track Both Recovery Point Age and Restore Capability
 
-### 17.1. Nguồn giám sát
+### 17.1. Monitoring Sources
 
-| Nguồn | Điều cần kiểm tra |
+| Source | What to Check |
 | --- | --- |
-| **Cloud Backup Jobs / Policy Center** | Lịch, Completed/Partially Completed/Failed, client status |
-| **CloudMonitor Event Center** | Backup job events thuộc nhóm nguồn hỗ trợ, thời điểm và mức lỗi |
-| **RDS Backup Management** | Data/log backup mới nhất, available PITR range, tăng storage |
-| **ECS Snapshots** | Snapshot mới, retention và dung lượng, policy còn áp đúng disk |
-| **OSS Lifecycle/Versioning** | Số phiên bản, rule chuyển lớp/xóa, chênh lệch storage |
-| **Billing / Cost Management** | Backup spend theo region, backup sau release, cross-region |
-| **SLS / ActionTrail** | Thay đổi chính sách, hành động cấp quyền/xóa dữ liệu |
-| **Restore drill records** | Drill gần nhất, lỗi chưa sửa và RTO/RPO đo được |
+| **Cloud Backup Jobs / Policy Center** | Schedules, Completed/Partially Completed/Failed, client status |
+| **CloudMonitor Event Center** | Backup job events for supported sources, timestamps, error levels |
+| **RDS Backup Management** | Latest data/log backup, available PITR range, storage growth |
+| **ECS Snapshots** | Newest snapshots, retention and size, policies still bound to disks |
+| **OSS Lifecycle/Versioning** | Version counts, tier/delete rules, storage deltas |
+| **Billing / Cost Management** | Regional backup spend, post-release backups, cross-region fees |
+| **SLS / ActionTrail** | Policy edits, privilege grants, data deletion events |
+| **Restore drill records** | Latest drill, open defects, measured RTO/RPO |
 
-Theo tài liệu Cloud Backup `Monitoring and alerting` 2026, CloudMonitor Event Center báo system events cho **một số loại backup source** như NAS, OSS, Tablestore và ECS files. Không mặc định mọi loại backup hay ECS instance backup đều xuất đúng cùng sự kiện. Cần đối chiếu trang Cloud Backup, tài khoản, region và loại nguồn thực tế.
+Per Cloud Backup's 2026 `Monitoring and alerting` docs, CloudMonitor Event Center emits system events for **select backup source types** such as NAS, OSS, Tablestore, and ECS files. Never assume every backup type or ECS instance backup emits identical events. Cross-check against your exact Cloud Backup console, account, region, and source type.
 
-### 17.2. Rule cảnh báo ví dụ
+### 17.2. Example Alert Rules
 
-| Severity | Điều kiện minh họa | Hành động |
+| Severity | Illustrative Condition | Action |
 | --- | --- | --- |
-| Critical | Không có recovery point hợp lệ trong cửa sổ đáp ứng RPO | Xác minh policy/agent và tạo phương án khôi phục |
-| Critical | Backup job fail liên tiếp cho RDS/nguồn quan trọng | On-call kiểm tra lỗi, quyền, quota và storage |
-| Warning | Cloud Backup job `Partially Completed` | Xem danh sách file/record thiếu, không coi PASS |
-| Warning | Restore drill quá hạn hoặc kết quả FAIL | Lên lịch drill lại sau khi sửa runbook |
-| Warning | Chi phí snapshot/vault tăng vượt budget | Rà soát change rate/retention/replicas |
-| Operational | Backup plan bị pause, agent disconnected | Kiểm tra trạng thái, quyền và cảnh báo người chịu trách nhiệm |
-| Governance | Thay đổi retention/Backup Lock không có change approval | Điều tra audit trail, kiểm tra blast radius |
+| Critical | Zero valid recovery points inside RPO window | Check policies/agents and prepare recovery fallback |
+| Critical | Consecutive backup job failures on RDS/critical source | On-call investigates errors, permissions, quotas, storage |
+| Warning | Cloud Backup job `Partially Completed` | Inspect missing file/record list; never mark PASS |
+| Warning | Restore drill overdue or result `FAIL` | Reschedule drill after fixing runbook |
+| Warning | Snapshot/vault spend exceeds budget | Review change rate, retention, and replicas |
+| Operational | Backup plan paused or agent disconnected | Verify status, permissions, alert owner |
+| Governance | Retention/Backup Lock altered without change ticket | Inspect audit trail, assess blast radius |
 
-**Một job “Completed” nhưng bản mới nhất đã cách 10 ngày** không thể đáp ứng RPO 24 giờ. Nên giám sát **last restorable point age**, không chỉ success rate của vài job đã ghi nhận.
+**A `Completed` job whose newest point is 10 days old** cannot satisfy a 24-hour RPO. Monitor **last restorable point age**, not merely job success rates.
 
-## 18. Quy trình thay đổi hoặc rút ngắn retention an toàn
+## 18. Safely Modifying or Shortening Retention
 
-Rút ngắn retention có thể xóa mất các bản phục hồi mà ứng dụng hoặc nghĩa vụ pháp lý còn cần. Quy trình nên có:
+Shortening retention can erase recovery points still needed by applications or laws. Follow a safe process:
 
-1. Kiểm kê source, recovery points, expiry, vault, archive, replica và cost.
-2. Xác nhận **data owner, RPO/RTO, legal hold và lịch restore drill**.
-3. So sánh đề xuất mới với **mốc khôi phục còn cần**; dự báo điểm nào hết hạn trước.
-4. Xác định liệu thay policy áp dụng **hồi tố** hay chỉ cho recovery points mới theo sản phẩm; không giả định mọi dịch vụ giống nhau.
-5. Kiểm tra tác động **immutable/retention minimum**: không thể xóa sớm dù thay policy.
-6. Chuẩn bị **backout plan** và bằng chứng backup gần nhất đã restore thành công.
-7. Thay bằng quyền RAM phù hợp qua change ticket.
-8. Kiểm tra sau thay: lịch mới, recovery point mới, cảnh báo và hóa đơn vài chu kỳ.
-9. Ghi lại retention thực tế của bản cũ và bản mới trong inventory.
+1. Inventory sources, recovery points, expiry dates, vaults, archives, replicas, and costs.
+2. Confirm **data owner, RPO/RTO, legal holds, and restore drill schedules**.
+3. Compare the proposed retention against **required recovery milestones** to see which points expire immediately.
+4. Check whether policy edits apply **retroactively** or only to new recovery points per product—never assume uniform behavior.
+5. Check **immutable/minimum-retention locks**: data cannot be purged early despite policy changes.
+6. Prepare a **backout plan** and verify a recent backup restores cleanly.
+7. Apply edits with scoped RAM rights under a change ticket.
+8. Monitor several cycles afterward for new schedules, fresh points, alerts, and billing changes.
+9. Record effective retention of both old and new points in the inventory.
 
-### 18.1. Khi muốn dừng phí backup
+### 18.1. Stopping Backup Charges Carefully
 
-**Không đồng nhất các hành động sau:**
+**Never confuse these operations:**
 
-| Thao tác | Tác động |
+| Action | Impact |
 | --- | --- |
-| **Pause backup plan** | Có thể ngăn bản mới, bản cũ vẫn tính storage |
-| **Uninstall backup client** | Không chắc dừng software usage nếu còn dữ liệu liên quan |
-| **Release ECS instance/disk** | Snapshot manual/automatic còn hay mất tùy loại và policy |
-| **Release RDS MySQL** | Backup sau release có thể giữ và tính phí sau 7 ngày |
-| **Disable OSS lifecycle** | Bản cũ vẫn còn và tiếp tục tính phí |
-| **Delete backup vault/points** | Có thể mất dữ liệu không thể cứu; bị chặn nếu immutable |
-| **Delete KMS key** | Có thể khiến backup mã hóa không thể khôi phục |
+| **Pause backup plan** | Stops new backups; existing copies still incur storage fees |
+| **Uninstall backup client** | May not stop software usage fees if backup data persists |
+| **Release ECS instance/disk** | Manual/automatic snapshots persist or vanish depending on type and policy |
+| **Release RDS MySQL** | Post-release backups may be kept and billed after 7 days |
+| **Disable OSS lifecycle** | Older versions stay stored and continue billing |
+| **Delete backup vault/points** | Risks permanent data loss; blocked if immutable |
+| **Delete KMS key** | Can render encrypted backups permanently unrecoverable |
 
-**Không xóa dữ liệu đang phục vụ recovery chỉ để tối ưu một dòng billing.** Thực hiện sau khi xác minh thay thế, retention, DR và phê duyệt.
+**Never delete recovery-critical data just to shave a billing line item.** Clean up only after verifying replacements, retention, DR, and approvals.
 
-## 19. Tình huống thực tế: backup xanh nhưng không thể khôi phục
+## 19. Real-World Scenario: Green Backups That Fail Recovery
 
-**Bối cảnh:** Shop có Cloud Backup file ECS và RDS backup. Dashboard hiển thị toàn bộ job đêm `Completed`. Sau cập nhật, ứng dụng trả HTTP 500 cho checkout; đội trực cần phục hồi trước 1 giờ.
+**Context:** The shop uses Cloud Backup ECS file backups and RDS backups. The dashboard shows all nightly jobs `Completed`. After a deploy, checkout returns HTTP 500; on-call needs recovery under 1 hour.
 
-**Diễn tiến giả lập:**
+**Simulated sequence:**
 
-1. Cloud Backup ECS files restore vào instance mới và báo **Completed (100%)**, nhưng file config chứa endpoint RDS cũ.
-2. RDS clone được tạo từ backup, song log backup đã bị giảm retention nên chỉ khôi phục đến bản data backup cách 24 giờ; **RPO 15 phút không đạt**.
-3. Ứng dụng cần credential từ KMS nhưng recovery role thiếu quyền sử dụng key. Service không khởi động sau khi restore.
-4. Khi giải quyết được các quyền và endpoint, app chạy nhưng những order tạo sau mốc DB backup không tồn tại trong clone; cần nghiệp vụ quyết định phương án reconcile.
-5. Đội vận hành kết luận **backup job PASS** nhưng **restore objective FAIL**, không đóng sự cố bằng status của job backup.
+1. Cloud Backup restores ECS files to a new host reporting **Completed (100%)**, yet the restored config points to an old RDS endpoint.
+2. A cloned RDS instance is created from backup, yet log backup retention had been shortened, limiting recovery to a 24-hour-old data backup—**15-minute RPO missed**.
+3. The app needs KMS credentials, yet the recovery role lacks key usage permissions. The service fails to start post-restore.
+4. Once permissions and endpoints are patched, the app boots, yet orders placed after the DB backup point are missing in the clone; business owners must decide how to reconcile.
+5. Operations concludes **backup jobs PASSED** while **restore objectives FAILED**, refusing to close the incident on backup job status alone.
 
-**Cải tiến sau diễn tập:**
+**Post-drill improvements:**
 
-- Giám sát available PITR range và độ tuổi point mới nhất.
-- Đảm bảo recovery role và KMS key có quy trình khẩn cấp được kiểm thử.
-- Lưu config revision, restore runbook và cách đổi endpoint.
-- Chạy thử recovery theo luồng checkout định kỳ.
-- Đặt trạng thái báo cáo **E4 PASS/FAIL** thay vì chỉ số job success.
-- Dự trù chi phí RDS clone/Cloud Backup restore drill để không bỏ qua kiểm thử vì sợ phí nhỏ.
+- Monitor available PITR ranges and newest point age.
+- Pre-test emergency recovery roles and KMS key workflows.
+- Track config revisions, restore runbooks, and endpoint switch steps.
+- Run periodic end-to-end checkout recovery drills.
+- Report **E4 PASS/FAIL** status rather than backup job success counts.
+- Budget for RDS clones and Cloud Backup restore drills so small test fees do not discourage verification.
 
-## 20. Bài thực hành: retention review và restore drill không phá dữ liệu
+## 20. Hands-on Exercise: Retention Review and Non-Destructive Restore Drill
 
-**Điều kiện:** Sử dụng dữ liệu giả, môi trường lab hoặc chỉ đọc console nếu không được cấp quyền. Không tạo backup/restore production, không thay retention/Backup Lock/WORM trên dữ liệu thật khi chưa có phê duyệt.
+**Conditions:** Use synthetic data, lab environments, or console read-only views if lacking write permissions. Never create production backups/restores or modify retention/Backup Lock/WORM on live data without sign-off.
 
-### Phần A — Phân loại và thiết kế retention
+### Part A — Classify and Design Retention
 
-Hãy chọn ít nhất bốn nguồn: RDS orders, OSS attachments, ECS data disk, NAS documents.
+Pick at least four sources: RDS orders, OSS attachments, ECS data disk, NAS documents.
 
-1. Tạo inventory gồm owner, region, kích thước giả định, change rate, RPO/RTO.
-2. Thiết kế retention Daily/Weekly/Monthly hoặc cách tương đương **có lý do**.
-3. Với nguồn cho phép, quyết định bản nào Standard, bản nào Archive; giải thích nguy cơ RTO.
-4. Ghi những bản phải giữ vì legal hold/restore drill/rollback.
-5. Xác định một nguồn cần PITR và nói rõ vì sao data backup hằng ngày không đủ.
+1. Build an inventory with owners, regions, assumed sizes, change rates, and RPO/RTO.
+2. Design Daily/Weekly/Monthly retention (or equivalent) **with clear rationale**.
+3. For eligible sources, decide which points stay Standard vs. Archive and explain RTO trade-offs.
+4. Flag points held for legal holds, restore drills, or rollbacks.
+5. Identify one source needing PITR and explain why daily data backups fall short.
 
-### Phần B — Rà soát console (read-only)
+### Part B — Console Audit (Read-Only)
 
-1. Cloud Backup: mở **Policy Center**, xem schedule, retention, special retention, vault và Backup Lock ở region lab.
-2. ECS: mở **Snapshots/Automatic Snapshot Policies**, xem snapshot size, expiry và lựa chọn xóa cùng disk.
-3. RDS: xem **Backup Management**, available restoration time range; nếu có quyền, xem **Backups for Deleted Instances** trên tài khoản lab.
-4. OSS: xem versioning, current/noncurrent versions và lifecycle rule; không xóa dữ liệu hoặc bật WORM trên bucket dùng chung.
-5. Billing: xem tên sản phẩm, billing item, region, phí lưu trữ và phí replication; lập bảng dự báo.
+1. Cloud Backup: open **Policy Center** and inspect schedules, retention, special retention, vaults, and Backup Lock in your lab region.
+2. ECS: open **Snapshots/Automatic Snapshot Policies** and inspect snapshot sizes, expiry, and delete-with-disk flags.
+3. RDS: check **Backup Management** and available restoration time range; if permitted, inspect **Backups for Deleted Instances** in the lab account.
+4. OSS: check versioning, current/noncurrent versions, and lifecycle rules; never delete data or enable WORM on shared buckets.
+5. Billing: inspect product names, billing items, regions, storage fees, and replication fees to build a forecast table.
 
-### Phần C — Restore file hoặc object giả lập
+### Part C — Simulated File or Object Restore
 
-Nếu có quyền trên môi trường lab:
+If authorized in a lab environment:
 
-1. Tạo một tệp nhỏ có nội dung ví dụ `ORDER-TEST-001`; ghi SHA-256 bằng công cụ nội bộ.
-2. Chạy backup theo dịch vụ hỗ trợ hoặc chờ recovery point có dữ liệu.
-3. Khôi phục vào **path/bucket mới**, không ghi đè nguồn.
-4. Đối chiếu hash/size và kiểm tra quyền đọc.
-5. Lưu job ID, recovery point, thời điểm bắt đầu/kết thúc và các lỗi.
-6. Xóa dữ liệu thử đúng quy trình; không xóa backup point nếu đã có điều kiện bất biến hoặc hold.
+1. Create a small file containing e.g. `ORDER-TEST-001`; record SHA-256 locally.
+2. Run a backup per supported service or wait for a populated recovery point.
+3. Restore to a **new path/bucket** without overwriting the source.
+4. Verify hashes/sizes and read permissions.
+5. Archive job ID, recovery point, start/end times, and any errors.
+6. Clean up test data properly; never try deleting backup points locked by immutability or holds.
 
-Ví dụ ghi SHA-256 trên máy Linux lab:
+Example SHA-256 capture on a Linux lab host:
 
 ~~~bash
 printf '%s\n' 'ORDER-TEST-001' > synthetic-order.txt
 sha256sum synthetic-order.txt
 ~~~
 
-Lệnh là **ví dụ xử lý tệp kiểm thử cục bộ**. Không dùng đường dẫn chứa dữ liệu thật hoặc ghi đè file khác. Nếu phục hồi từ backup, tính lại SHA-256 trên tệp đích và so với kết quả gốc.
+This command is a **local test file handling example**. Never point it at real data paths or overwrite existing files. After restoring from backup, recompute SHA-256 on the restored file and compare against the original output.
 
-### Phần D — Dự toán chi phí và báo cáo
+### Part D — Cost Forecast and Report
 
-Báo cáo nên có:
+A complete report includes:
 
-| Thành phần | Yêu cầu ghi |
+| Component | Required Details |
 | --- | --- |
-| Dataset/source | ID và owner (không chứa PII) |
+| Dataset/source | ID and owner (no PII) |
 | Backup policy | Schedule, retention, vault/region |
-| Điểm khôi phục | Recovery point ID và timestamp |
-| Giám sát | Last point age, tình trạng job |
-| Kiểm tra dữ liệu | File hash hoặc kiểm tra bản ghi giả |
-| RPO/RTO | Mục tiêu và đo được, nêu rõ phần chưa chứng minh |
-| Chi phí | Storage, replication, software, restore, archive |
-| An toàn | RAM/KMS/immutable/retention, môi trường cô lập |
-| Kết luận | PASS/FAIL/PARTIAL và hành động khắc phục |
+| Recovery point | Recovery point ID and timestamp |
+| Monitoring | Last point age, job statuses |
+| Data checks | File hashes or synthetic record checks |
+| RPO/RTO | Targets vs. measured values, noting unverified scope |
+| Costs | Storage, replication, software, restore, archive |
+| Security | RAM/KMS/immutability/retention, isolated environment |
+| Verdict | PASS/FAIL/PARTIAL and remediation actions |
 
-**Tiêu chí đạt:** Người học không kết luận chỉ dựa vào job Completed; giải thích được khác nhau giữa backup và replication; dự toán đầy đủ các nguồn phí; khôi phục được dữ liệu test và đo thời gian; hiểu hậu quả xóa backup hoặc giải phóng RDS/ECS; có bằng chứng sạch không lộ thông tin thật.
+**Pass criteria:** Learner never concludes solely from `Completed` job badges; explains backup vs. replication; forecasts all cost drivers; restores test data and times it; understands consequences of deleting backups or releasing RDS/ECS; produces clean evidence exposing zero real data.
 
-## 21. Những sai lầm phổ biến
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn retention bằng một số ngày tùy ý | Chi phí cao hoặc mất lịch sử quan trọng | Gắn với owner, RPO/RTO và nghĩa vụ |
-| Cho rằng retention 1 năm bảo đảm RPO 15 phút | Khoảng cách tạo bản backup quá dài | Phân biệt frequency, log/PITR và retention |
-| Job Completed = restore PASS | Bản sao thiếu dữ liệu/secret/config | Restore drill, hash, DB và business checks |
-| Chỉ backup ECS disk cho RDS managed | Không đảm bảo recovery DB đúng mốc | Dùng backup RDS/PITR được hỗ trợ |
-| Dừng backup plan rồi nghĩ phí bằng 0 | Vault vẫn chứa bản và tính storage | Rà soát backup points và billing item |
-| Xóa RDS MySQL nhưng bỏ backup post-release | Phí sau thời gian miễn phí | Xem Backups for Deleted Instances |
-| Giảm retention ECS policy và nghĩ snapshot cũ đổi ngay | Phí không giảm như dự báo | Kiểm tra expiry từng snapshot |
-| Bật Backup Lock/WORM mà chưa thử | Không thể xóa sớm, tăng phí và xung đột pháp lý | Phê duyệt, thử lab, hiểu tính bất biến |
-| Chỉ giữ bản archive cho dữ liệu RTO ngắn | Rehydrate quá lâu | Duy trì Standard/hot points cần thiết |
-| Dùng OSS lifecycle chỉ cho current versions | Noncurrent versions tích lũy phí | Thiết kế lifecycle riêng cho versioning |
-| Xóa noncurrent version không kiểm tra | Mất điểm khôi phục vĩnh viễn | Kiểm tra restore need, legal hold |
-| Giả định replication bảo vệ khỏi xóa nhầm | Delete/corruption có thể lan sang replica | Backup lịch sử, policy xóa có kiểm soát |
-| Bỏ phí traffic/đích DR | Hóa đơn tăng ngoài dự toán | Tách storage nguồn/đích và transfer |
-| Thiếu KMS key/restore role | Backup mã hóa không giải mã được | Diễn tập quyền và key dependencies |
-| Chỉ phục hồi dữ liệu, quên config/route | Ứng dụng vẫn không chạy | Restore checklist end-to-end |
-| Dùng dữ liệu khách thật cho lab công khai | Rò dữ liệu cá nhân | Synthetic data, VPC/role cô lập |
-| Chỉ đo thời gian job restore xong | RTO không phản ánh thời gian dịch vụ hoạt động | Đo đến khi business smoke PASS |
-| Không phân công data owner | Không ai phê duyệt retention hoặc cleanup | Inventory và change process |
-| Lưu screenshot có PII trong audit | Tạo bản sao dữ liệu nhạy cảm mới | Bằng chứng đã che dữ liệu và giới hạn quyền |
+| Picking retention as an arbitrary day count | Excess spend or missing critical history | Tie to owners, RPO/RTO, and compliance |
+| Assuming 1-year retention guarantees 15-min RPO | Backup intervals remain far too wide | Distinguish frequency, logs/PITR, and retention |
+| Job `Completed` = restore `PASS` | Copies lack data/secrets/configs | Restore drills, hashes, DB & business checks |
+| Backing up managed RDS via ECS disk snapshots | Fails consistent DB point recovery | Use supported RDS backups/PITR |
+| Assuming pausing a plan drops cost to zero | Vault still holds points and bills storage | Audit backup points and billing items |
+| Releasing RDS MySQL yet ignoring post-release backups | Ongoing fees after free period | Inspect Backups for Deleted Instances |
+| Shortening ECS policy retention expecting old snapshots to shrink | Costs do not drop immediately | Check expiry per snapshot |
+| Enabling Backup Lock/WORM untested | Cannot delete early; unexpected bills and legal conflicts | Approve, lab-test, understand immutability |
+| Archiving points needed for tight RTO | Rehydration takes too long | Retain needed Standard/hot recovery points |
+| Setting OSS lifecycle for current versions only | Noncurrent versions accumulate costs | Design version-aware lifecycle rules |
+| Deleting noncurrent versions unchecked | Permanent recovery point loss | Verify restore needs and legal holds first |
+| Assuming replication protects against accidental deletes | Deletes/corruption propagate to replicas | Keep historical backups and controlled delete rules |
+| Ignoring DR traffic/destination fees | Bills exceed budget | Estimate source + destination storage and transfer |
+| Missing KMS keys/restore roles | Encrypted backups undecryptable | Rehearse permissions and key dependencies |
+| Restoring data while forgetting config/routing | App still fails to run | Use an end-to-end restore checklist |
+| Using real customer data in public labs | Personal data leak | Synthetic data, isolated VPC/roles |
+| Measuring only restore job completion time | RTO understates real service outage | Measure until business smoke tests PASS |
+| No assigned data owner | Nobody approves retention or cleanup | Inventory ownership and change workflows |
+| Saving screenshots containing PII in audits | Creates new sensitive data copies | Redact evidence and restrict access |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. RPO và retention khác nhau thế nào? Vì sao backup ngày giữ 365 ngày không đủ cho RPO 15 phút?
-2. Mức bằng chứng E1 (Backup Completed) khác E4 (Service Verified) ra sao?
-3. Cloud Backup vault đang giữ dữ liệu, nhưng plan đã pause. Hóa đơn storage có nhất thiết dừng không?
-4. Vì sao một chính sách ECS snapshot mới có thể không giảm ngay dung lượng đã dùng?
-5. ECS snapshot được tạo khi ứng dụng đang chạy có mặc nhiên application-consistent không?
-6. Với RDS MySQL, điều kiện nào giúp PITR tới mốc cụ thể thay vì chỉ về mốc full backup?
-7. RDS MySQL cloud-disk instance tạo sau 01/02/2024 bị release; tại sao vẫn có thể có hóa đơn backup?
-8. Trong OSS versioning, xóa current object và xóa một version theo ID có tác động gì khác nhau?
-9. Khi chuyển backup sang archive, cần xem điều gì ngoài giá/GB?
-10. Backup Lock và OSS BucketWorm có bảo vệ cùng loại đối tượng và áp dụng mặc định như nhau không?
-11. Vì sao cross-region replication có thể tăng chi phí và cần phê duyệt vị trí dữ liệu?
-12. Phép đo nào thể hiện RTO thật của ứng dụng: lúc job clone RDS Completed hay lúc checkout phục hồi hoạt động?
-13. Một backup được restore thành công nhưng key KMS không thể sử dụng; có thể kết luận đã sẵn sàng phục hồi không?
-14. Vì sao checksum file test hữu ích nhưng chưa đủ để khẳng định nghiệp vụ nhất quán trên RDS + OSS?
-15. Những trường nào phải có trong hồ sơ restore drill để người kiểm toán có thể kiểm tra lại kết quả?
-16. Tại sao không nên xóa mọi điểm backup đã cũ nếu đang có legal hold?
-17. Làm sao xác định backup spend tăng do change rate hay do đã bật bản sao region khác?
-18. “Có 3 bản backup” có bảo đảm bảo vệ khỏi ransomware nếu cùng danh tính có thể xóa hết không?
-19. Trạng thái `Partially Completed` của Cloud Backup ECS files nên xử lý thế nào?
-20. Sau một restore drill, cần dọn những tài nguyên nào để không phát sinh phí dài hạn?
+1. How do RPO and retention differ? Why isn't daily backup kept 365 days enough for a 15-minute RPO?
+2. How does evidence tier E1 (Backup Completed) differ from E4 (Service Verified)?
+3. A Cloud Backup vault holds data, yet the plan is paused. Do storage bills necessarily stop?
+4. Why might a new ECS snapshot retention policy fail to reduce used capacity immediately?
+5. Are ECS snapshots taken while an app runs automatically application-consistent?
+6. For RDS MySQL, what prerequisites enable PITR to a specific timestamp rather than just full backup times?
+7. An RDS MySQL cloud-disk instance created after 2024-02-01 is released; why might backup bills continue?
+8. In OSS versioning, how does deleting the current object differ from deleting a version by ID?
+9. When archiving backups, what factors matter beyond price per GB?
+10. Do Backup Lock and OSS BucketWorm protect identical objects and share identical defaults?
+11. Why can cross-region replication raise costs and require data residency approval?
+12. Which measurement reflects real application RTO: RDS clone job `Completed`, or checkout operating again?
+13. If a backup restores cleanly yet the KMS key is unusable, is recovery readiness proven?
+14. Why are test file checksums helpful yet insufficient to prove business consistency across RDS + OSS?
+15. Which fields must a restore drill record contain so auditors can verify outcomes?
+16. Why avoid deleting expired backup points if a legal hold is active?
+17. How can you tell whether backup spend grew due to change rate versus enabling cross-region copies?
+18. Does "having 3 backup copies" protect against ransomware if one identity can delete all three?
+19. How should you handle a `Partially Completed` Cloud Backup ECS file job?
+20. After a restore drill, which resources must be cleaned up to prevent ongoing bills?
 
-**Gợi ý:** (1) Retention là thời gian giữ, RPO là mức mất dữ liệu cho phép; cần tần suất/log đủ. (2) E4 đã kiểm tra dữ liệu, ứng dụng và thời gian. (3) Không. (4) Policy thường chỉ áp cho snapshot mới. (5) Không. (6) Log backup và dải PITR hợp lệ. (7) Có thể giữ Latest, miễn phí 7 ngày rồi tính phí. (8) Delete marker khác xóa vĩnh viễn version. (9) Rehydrate, phí retrieval, lưu tối thiểu, RTO. (10) Không. (11) Storage đích + traffic + residency. (12) Khi nghiệp vụ chạy lại. (13) Không. (14) Còn referential consistency và config. (15) Source/point, times, job, checks, approver, cleanup. (16) Ràng buộc giữ. (17) Phân tích usage theo snapshot/vault/region/replication. (18) Không. (19) Kiểm tra file lỗi, khôi phục lại. (20) Clone RDS/ECS/disk, bucket/path lab, backup thử nếu không có hold và nguồn phụ trợ.
+**Hints:** (1) Retention is storage duration, RPO is tolerable data loss; needs sufficient frequency/logs. (2) E4 verifies data, app, and elapsed time. (3) No. (4) Policy edits usually affect only new snapshots. (5) No. (6) Log backups and valid PITR range. (7) May keep Latest, free 7 days then billed. (8) Delete marker vs. permanent version purge. (9) Rehydration time, retrieval fees, minimum duration, RTO. (10) No. (11) Target storage + traffic + residency. (12) When business flows resume. (13) No. (14) Referential consistency and configs still matter. (15) Source/point, timestamps, jobs, checks, approver, cleanup. (16) Retention holds. (17) Break down usage by snapshot/vault/region/replication. (18) No. (19) Inspect failed files and recover cleanly. (20) Cloned RDS/ECS/disks, lab buckets/paths, test backups without holds, and helper resources.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-Tài liệu dưới đây được đối chiếu từ **Alibaba Cloud Documentation Center** (2026). Khi vận hành cần xác nhận **engine/edition/region, giới hạn theo tài khoản, cấu hình đã kích hoạt và bảng giá tại thời điểm sử dụng**; chính sách tham khảo không phải quy định mặc định áp dụng cho mọi nguồn dữ liệu.
+Documents below were cross-checked against **Alibaba Cloud Documentation Center** (2026). During operations, verify **exact engines/editions/regions, account quotas, enabled configurations, and current pricing**; reference policies are not universal defaults.
 
-1. [Cloud Backup — Backup policies / Policy Center](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/manage-backup-policies) — execution plan, retention, special retention, archive, backup lock và replication.
-2. [Cloud Backup — Basic concepts](https://www.alibabacloud.com/help/en/cloud-backup/product-overview/basic-concepts) — backup point, vault, restore job và retention.
-3. [Cloud Backup — Billing methods and billable items](https://www.alibabacloud.com/help/en/cloud-backup/product-overview/billing-methods-and-billable-items) — các thành phần phí storage, software, replication, archive và restore.
-4. [Cloud Backup — Cross-region backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/cross-region-backup) — vault sao chép, phí và bảo vệ bản sao.
-5. [Cloud Backup — Monitoring and alerting](https://www.alibabacloud.com/help/en/cloud-backup/security-and-compliance/monitoring-and-logging) — CloudMonitor events và alert job.
-6. [Cloud Backup — Restore files to ECS](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/restore-files-to-an-ecs-instance) — job Completed, Failed và Partially Completed.
-7. [ECS — Automatic snapshot policies](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-automatic-snapshot-policy-1) — lịch và retention, copy liên region, quy tắc khi disk release.
-8. [ECS — Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees) — giảm phí snapshot và lưu ý rủi ro xóa.
-9. [ECS — Snapshot billing](https://www.alibabacloud.com/help/en/ecs/snapshots-1) — snapshot size, thời gian lưu, archive và phí.
-10. [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview) — đặc tính phục hồi, tính nhất quán và giới hạn.
-11. [RDS MySQL — Automatic and manual backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup) — retention, lịch full backup và tính phí theo quota.
-12. [RDS — Backup and restoration](https://www.alibabacloud.com/help/en/rds/support/backup-and-restoration-4) — data/log backup và khôi phục theo thời điểm.
-13. [RDS MySQL — Long-term backup retention](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/retain-the-backup-files-of-an-apsaradb-rds-for-mysql-instance-for-a-long-period-of-time) — giữ lâu và sau release.
-14. [RDS MySQL — Retain backups after release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances) — Latest/All/Do Not Retain và phí sau 7 ngày.
-15. [RDS — Log backup and PITR](https://www.alibabacloud.com/help/en/rds/support/use-the-log-backup-feature) — thời gian giữ log và dải phục hồi.
-16. [OSS — Versioning](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78) — current/noncurrent versions và phí.
-17. [OSS — Lifecycle for object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) — delete marker và xóa noncurrent versions.
-18. [OSS — Manage versioned objects](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket) — xem và restore lịch sử.
-19. [OSS — Bucket-level WORM retention](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies) — retention bất biến và ảnh hưởng versioning.
-20. [OSS — Storage duration minimum billing](https://www.alibabacloud.com/help/en/oss/billing-method-for-objects-whose-storage-duration-is-less-than-the-minimum-storage-duration) — phí lưu tối thiểu các lớp lạnh.
+1. [Cloud Backup — Backup policies / Policy Center](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/manage-backup-policies) — execution plans, retention, special retention, archiving, backup locks, and replication.
+2. [Cloud Backup — Basic concepts](https://www.alibabacloud.com/help/en/cloud-backup/product-overview/basic-concepts) — backup points, vaults, restore jobs, and retention.
+3. [Cloud Backup — Billing methods and billable items](https://www.alibabacloud.com/help/en/cloud-backup/product-overview/billing-methods-and-billable-items) — storage, software, replication, archive, and restore fee components.
+4. [Cloud Backup — Cross-region backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/cross-region-backup) — replication vaults, charges, and copy protection.
+5. [Cloud Backup — Monitoring and alerting](https://www.alibabacloud.com/help/en/cloud-backup/security-and-compliance/monitoring-and-logging) — CloudMonitor events and job alerts.
+6. [Cloud Backup — Restore files to ECS](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/restore-files-to-an-ecs-instance) — Completed, Failed, and Partially Completed states.
+7. [ECS — Automatic snapshot policies](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-automatic-snapshot-policy-1) — schedules and retention, cross-region copy, disk-release rules.
+8. [ECS — Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees) — reducing snapshot fees and deletion risk warnings.
+9. [ECS — Snapshot billing](https://www.alibabacloud.com/help/en/ecs/snapshots-1) — snapshot size, retention duration, archive, and fees.
+10. [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview) — recovery traits, consistency, and limits.
+11. [RDS MySQL — Automatic and manual backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup) — retention, full backup schedules, and quota billing.
+12. [RDS — Backup and restoration](https://www.alibabacloud.com/help/en/rds/support/backup-and-restoration-4) — data/log backups and point-in-time recovery.
+13. [RDS MySQL — Long-term backup retention](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/retain-the-backup-files-of-an-apsaradb-rds-for-mysql-instance-for-a-long-period-of-time) — long-term and post-release retention.
+14. [RDS MySQL — Retain backups after release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances) — Latest/All/Do Not Retain and charges after 7 days.
+15. [RDS — Log backup and PITR](https://www.alibabacloud.com/help/en/rds/support/use-the-log-backup-feature) — log retention duration and recovery windows.
+16. [OSS — Versioning](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78) — current/noncurrent versions and charges.
+17. [OSS — Lifecycle for object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) — delete markers and expiring noncurrent versions.
+18. [OSS — Manage versioned objects](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket) — viewing and restoring history.
+19. [OSS — Bucket-level WORM retention](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies) — immutable retention and versioning effects.
+20. [OSS — Storage duration minimum billing](https://www.alibabacloud.com/help/en/oss/billing-method-for-objects-whose-storage-duration-is-less-than-the-minimum-storage-duration) — minimum storage fees for cooler tiers.
 
 ---
 
-**Ghi nhớ:** Quản lý backup tốt không chỉ là chọn số ngày retention thấp nhất hay bật mọi lựa chọn sao lưu. Một hệ thống có thể được coi là **có khả năng phục hồi được kiểm chứng** khi biết **dữ liệu nào cần giữ, điểm khôi phục nào còn hợp lệ, chi phí từng bản và nơi lưu, quyền/khóa nào cần, restore drill đã chứng minh điều gì và khi nào phải xóa an toàn**.
+**Remember:** Good backup governance is not picking the shortest retention or turning on every toggle. A system achieves **verified recoverability** only when you know **what data to retain, which recovery points remain valid, the cost of each copy and location, which permissions/keys are needed, what restore drills proved, and when to safely purge**.

@@ -1,283 +1,283 @@
-# Tiêu chí chuyển hẳn, quay lui và ngừng thành phần cũ
+# Criteria for Cutover, Rollback, and Decommissioning Legacy Components
 
-**Nhóm kiến thức:** Chuyển đổi kiến trúc trong Software Design, System Architecture và Microservices.
+**Knowledge Area:** Architecture Modernization in Software Design, System Architecture, and Microservices.
 
-Một dự án chuyển đổi kiến trúc không kết thúc khi dịch vụ mới đã chạy, bản release mới đã deploy hoặc traffic đã được chuyển sang hệ thống mới. Nó chỉ hoàn tất khi tổ chức có đủ bằng chứng để **chuyển hẳn (cutover), duy trì vận hành ổn định, quay lui hoặc chuyển tiếp khi cần, và ngừng thành phần cũ một cách an toàn**. Nếu không có tiêu chí rõ ràng, hai hệ thống có thể cùng tồn tại nhiều năm, dữ liệu bị ghi ở hai nơi, đội vận hành phải duy trì hai bộ pipeline, hoặc một lần rollback vô tình làm mất giao dịch đã phát sinh sau cutover.
+An architecture migration project does not end when the new service is running, the new release is deployed, or traffic shifts to the new system. It finishes only when the organization has sufficient evidence to **cut over cleanly, sustain stable operations, roll back or roll forward when needed, and safely decommission legacy components**. Without clear criteria, two systems can coexist for years, data can be written in two places, operations teams must maintain two sets of pipelines, or a single rollback can accidentally lose post-cutover transactions.
 
-Các quyết định này có liên hệ chặt chẽ nhưng không đồng nghĩa:
-- **Cutover:** chuyển trách nhiệm phục vụ một luồng nghiệp vụ hoặc nhóm traffic sang đích mới.
-- **Rollback:** quay về trạng thái/phiên bản trước khi một thay đổi gây lỗi, trong giới hạn dữ liệu và hợp đồng còn tương thích.
-- **Roll-forward:** sửa tiếp trên hệ thống mới để phục hồi, khi quay lui không còn an toàn hoặc không còn khả thi.
-- **Decommission:** ngừng, xóa hoặc thu hồi thành phần cũ sau khi đã chứng minh không còn trách nhiệm đang hoạt động.
-- **Retirement:** kết thúc vòng đời một capability, API, dữ liệu hoặc hệ thống theo chính sách hỗ trợ, lưu trữ và tuân thủ.
+These decisions are tightly connected yet distinct:
+- **Cutover:** transferring responsibility for serving a business flow or traffic slice to the new target.
+- **Rollback:** reverting to a prior state/version when a change causes failures, within the limits where data and contracts remain compatible.
+- **Roll-forward:** fixing forward on the new system to recover when reverting is unsafe or infeasible.
+- **Decommission:** shutting down, deleting, or reclaiming legacy components once proven to carry zero active responsibilities.
+- **Retirement:** ending the lifecycle of a capability, API, dataset, or system per support, retention, and compliance policies.
 
-Bài học này xây dựng tiêu chí ra quyết định dựa trên **user impact, tính đúng dữ liệu, SLO, khả năng tương thích, khả năng phục hồi, bảo mật, quyền sở hữu và chi phí vận hành**. Nội dung áp dụng cho chuyển monolith sang microservices, thay database, thay message broker, chuyển API version, di chuyển cloud, đổi nền tảng runtime và thay thế hệ thống legacy.
+This lesson establishes decision criteria grounded in **user impact, data correctness, SLOs, compatibility, recoverability, security, ownership, and operational cost**. The concepts apply to monolith-to-microservices transitions, database replacements, message broker swaps, API version transitions, cloud migrations, runtime platform changes, and legacy system replacements.
 
-## 1. Chuyển đổi hoàn tất nghĩa là gì?
+## 1. What Does "Migration Complete" Mean?
 
-Một hệ thống mới có thể deploy thành công nhưng chưa đủ điều kiện thay thế hệ thống cũ. Cần phân biệt các trạng thái:
+A new system can deploy cleanly yet remain unready to replace the old system. Distinguish these states:
 
-| Trạng thái | Ý nghĩa | Bằng chứng cần có |
+| State | Meaning | Required evidence |
 |---|---|---|
-| Built | Artifact mới được tạo | Build, scan, provenance |
-| Deployed | Thành phần mới đã chạy | Readiness, version, config |
-| Integrated | Các dependency kết nối được | Contract/integration tests |
-| Serving test traffic | Đã nhận traffic kiểm thử | Synthetic, test journey |
-| Serving canary | Đã nhận một phần traffic thật có kiểm soát | SLI theo version/cohort |
-| Primary | Đang chịu trách nhiệm chính | Routing/source-of-truth rõ |
-| Stable | Đã qua cửa sổ xác minh | SLO, dữ liệu, incident review |
-| Legacy read-only | Thành phần cũ không còn nhận ghi mới | Quyền ghi bị khóa và audit |
-| Decommissioned | Hạ tầng cũ đã ngừng an toàn | Dependency inventory, backup, audit |
+| Built | New artifact produced | Build, scans, provenance |
+| Deployed | New component running | Readiness, version, config |
+| Integrated | Dependencies connected | Contract/integration tests |
+| Serving test traffic | Receiving test traffic | Synthetic tests, test journeys |
+| Serving canary | Receiving controlled live traffic | SLIs by version/cohort |
+| Primary | Holding primary responsibility | Clear routing/source of truth |
+| Stable | Passed verification window | SLOs, data checks, incident review |
+| Legacy read-only | Old component accepts no new writes | Write privileges locked and audited |
+| Decommissioned | Old infrastructure safely shut down | Dependency inventory, backups, audits |
 
-**Deployed không đồng nghĩa production-ready; serving traffic không đồng nghĩa source of truth đã chuyển; source of truth chuyển không đồng nghĩa dữ liệu cũ có thể xóa.**
+**Deployed does not equal production-ready; serving traffic does not equal transferred source of truth; transferred source of truth does not mean old data can be deleted.**
 
-Mỗi dự án nên định nghĩa trước điều kiện vào và ra cho từng trạng thái. Nếu nhóm chỉ dùng một nhãn “done”, các quyết định quan trọng như ngừng dual-write, khóa API cũ hay xóa database dễ bị quyết định theo cảm giác.
+Every project should define entry and exit criteria for each state upfront. If a team uses only a single "done" label, critical decisions like stopping dual-writes, locking old APIs, or dropping databases end up made by gut feel.
 
-## 2. Tách bốn quyết định thường bị gộp
+## 2. Separating Four Decisions Often Lumped Together
 
 ### 2.1. Cutover
 
-Cutover thay đổi nơi nhận traffic hoặc nơi thực hiện nghiệp vụ chính. Nó có thể xảy ra theo:
-- Một lần cho toàn bộ traffic.
-- Theo phần trăm traffic hoặc canary cohort.
-- Theo tenant, region, loại giao dịch hoặc phiên bản client.
-- Theo một capability riêng trong Strangler migration.
-- Theo từng bảng dữ liệu hoặc nhóm record, nếu source of truth được kiểm soát.
+Cutover shifts where traffic lands or where core business execution occurs. It can happen:
+- All at once for all traffic.
+- By traffic percentage or canary cohort.
+- By tenant, region, transaction type, or client version.
+- Capability by capability in a Strangler migration.
+- Table by table or record group when source of truth is controlled.
 
-Cutover cần có **điều kiện bắt đầu, điều kiện tiếp tục, ngưỡng dừng, owner và phương án phục hồi**.
+Cutover needs **start conditions, continuation conditions, stop thresholds, an owner, and a recovery plan**.
 
 ### 2.2. Rollback
 
-Rollback đưa ứng dụng, routing, config hoặc một thành phần về trạng thái trước. Nhưng nó không tự đảo ngược:
-- Giao dịch đã ghi vào database mới.
-- Event đã phát lên broker.
-- Email/SMS đã gửi.
-- Payment đã capture.
-- Dữ liệu đã biến đổi theo schema mới.
-- Client đã nhận payload mới và lưu lại.
+Rollback reverts applications, routing, configs, or components to a prior state. Yet it does not automatically undo:
+- Transactions written to the new database.
+- Events emitted to a broker.
+- Emails/SMS already sent.
+- Payments captured.
+- Data transformed to a new schema.
+- Clients that received and cached new payloads.
 
-Vì vậy rollback phải trả lời: **đã có side effect nào xảy ra và hệ thống cũ có hiểu được chúng không?**
+Therefore rollback must answer: **what side effects already occurred, and does the old system understand them?**
 
-### 2.3. Roll-forward
+### 2.3. Roll-Forward
 
-Nếu dữ liệu hoặc hợp đồng đã tiến tới trạng thái mới, quay lui có thể gây mất mát. Roll-forward là phương án tiếp tục sửa trên hệ thống mới, có thể bằng hotfix, feature flag, adapter hoặc khôi phục một capability trong phiên bản mới.
+Once data or contracts have moved to a new state, reverting may cause loss. Roll-forward fixes forward on the new system via hotfixes, feature flags, adapters, or restoring capabilities within the new version.
 
-Cần có điều kiện chọn roll-forward thay vì rollback trước khi incident xảy ra. Không nên tranh luận lần đầu trong lúc production đang hỏng.
+Criteria for choosing roll-forward over rollback must exist before an incident hits. Never debate this for the first time while production is down.
 
 ### 2.4. Decommission
 
-Ngừng legacy là một thay đổi có rủi ro riêng. Một server không còn nhận traffic vẫn có thể đang được dùng cho:
-- Batch job chạy hàng tháng.
-- Đối soát cuối kỳ.
-- Client cũ không còn được nhìn thấy trong dashboard.
-- Báo cáo pháp lý hoặc audit.
-- Replay event lịch sử.
-- Backup restore.
-- DNS hoặc certificate cũ.
-- Một integration của đối tác.
+Turning off legacy carries its own risks. A server receiving zero HTTP traffic may still serve:
+- Monthly batch jobs.
+- End-of-period reconciliation.
+- Old clients invisible on current dashboards.
+- Regulatory or audit reporting.
+- Historical event replays.
+- Backup restores.
+- Legacy DNS or certificates.
+- Partner integrations.
 
-**Không có traffic trong vài giờ không phải bằng chứng không còn consumer.**
+**Zero traffic for a few hours is not proof of zero remaining consumers.**
 
-## 3. Thiết lập tiêu chí thành công trước khi bắt đầu migration
+## 3. Setting Success Criteria Before Starting Migration
 
-Một kế hoạch chuyển đổi cần ghi ít nhất:
+A migration plan should capture at least:
 
-1. **Business outcome:** capability nào phải tiếp tục hoạt động và trạng thái nào được coi là thành công.
-2. **Scope:** service, endpoint, event, tenant, region, dữ liệu và client nằm trong phạm vi.
-3. **Source of truth:** hệ thống nào có quyền quyết định trạng thái cuối cùng của mỗi loại dữ liệu.
-4. **Compatibility window:** các phiên bản producer/consumer hoặc schema nào phải cùng tồn tại.
-5. **SLI/SLO:** success rate, latency, freshness, correctness và availability.
-6. **Data integrity:** invariant, reconciliation và cách phát hiện mất/trùng/sai record.
-7. **Security:** identity, permission, encryption, audit, retention và compliance.
-8. **Recovery:** rollback/roll-forward, RTO/RPO, backup và người có quyền quyết định.
-9. **Ownership:** incident commander, service owner, data owner, platform/security contact.
-10. **Decommission conditions:** bằng chứng consumer cũ đã hết, dữ liệu được lưu đúng và dependency được thu hồi.
-11. **Cost boundary:** chi phí dual-run, thời gian giữ hệ thống cũ và thời điểm chấm dứt.
-12. **Approval authority:** ai phê duyệt chuyển bước theo mức rủi ro.
+1. **Business outcome:** which capabilities must keep working and what state counts as success.
+2. **Scope:** services, endpoints, events, tenants, regions, data, and clients included.
+3. **Source of truth:** which system holds final authority for each data type.
+4. **Compatibility window:** which producer/consumer versions or schemas must coexist.
+5. **SLIs/SLOs:** success rates, latencies, freshness, correctness, and availability.
+6. **Data integrity:** invariants, reconciliation, and ways to catch missing/duplicate/corrupt records.
+7. **Security:** identities, permissions, encryption, audits, retention, and compliance.
+8. **Recovery:** rollback/roll-forward, RTO/RPO, backups, and authorized decision-makers.
+9. **Ownership:** incident commander, service owner, data owner, platform/security contacts.
+10. **Decommission conditions:** proof old consumers stopped, data archived properly, dependencies reclaimed.
+11. **Cost boundaries:** dual-run expenses, legacy retention duration, and sunset dates.
+12. **Approval authority:** who signs off on stage promotions by risk level.
 
-Mục tiêu phải đo được. Ví dụ “hệ thống mới hoạt động tốt” quá mơ hồ. Một tiêu chí tốt hơn là: “Tỷ lệ giao dịch hoàn tất của cohort canary đạt SLO đã phê duyệt, không tăng tỷ lệ duplicate payment, p95 latency nằm trong ngân sách và reconciliation không có sai lệch chưa giải thích trong cửa sổ xác minh”.
+Goals must be measurable. "The new system works well" is too vague. Better: "Transaction completion rate for the canary cohort meets the approved SLO, duplicate payment rates do not rise, p95 latency stays within budget, and reconciliation shows zero unexplained drift over the verification window."
 
-Không dùng một con số chung cho mọi dự án; mục tiêu phải theo critical journey và rủi ro dữ liệu cụ thể.
+Never apply one generic number to all projects; tailor targets to specific critical journeys and data risks.
 
-## 4. Xác định phạm vi chuyển đổi và ranh giới trách nhiệm
+## 4. Defining Migration Scope and Responsibility Boundaries
 
-Trước khi chọn ngày cutover, lập inventory:
+Before picking a cutover date, build an inventory:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 |---|---|
-| API/route | Client nào gọi? Có cache/CDN/gateway không? |
-| Event/topic/queue | Ai publish/consume? Retention và replay ra sao? |
-| Database/table | Ai đọc/ghi? Có trigger, view, procedure, CDC không? |
-| Batch/scheduler | Job nào chạy theo giờ/ngày/tháng? |
-| File/object storage | Có file import/export hoặc reference cũ không? |
-| Identity/secret | Service account, certificate, key nào còn dùng? |
-| Network/DNS | Route, firewall, NAT, private endpoint nào còn cần? |
-| Monitoring | Alert/dashboard nào gắn với legacy? |
-| Backup/DR | Restore procedure có phụ thuộc hệ thống cũ không? |
-| External partner | Có consumer ngoài tổ chức hoặc client lâu cập nhật không? |
+| API/route | Which clients call it? Are there caches/CDNs/gateways? |
+| Event/topic/queue | Who publishes/consumes? What are retention and replay rules? |
+| Database/table | Who reads/writes? Are there triggers, views, procedures, CDC? |
+| Batch/scheduler | Which jobs run hourly/daily/monthly? |
+| File/object storage | Are there legacy imports/exports or old references? |
+| Identity/secrets | Which service accounts, certificates, and keys remain active? |
+| Network/DNS | Which routes, firewalls, NATs, and private endpoints are still needed? |
+| Monitoring | Which alerts/dashboards tie to legacy? |
+| Backup/DR | Do restore procedures depend on the old system? |
+| External partners | Are there external consumers or slow-updating clients? |
 
-Một hệ thống legacy thường có dependency không nằm trong source code chính: cron job, ETL, report, script vận hành, tài khoản thủ công và đối tác. Dùng nhiều nguồn inventory: code search, access log, database audit, message metadata, scheduler catalog, cloud resource tags và phỏng vấn owner.
+Legacy systems often harbor dependencies outside main source repositories: cron jobs, ETL, reports, ops scripts, manual accounts, and partners. Combine multiple inventory sources: code searches, access logs, database audits, message metadata, scheduler catalogs, cloud resource tags, and owner interviews.
 
-Mỗi dependency cần **owner và bằng chứng**, không chỉ một dòng tên trong sơ đồ.
+Every dependency needs an **owner and evidence**, not just a box on a diagram.
 
-## 5. Phân loại thay đổi theo khả năng đảo ngược
+## 5. Classifying Changes by Reversibility
 
-Không phải mọi cutover đều có cùng khả năng rollback. Phân loại trước:
+Not all cutovers share identical rollback feasibility. Classify upfront:
 
-| Loại thay đổi | Ví dụ | Khả năng quay lui |
+| Change type | Example | Reversibility |
 |---|---|---|
-| Stateless/config | Route hoặc feature flag | Thường cao nếu config cũ còn hợp lệ |
-| Application version | Deploy image mới | Cao nếu schema/side effect tương thích |
-| Additive schema | Thêm cột optional | Thường có thể giữ schema và rollback code |
-| Data transformation | Chuyển đơn vị hoặc normalize record | Cần backup, mapping và reverse/forward plan |
-| Source-of-truth switch | Chuyển nơi quyết định order state | Rủi ro cao, cần fencing và reconciliation |
-| External side effect | Payment capture, email, shipment | Không thể đảo ngược hoàn toàn |
-| Destructive cleanup | Drop table, xóa bucket/key | Có thể không phục hồi nếu thiếu backup |
-| Contract removal | Bỏ API/event version cũ | Chỉ an toàn khi mọi consumer đã chuyển |
+| Stateless/config | Routes or feature flags | Usually high if old config remains valid |
+| Application version | Deploying a new image | High if schemas/side effects stay compatible |
+| Additive schema | Adding an optional column | Usually possible to keep schema and roll back code |
+| Data transformation | Unit conversions or record normalization | Needs backups, mappings, and reverse/forward plans |
+| Source-of-truth switch | Changing who decides order state | High risk; requires fencing and reconciliation |
+| External side effects | Payment capture, emails, shipments | Cannot be fully reversed |
+| Destructive cleanup | Dropping tables, deleting buckets/keys | Irrecoverable if backups are missing |
+| Contract removal | Dropping old API/event versions | Safe only once every consumer has migrated |
 
-Một nguyên tắc hữu ích: **thay đổi có thể đảo ngược nên được thực hiện sớm; thay đổi phá hủy hoặc không thể đảo ngược nên thực hiện sau khi đã có bằng chứng đủ mạnh và phương án phục hồi riêng.**
+A helpful principle: **execute reversible changes early; defer destructive or irreversible changes until backed by strong evidence and dedicated recovery plans.**
 
-Ví dụ: thêm cột mới thường có thể làm trước; xóa cột cũ nên để cuối. Deploy code hỗ trợ cả hai schema trước; chỉ bỏ khả năng đọc cũ khi không còn dữ liệu/consumer cần nó.
+For example, add new columns early; drop old columns last. Deploy code able to read both schemas first; drop legacy read support only once no data/consumers require it.
 
-## 6. Thiết kế migration theo các giai đoạn
+## 6. Phased Migration Design
 
-Một lộ trình tổng quát:
+A general roadmap:
 
 ~~~mermaid
 flowchart LR
-    A["Inventory và baseline"] --> B["Expand compatibility"]
-    B --> C["Migrate data và consumers"]
+    A["Inventory and baseline"] --> B["Expand compatibility"]
+    B --> C["Migrate data and consumers"]
     C --> D["Shadow / canary"]
-    D --> E["Cutover có kiểm soát"]
-    E --> F["Observe và reconcile"]
-    F --> G{"Đạt tiêu chí ổn định?"}
-    G -->|Chưa| H["Rollback hoặc roll-forward"]
+    D --> E["Controlled cutover"]
+    E --> F["Observe and reconcile"]
+    F --> G{"Meets stability criteria?"}
+    G -->|Not yet| H["Rollback or roll-forward"]
     H --> F
-    G -->|Đạt| I["Legacy read-only"]
+    G -->|Yes| I["Legacy read-only"]
     I --> J["Decommission"]
 ~~~
 
-Không nhất thiết dự án nào cũng cần tất cả bước. Nhưng một migration dữ liệu hoặc thay source of truth thường cần nhiều hơn một lần deploy.
+Not every project requires every step. Yet migrating data or switching sources of truth usually spans multiple deployments.
 
-### Giai đoạn 1 — Baseline
+### Phase 1 — Baseline
 
-- Ghi traffic, lỗi, latency, throughput và business outcomes hiện tại.
-- Lưu số lượng record, invariant và data freshness.
-- Inventory client, consumer, job, integration và quyền.
-- Đo cost, capacity, backup và recovery time.
-- Chốt tiêu chí thành công và ngưỡng rollback.
+- Record current traffic, errors, latency, throughput, and business outcomes.
+- Capture record counts, invariants, and data freshness.
+- Inventory clients, consumers, jobs, integrations, and privileges.
+- Measure costs, capacity, backups, and recovery times.
+- Finalize success criteria and rollback thresholds.
 
-### Giai đoạn 2 — Expand
+### Phase 2 — Expand
 
-- Thêm endpoint/field/schema mới theo cách tương thích.
-- Nâng reader để hiểu dữ liệu cũ và mới.
-- Cấp quyền và telemetry cho hệ thống mới.
-- Chuẩn bị route/feature flag nhưng chưa chuyển toàn bộ traffic.
-- Test rollback khi chưa có dữ liệu mới và khi đã có dữ liệu mới.
+- Add new endpoints/fields/schemas compatibly.
+- Upgrade readers to understand both old and new data.
+- Provision permissions and telemetry for the new system.
+- Prepare routes/feature flags without shifting all traffic yet.
+- Test rollbacks both before and after new data exists.
 
-### Giai đoạn 3 — Migrate
+### Phase 3 — Migrate
 
-- Backfill dữ liệu theo batch.
-- Chuyển consumer/client theo cohort.
-- Shadow-read hoặc so sánh kết quả.
-- Theo dõi lag, duplicate, missing và conflict.
-- Chỉ cho phép một nguồn ghi có thẩm quyền theo từng aggregate/record.
+- Backfill data in batches.
+- Shift consumers/clients by cohort.
+- Run shadow reads or output comparisons.
+- Monitor lag, duplicates, missing records, and conflicts.
+- Allow only one authoritative writer per aggregate/record.
 
-### Giai đoạn 4 — Cutover
+### Phase 4 — Cutover
 
-- Chuyển một phần traffic trước.
-- Xác minh SLI và data correctness.
-- Tăng traffic theo các bước đã định.
-- Giữ nút dừng và owner trực.
-- Ghi chính xác timestamp, version, config và cohort.
+- Shift a slice of traffic first.
+- Verify SLIs and data correctness.
+- Increase traffic in planned increments.
+- Keep abort switches and on-call owners ready.
+- Record exact timestamps, versions, configs, and cohorts.
 
-### Giai đoạn 5 — Stabilize
+### Phase 5 — Stabilize
 
-- Duy trì cửa sổ xác minh đủ dài cho chu kỳ nghiệp vụ.
-- Chạy reconciliation độc lập.
-- Kiểm tra batch, report, refund, retry và replay.
-- Đánh giá error budget, incident và support tickets.
-- Xác nhận source of truth mới.
+- Maintain a verification window long enough to cover business cycles.
+- Run independent reconciliation.
+- Verify batches, reports, refunds, retries, and replays.
+- Review error budgets, incidents, and support tickets.
+- Confirm the new source of truth.
 
-### Giai đoạn 6 — Retire
+### Phase 6 — Retire
 
-- Chặn ghi mới vào legacy.
-- Quan sát read-only và consumer còn tồn tại.
-- Archive dữ liệu theo retention.
-- Thu hồi secret, IAM, route và hạ tầng.
-- Xác minh backup/restore không còn phụ thuộc hệ thống đang xóa.
-- Đóng migration bằng chứng và owner.
+- Block new writes to legacy.
+- Observe read-only usage and remaining consumers.
+- Archive data per retention rules.
+- Revoke secrets, IAM, routes, and infrastructure.
+- Verify backups/restores no longer depend on systems being deleted.
+- Close the migration with evidence and owner sign-off.
 
-## 7. Expand–migrate–contract để giữ phiên bản cũ và mới cùng tồn tại
+## 7. Expand–Migrate–Contract for Version Coexistence
 
-Khi thay API hoặc schema, không nên deploy producer mới rồi giả định mọi consumer lập tức nâng cấp.
+When changing APIs or schemas, never deploy a new producer assuming all consumers upgrade instantly.
 
 ~~~text
 EXPAND
-  Thêm khả năng mới, giữ contract cũ
+  Add new capability, preserve old contract
        |
        v
 MIGRATE
-  Nâng consumer, chuyển traffic/data, kiểm tra
+  Upgrade consumers, shift traffic/data, verify
        |
        v
 VERIFY
-  Chứng minh không còn sử dụng đường cũ
+  Prove old path is no longer used
        |
        v
 CONTRACT
-  Bỏ endpoint/field/schema cũ
+  Remove old endpoint/field/schema
 ~~~
 
-Ví dụ thay trường shipping_note bằng delivery_instruction:
-1. Thêm cột mới và giữ cột cũ.
-2. Code mới có thể đọc cả hai, với quy tắc ưu tiên rõ.
-3. Chuyển ghi theo chiến lược được chọn và kiểm tra nhất quán.
-4. Backfill dữ liệu cũ.
-5. Chuyển từng consumer sang cột mới.
-6. Quan sát usage của cột cũ qua query/audit.
-7. Chỉ xóa cột cũ khi đã qua thời hạn rollback và retention.
+Example replacing `shipping_note` with `delivery_instruction`:
+1. Add the new column while retaining the old column.
+2. New code reads both with explicit precedence rules.
+3. Shift writes per the chosen strategy and check consistency.
+4. Backfill old data.
+5. Migrate consumers one by one to the new column.
+6. Monitor old column usage via queries/audits.
+7. Drop the old column only after rollback and retention windows close.
 
-Nếu hai trường có semantics khác nhau, không nên giả vờ chúng tương đương chỉ vì cùng kiểu string. Hợp đồng phải mô tả ý nghĩa nghiệp vụ và quy tắc chuyển đổi.
+If two fields differ semantically, never pretend they are equivalent simply because both are strings. Contracts must define business meaning and conversion rules.
 
-## 8. Xác định source of truth trong thời kỳ chuyển tiếp
+## 8. Establishing Source of Truth During Transition
 
-Một trong những rủi ro lớn nhất là **hai hệ thống cùng nghĩ mình là nơi có quyền ghi cuối cùng**.
+One of the largest risks is **both systems believing they hold final write authority**.
 
-Cần ghi rõ cho từng loại dữ liệu:
-- Hệ thống nào được tạo record mới?
-- Hệ thống nào được sửa trạng thái?
-- Ai cấp ID và version?
-- Event nào là bằng chứng commit?
-- Hệ thống còn lại là replica, projection hay adapter?
-- Xử lý conflict theo version, timestamp hay quy tắc nghiệp vụ nào?
-- Khi dữ liệu khác nhau, nguồn nào được tin cậy và ai quyết định?
+Specify for each data type:
+- Which system creates new records?
+- Which system modifies state?
+- Who assigns IDs and versions?
+- Which event proves commit?
+- Is the other system a replica, projection, or adapter?
+- Are conflicts resolved by version, timestamp, or business rules?
+- When systems disagree, which source wins and who decides?
 
-Ví dụ:
-- Trước cutover: Legacy Orders là writer chính.
-- Trong backfill: New Orders nhận bản sao và xây read model.
-- Trong shadow: New Orders tính kết quả nhưng không phát side effect.
-- Sau cutover: New Orders là writer chính cho cohort đã chuyển; legacy chỉ đọc.
-- Rollback: không được tự động cho legacy ghi lại nếu nó chưa nhận đầy đủ các thay đổi mới.
+Example:
+- Pre-cutover: Legacy Orders is primary writer.
+- During backfill: New Orders receives copies and builds read models.
+- During shadow: New Orders computes results without emitting side effects.
+- Post-cutover: New Orders is primary writer for migrated cohorts; legacy is read-only.
+- Rollback: legacy must not resume writing unless it has received all new changes.
 
-**Source of truth phải được xác định theo aggregate hoặc miền dữ liệu**, không chỉ nói chung “database mới là chính”.
+**Source of truth must be defined per aggregate or data domain**, not vaguely stated as "the new database is primary."
 
-### 8.1. Fencing để ngăn hai writer cùng hoạt động
+### 8.1. Fencing to Prevent Two Concurrent Writers
 
-Có thể dùng:
-- Một writer lease có fencing token tăng dần.
-- Quyền DB chỉ cho một writer trong giai đoạn.
-- Routing/feature flag có version và audit.
-- Optimistic locking hoặc version column.
-- Idempotency key và deduplication.
-- Transactional outbox để bảo đảm event gắn với commit.
-- Control plane ghi nhận epoch/owner hiện hành.
+Mechanisms:
+- Writer leases with monotonically increasing fencing tokens.
+- DB privileges restricted to one writer per phase.
+- Versioned and audited routing/feature flags.
+- Optimistic locking or version columns.
+- Idempotency keys and deduplication.
+- Transactional outbox tying events to commits.
+- A control plane recording current epoch/owner.
 
-Một boolean config có thể chưa đủ nếu hai instance cũ và mới cùng chạy, cache flag khác nhau hoặc một worker cũ chưa dừng. Cần cơ chế để writer cũ bị từ chối khi quyền sở hữu đã chuyển.
+A single boolean config can fail when old and new instances run concurrently, caches diverge, or an old worker lingers. Enforce mechanisms rejecting stale writers once ownership moves.
 
-## 9. Shadow traffic: so sánh trước khi giao quyền phục vụ
+## 9. Shadow Traffic: Comparing Before Handing Over Serving Authority
 
-Shadowing gửi bản sao request hoặc input sang hệ thống mới để so kết quả mà **không để hệ thống shadow gây side effect**.
+Shadowing sends copies of requests or inputs to the new system to compare results **without letting the shadow system trigger side effects**.
 
 ~~~mermaid
 flowchart LR
@@ -289,565 +289,565 @@ flowchart LR
     O --> X
 ~~~
 
-Dùng shadow để:
-- So response theo field nghiệp vụ.
-- So kết quả tính giá, eligibility, routing.
-- Kiểm tra latency và resource usage.
-- Phát hiện dữ liệu không đủ hoặc semantics khác.
-- Đánh giá behavior trên traffic thật đã được phép xử lý.
+Use shadowing to:
+- Compare responses by business fields.
+- Compare pricing, eligibility, and routing outputs.
+- Inspect latency and resource profiles.
+- Uncover missing data or semantic mismatches.
+- Evaluate behavior on authorized real traffic.
 
-Không được gửi shadow request làm:
-- Capture payment hai lần.
-- Tạo hai order thật.
-- Gửi hai email/SMS.
-- Tạo shipment trùng.
-- Ghi audit event như giao dịch thật.
-- Làm thay đổi inventory.
+Shadow requests must never:
+- Capture payments twice.
+- Create duplicate real orders.
+- Send duplicate emails/SMS.
+- Create duplicate shipments.
+- Write audit events as real transactions.
+- Mutate inventory.
 
-Cần một chế độ dry-run hoặc mock external side effects, identity riêng và bộ lọc dữ liệu nhạy cảm. Shadow không phải phép thử vô hại nếu service mới có quyền ghi.
+Provide dry-run modes or mocked external side effects, separate identities, and sensitive-data filters. Shadowing is not harmless if the new service holds write access.
 
-## 10. Canary và progressive delivery
+## 10. Canary and Progressive Delivery
 
-Canary chuyển một phần traffic sang hệ thống mới, sau đó tăng dần khi các chỉ số đạt ngưỡng.
+Canary shifts a slice of traffic to the new system, gradually expanding as metrics pass thresholds.
 
-Ví dụ lộ trình:
-- 0%: chỉ shadow và test.
-- 1%: cohort nội bộ/tenant thử nghiệm.
-- 5%: traffic nhỏ có đại diện.
-- 25%: tăng phạm vi.
-- 50%: kiểm chứng tải và phân phối.
-- 100%: cutover chính nếu mọi điều kiện đạt.
+Example progression:
+- 0%: shadow and tests only.
+- 1%: internal cohort/test tenants.
+- 5%: small representative traffic.
+- 25%: expanded scope.
+- 50%: load and distribution validation.
+- 100%: primary cutover if all criteria pass.
 
-Các tỷ lệ chỉ minh họa. Với giao dịch tài chính hoặc dữ liệu có side effect, cohort và tỷ lệ phải theo threat/risk analysis. Không tăng theo thời gian cố định nếu metric chưa đạt.
+Percentages are illustrative. For financial transactions or side-effecting data, base cohorts and steps on threat/risk analysis. Never increment strictly on a timer if metrics fall short.
 
-Mỗi bước cần:
+Each step needs:
 - Minimum sample size.
-- SLO/SLI theo version và cohort.
-- So sánh với control/baseline.
-- Thời gian quan sát đủ cho luồng nghiệp vụ.
-- Ngưỡng stop và owner có quyền dừng.
-- Kiểm tra side effects, duplicate và data correctness.
-- Capacity để phục vụ cả hai hệ thống khi dual-run.
+- Version- and cohort-scoped SLOs/SLIs.
+- Comparison against control/baseline.
+- Observation window covering the full business flow.
+- Stop thresholds and an owner empowered to halt.
+- Side-effect, duplicate, and data-correctness checks.
+- Capacity to serve both systems during dual-run.
 
-Canary có thể không phát hiện lỗi hiếm, lỗi cuối tháng hoặc lỗi chỉ xảy ra ở tenant đặc biệt. Kết hợp synthetic, reconciliation và các test theo dữ liệu đại diện.
+Canaries can miss rare bugs, month-end jobs, or edge-case tenants. Combine with synthetic checks, reconciliation, and representative data tests.
 
-## 11. Chọn chỉ số để quyết định cutover
+## 11. Choosing Metrics for Cutover Decisions
 
-Một bộ tiêu chí nên bao phủ nhiều khía cạnh:
+Criteria should span multiple dimensions:
 
-| Nhóm | Ví dụ chỉ số | Điều kiện ra quyết định |
+| Group | Example metrics | Decision condition |
 |---|---|---|
-| Availability | Good request ratio, uptime theo SLI | Đạt SLO đã duyệt |
-| Latency | p95/p99, timeout, queue age | Không vượt ngân sách |
-| Correctness | Mismatch, missing, duplicate, invalid state | Không còn sai lệch chưa giải thích vượt ngưỡng |
-| Freshness | Replication lag, event age, data delay | Nằm trong deadline nghiệp vụ |
-| Capacity | CPU/RAM, DB pool, queue throughput | Đủ headroom cho peak/failure |
-| Security | Auth failures, permission audit, policy | Không có vi phạm chưa xử lý |
-| Business | Checkout/payment completion, reconciliation | Kết quả nghiệp vụ đúng |
-| Operations | Alert, runbook, rollback readiness | Owner và đường ứng phó sẵn sàng |
-| Support | Ticket/complaint, manual workaround | Không có xu hướng xấu bất thường |
-| Cost | Dual-run, resource utilization | Nằm trong ngân sách đã chấp thuận |
+| Availability | Good request ratio, SLI uptime | Meets approved SLO |
+| Latency | p95/p99, timeouts, queue age | Within budget |
+| Correctness | Mismatches, missing/duplicate records, invalid states | Unexplained drift within threshold |
+| Freshness | Replication lag, event age, data delay | Within business deadlines |
+| Capacity | CPU/RAM, DB pools, queue throughput | Headroom for peaks/failures |
+| Security | Auth failures, permission audits, policies | Zero unresolved violations |
+| Business | Checkout/payment completion, reconciliation | Accurate business outcomes |
+| Operations | Alerts, runbooks, rollback readiness | Owners and recovery paths ready |
+| Support | Tickets/complaints, manual workarounds | No abnormal negative trend |
+| Cost | Dual-run, resource utilization | Within approved budget |
 
-Không có một ngưỡng số cố định cho mọi hệ thống. Ví dụ mismatch 0 có thể là yêu cầu bắt buộc với số dư tài chính; với search index eventual consistency, một độ trễ ngắn có thể nằm trong hợp đồng. Mỗi metric cần có **định nghĩa, nguồn dữ liệu, cửa sổ, mẫu tối thiểu và người chịu trách nhiệm**.
+There is no universal numeric threshold across all systems. Zero mismatches may be mandatory for financial balances; brief lag may be contracted for search eventual consistency. Every metric requires a **definition, data source, window, minimum sample, and accountable owner**.
 
-## 12. Định nghĩa data correctness trước khi so sánh
+## 12. Defining Data Correctness Before Comparing
 
-Một response giống nhau không chứng minh hai hệ thống có dữ liệu giống nhau. Cần xác định invariant:
+Identical responses do not prove both systems hold identical data. Define invariants:
 
-- Mỗi order có một ID ổn định.
-- Tổng tiền = tổng line item + thuế/phí - giảm giá theo quy tắc.
-- Payment capture không vượt authorized amount.
-- Một message nghiệp vụ không làm phát sinh side effect trùng.
-- Mọi trạng thái chuyển theo state machine hợp lệ.
-- Quan hệ foreign key hoặc aggregate consistency được giữ.
-- Record đã commit không bị mất khi restart/replay.
-- Dữ liệu nhạy cảm có đúng quyền truy cập và retention.
+- Each order has one stable ID.
+- Total amount = line items + taxes/fees - discounts per rules.
+- Payment captures never exceed authorized amounts.
+- One business message never produces duplicate side effects.
+- Every status transition follows the valid state machine.
+- Foreign-key or aggregate relationships hold.
+- Committed records are never lost across restarts/replays.
+- Sensitive data enforces right access controls and retention.
 
-Các phép kiểm:
-- Count theo trạng thái, ngày, tenant và region.
-- Aggregate totals có kiểm soát đơn vị/rounding.
-- Hash/checksum theo partition hoặc record key.
-- Anti-join tìm missing records.
-- Duplicate key và idempotency conflict.
+Checks:
+- Counts by status, date, tenant, and region.
+- Aggregate totals controlling units/rounding.
+- Hashes/checksums by partition or record key.
+- Anti-joins finding missing records.
+- Duplicate keys and idempotency conflicts.
 - Version/sequence gaps.
-- Reconciliation từ nguồn có thẩm quyền độc lập.
+- Reconciliation against independent authoritative sources.
 
-Đối với dữ liệu tiền tệ, không chỉ so floating-point tổng; cần quy tắc decimal, currency, rounding và thời điểm capture. Một sai lệch nhỏ có thể là bug nghiêm trọng.
+For monetary data, never compare floating-point totals; enforce decimal, currency, rounding, and capture-time rules. Small discrepancies can indicate serious bugs.
 
-## 13. Data migration: kiểm tra trước, trong và sau cutover
+## 13. Data Migration: Pre-, Mid-, and Post-Cutover Checks
 
-Một kế hoạch data migration cần:
+A data migration plan needs:
 
-1. **Schema mapping:** trường nguồn/đích, kiểu, nullability, default và semantics.
-2. **Inventory:** số record, dung lượng, partition, retention và lịch sử.
-3. **Transform:** quy tắc normalize, timezone, currency, encoding và ID.
-4. **Backfill:** batch size, rate limit, checkpoint và resume.
-5. **Incremental sync:** CDC, outbox, event hoặc dual-write được kiểm soát.
-6. **Validation:** counts, checksums, invariants và sampled deep checks.
-7. **Cutover:** writer ownership, freeze window nếu cần và lag threshold.
-8. **Reconciliation:** so dữ liệu phát sinh trong khoảng chuyển tiếp.
-9. **Recovery:** backup, replay, mapping ngược hoặc roll-forward.
-10. **Retention:** giữ nguồn cũ trong thời gian cần audit/rollback.
+1. **Schema mapping:** source/target fields, types, nullability, defaults, and semantics.
+2. **Inventory:** record counts, storage sizes, partitions, retention, and history.
+3. **Transformations:** normalization, timezone, currency, encoding, and ID rules.
+4. **Backfill:** batch sizes, rate limits, checkpoints, and resume support.
+5. **Incremental sync:** CDC, outbox, events, or controlled dual-writes.
+6. **Validation:** counts, checksums, invariants, and sampled deep checks.
+7. **Cutover:** writer ownership, freeze windows if needed, and lag thresholds.
+8. **Reconciliation:** comparing data generated during transition.
+9. **Recovery:** backups, replays, reverse mappings, or roll-forward.
+10. **Retention:** retaining the old source as long as audits/rollbacks require.
 
-Không thực hiện một câu lệnh UPDATE toàn bảng mà không thử trên snapshot đại diện, đo lock/replication lag và xác định cách resume. Backfill phải có checkpoint để job bị dừng không làm trùng side effects.
+Never run a full-table `UPDATE` without testing on a representative snapshot, measuring locks/replication lag, and defining resume points. Backfills need checkpoints so interrupted jobs never duplicate side effects.
 
-### 13.1. Backfill và incremental changes
+### 13.1. Backfills and Incremental Changes
 
-Nếu snapshot được chụp lúc T0, trong khi người dùng vẫn thay đổi dữ liệu, chỉ copy snapshot là chưa đủ. Có thể:
-- Chạy snapshot rồi apply change log/CDC từ T0.
-- Dùng outbox event có offset/sequence đáng tin.
-- Tạm ngừng ghi trong cửa sổ ngắn đã duyệt.
-- Chuyển từng partition/tenant với writer fencing.
+If a snapshot runs at T0 while users keep changing data, copying the snapshot alone is insufficient. Options:
+- Take a snapshot then apply change logs/CDC from T0.
+- Use outbox events with reliable offsets/sequences.
+- Briefly pause writes during an approved window.
+- Migrate partition by partition/tenant by tenant with writer fencing.
 
-Cần biết **điểm bắt đầu và điểm kết thúc của change stream**. Nếu không, có thể bỏ sót thay đổi xảy ra giữa snapshot và lúc bật hệ thống mới.
+Know **exact start and end points of the change stream**. Otherwise changes between snapshot time and cutover get dropped.
 
-## 14. Dual-write: chỉ dùng khi có chiến lược nhất quán
+## 14. Dual-Write: Use Only with a Consistency Strategy
 
-Dual-write là ghi cùng một thay đổi vào hai hệ thống. Nó có thể giúp migration nhưng tạo các failure mode:
-- Ghi nguồn A thành công, B thất bại.
-- B thành công, A timeout nhưng thực ra đã commit.
-- Retry làm record trùng.
-- Hai hệ thống nhận sự kiện không theo thứ tự.
-- Một hệ thống áp dụng transform khác.
-- Rollback code nhưng dữ liệu mới đã được ghi.
-- Một bên trở thành stale mà không có alert.
+Dual-writing writes the same mutation to two systems. While helpful for migration, it brings failure modes:
+- Writing A succeeds, B fails.
+- B succeeds, A times out despite actually committing.
+- Retries duplicate records.
+- Both systems receive events out of order.
+- One system applies a different transformation.
+- Code rolls back after new data was already written.
+- One side goes stale silently without alerts.
 
-Nếu cần dual-write, phải có:
-- Một nguồn quyết định và quy tắc reconcile.
-- Idempotency key/version.
-- Outbox hoặc transaction phù hợp.
-- Retry có giới hạn và DLQ.
-- Theo dõi divergence/lag.
-- Quy trình replay và sửa lệch.
-- Điều kiện kết thúc dual-write.
-- Cơ chế tránh hai writer cùng giành quyền.
+If dual-write is required, provide:
+- One authoritative deciding source and reconciliation rules.
+- Idempotency keys/versions.
+- Outbox or appropriate transactions.
+- Bounded retries and DLQs.
+- Divergence/lag monitoring.
+- Replay and repair procedures.
+- Explicit exit criteria to stop dual-write.
+- Mechanisms preventing dual concurrent writers.
 
-**Dual-write không phải transaction phân tán tự động.** Nếu hai database độc lập, một transaction local không thể bảo đảm commit nguyên tử trên cả hai. Có thể chọn một writer và đồng bộ replica bất đồng bộ, hoặc dùng saga/workflow phù hợp với nghiệp vụ.
+**Dual-write is not an automatic distributed transaction.** Across two separate databases, local transactions cannot ensure atomic commits on both. Prefer one writer syncing replicas asynchronously, or business-appropriate sagas/workflows.
 
-## 15. Cutover database: tiêu chí cụ thể
+## 15. Database Cutover: Concrete Criteria
 
-Một checklist trước khi chuyển writer:
+Pre-writer-switch checklist:
 
-- Backfill đã hoàn tất và validation đạt.
-- CDC/outbox lag dưới ngưỡng đã duyệt.
-- Consumer mới xử lý được lịch sử cần thiết.
-- Schema cũ và mới còn tương thích trong cửa sổ rollback.
-- Connection pool, capacity và index đã sẵn sàng.
-- Backup/restore đã thử với dữ liệu tương ứng.
-- Read/write permissions đúng.
-- Fencing ngăn writer cũ.
-- Idempotency và retry không gây duplicate.
-- Reconciliation job có owner.
-- Runbook và incident contact có sẵn.
-- Cutover owner và thời điểm quyết định được ghi nhận.
+- Backfill finished and validation passed.
+- CDC/outbox lag below approved threshold.
+- New consumers handle required history.
+- Old and new schemas remain compatible across the rollback window.
+- Connection pools, capacity, and indexes ready.
+- Backups/restores tested on equivalent data.
+- Read/write permissions verified.
+- Fencing blocks legacy writers.
+- Idempotency and retries prevent duplicates.
+- Reconciliation jobs have owners.
+- Runbooks and incident contacts available.
+- Cutover owner and decision timestamp recorded.
 
-Sau cutover:
-- Theo dõi write success, transaction latency, lock, replication lag.
-- So counts, totals và state transitions.
-- Kiểm tra các job định kỳ.
-- Không xóa database cũ chỉ vì app mới đã ghi thành công vài giờ.
+Post-cutover:
+- Monitor write success, transaction latency, locks, and replication lag.
+- Compare counts, totals, and state transitions.
+- Verify scheduled jobs.
+- Never delete the old database simply because the new app wrote cleanly for a few hours.
 
-## 16. Chuyển message broker hoặc event schema
+## 16. Migrating Message Brokers or Event Schemas
 
-Khi thay broker hoặc schema registry, phải xét:
-- Producer nào đang publish?
-- Consumer group nào đang đọc?
-- Offset/checkpoint có thể chuyển không?
-- Retention của topic cũ còn bao lâu?
-- Có message chưa xử lý hoặc DLQ không?
-- Ordering/key partition có được giữ?
-- Consumer có idempotent không?
-- Replay từ nguồn cũ có cần không?
-- Schema version lịch sử còn được giải mã không?
-- ACL, TLS, certificate và network route mới đã đủ?
+When swapping brokers or schema registries, assess:
+- Which producers publish?
+- Which consumer groups read?
+- Can offsets/checkpoints map across?
+- How much retention remains on old topics?
+- Are unprocessed messages or DLQs sitting in old queues?
+- Are ordering and partition keys preserved?
+- Are consumers idempotent?
+- Is replay from the old source needed?
+- Can historical schema versions still deserialize?
+- Are new ACLs, TLS, certificates, and network routes ready?
 
-Một broker mới có thể nhận traffic mới nhưng **message cũ vẫn nằm ở broker cũ**. Trước decommission, cần drain hoặc migrate message, xử lý DLQ, xác nhận consumer lag = 0 theo định nghĩa, và lưu bằng chứng retention.
+A new broker can receive new traffic while **old messages sit on the old broker**. Before decommissioning, drain or migrate messages, clear DLQs, confirm consumer lag = 0 per definition, and preserve retention evidence.
 
-Không chỉ nhìn consumer process khỏe. Cần kiểm tra event business cuối cùng đã được xử lý, không còn offset gap hoặc message bị poison.
+Do not just check that consumer processes look healthy. Verify final business events were processed without offset gaps or poison messages.
 
-## 17. API cutover và client cũ
+## 17. API Cutover and Legacy Clients
 
-Một API có thể được gọi bởi:
+An API may be called by:
 - Web/mobile clients.
 - Partner integrations.
-- Batch job.
-- Internal service.
-- Script vận hành.
-- CDN/cache.
-- Một client cũ rất ít hoạt động nhưng vẫn tồn tại.
+- Batch jobs.
+- Internal services.
+- Ops scripts.
+- CDNs/caches.
+- Rarely active legacy clients.
 
-Khi chuyển endpoint:
-1. Inventory access logs theo client/version/credential.
-2. Công bố API contract và deprecation policy.
-3. Deploy consumer hỗ trợ cả endpoint cũ/mới khi cần.
-4. Dùng gateway routing hoặc adapter có thể quan sát.
-5. Canary theo tenant/client cohort.
-6. Theo dõi usage endpoint cũ và lỗi auth/timeout.
-7. Gửi thông báo theo kênh hỗ trợ đã thỏa thuận.
-8. Chặn dần client cũ sau deadline và điều kiện đã công bố.
-9. Giữ phương án hỗ trợ hoặc trả lỗi nâng cấp rõ ràng.
+When shifting endpoints:
+1. Inventory access logs by client/version/credential.
+2. Publish API contracts and deprecation policies.
+3. Deploy consumers supporting both old and new endpoints when needed.
+4. Use observable gateway routing or adapters.
+5. Canary by tenant/client cohort.
+6. Monitor old endpoint usage and auth/timeout errors.
+7. Send notices via agreed support channels.
+8. Progressively block old clients after published deadlines and criteria.
+9. Provide upgrade assistance or clear upgrade-required errors.
 
-Một ngày không có request chưa chắc đủ; client có thể chạy theo tháng, quý hoặc chỉ hoạt động khi một khách hàng cụ thể thực hiện quy trình đặc biệt.
+One day with zero requests is insufficient; clients may run monthly, quarterly, or only when specific customers trigger seasonal workflows.
 
-## 18. Định nghĩa rollback trigger trước cutover
+## 18. Defining Rollback Triggers Before Cutover
 
-Rollback trigger cần là điều kiện có thể quan sát và gắn với tác động, ví dụ:
-- Success rate của critical journey thấp hơn ngưỡng trong cửa sổ xác nhận.
-- p99 latency vượt budget liên tục và ảnh hưởng timeout.
-- Data mismatch hoặc duplicate vượt zero-tolerance policy.
-- Replication lag vượt RPO.
-- Authorization/security policy không đáp ứng.
-- Queue age/backlog vượt deadline.
-- Một failure mode không thể khôi phục trong RTO.
-- Error budget burn đạt ngưỡng page đã định.
-- Capacity không đủ để tiếp tục rollout an toàn.
+Rollback triggers must be observable and impact-tied, such as:
+- Critical journey success rate drops below threshold across the verification window.
+- p99 latency persistently exceeds budgets and causes timeouts.
+- Data mismatches or duplicates breach zero-tolerance policies.
+- Replication lag exceeds RPO.
+- Authorization/security policies fail.
+- Queue age/backlog misses deadlines.
+- An unrecoverable failure mode exceeds RTO.
+- Error budget burn hits defined paging thresholds.
+- Insufficient capacity to continue rollout safely.
 
-Không dùng tiêu chí mơ hồ như “nếu thấy không ổn”. Cũng không đặt trigger chỉ dựa CPU cao nếu user journey vẫn đạt và không có risk đã định.
+Avoid vague criteria like "if things look off." Equally, do not trigger rollbacks solely on high CPU if user journeys meet SLOs and no defined risk trips.
 
-Mỗi trigger cần:
-- Metric/query nguồn.
-- Cửa sổ quan sát.
-- Sample size.
-- Owner ra quyết định.
-- Hành động dừng rollout.
-- Điều kiện rollback hoặc roll-forward.
-- Bằng chứng được ghi vào timeline.
+Each trigger needs:
+- Source metric/query.
+- Observation window.
+- Minimum sample size.
+- Decision owner.
+- Action to halt rollout.
+- Rollback vs. roll-forward conditions.
+- Evidence logged in the timeline.
 
-## 19. Rollback không luôn là lựa chọn an toàn
+## 19. Rollback Is Not Always the Safe Choice
 
-Trước khi rollback, kiểm tra:
+Before rolling back, verify:
 
-| Câu hỏi | Nếu câu trả lời là không |
+| Question | If the answer is no |
 |---|---|
-| Bản cũ đọc được dữ liệu mới? | Không rollback writer/reader một cách mù |
-| Message mới có thể xử lý bởi consumer cũ? | Giữ adapter/reader mới hoặc replay có chuyển đổi |
-| External side effects có thể hoàn tác? | Reconcile/compensate, không lặp thao tác |
-| DB schema vẫn tương thích? | Có thể cần roll-forward hoặc migration phục hồi |
-| Feature flag có đảo ngược được state? | Tắt flag không đủ nếu data đã đổi |
-| Secret/config cũ còn hiệu lực và an toàn? | Cấp lại hoặc dùng phương án khác |
-| Route/DNS rollback có propagation delay? | Tính thời gian và cache TTL |
-| Backup restore có đạt RTO/RPO? | Không coi restore là nút bấm tức thì |
+| Can the old version read new data? | Do not blindly roll back writers/readers |
+| Can old consumers process new messages? | Keep new adapters/readers or replay with translation |
+| Can external side effects be undone? | Reconcile/compensate; never repeat actions |
+| Are DB schemas still compatible? | May need roll-forward or recovery migrations |
+| Does flipping a feature flag revert state? | Turning off flags is insufficient if data mutated |
+| Are old secrets/configs still valid and safe? | Reissue or choose alternatives |
+| Does route/DNS rollback carry propagation delays? | Account for TTLs and connection caches |
+| Does backup restore meet RTO/RPO? | Never treat restore as an instant button |
 
-Một rollback thành công về process nhưng làm hỏng dữ liệu hoặc giao dịch mới không phải phục hồi thành công.
+A process rollback that corrupts data or drops new transactions is not a successful recovery.
 
-### 19.1. Quyết định rollback hay roll-forward
+### 19.1. Deciding Rollback vs. Roll-Forward
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện regression sau cutover"] --> B{"Có user/data impact?"}
-    B -->|Không| C["Dừng rollout, điều tra"]
-    B -->|Có| D{"Bản cũ tương thích dữ liệu và side effects hiện tại?"}
-    D -->|Có| E["Rollback có kiểm soát"]
-    D -->|Không| F{"Có mitigation an toàn trên bản mới?"}
-    F -->|Có| G["Roll-forward / disable capability"]
-    F -->|Không| H["Incident command: cô lập và phục hồi theo DR"]
-    E --> I["Reconcile và xác nhận SLO"]
+    A["Regression detected post-cutover"] --> B{"User/data impact?"}
+    B -->|No| C["Pause rollout, investigate"]
+    B -->|Yes| D{"Old version compatible with current data and side effects?"}
+    D -->|Yes| E["Controlled rollback"]
+    D -->|No| F{"Safe mitigation on new version?"}
+    F -->|Yes| G["Roll-forward / disable capability"]
+    F -->|No| H["Incident command: isolate and execute DR recovery"]
+    E --> I["Reconcile and verify SLOs"]
     G --> I
     H --> I
 ~~~
 
-Đây là mô hình ra quyết định tổng quát; trong thực tế cần tính severity, RTO, quyền phê duyệt và nghĩa vụ pháp lý.
+This is a general decision model; real incidents factor in severity, RTO, approval authorities, and regulatory obligations.
 
-## 20. Roll-forward: chuẩn bị trước phương án sửa trên đích mới
+## 20. Roll-Forward: Pre-Stage Fixes for the New Target
 
-Nếu rollback không an toàn, cần:
-- Feature flag để tắt phần logic mới nhưng giữ schema reader.
-- Adapter chuyển payload về semantics cũ.
-- Hotfix có đường build/deploy nhanh đã được kiểm chứng.
-- Traffic shift sang vùng/instance khỏe.
-- Rate limit/backpressure bảo vệ data tier.
-- Compensation workflow cho side effects.
-- Reconciliation để tìm record sai.
-- Runbook và incident commander có quyền quyết định.
+When rollback is unsafe, prepare:
+- Feature flags disabling new logic while keeping new schema readers active.
+- Adapters translating payloads back to old semantics.
+- Fast, verified build/deploy paths for hotfixes.
+- Traffic shifting toward healthy zones/instances.
+- Rate limits/backpressure protecting the data tier.
+- Compensation workflows for side effects.
+- Reconciliation to pinpoint bad records.
+- Runbooks and incident commanders empowered to decide.
 
-Roll-forward không có nghĩa “cứ deploy tiếp và hy vọng”. Nó cần giới hạn blast radius, kiểm soát dữ liệu và xác nhận SLO như một phương án recovery thực sự.
+Roll-forward does not mean "keep deploying and hope." It requires bounding blast radius, controlling data, and verifying SLOs as a true recovery strategy.
 
-## 21. RTO, RPO và cửa sổ rollback
+## 21. RTO, RPO, and the Rollback Window
 
-**RTO (Recovery Time Objective)** là thời gian mục tiêu để khôi phục một dịch vụ/quy trình sau sự cố. **RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn bằng thời gian dữ liệu.
+**RTO (Recovery Time Objective)** is the target duration to restore a service/process after an incident. **RPO (Recovery Point Objective)** is the maximum acceptable data loss, typically measured as a time window.
 
-Ví dụ:
-- RTO = 60 phút.
-- RPO = 5 phút.
-- Một migration mất 30 phút để chuyển route.
-- Backup cuối cách thời điểm sự cố 20 phút.
+Example:
+- RTO = 60 minutes.
+- RPO = 5 minutes.
+- Switching routes takes 30 minutes.
+- Latest backup is 20 minutes before the incident.
 
-Dù route có thể rollback trong 2 phút, nếu dữ liệu sau backup bị mất 20 phút thì phương án đó không đạt RPO. **Khôi phục availability và khôi phục dữ liệu là hai điều kiện khác nhau.**
+Even if routing rolls back in 2 minutes, losing 20 minutes of data violates the RPO. **Restoring availability and restoring data are two distinct conditions.**
 
-Cửa sổ rollback phải xét:
-- Thời điểm schema cũ không còn đọc dữ liệu mới.
-- Thời điểm message mới bắt đầu phát.
-- Thời điểm external side effect không thể hoàn tác.
-- Retention của event/backup.
-- Thời gian đồng bộ dữ liệu về legacy.
-- Khả năng dựng lại từ source of truth.
+Rollback windows must account for:
+- When old schemas stop reading new data.
+- When new messages begin publishing.
+- When irreversible external side effects fire.
+- Event/backup retention.
+- Time needed to sync data back to legacy.
+- Ability to rebuild from the source of truth.
 
-Sau khi cửa sổ rollback kết thúc, runbook phải chuyển rõ sang **roll-forward/DR**. Không để đội trực nghĩ có thể quay lại bất kỳ lúc nào.
+Once the rollback window closes, runbooks must explicitly switch to **roll-forward/DR**. Never leave on-call staff believing they can revert at any time.
 
-## 22. Cutover theo phần trăm, tenant hoặc region
+## 22. Cutover by Percentage, Tenant, or Region
 
-Một cách an toàn hơn all-at-once:
-- Theo tenant nội bộ trước.
-- Theo region ít rủi ro hoặc có dữ liệu đại diện.
-- Theo cohort được xác định bằng hash ổn định.
-- Theo loại request không có side effect lớn trước.
-- Theo read path trước write path.
-- Theo từng capability trong Strangler pattern.
+Safer than all-at-once:
+- Internal tenants first.
+- Lower-risk or representative regions.
+- Deterministic cohorts via stable hashing.
+- Low-side-effect request types first.
+- Read paths before write paths.
+- Capability by capability under Strangler pattern.
 
-Khi phân cohort, giữ routing ổn định để một khách hàng không luân phiên giữa hai nguồn dữ liệu không tương thích. Nếu order của cùng tenant bị chia sang hai hệ thống, cần bảo đảm ID và source of truth không xung đột.
+When splitting cohorts, keep routing sticky so one customer never bounces between incompatible data sources. If orders for one tenant split across two systems, prevent ID and source-of-truth collisions.
 
-Mỗi cohort phải có:
-- Tiêu chí chọn.
-- Tỷ lệ traffic.
-- SLO và data metrics.
-- Điều kiện mở rộng.
-- Điều kiện dừng.
+Each cohort needs:
+- Selection criteria.
+- Traffic share.
+- SLOs and data metrics.
+- Expansion conditions.
+- Stop conditions.
 - Owner.
-- Thời điểm hết thời hạn.
-- Quy tắc chuyển cohort trở lại nếu rollback.
+- Expiration date.
+- Rules for moving the cohort back if rolling back.
 
-## 23. Cửa sổ xác minh phải bao phủ chu kỳ nghiệp vụ
+## 23. Verification Windows Must Cover Business Cycles
 
-Một service online 24 giờ không chứng minh các luồng chạy mỗi tháng đã ổn. Ví dụ:
-- Settlement chạy cuối ngày.
-- Invoice generation chạy đầu tháng.
-- Payroll chạy theo chu kỳ.
-- Reconciliation chạy sau khi đối tác gửi file.
-- Backup restore diễn tập theo quý.
-- Client mobile cũ chỉ mở app vài tuần một lần.
+24 hours online does not prove monthly flows work. Examples:
+- End-of-day settlement.
+- Beginning-of-month invoicing.
+- Periodic payroll runs.
+- Reconciliation after partner file arrivals.
+- Quarterly backup restore drills.
+- Legacy mobile clients opening the app every few weeks.
 
-Cửa sổ ổn định cần đủ dài để quan sát **các chu kỳ quan trọng trong phạm vi migration**, hoặc có test/diễn tập đại diện cho những chu kỳ ít xảy ra.
+Stabilization windows must span **critical cycles within migration scope**, or execute representative drills/tests for infrequent cycles.
 
-Có thể dùng:
+Use:
 - Minimum elapsed time.
-- Minimum business transaction count.
-- Ít nhất một lần chạy batch đại diện.
-- Đối soát tất cả cohort/partition.
-- Không còn consumer cũ theo telemetry trong support window.
-- Không có lỗi chưa giải thích ở critical journey.
+- Minimum business transaction counts.
+- At least one representative batch run.
+- Reconciliation across all cohorts/partitions.
+- Zero legacy consumers observed in telemetry across the support window.
+- Zero unexplained errors on critical journeys.
 
-Không dùng một con số “7 ngày” cho mọi migration. Một API realtime có thể có đủ mẫu trong vài giờ; một hệ thống settlement chỉ có đủ bằng chứng sau chu kỳ cuối tháng.
+Never enforce a rigid "7 days" for every migration. A real-time API might gather sufficient samples in hours; a settlement system obtains full evidence only after month-end close.
 
-## 24. Cửa sổ hỗ trợ phiên bản cũ và deprecation
+## 24. Legacy Version Support Windows and Deprecation
 
-Trước khi bỏ API, event hoặc schema cũ:
-- Công bố version bị deprecate và ngày dự kiến ngừng.
-- Xác định owner của consumer.
-- Đo usage theo version, credential, tenant và route.
-- Gửi cảnh báo/notice qua kênh phù hợp.
-- Có tài liệu migration và ví dụ.
-- Hỗ trợ các client ngoài tổ chức theo hợp đồng.
-- Xác định điều kiện gia hạn ngoại lệ.
-- Xử lý dữ liệu lịch sử và replay.
-- Đặt ngày kết thúc support sau khi các điều kiện đạt.
+Before retiring old APIs, events, or schemas:
+- Announce deprecated versions and planned sunset dates.
+- Identify consumer owners.
+- Measure usage by version, credential, tenant, and route.
+- Send notices/warnings through appropriate channels.
+- Provide migration guides and examples.
+- Support external clients per contracts.
+- Define exception extension rules.
+- Handle historical data and replays.
+- Set support end dates only once prerequisites pass.
 
-**Không xóa API chỉ vì số request thấp** nếu còn một đối tác hoặc quy trình quan trọng dùng theo mùa. Usage telemetry phải được đọc trong bối cảnh chu kỳ business và thỏa thuận hỗ trợ.
+**Never delete an API simply because request volume is low** if a partner or seasonal critical process relies on it. Interpret usage telemetry in light of business cycles and support agreements.
 
-## 25. Decommission checklist: chứng minh không còn dependency
+## 25. Decommission Checklist: Proving Zero Remaining Dependencies
 
-Trước khi ngừng legacy, xác minh:
+Before shutting down legacy, verify:
 
-**Traffic và client**
-- Không còn route/traffic production hợp lệ.
-- Client cũ đã nâng hoặc được thông báo.
-- CDN, DNS, webhook và partner endpoint đã chuyển.
-- Batch/script/scheduler không gọi legacy.
+**Traffic and clients**
+- Zero legitimate production routes/traffic remain.
+- Old clients upgraded or notified.
+- CDNs, DNS, webhooks, and partner endpoints switched.
+- Batches/scripts/schedulers no longer call legacy.
 
 **Data**
-- Source of truth mới đã được xác nhận.
-- Backfill, CDC và reconciliation hoàn tất.
-- DLQ, replay, historical event và audit được xử lý.
-- Backup/retention đáp ứng chính sách.
-- Restore không phụ thuộc server đang xóa.
-- Data owner phê duyệt xóa hoặc archive.
+- New source of truth confirmed.
+- Backfills, CDC, and reconciliation complete.
+- DLQs, replays, historical events, and audits handled.
+- Backups/retention satisfy policy.
+- Restores have zero dependency on servers being deleted.
+- Data owner approves deletion or archival.
 
-**Security và identity**
-- Không còn credential/service account được sử dụng.
-- Certificate, key, secret được rotate/revoke đúng lúc.
-- Firewall, security group, IAM và network route được thu hồi.
-- Audit evidence được lưu.
-- Không bỏ sót account dùng cho job định kỳ.
+**Security and identity**
+- Zero credentials/service accounts still in use.
+- Certificates, keys, and secrets rotated/revoked properly.
+- Firewalls, security groups, IAM, and network routes reclaimed.
+- Audit evidence preserved.
+- No scheduled-job accounts missed.
 
 **Operations**
-- Alert, dashboard, runbook và on-call ownership đã chuyển.
-- Monitoring không còn báo nhầm thành phần cũ.
-- Resource inventory và cost tags được cập nhật.
-- Incident recovery không còn phụ thuộc legacy.
-- Platform/DB/security owner đã xác nhận phần việc.
+- Alerts, dashboards, runbooks, and on-call ownership transferred.
+- Monitoring no longer fires false alerts on old components.
+- Resource inventories and cost tags updated.
+- Incident recovery has zero dependency on legacy.
+- Platform/DB/security owners signed off on their scope.
 
 **Governance**
-- Retention/legal hold được xem xét.
-- Hợp đồng hỗ trợ và nghĩa vụ thông báo đã hoàn tất.
-- Quyết định decommission có owner, ngày và bằng chứng.
-- Kế hoạch xử lý nếu phát hiện dependency sau khi tắt đã được xác định.
+- Retention/legal holds reviewed.
+- Support contracts and notice obligations fulfilled.
+- Decommission decision records owner, date, and evidence.
+- Contingency plan ready if hidden dependencies appear post-shutdown.
 
-## 26. Decommission theo từng lớp, không xóa một lần
+## 26. Decommission Layer by Layer, Never Delete All at Once
 
-Một thứ tự thường an toàn:
+A generally safe sequence:
 
-1. Chuyển traffic và khóa tính năng mới trên legacy.
-2. Đưa legacy vào read-only hoặc maintenance mode.
-3. Theo dõi access log và audit trong cửa sổ đủ đại diện.
-4. Chuyển batch/report/replay và consumer còn lại.
-5. Export/archive dữ liệu theo retention và quyền truy cập.
-6. Thu hồi writer credentials.
-7. Thu hồi các route, scheduler và integration.
-8. Dừng process/instance.
-9. Giữ snapshot/backup theo chính sách.
-10. Xóa tài nguyên hết retention và không còn legal hold.
-11. Thu hồi DNS, certificate, secret và pipeline.
-12. Cập nhật catalog, CMDB, runbook và cost allocation.
+1. Shift traffic and lock new features on legacy.
+2. Put legacy into read-only or maintenance mode.
+3. Monitor access logs and audits across a representative window.
+4. Migrate remaining batches, reports, replays, and consumers.
+5. Export/archive data per retention and access rules.
+6. Revoke writer credentials.
+7. Remove old routes, schedulers, and integrations.
+8. Stop processes/instances.
+9. Retain snapshots/backups per policy.
+10. Delete resources past retention and free of legal holds.
+11. Revoke DNS, certificates, secrets, and pipelines.
+12. Update catalogs, CMDBs, runbooks, and cost allocations.
 
-Có thể giữ một snapshot hoặc archive lâu dài mà không cần giữ cả compute stack luôn bật. Tuy nhiên, archive phải có người sở hữu, cơ chế đọc/restore, encryption và chi phí lưu trữ được dự toán.
+Long-term snapshots or archives can remain without keeping an entire compute stack running 24/7. However, archives need owners, read/restore procedures, encryption, and budgeted storage costs.
 
-## 27. Read-only không đồng nghĩa đã ngừng
+## 27. Read-Only Does Not Equal Decommissioned
 
-Đặt legacy read-only là một bước kiểm soát hữu ích:
-- Từ chối ghi mới ở application và database permission.
-- Ghi audit nếu có request ghi bị từ chối.
-- Giữ read access cho report hoặc đối chiếu trong thời hạn được phép.
-- Giám sát các client còn truy cập.
-- Kiểm tra các job bị lỗi vì vẫn cố ghi.
-- Đảm bảo không có trigger/procedure âm thầm ghi dữ liệu.
+Setting legacy read-only is a valuable control step:
+- Deny new writes at both application and database privilege layers.
+- Audit rejected write attempts.
+- Retain read access for reports or reconciliation within allowed timelines.
+- Monitor lingering read clients.
+- Inspect jobs failing because they still attempt writes.
+- Confirm no triggers/procedures silently mutate data.
 
-Không chỉ ẩn nút UI hoặc tắt endpoint ở gateway trong khi service account vẫn có quyền DB write. Quyền phải được kiểm soát ở lớp thực thi phù hợp.
+Do not merely hide UI buttons or disable gateway endpoints while service accounts retain DB write privileges. Enforce locks at the true execution layer.
 
-Nếu có consumer đọc legacy trong thời gian archive, phải xác định SLO, owner và thời hạn hỗ trợ; không giữ một thành phần không người quản lý vô thời hạn.
+If consumers read legacy during an archival period, set SLOs, owners, and end dates; never leave an unmanaged component running indefinitely.
 
-## 28. Xử lý dữ liệu lịch sử và legal retention
+## 28. Handling Historical Data and Legal Retention
 
-Ngừng ứng dụng không có nghĩa được xóa mọi dữ liệu. Có thể cần giữ:
-- Giao dịch tài chính và audit.
-- Hồ sơ hợp đồng.
-- Lịch sử consent.
-- Dữ liệu phục vụ dispute.
-- Event phục vụ replay hoặc điều tra.
-- Backup trong retention đã cam kết.
+Shutting down an application does not authorize deleting all data. You may need to retain:
+- Financial transactions and audits.
+- Contract records.
+- Consent histories.
+- Dispute-resolution data.
+- Events for replays or investigations.
+- Backups within committed retention.
 
-Cần phân biệt:
-- **Hot operational data:** hệ thống mới dùng thường xuyên.
-- **Archive:** dữ liệu ít truy cập nhưng phải giữ.
-- **Backup:** bản phục hồi trong thời hạn.
-- **Legal hold:** dữ liệu bị khóa xóa theo nghĩa vụ.
-- **Data deletion:** xóa theo chính sách quyền riêng tư/retention.
+Distinguish:
+- **Hot operational data:** actively used by the new system.
+- **Archive:** infrequently accessed yet required to be kept.
+- **Backup:** point-in-time recovery copies within retention.
+- **Legal hold:** data locked from deletion by legal obligations.
+- **Data deletion:** erasure under privacy/retention policies.
 
-Archive phải có:
-- Data owner.
-- Schema và format có thể đọc trong tương lai.
-- Encryption/key lifecycle.
-- Access audit.
-- Retention và deletion date.
-- Quy trình restore được thử.
-- Khả năng chứng minh tính toàn vẹn.
+Archives require:
+- A data owner.
+- Schemas and formats readable in the future.
+- Encryption/key lifecycles.
+- Access audits.
+- Retention and deletion dates.
+- Tested restore procedures.
+- Integrity verification capability.
 
-Đừng giữ nguyên một máy chủ production chỉ vì sợ mất dữ liệu lịch sử nếu có phương án archive an toàn; cũng đừng xóa archive khi nghĩa vụ lưu trữ còn tồn tại.
+Never leave a production server running forever out of fear of losing historical data when safe archival exists; equally, never delete archives while retention obligations remain.
 
-## 29. DNS, cache và routing có thể làm cutover kéo dài hơn dự kiến
+## 29. DNS, Caches, and Routing Can Prolong Cutover
 
-Khi đổi DNS hoặc endpoint:
-- Resolver có TTL khác nhau.
-- CDN/proxy có thể cache route hoặc response.
-- Connection pool giữ kết nối cũ.
-- Client mobile có endpoint hard-code trong phiên bản cũ.
-- Một số consumer giữ DNS cache lâu hơn TTL.
-- Webhook/partner cần thời gian cập nhật.
+When changing DNS or endpoints:
+- Resolvers honor differing TTLs.
+- CDNs/proxies may cache routes or responses.
+- Connection pools hold open old connections.
+- Mobile clients may hardcode endpoints in older builds.
+- Some consumers cache DNS longer than TTL.
+- Webhooks/partners take time to update.
 
-Vì vậy, cutover phải đo **traffic thực sự tới hệ thống cũ và mới**, không chỉ kiểm tra DNS record đã thay.
+Therefore, cutovers must measure **actual traffic hitting old vs. new systems**, not merely verify DNS record updates.
 
-Các biện pháp:
-- Dùng gateway routing khi có thể kiểm soát tập trung.
-- Giảm TTL trước cửa sổ chuyển đổi nếu chính sách cho phép.
-- Theo dõi connection draining và active requests.
-- Giữ endpoint cũ như adapter/redirect trong thời hạn hỗ trợ.
-- Không đóng firewall ngay khi DNS đã đổi.
-- Có cách xác định client version và nguồn traffic.
+Mitigations:
+- Use gateway routing for centralized control whenever possible.
+- Lower TTLs prior to cutover windows if policies allow.
+- Monitor connection draining and active requests.
+- Keep old endpoints as adapters/redirects during support windows.
+- Never slam firewalls shut the instant DNS updates.
+- Track client versions and traffic origins.
 
-Đừng giữ hai hệ thống mở ghi chỉ vì DNS cache có thể chậm. Routing transition và source-of-truth ownership phải được thiết kế cùng nhau.
+Never leave both systems open for writes just because DNS caching lags. Design routing transitions and source-of-truth ownership together.
 
-## 30. Feature flag và kill switch trong cutover
+## 30. Feature Flags and Kill Switches in Cutover
 
-Feature flag có thể tách việc deploy code khỏi bật behavior. Nó giúp:
-- Bật capability theo cohort.
-- Dừng phần tính năng lỗi mà giữ service còn chạy.
-- Chuyển traffic theo nhóm.
-- Chạy shadow/read comparison.
-- Mở rộng dần sau khi SLO đạt.
+Feature flags decouple code deployment from behavior activation. They help:
+- Enable capabilities by cohort.
+- Halt buggy features while keeping services running.
+- Shift traffic by segment.
+- Run shadow/read comparisons.
+- Expand progressively once SLOs pass.
 
-Nhưng cần:
-- Owner, purpose và expiry date.
-- Giá trị mặc định an toàn nếu flag service không truy cập được.
-- Quy tắc đồng bộ và audit thay đổi.
-- Metric theo trạng thái flag/cohort.
-- Kiểm tra side effects đã phát sinh.
-- Xác minh flag tắt có thật sự ngăn hành vi mới.
+Requirements:
+- Owner, purpose, and expiration date.
+- Safe default values if the flag service is unreachable.
+- Synchronization rules and change audits.
+- Metrics broken down by flag/cohort state.
+- Verification of side effects already triggered.
+- Confirmation that disabling the flag genuinely stops the new behavior.
 
-Một flag không xóa event đã phát, không đảo payment capture và không đưa dữ liệu mới về schema cũ. Nếu dữ liệu đã thay đổi, cần adapter/reconciliation hoặc roll-forward.
+A flag does not erase emitted events, reverse captured payments, or revert new data to an old schema. If data changed, adapters/reconciliation or roll-forward are required.
 
-## 31. Observability và timeline quyết định
+## 31. Observability and Decision Timelines
 
-Mỗi lần chuyển bước cần lưu:
+For every stage transition, record:
 - Change ID/incident ID.
 - Version/artifact digest.
 - Config/feature flag revision.
-- Traffic cohort và tỷ lệ.
-- Timestamp bắt đầu/kết thúc.
-- SLI và sample size.
-- Data validation result.
-- Người quyết định/owner.
-- Lý do continue/stop/rollback.
-- Kết quả sau thay đổi.
+- Traffic cohort and percentage.
+- Start/end timestamps.
+- SLIs and sample sizes.
+- Data validation results.
+- Decision-maker/owner.
+- Rationale to continue/hold/roll back.
+- Post-change outcomes.
 
-Dashboard migration nên có:
-- Legacy vs new request volume.
-- Success/error/latency theo version.
-- Business completion và duplicate rate.
-- Data lag, mismatch, missing/extra record.
-- Queue age/DLQ.
+Migration dashboards should show:
+- Legacy vs. new request volumes.
+- Success/error/latency by version.
+- Business completion and duplicate rates.
+- Data lag, mismatches, missing/extra records.
+- Queue age/DLQs.
 - CPU/RAM/DB connections.
-- Alert/incident.
+- Alerts/incidents.
 - Traffic routing state.
 - Current writer/source of truth.
-- Decommission dependencies còn mở.
+- Open decommission dependencies.
 
-Giữ evidence có thể truy lại. Một ảnh chụp màn hình màu xanh không đủ để chứng minh một lần cutover tài chính an toàn; cần query, sample, audit và thời điểm cụ thể.
+Keep traceable evidence. A green screenshot alone cannot prove a financial cutover was safe; retain exact queries, samples, audits, and timestamps.
 
-## 32. Kiểm tra an ninh trong quá trình chuyển đổi
+## 32. Security Checks During Transition
 
-Giai đoạn dual-run thường mở rộng attack surface vì hai hệ thống, nhiều credential và route cùng tồn tại. Cần:
-- Identity riêng cho migration job.
-- Least privilege cho đọc/ghi và backfill.
+Dual-run phases expand attack surfaces as two systems, extra credentials, and multiple routes coexist. Enforce:
+- Dedicated identities for migration jobs.
+- Least privilege for reads/writes and backfills.
 - Encryption in transit/at rest.
-- Secret/certificate rotation có kế hoạch.
-- Không copy PII sang môi trường không được phép.
+- Planned secret/certificate rotation.
+- Never copy PII into unauthorized environments.
 - Mask/tokenize test data.
-- Audit writer switch và quyền break-glass.
-- Kiểm tra webhook/API auth ở đích mới.
-- Xóa credential cũ sau khi xác minh không còn consumer.
-- Bảo vệ log, trace, dump và archive.
+- Audit writer switches and break-glass privileges.
+- Verify webhook/API auth on the new target.
+- Delete old credentials once zero consumers are verified.
+- Protect logs, traces, dumps, and archives.
 
-Không chia sẻ một admin credential cho cả legacy và new để tiện chuyển đổi. Quyền tạm thời cần expiry và audit. Một hệ thống cũ có thể ít được bảo trì hơn nhưng vẫn chứa dữ liệu nhạy cảm; giữ nó lâu mà không patch cũng là rủi ro.
+Never share one admin credential across legacy and new for convenience. Temporary privileges need expirations and audits. An older, less-maintained system still holding sensitive data becomes a growing risk if left unpatched.
 
-## 33. Kiểm thử rollback trước khi cần rollback
+## 33. Testing Rollbacks Before You Need Them
 
-Một runbook chưa từng chạy không chứng minh phục hồi được. Trước cutover lớn, diễn tập:
-- Deploy phiên bản mới rồi rollback code.
-- Rollback khi schema đã expand.
-- Xử lý message mới còn trong broker.
-- Reconcile dữ liệu sau khi writer đã chuyển.
-- Failover DB và xác minh RPO.
-- Chuyển route về legacy với DNS/cache/connection pool.
-- Roll-forward khi rollback không còn tương thích.
-- Khôi phục từ backup hoặc archive.
-- Thu hồi secret mà không làm mất khả năng recovery.
+An untested runbook does not prove recoverability. Before major cutovers, rehearse:
+- Deploying the new version and rolling back code.
+- Rolling back after schemas have expanded.
+- Handling new messages still sitting in brokers.
+- Reconciling data after write authority shifted.
+- Failing over DBs and verifying RPO.
+- Routing traffic back to legacy across DNS/caches/connection pools.
+- Rolling forward when rollback is incompatible.
+- Restoring from backups or archives.
+- Revoking secrets without breaking recovery paths.
 
-Ghi lại thời gian thực, điều kiện thất bại và người thực hiện. Nếu rollback cần một DBA duy nhất, một credential đã hết hạn hoặc một script không có owner, đó là blocker phải xử lý trước khi migration có blast radius lớn.
+Record actual timings, failure conditions, and executors. If rollback requires one specific DBA, an expired credential, or an ownerless script, treat it as a blocker prior to high-blast-radius migrations.
 
-## 34. Runbook cutover mẫu
+## 34. Sample Cutover Runbook
 
 ~~~markdown
-# Runbook: Cutover Checkout sang Orders v2
+# Runbook: Cutover Checkout to Orders v2
 
-## Owner và phạm vi
+## Owners and Scope
 - Incident commander:
 - Service owner:
 - Data owner:
@@ -856,73 +856,73 @@ Ghi lại thời gian thực, điều kiện thất bại và người thực hi
 - Change ID:
 
 ## Pre-flight
-1. Xác nhận baseline SLO và traffic.
-2. Kiểm tra compatibility matrix.
-3. Xác minh backfill và replication lag.
-4. Kiểm tra backup/restore evidence.
-5. Xác minh writer fencing và idempotency.
-6. Xác nhận alert, dashboard, on-call và quyền thao tác.
+1. Confirm baseline SLOs and traffic.
+2. Check compatibility matrix.
+3. Verify backfill and replication lag.
+4. Check backup/restore evidence.
+5. Verify writer fencing and idempotency.
+6. Confirm alerts, dashboards, on-call coverage, and operator access.
 
-## Thực hiện
-1. Bật shadow và so kết quả.
-2. Chuyển cohort nhỏ.
-3. Theo dõi SLI, data mismatch và duplicate.
-4. Tiếp tục tăng traffic theo ngưỡng đã duyệt.
-5. Ghi revision, timestamp và quyết định.
+## Execution
+1. Enable shadow mode and compare results.
+2. Shift small cohort.
+3. Monitor SLIs, data mismatches, and duplicates.
+4. Increase traffic per approved thresholds.
+5. Record revisions, timestamps, and decisions.
 
-## Stop conditions
-- SLO vượt ngưỡng.
-- Data correctness mismatch vượt policy.
-- Replication lag vượt RPO.
-- Security/authorization violation.
-- Không đủ capacity hoặc không xác nhận được source of truth.
+## Stop Conditions
+- SLOs breach thresholds.
+- Data correctness mismatches breach policy.
+- Replication lag exceeds RPO.
+- Security/authorization violations.
+- Insufficient capacity or unverified source of truth.
 
 ## Recovery
-- Dừng rollout.
-- Chọn rollback hay roll-forward theo compatibility.
-- Không bật writer cũ khi chưa đồng bộ dữ liệu.
-- Reconcile side effects và giao dịch.
-- Xác nhận SLO/data correctness.
+- Halt rollout.
+- Choose rollback vs. roll-forward per compatibility.
+- Never re-enable old writers without syncing data.
+- Reconcile side effects and transactions.
+- Verify SLOs/data correctness.
 
 ## Completion
-- Cửa sổ xác minh đủ dài.
-- Owner xác nhận primary.
-- Legacy chuyển read-only theo kế hoạch.
+- Sufficient verification window passed.
+- Owners confirm primary status.
+- Legacy switched to read-only per plan.
 ~~~
 
-Runbook thật cần điền lệnh, link dashboard, ngưỡng và owner của tổ chức. Không để các trường quan trọng ở trạng thái trống trước khi thực hiện.
+Real runbooks must fill in concrete commands, dashboard links, thresholds, and org owners. Never leave critical fields blank before execution.
 
-## 35. SQL minh họa kiểm tra thiếu và trùng record
+## 35. Example SQL to Check Missing and Duplicate Records
 
-Giả sử hai hệ thống có bảng orders với khóa order_id. Có thể dùng anti-join để tìm record chỉ tồn tại ở một bên:
+Suppose both systems hold an orders table keyed by `order_id`. Anti-joins detect records existing on only one side:
 
 ~~~sql
--- Record có ở legacy nhưng thiếu ở hệ thống mới
+-- Records present in legacy yet missing in new system
 SELECT l.order_id
 FROM legacy_orders l
 LEFT JOIN new_orders n ON n.order_id = l.order_id
 WHERE n.order_id IS NULL;
 
--- Record có ở hệ thống mới nhưng không có ở legacy
+-- Records present in new system yet missing in legacy
 SELECT n.order_id
 FROM new_orders n
 LEFT JOIN legacy_orders l ON l.order_id = n.order_id
 WHERE l.order_id IS NULL;
 
--- Kiểm tra key trùng ở đích
+-- Check duplicate keys at target
 SELECT order_id, COUNT(*) AS copies
 FROM new_orders
 GROUP BY order_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Các query chỉ minh họa. Với dữ liệu lớn, cần partition/time window, index và snapshot/transaction consistency để kết quả không bị lệch vì record đang được ghi đồng thời. Không chạy truy vấn nặng trên production mà không ước lượng tải.
+These queries are illustrative. On large datasets, apply partitions/time windows, indexes, and snapshot/transaction consistency so concurrent writes do not skew results. Never run heavy queries on production without estimating load.
 
-Ngoài count, cần so **business invariant** như amount, currency, status, version, createdAt và tenant. Record cùng order_id nhưng số tiền hoặc trạng thái khác vẫn là mismatch.
+Beyond counts, compare **business invariants** such as amounts, currencies, statuses, versions, `createdAt`, and tenants. Records sharing an `order_id` with differing amounts or statuses remain mismatches.
 
-## 36. Java: mô hình hóa quyết định cutover
+## 36. Java: Modeling Cutover Decisions
 
-Một service điều phối migration có thể biểu diễn các trạng thái rõ ràng thay vì dùng nhiều boolean rời rạc:
+A migration coordinator can model explicit states instead of scattered booleans:
 
 ~~~java
 enum MigrationPhase {
@@ -967,9 +967,9 @@ record CutoverEvidence(
 }
 ~~~
 
-Đây là mô hình logic minh họa, không phải thay thế approval workflow hoặc policy engine. Trong hệ thống thật, bằng chứng phải được lấy từ pipeline/metric/audit có nguồn, không nhận một boolean do người dùng gửi tùy ý.
+This is illustrative logic, not a substitute for approval workflows or policy engines. Real systems must source evidence from verified pipelines/metrics/audits rather than accepting arbitrary user-supplied booleans.
 
-### 36.1. Unit test
+### 36.1. Unit Tests
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1003,252 +1003,252 @@ class CutoverEvidenceTest {
 }
 ~~~
 
-Một unit test xác nhận logic cổng; nó không xác minh dữ liệu migration, SLO thật hay quyền bảo mật. Những điều đó cần integration/operational verification.
+Unit tests verify gate logic; they do not verify migrated data, live SLOs, or security permissions. Those require integration and operational verification.
 
-## 37. Chuyển đổi monolith sang microservices theo Strangler pattern
+## 37. Migrating a Monolith to Microservices via the Strangler Pattern
 
-Trong Strangler migration, hệ thống mới thay thế dần từng capability:
-- Gateway/proxy định tuyến một số route sang service mới.
-- Monolith tiếp tục phục vụ phần chưa chuyển.
-- Data ownership được tách từng miền.
-- Consumer/API contracts được duy trì trong thời gian coexistence.
-- Legacy module chỉ bị bỏ khi traffic, data và dependency đã được chuyển.
+In a Strangler migration, the new system replaces capabilities one by one:
+- Gateways/proxies route selected paths to new services.
+- The monolith continues serving unmigrated parts.
+- Data ownership splits domain by domain.
+- Consumer/API contracts stay compatible during coexistence.
+- Legacy modules are deleted only after traffic, data, and dependencies shift.
 
-Một chiến lược ví dụ:
-1. Tách Catalog read API trước vì ít side effect.
-2. Shadow so kết quả và canary theo route.
-3. Chuyển read traffic.
-4. Chuyển write sau khi có source of truth và migration.
-5. Tách Order lifecycle.
-6. Chuyển Payment sau khi hoàn tất security, idempotency và reconciliation.
-7. Decommission module cũ theo từng capability.
+Example sequence:
+1. Extract Catalog read APIs first due to fewer side effects.
+2. Shadow-compare outputs and canary by route.
+3. Shift read traffic.
+4. Shift writes once source of truth and migrations are ready.
+5. Extract Order lifecycle.
+6. Shift Payment after completing security, idempotency, and reconciliation.
+7. Decommission old modules capability by capability.
 
-Không tách toàn bộ database hoặc mọi route cùng lúc. Một lần chuyển đổi nhỏ có blast radius hẹp giúp học và xây năng lực rollback.
+Never split the entire database or every route simultaneously. Small shifts with narrow blast radii build learning and rollback confidence.
 
-## 38. Migration thay nền tảng hoặc cloud provider
+## 38. Platform or Cloud Provider Migrations
 
-Ngoài code/data, còn có:
-- IAM identity và policy.
-- Network topology, IP allowlist, private link.
-- KMS/encryption key và secret.
-- DNS, certificate và load balancing.
-- Storage consistency, object versioning.
-- Backup format và restore compatibility.
-- Monitoring, audit và incident integration.
-- Quota, region availability và provider limits.
+Beyond code/data, address:
+- IAM identities and policies.
+- Network topologies, IP allowlists, private links.
+- KMS/encryption keys and secrets.
+- DNS, certificates, and load balancing.
+- Storage consistency and object versioning.
+- Backup formats and restore compatibility.
+- Monitoring, audits, and incident integrations.
+- Quotas, regional availability, and provider limits.
 
-Tiêu chí cutover cần kiểm tra **không chỉ request thành công** mà cả:
-- Data durability và checksum.
-- Access control và encryption.
-- Backup/restore trên nền tảng mới.
-- Latency theo region.
-- Egress/cross-region cost.
+Cutover criteria must check **more than successful requests**, including:
+- Data durability and checksums.
+- Access controls and encryption.
+- Backups/restores on the new platform.
+- Regional latencies.
+- Egress/cross-region costs.
 - DR/failover.
-- Khả năng xuất dữ liệu nếu cần chuyển tiếp lần nữa.
+- Data portability if another move becomes necessary.
 
-Không xóa tài khoản/cluster cũ trước khi backup, audit và nghĩa vụ lưu trữ được chuyển. Một số cloud resource có thời gian xóa hoặc retention không thể khôi phục.
+Never delete old accounts/clusters before backups, audits, and retention obligations move. Some cloud resources carry irreversible deletion or retention windows.
 
-## 39. Migration thay database engine
+## 39. Database Engine Migrations
 
-Khi đổi PostgreSQL sang một engine khác hoặc managed variant, phải xét:
-- SQL dialect và behavior.
-- Isolation level, locking và transaction.
-- Sequence/identity và default.
-- Timezone, collation, Unicode và decimal.
-- Index, query plan và execution semantics.
-- Stored procedure/trigger/function.
-- CDC/replication behavior.
-- Backup/restore format.
-- Connection pooling và failover.
-- Extension hoặc tính năng đặc thù.
+When migrating PostgreSQL to another engine or managed variant, examine:
+- SQL dialects and behaviors.
+- Isolation levels, locking, and transactions.
+- Sequences/identities and defaults.
+- Timezones, collations, Unicode, and decimals.
+- Indexes, query plans, and execution semantics.
+- Stored procedures/triggers/functions.
+- CDC/replication behaviors.
+- Backup/restore formats.
+- Connection pooling and failover.
+- Engine-specific extensions or features.
 
-Một test suite pass không chứng minh mọi query sản xuất tương đương. Cần query inventory, representative workload, shadow read, data checks và performance test.
+A passing test suite does not guarantee all production queries behave identically. Run query inventories, representative workloads, shadow reads, data checks, and performance tests.
 
-Rollback database engine có thể rất khó nếu dữ liệu mới đã ghi theo semantics không tương thích. Hãy giữ một **migration window** và xác định rõ khi nào cần roll-forward thay vì quay về engine cũ.
+Database engine rollbacks can be extremely hard if new data wrote with incompatible semantics. Keep a **migration window** and define when to roll forward instead of reverting engines.
 
-## 40. Migration thay event broker
+## 40. Event Broker Migrations
 
-Khi chuyển Kafka cluster hoặc queue provider:
-- Inventory producer/consumer group.
-- Map topic/queue, partition và retention.
-- Xác định offset/checkpoint mapping.
-- Kiểm tra ordering, key, retry và DLQ.
-- Đồng bộ message phát sinh trong lúc chuyển.
-- So consumer lag và business completion.
-- Chạy replay thử trên dữ liệu an toàn.
-- Giữ broker cũ ở chế độ đọc đến khi hết retention cần thiết.
-- Thu hồi ACL/secret sau khi consumer cuối đã rời.
+When migrating Kafka clusters or queue providers:
+- Inventory producers/consumer groups.
+- Map topics/queues, partitions, and retention.
+- Define offset/checkpoint mappings.
+- Check ordering, keys, retries, and DLQs.
+- Sync messages emitted during transition.
+- Compare consumer lag and business completion.
+- Test replays safely.
+- Keep the old broker readable until required retention expires.
+- Revoke ACLs/secrets once the final consumer leaves.
 
-Một phương án là bridge/replication tạm thời, nhưng bridge cũng cần idempotency, monitoring và cách tránh loop. Không chạy hai bridge ngược chiều nếu chưa thiết kế loop prevention và message identity.
+Temporary bridges/replication help, yet bridges also need idempotency, monitoring, and loop prevention. Never run bidirectional bridges without loop prevention and message identity designs.
 
-## 41. Ngừng một thành phần cũ: đo cả chi phí và lợi ích
+## 41. Decommissioning a Legacy Component: Measuring Both Cost and Benefit
 
-Giữ legacy có thể phát sinh:
-- VM/DB/license và network.
-- Patch/security updates.
-- Backup/retention.
-- On-call, alert và incident.
-- Kỹ năng/tri thức riêng.
-- Rủi ro do phiên bản runtime hết hỗ trợ.
-- Confusion về source of truth và owner.
+Keeping legacy incurs:
+- VMs/DBs/licenses and networking.
+- Security patches/updates.
+- Backups/retention.
+- On-call, alerts, and incidents.
+- Specialized skills/tribal knowledge.
+- Risks from end-of-life runtimes.
+- Confusion over source of truth and ownership.
 
-Nhưng tắt quá sớm có thể gây:
-- Mất dữ liệu lịch sử.
-- Hỏng report/batch theo chu kỳ.
-- Không thể phục hồi sau migration.
-- Mất bằng chứng audit.
-- Không xử lý được client cũ hoặc dispute.
+Shutting down too early risks:
+- Losing historical data.
+- Breaking periodic reports/batches.
+- Losing post-migration recovery options.
+- Losing audit evidence.
+- Failing to handle legacy clients or disputes.
 
-Một quyết định decommission cần so:
-- Chi phí duy trì legacy trong thời gian chờ.
-- Chi phí archive và restore.
-- Rủi ro để hệ thống cũ tiếp tục chạy.
-- Rủi ro khi xóa và khả năng phục hồi.
-- Hạn pháp lý/contract.
-- Năng lực hỗ trợ sau khi tắt.
+A decommission decision must weigh:
+- Cost of running legacy during the wait period.
+- Cost of archival and restores.
+- Risk of leaving the old system running.
+- Risk of deleting it and recovery feasibility.
+- Legal/contractual deadlines.
+- Post-shutdown support capability.
 
-Mục tiêu là **loại bỏ trách nhiệm thực sự đã kết thúc**, không phải chỉ tắt một VM rồi để lại credential, DNS và database mồ côi.
+The goal is **removing responsibilities that genuinely ended**, not merely stopping one VM while leaving orphaned credentials, DNS, and databases behind.
 
-## 42. Phân biệt rollback ứng dụng, dữ liệu và nghiệp vụ
+## 42. Distinguishing Application, Data, and Business Rollbacks
 
-Một kế hoạch rollback có thể có nhiều lớp:
+A rollback plan can span layers:
 
-| Lớp | Ví dụ hành động | Giới hạn |
+| Layer | Example action | Limitation |
 |---|---|---|
-| Traffic | Route về legacy | DNS/cache/connection có độ trễ |
-| Application | Deploy image trước | Có thể không đọc schema mới |
-| Config/flag | Tắt feature | Không đảo side effect đã phát sinh |
-| Database | Restore snapshot hoặc reverse migration | Có thể mất giao dịch sau snapshot |
-| Event | Replay hoặc transform | Duplicate/order/schema compatibility |
-| Business state | Refund/compensate/reconcile | Không luôn hoàn tác thực tế |
-| Identity/network | Restore route/credential | Có thể tạo security exposure |
+| Traffic | Route back to legacy | DNS/cache/connection delays |
+| Application | Deploy prior image | May fail reading new schemas |
+| Config/flags | Disable feature | Does not undo triggered side effects |
+| Database | Restore snapshot or reverse migrate | May lose post-snapshot transactions |
+| Events | Replay or transform | Duplicates/ordering/schema compatibility |
+| Business state | Refund/compensate/reconcile | Cannot always undo real-world actions |
+| Identity/network | Restore routes/credentials | Can reopen security exposures |
 
-Đừng ghi runbook chỉ có một dòng “rollback deployment”. Cần biết lớp nào đang được khôi phục, dữ liệu nào đã phát sinh và ai phê duyệt thao tác có tác động nghiệp vụ.
+Never write a one-line runbook saying "rollback deployment." Specify which layer recovers, what data was produced, and who approves business-impacting actions.
 
-## 43. Quản trị quyết định trong ngày cutover
+## 43. Decision Governance on Cutover Day
 
-Trước ngày thực hiện:
-- Có change record và phạm vi rõ.
-- Người điều phối, owner kỹ thuật và data owner xác nhận.
-- Đã thử runbook và rollback.
-- Có đủ người trực trong cửa sổ.
-- Các phụ thuộc ngoài tổ chức đã sẵn sàng.
-- Có status channel và quy tắc truyền thông.
-- Có freeze cho thay đổi không liên quan nếu cần.
-- Backup/restore và quyền break-glass được kiểm tra.
+Before execution day:
+- Change record and scope are clear.
+- Coordinator, technical owner, and data owner confirm readiness.
+- Runbooks and rollbacks rehearsed.
+- Sufficient on-call staffing during the window.
+- External dependencies ready.
+- Status channel and communication rules set.
+- Unrelated changes frozen if needed.
+- Backups/restores and break-glass permissions verified.
 
-Trong cutover:
-- Một người điều phối quyết định bước tiếp.
-- Ghi timestamp, revision, cohort và metric.
-- Không chạy thao tác ngoài runbook mà không đánh giá blast radius.
-- Dừng khi stop condition chạm ngưỡng.
-- Không tăng traffic chỉ vì đã hết thời gian trong lịch.
+During cutover:
+- One coordinator authorizes next steps.
+- Record timestamps, revisions, cohorts, and metrics.
+- Never execute off-runbook actions without evaluating blast radius.
+- Stop when stop conditions trip.
+- Never advance traffic merely because scheduled time ran out.
 
-Sau cutover:
-- Xác nhận SLO, business outcome và data integrity.
-- Ghi quyết định giữ/rollback/roll-forward.
-- Theo dõi ticket và incident.
-- Cập nhật source-of-truth registry.
-- Giữ legacy theo cửa sổ đã thống nhất.
-- Chuyển sang decommission khi có bằng chứng.
+Post-cutover:
+- Confirm SLOs, business outcomes, and data integrity.
+- Record keep/rollback/roll-forward decisions.
+- Monitor tickets and incidents.
+- Update the source-of-truth registry.
+- Retain legacy for the agreed window.
+- Proceed to decommission once evidenced.
 
-## 44. Các anti-pattern khi cutover và decommission
+## 44. Cutover and Decommission Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách phòng ngừa |
+| Anti-pattern | Consequence | Prevention |
 |---|---|---|
-| Deploy mới xong là tắt cũ | Chưa đủ chu kỳ nghiệp vụ, mất đường phục hồi | Stabilization window và checklist |
-| Hai hệ thống cùng ghi không có fencing | Split-brain, duplicate, conflict | Một writer có thẩm quyền |
-| Shadow request gây side effect | Payment/order/email trùng | Dry-run và external adapter |
-| Chỉ so HTTP response | Dữ liệu sai nhưng response giống | Business invariant và reconciliation |
-| Rollback code nhưng không xét schema | App cũ lỗi hoặc mất dữ liệu | Expand/contract, compatibility matrix |
-| Bỏ consumer cũ chỉ vì traffic thấp | Batch/seasonal client bị phá | Support window và inventory |
-| Decommission ngay sau canary | Không có đủ bằng chứng | Full cohort, business cycle và audit |
-| Backup chưa thử restore | RPO/RTO không chứng minh được | Recovery drill |
-| Xóa DB trước khi chuyển report | Mất dữ liệu hoặc report lỗi | Data owner sign-off |
-| Giữ legacy vô hạn | Tăng cost và attack surface | Deadline, owner và exit criteria |
-| Tắt route nhưng giữ credential admin | Quyền truy cập còn sót | IAM/secret revocation |
-| Không lưu migration timeline | Không audit/điều tra được | Change ID, evidence và timestamp |
-| Tăng canary theo giờ cố định | Traffic tăng dù metric xấu | Promotion gate theo bằng chứng |
-| Gọi mọi sự cố là rollback | Bỏ qua roll-forward/compensation | Decision tree đã chuẩn bị |
-| Xóa log/trace sau cutover | Không điều tra được hậu quả | Retention và archive policy |
+| Shutting down old immediately after deploy | Misses business cycles, loses recovery path | Stabilization window and checklists |
+| Two systems writing without fencing | Split-brain, duplicates, conflicts | Single authoritative writer |
+| Shadow requests firing side effects | Duplicate payments/orders/emails | Dry-run and external adapters |
+| Comparing HTTP responses alone | Corrupted data behind identical responses | Business invariants and reconciliation |
+| Rolling back code without checking schemas | Old app crashes or loses data | Expand/contract, compatibility matrix |
+| Ignoring old consumers due to low traffic | Breaks batches/seasonal clients | Support windows and inventories |
+| Decommissioning immediately post-canary | Insufficient evidence | Full cohorts, business cycles, audits |
+| Untested backup restores | Unproven RPO/RTO | Recovery drills |
+| Deleting DBs before migrating reports | Lost data or broken reporting | Data owner sign-off |
+| Keeping legacy forever | Rising costs and attack surface | Deadlines, owners, exit criteria |
+| Disabling routes while leaving admin creds | Lingering access exposure | IAM/secret revocation |
+| Omitting migration timelines | Impossible to audit/investigate | Change IDs, evidence, timestamps |
+| Promoting canaries on a fixed clock | Traffic rises despite bad metrics | Evidence-gated promotions |
+| Calling every incident a rollback | Misses roll-forward/compensation | Pre-built decision tree |
+| Purging logs/traces post-cutover | Cannot investigate aftermath | Retention and archival policies |
 
-## 45. Bài tập thực hành
+## 45. Practical Exercises
 
-**Bài A — cutover API:** Legacy phục vụ 100% traffic, service mới đã pass integration test. Hãy lập kế hoạch shadow, canary 1/5/25/50/100%, nêu minimum sample, SLI, data checks và stop conditions.
+**Exercise A — API cutover:** Legacy serves 100% traffic; the new service passed integration tests. Design a shadow plan, 1/5/25/50/100% canary, specifying minimum samples, SLIs, data checks, and stop conditions.
 
-**Bài B — rollback sau khi ghi dữ liệu mới:** Hệ thống mới đã nhận 20.000 đơn và phát event v2. Bản cũ chỉ hiểu v1. Hãy xác định có thể rollback phần nào, phần nào phải giữ reader mới hoặc roll-forward.
+**Exercise B — Rollback after writing new data:** The new system accepted 20,000 orders and emitted v2 events. The old version only understands v1. Determine what can roll back, what must retain new readers, or when to roll forward.
 
-**Bài C — database source of truth:** Một đợt migration đã backfill 99,9% dữ liệu, CDC lag còn 2 phút. Xác định điều kiện cần đạt trước khi chuyển writer và fencing ra sao để tránh hai nguồn ghi.
+**Exercise C — Database source of truth:** A migration backfilled 99.9% of data while CDC lag sits at 2 minutes. Define prerequisites before switching writers and fencing mechanisms to prevent dual writers.
 
-**Bài D — decommission API:** Access log không có request trong 10 ngày nhưng client có thể chạy theo tháng. Thiết kế support window, partner inventory, notification và bằng chứng không còn consumer.
+**Exercise D — API decommission:** Access logs show zero requests for 10 days, yet clients may run monthly. Design support windows, partner inventories, notifications, and zero-consumer evidence.
 
-**Bài E — event broker:** Broker mới nhận message mới, broker cũ còn 5.000 message và 200 message trong DLQ. Xây tiêu chí drain, replay, data validation và ngừng cluster cũ.
+**Exercise E — Event broker:** The new broker receives new messages while the old broker still holds 5,000 messages and 200 DLQ messages. Define drain, replay, validation, and cluster-shutdown criteria.
 
-**Bài F — RTO/RPO:** RTO 60 phút, RPO 5 phút. Rollback application mất 3 phút nhưng backup cách thời điểm lỗi 30 phút. Phân tích availability và data recovery, đề xuất phương án khác.
+**Exercise F — RTO/RPO:** RTO 60 minutes, RPO 5 minutes. Application rollback takes 3 minutes, yet the latest backup is 30 minutes old. Analyze availability vs. data recovery and propose alternatives.
 
-**Bài G — data correctness:** New Orders có cùng số record với legacy nhưng một số amount và status khác. Viết các query/invariant để tìm sai lệch, xử lý currency/rounding và xác định owner quyết định.
+**Exercise G — Data correctness:** New Orders matches legacy row counts, yet several amounts and statuses differ. Write queries/invariants to isolate discrepancies, handle currency/rounding, and assign deciding owners.
 
-**Bài H — shadow traffic:** Thiết kế shadow cho Payment API mà không capture hai lần, không phát email, không ghi audit event thật. Nêu cách mock external provider và bảo vệ PII.
+**Exercise H — Shadow traffic:** Design shadowing for a Payment API without double-capturing, emailing, or recording real audit events. Explain provider mocking and PII protection.
 
-**Bài I — source of truth:** Hai service cùng nghĩ mình là writer cho OrderStatus. Đề xuất fencing token, optimistic version, idempotency và quy tắc reconcile.
+**Exercise I — Source of truth:** Two services both believe they are the writer for `OrderStatus`. Propose fencing tokens, optimistic versions, idempotency, and reconciliation rules.
 
-**Bài J — legacy database:** Hệ thống cũ đã read-only nhưng báo cáo cuối tháng vẫn đọc. Lập lịch decommission và archive, điều kiện restore, retention/legal hold.
+**Exercise J — Legacy database:** The old system is read-only, yet month-end reports still read it. Schedule decommissioning and archival, restore checks, and retention/legal holds.
 
-**Bài K — rollback vs roll-forward:** Schema mới đã được ghi, API cũ không đọc được. Xây decision tree và runbook để chọn hotfix/adapter/roll-forward, đồng thời giới hạn impact.
+**Exercise K — Rollback vs. roll-forward:** New schemas hold written data unreadable by old APIs. Build a decision tree and runbook to choose hotfixes/adapters/roll-forward while limiting impact.
 
-**Bài L — migration cloud:** Chuyển một service sang cloud mới. Kiểm tra IAM, KMS, DNS, private network, backup, cost, telemetry, failover và quyền xóa tài nguyên cũ.
+**Exercise L — Cloud migration:** Migrate a service to a new cloud. Verify IAM, KMS, DNS, private networking, backups, costs, telemetry, failover, and deletion rights for old resources.
 
-## 46. Checklist trước khi bấm chuyển traffic
+## 46. Pre-Traffic-Switch Checklist
 
-- [ ] Phạm vi và cohort được xác định.
-- [ ] Baseline SLI/SLO và business outcomes được lưu.
-- [ ] Contract/schema tương thích với các phiên bản còn hoạt động.
-- [ ] Data backfill và incremental sync đạt điều kiện.
-- [ ] Source of truth và writer fencing rõ.
-- [ ] Shadow/canary không gây duplicate side effect.
-- [ ] Capacity mới chịu được traffic và failure scenario.
-- [ ] IAM, secret, TLS, network và audit đã xác minh.
-- [ ] Dashboard, alert và runbook hoạt động.
-- [ ] Rollback và roll-forward đã được diễn tập.
-- [ ] RTO/RPO phù hợp với phương án thực.
-- [ ] Incident commander, service owner và data owner có mặt.
-- [ ] Stop conditions và quyền quyết định đã rõ.
-- [ ] Reconciliation và business verification sẵn sàng.
-- [ ] Thời điểm và change ID được ghi lại.
+- [ ] Scope and cohorts defined.
+- [ ] Baseline SLIs/SLOs and business outcomes saved.
+- [ ] Contracts/schemas compatible with active versions.
+- [ ] Data backfills and incremental syncs meet criteria.
+- [ ] Source of truth and writer fencing clear.
+- [ ] Shadow/canary generates zero duplicate side effects.
+- [ ] New capacity handles peak traffic and failure scenarios.
+- [ ] IAM, secrets, TLS, networking, and audits verified.
+- [ ] Dashboards, alerts, and runbooks active.
+- [ ] Rollback and roll-forward rehearsed.
+- [ ] RTO/RPO align with actual recovery paths.
+- [ ] Incident commander, service owner, and data owner present.
+- [ ] Stop conditions and decision authority clear.
+- [ ] Reconciliation and business verification ready.
+- [ ] Timestamp and change ID logged.
 
-## 47. Checklist trước khi ngừng legacy
+## 47. Pre-Decommission Checklist
 
-- [ ] Traffic production đã chuyển theo phạm vi.
-- [ ] Client/partner và job định kỳ đã được inventory.
-- [ ] Không còn writer hoặc consumer cần legacy.
-- [ ] Legacy đã read-only và audit xác nhận.
-- [ ] Source of truth mới được data owner xác nhận.
-- [ ] Backfill, CDC, DLQ và reconciliation hoàn tất.
-- [ ] Event replay/retention được giải quyết.
-- [ ] Report, batch, settlement và month-end process đã kiểm tra.
-- [ ] Backup/archive đáp ứng retention và restore.
-- [ ] Legal hold/privacy deletion được xử lý.
-- [ ] Credential, certificate, route và IAM đã có kế hoạch thu hồi.
-- [ ] Alert, dashboard, runbook và catalog đã cập nhật.
-- [ ] Không còn recovery path phụ thuộc server sắp xóa.
-- [ ] Chi phí tiết kiệm và chi phí archive đã được ghi nhận.
-- [ ] Owner và phê duyệt decommission được lưu.
+- [ ] Production traffic shifted per scope.
+- [ ] Clients/partners and periodic jobs inventoried.
+- [ ] No writers or consumers still need legacy.
+- [ ] Legacy set to read-only and verified by audit.
+- [ ] New source of truth confirmed by data owner.
+- [ ] Backfills, CDC, DLQs, and reconciliation completed.
+- [ ] Event replay/retention resolved.
+- [ ] Reports, batches, settlements, and month-end processes verified.
+- [ ] Backups/archives meet retention and restore checks.
+- [ ] Legal holds/privacy deletions handled.
+- [ ] Credential, certificate, route, and IAM revocation planned.
+- [ ] Alerts, dashboards, runbooks, and catalogs updated.
+- [ ] Zero recovery paths depend on servers being deleted.
+- [ ] Cost savings and archive costs documented.
+- [ ] Decommission owner and approvals recorded.
 
-## 48. Ghi nhớ
+## 48. Key Takeaways
 
-- **Cutover, rollback, roll-forward và decommission là bốn quyết định khác nhau**, cần tiêu chí và owner riêng.
-- **Deploy thành công chưa chứng minh chuyển đổi thành công.** Cần SLO, business correctness, data reconciliation và cửa sổ xác minh phù hợp.
-- **Source of truth phải rõ theo loại dữ liệu/aggregate**, có fencing để tránh hai writer cùng hoạt động.
-- **Shadow traffic phải vô hiệu hóa side effects**, nếu không có thể tạo giao dịch, email hoặc payment trùng.
-- **Canary tăng theo bằng chứng và mẫu đủ**, không theo lịch cố định.
-- **Rollback phải xét dữ liệu, event và external effects**; khi không còn an toàn, cần roll-forward/compensation.
-- **RTO và RPO là hai điều kiện khác nhau**; route về nhanh không bảo đảm dữ liệu không mất.
-- **Expand–migrate–contract** giúp phiên bản cũ/mới cùng tồn tại và trì hoãn thay đổi phá hủy đến cuối.
-- **Decommission cần chứng minh không còn consumer, batch, report, replay hay nghĩa vụ lưu trữ.**
-- **Read-only là một giai đoạn kiểm soát**, không tự đồng nghĩa đã ngừng hoặc có thể xóa.
-- **Backup chỉ có giá trị phục hồi khi restore được thử** và dữ liệu đáp ứng chính sách.
-- **Quyền, secret, route, certificate và audit** phải được thu hồi/cập nhật khi kết thúc.
-- **Chi phí dual-run có thời hạn và owner**; giữ legacy vô hạn tạo chi phí và attack surface.
-- **Mọi bước chuyển đổi cần evidence có thể truy lại**, không dựa vào một nhãn xanh hoặc xác nhận miệng.
+- **Cutover, rollback, roll-forward, and decommission are four distinct decisions**, requiring separate criteria and owners.
+- **Successful deployment does not prove successful migration.** SLOs, business correctness, data reconciliation, and appropriate verification windows are required.
+- **Source of truth must be explicit per data type/aggregate**, backed by fencing to prevent concurrent dual writers.
+- **Shadow traffic must disable side effects**, or it risks duplicate transactions, emails, or payments.
+- **Canaries advance on evidence and sufficient samples**, never on fixed timers.
+- **Rollbacks must account for data, events, and external effects**; when reverting is unsafe, use roll-forward/compensation.
+- **RTO and RPO are separate requirements**; fast route switches do not guarantee zero data loss.
+- **Expand–migrate–contract** lets old/new versions coexist and defers destructive changes to the end.
+- **Decommissioning must prove zero remaining consumers, batches, reports, replays, or retention obligations.**
+- **Read-only is a controlled phase**, not synonymous with retired or safe to delete.
+- **Backups hold recovery value only when restores are tested** and data satisfies policy.
+- **Permissions, secrets, routes, certificates, and audits** must be revoked/updated upon completion.
+- **Dual-run costs require deadlines and owners**; leaving legacy indefinitely inflates expenses and attack surfaces.
+- **Every migration step needs traceable evidence**, never a green status badge or verbal confirmation alone.
 
-Một cuộc chuyển đổi kiến trúc thành công không phải là khoảnh khắc hệ thống mới nhận 100% traffic. Đó là khi tổ chức **biết chính xác ai sở hữu dữ liệu và hành vi mới, có thể phục hồi khi điều kiện không đạt, chứng minh các chu kỳ nghiệp vụ đã ổn định, và ngừng thành phần cũ mà không để lại dependency hoặc nghĩa vụ ẩn**.
+A successful architectural migration is not the moment the new system receives 100% of traffic. It is when the organization **knows precisely who owns the new data and behavior, can recover when thresholds fail, proves business cycles are stable, and shuts down legacy components without leaving hidden dependencies or obligations behind**.

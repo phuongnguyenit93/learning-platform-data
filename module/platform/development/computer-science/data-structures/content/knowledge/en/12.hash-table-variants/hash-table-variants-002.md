@@ -1,125 +1,125 @@
-# Băm hoàn hảo cho tập khóa tĩnh
+# Perfect Hashing for Static Key Sets
 
-Một bảng băm thông thường ánh xạ khóa tới các ô trong mảng, nhưng nhiều khóa có thể cùng muốn sử dụng một ô. Khi đó, cấu trúc phải giải quyết **va chạm** bằng nối chuỗi, thăm dò hoặc một cơ chế khác. Nếu **toàn bộ tập khóa đã biết trước và không thay đổi**, ta có thể xây dựng một hàm băm được thiết kế riêng cho tập khóa ấy, sao cho **không có hai khóa trong tập cùng ánh xạ đến một ô**. Đó là ý tưởng của **băm hoàn hảo** (*perfect hashing*).
+An ordinary hash table maps keys to slots in an array, yet multiple keys may want to use the same slot. In that situation, the structure must resolve **collisions** via chaining, probing, or another mechanism. If **the entire key set is known in advance and does not change**, we can construct a hash function tailored specifically to that key set so that **no two keys in the set map to the same slot**. That is the idea behind **perfect hashing**.
 
-Trong chương **Biến thể bảng băm** của mô-đun cấu trúc dữ liệu, bài này đi từ định nghĩa toán học tới cách biểu diễn và xây dựng bằng **băm hoàn hảo hai mức FKS**, rồi phân tích bất biến, độ phức tạp thời gian/bộ nhớ và giới hạn thực tế. Kiến thức này liên hệ với ánh xạ, bảng băm, mảng, cây tìm kiếm và thiết kế chỉ mục dữ liệu.
+In the **Hash Table Variants** chapter of the data structures module, this lesson moves from the mathematical definition to representation and construction via **two-level FKS perfect hashing**, then analyzes invariants, time/space complexity, and practical limitations. This topic connects with maps, hash tables, arrays, search trees, and data index design.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **băm hoàn hảo**, **băm hoàn hảo tối thiểu** và bảng băm động thông thường.
-2. Giải thích tại sao tính chất “không va chạm” chỉ được bảo đảm trên **tập khóa cố định S**.
-3. Xây dựng bảng băm hoàn hảo **hai mức FKS** và tra cứu trong **O(1) trường hợp xấu theo số khóa** sau khi tiền xử lý.
-4. Chứng minh trực giác vì sao phương pháp FKS có thể dùng **O(n) bộ nhớ** và **O(n) thời gian xây dựng kỳ vọng** trong mô hình phù hợp.
-5. Xử lý **khóa không thuộc tập**, khóa trùng ở dữ liệu đầu vào, việc thay đổi khóa và các đánh đổi với những cấu trúc khác.
+1. Distinguish **perfect hashing**, **minimal perfect hashing**, and ordinary dynamic hash tables.
+2. Explain why the "collision-free" property is only guaranteed over a **fixed key set S**.
+3. Construct a **two-level FKS** perfect hash table and perform lookups in **O(1) worst-case time in the number of keys** after preprocessing.
+4. Explain intuitively why the FKS method can achieve **O(n) space** and **O(n) expected build time** in an appropriate model.
+5. Handle **keys outside the set**, duplicate keys in input data, key changes, and trade-offs with other structures.
 
-## 1. Vì sao tập khóa tĩnh tạo ra một cơ hội đặc biệt?
+## 1. Why Does a Static Key Set Create a Special Opportunity?
 
-Giả sử một hệ thống có một tập mã lệnh được định nghĩa cố định trong phiên bản phần mềm:
+Suppose a system has a set of instruction codes fixed for a software release:
 
 ```text
 S = {12, 22, 32, 42}
 
-12 → xử lý lệnh A
-22 → xử lý lệnh B
-32 → xử lý lệnh C
-42 → xử lý lệnh D
+12 → handle command A
+22 → handle command B
+32 → handle command C
+42 → handle command D
 ```
 
-Chương trình cần tra cứu mã lệnh hàng triệu lần, nhưng **không thêm hoặc xóa mã lệnh khi đang chạy**. Một bảng băm thông thường vẫn có thể nhanh trung bình, song có lúc phải đi qua nhiều phần tử bị va chạm. Với tập nhỏ đã biết, ta có thể chọn cách ánh xạ đặc biệt giúp mỗi mã trong S có một vị trí riêng.
+The program needs to look up command codes millions of times, yet **never inserts or deletes command codes at runtime**. An ordinary hash table can still be fast on average, but occasionally must step through colliding elements. For a known static set, we can choose a specialized mapping that gives every code in S its own dedicated location.
 
-Một vài tình huống tập khóa thường gần như tĩnh:
+Some scenarios where key sets are typically static or nearly static:
 
-- Từ khóa và tên toán tử của một trình biên dịch đã cố định theo phiên bản ngôn ngữ.
-- Mã thông điệp hoặc opcode của một giao thức.
-- Bộ nhãn, ID tài nguyên hoặc định danh cấu hình cố định khi đóng gói ứng dụng.
-- Chỉ mục đọc nhiều lần trên một tập dữ liệu chỉ thay đổi giữa các đợt phát hành.
+- Keywords and operator names of a compiler fixed by language version.
+- Message codes or opcodes of a protocol.
+- Sets of labels, resource IDs, or configuration identifiers fixed when packaging an application.
+- Read-heavy indexes over a dataset that only changes between releases.
 
-**Tĩnh không nhất thiết nghĩa là toàn bộ giá trị cũng bất biến.** Có thể giữ tập **khóa** cố định nhưng cập nhật giá trị đi kèm nếu cách bố trí và quy tắc tra cứu không thay đổi. Điều cần cho perfect hashing là các **khóa được hỗ trợ** không bị thêm, xóa hay thay đổi trong quá trình sử dụng hàm đã xây.
+**Static does not necessarily mean all values are immutable.** You can keep the **key** set fixed while updating associated values if the layout and lookup rules remain unchanged. What perfect hashing requires is that the **supported keys** are not added, deleted, or modified while using the constructed function.
 
-### Phân biệt ba yêu cầu
+### Distinguishing Three Requirements
 
-| Bài toán | Điều cần biết | Lựa chọn thường gặp |
+| Problem | What Is Known | Common Choice |
 | --- | --- | --- |
-| Khóa thay đổi liên tục | Có thêm/xóa khóa khi chạy | Bảng băm động, cây tìm kiếm, cấu trúc chỉ mục động |
-| Khóa cố định; tra cứu chính xác liên tục | Biết trước tập khóa S | Băm hoàn hảo hoặc chỉ mục chuyên dụng |
-| Khóa cố định; cần ánh xạ gọn vào đúng n vị trí | Biết n khóa và muốn ít vị trí đích nhất | **Băm hoàn hảo tối thiểu** (*minimal perfect hashing*) |
+| Keys change continuously | Keys inserted/deleted at runtime | Dynamic hash table, search tree, dynamic index structure |
+| Keys fixed; frequent exact lookups | Key set S known in advance | Perfect hashing or specialized index |
+| Keys fixed; need compact mapping into exactly n slots | n keys known and minimal destination slots desired | **Minimal perfect hashing** |
 
-Không phải tập khóa nhỏ nào cũng cần băm hoàn hảo. Với vài phần tử, một bảng tra trực tiếp, câu lệnh `switch`, mảng sắp xếp hoặc duyệt tuyến tính có thể đơn giản hơn. Việc xây một cấu trúc đặc biệt chỉ đáng giá khi lợi ích tra cứu/bộ nhớ hoặc khả năng tạo bảng tĩnh bù được chi phí tiền xử lý.
+Not every small key set needs perfect hashing. With just a few elements, a direct lookup table, `switch` statement, sorted array, or linear scan can be simpler. Building a specialized structure is only worthwhile when lookup/memory benefits or static table generation outweigh preprocessing costs.
 
-## 2. Định nghĩa chính xác: hoàn hảo trên tập S
+## 2. Exact Definition: Perfect on Set S
 
-Gọi `U` là **miền khóa có thể xuất hiện**, `S\subseteq U` là **tập n khóa phân biệt đã biết trước**, `m` là số vị trí trong bảng đích. Một hàm:
+Let `U` be the **universe of possible keys**, `S\subseteq U` be a **known set of n distinct keys**, and `m` be the number of slots in the target table. A function:
 
 \[
 h:U\rightarrow\{0,1,\ldots,m-1\}
 \]
 
-là **hàm băm hoàn hảo cho S** khi:
+is a **perfect hash function for S** when:
 
 \[
 \boxed{\forall x,y\in S,\quad x\ne y\ \Longrightarrow\ h(x)\ne h(y).}
 \]
 
-Nói cách khác, phép hạn chế `h|_S` là một **đơn ánh** (*injective mapping*): mỗi khóa trong S có địa chỉ riêng. Không có yêu cầu h phải không va chạm với **mọi khóa trong U**.
+In other words, the restriction `h|_S` is an **injective mapping**: every key in S gets its own address. There is no requirement for h to be collision-free across **all keys in U**.
 
-### Hệ quả cần nhớ
+### Consequences to Remember
 
-- Ít nhất cần **m ≥ n** vị trí đích nếu mỗi khóa chiếm một vị trí khác nhau.
-- Với khóa **thuộc S**, việc biết h(x) cho ta vị trí được dành riêng cho x.
-- Với khóa **không thuộc S**, h(x) **vẫn trả về một chỉ số** và hoàn toàn có thể trùng vị trí một khóa thuộc S.
-- Tính hoàn hảo **không phải tính chất mật mã**: nó không bảo đảm chống đoán khóa, chống giả mạo, ẩn dữ liệu hay tránh va chạm cho tập khóa khác.
+- At least **m ≥ n** target slots are required if every key occupies a distinct slot.
+- For keys **in S**, knowing h(x) gives the slot reserved exclusively for x.
+- For keys **not in S**, h(x) **still returns an index** and can very well collide with the slot of a key in S.
+- Perfection is **not a cryptographic property**: it does not protect against key guessing, tampering, data leakage, or collisions on another key set.
 
-### Băm hoàn hảo tối thiểu
+### Minimal Perfect Hashing
 
-Nếu `m=n`, hàm băm hoàn hảo được gọi là **băm hoàn hảo tối thiểu** (*minimal perfect hash function — MPHF*). Khi đó, các giá trị `h(x)` với `x\in S` sử dụng **chính xác n chỉ số** `0..n-1`, không dư vị trí đích.
+If `m=n`, a perfect hash function is called a **minimal perfect hash function (MPHF)**. Then the values `h(x)` for `x\in S` use **exactly the n indices** `0..n-1`, with no wasted target slots.
 
-| Khái niệm | Điều kiện trên S | Số vị trí đích |
+| Concept | Condition on S | Number of Target Slots |
 | --- | --- | --- |
-| Băm thông thường | Có thể va chạm | Có thể nhỏ/lớn hơn n, tùy cách tổ chức |
-| **Băm hoàn hảo** | Không va chạm giữa các khóa trong S | `m\ge n` |
-| **Băm hoàn hảo tối thiểu** | Không va chạm và phủ đủ mọi vị trí từ 0 tới n−1 | `m=n` |
+| Ordinary hashing | Collisions allowed | May be smaller or larger than n, depending on layout |
+| **Perfect hashing** | No collisions among keys in S | `m\ge n` |
+| **Minimal perfect hashing** | No collisions and covers every slot from 0 to n − 1 | `m=n` |
 
-**Cẩn thận:** một bảng băm hoàn hảo có thể sử dụng nhiều hơn n ô để xây dựng dễ dàng và giảm va chạm khi chọn hàm. Vì vậy, **hoàn hảo không đồng nghĩa tối thiểu**. Phương pháp FKS hai mức trong bài này là **băm hoàn hảo**, nhưng các bảng phụ thường có chỗ trống; không tự động là MPHF.
+**Be careful:** a perfect hash table may use more than n slots to make construction easier and reduce collisions when picking functions. Thus, **perfect does not imply minimal**. The two-level FKS method in this lesson is **perfect hashing**, but its secondary tables typically contain empty slots; it is not automatically an MPHF.
 
-## 3. Băm hoàn hảo khác bảng băm thông thường như thế nào?
+## 3. How Does Perfect Hashing Differ from an Ordinary Hash Table?
 
-Với bảng băm động, `hash(key)` thường quyết định bucket hoặc ô bắt đầu; nếu va chạm thì tiếp tục tìm bằng thăm dò hoặc nối chuỗi. Chi phí truy vấn có thể tăng theo độ dài chuỗi va chạm.
+In a dynamic hash table, `hash(key)` typically determines an initial bucket or slot; on collision, lookup continues via probing or chaining. Query cost can grow with collision chain length.
 
-Với một hàm băm hoàn hảo đã xây cho S, mỗi khóa hợp lệ được gán tới **một ô duy nhất**, không cần duyệt nhiều phần tử để phân giải va chạm trong tập khóa đã xây.
+With a perfect hash function built for S, each valid key is assigned to **a single unique slot**, without needing to scan multiple elements to resolve collisions within the built key set.
 
 ```text
-Bảng băm thông thường:
+Ordinary hash table:
 12 ─┐
 22 ─┼──→ bucket 2 ──→ [12] → [22] → [32]
-32 ─┘                    phải kiểm tra các phần tử va chạm
+32 ─┘                    must inspect colliding elements
 
-Băm hoàn hảo trên S:
+Perfect hashing on S:
 12 ──────────→ slot 1
 22 ──────────→ slot 6
 32 ──────────→ slot 4
-             mỗi khóa của S có vị trí riêng
+             each key in S has its own slot
 ```
 
-Điều này không có nghĩa **mọi phép xử lý đều O(1) theo mọi đại lượng**. Nếu một khóa là chuỗi dài L ký tự, tính hàm băm hoặc so sánh khóa có thể cần O(L). Phát biểu O(1) thường giả định **khóa số nguyên/từ máy có độ dài giới hạn** và phép tính hash, kiểm tra ô, so sánh khóa có chi phí hằng trong mô hình RAM.
+This does not mean **every operation is O(1) with respect to every parameter**. If a key is a string of length L characters, hashing or comparing the key can take O(L). Saying O(1) usually assumes **fixed-length integer/machine-word keys** where hashing, slot inspection, and key comparison cost constant time in the RAM model.
 
-### Đánh đổi: thời gian xây trước cho tốc độ tra cứu
+### Trade-off: Preprocessing Time for Lookup Speed
 
-| Đặc tính | Bảng băm động thông thường | Băm hoàn hảo cho S tĩnh |
+| Property | Ordinary Dynamic Hash Table | Perfect Hashing for Static S |
 | --- | --- | --- |
-| Khóa mới khi đang chạy | Thường hỗ trợ | Không bảo đảm sau khi thêm; thường phải **xây lại** |
-| Va chạm của khóa đang lưu | Có thể xảy ra, cần xử lý | **Không có** trên tập khóa đã xây |
-| Chi phí tra cứu | Thường O(1) trung bình/kỳ vọng, trường hợp xấu có thể lớn | Có thể O(1) **trường hợp xấu** sau tiền xử lý nếu thiết kế phù hợp |
-| Chi phí chuẩn bị | Thường chèn dần từng khóa | Có bước tìm cấu hình hash thỏa điều kiện |
-| Bộ nhớ | Phụ thuộc tải, bucket, con trỏ hoặc tombstone | Phụ thuộc cách biểu diễn; FKS có thể O(n) ô nhưng có chỗ trống |
-| Cập nhật giá trị của khóa đã có | Thường dễ | Có thể dễ nếu giữ nguyên tập khóa và vị trí |
+| New keys at runtime | Usually supported | Not guaranteed after insertion; usually requires **rebuilding** |
+| Collisions among stored keys | Can occur, must be resolved | **None** on the built key set |
+| Lookup cost | Usually O(1) average/expected, worst case can be large | Can be O(1) **worst-case** after preprocessing if properly designed |
+| Preparation cost | Usually incremental key insertion | Includes a step searching for valid hash parameters |
+| Memory | Depends on load, buckets, pointers, or tombstones | Depends on representation; FKS uses O(n) slots but has empty spaces |
+| Updating the value of an existing key | Usually easy | Can be easy if key set and positions remain unchanged |
 
-**Tra cứu nhanh không phải lý do duy nhất để chọn:** hiệu quả cache, cách biểu diễn khóa, mức tiêu thụ bộ nhớ, thời gian xây dựng lúc triển khai và khả năng cập nhật cũng quan trọng.
+**Fast lookup is not the only reason to choose:** cache efficiency, key representation, memory footprint, build-time deployment cost, and mutability also matter.
 
-## 4. Ví dụ tính tay: tránh va chạm trên bốn khóa
+## 4. Hand-Calculated Example: Avoiding Collisions on Four Keys
 
-Xét lại `S=\{12,22,32,42\}`, `n=4`. Ta xây một mô hình băm hai mức đơn giản để thấy ý tưởng **tách những nhóm bị va chạm**.
+Revisit `S=\{12,22,32,42\}`, `n=4`. Let us build a simple two-level hash model to see the idea of **separating colliding groups**.
 
-**Mức 1:** dùng bốn bucket và `h_1(k)=k\bmod 4`:
+**Level 1:** use four buckets and `h_1(k)=k\bmod 4`:
 
 ```text
 12 % 4 = 0 ─┐
@@ -128,117 +128,117 @@ Xét lại `S=\{12,22,32,42\}`, `n=4`. Ta xây một mô hình băm hai mức đ
 22 % 4 = 2 ─┐
 42 % 4 = 2 ─┴──→ bucket 2: [22, 42]
 
-bucket 1 và bucket 3 rỗng.
+bucket 1 and bucket 3 are empty.
 ```
 
-**Mức 2:** mỗi bucket có `k_i` khóa được cấp một bảng phụ `k_i^2` ô. Với hai bucket có hai khóa, mỗi bảng phụ có bốn ô. Để tính tay, chọn hàm phụ:
+**Level 2:** each bucket with `k_i` keys is allocated a secondary table of `k_i^2` slots. With two buckets having two keys each, each secondary table gets four slots. For hand calculation, pick the secondary function:
 
 \[
 g(k)=\left\lfloor\frac{k}{10}\right\rfloor\bmod 4.
 \]
 
-Trong bucket 0, `g(12)=1` và `g(32)=3` — khác nhau. Trong bucket 2, `g(22)=2` và `g(42)=0` — cũng khác nhau.
+In bucket 0, `g(12)=1` and `g(32)=3` — distinct. In bucket 2, `g(22)=2` and `g(42)=0` — also distinct.
 
 ```text
-Mức 1                            Mức 2
+Level 1                          Level 2
 bucket 0 ──→ [ -- ][ 12 ][ -- ][ 32 ]
-bucket 1 ──→ không có bảng phụ
+bucket 1 ──→ no secondary table
 bucket 2 ──→ [ 42 ][ -- ][ 22 ][ -- ]
-bucket 3 ──→ không có bảng phụ
+bucket 3 ──→ no secondary table
 
-Tra cứu 22:
+Lookup 22:
   h1(22)=2       → bucket 2
-  g(22)=2        → ô 2 của bảng phụ
-  ô đó chứa 22   → tìm thấy
+  g(22)=2        → slot 2 of secondary table
+  slot holds 22  → found
 ```
 
-Ở ví dụ này, số ô mức 2 là `4+4=8`, cộng bốn ô metadata/chỉ mục bucket mức 1. Nó **không tối thiểu** vì có ô trống, nhưng mỗi khóa hợp lệ được lấy bằng một chuỗi phép tính cố định.
+In this example, the number of level-2 slots is `4+4=8`, plus four level-1 bucket metadata/index entries. It is **not minimal** because there are empty slots, yet each valid key is retrieved by a fixed sequence of computations.
 
-**Tìm khóa 52 không thuộc S:** `h_1(52)=0`, `g(52)=1` và ô tương ứng trong bucket 0 chứa **12**. Nếu chỉ đọc giá trị ở ô đích mà không kiểm tra khóa, chương trình có thể **trả nhầm giá trị của 12 cho 52**. Đây là lý do nhiều bảng băm hoàn hảo vẫn phải **lưu khóa hoặc dữ liệu xác thực thành viên** để phân biệt truy vấn ngoài tập.
+**Looking up key 52 not in S:** `h_1(52)=0`, `g(52)=1`, and the corresponding slot in bucket 0 holds **12**. If the program merely reads the value at the target slot without checking the key, it could **mistakenly return 12's value for 52**. This is why many perfect hash tables still **store keys or membership verification data** to distinguish out-of-set queries.
 
-Hàm `g` ở đây được chọn **thủ công cho ví dụ nhỏ**, không phải một họ hàm băm tổng quát bảo đảm cho mọi bộ dữ liệu. Phần tiếp theo giới thiệu một phương pháp ngẫu nhiên có phân tích toán học rõ ràng hơn.
+Function `g` here was chosen **by hand for a small example**, not as a general hash family guaranteed for arbitrary datasets. The next section introduces a randomized method with clearer mathematical analysis.
 
-## 5. Phương pháp FKS hai mức: ý tưởng và bất biến
+## 5. Two-Level FKS Method: Idea and Invariants
 
-**FKS** là tên thường dùng cho phương pháp băm hoàn hảo hai mức của Fredman, Komlós và Szemerédi. Nó tận dụng một điều quan trọng: dù một vài bucket có nhiều khóa, ta có thể phân bổ **bình phương kích thước nhóm** cho bảng phụ của từng bucket; nếu chọn hàm băm phù hợp, tổng số ô phụ vẫn chỉ **O(n)**.
+**FKS** is the common name for the two-level perfect hashing method of Fredman, Komlós, and Szemerédi. It exploits an important observation: even if a few buckets contain multiple keys, we can allocate **the square of the group size** for each bucket's secondary table; if the hash functions are chosen appropriately, the total number of secondary slots remains **O(n)**.
 
-Giả sử S có n khóa **phân biệt**, `n>0`:
+Suppose S has n **distinct** keys, `n>0`:
 
-1. Chọn một hàm băm mức một `h_1` từ **họ hàm băm phổ dụng** (*universal hash family*) để phân n khóa vào **n bucket**.
-2. Đếm `k_i` — số khóa thuộc bucket thứ i.
-3. Nếu tổng `\sum_i k_i^2` quá lớn, chọn hàm `h_1` khác và phân lại.
-4. Với mỗi bucket không rỗng, tạo một bảng phụ có **`m_i=k_i^2` ô** (bucket đơn phần tử có một ô; bucket rỗng không cần bảng phụ).
-5. Chọn một hàm băm phụ `h_{2,i}` cho **riêng bucket i**. Nếu hai khóa của bucket va chạm trong bảng phụ, thử một hàm phụ khác, cho đến khi **không còn va chạm trong bucket đó**.
-6. Lưu tham số `h_1`, các tham số `h_{2,i}`, bảng phụ và các khóa/giá trị cần tra cứu. Sau khi xây xong, các hàm và vị trí **không thay đổi** trong giai đoạn sử dụng tĩnh.
+1. Choose a level-1 hash function `h_1` from a **universal hash family** to distribute n keys into **n buckets**.
+2. Count `k_i` — the number of keys landing in bucket i.
+3. If the sum `\sum_i k_i^2` is too large, pick another `h_1` and redistribute.
+4. For each non-empty bucket, allocate a secondary table of **`m_i=k_i^2` slots** (a single-element bucket gets one slot; empty buckets need no secondary table).
+5. Choose a secondary hash function `h_{2,i}` **specifically for bucket i**. If two keys in that bucket collide in the secondary table, try another secondary function until **no collisions remain in that bucket**.
+6. Store the parameters of `h_1`, the parameters `h_{2,i}`, the secondary tables, and the keys/values needed for lookup. Once built, the functions and positions **do not change** during static usage.
 
-Sơ đồ:
+Diagram:
 
 ```text
-                         S = tập n khóa cố định
+                         S = fixed set of n keys
                                   │
                                   ▼
-                    h1 : n bucket mức một
+                    h1 : n level-1 buckets
                    /         |          \
             bucket 0      bucket 1      bucket 2 ...
-             k0 khóa       k1 khóa       k2 khóa
+             k0 keys       k1 keys       k2 keys
                │             │             │
                ▼             ▼             ▼
-        bảng phụ k0²    bảng phụ k1²   bảng phụ k2²
-        h2,0 riêng      h2,1 riêng      h2,2 riêng
+        secondary k0²   secondary k1²  secondary k2²
+        own h2,0        own h2,1       own h2,2
 
-Tra cứu x:
+Lookup x:
       bucket = h1(x)
       slot   = h2,bucket(x)
-      kiểm tra ô và khóa → trả giá trị hoặc KHÔNG TÌM THẤY
+      check slot and key → return value or NOT FOUND
 ```
 
-### Tại sao cấp k² ô cho nhóm k khóa?
+### Why Allocate k² Slots for a Group of k Keys?
 
-Với một họ hàm băm có tính chất:
+With a hash family satisfying:
 
 \[
 \Pr[h(x)=h(y)]\leq \frac{1}{m}
-\quad \text{với }x\ne y
+\quad \text{for }x\ne y
 \]
 
-khi ánh xạ vào m vị trí, xác suất một cặp khóa phân biệt trong bucket va chạm ở bảng phụ `m=k^2` ô không quá `1/k^2`.
+when mapping into m positions, the probability that a distinct pair of keys in the bucket collides in a secondary table of `m=k^2` slots is at most `1/k^2`.
 
-Bucket có `\binom{k}{2}` cặp khóa khác nhau. Do đó, **số cặp va chạm kỳ vọng** nhỏ hơn:
+The bucket has `\binom{k}{2}` distinct pairs of keys. Therefore, the **expected number of colliding pairs** is less than:
 
 \[
 \binom{k}{2}\frac{1}{k^2}
 =\frac{k-1}{2k}<\frac12 \qquad (k\ge2).
 \]
 
-Số cặp va chạm là số nguyên không âm, nên xác suất có **ít nhất một va chạm** không lớn hơn kỳ vọng đó, tức **nhỏ hơn 1/2**. Như vậy, mỗi lần chọn ngẫu nhiên một hàm phụ phù hợp có xác suất **lớn hơn 1/2** để không có va chạm. Sau trung bình ít hơn hai lần thử, ta chọn được một hàm phù hợp cho bucket đó (với các giả định mô hình).
+Since the number of colliding pairs is a non-negative integer, the probability of having **at least one collision** is no greater than that expectation, i.e. **less than 1/2**. Thus, each random draw of a suitable secondary function has probability **greater than 1/2** of being collision-free. After fewer than two trials on average, we find a valid function for that bucket (under the model assumptions).
 
-Với `k=1`, bảng một ô hiển nhiên không va chạm; với `k=0` không cần bảng. Khóa là **tập tĩnh**, nên sau khi đã tìm được các hàm phụ, không cần giải quyết va chạm trong lúc tra cứu.
+For `k=1`, a one-slot table trivially has no collisions; for `k=0`, no table is needed. Because the key set is **static**, once valid secondary functions are found, no collision resolution is needed during lookups.
 
-### Tiền điều kiện và bất biến sau xây dựng
+### Preconditions and Post-Build Invariants
 
-| Thành phần | Bất biến |
+| Component | Invariant |
 | --- | --- |
-| Tập đầu vào | n khóa **phân biệt**, thuộc miền hàm hash đã định nghĩa |
-| Mức một | Mỗi khóa x được gán **đúng một** bucket `h_1(x)` |
-| Bucket i | Có đúng `k_i` khóa thuộc bucket; bảng phụ có `k_i^2` ô nếu `k_i>0` |
-| Mức hai | Các khóa của cùng bucket có **chỉ số khác nhau** dưới `h_{2,i}` |
-| Dữ liệu tra cứu | Mỗi khóa hợp lệ nằm đúng tại `table[h_1(x)][h_{2,h_1(x)}(x)]` |
-| Khóa không thuộc S | Kết quả phải được xác minh để không trả nhầm giá trị của khóa khác |
-| Trong giai đoạn sử dụng | Không tự ý thêm/xóa hoặc biến đổi khóa khi chưa xây lại bảng |
+| Input set | n **distinct** keys belonging to the defined hash domain |
+| Level 1 | Each key x is assigned to **exactly one** bucket `h_1(x)` |
+| Bucket i | Contains exactly `k_i` keys; secondary table has `k_i^2` slots if `k_i>0` |
+| Level 2 | Keys in the same bucket have **distinct indices** under `h_{2,i}` |
+| Lookup data | Each valid key resides at `table[h_1(x)][h_{2,h_1(x)}(x)]` |
+| Keys outside S | Result must be verified so another key's value is not returned by mistake |
+| During usage phase | Do not arbitrarily insert, delete, or mutate keys without rebuilding |
 
-**Mỗi bucket dùng một hàm phụ riêng** là chi tiết cốt lõi. Nếu ép mọi bucket dùng cùng một hàm phụ, điều kiện không va chạm trên tất cả các bucket có thể khó đạt hơn và không còn trực tiếp áp dụng lập luận xác suất độc lập theo từng nhóm ở trên.
+**Giving each bucket its own secondary function** is a core detail. Forcing every bucket to share a single secondary function can make collision-freedom across all buckets harder to achieve and breaks the direct independent per-group probability argument above.
 
-## 6. Vì sao tổng số ô chỉ O(n)?
+## 6. Why Is the Total Number of Slots Only O(n)?
 
-Việc tạo bảng `k_i^2` ô cho bucket i có vẻ lãng phí: nếu tất cả n khóa dồn vào **một bucket**, bảng phụ cần n² ô. FKS giải quyết bằng bước **chọn lại hàm mức một** cho tới khi phân bố nhóm đủ tốt.
+Allocating a `k_i^2`-slot table for bucket i might seem wasteful: if all n keys landed in **one bucket**, its secondary table would need n² slots. FKS prevents this by **re-selecting the level-1 function** until the group distribution is sufficiently balanced.
 
-Giả sử mức một có **n bucket**, và với mọi cặp khóa khác nhau, xác suất cùng bucket không quá `1/n`. Ta có:
+Suppose level 1 has **n buckets**, and for every pair of distinct keys, the probability of sharing a bucket is at most `1/n`. We have:
 
 \[
 \sum_{i=0}^{n-1}k_i=n.
 \]
 
-Do `k_i^2=k_i+k_i(k_i-1)` nên:
+Because `k_i^2=k_i+k_i(k_i-1)`:
 
 \[
 \sum_i k_i^2
@@ -246,7 +246,7 @@ Do `k_i^2=k_i+k_i(k_i-1)` nên:
   \mathbf{1}[h_1(x)=h_1(y)].
 \]
 
-Lấy kỳ vọng:
+Taking expectation:
 
 \[
 \begin{aligned}
@@ -257,129 +257,129 @@ Lấy kỳ vọng:
 \end{aligned}
 \]
 
-Nghĩa là **kỳ vọng tổng bình phương kích thước các bucket nhỏ hơn 2n**, dù một lần chọn hàm cụ thể có thể cho phân bố tệ.
+This means the **expected sum of squared bucket sizes is less than 2n**, even though one specific function draw could yield a poor distribution.
 
-### Lựa chọn mức một bằng tiêu chí rõ ràng
+### Level-1 Selection with an Explicit Criterion
 
-Ta chỉ chấp nhận `h_1` nếu:
+We accept `h_1` only if:
 
 \[
 \boxed{\sum_i k_i^2\le4n.}
 \]
 
-Từ bất đẳng thức Markov và cận kỳ vọng dưới 2n, xác suất không thỏa ngưỡng 4n **nhỏ hơn 1/2**. Vì vậy, một lần chọn mức một có xác suất **ít nhất 1/2** được chấp nhận; số lần thử kỳ vọng là hằng số.
+By Markov's inequality and the expectation bound below 2n, the probability of failing the 4n threshold is **less than 1/2**. Thus, a level-1 draw has probability **at least 1/2** of being accepted; the expected number of trials is constant.
 
-Khi mức một thỏa điều kiện, tổng số ô của các bảng phụ:
+Once level 1 meets the condition, the total number of secondary table slots is:
 
 \[
 \sum_i m_i=\sum_i k_i^2\le4n.
 \]
 
-Thêm **n mục metadata/bucket ở mức một**, tổng số ô và metadata tỷ lệ **O(n)**. Cận `4n` là một ngưỡng minh họa phổ biến trong phân tích FKS; không có nghĩa mọi triển khai phải dùng chính xác con số ấy.
+Adding **n level-1 bucket/metadata entries**, the total slots and metadata scale as **O(n)**. The `4n` bound is a common illustrative threshold in FKS analysis; not every implementation has to use that exact number.
 
-### Ví dụ phân bố tốt và xấu
+### Good and Bad Distribution Examples
 
-Xét `n=6`:
+Consider `n=6`:
 
-| Kích thước các bucket không rỗng | Tổng `\sum k_i^2` | Đánh giá với ngưỡng `4n=24` |
+| Non-Empty Bucket Sizes | Sum `\sum k_i^2` | Evaluation Against Threshold `4n=24` |
 | --- | ---: | --- |
-| 1, 1, 1, 1, 1, 1 | 6 | Rất tốt; mỗi bảng phụ một ô |
-| 3, 2, 1 | 9 + 4 + 1 = 14 | Chấp nhận |
-| 4, 2 | 16 + 4 = 20 | Chấp nhận |
-| 5, 1 | 25 + 1 = 26 | Loại, chọn lại `h_1` |
-| 6 | 36 | Loại, chọn lại `h_1` |
+| 1, 1, 1, 1, 1, 1 | 6 | Very good; one slot per secondary table |
+| 3, 2, 1 | 9 + 4 + 1 = 14 | Accepted |
+| 4, 2 | 16 + 4 = 20 | Accepted |
+| 5, 1 | 25 + 1 = 26 | Rejected, pick another `h_1` |
+| 6 | 36 | Rejected, pick another `h_1` |
 
-Điểm quan trọng không phải **mỗi bucket phải nhỏ**, mà là **tổng bình phương** phải được kiểm soát. Một vài bucket lớn vẫn chấp nhận được nếu phần còn lại đủ nhỏ.
+The key point is not that **every bucket must be small**, but that the **sum of squares** must be bounded. A few larger buckets are acceptable if the rest are small enough.
 
-### Chi phí xây dựng kỳ vọng
+### Expected Construction Cost
 
-Một lần chọn hàm mức một và phân n khóa vào bucket tốn **O(n)**, cộng O(n) để tính tổng bình phương. Số lần thử mức một kỳ vọng là hằng số, nên tổng chi phí giai đoạn này **O(n) kỳ vọng**.
+Picking a level-1 function and distributing n keys into buckets takes **O(n)**, plus O(n) to compute the sum of squares. The expected number of level-1 trials is constant, so the total cost of this phase is **O(n) expected**.
 
-Với một mức một đã được chấp nhận, tổng dung lượng bảng phụ không quá 4n. Mỗi lần thử hàm phụ trong một bucket phải khởi tạo `k_i^2` ô và thử đặt `k_i` khóa; số lần thử kỳ vọng là hằng số. Tổng thời gian kỳ vọng cho mức hai vì vậy là:
+Given an accepted level-1 mapping, total secondary table capacity is at most 4n. Each secondary trial in a bucket initializes `k_i^2` slots and attempts to place `k_i` keys; the expected number of trials is constant. Total expected time for level 2 is therefore:
 
 \[
 O\left(\sum_i k_i^2\right)=O(n).
 \]
 
-Như vậy, **tổng thời gian xây dựng kỳ vọng là O(n)**, bộ nhớ bảng thành phẩm **O(n)**, với giả định khóa và phép hash có chi phí O(1), dùng một họ hàm băm đủ tính phổ dụng và có thể thử ngẫu nhiên độc lập. **Thời gian xây dựng trường hợp xấu không bị chặn bởi O(n)**, vì có thể phải chọn lại các hàm nhiều lần; đó là lý do phân biệt *expected preprocessing* với *worst-case lookup*.
+Hence, **total expected build time is O(n)** and finished table space is **O(n)**, assuming O(1) key and hash operations, a sufficiently universal hash family, and independent random trials. **Worst-case build time is not bounded by O(n)**, because functions might need to be re-drawn many times; that is why we distinguish *expected preprocessing* from *worst-case lookup*.
 
-## 7. Tra cứu sau xây dựng: chỉ số cố định và xác nhận khóa
+## 7. Lookup After Construction: Fixed Indices and Key Verification
 
-Khi bảng FKS đã xây xong, truy vấn khóa x làm việc theo các bước:
+Once the FKS table is built, querying key x proceeds as follows:
 
 ```text
 lookup(x):
-    nếu tập khóa S rỗng: return NOT_FOUND
+    if key set S is empty: return NOT_FOUND
 
     i = h1(x)
-    nếu bucket i rỗng: return NOT_FOUND
+    if bucket i is empty: return NOT_FOUND
 
     j = h2_i(x)
     candidate = secondary[i][j]
 
-    nếu candidate là ô trống: return NOT_FOUND
-    nếu candidate.key != x: return NOT_FOUND
+    if candidate is empty slot: return NOT_FOUND
+    if candidate.key != x: return NOT_FOUND
     return candidate.value
 ```
 
-Với khóa số nguyên/từ máy có độ dài cố định, sau tiền xử lý, truy vấn cần **một phép băm mức một, một phép băm mức hai và nhiều nhất một phép so sánh khóa ứng viên**. Số thao tác không phụ thuộc vào n, nên thời gian tra cứu là **O(1) trường hợp xấu**, kể cả khi truy vấn một khóa ngoài S (miễn việc kiểm tra thành viên được cài như trên).
+For fixed-length integer/machine-word keys, after preprocessing, a query requires **one level-1 hash, one level-2 hash, and at most one candidate key comparison**. The number of operations does not depend on n, so lookup time is **O(1) worst-case**, even when querying a key outside S (provided membership checking is implemented as above).
 
-### Không thể bỏ qua kiểm tra thành viên
+### Membership Checking Cannot Be Skipped
 
-Hàm băm chỉ không va chạm trên các khóa thuộc **S**. Nếu `z\notin S`, nó vẫn có thể:
+The hash function is only collision-free on keys in **S**. If `z\notin S`, it can still:
 
-- Được đưa vào một bucket rỗng: biết ngay không có.
-- Đi tới ô trống của bảng phụ: biết ngay không có.
-- Đi tới ô chứa khóa `x\in S`: **phải so sánh `z` với `x`**, nếu không sẽ trả nhầm.
+- Land in an empty bucket: immediately known absent.
+- Land in an empty slot of a secondary table: immediately known absent.
+- Land in a slot containing key `x\in S`: **must compare `z` with `x`**, otherwise it will return a wrong result.
 
-Vì vậy, khi cài một **từ điển tra cứu chính xác** bằng perfect hashing, nên lưu đủ khóa để xác nhận hoặc có một cơ chế xác thực **không tạo dương tính giả**. Chỉ có **một chỉ số đích** mà không có thông tin xác nhận thường không đủ để trả lời chính xác truy vấn membership cho mọi khóa ngoài S.
+Therefore, when implementing an **exact lookup dictionary** using perfect hashing, you should store enough key data to confirm or use a verification mechanism **that produces no false positives**. Having only **a target index** without verification information is usually insufficient to answer membership queries accurately for arbitrary keys outside S.
 
-### Chi phí phụ thuộc kiểu khóa
+### Key-Type Dependent Costs
 
-Nếu khóa là số nguyên máy cố định và phép hash là số phép toán hằng, mô hình O(1) theo n phù hợp. Nếu khóa là chuỗi độ dài L, đọc và xử lý toàn bộ chuỗi để tính hash có thể mất **O(L)**; so sánh khóa có thể còn tốn O(L) khi tiền tố dài giống nhau. Khi ấy phát biểu chính xác hơn là **O(1) lượt truy cập bảng nhưng có chi phí xử lý khóa**.
+If keys are fixed-width machine integers and hashing takes a constant number of operations, the O(1) model in n fits well. If keys are strings of length L, reading and processing the full string to compute the hash can take **O(L)**; comparing keys can also take O(L) when long prefixes match. In that case, a more accurate statement is **O(1) table accesses plus key-processing cost**.
 
-### Khi cập nhật giá trị nhưng không cập nhật tập khóa
+### Updating Values Without Changing the Key Set
 
-Một bảng chứa `key → value` có thể thay **value** của một key đã biết tại ô được dành sẵn, mà không thay hash hay thứ tự khóa. Điều đó vẫn giữ tính hoàn hảo trên S. Nhưng nếu thay **key**, thêm key hoặc xóa key khiến tập khóa logic cần phục vụ thay đổi, phải đánh giá lại hợp đồng; cách đơn giản và an toàn là **xây bảng mới** cho tập khóa mới.
+A `key → value` table can update the **value** of a known key at its reserved slot without changing hashes or key placement. That still preserves perfection on S. However, if changing a **key**, adding a key, or deleting a key alters the logical key set being served, the contract must be re-evaluated; the simplest and safest option is to **build a new table** for the new key set.
 
-## 8. Ví dụ cài đặt FKS bằng Python trên tập khóa nguyên tĩnh
+## 8. Python FKS Implementation Example on Static Integer Keys
 
-Đoạn mã dưới đây cài một **static map** hai mức bằng Python. Nó nhận một `dict` có các **khóa nguyên khác nhau** trong đoạn `[0, p)`, với `p=2^{61}-1` là một số nguyên tố. Mỗi hàm băm được tham số hóa bởi `a\ne0` và `b`:
+The code below implements a two-level **static map** in Python. It accepts a `dict` with **distinct integer keys** in `[0, p)`, where `p=2^{61}-1` is a prime number. Each hash function is parameterized by `a\ne0` and `b`:
 
 \[
 h_{a,b,m}(x)=((a x+b)\bmod p)\bmod m.
 \]
 
-Khi `a` được chọn đều trong `1..p-1` và `b` được chọn đều trong `0..p-1`, hai khóa nguyên phân biệt dưới p được đưa tới hai giá trị trung gian **phân biệt, phân bố đều**. Sau khi lấy modulo m (với `m\le p`), xác suất va chạm không vượt `1/m`. Đây là một cách tạo **họ hàm băm phổ dụng** thích hợp cho mô hình minh họa. Bản cài đặt dùng `random.Random(seed)` để có thể tái lập ví dụ, không nhằm tạo bảo đảm mật mã.
+When `a` is drawn uniformly from `1..p-1` and `b` is drawn uniformly from `0..p-1`, two distinct integer keys below p map to two **distinct, uniformly distributed** intermediate values. After taking modulo m (with `m\le p`), the collision probability does not exceed `1/m`. This is a suitable **universal hash family** construction for an illustrative model. The implementation uses `random.Random(seed)` to make examples reproducible, not to provide cryptographic guarantees.
 
-### Cài đặt
+### Implementation
 
 ```python
 import random
 
 
 class StaticFKSMap:
-    """Băm hoàn hảo hai mức cho dict khóa int trong [0, 2**61-1)."""
+    """Two-level perfect hashing for dict with int keys in [0, 2**61-1)."""
 
     PRIME = (1 << 61) - 1
 
     def __init__(self, items, seed=2026):
-        # dict có mỗi khóa nhiều nhất một giá trị.
-        # Bản minh họa không xử lý khóa chuỗi/đối tượng tùy ý.
+        # A dict has at most one value per key.
+        # This demonstration does not handle arbitrary string/object keys.
         if any(type(k) is not int or not (0 <= k < self.PRIME)
                for k in items):
-            raise ValueError("Khóa phải là int trong [0, PRIME)")
+            raise ValueError("Keys must be int in [0, PRIME)")
 
         self._size = len(items)
         self._outer_ab = (0, 0)
-        self._secondary = []  # Mỗi mục: (a, b, list các ô)
+        self._secondary = []  # Each entry: (a, b, list of slots)
         if self._size == 0:
             return
 
         rng = random.Random(seed)
         n = self._size
 
-        # Mức 1: tìm phân bố sao cho tổng k_i^2 <= 4n.
+        # Level 1: find distribution with sum(k_i^2) <= 4n.
         while True:
             a = rng.randrange(1, self.PRIME)
             b = rng.randrange(self.PRIME)
@@ -394,7 +394,7 @@ class StaticFKSMap:
                 self._outer_ab = (a, b)
                 break
 
-        # Mức 2: mỗi group có một bảng phụ riêng k_i^2 ô.
+        # Level 2: each group gets its own secondary table of k_i^2 slots.
         secondary = []
         for group in groups:
             k = len(group)
@@ -404,7 +404,7 @@ class StaticFKSMap:
                 secondary.append((0, 0, []))
                 continue
             if capacity > self.PRIME:
-                raise ValueError("Bảng phụ vượt miền hash minh họa")
+                raise ValueError("Secondary table exceeds demo hash domain")
 
             while True:
                 a = rng.randrange(1, self.PRIME)
@@ -427,12 +427,12 @@ class StaticFKSMap:
 
     @classmethod
     def _index(cls, key, a, b, capacity):
-        # Chỉ gọi khi capacity > 0 và key thuộc miền [0, PRIME).
+        # Only called when capacity > 0 and key is in [0, PRIME).
         return ((a * key + b) % cls.PRIME) % capacity
 
     def _find_entry(self, key):
-        # None được dùng làm dấu "không có cặp".
-        # Mỗi ô có dữ liệu là tuple (key, value), kể cả value=None.
+        # None marks "no entry".
+        # Every occupied slot is a (key, value) tuple, even if value=None.
         if (self._size == 0 or type(key) is not int
                 or not (0 <= key < self.PRIME)):
             return None
@@ -471,93 +471,93 @@ class StaticFKSMap:
 
 
 data = {
-    12: "Lệnh A",
-    22: "Lệnh B",
-    32: "Lệnh C",
-    42: "Lệnh D",
+    12: "Command A",
+    22: "Command B",
+    32: "Command C",
+    42: "Command D",
 }
 
 table = StaticFKSMap(data)
-print(table.get(22))                    # Lệnh B
-print(table.get(32))                    # Lệnh C
+print(table.get(22))                    # Command B
+print(table.get(32))                    # Command C
 print(table.contains(52))               # False
-print(table.get(52, "KHÔNG CÓ"))        # KHÔNG CÓ
+print(table.get(52, "NOT FOUND"))       # NOT FOUND
 print(len(table))                       # 4
 print(table.storage_summary()["keys"]) # 4
 
-# Invariant riêng của FKS: tổng số ô bảng phụ <= 4n.
+# FKS invariant: total secondary slots <= 4n.
 stats = table.storage_summary()
 assert stats["second_level_slots"] <= 4 * stats["keys"]
 
-# Giá trị None vẫn có thể là dữ liệu hợp lệ.
+# None value can still be valid data.
 with_none = StaticFKSMap({7: None, 19: "x"})
 assert with_none.contains(7)
-assert with_none.get(7, "mất") is None
+assert with_none.get(7, "missing") is None
 
 empty = StaticFKSMap({})
 assert not empty.contains(7)
-assert empty.get(7, "không có") == "không có"
+assert empty.get(7, "missing") == "missing"
 ```
 
-### Đọc mã theo bất biến, không chỉ theo cú pháp
+### Reading the Code by Invariants, Not Just Syntax
 
-**Bước mức một:** với n khóa, chương trình thử các cặp hệ số `(a,b)` đến khi phân bố n bucket có tổng bình phương không vượt `4n`. Các bucket chỉ là **dữ liệu tạm lúc xây dựng**; về sau chúng được thay bằng các bảng phụ đã chọn.
+**Level-1 step:** for n keys, the program tries `(a, b)` coefficient pairs until the n-bucket distribution has a sum of squares not exceeding `4n`. Those buckets are merely **temporary build-time data**; later they are replaced by the chosen secondary tables.
 
-**Bước mức hai:** mỗi bucket k khóa tạo một bảng phụ `k²` ô. Nếu có hai khóa cho cùng index, chương trình bỏ bảng tạm và thử tham số mới. Nhờ đó, bảng đã công bố **không có va chạm giữa những khóa thuộc cùng bucket**.
+**Level-2 step:** each bucket of k keys creates a secondary table of `k²` slots. If two keys yield the same index, the program discards the temporary table and tries new parameters. Thus the published table has **no collisions among keys in the same bucket**.
 
-**Lúc tra cứu:** không có vòng thăm dò. Chương trình lấy bucket mức một, rồi index mức hai, cuối cùng kiểm tra `entry[0] == key` để từ chối khóa ngoài S. Kiểm tra `entry is None` tách được **ô trống** khỏi **giá trị hợp lệ là None**.
+**During lookup:** there is no probing loop. The program computes the level-1 bucket, then the level-2 index, and finally checks `entry[0] == key` to reject keys outside S. Checking `entry is None` separates **an empty slot** from **a valid value of None**.
 
-**Lúc xây lỗi:** vùng dữ liệu mức hai được dựng bằng các biến cục bộ. Nếu việc cấp phát `slots` thất bại, lời gọi khởi tạo không trả một bảng hoàn chỉnh sai bất biến. Bản mẫu chưa phải thư viện xử lý mọi giới hạn hệ thống, nhưng nó cho thấy nguyên tắc **chỉ công bố cấu trúc khi đã hoàn thành bước xây dựng**.
+**On build failure:** level-2 storage is constructed using local variables. If allocating `slots` fails, the constructor does not return a partially built table violating invariants. This sample is not a full library handling every system limit, yet it illustrates the principle of **publishing a structure only once construction succeeds**.
 
-### Giới hạn có chủ đích của ví dụ
+### Intentional Limitations of the Example
 
-- Chỉ nhận khóa `int` không âm nhỏ hơn PRIME; **không** tùy ý băm chuỗi thành số rồi mặc định không có va chạm giữa các chuỗi. Nếu hai chuỗi khác nhau đã bị ánh xạ thành cùng một số nguyên trong bước tiền xử lý, FKS trên những số đó **không thể khôi phục sự phân biệt**.
-- Chỉ số và phép nhân được Python hỗ trợ bằng số nguyên lớn; khi chuyển sang C/C++, phải tránh **tràn số** trong `a*x+b` và `k*k`, dùng số học modulo phù hợp, kiểm tra giới hạn cấp phát.
-- Việc chọn hàm dùng thử ngẫu nhiên; không có vòng giới hạn lượt thử trong bản giáo dục. Một hệ thống thực tế có thể thêm ngưỡng thử, báo lỗi/retry hoặc chọn họ hàm khác khi tài nguyên bị giới hạn.
-- Đây là **bảng tĩnh**: không có `insert` hay `delete` sau khi khởi tạo. Các khóa và tham số hash đã chọn không được tự sửa.
-- Hash ở ví dụ nhằm phân bố và chứng minh cấu trúc, **không phải** hàm mật mã hoặc cơ chế bảo vệ chống dữ liệu độc hại.
+- Accepts only non-negative `int` keys smaller than PRIME; **do not** arbitrarily hash strings to integers and assume strings remain collision-free. If two distinct strings were mapped to the same integer during preprocessing, FKS on those integers **cannot recover their distinction**.
+- Indices and multiplications are supported by Python's arbitrary-precision integers; when porting to C/C++, avoid **overflow** in `a*x+b` and `k*k`, use proper modular arithmetic, and check allocation limits.
+- Function selection uses random trials without a retry cap in this educational version. A production system may add a trial limit, fail/retry reporting, or choose another hash family under resource constraints.
+- This is a **static table**: there is no `insert` or `delete` after initialization. Keys and selected hash parameters must not be mutated.
+- Hashing in this example is for distribution and demonstrating the structure, **not** a cryptographic hash or protection against malicious inputs.
 
-## 9. Băm hoàn hảo tối thiểu: nhỏ hơn không có nghĩa đơn giản hơn
+## 9. Minimal Perfect Hashing: Smaller Does Not Mean Simpler
 
-Một **MPHF** ánh xạ n khóa thành **n chỉ số phân biệt** từ 0 đến n−1. Nó không dành các bảng phụ `k_i²` thưa như FKS cơ bản. Tuy nhiên, để xây được ánh xạ tối thiểu cho tập khóa cụ thể, thuật toán thường phải lưu **metadata bổ sung** giúp quyết định index (chẳng hạn thông tin trên đồ thị, các nhãn phụ, các bảng displacement hay các cấu trúc hỗ trợ truy cập).
+An **MPHF** maps n keys to **n distinct indices** from 0 to n − 1. It does not reserve sparse `k_i²` secondary tables like basic FKS. However, to build a minimal mapping for a specific key set, the algorithm typically must store **extra metadata** to compute indices (such as graph structures, auxiliary labels, displacement tables, or helper access structures).
 
 ```text
 S = {cat, dog, fox, owl}
 
-Ví dụ một MPHF có thể là:
+One possible MPHF:
 cat → 2
 dog → 0
 fox → 3
 owl → 1
 
-Tập index được dùng = {0, 1, 2, 3}.
-Không có hai khóa thuộc S chung index.
+Used index set = {0, 1, 2, 3}.
+No two keys in S share an index.
 ```
 
-**Một MPHF không nhất thiết sắp xếp các khóa.** Thứ tự index là kết quả của thuật toán xây dựng, có thể không liên quan thứ tự từ điển, thứ tự chèn hay thứ tự tăng của ID. Nếu ứng dụng cần duyệt theo thứ tự khóa hoặc truy vấn khoảng, bản thân MPHF không cung cấp khả năng đó.
+**An MPHF does not necessarily sort keys.** Index order is an artifact of the build algorithm and may be unrelated to lexicographic order, insertion order, or ascending IDs. If an application needs sorted iteration or range queries, an MPHF alone does not provide that capability.
 
-### Hai khái niệm “tối thiểu” dễ bị nhầm
+### Two Easily Confused "Minimal" Concepts
 
-| Phát biểu | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “MPHF dùng đúng n giá trị đầu ra cho n khóa trong S.” | **Đúng** | Đó là định nghĩa *minimal* theo **phạm vi địa chỉ đích**. |
-| “MPHF không cần lưu bất kỳ metadata nào.” | **Sai** | Hàm phải được biểu diễn bằng dữ liệu/thuật toán; các thuật toán thực tế có chi phí metadata khác nhau. |
-| “MPHF dùng ít bit nhất có thể theo mọi mô hình.” | **Sai** | *Minimal* không đồng nghĩa *minimum-space*. |
-| “MPHF trả giá trị khác biệt cho mọi khóa không thuộc S.” | **Sai** | Bảo đảm không va chạm chỉ áp dụng cho các khóa trong S. |
-| “MPHF tự xác thực được khóa chưa từng có.” | **Sai** | Cần lưu khóa hoặc cơ chế membership khác nếu đòi hỏi câu trả lời chính xác. |
+| "An MPHF uses exactly n output values for n keys in S." | **True** | That is the definition of *minimal* in terms of **output address range**. |
+| "An MPHF needs no metadata stored." | **False** | The function must be represented by data/algorithm; practical algorithms have varying metadata costs. |
+| "An MPHF uses the fewest bits possible under all models." | **False** | *Minimal* does not mean *minimum-space*. |
+| "An MPHF returns distinct values for all keys outside S." | **False** | The collision-free guarantee applies only to keys in S. |
+| "An MPHF verifies unseen keys by itself." | **False** | You must store keys or another membership mechanism if exact answers are required. |
 
-**Bộ nhớ tính đúng nghĩa** gồm không chỉ mảng giá trị tại n vị trí, mà còn hàm/metadata mô tả cách tính index, khóa hoặc thông tin xác nhận thành viên (nếu cần), bộ nhớ đệm xây dựng, và chi phí quản lý dữ liệu. Một MPHF tiết kiệm vị trí đích không đương nhiên tiết kiệm **tổng bộ nhớ** trong mọi bài toán nhỏ.
+**True space accounting** includes not only the n-slot value array, but also the function/metadata describing how to compute indices, keys or membership verification data (if needed), build-time temporary buffers, and data management overhead. An MPHF that saves target slots does not automatically save **total memory** on every small problem.
 
-### Dùng MPHF để truy cập bảng giá trị
+### Using an MPHF to Index a Value Array
 
-Nếu tập khóa được kiểm soát, có thể xây:
+If the key set is controlled, you can build:
 
 ```text
-index = mphf(key)        // trong [0, n)
-value = values[index]    // mảng dài n
+index = mphf(key)        // in [0, n)
+value = values[index]    // array of length n
 ```
 
-Với khóa **được biết chắc thuộc S** do quy trình trước đó xác thực, hai bước này rất thuận tiện. Nhưng nếu client có thể gửi **bất kỳ key nào**, phải thêm kiểm tra:
+For keys **guaranteed to belong to S** by an earlier validation stage, these two steps are very convenient. However, if clients can send **arbitrary keys**, you must add a check:
 
 ```text
 index = mphf(key)
@@ -566,77 +566,77 @@ if keys[index] != key:
 return values[index]
 ```
 
-Nếu muốn chỉ giữ **fingerprint ngắn** thay khóa đầy đủ, có thể giảm bộ nhớ nhưng phải chấp nhận hoặc phân tích kỹ **nguy cơ dương tính giả**. Với yêu cầu membership **chính xác tuyệt đối**, không được thay thế tùy tiện so sánh khóa bằng dấu vân tay có khả năng va chạm.
+If you choose to keep only a **short fingerprint** instead of the full key, you can save memory, but must accept or carefully analyze the **risk of false positives**. When **strictly exact** membership is required, never casually replace key comparison with a collision-prone fingerprint.
 
-## 10. Độ phức tạp và đánh đổi của các phương án
+## 10. Complexity and Trade-offs Among Alternatives
 
-Đặt n là số khóa **phân biệt** trong tập cố định S. Khi nói O(1) theo n, ta giả định khóa là từ máy có độ dài giới hạn và một lần hash, so sánh khóa, đọc ô mảng có chi phí hằng. Với chuỗi hoặc khóa phức tạp, cần cộng thêm chi phí xử lý khóa.
+Let n be the number of **distinct** keys in the fixed set S. When stating O(1) in n, we assume keys are bounded-width machine words and a single hash, key comparison, and array slot access take constant time. For strings or complex keys, add key-processing costs.
 
-| Cấu trúc | Xây dựng | Tra cứu khóa | Bộ nhớ cấu trúc | Thêm/xóa khóa |
+| Structure | Construction | Key Lookup | Structural Memory | Key Insert/Delete |
 | --- | --- | --- | --- | --- |
-| **Mảng không sắp xếp** | O(n) để chép dữ liệu | O(n) trường hợp xấu | O(n) | Thêm cuối có thể nhanh; tìm vị trí xóa O(n) |
-| **Mảng sắp xếp** | O(n log n) bằng sắp xếp so sánh thông thường | O(log n) bằng tìm nhị phân | O(n) | Chèn/xóa có thể dịch O(n) phần tử |
-| **Cây tìm kiếm cân bằng** | O(n log n) khi chèn từng khóa | O(log n) trường hợp xấu | O(n) | O(log n), không tính chi phí giá trị phức tạp |
-| **Bảng băm động thông thường** | O(n) trung bình/kỳ vọng trong điều kiện phù hợp | O(1) trung bình/kỳ vọng, có thể O(n) trường hợp xấu | O(n) theo kích thước bảng được quản lý hợp lý | Có hỗ trợ thay đổi tập khóa |
-| **FKS hoàn hảo hai mức** | **O(n) kỳ vọng** với họ hash phổ dụng | **O(1) trường hợp xấu** sau xây | **O(n)** ô và metadata | Thường **xây lại** khi đổi tập khóa |
-| **MPHF cho n khóa** | Phụ thuộc thuật toán và yêu cầu bộ nhớ | Số lần truy cập cấu trúc thường hằng đối với thuật toán phù hợp | Mảng giá trị n ô **cộng metadata và kiểm tra membership** | Thường cần xây lại khi đổi khóa |
+| **Unsorted array** | O(n) to copy data | O(n) worst-case | O(n) | Appending at end can be fast; finding position to delete is O(n) |
+| **Sorted array** | O(n log n) via comparison sort | O(log n) via binary search | O(n) | Insert/delete may shift O(n) elements |
+| **Balanced search tree** | O(n log n) inserting keys one by one | O(log n) worst-case | O(n) | O(log n), excluding complex value costs |
+| **Ordinary dynamic hash table** | O(n) average/expected under suitable conditions | O(1) average/expected, can be O(n) worst-case | O(n) for properly managed table size | Supports key set changes |
+| **Two-level FKS perfect hashing** | **O(n) expected** with universal hash family | **O(1) worst-case** after build | **O(n)** slots and metadata | Usually **rebuild** on key set changes |
+| **MPHF for n keys** | Depends on algorithm and memory constraints | Often constant structure accesses for suitable algorithms | n-slot value array **plus metadata and membership check** | Usually requires rebuild on key changes |
 
-**Đọc bảng đúng ngữ cảnh:** dòng “bảng băm động O(1) trung bình” không phải bảo đảm không có va chạm; dòng “FKS O(1) trường hợp xấu” **không bao gồm thời gian xây dựng**, không nói rằng mọi khóa chuỗi dài được đọc trong O(1) byte, và không nói bảng hỗ trợ cập nhật khóa tùy ý.
+**Read the table in context:** "dynamic hash table O(1) average" does not guarantee zero collisions; "FKS O(1) worst-case" **excludes build time**, does not say arbitrary long string keys are read in O(1) bytes, and does not say the table supports arbitrary key updates.
 
-### Chi phí nào thực sự bị loại bỏ?
+### What Cost Is Actually Eliminated?
 
-Với FKS đã xây, một khóa x thuộc S được tìm bằng **hai vị trí xác định**. Ta không phải duyệt qua:
+With a built FKS table, a key x in S is found via **two deterministic locations**. We avoid traversing:
 
-- Một danh sách liên kết của bucket có nhiều khóa.
-- Một chuỗi thăm dò tuyến tính/bậc hai/băm kép có độ dài phụ thuộc xung đột.
-- Một đường đi qua cây tìm kiếm có chiều cao log n.
+- A linked list of a bucket containing many keys.
+- A linear/quadratic/double-hashing probe sequence whose length depends on conflicts.
+- A path down a search tree of height log n.
 
-Nhưng cấu trúc vẫn có thể phải đọc metadata của bucket, tính hash theo hai mức và kiểm tra khóa ứng viên. Số truy cập không tăng theo n, chứ **không phải không tốn thời gian**.
+Still, the structure may have to read bucket metadata, compute hashes at both levels, and check the candidate key. The number of accesses does not grow with n, rather than **costing zero time**.
 
-### Không gian FKS nhìn từ ví dụ
+### FKS Space Seen from the Example
 
-Với n khóa, mức một có n vị trí bucket. Tiêu chí `\sum k_i^2\le4n` bảo đảm tổng sức chứa bảng phụ không quá 4n ô. Tổng số **vị trí cấu trúc** vì vậy không vượt một bội hằng của n, nhưng từng vị trí còn có thể chứa:
+With n keys, level 1 has n bucket entries. The criterion `\sum k_i^2\le4n` ensures total secondary capacity is at most 4n slots. Total **structural slots** therefore do not exceed a constant multiple of n, yet each position may also contain:
 
-- Trạng thái ô trống hoặc cặp khóa–giá trị.
-- Tham số hàm băm mức hai của bucket tương ứng.
-- Con trỏ/offset tới bảng phụ.
-- Padding, overhead cấp phát và dữ liệu đối tượng.
+- Empty-slot state or key–value pair.
+- Level-2 hash function parameters for that bucket.
+- Pointer/offset to the secondary table.
+- Padding, allocator overhead, and object data.
 
-Vì vậy, **O(n)** là cận tăng trưởng, không phải cam kết FKS luôn ít byte hơn một bảng băm thường hay một MPHF. Với n rất nhỏ, metadata của nhiều bảng phụ có thể đáng kể.
+Hence **O(n)** is an asymptotic growth bound, not a promise that FKS always uses fewer bytes than an ordinary hash table or an MPHF. For very small n, the metadata of multiple secondary tables can be significant.
 
-### Xây dựng một lần, tra cứu nhiều lần
+### Build Once, Query Many Times
 
-Giả sử bước xây FKS mất thời gian `B(n)`, mỗi truy vấn mất `L_{\mathrm{FKS}}`, và ứng dụng thực hiện Q truy vấn. Tổng chi phí gần đúng:
+Suppose building FKS takes time `B(n)`, each query takes `L_{\mathrm{FKS}}`, and the application executes Q queries. Approximate total cost:
 
 \[
 T_{\mathrm{FKS}}(n,Q)=B(n)+Q\,L_{\mathrm{FKS}}.
 \]
 
-Nếu Q ít, chi phí tìm hàm băm hoàn hảo có thể không đáng so với dùng mảng sắp xếp hay bảng băm thường. Khi Q rất lớn và tập khóa không đổi, đầu tư cho bước xây có thể hợp lý. Tuy nhiên, với cấu trúc thực tế, các **hằng số ẩn** và hiệu năng cache có thể đảo chiều kết quả trên các bộ dữ liệu khác nhau; cần đo trên workload đại diện.
+If Q is small, the cost of finding perfect hash functions may not pay off compared to using a sorted array or ordinary hash table. When Q is very large and the key set is static, investing in the build phase can be worthwhile. Still, in real structures, **hidden constants** and cache performance can flip the outcome across datasets; benchmark on representative workloads.
 
-## 11. Hạn chế trong ứng dụng thật và quy trình lựa chọn
+## 11. Limitations in Real Applications and Selection Process
 
-### 11.1. Tập khóa thay đổi thì điều gì xảy ra?
+### 11.1. What Happens When the Key Set Changes?
 
-Giả sử S = {12, 22, 32, 42} đã có hàm hoàn hảo. Khi thêm khóa mới 52, không có bảo đảm `h(52)` khác mọi vị trí của bốn khóa cũ. Nếu cho phép thêm trực tiếp vào ô va chạm mà không thay cấu trúc, tính hoàn hảo của tập mới **không còn**.
+Suppose S = {12, 22, 32, 42} already has a perfect function. When adding a new key 52, there is no guarantee `h(52)` differs from all four existing slots. Allowing direct insertion into a colliding slot without changing the structure **breaks** perfection for the new set.
 
-Các phương án:
+Options:
 
-1. **Xây lại** hàm/table cho `S'=S\cup\{52\}`, phù hợp khi cập nhật hiếm và có thể thực hiện theo đợt.
-2. Dùng một **bảng băm động nhỏ làm tầng bổ sung** cho khóa mới, rồi định kỳ hợp nhất và xây lại bảng tĩnh; khi đó toàn hệ thống không còn là một bảng hoàn hảo duy nhất.
-3. Chuyển hẳn sang bảng băm động hoặc cây nếu khóa thay đổi thường xuyên.
+1. **Rebuild** the function/table for `S'=S\cup\{52\}`, suited when updates are rare and can be batched.
+2. Use a **small dynamic hash table as an auxiliary layer** for new keys, then periodically merge and rebuild the static table; the overall system is no longer a single perfect hash table.
+3. Switch entirely to a dynamic hash table or tree if keys change frequently.
 
-**Xóa khóa** cũng cần đặc tả. Nếu chỉ đánh dấu “không còn hoạt động” nhưng giữ nguyên khóa và hàm, cấu trúc có thể tiếp tục tra cứu O(1) nhưng cần một bit trạng thái hoạt động. Nếu muốn loại bỏ khóa khỏi bộ xác thực hoặc thu hồi bộ nhớ hoàn toàn, có thể cần xây lại. Một số thuật toán băm động hoàn hảo chuyên biệt hỗ trợ cập nhật, nhưng nằm ngoài phạm vi phương pháp FKS tĩnh ở bài này.
+**Key deletion** also needs specification. If you simply mark an entry "inactive" while keeping the key and function, the structure can keep O(1) lookup at the cost of an active-status bit. If you want to remove the key from the verifier or reclaim memory completely, a rebuild may be necessary. Some specialized dynamic perfect hashing algorithms support updates, but lie outside the scope of static FKS covered here.
 
-### 11.2. Khóa chuỗi và bước mã hóa
+### 11.2. String Keys and the Encoding Step
 
-Trong ví dụ Python, miền khóa là các số nguyên từ 0 tới p−1. Với khóa là chuỗi, hai chuỗi khác nhau **phải còn phân biệt** sau mọi bước chuyển đổi dùng để chọn hàm hoàn hảo. Nếu chỉ áp dụng một hàm băm 32 bit lên hàng triệu chuỗi rồi coi kết quả số nguyên ấy là khóa duy nhất, hai chuỗi khác nhau có thể có cùng mã trung gian; không thuật toán FKS nào có thể tách lại hai giá trị đầu vào đã bị đồng nhất.
+In the Python example, the key universe is integers from 0 to p − 1. For string keys, two distinct strings **must remain distinct** after any transformation used to choose the perfect hash function. If you apply a 32-bit hash to millions of strings and treat the integer result as a unique key, two distinct strings can yield the same intermediate integer; no FKS algorithm can separate two inputs already collapsed together.
 
-Cách xử lý có thể là thiết kế một họ hàm băm hoạt động **trực tiếp trên miền chuỗi**, hoặc đưa ra một cách mã hóa không làm mất thông tin trên tập khóa đã biết, kèm **kiểm tra khóa gốc** khi cần exact lookup. Phải tính chi phí đọc byte của chuỗi và metadata lưu ký tự.
+Remedies include designing a hash family operating **directly on the string domain**, or using a lossless encoding over the known key set accompanied by **original key verification** when exact lookup is required. Account for reading string bytes and storing character metadata.
 
-### 11.3. Khóa trùng trong đầu vào
+### 11.3. Duplicate Keys in Input
 
-Một tập S về mặt toán học **không chứa hai bản sao cùng khóa**. Nếu dữ liệu đến dưới dạng danh sách:
+Mathematically, a set S **never contains two copies of the same key**. If data arrives as a list:
 
 ```text
 (12, "A")
@@ -644,159 +644,159 @@ Một tập S về mặt toán học **không chứa hai bản sao cùng khóa**
 (12, "C")
 ```
 
-trước khi xây phải quyết định:
+before building you must decide:
 
-- **Map:** giữ một giá trị cho khóa 12, ví dụ giá trị cuối hoặc báo lỗi trùng.
-- **Multimap:** nhóm các giá trị dưới khóa 12, rồi băm hoàn hảo trên **tập khóa phân biệt** {12,22}; giá trị của mỗi khóa có thể là một list.
-- **Mỗi bản ghi là một đối tượng có ID riêng:** thay khóa bằng ID bản ghi duy nhất nếu cần phân biệt hai lần xuất hiện.
+- **Map:** keep one value for key 12 (e.g., last value) or report a duplicate error.
+- **Multimap:** group values under key 12, then build perfect hashing over the **distinct key set** `{12, 22}`; each key's value can be a list.
+- **Each record is an object with its own ID:** replace the key with a unique record ID if both occurrences must be distinguished.
 
-Không được tuyên bố có n=3 **khóa phân biệt** khi đầu vào thực tế chỉ có hai khóa khác nhau. Với multimap tĩnh, perfect hashing thường áp dụng cho **khóa nhóm**, còn mỗi nhóm giữ cấu trúc giá trị phù hợp.
+Do not claim n = 3 **distinct keys** when the input actually contains only two distinct keys. For static multimaps, perfect hashing typically applies to **group keys**, while each group holds an appropriate value structure.
 
-### 11.4. Tái lập kết quả và triển khai bảng tạo sẵn
+### 11.4. Reproducibility and Deploying Prebuilt Tables
 
-Vì FKS dùng chọn hàm ngẫu nhiên khi xây, hai lần chạy có thể chọn các tham số và layout khác nhau dù tập khóa không đổi. Điều này **không ảnh hưởng** tới kết quả tra cứu nếu các bảng được dựng đúng. Nếu muốn tạo file dữ liệu tra cứu **ổn định giữa các bản build**, có thể:
+Because FKS uses random function selection during construction, two runs can pick different parameters and layouts even for an unchanged key set. This **does not affect** lookup results if tables are built properly. If you want to generate lookup data files that are **stable across builds**, you can:
 
-- Dùng seed/công cụ xây nhất quán và định nghĩa cách sắp thứ tự khóa đầu vào.
-- Lưu lại **tham số hash, các bảng phụ và số phiên bản định dạng** cùng dữ liệu.
-- Kiểm tra các bất biến, checksum hoặc test vector sau khi nạp.
+- Use a consistent build seed/tool and define an input key ordering.
+- Save **hash parameters, secondary tables, and format version number** alongside the data.
+- Verify invariants, checksums, or test vectors after loading.
 
-Seed cố định có thể hỗ trợ tái lập, nhưng không biến hàm băm thông thường thành hàm mật mã. Khi thay mã hóa khóa, số byte dữ liệu, cách tính hash hoặc phiên bản chương trình, cần xác nhận layout cũ còn tương thích.
+A fixed seed aids reproducibility, but does not turn an ordinary hash function into a cryptographic one. When changing key encoding, data byte width, hash calculation, or program version, confirm whether old layouts remain compatible.
 
-### 11.5. Khóa không thuộc tập: chính xác hay có xác suất?
+### 11.5. Keys Outside the Set: Exact or Probabilistic?
 
-Một MPHF hoặc FKS **không cam kết phát hiện thành viên** chỉ từ chỉ số. Có ba lựa chọn chính:
+An MPHF or FKS **does not guarantee membership detection** from the index alone. There are three main options:
 
-| Cách xác thực | Tính đúng đắn | Bộ nhớ / chi phí |
+| Verification Method | Correctness | Memory / Cost |
 | --- | --- | --- |
-| Lưu **khóa gốc** ở ô và so sánh | Chính xác nếu phép so sánh đúng | Tốn chỗ lưu khóa; với chuỗi có thể tốn theo độ dài |
-| Sử dụng một cấu trúc membership chính xác bên ngoài | Chính xác theo hợp đồng của cấu trúc đó | Thêm cấu trúc và thao tác tra cứu |
-| Chỉ lưu fingerprint ngắn | Có thể **dương tính giả** nếu fingerprint va chạm | Ít bộ nhớ hơn nhưng cần phân tích xác suất lỗi |
+| Store **original key** in slot and compare | Exact if comparison is correct | Costs key storage; for strings, scales with length |
+| Use an external exact membership structure | Exact per that structure's contract | Adds extra structure and lookup operation |
+| Store only a short fingerprint | Can produce **false positives** if fingerprints collide | Less memory, but requires error probability analysis |
 
-Không nên trộn lẫn yêu cầu “xác suất sai rất nhỏ” với yêu cầu “không bao giờ nhận nhầm khóa”, đặc biệt trong cấu hình giao thức, kiểm tra quyền truy cập hay dữ liệu cần tính toàn vẹn cao.
+Do not conflate "very low error probability" with "never misidentifying a key," especially in protocol configurations, access control checks, or high-integrity data.
 
-### 11.6. Khi nào nên, không nên chọn?
+### 11.6. When Should You Choose or Avoid It?
 
-| Yêu cầu thực tế | Khuyến nghị |
+| Practical Requirement | Recommendation |
 | --- | --- |
-| Khóa cố định, tra cứu cực nhiều lần, chấp nhận bước xây riêng | Cân nhắc perfect hashing hoặc MPHF; đo cả build và lookup |
-| Số lượng khóa ít, danh sách rất đơn giản | Duyệt tuyến tính, mảng sắp xếp hoặc switch có thể đủ tốt |
-| Tập khóa cập nhật thường xuyên | Hash map động hoặc cây cân bằng thích hợp hơn |
-| Cần **duyệt theo thứ tự** hoặc truy vấn khoảng | Mảng sắp xếp, cây cân bằng hoặc chỉ mục thứ tự phù hợp |
-| Cần vị trí đích gọn đúng n ô | Cân nhắc MPHF, nhưng đếm cả metadata và kiểm tra khóa |
-| Cần đáp ứng thời gian tra cứu tồi nhất có thể dự đoán | FKS sau tiền xử lý là một lựa chọn mạnh khi giả định khóa cố định được đáp ứng |
-| Không thể có bước xây hoặc không thể dự trù bộ nhớ lúc build | Phân tích kỹ chi phí tiền xử lý, hoặc dùng cấu trúc đơn giản hơn |
+| Fixed keys, huge lookup volume, separate build step acceptable | Consider perfect hashing or MPHF; measure both build and lookup |
+| Small number of keys, very simple list | Linear scan, sorted array, or `switch` may suffice |
+| Key set updated frequently | Dynamic hash table or balanced tree is better suited |
+| Need **sorted iteration** or range queries | Sorted array, balanced tree, or ordered index fits better |
+| Need compact target slots of size exactly n | Consider MPHF, but count metadata and key checking too |
+| Need predictable worst-case lookup time | FKS after preprocessing is a strong choice when static keys hold |
+| Cannot afford a build step or build-time peak RAM | Analyze preprocessing cost carefully, or use a simpler structure |
 
-## 12. Quy trình kiểm tra một bộ băm hoàn hảo
+## 12. Verification Procedure for a Perfect Hash Table
 
-**Đừng chỉ kiểm tra số cặp va chạm bằng 0 rồi kết luận toàn bộ API đúng.** Nên xác minh cả việc tra cứu khóa ngoài tập, khóa/giá trị đặc biệt và sự nhất quán của metadata.
+**Do not just verify zero colliding pairs and declare the entire API correct.** Also verify lookups of keys outside the set, special keys/values, and metadata consistency.
 
-### Checklist cho giai đoạn xây
+### Build Phase Checklist
 
-1. **Đầu vào có n khóa phân biệt thật không?** Nếu có trùng, phải áp dụng chính sách trước khi chọn hàm.
-2. **Họ hàm băm có phù hợp miền khóa không?** Với FKS, cần cận xác suất va chạm đủ mạnh và tham số nằm trong miền hợp lệ.
-3. **Mỗi bucket có đúng k_i khóa không?** Tổng k_i phải bằng n.
-4. **Mức một có thỏa tổng bình phương?** Nếu chọn ngưỡng 4n, phải kiểm tra `sum(k_i²) ≤ 4n`.
-5. **Bảng phụ đúng kích thước?** Với k_i>0, có k_i² ô; với bucket rỗng không được tính hash modulo 0.
-6. **Không còn va chạm nội bộ?** Kiểm tra mỗi khóa của bucket đi tới một vị trí riêng.
-7. **Metadata và slot đã sẵn sàng trước khi công bố?** Nếu lỗi cấp phát, không dùng bảng xây dở.
+1. **Does the input genuinely have n distinct keys?** If duplicates exist, apply policy before selecting functions.
+2. **Does the hash family fit the key domain?** For FKS, you need a sufficiently strong collision probability bound and valid parameter ranges.
+3. **Does each bucket hold exactly k_i keys?** The sum of k_i must equal n.
+4. **Does level 1 satisfy the sum-of-squares bound?** If using threshold 4n, verify `sum(k_i²) ≤ 4n`.
+5. **Are secondary tables sized properly?** For k_i > 0, allocate k_i² slots; for empty buckets, never compute hash modulo 0.
+6. **Zero internal collisions remaining?** Confirm each key in a bucket goes to a distinct slot.
+7. **Are metadata and slots ready before publishing?** If allocation fails, never expose a half-built table.
 
-### Checklist cho giai đoạn tra cứu
+### Lookup Phase Checklist
 
-| Ca thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Mọi khóa thuộc S | Tìm đúng giá trị; không có hai khóa trùng một ô phụ |
-| Khóa không thuộc S, rơi vào bucket rỗng | Trả NOT_FOUND |
-| Khóa không thuộc S, rơi vào ô phụ trống | Trả NOT_FOUND |
-| Khóa không thuộc S, trùng **địa chỉ ô** với khóa của S | **So sánh khóa rồi trả NOT_FOUND** |
-| Giá trị lưu là 0, False hoặc None | Vẫn được xem là giá trị hợp lệ nếu khóa tồn tại |
-| Tập khóa rỗng | Trả NOT_FOUND mà không modulo 0 |
-| Chỉ một khóa | Tìm đúng khóa, mọi khóa khác bị từ chối |
-| Khóa nhỏ nhất/lớn nhất trong miền đã quy định | Hash và so sánh đúng, không tràn số |
-| Cập nhật value nhưng không đổi key | Tra cứu trả value mới mà không thay hàm hash |
+| Every key in S | Returns right value; no two keys share a secondary slot |
+| Key not in S, landing in empty bucket | Returns NOT_FOUND |
+| Key not in S, landing in empty secondary slot | Returns NOT_FOUND |
+| Key not in S, colliding on **slot address** with a key in S | **Compares key and returns NOT_FOUND** |
+| Stored value is 0, False, or None | Still treated as a valid value if key exists |
+| Empty key set | Returns NOT_FOUND without modulo 0 |
+| Single key | Finds that key, rejects all others |
+| Minimum/maximum key in defined domain | Hashes and compares accurately without overflow |
+| Updating value without changing key | Lookup returns new value without changing hash functions |
 
-### Đếm số ô và tính toàn vẹn
+### Counting Slots and Integrity
 
-Với FKS theo ngưỡng `4n`, có thể kiểm tra:
+For FKS with threshold `4n`, we can assert:
 
 \[
 \begin{aligned}
 \sum_i k_i &= n,\\
 \sum_i k_i^2 &\le 4n,\\
-\#\{\text{ô chứa khóa hợp lệ}\} &= n.
+\#\{\text{slots holding valid keys}\} &= n.
 \end{aligned}
 \]
 
-Đồng thời với mỗi khóa x thuộc S, kiểm tra đúng bất biến:
+And for every key x in S, verify the invariant:
 
 \[
 \operatorname{secondary}[h_1(x)]
 \bigl[h_{2,h_1(x)}(x)\bigr].key=x.
 \]
 
-Một cách kiểm thử mạnh hơn là so sánh nhiều truy vấn với **map tham chiếu**: mọi khóa hợp lệ trả đúng giá trị, còn các khóa ngoài tập được lấy mẫu đại diện thì bị từ chối. Đây là cách tìm lỗi triển khai; **chứng minh hàm hoàn hảo trên S** vẫn phải dựa vào việc xác minh **toàn bộ n khóa** khi xây.
+A stronger test compares many queries against a **reference map**: all valid keys return the right values, while representative sampled out-of-set keys are rejected. This catches implementation bugs; **verifying perfection on S** still requires checking **all n keys** during construction.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Kiểm tra định nghĩa
+### Exercise 1 — Checking the Definition
 
-Cho `S=\{4,8,12\}` và `h(x)=x\bmod5`. Hàm h có hoàn hảo trên S không? Có tối thiểu không?
+Given `S=\{4,8,12\}` and `h(x)=x\bmod5`, is function h perfect on S? Is it minimal?
 
-**Đáp án:** `h(4)=4`, `h(8)=3`, `h(12)=2` — ba giá trị khác nhau, nên h **hoàn hảo trên S**. Nhưng m=5 trong khi n=3 nên **không tối thiểu**.
+**Answer:** `h(4)=4`, `h(8)=3`, `h(12)=2` — three distinct values, so h is **perfect on S**. However, m = 5 while n = 3, so it is **not minimal**.
 
-### Bài 2 — Tính chuỗi vị trí trong ví dụ hai mức
+### Exercise 2 — Tracing Positions in the Two-Level Example
 
-Với `S=\{12,22,32,42\}`, mức một `h_1(x)=x\bmod4`, mức hai `g(x)=\lfloor x/10\rfloor\bmod4`, hãy xác định bảng phụ và ô chứa khóa 42.
+With `S=\{12,22,32,42\}`, level 1 `h_1(x)=x\bmod4`, level 2 `g(x)=\lfloor x/10\rfloor\bmod4`, determine the secondary table and slot holding key 42.
 
-**Đáp án:** `h_1(42)=2`, `g(42)=4\bmod4=0`. Khóa 42 nằm trong **bucket 2, ô phụ 0**. Cùng bucket đó có khóa 22 ở ô phụ 2.
+**Answer:** `h_1(42)=2`, `g(42)=4\bmod4=0`. Key 42 sits in **bucket 2, secondary slot 0**. The same bucket holds key 22 at secondary slot 2.
 
-### Bài 3 — Khóa ngoài tập
+### Exercise 3 — Out-of-Set Key
 
-Trong ví dụ bài 2, khóa 52 không thuộc S nhưng cũng đi tới một ô có dữ liệu. Vì sao chỉ đọc giá trị theo chỉ số là chưa đủ?
+In Exercise 2's example, key 52 is not in S yet lands in an occupied slot. Why is simply reading the value at the index insufficient?
 
-**Đáp án:** `h_1(52)=0` và `g(52)=1`, trùng ô có khóa 12. Nếu không so sánh khóa ứng viên, hệ thống có thể **trả nhầm giá trị 12 cho truy vấn 52**.
+**Answer:** `h_1(52)=0` and `g(52)=1`, matching the slot holding key 12. Without comparing candidate keys, the system could **wrongly return key 12's value for query 52**.
 
-### Bài 4 — Tính số ô FKS
+### Exercise 4 — Computing FKS Slot Count
 
-Một tập n=6 khóa được phân vào các bucket có kích thước 3, 2, 1, các bucket còn lại rỗng. Tổng số ô phụ là bao nhiêu? Có thỏa điều kiện ≤4n không?
+A set of n = 6 keys is distributed into buckets of sizes 3, 2, 1, with the rest empty. What is the total number of secondary slots? Does it meet the ≤ 4n condition?
 
-**Đáp án:** `3²+2²+1²=9+4+1=14` ô, nhỏ hơn `4n=24`. Cấu hình mức một được chấp nhận theo tiêu chí này.
+**Answer:** `3²+2²+1²=9+4+1=14` slots, less than `4n=24`. This level-1 configuration is accepted under the criterion.
 
-### Bài 5 — Loại một phân bố xấu
+### Exercise 5 — Rejecting a Bad Distribution
 
-Vẫn n=6, một hàm mức một đưa năm khóa vào bucket 0 và một khóa vào bucket 1. Có nên nhận nó nếu đang dùng ngưỡng 4n?
+Again with n = 6, a level-1 function puts five keys into bucket 0 and one key into bucket 1. Should it be accepted under the 4n threshold?
 
-**Đáp án:** Không. Tổng bình phương là `5²+1²=26>24`; cần chọn hàm mức một khác.
+**Answer:** No. The sum of squares is `5²+1²=26>24`; pick another level-1 function.
 
-### Bài 6 — Vì sao bảng phụ k² ô?
+### Exercise 6 — Why k² Secondary Slots?
 
-Với một bucket k=4 khóa, bảng phụ được cấp bao nhiêu ô theo FKS? Số cặp khóa phân biệt có khả năng va chạm là bao nhiêu? Cận số cặp va chạm kỳ vọng bằng bao nhiêu nếu xác suất mỗi cặp va chạm ≤1/m?
+For a bucket with k = 4 keys, how many secondary slots does FKS allocate? How many distinct pairs of keys can potentially collide? What is the bound on expected colliding pairs if each pair collides with probability ≤ 1/m?
 
-**Đáp án:** Cấp `m=4²=16` ô. Có `\binom{4}{2}=6` cặp; kỳ vọng số cặp va chạm không quá `6/16=3/8<1/2`. Do đó mỗi lần chọn hàm phụ có xác suất thành công hơn 1/2 theo lập luận đã nêu.
+**Answer:** Allocate `m=4²=16` slots. There are `\binom{4}{2}=6` pairs; expected colliding pairs is at most `6/16=3/8<1/2`. Thus each secondary function choice succeeds with probability greater than 1/2 under the stated argument.
 
-### Bài 7 — Phân biệt thời gian
+### Exercise 7 — Distinguishing Time Complexities
 
-Phát biểu “FKS có thời gian O(1) trường hợp xấu” cần được hiểu cho **giai đoạn nào**? Có đúng là toàn bộ quá trình xây và tra cứu chỉ cần O(1) thời gian không?
+To which **phase** does the statement "FKS has O(1) worst-case time" apply? Is it true that the entire build and lookup process takes only O(1) time?
 
-**Đáp án:** Đó là **mỗi phép tra cứu sau khi đã xây xong**, với khóa máy và phép hash/so sánh hằng. **Xây dựng** cần xét n khóa và có chi phí **O(n) kỳ vọng**, không phải O(1); số lần thử ngẫu nhiên có thể lớn trong trường hợp xấu.
+**Answer:** It applies to **each lookup after construction is complete**, assuming machine-word keys and constant-cost hashing/comparison. **Construction** inspects n keys and takes **O(n) expected** time, not O(1); the number of random trials can be large in the worst case.
 
-### Bài 8 — MPHF và bộ nhớ
+### Exercise 8 — MPHF and Memory
 
-Một MPHF của n=100 khóa trả index từ 0 đến 99 không lặp trong S. Có thể kết luận tất cả cấu trúc chỉ tốn đúng 100 ô nhớ và phát hiện mọi khóa lạ mà không cần so sánh không?
+An MPHF for n = 100 keys returns indices from 0 to 99 with no duplicates in S. Can we conclude the entire structure uses only 100 memory slots and detects every unseen key without comparison?
 
-**Đáp án:** Không. Cần lưu **metadata tính hàm** và có thể cần khóa gốc hoặc cấu trúc kiểm tra membership. Chỉ phạm vi index có đúng n vị trí; tổng bộ nhớ và kiểm tra khóa ngoài tập là vấn đề riêng.
+**Answer:** No. You must store **metadata to evaluate the function**, and you may need original keys or a membership checking structure. Only the index range has size n; total memory and checking out-of-set keys are separate issues.
 
-### Bài 9 — Thay đổi tập khóa
+### Exercise 9 — Changing the Key Set
 
-Hệ thống đã xây perfect hash trên 1.000 mã sản phẩm. Hằng ngày có hàng trăm mã được thêm và xóa. Có nên chèn trực tiếp khóa mới vào bảng hoàn hảo cũ và kỳ vọng không bao giờ va chạm?
+A system built a perfect hash over 1,000 product codes. Hundreds of codes are added and deleted daily. Should we insert new keys directly into the old perfect table and expect zero collisions?
 
-**Đáp án:** Không. Tính hoàn hảo được bảo đảm cho **tập khóa cũ**. Hãy cân nhắc bảng băm động, một tầng cập nhật bổ sung hoặc quy trình định kỳ xây lại; quyết định dựa trên tần suất thay đổi và chi phí tiền xử lý.
+**Answer:** No. Perfection was guaranteed for the **old key set**. Consider a dynamic hash table, an auxiliary update layer, or periodic rebuilding; the choice depends on update frequency and preprocessing cost.
 
-### Bài 10 — Map hay multimap?
+### Exercise 10 — Map or Multimap?
 
-Từ khóa `"array"` gắn với các tài liệu `doc1,doc5,doc9` và `"stack"` gắn với `doc2,doc9`. Nếu xây perfect hash trên tập từ khóa tĩnh, một ô phải chứa gì?
+Keyword `"array"` maps to documents `doc1,doc5,doc9` and `"stack"` maps to `doc2,doc9`. If building a perfect hash on the static keyword set, what should each slot contain?
 
-**Gợi ý đáp án:** Perfect hash được xây trên **hai khóa phân biệt** `"array"` và `"stack"`; mỗi ô có thể chứa **danh sách/tập tài liệu** tương ứng. Các giá trị của một từ khóa không phải ba khóa riêng biệt của hàm hoàn hảo.
+**Answer hint:** The perfect hash is built on the **two distinct keys** `"array"` and `"stack"`; each slot can hold the corresponding **list/set of documents**. The multiple values of one keyword are not three separate keys for the perfect hash function.
 
 ---
 
-**Ghi nhớ:** **Băm hoàn hảo** loại bỏ va chạm **trên tập khóa tĩnh S**, không loại bỏ khả năng khóa ngoài tập ánh xạ trùng ô. Phương pháp **FKS hai mức** dùng n bucket ở mức một, các bảng phụ `k_i²` ô và chọn hàm băm ngẫu nhiên để có **O(n) bộ nhớ**, **O(n) thời gian xây dựng kỳ vọng** và **O(1) tra cứu trường hợp xấu** theo số khóa sau tiền xử lý. **Băm hoàn hảo tối thiểu** có đúng n chỉ số đích nhưng vẫn có chi phí metadata và xác nhận membership. Chỉ chọn cách biểu diễn này sau khi xác định rõ **tập khóa có thực sự tĩnh**, yêu cầu về khóa ngoài tập, bộ nhớ và số lần tra cứu.
+**Takeaway:** **Perfect hashing** eliminates collisions **over a static key set S**, without preventing out-of-set keys from mapping onto occupied slots. The **two-level FKS** method uses n level-1 buckets, `k_i²`-slot secondary tables, and randomized hash selection to achieve **O(n) space**, **O(n) expected build time**, and **O(1) worst-case lookup** in the number of keys after preprocessing. **Minimal perfect hashing** uses exactly n target indices yet still incurs metadata and membership-verification costs. Only choose these representations after confirming **the key set is truly static**, along with requirements for out-of-set keys, memory, and query volume.

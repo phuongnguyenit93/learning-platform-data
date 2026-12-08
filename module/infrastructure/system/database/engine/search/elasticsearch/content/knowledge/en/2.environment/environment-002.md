@@ -1,154 +1,154 @@
-# Đối chiếu phiên bản, giấy phép và phạm vi tính năng Elasticsearch
+# Comparing Elasticsearch Versions, Licenses, and Feature Scope
 
-Elasticsearch là công cụ lưu trữ, lập chỉ mục, tìm kiếm và phân tích dữ liệu document phân tán. Trước khi học mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard hay tích hợp Java/Spring Data Elasticsearch, cần xác định **đúng phiên bản**, **đúng giấy phép** và **đúng môi trường triển khai**. Cùng một cú pháp API có thể được tài liệu mô tả nhưng chưa khả dụng trên cluster thực tế do phiên bản, gói thuê bao hoặc loại hình triển khai.
+Elasticsearch is a distributed engine for storing, indexing, searching, and analyzing document data. Before learning mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, or Java/Spring Data Elasticsearch integration, you must identify the **exact version**, **exact license**, and **exact deployment environment**. An API syntax described in documentation may not yet be available on an actual cluster due to version differences, subscription tier, or deployment model.
 
-Trong module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, bài này giúp bạn:
+In the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, this lesson helps you:
 
-1. Phân biệt phiên bản sản phẩm, giấy phép mã nguồn, giấy phép bản phân phối và cấp tính năng.
-2. Chọn nhánh Elasticsearch phù hợp để học, thiết kế ứng dụng và nâng cấp.
-3. Biết những nhóm tính năng thường dùng được với gói Basic và những nhóm phải kiểm tra quyền sử dụng.
-4. Tự đối chiếu trạng thái cluster bằng API trước khi viết code hoặc áp dụng ví dụ trong tài liệu.
+1. Distinguish product version, source code license, distribution license, and feature tier.
+2. Choose an appropriate Elasticsearch branch for learning, application design, and upgrades.
+3. Know which feature groups are typically usable under the Basic tier and which require checking usage entitlements.
+4. Independently inspect cluster status via APIs before writing code or applying documentation examples.
 
-> **Mốc tham chiếu: 29/11/2026.** Bản Elasticsearch tự quản lý được Elastic công bố mới nhất tại thời điểm này là **9.5.7**, phát hành **23/11/2026**. Bảng giấy phép và ma trận tính năng có thể thay đổi; mọi quyết định cho môi trường thực tế cần đối chiếu lại tài liệu chính thức tại thời điểm triển khai.
+> **Reference date: November 29, 2026.** The latest self-managed Elasticsearch version published by Elastic at this point is **9.5.7**, released on **November 23, 2026**. License tables and feature matrices are subject to change; any production decision must be verified against official documentation at deployment time.
 
-## 1. Đối chiếu bốn trục độc lập
+## 1. Comparing Four Independent Axes
 
-| Trục cần kiểm tra | Câu hỏi cần trả lời | Ví dụ |
+| Axis to Verify | Question to Answer | Example |
 |---|---|---|
-| **Phiên bản sản phẩm** | Elasticsearch đang chạy bản nào? API và định dạng index nào được hỗ trợ? | `8.19.x`, `9.5.7` |
-| **Giấy phép mã nguồn/bản phân phối** | Quyền sử dụng, sửa đổi, phân phối phần mềm đến từ điều khoản nào? | AGPLv3, SSPL, ELv2; bản phát hành mặc định theo Elastic License |
-| **Cấp tính năng (subscription/license tier)** | Cluster có quyền sử dụng tính năng nâng cao không? | Basic, trial, Platinum, Enterprise |
-| **Mô hình triển khai** | Ai quản lý node, shard, nâng cấp, backup và tính tiền? | Self-managed, Elastic Cloud Hosted, Serverless |
+| **Product version** | Which Elasticsearch version is running? Which APIs and index formats are supported? | `8.19.x`, `9.5.7` |
+| **Source/distribution license** | Under which terms are rights to use, modify, and distribute the software granted? | AGPLv3, SSPL, ELv2; default release distribution under the Elastic License |
+| **Feature tier (subscription/license tier)** | Is the cluster entitled to use advanced features? | Basic, trial, Platinum, Enterprise |
+| **Deployment model** | Who manages nodes, shards, upgrades, backups, and billing? | Self-managed, Elastic Cloud Hosted, Serverless |
 
-Không suy luận từ một trục sang trục khác. Chẳng hạn, mã nguồn có phần được cung cấp dưới AGPLv3 **không** có nghĩa bản phân phối tải từ Elastic mang toàn bộ giấy phép AGPLv3; có quyền sử dụng Basic **không** có nghĩa mọi chức năng machine learning đều miễn phí; chạy Elasticsearch 9.x **không** có nghĩa Serverless cho phép quản trị shard giống self-managed.
+Do not extrapolate from one axis to another. For example, having part of the source code available under AGPLv3 **does not** mean the distribution downloaded from Elastic carries AGPLv3 across the whole package; having Basic entitlements **does not** mean all machine learning capabilities are free; running Elasticsearch 9.x **does not** mean Serverless allows shard administration the same way self-managed does.
 
-## 2. Phiên bản Elasticsearch và khả năng tương thích
+## 2. Elasticsearch Versions and Compatibility
 
-### 2.1. Hiểu cách đọc số phiên bản
+### 2.1. Understanding Version Numbers
 
-Thông thường, số hiệu được viết theo dạng `MAJOR.MINOR.PATCH`:
+Version numbers are typically written in `MAJOR.MINOR.PATCH` format:
 
-- **Major** (`8` → `9`): có thể có thay đổi không tương thích, API hoặc cấu hình bị loại bỏ; phải đọc hướng dẫn nâng cấp.
-- **Minor** (`9.4` → `9.5`): thường bổ sung tính năng và cải tiến; vẫn cần đọc release notes, deprecations và compatibility.
-- **Patch** (`9.5.6` → `9.5.7`): chủ yếu sửa lỗi hoặc bảo mật; nên chọn bản vá được hỗ trợ mới nhất của nhánh mục tiêu.
+- **Major** (`8` → `9`): may introduce breaking changes and removed APIs or settings; always read the upgrade guide.
+- **Minor** (`9.4` → `9.5`): typically adds features and improvements; still review release notes, deprecations, and compatibility.
+- **Patch** (`9.5.6` → `9.5.7`): mainly bug fixes or security patches; prefer the latest supported patch of the target branch.
 
-Đây là cách diễn giải để quản lý phiên bản, **không phải cam kết rằng mọi thay đổi đều tuân thủ SemVer một cách tuyệt đối**. Một số bản phát hành thuộc các nhánh khác nhau có thể được phát hành không theo thứ tự số hiệu; lộ trình nâng cấp phải tuân theo hướng dẫn của Elastic.
+This is a practical interpretation for version management, **not a guarantee that every change strictly follows SemVer**. Some releases across different branches may be published out of numerical order; upgrade paths must follow Elastic's official guidance.
 
-| Nhánh | Vai trò trong bài học | Lưu ý sử dụng |
+| Branch | Role in This Lesson | Usage Notes |
 |---|---|---|
-| `7.17.x` | Nhận diện hệ thống cũ, kịch bản di chuyển | Không dùng API/cấu hình 7.x làm mặc định cho project 9.x. Khi nâng lên 9.x phải đi qua nhánh 8.x được hỗ trợ. |
-| `8.19.x` | Nhánh 8.x cuối, bước đệm lên 9.1+ | Rà soát deprecated API, dữ liệu index cũ và chạy Upgrade Assistant. |
-| `9.0.x` | Major 9 ban đầu | Có ngoại lệ cho phép nâng từ `8.18.x` lên `9.0.x` theo hướng dẫn tương ứng. |
-| `9.5.7` | Mốc phát hành self-managed mới nhất vào 29/11/2026 | Phù hợp làm mốc tham khảo cho lab mới nếu môi trường, plugin và client đáp ứng yêu cầu. |
+| `7.17.x` | Recognizing legacy systems, migration scenarios | Do not use 7.x APIs/configs as defaults for 9.x projects. Upgrading to 9.x must pass through a supported 8.x branch. |
+| `8.19.x` | Final 8.x branch, stepping stone to 9.1+ | Review deprecated APIs, legacy index data, and run Upgrade Assistant. |
+| `9.0.x` | Initial major 9 release | Has a specific exception allowing upgrades from `8.18.x` to `9.0.x` per its upgrade guide. |
+| `9.5.7` | Latest self-managed release as of Nov 29, 2026 | Suitable reference baseline for new labs if the environment, plugins, and clients meet requirements. |
 
-### 2.2. Quy tắc nâng cấp đáng nhớ
+### 2.2. Key Upgrade Rules to Remember
 
-Khi nâng từ Elasticsearch 8.x lên **9.1.0 trở lên**, cluster cần ở **8.19.x** trước khi nâng major. Riêng đường lên **9.0.x** có hỗ trợ bắt đầu từ **8.18.x** theo điều kiện được công bố. Từ 7.17 lên 9.x cần thực hiện hai chặng nâng cấp, thông qua 8.19.x. Không hỗ trợ downgrade một cluster đã nâng lên bản cao hơn về bản thấp hơn.
+When upgrading from Elasticsearch 8.x to **9.1.0 or higher**, the cluster must be on **8.19.x** before the major upgrade. Separately, the path to **9.0.x** supports starting from **8.18.x** under published conditions. Going from 7.17 to 9.x requires a two-hop upgrade through 8.19.x. Downgrading a cluster that has already been upgraded to a higher version back to a lower version is not supported.
 
 ```text
-Hệ thống 7.17  →  8.19.x  →  9.5.x
-Hệ thống 8.18  →  8.19.x  →  9.5.x
-Hệ thống 8.18  →  9.0.x   (ngoại lệ riêng cho 9.0)
+7.17 system  →  8.19.x  →  9.5.x
+8.18 system  →  8.19.x  →  9.5.x
+8.18 system  →  9.0.x   (specific exception for 9.0)
 ```
 
-Trước khi nâng:
+Before upgrading:
 
-1. Kiểm tra bản nguồn, bản đích và **đường nâng cấp chính thức**, kể cả thứ tự thời điểm phát hành.
-2. Đọc breaking changes, deprecation logs; chạy **Upgrade Assistant** của Kibana khi áp dụng.
-3. Kiểm tra các index tạo từ phiên bản quá cũ, yêu cầu reindex, plugin, cấu hình và phương án snapshot/restore.
-4. Thử trong staging với truy vấn thật, đối chiếu mapping, analyzer, kết quả search, ứng dụng Java và quy trình rollback bằng phục hồi/migration đã chuẩn bị. Đừng coi downgrade là kế hoạch rollback.
+1. Verify source version, target version, and the **official upgrade path**, including release chronology.
+2. Read breaking changes and deprecation logs; run Kibana's **Upgrade Assistant** when applicable.
+3. Check indices created on very old versions, reindex requirements, plugins, settings, and snapshot/restore plans.
+4. Test in staging with real queries, comparing mappings, analyzers, search results, Java applications, and a prepared restore/migration rollback procedure. Never treat a downgrade as a rollback plan.
 
-### 2.3. Tương thích Elastic Stack và ứng dụng Java
+### 2.3. Elastic Stack and Java Application Compatibility
 
-Với các thành phần Elastic Stack cùng đợt cài mới (Elasticsearch, Kibana, Logstash, Beats...), hướng dẫn cài đặt của Elastic yêu cầu **cùng phiên bản**; chỉ áp dụng khác phiên bản khi có ngoại lệ tương thích được tài liệu xác nhận. Node trong cluster và các thành phần đang rolling upgrade cũng phải tuân theo quy tắc riêng.
+For Elastic Stack components installed together (Elasticsearch, Kibana, Logstash, Beats, etc.), Elastic's installation documentation requires matching **the same version**; mixed versions are only valid where documented compatibility exceptions apply. Nodes in a cluster and components undergoing a rolling upgrade must also follow specific rules.
 
-Elasticsearch server đi kèm **JVM đã đóng gói**; nên sử dụng JVM này khi tự vận hành. Không suy ra rằng phải cài JDK 27 cho ứng dụng Java chỉ vì một bản vá server dùng JDK 27. Đó là hai tiến trình và hai ma trận tương thích khác nhau.
+The Elasticsearch server ships with a **bundled JVM**; use this JVM when self-managing. Do not assume you must install JDK 27 for your Java application just because a server patch uses JDK 27. They are two separate processes with two separate compatibility matrices.
 
-Với ứng dụng:
+For applications:
 
-- **Elasticsearch Java API Client**: ưu tiên client cùng **major `9.x`** cho server `9.x` và kiểm tra minor khi muốn dùng API mới. Tài liệu client yêu cầu Java **17 trở lên**. Đừng dùng thư viện cũ `RestHighLevelClient` làm lựa chọn mặc định cho project mới.
-- **Client 8.x gọi server 9.x**: có cơ chế REST API compatibility giúp nâng cấp theo giai đoạn; cơ chế này chủ yếu bảo toàn định dạng request/response cho những trường hợp được hỗ trợ, **không đảm bảo mọi khác biệt hành vi hoặc tính năng mới**.
-- **Spring Data Elasticsearch**: kiểm tra bảng tương thích Spring Data release train, Elasticsearch và Spring Framework cùng BOM của Spring Boot. Chẳng hạn, tài liệu Spring Data tại mốc tham chiếu liệt kê dòng `6.2.x` (release train `2026.1`) gắn với Elasticsearch `9.5.x`; không tự gán một phiên bản Spring Data bất kỳ cho server 9.x.
+- **Elasticsearch Java API Client**: prefer a client on the same **`9.x` major** for a `9.x` server, and check the minor version when adopting newer APIs. Client documentation requires Java **17 or higher**. Do not choose the legacy `RestHighLevelClient` library as the default for new projects.
+- **8.x client calling a 9.x server**: REST API compatibility mechanisms support phased upgrades; this primarily preserves request/response formats for supported cases and **does not guarantee coverage for behavioral differences or new features**.
+- **Spring Data Elasticsearch**: consult the compatibility matrix for Spring Data release train, Elasticsearch, and Spring Framework along with the Spring Boot BOM. For instance, Spring Data documentation at the reference date lists the `6.2.x` line (`2026.1` release train) aligned with Elasticsearch `9.5.x`; do not arbitrarily pair any Spring Data version with a 9.x server.
 
-## 3. Giấy phép mã nguồn khác với quyền dùng tính năng
+## 3. Source Code Licenses Differ from Feature Entitlements
 
-### 3.1. Lịch sử giấy phép cần biết
+### 3.1. Licensing History You Should Know
 
-| Thời điểm/dòng sản phẩm | Ý nghĩa |
+| Period / Product Line | Meaning |
 |---|---|
-| Trước thay đổi tại `7.11` | Từng có phần mã nguồn và bản phân phối Elasticsearch theo Apache License 2.0. |
-| Từ `7.11` (2021) | Elastic ngừng phát hành bản Elasticsearch Apache 2.0 chính thức; phần mã nguồn tương ứng được cung cấp theo SSPL và Elastic License 2.0 (ELv2). |
-| Từ thay đổi công bố năm 2024 | Elastic bổ sung **AGPLv3** — giấy phép nguồn mở được OSI phê duyệt — làm lựa chọn cho **phần mã nguồn miễn phí được áp dụng**, bên cạnh SSPL và ELv2. |
-| Bản phân phối Elasticsearch mặc định do Elastic phát hành hiện nay | Elastic ghi rõ bản phát hành tải về chịu **Elastic License**; việc mã nguồn có lựa chọn AGPLv3 không tự đổi giấy phép của binary phát hành. |
+| Before the `7.11` change | Portions of Elasticsearch source code and distributions were released under Apache License 2.0. |
+| From `7.11` (2021) | Elastic stopped releasing official Apache 2.0 Elasticsearch builds; corresponding source code was made available under SSPL and Elastic License 2.0 (ELv2). |
+| From the 2024 announcement | Elastic added **AGPLv3** — an OSI-approved open source license — as an option for **applicable free source code**, alongside SSPL and ELv2. |
+| Current default Elasticsearch distribution released by Elastic | Elastic states that the downloadable release is governed by the **Elastic License**; having an AGPLv3 option on source code does not automatically change the license of the distributed binary. |
 
-Ba thuật ngữ dễ nhầm:
+Three easily confused terms:
 
-- **AGPLv3**: một lựa chọn giấy phép nguồn mở áp dụng cho phạm vi mã nguồn mà Elastic công bố.
-- **SSPL**: giấy phép mã nguồn có nghĩa vụ riêng, không phải giấy phép nguồn mở được OSI phê duyệt.
-- **ELv2 (Elastic License 2.0)**: điều khoản gắn với bản phân phối mặc định; cho phép nhiều hoạt động sử dụng miễn phí nhưng đặt ra hạn chế cụ thể (ví dụ với dịch vụ cung cấp Elasticsearch được quản lý cho bên thứ ba). Khi phân phối lại hoặc xây dựng dịch vụ thương mại cần đọc nguyên văn điều khoản áp dụng.
+- **AGPLv3**: an open source license option applying to the scope of source code published by Elastic.
+- **SSPL**: a source-available license with specific obligations; not an OSI-approved open source license.
+- **ELv2 (Elastic License 2.0)**: terms attached to the default distribution; permits broad free usage while placing specific restrictions (for instance, on providing Elasticsearch as a managed service to third parties). When redistributing or building commercial offerings, read the full text of the applicable terms.
 
-**Giấy phép phần mềm** trả lời câu hỏi về quyền sử dụng, chỉnh sửa, phân phối và cung cấp dịch vụ. **Subscription** trả lời câu hỏi một cluster được bật tính năng nào và có mức hỗ trợ nào. Hai vấn đề phải được xét riêng. Gói miễn phí cũng có nghĩa vụ tuân thủ giấy phép; bản trả phí không tự thay đổi toàn bộ nghĩa vụ pháp lý đối với phần mềm.
+**Software licensing** answers questions about rights to use, modify, distribute, and offer as a service. **Subscription** answers which features a cluster may enable and what level of support applies. Both must be evaluated separately. Free tiers still carry license compliance obligations; paid subscriptions do not automatically alter all legal obligations governing the software.
 
-### 3.2. Các cấp quyền sử dụng tính năng trong self-managed
+### 3.2. Feature Entitlement Tiers in Self-Managed
 
-| Cấp | Phạm vi hiểu đúng | Lưu ý |
+| Tier | Proper Scope | Notes |
 |---|---|---|
-| **Basic** (Free and Open) | Miễn phí, license mặc định **không hết hạn** trên cài đặt self-managed mới; gồm nhiều chức năng tìm kiếm, phân tích, vận hành và bảo mật nền tảng. | Không đồng nghĩa mọi tính năng của Elastic đều có sẵn. |
-| **Trial** | Cho dùng thử tính năng trong **30 ngày**, thông thường kích hoạt một lần trên mỗi major version. | Hết trial hoặc license trả phí, cluster quay về quyền Basic; tính năng ngoài Basic không tiếp tục dùng được. |
-| **Platinum** | Cấp thương mại cho nhiều khả năng nâng cao. | Theo bảng self-managed năm 2026, chỉ còn dành cho **khách hàng hiện hữu**; cần đối chiếu hợp đồng. |
-| **Enterprise** | Cấp thương mại cho nhu cầu nâng cao, mở rộng. | Không mặc định mọi dịch vụ bên ngoài/mô hình AI hoặc hạ tầng đều được bao gồm trong giá license. |
-| **Gold** | Cấp lịch sử. | Đã ngừng bán cho khách hàng self-managed mới; không nên thiết kế lab mới với giả định có thể đăng ký Gold. |
+| **Basic** (Free and Open) | Free, default **non-expiring** license on new self-managed installs; includes core search, analytics, operations, and foundational security features. | Does not mean every Elastic feature is included. |
+| **Trial** | Enables trial features for **30 days**, typically activated once per major version. | Once a trial or paid license expires, the cluster reverts to Basic entitlements; features outside Basic stop working. |
+| **Platinum** | Commercial tier covering many advanced capabilities. | Per the 2026 self-managed matrix, reserved for **existing customers**; verify against contracts. |
+| **Enterprise** | Commercial tier for advanced and large-scale needs. | Does not automatically include external services/AI models or infrastructure in the license price. |
+| **Gold** | Historical tier. | Discontinued for new self-managed customers; do not design new labs assuming Gold can be purchased. |
 
-Tại Elastic Cloud Hosted và Elastic Cloud Serverless, chính sách subscription, tính phí và cách cấp tính năng có thể khác self-managed. Đặc biệt, Serverless dùng **feature tier/add-on theo project**, nên không lấy trực tiếp bảng Basic/Platinum/Enterprise của self-managed áp cho project Serverless.
+On Elastic Cloud Hosted and Elastic Cloud Serverless, subscription policies, billing, and feature provisioning may differ from self-managed. In particular, Serverless uses **project-level feature tiers/add-ons**, so do not directly apply the self-managed Basic/Platinum/Enterprise table to a Serverless project.
 
-### 3.3. Phân biệt miễn phí bản quyền và miễn phí vận hành
+### 3.3. Separating License-Free from Cost-Free Operations
 
-Ngay khi chạy Basic, người học vẫn phải trả chi phí máy chủ, ổ đĩa, RAM, lưu lượng mạng, backup, vận hành và các dịch vụ bên thứ ba (nếu dùng). Với semantic search, embedding do ứng dụng tự tạo bằng mô hình bên ngoài có thể phát sinh **phí API của nhà cung cấp mô hình**, độc lập với license Elasticsearch. Ngược lại, một tính năng inference tích hợp có thể yêu cầu **quyền subscription riêng**, kể cả mapping của nó tạo được trên Basic.
+Even when running Basic, learners still pay for servers, disks, RAM, network traffic, backups, operations, and third-party services (if used). For semantic search, embeddings generated by your application via an external model can incur **model provider API fees**, independent of the Elasticsearch license. Conversely, a built-in inference feature may require a **separate subscription entitlement**, even if its mapping can be created under Basic.
 
-## 4. Ma trận nhóm tính năng cần đối chiếu
+## 4. Feature Matrix to Cross-Check
 
-Bảng sau dùng để **định hướng học tập** ở self-managed, không thay thế ma trận entitlement theo đúng phiên bản và hợp đồng. Các ví dụ Basic mô tả năng lực cơ sở; một lựa chọn triển khai đặc biệt của cùng nhóm tính năng vẫn có thể yêu cầu license cao hơn.
+The table below provides **learning guidance** for self-managed deployments and does not replace the official entitlement matrix for your exact version and contract. The Basic examples describe baseline capabilities; a specialized option within the same feature group may still require a higher license tier.
 
-| Nhóm chức năng | Có thể học/thực hành trên Basic | Cần kiểm tra thêm ở trường hợp nâng cao |
+| Feature Group | Available to Learn/Practice on Basic | Requires Further Verification for Advanced Cases |
 |---|---|---|
-| **Indexing và mapping** | Tạo index, mapping `text`/`keyword`/`date`/`numeric`, bulk indexing, alias, data streams, ingest pipeline | Các processor/tích hợp có phụ thuộc dịch vụ hoặc tính năng thương mại |
-| **Full-text search** | Analyzer/tokenizer, Query DSL (`match`, `term`, `bool`), BM25/relevance scoring, highlight, suggest | Công cụ AI hỗ trợ tìm kiếm hoặc dịch vụ tìm kiếm riêng có điều kiện sử dụng khác |
-| **Aggregation và phân tích** | `terms`, `date_histogram`, `avg`, `sum`, `cardinality`; các truy vấn tổng hợp/ES\|QL cơ bản | Phân tích máy học, các dạng suy luận và khả năng truy vấn xuyên cụm nâng cao |
-| **Vector search** | Lưu `dense_vector`, kNN trên vector đã có sẵn, kết hợp lọc/truy vấn văn bản ở mức được hỗ trợ | Inference endpoint, mô hình được quản lý, thuật toán/tối ưu chuyên biệt (ví dụ `bbq_disk` yêu cầu **Enterprise**) |
-| **Quản trị dữ liệu** | Shard/replica, cluster health, snapshot/restore, index lifecycle cơ bản | Searchable snapshots, remote-cluster và chiến lược quản lý nâng cao tùy license |
-| **Bảo mật nền tảng** | TLS, xác thực native/file, role-based access control (RBAC), API key | Document-/field-level security, audit/SSO/LDAP/AD hoặc chính sách doanh nghiệp: tra entitlement cụ thể |
-| **Vận hành có quản lý** | Tự dựng Docker/VM, quản lý tài nguyên và backup | Cloud Hosted/Serverless, ECK/ECE có mô hình chi phí, trách nhiệm và khả năng cấu hình riêng |
+| **Indexing and mapping** | Create indices, `text`/`keyword`/`date`/`numeric` mappings, bulk indexing, aliases, data streams, ingest pipelines | Processors/integrations depending on commercial services or features |
+| **Full-text search** | Analyzers/tokenizers, Query DSL (`match`, `term`, `bool`), BM25/relevance scoring, highlighting, suggestions | AI-assisted search tools or dedicated search offerings with separate usage terms |
+| **Aggregations and analytics** | `terms`, `date_histogram`, `avg`, `sum`, `cardinality`; basic aggregation/ES\|QL queries | Machine learning analytics, inference capabilities, and advanced cross-cluster querying |
+| **Vector search** | Storing `dense_vector`, kNN over precomputed vectors, combining filters/text queries at supported levels | Inference endpoints, managed models, specialized algorithms/optimizations (e.g., `bbq_disk` requires **Enterprise**) |
+| **Data management** | Shards/replicas, cluster health, snapshot/restore, basic index lifecycle | Searchable snapshots, remote-cluster features, and advanced management policies depending on license |
+| **Foundational security** | TLS, native/file authentication, role-based access control (RBAC), API keys | Document-/field-level security, audit/SSO/LDAP/AD, or enterprise policies: check exact entitlements |
+| **Managed operations** | Self-built Docker/VM, resource and backup management | Cloud Hosted/Serverless, ECK/ECE have distinct cost models, responsibilities, and configurability |
 
-Hai ví dụ giúp tránh kết luận sai:
+Two examples to prevent false conclusions:
 
-**Ví dụ A — vector không mặc định là trả phí.** Một index lưu `dense_vector` và truy vấn kNN từ vector do chính ứng dụng cung cấp có thể thuộc lộ trình lab Basic. Nhưng tài liệu của kiểu tối ưu `bbq_disk` nêu rõ yêu cầu **Enterprise**; vì vậy không thể khẳng định mọi kiểu lưu trữ/tối ưu vector đều miễn phí.
+**Example A — vector search is not automatically paid.** An index storing `dense_vector` and running kNN queries with application-supplied vectors can belong in a Basic lab track. However, documentation for the `bbq_disk` optimization explicitly states it requires **Enterprise**; therefore you cannot claim every vector storage/optimization mode is free.
 
-**Ví dụ B — mapping tạo được chưa chắc ingest chạy được.** Kiểu `semantic_text` có thể khai báo dù trạng thái license khác nhau. Tuy nhiên nó thường gọi **Inference API** để sinh embedding; nếu endpoint cần license phù hợp mà cluster không có, thao tác indexing/reindexing có thể thất bại. Khi thử tính năng AI, phải kiểm tra đồng thời **mapping, endpoint, license, tài nguyên và chi phí mô hình**.
+**Example B — creating a mapping does not guarantee ingest will work.** The `semantic_text` field type may be declared across different license states. Yet it typically invokes the **Inference API** to generate embeddings; if the endpoint requires an appropriate license that the cluster lacks, indexing/reindexing operations can fail. When testing AI features, verify **mapping, endpoint, license, resources, and model costs** together.
 
-Đối với tính năng chưa nắm rõ, quy trình đúng là: xác định **tên API/tính năng**, xem mục **Subscriptions** và ghi chú license trên chính trang tài liệu API, kiểm tra `GET /_license`, rồi thử trên môi trường kiểm thử. Tránh suy luận quyền dùng chỉ từ việc giao diện Kibana có menu hoặc API trả HTTP 200 cho một thao tác khác.
+For unfamiliar features, the right workflow is: identify the **API/feature name**, inspect the **Subscriptions** section and license notes on that API's documentation page, check `GET /_license`, and test in a staging environment. Avoid inferring entitlement merely because a Kibana UI menu is visible or an API returns HTTP 200 for a different operation.
 
-## 5. Triển khai nào mang lại phạm vi chức năng nào?
+## 5. Which Deployment Provides Which Feature Scope?
 
-| Mô hình | Ai quản lý? | Tác động lên bài tập Elasticsearch |
+| Model | Who Manages It? | Impact on Elasticsearch Exercises |
 |---|---|---|
-| **Self-managed** (máy cá nhân, VM, Docker, server riêng) | Người vận hành quản lý node, version, storage, shard, snapshot, bảo mật và nâng cấp | Phù hợp nhất để học sâu cấu hình cluster, shard, index lifecycle và khắc phục lỗi. |
-| **Elastic Cloud Hosted** | Elastic cung cấp hạ tầng quản lý; người dùng chọn cấu hình deployment và thời điểm nâng cấp | Tiện cho học API và hệ thống thật; vẫn có quyền kiểm soát nhiều cấu hình, nhưng phụ thuộc gói Cloud. |
-| **Elastic Cloud Serverless** | Elastic tự quản lý node, phân bổ shard, nâng cấp, backup và tự mở rộng | Tập trung API và ứng dụng; một phần REST API/chức năng quản trị cluster không khả dụng, không thực hành tự phân bổ shard như self-managed. |
-| **ECK/ECE** | Dùng bộ điều phối Elastic trên Kubernetes hoặc hạ tầng doanh nghiệp | Có lớp quản lý và quyền sử dụng riêng; cần kiểm tra tương thích operator/stack và entitlement. |
+| **Self-managed** (laptop, VM, Docker, private servers) | Operators manage nodes, versions, storage, shards, snapshots, security, and upgrades | Best suited for deep learning of cluster configuration, shards, index lifecycle, and troubleshooting. |
+| **Elastic Cloud Hosted** | Elastic provides managed infrastructure; users choose deployment configuration and upgrade timing | Convenient for learning APIs and real systems; retains control over many settings, subject to Cloud tier. |
+| **Elastic Cloud Serverless** | Elastic automatically manages nodes, shard allocation, upgrades, backups, and autoscaling | Focuses on APIs and applications; some REST APIs/cluster admin features are unavailable, and manual shard allocation cannot be practiced as in self-managed. |
+| **ECK/ECE** | Uses Elastic orchestration on Kubernetes or enterprise infrastructure | Introduces its own management layer and entitlements; verify operator/stack compatibility and license entitlements. |
 
-Ví dụ: một bài về **thêm replica và phân bổ shard trên node** nên dùng self-managed. Một bài về **gửi truy vấn full-text từ Java** có thể chạy trên self-managed, Cloud Hosted hoặc Serverless nếu API đó được hỗ trợ. Không nên lấy ví dụ thao tác node/shard của self-managed làm tiêu chí đánh giá trên Serverless, nơi Elastic chịu trách nhiệm vận hành phần này.
+For example, an exercise on **adding replicas and allocating shards across nodes** should use self-managed. An exercise on **sending full-text queries from Java** can run on self-managed, Cloud Hosted, or Serverless if those APIs are supported. Do not use self-managed node/shard operations as an evaluation criterion on Serverless, where Elastic owns that operational layer.
 
-## 6. Thực hành: kiểm tra thực tế phiên bản và license
+## 6. Hands-On: Checking Actual Version and License
 
-Các lệnh dưới đây có thể nhập trong **Kibana Dev Tools > Console** trên cluster đang chạy và đã đăng nhập bằng tài khoản có đủ quyền. Không chạy được nếu bạn chưa có Elasticsearch; kết quả ví dụ chỉ minh họa cấu trúc.
+The commands below can be run in **Kibana Dev Tools > Console** on a running cluster while signed in with sufficient privileges. They will not run if you do not yet have Elasticsearch; sample responses only illustrate structure.
 
-### 6.1. Kiểm tra phiên bản cluster
+### 6.1. Check Cluster Version
 
 ```http
 GET /
 ```
 
-Phản hồi có phần giống sau:
+The response will look similar to:
 
 ```json
 {
@@ -161,23 +161,23 @@ Phản hồi có phần giống sau:
 }
 ```
 
-Đọc `version.number` để biết server đang chạy bản nào. `build_flavor` là thông tin bản build, **không** dùng nó để suy ra đã mua Enterprise hay đang dùng trial.
+Read `version.number` to verify which server version is running. `build_flavor` describes the build packaging; **do not** use it to infer whether Enterprise was purchased or a trial is active.
 
-Nếu cần kiểm tra một cluster có nhiều node:
+To inspect a multi-node cluster:
 
 ```http
 GET /_nodes?filter_path=nodes.*.name,nodes.*.version
 ```
 
-Khi rolling upgrade, cần đánh giá các node theo hướng dẫn tương thích thay vì chỉ nhìn phiên bản được một HTTP endpoint trả về.
+During a rolling upgrade, evaluate nodes against compatibility guidelines rather than looking solely at the version returned by a single HTTP endpoint.
 
-### 6.2. Kiểm tra license đang có
+### 6.2. Check the Active License
 
 ```http
 GET /_license
 ```
 
-Ví dụ phản hồi rút gọn:
+Abbreviated sample response:
 
 ```json
 {
@@ -188,23 +188,23 @@ Ví dụ phản hồi rút gọn:
 }
 ```
 
-Các trường cần đọc là `license.type`, `license.status` và `license.expiry_date` nếu có. Lệnh kiểm tra license yêu cầu quyền cluster phù hợp (tài liệu API chỉ rõ quyền `monitor`); việc thao tác trong trang License Management của Kibana cần quyền quản trị tương ứng. Không viết logic ứng dụng phụ thuộc vào một ngày hết hạn cụ thể đối với Basic.
+Key fields to read are `license.type`, `license.status`, and `license.expiry_date` if present. Checking the license requires appropriate cluster privileges (API documentation specifies the `monitor` privilege); managing licenses in Kibana's License Management page requires corresponding admin privileges. Do not write application logic that depends on a specific expiry date for Basic.
 
-Nếu sử dụng command line với cluster **đã bật TLS** (thông thường Elasticsearch 8+ tự cấu hình bảo mật khi cài mới), hãy dùng HTTPS và CA certificate thay vì tắt kiểm tra chứng chỉ:
+If using the command line against a **TLS-enabled** cluster (Elasticsearch 8+ typically configures security automatically on fresh installs), use HTTPS and the CA certificate instead of disabling certificate verification:
 
 ```bash
-# Ví dụ khi đã có ELASTIC_PASSWORD và tệp http_ca.crt
+# Example when ELASTIC_PASSWORD and http_ca.crt are available
 curl --cacert ./http_ca.crt -u "elastic:$ELASTIC_PASSWORD" \
   https://localhost:9200
 curl --cacert ./http_ca.crt -u "elastic:$ELASTIC_PASSWORD" \
   https://localhost:9200/_license
 ```
 
-Không hard-code mật khẩu, API key hoặc token vào repository. Đường dẫn certificate và cách lấy thông tin xác thực phụ thuộc cách cài đặt.
+Do not hard-code passwords, API keys, or tokens into repositories. Certificate paths and credential retrieval methods depend on your installation setup.
 
-### 6.3. Thử năng lực tìm kiếm cơ bản trên Basic
+### 6.3. Test Basic Search Capabilities
 
-Ví dụ tạo index, gán mapping và tìm kiếm full-text (chạy trong Dev Tools):
+Example creating an index, setting a mapping, and running a full-text search (run in Dev Tools):
 
 ```http
 PUT version_license_lab
@@ -238,9 +238,9 @@ GET version_license_lab/_search
 }
 ```
 
-Kết quả dự kiến: document có `_id = 1` được tìm thấy; aggregation `by_category` có bucket `search` với `doc_count = 1`. Điểm `_score` và token được phân tách phụ thuộc analyzer; ví dụ tiếng Việt ở đây chỉ để minh họa khả năng full-text, **không** chứng minh đã cấu hình analyzer tiếng Việt chuyên biệt.
+Expected result: the document with `_id = 1` is matched; the `by_category` aggregation has a `search` bucket with `doc_count = 1`. The `_score` and extracted tokens depend on the analyzer; the Vietnamese example here merely demonstrates full-text capability and **does not** prove a dedicated Vietnamese analyzer has been configured.
 
-Để thử vector search thuần túy mà không phụ thuộc một dịch vụ sinh embedding:
+To test pure vector search without depending on an embedding generation service:
 
 ```http
 PUT vector_license_lab
@@ -281,78 +281,78 @@ GET vector_license_lab/_search
 }
 ```
 
-Vector ba chiều chỉ phục vụ giải thích API; ứng dụng semantic search thực tế cần embedding có ý nghĩa từ mô hình phù hợp, cùng số chiều với mapping. Truy vấn kNN sẽ trả về hai document với document A gần vector truy vấn nhất. Thứ tự còn chịu ảnh hưởng độ gần và cách tính điểm. Không dùng ví dụ này để so hiệu năng, recall hay chi phí production.
+Three-dimensional vectors are solely for explaining the API; real semantic search applications need meaningful embeddings from an appropriate model matching the mapped dimensions. The kNN query returns both documents, with document A closest to the query vector. Ordering also depends on proximity and scoring calculations. Do not use this example to benchmark production performance, recall, or cost.
 
-Sau khi thực hành, có thể xóa hai index **chỉ trong môi trường lab** để giải phóng dữ liệu:
+After practicing, you can delete both indices **only in a lab environment** to free storage:
 
 ```http
 DELETE /version_license_lab
 DELETE /vector_license_lab
 ```
 
-### 6.4. Khi API bị từ chối, kiểm tra theo thứ tự
+### 6.4. When an API Is Rejected, Check in Order
 
-| Biểu hiện | Khả năng cần đối chiếu | Hành động |
+| Symptom | Possible Cause to Verify | Action |
 |---|---|---|
-| `404` do endpoint không tồn tại | API không có ở phiên bản/loại hình triển khai đang dùng | Đọc tài liệu **đúng version** và Serverless API support nếu liên quan. |
-| `401` hoặc `403` | Thiếu thông tin xác thực, quyền role hoặc policy | Kiểm tra API key/user/role; không tắt security để né lỗi. |
-| Thông báo `license` hoặc `non-compliant` | Tính năng bị giới hạn bởi gói hiện tại hoặc trial đã hết | `GET /_license`, xem trang entitlement của tính năng; chọn đường thực hành Basic khác hoặc license phù hợp. |
-| Lỗi mapping/query dù API tồn tại | Kiểu field, cấu trúc JSON, trạng thái index hoặc hành vi giữa version khác nhau | Xem nội dung lỗi, validate mapping và đọc breaking changes. |
-| API cluster admin không dùng được trên Serverless | API không thuộc tập thao tác người dùng được quyền tự quản lý | Dùng Hosted/self-managed cho bài quản trị cluster. |
+| `404` because endpoint does not exist | API is unavailable in the current version/deployment type | Read the **exact version** docs and Serverless API support if relevant. |
+| `401` or `403` | Missing credentials, role permissions, or policy | Check API key/user/role; never disable security to bypass the error. |
+| `license` or `non-compliant` message | Feature restricted by current tier or expired trial | Run `GET /_license`, check the feature's entitlement page; switch to a Basic-compatible approach or appropriate license. |
+| Mapping/query error even though API exists | Field type, JSON structure, index state, or version behavior differences | Inspect error message, validate mapping, and read breaking changes. |
+| Cluster admin API unavailable on Serverless | API is outside user-managed operations | Use Hosted/self-managed for cluster administration exercises. |
 
-## 7. Chọn cấu hình theo mục tiêu học hoặc dự án
+## 7. Choosing a Configuration for Learning or Project Goals
 
-| Mục tiêu | Lựa chọn khởi đầu hợp lý | Điều cần xác nhận trước |
+| Goal | Reasonable Starting Choice | What to Confirm First |
 |---|---|---|
-| Học indexing, mapping, analyzer, Query DSL, scoring, aggregation | **Elasticsearch self-managed 9.5.x + Basic**, Kibana cùng phiên bản | Máy có đủ tài nguyên; bảo mật/TLS và dữ liệu mẫu hoạt động. |
-| Thực hành snapshot, shard, replica, tinh chỉnh hiệu năng | **Self-managed** để có quyền thao tác node và cluster | Path snapshot, disk, bản sao dữ liệu thử nghiệm, số node phù hợp. |
-| Xây ứng dụng Java/Spring Data Elasticsearch | Client/BOM tương thích server **major 9**, chọn release train theo bảng Spring Data | Yêu cầu Java, API thay đổi giữa 8 và 9, cách quản lý dependency. |
-| Làm tìm kiếm vector bằng embedding tự sinh | Bắt đầu từ `dense_vector` + kNN theo tài liệu, thử trên Basic | Model embedding, kích thước vector, chi phí inference ngoài hệ thống và lựa chọn tối ưu vector có điều kiện license. |
-| Dùng SSO doanh nghiệp, bảo vệ từng field/document, ML nâng cao | Kiểm tra ma trận **Platinum/Enterprise** và khả năng triển khai | License thực tế, hợp đồng, phiên bản, giới hạn API và quyền vận hành. |
-| Ưu tiên API, giảm công vận hành cloud | Cân nhắc **Elastic Cloud Serverless** | Tập API hỗ trợ, feature tier theo project, không tự chỉnh shard/node và cách tính phí. |
+| Learning indexing, mapping, analyzers, Query DSL, scoring, aggregations | **Self-managed Elasticsearch 9.5.x + Basic**, matching Kibana version | Sufficient machine resources; security/TLS and sample data working. |
+| Practicing snapshots, shards, replicas, performance tuning | **Self-managed** for node and cluster control | Snapshot path, disk, test data copy, appropriate node count. |
+| Building Java/Spring Data Elasticsearch apps | Client/BOM compatible with **major 9** server; select release train per Spring Data matrix | Java version requirements, API changes between 8 and 9, dependency management. |
+| Implementing vector search with self-generated embeddings | Start with `dense_vector` + kNN per documentation, test on Basic | Embedding model, vector dimensions, external inference cost, and licensed vector optimization options. |
+| Using enterprise SSO, field/document-level security, advanced ML | Check **Platinum/Enterprise** matrix and deployment options | Actual license, contract, version, API limits, and operational permissions. |
+| Prioritizing APIs, minimizing cloud ops effort | Consider **Elastic Cloud Serverless** | Supported API set, project feature tier, no manual shard/node tuning, and pricing model. |
 
-### Ví dụ ra quyết định
+### Decision-Making Example
 
-**Tình huống:** nhóm phát triển muốn xây chức năng tìm kiếm bài học bằng Spring Boot, trước mắt dùng text search và aggregation để lọc theo chủ đề, sau đó bổ sung semantic search.
+**Scenario:** a development team wants to build lesson search in Spring Boot, initially using text search and aggregations to filter by topic, then later adding semantic search.
 
-1. Dựng cluster **9.5.x self-managed Basic** và Kibana đúng phiên bản; xác nhận `GET /`, `GET /_license`.
-2. Tạo mapping `text` cho nội dung, `keyword` cho danh mục, Query DSL và aggregation; lưu các câu truy vấn mẫu để so kết quả khi nâng phiên bản.
-3. Chọn Java API Client/Spring Data phù hợp với BOM của dự án; không ghép dependency chỉ theo số major Elasticsearch.
-4. Khi mở rộng sang vector, bắt đầu bằng `dense_vector` và embedding do ứng dụng tạo; ghi riêng chi phí mô hình, giới hạn độ trễ và dung lượng index.
-5. Nếu cần inference tự động, document-level security, kỹ thuật vector chuyên biệt hoặc Cloud Serverless, **tra điều kiện license và phạm vi API của từng chức năng trước khi chọn kiến trúc**.
+1. Stand up a **9.5.x self-managed Basic** cluster and matching Kibana version; verify `GET /` and `GET /_license`.
+2. Create mappings with `text` for content, `keyword` for categories, Query DSL, and aggregations; save sample queries to compare results across version upgrades.
+3. Choose a Java API Client/Spring Data version matching the project's BOM; do not match dependencies solely by Elasticsearch major number.
+4. When expanding to vectors, start with `dense_vector` and application-generated embeddings; track model costs, latency limits, and index size separately.
+5. If automatic inference, document-level security, specialized vector techniques, or Cloud Serverless become necessary, **check the license terms and API scope of each feature before finalizing the architecture**.
 
-Lộ trình này giúp phần học mapping, search, aggregation và Java có thể tiến hành sớm, trong khi các quyết định thương mại và vận hành nâng cao dựa trên yêu cầu thực tế.
+This path lets learning for mappings, search, aggregations, and Java proceed early, while commercial and advanced operational decisions remain grounded in real requirements.
 
-## 8. Checklist tự đối chiếu trước khi bắt đầu một bài lab
+## 8. Self-Check Checklist Before Starting a Lab
 
-- [ ] Đã ghi nhận phiên bản Elasticsearch, Kibana và loại triển khai (self-managed/Hosted/Serverless).
-- [ ] Đã kiểm tra `GET /_license`: loại license, trạng thái và thời hạn nếu có.
-- [ ] Đã kiểm tra trang tài liệu **đúng version** của API/feature, bao gồm ghi chú license và giới hạn Serverless.
-- [ ] Đã phân biệt gói license với chi phí hạ tầng, dịch vụ AI/inference và hỗ trợ thương mại.
-- [ ] Đã đối chiếu Java Client/Spring Data với server và JDK của ứng dụng.
-- [ ] Nếu nâng cấp, đã có đường nâng cấp được hỗ trợ, snapshot hợp lệ, Upgrade Assistant và bài kiểm thử staging.
-- [ ] Đã bật và kiểm tra TLS, xác thực, phân quyền; không đưa secret vào code hoặc log.
+- [ ] Recorded Elasticsearch version, Kibana version, and deployment type (self-managed/Hosted/Serverless).
+- [ ] Checked `GET /_license`: license type, status, and expiration date if present.
+- [ ] Verified the **version-matched** documentation page for the API/feature, including license notes and Serverless limits.
+- [ ] Distinguished software license tier from infrastructure, AI/inference service, and commercial support costs.
+- [ ] Cross-checked Java Client/Spring Data compatibility with server version and application JDK.
+- [ ] If upgrading, verified a supported upgrade path, valid snapshot, Upgrade Assistant, and staging test suite.
+- [ ] Enabled and verified TLS, authentication, and authorization; kept secrets out of code and logs.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-1. **“Elasticsearch 9.x hoàn toàn theo AGPLv3.”** Sai vì AGPLv3 là một lựa chọn cho một phạm vi mã nguồn; binary mặc định do Elastic phân phối được phát hành theo Elastic License.
-2. **“Basic miễn phí nghĩa là không có giới hạn hoặc chi phí.”** Sai vì Basic không bao gồm mọi tính năng và người dùng vẫn trả chi phí vận hành hoặc mô hình AI nếu có.
-3. **“Muốn tìm kiếm vector thì bắt buộc Enterprise.”** Sai ở mức khái quát: `dense_vector`/kNN và các tối ưu cụ thể phải xét riêng. Chẳng hạn `bbq_disk` yêu cầu Enterprise.
-4. **“API chạy được trên Hosted sẽ chạy y hệt trên Serverless.”** Sai; Serverless giới hạn một số API cluster, shard và cách vận hành.
-5. **“Client Java 8.x giao tiếp với 9.x là không có rủi ro.”** Sai; REST API compatibility là hỗ trợ chuyển tiếp, không bảo đảm toàn bộ hành vi/tính năng và cần kiểm tra client chính thức.
-6. **“Đã nâng 8.x → 9.x thì chỉ cần cài lại bản cũ để rollback.”** Sai; Elasticsearch không hỗ trợ downgrade trực tiếp, cần kế hoạch phục hồi dữ liệu hoặc migration được kiểm thử.
+1. **"Elasticsearch 9.x is completely under AGPLv3."** False, because AGPLv3 is an option for a scope of source code; the default binary distributed by Elastic is released under the Elastic License.
+2. **"Basic is free, meaning there are no limits or costs."** False, because Basic does not include all features and users still pay for infrastructure operations or external AI models if used.
+3. **"Vector search requires Enterprise."** False as a blanket claim: `dense_vector`/kNN and specific optimizations must be evaluated individually. For instance, `bbq_disk` requires Enterprise.
+4. **"APIs working on Hosted will work identically on Serverless."** False; Serverless restricts certain cluster, shard, and operational APIs.
+5. **"Using an 8.x Java client against a 9.x server carries no risk."** False; REST API compatibility is a transition aid, does not guarantee full behavioral/feature parity, and requires verifying official client support.
+6. **"After upgrading 8.x → 9.x, you can roll back by simply reinstalling the old version."** False; Elasticsearch does not support direct downgrades—you need a tested data restore or migration plan.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-Các liên kết dưới đây dùng để tự kiểm tra theo thời điểm và phiên bản; đặc biệt nên xem lại ma trận Subscription nếu dùng vào môi trường thật:
+The links below are for verifying current versions and policies; in particular, review the Subscription matrix before production use:
 
-1. [Elasticsearch downloads — phiên bản và ngày phát hành](https://www.elastic.co/downloads/elasticsearch).
-2. [Elasticsearch release notes](https://www.elastic.co/docs/release-notes/elasticsearch) và [breaking changes](https://www.elastic.co/docs/release-notes/elasticsearch/breaking-changes).
-3. [Upgrade paths của Elastic Stack](https://www.elastic.co/docs/deploy-manage/upgrade) và [chuẩn bị nâng cấp](https://www.elastic.co/docs/deploy-manage/upgrade/prepare-to-upgrade).
-4. [Cài đặt và yêu cầu tương thích Elastic Stack/JVM](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/installing-elasticsearch).
+1. [Elasticsearch downloads — versions and release dates](https://www.elastic.co/downloads/elasticsearch).
+2. [Elasticsearch release notes](https://www.elastic.co/docs/release-notes/elasticsearch) and [breaking changes](https://www.elastic.co/docs/release-notes/elasticsearch/breaking-changes).
+3. [Elastic Stack upgrade paths](https://www.elastic.co/docs/deploy-manage/upgrade) and [preparing to upgrade](https://www.elastic.co/docs/deploy-manage/upgrade/prepare-to-upgrade).
+4. [Elastic Stack/JVM installation and compatibility requirements](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/installing-elasticsearch).
 5. [Elastic licensing FAQ — AGPLv3, SSPL, ELv2](https://www.elastic.co/pricing/faq/licensing).
-6. [Ma trận Elastic self-managed subscriptions](https://www.elastic.co/subscriptions) và [quản lý license self-managed](https://www.elastic.co/docs/deploy-manage/license/manage-your-license-in-self-managed-cluster).
+6. [Elastic self-managed subscriptions matrix](https://www.elastic.co/subscriptions) and [managing licenses in a self-managed cluster](https://www.elastic.co/docs/deploy-manage/license/manage-your-license-in-self-managed-cluster).
 7. [Get license API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-license-get).
-8. [Dense vector](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector), [semantic_text](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-text), [BBQ / điều kiện Enterprise](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/bbq).
-9. [So sánh Elastic Cloud Hosted và Serverless](https://www.elastic.co/docs/deploy-manage/deploy/elastic-cloud/differences-from-other-elasticsearch-offerings).
-10. [Tương thích Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) và [Spring Data Elasticsearch versions](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html).
+8. [Dense vector](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector), [semantic_text](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-text), [BBQ / Enterprise requirement](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/bbq).
+9. [Comparing Elastic Cloud Hosted and Serverless](https://www.elastic.co/docs/deploy-manage/deploy/elastic-cloud/differences-from-other-elasticsearch-offerings).
+10. [Elasticsearch Java API Client compatibility](https://www.elastic.co/docs/reference/elasticsearch/clients/java) and [Spring Data Elasticsearch versions](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html).

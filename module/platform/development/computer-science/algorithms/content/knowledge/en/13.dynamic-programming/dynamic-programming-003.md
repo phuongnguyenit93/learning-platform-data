@@ -1,126 +1,126 @@
-# Thiết kế quan hệ chuyển và điều kiện cơ sở
+# Designing State Transitions and Base Cases
 
-> **Chủ đề:** Computer Science Algorithms → Quy hoạch động.  
-> **Mục tiêu:** Tự xác định **trạng thái** của quy hoạch động (*dynamic programming, DP*), suy ra **quan hệ chuyển** từ những quyết định cuối hoặc đầu, đặt **điều kiện cơ sở** đúng với ý nghĩa trạng thái, biểu diễn trạng thái không khả thi, chọn thứ tự tính không tạo vòng phụ thuộc và chứng minh lời giải đúng. Các ví dụ dùng Java 17+ với lệnh biên dịch, stdout và phân tích độ phức tạp.
+> **Topic:** Computer Science Algorithms → Dynamic Programming.  
+> **Goal:** Independently define **states** in dynamic programming (DP), derive **state transitions** from final or initial decisions, set **base cases** matching the state's meaning, represent infeasible states, choose an acyclic evaluation order, and prove solution correctness. Examples use Java 17+ with compile commands, stdout, and complexity analysis.
 
-## 1. Vì sao thiết kế trạng thái và điều kiện cơ sở quan trọng?
+## 1. Why State Design and Base Cases Matter
 
-Quy hoạch động giải một bài toán bằng cách dùng kết quả của các **bài toán con**. Thay vì tính lại cùng trạng thái nhiều lần, ta lưu giá trị của trạng thái đó bằng **memoization** (trên xuống) hoặc **tabulation** (dưới lên).
+Dynamic programming solves a problem using results from **subproblems**. Instead of recomputing the same state multiple times, we store each state's value via **memoization** (top-down) or **tabulation** (bottom-up).
 
-Điều khó nhất thường **không** phải viết vòng `for`, mà là trả lời ba câu hỏi:
+The hardest part is usually **not** writing `for` loops, but answering three questions:
 
-1. **`dp[...]` có nghĩa chính xác là gì?** Là số cách, chi phí nhỏ nhất, giá trị lớn nhất, độ dài dãy hay có thể đạt được?
-2. **Từ những trạng thái nào tính được trạng thái hiện tại?** Đây là **quan hệ chuyển** (*transition/recurrence*).
-3. **Những trạng thái nào đã biết đáp án mà không cần chuyển?** Đây là **điều kiện cơ sở** (*base cases*).
+1. **What does `dp[...]` mean precisely?** Is it the number of ways, minimum cost, maximum value, sequence length, or reachability?
+2. **From which states is the current state computed?** This is the **transition / recurrence relation**.
+3. **Which states already have known answers without transitions?** These are the **base cases**.
 
-Nếu ba phần đó không nhất quán, code có thể chạy không lỗi nhưng trả số sai.
+If these three pieces are inconsistent, code can run without error yet return wrong numbers.
 
-Ví dụ, trong bài đổi tiền với mệnh giá không giới hạn, nếu `dp[x]` có nghĩa là **số đồng tối thiểu để tạo đúng tổng x**, thì `dp[0]=0`: không cần đồng nào để tạo tổng 0. Nhưng trong bài đếm **số cách** tạo một tổng, `ways[0]=1`: có đúng **một cách chọn không gì cả** để tạo tổng 0. Cùng chỉ số 0 nhưng điều kiện cơ sở khác vì **ngữ nghĩa trạng thái khác**.
+For instance, in coin change with unlimited denominations, if `dp[x]` means **minimum coins to make exact sum `x`**, then `dp[0]=0`: zero coins are needed to make sum 0. Yet when counting **the number of ways** to form a sum, `ways[0]=1`: there is exactly **one way—choosing nothing**—to make sum 0. At the same index 0, the base case differs because **the state semantics differ**.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Subproblem (bài toán con):** phiên bản nhỏ hơn hoặc đơn giản hơn của bài toán ban đầu.
-- **State (trạng thái):** bộ tham số mô tả chính xác thông tin còn cần biết để giải bài toán con.
-- **Transition (chuyển):** công thức nối giá trị trạng thái với các trạng thái tiền nhiệm.
-- **Base (cơ sở):** giá trị đã biết trực tiếp.
-- **Evaluation order (thứ tự tính):** bảo đảm mọi trạng thái tiền nhiệm có giá trị trước khi dùng.
-- **Answer extraction (lấy đáp án):** biết chính xác ô hoặc tổ hợp ô nào là lời giải cuối.
+- **Subproblem:** a smaller or simpler version of the original problem.
+- **State:** the parameter tuple describing the exact information needed to solve the subproblem.
+- **Transition:** the formula connecting a state's value to its predecessor states.
+- **Base:** directly known values.
+- **Evaluation order:** ensures every predecessor state has its value before being used.
+- **Answer extraction:** knowing exactly which cell or combination of cells yields the final solution.
 
-### 1.1. DP khác việc viết đệ quy bất kỳ
+### 1.1. DP Differs from Arbitrary Recursion
 
-Một chương trình gọi chính nó chưa chắc có DP. Chẳng hạn Fibonacci đệ quy ngây thơ tính `fib(n-1)` và `fib(n-2)` liên tục lặp lại các giá trị. DP bổ sung **lưu kết quả các trạng thái đã giải**, hoặc tính chúng một lần theo thứ tự hợp lệ.
+A program that calls itself does not necessarily use DP. For example, naive recursive Fibonacci computes `fib(n-1)` and `fib(n-2)` while repeatedly recomputing values. DP adds **caching of solved states**, or computes them once in a valid order.
 
-Ngược lại, nếu mỗi bài toán con chỉ được tạo một lần (ví dụ duyệt một cây không có chung node), memoization có thể không đem lại lợi ích lớn. Không phải mọi bài toán đều có cách mô hình DP có số trạng thái đủ nhỏ.
+Conversely, if every subproblem is generated only once (such as traversing a tree with no shared nodes), memoization may bring little benefit. Not every problem admits a DP model with a sufficiently small state space.
 
-## 2. Quy trình thiết kế từ đề bài đến công thức
+## 2. Design Process from Problem Statement to Formula
 
-Một quy trình đáng tin cậy:
+A reliable workflow:
 
-1. **Chốt mục tiêu và tập nghiệm khả thi.** Cần cực tiểu, cực đại, đếm hay kiểm tra tồn tại? Có giới hạn “mỗi vật một lần”, vật được lấy nhiều lần, chỉ đi xuống/phải, hay cho phép đi ngược?
-2. **Chọn thứ tự phân rã.** Có thể xét “bước cuối”, “vật cuối”, “ký tự cuối”, “ô cuối”, “điểm chia” hoặc “quyết định đầu tiên”.
-3. **Định nghĩa trạng thái bằng một câu hoàn chỉnh.** Ví dụ: `dp[i][c]` là giá trị lớn nhất khi **chỉ được xét i vật đầu** và sức chứa **không quá c**.
-4. **Liệt kê tất cả lựa chọn hợp lệ.** Chọn/không chọn, đi từ trên/trái, đổi một ký tự, bỏ một ký tự. Các lựa chọn phải **đủ** và không tạo nghiệm giả.
-5. **Viết công thức chuyển** và điều kiện để mỗi nhánh chuyển hợp lệ.
-6. **Đặt các trạng thái cơ sở và bất khả thi.** Giá trị `0`, `1`, `+∞`, `−∞`, `false` hay trạng thái không tồn tại phải khớp ý nghĩa của `dp`.
-7. **Kiểm tra hướng phụ thuộc và thứ tự tính.** Dùng DFS+memo khi trạng thái phụ thuộc về phía nhỏ hơn; tabulation phải tính tiền nhiệm trước hậu nhiệm.
-8. **Xác định đáp án, phép truy vết và độ phức tạp.** Một số bài cần thêm mảng “quyết định” để dựng lại nghiệm, không chỉ giá trị tối ưu.
+1. **Lock down the objective and feasible solution set.** Minimize, maximize, count, or check existence? Can each item be taken at most once or multiple times, can we move only down/right, or are backward moves allowed?
+2. **Choose a decomposition order.** Consider the "last step," "last item," "last character," "last cell," "split point," or "first decision."
+3. **Define the state in one complete sentence.** Example: `dp[i][c]` is the maximum value when **considering only the first `i` items** and total weight **at most `c`**.
+4. **Enumerate all valid choices.** Take/skip, come from top/left, replace a character, delete a character. Choices must be **exhaustive** and must not generate invalid solutions.
+5. **Write the transition formula** along with the conditions under which each branch is valid.
+6. **Set base and infeasible states.** Values `0`, `1`, `+∞`, `−∞`, `false`, or non-existence must match the meaning of `dp`.
+7. **Check dependency direction and evaluation order.** Use DFS + memo when states depend on smaller ones; tabulation must compute predecessors before successors.
+8. **Determine answer extraction, traceback, and complexity.** Some problems need an extra "decision" array to reconstruct the solution, not just the optimal value.
 
-**Mẫu diễn đạt nên viết ra trước code:**
+**Template to write down before coding:**
 
 ```text
 State:
-    dp[i][...] = ý nghĩa chính xác và phạm vi các lựa chọn.
+    dp[i][...] = exact meaning and scope of choices.
 
 Transition:
-    dp[state] = phép kết hợp của những tiền nhiệm hợp lệ.
+    dp[state] = combination of valid predecessors.
 
 Base:
-    các trạng thái đã biết trực tiếp; các trạng thái không thể đạt.
+    directly known states; unreachable states.
 
 Order:
-    thứ tự duyệt bảo đảm tiền nhiệm được tính trước.
+    traversal order ensuring predecessors are computed first.
 
 Answer:
-    ô hoặc tập ô cho đáp án sau khi xử lý toàn bộ input.
+    cell or set of cells giving the answer after processing all input.
 ```
 
-Một công thức chuyển thiếu **điều kiện áp dụng** có thể truy cập chỉ số âm, dùng vật quá sức chứa, đi xuyên vật cản hoặc tái sử dụng vật mà đề cấm.
+A transition missing an **applicability condition** can access negative indices, exceed capacity, walk through obstacles, or reuse items forbidden by the problem.
 
-## 3. Năm kiểu giá trị cơ sở dễ nhầm
+## 3. Five Commonly Confused Base-Case Patterns
 
-| Loại bài DP | Ý nghĩa trạng thái | Cơ sở thường gặp | Vì sao |
+| DP Problem Type | State Meaning | Common Base Case | Why |
 |---|---|---|---|
-| Đếm số cách | `ways[x]` = số cách đạt x | `ways[0]=1` | Có một cách rỗng |
-| Chi phí nhỏ nhất | `cost[x]` = chi phí tối thiểu đạt x | `cost[0]=0`, trạng thái chưa đạt `INF` | Không làm gì tốn 0; đường không có không được chọn |
-| Giá trị lớn nhất với quyền **không chọn** | `best[0][c]` | `0` | Không có vật ⇒ chọn rỗng, giá trị 0 |
-| Tối đa hóa nhưng **phải chọn/đạt chính xác** | `best[x]` | Có thể cần `−INF` cho x không đạt | Không được biến phương án vô hiệu thành giá trị 0 |
-| Đường đi trên lưới có vật cản | `ways[r][c]` | Ô xuất phát hợp lệ có 1 cách; ô chặn có 0 | Ô xuất phát không cần đến từ ô trước |
+| Counting ways | `ways[x]` = ways to reach `x` | `ways[0]=1` | There is one empty way |
+| Minimum cost | `cost[x]` = minimum cost to reach `x` | `cost[0]=0`, unreached states `INF` | Doing nothing costs 0; nonexistent paths must not be selected |
+| Maximum value allowing **empty selection** | `best[0][c]` | `0` | No items ⇒ empty selection, value 0 |
+| Maximization requiring **exact target / mandatory pick** | `best[x]` | May require `−INF` for unreached `x` | Must not turn an invalid plan into value 0 |
+| Grid paths with obstacles | `ways[r][c]` | Valid start cell has 1 way; blocked cells have 0 | Start cell does not arrive from a prior cell |
 
-Không có “một giá trị khởi tạo DP luôn đúng”. Ví dụ `0` phù hợp với **cực đại và được phép chọn rỗng**, nhưng sai cho **cực tiểu chi phí** nếu trạng thái chưa đạt bị xem nhầm là chi phí 0.
+There is no "universally correct DP initialization value." For example, `0` suits **maximization when empty selection is allowed**, yet fails for **cost minimization** if unreached states are mistaken for cost 0.
 
-### 3.1. Giá trị bất khả thi khác trạng thái chưa tính
+### 3.1. Infeasible Value Differs from Uncomputed State
 
-Đây là hai tình huống hoàn toàn khác:
+These are two completely different situations:
 
-- **Đã tính và biết không thể đạt:** ví dụ không đổi được tổng 7 bằng các đồng `{4,6}`.
-- **Chưa tính giá trị:** ví dụ `memo[7]` chưa được đệ quy thăm tới.
+- **Computed and known unreachable:** e.g., sum 7 cannot be formed from coins `{4,6}`.
+- **Uncomputed value:** e.g., `memo[7]` has not yet been visited by recursion.
 
-Với top-down, nếu dùng `-1` làm sentinel “chưa tính”, phải chắc chắn đáp án hợp lệ **không thể** là `-1`. Nếu bài cho phép giá trị âm, hãy dùng mảng `boolean[] computed`, kiểu đóng hộp `Integer[]` với `null`, hoặc một trạng thái riêng.
+In top-down DP, if `-1` serves as the "uncomputed" sentinel, you must be certain a valid answer **cannot** be `-1`. If negative values are allowed, use a `boolean[] computed` array, boxed `Integer[]` with `null`, or a dedicated state representation.
 
-Với min-DP, đặt `INF` và luôn **kiểm tra trước khi cộng**, vì `INF + cost` có thể tràn kiểu số. Một số bài có chi phí âm hợp lệ, nên cần phân biệt “không thể đạt” với số âm có nghĩa.
+In min-DP, set `INF` and always **check before adding**, because `INF + cost` can overflow. Some problems permit valid negative costs, requiring careful separation between "unreachable" and meaningful negative numbers.
 
-### 3.2. Cơ sở không phải lúc nào cũng ở chỉ số 0
+### 3.2. Base Cases Are Not Always at Index 0
 
-Ở một bài giải đoạn `[l,r]`, trường hợp `l==r` có thể là cơ sở. Ở DP trên cây, node `null` có thể là cơ sở. Ở một trò chơi lấy lượt, không còn lượt đi có thể mang kết quả thắng/thua xác định. Trong DP dạng tiền tố, hàng hoặc cột `0` thường mô tả tiền tố rỗng; **không nhất thiết** là dòng code bắt đầu tính ở phần tử đầu.
+In an interval problem over `[l,r]`, `l==r` can be a base case. In tree DP, `null` nodes can be base cases. In a turn-based game, having no remaining moves can carry a definite win/loss outcome. In prefix DP, row or column `0` often represents the empty prefix; it is **not necessarily** the row where code begins iterating over the first element.
 
-Hãy phát biểu cơ sở theo **ý nghĩa bài toán** rồi mới chọn chỉ số mảng.
+State base cases according to **problem semantics** first, then pick array indices.
 
-## 4. Ví dụ 1 — Đếm cách leo bậc thang: cơ sở `ways[0]=1`
+## 4. Example 1 — Counting Ways to Climb Stairs: Base Case `ways[0]=1`
 
-**Bài toán:** có cầu thang gồm `n` bậc; ở mỗi bước được leo **1 hoặc 2 bậc**. Đếm số **chuỗi bước đi** dẫn chính xác đến bậc n.
+**Problem:** there is a staircase of `n` steps; each move climbs **1 or 2 steps**. Count the number of **move sequences** leading exactly to step `n`.
 
-**Trạng thái:**
+**State:**
 
-`ways[i]` = số chuỗi bước 1 hoặc 2 có tổng đúng `i`, với `i>=0`.
+`ways[i]` = number of sequences of 1- or 2-step moves summing to exactly `i`, for `i>=0`.
 
-**Phân tích bước cuối:**
+**Last-step analysis:**
 
-- Nếu bước cuối dài 1, trước đó đã đến bậc `i-1`: có `ways[i-1]` cách.
-- Nếu bước cuối dài 2, trước đó đã đến bậc `i-2`: có `ways[i-2]` cách.
+- If the last move has length 1, we previously reached step `i-1`: `ways[i-1]` ways.
+- If the last move has length 2, we previously reached step `i-2`: `ways[i-2]` ways.
 
-Hai trường hợp **không giao nhau**, vì bước cuối là 1 hoặc 2. Tất cả đường đi hợp lệ phải thuộc một trong hai. Vì vậy:
+The two cases are **disjoint**, because the last move is either 1 or 2. All valid paths must fall into one of the two. Therefore:
 
-`ways[i] = ways[i-1] + ways[i-2]`, với `i>=2`.
+`ways[i] = ways[i-1] + ways[i-2]`, for `i>=2`.
 
-**Cơ sở:**
+**Base cases:**
 
-- `ways[0]=1`: đúng một chuỗi rỗng, không bước nào.
-- `ways[1]=1`: chỉ chuỗi `[1]`.
-- Đầu vào âm: không được định nghĩa trong bài này; báo lỗi thay vì thử truy cập `dp[-1]`.
+- `ways[0]=1`: exactly one empty sequence, zero moves.
+- `ways[1]=1`: only sequence `[1]`.
+- Negative input: undefined in this problem; throw an error instead of attempting to access `dp[-1]`.
 
-### 4.1. Java 17: tính lặp với `BigInteger`
+### 4.1. Java 17: Iterative Calculation with `BigInteger`
 
-Lưu thành **StairWaysDpDemo.java**:
+Save as **StairWaysDpDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -154,7 +154,7 @@ public class StairWaysDpDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 StairWaysDpDemo.java
@@ -170,46 +170,46 @@ n=5: 8
 n=10: 89
 ```
 
-Với `n=5`, có tám chuỗi bước hợp lệ. Sử dụng `BigInteger` tránh **tràn số kết quả** vốn xảy ra nếu n lớn mà dùng `int`/`long`. Phân tích dưới mô hình coi phép cộng số nhỏ là hằng số có `O(n)` lần lặp, bộ nhớ **hai giá trị DP**. Khi `BigInteger` dài hơn theo n, chi phí mỗi phép cộng và số bit lưu **không còn O(1)**; hãy phân biệt số lượt chuyển với độ phức tạp bit.
+For `n=5`, there are eight valid move sequences. Using `BigInteger` avoids **result overflow** that would occur for large `n` with `int`/`long`. Under a model treating small-integer addition as constant time, there are `O(n)` iterations and **two DP values** in memory. As `BigInteger` grows longer with `n`, each addition cost and stored bit count **are no longer `O(1)`**; distinguish transition count from bit complexity.
 
-**Bất biến:** trước lượt `i`, `prev2=ways[i-2]` và `prev1=ways[i-1]`. Tính `current` theo quan hệ chuyển, dịch hai biến sang trạng thái kế tiếp. Sau lượt `n`, `prev1=ways[n]`.
+**Invariant:** before iteration `i`, `prev2=ways[i-2]` and `prev1=ways[i-1]`. Compute `current` via the transition and shift both variables to the next state. After iteration `n`, `prev1=ways[n]`.
 
-### 4.2. Vì sao `ways[0]=0` làm sai cả dãy?
+### 4.2. Why Does `ways[0]=0` Break the Whole Sequence?
 
-Nếu đặt sai `ways[0]=0` nhưng vẫn đặt `ways[1]=1`, ta có `ways[2]=1` (chỉ tính `[1,1]`, bỏ `[2]`), trong khi đáp án đúng là 2. Cơ sở “chuỗi rỗng là một cách” cần thiết để mọi cách có bước cuối 2 được đếm.
+If you wrongly set `ways[0]=0` while keeping `ways[1]=1`, you get `ways[2]=1` (counting only `[1,1]`, missing `[2]`), whereas the right answer is 2. The base case "empty sequence counts as one way" is required so that every way ending with a step of 2 is counted.
 
-**Câu hỏi kiểm tra:** nếu đề chỉ hỏi có tồn tại đường đi không, trạng thái cần là boolean; nếu đề yêu cầu tổng số **bậc có thể đặt chân lên** thay vì chuỗi bước, công thức cần được xét lại. Ngữ nghĩa trạng thái quyết định công thức.
+**Check question:** if the problem only asked whether a path exists, the state should be boolean; if it asked for the total number of **distinct steps landed on** rather than sequences, the formula would need revision. State semantics dictate the formula.
 
-## 5. Ví dụ 2 — Đếm đường đi lưới với vật cản
+## 5. Example 2 — Counting Grid Paths with Obstacles
 
-**Bài toán:** một lưới `rows × cols`, ô `0` đi được, ô `1` bị chặn. Xuất phát tại `(0,0)`, mỗi bước chỉ đi **xuống** hoặc **sang phải**, đếm số đường đi đến ô dưới cùng bên phải.
+**Problem:** a `rows × cols` grid where `0` is passable and `1` is blocked. Starting at `(0,0)`, each move goes only **down** or **right**; count paths to the bottom-right cell.
 
-**Trạng thái:**
+**State:**
 
-`ways[r][c]` = số đường đi từ `(0,0)` đến ô `(r,c)` tuân thủ quy tắc, với chỉ số bắt đầu từ 0.
+`ways[r][c]` = number of paths from `(0,0)` to `(r,c)` obeying the rules, 0-indexed.
 
-**Chuyển:**
+**Transition:**
 
-- Nếu `(r,c)` bị chặn, `ways[r][c]=0`.
-- Nếu là ô xuất phát và không chặn, `ways[0][0]=1`.
-- Với ô đi được khác ô xuất phát:
+- If `(r,c)` is blocked, `ways[r][c]=0`.
+- If it is the start cell and unblocked, `ways[0][0]=1`.
+- For other passable cells:
 
 `ways[r][c] = ways[r-1][c] + ways[r][c-1]`.
 
-Các chỉ số ngoài lưới được hiểu là có **0 cách**, không được truy cập mảng âm. Mọi đường đi đến ô `(r,c)` phải có bước cuối đi từ **trên** hoặc **trái**, hai trường hợp phân biệt và bao phủ mọi đường hợp lệ.
+Out-of-grid indices contribute **0 ways**; do not access negative array indices. Every path to `(r,c)` must have its final step coming from **above** or from the **left**—two distinct cases covering all valid paths.
 
-**Thứ tự tính:** duyệt hàng từ trên xuống, cột từ trái sang phải; khi xét `(r,c)`, ô trên và ô trái (nếu tồn tại) đều đã được tính.
+**Evaluation order:** iterate rows top-to-bottom and columns left-to-right; when visiting `(r,c)`, the cell above and the cell to the left (if they exist) have already been computed.
 
-### 5.1. Java 17: lưới có vật cản
+### 5.1. Java 17: Grid with Obstacles
 
-Lưu thành **GridPathsDpDemo.java**:
+Save as **GridPathsDpDemo.java**:
 
 ```java
 import java.math.BigInteger;
 import java.util.Objects;
 
 public class GridPathsDpDemo {
-    // 0 = ô đi được, 1 = ô bị chặn.
+    // 0 = passable cell, 1 = blocked cell.
     static BigInteger countPaths(int[][] grid) {
         Objects.requireNonNull(grid, "grid");
         int rows = grid.length;
@@ -262,7 +262,7 @@ public class GridPathsDpDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 GridPathsDpDemo.java
@@ -278,39 +278,39 @@ One clear cell: 1
 Empty grid: 0
 ```
 
-Lưới `3×3` với ô giữa bị chặn có hai đường đi: men theo cạnh trên rồi xuống, hoặc men theo cạnh trái rồi sang phải. Ví dụ này tính **số đường đi**, không phải đường ngắn nhất; nếu được phép đi lên/trái tự do, đồ thị trạng thái có thể xuất hiện chu trình và công thức quét lưới một lượt không còn đúng.
+A `3×3` grid with its center blocked has two paths: along the top edge then down, or along the left edge then right. This example counts **paths**, not shortest paths; if moving up/left freely were allowed, the state graph could have cycles and a single-pass grid scan would no longer work.
 
-**Chi phí:** có `rows·cols` ô, mỗi ô thực hiện một số hữu hạn phép lấy/chuyển trạng thái; số lần chuyển là `O(rows·cols)`, bảng chứa `O(rows·cols)` giá trị. Vì dùng `BigInteger`, độ phức tạp bit của phép cộng phụ thuộc kích thước số đường đi. Nếu chỉ cần kết quả modulo `M>0`, có thể lưu `int`/`long` và cộng có kiểm soát tràn.
+**Cost:** there are `rows·cols` cells, each performing finitely many lookups/transitions; transition count is `O(rows·cols)`, and the table holds `O(rows·cols)` values. Because `BigInteger` is used, bit-level addition cost depends on the magnitude of the path count. If only the result modulo `M>0` is needed, `int`/`long` with overflow-safe modular addition can be used.
 
-### 5.2. Cơ sở và biên không thể nhập nhằng
+### 5.2. Unambiguous Base Cases and Boundaries
 
-- Ô xuất phát **đi được**: `1`, không phải `0`.
-- Ô xuất phát **bị chặn**: `0`.
-- Ô đích **bị chặn**: `0` do phép chuyển của ô chặn.
-- Ô ngoài lưới: đóng góp `0`.
-- Lưới rỗng: ví dụ quy ước trả `0`, không phải một đường đi.
+- **Passable** start cell: `1`, not `0`.
+- **Blocked** start cell: `0`.
+- **Blocked** target cell: `0` via the blocked-cell transition.
+- Out-of-bounds cells: contribute `0`.
+- Empty grid: by convention here returns `0`, not one path.
 
-Một code sai thường khởi tạo `ways[0][0]=1` **trước khi kiểm tra vật cản**, khiến cả ô xuất phát bị chặn vẫn có một đường đi giả.
+A common bug initializes `ways[0][0]=1` **before checking for obstacles**, giving a fake path even when the start cell is blocked.
 
-## 6. Ví dụ 3 — Đổi tiền ít đồng nhất: `INF` và trạng thái không đạt
+## 6. Example 3 — Minimum Coins for Change: `INF` and Unreachable States
 
-**Bài toán:** có mệnh giá nguyên dương `coins[]`, được dùng **không giới hạn số đồng mỗi mệnh giá**, cần tạo đúng tổng `amount` bằng số đồng ít nhất.
+**Problem:** given positive integer denominations `coins[]`, each usable **unlimited times**, form the exact sum `amount` using the fewest coins.
 
-**Trạng thái:**
+**State:**
 
-`dp[x]` = số đồng **ít nhất** để tạo chính xác tổng `x` với những mệnh giá được phép dùng. Nếu không thể tạo, `dp[x]=INF`.
+`dp[x]` = **minimum** number of coins needed to form exact sum `x` using allowed denominations. If impossible, `dp[x]=INF`.
 
-**Quyết định cuối:** nếu đồng tiền cuối có mệnh giá `c`, trước đó phải tạo đúng `x-c` bằng số đồng tối thiểu. Do đó:
+**Last decision:** if the last coin has value `c`, we must previously have formed `x-c` with the minimum coins. Therefore:
 
-`dp[x] = min(dp[x-c] + 1)` trên mọi `c>0`, `c<=x` và `dp[x-c]` khả thi.
+`dp[x] = min(dp[x-c] + 1)` over all `c>0`, `c<=x`, where `dp[x-c]` is feasible.
 
-**Cơ sở:**
+**Base cases:**
 
-- `dp[0]=0`: không cần đồng nào để tạo tổng 0.
-- `dp[x>0]=INF` trước khi xét các chuyển.
-- `dp[x]` không có nghĩa nếu `x<0`; chỉ xét `c<=x`.
+- `dp[0]=0`: zero coins needed for sum 0.
+- `dp[x>0]=INF` before transitions.
+- `dp[x]` is meaningless for `x<0`; consider only `c<=x`.
 
-**Ví dụ:** `{1,3,4}`, `amount=6`.
+**Example:** `{1,3,4}`, `amount=6`.
 
 ```text
 dp[0] = 0
@@ -322,11 +322,11 @@ dp[5] = 2  (4 + 1)
 dp[6] = 2  (3 + 3)
 ```
 
-Quy tắc tham lam “lấy đồng lớn nhất trước” cho `4+1+1` (3 đồng), nhưng DP xét mọi lựa chọn đồng cuối, tìm đúng `3+3` (2 đồng).
+The greedy rule "take the largest coin first" yields `4+1+1` (3 coins), whereas DP examines every choice for the last coin and finds `3+3` (2 coins).
 
-### 6.1. Java 17: giá trị tối ưu và tái dựng nghiệm
+### 6.1. Java 17: Optimal Value and Solution Reconstruction
 
-Lưu thành **MinCoinsDpDemo.java**:
+Save as **MinCoinsDpDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -348,8 +348,8 @@ public class MinCoinsDpDemo {
             }
         }
 
-        // Nếu số đồng tồn tại, không cần nhiều hơn amount
-        // khi mọi mệnh giá là số nguyên dương.
+        // If a solution exists, at most amount coins are needed
+        // when all denominations are positive integers.
         int inf = amount + 1;
         int[] dp = new int[amount + 1];
         int[] lastCoin = new int[amount + 1];
@@ -394,7 +394,7 @@ public class MinCoinsDpDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MinCoinsDpDemo.java
@@ -410,74 +410,74 @@ Impossible 7: -1
 Zero amount: 0
 ```
 
-`lastCoin[x]` ghi **đồng cuối cùng của một phương án tối ưu** để tái dựng nghiệm bằng cách liên tục trừ mệnh giá đã lưu. Trường hợp không đạt trả số đồng `-1`, danh sách rỗng. Trường hợp tổng 0 trả `0`, cũng có danh sách rỗng nhưng mang ý nghĩa **khả thi**, khác với không đạt.
+`lastCoin[x]` records **the final coin of an optimal plan** so the solution can be reconstructed by repeatedly subtracting the stored denomination. Unreachable sums return `-1` and an empty list. Sum 0 returns `0` with an empty list, meaning **feasible**, distinct from unreachable.
 
-**Vì sao `INF=amount+1` hợp lệ ở đây?** Với mệnh giá **nguyên dương** và mục tiêu tổng **không âm**, nếu tạo được tổng x, số đồng không thể lớn hơn x, bởi mỗi đồng góp ít nhất 1. Do đó với `x<=amount`, `amount+1` lớn hơn mọi số đồng trong một nghiệm hợp lệ. Khi amount quá lớn, giới hạn độ dài mảng/bộ nhớ vẫn có thể gây lỗi; ví dụ từ chối `Integer.MAX_VALUE` để tránh tràn khi cộng 1, nhưng **không cam kết** mọi amount thấp hơn đều cấp phát được trên JVM.
+**Why is `INF=amount+1` valid here?** With **positive integer** denominations and a **nonnegative** target sum, if `x` is reachable, the number of coins cannot exceed `x`, since each coin contributes at least 1. Thus for `x<=amount`, `amount+1` exceeds the coin count of any valid solution. For very large `amount`, array-length/memory limits can still fail; the example rejects `Integer.MAX_VALUE` to prevent overflow on `+1`, but **does not guarantee** that every smaller `amount` can be allocated on the JVM.
 
-**Không cộng vô điều kiện với INF:** nhánh `dp[x-coin] != inf` loại bỏ trạng thái không khả thi trước khi lấy `+1`. Nếu dùng `Integer.MAX_VALUE` làm INF, biểu thức `INF+1` có thể tràn thành số âm rất nhỏ và đánh lừa phép `min`.
+**Do not add unconditionally to `INF`:** `dp[x-coin] != inf` filters out infeasible states before adding `+1`. If `Integer.MAX_VALUE` were used as `INF`, `INF+1` could overflow to a large negative number and trick `min`.
 
-**Độ phức tạp:** với `m=coins.length`, `A=amount`, có `A` trạng thái và tối đa `m` chuyển mỗi trạng thái: thời gian `O(A·m)` cộng chi phí tái dựng tối đa `O(A)`, bộ nhớ `O(A)`. Đây là thuật toán **giả đa thức** theo trị số `A`, không phải theo số bit để ghi A.
+**Complexity:** with `m=coins.length` and `A=amount`, there are `A` states and at most `m` transitions per state: `O(A·m)` time plus at most `O(A)` reconstruction cost, and `O(A)` memory. This is **pseudo-polynomial** in the numeric value `A`, not in the number of bits needed to write `A`.
 
-### 6.2. Phân biệt hai bài đổi tiền
+### 6.2. Distinguishing Two Coin-Change Variants
 
-Nếu đề hỏi **ít đồng nhất**, chuyển là `min` và cơ sở `dp[0]=0`. Nếu hỏi **có bao nhiêu cách đổi**, chuyển là phép cộng `+`, cơ sở `ways[0]=1`, và phải xác định **thứ tự đồng có phân biệt không**.
+If asked for **minimum coins**, the transition is `min` and base case is `dp[0]=0`. If asked **how many ways** to make change, the transition is `+`, base case is `ways[0]=1`, and you must clarify whether **coin order matters**.
 
-- Đếm **tổ hợp** không quan tâm thứ tự đồng: thường duyệt **đồng bên ngoài**, **tổng tăng dần bên trong**.
-- Đếm **chuỗi đồng** có quan tâm thứ tự: thường duyệt **tổng bên ngoài**, thử đồng bên trong.
+- Counting **combinations** regardless of order: typically iterate **coins outer**, **sum increasing inner**.
+- Counting **ordered sequences**: typically iterate **sum outer**, trying each **coin inner**.
 
-Ví dụ với mệnh giá `{1,2}`, tổng 3:
+For example, with denominations `{1,2}` and sum 3:
 
-- Tổ hợp: `{1,1,1}`, `{1,2}` ⇒ **2** cách.
-- Chuỗi: `[1,1,1]`, `[1,2]`, `[2,1]` ⇒ **3** cách.
+- Combinations: `{1,1,1}`, `{1,2}` ⇒ **2** ways.
+- Sequences: `[1,1,1]`, `[1,2]`, `[2,1]` ⇒ **3** ways.
 
-Hai truy hồi có thể trông giống nhau nhưng **thứ tự cập nhật và ngữ nghĩa “cách”** làm đáp án khác.
+Two recurrences may look similar, yet **update order and the meaning of "way"** yield different answers.
 
-## 7. Ví dụ 4 — Ba lô 0/1 so với ba lô không giới hạn
+## 7. Example 4 — 0/1 Knapsack vs. Unbounded Knapsack
 
-**Bài toán 0/1:** có `n` vật, vật `i` nặng `weight[i]>0`, giá trị `value[i]>=0`, sức chứa `W`. Mỗi vật chỉ được chọn **tối đa một lần**; chọn một tập vật không vượt trọng lượng `W`, cực đại tổng giá trị.
+**0/1 Problem:** there are `n` items; item `i` has `weight[i]>0`, `value[i]>=0`, capacity `W`. Each item may be picked **at most once**; pick a subset with total weight `<= W` maximizing total value.
 
-Một trạng thái dễ chứng minh:
+An easily proven state:
 
-`dp[i][c]` = giá trị lớn nhất khi chỉ xét **i vật đầu** và sức chứa **không quá c**.
+`dp[i][c]` = maximum value considering only **the first `i` items** and capacity **at most `c`**.
 
-**Điều kiện cơ sở:**
+**Base cases:**
 
-`dp[0][c]=0` với mọi `0<=c<=W`; không có vật nào để lấy. Nếu mọi trọng lượng dương thì `dp[i][0]=0`.
+`dp[0][c]=0` for all `0<=c<=W`; no items to pick. Since all weights are positive, `dp[i][0]=0`.
 
-**Chuyển từ quyết định về vật thứ i:**
+**Transition from the decision on item `i`:**
 
-- **Không lấy vật i:** `dp[i-1][c]`.
-- **Lấy vật i**, chỉ nếu `weight[i]<=c`: `dp[i-1][c-weight[i]] + value[i]`.
+- **Skip item `i`:** `dp[i-1][c]`.
+- **Take item `i`**, only if `weight[i]<=c`: `dp[i-1][c-weight[i]] + value[i]`.
 
-Từ đó:
+Thus:
 
-`dp[i][c] = max(dp[i-1][c], dp[i-1][c-weight[i]]+value[i])` nếu vật vừa sức; nếu không, `dp[i][c]=dp[i-1][c]`.
+`dp[i][c] = max(dp[i-1][c], dp[i-1][c-weight[i]]+value[i])` if the item fits; otherwise `dp[i][c]=dp[i-1][c]`.
 
-Cả hai trường hợp đều dùng hàng `i-1` vì vật i **không thể được dùng lại**.
+Both cases read from row `i-1` because item `i` **cannot be reused**.
 
-### 7.1. Nén bảng từ 2D xuống 1D: chiều vòng lặp quyết định ngữ nghĩa
+### 7.1. Compressing 2D to 1D: Loop Direction Determines Semantics
 
-Đặt `dp[c]` là giá trị tối ưu đã xử lý **tập vật ở những lượt trước** (theo nghĩa 0/1). Khi xử lý một vật:
+Let `dp[c]` hold the optimal value after processing **items from previous passes** (in the 0/1 sense). When processing one item:
 
 ```text
-for c = W xuống weight[i]:
+for c = W down to weight[i]:
     dp[c] = max(dp[c], dp[c-weight[i]] + value[i])
 ```
 
-**Duyệt sức chứa GIẢM DẦN** giữ được bất biến: khi tính `dp[c]`, giá trị `dp[c-weight[i]]` ở chỉ số nhỏ hơn **chưa được cập nhật bởi vật i hiện tại**, nên vật i chỉ xuất hiện một lần.
+**Iterating capacity DOWNWARD** preserves the invariant: when computing `dp[c]`, `dp[c-weight[i]]` at the smaller index **has not yet been updated by the current item `i`**, so item `i` appears at most once.
 
-Nếu đổi thành duyệt **TĂNG DẦN**:
+If reversed to iterate **UPWARD**:
 
 ```text
-for c = weight[i] lên W:
+for c = weight[i] up to W:
     dp[c] = max(dp[c], dp[c-weight[i]] + value[i])
 ```
 
-thì `dp[c-weight[i]]` có thể đã chứa chính vật i vừa thêm ở lượt hiện tại. Ta đã chuyển sang bài **unbounded knapsack**: mỗi loại vật có thể được lấy **nhiều lần**. Đây là ví dụ điển hình cho việc **công thức trông giống nhau nhưng phụ thuộc cập nhật khác**.
+then `dp[c-weight[i]]` may already include the current item `i` added earlier in the same pass. We have switched to **unbounded knapsack**: each item type can be taken **multiple times**. This is a classic example where **formulas look identical while update dependencies differ**.
 
-### 7.2. Java 17: cùng input, khác hướng vòng lặp
+### 7.2. Java 17: Same Input, Different Loop Direction
 
-Lưu thành **KnapsackTransitionsDemo.java**:
+Save as **KnapsackTransitionsDemo.java**:
 
 ```java
 import java.util.Objects;
@@ -498,7 +498,7 @@ public class KnapsackTransitionsDemo {
 
     static int best01(int[] weight, int[] value, int capacity) {
         validate(weight, value, capacity);
-        int[] dp = new int[capacity + 1]; // Chọn rỗng có giá trị 0.
+        int[] dp = new int[capacity + 1]; // Empty selection has value 0.
 
         for (int i = 0; i < weight.length; i++) {
             for (int c = capacity; c >= weight[i]; c--) {
@@ -537,7 +537,7 @@ public class KnapsackTransitionsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 KnapsackTransitionsDemo.java
@@ -552,45 +552,45 @@ Unbounded capacity 4: 6
 0/1 capacity 0: 0
 ```
 
-Với sức chứa 4:
+At capacity 4:
 
-- **0/1:** chỉ có thể lấy vật nặng 2 giá trị 3 **hoặc** vật nặng 3 giá trị 4; kết quả **4**.
-- **Unbounded:** có thể lấy **hai bản sao** vật nặng 2, tổng trọng lượng 4 và giá trị **6**.
+- **0/1:** we can take only weight-2 value-3 **or** weight-3 value-4; result is **4**.
+- **Unbounded:** we can take **two copies** of weight-2, total weight 4 and value **6**.
 
-**Phân tích:** `n` vật, `W+1` mức sức chứa, mỗi cặp có `O(1)` chuyển theo mô hình số nguyên máy. Thời gian `O(nW)`, bộ nhớ `O(W)`. Nếu giá trị có thể cộng vượt miền `int`, dùng `long` hoặc kiểu số phù hợp và kiểm tra giới hạn. Với `capacity=Integer.MAX_VALUE`, cấp `capacity+1` còn có nguy cơ tràn `int`; API thực tế cần giới hạn sức chứa bằng tài nguyên và kiểu chỉ số.
+**Analysis:** `n` items, `W+1` capacity levels, each pair having `O(1)` transitions in the machine-word model. Time `O(nW)`, space `O(W)`. If values can sum past `int` range, use `long` or a wider numeric type with bounds checking. For `capacity=Integer.MAX_VALUE`, allocating `capacity+1` also risks `int` overflow; production APIs should bound capacity by resources and index type.
 
-**Tính đúng nén 1D:** sau khi xử lý i vật, `dp[c]` bằng tối ưu khi chỉ xét i vật theo ràng buộc đã nêu. Khi xử lý vật kế tiếp với c giảm, nhánh lấy vật luôn đọc giá trị tiền nhiệm ở trạng thái **chưa dùng vật mới**; phép `max` xét đủ hai trường hợp lấy/không lấy. Vòng tăng của unbounded hợp lệ vì nhánh thêm vật có thể tiếp tục cộng nhiều bản sao của cùng một loại.
+**Correctness of 1D compression:** after processing `i` items, `dp[c]` equals the optimum using only the first `i` items under the stated constraint. When processing the next item with `c` decreasing, the take branch always reads the predecessor state **without the new item**; `max` covers both take and skip. The ascending loop for unbounded is valid because the add-item branch may continue adding copies of the same type.
 
-### 7.3. “Không quá W” khác “chính xác W”
+### 7.3. "At Most W" Differs from "Exactly W"
 
-Trong ví dụ, `dp[c]` nghĩa là dùng **tổng trọng lượng <= c**, vì thế `dp[c]=0` ban đầu hợp lệ khi chọn rỗng. Nếu đề yêu cầu **tổng trọng lượng đúng bằng W**, một số sức chứa không đạt được và phải dùng trạng thái không khả thi (`−INF` khi cực đại, với kiểm tra trước khi cộng). Giữ toàn bộ mảng bằng 0 trong bài **chính xác W** sẽ tạo nghiệm giả.
+In the example, `dp[c]` means **total weight `<= c`**, so initializing `dp[c]=0` is valid via empty selection. If the problem requires **total weight equal to `W`**, some capacities are unreachable and must use an infeasible state (`−INF` for maximization, checked before adding). Leaving the whole array at 0 for **exact `W`** creates fake solutions.
 
-## 8. Ví dụ 5 — Dãy con chung dài nhất (LCS): cơ sở tiền tố rỗng
+## 8. Example 5 — Longest Common Subsequence (LCS): Empty Prefix Base Case
 
-**Bài toán:** cho hai chuỗi `a`, `b`; tìm **độ dài dãy con chung dài nhất** (*longest common subsequence*, LCS). Dãy con cho phép bỏ một số ký tự nhưng **giữ thứ tự tương đối**, không cần liền kề.
+**Problem:** given two strings `a`, `b`; find the **length of the longest common subsequence** (LCS). A subsequence may skip characters while **preserving relative order**, without needing contiguity.
 
-**Trạng thái:**
+**State:**
 
-`dp[i][j]` = độ dài LCS giữa **i ký tự đầu** của `a` và **j ký tự đầu** của `b`.
+`dp[i][j]` = LCS length between the **first `i` characters** of `a` and the **first `j` characters** of `b`.
 
-Lưu ý i và j là **độ dài tiền tố**, không phải chỉ số ký tự; ký tự cuối của tiền tố tương ứng là `a.charAt(i-1)` và `b.charAt(j-1)`.
+Note that `i` and `j` are **prefix lengths**, not character indices; the last characters of the prefixes are `a.charAt(i-1)` and `b.charAt(j-1)`.
 
-**Cơ sở:** tiền tố rỗng không có dãy con chung khác rỗng:
+**Base cases:** an empty prefix has no nonempty common subsequence:
 
-`dp[0][j]=0` và `dp[i][0]=0`.
+`dp[0][j]=0` and `dp[i][0]=0`.
 
-**Chuyển:**
+**Transition:**
 
-- Nếu hai ký tự cuối **bằng nhau**, có thể chọn chúng làm cuối một LCS:  
+- If the two last characters are **equal**, they can end an LCS:  
   `dp[i][j]=dp[i-1][j-1]+1`.
-- Nếu hai ký tự cuối **khác nhau**, một LCS không thể dùng đồng thời cả hai ký tự cuối; bỏ ít nhất một phía:  
+- If the two last characters **differ**, an LCS cannot simultaneously use both final characters; drop at least one side:  
   `dp[i][j]=max(dp[i-1][j], dp[i][j-1])`.
 
-**Thứ tự:** i tăng từ 1, j tăng từ 1; tất cả trạng thái tiền nhiệm ở hàng trên, cột trái hoặc đường chéo trên-trái đã được tính.
+**Order:** `i` increases from 1, `j` increases from 1; all predecessor states in the row above, column to the left, or top-left diagonal have already been computed.
 
-### 8.1. Java 17: tính độ dài và truy vết một LCS
+### 8.1. Java 17: Computing Length and Tracing One LCS
 
-Lưu thành **LcsDpDemo.java**:
+Save as **LcsDpDemo.java**:
 
 ```java
 import java.util.Objects;
@@ -615,7 +615,7 @@ public class LcsDpDemo {
             }
         }
 
-        // Truy vết từ (n,m) về các trạng thái cơ sở.
+        // Traceback from (n,m) back to base states.
         StringBuilder reversed = new StringBuilder();
         int i = n, j = m;
         while (i > 0 && j > 0) {
@@ -641,7 +641,7 @@ public class LcsDpDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 LcsDpDemo.java
@@ -656,59 +656,59 @@ One LCS: BCBA
 Empty LCS: []
 ```
 
-Trong ví dụ, có thể có **nhiều LCS** dài 4. Chính sách khi hòa `dp[i-1][j] >= dp[i][j-1]` chọn đi lên, tạo ra một LCS cụ thể (`BCBA`). Nếu đổi chính sách hòa, vẫn có thể nhận dãy khác cùng độ dài tối ưu.
+In this example, there can be **multiple LCSs** of length 4. The tie-breaking rule `dp[i-1][j] >= dp[i][j-1]` moves up, producing one specific LCS (`BCBA`). Changing the tie-breaking policy can produce another sequence of the same optimal length.
 
-**Vì sao truy vết đúng?** Khi hai ký tự cuối bằng nhau, chuyển chéo cộng 1 cho một ký tự thuộc lời giải; khi khác nhau, ta di chuyển tới trạng thái tiền nhiệm có cùng độ dài tối ưu. Số ký tự đã thu đúng bằng `dp[n][m]` và xuất hiện theo thứ tự khi đảo lại chuỗi đã xây ngược.
+**Why is traceback correct?** When the final characters match, moving diagonally adds 1 for a character belonging to the solution; when they differ, we move to a predecessor state holding the same optimal length. The collected character count equals `dp[n][m]` and appears in order once the backward string is reversed.
 
-**Chi phí:** `O(nm)` phép so sánh/chuyển và `O(nm)` ô nhớ; truy vết tối đa `O(n+m)` bước. Nếu chỉ cần **độ dài** và không cần truy vết, có thể nén còn hai hàng `O(min(n,m))` ô bằng cách chọn chiều ngắn làm chiều cột. Nhưng nếu phải dựng lại một LCS, không thể tùy tiện bỏ toàn bộ thông tin tiền nhiệm mà vẫn dùng nguyên cách truy vết trên.
+**Cost:** `O(nm)` comparisons/transitions and `O(nm)` memory cells; traceback takes at most `O(n+m)` steps. If only the **length** is needed without traceback, the table can be compressed to two rows of `O(min(n,m))` cells by putting the shorter dimension along columns. However, if an LCS must be reconstructed, predecessor information cannot simply be discarded while keeping the same traceback method.
 
-**Giới hạn văn bản:** `String.length()` và `charAt()` trong Java làm việc trên **đơn vị UTF-16**, không phải lúc nào cũng tương ứng một ký tự Unicode theo góc nhìn người dùng. Nếu yêu cầu LCS theo **code point** hoặc cụm ký tự có dấu, phải chuyển biểu diễn và chuẩn hóa phù hợp.
+**Text limitation:** `String.length()` and `charAt()` in Java operate on **UTF-16 code units**, which do not always correspond one-to-one to user-perceived Unicode characters. If LCS by **code point** or accented character cluster is required, convert and normalize representations appropriately.
 
-### 8.2. Chứng minh chuyển của LCS
+### 8.2. Proving the LCS Transition
 
-Lập luận theo cặp độ dài `(i,j)`:
+Argue by length pair `(i,j)`:
 
-- Khi một tiền tố rỗng, đáp án 0 là hiển nhiên.
-- Nếu `a[i-1]==b[j-1]`, có tồn tại một LCS của hai tiền tố dùng hai ký tự cuối tương ứng; thêm ký tự đó vào LCS tối ưu của hai tiền tố ngắn hơn cho độ dài tối ưu, nên bằng `dp[i-1][j-1]+1`.
-- Nếu khác nhau, một dãy con chung không thể đồng thời kết thúc bằng cả hai ký tự cuối không bằng nhau; ít nhất một trong hai ký tự cuối bị bỏ. Vì vậy nghiệm thuộc một trong hai bài con `(i-1,j)` hoặc `(i,j-1)`; lấy `max` là vừa đủ vừa không bỏ nghiệm tối ưu.
+- When one prefix is empty, answer 0 is immediate.
+- If `a[i-1]==b[j-1]`, there exists an LCS of the two prefixes using both matching final characters; appending that character to an optimal LCS of the two shorter prefixes gives optimal length, hence `dp[i-1][j-1]+1`.
+- If they differ, a common subsequence cannot simultaneously end with two unequal final characters; at least one of the two final characters is omitted. Hence any solution belongs to one of the two subproblems `(i-1,j)` or `(i,j-1)`; taking `max` is both sufficient and never misses an optimal solution.
 
-Chứng minh **không chỉ nói** “vì code xét hai nhánh nên đúng”; nó phải liên hệ hai nhánh với **mọi dãy con chung có thể có**.
+A proof **must not just say** "the code checks both branches so it's right"; it must link the branches to **all possible common subsequences**.
 
-## 9. Ví dụ 6 — Khoảng cách chỉnh sửa: cơ sở không bằng nhau
+## 9. Example 6 — Edit Distance: Unequal Base Cases
 
-**Bài toán:** biến chuỗi `source` thành `target` bằng ba thao tác, mỗi thao tác giá 1:
+**Problem:** transform string `source` into `target` using three operations, each costing 1:
 
-- Chèn một ký tự.
-- Xóa một ký tự.
-- Thay một ký tự bằng ký tự khác.
+- Insert a character.
+- Delete a character.
+- Replace one character with another.
 
-Cần **số thao tác nhỏ nhất** (*Levenshtein edit distance*).
+Find the **minimum number of operations** (*Levenshtein edit distance*).
 
-**Trạng thái:**
+**State:**
 
-`dp[i][j]` = số thao tác nhỏ nhất để biến **i ký tự đầu** của `source` thành **j ký tự đầu** của `target`.
+`dp[i][j]` = minimum operations to transform the **first `i` characters** of `source` into the **first `j` characters** of `target`.
 
-**Điều kiện cơ sở:**
+**Base cases:**
 
-- `dp[0][j]=j`: từ chuỗi rỗng, phải **chèn j ký tự**.
-- `dp[i][0]=i`: để thành chuỗi rỗng, phải **xóa i ký tự**.
+- `dp[0][j]=j`: from the empty string, **insert `j` characters**.
+- `dp[i][0]=i`: to reach the empty string, **delete `i` characters**.
 - `dp[0][0]=0`.
 
-**Chuyển:**
+**Transition:**
 
-Nếu ký tự cuối bằng nhau, không cần sửa ký tự cuối:
+If the final characters are equal, no edit is needed on the final character:
 
 `dp[i][j]=dp[i-1][j-1]`.
 
-Nếu khác nhau:
+If they differ:
 
 `dp[i][j]=1+min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1])`.
 
-Tương ứng **xóa** ký tự cuối của nguồn, **chèn** ký tự cuối của đích hoặc **thay** ký tự cuối.
+Corresponding to **deleting** the last character of `source`, **inserting** the last character of `target`, or **replacing** the last character.
 
-### 9.1. Java 17: edit distance
+### 9.1. Java 17: Edit Distance
 
-Lưu thành **EditDistanceDpDemo.java**:
+Save as **EditDistanceDpDemo.java**:
 
 ```java
 import java.util.Objects;
@@ -753,7 +753,7 @@ public class EditDistanceDpDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 EditDistanceDpDemo.java
@@ -768,373 +768,373 @@ empty -> abc: 3
 same -> same: 0
 ```
 
-Một chuỗi sửa từ `"kitten"` sang `"sitting"` là **thay** `k→s`, **thay** `e→i`, rồi **chèn** `g`: ba thao tác. Bảng DP tìm số nhỏ nhất, không nhất thiết tự lưu **chuỗi thao tác**; muốn tái dựng phải đi ngược bảng và kiểm tra chuyển đã tạo giá trị.
+One edit sequence from `"kitten"` to `"sitting"` **replaces** `k→s`, **replaces** `e→i`, and **inserts** `g`: three operations. The DP table finds the minimum count without automatically storing the **operation sequence**; to reconstruct it, walk backward through the table checking which transition produced each value.
 
-**Chi phí:** `O(nm)` thời gian và `O(nm)` bộ nhớ, nơi n/m là độ dài chuỗi tính bằng đơn vị `char`. Nếu chỉ cần số thao tác, có thể nén bảng còn hai hàng `O(min(n,m))` bằng cách chọn chiều ngắn làm chiều cột và dùng biến giữ giá trị chéo cũ. Không dùng thuật toán này để tự khẳng định khoảng cách theo ngữ nghĩa tiếng Việt/Unicode grapheme mà không định nghĩa trước đơn vị ký tự.
+**Cost:** `O(nm)` time and `O(nm)` memory, where `n`/`m` are string lengths in `char` units. If only the edit count is needed, the table can be compressed to two rows `O(min(n,m))` by making the shorter string the column axis and saving the old diagonal value in a variable. Do not claim semantic distance for Vietnamese/Unicode graphemes without first defining the character unit.
 
-### 9.2. Vì sao không đặt hàng đầu bằng 0 như LCS?
+### 9.2. Why Not Initialize the First Row to 0 Like LCS?
 
-Cả LCS và edit distance đều có `dp[i][j]` trên **hai tiền tố chuỗi**, nhưng ý nghĩa khác:
+Both LCS and edit distance have `dp[i][j]` over **two string prefixes**, but their meanings differ:
 
-- LCS với một tiền tố rỗng: độ dài dãy con chung là **0**.
-- Edit distance từ tiền tố rỗng đến một tiền tố dài j: phải **chèn j ký tự**.
+- LCS with an empty prefix: common subsequence length is **0**.
+- Edit distance from an empty prefix to a prefix of length `j`: must **insert `j` characters**.
 
-Việc bê nguyên điều kiện cơ sở của LCS sang edit distance làm một loạt ô đầu sai, kéo theo phần lớn bảng còn lại sai. **Tên và kích thước bảng không quyết định base; nghĩa của trạng thái mới quyết định base.**
+Copying LCS base cases blindly into edit distance corrupts the first row and column, cascading errors throughout most of the table. **Table names and dimensions do not determine base cases; state semantics determine base cases.**
 
-## 10. Top-down và bottom-up: cùng công thức, khác cách đánh giá
+## 10. Top-Down vs. Bottom-Up: Same Formula, Different Evaluation
 
-Sau khi có `dp[state]` và quan hệ chuyển, ta có hai phong cách.
+Once we have `dp[state]` and its transition, we have two styles.
 
-### 10.1. Top-down với memoization
+### 10.1. Top-Down with Memoization
 
-Một hàm `solve(state)`:
+A function `solve(state)`:
 
-1. Nếu state là cơ sở, trả giá trị cơ sở.
-2. Nếu state đã tính, trả cache.
-3. Tính các trạng thái tiền nhiệm bằng lời gọi đệ quy.
-4. Kết hợp theo công thức chuyển, lưu cache rồi trả.
+1. If `state` is a base case, return the base value.
+2. If `state` is already computed, return the cached value.
+3. Compute predecessor states via recursive calls.
+4. Combine according to the transition formula, store in cache, and return.
 
-Mẫu giả mã:
+Pseudocode template:
 
 ```text
 solve(s):
-    if s là trạng thái cơ sở:
+    if s is a base state:
         return base(s)
     if computed[s]:
         return memo[s]
 
-    result = giá trị khởi tạo hợp với bài toán
-    for p trong các tiền nhiệm hợp lệ của s:
-        result = combine(result, solve(p), chi phí chuyển)
+    result = initial value matching the problem
+    for p in valid predecessors of s:
+        result = combine(result, solve(p), transition cost)
 
     computed[s] = true
     memo[s] = result
     return result
 ```
 
-`computed` tách **chưa tính** khỏi **đã tính và có giá trị 0 hoặc âm**. Nếu đồ thị phụ thuộc có chu trình, đệ quy có thể vô hạn; DP chuẩn cần phụ thuộc đi về các trạng thái nhỏ hơn hoặc một cách xử lý chu trình được chứng minh.
+`computed` separates **uncomputed** from **computed with value 0 or negative**. If the dependency graph has a cycle, recursion can loop forever; standard DP requires dependencies to move toward smaller states or have a proven cycle-handling method.
 
-**Ưu điểm:** tính **những trạng thái thực sự cần** để lấy đáp án. **Nhược điểm:** có thể tốn stack sâu, tràn `StackOverflowError` nếu chuỗi phụ thuộc quá dài; chi phí lời gọi/hàm băm cũng cần xét.
+**Pros:** computes **only states actually needed** for the answer. **Cons:** can consume deep stack space and throw `StackOverflowError` if dependency chains are too long; call/hash overhead must also be considered.
 
-### 10.2. Bottom-up với tabulation
+### 10.2. Bottom-Up with Tabulation
 
-Thay vì gọi đệ quy, đi qua các trạng thái theo một **thứ tự topo của phụ thuộc**:
+Instead of recursing, iterate over states in a **topological order of dependencies**:
 
 ```text
-khởi tạo tất cả base
-for s theo thứ tự sao cho mọi p của s đã tính:
-    dp[s] = combine(dp[p] của các p hợp lệ)
+initialize all base cases
+for s in an order where every p of s is already computed:
+    dp[s] = combine(dp[p] of valid predecessors p)
 return dp[target]
 ```
 
-Trong coin change, `dp[x]` phụ thuộc `dp[x-c]` với `c>0`, nên duyệt **x tăng dần** là đúng. Trong lưới chỉ đi xuống/phải, `(r,c)` phụ thuộc ô trên/trái, nên duyệt hàng từ trên xuống và cột từ trái sang phải là đúng. Trong LCS, `(i,j)` phụ thuộc chỉ số i/j nhỏ hơn, nên hai vòng tăng dần là đúng.
+In coin change, `dp[x]` depends on `dp[x-c]` with `c>0`, so **increasing `x`** is valid. In a down/right grid, `(r,c)` depends on top/left, so top-to-bottom rows and left-to-right columns are valid. In LCS, `(i,j)` depends on smaller `i`/`j`, so two increasing loops are valid.
 
-**Không phải lúc nào duyệt `i` rồi `j` cũng đúng:** nếu một trạng thái phụ thuộc vào **giá trị lớn hơn**, phải đổi thứ tự hoặc định nghĩa lại trạng thái. Ví dụ DP đoạn `dp[l][r]` có thể cần tất cả các **đoạn ngắn hơn** trước; cách duyệt tự nhiên là theo **độ dài đoạn tăng dần**, rồi theo vị trí bắt đầu.
+**Increasing `i` then `j` is not always right:** if a state depends on **larger values**, change the order or redefine the state. For example, interval DP `dp[l][r]` may require all **shorter intervals** first; the natural traversal is by **increasing interval length**, then start position.
 
-### 10.3. Số trạng thái chưa phải độ phức tạp cuối cùng
+### 10.3. State Count Alone Is Not the Final Complexity
 
-Nếu có `S` trạng thái cần tính và mỗi trạng thái xét tối đa `D` chuyển, thời gian thường là `O(S·D)` **chưa kể chi phí của một chuyển**. Bộ nhớ là `O(S)` khi lưu một giá trị trên mỗi trạng thái, cộng thông tin truy vết và stack nếu dùng memo.
+If `S` states are computed and each examines at most `D` transitions, time is usually `O(S·D)` **before counting the cost of a single transition**. Space is `O(S)` when storing one value per state, plus traceback info and stack space if memoizing.
 
-Ví dụ:
+Examples:
 
-- Đổi tiền: `S≈A`, `D≈m` mệnh giá ⇒ `O(A·m)`.
+- Coin change: `S≈A`, `D≈m` denominations ⇒ `O(A·m)`.
 - LCS: `S≈nm`, `D≤3` ⇒ `O(nm)`.
-- DP theo tập con: `S≈2^n`, mỗi state thử n lựa chọn ⇒ `O(n·2^n)` dù code dùng bitmask nhỏ gọn.
-- Interval DP với trạng thái `dp[l][r]` có `O(n²)` trạng thái, nếu thử mọi điểm chia có `O(n)` chuyển ⇒ thường `O(n³)`.
+- Subset DP: `S≈2^n`, each state tries `n` choices ⇒ `O(n·2^n)` even though bitmask code looks compact.
+- Interval DP with `dp[l][r]` has `O(n²)` states; trying every split point gives `O(n)` transitions ⇒ typically `O(n³)`.
 
-Cần tách **số trạng thái**, **số chuyển** và **chi phí xử lý chuyển**. Không đánh đồng “một bảng 2D” với `O(n²)` nếu mỗi ô còn chạy vòng tìm kiếm `O(n)`.
+Separate **state count**, **transition count**, and **per-transition work**. Do not equate "a 2D table" with `O(n²)` if each cell runs an `O(n)` search loop.
 
-## 11. DP trên đoạn: cơ sở là đoạn rỗng hoặc một phần tử
+## 11. Interval DP: Base Cases Are Empty or Single-Element Intervals
 
-Xét bài **matrix-chain multiplication**: có n ma trận `A1,...,An`, ma trận `Ai` có kích thước `p[i-1] × p[i]`. Chọn cách đặt ngoặc nhân sao cho số phép nhân vô hướng ít nhất, **không** đổi thứ tự các ma trận.
+Consider **matrix-chain multiplication**: given `n` matrices `A1,...,An` where `Ai` has dimensions `p[i-1] × p[i]`. Choose parenthesization minimizing scalar multiplications **without** reordering matrices.
 
-**Trạng thái:**
+**State:**
 
-`cost[l][r]` = số phép nhân nhỏ nhất để tính tích `A_l × ... × A_r`, với `1<=l<=r<=n`.
+`cost[l][r]` = minimum multiplications to compute `A_l × ... × A_r`, with `1<=l<=r<=n`.
 
-**Cơ sở:**
+**Base case:**
 
-`cost[i][i]=0`: một ma trận đơn lẻ không cần nhân với ma trận khác.
+`cost[i][i]=0`: a single matrix requires no multiplication.
 
-**Chuyển qua điểm tách cuối `k`:**
+**Transition via last split point `k`:**
 
 `cost[l][r] = min_{l<=k<r} (cost[l][k] + cost[k+1][r] + p[l-1]*p[k]*p[r])`.
 
-Tích hai kết quả bên trái và phải có số phép nhân vô hướng bằng tích ba kích thước trong công thức; cả hai đoạn con phải được tính tối ưu trước đó.
+Multiplying the left and right products takes scalar multiplications equal to the product of the three dimensions in the formula; both sub-intervals must already be computed optimally.
 
-**Thứ tự:** duyệt `length=2..n`, với mỗi độ dài xét mọi `l`, `r=l+length-1`, thử `k=l..r-1`. Cơ sở độ dài 1 đã có; mọi đoạn con trong chuyển có **độ dài ngắn hơn** đoạn hiện tại.
+**Order:** iterate `length=2..n`, and for each length test all `l`, `r=l+length-1`, trying `k=l..r-1`. Base cases of length 1 are already set; all sub-intervals in the transition have **strictly shorter length** than the current interval.
 
-**Ví dụ:** ba ma trận có kích thước `10×30`, `30×5`, `5×60`:
+**Example:** three matrices of dimensions `10×30`, `30×5`, `5×60`:
 
 - `(A1×A2)×A3`: `10×30×5 + 10×5×60 = 1500+3000 = 4500`.
 - `A1×(A2×A3)`: `30×5×60 + 10×30×60 = 9000+18000 = 27000`.
 
-Do đó `cost[1][3]=4500`. Nếu chỉ chọn **nhân hai ma trận có một kích thước nhỏ** mà không xét điểm tách tối ưu của các đoạn, có thể bỏ phương án toàn cục tốt nhất.
+Thus `cost[1][3]=4500`. Always multiplying two matrices sharing a small dimension without evaluating sub-interval splits can miss the global optimum.
 
-Đoạn này minh họa quan hệ chuyển và cơ sở, **không phải** chương trình Java độc lập. Với các chiều rất lớn, phải tránh tràn khi tính tích ba kích thước (dùng `long`/số lớn và kiểm tra phù hợp).
+This section illustrates transitions and base cases, **not** a standalone Java program. For large dimensions, guard against overflow when multiplying three dimensions (use `long`/big numbers and appropriate checks).
 
-**Chi phí:** `O(n²)` trạng thái và tối đa `O(n)` điểm chia mỗi trạng thái ⇒ `O(n³)` thời gian, `O(n²)` bộ nhớ.
+**Cost:** `O(n²)` states and at most `O(n)` split points per state ⇒ `O(n³)` time, `O(n²)` space.
 
-## 12. DP trên đồ thị có hướng không chu trình (DAG)
+## 12. DP on a Directed Acyclic Graph (DAG)
 
-Trong một **DAG**, có thể tính số đường đi hoặc chi phí tối ưu theo **thứ tự topo** của các đỉnh.
+In a **DAG**, path counts or optimal costs can be computed in **topological order** of vertices.
 
-Ví dụ có đỉnh nguồn `s`, đặt:
+For example, with source vertex `s`, let:
 
-`dist[v]` = độ dài ngắn nhất của một đường từ `s` đến `v`.
+`dist[v]` = shortest path length from `s` to `v`.
 
-- **Cơ sở:** `dist[s]=0`; các đỉnh khác bắt đầu `INF`.
-- **Chuyển/relax:** với cạnh `u→v` trọng số `w`, nếu `dist[u]` khả thi, cập nhật `dist[v]=min(dist[v], dist[u]+w)`.
-- **Thứ tự:** duyệt `u` theo topo; mọi cạnh đi tới `v` đến từ một đỉnh xuất hiện trước `v`.
+- **Base:** `dist[s]=0`; other vertices start at `INF`.
+- **Transition/relaxation:** for edge `u→v` of weight `w`, if `dist[u]` is feasible, update `dist[v]=min(dist[v], dist[u]+w)`.
+- **Order:** process `u` in topological order; every edge into `v` comes from a vertex appearing before `v`.
 
-Đồ thị có **trọng số âm** vẫn có thể tính shortest path bằng DP topo nếu thật sự là **DAG**; không có chu trình nên không có vấn đề đường đi lặp vô hạn. Điều này khác với Dijkstra, nơi điều kiện cạnh **không âm** quan trọng.
+A graph with **negative edge weights** can still have shortest paths computed via topological DP if it is truly a **DAG**; with no cycles, infinite negative loops cannot occur. This differs from Dijkstra, where **nonnegative** edge weights are essential.
 
-**Không áp nguyên công thức một lượt cho đồ thị có chu trình:** nếu đồ thị không có topo, các phụ thuộc có thể tạo vòng, và cần thuật toán khác hoặc trạng thái bổ sung. DP hoạt động tốt khi ta xây được **thứ tự giải các phụ thuộc có hướng**.
+**Do not apply the single-pass formula as-is to cyclic graphs:** if the graph has no topological order, dependencies can cycle, requiring a different algorithm or extra state dimensions. DP works well when we can establish an **evaluation order for directed dependencies**.
 
-Nếu chỉ muốn đếm số đường đi DAG, thay `min` bằng cộng số cách, đặt `ways[s]=1`; cập nhật theo cạnh `ways[v] += ways[u]`. Đây lại là ví dụ cơ sở **1** cho “một cách rỗng ở nguồn”, khác shortest path cơ sở **0** cho chi phí.
+To count paths in a DAG instead, replace `min` with addition, set `ways[s]=1`, and update along edges via `ways[v] += ways[u]`. Here again, base case **1** means "one empty path at the source," contrasting with base **0** for shortest-path cost.
 
-## 13. Tối ưu bộ nhớ mà không phá quan hệ chuyển
+## 13. Optimizing Memory Without Breaking Transitions
 
-Có ba dạng phổ biến:
+Three common patterns:
 
-### 13.1. Chỉ cần một vài giá trị trước đó
+### 13.1. Only a Few Prior Values Are Needed
 
-Bài leo bậc chỉ cần `ways[i-1]` và `ways[i-2]`, nên hai biến đủ. Không cần mảng `ways[0..n]` nếu chỉ lấy số cách tại n và không cần truy vết.
+Stair climbing needs only `ways[i-1]` and `ways[i-2]`, so two variables suffice. No `ways[0..n]` array is needed if only the count at `n` is desired without traceback.
 
-### 13.2. Bảng 2D phụ thuộc hàng trước
+### 13.2. 2D Tables Depending on the Previous Row
 
-LCS hoặc edit distance có thể tính với **hai hàng** nếu chỉ cần giá trị cuối. Nhưng khi tối ưu phải lưu đúng giá trị **đường chéo cũ** (`dp[i-1][j-1]`) trước khi nó bị ghi đè. Chỉ thay `int[][]` bằng `int[]` mà không điều chỉnh thứ tự và biến phụ có thể tạo công thức sai.
+LCS or edit distance can use **two rows** if only the final value is needed. When optimizing, however, you must save the **old diagonal value** (`dp[i-1][j-1]`) before it is overwritten. Replacing `int[][]` with `int[]` without adjusting order and temporary variables can break the formula.
 
-### 13.3. Mảng 1D cần đi xuôi hoặc ngược
+### 13.3. 1D Arrays Requiring Forward or Backward Scans
 
-0/1 knapsack: duyệt **c giảm dần** để mỗi vật dùng tối đa một lần. Unbounded knapsack: duyệt **c tăng dần** để cho phép dùng nhiều bản sao. Một thay đổi “tối ưu bộ nhớ” có thể vô tình **thay đổi ý nghĩa bài toán**, không chỉ tốc độ.
+0/1 knapsack: iterate **`c` downward** so each item is used at most once. Unbounded knapsack: iterate **`c` upward** to allow multiple copies. A "memory optimization" tweak can accidentally **change the problem being solved**, not just speed.
 
-### 13.4. Khi cần truy vết nghiệm
+### 13.4. When Solution Reconstruction Is Needed
 
-Nếu chỉ lưu giá trị tối ưu, đôi khi không thể khôi phục nghiệm theo cách trực tiếp:
+If only the optimal value is stored, direct reconstruction is sometimes impossible:
 
-- Min coins: lưu `lastCoin[x]` hoặc tái kiểm tra mệnh giá thỏa `dp[x]=dp[x-coin]+1`.
-- LCS: giữ bảng đầy đủ hoặc dùng thuật toán tái dựng đặc biệt; ví dụ trên đi ngược bảng `dp`.
-- Knapsack: lưu quyết định từng vật hoặc duy trì bảng/trạng thái đủ để xác định đã lấy vật nào.
-- Matrix chain: lưu `split[l][r]` để tái dựng dấu ngoặc.
+- Min coins: store `lastCoin[x]` or re-check denominations satisfying `dp[x]=dp[x-coin]+1`.
+- LCS: keep the full table or use a specialized reconstruction algorithm; the example above walks backward through `dp`.
+- Knapsack: store per-item decisions or retain enough table/state to determine which items were picked.
+- Matrix chain: store `split[l][r]` to reconstruct parentheses.
 
-**Bộ nhớ trả kết quả** cũng phải tính: nếu nghiệm chứa k phần tử, việc tạo danh sách output tự nó có thể cần `Ω(k)` vùng chứa, dù bảng DP đã nén.
+**Output memory** also counts: if a solution contains `k` elements, building the output list itself requires `Ω(k)` storage even when the DP table is compressed.
 
-## 14. Chứng minh tính đúng của một quan hệ chuyển
+## 14. Proving Correctness of a Transition Relation
 
-Một cách chứng minh thường dùng **quy nạp trên thứ tự phụ thuộc trạng thái**.
+Proofs typically use **induction over the state dependency order**.
 
-Mẫu tổng quát:
+General template:
 
-1. **Cơ sở:** mọi trạng thái đầu được khởi tạo đúng trực tiếp từ định nghĩa.
-2. **Giả thiết quy nạp:** mọi trạng thái tiền nhiệm đã được tính đúng.
-3. **Tính đủ của phân trường hợp:** mọi nghiệm hợp lệ của trạng thái hiện tại thuộc **ít nhất một** trường hợp được xét trong chuyển.
-4. **Tính hợp lệ của mỗi chuyển:** mỗi cách kết hợp tiền nhiệm với quyết định mới tạo ra **một nghiệm hợp lệ** của trạng thái hiện tại.
-5. **Chọn phép kết hợp đúng:** `min` chọn tối ưu chi phí nhỏ, `max` chọn tối ưu giá trị lớn, `sum` đếm các lớp nghiệm **không trùng lặp**, `or` kiểm tra có ít nhất một phương án.
-6. **Thứ tự tính:** tiền nhiệm không tham chiếu ngược tới trạng thái chưa thể xác định; tất cả các trạng thái mục tiêu được tính sau cơ sở.
-7. **Kết luận:** trạng thái đáp án được tính đúng theo định nghĩa.
+1. **Base cases:** every initial state is directly initialized correctly from the definition.
+2. **Inductive hypothesis:** all predecessor states have already been computed accurately.
+3. **Exhaustiveness of cases:** every valid solution of the current state falls into **at least one** transition case.
+4. **Validity of each transition:** combining a valid predecessor with the new decision produces **a valid solution** for the current state.
+5. **Correct combiner:** `min` picks minimum cost, `max` picks maximum value, `sum` counts **disjoint** solution classes, and `OR` checks existence of at least one plan.
+6. **Evaluation order:** predecessors never reference states that cannot yet be determined; all target states are computed after base cases.
+7. **Conclusion:** the answer state is computed accurately per the definition.
 
-### 14.1. Khi đếm số cách phải tránh đếm trùng
+### 14.1. Counting Ways Must Avoid Double-Counting
 
-Nếu cộng số cách ở nhiều nhánh chuyển, các trường hợp phải **rời nhau** hoặc phải có cách loại bỏ đếm trùng. Với leo bậc, “bước cuối là 1” và “bước cuối là 2” rời nhau. Với đường đi lưới, “bước cuối từ trên” và “bước cuối từ trái” rời nhau. Nhưng nếu chia nghiệm bằng hai đặc điểm có thể **đồng thời** đúng, cộng `waysA+waysB` sẽ đếm một nghiệm hai lần.
+When summing counts across multiple branches, the cases must be **disjoint**, or duplicates must be removed. For stair climbing, "last step is 1" and "last step is 2" are disjoint. For grid paths, "last step from top" and "last step from left" are disjoint. If you split solutions by two properties that can hold **simultaneously**, `waysA+waysB` double-counts solutions.
 
-### 14.2. Khi cực tiểu phải tránh nghiệm ảo
+### 14.2. Minimization Must Avoid Phantom Solutions
 
-Nếu `INF` đại diện “chưa thể đạt”, một chuyển phải đọc **tiền nhiệm khả thi** trước khi cộng chi phí. Nếu dùng `dp[x]=0` cho tất cả x trong bài min coins, ứng viên từ một trạng thái không đạt sẽ có chi phí 1, khiến hàng loạt tổng bị coi là khả thi sai.
+If `INF` represents "unreachable," a transition must check for a **feasible predecessor** before adding cost. Setting `dp[x]=0` for all `x` in min coins makes a candidate from an unreachable state have cost 1, falsely marking many sums as feasible.
 
-### 14.3. Khi tối đa hóa phải biết có được bỏ chọn không
+### 14.3. Maximization Must Know Whether Skipping Everything Is Allowed
 
-Nếu bài knapsack cho phép chọn **không gì**, hàng cơ sở 0 là nghiệm hợp lệ. Nếu đề yêu cầu **chọn ít nhất một vật** hay **đúng trọng lượng W**, đặt mọi trạng thái 0 có thể trả lời sai. Cần mở rộng trạng thái hoặc dùng `−INF` cho trạng thái không đạt.
+If knapsack allows choosing **nothing**, a base row of 0 represents valid solutions. If the problem requires **picking at least one item** or **exact weight `W`**, setting all states to 0 can give wrong answers. You must extend the state or use `−INF` for unreachable states.
 
-### 14.4. Tính dừng của top-down
+### 14.4. Termination of Top-Down DP
 
-Mỗi chuyển đệ quy phải tiến về **trạng thái được xếp thấp hơn theo một đại lượng không thể giảm mãi** (ví dụ tổng x giảm, độ dài tiền tố giảm, kích thước đoạn giảm). Nếu `coin=0` trong min coins, chuyển `dp[x]→dp[x]` tạo vòng phụ thuộc; vì thế ví dụ bắt buộc mệnh giá **dương**. Kiểm tra điều kiện này là phần của **chứng minh dừng**, không chỉ xác thực dữ liệu.
+Every recursive transition must move to **a state strictly smaller under a well-founded measure** (e.g., smaller sum `x`, shorter prefix length, smaller interval size). If `coin=0` in min coins, transition `dp[x]→dp[x]` forms a dependency cycle; hence the example enforces **positive** denominations. Checking this condition is part of the **termination proof**, not merely input validation.
 
-## 15. Lỗi thường gặp khi thiết kế DP
+## 15. Common Pitfalls in DP Design
 
-### 15.1. Định nghĩa trạng thái không rõ “chính xác” hay “không quá”
+### 15.1. Ambiguous "Exact" vs. "At Most" State Definitions
 
-`dp[c]` là tối ưu khi dùng **đúng c** trọng lượng hay **không vượt c**? Hai định nghĩa có cơ sở và trạng thái bất khả thi khác nhau. Nếu không ghi rõ, rất dễ để tất cả ô mặc định 0 rồi sinh nghiệm không hợp lệ.
+Is `dp[c]` optimal for **exactly `c`** weight or **at most `c`**? The two definitions have different base cases and infeasible states. Leaving this unstated easily leads to initializing every cell to 0 and producing invalid solutions.
 
-### 15.2. Chọn trạng thái thiếu thông tin
+### 15.2. Insufficient State Information
 
-Ví dụ một trò chơi có lượt hiện tại quyết định các nước đi được phép. Nếu chỉ lưu `dp[position]` mà không lưu `turn`, hai tình huống khác nhau có thể bị nhập làm một. Cần chứng minh rằng những trạng thái được gộp có **cùng tương lai và cùng mục tiêu**.
+Consider a game where the current turn determines legal moves. Storing only `dp[position]` without `turn` merges two distinct situations. You must prove that merged states share **the same future and the same objective**.
 
-### 15.3. Viết chuyển chỉ cho một lựa chọn
+### 15.3. Writing Transitions for Only One Choice
 
-Min coins có thể dùng đồng cuối bất kỳ; chỉ thử đồng lớn nhất là tham lam, không phải DP xét toàn bộ lựa chọn. 0/1 knapsack phải xét **lấy và không lấy** vật. Một chuyển thiếu trường hợp có thể bỏ nghiệm tối ưu.
+Min coins can use any last coin; trying only the largest is greedy, not DP over all choices. 0/1 knapsack must examine both **take and skip**. Omitting a case can miss the optimal solution.
 
-### 15.4. Viết chuyển tạo nghiệm không hợp lệ
+### 15.4. Writing Transitions That Produce Invalid Solutions
 
-Không kiểm tra `coin<=x` dẫn tới chỉ số âm; không kiểm tra `weight<=capacity` có thể lấy vật quá sức; bỏ kiểm tra vật cản tạo đường đi xuyên tường. Luôn ghi điều kiện của chuyển **trước** khi tính toán.
+Failing to check `coin<=x` accesses negative indices; failing to check `weight<=capacity` overfills the knapsack; omitting obstacle checks walks through walls. Always write transition preconditions **before** computing.
 
-### 15.5. Dùng giá trị cơ sở sai
+### 15.5. Wrong Base Values
 
-- Đếm cách mà đặt `ways[0]=0` có thể triệt tiêu tất cả cách.
-- Min coins mà đặt `dp[x>0]=0` tạo chi phí ảo.
-- Edit distance mà đặt hàng/cột đầu 0 thay vì i/j sẽ đánh giá sai chuỗi rỗng.
-- 0/1 exact capacity mà đặt mọi sức chứa là 0 khiến trọng lượng không đạt bị xem là nghiệm hợp lệ.
+- Setting `ways[0]=0` when counting ways can zero out all counts.
+- Setting `dp[x>0]=0` in min coins creates phantom costs.
+- Setting the first row/column of edit distance to 0 instead of `i`/`j` misprices empty strings.
+- Setting all capacities to 0 in 0/1 exact capacity treats unreachable weights as valid solutions.
 
-### 15.6. Đổi hướng vòng lặp khi nén DP
+### 15.6. Reversing Loop Direction When Compressing DP
 
-Trong knapsack 0/1, duyệt sức chứa tăng làm vật được dùng lại trong cùng lượt. Hướng vòng lặp **là một phần của chứng minh**, không phải lựa chọn tùy ý.
+In 0/1 knapsack, iterating capacity upward lets an item be reused in the same pass. Loop direction **is part of the correctness proof**, not an arbitrary choice.
 
-### 15.7. Đọc trạng thái chưa tính hoặc dùng lại dữ liệu đã ghi
+### 15.7. Reading Uncomputed States or Stale/Overwritten Data
 
-Khi tính một ô 2D, phải xác định các ô tiền nhiệm đã có. Khi nén 1D, phải phân biệt giá trị của **hàng trước** với giá trị **hàng hiện tại**. Vòng lặp đúng cú pháp vẫn có thể sai quan hệ phụ thuộc.
+When filling a 2D cell, ensure predecessor cells are ready. In 1D compression, distinguish values from the **previous row** from values in the **current row**. Syntactically valid loops can still violate dependencies.
 
-### 15.8. Sentinel trùng đáp án hợp lệ
+### 15.8. Sentinel Colliding with Valid Answers
 
-Nếu dùng `-1` báo “chưa tính”, nhưng tối ưu hợp lệ có thể bằng `-1`, memo sẽ tính lại hoặc đọc sai. Dùng cờ `computed` hoặc sentinel được chứng minh ngoài miền.
+If `-1` denotes "uncomputed" when a valid optimum can equal `-1`, memoization recomputes or misreads values. Use a `computed` flag or a sentinel proven outside the value range.
 
-### 15.9. Tràn số và cộng với vô cùng
+### 15.9. Overflow and Adding to Infinity
 
-Dùng `Integer.MAX_VALUE` rồi cộng `1` sẽ tràn thành âm. Đếm số cách bằng `int` có thể tràn âm. Với `BigInteger`, không tràn giá trị nhưng có chi phí tính và cấp phát lớn hơn. Luôn chọn kiểu số theo giới hạn bài toán.
+Adding `1` to `Integer.MAX_VALUE` overflows to negative values. Counting ways in `int` can overflow negative. With `BigInteger`, values do not overflow, but computation and allocation costs grow. Choose numeric types matching problem bounds.
 
-### 15.10. Không xét trường hợp rỗng
+### 15.10. Neglecting Empty Cases
 
-Chuỗi rỗng, lưới 0 hàng/cột, `amount=0`, `capacity=0`, danh sách vật rỗng đều có thể là đầu vào hợp lệ. Điều kiện cơ sở tốt phải giải thích được các trường hợp này; đừng để lỗi `ArrayIndexOutOfBoundsException` quyết định câu trả lời.
+Empty strings, 0-row/0-column grids, `amount=0`, `capacity=0`, and empty item lists can all be valid inputs. Good base cases handle them explicitly; never let an `ArrayIndexOutOfBoundsException` decide the outcome.
 
-### 15.11. Lẫn đếm cách với tìm tối ưu
+### 15.11. Mixing Up Counting Ways with Optimization
 
-Một trạng thái số cách dùng `+`, một trạng thái tối ưu nhỏ nhất dùng `min`; trong một bài có cả hai yêu cầu (ví dụ số đường ngắn nhất và số đường đạt khoảng cách đó), có thể cần **hai giá trị trong cùng trạng thái** và logic cập nhật khi bằng nhau.
+A counting state uses `+`, while a minimization state uses `min`; when a problem asks for both (e.g., shortest path length and number of shortest paths), you may need **two values per state** and tie-handling logic.
 
-### 15.12. Nhầm DP có vòng với phụ thuộc vòng
+### 15.12. Confusing Cyclic DP with Dependency Cycles
 
-Top-down mà `solve(x)` lại gọi `solve(x)` trước khi có giá trị hợp lệ có thể đệ quy vô hạn. Tabulation chỉ hợp lệ nếu tồn tại thứ tự mà mọi tiền nhiệm đã tính. Với đồ thị có chu trình, không thể tùy tiện gán topo hay tính một lượt.
+Top-down where `solve(x)` calls `solve(x)` before a valid value exists can recurse endlessly. Tabulation is valid only if an order exists where all predecessors are computed first. On cyclic graphs, you cannot arbitrarily assign a topological order or run a single pass.
 
-### 15.13. Quên chi phí tái dựng nghiệm
+### 15.13. Forgetting Solution Reconstruction Cost
 
-Tìm giá trị tối ưu `dp[target]` chưa chắc đáp ứng đề nếu yêu cầu danh sách đồng/vật, dãy con hay đường đi. Cần mảng quyết định hoặc chiến lược lần ngược, và tính cả vùng chứa kết quả.
+Finding the optimal value `dp[target]` does not finish the task if the problem demands the chosen coins/items, subsequence, or path. You need a decision array or traceback strategy, plus output storage.
 
-### 15.14. So sánh với brute force nhưng không chứng minh
+### 15.14. Comparing with Brute Force Without Proving
 
-Một bộ random test không chứng minh thuật toán đúng mọi input. Nên dùng brute force cho trường hợp nhỏ để **tìm phản ví dụ**, còn tính đúng tổng quát cần chứng minh bao phủ lựa chọn, cơ sở và quy nạp.
+A set of random tests does not prove correctness on all inputs. Use brute force on small cases to **find counterexamples**, while general correctness requires proving choice coverage, base cases, and induction.
 
-## 16. Kiểm thử theo ngữ nghĩa, không chỉ theo số mẫu
+## 16. Testing by Semantics, Not Just Sample Numbers
 
-| Bài | Input | Kết quả | Điều cần xác minh |
+| Problem | Input | Result | What to Verify |
 |---|---|---|---|
-| Leo bậc 1/2 | `n=0` | `1` | Chuỗi bước rỗng |
-| Leo bậc 1/2 | `n=5` | `8` | Tổng hai trường hợp bước cuối |
-| Lưới | `[[0]]` | `1` | Ô xuất phát cũng là đích |
-| Lưới | `[[1]]` | `0` | Ô xuất phát chặn |
-| Lưới | Lưới 3×3, giữa chặn | `2` | Không đi qua vật cản |
-| Min coins | `{1,3,4}`, `6` | `2` | Không dùng greedy thay DP |
-| Min coins | `{4,6}`, `7` | Không đạt, `-1` | Sentinel |
-| Min coins | `{4,6}`, `0` | `0` | Tổng rỗng |
-| 0/1 knapsack | W=4, vật `(2,3)`, `(3,4)` | `4` | Vật tối đa một lần |
-| Unbounded knapsack | Cùng input | `6` | Có thể dùng hai bản sao vật nặng 2 |
-| LCS | `"ABCBDAB"`, `"BDCABA"` | Độ dài `4` | Nhiều nghiệm cùng tối ưu |
-| LCS | `""`, `"XYZ"` | `0` | Tiền tố rỗng |
-| Edit distance | `"kitten"`, `"sitting"` | `3` | Ba loại thao tác |
-| Edit distance | `""`, `"abc"` | `3` | Hàng/cột cơ sở i/j |
+| Stairs 1/2 | `n=0` | `1` | Empty move sequence |
+| Stairs 1/2 | `n=5` | `8` | Sum of the two last-step cases |
+| Grid | `[[0]]` | `1` | Start cell is also target |
+| Grid | `[[1]]` | `0` | Start cell blocked |
+| Grid | `3×3` grid, center blocked | `2` | Does not step through obstacle |
+| Min coins | `{1,3,4}`, `6` | `2` | Does not fall back to greedy |
+| Min coins | `{4,6}`, `7` | Unreachable, `-1` | Sentinel |
+| Min coins | `{4,6}`, `0` | `0` | Empty sum |
+| 0/1 knapsack | `W=4`, items `(2,3)`, `(3,4)` | `4` | Each item at most once |
+| Unbounded knapsack | Same input | `6` | Can take two copies of weight-2 item |
+| LCS | `"ABCBDAB"`, `"BDCABA"` | Length `4` | Multiple co-optimal solutions |
+| LCS | `""`, `"XYZ"` | `0` | Empty prefix |
+| Edit distance | `"kitten"`, `"sitting"` | `3` | All three operation types |
+| Edit distance | `""`, `"abc"` | `3` | Base row/col `i`/`j` |
 
-### 16.1. Dùng oracle cho bộ dữ liệu nhỏ
+### 16.1. Using an Oracle on Small Data
 
-- Đổi tiền: với amount nhỏ, có thể liệt kê tổ hợp hoặc dùng BFS trên các tổng để xác nhận số đồng tối thiểu.
-- Ba lô 0/1: với n nhỏ (`n<=20` để minh họa), liệt kê `2^n` tập con, kiểm tra sức chứa rồi so sánh giá trị lớn nhất.
-- Leo bậc: liệt kê các chuỗi bước 1/2 có tổng n với n nhỏ.
-- LCS: liệt kê dãy con của một chuỗi ngắn rồi kiểm tra có là dãy con của chuỗi còn lại không, tìm độ dài lớn nhất.
-- Đường lưới: DFS đếm đường cho lưới nhỏ và chỉ đi xuống/phải.
+- Coin change: for small `amount`, enumerate combinations or run BFS over sums to verify minimum coins.
+- 0/1 knapsack: for small `n` (`n<=20` for illustration), enumerate all `2^n` subsets, filter by capacity, and compare maximum value.
+- Stairs: enumerate sequences of 1s and 2s summing to `n` for small `n`.
+- LCS: enumerate subsequences of one short string and test if each is a subsequence of the other, taking max length.
+- Grid paths: DFS path count on small grids moving down/right only.
 
-Oracle hữu ích vì **độc lập** với cách cài DP; nếu chính oracle dùng chung công thức sai thì việc khớp kết quả chưa đủ bằng chứng. Cần kiểm tra trường hợp biên và các giá trị bất khả thi riêng.
+Oracles are valuable because they are **independent** of the DP implementation; if the oracle shares the same buggy formula, matching results prove nothing. Edge cases and infeasible inputs must still be checked explicitly.
 
-### 16.2. Theo dõi bảng sau mỗi bước
+### 16.2. Tracing the Table Step by Step
 
-Khi kết quả sai, in hoặc quan sát bảng của **một input rất nhỏ** (ví dụ amount=6, lưới 2×3, hai chuỗi dài 3). Hỏi lần lượt:
+When output is wrong, print or trace the table on **a very small input** (e.g., `amount=6`, `2×3` grid, two length-3 strings). Ask sequentially:
 
-1. Giá trị cơ sở có đúng không?
-2. Mỗi ô ứng với câu định nghĩa trạng thái nào?
-3. Tiền nhiệm có đúng chỉ số và đã được tính chưa?
-4. Phép kết hợp có đúng tối ưu/đếm/tồn tại không?
-5. Trạng thái “không thể đạt” có bị nhầm với `0` hoặc “chưa tính” không?
-6. Có vô tình tái sử dụng vật/đồng do hướng vòng lặp không?
+1. Are the base values right?
+2. Which state-definition sentence corresponds to each cell?
+3. Do predecessors have valid indices and were they already computed?
+4. Is the combiner right for min/max/counting/existence?
+5. Is "unreachable" confused with `0` or "uncomputed"?
+6. Is an item/coin accidentally reused because of loop direction?
 
-Việc đối chiếu bảng nhỏ thường tìm lỗi nhanh hơn chỉ đo thời gian chương trình.
+Inspecting a small table usually catches bugs faster than timing benchmarks.
 
-## 17. Bài tập tự luyện có đáp án
+## 17. Practice Exercises with Answers
 
-### Bài 1 — Đặt cơ sở cho số cách
+### Exercise 1 — Base Case for Counting Ways
 
-Cho bài leo n bậc bằng bước 1 hoặc 2. Một bạn viết `ways[0]=0`, `ways[1]=1`. Hãy nêu điểm sai và tính `ways[2]` đúng.
+In climbing `n` stairs with steps 1 or 2, someone writes `ways[0]=0`, `ways[1]=1`. Identify the error and compute the correct `ways[2]`.
 
-**Đáp án:** `ways[0]` phải bằng `1`, tương ứng chuỗi không bước. Khi đó `ways[2]=ways[1]+ways[0]=1+1=2`: `[1,1]` và `[2]`.
+**Answer:** `ways[0]` must be `1`, representing the empty move sequence. Then `ways[2]=ways[1]+ways[0]=1+1=2`: `[1,1]` and `[2]`.
 
-### Bài 2 — Min coins và trạng thái không đạt
+### Exercise 2 — Min Coins and Unreachable States
 
-Có các đồng `{4,6}`, cần tổng `7`. Nếu dùng `dp[x]=0` cho mọi x trước khi chạy, vì sao sai?
+Given coins `{4,6}` and target `7`. If `dp[x]=0` is set for all `x` before running, why is that wrong?
 
-**Đáp án:** giá trị 0 cho x>0 bị hiểu là có thể tạo tổng x bằng 0 đồng; từ đó `dp[x-coin]+1` tạo “nghiệm” từ tổng chưa đạt. Phải đặt `INF` cho x>0, `dp[0]=0`, và không cộng từ tiền nhiệm INF.
+**Answer:** A 0 at `x>0` is interpreted as making sum `x` with 0 coins; `dp[x-coin]+1` then builds "solutions" from unreachable sums. We must initialize `dp[x>0]=INF`, `dp[0]=0`, and never add from an `INF` predecessor.
 
-### Bài 3 — Không quá W và chính xác W
+### Exercise 3 — At Most `W` vs. Exactly `W`
 
-Cho một vật nặng 3, giá trị 10, sức chứa W=2. Nếu mục tiêu cực đại với tổng trọng lượng **không vượt 2**, đáp án là gì? Nếu yêu cầu chọn tập có tổng trọng lượng **chính xác 2**, đáp án thế nào?
+Given one item of weight 3, value 10, capacity `W=2`. If maximizing with total weight **at most 2**, what is the answer? If requiring **exact total weight 2**, what is the answer?
 
-**Đáp án:** không vượt 2 ⇒ chọn rỗng, giá trị `0`. Chính xác 2 ⇒ **không có nghiệm**, cần sentinel/trạng thái bất khả thi, không được trả 0.
+**Answer:** At most 2 ⇒ empty selection, value `0`. Exact 2 ⇒ **no solution**, requiring an infeasible sentinel/state rather than returning 0.
 
-### Bài 4 — Hướng nén knapsack
+### Exercise 4 — Knapsack Compression Direction
 
-Có một vật nặng 2, giá trị 3, sức chứa 4. Duyệt c **tăng** trong một mảng `dp[c]` sẽ cho tối ưu bao nhiêu?
+Given one item of weight 2, value 3, capacity 4. What optimum does iterating `c` **upward** in a single `dp[c]` array yield?
 
-**Đáp án:** cho `6` vì lấy hai bản sao (unbounded). Nếu là 0/1, phải duyệt c **giảm**, kết quả `3`.
+**Answer:** It yields `6` because two copies are taken (unbounded). For 0/1, `c` must iterate **downward**, yielding `3`.
 
-### Bài 5 — Thay đổi phép kết hợp trong lưới
+### Exercise 5 — Changing the Combiner in a Grid
 
-Lưới không vật cản, chỉ được đi phải/xuống. Nếu mỗi ô có chi phí và muốn **đường có tổng chi phí nhỏ nhất**, nên thay quan hệ chuyển đếm cách bằng gì?
+An obstacle-free grid allows moving only right/down. If each cell has a cost and we want the **minimum total-cost path**, how should the counting transition be changed?
 
-**Đáp án:** đổi từ **cộng số cách** sang **min chi phí**:
+**Answer:** Change **summing ways** to **minimum cost**:
 
 `cost[r][c] = cellCost[r][c] + min(cost[r-1][c], cost[r][c-1])`
 
-trên các tiền nhiệm hợp lệ. Cơ sở `cost[0][0]=cellCost[0][0]`, ngoài lưới và ô không đạt coi `INF`; kiểm tra INF trước khi cộng. Công thức phải điều chỉnh khi có vật cản.
+over valid predecessors. Base case `cost[0][0]=cellCost[0][0]`, out-of-grid and unreachable cells treated as `INF`; check `INF` before adding. The formula must be adjusted if obstacles exist.
 
-### Bài 6 — Cơ sở khác nhau cho cùng bảng 2D
+### Exercise 6 — Different Base Cases for the Same 2D Table Dimensions
 
-Với hai chuỗi a,b, tại sao `LCS[0][j]=0` nhưng `EditDistance[0][j]=j`?
+Given two strings `a,b`, why is `LCS[0][j]=0` whereas `EditDistance[0][j]=j`?
 
-**Đáp án:** LCS của tiền tố rỗng với bất kỳ chuỗi là dãy rỗng dài 0; edit distance phải chèn j ký tự để biến rỗng thành tiền tố đích dài j. Ý nghĩa khác → cơ sở khác.
+**Answer:** The LCS of an empty prefix with any string is the empty sequence of length 0; edit distance must insert `j` characters to turn empty into a length-`j` target prefix. Different meanings → different base cases.
 
-### Bài 7 — Dữ liệu có thể âm
+### Exercise 7 — Potentially Negative Answers
 
-Một DP tối đa hóa lợi nhuận có thể cho đáp án `-1` ở trạng thái hợp lệ. Có nên dùng `memo[state]=-1` để báo chưa tính không?
+A profit-maximization DP can produce `-1` at a valid state. Should `memo[state]=-1` be used to indicate uncomputed?
 
-**Đáp án:** không an toàn, vì `-1` có thể là đáp án đã tính. Dùng cờ riêng `computed[state]`, `null` ở kiểu đóng hộp, hoặc sentinel được chứng minh nằm ngoài miền hợp lệ.
+**Answer:** Unsafe, because `-1` can be a computed valid answer. Use a separate `computed[state]` flag, `null` in a boxed array, or a sentinel proven outside the valid range.
 
-### Bài 8 — Tính chi phí một bảng
+### Exercise 8 — Computing Cost of a Table
 
-DP có `O(n²)` trạng thái đoạn `(l,r)` và mỗi trạng thái thử tối đa `O(n)` điểm tách. Chi phí tổng và bộ nhớ là bao nhiêu nếu mỗi thử tách tốn O(1)?
+A DP has `O(n²)` interval states `(l,r)` and each state tries up to `O(n)` split points. What are total time and space if each split check takes `O(1)`?
 
-**Đáp án:** thời gian `O(n³)`, bộ nhớ `O(n²)` để lưu các trạng thái, cộng thông tin truy vết nếu lưu điểm chia.
+**Answer:** Time `O(n³)`, space `O(n²)` to store states, plus traceback storage if split points are saved.
 
-### Bài 9 — Không tính vòng phụ thuộc
+### Exercise 9 — Avoiding Dependency Cycles
 
-Trong coin change, nếu cho phép mệnh giá `0`, phương trình `dp[x]=min(dp[x],dp[x-0]+1)` có điều gì đáng ngờ với top-down?
+In coin change, if coin `0` were allowed, what is suspicious about `dp[x]=min(dp[x],dp[x-0]+1)` in top-down DP?
 
-**Đáp án:** tham chiếu từ `dp[x]` đến **chính nó**, phá thứ tự giải nếu đệ quy chưa đánh dấu đã tính. Bài coin change chuẩn giới hạn mệnh giá **dương**; đồng mệnh giá 0 cũng không giúp giảm số đồng trong bài min, nên cần xác thực loại bỏ.
+**Answer:** `dp[x]` references **itself**, breaking evaluation order if recursion has not yet marked it computed. Standard coin change requires **positive** denominations; a 0 coin also never helps minimize coin count, so validation should reject it.
 
-### Bài 10 — Tái dựng lời giải
+### Exercise 10 — Reconstructing a Solution
 
-Một bảng min coins chỉ chứa `dp[amount]=2`. Giá trị 2 đã đủ để biết chắc hai mệnh giá nào được chọn chưa?
+A min-coins table only stores `dp[amount]=2`. Is the value 2 enough to determine which two coins were chosen?
 
-**Đáp án:** chưa. Cần mảng quyết định `lastCoin[]` hoặc lần ngược các chuyển thỏa `dp[x]=dp[x-c]+1`. Có thể tồn tại nhiều tổ hợp tối ưu khác nhau; cần thêm quy tắc hòa nếu muốn một nghiệm xác định.
+**Answer:** No. You need a decision array `lastCoin[]` or to trace backward along transitions satisfying `dp[x]=dp[x-c]+1`. Multiple optimal combinations may exist; a tie-breaker is needed for a deterministic solution.
 
-## 18. Checklist trước khi nộp lời giải DP
+## 18. Checklist Before Submitting a DP Solution
 
-1. **Đã phát biểu mục tiêu và ràng buộc đầy đủ chưa?** Đếm/đạt được/cực tiểu/cực đại; chọn rỗng, chọn đúng tổng, dùng vật một lần hay không giới hạn?
-2. **Câu định nghĩa `dp[...]` có rõ không?** Biết chính xác trạng thái đại diện input prefix, sức chứa, tổng, chỉ số hay lượt nào?
-3. **Có đủ thông tin trong trạng thái không?** Hai tình huống gộp làm một có thật sự có cùng lựa chọn tương lai không?
-4. **Mọi chuyển đều hợp lệ?** Không truy cập âm, vượt dung lượng, đi qua vật cản, dùng vật quá số lần, bỏ kiểm tra tiền nhiệm không đạt.
-5. **Mọi nghiệm đều được xét?** Phân nhánh lấy/bỏ, đồng cuối, bước cuối, ký tự cuối hoặc điểm chia có bao phủ toàn bộ?
-6. **Phép kết hợp phù hợp?** `min`, `max`, `+`, `OR` và cách xử lý khi các trường hợp đếm trùng?
-7. **Cơ sở mang ý nghĩa gì?** Đường đi rỗng một cách; chi phí rỗng bằng 0; tiền tố rỗng có LCS 0; edit distance hàng đầu bằng độ dài.
-8. **Trạng thái không đạt/không tính đã được phân biệt?** INF/−INF, cờ `computed`, `null`, tránh tràn khi cộng.
-9. **Có thứ tự phụ thuộc hợp lệ không?** Top-down tiến về cơ sở; bottom-up tính tiền nhiệm trước; DP đoạn thường theo độ dài.
-10. **Nén bộ nhớ có giữ nguyên ý nghĩa chuyển không?** Nhất là vòng ngược của 0/1 và vòng xuôi của unbounded.
-11. **Đáp án cuối ở đâu?** `dp[n]`, `dp[n][m]`, `dp[n][W]`, hay max/min trên một hàng?
-12. **Có cần truy vết không?** Lưu lựa chọn và tính thêm chi phí đầu ra khi cần.
-13. **Độ phức tạp tính đủ chưa?** Số trạng thái × số chuyển × chi phí mỗi chuyển, bộ nhớ, stack, số lớn và giới hạn tài nguyên.
-14. **Đã kiểm tra ca biên và phản ví dụ?** Đầu vào rỗng, chỉ một phần tử, không đạt, trùng, số âm nếu được phép, nhiều nghiệm tối ưu và sai lệch 0/1/unbounded.
-15. **Có chứng minh bằng quy nạp trên phụ thuộc không?** Cơ sở đúng, mỗi lựa chọn hợp lệ, không bỏ nghiệm, kết hợp đúng và thứ tự tính đúng.
+1. **Are objective and constraints fully stated?** Count/reachability/min/max; empty pick allowed, exact sum, single-use or unlimited items?
+2. **Is the sentence defining `dp[...]` clear?** Do you know exactly which input prefix, capacity, sum, index, or turn a state represents?
+3. **Is the state sufficient?** Do two situations merged into one state genuinely share the same future choices?
+4. **Are all transitions valid?** No negative indexing, exceeding capacity, passing obstacles, reusing items illegally, or skipping unreachable-predecessor checks.
+5. **Are all solutions covered?** Do take/skip, last coin, last step, last character, or split branches cover every possibility?
+6. **Does the combiner match?** `min`, `max`, `+`, `OR`, and handling of potential double-counting?
+7. **What do base cases mean?** Empty path is one way; empty cost is 0; empty prefix LCS is 0; edit distance first row/col is length.
+8. **Are unreachable and uncomputed states distinguished?** `INF`/`−INF`, `computed` flag, `null`, avoiding overflow on addition.
+9. **Is dependency order valid?** Top-down moves toward base cases; bottom-up computes predecessors first; interval DP usually goes by length.
+10. **Does memory compression preserve transition meaning?** Especially backward loops for 0/1 and forward loops for unbounded.
+11. **Where is the final answer?** `dp[n]`, `dp[n][m]`, `dp[n][W]`, or a max/min across a row?
+12. **Is traceback required?** Store choices and account for output reconstruction cost when needed.
+13. **Is complexity fully analyzed?** State count × transitions per state × transition cost, space, stack, big integers, and resource limits.
+14. **Were edge cases and counterexamples tested?** Empty input, single element, unreachable, duplicates, negative values if allowed, multiple optima, and 0/1 vs. unbounded mistakes.
+15. **Is there an inductive proof over dependencies?** Base cases right, transitions valid, no missing solutions, right combiner, and right evaluation order.
 
-**Ghi nhớ:** muốn viết DP chính xác, hãy bắt đầu từ **ngữ nghĩa trạng thái**, phân tích **quyết định cuối/đầu** để tìm quan hệ chuyển, rồi đặt **điều kiện cơ sở đúng với bài toán**. Cơ sở `0`, `1` hoặc `INF` không phải mẹo cú pháp; mỗi giá trị đại diện một mệnh đề toán học khác nhau. Cuối cùng phải tính theo đúng thứ tự phụ thuộc và giữ nguyên ý nghĩa bài toán khi tối ưu bộ nhớ.
+**Key takeaway:** To write accurate DP, start from **state semantics**, analyze the **last/first decision** to derive transitions, and set **base cases matching the problem**. Base values `0`, `1`, or `INF` are not syntactic tricks; each represents a distinct mathematical statement. Finally, evaluate in a valid dependency order and preserve problem meaning when optimizing memory.

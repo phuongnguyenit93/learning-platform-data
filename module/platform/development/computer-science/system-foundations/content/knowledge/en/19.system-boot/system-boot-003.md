@@ -1,296 +1,296 @@
-# Khởi tạo nhân, nhận diện thiết bị và gắn hệ thống tệp gốc
+# Kernel Initialization, Device Discovery, and Mounting the Root Filesystem
 
-## 1. Từ kernel đã được nạp đến hệ thống có thể chạy ứng dụng
+## 1. From a loaded kernel to an application-ready system
 
-Sau khi firmware và bootloader chuyển quyền điều khiển cho kernel Linux, máy tính vẫn chưa sẵn sàng chạy các ứng dụng thông thường. Kernel phải khởi tạo các cơ chế nền tảng, nhận diện phần cứng, nạp driver cần thiết, tìm thiết bị chứa hệ thống tệp gốc và gắn hệ thống tệp đó vào cây thư mục. Cuối cùng, kernel khởi chạy tiến trình đầu tiên ở không gian người dùng, thường là một hệ thống init như systemd.
+After firmware and the bootloader transfer control to the Linux kernel, the computer is still not ready to run ordinary applications. The kernel must initialize foundational mechanisms, discover hardware, load required drivers, locate the device containing the root filesystem, and mount that filesystem into the directory tree. Finally, the kernel launches the first process in user space, usually an init system such as systemd.
 
-**Hệ thống tệp gốc (root filesystem)** là hệ thống tệp được gắn tại đường dẫn gốc / của môi trường Linux đang chạy. Nó cung cấp các thư mục và chương trình thiết yếu như /etc, /bin hoặc /usr, thư viện, cấu hình và chương trình init. Root filesystem không nhất thiết nằm trên một phân vùng đĩa vật lý đơn giản: nó có thể nằm trên LVM, RAID, thiết bị mã hóa, thiết bị mạng hoặc một lớp lưu trữ khác.
+The **root filesystem** is the filesystem mounted at the root path / of a running Linux environment. It provides essential directories and programs such as /etc, /bin or /usr, libraries, configuration, and the init program. The root filesystem does not have to reside on a simple physical disk partition: it can reside on LVM, RAID, an encrypted device, a network device, or another storage layer.
 
-Quá trình khởi động cần phối hợp nhiều lớp:
+The boot process requires coordination across multiple layers:
 
-- Kernel quản lý CPU, bộ nhớ, tiến trình, driver, thiết bị và hệ thống tệp.
-- Driver điều khiển thiết bị lưu trữ và các bus cần thiết để truy cập thiết bị đó.
-- Initramfs cung cấp môi trường người dùng tối thiểu để chuẩn bị root filesystem khi kernel chưa thể truy cập trực tiếp.
-- VFS (Virtual Filesystem Switch) cung cấp giao diện chung cho nhiều loại hệ thống tệp.
-- Tiến trình PID 1 tiếp quản việc khởi chạy dịch vụ và quản lý vòng đời hệ thống.
+- The kernel manages CPU, memory, processes, drivers, devices, and filesystems.
+- Drivers control storage devices and the buses needed to access those devices.
+- Initramfs provides a minimal user-space environment to prepare the root filesystem when the kernel cannot access it directly.
+- VFS (Virtual Filesystem Switch) provides a common interface for many filesystem types.
+- Process PID 1 takes over launching services and managing the system lifecycle.
 
-Trong môn **Computer Science System Foundations**, đây là ví dụ kết nối giữa kernel, driver, thiết bị, bộ nhớ, hệ thống tệp, tiến trình và không gian người dùng.
+In **Computer Science System Foundations**, this is an example connecting the kernel, drivers, devices, memory, filesystems, processes, and user space.
 
-## 2. Toàn cảnh chuỗi khởi động
+## 2. Overview of the boot chain
 
-Một chuỗi khởi động Linux phổ biến có thể mô tả như sau:
+A typical Linux boot chain can be described as follows:
 
 ~~~mermaid
 flowchart TD
-    FW["Firmware và bootloader<br/>đã nạp kernel + initramfs"]
-    K["Kernel: giải nén và khởi tạo lõi"]
-    HW["Khám phá bus, thiết bị<br/>và khởi tạo driver"]
-    IR["Gắn rootfs ban đầu<br/>và chạy /init trong initramfs"]
-    DEV["Nhận diện thiết bị lưu trữ<br/>nạp module và tạo device node"]
-    ROOT["Tìm, kiểm tra và mount<br/>root filesystem thật"]
-    SWITCH["switch_root / pivot_root<br/>chuyển sang root filesystem thật"]
-    PID1["Khởi chạy init, thường là PID 1"]
-    SVC["Khởi tạo dịch vụ và mục tiêu hệ thống"]
+    FW["Firmware and bootloader<br/>have loaded kernel + initramfs"]
+    K["Kernel: decompression and core initialization"]
+    HW["Bus/device discovery<br/>and driver initialization"]
+    IR["Mount initial rootfs<br/>and run /init in initramfs"]
+    DEV["Detect storage devices<br/>load modules and create device nodes"]
+    ROOT["Locate, check, and mount<br/>real root filesystem"]
+    SWITCH["switch_root / pivot_root<br/>transition to real root filesystem"]
+    PID1["Start init, typically PID 1"]
+    SVC["Initialize services and system targets"]
 
     FW --> K --> HW --> IR --> DEV --> ROOT --> SWITCH --> PID1 --> SVC
 ~~~
 
-Đây là mô hình phổ biến khi bootloader cung cấp initramfs. Một số hệ thống có thể bỏ qua initramfs và để kernel tự gắn root filesystem nếu driver, thiết bị và hệ thống tệp cần thiết đã sẵn sàng. Một số hệ thống nhúng hoặc appliance có chuỗi khởi động riêng.
+This is the common model when the bootloader provides an initramfs. Some systems can omit initramfs and let the kernel mount the root filesystem directly if the necessary drivers, devices, and filesystem are already available. Some embedded systems or appliances have their own boot chains.
 
-Bài học này tập trung vào giai đoạn từ khi kernel nhận quyền điều khiển đến lúc root filesystem thật được gắn và PID 1 bắt đầu chạy. Việc firmware tìm thiết bị boot và bootloader nạp kernel thuộc giai đoạn trước đó.
+This lesson focuses on the stage from when the kernel receives control to when the real root filesystem is mounted and PID 1 starts running. Firmware finding the boot device and the bootloader loading the kernel belong to the preceding stage.
 
-## 3. Kernel khởi tạo những gì?
+## 3. What does the kernel initialize?
 
-Kernel bắt đầu bằng các bước phụ thuộc kiến trúc CPU và cấu hình build. Sau khi giải nén nếu cần, kernel thiết lập môi trường thực thi đủ để vận hành phần cứng và chạy mã kernel.
+The kernel begins with steps that depend on CPU architecture and build configuration. After decompressing itself if needed, the kernel establishes an execution environment sufficient to operate hardware and run kernel code.
 
-Các nhóm công việc chính gồm:
+Main groups of tasks include:
 
-1. **CPU và ngắt:** thiết lập các cấu trúc cần thiết cho CPU, xử lý ngoại lệ, ngắt và bộ định thời.
-2. **Bộ nhớ:** khởi tạo quản lý bộ nhớ vật lý, phân vùng vùng nhớ, page table và bộ cấp phát kernel.
-3. **Lập lịch:** thiết lập cơ chế lập lịch để kernel và các tiến trình có thể được thực thi.
-4. **Các subsystem lõi:** khởi tạo driver framework, VFS, block layer, mạng, IPC và các thành phần khác theo cấu hình.
-5. **Console và log:** thiết lập đầu ra console phù hợp để thông báo sự kiện khởi động và lỗi.
-6. **Root filesystem ban đầu:** chuẩn bị rootfs trong RAM hoặc môi trường tương đương để có thể chạy chương trình khởi tạo sớm.
+1. **CPU and interrupts:** setting up structures required for the CPU, exception handling, interrupts, and timers.
+2. **Memory:** initializing physical memory management, memory zones, page tables, and kernel allocators.
+3. **Scheduling:** setting up the scheduling mechanism so kernel threads and processes can execute.
+4. **Core subsystems:** initializing the driver framework, VFS, block layer, networking, IPC, and other components according to configuration.
+5. **Console and logging:** setting up suitable console output to report boot events and errors.
+6. **Initial root filesystem:** preparing an in-RAM rootfs or equivalent environment so early initialization programs can run.
 
-Không phải mọi driver đều được khởi tạo ngay trong một thời điểm duy nhất. Một số driver được tích hợp trực tiếp vào kernel; một số khác được nạp sau dưới dạng module. Kernel cũng có thể tiếp tục nhận diện thiết bị khi bus hoặc thiết bị được phát hiện muộn hơn.
+Not all drivers are initialized at a single moment. Some drivers are built directly into the kernel; others are loaded later as modules. The kernel can also continue discovering devices when buses or devices are detected later.
 
-Các thông điệp khởi động có thể được xem qua kernel log sau khi hệ thống hoạt động, thường bằng:
+Boot messages can be inspected via kernel logs once the system is up, typically using:
 
 ~~~sh
 dmesg
 ~~~
 
-Trên hệ thống dùng systemd, có thể xem log của lần boot hiện tại:
+On systemd-based systems, you can inspect logs from the current boot:
 
 ~~~sh
 journalctl -b -k
 ~~~
 
-Lệnh và quyền truy cập log có thể khác tùy bản phân phối và cấu hình.
+Commands and log access permissions may vary depending on distribution and configuration.
 
-## 4. Kernel nhận diện thiết bị như thế nào?
+## 4. How does the kernel discover devices?
 
-Kernel cần biết thiết bị nào hiện diện, thiết bị thuộc loại nào và driver nào có thể điều khiển nó. Cách khám phá phụ thuộc bus và nền tảng phần cứng.
+The kernel needs to know which devices are present, what kind each device is, and which driver can control it. Discovery methods depend on the bus and hardware platform.
 
-### 4.1. Bus và cơ chế mô tả phần cứng
+### 4.1. Buses and hardware description mechanisms
 
-Một máy tính có thể chứa nhiều loại bus hoặc interconnect:
+A computer can contain many types of buses or interconnects:
 
-- **PCI/PCI Express:** thường dùng cho card mạng, bộ điều khiển lưu trữ, GPU và nhiều thiết bị mở rộng.
-- **USB:** thiết bị ngoại vi có thể được kết nối hoặc tháo ra khi máy đang chạy.
-- **SATA/SAS/NVMe:** các giao diện và giao thức thường gặp của thiết bị lưu trữ.
-- **I²C, SPI và các bus nhúng:** thường gặp trên bo mạch nhúng và hệ thống SoC.
+- **PCI/PCI Express:** commonly used for network cards, storage controllers, GPUs, and many expansion devices.
+- **USB:** peripherals that can be connected or disconnected while the machine is running.
+- **SATA/SAS/NVMe:** common interfaces and protocols for storage devices.
+- **I²C, SPI, and embedded buses:** common on embedded boards and SoC systems.
 
-Firmware và nền tảng cung cấp thông tin mô tả phần cứng theo cách khác nhau:
+Firmware and platforms provide hardware description information in different ways:
 
-- Trên nhiều hệ thống x86, **ACPI** mô tả thiết bị, tài nguyên và phương thức quản lý nguồn.
-- Trên nhiều hệ thống ARM và hệ thống SoC, **Device Tree** mô tả các thiết bị tích hợp, địa chỉ, ngắt và kết nối bus.
-- Một số bus như PCI có thể được kernel dò tìm trực tiếp để phát hiện thiết bị.
+- On many x86 systems, **ACPI** describes devices, resources, and power management methods.
+- On many ARM and SoC systems, **Device Tree** describes integrated devices, addresses, interrupts, and bus connections.
+- Some buses such as PCI can be probed directly by the kernel to discover devices.
 
-Kernel kết hợp thông tin nền tảng với quá trình dò bus để xây dựng mô hình thiết bị. Không phải mọi thiết bị đều được phát hiện theo cùng một cách.
+The kernel combines platform information with bus probing to build its device model. Not every device is discovered in the same way.
 
-### 4.2. Driver khớp và khởi tạo thiết bị
+### 4.2. Driver matching and device initialization
 
-Driver là phần mã biết cách giao tiếp với một loại thiết bị cụ thể. Khi kernel phát hiện thiết bị, driver framework tìm driver có thể hỗ trợ thiết bị đó dựa trên thông tin nhận dạng hoặc thuộc tính tương thích.
+A driver is code that knows how to communicate with a specific type of device. When the kernel detects a device, the driver framework searches for a driver capable of supporting that device based on identifiers or compatible properties.
 
-Một quy trình khái quát:
+A general workflow:
 
-1. Bus hoặc firmware mô tả một thiết bị.
-2. Kernel tạo đối tượng thiết bị trong mô hình thiết bị.
-3. Driver phù hợp được tìm thấy.
-4. Hàm probe của driver kiểm tra thiết bị và tài nguyên cần thiết.
-5. Driver thiết lập vùng thanh ghi, ngắt, DMA, hàng đợi hoặc cấu trúc điều khiển.
-6. Thiết bị được đăng ký với subsystem tương ứng, ví dụ block layer hoặc network stack.
+1. A bus or firmware describes a device.
+2. The kernel creates a device object in the device model.
+3. A matching driver is found.
+4. The driver's probe function checks the device and required resources.
+5. The driver sets up register regions, interrupts, DMA, queues, or control structures.
+6. The device is registered with the corresponding subsystem, such as the block layer or network stack.
 
-Nếu driver không có, không được nạp hoặc probe thất bại, thiết bị có thể không xuất hiện dưới dạng thiết bị sử dụng được. Ví dụ, kernel có thể nhận ra bộ điều khiển NVMe trên bus PCIe nhưng không thể đọc phân vùng root nếu driver NVMe chưa sẵn sàng.
+If a driver is missing, not loaded, or fails probing, the device may not appear as a usable device. For example, the kernel may recognize an NVMe controller on the PCIe bus but be unable to read the root partition if the NVMe driver is not ready.
 
-### 4.3. Module và driver tích hợp sẵn
+### 4.3. Modules and built-in drivers
 
-Driver có thể được:
+Drivers can be:
 
-- **Tích hợp vào kernel (built-in):** mã driver nằm trong image kernel và sẵn sàng trong giai đoạn khởi tạo phù hợp.
-- **Biên dịch thành module:** mã driver được nạp khi cần, thường bằng cơ chế module của kernel và các công cụ userspace như modprobe.
+- **Built into the kernel (built-in):** driver code resides in the kernel image and is ready during the appropriate initialization phase.
+- **Compiled as modules:** driver code is loaded when needed, typically via the kernel module mechanism and user-space tools like modprobe.
 
-Nếu root filesystem nằm trên thiết bị cần một driver module, module đó phải có sẵn trong initramfs hoặc phải được tích hợp sẵn vào kernel. Nếu không, hệ thống có thể rơi vào tình huống không thể tìm thấy root device để tiếp tục boot.
+If the root filesystem resides on a device requiring a driver module, that module must be available in initramfs or built directly into the kernel. Otherwise, the system may end up unable to find the root device to continue booting.
 
-## 5. Kernel biểu diễn thiết bị bằng những giao diện nào?
+## 5. What interfaces does the kernel use to represent devices?
 
-Linux cung cấp một số giao diện để quan sát thiết bị và driver:
+Linux provides several interfaces to observe devices and drivers:
 
-| Giao diện | Vai trò |
+| Interface | Role |
 |---|---|
-| /sys | sysfs phản ánh mô hình thiết bị, driver, bus và nhiều thuộc tính kernel |
-| /dev | Các device node mà chương trình có thể mở để truy cập thiết bị hoặc giao diện kernel |
-| /proc | Thông tin tiến trình và nhiều trạng thái runtime của kernel |
-| Kernel log | Thông điệp về dò thiết bị, driver, lỗi và hoạt động subsystem |
+| /sys | sysfs reflects the device model, drivers, buses, and many kernel attributes |
+| /dev | Device nodes that programs can open to access devices or kernel interfaces |
+| /proc | Process information and various kernel runtime states |
+| Kernel log | Messages about device probing, drivers, errors, and subsystem activity |
 
-Ví dụ, có thể xem các thiết bị block mà kernel nhận diện:
+For example, you can view block devices recognized by the kernel:
 
 ~~~sh
 ls /sys/block
 cat /proc/partitions
 ~~~
 
-Có thể liệt kê thiết bị và phân vùng theo công cụ userspace:
+You can list devices and partitions with user-space tools:
 
 ~~~sh
 lsblk
 lsblk -f
 ~~~
 
-Cần phân biệt **thiết bị kernel đã nhận diện** với **device node có tên dễ đọc trong /dev**. Kernel quản lý đối tượng thiết bị và driver; devtmpfs có thể cung cấp device node cơ bản, còn udev thường xử lý sự kiện thiết bị ở userspace để đặt quyền, tạo symlink ổn định và áp dụng quy tắc đặt tên. Cách tổ chức cụ thể phụ thuộc cấu hình hệ thống.
+Distinguish between **devices recognized by the kernel** and **human-readable device nodes in /dev**. The kernel manages device objects and drivers; devtmpfs can provide basic device nodes, while udev typically handles device events in user space to set permissions, create stable symlinks, and apply naming rules. Specific organization depends on system configuration.
 
-Ví dụ, cùng một thiết bị có thể xuất hiện dưới tên /dev/sda ở một lần boot và /dev/sdb ở lần khác do thứ tự phát hiện thay đổi. Đường dẫn /dev/disk/by-uuid hoặc /dev/disk/by-partuuid giúp tham chiếu thiết bị bằng định danh ổn định hơn.
+For example, the same device may appear as /dev/sda on one boot and /dev/sdb on another because detection order changes. Paths like /dev/disk/by-uuid or /dev/disk/by-partuuid allow referencing devices using more stable identifiers.
 
-## 6. Block device và hệ thống tệp gốc
+## 6. Block devices and the root filesystem
 
-Root filesystem thường nằm trên một block device hoặc một lớp thiết bị được xây dựng từ nhiều block device. Block device cung cấp khả năng đọc/ghi theo các khối dữ liệu; hệ thống tệp tổ chức các khối đó thành tệp, thư mục, inode hoặc cấu trúc tương đương.
+The root filesystem typically sits on a block device or a device layer built from multiple block devices. A block device provides read/write access in blocks of data; the filesystem organizes those blocks into files, directories, inodes, or equivalent structures.
 
-Một đường đi lưu trữ có thể gồm nhiều lớp:
+A storage stack path may involve multiple layers:
 
 ~~~mermaid
 flowchart TD
-    FS["Hệ thống tệp<br/>ext4, XFS, Btrfs..."]
-    DM["Device mapper<br/>LVM hoặc mã hóa"]
-    RAID["md RAID hoặc lớp ghép khác"]
-    PART["Phân vùng hoặc thiết bị block"]
-    CTRL["Bộ điều khiển và driver"]
-    DEV["SSD / HDD / thiết bị mạng"]
+    FS["Filesystem<br/>ext4, XFS, Btrfs..."]
+    DM["Device mapper<br/>LVM or encryption"]
+    RAID["md RAID or other aggregation layer"]
+    PART["Partition or block device"]
+    CTRL["Controller and driver"]
+    DEV["SSD / HDD / network device"]
 
     FS --> DM --> RAID --> PART --> CTRL --> DEV
 ~~~
 
-Sơ đồ chỉ là một ví dụ minh họa; không phải máy nào cũng có đủ các lớp này hoặc dùng đúng thứ tự trên. Root device có thể là một phân vùng trực tiếp, logical volume, thiết bị RAID, volume giải mã từ LUKS, thiết bị iSCSI hoặc root filesystem qua mạng.
+The diagram is illustrative only; not every machine has all of these layers or uses this exact order. A root device can be a direct partition, a logical volume, a RAID device, a decrypted LUKS volume, an iSCSI device, or a network root filesystem.
 
-Để mount được root filesystem, kernel hoặc initramfs phải làm cho toàn bộ chuỗi phụ thuộc sẵn sàng:
+To mount the root filesystem, the kernel or initramfs must make the entire dependency chain ready:
 
-- Driver bus và bộ điều khiển lưu trữ.
-- Driver thiết bị block.
-- Lớp RAID, device mapper hoặc mã hóa nếu có.
-- Driver hệ thống tệp tương ứng.
-- Định danh và tham số mount chính xác.
+- Bus and storage controller drivers.
+- Block device drivers.
+- RAID, device mapper, or encryption layers if present.
+- The corresponding filesystem driver.
+- Accurate identifiers and mount options.
 
-## 7. Vai trò của tham số root= trên kernel command line
+## 7. Role of the root= parameter on the kernel command line
 
-Bootloader thường truyền các tham số cho kernel qua kernel command line. Tham số quan trọng là root=, dùng để chỉ định thiết bị hoặc nguồn chứa root filesystem. Nếu có initramfs, chương trình /init thường đọc tham số này để tìm thiết bị và chuẩn bị các lớp lưu trữ; nếu không có initramfs, kernel có thể tự xử lý việc tìm và mount root khi các driver cùng filesystem cần thiết đã sẵn sàng.
+The bootloader typically passes parameters to the kernel via the kernel command line. A key parameter is root=, used to specify the device or source containing the root filesystem. If initramfs is present, /init usually reads this parameter to locate the device and prepare storage layers; if initramfs is not used, the kernel can handle locating and mounting root itself once the required drivers and filesystem are ready.
 
-Một ví dụ minh họa:
+An illustrative example:
 
 ~~~text
 root=UUID=8f2a...-.... ro
 ~~~
 
-Các cách tham chiếu thường gặp:
+Common ways to reference root:
 
-- /dev/nvme0n1p2 hoặc /dev/sda2: đường dẫn thiết bị theo tên kernel.
-- UUID=...: định danh filesystem.
-- PARTUUID=...: định danh phân vùng.
-- LABEL=...: nhãn filesystem.
+- /dev/nvme0n1p2 or /dev/sda2: device path by kernel name.
+- UUID=...: filesystem identifier.
+- PARTUUID=...: partition identifier.
+- LABEL=...: filesystem label.
 
-UUID thường ổn định hơn tên thiết bị dạng /dev/sdX, vì thứ tự dò thiết bị có thể thay đổi. Tuy nhiên, UUID có thể bị trùng nếu sao chép nguyên filesystem; khi đó cần kiểm tra định danh và chọn đúng thiết bị. PARTUUID xác định phân vùng, còn UUID thường xác định filesystem, nên hai giá trị không nhất thiết giống nhau.
+UUID is usually more stable than kernel device names like /dev/sdX, because device probing order can vary. However, UUIDs can collide if an entire filesystem is cloned; in that case, check identifiers and choose the right device. PARTUUID identifies a partition, whereas UUID typically identifies a filesystem, so the two values are not necessarily the same.
 
-Một số tham số khác có thể xuất hiện:
+Other parameters that may appear:
 
-| Tham số | Ý nghĩa khái quát |
+| Parameter | General Meaning |
 |---|---|
-| rootfstype= | Gợi ý hoặc chỉ định loại hệ thống tệp |
-| rootflags= | Tùy chọn mount root filesystem |
-| rootwait | Chờ thiết bị root xuất hiện thay vì bỏ cuộc ngay |
-| rootdelay= | Chờ một khoảng thời gian trước khi tìm root device |
-| ro | Yêu cầu mount root ban đầu ở chế độ chỉ đọc |
-| rw | Yêu cầu mount root ở chế độ đọc/ghi |
+| rootfstype= | Hints or specifies the filesystem type |
+| rootflags= | Root filesystem mount options |
+| rootwait | Waits for the root device to appear instead of giving up immediately |
+| rootdelay= | Waits a specified duration before searching for the root device |
+| ro | Requests mounting root initially in read-only mode |
+| rw | Requests mounting root in read/write mode |
 
-Cú pháp và hành vi chi tiết có thể phụ thuộc kernel, initramfs và công cụ tạo image. rootwait hữu ích với một số thiết bị xuất hiện muộn, nhưng nó không thể khắc phục driver bị thiếu hoặc tham số root sai.
+Exact syntax and behavior may depend on the kernel, initramfs, and image-generation tools. rootwait is useful for devices that appear late, but it cannot fix a missing driver or a wrong root parameter.
 
-Có thể xem command line của kernel đang chạy:
+You can view the running kernel's command line:
 
 ~~~sh
 cat /proc/cmdline
 ~~~
 
-## 8. Initramfs và initrd: môi trường người dùng sớm
+## 8. Initramfs and initrd: the early user-space environment
 
-Một số thiết bị lưu trữ cần driver module hoặc nhiều bước chuẩn bị trước khi kernel có thể gắn root filesystem thật. Để giải quyết vấn đề này, bootloader có thể nạp thêm một image ban đầu vào RAM cùng kernel.
+Some storage devices require driver modules or multiple preparation steps before the kernel can mount the real root filesystem. To solve this, the bootloader can load an additional initial image into RAM alongside the kernel.
 
-**Initramfs** là một archive, thường theo định dạng cpio, được kernel giải nén vào root filesystem ban đầu trong bộ nhớ. Nó chứa các chương trình, thư viện, module và script cần thiết để tìm, chuẩn bị và mount root filesystem thật. Kernel chạy chương trình /init bên trong môi trường đó.
+**Initramfs** is an archive, usually in cpio format, that the kernel extracts into an initial root filesystem in memory. It contains the programs, libraries, modules, and scripts needed to locate, prepare, and mount the real root filesystem. The kernel executes the /init program inside that environment.
 
-**Initrd** là cách tiếp cận cũ hơn, thường là một image thiết bị block trong RAM chứa một hệ thống tệp. Tài liệu và công cụ đôi khi dùng từ initrd theo nghĩa rộng để chỉ image khởi tạo ban đầu; cần phân biệt định dạng thực tế mà bootloader và kernel sử dụng.
+**Initrd** is an older approach, typically a block device image in RAM containing a filesystem. Documentation and tools sometimes use the word initrd broadly to refer to the initial boot image; distinguish the actual format used by the bootloader and kernel.
 
-### 8.1. Vì sao cần initramfs?
+### 8.1. Why is initramfs needed?
 
-Giả sử root filesystem nằm trên logical volume được tạo từ một thiết bị mã hóa. Để mount root, hệ thống cần:
+Suppose the root filesystem resides on a logical volume built on top of an encrypted device. To mount root, the system needs:
 
-1. Driver cho bộ điều khiển lưu trữ.
-2. Driver cho thiết bị block.
-3. Công cụ mở khóa volume mã hóa.
-4. Công cụ kích hoạt volume group LVM.
-5. Driver hệ thống tệp.
-6. Chương trình mount root filesystem.
+1. Drivers for the storage controller.
+2. Drivers for the block device.
+3. Tools to unlock the encrypted volume.
+4. Tools to activate the LVM volume group.
+5. Filesystem drivers.
+6. A program to mount the root filesystem.
 
-Nếu mọi công cụ đều chỉ nằm trên root filesystem thật, hệ thống rơi vào vòng phụ thuộc: muốn đọc công cụ thì phải mount root, nhưng muốn mount root lại cần công cụ. Initramfs phá vòng phụ thuộc bằng cách cung cấp các thành phần tối thiểu trong RAM.
+If all tools existed only on the real root filesystem, the system would fall into a circular dependency: reading the tools requires mounting root, yet mounting root requires the tools. Initramfs breaks the cycle by providing minimal components in RAM.
 
-### 8.2. Các bước trong initramfs
+### 8.2. Steps inside initramfs
 
-Một quy trình phổ biến:
+A common workflow:
 
-1. Kernel chuẩn bị rootfs ban đầu và giải nén initramfs.
-2. Kernel chạy /init trong initramfs với PID 1 của môi trường khởi tạo sớm.
-3. /init hoặc các script gọi module loader để nạp driver còn thiếu.
-4. Userspace nhận sự kiện thiết bị, chờ thiết bị xuất hiện và tạo các liên kết thiết bị cần thiết.
-5. Các lớp lưu trữ đặc biệt được kích hoạt, chẳng hạn RAID, LUKS hoặc LVM.
-6. Initramfs tìm root device theo tham số đã nhận.
-7. Hệ thống có thể kiểm tra filesystem theo chính sách của bản phân phối.
-8. Root filesystem thật được mount tại một điểm tạm như /sysroot hoặc /root.
-9. Tiến trình chuyển root sang filesystem thật và thực thi chương trình init của hệ thống.
+1. The kernel prepares the initial rootfs and extracts initramfs.
+2. The kernel runs /init in initramfs as PID 1 of the early initialization environment.
+3. /init or scripts call the module loader to load missing drivers.
+4. User space receives device events, waits for devices to appear, and creates required device links.
+5. Special storage layers are activated, such as RAID, LUKS, or LVM.
+6. Initramfs locates the root device according to the parameters received.
+7. The system may check the filesystem according to distribution policy.
+8. The real root filesystem is mounted at a temporary mount point such as /sysroot or /root.
+9. The process switches root to the real filesystem and executes the system init program.
 
-Không phải mọi initramfs đều dùng đúng đường dẫn /sysroot hoặc cùng công cụ. Một số môi trường dùng dracut, initramfs-tools, systemd trong initrd hoặc script tự viết.
+Not every initramfs uses the exact /sysroot path or the same tools. Some environments use dracut, initramfs-tools, systemd in initrd, or custom scripts.
 
-## 9. Rootfs ban đầu và root filesystem thật
+## 9. Initial rootfs and the real root filesystem
 
-Cần phân biệt hai khái niệm dễ nhầm:
+Distinguish two easily confused concepts:
 
-- **Rootfs ban đầu:** filesystem đặc biệt kernel chuẩn bị để có một cây thư mục ban đầu. Initramfs được giải nén vào đây và /init có thể chạy từ môi trường này.
-- **Root filesystem thật:** filesystem mà hệ điều hành sẽ dùng làm / trong hoạt động bình thường, thường nằm trên thiết bị lưu trữ bền vững hoặc nguồn root khác.
+- **Initial rootfs:** the special filesystem the kernel prepares to provide an initial directory tree. Initramfs is extracted here and /init can execute from this environment.
+- **Real root filesystem:** the filesystem the operating system will use as / during normal operation, typically residing on persistent storage or another root source.
 
-Khi initramfs hoàn tất công việc, hệ thống cần chuyển từ cây thư mục ban đầu sang root filesystem thật. Hai công cụ hoặc cơ chế thường được nhắc đến là pivot_root và switch_root.
+Once initramfs finishes its work, the system needs to switch from the initial directory tree to the real root filesystem. Two commonly mentioned tools or mechanisms are pivot_root and switch_root.
 
 ### 9.1. pivot_root
 
-pivot_root là system call thay đổi root mount của mount namespace: root filesystem mới được đặt làm /, còn root cũ được chuyển đến một vị trí khác để có thể tháo bỏ sau đó. Nó hoạt động trên các mount và chịu một số điều kiện về mount point, thư mục và namespace.
+pivot_root is a system call that changes the root mount of a mount namespace: the new root filesystem is placed at /, while the old root is moved to another location so it can be unmounted afterward. It operates on mounts and is subject to certain requirements regarding mount points, directories, and namespaces.
 
 ### 9.2. switch_root
 
-switch_root là tiện ích userspace thường dùng trong initramfs để chuyển sang root filesystem mới và chạy init của hệ thống. Nó thường xử lý việc di chuyển các mount cần thiết như /proc, /sys, /dev và dọn rootfs ban đầu theo cách phù hợp với môi trường initramfs.
+switch_root is a user-space utility commonly used in initramfs to switch to a new root filesystem and run the system init. It typically handles moving necessary mounts such as /proc, /sys, /dev and cleaning up the initial rootfs in a manner appropriate for the initramfs environment.
 
-Hai khái niệm liên quan nhưng không phải từ đồng nghĩa ở mọi ngữ cảnh: pivot_root là system call; switch_root là tiện ích hoặc quy trình userspace sử dụng các thao tác chuyển root phù hợp. Cách thực hiện cụ thể phụ thuộc công cụ và môi trường khởi động.
+The two concepts are related but are not synonyms in every context: pivot_root is a system call; switch_root is a user-space utility or workflow that uses appropriate root-switching operations. Exact implementation depends on the tools and boot environment.
 
-Sau khi chuyển root, initramfs thường thực thi chương trình init thật. Từ thời điểm đó, hệ thống đi vào giai đoạn khởi tạo userspace bình thường.
+After switching root, initramfs usually executes the real init program. From that moment on, the system enters the normal user-space initialization stage.
 
-## 10. Khởi chạy PID 1 và tiếp quản hệ thống
+## 10. Launching PID 1 and taking over the system
 
-Sau khi root filesystem thật đã được gắn, kernel khởi chạy chương trình init đầu tiên trong userspace. Tiến trình này có PID 1 trong PID namespace ban đầu của hệ thống.
+Once the real root filesystem is mounted, the kernel launches the first init program in user space. This process has PID 1 in the system's initial PID namespace.
 
-Các lựa chọn phổ biến gồm:
+Common options include:
 
-- systemd trên nhiều bản phân phối Linux hiện đại.
-- SysV init trên các hệ thống cũ hoặc cấu hình tương thích.
-- BusyBox init trên một số hệ thống nhúng.
-- Chương trình init chuyên dụng trên appliance hoặc thiết bị nhúng.
+- systemd on many modern Linux distributions.
+- SysV init on legacy systems or compatibility configurations.
+- BusyBox init on some embedded systems.
+- Purpose-built init programs on appliances or embedded devices.
 
-PID 1 thường chịu trách nhiệm:
+PID 1 is typically responsible for:
 
-- Khởi chạy các dịch vụ và tiến trình nền.
-- Thiết lập các filesystem hoặc mount bổ sung theo cấu hình.
-- Quản lý thứ tự phụ thuộc giữa dịch vụ.
-- Thu nhận và xử lý tiến trình con đã kết thúc.
-- Phản ứng với tín hiệu dừng hoặc khởi động lại hệ thống.
-- Đưa hệ thống đến trạng thái hoặc target mong muốn.
+- Launching background services and daemons.
+- Setting up additional filesystems or mounts per configuration.
+- Managing dependency ordering between services.
+- Reaping and handling terminated child processes.
+- Responding to system shutdown or reboot signals.
+- Bringing the system to the desired state or target.
 
-Nếu chương trình init không tồn tại, không thể thực thi hoặc thiếu thư viện cần thiết, kernel có thể không tiếp tục khởi động bình thường và phát thông báo lỗi. Vì vậy, root filesystem cần có một init hợp lệ tại đường dẫn mà kernel hoặc initramfs lựa chọn.
+If the init program does not exist, cannot be executed, or is missing required libraries, the kernel may fail to continue normal boot and emit an error message. Therefore, the root filesystem must contain a valid init at the path selected by the kernel or initramfs.
 
-## 11. Ví dụ đường đi root filesystem qua LUKS và LVM
+## 11. Example root filesystem path through LUKS and LVM
 
-Xét một máy có ổ NVMe, phân vùng hệ thống được mã hóa bằng LUKS, bên trong có LVM và logical volume chứa filesystem ext4.
+Consider a machine with an NVMe drive whose system partition is encrypted with LUKS, containing LVM inside, and a logical volume holding an ext4 filesystem.
 
 ~~~mermaid
 flowchart TD
@@ -300,39 +300,39 @@ flowchart TD
     VG["Volume group"]
     LV["Logical volume"]
     EXT["ext4 root filesystem"]
-    ROOT["Mount tại /"]
+    ROOT["Mounted at /"]
 
     NVME --> LUKS --> PV --> VG --> LV --> EXT --> ROOT
 ~~~
 
-Initramfs cần thực hiện các công việc tương ứng:
+Initramfs must perform the corresponding steps:
 
-1. Nạp driver NVMe nếu chưa có trong kernel.
-2. Nhận diện phân vùng chứa LUKS.
-3. Yêu cầu khóa hoặc passphrase theo chính sách bảo mật.
-4. Mở mapping mã hóa để xuất hiện block device đã giải mã.
-5. Quét và kích hoạt volume group.
-6. Xác định logical volume được chỉ định làm root.
-7. Mount filesystem ext4 vào điểm tạm.
-8. Chuyển root và khởi chạy init.
+1. Load the NVMe driver if not already built into the kernel.
+2. Identify the partition containing LUKS.
+3. Prompt for a key or passphrase according to security policy.
+4. Open the encrypted mapping so the decrypted block device appears.
+5. Scan and activate the volume group.
+6. Locate the logical volume designated as root.
+7. Mount the ext4 filesystem at a temporary mount point.
+8. Switch root and launch init.
 
-Nếu thiếu công cụ cryptsetup, module device mapper, hỗ trợ LVM hoặc driver filesystem trong initramfs, quá trình có thể dừng trước khi vào userspace chính. Ví dụ này cho thấy root= có thể tham chiếu một lớp thiết bị logic, và initramfs chịu trách nhiệm làm cho lớp đó xuất hiện trước khi mount.
+If cryptsetup, device mapper modules, LVM support, or the filesystem driver are missing from initramfs, the process may stall before entering main user space. This example shows that root= can reference a logical device layer, and initramfs is responsible for making that layer appear before mounting.
 
-## 12. Chẩn đoán lỗi khi kernel không mount được root
+## 12. Diagnosing errors when the kernel cannot mount root
 
-Một số lỗi thường gặp và hướng kiểm tra:
+Some common errors and troubleshooting directions:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| VFS: Unable to mount root fs | root= sai, filesystem không hỗ trợ hoặc thiết bị chưa sẵn sàng | Kiểm tra command line, driver, UUID, rootfstype |
-| unknown-block(0,0) | Kernel chưa xác định được root device | Kiểm tra driver controller, module trong initramfs và root= |
-| Không thấy /dev/disk/by-uuid/... | Thiết bị chưa được nhận diện hoặc userspace chưa tạo symlink | Kiểm tra /sys/block, /proc/partitions, udev và log |
-| LUKS/LVM không xuất hiện | Initramfs thiếu công cụ hoặc không kích hoạt lớp lưu trữ | Kiểm tra module device mapper, cryptsetup, cấu hình initramfs |
-| Filesystem báo lỗi | Metadata filesystem hỏng hoặc loại filesystem không khớp | Xem log; dùng công cụ kiểm tra phù hợp trong môi trường cứu hộ |
-| Kernel báo không tìm thấy init | Root đã mount nhưng thiếu chương trình init hoặc đường dẫn sai | Kiểm tra nội dung root filesystem và tham số init |
-| Boot dừng trong emergency shell | Script initramfs không tìm hoặc không mount được root | Đọc thông báo lỗi và kiểm tra thiết bị, module, mapping |
+| VFS: Unable to mount root fs | Wrong root=, unsupported filesystem, or device not ready | Check command line, drivers, UUID, rootfstype |
+| unknown-block(0,0) | Kernel has not yet identified the root device | Check controller drivers, modules in initramfs, and root= |
+| /dev/disk/by-uuid/... not found | Device not detected or user space has not created symlink | Check /sys/block, /proc/partitions, udev, and logs |
+| LUKS/LVM does not appear | Initramfs missing tools or did not activate storage layers | Check device mapper modules, cryptsetup, initramfs configuration |
+| Filesystem reports error | Corrupted filesystem metadata or filesystem type mismatch | Check logs; use appropriate checking tools in a rescue environment |
+| Kernel reports init not found | Root mounted but init binary missing or wrong path | Check root filesystem contents and init parameter |
+| Boot stops in emergency shell | Initramfs script could not find or mount root | Read error messages and inspect devices, modules, mappings |
 
-Các lệnh quan sát hữu ích trong một shell cứu hộ hoặc initramfs nếu công cụ có sẵn:
+Useful inspection commands in a rescue or initramfs shell if the tools are available:
 
 ~~~sh
 cat /proc/cmdline
@@ -344,63 +344,62 @@ lsblk -f
 dmesg
 ~~~
 
-Không phải initramfs nào cũng có đầy đủ các lệnh trên. Trong môi trường tối giản, có thể chỉ có busybox và một tập lệnh hạn chế. Hãy dùng công cụ thực sự có trong môi trường và đọc log trước khi thay đổi thiết bị.
+Not every initramfs has all of the above commands. In a minimal environment, only busybox and a limited set of commands may exist. Use the tools actually present in the environment and read logs before modifying devices.
 
-Một số bản phân phối cung cấp tùy chọn vào shell debug trong initramfs, ví dụ các tham số break hoặc rd.break. Tên và thời điểm dừng là đặc thù công cụ tạo initramfs; cần tham khảo tài liệu của bản phân phối đang sử dụng.
+Some distributions provide options to enter a debug shell inside initramfs, such as parameters like break or rd.break. Names and break points are specific to the initramfs generator tool; consult the documentation for the distribution in use.
 
-## 13. Một quy trình điều tra có thứ tự
+## 13. An ordered investigation workflow
 
-Khi máy không tìm thấy root filesystem, có thể kiểm tra theo chuỗi phụ thuộc từ ngoài vào trong:
+When a machine cannot find its root filesystem, you can check along the dependency chain from the outside in:
 
-1. **Tham số boot:** xác nhận root=, rootfstype= và các tùy chọn liên quan có trỏ đúng thiết bị hoặc nguồn root.
-2. **Bus và controller:** kiểm tra kernel có nhận diện bộ điều khiển SATA, NVMe, SCSI, USB hoặc bus cần thiết hay chưa.
-3. **Driver:** xác nhận driver đã built-in hoặc module đã có và được nạp trong initramfs.
-4. **Block device:** kiểm tra thiết bị và phân vùng có xuất hiện trong /sys/block, /proc/partitions hoặc công cụ liệt kê không.
-5. **Định danh:** xác nhận UUID, PARTUUID hoặc label khớp với filesystem/phân vùng mong muốn.
-6. **Lớp lưu trữ:** nếu dùng RAID, LUKS, LVM hoặc iSCSI, kiểm tra từng lớp đã được kích hoạt.
-7. **Filesystem:** xác nhận kernel có driver filesystem và metadata có thể được đọc.
-8. **Mount:** kiểm tra lỗi mount, tùy chọn mount và trạng thái filesystem.
-9. **Init:** sau khi root mount thành công, xác nhận chương trình init tồn tại, có quyền thực thi và thư viện cần thiết.
+1. **Boot parameters:** verify that root=, rootfstype=, and related options point to the right device or root source.
+2. **Bus and controller:** check whether the kernel detected the SATA, NVMe, SCSI, USB controller, or required bus.
+3. **Drivers:** confirm the driver is built-in or the module is present and loaded in initramfs.
+4. **Block devices:** check whether the device and partition appear in /sys/block, /proc/partitions, or listing tools.
+5. **Identifiers:** confirm that the UUID, PARTUUID, or label matches the intended filesystem/partition.
+6. **Storage layers:** if using RAID, LUKS, LVM, or iSCSI, verify each layer has been activated.
+7. **Filesystem:** verify the kernel has the filesystem driver and metadata can be read.
+8. **Mount:** check mount errors, mount options, and filesystem state.
+9. **Init:** once root mounts successfully, confirm the init program exists, is executable, and has required libraries.
 
-Cách làm theo thứ tự giúp khoanh vùng đúng tầng. Nếu thiết bị block chưa xuất hiện thì việc kiểm tra cấu hình init của systemd thường chưa giải quyết được nguyên nhân.
+Working in order helps isolate the right layer. If the block device has not appeared yet, inspecting systemd init configuration will usually not solve the root cause.
 
-## 14. Một số lưu ý về độ tin cậy và an toàn
+## 14. Reliability and safety notes
 
-Khởi động là chuỗi phụ thuộc dài. Một thay đổi nhỏ trong bootloader, kernel command line, initramfs hoặc cấu hình lưu trữ có thể khiến máy không vào được hệ thống bình thường.
+Booting is a long dependency chain. A small change in the bootloader, kernel command line, initramfs, or storage configuration can prevent the machine from booting normally.
 
-- Giữ lại một kernel hoặc mục boot đã biết hoạt động nếu bootloader hỗ trợ.
-- Bảo đảm có phương án khởi động từ môi trường cứu hộ hoặc phương tiện cài đặt.
-- Sao lưu dữ liệu và cấu hình trước khi thay đổi phân vùng, mã hóa, RAID hoặc LVM.
-- Sau khi cập nhật driver hoặc cấu hình root device, tạo lại initramfs theo công cụ của bản phân phối nếu cần.
-- Kiểm tra cấu hình trong máy ảo hoặc môi trường thử nghiệm trước khi áp dụng cho máy quan trọng.
-- Khi filesystem có lỗi, không chạy công cụ sửa chữa tùy tiện trên filesystem đang được mount ghi; dùng chế độ cứu hộ và làm theo hướng dẫn của filesystem cụ thể.
-- Không công khai passphrase, khóa mã hóa hoặc nội dung nhạy cảm khi chia sẻ log khởi động.
+- Keep a known-working kernel or boot entry if the bootloader supports it.
+- Ensure a way to boot from a rescue environment or installation media.
+- Back up data and configuration before changing partitions, encryption, RAID, or LVM.
+- After updating drivers or root device configuration, regenerate initramfs using the distribution's tools if needed.
+- Test configurations in a virtual machine or staging environment before applying them to critical machines.
+- When a filesystem has errors, do not arbitrarily run repair tools on a filesystem mounted read-write; use rescue mode and follow filesystem-specific instructions.
+- Do not expose passphrases, encryption keys, or sensitive contents when sharing boot logs.
 
-Độ tin cậy không chỉ phụ thuộc vào việc boot thành công một lần. Cần có phương án phục hồi khi kernel, driver, initramfs hoặc root filesystem gặp lỗi.
+Reliability does not depend only on booting once successfully. You need a recovery plan when the kernel, drivers, initramfs, or root filesystem fail.
 
-## 15. Kết nối với nền tảng hệ thống
+## 15. Connections to system foundations
 
-Quá trình khởi tạo kernel và mount root filesystem tập hợp nhiều chủ đề nền tảng:
+Kernel initialization and mounting the root filesystem bring together many foundational topics:
 
-- **CPU và ngắt:** kernel thiết lập cơ chế thực thi và phản hồi sự kiện phần cứng.
-- **Bộ nhớ:** kernel quản lý RAM, page table, allocator và rootfs ban đầu trong bộ nhớ.
-- **Tiến trình:** initramfs chạy chương trình /init; sau chuyển root, kernel khởi chạy PID 1 của hệ thống.
-- **Driver và bus:** kernel dò thiết bị, ghép driver và đưa thiết bị vào subsystem phù hợp.
-- **Hệ thống tệp:** VFS và driver filesystem biến block device thành cây thư mục có thể truy cập.
-- **Lưu trữ:** RAID, mã hóa, LVM và thiết bị mạng có thể tạo thành chuỗi lớp trước root filesystem.
-- **Userspace:** initramfs và init system minh họa cách kernel phối hợp với chương trình người dùng để hoàn tất khởi động.
+- **CPU and interrupts:** the kernel sets up execution mechanisms and hardware event handling.
+- **Memory:** the kernel manages RAM, page tables, allocators, and the initial in-memory rootfs.
+- **Processes:** initramfs runs /init; after switching root, the kernel launches the system's PID 1.
+- **Drivers and buses:** the kernel probes devices, matches drivers, and registers devices into appropriate subsystems.
+- **Filesystems:** VFS and filesystem drivers turn block devices into an accessible directory tree.
+- **Storage:** RAID, encryption, LVM, and network devices can form a stack of layers below the root filesystem.
+- **User space:** initramfs and the init system illustrate how the kernel coordinates with user-space programs to complete boot.
 
-Khi hiểu chuỗi này, người học có thể giải thích vì sao kernel đã chạy nhưng máy vẫn không boot xong: thiết bị root chưa xuất hiện, driver chưa sẵn sàng, filesystem không mount được hoặc init không thể thực thi.
+Understanding this chain lets learners explain why the kernel can already be running while the machine still fails to finish booting: the root device has not appeared, a driver is not ready, the filesystem cannot be mounted, or init cannot execute.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Kernel cần khởi tạo CPU, bộ nhớ, scheduler và các subsystem trước khi chạy userspace bình thường.
-- Kernel nhận diện thiết bị qua bus và thông tin nền tảng như ACPI hoặc Device Tree, sau đó ghép driver phù hợp.
-- /sys phản ánh mô hình thiết bị; /dev cung cấp device node; udev thường xử lý sự kiện và quy tắc đặt tên ở userspace.
-- root= trên kernel command line chỉ định nguồn root; UUID và PARTUUID thường ổn định hơn tên /dev/sdX.
-- Initramfs cung cấp driver và công cụ sớm để tìm, mở khóa, kích hoạt và mount root filesystem thật.
-- Rootfs ban đầu trong RAM khác với root filesystem thật được dùng làm / trong hoạt động bình thường.
-- pivot_root là system call; switch_root là tiện ích hoặc quy trình userspace chuyển sang root filesystem thật.
-- Sau khi chuyển root, kernel khởi chạy init làm PID 1 để tiếp quản việc khởi tạo hệ thống.
-- Khi boot lỗi, kiểm tra tuần tự command line, bus, driver, block device, lớp lưu trữ, filesystem, mount và init.
-
+- The kernel must initialize the CPU, memory, scheduler, and subsystems before running normal user space.
+- The kernel discovers devices via buses and platform information such as ACPI or Device Tree, then binds matching drivers.
+- /sys reflects the device model; /dev provides device nodes; udev typically handles device events and naming rules in user space.
+- root= on the kernel command line specifies the root source; UUID and PARTUUID are usually more stable than /dev/sdX names.
+- Initramfs provides early drivers and tools to locate, unlock, activate, and mount the real root filesystem.
+- The initial rootfs in RAM differs from the real root filesystem used as / during normal operation.
+- pivot_root is a system call; switch_root is a user-space utility or workflow that transitions to the real root filesystem.
+- After switching root, the kernel launches init as PID 1 to take over system initialization.
+- When boot fails, inspect sequentially: command line, buses, drivers, block devices, storage layers, filesystem, mount, and init.

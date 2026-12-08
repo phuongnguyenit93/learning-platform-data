@@ -1,19 +1,19 @@
-# Thiết kế interface từ nhu cầu của đối tượng sử dụng
+# Designing Interfaces from the Consumer's Needs
 
-Trong một ứng dụng Java, ta thường tách phần xử lý nghiệp vụ khỏi các chi tiết như cơ sở dữ liệu, dịch vụ HTTP hoặc hệ thống gửi thông báo. Một cách phổ biến là định nghĩa `interface` rồi dùng **Dependency Injection (DI)** để truyền đối tượng triển khai interface vào lớp nghiệp vụ. Tuy nhiên, chỉ dùng `interface` chưa bảo đảm thiết kế đã tốt. Nếu hợp đồng được thiết kế theo những gì công nghệ cung cấp, lớp nghiệp vụ vẫn phải biết nhiều chi tiết không cần thiết.
+In a Java application, we often separate business logic from technical details such as databases, HTTP services, or notification systems. A common approach is to define an `interface` and use **Dependency Injection (DI)** to pass an implementing object into the business class. However, simply using an `interface` does not guarantee a good design. If the contract is designed around what the technology provides, the business layer still ends up knowing many unnecessary details.
 
-Bài này thuộc chương **Hợp đồng phụ thuộc** của chủ đề **Dependency Injection**. Ta học cách thiết kế interface **từ nhu cầu của bên sử dụng phụ thuộc** (consumer), thay vì sao chép toàn bộ khả năng của bên cung cấp (provider). Cách tiếp cận này hỗ trợ **Inversion of Control (IoC)**, constructor injection, composition root, kiểm thử Java thuần và việc quản lý vòng đời khi ứng dụng lớn dần hoặc chuyển sang DI container.
+This lesson belongs to the **Dependency Contracts** chapter of the **Dependency Injection** topic. We will learn how to design interfaces **from the needs of the dependency consumer**, rather than copying all capabilities of the provider. This approach supports **Inversion of Control (IoC)**, constructor injection, the composition root, pure Java testing, and lifecycle management as the application grows or transitions to a DI container.
 
-## 1. Interface là hợp đồng giữa ai với ai?
+## 1. Whose Contract Is an Interface?
 
-Giả sử có `BookingService` xử lý nghiệp vụ xác nhận đặt chỗ. Sau khi kiểm tra dữ liệu, service cần:
+Suppose there is a `BookingService` that handles booking confirmation logic. After validating the data, the service needs to:
 
-1. Ghi nhận rằng một mã đặt chỗ đã được xác nhận vào một thời điểm.
-2. Yêu cầu gửi thông báo cho khách hàng.
+1. Record that a booking ID has been confirmed at a specific point in time.
+2. Request that a notification be sent to the customer.
 
-Đó là **nhu cầu của service**, dù ứng dụng có dùng PostgreSQL, Redis, tệp, HTTP API hay một hệ thống hàng đợi.
+Those are the **needs of the service**, regardless of whether the application uses PostgreSQL, Redis, files, an HTTP API, or a messaging queue system.
 
-Một hướng thiết kế dễ mắc là bắt đầu bằng danh sách thao tác của cơ sở dữ liệu:
+An easy mistake to make is starting from a list of database operations:
 
 ```java
 interface DatabaseGateway {
@@ -26,9 +26,9 @@ interface DatabaseGateway {
 }
 ```
 
-Nếu `BookingService` nhận `DatabaseGateway`, nó có thể phải tự tạo câu SQL, biết cách mở/đóng kết nối và hiểu transaction. Lớp nghiệp vụ bị buộc vào ngôn ngữ và vòng đời của hạ tầng. Việc đổi sang một API lưu trữ khác sẽ đòi sửa cả service, dù nghiệp vụ *xác nhận đặt chỗ* vẫn như cũ.
+If `BookingService` receives `DatabaseGateway`, it may have to build SQL statements itself, know how to open and close connections, and understand transactions. The business layer becomes coupled to the language and lifecycle of the infrastructure. Switching to a different storage API would require modifying the service as well, even though the *confirm booking* business logic remains unchanged.
 
-Một hợp đồng thiết kế theo nhu cầu của `BookingService` có thể là:
+A contract designed around the needs of `BookingService` might look like this:
 
 ```java
 interface BookingConfirmationStore {
@@ -40,39 +40,39 @@ interface BookingMessageSender {
 }
 ```
 
-Tên và tham số thể hiện *ý định nghiệp vụ*. Service không cần biết nhà cung cấp lưu bằng SQL hay gửi tin nhắn qua API nào.
+The names and parameters express *business intent*. The service does not need to know whether the provider saves via SQL or which API sends the message.
 
-> Nguyên tắc: Bên sử dụng phụ thuộc nên quyết định **khả năng tối thiểu mà nó cần**. Bên triển khai quyết định **cách thực hiện khả năng đó**.
+> Principle: The dependency consumer should decide **the minimum capability it needs**. The implementer decides **how to fulfill that capability**.
 
-Điều này không có nghĩa mỗi service bắt buộc phải có một interface mới. Nhiều consumer có thể dùng chung một hợp đồng ổn định nếu họ thật sự có cùng nhu cầu và cùng ngữ nghĩa. Ngược lại, một interface rất lớn thường là dấu hiệu nhiều nhu cầu khác nhau bị gộp vào một chỗ.
+This does not mean every service must have a brand-new interface. Multiple consumers can share a stable contract if they genuinely share the same need and semantics. Conversely, a very large interface is often a sign that multiple distinct needs have been lumped into one place.
 
-## 2. Bắt đầu từ hành vi, không bắt đầu từ lớp triển khai
+## 2. Start from Behavior, Not from Implementation Classes
 
-Một quy trình thiết kế hiệu quả là viết ngắn gọn hành vi của consumer trước khi đặt tên interface.
+An effective design workflow is to briefly write down the consumer's behavior before naming any interface.
 
-| Câu hỏi | Ví dụ với `BookingService` | Quyết định thiết kế |
+| Question | Example with `BookingService` | Design decision |
 | --- | --- | --- |
-| Consumer phải hoàn thành việc gì? | Xác nhận một mã đặt chỗ | Đây là trách nhiệm nghiệp vụ của service |
-| Nó cần ai giúp? | Một thành phần ghi nhận xác nhận | `BookingConfirmationStore` |
-| Nó cần thao tác nào? | Lưu mã và thời điểm xác nhận | `saveConfirmed(id, time)` |
-| Nó cần thêm khả năng nào? | Yêu cầu gửi thông báo | `BookingMessageSender.sendConfirmation(id)` |
-| Nó có cần biết SQL, kết nối hoặc HTTP không? | Không | Giữ chi tiết đó trong adapter |
-| Ai tạo và chọn adapter? | Điểm khởi động ứng dụng | Composition root |
+| What must the consumer accomplish? | Confirm a booking ID | This is the service's business responsibility |
+| Who does it need help from? | A component that records confirmations | `BookingConfirmationStore` |
+| Which operation does it need? | Save the booking ID and confirmation timestamp | `saveConfirmed(id, time)` |
+| What additional capability does it need? | Request sending a notification | `BookingMessageSender.sendConfirmation(id)` |
+| Does it need to know SQL, connections, or HTTP? | No | Keep those details in the adapter |
+| Who creates and selects the adapter? | The application startup point | Composition root |
 
-Đi từ câu hỏi này giúp tránh hai cực đoan: **phụ thuộc trực tiếp vào API hạ tầng** và **trừu tượng hóa quá mức** với hàng chục interface không diễn tả thêm điều gì.
+Starting from these questions helps avoid two extremes: **depending directly on infrastructure APIs** and **over-abstraction** with dozens of interfaces that add no meaningful expression.
 
-### 2.1. Đặt tên theo khả năng được yêu cầu
+### 2.1. Name According to the Requested Capability
 
-`saveConfirmed(...)` thường rõ hơn `execute(...)` hay `process(...)` vì nêu việc đang làm. `BookingConfirmationStore` có thể rõ hơn `CommonDAO` vì giới hạn vai trò. Tham số nên mang dữ liệu nghiệp vụ như mã đặt chỗ và thời điểm, không phải `Connection`, `PreparedStatement`, `HttpRequest` hay các đối tượng cấu hình của một thư viện cụ thể.
+`saveConfirmed(...)` is usually clearer than `execute(...)` or `process(...)` because it states what is being done. `BookingConfirmationStore` can be clearer than `CommonDAO` because it narrows the role. Parameters should carry business data such as a booking ID and timestamp, not `Connection`, `PreparedStatement`, `HttpRequest`, or configuration objects from a specific library.
 
-Tên gọi không thay thế được ngữ nghĩa: `saveConfirmed` phải có quy định hành vi tương ứng. Phần tiếp theo sẽ làm rõ những cam kết cần có bên cạnh chữ ký phương thức.
+A name alone does not replace semantics: `saveConfirmed` must have corresponding behavioral rules. The next sections clarify the commitments needed alongside the method signature.
 
-### 2.2. Phân biệt hợp đồng và adapter
+### 2.2. Distinguish Between Contracts and Adapters
 
-- **Consumer:** `BookingService`, biết cần lưu xác nhận và gửi thông báo.
-- **Hợp đồng (port/interface):** `BookingConfirmationStore` và `BookingMessageSender`, mô tả khả năng consumer cần.
-- **Adapter/provider:** `JdbcBookingConfirmationStore`, `InMemoryBookingConfirmationStore`, `EmailBookingMessageSender`..., biến hợp đồng thành thao tác công nghệ cụ thể.
-- **Composition root:** nơi chọn adapter, tạo đối tượng và truyền chúng vào `BookingService`.
+- **Consumer:** `BookingService`, which knows it needs to save the confirmation and send a notification.
+- **Contract (port/interface):** `BookingConfirmationStore` and `BookingMessageSender`, which describe the capabilities the consumer needs.
+- **Adapter/provider:** `JdbcBookingConfirmationStore`, `InMemoryBookingConfirmationStore`, `EmailBookingMessageSender`, etc., which turn the contract into concrete technical operations.
+- **Composition root:** the place that selects adapters, creates objects, and passes them into `BookingService`.
 
 ```mermaid
 flowchart TB
@@ -87,13 +87,13 @@ flowchart TB
     Notify -. "implements" .-> Port2
 ```
 
-Trong **mã nguồn**, service phụ thuộc vào các hợp đồng; adapter phụ thuộc vào hợp đồng khi triển khai chúng. Trong **đồ thị đối tượng lúc chạy**, composition root kết nối service với instance adapter cụ thể. Hai góc nhìn này không mâu thuẫn nhau.
+In the **source code**, the service depends on the contracts; adapters depend on the contracts when implementing them. In the **runtime object graph**, the composition root wires the service with concrete adapter instances. These two views do not conflict.
 
-## 3. Ví dụ Java hoàn chỉnh: interface xuất phát từ nhu cầu của service
+## 3. Complete Java Example: Interfaces Derived from Service Needs
 
-Ví dụ sau chạy bằng **Java 11 trở lên**, không dùng framework hay DI container. Để tập trung vào hợp đồng, phần lưu trữ được mô phỏng bằng `Map` và thông báo được in ra console.
+The following example runs on **Java 11 or later**, without frameworks or a DI container. To stay focused on contracts, storage is simulated with a `Map` and notifications are printed to the console.
 
-Lưu toàn bộ mã vào tệp `ConsumerContractExample.java`:
+Save all the code to `ConsumerContractExample.java`:
 
 ```java
 import java.time.Clock;
@@ -103,12 +103,12 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class ConsumerContractExample {
-    // Hợp đồng do nhu cầu ghi nhận xác nhận của consumer xác định.
+    // Contract defined by the consumer's need to record confirmations.
     public interface BookingConfirmationStore {
         void saveConfirmed(String bookingId, Instant confirmedAt);
     }
 
-    // Hợp đồng do nhu cầu gửi thông báo của consumer xác định.
+    // Contract defined by the consumer's need to send notifications.
     public interface BookingMessageSender {
         void sendConfirmation(String bookingId);
     }
@@ -149,8 +149,8 @@ public final class ConsumerContractExample {
             confirmed.put(bookingId, confirmedAt);
         }
 
-        // Khả năng tra cứu này phục vụ nơi kiểm tra hoặc debug.
-        // Consumer BookingService không cần nên nó không nằm trong interface.
+        // This lookup capability serves verification or debugging.
+        // The BookingService consumer does not need it, so it is not in the interface.
         public Instant findConfirmedAt(String bookingId) {
             return confirmed.get(bookingId);
         }
@@ -165,7 +165,7 @@ public final class ConsumerContractExample {
     }
 
     public static void main(String[] args) {
-        // Composition root: quyết định adapter và vòng đời của mỗi đối tượng.
+        // Composition root: decides the adapters and the lifecycle of each object.
         InMemoryBookingConfirmationStore store =
             new InMemoryBookingConfirmationStore();
         BookingMessageSender sender = new ConsoleBookingMessageSender();
@@ -179,46 +179,46 @@ public final class ConsumerContractExample {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ConsumerContractExample.java
 java ConsumerContractExample
 ```
 
-Chương trình in một dòng thông báo và một thời điểm lưu theo UTC, chẳng hạn:
+The program prints a notification line and a stored timestamp in UTC, for example:
 
 ```text
 Sent confirmation request for BK-101
 Stored at: 2026-01-10T10:15:30Z
 ```
 
-Thời điểm thực tế phụ thuộc lúc chạy. Điều quan trọng là `BookingService` không import JDBC, không biết bảng dữ liệu và không tạo `ConsoleBookingMessageSender`. Constructor công bố đúng **ba phụ thuộc trực tiếp bắt buộc**; `main()` tạo và lắp ghép chúng.
+The actual timestamp depends on execution time. What matters is that `BookingService` does not import JDBC, knows nothing about database tables, and does not instantiate `ConsoleBookingMessageSender`. The constructor declares exactly **three required direct dependencies**; `main()` creates and wires them together.
 
-Trong ví dụ này, `Clock` là một lớp trừu tượng sẵn có của JDK, không phải interface do ta tự định nghĩa. Service vẫn nhận được đồng hồ từ bên ngoài để kiểm soát thời gian khi kiểm thử. **Không cần tạo một interface riêng** như `MyClock` chỉ để có thêm một lớp trừu tượng, trừ khi miền nghiệp vụ thật sự đòi một hợp đồng khác.
+In this example, `Clock` is a built-in abstract class from the JDK, not a custom interface we defined. The service still receives the clock from outside to control time during testing. **There is no need to create a separate interface** like `MyClock` just to add another layer of abstraction, unless the business domain genuinely requires a different contract.
 
-## 4. Viết hợp đồng hành vi, không dừng ở chữ ký
+## 4. Write Behavioral Contracts, Don't Stop at Signatures
 
-Chữ ký `void saveConfirmed(String bookingId, Instant confirmedAt)` chưa trả lời hết những câu hỏi quan trọng: dữ liệu hợp lệ là gì, gọi lại có tác dụng nào, khi gặp lỗi phải làm sao và kết quả thành công bảo đảm điều gì?
+The signature `void saveConfirmed(String bookingId, Instant confirmedAt)` does not answer every important question: what constitutes valid input, what effect does a repeated call have, what happens on error, and what does a successful return guarantee?
 
-Một bản mô tả hợp đồng tối thiểu có thể là:
+A minimal contract description might look like this:
 
-| Thành phần hợp đồng | Cam kết trong ví dụ |
+| Contract element | Commitment in the example |
 | --- | --- |
-| Tiền điều kiện | `bookingId` không null/không trắng; `confirmedAt` biểu thị thời điểm hợp lệ do caller cung cấp |
-| Tác dụng của `saveConfirmed` | Ghi nhận mã và thời điểm tương ứng trong kho lưu trữ mà adapter quản lý |
-| Kết quả thành công | Adapter hoàn thành việc ghi theo cơ chế của nó; không hàm ý email đã được gửi |
-| Khi thất bại | Adapter báo lỗi qua exception; không âm thầm bỏ qua lỗi |
-| Phạm vi dữ liệu | Ví dụ lưu trong bộ nhớ của instance `InMemoryBookingConfirmationStore`, không bền vững sau khi chương trình kết thúc |
-| `sendConfirmation` | Thực hiện yêu cầu thông báo; với adapter console, tác dụng là ghi ra standard output |
+| Preconditions | `bookingId` is non-null/non-blank; `confirmedAt` represents a valid instant provided by the caller |
+| Effect of `saveConfirmed` | Records the booking ID and corresponding timestamp in the store managed by the adapter |
+| On success | The adapter completes the write according to its mechanism; does not imply an email was already delivered |
+| On failure | The adapter reports failure via an exception; does not silently ignore errors |
+| Data scope | The example stores data in memory inside the `InMemoryBookingConfirmationStore` instance, not persisted after the program exits |
+| `sendConfirmation` | Performs the notification request; for the console adapter, the effect is writing to standard output |
 
-**Đây là hợp đồng minh họa, chưa phải chính sách nghiệp vụ hoàn chỉnh.** Trong hệ thống thực, cần quyết định rõ những điểm như kiểm tra đặt chỗ có tồn tại, xác nhận trùng mã, tính idempotent, quyền truy cập, transaction, retry và mức bảo đảm gửi thông báo. Không nên âm thầm coi `void` là đã cam kết dữ liệu bền vững hoặc người nhận đã đọc tin nhắn.
+**This is an illustrative contract, not a complete business policy.** In a real system, you must explicitly decide matters such as checking whether the booking exists, duplicate confirmations, idempotency, access control, transactions, retries, and notification delivery guarantees. You should not silently treat `void` as a guarantee of durable storage or that the recipient has read the message.
 
-Ví dụ: nếu `saveConfirmed(...)` thành công nhưng `sendConfirmation(...)` lỗi, chương trình có thể đã lưu xác nhận trong khi chưa gửi được thông báo. Đó là **vấn đề nhất quán giữa hai tác dụng phụ**, không được tự giải quyết chỉ bằng cách thêm interface hoặc DI. Hệ thống có yêu cầu bảo đảm giao tin có thể cần transaction/outbox, hàng đợi, retry và xử lý trùng lặp theo thiết kế riêng.
+For instance, if `saveConfirmed(...)` succeeds but `sendConfirmation(...)` fails, the program may have saved the confirmation while failing to send the notification. That is a **consistency problem across two side effects**, which is not automatically solved merely by adding interfaces or DI. Systems with delivery guarantees may require transactions/outbox patterns, queues, retries, and deduplication by design.
 
-### 4.1. Thiết kế kiểu trả về dựa trên quyết định của consumer
+### 4.1. Design Return Types Based on Consumer Decisions
 
-Nếu consumer cần biết xác nhận có thành công về mặt nghiệp vụ hay không, một API chỉ ném exception cho mọi tình huống có thể gây khó đọc. Ví dụ, với trường hợp có thể xảy ra bình thường là đặt chỗ không tồn tại, ta có thể cân nhắc kiểu kết quả tường minh:
+If the consumer needs to know whether confirmation succeeded from a business standpoint, an API that throws exceptions for every situation can be hard to read. For example, for a normal expected case such as a missing booking, you might consider an explicit result type:
 
 ```java
 enum ConfirmationOutcome {
@@ -232,19 +232,19 @@ interface BookingConfirmationPort {
 }
 ```
 
-Đây là **phương án hợp đồng khác** cho tình huống nghiệp vụ khác; không ghép trực tiếp với ví dụ trước mà không điều chỉnh trách nhiệm của `BookingService`. `BookingConfirmationPort` lúc này đảm nhiệm cả kiểm tra/trạng thái xác nhận, nên cần quyết định logic nào thuộc domain/service và logic nào thuộc kho dữ liệu. Mục đích là cho thấy kiểu kết quả phải phản ánh **thông tin consumer cần để ra quyết định**. Không trả thêm dữ liệu chỉ vì adapter dễ lấy được dữ liệu đó.
+This is a **different contract option** for a different business scenario; do not drop it directly into the earlier example without adjusting the responsibilities of `BookingService`. `BookingConfirmationPort` now handles confirmation state checks as well, so you must decide which logic belongs in the domain/service and which belongs in the data store. The point is to show that the return type should reflect **the information the consumer needs to make a decision**. Do not return extra data simply because the adapter can easily fetch it.
 
-### 4.2. Tránh chi tiết kỹ thuật lọt vào hợp đồng
+### 4.2. Keep Technical Details Out of the Contract
 
-Một interface phục vụ nghiệp vụ không nên ép caller biết `SQLException`, mã HTTP của nhà cung cấp, chuỗi SQL hay đối tượng phiên của ORM. Adapter có thể chuyển lỗi kỹ thuật thành một loại lỗi ứng dụng có ý nghĩa, hoặc giữ nguyên một exception phù hợp nếu đó thực sự là điều consumer cần xử lý. Không nên bắt rồi nuốt lỗi; thông tin chẩn đoán phải được giữ ở ranh giới thích hợp.
+A business-facing interface should not force callers to know about `SQLException`, vendor HTTP status codes, SQL strings, or ORM session objects. The adapter can translate technical errors into a meaningful application error type, or preserve an appropriate exception if that is genuinely what the consumer needs to handle. Do not catch and swallow errors; diagnostic information must be preserved at the appropriate boundary.
 
-Ngược lại, **không cần che mọi khái niệm công nghệ** bằng mọi giá. Nếu consumer thực chất là một thành phần truy vấn kỹ thuật, việc sử dụng một API kỹ thuật có thể là hợp đồng chính xác. Ranh giới thiết kế phụ thuộc trách nhiệm của consumer.
+Conversely, **there is no need to hide every technical concept** at all costs. If the consumer is genuinely a technical query component, using a technical API may be the right contract. Design boundaries depend on the consumer's responsibility.
 
-## 5. Kiểm thử bằng Java thuần để chứng minh tính thay thế
+## 5. Pure Java Testing to Prove Substitutability
 
-Nhờ phụ thuộc qua interface và constructor, ta có thể kiểm tra `BookingService` mà không tạo DB, không gửi thông báo thật và không dựa vào đồng hồ hệ thống.
+By depending on interfaces and constructors, we can test `BookingService` without creating a database, sending real notifications, or relying on the system clock.
 
-Lưu đoạn kiểm tra sau vào tệp `ConsumerContractCheck.java`, cùng thư mục với ví dụ trên:
+Save the following test in `ConsumerContractCheck.java`, in the same directory as the example above:
 
 ```java
 import java.time.Clock;
@@ -262,14 +262,14 @@ public final class ConsumerContractCheck {
         List<String> calls = new ArrayList<>();
         List<Instant> savedTimes = new ArrayList<>();
 
-        // Test double 1: chỉ ghi nhận những gì consumer yêu cầu.
+        // Test double 1: records only what the consumer requests.
         ConsumerContractExample.BookingConfirmationStore store =
             (bookingId, confirmedAt) -> {
                 calls.add("save:" + bookingId);
                 savedTimes.add(confirmedAt);
             };
 
-        // Test double 2: không có email, SMS hoặc stdout thật.
+        // Test double 2: no real email, SMS, or stdout.
         ConsumerContractExample.BookingMessageSender sender =
             bookingId -> calls.add("notify:" + bookingId);
 
@@ -279,11 +279,11 @@ public final class ConsumerContractCheck {
         service.confirm("BK-TEST");
 
         check(calls.equals(Arrays.asList("save:BK-TEST", "notify:BK-TEST")),
-              "Sai thứ tự hoặc thiếu thao tác");
+              "Incorrect order or missing operation");
         check(savedTimes.size() == 1 && expectedAt.equals(savedTimes.get(0)),
-              "Thời điểm xác nhận phải lấy từ Clock được tiêm vào");
+              "Confirmation timestamp must come from the injected Clock");
 
-        // Khi lưu thất bại, không được gọi gửi thông báo.
+        // When saving fails, notification must not be invoked.
         List<String> attemptedNotifications = new ArrayList<>();
         ConsumerContractExample.BookingConfirmationStore failingStore =
             (bookingId, confirmedAt) -> {
@@ -302,7 +302,7 @@ public final class ConsumerContractCheck {
             failed = true;
         }
         check(failed && attemptedNotifications.isEmpty(),
-              "Không gửi thông báo khi lưu thất bại");
+              "Do not send notification when saving fails");
 
         System.out.println("PASS: contract-based consumer tests");
     }
@@ -315,32 +315,32 @@ public final class ConsumerContractCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConsumerContractExample.java ConsumerContractCheck.java
 java ConsumerContractCheck
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: contract-based consumer tests
 ```
 
-Hai test double được tạo bằng lambda vì mỗi interface có đúng **một phương thức trừu tượng**, phù hợp với functional interface của Java. `Clock.fixed(...)` làm kết quả thời gian lặp lại chính xác. Các phép `check(...)` luôn hoạt động, không phụ thuộc cờ `-ea` của Java assertion.
+Both test doubles are created with lambdas because each interface has exactly **one abstract method**, fitting Java's functional interface model. `Clock.fixed(...)` makes time-based outcomes deterministically repeatable. The `check(...)` calls always execute, regardless of Java's `-ea` assertion flag.
 
-Kiểm thử này chứng minh **quy tắc điều phối của consumer**: lưu trước khi gửi, dùng đồng hồ đã cấp, dừng khi lưu lỗi. Nó chưa chứng minh adapter JDBC, API tin nhắn hoặc cơ chế giao nhận ngoài đời hoạt động đúng; những phần đó cần kiểm thử adapter và kiểm thử tích hợp riêng.
+This test proves the **consumer's orchestration rules**: save before sending, use the provided clock, stop if saving fails. It does not prove that a real-world JDBC adapter, messaging API, or delivery mechanism works correctly; those parts require separate adapter tests and integration tests.
 
-### 5.1. Contract test cho adapter
+### 5.1. Contract Tests for Adapters
 
-Mỗi adapter triển khai interface phải tuân thủ **cùng một ngữ nghĩa công khai**. Chẳng hạn, sau `saveConfirmed("BK-1", instant)` thành công, adapter lưu trữ có khả năng đọc phải phản ánh dữ liệu đúng theo cam kết. Với adapter in-memory, có thể xác minh qua `findConfirmedAt(...)`; với adapter DB, kiểm tra qua truy vấn trong môi trường thử nghiệm. Những bài test đó kiểm tra *adapter*, không làm consumer biết thêm thao tác truy vấn không thuộc nhu cầu của nó.
+Every adapter implementing the interface must obey the **same public semantics**. For instance, after `saveConfirmed("BK-1", instant)` succeeds, a readable storage adapter must reflect the data according to its commitment. With an in-memory adapter, you can verify via `findConfirmedAt(...)`; with a DB adapter, verify via a query in a test environment. Such tests verify the *adapter*, without exposing lookup operations to a consumer that does not need them.
 
-Một bộ contract test có thể được tái sử dụng cho nhiều adapter nếu có cơ chế tạo adapter thử nghiệm và cách quan sát kết quả tương ứng. Tuy nhiên, không nên viết test giả định mọi adapter đều lưu vô hạn, dùng chung instance hay có độ bền giống nhau nếu hợp đồng không quy định các điều đó. **Tính thay thế được đo bằng cam kết mà consumer dựa vào**, không phải bằng việc các triển khai có cấu trúc giống nhau.
+A contract test suite can be reused across multiple adapters if there is a mechanism to construct the adapter under test and observe the corresponding outcome. However, do not write tests assuming every adapter has unbounded storage, shared instances, or identical durability if the contract does not specify those properties. **Substitutability is measured by the commitments the consumer relies on**, not by whether implementations have identical internal structures.
 
-## 6. Interface Segregation: mỗi consumer chỉ biết phần nó dùng
+## 6. Interface Segregation: Each Consumer Knows Only What It Uses
 
-Một interface lớn thường phát sinh khi nhóm phát triển gom mọi thao tác liên quan đến một thực thể vào cùng một kiểu:
+A large interface often arises when a team bundles every operation related to an entity into a single type:
 
 ```java
 interface BookingManagementGateway {
@@ -352,9 +352,9 @@ interface BookingManagementGateway {
 }
 ```
 
-`BookingService` chỉ cần `saveConfirmed(...)`. Nếu nó nhận `BookingManagementGateway`, các triển khai phục vụ test có thể phải khai báo thêm bốn phương thức không liên quan, dù không gọi đến chúng. Đó là dấu hiệu vi phạm tinh thần **Interface Segregation Principle (ISP)**: consumer không nên phụ thuộc vào những thao tác nó không sử dụng.
+`BookingService` only needs `saveConfirmed(...)`. If it receives `BookingManagementGateway`, test implementations may have to declare four unrelated methods even though they are never called. That is a sign of violating the spirit of the **Interface Segregation Principle (ISP)**: a consumer should not depend on operations it does not use.
 
-Có thể chia hợp đồng theo vai trò:
+The contract can be split by role:
 
 ```java
 interface BookingConfirmationWriter {
@@ -370,89 +370,89 @@ interface BookingRetentionManager {
 }
 ```
 
-Một class adapter vẫn có thể triển khai nhiều interface nếu thực sự cung cấp đủ các khả năng đó. Việc chia interface **không buộc** phải chia thành nhiều database hay tạo nhiều instance. Nó chỉ giúp mỗi consumer nhìn thấy phần hợp đồng phù hợp với trách nhiệm của mình.
+A single adapter class can still implement multiple interfaces if it genuinely provides all of those capabilities. Splitting interfaces **does not force** splitting databases or creating multiple instances. It only ensures each consumer sees the slice of the contract that matches its own responsibility.
 
-Với ví dụ đã chạy, `BookingConfirmationStore` chính là một hợp đồng nhỏ theo một nhu cầu. Nếu sau này có `BookingQueryService` cần đọc lịch sử, hãy thiết kế hợp đồng đọc từ câu hỏi cụ thể của query service, thay vì tự động thêm mọi phương thức đọc vào hợp đồng ghi của service xác nhận.
+In our running example, `BookingConfirmationStore` is already a small contract tailored to one need. If a `BookingQueryService` later needs to read history, design the read contract from the query service's specific questions, rather than automatically adding every read method onto the confirmation service's write contract.
 
-## 7. Interface hướng consumer và Dependency Inversion Principle
+## 7. Consumer-Oriented Interfaces and the Dependency Inversion Principle
 
-**Dependency Inversion Principle (DIP)** nói rằng phần chính sách cấp cao không nên phụ thuộc trực tiếp vào chi tiết cấp thấp; cả hai nên dựa trên abstraction phù hợp. Khi `BookingService` quyết định hợp đồng ghi nhận xác nhận và adapter lưu trữ triển khai hợp đồng đó, hướng phụ thuộc của mã nguồn không còn buộc service biết class DB cụ thể.
+The **Dependency Inversion Principle (DIP)** states that high-level policy should not depend directly on low-level details; both should depend on appropriate abstractions. When `BookingService` defines the confirmation recording contract and the storage adapter implements it, the source-code dependency direction no longer forces the service to know concrete DB classes.
 
-**DI** là cơ chế cấp instance của adapter qua constructor. **IoC** mô tả việc quyền tạo và chọn cộng tác viên được giao cho bên ngoài. Ba khái niệm liên quan nhưng khác nhau:
+**DI** is the mechanism of supplying adapter instances via the constructor. **IoC** describes delegating the authority to create and choose collaborators to the outside. These three concepts are related but distinct:
 
-| Khái niệm | Câu hỏi chính | Trong ví dụ |
+| Concept | Core question | In the example |
 | --- | --- | --- |
-| Interface/contract design | Consumer cần khả năng và cam kết nào? | `BookingConfirmationStore.saveConfirmed(...)` |
-| DIP | Mã nguồn phụ thuộc vào chính sách hay chi tiết công nghệ? | Service dùng interface; adapter triển khai interface |
-| DI | Instance cần thiết được đưa vào bằng cách nào? | Truyền store, sender, clock qua constructor |
-| IoC/composition root | Ai nắm quyền tạo và lắp ghép các đối tượng? | `main()` chọn adapter và tạo `BookingService` |
+| Interface/contract design | What capabilities and commitments does the consumer need? | `BookingConfirmationStore.saveConfirmed(...)` |
+| DIP | Does source code depend on policy or technical details? | Service uses the interface; adapter implements the interface |
+| DI | How are required instances passed in? | Pass store, sender, and clock via constructor |
+| IoC/composition root | Who owns object creation and wiring? | `main()` selects adapters and creates `BookingService` |
 
-Chỉ đổi trường `JdbcBookingStore` thành `BookingStore` nhưng vẫn `new JdbcBookingStore()` ngay trong service thì chưa tách được quyền chọn triển khai. Ngược lại, một service được constructor injection với lớp cụ thể vẫn có thể hưởng lợi từ việc nhận đối tượng từ ngoài, dù mức độ đảo hướng phụ thuộc mã nguồn chưa bằng hợp đồng ổn định do consumer xác định.
+Merely changing a field type from `JdbcBookingStore` to `BookingStore` while still calling `new JdbcBookingStore()` inside the service does not decouple implementation selection. Conversely, a service using constructor injection with a concrete class can still benefit from receiving objects externally, even though the degree of source-code dependency inversion is lower than with a stable consumer-defined contract.
 
-Vị trí package của interface thường nên phản ánh quyền sở hữu về mặt kiến trúc: có thể nằm trong lớp application/domain hoặc module chứa consumer, nơi hạ tầng có thể phụ thuộc vào. Nhưng tránh máy móc đưa tất cả interface vào một package `common` vô nghĩa; **ranh giới và hướng import thực tế** mới quyết định mức độ tách biệt.
+An interface's package location should generally reflect architectural ownership: it can live in the application/domain layer or the module containing the consumer, which infrastructure can depend on. Avoid mechanically putting all interfaces into a meaningless `common` package; **actual boundaries and import directions** determine the degree of decoupling.
 
-## 8. Phụ thuộc, scope và vòng đời vẫn cần được quyết định
+## 8. Dependencies, Scopes, and Lifecycles Still Need Decisions
 
-Một interface nhỏ không tự động giải quyết vấn đề tài nguyên và trạng thái. Composition root trong ví dụ tạo `InMemoryBookingConfirmationStore` một lần; nếu tạo service mới với store khác, dữ liệu đã lưu ở store trước không tự xuất hiện trong store mới. Nếu cùng một store được chia sẻ qua nhiều service, cách chia sẻ đó là một quyết định về scope.
+A small interface does not automatically solve resource and state concerns. The composition root in the example creates `InMemoryBookingConfirmationStore` once; if a new service is created with a different store, data saved in the first store does not automatically appear in the new one. If the same store is shared across multiple services, that sharing is a scope decision.
 
-| Thành phần | Quyết định vòng đời có thể phù hợp | Điều kiện cần kiểm tra |
+| Component | Potentially suitable lifecycle decision | Conditions to verify |
 | --- | --- | --- |
-| `BookingService` | Chia sẻ nếu không giữ trạng thái riêng theo request | Cộng tác viên được chia sẻ cũng phải đáp ứng yêu cầu đồng thời |
-| `Clock.systemUTC()` | Thường có thể dùng chung | Không cần tạo lại đồng hồ ở mỗi lần gọi |
-| `InMemoryBookingConfirmationStore` | Một instance theo bài thực hành | `HashMap` không an toàn khi nhiều luồng ghi đồng thời |
-| Adapter truy cập DB | Theo thiết kế của pool, connection và transaction | Không giữ một connection có vòng đời ngắn trong singleton thiếu kiểm soát |
-| Thông tin người dùng/request | Gắn với request hoặc truyền từng lần gọi | Tránh giữ dữ liệu riêng request trong service dùng chung |
+| `BookingService` | Shared if it holds no per-request state | Shared collaborators must also meet concurrency requirements |
+| `Clock.systemUTC()` | Usually safe to share | No need to recreate the clock on every call |
+| `InMemoryBookingConfirmationStore` | Single instance for the exercise | `HashMap` is not safe under concurrent writes from multiple threads |
+| DB access adapter | Follows pool, connection, and transaction design | Do not hold a short-lived connection in an uncontrolled singleton |
+| User/request information | Scoped to the request or passed per call | Avoid storing per-request data in a shared service |
 
-**Hợp đồng hành vi có thể phải đề cập an toàn luồng hoặc vòng đời** nếu consumer thực sự dựa vào những bảo đảm này. Nhưng không nên mặc định mọi adapter đều thread-safe hay mọi method có transaction chỉ vì dùng chung interface. DI container có thể quản lý singleton, request scope, factory hoặc lifecycle hook; trách nhiệm thiết kế hợp đồng vẫn thuộc về ứng dụng trước khi chuyển sang container.
+**Behavioral contracts may need to address thread safety or lifecycle** if the consumer genuinely relies on those guarantees. Do not assume every adapter is thread-safe or every method is transactional simply because they share an interface. A DI container can manage singletons, request scopes, factories, or lifecycle hooks; the responsibility for designing contracts still belongs to the application before moving to a container.
 
-## 9. Những cách thiết kế nên tránh
+## 9. Design Practices to Avoid
 
-### 9.1. Sao chép 1:1 API nhà cung cấp
+### 9.1. Copying Provider APIs 1:1
 
-Nếu interface chỉ đổi tên `JdbcTemplate.execute(...)` thành `DatabasePort.execute(...)`, lớp nghiệp vụ vẫn phải biết SQL. Một abstraction hữu ích cần nâng lên mức **khả năng mà consumer sử dụng**, chẳng hạn `saveConfirmed(...)`, thay vì chỉ bọc tên công nghệ.
+If an interface merely renames `JdbcTemplate.execute(...)` to `DatabasePort.execute(...)`, the business layer still has to know SQL. A useful abstraction must elevate to the level of **the capability the consumer uses**, such as `saveConfirmed(...)`, rather than wrapping technology names.
 
-### 9.2. Tạo interface cho mọi class dù không có ranh giới cần bảo vệ
+### 9.2. Creating Interfaces for Every Class Without a Boundary to Protect
 
-Một hàm tính tiền thuần túy, bất biến và ổn định có thể dùng trực tiếp một class cụ thể. Nếu chỉ có một triển khai, không có nhu cầu cô lập hạ tầng hoặc không có lựa chọn hành vi, thêm `SimpleCalculatorInterface` thường không giúp nhiều. Interface có ích khi biểu diễn **hợp đồng ổn định có người dùng thực sự**, không phải chỉ để tăng số lượng tệp.
+A pure, immutable, and stable monetary calculation function can use a concrete class directly. If there is only one implementation, no infrastructure to isolate, and no behavioral variation, adding `SimpleCalculatorInterface` rarely helps. Interfaces are valuable when they express a **stable contract with real consumers**, not simply to increase file count.
 
-### 9.3. Đặt tên rộng và trả về kiểu mơ hồ
+### 9.3. Broad Names and Ambiguous Return Types
 
-`process(Object input): Object` làm consumer phải ép kiểu và đoán trạng thái. Một chữ ký cụ thể theo mục đích và kiểu miền nghiệp vụ thường giúp lỗi bị phát hiện sớm hơn tại lúc biên dịch. Hạn chế truyền `Map<String, Object>` cho dữ liệu đã có cấu trúc rõ ràng.
+`process(Object input): Object` forces consumers to cast types and guess states. Purpose-built signatures and domain-specific types help catch errors earlier at compile time. Avoid passing `Map<String, Object>` for data that already has a clear structure.
 
-### 9.4. Ràng buộc giả lập kiểm thử vào chi tiết triển khai
+### 9.4. Tying Test Doubles to Implementation Details
 
-Test double chỉ nên phản hồi các thao tác thuộc hợp đồng. Nếu bài test của `BookingService` phải dựng cả connection pool, transaction manager và máy chủ HTTP giả, hãy xem service có đang phụ thuộc vào API quá thấp hay không. Tuy vậy, fake đơn giản cũng có thể bỏ sót lỗi điều kiện tranh chấp hoặc transaction; kiểm thử tích hợp vẫn là bổ sung cần thiết.
+Test doubles should only respond to operations belonging to the contract. If a `BookingService` test has to spin up a connection pool, transaction manager, and mock HTTP server, check whether the service depends on an API that is too low-level. Still, simple fakes can miss race conditions or transaction bugs; integration tests remain a necessary complement.
 
-### 9.5. Sửa hợp đồng theo từng adapter riêng lẻ
+### 9.5. Modifying Contracts for Individual Adapters
 
-Thêm một tham số chỉ vì adapter X cần token hoặc object cấu hình riêng có thể làm tất cả consumer bị kéo theo chi tiết X. Nếu token là cấu hình triển khai, hãy đưa nó vào lúc tạo adapter tại composition root. Chỉ đưa thông tin vào lời gọi nếu nó thực sự thay đổi ý nghĩa yêu cầu của consumer.
+Adding a parameter solely because adapter X needs a token or its own configuration object can drag all consumers into X's details. If a token is implementation configuration, supply it when instantiating the adapter in the composition root. Only include information in a call if it genuinely changes the meaning of the consumer's request.
 
-### 9.6. Thay đổi interface mà không xem xét các consumer khác
+### 9.6. Changing an Interface Without Considering Other Consumers
 
-Khi nhiều consumer cùng dùng một interface, thêm phương thức trừu tượng mới có thể khiến các implementation cũ phải sửa hoặc không biên dịch. Cần xem tác động tới tất cả bên triển khai, lựa chọn tách interface nếu nhu cầu mới chỉ thuộc một nhóm consumer, và kiểm thử hợp đồng sau thay đổi. `default method` có thể hữu ích trong một số thư viện nhưng không phải cách che giấu một hợp đồng ngày càng mất tập trung.
+When multiple consumers share an interface, adding a new abstract method can force existing implementations to change or fail to compile. Assess the impact on all implementers, consider splitting the interface if the new need belongs to only one group of consumers, and run contract tests after the change. `default` methods can help in some libraries, but they are not a way to hide an increasingly unfocused contract.
 
-## 10. Quy trình áp dụng vào dự án thực tế
+## 10. Process for Applying This in Real Projects
 
-1. **Chọn một consumer cụ thể.** Ví dụ `BookingService.confirm(...)`, không bắt đầu bằng mọi khả năng của database hoặc SDK.
-2. **Viết các hành vi cần từ bên ngoài.** Ghi nhận xác nhận, yêu cầu thông báo, đọc thời gian; phân biệt dữ liệu đầu vào với cộng tác viên.
-3. **Thiết kế chữ ký nhỏ, rõ nghĩa.** Tên theo nghiệp vụ, tham số và kết quả đúng thông tin consumer dùng; tránh chi tiết provider.
-4. **Mô tả ngữ nghĩa.** Tiền điều kiện, hậu điều kiện, lỗi, tính lặp lại, khả năng đồng thời và mức bảo đảm khi cần.
-5. **Đặt hợp đồng ở ranh giới phù hợp.** Consumer phụ thuộc vào interface; adapter triển khai và chuyển đổi chi tiết kỹ thuật.
-6. **Cấp instance từ composition root.** Quyết định cấu hình, constructor injection, scope và vòng đời ở nơi lắp ghép.
-7. **Kiểm thử từng ranh giới.** Dùng test double cho quy tắc service, contract test cho adapter, integration test cho tài nguyên thật.
-8. **Xem lại khi nhu cầu thay đổi.** Tách interface khi consumer bắt đầu chỉ dùng một phần nhỏ; không mở rộng hợp đồng chỉ vì một adapter có thêm tính năng.
+1. **Pick a specific consumer.** For example `BookingService.confirm(...)`, rather than starting from every capability of a database or SDK.
+2. **Write down the external behaviors needed.** Record confirmation, request notification, read time; distinguish input data from collaborators.
+3. **Design small, meaningful signatures.** Business-oriented names, with parameters and results matching only what the consumer uses; avoid provider details.
+4. **Describe the semantics.** Preconditions, postconditions, errors, idempotency/repeatability, concurrency, and guarantees as needed.
+5. **Place the contract at the right boundary.** The consumer depends on the interface; adapters implement it and translate technical details.
+6. **Provide instances from the composition root.** Decide configuration, constructor injection, scope, and lifecycle at the wiring point.
+7. **Test each boundary.** Use test doubles for service rules, contract tests for adapters, and integration tests for real resources.
+8. **Re-evaluate when needs change.** Split an interface when a consumer starts using only a small subset; do not expand a contract just because an adapter gained extra features.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercise
 
-Một `InvoiceService` hiện nhận `CloudBillingClient` với các phương thức `createInvoice`, `searchCustomer`, `uploadLogo`, `listProjects`, `closeSession`, `deleteArchive`. Service thực tế chỉ cần **gửi hóa đơn đã duyệt** và **tra cứu trạng thái gửi**; mã nguồn hiện khởi tạo `CloudBillingClient` bằng API key ngay trong constructor.
+An `InvoiceService` currently receives a `CloudBillingClient` with methods `createInvoice`, `searchCustomer`, `uploadLogo`, `listProjects`, `closeSession`, and `deleteArchive`. The service actually only needs to **send approved invoices** and **look up delivery status**; the code currently instantiates `CloudBillingClient` with an API key directly inside its constructor.
 
-Hãy thử thiết kế lại trước khi xem gợi ý:
+Try redesigning it before looking at the hint:
 
-1. Consumer cần những khả năng nào? Các phương thức nào là chi tiết không liên quan?
-2. Bạn sẽ đặt tên interface và định nghĩa chữ ký như thế nào để tránh phụ thuộc vào API của một nhà cung cấp?
-3. API key nên được dùng ở đâu? Ai chịu trách nhiệm tạo adapter và quản lý vòng đời client?
-4. Làm thế nào kiểm thử quy tắc gửi hóa đơn và tra trạng thái mà không gọi mạng?
+1. Which capabilities does the consumer need? Which methods are irrelevant details?
+2. How would you name the interface(s) and define signatures to avoid coupling to one provider's API?
+3. Where should the API key be used? Who is responsible for creating the adapter and managing the client's lifecycle?
+4. How can you test the invoice-sending and status-lookup rules without making network calls?
 
-Một hướng giải: định nghĩa `InvoiceDelivery` với `requestDelivery(ApprovedInvoice invoice)` và `lookupDeliveryStatus(InvoiceId id)` nếu cả hai thao tác thuộc cùng một nhu cầu của consumer. Nếu các consumer khác nhau chỉ dùng một thao tác, cân nhắc tách thành `InvoiceSender` và `InvoiceStatusReader`. Đặt cấu hình API key vào adapter tại composition root, truyền hợp đồng qua constructor, rồi dùng fake adapter để mô phỏng thành công, lỗi và thay đổi trạng thái. Các kiểu `ApprovedInvoice`, `InvoiceId`, `DeliveryStatus` cần có ngữ nghĩa nghiệp vụ rõ ràng; đây chỉ là tên minh họa, không phải lớp có sẵn của Java.
+One possible solution: define `InvoiceDelivery` with `requestDelivery(ApprovedInvoice invoice)` and `lookupDeliveryStatus(InvoiceId id)` if both operations belong to the same consumer need. If different consumers only use one operation each, consider splitting into `InvoiceSender` and `InvoiceStatusReader`. Pass the API key configuration into the adapter at the composition root, inject the contract via the constructor, and use fake adapters to simulate success, failures, and status changes. Types like `ApprovedInvoice`, `InvoiceId`, and `DeliveryStatus` should have clear business semantics; these are illustrative names, not built-in Java classes.
 
-**Điểm cần nhớ:** Thiết kế interface theo nhu cầu của consumer làm cho phụ thuộc thể hiện đúng *điều lớp cần*, đồng thời giảm kiến thức về *cách bên ngoài thực hiện*. Constructor injection cung cấp hiện thực cụ thể qua hợp đồng đó; composition root quyết định lắp ghép và vòng đời; kiểm thử Java thuần kiểm tra được hành vi của service trước khi tích hợp với DI container.
+**Key takeaway:** Designing interfaces around the consumer's needs ensures dependencies express exactly *what the class requires*, while reducing knowledge of *how external systems execute it*. Constructor injection supplies concrete implementations through that contract; the composition root controls wiring and lifecycle; and pure Java tests verify service behavior before integrating with a DI container.

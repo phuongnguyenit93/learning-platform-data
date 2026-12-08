@@ -1,153 +1,153 @@
-# Tự động hóa những kiểm tra rõ ràng và lặp lại được
+# Automating Clear and Repeatable Checks
 
-## 1. Vì sao tính nhất quán không nên phụ thuộc vào trí nhớ người review?
+## 1. Why Consistency Should Not Rely on Reviewers' Memory
 
-Một nhóm Java có thể thống nhất rằng mã nguồn phải có tên rõ nghĩa, định dạng nhất quán, kiểm tra đầu vào và kiểm thử cho các trường hợp biên. Tuy nhiên, nếu mọi pull request đều phải chờ một người nhắc “thiếu dấu xuống dòng”, “import sai thứ tự”, “test này chưa chạy” hoặc “đã vô tình bỏ kiểm tra giá trị âm”, quy ước sẽ khó được duy trì khi nhóm lớn lên.
+A Java team may agree that source code must have meaningful names, consistent formatting, input validation, and tests for boundary cases. However, if every pull request has to wait for someone to remind "missing newline", "imports out of order", "this test wasn't run", or "accidentally dropped the negative-value check", conventions become hard to sustain as the team grows.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Bài thuộc chương **Quy ước và nhất quán** này tập trung vào nguyên tắc: **những điều rõ ràng, có thể mô tả thành quy tắc và kiểm tra lặp lại được nên được tự động hóa ở mức hợp lý**.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is **understanding the properties that determine whether source code is reliable, understandable, and changeable**. This lesson in the **Conventions and Consistency** chapter focuses on the principle: **things that are clear, expressible as rules, and repeatable to check should be automated to a reasonable degree**.
 
-Tự động hóa giúp ba việc:
+Automation helps in three ways:
 
-- **Đáng tin cậy hơn:** mỗi thay đổi đi qua cùng những kiểm tra quan trọng; không phụ thuộc người review hôm đó có nhớ một điều kiện biên hay không.
-- **Dễ hiểu hơn:** định dạng và các quy ước máy móc nhất quán giúp người đọc tập trung vào ý nghĩa nghiệp vụ thay vì khác biệt trình bày.
-- **Dễ thay đổi hơn:** phản hồi kiểm tra nhanh và có thể chạy lại giúp refactor nhỏ, review và sửa hồi quy có kiểm soát.
+- **More reliable:** every change passes through the same critical checks, without depending on whether that day's reviewer remembers a boundary condition.
+- **More understandable:** consistent formatting and mechanical conventions let readers focus on business meaning instead of presentation differences.
+- **More changeable:** fast, repeatable check feedback supports small refactors, reviews, and controlled regression fixes.
 
-Nhưng không phải mọi thuộc tính chất lượng đều chuyển thành một luật máy được. Một formatter không biết quy tắc tính thuế có đúng không; test xanh không chứng minh hệ thống không có race condition; công cụ phân tích tĩnh có thể cảnh báo sai hoặc bỏ sót lỗi. Vì thế, mục tiêu không phải “tự động hóa mọi thứ”, mà là **đưa các kiểm tra khách quan, lặp lại được về một nơi đáng tin; dành thời gian review con người cho ý định, rủi ro và đánh đổi**.
+Yet not every quality property translates into a machine rule. A formatter does not know whether tax rules are right; green tests do not prove a system has no race conditions; static analysis tools can raise false alarms or miss defects. Thus, the goal is not "automate everything", but **move objective, repeatable checks into a trusted place and reserve human review time for intent, risks, and trade-offs**.
 
-Sau bài học, bạn có thể xác định kiểm tra nào phù hợp để tự động hóa, phân biệt các lớp kiểm tra, thiết kế quy tắc có thể chạy ở máy cá nhân và CI, viết ví dụ kiểm thử Java tại giá trị biên, xử lý cảnh báo giả và triển khai dần bộ kiểm tra trong codebase cũ.
+After this lesson, you can identify which checks suit automation, distinguish check layers, design rules runnable locally and in CI, write Java boundary-value test examples, handle false warnings, and roll out checks incrementally in legacy codebases.
 
-## 2. Thế nào là kiểm tra “rõ ràng và lặp lại được”?
+## 2. What Makes a Check "Clear and Repeatable"?
 
-Một quy tắc phù hợp để tự động hóa nên trả lời được:
+A rule suited for automation should be able to answer:
 
-1. **Đúng/sai được định nghĩa thế nào?** Có một kết quả mong đợi đủ rõ để hai người áp dụng giống nhau không?
-2. **Đầu vào có xác định được không?** Tệp, code, cấu hình, dữ liệu kiểm thử hoặc môi trường nào được sử dụng?
-3. **Kết quả có tái lập được không?** Cùng phiên bản công cụ và cùng điều kiện có cho ra kết luận nhất quán không?
-4. **Khi sai có phản hồi hành động được không?** Người sửa có biết tệp, vị trí, quy tắc bị vi phạm và cách xử lý không?
-5. **Chi phí có tương xứng không?** Thời gian chạy, tỷ lệ báo sai và công duy trì có nhỏ hơn lợi ích bảo vệ chất lượng không?
+1. **How are pass and fail defined?** Is the expected outcome clear enough for two people to apply identically?
+2. **Are the inputs deterministic?** Which files, code, config, test data, or environment are used?
+3. **Are results reproducible?** Do the same tool version and conditions yield a consistent conclusion?
+4. **Does failure produce actionable feedback?** Can the author tell the file, location, violated rule, and how to fix it?
+5. **Is the cost proportionate?** Are runtime, false-positive rate, and maintenance effort smaller than the quality protection gained?
 
-Ví dụ:
+Examples:
 
-| Quy tắc đề xuất | Có thể tự động hóa? | Cách kiểm tra phù hợp |
+| Proposed rule | Automatable? | Suitable check mechanism |
 | --- | --- | --- |
-| Mọi tệp Java phải tuân theo một kiểu định dạng thống nhất | **Có** | Formatter và kiểm tra format |
-| Không để import không sử dụng | **Có trong phạm vi công cụ hỗ trợ** | Compiler warning, IDE, static analyzer |
-| Không được sửa một public API làm hỏng caller cũ | **Một phần** | Kiểm tra tương thích API, contract test và review |
-| Đúng ngưỡng 200.00 phải được miễn phí giao tiêu chuẩn | **Có nếu quy tắc đã xác nhận** | Unit test với giá trị biên |
-| Không có thanh toán trùng khi timeout và retry | **Có thể kiểm tra nhiều phần** | Integration/failure/concurrency test và đối soát |
-| Tên biến “đủ hay” trong mọi ngữ cảnh | **Không hoàn toàn** | Quy ước đặt tên + review theo miền nghiệp vụ |
-| Kiến trúc này có đơn giản nhất trong bối cảnh thật không? | **Không hoàn toàn** | Review, dữ liệu thay đổi thực và quyết định thiết kế |
-| Lớp miền nghiệp vụ không được tham chiếu package adapter | **Có nếu ranh giới được định nghĩa rõ** | Rule kiểm tra phụ thuộc/kiến trúc |
-| Mọi endpoint đều có mức xử lý lỗi phù hợp | **Một phần** | Contract test, lint, test lỗi và review |
-| Mọi thay đổi đều có lý do hợp lý | **Không thể suy ra từ số rule pass** | Review quyết định và tác động |
+| Every Java file must follow one consistent format | **Yes** | Formatter and format check |
+| Leave no unused imports | **Yes within tool support** | Compiler warning, IDE, static analyzer |
+| Do not break legacy callers when editing a public API | **Partially** | API compatibility checks, contract tests, and review |
+| Exactly 200.00 threshold must get free standard shipping | **Yes once rule is confirmed** | Unit test with boundary values |
+| No duplicate payments on timeout and retry | **Many parts checkable** | Integration/failure/concurrency tests and reconciliation |
+| Variable names are "good enough" in every context | **Not fully** | Naming conventions + domain-aware review |
+| Is this architecture the simplest in real context? | **Not fully** | Review, real change data, and design decisions |
+| Domain classes must not reference adapter packages | **Yes if boundaries are defined clearly** | Dependency/architecture rule check |
+| Every endpoint has proper error handling | **Partially** | Contract tests, lint, error tests, and review |
+| Every change has a sound rationale | **Cannot infer from passing rule counts** | Decision and impact review |
 
-Quy tắc kiểu “class nào cũng phải ngắn hơn 200 dòng” **có thể đếm tự động**, nhưng không mặc nhiên là quy tắc chất lượng tốt. Nó có thể khiến lập trình viên chia một thuật toán dễ hiểu thành nhiều phương thức vô nghĩa chỉ để qua cổng kiểm tra. **Có thể đo được không đồng nghĩa nên biến thành điều kiện bắt buộc**.
+A rule like "every class must be under 200 lines" **can be counted automatically**, yet is not automatically a good quality rule. It can push developers to split a readable algorithm into meaningless methods just to pass the gate. **Being measurable does not mean it should be made mandatory.**
 
-## 3. Bốn nhóm kiểm tra và điều chúng thực sự bảo vệ
+## 3. Four Check Categories and What They Actually Protect
 
-### 3.1. Định dạng và quy ước cơ học
+### 3.1. Formatting and Mechanical Conventions
 
-Các kiểm tra như thụt lề, vị trí dấu ngoặc, khoảng trắng, thứ tự import, newline cuối tệp và bố cục code có tính lặp lại cao. Đây là nơi automation đem lại lợi ích dễ nhận thấy: sau khi chọn quy ước, máy thực hiện nhất quán thay người.
+Checks such as indentation, brace placement, whitespace, import order, final newlines, and code layout are highly repetitive. This is where automation delivers obvious gains: once conventions are chosen, machines enforce them consistently instead of humans.
 
-- **Formatter** chủ động biến đổi code sang một định dạng thống nhất.
-- **Format check** chỉ kiểm tra code có tuân thủ định dạng đã chọn không.
-- **Lint/style checks** phát hiện những quy tắc khác, chẳng hạn tên không theo quy ước hoặc hạn chế import wildcard, tùy công cụ.
+- **Formatter** actively rewrites code into a uniform format.
+- **Format check** only verifies whether code conforms to the chosen format.
+- **Lint/style checks** catch other rules, such as non-conforming names or restricting wildcard imports, depending on the tool.
 
-Một số ví dụ công cụ trong hệ sinh thái Java: Google Java Format, Spotless để tích hợp định dạng vào build, Checkstyle cho quy tắc trình bày và nhất quán. Mỗi công cụ có phạm vi và cấu hình riêng; không nên giả định mọi loại quy tắc đều có trong mọi công cụ.
+Some examples in the Java ecosystem: Google Java Format, Spotless to integrate formatting into builds, Checkstyle for presentation and consistency rules. Each tool has its own scope and configuration; never assume every rule category exists in every tool.
 
-**Điểm quan trọng:** một formatter giúp giảm tranh luận về hình thức, không sửa thuật toán. Trong trường hợp hiếm công cụ làm thay đổi code theo cách không mong muốn hoặc phiên bản mới đổi quy tắc, vẫn cần kiểm tra diff và giữ phiên bản công cụ phù hợp.
+**Key point:** a formatter reduces layout debates; it does not fix algorithms. In rare cases where a tool alters code unexpectedly or a new version shifts rules, inspect diffs and pin appropriate tool versions.
 
-### 3.2. Compiler, phân tích tĩnh và lỗi tiềm ẩn
+### 3.2. Compiler, Static Analysis, and Potential Bugs
 
-Compiler Java phát hiện lỗi kiểu dữ liệu, ký hiệu hoặc cấu trúc cú pháp không hợp lệ. Các công cụ như Error Prone, SpotBugs, PMD hoặc những quy tắc static analysis có thể phát hiện thêm mẫu rủi ro trong code.
+The Java compiler catches type errors, missing symbols, and invalid syntax. Tools like Error Prone, SpotBugs, PMD, or static analysis rules can flag additional risky patterns in code.
 
-Ví dụ một cảnh báo có thể liên quan đến:
+Warnings might concern:
 
-- Nullability hoặc dereference đáng nghi.
-- Sử dụng kết quả của một phương thức sai hợp đồng.
-- Trạng thái mutable toàn cục.
-- Cấu trúc điều kiện hoặc đoạn code không thể tới.
-- Resource có nguy cơ không được đóng.
-- Mẫu dùng API đã lỗi thời hoặc không an toàn.
+- Suspicious nullability or dereferences.
+- Misusing a method's return value against its contract.
+- Global mutable state.
+- Unreachable conditional branches or dead code.
+- Resources at risk of not closing.
+- Deprecated or unsafe API usage patterns.
 
-**Cảnh báo phân tích tĩnh là tín hiệu, không phải chứng minh:** công cụ có thể báo sai do thiếu ngữ cảnh và có thể bỏ sót lỗi nghiệp vụ. Không nên tuyên bố “không có bug” chỉ vì không còn cảnh báo.
+**Static analysis warnings are signals, not proof:** tools can emit false positives from lacking context and can miss business bugs. Never declare "zero bugs" simply because warnings are zero.
 
-### 3.3. Kiểm thử hành vi
+### 3.3. Behavioral Testing
 
-Unit test, contract test, integration test và regression test giúp kiểm tra đầu vào/đầu ra, tác dụng phụ và các bất biến đã được xác định. Chúng có khả năng bắt lỗi mà formatter không thể nhìn ra.
+Unit tests, contract tests, integration tests, and regression tests verify inputs/outputs, side effects, and defined invariants. They catch defects a formatter can never see.
 
-Ví dụ, dấu so sánh `>` thay vì `>=` có thể hoàn toàn hợp lệ theo Java và mọi quy tắc style, nhưng sai tại giá trị biên. Test với dữ liệu đúng bằng ngưỡng mới bảo vệ hành vi.
+For instance, `>` instead of `>=` can be completely valid Java and pass every style rule while failing right at the boundary value. Only tests with data equal to the threshold protect behavior.
 
-### 3.4. Kiểm tra kiến trúc, phụ thuộc và ranh giới vận hành
+### 3.4. Architecture, Dependency, and Operational Boundary Checks
 
-Khi nhóm đã có quy tắc kiến trúc rõ, có thể tự động xác minh các ràng buộc như “package miền nghiệp vụ không phụ thuộc vào adapter hạ tầng” hoặc “không thêm dependency bị cấm”. Công cụ như ArchUnit có thể kiểm tra quan hệ class/package trong Java; các quy trình build có thể kiểm tra dependency, metadata hoặc cấu hình.
+Once a team has clear architectural rules, constraints like "domain packages must not depend on infrastructure adapters" or "forbid banned dependencies" can be verified automatically. Tools like ArchUnit can check Java class/package relationships; build pipelines can check dependencies, metadata, or configurations.
 
-Một số kiểm tra về bảo mật, license hay dependency có lỗ hổng cần dữ liệu/cơ sở quy tắc thường xuyên cập nhật. Chúng hữu ích nhưng **không nhất thiết hoàn toàn tái lập từng byte theo thời gian** nếu nguồn cảnh báo bên ngoài đổi. Muốn có kết luận có thể kiểm tra lại, cần ghi phiên bản dữ liệu quét, công cụ và thời điểm.
+Some security, license, or vulnerable-dependency checks rely on rule databases updated frequently. They are useful yet **not strictly byte-for-byte reproducible over time** as external advisories evolve. For auditable conclusions, record the advisory database version, tool, and timestamp.
 
-## 4. Phân biệt “máy nên làm” với “người nên xem”
+## 4. Separating "What Machines Should Check" From "What Humans Should Review"
 
-Tự động hóa hiệu quả không khiến người review trở nên thừa. Nó phân chia lại trách nhiệm.
+Effective automation does not make reviewers redundant. It redistributes responsibility.
 
-| Vấn đề | Ưu tiên máy kiểm | Người review còn phải đánh giá |
+| Concern | Prefer machine checks | Reviewers still evaluate |
 | --- | --- | --- |
-| Dấu ngoặc, indent, format import | Formatter/check | Không cần tranh luận thẩm mỹ khi đã thống nhất |
-| Compile được trên Java mục tiêu | Compiler/build | Có dùng đúng tính năng và hợp đồng runtime không |
-| Test ngưỡng phí giao hàng | Unit test | Ngưỡng đã đúng theo nghiệp vụ hiện tại chưa |
-| Package vi phạm hướng phụ thuộc | Architecture test | Ranh giới kiến trúc hiện tại còn phù hợp không |
-| Một cảnh báo nullability | Static analyzer | Điều kiện thực, false positive và hợp đồng dữ liệu |
-| Query có biểu hiện N+1 | Monitoring, integration/profiling | Có cần đổi truy vấn theo tải và độ nhất quán thật không |
-| Tên phương thức gây hiểu lầm | Một phần qua quy ước | Ý nghĩa nghiệp vụ và tác dụng phụ thực tế |
-| Thuật toán xử lý an toàn khi timeout | Failure test ở các tình huống đã mô hình | Phạm vi bảo đảm, trạng thái chưa xác định, phục hồi |
-| Abstraction có quá mức không | Một vài tín hiệu complexity | Tần suất thay đổi và chi phí hiểu trong bối cảnh thật |
+| Braces, indentation, import format | Formatter/check | No aesthetic debate once agreed |
+| Compiles on target Java | Compiler/build | Whether language features and runtime contracts fit |
+| Shipping threshold test | Unit test | Whether threshold matches current business policy |
+| Package violating dependency direction | Architecture test | Whether current architectural boundaries still fit |
+| A nullability warning | Static analyzer | Real conditions, false positives, and data contracts |
+| Query showing N+1 pattern | Monitoring, integration/profiling | Whether query changes are needed for real load and consistency |
+| Misleading method name | Partially via naming rules | Domain meaning and actual side effects |
+| Algorithm handling timeouts safely | Failure tests in modeled scenarios | Guarantee scope, unknown states, recovery |
+| Is abstraction over-engineered? | Selected complexity signals | Change frequency and comprehension cost in real context |
 
-Một cách viết quy tắc review có ích là: **“Nếu một kiểm tra có thể diễn đạt chính xác và có công cụ đáng tin để chạy lặp lại, hãy đưa vào automation; nếu nó cần suy luận về ý định và đánh đổi, hãy để review con người đảm nhận với bằng chứng phù hợp.”**
+A helpful review rule is: **"If a check can be stated precisely and a reliable tool can run it repeatedly, put it in automation; if it requires reasoning about intent and trade-offs, leave it to human review with proper evidence."**
 
-Điều này không có nghĩa đánh giá của con người là tùy tiện. Review vẫn nên dựa trên câu hỏi cụ thể, ví dụ tình huống lỗi nào chưa được mô hình, phụ thuộc nào gây rủi ro và hợp đồng nào có thể bị phá.
+This does not mean human judgment is arbitrary. Reviews should still rely on concrete questions, such as which failure scenarios remain unmodeled, which dependencies create risk, and which contracts could break.
 
-## 5. Từ thỏa thuận nhóm đến quy tắc có thể thực thi
+## 5. From Team Agreement to Enforceable Rules
 
-Một quy ước miệng như “mọi người nhớ format trước khi commit” thường không đủ. Để tự động hóa, cần biến nó thành hành vi có thể kiểm tra.
+A verbal agreement like "everyone remember to format before committing" rarely suffices. To automate, turn it into verifiable behavior.
 
-### 5.1. Chọn phạm vi và một nguồn cấu hình chung
+### 5.1. Choose Scope and One Shared Config Source
 
-Ví dụ nhóm chọn một formatter Java cho toàn bộ module. Từ đó cần quyết định:
+Suppose a team picks one Java formatter across all modules. Decide:
 
-- Những phần nào được format: chỉ `src/main/java`, cả test hay mọi tệp Java?
-- Phiên bản formatter và các công cụ liên quan được xác định ở đâu?
-- Dùng line endings, encoding và quy tắc import nào?
-- Máy cá nhân và CI chạy cùng cấu hình hay không?
-- Khi nâng phiên bản formatter, ai review thay đổi toàn bộ code?
-- Có cách chạy chỉ kiểm tra mà không tự sửa file trên CI không?
+- Which parts get formatted: only `src/main/java`, tests too, or all Java files?
+- Where are the formatter version and related tools pinned?
+- Which line endings, encoding, and import rules apply?
+- Do developer machines and CI run the exact same configuration?
+- When upgrading the formatter version, who reviews repo-wide diffs?
+- Is there a check-only mode that does not mutate files in CI?
 
-Không để mỗi người tự chọn cách format trong IDE rồi coi sự khác nhau là “gu cá nhân”. Mục tiêu nhất quán đạt được khi **cấu hình được chia sẻ và cùng được thực thi**.
+Do not let each person pick their own IDE format and treat differences as "personal taste". Consistency is achieved when **configuration is shared and enforced uniformly**.
 
-### 5.2. Lưu quy tắc cùng phiên bản code
+### 5.2. Store Rules Alongside Code Versions
 
-Quy tắc nên sống trong repository hoặc trong một cơ chế cấu hình có phiên bản rõ. Nếu chỉ có bản sao trong wiki, pipeline vẫn có thể chạy quy tắc cũ còn tài liệu nói quy tắc mới.
+Rules should live in the repository or in a versioned configuration mechanism. If only a copy sits in a wiki, the pipeline may run old rules while docs claim new ones.
 
-Quy tắc cũng nên có **người sở hữu** và cách thay đổi minh bạch. Một lần nâng công cụ có thể tạo hàng nghìn thay đổi format; hãy tách thay đổi cơ học khỏi sửa nghiệp vụ để diff dễ review và giảm nguy cơ xung đột.
+Rules should also have **an owner** and a transparent change process. A tool upgrade can generate thousands of formatting edits; separate mechanical edits from business fixes so diffs stay reviewable and conflicts stay low.
 
-### 5.3. Phản hồi phải hành động được
+### 5.3. Feedback Must Be Actionable
 
-Thông báo:
+A message like:
 
 ```text
 Quality gate failed.
 ```
 
-ít giá trị hơn:
+has far less value than:
 
 ```text
 Format check: src/main/java/.../InvoiceService.java
-  Dòng 42 không khớp formatter được cấu hình.
-  Chạy tác vụ định dạng của dự án ở máy cá nhân.
+  Line 42 does not match the configured formatter.
+  Run the project's format task locally.
 ```
 
-Một kiểm tra tốt nên giải thích **điều kiện vi phạm, vị trí, cách tái hiện và hướng xử lý**. Với static analysis, có thể bổ sung rule ID và tài liệu về lý do quy tắc tồn tại.
+A good check explains **the violated condition, location, how to reproduce, and how to fix**. For static analysis, include the rule ID and docs explaining why the rule exists.
 
-## 6. Tự động hóa format để loại bỏ tranh luận không tạo giá trị
+## 6. Automating Formatting to Eliminate Non-Value Debates
 
-Xét hai cách viết Java tương đương về cú pháp:
+Consider two syntactically equivalent Java forms:
 
 ```java
 if (ready) {doWork();}
@@ -159,30 +159,30 @@ if (ready) {
 }
 ```
 
-Một nhóm có thể chọn cách thứ hai và để formatter áp dụng. Sau khi quyết định, việc review từng dấu cách không còn là cách sử dụng thời gian hiệu quả.
+A team can choose the second and let the formatter enforce it. Once decided, reviewing individual spaces is no longer a productive use of time.
 
-Những lợi ích thường thấy:
+Common benefits:
 
-1. **Diff nhất quán:** một thay đổi nhỏ không đồng thời sinh ra rất nhiều thay đổi thụt lề do công cụ mỗi người khác nhau.
-2. **Giảm tranh luận:** ý kiến review tập trung vào nghiệp vụ, trách nhiệm và kiểm thử.
-3. **Onboarding dễ hơn:** người mới không cần học bằng cách nhận hàng chục góp ý format.
-4. **Có thể sửa tự động:** nhiều vi phạm được giải quyết trước khi mở PR.
+1. **Consistent diffs:** a small change does not simultaneously generate dozens of indentation edits from differing local tools.
+2. **Fewer debates:** review comments focus on business logic, responsibilities, and tests.
+3. **Easier onboarding:** newcomers do not learn conventions by receiving dozens of formatting nitpicks.
+4. **Auto-fixable:** many violations are resolved before opening a PR.
 
-Tuy vậy, autoformat không nên chạy âm thầm để sửa mọi thứ trong CI rồi chỉ báo “pass”. Cách rõ ràng hơn là **format khi phát triển**, còn CI **kiểm tra commit đã đúng định dạng**. Nếu CI tự sửa nhưng không đưa sửa đổi vào commit đang review, bản được kiểm tra có thể khác bản được phát hành.
+However, auto-formatting should not silently rewrite everything in CI and just report "pass". A clearer pattern is **format during development**, while CI **verifies commits already match formatting**. If CI mutates code without updating the commit under review, what gets tested may differ from what gets shipped.
 
-### 6.1. Phân biệt format và ý nghĩa API
+### 6.1. Distinguish Formatting From API Meaning
 
-Việc đổi khoảng trắng, thụt lề hay bố cục thường không đổi hành vi Java. Nhưng tự động “dọn code” rộng hơn, như đổi kiểu dữ liệu, xóa import có tác dụng xử lý annotation bất thường, thay tên public method hoặc đổi cấu trúc điều kiện, cần đánh giá theo tác động thực tế. Đừng đánh đồng mọi tác vụ “auto-fix” với formatter thuần.
+Changing whitespace, indentation, or layout generally leaves Java behavior intact. Broader automated "cleanups"—such as changing data types, removing imports that affect unusual annotation processors, renaming public methods, or altering condition structure—must be judged by real impact. Do not equate every "auto-fix" action with pure formatting.
 
-### 6.2. Quy tắc càng nhỏ càng dễ thống nhất
+### 6.2. Smaller Rules Are Easier to Agree On
 
-Một quy tắc như “mọi tệp Java dùng cùng formatter đã cấu hình” dễ xác minh. Một quy tắc như “mọi phương thức phải thể hiện trọn vẹn Clean Code” quá mơ hồ để áp dụng bằng một linter. Hãy chia thành quy tắc cơ học rõ và câu hỏi review cần suy luận, tránh công cụ hóa khẩu hiệu.
+A rule like "every Java file uses the configured formatter" is easy to verify. A rule like "every method must embody Clean Code" is too vague to enforce with a linter. Split into clear mechanical rules and human review questions, avoiding turning slogans into linter rules.
 
-## 7. Ví dụ Java: một lỗi nghiệp vụ chỉ test mới phát hiện được
+## 7. Java Example: A Business Bug Only Tests Can Catch
 
-Một hệ thống giao hàng tiêu chuẩn có quy tắc giả định: nếu tổng tiền hàng **từ 200.00 trở lên**, khách được miễn phí giao hàng; nếu thấp hơn, phí là 30.00. Tổng tiền không được âm và được tính theo cùng đơn vị tiền tệ.
+A standard shipping system has a hypothetical rule: if merchandise subtotal is **200.00 or more**, shipping is free; below that, the fee is 30.00. Subtotal cannot be negative and uses the same currency unit.
 
-Phiên bản dưới đây hợp lệ về cú pháp và có thể hoàn toàn đạt formatter, nhưng **cố ý chứa bug** tại ngưỡng:
+The version below is syntactically valid and can pass every formatter check, yet **intentionally contains a bug** at the threshold:
 
 ```java
 import java.math.BigDecimal;
@@ -202,7 +202,7 @@ public final class ShippingFeePolicy {
             throw new IllegalArgumentException("Subtotal must be non-negative");
         }
 
-        // BUG: so sánh > thay vì >= tại đúng ngưỡng.
+        // BUG: compares > instead of >= right at the threshold.
         if (merchandiseSubtotal.compareTo(FREE_THRESHOLD) > 0) {
             return BigDecimal.ZERO;
         }
@@ -211,9 +211,9 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Trên đầu vào `200.00`, `compareTo` trả 0, điều kiện `> 0` sai, nên trả 30.00. Không có quy tắc format hoặc import nào buộc phải hiểu nghiệp vụ miễn phí tại ngưỡng. Vì thế cần kiểm thử hành vi.
+On input `200.00`, `compareTo` returns 0, `> 0` is false, so it returns 30.00. No formatting or import rule knows the business policy for free shipping at the threshold. Behavioral tests are required.
 
-### 7.1. Viết JUnit 5 bảo vệ giá trị biên
+### 7.1. Writing JUnit 5 Tests to Guard Boundary Values
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -260,11 +260,11 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Bộ test này dùng `BigDecimal.compareTo` để kiểm tra giá trị số học độc lập với `scale`. Nếu yêu cầu nghiệp vụ còn quy định scale/định dạng tiền, cần kiểm tra riêng, không được bỏ qua. `assertEquals` cho biến đếm `compareTo` bằng 0 là **bằng chứng về giá trị kỳ vọng**, không phải benchmark hay kết luận về mọi trường hợp.
+This test suite uses `BigDecimal.compareTo` to verify numeric value independent of `scale`. If business requirements also specify currency scale/formatting, test that explicitly rather than skipping it. `assertEquals` checking `compareTo` equals 0 is **evidence of expected value**, not a benchmark or proof of every case.
 
-### 7.2. Từ test đỏ đến bản sửa
+### 7.2. From Red Test to Fix
 
-Ở phiên bản lỗi, ca `makesShippingFreeAtExactThreshold` **dự kiến đỏ**. Thay đổi tối thiểu:
+Against the buggy version, `makesShippingFreeAtExactThreshold` is **expected to fail**. Minimal fix:
 
 ```diff
 - if (merchandiseSubtotal.compareTo(FREE_THRESHOLD) > 0) {
@@ -273,295 +273,295 @@ Bộ test này dùng `BigDecimal.compareTo` để kiểm tra giá trị số h�
   }
 ```
 
-Sau khi sửa, tất cả ca trong ví dụ **dự kiến xanh** nếu môi trường Java/JUnit được cấu hình đúng. Không có lệnh build nào được chạy trong bài viết này; đây là mã minh họa để người học thực hiện. Trong dự án thật, một bug được coi là có regression test khi test đã được chạy, thấy lỗi cũ bị bắt đúng nguyên nhân, và xác nhận bản sửa đạt yêu cầu.
+After fixing, all cases in the example are **expected to pass** when Java/JUnit is configured properly. No build commands were executed in this article; this is illustrative code for learners to run. In real projects, a bug counts as having a regression test when the test was run, caught the old bug for the right reason, and confirmed the fix meets requirements.
 
-### 7.3. Từng kiểm tra trả lời câu hỏi khác nhau
+### 7.3. Different Checks Answer Different Questions
 
-| Kiểm tra | Có phát hiện lỗi ngưỡng? | Vai trò |
+| Check | Catches the threshold bug? | Role |
 | --- | --- | --- |
-| Formatter | Không | Định dạng nhất quán |
-| Java compiler | Không | Chữ ký, kiểu dữ liệu và cú pháp hợp lệ |
-| Static analyzer thông thường | Không thể mặc định là có | Các mẫu rủi ro mà công cụ nhận biết |
-| Unit test tại 200.00 | **Có trong ví dụ này** | Bảo vệ quy tắc ngưỡng theo nghiệp vụ |
-| Integration test của API | Có thể, nếu dựng đúng dữ liệu và assertion | Kiểm tra đường đi qua các ranh giới thật |
-| Review nghiệp vụ | Có thể phát hiện nguồn sai trong yêu cầu và code | Xác nhận ý nghĩa và hậu quả |
+| Formatter | No | Consistent layout |
+| Java compiler | No | Valid signatures, types, and syntax |
+| Typical static analyzer | Cannot assume yes | Risk patterns recognized by the tool |
+| Unit test at 200.00 | **Yes in this example** | Protects business threshold rule |
+| API integration test | Possibly, with matching data and assertions | Verifies execution path across real boundaries |
+| Business review | Can spot mismatches between requirements and code | Confirms meaning and consequences |
 
-Một hệ thống tốt cần **nhiều lớp bằng chứng phù hợp**, không kỳ vọng một công cụ duy nhất đại diện cho toàn bộ chất lượng mã.
+A sound system needs **multiple complementary layers of evidence**, never expecting one tool to represent all code quality.
 
-## 8. Thiết kế chuỗi kiểm tra trong vòng đời thay đổi
+## 8. Designing the Check Chain Across the Change Lifecycle
 
-Các kiểm tra cần xuất hiện vào đúng thời điểm. Nếu chỉ chạy ở cuối release, chi phí sửa lỗi lớn và feedback chậm. Nếu mọi lần gõ ký tự đều chạy toàn bộ end-to-end suite, người phát triển sẽ mất thời gian và có thể tránh dùng công cụ.
+Checks must run at the right moments. Running everything only right before release makes fixes costly and slows feedback. Running the entire end-to-end suite on every keystroke wastes developer time and drives people to bypass tooling.
 
-Một cấu trúc thường hữu ích:
+A commonly useful structure:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi mã ở máy cá nhân] --> B[Formatter / IDE checks]
-    B --> C[Compile và unit test liên quan]
-    C --> D[Tạo commit hoặc pull request]
-    D --> E[CI: format check và static analysis]
-    E --> F[CI: build và unit test]
-    F --> G[Contract / integration tests theo rủi ro]
-    G --> H{Đạt điều kiện hợp nhất?}
-    H -->|Không| I[Phản hồi có vị trí và nguyên nhân]
+    A[Edit code locally] --> B[Formatter / IDE checks]
+    B --> C[Compile and relevant unit tests]
+    C --> D[Create commit or pull request]
+    D --> E[CI: format check and static analysis]
+    E --> F[CI: build and unit tests]
+    F --> G[Risk-based contract / integration tests]
+    G --> H{Passes merge criteria?}
+    H -->|No| I[Feedback with location and cause]
     I --> A
-    H -->|Có| J[Review ngữ nghĩa và hợp nhất]
-    J --> K[Kiểm tra phát hành / theo dõi vận hành]
+    H -->|Yes| J[Semantic review and merge]
+    J --> K[Release verification / operational monitoring]
 ```
 
-Sơ đồ là một ví dụ tổ chức, không phải yêu cầu cứng rằng mọi dự án đều chạy các bước này theo thứ tự chính xác. Một số kiểm tra độc lập có thể chạy song song trong CI để giảm thời gian phản hồi; các kiểm tra nặng có thể chạy theo lịch hoặc theo vùng thay đổi khi vẫn giữ được độ bảo vệ cần thiết.
+This diagram is an organizational example, not a rigid rule that every project runs steps in this exact order. Independent checks can run in parallel in CI to cut feedback time; heavy checks may run on schedule or by changed area while keeping needed protection.
 
-### 8.1. Local checks: phản hồi nhanh, ít phụ thuộc
+### 8.1. Local Checks: Fast Feedback, Few Dependencies
 
-Những kiểm tra phù hợp khi phát triển:
+Checks suited for development:
 
-- Formatter áp dụng bằng lệnh của dự án hoặc tích hợp IDE.
-- Compile cơ bản và unit test cho vùng code đang thay đổi.
-- Lint/static checks chạy đủ nhanh cho vòng lặp thường xuyên.
-- Pre-commit hook nếu nhóm thấy hữu ích, nhưng **không coi hook cục bộ là hàng rào cuối** vì người dùng có thể bỏ qua hoặc không cài hook.
+- Formatter applied via project command or IDE integration.
+- Basic compilation and unit tests for the area under change.
+- Lint/static checks fast enough for frequent inner loops.
+- Pre-commit hooks if helpful to the team, yet **never treat local hooks as the final gate** since users can skip or omit hooks.
 
-Tốt nhất là developer có thể chạy **cùng quy tắc với CI** bằng một hoặc vài lệnh đã tài liệu hóa. Không yêu cầu nhớ từng cấu hình máy cá nhân.
+Ideally, developers can run **the exact same rules as CI** with one or two documented commands without memorizing per-machine settings.
 
-### 8.2. CI checks: nguồn xác nhận chung
+### 8.2. CI Checks: Shared Source of Verification
 
-CI nên chạy trên nội dung commit/PR chính xác với cấu hình kiểm tra có phiên bản. Nó không nên phụ thuộc vào việc một người đã chạy hook hay IDE plugin chưa. Kết quả được dùng làm điều kiện hợp nhất cần ghi rõ bước thất bại và cung cấp log chẩn đoán.
+CI should run on the exact commit/PR content using versioned check configs. It must never depend on whether someone ran local hooks or IDE plugins. Checks gating merges should name the failing step clearly and provide diagnostic logs.
 
-Một pipeline khái niệm:
+A conceptual pipeline:
 
 ```text
-1. Checkout đúng revision của pull request.
-2. Chuẩn bị JDK và công cụ/build wrapper theo cấu hình dự án.
-3. Kiểm tra định dạng và quy tắc cơ học.
-4. Biên dịch, chạy unit tests và static analysis.
-5. Chạy contract/integration tests cần thiết.
-6. Tập hợp kết quả, chỉ cho phép hợp nhất khi điều kiện bắt buộc đạt.
-7. Lưu báo cáo kiểm thử hoặc artifact phục vụ điều tra khi cần.
+1. Check out the exact pull request revision.
+2. Prepare JDK and build wrapper/tools per project configuration.
+3. Run formatting and mechanical rule checks.
+4. Compile, run unit tests, and run static analysis.
+5. Run required contract/integration tests.
+6. Aggregate results; allow merge only when mandatory criteria pass.
+7. Archive test reports or artifacts for investigation when needed.
 ```
 
-Với dự án Gradle **đã cấu hình** Spotless và Java tests, một ví dụ lệnh cho người phát triển có thể là:
+In a Gradle project **already configured** with Spotless and Java tests, a developer command might be:
 
 ```bash
 ./gradlew spotlessCheck test
 ```
 
-`spotlessCheck` **không phải tác vụ có sẵn của mọi dự án Gradle**; nó chỉ tồn tại khi plugin và cấu hình phù hợp đã được thiết lập. Trên Windows PowerShell, người dùng thường chạy `.\gradlew.bat spotlessCheck test`. Có thể dùng Maven hoặc công cụ khác nếu đó là hệ thống build của dự án; điều quan trọng là **cùng một hợp đồng kiểm tra**, không phải chọn công nghệ theo thói quen.
+`spotlessCheck` is **not built into every Gradle project**; it exists only when the plugin and configuration are set up. On Windows PowerShell, users normally run `.\gradlew.bat spotlessCheck test`. Maven or other tools work equally well if that is the project's build system; what matters is **one shared check contract**, not picking tools out of habit.
 
-## 9. Tính lặp lại: cùng code chưa chắc đã cho kết quả giống nhau
+## 9. Repeatability: Same Code May Still Produce Different Results
 
-Một kiểm tra đáng tin cần tính đến những nguồn khác nhau giữa máy phát triển và CI.
+Reliable checks must account for differences between developer machines and CI.
 
-| Nguồn khác biệt | Hậu quả | Cách kiểm soát |
+| Source of difference | Consequence | How to control |
 | --- | --- | --- |
-| JDK khác phiên bản | Compile hoặc hành vi library khác | Xác định phiên bản Java mục tiêu và toolchain |
-| Plugin/checker khác phiên bản | Rule mới hoặc định dạng khác | Khóa phiên bản dependency/plugin hợp lý |
-| Locale và timezone mặc định | Test ngày/định dạng số lúc xanh lúc đỏ | Truyền `Clock`, `ZoneId` hoặc `Locale` theo hợp đồng |
-| Encoding và line endings | Diff thừa hoặc lỗi giải mã | Dùng UTF-8, quy tắc newline và công cụ thống nhất |
-| Thời gian hiện tại | Test deadline đổi theo giờ chạy | Dùng đồng hồ cố định trong unit test |
-| Thứ tự test và shared state | Chạy riêng xanh, chạy suite đỏ | Cô lập fixture và reset trạng thái |
-| Mạng, database, dịch vụ ngoài | Timeout, rate limit hoặc dữ liệu thay đổi | Unit test dùng test double; integration test dùng môi trường kiểm soát |
-| Concurrency và timing | Test ngẫu nhiên thất bại | Dùng đồng bộ thích hợp, tránh `Thread.sleep` tùy tiện |
-| Phụ thuộc tải nền | Benchmark/CI không ổn định | Ghi điều kiện tải và phân loại test hiệu năng riêng |
+| Different JDK versions | Different compilation or library behavior | Pin target Java version and toolchain |
+| Different plugin/checker versions | New rules or altered formatting | Lock dependency/plugin versions sensibly |
+| Default locale and timezone | Date/number-format tests pass then fail | Pass `Clock`, `ZoneId`, or `Locale` per contract |
+| Encoding and line endings | Spurious diffs or decoding failures | Standardize UTF-8, newline rules, and tools |
+| Current wall-clock time | Deadline tests shift by time of day | Use fixed clocks in unit tests |
+| Test order and shared state | Passes alone, fails in suite | Isolate fixtures and reset state |
+| Network, database, external services | Timeouts, rate limits, changing data | Unit tests use test doubles; integration tests use controlled environments |
+| Concurrency and timing | Flaky random test failures | Use proper synchronization; avoid arbitrary `Thread.sleep` |
+| Background load dependence | Unstable benchmarks/CI | Record load conditions and isolate performance tests |
 
-### 9.1. “Deterministic” là mục tiêu phù hợp với từng lớp kiểm tra
+### 9.1. "Deterministic" Is a Layer-Appropriate Goal
 
-Formatter chạy trên cùng cấu hình thường có thể cho kết quả xác định. Unit test của một hàm thuần với input cố định cũng thường như vậy. Nhưng test concurrency hoặc hệ thống phân tán có thể vẫn không phủ mọi lịch thực thi dù được tổ chức cẩn thận.
+A formatter running with the same config can usually produce deterministic output. Unit tests on pure functions with fixed inputs are usually the same. Yet concurrency or distributed-system tests still may not cover every schedule despite careful setup.
 
-Không nên diễn giải “có CI xanh” thành “mọi khả năng đều đã được kiểm tra”. Tính lặp lại giúp **tin vào tín hiệu quan sát**, còn mức bao phủ và giá trị của tín hiệu là câu hỏi khác.
+Do not interpret "CI is green" as "every possibility has been tested". Repeatability lets you **trust the observed signal**, while coverage and signal strength are separate questions.
 
-### 9.2. Khóa cấu hình, nhưng cũng phải nâng cấp có kế hoạch
+### 9.2. Pin Configs, Yet Upgrade Plannedly
 
-Giữ mãi một phiên bản tool vì sợ thay đổi sẽ bỏ lỡ sửa lỗi hoặc quy tắc mới. Ngược lại, nâng tự động không review có thể làm pipeline đỏ hàng loạt. Cách thực dụng là:
+Freezing tool versions forever out of fear misses bug fixes and helpful rules. Conversely, auto-upgrading unreviewed can break pipelines across the board. A pragmatic approach:
 
-1. Chốt phiên bản công cụ trong cấu hình có thể review.
-2. Nâng phiên bản bằng thay đổi riêng khi cần.
-3. Đọc thay đổi quy tắc và kiểm tra false positives.
-4. Chạy trên codebase và xem diff/diagnostic.
-5. Chốt quyết định áp dụng, hoãn hoặc điều chỉnh rule theo lý do có căn cứ.
+1. Pin tool versions in reviewable configuration.
+2. Upgrade versions in dedicated changes when needed.
+3. Read rule changelogs and check for false positives.
+4. Run across the codebase and inspect diffs/diagnostics.
+5. Decide whether to adopt, defer, or tune rules based on evidence.
 
-## 10. Khi kiểm tra báo sai: triage, severity và ngoại lệ có kiểm soát
+## 10. When Checks Misreport: Triage, Severity, and Controlled Exceptions
 
-Một bộ kiểm tra chỉ có ích khi người phát triển **tin rằng cảnh báo phản ánh rủi ro cần xử lý**. Nếu công cụ liên tục đưa ra hàng trăm cảnh báo không liên quan, nhóm có thể bỏ qua tất cả, kể cả vấn đề nghiêm trọng.
+A check suite helps only when developers **trust that warnings reflect real risks needing action**. If tools emit hundreds of irrelevant warnings, teams ignore all of them—including severe defects.
 
-### 10.1. Phân biệt các tình huống
+### 10.1. Distinguish Situations
 
-- **Vi phạm thật:** quy tắc phù hợp và code thực sự sai; sửa code hoặc hợp đồng.
-- **False positive:** công cụ hiểu nhầm một hành vi hợp lệ; cần xác minh và ghi lại lý do.
-- **Quy tắc không phù hợp:** quy tắc có thể phát hiện điều thật nhưng bắt buộc nó làm tăng chi phí mà không đem lại lợi ích cho dự án.
-- **Lỗi cấu hình hoặc môi trường:** tool không chạy đúng, không phân tích đủ mã hoặc sai runtime.
-- **Nợ cũ:** vi phạm tồn tại từ lâu và chưa đủ nguồn lực sửa toàn bộ ngay.
+- **True violation:** the rule fits and code is genuinely wrong; fix code or contract.
+- **False positive:** the tool misinterprets valid behavior; verify and document why.
+- **Unsuitable rule:** the rule detects real patterns yet enforcing it costs more than it benefits the project.
+- **Config or environment error:** tool fails to run cleanly, skips code, or uses the wrong runtime.
+- **Legacy debt:** long-standing violations lacking capacity to fix all at once.
 
-Không phải cứ rule fail là “công cụ sai”; cũng không phải cứ rule pass thì hành vi đúng. Trước khi tắt rule, cần hiểu nó bảo vệ điều gì.
+A failing rule does not always mean "the tool is wrong"; a passing rule does not always mean behavior is right. Before disabling a rule, understand what it protects.
 
-### 10.2. Cách xử lý ngoại lệ
+### 10.2. Handling Exceptions
 
-Nếu một cảnh báo được xác nhận là false positive hoặc một ngoại lệ chấp nhận được, có thể dùng suppression hẹp với lý do rõ:
+When a warning is confirmed as a false positive or accepted exception, use a narrow suppression with a clear reason:
 
 ```java
-// Ví dụ khái niệm: chỉ suppress đúng rule đã được phân tích,
-// ghi vì sao đoạn này là ngoại lệ và test nào bảo vệ hợp đồng.
+// Conceptual example: suppress only the analyzed rule,
+// stating why this block is an exception and which test protects the contract.
 // @SuppressWarnings("specific-rule-id")
 ```
 
-Đây **không phải** một annotation có rule ID cụ thể để sao chép nguyên vào code; cú pháp và phạm vi suppression phụ thuộc công cụ đang dùng. Đừng suppress cả package hoặc tắt mọi cảnh báo chỉ vì một trường hợp đặc biệt. Đặc biệt tránh cấu hình “ignore all” làm mất tín hiệu cho các thay đổi về sau.
+This is **not** a concrete rule-ID annotation to copy verbatim into code; suppression syntax and scope depend on the tool used. Never suppress an entire package or silence all warnings for one special case. Especially avoid "ignore all" configs that blind future changes.
 
-Một suppression có chất lượng nên xác định: rule bị bỏ qua, vì sao được chấp nhận, phạm vi nhỏ nhất và điều kiện xem lại. Đối với vấn đề bảo mật hoặc dữ liệu, cần đánh giá hậu quả trước khi chấp nhận.
+A quality suppression specifies: which rule is suppressed, why it is accepted, the smallest scope, and review conditions. For security or data issues, evaluate consequences before approving.
 
-## 11. Áp dụng bộ kiểm tra vào codebase cũ mà không chặn toàn bộ công việc
+## 11. Rolling Out Checks in Legacy Codebases Without Blocking All Work
 
-Một repository tồn tại nhiều năm có thể có hàng nghìn cảnh báo format, lint hoặc static analysis. Bật mọi quy tắc mới với chế độ fail toàn bộ ngay lập tức có thể khiến không PR nào được merge, dù phần lớn lỗi nằm ở mã không liên quan.
+A multi-year-old repository may have thousands of formatting, lint, or static analysis warnings. Turning every new rule to fail-the-build immediately can block every PR, even when most issues sit in untouched code.
 
-Một lộ trình **tăng dần**:
+An **incremental** roadmap:
 
-| Giai đoạn | Công việc | Mục tiêu |
+| Phase | Activity | Goal |
 | --- | --- | --- |
-| 1. Khảo sát | Chạy công cụ ở chế độ báo cáo, nhóm loại vi phạm | Hiểu quy mô và độ chính xác |
-| 2. Chọn quy tắc | Bắt đầu từ quy tắc có lợi ích rõ, ít báo sai | Tín hiệu đáng tin |
-| 3. Khóa baseline | Ghi nhận nợ hiện có theo cách công cụ hỗ trợ | Không phát sinh vi phạm mới |
-| 4. Áp dụng cho mã thay đổi | Kiểm tra trên vùng thay đổi hoặc toàn bộ nhưng so với baseline | Không chặn chỉ vì nợ cũ không liên quan |
-| 5. Sửa nợ theo rủi ro | Ưu tiên lỗi nguy hiểm và vùng thay đổi thường xuyên | Giảm rủi ro thực tế |
-| 6. Siết dần điều kiện | Thu hẹp baseline hoặc nâng mức nghiêm ngặt | Đạt quy ước chung lâu dài |
+| 1. Survey | Run tools in report mode, group violation types | Understand scale and accuracy |
+| 2. Select rules | Start with high-value, low-noise rules | Trustworthy signal |
+| 3. Lock baseline | Record existing debt using tool-supported mechanisms | Prevent new violations |
+| 4. Enforce on changed code | Check touched areas or whole repo against baseline | Avoid blocking on unrelated legacy debt |
+| 5. Pay down debt by risk | Prioritize dangerous bugs and high-churn areas | Reduce real risk |
+| 6. Tighten criteria gradually | Shrink baseline or raise strictness | Reach long-term shared conventions |
 
-Đây là một chiến lược có điều kiện, không phải lời khuyên chấp nhận nợ kỹ thuật vô hạn. Những cảnh báo liên quan đến lỗ hổng, mất dữ liệu hoặc tính đúng đắn nghiêm trọng có thể cần xử lý ngay dù nằm trong mã cũ.
+This is a conditional strategy, not advice to tolerate technical debt forever. Warnings tied to security vulnerabilities, data loss, or severe correctness bugs may need immediate fixes even in legacy code.
 
-### 11.1. Tránh PR format trộn lẫn với sửa logic
+### 11.1. Avoid Mixing Formatting PRs With Logic Fixes
 
-Một PR vừa autoformat hàng nghìn dòng vừa sửa quy tắc thanh toán sẽ rất khó review. Nếu quyết định chuẩn hóa format toàn repository, nên tách thành thay đổi cơ học riêng, có kiểm tra build/test tương ứng và lịch phù hợp để giảm xung đột với các nhánh đang làm.
+A PR that both auto-formats thousands of lines and changes billing rules is very hard to review. If standardizing formatting repo-wide, isolate it into a dedicated mechanical change with matching build/test checks and timing to minimize branch conflicts.
 
-Sau đó, các PR nghiệp vụ sẽ có diff ít nhiễu hơn. Tuy nhiên, một đợt format tự động rộng cũng cần xem tác động đến generated code, cấu hình công cụ và những chỗ có cú pháp đặc biệt.
+Afterward, business PRs have cleaner diffs. Still, broad auto-formatting must check effects on generated code, tool configs, and special syntax areas.
 
-### 11.2. Cải thiện quy tắc dựa trên phản hồi
+### 11.2. Improve Rules From Feedback
 
-Nếu một rule bị suppress ở nhiều nơi với cùng một lý do chính đáng, có thể bản thân rule chưa hợp ngữ cảnh. Hãy xem lại dữ liệu báo sai và chi phí phát sinh, thay vì mặc định người phát triển thiếu kỷ luật.
+If one rule is suppressed in many places for the same valid reason, the rule itself may not fit the context. Review false-positive data and maintenance cost instead of assuming developers lack discipline.
 
-## 12. Chọn quality gate theo hậu quả và tốc độ phản hồi
+## 12. Choosing Quality Gates by Consequence and Feedback Speed
 
-Một **quality gate** là tập điều kiện mà thay đổi phải đáp ứng trước một mốc, ví dụ trước khi merge hoặc trước phát hành. Gate tốt nên bảo vệ các rủi ro quan trọng nhưng không khiến mọi thao tác nhỏ bị chặn bởi kiểm tra không phù hợp.
+A **quality gate** is the set of criteria a change must pass before a milestone, such as merging or releasing. Good gates guard critical risks without letting minor edits stall behind ill-suited checks.
 
-### 12.1. Phân tầng mức độ bắt buộc
+### 12.1. Tiering Mandatory Levels
 
-| Kiểm tra | Ví dụ chính sách | Lý do |
+| Check | Example policy | Reason |
 | --- | --- | --- |
-| Compile / lỗi cấu trúc | Bắt buộc ở mọi PR có Java | Không thể bàn giao code không build theo mục tiêu |
-| Format đã thống nhất | Bắt buộc ở PR thay đổi mã được quản lý | Tránh tranh luận cơ học |
-| Unit test liên quan | Bắt buộc khi có logic liên quan | Chặn hồi quy sớm |
-| Static analysis mức nghiêm trọng cao | Bắt buộc sau khi xác nhận rule phù hợp | Tránh rủi ro rõ |
-| Contract/integration test | Theo thay đổi và phạm vi rủi ro, hoặc theo policy chung | Bảo vệ tương tác thật |
-| Kiểm tra hiệu năng chuyên sâu | Khi chạm đường nóng hoặc có kế hoạch chạy riêng | Đo đúng workload, tránh test chậm thiếu giá trị |
-| Phân tích bảo mật/dependency | Theo mức rủi ro và quy trình bảo mật | Không bỏ qua vấn đề trọng yếu dù code đúng style |
+| Compile / structural errors | Mandatory on all Java PRs | Cannot deliver code that fails to build for target |
+| Agreed formatting | Mandatory on PRs touching managed code | Eliminates mechanical debates |
+| Relevant unit tests | Mandatory when related logic exists | Catches regressions early |
+| High-severity static analysis | Mandatory once rules are validated | Prevents clear hazards |
+| Contract/integration tests | Based on change and risk scope, or general policy | Protects real interactions |
+| Deep performance checks | When touching hot paths or on dedicated schedule | Measure right workload; avoid slow low-value tests |
+| Security/dependency analysis | Proportional to risk and security process | Never miss critical issues even in clean-styled code |
 
-Bảng này là ví dụ, không phải một chuẩn bắt buộc áp dụng cho mọi dự án. Một hệ thống tài chính chịu rủi ro cao có thể có gate nghiêm hơn. Một thư viện nhỏ có thể cần pipeline đơn giản hơn nhưng vẫn giữ compiler, test và các bảo đảm hợp đồng quan trọng.
+This table is an example, not a mandatory standard for every project. A high-risk financial system may enforce stricter gates. A small library may need a simpler pipeline while retaining compilation, tests, and core contract guarantees.
 
-### 12.2. Đừng biến quality score thành mục tiêu thay cho chất lượng
+### 12.2. Do Not Turn Quality Scores Into Goals Replacing Quality
 
-Những chỉ số như coverage, số cảnh báo, độ dài phương thức hay số dòng được format có thể hỗ trợ giám sát. Nhưng nếu bắt “coverage 100%” bằng mọi giá, lập trình viên có thể viết test không có assertion có nghĩa hoặc kiểm tra implementation thay vì hợp đồng.
+Metrics like coverage, warning counts, method lengths, or formatted lines can aid monitoring. Yet demanding "100% coverage" at all costs pushes developers to write tests without meaningful assertions or tests locked to implementation instead of contracts.
 
-Một test về thanh toán trùng sau timeout có thể quan trọng hơn hàng chục test chỉ kiểm tra getter. Vì vậy, gate nên bảo vệ **rủi ro đáng kể và bằng chứng đáng tin**, không chỉ điểm số bề ngoài.
+One test covering duplicate payments after timeouts can matter more than dozens of getter tests. Gates should protect **material risks and reliable evidence**, not superficial scores.
 
-### 12.3. Khi kiểm tra mất ổn định
+### 12.3. When Checks Become Unstable
 
-Nếu pipeline đỏ vì một flaky test, cần xác định nguyên nhân và sửa tính bất định. Có thể cô lập tạm thời theo chính sách có người chịu trách nhiệm và thời hạn khắc phục, nhưng không được báo các lần chạy lại xanh là bằng chứng rằng lỗi production đã biến mất.
+If a pipeline fails due to a flaky test, identify the cause and fix the nondeterminism. Temporary isolation under policy with an owner and deadline may be used, yet never report re-runs that turn green as proof that a production bug vanished.
 
-Một cổng kiểm tra liên tục báo sai sẽ khiến nhóm bỏ qua cả những cảnh báo đúng; **độ tin cậy của gate cũng là một thuộc tính cần được quản lý**.
+A gate that cries wolf causes teams to ignore real alerts; **gate reliability itself must be managed**.
 
-## 13. Theo dõi chất lượng của chính quá trình tự động hóa
+## 13. Monitoring the Quality of Automation Itself
 
-Một bộ kiểm tra không nên chỉ được đánh giá bằng số công cụ đã cài. Hãy quan sát nó có tạo phản hồi hữu ích và phát hiện vấn đề thực hay không.
+A check suite should not be judged merely by how many tools are installed. Observe whether it gives helpful feedback and catches real defects.
 
-| Chỉ số hoặc quan sát | Câu hỏi cần trả lời | Giới hạn |
+| Metric or observation | Question to answer | Limitations |
 | --- | --- | --- |
-| Thời gian feedback của CI | Người sửa có nhận kết quả đủ sớm để hành động không? | Nhanh chưa chắc phát hiện đủ lỗi |
-| Tỷ lệ fail do lỗi thật | Gate có bắt đúng những vi phạm đã định nghĩa không? | Cần phân loại false positive |
-| Tỷ lệ flaky | Kết quả có đáng tin khi chạy lại không? | Một test đỏ có thể do nhiều nguyên nhân |
-| Số cảnh báo mới trên code thay đổi | Có đang tạo nợ kỹ thuật mới không? | Số lượng không phản ánh mức độ nghiêm trọng |
-| Bug lọt sau kiểm thử | Có đường đi quan trọng chưa được bảo vệ không? | Không suy nguyên nhân chỉ từ một vụ việc |
-| Thời gian review dành cho format | Automation có giảm tranh luận cơ học không? | Khó đo chính xác; có thể khảo sát nhóm |
-| Khả năng chạy local | Người phát triển có tái hiện cùng lỗi CI được không? | Còn phụ thuộc môi trường và dữ liệu |
-| Chi phí duy trì rule | Rule có nhiều suppression và ngoại lệ không? | Đôi khi ngoại lệ hợp lý |
+| CI feedback latency | Do authors receive results early enough to act? | Fast does not ensure sufficient bug detection |
+| True-positive failure rate | Does the gate catch defined violations accurately? | Requires classifying false positives |
+| Flaky rate | Are results reliable upon re-run? | One red test can have multiple causes |
+| New warnings on changed code | Is new technical debt accumulating? | Counts do not reflect severity |
+| Escaped bugs post-check | Are critical paths left unprotected? | Never infer systemic cause from one incident alone |
+| Review time spent on formatting | Did automation cut mechanical debates? | Hard to measure precisely; survey team |
+| Local reproducibility | Can developers reproduce CI failures locally? | Depends on environment and data |
+| Rule maintenance cost | Does the rule accumulate suppressions and exceptions? | Exceptions are sometimes valid |
 
-**Mục tiêu cuối cùng là chất lượng mã và khả năng làm việc của nhóm**, không phải tỷ lệ xanh của dashboard. Một pipeline luôn xanh vì đã tắt mọi test sẽ không hữu ích; một pipeline luôn đỏ vì rule mơ hồ cũng không hỗ trợ phát triển.
+**The ultimate goal is code quality and team effectiveness**, not a green dashboard percentage. A pipeline that stays green because all tests were turned off is useless; a pipeline permanently red from vague rules hinders delivery.
 
-## 14. Quy trình thiết kế một kiểm tra tự động mới
+## 14. Process for Designing a New Automated Check
 
-Khi nhóm gặp một lỗi hoặc tranh cãi lặp đi lặp lại, có thể dùng trình tự:
+When a team sees a recurring bug or debate, follow this sequence:
 
-1. **Mô tả vấn đề đã quan sát:** điều gì bị bỏ sót, xảy ra ở đâu, ảnh hưởng ra sao?
-2. **Viết quy tắc khách quan:** điều kiện nào chính xác là vi phạm? Có thể tạo ví dụ đúng/sai không?
-3. **Chọn loại bằng chứng:** formatter, lint, static check, unit/contract/integration test hay review?
-4. **Kiểm tra dữ liệu và môi trường:** rule có cần đồng hồ, database, cấu hình hoặc phụ thuộc ngoài không?
-5. **Tạo ca dương và âm:** xác nhận check fail khi vi phạm và pass khi hợp lệ, tránh rule luôn đỏ hoặc luôn xanh.
-6. **Đo false positives và chi phí:** chạy thử trên một tập code đại diện, xem diagnostic có hành động được không.
-7. **Phiên bản hóa cấu hình:** thống nhất công cụ, quy tắc và cách chạy local/CI.
-8. **Đưa vào vòng thay đổi:** quyết định check chạy lúc nào, có block merge hay chỉ cảnh báo.
-9. **Ghi cách xử lý ngoại lệ:** quy định suppression hẹp, lý do và cách xem lại.
-10. **Quan sát rồi điều chỉnh:** nếu rule gây nhiễu hoặc bỏ sót lỗi thật, cập nhật bằng chứng và policy.
+1. **Describe the observed problem:** what slipped through, where did it occur, and what was the impact?
+2. **Write an objective rule:** what exact condition counts as a violation? Can pass/fail examples be built?
+3. **Select evidence type:** formatter, lint, static check, unit/contract/integration test, or review?
+4. **Check data and environment needs:** does the rule need a clock, database, config, or external dependency?
+5. **Create positive and negative cases:** confirm the check fails on violations and passes when valid, avoiding always-red or always-green checks.
+6. **Measure false positives and cost:** test on representative code and check whether diagnostics are actionable.
+7. **Version the configuration:** align tool, rules, and local/CI execution.
+8. **Integrate into workflow:** decide when it runs and whether it blocks merges or warns.
+9. **Document exception handling:** specify narrow suppression, rationale, and review cadence.
+10. **Observe and refine:** if noisy or missing real bugs, update evidence and policy.
 
-Ví dụ, sau một lần lỗi `>`/`>=` tại ngưỡng giao hàng, không cần viết static analyzer cấm mọi dấu `>` trong Java. **Quy tắc đúng là nghiệp vụ phải được kiểm tra tại ranh giới**; một unit test thích hợp hơn một luật cú pháp quá chung.
+For example, after a `>`/`>=` bug at a shipping threshold, do not write a static analyzer rule banning every `>` in Java. **The real rule is that business thresholds must be boundary-tested**; a unit test fits far better than an overly broad syntax rule.
 
-### Mô hình phản hồi
+### Feedback Model
 
 ```mermaid
 flowchart TD
-    A[Nhận diện vấn đề lặp lại] --> B{Quy tắc đủ khách quan?}
-    B -->|Chưa| C[Review và làm rõ hợp đồng]
+    A[Identify recurring issue] --> B{Is the rule objective enough?}
+    B -->|Not yet| C[Review and clarify contract]
     C --> B
-    B -->|Rồi| D[Chọn công cụ hoặc loại test]
-    D --> E[Thử với ví dụ pass và fail]
-    E --> F{Kết quả lặp lại và hữu ích?}
-    F -->|Không| G[Tinh chỉnh phạm vi và dữ liệu]
+    B -->|Yes| D[Pick tool or test layer]
+    D --> E[Test with passing and failing examples]
+    E --> F{Repeatable and useful results?}
+    F -->|No| G[Refine scope and test data]
     G --> E
-    F -->|Có| H[Phiên bản hóa và đưa vào local/CI]
-    H --> I[Theo dõi cảnh báo sai và lỗi lọt]
-    I --> J[Điều chỉnh quy tắc khi bối cảnh đổi]
+    F -->|Yes| H[Version config and add to local/CI]
+    H --> I[Monitor false warnings and escaped bugs]
+    I --> J[Adjust rule as context changes]
 ```
 
-Không nhất thiết mọi kiểm tra nhỏ cần một dự án riêng. Nhưng với quality gate ảnh hưởng nhiều nhóm, các bước trên giúp tránh áp dụng một luật máy móc rồi chỉ phát hiện hệ quả khi workflow đã bị chặn.
+Not every tiny check needs a separate project. For quality gates affecting multiple teams, these steps prevent enforcing a mechanical rule whose fallout is only discovered after workflows grind to a halt.
 
-## 15. Bài tập tình huống
+## 15. Case-Study Exercises
 
-### Bài 1 — Đưa tranh luận format về máy
+### Exercise 1 — Hand Formatting Debates to Machines
 
-Trong các PR, reviewer thường góp ý về indent, thứ tự import và vị trí dấu ngoặc. Hãy đề xuất một quy tắc formatter có cấu hình thống nhất, vị trí chạy local và CI, cách xử lý autoformat trong pull request, và lý do không để CI chỉ âm thầm sửa tệp rồi báo pass.
+In PRs, reviewers frequently comment on indentation, import order, and brace placement. Propose a consistently configured formatter rule, where it runs locally and in CI, how to handle auto-formatting in PRs, and why CI must not silently edit files and report pass.
 
-### Bài 2 — Một luật máy đếm được nhưng chưa chắc tốt
+### Exercise 2 — Measurable by Machine Yet Not Necessarily Good
 
-Nhóm muốn chặn mọi method dài hơn 20 dòng. Hãy phân tích vì sao rule này có thể tạo nhiều method nhỏ vô nghĩa, đưa ra dữ liệu cần xem trước khi bắt buộc, và phân biệt tín hiệu “nên review kỹ” với vi phạm chắc chắn.
+A team wants to block any method longer than 20 lines. Analyze why this rule can spawn meaningless tiny methods, list data needed before mandating it, and distinguish a "worth careful review" signal from a guaranteed violation.
 
-### Bài 3 — Bug nghiệp vụ lọt qua formatter
+### Exercise 3 — A Business Bug Slipping Past Formatters
 
-Một hàm tính phí miễn phí giao hàng từ 200.00 nhưng dùng toán tử `>`. Formatter, compiler và lint đều pass. Hãy viết tên test, dữ liệu dưới/bằng/trên ngưỡng, assertion và giải thích vì sao không nên tự động cấm mọi điều kiện `>`.
+A shipping-fee function grants free shipping from 200.00 yet uses `>`. Formatter, compiler, and lint all pass. Write test names, below/at/above threshold inputs, assertions, and explain why banning all `>` conditions automatically is wrong.
 
-### Bài 4 — CI chỉ đỏ trên một máy
+### Exercise 4 — CI Fails Only on One Machine
 
-Một test xử lý ngày đến hạn chạy xanh ở máy lập trình viên nhưng đỏ trên CI khi đổi múi giờ. Hãy xác định các dependency ẩn, đề xuất `Clock.fixed` hoặc tham số thời gian, chọn `ZoneId` đúng nghiệp vụ, và cách bảo đảm local/CI cùng nhận kết quả.
+A due-date test passes on a developer's laptop yet fails in CI under a different timezone. Identify hidden dependencies, propose `Clock.fixed` or time parameters, pick the business-accurate `ZoneId`, and explain how local and CI get identical results.
 
-### Bài 5 — Một nghìn cảnh báo cũ
+### Exercise 5 — One Thousand Legacy Warnings
 
-Dự án có 1.000 lỗi format và 200 cảnh báo static analysis trước khi bật gate mới. Hãy xây kế hoạch áp dụng dần, xử lý cảnh báo nghiêm trọng trước, tránh phát sinh vi phạm mới và thu hẹp baseline theo thời gian.
+A project has 1,000 formatting errors and 200 static analysis warnings before enabling a new gate. Design an incremental rollout plan that addresses critical issues first, prevents new violations, and shrinks the baseline over time.
 
-### Bài 6 — False positive và suppression
+### Exercise 6 — False Positives and Suppressions
 
-Công cụ cảnh báo một đoạn code có thể null nhưng nhóm chứng minh nó đã được kiểm tra ở ranh giới ổn định. Hãy nêu bằng chứng cần có, lựa chọn sửa kiểu/hợp đồng hoặc suppression hẹp, và cách review để không tắt kiểm tra toàn bộ project.
+A tool warns that a variable may be null, while the team proves it is validated at a stable boundary. State required evidence, weigh fixing the type/contract versus narrow suppression, and explain how reviews prevent disabling checks project-wide.
 
-### Bài 7 — Đánh giá hiệu quả quality gate
+### Exercise 7 — Evaluating Quality Gate Effectiveness
 
-Một pipeline mất 30 phút, nhưng gần như mọi cảnh báo đều là lỗi format; một số bug liên quan xử lý thanh toán vẫn lọt production. Hãy đề xuất phân tầng kiểm tra để phản hồi sớm hơn, giữ test rủi ro cao, và chọn chỉ số đánh giá chất lượng thật thay vì chỉ đếm rule.
+A pipeline takes 30 minutes, yet almost every failure is formatting while payment-processing bugs still reach production. Propose tiering checks for faster feedback, preserving high-risk tests, and choosing real quality indicators over raw rule counts.
 
-### Bài 8 — Kiểm tra kiến trúc
+### Exercise 8 — Architecture Checks
 
-Module miền nghiệp vụ không được biết SDK gửi email, nhưng nhiều lớp đang import trực tiếp thư viện đó. Hãy xác định ranh giới nghiệp vụ, rule phụ thuộc có thể kiểm tra tự động, adapter cần bổ sung và integration test xác nhận hành vi thật không đổi.
+A core domain module must not know about an email SDK, yet several classes import it directly. Define the business boundary, an automatable dependency rule, the adapter to introduce, and integration tests confirming real behavior stays intact.
 
-Với mỗi bài, hãy trình bày **quy tắc rõ → công cụ/lớp kiểm tra → dữ liệu pass/fail → cách chạy lặp lại → giới hạn và rủi ro còn lại**.
+For each exercise, present: **clear rule -> tool/check layer -> pass/fail data -> repeatable execution -> remaining limits and risks**.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Tự động hóa những điều rõ ràng và lặp lại được** giúp quy ước được áp dụng nhất quán, giảm phụ thuộc vào trí nhớ của người review.
-- **Formatter, lint, compiler, static analysis và test không thay thế nhau.** Mỗi lớp bảo vệ một loại thuộc tính; tất cả đều có giới hạn.
-- **Quy tắc phải có ý nghĩa:** một điều có thể đếm tự động chưa chắc là một quality gate tốt. Chọn điều kiện gắn với rủi ro và hợp đồng thực.
-- **Kiểm tra phải tái hiện được:** phiên bản công cụ, JDK, cấu hình, dữ liệu, thời gian và môi trường cần được kiểm soát ở mức phù hợp.
-- **Phản hồi phải hành động được:** báo vị trí, rule và lý do; không chỉ nói “quality failed”.
-- **CI là điểm xác nhận chung, không phải nơi duy nhất phát hiện lỗi.** Chạy kiểm tra nhanh tại local, kiểm tra bắt buộc ở CI, kiểm tra tích hợp và vận hành theo mức rủi ro.
-- **Đối xử nghiêm túc với false positives và flaky tests.** Một quy trình hay báo sai sẽ mất uy tín; không giải quyết bằng cách tắt hàng loạt cảnh báo.
-- **Áp dụng dần cho code cũ:** ghi baseline, bảo vệ code mới, xử lý vi phạm nguy hiểm trước và giảm nợ kỹ thuật bằng kế hoạch.
-- **Con người vẫn chịu trách nhiệm với ý định và đánh đổi.** Máy phát hiện một quy tắc đã định nghĩa có bị vi phạm hay không; người review quyết định quy tắc đó có đúng và đủ cho tình huống hay không.
+- **Automating clear, repeatable checks** enforces conventions consistently and reduces reliance on reviewers' memory.
+- **Formatters, linters, compilers, static analysis, and tests do not replace each other.** Each layer protects one property kind; all have limits.
+- **Rules must be meaningful:** something countable by machine is not automatically a good quality gate. Tie conditions to real risks and contracts.
+- **Checks must be reproducible:** tool versions, JDK, configs, data, time, and environments need appropriate control.
+- **Feedback must be actionable:** report location, rule, and reason—not just "quality failed".
+- **CI is a shared verification point, not the only place bugs are caught.** Run fast checks locally, mandatory checks in CI, and integration/operational checks proportionate to risk.
+- **Take false positives and flaky tests seriously.** A noisy pipeline loses credibility; never solve it by turning off warnings wholesale.
+- **Roll out incrementally on legacy code:** record baselines, guard new code, fix dangerous violations first, and pay down technical debt on a plan.
+- **Humans remain accountable for intent and trade-offs.** Machines detect whether a defined rule was broken; reviewers decide whether the rule itself is right and sufficient for the situation.
 
-Một hệ thống kiểm tra có chất lượng khiến người phát triển biết **điều gì sẽ được kiểm tra, vì sao nó quan trọng, cách tái hiện và cách sửa khi vi phạm**. Khi phần lặp lại đã được máy xử lý đáng tin cậy, nhóm có nhiều thời gian hơn để hiểu nghiệp vụ, đánh giá rủi ro và xây mã nguồn **đáng tin cậy, dễ hiểu, dễ thay đổi**.
+A quality check system lets developers know **what is checked, why it matters, how to reproduce it, and how to fix violations**. Once repetitive work is handled reliably by machines, the team gains time to understand business logic, assess risks, and build **reliable, understandable, changeable** source code.
